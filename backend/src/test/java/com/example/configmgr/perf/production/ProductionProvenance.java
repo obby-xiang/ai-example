@@ -1,6 +1,9 @@
 package com.example.configmgr.perf.production;
 
 import com.example.configmgr.config.RedisClusterTopologyGuard;
+import com.example.configmgr.ai.context.CompactionPlanner;
+import com.example.configmgr.ai.context.ContextSummaryClient;
+import com.example.configmgr.ai.fact.ConversationFactStore;
 import com.example.configmgr.ai.history.ConversationTranscriptStore;
 import com.example.configmgr.ai.kb.CachedKbSource;
 import com.example.configmgr.ai.kb.KbService;
@@ -9,7 +12,9 @@ import com.example.configmgr.ai.memory.RedisChatMemoryRepository;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.CreateTaskDraftStore;
 import com.example.configmgr.ai.run.LeaseService;
+import com.example.configmgr.ai.run.RedisConversationEventStore;
 import com.example.configmgr.ai.run.RunStore;
+import com.example.configmgr.ai.run.TerminalCommit;
 import com.example.configmgr.ai.config.AiModelCatalog;
 import com.example.configmgr.job.service.JobHeartbeatRegistry;
 import com.example.configmgr.perf.redis.Manifest;
@@ -38,7 +43,8 @@ final class ProductionProvenance {
 			RedisChatMemoryRepository.class, RunStore.class, CachedKbSource.class, RedisClusterTopologyGuard.class,
 			AiModelCatalog.class, CreateTaskDraftStore.class, JobHeartbeatRegistry.class,
 			CancellationRegistry.class, RedisKbCacheStore.class, KbService.class,
-			RedisTaskEventBus.class);
+			RedisTaskEventBus.class, ConversationFactStore.class, RedisConversationEventStore.class,
+			TerminalCommit.class, CompactionPlanner.class, ContextSummaryClient.class);
 
 	private static final List<ScriptRef> LUA_SCRIPTS = List.of(
 			new ScriptRef(ConversationTranscriptStore.class, "READ_PAGE_SCRIPT"),
@@ -47,7 +53,10 @@ final class ProductionProvenance {
 			new ScriptRef(RedisChatMemoryRepository.class, "MEMORY_CLEAR"),
 			new ScriptRef(RunStore.class, "CLAIM_EXECUTION_SCRIPT"),
 			new ScriptRef(RunStore.class, "RECOVERY_REMOVE_SCRIPT"),
-			new ScriptRef(RedisKbCacheStore.class, "DELETE_INDEX_IF_GENERATION_AT_MOST"));
+			new ScriptRef(RedisKbCacheStore.class, "DELETE_INDEX_IF_GENERATION_AT_MOST"),
+			new ScriptRef(ConversationFactStore.class, "SUMMARY_PUBLISH_SCRIPT"),
+			new ScriptRef(RedisConversationEventStore.class, "APPEND_SCRIPT"),
+			new ScriptRef(TerminalCommit.class, "COMMIT_SCRIPT"));
 
 	private ProductionProvenance() {
 	}

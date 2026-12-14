@@ -78,6 +78,8 @@ public final class ProductionHarnessMain {
 			return 0;
 		}
 		try (ProductionSupport support = new ProductionSupport(cfg, metrics)) {
+			support.selectedScenarioIds = selected.stream().map(ProductionScenario::id)
+					.collect(java.util.stream.Collectors.toSet());
 			evaluateCoverage(support, selected, manifest);
 			int exit = switch (command) {
 				case "doctor" -> doctor(support, writer);
@@ -147,6 +149,7 @@ public final class ProductionHarnessMain {
 				manifest.save(manifestPath);
 			}
 		}
+		evaluateCoverage(support, selected, manifest);
 		writeResults(support, writer, metrics, manifest, exit, null, null);
 		return exit;
 	}
@@ -188,6 +191,7 @@ public final class ProductionHarnessMain {
 				}
 			}
 		}
+		evaluateCoverage(support, selected, manifest);
 		writeResults(support, writer, metrics, manifest, exit, null, null);
 		return exit;
 	}
@@ -225,6 +229,7 @@ public final class ProductionHarnessMain {
 					String.valueOf(row.getOrDefault("detail", row.get("state"))));
 			checks.add(row);
 		}
+		evaluateCoverage(support, selected, manifest);
 		if ("PARTIAL".equals(support.coverageStatus) && exit == 0) {
 			exit = 1;
 		}
@@ -310,6 +315,7 @@ public final class ProductionHarnessMain {
 		body.put("datasets", rows);
 		body.put("safety", "exact owned keys and members only; retained keys are never deleted; no FLUSH/KEYS/SCAN");
 		writer.json("cleanup.json", body);
+		evaluateCoverage(support, selected, manifest);
 		writeResults(support, writer, metrics, manifest, exit, null, body);
 		return exit;
 	}
@@ -345,6 +351,13 @@ public final class ProductionHarnessMain {
 			for (String field : index.getValue()) {
 				Long reply = support.redis.opsForHash().delete(index.getKey(), field);
 				removalReplies.add(removalReply("HDEL", index.getKey(), field, reply));
+				deleted += reply;
+			}
+		}
+		for (Map.Entry<String, List<String>> index : ownedZSetMembers(dataset).entrySet()) {
+			for (String member : index.getValue()) {
+				Long reply = support.redis.opsForZSet().remove(index.getKey(), member);
+				removalReplies.add(removalReply("ZREM", index.getKey(), member, reply));
 				deleted += reply;
 			}
 		}
@@ -456,6 +469,13 @@ public final class ProductionHarnessMain {
 				}
 			}
 		}
+		for (Map.Entry<String, List<String>> index : ownedZSetMembers(dataset).entrySet()) {
+			for (String member : index.getValue()) {
+				if (support.redis.opsForZSet().score(index.getKey(), member) != null) {
+					present.add(index.getKey() + "#" + member);
+				}
+			}
+		}
 		present.addAll(presentKeysPipelined(support, dataset.keys));
 		if (!dataset.externalBackground) {
 			List<String> backgroundKeys = new ArrayList<>(dataset.background);
@@ -498,12 +518,27 @@ public final class ProductionHarnessMain {
 		return !current.isEmpty() && current.stream().allMatch(HarnessMetrics.ProtocolRecord::pass);
 	}
 
+	@SuppressWarnings("unchecked")
+	private static Map<String, List<String>> ownedZSetMembers(Manifest.Dataset dataset) {
+		Object raw = dataset.attributes.get("ownedZSetMembers");
+		if (!(raw instanceof Map<?, ?> map)) {
+			return Map.of();
+		}
+		Map<String, List<String>> out = new LinkedHashMap<>();
+		for (Map.Entry<?, ?> entry : map.entrySet()) {
+			if (entry.getValue() instanceof List<?> members) {
+				out.put(String.valueOf(entry.getKey()), members.stream().map(String::valueOf).toList());
+			}
+		}
+		return out;
+	}
+
 	private static void evaluateCoverage(ProductionSupport support, List<ProductionScenario> selected,
 			Manifest manifest) {
 		for (ProductionScenario scenario : selected) {
-			Manifest.Dataset previous = manifest.find(scenario.id(), 0);
-			Object limit = previous == null ? null : previous.attributes.get("coverageLimit");
-			if (limit != null && !String.valueOf(limit).isBlank()) {
+			Manifest.Dataset dataset = manifest.find(scenario.id(), 0);
+			String limit = scenario.coverageLimit(support, dataset);
+			if (limit != null && !limit.isBlank()) {
 				support.coverageStatus = "PARTIAL";
 				support.coverageReason = scenario.id() + ": " + limit;
 				return;

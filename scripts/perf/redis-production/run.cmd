@@ -31,6 +31,7 @@ for /r "src\test\java\com\example\configmgr\perf\redis" %%f in (*.java) do (
 for /r "src\test\java\com\example\configmgr\perf\production" %%f in (*.java) do (
   echo %%~nxf | findstr /i /v "Test.java" >nul && echo %%f>> target\redis-production-sources.txt
 )
+echo src\test\java\com\example\configmgr\ai\run\TestRunIds.java>> target\redis-production-sources.txt
 javac -encoding UTF-8 -proc:none -cp "%CP%" -d target\redis-production-test-classes @target\redis-production-sources.txt
 if errorlevel 1 exit /b 1
 java -cp "target\redis-production-test-classes;%CP%" com.example.configmgr.perf.production.ProductionHarnessMain %*

@@ -20,10 +20,6 @@ import com.example.configmgr.perf.redis.RedisSlots;
 
 final class RunHitlDecisionScenario implements ProductionScenario {
 
-	private static final List<String> RUN_KEY_PREFIXES = List.of("ai:run:", "ai:runstate:", "ai:pending:", "ai:claim:",
-			"ai:ledger:", "ai:idem:", "ai:seq:", "ai:xevents:", "ai:lease:run:", "ai:fence:run:", "ai:req:",
-			"ai:decided:", "ai:lease:epoch:");
-
 	private record Fixture(String runId, LeaseService lease, RunStore store, CancellationRegistry cancellations,
 			LeaseService.AcquireResult acquisition) {
 	}
@@ -35,9 +31,10 @@ final class RunHitlDecisionScenario implements ProductionScenario {
 
 	@Override
 	public Manifest.Dataset generate(ProductionSupport support, Manifest.Dataset dataset) {
+		ProductionDomainSupport.ownConversation(support, dataset, dataset.sessionId);
 		for (String kind : List.of("read", "write", "race")) {
 			String runId = TestRunIds.of(dataset.sessionId, kind);
-			dataset.runIds.add(runId);
+			ProductionDomainSupport.ownRun(support, dataset, runId);
 			Fixture fixture = fixture(support, dataset, runId);
 			support.identity(() -> {
 				RunSnapshot snapshot = snapshot(support, dataset, runId);
@@ -45,19 +42,10 @@ final class RunHitlDecisionScenario implements ProductionScenario {
 				PendingToolCall pending = pending(runId, PendingToolCall.PENDING);
 				fixture.store.putPending(runId, pending);
 				fixture.lease.release(fixture.acquisition.lease());
+				support.own(dataset, fixture.store.sessionRunsKey(dataset.sessionId));
+				support.own(dataset, fixture.store.sessionActiveKey(dataset.sessionId));
+				support.own(dataset, fixture.store.sessionCurrentKey(dataset.sessionId));
 			});
-			for (String prefix : RUN_KEY_PREFIXES) {
-				support.own(dataset, RunStore.runScopedKey(prefix, runId));
-			}
-			support.own(dataset, RunStore.runScopedKey(CancellationRegistry.CANCEL_PREFIX, runId));
-			support.own(dataset, com.example.configmgr.perf.redis.KeyShapes.sessionRunsKey(
-					support.cfg.tenantId, support.cfg.userId, dataset.sessionId));
-			support.own(dataset, com.example.configmgr.perf.redis.KeyShapes.sessionActiveKey(
-					support.cfg.tenantId, support.cfg.userId, dataset.sessionId));
-			support.own(dataset, com.example.configmgr.perf.redis.KeyShapes.sessionCurrentKey(
-					support.cfg.tenantId, support.cfg.userId, dataset.sessionId));
-			support.own(dataset, "ai:session:lock:" + support.cfg.tenantId + ":" + support.cfg.userId + ":"
-					+ dataset.sessionId);
 			support.require(dataset, "six_keys_same_slot_" + kind, RedisSlots.sameSlot(sixKeys(support, runId)),
 					"pending/claim/fence/ledger/idem/cancel share one slot");
 		}
@@ -184,16 +172,12 @@ final class RunHitlDecisionScenario implements ProductionScenario {
 
 	private void oldEpochCannotAdvance(ProductionSupport support, Manifest.Dataset dataset, Fixture fixture) {
 		String runId = TestRunIds.of(dataset.sessionId, "old-epoch-" + fixture.runId);
+		ProductionDomainSupport.ownRun(support, dataset, runId);
 		Fixture old = fixture(support, dataset, runId);
-		dataset.runIds.add(runId);
 		support.identity(() -> {
 			old.store.save(snapshot(support, dataset, runId));
 			old.store.putPending(runId, pending(runId, PendingToolCall.PENDING));
 		});
-		for (String prefix : RUN_KEY_PREFIXES) {
-			support.own(dataset, RunStore.runScopedKey(prefix, runId));
-		}
-		support.own(dataset, RunStore.runScopedKey(CancellationRegistry.CANCEL_PREFIX, runId));
 		LeaseService newService = lease(support, "new-owner-" + runId);
 		RunStore newStore = new RunStore(support.redis, support.aiProperties, newService);
 		support.stage(dataset, runId + "_old_epoch_fence", () -> support.identity(() -> {

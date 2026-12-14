@@ -16,15 +16,38 @@ import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.UserMessage;
 
+/**
+ * Legacy-compatible component scenario for RedisChatMemoryRepository staging/CAS behavior.
+ * Main-chain B1/B6/B7 fact/summary coverage comes from the conversation event and summary
+ * scenarios, so this scenario never reports COMPLETE coverage by itself.
+ */
 final class MemoryConcurrentCasScenario implements ProductionScenario {
+
+	private static final String MAIN_CHAIN_B6 = "conversation_event_snapshot_terminal";
+
+	private static final String MAIN_CHAIN_B7 = "fact_summary_compaction_lease_cas";
 
 	@Override
 	public String id() {
 		return "memory_concurrent_cas_and_staging";
 	}
 
+	/**
+	 * legacy 组件场景只在缺少 B6/B7 主链场景同选时限制直驱覆盖；两者同时入选时本场景只保留组件级证据属性。
+	 */
+	@Override
+	public String coverageLimit(ProductionSupport support, Manifest.Dataset dataset) {
+		if (support.hasSelectedScenario(MAIN_CHAIN_B6) && support.hasSelectedScenario(MAIN_CHAIN_B7)) {
+			return null;
+		}
+		return "LEGACY_COMPONENT_COMPATIBLE: component-level memory repository CAS/staging only; main-chain "
+				+ "B6/B7 evidence requires both " + MAIN_CHAIN_B6 + " and " + MAIN_CHAIN_B7 + " selected";
+	}
+
 	@Override
 	public Manifest.Dataset generate(ProductionSupport support, Manifest.Dataset dataset) {
+		dataset.attributes.put("evidenceScope", "LEGACY_COMPONENT_COMPATIBLE");
+		dataset.attributes.put("mainChainEvidence", false);
 		RedisChatMemoryRepository repository = repository(support);
 		support.identity(() -> {
 			String finalKey = repository.keyFor(dataset.sessionId);

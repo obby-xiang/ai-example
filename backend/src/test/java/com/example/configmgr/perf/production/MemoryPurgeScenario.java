@@ -24,8 +24,26 @@ final class MemoryPurgeScenario {
 			return "memory_find_ids_scan";
 		}
 
+		/**
+		 * 只按本次执行结果判断：大/未知 keyspace 跳过 SPI SCAN 才限制；隔离小 keyspace 成功路径会清掉旧限制。
+		 */
+		@Override
+		public String coverageLimit(ProductionSupport support, Manifest.Dataset dataset) {
+			if (dataset == null
+					|| !"SKIPPED_LARGE_OR_UNKNOWN_KEYSPACE".equals(dataset.attributes.get("memorySpiExecution"))) {
+				return null;
+			}
+			Object reason = dataset.attributes.get("coverageLimit");
+			return reason == null
+					? "Redis keyspace is unavailable or exceeds PERF_MEMORY_FIND_IDS_MAX_KEYSPACE; SPI SCAN was not executed"
+					: String.valueOf(reason);
+		}
+
 		@Override
 		public Manifest.Dataset generate(ProductionSupport support, Manifest.Dataset dataset) {
+			// 条件限制按本次执行重算：先清掉历史 manifest 里可能残留的跳过/限制标记。
+			dataset.attributes.remove("coverageLimit");
+			dataset.attributes.remove("memorySpiExecution");
 			RedisChatMemoryRepository repository = repository(support);
 			List<String> ids = List.of(dataset.sessionId + "-a", dataset.sessionId + "-%{x}", dataset.sessionId + "-z");
 			dataset.attributes.put("memoryConversationIds", ids);
@@ -73,6 +91,7 @@ final class MemoryPurgeScenario {
 			}
 
 			dataset.attributes.put("memorySpiExecution", "EXECUTED_BOUNDED_KEYSPACE");
+			dataset.attributes.remove("coverageLimit");
 			long scanBefore = support.commandMetrics.keyspaceScanPages();
 			List<String> actual = support.stage(dataset, "memory_spi_find_ids",
 					() -> isolatedIdentity(support, repository::findConversationIds));

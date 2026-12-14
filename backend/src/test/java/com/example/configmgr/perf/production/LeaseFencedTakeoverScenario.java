@@ -9,6 +9,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
+import com.example.configmgr.ai.fact.ConversationFactStore;
 import com.example.configmgr.ai.run.LeaseService;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
@@ -26,7 +27,8 @@ final class LeaseFencedTakeoverScenario implements ProductionScenario {
 	@Override
 	public Manifest.Dataset generate(ProductionSupport support, Manifest.Dataset dataset) {
 		String runId = TestRunIds.of(dataset.sessionId, "lease");
-		dataset.runIds.add(runId);
+		ProductionDomainSupport.ownRun(support, dataset, runId);
+		ProductionDomainSupport.ownConversation(support, dataset, dataset.sessionId);
 		String lease = RunStore.runScopedKey("ai:lease:run:", runId);
 		String epoch = RunStore.runScopedKey("ai:lease:epoch:", runId);
 		String fence = RunStore.runScopedKey("ai:fence:run:", runId);
@@ -37,8 +39,17 @@ final class LeaseFencedTakeoverScenario implements ProductionScenario {
 		dataset.attributes.put("leaseKey", lease);
 		dataset.attributes.put("epochKey", epoch);
 		dataset.attributes.put("fenceKey", fence);
+		dataset.attributes.put("compactionLeaseKey", ConversationFactStore.compactionLeaseKey(dataset.sessionId));
+		dataset.attributes.put("compactionLeaseFenceKey",
+				ConversationFactStore.compactionLeaseFenceKey(dataset.sessionId));
 		support.require(dataset, "three_keys_same_slot", RedisSlots.sameSlot(List.of(lease, epoch, fence)),
 				"lease/epoch/fence must share the production run hash tag");
+		String compactionLeaseKey = ConversationFactStore.compactionLeaseKey(dataset.sessionId);
+		String compactionEpochKey = LeaseService.epochKeyFor(compactionLeaseKey);
+		support.require(dataset, "compaction_three_keys_same_slot",
+				RedisSlots.sameSlot(List.of(compactionLeaseKey,
+						ConversationFactStore.compactionLeaseFenceKey(dataset.sessionId), compactionEpochKey)),
+				"B7 compaction lease/fence/epoch must share the conversation slot hash tag");
 		return dataset;
 	}
 
@@ -131,7 +142,7 @@ final class LeaseFencedTakeoverScenario implements ProductionScenario {
 			support.require(dataset, "missing_fence_save_uses_held_lease",
 					authorityBeforeSave == LeaseService.LeaseAuthority.HELD && heldEpochBeforeSave == fourth.lease().epoch(),
 					"real RunStore save must use the fourth owner's HELD lease");
-			ProductionDomainSupport.ownRun(support, dataset, runId);
+			ProductionDomainSupport.ownSessionIndexes(support, dataset, fourthStore, dataset.sessionId);
 			RunSnapshot fourthSnapshot = ProductionDomainSupport.snapshot(support, dataset, runId, "RUNNING");
 			support.identity(() -> fourthStore.save(fourthSnapshot));
 			String fenceAfterSave = support.redis.opsForValue().get(fenceKey);
@@ -156,6 +167,39 @@ final class LeaseFencedTakeoverScenario implements ProductionScenario {
 					&& !shortService.release(shortLease.lease()), "expired owner can neither renew nor release");
 			finalService.release(finalLease.lease());
 			dataset.attributes.put("finalFence", support.redis.opsForValue().get(fenceKey));
+
+			String compactionLeaseKey = String.valueOf(dataset.attributes.get("compactionLeaseKey"));
+			String compactionFenceKey = String.valueOf(dataset.attributes.get("compactionLeaseFenceKey"));
+			LeaseService compactionOwner = service(support, "compaction-owner");
+			LeaseService.AcquireResult compactionFirst = compactionOwner.acquireFenced(compactionLeaseKey,
+					compactionFenceKey, ttl, "compaction-owner");
+			support.require(dataset, "compaction_lease_single_creator",
+					compactionFirst.isAcquired() && compactionFirst.created(),
+					"B7 compaction lease first owner is the single creator");
+			LeaseService compactionOther = service(support, "compaction-other");
+			LeaseService.AcquireResult compactionBlocked = compactionOther.acquireFenced(compactionLeaseKey,
+					compactionFenceKey, ttl, "compaction-other");
+			support.require(dataset, "compaction_lease_held_elsewhere", !compactionBlocked.isAcquired(),
+					"a concurrent compaction owner cannot enter while the lease is held");
+			LeaseService.AcquireResult compactionReentry = compactionOwner.acquireFenced(compactionLeaseKey,
+					compactionFenceKey, ttl, "compaction-owner");
+			support.require(dataset, "compaction_lease_reentry_not_creator",
+					compactionReentry.isAcquired() && !compactionReentry.created(),
+					"reentrant compaction owner has no release right");
+			support.require(dataset, "compaction_lease_creator_release",
+					compactionOwner.release(compactionFirst.lease()), "compaction creator releases its lease");
+			LeaseService.AcquireResult compactionTaken = compactionOther.acquireFenced(compactionLeaseKey,
+					compactionFenceKey, ttl, "compaction-other");
+			support.require(dataset, "compaction_lease_takeover_epoch_monotonic",
+					compactionTaken.isAcquired()
+							&& compactionTaken.lease().epoch() > compactionFirst.lease().epoch(),
+					"compaction takeover advances the shared fence epoch");
+			support.require(dataset, "compaction_lease_old_owner_fenced",
+					!compactionOwner.isRenewed(compactionFirst.lease(), ttl)
+							&& !compactionOwner.release(compactionFirst.lease())
+							&& support.redis.hasKey(compactionLeaseKey),
+					"stale compaction owner can neither renew nor release the newer lease");
+			compactionOther.release(compactionTaken.lease());
 			dataset.state = "measured";
 		}
 		finally {

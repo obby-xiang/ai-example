@@ -14,6 +14,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { RUN_DIR, startServices, stopServices, URLS } from './harness'
 import { aiRequestOptions, pageSessionId } from './ai-identity'
+import { legacyCurrentRun, type LegacyCurrentRun } from './conversation'
 
 export { RUN_DIR, URLS }
 
@@ -194,18 +195,11 @@ export async function apiPostRaw(
   return { status: res.status(), json, text }
 }
 
-export interface CurrentRun {
-  found: boolean
-  runId?: string
-  snapshotStatus?: string
-  pendingEntries?: Array<Record<string, unknown>>
-  unresolvedExternal?: string[]
-  awaitingExternal?: boolean
-  archiveMaxSeq?: number
-}
+export type CurrentRun = LegacyCurrentRun
 
 export async function currentRun(request: APIRequestContext, sid: string): Promise<CurrentRun> {
-  return apiGet<CurrentRun>(request, `/api/ai/runs/current?sessionId=${encodeURIComponent(sid)}`)
+  void request
+  return legacyCurrentRun(API, sid)
 }
 
 /** 页面会话号（身份键 `ai-session-id:<t>:<u>`；页面未发号时抛错，不退回裸键）。 */

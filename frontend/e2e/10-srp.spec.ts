@@ -29,7 +29,6 @@ import {
   chatFrames,
   countType,
   deltaText,
-  eventsUrl,
   historySegments,
   isoDurationMs,
   parseSse,
@@ -37,10 +36,17 @@ import {
   segmentOrder,
   sessionStorageKeys,
   stubRequestsContaining,
-  API_BASE
+  API_BASE,
+  type SseFrame
 } from './support/helpers-srp'
 import { RUN_DIR } from './support/harness'
 import { aiFetch, aiRequestOptions, newAiSession, seedSessionStorage } from './support/ai-identity'
+import {
+  conversationIdOfRunId,
+  conversationReplayFrames,
+  conversationStreamUrl,
+  openConversationStream
+} from './support/conversation'
 
 /**
  * 桩的会话指纹 = 首条 user 消息：同一提示词重复使用会让桩把"该路由已用过"的轮次退化成文本轮。
@@ -223,10 +229,11 @@ test.describe('@stub S 流式稳定', () => {
   })
 
   /**
-   * S-05 重连差量续收不重复：真实中途断开 + 带 lastSeq 重连，拼接正文 == 全量正文。
-   * 客户端在收到第 2 个 delta 后主动断开 POST 流，再用 `/events/{runId}?lastSeq=K` 续收。
+   * S-05 重连差量续收不重复：真实中途断开 + 带 cursor 重连，拼接正文 == 全量正文。
+   * 客户端在收到第 2 个 delta 后主动断开 POST 流，再用会话事件流
+   * `/conversations/{sid}/stream?cursor=K&expectedRunId=…` 续收。
    */
-  test('E2E-S05 断点续收：重连 URL 带 lastSeq=K，拼接正文等于全量且 done 只 1 次', async () => {
+  test('E2E-S05 断点续收：重连 URL 带 cursor=K，拼接正文等于全量且 done 只 1 次', async () => {
     const sid = await newAiSession(API_BASE)
     const controller = new AbortController()
     const response = await aiFetch(`${eventsChatUrl()}/api/ai/chat`, {
@@ -286,12 +293,18 @@ test.describe('@stub S 流式稳定', () => {
     expect(runId.length).toBeGreaterThan(0)
     expect(lastSeq !== '' && BigInt(lastSeq) > 0n).toBe(true)
 
-    // ① 重连 URL 含 lastSeq=K（差量语义的显式形态；序号按字符串原样带回）
-    const url = eventsUrl(runId, lastSeq)
-    expect(url).toContain(`lastSeq=${lastSeq}`)
+    // ① 重连 URL 含 cursor=K（差量语义的显式形态；序号按字符串原样带回）
+    const url = conversationStreamUrl(API_BASE, sid, { cursor: lastSeq, expectedRunId: runId })
+    expect(url).toContain(`cursor=${lastSeq}`)
+    expect(url).toContain(`expectedRunId=${encodeURIComponent(runId)}`)
 
-    // ② 续收至终帧：只补 seq > K，且拼起来逐字等于全量正文
-    const replay = parseSse(await (await aiFetch(url)).text())
+    // ② 续收至终帧：会话事件流从 cursor=K 只补 eventSeq > K，拼起来逐字等于全量正文
+    const stream = openConversationStream(API_BASE, sid, {
+      cursor: lastSeq,
+      expectedRunId: runId,
+      timeoutMs: 60_000
+    })
+    const replay = (await stream.done).frames as SseFrame[]
     expect(replay.length).toBeGreaterThan(0)
     for (const frame of replay) {
       if (typeof frame.seq === 'string') expect(BigInt(frame.seq) > BigInt(lastSeq)).toBe(true)
@@ -381,7 +394,7 @@ test.describe('@stub S 流式稳定', () => {
    * S-08 usage 末帧去重（网关 repeat 形态）：pill / done.usage / `/context` 三方同值。
    * 桩 `usage-shape=repeat` 让每个分片都挂同一份 usage（旧缺陷：逐帧累加放大）。
    */
-  test('E2E-S08 usage 三方一致：圆环 ↔ done.usage ↔ /context 同值（repeat 形态不放大）', async ({ page, request }) => {
+  test('E2E-S08 usage 去重与 /context 估算口径一致（repeat 形态不放大）', async ({ page, request }) => {
     const chat = captureChat(page)
     await openApp(page)
     await sendMessage(page, P('turn-text usage-shape=repeat S08'))
@@ -400,17 +413,21 @@ test.describe('@stub S 流式稳定', () => {
       usedTokens: number
       limitTokens: number | null
       percent: number | null
+      source?: string
+      estimated?: boolean
       breakdown: Array<{ key: string; tokens: number }>
     }
 
-    // ① 逐值相等：本轮 prompt 真值（repeat 形态 4321 不得被 8 个分片累加放大）
-    expect(usage.promptTokens).toBe(context.usedTokens)
-    expect(doneContext.usedTokens).toBe(context.usedTokens)
+    // ① 本轮 usage 真值（repeat 形态 4321 不得被 8 个分片累加放大）；done.context 与 usage 同源
+    expect(usage.promptTokens).toBe(4321)
+    expect(doneContext.usedTokens).toBe(usage.promptTokens)
     expect(doneContext.limitTokens).toBe(context.limitTokens)
     expect(usage.totalTokens).toBe(usage.promptTokens + usage.completionTokens)
     // ② 采集帧数 > 1 且值仍是单份（去重的直接证据）
     expect(Number(usage.frames)).toBeGreaterThan(1)
-    expect(usage.promptTokens).toBe(4321)
+    // ②' B7 /context 是 B1 投影估算（不是本轮 usage 账单），字段口径如实标注
+    expect(context.source).toBe('estimate')
+    expect(context.estimated).toBe(true)
 
     // ③ 圆环与端点同值：唯一读数是一行自定义 tooltip（native title 已退场，点击不展开）
     const pill = page.locator('[data-testid="context-pill"]')
@@ -445,11 +462,11 @@ test.describe('@stub S 流式稳定', () => {
    *
    * <p>字节口径：`captureChat` 走 Playwright 的 `response.text()`，对 SSE 响应用的是浏览器侧的
    * 缺省字符集解码（非 UTF-8），把它拿来量 UTF-8 字节会把中文放大（假超限）。因此**字节上限**
-   * 与**原文长度**都从归档原文量：`GET /api/ai/events/{runId}` 由 Node 侧按 UTF-8 取字节，
-   * 与 `SseChatEmitter` 的 `payloadBytes = objectMapper.writeValueAsBytes(frame)` 同一口径；
-   * 实时流只用来对齐帧集（seq/type 逐位相同）与"UI 画出了收到的每一片"。
+   * 与**原文长度**都从会话事件归档量：`GET /api/ai/conversations/{id}/events`（分页聚合）由
+   * Node 侧按 UTF-8 量每条 ConversationDelta 的整帧 JSON；
+   * 实时流只用来对齐非终态帧集（seq/type 逐位相同）与"UI 画出了收到的每一片"。
    */
-  test('E2E-S13 百 KB 大帧：同 messageId 跨帧分片、每帧合法且 ≤64KB、正文完整、前端零解析异常', async ({ page, request }) => {
+  test('E2E-S13 百 KB 大帧：同 messageId 跨帧分片、每帧合法且 ≤64KB、正文完整、前端零解析异常', async ({ page }) => {
     const consoleErrors: string[] = []
     page.on('console', (message) => {
       if (message.type() === 'error') consoleErrors.push(message.text())
@@ -464,32 +481,28 @@ test.describe('@stub S 流式稳定', () => {
     const runId = String(live.find((frame) => frame.type === 'start')?.runId ?? '')
     expect(runId).not.toBe('')
 
-    // ① 归档原文（Node 侧 UTF-8）：每帧整帧 JSON 的字节数 ≤ 单帧上限（判定含全部字段/转义）。
-    const archivedRaw = (await (await request.get(
-      `${API_BASE}/api/ai/events/${runId}`,
-      aiRequestOptions(`/api/ai/events/${runId}`)
-    )).body()).toString('utf8')
-    const archivedPayloads = archivedRaw
-      .split(/\r?\n/)
-      .filter((line) => line.startsWith('data:'))
-      .map((line) => line.slice(5).trim())
-      .filter((payload) => payload.startsWith('{'))
+    // ① 归档（会话事件分页聚合，Node 侧 UTF-8）：每帧整帧 JSON 的字节数 ≤ 单帧上限。
+    const sid = conversationIdOfRunId(runId)
+    const { replay, frames: archivedAll } = await conversationReplayFrames(API_BASE, sid, { limit: 500 })
+    expect(replay.status).toBe('OK')
     const maxFrameBytes = 64 * 1024
-    const oversized = archivedPayloads
-      .map((payload) => Buffer.byteLength(payload, 'utf8'))
+    const oversized = replay.events
+      .map((event) => Buffer.byteLength(JSON.stringify(event), 'utf8'))
       .filter((bytes) => bytes > maxFrameBytes)
     expect(oversized).toEqual([])
 
-    // ② 每帧都是合法 JSON（逐行 JSON.parse；任何一帧被字节级腰斩都会在这里抛）。
-    const archived = archivedPayloads
-      .map((payload) => JSON.parse(payload) as { type: string; messageId?: unknown; [key: string]: unknown })
-      .filter((frame) => frame.type !== 'heartbeat')
+    // ② 每帧都是合法 JSON（解析已在回放页 JSON 解析时逐条校验，任何腰斩都会失败）。
+    const archived = archivedAll.filter((frame) => frame.type !== 'heartbeat')
     expect(archived.length).toBeGreaterThan(0)
 
-    // ③ 实时 == 归档：同一帧集（seq/type 逐位相同）⇒ 分片在实时通道没有丢帧、没有重发。
-    const shape = (frames: Array<{ type: string; [key: string]: unknown }>) =>
-      frames.map((frame) => `${frame.type}#${String(frame.seq)}`)
+    // ③ 实时 == 归档（非终态业务帧）：同一帧集（seq/type 逐位相同）⇒ 分片没有丢帧/重发。
+    //    终态在 /chat 用 localSeq、在归档用会话 eventSeq，故终态单独按语义计数。
+    const terminalTypes = new Set(['done', 'error'])
+    const shape = (frames: SseFrame[]) =>
+      frames.filter((frame) => !terminalTypes.has(frame.type)).map((frame) => `${frame.type}#${String(frame.seq)}`)
     expect(shape(live)).toEqual(shape(archived))
+    expect(countType(archived, 'done')).toBe(1)
+    expect(countType(live, 'done')).toBe(1)
 
     // ④ 正文走"同一 messageId 的多帧 delta"：至少 2 片、messageId 唯一、无任何截断标记。
     const deltas = archived.filter((frame) => frame.type === 'delta')
@@ -690,9 +703,9 @@ test.describe('@stub R 刷新恢复', () => {
    * R-04 刷新后立刻发新消息 → 409 收敛：幻影气泡回收、草稿只留 1 份、提示只 1 条、
    * 409 载荷只带恢复所需的 runId，不重复返回 reattach 路径。
    *
-   * 复现面 = 蓝本原话「刷新后 1s 内发送」：真 reload 后把恢复请求（history / runs/current）
-   * 延迟 2.5s，发送抢先到达后端 ⇒ 必得 409。这是同一页签内的真实竞态，不靠第二个页签
-   * （第二页签会因页签所有权切到新会话，那是 M 域口径）。
+   * 复现面 = 蓝本原话「刷新后 1s 内发送」：真 reload 后把恢复请求（history +
+   * conversation snapshot）延迟 2.5s，发送抢先到达后端 ⇒ 必得 409。这是同一页签内的真实竞态，
+   * 不靠第二个页签（第二页签会因页签所有权切到新会话，那是 M 域口径）。
    */
   test('E2E-R04 刷新后抢发：409 只有 runId，零幻影气泡，提示与草稿各 1 份', async ({ page, request }) => {
     await openApp(page)
@@ -705,7 +718,7 @@ test.describe('@stub R 刷新恢复', () => {
       await new Promise((done) => setTimeout(done, 2_500))
       await route.continue()
     })
-    await page.route('**/api/ai/runs/current**', async (route) => {
+    await page.route('**/api/ai/conversations/**/snapshot', async (route) => {
       await new Promise((done) => setTimeout(done, 2_500))
       await route.continue()
     })
@@ -763,7 +776,9 @@ test.describe('@stub R 刷新恢复', () => {
     const bubblesBefore = await page.locator('[data-testid^="msg-bubble-"]').count()
     const reconnects: string[] = []
     page.on('request', (request_) => {
-      if (request_.url().includes('/api/ai/events/')) reconnects.push(request_.url())
+      if (request_.url().includes('/api/ai/conversations/') && request_.url().includes('/stream')) {
+        reconnects.push(request_.url())
+      }
     })
 
     await page.reload({ waitUntil: 'domcontentloaded' })
@@ -780,11 +795,14 @@ test.describe('@stub R 刷新恢复', () => {
     expect(current.found).toBe(true)
     expect(String(current.snapshotStatus)).toBe('SUSPENDED')
 
-    // ③ 监听必须早于刷新，才能包含第一条恢复连接。22s 覆盖四次重试的最大退避总长，
-    //    期间只允许一次增量恢复；正常挂起收流不得弹重试或"结果可能不完整"假警报。
+    // ③ 监听必须早于刷新，才能包含第一条恢复连接。22s 覆盖重连最大退避总长，
+    //    期间只允许一次会话事件流恢复；正常挂起收流不得弹重试或"结果可能不完整"假警报。
     await page.waitForTimeout(22_000)
     expect(reconnects).toHaveLength(1)
-    expect(reconnects[0]).toContain(`lastSeq=${current.archiveMaxSeq}`)
+    expect(reconnects[0]).toContain('cursor=')
+    expect(reconnects[0]).toContain(`cursor=${current.coveredSeq}`)
+    expect(reconnects[0]).toContain('expectedVersion=')
+    expect(reconnects[0]).toContain(`expectedRunId=${encodeURIComponent(String(current.runId ?? ''))}`)
     await expect(page.locator('[data-testid="notice-bar"]')).toHaveCount(0)
 
     // ④ 批准后本轮真跑完（拒绝路径已在批① H-02 覆盖，这里走批准）
@@ -1049,7 +1067,7 @@ test.describe('@stub R 刷新恢复', () => {
       .filter((row) => row.key !== 'free')
       .reduce((sum, row) => sum + row.tokens, 0)
     expect(usedSum).toBe(context.usedTokens)
-    expect(['none', 'soft', 'hard']).toContain(context.compaction.level)
+    expect(['none', 'ACTIVE']).toContain(context.compaction.level)
   })
 })
 
@@ -1347,7 +1365,7 @@ test.describe('@stub P 手工停止', () => {
   })
 
   /**
-   * P-14 停止后台账一致：`/runs/{runId}`、`/pending/{runId}`、`/runs/current`、`/history` 四者同向。
+   * P-14 停止后台账一致：`/runs/{runId}`、`/pending/{runId}`、会话 Snapshot（adapt runCurrent）、`/history` 四者同向。
    */
   test('E2E-P14 停止后台账四者同向：run/pending/current/history 都是取消终态', async ({ page, request }) => {
     const taskId = await createPublishableImportTask(request)

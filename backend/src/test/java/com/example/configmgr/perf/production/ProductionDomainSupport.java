@@ -5,8 +5,12 @@ import java.time.Duration;
 import java.util.List;
 import java.util.function.BooleanSupplier;
 
+import com.example.configmgr.ai.fact.ConversationFactStore;
 import com.example.configmgr.ai.run.CancellationRegistry;
+import com.example.configmgr.ai.run.ClaimCoordinator;
 import com.example.configmgr.ai.run.LeaseService;
+import com.example.configmgr.ai.run.RedisConversationEventStore;
+import com.example.configmgr.ai.run.RunIds;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.perf.redis.Manifest;
@@ -15,7 +19,7 @@ final class ProductionDomainSupport {
 
 	private static final List<String> RUN_KEY_PREFIXES = List.of("ai:run:", "ai:runstate:", "ai:pending:", "ai:claim:",
 			"ai:ledger:", "ai:idem:", "ai:seq:", "ai:xevents:", "ai:lease:run:", "ai:fence:run:", "ai:req:",
-			"ai:decided:", "ai:lease:epoch:", "ai:xack:", "ai:xtrim:");
+			"ai:decided:", "ai:lease:epoch:", "ai:xack:", "ai:xtrim:", CancellationRegistry.CANCEL_PREFIX);
 
 	private ProductionDomainSupport() {
 	}
@@ -27,7 +31,46 @@ final class ProductionDomainSupport {
 		for (String prefix : RUN_KEY_PREFIXES) {
 			support.own(dataset, RunStore.runScopedKey(prefix, runId));
 		}
-		support.own(dataset, RunStore.runScopedKey(CancellationRegistry.CANCEL_PREFIX, runId));
+		String conversationId = RunIds.conversationIdOf(runId);
+		support.own(dataset, RedisConversationEventStore.ackKey(conversationId, runId));
+		support.own(dataset, RedisConversationEventStore.terminalAttemptKey(conversationId, runId));
+		support.own(dataset, RedisConversationEventStore.terminalReceiptKey(conversationId, runId));
+	}
+
+	static void ownConversation(ProductionSupport support, Manifest.Dataset dataset, String conversationId) {
+		for (String key : List.of(
+				ConversationFactStore.metaKey(conversationId),
+				ConversationFactStore.turnsKey(conversationId),
+				ConversationFactStore.summaryKey(conversationId),
+				ConversationFactStore.feedbackKey(conversationId),
+				ConversationFactStore.pendingKey(conversationId),
+				ConversationFactStore.artifactRefsKey(conversationId),
+				ConversationFactStore.guardKey(conversationId),
+				ConversationFactStore.throttleKey(conversationId),
+				ConversationFactStore.compactionLeaseKey(conversationId),
+				ConversationFactStore.compactionLeaseFenceKey(conversationId),
+				LeaseService.epochKeyFor(ConversationFactStore.compactionLeaseKey(conversationId)),
+				ClaimCoordinator.claimKey(conversationId),
+				ClaimCoordinator.claimFenceKey(conversationId),
+				ClaimCoordinator.claimEpochKey(conversationId),
+				RedisConversationEventStore.eventsKey(conversationId),
+				RedisConversationEventStore.snapshotKey(conversationId),
+				RedisConversationEventStore.eventTrimKey(conversationId))) {
+			support.own(dataset, key);
+		}
+	}
+
+	static void ownTurn(ProductionSupport support, Manifest.Dataset dataset, String conversationId, String turnId) {
+		support.own(dataset, ConversationFactStore.turnKey(conversationId, turnId));
+	}
+
+	static void ownSessionIndexes(ProductionSupport support, Manifest.Dataset dataset, RunStore store,
+			String sessionId) {
+		support.identity(() -> {
+			support.own(dataset, store.sessionRunsKey(sessionId));
+			support.own(dataset, store.sessionActiveKey(sessionId));
+			support.own(dataset, store.sessionCurrentKey(sessionId));
+		});
 	}
 
 	static RunSnapshot snapshot(ProductionSupport support, Manifest.Dataset dataset, String runId, String status) {

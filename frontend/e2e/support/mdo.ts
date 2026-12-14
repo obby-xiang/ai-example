@@ -3,13 +3,20 @@
  *
  * 只读复用 `support/helpers.ts` 的公共面 + harness 的环境变量口径，**不改任何既有文件**。
  * 两实例拓扑（M 域的地基）：harness 的后端 A（有 key + 桩上游）与后端 B（无 key 的降级面）。
- * B 虽无模型，但 `/api/ai/events/{runId}`、`/api/ai/runs/{runId}`、`/api/ai/confirm`、
- * `/api/ai/frontend-tool-result`、`/api/ai/cancel/{runId}` 都不查可用性 —— 决策/读面因此可以
+ * B 虽无模型，但 `/api/ai/conversations/{id}/events|stream`、`/api/ai/runs/{runId}`、
+ * `/api/ai/confirm`、`/api/ai/frontend-tool-result`、`/api/ai/cancel/{runId}` 都不查可用性 —— 决策/读面因此可以
  * 真的落在**另一个 JVM** 上；只要两实例共用同一个 Redis DB，它们看到的就是同一份轮次台账。
  * 本域因此用 `E2E_REDIS_DB == E2E_REDIS_DB_DEGRADED` 跑（见 15-mdo 的启动命令）。
  */
 import { expect, type APIRequestContext } from '@playwright/test'
 import { aiFetch, aiRequestOptions, pageIdentity, pageSessionId } from './ai-identity'
+import {
+  conversationFrames,
+  conversationIdOfRunId,
+  confirmCard,
+  openConversationStream,
+  submitFrontendToolResult
+} from './conversation'
 
 function baseOf(rawBase: string | undefined, portVar: string, fallback: string): string {
   if (rawBase !== undefined && rawBase !== '') return rawBase
@@ -73,21 +80,39 @@ export async function postChat(
   return { status: res.status, headers, frames: parseSse(text), text }
 }
 
-/** 归档/回放通道整轮读取（终态轮次读完即收尾）。 */
-export async function eventsRaw(runId: string, lastSeq?: string, base = API): Promise<string> {
-  const suffix = lastSeqQuery(lastSeq)
-  const res = await aiFetch(`${base}/api/ai/events/${encodeURIComponent(runId)}${suffix}`, {
-    signal: AbortSignal.timeout(60_000)
-  })
-  return res.text()
-}
-
+/**
+ * 会话事件回放整轮读取（按 cursor 分页聚合到 highSeq；cursor 为十进制序号字符串）。
+ * 返回语义帧（type=kind / seq=eventSeq），供既有断言直接复用。
+ */
 export async function eventsFrames(
   runId: string,
-  lastSeq?: string,
+  cursor?: string,
   base = API
 ): Promise<SseFrame[]> {
-  return parseSse(await eventsRaw(runId, lastSeq, base))
+  const frames = await conversationFrames(base, conversationIdOfRunId(runId), {
+    cursor: cursor ?? '0',
+    limit: 500
+  })
+  return frames.filter((frame) => frame.type !== 'heartbeat')
+}
+
+/** 以流式方式订阅会话事件流（GET /conversations/{id}/stream?cursor=…）。 */
+export function openConversationSse(
+  conversationId: string,
+  options: { base?: string; cursor?: string; expectedVersion?: string; expectedRunId?: string; timeoutMs?: number } = {}
+): LiveStream {
+  const handle = openConversationStream(options.base ?? API, conversationId, {
+    cursor: options.cursor ?? '0',
+    expectedVersion: options.expectedVersion,
+    expectedRunId: options.expectedRunId,
+    timeoutMs: options.timeoutMs ?? 120_000
+  })
+  const done = handle.done.then((result) => result.frames as SseFrame[])
+  return {
+    frames: handle.frames as SseFrame[],
+    done,
+    close: handle.close
+  }
 }
 
 export interface LiveStream {
@@ -206,13 +231,6 @@ export function seqs(frames: SseFrame[]): string[] {
   return frames
     .filter((frame) => typeof frame.seq === 'string' && /^\d+$/.test(frame.seq))
     .map((frame) => frame.seq as string)
-}
-
-/** {@code ?lastSeq=} 查询段：只接受十进制字符串，避免 Number/Math.floor 改写线上序号。 */
-function lastSeqQuery(lastSeq?: string): string {
-  if (lastSeq === undefined) return ''
-  if (!/^\d+$/.test(lastSeq)) throw new Error(`lastSeq 必须是十进制字符串，实得 ${lastSeq}`)
-  return `?lastSeq=${lastSeq}`
 }
 
 export async function waitFor(
@@ -350,7 +368,7 @@ export async function activeRunId(page: import('@playwright/test').Page): Promis
   return null
 }
 
-/** 确认门/前端工具的决策（可直打任一实例 —— 这是 M-02 的跨实例面）。 */
+/** 确认门决策（B3d 版本化）：从会话快照取 cardId/version，按 approval 映射 APPROVE/REJECT。 */
 export async function confirmOn(
   base: string,
   runId: string,
@@ -358,13 +376,15 @@ export async function confirmOn(
   approved: boolean,
   reason?: string
 ): Promise<{ status: number; body: Record<string, unknown> }> {
-  const res = await aiFetch(`${base}/api/ai/confirm`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ runId, toolCallId, approved, reason: reason ?? null })
+  const result = await confirmCard({
+    base,
+    conversationId: conversationIdOfRunId(runId),
+    runId,
+    toolCallId,
+    decision: approved ? 'APPROVE' : 'REJECT',
+    reason
   })
-  const text = await res.text()
-  return { status: res.status, body: safeJson(text) }
+  return { status: result.status, body: result.body }
 }
 
 export async function frontendResultOn(
@@ -374,13 +394,8 @@ export async function frontendResultOn(
   result: string,
   extra: Record<string, unknown> = {}
 ): Promise<{ status: number; body: Record<string, unknown> }> {
-  const res = await aiFetch(`${base}/api/ai/frontend-tool-result`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ runId, toolCallId, result, ...extra })
-  })
-  const text = await res.text()
-  return { status: res.status, body: safeJson(text) }
+  const response = await submitFrontendToolResult(base, { runId, toolCallId, result, ...extra })
+  return { status: response.status, body: response.body }
 }
 
 export async function cancelOn(base: string, runId: string): Promise<{ status: number; body: Record<string, unknown> }> {

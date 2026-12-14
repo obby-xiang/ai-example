@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  B23L1 批① 双实例 harness（8081 / 8082 共享同一 Redis + 桩上游 18399）。
+  B23L1 双实例 harness（8081 / 8082 共享同一 Redis + 桩上游 18399）：新会话协议迁移版。
 
 .DESCRIPTION
   只交付、不自动运行：脚本自己负责"起 / 等 / 收"，但**本批施工不执行它**——
@@ -10,25 +10,41 @@
     · 桩上游  scripts/ci/stub-upstream.mjs（18399，零密钥确定性）
     · 实例 A   java -jar config-mgr.jar --server.port=8081（独立 H2 文件，避免文件锁冲突）
     · 实例 B   java -jar config-mgr.jar --server.port=8082（同上）
-    · 两者共享 spring.data.redis.*（事件日志 ai:xevents: / 唤醒 ai:wake: 都在 Redis 上）
+    · 两者共享 spring.data.redis.*：会话事件 Stream（ai:v1:{c:<cid>}:events）、会话快照、
+      会话槽 run 键族（{c:<cid>}:<runId>）与续跑租约都在 Redis 上。
 
-  用例面（默认 = 批① 三条 + 批② 三条 + 批③ 两条）：
-    · reattach-full-replay   一轮在 A 跑完，B 侧从 0 回放得到逐帧同序同号（连接层无状态）
-    · reattach-diff          同一轮在 B 侧用 ?lastSeq 只拿到差量，不重不漏
-    · suspend-reattach-wake  A 挂起 → B 侧重挂 → 在 A 批准确认 → 续跑帧经 ai:wake: 扇出到 B 的连接
-    · suspend-decision       A 挂起 → 决策打 B（A 的等待方持租）→ 续跑只发生一次，双实例都能重挂到终帧
+  新协议口径：
+    · 实时/重挂统一走 GET /api/ai/conversations/{cid}/stream?cursor=…（ConversationDelta：
+      kind/eventSeq/version/runId/payload，响应头 X-High-Seq）；回放走
+      GET /api/ai/conversations/{cid}/events?cursor=…（ReplayPage），快照走
+      GET /api/ai/conversations/{cid}/snapshot（activeRunId/runStatus/pendingCards/coveredSeq）。
+    · 确认统一走 v2 POST /api/ai/confirm：{conversationId,runId,cardId,decision,expectedVersion,reason}；
+      响应 {outcome,code,conversationId,runId,newRunId,cardId,cardStatus}，APPROVED=202，
+      REJECTED/CANCELLED/ALREADY_SETTLED=200，VERSION_MISMATCH/STALE_CARD/CLAIM_HELD=409。
+    · 前端工具 claim/result 走 /api/ai/frontend-tool-claim 与 /api/ai/frontend-tool-result。
+
+  用例面（默认 = 原批①②③迁移七条 + 取消 + 前端工具）：
+    · reattach-full-replay   一轮在 A 跑完，B 侧从 cursor=0 全量回放得到同序连续 eventSeq
+    · reattach-diff          B 侧用 cursor=$cut 只拿到差量，不重不漏
+    · suspend-reattach-wake  A 挂起 → B 侧挂会话流 cursor=coveredSeq → 在 A 确认 v2 → 新 run 终态扇出到 B
+    · suspend-decision       A 挂起 → 决策打 B → 续跑只发生一次，双实例都能重挂到终态
     · resource-lock          同 task 双 start_export 竞态：恰一个执行、恰一个 blocked/RESOURCE_LOCKED
                               未开 -SharedDb 时走 H3 确定性预置锁变体（不依赖共享 H2）
-    · idempotency            同一 runId+toolCallId 二次决策 → 409 DUPLICATE，台账/执行仍恰一次
-    · instance-kill          A 挂起后杀真 A → 决策打 B → 租约过期后 B 接管续跑（台账 executedBy=B）
+    · idempotency            同一卡二次决策 → ALREADY_SETTLED（200，或并发期 CLAIM_HELD/VERSION_MISMATCH），台账/执行仍恰一次
+    · instance-kill          A 挂起后杀真 A → 决策打 B → 新会话流终态 + 台账/零重复证据
+    · cancel-versioned       确认 v2 CANCEL：200 CANCELLED、终态落会话流、快照收敛、零执行
+    · frontend-claim-result  前端工具请求 → claim（WON/LOST/STALE 契约分支）→ result 回灌 →
+                              重复回灌 409 DUPLICATE → 会话流终态恰一次
 
   非默认可选用例（显式 -Cases 指定）：
-    · suspend-decision-concurrent  同一 runId/toolCallId 双路并发决策（恰一个 200、一个 409）
-    · lease-scripts                真 Redis 租约脚本冒烟（ACQUIRE/RENEW/FENCED-SET/RELEASE；
-                                   会 kill instance-a，须排在最后或单独跑）
-    · rate-limit-shared           防护批③：A 侧 11 次 + B 侧 10 次（同一 sessionId）→ 第 21 次 429。
-                                   证据面 = "限流计数在 Redis 上跨实例共享"，进程内计数会放行第 21 次。
-                                   探针用超长 message（裁决 I2：超长也占额度）⇒ 不必真跑 21 轮模型。
+    · suspend-decision-concurrent  同一 runId/cardId/expectedVersion 双路并发确认（恰一胜）
+    · lease-scripts                新键族/事件流/meta.eventSeq/req 位/确认 v2 版本冲突/fence+RELEASE；
+                                   会 kill instance-a，须排在最后或单独跑
+    · controlled-rollout           受控生命周期编排：启动/优雅关闭/崩溃接管/滚动替换/扩缩容/配置金丝雀/回滚，
+                                   每阶段写结构化证据到 $ArtifactDir/controlled-rollout-evidence.json；
+                                   需 -SharedDb 且仅操作本脚本启动的隔离 PID。
+                                   真实旧版本回滚必须同时显式提供 -OldJar 与 -OldJarSha256；
+                                   仅当前 jar 时 rollback 阶段明确为 NOT_RUN，整个用例不计 PASS。
 
 .PARAMETER SharedDb
   两实例共享同一 H2 文件（绝对路径 + AUTO_SERVER=TRUE + DB_CLOSE_DELAY=-1）：
@@ -43,15 +59,20 @@
   用例跑完不杀进程（默认会收掉本脚本起来的全部子进程）。
 
 .PARAMETER Cases
-  逗号分隔的用例名；缺省跑批①+②+③ 七条（instance-kill 会杀 A，恒为最后一条）。
+  逗号分隔的用例名；缺省会杀 A 的 instance-kill 排在最后。controlled-rollout 需显式指定且依赖 -SharedDb。
 
 .PARAMETER WakeReadyTimeoutSec
   B 侧重挂长连接的"订阅就绪"等待上限（秒，默认 30）：后台作业建立连接后写哨兵
   `wake-B.ready.<runId>`，主线程轮询哨兵而不是硬等；超时判 FAIL（B 侧 SSE 订阅未就绪）。
 
 .PARAMETER KillTakeoverTimeoutSec
-  instance-kill / lease-scripts 里"杀 A 后等 B 接管"的预算（秒，默认 90）：
-  决策落库后租约 TTL（30s）未过期时首跳允许 LEASE_HELD_ELSEWHERE，等租约过期 + 延迟重试接管。
+  instance-kill / lease-scripts 里"杀 A 后 B 确认 v2 接管并等到新 run 终态"的预算（秒，默认 90）。
+
+.PARAMETER OldJar
+  controlled-rollout 真实回滚阶段要启动的旧版本 jar 路径；未提供时 rollback 阶段记录 NOT_RUN 且不计 PASS。
+
+.PARAMETER OldJarSha256
+  旧版本 jar 的期望 SHA-256（与 -OldJar 成对必填）；启动前校验实际哈希完全一致。
 
 .EXAMPLE
   powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/b23l1-dual-instance.ps1 `
@@ -63,14 +84,19 @@ param(
     [string]$Jar = 'backend/target/config-mgr.jar',
     [int]$PortA = 8081,
     [int]$PortB = 8082,
+    [int]$PortC = 8083,
+    [int]$PortD = 8084,
     [int]$StubPort = 18399,
     [string]$RedisHost = '127.0.0.1',
     [int]$RedisPort = 6379,
     [string]$ArtifactDir = '',
-    [string]$Cases = 'reattach-full-replay,reattach-diff,suspend-reattach-wake,suspend-decision,resource-lock,idempotency,instance-kill',
+    [string]$Cases = 'reattach-full-replay,reattach-diff,suspend-reattach-wake,suspend-decision,resource-lock,idempotency,cancel-versioned,frontend-claim-result,instance-kill',
     [int]$HealthTimeoutSec = 120,
     [int]$WakeReadyTimeoutSec = 30,
     [int]$KillTakeoverTimeoutSec = 90,
+    [int]$GracefulShutdownTimeoutSec = 25,
+    [string]$OldJar = '',
+    [string]$OldJarSha256 = '',
     # 批③：两实例共享同一 H2 文件（AUTO_SERVER=TRUE），用于跨实例同 taskId 的资源锁用例。
     # 关（默认）时 resource-lock 走"确定性预置锁（H3）"变体，不依赖共享库。
     [switch]$SharedDb,
@@ -107,8 +133,7 @@ $script:http.Timeout = [TimeSpan]::FromMinutes(3)
 # 与后端 TenantIdentityFilter 同一分界：/api/ai 下的**对话数据面**缺头即 400；排除面只有
 #   · 精确路径 health / tools / tenants（子路径不排除）
 #   · 模型配置子树 providers / models / settings
-# `startup-resume` 的读取与 `POST startup-resume/scan` **在数据面内**（只处理当前身份的轮次，
-# 漏带头 400），因此本脚本对它们照常加身份头；"scan" 不是可以裸调用的运维面。
+# 会话快照/会话流/events/confirm/frontend-tool-* 均在数据面内（缺头 400），本脚本统一加身份头。
 # 业务数据（/api/tasks、select-defs…）与模型配置**不做租户隔离**，本脚本也不给它们加身份头。
 $script:AiTenantId = 1
 $script:AiUserId = 101
@@ -127,11 +152,30 @@ function Test-AiDataPath([string]$path) {
     return $true
 }
 
-# run 级键的 hash tag：租户任务 2 起<b>同时含身份与 runId</b>（`{<tenant>:<user>:run:<runId>}`）。
-# harness 的每个 AI 请求都带身份，故直接取证时也必须用带身份的 tag —— 否则读到的是
-# legacy 命名空间里不存在的键（表现为"取号未落"之类的假红），或误判同槽。
-function Get-RunTag($runId) {
-    return '{' + $script:AiTenantId + ':' + $script:AiUserId + ':run:' + $runId + '}'
+# 新协议：runId 自描述 `<conversationId>.<canonical-lowercase-uuid>`，会话槽 tag = `{c:<escaped-cid>}`。
+# run 级键 = `<prefix>{c:<escaped-cid>}:<runId>`；会话事实/事件键 = `ai:v1:{c:<escaped-cid>}:...`。
+# 转义与后端 SessionKeyCodec 一致：%→%25、{→%7B、}→%7D（顺序不可反）。
+function Get-EscapedConversationId([string]$conversationId) {
+    return $conversationId.Replace('%', '%25').Replace('{', '%7B').Replace('}', '%7D')
+}
+
+function Get-ConversationIdFromRunId([string]$runId) {
+    $idx = $runId.LastIndexOf('.')
+    if ($idx -le 0) { throw "runId 不是自描述形态 <conversationId>.<uuid>：$runId" }
+    return $runId.Substring(0, $idx)
+}
+
+function Get-SessionTag([string]$conversationId) {
+    return '{c:' + (Get-EscapedConversationId $conversationId) + '}'
+}
+
+function Get-SessionKeyBase([string]$conversationId) {
+    return 'ai:v1:' + (Get-SessionTag $conversationId)
+}
+
+function Get-RunTag([string]$runId) {
+    $cid = Get-ConversationIdFromRunId $runId
+    return (Get-SessionTag $cid) + ':' + $runId
 }
 
 function Add-AiIdentityHeaders($req) {
@@ -198,7 +242,7 @@ function Assert-PortFree($port, $what) {
     }
 }
 
-# 共享 Redis 是双实例的前提（事件日志 ai:xevents: / 唤醒 ai:wake: 都在 Redis 上）。
+# 共享 Redis 是双实例的前提（会话事件 Stream / 会话快照 / 会话槽 run 键族 / 续跑租约都在 Redis 上）。
 # harness 不自起 Redis：不可达就早 FAIL，而不是让两个实例各空转 120s 后报"实例未就绪"的误导文案。
 function Assert-RedisReachable($hostName, $port) {
     $client = New-Object System.Net.Sockets.TcpClient
@@ -279,33 +323,14 @@ function Stop-Children {
     $script:children.Clear()
 }
 
-# 按 name 精确杀单个子进程（instance-kill / lease-scripts 用）：
-# kill 前比对活进程的 StartTime（复审 M6：PID 复用时不误杀无关进程）；杀完从列表移除，finally 不再二次杀。
-function Stop-Child($name) {
-    $target = $null
+function Find-Child($name) {
     foreach ($child in $script:children) {
-        if ($child.name -eq $name) { $target = $child; break }
+        if ($child.name -eq $name) { return $child }
     }
-    if ($null -eq $target) {
-        throw "Stop-Child：未找到名为 $name 的子进程（-NoStart 或已被收掉）"
-    }
-    $proc = $target.proc
-    try {
-        if ($proc -and -not $proc.HasExited) {
-            $live = Get-Process -Id $proc.Id -ErrorAction SilentlyContinue
-            if ($null -eq $live) {
-                Say ("  跳过 " + $name + "（pid " + $proc.Id + "）：进程已退出")
-            } elseif ($live.StartTime -ne $proc.StartTime) {
-                Say ("  跳过 " + $name + "（pid " + $proc.Id + "）：PID 已被复用，拒绝误杀")
-            } else {
-                Say ("  按名停止 " + $name + "（pid " + $proc.Id + "）")
-                & taskkill.exe /PID $proc.Id /T /F 2>$null | Out-Null
-                try { if (-not $proc.HasExited) { $proc.Kill() } } catch { }
-            }
-        }
-    } catch { }
-    Remove-ChildResources $target
-    # ArrayList.Remove 对引用类型走引用相等；这里仍用重建列表，避免任何哈希相等语义的意外。
+    return $null
+}
+
+function Remove-ChildFromList($target) {
     $remaining = New-Object System.Collections.ArrayList
     foreach ($child in $script:children) {
         if (-not [object]::ReferenceEquals($child, $target)) { $remaining.Add($child) | Out-Null }
@@ -313,9 +338,112 @@ function Stop-Child($name) {
     $script:children = $remaining
 }
 
+# 按 name 精确杀单个子进程（instance-kill / lease-scripts / crash-takeover 用）：
+# 只动本脚本 Start-Child 记录在册的 PID，并比对活进程 StartTime（PID 复用时不误杀无关进程）；
+# 杀完从列表移除，finally 不再二次杀。
+function Stop-Child($name) {
+    $target = Find-Child $name
+    if ($null -eq $target) {
+        throw "Stop-Child：未找到名为 $name 的子进程（-NoStart 或已被收掉）"
+    }
+    $proc = $target.proc
+    $pidValue = $null
+    try {
+        if ($proc) { $pidValue = $proc.Id }
+        if ($proc -and -not $proc.HasExited) {
+            $live = Get-Process -Id $proc.Id -ErrorAction SilentlyContinue
+            if ($null -eq $live) {
+                Say ("  跳过 " + $name + "（pid " + $proc.Id + "）：进程已退出")
+            } elseif ($live.StartTime -ne $proc.StartTime) {
+                Say ("  跳过 " + $name + "（pid " + $proc.Id + "）：PID 已被复用，拒绝误杀")
+            } else {
+                Say ("  按名强杀 " + $name + "（pid " + $proc.Id + "）")
+                & taskkill.exe /PID $proc.Id /T /F 2>$null | Out-Null
+                try { if (-not $proc.HasExited) { $proc.Kill() } } catch { }
+            }
+        }
+    } catch { }
+    Remove-ChildResources $target
+    Remove-ChildFromList $target
+}
+
+# 受控优雅关闭：只对本脚本启动并记录在册的 PID 发送不带 /F 的 taskkill（让 JVM 走正常关闭路径），
+# 等待进程自行退出；超时说明优雅关闭未成立，抛错由 finally 收尾（绝不改杀其它进程或放任假绿）。
+function Stop-ChildGraceful($name, [int]$timeoutSec = 0) {
+    if ($timeoutSec -le 0) { $timeoutSec = $GracefulShutdownTimeoutSec }
+    $script:lastGracefulFailure = $null
+    $target = Find-Child $name
+    if ($null -eq $target) { throw "Stop-ChildGraceful：未找到名为 $name 的子进程" }
+    $proc = $target.proc
+    $result = @{
+        name = $name; pid = $null; startTime = $null; port = $null; instanceId = $null
+        action = 'graceful-shutdown'; graceful = $false; forced = $false; exitCode = $null
+        requestSent = $false; requestExitCode = $null; requestedAtMs = $null
+        startedAtMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(); endedAtMs = $null; waitedMs = $null
+    }
+    if ($null -eq $proc) { throw "Stop-ChildGraceful：$name 缺少已登记进程句柄" }
+    $result.pid = $proc.Id
+    try { $result.startTime = $proc.StartTime.ToString('o') } catch { }
+    $alreadyExited = $false
+    try { $alreadyExited = $proc.HasExited } catch { $alreadyExited = $true }
+    if ($alreadyExited) {
+        $existingExit = $null
+        try { $existingExit = $proc.ExitCode } catch { $existingExit = $null }
+        $result.exitCode = $existingExit
+        $script:lastGracefulFailure = $result
+        throw "Stop-ChildGraceful：$name（pid=$($proc.Id)）在调用前已退出（ExitCode=$existingExit）；拒绝记为 graceful=true"
+    }
+    $live = Get-Process -Id $proc.Id -ErrorAction SilentlyContinue
+    if ($null -eq $live) {
+        $existingExit = $null
+        try { $existingExit = $proc.ExitCode } catch { $existingExit = $null }
+        $result.exitCode = $existingExit
+        $script:lastGracefulFailure = $result
+        throw "Stop-ChildGraceful：$name（pid=$($proc.Id)）在调用前已退出（ExitCode=$existingExit）；拒绝记为 graceful=true"
+    }
+    if ($live.StartTime -ne $proc.StartTime) {
+        throw "Stop-ChildGraceful：$name 的 PID $($proc.Id) 已被复用，拒绝操作"
+    }
+    Say ("  优雅关闭 " + $name + "（pid " + $proc.Id + "，不带 /F）")
+    $taskkillExit = $null
+    try {
+        & taskkill.exe /PID $proc.Id 2>$null | Out-Null
+        $taskkillExit = $LASTEXITCODE
+    } catch {
+        throw "Stop-ChildGraceful：$name（pid=$($proc.Id)）优雅关闭请求发送失败：$($_.Exception.Message)"
+    }
+    if ($null -eq $taskkillExit -or [int]$taskkillExit -ne 0) {
+        $result.requestExitCode = $taskkillExit
+        $script:lastGracefulFailure = $result
+        throw "Stop-ChildGraceful：$name（pid=$($proc.Id)）优雅关闭请求返回 taskkill exit=$taskkillExit；未确认请求已送达，拒绝记为 graceful=true"
+    }
+    $result.requestSent = $true
+    $result.requestExitCode = [int]$taskkillExit
+    $result.requestedAtMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    $deadline = (Get-Date).AddSeconds($timeoutSec)
+    while ((Get-Date) -lt $deadline) {
+        try { if ($proc.HasExited) { break } } catch { }
+        Start-Sleep -Milliseconds 200
+    }
+    $exited = $false
+    try { $exited = $proc.HasExited } catch { $exited = $false }
+    $result.endedAtMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    $result.waitedMs = [int64]($result.endedAtMs - $result.startedAtMs)
+    if (-not $exited) {
+        $script:lastGracefulFailure = $result
+        throw ("优雅关闭超时：$name（pid=$($proc.Id)）在 $timeoutSec 秒内未自行退出；" +
+            "拒绝把强杀冒充满优雅关闭")
+    }
+    $result.graceful = $true
+    try { $result.exitCode = $proc.ExitCode } catch { }
+    Remove-ChildResources $target
+    Remove-ChildFromList $target
+    return $result
+}
+
 # 起一个后端实例（SharedDb 时两条实例的 H2 URL 相同；A 先起、健康后再起 B，
 # 让 H2 AUTO_SERVER 的服务端先就绪，降低"两边同时初始化抢文件锁"的失败率）。
-function Start-Instance($pair, $jarPath) {
+function Start-Instance($pair, $jarPath, [string[]]$extraArgs = @()) {
     $runDir = Join-Path $ArtifactDir $pair.name
     New-Item -ItemType Directory -Force -Path $runDir | Out-Null
     # SharedDb 时 URL 可能含空格：整体加引号（ProcessStartInfo.Arguments 是单串，靠引号保住一个 argv）。
@@ -324,21 +452,24 @@ function Start-Instance($pair, $jarPath) {
     } else {
         "--spring.datasource.url=jdbc:h2:file:./data/b23l1_$($pair.name);DB_CLOSE_DELAY=-1"
     }
-    $javaArgs = @(
+    $argList = @(
         '-jar', "`"$jarPath`"",
         "--server.port=$($pair.port)",
         "--spring.data.redis.host=$RedisHost",
         "--spring.data.redis.port=$RedisPort",
         $dsArg,
         '--app.job.batch-size=10'
-    ) -join ' '
+    )
+    if ($null -ne $extraArgs -and $extraArgs.Count -gt 0) { $argList += $extraArgs }
+    $javaArgs = $argList -join ' '
     $env = @{
         'AI_API_KEY' = 'b23l1-stub-placeholder'
         'AI_BASE_URL' = $StubBase
         'AI_MODEL' = 'ci-stub'
         'LOGGING_LEVEL_COM_EXAMPLE_CONFIGMGR' = 'DEBUG'
     }
-    Start-Child $pair.name 'java' $javaArgs $runDir $env | Out-Null
+    $proc = Start-Child $pair.name 'java' $javaArgs $runDir $env
+    return $proc
 }
 
 # Ctrl-C：先收干净子进程再退出（130 = 128 + SIGINT），不让 java/node 变成孤儿进程。
@@ -405,7 +536,7 @@ function Wait-Health($base, $what) {
 }
 
 # ── SSE 读取（帧原文落盘，返回帧数组） ────────────────────────────────────────
-
+# 仅用于 /api/ai/chat 的旧帧路径（type/seq）；会话流必须走严格版 Read-ConversationSse。
 function Read-Sse($base, $path, $bodyObj, [string[]]$stopOn, [int]$timeoutMs = 120000, [string]$tag = '') {
     $req = New-Object System.Net.Http.HttpRequestMessage
     $req.RequestUri = New-Object System.Uri($base + $path)
@@ -461,26 +592,307 @@ function Read-Sse($base, $path, $bodyObj, [string[]]$stopOn, [int]$timeoutMs = 1
     return , $frames
 }
 
-function Seq-Of($frame) {
-    if ($null -ne $frame.seq) { return [int64]$frame.seq }
+function Convert-ToLong($value) {
+    if ($null -eq $value) { return [int64]0 }
+    try { return [int64]$value } catch { return [int64]0 }
+}
+
+function Convert-JsonOrNull([string]$text) {
+    if ([string]::IsNullOrWhiteSpace($text)) { return $null }
+    try { return ($text | ConvertFrom-Json) } catch { return $null }
+}
+
+function Get-DeltaSeq($delta) {
+    if ($null -ne $delta.PSObject.Properties['eventSeq']) { return (Convert-ToLong $delta.eventSeq) }
     return [int64]0
+}
+
+function Seq-Of($frame) {
+    return (Get-DeltaSeq $frame)
 }
 
 function Seq-List($frames) {
     $list = New-Object System.Collections.ArrayList
-    foreach ($f in $frames) { if ($null -ne $f.seq) { $list.Add([int64]$f.seq) | Out-Null } }
+    foreach ($f in $frames) {
+        if ($null -ne $f.PSObject.Properties['eventSeq'] -and $null -ne $f.eventSeq -and [string]$f.kind -ne 'heartbeat') {
+            $list.Add((Convert-ToLong $f.eventSeq)) | Out-Null
+        }
+    }
     return , $list
 }
 
 function Assert-StrictlyIncreasing($seqs, $what) {
     for ($i = 1; $i -lt $seqs.Count; $i++) {
-        if ($seqs[$i] -le $seqs[$i - 1]) { throw "$what：seq 未严格递增（$($seqs[$i - 1]) → $($seqs[$i])）" }
+        if ([int64]$seqs[$i] -le [int64]$seqs[$i - 1]) {
+            throw "$what：eventSeq 未严格递增（$($seqs[$i - 1]) → $($seqs[$i])）"
+        }
     }
+}
+
+function Test-TerminalDelta($delta) {
+    if ($null -eq $delta) { return $false }
+    if ($null -eq $delta.PSObject.Properties['kind']) { return $false }
+    return ([string]$delta.kind -eq 'terminal')
+}
+
+function Get-DeltaKind($delta) {
+    if ($null -eq $delta) { return '' }
+    if ($null -ne $delta.PSObject.Properties['kind']) { return [string]$delta.kind }
+    return ''
+}
+
+function Get-DeltaPayloadValue($delta, [string]$name) {
+    if ($null -eq $delta -or $null -eq $delta.PSObject.Properties['payload'] -or $null -eq $delta.payload) { return $null }
+    if ($null -ne $delta.payload.PSObject.Properties[$name]) { return $delta.payload.$name }
+    return $null
+}
+
+# 统计某类 ConversationDelta 的条数（可按 payload.toolCallId 过滤）。
+function Count-Deltas($frames, $kind, $toolCallId) {
+    $n = 0
+    foreach ($f in $frames) {
+        if ((Get-DeltaKind $f) -ne $kind) { continue }
+        if ($null -eq $toolCallId) { $n++; continue }
+        $tc = Get-DeltaPayloadValue $f 'toolCallId'
+        if ([string]$tc -eq [string]$toolCallId) { $n++ }
+    }
+    return $n
+}
+
+function Wait-ConversationSnapshot($base, $conversationId, $predicate, [int]$timeoutSec, $what) {
+    $deadline = (Get-Date).AddSeconds($timeoutSec)
+    $lastErr = ''
+    $lastSnap = $null
+    while ((Get-Date) -lt $deadline) {
+        try {
+            $snap = GetJson $base ('/api/ai/conversations/' + [uri]::EscapeDataString($conversationId) + '/snapshot')
+            $lastSnap = $snap
+            if (& $predicate $snap) { return $snap }
+        } catch {
+            $lastErr = $_.Exception.Message
+        }
+        Start-Sleep -Milliseconds 250
+    }
+    $seen = if ($null -ne $lastSnap) { ($lastSnap | ConvertTo-Json -Depth 8 -Compress) } else { '(无快照)' }
+    throw "等待会话快照超时（$what，${timeoutSec}s）：$seen $lastErr"
+}
+
+# 返回完整 HTTP 响应（状态/文本/JSON/响应头），用于读取 X-High-Seq 与 ReplayPage 状态。
+function Invoke-ApiRequest([string]$method, $base, $path, $bodyObj = $null, [string]$tenantOverride = '', [string]$userOverride = '') {
+    $req = New-Object System.Net.Http.HttpRequestMessage((New-Object System.Net.Http.HttpMethod($method)), ($base + $path))
+    $content = $null
+    if ($null -ne $bodyObj) {
+        $json = if ($bodyObj -is [string]) { $bodyObj } else { $bodyObj | ConvertTo-Json -Depth 20 -Compress }
+        $content = New-Object System.Net.Http.StringContent($json, [System.Text.Encoding]::UTF8, 'application/json')
+        $req.Content = $content
+    }
+    if ([string]::IsNullOrWhiteSpace($tenantOverride) -and [string]::IsNullOrWhiteSpace($userOverride)) {
+        Add-AiIdentityHeaders $req | Out-Null
+    } elseif (Test-AiDataPath $req.RequestUri.AbsolutePath) {
+        $req.Headers.TryAddWithoutValidation('X-Tenant-Id', $tenantOverride) | Out-Null
+        $req.Headers.TryAddWithoutValidation('X-User-Id', $userOverride) | Out-Null
+    }
+    $resp = $null
+    try {
+        $resp = $script:http.SendAsync($req).Result
+        if ($null -eq $resp) { throw "$method $path 未取得响应（$base 不可达？）" }
+        $text = $resp.Content.ReadAsStringAsync().Result
+        $highSeq = $null
+        $values = $null
+        if ($resp.Headers.TryGetValues('X-High-Seq', [ref]$values)) {
+            $first = @($values) | Select-Object -First 1
+            if ($null -ne $first) { $highSeq = Convert-ToLong $first }
+        }
+        $parsed = $null
+        if (-not [string]::IsNullOrWhiteSpace($text)) {
+            try { $parsed = $text | ConvertFrom-Json } catch { $parsed = $null }
+        }
+        return @{
+            status = [int]$resp.StatusCode; text = $text; ok = $resp.IsSuccessStatusCode
+            json = $parsed; highSeq = $highSeq
+        }
+    } finally {
+        if ($resp) { $resp.Dispose() }
+        if ($content) { $content.Dispose() }
+        $req.Dispose()
+    }
+}
+
+function Get-ConversationEventsPage($base, $conversationId, [int64]$cursor, [int]$limit = 100, [string]$expectedVersion = '', [string]$expectedRunId = '') {
+    $path = '/api/ai/conversations/' + [uri]::EscapeDataString($conversationId) +
+        '/events?cursor=' + $cursor + '&limit=' + $limit
+    if (-not [string]::IsNullOrWhiteSpace($expectedVersion)) { $path += '&expectedVersion=' + [uri]::EscapeDataString($expectedVersion) }
+    if (-not [string]::IsNullOrWhiteSpace($expectedRunId)) { $path += '&expectedRunId=' + [uri]::EscapeDataString($expectedRunId) }
+    return Invoke-ApiRequest 'GET' $base $path
+}
+
+# 新会话 SSE 读取：严格校验 ConversationDelta 必填字段与连续性，仅明确超时返回 TimedOut=true。
+# 终态只认 kind=terminal；旧 type/seq 解析仅保留在 /chat 的 Read-Sse 路径。
+function Read-ConversationSse($base, $conversationId, [int64]$cursor, [int]$timeoutMs, $tag, [string]$expectedVersion = '', [string]$expectedRunId = '', [string]$stopRunId = '', [bool]$stopOnTerminal = $true) {
+    $path = '/api/ai/conversations/' + [uri]::EscapeDataString($conversationId) + '/stream?cursor=' + $cursor
+    if (-not [string]::IsNullOrWhiteSpace($expectedVersion)) { $path += '&expectedVersion=' + [uri]::EscapeDataString($expectedVersion) }
+    if (-not [string]::IsNullOrWhiteSpace($expectedRunId)) { $path += '&expectedRunId=' + [uri]::EscapeDataString($expectedRunId) }
+    $req = New-Object System.Net.Http.HttpRequestMessage([System.Net.Http.HttpMethod]::Get, ($base + $path))
+    $req.Headers.TryAddWithoutValidation('Accept', 'text/event-stream') | Out-Null
+    Add-AiIdentityHeaders $req | Out-Null
+    $cts = New-Object System.Threading.CancellationTokenSource
+    $cts.CancelAfter($timeoutMs)
+    $frames = New-Object System.Collections.ArrayList
+    $events = New-Object System.Collections.ArrayList
+    $raw = New-Object System.Collections.ArrayList
+    $highSeq = [int64]0
+    $statusCode = 0
+    $timedOut = $false
+    $resp = $null
+    $reader = $null
+    try {
+        try {
+            $resp = $script:http.SendAsync($req, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead, $cts.Token).Result
+        } catch {
+            if ($cts.IsCancellationRequested) {
+                $timedOut = $true
+                return @{ Frames = $frames; Events = $events; HighSeq = $highSeq; StatusCode = 0; TimedOut = $true }
+            }
+            throw
+        }
+        if ($null -eq $resp) {
+            if ($cts.IsCancellationRequested) {
+                $timedOut = $true
+                return @{ Frames = $frames; Events = $events; HighSeq = $highSeq; StatusCode = 0; TimedOut = $true }
+            }
+            throw "会话流 $path 未取得响应（$base 不可达？）"
+        }
+        $statusCode = [int]$resp.StatusCode
+        if (-not $resp.IsSuccessStatusCode) {
+            $errText = $resp.Content.ReadAsStringAsync().Result
+            throw "会话流 $path => HTTP $statusCode $errText"
+        }
+        $values = $null
+        if (-not $resp.Headers.TryGetValues('X-High-Seq', [ref]$values)) {
+            throw "会话流 $path 缺少 X-High-Seq 响应头"
+        }
+        $firstHeader = @($values) | Select-Object -First 1
+        if ($null -eq $firstHeader) { throw "会话流 $path 的 X-High-Seq 响应头为空" }
+        $headerHigh = [int64]0
+        if (-not [int64]::TryParse(([string]$firstHeader).Trim(), [ref]$headerHigh) -or $headerHigh -lt 0) {
+            throw "会话流 $path 的 X-High-Seq 响应头非法：'$firstHeader'"
+        }
+        $highSeq = $headerHigh
+        $stream = $resp.Content.ReadAsStreamAsync().Result
+        $reader = New-Object System.IO.StreamReader($stream, [System.Text.Encoding]::UTF8)
+        $deadline = [DateTime]::UtcNow.AddMilliseconds($timeoutMs)
+        $expectedNext = $cursor + 1
+        $lineTask = $null
+        while ($true) {
+            if ($null -eq $lineTask) { $lineTask = $reader.ReadLineAsync() }
+            $remainingMs = [int][math]::Floor(($deadline - [DateTime]::UtcNow).TotalMilliseconds)
+            if ($remainingMs -le 0) { $timedOut = $true; break }
+            $sliceMs = [Math]::Min($remainingMs, 500)
+            $completed = $false
+            try {
+                $completed = $lineTask.Wait($sliceMs)
+            } catch {
+                if ($cts.IsCancellationRequested -or [DateTime]::UtcNow -ge $deadline) { $timedOut = $true; break }
+                throw
+            }
+            if (-not $completed) { continue }
+            $line = $lineTask.Result
+            $lineTask = $null
+            if ($null -eq $line) { break }
+            $raw.Add($line) | Out-Null
+            $value = $line.Trim()
+            $isDataLine = $false
+            if ($value.StartsWith('data:')) {
+                $value = $value.Substring(5).Trim()
+                $isDataLine = $true
+            }
+            if (-not $isDataLine -and -not $value.StartsWith('{')) { continue }
+            if (-not $value.StartsWith('{')) {
+                throw "会话流 $path 的 data 行不是 JSON 对象：$value"
+            }
+            try {
+                $parsed = $value | ConvertFrom-Json
+            } catch {
+                throw "会话流 $path 含非法 JSON：$value"
+            }
+            if ($null -eq $parsed -or $parsed -isnot [System.Management.Automation.PSCustomObject]) {
+                throw "会话流 $path 的帧不是 JSON 对象：$value"
+            }
+            if ($null -eq $parsed.PSObject.Properties['kind'] -or [string]::IsNullOrWhiteSpace([string]$parsed.kind)) {
+                throw "会话流 $path 的帧缺少必填字段 kind：$value"
+            }
+            $kind = [string]$parsed.kind
+            if ($kind -eq 'heartbeat') {
+                if ($null -ne $parsed.PSObject.Properties['eventSeq'] -and $null -ne $parsed.eventSeq) {
+                    throw "会话流 $path 的 heartbeat 帧不得携带 eventSeq：$value"
+                }
+                $frames.Add($parsed) | Out-Null
+                continue
+            }
+            foreach ($requiredField in @('conversationId', 'eventSeq', 'version', 'runId', 'kind', 'payload')) {
+                if ($null -eq $parsed.PSObject.Properties[$requiredField]) {
+                    throw "会话流 $path 的 $kind 帧缺少必填字段 $requiredField：$value"
+                }
+            }
+            if ([string]::IsNullOrWhiteSpace([string]$parsed.conversationId) -or [string]$parsed.conversationId -ne [string]$conversationId) {
+                throw "会话流 $path 的帧 conversationId 不匹配：期望 '$conversationId' 实得 '$($parsed.conversationId)'"
+            }
+            if ([string]::IsNullOrWhiteSpace([string]$parsed.runId)) {
+                throw "会话流 $path 的 $kind 帧 runId 为空：$value"
+            }
+            if ($null -eq $parsed.payload -or ($parsed.payload -isnot [System.Management.Automation.PSCustomObject])) {
+                throw "会话流 $path 的 $kind 帧 payload 不是 JSON 对象：$value"
+            }
+            $eventSeqVal = [int64]0
+            if ($null -eq $parsed.eventSeq -or -not [int64]::TryParse(([string]$parsed.eventSeq).Trim(), [ref]$eventSeqVal) -or $eventSeqVal -le 0) {
+                throw "会话流 $path 的 $kind 帧 eventSeq 非法：'$($parsed.eventSeq)'"
+            }
+            $versionVal = [int64]0
+            if ($null -eq $parsed.version -or -not [int64]::TryParse(([string]$parsed.version).Trim(), [ref]$versionVal) -or $versionVal -le 0) {
+                throw "会话流 $path 的 $kind 帧 version 非法：'$($parsed.version)'"
+            }
+            if ($eventSeqVal -ne $expectedNext) {
+                throw "会话流 $path 的 eventSeq 不连续：期望 $expectedNext 实得 $eventSeqVal"
+            }
+            $expectedNext = $eventSeqVal + 1
+            $frames.Add($parsed) | Out-Null
+            $events.Add($parsed) | Out-Null
+            if ($stopOnTerminal -and $kind -eq 'terminal') {
+                if ([string]::IsNullOrWhiteSpace($stopRunId) -or [string]$parsed.runId -eq $stopRunId) { break }
+            }
+        }
+    } finally {
+        if ($reader) { try { $reader.Dispose() } catch { } }
+        if ($resp) { try { $resp.Dispose() } catch { } }
+        try { if ($tag) { $raw | Set-Content -Path (Join-Path $ArtifactDir "$tag.sse.txt") -Encoding UTF8 } } catch { }
+        $cts.Dispose(); $req.Dispose()
+    }
+    return @{ Frames = $frames; Events = $events; HighSeq = $highSeq; StatusCode = $statusCode; TimedOut = $timedOut }
+}
+
+# 回放到终态：对"终态事件尚未落档 / 旧 run 终态先于新 run"窗口做短延迟重读；
+# stopRunId 非空时必须等到该 run 的终态 delta（APPROVE 新 runId 或原 runId）。
+function Read-ConversationToTerminal($base, $conversationId, [int64]$cursor, [string]$stopRunId, $tag, [int]$timeoutSec = 120) {
+    $last = $null
+    for ($attempt = 1; $attempt -le 6; $attempt++) {
+        $res = Read-ConversationSse $base $conversationId $cursor ($timeoutSec * 1000) ("$tag-a$attempt") '' '' $stopRunId $true
+        $last = $res
+        foreach ($d in $res.Frames) {
+            if (Test-TerminalDelta $d) {
+                if ([string]::IsNullOrWhiteSpace($stopRunId) -or [string]$d.runId -eq $stopRunId) {
+                    return , $res.Frames
+                }
+            }
+        }
+        Start-Sleep -Milliseconds 500
+    }
+    $seqs = Seq-List $last.Frames
+    throw "会话流重试 6 次仍未收到期望终态（cid=$conversationId stopRunId=$stopRunId；已收 eventSeq：$($seqs -join ',')）"
 }
 
 # 等后台长连接的"订阅就绪"哨兵（作业在连接建立后写）。
 # 除超时外还盯作业状态：作业提前 Failed/Stopped 时把错误流原文带回，避免只报"未就绪"掩盖真实原因。
-function Wait-WakeReady($job, $readyFile, [int]$timeoutSec, $base, $runId) {
+function Wait-WakeReady($job, $readyFile, [int]$timeoutSec, $base, $conversationId, [int64]$cursor) {
     $deadline = (Get-Date).AddSeconds($timeoutSec)
     while (-not (Test-Path -LiteralPath $readyFile)) {
         $state = $null
@@ -491,25 +903,16 @@ function Wait-WakeReady($job, $readyFile, [int]$timeoutSec, $base, $runId) {
             try { Receive-Job -Job $job -ErrorAction SilentlyContinue -ErrorVariable jobErr | Out-Null } catch { }
             $detail = if ($jobErr.Count -gt 0) { ($jobErr | ForEach-Object { $_.Exception.Message }) -join ' | ' } else { '（作业无错误输出）' }
             try { Remove-Job $job -Force -ErrorAction SilentlyContinue } catch { }
-            throw "B 侧 SSE 订阅未就绪：后台长连接作业已结束（state=$state）：$detail"
+            throw "B 侧会话流订阅未就绪：后台长连接作业已结束（state=$state）：$detail"
         }
         if ((Get-Date) -ge $deadline) {
             try { Stop-Job $job -ErrorAction SilentlyContinue } catch { }
             try { Remove-Job $job -Force -ErrorAction SilentlyContinue } catch { }
-            throw "B 侧 SSE 订阅未就绪：$timeoutSec 秒内后台长连接未建立（$base/api/ai/events/$runId）"
+            throw "B 侧会话流订阅未就绪：$timeoutSec 秒内后台长连接未建立（$base/api/ai/conversations/$conversationId/stream?cursor=$cursor）"
         }
         Start-Sleep -Milliseconds 100
     }
     Remove-Item -LiteralPath $readyFile -Force -ErrorAction SilentlyContinue
-}
-
-# 统计某类帧的条数（可按 toolCallId 过滤；传 $null 则只看类型）。
-function Count-Frames($frames, $type, $toolCallId) {
-    $n = 0
-    foreach ($f in $frames) {
-        if ($f.type -eq $type -and ($null -eq $toolCallId -or $f.toolCallId -eq $toolCallId)) { $n++ }
-    }
-    return $n
 }
 
 # 最近秩百分位（样本少时 P50 = P95 = 唯一样本，调用方如实标注样本数）。
@@ -539,7 +942,7 @@ function Start-PostJob($base, $path, $bodyObj, [int64]$fireAtMs = 0) {
         $req = New-Object System.Net.Http.HttpRequestMessage([System.Net.Http.HttpMethod]::Post, ($base + $path))
         $req.Content = $content
         $p = $path.Split('?')[0]
-        # 与 Test-AiDataPath 同一分界：精确排除只有 health/tools/tenants（startup-resume + scan 在边界内）
+        # 与 Test-AiDataPath 同一分界：精确排除只有 health/tools/tenants；其余 /api/ai/* 数据面都带身份头
         $isAiData = ($p -eq '/api/ai' -or $p.StartsWith('/api/ai/')) -and
             -not (@('/api/ai/health', '/api/ai/tools', '/api/ai/tenants') -contains $p) -and
             -not ($p.StartsWith('/api/ai/providers') -or $p.StartsWith('/api/ai/models') -or $p.StartsWith('/api/ai/settings'))
@@ -640,7 +1043,7 @@ function Get-RedisHashTag([string]$key) {
 
 # 键的槽号（CRC16-XMODEM mod 16384，cluster 口径；自检：foo=12182 / bar=5061 / hello=866）。
 # 为什么 harness 要自己算：单节点 Redis 不判槽，跨槽的 DEL/EVAL 在这里永远绿 ——
-# 只有把槽算出来，才能证明"一轮 13 键同槽"不是靠单机侥幸。
+# 只有把槽算出来，才能证明"会话槽 {c:<cid>} 下的事件/run 键族同槽"不是靠单机侥幸。
 function Get-RedisSlot([string]$key) {
     $bytes = [System.Text.Encoding]::UTF8.GetBytes((Get-RedisHashTag $key))
     $crc = 0
@@ -654,12 +1057,26 @@ function Get-RedisSlot([string]$key) {
     return ($crc -band 0x3FFF)
 }
 
-# 挂起骨架（wake / suspend-decision / instance-kill / lease-scripts / 批③ 共用）：
-# 建真实 EXPORT 任务（或复用 -TaskId）→ select-defs → 带 context 发 start_export → 读到 confirm_request 为止。
+# 单次确认 v2 请求体（卡维度：conversationId/runId/cardId/decision/expectedVersion）。
+function New-ConfirmV2Body($run, [string]$decision, [string]$reason = '') {
+    $body = @{
+        conversationId = [string]$run.sessionId
+        runId = [string]$run.runId
+        cardId = [string]$run.cardId
+        decision = $decision
+        expectedVersion = [int]$run.cardVersion
+    }
+    if (-not [string]::IsNullOrWhiteSpace($reason)) { $body.reason = $reason }
+    return $body
+}
+
+# 挂起骨架（wake / suspend-decision / instance-kill / lease-scripts / 资源锁 / 取消共用）：
+# 建真实 EXPORT 任务（或复用 -TaskId）→ select-defs → 带 context 发 start_export → 读到 confirm_request 为止，
+# 然后从 GET /api/ai/conversations/{cid}/snapshot 取 pendingCards 的 cardId/toolCallId/version 与 coveredSeq。
 # -Base 缺省 A；SharedDb 资源锁用例的第二条必须在 B 侧发起（run 的挂起者 = 该实例）。
 # -MessageSuffix：桩的会话指纹 = 首条 user 消息文本；共享库变体两侧必须给互异后缀，
 #   否则同一 taskId + 同一句话会被桩视为同一会话（bucket.used 已占 TC16-EXPORT → 退化为文本轮）。
-# 返回 @{ sessionId; taskId; runId; toolCallId; lastSeq }。
+# 返回 @{ sessionId; taskId; runId; toolCallId; cardId; cardVersion; coveredSeq; snapshotVersion; runStatus }。
 function New-SuspendedExportRun($prefix, $tag, [int64]$TaskId = 0, $Base = '', [string]$MessageSuffix = '') {
     if ([string]::IsNullOrWhiteSpace($Base)) { $Base = $BaseA }
     $sideLabel = if ($Base -eq $BaseA) { 'A 侧' } else { 'B 侧' }
@@ -695,100 +1112,169 @@ function New-SuspendedExportRun($prefix, $tag, [int64]$TaskId = 0, $Base = '', [
 
     $context = @{ page = 'tasks'; taskType = 'EXPORT'; step = 'EXPORT'; taskId = $taskId }
     $message = 'start_export 帮我导出 taskId=' + $taskId + $MessageSuffix
-    $framesA = Read-Sse $Base '/api/ai/chat' @{ sessionId = $sessionId; message = $message; context = $context } @('confirm_request', 'frontend_tool_request', 'error') 120000 $tag
+    $framesA = Read-Sse $Base '/api/ai/chat' @{ sessionId = $sessionId; message = $message; context = $context } @('confirm_request', 'frontend_tool_request', 'error', 'done') 120000 $tag
     $runId = $null
     $toolCallId = $null
-    $lastSeq = 0
+    $cardId = $null
+    $cardVersion = 0
     foreach ($f in $framesA) {
-        if ($f.type -eq 'start') { $runId = $f.runId }
-        if ($f.type -eq 'confirm_request') { $toolCallId = $f.toolCallId }
-        if ($null -ne $f.seq) { $lastSeq = [int64]$f.seq }
+        if ($f.type -eq 'start' -or -not [string]::IsNullOrWhiteSpace([string]$f.runId)) { $runId = [string]$f.runId }
+        if ($f.type -eq 'confirm_request') {
+            $toolCallId = [string]$f.toolCallId
+            if ($null -ne $f.PSObject.Properties['cardId'] -and -not [string]::IsNullOrWhiteSpace([string]$f.cardId)) { $cardId = [string]$f.cardId }
+            if ($null -ne $f.PSObject.Properties['cardVersion'] -and $null -ne $f.cardVersion) { $cardVersion = [int]$f.cardVersion }
+        }
     }
     if (-not $runId) { throw "${sideLabel}未收到 start 帧（runId 缺失）" }
-    # 桩的指纹 = 首条 user 消息；同一 taskId 的并发两条必须带互异后缀，否则后到的一条退化为文本轮。
     if (-not $toolCallId) {
         $seen = @($framesA | ForEach-Object { $_.type }) -join ','
         throw "${sideLabel}未出现确认卡（桩路由 start_export 未触发；已收帧: $seen；消息: $message）"
     }
-    return @{ sessionId = $sessionId; taskId = $taskId; runId = $runId; toolCallId = $toolCallId; lastSeq = $lastSeq }
+
+    # 权威挂起事实改从会话快照读取（不再用 /chat 的 seq 当归档游标）。
+    $snapshot = Wait-ConversationSnapshot $Base $sessionId {
+        param($s)
+        if ([string]$s.activeRunId -ne $runId) { return $false }
+        if ([string]$s.runStatus -ne 'SUSPENDED') { return $false }
+        if ((Convert-ToLong $s.coveredSeq) -le 0) { return $false }
+        $cards = @($s.pendingCards)
+        return ($cards.Count -gt 0)
+    } 30 ("${sideLabel}挂起快照 runId=$runId")
+    $cards = @($snapshot.pendingCards)
+    $card = $null
+    foreach ($candidate in $cards) {
+        if ([string]$candidate.toolCallId -eq $toolCallId) { $card = $candidate; break }
+    }
+    if ($null -eq $card) {
+        foreach ($candidate in $cards) {
+            if ([string]$candidate.runId -eq $runId) { $card = $candidate; break }
+        }
+    }
+    if ($null -eq $card) {
+        throw "${sideLabel}会话快照 pendingCards 未包含挂起卡（runId=$runId，toolCallId=$toolCallId）：$(($cards | ConvertTo-Json -Depth 6 -Compress))"
+    }
+    if ([string]::IsNullOrWhiteSpace($cardId)) { $cardId = [string]$card.cardId }
+    if ([string]::IsNullOrWhiteSpace($cardId)) { throw "${sideLabel}挂起卡缺少 cardId" }
+    if ($cardVersion -le 0) { $cardVersion = [int]$card.version }
+    if ($cardVersion -le 0) { throw "${sideLabel}挂起卡缺少正数 version（cardId=$cardId）" }
+    if ([string]::IsNullOrWhiteSpace($toolCallId)) { $toolCallId = [string]$card.toolCallId }
+    return @{
+        sessionId = $sessionId; taskId = $taskId; runId = $runId; toolCallId = $toolCallId
+        cardId = $cardId; cardVersion = $cardVersion
+        coveredSeq = (Convert-ToLong $snapshot.coveredSeq)
+        snapshotVersion = (Convert-ToLong $snapshot.version)
+        runStatus = [string]$snapshot.runStatus
+    }
 }
 
 # ── 用例 ────────────────────────────────────────────────────────────────────
 
 function Case-Reattach-Full-Replay {
-    $name = 'reattach-full-replay（批①：连接层无状态，B 侧可全量回放 A 的帧）'
+    $name = 'reattach-full-replay（新协议：B 侧 cursor=0 全量回放 A 轮次，eventSeq 同序连续）'
     $sessionId = New-AiSession $BaseA 'b23l1-full'
     $framesA = Read-Sse $BaseA '/api/ai/chat' @{ sessionId = $sessionId; message = 'scenario=PLAIN 你好' } @('done', 'error') 120000 'full-A'
     $runId = $null
-    foreach ($f in $framesA) { if ($f.type -eq 'start') { $runId = $f.runId } }
+    foreach ($f in $framesA) { if ($f.type -eq 'start') { $runId = [string]$f.runId } }
     if (-not $runId) { throw 'A 侧未收到 start 帧（runId 缺失）' }
-    $seqsA = Seq-List $framesA
-    Assert-StrictlyIncreasing $seqsA 'A 侧实时流'
 
-    $framesB = Read-Sse $BaseB ("/api/ai/events/" + $runId) $null @('done', 'error') 120000 'full-B'
-    $seqsB = Seq-List $framesB
-    Assert-StrictlyIncreasing $seqsB 'B 侧回放'
+    $resA = Read-ConversationSse $BaseA $sessionId 0 120000 'full-A-conv' '' '' $runId $true
+    $seqsA = Seq-List $resA.Frames
+    if ($seqsA.Count -lt 1) { throw 'A 侧会话流没有任何 ConversationDelta' }
+    Assert-StrictlyIncreasing $seqsA 'A 侧会话流'
+    if ($null -eq (@($resA.Frames | Where-Object { (Test-TerminalDelta $_) -and [string]$_.runId -eq $runId }) | Select-Object -First 1)) {
+        throw "A 侧会话流未包含 runId=$runId 的 terminal delta"
+    }
+    if ($resA.HighSeq -le 0) { throw "A 侧会话流缺少 X-High-Seq 头（$($resA.HighSeq)）" }
+
+    # B 侧 ReplayPage 全量：状态 OK、highSeq 与响应头一致、events 同序不断号。
+    $pageB = Get-ConversationEventsPage $BaseB $sessionId 0 500
+    if ($pageB.status -ne 200 -or $null -eq $pageB.json) { throw "B 侧 events 回放失败：HTTP $($pageB.status) $($pageB.text)" }
+    if ([string]$pageB.json.status -ne 'OK') { throw "B 侧 ReplayPage 状态期望 OK，实得 '$($pageB.json.status)'：$($pageB.text)" }
+    if ($pageB.highSeq -ne (Convert-ToLong $pageB.json.highSeq)) {
+        throw "B 侧 ReplayPage highSeq 与 X-High-Seq 不一致：header=$($pageB.highSeq) body=$($pageB.json.highSeq)"
+    }
+    $pageSeqs = @($pageB.json.events | ForEach-Object { Convert-ToLong $_.eventSeq })
+    $pageEventList = New-Object System.Collections.ArrayList
+    foreach ($s in $pageSeqs) { $pageEventList.Add([int64]$s) | Out-Null }
+    Assert-StrictlyIncreasing $pageEventList 'B 侧 events 回放'
+
+    $resB = Read-ConversationSse $BaseB $sessionId 0 120000 'full-B-conv' '' '' $runId $true
+    $seqsB = Seq-List $resB.Frames
+    Assert-StrictlyIncreasing $seqsB 'B 侧会话流回放'
     if (($seqsB -join ',') -ne ($seqsA -join ',')) {
-        throw "B 侧回放与 A 侧实时流不同号不同序：A=$($seqsA -join ',') B=$($seqsB -join ',')"
+        throw "B 侧会话流回放与 A 侧不同号不同序：A=$($seqsA -join ',') B=$($seqsB -join ',')"
+    }
+    if (($pageEventList -join ',') -ne ($seqsB -join ',')) {
+        throw "B 侧 ReplayPage 与 stream 回放不一致：page=$($pageEventList -join ',') stream=$($seqsB -join ',')"
     }
     Ok $name
 }
 
 function Case-Reattach-Diff {
-    $name = 'reattach-diff（批①：?lastSeq 差量重挂，不重不漏）'
+    $name = 'reattach-diff（新协议：cursor=$cut 差量重挂，不重不漏）'
     $sessionId = New-AiSession $BaseA 'b23l1-diff'
     $framesA = Read-Sse $BaseA '/api/ai/chat' @{ sessionId = $sessionId; message = 'scenario=PLAIN 你好' } @('done', 'error') 120000 'diff-A'
     $runId = $null
-    foreach ($f in $framesA) { if ($f.type -eq 'start') { $runId = $f.runId } }
+    foreach ($f in $framesA) { if ($f.type -eq 'start') { $runId = [string]$f.runId } }
     if (-not $runId) { throw 'A 侧未收到 start 帧（runId 缺失）' }
-    $seqsA = Seq-List $framesA
-    if ($seqsA.Count -lt 3) { throw "帧数不足以验证差量：$($seqsA.Count)" }
-    $cut = $seqsA[[int]($seqsA.Count / 2)]
 
-    $framesB = Read-Sse $BaseB ("/api/ai/events/" + $runId + "?lastSeq=" + $cut) $null @('done', 'error') 120000 'diff-B'
-    $seqsB = Seq-List $framesB
+    $fullA = Read-ConversationToTerminal $BaseA $sessionId 0 $runId 'diff-A-conv' 120
+    $seqsA = Seq-List $fullA
+    if ($seqsA.Count -lt 3) { throw "ConversationDelta 数不足以验证差量：$($seqsA.Count)" }
+    Assert-StrictlyIncreasing $seqsA 'A 侧全量会话流'
+    $cut = [int64]$seqsA[[int]($seqsA.Count / 2)]
+
+    $resB = Read-ConversationSse $BaseB $sessionId $cut 120000 'diff-B-conv' '' '' $runId $true
+    $seqsB = Seq-List $resB.Frames
+    Assert-StrictlyIncreasing $seqsB 'B 侧差量会话流'
     $expected = New-Object System.Collections.ArrayList
-    foreach ($s in $seqsA) { if ($s -gt $cut) { $expected.Add($s) | Out-Null } }
+    foreach ($s in $seqsA) { if ([int64]$s -gt $cut) { $expected.Add([int64]$s) | Out-Null } }
     if (($seqsB -join ',') -ne ($expected -join ',')) {
-        throw "差量不匹配：期望 $($expected -join ',') 实得 $($seqsB -join ',')"
+        throw "cursor=$cut 差量不匹配：期望 $($expected -join ',') 实得 $($seqsB -join ',')"
+    }
+    $pageB = Get-ConversationEventsPage $BaseB $sessionId $cut 500
+    if ($pageB.status -ne 200 -or $null -eq $pageB.json -or [string]$pageB.json.status -ne 'OK') {
+        throw "B 侧 events cursor=$cut 回放失败：HTTP $($pageB.status) $($pageB.text)"
+    }
+    $pageSeqs = @($pageB.json.events | ForEach-Object { Convert-ToLong $_.eventSeq }) -join ','
+    if ($pageSeqs -ne ($expected -join ',')) {
+        throw "ReplayPage cursor=$cut 差量不匹配：期望 $($expected -join ',') 实得 $pageSeqs"
     }
     Ok $name
 }
 
 function Case-Suspend-Reattach-Wake {
-    $name = 'suspend-reattach-wake（批①：续跑帧经 ai:wake: 扇出到另一实例的连接）'
+    $name = 'suspend-reattach-wake（新协议：续跑经会话流/Redis 扇出到另一实例连接）'
     $run = New-SuspendedExportRun 'b23l1-wake-' 'wake-A'
     $runId = $run.runId
-    $toolCallId = $run.toolCallId
-    $lastSeq = $run.lastSeq
+    $cursor = [int64]$run.coveredSeq
 
-    # B 侧重挂：先拿一次差量快照（证明回放可用），再挂一条长连接等唤醒
-    $snapshot = Read-Sse $BaseB ("/api/ai/events/" + $runId + "?lastSeq=" + $lastSeq) $null @() 4000 'wake-B-snapshot'
+    # B 侧先取一次会话事件页（证明回放可用且不落后于快照）。
+    $pageB = Get-ConversationEventsPage $BaseB $run.sessionId $cursor 100
+    if ($pageB.status -ne 200 -or $null -eq $pageB.json -or [string]$pageB.json.status -ne 'OK') {
+        throw "B 侧 events 挂点回放失败：HTTP $($pageB.status) $($pageB.text)"
+    }
+    $snapshot = Read-ConversationSse $BaseB $run.sessionId $cursor 1500 'wake-B-snapshot' '' '' '' $true
 
-    # 长连接在后台作业里读（主线程去 A 批准确认）；作业用默认凭据与自己的 HttpClient。
-    # 就绪信号不靠固定睡眠：作业在"订阅已发起 + 连接已建立"后写哨兵，主线程轮询哨兵再批准确认。
-    # 哨兵名带 runId（跨用例隔离），起作业前先清掉同名的陈旧件。
+    # 长连接在后台作业里读（主线程去 A 批准确认）；只挂会话流 cursor=coveredSeq。
     $readyFile = Join-Path $ArtifactDir ('wake-B.ready.' + $runId)
     Remove-Item -LiteralPath $readyFile -Force -ErrorAction SilentlyContinue
-    $job = Start-Job -ArgumentList $BaseB, $runId, $lastSeq, $readyFile, ([string]$script:AiTenantId), ([string]$script:AiUserId) -ScriptBlock {
-        param($base, $runId, $lastSeq, $readyFile, $tenantId, $userId)
+    $cid = [string]$run.sessionId
+    $job = Start-Job -ArgumentList $BaseB, $cid, $cursor, $readyFile, $runId, ([string]$script:AiTenantId), ([string]$script:AiUserId) -ScriptBlock {
+        param($base, $cid, $cursor, $readyFile, $oldRunId, $tenantId, $userId)
         $ErrorActionPreference = 'Stop'
         Add-Type -AssemblyName System.Net.Http
         $http = New-Object System.Net.Http.HttpClient
         $http.Timeout = [TimeSpan]::FromMinutes(2)
-        $uri = New-Object System.Uri($base + '/api/ai/events/' + $runId + '?lastSeq=' + $lastSeq)
-        # /api/ai/events 是对话数据面：缺身份头会被 400（响应头立刻回、看起来"就绪"，
-        # 但收到的是 JSON 错误体而不是 SSE 回放）—— 头必须带。
+        $uri = New-Object System.Uri($base + '/api/ai/conversations/' + [uri]::EscapeDataString($cid) + '/stream?cursor=' + $cursor)
         $req = New-Object System.Net.Http.HttpRequestMessage([System.Net.Http.HttpMethod]::Get, $uri)
+        $req.Headers.TryAddWithoutValidation('Accept', 'text/event-stream') | Out-Null
         $req.Headers.TryAddWithoutValidation('X-Tenant-Id', $tenantId) | Out-Null
         $req.Headers.TryAddWithoutValidation('X-User-Id', $userId) | Out-Null
-        # 先把订阅请求发出去（异步、不等响应头），再判就绪。
         $task = $http.SendAsync($req, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead)
         $ready = $false
         try {
-            # 有回放帧时服务端立刻回响应头；零回放时 SSE 不 commit（一帧都不写），
-            # 于是退一步用"到目标的 TCP 连接已建立"作为连接层就绪判据（服务在监听、请求已发出）。
-            if ($task.Wait(1000)) { $ready = $true }
+            if ($task.Wait(1500)) { $ready = $true }
         } catch {
             $ready = $false
         }
@@ -804,115 +1290,180 @@ function Case-Suspend-Reattach-Wake {
         }
         if ($ready) { Set-Content -LiteralPath $readyFile -Value 'ready' -Encoding UTF8 }
         $resp = $task.Result
-        if ($null -eq $resp) { throw "B 侧 SSE 长连接未取得响应（$uri）" }
-        $reader = New-Object System.IO.StreamReader($resp.Content.ReadAsStreamAsync().Result)
+        if ($null -eq $resp) { throw "B 侧会话流长连接未取得响应（$uri）" }
+        if (-not $resp.IsSuccessStatusCode) {
+            throw "B 侧会话流长连接 HTTP $([int]$resp.StatusCode) $($resp.Content.ReadAsStringAsync().Result)"
+        }
+        $highValues = $null
+        if (-not $resp.Headers.TryGetValues('X-High-Seq', [ref]$highValues)) {
+            throw "B 侧会话流缺少 X-High-Seq 响应头（$uri）"
+        }
+        $highFirst = @($highValues) | Select-Object -First 1
+        $highParsed = [int64]0
+        if ($null -eq $highFirst -or -not [int64]::TryParse(([string]$highFirst).Trim(), [ref]$highParsed) -or $highParsed -lt 0) {
+            throw "B 侧会话流 X-High-Seq 响应头非法：'$highFirst'"
+        }
+        $reader = New-Object System.IO.StreamReader($resp.Content.ReadAsStreamAsync().Result, [System.Text.Encoding]::UTF8)
         $out = New-Object System.Collections.ArrayList
         $deadline = (Get-Date).AddSeconds(90)
+        $expectedNext = [int64]$cursor + 1
         while ((Get-Date) -lt $deadline) {
             $line = $reader.ReadLine()
             if ($null -eq $line) { break }
-            if ($line.StartsWith('data:')) {
-                $data = $line.Substring(5).Trim()
-                if ($data -and $data -ne '[DONE]') {
-                    try {
-                        $frame = $data | ConvertFrom-Json
-                        # 收帧时刻（客户端墙钟）：用于 P95「A confirm 完成 → B 首续跑帧」延迟取证。
-                        $frame | Add-Member -NotePropertyName _recvAtMs -NotePropertyValue ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()) -Force
-                        $out.Add($frame) | Out-Null
-                    } catch { }
-                    $t = $out[$out.Count - 1].type
-                    if ($t -eq 'done' -or $t -eq 'error') { break }
+            $value = $line.Trim()
+            $isDataLine = $false
+            if ($value.StartsWith('data:')) {
+                $value = $value.Substring(5).Trim()
+                $isDataLine = $true
+            }
+            if (-not $isDataLine -and -not $value.StartsWith('{')) { continue }
+            if (-not $value.StartsWith('{')) {
+                throw "B 侧会话流 data 行不是 JSON 对象：$value"
+            }
+            try {
+                $frame = $value | ConvertFrom-Json
+            } catch {
+                throw "B 侧会话流含非法 JSON：$value"
+            }
+            if ($null -eq $frame -or $frame -isnot [System.Management.Automation.PSCustomObject]) {
+                throw "B 侧会话流帧不是 JSON 对象：$value"
+            }
+            if ($null -eq $frame.PSObject.Properties['kind'] -or [string]::IsNullOrWhiteSpace([string]$frame.kind)) {
+                throw "B 侧会话流帧缺少必填字段 kind：$value"
+            }
+            $kind = [string]$frame.kind
+            $frame | Add-Member -NotePropertyName _recvAtMs -NotePropertyValue ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()) -Force
+            if ($kind -eq 'heartbeat') {
+                if ($null -ne $frame.PSObject.Properties['eventSeq'] -and $null -ne $frame.eventSeq) {
+                    throw "B 侧会话流 heartbeat 帧不得携带 eventSeq：$value"
+                }
+                $out.Add($frame) | Out-Null
+                continue
+            }
+            foreach ($requiredField in @('conversationId', 'eventSeq', 'version', 'runId', 'kind', 'payload')) {
+                if ($null -eq $frame.PSObject.Properties[$requiredField]) {
+                    throw "B 侧会话流 $kind 帧缺少必填字段 $requiredField：$value"
                 }
             }
+            if ([string]::IsNullOrWhiteSpace([string]$frame.conversationId) -or [string]$frame.conversationId -ne [string]$cid) {
+                throw "B 侧会话流帧 conversationId 不匹配：期望 '$cid' 实得 '$($frame.conversationId)'"
+            }
+            if ([string]::IsNullOrWhiteSpace([string]$frame.runId)) {
+                throw "B 侧会话流 $kind 帧 runId 为空：$value"
+            }
+            if ($null -eq $frame.payload -or $frame.payload -isnot [System.Management.Automation.PSCustomObject]) {
+                throw "B 侧会话流 $kind 帧 payload 不是 JSON 对象：$value"
+            }
+            $eventSeqVal = [int64]0
+            if ($null -eq $frame.eventSeq -or -not [int64]::TryParse(([string]$frame.eventSeq).Trim(), [ref]$eventSeqVal) -or $eventSeqVal -le 0) {
+                throw "B 侧会话流 $kind 帧 eventSeq 非法：'$($frame.eventSeq)'"
+            }
+            $versionVal = [int64]0
+            if ($null -eq $frame.version -or -not [int64]::TryParse(([string]$frame.version).Trim(), [ref]$versionVal) -or $versionVal -le 0) {
+                throw "B 侧会话流 $kind 帧 version 非法：'$($frame.version)'"
+            }
+            if ($eventSeqVal -ne $expectedNext) {
+                throw "B 侧会话流 eventSeq 不连续：期望 $expectedNext 实得 $eventSeqVal"
+            }
+            $expectedNext = $eventSeqVal + 1
+            $out.Add($frame) | Out-Null
+            if ($kind -eq 'terminal' -and [string]$frame.runId -ne [string]$oldRunId) { break }
         }
         $reader.Dispose(); $resp.Dispose(); $http.Dispose()
-        # 作业输出会经序列化回主进程：此处不能再用 `, @($out)` 把数组打包成**单个对象**
-        # （主线程会拿到一个"元素是帧数组"的数组，seq/type 全变成数组）。逐帧输出。
         return @($out)
     }
 
-    # 轮询哨兵（默认 30s，可 -WakeReadyTimeoutSec 调）：连接真建立了才去批准确认，
-    # 否则唤醒帧可能早于 B 侧订阅落库 → 只能等终帧超时，现象是"唤醒未生效"的假红。
-    Wait-WakeReady $job $readyFile $WakeReadyTimeoutSec $BaseB $runId
+    Wait-WakeReady $job $readyFile $WakeReadyTimeoutSec $BaseB $cid $cursor
 
-    $approve = PostJson $BaseA '/api/ai/confirm' @{ runId = $runId; toolCallId = $toolCallId; approved = $true; reason = 'b23l1 harness' }
-    if (-not $approve.ok) { throw "A 侧批准确认失败：HTTP $($approve.status) $($approve.text)" }
+    $approve = PostJson $BaseA '/api/ai/confirm' (New-ConfirmV2Body $run 'APPROVE' 'b23l1 harness')
+    if ($null -eq $approve -or [int]$approve.status -ne 202) {
+        throw "A 侧确认 v2 期望 HTTP 202，实得 status=$($approve.status) body=$($approve.text)"
+    }
+    $approveBody = $null
+    try { $approveBody = $approve.text | ConvertFrom-Json } catch { $approveBody = $null }
+    if ($null -eq $approveBody -or [string]$approveBody.outcome -ne 'APPROVED') {
+        throw "A 侧确认 v2 期望 outcome=APPROVED，实得 '$($approveBody.outcome)'：$($approve.text)"
+    }
+    $newRunId = [string]$approveBody.newRunId
+    if ([string]::IsNullOrWhiteSpace($newRunId)) { throw "APPROVED 响应缺少 newRunId：$($approve.text)" }
     $approveAtMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
 
     $woke = $null
     if (-not (Wait-Job $job -Timeout 90)) { Stop-Job $job }
-    $woke = Receive-Job $job
+    $jobState = $job.State
+    $jobErr = @()
+    $woke = Receive-Job $job -ErrorAction SilentlyContinue -ErrorVariable jobErr
     Remove-Job $job -Force
+    if (@($jobErr).Count -gt 0 -or $jobState.ToString() -eq 'Failed') {
+        $msg = if (@($jobErr).Count -gt 0) { ($jobErr | ForEach-Object { $_.Exception.Message }) -join ' | ' } else { '（作业无错误输出）' }
+        throw "B 侧会话流后台作业失败（state=$($jobState.ToString())）：$msg"
+    }
 
     $framesB = @($woke | Where-Object { $null -ne $_ })
-    # L-5 取证：A confirm POST 完成 → B 首帧（续跑帧）到达的客户端墙钟差。
     $firstFrame = $framesB | Where-Object { $null -ne $_.PSObject.Properties['_recvAtMs'] } | Select-Object -First 1
     if ($null -ne $firstFrame) {
         $sample = [double]([int64]$firstFrame._recvAtMs - [int64]$approveAtMs)
         $script:frameSamples.Add($sample) | Out-Null
-        Say ("  wake 帧延迟（confirm→B 首帧）：" + [int64]$sample + "ms")
+        Say ("  wake 帧延迟（confirm→B 首事件）：" + [int64]$sample + "ms")
     }
     $seqsB = Seq-List $framesB
-    Assert-StrictlyIncreasing $seqsB 'B 侧唤醒补帧'
-    $done = $framesB | Where-Object { $_.type -eq 'done' } | Select-Object -First 1
+    Assert-StrictlyIncreasing $seqsB 'B 侧会话流唤醒帧'
+    foreach ($s in $seqsB) { if ([int64]$s -le $cursor) { throw "B 侧事件未推进：eventSeq=$s cursor=$cursor" } }
+    $done = @($framesB | Where-Object { (Test-TerminalDelta $_) -and [string]$_.runId -eq $newRunId }) | Select-Object -First 1
     if ($null -eq $done) {
-        throw "B 侧未收到终帧（唤醒未生效？已收 seq：$($seqsB -join ',')；快照帧数：$($snapshot.Count)）"
+        $seen = @($framesB | ForEach-Object { "$($_.kind)/$($_.runId)" }) -join ','
+        throw "B 侧未收到新 run 终态 delta（newRunId=$newRunId；已收 kind/runId：$seen；事件页快照帧数=$($snapshot.Frames.Count)）"
     }
-    if ((Seq-Of $done) -le $lastSeq) { throw "终帧 seq 未推进：done.seq=$(Seq-Of $done) lastSeq=$lastSeq" }
+    if ((Seq-Of $done) -le $cursor) { throw "终态 eventSeq 未推进：$(Seq-Of $done) cursor=$cursor" }
     Ok $name
 }
 
 function Case-Suspend-Decision {
-    $name = 'suspend-decision（批②：决策打 B，A 的等待方持租；续跑恰一次）'
+    $name = 'suspend-decision（新协议：确认 v2 打 B，续跑恰一次，双实例可重挂到终态）'
     $run = New-SuspendedExportRun 'b23l1-dec-' 'dec-A'
     $runId = $run.runId
     $toolCallId = $run.toolCallId
-    $lastSeq = $run.lastSeq
+    $cursor = [int64]$run.coveredSeq
 
-    # 决策打到 B（不是 A）：B 抢不到 A 等待方手里的续跑租约，只落库、不派发。
-    $resp = PostJson $BaseB '/api/ai/confirm' @{ runId = $runId; toolCallId = $toolCallId; approved = $true; reason = 'b23l1 decision on B' }
-    if ($null -eq $resp -or -not $resp.ok) {
-        throw "B 侧决策被拒：HTTP $($resp.status) $($resp.text)"
+    $resp = PostJson $BaseB '/api/ai/confirm' (New-ConfirmV2Body $run 'APPROVE' 'b23l1 decision on B')
+    if ($null -eq $resp -or [int]$resp.status -ne 202) {
+        throw "B 侧确认 v2 期望 HTTP 202，实得 status=$($resp.status) body=$($resp.text)"
     }
     $body = $null
     try { $body = $resp.text | ConvertFrom-Json } catch { $body = $null }
-    if ($null -eq $body -or -not [bool]$body.accepted) {
-        throw "B 侧决策未被接受：$($resp.text)"
+    if ($null -eq $body -or [string]$body.outcome -ne 'APPROVED') {
+        throw "B 侧确认未被接受：outcome='$($body.outcome)' body=$($resp.text)"
     }
-    # 字段依据：AiController#confirm（body: accepted / wokeInProcessGate / resumeTriggered / resumeOutcome）
-    # 与 ConfirmGate.ResumeTrigger（outcome=LEASE_HELD_ELSEWHERE 表示这一轮由别的实例的等待方持租）。
-    if ([string]$body.resumeOutcome -ne 'LEASE_HELD_ELSEWHERE') {
-        throw "B 侧 resumeOutcome 期望 LEASE_HELD_ELSEWHERE（A 的等待方持租），实得 '$($body.resumeOutcome)'：$($resp.text)"
-    }
-    if ([bool]$body.wokeInProcessGate) {
-        throw "B 侧不应唤醒本进程闸门（wokeInProcessGate=true）：$($resp.text)"
-    }
+    $newRunId = [string]$body.newRunId
+    if ([string]::IsNullOrWhiteSpace($newRunId)) { throw "B 侧 APPROVED 响应缺少 newRunId：$($resp.text)" }
 
-    # 全量回放（lastSeq=0）等终帧并做"恰一次"计数：挂起前的 tool_start 也在归档里，
-    # 续跑若重复执行会多出第二份 tool_start/tool_result；全量回放对终态轮立即回放完毕。
-    $framesB = Read-Sse $BaseB ("/api/ai/events/" + $runId + "?lastSeq=0") $null @('done', 'error') 120000 'dec-B'
-    $doneB = $framesB | Where-Object { $_.type -eq 'done' } | Select-Object -First 1
-    if ($null -eq $doneB) {
-        throw "B 侧重挂未收到终帧（已收：$(($framesB | ForEach-Object { $_.type }) -join ',')）"
-    }
-    $starts = Count-Frames $framesB 'tool_start' $toolCallId
-    if ($starts -ne 1) { throw "续跑 tool_start 期望恰 1 帧，实得 $starts（toolCallId=$toolCallId）" }
-    $results = Count-Frames $framesB 'tool_result' $toolCallId
-    if ($results -ne 1) { throw "续跑 tool_result 期望恰 1 帧，实得 $results（toolCallId=$toolCallId）" }
+    # 全量会话流等新 run 终态，并做"恰一次"计数：tool_start/tool_result 用 payload.toolCallId 过滤。
+    $framesB = Read-ConversationToTerminal $BaseB $run.sessionId 0 $newRunId 'dec-B' 120
+    $seqsB = Seq-List $framesB
+    Assert-StrictlyIncreasing $seqsB 'B 侧会话流'
+    $starts = Count-Deltas $framesB 'tool_start' $toolCallId
+    if ($starts -ne 1) { throw "续跑 tool_start 期望恰 1 个 delta，实得 $starts（toolCallId=$toolCallId）" }
+    $results = Count-Deltas $framesB 'tool_result' $toolCallId
+    if ($results -ne 1) { throw "续跑 tool_result 期望恰 1 个 delta，实得 $results（toolCallId=$toolCallId）" }
+    $newTerminals = @($framesB | Where-Object { (Test-TerminalDelta $_) -and [string]$_.runId -eq $newRunId })
+    if ($newTerminals.Count -ne 1) { throw "新 run 终态 delta 期望恰 1 个，实得 $($newTerminals.Count)" }
 
-    # ③ 双实例 reattach 都能收到终帧：A 侧同 lastSeq 再重挂一次。
-    $framesA = Read-Sse $BaseA ("/api/ai/events/" + $runId + "?lastSeq=" + $lastSeq) $null @('done', 'error') 120000 'dec-A-done'
-    if ((Count-Frames $framesA 'done' $null) -lt 1) {
-        throw "A 侧重挂未收到终帧（已收：$(($framesA | ForEach-Object { $_.type }) -join ',')）"
+    # 双实例 reattach 都能收到终态：A 侧从挂起快照 coveredSeq 再挂一次。
+    $framesA = Read-ConversationToTerminal $BaseA $run.sessionId $cursor $newRunId 'dec-A-done' 120
+    $seqsA = Seq-List $framesA
+    Assert-StrictlyIncreasing $seqsA 'A 侧重挂会话流'
+    foreach ($s in $seqsA) { if ([int64]$s -le $cursor) { throw "A 侧重挂事件未推进：eventSeq=$s cursor=$cursor" } }
+    $expectedTail = @($seqsB | Where-Object { [int64]$_ -gt $cursor }) -join ','
+    if (($seqsA -join ',') -ne $expectedTail) {
+        throw "A 侧从 cursor=$cursor 重挂差量与 B 全量尾部不一致：A=$($seqsA -join ',') 期望=$expectedTail"
     }
     Ok $name
 }
 
 function Case-Suspend-Decision-Concurrent {
-    $name = 'suspend-decision-concurrent（批②：同 runId 双路并发决策，恰一胜）'
+    $name = 'suspend-decision-concurrent（新协议：同卡同版本双路并发确认，恰一胜）'
     $run = New-SuspendedExportRun 'b23l1-conc-' 'conc-A'
-    $bodyObj = @{ runId = $run.runId; toolCallId = $run.toolCallId; approved = $true; reason = 'b23l1 concurrent decision' }
-    # 同一发令时刻：两路 POST 真正并发，避免 Start-Job 启动耗时把"并发"变成"一先一后"。
+    $bodyObj = New-ConfirmV2Body $run 'APPROVE' 'b23l1 concurrent decision'
     $fireAt = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() + 2000
     $jobA = Start-PostJob $BaseA '/api/ai/confirm' $bodyObj $fireAt
     $jobB = Start-PostJob $BaseB '/api/ai/confirm' $bodyObj $fireAt
@@ -924,85 +1475,104 @@ function Case-Suspend-Decision-Concurrent {
     Remove-Job $jobA, $jobB -Force -ErrorAction SilentlyContinue
 
     $all = @($rA, $rB) | Where-Object { $null -ne $_ }
-    $oks = @($all | Where-Object { $_.status -eq 200 })
-    $conflicts = @($all | Where-Object { $_.status -eq 409 })
-    if ($oks.Count -ne 1 -or $conflicts.Count -ne 1) {
+    $winners = @()
+    $losers = @()
+    foreach ($item in $all) {
+        $b = $null
+        try { $b = $item.text | ConvertFrom-Json } catch { $b = $null }
+        $outcome = if ($null -ne $b) { [string]$b.outcome } else { '' }
+        if ([int]$item.status -eq 202 -and $outcome -eq 'APPROVED') { $winners += $item; continue }
+        if (([int]$item.status -eq 200 -and $outcome -eq 'ALREADY_SETTLED') -or
+            ([int]$item.status -eq 409 -and @('CLAIM_HELD', 'VERSION_MISMATCH', 'STALE_CARD', 'CONFLICT') -contains $outcome)) {
+            $losers += $item; continue
+        }
         $errText = (@($errA) + @($errB)) | ForEach-Object { $_.Exception.Message }
-        throw ("并发决策期望恰一个 200 + 一个 409，实得状态 [" + (($all | ForEach-Object { $_.status }) -join ',') +
-            "]，体：" + (($all | ForEach-Object { $_.text }) -join ' || ') +
-            "，作业错误：" + ($errText -join ' || '))
+        throw ("并发确认出现非预期状态/结局：HTTP $($item.status) outcome='$outcome' body=$($item.text)；" +
+            "作业错误：" + ($errText -join ' || '))
     }
-    $okBody = $null
-    try { $okBody = $oks[0].text | ConvertFrom-Json } catch { $okBody = $null }
-    if ($null -eq $okBody -or -not [bool]$okBody.accepted) {
-        throw "并发胜方未返回 accepted=true：$($oks[0].text)"
+    if ($winners.Count -ne 1 -or $losers.Count -ne 1) {
+        throw ("并发确认期望恰一胜（202 APPROVED）一败（409 CLAIM_HELD/VERSION_MISMATCH/STALE_CARD 或 200 ALREADY_SETTLED），" +
+            "实得状态 [" + (($all | ForEach-Object { $_.status }) -join ',') + "]，体：" + (($all | ForEach-Object { $_.text }) -join ' || ') + "）")
     }
-    $confBody = $null
-    try { $confBody = $conflicts[0].text | ConvertFrom-Json } catch { $confBody = $null }
-    # 字段依据：AiController#duplicateToolCall → code=DUPLICATE_TOOL_CALL_ID / duplicate=true。
-    if ($null -eq $confBody -or [string]$confBody.code -ne 'DUPLICATE_TOOL_CALL_ID') {
-        throw "并发败方期望 code=DUPLICATE_TOOL_CALL_ID，实得 '$($confBody.code)'：$($conflicts[0].text)"
-    }
+    $winBody = $winners[0].text | ConvertFrom-Json
+    $newRunId = [string]$winBody.newRunId
+    if ([string]::IsNullOrWhiteSpace($newRunId)) { throw "并发胜方缺少 newRunId：$($winners[0].text)" }
 
-    # R4：回执/续跑"恰一次" —— 全量回放（lastSeq=0）等终帧后数 confirm_decision / tool_start。
-    $framesB = Read-Sse $BaseB ("/api/ai/events/" + $run.runId + "?lastSeq=0") $null @('done', 'error') 120000 'conc-B'
-    if ($null -eq ($framesB | Where-Object { $_.type -eq 'done' } | Select-Object -First 1)) {
-        throw "并发决策后 B 侧重挂未收到终帧（已收：$(($framesB | ForEach-Object { $_.type }) -join ',')）"
-    }
-    $decisions = Count-Frames $framesB 'confirm_decision' $run.toolCallId
-    if ($decisions -ne 1) { throw "confirm_decision 期望恰 1 帧，实得 $decisions" }
-    $starts = Count-Frames $framesB 'tool_start' $run.toolCallId
-    if ($starts -ne 1) { throw "tool_start 期望恰 1 帧，实得 $starts" }
+    $framesB = Read-ConversationToTerminal $BaseB $run.sessionId 0 $newRunId 'conc-B' 120
+    $seqs = Seq-List $framesB
+    Assert-StrictlyIncreasing $seqs '并发后会话流'
+    $starts = Count-Deltas $framesB 'tool_start' $run.toolCallId
+    if ($starts -ne 1) { throw "tool_start 期望恰 1 个 delta，实得 $starts" }
+    $results = Count-Deltas $framesB 'tool_result' $run.toolCallId
+    if ($results -ne 1) { throw "tool_result 期望恰 1 个 delta，实得 $results" }
+    $newTerminals = @($framesB | Where-Object { (Test-TerminalDelta $_) -and [string]$_.runId -eq $newRunId })
+    if ($newTerminals.Count -ne 1) { throw "并发胜方新 run 终态 delta 期望恰 1 个，实得 $($newTerminals.Count)" }
     Ok $name
 }
 
-# 全量回放（?lastSeq=0）到终帧：对"快照已 DONE、done 帧尚未落档"的窄窗重试。
-# 后端 finish() 先 save(DONE)（ResilientChatService:487）再 out.done(:502)，而终态回放不挂订阅
-# （SseChatEmitter:523-530）——恰在此窗口到达的重挂会拿到 16 帧（到 message_end）就收流，永远收不到 done。
-# 这里缺终帧时短延迟重读（done 通常几毫秒内落档）；4 次仍无终帧才 FAIL（不掩盖真实的 done 缺失）。
-function Read-RunFullToTerminal($base, $runId, $tag, [int]$timeoutSec = 120) {
-    $lastFrames = $null
-    for ($attempt = 1; $attempt -le 4; $attempt++) {
-        $frames = Read-Sse $base ("/api/ai/events/" + $runId + "?lastSeq=0") $null @('done', 'error') $timeoutSec ("$tag-a$attempt")
-        $lastFrames = $frames
-        if ((Count-Frames $frames 'done' $null) -ge 1 -or (Count-Frames $frames 'error' $null) -ge 1) {
-            return , $frames
-        }
-        Start-Sleep -Milliseconds 500
+function Convert-ConfirmResponse($resp) {
+    $body = $null
+    if ($null -ne $resp -and -not [string]::IsNullOrWhiteSpace([string]$resp.text)) {
+        try { $body = $resp.text | ConvertFrom-Json } catch { $body = $null }
     }
-    $seen = @($lastFrames | ForEach-Object { $_.type }) -join ','
-    throw "全量回放重试 4 次仍未收到终帧（runId=$runId；最后已收：$seen）"
+    return @{
+        status = if ($null -ne $resp) { [int]$resp.status } else { 0 }
+        ok = if ($null -ne $resp) { [bool]$resp.ok } else { $false }
+        text = if ($null -ne $resp) { [string]$resp.text } else { '' }
+        body = $body
+        outcome = if ($null -ne $body) { [string]$body.outcome } else { '' }
+        code = if ($null -ne $body) { [string]$body.code } else { '' }
+        newRunId = if ($null -ne $body) { [string]$body.newRunId } else { '' }
+        cardStatus = if ($null -ne $body) { [string]$body.cardStatus } else { '' }
+    }
 }
 
-# 审批一轮挂起并在该 run 所在的实例上全量回放到终帧；返回全量帧数组。
+# 全量会话流（cursor=0）到指定 run 终态；finalRunId 缺省 = 原 runId。
+function Read-RunFullToTerminal($base, $runId, $tag, [int]$timeoutSec = 120, [string]$finalRunId = '') {
+    $cid = Get-ConversationIdFromRunId $runId
+    $stop = if ([string]::IsNullOrWhiteSpace($finalRunId)) { $runId } else { $finalRunId }
+    $deltas = Read-ConversationToTerminal $base $cid 0 $stop $tag $timeoutSec
+    return $deltas
+}
+
+# 审批一轮挂起（确认 v2）并等新 run 终态；返回全量 ConversationDelta 数组与新 runId。
 function Approve-SuspendedRun($base, $run, $tag, $reason) {
-    $approve = PostJson $base '/api/ai/confirm' @{ runId = $run.runId; toolCallId = $run.toolCallId; approved = $true; reason = $reason }
-    if ($null -eq $approve -or -not $approve.ok) {
-        throw "决策被拒：HTTP $($approve.status) $($approve.text)"
+    $approve = PostJson $base '/api/ai/confirm' (New-ConfirmV2Body $run 'APPROVE' $reason)
+    $parsed = Convert-ConfirmResponse $approve
+    if ($parsed.status -ne 202 -or $parsed.outcome -ne 'APPROVED') {
+        throw "确认 v2 被拒：HTTP $($parsed.status) outcome='$($parsed.outcome)' body=$($parsed.text)"
     }
-    $full = Read-RunFullToTerminal $base $run.runId $tag 120
-    if ((Count-Frames $full 'done' $null) -lt 1) {
-        throw "未收到终帧（已收：$(($full | ForEach-Object { $_.type }) -join ',')）"
+    $finalRunId = if ([string]::IsNullOrWhiteSpace($parsed.newRunId)) { $run.runId } else { $parsed.newRunId }
+    $full = Read-ConversationToTerminal $base $run.sessionId 0 $finalRunId $tag 120
+    if ($null -eq (@($full | Where-Object { (Test-TerminalDelta $_) -and [string]$_.runId -eq $finalRunId }) | Select-Object -First 1)) {
+        throw "未收到新 run 终态（expected=$finalRunId）"
     }
     return , $full
 }
 
-# 单轮竞态判定（抽出来便于离线喂假数据）：命中 = 恰一个 RESOURCE_LOCKED（BLOCKED/blocked/未执行）
+# 单轮竞态判定（ConversationDelta 口径）：命中 = 恰一个 RESOURCE_LOCKED
+# （payload.status=BLOCKED / payload.outcome=blocked / executed=false）
 # + 恰一个真实执行 + 两轮台账合计 1 + 作业数 1。否则返回 Hit=false（竞态窗口没重叠，不是系统错）。
 function Test-ResourceLockRound($fullA, $fullB, $detailA, $detailB, $jobsCount) {
     $all = @($fullA) + @($fullB)
-    $locked = @($all | Where-Object { $_.type -eq 'tool_result' -and [string]$_.code -eq 'RESOURCE_LOCKED' })
-    $executed = @($all | Where-Object { $_.type -eq 'tool_result' -and [bool]$_.executed })
+    $locked = @($all | Where-Object {
+        (Get-DeltaKind $_) -eq 'tool_result' -and [string](Get-DeltaPayloadValue $_ 'code') -eq 'RESOURCE_LOCKED'
+    })
+    $executed = @($all | Where-Object {
+        (Get-DeltaKind $_) -eq 'tool_result' -and [bool](Get-DeltaPayloadValue $_ 'executed')
+    })
     $sum = [int]$detailA.ledgerCounts.start_export + [int]$detailB.ledgerCounts.start_export
     $lockShapeOk = $false
+    $lockShown = '-'
     if ($locked.Count -eq 1) {
         $lf = $locked[0]
-        $lockShapeOk = ([string]$lf.status -eq 'BLOCKED' -and [string]$lf.outcome -eq 'blocked' -and -not [bool]$lf.executed)
+        $lStatus = [string](Get-DeltaPayloadValue $lf 'status')
+        $lOutcome = [string](Get-DeltaPayloadValue $lf 'outcome')
+        $lExecuted = [bool](Get-DeltaPayloadValue $lf 'executed')
+        $lockShapeOk = ($lStatus -eq 'BLOCKED' -and $lOutcome -eq 'blocked' -and -not $lExecuted)
+        $lockShown = "status=$lStatus/outcome=$lOutcome/executed=$lExecuted"
     }
     $hit = ($locked.Count -eq 1 -and $lockShapeOk -and $executed.Count -eq 1 -and $sum -eq 1 -and [int]$jobsCount -eq 1)
-    $lockShown = if ($locked.Count -eq 1) {
-        "status=$($locked[0].status)/outcome=$($locked[0].outcome)/executed=$($locked[0].executed)"
-    } else { "-" }
     return @{
         Hit = $hit
         Shape = ("locked=$($locked.Count)[$lockShown] executed=$($executed.Count) ledgerSum=$sum jobs=$jobsCount")
@@ -1048,18 +1618,23 @@ function Case-Resource-Lock-Preset {
     Invoke-RedisWrite @('SET', $lockKey, '1|other-instance', 'PX', '60000') | Out-Null
     try {
         $blockedFrames = Approve-SuspendedRun $BaseA $run 'lock-A-blocked' 'b23l1 resource-lock preset'
-        $tr = @($blockedFrames | Where-Object { $_.type -eq 'tool_result' -and $_.toolCallId -eq $run.toolCallId })
-        if ($tr.Count -ne 1) { throw "预置锁场景 tool_result 期望 1 帧，实得 $($tr.Count)" }
+        $tr = @($blockedFrames | Where-Object {
+            (Get-DeltaKind $_) -eq 'tool_result' -and [string](Get-DeltaPayloadValue $_ 'toolCallId') -eq $run.toolCallId
+        })
+        if ($tr.Count -ne 1) { throw "预置锁场景 tool_result delta 期望 1 个，实得 $($tr.Count)" }
         $f = $tr[0]
-        # 字段依据：SseChatEmitter#toolResult（code/status/outcome/executed/retryable）
-        # 与 ToolOutcome.BLOCKED（只 RESOURCE_LOCKED 映射 blocked 且 retryable=true）。
-        if ([string]$f.code -ne 'RESOURCE_LOCKED') {
-            throw "预置锁场景期望 code=RESOURCE_LOCKED，实得 '$($f.code)'（status=$($f.status) outcome=$($f.outcome)）"
+        $fCode = [string](Get-DeltaPayloadValue $f 'code')
+        $fStatus = [string](Get-DeltaPayloadValue $f 'status')
+        $fOutcome = [string](Get-DeltaPayloadValue $f 'outcome')
+        $fExecuted = [bool](Get-DeltaPayloadValue $f 'executed')
+        $fRetryable = [bool](Get-DeltaPayloadValue $f 'retryable')
+        if ($fCode -ne 'RESOURCE_LOCKED') {
+            throw "预置锁场景期望 code=RESOURCE_LOCKED，实得 '$fCode'（status=$fStatus outcome=$fOutcome）"
         }
-        if ([string]$f.status -ne 'BLOCKED') { throw "预置锁场景 status 期望 BLOCKED，实得 '$($f.status)'" }
-        if ([string]$f.outcome -ne 'blocked') { throw "预置锁场景 outcome 期望 blocked，实得 '$($f.outcome)'" }
-        if ([bool]$f.executed) { throw 'RESOURCE_LOCKED 帧不应 executed=true（被锁=未执行）' }
-        if (-not [bool]$f.retryable) { throw 'RESOURCE_LOCKED 应 retryable=true（等锁可重试）' }
+        if ($fStatus -ne 'BLOCKED') { throw "预置锁场景 status 期望 BLOCKED，实得 '$fStatus'" }
+        if ($fOutcome -ne 'blocked') { throw "预置锁场景 outcome 期望 blocked，实得 '$fOutcome'" }
+        if ($fExecuted) { throw 'RESOURCE_LOCKED delta 不应 executed=true（被锁=未执行）' }
+        if (-not $fRetryable) { throw 'RESOURCE_LOCKED 应 retryable=true（等锁可重试）' }
 
         $detail = (GetJson $BaseA ('/api/ai/runs/' + $run.runId)).data
         if ([int]$detail.ledgerCounts.start_export -ne 0) {
@@ -1072,12 +1647,18 @@ function Case-Resource-Lock-Preset {
         Say '  已删除预置锁，同一任务重跑 start_export'
         $run2 = New-SuspendedExportRun 'b23l1-lock-' 'lock-A-ok' $run.taskId
         $okFrames = Approve-SuspendedRun $BaseA $run2 'lock-A-ok-done' 'b23l1 resource-lock rerun'
-        $tr2 = @($okFrames | Where-Object { $_.type -eq 'tool_result' -and $_.toolCallId -eq $run2.toolCallId })
-        if ($tr2.Count -ne 1) { throw "解锁后 tool_result 期望 1 帧，实得 $($tr2.Count)" }
-        if (-not [bool]$tr2[0].executed) {
-            throw "解锁后工具应真实执行（executed=true），实得 code=$($tr2[0].code) outcome=$($tr2[0].outcome)"
+        $tr2 = @($okFrames | Where-Object {
+            (Get-DeltaKind $_) -eq 'tool_result' -and [string](Get-DeltaPayloadValue $_ 'toolCallId') -eq $run2.toolCallId
+        })
+        if ($tr2.Count -ne 1) { throw "解锁后 tool_result delta 期望 1 个，实得 $($tr2.Count)" }
+        $okDelta = $tr2[0]
+        $okExecuted = [bool](Get-DeltaPayloadValue $okDelta 'executed')
+        $okCode = [string](Get-DeltaPayloadValue $okDelta 'code')
+        $okOutcome = [string](Get-DeltaPayloadValue $okDelta 'outcome')
+        if (-not $okExecuted) {
+            throw "解锁后工具应真实执行（executed=true），实得 code=$okCode outcome=$okOutcome"
         }
-        if ([string]$tr2[0].outcome -ne 'ok') { throw "解锁后 outcome 期望 ok，实得 '$($tr2[0].outcome)'" }
+        if ($okOutcome -ne 'ok') { throw "解锁后 outcome 期望 ok，实得 '$okOutcome'" }
         $detail2 = (GetJson $BaseA ('/api/ai/runs/' + $run2.runId)).data
         if ([int]$detail2.ledgerCounts.start_export -ne 1) {
             throw "解锁后台账 start_export 期望 1，实得 $($detail2.ledgerCounts.start_export)"
@@ -1125,27 +1706,32 @@ function Invoke-ResourceLockSharedRound($round) {
     Say ("  第 $round 轮：task=#$taskId；A run=" + $runA.runId + "；B run=" + $runB.runId)
 
     $fireAt = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() + 2000
-    $jobA = Start-PostJob $BaseA '/api/ai/confirm' @{ runId = $runA.runId; toolCallId = $runA.toolCallId; approved = $true; reason = "b23l1 shared lock r$round A" } $fireAt
-    $jobB = Start-PostJob $BaseB '/api/ai/confirm' @{ runId = $runB.runId; toolCallId = $runB.toolCallId; approved = $true; reason = "b23l1 shared lock r$round B" } $fireAt
+    $jobA = Start-PostJob $BaseA '/api/ai/confirm' (New-ConfirmV2Body $runA 'APPROVE' "b23l1 shared lock r$round A") $fireAt
+    $jobB = Start-PostJob $BaseB '/api/ai/confirm' (New-ConfirmV2Body $runB 'APPROVE' "b23l1 shared lock r$round B") $fireAt
     $null = Wait-Job -Job @($jobA, $jobB) -Timeout 60
     $errA = @(); $errB = @()
     $rA = Receive-Job $jobA -ErrorAction SilentlyContinue -ErrorVariable errA
     $rB = Receive-Job $jobB -ErrorAction SilentlyContinue -ErrorVariable errB
     Remove-Job $jobA, $jobB -Force -ErrorAction SilentlyContinue
+    $finalRunA = ''
+    $finalRunB = ''
     foreach ($side in @(@{ r = $rA; e = $errA; s = 'A' }, @{ r = $rB; e = $errB; s = 'B' })) {
-        if ($null -eq $side.r -or [int]$side.r.status -ne 200) {
+        $parsed = Convert-ConfirmResponse $side.r
+        if ($null -eq $side.r -or $parsed.status -ne 202 -or $parsed.outcome -ne 'APPROVED') {
             $msg = if (@($side.e).Count -gt 0) { ($side.e | ForEach-Object { $_.Exception.Message }) -join ' | ' } else { '（无作业错误）' }
-            throw ("Shared 资源锁（第 $round 轮）：$($side.s) 侧批准失败：$msg")
+            throw ("Shared 资源锁（第 $round 轮）：$($side.s) 侧确认失败：HTTP $($parsed.status) outcome='$($parsed.outcome)' body=$($parsed.text) $msg")
         }
+        if ([string]$side.s -eq 'A') { $finalRunA = $parsed.newRunId } else { $finalRunB = $parsed.newRunId }
+        if ([string]::IsNullOrWhiteSpace($parsed.newRunId)) { throw "Shared 资源锁（第 $round 轮）：$($side.s) 侧 APPROVED 缺少 newRunId" }
     }
 
-    $fullA = Read-RunFullToTerminal $BaseA $runA.runId ("lock-shared-A-r$round") 120
-    $fullB = Read-RunFullToTerminal $BaseB $runB.runId ("lock-shared-B-r$round") 120
-    if ((Count-Frames $fullA 'done' $null) -lt 1) {
-        throw "Shared 资源锁（第 $round 轮）：A 侧未收到终帧（已收：$(($fullA | ForEach-Object { $_.type }) -join ',')）"
+    $fullA = Read-RunFullToTerminal $BaseA $runA.runId ("lock-shared-A-r$round") 120 $finalRunA
+    $fullB = Read-RunFullToTerminal $BaseB $runB.runId ("lock-shared-B-r$round") 120 $finalRunB
+    if ($null -eq (@($fullA | Where-Object { (Test-TerminalDelta $_) -and [string]$_.runId -eq $finalRunA }) | Select-Object -First 1)) {
+        throw "Shared 资源锁（第 $round 轮）：A 侧未收到新 run 终态（finalRunId=$finalRunA）"
     }
-    if ((Count-Frames $fullB 'done' $null) -lt 1) {
-        throw "Shared 资源锁（第 $round 轮）：B 侧未收到终帧（已收：$(($fullB | ForEach-Object { $_.type }) -join ',')）"
+    if ($null -eq (@($fullB | Where-Object { (Test-TerminalDelta $_) -and [string]$_.runId -eq $finalRunB }) | Select-Object -First 1)) {
+        throw "Shared 资源锁（第 $round 轮）：B 侧未收到新 run 终态（finalRunId=$finalRunB）"
     }
 
     $dA = (GetJson $BaseA ('/api/ai/runs/' + $runA.runId)).data
@@ -1175,12 +1761,17 @@ function Case-Resource-Lock-Shared {
 }
 
 function Case-Idempotency {
-    $name = 'idempotency（批③：同 runId+toolCallId 二次决策 409 DUPLICATE，执行/台账仍恰一次）'
+    $name = 'idempotency（新协议：同卡二次确认 v2 → 200 ALREADY_SETTLED，执行/台账仍恰一次）'
     $run = New-SuspendedExportRun 'b23l1-idem-' 'idem-A'
     $full = Approve-SuspendedRun $BaseA $run 'idem-A' 'b23l1 idempotency first'
-    $tr = @($full | Where-Object { $_.type -eq 'tool_result' -and $_.toolCallId -eq $run.toolCallId })
-    if ($tr.Count -ne 1) { throw "首次决策 tool_result 期望 1 帧，实得 $($tr.Count)" }
-    if (-not [bool]$tr[0].executed) { throw "首次决策应真实执行（executed=true），实得 code=$($tr[0].code)" }
+    $tr = @($full | Where-Object {
+        (Get-DeltaKind $_) -eq 'tool_result' -and [string](Get-DeltaPayloadValue $_ 'toolCallId') -eq $run.toolCallId
+    })
+    if ($tr.Count -ne 1) { throw "首次决策 tool_result delta 期望 1 个，实得 $($tr.Count)" }
+    $firstTr = $tr[0]
+    if (-not [bool](Get-DeltaPayloadValue $firstTr 'executed')) {
+        throw "首次决策应真实执行（executed=true），实得 code=$(Get-DeltaPayloadValue $firstTr 'code')"
+    }
     $detail1 = (GetJson $BaseA ('/api/ai/runs/' + $run.runId)).data
     if ([int]$detail1.ledgerCounts.start_export -ne 1) {
         throw "首次执行后台账 start_export 期望 1，实得 $($detail1.ledgerCounts.start_export)"
@@ -1188,17 +1779,14 @@ function Case-Idempotency {
     $jobs1 = @((GetJson $BaseA ('/api/tasks/' + $run.taskId + '/jobs')).data)
     if ($jobs1.Count -ne 1) { throw "首次执行后作业数期望 1，实得 $($jobs1.Count)" }
 
-    # 第二次：同一 runId+toolCallId 打 B（决策 guard 已在 Redis，不触碰任务库）。
-    $dup = PostJson $BaseB '/api/ai/confirm' @{ runId = $run.runId; toolCallId = $run.toolCallId; approved = $true; reason = 'b23l1 idempotency duplicate' }
-    if ($null -eq $dup -or [int]$dup.status -ne 409) {
-        throw "二次决策期望 HTTP 409，实得 status=$($dup.status) body=$($dup.text)"
+    # 第二次：同一 runId/cardId/expectedVersion 打 B（卡已结算，不触碰任务库/不派发新 run）。
+    $dup = PostJson $BaseB '/api/ai/confirm' (New-ConfirmV2Body $run 'APPROVE' 'b23l1 idempotency duplicate')
+    $dupParsed = Convert-ConfirmResponse $dup
+    if ($dupParsed.status -ne 200 -or $dupParsed.outcome -ne 'ALREADY_SETTLED') {
+        throw "二次确认期望 HTTP 200 outcome=ALREADY_SETTLED，实得 status=$($dupParsed.status) outcome='$($dupParsed.outcome)' body=$($dupParsed.text)"
     }
-    $dupBody = $null
-    try { $dupBody = $dup.text | ConvertFrom-Json } catch { $dupBody = $null }
-    # 字段依据：AiController#confirm 的 DUPLICATE 分支 → duplicateToolCall（code=DUPLICATE_TOOL_CALL_ID）。
-    if ($null -eq $dupBody -or [string]$dupBody.code -ne 'DUPLICATE_TOOL_CALL_ID') {
-        throw "二次决策期望 code=DUPLICATE_TOOL_CALL_ID，实得 '$($dupBody.code)'：$($dup.text)"
-    }
+    $finalRunId = $dupParsed.newRunId
+    if ([string]::IsNullOrWhiteSpace($finalRunId)) { throw "ALREADY_SETTLED 响应缺少 newRunId：$($dupParsed.text)" }
 
     $detail2 = (GetJson $BaseA ('/api/ai/runs/' + $run.runId)).data
     if ([int]$detail2.ledgerCounts.start_export -ne 1) {
@@ -1207,13 +1795,14 @@ function Case-Idempotency {
     $jobs2 = @((GetJson $BaseA ('/api/tasks/' + $run.taskId + '/jobs')).data)
     if ($jobs2.Count -ne 1) { throw "二次决策后作业数仍应 1，实得 $($jobs2.Count)" }
 
-    $full2 = Read-Sse $BaseA ("/api/ai/events/" + $run.runId + "?lastSeq=0") $null @('done', 'error') 60000 'idem-A-after'
-    $starts = Count-Frames $full2 'tool_start' $run.toolCallId
+    $full2 = Read-ConversationToTerminal $BaseA $run.sessionId 0 $finalRunId 'idem-A-after' 60
+    $starts = Count-Deltas $full2 'tool_start' $run.toolCallId
     if ($starts -ne 1) { throw "二次决策后 tool_start 仍应恰 1，实得 $starts" }
+    $results = Count-Deltas $full2 'tool_result' $run.toolCallId
+    if ($results -ne 1) { throw "二次决策后 tool_result 仍应恰 1，实得 $results" }
 
-    # 批③ 幂等索引只读取证：ai:idem:<tag> 的 field = <runId>:<toolCallId>（RunStore#idemField），
-    # tag 带身份与 runId（租户任务 2）—— 幂等索引与台账必须同槽，否则 IDEM_PUSH 在原生 Cluster
-    # 上 CROSSSLOT（炸点正好在"副作用已执行之后"）。
+    # 新协议幂等索引只读取证：ai:idem:{c:<cid>}:<runId>，field = <runId>:<toolCallId>，
+    # 与台账键同会话槽；否则 IDEM_PUSH 在 Cluster 上 CROSSSLOT（炸点在副作用已执行之后）。
     $idemField = $run.runId + ':' + $run.toolCallId
     $idemKey = 'ai:idem:' + (Get-RunTag $run.runId)
     $idemVal = Invoke-RedisCommand @('HGET', $idemKey, $idemField)
@@ -1243,26 +1832,29 @@ function Assert-KillTakeoverEvidence($ledger, $full, $toolCallId, $bInstanceId, 
         return 'A'
     }
     $blocked = @($full | Where-Object {
-        $_.type -eq 'tool_result' -and $_.toolCallId -eq $toolCallId -and [string]$_.code -eq 'TARGET_INVALID'
+        (Get-DeltaKind $_) -eq 'tool_result' -and
+        [string](Get-DeltaPayloadValue $_ 'toolCallId') -eq $toolCallId -and
+        [string](Get-DeltaPayloadValue $_ 'code') -eq 'TARGET_INVALID'
     })
     if ($blocked.Count -ne 1) {
-        $seen = @($full | Where-Object { $_.type -eq 'tool_result' } | ForEach-Object {
-            "code=$($_.code)/status=$($_.status)/executed=$($_.executed)"
+        $seen = @($full | Where-Object { (Get-DeltaKind $_) -eq 'tool_result' } | ForEach-Object {
+            "code=$(Get-DeltaPayloadValue $_ 'code')/status=$(Get-DeltaPayloadValue $_ 'status')/executed=$(Get-DeltaPayloadValue $_ 'executed')"
         })
-        throw ("台账 0 条但未找到恰 1 帧 TARGET_INVALID 拦截（实得 tool_result：" + ($seen -join '; ') + "）")
+        throw ("台账 0 条但未找到恰 1 个 TARGET_INVALID 拦截（实得 tool_result：" + ($seen -join '; ') + "）")
     }
     $bf = $blocked[0]
-    if ([string]$bf.status -ne 'BLOCKED') {
-        throw "TARGET_INVALID 帧 status 期望 BLOCKED，实得 '$($bf.status)'"
+    $bfStatus = [string](Get-DeltaPayloadValue $bf 'status')
+    if ($bfStatus -ne 'BLOCKED') {
+        throw "TARGET_INVALID delta status 期望 BLOCKED，实得 '$bfStatus'"
     }
-    if ([bool]$bf.executed) {
-        throw 'TARGET_INVALID 帧不应 executed=true（前置拦截 = 未执行）'
+    if ([bool](Get-DeltaPayloadValue $bf 'executed')) {
+        throw 'TARGET_INVALID delta 不应 executed=true（前置拦截 = 未执行）'
     }
     return 'B'
 }
 
 function Case-Instance-Kill {
-    $name = 'instance-kill（批②：杀真 A 后 B 接管续跑；中间证据两形态）'
+    $name = 'instance-kill（新协议：杀真 A 后 B 从会话快照确认并接管续跑；中间证据两形态）'
     if ($NoStart) {
         Skip $name '-NoStart：实例不是本脚本起的，无法按名字精确 kill（Stop-Child 只动自己的子进程）'
         return
@@ -1274,45 +1866,54 @@ function Case-Instance-Kill {
     $run = New-SuspendedExportRun 'b23l1-kill-' 'kill-A'
     $runId = $run.runId
     $toolCallId = $run.toolCallId
-    $lastSeq = $run.lastSeq
+    $cursor = [int64]$run.coveredSeq
 
     $healthB = GetJson $BaseB '/api/ai/health'
     $bInstanceId = [string]$healthB.instanceId
     if ([string]::IsNullOrWhiteSpace($bInstanceId)) { throw 'B 侧 /health 缺少 instanceId' }
 
     Stop-Child 'instance-a'
-    Say ('  已杀 instance-a；B 侧 instanceId=' + $bInstanceId)
+    Say ('  已强杀 instance-a（脚本隔离 PID）；B 侧 instanceId=' + $bInstanceId)
 
-    # 杀 A 后 B 仍能重建该挂起轮（session→current 索引在 Redis，快照/条目也在）。
-    $current = (GetJson $BaseB ('/api/ai/runs/current?sessionId=' + $run.sessionId)).data
-    if ($null -eq $current -or -not [bool]$current.found) { throw "B 侧 /runs/current 未找到挂起轮（sessionId=$($run.sessionId)）" }
-    if ([string]$current.runId -ne $runId) { throw "B 侧 /runs/current 指向 $($current.runId)，期望 $runId" }
-    if ([string]$current.snapshotStatus -ne 'SUSPENDED') { throw "B 侧 /runs/current 快照状态期望 SUSPENDED，实得 $($current.snapshotStatus)" }
-    if (-not [bool]$current.awaitingExternal) { throw 'B 侧 /runs/current awaitingExternal 期望 true' }
-    $entry = @($current.pendingEntries | Where-Object { $_.toolCallId -eq $toolCallId })
-    if ($entry.Count -lt 1) { throw "B 侧 /runs/current 未列出待决条目 $toolCallId" }
-
-    # 决策落 B：首跳允许 LEASE_HELD_ELSEWHERE（A 的 30s 租约未过期，B 排一次延迟重试）。
-    $resp = PostJson $BaseB '/api/ai/confirm' @{ runId = $runId; toolCallId = $toolCallId; approved = $true; reason = 'b23l1 instance-kill' }
-    if ($null -eq $resp -or -not $resp.ok) { throw "B 侧决策被拒：HTTP $($resp.status) $($resp.text)" }
-    $body = $null
-    try { $body = $resp.text | ConvertFrom-Json } catch { $body = $null }
-    if ($null -eq $body -or -not [bool]$body.accepted) { throw "B 侧决策未被接受：$($resp.text)" }
-    $outcome = [string]$body.resumeOutcome
-    if (@('LEASE_HELD_ELSEWHERE', 'SCHEDULED') -notcontains $outcome) {
-        throw "B 侧 resumeOutcome 期望 LEASE_HELD_ELSEWHERE（租约未过期）或 SCHEDULED（已接管），实得 '$outcome'：$($resp.text)"
+    # 杀 A 后 B 从 Redis 会话快照/待决事实重建挂起轮（旧 /runs/current 已删除）。
+    $snapshot = Wait-ConversationSnapshot $BaseB $run.sessionId {
+        param($s)
+        if ([string]$s.activeRunId -ne $runId) { return $false }
+        if ([string]$s.runStatus -ne 'SUSPENDED') { return $false }
+        foreach ($c in @($s.pendingCards)) {
+            if ([string]$c.toolCallId -eq $toolCallId) { return $true }
+        }
+        return $false
+    } 15 ("B 侧杀 A 后快照 runId=$runId")
+    $card = @($snapshot.pendingCards | Where-Object { [string]$_.toolCallId -eq $toolCallId }) | Select-Object -First 1
+    if ($null -eq $card) { throw "B 侧快照 pendingCards 未列出 toolCallId=$toolCallId" }
+    if ((Convert-ToLong $snapshot.coveredSeq) -le 0) { throw "B 侧快照 coveredSeq 非正：$($snapshot.coveredSeq)" }
+    $pendingResp = Invoke-ApiRequest 'GET' $BaseB ('/api/ai/pending/' + $runId)
+    if ($pendingResp.status -ne 200 -or $null -eq $pendingResp.json) {
+        throw "B 侧 /api/ai/pending/$runId 读取失败：HTTP $($pendingResp.status) $($pendingResp.text)"
+    }
+    $pendingItems = @($pendingResp.json.data)
+    if (@($pendingItems | Where-Object { [string]$_.toolCallId -eq $toolCallId }).Count -lt 1) {
+        throw "B 侧 /pending/$runId 未列出待决条目 $toolCallId"
     }
 
-    # 等终帧（预算 KillTakeoverTimeoutSec；LEASE_HELD_ELSEWHERE 时由 B 的延迟重试在租约过期后接管）。
-    $framesB = Read-Sse $BaseB ("/api/ai/events/" + $runId + "?lastSeq=" + $lastSeq) $null @('done', 'error') ($KillTakeoverTimeoutSec * 1000) 'kill-B'
-    $doneB = $framesB | Where-Object { $_.type -eq 'done' } | Select-Object -First 1
-    if ($null -eq $doneB) {
-        throw "B 侧接管后未收到终帧（已收：$(($framesB | ForEach-Object { $_.type }) -join ',')）"
+    $resp = PostJson $BaseB '/api/ai/confirm' (New-ConfirmV2Body $run 'APPROVE' 'b23l1 instance-kill')
+    $parsed = Convert-ConfirmResponse $resp
+    if ($parsed.status -ne 202 -or $parsed.outcome -ne 'APPROVED') {
+        throw "B 侧确认 v2 期望 HTTP 202 APPROVED，实得 status=$($parsed.status) outcome='$($parsed.outcome)' body=$($parsed.text)"
     }
-    # tool_start 的"恰一次"要在**全量回放**里数：挂起前那帧（confirm_request 之前）不在增量里。
-    $full = Read-Sse $BaseB ("/api/ai/events/" + $runId + "?lastSeq=0") $null @('done', 'error') 60000 'kill-B-full'
-    $starts = Count-Frames $full 'tool_start' $toolCallId
-    if ($starts -ne 1) { throw "接管续跑 tool_start 期望恰 1 帧（全量回放），实得 $starts" }
+    $newRunId = $parsed.newRunId
+    if ([string]::IsNullOrWhiteSpace($newRunId)) { throw "B 侧 APPROVED 响应缺少 newRunId：$($parsed.text)" }
+
+    $tail = Read-ConversationToTerminal $BaseB $run.sessionId $cursor $newRunId 'kill-B' $KillTakeoverTimeoutSec
+    $tailSeqs = Seq-List $tail
+    Assert-StrictlyIncreasing $tailSeqs 'B 侧接管会话流'
+    if ($tailSeqs.Count -gt 0 -and [int64]$tailSeqs[0] -le $cursor) { throw "接管增量起点未超过 cursor：first=$($tailSeqs[0]) cursor=$cursor" }
+    $full = Read-ConversationToTerminal $BaseB $run.sessionId 0 $newRunId 'kill-B-full' 60
+    $starts = Count-Deltas $full 'tool_start' $toolCallId
+    if ($starts -ne 1) { throw "接管续跑 tool_start 期望恰 1 个 delta（全量），实得 $starts" }
+    $results = Count-Deltas $full 'tool_result' $toolCallId
+    if ($results -ne 1) { throw "接管续跑 tool_result 期望恰 1 个 delta（全量），实得 $results" }
 
     # 「恰一次」的中间证据两形态（批③ ToolTargetResolver 前置拦截后新增形态乙）：
     #   甲：台账恰 1 条且 executedBy=B（共享库/生产形态）；
@@ -1333,9 +1934,9 @@ function Case-Instance-Kill {
 }
 
 function Case-Lease-Scripts {
-    $name = 'lease-scripts（批②：真 Redis 租约脚本冒烟 ACQUIRE/RENEW/FENCED-SET/RELEASE）'
+    $name = 'lease-scripts（新协议：会话槽键族/事件流/req/确认 v2 版本冲突/fence+RELEASE 取证）'
     if ($NoStart) {
-        Skip $name '-NoStart：无法 kill 实例制造租约真空'
+        Skip $name '-NoStart：无法 kill 实例制造接管真空'
         return
     }
     try { $null = GetJson $BaseA '/api/ai/health' } catch {
@@ -1351,254 +1952,820 @@ function Case-Lease-Scripts {
     $run = New-SuspendedExportRun 'b23l1-lease-' 'lease-A'
     $runId = $run.runId
     $toolCallId = $run.toolCallId
-    $lastSeq = $run.lastSeq
+    $cursor = [int64]$run.coveredSeq
 
-    $detail = (GetJson $BaseA ('/api/ai/runs/' + $runId)).data
-    $leaseKey = [string]$detail.keys.lease
-    if ([string]::IsNullOrWhiteSpace($leaseKey)) { throw 'A 侧 /runs 未给出续跑租约键（keys.lease）' }
-    $leaseVal = Invoke-RedisCommand @('GET', $leaseKey)
-    if ([string]::IsNullOrWhiteSpace([string]$leaseVal)) { throw "ACQUIRE 未生效：Redis 中 $leaseKey 不存在" }
-    Say ("  租约已存在：" + $leaseKey + " = " + $leaseVal)
-
-    # 批① Cluster 硬阻断取证（R1-01 + 评审 I-1）：epoch 取号在<b>与租约键同槽的 per-run 计数器</b>上
-    # （`ai:lease:epoch:<tag>`，tag = `{<tenant>:<user>:run:<runId>}`），`INCR + SET` 在<b>同一条 Lua</b> 里 —— 号与占用必然同序。
-    # 判据三条：① 租约值仍是 `<epoch>|<owner>` 且 > 0；② 计数器键存在且 == 该租约 epoch
-    # （脚本内的 INCR 是这一任的唯一号源）；③ 旧全局 `ai:lease:epoch` <b>不再</b>参与 run 租约
-    # （资源锁仍会用它，所以它可能存在，但不能等于/小于本租约 epoch 的"号源校验"）。
-    $leaseEpoch = [int64](([string]$leaseVal).Split('|')[0])
-    if ($leaseEpoch -le 0) { throw "租约值形态异常（期望 <epoch>|<owner>，实得 '$leaseVal'）：epoch 未由计数器发放" }
-    $runTag = Get-RunTag $runId
-    $runEpochKey = 'ai:lease:epoch:' + $runTag
-    $epochRaw = Invoke-RedisCommand @('GET', $runEpochKey)
-    if ([string]::IsNullOrWhiteSpace([string]$epochRaw)) {
-        throw ('取号未落 per-run 计数器 ' + $runEpochKey + '（取号没有回到脚本内？）')
-    }
-    if ([int64]$epochRaw -ne $leaseEpoch) {
-        throw ('per-run 计数器与租约 epoch 不一致：' + $runEpochKey + '=' + $epochRaw + '，租约 epoch=' + $leaseEpoch +
-            '（号源不是同一条原子步 ⇒ 存在迟到者用更小号占租的窗口）')
-    }
-    Say ("  ACQUIRE 证据：epoch=" + $leaseEpoch + "，per-run 计数器 " + $runEpochKey + "=" + $epochRaw + "（脚本内 INCR+SET 同槽原子）")
-
-    # ── 批① 收口：一轮 13 键同槽 + 真实写读（R1-05 / R1-02 / R1-03 / 评审 I-1） ──────────────
-    # 判据三条：① slot 算法自检（Redis 官方示例 foo=12182）；② 13 个键全部带带身份的 run tag
-    # （`{<tenant>:<user>:run:<runId>}`，租户任务 2）
-    # 且落同一槽（deleteRun 的那条 13 键 DEL 才可能原子生效）；③ 帧/序号/req 位真的写在 tagged 键上
-    # —— 写方（RedisFrameStore / RunStore）与删方键形不一致时，第 ③ 条必红。
-    # 说明：deleteRun 目前**没有生产调用点**（池饱和回滚用），所以"13 键一条 DEL 原子生效"的取证
-    # 落在单测 ClusterSlotTest；harness 这边能证的是"13 键同槽 + 写读同一批键"。
-    if ((Get-RedisSlot 'foo') -ne 12182 -or (Get-RedisSlot 'bar') -ne 5061) {
-        throw ("slot 自检失败：foo/bar 期望 12182/5061，实得 " + (Get-RedisSlot 'foo') + "/" + (Get-RedisSlot 'bar') + "（CRC16 或 hash tag 实现不对，后续同槽判定不可信）")
-    }
+    # 新键族：会话事实/事件键 = ai:v1:{c:<cid>}:...；run 槽键 = <prefix>{c:<cid>}:<runId>，
+    # 两类键因同一 hash tag `{c:<cid>}` 落同槽（跨键脚本合法）。
     $tag = Get-RunTag $runId
+    $sessionTag = Get-SessionTag $run.sessionId
+    $sessionBase = Get-SessionKeyBase $run.sessionId
     $keyRun = 'ai:run:' + $tag
+    $keyRunState = 'ai:runstate:' + $tag
     $keyPending = 'ai:pending:' + $tag
     $keyClaim = 'ai:claim:' + $tag
     $keyLedger = 'ai:ledger:' + $tag
     $keyIdem = 'ai:idem:' + $tag
-    $keyEvents = 'ai:events:' + $tag
-    $keySeq = 'ai:seq:' + $tag
-    $keyXevents = 'ai:xevents:' + $tag
-    $keyLease = 'ai:lease:run:' + $tag
-    $keyFence = 'ai:fence:run:' + $tag
     $keyReq = 'ai:req:' + $tag
     $keyDecided = 'ai:decided:' + $tag
+    $keyLease = 'ai:lease:run:' + $tag
+    $keyFence = 'ai:fence:run:' + $tag
     $keyEpoch = 'ai:lease:epoch:' + $tag
-    $family = @($keyRun, $keyPending, $keyClaim, $keyLedger, $keyIdem, $keyEvents, $keySeq, $keyXevents, $keyLease, $keyFence, $keyReq, $keyDecided, $keyEpoch)
+    $keyCancel = 'ai:cancel:' + $tag
+    $keyEvents = $sessionBase + ':events'
+    $keyMeta = $sessionBase + ':meta'
+    $keySnapshot = $sessionBase + ':snapshot'
+    $keyTrim = $sessionBase + ':eventTrim'
+    $keyAck = $sessionBase + ':ack:' + $runId
+    $keyAttempt = $sessionBase + ':terminalAttempt:' + $runId
+    $keyReceipt = $sessionBase + ':terminalReceipt:' + $runId
+    $keySessionClaim = $sessionBase + ':claim'
+    $keySessionClaimFence = $sessionBase + ':claim:fence'
+    $keyClaimEpoch = 'ai:lease:epoch:' + $sessionTag + ':claim'
+    $family = @(
+        $keyRun, $keyRunState, $keyPending, $keyClaim, $keyLedger, $keyIdem, $keyReq, $keyDecided,
+        $keyLease, $keyFence, $keyEpoch, $keyCancel, $keyEvents, $keyMeta, $keySnapshot, $keyTrim,
+        $keyAck, $keyAttempt, $keyReceipt, $keySessionClaim, $keySessionClaimFence, $keyClaimEpoch
+    )
+
+    if ((Get-RedisSlot 'foo') -ne 12182 -or (Get-RedisSlot 'bar') -ne 5061) {
+        throw ("slot 自检失败：foo/bar 期望 12182/5061，实得 " + (Get-RedisSlot 'foo') + "/" + (Get-RedisSlot 'bar') + "（CRC16 或 hash tag 实现不对，后续同槽判定不可信）")
+    }
     $slots = @($family | ForEach-Object { Get-RedisSlot $_ } | Sort-Object -Unique)
     if ($slots.Count -ne 1) {
         $detailLines = ($family | ForEach-Object { "    $_ -> slot " + (Get-RedisSlot $_) }) -join "`n"
-        throw ("13 键不同槽（期望同槽，实得 $($slots.Count) 个槽）：`n" + $detailLines)
+        throw ("新键族不同槽（期望同槽，实得 $($slots.Count) 个槽）：`n" + $detailLines)
     }
+    $detail = (GetJson $BaseA ('/api/ai/runs/' + $runId)).data
+    $leaseKey = [string]$detail.keys.lease
+    if ([string]::IsNullOrWhiteSpace($leaseKey)) { throw 'A 侧 /runs 未给出续跑租约键（keys.lease）' }
     if ($leaseKey -ne $keyLease) {
-        throw ("租约键形不符（服务端 keys.lease=$leaseKey，期望 $keyLease）：写新删旧/写旧删新会让 deleteRun 与续期落空")
+        throw ("租约键形不符（服务端 keys.lease=$leaseKey，期望 $keyLease）：写新删旧/写旧删新会让续跑与回收落空")
     }
-    Say ("  13 键同槽证据：slot=" + $slots[0] + "（run/pending/claim/ledger/idem/events/seq/xevents/lease/fence/req/decided/epoch）")
+    if ([string]$detail.keys.fence -ne $keyFence) {
+        throw ("fence 键形不符（服务端 keys.fence=$($detail.keys.fence)，期望 $keyFence）")
+    }
+    Say ("  新键族同槽证据：slot=" + $slots[0] + "（" + $family.Count + " 键：会话事件/快照/元数据 + run 槽 12 键）")
 
-    # 真实写读（帧族三键）：Stream 有帧、序号已发放、请求帧位已置位 —— 三者都在 tagged 键上。
-    $xlen = Invoke-RedisCommand @('XLEN', $keyXevents)
+    # 真实写读：会话事件 Stream、meta.eventSeq、req 帧位都在新键形的 tagged 键上。
+    $xlen = Invoke-RedisCommand @('XLEN', $keyEvents)
     if ($null -eq $xlen -or [int64]$xlen -lt 1) {
-        throw ("事件 Stream 未落在 tagged 键：" + $keyXevents + " XLEN=" + $xlen + "（写方仍在旧裸键名？）")
+        throw ("会话事件 Stream 未落在 tagged 键：" + $keyEvents + " XLEN=" + $xlen)
     }
-    $seqRaw = Invoke-RedisCommand @('GET', $keySeq)
-    if ([string]::IsNullOrWhiteSpace([string]$seqRaw) -or [int64]$seqRaw -le 0) {
-        throw ("序号键未落在 tagged 键：" + $keySeq + " = '" + $seqRaw + "'（RedisFrameStore#seqKey 与 RunStore#seqKey 键形不一致？）")
+    $eventSeqRaw = Invoke-RedisCommand @('HGET', $keyMeta, 'eventSeq')
+    if ([string]::IsNullOrWhiteSpace([string]$eventSeqRaw) -or [int64]$eventSeqRaw -le 0) {
+        throw ("meta.eventSeq 未落在 tagged 键：" + $keyMeta + " eventSeq='" + $eventSeqRaw + "'")
     }
     $reqRaw = Invoke-RedisCommand @('HGET', $keyReq, $toolCallId)
     if ([string]::IsNullOrWhiteSpace([string]$reqRaw)) {
         throw ("请求帧位缺失：HGET " + $keyReq + " " + $toolCallId + " 为空")
     }
-    Say ("  写读证据：XLEN " + $keyXevents + "=" + $xlen + "，ai:seq=" + $seqRaw + "，req 位已置位")
+    Say ("  写读证据：XLEN " + $keyEvents + "=" + $xlen + "，meta.eventSeq=" + $eventSeqRaw + "，req(" + $keyReq + ") 位已置位")
 
-    # 等待方每 10s 续租一次：睡 12s 后 PTTL 应回到 ~28s（未续租则只剩 ~18s）——RENEW 执行证据。
-    Start-Sleep -Seconds 12
-    $pttl = Invoke-RedisCommand @('PTTL', $leaseKey)
-    if ($null -eq $pttl) { throw "RENEW 取证失败：$leaseKey 在等待期消失" }
-    if ([int64]$pttl -lt 22000) { throw "RENEW 未生效：等待 12s 后 PTTL=$pttl ms（期望 >22000）" }
-    Say ("  RENEW 证据：等待 12s 后 PTTL=" + $pttl + "ms")
-
-    # 再等 7s（避开 20s 那次续租），杀 A：最后一次续租在 ~10s，租约将于 ~40s 过期。
-    Start-Sleep -Seconds 7
+    # 新协议：挂起期间不依赖"等待方持租"；先杀 A，再由 B 做确认 v2。
     Stop-Child 'instance-a'
-    Say '  已杀 instance-a（lease-scripts 为终止性用例）'
+    Say '  已强杀 instance-a（脚本隔离 PID；lease-scripts 为终止性用例）'
 
-    # 决策落 B：此刻 A 的租约未过期 ⇒ LEASE_HELD_ELSEWHERE（只落库 + 排延迟重试）。
-    $resp = PostJson $BaseB '/api/ai/confirm' @{ runId = $runId; toolCallId = $toolCallId; approved = $true; reason = 'b23l1 lease-scripts' }
-    if ($null -eq $resp -or -not $resp.ok) { throw "B 侧决策被拒：HTTP $($resp.status) $($resp.text)" }
-    $body = $null
-    try { $body = $resp.text | ConvertFrom-Json } catch { $body = $null }
-    if ($null -eq $body -or -not [bool]$body.accepted) { throw "B 侧决策未被接受：$($resp.text)" }
-    if ([string]$body.resumeOutcome -ne 'LEASE_HELD_ELSEWHERE') {
-        throw "租约未过期时决策应报 LEASE_HELD_ELSEWHERE，实得 '$($body.resumeOutcome)'（时序漂移？）"
+    # 版本冲突出口取证：expectedVersion+1 ⇒ 409 VERSION_MISMATCH，且不落决策/不执行。
+    $badBody = New-ConfirmV2Body $run 'APPROVE' 'b23l1 lease-scripts stale version'
+    $badBody.expectedVersion = [int]$run.cardVersion + 1
+    $badResp = PostJson $BaseB '/api/ai/confirm' $badBody
+    $badParsed = Convert-ConfirmResponse $badResp
+    if ($badParsed.status -ne 409 -or $badParsed.outcome -ne 'VERSION_MISMATCH') {
+        throw "错误版本确认期望 HTTP 409 VERSION_MISMATCH，实得 status=$($badParsed.status) outcome='$($badParsed.outcome)' body=$($badParsed.text)"
+    }
+    $decidedAfterBad = Invoke-RedisCommand @('HGET', $keyDecided, $toolCallId)
+    if ($null -ne $decidedAfterBad -and -not [string]::IsNullOrWhiteSpace([string]$decidedAfterBad)) {
+        throw "VERSION_MISMATCH 不应写 decided guard，实得 '$decidedAfterBad'"
     }
 
-    # 租约过期后两路并发 resume 抢同一把租约：恰一个 202 ACCEPTED、一个 409。
-    $resumePath = '/api/ai/runs/' + $runId + '/resume'
-    $deadline = (Get-Date).AddSeconds($KillTakeoverTimeoutSec)
-    $winner = $null
-    $conflict = $null
-    while ((Get-Date) -lt $deadline) {
-        Start-Sleep -Seconds 1
-        $fireAt = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() + 2000
-        $j1 = Start-PostJob $BaseB $resumePath $null $fireAt
-        $j2 = Start-PostJob $BaseB $resumePath $null $fireAt
-        $null = Wait-Job -Job @($j1, $j2) -Timeout 60
-        $r1 = Receive-Job $j1
-        $r2 = Receive-Job $j2
-        Remove-Job $j1, $j2 -Force -ErrorAction SilentlyContinue
-        $pair = @($r1, $r2) | Where-Object { $null -ne $_ }
-        $acc = @($pair | Where-Object { $_.status -eq 202 })
-        $conf = @($pair | Where-Object { $_.status -eq 409 })
-        if ($acc.Count -eq 1 -and $conf.Count -eq 1) {
-            $winner = $acc[0]
-            $conflict = $conf[0]
-            break
-        }
-        $busy = @($pair | Where-Object { $_.status -eq 409 -and ($_.text -match 'ALREADY_RUNNING|ALREADY_DONE') })
-        if ($busy.Count -ge 1) { break }
+    $resp = PostJson $BaseB '/api/ai/confirm' (New-ConfirmV2Body $run 'APPROVE' 'b23l1 lease-scripts')
+    $parsed = Convert-ConfirmResponse $resp
+    if ($parsed.status -ne 202 -or $parsed.outcome -ne 'APPROVED') {
+        throw "B 侧确认 v2 期望 HTTP 202 APPROVED，实得 status=$($parsed.status) outcome='$($parsed.outcome)' body=$($parsed.text)"
     }
-    if ($null -eq $winner) {
-        throw "并发 resume 未观测到「恰一个 202 + 一个 409」（预算 ${KillTakeoverTimeoutSec}s；可能延迟重试先接管）"
-    }
-    $confBody = $null
-    try { $confBody = $conflict.text | ConvertFrom-Json } catch { $confBody = $null }
-    if ($null -eq $confBody -or @('LEASE_HELD_ELSEWHERE', 'IN_PROGRESS', 'RESUME_IN_PROGRESS', 'ALREADY_RUNNING') -notcontains [string]$confBody.reason) {
-        throw "并发 resume 败方 reason 期望 LEASE_HELD_ELSEWHERE/IN_PROGRESS，实得 '$($confBody.reason)'：$($conflict.text)"
-    }
-    # 观察点（不阻断）：胜方 resume 返回后、终态前的租约。正确实现下应为续跑方持有；
-    # 若此处已是 (nil) 且随后 fence / ledger.epoch 缺失 ⇒ 胜方租约被并发败方释放（fencing 失效）。
-    $leaseMid = Invoke-RedisCommand @('GET', $leaseKey)
-    Say ("  租约观察（并发 resume 后、终态前）：" + $(if ($null -eq $leaseMid) { '(nil)' } else { [string]$leaseMid }))
+    $newRunId = $parsed.newRunId
+    if ([string]::IsNullOrWhiteSpace($newRunId)) { throw "B 侧 APPROVED 响应缺少 newRunId：$($parsed.text)" }
 
-    # 接管后续跑跑完：终帧 + tool_start 恰一次（全量回放）+ 台账 executedBy=B。
-    $framesB = Read-Sse $BaseB ("/api/ai/events/" + $runId + "?lastSeq=" + $lastSeq) $null @('done', 'error') 120000 'lease-B'
-    if ($null -eq ($framesB | Where-Object { $_.type -eq 'done' } | Select-Object -First 1)) {
-        throw "接管后续跑未收到终帧（已收：$(($framesB | ForEach-Object { $_.type }) -join ',')）"
-    }
-    $full = Read-Sse $BaseB ("/api/ai/events/" + $runId + "?lastSeq=0") $null @('done', 'error') 60000 'lease-B-full'
-    $starts = Count-Frames $full 'tool_start' $toolCallId
-    if ($starts -ne 1) { throw "接管续跑 tool_start 期望恰 1 帧（全量回放），实得 $starts" }
+    $framesB = Read-ConversationToTerminal $BaseB $run.sessionId $cursor $newRunId 'lease-B' $KillTakeoverTimeoutSec
+    $tailSeqs = Seq-List $framesB
+    Assert-StrictlyIncreasing $tailSeqs 'B 侧接管会话流'
+    if ($tailSeqs.Count -gt 0 -and [int64]$tailSeqs[0] -le $cursor) { throw "接管增量起点未超过 cursor：first=$($tailSeqs[0]) cursor=$cursor" }
+    $full = Read-ConversationToTerminal $BaseB $run.sessionId 0 $newRunId 'lease-B-full' 60
+    $starts = Count-Deltas $full 'tool_start' $toolCallId
+    if ($starts -ne 1) { throw "接管续跑 tool_start 期望恰 1 个 delta（全量），实得 $starts" }
+    $results = Count-Deltas $full 'tool_result' $toolCallId
+    if ($results -ne 1) { throw "接管续跑 tool_result 期望恰 1 个 delta（全量），实得 $results" }
 
     $final = (GetJson $BaseB ('/api/ai/runs/' + $runId)).data
     $ledger = @($final.ledger | Where-Object { $_.toolCallId -eq $toolCallId })
-    if ($ledger.Count -ne 1) { throw "台账该 toolCallId 期望 1 条，实得 $($ledger.Count)" }
-    if ([string]$ledger[0].executedBy -ne $bInstanceId) { throw "台账 executedBy 期望 B 实例 $bInstanceId，实得 $($ledger[0].executedBy)" }
+    $form = Assert-KillTakeoverEvidence $ledger $full $toolCallId $bInstanceId ([int]$final.ledgerCounts.start_export)
 
-    # FENCED-SET 三重证据（任一缺失都说明执行方没持租、save 走了 plain SET）：
-    #   ① 真 Redis 的 fence 键（无 TTL，写过就一直在）② 快照 runEpoch ③ 台账 epoch（I5：执行时持有的 epoch）。
+    # FENCED-SET / 取号证据：fence 与 runEpoch 必须已落库且为正；台账实际执行时另需 ledger.epoch>0。
     $runEpoch = [int64]$final.snapshot.runEpoch
     $fenceKey = [string]$final.keys.fence
-    $fenceVal = if ([string]::IsNullOrWhiteSpace($fenceKey)) { $null } else { Invoke-RedisCommand @('GET', $fenceKey) }
-    $ledgerEpoch = [int64]$ledger[0].epoch
+    $fenceVal = Invoke-RedisCommand @('GET', $fenceKey)
     $fenceShown = if ($null -eq $fenceVal) { '(nil)' } else { [string]$fenceVal }
-    if ($runEpoch -le 0 -or $null -eq $fenceVal -or [int64]$fenceVal -le 0 -or $ledgerEpoch -le 0) {
-        throw ("FENCED-SET 证据缺失：snapshot.runEpoch=$runEpoch、Redis $fenceKey=$fenceShown、ledger.epoch=$ledgerEpoch" +
-            "（真 Redis 上无 fence 写 = 续跑执行时未持租，B 的 save 走了 plain SET）")
+    if ($runEpoch -le 0 -or $null -eq $fenceVal -or [int64]$fenceVal -le 0) {
+        throw ("FENCED-SET 证据缺失：snapshot.runEpoch=$runEpoch、Redis $fenceKey=$fenceShown")
+    }
+    $ledgerEpoch = 0
+    if ($form -eq 'A') {
+        if ([string]$ledger[0].executedBy -ne $bInstanceId) { throw "台账 executedBy 期望 B 实例 $bInstanceId，实得 $($ledger[0].executedBy)" }
+        $ledgerEpoch = [int64]$ledger[0].epoch
+        if ($ledgerEpoch -le 0) { throw "台账形态甲要求 ledger.epoch>0，实得 $ledgerEpoch" }
+        $idemField = $runId + ':' + $toolCallId
+        $idemVal = Invoke-RedisCommand @('HGET', $keyIdem, $idemField)
+        if ([string]::IsNullOrWhiteSpace([string]$idemVal)) {
+            throw "幂等索引缺失：HGET $keyIdem $idemField 为空"
+        }
     }
 
-    # RELEASE：终态 save 释放租约 → Redis 中该键应消失。
+    # RELEASE：终态后租约键必须消失。
     $after = Invoke-RedisCommand @('GET', $leaseKey)
-    if ($null -ne $after) { throw "RELEASE 未生效：终态后 Redis 仍存在 $leaseKey" }
+    if ($null -ne $after) { throw "RELEASE 未生效：终态后 Redis 仍存在 $leaseKey = $after" }
 
-    # 写读删的收口（批① 12 键）：执行完成后，台账/决策 guard 仍应留在各自的 tagged 键上；
-    # 租约键（唯一会被终态主动删掉的那个）已在上一条验过消失。三者键形不一致时这里会红。
-    $ledgerLen = Invoke-RedisCommand @('LLEN', $keyLedger)
-    if ($null -eq $ledgerLen -or [int64]$ledgerLen -ne 1) {
-        throw ("台账键 " + $keyLedger + " LLEN=" + $ledgerLen + "（期望 1；写方/读方键形不一致？）")
-    }
     $decidedRaw = Invoke-RedisCommand @('HGET', $keyDecided, $toolCallId)
     if ([string]::IsNullOrWhiteSpace([string]$decidedRaw)) {
         throw ("决策 guard 缺失：HGET " + $keyDecided + " " + $toolCallId + " 为空")
     }
-    Say ("  写读删证据：台账 1 条、decided=" + $decidedRaw + "、租约键已删（deleteRun 的 12 键单 DEL 由 ClusterSlotTest 取证）")
-    Say ("  租约脚本覆盖：ACQUIRE / RENEW / FENCED-SET(fence=" + $fenceShown + ",runEpoch=" + $runEpoch + ",ledgerEpoch=" + $ledgerEpoch + ") / RELEASE(键已删) 各命中一次")
+    Say ("  键族写读删证据：decided=" + $decidedRaw + "、租约键已删、fence=" + $fenceShown + "、runEpoch=" + $runEpoch + "、ledgerEpoch=" + $ledgerEpoch + "、形态=" + $form)
     Ok $name
 }
 
-# ── 防护批③ W5：跨实例限流（"共享 Redis 计数，不按实例放大 2×"） ─────────────
-# 判据：A 侧 11 次 + B 侧 10 次（同一 sessionId）⇒ 第 21 次必须 429。
-# 若计数是进程内的，A 只会数到 11、B 数到 10，第 21 次仍会被放行 —— 这条用例正是那个差别的唯一证据。
-#
-# 探针用**超长 message**（8193 字符）：批① 裁决 I2 明确"超长请求同样消耗额度"，
-# 因此不必真跑 21 轮模型（省时省桩），而限流判据不变（限流排在归一化/长度之前）。
-#
-# 守卫（SKIP 而不是假绿）：
-#   · 首跳就 503（AI 未装配 / Redis 不可用）⇒ 闸门根本没跑，SKIP 并点名；
-#   · 首跳就 429 ⇒ 上一个同名前缀的窗口没退，SKIP（同一分钟内不要连跑两次）。
-function Case-RateLimit-Shared {
-    $name = 'rate-limit-shared（防护批③：A11+B10 同一 sessionId → 第 21 次 429）'
-    $sessionId = New-AiSession $BaseA 'b23l1-ratelimit'
-    $probe = '中' * 8193
-    $other429 = 0
-    $bad = @()
+function Case-Cancel-Versioned {
+    $name = 'cancel-versioned（新协议：确认 v2 CANCEL=200 CANCELLED，终态落会话流且零执行）'
+    $run = New-SuspendedExportRun 'b23l1-cancel-' 'cancel-A'
+    $runId = $run.runId
+    $toolCallId = $run.toolCallId
+    $cursor = [int64]$run.coveredSeq
 
-    for ($i = 1; $i -le 20; $i++) {
-        $base = if ($i -le 11) { $BaseA } else { $BaseB }
-        $resp = PostJson $base '/api/ai/chat' @{ sessionId = $sessionId; message = $probe }
-        if ($null -eq $resp) { throw "第 $i 次 POST /api/ai/chat 无响应（$base）" }
-        $status = [int]$resp.status
-        if ($status -eq 503 -and $i -eq 1) {
-            Skip $name ('首跳即 503（AI 未装配或 Redis 不可用），限流闸门未运行：HTTP 503 ' + $resp.text)
-            return
-        }
-        if ($status -eq 429) {
-            $other429++
-            if ($i -eq 1) {
-                Skip $name '首跳即 429，窗口未退（同一分钟内不要连跑本用例）'
-                return
-            }
-        }
-        elseif ($status -ne 400) {
-            $bad += ("第 " + $i + " 次=" + $status)
-        }
+    $resp = PostJson $BaseB '/api/ai/confirm' (New-ConfirmV2Body $run 'CANCEL' 'b23l1 cancel case')
+    $parsed = Convert-ConfirmResponse $resp
+    if ($parsed.status -ne 200 -or $parsed.outcome -ne 'CANCELLED') {
+        throw "取消确认期望 HTTP 200 outcome=CANCELLED，实得 status=$($parsed.status) outcome='$($parsed.outcome)' body=$($parsed.text)"
     }
-    if ($bad.Count -gt 0) {
-        throw ("额度内的 20 次应全部 400 MESSAGE_TOO_LONG，实得异常状态：" + ($bad -join ', '))
+    if ($parsed.cardStatus -notin @('CANCELLED', '')) {
+        throw "取消确认 cardStatus 期望 CANCELLED，实得 '$($parsed.cardStatus)'"
     }
-    if ($other429 -gt 0) {
-        throw ("额度内出现 $other429 次 429（20 次额度被提前耗尽：检查 app.ai.limit.session-per-minute 是否为 20）")
+    if (-not [string]::IsNullOrWhiteSpace($parsed.newRunId)) {
+        throw "CANCEL 不应创建 newRunId，实得 '$($parsed.newRunId)'"
     }
 
-    # 第 21 次打 A：跨实例累计已满 ⇒ 429 + Retry-After + scope=session
-    $last = PostJson $BaseA '/api/ai/chat' @{ sessionId = $sessionId; message = $probe }
-    if ($null -eq $last) { throw '第 21 次 POST /api/ai/chat 无响应（A 侧）' }
-    if ([int]$last.status -ne 429) {
-        throw ("第 21 次期望 429（共享 Redis 计数），实得 HTTP " + $last.status + "：跨实例计数可能被按实例各算一份")
+    $tail = Read-ConversationToTerminal $BaseB $run.sessionId $cursor $runId 'cancel-B' 60
+    $tailSeqs = Seq-List $tail
+    Assert-StrictlyIncreasing $tailSeqs '取消后会话流'
+    if ($tailSeqs.Count -eq 0) { throw '取消后未收到任何新的 ConversationDelta' }
+    if ([int64]$tailSeqs[0] -le $cursor) { throw "取消增量起点未超过 cursor：first=$($tailSeqs[0]) cursor=$cursor" }
+    $terminal = @($tail | Where-Object { (Test-TerminalDelta $_) -and [string]$_.runId -eq $runId }) | Select-Object -First 1
+    if ($null -eq $terminal) { throw '取消后未收到该 run 的 terminal delta' }
+    $terminalSeq = Convert-ToLong $terminal.eventSeq
+
+    # 另一实例（A）读快照：覆盖序号推进、待决卡消失、终态 CANCELLED。
+    $snapshot = Wait-ConversationSnapshot $BaseA $run.sessionId {
+        param($s)
+        if ((Convert-ToLong $s.coveredSeq) -lt $terminalSeq) { return $false }
+        foreach ($c in @($s.pendingCards)) { if ([string]$c.toolCallId -eq $toolCallId) { return $false } }
+        return ($true)
+    } 20 ("取消后 A 侧快照 cid=$($run.sessionId)")
+    foreach ($c in @($snapshot.pendingCards)) {
+        if ([string]$c.toolCallId -eq $toolCallId) { throw "取消后待决卡仍存在：$($c.cardId)" }
     }
-    $body = $null
-    try { $body = $last.text | ConvertFrom-Json } catch { $body = $null }
-    if ($null -eq $body -or [string]$body.code -ne 'RATE_LIMITED') {
-        throw ("第 21 次期望 code=RATE_LIMITED，实得 '" + $body.code + "'：" + $last.text)
+    $detail = (GetJson $BaseA ('/api/ai/runs/' + $runId)).data
+    if ([string]$detail.snapshot.status -ne 'CANCELLED') {
+        throw "取消后 run 快照状态期望 CANCELLED，实得 '$($detail.snapshot.status)'"
     }
-    if ([string]$body.scope -ne 'session') {
-        throw ("期望 scope=session（同 sessionId 额度），实得 '" + $body.scope + "'")
+    if ([int]$detail.ledgerCounts.start_export -ne 0) {
+        throw "取消后不应有执行台账，实得 start_export=$($detail.ledgerCounts.start_export)"
+    }
+    $execResults = @($tail | Where-Object {
+        (Get-DeltaKind $_) -eq 'tool_result' -and [bool](Get-DeltaPayloadValue $_ 'executed')
+    })
+    if ($execResults.Count -ne 0) { throw "取消后出现 executed=true 的 tool_result：$($execResults.Count)" }
+    $jobs = @((GetJson $BaseA ('/api/tasks/' + $run.taskId + '/jobs')).data)
+    if ($jobs.Count -ne 0) { throw "取消后不应创建作业，实得 jobs=$($jobs.Count)" }
+
+    # 已取消卡再次 CANCEL：200 ALREADY_SETTLED，不派发新 run。
+    $again = PostJson $BaseB '/api/ai/confirm' (New-ConfirmV2Body $run 'CANCEL' 'b23l1 cancel duplicate')
+    $againParsed = Convert-ConfirmResponse $again
+    if ($againParsed.status -ne 200 -or $againParsed.outcome -ne 'ALREADY_SETTLED') {
+        throw "重复取消期望 HTTP 200 ALREADY_SETTLED，实得 status=$($againParsed.status) outcome='$($againParsed.outcome)' body=$($againParsed.text)"
     }
     Ok $name
+}
+
+# 前端工具挂起骨架（TC16-NAVIGATE -> navigate_to）：走真实 /chat 建 session/task/context，
+# 等 frontend_tool_request 并按新协议从会话快照取 coveredSeq/version/card，从 run 详情取 runEpoch。
+function New-SuspendedFrontendRun($prefix, $tag) {
+    $sessionId = New-AiSession $BaseA ($prefix + 'sid')
+    $taskTitle = $prefix + [guid]::NewGuid().ToString('N').Substring(0, 8)
+    $taskResp = PostJson $BaseA '/api/tasks' @{ type = 'EXPORT'; title = $taskTitle }
+    if ($null -eq $taskResp -or -not $taskResp.ok) { throw "前端用例创建导出任务失败：HTTP $($taskResp.status) $($taskResp.text)" }
+    $taskBody = $null
+    try { $taskBody = $taskResp.text | ConvertFrom-Json } catch { $taskBody = $null }
+    $taskId = if ($null -ne $taskBody -and $null -ne $taskBody.data -and $null -ne $taskBody.data.id) { [int64]$taskBody.data.id } else { 0 }
+    if ($taskId -le 0) { throw "前端用例创建任务响应缺少 data.id：$($taskResp.text)" }
+    $defsResp = PostJson $BaseA ("/api/tasks/" + $taskId + "/select-defs") @{ defCodes = @('CURRENCY') }
+    if ($null -eq $defsResp -or -not $defsResp.ok) { throw "前端用例 select-defs 失败：HTTP $($defsResp.status) $($defsResp.text)" }
+
+    $context = @{ page = 'tasks'; taskType = 'EXPORT'; step = 'EXPORT'; taskId = $taskId }
+    $message = '打开导出向导 taskId=' + $taskId
+    $frames = Read-Sse $BaseA '/api/ai/chat' @{ sessionId = $sessionId; message = $message; context = $context } @('frontend_tool_request', 'confirm_request', 'done', 'error') 120000 $tag
+    $runId = $null
+    $toolCallId = $null
+    $executionToken = $null
+    foreach ($f in $frames) {
+        if ($f.type -eq 'start') { $runId = [string]$f.runId }
+        if (-not [string]::IsNullOrWhiteSpace([string]$f.runId)) { $runId = [string]$f.runId }
+        if ($f.type -eq 'frontend_tool_request') {
+            $toolCallId = [string]$f.toolCallId
+            if ($null -ne $f.PSObject.Properties['executionToken'] -and -not [string]::IsNullOrWhiteSpace([string]$f.executionToken)) {
+                $executionToken = [string]$f.executionToken
+            }
+        }
+    }
+    if (-not $runId) { throw '前端用例未收到 start/runId 帧' }
+    if (-not $toolCallId) {
+        $seen = @($frames | ForEach-Object { $_.type }) -join ','
+        throw "前端用例未收到 frontend_tool_request（已收帧：$seen）"
+    }
+    $snapshot = Wait-ConversationSnapshot $BaseA $sessionId {
+        param($s)
+        if ([string]$s.activeRunId -ne $runId) { return $false }
+        if ([string]$s.runStatus -ne 'SUSPENDED') { return $false }
+        if ((Convert-ToLong $s.coveredSeq) -le 0) { return $false }
+        foreach ($c in @($s.pendingCards)) { if ([string]$c.toolCallId -eq $toolCallId) { return $true } }
+        return $false
+    } 30 ("前端工具挂起快照 runId=$runId")
+    $card = @($snapshot.pendingCards | Where-Object { [string]$_.toolCallId -eq $toolCallId }) | Select-Object -First 1
+    if ($null -eq $card) { throw "前端工具挂起快照 pendingCards 缺少 toolCallId=$toolCallId" }
+    $detail = (GetJson $BaseA ('/api/ai/runs/' + $runId)).data
+    if ($null -eq $detail) { throw "前端工具 run 详情缺失：$runId" }
+    $runEpoch = Convert-ToLong $detail.snapshot.runEpoch
+    if ($runEpoch -le 0) { throw "前端工具 run 详情缺少正数 snapshot.runEpoch：$($detail.snapshot.runEpoch)" }
+    if ([string]::IsNullOrWhiteSpace($executionToken)) {
+        # 当前服务端可能尚未对首次请求签发令牌；同时探会话流/详情，若出现则使用。
+        $page = Get-ConversationEventsPage $BaseA $sessionId 0 200
+        if ($page.status -eq 200 -and $null -ne $page.json) {
+            foreach ($ev in @($page.json.events)) {
+                if ([string]$ev.kind -eq 'frontend_tool_request' -and [string]$ev.payload.toolCallId -eq $toolCallId -and
+                    $null -ne $ev.payload.PSObject.Properties['executionToken']) {
+                    $executionToken = [string]$ev.payload.executionToken
+                    break
+                }
+            }
+        }
+    }
+    return @{
+        sessionId = $sessionId; taskId = $taskId; runId = $runId; toolCallId = $toolCallId
+        cardId = [string]$card.cardId; cardVersion = [int]$card.version
+        coveredSeq = (Convert-ToLong $snapshot.coveredSeq); snapshotVersion = (Convert-ToLong $snapshot.version)
+        runEpoch = $runEpoch; executionToken = $executionToken
+    }
+}
+
+function Assert-CrossIdentityIsolation($base, $run) {
+    $wrongTenant = [string]([int]$script:AiTenantId + 1)
+    $wrongUser = [string]([int]$script:AiUserId + 1)
+    $snap = Invoke-ApiRequest 'GET' $base ('/api/ai/conversations/' + [uri]::EscapeDataString($run.sessionId) + '/snapshot') $null $wrongTenant $wrongUser
+    if ($snap.status -ne 404) { throw "跨身份读取会话快照期望 404，实得 HTTP $($snap.status) $($snap.text)" }
+    $events = Invoke-ApiRequest 'GET' $base ('/api/ai/conversations/' + [uri]::EscapeDataString($run.sessionId) + '/events?cursor=0') $null $wrongTenant $wrongUser
+    if ($events.status -ne 404) { throw "跨身份读取会话事件期望 404，实得 HTTP $($events.status) $($events.text)" }
+    $pending = Invoke-ApiRequest 'GET' $base ('/api/ai/pending/' + [uri]::EscapeDataString($run.runId)) $null $wrongTenant $wrongUser
+    if ($pending.status -ne 404) { throw "跨身份读取待决条目期望 404，实得 HTTP $($pending.status) $($pending.text)" }
+}
+
+function Case-Frontend-Claim-Result {
+    $name = 'frontend-claim-result（新协议：claim 认领契约 + result 回灌 + 重复回灌 409 + 会话流终态恰一次 + 跨身份隔离）'
+    $run = New-SuspendedFrontendRun 'b23l1-fe-' 'fe-A'
+    $runId = $run.runId
+    $toolCallId = $run.toolCallId
+    $cursor = [int64]$run.coveredSeq
+    Assert-CrossIdentityIsolation $BaseB $run
+    $claimant = 'b23l1-tab-a'
+    $claimant2 = 'b23l1-tab-b'
+    $tokenText = if ([string]::IsNullOrWhiteSpace($run.executionToken)) { 'b23l1-probe-token' } else { [string]$run.executionToken }
+    $tokenIssued = -not [string]::IsNullOrWhiteSpace($run.executionToken)
+
+    $claimBody = @{
+        runId = $runId; runEpoch = $run.runEpoch; toolCallId = $toolCallId
+        executionToken = $tokenText; claimantId = $claimant
+    }
+    $claimResp = PostJson $BaseB '/api/ai/frontend-tool-claim' $claimBody
+    $claimJson = if ($null -ne $claimResp) { Convert-JsonOrNull ([string]$claimResp.text) } else { $null }
+    if ($null -eq $claimResp -or [int]$claimResp.status -ne 200 -or $null -eq $claimJson) {
+        throw "frontend-tool-claim 请求失败：HTTP $($claimResp.status) $($claimResp.text)"
+    }
+    if ($tokenIssued) {
+        if ([string]$claimJson.outcome -ne 'WON' -or -not [bool]$claimJson.won) {
+            throw "已签发令牌时首次 claim 期望 WON/won=true，实得 outcome='$($claimJson.outcome)' won=$($claimJson.won)：$($claimResp.text)"
+        }
+        $loseBody = @{
+            runId = $runId; runEpoch = $run.runEpoch; toolCallId = $toolCallId
+            executionToken = $tokenText; claimantId = $claimant2
+        }
+        $loseResp = PostJson $BaseB '/api/ai/frontend-tool-claim' $loseBody
+        $loseJson = if ($null -ne $loseResp) { Convert-JsonOrNull ([string]$loseResp.text) } else { $null }
+        if ($null -eq $loseResp -or [int]$loseResp.status -ne 200 -or $null -eq $loseJson -or
+            [string]$loseJson.outcome -ne 'LOST' -or [bool]$loseJson.won) {
+            throw "第二页签同令牌 claim 期望 outcome=LOST/won=false，实得 HTTP $($loseResp.status) body=$($loseResp.text)"
+        }
+        # 错误令牌只读拒绝：STALE，不夺权。
+        $staleBody = @{
+            runId = $runId; runEpoch = $run.runEpoch; toolCallId = $toolCallId
+            executionToken = 'b23l1-wrong-token'; claimantId = 'b23l1-tab-c'
+        }
+        $staleResp = PostJson $BaseA '/api/ai/frontend-tool-claim' $staleBody
+        $staleJson = if ($null -ne $staleResp) { Convert-JsonOrNull ([string]$staleResp.text) } else { $null }
+        if ($null -eq $staleResp -or [int]$staleResp.status -ne 200 -or $null -eq $staleJson -or
+            @('STALE', 'LOST') -notcontains [string]$staleJson.outcome -or [bool]$staleJson.won) {
+            throw "错误令牌 claim 期望 STALE/LOST 且 won=false，实得 HTTP $($staleResp.status) body=$($staleResp.text)"
+        }
+        $resultBody = @{
+            runId = $runId; toolCallId = $toolCallId; result = '{"ok":true,"page":"export"}'
+            source = 'b23l1-harness'; outcome = 'ok'; executionToken = $tokenText; claimantId = $claimant
+        }
+    } else {
+        # 未签发令牌：claim 契约仍须只读返回 STALE/won=false（不越权执行）。
+        if ([string]$claimJson.outcome -ne 'STALE' -or [bool]$claimJson.won) {
+            throw "未签发令牌时 claim 期望 STALE/won=false，实得 outcome='$($claimJson.outcome)' won=$($claimJson.won)：$($claimResp.text)"
+        }
+        $resultBody = @{
+            runId = $runId; toolCallId = $toolCallId; result = '{"ok":true,"page":"export"}'
+            source = 'b23l1-harness'; outcome = 'ok'
+        }
+    }
+
+    $resultResp = PostJson $BaseA '/api/ai/frontend-tool-result' $resultBody
+    $resultJson = if ($null -ne $resultResp) { Convert-JsonOrNull ([string]$resultResp.text) } else { $null }
+    if ($null -eq $resultResp -or [int]$resultResp.status -ne 200 -or $null -eq $resultJson) {
+        throw "frontend-tool-result 失败：HTTP $($resultResp.status) $($resultResp.text)"
+    }
+    if (-not [bool]$resultJson.accepted -or [bool]$resultJson.duplicate) {
+        throw "frontend-tool-result 期望 accepted=true duplicate=false，实得：$($resultResp.text)"
+    }
+    if ([string]$resultJson.toolCallId -ne $toolCallId) {
+        throw "frontend-tool-result toolCallId 不符：$($resultJson.toolCallId) vs $toolCallId"
+    }
+
+    # 重复回灌：409 DUPLICATE_TOOL_CALL_ID，不产生第二次结果事件/副作用。
+    $dupResp = PostJson $BaseB '/api/ai/frontend-tool-result' $resultBody
+    $dupJson = if ($null -ne $dupResp) { Convert-JsonOrNull ([string]$dupResp.text) } else { $null }
+    if ($null -eq $dupResp -or [int]$dupResp.status -ne 409 -or $null -eq $dupJson -or [string]$dupJson.code -ne 'DUPLICATE_TOOL_CALL_ID') {
+        throw "重复回灌期望 HTTP 409 code=DUPLICATE_TOOL_CALL_ID，实得 HTTP $($dupResp.status) body=$($dupResp.text)"
+    }
+
+    # 会话流：result 驱动续跑，等该 run 终态；frontend_tool_result/frontend_tool_request 恰各一次。
+    $tail = Read-ConversationToTerminal $BaseB $run.sessionId $cursor $runId 'fe-B-done' 90
+    $tailSeqs = Seq-List $tail
+    Assert-StrictlyIncreasing $tailSeqs '前端结果后续跑会话流'
+    if ($tailSeqs.Count -eq 0) { throw '前端结果后无新事件' }
+    if ([int64]$tailSeqs[0] -le $cursor) { throw "前端结果增量起点未超过 cursor：first=$($tailSeqs[0]) cursor=$cursor" }
+    $full = Read-ConversationToTerminal $BaseA $run.sessionId 0 $runId 'fe-A-full' 60
+    $reqCount = Count-Deltas $full 'frontend_tool_request' $toolCallId
+    if ($reqCount -ne 1) { throw "frontend_tool_request 期望恰 1 个 delta，实得 $reqCount" }
+    $resCount = Count-Deltas $full 'frontend_tool_result' $toolCallId
+    if ($resCount -ne 1) { throw "frontend_tool_result 期望恰 1 个 delta（重复回灌不得多记），实得 $resCount" }
+    $startCount = Count-Deltas $full 'tool_start' $toolCallId
+    if ($startCount -ne 1) { throw "前端工具 tool_start 期望恰 1 个 delta，实得 $startCount" }
+
+    $detail = (GetJson $BaseB ('/api/ai/runs/' + $runId)).data
+    if ([string]$detail.snapshot.status -ne 'DONE') {
+        throw "前端结果后续跑终态期望 DONE，实得 '$($detail.snapshot.status)'"
+    }
+    $pendingItem = @($detail.pending | Where-Object { [string]$_.toolCallId -eq $toolCallId }) | Select-Object -First 1
+    if ($null -eq $pendingItem -or [string]$pendingItem.status -ne 'FRONTEND_RESULT') {
+        throw "前端工具待决条目终态期望 FRONTEND_RESULT，实得 '$($pendingItem.status)'"
+    }
+    Ok $name
+}
+
+# ── 受控生命周期编排：启动 / 扩容 / 优雅关闭 / 滚动替换 / 崩溃接管 / 缩容 / 回滚 ──────
+# 只操作本脚本 Start-Child 记录在册的隔离 PID（Stop-Child/Stop-ChildGraceful 均校验 StartTime）；
+# 阶段证据写入 $ArtifactDir/controlled-rollout-evidence.json，不以稳态双实例代替滚动验收。
+function Get-ChildEvidence($name, [int]$port) {
+    $child = Find-Child $name
+    $pidValue = $null
+    $start = $null
+    $inst = ''
+    if ($null -ne $child -and $null -ne $child.proc) {
+        try {
+            $pidValue = $child.proc.Id
+            $start = $child.proc.StartTime.ToString('o')
+        } catch { }
+    }
+    try {
+        $h = GetJson ('http://127.0.0.1:' + $port) '/api/ai/health'
+        if ($null -ne $h -and $null -ne $h.PSObject.Properties['instanceId']) { $inst = [string]$h.instanceId }
+    } catch { }
+    return @{ instance = $name; port = $port; pid = $pidValue; startTime = $start; instanceId = $inst }
+}
+
+function New-RolloutPhase([string]$phase) {
+    return [ordered]@{
+        phase = $phase
+        atMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+        instance = $null
+        instanceId = $null
+        pid = $null
+        startTime = $null
+        port = $null
+        action = $null
+        graceful = $null
+        forced = $null
+        replacementOf = $null
+        replacement = $null
+        configOverride = $null
+        oldJarPath = $null
+        oldJarSha256 = $null
+        currentJarPath = $null
+        currentJarSha256 = $null
+        notRunReason = $null
+        activeRunId = $null
+        runId = $null
+        newRunId = $null
+        runVersion = $null
+        eventSeq = $null
+        highSeq = $null
+        coveredSeq = $null
+        leaseEpoch = $null
+        fence = $null
+        recovery = $null
+        recoveryEvidence = $null
+        verified = $false
+        result = 'PENDING'
+        evidence = @()
+    }
+}
+
+function Save-RolloutEvidence($evidence) {
+    $evidence.finishedAtMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    $path = Join-Path $ArtifactDir 'controlled-rollout-evidence.json'
+    $evidence | ConvertTo-Json -Depth 14 | Set-Content -Path $path -Encoding UTF8
+    Say ('  受控滚动证据：' + $path)
+    return $path
+}
+
+function Get-RunFenceAndEpoch($base, $runId) {
+    $fenceKey = 'ai:fence:run:' + (Get-RunTag $runId)
+    $fenceVal = Invoke-RedisCommand @('GET', $fenceKey)
+    $detail = (GetJson $base ('/api/ai/runs/' + $runId)).data
+    $maxEpoch = [int64]0
+    foreach ($entry in @($detail.ledger)) {
+        $ep = Convert-ToLong $entry.epoch
+        if ($ep -gt $maxEpoch) { $maxEpoch = $ep }
+    }
+    return @{
+        fence = $(if ($null -eq $fenceVal) { $null } else { [int64]$fenceVal })
+        leaseEpoch = $maxEpoch
+        detail = $detail
+    }
+}
+
+function Case-Controlled-Rollout {
+    $name = 'controlled-rollout（受控启动/扩容/优雅关闭/滚动替换/崩溃接管/缩容/回滚 + 证据）'
+    if ($NoStart) {
+        Skip $name '-NoStart：实例不是本脚本启动的，受控生命周期只能操作脚本自己的隔离 PID'
+        return
+    }
+    if (-not $SharedDb) {
+        Skip $name 'controlled-rollout 需 -SharedDb（共享 H2）：跨替换/接管需任务事实对所有实例可见'
+        return
+    }
+    if ($null -eq (Find-Child 'instance-a') -or $null -eq (Find-Child 'instance-b')) {
+        Skip $name 'controlled-rollout 需在独立棒次显式运行（instance-a/instance-b 必须由本脚本启动且仍存活）'
+        return
+    }
+    $jarPath = $script:JarPath
+    if ([string]::IsNullOrWhiteSpace($jarPath)) {
+        $jarPath = if ([System.IO.Path]::IsPathRooted($Jar)) { $Jar } else { Join-Path $RepoRoot $Jar }
+    }
+    $baseC = 'http://127.0.0.1:' + $PortC
+    $baseD = 'http://127.0.0.1:' + $PortD
+    $currentJarPath = (Resolve-Path -LiteralPath $jarPath).Path
+    $currentJarHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $currentJarPath).Hash.ToLowerInvariant()
+    $evidence = @{
+        scenario = 'controlled-rollout'
+        note = 'only script-owned isolated PIDs; config-canary is separate from explicit old-jar rollback'
+        currentJarPath = $currentJarPath
+        currentJarSha256 = $currentJarHash
+        startedAtMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+        finishedAtMs = $null
+        result = 'RUNNING'
+        error = $null
+        gracefulFailure = $null
+        phases = New-Object System.Collections.ArrayList
+    }
+    try {
+        # ① 受控启动基线
+        $p = New-RolloutPhase 'controlled-startup'
+        $evA = Get-ChildEvidence 'instance-a' $PortA
+        $evB = Get-ChildEvidence 'instance-b' $PortB
+        if ([string]::IsNullOrWhiteSpace($evA.instanceId) -or [string]::IsNullOrWhiteSpace($evB.instanceId)) {
+            throw '受控启动阶段：A/B 健康检查缺 instanceId'
+        }
+        $p.instance = 'instance-a,instance-b'
+        $p.instanceId = $evA.instanceId + ',' + $evB.instanceId
+        $p.pid = [string]$evA.pid + ',' + [string]$evB.pid
+        $p.port = "$PortA,$PortB"
+        $p.action = 'verify-startup-health-and-isolation'
+        $p.verified = $true
+        $p.result = 'PASS'
+        $p.evidence = @((Join-Path $ArtifactDir 'instance-a.log'), (Join-Path $ArtifactDir 'instance-b.log'))
+        $evidence.phases.Add($p) | Out-Null
+
+        # ② 扩容：启动隔离实例 C，验证跨实例会话快照可见
+        $p = New-RolloutPhase 'scale-out'
+        Assert-PortFree $PortC '实例 C（受控扩容）'
+        Start-Instance @{ name = 'instance-c'; port = $PortC } $jarPath | Out-Null
+        Wait-Health $baseC '实例 C（受控扩容）'
+        $evC = Get-ChildEvidence 'instance-c' $PortC
+        if ([string]::IsNullOrWhiteSpace($evC.instanceId)) { throw '扩容阶段：实例 C 健康检查缺 instanceId' }
+        $run1 = New-SuspendedExportRun 'b23l1-roll1-' 'roll-scale' 0 $BaseB
+        $snapC = Wait-ConversationSnapshot $baseC $run1.sessionId {
+            param($s)
+            return ([string]$s.activeRunId -eq $run1.runId -and [string]$s.runStatus -eq 'SUSPENDED')
+        } 20 '扩容后 C 侧会话快照'
+        $p.instance = 'instance-c'; $p.instanceId = $evC.instanceId; $p.pid = $evC.pid; $p.startTime = $evC.startTime; $p.port = $PortC
+        $p.action = 'start-replacement-and-verify-cross-instance-snapshot'
+        $p.activeRunId = $run1.runId; $p.runVersion = Convert-ToLong $snapC.version; $p.coveredSeq = Convert-ToLong $snapC.coveredSeq
+        $p.verified = $true; $p.result = 'PASS'
+        $p.evidence = @((Join-Path $ArtifactDir 'instance-c.log'))
+        $evidence.phases.Add($p) | Out-Null
+
+        # ③ 优雅关闭 B：确认 A/C 仍可见挂起事实，并在 C 确认 v2 完成续跑（恰一次副作用）
+        $p = New-RolloutPhase 'graceful-shutdown'
+        $grace = Stop-ChildGraceful 'instance-b' $GracefulShutdownTimeoutSec
+        $snapC2 = Wait-ConversationSnapshot $baseC $run1.sessionId {
+            param($s)
+            return ([string]$s.activeRunId -eq $run1.runId -and [string]$s.runStatus -eq 'SUSPENDED')
+        } 15 '优雅关闭 B 后 C 侧快照'
+        $conf = PostJson $baseC '/api/ai/confirm' (New-ConfirmV2Body $run1 'APPROVE' 'b23l1 controlled graceful shutdown')
+        $confParsed = Convert-ConfirmResponse $conf
+        if ($confParsed.status -ne 202 -or $confParsed.outcome -ne 'APPROVED') {
+            throw "优雅关闭阶段确认失败：HTTP $($confParsed.status) outcome='$($confParsed.outcome)' body=$($confParsed.text)"
+        }
+        $newRun1 = $confParsed.newRunId
+        if ([string]::IsNullOrWhiteSpace($newRun1)) { throw '优雅关闭阶段 APPROVED 缺 newRunId' }
+        $tail1 = Read-ConversationToTerminal $baseC $run1.sessionId $run1.coveredSeq $newRun1 'roll-graceful' 90
+        $full1 = Read-ConversationToTerminal $BaseA $run1.sessionId 0 $newRun1 'roll-graceful-full' 60
+        if ((Count-Deltas $full1 'tool_result' $run1.toolCallId) -ne 1) { throw '优雅关闭阶段 tool_result 期望恰 1' }
+        $fe1 = Get-RunFenceAndEpoch $baseC $run1.runId
+        $led1 = @($fe1.detail.ledger | Where-Object { [string]$_.toolCallId -eq $run1.toolCallId })
+        $form1 = Assert-KillTakeoverEvidence $led1 $full1 $run1.toolCallId $evC.instanceId ([int]$fe1.detail.ledgerCounts.start_export)
+        if ($form1 -ne 'A') { throw "优雅关闭阶段期望共享库执行形态 A（executedBy=C），实得 $form1" }
+        $p.instance = 'instance-b'; $p.instanceId = $evB.instanceId; $p.pid = $grace.pid; $p.startTime = $grace.startTime; $p.port = $PortB
+        $p.action = 'graceful-stop-owned-instance-b'; $p.graceful = $true; $p.forced = $false
+        $p.activeRunId = $run1.runId; $p.newRunId = $newRun1; $p.runVersion = Convert-ToLong $snapC2.version; $p.coveredSeq = Convert-ToLong $snapC2.coveredSeq
+        $p.eventSeq = if ($tail1.Count -gt 0) { Convert-ToLong $tail1[$tail1.Count - 1].eventSeq } else { $null }
+        $p.highSeq = $p.eventSeq; $p.leaseEpoch = $fe1.leaseEpoch; $p.fence = $fe1.fence
+        $p.recovery = 'instance-c'; $p.recoveryEvidence = "ledgerCount=$($led1.Count);executedBy=$($led1[0].executedBy);toolCallId=$($run1.toolCallId)"
+        $p.verified = $true; $p.result = 'PASS'
+        $p.evidence = @((Join-Path $ArtifactDir 'instance-b.log'), (Join-Path $ArtifactDir 'roll-graceful.sse.txt'))
+        $evidence.phases.Add($p) | Out-Null
+
+        # ④ 滚动替换：启动 D，创建 C 上挂起轮并优雅停 C，由 D 确认接续（跨实例无粘滞）
+        $p = New-RolloutPhase 'rolling-replace'
+        Assert-PortFree $PortD '实例 D（滚动替换）'
+        Start-Instance @{ name = 'instance-d'; port = $PortD } $jarPath | Out-Null
+        Wait-Health $baseD '实例 D（滚动替换）'
+        $evD = Get-ChildEvidence 'instance-d' $PortD
+        if ([string]::IsNullOrWhiteSpace($evD.instanceId)) { throw '滚动替换阶段：实例 D 健康检查缺 instanceId' }
+        $run2 = New-SuspendedExportRun 'b23l1-roll2-' 'roll-replace' 0 $baseC
+        $snapD = Wait-ConversationSnapshot $baseD $run2.sessionId {
+            param($s)
+            return ([string]$s.activeRunId -eq $run2.runId -and [string]$s.runStatus -eq 'SUSPENDED')
+        } 15 '启动 D 后 D 侧会话快照'
+        $graceC = Stop-ChildGraceful 'instance-c' $GracefulShutdownTimeoutSec
+        $snapD2 = Wait-ConversationSnapshot $baseD $run2.sessionId {
+            param($s)
+            return ([string]$s.activeRunId -eq $run2.runId -and [string]$s.runStatus -eq 'SUSPENDED')
+        } 15 '优雅关闭 C 后 D 侧快照'
+        $conf2 = PostJson $baseD '/api/ai/confirm' (New-ConfirmV2Body $run2 'APPROVE' 'b23l1 controlled rolling replace')
+        $conf2Parsed = Convert-ConfirmResponse $conf2
+        if ($conf2Parsed.status -ne 202 -or $conf2Parsed.outcome -ne 'APPROVED') {
+            throw "滚动替换阶段确认失败：HTTP $($conf2Parsed.status) outcome='$($conf2Parsed.outcome)' body=$($conf2Parsed.text)"
+        }
+        $newRun2 = $conf2Parsed.newRunId
+        if ([string]::IsNullOrWhiteSpace($newRun2)) { throw '滚动替换阶段 APPROVED 缺 newRunId' }
+        $tail2 = Read-ConversationToTerminal $baseD $run2.sessionId $run2.coveredSeq $newRun2 'roll-replace' 90
+        $full2 = Read-ConversationToTerminal $BaseA $run2.sessionId 0 $newRun2 'roll-replace-full' 60
+        if ((Count-Deltas $full2 'tool_result' $run2.toolCallId) -ne 1) { throw '滚动替换阶段 tool_result 期望恰 1' }
+        $fe2 = Get-RunFenceAndEpoch $baseD $run2.runId
+        $led2 = @($fe2.detail.ledger | Where-Object { [string]$_.toolCallId -eq $run2.toolCallId })
+        $form2 = Assert-KillTakeoverEvidence $led2 $full2 $run2.toolCallId $evD.instanceId ([int]$fe2.detail.ledgerCounts.start_export)
+        if ($form2 -ne 'A') { throw "滚动替换阶段期望执行形态 A（executedBy=D），实得 $form2" }
+        $p.instance = 'instance-c,instance-d'; $p.instanceId = $evC.instanceId + ',' + $evD.instanceId
+        $p.pid = [string]$graceC.pid + ',' + [string]$evD.pid; $p.startTime = $graceC.startTime; $p.port = "$PortC,$PortD"
+        $p.action = 'start-d-verify-snapshot-graceful-stop-c-confirm-on-d'
+        $p.graceful = $true; $p.forced = $false; $p.replacementOf = 'instance-c'; $p.replacement = 'instance-d'
+        $p.activeRunId = $run2.runId; $p.newRunId = $newRun2; $p.runVersion = Convert-ToLong $snapD2.version; $p.coveredSeq = Convert-ToLong $snapD2.coveredSeq
+        $p.eventSeq = if ($tail2.Count -gt 0) { Convert-ToLong $tail2[$tail2.Count - 1].eventSeq } else { $null }
+        $p.highSeq = $p.eventSeq; $p.leaseEpoch = $fe2.leaseEpoch; $p.fence = $fe2.fence
+        $p.recovery = 'instance-d'; $p.recoveryEvidence = "ledgerCount=$($led2.Count);executedBy=$($led2[0].executedBy);snapshotDVersion=$($snapD.version)"
+        $p.verified = $true; $p.result = 'PASS'
+        $p.evidence = @((Join-Path $ArtifactDir 'instance-c.log'), (Join-Path $ArtifactDir 'instance-d.log'), (Join-Path $ArtifactDir 'roll-replace.sse.txt'))
+        $evidence.phases.Add($p) | Out-Null
+
+        # ⑤ 崩溃接管：强杀本脚本启动的 D（隔离 PID），A 从 Redis 快照恢复并确认 v2
+        $p = New-RolloutPhase 'crash-takeover'
+        $run3 = New-SuspendedExportRun 'b23l1-roll3-' 'roll-crash' 0 $baseD
+        $evDBefore = Get-ChildEvidence 'instance-d' $PortD
+        Stop-Child 'instance-d'
+        Say ('  已强杀 instance-d（pid ' + $evDBefore.pid + '，受控崩溃）；A 侧接管')
+        $snapA3 = Wait-ConversationSnapshot $BaseA $run3.sessionId {
+            param($s)
+            return ([string]$s.activeRunId -eq $run3.runId -and [string]$s.runStatus -eq 'SUSPENDED')
+        } 20 '崩溃 D 后 A 侧会话快照'
+        $conf3 = PostJson $BaseA '/api/ai/confirm' (New-ConfirmV2Body $run3 'APPROVE' 'b23l1 controlled crash takeover')
+        $conf3Parsed = Convert-ConfirmResponse $conf3
+        if ($conf3Parsed.status -ne 202 -or $conf3Parsed.outcome -ne 'APPROVED') {
+            throw "崩溃接管阶段确认失败：HTTP $($conf3Parsed.status) outcome='$($conf3Parsed.outcome)' body=$($conf3Parsed.text)"
+        }
+        $newRun3 = $conf3Parsed.newRunId
+        if ([string]::IsNullOrWhiteSpace($newRun3)) { throw '崩溃接管阶段 APPROVED 缺 newRunId' }
+        $tail3 = Read-ConversationToTerminal $BaseA $run3.sessionId $run3.coveredSeq $newRun3 'roll-crash' 90
+        $full3 = Read-ConversationToTerminal $BaseA $run3.sessionId 0 $newRun3 'roll-crash-full' 60
+        if ((Count-Deltas $full3 'tool_result' $run3.toolCallId) -ne 1) { throw '崩溃接管阶段 tool_result 期望恰 1' }
+        $fe3 = Get-RunFenceAndEpoch $BaseA $run3.runId
+        $led3 = @($fe3.detail.ledger | Where-Object { [string]$_.toolCallId -eq $run3.toolCallId })
+        $form3 = Assert-KillTakeoverEvidence $led3 $full3 $run3.toolCallId $evA.instanceId ([int]$fe3.detail.ledgerCounts.start_export)
+        if ($form3 -ne 'A') { throw "崩溃接管阶段期望执行形态 A（executedBy=A），实得 $form3" }
+        $p.instance = 'instance-d'; $p.instanceId = $evDBefore.instanceId; $p.pid = $evDBefore.pid; $p.startTime = $evDBefore.startTime; $p.port = $PortD
+        $p.action = 'forced-crash-owned-instance-d-takeover-on-a'
+        $p.graceful = $false; $p.forced = $true
+        $p.activeRunId = $run3.runId; $p.newRunId = $newRun3; $p.runVersion = Convert-ToLong $snapA3.version; $p.coveredSeq = Convert-ToLong $snapA3.coveredSeq
+        $p.eventSeq = if ($tail3.Count -gt 0) { Convert-ToLong $tail3[$tail3.Count - 1].eventSeq } else { $null }
+        $p.highSeq = $p.eventSeq; $p.leaseEpoch = $fe3.leaseEpoch; $p.fence = $fe3.fence
+        $p.recovery = 'instance-a'; $p.recoveryEvidence = "ledgerCount=$($led3.Count);executedBy=$($led3[0].executedBy);toolCallId=$($run3.toolCallId)"
+        $p.verified = $true; $p.result = 'PASS'
+        $p.evidence = @((Join-Path $ArtifactDir 'instance-d.log'), (Join-Path $ArtifactDir 'roll-crash.sse.txt'))
+        $evidence.phases.Add($p) | Out-Null
+
+        # ⑥ 缩容：仅剩 A 时验证会话快照/事件回放/终态仍完整（无孤儿/无丢帧）
+        $p = New-RolloutPhase 'scale-in'
+        $snapAfter = GetJson $BaseA ('/api/ai/conversations/' + [uri]::EscapeDataString($run3.sessionId) + '/snapshot')
+        $pageAfter = Get-ConversationEventsPage $BaseA $run3.sessionId 0 500
+        if ($pageAfter.status -ne 200 -or $null -eq $pageAfter.json -or [string]$pageAfter.json.status -ne 'OK') {
+            throw "缩容阶段 A 侧事件回放失败：HTTP $($pageAfter.status) $($pageAfter.text)"
+        }
+        $termSeq = Convert-ToLong $pageAfter.highSeq
+        if ((Convert-ToLong $snapAfter.coveredSeq) -lt $termSeq) {
+            throw "缩容阶段快照 coveredSeq=$($snapAfter.coveredSeq) 落后 highSeq=$termSeq"
+        }
+        $p.instance = 'instance-a'; $p.instanceId = $evA.instanceId; $p.pid = $evA.pid; $p.port = $PortA
+        $p.action = 'scale-in-verify-single-instance-replay-and-snapshot'
+        $p.activeRunId = [string]$snapAfter.activeRunId; $p.runId = $run3.runId; $p.newRunId = $newRun3
+        $p.runVersion = Convert-ToLong $snapAfter.version; $p.coveredSeq = Convert-ToLong $snapAfter.coveredSeq
+        $p.eventSeq = $termSeq; $p.highSeq = $termSeq
+        $p.verified = $true; $p.result = 'PASS'
+        $p.evidence = @((Join-Path $ArtifactDir 'instance-a.log'), (Join-Path $ArtifactDir 'full-A-conv.sse.txt'))
+        $evidence.phases.Add($p) | Out-Null
+
+        # ⑦ 配置金丝雀（单独命名，明确不是旧版本二进制回滚）
+        $p = New-RolloutPhase 'config-canary'
+        Assert-PortFree $PortB '实例 B 配置金丝雀'
+        Start-Instance @{ name = 'instance-b'; port = $PortB } $jarPath @('--app.ai.resume.orphan-sweep-enabled=false') | Out-Null
+        Wait-Health $BaseB '实例 B 配置金丝雀（orphan-sweep=false）'
+        $evCanary = Get-ChildEvidence 'instance-b' $PortB
+        if ([string]::IsNullOrWhiteSpace($evCanary.instanceId)) { throw '配置金丝雀阶段：健康检查缺 instanceId' }
+        $canarySnap = GetJson $BaseB ('/api/ai/conversations/' + [uri]::EscapeDataString($run3.sessionId) + '/snapshot')
+        $canaryPage = Get-ConversationEventsPage $BaseB $run3.sessionId 0 500
+        if ($canaryPage.status -ne 200 -or $null -eq $canaryPage.json -or [string]$canaryPage.json.status -ne 'OK') {
+            throw "配置金丝雀事件回放失败：HTTP $($canaryPage.status) $($canaryPage.text)"
+        }
+        if ((Convert-ToLong $canarySnap.coveredSeq) -lt (Convert-ToLong $canaryPage.json.highSeq)) {
+            throw "配置金丝雀快照 coveredSeq 落后 highSeq"
+        }
+        $canaryGrace = Stop-ChildGraceful 'instance-b' $GracefulShutdownTimeoutSec
+        $afterCanary = GetJson $BaseA ('/api/ai/conversations/' + [uri]::EscapeDataString($run3.sessionId) + '/snapshot')
+        if ((Convert-ToLong $afterCanary.coveredSeq) -lt (Convert-ToLong $canaryPage.json.highSeq)) {
+            throw "配置金丝雀关闭后稳定实例快照 coveredSeq 回退"
+        }
+        $p.instance = 'instance-b'; $p.instanceId = $evCanary.instanceId; $p.pid = $canaryGrace.pid; $p.port = $PortB
+        $p.action = 'start-config-canary-verify-retained-facts-graceful-stop'
+        $p.graceful = $true; $p.forced = $false; $p.replacementOf = 'instance-c/instance-d'
+        $p.configOverride = 'app.ai.resume.orphan-sweep-enabled=false'
+        $p.currentJarPath = $currentJarPath; $p.currentJarSha256 = $currentJarHash
+        $p.activeRunId = [string]$canarySnap.activeRunId; $p.runId = $run3.runId
+        $p.runVersion = Convert-ToLong $canarySnap.version; $p.coveredSeq = Convert-ToLong $canarySnap.coveredSeq
+        $p.eventSeq = Convert-ToLong $canaryPage.json.highSeq; $p.highSeq = $p.eventSeq
+        $p.recovery = 'instance-a'; $p.recoveryEvidence = 'kind=config-canary;notBinaryRollback=true;retainedFacts=true'
+        $p.verified = $true; $p.result = 'PASS'
+        $p.evidence = @((Join-Path $ArtifactDir 'instance-b.log'), (Join-Path $ArtifactDir 'controlled-rollout-evidence.json'))
+        $evidence.phases.Add($p) | Out-Null
+
+        # ⑧ 真实旧版本二进制回滚：必须显式 -OldJar + -OldJarSha256；只有当前 jar 时 NOT_RUN 且不计 PASS
+        $p = New-RolloutPhase 'rollback'
+        $p.currentJarPath = $currentJarPath
+        $p.currentJarSha256 = $currentJarHash
+        $oldJarInput = [string]$OldJar
+        $oldHashInput = [string]$OldJarSha256
+        if ([string]::IsNullOrWhiteSpace($oldJarInput) -or [string]::IsNullOrWhiteSpace($oldHashInput)) {
+            $p.oldJarPath = $(if ([string]::IsNullOrWhiteSpace($oldJarInput)) { $null } else { $oldJarInput })
+            $p.oldJarSha256 = $(if ([string]::IsNullOrWhiteSpace($oldHashInput)) { $null } else { $oldHashInput })
+            $p.action = 'rollback-not-run-missing-old-jar-or-sha256'
+            $p.notRunReason = '只有当前 jar（未同时显式提供 -OldJar 路径与 -OldJarSha256），真实旧版本回滚未执行'
+            $p.result = 'NOT_RUN'; $p.verified = $false
+            $evidence.phases.Add($p) | Out-Null
+            $evidence.result = 'NOT_RUN'
+            $null = Save-RolloutEvidence $evidence
+            Skip $name ('旧版本回滚 NOT_RUN：需同时提供 -OldJar 与 -OldJarSha256；config-canary 不等同二进制回滚，controlled-rollout 不计 PASS（证据 ' +
+                (Join-Path $ArtifactDir 'controlled-rollout-evidence.json') + '）')
+            return
+        }
+        try {
+            $oldJarPath = if ([System.IO.Path]::IsPathRooted($oldJarInput)) { $oldJarInput } else { Join-Path $RepoRoot $oldJarInput }
+            $p.oldJarPath = $oldJarPath
+            $p.oldJarSha256 = $oldHashInput.Trim().ToLowerInvariant()
+            if (-not (Test-Path -LiteralPath $oldJarPath -PathType Leaf)) { throw "旧版本 jar 不存在：$oldJarPath" }
+            $oldJarResolved = (Resolve-Path -LiteralPath $oldJarPath).Path
+            $p.oldJarPath = $oldJarResolved
+            $actualOldHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $oldJarResolved).Hash.ToLowerInvariant()
+            if ($actualOldHash -ne $p.oldJarSha256) {
+                throw "旧 jar SHA-256 不匹配：期望 $($p.oldJarSha256) 实得 $actualOldHash"
+            }
+            if ($oldJarResolved -eq $currentJarPath -or $actualOldHash -eq $currentJarHash) {
+                throw "回滚阶段要求真实旧版本 jar：-OldJar 与当前 jar 相同（path=$oldJarResolved hash=$actualOldHash）"
+            }
+            Assert-PortFree $PortB '旧版本回滚实例'
+            Start-Instance @{ name = 'instance-rollback'; port = $PortB } $oldJarResolved | Out-Null
+            Wait-Health $BaseB '旧版本回滚实例 instance-rollback'
+            $evOld = Get-ChildEvidence 'instance-rollback' $PortB
+            if ([string]::IsNullOrWhiteSpace($evOld.instanceId)) { throw '旧版本回滚阶段：健康检查缺 instanceId' }
+            $oldSnap = GetJson $BaseB ('/api/ai/conversations/' + [uri]::EscapeDataString($run3.sessionId) + '/snapshot')
+            $oldPage = Get-ConversationEventsPage $BaseB $run3.sessionId 0 500
+            if ($oldPage.status -ne 200 -or $null -eq $oldPage.json -or [string]$oldPage.json.status -ne 'OK') {
+                throw "旧版本实例事件回放失败：HTTP $($oldPage.status) $($oldPage.text)"
+            }
+            $oldPageHigh = Convert-ToLong $oldPage.json.highSeq
+            if ((Convert-ToLong $oldSnap.coveredSeq) -lt $oldPageHigh) {
+                throw "旧版本实例快照 coveredSeq=$($oldSnap.coveredSeq) 落后 highSeq=$oldPageHigh"
+            }
+            $oldTerminals = @($oldPage.json.events | Where-Object { [string]$_.kind -eq 'terminal' })
+            if ($oldTerminals.Count -lt 1) { throw '旧版本实例回放缺少 terminal 事件（事实保留验证失败）' }
+
+            # 旧版本接管：在稳定实例 A 创建挂起轮，旧版本实例 B 读取并确认 v2，核对恰一次副作用
+            $runRb = New-SuspendedExportRun 'b23l1-rollback-' 'roll-real' 0 $BaseA
+            $oldSnapWait = Wait-ConversationSnapshot $BaseB $runRb.sessionId {
+                param($s)
+                return ([string]$s.activeRunId -eq $runRb.runId -and [string]$s.runStatus -eq 'SUSPENDED')
+            } 20 '旧版本实例接管前快照'
+            $rbConfirm = PostJson $BaseB '/api/ai/confirm' (New-ConfirmV2Body $runRb 'APPROVE' 'b23l1 explicit old-jar rollback takeover')
+            $rbParsed = Convert-ConfirmResponse $rbConfirm
+            if ($rbParsed.status -ne 202 -or $rbParsed.outcome -ne 'APPROVED') {
+                throw "旧版本实例确认 v2 期望 HTTP 202 APPROVED，实得 status=$($rbParsed.status) outcome='$($rbParsed.outcome)' body=$($rbParsed.text)"
+            }
+            $rbNewRun = $rbParsed.newRunId
+            if ([string]::IsNullOrWhiteSpace($rbNewRun)) { throw '旧版本实例 APPROVED 响应缺少 newRunId' }
+            $rbTail = Read-ConversationToTerminal $BaseB $runRb.sessionId $runRb.coveredSeq $rbNewRun 'roll-old-jar' 90
+            $rbFull = Read-ConversationToTerminal $BaseA $runRb.sessionId 0 $rbNewRun 'roll-old-jar-full' 60
+            if ((Count-Deltas $rbFull 'tool_result' $runRb.toolCallId) -ne 1) {
+                throw '旧版本回滚接管阶段 tool_result 期望恰 1 个 delta'
+            }
+            $feRb = Get-RunFenceAndEpoch $BaseB $runRb.runId
+            $ledRb = @($feRb.detail.ledger | Where-Object { [string]$_.toolCallId -eq $runRb.toolCallId })
+            $formRb = Assert-KillTakeoverEvidence $ledRb $rbFull $runRb.toolCallId $evOld.instanceId ([int]$feRb.detail.ledgerCounts.start_export)
+            if ($formRb -ne 'A') { throw "旧版本回滚接管期望执行形态 A（executedBy=旧实例），实得 $formRb" }
+            $oldGrace = Stop-ChildGraceful 'instance-rollback' $GracefulShutdownTimeoutSec
+            $afterOld = GetJson $BaseA ('/api/ai/conversations/' + [uri]::EscapeDataString($run3.sessionId) + '/snapshot')
+            if ((Convert-ToLong $afterOld.coveredSeq) -lt $oldPageHigh) {
+                throw '旧版本实例关闭后稳定实例快照 coveredSeq 回退（事实保留失败）'
+            }
+            $p.instance = 'instance-rollback'; $p.instanceId = $evOld.instanceId; $p.pid = $oldGrace.pid; $p.startTime = $oldGrace.startTime; $p.port = $PortB
+            $p.action = 'start-explicit-old-jar-verify-takeover-and-facts-graceful-stop'
+            $p.graceful = $true; $p.forced = $false; $p.replacementOf = 'instance-a/current-jar'
+            $p.activeRunId = $runRb.runId; $p.newRunId = $rbNewRun
+            $p.runVersion = Convert-ToLong $oldSnapWait.version; $p.coveredSeq = Convert-ToLong $oldSnapWait.coveredSeq
+            $p.eventSeq = if ($rbTail.Count -gt 0) { Convert-ToLong $rbTail[$rbTail.Count - 1].eventSeq } else { $null }
+            $p.highSeq = $p.eventSeq; $p.leaseEpoch = $feRb.leaseEpoch; $p.fence = $feRb.fence
+            $p.recovery = 'instance-rollback'
+            $p.recoveryEvidence = "oldJarPath=$oldJarResolved;oldJarSha256=$actualOldHash;currentJarSha256=$currentJarHash;ledgerExecutedBy=$($ledRb[0].executedBy);retainedFactsHighSeq=$oldPageHigh"
+            $p.verified = $true; $p.result = 'PASS'
+            $p.evidence = @((Join-Path $ArtifactDir 'instance-rollback.log'), (Join-Path $ArtifactDir 'roll-old-jar.sse.txt'), (Join-Path $ArtifactDir 'controlled-rollout-evidence.json'))
+            $evidence.phases.Add($p) | Out-Null
+        } catch {
+            $p.result = 'FAIL'; $p.verified = $false
+            $p.notRunReason = $_.Exception.Message
+            $evidence.phases.Add($p) | Out-Null
+            throw
+        }
+
+        $evidence.result = 'PASS'
+        $null = Save-RolloutEvidence $evidence
+        Ok $name
+    } catch {
+        $evidence.result = 'FAIL'
+        $evidence.error = $_.Exception.Message
+        if ($null -ne $script:lastGracefulFailure) { $evidence.gracefulFailure = $script:lastGracefulFailure }
+        try { $null = Save-RolloutEvidence $evidence } catch { }
+        throw
+    }
 }
 
 # ── 主流程 ──────────────────────────────────────────────────────────────────
 
 $pendingCases = @{
-    # 批③ 两条已实作；保留空表给未知批③后续条目（switch 的 default 仍按此表给 Skip 文案）。
+    # 新协议默认用例均已实作；保留空表给未知条目（switch 的 default 仍按此表给 Skip 文案）。
 }
 
 # 批③ SharedDb：两实例共享同一 H2 文件（绝对路径 + AUTO_SERVER=TRUE）。
@@ -1622,6 +2789,7 @@ try {
     }
     if (-not $NoStart) {
         $jarPath = if ([System.IO.Path]::IsPathRooted($Jar)) { $Jar } else { Join-Path $RepoRoot $Jar }
+        $script:JarPath = $jarPath
         if (-not (Test-Path $jarPath)) { throw "找不到后端 jar：$jarPath（先跑 mvn -DskipTests package）" }
 
         Assert-PortFree $PortA '实例 A'
@@ -1673,7 +2841,9 @@ try {
                 'idempotency' { Case-Idempotency }
                 'instance-kill' { Case-Instance-Kill }
                 'lease-scripts' { Case-Lease-Scripts }
-                'rate-limit-shared' { Case-RateLimit-Shared }
+                'cancel-versioned' { Case-Cancel-Versioned }
+                'frontend-claim-result' { Case-Frontend-Claim-Result }
+                'controlled-rollout' { Case-Controlled-Rollout }
                 default {
                     if ($pendingCases.ContainsKey($c)) { Skip $c $pendingCases[$c] }
                     else { No $c '未知用例名' }
@@ -1687,13 +2857,16 @@ try {
     No 'harness' $_.Exception.Message
 } finally {
     Say ''
-    # L-5 挂账取证：confirm POST 完成 → B 首续跑帧的客户端墙钟延迟（默认用例集里只有 wake 产出样本）。
+    # L-5 挂账取证：confirm v2 POST 完成 → B 首会话事件帧的客户端墙钟延迟（默认用例集里只有 wake 产出样本）。
     if ($script:frameSamples.Count -gt 0) {
         $p50 = Get-Percentile $script:frameSamples 50
         $p95 = Get-Percentile $script:frameSamples 95
         Say ("帧延迟（A confirm 完成 → B 首续跑帧）：P50=" + [int64]$p50 + "ms P95=" + [int64]$p95 + "ms 样本=" + $script:frameSamples.Count + "（样本少时 P50=P95=单值）")
     }
     Say ("摘要：PASS=" + $script:passed + " FAIL=" + $script:failed + " SKIP=" + $script:skipped)
+    if (Test-Path -LiteralPath (Join-Path $ArtifactDir 'controlled-rollout-evidence.json')) {
+        Say ("受控滚动证据：" + (Join-Path $ArtifactDir 'controlled-rollout-evidence.json'))
+    }
     Say ("证据目录：" + $ArtifactDir)
     if (-not $KeepAlive) { Stop-Children }
     try { [Console]::remove_CancelKeyPress($script:cancelHandler) } catch { }

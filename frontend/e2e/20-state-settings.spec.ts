@@ -4,8 +4,8 @@
  * <h2>口径</h2>
  * - 全部 `@stub`（走 `e2e/support/global-setup.ts` 起的三件套：桩上游 + 独立后端 + 前端 dev server），
  *   端口与产物目录沿用主 config（18399 / 18330 / 18401）；
- * - 失败面用 `page.route` 造（探针失败 / `/chat` 500 / `/history` 慢），不依赖桩上游的额外指令；
- * - 断言只看用户可见结果 + 后端真状态（`/runs/current`、`/runs/{id}`），不看内部实现细节。
+ * - 失败面用 `page.route` 造（探针失败 / `/chat` 500 / 会话 Snapshot 慢），不依赖桩上游的额外指令；
+ * - 断言只看用户可见结果 + 后端真状态（会话 Snapshot 适配投影、`/runs/{id}`），不看内部实现细节。
  *
  * <h2>覆盖与缺口</h2>
  * - M-18（建卡失败 + 回灌失败收口 `suspended`）没有真机条：需要后端发一张**坏 schema** 的
@@ -32,7 +32,7 @@ import {
 } from './support/helpers'
 
 const chatPath = '**/api/ai/chat'
-const historyPath = '**/api/ai/history/**'
+const historyPath = /\/api\/ai\/conversations\/[^/]+\/snapshot/
 const healthPath = '**/api/ai/health'
 
 function acceptDialogs(page: Page): void {
@@ -98,7 +98,7 @@ test.describe('@stub 2026-10-29 状态与设置守卫', () => {
 
   test('E2E-M17 历史重载在途时开新轮：不整体替换在途消息（同一轮不出两条气泡）', async ({ page }) => {
     await openApp(page)
-    // 刷新时把 /history 压住 4s：这段时间里立刻发一条新一轮
+    // 刷新时把会话 Snapshot 压住 4s：这段时间里立刻发一条新一轮
     await page.route(historyPath, async (route) => {
       await new Promise((resolve) => setTimeout(resolve, 4_000))
       await route.continue()

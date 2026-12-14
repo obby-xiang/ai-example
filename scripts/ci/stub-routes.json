@@ -136,7 +136,7 @@
         "layer": "stub",
         "value": "route",
         "default": 0,
-        "note": "路由 GF-SEVEN-TYPES：七型全覆盖",
+        "note": "路由 GF-SEVEN-TYPES：固定 SELECT_DEFINITIONS 选择表单",
         "cases": [
           "G-07",
           "G-18"
@@ -146,7 +146,7 @@
         "layer": "stub",
         "value": "route",
         "default": 0,
-        "note": "路由 GF-LINKAGE/GF-LINKAGE-EXPR：三原语 + 表达式判非法",
+        "note": "路由 GF-LINKAGE/GF-LINKAGE-EXPR：固定选择表单 + 旧表达式形态反例",
         "cases": [
           "G-09",
           "G-10",
@@ -157,7 +157,7 @@
         "layer": "stub",
         "value": "route",
         "default": 0,
-        "note": "路由 GF-DEEP-LINKAGE：四层依赖 ⇒ 超 MAX_LINKAGE_DEPTH",
+        "note": "路由 GF-DEEP-LINKAGE：固定 SELECT_DEFINITIONS 选择表单（含 defaultValue）",
         "cases": [
           "G-13"
         ]
@@ -166,7 +166,7 @@
         "layer": "stub",
         "value": "route",
         "default": 0,
-        "note": "路由 GF-LONGTEXT：textarea 2000",
+        "note": "路由 GF-LONGTEXT：固定 SELECT_DEFINITIONS 选择表单",
         "cases": [
           "G-08"
         ]
@@ -363,10 +363,10 @@
   "routes": [
     {
       "id": "GF-FILTER",
-      "note": "GF1/GF3/GF4 共用的 union 模板：keyword+minRows+effectiveDate 满足 GF1、keyword 满足 GF3、keyword+amount+scope 满足 GF4。只有 keyword 标 required:true —— GF4 的改值重发只带 keyword+scope，其余字段若必填会被回灌闸门 400 拒。2026-10-30 起 SET_CONDITIONS 只由宿主在 QUERY_COND 发放；本路由验的是表单机制，显式 purpose=GENERAL_CLARIFY，避免被当成模型条件收集。",
+      "note": "当前固定配置选择表单（purpose=SELECT_DEFINITIONS，唯一字段 defCodes/multi_select/required=true，options 为完整目录，回灌必须带 definitionDisplaySnapshot）。",
       "match": {
         "messageAny": [
-          "scenario=FILTER"
+          "gf-filter"
         ],
         "requiresTools": [
           "generative_form"
@@ -375,44 +375,22 @@
       "tool": "generative_form",
       "arguments": {
         "form": {
-          "scenario": "FILTER",
-          "purpose": "GENERAL_CLARIFY",
-          "title": "导出筛选条件",
+          "purpose": "SELECT_DEFINITIONS",
+          "title": "选择配置项",
           "fields": [
             {
-              "key": "keyword",
-              "label": "关键字",
-              "type": "text",
+              "key": "defCodes",
+              "label": "配置项",
+              "type": "multi_select",
               "required": true,
-              "placeholder": "编码或名称关键字"
-            },
-            {
-              "key": "minRows",
-              "label": "最少行数",
-              "type": "number"
-            },
-            {
-              "key": "effectiveDate",
-              "label": "生效日期",
-              "type": "date"
-            },
-            {
-              "key": "amount",
-              "label": "金额",
-              "type": "number"
-            },
-            {
-              "key": "scope",
-              "label": "范围",
-              "type": "enum",
               "options": [
                 {
-                  "value": "XN",
-                  "label": "XN"
+                  "value": "CURRENCY",
+                  "label": "货币"
                 },
                 {
-                  "value": "HD",
-                  "label": "HD"
+                  "value": "DOC_TYPE",
+                  "label": "单据类型"
                 }
               ]
             }
@@ -422,10 +400,10 @@
     },
     {
       "id": "GF-CLARIFY",
-      "note": "GF2：CLARIFY 场景，Task:EXPORT/QUERY_COND 上下文（该上下文由 task:* 披露 generative_form）。",
+      "note": "GF2：当前固定配置选择表单（Task:EXPORT/SELECT_DEFS 上下文；purpose=SELECT_DEFINITIONS，唯一字段 defCodes）。",
       "match": {
         "messageAny": [
-          "scenario=CLARIFY"
+          "gf-clarify"
         ],
         "requiresTools": [
           "generative_form"
@@ -434,28 +412,24 @@
       "tool": "generative_form",
       "arguments": {
         "form": {
-          "scenario": "CLARIFY",
-          "title": "补充导出信息",
+          "purpose": "SELECT_DEFINITIONS",
+          "title": "选择配置项",
           "fields": [
             {
-              "key": "exportScope",
-              "label": "导出范围",
-              "type": "enum",
+              "key": "defCodes",
+              "label": "配置项",
+              "type": "multi_select",
+              "required": true,
               "options": [
                 {
-                  "value": "ALL",
-                  "label": "全部"
+                  "value": "CURRENCY",
+                  "label": "货币"
                 },
                 {
-                  "value": "SELECTED",
-                  "label": "仅已选"
+                  "value": "DOC_TYPE",
+                  "label": "单据类型"
                 }
               ]
-            },
-            {
-              "key": "includeInactive",
-              "label": "包含停用项",
-              "type": "boolean"
             }
           ]
         }
@@ -526,7 +500,7 @@
     },
     {
       "id": "GF-SEVEN-TYPES",
-      "note": "G-07/G-18 的底座：text/number/boolean/date/enum/multi_select 字段形状。",
+      "note": "当前固定配置选择表单：唯一字段 defCodes/multi_select/required=true，回灌需带 definitionDisplaySnapshot。",
       "match": {
         "messageAny": [
           "gf-seven-types"
@@ -538,59 +512,22 @@
       "tool": "generative_form",
       "arguments": {
         "form": {
-          "scenario": "FILTER",
-          "purpose": "GENERAL_CLARIFY",
-          "title": "七型渲染基线",
+          "purpose": "SELECT_DEFINITIONS",
+          "title": "选择配置项",
           "fields": [
             {
-              "key": "f_text",
-              "label": "文本",
-              "type": "text",
-              "required": true,
-              "placeholder": "任意文本"
-            },
-            {
-              "key": "f_number",
-              "label": "数字",
-              "type": "number"
-            },
-            {
-              "key": "f_boolean",
-              "label": "开关",
-              "type": "boolean"
-            },
-            {
-              "key": "f_date",
-              "label": "日期",
-              "type": "date"
-            },
-            {
-              "key": "f_enum",
-              "label": "单选",
-              "type": "enum",
-              "options": [
-                {
-                  "value": "XN",
-                  "label": "XN"
-                },
-                {
-                  "value": "HD",
-                  "label": "HD"
-                }
-              ]
-            },
-            {
-              "key": "f_multi",
-              "label": "多选",
+              "key": "defCodes",
+              "label": "配置项",
               "type": "multi_select",
+              "required": true,
               "options": [
                 {
-                  "value": "A",
-                  "label": "A"
+                  "value": "CURRENCY",
+                  "label": "货币"
                 },
                 {
-                  "value": "B",
-                  "label": "B"
+                  "value": "DOC_TYPE",
+                  "label": "单据类型"
                 }
               ]
             }
@@ -600,7 +537,7 @@
     },
     {
       "id": "GF-LINKAGE",
-      "note": "G-09/G-10 的底座：visibleWhen / requiredWhen / disabledWhen 三原语（op 取闭集 eq/in，不含表达式）。",
+      "note": "当前固定配置选择表单（G-09/G-10 迁移）：purpose=SELECT_DEFINITIONS，唯一字段 defCodes，options 全量/快照必填。",
       "match": {
         "messageAny": [
           "gf-linkage"
@@ -612,52 +549,24 @@
       "tool": "generative_form",
       "arguments": {
         "form": {
-          "scenario": "FILTER",
-          "purpose": "GENERAL_CLARIFY",
-          "title": "联动三原语",
+          "purpose": "SELECT_DEFINITIONS",
+          "title": "选择配置项",
           "fields": [
             {
-              "key": "kind",
-              "label": "类型",
-              "type": "enum",
+              "key": "defCodes",
+              "label": "配置项",
+              "type": "multi_select",
               "required": true,
               "options": [
                 {
-                  "value": "A1",
-                  "label": "A1"
+                  "value": "CURRENCY",
+                  "label": "货币"
                 },
                 {
-                  "value": "A2",
-                  "label": "A2"
+                  "value": "DOC_TYPE",
+                  "label": "单据类型"
                 }
               ]
-            },
-            {
-              "key": "detail",
-              "label": "明细",
-              "type": "text",
-              "visibleWhen": {
-                "key": "kind",
-                "op": "eq",
-                "value": "A1"
-              },
-              "requiredWhen": {
-                "key": "kind",
-                "op": "eq",
-                "value": "A1"
-              }
-            },
-            {
-              "key": "note",
-              "label": "备注",
-              "type": "text",
-              "disabledWhen": {
-                "key": "kind",
-                "op": "in",
-                "values": [
-                  "A2"
-                ]
-              }
             }
           ]
         }
@@ -665,7 +574,7 @@
     },
     {
       "id": "GF-LINKAGE-EXPR",
-      "note": "X-10 的底座：把 visibleWhen 写成表达式字符串（a === 1）。产品必须判非法（LINKAGE_CONDITION_INVALID）且**不求值**。 标记用 gf-expr-linkage（不与 gf-linkage 互为子串：路由匹配是 includes，前缀重叠会让自检的等长重发断言失真）。",
+      "note": "X-10 的底座：旧通用表单形态（purpose=GENERAL_CLARIFY、text 字段、visibleWhen 表达式字符串 a === 1）。当前固定选择 schema 必须判非法（purpose/字段属性越白名单，原因含 visibleWhen）且**不求值**。 标记用 gf-expr-linkage（不与 gf-linkage 互为子串：路由匹配是 includes，前缀重叠会让自检的等长重发断言失真）。",
       "match": {
         "messageAny": [
           "gf-expr-linkage"
@@ -699,7 +608,7 @@
     },
     {
       "id": "GF-DEEP-LINKAGE",
-      "note": "G-13 的底座：A→B→C→D 四层依赖，超过 MAX_LINKAGE_DEPTH=2 ⇒ 产品必须拒（not 静默丢字段）。",
+      "note": "当前固定配置选择表单（G-13 迁移）：purpose=SELECT_DEFINITIONS，唯一字段 defCodes，defaultValue 为选项子集。",
       "match": {
         "messageAny": [
           "gf-deep-linkage"
@@ -711,41 +620,27 @@
       "tool": "generative_form",
       "arguments": {
         "form": {
-          "scenario": "FILTER",
-          "purpose": "GENERAL_CLARIFY",
-          "title": "超深联动",
+          "purpose": "SELECT_DEFINITIONS",
+          "title": "选择配置项",
           "fields": [
             {
-              "key": "a",
-              "label": "A",
-              "type": "text"
-            },
-            {
-              "key": "b",
-              "label": "B",
-              "type": "text",
-              "visibleWhen": {
-                "key": "a",
-                "op": "notEmpty"
-              }
-            },
-            {
-              "key": "c",
-              "label": "C",
-              "type": "text",
-              "visibleWhen": {
-                "key": "b",
-                "op": "notEmpty"
-              }
-            },
-            {
-              "key": "d",
-              "label": "D",
-              "type": "text",
-              "visibleWhen": {
-                "key": "c",
-                "op": "notEmpty"
-              }
+              "key": "defCodes",
+              "label": "配置项",
+              "type": "multi_select",
+              "required": true,
+              "options": [
+                {
+                  "value": "CURRENCY",
+                  "label": "货币"
+                },
+                {
+                  "value": "DOC_TYPE",
+                  "label": "单据类型"
+                }
+              ],
+              "defaultValue": [
+                "CURRENCY"
+              ]
             }
           ]
         }
@@ -753,7 +648,7 @@
     },
     {
       "id": "GF-LONGTEXT",
-      "note": "G-08 的底座：text + variant=longText 的 2000 字上限（普通 text 仍 200）。",
+      "note": "当前固定配置选择表单（G-08 迁移）：purpose=SELECT_DEFINITIONS，唯一字段 defCodes，options 全量/快照必填。",
       "match": {
         "messageAny": [
           "gf-longtext"
@@ -765,21 +660,24 @@
       "tool": "generative_form",
       "arguments": {
         "form": {
-          "scenario": "FILTER",
-          "purpose": "GENERAL_CLARIFY",
-          "title": "长文本",
+          "purpose": "SELECT_DEFINITIONS",
+          "title": "选择配置项",
           "fields": [
             {
-              "key": "memo",
-              "label": "长备注",
-              "type": "text",
-              "variant": "longText",
-              "required": true
-            },
-            {
-              "key": "short",
-              "label": "短备注",
-              "type": "text"
+              "key": "defCodes",
+              "label": "配置项",
+              "type": "multi_select",
+              "required": true,
+              "options": [
+                {
+                  "value": "CURRENCY",
+                  "label": "货币"
+                },
+                {
+                  "value": "DOC_TYPE",
+                  "label": "单据类型"
+                }
+              ]
             }
           ]
         }

@@ -87,32 +87,45 @@ export interface ContextSnapshot {
   breakdown: Array<{ key: string; tokens: number }> | null
   compaction: {
     level: string
-    circuit: string
-    reason?: string
-    lostTokens?: number
-    compactedTurns?: number
-    fuseFails?: number
+    compacted?: boolean
+    summaryId?: string | null
+    version?: number | string
+    summaryCoveredSeq?: number | string
+    coveredHash?: string | null
+    promptVersion?: string | null
+    inputTokens?: number | string
+    outputTokens?: number | string
+    reason?: string | null
   } | null
 }
 
 /** `GET /api/ai/context/{sid}`（裸对象；503 = Redis 不可用，调用方自行判定）。 */
-export async function contextSnapshot(sessionId: string, options: { ledger?: boolean } = {}): Promise<ContextSnapshot> {
-  const suffix = options.ledger === true ? '?ledger=1' : ''
-  const res = await httpRaw('GET', `/api/ai/context/${encodeURIComponent(sessionId)}${suffix}`)
+export async function contextSnapshot(sessionId: string): Promise<ContextSnapshot> {
+  const res = await httpRaw('GET', `/api/ai/context/${encodeURIComponent(sessionId)}`)
   if (res.status !== 200) {
     throw new Error(`GET /context => HTTP ${res.status} ${res.text.slice(0, 300)}`)
   }
   return res.json as ContextSnapshot
 }
 
-/** 压缩台账（`?ledger=1` 的 `ledger` 数组；失败事件也落在这里 ⇒ "不静默"的观测面）。 */
-export async function contextLedger(sessionId: string): Promise<Array<Record<string, unknown>>> {
-  const res = await httpRaw('GET', `/api/ai/context/${encodeURIComponent(sessionId)}?ledger=1`)
-  if (res.status !== 200) {
-    throw new Error(`GET /context?ledger=1 => HTTP ${res.status} ${res.text.slice(0, 300)}`)
+/** B7 会话事实键（`ai:v1:{c:<escaped>}:<suffix>`，与后端 `ConversationFactStore.baseKey` 同构）。 */
+export function conversationFactKey(sessionId: string, suffix: string): string {
+  const escaped = sessionId.replace(/%/g, '%25').replace(/\{/g, '%7B').replace(/\}/g, '%7D')
+  return `ai:v1:{c:${escaped}}:${suffix}`
+}
+
+/** 读 `ai:v1:{c:<sid>}:summary` 的 ACTIVE 摘要（无摘要返回 null）。 */
+export async function conversationSummaryFact(sessionId: string): Promise<Record<string, unknown> | null> {
+  const key = conversationFactKey(sessionId, 'summary')
+  const active = await redisExec(['HGET', key, 'activeId'])
+  if (active.value.trim() === '') return null
+  const raw = await redisExec(['HGET', key, `v:${active.value.trim()}`])
+  if (raw.value.trim() === '') return null
+  try {
+    return JSON.parse(raw.value) as Record<string, unknown>
+  } catch {
+    return null
   }
-  const body = res.json as { ledger?: Array<Record<string, unknown>> }
-  return Array.isArray(body.ledger) ? body.ledger : []
 }
 
 export interface HealthView {
@@ -123,6 +136,16 @@ export interface HealthView {
   /** 当前默认运行目标的身份（压缩分母与 /health 同一取数点：模型行）。 */
   providerId?: number | null
   defaultModelId?: string | null
+  /** B7 压缩成本输入是否齐备（false ⇒ 预算走 RECALIBRATION，不触发摘要压缩）。 */
+  contextBudget?: {
+    outputReserve?: number
+    safeTokens?: number
+    businessMaxTokens?: number
+    q?: number
+    h?: number
+    m?: number
+    costConfigured?: boolean
+  }
 }
 
 export function aiHealth(): Promise<HealthView> {

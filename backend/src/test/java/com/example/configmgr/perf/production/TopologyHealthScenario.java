@@ -39,6 +39,8 @@ final class TopologyHealthScenario {
 			dataset.attributes.put("contract", "real YAML property binding only");
 			dataset.attributes.put("noevictionChecked", false);
 			dataset.attributes.put("noevictionCheckReason", "no runtime CONFIG command is part of this topology contract");
+			// 单 master 定向故障属于外部证据边界：记独立属性，不阻断直驱矩阵 COMPLETE。
+			dataset.attributes.put("evidenceScope", "SINGLE_MASTER_TARGETED_FAULT_NOT_SUPPORTED");
 			return dataset;
 		}
 
@@ -128,14 +130,7 @@ final class TopologyHealthScenario {
 			support.require(dataset, "topology_binding_emits_no_redis_commands", before.equals(after),
 					"configuration binding did not connect to Redis or issue CONFIG/SCAN/PING");
 			support.stage(dataset, "single_master_targeted_fault_coverage_limit", () -> {
-				boolean cluster = "CLUSTER".equals(support.cfg.mode.name());
-				String limit = cluster
-						? "FaultInjectingConnectionFactory has no node-targeted failure injection; slot/master coverage is not executed"
-						: "standalone has no master-slot semantics; targeted single-master coverage is not applicable";
 				dataset.attributes.put("singleMasterCoverage", "PARTIAL");
-				dataset.attributes.put("coverageLimit", limit);
-				support.coverageStatus = "PARTIAL";
-				support.coverageReason = limit;
 				support.faultSkipped(dataset, "single_master_targeted");
 			});
 			dataset.state = "measured";

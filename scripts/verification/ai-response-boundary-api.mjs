@@ -7,6 +7,7 @@ import {appendFile, lstat, mkdir, open, readFile, readdir, realpath, rm, stat, w
 import net from 'node:net'
 import path from 'node:path'
 import {fileURLToPath} from 'node:url'
+import {selectionSubmissionFor} from '../ci/stub-upstream.mjs'
 
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url))
 const cases = new Set(['late-reasoning', 'second-tool-aggregate', 'multi-choice', 'cancel-before-complete', 'standard-no-reasoning', 'confirm-step-timeline', 'correction-prefix-transcript', 'create-entry-form'])
@@ -677,8 +678,8 @@ async function driveConfirmStepFrontendTool(context, frame) {
       method: 'PUT', json: true, body: JSON.stringify({step}), expected: [200]
     })
     result = JSON.stringify({step, defCode: 'CURRENCY', conditions: {fields: []}, remaining: 0, jobs: [], state: 'ACTIVE'})
-  } else if (frame.name === 'generative_form' && args.form?.purpose === 'SET_CONDITIONS') {
-    result = JSON.stringify({conditions: ''})
+  } else if (frame.name === 'generative_form' && args.form?.purpose === 'SELECT_DEFINITIONS') {
+    result = JSON.stringify(selectionSubmissionFor(args.form))
   } else {
     throw new VerificationFailure(`confirm-step.unsupported-frontend-tool-${frame.name}`)
   }
@@ -765,10 +766,11 @@ async function driveApprovedChainFrontend(context, frame) {
   if (frame.name === 'navigate_to') {
     result = JSON.stringify({page: args.page ?? 'export', taskId: context.fixtureTaskId})
   } else if (frame.name === 'generative_form' && purpose === 'SELECT_DEFINITIONS') {
+    const submission = selectionSubmissionFor(args.form, 'CURRENCY')
     await context.api.request('approved-chain.host-select', `/api/tasks/${context.fixtureTaskId}/select-defs`, {
-      method: 'POST', json: true, body: JSON.stringify({defCodes: ['CURRENCY']}), expected: [200]
+      method: 'POST', json: true, body: JSON.stringify({defCodes: submission.defCodes}), expected: [200]
     })
-    result = JSON.stringify({defCodes: ['CURRENCY']})
+    result = JSON.stringify(submission)
   } else if (frame.name === 'select_definitions') {
     await context.api.request('approved-chain.select', `/api/tasks/${context.fixtureTaskId}/select-defs`, {
       method: 'POST', json: true, body: JSON.stringify({defCodes: ['CURRENCY']}), expected: [200]
@@ -780,8 +782,6 @@ async function driveApprovedChainFrontend(context, frame) {
       method: 'PUT', json: true, body: JSON.stringify({step}), expected: [200]
     })
     result = JSON.stringify({step, defCode: 'CURRENCY', conditions: {fields: []}, remaining: 0, jobs: [], state: 'ACTIVE'})
-  } else if (frame.name === 'generative_form' && purpose === 'SET_CONDITIONS') {
-    result = JSON.stringify({conditions: ''})
   } else {
     throw new VerificationFailure(`approved-chain.unsupported-frontend-${frame.name}-${purpose}`)
   }
@@ -819,7 +819,15 @@ function createEntryContext(context) {
 
 async function driveCreateEntryForm(context, frame) {
   const variant = context.config.createEntryVariant
-  const values = variant === 'bound-task' ? {chosen: ['CURRENCY']} : {note: '项目说明'}
+  const args = frontendToolArguments(frame)
+  const form = args.form
+  if (!isRecord(form)) throw new VerificationFailure('create-entry.form-arguments-missing')
+  const values = selectionSubmissionFor(form, variant === 'bound-task' ? 'CURRENCY' : null)
+  context.checks.require('create-entry.submission-shape',
+    Array.isArray(values.defCodes) && values.defCodes.length > 0
+    && Array.isArray(values.definitionDisplaySnapshot)
+    && values.definitionDisplaySnapshot.length === form.fields[0].options.length,
+    'defCodes + full definitionDisplaySnapshot', values)
   const response = await context.api.request('ai.frontend-tool-result', '/api/ai/frontend-tool-result', {
     method: 'POST',
     json: true,

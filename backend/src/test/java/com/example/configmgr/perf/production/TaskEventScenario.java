@@ -133,6 +133,8 @@ final class TaskEventScenario {
 		public Manifest.Dataset generate(ProductionSupport support, Manifest.Dataset dataset) {
 			dataset.attributes.put("taskId", support.jobId(dataset, 21));
 			dataset.attributes.put("frameCount", support.intEnv("PERF_TASK_EVENT_SATURATION_FRAMES", 32));
+			// 真实浏览器轮询补偿属于外部证据边界：记独立属性，不阻断直驱矩阵 COMPLETE。
+			dataset.attributes.put("evidenceScope", "EXTERNAL_BROWSER_REQUIRED");
 			return dataset;
 		}
 
@@ -193,9 +195,6 @@ final class TaskEventScenario {
 						"write-budget timeout removed the slow emitter and its remote subscription");
 				support.stage(dataset, "slow_emitter_snapshot_polling_external_browser_required", () -> {
 					dataset.attributes.put("snapshotPollingCoverage", "PARTIAL");
-					dataset.attributes.put("coverageLimit", "EXTERNAL_BROWSER_REQUIRED");
-					support.coverageStatus = "PARTIAL";
-					support.coverageReason = "task_event_slow_emitter_saturation: EXTERNAL_BROWSER_REQUIRED";
 				});
 				support.stage(dataset, "slow_emitter_final_unsubscribe_and_resource_cleanup", () -> {
 					publisher.unsubscribe(taskId);

@@ -5,7 +5,7 @@ import { defineConfig, devices } from '@playwright/test'
  *
  * 隔离形态（L-81 收口后）= **一组环境变量**，不再是 harness 副本：
  *   1) 本文件加载期补本域默认值（`??=` ⇒ 显式 env 优先）：运行目录 / 六端口 / Redis 库 13-14 /
- *      本域桩脚本 + 二级官方桩 / 挂起池 3 / 限流 400·4000 / 就绪超时 —— 统一 `support/harness.ts`
+ *      本域桩脚本 + 二级官方桩 / 挂起池 3 / 就绪超时 —— 统一 `support/harness.ts`
  *      只按这些 env 起停，不再有 `harness-nfezui.ts`；
  *   2) `baseURL` 指本域前端（19201）；
  *   3) `testMatch` 只收本域 spec —— 同族并行时各跑各的，不会扫到别人的文件。
@@ -25,8 +25,6 @@ process.env.E2E_REDIS_DB_DEGRADED ??= '14'
 process.env.E2E_STUB_SCRIPT ??= 'e2e/support/nfezui-upstream.mjs'
 // E-08 的池饱和面：并发轮次池压到 3（第 4 轮并发即 503 SUSPEND_POOL_SATURATED）
 process.env.E2E_EXTRA_BACKEND_ARGS ??= '--app.ai.suspend.pool-size=3'
-process.env.E2E_AI_LIMIT_SESSION_PER_MINUTE ??= '400'
-process.env.E2E_AI_LIMIT_IP_PER_MINUTE ??= '4000'
 process.env.E2E_READY_TIMEOUT_MS ??= '150000'
 process.env.E2E_SEED_TIMEOUT_MS ??= '120000'
 process.env.E2E_APP_READY_TIMEOUT_MS ??= '120000'

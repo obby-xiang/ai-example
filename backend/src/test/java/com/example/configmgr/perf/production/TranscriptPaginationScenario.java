@@ -15,16 +15,38 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/** Scaled proof of the real 5000-entry/8MiB trimming and cursor-pagination scripts. */
+/**
+ * Legacy-compatible component scenario for the real 5000-entry/8MiB transcript trimming and
+ * cursor-pagination scripts. Main-chain replay/trim evidence comes from B6
+ * {@code conversation_event_snapshot_terminal}, so this scenario never reports COMPLETE coverage.
+ */
 final class TranscriptPaginationScenario implements ProductionScenario {
+
+	private static final String MAIN_CHAIN_B6 = "conversation_event_snapshot_terminal";
+
+	private static final String MAIN_CHAIN_B7 = "fact_summary_compaction_lease_cas";
 
 	@Override
 	public String id() {
 		return "transcript_large_pagination";
 	}
 
+	/**
+	 * legacy 组件场景只在缺少 B6/B7 主链场景同选时限制直驱覆盖；两者同时入选时本场景只保留组件级证据属性。
+	 */
+	@Override
+	public String coverageLimit(ProductionSupport support, Manifest.Dataset dataset) {
+		if (support.hasSelectedScenario(MAIN_CHAIN_B6) && support.hasSelectedScenario(MAIN_CHAIN_B7)) {
+			return null;
+		}
+		return "LEGACY_COMPONENT_COMPATIBLE: component-level transcript pagination only; main-chain B6/B7 evidence "
+				+ "requires both " + MAIN_CHAIN_B6 + " and " + MAIN_CHAIN_B7 + " selected";
+	}
+
 	@Override
 	public Manifest.Dataset generate(ProductionSupport support, Manifest.Dataset dataset) {
+		dataset.attributes.put("evidenceScope", "LEGACY_COMPONENT_COMPATIBLE");
+		dataset.attributes.put("mainChainEvidence", false);
 		for (String sessionId : List.of(dataset.sessionId, dataset.sessionId + "-bytes")) {
 			support.own(dataset, ConversationTranscriptStore.dataKey(sessionId, support.cfg.tenantId, support.cfg.userId));
 			support.own(dataset, ConversationTranscriptStore.orderKey(sessionId, support.cfg.tenantId, support.cfg.userId));

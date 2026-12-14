@@ -37,6 +37,8 @@ final class StartupRunnerActiveScenario implements ProductionScenario {
 
 	@Override
 	public Manifest.Dataset generate(ProductionSupport support, Manifest.Dataset dataset) {
+		// 百万背景属于专用压力设备的外部证据边界：只记独立属性，不作直驱矩阵的永久 coverageLimit。
+		dataset.attributes.put("evidenceScope", "DEDICATED_SCALE_DEVICE_REQUIRED");
 		int background = support.intEnv("PERF_STARTUP_BACKGROUND_KEYS",
 				"stress".equals(support.cfg.profile) ? 1_000_000 : ("full".equals(support.cfg.profile) ? 100_000 : 2_000));
 		if (background > 100_000 && (!support.cfg.allowLargeScale

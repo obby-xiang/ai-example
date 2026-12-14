@@ -15,8 +15,9 @@
  *     与工具语义无关，而 KB 三工具可能因装配缺陷缺席（见 `C_DOMAIN_TOOLS` 注）；
  *   - `usage-shape=<last|repeat|zero-last|none>`  四种 usage 形状（数值取 `stub-routes.json`
  *     `usageShapes` 的唯一取数点，与本文件不各写一套）；
- *   - 摘要请求（`RollingSummarizer` 指令头）回确定性六段摘要（L2/L3 的"摘要成功"面）；
+ *   - B7 摘要请求（「本次新增非 reasoning 材料：」/五段指令）回确定性五段摘要；
  *   - `summary-500`  摘要请求 500：带标记的**普通轮** arm，其后的**下一条**摘要请求回 5xx（一次性）；
+ *   - `usage-prompt=<N>`  覆盖 usage.prompt_tokens（B7 压缩触发阈值夹具；缺省沿用形状表）；
  *   - `context-overflow`  上游 400 + 越窗措辞（措辞取产品 `ContextOverflow.MARKERS` 的真短语）。
  *
  * 未带标记的请求一律走确定性文本轮（与官方桩 `turn-text` 同形态），帧序固定：
@@ -143,6 +144,18 @@ function requestToolOf(body) {
 
 const USAGE_SHAPE_MARKER = /\busage-shape=(last|repeat|big|zero-last|none)\b/
 
+/** B7 压缩用例：显式覆盖 usage.prompt_tokens（e2e 夹具参数，不属产品能力；缺省沿用形状表原值）。 */
+const USAGE_PROMPT_MARKER = /\busage-prompt=(\d+)\b/
+
+function usagePromptOverrideOf(body) {
+  const users = messagesOf(body).filter((message) => message?.role === 'user').map(textOf)
+  for (let index = users.length - 1; index >= 0; index -= 1) {
+    const match = USAGE_PROMPT_MARKER.exec(users[index] ?? '')
+    if (match) return Number(match[1])
+  }
+  return null
+}
+
 /**
  * usage 形状是**用例级**开关，跟着用例消息走 —— 不是"最后一条 user"。
  *
@@ -258,10 +271,14 @@ function completion(res, text, model) {
  * 文本轮的四种 usage 落点（与官方桩 `textRound` 同语义）：
  * last = 只在末个 usage-only 帧；repeat = 每个分片都挂；zero-last = 首片真值 + 末帧 0/0/0；none = 不发。
  */
-function textFrames(text, model, shapeName) {
+function textFrames(text, model, shapeName, promptOverride = null) {
   const shapes = usageShapes()
   const name = ['last', 'repeat', 'big', 'zero-last', 'none'].includes(shapeName) ? shapeName : 'last'
   const usage = name === 'none' ? null : usageOf(shapes[name])
+  if (usage && promptOverride !== null && Number.isFinite(promptOverride) && promptOverride > 0) {
+    usage.prompt_tokens = promptOverride
+    usage.total_tokens = promptOverride + Number(usage.completion_tokens ?? 0)
+  }
   const out = [chunk({ role: 'assistant', content: '' }, null, model)]
   const pieces = String(text).match(/[\s\S]{1,24}/g) || [String(text)]
   pieces.forEach((piece, index) => {
@@ -316,32 +333,26 @@ const C_DOMAIN_TOOLS = new Set(['get_config_def'])
  * user 段只是不可信的定界 transcript。用 user 段识别会永远不命中，且 transcript 里的历史标记
  * 会先把请求路由成普通工具轮 —— 非流式请求收到 SSE 帧 ⇒ 产品侧解析失败 ⇒ 摘要恒失败。
  */
-const SUMMARY_REQUEST = /You (summarize an AI assistant conversation|merge partial summaries of one AI assistant conversation)/
+/**
+ * B7 摘要请求识别：`ContextSummaryClient.summaryUserContent` 固定以
+ * 「本次新增非 reasoning 材料：」开头并以五段指令收尾（system 段是稳定规则 + 业务前缀）。
+ */
+const SUMMARY_REQUEST = /本次新增非 reasoning 材料：|请将上述非 reasoning 材料合并为新的五段摘要/
 
 /**
- * 摘要回执（六项保留清单与 `RollingSummarizer.REQUIRED_SECTIONS` 同序；文本确定性）。
- *
- * 必须闭合在 `<conversation_summary>…</conversation_summary>` 内：产品侧
- * `ContextSummaryClient#requireClosedSummary` 要求块外无文字，裸正文会按失败处理。
+ * B7 五段摘要回执（`ContextSummaryClient#requireFiveSections` 要求五个段名各出现一次且按序）：
+ * 目标与约束 → 已完成动作 → 未完成 → 关键事实与数字 → 下一步建议。
  */
-const SUMMARY_OPEN = '<conversation_summary>'
-
-const SUMMARY_CLOSE = '</conversation_summary>'
-
 const SUMMARY_TEXT = [
-  SUMMARY_OPEN,
-  '（压缩摘要 · 桩）',
-  '1) USER GOAL: 反复核对标准费率口径并取工具结果作答。',
-  '2) CONFIRMED WORKSPACE AND PAGE OPERATIONS: 任务中心，未做任何页面写操作。',
-  '3) EXECUTED IRREVERSIBLE ACTIONS AND RESOURCE IDS: none。',
-  '4) UNRESOLVED ERRORS AND NEXT STEPS: none，继续按用户问题作答。',
-  '5) PENDING APPROVALS (toolCallId + tool name + argument digest): none。',
-  '6) COMPLETED - DO NOT REDO: 已完成的工具查询不再重跑。',
-  SUMMARY_CLOSE
+  '目标与约束：KQC 压缩摘要（桩），按用户问题核对上下文后继续作答。',
+  '已完成动作：历史中的配置定义查询均已执行，结果随材料保留。',
+  '未完成与 pending：无。',
+  '关键事实与数字：沿用用户问题与材料中的业务口径。',
+  '下一步建议：直接回答用户当前问题。'
 ].join('\n')
 
 /**
- * `summary-500` 的 arm 状态：mark 命中后 **5 秒内 / 最多 8 次**摘要请求一律回 500。
+ * `summary-500` 的 arm 状态：mark 命中后 **20 秒内 / 最多 8 次**摘要请求一律回 500。
  *
  * <p>为什么不是"一次性"：Spring AI 的 `ChatModel#call` 自带重试（5xx 会再试），只 500 一次
  * 会被重试吃成"摘要成功"（实测：C-10 的熔断计数恒 0、档位直接进 L2）。窗口 + 次数双上限
@@ -437,8 +448,9 @@ function handleChat(raw, res) {
   const userText = body ? lastUserText(body) : ''
   const system = body ? systemText(body) : ''
   const shape = usageShapeOf(body)
-  // 摘要请求：LLM 侧旁路调用（`ContextSummaryClient` 固定 SystemMessage 指令头 + UserMessage transcript）
-  const summaryRequest = SUMMARY_REQUEST.test(system)
+  const promptOverride = usagePromptOverrideOf(body)
+  // B7 摘要请求：LLM 侧旁路调用（UserMessage 以「本次新增非 reasoning 材料：」开头 + 五段收尾指令）
+  const summaryRequest = SUMMARY_REQUEST.test(userText) || SUMMARY_REQUEST.test(system)
 
   if (/\bcontext-overflow\b/.test(userText) && !summaryRequest) {
     record(index, raw, body ?? {}, { kind: 'error', status: 400, reason: 'context-overflow 注入（越窗 400）' })
@@ -464,7 +476,7 @@ function handleChat(raw, res) {
     return
   }
   if (SUMMARY_FAULT_MARKER.test(userText)) {
-    summaryFault.armedUntilMs = Date.now() + 5000
+    summaryFault.armedUntilMs = Date.now() + 20_000
     summaryFault.remaining = 8
     LOG(`req-${index} summary-500 armed`)
   }
@@ -480,7 +492,7 @@ function handleChat(raw, res) {
     sse(res, toolFrames(decision.tool, decision.args, `call-kqc-${index}-${Date.now()}`, model))
     return
   }
-  const frames = textFrames(decision.text ?? TURN_TEXT, model, shape)
+  const frames = textFrames(decision.text ?? TURN_TEXT, model, shape, promptOverride)
   const gap = body ? stallFramesOf(body) : 0
   if (gap > 0) {
     ssePaced(res, frames, gap)

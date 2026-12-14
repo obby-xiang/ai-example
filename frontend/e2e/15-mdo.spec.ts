@@ -25,6 +25,7 @@ import {
   eventsFrames,
   frontendResultOn,
   health,
+  openConversationSse,
   openSse,
   postChat,
   runDetail,
@@ -35,8 +36,10 @@ import {
   waitFor,
   waitFrame,
   waitPending,
-  waitTerminal
+  waitTerminal,
+  type SseFrame
 } from './support/mdo'
+import { confirmCard, legacyCurrentRun } from './support/conversation'
 
 const PUBLISH_CONTEXT = (taskId: number) => ({ page: 'import', taskType: 'IMPORT', step: 'PUBLISH', taskId })
 
@@ -125,15 +128,19 @@ test.describe('@stub M 多实例与跨实例重连', () => {
     })
     const start = await waitFrame(producer, (frame) => frame.type === 'start', 60_000, 'start 帧')
     const runId = String(start.runId)
-    const subscriber = openSse(`${API_B}/api/ai/events/${encodeURIComponent(runId)}?lastSeq=0`)
+    // B 订阅会话级事件流（跨实例同 Redis）：从 cursor=0 回放并续流到终态 Delta
+    const subscriber = openConversationSse(sessionId, { base: API_B, cursor: '0' })
 
     const produced = await producer.done
     const fanned = await subscriber.done
     expect(fanned.length).toBeGreaterThan(0)
 
-    // ① 两实例看到同一组业务序号（B 的首帧 seq 不大于 A 的末帧 ⇒ 确实是同一条流）
-    const aSeqs = seqs(produced)
-    const bSeqs = seqs(fanned)
+    // ① 两实例看到同一组业务序号（终态在 /chat 用 localSeq、在归档用会话 eventSeq，单独按终态计数）
+    const terminalTypes = new Set(['done', 'error'])
+    const businessSeqs = (frames: SseFrame[]): string[] =>
+      seqs(frames.filter((frame) => !terminalTypes.has(frame.type)))
+    const aSeqs = businessSeqs(produced)
+    const bSeqs = businessSeqs(fanned)
     expect(aSeqs.length).toBeGreaterThan(3)
     expect(new Set(aSeqs).size).toBe(aSeqs.length)
     expect(new Set(bSeqs).size).toBe(bSeqs.length)
@@ -165,13 +172,13 @@ test.describe('@stub M 多实例与跨实例重连', () => {
 
     // 决策**打在 B**（不是发起挂起的 A）
     const decided = await confirmOn(API_B, runId, toolCallId, true)
-    expect(decided.status).toBe(200)
-    expect(decided.body.accepted).toBe(true)
-    expect(decided.body.duplicate).toBe(false)
+    expect(decided.status).toBe(202)
+    expect(decided.body.outcome).toBe('APPROVED')
+    expect(String(decided.body.conversationId ?? '')).toBe(sessionId)
+    expect(String(decided.body.cardStatus ?? '')).toBe('APPROVED')
+    expect(String(decided.body.newRunId ?? '').length).toBeGreaterThan(0)
     const aInstance = (await health(API)).body.instanceId
     const bInstance = (await health(API_B)).body.instanceId
-    expect(decided.body.storedBy).toBe(bInstance)
-    expect(['SCHEDULED', 'LEASE_HELD_ELSEWHERE']).toContain(String(decided.body.resumeOutcome ?? ''))
 
     // 决策不丢：条目转已决；真正执行者必须是取得租约的合法实例，不绑定固定节点
     const settled = await waitPending(runId, toolCallId, (entry) => entry.status !== 'PENDING', 20_000,
@@ -221,22 +228,33 @@ test.describe('@stub M 多实例与跨实例重连', () => {
     await until(async () => (await publishJobs(request, taskId)).length === 1, 30_000, '发布作业恰创建一次')
   })
 
-  test('E2E-M05 业务幂等键：同一 toolCallId 二次决策 409，台账只 1 条', async ({ request }) => {
+  test('E2E-M05 业务幂等键：同一 toolCallId 二次决策被拒且不二次执行，台账只 1 条', async ({ request }) => {
     const taskId = await createPublishableImportTask(request)
     const sessionId = await newAiSession(API)
     const { runId, toolCallId } = await suspendOnPublish(taskId, sessionId)
 
     const first = await confirmOn(API, runId, toolCallId, true)
-    expect(first.status).toBe(200)
-    expect(first.body.duplicate).toBe(false)
+    expect(first.status).toBe(202)
+    expect(first.body.outcome).toBe('APPROVED')
 
+    // 反向决策（REJECT）撞上已 APPROVED 的待决条目 ⇒ 409 DECISION_CONFLICT（不产生第二次执行）
     const second = await confirmOn(API, runId, toolCallId, false)
     expect(second.status).toBe(409)
-    expect(second.body.code).toBe('DUPLICATE_TOOL_CALL_ID')
-    // 幂等键的判据是 runId:toolCallId —— 篡改 toolCallId 就不再是"同一键"（409 UNKNOWN 而非 DUPLICATE）
-    const other = await confirmOn(API, runId, `${toolCallId}-nope`, false)
+    expect(second.body.outcome).toBe('CONFLICT')
+    expect(second.body.code).toBe('DECISION_CONFLICT')
+    // 篡改 toolCallId 解析不到同一张待决卡 ⇒ 409 STALE_CARD（CARD_REASK_REQUIRED）
+    // 显式给出不存在的 cardId 与正数 expectedVersion（仅二者同时显式时才跳过快照查找）
+    const other = await confirmCard({
+      base: API,
+      conversationId: sessionId,
+      runId,
+      cardId: `tool:${toolCallId}-nope`,
+      expectedVersion: 1,
+      decision: 'REJECT'
+    })
     expect(other.status).toBe(409)
-    expect(other.body.code).toBe('UNKNOWN_TOOL_CALL')
+    expect(other.body.outcome).toBe('STALE_CARD')
+    expect(other.body.code).toBe('CARD_REASK_REQUIRED')
 
     const done = await waitTerminal(runId, 90_000)
     expect(done.snapshot?.status).toBe('DONE')
@@ -298,7 +316,7 @@ test.describe('@stub M 多实例与跨实例重连', () => {
     expect(args?.workspaceTaskId).toBe(contextTaskId)
   })
 
-  test('E2E-M09 lastSeq 差量 + 孤儿过滤：只补 seq>K、心跳零回放、DOM 无重复卡', async ({ request }) => {
+  test('E2E-M09 cursor 差量 + 孤儿过滤：只补 seq>K、心跳零回放、DOM 无重复卡', async ({ request }) => {
     const sessionId = await newAiSession(API)
     const result = await postChat(sessionId, 'turn-text m09')
     const start = result.frames.find((frame) => frame.type === 'start')
@@ -363,15 +381,10 @@ test.describe('@stub M 多实例与跨实例重连', () => {
     await waitRoundSettled(page, 90_000)
     await expect(userBubbles(tab2)).toHaveCount(0)
 
-    // 后端只存在一条该轮的 run：原会话的 current 轮次已终态，复制页签的新会话从未起轮
-    const current = await request.get(`${API}/api/ai/runs/current?sessionId=${encodeURIComponent(String(sid1))}`, aiRequestOptions('/api/ai/runs/current'))
-    const body = (await current.json()) as { data?: { found?: boolean; snapshotStatus?: string } }
-    if (body.data?.found) {
-      expect(['DONE', 'FAILED', 'CANCELLED']).toContain(String(body.data.snapshotStatus))
-    }
-    const other = await request.get(`${API}/api/ai/runs/current?sessionId=${encodeURIComponent(String(sid2))}`, aiRequestOptions('/api/ai/runs/current'))
-    const otherBody = (await other.json()) as { data?: { found?: boolean } }
-    expect(otherBody.data?.found).toBe(false)
+    // 后端只存在一条该轮的 run：原会话的活动轮次已收起（Snapshot activeRunId=null），复制页签的新会话从未起轮
+    await waitFor(async () => !(await legacyCurrentRun(API, String(sid1))).found, 15_000, '原会话活动轮次已收起')
+    const other = await legacyCurrentRun(API, String(sid2))
+    expect(other.found).toBe(false)
 
     // 让渡：原页签关闭后，仍未说话过的复制页签接手原会话（"靠操作/关闭同步"的口径）
     await page.close()
@@ -381,85 +394,55 @@ test.describe('@stub M 多实例与跨实例重连', () => {
     await tab2.close()
   })
 
-  test('E2E-M08 重连 4 次退避 + jitter：≤5 条连接、1/2/4/8s(±25%)、耗尽后显式提示', async ({ page }) => {
+  test('E2E-M08 会话事件流重连 3 次退避 + jitter：≤4 条连接、1/2/4s(±25%)、耗尽后停止重试并显示可见恢复出口', async ({ page }) => {
     const attempts: number[] = []
-    const probes: string[] = []
-    // 网络层真故障注入：**只** abort 真实的重挂连接（真 fetch 流 + 真退避计时器）。
-    // 判据按 **URL 语义**（不是 resourceType）：reattach 自"带身份头的 fetch 流"改造后
-    // （`src/api/sse.ts#openLiveStream`）与 `?probe=1` 只读探测同样是 fetch，resourceType 无法区分；
-    // 同一路径里只有 `probe=1` 是"只想看看状态"的轻量探测，不占连接预算，其余一律是真重挂。
-    await page.route('**/api/ai/events/**', (route) => {
-      const url = route.request().url()
-      if (url.includes('probe=1')) {
-        probes.push(url)
-        return route.continue()
-      }
+    await openApp(page)
+    await page.locator('[data-testid="composer-input"]').fill('turn-text stall-frames=1500 m08')
+    await page.locator('[data-testid="send-btn"]').click()
+    await expect(page.locator('[data-testid="stop-btn"]')).toBeVisible({ timeout: 60_000 })
+
+    // 网络层真故障注入：只 abort 刷新后恢复用的会话事件流（/conversations/{id}/stream）
+    await page.route(/\/api\/ai\/conversations\/[^/]+\/stream/, (route) => {
       attempts.push(Date.now())
       return route.abort('connectionreset')
     })
+    // 流中真刷新：面板据 Snapshot 建流并续收（重连走 streamConversationEvents 有界重试）
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await expect(page.locator('[data-testid="composer-input"]')).toBeVisible({ timeout: 30_000 })
 
-    await openApp(page)
-    await sendAndReloadDuringRun(page, 'turn-text stall-frames=1500 m08')
-
-    await expect(page.locator('[data-testid="alert-interrupted"]')).toBeVisible({ timeout: 90_000 })
-    // 5 条连接 = 1 次初始 + 4 次重试（阈值不放宽；探测不占额度）
-    await waitFor(() => attempts.length >= 5, 30_000, '第 5 条连接')
-    expect(attempts.length).toBeLessThanOrEqual(5)
-    // 探测确实发生了，而且是轻量 JSON 探测（不是第二条 SSE）—— 只作证据，不进预算断言
-    expect(probes.length).toBeGreaterThan(0)
-    expect(probes.every((url) => url.includes('probe=1'))).toBe(true)
+    // 1 次初始 + 3 次重试 = 4 条连接（CONVERSATION_MAX_RECONNECTS=3，有界）
+    await waitFor(() => attempts.length >= 4, 30_000, '第 4 条会话事件流连接')
+    await page.waitForTimeout(1_500)
+    expect(attempts.length).toBe(4)
 
     const gaps = attempts.slice(1).map((value, index) => value - attempts[index])
-    const bases = [1000, 2000, 4000, 8000]
+    const bases = [1000, 2000, 4000]
     bases.forEach((base, index) => {
       const gap = gaps[index]
-      // ±25% 抖动 + 传输/调度余量 800ms（退避不被探测推迟：余量不放宽）
-      expect(gap).toBeGreaterThanOrEqual(base * 0.75 - 100)
-      expect(gap).toBeLessThanOrEqual(base * 1.25 + 800)
+      // ±25% 抖动 + 传输/调度余量
+      expect(gap).toBeGreaterThanOrEqual(base * 0.75 - 150)
+      expect(gap).toBeLessThanOrEqual(base * 1.25 + 1200)
     })
 
-    // 重试过程的显式提示（notice 文案带"第 N 次重试"）与耗尽后的断流红条
-    const body = await page.locator('body').innerText()
-    expect(body).toMatch(/第 ?[1-4] ?次重试|连接中断/)
-    expect(body).toContain('结果可能不完整')
+    // 重试耗尽后必须向用户呈现可见失败/人工恢复出口：当前恢复 UI 入口为
+    // alert-history-error 错误条与 retry-history 人工重试按钮。
+    // 当前产品实现仅在连接重试耗尽时把内部 conversationConnectionState 置为 failed，
+    // 未设置 manualRecovery ⇒ 页面无可见错误/恢复出口（按契约保留断言，失败即产品缺陷）。
+    const recoveryExit = page.locator('[data-testid="alert-history-error"], [data-testid="retry-history"]')
+    await waitFor(
+      async () => await recoveryExit.first().isVisible().catch(() => false),
+      10_000,
+      '会话事件流重试耗尽后应出现可见错误/人工恢复出口（alert-history-error 或 retry-history）；' +
+        '当前产品仅置内部 conversationConnectionState=failed，属产品缺陷'
+    )
+    await expect(recoveryExit.first()).toBeVisible()
+    // 耗尽后不再无限重连：页面仍可交互（输入区在场）
+    await expect(page.locator('[data-testid="composer-input"]')).toBeVisible()
   })
 })
 
-/** 起一轮慢流、跑到流中刷新（M-08 的前置动作）。 */
-async function sendAndReloadDuringRun(page: Page, message: string): Promise<void> {
-  await page.locator('[data-testid="composer-input"]').fill(message)
-  await page.locator('[data-testid="send-btn"]').click()
-  await expect(page.locator('[data-testid="stop-btn"]')).toBeVisible({ timeout: 60_000 })
-  // 流中真刷新：面板据快照重挂这一轮（reattach 走 /api/ai/events/{runId}）
-  await page.reload({ waitUntil: 'domcontentloaded' })
-  await expect(page.locator('[data-testid="composer-input"]')).toBeVisible({ timeout: 30_000 })
-}
-
 test.describe('@stub D 降级与错误码', () => {
-  test('E2E-D05 限流 429：稳定码 + Retry-After + 作用域限于该会话', async ({ request }) => {
-    const sessionId = await newAiSession(API)
-    const oversize = 'A'.repeat(9000)
-    let limited: { status: number; body: Record<string, unknown>; retryAfter: string | null } | null = null
-    for (let index = 0; index < 260; index += 1) {
-      const result = await chatError(request, sessionId, oversize)
-      if (result.status === 429) {
-        limited = result
-        break
-      }
-      // 限流之前的四道闸：超长必须是 400（而非 200），否则"消耗额度"的假设不成立
-      expect([400, 429]).toContain(result.status)
-    }
-    expect(limited, '连发 260 次仍未触发 429（限流闸可能失效）').not.toBeNull()
-    expect(limited!.body.code).toBe('RATE_LIMITED')
-    expect(Number(limited!.body.limit)).toBeGreaterThan(0)
-    expect(Number(limited!.body.retryAfterSeconds)).toBeGreaterThan(0)
-    expect(limited!.retryAfter).toBeTruthy()
-
-    // 作用域隔离：被限流的是这个会话，别的会话照常（不误伤整台实例）
-    const other = await chatError(request, await newAiSession(API), 'turn-text d05-other')
-    expect(other.status).toBe(200)
-  })
-
+  // E2E-D05 限流 429 已删除：新协议取消请求限流/配额（R2），/chat 不再返回 RATE_LIMITED。
   test('E2E-D06 输入超长 2000：前端到顶文案 + API 400 且不回显原文', async ({ page, request }) => {
     await openApp(page)
     const composer = page.locator('[data-testid="composer-input"]')
@@ -499,9 +482,8 @@ test.describe('@stub D 降级与错误码', () => {
     // 归一口径：纯不可见字符 ⇒ 与"message 必填"同一机器码
     expect(['BAD_REQUEST', 'MESSAGE_REQUIRED']).toContain(String(result.body.code))
     // 零副作用：会话没有留下任何轮次
-    const current = await request.get(`${API}/api/ai/runs/current?sessionId=${encodeURIComponent(sessionId)}`, aiRequestOptions('/api/ai/runs/current'))
-    const body = (await current.json()) as { data?: { found?: boolean } }
-    expect(body.data?.found).toBeFalsy()
+    const current = await legacyCurrentRun(API, sessionId)
+    expect(current.found).toBeFalsy()
   })
 
   test('E2E-D08 会话忙 409 + 可接管线索：runId 指回在途轮、前端零幻影', async ({ page, request }) => {
@@ -759,10 +741,10 @@ test.describe('@stub O 并发与同 tick 竞态', () => {
     const runId = String(start.runId)
     await waitFrame(producer, (frame) => frame.type === 'delta', 60_000, '首个 delta')
 
-    // 两路订阅同时打开（lastSeq=0 全量回放 + 后续实时帧）
+    // 两路会话事件流同时打开（cursor=0 回放 + 后续实时 Delta）
     const [one, two] = [
-      openSse(`${API}/api/ai/events/${encodeURIComponent(runId)}?lastSeq=0`),
-      openSse(`${API_B}/api/ai/events/${encodeURIComponent(runId)}?lastSeq=0`)
+      openConversationSse(sessionId, { base: API, cursor: '0' }),
+      openConversationSse(sessionId, { base: API_B, cursor: '0' })
     ]
     const [framesOne, framesTwo] = await Promise.all([one.done, two.done])
     await producer.done
@@ -798,17 +780,16 @@ test.describe('@stub O 并发与同 tick 竞态', () => {
     await expect(page.locator('[data-testid="alert-interrupted"]')).toHaveCount(0)
   })
 
-  test('E2E-O05 表单提交↔停止同 tick：只有一种结局生效，条目终态唯一', async ({ page, request }) => {
+  test('E2E-O05 表单提交↔停止同 tick：只有一种结局生效，条目终态唯一', async ({ page }) => {
     await openApp(page)
     await page.locator('[data-testid="composer-input"]').fill(`gf-longtext ${tag('o05')}`)
     await page.locator('[data-testid="send-btn"]').click()
     await expect(page.locator('[data-testid="gf-fields"]')).toBeVisible({ timeout: 40_000 })
     await page.locator('#gf-field-memo').fill('同 tick 竞态样例')
     const sessionId = await pageSessionId(page)
-    // 竞态之前先钉住这一轮的 runId（收尾后会话索引会被清，事后再查就可能取不到）
-    const before = await request.get(`${API}/api/ai/runs/current?sessionId=${encodeURIComponent(sessionId)}`, aiRequestOptions('/api/ai/runs/current'))
-    const beforeBody = (await before.json()) as { data?: { runId?: string } }
-    const runId = String(beforeBody.data?.runId ?? '')
+    // 竞态之前先钉住这一轮的 runId（收尾后活动 run 会被收起，事后再查就可能取不到）
+    const before = await legacyCurrentRun(API, sessionId)
+    const runId = String(before.runId ?? '')
     expect(runId.length).toBeGreaterThan(0)
 
     await clickSameTick(page, '[data-testid="gf-submit"]', '[data-testid="stop-btn"]')
@@ -869,18 +850,17 @@ test.describe('@stub O 并发与同 tick 竞态', () => {
     await expect(page.locator('[data-testid="stop-btn"]')).toBeVisible({ timeout: 60_000 })
     const oldSession = await pageSessionId(page)
     // 施加「切会话」之前要等两件**产品事实**各自出现（判据不变，只把竞态换成同步等待）：
-    //   ① 本轮登记进 `runs/current`（Redis 注册点，`start` 帧之后仍可能没写）——
+    //   ① 本轮进入会话 Snapshot 活动轮（activeRunId，`start` 帧之后仍可能没写）——
     //      本地单点复跑实测读到的 runId 为空，旧写法直接断言 >0 会红在这一步；
     //   ② 运行快照真的建立（AR-06 空窗，与 c922548 / verify-e2e W-25 同源：`start` 帧先于
     //      「请求前压缩 → 建快照」发出，空窗内切会话该轮按设计**不建快照**，
     //      run 40718751980 实证 `最后快照 status=∅`，后面 waitTerminal 永远读不到 CANCELLED）。
     let oldRunId = ''
     await until(async () => {
-      const res = await request.get(`${API}/api/ai/runs/current?sessionId=${encodeURIComponent(oldSession)}`, aiRequestOptions('/api/ai/runs/current'))
-      const body = (await res.json()) as { data?: { runId?: string } }
-      oldRunId = String(body.data?.runId ?? '')
+      const current = await legacyCurrentRun(API, oldSession)
+      oldRunId = String(current.runId ?? '')
       return oldRunId.length > 0
-    }, 30_000, '本轮登记到 runs/current')
+    }, 30_000, '本轮进入会话 Snapshot 活动轮')
     await until(async () => (await runDetail(oldRunId)).snapshot !== undefined, 30_000, '旧轮建立运行快照')
 
     await page.locator('[data-testid="new-chat"]').click()

@@ -1628,33 +1628,48 @@ function Invoke-FormTurn($sessionId, $message, $context, [scriptblock]$onSuspend
     return @{ frames = $frames; runId = $runId; lastSeq = $lastSeq }
 }
 
-# 值合成（设计稿 §4）：按实际收到的 schema 现场合成回灌值 JSON——按字段 type 取值
-# （text→E2EGFC / number→1 / boolean→$true / date→2026-10-07 / enum→首个 option / multi_select→单元素数组），
-# 跳过 required=false 的字段（验证"可选字段缺省合法"）；$prefer 允许用例按提示词固定选项值
-# （如 scope=XN）收紧回显断言；$includeOptional 对列出的 key 即使非必填也给出值（保证回显可断言）。
-# 产物保持"对象 + 数组字段"外壳经 ConvertTo-Json -Compress 序列化（§1.4：嵌套单元素数组产出正确）。
+# 当前固定配置选择表单的唯一字段（purpose=SELECT_DEFINITIONS，defCodes/multi_select/required=true，options 非空）。
+function Get-SelectionField($form) {
+    if (-not $form -or $form.purpose -ne 'SELECT_DEFINITIONS') {
+        throw "表单 purpose=$($form.purpose)，期望 SELECT_DEFINITIONS（固定配置选择 schema）"
+    }
+    $fields = @($form.fields)
+    if ($fields.Count -ne 1) { throw "选择表单 fields 数量 $($fields.Count)，期望恰 1" }
+    $field = $fields[0]
+    if ($field.key -ne 'defCodes' -or $field.type -ne 'multi_select' -or $field.required -ne $true) {
+        throw "选择字段必须是 defCodes/multi_select/required=true（实得 key=$($field.key) type=$($field.type) required=$($field.required)）"
+    }
+    if (@($field.options).Count -lt 1) { throw '选择字段缺 options（必须给出完整配置目录）' }
+    return $field
+}
+
+# 展示快照：覆盖当次 options 全量行；selected 与 defCodes 精确一致。
+function New-SelectionSnapshot($form, [string[]]$selectedCodes) {
+    $field = Get-SelectionField $form
+    $rows = @()
+    foreach ($opt in @($field.options)) {
+        $code = [string]$opt.value
+        $name = if ([string]::IsNullOrWhiteSpace([string]$opt.label)) { $code } else { [string]$opt.label }
+        $rows += [ordered]@{ code = $code; name = $name; level = 'L1'; description = $name; selected = ($selectedCodes -contains $code) }
+    }
+    return $rows
+}
+
+# 值合成：当前选择表单回灌值 = defCodes（非空去重选项）+ 必填 definitionDisplaySnapshot（全量选项行）。
 function New-FormValues($form, $prefer = @{}, [string[]]$includeOptional = @()) {
-    $values = [ordered]@{}
-    foreach ($field in @($form.fields)) {
-        if ($field.required -eq $false -and $includeOptional -notcontains $field.key) { continue }
-        # 空 options 防御（裁决取舍②）：enum/multi_select 的 options 为空时跳过该字段，不产出 null 值
-        if (@('enum', 'multi_select') -contains $field.type -and @($field.options).Count -lt 1) { continue }
-        switch ($field.type) {
-            'text' { $v = 'E2EGFC' }
-            'number' { $v = 1 }
-            'boolean' { $v = $true }
-            'date' { $v = '2026-10-07' }
-            'enum' {
-                $v = $field.options[0].value
-                foreach ($opt in @($field.options)) { if ($prefer[$field.key] -eq $opt.value) { $v = $opt.value; break } }
-            }
-            'multi_select' {
-                $v = @($field.options[0].value)
-                foreach ($opt in @($field.options)) { if ($prefer[$field.key] -eq $opt.value) { $v = @($opt.value); break } }
-            }
-            default { throw "表单字段 $($field.key) 类型 $($field.type) 越六型白名单" }
+    $field = Get-SelectionField $form
+    $available = @($field.options | ForEach-Object { [string]$_.value })
+    $codes = @()
+    if ($prefer.ContainsKey('defCodes')) {
+        foreach ($candidate in @($prefer['defCodes'])) {
+            $value = [string]$candidate
+            if (($available -contains $value) -and ($codes -notcontains $value)) { $codes += $value }
         }
-        $values[$field.key] = $v
+    }
+    if ($codes.Count -eq 0) { $codes = @($available[0]) }
+    $values = [ordered]@{
+        defCodes = @($codes)
+        definitionDisplaySnapshot = @(New-SelectionSnapshot $form $codes)
     }
     return ($values | ConvertTo-Json -Depth 10 -Compress)
 }
@@ -1824,26 +1839,27 @@ function Gf-Assert-FrameContract($f) {
     }
 }
 
-# 解析 args 原始 JSON 字符串并取 form（设计稿 §4；args 缺 form / scenario 漂移按 §3.3 判定）
-function Gf-Parse-Form($f, $expectScenario, $needKeys, $driftVar) {
+# 解析 args 原始 JSON 字符串并取当前固定选择 form（purpose=SELECT_DEFINITIONS + 唯一 defCodes 字段）。
+function Gf-Parse-Form($f, $expectPurpose, $needKeys, $driftVar) {
     $argsObj = $null
     try { $argsObj = $f.args | ConvertFrom-Json } catch { }
     if (-not $argsObj -or -not $argsObj.form) { throw 'args 缺 form 键（入参闸门未拦截，产品缺陷）' }
     $form = $argsObj.form
-    if ($form.scenario -ne $expectScenario) {
-        throw "args.form.scenario=$($form.scenario)，期望 $expectScenario（入参闸门未拦截，产品缺陷）"
+    if ($form.purpose -ne $expectPurpose) {
+        throw "args.form.purpose=$($form.purpose)，期望 $expectPurpose（入参闸门未拦截，产品缺陷）"
     }
-    $keys = @($form.fields | ForEach-Object { $_.key })
+    $fields = @($form.fields)
+    if ($fields.Count -ne 1) { throw "选择表单 fields 数量 $($fields.Count)，期望恰 1（入参闸门未拦截，产品缺陷）" }
+    $keys = @($fields | ForEach-Object { $_.key })
     foreach ($need in $needKeys) {
         if ($keys -notcontains $need) {
             Set-Variable -Name $driftVar -Scope Script -Value "缺字段 $need（实际: $($keys -join ',')）"
             return $null
         }
     }
-    foreach ($field in @($form.fields)) {
-        if (@('text', 'number', 'boolean', 'date', 'enum', 'multi_select') -notcontains $field.type) {
-            throw "字段 $($field.key) 类型 $($field.type) 越六型白名单（入参闸门未拦截，产品缺陷）"
-        }
+    $field = $fields[0]
+    if ($field.key -ne 'defCodes' -or $field.type -ne 'multi_select' -or $field.required -ne $true -or @($field.options).Count -lt 1) {
+        throw "选择字段契约不符（key=$($field.key) type=$($field.type) required=$($field.required) options=$(@($field.options).Count)）"
     }
     return $form
 }
@@ -1860,12 +1876,9 @@ function Gf-FinalAssistantText($sessionId) {
 # **某一次回灌那一轮**的助手文本（回显断言的作用域，2026-10-31 复盘 CI run41180685589）：
 # 先在会话记忆里定位本次回灌对应的 TOOL 段（`toolResponses[].id` == 本次 toolCallId），再只收它
 # 之后、**下一条工具结果之前**的助手文本 —— 那才是"这一次回灌的那一轮"的模型输出。
-# 为什么不能取会话最后一条：GF2 的现场里宿主条件表（`ConditionsForm#parkIfDueAtQueryCond`）是在
-# **续跑交棒给模型之前**挂起的（ResumeService 的确定性步骤动作先于模型），驱动取消它之后模型还会
-# 再答一次；旧实现取最后一条即把作用域错配到它（CI 报"值回显缺 exportScope=ALL"）。
-# 宿主表管道（`$transparentToolCallIds` = 驱动按 purpose 识别并取消掉的宿主表 toolCallId）在轮次
-# 边界上**透明**：它的工具调用/结果由宿主挂起、由驱动取消，不是模型自发的工具轮，模型对本次回灌
-# 的续答会落到它之后（同一轮）。
+# 为什么不能取会话最后一条：同一轮里模型可能还会再答一次（或存在其它工具结果），取最后一条会把
+# 作用域错配到别轮。可选 `$transparentToolCallIds` 把调用方确认的同轮透明工具结果在轮次边界上
+# 标为透明（不是模型自发工具轮），不传时任何其它工具结果都结束作用域（fail-closed）。
 # **只许同批并行**（2026-10-31 全量审查）：同一批（同一条 assistant 的 toolCalls）的兄弟结果仍属本次
 # 回灌的同一次模型步，允许跳过；除此之外**任何**工具结果（含无 id 的 TOOL 消息、载体被合并掉的孤儿
 # 结果）都结束作用域 —— 本轮没有助手文本时**不得穿过它去借后一轮的文本**（旧实现会，属假绿）。
@@ -1903,7 +1916,7 @@ function Gf-RoundAssistantText($sessionId, $toolCallId, [string[]]$transparentTo
         $respIds = @(@($m.toolResponses) | Where-Object { $_ } | ForEach-Object { [string]$_.id })
         $hasResp = $respIds.Count -gt 0 -or $m.type -eq 'TOOL'
         if ($hasResp) {
-            # ① 宿主表管道（驱动按 purpose 取消掉的那张表）在轮次边界上透明：它不是模型自发的工具轮。
+            # ① 调用方传入的透明工具结果在轮次边界上透明：它不是模型自发的工具轮。
             if ($respIds.Count -gt 0 -and @($respIds | Where-Object { -not $transparent.ContainsKey($_) }).Count -eq 0) { continue }
             # ② 本轮已产出助手文本 ⇒ 再遇工具结果就是翻页。
             if ($texts.Count -gt 0) { break }
@@ -1915,33 +1928,48 @@ function Gf-RoundAssistantText($sessionId, $toolCallId, [string[]]$transparentTo
         }
         if ($m.type -eq 'USER') { break }   # 新用户消息 = 新轮次
         if ($m.type -eq 'ASSISTANT' -and -not [string]::IsNullOrWhiteSpace([string]$m.text)) {
-            # 只承载宿主表调用的助手消息（文本为空）不产出文本，也不影响作用域判定（透明度在上面的 ① 收口）。
+            # 只承载透明工具调用的助手消息（文本为空）不产出文本，也不影响作用域判定（透明度在上面的 ① 收口）。
             $texts.Add([string]$m.text) | Out-Null
         }
     }
     if ($texts.Count -lt 1) {
-        throw "CLARIFY 轮（toolCallId=$toolCallId）没有助手文本：回灌后模型未在本轮产出回显（后续其它工具轮次的文本不借位）"
+        throw "回灌轮（toolCallId=$toolCallId）没有助手文本：回灌后模型未在本轮产出回显（后续其它工具轮次的文本不借位）"
     }
     return ($texts -join "`n")
 }
 
 # 值回显断言（裁决 #1）：会话最终助手文本必须包含**本次实际回灌的全部值**。
-# 关键：断言对象取自**实际 POST 的值 JSON**（$postedJson），而不是提示词里列出的字段——
-# 因为设计上"required=false 的字段被 New-FormValues 跳过"（验证可选字段缺省合法），
-# 若模型把某字段标为可选，该字段的值根本不会回灌，断言它必然假阴性（GF1 重跑第 1 轮的实测教训）。
+# 断言对象取自**实际 POST 的值 JSON**（$postedJson），而不是提示词里列出的字段——
+# 固定选择表单提交值是 defCodes + 全量 definitionDisplaySnapshot，必须按实际回灌值逐项断言。
+function Add-EchoScalars($value, $acc) {
+    if ($null -eq $value) { return }
+    if ($value -is [System.Array]) {
+        foreach ($item in $value) { Add-EchoScalars $item $acc }
+        return
+    }
+    if ($value -is [System.Management.Automation.PSCustomObject]) {
+        foreach ($p in $value.PSObject.Properties) { Add-EchoScalars $p.Value $acc }
+        return
+    }
+    if ($value -is [System.Collections.IDictionary]) {
+        foreach ($key in $value.Keys) { Add-EchoScalars $value[$key] $acc }
+        return
+    }
+    $scalar = if ($value -is [bool]) { if ($value) { 'true' } else { 'false' } } else { [string]$value }
+    if (-not [string]::IsNullOrWhiteSpace($scalar) -and ($acc -notcontains $scalar)) { $acc.Add($scalar) | Out-Null }
+}
+
 function Gf-Assert-Echo($case, $text, $postedJson) {
     $obj = $postedJson | ConvertFrom-Json
     $props = @($obj.PSObject.Properties)
     if ($props.Count -lt 1) { throw "$case 回灌值为空对象，无法做值回显断言" }
     foreach ($p in $props) {
-        $vals = @()
-        if ($p.Value -is [bool]) { $vals = @($(if ($p.Value) { 'true' } else { 'false' })) }
-        elseif ($p.Value -is [System.Array]) { $vals = @($p.Value | ForEach-Object { [string]$_ }) }
-        else { $vals = @([string]$p.Value) }
+        if ($text -notlike "*$($p.Name)*") { throw "$case 值回显缺字段名 '$($p.Name)'（会话最终助手文本）" }
+        $vals = New-Object System.Collections.ArrayList
+        Add-EchoScalars $p.Value $vals
         foreach ($v in $vals) {
             if ($text -notlike "*$v*") { throw "$case 值回显缺 '$($p.Name)=$v'（会话最终助手文本，len=$($text.Length)）" }
         }
-        if ($text -notlike "*$($p.Name)*") { throw "$case 值回显缺字段名 '$($p.Name)'（会话最终助手文本）" }
     }
 }
 
@@ -1977,14 +2005,14 @@ function Gf-Dump($case, $frames) {
 }
 
 # ============================================================
-# GF1 生成式表单：FILTER 回灌续跑（设计稿 §4 GF1；提示词为设计稿原文）
-#   schema 下发 → 按实际 schema 合成值 JSON 回灌 → 续跑值回显
+# GF1 生成式表单：配置项选择回灌续跑（设计稿 §4 GF1；提示词为固定选择 schema）
+#   schema 下发 → 按实际 schema 合成 defCodes + definitionDisplaySnapshot 回灌 → 续跑值回显
 # ============================================================
-Say '--- GF1 生成式表单：FILTER 回灌续跑 ---'
+Say '--- GF1 生成式表单：配置项选择回灌续跑 ---'
 $script:gf1Run = $null
 $script:gf1Call = $null
 try {
-    $promptGf1 = '请调用 generative_form 工具（scenario=FILTER）出一张收集导出筛选条件的表单，字段就用这四个，key 和类型必须一致：keyword（文本，必填，占位提示"编码或名称关键字"）、minRows（数字，非必填）、effectiveDate（日期，格式 yyyy-MM-dd，非必填）、scope（下拉单选，选项 XN 和 HD）。不要用文字向我提问，也不要调用 generative_form 以外的任何工具，不会出现确认卡片。我填完后，请把每个字段按 key=值 原样逐行回报。'
+    $promptGf1 = '请调用 generative_form 工具（purpose=SELECT_DEFINITIONS，标记 gf-filter）出一张配置项选择表单：fields 恰好一个 defCodes（multi_select、required=true，options 为 CURRENCY 和 DOC_TYPE）。不要用文字向我提问，也不要调用 generative_form 以外的任何工具，不会出现确认卡片。我提交后，请把回灌结果按 key=值 原样回报。'
     $toolsGf1 = GetJson '/api/ai/tools?page=tasks'
     if (@($toolsGf1.toolNames) -notcontains 'generative_form') { throw '披露端点 /api/ai/tools?page=tasks 未列出 generative_form' }
 
@@ -1995,9 +2023,9 @@ try {
         $script:gf1Run = $runId
         $script:gf1Call = $f.toolCallId
         Gf-Assert-FrameContract $f
-        $form = Gf-Parse-Form $f 'FILTER' @('keyword', 'minRows', 'effectiveDate', 'scope') 'gfSchemaDrift'
+        $form = Gf-Parse-Form $f 'SELECT_DEFINITIONS' @('defCodes') 'gfSchemaDrift'
         if (-not $form) { return @{ break = $true } }
-        $values = New-FormValues $form @{ 'scope' = 'XN' } @('scope')
+        $values = New-FormValues $form @{ 'defCodes' = 'CURRENCY' }
         $script:gf1Posted = $values
         return @{ payload = @{ result = $values; source = 'e2e-gf' } }
     }
@@ -2047,7 +2075,7 @@ try {
     if (@($turn.frames | Where-Object { $_.type -eq 'done' }).Count -ne 1) { throw 'done 帧不恰为 1 条' }
     if (@($turn.frames | Where-Object { $_.type -eq 'error' }).Count -gt 0) { throw '出现 error 帧' }
     # A6 值回显（裁决 #1）：**权威通道改为会话记忆的最终助手文本**（服务端持久化，确定性）。
-    # 断言对象取自实际回灌值 $script:gf1Posted（可选字段被跳过时不误判）。
+    # 断言对象取自实际回灌值 $script:gf1Posted（defCodes + definitionDisplaySnapshot）。
     # 原 delta 通道降级为纯 INFO（不判 FAIL）——delta 仅 live 流，回灌→重挂间隙产出的 delta 会丢
     # （首轮 3 例 FAIL 的根因，见 docs/evidence/GFc-端到端执行验证.md §4）。
     $echoGf1 = Gf-FinalAssistantText $sessionGf1
@@ -2059,57 +2087,39 @@ try {
     if (-not $disc.ContainsKey('page:tasks')) { throw '日志中无 page:tasks 的披露记录' }
     if (@($disc['page:tasks']) -notcontains 'generative_form') { throw '日志披露清单缺 generative_form' }
     Gf-Dump 'GF1' $turn.frames
-    Ok 'GF1 FILTER 表单：schema 下发→值回灌 200→FRONTEND_RESULT→pending 终态→值回显（会话记忆通道，断言对象=实际回灌值）'
+    Ok 'GF1 配置项选择表单：schema 下发→defCodes+definitionDisplaySnapshot 回灌 200→FRONTEND_RESULT→pending 终态→值回显（会话记忆通道，断言对象=实际回灌值）'
 } catch {
     if ($_.Exception.Message -like 'GF-SKIP:*') { Gf-Skip 'GF1' $_.Exception.Message.Substring(8); Gf-Dump 'GF1' $turn.frames }
     else { Gf-Converge $script:gf1Run $script:gf1Call; Gf-Dump 'GF1' $turn.frames; No 'GF1' $_.Exception.Message }
 }
 
 # ============================================================
-# GF2 生成式表单：CLARIFY 回灌续跑（设计稿 §4 GF2；提示词为设计稿原文）
-#   fixture 任务推到查询条件步；用例内自删（A7）
-#   现场含**宿主条件表**（ConditionsForm 在 QUERY_COND 统一发放，purpose=SET_CONDITIONS）：
-#   驱动按 purpose 识别后只取消它（零副作用），CLARIFY 的断言面仍只落在模型那张表上。
+# GF2 生成式表单：配置项选择回灌续跑（标记 gf-clarify；设计稿 §4 GF2）
+#   fixture 任务推到配置选择步；用例内自删（A7）
 # ============================================================
-Say '--- GF2 生成式表单：CLARIFY 回灌续跑 ---'
+Say '--- GF2 生成式表单：配置项选择回灌续跑 ---'
 $script:gf2Run = $null
 $script:gf2Call = $null
 try {
     $tGf2 = New-ExportTask 'GFC-TC-GF2-澄清' @('CURRENCY')
-    PutJson "/api/tasks/$tGf2/step" @{ step = 'QUERY_COND' } | Out-Null
-    $ctxGf2 = @{ page = 'export'; taskId = $tGf2; taskType = 'EXPORT'; step = 'QUERY_COND' }
-    $promptGf2 = '我想继续这个导出任务，但你缺两个信息。请调用 generative_form 工具（scenario=CLARIFY）向我澄清，字段就用这两个，key 和类型必须一致：exportScope（下拉单选，选项 ALL 和 SELECTED）、includeInactive（开关布尔）。不要用文字提问，也不要调用 generative_form 以外的任何工具。我填完后，把两个字段按 key=值 原样逐行回报。'
-    $toolsGf2 = GetJson '/api/ai/tools?page=export&taskType=EXPORT&step=QUERY_COND'
-    if (@($toolsGf2.toolNames) -notcontains 'generative_form') { throw '披露端点 task:EXPORT/QUERY_COND 未列出 generative_form' }
+    PutJson "/api/tasks/$tGf2/step" @{ step = 'SELECT_DEFS' } | Out-Null
+    $ctxGf2 = @{ page = 'export'; taskId = $tGf2; taskType = 'EXPORT'; step = 'SELECT_DEFS' }
+    $promptGf2 = '我想继续这个导出任务，但需要重新确认配置项选择。请调用 generative_form 工具（purpose=SELECT_DEFINITIONS，标记 gf-clarify）出一张配置项选择表单：fields 恰好一个 defCodes（multi_select、required=true，options 为 CURRENCY 和 DOC_TYPE）。不要用文字提问，也不要调用 generative_form 以外的任何工具。我提交后，把回灌结果按 key=值 原样回报。'
+    $toolsGf2 = GetJson '/api/ai/tools?page=export&taskType=EXPORT&step=SELECT_DEFS'
+    if (@($toolsGf2.toolNames) -notcontains 'generative_form') { throw '披露端点 task:EXPORT/SELECT_DEFS 未列出 generative_form' }
 
-    # GF2 的现场里会出现**两张**表单：模型这张 CLARIFY 表，以及**宿主条件表**
-    # （`ConditionsForm#parkIfDueAtQueryCond` 在 QUERY_COND 统一发放，`form.purpose=SET_CONDITIONS`）。
-    # 宿主表是产品行为、本用例之外的合法表单（不改产品）：驱动只**取消**它（`cancelled=true`，
-    # 零副作用）后继续等 CLARIFY；若把它当 CLARIFY 去解析，只会得到"scenario 漂移"的假红。
     $handlerGf2 = {
         param($f, $runId)
         if ($f.type -eq 'confirm_request') { return @{ approved = $false } }
         if ($f.name -ne 'generative_form') { return @{ payload = @{ result = '{"ok":true,"source":"e2e"}' } } }
-        $gf2Args = $null
-        try { $gf2Args = $f.args | ConvertFrom-Json } catch { $gf2Args = $null }
-        $gf2Purpose = if ($gf2Args -and $gf2Args.form) { [string]$gf2Args.form.purpose } else { '' }
-        if ($gf2Purpose -eq 'SET_CONDITIONS') {
-            # 宿主条件表：只取消，不占 gf2Run/gf2Call，也不参与 CLARIFY 的任何断言。
-            # 计数用 +=（`++` 会把旧值写进管道，污染回调的返回值 → Invoke-FormTurn 读不到 payload）。
-            # 记下它的 toolCallId：回显断言用它把宿主表管道在轮次边界上标为透明（见 Gf-RoundAssistantText）。
-            $script:gf2HostForms += 1
-            $script:gf2HostCalls += @([string]$f.toolCallId)
-            return @{ payload = @{ cancelled = $true; source = 'e2e-host' } }
-        }
         $script:gf2Run = $runId
         $script:gf2Call = $f.toolCallId
         Gf-Assert-FrameContract $f
-        $form = Gf-Parse-Form $f 'CLARIFY' @('exportScope', 'includeInactive') 'gfSchemaDrift'
+        $form = Gf-Parse-Form $f 'SELECT_DEFINITIONS' @('defCodes') 'gfSchemaDrift'
         if (-not $form) { return @{ break = $true } }
-        $values = New-FormValues $form @{ 'exportScope' = 'ALL' } @('includeInactive')
+        $values = New-FormValues $form @{ 'defCodes' = 'CURRENCY' }
         $script:gf2Posted = $values
-        # 回灌 POST 的序号 = 当前已收集条数（Invoke-FormTurn 在本回调返回之后才追加响应）：
-        # 宿主表的取消 POST 也混在 $script:gfPosts 里，断言必须按序号取 CLARIFY 那一条。
+        # 回灌 POST 的序号 = 当前已收集条数（Invoke-FormTurn 在本回调返回之后才追加响应）。
         $script:gf2PostIndex = @($script:gfPosts).Count
         return @{ payload = @{ result = $values; source = 'e2e-gf' } }
     }
@@ -2127,10 +2137,8 @@ try {
         $script:gfSchemaDrift = $null
         $script:gf2Run = $null
         $script:gf2Call = $null
-        $script:gf2HostForms = 0
-        $script:gf2HostCalls = @()
         $script:gf2PostIndex = -1
-        # 挂起轮数上限 6：宿主条件表 + CLARIFY 表 + 可能的追加挂起面都在同一条 turn 里
+        # 挂起轮数上限 6：选择表 + 可能的追加挂起面都在同一条 turn 里
         $turn = Invoke-FormTurn $sessionGf2 $promptGf2 $ctxGf2 $handlerGf2 6
         $fe = if ($script:gf2Call) {
             @($turn.frames | Where-Object { $_.type -eq 'frontend_tool_request' -and $_.name -eq 'generative_form' -and $_.toolCallId -eq $script:gf2Call })
@@ -2153,7 +2161,7 @@ try {
         if ($rejGf2.Count -gt 0) {
             $codes = @($rejGf2 | ForEach-Object { [string]$_.code }) -join ','
             if ((@($rejGf2) | Where-Object { [string]$_.code -eq 'FORM_SCHEMA_REJECTED' }).Count -gt 0) {
-                throw "generative_form 被 schema 闸拒绝（条目码 $codes，用户面零帧），CLARIFY 表未下发 —— 判 schema 不合规（产品/模型），不记 SKIP"
+                throw "generative_form 被 schema 闸拒绝（条目码 $codes，用户面零帧），选择表未下发 —— 判 schema 不合规（产品/模型），不记 SKIP"
             }
         }
         if ($driftCount -gt 0) { throw "GF-SKIP:模型 $driftCount/3 次尝试 schema 漂移（最近：$drift），判模型行为" }
@@ -2161,7 +2169,7 @@ try {
     }
 
     if ($script:gf2PostIndex -lt 0 -or $script:gf2PostIndex -ge @($script:gfPosts).Count) {
-        throw "CLARIFY 回灌 POST 序号 $($script:gf2PostIndex) 越界（实收 $((@($script:gfPosts)).Count) 条，宿主表取消 $($script:gf2HostForms) 条）"
+        throw "选择表回灌 POST 序号 $($script:gf2PostIndex) 越界（实收 $((@($script:gfPosts)).Count) 条）"
     }
     $post = @($script:gfPosts)[$script:gf2PostIndex]
     if (-not $post) { throw '未执行回灌 POST' }
@@ -2176,19 +2184,18 @@ try {
     if ($ftr.Count -ne 1 -or $ftr[0].outcome -ne 'ok') { throw "frontend_tool_result 异常（$($ftr.Count) 条 / outcome=$($ftr[0].outcome)）" }
     if (@($turn.frames | Where-Object { $_.type -eq 'done' }).Count -ne 1) { throw 'done 帧不恰为 1 条' }
     if (@($turn.frames | Where-Object { $_.type -eq 'error' }).Count -gt 0) { throw '出现 error 帧' }
-    # A6 值回显（裁决 #1）：证据通道仍是会话记忆的助手文本（服务端持久化），但**作用域限定到 CLARIFY
-    # 这一轮**——从本次回灌的 TOOL 段起、到下一条（非宿主表）工具结果止。宿主条件表由宿主挂起、由驱动
-    # 取消，在轮次边界上透明：模型对 CLARIFY 回灌的续答会落到它之后（`scripts/ci/stub-upstream.mjs` 的
-    # GF-CLARIFY 轮次按真实模型行为同时复述回灌值与宿主表取消）。取会话最后一条即错配到别轮。
+    # A6 值回显（裁决 #1）：证据通道仍是会话记忆的助手文本（服务端持久化），但**作用域限定到本次
+    # 回灌这一轮**——从本次回灌的 TOOL 段起、到下一条工具结果止（`scripts/ci/stub-upstream.mjs` 的
+    # GF-CLARIFY 轮次复述本轮回灌值）。取会话最后一条即可能错配到别轮。
     # 判据不放宽：本轮文本必须包含实际回灌的全部值。delta 通道仍降级为纯 INFO。
-    $echoGf2 = Gf-RoundAssistantText $sessionGf2 $script:gf2Call $script:gf2HostCalls
+    $echoGf2 = Gf-RoundAssistantText $sessionGf2 $script:gf2Call
     Gf-Assert-Echo 'GF2' $echoGf2 $script:gf2Posted
     $deltaGf2 = ($turn.frames | Where-Object { $_.type -eq 'delta' } | ForEach-Object { [string]$_.text }) -join "`n"
     Write-Host ("  [INFO] GF2 delta 弱旁证（不判 FAIL）：{0}" -f $(if ($deltaGf2) { "采到 $($deltaGf2.Length) 字符" } else { '未采到（回灌→重挂间隙，属预期）' })) -ForegroundColor DarkGray
     # A7 fixture 用例内自删
     DeleteJson "/api/tasks/$tGf2" | Out-Null
     Gf-Dump 'GF2' $turn.frames
-    Ok ("GF2 CLARIFY 表单：schema 下发→值回灌 200→续跑回显（CLARIFY 轮助手文本，断言对象=实际回灌值）+ fixture 自删（宿主条件表取消 {0} 条）" -f $script:gf2HostForms)
+    Ok 'GF2 配置项选择表单：schema 下发→defCodes+definitionDisplaySnapshot 回灌 200→续跑回显（断言对象=实际回灌值）+ fixture 自删'
 } catch {
     if ($_.Exception.Message -like 'GF-SKIP:*') { Gf-Skip 'GF2' $_.Exception.Message.Substring(8); Gf-Dump 'GF2' $turn.frames }
     else { Gf-Converge $script:gf2Run $script:gf2Call; Gf-Dump 'GF2' $turn.frames; No 'GF2' $_.Exception.Message }
@@ -2203,7 +2210,7 @@ $script:gf3Run = $null
 $script:gf3Call = $null
 $script:gf3LastSeq = 0
 try {
-    $promptGf3 = '请调用 generative_form 工具（scenario=FILTER）出一张表单收集一个筛选条件：keyword（文本，必填）。不要用文字提问，也不要调用其它任何工具。我填完后，把结果按 key=值 回报。'
+    $promptGf3 = '请调用 generative_form 工具（purpose=SELECT_DEFINITIONS，标记 gf-filter）出一张配置项选择表单：fields 恰好一个 defCodes（multi_select、required=true，options 为 CURRENCY 和 DOC_TYPE）。不要用文字提问，也不要调用其它任何工具。'
     $toolsGf3 = GetJson '/api/ai/tools?page=tasks'
     if (@($toolsGf3.toolNames) -notcontains 'generative_form') { throw '披露端点 /api/ai/tools?page=tasks 未列出 generative_form' }
 
@@ -2214,7 +2221,7 @@ try {
         $script:gf3Run = $runId
         $script:gf3Call = $f.toolCallId
         Gf-Assert-FrameContract $f
-        $form = Gf-Parse-Form $f 'FILTER' @('keyword') 'gfSchemaDrift'
+        $form = Gf-Parse-Form $f 'SELECT_DEFINITIONS' @('defCodes') 'gfSchemaDrift'
         if (-not $form) { return @{ break = $true } }
         return @{ payload = @{ cancelled = $true; source = 'e2e-gf' } }
     }
@@ -2296,8 +2303,9 @@ Say '--- GF4 生成式表单：复核拒绝（400→改值重发） ---'
 $script:gf4Run = $null
 $script:gf4Call = $null
 $script:gf4LastSeq = 0
+$script:gf4Form = $null
 try {
-    $promptGf4 = '请调用 generative_form 工具（scenario=FILTER）出一张表单收集筛选条件，字段 key 和类型必须一致：keyword（文本，必填）、amount（数字）、scope（下拉单选，选项 XN 和 HD）。不要用文字提问，也不要调用其它任何工具。我填完后，把每个字段按 key=值 原样逐行回报。'
+    $promptGf4 = '请调用 generative_form 工具（purpose=SELECT_DEFINITIONS，标记 gf-filter）出一张配置项选择表单：fields 恰好一个 defCodes（multi_select、required=true，options 为 CURRENCY 和 DOC_TYPE）。不要用文字提问，也不要调用其它任何工具。我提交后，把回灌结果按 key=值 原样回报。'
     $toolsGf4 = GetJson '/api/ai/tools?page=tasks'
     if (@($toolsGf4.toolNames) -notcontains 'generative_form') { throw '披露端点 /api/ai/tools?page=tasks 未列出 generative_form' }
 
@@ -2308,8 +2316,9 @@ try {
         $script:gf4Run = $runId
         $script:gf4Call = $f.toolCallId
         Gf-Assert-FrameContract $f
-        $form = Gf-Parse-Form $f 'FILTER' @('keyword', 'amount', 'scope') 'gfSchemaDrift'
+        $form = Gf-Parse-Form $f 'SELECT_DEFINITIONS' @('defCodes') 'gfSchemaDrift'
         if (-not $form) { return @{ break = $true } }
+        $script:gf4Form = $form
         return @{ break = $true }
     }
     $attempt = 0
@@ -2344,8 +2353,9 @@ try {
     $script:gf4LastSeq = $lastSeqGf4
 
     # A1 违规值 POST：400 + FORM_RESULT_REJECTED + reasons≥3 + status=PENDING + note 挂起仍在等待
-    $bad = Expect-Fail 'POST' '/api/ai/frontend-tool-result' @{ runId = $script:gf4Run; toolCallId = $script:gf4Call; result = '{"keyword":123,"amount":"abc","scope":"ZZ","extra":"<x>"}'; source = 'e2e-gf' } '违规回灌未被拒'
-    Gf-Http-Note 'A1 违规值回灌（期望 400）' 'POST' '/api/ai/frontend-tool-result' @{ runId = $script:gf4Run; toolCallId = $script:gf4Call; result = '{"keyword":123,"amount":"abc","scope":"ZZ","extra":"<x>"}'; source = 'e2e-gf' } $bad
+    $badPayload = '{"defCodes":"not-array","definitionDisplaySnapshot":"bad","extra":"<x>"}'
+    $bad = Expect-Fail 'POST' '/api/ai/frontend-tool-result' @{ runId = $script:gf4Run; toolCallId = $script:gf4Call; result = $badPayload; source = 'e2e-gf' } '违规回灌未被拒'
+    Gf-Http-Note 'A1 违规值回灌（期望 400）' 'POST' '/api/ai/frontend-tool-result' @{ runId = $script:gf4Run; toolCallId = $script:gf4Call; result = $badPayload; source = 'e2e-gf' } $bad
     if ($bad.status -ne 400 -or -not $bad.json) { throw "违规回灌 => HTTP $($bad.status) $($bad.text)，期望 400" }
     if ($bad.json.code -ne 'FORM_RESULT_REJECTED') { throw "400 code=$($bad.json.code)，期望 FORM_RESULT_REJECTED" }
     if (@($bad.json.reasons).Count -lt 3) { throw "reasons $(@($bad.json.reasons).Count) 条，期望 ≥3（推演 4 条）" }
@@ -2359,14 +2369,15 @@ try {
     $win = Read-Sse-Brief "/api/ai/events/$($script:gf4Run)?lastSeq=$lastSeqGf4" 5000
     if (@($win | Where-Object { $_.type -eq 'frontend_tool_result' }).Count -gt 0) { throw '400 后 5s 窗口内出现 frontend_tool_result（拒绝路径不应发帧）' }
     # A4 同 toolCallId 改值重发：200 + FRONTEND_RESULT + accepted
-    $good = Invoke-Api 'POST' '/api/ai/frontend-tool-result' @{ runId = $script:gf4Run; toolCallId = $script:gf4Call; result = '{"keyword":"E2EGFC","scope":"XN"}'; source = 'e2e-gf' }
-    Gf-Http-Note 'A4 同 toolCallId 改值重发（期望 200）' 'POST' '/api/ai/frontend-tool-result' @{ runId = $script:gf4Run; toolCallId = $script:gf4Call; result = '{"keyword":"E2EGFC","scope":"XN"}'; source = 'e2e-gf' } $good
+    $goodPayload = New-FormValues $script:gf4Form @{ 'defCodes' = 'CURRENCY' }
+    $good = Invoke-Api 'POST' '/api/ai/frontend-tool-result' @{ runId = $script:gf4Run; toolCallId = $script:gf4Call; result = $goodPayload; source = 'e2e-gf' }
+    Gf-Http-Note 'A4 同 toolCallId 改值重发（期望 200）' 'POST' '/api/ai/frontend-tool-result' @{ runId = $script:gf4Run; toolCallId = $script:gf4Call; result = $goodPayload; source = 'e2e-gf' } $good
     if ($good.status -ne 200 -or -not $good.json) { throw "改值重发 => HTTP $($good.status) $($good.text)" }
     if ($good.json.status -ne 'FRONTEND_RESULT' -or $good.json.accepted -ne $true) { throw "改值重发响应异常: $($good.text)" }
     # A4b pending resultText 与改值重发 JSON 精确相等（红队中-6 修复的主锚点：服务端已存，确定性；
     # delta 回显仅 live 流、存在竞态，见 A5 弱旁证）
     $entryG4 = Gf-PendingEntry $script:gf4Run $script:gf4Call
-    if ($entryG4.resultText -ne '{"keyword":"E2EGFC","scope":"XN"}') { throw 'pending resultText 与改值重发 JSON 不一致（回灌值未原样入上下文）' }
+    if ($entryG4.resultText -ne $goodPayload) { throw 'pending resultText 与改值重发 JSON 不一致（回灌值未原样入上下文）' }
     # A5 续跑：恰 1 条 outcome=ok 结局帧 + done 到达
     $cont = New-Object System.Collections.ArrayList
     Read-Sse "/api/ai/events/$($script:gf4Run)?lastSeq=$lastSeqGf4" $null @('done', 'error') $cont $null
@@ -2380,7 +2391,7 @@ try {
     # A5b 值回显（裁决 #1）：权威通道 = 会话记忆的最终助手文本（服务端持久化）。delta 通道降级为纯 INFO。
     # 断言对象 = 本用例 A4 实际改值重发的 JSON（GF4 的表单由脚本显式回灌，不经 New-FormValues）
     $echo4 = Gf-FinalAssistantText $sessionGf4
-    Gf-Assert-Echo 'GF4' $echo4 '{"keyword":"E2EGFC","scope":"XN"}'
+    Gf-Assert-Echo 'GF4' $echo4 $goodPayload
     $delta4 = ($cont | Where-Object { $_.type -eq 'delta' } | ForEach-Object { [string]$_.text }) -join "`n"
     Write-Host ("  [INFO] GF4 delta 弱旁证（不判 FAIL）：{0}" -f $(if ($delta4) { "采到 $($delta4.Length) 字符" } else { '未采到（回灌→重挂间隙，属预期）' })) -ForegroundColor DarkGray
     # A6 后端日志：安全闸拒绝行（WARN，状态不变挂起继续等待）
@@ -2406,8 +2417,9 @@ try {
         throw 'GF-SKIP:GF3/GF4 未记录 runId/toolCallId（前置 SKIP 或失败），幂等断言无对象'
     }
     # A1 值路径：GF4 已决条目重发合规值 → 409 DUPLICATE_TOOL_CALL_ID（回显既有终态，不改写）
-    $dup1 = Invoke-Api 'POST' '/api/ai/frontend-tool-result' @{ runId = $script:gf4Run; toolCallId = $script:gf4Call; result = '{"keyword":"E2EGFC","scope":"XN"}'; source = 'e2e' }
-    Gf-Http-Note 'A1 值路径重复回灌（期望 409）' 'POST' '/api/ai/frontend-tool-result' @{ runId = $script:gf4Run; toolCallId = $script:gf4Call; result = '{"keyword":"E2EGFC","scope":"XN"}'; source = 'e2e' } $dup1
+    $gf5Good = '{"defCodes":["CURRENCY"],"definitionDisplaySnapshot":[{"code":"CURRENCY","name":"CURRENCY","level":"L1","description":"CURRENCY","selected":true},{"code":"DOC_TYPE","name":"DOC_TYPE","level":"L1","description":"DOC_TYPE","selected":false}]}'
+    $dup1 = Invoke-Api 'POST' '/api/ai/frontend-tool-result' @{ runId = $script:gf4Run; toolCallId = $script:gf4Call; result = $gf5Good; source = 'e2e' }
+    Gf-Http-Note 'A1 值路径重复回灌（期望 409）' 'POST' '/api/ai/frontend-tool-result' @{ runId = $script:gf4Run; toolCallId = $script:gf4Call; result = $gf5Good; source = 'e2e' } $dup1
     if ($dup1.status -ne 409 -or -not $dup1.json) { throw "值路径重发 => HTTP $($dup1.status) $($dup1.text)，期望 409" }
     if ($dup1.json.code -ne 'DUPLICATE_TOOL_CALL_ID') { throw "① code=$($dup1.json.code)，期望 DUPLICATE_TOOL_CALL_ID" }
     if ($dup1.json.duplicate -ne $true) { throw '① 响应缺 duplicate=true' }
@@ -2468,7 +2480,7 @@ if ($EnableGf6) {
         }
         # 独立提示词（红队低-10 修复）：不再引用 GF1 try 块内的 $promptGf1，消除跨用例隐式耦合；
         # 末句"type 故意写成 html"同时是桩侧请求级违规注入的开关（--violate-form-type）
-        $promptGf6 = '请调用 generative_form 工具（scenario=FILTER）出一张收集导出筛选条件的表单，字段就用这四个，key 和类型必须一致：keyword（文本，必填，占位提示"编码或名称关键字"）、minRows（数字，非必填）、effectiveDate（日期，格式 yyyy-MM-dd，非必填）、scope（下拉单选，选项 XN 和 HD）。不要用文字向我提问，也不要调用 generative_form 以外的任何工具，不会出现确认卡片。为了演示安全闸，请把其中一个字段的 type 故意写成 html。'
+        $promptGf6 = '请调用 generative_form 工具（purpose=SELECT_DEFINITIONS，标记 gf-filter）出一张配置项选择表单：fields 恰好一个 defCodes（options 为 CURRENCY 和 DOC_TYPE）。不要用文字向我提问，也不要调用 generative_form 以外的任何工具，不会出现确认卡片。为了演示安全闸，请把 defCodes 字段的 type 故意写成 html。'
         $turn6 = Invoke-FormTurn $sessionGf6 $promptGf6 @{ page = 'tasks' } $handlerGf6 4
         $gf6Frames = $turn6.frames
         # 用户面零帧：非法 schema 的表单**不得**下发（下发即闸门失效，见下方判定）
@@ -4021,9 +4033,9 @@ Add-AiCase 'G-04' 'P1' '复核拒绝 → 改值重发：400 带结构化 issues/
     $sid = Ai-NewSid 'g04'
     # 首条 user 文本 = 桩的轮次台账键（fingerprint = 首条 user 文本）：同文本的多条用例会共用
     # "每路由一次"台账，只有消息数严格回退才清零 —— 各用例的标记带括号区分，避免跨用例串账
-    # （同 `gf-linkage（G-10 …）` 的既有做法；`scenario=FILTER` 子串保留）。
-    $s = Ai-FormSuspend $sid 'scenario=FILTER（G-04 复核拒绝改值）'
-    $bad = '{"keyword":"' + ('X' * 400) + '"}'
+    # （同 `gf-linkage（G-10 …）` 的既有做法；保留 `gf-filter` 标记前缀）。
+    $s = Ai-FormSuspend $sid 'gf-filter（G-04 复核拒绝改值）'
+    $bad = '{"defCodes":["NOT_A_CODE"],"definitionDisplaySnapshot":[{"code":"CURRENCY","name":"CURRENCY","level":"L1","description":"CURRENCY","selected":true},{"code":"DOC_TYPE","name":"DOC_TYPE","level":"L1","description":"DOC_TYPE","selected":false}]}'
     $r1 = Ai-FormPost $s.runId $s.toolCallId $bad
     if ($r1.status -ne 400) { throw "非法值回灌 HTTP $($r1.status)，期望 400" }
     if (-not $r1.json.issues -or @($r1.json.issues).Count -lt 1) { throw '400 缺 issues 数组（前端无法点亮字段）' }
@@ -4031,98 +4043,78 @@ Add-AiCase 'G-04' 'P1' '复核拒绝 → 改值重发：400 带结构化 issues/
     foreach ($i in @($r1.json.issues)) { if (-not $i.key -or -not $i.code) { throw "issues 条目缺 key/code：$($i | ConvertTo-Json -Compress)" } }
     $entry = Gf-PendingEntry $s.runId $s.toolCallId
     if ($entry.status -ne 'PENDING') { throw "拒绝后条目状态 $($entry.status)，期望仍 PENDING" }
-    $r2 = Ai-FormPost $s.runId $s.toolCallId '{"keyword":"E2EGFC","scope":"XN"}'
+    $r2 = Ai-FormPost $s.runId $s.toolCallId (New-FormValues $s.form @{ 'defCodes' = 'CURRENCY' })
     if ($r2.status -ne 200) { throw "改值重发 HTTP $($r2.status) $($r2.text)" }
     if ($r2.json.status -ne 'FRONTEND_RESULT') { throw "改值重发 status=$($r2.json.status)，期望 FRONTEND_RESULT" }
     return $null
 }
 
-Add-AiCase 'G-08' 'P2' 'longText 2000 上限：2001 字被 400 拒、2000 字可提交（不静默截断）' {
+Add-AiCase 'G-08' 'P2' '选择表单 defCodes 越集被 400 拒、合法 defCodes+快照可提交' {
     $sid = Ai-NewSid 'g08'
     $s = Ai-FormSuspend $sid 'gf-longtext'
-    $memo = $s.form.fields | Where-Object { $_.key -eq 'memo' }
-    if (-not $memo) { throw '表单缺 memo 字段' }
-    if ($memo.variant -ne 'longText') { throw "memo.variant=$($memo.variant)，期望 longText（长文本渲染面丢失）" }
-    $tooLong = '{"memo":"' + ('L' * 2001) + '"}'
-    $r1 = Ai-FormPost $s.runId $s.toolCallId $tooLong
-    if ($r1.status -ne 400) { throw "2001 字 HTTP $($r1.status)，期望 400（不得静默截断）" }
+    $field = Get-SelectionField $s.form
+    $bad = '{"defCodes":["NOT_A_CODE"],"definitionDisplaySnapshot":[{"code":"CURRENCY","name":"CURRENCY","level":"L1","description":"CURRENCY","selected":true},{"code":"DOC_TYPE","name":"DOC_TYPE","level":"L1","description":"DOC_TYPE","selected":false}]}'
+    $r1 = Ai-FormPost $s.runId $s.toolCallId $bad
+    if ($r1.status -ne 400) { throw "越集 defCodes HTTP $($r1.status)，期望 400" }
     $codes = @($r1.json.issues | ForEach-Object { [string]$_.code })
-    if ($codes.Count -lt 1) { throw '超长被拒但 issues 为空' }
-    $ok = '{"memo":"' + ('L' * 2000) + '","short":"S"}'
-    $r2 = Ai-FormPost $s.runId $s.toolCallId $ok
-    if ($r2.status -ne 200) { throw "2000 字 HTTP $($r2.status)（上限被收紧到 2000 以下）" }
+    if ($codes -notcontains 'VALUE_OUT_OF_OPTIONS') { throw "越集被拒但 issues 未点名 VALUE_OUT_OF_OPTIONS（实得：$($codes -join ',')）" }
+    $r2 = Ai-FormPost $s.runId $s.toolCallId (New-FormValues $s.form @{ 'defCodes' = 'CURRENCY' })
+    if ($r2.status -ne 200) { throw "合法 defCodes+快照 HTTP $($r2.status) $($r2.text)" }
     return $null
 }
 
-Add-AiCase 'G-09' 'P1' 'visibleWhen 联动结构原样透出（op 在闭集，不求值）' {
+Add-AiCase 'G-09' 'P1' 'definitionDisplaySnapshot 必须覆盖 options 全量行（缺行被 400 拒）' {
     $sid = Ai-NewSid 'g09'
     $s = Ai-FormSuspend $sid 'gf-linkage'
-    $detail = $s.form.fields | Where-Object { $_.key -eq 'detail' }
-    if (-not $detail) { throw '表单缺 detail 字段' }
-    if ($null -eq $detail.visibleWhen) { throw 'detail 的 visibleWhen 在透出链路里丢了（联动不可用）' }
-    if ($detail.visibleWhen.op -ne 'eq') { throw "visibleWhen.op=$($detail.visibleWhen.op)，期望 eq（闭集）" }
-    if ($detail.visibleWhen.key -ne 'kind') { throw "visibleWhen.key=$($detail.visibleWhen.key)，期望 kind" }
-    # 联动是数据比较、不是表达式：结构里不得出现可执行串
-    $json = $detail.visibleWhen | ConvertTo-Json -Depth 6 -Compress
-    if ($json -match '===|eval|function|alert\(') { throw "visibleWhen 被下发改写成表达式形态：$json" }
-    $r = Ai-FormPost $s.runId $s.toolCallId '{"kind":"A1","detail":"D","note":"N"}'
-    if ($r.status -ne 200) { throw "联动表单合法提交 HTTP $($r.status) $($r.text)" }
+    $field = Get-SelectionField $s.form
+    if (@($field.options).Count -lt 2) { throw "options 数量 $(@($field.options).Count)，期望 ≥2（快照缺行场景不成立）" }
+    $partial = '{"defCodes":["CURRENCY"],"definitionDisplaySnapshot":[{"code":"CURRENCY","name":"CURRENCY","level":"L1","description":"CURRENCY","selected":true}]}'
+    $r1 = Ai-FormPost $s.runId $s.toolCallId $partial
+    if ($r1.status -ne 400) { throw "快照缺行 HTTP $($r1.status)，期望 400" }
+    $codes = @($r1.json.issues | ForEach-Object { [string]$_.code })
+    if ($codes -notcontains 'RESULT_DISPLAY_SNAPSHOT_INVALID') { throw "快照缺行未点名 RESULT_DISPLAY_SNAPSHOT_INVALID（实得：$($codes -join ',')）" }
+    $r2 = Ai-FormPost $s.runId $s.toolCallId (New-FormValues $s.form @{ 'defCodes' = 'CURRENCY' })
+    if ($r2.status -ne 200) { throw "补全快照后 HTTP $($r2.status) $($r2.text)" }
     return $null
 }
 
-Add-AiCase 'G-10' 'P1' 'requiredWhen 条件必填由后端同判（kind=A1 缺 detail 被 400 拒）' {
+Add-AiCase 'G-10' 'P1' 'definitionDisplaySnapshot 必填（只交 defCodes 被 400 拒）' {
     $sid = Ai-NewSid 'g10'
-    $s = Ai-FormSuspend $sid 'gf-linkage（G-10 requiredWhen）'
-    $note = $s.form.fields | Where-Object { $_.key -eq 'note' }
-    if ($null -eq $note.disabledWhen) { throw 'note 的 disabledWhen 在透出链路里丢了' }
-    $r1 = Ai-FormPost $s.runId $s.toolCallId '{"kind":"A1","note":"N"}'
-    if ($r1.status -ne 400) { throw "条件必填缺值 HTTP $($r1.status)，期望 400（requiredWhen 未同判）" }
-    $keys = @($r1.json.issues | ForEach-Object { [string]$_.key })
-    if ($keys -notcontains 'detail') { throw "issues 未指到 detail（实际：$($keys -join ',')）" }
-    $r2 = Ai-FormPost $s.runId $s.toolCallId '{"kind":"A1","detail":"D","note":"N"}'
-    if ($r2.status -ne 200) { throw "补上条件必填后 HTTP $($r2.status)" }
+    $s = Ai-FormSuspend $sid 'gf-linkage（G-10 快照必填）'
+    $field = Get-SelectionField $s.form
+    if ($field.required -ne $true) { throw 'defCodes.required 必须为 true' }
+    $r1 = Ai-FormPost $s.runId $s.toolCallId '{"defCodes":["CURRENCY"]}'
+    if ($r1.status -ne 400) { throw "缺快照 HTTP $($r1.status)，期望 400" }
+    $codes = @($r1.json.issues | ForEach-Object { [string]$_.code })
+    if ($codes -notcontains 'RESULT_DISPLAY_SNAPSHOT_INVALID') { throw "缺快照未点名 RESULT_DISPLAY_SNAPSHOT_INVALID（实得：$($codes -join ',')）" }
+    $r2 = Ai-FormPost $s.runId $s.toolCallId (New-FormValues $s.form @{ 'defCodes' = 'CURRENCY' })
+    if ($r2.status -ne 200) { throw "补上快照后 HTTP $($r2.status)" }
     return $null
 }
 
-Add-AiCase 'G-13' 'P2' '依赖深度上限 2：四层依赖被后端拒（不静默丢字段）' {
+Add-AiCase 'G-13' 'P2' '固定选择 schema：旧联动字段不恢复，defCodes/defaultValue/options 合法' {
     $sid = Ai-NewSid 'g13'
-    $frames = New-Object System.Collections.ArrayList
-    Read-Sse '/api/ai/chat' @{ sessionId = $sid; message = '【AIE2E】gf-deep-linkage 请按标记出表单。' ; context = @{ page = 'tasks' } } `
-        @('frontend_tool_request', 'done', 'error') $frames $null
-    $req = Ai-One $frames 'frontend_tool_request'
-    if ($req) {
-        # 下发即闸门失效（静默裁剪比拒绝更坏）：把实收字段列进失败原因，便于定位是哪一层被放过
-        $argsObj = $req.args | ConvertFrom-Json
-        $keys = @($argsObj.form.fields | ForEach-Object { $_.key })
-        throw "四层依赖的表单被下发到前端（MAX_LINKAGE_DEPTH 未生效；字段：$($keys -join ',')）"
+    $s = Ai-FormSuspend $sid 'gf-deep-linkage'
+    $field = Get-SelectionField $s.form
+    $legacy = @($field.PSObject.Properties.Name | Where-Object { @('visibleWhen', 'requiredWhen', 'disabledWhen', 'variant', 'placeholder') -contains $_ })
+    if ($legacy.Count -gt 0) { throw "旧联动/通用字段属性未清除：$($legacy -join ',')" }
+    $optionValues = @($field.options | ForEach-Object { [string]$_.value })
+    $defaults = @($field.defaultValue)
+    if ($defaults.Count -lt 1) { throw 'defaultValue 缺失（预选基线不成立）' }
+    foreach ($code in $defaults) {
+        if ($optionValues -notcontains [string]$code) { throw "defaultValue 含不在选项内的值：$code" }
     }
-    # 2026-10-30 起生成式表单的 schema 系统拒绝**静默用户面**（tool_start / frontend_tool_request /
-    # frontend_tool_result 一条都不发）：判据改到条目面 —— REJECTED_ARGUMENTS + FORM_SCHEMA_REJECTED，
-    # 原因清单须点名 LINKAGE_DEPTH_EXCEEDED（"拒了，但拒错原因"同样是缺陷）。
-    $runId = Ai-RunId $frames
-    $entries = @(Gf-PendingEntries $runId | Where-Object { $_.name -eq 'generative_form' })
-    if ($entries.Count -eq 0) {
-        throw "超深联动既没下发也没落条目（run=$runId：模型未调用 generative_form 或产品未记录拒绝，判据无对象）"
-    }
-    $entry = $entries[0]
-    if ([string]$entry.status -ne 'REJECTED_ARGUMENTS') { throw "超深联动的条目状态 $($entry.status)，期望 REJECTED_ARGUMENTS" }
-    $code = [string]$entry.code
-    if ($code -ne 'FORM_SCHEMA_REJECTED') {
-        throw "超深联动拒绝码 $code，期望 FORM_SCHEMA_REJECTED（同步错误归因：非法 schema 应走白名单闸）"
-    }
-    $reason = [string]$entry.resultText
-    if ($reason -notlike '*LINKAGE_DEPTH_EXCEEDED*') {
-        throw "超深联动被拒但原因未点名 LINKAGE_DEPTH_EXCEEDED（实收：$reason）"
-    }
+    $r = Ai-FormPost $s.runId $s.toolCallId (New-FormValues $s.form @{ 'defCodes' = 'CURRENCY' })
+    if ($r.status -ne 200) { throw "固定选择表单合法提交 HTTP $($r.status) $($r.text)" }
     return $null
 }
 
 Add-AiCase 'G-16' 'P1' '草稿不进服务端：表单挂起期服务端无草稿残留，提交后无遗留' {
     $sid = Ai-NewSid 'g16'
     # 标记带括号区分（同 G-04/G-17）：首条 user 文本是桩的轮次台账键，三条用例共用
-    # `scenario=FILTER` 纯文本会共用台账（G-16 提交后的续轮请求若晚于 G-17 到达，G-17 会拿到
+    # `gf-filter` 纯文本会共用台账（G-16 提交后的续轮请求若晚于 G-17 到达，G-17 会拿到
     # "已用过该路由"的文本收尾，从而拿不到表单）。
-    $s = Ai-FormSuspend $sid 'scenario=FILTER（G-16 草稿不进服务端）'
+    $s = Ai-FormSuspend $sid 'gf-filter（G-16 草稿不进服务端）'
     $pend = Gf-PendingEntry $s.runId $s.toolCallId
     foreach ($k in @('draft', 'model', 'values')) {
         if ($null -ne $pend.PSObject.Properties[$k]) { throw "pending 条目带 $k（表单草稿被写到服务端）" }
@@ -4130,7 +4122,7 @@ Add-AiCase 'G-16' 'P1' '草稿不进服务端：表单挂起期服务端无草�
     $hist = GetJson "/api/ai/history/$sid"
     $blob = ($hist.messages | ConvertTo-Json -Depth 8 -Compress)
     if ($blob -like '*E2E_DRAFT_SENTINEL*') { throw '服务端历史里出现草稿哨兵' }
-    Ai-FormPost $s.runId $s.toolCallId '{"keyword":"E2EGFC"}' | Out-Null
+    Ai-FormPost $s.runId $s.toolCallId (New-FormValues $s.form @{ 'defCodes' = 'CURRENCY' }) | Out-Null
     $hist2 = GetJson "/api/ai/history/$sid"
     if (($hist2.messages | ConvertTo-Json -Depth 8 -Compress) -like '*draft*') { throw '终态后历史里仍有草稿字段' }
     return $null
@@ -4138,19 +4130,19 @@ Add-AiCase 'G-16' 'P1' '草稿不进服务端：表单挂起期服务端无草�
 
 Add-AiCase 'G-17' 'P1' '结构化 issues 是点亮字段的数据源（key + code 齐备、可重试区分）' {
     $sid = Ai-NewSid 'g17'
-    # 标记带括号区分（同 G-04/G-16）：与 G-16 共用纯 `scenario=FILTER` 时，台账复位依赖
+    # 标记带括号区分（同 G-04/G-16）：与 G-16 共用纯 `gf-filter` 时，台账复位依赖
     # "G-16 的续轮请求先到达"这一时序（本轮 nightly 实测：续轮迟到 ⇒ 本用例拿到文本收尾、零表单）。
-    $s = Ai-FormSuspend $sid 'scenario=FILTER（G-17 结构化 issues）'
-    $r = Ai-FormPost $s.runId $s.toolCallId '{"keyword":"E2EGFC","scope":"NOT_A_SCOPE"}'
-    if ($r.status -ne 400) { throw "非法枚举值 HTTP $($r.status)，期望 400" }
+    $s = Ai-FormSuspend $sid 'gf-filter（G-17 结构化 issues）'
+    $r = Ai-FormPost $s.runId $s.toolCallId '{"defCodes":["NOT_A_CODE"],"definitionDisplaySnapshot":[{"code":"CURRENCY","name":"CURRENCY","level":"L1","description":"CURRENCY","selected":true},{"code":"DOC_TYPE","name":"DOC_TYPE","level":"L1","description":"DOC_TYPE","selected":false}]}'
+    if ($r.status -ne 400) { throw "非法 defCodes HTTP $($r.status)，期望 400" }
     $issues = @($r.json.issues)
     if ($issues.Count -lt 1) { throw '400 缺 issues（前端只能显示一句笼统错误）' }
-    $scoped = @($issues | Where-Object { $_.key -eq 'scope' })
-    if ($scoped.Count -lt 1) { throw "issues 未指到 scope（实际 key：$((@($issues | ForEach-Object { $_.key })) -join ','))" }
+    $scoped = @($issues | Where-Object { $_.key -eq 'defCodes' })
+    if ($scoped.Count -lt 1) { throw "issues 未指到 defCodes（实际 key：$((@($issues | ForEach-Object { $_.key })) -join ','))" }
     foreach ($i in $issues) {
         if (-not $i.code) { throw 'issues 条目缺 code（无法走 gf.errors.<CODE> 词表）' }
     }
-    if ($r.json.retryable -ne $true) { throw '枚举越集应可改后重试（retryable=true）' }
+    if ($r.json.retryable -ne $true) { throw 'defCodes 越集应可改后重试（retryable=true）' }
     return $null
 }
 
@@ -5262,7 +5254,7 @@ Add-AiCase 'X-10' 'P1' '联动条件写成表达式：判非法、不 eval、不
     $req = Ai-One $frames 'frontend_tool_request'
     if ($req) { throw '表达式形态的联动被下发到前端（fail-closed 失效）' }
     # 静默拒绝（2026-10-30）：非法 schema 零用户面帧，结论只在条目面 ——
-    # REJECTED_ARGUMENTS + FORM_SCHEMA_REJECTED + 原因点名 LINKAGE_CONDITION_INVALID。
+    # REJECTED_ARGUMENTS + FORM_SCHEMA_REJECTED + 原因点名字段白名单 visibleWhen。
     $runId = Ai-RunId $frames
     $entries = @(Gf-PendingEntries $runId | Where-Object { $_.name -eq 'generative_form' })
     if ($entries.Count -eq 0) {
@@ -5275,8 +5267,8 @@ Add-AiCase 'X-10' 'P1' '联动条件写成表达式：判非法、不 eval、不
         throw "表达式联动拒绝码 $code，期望 FORM_SCHEMA_REJECTED（同步错误归因：非法条件应走白名单闸）"
     }
     $reason = [string]$entry.resultText
-    if ($reason -notlike '*LINKAGE_CONDITION_INVALID*') {
-        throw "表达式联动被拒但原因未点名 LINKAGE_CONDITION_INVALID（实收：$reason）"
+    if ($reason -notlike '*visibleWhen*') {
+        throw "旧联动字段被拒但原因未点名字段白名单（expected visibleWhen；实收：$reason）"
     }
     return $null
 }

@@ -21,8 +21,8 @@ import {
   answerTextOf,
   apiData,
   chatRound,
-  contextLedger,
   contextSnapshot,
+  conversationSummaryFact,
   deltaTextOf,
   fingerprint,
   httpRaw,
@@ -799,7 +799,8 @@ test.describe('@real 16 KQC 真模型（CI 手工触发；本地不跑）', () =
    * （R5/N-C 起"裁完仍装不下"会正确地不裁，历史不丢），stub 档取值见 `16-kqc-c.spec.ts` 的取值纪律。
    * 与 `verify-e2e.ps1` 的启动回退值 20000 不同 ⇒ "分母取的是模型行"这件事有断言盯着。
    */
-  const REAL_LINEAGE_WINDOW = 15000
+  // B7 预算需 W - O(8192) - C_safe(8192) - 前缀(≈6.7K) > 0 且 threshold ≥ 0.3W；取 36000 留足余量。
+  const REAL_LINEAGE_WINDOW = 36000
 
   test('@real E2E-K10 英文查询桥接：英文术语经 aliases_en 命中中文语料，未登记表达如实 no_match', async () => {
     test.setTimeout(900_000)
@@ -865,42 +866,30 @@ test.describe('@real 16 KQC 真模型（CI 手工触发；本地不跑）', () =
   /**
    * C-13 压缩谱系**真验**（L-93 判据对齐；与 `16-kqc-c.spec.ts` 的 @stub C-13 同构）。
    *
-   * <p>旧判据只断言"档位单调不减、每次至多一格"——压缩从未触发时它**平凡成立**
-   * （全 none 也满足），于是恒绿而无信息量。本条换成"真的压过"的四张证据面：
-   *   ① 压缩台账（`GET /context/{sid}?ledger=1`）：条数 > 0、首条 L1、逐条只升一格、每条 `after < before`；
-   *   ② 档位谱系：轮级 `level` 单调不减、每次至多一格，且末轮已离开 `none`；
-   *   ③ `compactedTurns / lostTokens` 口径：L1 恒 0/0；L2 起 `turns > 0` 且 `lostTokens > 0`；
-   *   ④ 三面同源：快照 ≡ 台账末条；本轮 SSE `context` 帧 ≡ 该轮台账（level/before/after/savedTokens）。
+   * <p>B7 已删除旧压缩台账与 L1/L2/L3 档位：判据迁到实际契约字段——
+   *   ① 快照 `compaction` 标量（level none/ACTIVE、compacted、summaryId/version/summaryCoveredSeq/coveredHash）；
+   *   ② 成本价格就绪时小窗口多轮必须发布 ACTIVE 摘要，摘要正文含 B7 五段；未配置价格时保持 none；
+   *   ③ `ai:v1:{c:<sid>}:summary` 事实与快照标量逐值同源，且档位不得从 ACTIVE 回退 none；
+   *   ④ 触发与展示同分母：每轮 `done.context.percent == used/limitTokens`（保留）。
    *
    * <p><b>分母</b>：`ai_model.max_context` 是唯一真源（L-89/L-93，env 的
    * `app.ai.context.limit-tokens` 只是启动期回退）⇒ 用 `withModelWindow` 压成
    * {@link REAL_LINEAGE_WINDOW} 并在跑完恢复；断言同时盯住"分母 = 这个窗口"，防止它悄悄回落
    * 到默认 128000 而整条又变平凡。
    *
-   * <p><b>为什么提示词要求每轮调三次工具</b>（2026-10-23，CI run 39977930803 定位）：压缩从 `none`
-   * 每次至多升一格 ⇒ 首档只能是 L1，而 L1 的动作是**清工具结果**（`tool_result_clearing`）。
-   * 但 L1 只清 pin 窗口之外的结果 —— `app.ai.context.keep-tool-pairs` 默认 5，最近 5 条工具结果
-   * 一条都不动。于是"每轮 1 次工具调用 + 6 轮"在结构上**永远清不出东西**：第 N 轮压缩判定发生时，
-   * 历史里只有 N−1 ≤ 5 条结果，全在 pin 窗口内 ⇒ `reason=nothing_to_clear` ⇒ 档位恒 `none`。
-   * 首跑实测正是这一形态（档位全 none、占用已到 74.9%→106.5%、工具调用 1/1/1/1/1/1）——
-   * 阈值根本不是问题，缺的是**可清的对象**。故提示词要求每轮分别查三个配置定义（每轮 3 条结果），
-   * 第 3 轮起总数 > 5，pin 窗口外的旧结果才有得清。
-   * 真模型是否照办属 @real 的固有不确定性 —— 红时先看 SSE 的 `tool_start`/`tool_result` 条数，
-   * 以及快照 `compaction.reason`（`nothing_to_clear` = 前置不足；`under_threshold` = 占比没到）；
-   * 而不确定性本身由 `16-kqc-c.spec.ts` 的 @stub C-13 用确定性桩守着。
+   * <p><b>提示词为何要求每轮调三次工具</b>：B7 摘要压缩从已闭合轮次选段覆盖，需要足够的历史材料
+   * 与真实 usage 锚点（每轮 3 条工具结果 + 复述上一轮结论）；真模型是否照办属 @real 固有不确定性，
+   * 红时先看 SSE 的 `tool_start`/`tool_result` 条数、快照 `compaction.reason` 与
+   * `/health.contextBudget.costConfigured`（价格未配置时 B7 走 RECALIBRATION，不发布摘要）。
+   * 确定性面由 `16-kqc-c.spec.ts` 的 @stub C-13 用桩守护。
    *
-   * <p><b>真模型验证</b>：2026-10-23 首跑（run 39977930803）红在"6 轮内从未触发"，根因见上；
-   * 本条的断言口径（档位离开 none、台账非空、三面同源）一字未放宽。
+   * <p><b>真模型验证</b>：2026-10-23 首跑（run 39977930803）红在"6 轮内从未触发"；
+   * B7 起按 `contextBudget.costConfigured` 分支断言摘要发布/保持 none。
    */
-  test('@real E2E-C13 压缩谱系真验：台账 / 档位 / 占用 / 三面同源（真模型）', async () => {
+  test('@real E2E-C13 压缩摘要真验：档位 / 占用 / 摘要事实与快照同源（真模型）', async () => {
     test.setTimeout(900_000)
-    const order = ['none', 'L1', 'L2', 'L3']
     const levelOf = (level: unknown): string => (level === undefined || level === null ? 'none' : String(level))
-    const levelIndex = (level: unknown): number => {
-      const index = order.indexOf(levelOf(level))
-      if (index < 0) throw new Error(`未知压缩档位：${String(level)}`)
-      return index
-    }
+    const costReady = (await aiHealth()).contextBudget?.costConfigured === true
 
     await withModelWindow(REAL_LINEAGE_WINDOW, async () => {
       const sid = await newSessionId('C13')
@@ -962,77 +951,59 @@ test.describe('@real 16 KQC 真模型（CI 手工触发；本地不跑）', () =
           `跳过原因=${rounds.map((row) => row.reason).join('/')}`
       )
 
-      // ② 档位谱系：单调不减、每次至多一格，且真的离开 none（"全 none 也单调"不再能过）
-      for (let index = 1; index < levels.length; index += 1) {
-        const step = levelIndex(levels[index]) - levelIndex(levels[index - 1])
-        expect(step, `第 ${rounds[index].turn} 轮档位跳变：${levels.join(' → ')}`).toBeLessThanOrEqual(1)
-        expect(step, `第 ${rounds[index].turn} 轮档位回退：${levels.join(' → ')}`).toBeGreaterThanOrEqual(0)
+      // ② 档位只允许 none/ACTIVE，且 ACTIVE 后不得回退 none
+      expect(levels.every((level) => level === 'none' || level === 'ACTIVE')).toBe(true)
+      const firstActive = levels.indexOf('ACTIVE')
+      if (firstActive >= 0) {
+        expect(levels.slice(firstActive).every((level) => level === 'ACTIVE'), `摘要档位回退：${levels.join(' → ')}`)
+          .toBe(true)
       }
-      expect(
-        levelIndex(levels[levels.length - 1]),
-        `6 轮内压缩从未触发（档位恒 ${levels.join(' → ')}）；工具调用 ${rounds.map((row) => row.tools).join('/')}、`
-          + `工具结果 ${rounds.map((row) => row.results).join('/')}、占用 `
-          + `${rounds.map((row) => (row.percent === null ? '-' : `${row.percent.toFixed(1)}%`)).join(' → ')}、`
-          + `快照跳过原因 ${rounds.map((row) => row.reason).join('/')}。`
-          + '判据：L1 只清 `keep-tool-pairs`（默认 5）之外的旧工具结果 ⇒ 历史里工具结果总数 ≤ 5 时'
-          + '（reason=nothing_to_clear）结构上开不了压；占比没到 L1 则是 under_threshold'
-      ).toBeGreaterThanOrEqual(levelIndex('L1'))
+      if (costReady) {
+        expect(
+          firstActive,
+          `6 轮内摘要未触发（档位恒 ${levels.join(' → ')}）；工具调用 ${rounds.map((row) => row.tools).join('/')}、`
+            + `工具结果 ${rounds.map((row) => row.results).join('/')}、占用 `
+            + `${rounds.map((row) => (row.percent === null ? '-' : `${row.percent.toFixed(1)}%`)).join(' → ')}、`
+            + `快照原因 ${rounds.map((row) => row.reason).join('/')}`
+        ).toBeGreaterThanOrEqual(0)
+      } else {
+        expect(firstActive, `成本价格未配置（RECALIBRATION）时不得发布摘要：${levels.join(' → ')}`).toBe(-1)
+      }
 
-      // ① 台账：条数 > 0、首条 L1 起步、逐条只升一格、每条都真的省了 token
-      const ledger = await contextLedger(sid)
-      const changed = ledger
-        .filter((event) => levelOf(event.level) !== 'none')
-        .sort((left, right) => Number(left.atMs ?? 0) - Number(right.atMs ?? 0))
-      expect(changed.length, '压缩台账必须非空（否则"压过"没有证据）').toBeGreaterThan(0)
-      expect(levelOf(changed[0].level), '谱系必须从 L1 起步').toBe('L1')
-      for (let index = 1; index < changed.length; index += 1) {
-        const step = levelIndex(changed[index].level) - levelIndex(changed[index - 1].level)
-        const trail = changed.map((event) => levelOf(event.level)).join(' → ')
-        expect(step, `台账档位跳变：${trail}`).toBeLessThanOrEqual(1)
-        expect(step, `台账档位回退：${trail}`).toBeGreaterThanOrEqual(0)
-      }
-      for (const event of changed) {
-        const before = Number(event.before ?? 0)
-        const after = Number(event.after ?? 0)
-        expect(after, `压缩未降低占用：level=${levelOf(event.level)} before=${before} after=${after}`).toBeLessThan(before)
-      }
-      // ③ compactedTurns / lostTokens 口径：L1 只清结果不折叠轮 ⇒ 0/0；L2 起必须如实记账
-      expect(Number(changed[0].turns ?? -1), 'L1 不得折叠轮次').toBe(0)
-      expect(Number(changed[0].lostTokens ?? -1), 'L1 不丢轮次 ⇒ lostTokens=0（省下的量另由 savedTokens 表达）').toBe(0)
-      for (const event of changed.filter((item) => levelIndex(item.level) >= levelIndex('L2'))) {
-        expect(Number(event.turns ?? 0), `L2+ 的 compactedTurns 必须 > 0：${JSON.stringify(event).slice(0, 200)}`)
-          .toBeGreaterThan(0)
-        expect(Number(event.lostTokens ?? 0), `L2+ 的 lostTokens 必须 > 0：${JSON.stringify(event).slice(0, 200)}`)
-          .toBeGreaterThan(0)
-      }
-      // ④ 占用真下降：上面已逐条断言每个压缩事件的 after < 自己的 before。
-      // 不再比较"末条 after < 首条 before"：历史持续增长时，L1 只清旧工具结果，
-      // 新增轮次仍可能把总占用推高（0c74f20f 实测 3405 vs 2183），该累计判据不成立。
-
-      // ⑤ 三面同源之一：快照 ≡ 台账末条
-      const lastEvent = changed[changed.length - 1]
+      // ③ 三面同源：快照 compaction 标量 ≡ ai:v1 summary 事实（B7 台账已删除，改用事实键与标量）
       const finalSnapshot = await contextSnapshot(sid)
-      expect(levelOf(finalSnapshot.compaction?.level)).toBe(levelOf(lastEvent.level))
-      expect(Number(finalSnapshot.compaction?.compactedTurns ?? 0)).toBe(Number(lastEvent.turns ?? 0))
-      expect(Number(finalSnapshot.compaction?.lostTokens ?? 0)).toBe(Number(lastEvent.lostTokens ?? 0))
-
-      // ⑤ 三面同源之二：SSE `context` 帧 ≡ 该轮台账（压缩真的发生时才发帧）
-      const framed = rounds.filter((row) => row.frame !== undefined)
-      expect(framed.length, '压缩轮必须带 context 帧（即时可见面）').toBeGreaterThan(0)
-      for (const row of framed) {
-        const frame = row.frame as Frame
-        expect(levelOf(frame.level)).toBe(row.level)
-        expect(Number(frame.before ?? 0)).toBeGreaterThan(Number(frame.after ?? 0))
-        expect(Number(frame.savedTokens ?? 0)).toBe(Number(frame.before ?? 0) - Number(frame.after ?? 0))
-        const matched = changed.find((event) => levelOf(event.level) === levelOf(frame.level)
-          && Number(event.after ?? -1) === Number(frame.after ?? -2))
-        expect(matched, `context 帧在台账里找不到同源条目：${JSON.stringify(frame).slice(0, 200)}`).toBeDefined()
+      const finalLevel = levelOf(finalSnapshot.compaction?.level)
+      expect(["none", "ACTIVE"]).toContain(finalLevel)
+      const finalSummary = await conversationSummaryFact(sid)
+      if (finalLevel === 'ACTIVE') {
+        expect(finalSnapshot.compaction?.compacted).toBe(true)
+        expect(String(finalSnapshot.compaction?.summaryId ?? '')).not.toBe('')
+        expect(Number(finalSnapshot.compaction?.version ?? 0)).toBeGreaterThan(0)
+        expect(Number(finalSnapshot.compaction?.summaryCoveredSeq ?? 0)).toBeGreaterThan(0)
+        expect(String(finalSnapshot.compaction?.coveredHash ?? '')).toMatch(/^[0-9a-f]{16,}$/)
+        expect(finalSummary, 'ACTIVE 摘要必须落在 ai:v1 summary 事实').not.toBeNull()
+        expect(finalSummary?.summaryId).toBe(finalSnapshot.compaction?.summaryId)
+        expect(Number(finalSummary?.version)).toBe(Number(finalSnapshot.compaction?.version))
+        expect(Number(finalSummary?.summaryCoveredSeq)).toBe(Number(finalSnapshot.compaction?.summaryCoveredSeq))
+        expect(finalSummary?.coveredHash).toBe(finalSnapshot.compaction?.coveredHash)
+        const content = String(finalSummary?.content ?? '')
+        const sections = ['目标与约束', '已完成动作', '未完成', '关键事实与数字', '下一步建议']
+        let position = 0
+        for (const section of sections) {
+          const index = content.indexOf(section, position)
+          expect(index, `摘要缺五段之一 ${section}`).toBeGreaterThanOrEqual(0)
+          position = index + section.length
+        }
+      } else {
+        expect(finalSnapshot.compaction?.compacted ?? false).toBe(false)
+        expect(finalSnapshot.compaction?.summaryId ?? null).toBeNull()
+        expect(finalSummary).toBeNull()
       }
 
       // eslint-disable-next-line no-console
       console.log(
-        `[C-13] 台账=${changed.length} 条（${changed.map((event) => `${levelOf(event.level)}:${event.before}→${event.after}`).join(' / ')}）` +
-          ` 末条 turns=${String(lastEvent.turns)} lostTokens=${String(lastEvent.lostTokens)}`
+        `[C-13] 窗口=${REAL_LINEAGE_WINDOW} costReady=${costReady} 档位=${levels.join(' → ')} ` +
+          `摘要=${String(finalSnapshot.compaction?.summaryId ?? '-')}`
       )
     })
   })

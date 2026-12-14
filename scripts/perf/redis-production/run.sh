@@ -31,6 +31,7 @@ mkdir -p target/redis-production-test-classes
 find src/test/java/com/example/configmgr/perf/redis \
      src/test/java/com/example/configmgr/perf/production \
      -name '*.java' ! -name '*Test.java' > target/redis-production-sources.txt
+echo src/test/java/com/example/configmgr/ai/run/TestRunIds.java >> target/redis-production-sources.txt
 javac -encoding UTF-8 -proc:none -cp "$CP" \
   -d target/redis-production-test-classes @target/redis-production-sources.txt
 exec java -cp "target/redis-production-test-classes${SEP}${CP}" \

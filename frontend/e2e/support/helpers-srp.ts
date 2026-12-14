@@ -8,6 +8,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { api } from './helpers'
 import { aiFetch, pageMirrorKeyOf } from './ai-identity'
+import { conversationFrames, conversationIdOfRunId } from './conversation'
 import { RUN_DIR } from './harness'
 
 export const API_BASE = process.env.E2E_API_BASE
@@ -84,25 +85,6 @@ export function stubRequestsContaining(marker: string): StubRequest[] {
     found.push({ index: Number(tag), atMs: statSync(join(dir, name)).mtimeMs, status })
   }
   return found.sort((a, b) => a.index - b.index)
-}
-
-/** 打开 GET /api/ai/events/{runId}?lastSeq= 直读文本（回放/续收通道；带身份头）。 */
-export async function eventsRaw(runId: string, lastSeq?: string): Promise<string> {
-  const suffix = ifLastSeq(lastSeq)
-  const res = await aiFetch(`${API_BASE}/api/ai/events/${encodeURIComponent(runId)}${suffix}`)
-  return res.text()
-}
-
-export function eventsUrl(runId: string, lastSeq?: string): string {
-  const suffix = ifLastSeq(lastSeq)
-  return `${API_BASE}/api/ai/events/${encodeURIComponent(runId)}${suffix}`
-}
-
-/** lastSeq 查询段：线上序号是十进制字符串，非十进制直接失败（不 Number/Math.floor）。 */
-function ifLastSeq(lastSeq?: string): string {
-  if (lastSeq === undefined) return ''
-  if (!/^\d+$/.test(lastSeq)) throw new Error(`lastSeq 必须是十进制字符串，实得 ${lastSeq}`)
-  return `?lastSeq=${lastSeq}`
 }
 
 export function deltaText(frames: SseFrame[]): string {
@@ -185,9 +167,13 @@ export async function runDetail(request: APIRequestContext, runId: string): Prom
   return api.get<RunDetail>(request, `/api/ai/runs/${encodeURIComponent(runId)}`)
 }
 
-/** 归档帧序列（按 seq 升序，去掉心跳）。 */
-export async function archivedFrames(runId: string, lastSeq: string = '0'): Promise<SseFrame[]> {
-  return parseSse(await eventsRaw(runId, lastSeq)).filter((f) => f.type !== 'heartbeat')
+/**
+ * 归档帧序列（会话事件回放，按 eventSeq 升序；cursor 为十进制序号字符串）。
+ * 语义帧由 ConversationDelta 字段名适配得到（type=kind / seq=eventSeq / delta.text 还原）。
+ */
+export async function archivedFrames(runId: string, cursor: string = '0'): Promise<SseFrame[]> {
+  const frames = await conversationFrames(API_BASE, conversationIdOfRunId(runId), { cursor, limit: 500 })
+  return frames.filter((frame) => frame.type !== 'heartbeat')
 }
 
 /** 会话镜像（sessionStorage 身份键 `ai-mirror:<t>:<u>:<sid>`，节流落盘）。 */

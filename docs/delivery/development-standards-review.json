@@ -1860,6 +1860,77 @@
           "reason": "K3 agent-1783 最终 APPROVED；node --check 与 bash -n 通过；自检 PASS 40/FAIL 1，唯一 CRLF 环境项未放宽并留 Linux CI 复核；真实 Cluster、三 JVM 与滚动替换 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:6472d8f0dd27d829ed0e09656b3604b06fe45519e2fdbdfa72c4e0f90e90f6e5",
+      "status": "reviewed",
+      "reason": "对当前暂存的 CI 工作流、Cluster 启动脚本与 Playwright 主配置逐 hunk 复核，并联合审查本批排除的测试设施：会话流与回放严格校验 ConversationDelta 和 eventSeq，confirm v2 精确状态码，摘要失败直接读取 stub 500 证据，GF 路由及真实调用方统一 defCodes+definitionDisplaySnapshot，GF2 步骤统一 SELECT_DEFS；双实例将配置金丝雀与真实旧 jar 回滚分离，无旧 jar 时 rollback=NOT_RUN；性能覆盖为 25 路由/22 负载，Redis 生产性能为 22 场景并新增 B6/B7 主链场景，due 仅精确 ZREM，外部证据边界与直驱 COMPLETE 分离。K3 agent-1783、agent-1785、agent-1787 均最终 APPROVED；stub 自检全部通过，前端 typecheck 与 98 条主配置及全部域配置收集通过，node/PowerShell/Bash 语法通过。真实 E2E、性能负载、旧 jar 回滚与 Redis Cluster 均 NOT_RUN。",
+      "reviewedAt": "2026-12-14T19:01:10.761Z",
+      "reviewer": "Kimi Code 主控；K3 agent-1783、agent-1785、agent-1787 APPROVED",
+      "specChanges": [
+        {
+          "change": "前端 E2E、性能覆盖和双实例验收统一迁移到当前会话协议与固定选择表单。",
+          "reason": "旧 per-run 协议、通用表单和宽泛断言不能证明当前产品行为。",
+          "impact": "流式与回放均严格校验 ConversationDelta/eventSeq/terminal，GF 路由与调用方使用同一固定 schema，首次/重复/失败路径分别断言。"
+        },
+        {
+          "change": "受控生命周期验收区分配置金丝雀与真实旧版本回滚。",
+          "reason": "同 jar 配置变化不能被记成旧二进制回滚通过。",
+          "impact": "缺少旧 jar 或哈希时 rollback=NOT_RUN；提供后需启动旧实例并验证接管、事实保留与唯一工具结果。"
+        },
+        {
+          "change": "性能矩阵按当前实现收敛为 25 路由、22 负载和 22 个 Redis 生产场景。",
+          "reason": "旧 43 场景和旧路由包含已删除链，不能为凑数恢复兼容实现。",
+          "impact": "新增 B6/B7 真实主链场景，legacy 仅标组件证据；完整场景与故障要求保留，外部浏览器/专用设备另列边界。"
+        }
+      ],
+      "files": [
+        {
+          "path": ".github/workflows/cluster-3node.yml",
+          "status": "checked",
+          "reason": "工作流声明与 Cluster 3 主 3 从、新会话协议、滚动替换证据一致，既有触发、权限与 artifact 边界未扩大。"
+        },
+        {
+          "path": "frontend/playwright.config.ts",
+          "status": "checked",
+          "reason": "主配置保留既有 workers/隔离 harness 与 stub/real 选择，真实模型可通过 E2E_EXTERNAL 对接规定 8081/5202；未用 ignore 隐藏本批迁移域。"
+        },
+        {
+          "path": "scripts/ci/cluster3-run.sh",
+          "status": "checked",
+          "reason": "3 主 3 从 Cluster 启动与最终角色/槽位门槛保持；sc_contains 改纯 Bash 子串比较，消除 pipefail 下 SIGPIPE 假失败且不放宽匹配。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用 Node 内置模块、Playwright、PowerShell、Bash、Docker/Redis CLI 与项目现有测试 fixture，未新增运行时依赖或第二套产品协议。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批纳管文件无 Java 生产源码；测试场景 Java 文件按测试代码排除，不涉及 Java API 风格变更。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "坏帧、非法 JSON、缺字段、非法 seq、快照失败与租约/写门失败均直接判失败；无旧 jar、外部浏览器或专用设备如实 NOT_RUN/PARTIAL，不吞错或伪造成功。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "验收保留重试耗尽可见人工恢复出口与 PURGED=410 SESSION_PURGED 断言，独立 503 故障分开验证，不增加技术话术或新交互。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "confirm/claim/token、run 槽键、唯一终态、接管证明与旧 jar 接管均按当前契约；故障仅作用于 harness 自有 PID/容器，due 仅 member 级精确清理，无共享环境故障注入。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "流式与分页回放均逐帧校验 conversationId/eventSeq/version/runId/kind/payload 和 X-High-Seq，终态只认 terminal+outcome，旧 type/seq 仅限 /chat 读取。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "K3 agent-1783、1785、1787 均 APPROVED；stub 全量自检、前端 typecheck 与全部配置收集、node/PowerShell/Bash 语法通过；真实 E2E、性能负载、旧 jar 回滚和 Redis Cluster 均 NOT_RUN。"
+        }
+      }
     }
   ]
 }

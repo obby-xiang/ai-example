@@ -15,7 +15,8 @@
  * 断言仍是「形状 + 终态」（不落在模型语义上）。
  */
 import { expect, test, type APIRequestContext } from '@playwright/test'
-import { api, createPublishableImportTask, openPath, sessionId as pageSessionId, waitRoundSettled } from './support/helpers'
+import { createPublishableImportTask, openPath, sessionId as pageSessionId, waitRoundSettled } from './support/helpers'
+import { legacyCurrentRun, rawEnvelope } from './support/conversation'
 import {
   chatStream,
   createImportTaskAtStep,
@@ -29,16 +30,46 @@ import {
   uniq
 } from './support/unlock'
 
+/** 后端 sessionId 契约：正十进制 Long 字符串（不再接受自定义前缀串）。 */
 function sid(tag: string): string {
-  return `unlock-${tag}-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6)}`
+  void tag
+  return `${Date.now()}${String(Math.floor(Math.random() * 9000) + 1000)}`
 }
 
+const API_BASE = process.env.E2E_API_BASE
+  ?? `http://127.0.0.1:${process.env.E2E_BACKEND_PORT ?? '19930'}`
+
 async function runOf(request: APIRequestContext, sessionId: string): Promise<{ runId?: string; error?: string }> {
-  const res = await request.get(
-    `http://127.0.0.1:${process.env.E2E_BACKEND_PORT ?? '19930'}/api/ai/runs/current?sessionId=${encodeURIComponent(sessionId)}`
+  void request
+  const current = await legacyCurrentRun(API_BASE, sessionId)
+  if (current.found && current.runId !== undefined && current.runId !== '') {
+    const detail = await rawEnvelope<{ snapshot?: { error?: string | null } }>(
+      API_BASE,
+      'GET',
+      `/api/ai/runs/${encodeURIComponent(current.runId)}`
+    )
+    return { runId: current.runId, error: String(detail.data?.snapshot?.error ?? '') }
+  }
+  // 终态后活动 run 已收起：按会话查轮次列表取最近一轮的错误摘要
+  const list = await rawEnvelope<{ items?: Array<{ runId?: string; sessionId?: string }> }>(
+    API_BASE,
+    'GET',
+    '/api/ai/runs?offset=0&limit=100'
   )
-  const json = (await res.json()) as { data?: { runId?: string } }
-  return json.data ?? {}
+  const mine = (list.data?.items ?? []).filter((item) => String(item.sessionId ?? '') === sessionId)
+  for (let index = mine.length - 1; index >= 0; index -= 1) {
+    const runId = String(mine[index].runId ?? '')
+    if (runId === '') continue
+    const detail = await rawEnvelope<{ exists?: boolean; snapshot?: { error?: string | null } }>(
+      API_BASE,
+      'GET',
+      `/api/ai/runs/${encodeURIComponent(runId)}`
+    )
+    if (detail.data?.exists) {
+      return { runId, error: String(detail.data.snapshot?.error ?? '') }
+    }
+  }
+  return {}
 }
 
 test.describe('@stub S 超时面（缩小阈值的独立档）', () => {
@@ -99,7 +130,7 @@ test.describe('@stub A 上传交接的无超时面', () => {
   /**
    * A-08 交接卡无超时：`frontend-tool-timeout` 压到 4s 后静置 12s（3× 上限），
    * 交接卡仍可继续（`ui_request_upload` 是"等人"类工具，产品明确不套该超时）。
-   * 静置期间不得出现任何"已超时"文案，`/runs/current` 仍 reported awaitingExternal。
+   * 静置期间不得出现任何"已超时"文案，会话 Snapshot 投影仍 reported awaitingExternal。
    */
   test('E2E-A08 交接卡无超时：超过 frontend-tool-timeout 三倍仍可继续，无超时文案', async ({ page, request }) => {
     const taskId = await createImportTaskAtStep(request, 'UPLOAD')
@@ -113,12 +144,9 @@ test.describe('@stub A 上传交接的无超时面', () => {
     expect(panelText).not.toMatch(/超时|timeout/i)
 
     const sessionId = await pageSessionId(page)
-    // /api/ai/runs/current 属于对话数据面，必须带身份头（裸 request.get 会 400 → data=undefined）。
-    const current = await api.get<{ awaitingExternal?: boolean }>(
-      request,
-      `/api/ai/runs/current?sessionId=${encodeURIComponent(sessionId)}`
-    )
-    expect(current.awaitingExternal ?? false).toBe(true)
+    // 会话 Snapshot + pending 详情（runCurrent 适配投影）：等待外部交接时仍 awaitingExternal=true
+    const current = await legacyCurrentRun(API_BASE, sessionId)
+    expect(current.awaitingExternal).toBe(true)
 
     // 仍可收口（不是只能等超时的死卡）
     await page.locator('[data-testid="upload-handoff-cancel"]').click()

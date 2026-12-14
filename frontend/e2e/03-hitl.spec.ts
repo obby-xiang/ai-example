@@ -9,6 +9,7 @@ import {
   api,
   createPublishableImportTask,
   openPath,
+  runCurrent,
   sendMessage,
   sessionId,
   until,
@@ -68,14 +69,11 @@ test.describe('@stub H HITL 确认门', () => {
     await expect(page.locator('[data-testid="gate-ack-hint"]')).toBeVisible()
     await expect(approve).toBeDisabled()
 
-    // 三通道同源之一：后端快照里的 irreversible 必须为 true
+    // 三通道同源之一：会话快照待决卡 + pending 详情里的 irreversible 必须为 true
     const sid = await sessionId(page)
-    const current = await api.get<{ found: boolean; pendingEntries?: Array<{ irreversible?: boolean }> }>(
-      request,
-      `/api/ai/runs/current?sessionId=${encodeURIComponent(sid)}`
-    )
+    const current = await runCurrent(request, sid)
     expect(current.found).toBe(true)
-    expect(current.pendingEntries?.some((entry) => entry.irreversible === true)).toBe(true)
+    expect(current.pendingEntries.some((entry) => entry.irreversible === true)).toBe(true)
 
     // ② 真鼠标勾选：批准可用
     await ack.click()

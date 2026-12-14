@@ -104,46 +104,37 @@ const SELF_CHECK = flag('self-check')
 const VIOLATE_FORM_KEYS = flag('violate-form-keys')
 const VIOLATE_FORM_TYPE = flag('violate-form-type')
 
-// ── 生成式表单白名单：以下 8 组常量 + 5 项上限是产品事实源的【桩内副本】───────────
-// 事实源：backend/src/main/java/com/example/configmgr/ai/form/GenerativeFormRules.java
-//   （常量见该类 :57-115；上限 MAX_FIELDS/MAX_OPTIONS/MAX_TITLE_CHARS/MAX_LABEL_CHARS/
-//     MAX_KEY_CHARS/MAX_OPTION_TEXT_CHARS/MAX_PLACEHOLDER_CHARS/MAX_FORM_CHARS）
-// 副本清单（8 组常量）：FIELD_TYPES / SCENARIOS / FORM_ATTRIBUTES / FIELD_ATTRIBUTES /
-//   OPTION_ATTRIBUTES / PLACEHOLDER_TYPES / FORBIDDEN_KEYS / KEY_PATTERN
-// 副本清单（5 项上限）：MAX_TITLE_CHARS=100 / MAX_OPTIONS=50 / MAX_OPTION_TEXT_CHARS=100（且选项值不得重复）
-//   / MAX_PLACEHOLDER_CHARS=100 / MAX_FORM_CHARS=8000（form 序列化长度）
-// T4-5（M2 排期条目 16 子项，2026-10-09 落地，裁决 5）：`--self-check` 的自检③已改为**读事实源
-//   逐值对账**上面这 8 组常量 + 5 项上限 + 原型三键（不新增端点、不新增生成步骤）——产品侧收紧/
-//   改动白名单而桩未同步时自检即红、e2e job 即红，不再有"副本自证仍绿"的漂移窗口。
-// 残留观察项（见 M2-T4 施工报告 §观察项）：③-b 模板校验里的 fields 数量上限（1..20）与 label
-//   长度上限（100）仍是**行内字面量**，未纳入本次逐值对账集合。
+// ── 生成式表单白名单：固定配置选择 schema 的【桩内副本】────────────────────────
+// 事实源：
+//   - backend/src/main/java/com/example/configmgr/ai/form/GenerativeFormRules.java（白名单与上限）
+//   - backend/src/main/java/com/example/configmgr/ai/form/FormPurposes.java（唯一 purpose）
+//   - frontend/src/types/form-schema.ts（共享渲染字段类型 / KEY_PATTERN / 危险键 / 选择卡契约）
+// 固定 schema（产品有意收窄，不回扩通用表单）：
+//   purpose=SELECT_DEFINITIONS，fields 恰一字段 defCodes/multi_select/required=true，
+//   options 为完整目录（value/label），可选 defaultValue 为其去重子集。
+// `--self-check` ③ 读取上述事实源逐值对账；缺常量或口径漂移即红。
 const FORBIDDEN_KEYS = ['__proto__', 'constructor', 'prototype']
-const FIELD_TYPES = ['text', 'number', 'boolean', 'date', 'enum', 'multi_select']
-const SCENARIOS = ['FILTER', 'CLARIFY']
-// 2026-10-28（677e06f 验收返修）：产品白名单新增 `purpose`（缺省 GENERAL_CLARIFY，见
-// GenerativeFormRules#FORM_ATTRIBUTES / DEFAULT_PURPOSE）。缺省值由后端补齐，桩只做入参白名单校验，
-// 故此处只需同步名单；不同步时 `--self-check` ③ 会红（e2e job 在起服务前即失败）。
-const FORM_ATTRIBUTES = ['scenario', 'purpose', 'title', 'fields']
-// 联动三原语与文本修饰由既有 GF 路由使用；optionsFrom/defaultFrom 方言已随通用选项源删除。
-// 未同步时 `--self-check` ③ 会红（事实源对账），这正是漂移窗口的告警位。
-const FIELD_ATTRIBUTES = ['key', 'label', 'type', 'required', 'defaultValue', 'options', 'placeholder',
-  'variant', 'minLength', 'maxLength', 'format', 'min', 'max', 'step', 'integer', 'minItems', 'maxItems',
-  'visibleWhen', 'requiredWhen', 'disabledWhen']
+const FIELD_TYPES = ['text', 'enum', 'multi_select']
+const SELECTION_PURPOSE = 'SELECT_DEFINITIONS'
+const SELECTION_FIELD_KEY = 'defCodes'
+const SELECTION_FIELD_TYPE = 'multi_select'
+const SELECTION_DISPLAY_SNAPSHOT_KEY = 'definitionDisplaySnapshot'
+const FORM_ATTRIBUTES = ['purpose', 'title', 'fields']
+const FIELD_ATTRIBUTES = ['key', 'label', 'type', 'required', 'defaultValue', 'options']
 const OPTION_ATTRIBUTES = ['value', 'label']
-const PLACEHOLDER_TYPES = ['text', 'number', 'date']
-const OPTION_TYPES = ['enum', 'multi_select']
-const CONDITION_OPS = ['eq', 'in', 'notIn', 'empty', 'notEmpty', 'between']
-const CONDITION_ATTRIBUTES = ['key', 'op', 'value', 'values']
-const VARIANT_TYPES = ['text']
-const TEXT_FORMATS = ['email', 'tel', 'url', 'idcard']
 const KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]{0,39}$/
 
 const MAX_TITLE_CHARS = 100
-const MAX_OPTIONS = 50
+const MAX_LABEL_CHARS = 100
 const MAX_OPTION_TEXT_CHARS = 100
-const MAX_PLACEHOLDER_CHARS = 100
-const MAX_FORM_CHARS = 8000
-const MAX_LINKAGE_DEPTH = 2
+const MAX_FORM_CHARS = 1048576
+const MAX_RESULT_CHARS = 8000
+const MAX_SNAPSHOT_ROWS = 1000
+const MAX_SNAPSHOT_CHARS = 1048576
+const FIXTURE_SELECTION_OPTIONS = [
+  { value: 'CURRENCY', label: '货币' },
+  { value: 'DOC_TYPE', label: '单据类型' }
+]
 
 // ── 路由表 ─────────────────────────────────────────────────────────────────
 
@@ -152,6 +143,199 @@ function loadRoutes(file) {
   const parsed = JSON.parse(raw)
   if (!parsed || typeof parsed !== 'object') throw new Error('路由表不是 JSON 对象')
   return parsed
+}
+
+/** 当前唯一合法的配置选择表单（白名单常量集中在此构造，供 createEntryForm 与自检正例共用）。 */
+function selectionForm(options = FIXTURE_SELECTION_OPTIONS, title = null) {
+  const form = { purpose: SELECTION_PURPOSE }
+  if (typeof title === 'string' && title.trim() !== '') {
+    form.title = title.slice(0, MAX_TITLE_CHARS)
+  }
+  form.fields = [{
+    key: SELECTION_FIELD_KEY,
+    label: '配置项',
+    type: SELECTION_FIELD_TYPE,
+    required: true,
+    options: options.map((option) => ({ ...option }))
+  }]
+  return form
+}
+
+/** 固定选择 schema 的完整校验（与 GenerativeFormRules 同口径；返回问题清单）。 */
+function selectionFormIssues(form) {
+  const issues = []
+  if (!form || typeof form !== 'object' || Array.isArray(form)) {
+    return ['form 必须是对象']
+  }
+  for (const name of Object.keys(form)) {
+    if (!FORM_ATTRIBUTES.includes(name)) issues.push(`form 含白名单外属性 ${name}`)
+  }
+  if (form.purpose !== SELECTION_PURPOSE) issues.push(`purpose=${form.purpose} 必须为 ${SELECTION_PURPOSE}`)
+  if (form.title !== undefined) {
+    if (typeof form.title !== 'string') issues.push('title 必须是文本')
+    else if (form.title.length > MAX_TITLE_CHARS) issues.push(`title 过长（>${MAX_TITLE_CHARS} 字符）`)
+  }
+  const formChars = JSON.stringify(form).length
+  if (formChars > MAX_FORM_CHARS) issues.push(`form 序列化 ${formChars} 字符，超过上限 ${MAX_FORM_CHARS}`)
+  if (!Array.isArray(form.fields)) {
+    issues.push('fields 必须是数组')
+    return issues
+  }
+  if (form.fields.length !== 1) issues.push(`fields 必须恰好 1 个字段（实得 ${form.fields.length}）`)
+  for (const field of form.fields) {
+    if (!field || typeof field !== 'object' || Array.isArray(field)) {
+      issues.push('字段必须是对象')
+      continue
+    }
+    for (const name of Object.keys(field)) {
+      if (!FIELD_ATTRIBUTES.includes(name)) issues.push(`字段含白名单外属性 ${name}`)
+    }
+    if (typeof field.key !== 'string' || !KEY_PATTERN.test(field.key)) issues.push(`字段 key 不合法：${field.key}`)
+    if (FORBIDDEN_KEYS.includes(field.key)) issues.push(`字段 key ${field.key} 是原型污染键`)
+    if (field.key !== SELECTION_FIELD_KEY) issues.push(`字段 key 必须为 ${SELECTION_FIELD_KEY}（实得 ${field.key}）`)
+    if (typeof field.label !== 'string' || field.label.trim() === '') {
+      issues.push('字段 label 必填且不得为空')
+    } else if (field.label.length > MAX_LABEL_CHARS) {
+      issues.push(`字段 label 过长（>${MAX_LABEL_CHARS} 字符）`)
+    }
+    if (field.type !== SELECTION_FIELD_TYPE) {
+      issues.push(`字段 type 必须为 ${SELECTION_FIELD_TYPE}（实得 ${field.type}）`)
+    }
+    if (field.required !== true) issues.push('字段 required 必须为 true')
+    const optionValues = new Set()
+    if (!Array.isArray(field.options) || field.options.length === 0) {
+      issues.push('字段 options 必填且非空')
+    } else {
+      for (const option of field.options) {
+        if (!option || typeof option !== 'object' || Array.isArray(option)) {
+          issues.push('选项必须是对象形态')
+          continue
+        }
+        for (const name of Object.keys(option)) {
+          if (!OPTION_ATTRIBUTES.includes(name)) issues.push(`选项含白名单外属性 ${name}`)
+        }
+        const value = typeof option.value === 'string' ? option.value : ''
+        if (value.trim() === '') {
+          issues.push('选项 value 必填且不得为空')
+        } else {
+          if (value.length > MAX_OPTION_TEXT_CHARS) {
+            issues.push(`选项 value 过长（>${MAX_OPTION_TEXT_CHARS} 字符）`)
+          }
+          if (optionValues.has(value)) issues.push(`选项 value 重复：${value}`)
+          optionValues.add(value)
+        }
+        if (option.label !== undefined
+          && (typeof option.label !== 'string' || option.label.length > MAX_OPTION_TEXT_CHARS)) {
+          issues.push('选项 label 非文本或过长')
+        }
+      }
+    }
+    if (field.defaultValue !== undefined) {
+      if (!Array.isArray(field.defaultValue)) {
+        issues.push('defaultValue 必须是数组')
+      } else {
+        const seen = new Set()
+        for (const item of field.defaultValue) {
+          if (typeof item !== 'string' || item.trim() === '') {
+            issues.push('defaultValue 每项必须是非空文本')
+            continue
+          }
+          if (seen.has(item)) issues.push(`defaultValue 不得重复：${item}`)
+          seen.add(item)
+          if (!optionValues.has(item)) issues.push(`defaultValue 含不在选项内的值：${item}`)
+        }
+      }
+    }
+  }
+  return issues
+}
+
+/**
+ * 选择表单实际提交值（`driveCreateEntryForm` 与自检共用同一构造）：
+ * 选一个合法 defCode，并附带覆盖全部 options 的 definitionDisplaySnapshot。
+ */
+function selectionSubmissionFor(form, preferredCode = null) {
+  const field = Array.isArray(form?.fields) ? form.fields[0] : null
+  const options = Array.isArray(field?.options) ? field.options : []
+  const values = options.map((option) => String(option?.value ?? '')).filter((value) => value.length > 0)
+  if (values.length === 0) {
+    throw new Error('selection form has no non-empty options')
+  }
+  const selected = typeof preferredCode === 'string' && values.includes(preferredCode)
+    ? preferredCode : values[0]
+  const definitionDisplaySnapshot = options.map((option) => {
+    const code = String(option.value)
+    const label = typeof option.label === 'string' && option.label.trim() !== '' ? option.label : code
+    return { code, name: label, level: 'L1', description: label, selected: code === selected }
+  })
+  return { defCodes: [selected], definitionDisplaySnapshot }
+}
+
+/** 固定选择回灌结果校验（与 GenerativeFormRules.resultIssues 同口径，供实际提交值自证）。 */
+function selectionResultIssues(form, result) {
+  const issues = []
+  if (!result || typeof result !== 'object' || Array.isArray(result)) return ['回灌结果必须是 JSON 对象']
+  for (const name of Object.keys(result)) {
+    if (name !== SELECTION_FIELD_KEY && name !== SELECTION_DISPLAY_SNAPSHOT_KEY) issues.push(`未知字段：${name}`)
+  }
+  const field = Array.isArray(form?.fields) ? form.fields[0] : null
+  const optionValues = new Set((Array.isArray(field?.options) ? field.options : [])
+    .map((option) => option?.value).filter((value) => typeof value === 'string' && value.trim() !== ''))
+  const defCodes = result[SELECTION_FIELD_KEY]
+  if (!Array.isArray(defCodes)) {
+    issues.push('defCodes 必须是数组')
+  } else if (defCodes.length === 0) {
+    issues.push('defCodes 至少选择 1 项')
+  } else {
+    const seen = new Set()
+    for (const item of defCodes) {
+      if (typeof item !== 'string' || item.trim() === '') issues.push('defCodes 每项必须是非空文本')
+      else {
+        if (seen.has(item)) issues.push(`defCodes 不得重复：${item}`)
+        seen.add(item)
+        if (!optionValues.has(item)) issues.push(`defCodes 含不在选项内的值：${item}`)
+      }
+    }
+  }
+  const ordinary = { ...result }
+  delete ordinary[SELECTION_DISPLAY_SNAPSHOT_KEY]
+  if (JSON.stringify(ordinary).length > MAX_RESULT_CHARS) issues.push(`普通回灌过大（>${MAX_RESULT_CHARS}）`)
+  const snapshot = result[SELECTION_DISPLAY_SNAPSHOT_KEY]
+  if (!Array.isArray(snapshot)) {
+    issues.push(`${SELECTION_DISPLAY_SNAPSHOT_KEY} 必填且必须是数组`)
+  } else {
+    if (snapshot.length > MAX_SNAPSHOT_ROWS) issues.push(`快照行数超过 ${MAX_SNAPSHOT_ROWS}`)
+    if (JSON.stringify(snapshot).length > MAX_SNAPSHOT_CHARS) issues.push(`快照过大（>${MAX_SNAPSHOT_CHARS}）`)
+    const seenCodes = new Set()
+    const selectedCodes = new Set()
+    for (const row of snapshot) {
+      if (!row || typeof row !== 'object' || Array.isArray(row)
+        || Object.keys(row).length !== 5 || !Object.hasOwn(row, 'code') || !Object.hasOwn(row, 'name')
+        || !Object.hasOwn(row, 'level') || !Object.hasOwn(row, 'description')
+        || !Object.hasOwn(row, 'selected') || typeof row.selected !== 'boolean') {
+        issues.push('快照每行必须恰含 code/name/level/description/selected 五字段且 selected 为布尔')
+        continue
+      }
+      if (typeof row.code !== 'string' || row.code.length === 0 || row.code.length > 64) issues.push('快照 code 非法')
+      if (typeof row.name !== 'string' || row.name.length > 128) issues.push('快照 name 非法')
+      if (typeof row.level !== 'string' || row.level.length === 0 || row.level.length > 16) issues.push('快照 level 非法')
+      if (typeof row.description !== 'string' || row.description.length > 512) issues.push('快照 description 非法')
+      if (typeof row.code === 'string') {
+        if (seenCodes.has(row.code)) issues.push(`快照 code 重复：${row.code}`)
+        seenCodes.add(row.code)
+        if (!optionValues.has(row.code)) issues.push(`快照 code 不在选项内：${row.code}`)
+        if (row.selected) selectedCodes.add(row.code)
+      }
+    }
+    if (seenCodes.size !== optionValues.size || [...optionValues].some((code) => !seenCodes.has(code))) {
+      issues.push('快照必须覆盖当次 options 的全量行')
+    }
+    const selectedDefs = new Set(Array.isArray(defCodes) ? defCodes.filter((item) => typeof item === 'string') : [])
+    if (selectedCodes.size !== selectedDefs.size || [...selectedDefs].some((code) => !selectedCodes.has(code))) {
+      issues.push('快照 selected=true 项必须与 defCodes 精确一致')
+    }
+  }
+  return issues
 }
 
 /** 深度扫描敏感/危险键（撤销原型污染的入口，路由表里出现即视为缺陷）。 */
@@ -167,7 +351,7 @@ function forbiddenKeyPaths(value, trail = '$', out = []) {
 /**
  * 违规模式（默认关闭）：故意把合法桩改成"坏桩"，用于归因链路验证与 GF6 用例。
  * 两种形态刻意对应两条不同的产品侧分支：
- *   - `--violate-form-keys`：FILTER 模板缺字段（schema 漂移）→ 脚本记 SKIP。**全局生效**（S7 缺陷注入口径不变）。
+ *   - `--violate-form-keys`：GF-FILTER 选择表单缺 options（schema 漂移）→ 脚本记 SKIP。**全局生效**（S7 缺陷注入口径不变）。
  *   - `--violate-form-type`：字段类型越白名单（html）→ 产品入参闸门拒绝（REJECTED_ARGUMENTS）。
  *     **请求级生效**（T4-4 裁决 4）：违规注入只在"提示词本身要求违规"的用例路径上触发（见
  *     {@link VIOLATION_REQUEST_MARKER}），不连带污染 GF1/GF3/GF4 —— 它们与 GF6 共用 GF-FILTER
@@ -178,10 +362,10 @@ function applyViolation(routes) {
   const applied = []
   for (const route of routes.routes || []) {
     if (route.id !== 'GF-FILTER') continue
-    const fields = route.arguments?.form?.fields
-    if (!Array.isArray(fields)) continue
-    route.arguments.form.fields = fields.filter((f) => f.key === 'keyword' || f.key === 'scope')
-    applied.push('violate-form-keys：GF-FILTER 丢弃 minRows/effectiveDate/amount')
+    const field = route.arguments?.form?.fields?.[0]
+    if (!field) continue
+    delete field.options
+    applied.push('violate-form-keys：GF-FILTER 选择字段缺少 options')
   }
   return applied
 }
@@ -200,10 +384,10 @@ function applyRequestViolation(decision, body) {
     (m) => m?.role === 'user' && VIOLATION_REQUEST_MARKER.test(textOf(m) || '')
   )
   if (!asked) return null
-  const target = (decision.args?.form?.fields || []).find((f) => f.key === 'scope')
+  const target = (decision.args?.form?.fields || []).find((f) => f.key === SELECTION_FIELD_KEY)
   if (!target) return null
   target.type = 'html'
-  return 'violate-form-type（请求级）：GF-FILTER 的 scope 字段类型改为 html（越白名单）'
+  return `violate-form-type（请求级）：GF-FILTER 的 ${SELECTION_FIELD_KEY} 字段类型改为 html（越白名单）`
 }
 
 // ── usage 形状（上下文统计与压缩专项 §5.8：E2E-CTX-1..4 的确定性底座）──────────
@@ -582,8 +766,11 @@ const OVERFLOW_BODY = {
   }
 }
 
-/** 摘要请求识别（`RollingSummarizer` 的两段固定指令头；与产品提示词同源，不猜调用方身份）。 */
-const SUMMARY_REQUEST = /You (summarize an AI assistant conversation|merge partial summaries of one AI assistant conversation)/
+/**
+ * 摘要请求识别（`ContextSummaryClient` 的五段摘要指令：摘要材料标记 + 有序五段段名；
+ * 与产品提示词同源，不猜调用方身份）。
+ */
+const SUMMARY_REQUEST = /本次新增非 reasoning 材料：[\s\S]*目标与约束[\s\S]*已完成动作[\s\S]*未完成[\s\S]*关键事实与数字[\s\S]*下一步建议/
 
 /** `summary-500` 的 arm 状态：mark 命中后，**下一条**摘要请求 500 并解除（一次性，可重 arm）。 */
 const summaryFault = { armedUntilMs: 0 }
@@ -744,10 +931,9 @@ function echoText(messages) {
  * 续轮要「复述**本轮全部**工具结果」的路由（2026-10-31，GF2 收尾）。
  *
  * 真实模型在同一轮里收到多个工具结果时会一起复述；桩的默认策略仍是只回显**最后一个**（{@link echoText}）。
- * GF2 现场恰恰是两个结果同批进模型：`generative_form`（CLARIFY）回灌成功 + 宿主条件表取消
- * （`host-cond-form-*`，`FRONTEND_CANCELLED`）—— 只回显最后一个就把 CLARIFY 的回填值从助手文本里
- * 彻底抹掉，`Gf-Assert-Echo` 无值可断言。故只对这些**路由**的轮次逐条复述（按本提示词的轮次台账
- * `bucket.used` 判定，见 {@link decide}），其余路由的续轮文本逐字节不变。
+ * GF2 续轮可能出现多个工具结果同批进模型（回灌成功 + 同轮其它已结算结果）—— 只回显最后一个会把
+ * 回填值从助手文本里彻底抹掉，`Gf-Assert-Echo` 无值可断言。故只对这些**路由**的轮次逐条复述（按本
+ * 提示词的轮次台账 `bucket.used` 判定，见 {@link decide}），其余路由的续轮文本逐字节不变。
  */
 const ECHO_ALL_ROUND_ROUTES = new Set(['GF-CLARIFY'])
 
@@ -1346,7 +1532,7 @@ function timelineNonprefixDecision(body) {
   return { kind: 'text', text: CLOSING_TEXT, reason: 'timeline-nonprefix 工具结果序列不符（退化为文本）' }
 }
 
-const CREATE_ENTRY_MARKER = /\bcreate-entry=(export-defcodes|import-defcodes|import-conditions|select-definitions|bound-task|unrelated|approved-chain|multi-park)\b/
+const CREATE_ENTRY_MARKER = /\bcreate-entry=(export-defcodes|import-defcodes|import-conditions|select-definitions|definitions-source|bound-task|unrelated|approved-chain|multi-park)\b/
 const CREATE_ENTRY_PREFIX_TEXT = '我需要先确认一些信息才能创建导出任务。'
 const CREATE_ENTRY_SUFFIX_TEXT = '仍需先确认配置项。'
 const CREATE_ENTRY_FINAL_TEXT = '创建流程已按确认结果收尾。'
@@ -1357,16 +1543,11 @@ const MULTI_PARK_EXPORT_TEXT = '第四段收尾：等待导出确认。'
 const createEntryRequestCounts = new Map()
 
 function createEntryForm(variant) {
-  if (variant === 'select-definitions' || variant === 'bound-task') {
-    return { purpose: 'SELECT_DEFINITIONS', scenario: 'CLARIFY', fields: [
-      { key: 'chosen', label: '配置项', type: 'multi_select', required: true,
-        options: [{ value: 'CURRENCY', label: '货币' }] }
-    ] }
-  }
-  const key = variant === 'import-conditions' ? 'conditions' : variant === 'unrelated' ? 'note' : 'defCodes'
-  return { purpose: 'GENERAL_CLARIFY', scenario: 'CLARIFY',
-    title: variant === 'unrelated' ? '选择配置项和筛选条件' : undefined,
-    fields: [{ key, label: variant === 'unrelated' ? '配置项条件' : '值', type: 'text', required: true }] }
+  const title = variant === 'unrelated' ? '选择配置项' : null
+  const options = variant === 'import-conditions'
+    ? [{ value: 'CURRENCY', label: '货币' }]
+    : FIXTURE_SELECTION_OPTIONS
+  return selectionForm(options, title)
 }
 
 function createEntryDecision(body) {
@@ -1908,12 +2089,15 @@ function startServer() {
 
 // ── 自检（--self-check：契约校验 + 收敛自证，不启动服务） ─────────────────────
 
-// ── 产品事实源逐值对账（T4-5 裁决 5：自检期读 GenerativeFormRules.java，不新增端点/生成步骤） ──
-//   事实源 = 后端白名单规则本体；本步读它的常量声明，对桩内 8 组常量 + 5 项上限 + 原型三键逐值比对，
-//   使"产品侧收紧白名单而桩自检仍绿"的漂移窗口关闭（对账红 → 自检红 → e2e job 红，不再静默）。
-//   依赖面：对 Java 源**文本格式**（常量声明的书写形态）有依赖 —— 采用宽松解析，解析失败即红并打印原文位置。
+// ── 产品事实源逐值对账（自检期读 GenerativeFormRules / FormPurposes / form-schema.ts） ──
+//   事实源 = 当前固定配置选择 schema：白名单属性、上限、唯一 purpose/字段键/字段类型、
+//   前端共享渲染字段类型 / KEY_PATTERN / 原型污染键。逐值比对，缺声明或漂移即红。
 const FORM_RULES_REL = 'backend/src/main/java/com/example/configmgr/ai/form/GenerativeFormRules.java'
 const FORM_RULES_PATH = path.resolve(HERE, '..', '..', FORM_RULES_REL)
+const FORM_PURPOSES_REL = 'backend/src/main/java/com/example/configmgr/ai/form/FormPurposes.java'
+const FORM_PURPOSES_PATH = path.resolve(HERE, '..', '..', FORM_PURPOSES_REL)
+const FORM_SCHEMA_TS_REL = 'frontend/src/types/form-schema.ts'
+const FORM_SCHEMA_TS_PATH = path.resolve(HERE, '..', '..', FORM_SCHEMA_TS_REL)
 
 /** Java 源里 `NAME = Set.of(…)` / `List.of(…)` 的字面量清单；解析失败返回 null。 */
 function javaStringList(src, name) {
@@ -1921,60 +2105,106 @@ function javaStringList(src, name) {
   return m ? [...m[1].matchAll(/"([^"]*)"/g)].map((x) => x[1]) : null
 }
 
-/** Java 源里 `NAME = 数字;` 的取值；解析失败返回 null。 */
-function javaInt(src, name) {
-  const m = new RegExp(`\\b${name}\\s*=\\s*(\\d+)\\s*;`).exec(src)
-  return m ? Number(m[1]) : null
+/** Java 源里 `NAME = "…";` 的字符串常量；解析失败返回 null。 */
+function javaStringConst(src, name) {
+  const m = new RegExp(`\\b${name}\\s*=\\s*"([^"]*)"`).exec(src)
+  return m ? m[1] : null
 }
 
-/** Java 源里 `NAME = Pattern.compile("…")` 的正则源串；解析失败返回 null。 */
-function javaPatternSource(src, name) {
-  const m = new RegExp(`\\b${name}\\s*=\\s*Pattern\\.compile\\("([^"]*)"\\)`).exec(src)
-  return m ? m[1].replace(/\\\\/g, '\\') : null
+/** Java 源里 `NAME = 数字;` 的取值（支持下划线分隔）；解析失败返回 null。 */
+function javaInt(src, name) {
+  const m = new RegExp(`\\b${name}\\s*=\\s*([0-9_]+)\\s*;`).exec(src)
+  return m ? Number(m[1].replaceAll('_', '')) : null
+}
+
+/** TS 源里 `const NAME = '…'` 的字符串常量；解析失败返回 null。 */
+function tsStringConst(src, name) {
+  const m = new RegExp(`\\bconst\\s+${name}\\s*=\\s*'([^']*)'`).exec(src)
+  return m ? m[1] : null
+}
+
+/** TS 源里 `const NAME = new Set([...])` 的字符串集合；解析失败返回 null。 */
+function tsStringSet(src, name) {
+  const m = new RegExp(`\\bconst\\s+${name}\\s*=\\s*new Set\\(\\[([^\\]]*)\\]\\)`).exec(src)
+  return m ? [...m[1].matchAll(/'([^']*)'/g)].map((x) => x[1]) : null
+}
+
+/** TS 源里 `type Name = 'a' | 'b'` 的字符串联合；解析失败返回 null。 */
+function tsStringUnion(src, name) {
+  const m = new RegExp(`\\btype\\s+${name}\\s*=\\s*([^\\n;]+)`).exec(src)
+  return m ? [...m[1].matchAll(/'([^']*)'/g)].map((x) => x[1]) : null
+}
+
+/** TS 源里 `const NAME = /…/` 的正则源串；解析失败返回 null。 */
+function tsPatternSource(src, name) {
+  const m = new RegExp(`\\bconst\\s+${name}\\s*=\\s*/([^\\n/]+)/`).exec(src)
+  return m ? m[1] : null
 }
 
 const sortedJoin = (values) => [...values].sort().join('|')
 
-function checkConstantsAgainstSource(src, bad) {
-  const lists = [
-    ['FIELD_TYPES', FIELD_TYPES],
-    ['SCENARIOS', SCENARIOS],
-    ['FORM_ATTRIBUTES', FORM_ATTRIBUTES],
-    ['FIELD_ATTRIBUTES', FIELD_ATTRIBUTES],
-    ['OPTION_ATTRIBUTES', OPTION_ATTRIBUTES],
-    ['PLACEHOLDER_TYPES', PLACEHOLDER_TYPES],
-    ['OPTION_TYPES', OPTION_TYPES],
-    ['CONDITION_OPS', CONDITION_OPS],
-    ['CONDITION_ATTRIBUTES', CONDITION_ATTRIBUTES],
-    ['VARIANT_TYPES', VARIANT_TYPES],
-    ['TEXT_FORMATS', TEXT_FORMATS],
-    ['FORBIDDEN_FIELD_KEYS', FORBIDDEN_KEYS]
-  ]
-  for (const [javaName, local] of lists) {
-    const fromSource = javaStringList(src, javaName)
-    if (fromSource === null) {
-      bad(`事实源未解析到常量 ${javaName}（宽松解析失败：${FORM_RULES_REL} 的声明形态已变，需人工核对并同步本解析器）`)
-    } else if (sortedJoin(fromSource) !== sortedJoin(local)) {
-      bad(`常量 ${javaName} 与事实源不一致：桩 [${[...local].sort().join(', ')}] vs 事实源 [${fromSource.sort().join(', ')}]`)
-    }
+function checkStringList(label, local, source, bad, sourceRel) {
+  if (source === null) {
+    bad(`事实源未解析到常量 ${label}（宽松解析失败：${sourceRel} 的声明形态已变，需人工核对并同步本解析器）`)
+  } else if (sortedJoin(source) !== sortedJoin(local)) {
+    bad(`常量 ${label} 与事实源不一致：桩 [${[...local].sort().join(', ')}] vs 事实源 [${source.sort().join(', ')}]`)
   }
-  const sourcePattern = javaPatternSource(src, 'KEY_PATTERN')
-  if (sourcePattern === null) bad('事实源未解析到 KEY_PATTERN（宽松解析失败）')
-  else if (sourcePattern !== KEY_PATTERN.source) {
-    bad(`KEY_PATTERN 与事实源不一致：桩 /${KEY_PATTERN.source}/ vs 事实源 /${sourcePattern}/`)
+}
+
+function checkStringConst(label, local, source, bad, sourceRel) {
+  if (source === null) {
+    bad(`事实源未解析到常量 ${label}（宽松解析失败：${sourceRel}）`)
+  } else if (source !== local) {
+    bad(`常量 ${label} 与事实源不一致：桩 ${JSON.stringify(local)} vs 事实源 ${JSON.stringify(source)}`)
   }
+}
+
+function checkConstantsAgainstSource(rulesSrc, purposesSrc, schemaSrc, bad) {
+  // 后端 GenerativeFormRules：白名单属性 + 固定选择契约常量 + 上限
+  checkStringList('FORM_ATTRIBUTES', FORM_ATTRIBUTES, javaStringList(rulesSrc, 'FORM_ATTRIBUTES'), bad, FORM_RULES_REL)
+  checkStringList('FIELD_ATTRIBUTES', FIELD_ATTRIBUTES, javaStringList(rulesSrc, 'FIELD_ATTRIBUTES'), bad, FORM_RULES_REL)
+  checkStringList('OPTION_ATTRIBUTES', OPTION_ATTRIBUTES, javaStringList(rulesSrc, 'OPTION_ATTRIBUTES'), bad, FORM_RULES_REL)
+  checkStringConst('DEF_CODES_KEY', SELECTION_FIELD_KEY, javaStringConst(rulesSrc, 'DEF_CODES_KEY'), bad, FORM_RULES_REL)
+  checkStringConst('DISPLAY_SNAPSHOT_KEY', SELECTION_DISPLAY_SNAPSHOT_KEY,
+    javaStringConst(rulesSrc, 'DISPLAY_SNAPSHOT_KEY'), bad, FORM_RULES_REL)
+  if (!/PURPOSE_SELECT_DEFINITIONS\s*=\s*FormPurposes\.SELECT_DEFINITIONS/.test(rulesSrc)) {
+    bad(`事实源未将 PURPOSE_SELECT_DEFINITIONS 绑定到 FormPurposes.SELECT_DEFINITIONS（${FORM_RULES_REL}）`)
+  }
+  checkStringConst('FormPurposes.SELECT_DEFINITIONS', SELECTION_PURPOSE,
+    javaStringConst(purposesSrc, 'SELECT_DEFINITIONS'), bad, FORM_PURPOSES_REL)
+  const fieldTypeMatch = /Strings\.CS\.equals\("([^"]+)",\s*type\.asText\(\)\)/.exec(rulesSrc)
+  checkStringConst('字段 type 白名单', SELECTION_FIELD_TYPE,
+    fieldTypeMatch ? fieldTypeMatch[1] : null, bad, FORM_RULES_REL)
   const limits = [
     ['MAX_TITLE_CHARS', MAX_TITLE_CHARS],
-    ['MAX_OPTIONS', MAX_OPTIONS],
+    ['MAX_LABEL_CHARS', MAX_LABEL_CHARS],
     ['MAX_OPTION_TEXT_CHARS', MAX_OPTION_TEXT_CHARS],
-    ['MAX_PLACEHOLDER_CHARS', MAX_PLACEHOLDER_CHARS],
     ['MAX_FORM_CHARS', MAX_FORM_CHARS],
-    ['MAX_LINKAGE_DEPTH', MAX_LINKAGE_DEPTH]
+    ['MAX_RESULT_CHARS', MAX_RESULT_CHARS],
+    ['MAX_SNAPSHOT_ROWS', MAX_SNAPSHOT_ROWS],
+    ['MAX_SNAPSHOT_CHARS', MAX_SNAPSHOT_CHARS]
   ]
   for (const [name, local] of limits) {
-    const value = javaInt(src, name)
-    if (value === null) bad(`事实源未解析到上限 ${name}（宽松解析失败）`)
+    const value = javaInt(rulesSrc, name)
+    if (value === null) bad(`事实源未解析到上限 ${name}（宽松解析失败：${FORM_RULES_REL}）`)
     else if (value !== local) bad(`上限 ${name} 与事实源不一致：桩 ${local} vs 事实源 ${value}`)
+  }
+  // 前端 form-schema.ts：共享渲染字段类型 / 白名单键 / 选择契约 / KEY_PATTERN / 原型污染键
+  checkStringList('FIELD_TYPES', FIELD_TYPES, tsStringUnion(schemaSrc, 'FormFieldType'), bad, FORM_SCHEMA_TS_REL)
+  checkStringList('FORM_KEYS', FORM_ATTRIBUTES, tsStringSet(schemaSrc, 'FORM_KEYS'), bad, FORM_SCHEMA_TS_REL)
+  checkStringList('FIELD_KEYS', FIELD_ATTRIBUTES, tsStringSet(schemaSrc, 'FIELD_KEYS'), bad, FORM_SCHEMA_TS_REL)
+  checkStringList('FORBIDDEN_FIELD_KEYS', FORBIDDEN_KEYS,
+    tsStringSet(schemaSrc, 'FORBIDDEN_FIELD_KEYS'), bad, FORM_SCHEMA_TS_REL)
+  checkStringConst('SELECTION_FORM_PURPOSE', SELECTION_PURPOSE,
+    tsStringConst(schemaSrc, 'SELECTION_FORM_PURPOSE'), bad, FORM_SCHEMA_TS_REL)
+  checkStringConst('SELECTION_FIELD_KEY', SELECTION_FIELD_KEY,
+    tsStringConst(schemaSrc, 'SELECTION_FIELD_KEY'), bad, FORM_SCHEMA_TS_REL)
+  checkStringConst('DEFINITION_DISPLAY_SNAPSHOT_KEY', SELECTION_DISPLAY_SNAPSHOT_KEY,
+    tsStringConst(schemaSrc, 'DEFINITION_DISPLAY_SNAPSHOT_KEY'), bad, FORM_SCHEMA_TS_REL)
+  const sourcePattern = tsPatternSource(schemaSrc, 'KEY_PATTERN')
+  if (sourcePattern === null) bad(`事实源未解析到 KEY_PATTERN（宽松解析失败：${FORM_SCHEMA_TS_REL}）`)
+  else if (sourcePattern !== KEY_PATTERN.source) {
+    bad(`KEY_PATTERN 与事实源不一致：桩 /${KEY_PATTERN.source}/ vs 事实源 /${sourcePattern}/`)
   }
 }
 
@@ -2022,23 +2252,27 @@ function selfCheck() {
   ok(`路由表结构自洽（${(ROUTES.routes || []).length} 条路由，均含非空 requiresTools）`)
 
   section()
-  // ③ 生成式表单白名单：先与产品事实源 GenerativeFormRules.java 逐值对账（T4-5 裁决 5），
-  //    再用对账过的常量校验路由表模板 —— 不再是"只核桩内副本"（那是产品侧收紧白名单时
-  //    自检仍绿的漂移窗口）。
+  // ③ 生成式表单白名单：读取当前产品事实源（固定选择 schema）逐值对账，
+  //    再用对账过的常量校验路由表模板。
   const rulesSrc = fs.existsSync(FORM_RULES_PATH) ? fs.readFileSync(FORM_RULES_PATH, 'utf8') : null
-  if (rulesSrc === null) {
-    bad(`产品事实源不可读：${FORM_RULES_REL}（自检已改为事实源对账，缺文件即红）`)
-  } else {
-    checkConstantsAgainstSource(rulesSrc, bad)
-    ok(`生成式表单白名单与产品事实源逐值对账通过（事实源：${FORM_RULES_REL}；13 组常量 + 6 项上限 + 原型三键）`)
+  const purposesSrc = fs.existsSync(FORM_PURPOSES_PATH) ? fs.readFileSync(FORM_PURPOSES_PATH, 'utf8') : null
+  const schemaSrc = fs.existsSync(FORM_SCHEMA_TS_PATH) ? fs.readFileSync(FORM_SCHEMA_TS_PATH, 'utf8') : null
+  if (rulesSrc === null) bad(`产品事实源不可读：${FORM_RULES_REL}（自检已改为事实源对账，缺文件即红）`)
+  if (purposesSrc === null) bad(`产品事实源不可读：${FORM_PURPOSES_REL}（自检已改为事实源对账，缺文件即红）`)
+  if (schemaSrc === null) bad(`产品事实源不可读：${FORM_SCHEMA_TS_REL}（自检已改为事实源对账，缺文件即红）`)
+  if (rulesSrc !== null && purposesSrc !== null && schemaSrc !== null) {
+    checkConstantsAgainstSource(rulesSrc, purposesSrc, schemaSrc, bad)
+    ok('生成式表单白名单与产品事实源逐值对账通过（GenerativeFormRules 属性/上限 + FormPurposes 唯一 purpose + form-schema.ts 共享类型/键/原型污染键）')
   }
-  // ③-b 路由表模板逐字段校验（用上面已对账过的常量）
+  // ③-b 路由表模板逐字段校验：固定选择 schema（路由表直接声明的实际路由）
   for (const route of (ROUTES.routes || []).filter((r) => r.tool === 'generative_form')) {
-    // 故意违规的模板（X-10 的表达式形态联动）：白名单校验对它**必须**判非法，
-    // 故跳过形状校验，改成断言"它确实带表达式的字符串条件"（否则这条注入面就成了空转）。
+    // 故意违规的模板：白名单校验对它**必须**判非法，同时保留"它确实带表达式字符串条件"的注入面断言。
     if (route.invalidByDesign) {
-      const expr = (route.arguments?.form?.fields || []).find((f) => typeof f.visibleWhen === 'string')
+      const form = route.arguments?.form
+      const expr = (form?.fields || []).find((f) => typeof f.visibleWhen === 'string')
       if (!expr) bad(`路由 ${route.id} 标了 invalidByDesign 却没有字符串形态的条件（注入面失效）`)
+      const issues = selectionFormIssues(form)
+      if (issues.length === 0) bad(`路由 ${route.id} 标了 invalidByDesign 却通过固定选择 schema 校验（注入面失效）`)
       continue
     }
     const form = route.arguments?.form
@@ -2047,90 +2281,9 @@ function selfCheck() {
       bad(`${at} 缺失`)
       continue
     }
-    for (const name of Object.keys(form)) if (!FORM_ATTRIBUTES.includes(name)) bad(`${at} 含白名单外属性 ${name}`)
-    if (!SCENARIOS.includes(form.scenario)) bad(`${at}.scenario=${form.scenario} 越白名单`)
-    if (form.title !== undefined) {
-      if (typeof form.title !== 'string') bad(`${at}.title 必须是文本`)
-      else if (form.title.length > MAX_TITLE_CHARS) bad(`${at}.title 过长（>${MAX_TITLE_CHARS} 字符）`)
-    }
-    // form 序列化上限（产品侧对入参原文 JsonNode.toString() 计数，与此处紧凑 JSON 同口径）
-    const formChars = JSON.stringify(form).length
-    if (formChars > MAX_FORM_CHARS) bad(`${at} 序列化 ${formChars} 字符，超过上限 ${MAX_FORM_CHARS}`)
-    const fields = Array.isArray(form.fields) ? form.fields : []
-    if (fields.length < 1 || fields.length > 20) bad(`${at}.fields 数量 ${fields.length} 越界（1..20）`)
-    const allKeys = new Set(fields.map((f) => f.key))
-    const seen = new Set()
-    for (const f of fields) {
-      for (const name of Object.keys(f)) if (!FIELD_ATTRIBUTES.includes(name)) bad(`${at} 字段 ${f.key} 含白名单外属性 ${name}`)
-      if (!KEY_PATTERN.test(f.key || '')) bad(`${at} 字段键 ${f.key} 不合法`)
-      if (FORBIDDEN_KEYS.includes(f.key)) bad(`${at} 字段键 ${f.key} 是原型污染键`)
-      if (seen.has(f.key)) bad(`${at} 字段键 ${f.key} 重复`)
-      seen.add(f.key)
-      if (!f.label || String(f.label).length > 100) bad(`${at} 字段 ${f.key} 的 label 缺失/过长`)
-      if (!FIELD_TYPES.includes(f.type)) bad(`${at} 字段 ${f.key} 类型 ${f.type} 越白名单`)
-      if ('required' in f && typeof f.required !== 'boolean') bad(`${at} 字段 ${f.key} 的 required 不是布尔`)
-      if (f.placeholder !== undefined) {
-        if (!PLACEHOLDER_TYPES.includes(f.type)) bad(`${at} 字段 ${f.key} 带了不该有的 placeholder`)
-        else if (typeof f.placeholder !== 'string' || f.placeholder.length > MAX_PLACEHOLDER_CHARS) {
-          bad(`${at} 字段 ${f.key} 的 placeholder 非文本或过长（>${MAX_PLACEHOLDER_CHARS} 字符）`)
-        }
-      }
-      if (f.type === 'enum' || f.type === 'multi_select') {
-        // 产品口径：枚举/多选必须带静态 options。
-        const hasOptions = Array.isArray(f.options) && f.options.length > 0
-        if (!hasOptions) bad(`${at} 字段 ${f.key} 缺 options（枚举型必须静态选项）`)
-        if (Array.isArray(f.options) && f.options.length > MAX_OPTIONS) {
-          bad(`${at} 字段 ${f.key} 的 options ${f.options.length} 项，超过上限 ${MAX_OPTIONS}`)
-        }
-        const optionSeen = new Set()
-        for (const o of f.options || []) {
-          if (!o || typeof o !== 'object' || Array.isArray(o)) bad(`${at} 字段 ${f.key} 的选项不是对象形态`)
-          else {
-            for (const name of Object.keys(o)) if (!OPTION_ATTRIBUTES.includes(name)) bad(`${at} 字段 ${f.key} 的选项含白名单外属性 ${name}`)
-            const value = typeof o.value === 'string' ? o.value : ''
-            if (!value) bad(`${at} 字段 ${f.key} 的选项 value 缺失或非文本`)
-            else {
-              if (value.length > MAX_OPTION_TEXT_CHARS) bad(`${at} 字段 ${f.key} 的选项 value 过长（>${MAX_OPTION_TEXT_CHARS} 字符）`)
-              if (optionSeen.has(value)) bad(`${at} 字段 ${f.key} 的选项 value "${value}" 重复`)
-              optionSeen.add(value)
-            }
-            if (o.label !== undefined && (typeof o.label !== 'string' || o.label.length > MAX_OPTION_TEXT_CHARS)) {
-              bad(`${at} 字段 ${f.key} 的选项 label 非文本或过长（>${MAX_OPTION_TEXT_CHARS} 字符）`)
-            }
-          }
-        }
-      } else if (f.options !== undefined) {
-        bad(`${at} 字段 ${f.key}（type=${f.type}）不该带 options`)
-      }
-      // 联动三原语（闭集 op，禁表达式；X-10/G-09/G-10 的底座）
-      for (const attr of ['visibleWhen', 'requiredWhen', 'disabledWhen']) {
-        if (f[attr] === undefined) continue
-        const c = f[attr]
-        if (!c || typeof c !== 'object' || Array.isArray(c)) {
-          bad(`${at} 字段 ${f.key} 的 ${attr} 不是对象形态（表达式字符串必须判非法）`)
-          continue
-        }
-        for (const name of Object.keys(c)) {
-          if (!CONDITION_ATTRIBUTES.includes(name)) bad(`${at} 字段 ${f.key} 的 ${attr} 含白名单外属性 ${name}`)
-        }
-        if (!CONDITION_OPS.includes(c.op)) bad(`${at} 字段 ${f.key} 的 ${attr}.op=${c.op} 越闭集`)
-        if (!allKeys.has(c.key)) bad(`${at} 字段 ${f.key} 的 ${attr}.key=${c.key} 未声明`)
-        if (c.key === f.key) bad(`${at} 字段 ${f.key} 的 ${attr} 自引用`)
-        if (c.op === 'eq' && c.value === undefined) bad(`${at} 字段 ${f.key} 的 ${attr} eq 缺 value`)
-        if (['in', 'notIn', 'between'].includes(c.op) && !Array.isArray(c.values)) {
-          bad(`${at} 字段 ${f.key} 的 ${attr} ${c.op} 缺 values 数组`)
-        }
-      }
-      // variant 只放开 text 的 longText（textarea 渲染 + 2000 字上限）
-      if (f.variant !== undefined && (!VARIANT_TYPES.includes(f.type) || f.variant !== 'longText')) {
-        bad(`${at} 字段 ${f.key} 的 variant=${f.variant} 越白名单`)
-      }
-      if (f.format !== undefined && !TEXT_FORMATS.includes(f.format)) {
-        bad(`${at} 字段 ${f.key} 的 format=${f.format} 不在命名枚举内（禁自带正则）`)
-      }
-    }
+    for (const issue of selectionFormIssues(form)) bad(`${at}：${issue}`)
   }
-  ok(`生成式表单模板逐字段校验通过（白名单形状取自事实源对账结果；含 6 项上限 + 联动三原语 + variant/format 闭集）`)
+  ok('固定选择表单模板逐字段校验通过（purpose/defCodes/multi_select/required/options/属性白名单/上限）')
 
   section()
   // ④ 收敛自证：逐路由跑"首轮→工具调用、续轮→文本"的模拟循环（长度递增形态）
@@ -2220,8 +2373,8 @@ function selfCheck() {
   ok('新用户轮自证通过（历史里的工具结果不被误判为续轮；新轮内的续轮仍只发文本）')
 
   section()
-  // ④d 续轮回显策略自证（2026-10-31）：ECHO_ALL_ROUND_ROUTES 里的路由（GF2 = CLARIFY 回灌 +
-  // 宿主条件表取消同批）续轮要复述**本轮全部**工具结果；其余路由的续轮文本仍只含最后一个结果。
+  // ④d 续轮回显策略自证（2026-10-31）：ECHO_ALL_ROUND_ROUTES 里的路由（GF2 续轮可能同批收到多个
+  // 工具结果）要复述**本轮全部**工具结果；其余路由的续轮文本仍只含最后一个结果。
   // 判据直接跑 decide()，不复制实现——策略漂移即红（与 ③/④/④c 同一口径）。
   const roundEnvelopes = [
     { id: 'c1', content: '<tool_result>{"ok":true,"message":"{\\"exportScope\\":\\"ALL\\",\\"includeInactive\\":true}"}</tool_result>' },
@@ -2633,33 +2786,109 @@ function selfCheck() {
     }
     ok(`context-overflow 错误体命中产品越窗措辞（事实源 ${overflowRel}：${markers.length} 个 marker）`)
   }
-  const summarizerRel = 'backend/src/main/java/com/example/configmgr/ai/context/RollingSummarizer.java'
-  const summarizerSrc = fs.existsSync(path.resolve(HERE, '..', '..', summarizerRel))
-    ? fs.readFileSync(path.resolve(HERE, '..', '..', summarizerRel), 'utf8') : null
-  if (summarizerSrc === null) bad(`摘要提示词事实源不可读：${summarizerRel}`)
-  else if (!SUMMARY_REQUEST.test(summarizerSrc)) bad('摘要请求识别式与产品提示词不同源（RollingSummarizer 的指令头已改）')
-  else ok('summary-500 的摘要请求识别式与产品提示词同源（RollingSummarizer 两段指令头）')
-
-  // ⑨-g GF 路由底座：六型 = 白名单全集；深联动确实超深
-  const sevenRoute = (ROUTES.routes || []).find((r) => r.id === 'GF-SEVEN-TYPES')
-  const sevenTypes = (sevenRoute?.arguments?.form?.fields || []).map((f) => f.type)
-  if (sortedJoin(sevenTypes) !== sortedJoin(FIELD_TYPES)) {
-    bad(`GF-SEVEN-TYPES 的字段类型 [${sevenTypes.join(',')}] 未覆盖白名单全集 [${FIELD_TYPES.join(',')}]`)
-  }
-  const deepRoute = (ROUTES.routes || []).find((r) => r.id === 'GF-DEEP-LINKAGE')
-  const deepFields = deepRoute?.arguments?.form?.fields || []
-  const chain = (key) => {
-    let depth = 0
-    let cur = deepFields.find((f) => f.key === key)
-    while (cur && cur.visibleWhen) {
-      depth++
-      cur = deepFields.find((f) => f.key === cur.visibleWhen.key)
+  const summaryRel = 'backend/src/main/java/com/example/configmgr/ai/context/ContextSummaryClient.java'
+  const summaryPath = path.resolve(HERE, '..', '..', summaryRel)
+  const summarySrc = fs.existsSync(summaryPath) ? fs.readFileSync(summaryPath, 'utf8') : null
+  if (summarySrc === null) {
+    bad(`摘要提示词事实源不可读：${summaryRel}`)
+  } else {
+    const markerMatch = /content\.append\("([^"]*非 reasoning[^"]*)"\)/.exec(summarySrc)
+    const marker = markerMatch ? markerMatch[1].replace(/\\n/g, '\n') : null
+    const sectionsMatch = /String\[\]\s+sections\s*=\s*\{([^}]*)\}/.exec(summarySrc)
+    const sections = sectionsMatch
+      ? [...sectionsMatch[1].matchAll(/"([^"]*)"/g)].map((m) => m[1]) : []
+    if (!marker) {
+      bad('事实源未解析到 ContextSummaryClient 摘要材料标记（summaryUserContent 已变）')
+    } else if (sections.length !== 5) {
+      bad(`事实源未解析到 ContextSummaryClient 五段指令（实得 ${sections.length} 段）`)
+    } else {
+      const sample = `${marker}turn=t1 role=USER part=p1 kind=text\n材料\n\n请按以下五段输出：${sections.join('、')}。`
+      const markerOnly = `${marker}turn=t1 role=USER part=p1 kind=text\n普通对话`
+      if (!SUMMARY_REQUEST.test(sample)) {
+        bad(`SUMMARY_REQUEST 与 ContextSummaryClient 五段指令不同源（未匹配事实源构造的提示：${JSON.stringify(sample)}）`)
+      } else if (SUMMARY_REQUEST.test(markerOnly)) {
+        bad('SUMMARY_REQUEST 仅凭摘要材料标记就命中（未要求五段指令，会误伤普通请求）')
+      } else if (SUMMARY_REQUEST.test(sections.join('、'))) {
+        bad('SUMMARY_REQUEST 仅凭五段段名就命中（未要求摘要材料标记，会误伤普通请求）')
+      } else {
+        ok('summary-500 的摘要请求识别式与产品提示词同源（ContextSummaryClient 摘要材料标记 + 五段指令）')
+      }
     }
-    return depth
   }
-  const deepest = Math.max(0, ...deepFields.map((f) => chain(f.key)))
-  if (deepest <= MAX_LINKAGE_DEPTH) bad(`GF-DEEP-LINKAGE 的依赖深度 ${deepest} 未超上限 ${MAX_LINKAGE_DEPTH}（用例 G-13 会空转）`)
-  ok(`GF 新能力面自证通过（六型覆盖 / 深联动 ${deepest} 层 > ${MAX_LINKAGE_DEPTH}）`)
+
+  // ⑨-g GF 路由底座：固定选择 schema（purpose=SELECT_DEFINITIONS / 唯一字段 defCodes / multi_select / required / options）
+  const gfRoutes = (ROUTES.routes || []).filter((r) => r.tool === 'generative_form' && !r.invalidByDesign)
+  if (gfRoutes.length === 0) bad('GF 路由底座缺失有效 generative_form 路由')
+  for (const route of gfRoutes) {
+    const issues = selectionFormIssues(route.arguments?.form)
+    if (issues.length) bad(`GF 路由 ${route.id} 不符合当前固定选择 schema：${issues.join('；')}`)
+  }
+  const canonicalGfForm = selectionForm()
+  if (selectionFormIssues(canonicalGfForm).length) bad('固定选择 schema 正例不通过')
+  const copyGfForm = () => JSON.parse(JSON.stringify(canonicalGfForm))
+  const gfNegatives = [
+    ['purpose 缺失', (() => { const f = copyGfForm(); delete f.purpose; return f })()],
+    ['purpose 越白名单', (() => { const f = copyGfForm(); f.purpose = 'GENERAL_CLARIFY'; return f })()],
+    ['form 含旧 scenario 属性', (() => { const f = copyGfForm(); f.scenario = 'FILTER'; return f })()],
+    ['title 过长', (() => { const f = copyGfForm(); f.title = '长'.repeat(MAX_TITLE_CHARS + 1); return f })()],
+    ['fields 为空', (() => { const f = copyGfForm(); f.fields = []; return f })()],
+    ['fields 多字段', (() => { const f = copyGfForm(); f.fields.push(JSON.parse(JSON.stringify(f.fields[0]))); return f })()],
+    ['字段键越白名单', (() => { const f = copyGfForm(); f.fields[0].key = 'keyword'; return f })()],
+    ['字段类型越白名单', (() => { const f = copyGfForm(); f.fields[0].type = 'text'; return f })()],
+    ['字段 required 非 true', (() => { const f = copyGfForm(); f.fields[0].required = false; return f })()],
+    ['字段缺 options', (() => { const f = copyGfForm(); delete f.fields[0].options; return f })()],
+    ['字段 options 为空', (() => { const f = copyGfForm(); f.fields[0].options = []; return f })()],
+    ['字段含旧 placeholder 属性', (() => { const f = copyGfForm(); f.fields[0].placeholder = '关键字'; return f })()],
+    ['字段含旧 visibleWhen 属性', (() => { const f = copyGfForm(); f.fields[0].visibleWhen = { key: 'defCodes', op: 'notEmpty' }; return f })()],
+    ['字段 label 过长', (() => { const f = copyGfForm(); f.fields[0].label = '标'.repeat(MAX_LABEL_CHARS + 1); return f })()],
+    ['选项 value 重复', (() => { const f = copyGfForm(); f.fields[0].options.push({ value: f.fields[0].options[0].value, label: '重复' }); return f })()],
+    ['选项 value 过长', (() => { const f = copyGfForm(); f.fields[0].options[0].value = 'x'.repeat(MAX_OPTION_TEXT_CHARS + 1); return f })()],
+    ['defaultValue 非数组', (() => { const f = copyGfForm(); f.fields[0].defaultValue = 'CURRENCY'; return f })()],
+    ['defaultValue 越出选项', (() => { const f = copyGfForm(); f.fields[0].defaultValue = ['NOT_IN_OPTIONS']; return f })()],
+    ['defaultValue 重复', (() => { const f = copyGfForm(); f.fields[0].defaultValue = ['CURRENCY', 'CURRENCY']; return f })()]
+  ]
+  for (const [name, form] of gfNegatives) {
+    if (selectionFormIssues(form).length === 0) bad(`固定选择 schema 负例必须红：${name}`)
+  }
+  ok(`GF 新能力面自证通过（${gfRoutes.length} 条 generative_form 路由 + 固定选择 schema 正例 + ${gfNegatives.length} 个反例）`)
+
+  section()
+  // ⑨-h createEntryForm → driveCreateEntryForm 实际提交值自证（不是只验路由形状）：
+  //   1) 各 create-entry 变体生成的表单必须过固定选择 schema；
+  //   2) 共用构造器 selectionSubmissionFor 生成的 defCodes + definitionDisplaySnapshot 必须过回灌复核；
+  //   3) 真实驱动脚本必须导入并调用同一构造器，且不再保留旧 chosen/note 提交字段。
+  const verificationRel = 'scripts/verification/ai-response-boundary-api.mjs'
+  const verificationPath = path.resolve(HERE, '..', '..', verificationRel)
+  const verificationSrc = fs.existsSync(verificationPath) ? fs.readFileSync(verificationPath, 'utf8') : null
+  if (verificationSrc === null) {
+    bad(`create-entry 驱动脚本不可读：${verificationRel}`)
+  } else {
+    if (!verificationSrc.includes("from '../ci/stub-upstream.mjs'")) {
+      bad(`${verificationRel} 未从 stub-upstream 导入 create-entry 提交值构造器（实际提交值无法同源自证）`)
+    }
+    if (!verificationSrc.includes('selectionSubmissionFor(')) {
+      bad(`${verificationRel} 未调用 selectionSubmissionFor（driveCreateEntryForm 仍在自行拼旧字段）`)
+    }
+    for (const legacy of ['chosen:', "note: '项目说明'", "note:'项目说明'"]) {
+      if (verificationSrc.includes(legacy)) bad(`${verificationRel} 仍保留旧提交字段 ${legacy}`)
+    }
+  }
+  const createEntryVariants = ['export-defcodes', 'import-defcodes', 'import-conditions', 'select-definitions',
+    'definitions-source', 'bound-task', 'unrelated', 'approved-chain', 'multi-park']
+  for (const variant of createEntryVariants) {
+    const form = createEntryForm(variant)
+    const formIssues = selectionFormIssues(form)
+    if (formIssues.length) bad(`createEntryForm(${variant}) 未通过固定选择 schema：${formIssues.join('；')}`)
+    const submission = selectionSubmissionFor(form, variant === 'bound-task' ? 'CURRENCY' : null)
+    const resultIssues = selectionResultIssues(form, submission)
+    if (resultIssues.length) bad(`driveCreateEntryForm(${variant}) 实际提交值未过回灌复核：${resultIssues.join('；')}`)
+    if (!Array.isArray(submission.defCodes) || submission.defCodes.length === 0
+      || !Array.isArray(submission.definitionDisplaySnapshot)
+      || submission.definitionDisplaySnapshot.length !== form.fields[0].options.length) {
+      bad(`driveCreateEntryForm(${variant}) 提交值缺少 defCodes 或全量 definitionDisplaySnapshot`)
+    }
+  }
+  ok(`createEntryForm → driveCreateEntryForm 实际提交值自证通过（${createEntryVariants.length} 变体 + 共用构造器同源）`)
 
   section()
   // ⑩ 批③b 桩增强：请求级工具路由 / 迟到帧。全部纯函数自证，不起服务。
@@ -2927,10 +3156,22 @@ function selfCheck() {
 
 const ROUTES = loadRoutes(ROUTES_PATH)
 const violations = applyViolation(ROUTES)
+const ENTRY_FILE = fileURLToPath(import.meta.url)
+const INVOKED_FILE = process.argv[1] ? path.resolve(process.argv[1]) : ''
 
-if (SELF_CHECK) {
-  console.log(`stub-upstream 自检 routes=${ROUTES_PATH}`)
-  selfCheck()
-} else {
-  startServer()
+if (INVOKED_FILE === ENTRY_FILE) {
+  if (SELF_CHECK) {
+    console.log(`stub-upstream 自检 routes=${ROUTES_PATH}`)
+    selfCheck()
+  } else {
+    startServer()
+  }
+}
+
+export {
+  createEntryForm,
+  selectionForm,
+  selectionSubmissionFor,
+  selectionFormIssues,
+  selectionResultIssues
 }

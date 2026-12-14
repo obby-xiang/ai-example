@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Supplier;
 
 import com.example.configmgr.ai.config.AiProperties;
@@ -40,6 +41,12 @@ final class ProductionSupport implements AutoCloseable {
 	String coverageStatus = "PARTIAL";
 
 	String coverageReason = "coverage not evaluated";
+
+	Set<String> selectedScenarioIds = Set.of();
+
+	boolean hasSelectedScenario(String scenarioId) {
+		return this.selectedScenarioIds.contains(scenarioId);
+	}
 
 	ProductionSupport(HarnessConfig cfg, HarnessMetrics metrics) {
 		this.cfg = cfg;
@@ -139,6 +146,16 @@ final class ProductionSupport implements AutoCloseable {
 		List<String> fields = dataset.ownedHashFields.computeIfAbsent(key, ignored -> new ArrayList<>());
 		if (!fields.contains(field)) {
 			fields.add(field);
+		}
+	}
+
+	@SuppressWarnings("unchecked")
+	void ownZSetMember(Manifest.Dataset dataset, String key, String member) {
+		Map<String, List<String>> index = (Map<String, List<String>>) dataset.attributes.computeIfAbsent(
+				"ownedZSetMembers", ignored -> new LinkedHashMap<String, List<String>>());
+		List<String> members = index.computeIfAbsent(key, ignored -> new ArrayList<>());
+		if (!members.contains(member)) {
+			members.add(member);
 		}
 	}
 

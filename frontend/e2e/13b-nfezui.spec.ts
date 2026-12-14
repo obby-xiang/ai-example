@@ -60,7 +60,7 @@ test.describe('@stub 13b · E 空态与错误卡族', () => {
     await waitSettled(page)
     const sid = await sessionIdOf(page)
     // 骨架屏的可见前提是「消息未恢复、历史未对账完」：镜像在 pagehide 会强制回写（R-14），
-    // 故用 init script 在新文档的应用脚本之前清掉镜像键（history 请求带 query ⇒ 路由用正则）
+    // 故用 init script 在新文档的应用脚本之前清掉镜像键；首屏恢复请求放慢（会话 Snapshot）
     void sid
     await page.addInitScript(() => {
       const doomed: string[] = []
@@ -70,7 +70,7 @@ test.describe('@stub 13b · E 空态与错误卡族', () => {
       }
       doomed.forEach((key) => sessionStorage.removeItem(key))
     })
-    await page.route(/\/api\/ai\/history\//, async (route) => {
+    await page.route(/\/api\/ai\/conversations\/[^/]+\/snapshot/, async (route) => {
       await new Promise((done) => setTimeout(done, 2500))
       await route.continue()
     })

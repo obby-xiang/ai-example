@@ -5,8 +5,8 @@
  * Q-01 空态 chips 点即发（不回填输入框）
  */
 import { expect, test } from '@playwright/test'
-import { TURN_TEXT, api, openApp, sendMessage, sessionId, waitRoundSettled } from './support/helpers'
-import { pageMirrorKeyOf } from './support/ai-identity'
+import { TURN_TEXT, apiUrl, openApp, sendMessage, sessionId, waitRoundSettled } from './support/helpers'
+import { aiRequestOptions, pageMirrorKeyOf } from './support/ai-identity'
 
 test.describe('@stub N 会话 / F 消息操作 / Q 快捷操作', () => {
   test.use({ permissions: ['clipboard-read', 'clipboard-write'] })
@@ -47,10 +47,18 @@ test.describe('@stub N 会话 / F 消息操作 / Q 快捷操作', () => {
     // 再读后端 —— 时序由响应确定（不是等一个固定延迟），并顺带钉住"产品确实发了销毁且报 complete"。
     const purge = await purgeResponse
     expect(purge.status()).toBe(200)
-    const purgeBody = (await purge.json()) as { complete?: boolean }
+    const purgeBody = (await purge.json()) as { complete?: boolean; found?: boolean }
     expect(purgeBody.complete).toBe(true)
-    const history = await api.get<{ count: number }>(request, `/api/ai/history/${before}`)
-    expect(history.count).toBe(0)
+    expect(purgeBody.found).toBe(true)
+    // 已销毁会话的历史读面失败关闭（PURGED 契约）：精确 410 + SESSION_PURGED，不再返回旧会话数据；
+    // 503 表示读取设施故障，不能作为正确销毁证据（独立故障注入见 13-nfezui 的 N13）。
+    const history = await request.get(
+      apiUrl(`/api/ai/history/${before}`),
+      aiRequestOptions(`/api/ai/history/${before}`)
+    )
+    expect(history.status()).toBe(410)
+    const historyBody = (await history.json()) as { code?: string }
+    expect(historyBody.code).toBe('SESSION_PURGED')
   })
 
   test('E2E-F05 复制消息：剪贴板文本 === 正文（逐字符）', async ({ page }) => {

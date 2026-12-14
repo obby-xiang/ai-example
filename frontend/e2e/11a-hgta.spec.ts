@@ -8,11 +8,13 @@
  * 提供的 `E2E_*` env 自起自收，RUN_DIR 独立、不与别路共用
  * RUN_DIR/pid 台账）；桩的会话指纹 = 首条 user 消息，故每条提示词都带唯一字母后缀。
  */
-import { aiRequestOptions, newAiSession } from './support/ai-identity'
+import { newAiSession } from './support/ai-identity'
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
+import { confirmCard, conversationFrames } from './support/conversation'
 import {
   openApp,
   openPath,
+  runStatus,
   sendMessage,
   until,
   waitRoundSettled
@@ -147,35 +149,59 @@ test.describe('@stub H HITL 确认门（批③ 剩余条）', () => {
 
   // ── H-03 重复决策幂等（API 层：两次同 toolCallId） ───────────────────────
 
-  test('E2E-H03 重复决策幂等：二次同 toolCallId 冲突 409 且不二次执行', async ({ page, request }) => {
+  test('E2E-H03 重复决策幂等：二次同卡幂等 ALREADY_SETTLED 且不二次执行', async ({ page, request }) => {
     const taskId = await createExportStepTask(request)
     await openExportStep(page, taskId)
     await sendMessage(page, `start_export 任务 ${taskId} 幂等用例-${uniq()}`)
     await expect(gate(page)).toBeVisible({ timeout: 40_000 })
 
-    const run = await currentRun(request, await sidOf(page))
+    const sid = await sidOf(page)
+    const run = await currentRun(request, sid)
     const entry = pendingOf(run, 'start_export')
     const runId = String(run.runId ?? '')
     const toolCallId = String(entry?.toolCallId ?? '')
+    const cardId = String(entry?.cardId ?? '')
+    const expectedVersion = Number(entry?.cardVersion ?? 0)
     expect(runId).not.toBe('')
     expect(toolCallId).not.toBe('')
+    expect(cardId).not.toBe('')
+    expect(expectedVersion).toBeGreaterThan(0)
 
-    const first = await apiPostRaw(request, '/api/ai/confirm', { runId, toolCallId, approved: true })
-    expect(first.status).toBe(200)
-    expect(first.json.accepted).toBe(true)
-    expect(first.json.duplicate).toBe(false)
-    expect(first.json.approved).toBe(true)
-    expect(first.json.status).toBe('APPROVED')
+    const first = await apiPostRaw(request, '/api/ai/confirm', {
+      conversationId: sid,
+      runId,
+      cardId,
+      decision: 'APPROVE',
+      expectedVersion
+    })
+    expect(first.status).toBe(202)
+    expect(first.json.outcome).toBe('APPROVED')
+    expect(first.json.cardId).toBe(cardId)
+    expect(first.json.cardStatus).toBe('APPROVED')
+    const newRunId = String(first.json.newRunId ?? '')
+    expect(newRunId).not.toBe('')
 
     // 裁决落库后由挂起线程异步执行 ⇒ executed 用台账轮询取（不在响应瞬间断言）
     await until(async () => {
       const pendings = await apiGet<Array<Record<string, unknown>>>(request, `/api/ai/pending/${runId}`)
       return pendings.some((item) => item.toolCallId === toolCallId && item.executed === true)
     }, 30_000, '决策已执行（executed=true）')
+    // 新 run 创建并受理后，同一卡再次决策返回幂等 ALREADY_SETTLED（不再二次执行）
+    await until(async () => {
+      const status = await runStatus(request, newRunId)
+      return ['DONE', 'FAILED', 'CANCELLED'].includes(status)
+    }, 30_000, '批准后的新 run 收敛')
 
-    const second = await apiPostRaw(request, '/api/ai/confirm', { runId, toolCallId, approved: true })
-    expect(second.status).toBe(409)
-    expect(JSON.stringify(second.json)).toContain('DUPLICATE_TOOL_CALL_ID')
+    const second = await apiPostRaw(request, '/api/ai/confirm', {
+      conversationId: sid,
+      runId,
+      cardId,
+      decision: 'APPROVE',
+      expectedVersion
+    })
+    expect(second.status).toBe(200)
+    expect(second.json.outcome).toBe('ALREADY_SETTLED')
+    expect(second.json.cardStatus).toBe('APPROVED')
 
     // 台账计数不变：仍只有 1 个导出作业（重复决策不二次执行）
     await until(async () => (await jobsOf(request, taskId, 'EXPORT')).length === 1, 30_000, '唯一导出作业')
@@ -206,7 +232,9 @@ test.describe('@stub H HITL 确认门（批③ 剩余条）', () => {
     await openExportStep(page, taskId)
     const resumeRequests: string[] = []
     page.on('request', (request_) => {
-      if (request_.url().includes('/api/ai/events/')) resumeRequests.push(request_.url())
+      if (request_.url().includes('/api/ai/conversations/') && request_.url().includes('/stream')) {
+        resumeRequests.push(request_.url())
+      }
     })
     await sendMessage(page, `start_export 任务 ${taskId} multi-card=3 多卡-${uniq()}`)
 
@@ -225,15 +253,7 @@ test.describe('@stub H HITL 确认门（批③ 剩余条）', () => {
     // 以及 `HumanWaitParkTest#multiCardBatchPublishesEveryRequestBeforeParking`
     // （两张卡 req 均为 true、两条 confirm_request 都在 park 前归档）。
     expect(confirms.filter((entry) => entry.req === true)).toHaveLength(3)
-    const archivedConfirms = (await (await request.get(
-      `${API}/api/ai/events/${runId}`,
-      aiRequestOptions('/api/ai/events')
-    )).text())
-      .split(/\r?\n/)
-      .filter((line) => line.startsWith('data:'))
-      .map((line) => line.slice(5).trim())
-      .filter((payload) => payload.startsWith('{'))
-      .map((payload) => JSON.parse(payload) as { type?: string })
+    const archivedConfirms = (await conversationFrames(API, sid, { limit: 500 }))
       .filter((frame) => frame.type === 'confirm_request')
     expect(archivedConfirms, '整批 3 张卡的请求帧都必须在 park 前公布').toHaveLength(3)
     // 全决前：本轮仍挂起、仍可被发现（停止钮在）—— 此处**不裁决**屏上并排几张卡（呈现面另案）；
@@ -265,10 +285,13 @@ test.describe('@stub H HITL 确认门（批③ 剩余条）', () => {
         return now.awaitingExternal !== true
       }, 40_000, `第 ${i} 张决策落账${i < 3 ? '且本轮仍挂起' : '且本轮解除'}`)
       if (i === 1) {
-        // 慢人决策也是正常路径：覆盖原 1/2/4/8s 重试窗口，非末卡只能续收一次且不得误报断流。
+        // 慢人决策也是正常路径：覆盖重连最大退避窗口，非末卡只能续收一次且不得误报断流。
         await page.waitForTimeout(22_000)
         expect(resumeRequests).toHaveLength(1)
-        expect(resumeRequests[0]).toContain('lastSeq=')
+        expect(resumeRequests[0]).toContain('cursor=')
+        expect(Number(/[?&]cursor=(\d+)/.exec(resumeRequests[0])?.[1] ?? '0')).toBeGreaterThan(0)
+        expect(resumeRequests[0]).toContain('expectedVersion=')
+        expect(resumeRequests[0]).toContain('expectedRunId=')
         await expect(page.locator('[data-testid="notice-bar"]')).toHaveCount(0)
       }
     }
@@ -290,7 +313,7 @@ test.describe('@stub H HITL 确认门（批③ 剩余条）', () => {
 
   // ── H-05 预检摘要三通道同源（帧 / runs·current / pending） ──────────────
 
-  test('E2E-H05 预检摘要三通道同源：confirm_request 帧 = runs/current = pending', async ({ request }) => {
+  test('E2E-H05 预检摘要三通道同源：confirm_request 帧 = Snapshot 适配投影 = pending', async ({ request }) => {
     const taskId = await createExportStepTask(request)
     const sid = await newAiSession(API)
     const chat = await chatFrames(request, {
@@ -307,7 +330,7 @@ test.describe('@stub H HITL 确认门（批③ 剩余条）', () => {
     const framePreflight = (frameGate.preflight ?? confirmFrame?.preflight) as Record<string, unknown> | null
     expect(framePreflight).toBeTruthy()
 
-    // 通道② runs/current
+    // 通道② 会话 Snapshot + pending 详情（runCurrent 适配投影）
     const run = await currentRun(request, sid)
     expect(run.snapshotStatus).toBe('SUSPENDED')
     const entry = pendingOf(run, 'start_export')
@@ -348,10 +371,14 @@ test.describe('@stub H HITL 确认门（批③ 剩余条）', () => {
     expect(framePreflight?.reportHash).toBe(currentPreflight?.reportHash)
 
     // 收尾：拒绝，让挂起轮收敛，避免污染后续（同一 Redis DB 下的孤儿挂起）
-    await apiPostRaw(request, '/api/ai/confirm', {
+    await confirmCard({
+      base: API,
+      conversationId: sid,
       runId: String(run.runId),
       toolCallId: String(entry?.toolCallId ?? ''),
-      approved: false
+      cardId: String(entry?.cardId ?? ''),
+      expectedVersion: Number(entry?.cardVersion ?? 0) || undefined,
+      decision: 'REJECT'
     })
   })
 
@@ -428,10 +455,15 @@ test.describe('@stub H HITL 确认门（批③ 剩余条）', () => {
     expect(chat2.frames.map((frame) => String(frame.type ?? ''))).toContain('confirm_request')
     // 收尾：拒绝，让挂起轮收敛
     const run2 = await currentRun(request, sid2)
-    await apiPostRaw(request, '/api/ai/confirm', {
+    const entry2 = pendingOf(run2, 'start_export')
+    await confirmCard({
+      base: API,
+      conversationId: sid2,
       runId: String(run2.runId ?? ''),
-      toolCallId: String(pendingOf(run2, 'start_export')?.toolCallId ?? ''),
-      approved: false
+      toolCallId: String(entry2?.toolCallId ?? ''),
+      cardId: String(entry2?.cardId ?? ''),
+      expectedVersion: Number(entry2?.cardVersion ?? 0) || undefined,
+      decision: 'REJECT'
     })
     expect(await jobsOf(request, taskId, 'EXPORT')).toHaveLength(0)
   })
@@ -465,7 +497,7 @@ test.describe('@stub H HITL 确认门（批③ 剩余条）', () => {
     let rejectedId = ''
     let approvedId = ''
     await gateButton(page, '拒绝').first().click()
-    // 决策是异步 POST：点完立刻读 /runs/current 会撞在"拒绝还没落账"的窗口上 ⇒ 等判据本身成立。
+    // 决策是异步 POST：点完立刻读 Snapshot 投影会撞在"拒绝还没落账"的窗口上 ⇒ 等判据本身成立。
     // 全决前（还剩 1 张未决）本轮必须仍 SUSPENDED 且 awaitingExternal=true（不得提前解除）。
     await until(async () => {
       const now = await currentRun(request, sid)
@@ -524,7 +556,7 @@ test.describe('@stub H HITL 确认门（批③ 剩余条）', () => {
 
   // ── H-10 挂起即断连 + 决策后差量重连 ────────────────────────────────────
 
-  test('E2E-H10 挂起即断连：浏览器侧 SSE 流在挂起处结束，决策后按 lastSeq 差量重连并续写原气泡', async ({ page, request }) => {
+  test('E2E-H10 挂起即断连：浏览器侧 SSE 流在挂起处结束，决策后按 cursor 差量重连并续写原气泡', async ({ page, request }) => {
     // 观察器只读：把页面里真实 SSE 流的结束时刻记下来（不改产品、不改请求）
     await page.addInitScript(() => {
       const store = { streams: [] as Array<{ url: string; ended: boolean; chunks: number; error?: string }> }
@@ -576,7 +608,9 @@ test.describe('@stub H HITL 确认门（批③ 剩余条）', () => {
 
     const reattachUrls: string[] = []
     page.on('request', (req) => {
-      if (req.url().includes('/api/ai/events/')) reattachUrls.push(req.url())
+      if (req.url().includes('/api/ai/conversations/') && req.url().includes('/stream')) {
+        reattachUrls.push(req.url())
+      }
     })
 
     await sendMessage(page, `start_export 任务 ${taskId} 断连-${uniq()}`)
@@ -607,13 +641,14 @@ test.describe('@stub H HITL 确认门（批③ 剩余条）', () => {
     await gateButton(page, '批准').click()
     await waitRoundSettled(page, 90_000)
 
-    // 差量重连：决策后走 GET /api/ai/events/{runId}?lastSeq=…（带序号 = 差量，不是全量回放）
+    // 差量重连：决策后走 GET /api/ai/conversations/{sid}/stream?cursor=…（带序号 = 差量，不是全量回放）
     await until(async () => reattachUrls.length > 0, 20_000, '决策后重连')
-    expect(reattachUrls.some((url) => /\/api\/ai\/events\/[^?]+/.test(url))).toBe(true)
-    expect(reattachUrls.every((url) => url.includes('lastSeq='))).toBe(true)
-    // 差量口径：lastSeq > 0（已收过帧才可能带非零序号；全量回放会带 0）
-    const lastSeqs = reattachUrls.map((url) => Number(/lastSeq=(\d+)/.exec(url)?.[1] ?? '-1'))
-    expect(lastSeqs.every((seq) => seq > 0)).toBe(true)
+    expect(reattachUrls.some((url) => /\/api\/ai\/conversations\/[^/]+\/stream/.test(url))).toBe(true)
+    expect(reattachUrls.every((url) => url.includes('cursor='))).toBe(true)
+    expect(reattachUrls.every((url) => url.includes('expectedVersion='))).toBe(true)
+    // 差量口径：cursor > 0（已收过帧才可能带非零序号；全量回放会带 0）
+    const cursors = reattachUrls.map((url) => Number(/[?&]cursor=(\d+)/.exec(url)?.[1] ?? '-1'))
+    expect(cursors.every((seq) => seq > 0)).toBe(true)
 
     // 续写原气泡（同一 data-testid 仍在，且文本不丢）
     const bubble = page.locator(`[data-testid="${bubbleId}"]`)
@@ -642,7 +677,7 @@ test.describe('@stub H HITL 确认门（批③ 剩余条）', () => {
     expect(expected.length).toBe(1)
     const toolCallId = String(expected[0]?.toolCallId ?? '')
 
-    // 真刷新：卡由 /runs/current 快照重建（不是浏览器内存里那张）
+    // 真刷新：卡由会话 Snapshot（pendingCards）重建（不是浏览器内存里那张）
     await page.reload({ waitUntil: 'domcontentloaded' })
     await expect(page.locator('[data-testid="composer-input"]')).toBeVisible({ timeout: 30_000 })
     await expect(gate(page)).toHaveCount(expected.length, { timeout: 40_000 })

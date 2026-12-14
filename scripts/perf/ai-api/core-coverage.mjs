@@ -15,21 +15,98 @@ import {
     summarizeLatencies
 } from './load-support.mjs'
 
+function isConversationDelta(frame) {
+    return frame !== null && typeof frame === 'object' && typeof frame.kind === 'string'
+        && !Object.prototype.hasOwnProperty.call(frame, 'type')
+}
+
+function frameKind(frame) {
+    return frame?.kind ?? frame?.type ?? null
+}
+
+function frameField(frame, name) {
+    if (frame === null || frame === undefined) return undefined
+    if (frame[name] !== undefined) return frame[name]
+    return frame.payload?.[name]
+}
+
+function numericSeq(value) {
+    if (typeof value === 'number') return Number.isSafeInteger(value) && value >= 0 ? value : null
+    if (typeof value === 'string' && /^\d+$/.test(value)) {
+        const parsed = Number(value)
+        return Number.isSafeInteger(parsed) ? parsed : null
+    }
+    return null
+}
+
+function assertConversationDelta(frame, expectedConversationId, previousSeq = null) {
+    assert(frame !== null && typeof frame === 'object' && !Array.isArray(frame),
+        'ConversationDelta frame must be an object')
+    assert(!Object.prototype.hasOwnProperty.call(frame, 'type')
+        && !Object.prototype.hasOwnProperty.call(frame, 'seq'),
+        'legacy chat frame must not enter conversation stream')
+    assert(typeof frame.kind === 'string' && frame.kind.length > 0, 'ConversationDelta kind missing')
+    assert(typeof frame.conversationId === 'string' && frame.conversationId === expectedConversationId,
+        `ConversationDelta conversationId mismatch: ${frame.conversationId ?? 'missing'}`)
+    assert(typeof frame.version === 'number' && Number.isSafeInteger(frame.version) && frame.version >= 0,
+        'ConversationDelta version must be a non-negative integer')
+    assert(typeof frame.eventSeq === 'number' && Number.isSafeInteger(frame.eventSeq) && frame.eventSeq > 0,
+        'ConversationDelta eventSeq must be a positive integer')
+    assert(typeof frame.runId === 'string' && frame.runId.length > 0, 'ConversationDelta runId missing')
+    assert(frame.payload !== null && typeof frame.payload === 'object' && !Array.isArray(frame.payload),
+        'ConversationDelta payload must be an object')
+    if (previousSeq !== null) {
+        assert(frame.eventSeq > previousSeq,
+            `conversation eventSeq must increase: ${frame.eventSeq} <= ${previousSeq}`)
+    }
+}
+
+function isTerminalFrame(frame) {
+    if (frame === null || frame === undefined || typeof frame !== 'object') return false
+    if (frame.kind !== 'terminal') return false
+    const payload = frame.payload
+    if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) return false
+    return typeof payload.outcome === 'string' && payload.outcome.trim().length > 0
+}
+
+function isErrorTerminalFrame(frame) {
+    if (frame === null || frame === undefined) return false
+    if (frame.kind === 'terminal') {
+        const outcome = String(frame.payload?.outcome ?? '').trim().toUpperCase()
+        return outcome === 'FAILED' || outcome === 'ERROR'
+    }
+    return frame.type === 'error'
+}
+
+function conversationIdFromRunId(runId) {
+    assert(typeof runId === 'string' && runId.length > 0, 'runId is required to derive conversationId')
+    const separator = runId.lastIndexOf('.')
+    assert(separator > 0 && separator < runId.length - 1,
+        `runId must be <conversationId>.<canonical-lowercase-uuid>: ${runId}`)
+    return runId.slice(0, separator)
+}
+
 function frameEvidence(frame) {
     if (frame === null || frame === undefined) return null
     return {
         type: frame.type ?? null,
-        name: frame.name ?? null,
+        kind: frame.kind ?? null,
+        name: frameField(frame, 'name') ?? null,
+        conversationId: frame.conversationId ?? null,
+        version: frame.version ?? null,
         runId: frame.runId ?? null,
-        toolCallId: frame.toolCallId ?? null,
-        seq: frame.seq ?? null,
-        code: frame.code ?? null,
-        errorCode: frame.errorCode ?? null,
-        cancelled: frame.cancelled ?? null,
-        status: frame.status ?? null,
-        transcriptDegraded: frame.transcriptDegraded ?? null,
-        historyComplete: frame.historyComplete ?? null,
-        turnEndCode: frame.turnEnd?.code ?? null
+        toolCallId: frameField(frame, 'toolCallId') ?? null,
+        seq: typeof frame.seq === 'number' ? frame.seq : null,
+        eventSeq: typeof frame.eventSeq === 'number' ? frame.eventSeq : null,
+        replay: frame.replay ?? null,
+        outcome: frameField(frame, 'outcome') ?? null,
+        code: frameField(frame, 'code') ?? null,
+        errorCode: frameField(frame, 'errorCode') ?? null,
+        cancelled: frameField(frame, 'cancelled') ?? null,
+        status: frameField(frame, 'status') ?? null,
+        transcriptDegraded: frameField(frame, 'transcriptDegraded') ?? null,
+        historyComplete: frameField(frame, 'historyComplete') ?? null,
+        turnEndCode: frameField(frame, 'turnEnd')?.code ?? null
     }
 }
 
@@ -70,6 +147,10 @@ function boundedId(value, maxLength) {
     return value.length <= maxLength
         ? value
         : createHash('sha256').update(value).digest('hex').slice(0, maxLength)
+}
+function newSessionId() {
+    const raw = createHash('sha256').update(randomUUID()).digest('hex').slice(0, 12)
+    return String(Number.parseInt(raw, 16) || 1)
 }
 const runPrefix = boundedId(process.env.COVERAGE_PREFIX?.trim() || `core-${randomUUID()}`, 16)
 const apiLoadConfig = parseApiLoadConfig(process.env)
@@ -161,11 +242,11 @@ const API_LOAD_PLAN = [
         scenario: 'shared-readonly'
     },
     {
-        key: 'GET /api/ai/runs/current',
-        route: 'GET /api/ai/runs/current',
+        key: 'GET /api/ai/conversations/{conversationId}/snapshot',
+        route: 'GET /api/ai/conversations/{conversationId}/snapshot',
         variant: 'shared-readonly',
         scenario: 'shared-readonly',
-        note: 'terminal cancel clears the session current index; found=false is the expected terminal state'
+        note: 'terminal conversation snapshot must be IDLE with no active run and full message/pending projections'
     },
     {
         key: 'GET /api/ai/history/{sessionId}',
@@ -187,10 +268,11 @@ const API_LOAD_PLAN = [
         note: 'after cancellation pending entries may be CANCELLED; shape is asserted, not PENDING'
     },
     {
-        key: 'GET /api/ai/feedback',
-        route: 'GET /api/ai/feedback',
+        key: 'GET /api/ai/conversations/{conversationId}/feedback',
+        route: 'GET /api/ai/conversations/{conversationId}/feedback',
         variant: 'shared-readonly',
-        scenario: 'shared-readonly'
+        scenario: 'shared-readonly',
+        note: 'per-conversation feedback map messageId -> rating'
     },
     {
         key: 'GET /api/ai/cancel/{runId}',
@@ -199,24 +281,18 @@ const API_LOAD_PLAN = [
         scenario: 'shared-readonly'
     },
     {
-        key: 'GET /api/ai/startup-resume',
-        route: 'GET /api/ai/startup-resume',
+        key: 'GET /api/ai/conversations/{conversationId}/events',
+        route: 'GET /api/ai/conversations/{conversationId}/events',
         variant: 'shared-readonly',
-        scenario: 'shared-readonly'
-    },
-    {
-        key: 'GET /api/ai/events/{runId} [probe=1]',
-        route: 'GET /api/ai/events/{runId}',
-        variant: 'probe=1',
         scenario: 'shared-readonly',
-        note: 'JSON readiness probe only; it is not evidence of SSE concurrency'
+        note: 'ReplayPage JSON with status/highSeq/lowSeq and monotonically ordered eventSeq deltas'
     },
     {
-        key: 'GET /api/ai/events/{runId} [sse-replay]',
-        route: 'GET /api/ai/events/{runId}',
+        key: 'GET /api/ai/conversations/{conversationId}/stream [sse-replay]',
+        route: 'GET /api/ai/conversations/{conversationId}/stream',
         variant: 'sse-replay',
         scenario: 'shared-readonly',
-        note: 'real SSE replay of the cancelled run until its terminal frame'
+        note: 'real SSE replay from cursor 0 until the terminal ConversationDelta; X-High-Seq must match the replay page'
     },
     {
         key: 'POST /api/ai/cancel/{runId} [terminal-idempotent]',
@@ -226,13 +302,11 @@ const API_LOAD_PLAN = [
         note: 'run is already CANCELLED; this is not a first cancel of a running run'
     },
     {
-        key: 'POST /api/ai/runs/{runId}/resume [terminal-already-cancelled]',
-        route: 'POST /api/ai/runs/{runId}/resume',
-        variant: 'terminal-already-cancelled',
-        scenario: 'terminal-resume',
-        modelGate: false,
-        serial: true,
-        note: 'terminal ALREADY_CANCELLED does not call the model, so no model slot is taken; serialized because the process-local resuming mutex answers 409 RESUME_IN_PROGRESS to overlapping calls'
+        key: 'POST /api/ai/frontend-tool-claim [terminal-noop]',
+        route: 'POST /api/ai/frontend-tool-claim',
+        variant: 'terminal-noop',
+        scenario: 'terminal-idempotent',
+        note: 'claims against the terminal CANCELLED run are read-only no-ops returning won=false/outcome=CANCELLED'
     },
     {
         key: 'POST /api/ai/cancel/client-request',
@@ -247,6 +321,13 @@ const API_LOAD_PLAN = [
         variant: 'independent-message-id',
         scenario: 'independent-resource',
         note: 'each request uses a unique messageId and is removed with rating=0 in finally'
+    },
+    {
+        key: 'GET /api/ai/session/{sessionId}/status',
+        route: 'GET /api/ai/session/{sessionId}/status',
+        variant: 'shared-readonly',
+        scenario: 'shared-readonly',
+        note: 'read-only session projection for the active shared session'
     },
     {
         key: 'POST /api/ai/session',
@@ -410,25 +491,25 @@ const coverage = Object.fromEntries([
     ['POST /api/ai/chat', true],
     ['POST /api/ai/confirm', true],
     ['POST /api/ai/frontend-tool-result', true],
-    ['GET /api/ai/events/{runId}', true],
+    ['POST /api/ai/frontend-tool-claim', true],
     ['POST /api/ai/cancel/{runId}', true],
     ['POST /api/ai/cancel/client-request', true],
     ['GET /api/ai/cancel/{runId}', true],
-    ['GET /api/ai/startup-resume', true],
-    ['POST /api/ai/startup-resume/scan', true],
     ['GET /api/ai/runs', true],
     ['GET /api/ai/runs/{runId}', true],
-    ['GET /api/ai/runs/current', true],
-    ['POST /api/ai/runs/{runId}/resume', true],
     ['GET /api/ai/history/{sessionId}', true],
     ['GET /api/ai/context/{sessionId}', true],
     ['GET /api/ai/health', true],
     ['GET /api/ai/pending/{runId}', true],
+    ['GET /api/ai/conversations/{conversationId}/snapshot', true],
+    ['GET /api/ai/conversations/{conversationId}/events', true],
+    ['GET /api/ai/conversations/{conversationId}/stream', true],
+    ['GET /api/ai/conversations/{conversationId}/feedback', true],
     ['POST /api/ai/feedback', true],
-    ['GET /api/ai/feedback', true],
     ['GET /api/ai/kb/status', true],
     ['GET /api/ai/kb/docs', true],
     ['POST /api/ai/session', true],
+    ['GET /api/ai/session/{sessionId}/status', true],
     ['DELETE /api/ai/session/{sessionId}', true],
     ['GET /api/ai/tools', true],
     ['GET /api/ai/tenants', true]
@@ -475,6 +556,7 @@ async function request(url, options = {}) {
         body,
         text,
         contentType: response.headers.get('content-type') ?? '',
+        xHighSeq: response.headers.get('x-high-seq'),
         latencyMs: Date.now() - started
     }
 }
@@ -531,9 +613,11 @@ const TRANSCRIPT_FAILURE_CODES = new Set(['AI_TRANSCRIPT_INCOMPLETE', 'AI_TRANSC
 
 function assertHealthyTranscript(frame) {
     assert(frame !== null && typeof frame === 'object' && !Array.isArray(frame), 'terminal/history entry must be an object')
-    assert(frame.transcriptDegraded !== true, 'transcriptDegraded=true is never a healthy terminal')
-    assert(frame.historyComplete !== false, 'historyComplete=false is never a healthy terminal')
-    const codes = [frame.code, frame.errorCode, frame.error?.code, frame.turnEnd?.code]
+    assert(frameField(frame, 'transcriptDegraded') !== true, 'transcriptDegraded=true is never a healthy terminal')
+    assert(frameField(frame, 'historyComplete') !== false, 'historyComplete=false is never a healthy terminal')
+    const errorObject = frameField(frame, 'error')
+    const turnEnd = frameField(frame, 'turnEnd')
+    const codes = [frameField(frame, 'code'), frameField(frame, 'errorCode'), errorObject?.code, turnEnd?.code]
         .filter((code) => typeof code === 'string')
         .map((code) => code.toUpperCase())
     const degradedCode = codes.find((code) => TRANSCRIPT_FAILURE_CODES.has(code))
@@ -541,12 +625,32 @@ function assertHealthyTranscript(frame) {
 }
 
 function assertHealthyTerminal(frame, {runId = null, cancelled = false} = {}) {
+    assert(frame !== null && typeof frame === 'object' && !Array.isArray(frame), 'terminal frame must be an object')
     assertHealthyTranscript(frame)
-    assert(frame.type === 'done', 'ordinary business/model error terminal remains FAIL; expected a healthy done frame')
+    if (Object.prototype.hasOwnProperty.call(frame, 'type')) {
+        assert(frame.type === 'done', 'ordinary business/model error terminal remains FAIL; expected a healthy done frame')
+        if (runId !== null) assert(frame.runId === runId, 'terminal runId does not belong to the current run')
+        if (cancelled) assert(frame.cancelled === true, 'expected a cancelled done terminal')
+        else assert(frame.cancelled !== true, 'normal model scenario unexpectedly ended cancelled')
+        return cancelled ? 'healthy cancelled done; transcript complete' : 'healthy normal done; transcript complete'
+    }
+    assert(frame.kind === 'terminal', 'conversation terminal delta kind must be terminal')
+    const payload = frame.payload
+    assert(payload !== null && typeof payload === 'object' && !Array.isArray(payload)
+        && typeof payload.outcome === 'string' && payload.outcome.trim().length > 0,
+        'conversation terminal delta requires explicit payload.outcome')
     if (runId !== null) assert(frame.runId === runId, 'terminal runId does not belong to the current run')
-    if (cancelled) assert(frame.cancelled === true, 'expected a cancelled done terminal')
-    else assert(frame.cancelled !== true, 'normal model scenario unexpectedly ended cancelled')
-    return cancelled ? 'healthy cancelled done; transcript complete' : 'healthy normal done; transcript complete'
+    const outcome = payload.outcome.trim().toUpperCase()
+    const cancelledFlag = payload.cancelled === true
+    if (cancelled) {
+        assert(outcome === 'CANCELLED',
+            `expected a cancelled terminal delta, got outcome=${outcome || 'unknown'}`)
+    } else {
+        assert(outcome === 'DONE',
+            `ordinary business/model error terminal remains FAIL; expected healthy DONE terminal, got outcome=${outcome || 'unknown'}`)
+        assert(cancelledFlag !== true, 'normal model scenario unexpectedly ended cancelled')
+    }
+    return cancelled ? 'healthy cancelled terminal delta; transcript complete' : 'healthy normal terminal delta; transcript complete'
 }
 
 function normalizeTranscriptMessages(messages) {
@@ -619,10 +723,21 @@ function visibleTextFromFrames(frames) {
     let previousSeq = null
     let text = ''
     for (const frame of frames) {
-        if (typeof frame.seq === 'number' || typeof frame.seq === 'string') {
-            const seq = BigInt(frame.seq)
+        const isDelta = isConversationDelta(frame)
+        const seqValue = isDelta ? frame.eventSeq : frame.seq
+        if (seqValue !== undefined && seqValue !== null) {
+            const seq = BigInt(seqValue)
             if (previousSeq !== null) assert(seq > previousSeq, 'combined SSE evidence sequence must strictly increase')
             previousSeq = seq
+        }
+        if (isDelta) {
+            if (frame.kind !== 'delta') continue
+            const partKind = frame.payload?.partKind ?? frame.payload?.kind ?? 'text'
+            if (partKind === 'reasoning') continue
+            const delta = frame.payload?.delta ?? frame.payload?.text ?? ''
+            assert(typeof delta === 'string', 'conversation text delta must carry string delta')
+            text += delta
+            continue
         }
         if (frame.type !== 'delta' || frame.kind === 'reasoning') continue
         assert(typeof frame.text === 'string', 'text delta must carry string text')
@@ -657,7 +772,8 @@ function assertCreateTaskResponse(response, expectedTaskId, source) {
 function assertMainTerminalHistory(messages, expectation, source = 'HTTP history') {
     const entries = normalizeTranscriptMessages(messages)
     assert(entries.length > 0, `${source}: history is empty`)
-    assert(entries.every((entry) => entry.runId === expectation.runId), `${source}: entry belongs to another or unknown run`)
+    const historyTurnId = expectation.turnId ?? expectation.runId
+    assert(entries.every((entry) => entry.runId === historyTurnId), `${source}: entry belongs to another or unknown turn`)
     for (const entry of entries) assertHealthyTranscript(entry)
     const users = entries.filter((entry) => entry.kind === 'user')
     assert(users.length === 1 && users[0].text === expectation.userMessage,
@@ -813,48 +929,63 @@ function parseRedisJson(raw, label) {
     }
 }
 
-function redisKeysFor({sessionId, runId}) {
-    const runTag = `{${tenantId}:${userId}:run:${runId}}`
-    const escapedSession = sessionId.replaceAll('%', '%25').replaceAll('{', '%7B').replaceAll('}', '%7D')
-    const sessionTag = `{${escapedSession}}`
+const HOUR_MS = 60 * 60 * 1000
+const TTL_SESSION_MS = 24 * HOUR_MS
+const TTL_META_MS = 24 * HOUR_MS + 5 * 60 * 1000
+const TTL_CONTENT_MS = 24 * HOUR_MS + 30 * 60 * 1000
+const TTL_RUN_MS = 26 * HOUR_MS
+const TTL_EVENTS_MS = HOUR_MS
+const TTL_GUARD_MS = 72 * HOUR_MS
+const TTL_THROTTLE_MS = 60 * 1000
+const TTL_RUN_LEASE_MS = 30000
+
+function escapedRedisId(value) {
+    return value.replaceAll('%', '%25').replaceAll('{', '%7B').replaceAll('}', '%7D')
+}
+
+function redisKeysFor({sessionId, conversationId = sessionId, runId, initialRunId = runId, turnId = null}) {
+    const escapedConversation = escapedRedisId(conversationId)
+    const base = `ai:v1:{c:${escapedConversation}}`
+    const runTag = `{c:${escapedConversation}}`
     const identity = `${tenantId}:${userId}:`
-    const transcript = `ai:tx:${identity}${sessionTag}`
-    const memory = `chat:mem:${identity}${sessionTag}`
+    const runKeys = (id) => ({
+        run: `ai:run:${runTag}:${id}`,
+        runstate: `ai:runstate:${runTag}:${id}`,
+        runPending: `ai:pending:${runTag}:${id}`,
+        runClaim: `ai:claim:${runTag}:${id}`,
+        runLedger: `ai:ledger:${runTag}:${id}`,
+        runIdem: `ai:idem:${runTag}:${id}`,
+        runLease: `ai:lease:run:${runTag}:${id}`,
+        runFence: `ai:fence:run:${runTag}:${id}`,
+        runCancel: `ai:cancel:${runTag}:${id}`
+    })
     return {
-        run: `ai:run:${runTag}`,
-        runstate: `ai:runstate:${runTag}`,
-        pending: `ai:pending:${runTag}`,
-        claim: `ai:claim:${runTag}`,
-        ledger: `ai:ledger:${runTag}`,
-        idem: `ai:idem:${runTag}`,
-        seq: `ai:seq:${runTag}`,
-        xevents: `ai:xevents:${runTag}`,
-        lease: `ai:lease:run:${runTag}`,
-        fence: `ai:fence:run:${runTag}`,
-        req: `ai:req:${runTag}`,
-        decided: `ai:decided:${runTag}`,
-        leaseEpoch: `ai:lease:epoch:${runTag}`,
-        cancel: `ai:cancel:${runTag}`,
-        transcript,
-        transcriptOrder: `${transcript}:order`,
-        transcriptMeta: `${transcript}:meta`,
-        transcriptTruncated: `${transcript}:truncated`,
-        context: `ai:ctx:${identity}${sessionId}`,
-        contextLedger: `ai:ctx:ledger:${identity}${sessionId}`,
-        contextEvents: `ai:ctx:events:${identity}${sessionId}`,
-        memory,
-        memoryVersion: `${memory}:ver`,
-        memoryGeneration: `${memory}:gen`,
-        sessionRecord: `ai:session:${identity}${sessionId}`,
-        sessionCurrent: `ai:session:current:${identity}${sessionId}`,
-        sessionRuns: `ai:session:runs:${identity}${sessionId}`,
-        sessionActive: `ai:session:active:${identity}${sessionId}`,
-        runListIndex: `ai:runs:${tenantId}:${userId}`,
-        recoveryIndex: 'ai:recovery:due',
-        identityRecoveryIndex: `ai:recovery:due:${tenantId}:${userId}`,
-        purgeGuard: `ai:purge:guard:${identity}${sessionId}`,
-        purgePending: `ai:purge:pending:${identity}${sessionId}`,
-        purgeDue: 'ai:purge:retry:due'
+        conversationBase: base,
+        meta: `${base}:meta`,
+        turns: `${base}:turns`,
+        turn: turnId ? `${base}:turn:${turnId}` : null,
+        summary: `${base}:summary`,
+        feedback: `${base}:feedback`,
+        pending: `${base}:pending`,
+        artifactRefs: `${base}:artifactRefs`,
+        guard: `${base}:guard`,
+        throttle: `${base}:throttle`,
+        claimConversation: `${base}:claim`,
+        claimConversationFence: `${base}:claim:fence`,
+        claimConversationEpoch: `ai:lease:epoch:${runTag}:claim`,
+        events: `${base}:events`,
+        snapshot: `${base}:snapshot`,
+        eventTrim: `${base}:eventTrim`,
+        ack: `${base}:ack:${runId}`,
+        terminalAttempt: `${base}:terminalAttempt:${runId}`,
+        terminalReceipt: `${base}:terminalReceipt:${runId}`,
+        compactionLease: `${base}:compaction-lease`,
+        compactionLeaseFence: `${base}:compaction-lease:fence`,
+        compactionLeaseEpoch: `ai:lease:epoch:${runTag}:compaction-lease`,
+        ...runKeys(runId),
+        initialRun: runKeys(initialRunId),
+        sessionAnchor: `ai:session:${identity}${sessionId}`,
+        dueIndex: 'ai:v1:due'
     }
 }
 
@@ -877,79 +1008,150 @@ async function readRedisKey(target, name, key, expectedType, required = true, ma
     return target[name]
 }
 
-function parseSingleStreamEntry(raw) {
+function parseLatestStreamEntry(raw) {
     const lines = redisLines(raw)
-    assert(lines.length === 5, 'terminal XRANGE evidence must contain exactly one id and seq/frame field pairs')
+    assert(lines.length >= 3 && lines.length % 2 === 1,
+        'conversation stream entry must contain an id followed by field/value pairs')
     const fields = {}
     for (let index = 1; index < lines.length; index += 2) fields[lines[index]] = lines[index + 1]
-    const frame = parseRedisJson(fields.frame, 'events terminal frame')
-    assert(fields.seq === String(frame.seq), 'events stream seq field and frame.seq differ')
-    assert(lines[0] === `${frame.seq}-0`, 'events stream id must be <seq>-0')
-    return {id: lines[0], frame}
+    return {id: lines[0], fields}
+}
+
+async function redisHashEntries(key) {
+    const lines = redisLines(await redisCommand('HGETALL', key))
+    const out = {}
+    for (let index = 0; index + 1 < lines.length; index += 2) out[lines[index]] = lines[index + 1]
+    return out
 }
 
 async function verifyRedisPreCleanup(expectation) {
     const keys = redisKeysFor(expectation)
+    assert(keys.turn !== null, 'turnId is required for B1 turn verification')
     const observed = {}
     const specs = [
-        ['run', keys.run, 'string', true, 86400000],
-        ['runstate', keys.runstate, 'string', true, 86400000],
-        ['pending', keys.pending, 'hash', true, 86400000],
-        ['claim', keys.claim, 'hash', true, 86400000],
-        ['ledger', keys.ledger, 'list', true, 86400000],
-        ['idem', keys.idem, 'hash', true, 86400000],
-        ['seq', keys.seq, 'string', true, 86400000],
-        ['xevents', keys.xevents, 'stream', true, 86400000],
-        ['lease', keys.lease, 'string', false, 30000],
-        ['fence', keys.fence, 'string', true, 86400000],
-        ['req', keys.req, 'hash', true, 86400000],
-        ['decided', keys.decided, 'hash', true, 86400000],
-        ['leaseEpoch', keys.leaseEpoch, 'string', true, 86400000],
-        ['cancel', keys.cancel, 'string', true, 86400000],
-        ['transcript', keys.transcript, 'hash', true, 86400000],
-        ['transcriptOrder', keys.transcriptOrder, 'zset', true, 86400000],
-        ['transcriptMeta', keys.transcriptMeta, 'hash', true, 86400000],
-        ['transcriptTruncated', keys.transcriptTruncated, 'string', false, 86400000],
-        ['context', keys.context, 'hash', true, 86400000],
-        ['contextLedger', keys.contextLedger, 'list', false, 86400000],
-        ['contextEvents', keys.contextEvents, 'list', false, 86400000],
-        ['memory', keys.memory, 'list', true, 86400000],
-        ['memoryVersion', keys.memoryVersion, 'string', false, 86400000],
-        ['memoryGeneration', keys.memoryGeneration, 'string', false, 86400000],
-        ['sessionRecord', keys.sessionRecord, 'string', false, 86400000],
-        ['sessionCurrent', keys.sessionCurrent, 'string', false, 86400000],
-        ['sessionRuns', keys.sessionRuns, 'set', true, 86400000],
-        ['sessionActive', keys.sessionActive, 'zset', false, 86400000],
-        ['runListIndex', keys.runListIndex, 'zset', true, 86400000],
-        ['recoveryIndex', keys.recoveryIndex, 'zset', false, 86400000],
-        ['identityRecoveryIndex', keys.identityRecoveryIndex, 'zset', false, 86400000]
+        ['meta', keys.meta, 'hash', true, TTL_META_MS],
+        ['turns', keys.turns, 'zset', true, TTL_META_MS],
+        ['turn', keys.turn, 'hash', true, TTL_META_MS],
+        ['summary', keys.summary, 'hash', false, TTL_CONTENT_MS],
+        ['feedback', keys.feedback, 'hash', true, TTL_CONTENT_MS],
+        ['pending', keys.pending, 'hash', true, TTL_CONTENT_MS],
+        ['artifactRefs', keys.artifactRefs, 'hash', false, TTL_CONTENT_MS],
+        ['guard', keys.guard, 'string', false, TTL_GUARD_MS],
+        ['throttle', keys.throttle, 'string', false, TTL_THROTTLE_MS],
+        ['events', keys.events, 'stream', true, TTL_EVENTS_MS],
+        ['snapshot', keys.snapshot, 'string', true, TTL_CONTENT_MS],
+        ['eventTrim', keys.eventTrim, 'string', true, TTL_CONTENT_MS],
+        ['ack', keys.ack, 'hash', true, TTL_CONTENT_MS],
+        ['terminalAttempt', keys.terminalAttempt, 'hash', false, TTL_EVENTS_MS],
+        ['terminalReceipt', keys.terminalReceipt, 'hash', true, TTL_CONTENT_MS],
+        ['compactionLease', keys.compactionLease, 'string', false, TTL_THROTTLE_MS],
+        ['run', keys.run, 'string', true, TTL_RUN_MS],
+        ['runstate', keys.runstate, 'string', true, TTL_RUN_MS],
+        ['runPending', keys.runPending, 'hash', true, TTL_RUN_MS],
+        ['runClaim', keys.runClaim, 'hash', false, TTL_RUN_MS],
+        ['runLedger', keys.runLedger, 'list', false, TTL_RUN_MS],
+        ['runIdem', keys.runIdem, 'hash', false, TTL_RUN_MS],
+        ['runLease', keys.runLease, 'string', false, TTL_RUN_LEASE_MS],
+        ['runFence', keys.runFence, 'string', true, TTL_RUN_MS],
+        ['runCancel', keys.runCancel, 'string', true, TTL_RUN_MS],
+        ['initialRun', keys.initialRun.run, 'string', true, TTL_RUN_MS],
+        ['initialRunstate', keys.initialRun.runstate, 'string', true, TTL_RUN_MS],
+        ['initialRunPending', keys.initialRun.runPending, 'hash', true, TTL_RUN_MS],
+        ['initialRunClaim', keys.initialRun.runClaim, 'hash', true, TTL_RUN_MS],
+        ['initialRunLedger', keys.initialRun.runLedger, 'list', true, TTL_RUN_MS],
+        ['initialRunIdem', keys.initialRun.runIdem, 'hash', true, TTL_RUN_MS],
+        ['initialRunLease', keys.initialRun.runLease, 'string', false, TTL_RUN_LEASE_MS],
+        ['initialRunFence', keys.initialRun.runFence, 'string', false, TTL_RUN_MS],
+        ['initialRunCancel', keys.initialRun.runCancel, 'string', false, TTL_RUN_MS],
+        ['sessionAnchor', keys.sessionAnchor, 'string', true, TTL_SESSION_MS],
+        ['dueIndex', keys.dueIndex, 'zset', false, TTL_GUARD_MS]
     ]
     for (const [name, key, type, required, maxTtl] of specs) {
         await readRedisKey(observed, name, key, type, required, maxTtl)
     }
-    assert(observed.sessionCurrent.type === 'none', 'terminal session current index must be absent')
-    assert(await redisCommand('SISMEMBER', keys.sessionRuns, expectation.runId) === '1',
-        'session runs index lacks current run')
-    assert((await redisCommand('ZSCORE', keys.sessionActive, expectation.runId)).trim() === '',
-        'terminal run remains in session active index')
-    assert((await redisCommand('ZSCORE', keys.runListIndex, expectation.runId)).trim() !== '',
-        'identity run list index lacks current run')
-    assert((await redisCommand('ZSCORE', keys.recoveryIndex, `${tenantId}/${userId}/${expectation.runId}`)).trim() === '',
-        'terminal run remains in global recovery index')
-    assert((await redisCommand('ZSCORE', keys.identityRecoveryIndex, expectation.runId)).trim() === '',
-        'terminal run remains in identity recovery index')
+    assert(observed.guard.type === 'none', 'purge guard must be absent before cleanup')
+    assert(observed.terminalAttempt.type === 'none', 'terminalAttempt must be cleared after terminal commit')
+    assert(observed.compactionLease.type === 'none', 'compaction lease must be released after model preparation')
 
-    const snapshot = parseRedisJson(await redisCommand('GET', keys.run), 'run snapshot')
-    assert(snapshot.runId === expectation.runId && snapshot.sessionId === expectation.sessionId,
-        'Redis run snapshot ownership mismatch')
-    assert(String(snapshot.tenantId) === tenantId && String(snapshot.userId) === userId,
-        'Redis run snapshot identity mismatch')
-    assert(snapshot.status === 'CANCELLED', 'Redis run snapshot is not CANCELLED')
-    assert((await redisCommand('GET', keys.runstate)).trim() === 'CANCELLED', 'Redis runstate is not CANCELLED')
-    assert((await redisCommand('GET', keys.cancel)).trim() !== '', 'Redis cancel fact is missing')
+    const metaTenant = (await redisCommand('HGET', keys.meta, 'tenantId')).trim()
+    const metaUser = (await redisCommand('HGET', keys.meta, 'userId')).trim()
+    const metaEpoch = numericSeq((await redisCommand('HGET', keys.meta, 'epoch')).trim())
+    const metaVersion = numericSeq((await redisCommand('HGET', keys.meta, 'version')).trim())
+    const metaRunVersion = numericSeq((await redisCommand('HGET', keys.meta, 'runVersion')).trim())
+    const metaEventSeq = numericSeq((await redisCommand('HGET', keys.meta, 'eventSeq')).trim())
+    assert(metaTenant === String(tenantId) && metaUser === String(userId), 'B1 meta identity mismatch')
+    assert(metaEpoch !== null && metaEpoch > 0, 'B1 meta epoch must be positive')
+    assert(metaVersion !== null && metaVersion > 0, 'B1 meta version must be positive')
+    assert(metaRunVersion !== null && metaRunVersion > 0, 'B1 meta runVersion must be positive')
+    assert(metaEventSeq !== null && metaEventSeq > 0, 'B1 meta eventSeq must be positive')
+    assert((await redisCommand('HGET', keys.meta, 'activeRunId')).trim() === '',
+        'terminal conversation meta activeRunId must be empty')
+    assert((await redisCommand('HGET', keys.meta, 'runStatus')).trim() === 'IDLE',
+        'terminal conversation meta runStatus must be IDLE')
 
-    const createPending = parseRedisJson(await redisCommand('HGET', keys.pending, expectation.createCallId), 'create_task pending')
-    const navigatePending = parseRedisJson(await redisCommand('HGET', keys.pending, expectation.navigationCallId), 'navigate_to pending')
+    const snapshot = parseRedisJson(await redisCommand('GET', keys.snapshot), 'conversation snapshot')
+    assert(snapshot.conversationId === expectation.sessionId, 'conversation snapshot ownership mismatch')
+    assert(snapshot.version === metaRunVersion && snapshot.coveredSeq === metaEventSeq,
+        'conversation snapshot version/coveredSeq differs from meta runVersion/eventSeq')
+    assert(snapshot.activeRunId === null || snapshot.activeRunId === '',
+        'terminal conversation snapshot still has an active run')
+    assert(snapshot.runStatus === 'IDLE', 'terminal conversation snapshot runStatus is not IDLE')
+    assert(Array.isArray(snapshot.messages) && Array.isArray(snapshot.pendingCards),
+        'conversation snapshot messages/pendingCards shape invalid')
+
+    const turnMembers = redisLines(await redisCommand('ZRANGE', keys.turns, '0', '99'))
+    assert(turnMembers.length >= 1 && turnMembers.length <= 100, 'B1 turns index is empty or exceeds bounded evidence')
+    assert(turnMembers.includes(expectation.turnId), 'B1 turns index lacks the terminal turn')
+    const turnScore = numericSeq((await redisCommand('ZSCORE', keys.turns, expectation.turnId)).trim())
+    assert(turnScore !== null && turnScore > 0, 'B1 turn score missing')
+    const fact = parseRedisJson(await redisCommand('HGET', keys.turn, 'fact'), 'B1 turn fact')
+    const turnSeq = numericSeq((await redisCommand('HGET', keys.turn, 'turnSeq')).trim())
+    const turnEpoch = numericSeq((await redisCommand('HGET', keys.turn, 'epoch')).trim())
+    assert(turnSeq === turnScore && turnSeq > 0 && turnEpoch !== null && turnEpoch > 0,
+        'B1 turn fields are inconsistent with turns index')
+    assert(fact.turnId === expectation.turnId && (fact.status === 'DONE' || fact.status === 'CANCELLED'),
+        'B1 turn fact identity/status mismatch')
+    assert(Array.isArray(fact.messages) && fact.messages.length > 0, 'B1 turn fact has no messages')
+    const userTexts = fact.messages.filter((message) => message.role === 'user')
+        .flatMap((message) => (message.parts ?? []).filter((part) => part.kind === 'text')
+            .map((part) => part.payload ?? ''))
+    assert(userTexts.includes(expectation.userMessage), 'B1 turn fact lacks the original user body')
+    const factAssistantText = fact.messages.filter((message) => message.role === 'assistant')
+        .flatMap((message) => (message.parts ?? []).filter((part) => part.kind === 'text')
+            .map((part) => part.payload ?? '')).join('')
+    assert(factAssistantText === expectation.assistantText,
+        'B1 turn fact assistant text differs from visible SSE deltas')
+
+    const historyResponse = await request(`/api/ai/history/${encodeURIComponent(expectation.sessionId)}?latest=100`)
+    ok(historyResponse)
+    const historyData = dataObject(historyResponse)
+    assert(historyData.hasMore !== true, 'HTTP history comparison requires the complete bounded page')
+    const httpHistory = assertMainTerminalHistory(historyData.messages, expectation, 'HTTP history for B1 fact comparison')
+
+    const feedbackRaw = await redisCommand('HGET', keys.feedback, expectation.feedbackMessageId)
+    assert(feedbackRaw !== '', 'conversation feedback lacks the created messageId entry')
+    const feedback = parseRedisJson(feedbackRaw, 'conversation feedback fact')
+    assert(feedback.messageId === expectation.feedbackMessageId && feedback.rating === 1,
+        'conversation feedback rating/messageId mismatch')
+
+    const pendingValues = await redisHashEntries(keys.pending)
+    const pendingCards = Object.values(pendingValues).map((raw) => parseRedisJson(raw, 'B1 pending card'))
+    const createCard = pendingCards.find((card) => card.toolCallId === expectation.createCallId
+        || card.cardId === expectation.createCallId || card.cardId === `tool:${expectation.createCallId}`)
+    const navigateCard = pendingCards.find((card) => card.toolCallId === expectation.navigationCallId
+        || card.cardId === expectation.navigationCallId || card.cardId === `tool:${expectation.navigationCallId}`)
+    assert(createCard && createCard.runId === expectation.initialRunId && createCard.status !== 'PENDING',
+        'B1 create_task card missing or not settled on the initial run')
+    assert(navigateCard && navigateCard.runId === expectation.runId && navigateCard.status !== 'PENDING',
+        'B1 navigate_to card missing or not settled on the continuation run')
+    assert(observed.pending.count >= 2 && observed.pending.count <= 100,
+        'B1 pending count is incomplete or exceeds bounded evidence')
+
+    const createPendingRaw = await redisCommand('HGET', keys.initialRun.runPending, expectation.createCallId)
+    const navigatePendingRaw = await redisCommand('HGET', keys.runPending, expectation.navigationCallId)
+    assert(createPendingRaw !== '' && navigatePendingRaw !== '', 'run pending entries are missing')
+    const createPending = parseRedisJson(createPendingRaw, 'create_task pending')
+    const navigatePending = parseRedisJson(navigatePendingRaw, 'navigate_to pending')
     assert(createPending.toolCallId === expectation.createCallId
         && createPending.status === 'EXECUTED' && createPending.outcome === 'ok'
         && normalizeTaskId(createPending.createdTaskId) === expectation.taskId,
@@ -957,120 +1159,162 @@ async function verifyRedisPreCleanup(expectation) {
     assert(navigatePending.toolCallId === expectation.navigationCallId
         && navigatePending.status === 'FRONTEND_RESULT' && navigatePending.outcome === 'ok',
         'Redis navigate_to pending outcome mismatch')
-    assert(observed.pending.count >= 2 && observed.pending.count <= 100, 'pending count is incomplete or exceeds bounded evidence')
-    assert(observed.ledger.count >= 1 && observed.ledger.count <= 100, 'ledger count is incomplete or exceeds bounded evidence')
-    const ledger = redisLines(await redisCommand('LRANGE', keys.ledger, '0', '99'))
+    assert(observed.initialRunLedger.count >= 1 && observed.initialRunLedger.count <= 100,
+        'initial run ledger count is incomplete or exceeds bounded evidence')
+    const ledger = redisLines(await redisCommand('LRANGE', keys.initialRun.runLedger, '0', '99'))
         .map((entry) => parseRedisJson(entry, 'ledger entry'))
     assert(ledger.some((entry) => entry.toolCallId === expectation.createCallId
         && entry.name === 'create_task' && entry.outcome === 'ok'), 'Redis ledger lacks executed create_task/ok entry')
+    assert(observed.initialRunIdem.count >= 1, 'initial run idempotency index is empty')
 
-    assert(observed.transcript.count > 0 && observed.transcript.count <= 100,
-        'transcript count is empty or exceeds bounded evidence')
-    assert(observed.transcriptOrder.count === observed.transcript.count, 'transcript data/order counts differ')
-    const entryIds = redisLines(await redisCommand('ZRANGE', keys.transcriptOrder, '0', '99'))
-    assert(entryIds.length === observed.transcript.count, 'transcript order read is incomplete')
-    const rawEntries = redisLines(await redisCommand('HMGET', keys.transcript, ...entryIds))
-    assert(rawEntries.length === entryIds.length, 'transcript HMGET count mismatch')
-    const transcriptEntries = rawEntries.map((raw, index) => {
-        const entry = parseRedisJson(raw, `transcript ${entryIds[index]}`)
-        assert(entry.entryId === entryIds[index], 'transcript order entryId mismatch')
-        return entry
-    })
-    const redisHistory = assertMainTerminalHistory(transcriptEntries, expectation, 'Redis transcript')
-    const historyResponse = await request(`/api/ai/history/${encodeURIComponent(expectation.sessionId)}?latest=100`)
-    ok(historyResponse)
-    const historyData = dataObject(historyResponse)
-    assert(historyData.hasMore !== true, 'HTTP history comparison requires the complete bounded page')
-    const httpHistory = assertMainTerminalHistory(historyData.messages, expectation, 'HTTP history for Redis comparison')
-    assert(httpHistory.fingerprint === redisHistory.fingerprint, 'HTTP history and Redis transcript content/order differ')
+    const runSnapshot = parseRedisJson(await redisCommand('GET', keys.run), 'run snapshot')
+    assert(runSnapshot.runId === expectation.runId && runSnapshot.sessionId === expectation.sessionId,
+        'Redis run snapshot ownership mismatch')
+    assert(String(runSnapshot.tenantId) === tenantId && String(runSnapshot.userId) === userId,
+        'Redis run snapshot identity mismatch')
+    assert(runSnapshot.status === 'CANCELLED', 'Redis continuation run snapshot is not CANCELLED')
+    assert((await redisCommand('GET', keys.runstate)).trim() === 'CANCELLED',
+        'Redis continuation runstate is not CANCELLED')
+    assert((await redisCommand('GET', keys.runCancel)).trim() !== '', 'Redis cancel fact is missing')
+    const initialRunSnapshot = parseRedisJson(await redisCommand('GET', keys.initialRun.run), 'initial run snapshot')
+    assert(initialRunSnapshot.runId === expectation.initialRunId
+        && initialRunSnapshot.sessionId === expectation.sessionId,
+        'initial run snapshot ownership mismatch')
+    assert(initialRunSnapshot.status === 'DONE', 'initial approved run snapshot is not DONE')
+    assert((await redisCommand('GET', keys.initialRun.runstate)).trim() === 'DONE',
+        'initial approved runstate is not DONE')
 
-    const terminalEvent = parseSingleStreamEntry(await redisCommand('XREVRANGE', keys.xevents, '+', '-', 'COUNT', '1'))
-    assertHealthyTerminal(terminalEvent.frame, {runId: expectation.runId, cancelled: true})
-    assert(BigInt((await redisCommand('GET', keys.seq)).trim()) === BigInt(terminalEvent.frame.seq),
-        'Redis seq does not match the final event')
+    const firstEntry = parseLatestStreamEntry(await redisCommand('XRANGE', keys.events, '-', '+', 'COUNT', '1'))
+    const lastEntry = parseLatestStreamEntry(await redisCommand('XREVRANGE', keys.events, '+', '-', 'COUNT', '1'))
+    const firstSeq = numericSeq(firstEntry.id.split('-')[0])
+    const lastSeq = numericSeq(lastEntry.id.split('-')[0])
+    assert(firstSeq !== null && firstSeq > 0 && lastSeq === metaEventSeq,
+        'conversation stream first/last seq differs from B1 meta eventSeq')
+    const eventTrim = numericSeq((await redisCommand('GET', keys.eventTrim)).trim())
+    assert(eventTrim === firstSeq, 'conversation eventTrim does not match first stream seq')
+    assert(observed.events.count === metaEventSeq - eventTrim + 1,
+        'conversation stream length is not contiguous with eventTrim/meta eventSeq')
+    const terminalPayload = parseRedisJson(lastEntry.fields.payload, 'terminal delta payload')
+    assert(lastEntry.fields.kind === 'terminal', 'latest conversation event is not terminal')
+    assert(lastEntry.fields.runId === expectation.runId, 'terminal conversation event runId mismatch')
+    assert(terminalPayload.outcome === 'CANCELLED', 'terminal conversation event outcome is not CANCELLED')
+    assertHealthyTerminal({kind: 'terminal', runId: expectation.runId, payload: terminalPayload},
+        {runId: expectation.runId, cancelled: true})
+
+    const receiptOutcome = (await redisCommand('HGET', keys.terminalReceipt, 'terminalOutcome')).trim()
+    const receiptEventSeq = numericSeq((await redisCommand('HGET', keys.terminalReceipt, 'eventSeq')).trim())
+    const receiptCoveredSeq = numericSeq((await redisCommand('HGET', keys.terminalReceipt, 'coveredSeq')).trim())
+    const receiptVersion = numericSeq((await redisCommand('HGET', keys.terminalReceipt, 'version')).trim())
+    assert(receiptOutcome === 'CANCELLED', 'terminal receipt outcome is not CANCELLED')
+    assert(receiptEventSeq === metaEventSeq && receiptCoveredSeq === metaEventSeq
+        && receiptVersion === snapshot.version,
+        'terminal receipt does not mirror meta eventSeq/snapshot version')
+    assert(observed.ack.count >= 1, 'conversation ack hash is empty')
+
+    let summaryEvidence = {present: false}
+    if (observed.summary.type !== 'none') {
+        const activeId = (await redisCommand('HGET', keys.summary, 'activeId')).trim()
+        assert(activeId !== '', 'summary hash lacks activeId')
+        const summary = parseRedisJson(await redisCommand('HGET', keys.summary, `v:${activeId}`), 'active summary')
+        assert(summary.summaryId === activeId && summary.status === 'ACTIVE'
+            && typeof summary.coveredHash === 'string' && summary.coveredHash.length > 0
+            && summary.summaryCoveredSeq > 0 && summary.version > 0
+            && typeof summary.content === 'string' && summary.content.length > 0
+            && typeof summary.model === 'string' && summary.model.length > 0
+            && typeof summary.promptVersion === 'string' && summary.promptVersion.length > 0,
+            'active B7 summary invariant invalid')
+        summaryEvidence = {
+            present: true,
+            summaryId: summary.summaryId,
+            version: summary.version,
+            summaryCoveredSeq: summary.summaryCoveredSeq,
+            coveredHash: summary.coveredHash,
+            reason: summary.reason,
+            model: summary.model,
+            promptVersion: summary.promptVersion
+        }
+    } else {
+        assert(observed.compactionLease.type === 'none', 'compaction lease remains without an active summary')
+    }
+    const dueScore = (await redisCommand('ZSCORE', keys.dueIndex, expectation.sessionId)).trim()
+    assert(dueScore !== '' && /^[1-9]\d*$/.test(dueScore), 'session due index lacks the active conversation')
+
     return {
         keys: observed,
         httpHistory,
-        redisHistory,
-        terminalEvent: {id: terminalEvent.id, seq: terminalEvent.frame.seq, type: terminalEvent.frame.type},
+        b1Turn: {turnId: expectation.turnId, turnSeq, epoch: turnEpoch, status: fact.status},
+        summary: summaryEvidence,
+        terminalEvent: {
+            id: lastEntry.id,
+            seq: lastSeq,
+            kind: lastEntry.fields.kind,
+            outcome: terminalPayload.outcome
+        },
         assertions: [
-            'run/session/identity ownership and CANCELLED post-state',
-            'transcript HTTP/Redis canonical content and ordered parts are identical',
-            'events terminal frame, pending outcomes, bounded ledger and context are directly read',
-            'all observed keys have expected types and bounded TTL; no KEYS/SCAN/write command used'
+            'B1 meta/turns/turn/summary/pending/feedback/guard and B6 events/snapshot/eventTrim/ack/terminalReceipt are directly read',
+            'run snapshot/runstate/pending/claim/ledger/idem/fence/cancel and terminal outcomes are directly read',
+            'HTTP history matches B1 turn facts and visible SSE deltas',
+            'conversation events are contiguous with eventTrim/meta eventSeq and terminal delta/receipt are consistent',
+            'all observed keys have expected types and per-family bounded TTL; no KEYS/SCAN/write command used'
         ]
     }
 }
 
 async function verifyRedisPostCleanup(expectation) {
     const keys = redisKeysFor(expectation)
+    assert(keys.turn !== null, 'turnId is required for B1 post-cleanup verification')
     const observed = {}
     const absentSpecs = [
-        ['run', keys.run, 'string'], ['runstate', keys.runstate, 'string'], ['pending', keys.pending, 'hash'],
-        ['claim', keys.claim, 'hash'], ['ledger', keys.ledger, 'list'], ['idem', keys.idem, 'hash'],
-        ['seq', keys.seq, 'string'], ['xevents', keys.xevents, 'stream'], ['lease', keys.lease, 'string'],
-        ['fence', keys.fence, 'string'], ['req', keys.req, 'hash'], ['decided', keys.decided, 'hash'],
-        ['leaseEpoch', keys.leaseEpoch, 'string'], ['cancel', keys.cancel, 'string'],
-        ['transcript', keys.transcript, 'hash'], ['transcriptOrder', keys.transcriptOrder, 'zset'],
-        ['transcriptMeta', keys.transcriptMeta, 'hash'], ['transcriptTruncated', keys.transcriptTruncated, 'string'],
-        ['context', keys.context, 'hash'], ['contextLedger', keys.contextLedger, 'list'],
-        ['contextEvents', keys.contextEvents, 'list'], ['memory', keys.memory, 'list'],
-        ['sessionRecord', keys.sessionRecord, 'string'], ['sessionCurrent', keys.sessionCurrent, 'string']
+        ['meta', keys.meta, 'hash'], ['turns', keys.turns, 'zset'], ['turn', keys.turn, 'hash'],
+        ['summary', keys.summary, 'hash'], ['feedback', keys.feedback, 'hash'], ['pending', keys.pending, 'hash'],
+        ['artifactRefs', keys.artifactRefs, 'hash'], ['events', keys.events, 'stream'], ['snapshot', keys.snapshot, 'string'],
+        ['eventTrim', keys.eventTrim, 'string'], ['ack', keys.ack, 'hash'],
+        ['terminalAttempt', keys.terminalAttempt, 'hash'], ['terminalReceipt', keys.terminalReceipt, 'hash'],
+        ['compactionLease', keys.compactionLease, 'string'], ['compactionLeaseFence', keys.compactionLeaseFence, 'string'],
+        ['compactionLeaseEpoch', keys.compactionLeaseEpoch, 'string'],
+        ['claimConversation', keys.claimConversation, 'string'],
+        ['claimConversationFence', keys.claimConversationFence, 'string'],
+        ['claimConversationEpoch', keys.claimConversationEpoch, 'string'],
+        ['run', keys.run, 'string'], ['runstate', keys.runstate, 'string'], ['runPending', keys.runPending, 'hash'],
+        ['runClaim', keys.runClaim, 'hash'], ['runLedger', keys.runLedger, 'list'], ['runIdem', keys.runIdem, 'hash'],
+        ['runLease', keys.runLease, 'string'], ['runFence', keys.runFence, 'string'], ['runCancel', keys.runCancel, 'string'],
+        ['initialRun', keys.initialRun.run, 'string'], ['initialRunstate', keys.initialRun.runstate, 'string'],
+        ['initialRunPending', keys.initialRun.runPending, 'hash'], ['initialRunClaim', keys.initialRun.runClaim, 'hash'],
+        ['initialRunLedger', keys.initialRun.runLedger, 'list'], ['initialRunIdem', keys.initialRun.runIdem, 'hash'],
+        ['initialRunLease', keys.initialRun.runLease, 'string'], ['initialRunFence', keys.initialRun.runFence, 'string'],
+        ['initialRunCancel', keys.initialRun.runCancel, 'string']
     ]
     for (const [name, key, type] of absentSpecs) {
         await readRedisKey(observed, name, key, type, false)
         assert(observed[name].type === 'none', `${name}: session-owned key survived post-cleanup`)
     }
-    for (const [name, key, type, maxTtl] of [
-        ['sessionRuns', keys.sessionRuns, 'set', 86400000],
-        ['sessionActive', keys.sessionActive, 'zset', 86400000],
-        ['runListIndex', keys.runListIndex, 'zset', 86400000],
-        ['recoveryIndex', keys.recoveryIndex, 'zset', 86400000],
-        ['identityRecoveryIndex', keys.identityRecoveryIndex, 'zset', 86400000],
-        ['memoryVersion', keys.memoryVersion, 'string', 86400000],
-        ['memoryGeneration', keys.memoryGeneration, 'string', 86400000],
-        ['purgeGuard', keys.purgeGuard, 'string', 86400000],
-        ['purgePending', keys.purgePending, 'string', 86400000],
-        ['purgeDue', keys.purgeDue, 'zset', 86400000]
+    for (const [name, key, type, required, maxTtl] of [
+        ['guard', keys.guard, 'string', true, TTL_GUARD_MS],
+        ['dueIndex', keys.dueIndex, 'zset', false, TTL_GUARD_MS],
+        ['sessionAnchor', keys.sessionAnchor, 'string', false, TTL_SESSION_MS],
+        ['throttle', keys.throttle, 'string', false, TTL_THROTTLE_MS]
     ]) {
-        const required = ['purgeGuard', 'purgePending', 'purgeDue'].includes(name)
         await readRedisKey(observed, name, key, type, required, maxTtl)
     }
-    assert(await redisCommand('SISMEMBER', keys.sessionRuns, expectation.runId) === '0',
-        'post-cleanup session runs index still contains run')
-    assert((await redisCommand('ZSCORE', keys.sessionActive, expectation.runId)).trim() === '',
-        'post-cleanup session active index still contains run')
-    assert((await redisCommand('ZSCORE', keys.runListIndex, expectation.runId)).trim() === '',
-        'post-cleanup identity run list still contains run')
-    assert((await redisCommand('ZSCORE', keys.recoveryIndex, `${tenantId}/${userId}/${expectation.runId}`)).trim() === '',
-        'post-cleanup global recovery index still contains run')
-    assert((await redisCommand('ZSCORE', keys.identityRecoveryIndex, expectation.runId)).trim() === '',
-        'post-cleanup identity recovery index still contains run')
-    const purgePending = parseRedisJson(await redisCommand('GET', keys.purgePending), 'purge memory-verification pending')
-    assert(purgePending.sessionId === expectation.sessionId
-        && String(purgePending.tenantId) === tenantId && String(purgePending.userId) === userId,
-        'purge memory-verification pending identity mismatch')
-    const isEpochMs = (value) => (typeof value === 'number' && Number.isSafeInteger(value) && value > 0)
-        || (typeof value === 'string' && /^[1-9]\d*$/.test(value))
-    assert(isEpochMs(purgePending.verifyAtMs) && isEpochMs(purgePending.nextAtMs),
-        'purge memory verification requires positive verifyAtMs/nextAtMs')
-    assert(BigInt(purgePending.verifyAtMs) === BigInt(purgePending.nextAtMs),
-        'purge memory verification verifyAtMs must equal nextAtMs')
-    const dueScore = (await redisCommand('ZSCORE', keys.purgeDue, keys.purgePending)).trim()
-    assert(/^[1-9]\d*$/.test(dueScore) && BigInt(dueScore) === BigInt(purgePending.nextAtMs),
-        'purge retry due member/score must match pending key and nextAtMs')
+    const guardValue = (await redisCommand('GET', keys.guard)).trim()
+    const guardParts = /^(PURGING|PURGED):([1-9]\d*):([1-9]\d*)$/.exec(guardValue)
+    assert(guardParts !== null && guardParts[1] === 'PURGED' && guardParts[3] === String(tenantId),
+        'post-cleanup guard must be PURGED for the current tenant')
+    assert((await redisCommand('ZSCORE', keys.dueIndex, expectation.sessionId)).trim() === '',
+        'post-cleanup due index still references the conversation')
     return {
         keys: observed,
         purgeVerification: {
-            verifyAtMs: String(purgePending.verifyAtMs),
-            nextAtMs: String(purgePending.nextAtMs),
-            dueMember: keys.purgePending,
-            dueScore
+            guardState: guardParts[1],
+            guardFence: guardParts[2],
+            guardTenantId: guardParts[3],
+            dueMemberAbsent: true
         },
         assertions: [
-            'current run/transcript/events/pending/ledger/context/memory/session-owned keys are absent post-cleanup',
-            'shared indexes no longer reference the run; guard and memory-verification pending/due retain bounded TTL',
-            'memory verification verifyAtMs=nextAtMs and ai:purge:retry:due member/score are directly confirmed',
+            'B1/B6/B7 conversation facts, summary, feedback, events, snapshot, claims and run keys are absent post-cleanup',
+            'compaction lease/fence and per-run ack/terminal kernel keys are absent post-cleanup',
+            'conversation due index no longer references the purged conversation; guard is PURGED with bounded grace TTL',
+            'session anchor/throttle may remain only with their bounded TTLs and are blocked by the PURGED guard',
             'post-cleanup evidence is directly read with the same read-only redis-cli boundary'
         ]
     }
@@ -1123,8 +1367,22 @@ function parseSseBlock(block) {
     }
 }
 
+function parseConversationSseBlock(block) {
+    const data = block.split(/\r?\n/)
+        .filter((line) => line.startsWith('data:'))
+        .map((line) => `${line.slice(5).trimStart()}\n`)
+        .join('')
+    if (data === '') return null
+    try {
+        return JSON.parse(data)
+    } catch {
+        throw new CoverageError('conversation stream delivered invalid JSON frame')
+    }
+}
+
 function terminalRealCode(frame) {
-    return frame?.code ?? frame?.errorCode ?? frame?.turnEnd?.code ?? null
+    return frameField(frame, 'code') ?? frameField(frame, 'errorCode')
+        ?? frameField(frame, 'turnEnd')?.code ?? null
 }
 
 async function pendingRunEvidence(runId) {
@@ -1186,6 +1444,7 @@ async function settleRunAfterSseError(runId, lastSeq, error, scopeErrors = coreC
         return false
     }
     activeRuns.add(runId)
+    const conversationId = conversationIdFromRunId(runId)
     try {
         const response = await request(`/api/ai/cancel/${runId}`, {method: 'POST'})
         assert(response.status >= 200 && response.status < 300, `SSE error cancel ${response.status}`)
@@ -1199,11 +1458,12 @@ async function settleRunAfterSseError(runId, lastSeq, error, scopeErrors = coreC
         }
         if (data.alreadyTerminal === true && data.cancelled === false
             && ['DONE', 'FAILED'].includes(data.statusBeforeCancel)) {
-            const terminal = await readSseRaw(runId, null, (frame) => frame.type === 'done' || frame.type === 'error', false, scopeErrors)
+            const terminal = await readConversationSse(conversationId, 0, (frame) => isTerminalFrame(frame),
+                false, scopeErrors, 0, false, runId)
             error.terminalEvidence = frameEvidence(terminal.matched)
             error.lastSseEvidence = error.terminalEvidence
             error.realCode = terminalRealCode(terminal.matched)
-            const realFailure = data.statusBeforeCancel === 'FAILED' || terminal.matched.type === 'error'
+            const realFailure = data.statusBeforeCancel === 'FAILED' || isErrorTerminalFrame(terminal.matched)
                 || error.realCode !== null
             if (realFailure) {
                 const failure = copySettlementEvidence(new RealTerminalFailureError(
@@ -1219,7 +1479,8 @@ async function settleRunAfterSseError(runId, lastSeq, error, scopeErrors = coreC
             return true
         }
         assert(data.cancelled === true, `SSE error cancel not accepted: HTTP ${response.status}`)
-        const terminal = await readSseRaw(runId, lastSeq, (frame) => frame.type === 'done' || frame.type === 'error', false, scopeErrors)
+        const terminal = await readConversationSse(conversationId, lastSeq ?? 0, (frame) => isTerminalFrame(frame),
+            false, scopeErrors, 0, false, runId)
         assertHealthyTerminal(terminal.matched, {runId, cancelled: true})
         error.terminalEvidence = frameEvidence(terminal.matched)
         error.lastSseEvidence = error.terminalEvidence
@@ -1239,40 +1500,53 @@ async function settleRunAfterSseError(runId, lastSeq, error, scopeErrors = coreC
     }
 }
 
-async function readSseRaw(runId, lastSeq, predicate, recoverOnError = true, scopeErrors = coreCleanupErrors,
-                          eofRetry = 0, drainToEof = false) {
+async function readConversationSse(conversationId, cursor, predicate, recoverOnError = true,
+                                   scopeErrors = coreCleanupErrors, eofRetry = 0, drainToEof = false,
+                                   knownRunId = null) {
     const started = Date.now()
     let reader = null
-    let previousSeq = lastSeq ?? 0
+    let previousSeq = numericSeq(cursor) ?? 0
     let recoverySeq = previousSeq
     let matched = null
     let terminalSeen = false
     let httpStatus = null
-    let cursor = lastSeq
+    let nextCursor = previousSeq
+    let lastHighSeq = null
+    let runId = knownRunId
     let remainingEofRetries = Number.isInteger(eofRetry) && eofRetry > 0 ? eofRetry : 0
     const frames = []
     const shouldRead = () => matched === null || drainToEof
     try {
         while (shouldRead()) {
             let buffer = ''
-            const response = await fetch(`${base.toString().replace(/\/$/, '')}/api/ai/events/${runId}${cursor == null ? '' : `?lastSeq=${cursor}`}`, {
+            const response = await fetch(`${base.toString().replace(/\/$/, '')}/api/ai/conversations/${encodeURIComponent(conversationId)}/stream?cursor=${encodeURIComponent(nextCursor)}`, {
                 headers: {...headers(), Accept: 'text/event-stream'},
                 signal: AbortSignal.timeout(timeoutMs)
             })
             httpStatus = response.status
             const contentType = response.headers.get('content-type') ?? ''
             assert(response.status === 200 && contentType.includes('text/event-stream'),
-                `SSE expected 200 text/event-stream, got ${response.status} ${contentType}`)
+                `conversation stream expected 200 text/event-stream, got ${response.status} ${contentType}`)
+            const highSeqHeader = response.headers.get('x-high-seq')
+            assert(/^\d+$/.test(highSeqHeader ?? ''),
+                `conversation stream expected X-High-Seq header, got ${highSeqHeader}`)
+            const highSeq = Number(highSeqHeader)
+            assert(Number.isSafeInteger(highSeq) && highSeq >= previousSeq,
+                `conversation stream X-High-Seq=${highSeq} is below cursor=${previousSeq}`)
+            lastHighSeq = highSeq
             reader = response.body.getReader()
             const decoder = new TextDecoder()
             const processFrame = (frame) => {
-                runId = frame.runId ?? runId
-                if (runId !== null) activeRuns.add(runId)
-                if (frame.type === 'done' || frame.type === 'error') terminalSeen = true
-                if (typeof frame.seq === 'number') {
-                    assert(frame.seq > previousSeq, `SSE seq must increase: ${frame.seq} <= ${previousSeq}`)
-                    previousSeq = frame.seq
-                }
+                if (frame === null || frame === undefined) return
+                assert(frame !== null && typeof frame === 'object' && !Array.isArray(frame),
+                    'conversation stream frame must be an object')
+                if (frame.kind === 'heartbeat' && !Object.prototype.hasOwnProperty.call(frame, 'eventSeq')
+                    && !Object.prototype.hasOwnProperty.call(frame, 'type')) return
+                assertConversationDelta(frame, conversationId, previousSeq)
+                runId = frame.runId
+                activeRuns.add(runId)
+                previousSeq = frame.eventSeq
+                if (isTerminalFrame(frame)) terminalSeen = true
                 if (recoverOnError) trackCreatedTaskFrame(frame)
                 frames.push(frame)
                 if (matched === null && predicate(frame)) matched = frame
@@ -1283,7 +1557,7 @@ async function readSseRaw(runId, lastSeq, predicate, recoverOnError = true, scop
                 while ((boundary = buffer.search(/\r?\n\r?\n/)) >= 0 && shouldRead()) {
                     const block = buffer.slice(0, boundary)
                     buffer = buffer.slice(boundary).replace(/^\r?\n/, '')
-                    const frame = parseSseBlock(block)
+                    const frame = parseConversationSseBlock(block)
                     if (frame !== null) processFrame(frame)
                 }
             }
@@ -1296,7 +1570,7 @@ async function readSseRaw(runId, lastSeq, predicate, recoverOnError = true, scop
             buffer += decoder.decode()
             processBufferedFrames()
             if (shouldRead() && buffer.trim() !== '') {
-                const frame = parseSseBlock(buffer)
+                const frame = parseConversationSseBlock(buffer)
                 buffer = ''
                 if (frame !== null) processFrame(frame)
             }
@@ -1306,12 +1580,19 @@ async function readSseRaw(runId, lastSeq, predicate, recoverOnError = true, scop
             if (matched !== null) break
             if (!shouldRetrySseEof(matched, remainingEofRetries, terminalSeen)) break
             remainingEofRetries -= 1
-            cursor = recoverySeq
+            nextCursor = recoverySeq
             await sleep(SSE_EOF_RETRY_DELAY_MS)
         }
         assert(matched !== null,
-            `SSE predicate not reached; lastSeq=${recoverySeq}; frames=${formatSseFrames(frames)}`)
-        return {frames, matched, lastSeq: previousSeq, latencyMs: Date.now() - started, drainedToEof: drainToEof}
+            `conversation SSE predicate not reached; cursor=${recoverySeq}; frames=${formatSseFrames(frames.map((frame) => ({type: frameKind(frame), name: frameField(frame, 'name'), seq: frame.eventSeq ?? null})))}`)
+        return {
+            frames,
+            matched,
+            lastSeq: previousSeq,
+            highSeq: lastHighSeq,
+            latencyMs: Date.now() - started,
+            drainedToEof: drainToEof
+        }
     } catch (error) {
         if (httpStatus !== null && error !== null && (typeof error === 'object' || typeof error === 'function')
             && error.httpStatus === undefined) {
@@ -1351,11 +1632,11 @@ async function startChat(sessionId, message, context, predicate, awaitTerminal =
             throw error
         }
         if (!awaitTerminal) return chat
-        const terminal = await callSse(chat.runId, chat.lastSeq, (frame) => {
-            if (frame.type !== 'done' && frame.type !== 'error') return false
+        const terminal = await callConversationSse(sessionId, chat.lastSeq, (frame) => {
+            if (!isTerminalFrame(frame)) return false
             assertHealthyTerminal(frame, {runId: chat.runId})
             return true
-        }, true, scopeErrors, 'model-terminal', false, true)
+        }, true, scopeErrors, 'model-terminal', false, true, chat.runId)
         return {...chat, terminal: terminal.matched, terminalLatencyMs: terminal.latencyMs}
     }, allowPlainTextRetry)
 }
@@ -1437,24 +1718,26 @@ async function readSseChat(sessionId, message, context, predicate, recoverOnErro
     }
 }
 
-async function callSse(runId, lastSeq, predicate, recordResult = true, scopeErrors = coreCleanupErrors,
-                       stage = 'unspecified', drainToEof = false, recoverOnError = true) {
+async function callConversationSse(conversationId, cursor, predicate, recordResult = true,
+                                   scopeErrors = coreCleanupErrors, stage = 'unspecified', drainToEof = false,
+                                   recoverOnError = true, knownRunId = null) {
     const started = Date.now()
     try {
-        const result = await readSseRaw(runId, lastSeq, predicate, recoverOnError, scopeErrors,
-            SSE_EOF_RETRY_ATTEMPTS, drainToEof)
+        const result = await readConversationSse(conversationId, cursor, predicate, recoverOnError, scopeErrors,
+            SSE_EOF_RETRY_ATTEMPTS, drainToEof, knownRunId)
         if (recordResult) {
-            record('GET /api/ai/events/{runId}', {
+            record('GET /api/ai/conversations/{conversationId}/stream', {
                 httpStatus: 200,
                 latencyMs: result.latencyMs,
-                assertions: [`SSE ${result.matched.type}`, ...(drainToEof ? [`batch drained to EOF at seq=${result.lastSeq}`] : [])],
+                assertions: [`SSE ${frameKind(result.matched)} eventSeq=${result.lastSeq} highSeq=${result.highSeq ?? 'unknown'}`,
+                    ...(drainToEof ? [`batch drained to EOF at eventSeq=${result.lastSeq}`] : [])],
                 stage
             })
         }
         return result
     } catch (error) {
         if (recordResult) {
-            record('GET /api/ai/events/{runId}', {
+            record('GET /api/ai/conversations/{conversationId}/stream', {
                 httpStatus: error?.httpStatus ?? null,
                 latencyMs: Date.now() - started,
                 assertions: [],
@@ -1473,23 +1756,24 @@ async function waitForCancelStatus(runId, evidence) {
         const started = Date.now()
         let response = null
         try {
-            response = await request(`/api/ai/events/${runId}?probe=1`, {headers: {Accept: 'application/json'}})
-            const data = dataObject(response)
-            assert([200, 202, 503].includes(response.status), `cancel status probe unexpected HTTP ${response.status}`)
-            if (response.status === 200) {
-                assert(data.ready === true && !response.contentType.includes('text/event-stream'),
-                    'cancel status probe did not return ready JSON')
+            response = await request(`/api/ai/runs/${encodeURIComponent(runId)}`)
+            assert([200, 503].includes(response.status), `cancel status poll unexpected HTTP ${response.status}`)
+            let status = null
+            let degraded = response.status === 503
+            if (!degraded) {
+                ok(response)
+                const data = dataObject(response)
+                assert(data.exists === true && data.snapshot?.runId === runId,
+                    'cancel status poll returned no run snapshot')
+                status = data.snapshot.status ?? null
             }
-            if (response.status === 202) assert(data.preparing === true, 'cancel status probe 202 was not preparing')
-            if (response.status === 503) assert(data.degraded === true, 'cancel status probe 503 was not marked degraded')
-            const degraded = response.status === 503 || data.degraded === true
             const observation = {
                 attempt,
                 httpStatus: response.status,
                 latencyMs: response.latencyMs,
-                status: data.status ?? null,
-                ready: data.ready ?? null,
-                preparing: data.preparing ?? null,
+                status,
+                ready: status !== null,
+                preparing: false,
                 degraded
             }
             lastObservation = observation
@@ -1497,10 +1781,10 @@ async function waitForCancelStatus(runId, evidence) {
             probe.degraded = probe.degraded || degraded
             const outcome = classifyCancelProbe(observation)
             probe.outcome = outcome
-            record('GET /api/ai/events/{runId}', {
+            record('GET /api/ai/runs/{runId}', {
                 httpStatus: response.status,
                 latencyMs: response.latencyMs,
-                assertions: [`cancel probe ${attempt}: ${outcome}; status=${observation.status ?? 'unknown'}; degraded=${degraded}`],
+                assertions: [`cancel status poll ${attempt}: ${outcome}; status=${observation.status ?? 'unknown'}; degraded=${degraded}`],
                 stage: 'after-cancel-status-probe'
             })
             if (outcome === 'CANCELLED' || outcome === 'OTHER_TERMINAL') {
@@ -1511,7 +1795,7 @@ async function waitForCancelStatus(runId, evidence) {
         } catch (error) {
             const message = errorDetail(error)
             probe.error = message
-            record('GET /api/ai/events/{runId}', {
+            record('GET /api/ai/runs/{runId}', {
                 httpStatus: response?.status ?? null,
                 latencyMs: response?.latencyMs ?? Date.now() - started,
                 assertions: [],
@@ -1525,25 +1809,17 @@ async function waitForCancelStatus(runId, evidence) {
     probe.timedOut = true
     probe.outcome = classifyCancelProbe({...lastObservation, attemptsExhausted: true})
     if (lastObservation?.status === 'SUSPENDED' && evidence.redisFlagWritten === true) {
-        throw new CoverageError(`cancel accepted but not driven: status remained SUSPENDED after ${CANCEL_STATUS_POLL_ATTEMPTS} events probes with redisFlagWritten=true; done{cancelled:true} was not observed`)
+        throw new CoverageError(`cancel accepted but not driven: status remained SUSPENDED after ${CANCEL_STATUS_POLL_ATTEMPTS} run status polls with redisFlagWritten=true; terminal delta was not observed`)
     }
     if (probe.outcome === 'DEGRADED') {
-        throw new CoverageError(`cancel status probe degraded after ${CANCEL_STATUS_POLL_ATTEMPTS} attempts; no terminal status confirmed`)
+        throw new CoverageError(`cancel status poll degraded after ${CANCEL_STATUS_POLL_ATTEMPTS} attempts; no terminal status confirmed`)
     }
-    throw new CoverageError(`cancel status probe timed out after ${CANCEL_STATUS_POLL_ATTEMPTS} attempts; last status=${lastObservation?.status ?? 'unknown'}`)
-}
-
-function formOf(frame) {
-    if (frame.name !== 'generative_form') return null
-    try {
-        return JSON.parse(frame.args ?? '{}').form ?? null
-    } catch {
-        return null
-    }
+    throw new CoverageError(`cancel status poll timed out after ${CANCEL_STATUS_POLL_ATTEMPTS} attempts; last status=${lastObservation?.status ?? 'unknown'}`)
 }
 
 function trackCreatedTaskFrame(frame) {
-    if (frame.type !== 'tool_result' || frame.name !== 'create_task' || frame.outcome !== 'ok') return
+    if (frameKind(frame) !== 'tool_result' || frameField(frame, 'name') !== 'create_task'
+        || frameField(frame, 'outcome') !== 'ok') return
     const taskId = taskIdFrom([frame])
     if (taskId === null) {
         throw new CoverageError('successful create_task result has no positive safe-integer task id (number or decimal string); cleanup ownership unknown')
@@ -1562,12 +1838,11 @@ function normalizeTaskId(value) {
 
 function taskIdFrom(frames) {
     for (const frame of frames) {
-        if (frame.type === 'tool_result' && frame.name === 'create_task') {
-            const structured = normalizeTaskId(frame.createdTaskId ?? frame.data?.createdTaskId)
-            if (structured !== null) return structured
-            const match = /任务\s*#(\d+)/.exec(String(frame.result ?? ''))
-            if (match) return normalizeTaskId(match[1])
-        }
+        if (frameKind(frame) !== 'tool_result' || frameField(frame, 'name') !== 'create_task') continue
+        const structured = normalizeTaskId(frameField(frame, 'createdTaskId') ?? frameField(frame, 'data')?.createdTaskId)
+        if (structured !== null) return structured
+        const match = /任务\s*#(\d+)/.exec(String(frameField(frame, 'result') ?? ''))
+        if (match) return normalizeTaskId(match[1])
     }
     return null
 }
@@ -1782,11 +2057,17 @@ function buildLoadUnits({sessionId, runId, historyExpectation}) {
         assert(data.snapshot.sessionId === sessionId && data.snapshot.status === 'CANCELLED',
             'shared terminal run ownership/final status mismatch')
     }))
-    units.set('GET /api/ai/runs/current',
-        httpUnit(`/api/ai/runs/current?sessionId=${encodeURIComponent(sessionId)}`, {}, (response) => {
+    units.set('GET /api/ai/conversations/{conversationId}/snapshot',
+        httpUnit(`/api/ai/conversations/${encodeURIComponent(sessionId)}/snapshot`, {}, (response) => {
             ok(response)
             const data = dataObject(response)
-            assert(data.found === false, 'terminal cancel should clear the session current index')
+            assert(data.conversationId === sessionId, 'conversation snapshot ownership mismatch')
+            assert(Number.isFinite(data.version) && Number.isFinite(data.coveredSeq)
+                && data.version >= 1 && data.coveredSeq >= 1, 'conversation snapshot version/coveredSeq invalid')
+            assert(data.runStatus === 'IDLE' && (data.activeRunId === null || data.activeRunId === ''),
+                'terminal conversation snapshot must be IDLE without activeRunId')
+            assert(Array.isArray(data.messages) && Array.isArray(data.pendingCards),
+                'conversation snapshot projections missing')
         }))
     units.set('GET /api/ai/history/{sessionId}',
         httpUnit(`/api/ai/history/${sessionId}?latest=100`, {}, (response) => {
@@ -1805,35 +2086,42 @@ function buildLoadUnits({sessionId, runId, historyExpectation}) {
         const data = dataArray(response)
         assert(data.every((pending) => typeof pending.toolCallId === 'string'), 'pending entry shape invalid')
     }))
-    units.set('GET /api/ai/feedback', httpUnit('/api/ai/feedback', {}, (response) => {
-        ok(response)
-        dataArray(response)
-    }))
+    units.set('GET /api/ai/conversations/{conversationId}/feedback',
+        httpUnit(`/api/ai/conversations/${encodeURIComponent(sessionId)}/feedback`, {}, (response) => {
+            ok(response)
+            const data = dataObject(response)
+            assert(data[historyExpectation.feedbackMessageId] === 1,
+                'conversation feedback map lacks the created rating=1 entry')
+        }))
     units.set('GET /api/ai/cancel/{runId}', httpUnit(`/api/ai/cancel/${runId}`, {}, (response) => {
         ok(response)
         const data = dataObject(response)
         assert(data.redisFlag === true || data.localFlag === true, 'cancel flag missing on the terminal run')
     }))
-    units.set('GET /api/ai/startup-resume', httpUnit('/api/ai/startup-resume', {}, (response) => {
-        ok(response)
-        const data = dataObject(response)
-        assert(typeof data.scanned === 'boolean' || typeof data.reason === 'string', 'startup scan status missing')
-    }))
-    units.set('GET /api/ai/events/{runId} [probe=1]',
-        httpUnit(`/api/ai/events/${runId}?probe=1`, {headers: {Accept: 'application/json'}}, (response) => {
+    units.set('GET /api/ai/conversations/{conversationId}/events',
+        httpUnit(`/api/ai/conversations/${encodeURIComponent(sessionId)}/events?cursor=0&limit=500`, {}, (response) => {
             ok(response)
             const data = dataObject(response)
-            assert(data.ready === true && !response.contentType.includes('text/event-stream'),
-                'events probe did not return ready JSON')
-            assert(data.status === 'CANCELLED', `shared terminal run status was ${data.status ?? 'unknown'}`)
+            assert(data.status === 'OK', `conversation events status was ${data.status ?? 'unknown'}`)
+            assert(Array.isArray(data.events) && data.events.length > 0, 'conversation events page is empty')
+            assert(Number.isSafeInteger(data.highSeq) && Number.isSafeInteger(data.lowSeq),
+                'conversation events page lacks highSeq/lowSeq')
+            assert(response.xHighSeq === String(data.highSeq),
+                `conversation events X-High-Seq mismatch: header=${response.xHighSeq} highSeq=${data.highSeq}`)
+            let previousEventSeq = -1
+            for (const event of data.events) {
+                assertConversationDelta(event, sessionId, previousEventSeq)
+                previousEventSeq = event.eventSeq
+            }
         }))
-    units.set('GET /api/ai/events/{runId} [sse-replay]', async () => {
+    units.set('GET /api/ai/conversations/{conversationId}/stream [sse-replay]', async () => {
         try {
-            const result = await readSseRaw(runId, 0, (frame) => {
-                if (frame.type !== 'done' && frame.type !== 'error') return false
+            const result = await readConversationSse(sessionId, 0, (frame) => {
+                if (!isTerminalFrame(frame)) return false
                 assertHealthyTerminal(frame, {runId, cancelled: true})
                 return true
-            }, false)
+            }, false, coreCleanupErrors, 0, false, runId)
+            assert(Number.isSafeInteger(result.highSeq), 'conversation stream replay lacks X-High-Seq')
             return {status: 200, latencyMs: result.latencyMs}
         } finally {
             activeRuns.delete(runId)
@@ -1846,15 +2134,33 @@ function buildLoadUnits({sessionId, runId, historyExpectation}) {
             assert(data.cancelled === true, 'terminal cancel did not report cancelled=true')
             assert(data.alreadyCancelled === true, 'terminal cancel did not report alreadyCancelled=true')
         }))
-    units.set('POST /api/ai/runs/{runId}/resume [terminal-already-cancelled]',
-        httpUnit(`/api/ai/runs/${runId}/resume`, {method: 'POST'}, (response) => {
-            ok(response)
+    units.set('POST /api/ai/frontend-tool-claim [terminal-noop]', async () => {
+        const response = await request('/api/ai/frontend-tool-claim', {
+            method: 'POST',
+            json: true,
+            body: JSON.stringify({
+                runId,
+                runEpoch: historyExpectation.runEpoch,
+                toolCallId: historyExpectation.navigationCallId,
+                executionToken: 'core-load-terminal-token',
+                claimantId: 'core-load-tab'
+            })
+        })
+        try {
+            assert(response.status === 200, `terminal frontend-tool-claim expected 200, got ${response.status}`)
             const data = dataObject(response)
-            assert(data.resumed === false, 'terminal resume unexpectedly resumed a cancelled run')
-            assert(data.reason === 'ALREADY_CANCELLED', 'unexpected terminal resume outcome')
-        }))
+            assert(data.won === (data.outcome === 'WON'), 'terminal frontend-tool-claim outcome/won inconsistent')
+            assert(data.won === false && data.outcome === 'CANCELLED',
+                'terminal frontend-tool-claim must be a CANCELLED no-op')
+            assert(data.runId === runId && data.toolCallId === historyExpectation.navigationCallId,
+                'terminal frontend-tool-claim ownership mismatch')
+        } catch (error) {
+            throw attachHttpStatus(error, response.status)
+        }
+        return {status: response.status, latencyMs: response.latencyMs}
+    })
     units.set('POST /api/ai/cancel/client-request', async (index) => {
-        const loadSession = `${runPrefix}-load-client-cancel-${index}-${randomUUID()}`
+        const loadSession = newSessionId()
         createdSessions.add(loadSession)
         loadCreatedSessions.add(loadSession)
         const clientRequestId = `${runPrefix}-load-client-request-${index}-${randomUUID()}`
@@ -1889,15 +2195,22 @@ function buildLoadUnits({sessionId, runId, historyExpectation}) {
         }
         return {status: response.status, latencyMs: response.latencyMs}
     })
+    units.set('GET /api/ai/session/{sessionId}/status',
+        httpUnit(`/api/ai/session/${sessionId}/status`, {}, (response) => {
+            ok(response)
+            const data = dataObject(response)
+            assert(data.state === 'ALIVE', `shared session status was ${data.state ?? 'unknown'}`)
+        }))
     units.set('POST /api/ai/session', async () => {
         const response = await request('/api/ai/session', {method: 'POST', json: true})
         try {
             ok(response)
             const data = dataObject(response)
-            assert(typeof data.sessionId === 'string' && data.sessionId.length > 0, 'sessionId missing')
-            loadSessionIds.push(data.sessionId)
-            createdSessions.add(data.sessionId)
-            loadCreatedSessions.add(data.sessionId)
+            const createdSessionId = normalizeTaskId(data.sessionId)
+            assert(createdSessionId !== null, 'sessionId missing')
+            loadSessionIds.push(createdSessionId)
+            createdSessions.add(createdSessionId)
+            loadCreatedSessions.add(createdSessionId)
         } catch (error) {
             throw attachHttpStatus(error, response.status)
         }
@@ -1972,7 +2285,7 @@ async function runApiLoadStage({sessionId, runId, historyExpectation}) {
 }
 
 async function knowledgeWorkflow() {
-    const sessionId = `${runPrefix}-kb-${randomUUID()}`
+    const sessionId = newSessionId()
     createdSessions.add(sessionId)
     const knowledge = await startChat(sessionId, '请查询区域费率的正式管理口径，并给出引用。', null,
         (frame) => frame.type === 'tool_start' && frame.name === 'kb_search', true)
@@ -2003,7 +2316,7 @@ async function runIndependentModelScenarios() {
     if (failed) throw failed.reason
 }
 
-const mainSession = `${runPrefix}-main-${randomUUID()}`
+let mainSession = null
 const feedbackMessageId = boundedId(`${runPrefix}-feedback-${randomUUID()}`, 64)
 const cancelEvidence = {
     runId: null,
@@ -2065,7 +2378,7 @@ async function main() {
         return `kb docs=${data.length}`
     })
 
-    const clientCancelSession = `${runPrefix}-client-cancel-${randomUUID()}`
+    const clientCancelSession = newSessionId()
     createdSessions.add(clientCancelSession)
     await call('POST /api/ai/cancel/client-request', '/api/ai/cancel/client-request', {
         method: 'POST',
@@ -2081,12 +2394,27 @@ async function main() {
         return `clientRequestId pre-cancel ${data.clientRequestId}`
     })
 
+    const mainSessionResponse = await call('POST /api/ai/session', '/api/ai/session', {
+        method: 'POST',
+        json: true
+    }, async (response) => {
+        ok(response)
+        const data = dataObject(response)
+        assert(normalizeTaskId(data.sessionId) !== null, 'main sessionId missing or invalid')
+        return `main session created ${data.sessionId}`
+    })
+    mainSession = normalizeTaskId(dataObject(mainSessionResponse).sessionId)
     createdSessions.add(mainSession)
     const mainUserMessage = '请调用 create_task 工具创建导出任务，不要调用其他工具。'
     const mainChat = await startChat(mainSession, mainUserMessage, null,
         (frame) => frame.type === 'confirm_request' && frame.name === 'create_task')
-    const mainRun = mainChat.runId
+    let mainRun = mainChat.runId
+    const initialRunId = mainRun
     const createCallId = mainChat.matched.toolCallId
+    let mainTurnId = null
+    let mainRunEpoch = null
+    let createCardId = null
+    let createCardVersion = null
     record('POST /api/ai/chat', {
         httpStatus: 200,
         latencyMs: mainChat.latencyMs,
@@ -2104,14 +2432,36 @@ async function main() {
         ok(response)
         const data = dataObject(response)
         assert(data.exists === true && data.snapshot?.runId === mainRun, 'run detail missing')
-        return `run exists ${mainRun}`
+        assert(typeof data.snapshot.turnId === 'string' && data.snapshot.turnId.length > 0,
+            'run detail lacks turnId for B1 turn verification')
+        assert(data.snapshot.runEpoch !== undefined && data.snapshot.runEpoch !== null,
+            'run detail lacks runEpoch for frontend claim verification')
+        mainRunEpoch = numericSeq(data.snapshot.runEpoch)
+        assert(mainRunEpoch !== null && mainRunEpoch > 0,
+            'run detail has invalid runEpoch for frontend claim verification')
+        mainTurnId = data.snapshot.turnId
+        return `run exists ${mainRun} turn=${mainTurnId} epoch=${mainRunEpoch}`
     })
-    await call('GET /api/ai/runs/current', `/api/ai/runs/current?sessionId=${encodeURIComponent(mainSession)}`, {}, async (response) => {
-        ok(response)
-        const data = dataObject(response)
-        assert(data.found === true && data.runId === mainRun, 'current run missing')
-        return `current run ${mainRun}`
-    })
+    await call('GET /api/ai/conversations/{conversationId}/snapshot',
+        `/api/ai/conversations/${encodeURIComponent(mainSession)}/snapshot`, {}, async (response) => {
+            ok(response)
+            const data = dataObject(response)
+            assert(data.conversationId === mainSession, 'conversation snapshot id mismatch')
+            assert(data.activeRunId === mainRun, 'conversation snapshot activeRunId mismatch')
+            assert(data.runStatus === 'RUNNING' || data.runStatus === 'SUSPENDED',
+                `active conversation snapshot runStatus was ${data.runStatus ?? 'unknown'}`)
+            assert(Array.isArray(data.messages) && Array.isArray(data.pendingCards),
+                'conversation snapshot projections missing')
+            const card = data.pendingCards.find((item) => item.status === 'PENDING'
+                && (item.toolCallId === createCallId || item.cardId === createCallId
+                    || item.cardId === `tool:${createCallId}`))
+            assert(card && typeof card.cardId === 'string' && card.cardId.length > 0
+                && Number.isInteger(card.version) && card.version > 0,
+                'conversation snapshot lacks create_task pending card/version')
+            createCardId = card.cardId
+            createCardVersion = card.version
+            return `snapshot active=${data.activeRunId} cards=${data.pendingCards.length} card=${createCardId}#${createCardVersion}`
+        })
     await call('GET /api/ai/runs', '/api/ai/runs', {}, async (response) => {
         ok(response)
         const data = dataObject(response)
@@ -2131,76 +2481,165 @@ async function main() {
         return `context turnNo=${data.turnNo ?? 'unknown'}`
     })
 
-    const replay = await callSse(mainRun, 0, (frame) => frame.type === 'confirm_request' && frame.name === 'create_task',
-        true, coreCleanupErrors, 'replay-confirm')
-    record('GET /api/ai/events/{runId}', {
-        httpStatus: 200,
-        latencyMs: replay.latencyMs,
-        assertions: ['real SSE replay reached create_task confirm', 'replay seq strictly increasing']
-    })
-    await call('GET /api/ai/events/{runId}', `/api/ai/events/${mainRun}?probe=1`, {
-        headers: {Accept: 'application/json'}
-    }, async (response) => {
-        ok(response)
-        const data = dataObject(response)
-        assert(data.ready === true && !response.contentType.includes('text/event-stream'), 'events probe did not return ready JSON')
-        return 'events probe=1 ready JSON'
-    })
-    await call('GET /api/ai/events/{runId}', `/api/ai/events/${mainRun}`, {
-        headers: {Accept: 'application/json'}
-    }, async (response) => {
-        assert(response.status === 406, `events cross representation expected 406, got ${response.status}`)
-        return 'events without probe and Accept:application/json is 406'
-    })
+    await call('GET /api/ai/conversations/{conversationId}/events',
+        `/api/ai/conversations/${encodeURIComponent(mainSession)}/events?cursor=0&limit=500`, {}, async (response) => {
+            ok(response)
+            const data = dataObject(response)
+            assert(data.status === 'OK', `conversation events status was ${data.status ?? 'unknown'}`)
+            assert(Array.isArray(data.events) && data.events.length > 0, 'conversation events replay is empty')
+            assert(Number.isSafeInteger(data.highSeq) && Number.isSafeInteger(data.lowSeq),
+                'conversation events replay lacks highSeq/lowSeq')
+            assert(response.xHighSeq === String(data.highSeq),
+                `conversation events X-High-Seq mismatch: header=${response.xHighSeq} highSeq=${data.highSeq}`)
+            let previousEventSeq = -1
+            for (const event of data.events) {
+                assertConversationDelta(event, mainSession, previousEventSeq)
+                previousEventSeq = event.eventSeq
+            }
+            const confirmEvent = data.events.find((event) => event.kind === 'confirm_request'
+                && frameField(event, 'name') === 'create_task')
+            assert(confirmEvent, 'conversation events replay lacks create_task confirm_request')
+            return `conversation events=${data.events.length} highSeq=${data.highSeq} lowSeq=${data.lowSeq}`
+        })
+    const replay = await callConversationSse(mainSession, 0,
+        (frame) => frameKind(frame) === 'confirm_request' && frameField(frame, 'name') === 'create_task',
+        true, coreCleanupErrors, 'replay-confirm', false, true, mainRun)
 
+    let approvedNewRunId = null
     const confirmed = await modelCall(async () => {
-        const approval = await call('POST /api/ai/confirm', '/api/ai/confirm', {
+        await call('POST /api/ai/confirm', '/api/ai/confirm', {
             method: 'POST',
             json: true,
             body: JSON.stringify({
-                runId: mainRun,
-                toolCallId: createCallId,
-                approved: true,
+                conversationId: mainSession,
+                runId: initialRunId,
+                cardId: createCardId,
+                decision: 'APPROVE',
+                expectedVersion: createCardVersion,
                 reason: 'core coverage approval'
             })
         }, async (response) => {
-            ok(response)
+            assert(response.status === 202, `first confirm expected 202, got ${response.status}`)
             const data = dataObject(response)
-            assert(data.accepted === true && data.approved === true, 'create_task approval not accepted')
-            return 'real create_task approved'
+            assert(data.outcome === 'APPROVED', `first create_task approval outcome was ${data.outcome ?? 'unknown'}`)
+            assert(data.conversationId === mainSession && data.runId === initialRunId,
+                'first confirm response ownership mismatch')
+            assert(data.cardId === createCardId, 'first confirm response cardId mismatch')
+            assert(data.cardStatus === 'APPROVED', `first confirm cardStatus was ${data.cardStatus ?? 'unknown'}`)
+            assert(typeof data.newRunId === 'string' && data.newRunId.length > 0,
+                'first confirm APPROVE response lacks newRunId')
+            approvedNewRunId = data.newRunId
+            return `real create_task ${data.outcome} newRun=${data.newRunId}`
         })
-        return callSse(mainRun, mainChat.lastSeq,
-            (frame) => frame.type === 'frontend_tool_request' && frame.name === 'navigate_to',
-            true, coreCleanupErrors, 'post-confirm-navigate')
+        await call('POST /api/ai/confirm', '/api/ai/confirm', {
+            method: 'POST',
+            json: true,
+            body: JSON.stringify({
+                conversationId: mainSession,
+                runId: initialRunId,
+                cardId: createCardId,
+                decision: 'APPROVE',
+                expectedVersion: createCardVersion,
+                reason: 'core coverage duplicate approval'
+            })
+        }, async (response) => {
+            assert(response.status === 200, `duplicate confirm expected 200, got ${response.status}`)
+            const data = dataObject(response)
+            assert(data.outcome === 'ALREADY_SETTLED',
+                `duplicate create_task approval outcome was ${data.outcome ?? 'unknown'}`)
+            assert(data.conversationId === mainSession && data.runId === initialRunId,
+                'duplicate confirm response ownership mismatch')
+            assert(data.cardId === createCardId, 'duplicate confirm response cardId mismatch')
+            assert(data.cardStatus === 'APPROVED', `duplicate confirm cardStatus was ${data.cardStatus ?? 'unknown'}`)
+            return `duplicate create_task ${data.outcome} newRun=${data.newRunId ?? 'none'}`
+        })
+        mainRun = approvedNewRunId
+        activeRuns.delete(initialRunId)
+        const approvedRunDetail = await request(`/api/ai/runs/${encodeURIComponent(mainRun)}`)
+        ok(approvedRunDetail)
+        const approvedRunData = dataObject(approvedRunDetail)
+        assert(approvedRunData.exists === true && approvedRunData.snapshot?.runId === mainRun,
+            'approved continuation run detail is missing')
+        assert(approvedRunData.snapshot.runEpoch !== undefined && approvedRunData.snapshot.runEpoch !== null,
+            'approved continuation run lacks runEpoch')
+        mainRunEpoch = numericSeq(approvedRunData.snapshot.runEpoch)
+        assert(mainRunEpoch !== null && mainRunEpoch > 0,
+            'approved continuation run has invalid runEpoch')
+        if (typeof approvedRunData.snapshot.turnId === 'string' && approvedRunData.snapshot.turnId.length > 0) {
+            mainTurnId = approvedRunData.snapshot.turnId
+        }
+        return callConversationSse(mainSession, mainChat.lastSeq,
+            (frame) => frameKind(frame) === 'frontend_tool_request' && frameField(frame, 'name') === 'navigate_to',
+            true, coreCleanupErrors, 'post-confirm-navigate', false, true, mainRun)
     })
     const taskId = taskIdFrom(confirmed.frames)
     assert(taskId !== null, 'create_task result after approval must carry a positive safe-integer number or decimal string')
     createdTasks.add(taskId)
-    const navigationCallId = confirmed.matched.toolCallId
+    const navigationCallId = frameField(confirmed.matched, 'toolCallId')
+    assert(typeof navigationCallId === 'string' && navigationCallId.length > 0,
+        'navigate_to frontend request lacks toolCallId')
+    const navigationExecutionToken = frameField(confirmed.matched, 'executionToken')
+    const navigationHasIssuedToken = typeof navigationExecutionToken === 'string' && navigationExecutionToken.length > 0
+    const navigationClaimToken = navigationHasIssuedToken ? navigationExecutionToken : 'core-coverage-unsigned-claim-probe'
+    let navigationClaim = null
+    await call('POST /api/ai/frontend-tool-claim', '/api/ai/frontend-tool-claim', {
+        method: 'POST',
+        json: true,
+        body: JSON.stringify({
+            runId: mainRun,
+            runEpoch: mainRunEpoch,
+            toolCallId: navigationCallId,
+            executionToken: navigationClaimToken,
+            claimantId: 'core-coverage-tab'
+        })
+    }, async (response) => {
+        assert(response.status === 200, `frontend-tool-claim expected 200, got ${response.status}`)
+        const data = dataObject(response)
+        assert(typeof data.won === 'boolean' && typeof data.outcome === 'string',
+            'frontend-tool-claim response shape invalid')
+        assert(data.won === (data.outcome === 'WON'), 'frontend-tool-claim outcome/won inconsistent')
+        if (navigationHasIssuedToken) {
+            assert(data.outcome === 'WON' && data.won === true,
+                `frontend-tool-claim with issued token expected WON/won=true, got ${data.outcome}/won=${data.won}`)
+        } else {
+            assert(data.outcome === 'STALE' && data.won === false,
+                `frontend-tool-claim without issued token expected STALE/won=false, got ${data.outcome}/won=${data.won}`)
+        }
+        assert(data.runId === mainRun && data.toolCallId === navigationCallId,
+            'frontend-tool-claim ownership mismatch')
+        navigationClaim = data
+        return `frontend claim ${data.outcome} won=${data.won}`
+    })
     const navigationResult = `已恢复到任务 #${taskId} 的向导（导出）（页面已就绪，任务 #${taskId} 已绑定，可继续执行本页动作）`
     const navigationResponse = await modelCall(async () => {
+        const resultBody = {
+            runId: mainRun,
+            toolCallId: navigationCallId,
+            result: navigationResult,
+            source: 'frontend-executor',
+            outcome: 'ok',
+            context: {
+                page: 'export', taskType: 'EXPORT', step: 'SELECT_DEFS', taskId, taskStatus: 'ACTIVE',
+                extra: {pageId: 'export', selectedDefs: [], selectionSynced: true, importMode: null}
+            }
+        }
+        if (navigationHasIssuedToken && navigationClaim?.won === true) {
+            resultBody.executionToken = navigationExecutionToken
+            resultBody.claimantId = 'core-coverage-tab'
+        }
         const response = await call('POST /api/ai/frontend-tool-result', '/api/ai/frontend-tool-result', {
             method: 'POST',
             json: true,
-            body: JSON.stringify({
-                runId: mainRun,
-                toolCallId: navigationCallId,
-                result: navigationResult,
-                source: 'frontend-executor',
-                outcome: 'ok',
-                context: {
-                    page: 'export', taskType: 'EXPORT', step: 'SELECT_DEFS', taskId, taskStatus: 'ACTIVE',
-                    extra: {pageId: 'export', selectedDefs: [], selectionSynced: true, importMode: null}
-                }
-            })
+            body: JSON.stringify(resultBody)
         }, async (response) => {
             ok(response)
             const data = dataObject(response)
             assert(data.accepted === true && data.status === 'FRONTEND_RESULT', 'navigate_to result not accepted')
             return 'real navigate_to frontend result accepted'
         })
-        return callSse(mainRun, confirmed.lastSeq, (frame) => frame.type === 'suspended',
-            true, coreCleanupErrors, 'after-frontend-result-suspended', true)
+        return callConversationSse(mainSession, confirmed.lastSeq,
+            (frame) => frameKind(frame) === 'suspended',
+            true, coreCleanupErrors, 'after-frontend-result-suspended', false, true, mainRun)
     })
     cancelEvidence.runId = mainRun
     cancelEvidence.suspendedBatch = {
@@ -2225,15 +2664,15 @@ async function main() {
         assert(data.cancelled === true, 'run cancellation not accepted')
         assert(data.alreadyCancelled === false, 'first cancellation unexpectedly reported alreadyCancelled=true')
         await waitForCancelStatus(mainRun, cancelEvidence)
-        const terminal = await callSse(mainRun, navigationResponse.lastSeq, (frame) => {
-            if (frame.type !== 'done' && frame.type !== 'error') return false
+        const terminal = await callConversationSse(mainSession, navigationResponse.lastSeq, (frame) => {
+            if (!isTerminalFrame(frame)) return false
             assertHealthyTerminal(frame, {runId: mainRun, cancelled: true})
             return true
-        }, true, coreCleanupErrors, 'after-cancel-terminal', false, false)
+        }, true, coreCleanupErrors, 'after-cancel-terminal', false, false, mainRun)
         cancelEvidence.terminalFrame = terminal.matched
         cancelEvidence.terminalFrames = terminal.frames
         activeRuns.delete(mainRun)
-        return `cancelled ${mainRun}; runStatus=${cancelEvidence.runStatus}; done.cancelled=true`
+        return `cancelled ${mainRun}; runStatus=${cancelEvidence.runStatus}; terminal=${frameField(terminal.matched, 'outcome') ?? frameKind(terminal.matched)}`
     })
     await call('GET /api/ai/cancel/{runId}', `/api/ai/cancel/${mainRun}`, {}, async (response) => {
         ok(response)
@@ -2247,26 +2686,6 @@ async function main() {
         assert(data.redisFlag === true || data.localFlag === true, 'cancel flag missing')
         return `cancel status ${mainRun}`
     })
-    await modelCall(() => call('POST /api/ai/runs/{runId}/resume', `/api/ai/runs/${mainRun}/resume`, {method: 'POST'}, async (response) => {
-        ok(response)
-        const data = dataObject(response)
-        assert(data.reason === 'ALREADY_CANCELLED' && data.resumed === false,
-            'unexpected terminal resume outcome')
-        return `terminal resume idempotent ${data.reason}`
-    }))
-    await call('GET /api/ai/startup-resume', '/api/ai/startup-resume', {}, async (response) => {
-        ok(response)
-        const data = dataObject(response)
-        assert(typeof data.scanned === 'boolean' || typeof data.reason === 'string', 'startup scan status missing')
-        return `startup scanned=${data.scanned ?? data.reason}`
-    })
-    await modelCall(() => call('POST /api/ai/startup-resume/scan', '/api/ai/startup-resume/scan', {method: 'POST'}, async (response) => {
-        ok(response)
-        const data = dataObject(response)
-        assert(typeof data.scanned === 'boolean' || typeof data.reason === 'string', 'manual startup scan missing result')
-        return `manual startup scanned=${data.scanned ?? data.reason}`
-    }))
-
     await call('POST /api/ai/feedback', '/api/ai/feedback', {
         method: 'POST',
         json: true,
@@ -2277,23 +2696,31 @@ async function main() {
         feedbackCreated = true
         return `feedback saved ${feedbackMessageId}`
     })
-    await call('GET /api/ai/feedback', '/api/ai/feedback', {}, async (response) => {
-        ok(response)
-        const data = dataArray(response)
-        assert(data.some((entry) => entry.messageId === feedbackMessageId), 'feedback list lacks created entry')
-        return `feedback listed ${feedbackMessageId}`
-    })
+    await call('GET /api/ai/conversations/{conversationId}/feedback',
+        `/api/ai/conversations/${encodeURIComponent(mainSession)}/feedback`, {}, async (response) => {
+            ok(response)
+            const data = dataObject(response)
+            assert(data[feedbackMessageId] === 1, 'conversation feedback map lacks created rating=1 entry')
+            return `feedback listed ${feedbackMessageId}`
+        })
     const lifecycle = await call('POST /api/ai/session', '/api/ai/session', {
         method: 'POST',
         json: true
     }, async (response) => {
         ok(response)
         const data = dataObject(response)
-        assert(typeof data.sessionId === 'string' && data.sessionId.length > 0, 'sessionId missing')
+        assert(normalizeTaskId(data.sessionId) !== null, 'sessionId missing')
         return `session created ${data.sessionId}`
     })
-    const lifecycleSession = dataObject(lifecycle).sessionId
+    const lifecycleSession = normalizeTaskId(dataObject(lifecycle).sessionId)
     createdSessions.add(lifecycleSession)
+    await call('GET /api/ai/session/{sessionId}/status',
+        `/api/ai/session/${lifecycleSession}/status`, {}, async (response) => {
+            ok(response)
+            const data = dataObject(response)
+            assert(data.state === 'ALIVE', `created session status was ${data.state ?? 'unknown'}`)
+            return `session alive ${lifecycleSession}`
+        })
     await call('DELETE /api/ai/session/{sessionId}', `/api/ai/session/${lifecycleSession}`, {method: 'DELETE'}, async (response) => {
         ok(response)
         const data = dataObject(response)
@@ -2306,12 +2733,17 @@ async function main() {
 
     redisExpectation = {
         sessionId: mainSession,
+        conversationId: mainSession,
         runId: mainRun,
+        initialRunId,
+        turnId: mainTurnId,
+        runEpoch: mainRunEpoch,
         userMessage: mainUserMessage,
         createCallId,
         navigationCallId,
         navigationResult,
         taskId,
+        feedbackMessageId,
         terminalFrame: cancelEvidence.terminalFrame,
         assistantText: visibleTextFromFrames([
             ...mainChat.frames,
@@ -2473,11 +2905,12 @@ try {
             ...redisEvidence,
             owner: 'core-coverage 本轮定向只读；B 套件（scripts/perf/redis）继续负责其独立验收范围',
             scope: [
-                '13 个 run 键及 cancel',
-                'session current/runs/active 与 run/recovery 索引',
-                'transcript/memory/context/guard/pending',
-                'HTTP history 与 Redis transcript 同 run/parts/正文/顺序/结局对照',
-                'post-cleanup 残留与有界 TTL'
+                'B1 ai:v1:{c:<cid>} 同槽 meta/turns/turn/summary/feedback/pending/artifactRefs/guard/throttle',
+                'B6 events/snapshot/eventTrim/ack/terminalAttempt/terminalReceipt 与 terminal delta',
+                'B7 summary activeId/v:<summaryId>、compaction-lease/fence 与各族有界 TTL',
+                'run snapshot/runstate/pending/claim/ledger/idem/fence/cancel',
+                'HTTP history 与 B1 turn 事实/可见 SSE deltas 对照',
+                'post-cleanup 残留、PURGED guard 与 due 索引回收'
             ],
             notCovered: ['跨身份不误删', '真实 Redis Cluster', '多实例随机路由', 'B 套件全量场景']
         },

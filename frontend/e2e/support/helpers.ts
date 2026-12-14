@@ -4,6 +4,7 @@
  */
 import { expect, type APIRequestContext, type Page } from '@playwright/test'
 import { aiHeaders, pageSessionId } from './ai-identity'
+import { legacyCurrentRun, type LegacyCurrentRun } from './conversation'
 
 export const API = process.env.E2E_API_BASE ?? `http://127.0.0.1:${process.env.E2E_BACKEND_PORT ?? '18330'}`
 export const DEGRADED_API = process.env.E2E_DEGRADED_API_BASE
@@ -22,7 +23,7 @@ export function apiUrl(path: string, base = API): string {
 /**
  * 统一 HTTP 取值口：AI 对话数据面（`/api/ai` 下除 health/tools/tenants 与
  * providers/models/settings 子树）**自动带身份头**；业务数据与模型配置原样不加。
- * `startup-resume` 的读取与 `POST /scan` 属于数据面（只处理当前身份的轮次），因此这里同样带头。
+ * 会话级只读接口（snapshot/events/feedback/stream）返回裸 JSON，走 `support/conversation.ts`。
  */
 async function data<T>(request: APIRequestContext, method: 'get' | 'post' | 'put', path: string, body?: unknown): Promise<T> {
   const headers = aiHeaders(path)
@@ -244,15 +245,11 @@ export async function sessionId(page: Page): Promise<string> {
   return pageSessionId(page)
 }
 
-export interface RunCurrent {
-  found: boolean
-  runId?: string
-  snapshotStatus?: string
-  archiveMaxSeq?: number
-}
+export type RunCurrent = LegacyCurrentRun
 
 export async function runCurrent(request: APIRequestContext, sid: string): Promise<RunCurrent> {
-  return api.get<RunCurrent>(request, `/api/ai/runs/current?sessionId=${encodeURIComponent(sid)}`)
+  void request
+  return legacyCurrentRun(API, sid)
 }
 
 export async function runStatus(request: APIRequestContext, runId: string): Promise<string> {

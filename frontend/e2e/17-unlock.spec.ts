@@ -33,7 +33,7 @@ import {
   waitRoundSettled,
   type JobView
 } from './support/helpers'
-import { aiRequestOptions } from './support/ai-identity'
+import { confirmCard, conversationReplayFrames, legacyCurrentRun } from './support/conversation'
 import {
   API_BASE,
   chatStream,
@@ -53,8 +53,10 @@ import {
   uniq
 } from './support/unlock'
 
+/** 后端 sessionId 契约：正十进制 Long 字符串（不再接受自定义前缀串）。 */
 function sid(tag: string): string {
-  return `unlock-${tag}-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6)}`
+  void tag
+  return `${Date.now()}${String(Math.floor(Math.random() * 9000) + 1000)}`
 }
 
 /** 未决/已决卡片的 `data-state`（离散量；文案由 i18n 决定，不作契约）。 */
@@ -93,11 +95,8 @@ test.describe('@stub A 上传交接卡', () => {
     await waitRoundSettled(page, 90_000)
 
     const sessionId = await pageSessionId(page)
-    const current = await api.get<{ found: boolean; awaitingExternal?: boolean }>(
-      request,
-      `/api/ai/runs/current?sessionId=${encodeURIComponent(sessionId)}`
-    )
-    expect(current.awaitingExternal ?? false).toBe(false)
+    const current = await legacyCurrentRun(API_BASE, sessionId)
+    expect(current.awaitingExternal).toBe(false)
   })
 
   /**
@@ -300,8 +299,9 @@ test.describe('@stub L 请求级工具路由', () => {
   /** L-05 `create_task`（DANGER）：EXPORT 必须显式带 conditions；确认卡批准后真实落库。 */
   test('E2E-L05 create_task：conditions={} 过预检 → 确认卡 → 批准后真实建任务', async ({ request }) => {
     const title = `E2E-L05-${Date.now()}`
+    const sessionId = sid('l05')
     const run = await chatStream(
-      sid('l05'),
+      sessionId,
       `tool=create_task&args={"type":"EXPORT","title":"${title}","conditions":{}} ${uniq('L05')}`,
       { page: 'tasks' }
     )
@@ -313,11 +313,17 @@ test.describe('@stub L 请求级工具路由', () => {
     expect(runId).not.toBe('')
     expect(toolCallId).not.toBe('')
 
-    const approved = await request.post(
-      apiUrl('/api/ai/confirm'),
-      aiRequestOptions('/api/ai/confirm', { data: { runId, toolCallId, approved: true } })
-    )
-    expect(approved.status()).toBe(200)
+    const approved = await confirmCard({
+      base: API_BASE,
+      conversationId: sessionId,
+      runId,
+      cardId: String(gate?.cardId ?? ''),
+      toolCallId,
+      expectedVersion: Number(gate?.cardVersion ?? 0) || undefined,
+      decision: 'APPROVE'
+    })
+    expect(approved.status).toBe(202)
+    expect(approved.body.outcome).toBe('APPROVED')
 
     await until(
       async () => (await listTasks(request)).some((task) => (task.title ?? '') === title),
@@ -571,13 +577,10 @@ test.describe('@stub R 刷新恢复剩余条', () => {
     const bubble = page.locator('[data-testid^="msg-bubble-"].w-full').last()
     await expect.poll(async () => (await bubble.innerText()).trim().length, { timeout: 30_000 }).toBeGreaterThan(10)
     const sessionId = await pageSessionId(page)
-    const current = await api.get<{ found: boolean; runId?: string }>(
-      request,
-      `/api/ai/runs/current?sessionId=${encodeURIComponent(sessionId)}`
-    )
+    const current = await legacyCurrentRun(API_BASE, sessionId)
     expect(current.found).toBe(true)
     const bubblesBefore = await page.locator('[data-testid^="msg-bubble-"]').count()
-    return { runId: String(current.runId ?? ''), bubblesBefore }
+    return { runId: String(current.runId ?? ''), sessionId, bubblesBefore }
   }
 
   /**
@@ -586,7 +589,7 @@ test.describe('@stub R 刷新恢复剩余条', () => {
    * 不以「正在重挂」类占位前缀开头。
    */
   test('E2E-R05 刷新后重挂回原气泡：气泡数不变、正文逐字补齐、无占位前缀', async ({ page, request }) => {
-    const { runId, bubblesBefore } = await reloadMidStream(page, request, 'R05')
+    const { sessionId, bubblesBefore } = await reloadMidStream(page, request, 'R05')
 
     await page.reload({ waitUntil: 'domcontentloaded' })
     await expect(page.locator('[data-testid="composer-input"]')).toBeVisible({ timeout: 30_000 })
@@ -597,17 +600,9 @@ test.describe('@stub R 刷新恢复剩余条', () => {
     expect(await page.locator('[data-testid^="msg-bubble-"]').count()).toBe(bubblesBefore)
     await waitRoundSettled(page, 90_000)
 
-    // 归档侧同源：该 run 的归档帧里有且只有一个 done，末帧文本与屏上一致
-    const archive = await request.get(
-      `${API_BASE}/api/ai/events/${encodeURIComponent(runId)}?lastSeq=0`,
-      aiRequestOptions('/api/ai/events')
-    )
-    const frames = (await archive.text())
-      .split(/\r?\n/)
-      .filter((line) => line.startsWith('data:'))
-      .map((line) => line.slice(5).trim())
-      .filter((payload) => payload.startsWith('{'))
-      .map((payload) => JSON.parse(payload) as { type?: string })
+    // 归档侧同源：会话事件回放里有且只有一个终态 done
+    const { replay, frames } = await conversationReplayFrames(API_BASE, sessionId, { cursor: '0', limit: 500 })
+    expect(replay.status).toBe('OK')
     expect(frames.filter((frame) => frame.type === 'done')).toHaveLength(1)
   })
 

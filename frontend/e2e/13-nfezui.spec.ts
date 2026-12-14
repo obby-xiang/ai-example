@@ -19,6 +19,7 @@ import {
   assistantBubbles,
   cjkHits,
   computed,
+  conversationFactKey,
   feedbackHashKey,
   feedbackOf,
   fulfillTruncatedStream,
@@ -33,13 +34,8 @@ import {
   userBubbles,
   waitSettled
 } from './support/helpers-nfezui'
-import {
-  seedSessionStorage,
-  sessionContextKey,
-  sessionMemoryKey,
-  sessionRecordKey,
-  sessionRunsIndexKey
-} from './support/ai-identity'
+import { seedSessionStorage, sessionRecordKey } from './support/ai-identity'
+import { legacyCurrentRun } from './support/conversation'
 
 const TURN = 'turn-text 用例'
 const unique = (tag: string): string => `${tag}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
@@ -72,8 +68,8 @@ test.describe('@stub 13a · N 会话管理与页签所有权', () => {
       }
       doomed.forEach((key) => sessionStorage.removeItem(key))
     })
-    // history 请求带 query（offset/limit），glob 须用正则匹配整条 URL
-    await page.route(/\/api\/ai\/history\//, async (route) => {
+    // 首屏恢复走会话 Snapshot（旧 /history 已不再被前端调用）
+    await page.route(/\/api\/ai\/conversations\/[^/]+\/snapshot/, async (route) => {
       await new Promise((done) => setTimeout(done, 2500))
       await route.continue()
     })
@@ -87,7 +83,7 @@ test.describe('@stub 13a · N 会话管理与页签所有权', () => {
     await expect(page.locator('[data-testid="empty-state"]')).toHaveCount(0)
   })
 
-  test('E2E-N04 删除会话全链：DELETE 200 → history 空 → context 归零 → 重复删除幂等', async ({ page, request }) => {
+  test('E2E-N04 删除会话全链：DELETE 200 → PURGED → 读面失败关闭 → 重复删除幂等', async ({ page, request }) => {
     await openPanel(page)
     const tag = unique('N04')
     await seedRound(page, tag)
@@ -111,82 +107,87 @@ test.describe('@stub 13a · N 会话管理与页签所有权', () => {
     await expect.poll(async () => (await feedbackOf(sid, messageId))?.r ?? 0, {
       timeout: 15_000
     }).toBe(1)
-    // 会话面/记忆面/上下文面的真键确实在位（Redis DB 13，本域独占）
-    // 键形带身份段：`ai:session:1:101:<sid>` / `chat:mem:1:101:{<sid>}` / `ai:ctx:1:101:<sid>`
-    // （后端 `TenantKeyScope`；裸键是 legacy 命名空间，带身份的读写永不触及）。
-    for (const key of [sessionRecordKey(sid), sessionMemoryKey(sid), sessionContextKey(sid)]) {
+    // 会话面/事实面/事件面的真键确实在位（Redis DB 13，本域独占）
+    // 键形带身份段：`ai:session:1:101:<sid>`（会话 anchor）；
+    // B1/B6 事实与事件：`ai:v1:{c:<sid>}:meta|turns|events|feedback`。
+    for (const key of [
+      sessionRecordKey(sid),
+      conversationFactKey(sid, 'meta'),
+      conversationFactKey(sid, 'turns'),
+      conversationFactKey(sid, 'events'),
+      feedbackHashKey(sid)
+    ]) {
       expect(await redisInt(NFEZUI_REDIS_DB, ['EXISTS', key]), `${key} 销毁前应存在`).toBe(1)
     }
     // 业务数据基线：「只删 AI 自有数据」不是"顺手删干净"
     const tasksBefore = await apiGet<{ totalElements?: number }>(request, '/api/tasks?page=0&size=1')
 
-    const first = await apiRaw(request, 'delete', `/api/ai/history/${encodeURIComponent(sid)}`)
+    const first = await apiRaw(request, 'delete', `/api/ai/session/${encodeURIComponent(sid)}`)
     expect(first.status()).toBe(200)
-    // DELETE 回的是裸对象（与 /cancel、/context 同姿态，不套 ApiResponse）
-    // 契约来源：`AiController` 的 DELETE 已统一委托 `AiSessionPurgeService`（完整会话销毁）——
-    // 删该会话全部 AI 数据（记忆 / run 13 键 / 上下文 / 反馈 / 会话索引），
-    // 业务数据不碰；旧 `/history` 只是兼容路径，**没有第二套"只清记忆窗口"的语义**。
-    // 反馈是每会话 Redis HASH（`ai:fb:<t>:<u>:<sid>`），随会话销毁精确删除；不再有 DB 面。
+    // DELETE 回的是裸对象（B4b 会话销毁契约），不套 ApiResponse：
+    // { sessionId, complete, found, phase, deletedKeys, inProgress, deferred, errors, clientCleanup, identity }
     const removed = (await first.json()) as {
+      sessionId?: string
       complete?: boolean
       found?: boolean
-      aborted?: boolean
-      deleted?: boolean
-      existed?: boolean
-      removedFromIndex?: boolean
-      errors?: string[]
+      phase?: string
+      deletedKeys?: number
+      inProgress?: boolean
       deferred?: unknown[]
-      memory?: { existed?: boolean; messages?: number; deleted?: boolean }
-      runs?: Array<{ runId: string; deleted?: boolean; deferred?: boolean }>
-      context?: { deletedKeys?: number }
-      session?: { currentDeleted?: boolean; recordDeleted?: boolean }
+      errors?: string[]
+      clientCleanup?: { mirrorKey?: string; draftPrefix?: string; draftToolCallIds?: string[] }
+      identity?: { tenantId?: number; userId?: number }
     }
-    // 销毁完整性：不是"删了点东西就算成功"，而是各面都交代清楚且无残留/无延后
+    // 销毁完整性：各面交代清楚且无残留/无延后
+    expect(removed.sessionId).toBe(sid)
     expect(removed.complete).toBe(true)
-    expect(removed.aborted).toBe(false)
     expect(removed.found).toBe(true)
-    expect(removed.deleted).toBe(true) // 兼容字段 = complete
-    expect(removed.existed).toBe(true) // 记忆确实存在过（不是空删）
-    expect(removed.removedFromIndex).toBe(true) // 记忆索引里已没有它
+    expect(removed.inProgress).toBe(false)
+    expect(Number(removed.deletedKeys ?? 0)).toBeGreaterThan(0)
+    expect(String(removed.phase ?? '').length).toBeGreaterThan(0)
     expect(removed.errors ?? []).toEqual([])
     expect(removed.deferred ?? []).toEqual([])
-    expect(removed.memory?.deleted).toBe(true)
-    expect(removed.runs?.every((run) => run.deleted && !run.deferred)).toBe(true)
-    expect(removed.context?.deletedKeys ?? 0).toBeGreaterThan(0)
+    expect(String(removed.clientCleanup?.mirrorKey ?? '')).toContain(sid)
+    expect(String(removed.clientCleanup?.draftPrefix ?? '').length).toBeGreaterThan(0)
+    expect(removed.identity?.tenantId).toBe(Number(process.env.E2E_TENANT_ID ?? '1'))
+    expect(removed.identity?.userId).toBe(Number(process.env.E2E_USER_ID ?? '101'))
     expect(await redisInt(NFEZUI_REDIS_DB, ['EXISTS', feedbackHashKey(sid)]))
       .as('反馈 HASH 随会话销毁').toBe(0)
 
-    // ② 销毁后：记忆窗口、反馈、上下文计量、会话/记忆/上下文键全部归零/不可读
-    expect((await historyOf(request, sid)).count).toBe(0)
-    const ctxAfter = await apiGet<{ usedTokens?: number; source?: string }>(
+    // ② 销毁后：会话状态为 PURGED；历史/上下文读面失败关闭（不再返回旧数据）；反馈不存在
+    const statusAfter = await apiGet<{ state?: string }>(
       request,
-      `/api/ai/context/${encodeURIComponent(sid)}`
+      `/api/ai/session/${encodeURIComponent(sid)}/status`
     )
-    // 归零的口径：计量键随会话销毁 ⇒ 读回的是"未测过"（usedTokens=0 且 source=none），
-    // 而不是把旧值留着假装"这轮还很满"。
-    expect(ctxAfter.usedTokens).toBe(0)
-    expect(ctxAfter.source).toBe('none')
+    expect(statusAfter.state).toBe('PURGED')
+    const historyAfter = await apiRaw(request, 'get', `/api/ai/history/${encodeURIComponent(sid)}`)
+    expect(historyAfter.status()).toBe(410)
+    expect(((await historyAfter.json()) as { code?: string }).code).toBe('SESSION_PURGED')
+    const ctxAfter = await apiRaw(request, 'get', `/api/ai/context/${encodeURIComponent(sid)}`)
+    expect(ctxAfter.status()).toBe(410)
+    expect(((await ctxAfter.json()) as { code?: string }).code).toBe('SESSION_PURGED')
     expect(await feedbackOf(sid, messageId)).as('销毁后反馈 field 不存在').toBeNull()
-    // 四个键一律按身份段取（裸键是 legacy 命名空间，本就不该有 —— 查裸键会"因为不存在而永远通过"）。
+    // 事实与事件键（`ai:v1:{c:<sid>}:*`）随会话销毁全部清除
     for (const key of [
-      sessionRecordKey(sid),
-      sessionMemoryKey(sid),
-      sessionContextKey(sid),
-      sessionRunsIndexKey(sid)
+      conversationFactKey(sid, 'meta'),
+      conversationFactKey(sid, 'turns'),
+      conversationFactKey(sid, 'feedback'),
+      conversationFactKey(sid, 'events'),
+      conversationFactKey(sid, 'snapshot'),
+      conversationFactKey(sid, 'eventTrim')
     ]) {
       expect(await redisInt(NFEZUI_REDIS_DB, ['EXISTS', key]), `${key} 销毁后应不存在`).toBe(0)
     }
     const tasksAfter = await apiGet<{ totalElements?: number }>(request, '/api/tasks?page=0&size=1')
     expect(tasksAfter.totalElements).toBe(tasksBefore.totalElements)
 
-    // ③ 幂等：删一个已不存在的会话仍是 200，不 5xx；且不再宣称"删掉了记忆"
-    const second = await apiRaw(request, 'delete', `/api/ai/history/${encodeURIComponent(sid)}`)
+    // ③ 幂等：删一个已不存在的会话仍是 200，不 5xx；不再宣称"删掉了记忆"
+    const second = await apiRaw(request, 'delete', `/api/ai/session/${encodeURIComponent(sid)}`)
     expect(second.status()).toBe(200)
-    const again = (await second.json()) as { complete?: boolean; found?: boolean; existed?: boolean; deleted?: boolean }
+    const again = (await second.json()) as { complete?: boolean; found?: boolean; phase?: string }
     expect(again.complete).toBe(true)
     expect(again.found).toBe(false)
-    expect(again.existed).toBe(false)
-    expect(again.deleted).toBe(true)
+    expect(again.phase).toBe('ABSENT')
   })
 
   test('E2E-N05 会话 id 页签级与刷新沿用：同一 sessionId 沿用、镜像键仍是同一个', async ({ page }) => {
@@ -265,10 +266,7 @@ test.describe('@stub 13a · N 会话管理与页签所有权', () => {
     await openPanel(page)
     await seedRound(page, 'N08')
     const sid = await sessionIdOf(page)
-    const ownerRun = await apiGet<{ found?: boolean; runId?: string }>(
-      page.request,
-      `/api/ai/runs/current?sessionId=${encodeURIComponent(sid)}`
-    )
+    const ownerRun = await legacyCurrentRun(NFEZUI_API, sid)
 
     const dup = await context.newPage()
     await seedSessionStorage(dup, sid)
@@ -281,10 +279,7 @@ test.describe('@stub 13a · N 会话管理与页签所有权', () => {
     const dupSid = await sessionIdOf(dup)
     expect(dupSid).not.toBe(sid)
     // 两个页签不共用同一 runId：复制页签的会话下没有在途轮
-    const dupRun = await apiGet<{ found?: boolean; runId?: string }>(
-      dup.request,
-      `/api/ai/runs/current?sessionId=${encodeURIComponent(dupSid)}`
-    )
+    const dupRun = await legacyCurrentRun(NFEZUI_API, dupSid)
     expect(dupRun.found === true && dupRun.runId === ownerRun.runId).toBe(false)
   })
 
@@ -311,24 +306,31 @@ test.describe('@stub 13a · N 会话管理与页签所有权', () => {
     await openPanel(page)
     await seedRound(page, 'N10-a')
     const sid = await sessionIdOf(page)
-    // Redis 面（DB 13 独占）：会话键存在且带 TTL（默认 session-ttl 24h）
-    // 键形带身份段（后端 `TenantKeyScope`）：`ai:session:1:101:<sid>`；裸键是 legacy 命名空间，恒不存在。
-    const sessionKey = sessionRecordKey(sid)
-    const ttl1 = await redisInt(NFEZUI_REDIS_DB, ['TTL', sessionKey])
+    // Redis 面（DB 13 独占）：B1 会话事实 meta 键带 24h 滑动 TTL（活动续期权威在 fact meta / due）
+    const metaKey = conversationFactKey(sid, 'meta')
+    const ttl1 = await redisInt(NFEZUI_REDIS_DB, ['TTL', metaKey])
     expect(ttl1).toBeGreaterThan(0)
     expect(ttl1).toBeLessThanOrEqual(86_400)
 
-    // 静置 5s ⇒ TTL 自然下掉；再跑一轮 ⇒ 滑动续期把它抬回满值（先掉后回才可观测）
+    // 静置 5s ⇒ TTL 自然下掉；B4 活动续期有 60s throttle 窗口，删 throttle 键模拟窗口到期，
+    // 再跑一轮 ⇒ 滑动续期把 TTL 抬回满值（先掉后回才可观测）
     await new Promise((done) => setTimeout(done, 5000))
-    const ttlIdle = await redisInt(NFEZUI_REDIS_DB, ['TTL', sessionKey])
+    const ttlIdle = await redisInt(NFEZUI_REDIS_DB, ['TTL', metaKey])
     expect(ttlIdle).toBeLessThan(ttl1)
+    await redisEval(NFEZUI_REDIS_DB, ['DEL', conversationFactKey(sid, 'throttle')])
     await seedRound(page, 'N10-b')
-    const ttlFresh = await redisInt(NFEZUI_REDIS_DB, ['TTL', sessionKey])
+    const ttlFresh = await redisInt(NFEZUI_REDIS_DB, ['TTL', metaKey])
     expect(ttlFresh).toBeGreaterThan(ttlIdle)
     expect(ttlFresh).toBeGreaterThanOrEqual(ttl1 - 1)
 
-    // 静默过期的等价面：会话键 + 记忆键 + 上下文键一并按 TTL 消失
-    for (const key of [sessionRecordKey(sid), sessionMemoryKey(sid), sessionContextKey(sid)]) {
+    // 静默过期的等价面：会话 anchor + 事实 meta/turns/events/snapshot 一并消失 ⇒ 历史不可读
+    for (const key of [
+      sessionRecordKey(sid),
+      conversationFactKey(sid, 'meta'),
+      conversationFactKey(sid, 'turns'),
+      conversationFactKey(sid, 'events'),
+      conversationFactKey(sid, 'snapshot')
+    ]) {
       await redisEval(NFEZUI_REDIS_DB, ['DEL', key])
     }
     expect((await historyOf(request, sid)).count).toBe(0)
@@ -338,11 +340,8 @@ test.describe('@stub 13a · N 会话管理与页签所有权', () => {
     await openPanel(page)
     await seedRound(page, 'N11-a')
     const sid = await sessionIdOf(page)
-    // 键形带身份段（后端 `TenantKeyScope`）：裸键 `ai:session:<sid>` 是 legacy 命名空间，恒不存在 ——
-    // 删裸键等于删空气，本用例会因此"永远通过"。这里必须删真键，才算真把会话置成到期态。
-    for (const key of [sessionRecordKey(sid), sessionMemoryKey(sid), sessionContextKey(sid)]) {
-      await redisEval(NFEZUI_REDIS_DB, ['DEL', key])
-    }
+    // 会话 anchor 键（`ai:session:<t>:<u>:<sid>`）是会话状态判据：删除它即置成过期态
+    await redisEval(NFEZUI_REDIS_DB, ['DEL', sessionRecordKey(sid)])
 
     const failures: number[] = []
     page.on('response', (response) => {
@@ -380,6 +379,49 @@ test.describe('@stub 13a · N 会话管理与页签所有权', () => {
     await expect(page.locator('.ai-chat')).toBeVisible()
     await expect(assistantBubbles(page)).toHaveCount(1, { timeout: 30_000 })
   })
+
+  test('E2E-N13 首屏 Snapshot 503 独立故障注入：显示可见加载失败与人工重试出口并恢复', async ({ page }) => {
+    await openPanel(page)
+    await seedRound(page, 'N13')
+    await expect(assistantBubbles(page)).toHaveCount(1)
+    const sid = await sessionIdOf(page)
+
+    // 读取设施故障（503）独立注入：不混入 PURGED 证据，按“非收尾 503”进入可操作恢复失败。
+    const snapshotRoute = /\/api\/ai\/conversations\/[^/]+\/snapshot/
+    const faultHits: number[] = []
+    await page.route(snapshotRoute, async (route) => {
+      faultHits.push(Date.now())
+      await route.fulfill({
+        status: 503,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          success: false,
+          code: 'AI_REDIS_UNAVAILABLE',
+          message: 'AI 服务暂不可用，请稍后重试。'
+        })
+      })
+    })
+    await page.reload({ waitUntil: 'domcontentloaded' })
+
+    // 当前恢复 UI：可见错误条 + 人工重试出口（alert-history-error / retry-history）
+    await expect(page.locator('[data-testid="alert-history-error"]')).toBeVisible({ timeout: 30_000 })
+    await expect(page.locator('[data-testid="retry-history"]')).toBeVisible()
+    expect(faultHits.length, '503 故障注入应真实命中首屏 Snapshot 请求').toBeGreaterThan(0)
+
+    // 解除注入后点人工重试：重新拉取 Snapshot 成功、恢复历史气泡且错误条消失
+    await page.unroute(snapshotRoute)
+    const recovered = page.waitForResponse(
+      (response) => snapshotRoute.test(response.url())
+        && response.request().method() === 'GET'
+        && response.status() === 200,
+      { timeout: 30_000 }
+    )
+    await page.locator('[data-testid="retry-history"]').click()
+    expect((await recovered).status()).toBe(200)
+    await expect(assistantBubbles(page)).toHaveCount(1, { timeout: 30_000 })
+    await expect(page.locator('[data-testid="alert-history-error"]')).toHaveCount(0)
+    expect(await sessionIdOf(page)).toBe(sid)
+  })
 })
 
 test.describe('@stub 13a · F 反馈与消息操作', () => {
@@ -401,7 +443,7 @@ test.describe('@stub 13a · F 反馈与消息操作', () => {
     await expect.poll(async () => (await feedbackOf(sid, messageId))?.r ?? 0, { timeout: 15_000 }).toBe(1)
   })
 
-  test('E2E-F02 踩 + 正文快照：rating=-1、excerpt 为正文前 200 字（非 ID 片段）', async ({ page }) => {
+  test('E2E-F02 踩落库：rating=-1、reasonCode 为空（反馈事实只存 rating/reasonCode，不复制消息正文 excerpt）', async ({ page }) => {
     await openPanel(page)
     await seedRound(page, 'F02')
     const sid = await sessionIdOf(page)
@@ -415,8 +457,9 @@ test.describe('@stub 13a · F 反馈与消息操作', () => {
 
     await expect.poll(async () => (await feedbackOf(sid, messageId))?.r, { timeout: 15_000 }).toBe(-1)
     const saved = await feedbackOf(sid, messageId)
-    expect(saved?.x ?? '').toBe(content.slice(0, 200))
-    expect(saved?.x ?? '').not.toBe(messageId.slice(0, 8))
+    // B1 反馈事实只存 rating/reasonCode（messageId 引用消息，不复制正文 excerpt）
+    expect(saved?.r).toBe(-1)
+    expect(content.length).toBeGreaterThan(0)
     // 面板尚未提供原因入口：未携 q 即不保存（每次 POST 是该 field 的完整新值）
     expect(saved?.q ?? null).toBeNull()
   })

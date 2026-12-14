@@ -202,10 +202,7 @@ export async function ensureVlStack(): Promise<void> {
     `--spring.data.redis.database=${VL_REDIS_DB}`,
     '--app.job.batch-size=10',
     '--app.job.demo-batch-delay-ms=150',
-    '--app.ai.limit.session-per-minute=200',
-    '--app.ai.limit.ip-per-minute=2000',
-    '--app.ai.sheet.write-enabled=true',
-    '--app.ai.resume.on-startup=false'
+    '--app.ai.sheet.write-enabled=true'
   ], VL_RUN_DIR, {
     ...process.env,
     AI_API_KEY: 'e2e-stub-placeholder',

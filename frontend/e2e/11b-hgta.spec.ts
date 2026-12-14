@@ -25,7 +25,6 @@ import {
   API,
   apiGet,
   apiPost,
-  apiPostRaw,
   chatFrames,
   currentRun,
   pendingFormFields,
@@ -38,6 +37,7 @@ import {
   type FormFieldSpec
 } from './support/hgta'
 import { aiRequestOptions, newAiSession } from './support/ai-identity'
+import { submitFrontendToolResult } from './support/conversation'
 
 const DEF = 'CURRENCY'
 
@@ -192,9 +192,9 @@ test.describe('@stub G 生成式表单', () => {
     const { runId, toolCallId } = await formRefs(request, sid)
     const body = { runId, toolCallId, result: JSON.stringify({ keyword: '幂等' }) }
 
-    const first = await apiPostRaw(request, '/api/ai/frontend-tool-result', body)
+    const first = await submitFrontendToolResult(API, body)
     expect(first.status).toBe(200)
-    const second = await apiPostRaw(request, '/api/ai/frontend-tool-result', body)
+    const second = await submitFrontendToolResult(API, body)
     expect(second.status).toBe(409)
     expect(second.text).toContain('DUPLICATE_TOOL_CALL_ID')
 
@@ -274,7 +274,7 @@ test.describe('@stub G 生成式表单', () => {
 
     // 后端也拒：直接回灌一个 2001 字的值
     const { runId, toolCallId } = await formRefs(request, await sidOf(page))
-    const tooLong = await apiPostRaw(request, '/api/ai/frontend-tool-result', {
+    const tooLong = await submitFrontendToolResult(API, {
       runId,
       toolCallId,
       result: JSON.stringify({ memo: '长'.repeat(2001) })
@@ -436,7 +436,7 @@ async function fillFormBySchema(
   const scope = String((await form.getAttribute('data-testid')) ?? '').replace('gf-form-', '')
   const fields = await pendingFormFields(request, await sidOf(page))
   if (fields === null) {
-    throw new Error(`#${index} 挂起条目里读不到表单 schema（runs/current 的 generative_form 入参为空）`)
+    throw new Error(`#${index} 挂起条目里读不到表单 schema（会话 Snapshot/pending 投影的 generative_form 入参为空）`)
   }
   for (const field of fields) {
     const base = `gf-field-${scope}-${field.key}`

@@ -18,8 +18,8 @@
  *   | `E2E_BACKEND_PORT` / `E2E_DEGRADED_BACKEND_PORT` / `E2E_STUB_PORT` / `E2E_STUB_UPSTREAM_PORT` / `E2E_APP_PORT` / `E2E_DEGRADED_APP_PORT` | 18330 / 18331 / 18399 / （不启） / 18401 / 18402 | 端口 |
  *   | `E2E_REDIS_DB` / `E2E_REDIS_DB_DEGRADED` | 5 / 6 | Redis 库号（合法 0-15；起栈前 SELECT 校验，越界立即失败） |
  *   | `E2E_SHARED_AI_STACK` | `0` | `1` 时 A/B 共用 H2（AUTO_SERVER）、Redis 与模型配置；仅供多实例组 |
- *   | `E2E_AI_LIMIT_SESSION_PER_MINUTE` / `E2E_AI_LIMIT_IP_PER_MINUTE` | 200 / 2000 | 限流抬高（E2E 不在限流覆盖面） |
  *   | `E2E_EXTRA_BACKEND_ARGS` | 空 | 追加给 java 的 `--k=v`（空格分隔，如 `--app.ai.suspend.pool-size=3`） |
+ *   | `E2E_EXTERNAL` | `0` | `1` 时不自起/不收尾服务，改用 `E2E_API_BASE` / `E2E_APP` 指定的外部栈（真模型接线） |
  *   | `E2E_READY_TIMEOUT_MS` / `E2E_SEED_TIMEOUT_MS` / `E2E_APP_READY_TIMEOUT_MS` | 120000 / 90000 / 90000 | 就绪等待 |
  *   | `E2E_STUB_READY_TIMEOUT_MS` | 30000 | 桩（含二级官方桩）探活等待 |
  *   | `E2E_STUB_SCRIPT` | `scripts/ci/stub-upstream.mjs` | 本域桩脚本（需要自定义上游形状时换掉） |
@@ -78,8 +78,6 @@ export const STUB_SCRIPT = pathFromEnv(
   join(REPO_ROOT, 'scripts', 'ci', 'stub-upstream.mjs')
 )
 
-const AI_LIMIT_SESSION_PER_MINUTE = process.env.E2E_AI_LIMIT_SESSION_PER_MINUTE ?? '200'
-const AI_LIMIT_IP_PER_MINUTE = process.env.E2E_AI_LIMIT_IP_PER_MINUTE ?? '2000'
 /** 追加给 java 的启动参数（空格分隔；值里不允许带空格 —— 需要空格的参数请走 `startServices({ backendArgs })`）。 */
 const EXTRA_BACKEND_ARGS = (process.env.E2E_EXTRA_BACKEND_ARGS ?? '').split(/\s+/).filter((s) => s !== '')
 
@@ -361,8 +359,6 @@ function javaArgs(port: number, redisDb: number, dataDir: string, extra: string[
     `--spring.data.redis.database=${redisDb}`,
     '--app.job.batch-size=10',
     '--app.job.demo-batch-delay-ms=150',
-    `--app.ai.limit.session-per-minute=${AI_LIMIT_SESSION_PER_MINUTE}`,
-    `--app.ai.limit.ip-per-minute=${AI_LIMIT_IP_PER_MINUTE}`,
     ...extra
   ]
 }
@@ -562,9 +558,7 @@ export async function startServices(options: StartOptions = {}): Promise<void> {
   if (only.includes('main')) {
     const extra = [
       ...extraArgs,
-      '--app.ai.sheet.write-enabled=true',
-      // 挂起确认门永不超时；续跑扫描在每棒干净数据面下无需参与。
-      '--app.ai.resume.on-startup=false'
+      '--app.ai.sheet.write-enabled=true'
     ]
     const backend = spawnLogged('backend', javaBin(), javaArgs(PORTS.backend, REDIS_DB, DATA_DIR, extra), {
       cwd: RUN_DIR,

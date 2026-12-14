@@ -168,12 +168,12 @@ sc_assert() {
 
 sc_contains() {
 	local name=$1 text=$2 needle=$3
-	if printf '%s' "$text" | grep -qF -- "$needle"; then sc_ok "$name"; else sc_no "$name（缺少：$needle）"; fi
+	if [[ "$text" == *"$needle"* ]]; then sc_ok "$name"; else sc_no "$name（缺少：$needle）"; fi
 }
 
 sc_not_contains() {
 	local name=$1 text=$2 needle=$3
-	if printf '%s' "$text" | grep -qF -- "$needle"; then sc_no "$name（出现禁用项：$needle）"; else sc_ok "$name"; fi
+	if [[ "$text" == *"$needle"* ]]; then sc_no "$name（出现禁用项：$needle）"; else sc_ok "$name"; fi
 }
 
 file_hygiene() {

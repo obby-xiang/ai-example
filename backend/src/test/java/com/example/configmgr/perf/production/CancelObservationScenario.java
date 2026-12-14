@@ -2,8 +2,9 @@ package com.example.configmgr.perf.production;
 
 import com.example.configmgr.ai.observe.SettlementObservationStore;
 import com.example.configmgr.ai.run.CancellationRegistry;
-import com.example.configmgr.perf.redis.Manifest;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
+import com.example.configmgr.ai.tenant.RunKeyScope;
+import com.example.configmgr.perf.redis.Manifest;
 
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -52,11 +53,16 @@ final class CancelObservationScenario implements ProductionScenario {
 								&& cancellations.cancelState(runId) == CancellationRegistry.CancelState.CANCELLED
 								&& support.redis.hasKey(CancellationRegistry.cancelKey(runId)),
 						"cancel writes the authoritative Redis flag and wakes the registered listener once");
-				dataset.attributes.put("cancelActualKey", CancellationRegistry.cancelKey(runId));
+				String cancelKey = CancellationRegistry.cancelKey(runId);
+				dataset.attributes.put("cancelActualKey", cancelKey);
+				RunKeyScope.RunRef cancelRef = RunKeyScope.parseScopedKey(CancellationRegistry.CANCEL_PREFIX,
+						cancelKey);
 				current &= support.check(dataset, "cancel_key_identity",
-						CancellationRegistry.cancelKey(runId).contains("{" + support.cfg.tenantId + ":"
-								+ support.cfg.userId + ":run:"),
-						"cancel key carries tenant/user/run identity");
+						cancelRef != null && dataset.sessionId.equals(cancelRef.conversationId())
+								&& runId.equals(cancelRef.runId())
+								&& cancelKey.startsWith(CancellationRegistry.CANCEL_PREFIX + "{c:"),
+						"cancel key uses the current conversation-slot shape {c:<escaped-cid>}:<runId>; "
+								+ "tenant/user identity stays in the record, not in the key");
 				try {
 					listener.close();
 				}

@@ -97,7 +97,7 @@ test.describe('@gf2 GF2 同会话两轮表单', () => {
     const pendings = await apiGet<Array<Record<string, unknown>>>(request, `/api/ai/pending/${runId}`)
     const mine = pendings.filter((item) => item.toolCallId === toolCallId)
     expect(mine, '第二轮回灌后该 toolCallId 没有台账条目').toHaveLength(1)
-    expect(String(mine[0]?.entryStatus ?? ''), '第二轮挂起条目仍停在 PENDING').not.toBe('PENDING')
+    expect(String(mine[0]?.status ?? mine[0]?.entryStatus ?? ''), '第二轮挂起条目仍停在 PENDING').not.toBe('PENDING')
 
     // 本轮 run 收敛到 DONE：`approval_decided` 之后续跑真的跑完了
     await until(async () => (await runStatus(request, runId)) === 'DONE', 60_000, `第二轮 run ${runId} 收敛到 DONE`)
