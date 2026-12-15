@@ -38,7 +38,7 @@ final class RedisAvailabilityScenario implements ProductionScenario {
 	@Override
 	public void measure(ProductionSupport support, Manifest.Dataset dataset) {
 		SingleFlightPingFactory pingGate = new SingleFlightPingFactory(support.faults);
-		StringRedisTemplate probedRedis = new StringRedisTemplate(pingGate);
+		StringRedisTemplate probedRedis = new StringRedisTemplate(support.stageBound.around(pingGate));
 		probedRedis.afterPropertiesSet();
 		RedisAvailability availability = new RedisAvailability(probedRedis);
 		try {
@@ -62,11 +62,11 @@ final class RedisAvailabilityScenario implements ProductionScenario {
 					pingGate.arm();
 					List<Future<Boolean>> futures = new ArrayList<>();
 					for (int i = 0; i < callers; i++) {
-						futures.add(pool.submit(() -> {
+						futures.add(pool.submit(support.commandMetrics.wrap(() -> {
 							barrier.await();
 							callersReady.countDown();
 							return availability.isAvailable();
-						}));
+						})));
 					}
 					pingGate.awaitFirstPing();
 					ProductionDomainSupport.await(() -> callersReady.getCount() == 0L, 2_000L,

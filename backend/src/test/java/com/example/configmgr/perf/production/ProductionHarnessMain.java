@@ -4,9 +4,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 import com.example.configmgr.ai.run.RunStore;
@@ -85,7 +87,7 @@ public final class ProductionHarnessMain {
 				case "doctor" -> doctor(support, writer);
 				case "generate" -> generate(support, selected, manifest, manifestPath, writer, metrics);
 				case "measure" -> measure(support, selected, manifest, manifestPath, writer, metrics);
-				case "verify" -> verify(support, selected, manifest, writer, metrics);
+				case "verify" -> verify(support, selected, manifest, writer, metrics, true);
 				case "cleanup" -> cleanup(support, selected, manifest, manifestPath, writer, metrics);
 				case "all" -> all(support, selected, manifest, manifestPath, writer, metrics, keep || cleanupDryRun);
 				default -> 2;
@@ -127,28 +129,32 @@ public final class ProductionHarnessMain {
 	private static int generate(ProductionSupport support, List<ProductionScenario> selected, Manifest manifest,
 			Path manifestPath, OutputWriter writer, HarnessMetrics metrics) {
 		int exit = 0;
+		support.phase("generate");
 		for (ProductionScenario scenario : selected) {
 			Manifest.Dataset dataset = datasetFor(support, scenario, manifest, manifestPath);
-			try {
-				support.stage(dataset, "generate", () -> {
-					try {
-						return scenario.generate(support, dataset);
-					}
-					catch (Exception ex) {
-						throw asRuntime(ex);
-					}
-				});
-				manifest.add(dataset);
-				manifest.save(manifestPath);
-			}
-			catch (Exception ex) {
-				exit = 1;
-				dataset.state = "failed";
-				support.check(dataset, "generate_failed", false, ex.toString());
-				manifest.add(dataset);
-				manifest.save(manifestPath);
+			try (CommandObservation.Scope scope = support.scenarioScope(scenario)) {
+				try {
+					support.stage(dataset, "generate", () -> {
+						try {
+							return scenario.generate(support, dataset);
+						}
+						catch (Exception ex) {
+							throw asRuntime(ex);
+						}
+					});
+					manifest.add(dataset);
+					manifest.save(manifestPath);
+				}
+				catch (Exception ex) {
+					exit = 1;
+					dataset.state = "failed";
+					support.check(dataset, "generate_failed", false, ex.toString());
+					manifest.add(dataset);
+					manifest.save(manifestPath);
+				}
 			}
 		}
+		support.outputObservation = support.commandMetrics.snapshotData().toMap();
 		evaluateCoverage(support, selected, manifest);
 		writeResults(support, writer, metrics, manifest, exit, null, null);
 		return exit;
@@ -157,31 +163,76 @@ public final class ProductionHarnessMain {
 	private static int measure(ProductionSupport support, List<ProductionScenario> selected, Manifest manifest,
 			Path manifestPath, OutputWriter writer, HarnessMetrics metrics) {
 		int exit = 0;
+		support.phase("measure");
+		Map<String, String> scenarioStatuses = new LinkedHashMap<>();
 		for (ProductionScenario scenario : selected) {
 			Manifest.Dataset dataset = manifest.find(scenario.id(), 0);
-			try {
+			if (dataset != null && "failed".equals(dataset.state)) {
+				exit = 1;
+				scenarioStatuses.put(scenario.id(), "fail");
+				metrics.scenarioStatus(scenario.id(), "fail", "skipped measure after failed generate");
+				continue;
+			}
+			try (CommandObservation.Scope scope = support.scenarioScope(scenario)) {
 				if (dataset == null) {
-					dataset = datasetFor(support, scenario, manifest, manifestPath);
-					scenario.generate(support, dataset);
-					manifest.add(dataset);
-					manifest.save(manifestPath);
+					support.phase("generate");
+					try {
+						dataset = datasetFor(support, scenario, manifest, manifestPath);
+						scenario.generate(support, dataset);
+						manifest.add(dataset);
+						manifest.save(manifestPath);
+					}
+					finally {
+						support.phase("measure");
+					}
 				}
 				Manifest.Dataset current = dataset;
-				support.stage(current, "scenario_total", () -> {
+				boolean measured = true;
+				try {
+					support.stage(current, "scenario_total", () -> {
+						try {
+							scenario.measure(support, current);
+						}
+						catch (Exception ex) {
+							throw asRuntime(ex);
+						}
+					});
+				}
+				catch (Exception ex) {
+					measured = false;
+					exit = 1;
+					metrics.scenarioStatus(scenario.id(), "fail", ex.toString());
+					current.state = "failed";
+					support.check(current, "scenario_failed", false, ex.toString());
+				}
+				boolean isolated = true;
+				if (isKbScenario(scenario.id())) {
+					support.phase("isolation");
 					try {
-						scenario.measure(support, current);
+						isolated = isolateKbScenario(support, scenario.id(), current);
 					}
-					catch (Exception ex) {
-						throw asRuntime(ex);
+					finally {
+						support.phase("measure");
 					}
-				});
-				metrics.scenarioStatus(scenario.id(), "measured".equals(dataset.state) ? "ok" : "fail",
-						"state=" + dataset.state);
-				manifest.add(dataset);
+					if (!isolated) {
+						exit = 1;
+						current.state = "failed";
+					}
+				}
+				String status = measured && isolated && "measured".equals(current.state) ? "ok" : "fail";
+				scenarioStatuses.put(scenario.id(), status);
+				if (measured && isolated) {
+					metrics.scenarioStatus(scenario.id(), status, "state=" + current.state);
+				}
+				else if (measured) {
+					metrics.scenarioStatus(scenario.id(), "fail", "kb isolation failed");
+				}
+				manifest.add(current);
 				manifest.save(manifestPath);
 			}
 			catch (Exception ex) {
 				exit = 1;
+				scenarioStatuses.put(scenario.id(), "fail");
 				metrics.scenarioStatus(scenario.id(), "fail", ex.toString());
 				if (dataset != null) {
 					dataset.state = "failed";
@@ -191,43 +242,80 @@ public final class ProductionHarnessMain {
 				}
 			}
 		}
+		support.outputObservation = support.commandMetrics.snapshotData().toMap();
+		CommandObservation.ObservationSnapshot snapshot = CommandObservation.snapshotFromMap(
+				support.outputObservation);
+		ProductionPerformanceGate.Decision gate = ProductionPerformanceGate.evaluate(
+				selected.stream().map(ProductionScenario::id).toList(), snapshot, scenarioStatuses);
+		support.performanceGate = gate.toMap();
+		if (!gate.passed() && exit == 0) {
+			exit = 1;
+		}
 		evaluateCoverage(support, selected, manifest);
 		writeResults(support, writer, metrics, manifest, exit, null, null);
 		return exit;
 	}
 
 	private static int verify(ProductionSupport support, List<ProductionScenario> selected, Manifest manifest,
-			OutputWriter writer, HarnessMetrics metrics) {
+			OutputWriter writer, HarnessMetrics metrics, boolean requireCleaned) {
+		support.phase("verify");
 		List<Map<String, Object>> checks = new ArrayList<>();
 		int exit = 0;
+		support.outputObservation = loadObservationSnapshotMap(support.cfg.outputDir, support.commandMetrics);
+		CommandObservation.ObservationSnapshot snapshot = CommandObservation.snapshotFromMap(
+				support.outputObservation);
+		Map<String, Object> provenance = ProductionProvenance.verify(manifest,
+				ProductionProvenance.configuredTestClassesDir(), ProductionProvenance.configuredClassesDir(),
+				loadRecordedProvenance(support.cfg.outputDir));
+		support.provenanceVerification = provenance;
+		if (!Boolean.TRUE.equals(provenance.get("ok"))) {
+			exit = Math.max(exit, 1);
+		}
+		Map<String, Object> cleanupFile = readJson(support.cfg.outputDir.resolve("cleanup.json"));
+		Map<String, Map<String, Object>> cleanupRows = cleanupRows(cleanupFile);
+		boolean cleanupComplete = cleanupFile != null && Boolean.TRUE.equals(cleanupFile.get("complete"));
+		Map<String, String> scenarioStatuses = new LinkedHashMap<>();
 		for (ProductionScenario scenario : selected) {
 			Manifest.Dataset dataset = manifest.find(scenario.id(), 0);
 			Map<String, Object> row = new LinkedHashMap<>();
 			row.put("scenario", scenario.id());
+			row.put("requireCleaned", requireCleaned);
 			if (dataset == null || "generated".equals(dataset.state)) {
 				row.put("status", "unknown");
 				row.put("detail", "not measured");
+				scenarioStatuses.put(scenario.id(), "unknown");
 				exit = Math.max(exit, 2);
 			}
 			else {
 				boolean protocols = protocolsPassed(support, scenario.id());
 				boolean retained = retainedPresent(support, dataset);
-				boolean cleaned = "cleaned".equals(dataset.state);
-				boolean ownedAbsent = !cleaned || ownedAbsent(support, dataset);
-				boolean pass = protocols && retained && ownedAbsent && !"failed".equals(dataset.state)
-						&& !"residue".equals(dataset.state);
+				boolean cleanedState = "cleaned".equals(dataset.state);
+				boolean ownedAbsent = cleanedState && ownedAbsent(support, dataset);
+				boolean cleanupRecorded = !requireCleaned
+						|| cleanupRowOk(cleanupRows.get(scenario.id()), cleanupComplete);
+				boolean pass = verifyScenarioPass(requireCleaned, protocols, retained, cleanedState, ownedAbsent,
+						cleanupRecorded, dataset.state);
 				row.put("status", pass ? "ok" : "fail");
 				row.put("protocols", protocols);
 				row.put("retainedPresent", retained);
+				row.put("cleanedState", cleanedState);
 				row.put("ownedAbsentWhenCleaned", ownedAbsent);
+				row.put("cleanupRecorded", cleanupRecorded);
 				row.put("state", dataset.state);
 				if (!pass) {
 					exit = 1;
 				}
+				scenarioStatuses.put(scenario.id(), pass ? "ok" : "fail");
 			}
 			metrics.scenarioStatus(scenario.id(), String.valueOf(row.get("status")),
 					String.valueOf(row.getOrDefault("detail", row.get("state"))));
 			checks.add(row);
+		}
+		ProductionPerformanceGate.Decision gate = ProductionPerformanceGate.evaluate(
+				selected.stream().map(ProductionScenario::id).toList(), snapshot, scenarioStatuses);
+		support.performanceGate = gate.toMap();
+		if (!gate.passed()) {
+			exit = Math.max(exit, 1);
 		}
 		evaluateCoverage(support, selected, manifest);
 		if ("PARTIAL".equals(support.coverageStatus) && exit == 0) {
@@ -235,10 +323,14 @@ public final class ProductionHarnessMain {
 		}
 		Map<String, Object> body = new LinkedHashMap<>();
 		body.put("generatedAt", Instant.now().toString());
+		body.put("requireCleaned", requireCleaned);
 		body.put("coverageStatus", support.coverageStatus);
 		body.put("coverageReason", support.coverageReason);
 		body.put("status", "PARTIAL".equals(support.coverageStatus) && exit == 1 ? "partial"
 				: (exit == 0 ? "ok" : (exit == 2 ? "unknown" : "fail")));
+		body.put("provenance", provenance);
+		body.put("performanceGate", support.performanceGate);
+		body.put("cleanupComplete", cleanupComplete);
 		body.put("checks", checks);
 		writer.json("verify.json", body);
 		writeResults(support, writer, metrics, manifest, exit, body, null);
@@ -247,6 +339,7 @@ public final class ProductionHarnessMain {
 
 	private static int cleanup(ProductionSupport support, List<ProductionScenario> selected, Manifest manifest,
 			Path manifestPath, OutputWriter writer, HarnessMetrics metrics) {
+		support.phase("cleanup");
 		String attemptId = UUID.randomUUID().toString();
 		String startedAt = Instant.now().toString();
 		int exit = 0;
@@ -315,6 +408,7 @@ public final class ProductionHarnessMain {
 		body.put("datasets", rows);
 		body.put("safety", "exact owned keys and members only; retained keys are never deleted; no FLUSH/KEYS/SCAN");
 		writer.json("cleanup.json", body);
+		support.outputObservation = loadObservationSnapshotMap(support.cfg.outputDir, support.commandMetrics);
 		evaluateCoverage(support, selected, manifest);
 		writeResults(support, writer, metrics, manifest, exit, null, body);
 		return exit;
@@ -324,14 +418,125 @@ public final class ProductionHarnessMain {
 			Path manifestPath, OutputWriter writer, HarnessMetrics metrics, boolean skipCleanup) {
 		int exit = generate(support, selected, manifest, manifestPath, writer, metrics);
 		exit = Math.max(exit, measure(support, selected, manifest, manifestPath, writer, metrics));
-		exit = Math.max(exit, verify(support, selected, manifest, writer, metrics));
+		exit = Math.max(exit, verify(support, selected, manifest, writer, metrics, false));
 		if (!skipCleanup) {
 			exit = Math.max(exit, cleanup(support, selected, manifest, manifestPath, writer, metrics));
 		}
-		return exit;
+		else {
+			support.cleanupSkipped = true;
+		}
+		int finalVerify = verify(support, selected, manifest, writer, metrics, true);
+		if (skipCleanup) {
+			finalVerify = Math.max(finalVerify, 1);
+		}
+		return Math.max(exit, finalVerify);
 	}
 
 	private record KeyCleanup(long deleted, List<Map<String, Object>> failures) {
+	}
+
+	private static boolean isKbScenario(String scenarioId) {
+		return "kb_generation_prune_recovery".equals(scenarioId)
+				|| "kb_refresh_large_corpus".equals(scenarioId)
+				|| "kb_cache_outage_fallback".equals(scenarioId);
+	}
+
+	private static boolean isolateKbScenario(ProductionSupport support, String scenarioId, Manifest.Dataset dataset) {
+		try {
+			support.stage(dataset, "kb_scenario_isolation", () -> {
+				long changed = switch (scenarioId) {
+					case "kb_generation_prune_recovery" -> KbGenerationPruneScenario.cleanupSharedState(support,
+							dataset);
+					case "kb_refresh_large_corpus" -> KbCorpusScenario.cleanupSharedState(support, dataset);
+					case "kb_cache_outage_fallback" -> KbCacheOutageScenario.cleanupSharedState(support, dataset);
+					default -> 0L;
+				};
+				KeyCleanup owned = deleteKbExactOwned(support, dataset);
+				List<String> residue = kbOwnedResidue(support, scenarioId, dataset);
+				Map<String, Object> evidence = new LinkedHashMap<>();
+				evidence.put("sharedStateChanged", changed);
+				evidence.put("deleted", owned.deleted);
+				evidence.put("failures", owned.failures);
+				evidence.put("residue", residue);
+				dataset.attributes.put("kbScenarioIsolation", evidence);
+				if (!owned.failures.isEmpty()) {
+					throw new IllegalStateException("KB scenario isolation delete failures: " + owned.failures);
+				}
+				if (!residue.isEmpty()) {
+					throw new IllegalStateException("KB scenario isolation residue: " + residue);
+				}
+			});
+			support.check(dataset, "kb_scenario_isolation_clean", true,
+					"exact-owned KB state isolated before next scenario");
+			return true;
+		}
+		catch (RuntimeException ex) {
+			support.check(dataset, "kb_scenario_isolation_clean", false, ex.toString());
+			return false;
+		}
+	}
+
+	private static KeyCleanup deleteKbExactOwned(ProductionSupport support, Manifest.Dataset dataset) {
+		long deleted = 0L;
+		List<Map<String, Object>> failures = new ArrayList<>();
+		for (Map.Entry<String, List<String>> index : dataset.ownedHashFields.entrySet()) {
+			for (String field : index.getValue()) {
+				Long reply = support.redis.opsForHash().delete(index.getKey(), field);
+				if (reply == null) {
+					Map<String, Object> failure = new LinkedHashMap<>();
+					failure.put("key", index.getKey());
+					failure.put("field", field);
+					failure.put("error", "HDEL returned null");
+					failures.add(failure);
+				}
+				else {
+					deleted += reply;
+				}
+			}
+		}
+		for (Map.Entry<String, List<String>> index : ownedZSetMembers(dataset).entrySet()) {
+			for (String member : index.getValue()) {
+				Long reply = support.redis.opsForZSet().remove(index.getKey(), member);
+				deleted += reply == null ? 0L : reply;
+			}
+		}
+		Set<String> retained = new HashSet<>(dataset.retainedKeys);
+		List<String> keys = dataset.keys.stream().filter(key -> !retained.contains(key)).toList();
+		KeyCleanup owned = deleteKeysPipelined(support, keys);
+		deleted += owned.deleted;
+		failures.addAll(owned.failures);
+		return new KeyCleanup(deleted, failures);
+	}
+
+	private static List<String> kbOwnedResidue(ProductionSupport support, String scenarioId,
+			Manifest.Dataset dataset) {
+		List<String> residue = new ArrayList<>();
+		switch (scenarioId) {
+			case "kb_generation_prune_recovery" -> residue.addAll(KbGenerationPruneScenario.sharedStateResidue(support,
+					dataset));
+			case "kb_refresh_large_corpus" -> residue.addAll(KbCorpusScenario.sharedStateResidue(support, dataset));
+			case "kb_cache_outage_fallback" -> residue.addAll(KbCacheOutageScenario.sharedStateResidue(support, dataset));
+			default -> {
+			}
+		}
+		for (Map.Entry<String, List<String>> index : dataset.ownedHashFields.entrySet()) {
+			for (String field : index.getValue()) {
+				if (support.redis.opsForHash().hasKey(index.getKey(), field)) {
+					residue.add(index.getKey() + "#" + field);
+				}
+			}
+		}
+		for (Map.Entry<String, List<String>> index : ownedZSetMembers(dataset).entrySet()) {
+			for (String member : index.getValue()) {
+				if (support.redis.opsForZSet().score(index.getKey(), member) != null) {
+					residue.add(index.getKey() + "#" + member);
+				}
+			}
+		}
+		Set<String> retained = new HashSet<>(dataset.retainedKeys);
+		List<String> keys = dataset.keys.stream().filter(key -> !retained.contains(key)).toList();
+		residue.addAll(presentKeysPipelined(support, keys));
+		return residue;
 	}
 
 	private static KeyCleanup deleteOwned(ProductionSupport support, Manifest.Dataset dataset,
@@ -592,7 +797,7 @@ public final class ProductionHarnessMain {
 			for (Map<String, Object> row : rows) {
 				metrics.protocol(String.valueOf(row.get("scenario")), String.valueOf(row.get("name")),
 						Boolean.TRUE.equals(row.get("pass")), String.valueOf(row.get("detail")),
-						((Number) row.getOrDefault("durationNanos", 0L)).longValue());
+						longValue(row.getOrDefault("durationNanos", 0L)));
 			}
 		}
 		catch (Exception ex) {
@@ -616,7 +821,7 @@ public final class ProductionHarnessMain {
 								longValue(row, "slotChecks"), longValue(row, "requestBytes"),
 								longValue(row, "responseBytes"));
 				metrics.stageExternal(String.valueOf(row.get("scenario")),
-						((Number) row.getOrDefault("round", 0)).intValue(), String.valueOf(row.get("stage")),
+						(int) longValue(row.getOrDefault("round", 0)), String.valueOf(row.get("stage")),
 						longValue(row, "durationNanos"), delta, String.valueOf(row.get("status")),
 						String.valueOf(row.get("detail")));
 			}
@@ -627,7 +832,43 @@ public final class ProductionHarnessMain {
 	}
 
 	private static long longValue(Map<String, Object> row, String name) {
-		return ((Number) row.getOrDefault(name, 0L)).longValue();
+		return longValue(row.getOrDefault(name, 0L));
+	}
+
+	private static long longValue(Object value) {
+		if (value instanceof Number number) {
+			return number.longValue();
+		}
+		if (value instanceof CharSequence text) {
+			String trimmed = text.toString().trim();
+			if (!trimmed.isEmpty()) {
+				try {
+					return Long.parseLong(trimmed);
+				}
+				catch (NumberFormatException ignored) {
+					return 0L;
+				}
+			}
+		}
+		return 0L;
+	}
+
+	private static boolean isZeroLong(Object value) {
+		if (value instanceof Number number) {
+			return number.longValue() == 0L;
+		}
+		if (value instanceof CharSequence text) {
+			String trimmed = text.toString().trim();
+			if (!trimmed.isEmpty()) {
+				try {
+					return Long.parseLong(trimmed) == 0L;
+				}
+				catch (NumberFormatException ignored) {
+					return false;
+				}
+			}
+		}
+		return false;
 	}
 
 	private static Map<String, Object> readJson(Path path) {
@@ -648,22 +889,102 @@ public final class ProductionHarnessMain {
 		Map<String, Object> body = new LinkedHashMap<>();
 		body.put("generatedAt", Instant.now().toString());
 		body.put("provenance", ProductionProvenance.capture(manifest));
+		body.put("provenanceVerification", support.provenanceVerification);
 		body.put("config", support.cfg.redactedSummary());
 		body.put("summaries", metrics.allSummaries());
 		body.put("stages", metrics.stages());
 		body.put("protocols", metrics.protocols());
 		body.put("datasets", manifest.datasets);
+		body.put("commandObservations",
+				support.outputObservation != null ? support.outputObservation
+						: support.commandMetrics.snapshotData().toMap());
+		body.put("performanceGate", support.performanceGate);
 		body.put("failedCommands", support.commandMetrics.failedCommands());
 		body.put("keyspaceScanPages", support.commandMetrics.keyspaceScanPages());
 		body.put("hashScanPages", support.commandMetrics.hashScanPages());
 		body.put("verify", verify == null ? readJson(support.cfg.outputDir.resolve("verify.json")) : verify);
 		body.put("cleanup", cleanup);
+		body.put("cleanupSkipped", support.cleanupSkipped);
 		body.put("coverageStatus", support.coverageStatus);
 		body.put("coverageReason", support.coverageReason);
 		body.put("status", "PARTIAL".equals(support.coverageStatus) && exit == 1 ? "partial"
 				: (exit == 0 ? "ok" : (exit == 2 ? "unknown" : "fail")));
 		writer.json("results.json", body);
 		writer.json("protocols.json", metrics.protocols());
+	}
+
+	@SuppressWarnings("unchecked")
+	private static Map<String, Object> loadObservationSnapshotMap(Path outputDir, CommandObservation live) {
+		Map<String, Object> results = readJson(outputDir.resolve("results.json"));
+		if (results != null && results.get("commandObservations") instanceof Map<?, ?> map) {
+			Map<String, Object> copy = new LinkedHashMap<>();
+			for (Map.Entry<?, ?> entry : map.entrySet()) {
+				copy.put(String.valueOf(entry.getKey()), entry.getValue());
+			}
+			return copy;
+		}
+		return live.snapshotData().toMap();
+	}
+
+	@SuppressWarnings("unchecked")
+	private static Map<String, Object> loadRecordedProvenance(Path outputDir) {
+		Map<String, Object> results = readJson(outputDir.resolve("results.json"));
+		if (results != null && results.get("provenance") instanceof Map<?, ?> map) {
+			Map<String, Object> copy = new LinkedHashMap<>();
+			for (Map.Entry<?, ?> entry : map.entrySet()) {
+				copy.put(String.valueOf(entry.getKey()), entry.getValue());
+			}
+			return copy;
+		}
+		return null;
+	}
+
+	@SuppressWarnings("unchecked")
+	private static Map<String, Map<String, Object>> cleanupRows(Map<String, Object> cleanupFile) {
+		Map<String, Map<String, Object>> rows = new LinkedHashMap<>();
+		if (cleanupFile == null || !(cleanupFile.get("datasets") instanceof List<?> list)) {
+			return rows;
+		}
+		for (Object row : list) {
+			if (row instanceof Map<?, ?> map) {
+				Object scenario = map.get("scenario");
+				Map<String, Object> copy = new LinkedHashMap<>();
+				for (Map.Entry<?, ?> entry : map.entrySet()) {
+					copy.put(String.valueOf(entry.getKey()), entry.getValue());
+				}
+				rows.put(String.valueOf(scenario), copy);
+			}
+		}
+		return rows;
+	}
+
+	static boolean verifyScenarioPass(boolean requireCleaned, boolean protocols, boolean retained,
+			boolean cleanedState, boolean ownedAbsent, boolean cleanupRecorded, String state) {
+		if (!protocols || !retained) {
+			return false;
+		}
+		if (requireCleaned) {
+			return cleanedState && ownedAbsent && cleanupRecorded;
+		}
+		return (!cleanedState || ownedAbsent) && !"failed".equals(state) && !"residue".equals(state);
+	}
+
+	static boolean cleanupRowOk(Map<String, Object> row, boolean cleanupComplete) {
+		if (!cleanupComplete || row == null) {
+			return false;
+		}
+		if (!"ok".equals(row.get("status"))) {
+			return false;
+		}
+		Object residue = row.get("residueCount");
+		if (!isZeroLong(residue)) {
+			return false;
+		}
+		if (!Boolean.TRUE.equals(row.get("retainedPresent"))) {
+			return false;
+		}
+		Object failures = row.get("failures");
+		return !(failures instanceof List<?> list) || list.isEmpty();
 	}
 
 	private static RuntimeException asRuntime(Exception ex) {

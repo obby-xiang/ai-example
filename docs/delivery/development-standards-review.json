@@ -802,6 +802,45 @@
           "reason": "RED red-final.log 13 项中 3 项失败命中普通仓储拒绝、真实启动失败与旧重载删除断言；GREEN green-standard.log 标准 Maven 13/13 BUILD SUCCESS，testCompile 761 源；IDEA Reformat 2 文件 ok；真实 Redis/全量套件/性能 harness NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:0cd181e0f9ddce0ec71f10f2327d54cfa1c62cc5d001614aa873efd1e25afae1",
+      "status": "reviewed",
+      "reason": "暂存区 14 个文件全部位于 backend/src/test/java/com/example/configmgr/perf/production，按 development-standards/v4 属于测试/验收代码排除（covered=0），指纹为 v4 空覆盖块的 sha256。逐 hunk 复核：StageBoundRedisConnectionFactory 与故障代理负责场景连接绑定、递归子接口/Cursor、异常解包与 stale；CommandObservation/ProductionHarnessMain 负责 NOSCRIPT 分类与 Number/十进制字符串回读；ProductionProvenance 全根目录扫描 class/Lua 并区分 directBoundary/related；ProductionCleanupVerifyTest 覆盖字符串 residue 负例。未修改生产代码、README、catalog 或性能门槛。K3 agent-n5y2maoz 终审 APPROVED、DeepSeek agent-8vk8060l 独立审查 APPROVED。",
+      "reviewedAt": "2026-12-15T14:10:00+08:00",
+      "reviewer": "K3 agent-n5y2maoz 终审 APPROVED；DeepSeek agent-8vk8060l 独立审查 APPROVED；DeepSeek agent-383 按暂存区提交",
+      "specChanges": [],
+      "files": [],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本批只修改 backend/src/test/java 性能测试/验收 java 代码，未新增依赖或改动生产公共工具复用边界。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "仅测试/验收 java 代码，按规范不适用 IDEA Reformat 门禁；未修改生产 API、主代码风格或外部契约。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未修改生产日志或异常处理；测试观测保留 TaskEvent 关闭异常为 unexpected failure，不新增吞错、降级或日志采样。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未修改前端卡片、目录、用户文案或交互。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未修改生产 Redis 键、Lua、TTL、状态机或并发协议；仅测试侧连接代理与观测变更，不改变生产行为。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未修改 JSON/SSE/UTF-8 编码解码、文本截断或字素簇处理。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "标准 maven test-compile BUILD SUCCESS；48 项 surefire 全部通过（StageBound 3、CommandObservation 13、Provenance 6、Batch1Gap 3、Gate 15、CleanupVerify 5、HarnessMetrics 3）；真实 9 场景证据保留 TaskEvent 关闭 Connection closed 异常和 stale_context 失败，不宣称全 23 或性能达标。"
+        }
+      }
     }
   ]
 }

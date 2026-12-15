@@ -5,9 +5,11 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.util.Collection;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Queue;
+import java.util.Set;
 import java.util.concurrent.ConcurrentLinkedQueue;
 
 import org.springframework.dao.DataAccessException;
@@ -16,11 +18,13 @@ import org.springframework.data.redis.connection.RedisConnection;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
 import org.springframework.data.redis.connection.RedisSentinelConnection;
 import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
+import org.springframework.data.redis.core.Cursor;
 
 /** A transport proxy that fails selected real commands once; production classes and scripts stay unchanged. */
 final class FaultInjectingConnectionFactory extends LettuceConnectionFactory {
 
-	private record Rule(String operation, String keyPart, java.util.concurrent.atomic.AtomicInteger evalMatches) {
+	private record Rule(String operation, String keyPart, java.util.concurrent.atomic.AtomicInteger evalMatches,
+			CommandObservation.ExpectedFault expected) {
 
 		boolean matches(String method, String commandText, Object[] args) {
 			if (!this.keyPart.isBlank() && !commandText.contains(this.keyPart)) {
@@ -70,15 +74,21 @@ final class FaultInjectingConnectionFactory extends LettuceConnectionFactory {
 
 	private final RedisConnectionFactory delegate;
 
+	private final CommandObservation observation;
+
 	private final Queue<Rule> rules = new ConcurrentLinkedQueue<>();
 
-	FaultInjectingConnectionFactory(RedisConnectionFactory delegate) {
+	FaultInjectingConnectionFactory(RedisConnectionFactory delegate, CommandObservation observation) {
 		this.delegate = delegate;
+		this.observation = observation;
 	}
 
 	void failNext(String operation, String keyPart) {
-		this.rules.add(new Rule(operation.toLowerCase(Locale.ROOT), keyPart == null ? "" : keyPart,
-				new java.util.concurrent.atomic.AtomicInteger()));
+		String normalizedKey = keyPart == null ? "" : keyPart;
+		CommandObservation.ExpectedFault expected = this.observation.expectFault("fault_injection", operation,
+				normalizedKey);
+		this.rules.add(new Rule(operation.toLowerCase(Locale.ROOT), normalizedKey,
+				new java.util.concurrent.atomic.AtomicInteger(), expected));
 	}
 
 	void clear() {
@@ -91,7 +101,11 @@ final class FaultInjectingConnectionFactory extends LettuceConnectionFactory {
 
 	@Override
 	public RedisConnection getConnection() {
-		return proxy(RedisConnection.class, this.delegate.getConnection());
+		RedisConnection connection = this.delegate.getConnection();
+		if (connection instanceof RedisClusterConnection cluster) {
+			return proxy(RedisClusterConnection.class, cluster);
+		}
+		return proxy(RedisConnection.class, connection);
 	}
 
 	@Override
@@ -120,19 +134,68 @@ final class FaultInjectingConnectionFactory extends LettuceConnectionFactory {
 	}
 
 	private Object invoke(Object connection, Method method, Object[] args) throws Throwable {
+		long startNanos = System.nanoTime();
 		String methodName = method.getName().toLowerCase(Locale.ROOT);
 		String commandText = commandText(args);
 		for (Rule rule : this.rules) {
 			if (rule.matches(methodName, commandText, args) && this.rules.remove(rule)) {
+				this.observation.recordExpectedFault(rule.expected, rule.operation, startNanos);
 				throw new IllegalStateException("PERF_INJECTED " + rule.operation + " " + rule.keyPart);
 			}
 		}
 		try {
-			return method.invoke(connection, args);
+			Object result = method.invoke(connection, args);
+			return wrapResult(result, method.getReturnType());
 		}
 		catch (InvocationTargetException ex) {
 			throw ex.getCause();
 		}
+	}
+
+	private Object wrapResult(Object result, Class<?> declaredType) {
+		if (result == null) {
+			return null;
+		}
+		boolean cursor = result instanceof Cursor<?>;
+		boolean redisApi = declaredType.isInterface()
+				&& declaredType.getName().startsWith("org.springframework.data.redis.connection.");
+		if (!cursor && !redisApi) {
+			return result;
+		}
+		Class<?> declared = cursor ? Cursor.class : declaredType;
+		Set<Class<?>> interfaces = new LinkedHashSet<>();
+		addInterfaces(declared, interfaces);
+		addClassInterfaces(result.getClass(), interfaces);
+		interfaces.removeIf(type -> !type.isInterface() || !java.lang.reflect.Modifier.isPublic(type.getModifiers()));
+		if (interfaces.isEmpty()) {
+			return result;
+		}
+		Class<?>[] array = interfaces.toArray(new Class<?>[0]);
+		return Proxy.newProxyInstance(declared.getClassLoader(), array,
+				(proxy, nestedMethod, nestedArgs) -> invoke(result, nestedMethod, nestedArgs));
+	}
+
+	private static void addInterfaces(Class<?> type, Set<Class<?>> out) {
+		if (type == null || !type.isInterface()) {
+			return;
+		}
+		if (type.getName().startsWith("org.springframework.data.redis.") || type.getName().startsWith("java.io.")
+				|| type.getName().startsWith("java.lang.") || type.getName().startsWith("java.util.")) {
+			out.add(type);
+		}
+		for (Class<?> parent : type.getInterfaces()) {
+			addInterfaces(parent, out);
+		}
+	}
+
+	private static void addClassInterfaces(Class<?> type, Set<Class<?>> out) {
+		if (type == null) {
+			return;
+		}
+		for (Class<?> iface : type.getInterfaces()) {
+			addInterfaces(iface, out);
+		}
+		addClassInterfaces(type.getSuperclass(), out);
 	}
 
 	private static String commandText(Object[] args) {

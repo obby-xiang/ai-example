@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.function.Supplier;
 
 import com.example.configmgr.ai.memory.MessageJsonCodec;
+import com.example.configmgr.common.AiStateUnavailableException;
 import com.example.configmgr.ai.memory.RedisChatMemoryRepository;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.perf.redis.Manifest;
@@ -104,17 +105,32 @@ final class MemoryPurgeScenario {
 				support.faultSkipped(dataset, "scan");
 			}
 			else {
-				support.faults.failNext("scan", "");
-				List<String> degraded = support.stage(dataset, "memory_spi_scan_fault",
-						() -> isolatedIdentity(support, repository::findConversationIds));
-				support.requireFaultsDrained(dataset, "memory_spi_scan_rule_consumed");
-				support.faults.clear();
-				dataset.attributes.put("memorySpiFaultResultCount", degraded.size());
-				dataset.attributes.put("memorySpiFaultConsumed", degraded.size() < expected.size());
-				dataset.attributes.put("memorySpiFaultEvidence",
-						"production catch returns only ids collected before the injected failure (possibly empty), not the complete expected set");
-				support.require(dataset, "memory_spi_fault_result_is_incomplete", degraded.size() < expected.size(),
-						"production SPI degradation returns fewer ids than the complete expected set, proving the injected point was reached");
+				support.stage(dataset, "memory_spi_scan_fault", () -> {
+					support.faults.failNext("scan", "");
+					RuntimeException thrown = null;
+					List<String> partial = null;
+					try {
+						partial = isolatedIdentity(support, repository::findConversationIds);
+					}
+					catch (RuntimeException ex) {
+						thrown = ex;
+					}
+					try {
+						support.requireFaultsDrained(dataset, "memory_spi_scan_rule_consumed");
+					}
+					finally {
+						support.faults.clear();
+					}
+					support.require(dataset, "memory_spi_fault_throws_state_unavailable",
+							thrown instanceof AiStateUnavailableException,
+							"production SPI scan failure throws AiStateUnavailableException: " + thrown);
+					support.require(dataset, "memory_spi_fault_no_partial_result", partial == null,
+							"production SPI scan failure returns no partial id list");
+					dataset.attributes.put("memorySpiFaultException",
+							thrown == null ? null : thrown.getClass().getSimpleName());
+					dataset.attributes.put("memorySpiFaultConsumed", true);
+					dataset.attributes.put("memorySpiFaultResultCount", 0);
+				});
 				support.require(dataset, "memory_spi_recovers_after_fault", support.stage(dataset, "memory_spi_recover",
 						() -> isolatedIdentity(support, repository::findConversationIds)).equals(expected),
 						"SPI enumeration returns the exact ids again after the fault clears");
@@ -127,7 +143,7 @@ final class MemoryPurgeScenario {
 		}
 
 		private static long keyspaceSize(ProductionSupport support) {
-			RedisConnectionFactory factory = support.harness.template().getConnectionFactory();
+			RedisConnectionFactory factory = support.redis.getConnectionFactory();
 			if (factory == null) {
 				return -1L;
 			}

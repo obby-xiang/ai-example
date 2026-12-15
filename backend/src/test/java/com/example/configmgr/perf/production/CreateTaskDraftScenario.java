@@ -77,13 +77,14 @@ final class CreateTaskDraftScenario implements ProductionScenario {
 			});
 
 			valid &= support.stage(dataset, "draft_concurrent_complementary_merge", () -> {
-				StringRedisTemplate barrierRedis = new StringRedisTemplate(new EvalBarrierFactory(support.faults));
+				StringRedisTemplate barrierRedis = new StringRedisTemplate(
+						support.stageBound.around(new EvalBarrierFactory(support.faults)));
 				barrierRedis.afterPropertiesSet();
 				CreateTaskDraftStore concurrent = new CreateTaskDraftStore(provider(barrierRedis),
 						support.aiProperties, provider(runs));
 				List<Throwable> failures = new ArrayList<>();
-				Thread first = new Thread(() -> save(concurrent, runId, 101L, "A", failures));
-				Thread second = new Thread(() -> save(concurrent, runId, 101L, "B", failures));
+				Thread first = new Thread(support.commandMetrics.wrap(() -> save(concurrent, runId, 101L, "A", failures)));
+				Thread second = new Thread(support.commandMetrics.wrap(() -> save(concurrent, runId, 101L, "B", failures)));
 				first.start();
 				second.start();
 				try {

@@ -24,7 +24,7 @@ final class ProductionSupport implements AutoCloseable {
 
 	final HarnessMetrics metrics;
 
-	final ProductionCommandMetrics commandMetrics = new ProductionCommandMetrics();
+	final CommandObservation commandMetrics;
 
 	final RedisHarness harness;
 
@@ -33,6 +33,8 @@ final class ProductionSupport implements AutoCloseable {
 	final CountingRedis direct;
 
 	final FaultInjectingConnectionFactory faults;
+
+	final StageBoundRedisConnectionFactory stageBound;
 
 	final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
@@ -44,6 +46,16 @@ final class ProductionSupport implements AutoCloseable {
 
 	Set<String> selectedScenarioIds = Set.of();
 
+	String phase = "unknown";
+
+	Map<String, Object> outputObservation;
+
+	Map<String, Object> performanceGate;
+
+	boolean cleanupSkipped;
+
+	Map<String, Object> provenanceVerification;
+
 	boolean hasSelectedScenario(String scenarioId) {
 		return this.selectedScenarioIds.contains(scenarioId);
 	}
@@ -51,14 +63,25 @@ final class ProductionSupport implements AutoCloseable {
 	ProductionSupport(HarnessConfig cfg, HarnessMetrics metrics) {
 		this.cfg = cfg;
 		this.metrics = metrics;
+		this.commandMetrics = new CommandObservation(metrics);
 		this.harness = RedisHarness.open(cfg, this.commandMetrics);
-		this.faults = new FaultInjectingConnectionFactory(this.harness.connectionFactory());
-		this.redis = new StringRedisTemplate(this.faults);
+		this.faults = new FaultInjectingConnectionFactory(this.harness.connectionFactory(), this.commandMetrics);
+		this.stageBound = new StageBoundRedisConnectionFactory(this.faults, this.commandMetrics);
+		this.redis = new StringRedisTemplate(this.stageBound);
 		this.redis.afterPropertiesSet();
 		this.direct = this.harness.redis();
 	}
 
+	void phase(String phase) {
+		this.phase = phase;
+	}
+
+	CommandObservation.Scope scenarioScope(ProductionScenario scenario) {
+		return this.commandMetrics.scope(scenario.id(), this.phase);
+	}
+
 	<T> T stage(Manifest.Dataset dataset, String name, Supplier<T> body) {
+		CommandObservation.StageContext previous = this.commandMetrics.enterStage(dataset.scenario, this.phase, name);
 		CountingRedis.Snapshot before = this.commandMetrics.snapshot();
 		long start = System.nanoTime();
 		try {
@@ -69,6 +92,9 @@ final class ProductionSupport implements AutoCloseable {
 		catch (RuntimeException ex) {
 			recordStage(dataset, name, before, start, "failed", ex.getClass().getSimpleName() + ": " + ex.getMessage());
 			throw ex;
+		}
+		finally {
+			this.commandMetrics.restore(previous);
 		}
 	}
 

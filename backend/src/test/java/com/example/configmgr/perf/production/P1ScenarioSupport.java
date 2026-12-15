@@ -111,8 +111,9 @@ final class P1ScenarioSupport {
 		operations.add(Map.of("operation", operation, "keyPart", keyPart, "mechanism",
 				failAfterDelay ? "delay-then-error" : "delay-then-execute", "delayMs", Long.toString(delayMs)));
 		BoundaryFactory factory = new BoundaryFactory(support.harness.connectionFactory(), operation, keyPart, delayMs,
-				failAfterDelay);
-		StringRedisTemplate template = new StringRedisTemplate(factory);
+				failAfterDelay, support.commandMetrics, failAfterDelay
+						? support.commandMetrics.expectFault("boundary", operation, keyPart) : null);
+		StringRedisTemplate template = new StringRedisTemplate(support.stageBound.around(factory));
 		template.afterPropertiesSet();
 		return template;
 	}
@@ -124,15 +125,19 @@ final class P1ScenarioSupport {
 		private final String keyPart;
 		private final long delayMs;
 		private final boolean failAfterDelay;
+		private final CommandObservation observation;
+		private final CommandObservation.ExpectedFault expectedFault;
 		private final java.util.concurrent.atomic.AtomicBoolean fired = new java.util.concurrent.atomic.AtomicBoolean();
 
 		private BoundaryFactory(RedisConnectionFactory delegate, String operation, String keyPart, long delayMs,
-				boolean failAfterDelay) {
+				boolean failAfterDelay, CommandObservation observation, CommandObservation.ExpectedFault expectedFault) {
 			this.delegate = delegate;
 			this.operation = operation.toLowerCase(java.util.Locale.ROOT);
 			this.keyPart = keyPart;
 			this.delayMs = delayMs;
 			this.failAfterDelay = failAfterDelay;
+			this.observation = observation;
+			this.expectedFault = expectedFault;
 		}
 
 		@Override
@@ -166,6 +171,7 @@ final class P1ScenarioSupport {
 		}
 
 		private Object invoke(Object connection, java.lang.reflect.Method method, Object[] args) throws Throwable {
+			long startNanos = System.nanoTime();
 			String commandText = commandText(args);
 			boolean matches = (method.getName().toLowerCase(java.util.Locale.ROOT).contains(this.operation)
 					|| commandText.toLowerCase(java.util.Locale.ROOT).contains(this.operation))
@@ -181,6 +187,9 @@ final class P1ScenarioSupport {
 					}
 				}
 				if (this.failAfterDelay) {
+					if (this.expectedFault != null) {
+						this.observation.recordExpectedFault(this.expectedFault, this.operation, startNanos);
+					}
 					throw new IllegalStateException("PERF_BOUNDARY_FAILURE " + this.operation + " " + this.keyPart);
 				}
 			}
@@ -274,8 +283,9 @@ final class P1ScenarioSupport {
 					return thread;
 				});
 		LeaseService lease = new LeaseService(support.redis, properties, (task, interval) -> {
-			java.util.concurrent.ScheduledFuture<?> future = executor.scheduleWithFixedDelay(task,
-					interval.toMillis(), interval.toMillis(), java.util.concurrent.TimeUnit.MILLISECONDS);
+			java.util.concurrent.ScheduledFuture<?> future = executor.scheduleWithFixedDelay(
+					support.commandMetrics.wrap(task), interval.toMillis(), interval.toMillis(),
+					java.util.concurrent.TimeUnit.MILLISECONDS);
 			return () -> future.cancel(false);
 		}, owner);
 		RENEWERS.put(lease, executor::shutdownNow);
