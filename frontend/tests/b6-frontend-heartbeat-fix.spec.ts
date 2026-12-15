@@ -143,24 +143,20 @@ describe('会话事件流 keepalive：heartbeat 重置首帧与 idle 计时器�
     const onDelta = vi.fn((_delta: ConversationDelta, _context?: ConversationStreamDeltaContext) => true)
     const onClose = vi.fn()
     const onReconnect = vi.fn()
+    const onResnapshot = vi.fn()
     const urls: string[] = []
     let stream: ControlledStream | null = null
     const fetchMock = vi.fn().mockImplementation((url: string, init: RequestInit) => {
       urls.push(url)
-      if (urls.length === 1) {
-        stream = controlledStream(init.signal)
-        return Promise.resolve(stream.response)
-      }
-      const second = controlledStream(init.signal)
-      second.send(terminal(7))
-      second.close()
-      return Promise.resolve(second.response)
+      stream = controlledStream(init.signal)
+      return Promise.resolve(stream.response)
     })
     vi.stubGlobal('fetch', fetchMock)
     const pending = streamConversationEvents('7001', {
       onDelta,
       onClose,
-      onReconnect
+      onReconnect,
+      onResnapshotRequired: onResnapshot
     }, {
       cursor: '5',
       firstFrameTimeoutMs: 100,
@@ -187,12 +183,17 @@ describe('会话事件流 keepalive：heartbeat 重置首帧与 idle 计时器�
     expect(onClose).not.toHaveBeenCalled()
     expect(fetchMock).toHaveBeenCalledTimes(1)
 
-    // 断开重连：cursor 只能由业务 Delta 推进到 6，heartbeat 不得推进 cursor。
+    // 非终态 EOF：交给 resnapshot 单飞链，不在本流盲目重连；heartbeat 不得推进 cursor。
     stream!.close()
     await vi.advanceTimersByTimeAsync(0)
-    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
-    expect(urls[1]).toContain('cursor=6')
     const info = await pending
-    expect(info.terminal).toBe(true)
+    expect(onReconnect).not.toHaveBeenCalled()
+    expect(onResnapshot).toHaveBeenCalledTimes(1)
+    expect(onResnapshot).toHaveBeenCalledWith('STREAM_EOF')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(urls).toHaveLength(1)
+    expect(info.terminal).toBe(false)
+    expect(info.code).toBe('STREAM_EOF')
+    expect(info.reconnects).toBe(0)
   })
 })

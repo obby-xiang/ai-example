@@ -4303,8 +4303,19 @@ function applyConversationPendingCards(
             }
         }
         if (host === undefined) {
-            host = messages.find((message) => message.role === 'assistant'
+            const candidates = messages.filter((message) => message.role === 'assistant'
                 && (message.runId === card.runId || message.messageId === card.turnId || message.id === card.turnId))
+            if (candidates.length === 1) {
+                host = candidates[0]
+            }
+        }
+        if (host === undefined && !isEmpty(card.turnId)) {
+            const candidates = messages.filter((message) => message.role === 'assistant'
+                && message.parts.length > 0
+                && conversationTurnIdOfMessageId(message.messageId) === card.turnId)
+            if (candidates.length === 1) {
+                host = candidates[0]
+            }
         }
         if (host === undefined) {
             const id = !isEmpty(card.turnId) ? card.turnId : assistantMessageId(card.runId)
@@ -4382,13 +4393,255 @@ function nextSegForConversation(parts: MessagePart[]): number {
     return parts.reduce((max, part) => Math.max(max, part.seg), -1) + 1
 }
 
+interface ConversationSnapshotHostContext {
+    previousMessages: ChatMessage[]
+    previousActiveHost?: ChatMessage
+}
+
+function conversationTurnIdOfMessageId(messageId: string | undefined): string | null {
+    if (messageId === undefined) {
+        return null
+    }
+    const match = /^(.+):m\d+$/.exec(messageId)
+    return match === null ? null : (match[1] ?? null)
+}
+
+function conversationAuxRunIdOfMessageId(messageId: string | undefined): string | null {
+    if (messageId === undefined || !startsWith(messageId, 'assistant-')
+        || messageId.length <= 'assistant-'.length) {
+        return null
+    }
+    return messageId.slice('assistant-'.length)
+}
+
+interface ConversationContinuationEntry {
+    message: ChatMessage
+    turnId: string | null
+    b1: boolean
+    aux: boolean
+}
+
+function dedupeConversationContinuationMessages(
+    messages: ChatMessage[],
+    snapshot: ConversationSnapshot
+): ChatMessage[] {
+    const turnIdByRunId = new Map<string, string>()
+    for (const card of snapshot.pendingCards) {
+        if (!isEmpty(card.runId) && !isEmpty(card.turnId) && !turnIdByRunId.has(card.runId)) {
+            turnIdByRunId.set(card.runId, card.turnId)
+        }
+    }
+    const entries: ConversationContinuationEntry[] = []
+    for (const message of messages) {
+        const b1TurnId = conversationTurnIdOfMessageId(message.messageId)
+        if (b1TurnId !== null) {
+            entries.push({message, turnId: b1TurnId, b1: true, aux: false})
+            continue
+        }
+        const auxRunId = conversationAuxRunIdOfMessageId(message.messageId)
+        if (auxRunId !== null && message.role === 'assistant') {
+            entries.push({
+                message,
+                turnId: turnIdByRunId.get(auxRunId) ?? null,
+                b1: false,
+                aux: true
+            })
+            continue
+        }
+        entries.push({message, turnId: null, b1: false, aux: false})
+    }
+    const signaturesByTurn = new Map<string, Set<string>>()
+    for (const entry of entries) {
+        if (!entry.b1 || entry.turnId === null || entry.message.role !== 'assistant') {
+            continue
+        }
+        let signatures = signaturesByTurn.get(entry.turnId)
+        if (signatures === undefined) {
+            signatures = new Set<string>()
+            signaturesByTurn.set(entry.turnId, signatures)
+        }
+        for (const part of entry.message.parts) {
+            if (part.kind === 'text' || part.kind === 'reasoning') {
+                signatures.add(`${part.kind}:${part.text}`)
+            }
+        }
+    }
+    const nextMessages: ChatMessage[] = []
+    for (const entry of entries) {
+        if (entry.aux && entry.turnId !== null) {
+            const signatures = signaturesByTurn.get(entry.turnId)
+            if (signatures !== undefined) {
+                const kept = entry.message.parts.filter((part) => {
+                    if (part.kind !== 'text' && part.kind !== 'reasoning') {
+                        return true
+                    }
+                    return !signatures.has(`${part.kind}:${part.text}`)
+                })
+                if (kept.length !== entry.message.parts.length) {
+                    entry.message.parts = kept
+                    deriveProjections(entry.message)
+                }
+            }
+            if (entry.message.parts.length === 0) {
+                continue
+            }
+        }
+        nextMessages.push(entry.message)
+    }
+    return nextMessages
+}
+
+function assignConversationHostId(
+    message: ChatMessage,
+    targetId: string,
+    usedIds: Set<string>
+): boolean {
+    if (targetId === message.id) {
+        return true
+    }
+    if (usedIds.has(targetId)) {
+        return false
+    }
+    usedIds.delete(message.id)
+    message.id = targetId
+    usedIds.add(targetId)
+    return true
+}
+
+function applyConversationSnapshotHostIds(
+    messages: ChatMessage[],
+    snapshot: ConversationSnapshot,
+    hostContext: ConversationSnapshotHostContext
+): void {
+    const {previousMessages, previousActiveHost} = hostContext
+    const assigned = new Set<ChatMessage>()
+    const usedIds = new Set(messages.map((message) => message.id))
+    let activeHostIdUsed = false
+    for (const message of messages) {
+        if (message.role !== 'assistant' || message.runId === undefined) {
+            continue
+        }
+        const previous = previousActiveHost?.runId === message.runId
+            ? previousActiveHost
+            : findLast(previousMessages, (item) => item.role === 'assistant' && item.runId === message.runId)
+        if (previous !== undefined) {
+            assignConversationHostId(message, previous.id, usedIds)
+            assigned.add(message)
+            if (previousActiveHost !== undefined && message.id === previousActiveHost.id) {
+                activeHostIdUsed = true
+            }
+        }
+    }
+    if (previousActiveHost !== undefined && previousActiveHost.runId !== undefined && !activeHostIdUsed) {
+        const activeTurnIds = new Set<string>()
+        for (const card of snapshot.pendingCards) {
+            if (card.runId === previousActiveHost.runId && !isEmpty(card.turnId)) {
+                activeTurnIds.add(card.turnId)
+            }
+        }
+        if (activeTurnIds.size === 1) {
+            let activeTurnId: string | null = null
+            for (const turnId of activeTurnIds) {
+                activeTurnId = turnId
+            }
+            if (activeTurnId !== null) {
+                const candidates = messages.filter((message) => message.role === 'assistant'
+                    && message.parts.length > 0
+                    && !assigned.has(message)
+                    && conversationTurnIdOfMessageId(message.messageId) === activeTurnId)
+                if (candidates.length === 1) {
+                    const target = candidates[0]
+                    if (target !== undefined && assignConversationHostId(target, previousActiveHost.id, usedIds)) {
+                        assigned.add(target)
+                    }
+                }
+            }
+        }
+    }
+    for (const message of messages) {
+        if (message.role !== 'assistant' || assigned.has(message) || message.messageId === undefined) {
+            continue
+        }
+        const previousCandidates = previousMessages.filter(
+            (item) => item.role === 'assistant' && item.messageId === message.messageId
+        )
+        if (previousCandidates.length !== 1) {
+            continue
+        }
+        const previous = previousCandidates[0]
+        if (previous !== undefined) {
+            assignConversationHostId(message, previous.id, usedIds)
+        }
+    }
+}
+
+function retainConversationPendingCardToolDetails(
+    messages: ChatMessage[],
+    previousMessages: ChatMessage[],
+    cards: ConversationPendingCard[]
+): void {
+    const pendingToolIds = new Set<string>()
+    for (const card of cards) {
+        if (!isEmpty(card.toolCallId)) {
+            pendingToolIds.add(card.toolCallId)
+        }
+    }
+    if (pendingToolIds.size === 0) {
+        return
+    }
+    const existingToolIds = new Set<string>()
+    for (const message of messages) {
+        for (const part of message.parts) {
+            if (part.kind === 'tool') {
+                existingToolIds.add(part.toolCallId)
+            }
+        }
+    }
+    for (const message of messages) {
+        if (message.role !== 'assistant' || message.messageId === undefined) {
+            continue
+        }
+        const previousCandidates = previousMessages.filter(
+            (item) => item.role === 'assistant' && item.messageId === message.messageId
+        )
+        if (previousCandidates.length !== 1) {
+            continue
+        }
+        const previous = previousCandidates[0]
+        if (previous === undefined) {
+            continue
+        }
+        let changed = false
+        for (const part of previous.parts) {
+            if (part.kind !== 'tool' || !pendingToolIds.has(part.toolCallId)) {
+                continue
+            }
+            if (existingToolIds.has(part.toolCallId)) {
+                continue
+            }
+            message.parts.push({...part, seg: nextSegForConversation(message.parts)})
+            existingToolIds.add(part.toolCallId)
+            changed = true
+        }
+        if (changed) {
+            deriveProjections(message)
+        }
+    }
+}
+
 function conversationSnapshotMessages(
     snapshot: ConversationSnapshot,
-    feedbacks: Map<string, FeedbackRating>
+    feedbacks: Map<string, FeedbackRating>,
+    hostContext?: ConversationSnapshotHostContext
 ): ChatMessage[] {
-    const messages = snapshot.messages.map(
+    const canonicalMessages = snapshot.messages.map(
         (message) => conversationMessageToChat(message, snapshot.activeRunId)
     )
+    const messages = dedupeConversationContinuationMessages(canonicalMessages, snapshot)
+    if (hostContext !== undefined) {
+        applyConversationSnapshotHostIds(messages, snapshot, hostContext)
+        retainConversationPendingCardToolDetails(messages, hostContext.previousMessages, snapshot.pendingCards)
+    }
     applyConversationPendingCards(messages, snapshot.pendingCards)
     for (const message of messages) {
         const key = feedbackMessageId(message)
@@ -5627,8 +5880,12 @@ export const useAiStore = defineStore('ai', {
         },
 
         /**
-         * 应用 canonical Snapshot：整体替换 messages/pendingCards；以 `(version, coveredSeq)` 去重，
-         * 旧 version / 同 version 更低 coveredSeq 丢弃，同 version 更高 coveredSeq 允许。
+         * 应用 canonical Snapshot：整体替换 messages/pendingCards；展示层按 pendingCards 明确
+         * 映射的同 turn continuation 组去重重复 text/reasoning（不改 canonical），id 复用统一以
+         * usedIds 防冲突并仅在明确归属时执行，pendingCards 同 turn 宿主回退与旧工具段展示详情保留
+         * 也仅在唯一非空 B1 assistant 宿主/精确 canonical messageId 且全局无同 toolCallId 时允许；
+         * 以 `(version, coveredSeq)` 去重，旧 version / 同 version 更低 coveredSeq 丢弃，
+         * 同 version 更高 coveredSeq 允许。
          */
         applyConversationSnapshot(snapshotInput: unknown, feedbacksInput?: unknown): boolean {
             const snapshot = toConversationSnapshot(snapshotInput)
@@ -5658,7 +5915,14 @@ export const useAiStore = defineStore('ai', {
             const feedbacks = feedbacksInput !== undefined
                 ? normalizeFeedbackRatings(feedbacksInput)
                 : normalizeFeedbackRatings(this.conversationFeedback)
-            const nextMessages = conversationSnapshotMessages(snapshot, feedbacks)
+            const previousMessages = this.messages
+            const previousActiveHost = activeRoundHostId === null
+                ? undefined
+                : previousMessages.find((message) => message.id === activeRoundHostId)
+            const nextMessages = conversationSnapshotMessages(snapshot, feedbacks, {
+                previousMessages,
+                previousActiveHost
+            })
             this.messages = nextMessages
             const buffers = new Map<string, ConversationPartBufferState>()
             for (const message of nextMessages) {
@@ -5685,7 +5949,7 @@ export const useAiStore = defineStore('ai', {
                 && (runStatus === 'RUNNING' || runStatus === 'STREAMING')
             this.suspended = runStatus === 'SUSPENDED'
             const activeHost = snapshot.activeRunId === null
-                ? undefined
+                ? findLast(nextMessages, (message) => message.role === 'assistant')
                 : findLast(nextMessages, (message) => message.role === 'assistant'
                     && message.runId === snapshot.activeRunId)
             activeRoundHostId = activeHost?.id ?? null
@@ -6541,7 +6805,7 @@ export const useAiStore = defineStore('ai', {
                             this.conversationConnectionState = 'closed'
                         }
                     } else if (!this.conversationFinalizing && !this.conversationResnapshotting) {
-                        this.conversationConnectionState = 'failed'
+                        this.markConversationRecoveryFailed(info.code ?? 'CONVERSATION_RECOVERY_FAILED')
                     }
                 }
             }, {
@@ -11981,7 +12245,7 @@ export const useAiStore = defineStore('ai', {
                         return
                     }
                     await prepareDuplicatedTab(
-                        this.identity,
+                        this.identity ?? identityAtEntry,
                         sid,
                         identityAtEntry,
                         () => this.adoptFreshSession(),
@@ -12422,7 +12686,13 @@ export const useAiStore = defineStore('ai', {
             const backendOutcomeHost = backendStopOutcome && frame.type === 'tool_result'
                 ? this.messages.find((item) => findToolPart(item, frame.toolCallId)?.kind2 === 'BACKEND')
                 : undefined
-            const message = backendOutcomeHost ?? foundHost
+            const openHost = ownedByActiveRound && !stoppedFrame
+                ? findLast(this.messages, (item) => item.role === 'assistant' && !item.done)
+                : undefined
+            const frameRunHost = isString(frame.runId) && !isEmpty(frame.runId)
+                ? findLast(this.messages, (item) => item.role === 'assistant' && item.runId === frame.runId)
+                : undefined
+            const message = backendOutcomeHost ?? foundHost ?? openHost ?? frameRunHost
                 ?? (stoppedFrame
                     ? (ownedByActiveRound ? sealedRoundHost() : null)
                     : (ownedByActiveRound ? this.currentAssistantMessage() : null))
@@ -12430,6 +12700,9 @@ export const useAiStore = defineStore('ai', {
                 // 宿主消息已不在（会话已重置/历史已整体替换）且该帧不属于当前轮 ⇒ 整帧丢弃，
                 // 不再凭空 append 一条孤儿助手消息（G5）。
                 // 停止轮（上文的 sealedRoundHost 返回 null）同理：屏上已无任何助手消息可收敛 ⇒ 整帧丢弃。
+                return
+            }
+            if (message.done && frame.type === 'delta' && !stoppedFrame) {
                 return
             }
 
@@ -12525,6 +12798,7 @@ export const useAiStore = defineStore('ai', {
 
             switch (frame.type) {
                 case 'start':
+                    const hostRunIdBeforeStart = message.runId
                     clearPendingToolPartSeqs()
                     this.activeRunId = frame.runId
                     // M08：本轮 runId 一到就登记活动连接（single-flight 判据的一部分：send 开的流同样
@@ -12553,7 +12827,9 @@ export const useAiStore = defineStore('ai', {
                     if (this.historyLoaded) {
                         this.writeMirrorNow()
                     }
-                    clearNotice(this)
+                    if (this.noticeCode !== 'ai.notice.upstreamRetry' || hostRunIdBeforeStart !== frame.runId) {
+                        clearNotice(this)
+                    }
                     break
                 case 'message_start':
                 case 'message_end':

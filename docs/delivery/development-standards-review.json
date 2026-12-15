@@ -599,6 +599,72 @@
           "reason": "已逐 hunk 审查三份暂存文档：新增排查文档 979 行、新增复审文档 783 行、README 仅 +5 行索引与计数补记；与 K3 agent-1827 终审 APPROVED、DeepSeek 审查 APPROVED 及实际文件一致；已运行 node scripts/ci/check-docs.mjs（退出码 1，仅 4 条未修改历史文档既有命名命中：docs/research/ai-multitenancy-audit-2026-11-06 下 C/F/G/K 四文件，与本次文件无关）和 node scripts/ci/check-d6-sync.mjs --standards（补记录后由完整 pre-commit 复核）；文档-only 不适用编译与 IDEA Reformat，未运行产品测试、构建、E2E、真实 Redis/Cluster，均 NOT_RUN；暂存指纹 sha256:7e210696cb904730ac0f0740219caedb4c17cee8df8b5292f3b92397ed1928a4 与三份文档一致。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:a393d0b2eb26ecc2d66d37324ad97d06fcb07e288abb8792865372dde1cfd2f4",
+      "status": "reviewed",
+      "reason": "对暂存的两个生产前端文件逐 hunk 复核：frontend/src/api/sse.ts 共 4 个 hunk（服务说明 Javadoc 更新 503/EOF 语义；503 分支对 VERSION_MISMATCH/RUN_SWITCH 首次即回调 onResnapshotRequired 并 closeInfo 退出、移除二次 503 才识别两者；非终态 EOF 回调 STREAM_EOF 并收口；保留 finalizing 503 按 Retry-After 重试一次、ARCHIVE_GAP/CURSOR_AHEAD 与普通网络有界重连）；frontend/src/stores/ai.ts 共 11 个 hunk（applyConversationPendingCards 精确候选与同 turn 唯一非空 B1 宿主归属；新增 conversationTurnIdOfMessageId/conversationAuxRunIdOfMessageId/dedupeConversationContinuationMessages 按 pendingCards 明确 runId→turnId 去重 text/reasoning；assignConversationHostId 统一 usedIds 防冲突；applyConversationSnapshotHostIds 仅唯一 canonical messageId 与唯一 turn/activeHost 候选复用 id；retainConversationPendingCardToolDetails 按全局唯一 toolCallId 保留旧工具详情且复制前后查重；applyConversationSnapshot 传入 previousMessages/previousActiveHost 且 activeRunId 为空时取最近 assistant 宿主；stream 失败走 markConversationRecoveryFailed；复制页签 identity 回退 identityAtEntry；tool_result 帧宿主按 backendOutcomeHost/foundHost/openHost/frameRunHost 选择且 done 消息忽略 delta；start 帧仅在非 upstreamRetry 或 runId 变化时清 notice）；未改 import/依赖/公开 API/文案；4 个暂存测试文件按展示去重与断流恢复语义补充或调整断言。与 K3 agent-1817 终审 APPROVED、DeepSeek agent-294 独立复审 APPROVED 一致；既有证据日志 h10-fix-regression-final-20261215.log 为 8 文件 80/80 通过、h10-fix-playwright2-20261215.log 为 H10 1 passed、h10-fix-typecheck-final-20261215.log 通过；提交后由执行者复跑回归；未运行后端编译/后端测试/真实模型为 NOT_RUN；暂存指纹 sha256:a393d0b2eb26ecc2d66d37324ad97d06fcb07e288abb8792865372dde1cfd2f4 与两个暂存生产文件一致。",
+      "reviewedAt": "2026-12-15T13:46:00+08:00",
+      "reviewer": "K3 agent-1817 终审 APPROVED；DeepSeek agent-294 独立复审 APPROVED；DeepSeek agent-370 按暂存区提交",
+      "specChanges": [
+        {
+          "change": "会话事件 SSE 流：503 返回 VERSION_MISMATCH 或 RUN_SWITCH 时首次即触发 onResnapshotRequired 单飞 resnapshot 并退出当前流（不按 Retry-After 重试旧 version/cursor）；非终态 EOF 触发 STREAM_EOF 回调交给 resnapshot 单飞链而不是在原流继续盲目重连；终态/finalizing 503 的 Retry-After 重试一次与 ARCHIVE_GAP/CURSOR_AHEAD 处理保持不变。",
+          "reason": "旧实现仅在第二次 503 才识别 VERSION_MISMATCH/RUN_SWITCH，且非终态 EOF 走有界重连，导致重连参数陈旧或断流后遗漏续写；按 H10 断流恢复要求统一收敛到单飞 resnapshot。",
+          "impact": "仅影响前端会话事件流重连/收口路径；503 与 EOF 分支的状态转换、回调与 closeInfo 返回码变化，未改模型协议、后端接口或 Redis 数据。"
+        },
+        {
+          "change": "快照展示投影：新增按 pendingCards 明确 runId→turnId 映射的同 turn continuation 去重（仅过滤同 turn B1 已出现的 text/reasoning，未知归属 aux 完整保留）；宿主消息 id 复用统一经 usedIds 防冲突，仅在唯一 canonical messageId、唯一 activeHost turn 或唯一非空 B1 宿主时生效；pendingCards 宿主选择改为唯一候选与唯一非空 B1 回退否则建合成宿主；旧工具详情仅在全局 toolCallId 不重复且 canonical messageId 唯一时复制到卡片宿主。",
+          "reason": "修复断流重连后同一 assistant 文本/工具卡重复展示、消息 id 冲突与工具详情跨消息错配，避免把未知归属的辅助消息误删。",
+          "impact": "仅改变前端快照展示投影与卡片挂接结果，不改变后端快照内容或 canonical 存储；消息去重、宿主 id 与工具段合并结果按唯一性约束变化，断言由 b6-batch2b-store.spec.ts 覆盖。"
+        },
+        {
+          "change": "快照与帧展示兜底：activeRunId 为空时 activeHost 改取最近一条 assistant 消息；会话流失败改为 markConversationRecoveryFailed 记录恢复失败态；复制页签在 this.identity 为空时回退 identityAtEntry；tool_result 帧宿主解析依次尝试 backendOutcomeHost、foundHost、未完成活动轮宿主与同 runId 宿主，且已 done 的消息忽略 delta 帧；start 帧仅在 noticeCode 非 upstreamRetry 或 runId 变化时清除 notice。",
+          "reason": "补齐断流恢复与迟到帧场景下的宿主归属、恢复失败可观测性与复制页签身份边界，避免错写气泡或误清重试提示。",
+          "impact": "前端状态机与展示状态在恢复失败、复制页签、迟到 delta 与 start 帧场景下的行为变化；正常活跃轮路径与既有 API 契约不变，测试由 b6-frontend-error-routing、b6-frontend-heartbeat-fix、b6b-session-handoff 等覆盖。"
+        }
+      ],
+      "files": [
+        {
+          "path": "frontend/src/api/sse.ts",
+          "status": "checked",
+          "reason": "逐 hunk 审查 4 个 hunk：第 915 行仅更新 Javadoc 说明 503 首次 resnapshot 与非终态 EOF 归入单飞链；第 1096 行新增 503 下 VERSION_MISMATCH/RUN_SWITCH 的 onResnapshotRequired 回调（try/catch 包裹并 noteConversationHandlerError 记录回调异常）、unlink 与 closeInfo 返回；第 1117 行从二次 503 分支移除 VERSION_MISMATCH/RUN_SWITCH 仅保留 ARCHIVE_GAP/CURSOR_AHEAD；第 1418 行对 reachedEof && timedOutStage === null 新增 STREAM_EOF 回调与 closeInfo。finalizing 503 Retry-After 重试一次、普通网络有界 3 次重连与原有解析逻辑未变；未改 import 与公开函数签名。"
+        },
+        {
+          "path": "frontend/src/stores/ai.ts",
+          "status": "checked",
+          "reason": "逐 hunk 审查 11 个 hunk：applyConversationPendingCards 以唯一候选与唯一非空 B1（messageId 去除 :mN 后缀匹配 turnId）选宿主否则继续合成宿主；新增 conversationTurnIdOfMessageId/conversationAuxRunIdOfMessageId/ConversationSnapshotHostContext/ConversationContinuationEntry 及 dedupeConversationContinuationMessages（aux 仅在 pendingCards 明确 runId→turnId 时按同 turn B1 签名过滤 text/reasoning，不删除未知归属 aux）、assignConversationHostId（usedIds 删除旧 id 加入新 id 且冲突返回 false）、applyConversationSnapshotHostIds（仅唯一 canonical messageId 或唯一 activeHost turn 的唯一非空 B1 候选复用 id）、retainConversationPendingCardToolDetails（复制前后均查重全局 toolCallId 且仅复制 pending 卡工具段）；conversationSnapshotMessages 增加可选 hostContext 并在 applyConversationPendingCards 前执行去重/宿主 id/工具详情；applyConversationSnapshot 传入 previousMessages/previousActiveHost，activeRunId 为空时 activeHost 取最后 assistant；会话流失败改用 markConversationRecoveryFailed；复制页签 identity 回退 identityAtEntry；tool_result 宿主依次取 backendOutcomeHost/foundHost/openHost/frameRunHost 且 done 消息忽略 delta；start 帧记录 hostRunIdBeforeStart 并仅在非 upstreamRetry 或 runId 变化时 clearNotice。全部为既有 lodash isEmpty/startsWith/findLast 与本地 helper 复用，未改 import、依赖或公开类型。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "逐 hunk 核对两个前端源文件未新增 import、依赖、工具库或 package.json 变更；继续复用既有 lodash isEmpty/startsWith/findLast、既有 ApiError 判定与 noteConversationHandlerError/deriveProjections 等本地能力，无手写平行工具或未授权依赖。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "本批无 Java 文件；TypeScript 新增私有 helper 均按既有 conversation*/apply*/dedupe*/retain* 命名与显式类型签名，未改公开 store action 或导出 API 契约，空值判断沿用 isEmpty/findLast 与已有模式，未改变公共方法参数类型（conversationSnapshotMessages 仅新增可选 hostContext）。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "新增 onResnapshotRequired 与 STREAM_EOF 回调均用 try/catch 包裹并通过 noteConversationHandlerError 记录回调异常；会话流失败由直接置 failed 改为 markConversationRecoveryFailed 以保留恢复失败可观测性；未吞异常、未新增采样或降级掩盖，原有错误回调与 closeInfo 语义保持。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "前端展示投影改动直接影响会话气泡/卡片渲染：同 turn continuation 重复文本去重、宿主 id 唯一防冲突、pendingCards 宿主唯一归属与旧工具段保留，确保断流重连不重复不丢卡；恢复失败状态与 start 重试提示清理条件调整，未改用户可见文案、i18n 或卡片确认交互契约。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "SSE 会话事件流重连/收口协议分支变化：503 VERSION_MISMATCH/RUN_SWITCH 首次即单飞 resnapshot，非终态 EOF 交给 STREAM_EOF 单飞链，finalizing 503 Retry-After 重试一次与普通网络 3 次重连保留；未修改后端 SSE 协议、Redis 键/脚本/TTL/锁或并发上限。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "展示去重按 text/reasoning kind 与完整字符串精确签名比较，不截断文本、不按码元切片；SSE 改动只涉及 503/EOF 状态分支，未改 JSON 解析、UTF-8 解码、文本截断或字素簇处理，原有解析与非法帧 fail-closed 逻辑保持。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "已逐 hunk 审查两个暂存生产文件与 4 个暂存测试文件，与 K3 agent-1817 终审 APPROVED、DeepSeek agent-294 独立复审 APPROVED 一致；引用既有日志 h10-fix-regression-final-20261215.log（8 文件 80/80）、h10-fix-playwright2-20261215.log（H10 1 passed）、h10-fix-typecheck-final-20261215.log（vue-tsc 通过），提交后由执行者复跑相关 8 文件 80 项、typecheck/lint/build 与 H10 Playwright；前端未用 IDEA Reformat，未运行后端编译/后端测试/真实模型均 NOT_RUN；已运行 node scripts/ci/check-d6-sync.mjs --standards 校验暂存指纹 sha256:a393d0b2eb26ecc2d66d37324ad97d06fcb07e288abb8792865372dde1cfd2f4 覆盖两个生产文件。"
+        }
+      }
     }
   ]
 }

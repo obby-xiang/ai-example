@@ -73,6 +73,36 @@ describe('B6 Batch2B 会话 wire 校验', () => {
     expect(snapshot?.conversationId).toBe('c-1')
   })
 
+  it('工具 part 空串 payload 被接受，缺失或 null payload 仍被拒绝', () => {
+    const toolSnapshot = (part: Record<string, unknown>) => ({
+      conversationId: 'c-1',
+      version: 2,
+      coveredSeq: 7,
+      activeRunId: 'run-1',
+      runStatus: 'RUNNING',
+      messages: [{
+        messageId: 'assistant-run-1',
+        role: 'ASSISTANT',
+        status: 'STREAMING',
+        parts: [{
+          partId: 'call-stub-1',
+          kind: 'tool',
+          open: true,
+          closed: false,
+          ...part
+        }],
+        metadata: {}
+      }],
+      pendingCards: []
+    })
+
+    const accepted = toConversationSnapshot(toolSnapshot({payload: ''}))
+    expect(accepted).not.toBeNull()
+    expect(accepted?.messages[0].parts[0].payload).toBe('')
+    expect(toConversationSnapshot(toolSnapshot({}))).toBeNull()
+    expect(toConversationSnapshot(toolSnapshot({payload: null}))).toBeNull()
+  })
+
   it('消息/part 帧缺少 replay/messageId/partId/open/closed 时拒绝，不推断默认值', () => {
     expect(toConversationDelta(delta({replay: undefined}))).toBeNull()
     expect(toConversationDelta(delta({messageId: undefined}))).toBeNull()
@@ -193,33 +223,35 @@ describe('B6 Batch2B 会话事件流', () => {
     expect(parseConversationDeltaPayload(JSON.stringify(delta()))?.eventSeq).toBe(6)
   })
 
-  it('断线重连有界 3 次，重连使用已严格推进的 cursor', async () => {
+  it('非终态 EOF 触发 resnapshot 而不是在本流盲目重连，且不调用 onReconnect', async () => {
     const first = delta({eventSeq: 6})
     const firstResponse = sseResponse([`data: ${JSON.stringify(first)}\n\n`])
-    const eofOnly = () => sseResponse([])
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(firstResponse)
-      .mockImplementation(() => Promise.resolve(eofOnly()))
+      .mockImplementation(() => Promise.resolve(sseResponse([])))
     vi.stubGlobal('fetch', fetchMock)
     const reconnects: number[] = []
+    const resnapshotReasons: string[] = []
     const cursors: string[] = []
     const info = await streamConversationEvents('c-1', {
       onDelta: (item) => {
         cursors.push(String(item.eventSeq))
         return true
       },
-      onReconnect: (attempt) => reconnects.push(attempt)
+      onReconnect: (attempt) => reconnects.push(attempt),
+      onResnapshotRequired: (reason) => resnapshotReasons.push(reason)
     }, {cursor: '5', maxReconnects: 3, reconnectDelayMs: () => 0, sleep: async () => undefined})
 
-    expect(fetchMock).toHaveBeenCalledTimes(4)
-    expect(reconnects).toEqual([1, 2, 3])
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(reconnects).toEqual([])
     expect(cursors).toEqual(['6'])
-    expect(String(fetchMock.mock.calls[1]?.[0])).toContain('cursor=6')
-    expect(info.reconnects).toBe(3)
+    expect(resnapshotReasons).toEqual(['STREAM_EOF'])
+    expect(info.reconnects).toBe(0)
     expect(info.terminal).toBe(false)
+    expect(info.code).toBe('STREAM_EOF')
   })
 
-  it('跨代次回放：version1/runR1 cursor=N-1 → 旧terminal N → 新run N+1 不提前收口，RUN_SWITCH 触发 resnapshot 且带预期参数', async () => {
+  it('跨代次回放：version1/runR1 cursor=N-1 → 旧terminal N → 新run N+1 不提前收口，非终态 EOF 触发 resnapshot 且带预期参数', async () => {
     const oldTerminal = {
       conversationId: 'c-1',
       version: 1,
@@ -236,17 +268,12 @@ describe('B6 Batch2B 会话事件流', () => {
       partId: 'p-2',
       payload: {content: '新', role: 'ASSISTANT', partKind: 'text'}
     })
-    const runSwitch = () => new Response(
-      JSON.stringify({status: 'RUN_SWITCH', events: [], highSeq: 7, lowSeq: 1}),
-      {status: 503, headers: {'content-type': 'application/json', 'Retry-After': '0'}}
-    )
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(sseResponse([
         `data: ${JSON.stringify(oldTerminal)}\n\n`,
         `data: ${JSON.stringify(newRun)}\n\n`
       ], {headers: {'X-High-Seq': '7'}}))
-      .mockResolvedValueOnce(runSwitch())
-      .mockResolvedValueOnce(runSwitch())
+      .mockImplementation(() => Promise.resolve(sseResponse([])))
     vi.stubGlobal('fetch', fetchMock)
     const seen: string[] = []
     const resnapshotReasons: string[] = []
@@ -266,17 +293,56 @@ describe('B6 Batch2B 会话事件流', () => {
 
     expect(seen).toEqual(['6', '7'])
     expect(info.terminal).toBe(false)
-    expect(resnapshotReasons).toEqual(['RUN_SWITCH'])
-    expect(fetchMock).toHaveBeenCalledTimes(3)
+    expect(info.code).toBe('STREAM_EOF')
+    expect(resnapshotReasons).toEqual(['STREAM_EOF'])
+    expect(fetchMock).toHaveBeenCalledTimes(1)
     const firstUrl = String(fetchMock.mock.calls[0]?.[0])
     expect(firstUrl).toContain('cursor=5')
     expect(firstUrl).toContain('expectedVersion=1')
     expect(firstUrl).toContain('expectedRunId=run-1')
-    const retryUrl = String(fetchMock.mock.calls[1]?.[0])
-    expect(retryUrl).toContain('cursor=7')
-    expect(retryUrl).toContain('expectedVersion=1')
-    expect(retryUrl).toContain('expectedRunId=run-1')
   })
+
+  it.each(['VERSION_MISMATCH', 'RUN_SWITCH'] as const)(
+    '503 %s 首次即触发 resnapshot，不按 Retry-After 重试旧 version/cursor',
+    async (status) => {
+      const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(new Response(
+        JSON.stringify({status, events: [], highSeq: 7, lowSeq: 1}),
+        {status: 503, headers: {'content-type': 'application/json', 'Retry-After': '5'}}
+      )))
+      vi.stubGlobal('fetch', fetchMock)
+      const sleeps: number[] = []
+      const reconnects: number[] = []
+      const reasons: string[] = []
+      const onFinalizing = vi.fn()
+      const info = await streamConversationEvents('c-1', {
+        onResnapshotRequired: (reason) => reasons.push(reason),
+        onReconnect: (attempt) => reconnects.push(attempt),
+        onFinalizing
+      }, {
+        cursor: '5',
+        expectedVersion: 1,
+        expectedRunId: 'run-1',
+        maxReconnects: 3,
+        reconnectDelayMs: () => 0,
+        sleep: async (ms) => {
+          sleeps.push(ms)
+        }
+      })
+
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      expect(sleeps).toEqual([])
+      expect(reconnects).toEqual([])
+      expect(reasons).toEqual([status])
+      expect(onFinalizing).not.toHaveBeenCalled()
+      expect(info.terminal).toBe(false)
+      expect(info.finalizing).toBe(false)
+      expect(info.code).toBe(status)
+      const url = String(fetchMock.mock.calls[0]?.[0])
+      expect(url).toContain('cursor=5')
+      expect(url).toContain('expectedVersion=1')
+      expect(url).toContain('expectedRunId=run-1')
+    }
+  )
 
   it('终态 503 按 Retry-After 自动重试一次，仍失败才进入收尾态；重试成功则继续', async () => {
     const unavailable = () => new Response(

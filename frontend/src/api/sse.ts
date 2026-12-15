@@ -915,10 +915,11 @@ function conversationHighSeqHeaderOf(response: Response): string | null {
  * 会话事件 SSE 流（GET /api/ai/conversations/{conversationId}/stream?cursor=&expectedVersion=&expectedRunId=）。
  *
  * <p>建流/重连携带当前 Snapshot 的 version/activeRunId；终态 Delta 仅在仍匹配当前活动
- * run/version 且没有更高序号时收口，旧 run terminal 不当作整个连接终态，继续消费并在
- * 重连时由后端 RUN_SWITCH/VERSION_MISMATCH 触发单飞 resnapshot。
+ * run/version 且没有更高序号时收口，旧 run terminal 不当作整个连接终态。503 的
+ * VERSION_MISMATCH/RUN_SWITCH 首次即触发单飞 resnapshot（不按 Retry-After 重试旧 version/cursor），
+ * 非终态 EOF 同样交给 resnapshot 单飞链而不是在当前流盲目重连。
  *
- * <p>只交付经 `toConversationDelta` 校验的 Delta；连接恢复有界 3 次；终态 503 按
+ * <p>只交付经 `toConversationDelta` 校验的 Delta；普通网络重连有界 3 次；终态/finalizing 503 按
  * `Retry-After` 自动重试一次，仍失败进入收尾态（不无限重连）。只负责传输与卡带，
  * 不改写快照、不执行任何 POST/工具。
  */
@@ -1095,6 +1096,16 @@ export async function streamConversationEvents(
     if (response.status === 503) {
       const apiError = await toResponseError(response)
       notifyError(apiError)
+      const replayStatus = conversationReplayStatusOf(apiError)
+      if (replayStatus === 'VERSION_MISMATCH' || replayStatus === 'RUN_SWITCH') {
+        try {
+          handlers.onResnapshotRequired?.(replayStatus, apiError)
+        } catch (callbackError) {
+          noteConversationHandlerError(callbackError, 'conversationOnResnapshotRequired')
+        }
+        unlink()
+        return closeInfo(false, attempts, false, '会话事件流需重新同步', false, replayStatus)
+      }
       if (!finalizingRetried) {
         finalizingRetried = true
         const delay = apiError.retryAfterMs ?? 0
@@ -1106,9 +1117,7 @@ export async function streamConversationEvents(
         unlink()
         continue
       }
-      const replayStatus = conversationReplayStatusOf(apiError)
-      if (replayStatus === 'VERSION_MISMATCH' || replayStatus === 'RUN_SWITCH'
-        || replayStatus === 'ARCHIVE_GAP' || replayStatus === 'CURSOR_AHEAD') {
+      if (replayStatus === 'ARCHIVE_GAP' || replayStatus === 'CURSOR_AHEAD') {
         try {
           handlers.onResnapshotRequired?.(replayStatus, apiError)
         } catch (callbackError) {
@@ -1408,6 +1417,14 @@ export async function streamConversationEvents(
         timedOutStage === 'first-frame' ? SSE_TIMEOUT_CODES.firstFrame : 'CONVERSATION_IDLE_TIMEOUT',
         null
       ))
+    }
+    if (reachedEof && timedOutStage === null) {
+      try {
+        handlers.onResnapshotRequired?.('STREAM_EOF')
+      } catch (callbackError) {
+        noteConversationHandlerError(callbackError, 'conversationOnResnapshotRequired')
+      }
+      return closeInfo(false, attempts, false, '会话事件流需重新同步', false, 'STREAM_EOF')
     }
     if (attempts >= maxReconnects) {
       return closeInfo(false, attempts, false, timedOutStage === 'idle' ? '帧间静默超时' : '连接重试已用尽')
