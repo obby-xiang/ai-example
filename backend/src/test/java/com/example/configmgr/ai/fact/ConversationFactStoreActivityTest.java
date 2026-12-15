@@ -291,8 +291,8 @@ class ConversationFactStoreActivityTest {
         List<BatchCall> calls = captureBatchedRenewal(65);
 
         assertThat(calls).hasSize(2);
-        assertThat(calls.get(0).keys()).hasSize(3 + 64 + 6);
-        assertThat(calls.get(1).keys()).hasSize(3 + 1);
+        assertThat(calls.get(0).keys()).hasSize(3 + 64 + 6 + 2);
+        assertThat(calls.get(1).keys()).hasSize(3 + 1 + 2);
         assertThat(calls.get(0).keys()).contains(
                 ConversationFactStore.turnKey(CID, "turn-0"),
                 ConversationFactStore.turnKey(CID, "turn-63"));
@@ -301,7 +301,9 @@ class ConversationFactStoreActivityTest {
                 ConversationFactStore.metaKey(CID),
                 ConversationFactStore.turnsKey(CID),
                 ConversationFactStore.guardKey(CID),
-                ConversationFactStore.turnKey(CID, "turn-64"));
+                ConversationFactStore.turnKey(CID, "turn-64"),
+                ConversationFactStore.runCountKey(CID),
+                ConversationFactStore.runsKey(CID));
         assertThat(calls.get(0).keys()).containsAll(optionalKeys());
         assertThat(calls.get(1).keys()).doesNotContainAnyElementsOf(optionalKeys());
         assertThat(calls.get(0).args()[5]).isEqualTo("64");
@@ -316,9 +318,9 @@ class ConversationFactStoreActivityTest {
         List<BatchCall> calls = captureBatchedRenewal(129);
 
         assertThat(calls).hasSize(3);
-        assertThat(calls.get(0).keys()).hasSize(3 + 64 + 6);
-        assertThat(calls.get(1).keys()).hasSize(3 + 64);
-        assertThat(calls.get(2).keys()).hasSize(3 + 1);
+        assertThat(calls.get(0).keys()).hasSize(3 + 64 + 6 + 2);
+        assertThat(calls.get(1).keys()).hasSize(3 + 64 + 2);
+        assertThat(calls.get(2).keys()).hasSize(3 + 1 + 2);
         assertThat(calls.get(0).args()[6]).isEqualTo("129");
         assertThat(calls.get(1).args()[6]).isEqualTo("129");
         assertThat(calls.get(2).args()[6]).isEqualTo("129");
@@ -334,8 +336,8 @@ class ConversationFactStoreActivityTest {
         List<BatchCall> calls = captureBatchedRenewal(1001);
 
         assertThat(calls).hasSize(16);
-        assertThat(calls.get(0).keys()).hasSize(3 + 64 + 6);
-        assertThat(calls.get(15).keys()).hasSize(3 + 41);
+        assertThat(calls.get(0).keys()).hasSize(3 + 64 + 6 + 2);
+        assertThat(calls.get(15).keys()).hasSize(3 + 41 + 2);
         assertThat(calls.get(15).keys()).contains(ConversationFactStore.turnKey(CID, "turn-1000"));
         assertThat(calls).allSatisfy(call -> assertThat(call.args()[6]).isEqualTo("1001"));
         verify(this.zsetOps, times(1)).zCard(ConversationFactStore.turnsKey(CID));
@@ -346,7 +348,7 @@ class ConversationFactStoreActivityTest {
         List<BatchCall> calls = captureBatchedRenewal(0);
 
         assertThat(calls).hasSize(1);
-        assertThat(calls.get(0).keys()).hasSize(3 + 6);
+        assertThat(calls.get(0).keys()).hasSize(3 + 6 + 2);
         assertThat(calls.get(0).keys().get(1)).isEqualTo(ConversationFactStore.turnsKey(CID));
         assertThat(calls.get(0).keys()).containsAll(optionalKeys());
         assertThat(calls.get(0).args()[5]).isEqualTo("0");

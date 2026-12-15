@@ -91,6 +91,9 @@ class ConversationFactStoreRealRedisTest {
                 RedisConversationEventStore.eventTrimKey(this.cid),
                 ConversationFactStore.guardKey(this.cid),
                 ConversationFactStore.throttleKey(this.cid),
+                ConversationFactStore.runsKey(this.cid),
+                ConversationFactStore.runCountKey(this.cid),
+                ConversationFactStore.purgeScanCursorKey(this.cid),
                 ClaimCoordinator.claimKey(this.cid)));
     }
 
@@ -389,6 +392,89 @@ class ConversationFactStoreRealRedisTest {
     }
 
     @Test
+    void idempotentReplayStaleEpochAndWrongClaimKeepStoredFactUnchanged() {
+        trackTurn("turn-idem");
+        trackTurn("turn-stale");
+        trackTurn("turn-claim-ok");
+        long initialEpoch = this.facts.currentEpoch(this.cid);
+        long nextEpoch = this.facts.append(this.cid, new TurnFact("turn-idem", 0L, initialEpoch, "req-idem",
+                NOW, "FINAL", List.of(new MessageFact("m-empty", 0L, "assistant", "FINAL", List.of(), Map.of()))));
+        String rawAfterFirst = rawFact("turn-idem");
+        long versionAfterFirst = this.facts.currentFactVersion(this.cid);
+        long epochAfterFirst = this.facts.currentEpoch(this.cid);
+        assertThat(nextEpoch).isEqualTo(epochAfterFirst);
+
+        long replayEpoch = this.facts.append(this.cid, new TurnFact("turn-idem", 0L, initialEpoch, "req-idem",
+                NOW, "FINAL", List.of(new MessageFact("m-other", 0L, "assistant", "FINAL",
+                        List.of(new PartFact("p-other", 0, "text", "不应写入")), Map.of()))));
+        assertThat(replayEpoch).isEqualTo(epochAfterFirst);
+        assertThat(rawFact("turn-idem")).isEqualTo(rawAfterFirst);
+        assertThat(this.facts.currentFactVersion(this.cid)).isEqualTo(versionAfterFirst);
+        assertThat(this.facts.currentEpoch(this.cid)).isEqualTo(epochAfterFirst);
+        assertThat(this.facts.load(this.cid).turns()).hasSize(1);
+
+        assertThatThrownBy(() -> this.facts.append(this.cid, new TurnFact("turn-stale", 0L, initialEpoch,
+                "req-stale", NOW, "FINAL", List.of())))
+                .isInstanceOfSatisfying(FactAccessException.class, ex ->
+                        assertThat(ex.reason()).isEqualTo(FactAccessException.Reason.STALE_EPOCH));
+        assertThat(rawFact("turn-idem")).isEqualTo(rawAfterFirst);
+        assertThat(this.redis.hasKey(ConversationFactStore.turnKey(this.cid, "turn-stale"))).isFalse();
+        assertThat(this.facts.currentFactVersion(this.cid)).isEqualTo(versionAfterFirst);
+        assertThat(this.facts.currentEpoch(this.cid)).isEqualTo(epochAfterFirst);
+
+        this.redis.opsForValue().set(ClaimCoordinator.claimKey(this.cid), "7|claim-owner",
+                Duration.ofMinutes(1));
+        ClaimToken wrongClaim = new ClaimToken("other-owner", 7L, NOW.plusSeconds(60));
+        assertThatThrownBy(() -> this.facts.append(this.cid, new TurnFact("turn-claim-ok", 0L,
+                epochAfterFirst, "req-claim-bad", NOW, "FINAL", List.of()), wrongClaim))
+                .isInstanceOf(AiStateUnavailableException.class);
+        assertThat(rawFact("turn-idem")).isEqualTo(rawAfterFirst);
+        assertThat(this.redis.hasKey(ConversationFactStore.turnKey(this.cid, "turn-claim-ok"))).isFalse();
+        assertThat(this.facts.currentFactVersion(this.cid)).isEqualTo(versionAfterFirst);
+        assertThat(this.facts.currentEpoch(this.cid)).isEqualTo(epochAfterFirst);
+
+        ClaimToken validClaim = new ClaimToken("claim-owner", 7L, NOW.plusSeconds(60));
+        long claimedEpoch = this.facts.append(this.cid, new TurnFact("turn-claim-ok", 0L,
+                epochAfterFirst, "req-claim-ok", NOW, "FINAL", List.of()), validClaim);
+        assertThat(claimedEpoch).isEqualTo(epochAfterFirst + 1L);
+    }
+
+    @Test
+    void toolPairingAndCrossTurnToolCallIdConflictRemainEnforced() {
+        trackTurn("turn-bad-pair");
+        trackTurn("turn-tool-1");
+        trackTurn("turn-tool-2");
+        long initialEpoch = this.facts.currentEpoch(this.cid);
+        long initialVersion = this.facts.currentFactVersion(this.cid);
+        TurnFact orphan = new TurnFact("turn-bad-pair", 0L, initialEpoch, "req-bad-pair", NOW, "FINAL",
+                List.of(new MessageFact("m-tool", 0L, "tool", "FINAL",
+                        List.of(new PartFact("call-orphan", 0, "tool_result", "orphan")), Map.of())));
+        assertThatThrownBy(() -> this.facts.append(this.cid, orphan))
+                .isInstanceOfSatisfying(FactAccessException.class, ex ->
+                        assertThat(ex.reason()).isEqualTo(FactAccessException.Reason.CONFLICT));
+        assertThat(this.redis.hasKey(ConversationFactStore.turnKey(this.cid, "turn-bad-pair"))).isFalse();
+        assertThat(this.facts.currentEpoch(this.cid)).isEqualTo(initialEpoch);
+        assertThat(this.facts.currentFactVersion(this.cid)).isEqualTo(initialVersion);
+
+        this.facts.append(this.cid, new TurnFact("turn-tool-1", 0L, initialEpoch, "req-tool-1", NOW,
+                "SUSPENDED", List.of(new MessageFact("m-tool", 0L, "assistant", "FINAL",
+                        List.of(new PartFact("call-shared", 0, "tool_call", "tool\u0000{}")), Map.of()))));
+        long epochAfterFirst = this.facts.currentEpoch(this.cid);
+        String rawFirst = rawFact("turn-tool-1");
+        long versionAfterFirst = this.facts.currentFactVersion(this.cid);
+
+        assertThatThrownBy(() -> this.facts.append(this.cid, new TurnFact("turn-tool-2", 0L, epochAfterFirst,
+                "req-tool-2", NOW, "SUSPENDED", List.of(new MessageFact("m-tool", 0L, "assistant", "FINAL",
+                        List.of(new PartFact("call-shared", 0, "tool_call", "tool\u0000{}")), Map.of())))))
+                .isInstanceOfSatisfying(FactAccessException.class, ex ->
+                        assertThat(ex.reason()).isEqualTo(FactAccessException.Reason.CONFLICT));
+        assertThat(rawFact("turn-tool-1")).isEqualTo(rawFirst);
+        assertThat(this.redis.hasKey(ConversationFactStore.turnKey(this.cid, "turn-tool-2"))).isFalse();
+        assertThat(this.facts.currentEpoch(this.cid)).isEqualTo(epochAfterFirst);
+        assertThat(this.facts.currentFactVersion(this.cid)).isEqualTo(versionAfterFirst);
+    }
+
+    @Test
     void touchRenewsMetaWhenOnlyMetaAndTurnsExistAndAllOptionalKeysMissing() {
         Instant later = NOW.plusSeconds(10);
         trackTurn("turn-real-activity");
@@ -649,6 +735,8 @@ class ConversationFactStoreRealRedisTest {
     private List<?> runActivityScriptDirect(List<String> keys, int turnCount, int expectedTotal) throws Exception {
         Instant later = NOW.plusSeconds(10);
         List<String> allKeys = new ArrayList<>(keys);
+        allKeys.add(ConversationFactStore.runCountKey(this.cid));
+        allKeys.add(ConversationFactStore.runsKey(this.cid));
         return this.redis.execute(activityTouchScript(), allKeys,
                 String.valueOf(later.toEpochMilli()),
                 String.valueOf(later.toEpochMilli()),

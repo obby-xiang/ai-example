@@ -1,0 +1,5 @@
+ .../java/com/example/configmgr/ai/config/AiConnectionProbe.java    | 4 ++--
+ .../main/java/com/example/configmgr/ai/config/AiModelCatalog.java  | 5 +++--
+ .../main/java/com/example/configmgr/common/ConflictException.java  | 7 +++++--
+ .../com/example/configmgr/common/ResourceNotFoundException.java    | 7 +++++--
+ 4 files changed, 15 insertions(+), 8 deletions(-)

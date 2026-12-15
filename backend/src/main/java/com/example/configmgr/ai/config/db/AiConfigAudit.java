@@ -44,6 +44,10 @@ public class AiConfigAudit implements Persistable<Long> {
     private Long id;
 
     @JsonIgnore
+    @Column(name = "tenant_id", nullable = false)
+    private Long tenantId;
+
+    @JsonIgnore
     @ToString.Exclude
     @Transient
     private boolean newEntity = true;

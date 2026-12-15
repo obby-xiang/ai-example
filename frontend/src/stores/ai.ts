@@ -3794,11 +3794,8 @@ function conversationMessageToChat(view: ConversationViewMessage, snapshotActive
         }
         if (kind === 'tool_call' || kind === 'tool' || kind === 'tool_result') {
             const payload = conversationJsonRecord(viewPart.payload) ?? {}
-            const rawId = kind === 'tool_result' ? (payload.id ?? payload.toolCallId) : (payload.id ?? payload.toolCallId)
-            let toolCallId = isString(rawId) && !isEmpty(rawId) ? rawId : viewPart.partId
-            if (startsWith(toolCallId, 'tool_result:')) {
-                toolCallId = toolCallId.slice('tool_result:'.length)
-            }
+            const rawId = payload.toolCallId ?? payload.id
+            const toolCallId = isString(rawId) && !isEmpty(rawId) ? rawId : ''
             if (isEmpty(toolCallId)) {
                 continue
             }
@@ -6032,7 +6029,6 @@ export const useAiStore = defineStore('ai', {
             const partId = delta.partId as string
             const existingIndex = message.parts.findIndex(
                 (part) => part.partId === partId
-                    || (part.kind === 'tool' && part.toolCallId === partId)
                     || (part.kind !== 'tool' && part.entryId === partId)
             )
             const existing = existingIndex >= 0 ? message.parts[existingIndex] : null
@@ -6045,12 +6041,21 @@ export const useAiStore = defineStore('ai', {
                 const rawToolId = payload.toolCallId ?? payload.id
                 const toolCallId = isString(rawToolId) && !isEmpty(rawToolId)
                     ? rawToolId
-                    : (existingTool?.toolCallId ?? partId)
+                    : existingTool?.toolCallId
+                if (!isString(toolCallId) || isEmpty(toolCallId)) {
+                    return
+                }
                 const name = isString(payload.name) && !isEmpty(payload.name)
                     ? payload.name
                     : (existingTool?.name ?? 'tool')
                 const kind2 = conversationToolKindOf(payload.toolKind ?? payload.kind2 ?? existingTool?.kind2)
-                const status = conversationToolStatusOf(undefined, payload.outcome, payload.status, existingTool?.status)
+                const localTerminalStatuses = ['failed', 'rejected', 'blocked', 'succeeded', 'expired',
+                    'cancelled', 'unknown', 'skipped']
+                const keepLocalTerminal = delta.kind === 'frontend_tool_result' && existingTool !== null
+                    && localTerminalStatuses.includes(existingTool.status)
+                const status = keepLocalTerminal
+                    ? existingTool.status
+                    : conversationToolStatusOf(undefined, payload.outcome, payload.status, existingTool?.status)
                 const next: ToolPart = {
                     ...(existingTool ?? {
                         kind: 'tool' as const,
@@ -6081,6 +6086,9 @@ export const useAiStore = defineStore('ai', {
                 }
                 if (isString(payload.result) || isString(payload.responseData)) {
                     next.result = isString(payload.responseData) ? payload.responseData : payload.result as string
+                }
+                if (delta.kind === 'tool_result' || delta.kind === 'frontend_tool_result') {
+                    applyConversationToolResultPayload(next, payload, '')
                 }
                 if (isBoolean(payload.requiresAction)) {
                     next.requiresAction = payload.requiresAction

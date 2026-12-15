@@ -555,11 +555,9 @@ public class ResilientChatService {
         boolean registered = false;
         try {
             FirstTurnSetup setup = prepareFirstTurn(runId, request);
-            out.start(setup.sessionId());
             if (isCancelledBeforeSnapshot(runId, out, setup)) {
                 return;
             }
-            keepalive = startKeepalive(runId, out, TurnKeepalive.PHASE_STREAMING, true);
             this.cancellations.register(runId);
             registered = true;
             ownership = takeDriveOwnership(runId);
@@ -572,6 +570,8 @@ public class ResilientChatService {
             if (execution.isCancelled()) {
                 return;
             }
+            out.start(setup.sessionId());
+            keepalive = startKeepalive(runId, out, TurnKeepalive.PHASE_STREAMING, true);
             driveFirstTurn(runId, out, setup, execution, keepalive);
         } finally {
             finishTurn(runId, keepalive, ownership, registered);
@@ -1385,6 +1385,10 @@ public class ResilientChatService {
         }
         if (snapshot == null) {
             throw new IllegalStateException("Resume snapshot does not exist runId=" + runId);
+        }
+        long heldRunEpoch = this.store.heldRunEpoch(runId);
+        if (heldRunEpoch > 0L) {
+            snapshot.setRunEpoch(heldRunEpoch);
         }
         return snapshot;
     }
@@ -2384,13 +2388,26 @@ public class ResilientChatService {
             return new TerminalCommitOutcome(false, false, "UNAVAILABLE");
         }
         ConversationTerminalKernel.Result result = kernel.tryCommit(snapshot,
-                this.store.claimFor(snapshot.getRunId()), attempt.status(), attempt.finalTurn());
+                this.store.claimFor(snapshot.getRunId()), attempt.status(), attempt.finalTurn(),
+                terminalRunLeaseOwner());
         if (!result.committed()) {
             log.warn("terminal kernel commit not confirmed runId={} status={} reason={}",
                     snapshot.getRunId(), attempt.status(), result.reason());
             return new TerminalCommitOutcome(false, false, result.reason());
         }
         return new TerminalCommitOutcome(true, true, result.reason());
+    }
+
+    /**
+     * 终态提交携带当前 run lease 的 owner（LeaseService.instanceId 对应的持有者）。
+     */
+    private String terminalRunLeaseOwner() {
+        RunStore store = this.store;
+        if (store == null) {
+            return null;
+        }
+        LeaseService leaseService = store.leaseService();
+        return leaseService != null ? leaseService.instanceId() : store.instanceId();
     }
 
     private TurnFact kernelFinalTurn(RunSnapshot snapshot, String status) {
@@ -2593,6 +2610,7 @@ public class ResilientChatService {
         RunSnapshot terminalSnapshot = null;
         List<Message> history = List.of();
         Boolean historyComplete = null;
+        out.isTextEnded(StringUtils.length(text));
         try {
             SuccessPersistence persistence = persistSuccessSnapshot(runId, sessionId, accumulator, attempts, watchdog, out, turn,
                     correctionPrefix, lengthTruncated, finalSegment, reasoning, text, snapshot);
@@ -2619,8 +2637,6 @@ public class ResilientChatService {
         }
         putHistoryComplete(extra, historyComplete);
         putParamsLocked(extra, turn);
-        // T5：正文段收尾（未开过段则不发 —— 纯工具轮没有正文）
-        out.isTextEnded(StringUtils.length(text));
         // 先记账（真值回填），再发终帧（done.context 与端点必须同源）
         Map<String, Object> context = contextTelemetry(sessionId, turn, accumulator);
         out.done(accumulator.usage(turn.promptEstimate()), doneModel(accumulator, turn), extra, context);
@@ -2732,50 +2748,61 @@ public class ResilientChatService {
             return;
         }
         try {
-            RunSnapshot snapshot = terminalSnapshot;
-            boolean fallbackRead = snapshot == null;
-            if (fallbackRead) {
-                // 兼容兜底：调用方交不出快照时才复读（键按当前线程身份拼，可能需要身份的收尾线程）。
-                snapshot = readSnapshotQuietly(runId);
-                if (snapshot != null && !RunSnapshot.isTerminal(snapshot.getStatus())) {
-                    if (log.isDebugEnabled()) {
-                        log.debug("terminal completion skipped: reread snapshot not terminal runId={} status={} (completion not written)", runId,
-                                snapshot.getStatus());
-                    }
-                    return;
-                }
-            }
+            RunSnapshot snapshot = resolveCompletionSnapshot(runId, terminalSnapshot);
             if (snapshot == null) {
-                log.warn("terminal completion skipped: snapshot unreadable runId={} (no snapshot handed over and "
-                        + "reread failed/identity mismatch); clientRequestId binding can only wait for session TTL", runId);
                 return;
             }
-            String clientRequestId = snapshot.getClientRequestId();
-            String sessionId = snapshot.getSessionId();
-            if (StringUtils.isBlank(clientRequestId) || StringUtils.isBlank(sessionId)) {
-                if (log.isDebugEnabled()) {
-                    log.debug("terminal completion skipped: no clientRequestId/sessionId this turn runId={} status={}", runId,
-                            snapshot.getStatus());
-                }
-                return;
-            }
-            boolean completed = this.clientRequests.isCompleted(snapshot.getTenantId(), snapshot.getUserId(), sessionId,
-                    clientRequestId, runId);
-            if (completed) {
-                if (log.isDebugEnabled()) {
-                    log.debug("clientRequestId moved to completed runId={} sessionId={} status={} (snapshot source={})", runId, sessionId,
-                            snapshot.getStatus(), fallbackRead ? "reread" : "terminal exit");
-                }
-            } else {
-                // 条件写未命中：绑定已不是 RUN:<runId>（过期回收后重绑到新 run / 已取消墓碑 / 已是
-                // 完成态），或键与身份不符。前几种是正常让位；最后一种会留下 RUN 字段，用 info 记录
-                // 实际快照身份，便于与完成为空的原因对照（避免对每次取消都打 warn）。
-                log.info("clientRequestId completion state not written runId={} status={} (binding changed, cancelled "
-                        + "tombstone, or key/identity mismatch; a still-RUN binding can only wait for session TTL)", runId, snapshot.getStatus());
-            }
+            writeCompletionState(runId, snapshot, terminalSnapshot == null);
         } catch (RuntimeException ex) {
             log.warn("clientRequestId completion state write failed runId={} (terminal state/frame unaffected)", runId, ex);
         }
+    }
+
+    private RunSnapshot resolveCompletionSnapshot(String runId, RunSnapshot terminalSnapshot) {
+        if (terminalSnapshot != null) {
+            return terminalSnapshot;
+        }
+        // 兼容兜底：调用方交不出快照时才复读（键按当前线程身份拼，可能需要身份的收尾线程）。
+        RunSnapshot snapshot = readSnapshotQuietly(runId);
+        if (snapshot == null) {
+            log.warn("terminal completion skipped: snapshot unreadable runId={} (no snapshot handed over and "
+                    + "reread failed/identity mismatch); clientRequestId binding can only wait for session TTL", runId);
+            return null;
+        }
+        if (!RunSnapshot.isTerminal(snapshot.getStatus())) {
+            if (log.isDebugEnabled()) {
+                log.debug("terminal completion skipped: reread snapshot not terminal runId={} status={} (completion not written)", runId,
+                        snapshot.getStatus());
+            }
+            return null;
+        }
+        return snapshot;
+    }
+
+    private void writeCompletionState(String runId, RunSnapshot snapshot, boolean fallbackRead) {
+        String clientRequestId = snapshot.getClientRequestId();
+        String sessionId = snapshot.getSessionId();
+        if (StringUtils.isBlank(clientRequestId) || StringUtils.isBlank(sessionId)) {
+            if (log.isDebugEnabled()) {
+                log.debug("terminal completion skipped: no clientRequestId/sessionId this turn runId={} status={}", runId,
+                        snapshot.getStatus());
+            }
+            return;
+        }
+        boolean completed = this.clientRequests.isCompleted(snapshot.getTenantId(), snapshot.getUserId(), sessionId,
+                clientRequestId, runId);
+        if (completed) {
+            if (log.isDebugEnabled()) {
+                log.debug("clientRequestId moved to completed runId={} sessionId={} status={} (snapshot source={})", runId, sessionId,
+                        snapshot.getStatus(), fallbackRead ? "reread" : "terminal exit");
+            }
+            return;
+        }
+        // 条件写未命中：绑定已不是 RUN:<runId>（过期回收后重绑到新 run / 已取消墓碑 / 已是
+        // 完成态），或键与身份不符。前几种是正常让位；最后一种会留下 RUN 字段，用 info 记录
+        // 实际快照身份，便于与完成为空的原因对照（避免对每次取消都打 warn）。
+        log.info("clientRequestId completion state not written runId={} status={} (binding changed, cancelled "
+                + "tombstone, or key/identity mismatch; a still-RUN binding can only wait for session TTL)", runId, snapshot.getStatus());
     }
 
     /**
@@ -4180,7 +4207,25 @@ public class ResilientChatService {
         if (CollectionUtils.isEmpty(memoryPortion)) {
             return;
         }
-        appendTurnFacts(runId, sessionId, memoryPortion, "DONE");
+        RunSnapshot snapshot = this.store == null ? null : this.store.get(runId);
+        String snapshotStatus = snapshot == null ? null : snapshot.getStatus();
+        Map<String, PendingToolCall> pendingsById = new LinkedHashMap<>();
+        if (this.store != null) {
+            for (PendingToolCall pending : this.store.pendings(runId)) {
+                if (pending != null && StringUtils.isNotBlank(pending.getToolCallId())) {
+                    pendingsById.put(pending.getToolCallId(), pending);
+                }
+            }
+        }
+        List<Message> enriched = new ArrayList<>(memoryPortion.size());
+        for (Message message : memoryPortion) {
+            if (message instanceof AssistantMessage assistant && assistant.hasToolCalls()) {
+                enriched.add(attachToolCallStates(runId, assistant, pendingsById, snapshotStatus));
+            } else {
+                enriched.add(message);
+            }
+        }
+        appendTurnFacts(runId, sessionId, enriched, "DONE");
     }
 
     /**
@@ -5416,6 +5461,16 @@ public class ResilientChatService {
     private List<ToolResultView> toolResultViews(String conversationId, List<TurnFact> turns) {
         Map<String, String> pointerFields = new LinkedHashMap<>();
         Set<String> requestedFields = new LinkedHashSet<>();
+        collectArtifactPointerFields(turns, pointerFields, requestedFields);
+        Map<String, ArtifactRef> refs = requestedFields.isEmpty() ? Map.of()
+                : this.conversationFactStore.findArtifactRefs(conversationId, requestedFields);
+        List<ToolResultView> views = new ArrayList<>();
+        appendToolResultViews(turns, pointerFields, refs, views);
+        return views;
+    }
+
+    private static void collectArtifactPointerFields(List<TurnFact> turns, Map<String, String> pointerFields,
+                                                     Set<String> requestedFields) {
         for (TurnFact turn : turns) {
             for (com.example.configmgr.ai.fact.MessageFact message : turn.messages()) {
                 for (com.example.configmgr.ai.fact.PartFact part : message.parts()) {
@@ -5427,27 +5482,36 @@ public class ResilientChatService {
                 }
             }
         }
-        Map<String, ArtifactRef> refs = requestedFields.isEmpty() ? Map.of()
-                : this.conversationFactStore.findArtifactRefs(conversationId, requestedFields);
-        List<ToolResultView> views = new ArrayList<>();
+    }
+
+    private static void appendToolResultViews(List<TurnFact> turns, Map<String, String> pointerFields,
+                                              Map<String, ArtifactRef> refs, List<ToolResultView> views) {
         for (TurnFact turn : turns) {
             for (com.example.configmgr.ai.fact.MessageFact message : turn.messages()) {
                 for (com.example.configmgr.ai.fact.PartFact part : message.parts()) {
-                    if ("tool_result".equals(part.kind())) {
-                        views.add(new ToolResultView(turn.turnId(), part.partId(), part.payload(), null));
-                    } else if ("artifact_ref".equals(part.kind())) {
-                        String field = pointerFields.get(partKey(turn.turnId(), part.partId()));
-                        ArtifactRef ref = refs.get(field);
-                        if (ref == null) {
-                            throw new AiStateUnavailableException(
-                                    "artifact reference is missing from the conversation: " + field);
-                        }
-                        views.add(new ToolResultView(turn.turnId(), part.partId(), null, null, ref));
-                    }
+                    appendToolResultView(turn.turnId(), part, pointerFields, refs, views);
                 }
             }
         }
-        return views;
+    }
+
+    private static void appendToolResultView(String turnId, com.example.configmgr.ai.fact.PartFact part,
+                                             Map<String, String> pointerFields, Map<String, ArtifactRef> refs,
+                                             List<ToolResultView> views) {
+        if ("tool_result".equals(part.kind())) {
+            views.add(new ToolResultView(turnId, part.partId(), part.payload(), null));
+            return;
+        }
+        if (!"artifact_ref".equals(part.kind())) {
+            return;
+        }
+        String field = pointerFields.get(partKey(turnId, part.partId()));
+        ArtifactRef ref = refs.get(field);
+        if (ref == null) {
+            throw new AiStateUnavailableException(
+                    "artifact reference is missing from the conversation: " + field);
+        }
+        views.add(new ToolResultView(turnId, part.partId(), null, null, ref));
     }
 
     private static String partKey(String turnId, String partId) {

@@ -25,7 +25,9 @@ import java.nio.file.NoSuchFileException;
  *
  * <p>{@link #register} 从已有 {@link TaskFile} 与流式 digest 生成八字段信封并写入会话；
  * {@link #resolve} 依次校验会话 owner/引用、TaskFile 到 Task 的业务 owner、version、hash 与
- * size，成功返回已验证引用和业务下载内容。依赖故障按异常抛出，不折成正常 Gone。
+ * size，成功返回已验证引用和业务下载内容。依赖故障按异常抛出，不折成正常 Gone；会话已过期
+ * （EXPIRED）或正在清理（PURGING）不是引用失效，保持 {@link FactAccessException} 上抛由入口
+ * 统一映射状态码，只有会话不存在/不属于当前身份（NOT_FOUND）才折为引用缺失。
  */
 @Service
 @RequiredArgsConstructor
@@ -69,6 +71,7 @@ public class ArtifactRefResolver {
      * @param artifactId     TaskFile id 的不透明字符串
      * @param version        引用登记的 TaskFile 版本
      * @return 成功结果或 sealed Gone
+     * @throws FactAccessException 会话已过期或正在清理
      */
     public Result resolve(String conversationId, String artifactId, long version) {
         if (StringUtils.isBlank(conversationId) || StringUtils.isBlank(artifactId) || version <= 0L) {
@@ -117,9 +120,7 @@ public class ArtifactRefResolver {
         try {
             return this.conversationFactStore.findArtifactRef(conversationId, artifactId, version);
         } catch (FactAccessException ex) {
-            if (ex.reason() == FactAccessException.Reason.NOT_FOUND
-                    || ex.reason() == FactAccessException.Reason.EXPIRED
-                    || ex.reason() == FactAccessException.Reason.PURGING) {
+            if (ex.reason() == FactAccessException.Reason.NOT_FOUND) {
                 return null;
             }
             throw ex;

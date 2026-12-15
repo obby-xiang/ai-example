@@ -45,6 +45,8 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
@@ -140,7 +142,7 @@ class ModelLoopHopToolDisclosureTest {
         when(this.cancellations.cancelState(RUN_ID)).thenReturn(CancellationRegistry.CancelState.NOT_CANCELLED);
         when(this.store.tryClaimExecution(eq(RUN_ID), anyString(), anyString()))
             .thenReturn(new RunStore.ClaimResult(RunStore.ClaimOutcome.WON, 0L, 0L));
-        when(this.taskService.findByIdRaw(any())).thenAnswer(invocation -> Optional.ofNullable(this.taskState.get())
+        when(this.taskService.findOwnedTaskRaw(any())).thenAnswer(invocation -> Optional.ofNullable(this.taskState.get())
             .filter(task -> task.getId() != null && task.getId().equals(invocation.getArgument(0))));
 
         this.manager = SpToolCallingManagerTestFactory.create(this.store, this.registry, this.gate, this.toolRegistry, this.codec,
@@ -216,6 +218,56 @@ class ModelLoopHopToolDisclosureTest {
         verify(this.gate, times(1)).awaitFrontendResult(eq(RUN_ID), any(PendingToolCall.class));
     }
 
+    @Test
+    void suspendedToolRoundReplaysCapturedReasoningAfterFrontendResume() {
+        String expectedReasoning = "挂起前第一段。挂起前第二段。";
+        seedSnapshot(DEFINITIONS_PAGE);
+        this.stored.setProviderId(7L);
+        this.stored.setModelId("deepseek-flash");
+        frontendSucceeds();
+        AtomicReference<Map<String, Object>> suspendedMetadata = new AtomicReference<>();
+        doAnswer(invocation -> {
+            Map<String, Object> metadata = invocation.getArgument(6);
+            suspendedMetadata.set(metadata);
+            this.stored.setStatus(RunSnapshot.SUSPENDED);
+            this.stored.setAssistantMetadata(metadata);
+            this.stored.setInFlightToolCalls(invocation.getArgument(3));
+            return null;
+        }).when(this.store).saveSuspended(eq(RUN_ID), any(), any(), anyList(), anyList(), eq(this.codec), anyMap());
+
+        OpenAiApi api = mock(OpenAiApi.class);
+        ArgumentCaptor<ChatCompletionRequest> captor = ArgumentCaptor.forClass(ChatCompletionRequest.class);
+        when(api.chatCompletionStream(captor.capture(), any()))
+            .thenReturn(Flux.just(reasoningChunk("挂起前第一段。"), reasoningChunk("挂起前第二段。"),
+                    toolCallChunk(NAV_CALL_ID, "navigate_to", "{\"page\":\"export\",\"taskId\":7}")),
+                    Flux.just(textChunk("已打开导出页面")));
+        ReasoningAwareOpenAiChatModel model = new ReasoningAwareOpenAiChatModel(api,
+                OpenAiChatOptions.builder().model("deepseek-flash").build(), this.manager,
+                RetryTemplate.defaultInstance(), ObservationRegistry.NOOP, 7L, true);
+        OpenAiChatOptions boundary = OpenAiChatOptions.builder()
+            .model("deepseek-flash")
+            .toolCallbacks(this.toolRegistry.forContext(DEFINITIONS_PAGE))
+            .toolContext(Map.of("runId", RUN_ID))
+            .build();
+
+        assertThat(model.stream(new Prompt(List.of(new UserMessage("把月度导出打开")), boundary))
+            .collectList()
+            .block()).as("挂起项由前端结果结算后应完成续跑").isNotNull();
+
+        assertThat(suspendedMetadata.get())
+            .as("saveSuspended 必须收到当前 hop 的完整 reasoning，且不重复拼接")
+            .containsEntry("reasoningContent", expectedReasoning);
+        verify(api, times(2)).chatCompletionStream(any(), any());
+        ChatCompletionMessage continuedAssistant = captor.getAllValues().get(1).messages().stream()
+            .filter(message -> message.role() == ChatCompletionMessage.Role.ASSISTANT)
+            .filter(message -> message.toolCalls() != null && !message.toolCalls().isEmpty())
+            .findFirst()
+            .orElseThrow(() -> new AssertionError("续跑请求缺少 assistant(tool_calls)"));
+        assertThat(continuedAssistant.reasoningContent())
+            .as("挂起保存与续跑请求必须使用同一份逐字原文")
+            .isEqualTo(expectedReasoning);
+    }
+
     // ── 桩与辅助 ────────────────────────────────────────────────────────────
 
     private void seedSnapshot(AiContext context) {
@@ -257,6 +309,12 @@ class ModelLoopHopToolDisclosureTest {
         return tools.stream().map(tool -> tool.getFunction().getName()).toList();
     }
 
+    private static ChatCompletionChunk reasoningChunk(String reasoning) {
+        ChatCompletionMessage delta = new ChatCompletionMessage("", ChatCompletionMessage.Role.ASSISTANT, null,
+                null, null, null, null, null, reasoning);
+        return chunk(null, delta);
+    }
+
     /** 一个携带完整工具调用的分片（finish_reason=tool_calls，与 deepseek 的线格式同形）。 */
     private static ChatCompletionChunk toolCallChunk(String callId, String name, String arguments) {
         ChatCompletionMessage.ToolCall toolCall = new ChatCompletionMessage.ToolCall(callId, "function",
@@ -291,7 +349,8 @@ class ModelLoopHopToolDisclosureTest {
         copy.setCancelled(source.isCancelled());
         copy.setMessageJson(source.getMessageJson() == null ? new ArrayList<>()
             : new ArrayList<>(source.getMessageJson()));
-        copy.setInFlightToolCalls(new ArrayList<>());
+        copy.setInFlightToolCalls(new ArrayList<>(source.getInFlightToolCalls()));
+        copy.setAssistantMetadata(source.getAssistantMetadata());
         copy.setContext(source.getContext() == null ? new LinkedHashMap<>()
             : new LinkedHashMap<>(source.getContext()));
         copy.setProviderId(source.getProviderId());

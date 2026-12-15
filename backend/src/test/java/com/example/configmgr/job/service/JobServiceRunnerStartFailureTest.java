@@ -158,7 +158,7 @@ class JobServiceRunnerStartFailureTest {
         task.setId(TASK_ID);
         task.setType(Task.TaskType.EXPORT);
         task.setStatus(Task.TaskStatus.ACTIVE);
-        when(taskService.findByIdRaw(TASK_ID)).thenReturn(Optional.of(task));
+        when(taskService.requireOwnedTaskRaw(TASK_ID)).thenReturn(task);
         when(jobRepository.findFirstByTaskIdAndJobTypeAndStatusInOrderByIdDesc(anyLong(), any(), any()))
                 .thenReturn(Optional.empty());
         when(jobRepository.findByTaskId(TASK_ID)).thenReturn(List.of());

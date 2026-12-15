@@ -2,6 +2,9 @@ package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
+import com.example.configmgr.ai.projection.ModelProjection;
+import com.example.configmgr.ai.projection.ProjectionMessage;
+import com.example.configmgr.ai.projection.ProjectionToolCall;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tool.AiContext;
 import org.junit.jupiter.api.AfterEach;
@@ -12,6 +15,11 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * B3d 读模型：{@link RunQueryService} 是列表与单轮描述的唯一实现，条目以 B3c
@@ -127,6 +135,63 @@ class RunQueryServiceTest {
 			.containsEntry("fence", this.store.fenceKey(RUN_A));
 		assertThat(this.query.describe(TestRunIds.of("conv-query-missing", "missing")))
 			.containsEntry("exists", false);
+	}
+
+	@Test
+	void failureSceneReportsCompleteToolPairsUnderStableJsonKey() {
+		Map<String, Object> scene = failureSceneFor(List.of(
+				new ProjectionMessage("assistant", "", null,
+						List.of(new ProjectionToolCall("call-1", "lookup", "{}"))),
+				new ProjectionMessage("tool", "{\"ok\":true}", "call-1")));
+
+		assertThat(scene).containsKey("toolPairsComplete")
+			.containsEntry("toolPairsComplete", true)
+			.doesNotContainKeys("isToolPairsComplete", "hasCompleteToolPairs");
+	}
+
+	@Test
+	void failureSceneReportsIncompleteToolPairsWhenResponseMissing() {
+		Map<String, Object> scene = failureSceneFor(List.of(
+				new ProjectionMessage("assistant", "", null,
+						List.of(new ProjectionToolCall("call-1", "lookup", "{}")))));
+
+		assertThat(scene).containsEntry("toolPairsComplete", false);
+	}
+
+	@Test
+	void failureSceneReportsIncompleteToolPairsWhenResponseExtra() {
+		Map<String, Object> scene = failureSceneFor(List.of(
+				new ProjectionMessage("assistant", "", null,
+						List.of(new ProjectionToolCall("call-1", "lookup", "{}"))),
+				new ProjectionMessage("tool", "{\"ok\":true}", "call-1"),
+				new ProjectionMessage("tool", "{\"ok\":true}", "call-2")));
+
+		assertThat(scene).containsEntry("toolPairsComplete", false);
+	}
+
+	@Test
+	void failureSceneIgnoresNullIdsWhenCheckingToolPairing() {
+		Map<String, Object> scene = failureSceneFor(List.of(
+				new ProjectionMessage("assistant", "", null, List.of(
+						new ProjectionToolCall("call-1", "lookup", "{}"),
+						new ProjectionToolCall(null, "lookup", "{}"))),
+				new ProjectionMessage("tool", "{\"ok\":true}", "call-1"),
+				new ProjectionMessage("tool", "{\"ok\":true}", null)));
+
+		assertThat(scene).containsEntry("toolPairsComplete", true);
+	}
+
+	@SuppressWarnings("unchecked")
+	private Map<String, Object> failureSceneFor(List<ProjectionMessage> messages) {
+		ResilientChatService chat = mock(ResilientChatService.class);
+		when(chat.buildProjection(eq(CONVERSATION_A), any(AiContext.class), eq(false), isNull()))
+			.thenReturn(new ModelProjection("", messages, List.of()));
+		RunQueryService describedQuery = new RunQueryService(this.store, this.cancellations,
+				this.properties, chat);
+		create(RUN_A, CONVERSATION_A);
+
+		Map<String, Object> described = describedQuery.describe(RUN_A);
+		return (Map<String, Object>) described.get("failureScene");
 	}
 
 }

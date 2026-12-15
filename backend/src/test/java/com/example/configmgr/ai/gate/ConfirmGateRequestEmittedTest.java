@@ -6,7 +6,10 @@ import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.run.CancellationRegistry;
+import com.example.configmgr.ai.run.ClaimCoordinator;
+import com.example.configmgr.ai.run.ClaimToken;
 import com.example.configmgr.ai.run.PendingToolCall;
+import com.example.configmgr.ai.run.RunParkedException;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
@@ -28,8 +31,10 @@ import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -74,6 +79,8 @@ class ConfirmGateRequestEmittedTest {
 
 	private final CancellationRegistry cancellations = mock(CancellationRegistry.class);
 
+	private final ClaimCoordinator claimCoordinator = mock(ClaimCoordinator.class);
+
 	private final ToolActivityBeacon beacon = new ToolActivityBeacon();
 
 	private final ToolRegistry toolRegistry = mock(ToolRegistry.class);
@@ -101,6 +108,10 @@ class ConfirmGateRequestEmittedTest {
 
 	@BeforeEach
 	void stubCommon() {
+		when(this.claimCoordinator.tryClaim(any())).thenReturn(Optional.of(
+				new ClaimToken("gate-test", 1L, Instant.now().plusSeconds(300))));
+		when(this.claimCoordinator.release(anyString(), any(ClaimToken.class))).thenReturn(true);
+		this.gate.setClaimCoordinator(this.claimCoordinator);
 		when(this.cancellations.cancelState(RUN_ID)).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.cancellations.onCancel(anyString(), any())).thenAnswer(invocation -> (AutoCloseable) () -> {
 		});
@@ -128,8 +139,16 @@ class ConfirmGateRequestEmittedTest {
 		FrameWire wire = FrameWire.attachTo(this.out);
 		java.util.concurrent.atomic.AtomicReference<PendingToolCall> resolved =
 				new java.util.concurrent.atomic.AtomicReference<>();
-		Thread waiter = new Thread(() -> resolved.set(this.gate.awaitDecision(RUN_ID,
-				pending("call-2", PendingToolCall.KIND_CONFIRM))), "gate-card-2");
+		java.util.concurrent.atomic.AtomicReference<Throwable> failure =
+				new java.util.concurrent.atomic.AtomicReference<>();
+		Thread waiter = new Thread(() -> {
+			try {
+				resolved.set(this.gate.awaitDecision(RUN_ID, pending("call-2", PendingToolCall.KIND_CONFIRM)));
+			}
+			catch (Throwable error) {
+				failure.set(error);
+			}
+		}, "gate-card-2");
 		waiter.setDaemon(true);
 		waiter.start();
 		try {
@@ -140,13 +159,14 @@ class ConfirmGateRequestEmittedTest {
 			assertThat(this.store.pending(RUN_ID, "call-1").getReq()).as("同批另一张卡不受影响").isNull();
 		}
 		finally {
-			// 不提交批准：中断等待循环，验证它能有界退出（本用例不执行任何真实工具）
-			waiter.interrupt();
+			// 未提交决策：park 出口立即交还线程（本用例不执行任何真实工具）
 			waiter.join(5000);
 		}
-		assertThat(waiter.isAlive()).as("中断后等待循环应当有界退出").isFalse();
-		assertThat(resolved.get()).as("中断退出返回条目而不是异常").isNotNull();
-		assertThat(resolved.get().getStatus()).as("未提交决策：条目保持待决").isEqualTo(PendingToolCall.PENDING);
+		assertThat(waiter.isAlive()).as("park 出口应当有界退出").isFalse();
+		assertThat(resolved.get()).as("未决 park 不返回条目").isNull();
+		assertThat(failure.get()).isInstanceOf(RunParkedException.class);
+		assertThat(this.store.pending(RUN_ID, "call-2").getStatus()).as("未提交决策：条目保持待决")
+			.isEqualTo(PendingToolCall.PENDING);
 	}
 
 	@Test

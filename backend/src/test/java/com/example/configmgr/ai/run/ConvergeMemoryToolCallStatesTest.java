@@ -5,6 +5,7 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
+import com.example.configmgr.ai.fact.TurnFact;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.AiProviderRegistry;
 import com.example.configmgr.ai.config.ProviderRuntime;
@@ -542,15 +543,16 @@ class ConvergeMemoryToolCallStatesTest {
 		snapshot.setTurnStartedAtMs(1L);
 		snapshot.setStatus(snapshotStatus);
 		this.store.save(snapshot);
+		TestChatServices.seedHistory(this.service, SESSION_ID, history);
 	}
 
 	private List<Message> driveAndCapture(Flux<ChatResponse> stream) {
 		when(this.chatModel.stream(any(Prompt.class))).thenReturn(stream);
 		SseChatEmitter out = this.registry.of(RUN_ID);
 		this.service.driveResumed(RUN_ID, SESSION_ID, AiContext.empty(), List.of(new UserMessage("你好")), out);
-		ArgumentCaptor<List<Message>> captor = ArgumentCaptor.forClass(List.class);
-		verify(this.chatMemory).add(eq(SESSION_ID), captor.capture());
-		return captor.getValue();
+		List<TurnFact> turns = TestChatServices.factsOf(this.service).turns(SESSION_ID);
+		assertThat(turns).as("convergeMemory 必须写入 B1 turn 事实").isNotEmpty();
+		return B1TestFactStore.messagesOf(turns.getLast());
 	}
 
 	@SuppressWarnings("unchecked")

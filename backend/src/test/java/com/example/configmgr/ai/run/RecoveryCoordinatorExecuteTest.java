@@ -74,6 +74,8 @@ class RecoveryCoordinatorExecuteTest {
 
     private RecoveryCoordinator coordinator;
 
+    private ConversationTerminalKernel terminalKernel;
+
     private RequestContextUtils.SafeCloseable identity;
 
     @BeforeEach
@@ -82,6 +84,7 @@ class RecoveryCoordinatorExecuteTest {
         this.coordinator = new RecoveryCoordinator(this.facts, this.runs, new RecoveryViewMapper(),
                 RecoveryViewMapper.NO_RESULT_VIEW, this.claims, this.tools, this.chat);
         this.coordinator.setDriveExecutor(Runnable::run);
+        injectTerminalKernel(this.coordinator);
         this.storedRun.set(run(RunSnapshot.SUSPENDED));
         when(this.runs.instanceId()).thenReturn("inst-f");
         when(this.runs.get(anyString())).thenAnswer(invocation -> {
@@ -141,6 +144,42 @@ class RecoveryCoordinatorExecuteTest {
     @AfterEach
     void tearDown() {
         this.identity.close();
+    }
+
+    private void injectTerminalKernel(RecoveryCoordinator target) {
+        ConversationTerminalKernel kernel = mock(ConversationTerminalKernel.class);
+        when(kernel.tryCommit(any(RunSnapshot.class), any(ClaimToken.class), anyString(), any(TurnFact.class),
+                anyString())).thenAnswer(invocation -> {
+                    RunSnapshot run = invocation.getArgument(0);
+                    ClaimToken claim = invocation.getArgument(1);
+                    String status = invocation.getArgument(2);
+                    if (!this.runs.isWritePermitted(run.getRunId(), claim, "recovery terminal")) {
+                        return ConversationTerminalKernel.Result.unavailable();
+                    }
+                    run.setStatus(status);
+                    return this.runs.save(run, claim) ? ConversationTerminalKernel.Result.success()
+                            : ConversationTerminalKernel.Result.unavailable();
+                });
+        when(kernel.tryCommit(any(RunSnapshot.class), any(ClaimToken.class), anyString(), any(TurnFact.class),
+                anyString(), anyMap())).thenAnswer(invocation -> {
+                    RunSnapshot run = invocation.getArgument(0);
+                    ClaimToken claim = invocation.getArgument(1);
+                    String status = invocation.getArgument(2);
+                    if (!this.runs.isWritePermitted(run.getRunId(), claim, "recovery terminal")) {
+                        return ConversationTerminalKernel.Result.unavailable();
+                    }
+                    run.setStatus(status);
+                    return this.runs.save(run, claim) ? ConversationTerminalKernel.Result.success()
+                            : ConversationTerminalKernel.Result.unavailable();
+                });
+        this.terminalKernel = kernel;
+        org.springframework.test.util.ReflectionTestUtils.setField(target, "terminalKernel", kernel);
+    }
+
+    private void stubTerminalLease(String runId) {
+        LeaseService.Lease lease = new LeaseService.Lease("lease-" + runId, 1L, "owner-lease", true);
+        when(this.runs.acquireRunLease(runId)).thenReturn(
+                new LeaseService.AcquireResult(LeaseService.AcquireOutcome.ACQUIRED, lease, true));
     }
 
     @Test
@@ -227,17 +266,23 @@ class RecoveryCoordinatorExecuteTest {
     }
 
     @Test
-    void approveForwardsInputAndUsesSameClaimForSettlementAndCardClose() {
+    void approveForwardsInputAndUsesSameClaimForTerminalCommit() {
         com.example.configmgr.export.filter.ExportJobInput input =
                 mock(com.example.configmgr.export.filter.ExportJobInput.class);
+        org.mockito.ArgumentCaptor<TurnFact> captor = org.mockito.ArgumentCaptor.forClass(TurnFact.class);
 
         this.coordinator.execute(CID, OLD_RUN,
                 new ResumeCommand(CARD, ResumeDecision.APPROVE, 3, null, null, input));
 
         verify(this.tools).resolvePending(eq(OLD_RUN), any(Prompt.class), any(PendingToolCall.class), eq(input));
-        verify(this.facts).replaceTurn(eq(CID), any(), eq(this.token));
-        verify(this.facts).closeCard(eq(CID), eq(CARD), eq(PendingStatus.APPROVED), eq(3L), eq(3),
-                eq(this.token));
+        verify(this.terminalKernel).tryCommit(any(RunSnapshot.class), eq(this.token), eq(RunSnapshot.DONE),
+                captor.capture(), anyString());
+        assertThat(captor.getValue().messages().stream().flatMap(message -> message.parts().stream())
+                .filter(part -> "tool_result".equals(part.kind()))
+                .map(PartFact::payload))
+                .contains("tool-result");
+        verify(this.facts, never()).replaceTurn(anyString(), any(), any());
+        verify(this.facts, never()).closeCard(anyString(), anyString(), any(), anyLong(), anyInt(), any());
     }
 
     @Test
@@ -261,18 +306,26 @@ class RecoveryCoordinatorExecuteTest {
                 org.mockito.ArgumentCaptor.forClass(PendingToolCall.class);
         verify(this.runs).tryApplyDecision(eq(OLD_RUN), captor.capture(), eq(this.token));
         assertThat(captor.getValue().getReason()).isEqualTo("不要执行");
+        assertThat(captor.getValue().getCode()).isEqualTo(ToolOutcome.CODE_REJECTED);
     }
 
     @Test
     void executeRejectWritesModelResultWithoutToolOrNewRun() {
         when(this.tools.resolvePending(eq(OLD_RUN), any(Prompt.class), any(PendingToolCall.class)))
                 .thenReturn("用户拒绝");
+        org.mockito.ArgumentCaptor<TurnFact> captor = org.mockito.ArgumentCaptor.forClass(TurnFact.class);
 
         RecoveryExecutionResult result = this.coordinator.execute(CID, OLD_RUN,
                 new ResumeCommand(CARD, ResumeDecision.REJECT, 3));
 
         assertThat(result.outcome()).isEqualTo("REJECTED");
         verify(this.tools).resolvePending(eq(OLD_RUN), any(Prompt.class), any(PendingToolCall.class));
+        verify(this.terminalKernel).tryCommit(any(RunSnapshot.class), eq(this.token), eq(RunSnapshot.DONE),
+                captor.capture(), anyString(), eq(Map.of(CARD, PendingStatus.REJECTED)));
+        assertThat(captor.getValue().messages().stream().flatMap(message -> message.parts().stream())
+                .filter(part -> "tool_result".equals(part.kind()))
+                .map(PartFact::payload))
+                .contains("用户拒绝");
         verify(this.emitter).doneWithOutcome(
                 org.mockito.ArgumentMatchers.argThat(usage -> usage.isEmpty()),
                 eq("model-x"),
@@ -296,96 +349,19 @@ class RecoveryCoordinatorExecuteTest {
     }
 
     /**
-     * DONE-缺帧重试：归档成功（APPENDED）只补 done，不重复工具/turn/card/run 写。
+     * DONE 且卡已 REJECTED 的重试是幂等 ALREADY_SETTLED：终态与终帧已由同一 TerminalCommit 落定，
+     * 不再补写任何业务数据或重复发射终帧。
      */
     @Test
-    void retryRejectDoneAppendedOnlyArchivesTerminalFrame() {
+    void retryRejectAlreadySettledReturnsAlreadySettledWithoutWritesOrEmitter() {
         stubRetryRejectAlreadySettled();
-        when(this.emitter.doneWithOutcome(anyMap(), any(), anyMap(), any()))
-                .thenReturn(SseChatEmitter.TerminalEmitOutcome.APPENDED);
 
         RecoveryExecutionResult result = this.coordinator.execute(CID, OLD_RUN,
                 new ResumeCommand(CARD, ResumeDecision.REJECT, 3));
 
         assertThat(result.outcome()).isEqualTo("ALREADY_SETTLED");
         assertThat(result.cardStatus()).isEqualTo(PendingStatus.REJECTED);
-        verify(this.emitter).doneWithOutcome(
-                org.mockito.ArgumentMatchers.argThat(usage -> usage.isEmpty()), eq("model-x"),
-                org.mockito.ArgumentMatchers.argThat(extra -> Boolean.FALSE.equals(extra.get("userStopped"))
-                        && Boolean.FALSE.equals(extra.get("cancelled"))),
-                org.mockito.ArgumentMatchers.isNull());
-        verifyRejectRetryHasNoSettlementWrites();
-    }
-
-    /**
-     * DONE-缺帧重试：终帧已存在（TERMINAL_IDEMPOTENT）同样只补 done、零业务写。
-     */
-    @Test
-    void retryRejectDoneTerminalIdempotentOnlyArchivesTerminalFrame() {
-        stubRetryRejectAlreadySettled();
-        when(this.emitter.doneWithOutcome(anyMap(), any(), anyMap(), any()))
-                .thenReturn(SseChatEmitter.TerminalEmitOutcome.TERMINAL_IDEMPOTENT);
-
-        RecoveryExecutionResult result = this.coordinator.execute(CID, OLD_RUN,
-                new ResumeCommand(CARD, ResumeDecision.REJECT, 3));
-
-        assertThat(result.outcome()).isEqualTo("ALREADY_SETTLED");
-        verify(this.emitter).doneWithOutcome(anyMap(), eq("model-x"), anyMap(),
-                org.mockito.ArgumentMatchers.isNull());
-        verifyRejectRetryHasNoSettlementWrites();
-    }
-
-    /**
-     * DONE-缺帧重试：CONFLICT 回执是 UNAVAILABLE，不得伪报 REJECTED/ALREADY_SETTLED。
-     */
-    @Test
-    void retryRejectDoneConflictReturnsUnavailableWithoutFalseOutcome() {
-        stubRetryRejectAlreadySettled();
-        when(this.emitter.doneWithOutcome(anyMap(), any(), anyMap(), any()))
-                .thenReturn(SseChatEmitter.TerminalEmitOutcome.CONFLICT);
-
-        RecoveryExecutionResult result = this.coordinator.execute(CID, OLD_RUN,
-                new ResumeCommand(CARD, ResumeDecision.REJECT, 3));
-
-        assertThat(result.outcome()).isEqualTo("UNAVAILABLE");
-        assertThat(result.code()).isEqualTo("TERMINAL_NOT_ARCHIVED");
-        assertThat(result.outcome()).isNotIn("REJECTED", "ALREADY_SETTLED");
-        verifyRejectRetryHasNoSettlementWrites();
-    }
-
-    /**
-     * DONE-缺帧重试：NOT_ARCHIVED 回执是 UNAVAILABLE，不得伪报成功结局。
-     */
-    @Test
-    void retryRejectDoneNotArchivedReturnsUnavailableWithoutFalseOutcome() {
-        stubRetryRejectAlreadySettled();
-        when(this.emitter.doneWithOutcome(anyMap(), any(), anyMap(), any()))
-                .thenReturn(SseChatEmitter.TerminalEmitOutcome.NOT_ARCHIVED);
-
-        RecoveryExecutionResult result = this.coordinator.execute(CID, OLD_RUN,
-                new ResumeCommand(CARD, ResumeDecision.REJECT, 3));
-
-        assertThat(result.outcome()).isEqualTo("UNAVAILABLE");
-        assertThat(result.code()).isEqualTo("TERMINAL_NOT_ARCHIVED");
-        assertThat(result.outcome()).isNotIn("REJECTED", "ALREADY_SETTLED");
-        verifyRejectRetryHasNoSettlementWrites();
-    }
-
-    /**
-     * DONE-缺帧重试：发射终帧抛异常同样是 UNAVAILABLE，不得伪报成功结局。
-     */
-    @Test
-    void retryRejectDoneEmitThrowsReturnsUnavailableWithoutFalseOutcome() {
-        stubRetryRejectAlreadySettled();
-        when(this.emitter.doneWithOutcome(anyMap(), any(), anyMap(), any()))
-                .thenThrow(new IllegalStateException("archive down"));
-
-        RecoveryExecutionResult result = this.coordinator.execute(CID, OLD_RUN,
-                new ResumeCommand(CARD, ResumeDecision.REJECT, 3));
-
-        assertThat(result.outcome()).isEqualTo("UNAVAILABLE");
-        assertThat(result.code()).isEqualTo("TERMINAL_NOT_ARCHIVED");
-        assertThat(result.outcome()).isNotIn("REJECTED", "ALREADY_SETTLED");
+        verify(this.emitter, never()).doneWithOutcome(anyMap(), any(), anyMap(), any());
         verifyRejectRetryHasNoSettlementWrites();
     }
 
@@ -424,12 +400,155 @@ class RecoveryCoordinatorExecuteTest {
     }
 
     @Test
+    void approveCommitsSettledFinalTurnInlineWithoutReplaceTurnOrCloseCardPrewrite() {
+        org.mockito.ArgumentCaptor<TurnFact> captor = org.mockito.ArgumentCaptor.forClass(TurnFact.class);
+
+        RecoveryExecutionResult result = this.coordinator.execute(CID, OLD_RUN,
+                new ResumeCommand(CARD, ResumeDecision.APPROVE, 3));
+
+        assertThat(result.outcome()).isEqualTo("APPROVED");
+        verify(this.terminalKernel).tryCommit(any(RunSnapshot.class), eq(this.token), eq(RunSnapshot.DONE),
+                captor.capture(), eq("inst-f"));
+        TurnFact finalTurn = captor.getValue();
+        assertThat(finalTurn.turnId()).isEqualTo(TURN);
+        List<PartFact> parts = finalTurn.messages().stream().flatMap(message -> message.parts().stream()).toList();
+        assertThat(parts).filteredOn(part -> "tool_result".equals(part.kind()))
+                .extracting(PartFact::payload)
+                .anySatisfy(payload -> assertThat(payload).isEqualTo("tool-result"))
+                .anySatisfy(payload -> assertThat(payload).isEqualTo("old-result-2"));
+        verify(this.facts, never()).replaceTurn(anyString(), any());
+        verify(this.facts, never()).replaceTurn(anyString(), any(), any());
+        verify(this.facts, never()).closeCard(anyString(), anyString(), any(), anyLong(), anyInt());
+        verify(this.facts, never()).closeCard(anyString(), anyString(), any(), anyLong(), anyInt(), any());
+    }
+
+    @Test
+    void rejectCommitsSettledFinalTurnInlineWithoutReplaceTurnOrCloseCardPrewrite() {
+        org.mockito.ArgumentCaptor<TurnFact> captor = org.mockito.ArgumentCaptor.forClass(TurnFact.class);
+
+        RecoveryExecutionResult result = this.coordinator.execute(CID, OLD_RUN,
+                new ResumeCommand(CARD, ResumeDecision.REJECT, 3));
+
+        assertThat(result.outcome()).isEqualTo("REJECTED");
+        verify(this.terminalKernel).tryCommit(any(RunSnapshot.class), eq(this.token), eq(RunSnapshot.DONE),
+                captor.capture(), anyString(), anyMap());
+        TurnFact finalTurn = captor.getValue();
+        List<PartFact> parts = finalTurn.messages().stream().flatMap(message -> message.parts().stream()).toList();
+        assertThat(parts).filteredOn(part -> "tool_result".equals(part.kind()))
+                .extracting(PartFact::payload)
+                .anySatisfy(payload -> assertThat(payload).isEqualTo("tool-result"));
+        verify(this.facts, never()).replaceTurn(anyString(), any());
+        verify(this.facts, never()).replaceTurn(anyString(), any(), any());
+        verify(this.facts, never()).closeCard(anyString(), anyString(), any(), anyLong(), anyInt());
+        verify(this.facts, never()).closeCard(anyString(), anyString(), any(), anyLong(), anyInt(), any());
+    }
+
+    @Test
+    void cancelCommitsThroughTerminalKernelWithoutCardPrewrite() {
+        org.mockito.ArgumentCaptor<TurnFact> captor = org.mockito.ArgumentCaptor.forClass(TurnFact.class);
+
+        RecoveryExecutionResult result = this.coordinator.execute(CID, OLD_RUN,
+                new ResumeCommand(CARD, ResumeDecision.CANCEL, 3));
+
+        assertThat(result.outcome()).isEqualTo("CANCELLED");
+        verify(this.terminalKernel).tryCommit(any(RunSnapshot.class), eq(this.token), eq(RunSnapshot.CANCELLED),
+                captor.capture(), eq("inst-f"));
+        assertThat(captor.getValue().status()).isEqualTo(RunSnapshot.CANCELLED);
+        verify(this.facts, never()).closeCard(anyString(), anyString(), any(), anyLong(), anyInt());
+        verify(this.facts, never()).closeCard(anyString(), anyString(), any(), anyLong(), anyInt(), any());
+        verify(this.facts, never()).replaceTurn(anyString(), any());
+        verify(this.facts, never()).replaceTurn(anyString(), any(), any());
+    }
+
+    @Test
+    void stopRequiresLeaseAndClaimAndCommitsCancelledThroughTerminalKernel() {
+        this.storedRun.set(run(RunSnapshot.SUSPENDED));
+        stubTerminalLease(OLD_RUN);
+        org.mockito.ArgumentCaptor<TurnFact> captor = org.mockito.ArgumentCaptor.forClass(TurnFact.class);
+
+        RecoveryExecutionResult result = this.coordinator.stop(CID, OLD_RUN);
+
+        assertThat(result.outcome()).isEqualTo("CANCELLED");
+        verify(this.runs).acquireRunLease(OLD_RUN);
+        verify(this.claims).tryClaim(any());
+        verify(this.terminalKernel).tryCommit(any(RunSnapshot.class), eq(this.token), eq(RunSnapshot.CANCELLED),
+                captor.capture(), eq("owner-lease"));
+        assertThat(captor.getValue().status()).isEqualTo(RunSnapshot.CANCELLED);
+        verify(this.runs).registerExecutionContext(any(RunExecutionContext.class));
+        verify(this.facts, never()).closeCard(anyString(), anyString(), any(), anyLong(), anyInt());
+        verify(this.facts, never()).closeCard(anyString(), anyString(), any(), anyLong(), anyInt(), any());
+        assertThat(this.storedRun.get().getStatus()).isEqualTo(RunSnapshot.CANCELLED);
+    }
+
+    @Test
+    void stopClaimHeldReturnsClaimHeldWithoutTerminalCommit() {
+        this.storedRun.set(run(RunSnapshot.SUSPENDED));
+        stubTerminalLease(OLD_RUN);
+        when(this.claims.tryClaim(any())).thenReturn(Optional.empty());
+
+        RecoveryExecutionResult result = this.coordinator.stop(CID, OLD_RUN);
+
+        assertThat(result.outcome()).isEqualTo("CLAIM_HELD");
+        verify(this.terminalKernel, never()).tryCommit(any(), any(), anyString(), any(), anyString());
+        verify(this.terminalKernel, never()).tryCommit(any(), any(), anyString(), any(), anyString(), anyMap());
+        verify(this.runs, never()).save(any(), any());
+    }
+
+    @Test
+    void stopLeaseHeldElsewhereReturnsClaimHeldWithoutClaimOrCommit() {
+        this.storedRun.set(run(RunSnapshot.SUSPENDED));
+        when(this.runs.acquireRunLease(OLD_RUN)).thenReturn(new LeaseService.AcquireResult(
+                LeaseService.AcquireOutcome.HELD_ELSEWHERE, null));
+
+        RecoveryExecutionResult result = this.coordinator.stop(CID, OLD_RUN);
+
+        assertThat(result.outcome()).isEqualTo("CLAIM_HELD");
+        verify(this.claims, never()).tryClaim(any());
+        verify(this.terminalKernel, never()).tryCommit(any(), any(), anyString(), any(), anyString());
+        verify(this.terminalKernel, never()).tryCommit(any(), any(), anyString(), any(), anyString(), anyMap());
+    }
+
+    @Test
+    void expireCommitsExpiredThroughTerminalKernelWithLeaseAndClaim() {
+        this.storedRun.set(run(RunSnapshot.RUNNING));
+        stubTerminalLease(OLD_RUN);
+        org.mockito.ArgumentCaptor<TurnFact> captor = org.mockito.ArgumentCaptor.forClass(TurnFact.class);
+
+        RecoveryExecutionResult result = this.coordinator.expire(CID, OLD_RUN);
+
+        assertThat(result.outcome()).isEqualTo("EXPIRED");
+        verify(this.runs).acquireRunLease(OLD_RUN);
+        verify(this.claims).tryClaim(any());
+        verify(this.terminalKernel).tryCommit(any(RunSnapshot.class), eq(this.token), eq("EXPIRED"),
+                captor.capture(), eq("owner-lease"));
+        assertThat(captor.getValue().status()).isEqualTo("EXPIRED");
+        verify(this.facts, never()).closeCard(anyString(), anyString(), any(), anyLong(), anyInt());
+        verify(this.facts, never()).closeCard(anyString(), anyString(), any(), anyLong(), anyInt(), any());
+        assertThat(this.storedRun.get().getStatus()).isEqualTo("EXPIRED");
+    }
+
+    @Test
+    void expireClaimHeldReturnsClaimHeldWithoutTerminalCommit() {
+        this.storedRun.set(run(RunSnapshot.RUNNING));
+        stubTerminalLease(OLD_RUN);
+        when(this.claims.tryClaim(any())).thenReturn(Optional.empty());
+
+        RecoveryExecutionResult result = this.coordinator.expire(CID, OLD_RUN);
+
+        assertThat(result.outcome()).isEqualTo("CLAIM_HELD");
+        verify(this.terminalKernel, never()).tryCommit(any(), any(), anyString(), any(), anyString());
+        verify(this.terminalKernel, never()).tryCommit(any(), any(), anyString(), any(), anyString(), anyMap());
+        verify(this.runs, never()).save(any(), any());
+    }
+
+    @Test
     void newRunAppendDoesNotDuplicateUserOrToolCall() {
         org.mockito.ArgumentCaptor<TurnFact> captor = org.mockito.ArgumentCaptor.forClass(TurnFact.class);
 
         this.coordinator.execute(CID, OLD_RUN, new ResumeCommand(CARD, ResumeDecision.APPROVE, 3));
 
-        verify(this.facts).replaceTurn(eq(CID), captor.capture(), eq(this.token));
+        verify(this.terminalKernel).tryCommit(any(RunSnapshot.class), eq(this.token), eq(RunSnapshot.DONE),
+                captor.capture(), anyString());
         TurnFact turn = captor.getValue();
         assertThat(turn.turnId()).isEqualTo(TURN);
         assertThat(turn.messages().stream().filter(message -> "user".equals(message.role())).count())
@@ -504,6 +623,7 @@ class RecoveryCoordinatorExecuteTest {
     void driveExecutorMissingOrSaturatedReturnsUnavailableWithoutSyncDrive() {
         RecoveryCoordinator noExecutor = new RecoveryCoordinator(this.facts, this.runs, new RecoveryViewMapper(),
                 RecoveryViewMapper.NO_RESULT_VIEW, this.claims, this.tools, this.chat);
+        injectTerminalKernel(noExecutor);
         RecoveryExecutionResult missing = noExecutor.execute(CID, OLD_RUN,
                 new ResumeCommand(CARD, ResumeDecision.APPROVE, 3));
 
@@ -631,16 +751,21 @@ class RecoveryCoordinatorExecuteTest {
     }
 
     /**
-     * 到期收敛必须严格读取待决条目：读失败是 UNAVAILABLE，不得按“无匹配卡”幂等成功并关卡。
+     * 到期收敛必须先取得 run lease：租约不可用是 UNAVAILABLE，不得取 claim、提交终态或预写卡。
      */
     @Test
-    void expirePendingReadFailureIsUnavailableAndDoesNotCloseCard() {
-        when(this.runs.pending(OLD_RUN, "call-1"))
-                .thenThrow(new AiStateUnavailableException("pending read down"));
+    void expireWithoutLeaseIsUnavailableAndNeverCommits() {
+        this.storedRun.set(run(RunSnapshot.RUNNING));
+        when(this.runs.acquireRunLease(OLD_RUN)).thenReturn(new LeaseService.AcquireResult(
+                LeaseService.AcquireOutcome.UNAVAILABLE, null));
 
         RecoveryExecutionResult result = this.coordinator.expire(CID, OLD_RUN);
 
         assertThat(result.outcome()).isEqualTo("UNAVAILABLE");
+        assertThat(result.code()).isEqualTo("LEASE_UNAVAILABLE");
+        verify(this.claims, never()).tryClaim(any());
+        verify(this.terminalKernel, never()).tryCommit(any(), any(), anyString(), any(), anyString());
+        verify(this.terminalKernel, never()).tryCommit(any(), any(), anyString(), any(), anyString(), anyMap());
         verify(this.facts, never()).closeCard(anyString(), anyString(), any(), anyLong(), anyInt());
         verify(this.facts, never()).closeCard(anyString(), anyString(), any(), anyLong(), anyInt(), any());
     }
@@ -818,7 +943,8 @@ class RecoveryCoordinatorExecuteTest {
     }
 
     private static PendingCardFact card(PendingStatus status, int version) {
-        return new PendingCardFact(CARD, "TOOL", OLD_RUN, TURN, 1, version, status, null, "call-1", Instant.now().toEpochMilli());
+        return new PendingCardFact(CARD, "TOOL", OLD_RUN, TURN, 1, version, status, null, "call-1",
+                Instant.now().toEpochMilli());
     }
 
     private static PendingToolCall pending() {

@@ -135,7 +135,7 @@ class ConfirmGateWiringTest {
         // ② 确认门被调用（挂起而不是直接执行）
         verify(this.gate).awaitDecision(eq(RUN_ID), any(PendingToolCall.class));
         // ③ 拒绝 → 未认领执行，也不再把拒绝文本或 toolResult 交给官方模型循环
-        verify(this.store, never()).tryClaimExecution(anyString(), anyString(), anyString());
+        verify(this.store, never()).tryClaimExecution(anyString(), anyString(), anyString(), any());
         verify(this.emitter, never()).toolResult(any(PendingToolCall.class),
                 org.mockito.ArgumentMatchers.anyBoolean(), anyString());
     }
@@ -148,10 +148,10 @@ class ConfirmGateWiringTest {
         when(this.store.pendingKey(RUN_ID)).thenReturn("ai:pending:" + RUN_ID);
         when(this.registry.of(RUN_ID)).thenReturn(this.emitter);
         when(this.store.idemFor(eq(RUN_ID), anyString())).thenReturn(null);
-        when(this.store.tryClaimExecution(eq(RUN_ID), anyString(), anyString()))
+        when(this.store.tryClaimExecution(eq(RUN_ID), anyString(), anyString(), any()))
             .thenReturn(new RunStore.ClaimResult(RunStore.ClaimOutcome.WON, 0L, 0L));
         when(this.store.isExecutionCompletedWithLedger(eq(RUN_ID), any(PendingToolCall.class), anyString(),
-                org.mockito.ArgumentMatchers.anyLong(), anyString(), org.mockito.ArgumentMatchers.anyBoolean()))
+                org.mockito.ArgumentMatchers.anyLong(), anyString(), org.mockito.ArgumentMatchers.anyBoolean(), any()))
             .thenReturn(true);
         when(this.store.instanceId()).thenReturn("test-instance");
 
@@ -168,7 +168,7 @@ class ConfirmGateWiringTest {
                 .containsExactly(PendingToolCall.KIND_BACKEND);
         verify(this.gate, never()).awaitDecision(anyString(), any(PendingToolCall.class));
         // 直接执行：认领 + 委托官方执行（作业/任务类工具不必人工确认，任务创建可逆）
-        verify(this.store).tryClaimExecution(eq(RUN_ID), anyString(), anyString());
+        verify(this.store).tryClaimExecution(eq(RUN_ID), anyString(), anyString(), any());
     }
 
     // ── B2（DC-14）：start_import 确认门结局（放行 + 历史 TIMEOUT 记录可读） ──
@@ -183,10 +183,10 @@ class ConfirmGateWiringTest {
         when(this.toolRegistry.channelOf("start_import")).thenReturn(ToolMeta.Channel.BACKEND);
         when(this.toolRegistry.riskOf("start_import")).thenReturn(ToolMeta.RiskLevel.DANGER);
         when(this.store.idemFor(eq(RUN_ID), anyString())).thenReturn(null);
-        when(this.store.tryClaimExecution(eq(RUN_ID), anyString(), anyString()))
+        when(this.store.tryClaimExecution(eq(RUN_ID), anyString(), anyString(), any()))
             .thenReturn(new RunStore.ClaimResult(RunStore.ClaimOutcome.WON, 0L, 0L));
         when(this.store.isExecutionCompletedWithLedger(eq(RUN_ID), any(PendingToolCall.class), anyString(),
-                org.mockito.ArgumentMatchers.anyLong(), anyString(), org.mockito.ArgumentMatchers.anyBoolean()))
+                org.mockito.ArgumentMatchers.anyLong(), anyString(), org.mockito.ArgumentMatchers.anyBoolean(), any()))
             .thenReturn(true);
         // 确认门：放行（状态 APPROVED，未执行 —— 执行由循环内的认领负责）
         when(this.gate.awaitDecision(eq(RUN_ID), any(PendingToolCall.class))).thenAnswer(invocation -> {
@@ -200,9 +200,9 @@ class ConfirmGateWiringTest {
                 response("start_import", "{\"taskId\":7}"));
 
         assertThat(this.fakeStartImport.invocations.get()).as("放行后工具被真实执行").isEqualTo(1);
-        verify(this.store).tryClaimExecution(eq(RUN_ID), anyString(), anyString());
+        verify(this.store).tryClaimExecution(eq(RUN_ID), anyString(), anyString(), any());
         verify(this.store).isExecutionCompletedWithLedger(eq(RUN_ID), any(PendingToolCall.class), anyString(),
-                org.mockito.ArgumentMatchers.anyLong(), anyString(), org.mockito.ArgumentMatchers.anyBoolean());
+                org.mockito.ArgumentMatchers.anyLong(), anyString(), org.mockito.ArgumentMatchers.anyBoolean(), any());
         ToolResultEnvelope envelope = ToolResultEnvelope.fromJson(toolText(result));
         assertThat(envelope.outcome()).isEqualTo(ToolOutcome.OK.wire());
         assertThat(envelope.code()).isNull();
@@ -236,7 +236,7 @@ class ConfirmGateWiringTest {
                 response("start_import", "{\"taskId\":7}"));
 
         assertThat(this.fakeStartImport.invocations.get()).as("旧超时记录同样绝不执行").isZero();
-        verify(this.store, never()).tryClaimExecution(anyString(), anyString(), anyString());
+        verify(this.store, never()).tryClaimExecution(anyString(), anyString(), anyString(), any());
         verify(this.store, never()).appendLedger(anyString(), any(PendingToolCall.class), anyString());
         ToolResultEnvelope envelope = ToolResultEnvelope.fromJson(toolText(result));
         assertThat(envelope.outcome()).isEqualTo(ToolOutcome.TIMEOUT.wire());

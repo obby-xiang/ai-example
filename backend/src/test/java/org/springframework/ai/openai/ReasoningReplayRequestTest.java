@@ -16,6 +16,7 @@ import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.content.Media;
 import org.springframework.ai.model.tool.ToolCallingManager;
+import org.springframework.ai.model.tool.ToolExecutionResult;
 import org.springframework.ai.openai.api.OpenAiApi;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.definition.ToolDefinition;
@@ -429,6 +430,60 @@ class ReasoningReplayRequestTest {
 	}
 
 	@Test
+	void toolContinuationReplaysEveryReasoningChunkFromTheCurrentHop() {
+		OpenAiApi api = mock(OpenAiApi.class);
+		ArgumentCaptor<ChatCompletionRequest> captor = ArgumentCaptor.forClass(ChatCompletionRequest.class);
+		when(api.chatCompletionStream(captor.capture(), any())).thenReturn(
+				Flux.just(reasoningChunk("第一段。"), reasoningChunk("第二段。"),
+						toolCallChunk("call-live", "t", "{}")),
+				Flux.just(doneChunk()));
+		ReasoningAwareOpenAiChatModel model = new ReasoningAwareOpenAiChatModel(api,
+				OpenAiChatOptions.builder().model("model-a").toolCallbacks(List.of(toolCallback())).build(),
+				originStampingToolManager(), RetryTemplate.defaultInstance(), ObservationRegistry.NOOP, 7L, true);
+
+		model.stream(new Prompt(List.of(new UserMessage("开始")), OpenAiChatOptions.builder().model("model-a")
+			.toolCallbacks(List.of(toolCallback())).build())).collectList().block();
+
+		verify(api, org.mockito.Mockito.times(2)).chatCompletionStream(any(), any());
+		ChatCompletionMessage toolAssistant = captor.getAllValues().get(1).messages().stream()
+			.filter(message -> message.role() == ChatCompletionMessage.Role.ASSISTANT)
+			.filter(message -> message.toolCalls() != null && !message.toolCalls().isEmpty())
+			.findFirst()
+			.orElseThrow(() -> new AssertionError("工具续轮缺少 assistant(tool_calls)"));
+		assertThat(toolAssistant.reasoningContent())
+			.as("工具管理器看到的是 tool_calls 分片时，也必须回放此前各分片的原文")
+			.isEqualTo("第一段。第二段。");
+	}
+
+	@Test
+	void thinkingDisabledDoesNotCaptureOrReplayReasoningChunks() {
+		Map<String, Object> disabledThinking = Map.of("thinking", Map.of("type", "disabled"));
+		OpenAiApi api = mock(OpenAiApi.class);
+		ArgumentCaptor<ChatCompletionRequest> captor = ArgumentCaptor.forClass(ChatCompletionRequest.class);
+		when(api.chatCompletionStream(captor.capture(), any())).thenReturn(
+				Flux.just(reasoningChunk("禁用思考也不应回放A。"), reasoningChunk("禁用思考也不应回放B。"),
+						toolCallChunk("call-disabled", "t", "{}")),
+				Flux.just(doneChunk()));
+		ReasoningAwareOpenAiChatModel model = new ReasoningAwareOpenAiChatModel(api,
+				OpenAiChatOptions.builder().model("model-a").toolCallbacks(List.of(toolCallback()))
+					.extraBody(disabledThinking).build(),
+				originStampingToolManager(), RetryTemplate.defaultInstance(), ObservationRegistry.NOOP, 7L, true);
+
+		model.stream(new Prompt(List.of(new UserMessage("开始")), OpenAiChatOptions.builder().model("model-a")
+			.toolCallbacks(List.of(toolCallback())).build())).collectList().block();
+
+		verify(api, org.mockito.Mockito.times(2)).chatCompletionStream(any(), any());
+		ChatCompletionMessage toolAssistant = captor.getAllValues().get(1).messages().stream()
+			.filter(message -> message.role() == ChatCompletionMessage.Role.ASSISTANT)
+			.filter(message -> message.toolCalls() != null && !message.toolCalls().isEmpty())
+			.findFirst()
+			.orElseThrow(() -> new AssertionError("工具续轮缺少 assistant(tool_calls)"));
+		assertThat(toolAssistant.reasoningContent())
+			.as("thinking.type=disabled 时不得捕获或回放任何非空 reasoning 分片")
+			.isNull();
+	}
+
+	@Test
 	void missingReasoningOnSecondToolSubTurnFailsBeforeHttp() {
 		List<Message> history = List.of(
 				new UserMessage("开始"),
@@ -689,6 +744,45 @@ class ReasoningReplayRequestTest {
 			.doesNotContain(sensitiveReasoning)
 			.doesNotContain("子回合");
 		verify(api, never()).chatCompletionStream(any(), any());
+	}
+
+	private static ToolCallingManager originStampingToolManager() {
+		ToolCallingManager delegate = ToolCallingManager.builder().build();
+		return new ToolCallingManager() {
+			@Override
+			public List<org.springframework.ai.tool.definition.ToolDefinition> resolveToolDefinitions(
+					org.springframework.ai.model.tool.ToolCallingChatOptions chatOptions) {
+				return delegate.resolveToolDefinitions(chatOptions);
+			}
+
+			@Override
+			public ToolExecutionResult executeToolCalls(Prompt prompt, org.springframework.ai.chat.model.ChatResponse response) {
+				ToolExecutionResult result = delegate.executeToolCalls(prompt, response);
+				List<Message> history = result.conversationHistory().stream()
+					.map(message -> message instanceof AssistantMessage assistant
+							? ReasoningOrigin.stamp(assistant, 7L, "model-a") : message)
+					.toList();
+				return ToolExecutionResult.builder().conversationHistory(history)
+					.returnDirect(result.returnDirect()).build();
+			}
+		};
+	}
+
+	private static ChatCompletionChunk reasoningChunk(String reasoning) {
+		ChatCompletionMessage delta = new ChatCompletionMessage("", ChatCompletionMessage.Role.ASSISTANT, null,
+				null, null, null, null, null, reasoning);
+		return new ChatCompletionChunk("cmpl-reasoning", List.of(new ChatCompletionChunk.ChunkChoice(null, 0, delta, null)),
+				1750000000L, "model-a", null, null, "chat.completion.chunk", null);
+	}
+
+	private static ChatCompletionChunk toolCallChunk(String callId, String name, String arguments) {
+		ChatCompletionMessage.ToolCall call = new ChatCompletionMessage.ToolCall(callId, "function",
+				new ChatCompletionMessage.ChatCompletionFunction(name, arguments));
+		ChatCompletionMessage delta = new ChatCompletionMessage("", ChatCompletionMessage.Role.ASSISTANT, null,
+				null, List.of(call), null, null, null, "");
+		return new ChatCompletionChunk("cmpl-reasoning", List.of(new ChatCompletionChunk.ChunkChoice(
+				OpenAiApi.ChatCompletionFinishReason.TOOL_CALLS, 0, delta, null)),
+				1750000000L, "model-a", null, null, "chat.completion.chunk", null);
 	}
 
 	private static ToolCallingManager toolManager() {

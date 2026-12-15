@@ -58,6 +58,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 		"app.ai.config.reload-interval=0s",
 		"app.ai.resume.on-startup=false" })
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
+@org.junit.jupiter.api.extension.ExtendWith(com.example.configmgr.ai.tenant.TenantContextExtension.class)
 class AiConfigSeederTest {
 
 	private static final String ENV_KEY = "seed-env-placeholder-11112222";
@@ -115,9 +116,11 @@ class AiConfigSeederTest {
 	@Test
 	@Order(1)
 	void startupSeedsExactlyOneProviderAndOneModelFromEnv() {
-		List<AiProvider> providers = this.providerRepository.findAllByOrderBySortOrderAscIdAsc();
+		List<AiProvider> providers = this.providerRepository.findAllByTenantIdOrderBySortOrderAscIdAsc(1L);
 		assertThat(providers).hasSize(1);
+		assertThat(this.providerRepository.findAllByTenantIdOrderBySortOrderAscIdAsc(2L)).hasSize(1);
 		AiProvider provider = providers.get(0);
+		assertThat(provider.getTenantId()).isEqualTo(1L);
 		assertThat(provider.getCode()).isEqualTo("deepseek");
 		assertThat(provider.getDisplayName()).isEqualTo("DeepSeek");
 		assertThat(provider.getProtocol()).isEqualTo("OPENAI_COMPAT");
@@ -131,11 +134,13 @@ class AiConfigSeederTest {
 		// 硬约束：env key 不落库（密文列为空，且整表没有任何一列含 env key）
 		assertThat(provider.getKeyCipher()).isNull();
 		assertThat(this.jdbcTemplate.queryForList("SELECT key_cipher FROM ai_provider", String.class))
-			.containsExactly((String) null);
+			.hasSize(2)
+			.allMatch(value -> value == null);
 
-		List<AiProviderModel> models = this.modelRepository.findByProviderId(provider.getId());
+		List<AiProviderModel> models = this.modelRepository.findByTenantIdAndProviderId(1L, provider.getId());
 		assertThat(models).hasSize(1);
 		AiProviderModel model = models.get(0);
+		assertThat(model.getTenantId()).isEqualTo(1L);
 		assertThat(model.getModelId()).isEqualTo("seed-model");
 		assertThat(model.isDefault()).isTrue();
 		assertThat(model.isEnabled()).isTrue();
@@ -143,10 +148,10 @@ class AiConfigSeederTest {
 		assertThat(model.getSupportsReasoning()).isFalse();
 		assertThat(model.getMaxContext()).isNull();
 
-		// 种子写路径必须发布版本（run 40182796512 的根因 A）：迁移常量是 1，种完必须是 2。
-		// 停在 1 ⇒ 别的实例的版本比对永远相等 ⇒ 它们的 provider 快照永久为空（env 合成行）。
-		assertThat(configVersion()).as("种子写必须 bump ai_setting['config.version']（同一事务）")
-			.isEqualTo(2L);
+		// 每个租户独立初始化 config.version（V10 不留无租户全局行）：从无到有 bump 为 1。
+		assertThat(configVersion(1L)).as("种子写必须 bump 租户内 ai_setting['config.version']（同一事务）")
+			.isEqualTo(1L);
+		assertThat(configVersion(2L)).isEqualTo(1L);
 	}
 
 	@Test
@@ -155,13 +160,13 @@ class AiConfigSeederTest {
 		assertThat(this.availability.isAvailable()).isTrue();
 		assertThat(this.availability.code()).isEqualTo("AI_AVAILABLE");
 
-		// "空表 + env" 下 model/baseUrl 与今天从 spring.ai.openai.* 回读的值逐字相同
-		this.mockMvc.perform(get("/api/ai/health"))
+		// "空表 + env" 下 model 与今天从 spring.ai.openai.* 回读的值逐字相同；/health 不暴露 baseUrl
+		this.mockMvc.perform(get("/api/ai/health").header("X-Tenant-Id", "1").header("X-User-Id", "101"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.available").value(true))
 			.andExpect(jsonPath("$.code").value("AI_AVAILABLE"))
 			.andExpect(jsonPath("$.model").value("seed-model"))
-			.andExpect(jsonPath("$.baseUrl").value("http://seed-endpoint:18399"))
+			.andExpect(jsonPath("$.baseUrl").doesNotExist())
 			.andExpect(jsonPath("$.defaultModelId").value("seed-model"))
 			.andExpect(jsonPath("$.providerId").isString())
 			.andExpect(jsonPath("$.providers[0].code").value("deepseek"))
@@ -170,7 +175,8 @@ class AiConfigSeederTest {
 			.andExpect(jsonPath("$.providers[0].keyRef").value("ENV"))
 			.andExpect(jsonPath("$.message").doesNotExist());
 
-		MvcResult result = this.mockMvc.perform(get("/api/ai/providers"))
+		MvcResult result = this.mockMvc
+			.perform(get("/api/ai/providers").header("X-Tenant-Id", "1").header("X-User-Id", "101"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.success").value(true))
 			.andExpect(jsonPath("$.data[0].code").value("deepseek"))
@@ -200,7 +206,7 @@ class AiConfigSeederTest {
 	@Test
 	@Order(4)
 	void strictSeedKeepsTheDatabaseValueEvenWhenEnvChanged() {
-		AiProvider provider = this.providerRepository.findByCode("deepseek").orElseThrow();
+		AiProvider provider = this.providerRepository.findByTenantIdAndCode(1L, "deepseek").orElseThrow();
 		String dbValueBefore = provider.getBaseUrl();
 		String envValueBefore = this.chatProperties.getBaseUrl();
 		try {
@@ -211,9 +217,9 @@ class AiConfigSeederTest {
 
 			assertThat(this.seeder.seed()).isFalse();
 
-			assertThat(this.providerRepository.findByCode("deepseek").orElseThrow().getBaseUrl())
+			assertThat(this.providerRepository.findByTenantIdAndCode(1L, "deepseek").orElseThrow().getBaseUrl())
 				.as("strict seed：env 不覆盖 DB").isEqualTo("http://user-edited-endpoint");
-			assertThat(this.providerRepository.count()).isEqualTo(1);
+			assertThat(this.providerRepository.countByTenantId(1L)).isEqualTo(1);
 		}
 		finally {
 			provider.setBaseUrl(dbValueBefore);
@@ -227,7 +233,7 @@ class AiConfigSeederTest {
 	@Test
 	@Order(5)
 	void seedForceIsTheOnlyWayToRefillFromEnv() {
-		AiProvider provider = this.providerRepository.findByCode("deepseek").orElseThrow();
+		AiProvider provider = this.providerRepository.findByTenantIdAndCode(1L, "deepseek").orElseThrow();
 		String dbValueBefore = provider.getBaseUrl();
 		String envValueBefore = this.chatProperties.getBaseUrl();
 		boolean forceBefore = this.properties.getConfig().isSeedForce();
@@ -237,15 +243,15 @@ class AiConfigSeederTest {
 
 			assertThat(this.seeder.seed()).isTrue();
 
-			assertThat(this.providerRepository.findByCode("deepseek").orElseThrow().getBaseUrl())
+			assertThat(this.providerRepository.findByTenantIdAndCode(1L, "deepseek").orElseThrow().getBaseUrl())
 				.isEqualTo("http://forced-endpoint");
-			assertThat(this.providerRepository.count()).isEqualTo(1);
+			assertThat(this.providerRepository.countByTenantId(1L)).isEqualTo(1);
 		}
 		finally {
 			this.chatProperties.setBaseUrl(envValueBefore);
 			this.properties.getConfig().setSeedForce(forceBefore);
 			// 把被重灌的值也还原，避免顺序变化影响后续用例
-			AiProvider restored = this.providerRepository.findByCode("deepseek").orElseThrow();
+			AiProvider restored = this.providerRepository.findByTenantIdAndCode(1L, "deepseek").orElseThrow();
 			restored.setBaseUrl(dbValueBefore);
 			this.providerRepository.saveAndFlush(restored);
 		}
@@ -259,7 +265,7 @@ class AiConfigSeederTest {
 		this.providerRepository.deleteAll();
 		this.modelRepository.deleteAll();
 		assertThat(this.providerRepository.count()).isZero();
-		long versionBefore = configVersion();
+		long versionBefore = configVersion(1L);
 
 		ExecutorService pool = Executors.newFixedThreadPool(2);
 		CountDownLatch start = new CountDownLatch(1);
@@ -287,20 +293,21 @@ class AiConfigSeederTest {
 		}
 
 		assertThat(failures).as("并发双启动不得把异常抛给启动路径").isEmpty();
-		assertThat(this.providerRepository.findAllByOrderBySortOrderAscIdAsc()).hasSize(1);
-		assertThat(this.modelRepository.count()).isEqualTo(1);
-		// 输掉竞争的一方整个事务回滚（版本 +1 也在其中）⇒ 版本恰好只推进一次：
-		// 既不能"两人都 bump"（版本跳两格），也不能"都以为别人写了"（版本一格没动 ⇒ 别的实例看不到行）。
-		assertThat(configVersion()).as("并发双启动的版本推进必须恰好一次").isEqualTo(versionBefore + 1);
+		assertThat(this.providerRepository.findAllByTenantIdOrderBySortOrderAscIdAsc(1L)).hasSize(1);
+		assertThat(this.providerRepository.findAllByTenantIdOrderBySortOrderAscIdAsc(2L)).hasSize(1);
+		assertThat(this.modelRepository.count()).isEqualTo(2);
+		// 输掉竞争的一方整个事务回滚（版本 +1 也在其中）⇒ 每个租户版本恰好只推进一次。
+		assertThat(configVersion(1L)).as("并发双启动的版本推进必须恰好一次").isEqualTo(versionBefore + 1);
+		assertThat(configVersion(2L)).isEqualTo(versionBefore + 1);
 		// 复原：让上下文回到"已种好"的状态（后续若有用例依赖）
 		this.seeder.seed();
 	}
 
-	/** {@code ai_setting['config.version']} 的当前值（读库，不读快照）。 */
-	private long configVersion() {
-		return Long.parseLong(
-				this.jdbcTemplate.queryForObject("SELECT value_json FROM ai_setting WHERE setting_key = ?",
-						String.class, "config.version"));
+	/** {@code ai_setting['config.version']} 的租户内当前值（读库，不读快照）。 */
+	private long configVersion(long tenantId) {
+		return Long.parseLong(this.jdbcTemplate.queryForObject(
+				"SELECT value_json FROM ai_setting WHERE tenant_id = ? AND setting_key = ?",
+				String.class, tenantId, "config.version"));
 	}
 
 }

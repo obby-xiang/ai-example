@@ -130,6 +130,8 @@ class SpToolCallingManagerRecoveryTest {
 		when(this.toolRegistry.categoryOf("start_import")).thenReturn(ToolMeta.Category.J);
 		when(this.toolRegistry.categoryOf("read_tasks_probe")).thenReturn(ToolMeta.Category.R);
 		when(this.preflight.inspect(eq("start_import"), anyString(), any(AiContext.class))).thenReturn(passingReport());
+		when(this.preflight.inspect(eq("start_import"), anyString(), any(AiContext.class),
+				any(ToolPreflightService.ExportStepPolicy.class))).thenReturn(passingReport());
 	}
 
 	@AfterEach

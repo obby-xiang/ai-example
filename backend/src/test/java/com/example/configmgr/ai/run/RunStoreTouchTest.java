@@ -68,6 +68,7 @@ class RunStoreTouchTest {
 		snapshot.setRunId(RUN_ID);
 		snapshot.setSessionId(SESSION_ID);
 		snapshot.setStatus(RunSnapshot.RUNNING);
+		snapshot.setCreatedAtMs(System.currentTimeMillis());
 		this.store.save(snapshot);
 	}
 
@@ -96,7 +97,8 @@ class RunStoreTouchTest {
 
 		assertThat(this.store.touchActiveRun(RUN_ID)).as("挂起态 ⇒ 续期").isTrue();
 
-		assertThat(this.fake.expiry(RUN_KEY)).as("快照").isEqualTo(SESSION_TTL);
+		assertThat(this.fake.expiry(RUN_KEY)).as("快照按 runDeadline+5min 上限续期")
+			.isBetween(Duration.ofMinutes(64), Duration.ofMinutes(65));
 		assertThat(this.fake.expiry(this.store.pendingKey(RUN_ID))).as("待决条目").isEqualTo(SESSION_TTL);
 		assertThat(this.fake.expiry(this.store.sessionCurrentKey(SESSION_ID))).as("session → current 索引").isEqualTo(SESSION_TTL);
 		assertThat(this.fake.expiry(this.store.reqKey(RUN_ID))).as("req 位（L0 契约位）").isEqualTo(SESSION_TTL);
@@ -187,7 +189,7 @@ class RunStoreTouchTest {
 		assertThat(this.store.touchActiveRun(snapshot)).isTrue();
 
 		assertThat(this.fake.getCount(RUN_KEY)).as("重载入口不得再读一次快照").isZero();
-		assertThat(this.fake.expiry(RUN_KEY)).isEqualTo(SESSION_TTL);
+		assertThat(this.fake.expiry(RUN_KEY)).isBetween(Duration.ofMinutes(64), Duration.ofMinutes(65));
 	}
 
 	// ── M-10（V7 下沉）：跨实例读侧续期 + 压缩时钟 ─────────────────────────
@@ -207,10 +209,12 @@ class RunStoreTouchTest {
 	 */
 	@Test
 	void anotherInstancesReadKeepsASuspensionAliveAcrossAPausedClock() {
-		String controlRunId = TestRunIds.of(SESSION_ID, "touch-control");
+		String controlRunId = TestRunIds.of("s-touch-control", "touch-control");
 		this.properties.setSessionTtl(Duration.ofMinutes(40));
 		RunSnapshot suspended = this.store.get(RUN_ID);
 		suspended.setStatus(RunSnapshot.SUSPENDED);
+		suspended.setCreatedAtMs(System.currentTimeMillis()
+				- Duration.ofMinutes(30).toMillis());
 		this.store.save(suspended);
 		PendingToolCall pending = new PendingToolCall();
 		pending.setToolCallId("call-1");
@@ -234,12 +238,15 @@ class RunStoreTouchTest {
 		assertThat(readerInstance.touchActiveRun(RUN_ID)).as("另一实例的读侧续期（/runs/current 的调用点）")
 			.isTrue();
 
-		// 再走到累计 175 分钟：已超对照轮的内容 TTL（2h40m），但未超 30 分钟时被续满的这一轮（到 3h10m）
-		this.fake.advanceTime(this.properties.getEffectiveSessionContentTtl().minusMinutes(15));
+		// run 记录本身受 runDeadline+5min（65 分钟）硬上限约束，读侧续期只能续到该 deadline。
+		assertThat(this.fake.expiry(RUN_KEY)).isBetween(Duration.ofMinutes(34), Duration.ofMinutes(35));
+		// 再走到累计 66 分钟：run 记录按 deadline+5min 到期（读侧续期也不能越过），但挂起卡后台数据
+		// 仍靠 30 分钟时的读侧续期活着（内容 TTL 2h40m）。
+		this.fake.advanceTime(Duration.ofMinutes(36));
 
-		assertThat(this.store.get(RUN_ID)).as("靠读侧续期活着（不依赖挂起线程）").isNotNull();
-		assertThat(this.store.pendings(RUN_ID)).as("卡的后台数据同样续上").isNotEmpty();
-		assertThat(this.store.get(controlRunId)).as("对照：无人读的轮按原 TTL 到期").isNull();
+		assertThat(this.store.get(RUN_ID)).as("run 记录受 runDeadline+5min 上限约束").isNull();
+		assertThat(this.store.get(controlRunId)).as("对照：无人读的轮同样按 run 记录上限到期").isNull();
+		assertThat(this.store.pendings(RUN_ID)).as("卡的后台数据靠读侧续期活着，不依赖挂起线程").isNotEmpty();
 	}
 
 }

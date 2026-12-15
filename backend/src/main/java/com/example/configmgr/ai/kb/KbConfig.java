@@ -10,42 +10,40 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import java.nio.file.Path;
 
 /**
- * 知识源装配（追加 2/3）：按配置选择 local / http，并在其外套一层 Redis cache-aside。
- *
- * <p>单一装配点，避免两个 {@code @Component} 靠 {@code @Primary} 打架 —— {@code KbService}
- * 只认 {@link KbSource} 抽象，测试直接 {@code new} 具体源即可。
- *
- * <p><b>缓存装配条件</b>：{@code app.ai.kb.cache.enabled=true} 且容器里有
- * {@link StringRedisTemplate}。没有 Redis 的环境（本地起服务、纯单测）自动退回直连源；
- * 运行期 Redis 抖动由 {@link CachedKbSource} 降级，不影响知识问答可用性。
+ * 知识源装配：按租户创建独立的 local/http 知识源，并在其外套一层租户隔离的 Redis cache-aside。
  */
 @Slf4j
 @Configuration
 public class KbConfig {
 
     @Bean
-    public KbSource kbSource(AiProperties properties,
-                             ObjectProvider<StringRedisTemplate> redisProvider) {
+    public KbService.KbSourceProvider kbSourceProvider(AiProperties properties,
+                                                       ObjectProvider<StringRedisTemplate> redisProvider) {
         AiProperties.Kb kb = properties.getKb();
-        KbSource base;
-        if ("http".equalsIgnoreCase(kb.getSource())) {
-            AiProperties.Kb.Http http = kb.getHttp();
-            base = new HttpKbSource(http.getBaseUrl(), http.getConnectTimeout(), http.getReadTimeout(),
-                    http.getAuthEnv());
-        } else {
-            base = new LocalDirKbSource(Path.of(kb.getDir()));
-        }
-        if (!kb.getCache().isEnabled()) {
-            return base;
-        }
+        boolean http = "http".equalsIgnoreCase(kb.getSource());
         StringRedisTemplate redis = redisProvider.getIfAvailable();
-        if (redis == null) {
-            log.info("KB cache layer not wired (no StringRedisTemplate in context); using source directly: {}",
-                    base.kind());
-            return base;
+        boolean cacheEnabled = kb.getCache().isEnabled() && redis != null;
+        if (kb.getCache().isEnabled() && redis == null) {
+            log.info("KB cache layer not wired (no StringRedisTemplate in context); using per-tenant source directly");
+        } else if (cacheEnabled) {
+            log.info("KB cache layer wired: source={} lock-ttl={} version-poll={}", kb.getSource(),
+                    kb.getCache().getLockTtl(), kb.getCache().getVersionPollInterval());
         }
-        log.info("KB cache layer wired: source={} lock-ttl={} version-poll={}", base.kind(),
-                kb.getCache().getLockTtl(), kb.getCache().getVersionPollInterval());
-        return new CachedKbSource(base, new KbCache(new RedisKbCacheStore(redis)), kb);
+        return tenantId -> {
+            KbSource base;
+            if (http) {
+                AiProperties.Kb.Http httpConfig = kb.getHttp();
+                base = new HttpKbSource(httpConfig.getBaseUrl(), httpConfig.getConnectTimeout(),
+                        httpConfig.getReadTimeout(), httpConfig.getAuthEnv());
+            } else {
+                Path tenantDir = Path.of(kb.getDir()).resolve("tenant-" + tenantId);
+                base = new LocalDirKbSource(tenantDir);
+            }
+            if (!cacheEnabled) {
+                return base;
+            }
+            KbCache cache = new KbCache(new RedisKbCacheStore(redis), tenantId);
+            return new CachedKbSource(base, cache, kb);
+        };
     }
 }

@@ -1,5 +1,6 @@
 package com.example.configmgr.ai.run;
 
+import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.example.configmgr.ai.fact.ConversationFactStore;
 import com.example.configmgr.ai.gate.SpToolCallingManager;
@@ -9,6 +10,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -17,6 +19,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -464,6 +467,198 @@ class RecoveryCoordinatorContinuationClaimTest {
                 .containsExactly("CONSUME_UNAVAILABLE", "UNAVAILABLE");
         assertThat(this.driveCalls.get()).isEqualTo(1);
         assertThat(this.memory.pendingRaw(RUN_ID, "call-a").getContinuationConsumedId()).isNull();
+    }
+
+    @Test
+    void crossInstanceContinuationDriveHoldsRealLeaseAndClaimAndArchivesHostForm() {
+        LocalAuthority local = newLocalAuthority(false);
+        seedLocalFrontend(local.memory(), "call-a");
+
+        RecoveryExecutionResult result = local.coordinator().executeContinuation(SESSION, RUN_ID,
+                RecoveryCoordinator.ContinuationCause.FRONTEND_RESULT, "dispatch-a");
+
+        assertThat(result.outcome()).isEqualTo("DISPATCHED");
+        assertThat(local.drives()).hasSize(1);
+        assertThat(local.memory().heldRunEpoch(RUN_ID)).as("异步任务期间持有真实 run lease").isPositive();
+        assertThat(local.runs().claimFor(RUN_ID)).isNotNull();
+        assertThat(local.renewScheduler().activeCount()).isPositive();
+
+        local.drives().getFirst().run();
+
+        assertThat(local.driveCalls()).hasValue(1);
+        assertThat(local.outcomes()).containsExactly("PARKED");
+        assertThat(local.archived()).extracting(ConversationEventCandidate::kind)
+                .contains("suspended", "frontend_tool_request");
+        assertThat(local.archived()).allSatisfy(candidate -> {
+            assertThat(candidate.runEpoch()).isPositive();
+            assertThat(candidate.claimFence()).isPositive();
+        });
+        assertThat(local.memory().heldRunEpoch(RUN_ID)).isZero();
+        assertThat(local.renewScheduler().activeCount()).isZero();
+        assertThat(local.runs().claimFor(RUN_ID)).isNull();
+        assertThat(local.leaseFake().redis.opsForValue().get(ClaimCoordinator.claimKey(SESSION))).isNull();
+        assertThat(local.memory().pendingRaw(RUN_ID, "call-a").getContinuationConsumedId())
+                .isEqualTo("dispatch-a");
+    }
+
+    @Test
+    void runLeaseHeldElsewhereReturnsClaimHeldWithoutDriveThenRetrySucceedsAfterRelease() {
+        LocalAuthority local = newLocalAuthority(false);
+        seedLocalFrontend(local.memory(), "call-a");
+        LeaseService.AcquireResult held = local.otherLeases().acquireFenced(local.memory().runLeaseKey(RUN_ID),
+                local.memory().fenceKey(RUN_ID), Duration.ofSeconds(30));
+        assertThat(held.outcome()).isEqualTo(LeaseService.AcquireOutcome.ACQUIRED);
+
+        RecoveryExecutionResult blocked = local.coordinator().executeContinuation(SESSION, RUN_ID,
+                RecoveryCoordinator.ContinuationCause.FRONTEND_RESULT, "dispatch-a");
+
+        assertThat(blocked.outcome()).isEqualTo("CLAIM_HELD");
+        assertThat(local.drives()).isEmpty();
+        assertThat(local.driveCalls()).hasValue(0);
+        assertThat(local.archived()).isEmpty();
+        assertThat(local.outcomes()).isEmpty();
+        assertThat(local.runs().claimFor(RUN_ID)).isNull();
+        PendingToolCall pending = local.memory().pendingRaw(RUN_ID, "call-a");
+        assertThat(pending.getContinuationId()).isNull();
+        assertThat(pending.getContinuationConsumedId()).isNull();
+
+        local.otherLeases().release(held.lease());
+        RecoveryExecutionResult retried = local.coordinator().executeContinuation(SESSION, RUN_ID,
+                RecoveryCoordinator.ContinuationCause.FRONTEND_RESULT, "dispatch-b");
+
+        assertThat(retried.outcome()).isEqualTo("DISPATCHED");
+        assertThat(local.drives()).hasSize(1);
+        local.drives().getFirst().run();
+        assertThat(local.driveCalls()).hasValue(1);
+        assertThat(local.outcomes()).containsExactly("PARKED");
+    }
+
+    @Test
+    void conversationClaimHeldElsewhereReleasesOnlyCreatedRunLease() {
+        LocalAuthority local = newLocalAuthority(true);
+        seedLocalFrontend(local.memory(), "call-a");
+
+        RecoveryExecutionResult result = local.coordinator().executeContinuation(SESSION, RUN_ID,
+                RecoveryCoordinator.ContinuationCause.FRONTEND_RESULT, "dispatch-a");
+
+        assertThat(result.outcome()).isEqualTo("CLAIM_HELD");
+        verify(local.runs(), times(1)).acquireRunLease(RUN_ID);
+        assertThat(local.drives()).isEmpty();
+        assertThat(local.driveCalls()).hasValue(0);
+        assertThat(local.memory().heldRunEpoch(RUN_ID)).isZero();
+        assertThat(local.renewScheduler().activeCount()).isZero();
+        assertThat(local.runs().claimFor(RUN_ID)).isNull();
+    }
+
+    @Test
+    void fenceAdvancedBeforeDrivePreventsModelAndConsumption() {
+        LocalAuthority local = newLocalAuthority(false);
+        seedLocalFrontend(local.memory(), "call-a");
+        RecoveryExecutionResult result = local.coordinator().executeContinuation(SESSION, RUN_ID,
+                RecoveryCoordinator.ContinuationCause.FRONTEND_RESULT, "dispatch-a");
+        assertThat(result.outcome()).isEqualTo("DISPATCHED");
+        assertThat(local.drives()).hasSize(1);
+        long epoch = local.memory().heldRunEpoch(RUN_ID);
+        assertThat(epoch).isPositive();
+
+        local.memory().seedFence(RUN_ID, epoch + 99L);
+        local.drives().getFirst().run();
+
+        assertThat(local.driveCalls()).hasValue(0);
+        assertThat(local.outcomes()).containsExactly("UNAVAILABLE");
+        assertThat(local.archived()).isEmpty();
+        PendingToolCall pending = local.memory().pendingRaw(RUN_ID, "call-a");
+        assertThat(pending.getContinuationConsumedId()).isNull();
+        assertThat(local.memory().heldRunEpoch(RUN_ID)).isZero();
+    }
+
+    private LocalAuthority newLocalAuthority(boolean conversationClaimHeldElsewhere) {
+        FakeLeaseRedis leaseFake = new FakeLeaseRedis();
+        AiProperties properties = new AiProperties();
+        FakeRenewScheduler renewScheduler = new FakeRenewScheduler();
+        LeaseService leases = new LeaseService(leaseFake.redis, properties, renewScheduler, "inst-a");
+        LeaseService otherLeases = new LeaseService(leaseFake.redis, properties, new FakeRenewScheduler(), "inst-b");
+        InMemoryRunStore memory = new InMemoryRunStore();
+        memory.useLeaseFacility(leases);
+        RunSnapshot snapshot = memory.seedRun(RUN_ID, SESSION);
+        snapshot.setTenantId(TENANT);
+        snapshot.setUserId(USER);
+        snapshot.setTurnId("turn-1");
+        snapshot.setStatus(RunSnapshot.SUSPENDED);
+        memory.save(snapshot);
+        RunStore runs = spy(memory);
+        ClaimCoordinator claimCoordinator;
+        if (conversationClaimHeldElsewhere) {
+            ClaimCoordinator held = mock(ClaimCoordinator.class);
+            when(held.tryClaim(any())).thenReturn(Optional.empty());
+            when(held.release(anyString(), any(ClaimToken.class))).thenReturn(true);
+            claimCoordinator = held;
+        } else {
+            claimCoordinator = new ClaimCoordinator(leases, this.facts, System::currentTimeMillis);
+        }
+        List<ConversationEventCandidate> archived = new ArrayList<>();
+        SseChatEmitter emitter = recordingEmitter(runs, archived);
+        List<Runnable> drives = new ArrayList<>();
+        List<String> outcomes = new ArrayList<>();
+        AtomicInteger driveCalls = new AtomicInteger();
+        ResilientChatService chat = mock(ResilientChatService.class, invocation -> {
+            String method = invocation.getMethod().getName();
+            if ("buildProjection".equals(method)) {
+                return new ModelProjection("", List.of(), List.of());
+            }
+            if ("emitterFor".equals(method)) {
+                return emitter;
+            }
+            if ("driveResumed".equals(method)) {
+                driveCalls.incrementAndGet();
+                assertThat(runs.claimFor(RUN_ID)).as("drive 时必须已有真实执行上下文").isNotNull();
+                assertThat(runs.heldRunEpoch(RUN_ID)).as("drive 时必须持有真实 run lease").isPositive();
+                PendingToolCall form = pending("host-def-form-1");
+                emitter.suspended(List.of(form), runs.runKey(RUN_ID), runs.pendingKey(RUN_ID), "inst-a");
+                emitter.frontendToolRequest(form, 300);
+                throw new RunParkedException(RUN_ID, "call-a", PendingToolCall.KIND_FRONTEND);
+            }
+            return null;
+        });
+        RecoveryCoordinator coordinator = new RecoveryCoordinator(this.facts, runs, new RecoveryViewMapper(),
+                RecoveryViewMapper.NO_RESULT_VIEW, claimCoordinator, mock(SpToolCallingManager.class), chat);
+        coordinator.setDriveExecutor(drives::add);
+        coordinator.setDriveCompletionListener((conversationId, runId, tenantId, userId, cause, dispatchId,
+                                                      outcome) -> outcomes.add(outcome));
+        return new LocalAuthority(leaseFake, leases, otherLeases, renewScheduler, memory, runs, coordinator,
+                drives, outcomes, archived, driveCalls);
+    }
+
+    private SseChatEmitter recordingEmitter(RunStore runs, List<ConversationEventCandidate> archived) {
+        ConversationEventStore events = mock(ConversationEventStore.class);
+        ConversationSnapshotProjector projector = mock(ConversationSnapshotProjector.class);
+        ConversationViewSnapshot base = new ConversationViewSnapshot(SESSION, 1L, 0L, RUN_ID,
+                RunSnapshot.SUSPENDED, List.of(), List.of(), false);
+        when(projector.project(SESSION)).thenReturn(base);
+        when(projector.applyCandidate(any(ConversationViewSnapshot.class), any(ConversationDelta.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+        when(events.activeRunEvents(eq(SESSION), eq(RUN_ID), anyInt())).thenReturn(List.of());
+        when(events.append(any(ConversationEventCandidate.class))).thenAnswer(invocation -> {
+            ConversationEventCandidate candidate = invocation.getArgument(0);
+            archived.add(candidate);
+            return new AppendResult(candidate.conversationId(), candidate.runId(), candidate.eventId(),
+                    100L + archived.size(), candidate.version(), archived.size(), 0L, false, "{}");
+        });
+        return new SseChatEmitter(RUN_ID, runs, events, projector, null);
+    }
+
+    private static void seedLocalFrontend(InMemoryRunStore memory, String toolCallId) {
+        PendingToolCall pending = pending(toolCallId);
+        pending.setStatus(PendingToolCall.FRONTEND_RESULT);
+        pending.setContinuationId(null);
+        pending.setContinuationAtMs(0L);
+        memory.putPending(RUN_ID, pending);
+    }
+
+    private record LocalAuthority(FakeLeaseRedis leaseFake, LeaseService leases, LeaseService otherLeases,
+                                  FakeRenewScheduler renewScheduler, InMemoryRunStore memory, RunStore runs,
+                                  RecoveryCoordinator coordinator, List<Runnable> drives, List<String> outcomes,
+                                  List<ConversationEventCandidate> archived, AtomicInteger driveCalls) {
     }
 
     private void advanceStale(String toolCallId) {

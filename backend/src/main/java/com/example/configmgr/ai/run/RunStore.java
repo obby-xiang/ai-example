@@ -1,13 +1,13 @@
 package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.fact.ConversationFactStore;
 import com.example.configmgr.ai.observe.LogSampling;
 import com.example.configmgr.ai.observe.RedisDegradation;
 import com.example.configmgr.ai.observe.SettlementObservationStore;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.ai.tool.ToolOutcome;
-import com.example.configmgr.ai.tool.ToolResultEnvelope;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.RunIdentityScope;
 import com.example.configmgr.ai.tenant.RunKeyScope;
@@ -39,12 +39,11 @@ import org.springframework.ai.chat.messages.Message;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.dao.QueryTimeoutException;
-import org.springframework.data.redis.core.Cursor;
 import org.springframework.data.redis.core.RedisCallback;
-import org.springframework.data.redis.core.ScanOptions;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ZSetOperations;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
+import org.springframework.lang.Nullable;
 import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.stereotype.Component;
 
@@ -54,6 +53,7 @@ import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
@@ -409,32 +409,14 @@ public class RunStore {
     public static final String SESSION_CURRENT_PREFIX = "ai:session:current:";
 
     /**
-     * 会话 → 该会话全部 runId 的索引（{@code ai:session:runs:<sessionId>}，SET，TTL 与会话同寿）。
-     *
-     * <p>为什么要它：会话销毁要枚举"本会话的轮次"，而 {@code ai:runs} 是全局集合；
-     * 只靠它就得对所有快照逐个反序列化再比对 sessionId（生产上可能是成百上千轮）。
-     * 本索引负责销毁的<b>终态轮发现</b>，并与 session:active、gate/current 共同构成 purge 候选面；
-     * 无全局 {@code ai:runs} 回退。首轮创建必须在<b>首笔快照之前</b>用同一原子步完成
-     * SADD + 设 TTL，写不进去就 fail-closed（此时没有快照，不会留下不可发现的轮）。
-     *
-     * <p>生命周期：{@link #create} 用单键脚本 SADD + PEXPIRE，快照写入后的联动段
-     * （{@link #afterSnapshotWrite}）再幂等补写/续期，{@link #deleteRun} SREM；
-     * 空 SET 由 Redis 自动消失。
-     */
-    public static final String SESSION_RUNS_PREFIX = "ai:session:runs:";
-
-    /**
      * 会话 → <b>活跃</b>轮的有序索引（{@code ZSET}，score = 最近一次活跃写入的毫秒，成员 = runId）。
      *
      * <p>为什么要它（N1）：终态后 {@link #clearSessionCurrent(String, String)} 要回指"同会话仍活跃的最新
-     * 一轮"。没有本索引时只能 {@code SMEMBERS ai:session:runs:<sessionId>} 再逐个 {@link #get(String)}
-     * 反序列化<b>整份快照</b> —— 每轮终态都要付 O(N) 次大 JSON 解析。本索引按更新时间倒序，正常情况下
-     * 只需对队首做一次快照确认；索引成员是否真的仍活跃<b>仍以快照复读为准</b>（stale 成员摘掉后看下一名）。
+     * 一轮"。没有本索引时回退会话槽 runs ZSET + 逐个 {@link #get(String)} 快照确认。
      *
      * <p>生命周期：{@link #markSessionCurrent(String, String)}（RUNNING/SUSPENDED 的每次快照写与确认门
      * 心跳）写分数；终态 {@link #clearSessionCurrent(String, String)} / 回收 {@link #deleteRun(String)}
-     * 摘成员；TTL 与会话同寿。<b>索引不可用或为空</b>（写失败 / 键被淘汰）⇒ 一次性回退
-     * {@code SMEMBERS + 快照} 口径，命中后回填本索引。
+     * 摘成员；TTL 与会话同寿。
      */
     public static final String SESSION_ACTIVE_PREFIX = "ai:session:active:";
 
@@ -623,23 +605,81 @@ public class RunStore {
     private final LeaseService leaseService;
 
     /**
+     * 会话槽 runs/count 的共享 Lua 校验与 TTL 对齐函数（RunStore / TerminalCommit /
+     * RedisConversationEventStore / ConversationFactStore 的脚本复用同一口径）。
+     */
+    public static final String RUN_INDEX_HELPER_LUA = """
+            local function runIndexValidate(countKey, runsKey, requireMember, runId)
+              local raw = redis.call('GET', countKey)
+              if not raw then return nil, 'count-missing' end
+              local count = tonumber(raw)
+              if not count or count ~= math.floor(count) or count < 0 then
+                return nil, 'count-invalid'
+              end
+              local zcard = redis.call('ZCARD', runsKey)
+              if zcard ~= count then return nil, 'count-zcard-mismatch' end
+              if requireMember then
+                if count <= 0 then return nil, 'count-zero-with-member' end
+                if not redis.call('ZSCORE', runsKey, runId) then
+                  return nil, 'member-missing'
+                end
+              end
+              return count
+            end
+            
+            local function runIndexExtend(key, target)
+              local pttl = redis.call('PTTL', key)
+              if pttl == -2 then return false end
+              if pttl == -1 or (pttl > 0 and target > pttl) then
+                if redis.call('PEXPIRE', key, target) ~= 1 then return false end
+              end
+              return true
+            end
+            
+            local function runIndexMaxTtl(base, keys)
+              local target = base
+              for _, key in ipairs(keys) do
+                local p = redis.call('PTTL', key)
+                if p > target then target = p end
+              end
+              return target
+            end
+            
+            local function runIndexAlignDiscovery(countKey, runsKey, count, target)
+              if count > 0 then
+                if redis.call('EXISTS', runsKey) == 0 then return false end
+                if not runIndexExtend(runsKey, target) then return false end
+              end
+              if redis.call('EXISTS', countKey) == 0 then return false end
+              if not runIndexExtend(countKey, target) then return false end
+              return true
+            end
+            """;
+
+    /**
      * fence 写：{@code fence ≤ 本次 epoch} 才写快照并把 fence 推到该 epoch（否则 0 = 拒写）。
      */
-    private static final RedisScript<Long> FENCED_SET_SCRIPT = new DefaultRedisScript<>("""
-            -- LEASE_FENCE_SET
-            -- CLAIM_GATE: KEYS[4]=会话 claim 键, ARGV[5]=期望值（- = 不校验）
-            if ARGV[5] ~= '-' and redis.call('GET', KEYS[4]) ~= ARGV[5] then
-              return 0
-            end
-            local fence = redis.call('GET', KEYS[2])
-            if fence and tonumber(fence) > tonumber(ARGV[2]) then
-              return 0
-            end
-            redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[3])
-            redis.call('SET', KEYS[2], ARGV[2], 'PX', ARGV[3])
-            redis.call('SET', KEYS[3], ARGV[4], 'PX', ARGV[3])
-            return 1
-            """, Long.class);
+    private static final RedisScript<Long> FENCED_SET_SCRIPT = new DefaultRedisScript<>(
+            RUN_INDEX_HELPER_LUA + """
+                    -- LEASE_FENCE_SET
+                    -- CLAIM_GATE: KEYS[4]=会话 claim 键, ARGV[5]=期望值（- = 不校验）
+                    if ARGV[5] ~= '-' and redis.call('GET', KEYS[4]) ~= ARGV[5] then
+                      return 0
+                    end
+                    local fence = redis.call('GET', KEYS[2])
+                    if fence and tonumber(fence) > tonumber(ARGV[2]) then
+                      return 0
+                    end
+                    local count, err = runIndexValidate(KEYS[6], KEYS[5], true, ARGV[6])
+                    if not count then return -1 end
+                    redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[3])
+                    redis.call('SET', KEYS[2], ARGV[2], 'PX', ARGV[3])
+                    redis.call('SET', KEYS[3], ARGV[4], 'PX', ARGV[3])
+                    redis.call('ZADD', KEYS[5], 'XX', tonumber(ARGV[7]), ARGV[6])
+                    local target = runIndexMaxTtl(tonumber(ARGV[3]), {KEYS[1], KEYS[3], KEYS[7], KEYS[8], KEYS[9]})
+                    if not runIndexAlignDiscovery(KEYS[6], KEYS[5], count, target) then return -2 end
+                    return 1
+                    """, Long.class);
 
     /**
      * <b>取消优先状态守卫</b>（无租约分支）：先读轻量状态键（{@code ai:runstate:}，缺失才解析快照原文），
@@ -662,31 +702,37 @@ public class RunStore {
      * @param ARGV[2] TTL（毫秒）
      * @param ARGV[3] 本次要落的状态串
      */
-    private static final RedisScript<Long> TERMINAL_SET_IF_NOT_CANCELLED_SCRIPT = new DefaultRedisScript<>("""
-            -- TERMINAL_SET_IF_NOT_CANCELLED
-            -- CLAIM_GATE: KEYS[3]=会话 claim 键, ARGV[4]=期望值（- = 不校验）
-            if ARGV[4] ~= '-' and redis.call('GET', KEYS[3]) ~= ARGV[4] then
-              return 0
-            end
-            local state = redis.call('GET', KEYS[2])
-            if state == 'CANCELLED' then
-              return 0
-            end
-            if not state then
-              local current = redis.call('GET', KEYS[1])
-              if current then
-                local ok, snapshot = pcall(cjson.decode, current)
-                -- 解不开的旧值不冒充取消态（本进程写出的快照恒为合法 JSON）：按可用性优先照常写
-                if ok and type(snapshot) == 'table'
-                    and (snapshot.status == 'CANCELLED' or snapshot.cancelled == true) then
-                  return 0
-                end
-              end
-            end
-            redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[2])
-            redis.call('SET', KEYS[2], ARGV[3], 'PX', ARGV[2])
-            return 1
-            """, Long.class);
+    private static final RedisScript<Long> TERMINAL_SET_IF_NOT_CANCELLED_SCRIPT = new DefaultRedisScript<>(
+            RUN_INDEX_HELPER_LUA + """
+                    -- TERMINAL_SET_IF_NOT_CANCELLED
+                    -- CLAIM_GATE: KEYS[3]=会话 claim 键, ARGV[4]=期望值（- = 不校验）
+                    if ARGV[4] ~= '-' and redis.call('GET', KEYS[3]) ~= ARGV[4] then
+                      return 0
+                    end
+                    local state = redis.call('GET', KEYS[2])
+                    if state == 'CANCELLED' then
+                      return 0
+                    end
+                    if not state then
+                      local current = redis.call('GET', KEYS[1])
+                      if current then
+                        local ok, snapshot = pcall(cjson.decode, current)
+                        -- 解不开的旧值不冒充取消态（本进程写出的快照恒为合法 JSON）：按可用性优先照常写
+                        if ok and type(snapshot) == 'table'
+                            and (snapshot.status == 'CANCELLED' or snapshot.cancelled == true) then
+                          return 0
+                        end
+                      end
+                    end
+                    local count, err = runIndexValidate(KEYS[5], KEYS[4], true, ARGV[5])
+                    if not count then return -1 end
+                    redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[2])
+                    redis.call('SET', KEYS[2], ARGV[3], 'PX', ARGV[2])
+                    redis.call('ZADD', KEYS[4], 'XX', tonumber(ARGV[6]), ARGV[5])
+                    local target = runIndexMaxTtl(tonumber(ARGV[2]), {KEYS[1], KEYS[2], KEYS[6], KEYS[7], KEYS[8]})
+                    if not runIndexAlignDiscovery(KEYS[5], KEYS[4], count, target) then return -2 end
+                    return 1
+                    """, Long.class);
 
     /**
      * 取消优先状态守卫（持租分支）：同一原子段内同时校验原 fence 与取消态；非取消状态都走本脚本。
@@ -696,35 +742,41 @@ public class RunStore {
      *
      * @param KEYS[1] 快照键 / {@code KEYS[2]} fence / {@code KEYS[3]} 轻量状态键
      */
-    private static final RedisScript<Long> FENCED_TERMINAL_SET_SCRIPT = new DefaultRedisScript<>("""
-            -- FENCED_TERMINAL_SET
-            -- CLAIM_GATE: KEYS[4]=会话 claim 键, ARGV[5]=期望值（- = 不校验）
-            if ARGV[5] ~= '-' and redis.call('GET', KEYS[4]) ~= ARGV[5] then
-              return 0
-            end
-            local fence = redis.call('GET', KEYS[2])
-            if fence and tonumber(fence) > tonumber(ARGV[2]) then
-              return 0
-            end
-            local state = redis.call('GET', KEYS[3])
-            if state == 'CANCELLED' then
-              return 0
-            end
-            if not state then
-              local current = redis.call('GET', KEYS[1])
-              if current then
-                local ok, snapshot = pcall(cjson.decode, current)
-                if ok and type(snapshot) == 'table'
-                    and (snapshot.status == 'CANCELLED' or snapshot.cancelled == true) then
-                  return 0
-                end
-              end
-            end
-            redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[3])
-            redis.call('SET', KEYS[2], ARGV[2], 'PX', ARGV[3])
-            redis.call('SET', KEYS[3], ARGV[4], 'PX', ARGV[3])
-            return 1
-            """, Long.class);
+    private static final RedisScript<Long> FENCED_TERMINAL_SET_SCRIPT = new DefaultRedisScript<>(
+            RUN_INDEX_HELPER_LUA + """
+                    -- FENCED_TERMINAL_SET
+                    -- CLAIM_GATE: KEYS[4]=会话 claim 键, ARGV[5]=期望值（- = 不校验）
+                    if ARGV[5] ~= '-' and redis.call('GET', KEYS[4]) ~= ARGV[5] then
+                      return 0
+                    end
+                    local fence = redis.call('GET', KEYS[2])
+                    if fence and tonumber(fence) > tonumber(ARGV[2]) then
+                      return 0
+                    end
+                    local state = redis.call('GET', KEYS[3])
+                    if state == 'CANCELLED' then
+                      return 0
+                    end
+                    if not state then
+                      local current = redis.call('GET', KEYS[1])
+                      if current then
+                        local ok, snapshot = pcall(cjson.decode, current)
+                        if ok and type(snapshot) == 'table'
+                            and (snapshot.status == 'CANCELLED' or snapshot.cancelled == true) then
+                          return 0
+                        end
+                      end
+                    end
+                    local count, err = runIndexValidate(KEYS[6], KEYS[5], true, ARGV[6])
+                    if not count then return -1 end
+                    redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[3])
+                    redis.call('SET', KEYS[2], ARGV[2], 'PX', ARGV[3])
+                    redis.call('SET', KEYS[3], ARGV[4], 'PX', ARGV[3])
+                    redis.call('ZADD', KEYS[5], 'XX', tonumber(ARGV[7]), ARGV[6])
+                    local target = runIndexMaxTtl(tonumber(ARGV[3]), {KEYS[1], KEYS[3], KEYS[7], KEYS[8], KEYS[9]})
+                    if not runIndexAlignDiscovery(KEYS[6], KEYS[5], count, target) then return -2 end
+                    return 1
+                    """, Long.class);
 
     /**
      * 挂起 context 的原子条件写：当前快照仍是 {@code SUSPENDED}、{@code runEpoch}/{@code updatedAtMs}
@@ -740,36 +792,59 @@ public class RunStore {
      * {@code ARGV[3]} 期望 updatedAtMs / {@code ARGV[4]} TTL 毫秒 /
      * {@code ARGV[5]} 原始快照 SHA-1
      */
-    private static final RedisScript<Long> CONTEXT_SET_IF_SUSPENDED_SCRIPT = new DefaultRedisScript<>("""
-            -- RUN_CONTEXT_CAS_IF_SUSPENDED
-            local raw = redis.call('GET', KEYS[1])
-            if not raw then
-              return 0
-            end
-            if redis.sha1hex(raw) ~= ARGV[5] then
-              return 0
-            end
-            local state = redis.call('GET', KEYS[2])
-            if state == 'CANCELLED' then
-              return 0
-            end
-            local ok, snapshot = pcall(cjson.decode, raw)
-            if not ok or type(snapshot) ~= 'table' then
-              return 0
-            end
-            if snapshot.status ~= 'SUSPENDED' then
-              return 0
-            end
-            if tonumber(snapshot.runEpoch) ~= tonumber(ARGV[2]) then
-              return 0
-            end
-            if tonumber(snapshot.updatedAtMs) ~= tonumber(ARGV[3]) then
-              return 0
-            end
-            redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[4])
-            redis.call('SET', KEYS[2], 'SUSPENDED', 'PX', ARGV[4])
-            return 1
-            """, Long.class);
+    private static final RedisScript<Long> CONTEXT_SET_IF_SUSPENDED_SCRIPT = new DefaultRedisScript<>(
+            RUN_INDEX_HELPER_LUA + """
+                    -- RUN_CONTEXT_CAS_IF_SUSPENDED
+                    local raw = redis.call('GET', KEYS[1])
+                    if not raw then
+                      return 0
+                    end
+                    if redis.sha1hex(raw) ~= ARGV[5] then
+                      return 0
+                    end
+                    local state = redis.call('GET', KEYS[2])
+                    if state == 'CANCELLED' then
+                      return 0
+                    end
+                    local ok, snapshot = pcall(cjson.decode, raw)
+                    if not ok or type(snapshot) ~= 'table' then
+                      return 0
+                    end
+                    if snapshot.status ~= 'SUSPENDED' then
+                      return 0
+                    end
+                    if tonumber(snapshot.runEpoch) ~= tonumber(ARGV[2]) then
+                      return 0
+                    end
+                    if tonumber(snapshot.updatedAtMs) ~= tonumber(ARGV[3]) then
+                      return 0
+                    end
+                    local count, err = runIndexValidate(KEYS[4], KEYS[3], true, ARGV[6])
+                    if not count then return -1 end
+                    redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[4])
+                    redis.call('SET', KEYS[2], 'SUSPENDED', 'PX', ARGV[4])
+                    redis.call('ZADD', KEYS[3], 'XX', tonumber(ARGV[7]), ARGV[6])
+                    local target = runIndexMaxTtl(tonumber(ARGV[4]), {KEYS[1], KEYS[2], KEYS[5], KEYS[6], KEYS[7]})
+                    if not runIndexAlignDiscovery(KEYS[4], KEYS[3], count, target) then return -2 end
+                    return 1
+                    """, Long.class);
+
+    /**
+     * CANCELLED 自己的写（无租约、无守卫分支）：状态键、快照与 runs/count 簿记同拍原子完成。
+     * KEYS: run, state, runs, run-count, ack, attempt, receipt；ARGV: json, state, ttl, runId, score。
+     */
+    private static final RedisScript<Long> RUN_CANCEL_WRITE_SCRIPT = new DefaultRedisScript<>(
+            RUN_INDEX_HELPER_LUA + """
+                    -- RUN_CANCEL_WRITE
+                    local count, err = runIndexValidate(KEYS[4], KEYS[3], true, ARGV[4])
+                    if not count then return -1 end
+                    redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[3])
+                    redis.call('SET', KEYS[2], ARGV[2], 'PX', ARGV[3])
+                    redis.call('ZADD', KEYS[3], 'XX', tonumber(ARGV[5]), ARGV[4])
+                    local target = runIndexMaxTtl(tonumber(ARGV[3]), {KEYS[1], KEYS[2], KEYS[5], KEYS[6], KEYS[7]})
+                    if not runIndexAlignDiscovery(KEYS[4], KEYS[3], count, target) then return -2 end
+                    return 1
+                    """, Long.class);
 
     /**
      * <b>仅当快照不存在时创建</b>（无租约分支）：恢复路径的条件写口。
@@ -784,47 +859,83 @@ public class RunStore {
      * @param ARGV[1] 快照 JSON / {@code ARGV[2]} TTL / {@code ARGV[3]} 状态串 /
      * {@code ARGV[4]} 期望 claim（{@code -} = 不校验）
      */
-    private static final RedisScript<Long> CREATE_IF_ABSENT_SCRIPT = new DefaultRedisScript<>("""
-            -- RUN_CREATE_IF_ABSENT
-            -- CLAIM_GATE: KEYS[3]=会话 claim 键, ARGV[4]=期望值（- = 不校验）
-            if ARGV[4] ~= '-' and redis.call('GET', KEYS[3]) ~= ARGV[4] then
-              return 0
-            end
-            if redis.call('EXISTS', KEYS[1]) == 1 then
-              return 0
-            end
-            redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[2])
-            redis.call('SET', KEYS[2], ARGV[3], 'PX', ARGV[2])
-            return 1
-            """, Long.class);
+    private static final RedisScript<Long> CREATE_IF_ABSENT_SCRIPT = new DefaultRedisScript<>(
+            RUN_INDEX_HELPER_LUA + """
+                    -- RUN_CREATE_IF_ABSENT
+                    -- CLAIM_GATE: KEYS[3]=会话 claim 键, ARGV[4]=期望值（- = 不校验）
+                    if ARGV[4] ~= '-' and redis.call('GET', KEYS[3]) ~= ARGV[4] then
+                      return 0
+                    end
+                    if redis.call('EXISTS', KEYS[1]) == 1 then
+                      return 0
+                    end
+                    local countRaw = redis.call('GET', KEYS[5])
+                    local count
+                    if countRaw then
+                      count = tonumber(countRaw)
+                      if not count or count ~= math.floor(count) or count < 0 then return -15 end
+                    else
+                      if redis.call('ZCARD', KEYS[4]) ~= 0 then return -15 end
+                      count = 0
+                    end
+                    local score = tonumber(ARGV[6])
+                    if not score then return -15 end
+                    redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[2])
+                    redis.call('SET', KEYS[2], ARGV[3], 'PX', ARGV[2])
+                    redis.call('ZADD', KEYS[4], score, ARGV[5])
+                    local nextCount = redis.call('INCR', KEYS[5])
+                    if nextCount ~= count + 1 then return -15 end
+                    local target = runIndexMaxTtl(tonumber(ARGV[2]), {KEYS[1], KEYS[2], KEYS[6], KEYS[7], KEYS[8]})
+                    if not runIndexAlignDiscovery(KEYS[5], KEYS[4], nextCount, target) then return -15 end
+                    return 1
+                    """, Long.class);
 
     /**
      * 持租分支的<b>仅当不存在时创建</b>：同一原子段内先判存在性，再判 fence（陈旧 epoch 不建），
      * 创建成功才把 fence 推到本次 epoch —— fencing 语义与 {@link #FENCED_SET_SCRIPT} 一致。
      *
      * @param KEYS[1] 快照键 / {@code KEYS[2]} fence / {@code KEYS[3]} 轻量状态键 /
-     * {@code KEYS[4]} 会话 claim 键
+     * {@code KEYS[4]} 会话 claim 键 / {@code KEYS[5]} runs / {@code KEYS[6]} run-count /
+     * {@code KEYS[7..9]} ack/terminalAttempt/terminalReceipt
      * @param ARGV[1] 快照 JSON / {@code ARGV[2]} epoch / {@code ARGV[3]} TTL /
-     * {@code ARGV[4]} 状态串 / {@code ARGV[5]} 期望 claim（{@code -} = 不校验）
+     * {@code ARGV[4]} 状态串 / {@code ARGV[5]} 期望 claim（{@code -} = 不校验）/
+     * {@code ARGV[6]} runId / {@code ARGV[7]} score
      */
-    private static final RedisScript<Long> FENCED_CREATE_IF_ABSENT_SCRIPT = new DefaultRedisScript<>("""
-            -- RUN_FENCED_CREATE_IF_ABSENT
-            -- CLAIM_GATE: KEYS[4]=会话 claim 键, ARGV[5]=期望值（- = 不校验）
-            if ARGV[5] ~= '-' and redis.call('GET', KEYS[4]) ~= ARGV[5] then
-              return 0
-            end
-            if redis.call('EXISTS', KEYS[1]) == 1 then
-              return 0
-            end
-            local fence = redis.call('GET', KEYS[2])
-            if fence and tonumber(fence) > tonumber(ARGV[2]) then
-              return 0
-            end
-            redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[3])
-            redis.call('SET', KEYS[2], ARGV[2], 'PX', ARGV[3])
-            redis.call('SET', KEYS[3], ARGV[4], 'PX', ARGV[3])
-            return 1
-            """, Long.class);
+    private static final RedisScript<Long> FENCED_CREATE_IF_ABSENT_SCRIPT = new DefaultRedisScript<>(
+            RUN_INDEX_HELPER_LUA + """
+                    -- RUN_FENCED_CREATE_IF_ABSENT
+                    -- CLAIM_GATE: KEYS[4]=会话 claim 键, ARGV[5]=期望值（- = 不校验）
+                    if ARGV[5] ~= '-' and redis.call('GET', KEYS[4]) ~= ARGV[5] then
+                      return 0
+                    end
+                    if redis.call('EXISTS', KEYS[1]) == 1 then
+                      return 0
+                    end
+                    local fence = redis.call('GET', KEYS[2])
+                    if fence and tonumber(fence) > tonumber(ARGV[2]) then
+                      return 0
+                    end
+                    local countRaw = redis.call('GET', KEYS[6])
+                    local count
+                    if countRaw then
+                      count = tonumber(countRaw)
+                      if not count or count ~= math.floor(count) or count < 0 then return -15 end
+                    else
+                      if redis.call('ZCARD', KEYS[5]) ~= 0 then return -15 end
+                      count = 0
+                    end
+                    local score = tonumber(ARGV[7])
+                    if not score then return -15 end
+                    redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[3])
+                    redis.call('SET', KEYS[2], ARGV[2], 'PX', ARGV[3])
+                    redis.call('SET', KEYS[3], ARGV[4], 'PX', ARGV[3])
+                    redis.call('ZADD', KEYS[5], score, ARGV[6])
+                    local nextCount = redis.call('INCR', KEYS[6])
+                    if nextCount ~= count + 1 then return -15 end
+                    local target = runIndexMaxTtl(tonumber(ARGV[3]), {KEYS[1], KEYS[2], KEYS[3], KEYS[7], KEYS[8], KEYS[9]})
+                    if not runIndexAlignDiscovery(KEYS[6], KEYS[5], nextCount, target) then return -15 end
+                    return 1
+                    """, Long.class);
 
     private static final RedisScript<List> DECIDE_PENDING_SCRIPT = new DefaultRedisScript<>("""
             -- DECIDE_PENDING: decided guard 与完整 pending 同槽原子写
@@ -837,9 +948,9 @@ public class RunStore {
             if not raw then return {0, '', 'MISSING'} end
             local ok, obj = pcall(cjson.decode, raw)
             if not ok or type(obj) ~= 'table' then return {0, '', 'BAD_PENDING'} end
-            if obj['status'] ~= 'PENDING' then return {0, '', 'CONFLICT_STATUS'} end
-            local requested = ARGV[3]:match('^([^|]+)') or ''
             local prev = redis.call('HGET', KEYS[2], field)
+            if obj['status'] ~= 'PENDING' then return {0, prev or '', 'CONFLICT_STATUS'} end
+            local requested = ARGV[3]:match('^([^|]+)') or ''
             local repair = ARGV[5] ~= '' and prev == ARGV[5] and requested == (prev:match('^([^|]+)') or '')
             if prev and not repair then return {0, prev, 'CONFLICT_DECIDED'} end
             if not prev and ARGV[5] ~= '' then return {0, '', 'CONFLICT_DECIDED'} end
@@ -1507,37 +1618,181 @@ public class RunStore {
             """, Long.class);
 
     /**
-     * 会话→run 索引的<b>单键原子登记</b>：SADD 与 PEXPIRE 在同一个脚本步里完成。
-     *
-     * <p>为什么必须原子：session→runs 负责 purge 的终态轮发现，并与 session:active、gate/current
-     * 共同构成候选面（无全局 {@code ai:runs} 回退）。
-     * 拆成 {@code SADD → EXPIRE} 时，进程在两步之间死掉会留下<b>无 TTL 的索引</b>；
-     * 反过来先 EXPIRE 后 SADD 则可能"TTL 已设、成员未落"。同一步写入让"有成员就有 TTL"始终成立。
-     *
-     * <p>只是单键脚本（{@code ai:session:runs:<sid>} 不带 hash tag）：Cluster 下仍落在
-     * 同一个 slot，不需要 {@code CROSSSLOT} 处理。
-     *
-     * @param KEYS[1] {@code ai:session:runs:<sessionId>}
-     * @param ARGV[1] runId
-     * @param ARGV[2] TTL（毫秒，{@code app.ai.session-ttl}）
-     * @return 1 = 已登记
+     * 会话槽 runs 的跨调用游标页（倒序 score/runId）。
+     * KEYS: runs, run-count, purge-scan-cursor, meta。
+     * ARGV: purpose, expectedHeadVersion(空=以当前 meta.version 为准), limit。
      */
-    private static final RedisScript<Long> SESSION_RUNS_REGISTER_SCRIPT = new DefaultRedisScript<>("""
-            -- SESSION_RUNS_REGISTER
-            redis.call('SADD', KEYS[1], ARGV[1])
-            redis.call('PEXPIRE', KEYS[1], ARGV[2])
-            return 1
-            """, Long.class);
+    private static final RedisScript<List> RUN_INDEX_PAGE_SCRIPT = new DefaultRedisScript<>(
+            RUN_INDEX_HELPER_LUA + """
+                    -- RUN_INDEX_PAGE
+                    local count, err = runIndexValidate(KEYS[2], KEYS[1], false, '')
+                    if not count then
+                      redis.call('DEL', KEYS[3])
+                      return {-1, err}
+                    end
+                    local metaVersion = tonumber(redis.call('HGET', KEYS[4], 'version')) or 0
+                    if ARGV[2] ~= '' then
+                      local expected = tonumber(ARGV[2])
+                      if not expected or expected ~= metaVersion then
+                        redis.call('DEL', KEYS[3])
+                        return {-2, 'head-version-changed'}
+                      end
+                    end
+                    local limit = tonumber(ARGV[3])
+                    if not limit or limit < 1 or limit ~= math.floor(limit) then
+                      redis.call('DEL', KEYS[3])
+                      return {-3, 'invalid-limit'}
+                    end
+                    if limit > 100 then limit = 100 end
+                    local start = 0
+                    local cursorRaw = redis.call('HMGET', KEYS[3], 'purpose', 'score', 'runId', 'headVersion', 'expectedCount')
+                    local cPurpose = cursorRaw[1]
+                    if cPurpose and cPurpose ~= '' then
+                      if cPurpose == ARGV[1] then
+                        local cScore = tonumber(cursorRaw[2])
+                        local cRunId = cursorRaw[3]
+                        local cHead = tonumber(cursorRaw[4])
+                        local cCount = tonumber(cursorRaw[5])
+                        if not cScore or not cRunId or cRunId == '' or not cHead or not cCount
+                           or cHead ~= metaVersion or cCount ~= count then
+                          redis.call('DEL', KEYS[3])
+                          return {-4, 'cursor-invalid'}
+                        end
+                        local currentScore = redis.call('ZSCORE', KEYS[1], cRunId)
+                        if not currentScore or tonumber(currentScore) ~= cScore then
+                          redis.call('DEL', KEYS[3])
+                          return {-5, 'cursor-member-changed'}
+                        end
+                        local rank = redis.call('ZREVRANK', KEYS[1], cRunId)
+                        if not rank then
+                          redis.call('DEL', KEYS[3])
+                          return {-5, 'cursor-rank-missing'}
+                        end
+                        start = rank + 1
+                      else
+                        redis.call('DEL', KEYS[3])
+                      end
+                    end
+                    local rawPage = {}
+                    if start < count then
+                      rawPage = redis.call('ZREVRANGE', KEYS[1], start, start + limit - 1, 'WITHSCORES')
+                    end
+                    local processed = #rawPage / 2
+                    local nextRank = start + processed
+                    local exhausted = 0
+                    if nextRank >= count then
+                      exhausted = 1
+                      redis.call('DEL', KEYS[3])
+                    else
+                      local lastMember = rawPage[#rawPage - 1]
+                      local lastScore = rawPage[#rawPage]
+                      if not lastMember or lastMember == '' then
+                        redis.call('DEL', KEYS[3])
+                        return {-6, 'invalid-member'}
+                      end
+                      redis.call('HSET', KEYS[3], 'purpose', ARGV[1], 'score', lastScore, 'runId', lastMember,
+                        'headVersion', tostring(metaVersion), 'expectedCount', tostring(count))
+                      redis.call('PEXPIRE', KEYS[3], 300000)
+                    end
+                    return {0, tostring(count), exhausted, rawPage}
+                    """, List.class);
 
     /**
-     * 只有 runId 仍是会话索引成员才续期，不 SADD，也不为无关 run 续期。
+     * 无游标的当前阶段首页（删除/复核用，每次重读最新页）。
+     * KEYS: runs, run-count；ARGV: limit。
      */
-    private static final RedisScript<Long> SESSION_RUNS_RENEW_SCRIPT = new DefaultRedisScript<>("""
-            if redis.call('SISMEMBER', KEYS[1], ARGV[1]) == 1 then
-                return redis.call('PEXPIRE', KEYS[1], ARGV[2])
-            end
-            return 0
-            """, Long.class);
+    private static final RedisScript<List> RUN_INDEX_HEAD_PAGE_SCRIPT = new DefaultRedisScript<>(
+            RUN_INDEX_HELPER_LUA + """
+                    -- RUN_INDEX_HEAD_PAGE
+                    local count, err = runIndexValidate(KEYS[2], KEYS[1], false, '')
+                    if not count then return {-1, err} end
+                    local limit = tonumber(ARGV[1])
+                    if not limit or limit < 1 or limit ~= math.floor(limit) then return {-2, 'invalid-limit'} end
+                    if limit > 100 then limit = 100 end
+                    local rawPage = {}
+                    if count > 0 then
+                      rawPage = redis.call('ZREVRANGE', KEYS[1], 0, limit - 1, 'WITHSCORES')
+                    end
+                    return {0, tostring(count), rawPage}
+                    """, List.class);
+
+    /**
+     * count/ZCARD 同拍校验；KEYS: runs, run-count。
+     */
+    private static final RedisScript<List> RUN_INDEX_TOTALS_SCRIPT = new DefaultRedisScript<>(
+            RUN_INDEX_HELPER_LUA + """
+                    -- RUN_INDEX_TOTALS
+                    local count, err = runIndexValidate(KEYS[2], KEYS[1], false, '')
+                    if not count then return {-1, err} end
+                    return {0, tostring(count)}
+                    """, List.class);
+
+    /**
+     * 普通保存/创建后联动：只更新既有 member 的 score 与 discovery TTL，不改变 count。
+     * KEYS: runs, run-count, run, run-state, ack, terminalAttempt, terminalReceipt。
+     * ARGV: runId, score, requestedTtl。
+     */
+    private static final RedisScript<Long> SESSION_RUNS_TOUCH_SCRIPT = new DefaultRedisScript<>(
+            RUN_INDEX_HELPER_LUA + """
+                    -- SESSION_SLOT_RUNS_TOUCH
+                    local count, err = runIndexValidate(KEYS[2], KEYS[1], true, ARGV[1])
+                    if not count then return -1 end
+                    local score = tonumber(ARGV[2])
+                    if not score then return -2 end
+                    redis.call('ZADD', KEYS[1], 'XX', score, ARGV[1])
+                    local ttl = tonumber(ARGV[3])
+                    if not ttl or ttl <= 0 then return -3 end
+                    local target = runIndexMaxTtl(ttl, {KEYS[3], KEYS[4], KEYS[5], KEYS[6], KEYS[7]})
+                    if not runIndexAlignDiscovery(KEYS[2], KEYS[1], count, target) then return -4 end
+                    return 1
+                    """, Long.class);
+
+    /**
+     * 原子删除一轮并 ZREM/DECR：先校验 count>0 与成员一致，重复删除不再 DECR。
+     * KEYS: run-count, runs, run, run-state, ...其余本轮键。
+     * ARGV: runId。
+     */
+    private static final RedisScript<List> DELETE_RUN_SCRIPT = new DefaultRedisScript<>(
+            RUN_INDEX_HELPER_LUA + """
+                    -- RUN_DELETE
+                    local count, err = runIndexValidate(KEYS[1], KEYS[2], false, '')
+                    if not count then return {-1, err} end
+                    local memberScore = redis.call('ZSCORE', KEYS[2], ARGV[1])
+                    if memberScore and count <= 0 then return {-2, 'count-zero-with-member'} end
+                    for i = 3, #KEYS do redis.call('DEL', KEYS[i]) end
+                    for i = 3, #KEYS do
+                      if redis.call('EXISTS', KEYS[i]) == 1 then return {-5, 'residual-key'} end
+                    end
+                    local removed = 0
+                    if memberScore then
+                      local zrem = redis.call('ZREM', KEYS[2], ARGV[1])
+                      if zrem ~= 1 then return {-3, 'zrem-failed'} end
+                      count = redis.call('DECR', KEYS[1])
+                      if count < 0 then return {-4, 'negative-count'} end
+                      removed = 1
+                    end
+                    if redis.call('ZCARD', KEYS[2]) ~= count then return {-6, 'count-zcard-mismatch-after'} end
+                    return {0, removed, count}
+                    """, List.class);
+
+    /**
+     * 把 count 与尚存 runs 的 TTL 对齐到 guard 清理窗口（PTTL/GT）。
+     * KEYS: guard, run-count, runs。
+     */
+    private static final RedisScript<List> RUN_INDEX_GUARD_ALIGN_SCRIPT = new DefaultRedisScript<>(
+            RUN_INDEX_HELPER_LUA + """
+                    -- RUN_INDEX_GUARD_ALIGN
+                    if redis.call('EXISTS', KEYS[1]) == 0 then return {-1, 'guard-missing'} end
+                    local guardPttl = redis.call('PTTL', KEYS[1])
+                    if not guardPttl or guardPttl <= 0 then return {-2, 'guard-ttl-invalid'} end
+                    local count, err = runIndexValidate(KEYS[2], KEYS[3], false, '')
+                    if not count then return {-3, err} end
+                    if count > 0 then
+                      if not runIndexExtend(KEYS[3], guardPttl) then return {-4, 'runs-ttl-failed'} end
+                    end
+                    if not runIndexExtend(KEYS[2], guardPttl) then return {-4, 'count-ttl-failed'} end
+                    return {0}
+                    """, List.class);
 
     /**
      * 轻量状态键的<b>值匹配删除</b>（取消写失败时的回滚）：只有现值仍等于本次写入的状态才删。
@@ -1611,6 +1866,75 @@ public class RunStore {
             end
             return table.concat(results, ',')
             """, String.class);
+
+    /**
+     * 同槽但逐键 TTL 不同的续期批：{@code ARGV[1]} 为逗号分隔的每键毫秒 TTL（与 KEYS 一一对应）。
+     */
+    private static final RedisScript<String> RENEW_SAME_SLOT_PER_KEY_SCRIPT = new DefaultRedisScript<>("""
+            -- RENEW_SAME_SLOT_PER_KEY
+            local ttls = {}
+            for item in string.gmatch(ARGV[1], '[^,]+') do
+              ttls[#ttls + 1] = item
+            end
+            if #ttls ~= #KEYS then return '' end
+            local results = {}
+            for i = 1, #KEYS do
+              local res = redis.pcall('PEXPIRE', KEYS[i], ttls[i])
+              if type(res) == 'table' and res.err then
+                results[i] = '-1'
+              else
+                results[i] = tostring(res)
+              end
+            end
+            return table.concat(results, ',')
+            """, String.class);
+
+    /**
+     * 真实用户活动续期 active run 记录的同槽原子脚本：复核 meta.activeRunId、run.runId/sessionId、
+     * run/runState 非终态后才按 deadline+5min 目标 TTL 做 GT 续期。终态竞态（返回 2）不得改写冻结 TTL。
+     * KEYS: meta, run, runState；ARGV: runId, nowMs, conversationId, runDeadlineMs, graceMs。
+     * 返回 {code, targetTtl}；code=0 成功（targetTtl<=0 表示已过 deadline 不延长），code=2 终态竞态跳过，
+     * 其余负数为失败关闭错误码。
+     */
+    private static final RedisScript<List> ACTIVE_RUN_ACTIVITY_RENEW_SCRIPT = new DefaultRedisScript<>("""
+            -- ACTIVE_RUN_ACTIVITY_RENEW
+            local active = redis.call('HGET', KEYS[1], 'activeRunId') or ''
+            if active ~= ARGV[1] then return {-1, 0} end
+            local runRaw = redis.call('GET', KEYS[2])
+            if not runRaw then return {-2, 0} end
+            local okRun, run = pcall(cjson.decode, runRaw)
+            if not okRun or type(run) ~= 'table' then return {-3, 0} end
+            if tostring(run.runId or '') ~= ARGV[1] or tostring(run.sessionId or '') ~= ARGV[3] then
+              return {-4, 0}
+            end
+            local status = tostring(run.status or '')
+            local rs = redis.call('GET', KEYS[3])
+            if status == 'DONE' or status == 'FAILED' or status == 'CANCELLED' or status == 'EXPIRED'
+               or run.cancelled == true
+               or rs == 'DONE' or rs == 'FAILED' or rs == 'CANCELLED' or rs == 'EXPIRED' then
+              return {2, 0}
+            end
+            if status ~= 'RUNNING' and status ~= 'SUSPENDED' then return {-5, 0} end
+            local created = tonumber(run.createdAtMs)
+            if not created or created <= 0 then return {-6, 0} end
+            local now = tonumber(ARGV[2])
+            if not now or now <= 0 then return {-7, 0} end
+            local target = created + tonumber(ARGV[4]) + tonumber(ARGV[5]) - now
+            if target <= 0 then return {0, 0} end
+            local pttlRun = redis.call('PTTL', KEYS[2])
+            local pttlState = redis.call('PTTL', KEYS[3])
+            if pttlRun == -2 or pttlState == -2 then return {-8, 0} end
+            if pttlRun == -1 or pttlState == -1 then return {-9, 0} end
+            if pttlRun < target then
+              local res = redis.pcall('PEXPIRE', KEYS[2], target)
+              if type(res) == 'table' and res.err then return {-10, 0} end
+            end
+            if pttlState < target then
+              local res = redis.pcall('PEXPIRE', KEYS[3], target)
+              if type(res) == 'table' and res.err then return {-11, 0} end
+            end
+            return {0, target}
+            """, List.class);
 
     /**
      * 认领结论；{@code CANCELLED} 与失败/他实例认领分开，供调用方走取消收尾。
@@ -2104,12 +2428,13 @@ public class RunStore {
             snapshot.setRunEpoch(epoch);
         }
         String json = snapshotJson(snapshot);
-        Duration ttl = ttlFor(runId);
+        Duration ttl = runRecordTtl(snapshot);
         String state = stateOf(snapshot);
         // 条件创建同样预留创建节点的节流位：afterSnapshotWrite 的 RUNNING 节流拍据此跳过，
         // 由下面的创建节点补写统一执行（避免同一笔写两次）。
         primeRunIndexRepair(snapshot, runId);
-        Long created = executeCreateIfAbsent(runId, json, ttl, state, epoch, effectiveClaim);
+        Long created = executeCreateIfAbsent(runId, json, ttl, state, epoch, effectiveClaim,
+                snapshot.getCreatedAtMs() > 0L ? snapshot.getCreatedAtMs() : snapshot.getUpdatedAtMs());
         if (created == null) {
             // 生产脚本恒回 0/1；null 只可能来自"脚本没被执行"（替身未建模）。条件语义此时不可判定 ⇒
             // 按未创建处理：调用方改读并发那一份，读不到就失败关闭（绝不退回无条件写）。
@@ -2124,27 +2449,51 @@ public class RunStore {
             // 写入更新，或由 Sweeper 按权威快照安全 defer/清理。
             return false;
         }
-        afterSnapshotWrite(snapshot, runId);
-        // 恢复路径同样要出现在 restart 的发现面里：挂起/终态已由 afterSnapshotWrite 直接补过，
-        // 这里只补它没覆盖的状态（RUNNING 的节流拍已被 prime 跳过，避免同一笔写两次 SADD）。
-        if (!isRepairRunIndexStatus(snapshot)) {
-            addRunIndexBestEffort(snapshot, runId);
+        try {
+            afterSnapshotWrite(snapshot, runId);
+            // 恢复路径同样要出现在 restart 的发现面里：挂起/终态已由 afterSnapshotWrite 直接补过，
+            // 这里只补它没覆盖的状态（RUNNING 的节流拍已被 prime 跳过，避免同一笔写两次 SADD）。
+            if (!isRepairRunIndexStatus(snapshot)) {
+                addRunIndexBestEffort(snapshot, runId);
+            }
+        } catch (RuntimeException ex) {
+            compensateFailedCreate(snapshot, runId, ex);
+            throw ex;
         }
         return true;
     }
 
     private Long executeCreateIfAbsent(String runId, String json, Duration ttl, String state, long epoch,
-                                       ClaimToken effectiveClaim) {
+                                       ClaimToken effectiveClaim, long score) {
+        String conversationId = RunIds.conversationIdOf(runId);
+        String ackKey = RedisConversationEventStore.ackKey(conversationId, runId);
+        String attemptKey = RedisConversationEventStore.terminalAttemptKey(conversationId, runId);
+        String receiptKey = RedisConversationEventStore.terminalReceiptKey(conversationId, runId);
         try {
-            return epoch > 0L
+            Long result = epoch > 0L
                     ? this.redis.execute(FENCED_CREATE_IF_ABSENT_SCRIPT,
-                    List.of(runKey(runId), fenceKey(runId), runStateKey(runId), claimKeyForRun(runId)), json,
-                    String.valueOf(epoch), String.valueOf(ttl.toMillis()), state, claimExpected(effectiveClaim))
+                    List.of(runKey(runId), fenceKey(runId), runStateKey(runId), claimKeyForRun(runId),
+                            ConversationFactStore.runsKey(conversationId),
+                            ConversationFactStore.runCountKey(conversationId),
+                            ackKey, attemptKey, receiptKey), json,
+                    String.valueOf(epoch), String.valueOf(ttl.toMillis()), state, claimExpected(effectiveClaim),
+                    runId, String.valueOf(score))
                     : this.redis.execute(CREATE_IF_ABSENT_SCRIPT,
-                    List.of(runKey(runId), runStateKey(runId), claimKeyForRun(runId)), json,
-                    String.valueOf(ttl.toMillis()), state, claimExpected(effectiveClaim));
+                    List.of(runKey(runId), runStateKey(runId), claimKeyForRun(runId),
+                            ConversationFactStore.runsKey(conversationId),
+                            ConversationFactStore.runCountKey(conversationId),
+                            ackKey, attemptKey, receiptKey), json,
+                    String.valueOf(ttl.toMillis()), state, claimExpected(effectiveClaim),
+                    runId, String.valueOf(score));
+            if (result != null && result == -15L) {
+                throw new AiStateUnavailableException("Run index bookkeeping failed runId=" + runId);
+            }
+            return result;
+        } catch (AiStateUnavailableException ex) {
+            throw ex;
         } catch (Exception ex) {
-            throw new AiStateUnavailableException("Failed to write run snapshot " + runId, ex);
+            throw new AiStateUnavailableException("Failed to register session->run index and write run snapshot "
+                    + runId, ex);
         }
     }
 
@@ -2217,7 +2566,8 @@ public class RunStore {
                 return false;
             }
             String json = contextUpdatedJson(stored, context, runId);
-            if (!isContextCasWritten(runId, json, raw, expectedEpoch, expectedUpdatedAtMs)) {
+            if (!isContextCasWritten(runId, json, raw, expectedEpoch, expectedUpdatedAtMs,
+                    runIndexScore(snapshot))) {
                 return false;
             }
             afterSnapshotWrite(snapshot, runId);
@@ -2265,15 +2615,24 @@ public class RunStore {
     }
 
     private boolean isContextCasWritten(String runId, String json, String raw, long expectedEpoch,
-                                        long expectedUpdatedAtMs) {
+                                        long expectedUpdatedAtMs, long score) {
         Long written;
+        String conversationId = RunIds.conversationIdOf(runId);
         try {
             written = this.redis.execute(CONTEXT_SET_IF_SUSPENDED_SCRIPT,
-                    List.of(runKey(runId), runStateKey(runId)),
+                    List.of(runKey(runId), runStateKey(runId),
+                            ConversationFactStore.runsKey(conversationId),
+                            ConversationFactStore.runCountKey(conversationId),
+                            RedisConversationEventStore.ackKey(conversationId, runId),
+                            RedisConversationEventStore.terminalAttemptKey(conversationId, runId),
+                            RedisConversationEventStore.terminalReceiptKey(conversationId, runId)),
                     json, String.valueOf(expectedEpoch), String.valueOf(expectedUpdatedAtMs),
-                    String.valueOf(ttlFor(runId).toMillis()), sha1Hex(raw));
+                    String.valueOf(ttlFor(runId).toMillis()), sha1Hex(raw), runId, String.valueOf(score));
         } catch (Exception ex) {
             throw new AiStateUnavailableException("Failed to write suspended context " + runId, ex);
+        }
+        if (written != null && written < 0L) {
+            throw new AiStateUnavailableException("Run index bookkeeping failed during context write runId=" + runId);
         }
         return written != null && written > 0L;
     }
@@ -2398,17 +2757,16 @@ public class RunStore {
         warnIfFenceIsAhead(runId);
         try {
             if (guardedStatus) {
-                if (!isTerminalSetIfNotCancelled(runId, json, state, effectiveClaim)) {
+                if (!isTerminalSetIfNotCancelled(runId, json, state, effectiveClaim, runRecordTtl(snapshot),
+                        runIndexScore(snapshot))) {
                     log.warn("{} refused snapshot write runId={} (snapshot already "
                             + "cancelled: not overwriting CANCELLED, no index/lease change)", snapshot.getStatus(), runId);
                     return false;
                 }
             } else {
-                // CANCELLED 自己的写：先落轻量状态键、再落快照。
-                // 顺序刻意是"状态键在前"：若快照写失败而状态键已写，残留的是 CANCELLED ——
-                // 守卫会继续拒绝所有非取消写（安全方向）；反过来（快照 CANCELLED、状态键还是旧
-                // 的非取消值）会让后续写把取消翻案。快照失败时回滚状态键，异常照旧上抛。
-                writeCancelStateThenSnapshot(runId, json, state);
+                // CANCELLED 自己的写：状态键、快照与 runs/count 簿记同一原子脚本完成。
+                writeCancelStateThenSnapshot(runId, json, state, runRecordTtl(snapshot),
+                        runIndexScore(snapshot));
             }
         } catch (Exception ex) {
             throw new AiStateUnavailableException("Failed to write run snapshot " + runId, ex);
@@ -2418,8 +2776,10 @@ public class RunStore {
 
     private boolean persistFenced(String runId, RunSnapshot snapshot, boolean guardedStatus, String json, long epoch,
                                   String state, ClaimToken claim) {
-        boolean written = guardedStatus ? isFencedTerminalSet(runId, json, epoch, state, claim)
-                : isFencedSet(runId, json, epoch, state, claim);
+        Duration ttl = runRecordTtl(snapshot);
+        long score = runIndexScore(snapshot);
+        boolean written = guardedStatus ? isFencedTerminalSet(runId, json, epoch, state, claim, ttl, score)
+                : isFencedSet(runId, json, epoch, state, claim, ttl, score);
         if (written) {
             return true;
         }
@@ -2445,8 +2805,9 @@ public class RunStore {
      * session → current 轮索引、会话→run 索引原子登记/续期；终态清 current 索引并释放续跑租约。
      *
      * <p>刻意抽出来而不是两处各写一遍：这些联动是"快照落库后该发生什么"的单一事实源。
-     * 会话→run 索引<b>幂等补写</b>：首轮漏写、{@code createIfAbsent} 恢复出来的轮、后续任意一次 save
-     * 都能自愈（best-effort：快照已经落库，索引失败不能反过来让写快照失败）。
+     * 会话→run 索引是 purge 的终态轮唯一发现面：登记失败严格失败关闭（异常或非 1 返回均抛
+     * {@link AiStateUnavailableException}），create 路径补偿本轮已写状态，非 create 路径向上报错、
+     * 由后续重试自愈。
      *
      * <p><b>全局 {@code ai:runs} 的补写口径</b>（性能专项 + 自愈）：{@code SUSPENDED} 与终态属低频
      * 状态写，这里直接补；{@code RUNNING} 不在每次 save 时写，而是走
@@ -2466,10 +2827,7 @@ public class RunStore {
         }
         String sessionId = snapshot.getSessionId();
         if (StringUtils.isNotBlank(sessionId)) {
-            // session→runs 负责 purge 的终态轮发现，与 session:active、gate/current 共同构成候选面；
-            // 这里用同一原子脚本补登记 + 续期，覆盖"首轮 SADD 漏写 / createIfAbsent 恢复 / 后续 save"三种自愈入口。
-            registerSessionRunIndexBestEffort(sessionId, snapshot.getTenantId(), snapshot.getUserId(), runId,
-                    ttlFor(runId));
+            registerSessionRunIndex(snapshot, sessionId, runId, ttlFor(runId));
         }
         if (isRepairRunIndexStatus(snapshot)) {
             // 低频状态写（挂起 / 终态）顺手补恢复发现面：失败只 WARN，下一次低频写或创建节点会再补。
@@ -2478,6 +2836,37 @@ public class RunStore {
             // RUNNING 的热路径：按 run 节流（默认 60s）补一次，覆盖"create 的 SADD 失败后一直 RUNNING
             // 直到崩溃"的自愈缺口，同时不退回"每次 save 都 SADD"。
             repairRunIndexThrottled(snapshot, runId);
+        }
+    }
+
+    /**
+     * create 路径在快照与联动已写后失败时的补偿：清除本轮 session→current，并复用 deleteRun
+     * 删除快照、轻量状态、恢复索引与其余轮次键；补偿失败不掩盖原异常，附加为 suppressed。
+     */
+    private void compensateFailedCreate(RunSnapshot snapshot, String runId, RuntimeException original) {
+        RuntimeException rollbackFailure = null;
+        try {
+            String sessionId = snapshot.getSessionId();
+            if (StringUtils.isNotBlank(sessionId) && !clearSessionCurrentStrict(sessionId, runId)) {
+                throw new AiStateUnavailableException("Failed to clear session current during create rollback "
+                        + "sessionId=" + sessionId + " runId=" + runId);
+            }
+        } catch (RuntimeException ex) {
+            rollbackFailure = ex;
+        }
+        try {
+            deleteRun(runId, snapshot.getTenantId(), snapshot.getUserId());
+        } catch (RuntimeException ex) {
+            if (rollbackFailure == null) {
+                rollbackFailure = ex;
+            } else {
+                rollbackFailure.addSuppressed(ex);
+            }
+        }
+        if (rollbackFailure != null) {
+            log.warn("run create compensation failed runId={} (original error preserved; rollback attached)",
+                    runId, rollbackFailure);
+            original.addSuppressed(rollbackFailure);
         }
     }
 
@@ -2566,41 +2955,57 @@ public class RunStore {
      * 非取消写，安全方向），本方法随后按<b>值匹配</b>回滚状态键（不误删并发写者刚落下的 DONE）
      * 并把异常上抛。
      */
-    private void writeCancelStateThenSnapshot(String runId, String json, String state) {
-        Duration ttl = ttlFor(runId);
-        this.redis.opsForValue().set(runStateKey(runId), state, ttl);
+    private void writeCancelStateThenSnapshot(String runId, String json, String state, Duration ttl, long score) {
+        String conversationId = RunIds.conversationIdOf(runId);
+        Long result;
         try {
-            this.redis.opsForValue().set(runKey(runId), json, ttl);
-        } catch (RuntimeException ex) {
-            // 值匹配回滚：只删"本次写的 CANCELLED"，不误删并发写者刚落下的 DONE/其它状态。
-            rollbackCancelState(runId, state);
-            throw ex;
-        }
-    }
-
-    /**
-     * 回滚取消写留下状态键（值匹配；脚本不可用时宁可不删 —— 残留 CANCELLED 是安全方向）。
-     */
-    private void rollbackCancelState(String runId, String expectedState) {
-        try {
-            this.redis.execute(RUN_STATE_CAS_DELETE_SCRIPT, List.of(runStateKey(runId)), expectedState);
-        } catch (RuntimeException rollbackEx) {
-            log.warn("lightweight state key rollback failed runId={} (leftover "
-                    + "CANCELLED only rejects non-cancel writes more strictly)", runId, rollbackEx);
-        }
-    }
-
-    /**
-     * 会话→run 索引的原子登记/续期（best-effort；快照已落库，失败留给后续 save 自愈）。
-     */
-    private void registerSessionRunIndexBestEffort(String sessionId, long tenantId, long userId, String runId,
-                                                   Duration ttl) {
-        try {
-            this.redis.execute(SESSION_RUNS_REGISTER_SCRIPT, List.of(sessionRunsKey(sessionId, tenantId, userId)),
-                    runId, String.valueOf(ttl.toMillis()));
+            result = this.redis.execute(RUN_CANCEL_WRITE_SCRIPT,
+                    List.of(runKey(runId), runStateKey(runId),
+                            ConversationFactStore.runsKey(conversationId),
+                            ConversationFactStore.runCountKey(conversationId),
+                            RedisConversationEventStore.ackKey(conversationId, runId),
+                            RedisConversationEventStore.terminalAttemptKey(conversationId, runId),
+                            RedisConversationEventStore.terminalReceiptKey(conversationId, runId)),
+                    json, state, String.valueOf(ttl.toMillis()), runId, String.valueOf(score));
         } catch (Exception ex) {
-            log.warn("session->run index backfill failed sessionId={} runId={} (snapshot stored; later writes self-heal)",
-                    sessionId, runId, ex);
+            throw new AiStateUnavailableException("Failed to write cancelled run snapshot " + runId, ex);
+        }
+        if (result == null || result <= 0L) {
+            throw new AiStateUnavailableException("Cancelled run snapshot write rejected runId=" + runId
+                    + " result=" + result);
+        }
+    }
+
+    private static long runIndexScore(RunSnapshot snapshot) {
+        if (RunSnapshot.isTerminal(snapshot.getStatus()) || snapshot.isCancelled()) {
+            return snapshot.getUpdatedAtMs() > 0L ? snapshot.getUpdatedAtMs() : snapshot.getCreatedAtMs();
+        }
+        return snapshot.getCreatedAtMs() > 0L ? snapshot.getCreatedAtMs() : snapshot.getUpdatedAtMs();
+    }
+
+    /**
+     * 会话→run 索引的严格登记/续期：异常或非 1 返回均失败关闭（该索引是 purge 的唯一发现面）。
+     */
+    private void registerSessionRunIndex(RunSnapshot snapshot, String sessionId, String runId, Duration ttl) {
+        String conversationId = StringUtils.defaultIfBlank(sessionId, RunIds.conversationIdOf(runId));
+        try {
+            Long registered = this.redis.execute(SESSION_RUNS_TOUCH_SCRIPT,
+                    List.of(ConversationFactStore.runsKey(conversationId),
+                            ConversationFactStore.runCountKey(conversationId),
+                            runKey(runId), runStateKey(runId),
+                            RedisConversationEventStore.ackKey(conversationId, runId),
+                            RedisConversationEventStore.terminalAttemptKey(conversationId, runId),
+                            RedisConversationEventStore.terminalReceiptKey(conversationId, runId)),
+                    runId, String.valueOf(runIndexScore(snapshot)), String.valueOf(ttl.toMillis()));
+            if (registered == null || registered != 1L) {
+                throw new AiStateUnavailableException("Failed to register session->run index sessionId=" + sessionId
+                        + " runId=" + runId + " result=" + registered);
+            }
+        } catch (AiStateUnavailableException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            throw new AiStateUnavailableException("Failed to register session->run index sessionId=" + sessionId
+                    + " runId=" + runId, ex);
         }
     }
 
@@ -2891,17 +3296,26 @@ public class RunStore {
     /**
      * fence 写：{@code fence ≤ epoch} 才写（并把 fence 推到 epoch）；返回 false = 陈旧写被拒。
      */
-    private boolean isFencedSet(String runId, String json, long epoch, String state) {
-        return isFencedSet(runId, json, epoch, state, null);
-    }
-
-    private boolean isFencedSet(String runId, String json, long epoch, String state, ClaimToken claim) {
-        Duration ttl = ttlFor(runId);
+    private boolean isFencedSet(String runId, String json, long epoch, String state, ClaimToken claim,
+                                Duration ttl, long score) {
+        String conversationId = RunIds.conversationIdOf(runId);
         try {
             Long result = this.redis.execute(FENCED_SET_SCRIPT,
-                    List.of(runKey(runId), fenceKey(runId), runStateKey(runId), claimKeyForRun(runId)), json,
-                    String.valueOf(epoch), String.valueOf(ttl.toMillis()), state, claimExpected(claim));
+                    List.of(runKey(runId), fenceKey(runId), runStateKey(runId), claimKeyForRun(runId),
+                            ConversationFactStore.runsKey(conversationId),
+                            ConversationFactStore.runCountKey(conversationId),
+                            RedisConversationEventStore.ackKey(conversationId, runId),
+                            RedisConversationEventStore.terminalAttemptKey(conversationId, runId),
+                            RedisConversationEventStore.terminalReceiptKey(conversationId, runId)), json,
+                    String.valueOf(epoch), String.valueOf(ttl.toMillis()), state, claimExpected(claim),
+                    runId, String.valueOf(score));
+            if (result != null && result < 0L) {
+                throw new AiStateUnavailableException("Run index bookkeeping failed during fenced write runId="
+                        + runId);
+            }
             return result != null && result > 0L;
+        } catch (AiStateUnavailableException ex) {
+            throw ex;
         } catch (Exception ex) {
             throw new AiStateUnavailableException("Failed to write run snapshot " + runId, ex);
         }
@@ -2913,17 +3327,26 @@ public class RunStore {
      *
      * @return false = 陈旧 epoch <b>或</b> 当前快照是取消态（两者都不落库、不改索引）
      */
-    private boolean isFencedTerminalSet(String runId, String json, long epoch, String state) {
-        return isFencedTerminalSet(runId, json, epoch, state, null);
-    }
-
-    private boolean isFencedTerminalSet(String runId, String json, long epoch, String state, ClaimToken claim) {
-        Duration ttl = ttlFor(runId);
+    private boolean isFencedTerminalSet(String runId, String json, long epoch, String state, ClaimToken claim,
+                                        Duration ttl, long score) {
+        String conversationId = RunIds.conversationIdOf(runId);
         try {
             Long result = this.redis.execute(FENCED_TERMINAL_SET_SCRIPT,
-                    List.of(runKey(runId), fenceKey(runId), runStateKey(runId), claimKeyForRun(runId)), json,
-                    String.valueOf(epoch), String.valueOf(ttl.toMillis()), state, claimExpected(claim));
+                    List.of(runKey(runId), fenceKey(runId), runStateKey(runId), claimKeyForRun(runId),
+                            ConversationFactStore.runsKey(conversationId),
+                            ConversationFactStore.runCountKey(conversationId),
+                            RedisConversationEventStore.ackKey(conversationId, runId),
+                            RedisConversationEventStore.terminalAttemptKey(conversationId, runId),
+                            RedisConversationEventStore.terminalReceiptKey(conversationId, runId)), json,
+                    String.valueOf(epoch), String.valueOf(ttl.toMillis()), state, claimExpected(claim),
+                    runId, String.valueOf(score));
+            if (result != null && result < 0L) {
+                throw new AiStateUnavailableException("Run index bookkeeping failed during fenced write runId="
+                        + runId);
+            }
             return result != null && result > 0L;
+        } catch (AiStateUnavailableException ex) {
+            throw ex;
         } catch (Exception ex) {
             throw new AiStateUnavailableException("Failed to write run snapshot " + runId, ex);
         }
@@ -2939,20 +3362,25 @@ public class RunStore {
      * @return false = 当前快照是取消态（不落库、不改索引）
      * @throws AiStateUnavailableException 脚本没有返回结果（无法证明这一笔已被守卫判定）
      */
-    private boolean isTerminalSetIfNotCancelled(String runId, String json, String state) {
-        return isTerminalSetIfNotCancelled(runId, json, state, null);
-    }
-
-    private boolean isTerminalSetIfNotCancelled(String runId, String json, String state, ClaimToken claim) {
-        Duration ttl = ttlFor(runId);
+    private boolean isTerminalSetIfNotCancelled(String runId, String json, String state, ClaimToken claim,
+                                                Duration ttl, long score) {
+        String conversationId = RunIds.conversationIdOf(runId);
         Long result = this.redis.execute(TERMINAL_SET_IF_NOT_CANCELLED_SCRIPT,
-                List.of(runKey(runId), runStateKey(runId), claimKeyForRun(runId)), json,
-                String.valueOf(ttl.toMillis()), state, claimExpected(claim));
+                List.of(runKey(runId), runStateKey(runId), claimKeyForRun(runId),
+                        ConversationFactStore.runsKey(conversationId),
+                        ConversationFactStore.runCountKey(conversationId),
+                        RedisConversationEventStore.ackKey(conversationId, runId),
+                        RedisConversationEventStore.terminalAttemptKey(conversationId, runId),
+                        RedisConversationEventStore.terminalReceiptKey(conversationId, runId)), json,
+                String.valueOf(ttl.toMillis()), state, claimExpected(claim), runId, String.valueOf(score));
         if (result == null) {
             // 生产脚本恒回 0/1；null = 脚本没有执行/没有结论。此时既不能证明取消守卫通过，
             // 也不能把"没判"折成成功；禁止普通 SET 兜底，交给调用方按未知结局处理。
             throw new AiStateUnavailableException(
                     "Terminal set script returned no result runId=" + runId + " state=" + state);
+        }
+        if (result < 0L) {
+            throw new AiStateUnavailableException("Run index bookkeeping failed during snapshot write runId=" + runId);
         }
         return result > 0L;
     }
@@ -3003,8 +3431,8 @@ public class RunStore {
      * 进程死在两步之间会留下<b>无 TTL 的活跃索引</b>（永久候选 + 永不消失的键）。脚本只碰这一个
      * 会话级键（不带 hash tag ⇒ 同槽），Cluster 下不引入 {@code CROSSSLOT}。
      *
-     * <p>索引只是"终态后回指"的候选排序面：写失败/设施不支持时降级为 {@code SMEMBERS + 快照}
-     * 的完整候选读取，不影响任何正确性。
+     * <p>索引只是"终态后回指"的候选排序面：不可用时回退到会话槽 runs ZSET 的有界首页读取，
+     * 不影响任何正确性。
      */
     private void markActiveRun(String sessionId, String runId, long atMs) {
         if (StringUtils.isBlank(sessionId) || runId == null) {
@@ -3052,22 +3480,22 @@ public class RunStore {
     /**
      * 活跃索引的倒序候选（纯 runId，不反序列化快照）。
      *
-     * @return {@code null} = 索引不可用或为空（设施不支持 / 键被淘汰 ⇒ 调用方回退完整候选读取）
+     * @return 空集合 = 索引不可用或为空（设施不支持 / 键被淘汰 ⇒ 调用方回退完整候选读取）
      */
-    private Set<ZSetOperations.TypedTuple<String>> activeRunOrder(String sessionId) {
+    private Collection<ZSetOperations.TypedTuple<String>> activeRunOrder(String sessionId) {
         try {
             ZSetOperations<String, String> active = this.redis.opsForZSet();
             if (active == null) {
-                return null;
+                return Set.of();
             }
             Set<ZSetOperations.TypedTuple<String>> ordered = active.reverseRangeWithScores(sessionActiveKey(sessionId),
-                    0, -1);
-            return CollectionUtils.isEmpty(ordered) ? null : ordered;
+                    0, 99);
+            return CollectionUtils.emptyIfNull(ordered);
         } catch (Exception ex) {
             if (LogSampling.canAcquire("active-run-index-read")) {
                 log.warn("active run index read failed sessionId={} (falling back to the session run index)", sessionId, ex);
             }
-            return null;
+            return Set.of();
         }
     }
 
@@ -3092,10 +3520,22 @@ public class RunStore {
         if (StringUtils.isBlank(sessionId)) {
             return Set.of();
         }
-        Set<String> candidates = new java.util.LinkedHashSet<>();
-        Set<ZSetOperations.TypedTuple<String>> ordered = activeRunOrder(sessionId);
-        boolean fromActiveIndex = ordered != null;
-        if (ordered != null) {
+        ActiveCandidates activeCandidates = activeRunCandidates(sessionId);
+        List<String> ids = activeCandidates.ids();
+        if (CollectionUtils.isEmpty(ids)) {
+            return Set.of();
+        }
+        return partitionActiveRuns(sessionId, ids, activeCandidates.isFromIndex());
+    }
+
+    /**
+     * 活跃轮候选：优先读活跃有序索引；索引不可用/为空时回退会话 run 索引（读失败只降级为空候选）。
+     */
+    private ActiveCandidates activeRunCandidates(String sessionId) {
+        Collection<ZSetOperations.TypedTuple<String>> ordered = activeRunOrder(sessionId);
+        boolean isFromIndex = CollectionUtils.isNotEmpty(ordered);
+        Set<String> candidates = new LinkedHashSet<>();
+        if (isFromIndex) {
             for (ZSetOperations.TypedTuple<String> tuple : ordered) {
                 if (tuple.getValue() != null) {
                     candidates.add(tuple.getValue());
@@ -3112,13 +3552,13 @@ public class RunStore {
                 }
             }
         }
-        if (CollectionUtils.isEmpty(candidates)) {
-            return Set.of();
-        }
-        List<String> ids = new ArrayList<>(candidates);
+        return new ActiveCandidates(isFromIndex, new ArrayList<>(candidates));
+    }
+
+    private Set<String> partitionActiveRuns(String sessionId, List<String> ids, boolean isFromIndex) {
         RunLiteBatch batch = readRunLites(ids);
         Map<String, RunLite> statuses = batch.isAvailable() ? batch.lites() : Map.of();
-        Set<String> active = new java.util.LinkedHashSet<>();
+        Set<String> active = new LinkedHashSet<>();
         List<String> stale = new ArrayList<>();
         for (String runId : ids) {
             RunLite lite = statuses.get(runId);
@@ -3132,10 +3572,13 @@ public class RunStore {
             // ACTIVE / UNKNOWN：判不出来就按活跃（保守方向 = 多留一份历史，不少 pin 活轮）
             active.add(runId);
         }
-        if (fromActiveIndex && CollectionUtils.isNotEmpty(stale)) {
+        if (isFromIndex && CollectionUtils.isNotEmpty(stale)) {
             forgetActiveRuns(sessionId, stale);
         }
         return active;
+    }
+
+    private record ActiveCandidates(boolean isFromIndex, List<String> ids) {
     }
 
     /**
@@ -3160,42 +3603,15 @@ public class RunStore {
     /**
      * <b>严格、有界</b>读取会话活跃索引（会话销毁枚举专用）。
      *
-     * <p>与 {@link #activeRunIds(String)} 的区别：本方法<b>不降级</b> —— 扫描异常、游标缺失、
+     * <p>与 {@link #activeRunIds(String)} 的区别：本方法<b>不降级</b> —— 计数/索引异常、
      * 成员数超过 {@code maxRuns} 都抛 {@link AiStateUnavailableException}；空集只表示确实没有成员。
-     * 使用 {@code ZSCAN} 分批读取，禁止 {@code ZRANGE 0 -1} 整键读取。上限由调用方传入，
+     * 使用会话槽 runs ZSET 的有界首页读取（每页最多 100），禁止整键读取。上限由调用方传入，
      * 与 {@link #sessionRunIds(String, int)} 共用同一容量口径；会话销毁超限即整次中止。
      *
      * @param maxRuns 允许读取的成员上限（必须为正）
      */
     public Set<String> activeRunIdsStrict(String sessionId, int maxRuns) {
-        if (StringUtils.isBlank(sessionId)) {
-            return Set.of();
-        }
-        if (maxRuns < 1) {
-            throw new IllegalArgumentException("maxRuns must be positive");
-        }
-        Set<String> members = new LinkedHashSet<>();
-        ScanOptions options = ScanOptions.scanOptions().count(Math.min(maxRuns, 100)).build();
-        try (Cursor<ZSetOperations.TypedTuple<String>> cursor =
-                     this.redis.opsForZSet().scan(sessionActiveKey(sessionId), options)) {
-            if (cursor == null) {
-                throw new AiStateUnavailableException("Failed to scan session active index " + sessionId);
-            }
-            while (cursor.hasNext()) {
-                ZSetOperations.TypedTuple<String> tuple = cursor.next();
-                if (tuple != null && StringUtils.isNotBlank(tuple.getValue())) {
-                    members.add(tuple.getValue());
-                }
-                if (CollectionUtils.size(members) > maxRuns) {
-                    throw new AiStateUnavailableException("Session active index exceeds read limit " + sessionId);
-                }
-            }
-        } catch (AiStateUnavailableException ex) {
-            throw ex;
-        } catch (Exception ex) {
-            throw new AiStateUnavailableException("Failed to scan session active index " + sessionId, ex);
-        }
-        return Set.copyOf(members);
+        return sessionRunIds(sessionId, maxRuns);
     }
 
     /**
@@ -3225,31 +3641,18 @@ public class RunStore {
     /**
      * <b>批量</b>读轻量状态：两段 Cluster 安全 pipeline（状态键 → 缺失者的快照原文）。
      *
-     * @return {@code null} = 批量面不可用（替身/包装层未建模 pipeline），调用方回退逐条读
+     * @return {@code RunLiteBatch.absent()} 哨兵 = 批量面不可用（替身/包装层未建模 pipeline），调用方回退逐条读
      */
     private RunLiteBatch readRunLites(List<String> runIds) {
         if (CollectionUtils.isEmpty(runIds)) {
             return new RunLiteBatch(true, Map.of());
         }
-        List<String> stateKeys = new ArrayList<>(CollectionUtils.size(runIds));
-        for (String runId : runIds) {
-            stateKeys.add(runStateKey(runId));
-        }
-        PipelineRead stateRead = pipelineGet(stateKeys);
+        PipelineRead stateRead = pipelineGet(runStateKeys(runIds));
         if (!stateRead.isAvailable()) {
             return RunLiteBatch.absent();
         }
-        List<Object> states = stateRead.values();
         Map<String, RunLite> out = new java.util.LinkedHashMap<>();
-        List<Integer> missing = new ArrayList<>();
-        for (int index = 0; index < CollectionUtils.size(runIds); index++) {
-            String state = index < CollectionUtils.size(states) ? asString(states.get(index)) : null;
-            if (StringUtils.isBlank(state)) {
-                missing.add(index);
-            } else {
-                out.put(runIds.get(index), liteOf(state));
-            }
-        }
+        List<Integer> missing = applyRunStates(runIds, stateRead.values(), out);
         if (CollectionUtils.isEmpty(missing)) {
             return new RunLiteBatch(true, out);
         }
@@ -3264,7 +3667,33 @@ public class RunStore {
             }
             return new RunLiteBatch(true, out);
         }
-        List<Object> snapshots = snapshotRead.values();
+        applyRunSnapshots(runIds, missing, snapshotRead.values(), out);
+        return new RunLiteBatch(true, out);
+    }
+
+    private List<String> runStateKeys(List<String> runIds) {
+        List<String> stateKeys = new ArrayList<>(CollectionUtils.size(runIds));
+        for (String runId : runIds) {
+            stateKeys.add(runStateKey(runId));
+        }
+        return stateKeys;
+    }
+
+    private List<Integer> applyRunStates(List<String> runIds, List<Object> states, Map<String, RunLite> out) {
+        List<Integer> missing = new ArrayList<>();
+        for (int index = 0; index < CollectionUtils.size(runIds); index++) {
+            String state = index < CollectionUtils.size(states) ? asString(states.get(index)) : null;
+            if (StringUtils.isBlank(state)) {
+                missing.add(index);
+            } else {
+                out.put(runIds.get(index), liteOf(state));
+            }
+        }
+        return missing;
+    }
+
+    private void applyRunSnapshots(List<String> runIds, List<Integer> missing, List<Object> snapshots,
+                                   Map<String, RunLite> out) {
         for (int offset = 0; offset < CollectionUtils.size(missing); offset++) {
             String runId = runIds.get(missing.get(offset));
             String raw = offset < CollectionUtils.size(snapshots) ? asString(snapshots.get(offset)) : null;
@@ -3276,7 +3705,6 @@ public class RunStore {
             String status = topLevelStatus(raw);
             out.put(runId, status == null ? RunLite.UNKNOWN : liteOf(status));
         }
-        return new RunLiteBatch(true, out);
     }
 
     private record RunLiteBatch(boolean isAvailable, Map<String, RunLite> lites) {
@@ -3362,47 +3790,95 @@ public class RunStore {
     }
 
     /**
-     * 会话→全部 runId 的轻量索引键名（{@code ai:session:runs:<tenantId>:<userId>:<sessionId>}）。
+     * 会话槽 runs ZSET 索引键（{@code ai:v1:{c:<cid>}:runs}）。
      */
     public String sessionRunsKey(String sessionId) {
-        return TenantKeyScope.scoped(SESSION_RUNS_PREFIX, sessionId);
+        return ConversationFactStore.runsKey(sessionId);
+    }
+
+    public record IndexedRun(String runId, double score) {
+    }
+
+    public record SessionRunPage(long count, boolean exhausted, List<IndexedRun> entries) {
     }
 
     /**
-     * 按<b>记录身份</b>拼会话→run 索引键（快照写入/补写用；不依赖当前线程上下文）。
-     *
-     * <p>无身份上下文 = 失败（不生成无身份会话索引）。
+     * 跨调用游标页（倒序 score/runId）：只读取一页（≤100），重读/推进/失效均由原子脚本处理。
      */
-    private String sessionRunsKey(String sessionId, long tenantId, long userId) {
-        if (!TenantKeyScope.hasIdentity(tenantId, userId)) {
-            throw new IllegalArgumentException("session->run index requires explicit tenant/user; anonymous keys are forbidden");
-        }
-        return TenantKeyScope.scoped(SESSION_RUNS_PREFIX, tenantId, userId, sessionId);
+    public static SessionRunPage readRunIndexPage(StringRedisTemplate redis, String conversationId,
+                                                  String purpose, Long expectedHeadVersion, int limit) {
+        List<?> raw = redis.execute(RUN_INDEX_PAGE_SCRIPT,
+                List.of(ConversationFactStore.runsKey(conversationId),
+                        ConversationFactStore.runCountKey(conversationId),
+                        ConversationFactStore.purgeScanCursorKey(conversationId),
+                        ConversationFactStore.metaKey(conversationId)),
+                purpose, expectedHeadVersion == null ? "" : String.valueOf(expectedHeadVersion),
+                String.valueOf(limit));
+        return parseRunIndexPage(conversationId, raw, true);
+    }
+
+    public SessionRunPage readRunIndexPage(String sessionId, String purpose, Long expectedHeadVersion, int limit) {
+        return readRunIndexPage(this.redis, sessionId, purpose, expectedHeadVersion, limit);
     }
 
     /**
-     * 本会话候选 runId（只读，不触发全量快照反序列化）。
-     *
-     * <p><b>fail-closed</b>：读失败抛 {@link AiStateUnavailableException}，调用方（会话销毁）
-     * 必须整次中止 —— 本索引与 session:active、gate/current 共同构成 purge 候选面，且无全局
-     * {@code ai:runs} 回退，把"读不出来"当成"没有轮次"会静默漏删。
-     * 空集只表示确实没有成员（新会话 / 索引已过期）。
+     * 无游标当前阶段首页（每次重读最新页；删除/复核使用）。
+     */
+    public static SessionRunPage readRunIndexHeadPage(StringRedisTemplate redis, String conversationId, int limit) {
+        List<?> raw = redis.execute(RUN_INDEX_HEAD_PAGE_SCRIPT,
+                List.of(ConversationFactStore.runsKey(conversationId),
+                        ConversationFactStore.runCountKey(conversationId)),
+                String.valueOf(limit));
+        return parseRunIndexPage(conversationId, raw, false);
+    }
+
+    public SessionRunPage readRunIndexHeadPage(String sessionId, int limit) {
+        return readRunIndexHeadPage(this.redis, sessionId, limit);
+    }
+
+    public static long readRunIndexCount(StringRedisTemplate redis, String conversationId) {
+        List<?> raw = redis.execute(RUN_INDEX_TOTALS_SCRIPT,
+                List.of(ConversationFactStore.runsKey(conversationId),
+                        ConversationFactStore.runCountKey(conversationId)));
+        if (CollectionUtils.isEmpty(raw) || raw.size() < 2) {
+            throw new AiStateUnavailableException("session run index count returned no result conversationId="
+                    + conversationId);
+        }
+        long code = longValue(raw.getFirst());
+        if (code != 0L) {
+            throw new AiStateUnavailableException("session run index count failed conversationId=" + conversationId
+                    + " code=" + code + " detail=" + asString(raw.get(1)));
+        }
+        return parseLongResult(conversationId, raw.get(1), "count");
+    }
+
+    public long readRunIndexCount(String sessionId) {
+        return readRunIndexCount(this.redis, sessionId);
+    }
+
+    /**
+     * 把 count 与尚存 runs 的 TTL 对齐到 guard 当前剩余 TTL（PTTL/GT，不缩短既有更长 TTL）。
+     */
+    public void alignRunDiscoveryTtlToGuard(String conversationId) {
+        List<?> raw = this.redis.execute(RUN_INDEX_GUARD_ALIGN_SCRIPT,
+                List.of(ConversationFactStore.guardKey(conversationId),
+                        ConversationFactStore.runCountKey(conversationId),
+                        ConversationFactStore.runsKey(conversationId)));
+        if (CollectionUtils.isEmpty(raw) || longValue(raw.getFirst()) != 0L) {
+            throw new AiStateUnavailableException("run discovery guard TTL alignment failed conversationId="
+                    + conversationId + " result=" + raw);
+        }
+    }
+
+    /**
+     * 本会话候选 runId（有界，走会话槽 runs ZSET，禁止集合扫描/无界读取）。
      */
     public Set<String> sessionRunIds(String sessionId) {
-        if (StringUtils.isBlank(sessionId)) {
-            return Set.of();
-        }
-        try {
-            Set<String> members = this.redis.opsForSet().members(sessionRunsKey(sessionId));
-            return CollectionUtils.isEmpty(members) ? Set.of() : Set.copyOf(members);
-        } catch (Exception ex) {
-            RedisDegradation.record(RedisDegradation.C1_RUN_INDEX_PRUNE, ex);
-            throw new AiStateUnavailableException("Failed to read session->run index sessionId=" + sessionId, ex);
-        }
+        return sessionRunIds(sessionId, 100);
     }
 
     /**
-     * 有界读取会话 run 索引；超过上限或读取失败均由调用方失败关闭。
+     * 有界读取会话 runs ZSET 首页（≤maxRuns，且最多一页 100）；超过上限或读取失败失败关闭。
      */
     public Set<String> sessionRunIds(String sessionId, int maxRuns) {
         if (StringUtils.isBlank(sessionId)) {
@@ -3411,27 +3887,83 @@ public class RunStore {
         if (maxRuns < 1) {
             throw new IllegalArgumentException("maxRuns must be positive");
         }
-        Set<String> members = new LinkedHashSet<>();
-        ScanOptions options = ScanOptions.scanOptions().count(Math.min(maxRuns, 100)).build();
-        try (Cursor<String> cursor = this.redis.opsForSet().scan(sessionRunsKey(sessionId), options)) {
-            if (cursor == null) {
-                throw new AiStateUnavailableException("Failed to scan session->run index " + sessionId);
-            }
-            while (cursor.hasNext()) {
-                String runId = cursor.next();
-                if (StringUtils.isNotBlank(runId)) {
-                    members.add(runId);
-                }
-                if (CollectionUtils.size(members) > maxRuns) {
-                    throw new AiStateUnavailableException("Session run index exceeds read limit " + sessionId);
-                }
-            }
-        } catch (AiStateUnavailableException ex) {
-            throw ex;
-        } catch (Exception ex) {
-            throw new AiStateUnavailableException("Failed to scan session->run index " + sessionId, ex);
+        SessionRunPage page = readRunIndexHeadPage(sessionId, Math.min(maxRuns, 100));
+        if (page.count() > maxRuns) {
+            throw new AiStateUnavailableException("Session run index exceeds read limit " + sessionId);
         }
-        return Set.copyOf(members);
+        LinkedHashSet<String> ids = new LinkedHashSet<>();
+        for (IndexedRun entry : page.entries()) {
+            ids.add(entry.runId());
+        }
+        return Set.copyOf(ids);
+    }
+
+    private static SessionRunPage parseRunIndexPage(String conversationId, List<?> raw, boolean withExhausted) {
+        if (CollectionUtils.isEmpty(raw) || raw.size() < 2) {
+            throw new AiStateUnavailableException("session run index page returned no result conversationId="
+                    + conversationId);
+        }
+        long code = longValue(raw.getFirst());
+        if (code != 0L) {
+            throw new AiStateUnavailableException("session run index page failed conversationId=" + conversationId
+                    + " code=" + code + " detail=" + asString(raw.get(1)));
+        }
+        if (raw.size() < 3) {
+            throw new AiStateUnavailableException("session run index page malformed conversationId="
+                    + conversationId);
+        }
+        long count = parseLongResult(conversationId, raw.get(1), "count");
+        boolean exhausted = true;
+        Object pageValue = raw.get(2);
+        if (withExhausted) {
+            if (raw.size() < 4) {
+                throw new AiStateUnavailableException("session run index page malformed conversationId="
+                        + conversationId);
+            }
+            exhausted = longValue(raw.get(2)) == 1L;
+            pageValue = raw.get(3);
+        }
+        if (!(pageValue instanceof List<?> flat) || (flat.size() % 2) != 0) {
+            throw new AiStateUnavailableException("session run index page malformed members conversationId="
+                    + conversationId);
+        }
+        List<IndexedRun> entries = new ArrayList<>(flat.size() / 2);
+        for (int i = 0; i < flat.size(); i += 2) {
+            String runId = asString(flat.get(i));
+            if (StringUtils.isBlank(runId) || !RunIds.isValid(runId)
+                    || !Objects.equals(conversationId, RunIds.conversationIdOf(runId))) {
+                throw new AiStateUnavailableException("session run index invalid member conversationId="
+                        + conversationId + " member=" + runId);
+            }
+            String scoreText = asString(flat.get(i + 1));
+            if (StringUtils.isBlank(scoreText)) {
+                throw new AiStateUnavailableException("session run index invalid score conversationId="
+                        + conversationId + " runId=" + runId);
+            }
+            double score = Double.parseDouble(scoreText);
+            if (Double.isNaN(score)) {
+                throw new AiStateUnavailableException("session run index invalid score conversationId="
+                        + conversationId + " runId=" + runId);
+            }
+            entries.add(new IndexedRun(runId, score));
+        }
+        return new SessionRunPage(count, exhausted, List.copyOf(entries));
+    }
+
+    private static long parseLongResult(String conversationId, Object rawValue, String field) {
+        String text = asString(rawValue);
+        if (StringUtils.isBlank(text)) {
+            throw new AiStateUnavailableException("session run index " + field + " missing conversationId="
+                    + conversationId);
+        }
+        return Long.parseLong(text);
+    }
+
+    private static long longValue(Object raw) {
+        if (raw instanceof Number number) {
+            return number.longValue();
+        }
+        return Long.parseLong(String.valueOf(raw));
     }
 
     /**
@@ -3462,50 +3994,10 @@ public class RunStore {
     }
 
     /**
-     * 续期"会话 → 全部 runId"索引（{@code ai:session:runs:<...>:<sessionId>}）。
-     *
-     * <p>为什么需要它：这个索引负责 purge 的终态轮发现，与 session:active、gate/current 共同构成
-     * 候选面，且无全局 {@code ai:runs} 回退；它的 TTL 由写入路径和明确用户读侧的
-     * 续期路径推进。ConfirmGate 后台心跳不调用本方法，避免把进程存活冒充成用户活动。
-     *
-     * <p><b>单键 SISMEMBER + PEXPIRE Lua</b>（Cluster 安全；不引入 {@code CROSSSLOT}）：只有 runId
-     * 仍是成员才续期，不为无关 run 续期，也不重建已消失的索引。身份取<b>当前线程上下文</b>；
-     * 恢复型入口没有请求身份时用四参重载把<b>记录身份</b>显式带进来。失败按采样 WARN 留痕。
-     *
-     * @param sessionId 会话 id
-     * @param runId     该会话下的一轮（用于成员归属校验与日志）
-     */
-    public void renewSessionRunsIndex(String sessionId, String runId) {
-        TenantUser identity = RequestContextUtils.currentOrNull();
-        renewSessionRunsIndex(sessionId, runId, identity == null ? 0L : identity.tenantId(),
-                identity == null ? 0L : identity.userId());
-    }
-
-    /**
-     * 按<b>记录身份</b>续期会话→run 索引（恢复/续租线程等无请求上下文的路径用）。
-     *
-     * @param tenantId 记录身份租户（必须可用：{@code 0} 拼键即失败）
-     * @param userId   记录身份用户
-     */
-    public void renewSessionRunsIndex(String sessionId, String runId, long tenantId, long userId) {
-        if (StringUtils.isBlank(sessionId) || StringUtils.isBlank(runId) || this.redis == null) {
-            return;
-        }
-        try {
-            this.redis.execute(SESSION_RUNS_RENEW_SCRIPT, List.of(sessionRunsKey(sessionId, tenantId, userId)),
-                    runId, String.valueOf(sessionCurrentTtl().toMillis()));
-        } catch (Exception ex) {
-            if (LogSampling.canAcquire("session-run-index-renew")) {
-                log.warn("session->run index renew failed sessionId={} runId={}", sessionId, runId, ex);
-            }
-        }
-    }
-
-    /**
      * 当前轮终态后回指同会话仍活跃的最新一轮；没有才删除，且只处理仍指向自己的索引。
      *
-     * <p><b>N1</b>：先查活跃有序索引（按最近一次活跃倒序），确认队首那一份快照仍活跃即可回指；
-     * 索引不可用/为空（写失败 / 键被淘汰）才一次性回退 {@code SMEMBERS + 逐个快照} 口径，并把命中的
+     * <p><b>N1</b>：先查活跃有序索引（按最近一次活跃倒序，最多一页 100 条），确认队首那一份快照仍活跃即可回指；
+     * 索引不可用/为空（写失败 / 键被淘汰）才回退会话槽 runs ZSET 有界首页 + 逐个快照，并把命中的
      * 活跃轮回填进索引。语义不变：仍是"同会话仍活跃的最新 run"
      * （{@code updatedAtMs} 最大；同毫秒平手时 SUSPENDED 优先）。
      *
@@ -3527,8 +4019,8 @@ public class RunStore {
             if (!Objects.equals(runId, value)) {
                 return;
             }
-            Set<ZSetOperations.TypedTuple<String>> ordered = activeRunOrder(sessionId);
-            if (ordered != null) {
+            Collection<ZSetOperations.TypedTuple<String>> ordered = activeRunOrder(sessionId);
+            if (CollectionUtils.isNotEmpty(ordered)) {
                 RunSnapshot fallback = newestActive(sessionId, ordered, runId);
                 if (fallback == null) {
                     isDeleteSessionCurrentIfOwned(key, runId);
@@ -3607,7 +4099,7 @@ public class RunStore {
     }
 
     private RunSnapshot fallbackActiveRun(String sessionId, String runId) {
-        // ===== 回退：SMEMBERS + 逐个快照（current 索引缺失时）=====
+        // ===== 回退：会话槽 runs ZSET 首页 + 逐个快照（current 索引缺失时）=====
         Set<String> index;
         try {
             index = sessionRunIds(sessionId);
@@ -3665,7 +4157,7 @@ public class RunStore {
      * 活跃轮时才看下一组 —— 快照反序列化只发生在真正被检查到的候选上。快照读失败向上抛，由
      * {@link #clearSessionCurrent} 保留原索引（读不出来不猜）。
      */
-    private RunSnapshot newestActive(String sessionId, Set<ZSetOperations.TypedTuple<String>> ordered,
+    private RunSnapshot newestActive(String sessionId, Collection<ZSetOperations.TypedTuple<String>> ordered,
                                      String excludeRunId) {
         List<String> tied = new ArrayList<>();
         Double tieScore = null;
@@ -4159,6 +4651,54 @@ public class RunStore {
         deleteRun(ref.runId(), ref.tenantId(), ref.userId());
     }
 
+    /**
+     * 会话销毁专用删除：会话槽键不依赖身份段，valid guard/meta 已验证租户；
+     * 记录存在时强校验租户一致（非 SYSTEM 同时校验用户），未知原用户的 guard-only 路径不猜用户身份。
+     */
+    public void deleteRunForPurge(String runId, long tenantId, long callerUserId) {
+        if (!RunIdentityScope.isUsable(tenantId, callerUserId)) {
+            throw new IllegalArgumentException("Run purge deletion requires usable tenant/caller identity: "
+                    + tenantId + "/" + callerUserId + " runId=" + runId);
+        }
+        RunSnapshot snapshot;
+        try {
+            snapshot = readSnapshot(runKey(runId), runId, null);
+        } catch (RuntimeException ex) {
+            log.warn("pre-delete purge snapshot read failed runId={} (refusing deletion)", runId, ex);
+            throw ex;
+        }
+        TenantUser cleanupIdentity = new TenantUser(tenantId, callerUserId);
+        if (snapshot != null) {
+            if (snapshot.getTenantId() != tenantId) {
+                throw new IllegalStateException("Refusing cross-tenant purge deletion runId=" + runId
+                        + " tenantId=" + tenantId + " recordTenantId=" + snapshot.getTenantId());
+            }
+            if (callerUserId != TenantUser.SYSTEM_USER_ID && snapshot.getUserId() != callerUserId) {
+                throw new IllegalStateException("Refusing cross-user purge deletion runId=" + runId
+                        + " userId=" + callerUserId + " recordUserId=" + snapshot.getUserId());
+            }
+            TenantUser recorded = recordIdentityOf(snapshot);
+            if (recorded == null) {
+                throw new IllegalStateException("Refusing purge deletion of unowned snapshot runId=" + runId);
+            }
+            cleanupIdentity = recorded;
+        }
+        try (RunIdentityScope.Scope ignored = RunIdentityScope.open(cleanupIdentity)) {
+            deleteRunKeys(runId, snapshot, cleanupIdentity);
+        }
+    }
+
+    /**
+     * 会话销毁用快照读：按会话槽读取并仅校验租户边界（guard-only 不猜原用户）。
+     */
+    public RunSnapshot getForPurge(String runId, long tenantId) {
+        RunSnapshot snapshot = readSnapshot(runKey(runId), runId, null);
+        if (snapshot == null || snapshot.getTenantId() != tenantId) {
+            return null;
+        }
+        return snapshot;
+    }
+
     private void deleteRun(String runId, TenantUser identity) {
         if (identity == null) {
             throw new IllegalArgumentException("Run deletion requires an identity runId=" + runId);
@@ -4205,36 +4745,45 @@ public class RunStore {
     }
 
     private void deleteRunKeys(String runId, RunSnapshot snapshot, TenantUser identity) {
-        // 先放掉本进程持有的租约：删键之后脚本再比对就会扑空，进程内视图会成为幽灵所有权
         releaseRunLease(runId);
-        // 节流自愈的进程内状态随删除清理（身份取删除身份；无身份时退回记录身份）。
         long repairTenantId = identity != null ? identity.tenantId()
                 : (snapshot == null ? 0L : snapshot.getTenantId());
         long repairUserId = identity != null ? identity.userId() : (snapshot == null ? 0L : snapshot.getUserId());
         forgetRunIndexRepair(repairTenantId, repairUserId, runId);
-        // B23L1 批②a：租约 / fence / req 位 / decided guard 同属"本轮的全部键"——
-        // 留着它们会让下一轮同 id 的运行继承前任的 fence 与决策（且 fence 只增不减 ⇒ 新租约写不进去）。
-        // 批③a：幂等索引随台账一起删（索引是台账的指针，台账没了它只会指向空气）。
-        // C65：台账的计数用元数据投影（~meta:<index>）就在这个索引 HASH 里 —— 随同一把键删净，
-        // 不需要额外的键，也不会破坏 deleteRun 的"一条 DEL、同槽、原子"契约。
-        // 注意：ai:lock:*（LeaseKeys，按 taskId 记）**不在这里** —— 资源锁的寿命与 run 的生死无关，
-        // 由 app.ai.lease.resource-ttl 自清；在轮次回收里删锁会把别人的业务互斥一起放掉。
-        // 全部键带 {c:<escaped-conversationId>} tag ⇒ 同槽 ⇒ 这一条 DEL 在 Cluster 下
-        // 仍是"一条命令、原子生效"（跨槽的 DEL 会被客户端拆成 N 条，原子性随之消失）。
-        // 取号计数器与 fence 必须一起删：留下计数器而删掉 fence 只是浪费一个键；反过来（删计数器留 fence）
-        // 才会让下一任租约从 1 起算、被残留的 fence 拒死 —— 所以两者在同一条命令里。
-        // 轻量状态键随快照一起删：残留状态串会让同 id 的新一轮按旧状态被判活/判终态。
         String conversationId = RunIds.conversationIdOf(runId);
-        this.redis.delete(List.of(runKey(runId), runStateKey(runId), pendingKey(runId), claimKey(runId),
-                ledgerKey(runId), idemKey(runId), runLeaseKey(runId),
-                fenceKey(runId), reqKey(runId), decidedKey(runId), runLeaseEpochKey(runId),
-                RedisConversationEventStore.ackKey(conversationId, runId),
-                RedisConversationEventStore.terminalAttemptKey(conversationId, runId),
-                RedisConversationEventStore.terminalReceiptKey(conversationId, runId)));
-        // 全局索引成员是复合成员（{@code tenantId/userId/runId}）：只摘<b>本身份这一条</b>，
-        // 同 runId 的其它租户/用户成员原样保留。
-        // 16 键已经删成功时，索引清理失败<b>不得</b>把整次删除报成失败（会误报"16 键删除失败"并
-        // 把已删净的轮次重新 deferred）。stale 成员由 prune / 恢复面按快照缺失跳过，best-effort 即可。
+        List<String> keys = new ArrayList<>(16);
+        keys.add(ConversationFactStore.runCountKey(conversationId));
+        keys.add(ConversationFactStore.runsKey(conversationId));
+        keys.add(runKey(runId));
+        keys.add(runStateKey(runId));
+        keys.add(pendingKey(runId));
+        keys.add(claimKey(runId));
+        keys.add(ledgerKey(runId));
+        keys.add(idemKey(runId));
+        keys.add(runLeaseKey(runId));
+        keys.add(fenceKey(runId));
+        keys.add(reqKey(runId));
+        keys.add(decidedKey(runId));
+        keys.add(runLeaseEpochKey(runId));
+        keys.add(RedisConversationEventStore.ackKey(conversationId, runId));
+        keys.add(RedisConversationEventStore.terminalAttemptKey(conversationId, runId));
+        keys.add(RedisConversationEventStore.terminalReceiptKey(conversationId, runId));
+        List<?> raw;
+        try {
+            raw = this.redis.execute(DELETE_RUN_SCRIPT, keys, runId);
+        } catch (AiStateUnavailableException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            throw new AiStateUnavailableException("Failed to delete run keys " + runId, ex);
+        }
+        if (CollectionUtils.isEmpty(raw)) {
+            throw new AiStateUnavailableException("Run delete script returned no result runId=" + runId);
+        }
+        long code = longValue(raw.getFirst());
+        if (code != 0L) {
+            throw new AiStateUnavailableException("Run delete failed fail-closed runId=" + runId + " code=" + code
+                    + " detail=" + (raw.size() > 1 ? asString(raw.get(1)) : ""));
+        }
         if (!isCleanupRunIndexesPipelined(runId, snapshot, identity)) {
             cleanupRunIndexesSeparately(runId, snapshot, identity);
         }
@@ -4248,27 +4797,18 @@ public class RunStore {
             zsetRemovals.add(new IndexRemoval(runListIndexKey(identity.tenantId(), identity.userId()), runId));
         }
         String sessionId = snapshot == null ? null : snapshot.getSessionId();
-        String sessionRunsKey = null;
         if (StringUtils.isNotBlank(sessionId)) {
             zsetRemovals.add(new IndexRemoval(sessionActiveKey(sessionId), runId));
-            long tenantId = identity == null ? snapshot.getTenantId() : identity.tenantId();
-            long userId = identity == null ? snapshot.getUserId() : identity.userId();
-            sessionRunsKey = sessionRunsKey(sessionId, tenantId, userId);
         }
-        if (CollectionUtils.isEmpty(zsetRemovals) && sessionRunsKey == null) {
+        if (CollectionUtils.isEmpty(zsetRemovals)) {
             return true;
         }
-        int operationCount = CollectionUtils.size(zsetRemovals) + (sessionRunsKey == null ? 0 : 1);
+        int operationCount = CollectionUtils.size(zsetRemovals);
         try {
-            String runsKey = sessionRunsKey;
             List<Object> results = this.redis.executePipelined((RedisCallback<Object>) connection -> {
                 for (IndexRemoval removal : zsetRemovals) {
                     connection.zSetCommands().zRem(removal.key().getBytes(StandardCharsets.UTF_8),
                             removal.member().getBytes(StandardCharsets.UTF_8));
-                }
-                if (runsKey != null) {
-                    connection.setCommands().sRem(runsKey.getBytes(StandardCharsets.UTF_8),
-                            runId.getBytes(StandardCharsets.UTF_8));
                 }
                 return null;
             });
@@ -4294,14 +4834,6 @@ public class RunStore {
         }
         if (snapshot != null && StringUtils.isNotBlank(snapshot.getSessionId())) {
             forgetActiveRun(snapshot.getSessionId(), runId);
-            long tenantId = identity == null ? snapshot.getTenantId() : identity.tenantId();
-            long userId = identity == null ? snapshot.getUserId() : identity.userId();
-            try {
-                this.redis.opsForSet().remove(sessionRunsKey(snapshot.getSessionId(), tenantId, userId), runId);
-            } catch (Exception ex) {
-                log.warn("session->run index member cleanup failed sessionId={} runId={} (stale member left to TTL/reconcile)",
-                        snapshot.getSessionId(), runId, ex);
-            }
         }
     }
 
@@ -4751,6 +5283,23 @@ public class RunStore {
             return recoveryCandidates(members, current, pageLimit);
         }
         List<RecoveryCandidate> out = new ArrayList<>(pageLimit);
+        collectAfterMemberSameScore(out, key, afterDueAtMs, afterMember, current, pageLimit);
+        if (CollectionUtils.size(out) < pageLimit && afterDueAtMs < nowMs) {
+            Set<ZSetOperations.TypedTuple<String>> members = this.redis.opsForZSet().rangeByScoreWithScores(key,
+                    Math.nextUp((double) afterDueAtMs), nowMs, 0, pageLimit - CollectionUtils.size(out));
+            out.addAll(recoveryCandidates(members, current, pageLimit - CollectionUtils.size(out)));
+        }
+        return out;
+    }
+
+    /**
+     * 同分页续接：按 ZSET 偏移 256 一页读取同 score 成员，跳过 member 不大于 {@code afterMember} 的项
+     * 并追加到 {@code out}，直到达到 {@code pageLimit} 或同分成员耗尽。
+     *
+     * @return 下一段起始 offset（同分成员读完或满页时的累计偏移）
+     */
+    private long collectAfterMemberSameScore(List<RecoveryCandidate> out, String key, long afterDueAtMs,
+                                             String afterMember, TenantUser current, int pageLimit) {
         long offset = 0L;
         while (CollectionUtils.size(out) < pageLimit) {
             Set<ZSetOperations.TypedTuple<String>> members = this.redis.opsForZSet().rangeByScoreWithScores(key,
@@ -4769,19 +5318,14 @@ public class RunStore {
                         : new RunKeyScope.IndexRef(current.tenantId(), current.userId(), member);
                 out.add(new RecoveryCandidate(member, ref, score.longValue()));
                 if (CollectionUtils.size(out) == pageLimit) {
-                    return out;
+                    return offset;
                 }
             }
             if (CollectionUtils.size(members) < 256) {
                 break;
             }
         }
-        if (CollectionUtils.size(out) < pageLimit && afterDueAtMs < nowMs) {
-            Set<ZSetOperations.TypedTuple<String>> members = this.redis.opsForZSet().rangeByScoreWithScores(key,
-                    Math.nextUp((double) afterDueAtMs), nowMs, 0, pageLimit - CollectionUtils.size(out));
-            out.addAll(recoveryCandidates(members, current, pageLimit - CollectionUtils.size(out)));
-        }
-        return out;
+        return offset;
     }
 
     private List<RecoveryCandidate> recoveryCandidates(Set<ZSetOperations.TypedTuple<String>> members,
@@ -5044,7 +5588,7 @@ public class RunStore {
 
     private List<PendingToolCall> readPendings(String runId, boolean lenient) {
         List<Map<Object, Object>> batch = readPendingHashes(runId);
-        if (batch != null) {
+        if (CollectionUtils.size(batch) == 3) {
             return decodePendings(batch.getFirst(), batch.get(1), batch.get(2));
         }
         return readPendingsSeparately(runId, lenient);
@@ -5077,12 +5621,12 @@ public class RunStore {
                 return null;
             });
             if (results == null || CollectionUtils.size(results) < CollectionUtils.size(keys)) {
-                return null;
+                return List.of();
             }
             List<Map<Object, Object>> out = new ArrayList<>(CollectionUtils.size(keys));
             for (int index = 0; index < CollectionUtils.size(keys); index++) {
                 if (!(results.get(index) instanceof Map<?, ?> entries)) {
-                    return null;
+                    return List.of();
                 }
                 Map<Object, Object> normalized = new LinkedHashMap<>();
                 for (Map.Entry<?, ?> entry : entries.entrySet()) {
@@ -5095,7 +5639,7 @@ public class RunStore {
             if (LogSampling.canAcquire("pipelined-pending-marker-read")) {
                 log.warn("pipelined pending/marker read failed runId={} (using separate reads)", runId, ex);
             }
-            return null;
+            return List.of();
         }
     }
 
@@ -6155,9 +6699,6 @@ public class RunStore {
     private record SnapshotEvidence(SnapshotOwner owner, boolean truncated) {
     }
 
-    private record ToolResponseEvidence(String responseData) {
-    }
-
     /**
      * 一次原始 JSON 读取同时完成归属与截断证据校验；不物化整份 RunSnapshot。
      */
@@ -6215,128 +6756,6 @@ public class RunStore {
             log.warn("read_tool_result truncation evidence unreadable runId={} toolCallId={} (fail closed)",
                     runId, toolCallId, ex);
             return false;
-        }
-    }
-
-    /**
-     * 顺序流式扫描并保留最后一个目标 TOOL 响应的截断结论；任何损坏证据均失败关闭。
-     */
-    private boolean isReadTruncationEvidence(JsonParser parser, String toolCallId) throws Exception {
-        if (parser.currentToken() != JsonToken.START_ARRAY) {
-            throw new IllegalStateException("messageJson must be an array");
-        }
-        boolean truncated = false;
-        while (parser.nextToken() != JsonToken.END_ARRAY) {
-            if (parser.currentToken() != JsonToken.VALUE_STRING) {
-                throw new IllegalStateException("messageJson entry must be a string");
-            }
-            Boolean candidate = getMessageTruncationEvidence(parser.getText(), toolCallId);
-            if (candidate != null) {
-                truncated = candidate;
-            }
-        }
-        return truncated;
-    }
-
-    private Boolean getMessageTruncationEvidence(String rawMessage, String toolCallId) throws Exception {
-        try (JsonParser parser = AiJsonUtils.OBJECT_MAPPER.getFactory().createParser(rawMessage)) {
-            if (parser.nextToken() != JsonToken.START_OBJECT) {
-                throw new IllegalStateException("messageJson entry must contain an object");
-            }
-            String type = null;
-            ToolResponseEvidence candidate = null;
-            while (parser.nextToken() == JsonToken.FIELD_NAME) {
-                String field = parser.currentName();
-                JsonToken value = parser.nextToken();
-                if (Objects.equals("type", field)) {
-                    if (value != JsonToken.VALUE_STRING) {
-                        throw new IllegalStateException("message type must be a string");
-                    }
-                    type = parser.getText();
-                } else if (Objects.equals("toolResponses", field)) {
-                    if (Objects.equals(org.springframework.ai.chat.messages.MessageType.TOOL.name(), type)) {
-                        candidate = readToolResponseEvidence(parser, toolCallId);
-                    } else {
-                        parser.skipChildren();
-                    }
-                } else {
-                    parser.skipChildren();
-                }
-            }
-            if (!Objects.equals(org.springframework.ai.chat.messages.MessageType.TOOL.name(), type)
-                    || candidate == null) {
-                return null;
-            }
-            return isReadEnvelopeTruncated(candidate.responseData());
-        }
-    }
-
-    private ToolResponseEvidence readToolResponseEvidence(JsonParser parser, String toolCallId) throws Exception {
-        if (parser.currentToken() != JsonToken.START_ARRAY) {
-            throw new IllegalStateException("toolResponses must be an array");
-        }
-        ToolResponseEvidence candidate = null;
-        while (parser.nextToken() != JsonToken.END_ARRAY) {
-            if (parser.currentToken() != JsonToken.START_OBJECT) {
-                throw new IllegalStateException("tool response must be an object");
-            }
-            if (candidate != null) {
-                parser.skipChildren();
-                continue;
-            }
-            boolean matches = false;
-            String responseData = null;
-            while (parser.nextToken() == JsonToken.FIELD_NAME) {
-                String field = parser.currentName();
-                JsonToken value = parser.nextToken();
-                if (Objects.equals("id", field)) {
-                    if (value != JsonToken.VALUE_STRING) {
-                        throw new IllegalStateException("tool response id must be a string");
-                    }
-                    matches = Objects.equals(toolCallId, parser.getText());
-                } else if (Objects.equals("responseData", field) && matches) {
-                    if (value == JsonToken.VALUE_STRING) {
-                        responseData = parser.getText();
-                    } else if (value != JsonToken.VALUE_NULL) {
-                        throw new IllegalStateException("tool response data must be a string");
-                    }
-                } else {
-                    parser.skipChildren();
-                }
-            }
-            if (matches) {
-                candidate = new ToolResponseEvidence(responseData);
-            }
-        }
-        return candidate;
-    }
-
-    private boolean isReadEnvelopeTruncated(String responseData) throws Exception {
-        String json = ToolResultEnvelope.unwrapModelJson(responseData);
-        if (StringUtils.isBlank(json)) {
-            return false;
-        }
-        try (JsonParser parser = AiJsonUtils.OBJECT_MAPPER.getFactory().createParser(json)) {
-            if (parser.nextToken() != JsonToken.START_OBJECT) {
-                throw new IllegalStateException("tool result envelope must be an object");
-            }
-            boolean truncated = false;
-            while (parser.nextToken() == JsonToken.FIELD_NAME) {
-                String field = parser.currentName();
-                JsonToken value = parser.nextToken();
-                if (Objects.equals("truncated", field)) {
-                    if (value == JsonToken.VALUE_TRUE) {
-                        truncated = true;
-                    } else if (value == JsonToken.VALUE_FALSE) {
-                        truncated = false;
-                    } else {
-                        return false;
-                    }
-                } else {
-                    parser.skipChildren();
-                }
-            }
-            return truncated;
         }
     }
 
@@ -6988,13 +7407,124 @@ public class RunStore {
         if (runId == null) {
             return;
         }
-        Duration ttl = ttlFor(runId);
         try {
-            renew(runId, ttl, Renewal.HEARTBEAT);
+            renewSuspensionTtl(runId, readSnapshotForTtl(runId));
         } catch (Exception ex) {
             // 只剩取键/计数等非 Redis 异常（单键 Redis 失败已在下层吞掉并计数）
             if (LogSampling.canAcquire("suspended-renew-key-build")) {
                 log.warn("suspended renew key build/count failed runId={}", runId, ex);
+            }
+        }
+    }
+
+    private void renewSuspensionTtl(String runId, @Nullable RunSnapshot snapshot) {
+        if (this.redis == null || runId == null) {
+            return;
+        }
+        Duration contentTtl = ttlFor(runId);
+        if (snapshot == null || RunSnapshot.isTerminal(snapshot.getStatus()) || snapshot.isCancelled()
+                || snapshot.getCreatedAtMs() <= 0L) {
+            if (snapshot != null && snapshot.getCreatedAtMs() <= 0L) {
+                log.warn("suspended renew skipped run record: missing createdAtMs runId={}", runId);
+            }
+            renewKeysPerKey(runId, List.of(pendingKey(runId)), List.of(contentTtl));
+            return;
+        }
+        Duration runTtl = runRecordTtl(snapshot);
+        renewKeysPerKey(runId, List.of(runKey(runId), runStateKey(runId), pendingKey(runId)),
+                List.of(runTtl, runTtl, contentTtl));
+    }
+
+    @Nullable
+    private RunSnapshot readSnapshotForTtl(String runId) {
+        if (this.redis == null) {
+            return null;
+        }
+        try {
+            String raw = this.redis.opsForValue().get(runKey(runId));
+            return raw == null ? null : SNAPSHOT_READER.readValue(raw);
+        } catch (Exception ex) {
+            if (LogSampling.canAcquire("suspended-renew-snapshot-read")) {
+                log.warn("suspended renew snapshot read failed runId={} (using run deadline fallback)", runId, ex);
+            }
+            return null;
+        }
+    }
+
+    /**
+     * 同槽逐键 TTL 续期（run 记录按其 deadline / 终态冻结 TTL，其余键按会话内容 TTL）。
+     */
+    private void renewKeysPerKey(String runId, List<String> keys, List<Duration> ttls) {
+        if (this.redis == null) {
+            return;
+        }
+        int total = CollectionUtils.size(keys);
+        if (total == 0 || total != CollectionUtils.size(ttls)) {
+            return;
+        }
+        List<String> ttlParts = new ArrayList<>(total);
+        for (Duration ttl : ttls) {
+            ttlParts.add(String.valueOf(ttl.toMillis()));
+        }
+        try {
+            String statuses = this.redis.execute(RENEW_SAME_SLOT_PER_KEY_SCRIPT, keys,
+                    String.join(",", ttlParts));
+            if (isRenewStatusesValid(statuses, total)) {
+                countRenewFailures(keys, statuses);
+                return;
+            }
+        } catch (RuntimeException ex) {
+            if (isConnectionFailure(ex)) {
+                RedisDegradation.record(RedisDegradation.L139_RENEW_KEY, ex);
+                recordNotAttempted(total);
+                if (LogSampling.canAcquire("per-key-renew-connection")) {
+                    log.warn("per-key renew hit a connection error runId={} keys={}", runId, total, ex);
+                }
+                return;
+            }
+            if (LogSampling.canAcquire("per-key-renew-script-unavailable")) {
+                log.warn("per-key renew script unavailable (falling back to per-key EXPIRE) keys={}", total, ex);
+            }
+        }
+        int attempted = 0;
+        for (int index = 0; index < total; index++) {
+            String key = keys.get(index);
+            String ttlMs = ttlParts.get(index);
+            try {
+                this.redis.expire(key, ttls.get(index));
+            } catch (Exception ex) {
+                RedisDegradation.record(RedisDegradation.L139_RENEW_KEY, ex);
+                if (isConnectionFailure(ex)) {
+                    recordNotAttempted(total - attempted - 1);
+                    if (LogSampling.canAcquire("per-key-renew-key-connection")) {
+                        log.warn("per-key renew hit a connection error runId={} key={}", runId, key, ex);
+                    }
+                    return;
+                }
+                if (LogSampling.canAcquire("per-key-renew-key-failure")) {
+                    log.warn("per-key renew failed runId={} key={} ttlMs={}", runId, key, ttlMs, ex);
+                }
+            }
+            attempted++;
+        }
+    }
+
+    private static boolean isRenewStatusesValid(String statuses, int expectedCount) {
+        if (statuses == null) {
+            return false;
+        }
+        String[] parts = statuses.split(",", -1);
+        return parts.length == expectedCount;
+    }
+
+    private static void countRenewFailures(List<String> keys, String statuses) {
+        String[] parts = statuses.split(",", -1);
+        for (int index = 0; index < parts.length && index < keys.size(); index++) {
+            if (Objects.equals("-1", StringUtils.trim(parts[index]))) {
+                RedisDegradation.record(RedisDegradation.L139_RENEW_KEY);
+                if (LogSampling.canAcquire("renew-key-isolated-failure")) {
+                    log.warn("renew key failed (isolated within same-slot batch) key={}", keys.get(index));
+                }
             }
         }
     }
@@ -7033,53 +7563,90 @@ public class RunStore {
         renewKeyGroups(runId, ttl, keys);
     }
 
+    private static final int RENEW_ABORTED = -1;
+
+    private static final int RENEW_FALLBACK = -2;
+
     private void renewKeyGroups(String runId, Duration ttl, List<String> keys) {
         int total = CollectionUtils.size(keys);
         int attempted = 0;
         for (List<String> group : groupBySlot(keys)) {
             if (CollectionUtils.size(group) > 1) {
-                try {
-                    if (isRenewSameSlot(group, ttl)) {
-                        attempted += CollectionUtils.size(group);
-                        continue;
-                    }
-                } catch (RuntimeException ex) {
-                    // 脚本里的连接类失败：与逐键路径同口径 —— 记一次键失败，剩余键不再逐个等超时。
-                    // 未尝试计数要按<b>整组</b>算：脚本是一条命令，失败即本组一个键都没尝试成功，
-                    // 因此未尝试 = 剩余全部键（含本组），不是"剩余减一"（那只对逐键路径成立）。
-                    RedisDegradation.record(RedisDegradation.L139_RENEW_KEY, ex);
-                    int notAttempted = total - attempted;
-                    recordNotAttempted(notAttempted);
-                    if (LogSampling.canAcquire("same-slot-renew-connection")) {
-                        log.warn("same-slot renew hit a connection error runId={} keys={} (skipping timeout waits for the remaining {} keys)", runId,
-                                CollectionUtils.size(group), notAttempted, ex);
-                    }
+                int scriptResult = renewSameSlotGroup(runId, group, ttl, total, attempted);
+                if (scriptResult == RENEW_ABORTED) {
                     return;
                 }
-            }
-            for (int i = 0; i < CollectionUtils.size(group); i++) {
-                String key = group.get(i);
-                try {
-                    this.redis.expire(key, ttl);
-                } catch (Exception ex) {
-                    // 单键失败只影响该键；其余键照常续期（长挂起卡的后台数据不能因一次抖动整面过期）
-                    RedisDegradation.record(RedisDegradation.L139_RENEW_KEY, ex);
-                    if (isConnectionFailure(ex)) {
-                        recordNotAttempted(total - attempted - 1);
-                        if (LogSampling.canAcquire("renew-key-connection")) {
-                            log.warn("renew hit a connection error runId={} key={} (skipping "
-                                            + "individual timeout waits for the remaining {} keys)", runId, key,
-                                    total - attempted - 1, ex);
-                        }
-                        return;
-                    }
-                    if (LogSampling.canAcquire("renew-key-failure")) {
-                        log.warn("renew key failed runId={} key={} (continuing with other keys)", runId, key, ex);
-                    }
+                if (scriptResult >= 0) {
+                    attempted = scriptResult;
+                    continue;
                 }
-                attempted++;
             }
+            int next = renewGroupPerKey(runId, group, ttl, total, attempted);
+            if (next == RENEW_ABORTED) {
+                return;
+            }
+            attempted = next;
         }
+    }
+
+    /**
+     * 同槽脚本续期一组键。
+     *
+     * @return 成功后的 attempted 计数；{@link #RENEW_ABORTED} = 连接类失败已计数并停止；
+     * {@link #RENEW_FALLBACK} = 脚本面不可用，调用方退回逐键
+     */
+    private int renewSameSlotGroup(String runId, List<String> group, Duration ttl, int total, int attempted) {
+        try {
+            if (isRenewSameSlot(group, ttl)) {
+                return attempted + CollectionUtils.size(group);
+            }
+            return RENEW_FALLBACK;
+        } catch (RuntimeException ex) {
+            // 脚本里的连接类失败：与逐键路径同口径 —— 记一次键失败，剩余键不再逐个等超时。
+            // 未尝试计数要按<b>整组</b>算：脚本是一条命令，失败即本组一个键都没尝试成功，
+            // 因此未尝试 = 剩余全部键（含本组），不是"剩余减一"（那只对逐键路径成立）。
+            RedisDegradation.record(RedisDegradation.L139_RENEW_KEY, ex);
+            int notAttempted = total - attempted;
+            recordNotAttempted(notAttempted);
+            if (LogSampling.canAcquire("same-slot-renew-connection")) {
+                log.warn("same-slot renew hit a connection error runId={} keys={} (skipping timeout waits for the remaining {} keys)", runId,
+                        CollectionUtils.size(group), notAttempted, ex);
+            }
+            return RENEW_ABORTED;
+        }
+    }
+
+    /**
+     * 逐键 {@code EXPIRE} 一组键：单键失败只影响该键；每次单键尝试后（含非连接异常失败）都推进
+     * attempted，连接类失败立即停止并把剩余键计入未尝试。
+     *
+     * @return 推进后的 attempted 计数；{@link #RENEW_ABORTED} = 连接类失败已计数并停止
+     */
+    private int renewGroupPerKey(String runId, List<String> group, Duration ttl, int total, int attempted) {
+        int progressed = attempted;
+        for (int i = 0; i < CollectionUtils.size(group); i++) {
+            String key = group.get(i);
+            try {
+                this.redis.expire(key, ttl);
+            } catch (Exception ex) {
+                // 单键失败只影响该键；其余键照常续期（长挂起卡的后台数据不能因一次抖动整面过期）
+                RedisDegradation.record(RedisDegradation.L139_RENEW_KEY, ex);
+                if (isConnectionFailure(ex)) {
+                    recordNotAttempted(total - progressed - 1);
+                    if (LogSampling.canAcquire("renew-key-connection")) {
+                        log.warn("renew hit a connection error runId={} key={} (skipping "
+                                        + "individual timeout waits for the remaining {} keys)", runId, key,
+                                total - progressed - 1, ex);
+                    }
+                    return RENEW_ABORTED;
+                }
+                if (LogSampling.canAcquire("renew-key-failure")) {
+                    log.warn("renew key failed runId={} key={} (continuing with other keys)", runId, key, ex);
+                }
+            }
+            progressed++;
+        }
+        return progressed;
     }
 
     /**
@@ -7237,10 +7804,7 @@ public class RunStore {
         }
         String runId = snapshot.getRunId();
         renewActiveRunIndexes(snapshot);
-        // 会话→run 索引（销毁发现面）也随用户读侧 touch 续期：只续 session:current 不够 —— 索引才是
-        // 枚举入口，先过期就会让"卡还在、销毁时看不见这一轮"。身份取记录身份。
-        renewSessionRunsIndex(snapshot.getSessionId(), runId, snapshot.getTenantId(), snapshot.getUserId());
-        renewSuspensionTtl(runId);
+        renewSuspensionTtl(runId, snapshot);
         renewSessionCurrent(snapshot.getSessionId(), runId);
         Duration ttl = ttlFor(runId);
         // 停止闭环：clientRequestId 映射与取消墓碑与会话同寿（单键 EXPIRE；身份取记录身份）。
@@ -7592,7 +8156,7 @@ public class RunStore {
               end
               return i
             end
-
+            
             local function scan_string(s, i)
               local n = #s
               if string.byte(s, i) ~= 34 then return nil end
@@ -7609,7 +8173,7 @@ public class RunStore {
               end
               return nil
             end
-
+            
             local function scan_value(s, i, depth)
               if depth > 512 then return nil end
               i = skip_ws(s, i)
@@ -7666,7 +8230,7 @@ public class RunStore {
               end
               return nil
             end
-
+            
             local function patch_compaction_json(raw, field, next_value)
               local i = skip_ws(raw, 1)
               if string.byte(raw, i) ~= 123 then return nil end
@@ -7720,7 +8284,7 @@ public class RunStore {
                 end
               end
             end
-
+            
             if ARGV[2] ~= '-' and redis.call('GET', KEYS[3]) ~= ARGV[2] then return 0 end
             local fence = redis.call('GET', KEYS[2])
             if not fence or tonumber(fence) > tonumber(ARGV[1]) or tonumber(ARGV[1]) <= 0 then return 0 end
@@ -7790,6 +8354,80 @@ public class RunStore {
 
     private Duration ttlFor(String runId) {
         return this.properties.getEffectiveSessionContentTtl();
+    }
+
+    private static final long RUN_DEADLINE_MS = 60L * 60L * 1000L;
+
+    private static final long RUN_DEADLINE_GRACE_MS = 5L * 60L * 1000L;
+
+    private static final long RUN_TERMINAL_TTL_MS = 60L * 60L * 1000L;
+
+    private Duration runRecordTtl(RunSnapshot snapshot) {
+        if (snapshot != null
+                && (RunSnapshot.isTerminal(snapshot.getStatus()) || snapshot.isCancelled())) {
+            return Duration.ofMillis(RUN_TERMINAL_TTL_MS);
+        }
+        if (snapshot == null || snapshot.getCreatedAtMs() <= 0L) {
+            log.warn("run snapshot missing createdAtMs; using non-extending run record ttl runId={}",
+                    snapshot == null ? null : snapshot.getRunId());
+            return Duration.ofMillis(1L);
+        }
+        long remaining = snapshot.getCreatedAtMs() + RUN_DEADLINE_MS + RUN_DEADLINE_GRACE_MS
+                - System.currentTimeMillis();
+        return Duration.ofMillis(Math.max(1L, remaining));
+    }
+
+    /**
+     * 真实用户活动续期覆盖当前活跃 run 记录：同一 Lua 复核 meta.activeRunId/runId/非终态后按 GT
+     * 续 run 记录与轻量状态键；不续 stream/run 租约/压缩租约，终态竞态不改写冻结 TTL。
+     * 脚本 null/异常/单键失败一律向上抛 AiStateUnavailableException。
+     */
+    public void renewActiveRunRecordForActivity(String conversationId, Instant now) {
+        if (this.redis == null || StringUtils.isBlank(conversationId) || now == null) {
+            throw new AiStateUnavailableException("active run record renewal requires redis/conversation/now");
+        }
+        try {
+            Object active = this.redis.opsForHash().get(ConversationFactStore.metaKey(conversationId),
+                    "activeRunId");
+            String runId = active == null ? null : active.toString();
+            if (StringUtils.isBlank(runId)) {
+                return;
+            }
+            if (!RunIds.isValid(runId)) {
+                throw new AiStateUnavailableException("active run id invalid conversationId=" + conversationId);
+            }
+            Object raw = this.redis.execute(ACTIVE_RUN_ACTIVITY_RENEW_SCRIPT,
+                    List.of(ConversationFactStore.metaKey(conversationId), runKey(runId), runStateKey(runId)),
+                    runId, String.valueOf(now.toEpochMilli()), conversationId,
+                    String.valueOf(RUN_DEADLINE_MS), String.valueOf(RUN_DEADLINE_GRACE_MS));
+            if (!(raw instanceof List<?> result) || result.size() < 2) {
+                throw new AiStateUnavailableException("active run record renewal returned no result conversationId="
+                        + conversationId);
+            }
+            long code = toLong(result.getFirst());
+            if (code == 2L) {
+                return;
+            }
+            if (code != 0L) {
+                throw new AiStateUnavailableException("active run record renewal failed code=" + code
+                        + " conversationId=" + conversationId);
+            }
+        } catch (AiStateUnavailableException ex) {
+            throw ex;
+        } catch (RuntimeException ex) {
+            throw new AiStateUnavailableException("active run record renewal failed conversationId="
+                    + conversationId, ex);
+        }
+    }
+
+    private static long toLong(Object value) {
+        if (value instanceof Number number) {
+            return number.longValue();
+        }
+        if (value instanceof byte[] bytes) {
+            return Long.parseLong(new String(bytes, StandardCharsets.UTF_8));
+        }
+        return Long.parseLong(String.valueOf(value));
     }
 
     /**

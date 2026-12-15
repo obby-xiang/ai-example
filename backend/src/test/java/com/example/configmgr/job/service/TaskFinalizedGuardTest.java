@@ -1,5 +1,8 @@
 package com.example.configmgr.job.service;
 
+import com.example.configmgr.ai.tenant.TenantContextExtension;
+import org.junit.jupiter.api.extension.ExtendWith;
+
 import com.example.configmgr.common.ConflictException;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.repo.JobRepository;
@@ -30,6 +33,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * <p>回归锁（T8）：①FAILED 放行正向 ②预检查通过后 start_precheck 不被终态守卫拒
  * ③COMPLETED 但无最终作业的 IMPORT 任务（终态守卫面）start_import 不被 TASK_FINALIZED 拒。
  */
+@ExtendWith(TenantContextExtension.class)
 @SpringBootTest
 @TestPropertySource(properties = {
         "spring.datasource.url=jdbc:h2:mem:r137-finalized;DB_CLOSE_DELAY=-1",

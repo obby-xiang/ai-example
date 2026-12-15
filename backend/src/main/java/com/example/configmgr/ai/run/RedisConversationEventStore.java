@@ -6,8 +6,8 @@ import com.example.configmgr.ai.fact.ConversationFactStore;
 import com.example.configmgr.ai.fact.FactAccessException;
 import com.example.configmgr.ai.memory.SessionKeyCodec;
 import com.example.configmgr.ai.session.AiSessionService;
-import com.example.configmgr.ai.session.RedisClusterScanSupport;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
+import com.example.configmgr.ai.tenant.TenantKeyScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.common.AiStateUnavailableException;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -18,7 +18,6 @@ import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.math.NumberUtils;
-import org.springframework.data.redis.core.ScanOptions;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.data.redis.core.script.RedisScript;
@@ -28,6 +27,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -58,14 +58,6 @@ public class RedisConversationEventStore implements ConversationEventStore {
     static final int MAX_REPLAY_LIMIT = 500;
 
     static final int MAX_ACTIVE_EVENTS = 500;
-
-    static final int MAX_ACTIVE_SCAN_ENTRIES = 10_000;
-
-    private static final int PER_RUN_SCAN_BUDGET_KEYS = 1024;
-
-    private static final int PER_RUN_SCAN_BUDGET_ADVANCES = 4096;
-
-    private static final Duration PER_RUN_SCAN_BUDGET_WORK = Duration.ofSeconds(2);
 
     private static final String DELTA_FIELDS_LUA = """
             local function field(fields, name)
@@ -98,128 +90,144 @@ public class RedisConversationEventStore implements ConversationEventStore {
      * max(meta,Stream)+1 -> XADD -> meta/Snapshot/低水位/ack 同拍。返回
      * {@code {code, seq, lowSeq, version, duplicate}}。
      */
-    private static final RedisScript<List> APPEND_SCRIPT = new DefaultRedisScript<>("""
-            -- B6_CONV_APPEND
-            if redis.call('EXISTS', KEYS[2]) == 1 then return {-1, 0, 0, 0, 0} end
-            if redis.call('HGET', KEYS[1], 'tenantId') ~= ARGV[1]
-               or redis.call('HGET', KEYS[1], 'userId') ~= ARGV[2] then
-              return {-2, 0, 0, 0, 0}
-            end
-            if redis.call('HGET', KEYS[1], 'schemaVersion') ~= '1' then return {-3, 0, 0, 0, 0} end
-            local now = tonumber(ARGV[3])
-            local expiresAt = tonumber(redis.call('HGET', KEYS[1], 'expiresAt'))
-            if not expiresAt or now >= expiresAt then return {-11, 0, 0, 0, 0} end
-            local ttl = expiresAt + tonumber(ARGV[4]) - now
-            if ttl <= 0 then return {-11, 0, 0, 0, 0} end
-            local claimVal = redis.call('GET', KEYS[7])
-            local claimFence = 0
-            if claimVal then claimFence = tonumber(string.match(claimVal, '^(%d+)|')) or 0 end
-            if tonumber(ARGV[8]) <= 0 or claimFence ~= tonumber(ARGV[8]) then return {-6, 0, 0, 0, 0} end
-            local runVersion = tonumber(redis.call('HGET', KEYS[1], 'runVersion')) or 0
-            local activeRun = redis.call('HGET', KEYS[1], 'activeRunId') or ''
-            if runVersion ~= tonumber(ARGV[9]) or activeRun ~= ARGV[6] then return {-7, 0, 0, 0, 0} end
-            if redis.call('HGET', KEYS[1], 'terminalAttempt') then return {-4, 0, 0, 0, 0} end
-            if redis.call('EXISTS', KEYS[12]) == 1 then return {-4, 0, 0, 0, 0} end
-            local runRaw = redis.call('GET', KEYS[8])
-            if not runRaw then return {-6, 0, 0, 0, 0} end
-            local okRun, run = pcall(cjson.decode, runRaw)
-            if not okRun or type(run) ~= 'table' then return {-6, 0, 0, 0, 0} end
-            if tostring(run.runId) ~= ARGV[6] or tostring(run.sessionId) ~= ARGV[5]
-               or tostring(run.tenantId) ~= ARGV[1] or tostring(run.userId) ~= ARGV[2] then
-              return {-6, 0, 0, 0, 0}
-            end
-            local runStatus = tostring(run.status or '')
-            if runStatus == 'DONE' or runStatus == 'FAILED' or runStatus == 'CANCELLED' then
-              return {-14, 0, 0, 0, 0}
-            end
-            if runStatus ~= 'RUNNING' and runStatus ~= 'SUSPENDED' then
-              return {-14, 0, 0, 0, 0}
-            end
-            if run.cancelled == true then return {-14, 0, 0, 0, 0} end
-            local rs = redis.call('GET', KEYS[9])
-            if rs == 'DONE' or rs == 'FAILED' or rs == 'CANCELLED' then return {-14, 0, 0, 0, 0} end
-            local fence = tonumber(redis.call('GET', KEYS[11])) or 0
-            if fence > tonumber(ARGV[7]) then return {-6, 0, 0, 0, 0} end
-            local lease = redis.call('GET', KEYS[10])
-            local leaseEpoch = 0
-            if lease then leaseEpoch = tonumber(string.match(lease, '^(%d+)|')) or 0 end
-            if leaseEpoch ~= tonumber(ARGV[7]) then return {-6, 0, 0, 0, 0} end
-            local ackVal = redis.call('HGET', KEYS[6], ARGV[10])
-            if ackVal then
-              local ackSeq, ackFp, ackVer, ackLow = string.match(ackVal, '^([^|]+)|([^|]+)|([^|]+)|([^|]+)$')
-              if not ackSeq or ackFp ~= ARGV[22] then return {-8, 0, 0, 0, 0} end
-              return {1, tonumber(ackSeq), tonumber(ackLow), tonumber(ackVer), 1}
-            end
-            local metaSeq = tonumber(redis.call('HGET', KEYS[1], 'eventSeq')) or 0
-            local streamLen = redis.call('XLEN', KEYS[3])
-            local lastSeq = 0
-            local lastEventId = ''
-            local lastFp = ''
-            if streamLen > 0 then
-              local last = redis.call('XREVRANGE', KEYS[3], '+', '-', 'COUNT', 1)
-              if not last or #last < 1 then return {-10, 0, 0, 0, 0} end
-              lastSeq = tonumber(string.match(last[1][1], '^(%d+)')) or 0
-              local fields = last[1][2]
-              for i = 1, #fields, 2 do
-                if fields[i] == 'eventId' then lastEventId = fields[i + 1] end
-                if fields[i] == 'fingerprint' then lastFp = fields[i + 1] end
-              end
-            end
-            local nextSeq
-            local newLow
-            local appendNew = true
-            local repair = false
-            if lastEventId ~= '' and lastEventId == ARGV[10] then
-              if lastFp ~= ARGV[22] then return {-8, 0, 0, 0, 0} end
-              if lastSeq ~= metaSeq and lastSeq ~= metaSeq + 1 then return {-10, 0, 0, 0, 0} end
-              if tonumber(ARGV[18]) ~= lastSeq - 1 then return {-5, 0, 0, 0, 0} end
-              nextSeq = lastSeq
-              repair = true
-            else
-              if streamLen > 0 and lastSeq ~= metaSeq then return {-10, 0, 0, 0, 0} end
-              if tonumber(ARGV[18]) ~= metaSeq then return {-5, 0, 0, 0, 0} end
-              nextSeq = math.max(metaSeq, lastSeq) + 1
-            end
-            if streamLen > 0 then
-              local first = redis.call('XRANGE', KEYS[3], '-', '+', 'COUNT', 1)
-              local firstSeq = 0
-              if first and #first > 0 then firstSeq = tonumber(string.match(first[1][1], '^(%d+)')) or 0 end
-              local trim = tonumber(redis.call('GET', KEYS[5]))
-              if not trim or trim <= 0 or trim < firstSeq then
-                if not repair then return {-10, 0, 0, 0, 0} end
-                trim = firstSeq
-              elseif trim > firstSeq then
-                return {-10, 0, 0, 0, 0}
-              end
-              newLow = trim
-            else
-              newLow = nextSeq
-            end
-            local replaced, count = string.gsub(ARGV[19], ARGV[20], tostring(nextSeq), 1)
-            if count ~= 1 then return {-9, 0, 0, 0, 0} end
-            local snapJson, count2 = string.gsub(replaced, ARGV[21], tostring(ARGV[9]), 1)
-            if count2 ~= 1 then return {-9, 0, 0, 0, 0} end
-            if repair then appendNew = false end
-            if appendNew then
-              local added = redis.call('XADD', KEYS[3], tostring(nextSeq) .. '-0',
-                'seq', tostring(nextSeq), 'eventId', ARGV[10], 'runId', ARGV[6],
-                'version', ARGV[9], 'kind', ARGV[11], 'payload', ARGV[12],
-                'replay', ARGV[13], 'messageId', ARGV[14], 'partId', ARGV[15],
-                'open', ARGV[16], 'closed', ARGV[17], 'fingerprint', ARGV[22])
-              if not added then return {-10, 0, 0, 0, 0} end
-              if streamLen == 0 then redis.call('PEXPIRE', KEYS[3], tonumber(ARGV[23])) end
-            end
-            if streamLen > 0 and redis.call('PTTL', KEYS[3]) == -1 then
-              redis.call('PEXPIRE', KEYS[3], tonumber(ARGV[23]))
-            end
-            redis.call('HSET', KEYS[1], 'eventSeq', nextSeq)
-            redis.call('SET', KEYS[4], snapJson, 'PX', ttl)
-            redis.call('SET', KEYS[5], newLow, 'PX', ttl)
-            redis.call('HSET', KEYS[6], ARGV[10],
-              tostring(nextSeq) .. '|' .. ARGV[22] .. '|' .. tostring(ARGV[9]) .. '|' .. tostring(newLow))
-            redis.call('PEXPIRE', KEYS[6], ttl)
-            return {repair and 2 or 0, nextSeq, newLow, tonumber(ARGV[9]), repair and 1 or 0}
-            """, List.class);
+    private static final RedisScript<List> APPEND_SCRIPT = new DefaultRedisScript<>(
+            RunStore.RUN_INDEX_HELPER_LUA + """
+                    -- B6_CONV_APPEND
+                    if redis.call('EXISTS', KEYS[2]) == 1 then return {-1, 0, 0, 0, 0} end
+                    if redis.call('HGET', KEYS[1], 'tenantId') ~= ARGV[1]
+                       or redis.call('HGET', KEYS[1], 'userId') ~= ARGV[2] then
+                      return {-2, 0, 0, 0, 0}
+                    end
+                    if redis.call('HGET', KEYS[1], 'schemaVersion') ~= '1' then return {-3, 0, 0, 0, 0} end
+                    local now = tonumber(ARGV[3])
+                    local expiresAt = tonumber(redis.call('HGET', KEYS[1], 'expiresAt'))
+                    if not expiresAt or now >= expiresAt then return {-11, 0, 0, 0, 0} end
+                    local ttl = expiresAt + tonumber(ARGV[4]) - now
+                    if ttl <= 0 then return {-11, 0, 0, 0, 0} end
+                    local claimVal = redis.call('GET', KEYS[7])
+                    local claimFence = 0
+                    if claimVal then claimFence = tonumber(string.match(claimVal, '^(%d+)|')) or 0 end
+                    if tonumber(ARGV[8]) <= 0 or claimFence ~= tonumber(ARGV[8]) then return {-6, 0, 0, 0, 0} end
+                    local runVersion = tonumber(redis.call('HGET', KEYS[1], 'runVersion')) or 0
+                    local activeRun = redis.call('HGET', KEYS[1], 'activeRunId') or ''
+                    if runVersion ~= tonumber(ARGV[9]) or activeRun ~= ARGV[6] then return {-7, 0, 0, 0, 0} end
+                    if redis.call('HGET', KEYS[1], 'terminalAttempt') then return {-4, 0, 0, 0, 0} end
+                    if redis.call('EXISTS', KEYS[12]) == 1 then return {-4, 0, 0, 0, 0} end
+                    local runRaw = redis.call('GET', KEYS[8])
+                    if not runRaw then return {-6, 0, 0, 0, 0} end
+                    local okRun, run = pcall(cjson.decode, runRaw)
+                    if not okRun or type(run) ~= 'table' then return {-6, 0, 0, 0, 0} end
+                    if tostring(run.runId) ~= ARGV[6] or tostring(run.sessionId) ~= ARGV[5]
+                       or tostring(run.tenantId) ~= ARGV[1] or tostring(run.userId) ~= ARGV[2] then
+                      return {-6, 0, 0, 0, 0}
+                    end
+                    local runStatus = tostring(run.status or '')
+                    if runStatus == 'DONE' or runStatus == 'FAILED' or runStatus == 'CANCELLED'
+                       or runStatus == 'EXPIRED' then
+                      return {-14, 0, 0, 0, 0}
+                    end
+                    if runStatus ~= 'RUNNING' and runStatus ~= 'SUSPENDED' then
+                      return {-14, 0, 0, 0, 0}
+                    end
+                    if run.cancelled == true then return {-14, 0, 0, 0, 0} end
+                    local rs = redis.call('GET', KEYS[9])
+                    if rs == 'DONE' or rs == 'FAILED' or rs == 'CANCELLED' or rs == 'EXPIRED' then
+                      return {-14, 0, 0, 0, 0}
+                    end
+                    local fence = tonumber(redis.call('GET', KEYS[11])) or 0
+                    if fence > tonumber(ARGV[7]) then return {-6, 0, 0, 0, 0} end
+                    local lease = redis.call('GET', KEYS[10])
+                    local leaseEpoch = 0
+                    if lease then leaseEpoch = tonumber(string.match(lease, '^(%d+)|')) or 0 end
+                    if leaseEpoch ~= tonumber(ARGV[7]) then return {-6, 0, 0, 0, 0} end
+                    local runCount, countErr = runIndexValidate(KEYS[14], KEYS[13], true, ARGV[6])
+                    if not runCount then return {-15, 0, 0, 0, 0} end
+                    local ackVal = redis.call('HGET', KEYS[6], ARGV[10])
+                    if ackVal then
+                      local ackSeq, ackFp, ackVer, ackLow = string.match(ackVal, '^([^|]+)|([^|]+)|([^|]+)|([^|]+)$')
+                      if not ackSeq or ackFp ~= ARGV[22] then return {-8, 0, 0, 0, 0} end
+                      local replayTarget = runIndexMaxTtl(ttl,
+                        {KEYS[8], KEYS[9], KEYS[6], KEYS[12], KEYS[15]})
+                      if not runIndexAlignDiscovery(KEYS[14], KEYS[13], runCount, replayTarget) then
+                        return {-15, 0, 0, 0, 0}
+                      end
+                      return {1, tonumber(ackSeq), tonumber(ackLow), tonumber(ackVer), 1}
+                    end
+                    local metaSeq = tonumber(redis.call('HGET', KEYS[1], 'eventSeq')) or 0
+                    local streamLen = redis.call('XLEN', KEYS[3])
+                    local lastSeq = 0
+                    local lastEventId = ''
+                    local lastFp = ''
+                    if streamLen > 0 then
+                      local last = redis.call('XREVRANGE', KEYS[3], '+', '-', 'COUNT', 1)
+                      if not last or #last < 1 then return {-10, 0, 0, 0, 0} end
+                      lastSeq = tonumber(string.match(last[1][1], '^(%d+)')) or 0
+                      local fields = last[1][2]
+                      for i = 1, #fields, 2 do
+                        if fields[i] == 'eventId' then lastEventId = fields[i + 1] end
+                        if fields[i] == 'fingerprint' then lastFp = fields[i + 1] end
+                      end
+                    end
+                    local nextSeq
+                    local newLow
+                    local appendNew = true
+                    local repair = false
+                    if lastEventId ~= '' and lastEventId == ARGV[10] then
+                      if lastFp ~= ARGV[22] then return {-8, 0, 0, 0, 0} end
+                      if lastSeq ~= metaSeq and lastSeq ~= metaSeq + 1 then return {-10, 0, 0, 0, 0} end
+                      if tonumber(ARGV[18]) ~= lastSeq - 1 then return {-5, 0, 0, 0, 0} end
+                      nextSeq = lastSeq
+                      repair = true
+                    else
+                      if streamLen > 0 and lastSeq ~= metaSeq then return {-10, 0, 0, 0, 0} end
+                      if tonumber(ARGV[18]) ~= metaSeq then return {-5, 0, 0, 0, 0} end
+                      nextSeq = math.max(metaSeq, lastSeq) + 1
+                    end
+                    if streamLen > 0 then
+                      local first = redis.call('XRANGE', KEYS[3], '-', '+', 'COUNT', 1)
+                      local firstSeq = 0
+                      if first and #first > 0 then firstSeq = tonumber(string.match(first[1][1], '^(%d+)')) or 0 end
+                      local trim = tonumber(redis.call('GET', KEYS[5]))
+                      if not trim or trim <= 0 or trim < firstSeq then
+                        if not repair then return {-10, 0, 0, 0, 0} end
+                        trim = firstSeq
+                      elseif trim > firstSeq then
+                        return {-10, 0, 0, 0, 0}
+                      end
+                      newLow = trim
+                    else
+                      newLow = nextSeq
+                    end
+                    local replaced, count = string.gsub(ARGV[19], ARGV[20], tostring(nextSeq), 1)
+                    if count ~= 1 then return {-9, 0, 0, 0, 0} end
+                    local snapJson, count2 = string.gsub(replaced, ARGV[21], tostring(ARGV[9]), 1)
+                    if count2 ~= 1 then return {-9, 0, 0, 0, 0} end
+                    if repair then appendNew = false end
+                    if appendNew then
+                      local added = redis.call('XADD', KEYS[3], tostring(nextSeq) .. '-0',
+                        'seq', tostring(nextSeq), 'eventId', ARGV[10], 'runId', ARGV[6],
+                        'version', ARGV[9], 'kind', ARGV[11], 'payload', ARGV[12],
+                        'replay', ARGV[13], 'messageId', ARGV[14], 'partId', ARGV[15],
+                        'open', ARGV[16], 'closed', ARGV[17], 'fingerprint', ARGV[22])
+                      if not added then return {-10, 0, 0, 0, 0} end
+                      if streamLen == 0 then redis.call('PEXPIRE', KEYS[3], tonumber(ARGV[23])) end
+                    end
+                    if streamLen > 0 and redis.call('PTTL', KEYS[3]) == -1 then
+                      redis.call('PEXPIRE', KEYS[3], tonumber(ARGV[23]))
+                    end
+                    redis.call('HSET', KEYS[1], 'eventSeq', nextSeq)
+                    redis.call('SET', KEYS[4], snapJson, 'PX', ttl)
+                    redis.call('SET', KEYS[5], newLow, 'PX', ttl)
+                    redis.call('HSET', KEYS[6], ARGV[10],
+                      tostring(nextSeq) .. '|' .. ARGV[22] .. '|' .. tostring(ARGV[9]) .. '|' .. tostring(newLow))
+                    redis.call('PEXPIRE', KEYS[6], ttl)
+                    local discoveryTarget = runIndexMaxTtl(ttl,
+                      {KEYS[8], KEYS[9], KEYS[6], KEYS[12], KEYS[15]})
+                    if not runIndexAlignDiscovery(KEYS[14], KEYS[13], runCount, discoveryTarget) then
+                      return {-15, 0, 0, 0, 0}
+                    end
+                    return {repair and 2 or 0, nextSeq, newLow, tonumber(ARGV[9]), repair and 1 or 0}
+                    """, List.class);
 
     /**
      * 单次只读回放判定：同拍读取 meta.eventSeq、eventTrim、Snapshot、Stream 尾/首与事件页，
@@ -695,13 +703,16 @@ public class RedisConversationEventStore implements ConversationEventStore {
               return {-6, 0, 0}
             end
             local newStatus = tostring(newRun.status or '')
-            if newStatus == 'DONE' or newStatus == 'FAILED' or newStatus == 'CANCELLED' then
+            if newStatus == 'DONE' or newStatus == 'FAILED' or newStatus == 'CANCELLED'
+               or newStatus == 'EXPIRED' then
               return {-14, 0, 0}
             end
             if newStatus ~= 'RUNNING' and newStatus ~= 'SUSPENDED' then return {-14, 0, 0} end
             if newRun.cancelled == true then return {-14, 0, 0} end
             local rs = redis.call('GET', KEYS[6])
-            if rs == 'DONE' or rs == 'FAILED' or rs == 'CANCELLED' then return {-14, 0, 0} end
+            if rs == 'DONE' or rs == 'FAILED' or rs == 'CANCELLED' or rs == 'EXPIRED' then
+              return {-14, 0, 0}
+            end
             local fence = tonumber(redis.call('GET', KEYS[8])) or 0
             if fence > tonumber(ARGV[7]) then return {-6, 0, 0} end
             local lease = redis.call('GET', KEYS[7])
@@ -777,7 +788,9 @@ public class RedisConversationEventStore implements ConversationEventStore {
             if newStatus ~= 'RUNNING' and newStatus ~= 'SUSPENDED' then return {-14, 0, 0} end
             if newRun.cancelled == true then return {-14, 0, 0} end
             local rs = redis.call('GET', KEYS[6])
-            if rs == 'DONE' or rs == 'FAILED' or rs == 'CANCELLED' then return {-14, 0, 0} end
+            if rs == 'DONE' or rs == 'FAILED' or rs == 'CANCELLED' or rs == 'EXPIRED' then
+              return {-14, 0, 0}
+            end
             local fence = tonumber(redis.call('GET', KEYS[8])) or 0
             if fence > tonumber(ARGV[7]) then return {-6, 0, 0} end
             local lease = redis.call('GET', KEYS[7])
@@ -868,7 +881,10 @@ public class RedisConversationEventStore implements ConversationEventStore {
                         runStateKey(candidate.conversationId(), candidate.runId()),
                         leaseKey(candidate.conversationId(), candidate.runId()),
                         fenceKey(candidate.conversationId(), candidate.runId()),
-                        terminalAttemptKey(candidate.conversationId(), candidate.runId())),
+                        terminalAttemptKey(candidate.conversationId(), candidate.runId()),
+                        ConversationFactStore.runsKey(candidate.conversationId()),
+                        ConversationFactStore.runCountKey(candidate.conversationId()),
+                        terminalReceiptKey(candidate.conversationId(), candidate.runId())),
                 String.valueOf(owner.tenantId()), String.valueOf(owner.userId()),
                 String.valueOf(now), String.valueOf(CONTENT_GRACE_MS),
                 candidate.conversationId(), candidate.runId(),
@@ -1173,22 +1189,19 @@ public class RedisConversationEventStore implements ConversationEventStore {
     }
 
     private String previousTerminalRun(String conversationId, ConversationHead head) {
-        String prefix = ConversationFactStore.baseKey(conversationId) + ":terminalReceipt:";
+        RunStore.SessionRunPage page = RunStore.readRunIndexPage(this.redis, conversationId,
+                "previous-terminal-run", head.factVersion(), 100);
         List<String> matches = new ArrayList<>();
-        for (String key : perRunKernelKeys(this.redis, conversationId)) {
-            if (!key.startsWith(prefix)) {
-                continue;
-            }
-            String candidateRun = key.substring(prefix.length());
-            if (!RunIds.isValid(candidateRun)) {
-                continue;
-            }
+        for (RunStore.IndexedRun entry : page.entries()) {
+            String candidateRun = entry.runId();
+            String key = terminalReceiptKey(conversationId, candidateRun);
             Map<Object, Object> receipt = this.redis.opsForHash().entries(key);
             if (receipt == null) {
                 throw new AiStateUnavailableException("terminal receipt read returned no result key=" + key);
             }
             String outcome = receiptString(receipt, "terminalOutcome");
-            if (!"DONE".equals(outcome) && !"FAILED".equals(outcome) && !"CANCELLED".equals(outcome)) {
+            if (!"DONE".equals(outcome) && !"FAILED".equals(outcome)
+                    && !"CANCELLED".equals(outcome) && !"EXPIRED".equals(outcome)) {
                 continue;
             }
             long receiptEventSeq = receiptLong(receipt, "eventSeq");
@@ -1208,7 +1221,15 @@ public class RedisConversationEventStore implements ConversationEventStore {
                 matches.add(candidateRun);
             }
         }
-        return matches.size() == 1 ? matches.getFirst() : null;
+        if (!matches.isEmpty()) {
+            this.redis.delete(ConversationFactStore.purgeScanCursorKey(conversationId));
+            return matches.size() == 1 ? matches.getFirst() : null;
+        }
+        if (!page.exhausted()) {
+            throw new AiStateUnavailableException("previous terminal run scan incomplete conversationId="
+                    + conversationId + " count=" + page.count());
+        }
+        return null;
     }
 
     private static String receiptString(Map<?, ?> receipt, String field) {
@@ -1414,24 +1435,45 @@ public class RedisConversationEventStore implements ConversationEventStore {
     }
 
     /**
-     * 有界扫描会话槽内 per-run 内核键（ack/terminalAttempt/terminalReceipt）；
-     * 用于 run 索引缺失时 purge 与残余核验，找不到 keyspace 无界遍历。
+     * 从会话 meta 已知 runId 与会话槽 runs ZSET 首页（≤100）推导 per-run 内核键
+     * （ack/terminalAttempt/terminalReceipt）；count/index 判定失败或超过首页上限 fail-closed。
      */
     public static List<String> perRunKernelKeys(StringRedisTemplate redis, String conversationId) {
-        String base = ConversationFactStore.baseKey(conversationId);
-        List<String> keys = new ArrayList<>();
-        for (String family : List.of(":ack:", ":terminalAttempt:", ":terminalReceipt:")) {
-            String prefix = base + family;
-            ScanOptions options = ScanOptions.scanOptions().match(prefix + "*").count(256).build();
-            for (String key : RedisClusterScanSupport.scan(redis, options,
-                    RedisClusterScanSupport.ScanBudget.of(PER_RUN_SCAN_BUDGET_KEYS,
-                            PER_RUN_SCAN_BUDGET_ADVANCES, PER_RUN_SCAN_BUDGET_WORK))) {
-                if (key != null && key.startsWith(prefix)) {
-                    keys.add(key);
-                }
-            }
+        Objects.requireNonNull(redis, "redis");
+        String metaKey = ConversationFactStore.metaKey(conversationId);
+        LinkedHashSet<String> runIds = new LinkedHashSet<>();
+        addKnownRunId(runIds, redis.opsForHash().get(metaKey, "activeRunId"));
+        addKnownRunId(runIds, redis.opsForHash().get(metaKey, "terminalAttempt"));
+        RunStore.SessionRunPage page = RunStore.readRunIndexHeadPage(redis, conversationId, 100);
+        if (page.count() > page.entries().size()) {
+            throw new AiStateUnavailableException("session run index exceeds bounded kernel expansion conversationId="
+                    + conversationId + " count=" + page.count());
+        }
+        for (RunStore.IndexedRun entry : page.entries()) {
+            addKnownRunId(runIds, entry.runId());
+        }
+        List<String> keys = new ArrayList<>(runIds.size() * 3);
+        for (String runId : runIds) {
+            keys.add(ackKey(conversationId, runId));
+            keys.add(terminalAttemptKey(conversationId, runId));
+            keys.add(terminalReceiptKey(conversationId, runId));
         }
         return keys.stream().distinct().sorted().toList();
+    }
+
+    public static List<String> perRunKernelKeys(StringRedisTemplate redis, String conversationId,
+                                                long tenantId, long userId) {
+        return perRunKernelKeys(redis, conversationId);
+    }
+
+    private static void addKnownRunId(Set<String> runIds, Object value) {
+        if (value == null) {
+            return;
+        }
+        String runId = String.valueOf(value);
+        if (StringUtils.isNotBlank(runId)) {
+            runIds.add(runId);
+        }
     }
 
     private String fingerprint(ConversationEventCandidate candidate, String payloadJson) {

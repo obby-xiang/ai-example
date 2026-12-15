@@ -1,17 +1,33 @@
 package com.example.configmgr.ai.tool;
 
-import com.example.configmgr.ai.run.TestRunRegistryFactory;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
+import com.example.configmgr.ai.run.AppendResult;
+import com.example.configmgr.ai.run.ClaimToken;
+import com.example.configmgr.ai.run.ConversationDelta;
+import com.example.configmgr.ai.run.ConversationEventCandidate;
+import com.example.configmgr.ai.run.ConversationEventStore;
+import com.example.configmgr.ai.run.ConversationSnapshotProjector;
+import com.example.configmgr.ai.run.ConversationViewSnapshot;
 import com.example.configmgr.ai.run.PendingToolCall;
+import com.example.configmgr.ai.run.RunExecutionContext;
+import com.example.configmgr.ai.run.RunIds;
 import com.example.configmgr.ai.run.RunRegistry;
+import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.SseChatEmitter;
+import com.example.configmgr.ai.run.TestRunIds;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 
+import java.time.Instant;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * G5 双通道对齐用例：<b>同一份工具结果的模型侧与帧侧截断判定必须一致</b>。
@@ -27,7 +43,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class ToolResultDualChannelContractTest {
 
-    private static final String RUN_ID = "run-dual-channel";
+    private static final String RUN_ID = TestRunIds.of("s-dual-channel", "dual-channel");
 
     private static final String TOOL = "list_config_defs";
 
@@ -35,19 +51,41 @@ class ToolResultDualChannelContractTest {
 
     private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
+    private final ToolResultLimiter limiter = new ToolResultLimiter(this.properties);
+
     private final InMemoryRunStore store = new InMemoryRunStore();
 
-    private final RunRegistry registry = TestRunRegistryFactory.create(this.store, this.properties);
+    private final ConversationEventStore conversationEvents = mock(ConversationEventStore.class);
+
+    private final ConversationSnapshotProjector conversationProjector = mock(ConversationSnapshotProjector.class);
+
+    private final List<ConversationEventCandidate> archived = new CopyOnWriteArrayList<>();
+
+    private final RunRegistry registry = new RunRegistry(this.store, this.properties, this.conversationEvents,
+            this.conversationProjector, this.limiter);
 
     private SseChatEmitter out;
-
-    private final ToolResultLimiter limiter = new ToolResultLimiter(this.properties);
 
     private com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable identity;
 
     @org.junit.jupiter.api.BeforeEach
     void bindIdentity() {
         this.identity = com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L);
+        String conversationId = RunIds.conversationIdOf(RUN_ID);
+        this.store.seedHeldRunEpoch(RUN_ID, 1L);
+        this.store.registerExecutionContext(new RunExecutionContext(conversationId, RUN_ID,
+                "turn-dual-channel", new ClaimToken("owner-dual-channel", 1L, Instant.now().plusSeconds(300))));
+        ConversationViewSnapshot base = new ConversationViewSnapshot(conversationId, 12L, 5L, RUN_ID,
+                RunSnapshot.RUNNING, List.of(), List.of(), false);
+        when(this.conversationProjector.project(conversationId)).thenReturn(base);
+        when(this.conversationProjector.applyCandidate(any(ConversationViewSnapshot.class), any(ConversationDelta.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+        when(this.conversationEvents.append(any(ConversationEventCandidate.class))).thenAnswer(invocation -> {
+            ConversationEventCandidate candidate = invocation.getArgument(0);
+            this.archived.add(candidate);
+            return new AppendResult(candidate.conversationId(), candidate.runId(), candidate.eventId(),
+                    100L + this.archived.size(), candidate.version(), base.coveredSeq(), 0L, false, "{}");
+        });
         this.out = this.registry.of(RUN_ID);
     }
 
@@ -66,7 +104,7 @@ class ToolResultDualChannelContractTest {
 
         this.out.toolResult(pending("c-1"), false, big);
 
-        Map<String, Object> frame = this.store.events(RUN_ID).get(0);
+        Map<String, Object> frame = this.archived.get(0).payload();
         assertThat(frame).containsEntry(TruncationContract.TRUNCATED_FIELD, true)
             .containsEntry(TruncationContract.STRATEGY_FIELD, "head");
         assertThat(frame.get(TruncationContract.ORIGINAL_CHARS_FIELD)).isEqualTo(30_000);
@@ -89,7 +127,7 @@ class ToolResultDualChannelContractTest {
 
         this.out.toolResult(pending("c-1"), false, small);
 
-        Map<String, Object> frame = this.store.events(RUN_ID).get(0);
+        Map<String, Object> frame = this.archived.get(0).payload();
         assertThat(frame).doesNotContainKey(TruncationContract.TRUNCATED_FIELD)
             .doesNotContainKey(TruncationContract.STRATEGY_FIELD);
         assertThat(frame.get("result")).isEqualTo(small);
@@ -115,7 +153,7 @@ class ToolResultDualChannelContractTest {
 
         this.out.toolResult(pending("c-1"), false, json);
 
-        Map<String, Object> frame = this.store.events(RUN_ID).get(0);
+        Map<String, Object> frame = this.archived.get(0).payload();
         assertThat(frame).containsEntry(TruncationContract.TRUNCATED_FIELD, true);
         assertThat((String) frame.get("result")).as("帧侧结果仍是完整的原 JSON").isEqualTo(json);
         this.mapper.readTree((String) frame.get("result"));

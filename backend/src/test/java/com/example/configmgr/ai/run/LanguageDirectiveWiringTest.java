@@ -122,6 +122,8 @@ class LanguageDirectiveWiringTest {
 
 	private ResilientChatService service;
 
+	private Prompt lastPrompt;
+
 	@BeforeEach
 	void setUp() {
 		this.watchdogExecutor = Executors.newSingleThreadScheduledExecutor(runnable -> {
@@ -200,11 +202,15 @@ class LanguageDirectiveWiringTest {
 		runTurnAndCaptureSystemText(RUN_ZH, Locale.SIMPLIFIED_CHINESE);
 
 		List<Message> snapshotHistory = capturedSnapshotHistory(RUN_ZH);
-		assertThat(snapshotHistory).as("多轮回填：系统消息 + B1 历史 + 本轮用户消息").hasSize(4);
+		assertThat(snapshotHistory).as("多轮回填：稳定主提示 + 工作区系统消息 + B1 历史 + 本轮用户消息").hasSize(5);
 		assertThat(snapshotHistory.get(0)).isInstanceOf(SystemMessage.class);
 		assertThat(((SystemMessage) snapshotHistory.get(0)).getText())
 			.as("记忆回放轮仍用本轮声明的语言")
 			.contains("当前 UI locale：zh-CN");
+		assertThat(snapshotHistory.get(1)).isInstanceOf(SystemMessage.class);
+		assertThat(snapshotHistory.get(2)).isInstanceOf(UserMessage.class);
+		assertThat(snapshotHistory.get(3)).isInstanceOf(AssistantMessage.class);
+		assertThat(snapshotHistory.get(4)).isInstanceOf(UserMessage.class);
 	}
 
 	/**
@@ -243,7 +249,8 @@ class LanguageDirectiveWiringTest {
 
 		ArgumentCaptor<Prompt> prompt = ArgumentCaptor.forClass(Prompt.class);
 		verify(this.chatModel).stream(prompt.capture());
-		return prompt.getValue().getInstructions().stream()
+		this.lastPrompt = prompt.getValue();
+		return this.lastPrompt.getInstructions().stream()
 			.filter(SystemMessage.class::isInstance)
 			.map(SystemMessage.class::cast)
 			.map(SystemMessage::getText)
@@ -251,14 +258,10 @@ class LanguageDirectiveWiringTest {
 			.orElseThrow();
 	}
 
-	/** 取本轮 {@code store.createWithReasoningPolicy(..)} 收到的完整历史（与 {@code RunSnapshot#messageJson} 同一份）。 */
+	/** 取本轮交给当前 ChatModel.stream(Prompt) 的完整消息列表。 */
 	private List<Message> capturedSnapshotHistory(String runId) {
-		@SuppressWarnings("unchecked")
-		ArgumentCaptor<List<Message>> history = ArgumentCaptor.forClass(List.class);
-		verify(this.store).createWithReasoningPolicy(eq(runId), eq(SESSION_ID), any(AiContext.class),
-				history.capture(), any(MessageJsonCodec.class), any(), any(), any(), any(), any(), any(),
-				anyLong(), any(), anyBoolean());
-		return history.getValue();
+		assertThat(this.lastPrompt).isNotNull();
+		return this.lastPrompt.getInstructions();
 	}
 
 	private String capturedSnapshotSystemText(String runId) {
@@ -271,15 +274,6 @@ class LanguageDirectiveWiringTest {
 	private void stubFluentChain() {
 		when(this.chatModel.stream(any(Prompt.class))).thenAnswer(invocation -> reactor.core.publisher.Flux.just(
 				chunk("好了"), terminal()));
-		when(this.chatClient.prompt()).thenReturn(this.requestSpec);
-		when(this.requestSpec.system(any(String.class))).thenReturn(this.requestSpec);
-		when(this.requestSpec.user(any(String.class))).thenReturn(this.requestSpec);
-		when(this.requestSpec.advisors(any(java.util.function.Consumer.class))).thenReturn(this.requestSpec);
-		when(this.requestSpec.toolContext(any(java.util.Map.class))).thenReturn(this.requestSpec);
-		when(this.requestSpec.toolCallbacks(any(java.util.List.class))).thenReturn(this.requestSpec);
-		when(this.requestSpec.stream()).thenReturn(this.streamSpec);
-		when(this.streamSpec.chatResponse()).thenAnswer(invocation -> reactor.core.publisher.Flux.just(chunk("好了"),
-				terminal()));
 	}
 
 	private ProviderRuntime runtime(String modelId) {

@@ -94,6 +94,7 @@ class MultiCardParkResumeTest {
         this.coordinator = new RecoveryCoordinator(this.facts, this.runs, new RecoveryViewMapper(),
                 RecoveryViewMapper.NO_RESULT_VIEW, this.claims, this.tools, this.chat);
         this.coordinator.setDriveExecutor(Runnable::run);
+        injectTerminalKernel();
         this.storedRun.set(run(RunSnapshot.SUSPENDED));
         when(this.runs.instanceId()).thenReturn("inst-multi");
         when(this.runs.get(anyString())).thenAnswer(invocation -> {
@@ -143,11 +144,33 @@ class MultiCardParkResumeTest {
                 .thenReturn(new ModelProjection("", List.of(new ProjectionMessage("user", "启动两个导入")),
                         List.of()));
         when(this.chat.emitterFor(anyString())).thenReturn(this.emitter);
+        when(this.emitter.doneWithOutcome(anyMap(), any(), anyMap(), any()))
+                .thenReturn(SseChatEmitter.TerminalEmitOutcome.APPENDED);
     }
 
     @AfterEach
     void tearDown() {
         this.identity.close();
+    }
+
+    private void injectTerminalKernel() {
+        ConversationTerminalKernel kernel = mock(ConversationTerminalKernel.class);
+        when(kernel.tryCommit(any(RunSnapshot.class), any(ClaimToken.class), anyString(), any(TurnFact.class),
+                anyString())).thenAnswer(invocation -> fakeCommit(invocation.getArgument(0),
+                invocation.getArgument(1), invocation.getArgument(2)));
+        when(kernel.tryCommit(any(RunSnapshot.class), any(ClaimToken.class), anyString(), any(TurnFact.class),
+                anyString(), anyMap())).thenAnswer(invocation -> fakeCommit(invocation.getArgument(0),
+                invocation.getArgument(1), invocation.getArgument(2)));
+        org.springframework.test.util.ReflectionTestUtils.setField(this.coordinator, "terminalKernel", kernel);
+    }
+
+    private ConversationTerminalKernel.Result fakeCommit(RunSnapshot run, ClaimToken claim, String status) {
+        if (!this.runs.isWritePermitted(run.getRunId(), claim, "recovery terminal")) {
+            return ConversationTerminalKernel.Result.unavailable();
+        }
+        run.setStatus(status);
+        return this.runs.save(run, claim) ? ConversationTerminalKernel.Result.success()
+                : ConversationTerminalKernel.Result.unavailable();
     }
 
     @Test
@@ -337,7 +360,8 @@ class MultiCardParkResumeTest {
     }
 
     private static PendingCardFact card(String cardId, String callId, PendingStatus status, int version) {
-        return new PendingCardFact(cardId, "TOOL", RUN_ID, TURN, 1, version, status, null, callId, Instant.now().toEpochMilli());
+        return new PendingCardFact(cardId, "TOOL", RUN_ID, TURN, 1, version, status, null, callId,
+                Instant.now().toEpochMilli());
     }
 
     private static PendingToolCall pending(String callId) {

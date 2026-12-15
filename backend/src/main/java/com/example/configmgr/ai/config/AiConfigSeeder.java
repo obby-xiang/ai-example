@@ -4,6 +4,9 @@ import com.example.configmgr.ai.config.db.AiProvider;
 import com.example.configmgr.ai.config.db.AiProviderModel;
 import com.example.configmgr.ai.config.db.AiProviderModelRepository;
 import com.example.configmgr.ai.config.db.AiProviderRepository;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
+import com.example.configmgr.ai.tenant.TenantUser;
+import com.example.configmgr.ai.tenant.TenantUserDirectory;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -100,45 +103,49 @@ public class AiConfigSeeder implements ApplicationRunner {
     public boolean isSeedApplied() {
         String envKey = this.configService.envApiKey();
         boolean force = this.properties.getConfig().isSeedForce();
-        long existing = this.providerRepository.count();
-        if (existing > 0 && !force) {
-            if (log.isDebugEnabled()) {
-                log.debug("AI config seeding skipped: ai_provider already has {} rows (strict seed: env not applied)", existing);
-            }
-            return false;
-        }
         if (StringUtils.isBlank(envKey)) {
-            if (existing == 0) {
-                log.info("AI config seeding skipped: ai_provider empty and no AI_API_KEY/DEEPSEEK_API_KEY configured"
-                        + " (/health degrades to 503 AI_UNAVAILABLE)");
-            } else {
-                log.info("AI config seeding skipped: no env key configured (seed-force only re-seeds existing ENV_SEED rows)");
-            }
+            log.info("AI config seeding skipped: no env key configured (seed-force only re-seeds existing ENV_SEED rows)");
             return false;
         }
         if (StringUtils.isBlank(this.configService.resolveEnvModelId())) {
             log.info("AI config seeding skipped: env model is not configured (/health degrades to NO_MODEL_CONFIGURED)");
             return false;
         }
+        boolean wroteAny = false;
+        for (TenantUserDirectory.TenantView tenant : TenantUserDirectory.tenants()) {
+            long tenantId = tenant.tenantId();
+            try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(tenantId,
+                    TenantUser.SYSTEM_USER_ID)) {
+                wroteAny |= isTenantSeedApplied(tenantId, force);
+            }
+        }
+        return wroteAny;
+    }
+
+    private boolean isTenantSeedApplied(long tenantId, boolean force) {
+        long existing = this.providerRepository.countByTenantId(tenantId);
+        if (existing > 0 && !force) {
+            if (log.isDebugEnabled()) {
+                log.debug("AI config seeding skipped tenantId={}: ai_provider already has {} rows (strict seed: env not applied)",
+                        tenantId, existing);
+            }
+            return false;
+        }
         try {
             this.configService.requestExtraBody(null, this.configService.resolveEnvModelId());
             boolean[] wrote = new boolean[1];
-            this.transactionTemplate.executeWithoutResult(status -> wrote[0] = isSeedWritten(force));
+            this.transactionTemplate.executeWithoutResult(status -> wrote[0] = isSeedWritten(tenantId, force));
             if (!wrote[0]) {
-                // 没写数据就不发版本：no-op 种子（表非空 / seed-force 只撞到用户改过的行）不得让版本抖动，
-                // 否则每个实例都会为一次"什么都没改"白重载一次全表。
                 return false;
             }
-            // 数据行与 config.version 已在同一事务里落库；提交之后才发布跨实例信号 + 本实例重载
-            // （与写路径 AiConfigWriter 同一口径：种子/人工保存必须让别的实例看得见）。
             this.versions.publishAfterCommit();
-            log.info("AI config seeded: provider={} key_ref=ENV (env key not persisted)", AiConfigService.ENV_PROVIDER_CODE);
+            log.info("AI config seeded tenantId={}: provider={} key_ref=ENV (env key not persisted)", tenantId,
+                    AiConfigService.ENV_PROVIDER_CODE);
             return true;
         } catch (DataIntegrityViolationException | ConstraintViolationException ex) {
-            // 唯一约束兜底：另一实例在同一瞬间种好了。重载快照让对方写的那行生效
-            // （对方的 DB 版本递增在提交后可见，本实例的周期版本比对也会补上）。
-            log.warn("AI config seeding raced with another instance (already written, nothing to do)", ex);
-            this.configService.reload();
+            log.warn("AI config seeding raced with another instance tenantId={} (already written, nothing to do)",
+                    tenantId, ex);
+            this.configService.reload(tenantId);
             return false;
         }
     }
@@ -156,28 +163,29 @@ public class AiConfigSeeder implements ApplicationRunner {
      *
      * @return true = 本次真的写了数据行（调用方据此决定要不要发布版本）
      */
-    private boolean isSeedWritten(boolean force) {
+    private boolean isSeedWritten(long tenantId, boolean force) {
         // 与人工写路径同一锁顺序；no-op 种子只锁定、不递增版本。
         this.versions.lockInTransaction();
-        AiProvider provider = saveSeedProvider(force);
+        AiProvider provider = saveSeedProvider(tenantId, force);
         if (provider == null) {
             return false;
         }
         String modelId = this.configService.resolveEnvModelId();
         Long providerId = provider.getId();
-        AiProviderModel model = this.modelRepository.findByProviderIdAndModelId(providerId, modelId)
+        AiProviderModel model = this.modelRepository
+                .findByTenantIdAndProviderIdAndModelId(tenantId, providerId, modelId)
                 .orElseGet(() -> {
-                    AiProviderModel fresh = this.configService.envSeedModel();
+                    AiProviderModel fresh = this.configService.envSeedModel(tenantId);
                     fresh.setId(this.idGenerator.nextModelId());
                     fresh.setProviderId(providerId);
                     return fresh;
                 });
         model.setDefault(true);
         model.setEnabled(true);
-        model.setRequestExtraBody(this.configService.envSeedModel().getRequestExtraBody());
+        model.setRequestExtraBody(this.configService.envSeedModel(tenantId).getRequestExtraBody());
         this.modelRepository.saveAndFlush(model);
         // 重灌时换过模型名：旧行必须让出 is_default，否则"两个默认"会让解析落到旧模型
-        for (AiProviderModel other : this.modelRepository.findByProviderId(providerId)) {
+        for (AiProviderModel other : this.modelRepository.findByTenantIdAndProviderId(tenantId, providerId)) {
             if (other.isDefault() && !Objects.equals(other.getId(), model.getId())) {
                 other.setDefault(false);
                 this.modelRepository.save(other);
@@ -187,21 +195,22 @@ public class AiConfigSeeder implements ApplicationRunner {
         return true;
     }
 
-    private AiProvider saveSeedProvider(boolean force) {
-        Optional<AiProvider> existing = this.providerRepository.findByCode(AiConfigService.ENV_PROVIDER_CODE);
+    private AiProvider saveSeedProvider(long tenantId, boolean force) {
+        Optional<AiProvider> existing = this.providerRepository
+                .findByTenantIdAndCode(tenantId, AiConfigService.ENV_PROVIDER_CODE);
         if (existing.isEmpty()) {
-            AiProvider provider = this.configService.envSeedProvider();
+            AiProvider provider = this.configService.envSeedProvider(tenantId);
             provider.setId(this.idGenerator.nextProviderId());
             return this.providerRepository.saveAndFlush(provider);
         }
         AiProvider provider = existing.get();
         if (!Strings.CS.equals(AiProvider.SOURCE_ENV_SEED, provider.getSource())) {
             // 用户在 UI 改过这一行 ⇒ 不碰（seed-force 也只重灌"来源=ENV_SEED"的行）
-            log.info("AI config re-seed skipped: provider={} source={} (not ENV_SEED)",
-                    provider.getCode(), provider.getSource());
+            log.info("AI config re-seed skipped tenantId={}: provider={} source={} (not ENV_SEED)",
+                    tenantId, provider.getCode(), provider.getSource());
             return null;
         }
-        if (!force && isSeedAlreadyLanded(provider)) {
+        if (!force && isSeedAlreadyLanded(tenantId, provider)) {
             // 并发交错："count 检查之后别人才种好"。值完全一致 ⇒ 真 no-op，不制造版本抖动。
             if (log.isDebugEnabled()) {
                 log.debug("AI config seeding skipped: provider={} matches env and model rows complete (seeded by another instance)",
@@ -226,7 +235,7 @@ public class AiConfigSeeder implements ApplicationRunner {
      * 用"将要写的值 vs 行里的值"比较，而不是"行存在 ⇒ 跳过"：模型行可以因为半途失败/人工删除而缺失，
      * 那种情况必须补齐（否则实例永远拿不到可用模型）。
      */
-    private boolean isSeedAlreadyLanded(AiProvider provider) {
+    private boolean isSeedAlreadyLanded(long tenantId, AiProvider provider) {
         if (ObjectUtils.notEqual(provider.getDisplayName(), AiConfigService.ENV_PROVIDER_DISPLAY_NAME)
                 || ObjectUtils.notEqual(provider.getBaseUrl(), this.configService.resolveEnvBaseUrl())
                 || ObjectUtils.notEqual(provider.getCompletionsPath(), this.configService.resolveEnvCompletionsPath())
@@ -236,7 +245,8 @@ public class AiConfigSeeder implements ApplicationRunner {
         }
         Long providerId = provider.getId();
         String modelId = this.configService.resolveEnvModelId();
-        Optional<AiProviderModel> existingModel = this.modelRepository.findByProviderIdAndModelId(providerId, modelId);
+        Optional<AiProviderModel> existingModel = this.modelRepository
+                .findByTenantIdAndProviderIdAndModelId(tenantId, providerId, modelId);
         if (existingModel.isEmpty()) {
             // 目标模型行缺失 ⇒ 数据不齐，仍要补（并 bump）
             return false;
@@ -244,11 +254,11 @@ public class AiConfigSeeder implements ApplicationRunner {
         AiProviderModel model = existingModel.get();
         if (!model.isEnabled() || !model.isDefault()
                 || ObjectUtils.notEqual(model.getRequestExtraBody(),
-                this.configService.envSeedModel().getRequestExtraBody())) {
+                this.configService.envSeedModel(tenantId).getRequestExtraBody())) {
             // 目标模型行停用/非默认/扩展不一致 ⇒ 数据不齐，仍要补（并 bump）
             return false;
         }
-        for (AiProviderModel other : this.modelRepository.findByProviderId(providerId)) {
+        for (AiProviderModel other : this.modelRepository.findByTenantIdAndProviderId(tenantId, providerId)) {
             if (other.isDefault() && !Objects.equals(other.getId(), model.getId())) {
                 // 还有第二个默认行 ⇒ 仍需清理
                 return false;

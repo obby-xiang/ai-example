@@ -221,7 +221,7 @@ class ExportLaunchServiceTest {
             task.setId(42L);
             task.setType(Task.TaskType.EXPORT);
             task.setStatus(Task.TaskStatus.ACTIVE);
-            when(this.taskService.findByIdRaw(42L)).thenReturn(Optional.of(task));
+            when(this.taskService.requireOwnedTaskRaw(42L)).thenReturn(task);
             when(this.jobRepository.save(any(Job.class))).thenAnswer(invocation -> {
                 Job job = invocation.getArgument(0);
                 job.setId(501L);

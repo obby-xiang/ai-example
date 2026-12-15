@@ -160,6 +160,20 @@ public final class FakeLeaseRedis {
 	/** 会话→run 索引登记（{@code SADD} + {@code PEXPIRE}，同脚本原子）。 */
 	static final String SESSION_RUNS_REGISTER_MARK = "SESSION_RUNS_REGISTER";
 
+	static final String SESSION_SLOT_RUNS_TOUCH_MARK = "SESSION_SLOT_RUNS_TOUCH";
+
+	static final String RUN_DELETE_MARK = "-- RUN_DELETE";
+
+	static final String RUN_CANCEL_WRITE_MARK = "RUN_CANCEL_WRITE";
+
+	static final String RUN_INDEX_PAGE_MARK = "-- RUN_INDEX_PAGE";
+
+	static final String RUN_INDEX_HEAD_PAGE_MARK = "-- RUN_INDEX_HEAD_PAGE";
+
+	static final String RUN_INDEX_TOTALS_MARK = "-- RUN_INDEX_TOTALS";
+
+	static final String RUN_INDEX_GUARD_ALIGN_MARK = "-- RUN_INDEX_GUARD_ALIGN";
+
 	/** 挂起 context 条件写（状态/代次/时间戳 + 原始 JSON 哈希）。 */
 	static final String CONTEXT_CAS_MARK = "RUN_CONTEXT_CAS_IF_SUSPENDED";
 
@@ -802,8 +816,19 @@ public final class FakeLeaseRedis {
 			return List.of("OK", raw);
 		}
 		if (body.contains("CLAIM_GATE")) {
-			String expected = str(args.get(args.size() - 1));
-			String claimKey = str(keys.get(keys.size() - 1));
+			int claimKeyIndex = keys.size() - 1;
+			int expectedArgIndex = args.size() - 1;
+			if (body.contains(FENCED_CREATE_IF_ABSENT_MARK) || body.contains(FENCED_TERMINAL_SET_MARK)
+					|| body.contains(FENCE_MARK)) {
+				claimKeyIndex = 3;
+				expectedArgIndex = 4;
+			} else if (body.contains(CREATE_IF_ABSENT_MARK)
+					|| body.contains(TERMINAL_SET_IF_NOT_CANCELLED_MARK)) {
+				claimKeyIndex = 2;
+				expectedArgIndex = 3;
+			}
+			String expected = str(args.get(expectedArgIndex));
+			String claimKey = str(keys.get(claimKeyIndex));
 			if (!"-".equals(expected) && !expected.equals(this.strings.get(claimKey))) {
 				return script.getResultType() == Long.class ? Long.valueOf(0L) : List.of(0L, "CLAIM_LOST");
 			}
@@ -828,9 +853,15 @@ public final class FakeLeaseRedis {
 			return terminalOutboxDelete(str(keys.get(0)), Long.parseLong(str(args.get(0))));
 		}
 		if (body.contains(CONTEXT_CAS_MARK)) {
-			return contextCasIfSuspended(str(keys.get(0)), str(keys.get(1)), str(args.get(0)),
+			Long written = contextCasIfSuspended(str(keys.get(0)), str(keys.get(1)), str(args.get(0)),
 					Long.parseLong(str(args.get(1))), Long.parseLong(str(args.get(2))),
 					Duration.ofMillis(Long.parseLong(str(args.get(3)))), str(args.get(4)));
+			if (written != null && written > 0L && keys.size() >= 7) {
+				return fakeTouchRunIndex(keys, args, 2, 3, 5, 6,
+						Duration.ofMillis(Long.parseLong(str(args.get(3)))),
+						new int[] { 0, 1, 4, 5, 6 });
+			}
+			return written;
 		}
 		if (body.contains(ACQUIRE_UNTAGGED_MARK)) {
 			runAcquireHook();
@@ -867,25 +898,65 @@ public final class FakeLeaseRedis {
 			}
 			return release(str(keys.get(0)), str(args.get(0)));
 		}
+		if (body.contains(SESSION_SLOT_RUNS_TOUCH_MARK)) {
+			return fakeTouchRunIndex(keys, args, 0, 1, 0, 1,
+					Duration.ofMillis(Long.parseLong(str(args.get(2)))),
+					new int[] { 2, 3, 4, 5, 6 });
+		}
+		if (body.contains(RUN_DELETE_MARK)) {
+			return fakeDeleteRun(keys, args);
+		}
+		if (body.contains(RUN_CANCEL_WRITE_MARK)) {
+			Long written = fakeCancelWrite(keys, args);
+			return written;
+		}
+		if (body.contains(RUN_INDEX_GUARD_ALIGN_MARK)) {
+			return fakeGuardAlign(keys);
+		}
+		if (body.contains(RUN_INDEX_TOTALS_MARK)) {
+			return fakeIndexTotals(keys);
+		}
+		if (body.contains(RUN_INDEX_HEAD_PAGE_MARK)) {
+			return fakeIndexHeadPage(keys, args);
+		}
+		if (body.contains(RUN_INDEX_PAGE_MARK)) {
+			return fakeIndexPage(keys, args);
+		}
 		if (body.contains(FENCED_CREATE_IF_ABSENT_MARK)) {
-			return fencedCreateIfAbsent(str(keys.get(0)), str(keys.get(1)), str(args.get(0)),
-					Long.parseLong(str(args.get(1))), Duration.ofMillis(Long.parseLong(str(args.get(2)))));
+			return fakeCreateIfAbsent(keys, args, true);
 		}
 		if (body.contains(CREATE_IF_ABSENT_MARK)) {
-			return createIfAbsent(str(keys.get(0)), str(args.get(0)),
-					Duration.ofMillis(Long.parseLong(str(args.get(1)))));
+			return fakeCreateIfAbsent(keys, args, false);
 		}
 		if (body.contains(FENCED_TERMINAL_SET_MARK)) {
-			return fenceTerminalSet(str(keys.get(0)), str(keys.get(1)), str(args.get(0)),
+			Long written = fenceTerminalSet(str(keys.get(0)), str(keys.get(1)), str(args.get(0)),
 					Long.parseLong(str(args.get(1))), Duration.ofMillis(Long.parseLong(str(args.get(2)))));
+			if (written != null && written > 0L && keys.size() >= 9) {
+				return fakeTouchRunIndex(keys, args, 4, 5, 5, 6,
+						Duration.ofMillis(Long.parseLong(str(args.get(2)))),
+						new int[] { 0, 2, 6, 7, 8 });
+			}
+			return written;
 		}
 		if (body.contains(TERMINAL_SET_IF_NOT_CANCELLED_MARK)) {
-			return terminalSetIfNotCancelled(str(keys.get(0)), str(args.get(0)),
+			Long written = terminalSetIfNotCancelled(str(keys.get(0)), str(args.get(0)),
 					Duration.ofMillis(Long.parseLong(str(args.get(1)))));
+			if (written != null && written > 0L && keys.size() >= 8) {
+				return fakeTouchRunIndex(keys, args, 3, 4, 4, 5,
+						Duration.ofMillis(Long.parseLong(str(args.get(1)))),
+						new int[] { 0, 1, 5, 6, 7 });
+			}
+			return written;
 		}
 		if (body.contains(FENCE_MARK)) {
-			return fenceSet(str(keys.get(0)), str(keys.get(1)), str(args.get(0)),
+			Long written = fenceSet(str(keys.get(0)), str(keys.get(1)), str(args.get(0)),
 					Long.parseLong(str(args.get(1))), Duration.ofMillis(Long.parseLong(str(args.get(2)))));
+			if (written != null && written > 0L && keys.size() >= 9) {
+				return fakeTouchRunIndex(keys, args, 4, 5, 5, 6,
+						Duration.ofMillis(Long.parseLong(str(args.get(2)))),
+						new int[] { 0, 2, 6, 7, 8 });
+			}
+			return written;
 		}
 		if (body.contains(IDEM_PUSH_MARK)) {
 			return idemPush(str(keys.get(0)), str(keys.get(1)), str(args.get(0)), str(args.get(1)), str(args.get(2)),
@@ -1068,11 +1139,11 @@ public final class FakeLeaseRedis {
 		}
 		if (body.contains(CLAIM_FRONTEND_EXECUTION_MARK)) {
 			// 前端认领脚本（{@code RunStore.CLAIM_FRONTEND_EXECUTION_SCRIPT}）：fence/取消/run 快照
-			// → 令牌与未认领判据 → claim 值 + pending 认领字段同槽写，可选推进 uiver/快照。
+			// → 令牌与未认领判据 → claim 值 + pending 认领字段同槽写。
 			return claimFrontendExecution(str(keys.get(0)), str(keys.get(1)), str(keys.get(2)), str(keys.get(3)),
-					str(keys.get(4)), str(keys.get(5)), str(keys.get(6)),
+					str(keys.get(4)),
 					str(args.get(0)), str(args.get(1)), str(args.get(2)), str(args.get(3)), str(args.get(4)),
-					str(args.get(5)), str(args.get(6)), str(args.get(7)), str(args.get(8)), str(args.get(9)));
+					str(args.get(5)), str(args.get(6)));
 		}
 		if (body.contains(CANCEL_PENDING_MARK)) {
 			// 取消脚本（{@code RunStore.CANCEL_PENDING_SCRIPT}）：fence(epoch) → pending 状态/证据
@@ -1573,13 +1644,12 @@ public final class FakeLeaseRedis {
 	 * 输在哪里（{@code RunStore#claimFrontendExecution} 对外归一成 LOST）。
 	 */
 	private List<Object> claimFrontendExecution(String claimKey, String pendingKey, String fenceKey, String cancelKey,
-			String runKey, String uiSnapshotKey, String uiVersionKey, String field, String reqEpochRaw,
-			String claimant, String token, String instance, String nowMsRaw, String ttlRaw, String expectedUiver,
-			String nextVersionRaw, String snapshotJson) {
+			String runKey, String field, String reqEpochRaw, String claimant, String token, String instance,
+			String nowMsRaw, String ttlRaw) {
 		if (claimant == null || claimant.isEmpty()) {
 			return List.of(0L, "LOST", 0L, 0L);
 		}
-		long reqEpoch = Long.parseLong(reqEpochRaw);
+		long reqEpoch = parseOrZero(reqEpochRaw);
 		long fence = parseOrZero(this.strings.get(fenceKey));
 		if (fence > 0L && reqEpoch < fence) {
 			return List.of(0L, "STALE", fence, 0L);
@@ -1599,13 +1669,14 @@ public final class FakeLeaseRedis {
 		catch (Exception ex) {
 			return List.of(0L, "LOST", fence, 0L);
 		}
-		String runStatus = String.valueOf(run.get("status"));
+		String runStatus = run.get("status") == null ? null : String.valueOf(run.get("status"));
 		if ("CANCELLED".equals(runStatus)) {
 			return List.of(0L, "CANCELLED", fence, 0L);
 		}
 		if (luaNumber(run.get("runEpoch")) != reqEpoch) {
 			return List.of(0L, "STALE", fence, 0L);
-		}		if (!"SUSPENDED".equals(runStatus)) {
+		}
+		if (!"SUSPENDED".equals(runStatus)) {
 			return List.of(0L, "LOST_STATUS", fence, 0L);
 		}
 		Map<String, String> pending = table(pendingKey);
@@ -1633,16 +1704,7 @@ public final class FakeLeaseRedis {
 			if (settled) {
 				return List.of(0L, "LOST_SETTLED", fence, 0L);
 			}
-			return List.of(1L, "WON", fence, parseOrZero(this.strings.get(uiVersionKey)));
-		}
-		String versionRaw = this.strings.get(uiVersionKey);
-		if ("-".equals(expectedUiver)) {
-			if (versionRaw != null) {
-				return List.of(0L, "STALE", fence, 0L);
-			}
-		}
-		else if (versionRaw == null || parseOrZero(versionRaw) != parseOrZero(expectedUiver)) {
-			return List.of(0L, "STALE", fence, parseOrZero(versionRaw));
+			return List.of(1L, "WON", fence, 0L);
 		}
 		if (!"PENDING".equals(String.valueOf(obj.get("status")))) {
 			return List.of(0L, "LOST_PENDING", fence, 0L);
@@ -1653,7 +1715,8 @@ public final class FakeLeaseRedis {
 		if (Boolean.TRUE.equals(obj.get("hitl"))) {
 			return List.of(0L, "LOST_HITL", fence, 0L);
 		}
-		if (!token.equals(String.valueOf(obj.get("executionToken")))) {
+		if (!(obj.get("executionToken") instanceof String currentToken) || currentToken.isEmpty()
+				|| !currentToken.equals(token)) {
 			return List.of(0L, "STALE", fence, 0L);
 		}
 		boolean evidence = Boolean.TRUE.equals(obj.get("executed")) || luaNumber(obj.get("claimedAtMs")) > 0L
@@ -1667,7 +1730,7 @@ public final class FakeLeaseRedis {
 		if (obj.get("claimantId") != null) {
 			return List.of(0L, "LOST_CLAIMANT", fence, 0L);
 		}
-		obj.put("claimedAtMs", Long.parseLong(nowMsRaw));
+		obj.put("claimedAtMs", parseOrZero(nowMsRaw));
 		obj.put("claimedEpoch", reqEpoch);
 		obj.put("claimantId", claimant);
 		obj.put("executedBy", instance);
@@ -1682,16 +1745,7 @@ public final class FakeLeaseRedis {
 		Duration ttl = Duration.ofMillis(Long.parseLong(ttlRaw));
 		touchTtl(pendingKey, ttl);
 		touchTtl(claimKey, ttl);
-		long nextVersion = parseOrZero(nextVersionRaw);
-		if (nextVersion > 0L) {
-			if (snapshotJson != null && !snapshotJson.isEmpty()) {
-				this.strings.put(uiSnapshotKey, snapshotJson);
-				touchTtl(uiSnapshotKey, ttl);
-			}
-			this.strings.put(uiVersionKey, String.valueOf(nextVersion));
-			touchTtl(uiVersionKey, ttl);
-		}
-		return List.of(1L, "WON", fence, nextVersion);
+		return List.of(1L, "WON", fence, 0L);
 	}
 
 	/**
@@ -1715,11 +1769,11 @@ public final class FakeLeaseRedis {
 		catch (Exception ex) {
 			return List.of(0L, "", "BAD_PENDING");
 		}
+		String prev = table(decidedKey).get(field);
 		if (!"PENDING".equals(String.valueOf(obj.get("status")))) {
-			return List.of(0L, "", "CONFLICT_STATUS");
+			return List.of(0L, prev == null ? "" : prev, "CONFLICT_STATUS");
 		}
 		String requested = guardStatus(decidedValue);
-		String prev = table(decidedKey).get(field);
 		boolean repair = !expectedGuard.isEmpty() && expectedGuard.equals(prev)
 				&& requested.equals(guardStatus(prev));
 		if (prev != null && !repair) {
@@ -1842,6 +1896,402 @@ public final class FakeLeaseRedis {
 		touchTtl(runKey, ttl);
 		this.sets.incrementAndGet();
 		return 1L;
+	}
+
+	private boolean fakeKeyExists(String key) {
+		return this.strings.containsKey(key) || this.hashTables.containsKey(key)
+				|| this.lists.containsKey(key) || this.setsByKey.containsKey(key)
+				|| this.zsetsByKey.containsKey(key);
+	}
+
+	private long fakeZCard(String key) {
+		Map<String, Double> members = this.zsetsByKey.get(key);
+		return members == null ? 0L : members.size();
+	}
+
+	private Long fakeParseCount(String countKey) {
+		String raw = this.strings.get(countKey);
+		if (raw == null) {
+			return null;
+		}
+		try {
+			long value = Long.parseLong(raw);
+			return value < 0L ? null : value;
+		}
+		catch (NumberFormatException ex) {
+			return null;
+		}
+	}
+
+	private Long fakeValidateIndexCount(String runsKey, String countKey, String[] error) {
+		String raw = this.strings.get(countKey);
+		if (raw == null) {
+			error[0] = "count-missing";
+			return null;
+		}
+		long count;
+		try {
+			count = Long.parseLong(raw);
+		}
+		catch (NumberFormatException ex) {
+			error[0] = "count-invalid";
+			return null;
+		}
+		if (count < 0L) {
+			error[0] = "count-invalid";
+			return null;
+		}
+		if (fakeZCard(runsKey) != count) {
+			error[0] = "count-zcard-mismatch";
+			return null;
+		}
+		return count;
+	}
+
+	private void fakeExtendTtl(String key, Duration target) {
+		if (!fakeKeyExists(key)) {
+			return;
+		}
+		Duration current = this.expiries.get(key);
+		if (current == null || current.compareTo(target) < 0) {
+			touchTtl(key, target);
+		}
+	}
+
+	private Long fakeTouchRunIndex(List<?> keys, List<Object> args, int runsIndex, int countIndex,
+								   int runIdArgIndex, int scoreArgIndex, Duration requestedTtl,
+								   int[] perRunKeyIndexes) {
+		String runsKey = str(keys.get(runsIndex));
+		String countKey = str(keys.get(countIndex));
+		String runId = str(args.get(runIdArgIndex));
+		double score;
+		try {
+			score = Double.parseDouble(str(args.get(scoreArgIndex)));
+		}
+		catch (RuntimeException ex) {
+			return -2L;
+		}
+		Long count = fakeParseCount(countKey);
+		if (count == null) {
+			// 兼容仅用 save 铺快照的旧替身用例：空索引时补建；真实 Redis 走严格校验。
+			if (!this.strings.containsKey(countKey) && fakeZCard(runsKey) == 0L) {
+				zadd(runsKey, runId, score);
+				this.strings.put(countKey, "1");
+				touchTtl(countKey, requestedTtl);
+				Duration target = requestedTtl;
+				for (int index : perRunKeyIndexes) {
+					Duration ttl = this.expiries.get(str(keys.get(index)));
+					if (ttl != null && ttl.compareTo(target) > 0) {
+						target = ttl;
+					}
+				}
+				fakeExtendTtl(runsKey, target);
+				fakeExtendTtl(countKey, target);
+				return 1L;
+			}
+			return -1L;
+		}
+		if (fakeZCard(runsKey) != count || count <= 0L || zscore(runsKey, runId) == null) {
+			return -1L;
+		}
+		zadd(runsKey, runId, score);
+		Duration target = requestedTtl;
+		for (int index : perRunKeyIndexes) {
+			Duration ttl = this.expiries.get(str(keys.get(index)));
+			if (ttl != null && ttl.compareTo(target) > 0) {
+				target = ttl;
+			}
+		}
+		fakeExtendTtl(runsKey, target);
+		fakeExtendTtl(countKey, target);
+		return 1L;
+	}
+
+	private Long fakeCreateIfAbsent(List<?> keys, List<Object> args, boolean fenced) {
+		String runKey = str(keys.get(0));
+		if (this.strings.containsKey(runKey)) {
+			return 0L;
+		}
+		int fenceIdx = fenced ? 1 : -1;
+		int stateIdx = fenced ? 2 : 1;
+		int runsIdx = fenced ? 4 : 3;
+		int countIdx = fenced ? 5 : 4;
+		int ttlArgIdx = fenced ? 2 : 1;
+		int stateArgIdx = fenced ? 3 : 2;
+		int runIdArgIdx = fenced ? 5 : 4;
+		int scoreArgIdx = fenced ? 6 : 5;
+		Duration ttl = Duration.ofMillis(Long.parseLong(str(args.get(ttlArgIdx))));
+		if (fenced) {
+			String fence = this.strings.get(str(keys.get(fenceIdx)));
+			long epoch = Long.parseLong(str(args.get(1)));
+			if (fence != null && Long.parseLong(fence) > epoch) {
+				return 0L;
+			}
+		}
+		if (this.failSessionRunsRegister) {
+			throw new IllegalStateException("会话→run 索引不可用（模拟）");
+		}
+		String runsKey = str(keys.get(runsIdx));
+		String countKey = str(keys.get(countIdx));
+		String countRaw = this.strings.get(countKey);
+		long count;
+		if (countRaw != null) {
+			Long parsed = fakeParseCount(countKey);
+			if (parsed == null) {
+				return -15L;
+			}
+			count = parsed;
+		}
+		else {
+			if (fakeZCard(runsKey) != 0L) {
+				return -15L;
+			}
+			count = 0L;
+		}
+		double score = Double.parseDouble(str(args.get(scoreArgIdx)));
+		String runId = str(args.get(runIdArgIdx));
+		this.strings.put(runKey, str(args.get(0)));
+		touchTtl(runKey, ttl);
+		if (fenced) {
+			this.strings.put(str(keys.get(fenceIdx)), str(args.get(1)));
+			touchTtl(str(keys.get(fenceIdx)), ttl);
+		}
+		this.strings.put(str(keys.get(stateIdx)), str(args.get(stateArgIdx)));
+		touchTtl(str(keys.get(stateIdx)), ttl);
+		zadd(runsKey, runId, score);
+		this.strings.put(countKey, String.valueOf(count + 1L));
+		touchTtl(countKey, ttl);
+		Duration target = ttl;
+		for (int index = (fenced ? 6 : 5); index < keys.size(); index++) {
+			Duration keyTtl = this.expiries.get(str(keys.get(index)));
+			if (keyTtl != null && keyTtl.compareTo(target) > 0) {
+				target = keyTtl;
+			}
+		}
+		fakeExtendTtl(runsKey, target);
+		fakeExtendTtl(countKey, target);
+		this.sets.incrementAndGet();
+		return 1L;
+	}
+
+	private Long fakeCancelWrite(List<?> keys, List<Object> args) {
+		Duration ttl = Duration.ofMillis(Long.parseLong(str(args.get(2))));
+		Long touched = fakeTouchRunIndex(keys, args, 2, 3, 3, 4, ttl, new int[] { 0, 1, 4, 5, 6 });
+		if (touched == null || touched != 1L) {
+			return touched;
+		}
+		this.strings.put(str(keys.get(0)), str(args.get(0)));
+		touchTtl(str(keys.get(0)), ttl);
+		this.strings.put(str(keys.get(1)), str(args.get(1)));
+		touchTtl(str(keys.get(1)), ttl);
+		fakeExtendTtl(str(keys.get(2)), ttl);
+		fakeExtendTtl(str(keys.get(3)), ttl);
+		this.sets.incrementAndGet();
+		return 1L;
+	}
+
+	private List<?> fakeDeleteRun(List<?> keys, List<Object> args) {
+		String countKey = str(keys.get(0));
+		String runsKey = str(keys.get(1));
+		String runId = str(args.get(0));
+		String[] error = new String[1];
+		Long count = fakeValidateIndexCount(runsKey, countKey, error);
+		if (count == null) {
+			return List.of(-1L, error[0] == null ? "count-invalid" : error[0]);
+		}
+		boolean member = zscore(runsKey, runId) != null;
+		if (member && count <= 0L) {
+			return List.of(-2L, "count-zero-with-member");
+		}
+		for (int i = 2; i < keys.size(); i++) {
+			String key = str(keys.get(i));
+			if (key != null) {
+				remove(key);
+			}
+		}
+		long removed = 0L;
+		if (member) {
+			Map<String, Double> members = this.zsetsByKey.get(runsKey);
+			if (members != null && members.remove(runId) != null) {
+				if (members.isEmpty()) {
+					this.zsetsByKey.remove(runsKey);
+				}
+				count = count - 1L;
+				this.strings.put(countKey, String.valueOf(count));
+				removed = 1L;
+			}
+		}
+		if (fakeZCard(runsKey) != count) {
+			return List.of(-6L, "count-zcard-mismatch-after");
+		}
+		return List.of(0L, removed, count);
+	}
+
+	private List<?> fakeGuardAlign(List<?> keys) {
+		String guardKey = str(keys.get(0));
+		String countKey = str(keys.get(1));
+		String runsKey = str(keys.get(2));
+		if (!this.strings.containsKey(guardKey)) {
+			return List.of(-1L, "guard-missing");
+		}
+		Duration guardTtl = this.expiries.get(guardKey);
+		if (guardTtl == null || guardTtl.isZero() || guardTtl.isNegative()) {
+			return List.of(-2L, "guard-ttl-invalid");
+		}
+		String[] error = new String[1];
+		Long count = fakeValidateIndexCount(runsKey, countKey, error);
+		if (count == null) {
+			return List.of(-3L, error[0] == null ? "count-invalid" : error[0]);
+		}
+		if (count > 0L) {
+			fakeExtendTtl(runsKey, guardTtl);
+		}
+		fakeExtendTtl(countKey, guardTtl);
+		return List.of(0L);
+	}
+
+	private List<?> fakeIndexTotals(List<?> keys) {
+		String runsKey = str(keys.get(0));
+		String countKey = str(keys.get(1));
+		String[] error = new String[1];
+		Long count = fakeValidateIndexCount(runsKey, countKey, error);
+		if (count == null) {
+			return List.of(-1L, error[0] == null ? "count-invalid" : error[0]);
+		}
+		return List.of(0L, String.valueOf(count));
+	}
+
+	private List<?> fakeIndexHeadPage(List<?> keys, List<Object> args) {
+		String runsKey = str(keys.get(0));
+		String countKey = str(keys.get(1));
+		String[] error = new String[1];
+		Long count = fakeValidateIndexCount(runsKey, countKey, error);
+		if (count == null) {
+			return List.of(-1L, error[0] == null ? "count-invalid" : error[0]);
+		}
+		int limit = Integer.parseInt(str(args.get(0)));
+		if (limit < 1) {
+			return List.of(-2L, "invalid-limit");
+		}
+		List<String> ordered = new ArrayList<>(orderedMembers(runsKey));
+		java.util.Collections.reverse(ordered);
+		List<Object> flat = new ArrayList<>();
+		for (int i = 0; i < ordered.size() && i < limit; i++) {
+			String member = ordered.get(i);
+			flat.add(member);
+			flat.add(String.valueOf(zscore(runsKey, member)));
+		}
+		return List.of(0L, String.valueOf(count), flat);
+	}
+
+	private List<?> fakeIndexPage(List<?> keys, List<Object> args) {
+		String runsKey = str(keys.get(0));
+		String countKey = str(keys.get(1));
+		String cursorKey = str(keys.get(2));
+		String metaKey = str(keys.get(3));
+		String purpose = str(args.get(0));
+		String expectedHead = str(args.get(1));
+		String[] error = new String[1];
+		Long count = fakeValidateIndexCount(runsKey, countKey, error);
+		if (count == null) {
+			remove(cursorKey);
+			return List.of(-1L, error[0] == null ? "count-invalid" : error[0]);
+		}
+		long metaVersion = 0L;
+		Map<String, String> meta = this.hashTables.getOrDefault(metaKey, Map.of());
+		if (meta.get("version") != null) {
+			try {
+				metaVersion = Long.parseLong(meta.get("version"));
+			}
+			catch (NumberFormatException ignored) {
+				metaVersion = 0L;
+			}
+		}
+		if (expectedHead != null && !expectedHead.isEmpty()) {
+			try {
+				if (Long.parseLong(expectedHead) != metaVersion) {
+					remove(cursorKey);
+					return List.of(-2L, "head-version-changed");
+				}
+			}
+			catch (NumberFormatException ex) {
+				remove(cursorKey);
+				return List.of(-2L, "head-version-changed");
+			}
+		}
+		int limit = Integer.parseInt(str(args.get(2)));
+		List<String> ordered = new ArrayList<>(orderedMembers(runsKey));
+		java.util.Collections.reverse(ordered);
+		int start = 0;
+		Map<String, String> cursor = this.hashTables.get(cursorKey);
+		if (cursor != null && !cursor.isEmpty() && purpose.equals(cursor.get("purpose"))) {
+			Long cHead = parseLongOrNull(cursor.get("headVersion"));
+			Long cCount = parseLongOrNull(cursor.get("expectedCount"));
+			Double cScore = parseDoubleOrNull(cursor.get("score"));
+			String cRunId = cursor.get("runId");
+			Double currentScore = cRunId == null ? null : zscore(runsKey, cRunId);
+			if (cHead == null || cHead != metaVersion || cCount == null || cCount != count
+					|| cScore == null || currentScore == null || currentScore.doubleValue() != cScore.doubleValue()) {
+				remove(cursorKey);
+				return List.of(-4L, "cursor-invalid");
+			}
+			int rank = ordered.indexOf(cRunId);
+			if (rank < 0) {
+				remove(cursorKey);
+				return List.of(-5L, "cursor-rank-missing");
+			}
+			start = rank + 1;
+		}
+		else if (cursor != null && !cursor.isEmpty()) {
+			remove(cursorKey);
+		}
+		List<Object> flat = new ArrayList<>();
+		for (int i = start; i < ordered.size() && flat.size() / 2 < limit; i++) {
+			String member = ordered.get(i);
+			flat.add(member);
+			flat.add(String.valueOf(zscore(runsKey, member)));
+		}
+		int nextRank = start + flat.size() / 2;
+		boolean exhausted = nextRank >= count;
+		if (exhausted) {
+			remove(cursorKey);
+		}
+		else {
+			Map<String, String> saved = table(cursorKey);
+			String lastMember = str(flat.get(flat.size() - 2));
+			String lastScore = str(flat.get(flat.size() - 1));
+			saved.put("purpose", purpose);
+			saved.put("score", lastScore);
+			saved.put("runId", lastMember);
+			saved.put("headVersion", String.valueOf(metaVersion));
+			saved.put("expectedCount", String.valueOf(count));
+			touchTtl(cursorKey, Duration.ofMillis(300000L));
+		}
+		return List.of(0L, String.valueOf(count), exhausted ? 1L : 0L, flat);
+	}
+
+	private static Long parseLongOrNull(String value) {
+		if (value == null) {
+			return null;
+		}
+		try {
+			return Long.parseLong(value);
+		}
+		catch (NumberFormatException ex) {
+			return null;
+		}
+	}
+
+	private static Double parseDoubleOrNull(String value) {
+		if (value == null) {
+			return null;
+		}
+		try {
+			return Double.parseDouble(value);
+		}
+		catch (NumberFormatException ex) {
+			return null;
+		}
 	}
 
 	/**

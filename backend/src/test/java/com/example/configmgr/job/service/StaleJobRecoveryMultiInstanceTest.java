@@ -1,5 +1,8 @@
 package com.example.configmgr.job.service;
 
+import com.example.configmgr.ai.tenant.TenantContextExtension;
+import org.junit.jupiter.api.extension.ExtendWith;
+
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.entity.JobItem;
 import com.example.configmgr.job.repo.JobItemRepository;
@@ -49,6 +52,7 @@ import static org.mockito.Mockito.when;
  * Redis 读失败时同样跳过（fail-closed）；本机死 PID 键必须先被
  * {@link RunnerActiveKeyCleanupRunner} 清理，恢复才能收掉真正的僵尸作业。
  */
+@ExtendWith(TenantContextExtension.class)
 @SpringBootTest
 @TestPropertySource(properties = {
         "spring.datasource.url=jdbc:h2:mem:p16-stale-multi;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=10000",

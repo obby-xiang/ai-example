@@ -88,7 +88,7 @@ public class AiSessionService {
         if (sessionId == null || !POSITIVE_LONG_TEXT.matcher(sessionId).matches()) {
             return false;
         }
-        return NumberUtils.createLong(sessionId) != null;
+        return NumberUtils.toLong(sessionId) > 0L;
     }
 
     /**

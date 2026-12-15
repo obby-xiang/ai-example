@@ -1,5 +1,8 @@
 package com.example.configmgr.job.service;
 
+import com.example.configmgr.ai.tenant.TenantContextExtension;
+import org.junit.jupiter.api.extension.ExtendWith;
+
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.data.repo.ConfigDataRowRepository;
 import com.example.configmgr.definition.repo.ConfigDefinitionRepository;
@@ -43,6 +46,7 @@ import static org.mockito.Mockito.when;
  * {@link ExportJobRunner} 并让 {@link ExcelWriter} 抛 IO 异常，证明：
  * 条目被补偿降级为 FAILED、任务项 FAILED、且没有任何 EXPORT 产物行落库。
  */
+@ExtendWith(TenantContextExtension.class)
 @SpringBootTest
 @TestPropertySource(properties = {
         "spring.datasource.url=jdbc:h2:mem:i4-export-failure;DB_CLOSE_DELAY=-1",

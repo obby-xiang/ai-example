@@ -198,10 +198,10 @@ class RunStoreReadFailureFailClosedTest {
 
 	@Test
 	void putPendingWriteFailureIsTypedInfrastructureError() {
-		HashOperations<String, Object, Object> hash = this.fake.redis.opsForHash();
-		doThrow(new IllegalStateException("模拟 Redis 写失败")).when(hash)
-			.put(org.mockito.ArgumentMatchers.eq(this.store.pendingKey(RUN_ID)),
-					org.mockito.ArgumentMatchers.eq(CALL_ID), org.mockito.ArgumentMatchers.anyString());
+		doThrow(new IllegalStateException("模拟 Redis 写失败"))
+			.when(this.fake.redis)
+			.execute(argThat((RedisScript<?> script) -> script.getScriptAsString()
+				.contains("PENDING_PUT_CLAIM")), anyList(), any(Object[].class));
 
 		assertThatThrownBy(() -> this.store.putPending(RUN_ID, this.store.pendingRaw(RUN_ID, CALL_ID)))
 			.isInstanceOf(AiStateUnavailableException.class);

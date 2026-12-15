@@ -81,7 +81,7 @@ class ResilientChatServiceArtifactProjectionTest {
     @Test
     void buildProjectionBatchReadsWindowArtifactRefsOnce() {
         ConversationFactStore factStore = mock(ConversationFactStore.class);
-        when(factStore.loadTail(eq("conv-1"), anyInt(), anySet())).thenReturn(snapshot(artifactTurn()));
+        when(factStore.load("conv-1")).thenReturn(snapshot(artifactTurn()));
         when(factStore.listPending("conv-1")).thenReturn(List.of());
         when(factStore.findArtifactRefs(eq("conv-1"), any())).thenReturn(Map.of("file-1:3", REF));
 
@@ -100,7 +100,7 @@ class ResilientChatServiceArtifactProjectionTest {
     @Test
     void buildProjectionFailsClosedWhenArtifactRefMissing() {
         ConversationFactStore factStore = mock(ConversationFactStore.class);
-        when(factStore.loadTail(eq("conv-1"), anyInt(), anySet())).thenReturn(snapshot(artifactTurn()));
+        when(factStore.load("conv-1")).thenReturn(snapshot(artifactTurn()));
         when(factStore.listPending("conv-1")).thenReturn(List.of());
         when(factStore.findArtifactRefs(eq("conv-1"), any())).thenReturn(Map.of());
 
@@ -111,7 +111,7 @@ class ResilientChatServiceArtifactProjectionTest {
     @Test
     void buildProjectionFailsClosedWhenArtifactRefReadFails() {
         ConversationFactStore factStore = mock(ConversationFactStore.class);
-        when(factStore.loadTail(eq("conv-1"), anyInt(), anySet())).thenReturn(snapshot(artifactTurn()));
+        when(factStore.load("conv-1")).thenReturn(snapshot(artifactTurn()));
         when(factStore.listPending("conv-1")).thenReturn(List.of());
         when(factStore.findArtifactRefs(eq("conv-1"), any()))
                 .thenThrow(new IllegalStateException("fact store down"));
@@ -123,7 +123,7 @@ class ResilientChatServiceArtifactProjectionTest {
     @Test
     void buildProjectionSkipsArtifactReadWhenNoRef() {
         ConversationFactStore factStore = mock(ConversationFactStore.class);
-        when(factStore.loadTail(eq("conv-1"), anyInt(), anySet())).thenReturn(snapshot(plainTurn()));
+        when(factStore.load("conv-1")).thenReturn(snapshot(plainTurn()));
         when(factStore.listPending("conv-1")).thenReturn(List.of());
 
         ModelProjection projection = service(factStore).buildProjection("conv-1", new AiContext(), true, "now");

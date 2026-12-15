@@ -61,6 +61,8 @@ class ContextFrameWiringTest {
 
 	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "ctx");
 
+	private static final String ASSISTANT_MESSAGE_ID = RUN_ID + ":m2";
+
 	private final InMemoryRunStore store = new InMemoryRunStore();
 
 	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
@@ -309,6 +311,224 @@ class ContextFrameWiringTest {
 		FrameContract.assertConformant(frames);
 		assertThat(FrameContract.oneOfType(frames, "error")).containsEntry("code", "CONTEXT_OVERFLOW");
 		org.mockito.Mockito.verify(this.chatModel, org.mockito.Mockito.times(1)).stream(any(Prompt.class));
+	}
+
+	@Test
+	void deltaArchiveFieldsCarryTextPartKindAndOpenState() {
+		Archive archive = archive();
+		archive.emitter().delta("你好");
+
+		assertThat(archive.archived()).hasSize(1);
+		ConversationEventCandidate candidate = archive.archived().getFirst();
+		assertThat(candidate.kind()).isEqualTo("delta");
+		assertThat(candidate.replay()).isEqualTo("delta");
+		assertThat(candidate.messageId()).isEqualTo(ASSISTANT_MESSAGE_ID);
+		assertThat(candidate.partId()).isEqualTo(ASSISTANT_MESSAGE_ID + ":text");
+		assertThat(candidate.open()).isTrue();
+		assertThat(candidate.closed()).isFalse();
+		assertThat(candidate.payload())
+				.containsEntry("partKind", "text")
+				.containsEntry("role", "ASSISTANT")
+				.containsEntry("delta", "你好")
+				.doesNotContainKeys("type", "seq", "text");
+	}
+
+	@Test
+	void reasoningDeltaArchivesReasoningStartAndDeltaFields() {
+		Archive archive = archive();
+		archive.emitter().reasoningDelta("想一想");
+
+		assertThat(archive.archived()).hasSize(2);
+		ConversationEventCandidate start = archive.archived().get(0);
+		assertThat(start.kind()).isEqualTo("message_start");
+		assertThat(start.replay()).isEqualTo("delta");
+		assertThat(start.messageId()).isEqualTo(ASSISTANT_MESSAGE_ID);
+		assertThat(start.partId()).isEqualTo(ASSISTANT_MESSAGE_ID + ":reasoning");
+		assertThat(start.open()).isTrue();
+		assertThat(start.closed()).isFalse();
+		assertThat(start.payload())
+				.containsEntry("partKind", "reasoning")
+				.containsEntry("role", "ASSISTANT")
+				.doesNotContainKeys("type", "seq", "text");
+
+		ConversationEventCandidate delta = archive.archived().get(1);
+		assertThat(delta.kind()).isEqualTo("delta");
+		assertThat(delta.replay()).isEqualTo("delta");
+		assertThat(delta.messageId()).isEqualTo(ASSISTANT_MESSAGE_ID);
+		assertThat(delta.partId()).isEqualTo(ASSISTANT_MESSAGE_ID + ":reasoning");
+		assertThat(delta.open()).isTrue();
+		assertThat(delta.closed()).isFalse();
+		assertThat(delta.payload())
+				.containsEntry("partKind", "reasoning")
+				.containsEntry("role", "ASSISTANT")
+				.containsEntry("delta", "想一想")
+				.doesNotContainKeys("type", "seq", "text");
+	}
+
+	@Test
+	void messageBoundaryArchivesOpenAndClosedStates() {
+		Archive archive = archive();
+		archive.emitter().textStart();
+		archive.emitter().textEnd(2);
+
+		assertThat(archive.archived()).hasSize(2);
+		ConversationEventCandidate start = archive.archived().get(0);
+		assertThat(start.kind()).isEqualTo("message_start");
+		assertThat(start.replay()).isEqualTo("delta");
+		assertThat(start.messageId()).isEqualTo(ASSISTANT_MESSAGE_ID);
+		assertThat(start.partId()).isEqualTo(ASSISTANT_MESSAGE_ID + ":text");
+		assertThat(start.open()).isTrue();
+		assertThat(start.closed()).isFalse();
+		assertThat(start.payload())
+				.containsEntry("partKind", "text")
+				.containsEntry("role", "ASSISTANT");
+
+		ConversationEventCandidate end = archive.archived().get(1);
+		assertThat(end.kind()).isEqualTo("message_end");
+		assertThat(end.replay()).isEqualTo("delta");
+		assertThat(end.messageId()).isEqualTo(ASSISTANT_MESSAGE_ID);
+		assertThat(end.partId()).isEqualTo(ASSISTANT_MESSAGE_ID + ":text");
+		assertThat(end.open()).isFalse();
+		assertThat(end.closed()).isTrue();
+		assertThat(end.payload())
+				.containsEntry("partKind", "text")
+				.containsEntry("role", "ASSISTANT")
+				.containsEntry("chars", 2);
+	}
+
+	@Test
+	void toolStartAndResultArchiveToolPartFields() {
+		PendingToolCall pending = new PendingToolCall();
+		pending.setToolCallId("call-archive-1");
+		pending.setName("start_import");
+		pending.setKind(PendingToolCall.KIND_BACKEND);
+		pending.setArguments("{}");
+		pending.setStatus(PendingToolCall.EXECUTED);
+		pending.setOutcome(com.example.configmgr.ai.tool.ToolOutcome.OK.wire());
+		Archive archive = archive();
+
+		archive.emitter().toolStart(pending);
+		archive.emitter().toolResult(pending, false, "结果");
+
+		assertThat(archive.archived()).hasSize(2);
+		ConversationEventCandidate start = archive.archived().get(0);
+		assertThat(start.kind()).isEqualTo("tool_start");
+		assertThat(start.replay()).isEqualTo("delta");
+		assertThat(start.messageId()).isEqualTo(ASSISTANT_MESSAGE_ID);
+		assertThat(start.partId()).isEqualTo(ASSISTANT_MESSAGE_ID + ":tool:1");
+		assertThat(start.open()).isTrue();
+		assertThat(start.closed()).isFalse();
+		assertThat(start.payload())
+				.containsEntry("partKind", "tool")
+				.containsEntry("role", "ASSISTANT")
+				.containsEntry("toolKind", PendingToolCall.KIND_BACKEND)
+				.containsEntry("status", "running")
+				.containsEntry("toolCallId", "call-archive-1");
+
+		ConversationEventCandidate result = archive.archived().get(1);
+		assertThat(result.kind()).isEqualTo("tool_result");
+		assertThat(result.replay()).isEqualTo("delta");
+		assertThat(result.messageId()).isEqualTo(ASSISTANT_MESSAGE_ID + ":r");
+		assertThat(result.partId()).isEqualTo(ASSISTANT_MESSAGE_ID + ":tool:1");
+		assertThat(result.open()).isFalse();
+		assertThat(result.closed()).isTrue();
+		assertThat(result.payload())
+				.containsEntry("partKind", "tool")
+				.containsEntry("role", "ASSISTANT")
+				.containsEntry("toolKind", PendingToolCall.KIND_BACKEND)
+				.containsEntry("toolCallId", "call-archive-1");
+	}
+
+	@Test
+	void confirmRequestArchiveCarriesConfirmKind() {
+		PendingToolCall pending = new PendingToolCall();
+		pending.setToolCallId("call-confirm-1");
+		pending.setName("start_export");
+		pending.setKind(PendingToolCall.KIND_CONFIRM);
+		pending.setArguments("{\"taskId\":7}");
+		pending.setCardId("tool:call-confirm-1");
+		pending.setCardVersion(1);
+		Archive archive = archive();
+
+		archive.emitter().confirmRequest(pending);
+
+		assertThat(archive.archived()).hasSize(1);
+		ConversationEventCandidate candidate = archive.archived().getFirst();
+		assertThat(candidate.kind()).isEqualTo("confirm_request");
+		assertThat(candidate.replay()).isNull();
+		assertThat(candidate.messageId()).isNull();
+		assertThat(candidate.partId()).isNull();
+		assertThat(candidate.open()).isNull();
+		assertThat(candidate.closed()).isNull();
+		assertThat(candidate.payload())
+				.containsEntry("kind", "CONFIRM")
+				.containsEntry("toolCallId", "call-confirm-1");
+	}
+
+	@Test
+	void confirmRequestWithoutKindDefaultsToConfirmInArchive() {
+		Archive archive = archive();
+		Map<String, Object> raw = new java.util.LinkedHashMap<>();
+		raw.put("type", "confirm_request");
+		raw.put("toolCallId", "call-confirm-default");
+
+		ReflectionTestUtils.invokeMethod(archive.emitter(), "emit", raw);
+
+		assertThat(archive.archived()).hasSize(1);
+		ConversationEventCandidate candidate = archive.archived().getFirst();
+		assertThat(candidate.kind()).isEqualTo("confirm_request");
+		assertThat(candidate.payload())
+				.containsEntry("kind", "CONFIRM")
+				.containsEntry("toolCallId", "call-confirm-default");
+	}
+
+	@Test
+	void doneErrorAndHeartbeatAreNotArchived() {
+		Archive archive = archive();
+		archive.emitter().done(Map.of("promptTokens", 1, "completionTokens", 1, "totalTokens", 2),
+				"test-model", Map.of("cancelled", false), null);
+		archive.emitter().error("AI_RUN_FAILED", "失败");
+		archive.emitter().heartbeat(Map.of("phase", "stage"));
+
+		assertThat(archive.archived()).isEmpty();
+
+		Map<String, Object> done = new java.util.LinkedHashMap<>();
+		done.put("type", "done");
+		Map<String, Object> error = new java.util.LinkedHashMap<>();
+		error.put("type", "error");
+		Map<String, Object> heartbeat = new java.util.LinkedHashMap<>();
+		heartbeat.put("type", "heartbeat");
+		ReflectionTestUtils.invokeMethod(archive.emitter(), "emit", done);
+		ReflectionTestUtils.invokeMethod(archive.emitter(), "emit", error);
+		ReflectionTestUtils.invokeMethod(archive.emitter(), "emit", heartbeat);
+
+		assertThat(archive.archived()).isEmpty();
+	}
+
+	private Archive archive() {
+		RunStore archiveStore = mock(RunStore.class);
+		String conversationId = RunIds.conversationIdOf(RUN_ID);
+		when(archiveStore.claimFor(RUN_ID)).thenReturn(
+				new ClaimToken("archive-owner", 3L, java.time.Instant.now()));
+		when(archiveStore.heldRunEpoch(RUN_ID)).thenReturn(11L);
+		ConversationEventStore events = mock(ConversationEventStore.class);
+		ConversationSnapshotProjector projector = mock(ConversationSnapshotProjector.class);
+		ConversationViewSnapshot base = new ConversationViewSnapshot(conversationId, 12L, 5L, RUN_ID,
+				RunSnapshot.RUNNING, List.of(), List.of(), false);
+		when(projector.project(conversationId)).thenReturn(base);
+		when(projector.applyCandidate(any(ConversationViewSnapshot.class), any(ConversationDelta.class)))
+				.thenAnswer(invocation -> invocation.getArgument(0));
+		List<ConversationEventCandidate> archived = new ArrayList<>();
+		when(events.append(any(ConversationEventCandidate.class))).thenAnswer(invocation -> {
+			ConversationEventCandidate candidate = invocation.getArgument(0);
+			archived.add(candidate);
+			return new AppendResult(candidate.conversationId(), candidate.runId(), candidate.eventId(),
+					100L + archived.size(), candidate.version(), base.coveredSeq(), 0L, false, "{}");
+		});
+		return new Archive(new SseChatEmitter(RUN_ID, archiveStore, events, projector, null), archived);
+	}
+
+	private record Archive(SseChatEmitter emitter, List<ConversationEventCandidate> archived) {
 	}
 
 }

@@ -4,6 +4,9 @@ import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.common.ConflictException;
 import com.example.configmgr.common.ResourceNotFoundException;
+import com.example.configmgr.data.entity.ConfigDataRow;
+import com.example.configmgr.data.entity.ConfigStagingRow;
+import com.example.configmgr.data.repo.ConfigDataRowRepository;
 import com.example.configmgr.data.repo.ConfigStagingRowRepository;
 import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.service.DefinitionService;
@@ -23,6 +26,11 @@ import com.example.configmgr.task.entity.TaskFile;
 import com.example.configmgr.task.entity.TaskItem;
 import com.example.configmgr.task.repo.TaskFileRepository;
 import org.junit.jupiter.api.Test;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.List;
 import java.util.Map;
@@ -35,6 +43,7 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -131,6 +140,12 @@ class ToolPreflightServiceTest {
 
 	@Test
 	void payloadCarriesImpactConditionSummaryAndAuthoritativePublishMode() {
+		DefinitionService definitions = mock(DefinitionService.class);
+		when(definitions.findByCode("ORDER")).thenReturn(globalDefinition());
+		ConfigDataRowRepository dataRows = mock(ConfigDataRowRepository.class);
+		when(dataRows.findRowsInScopePaged(anyString(), anyString(), any(), any(Pageable.class)))
+				.thenReturn(Page.empty());
+		TestService replaceService = publishReplaceService(definitions, dataRows);
 		Task task = task(Task.TaskType.IMPORT, Task.TaskStatus.ACTIVE);
 		TaskItem conditioned = item("ORDER", 0);
 		task.setItems(List.of(conditioned));
@@ -139,13 +154,13 @@ class ToolPreflightServiceTest {
 		when(this.stagingRowRepository.countByTaskIdAndDefCode(5L, "ORDER")).thenReturn(42L);
 		when(this.taskFileRepository.findByTaskId(5L)).thenReturn(List.of(uploadFile()));
 
-		ToolPreflightService.PreflightReport report = this.service.inspect("start_publish", "{\"taskId\":5}");
+		ToolPreflightService.PreflightReport report = replaceService.inspect("start_publish", "{\"taskId\":5}");
 
 		assertThat(report.pass()).isTrue();
 		Map<String, Object> map = report.asMap();
 		assertThat(map).containsKeys("impact", "conditionSummary", "publishMode", "reportHash");
 		assertThat(map.get("impact")).isEqualTo(
-				"将发布 1 个配置项 · 写入/替换 42 行暂存数据；范围内删除的既有数据行数未知");
+				"将发布 1 个配置项 · 写入/替换 42 行暂存数据，范围内替换将删除 0 行既有数据");
 		assertThat(String.valueOf(map.get("conditionSummary"))).isEmpty();
 		assertThat(map.get("publishMode")).as("发布模式只能取宿主设置，不得由模型文本决定").isEqualTo("REPLACE");
 
@@ -995,6 +1010,25 @@ class ToolPreflightServiceTest {
 	}
 
 	@Test
+	void createTaskConditionSummaryStopsCandidateSearchWhenFirstHitHasNullLabel() {
+		ToolPreflightService service = createSummaryService();
+		ExportFilterDefinition nullLabelDefinition = mock(ExportFilterDefinition.class);
+		when(nullLabelDefinition.key()).thenReturn("taxCalcCommunityCode");
+		when(nullLabelDefinition.label()).thenReturn(null);
+		when(this.summarySchemas.schemaFor("MERP_HTAX_SS_140")).thenReturn(List.of(nullLabelDefinition));
+
+		ToolPreflightService.PreflightReport report = service.inspect("create_task",
+				"{\"type\":\"EXPORT\",\"defCodes\":[\"MERP_HTAX_SS_140\",\"MERP_HTAX_SS_030\"],"
+						+ "\"conditions\":{\"fields\":[{\"fieldCode\":\"taxCalcCommunityCode\","
+						+ "\"operator\":\"IN\",\"value\":[\"0021\"]}]}}",
+				AiContext.empty());
+
+		assertThat(report.conditionSummary())
+				.as("命中但 label 为空即停止候选搜索，不落到下一个配置或公共筛选")
+				.isEqualTo("暂未确定");
+	}
+
+	@Test
 	void createTaskConditionSummaryFallsBackToCommonFiltersWhenNoDefCodes() {
 		ToolPreflightService service = createSummaryService();
 
@@ -1126,7 +1160,7 @@ class ToolPreflightServiceTest {
 	@Test
 	void createTaskConditionSummaryIsNotDeterminedForMalformedDefCode() {
 		ToolPreflightService service = createSummaryService();
-		for (String defCode : List.of("123", "{}", "\"  \"", "null")) {
+		for (String defCode : List.of("123", "{}", "\"  \"")) {
 			ToolPreflightService.PreflightReport report = service.inspect("create_task",
 					"{\"type\":\"EXPORT\",\"defCodes\":[\"MERP_HTAX_SS_140\",\"MERP_HTAX_SS_030\"],"
 							+ "\"conditions\":{\"fields\":[{\"defCode\":" + defCode + ","
@@ -1134,6 +1168,12 @@ class ToolPreflightServiceTest {
 					AiContext.empty());
 			assertThat(report.conditionSummary()).as("defCode=" + defCode).isEqualTo("暂未确定");
 		}
+		ToolPreflightService.PreflightReport explicitNull = service.inspect("create_task",
+				"{\"type\":\"EXPORT\",\"defCodes\":[\"MERP_HTAX_SS_140\",\"MERP_HTAX_SS_030\"],"
+						+ "\"conditions\":{\"fields\":[{\"defCode\":null,"
+						+ "\"fieldCode\":\"taxCalcCommunityCode\",\"operator\":\"IN\",\"value\":[\"0021\"]}]}}",
+				AiContext.empty());
+		assertThat(explicitNull.conditionSummary()).as("defCode=null 视为缺省并回退候选配置").isEqualTo("计税单元A：0021");
 	}
 
 	@Test
@@ -1390,6 +1430,248 @@ class ToolPreflightServiceTest {
 	}
 
 	// ── helpers ────────────────────────────────────────────────────────────
+
+	@Test
+	void replaceImpactRejectsStagedRowsOverLimitAcrossItemsBeforeReadingStagingLists() {
+		DefinitionService definitions = mock(DefinitionService.class);
+		when(definitions.findByCode("ORDER")).thenReturn(globalDefinition("ORDER"));
+		when(definitions.findByCode("ORDER_LINE")).thenReturn(globalDefinition("ORDER_LINE"));
+		ConfigDataRowRepository dataRows = mock(ConfigDataRowRepository.class);
+		TestService replaceService = publishReplaceService(definitions, dataRows);
+		Task task = task(Task.TaskType.IMPORT, Task.TaskStatus.ACTIVE);
+		task.setItems(List.of(item("ORDER", 0), item("ORDER_LINE", 1)));
+		task.setSettingsJson("{\"importMode\":\"REPLACE\"}");
+		stubTask(task);
+		when(this.stagingRowRepository.countByTaskIdAndDefCode(5L, "ORDER")).thenReturn(25_001L);
+		when(this.stagingRowRepository.countByTaskIdAndDefCode(5L, "ORDER_LINE")).thenReturn(25_001L);
+
+		assertThatThrownBy(() -> replaceService.inspect("start_publish", "{\"taskId\":5}"))
+				.isInstanceOf(IllegalStateException.class)
+				.hasMessageContaining("50000");
+		verify(this.stagingRowRepository, never()).findByTaskIdAndDefCode(anyLong(), anyString());
+		verify(dataRows, never()).findRowsInScopePaged(anyString(), anyString(), any(), any(Pageable.class));
+	}
+
+	@Test
+	void replaceImpactSharesPageBudgetAcrossAllItemsAndScopes() {
+		DefinitionService definitions = mock(DefinitionService.class);
+		when(definitions.findByCode("ORDER")).thenReturn(globalDefinition("ORDER"));
+		when(definitions.findByCode("ORDER_LINE")).thenReturn(globalDefinition("ORDER_LINE"));
+		ConfigDataRowRepository dataRows = mock(ConfigDataRowRepository.class);
+		java.util.List<String> requested = new java.util.ArrayList<>();
+		when(dataRows.findRowsInScopePaged(anyString(), anyString(), anyString(), any(Pageable.class)))
+				.thenAnswer(invocation -> {
+					String defCode = invocation.getArgument(0);
+					String scopeKey = invocation.getArgument(2);
+					Pageable pageable = invocation.getArgument(3);
+					requested.add(defCode + ":" + scopeKey + ":" + pageable.getPageNumber());
+					ConfigDataRow row = new ConfigDataRow();
+					row.setDefCode(defCode);
+					row.setScopeType("GLOBAL");
+					row.setScopeKey(scopeKey);
+					row.setRowKey("k-" + pageable.getPageNumber());
+					boolean hasNext = pageable.getPageNumber() < 29;
+					long total = hasNext ? 1_000_000L : pageable.getOffset() + 1;
+					return new PageImpl<>(List.of(row), pageable, total);
+				});
+		TestService replaceService = publishReplaceService(definitions, dataRows);
+		Task task = task(Task.TaskType.IMPORT, Task.TaskStatus.ACTIVE);
+		task.setItems(List.of(item("ORDER", 0), item("ORDER_LINE", 1)));
+		task.setSettingsJson("{\"importMode\":\"REPLACE\"}");
+		stubTask(task);
+		when(this.stagingRowRepository.countByTaskIdAndDefCode(5L, "ORDER")).thenReturn(2L);
+		when(this.stagingRowRepository.countByTaskIdAndDefCode(5L, "ORDER_LINE")).thenReturn(2L);
+		when(this.stagingRowRepository.findByTaskIdAndDefCode(5L, "ORDER"))
+				.thenReturn(List.of(stagedReplaceRow("ORDER", "S1", "k1"),
+						stagedReplaceRow("ORDER", "S2", "k2")));
+		when(this.stagingRowRepository.findByTaskIdAndDefCode(5L, "ORDER_LINE"))
+				.thenReturn(List.of(stagedReplaceRow("ORDER_LINE", "S3", "k3"),
+						stagedReplaceRow("ORDER_LINE", "S4", "k4")));
+
+		assertThatThrownBy(() -> replaceService.inspect("start_publish", "{\"taskId\":5}"))
+				.isInstanceOf(IllegalStateException.class)
+				.hasMessageContaining("100");
+		assertThat(requested).hasSize(100);
+	}
+
+	@Test
+	void replaceImpactSharesRowBudgetAcrossAllItemsAndScopes() {
+		DefinitionService definitions = mock(DefinitionService.class);
+		when(definitions.findByCode("ORDER")).thenReturn(globalDefinition("ORDER"));
+		when(definitions.findByCode("ORDER_LINE")).thenReturn(globalDefinition("ORDER_LINE"));
+		ConfigDataRowRepository dataRows = mock(ConfigDataRowRepository.class);
+		Page<ConfigDataRow> firstPage = pageWithRows("ORDER", "S1", 30_000);
+		Page<ConfigDataRow> secondPage = pageWithRows("ORDER_LINE", "S2", 20_001);
+		when(dataRows.findRowsInScopePaged(eq("ORDER"), eq("GLOBAL"), eq("S1"), any(Pageable.class)))
+				.thenReturn(firstPage);
+		when(dataRows.findRowsInScopePaged(eq("ORDER_LINE"), eq("GLOBAL"), eq("S2"), any(Pageable.class)))
+				.thenReturn(secondPage);
+		TestService replaceService = publishReplaceService(definitions, dataRows);
+		Task task = task(Task.TaskType.IMPORT, Task.TaskStatus.ACTIVE);
+		task.setItems(List.of(item("ORDER", 0), item("ORDER_LINE", 1)));
+		task.setSettingsJson("{\"importMode\":\"REPLACE\"}");
+		stubTask(task);
+		when(this.stagingRowRepository.countByTaskIdAndDefCode(5L, "ORDER")).thenReturn(1L);
+		when(this.stagingRowRepository.countByTaskIdAndDefCode(5L, "ORDER_LINE")).thenReturn(1L);
+		when(this.stagingRowRepository.findByTaskIdAndDefCode(5L, "ORDER"))
+				.thenReturn(List.of(stagedReplaceRow("ORDER", "S1", "keep-1")));
+		when(this.stagingRowRepository.findByTaskIdAndDefCode(5L, "ORDER_LINE"))
+				.thenReturn(List.of(stagedReplaceRow("ORDER_LINE", "S2", "keep-2")));
+
+		assertThatThrownBy(() -> replaceService.inspect("start_publish", "{\"taskId\":5}"))
+				.isInstanceOf(IllegalStateException.class)
+				.hasMessageContaining("50000");
+	}
+
+	@Test
+	void replaceImpactRejectsHundredPagesWithNextPageAndDoesNotReadPage101() {
+		DefinitionService definitions = mock(DefinitionService.class);
+		when(definitions.findByCode("ORDER")).thenReturn(globalDefinition());
+		ConfigDataRowRepository dataRows = mock(ConfigDataRowRepository.class);
+		java.util.List<Integer> requestedPages = new java.util.ArrayList<>();
+		when(dataRows.findRowsInScopePaged(eq("ORDER"), eq("GLOBAL"), isNull(), any(Pageable.class)))
+				.thenAnswer(invocation -> {
+					Pageable pageable = invocation.getArgument(3);
+					requestedPages.add(pageable.getPageNumber());
+					ConfigDataRow row = new ConfigDataRow();
+					row.setDefCode("ORDER");
+					row.setScopeType("GLOBAL");
+					row.setRowKey("k-" + pageable.getPageNumber());
+					return new PageImpl<>(List.of(row), pageable, 1_000_000L);
+				});
+		TestService replaceService = publishReplaceService(definitions, dataRows);
+		Task task = task(Task.TaskType.IMPORT, Task.TaskStatus.ACTIVE);
+		task.setItems(List.of(item("ORDER", 0)));
+		task.setSettingsJson("{\"importMode\":\"REPLACE\"}");
+		stubTask(task);
+		when(this.stagingRowRepository.countByTaskIdAndDefCode(5L, "ORDER")).thenReturn(1L);
+		when(this.stagingRowRepository.findByTaskIdAndDefCode(5L, "ORDER"))
+				.thenReturn(List.of(stagedReplaceRow("ORDER")));
+
+		assertThatThrownBy(() -> replaceService.inspect("start_publish", "{\"taskId\":5}"))
+				.isInstanceOf(IllegalStateException.class)
+				.hasMessageContaining("100");
+		assertThat(requestedPages).hasSize(100);
+		assertThat(requestedPages.getLast()).isEqualTo(99);
+	}
+
+	@Test
+	void replaceImpactRejectsMoreThanFiftyThousandRows() {
+		DefinitionService definitions = mock(DefinitionService.class);
+		when(definitions.findByCode("ORDER")).thenReturn(globalDefinition());
+		ConfigDataRowRepository dataRows = mock(ConfigDataRowRepository.class);
+		ConfigDataRow row = new ConfigDataRow();
+		row.setDefCode("ORDER");
+		row.setScopeType("GLOBAL");
+		row.setRowKey("k");
+		Page<ConfigDataRow> page = mock(Page.class);
+		when(page.getContent()).thenReturn(java.util.Collections.nCopies(50_001, row));
+		when(page.hasNext()).thenReturn(false);
+		when(dataRows.findRowsInScopePaged(eq("ORDER"), eq("GLOBAL"), isNull(), any(Pageable.class)))
+				.thenReturn(page);
+		TestService replaceService = publishReplaceService(definitions, dataRows);
+		Task task = task(Task.TaskType.IMPORT, Task.TaskStatus.ACTIVE);
+		task.setItems(List.of(item("ORDER", 0)));
+		task.setSettingsJson("{\"importMode\":\"REPLACE\"}");
+		stubTask(task);
+		when(this.stagingRowRepository.countByTaskIdAndDefCode(5L, "ORDER")).thenReturn(1L);
+		when(this.stagingRowRepository.findByTaskIdAndDefCode(5L, "ORDER"))
+				.thenReturn(List.of(stagedReplaceRow("ORDER")));
+
+		assertThatThrownBy(() -> replaceService.inspect("start_publish", "{\"taskId\":5}"))
+				.isInstanceOf(IllegalStateException.class)
+				.hasMessageContaining("50000");
+	}
+
+	@Test
+	void replaceImpactPropagatesDatabaseFailureInsteadOfUnknownFallback() {
+		DefinitionService definitions = mock(DefinitionService.class);
+		when(definitions.findByCode("ORDER")).thenReturn(globalDefinition());
+		ConfigDataRowRepository dataRows = mock(ConfigDataRowRepository.class);
+		when(dataRows.findRowsInScopePaged(eq("ORDER"), eq("GLOBAL"), isNull(), any(Pageable.class)))
+				.thenThrow(new IllegalStateException("db down"));
+		TestService replaceService = publishReplaceService(definitions, dataRows);
+		Task task = task(Task.TaskType.IMPORT, Task.TaskStatus.ACTIVE);
+		task.setItems(List.of(item("ORDER", 0)));
+		task.setSettingsJson("{\"importMode\":\"REPLACE\"}");
+		stubTask(task);
+		when(this.stagingRowRepository.countByTaskIdAndDefCode(5L, "ORDER")).thenReturn(1L);
+		when(this.stagingRowRepository.findByTaskIdAndDefCode(5L, "ORDER"))
+				.thenReturn(List.of(stagedReplaceRow("ORDER")));
+
+		assertThatThrownBy(() -> replaceService.inspect("start_publish", "{\"taskId\":5}"))
+				.isInstanceOf(IllegalStateException.class)
+				.hasMessageContaining("db down");
+	}
+
+	@Test
+	void replaceImpactWithZeroExistingRowsSucceeds() {
+		DefinitionService definitions = mock(DefinitionService.class);
+		when(definitions.findByCode("ORDER")).thenReturn(globalDefinition());
+		ConfigDataRowRepository dataRows = mock(ConfigDataRowRepository.class);
+		when(dataRows.findRowsInScopePaged(eq("ORDER"), eq("GLOBAL"), isNull(), any(Pageable.class)))
+				.thenReturn(Page.empty());
+		TestService replaceService = publishReplaceService(definitions, dataRows);
+		Task task = task(Task.TaskType.IMPORT, Task.TaskStatus.ACTIVE);
+		task.setItems(List.of(item("ORDER", 0)));
+		task.setSettingsJson("{\"importMode\":\"REPLACE\"}");
+		stubTask(task);
+		when(this.stagingRowRepository.countByTaskIdAndDefCode(5L, "ORDER")).thenReturn(0L);
+		when(this.stagingRowRepository.findByTaskIdAndDefCode(5L, "ORDER"))
+				.thenReturn(List.of(stagedReplaceRow("ORDER")));
+
+		ToolPreflightService.PreflightReport report = replaceService.inspect("start_publish", "{\"taskId\":5}");
+
+		assertThat(report.pass()).isTrue();
+		assertThat(report.impact()).isEqualTo(
+				"将发布 1 个配置项 · 写入/替换 0 行暂存数据，范围内替换将删除 0 行既有数据");
+	}
+
+	private TestService publishReplaceService(DefinitionService definitions, ConfigDataRowRepository dataRows) {
+		TestService replaceService = new TestService(this.jobService, this.taskFileRepository,
+				this.stagingRowRepository, definitions);
+		ReflectionTestUtils.setField(replaceService, "dataRowRepository", dataRows);
+		return replaceService;
+	}
+
+	private static ConfigDefinition globalDefinition() {
+		return globalDefinition("ORDER");
+	}
+
+	private static ConfigDefinition globalDefinition(String code) {
+		ConfigDefinition definition = new ConfigDefinition();
+		definition.setCode(code);
+		definition.setLevel(ConfigDefinition.ConfigLevel.GLOBAL);
+		return definition;
+	}
+
+	@SuppressWarnings("unchecked")
+	private static Page<ConfigDataRow> pageWithRows(String defCode, String scopeKey, int count) {
+		ConfigDataRow row = new ConfigDataRow();
+		row.setDefCode(defCode);
+		row.setScopeType("GLOBAL");
+		row.setScopeKey(scopeKey);
+		row.setRowKey("existing");
+		Page<ConfigDataRow> page = mock(Page.class);
+		when(page.getContent()).thenReturn(java.util.Collections.nCopies(count, row));
+		when(page.hasNext()).thenReturn(false);
+		return page;
+	}
+
+	private static ConfigStagingRow stagedReplaceRow(String defCode) {
+		return stagedReplaceRow(defCode, null, "keep");
+	}
+
+	private static ConfigStagingRow stagedReplaceRow(String defCode, String scopeKey, String rowKey) {
+		ConfigStagingRow row = new ConfigStagingRow();
+		row.setTaskId(5L);
+		row.setDefCode(defCode);
+		row.setScopeType("GLOBAL");
+		row.setScopeKey(scopeKey);
+		row.setRowKey(rowKey);
+		row.setDataJson("{}");
+		return row;
+	}
 
 	private ToolPreflightService prepareExportService(ExportFilterSchemaService schemas) {
 		return prepareExportService(schemas, mock(ExportFilterOptionService.class), exportTask(List.of("CURRENCY")));

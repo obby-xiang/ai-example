@@ -1,5 +1,8 @@
 package com.example.configmgr.job.service;
 
+import com.example.configmgr.ai.tenant.TenantContextExtension;
+import org.junit.jupiter.api.extension.ExtendWith;
+
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.repo.JobRepository;
 import com.example.configmgr.task.entity.Task;
@@ -20,6 +23,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 「作业已收终态」并丢弃，**不得**把任务行翻回 COMPLETED —— 否则终态守卫会落入放行分支
  * （CI E2E MAJOR-2 四连红唯一失败面）。
  */
+@ExtendWith(TenantContextExtension.class)
 @SpringBootTest
 @TestPropertySource(properties = {
         "spring.datasource.url=jdbc:h2:mem:r152-late-completion;DB_CLOSE_DELAY=-1",

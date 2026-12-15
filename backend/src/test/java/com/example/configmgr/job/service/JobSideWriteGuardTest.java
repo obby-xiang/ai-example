@@ -1,5 +1,8 @@
 package com.example.configmgr.job.service;
 
+import com.example.configmgr.ai.tenant.TenantContextExtension;
+import org.junit.jupiter.api.extension.ExtendWith;
+
 import com.example.configmgr.common.ConflictException;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.entity.JobItem;
@@ -14,6 +17,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
+import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -25,8 +29,8 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.Statement;
-import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -37,6 +41,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
@@ -57,6 +62,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
  *     同时保留取消补偿所需的条目 CANCELLED 路径与缺失条目的插入路径。</li>
  * </ul>
  */
+@ExtendWith(TenantContextExtension.class)
 @SpringBootTest
 @TestPropertySource(properties = {
         "spring.datasource.url=jdbc:h2:mem:r1-fix-round1;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=10000",
@@ -114,8 +120,11 @@ class JobSideWriteGuardTest {
             transactionActive.set(TransactionSynchronizationManager.isActualTransactionActive());
             boundDataSource.set(TransactionSynchronizationManager.getResource(dataSource));
             statusSeen.set(scalar("SELECT STATUS FROM JOBS WHERE ID = " + job.getId()));
-            return null;
-        }).when(this.valueOps).set(anyString(), anyString(), any(Duration.class));
+            return 1L;
+        }).when(this.redis).execute(
+                any(RedisScript.class),
+                eq(List.of(JobCancellationRegistry.CANCEL_PREFIX + job.getId())),
+                any(Object[].class));
 
         jobService.cancel(job.getId(), "api");
 
@@ -134,6 +143,10 @@ class JobSideWriteGuardTest {
         Task task = taskService.create(Task.TaskType.EXPORT, "I1-SSE失败归因");
         Job job = jobRepository.saveAndFlush(jobRow(task.getId(), Job.JobStatus.RUNNING));
 
+        doAnswer(invocation -> 1L).when(this.redis).execute(
+                any(RedisScript.class),
+                eq(List.of(JobCancellationRegistry.CANCEL_PREFIX + job.getId())),
+                any(Object[].class));
         doThrow(new IllegalStateException("sse down in test"))
                 .when(this.taskSseService).publish(anyLong(), anyString(), any());
 
@@ -160,8 +173,11 @@ class JobSideWriteGuardTest {
         doAnswer(invocation -> {
             execute("UPDATE JOBS SET PROGRESS = 42, TOTAL = 100, "
                     + "STARTED_AT = TIMESTAMP '2020-01-02 03:04:05' WHERE ID = " + saved.getId());
-            return null;
-        }).when(this.valueOps).set(anyString(), anyString(), any(Duration.class));
+            return 1L;
+        }).when(this.redis).execute(
+                any(RedisScript.class),
+                eq(List.of(JobCancellationRegistry.CANCEL_PREFIX + saved.getId())),
+                any(Object[].class));
 
         jobService.cancel(saved.getId(), "api");
 

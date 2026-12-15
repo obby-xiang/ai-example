@@ -10,12 +10,14 @@ import com.example.configmgr.ai.fact.FactAccessException;
 import com.example.configmgr.ai.fact.FeedbackFact;
 import com.example.configmgr.ai.fact.MessageFact;
 import com.example.configmgr.ai.fact.PartFact;
+import com.example.configmgr.ai.fact.PurgeResult;
 import com.example.configmgr.ai.fact.SummaryView;
 import com.example.configmgr.ai.fact.TurnFact;
 import com.example.configmgr.ai.session.ConversationPurgeService;
 import com.example.configmgr.ai.session.RedisSessionClock;
 import com.example.configmgr.ai.session.SessionDueIndex;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
+import com.example.configmgr.ai.tenant.TenantKeyScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.common.AiStateUnavailableException;
 import org.junit.jupiter.api.AfterEach;
@@ -45,7 +47,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.when;
 
 class B6CoreReadSideRealRedisTest {
@@ -409,7 +413,7 @@ class B6CoreReadSideRealRedisTest {
     }
 
     @Test
-    void purgeServiceCleansOrphanKernelKeysWhenRunIndexIsMissing() throws Exception {
+    void purgeServiceCleansRuntimeAndKernelKeysThroughUnifiedRunIndex() throws Exception {
         this.store.append(event("pre-purge", 0L, emptySnapshot(1L, 0L), "m1", "p1", "hello"));
         String attemptKey = RedisConversationEventStore.terminalAttemptKey(this.cid, this.runId);
         String receiptKey = RedisConversationEventStore.terminalReceiptKey(this.cid, this.runId);
@@ -417,9 +421,10 @@ class B6CoreReadSideRealRedisTest {
         this.redis.opsForValue().set(attemptKey, "attempt", Duration.ofMinutes(1));
         this.redis.opsForValue().set(receiptKey, "receipt", Duration.ofMinutes(1));
 
-        RunStore runs = mock(RunStore.class);
-        when(runs.activeRunIdsStrict(this.cid, 100)).thenReturn(java.util.Set.of());
-        when(runs.sessionRunIds(this.cid, 100)).thenReturn(java.util.Set.of());
+        RunStore runs = spy(new RunStore(this.redis, new AiProperties()));
+        doAnswer(invocation -> null).when(runs).alignRunDiscoveryTtlToGuard(this.cid);
+        when(runs.readRunIndexPage(this.cid, "close-active-runs", null, 100))
+                .thenReturn(new RunStore.SessionRunPage(0L, true, List.of()));
         ConversationPurgeGuard guard = mock(ConversationPurgeGuard.class);
         long epoch = this.facts.currentEpoch(this.cid);
         when(guard.acquire(anyString(), anyLong(), anyLong(), any(Duration.class)))
@@ -433,6 +438,7 @@ class B6CoreReadSideRealRedisTest {
         when(purgeClock.nowMillis()).thenReturn(NOW.plusSeconds(10).toEpochMilli());
         ConversationPurgeService service = new ConversationPurgeService(this.redis, this.facts, guard, runs,
                 mock(RecoveryCoordinator.class), due, purgeClock);
+        this.redis.opsForHash().delete(ConversationFactStore.metaKey(this.cid), "activeRunId", "terminalAttempt");
         this.redis.opsForZSet().remove(SessionDueIndex.DUE_KEY, this.cid);
 
         ConversationPurgeService.PurgeOutcome outcome = service.purge(this.cid,
@@ -449,7 +455,7 @@ class B6CoreReadSideRealRedisTest {
     }
 
     @Test
-    void factPurgeCleansKernelPerRunKeysWithoutRunIndex() throws Exception {
+    void factPurgeRejectsResidualRunsAndPreservesKernelKeys() throws Exception {
         this.store.append(event("pre-fact-purge", 0L, emptySnapshot(1L, 0L), "m1", "p1", "hello"));
         String attemptKey = RedisConversationEventStore.terminalAttemptKey(this.cid, this.runId);
         String receiptKey = RedisConversationEventStore.terminalReceiptKey(this.cid, this.runId);
@@ -459,11 +465,14 @@ class B6CoreReadSideRealRedisTest {
         long epoch = this.facts.currentEpoch(this.cid);
         try (RequestContextUtils.SafeCloseable system =
                      RequestContextUtils.useContext(TENANT, TenantUser.SYSTEM_USER_ID)) {
-            assertThat(this.facts.delete(this.cid, epoch).completed()).isTrue();
+            PurgeResult result = this.facts.delete(this.cid, epoch);
+            assertThat(result.completed()).isFalse();
+            assertThat(result.phase()).isEqualTo("runKeys");
         }
-        assertThat(this.redis.hasKey(attemptKey)).isFalse();
-        assertThat(this.redis.hasKey(receiptKey)).isFalse();
-        assertThat(this.redis.hasKey(ackKey)).isFalse();
+        assertThat(this.redis.hasKey(attemptKey)).isTrue();
+        assertThat(this.redis.hasKey(receiptKey)).isTrue();
+        assertThat(this.redis.hasKey(ackKey)).isTrue();
+        assertThat(this.redis.hasKey(ConversationFactStore.metaKey(this.cid))).isTrue();
     }
 
     @Test
@@ -675,13 +684,77 @@ class B6CoreReadSideRealRedisTest {
         this.redis.opsForValue().set(runKey, runJson, Duration.ofHours(5));
         String eventId = "terminal-ttl:" + this.runId;
         long attemptTtl = this.terminalCommit.beginFinalizing(this.cid, this.runId, RUN_EPOCH, CLAIM_FENCE,
-                eventId, "DONE", 1L);
+                "claim-owner", "owner-" + this.runId, eventId, "DONE", 1L);
         assertThat(attemptTtl).isGreaterThan(0L);
         Long attemptExpire = this.redis.getExpire(RedisConversationEventStore.terminalAttemptKey(this.cid, this.runId));
         Long runExpire = this.redis.getExpire(runKey);
         assertThat(attemptExpire).isNotNull().isGreaterThanOrEqualTo(3600L);
         assertThat(runExpire).isNotNull();
         assertThat(attemptExpire).isGreaterThanOrEqualTo(runExpire - 1L);
+    }
+
+    @Test
+    void viewPartEmptyNullPayloadNormalizeAndNonEmptyPayloadsRemainUnchanged() throws Exception {
+        ConversationViewSnapshot.ViewPart empty = new ConversationViewSnapshot.ViewPart(
+                "p-empty", "tool", "", true, false);
+        assertThat(AiJsonUtils.OBJECT_MAPPER.writeValueAsString(empty)).contains("\"payload\":\"\"");
+        ConversationViewSnapshot.ViewPart decoded = AiJsonUtils.OBJECT_MAPPER.readValue(
+                AiJsonUtils.OBJECT_MAPPER.writeValueAsString(empty),
+                ConversationViewSnapshot.ViewPart.class);
+        assertThat(decoded.payload()).isEmpty();
+        assertThat(AiJsonUtils.OBJECT_MAPPER.writeValueAsString(decoded)).contains("\"payload\":\"\"");
+
+        ConversationViewSnapshot.ViewPart fromNull = new ConversationViewSnapshot.ViewPart(
+                "p-null", "tool", null, true, false);
+        assertThat(fromNull.payload()).isEmpty();
+        assertThat(AiJsonUtils.OBJECT_MAPPER.writeValueAsString(fromNull)).contains("\"payload\":\"\"");
+
+        ConversationViewSnapshot.ViewPart text = new ConversationViewSnapshot.ViewPart(
+                "p-text", "text", "正文", false, true);
+        assertThat(text.payload()).isEqualTo("正文");
+        assertThat(AiJsonUtils.OBJECT_MAPPER.writeValueAsString(text)).contains("\"payload\":\"正文\"");
+
+        ConversationViewSnapshot.ViewPart toolArgs = new ConversationViewSnapshot.ViewPart(
+                "p-tool", "tool_call", "{\"id\":\"call-1\"}", false, true);
+        assertThat(toolArgs.payload()).isEqualTo("{\"id\":\"call-1\"}");
+        assertThat(AiJsonUtils.OBJECT_MAPPER.writeValueAsString(toolArgs))
+                .contains("\"payload\":\"{\\\"id\\\":\\\"call-1\\\"}\"");
+    }
+
+    @Test
+    void toolStartOpenPartPayloadSurvivesProjectionAndSnapshotJsonRoundTrip() throws Exception {
+        Map<String, Object> toolStart = new LinkedHashMap<>();
+        toolStart.put("partKind", "tool");
+        toolStart.put("role", "ASSISTANT");
+        toolStart.put("toolKind", "BACKEND");
+        toolStart.put("status", "running");
+        toolStart.put("toolCallId", "call-stub-1");
+        ConversationEventCandidate candidate = new ConversationEventCandidate(this.cid, this.runId,
+                RUN_EPOCH, CLAIM_FENCE, "tool-start-empty", 1L, "tool_start", toolStart, "delta",
+                "assistant-" + this.runId, "call-stub-1", true, false, 0L, emptySnapshot(1L, 0L));
+        this.store.append(candidate);
+
+        ConversationSnapshotProjector projector = new ConversationSnapshotProjector(this.facts, this.store);
+        ConversationViewSnapshot projected = projector.project(this.cid);
+        ConversationViewSnapshot.ViewPart part = projected.messages().getFirst().parts().getFirst();
+        assertThat(part.partId()).isEqualTo("call-stub-1");
+        assertThat(part.kind()).isEqualTo("tool");
+        Map<String, Object> projectedPayload = ProtocolJson.MAP_READER.readValue(part.payload());
+        assertThat(projectedPayload).containsEntry("id", "call-stub-1")
+                .containsEntry("toolCallId", "call-stub-1");
+        assertThat(part.open()).isTrue();
+        assertThat(part.closed()).isFalse();
+
+        String stored = RedisConversationEventStore.snapshotTemplate(projected);
+        assertThat(stored).contains("toolCallId").doesNotContain("\"payload\":\"\"");
+        ConversationViewSnapshot decoded = this.store.readSnapshotJson(stored);
+        ConversationViewSnapshot.ViewPart decodedPart = decoded.messages().getFirst().parts().getFirst();
+        Map<String, Object> decodedPayload = ProtocolJson.MAP_READER.readValue(decodedPart.payload());
+        assertThat(decodedPayload).isEqualTo(projectedPayload);
+        assertThat(decodedPart.open()).isTrue();
+        assertThat(decodedPart.closed()).isFalse();
+        String response = RedisConversationEventStore.uiJson(decoded);
+        assertThat(response).contains("toolCallId").doesNotContain("\"payload\":\"\"");
     }
 
     private void commitActiveRun() throws Exception {
@@ -698,13 +771,15 @@ class B6CoreReadSideRealRedisTest {
                 List.of(new ConversationViewSnapshot.ViewPart("m-final:text", "text", "final", false, true)),
                 Map.of()));
         ConversationViewSnapshot terminalSnapshot = new ConversationViewSnapshot(this.cid,
-                current.version(), current.coveredSeq(), null, "IDLE", messages, current.pendingCards(), false);
+                current.version(), current.coveredSeq(), null, "IDLE", messages, current.pendingCards(),
+                current.degraded());
         String eventId = "terminal:" + this.runId + ":DONE";
         TerminalCommitCommand command = new TerminalCommitCommand(this.cid, this.runId, RUN_EPOCH,
-                CLAIM_FENCE, "DONE", eventId, current.version(), factEpoch, factVersion,
-                current.coveredSeq(), finalTurn, List.of(), terminalSnapshot, Map.of("outcome", "DONE"));
+                CLAIM_FENCE, "claim-owner", "owner-" + this.runId, "DONE", eventId, current.version(),
+                factEpoch, factVersion, current.coveredSeq(), finalTurn, List.of(), terminalSnapshot,
+                Map.of("outcome", "DONE"));
         this.terminalCommit.beginFinalizing(this.cid, this.runId, RUN_EPOCH, CLAIM_FENCE,
-                eventId, "DONE", current.version());
+                "claim-owner", "owner-" + this.runId, eventId, "DONE", current.version());
         this.terminalCommit.commit(command);
     }
 
@@ -795,7 +870,23 @@ class B6CoreReadSideRealRedisTest {
                 String.valueOf(runEpoch), Duration.ofHours(1));
         this.redis.opsForValue().set(ClaimCoordinator.claimKey(conversationId),
                 claimFence + "|claim-owner", Duration.ofSeconds(60));
+        indexRun(conversationId, run);
         trackRun(conversationId, run);
+    }
+
+    private void indexRun(String conversationId, String run) {
+        String runsKey = ConversationFactStore.runsKey(conversationId);
+        Boolean added = this.redis.opsForZSet().add(runsKey, run, NOW.toEpochMilli());
+        if (added == null) {
+            throw new IllegalStateException("run index add returned no result");
+        }
+        if (Boolean.TRUE.equals(added)) {
+            Long count = this.redis.opsForValue().increment(ConversationFactStore.runCountKey(conversationId));
+            if (count == null) {
+                throw new IllegalStateException("run count increment returned no result");
+            }
+        }
+        this.redis.expire(runsKey, Duration.ofHours(1));
     }
 
     private void trackConversation(String conversationId) {
@@ -812,6 +903,8 @@ class B6CoreReadSideRealRedisTest {
                 RedisConversationEventStore.eventsKey(conversationId),
                 RedisConversationEventStore.snapshotKey(conversationId),
                 RedisConversationEventStore.eventTrimKey(conversationId),
+                ConversationFactStore.runsKey(conversationId),
+                ConversationFactStore.runCountKey(conversationId),
                 base + ":claim:fence"));
         this.cleanupKeys.add(ConversationFactStore.turnKey(conversationId, this.turnId));
     }

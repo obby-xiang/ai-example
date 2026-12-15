@@ -30,10 +30,11 @@ class RunSnapshotTenantIdentityTest {
 	@Test
 	void createFixesTheTenantAndUserOfTheTurnFromTheContext() {
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
-			RunSnapshot created = this.store.create("run-tenant", "s-tenant", AiContext.empty(),
+			String runId = TestRunIds.of("s-tenant", "tenant");
+			RunSnapshot created = this.store.create(runId, "s-tenant", AiContext.empty(),
 					List.of(new UserMessage("你好")), this.codec, 7L, "test-model",
 					new RunSnapshot.FrozenParams(null, null, 4096, false), "client-test", "你好", 1000L);
-			RunSnapshot persisted = this.store.get("run-tenant");
+			RunSnapshot persisted = this.store.get(runId);
 
 			assertThat(created.getTenantId()).isEqualTo(1L);
 			assertThat(created.getUserId()).isEqualTo(101L);

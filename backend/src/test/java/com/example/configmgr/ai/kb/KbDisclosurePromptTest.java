@@ -22,6 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * 矩阵 M17/M26/M27：工具披露三防线、提示词后缀、管理端点。
  */
+@org.junit.jupiter.api.extension.ExtendWith(com.example.configmgr.ai.tenant.TenantContextExtension.class)
 class KbDisclosurePromptTest {
 
     private static final List<String> TOOL_NAMES = List.of("kb_search", "kb_read_doc", "kb_lookup_term");

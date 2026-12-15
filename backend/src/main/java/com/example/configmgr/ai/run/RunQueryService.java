@@ -185,7 +185,7 @@ public class RunQueryService {
         scene.put("toolCallsSettled", pendings.stream()
                 .noneMatch(pending -> Objects.equals(PendingToolCall.PENDING, pending.getStatus())
                         && ObjectUtils.notEqual(PendingToolCall.KIND_BACKEND, pending.getKind())));
-        scene.put("toolPairsComplete", toolPairsComplete(history));
+        scene.put("toolPairsComplete", isToolPairsComplete(history));
         scene.put("attempts", snapshot.getAttempts());
         return scene;
     }
@@ -259,27 +259,40 @@ public class RunQueryService {
         return null;
     }
 
-    private static boolean toolPairsComplete(List<Message> history) {
+    private static boolean isToolPairsComplete(List<Message> history) {
         Set<String> calls = new LinkedHashSet<>();
         Set<String> responses = new LinkedHashSet<>();
         for (Message message : ObjectUtils.getIfNull(history, List.<Message>of())) {
-            if (message instanceof AssistantMessage assistant && assistant.hasToolCalls()) {
-                for (AssistantMessage.ToolCall call : assistant.getToolCalls()) {
-                    if (call.id() != null) {
-                        calls.add(call.id());
-                    }
-                }
+            if (message instanceof AssistantMessage assistant) {
+                addToolCallIds(assistant, calls);
             }
-            if (message instanceof ToolResponseMessage toolResponse
-                    && toolResponse.getResponses() != null) {
-                for (ToolResponseMessage.ToolResponse response : toolResponse.getResponses()) {
-                    if (response.id() != null) {
-                        responses.add(response.id());
-                    }
-                }
+            if (message instanceof ToolResponseMessage toolResponse) {
+                addToolResponseIds(toolResponse, responses);
             }
         }
         return Objects.equals(calls, responses);
+    }
+
+    private static void addToolCallIds(AssistantMessage assistant, Set<String> calls) {
+        if (!assistant.hasToolCalls()) {
+            return;
+        }
+        for (AssistantMessage.ToolCall call : assistant.getToolCalls()) {
+            if (call.id() != null) {
+                calls.add(call.id());
+            }
+        }
+    }
+
+    private static void addToolResponseIds(ToolResponseMessage toolResponse, Set<String> responses) {
+        if (toolResponse.getResponses() == null) {
+            return;
+        }
+        for (ToolResponseMessage.ToolResponse response : toolResponse.getResponses()) {
+            if (response.id() != null) {
+                responses.add(response.id());
+            }
+        }
     }
 
 }

@@ -9,6 +9,7 @@ import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
+import com.example.configmgr.ai.run.TestRunIds;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.job.service.JobWatchdog;
 import org.junit.jupiter.api.AfterEach;
@@ -36,7 +37,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  */
 class FrontendToolResultClaimTokenTest {
 
-	private static final String RUN_ID = "run-token-api";
+	private static final String RUN_ID = TestRunIds.of("session-token-api", "token-api");
 
 	private final RunStore store = mock(RunStore.class);
 
@@ -87,7 +88,7 @@ class FrontendToolResultClaimTokenTest {
 		seedOwnedRun();
 		when(this.store.instanceId()).thenReturn("test-instance");
 		PendingToolCall pending = autoEntry("token-a", "tab-a");
-		when(this.store.pendingLenient(RUN_ID, "call-nav")).thenReturn(pending);
+		when(this.store.pending(RUN_ID, "call-nav")).thenReturn(pending);
 		when(this.gate.submitFrontendResult(eq(RUN_ID), eq("call-nav"), any(), any(), eq(false), any(), any(),
 				eq("token-b"), eq("tab-a")))
 			.thenReturn(new ConfirmGate.Submission(ConfirmGate.Outcome.TOKEN_MISMATCH, pending, false, null));
@@ -105,7 +106,7 @@ class FrontendToolResultClaimTokenTest {
 	void resultCarriesTokenAndClaimantToGate() throws Exception {
 		seedOwnedRun();
 		PendingToolCall pending = autoEntry("token-a", "tab-a");
-		when(this.store.pendingLenient(RUN_ID, "call-nav")).thenReturn(pending);
+		when(this.store.pending(RUN_ID, "call-nav")).thenReturn(pending);
 		when(this.gate.submitFrontendResult(eq(RUN_ID), eq("call-nav"), any(), any(), eq(false), any(), any(),
 				eq("token-a"), eq("tab-a")))
 			.thenReturn(new ConfirmGate.Submission(ConfirmGate.Outcome.ACCEPTED, pending, false, null));

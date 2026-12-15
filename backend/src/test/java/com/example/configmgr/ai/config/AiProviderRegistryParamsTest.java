@@ -28,6 +28,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  *     {@code requestParamsKeepStreamUsageForTheUsageMeter} 红。</li>
  * </ul>
  */
+@org.junit.jupiter.api.extension.ExtendWith(com.example.configmgr.ai.tenant.TenantContextExtension.class)
 class AiProviderRegistryParamsTest {
 
 	private final AiConfigTestFixture fixture = new AiConfigTestFixture();

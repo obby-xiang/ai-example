@@ -12,6 +12,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * 矩阵 M25：20 篇样例的长度分布与复杂度覆盖（追加 1 的验收面）。
  */
+@org.junit.jupiter.api.extension.ExtendWith(com.example.configmgr.ai.tenant.TenantContextExtension.class)
 class KbSampleCorpusTest {
 
     @Test

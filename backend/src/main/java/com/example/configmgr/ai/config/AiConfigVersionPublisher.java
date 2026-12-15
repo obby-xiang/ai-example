@@ -2,6 +2,7 @@ package com.example.configmgr.ai.config;
 
 import com.example.configmgr.ai.config.db.AiSetting;
 import com.example.configmgr.ai.config.db.AiSettingRepository;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Component;
@@ -40,7 +41,8 @@ public class AiConfigVersionPublisher {
      * 在当前事务内锁定主键版本行；供需要先判定 no-op 的写路径使用。
      */
     public void lockInTransaction() {
-        this.settingRepository.findBySettingKeyForUpdate(AiSetting.CONFIG_VERSION);
+        long tenantId = RequestContextUtils.getTenantId();
+        this.settingRepository.findByTenantIdAndSettingKeyForUpdate(tenantId, AiSetting.CONFIG_VERSION);
     }
 
     /**
@@ -52,11 +54,14 @@ public class AiConfigVersionPublisher {
      * @return 推进后的版本号
      */
     public long bumpInTransaction() {
-        Optional<AiSetting> current = this.settingRepository.findBySettingKeyForUpdate(AiSetting.CONFIG_VERSION);
+        long tenantId = RequestContextUtils.getTenantId();
+        Optional<AiSetting> current = this.settingRepository.findByTenantIdAndSettingKeyForUpdate(tenantId,
+                AiSetting.CONFIG_VERSION);
         long next = current.map(AiSetting::getValueJson).map(AiConfigVersionPublisher::parseVersion).orElse(0L)
                 + 1L;
         AiSetting setting = current.orElseGet(() -> {
             AiSetting fresh = new AiSetting();
+            fresh.setTenantId(tenantId);
             fresh.setSettingKey(AiSetting.CONFIG_VERSION);
             return fresh;
         });

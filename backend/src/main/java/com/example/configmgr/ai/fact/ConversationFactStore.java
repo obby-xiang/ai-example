@@ -155,6 +155,7 @@ public class ConversationFactStore {
               'state', 'ACTIVE', 'schemaVersion', '1', 'epoch', '1', 'version', '0',
               'turnSeq', '0', 'messageSeq', '0')
             redis.call('PEXPIRE', KEYS[1], ARGV[5])
+            redis.call('SET', KEYS[3], '0', 'PX', ARGV[5])
             return 1
             """, Long.class);
 
@@ -176,7 +177,7 @@ public class ConversationFactStore {
               end
               return i
             end
-
+            
             local function scan_string(s, i)
               local n = #s
               if string.byte(s, i) ~= 34 then return nil end
@@ -193,7 +194,7 @@ public class ConversationFactStore {
               end
               return nil
             end
-
+            
             local function scan_value(s, i, depth)
               if depth > 512 then return nil end
               i = skip_ws(s, i)
@@ -250,11 +251,11 @@ public class ConversationFactStore {
               end
               return nil
             end
-
+            
             local function add_edit(edits, pos, stop, text)
               edits[#edits + 1] = {pos = pos, stop = stop, text = text}
             end
-
+            
             local function patch_parts(s, i, edits)
               if string.byte(s, i) ~= 91 then return nil end
               i = skip_ws(s, i + 1)
@@ -311,7 +312,7 @@ public class ConversationFactStore {
                 end
               end
             end
-
+            
             local function patch_messages(s, i, edits)
               if string.byte(s, i) ~= 91 then return nil end
               i = skip_ws(s, i + 1)
@@ -374,7 +375,7 @@ public class ConversationFactStore {
                 end
               end
             end
-
+            
             local function patch_fact_json(raw, turn_seq, epoch)
               local seq_text = string.format('%d', turn_seq)
               local epoch_text = string.format('%d', epoch)
@@ -634,12 +635,24 @@ public class ConversationFactStore {
             local turnCount = tonumber(ARGV[6])
             local expectedTotal = tonumber(ARGV[7])
             if redis.call('ZCARD', KEYS[2]) ~= expectedTotal then return {-8, 0, 0} end
+            local keyCount = #KEYS
+            local runCountKeyIndex = keyCount - 1
+            local runsKeyIndex = keyCount
+            local rawCount = redis.call('GET', KEYS[runCountKeyIndex])
+            if not rawCount then return {-9, 0, 0} end
+            local runCount = tonumber(rawCount)
+            if not runCount or runCount ~= math.floor(runCount) or runCount < 0 then
+              return {-9, 0, 0}
+            end
+            if redis.call('ZCARD', KEYS[runsKeyIndex]) ~= runCount then
+              return {-10, 0, 0}
+            end
             local targets = {}
             local results = {}
-            for i = 1, #KEYS do
+            for i = 1, keyCount do
               results[i] = 0
             end
-            for i = 1, #KEYS do
+            for i = 1, keyCount - 2 do
               if i ~= 3 then
                 local missingAllowed = (i == 2 and turnCount == 0) or i > 3 + turnCount
                 local optionalContent = i > 3 + turnCount
@@ -658,17 +671,33 @@ public class ConversationFactStore {
                 end
               end
             end
+            local countTarget = metaTtl
+            if runCount > 0 then countTarget = contentTtl end
+            local countPttl = redis.call('PTTL', KEYS[runCountKeyIndex])
+            if countPttl == -2 then return {-9, effective, advanced} end
+            if countPttl == -1 or (countPttl > 0 and countTarget > countPttl) then
+              targets[runCountKeyIndex] = countTarget
+              results[runCountKeyIndex] = 1
+            end
+            if runCount > 0 then
+              local runsPttl = redis.call('PTTL', KEYS[runsKeyIndex])
+              if runsPttl == -2 then return {-10, effective, advanced} end
+              if runsPttl == -1 or (runsPttl > 0 and contentTtl > runsPttl) then
+                targets[runsKeyIndex] = contentTtl
+                results[runsKeyIndex] = 1
+              end
+            end
             if advanced == 1 then
               redis.call('HSET', KEYS[1], 'lastUserActivityAt', ARGV[1], 'expiresAt', effective)
             end
-            for i = 1, #KEYS do
+            for i = 1, keyCount do
               if results[i] == 1 then
                 local set = redis.call('PEXPIRE', KEYS[i], targets[i])
                 if set ~= 1 then return {-6, effective, advanced} end
               end
             end
             local response = {0, effective, advanced}
-            for i = 1, #KEYS do
+            for i = 1, keyCount do
               response[#response + 1] = results[i]
             end
             return response
@@ -1114,7 +1143,7 @@ public class ConversationFactStore {
         long expiresAt = created.plus(this.sessionTtl).toEpochMilli();
         long ttl = this.sessionTtl.plus(META_GRACE).toMillis();
         Long result = this.redis.execute(CREATE_SCRIPT,
-                List.of(metaKey(conversationId), guardKey(conversationId)),
+                List.of(metaKey(conversationId), guardKey(conversationId), runCountKey(conversationId)),
                 String.valueOf(owner.tenantId()), String.valueOf(owner.userId()),
                 String.valueOf(created.toEpochMilli()), String.valueOf(expiresAt),
                 String.valueOf(ttl));
@@ -1335,6 +1364,16 @@ public class ConversationFactStore {
             throw accessFailure(meta.access());
         }
         return Long.parseLong(string(meta.meta().get("epoch")));
+    }
+
+    /**
+     * guard 感知的当前 epoch 读取：先执行 {@link #checkGuard(String)}，再复用
+     * {@link #currentEpoch(String)} 的 ownerMeta/owner 校验和 epoch 返回；不改变
+     * {@code currentEpoch} 与 {@code ownerAccess} 的既有语义。
+     */
+    public long currentEpochGuarded(String conversationId) {
+        checkGuard(conversationId);
+        return currentEpoch(conversationId);
     }
 
     private static FactAccessException accessFailure(OwnerAccess access) {
@@ -1856,6 +1895,7 @@ public class ConversationFactStore {
             return PurgeResult.absent();
         }
         long tenantId = Long.parseLong(string(meta.get("tenantId")));
+        long userId = Long.parseLong(string(meta.get("userId")));
         authorizeSystem(tenantId);
         if (expectedEpoch != Long.parseLong(string(meta.get("epoch")))) {
             return PurgeResult.staleFence();
@@ -1863,6 +1903,8 @@ public class ConversationFactStore {
         PurgeProgress progress = new PurgeProgress();
         try (RunIdentityScope.Scope ignored =
                      RunIdentityScope.open(tenantId, TenantUser.SYSTEM_USER_ID)) {
+            progress.phase = "runKeys";
+            validateRunIndexBeforeFactPurge(conversationId, meta);
             purgeFactKeys(conversationId, progress);
             return PurgeResult.completed(progress.deleted);
         } catch (RuntimeException ex) {
@@ -1946,12 +1988,27 @@ public class ConversationFactStore {
         PurgeProgress progress = new PurgeProgress();
         try (RunIdentityScope.Scope ignored =
                      RunIdentityScope.open(state.tenantId(), TenantUser.SYSTEM_USER_ID)) {
+            progress.phase = "runKeys";
+            validateRunIndexBeforeFactPurge(conversationId, null);
             purgeFactKeys(conversationId, progress);
             return PurgeResult.completed(progress.deleted);
         } catch (RuntimeException ex) {
             log.warn("conversation fact purge after meta gone failed conversationId={} epoch={} phase={}",
                     conversationId, expectedEpoch, progress.phase, ex);
             return PurgeResult.partial(progress.phase, progress.deleted, List.of(conversationId));
+        }
+    }
+
+    private void validateRunIndexBeforeFactPurge(String conversationId, Map<Object, Object> meta) {
+        long count = com.example.configmgr.ai.run.RunStore.readRunIndexCount(this.redis, conversationId);
+        if (count != 0L) {
+            throw new AiStateUnavailableException("conversation runs not cleared before fact purge conversationId="
+                    + conversationId + " runCount=" + count);
+        }
+        if (meta != null && (StringUtils.isNotBlank(string(meta.get("activeRunId")))
+                || StringUtils.isNotBlank(string(meta.get("terminalAttempt"))))) {
+            throw new AiStateUnavailableException("conversation meta still references run before fact purge conversationId="
+                    + conversationId);
         }
     }
 
@@ -1968,17 +2025,12 @@ public class ConversationFactStore {
         deleteTurnBatches(conversationId, progress);
         progress.phase = "turns";
         progress.deleted += deleteKey(turnsKey(conversationId));
-        progress.phase = "meta";
-        progress.deleted += deleteKey(metaKey(conversationId));
         progress.phase = "events";
         progress.deleted += deleteKey(com.example.configmgr.ai.run.RedisConversationEventStore.eventsKey(conversationId));
         progress.deleted += deleteKey(com.example.configmgr.ai.run.RedisConversationEventStore.snapshotKey(conversationId));
         progress.deleted += deleteKey(com.example.configmgr.ai.run.RedisConversationEventStore.eventTrimKey(conversationId));
-        progress.phase = "runKeys";
-        for (String key : com.example.configmgr.ai.run.RedisConversationEventStore
-                .perRunKernelKeys(this.redis, conversationId)) {
-            progress.deleted += deleteKey(key);
-        }
+        progress.phase = "meta";
+        progress.deleted += deleteKey(metaKey(conversationId));
     }
 
     private void deleteTurnBatches(String conversationId, PurgeProgress progress) {
@@ -2147,6 +2199,8 @@ public class ConversationFactStore {
             keys.add(com.example.configmgr.ai.run.RedisConversationEventStore.snapshotKey(conversationId));
             keys.add(com.example.configmgr.ai.run.RedisConversationEventStore.eventTrimKey(conversationId));
         }
+        keys.add(runCountKey(conversationId));
+        keys.add(runsKey(conversationId));
         return keys;
     }
 
@@ -2271,6 +2325,18 @@ public class ConversationFactStore {
 
     public static String throttleKey(String conversationId) {
         return baseKey(conversationId) + ":throttle";
+    }
+
+    public static String runsKey(String conversationId) {
+        return baseKey(conversationId) + ":runs";
+    }
+
+    public static String runCountKey(String conversationId) {
+        return baseKey(conversationId) + ":run-count";
+    }
+
+    public static String purgeScanCursorKey(String conversationId) {
+        return baseKey(conversationId) + ":purge-scan-cursor";
     }
 
     private SummaryView readSummaryView(String conversationId) {

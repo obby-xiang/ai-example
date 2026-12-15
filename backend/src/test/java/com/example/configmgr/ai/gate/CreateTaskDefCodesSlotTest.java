@@ -55,7 +55,7 @@ class CreateTaskDefCodesSlotTest {
 
 	@Test
 	void defCodesFromCreateTaskBecomeSlotFactsAndOnlyThenBlockTheSelectionForm() {
-		when(this.taskService.findByIdRaw(TASK_ID)).thenReturn(Optional.of(
+		when(this.taskService.findOwnedTaskRaw(TASK_ID)).thenReturn(Optional.of(
 				task(TASK_ID, Task.TaskType.EXPORT, "SELECT_DEFS", Task.TaskStatus.ACTIVE)));
 
 		// ── 上半：用户本轮明确"货币字典" ⇒ 模型在 create_task 里给出结构化候选 ──
@@ -87,7 +87,7 @@ class CreateTaskDefCodesSlotTest {
 	void createTaskCandidatesDoNotOverridePersistedExplicitEmptySelection() {
 		Task persisted = task(TASK_ID, Task.TaskType.EXPORT, "SELECT_DEFS", Task.TaskStatus.ACTIVE);
 		persisted.setSettingsJson("{\"selectionInitialized\":true}");
-		when(this.taskService.findByIdRaw(TASK_ID)).thenReturn(Optional.of(persisted));
+		when(this.taskService.findOwnedTaskRaw(TASK_ID)).thenReturn(Optional.of(persisted));
 		Map<String, Object> extra = new LinkedHashMap<>();
 		extra.put(TaskSlots.EXTRA_KEY, new TaskSlots("EXPORT", List.of(), false, true).toMap());
 		AiContext current = AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, "ACTIVE", extra);
@@ -107,7 +107,7 @@ class CreateTaskDefCodesSlotTest {
 		item.setTaskId(TASK_ID);
 		item.setDefCode("CURRENCY");
 		persisted.getItems().add(item);
-		when(this.taskService.findByIdRaw(TASK_ID)).thenReturn(Optional.of(persisted));
+		when(this.taskService.findOwnedTaskRaw(TASK_ID)).thenReturn(Optional.of(persisted));
 		AiContext current = AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, "ACTIVE", Map.of());
 
 		AiContext next = this.refresher.next(null, current,

@@ -27,6 +27,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 让 {@code resolveChatTarget(Long,String)} 在绑定 provider 不可用时回落到"按模型名找第一家" ⇒
  * 第 2/3 例红（应当为空却拿到 A）。
  */
+@org.junit.jupiter.api.extension.ExtendWith(com.example.configmgr.ai.tenant.TenantContextExtension.class)
 class ExactProviderBindingTest {
 
 	private final AiConfigTestFixture fixture = new AiConfigTestFixture();
@@ -98,14 +99,13 @@ class ExactProviderBindingTest {
 		assertThat(target.modelId()).as("全局默认模型属于 A ⇒ B 用自己的默认模型").isIn("shared-model", "b-only");
 	}
 
-	/** 没有 providerId（首轮/旧快照/旧客户端）时保持旧行为：按模型名找第一家。 */
+	/** providerId=null 不匹配任何库内 provider 行（仅限当前 env 合成行），按模型名猜测已被禁止。 */
 	@Test
-	void nullProviderIdKeepsTheLegacyModelNameResolution() {
-		Optional<AiConfigService.ChatTarget> legacy = this.service.resolveChatTarget(null, "shared-model");
-
-		assertThat(legacy).isPresent();
-		assertThat(legacy.orElseThrow().provider().providerId())
-			.as("旧路径按库序取第一家（兼容口径，本批不改）").isEqualTo(this.providerA.getId());
+	void nullProviderIdDoesNotMatchDatabaseProviderRows() {
+		assertThat(this.service.resolveChatTarget(null, "shared-model"))
+			.as("null providerId 不得按模型名匹配库内 provider").isEmpty();
+		assertThat(this.service.resolveChatTarget(null, null))
+			.as("null providerId 也不得回落到默认 provider").isEmpty();
 	}
 
 }

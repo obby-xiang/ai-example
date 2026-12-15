@@ -1,5 +1,6 @@
 package com.example.configmgr.perf.production;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -9,7 +10,9 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
-import com.example.configmgr.ai.kb.KbCache;
+import com.example.configmgr.ai.kb.KbDocMeta;
+import com.example.configmgr.ai.kb.KbManifest;
+import com.example.configmgr.ai.kb.KbSourceException;
 import com.example.configmgr.ai.kb.RedisKbCacheStore;
 import com.example.configmgr.perf.redis.Manifest;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
@@ -62,8 +65,7 @@ final class KbGenerationPruneScenario implements ProductionScenario {
 		dataset.attributes.put("lockToken", "perf-" + support.cfg.namespace);
 		support.stage(dataset, "kb_seed_generation_1", () -> {
 			KbCache cache = cache(support);
-			long generation = cache.nextGeneration();
-			noteGeneration(dataset, generation);
+			long generation = 0L;
 			cache.putDocIds(List.of(online, offline), generation);
 			cache.putDoc(online, entry("online-v1", generation), generation);
 			cache.putDoc(offline, entry("offline-v1", generation), generation);
@@ -84,18 +86,18 @@ final class KbGenerationPruneScenario implements ProductionScenario {
 			ExecutorService pool = Executors.newFixedThreadPool(2);
 			try {
 				CyclicBarrier barrier = new CyclicBarrier(2);
-				Future<?> old = pool.submit(() -> {
+				Future<?> old = pool.submit(support.commandMetrics.wrap(() -> {
 					barrier.await();
 					cache.putDocId(offline, seed);
 					cache.putDoc(offline, entry("old-writer", seed), seed);
 					return null;
-				});
-				Future<?> current = pool.submit(() -> {
+				}));
+				Future<?> current = pool.submit(support.commandMetrics.wrap(() -> {
 					barrier.await();
 					cache.putDocId(offline, next);
 					cache.putDoc(offline, entry("new-writer", next), next);
 					return null;
-				});
+				}));
 				old.get();
 				current.get();
 			}
@@ -166,8 +168,9 @@ final class KbGenerationPruneScenario implements ProductionScenario {
 					"real KB refresh lock");
 			long generation = cache.nextGeneration();
 			noteGeneration(dataset, generation);
+			String manifestJson = validManifestJson(support, dataset, online, generation);
 			boolean published = cache.publishManifest(new KbCache.ManifestEntry("etag-" + generation,
-					"v-" + generation, "{\"docs\":[\"" + online + "\"]}"), generation, token);
+					"v-" + generation, manifestJson), generation, token);
 			if (published) {
 				dataset.attributes.put("publishedManifest", new RedisKbCacheStore(support.redis)
 						.hashGetAll(KbCache.MANIFEST_KEY));
@@ -177,6 +180,30 @@ final class KbGenerationPruneScenario implements ProductionScenario {
 		});
 		dataset.attributes.put("finalGeneration", cache.generation());
 		dataset.state = "measured";
+	}
+
+	private static String validManifestJson(ProductionSupport support, Manifest.Dataset dataset, String online,
+			long generation) {
+		KbManifest manifest = new KbManifest("v-" + generation, "2026-01-01T00:00:00Z",
+				List.of(new KbDocMeta(online, "Title " + online, "Summary " + online, List.of(), List.of(), null,
+						"2026-01-01", online + ".md", List.of(), List.of())));
+		String json;
+		try {
+			json = support.mapper.writeValueAsString(manifest);
+			KbManifest parsed = KbManifest.parse(json.getBytes(StandardCharsets.UTF_8));
+			parsed.validate();
+			support.require(dataset, "published_manifest_valid",
+					("v-" + generation).equals(parsed.version()) && parsed.docs().size() == 1
+							&& online.equals(parsed.docs().get(0).id()) && !parsed.docs().get(0).title().isBlank(),
+					"manifest JSON parses and validates with current KbManifest/KbDocMeta schema");
+		}
+		catch (KbSourceException ex) {
+			throw new IllegalStateException("invalid production KB manifest fixture", ex);
+		}
+		catch (Exception ex) {
+			throw new IllegalStateException("unable to serialize production KB manifest fixture", ex);
+		}
+		return json;
 	}
 
 	static long cleanupSharedState(ProductionSupport support, Manifest.Dataset dataset) {

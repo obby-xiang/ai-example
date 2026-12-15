@@ -8,6 +8,7 @@ import com.example.configmgr.ai.fact.MessageFact;
 import com.example.configmgr.ai.fact.PendingCard;
 import com.example.configmgr.ai.fact.PartFact;
 import com.example.configmgr.ai.history.TranscriptEntries;
+import com.example.configmgr.ai.run.ClaimToken;
 import com.example.configmgr.ai.run.MessageTurnFactAdapter;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.session.AiSessionService;
@@ -35,6 +36,9 @@ class AiControllerFailureFactsTest {
 
     private static final String SESSION_ID = "conv-failure-facts";
 
+    private static final ClaimToken CLAIM = new ClaimToken("owner-failure-facts", 1L,
+            Instant.now().plusSeconds(60));
+
     private final FakeFactRedis fake = new FakeFactRedis();
 
     private ConversationFactStore facts = org.mockito.Mockito.spy(new ConversationFactStore(this.fake.redis,
@@ -55,6 +59,8 @@ class AiControllerFailureFactsTest {
         this.snapshot.setTenantId(1L);
         this.snapshot.setUserId(101L);
         this.snapshot.setClientRequestId("req-final");
+        this.fake.putStringValue(com.example.configmgr.ai.run.ClaimCoordinator.claimKey(SESSION_ID),
+                CLAIM.fence() + "|" + CLAIM.ownerToken());
         this.controller = new AiController(null, null, null, null, null, null, null, null, null,
                 null, new AiProperties(), null, null);
         ReflectionTestUtils.setField(this.controller, "conversationFactStore", this.facts);
@@ -73,7 +79,7 @@ class AiControllerFailureFactsTest {
         history.add(failedAssistant("AI_UPSTREAM_TIMEOUT"));
 
         ReflectionTestUtils.invokeMethod(this.controller, "appendFailureFacts", this.snapshot,
-                "AI_UPSTREAM_TIMEOUT", history);
+                "AI_UPSTREAM_TIMEOUT", history, CLAIM);
 
         ConversationSnapshot afterFailure = this.facts.load(SESSION_ID);
         org.mockito.Mockito.verify(this.facts).loadTail(SESSION_ID, 1);
@@ -92,10 +98,10 @@ class AiControllerFailureFactsTest {
                 assistantWithToolCall("call-x"), failedAssistant("AI_UPSTREAM_TIMEOUT")));
 
         ReflectionTestUtils.invokeMethod(this.controller, "appendFailureFacts", this.snapshot,
-                "AI_UPSTREAM_TIMEOUT", history);
+                "AI_UPSTREAM_TIMEOUT", history, CLAIM);
         long seqAfterFirst = this.facts.load(SESSION_ID).turns().getFirst().turnSeq();
         ReflectionTestUtils.invokeMethod(this.controller, "appendFailureFacts", this.snapshot,
-                "AI_UPSTREAM_TIMEOUT", history);
+                "AI_UPSTREAM_TIMEOUT", history, CLAIM);
 
         org.mockito.Mockito.verify(this.facts, org.mockito.Mockito.times(2)).loadTail(SESSION_ID, 1);
         ConversationSnapshot after = this.facts.load(SESSION_ID);

@@ -15,6 +15,7 @@ import com.example.configmgr.ai.run.LeaseService;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RecoveryCoordinator;
 import com.example.configmgr.ai.run.RecoveryExecutionResult;
+import com.example.configmgr.ai.run.RunExecutionContext;
 import com.example.configmgr.ai.run.RunIds;
 import com.example.configmgr.ai.run.RunParkedException;
 import com.example.configmgr.ai.run.RunRegistry;
@@ -709,7 +710,11 @@ public class ConfirmGate {
     private PendingToolCall parkAwait(AwaitState state) {
         if (this.cancellations.cancelState(state.runId) == CancellationRegistry.CancelState.CANCELLED) {
             PendingToolCall cancelled = cancel(state.runId, state.pending, state.confirm, state.startedAt);
-            handOffCancelFinalizationIfUnwritable(state.runId);
+            boolean writable = isCancelFinalizationWritable(state.runId);
+            if (!writable) {
+                releaseCreatorLease(state.lease, state.runId);
+            }
+            handOffCancelFinalizationIfUnwritable(state.runId, writable);
             return cancelled;
         }
         PendingToolCall settled = switchParkedLifecycle(state.runId, state.pending, state.lease);
@@ -1028,19 +1033,18 @@ public class ConfirmGate {
      * 同一套）：写权限正常的 park 取消<b>不</b>交棒 —— 本线程随后的 {@code cancelTerminal} 会落
      * CANCELLED 并补终帧，再交棒就是第二条终帧。
      */
-    private void handOffCancelFinalizationIfUnwritable(String runId) {
-        if (this.cancelFinalizer == null) {
-            return;
-        }
-        boolean writable;
+    private boolean isCancelFinalizationWritable(String runId) {
         try {
-            writable = this.store.isWritePermitted(runId, "cancel handoff");
+            return this.store.isWritePermitted(runId, "cancel handoff");
         } catch (RuntimeException ex) {
             log.warn("could not check write permission for cancel handoff; treating the run as unwritable runId={}",
                     runId, ex);
-            writable = false;
+            return false;
         }
-        if (writable) {
+    }
+
+    private void handOffCancelFinalizationIfUnwritable(String runId, boolean writable) {
+        if (this.cancelFinalizer == null || writable) {
             return;
         }
         try {
@@ -1756,11 +1760,6 @@ public class ConfirmGate {
         return submission;
     }
 
-    private static boolean isTerminalStatus(String status) {
-        return Strings.CS.equals(RunSnapshot.DONE, status) || Strings.CS.equals(RunSnapshot.FAILED, status)
-                || Strings.CS.equals(RunSnapshot.CANCELLED, status);
-    }
-
     /**
      * 自动前端工具的执行认领（唯一胜者）：身份、epoch、fence、令牌与快照版本同槽原子推进。
      *
@@ -1867,6 +1866,168 @@ public class ConfirmGate {
             claims.release(RunIds.conversationIdOf(runId), claim);
         } catch (RuntimeException ex) {
             log.warn("frontend decision claim release failed runId={} (decision already persisted)", runId, ex);
+        }
+    }
+
+    private DecisionAuthority beginDecisionAuthority(String runId, String kind) {
+        DecisionLease lease = acquireDecisionLease(runId, kind);
+        ClaimToken sessionClaim = null;
+        boolean contextRegistered = false;
+        try {
+            sessionClaim = acquireDecisionClaim(runId, kind);
+            RunSnapshot run = this.store.get(runId);
+            String conversationId = run != null && StringUtils.isNotBlank(run.getSessionId())
+                    ? run.getSessionId() : RunIds.conversationIdOf(runId);
+            String turnId = run == null ? runId : StringUtils.defaultIfBlank(run.getTurnId(), runId);
+            this.store.registerExecutionContext(new RunExecutionContext(conversationId, runId, turnId, sessionClaim));
+            contextRegistered = true;
+            lease.startRenewal(decisionRenewalIdentity(run));
+            return new DecisionAuthority(runId, sessionClaim, lease);
+        } catch (RuntimeException ex) {
+            if (contextRegistered) {
+                clearDecisionExecutionContext(runId, sessionClaim);
+            }
+            lease.stopAndRelease();
+            if (sessionClaim != null) {
+                releaseDecisionClaim(runId, sessionClaim);
+            }
+            if (ex instanceof AiStateUnavailableException unavailable) {
+                throw unavailable;
+            }
+            throw new AiStateUnavailableException("failed to establish decision run authority runId=" + runId, ex);
+        }
+    }
+
+    private DecisionLease acquireDecisionLease(String runId, String kind) {
+        LeaseService facility = leases();
+        LeaseService.AcquireResult acquired;
+        try {
+            acquired = this.store.acquireRunLease(runId);
+        } catch (RuntimeException ex) {
+            log.warn("frontend decision refused: run lease acquire failed runId={} kind={}", runId, kind, ex);
+            throw new AiStateUnavailableException("run lease acquire failed for decision runId=" + runId, ex);
+        }
+        if (acquired == null) {
+            if (facility == null) {
+                return new DecisionLease(runId, null, null, false);
+            }
+            log.warn("frontend decision refused: run lease result unavailable runId={} kind={}", runId, kind);
+            throw new AiStateUnavailableException("run lease unavailable for decision runId=" + runId);
+        }
+        if (acquired.outcome() == LeaseService.AcquireOutcome.HELD_ELSEWHERE) {
+            log.warn("frontend decision refused: run lease held elsewhere runId={} kind={}", runId, kind);
+            throw new AiStateUnavailableException("run lease held elsewhere runId=" + runId);
+        }
+        if (acquired.outcome() != LeaseService.AcquireOutcome.ACQUIRED || acquired.lease() == null) {
+            log.warn("frontend decision refused: run lease unavailable runId={} kind={} outcome={}", runId, kind,
+                    acquired.outcome());
+            throw new AiStateUnavailableException("run lease unavailable for decision runId=" + runId);
+        }
+        return new DecisionLease(runId, facility, acquired.lease(), acquired.created());
+    }
+
+    private TenantUser decisionRenewalIdentity(RunSnapshot run) {
+        if (run != null && RunIdentityScope.isUsable(run.getTenantId(), run.getUserId())) {
+            return new TenantUser(run.getTenantId(), run.getUserId());
+        }
+        return RequestContextUtils.currentOrNull();
+    }
+
+    private void clearDecisionExecutionContext(String runId, ClaimToken claim) {
+        try {
+            this.store.clearExecutionContext(runId, claim);
+        } catch (RuntimeException ex) {
+            log.warn("frontend decision execution context cleanup failed runId={}", runId, ex);
+        }
+    }
+
+    private final class DecisionAuthority implements AutoCloseable {
+
+        private final String runId;
+
+        private final ClaimToken sessionClaim;
+
+        private final DecisionLease lease;
+
+        private boolean closed;
+
+        private DecisionAuthority(String runId, ClaimToken sessionClaim, DecisionLease lease) {
+            this.runId = runId;
+            this.sessionClaim = sessionClaim;
+            this.lease = lease;
+        }
+
+        private ClaimToken claimToken() {
+            return this.sessionClaim;
+        }
+
+        @Override
+        public void close() {
+            if (this.closed) {
+                return;
+            }
+            this.closed = true;
+            clearDecisionExecutionContext(this.runId, this.sessionClaim);
+            this.lease.stopAndRelease();
+            releaseDecisionClaim(this.runId, this.sessionClaim);
+        }
+    }
+
+    private final class DecisionLease {
+
+        private final String runId;
+
+        private final LeaseService facility;
+
+        private final LeaseService.Lease lease;
+
+        private final boolean created;
+
+        private final AtomicBoolean alive = new AtomicBoolean(true);
+
+        private DecisionLease(String runId, LeaseService facility, LeaseService.Lease lease, boolean created) {
+            this.runId = runId;
+            this.facility = facility;
+            this.lease = lease;
+            this.created = created;
+        }
+
+        private void startRenewal(TenantUser identity) {
+            if (this.lease == null || this.facility == null || !this.created) {
+                return;
+            }
+            this.facility.markDriving(this.lease, this.alive::get, identity);
+        }
+
+        private void stopAndRelease() {
+            this.alive.set(false);
+            if (this.lease == null || !this.created) {
+                return;
+            }
+            if (this.facility != null) {
+                try {
+                    this.facility.stopDriving(this.lease);
+                } catch (RuntimeException ex) {
+                    log.warn("frontend decision lease renewal stop failed runId={} epoch={}", this.runId,
+                            this.lease.epoch(), ex);
+                }
+                try {
+                    if (!this.facility.release(this.lease)) {
+                        log.debug("frontend decision lease already released runId={} epoch={}", this.runId,
+                                this.lease.epoch());
+                    }
+                } catch (RuntimeException ex) {
+                    log.warn("frontend decision lease release failed runId={} epoch={}", this.runId,
+                            this.lease.epoch(), ex);
+                }
+                return;
+            }
+            try {
+                ConfirmGate.this.store.releaseRunLease(this.runId);
+            } catch (RuntimeException ex) {
+                log.warn("frontend decision lease release failed runId={} epoch={}", this.runId, this.lease.epoch(),
+                        ex);
+            }
         }
     }
 
@@ -1988,7 +2149,8 @@ public class ConfirmGate {
     private FrontendDecisionRoute writeFrontendDecision(String runId, String toolCallId, PendingToolCall pending,
                                                         String resultText, String executionToken,
                                                         String claimantId) {
-        ClaimToken sessionClaim = acquireDecisionClaim(runId, "frontend-result");
+        DecisionAuthority authority = beginDecisionAuthority(runId, "frontend-result");
+        ClaimToken sessionClaim = authority.claimToken();
         boolean woke = false;
         String decidedStatus = PendingToolCall.FRONTEND_RESULT;
         Submission converged = null;
@@ -2016,8 +2178,8 @@ public class ConfirmGate {
                 }
             }
         } finally {
-            // 恰一次释放，且必须先于 continuation —— 续跑入口自己重新取 claim。
-            releaseDecisionClaim(runId, sessionClaim);
+            // 恰一次释放，且必须先于 continuation —— 续跑入口自己重新取 run lease 与会话 claim。
+            authority.close();
         }
         return new FrontendDecisionRoute(woke, decidedStatus, converged);
     }
@@ -2053,9 +2215,10 @@ public class ConfirmGate {
         pending.setResolvedAtMs(System.currentTimeMillis());
         String text = cancellationText();
         pending.setResultText(text);
-        // 与回灌同一口径：dismiss 的决策写也必须持有真实会话 claim；拿不到就失败关闭
+        // 与回灌同一口径：dismiss 的决策写也必须持有真实 run lease 与会话 claim；拿不到就失败关闭
         // （不改 pending、不占 guard、不发结局帧），绝不以 lease-only 写口落库。
-        ClaimToken sessionClaim = acquireDecisionClaim(runId, "dismiss");
+        DecisionAuthority authority = beginDecisionAuthority(runId, "dismiss");
+        ClaimToken sessionClaim = authority.claimToken();
         String decidedStatus = PendingToolCall.FRONTEND_CANCELLED;
         Submission routed;
         try {
@@ -2085,8 +2248,8 @@ public class ConfirmGate {
                 routed = new Submission(Outcome.ACCEPTED, pending, false, null, ResumeTrigger.notApplicable());
             }
         } finally {
-            // 恰一次释放；释放后才允许 continuation —— 续跑入口自己重新取 claim。
-            releaseDecisionClaim(runId, sessionClaim);
+            // 恰一次释放；释放后才允许 continuation —— 续跑入口自己重新取 run lease 与会话 claim。
+            authority.close();
         }
         continueForRecoverableFrontendOutcome(runId, pending.getToolCallId(), decidedStatus);
         log.info("frontend tool cancelled by user [contract=frontend tool cancelled by user] runId={} toolCallId={} name={}", runId, pending.getToolCallId(), pending.getName());

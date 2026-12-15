@@ -232,7 +232,7 @@ public record ToolExecutionEnvelope(@JsonProperty("runId") String runId,
 
     @SuppressWarnings("unchecked")
     private static Map<String, Object> asMap(Object raw) {
-        return raw instanceof Map<?, ?> map ? (Map<String, Object>) map : null;
+        return raw instanceof Map<?, ?> map ? (Map<String, Object>) map : Map.<String, Object>of();
     }
 
     private static Map<String, Object> copyOf(Map<String, Object> source) {

@@ -45,7 +45,8 @@ class RunStoreSaveSuspendedTest {
 			RedisScript<?> script = invocation.getArgument(0);
 			String text = script.getScriptAsString();
 			if (text.contains("RECOVERY_MARK_DUE") || text.contains("PENDING_PUT_CLAIM")
-					|| text.contains("TERMINAL_SET_IF_NOT_CANCELLED") || text.contains("RECOVERY_REMOVE")) {
+					|| text.contains("TERMINAL_SET_IF_NOT_CANCELLED") || text.contains("RECOVERY_REMOVE")
+					|| text.contains("SESSION_SLOT_RUNS_TOUCH")) {
 				return 1L;
 			}
 			return null;

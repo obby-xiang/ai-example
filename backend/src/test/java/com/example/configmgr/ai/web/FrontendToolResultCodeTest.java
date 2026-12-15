@@ -7,8 +7,13 @@ import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunRegistry;
+import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
+import com.example.configmgr.ai.run.TestRunIds;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.memory.ChatMemoryRepository;
@@ -38,6 +43,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  */
 class FrontendToolResultCodeTest {
 
+	private static final String SESSION_ID = "s-frontend-code";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "code");
+
+	private RequestContextUtils.SafeCloseable identityScope;
+
 	private final ConfirmGate gate = mock(ConfirmGate.class);
 
 	private final RunStore runStore = mock(RunStore.class);
@@ -46,33 +57,51 @@ class FrontendToolResultCodeTest {
 
 	private final MockMvc mockMvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller()).build();
 
+	@BeforeEach
+	void bindOwnedRun() {
+		this.identityScope = RequestContextUtils.useContext(1L, 101L);
+		RunSnapshot snapshot = new RunSnapshot();
+		snapshot.setRunId(RUN_ID);
+		snapshot.setSessionId(SESSION_ID);
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
+		when(this.runStore.get(RUN_ID)).thenReturn(snapshot);
+	}
+
+	@AfterEach
+	void releaseOwnedRun() {
+		if (this.identityScope != null) {
+			this.identityScope.close();
+		}
+	}
+
 	@Test
 	void illegalCodesAreDroppedWithHttp200() throws Exception {
 		when(this.runStore.instanceId()).thenReturn("test-instance");
-		when(this.gate.submitFrontendResult("r-1", "c-1", "ok", "http-post", false, null, null, null, null))
+		when(this.gate.submitFrontendResult(RUN_ID, "c-1", "ok", "http-post", false, null, null, null, null))
 			.thenReturn(accepted());
 
 		for (String illegal : new String[] { "ui_lower", "UI HAS SPACE", "UI_" + "A".repeat(41), "ERROR_CODE" }) {
 			mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
-				.content(body("r-1", "c-1", "ok", illegal)))
+				.content(body(RUN_ID, "c-1", "ok", illegal)))
 				.andExpect(status().isOk());
 		}
 
 		// 全部按"没有 code"处理：非法值不进确认门、不进台账
-		verify(this.gate, org.mockito.Mockito.times(4)).submitFrontendResult("r-1", "c-1", "ok", "http-post", false, null, null, null, null);
+		verify(this.gate, org.mockito.Mockito.times(4)).submitFrontendResult(RUN_ID, "c-1", "ok", "http-post", false, null, null, null, null);
 	}
 
 	@Test
 	void legalCodeIsForwardedAdditively() throws Exception {
 		when(this.runStore.instanceId()).thenReturn("test-instance");
-		when(this.gate.submitFrontendResult("r-1", "c-1", "ok", "http-post", false, null,
+		when(this.gate.submitFrontendResult(RUN_ID, "c-1", "ok", "http-post", false, null,
 				"UI_PAGE_NOT_READY", null, null)).thenReturn(accepted());
 
 		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
-			.content(body("r-1", "c-1", "ok", "UI_PAGE_NOT_READY")))
+			.content(body(RUN_ID, "c-1", "ok", "UI_PAGE_NOT_READY")))
 			.andExpect(status().isOk());
 
-		verify(this.gate).submitFrontendResult("r-1", "c-1", "ok", "http-post", false, null,
+		verify(this.gate).submitFrontendResult(RUN_ID, "c-1", "ok", "http-post", false, null,
 				"UI_PAGE_NOT_READY", null, null);
 	}
 

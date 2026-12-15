@@ -6,7 +6,6 @@ import java.util.List;
 import java.util.Map;
 
 import com.example.configmgr.ai.kb.CachedKbSource;
-import com.example.configmgr.ai.kb.KbCache;
 import com.example.configmgr.ai.kb.KbDocMeta;
 import com.example.configmgr.ai.kb.KbHashing;
 import com.example.configmgr.ai.kb.KbManifest;

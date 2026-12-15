@@ -13,6 +13,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * 矩阵 M8/M9/M10：read_doc 首屏、分页连续性、section 读取、候选、上限。
  */
+@org.junit.jupiter.api.extension.ExtendWith(com.example.configmgr.ai.tenant.TenantContextExtension.class)
 class KbReadDocTest {
 
     private static final String LONG_DOC = "region-tariff-long";

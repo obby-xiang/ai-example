@@ -2261,7 +2261,7 @@ public class SpToolCallingManager implements ToolCallingManager {
 
         // ① 对账/重放：命中台账 ⇒ 原结果复用（三面同源），任何副作用都不发生
         Map<String, Object> ledger = ledgerOf(runId, pending.getToolCallId());
-        if (ledger != null) {
+        if (MapUtils.isNotEmpty(ledger)) {
             return replayLedger(runId, pending, ledger);
         }
         // start_export 已退出模型工具注册：只有精确的宿主筛选确认卡（host 条目 + APPROVED）
@@ -2614,7 +2614,7 @@ public class SpToolCallingManager implements ToolCallingManager {
 
     private String settleLostClaim(String runId, PendingToolCall pending, RunStore.ClaimResult claim) {
         Map<String, Object> ledger = ledgerOf(runId, pending.getToolCallId());
-        if (ledger != null) {
+        if (MapUtils.isNotEmpty(ledger)) {
             return replayLedger(runId, pending, ledger);
         }
         if (claim.outcome() == RunStore.ClaimOutcome.STALE_FENCE) {
@@ -2622,7 +2622,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             long fence = claim.fence();
             return settleBlocked(runId, pending, ToolOutcome.CODE_ALREADY_CLAIMED,
                     "本轮写回权已转移，本次未执行（本实例持 epoch " + epoch + "，fence 已推进到 " + fence
-                            + "，续跑权已被接管）。如需重做，请让用户在接管方完成后重新发起。", false);
+                            + "，续跑权已被接管）。如需重做，请让用户在接管方完成后重新发起。", false, false);
         }
         String claimedBy = this.store.claimedBy(runId, pending.getToolCallId());
         String text = "该操作已由实例 " + claimedBy + " 认领执行（进程在其完成前退出）。"
@@ -2818,7 +2818,7 @@ public class SpToolCallingManager implements ToolCallingManager {
                     runId, pending.getToolCallId(), ledgerError);
             return hostStartUnknown(pending);
         }
-        if (ledger == null) {
+        if (MapUtils.isEmpty(ledger)) {
             return null;
         }
         ToolOutcome recorded = ToolOutcome.fromWire(Objects.toString(ledger.get("outcome"), null));
@@ -3331,11 +3331,11 @@ public class SpToolCallingManager implements ToolCallingManager {
 
     /**
      * 台账读口：{@code idemFor}（O(1) 索引，内部已回落全表读口）。
-     * 空表按未命中处理 —— 一条台账记录至少带 {@code atMs/toolCallId/name/outcome} 四键。
+     * 空表按未命中处理并返回空 Map —— 一条台账记录至少带 {@code atMs/toolCallId/name/outcome} 四键。
      */
     private Map<String, Object> ledgerOf(String runId, String toolCallId) {
         Map<String, Object> indexed = this.store.idemFor(runId, toolCallId);
-        return MapUtils.isEmpty(indexed) ? null : indexed;
+        return MapUtils.emptyIfNull(indexed);
     }
 
     /**
@@ -3376,11 +3376,10 @@ public class SpToolCallingManager implements ToolCallingManager {
      * 正常返回 —— <b>不 appendLedger、不占认领、不抛异常、不动 suspended</b>，同批后续调用照常
      * （{@code haltsBatch} 只认 REJECTED 与不可重试 FAILED）。认领失败入口不回写调用方旧副本，避免覆盖并发认领或执行结果。
      *
-     * <p><b>帧面不保证</b>：这里只<b>请求</b>一条 {@code outcome} 非 ok 的结局帧，是否真的
-     * 落档/扇出由 {@link com.example.configmgr.ai.run.SseChatEmitter} 的写门判定。写回权已转移的
-     * 旧驱动（{@code fence > 本进程 epoch}）会被写门丢弃该帧：它没有续跑权，不得再写共享事件/帧，
-     * <b>不给这份旧驱动任何帧豁免</b>。但"没有共享帧"不等于"结果可以被吞"：{@code blocked} 文本与
-     * 机器可读结局（{@code outcome}/{@code code}）仍由本方法返回，沿原工具调用链进入模型的
+     * <p><b>帧面不保证</b>：常规阻断路径只<b>请求</b>一条 {@code outcome} 非 ok 的结局帧，是否真的
+     * 落档/扇出由写出器/写门判定。写回权已转移的旧驱动（{@code STALE_FENCE}）不得再写共享事件/帧，
+     * 由调用方显式关闭本方法的帧请求（<b>不给这份旧驱动任何帧豁免</b>），但仍保留 {@code blocked}
+     * 文本与机器可读结局（{@code outcome}/{@code code}），沿原工具调用链进入模型的
      * {@code ToolResponseMessage}（"本次未执行、需由接管方完成"），不得伪装成成功。
      */
     private String settleBlocked(String runId, PendingToolCall pending, String code, String text) {
@@ -3388,6 +3387,11 @@ public class SpToolCallingManager implements ToolCallingManager {
     }
 
     private String settleBlocked(String runId, PendingToolCall pending, String code, String text, boolean writePending) {
+        return settleBlocked(runId, pending, code, text, writePending, true);
+    }
+
+    private String settleBlocked(String runId, PendingToolCall pending, String code, String text, boolean writePending,
+                                 boolean requestFrame) {
         pending.setStatus(PendingToolCall.BLOCKED);
         pending.setOutcome(ToolOutcome.BLOCKED.wire());
         pending.setCode(code);
@@ -3398,7 +3402,9 @@ public class SpToolCallingManager implements ToolCallingManager {
         if (writePending) {
             this.store.putPending(runId, pending);
         }
-        this.registry.of(runId).toolResult(pending, false, frameText(text));
+        if (requestFrame) {
+            this.registry.of(runId).toolResult(pending, false, frameText(text));
+        }
         log.warn("tool call blocked (not executed, no claim, no ledger row) runId={} tool={} toolCallId={} code={}", runId,
                 pending.getName(), pending.getToolCallId(), code);
         return text;

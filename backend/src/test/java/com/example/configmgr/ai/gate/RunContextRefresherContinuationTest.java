@@ -223,7 +223,7 @@ class RunContextRefresherContinuationTest {
             item.setDefCode(defCode);
             task.getItems().add(item);
         }
-        when(this.taskService.findByIdRaw(TASK_ID)).thenReturn(Optional.of(task));
+        when(this.taskService.findOwnedTaskRaw(TASK_ID)).thenReturn(Optional.of(task));
     }
 
     private void stubDraft(ExportJobInput.Item... items) {

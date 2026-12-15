@@ -170,6 +170,38 @@ describe('S-06（P0）：上游中途断流 ⇒ 终态可见、正文保留、�
   }, 20_000)
 })
 
+describe('S-03（P0）：恢复重放不得立即清掉同轮 retry 通知', () => {
+  it('同 run 的 start 恢复帧保留 retry 通知', async () => {
+    const store = await freshStore()
+    store.sessionId = SESSION
+    store.historyLoaded = true
+    store.appendAssistantMessage()
+    store.handleFrame(frame({type: 'start', runId: 'run-s3', sessionId: SESSION, seq: '1'}))
+    store.handleFrame(frame({type: 'retry', runId: 'run-s3', seq: '2', attempt: 1}))
+    expect(store.noticeCode).toBe('ai.notice.upstreamRetry')
+
+    store.handleFrame(frame({type: 'start', runId: 'run-s3', sessionId: SESSION, seq: '3'}))
+
+    expect(store.noticeCode).toBe('ai.notice.upstreamRetry')
+    expect(store.notice).not.toBeNull()
+  })
+
+  it('旧 run 的 retry 通知在新 run start 到达时清理', async () => {
+    const store = await freshStore()
+    store.sessionId = SESSION
+    store.historyLoaded = true
+    store.appendAssistantMessage()
+    store.handleFrame(frame({type: 'start', runId: 'run-old', sessionId: SESSION, seq: '1'}))
+    store.handleFrame(frame({type: 'retry', runId: 'run-old', seq: '2', attempt: 1}))
+    expect(store.noticeCode).toBe('ai.notice.upstreamRetry')
+
+    store.handleFrame(frame({type: 'start', runId: 'run-new', sessionId: SESSION, seq: '3'}))
+
+    expect(store.noticeCode).toBeNull()
+    expect(store.notice).toBeNull()
+  })
+})
+
 describe('S-12（P0）：done 之后的迟到帧一条都不落地', () => {
   /**
    * 【缺陷挂账 · 已修复（2026-10-22）】本用例原为 `it.fails`（红测先行），根因已修，现为常绿回归锁。

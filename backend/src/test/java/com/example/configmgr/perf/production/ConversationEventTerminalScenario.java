@@ -234,7 +234,7 @@ final class ConversationEventTerminalScenario implements ProductionScenario {
 			long factVersion = facts.currentFactVersion(conversationId);
 			String terminalEventId = "terminal:" + runId + ":DONE";
 			long attemptTtl = terminal.beginFinalizing(conversationId, runId, RUN_EPOCH, CLAIM_FENCE,
-					terminalEventId, "DONE", current.version());
+					"claim-owner", "owner-" + runId, terminalEventId, "DONE", current.version());
 			support.require(dataset, "b6_terminal_attempt_persisted",
 					attemptTtl > 0L && support.redis.hasKey(
 							RedisConversationEventStore.terminalAttemptKey(conversationId, runId)),
@@ -257,10 +257,12 @@ final class ConversationEventTerminalScenario implements ProductionScenario {
 					List.of(new ConversationViewSnapshot.ViewPart("m-final:text", "text", "final", false, true)),
 					Map.of()));
 			ConversationViewSnapshot terminalSnapshot = new ConversationViewSnapshot(conversationId,
-					current.version(), current.coveredSeq(), null, "IDLE", messages, current.pendingCards(), false);
+					current.version(), current.coveredSeq(), null, "IDLE", messages, current.pendingCards(),
+					current.degraded());
 			TerminalCommitCommand command = new TerminalCommitCommand(conversationId, runId, RUN_EPOCH, CLAIM_FENCE,
-					"DONE", terminalEventId, current.version(), factEpoch, factVersion, current.coveredSeq(),
-					finalTurn, List.of(), terminalSnapshot, Map.of("outcome", "DONE"));
+					"claim-owner", "owner-" + runId, "DONE", terminalEventId, current.version(), factEpoch,
+					factVersion, current.coveredSeq(), finalTurn, List.of(), terminalSnapshot,
+					Map.of("outcome", "DONE"));
 			TerminalCommitResult committed = terminal.commit(command);
 			support.require(dataset, "b6_terminal_commit_result",
 					!committed.duplicate() && committed.eventSeq() == 6L && committed.coveredSeq() == 6L
@@ -354,14 +356,14 @@ final class ConversationEventTerminalScenario implements ProductionScenario {
 			appendProjectionEvent(events, cardProjector, initial, cid, cardsRun, "evt-cards-init", "m-cards-live",
 					"p-cards-live", "part_delta", payload("cards-live"), true, false);
 			ConversationViewSnapshot base = events.snapshot(cid);
-			long cardAt = Instant.now().toEpochMilli();
+			Instant cardAt = Instant.now();
 			List<PendingCardFact> pendingFacts = List.of(
 					new PendingCardFact("card-approved", "TOOL", cardsRun, cardsRun, 1, 1,
-							PendingStatus.PENDING, null, "call-approved", cardAt),
+							PendingStatus.PENDING, null, "call-approved", cardAt.toEpochMilli()),
 					new PendingCardFact("card-rejected", "TOOL", cardsRun, cardsRun, 1, 1,
-							PendingStatus.PENDING, null, "call-rejected", cardAt),
+							PendingStatus.PENDING, null, "call-rejected", cardAt.toEpochMilli()),
 					new PendingCardFact("card-cancelled", "TOOL", cardsRun, cardsRun, 1, 1,
-							PendingStatus.PENDING, null, "call-cancelled", cardAt));
+							PendingStatus.PENDING, null, "call-cancelled", cardAt.toEpochMilli()));
 			for (PendingCardFact card : pendingFacts) {
 				facts.putPending(cid, card, facts.currentEpoch(cid));
 			}
@@ -400,7 +402,8 @@ final class ConversationEventTerminalScenario implements ProductionScenario {
 			ClaimToken claim = new ClaimToken("claim-owner", CLAIM_FENCE, Instant.now().plusSeconds(60));
 			ConversationTerminalKernel kernel = new ConversationTerminalKernel(terminal, facts, events, cardProjector,
 					new RecoveryViewMapper());
-			ConversationTerminalKernel.Result result = kernel.tryCommit(run, claim, RunSnapshot.DONE, finalTurn);
+			ConversationTerminalKernel.Result result = kernel.tryCommit(run, claim, RunSnapshot.DONE, finalTurn,
+					"owner-" + run.getRunId());
 			support.require(dataset, "b6_cards_terminal_commit",
 					result.attempted() && result.committed() && "COMMITTED".equals(result.reason())
 							&& result.commitResult() != null && !result.commitResult().duplicate(),
@@ -448,7 +451,8 @@ final class ConversationEventTerminalScenario implements ProductionScenario {
 			ClaimToken claim = new ClaimToken("claim-owner", CLAIM_FENCE, Instant.now().plusSeconds(60));
 			ConversationTerminalKernel kernel = new ConversationTerminalKernel(terminal, facts, events,
 					stageProjector, new RecoveryViewMapper());
-			ConversationTerminalKernel.Result result = kernel.tryCommit(run, claim, RunSnapshot.DONE, finalTurn);
+			ConversationTerminalKernel.Result result = kernel.tryCommit(run, claim, RunSnapshot.DONE, finalTurn,
+					"owner-" + run.getRunId());
 			support.require(dataset, "b6_empty_parts_terminal_commit",
 					result.attempted() && result.committed() && result.commitResult() != null
 							&& !result.commitResult().duplicate(),
@@ -496,7 +500,8 @@ final class ConversationEventTerminalScenario implements ProductionScenario {
 			ClaimToken claim = new ClaimToken("claim-owner", CLAIM_FENCE, Instant.now().plusSeconds(60));
 			ConversationTerminalKernel kernel = new ConversationTerminalKernel(terminal, facts, events,
 					stageProjector, new RecoveryViewMapper());
-			ConversationTerminalKernel.Result result = kernel.tryCommit(run, claim, RunSnapshot.DONE, finalTurn);
+			ConversationTerminalKernel.Result result = kernel.tryCommit(run, claim, RunSnapshot.DONE, finalTurn,
+					"owner-" + run.getRunId());
 			support.require(dataset, "b6_empty_messages_terminal_commit",
 					result.attempted() && result.committed() && result.commitResult() != null
 							&& !result.commitResult().duplicate(),

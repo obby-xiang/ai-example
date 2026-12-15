@@ -78,7 +78,7 @@ final class LeaseFencedTakeoverScenario implements ProductionScenario {
 					barrier.await();
 					return service.acquireFenced(leaseKey, fenceKey, ttl);
 				};
-				futures.add(pool.submit(call));
+				futures.add(pool.submit(support.commandMetrics.wrap(call)));
 			}
 			List<LeaseService.AcquireResult> acquired = new ArrayList<>();
 			for (Future<LeaseService.AcquireResult> future : futures) {
@@ -128,9 +128,10 @@ final class LeaseFencedTakeoverScenario implements ProductionScenario {
 
 			long beforeMissingFence = third.lease().epoch();
 			thirdService.release(third.lease());
-			support.redis.delete(fenceKey);
 			LeaseService fourthService = service(support, "fourth-owner");
 			LeaseService.AcquireResult fourth = fourthService.acquireFenced(leaseKey, fenceKey, ttl, "fourth-owner");
+			// acquireFenced 成功后再删除 fence：验证 save 在 fence 缺失时按 HELD lease 单调重建。
+			support.redis.delete(fenceKey);
 			String fenceBeforeSave = support.redis.opsForValue().get(fenceKey);
 			dataset.attributes.put("fenceBeforeSave", fenceBeforeSave);
 			dataset.attributes.put("fenceMissingBeforeSave", fenceBeforeSave == null);
@@ -146,13 +147,22 @@ final class LeaseFencedTakeoverScenario implements ProductionScenario {
 			RunSnapshot fourthSnapshot = ProductionDomainSupport.snapshot(support, dataset, runId, "RUNNING");
 			support.identity(() -> fourthStore.save(fourthSnapshot));
 			String fenceAfterSave = support.redis.opsForValue().get(fenceKey);
+			LeaseService.LeaseAuthority authorityAfterSave = support.identity(() -> fourthStore.runLeaseAuthority(runId));
+			long heldEpochAfterSave = support.identity(() -> fourthStore.heldRunEpoch(runId));
 			dataset.attributes.put("fenceAfterSave", fenceAfterSave);
 			dataset.attributes.put("fenceSaveRunEpoch", fourthSnapshot.getRunEpoch());
+			dataset.attributes.put("fenceSaveAuthorityAfterSave", authorityAfterSave.name());
+			dataset.attributes.put("fenceSaveHeldEpochAfterSave", heldEpochAfterSave);
 			support.require(dataset, "missing_fence_rebuilt_monotonic",
 					fourth.isAcquired() && fourth.lease().epoch() > beforeMissingFence && fenceBeforeSave == null
 							&& fourthSnapshot.getRunEpoch() == fourth.lease().epoch() && fenceAfterSave != null
+							&& Long.parseLong(fenceAfterSave) == fourth.lease().epoch()
 							&& Long.parseLong(fenceAfterSave) > beforeMissingFence,
-					"before=" + beforeMissingFence + " fourth=" + fourth.lease().epoch());
+					"before=" + beforeMissingFence + " fourth=" + fourth.lease().epoch() + " after=" + fenceAfterSave);
+			support.require(dataset, "missing_fence_save_authority_preserved",
+					authorityAfterSave == LeaseService.LeaseAuthority.HELD
+							&& heldEpochAfterSave == fourth.lease().epoch(),
+					"save under missing fence keeps HELD authority and the fourth epoch");
 
 			fourthService.release(fourth.lease());
 			LeaseService shortService = service(support, "short-owner");

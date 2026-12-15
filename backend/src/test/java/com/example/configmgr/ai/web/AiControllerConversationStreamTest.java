@@ -24,11 +24,15 @@ import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.memory.ChatMemoryRepository;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.core.env.Environment;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
@@ -56,6 +60,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -131,7 +136,7 @@ class AiControllerConversationStreamTest {
                         .param("cursor", "0")
                         .accept(MediaType.TEXT_EVENT_STREAM))
                 .andExpect(status().isOk())
-                .andExpect(header().string("X-High-Seq", "1"))
+                .andExpect(header().stringValues("X-High-Seq", "1"))
                 .andReturn();
         assertThat(result.getResponse().getContentType()).contains(MediaType.TEXT_EVENT_STREAM_VALUE);
 
@@ -166,6 +171,20 @@ class AiControllerConversationStreamTest {
         verify(this.events, org.mockito.Mockito.atLeastOnce())
                 .replay(eq(CID), eq(1L), eq(100), any(), any());
         verifyNoInteractions(this.activity);
+    }
+
+    @Test
+    void streamControllerWritesHighSeqHeaderOnlyToServletResponse() throws Exception {
+        when(this.events.replay(CID, 3L, 100, null, null))
+                .thenReturn(new ReplayPage(ReplayPage.ReplayStatus.OK, List.of(), 3L, 1L));
+        MockHttpServletResponse rawResponse = new MockHttpServletResponse();
+
+        ResponseEntity<?> response = this.controller.conversationStream(CID, 3L, 100, null, null, rawResponse);
+
+        assertThat(rawResponse.getHeaders("X-High-Seq")).containsExactly("3");
+        assertThat(response.getHeaders().get("X-High-Seq")).isNull();
+        ((SseEmitter) response.getBody()).complete();
+        awaitCondition(() -> this.streams.activeSessionCount() == 0);
     }
 
     @Test
@@ -238,6 +257,79 @@ class AiControllerConversationStreamTest {
                 .andExpect(jsonPath("$.status").value("ARCHIVE_GAP"));
         assertThat(this.streams.activeSessionCount()).isZero();
         verifyNoInteractions(this.activity);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = ReplayPage.ReplayStatus.class, names = {"VERSION_MISMATCH", "RUN_SWITCH"})
+    void terminalMismatchClosesWithoutHttp500(ReplayPage.ReplayStatus mismatch) throws Exception {
+        when(this.events.replay(CID, 3L, 100, 1L, "run-1"))
+                .thenReturn(new ReplayPage(ReplayPage.ReplayStatus.OK, List.of(), 3L, 1L))
+                .thenReturn(new ReplayPage(mismatch, List.of(), 3L, 1L));
+        when(this.events.head(CID)).thenReturn(
+                new ConversationEventStore.ConversationHead(2L, 3L, null, "IDLE", 1L, 0L));
+
+        MvcResult result = this.mvc.perform(get("/api/ai/conversations/{conversationId}/stream", CID)
+                        .param("cursor", "3")
+                        .param("expectedVersion", "1")
+                        .param("expectedRunId", "run-1")
+                        .accept(MediaType.TEXT_EVENT_STREAM))
+                .andExpect(status().isOk())
+                .andReturn();
+        awaitCondition(() -> this.streams.activeSessionCount() == 0);
+        MvcResult completed = this.mvc.perform(asyncDispatch(result)).andReturn();
+
+        assertThat(completed.getResponse().getStatus()).isEqualTo(200);
+        assertThat(completed.getResponse().getContentAsString(StandardCharsets.UTF_8)).isEmpty();
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = ReplayPage.ReplayStatus.class, names = {"VERSION_MISMATCH", "RUN_SWITCH"})
+    void activeMismatchClosesForSnapshotReconnectWithoutHttp500(ReplayPage.ReplayStatus mismatch) throws Exception {
+        when(this.events.replay(CID, 1L, 100, 1L, "run-1"))
+                .thenReturn(new ReplayPage(ReplayPage.ReplayStatus.OK, List.of(), 1L, 1L))
+                .thenReturn(new ReplayPage(mismatch, List.of(), 3L, 1L))
+                .thenReturn(new ReplayPage(mismatch, List.of(), 3L, 1L));
+        when(this.events.head(CID)).thenReturn(
+                new ConversationEventStore.ConversationHead(2L, 3L, "run-2", "RUNNING", 1L, 0L));
+
+        MvcResult result = this.mvc.perform(get("/api/ai/conversations/{conversationId}/stream", CID)
+                        .param("cursor", "1")
+                        .param("expectedVersion", "1")
+                        .param("expectedRunId", "run-1")
+                        .accept(MediaType.TEXT_EVENT_STREAM))
+                .andExpect(status().isOk())
+                .andReturn();
+        awaitCondition(() -> this.streams.activeSessionCount() == 0);
+        this.mvc.perform(asyncDispatch(result)).andExpect(status().isOk());
+
+        this.mvc.perform(get("/api/ai/conversations/{conversationId}/stream", CID)
+                        .param("cursor", "1")
+                        .param("expectedVersion", "1")
+                        .param("expectedRunId", "run-1")
+                        .accept(MediaType.TEXT_EVENT_STREAM))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(header().string("Retry-After", "1"))
+                .andExpect(jsonPath("$.status").value(mismatch.name()));
+    }
+
+    @Test
+    void unavailableReplayKeeps503WithoutJsonBody() throws Exception {
+        when(this.events.replay(CID, 1L, 100, 1L, "run-1"))
+                .thenReturn(new ReplayPage(ReplayPage.ReplayStatus.OK, List.of(), 1L, 1L))
+                .thenReturn(ReplayPage.unavailable(1L, 1L));
+
+        MvcResult result = this.mvc.perform(get("/api/ai/conversations/{conversationId}/stream", CID)
+                        .param("cursor", "1")
+                        .param("expectedVersion", "1")
+                        .param("expectedRunId", "run-1")
+                        .accept(MediaType.TEXT_EVENT_STREAM))
+                .andExpect(status().isOk())
+                .andReturn();
+        awaitCondition(() -> this.streams.activeSessionCount() == 0);
+        MvcResult completed = this.mvc.perform(asyncDispatch(result)).andReturn();
+
+        assertThat(completed.getResponse().getStatus()).isEqualTo(503);
+        assertThat(completed.getResponse().getContentAsString(StandardCharsets.UTF_8)).isEmpty();
     }
 
     @Test

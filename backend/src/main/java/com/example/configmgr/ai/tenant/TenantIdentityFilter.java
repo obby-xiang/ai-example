@@ -15,7 +15,6 @@ import org.apache.commons.lang3.math.NumberUtils;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
-import java.util.List;
 import java.util.Set;
 
 /**
@@ -32,10 +31,11 @@ import java.util.Set;
  * <ul>
  * <li><b>精确路径</b>：{@code health}、{@code tools}、{@code tenants}。其<b>子路径不排除</b> ——
  * 新增数据接口不会静默逃逸；{@code /api/ai} 本身仍在边界内（缺头 = 400）；</li>
- * <li><b>模型配置子树</b>：{@code providers}/{@code models}/{@code settings} 及其子资源
- * （{@code AiConfigController} 的全部映射）。</li>
  * </ul>
- * 健康面/工具清单/身份目录不纳入，是因为它们不是对话数据，且前端必须在选身份之前就能读到目录。
+ * 健康面/工具清单/身份目录不纳入，是因为它们不是对话数据，且前端必须在选身份之前就能读到目录；
+ * 其中 {@code health} 携带合法身份头时仍建立租户上下文，供读取当前租户的模型配置。
+ * <p>模型配置子树（{@code providers}/{@code models}/{@code settings}）与知识库端点均在边界内，
+ * 缺头或非法身份一律 400。
  * runs/history/session 的读取与 confirm/continuation <b>在边界内</b>：它们只处理<b>当前身份</b>的轮次，
  * 缺头即 400；恢复执行由会话 claim 与 run 记录身份约束，不经过无身份的 HTTP 扫描。
  *
@@ -82,13 +82,6 @@ public class TenantIdentityFilter extends OncePerRequestFilter {
             "/api/ai/tenants");
 
     /**
-     * 模型配置命名空间（{@code AiConfigController}）：整个子树不做租户隔离
-     * （provider/model/setting 的读写与其子资源）。
-     */
-    private static final List<String> CONFIG_SUBTREES = List.of("/api/ai/providers", "/api/ai/models",
-            "/api/ai/settings");
-
-    /**
      * 对外安全兜底消息：用户可见文案由前端按业务码查 i18n，这里不输出头名、解析规则或账号说明。
      */
     private static final String IDENTITY_REQUIRED_MESSAGE = "Tenant identity required";
@@ -120,13 +113,12 @@ public class TenantIdentityFilter extends OncePerRequestFilter {
         }
         String normalized = StringUtils.length(path) > 1 ? Strings.CS.removeEnd(path, "/") : path;
         if (EXCLUDED_EXACT.contains(normalized)) {
-            return true;
-        }
-        for (String configSubtree : CONFIG_SUBTREES) {
-            if (Strings.CS.equals(normalized, configSubtree)
-                    || Strings.CS.startsWith(normalized, configSubtree + "/")) {
-                return true;
+            if (Strings.CS.equals("/api/ai/health", normalized)
+                    && StringUtils.isNotBlank(request.getHeader(HEADER_TENANT_ID))
+                    && StringUtils.isNotBlank(request.getHeader(HEADER_USER_ID))) {
+                return false;
             }
+            return true;
         }
         return false;
     }

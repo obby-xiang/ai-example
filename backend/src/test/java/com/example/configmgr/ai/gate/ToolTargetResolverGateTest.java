@@ -132,8 +132,8 @@ class ToolTargetResolverGateTest {
 		finish();
 
 		List<Map<String, Object>> frames = wire.frames();
-		assertThat(FrameContract.types(frames)).containsExactly("start", "suspended", "tool_start", "tool_result",
-				"tool_start", "tool_result", "done");
+		assertThat(FrameContract.types(frames)).containsExactly("start", "suspended", "tool_start", "tool_start",
+				"tool_result", "tool_result", "done");
 		assertThat(FrameContract.types(frames)).doesNotContain("error");
 		FrameContract.assertConformant(frames);
 

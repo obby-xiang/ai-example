@@ -83,7 +83,7 @@ class ResilientChatServiceSessionExpectationTest {
 
 		verify(this.sessionService).ensure(SESSION_ID);
 		verify(this.sessionService, never()).ensureExisting(anyString());
-		verify(this.chatMemory).clear(SESSION_ID);
+		verifyNoInteractions(this.chatMemory);
 	}
 
 }

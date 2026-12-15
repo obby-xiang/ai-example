@@ -38,6 +38,24 @@ public class ConversationPurgeService {
 
     private static final int RUN_BATCH_LIMIT = 100;
 
+    private static final int DELETE_SUBBATCH_LIMIT = 64;
+
+    private static final int KERNEL_KEY_BUDGET = 300;
+
+    private static final int RUN_OTHER_KEY_BUDGET = 600;
+
+    private static final int RUN_LEASE_BUDGET = 100;
+
+    private static final int SESSION_KEY_BUDGET = 64;
+
+    private static final int OTHER_KEYS_PER_RUN = 10;
+
+    private static final int KERNEL_KEYS_PER_RUN = 3;
+
+    private static final int LEASE_KEYS_PER_RUN = 1;
+
+    private static final String CURSOR_PURPOSE_CLOSE_ACTIVE = "close-active-runs";
+
     private final StringRedisTemplate redis;
 
     private final ConversationFactStore facts;
@@ -77,7 +95,7 @@ public class ConversationPurgeService {
         }
         PurgeOutcome active;
         try (RunIdentityScope.Scope ignored = RunIdentityScope.open(owner.tenantId(), owner.userId())) {
-            active = closeActiveRuns(conversationId);
+            active = closeActiveRuns(conversationId, owner);
         }
         if (active != null) {
             return active;
@@ -87,12 +105,30 @@ public class ConversationPurgeService {
         ConversationPurgeGuard.AcquireResult acquired = this.guard.acquire(conversationId, expectedEpoch,
                 owner.tenantId(), ttl);
         if (acquired.isAlreadyPurged()) {
+            PurgeOutcome aligned = alignGuardDiscoveryTtl(conversationId);
+            if (aligned != null) {
+                return aligned;
+            }
             return removeFactsAndDue(conversationId, owner, expectedEpoch);
         }
         if (!acquired.isProceed()) {
             return acquired.isBusy() ? PurgeOutcome.inProgress() : PurgeOutcome.stale();
         }
+        PurgeOutcome aligned = alignGuardDiscoveryTtl(conversationId);
+        if (aligned != null) {
+            return aligned;
+        }
         return executePhases(conversationId, owner, expectedEpoch);
+    }
+
+    private PurgeOutcome alignGuardDiscoveryTtl(String conversationId) {
+        try {
+            this.runs.alignRunDiscoveryTtlToGuard(conversationId);
+            return null;
+        } catch (RuntimeException ex) {
+            log.warn("conversation purge guard discovery TTL alignment failed conversationId={}", conversationId, ex);
+            return PurgeOutcome.retry("GUARD_TTL", List.of(conversationId));
+        }
     }
 
     private PurgeOutcome executePhases(String conversationId, TenantUser owner, long expectedEpoch) {
@@ -138,39 +174,61 @@ public class ConversationPurgeService {
         }
     }
 
-    private PurgeOutcome closeActiveRuns(String conversationId) {
-        Set<String> runIds;
+    private PurgeOutcome closeActiveRuns(String conversationId, TenantUser owner) {
+        RunStore.SessionRunPage page;
         try {
-            runIds = this.runs.activeRunIdsStrict(conversationId, RUN_BATCH_LIMIT);
+            page = this.runs.readRunIndexPage(conversationId, CURSOR_PURPOSE_CLOSE_ACTIVE, null, RUN_BATCH_LIMIT);
         } catch (RuntimeException ex) {
             log.warn("conversation purge active run enumeration failed conversationId={}", conversationId, ex);
             return PurgeOutcome.retry("ACTIVE_RUN_LIMIT", List.of(conversationId));
         }
-        for (String runId : CollectionUtils.emptyIfNull(runIds)) {
-            RunSnapshot run = this.runs.get(runId);
+        if (page.entries().isEmpty()) {
+            if (page.count() > 0L) {
+                return PurgeOutcome.retry("ACTIVE_RUN_LIMIT", List.of(conversationId));
+            }
+            return null;
+        }
+        for (RunStore.IndexedRun entry : page.entries()) {
+            String runId = entry.runId();
+            RunSnapshot run = readRunForPurge(runId, owner);
             if (run == null || RunSnapshot.isTerminal(run.getStatus())) {
                 continue;
             }
             RecoveryExecutionResult result = this.recovery.expire(conversationId, runId);
-            if (result == null || !Strings.CS.equals("EXPIRED", result.outcome())) {
-                log.warn("conversation purge active run not expired conversationId={} runId={} outcome={}",
-                        conversationId, runId, result == null ? null : result.outcome());
+            RunSnapshot persisted;
+            try {
+                persisted = readRunForPurge(runId, owner);
+            } catch (RuntimeException ex) {
+                log.warn("conversation purge active run read-back failed conversationId={} runId={}",
+                        conversationId, runId, ex);
                 return PurgeOutcome.retry("ACTIVE_RUN", List.of(runId));
             }
+            boolean terminal = persisted != null && RunSnapshot.isTerminal(persisted.getStatus());
+            boolean accepted = result != null
+                    && (Strings.CS.equals("EXPIRED", result.outcome())
+                    || Strings.CS.equals("ALREADY_TERMINAL", result.outcome()));
+            if (!terminal || !accepted) {
+                log.warn("conversation purge active run not terminal conversationId={} runId={} outcome={} status={}",
+                        conversationId, runId, result == null ? null : result.outcome(),
+                        persisted == null ? null : persisted.getStatus());
+                return PurgeOutcome.retry("ACTIVE_RUN", List.of(runId));
+            }
+        }
+        if (!page.exhausted()) {
+            return PurgeOutcome.retry("ACTIVE_RUN_LIMIT", List.of(conversationId));
         }
         return null;
     }
 
-    private boolean deleteRuntimeKeys(String conversationId) {
-        Set<String> runIds = this.runs.sessionRunIds(conversationId, RUN_BATCH_LIMIT);
-        Set<String> keys = new java.util.LinkedHashSet<>();
-        for (String runId : CollectionUtils.emptyIfNull(runIds)) {
-            keys.add(this.runs.runLeaseKey(runId));
-            keys.add(RedisConversationEventStore.ackKey(conversationId, runId));
-            keys.add(RedisConversationEventStore.terminalAttemptKey(conversationId, runId));
-            keys.add(RedisConversationEventStore.terminalReceiptKey(conversationId, runId));
+    private RunSnapshot readRunForPurge(String runId, TenantUser owner) {
+        if (owner != null && owner.userId() == TenantUser.SYSTEM_USER_ID) {
+            return this.runs.getForPurge(runId, owner.tenantId());
         }
-        keys.addAll(RedisConversationEventStore.perRunKernelKeys(this.redis, conversationId));
+        return this.runs.get(runId);
+    }
+
+    private boolean deleteRuntimeKeys(String conversationId) {
+        Set<String> keys = new java.util.LinkedHashSet<>();
         keys.add(RedisConversationEventStore.eventsKey(conversationId));
         keys.add(RedisConversationEventStore.snapshotKey(conversationId));
         keys.add(RedisConversationEventStore.eventTrimKey(conversationId));
@@ -179,6 +237,9 @@ public class ConversationPurgeService {
         String epochKey = LeaseService.epochKeyFor(ConversationFactStore.compactionLeaseKey(conversationId));
         if (epochKey != null) {
             keys.add(epochKey);
+        }
+        if (CollectionUtils.size(keys) > SESSION_KEY_BUDGET) {
+            return false;
         }
         boolean cleaned = true;
         for (String key : keys) {
@@ -214,11 +275,69 @@ public class ConversationPurgeService {
     }
 
     private boolean deleteRuns(String conversationId, TenantUser owner) {
-        Set<String> runIds = this.runs.sessionRunIds(conversationId, RUN_BATCH_LIMIT);
-        for (String runId : CollectionUtils.emptyIfNull(runIds)) {
-            this.runs.deleteRun(runId, owner.tenantId(), owner.userId());
+        int processedRuns = 0;
+        int otherKeys = 0;
+        int kernelKeys = 0;
+        int leaseKeys = 0;
+        while (processedRuns < RUN_BATCH_LIMIT) {
+            int pageLimit = Math.min(DELETE_SUBBATCH_LIMIT, RUN_BATCH_LIMIT - processedRuns);
+            RunStore.SessionRunPage page;
+            try {
+                page = this.runs.readRunIndexHeadPage(conversationId, pageLimit);
+            } catch (RuntimeException ex) {
+                log.warn("conversation purge run page read failed conversationId={}", conversationId, ex);
+                return false;
+            }
+            if (page.count() == 0L) {
+                if (!page.entries().isEmpty()) {
+                    return false;
+                }
+                // 复核 count/ZCARD 同拍一致
+                try {
+                    return this.runs.readRunIndexCount(conversationId) == 0L;
+                } catch (RuntimeException ex) {
+                    log.warn("conversation purge final run count check failed conversationId={}", conversationId, ex);
+                    return false;
+                }
+            }
+            if (page.entries().isEmpty()) {
+                log.warn("conversation purge run page empty while count>0 conversationId={} count={}",
+                        conversationId, page.count());
+                return false;
+            }
+            for (RunStore.IndexedRun entry : page.entries()) {
+                if (processedRuns >= RUN_BATCH_LIMIT
+                        || otherKeys + OTHER_KEYS_PER_RUN > RUN_OTHER_KEY_BUDGET
+                        || kernelKeys + KERNEL_KEYS_PER_RUN > KERNEL_KEY_BUDGET
+                        || leaseKeys + LEASE_KEYS_PER_RUN > RUN_LEASE_BUDGET) {
+                    return false;
+                }
+                String runId = entry.runId();
+                try {
+                    if (owner.userId() == TenantUser.SYSTEM_USER_ID) {
+                        this.runs.deleteRunForPurge(runId, owner.tenantId(), owner.userId());
+                    } else {
+                        this.runs.deleteRun(runId, owner.tenantId(), owner.userId());
+                    }
+                } catch (RuntimeException ex) {
+                    log.warn("conversation purge run delete failed conversationId={} runId={}", conversationId, runId, ex);
+                    return false;
+                }
+                processedRuns++;
+                otherKeys += OTHER_KEYS_PER_RUN;
+                kernelKeys += KERNEL_KEYS_PER_RUN;
+                leaseKeys += LEASE_KEYS_PER_RUN;
+            }
+            try {
+                if (this.runs.readRunIndexCount(conversationId) == 0L) {
+                    return true;
+                }
+            } catch (RuntimeException ex) {
+                log.warn("conversation purge run count verification failed conversationId={}", conversationId, ex);
+                return false;
+            }
         }
-        return true;
+        return false;
     }
 
     private boolean deleteClaimKeys(String conversationId) {

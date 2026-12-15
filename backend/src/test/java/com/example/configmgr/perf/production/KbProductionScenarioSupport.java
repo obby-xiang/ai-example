@@ -5,7 +5,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-import com.example.configmgr.ai.kb.KbCache;
 import com.example.configmgr.ai.kb.RedisKbCacheStore;
 import com.example.configmgr.perf.redis.Manifest;
 import org.springframework.data.redis.core.script.DefaultRedisScript;

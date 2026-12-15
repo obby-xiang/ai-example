@@ -14,6 +14,7 @@ import com.example.configmgr.ai.memory.ReasoningReplayMissingException;
 import com.example.configmgr.ai.observe.LogSampling;
 import lombok.extern.slf4j.Slf4j;
 import com.example.configmgr.common.ErrorCodes;
+import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.Strings;
 import org.apache.commons.lang3.math.NumberUtils;
@@ -230,8 +231,8 @@ public final class UpstreamErrorClassifier {
             return null;
         }
         String value = StringUtils.trim(raw);
-        Long seconds = NumberUtils.createLong(value);
-        if (seconds != null) {
+        long seconds = NumberUtils.toLong(value, Long.MIN_VALUE);
+        if (seconds != Long.MIN_VALUE) {
             if (seconds < 0L) {
                 return null;
             }
@@ -257,11 +258,9 @@ public final class UpstreamErrorClassifier {
     private static String headerFirst(Throwable error, String name) {
         for (Throwable cause = error; cause != null; cause = next(cause)) {
             HttpHeaders headers = headers(cause);
-            if (headers != null) {
-                String value = headers.getFirst(name);
-                if (value != null) {
-                    return value;
-                }
+            String value = headers.getFirst(name);
+            if (value != null) {
+                return value;
             }
         }
         return null;
@@ -269,12 +268,12 @@ public final class UpstreamErrorClassifier {
 
     private static HttpHeaders headers(Throwable error) {
         if (error instanceof WebClientResponseException web) {
-            return web.getHeaders();
+            return ObjectUtils.getIfNull(web.getHeaders(), HttpHeaders.EMPTY);
         }
         if (error instanceof RestClientResponseException rest) {
-            return rest.getResponseHeaders();
+            return ObjectUtils.getIfNull(rest.getResponseHeaders(), HttpHeaders.EMPTY);
         }
-        return null;
+        return HttpHeaders.EMPTY;
     }
 
     private static String responseBody(Throwable error) {

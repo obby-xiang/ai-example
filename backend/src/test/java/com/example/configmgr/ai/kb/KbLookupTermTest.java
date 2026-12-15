@@ -7,6 +7,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * 矩阵 M11/M12：术语精确/别名命中、归一化、未命中不模糊兜底。
  */
+@org.junit.jupiter.api.extension.ExtendWith(com.example.configmgr.ai.tenant.TenantContextExtension.class)
 class KbLookupTermTest {
 
     @Test

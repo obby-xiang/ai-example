@@ -1,9 +1,12 @@
 package com.example.configmgr.ai.config;
 
 import com.example.configmgr.ai.config.db.AiProvider;
+import com.example.configmgr.ai.fact.ConversationFactStore;
 import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.gate.InputSanitizer;
 import com.example.configmgr.ai.run.CancellationRegistry;
+import com.example.configmgr.ai.run.ClaimCoordinator;
+import com.example.configmgr.ai.run.ClaimToken;
 import com.example.configmgr.ai.run.ResilientChatService;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunStore;
@@ -41,6 +44,7 @@ import static org.mockito.Mockito.when;
  * （跨实例信号走 Redis {@code ai:cfg:ver}）；读路径按版本重载快照。这里没有真 Redis，
  * 因此走的是"DB 版本比对"那条退化路径 —— 也正是单实例正确性的口径。
  */
+@org.junit.jupiter.api.extension.ExtendWith(com.example.configmgr.ai.tenant.TenantContextExtension.class)
 class AiAvailabilityDynamicTest {
 
 	private final AiConfigTestFixture fixture = new AiConfigTestFixture();
@@ -113,6 +117,15 @@ class AiAvailabilityDynamicTest {
 		// 合流面：防护批① 的两道闸门是字段注入（构造器签名不动），此处按同一口径灌入实件 ——
 		// 不灌会 NPE，而灌成 mock 会让"限流器真的判了一次"这件事失去意义。
 		ReflectionTestUtils.setField(built, "inputSanitizer", new InputSanitizer());
+		// B3d 首轮必需协作者：事实 store 幂等 create + 会话 claim 返回有效 token。
+		ConversationFactStore facts = mock(ConversationFactStore.class);
+		ClaimCoordinator claims = mock(ClaimCoordinator.class);
+		ClaimToken claim = new ClaimToken("owner-availability", 1L,
+				java.time.Instant.now().plusSeconds(60));
+		when(claims.tryClaim(any())).thenReturn(java.util.Optional.of(claim));
+		when(claims.release(any(), any())).thenReturn(true);
+		ReflectionTestUtils.setField(built, "conversationFactStore", facts);
+		ReflectionTestUtils.setField(built, "claimCoordinator", claims);
 		return built;
 	}
 

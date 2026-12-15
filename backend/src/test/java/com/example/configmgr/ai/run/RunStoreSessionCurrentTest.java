@@ -65,6 +65,8 @@ class RunStoreSessionCurrentTest {
 
 	private final Map<String, Map<String, String>> hashes = new HashMap<>();
 
+	private final Map<String, Map<String, Double>> zsets = new HashMap<>();
+
 	private final StringRedisTemplate redis = mock(StringRedisTemplate.class);
 
 	private final ValueOperations<String, String> valueOps = mock(ValueOperations.class);
@@ -228,7 +230,7 @@ class RunStoreSessionCurrentTest {
 		ZSetOperations<String, String> active = mock(ZSetOperations.class);
 		Set<ZSetOperations.TypedTuple<String>> delOrdered = new LinkedHashSet<>();
 		delOrdered.add(ZSetOperations.TypedTuple.of(RUN_OLD_DEL, 10d));
-		when(active.reverseRangeWithScores(this.store.sessionActiveKey("s-del"), 0, -1)).thenReturn(delOrdered);
+		when(active.reverseRangeWithScores(this.store.sessionActiveKey("s-del"), 0, 99)).thenReturn(delOrdered);
 		when(this.redis.opsForZSet()).thenReturn(active);
 		String delKey = this.store.sessionCurrentKey("s-del");
 		this.afterValueGet = key -> {
@@ -247,7 +249,7 @@ class RunStoreSessionCurrentTest {
 		this.store.markSessionCurrent("s-set", RUN_1);
 		Set<ZSetOperations.TypedTuple<String>> setOrdered = new LinkedHashSet<>();
 		setOrdered.add(ZSetOperations.TypedTuple.of(RUN_PARKED_SET, 10d));
-		when(active.reverseRangeWithScores(this.store.sessionActiveKey("s-set"), 0, -1)).thenReturn(setOrdered);
+		when(active.reverseRangeWithScores(this.store.sessionActiveKey("s-set"), 0, 99)).thenReturn(setOrdered);
 		String setKey = this.store.sessionCurrentKey("s-set");
 		this.afterValueGet = key -> {
 			if (this.store.runKey(RUN_PARKED_SET).equals(key)) {
@@ -321,8 +323,55 @@ class RunStoreSessionCurrentTest {
 	private Object handleSessionCurrentScript(RedisScript<?> script, List<?> keys, List<Object> args) {
 		String body = script.getScriptAsString();
 		String key = String.valueOf(keys.get(0));
-		String expected = String.valueOf(args.get(0));
+		if (body.contains("RECOVERY_MARK_DUE")) {
+			return 1L;
+		}
+		if (body.contains("SESSION_SLOT_RUNS_TOUCH")) {
+			indexMember(String.valueOf(keys.get(0)), String.valueOf(keys.get(1)),
+					String.valueOf(args.get(0)), Double.parseDouble(String.valueOf(args.get(1))));
+			return 1L;
+		}
+		if (body.contains("TERMINAL_SET_IF_NOT_CANCELLED")) {
+			this.strings.put(key, String.valueOf(args.get(0)));
+			if (keys.size() > 1 && args.size() > 2) {
+				this.strings.put(String.valueOf(keys.get(1)), String.valueOf(args.get(2)));
+			}
+			if (keys.size() >= 5 && args.size() >= 6) {
+				indexMember(String.valueOf(keys.get(3)), String.valueOf(keys.get(4)),
+						String.valueOf(args.get(4)), Double.parseDouble(String.valueOf(args.get(5))));
+			}
+			return 1L;
+		}
+		if (body.contains("RUN_INDEX_HEAD_PAGE")) {
+			String runsKey = String.valueOf(keys.get(0));
+			String countKey = String.valueOf(keys.get(1));
+			String countRaw = this.strings.get(countKey);
+			if (countRaw == null) {
+				return List.of(-1L, "count-missing");
+			}
+			Map<String, Double> members = this.zsets.getOrDefault(runsKey, Map.of());
+			List<Map.Entry<String, Double>> ordered = new ArrayList<>(members.entrySet());
+			ordered.sort((left, right) -> Double.compare(right.getValue(), left.getValue()));
+			int limit = Integer.parseInt(String.valueOf(args.get(0)));
+			List<Object> flat = new ArrayList<>();
+			for (int index = 0; index < ordered.size() && index < limit; index++) {
+				flat.add(ordered.get(index).getKey());
+				flat.add(String.valueOf(ordered.get(index).getValue()));
+			}
+			return List.of(0L, countRaw, flat);
+		}
+		if (body.contains("SESSION_ACTIVE_TOUCH") || body.contains("SESSION_RUNS_REGISTER")
+				|| body.contains("SESSION_ACTIVE_TOUCH_MARK")
+				|| body.contains("ZSCORE") && body.contains("PEXPIRE")) {
+			return 1L;
+		}
+		if (body.contains("PENDING_PUT_CLAIM")) {
+			this.hashes.computeIfAbsent(key, ignored -> new LinkedHashMap<>())
+					.put(String.valueOf(args.get(0)), String.valueOf(args.get(1)));
+			return 1L;
+		}
 		if (body.contains("SESSION_CURRENT_CAS_DELETE")) {
+			String expected = String.valueOf(args.get(0));
 			if (!expected.equals(this.strings.get(key))) {
 				return 0L;
 			}
@@ -330,6 +379,7 @@ class RunStoreSessionCurrentTest {
 			return 1L;
 		}
 		if (body.contains("SESSION_CURRENT_CAS_SET")) {
+			String expected = String.valueOf(args.get(0));
 			if (!expected.equals(this.strings.get(key))) {
 				return 0L;
 			}
@@ -337,6 +387,7 @@ class RunStoreSessionCurrentTest {
 			return 1L;
 		}
 		if (body.contains("SESSION_CURRENT_CAS_PEXPIRE")) {
+			String expected = String.valueOf(args.get(0));
 			if (!expected.equals(this.strings.get(key))) {
 				return 0L;
 			}
@@ -344,6 +395,12 @@ class RunStoreSessionCurrentTest {
 			return 1L;
 		}
 		return null;
+	}
+
+	private void indexMember(String runsKey, String countKey, String runId, double score) {
+		Map<String, Double> members = this.zsets.computeIfAbsent(runsKey, ignored -> new LinkedHashMap<>());
+		members.put(runId, score);
+		this.strings.put(countKey, String.valueOf(members.size()));
 	}
 
 	/** Mockito 的 varargs 可能展开成多个实参、也可能打包成数组；两种形态都摊平。 */
@@ -425,7 +482,7 @@ class RunStoreSessionCurrentTest {
 		Set<ZSetOperations.TypedTuple<String>> ordered = new LinkedHashSet<>();
 		ordered.add(ZSetOperations.TypedTuple.of(RUN_NEXT_S1, 20d));
 		ordered.add(ZSetOperations.TypedTuple.of(RUN_PARKED_S1, 10d));
-		when(active.reverseRangeWithScores(this.store.sessionActiveKey("s-1"), 0, -1)).thenReturn(ordered);
+		when(active.reverseRangeWithScores(this.store.sessionActiveKey("s-1"), 0, 99)).thenReturn(ordered);
 
 		this.store.save(snapshot(RUN_NEXT_S1, "s-1", RunSnapshot.DONE));
 

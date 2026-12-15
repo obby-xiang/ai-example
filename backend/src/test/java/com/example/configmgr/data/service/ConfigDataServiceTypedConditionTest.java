@@ -6,7 +6,12 @@ import com.example.configmgr.data.repo.ConfigDataRowRepository;
 import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.entity.ConfigField;
 import com.example.configmgr.definition.service.DefinitionService;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.TypedQuery;
 import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -16,7 +21,10 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -79,12 +87,132 @@ class ConfigDataServiceTypedConditionTest {
         assertThat(page.getTotalElements()).isEqualTo(1);
     }
 
+    @Test
+    void exactlyFiftyThousandRowsMatchesAllWithFullTotal() {
+        ConfigDataRow template = row("10", "2026/10/1", "001");
+        List<ConfigDataRow> rows = new ArrayList<>(50_000);
+        for (int i = 0; i < 50_000; i++) {
+            rows.add(template);
+        }
+        ConfigDataService service = serviceWithRows(rows);
+
+        var page = service.findPagedFiltered("D", null, cond("amount", "GT", "0"), 0, 200);
+
+        assertThat(page.getContent()).hasSize(200);
+        assertThat(page.getTotalElements()).isEqualTo(50_000);
+        assertThat(page.getTotalPages()).isEqualTo(250);
+    }
+
+    @Test
+    void fiftyThousandOneRowsFailsWithoutPartialPage() {
+        ConfigDataRow template = row("10", "2026/10/1", "001");
+        List<ConfigDataRow> rows = new ArrayList<>(50_001);
+        for (int i = 0; i < 50_001; i++) {
+            rows.add(template);
+        }
+        ConfigDataService service = serviceWithRows(rows);
+
+        assertThatThrownBy(() -> service.findPagedFiltered("D", null, cond("amount", "GT", "0"), 0, 200))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("50000");
+    }
+
+    @Test
+    void invalidStoredRowJsonPropagatesInsteadOfBeingSilentlyExcluded() {
+        ConfigDataRow broken = row("10", "2026/10/1", "001");
+        broken.setDataJson("{not-json");
+        ConfigDataService service = serviceWithRows(List.of(row("10", "2026/10/1", "001"), broken));
+
+        assertThatThrownBy(() -> service.findPagedFiltered("D", null, cond("amount", "GT", "0"), 0, 10))
+                .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void databaseFailurePropagates() {
+        ConfigDataService service = serviceWithFailingRead("db down");
+
+        assertThatThrownBy(() -> service.findPagedFiltered("D", null, cond("amount", "GT", "0"), 0, 10))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("db down");
+    }
+
+    @Test
+    void zeroRowsIsSuccessfulEmptyPage() {
+        ConfigDataService service = serviceWithRows(List.of());
+
+        var page = service.findPagedFiltered("D", null, cond("amount", "GT", "0"), 0, 10);
+
+        assertThat(page.getContent()).isEmpty();
+        assertThat(page.getTotalElements()).isZero();
+    }
+
+    @Test
+    void findPagedFilteredDeclaresRepeatableReadTransaction() throws Exception {
+        Transactional tx = ConfigDataService.class
+                .getMethod("findPagedFiltered", String.class, String.class, QueryCondition.class, int.class, int.class)
+                .getAnnotation(Transactional.class);
+        assertThat(tx).isNotNull();
+        assertThat(tx.isolation()).isEqualTo(Isolation.REPEATABLE_READ);
+    }
+
     private static ConfigDataService serviceWithRows(ConfigDataRow row) {
-        ConfigDataRowRepository rows = mock(ConfigDataRowRepository.class);
+        return serviceWithRows(List.of(row));
+    }
+
+    private static ConfigDataService serviceWithRows(List<ConfigDataRow> rows) {
+        ConfigDataRowRepository repository = mock(ConfigDataRowRepository.class);
         DefinitionService definitions = mock(DefinitionService.class);
         when(definitions.findByCode("D")).thenReturn(definition());
-        when(rows.findByDefCodeOrderByRowKey("D")).thenReturn(List.of(row));
-        return new ConfigDataService(rows, definitions);
+        when(repository.findByDefCodeOrderByRowKey("D")).thenReturn(rows);
+        EntityManager entityManager = mock(EntityManager.class);
+        stubBatchedQuery(entityManager, "D", rows);
+        ConfigDataService service = new ConfigDataService(repository, definitions);
+        ReflectionTestUtils.setField(service, "entityManager", entityManager);
+        return service;
+    }
+
+    private static ConfigDataService serviceWithFailingRead(String message) {
+        ConfigDataRowRepository repository = mock(ConfigDataRowRepository.class);
+        DefinitionService definitions = mock(DefinitionService.class);
+        when(definitions.findByCode("D")).thenReturn(definition());
+        when(repository.findByDefCodeOrderByRowKey("D")).thenThrow(new IllegalStateException(message));
+        EntityManager entityManager = mock(EntityManager.class);
+        stubFailingQuery(entityManager, message);
+        ConfigDataService service = new ConfigDataService(repository, definitions);
+        ReflectionTestUtils.setField(service, "entityManager", entityManager);
+        return service;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void stubBatchedQuery(EntityManager entityManager, String defCode, List<ConfigDataRow> rows) {
+        TypedQuery<ConfigDataRow> query = mock(TypedQuery.class);
+        when(entityManager.createQuery(anyString(), eq(ConfigDataRow.class))).thenReturn(query);
+        when(query.setParameter(anyString(), any())).thenReturn(query);
+        int[] offset = {0};
+        int[] limit = {0};
+        doAnswer(invocation -> {
+            offset[0] = invocation.getArgument(0);
+            return query;
+        }).when(query).setFirstResult(anyInt());
+        doAnswer(invocation -> {
+            limit[0] = invocation.getArgument(0);
+            return query;
+        }).when(query).setMaxResults(anyInt());
+        when(query.getResultList()).thenAnswer(invocation -> {
+            int from = Math.min(offset[0], rows.size());
+            int to = Math.min(from + limit[0], rows.size());
+            return new ArrayList<>(rows.subList(from, to));
+        });
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void stubFailingQuery(EntityManager entityManager, String message) {
+        TypedQuery<ConfigDataRow> query = mock(TypedQuery.class);
+        when(entityManager.createQuery(anyString(), eq(ConfigDataRow.class))).thenReturn(query);
+        when(query.setParameter(anyString(), any())).thenReturn(query);
+        when(query.setFirstResult(anyInt())).thenReturn(query);
+        when(query.setMaxResults(anyInt())).thenReturn(query);
+        when(query.getResultList()).thenThrow(new IllegalStateException(message));
     }
 
     private static ConfigDefinition definition() {

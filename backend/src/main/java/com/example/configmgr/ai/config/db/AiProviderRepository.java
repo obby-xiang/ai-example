@@ -6,14 +6,15 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * provider 主档仓储（JpaRepository + 方法名派生查询）。
+ * 租户内的 provider 主档仓储。
  */
 public interface AiProviderRepository extends JpaRepository<AiProvider, Long> {
 
-    Optional<AiProvider> findByCode(String code);
+    Optional<AiProvider> findByTenantIdAndCode(Long tenantId, String code);
 
-    /**
-     * 设置页/快照的全量口径：稳定排序（sort_order 升序，同序按 id）。
-     */
-    List<AiProvider> findAllByOrderBySortOrderAscIdAsc();
+    Optional<AiProvider> findByIdAndTenantId(Long id, Long tenantId);
+
+    List<AiProvider> findAllByTenantIdOrderBySortOrderAscIdAsc(Long tenantId);
+
+    long countByTenantId(Long tenantId);
 }

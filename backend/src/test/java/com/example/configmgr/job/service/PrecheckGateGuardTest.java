@@ -1,5 +1,8 @@
 package com.example.configmgr.job.service;
 
+import com.example.configmgr.ai.tenant.TenantContextExtension;
+import org.junit.jupiter.api.extension.ExtendWith;
+
 import com.example.configmgr.ai.gate.ToolPreflightService;
 import com.example.configmgr.common.ConflictException;
 import com.example.configmgr.common.ErrorCodes;
@@ -58,6 +61,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * 最近一次 COMPLETED 且 errorCount==0 → 放行（且更早的失败不作算）；EXPORT 不受本守卫约束；
  * 以及"真跑一次预检查（无上传文件）→ FAILED → 导入被拒"的端到端反例。
  */
+@ExtendWith(TenantContextExtension.class)
 @SpringBootTest
 @AutoConfigureMockMvc
 @TestPropertySource(properties = {

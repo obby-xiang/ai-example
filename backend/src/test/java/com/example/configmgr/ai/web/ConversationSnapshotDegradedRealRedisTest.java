@@ -341,6 +341,7 @@ class ConversationSnapshotDegradedRealRedisTest {
                 String.valueOf(runEpoch), Duration.ofHours(1));
         this.redis.opsForValue().set(ClaimCoordinator.claimKey(conversationId),
                 claimFence + "|claim-owner", Duration.ofSeconds(60));
+        indexRun(conversationId, runId);
         cleanupKeys.addAll(List.of(RedisConversationEventStore.runKey(conversationId, runId),
                 RedisConversationEventStore.runStateKey(conversationId, runId),
                 RedisConversationEventStore.leaseKey(conversationId, runId),
@@ -348,6 +349,21 @@ class ConversationSnapshotDegradedRealRedisTest {
                 RedisConversationEventStore.ackKey(conversationId, runId),
                 RedisConversationEventStore.terminalAttemptKey(conversationId, runId),
                 RedisConversationEventStore.terminalReceiptKey(conversationId, runId)));
+    }
+
+    private void indexRun(String conversationId, String run) {
+        String runsKey = ConversationFactStore.runsKey(conversationId);
+        Boolean added = this.redis.opsForZSet().add(runsKey, run, NOW.toEpochMilli());
+        if (added == null) {
+            throw new IllegalStateException("run index add returned no result");
+        }
+        if (Boolean.TRUE.equals(added)) {
+            Long count = this.redis.opsForValue().increment(ConversationFactStore.runCountKey(conversationId));
+            if (count == null) {
+                throw new IllegalStateException("run count increment returned no result");
+            }
+        }
+        this.redis.expire(runsKey, Duration.ofHours(1));
     }
 
     private void trackConversation(String conversationId) {
@@ -364,6 +380,8 @@ class ConversationSnapshotDegradedRealRedisTest {
                 RedisConversationEventStore.eventsKey(conversationId),
                 RedisConversationEventStore.snapshotKey(conversationId),
                 RedisConversationEventStore.eventTrimKey(conversationId),
+                ConversationFactStore.runsKey(conversationId),
+                ConversationFactStore.runCountKey(conversationId),
                 base + ":claim:fence"));
     }
 

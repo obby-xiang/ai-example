@@ -34,13 +34,20 @@ import java.time.LocalDateTime;
 @Entity
 @Table(name = "ai_model",
         uniqueConstraints = @UniqueConstraint(name = "uq_ai_model_provider_model",
-                columnNames = { "provider_id", "model_id" }))
+                columnNames = {"tenant_id", "provider_id", "model_id"}))
 public class AiProviderModel implements Persistable<Long> {
 
     @Id
     @JsonProperty("id")
     @JsonFormat(shape = JsonFormat.Shape.STRING)
     private Long id;
+
+    /**
+     * 所属租户（与 provider 同一租户边界）。
+     */
+    @JsonIgnore
+    @Column(name = "tenant_id", nullable = false)
+    private Long tenantId;
 
     @JsonIgnore
     @ToString.Exclude

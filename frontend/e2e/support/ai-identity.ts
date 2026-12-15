@@ -28,8 +28,19 @@ import { type Page } from '@playwright/test'
 
 /** AI 身份（默认 = 目录首项：租户一 / 用户 101，与前端 `loadTenantDirectory` 的落点一致）。 */
 export interface AiIdentity {
-  tenantId: number
-  userId: number
+  tenantId: string | number
+  userId: string | number
+}
+
+/** 身份 ID 归一化：安全正整型 number 转十进制字符串；十进制正整数文本原样保留；其余拒绝。 */
+function normalizeIdentityId(value: unknown): string | null {
+  if (typeof value === 'number') {
+    return Number.isSafeInteger(value) && value > 0 ? String(value) : null
+  }
+  if (typeof value === 'string') {
+    return /^[1-9]\d*$/.test(value) ? value : null
+  }
+  return null
 }
 
 export const AI_IDENTITY: AiIdentity = {
@@ -247,21 +258,20 @@ export function sessionRunsIndexKey(sessionId: string, identity: AiIdentity = AI
   return `ai:session:runs:${identityFingerprint(identity)}:${sessionId}`
 }
 
-/** 页面当前身份（`ai-identity`；未落身份 = null）。 */
+/** 页面当前身份（`ai-identity`；未落身份或任一 ID 非法 = null，合法值归一为字符串）。 */
 export async function pageIdentity(page: Page): Promise<AiIdentity | null> {
-  return page.evaluate(() => {
-    const raw = sessionStorage.getItem('ai-identity')
-    if (!raw) return null
-    try {
-      const value = JSON.parse(raw) as { tenantId?: unknown; userId?: unknown }
-      if (typeof value.tenantId === 'number' && typeof value.userId === 'number') {
-        return { tenantId: value.tenantId, userId: value.userId }
-      }
-      return null
-    } catch {
-      return null
-    }
-  })
+  const raw = await page.evaluate(() => sessionStorage.getItem('ai-identity'))
+  if (!raw) return null
+  try {
+    const value = JSON.parse(raw) as { tenantId?: unknown; userId?: unknown } | null
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) return null
+    const tenantId = normalizeIdentityId(value.tenantId)
+    const userId = normalizeIdentityId(value.userId)
+    if (tenantId === null || userId === null) return null
+    return { tenantId, userId }
+  } catch {
+    return null
+  }
 }
 
 /**
@@ -273,7 +283,7 @@ export async function pageIdentity(page: Page): Promise<AiIdentity | null> {
 export async function pageSessionId(page: Page, identity: AiIdentity = AI_IDENTITY): Promise<string> {
   const actual = await pageIdentity(page)
   if (actual === null) throw new Error('页面尚未落 AI 身份（sessionStorage 无 ai-identity）')
-  if (actual.tenantId !== identity.tenantId || actual.userId !== identity.userId) {
+  if (identityFingerprint(actual) !== identityFingerprint(identity)) {
     throw new Error(
       `页面身份 ${identityFingerprint(actual)} 与直连取证身份 ${identityFingerprint(identity)} 不一致：`
       + '跨身份取证会读到别人的会话/历史（直连身份须与页面同身份）'
@@ -292,29 +302,23 @@ async function readSessionKey(page: Page, identity: AiIdentity): Promise<string>
 /** 断言页面身份 == 直连取证身份（口径：直连必须与页面同身份，不得跨身份取证）。 */
 export async function expectSameIdentity(page: Page, identity: AiIdentity = AI_IDENTITY): Promise<void> {
   const actual = await pageIdentity(page)
-  if (actual === null || actual.tenantId !== identity.tenantId || actual.userId !== identity.userId) {
+  if (actual === null || identityFingerprint(actual) !== identityFingerprint(identity)) {
     throw new Error(
       `页面身份 ${JSON.stringify(actual)} 与直连身份 ${JSON.stringify(identity)} 不一致：跨身份取证会读到别人的会话/历史`
     )
   }
 }
 
-/** 页面侧会话指针键（在浏览器上下文按 `ai-identity` 求值；无身份即报错）。 */
+/** 页面侧会话指针键（复用 `pageIdentity` 归一结果；无身份或非法即报错）。 */
 export async function pageSessionKeyOf(page: Page): Promise<string> {
-  return page.evaluate(() => {
-    const raw = sessionStorage.getItem('ai-identity')
-    if (!raw) throw new Error('页面尚未落 AI 身份（sessionStorage 无 ai-identity）')
-    const value = JSON.parse(raw) as { tenantId: number; userId: number }
-    return `ai-session-id:${value.tenantId}:${value.userId}`
-  })
+  const identity = await pageIdentity(page)
+  if (identity === null) throw new Error('页面尚未落 AI 身份（sessionStorage 无 ai-identity）')
+  return pageSessionKey(identity)
 }
 
-/** 页面侧镜像键（在浏览器上下文按 `ai-identity` 求值）。 */
+/** 页面侧镜像键（复用 `pageIdentity` 归一结果；无身份或非法即报错）。 */
 export async function pageMirrorKeyOf(page: Page, sessionId: string): Promise<string> {
-  return page.evaluate((sid) => {
-    const raw = sessionStorage.getItem('ai-identity')
-    if (!raw) throw new Error('页面尚未落 AI 身份（sessionStorage 无 ai-identity）')
-    const value = JSON.parse(raw) as { tenantId: number; userId: number }
-    return `ai-mirror:${value.tenantId}:${value.userId}:${sid}`
-  }, sessionId)
+  const identity = await pageIdentity(page)
+  if (identity === null) throw new Error('页面尚未落 AI 身份（sessionStorage 无 ai-identity）')
+  return pageMirrorKey(sessionId, identity)
 }

@@ -234,6 +234,12 @@ public class ToolPreflightService {
 
     private static final String EXPORT_FILE_TYPE = "EXPORT";
 
+    private static final int REPLACE_IMPACT_PAGE_SIZE = 500;
+
+    private static final int REPLACE_IMPACT_MAX_PAGES = 100;
+
+    private static final int REPLACE_IMPACT_MAX_ROWS = 50_000;
+
     private static final ObjectWriter CANONICAL_JSON = AiJsonUtils.OBJECT_MAPPER.writer()
             .with(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS);
 
@@ -1095,23 +1101,38 @@ public class ToolPreflightService {
             candidates.addAll(defCodes);
         }
         for (String defCode : candidates) {
-            try {
-                for (ExportFilterDefinition definition : this.exportFilterSchemaService.schemaFor(defCode)) {
-                    if (Strings.CS.equals(fieldCode, definition.key())) {
-                        return definition.label();
-                    }
-                }
-            } catch (RuntimeException ex) {
-                // 该配置取不到 schema：继续尝试其他候选，不用字段编码冒充标签
-                if (LogSampling.canAcquire("preflight-schema-candidate")) {
-                    log.warn("could not read export filter schema for a defCode candidate; continuing", ex);
-                }
+            LabelLookup lookup = schemaLabelFor(fieldCode, defCode);
+            if (lookup.isFound()) {
+                return lookup.label();
             }
         }
         if (StringUtils.isNotBlank(entryDefCode)) {
             // 指明了配置项却查不到：保持 fail-closed，不回退公共筛选。
             return null;
         }
+        return commonFilterLabel(fieldCode);
+    }
+
+    /**
+     * 在单个候选配置项的 schema 中查找字段标签；命中即返回（label 为 null 也算命中并停止搜索）。
+     */
+    private LabelLookup schemaLabelFor(String fieldCode, String candidate) {
+        try {
+            for (ExportFilterDefinition definition : this.exportFilterSchemaService.schemaFor(candidate)) {
+                if (Strings.CS.equals(fieldCode, definition.key())) {
+                    return new LabelLookup(true, definition.label());
+                }
+            }
+        } catch (RuntimeException ex) {
+            // 该配置取不到 schema：继续尝试其他候选，不用字段编码冒充标签
+            if (LogSampling.canAcquire("preflight-schema-candidate")) {
+                log.warn("could not read export filter schema for a defCode candidate; continuing", ex);
+            }
+        }
+        return new LabelLookup(false, null);
+    }
+
+    private String commonFilterLabel(String fieldCode) {
         try {
             List<ExportFilterDefinition> commonFilters = this.exportFilterSchemaService.commonFilters();
             if (CollectionUtils.isEmpty(commonFilters)) {
@@ -1129,6 +1150,9 @@ public class ToolPreflightService {
             }
         }
         return null;
+    }
+
+    private record LabelLookup(boolean isFound, String label) {
     }
 
     private static List<String> conditionValues(JsonNode valueNode) {
@@ -1248,22 +1272,30 @@ public class ToolPreflightService {
                     : "任务 #" + taskId + " 不存在，本次未续接");
         }
         Task task = found.get();
-        if (task.getType() != Task.TaskType.EXPORT) {
-            return ContinuationTarget.failed(english
-                    ? "Task #" + taskId + " is not an EXPORT task; nothing was continued"
-                    : "任务 #" + taskId + " 不是 EXPORT 任务，本次未续接");
-        }
-        if (task.getStatus() != Task.TaskStatus.ACTIVE) {
-            return ContinuationTarget.failed(english
-                    ? "Task #" + taskId + " is " + task.getStatus() + "; only ACTIVE EXPORT tasks can be continued"
-                    : "任务 #" + taskId + " 已是 " + task.getStatus() + "，只能续接未完成的 EXPORT 任务");
-        }
-        if (!TaskService.isContinuationEligible(task, requestedType)) {
-            return ContinuationTarget.failed(english
-                    ? "Task #" + taskId + " is not eligible for continuation; nothing was continued"
-                    : "任务 #" + taskId + " 不满足续接条件，本次未续接");
+        String problem = continuationTaskProblem(task, taskId, requestedType, english);
+        if (problem != null) {
+            return ContinuationTarget.failed(problem);
         }
         return new ContinuationTarget(task, "");
+    }
+
+    private static String continuationTaskProblem(Task task, Long taskId, Task.TaskType requestedType, boolean english) {
+        if (task.getType() != Task.TaskType.EXPORT) {
+            return english
+                    ? "Task #" + taskId + " is not an EXPORT task; nothing was continued"
+                    : "任务 #" + taskId + " 不是 EXPORT 任务，本次未续接";
+        }
+        if (task.getStatus() != Task.TaskStatus.ACTIVE) {
+            return english
+                    ? "Task #" + taskId + " is " + task.getStatus() + "; only ACTIVE EXPORT tasks can be continued"
+                    : "任务 #" + taskId + " 已是 " + task.getStatus() + "，只能续接未完成的 EXPORT 任务";
+        }
+        if (!TaskService.isContinuationEligible(task, requestedType)) {
+            return english
+                    ? "Task #" + taskId + " is not eligible for continuation; nothing was continued"
+                    : "任务 #" + taskId + " 不满足续接条件，本次未续接";
+        }
+        return null;
     }
 
     /**
@@ -1552,33 +1584,43 @@ public class ToolPreflightService {
                 continue;
             }
             hasConditions = true;
-            for (Map.Entry<String, Object> condition : item.conditions().entrySet()) {
-                if (StringUtils.isBlank(condition.getKey())) {
-                    return hint;
-                }
-                List<String> values = conditionValues(
-                        AiJsonUtils.OBJECT_MAPPER.valueToTree(condition.getValue()));
-                if (CollectionUtils.isEmpty(values)) {
-                    return hint;
-                }
-                ObjectNode entry = AiJsonUtils.OBJECT_MAPPER.createObjectNode();
-                entry.put("fieldCode", condition.getKey());
-                entry.put("operator", CollectionUtils.size(values) > 1 ? "IN" : "EQ");
-                entry.put("defCode", item.defCode());
-                if (CollectionUtils.size(values) > 1) {
-                    var array = entry.putArray("value");
-                    values.forEach(array::add);
-                } else {
-                    entry.put("value", values.getFirst());
-                }
-                String clause = conditionSummaryClause(entry, defCodes, false);
-                if (clause == null) {
-                    return hint;
-                }
-                clauses.add(clause);
+            if (!hasValidAppliedItemClauses(item, defCodes, clauses)) {
+                return hint;
             }
         }
         return hasConditions ? StringUtils.join(clauses, "；") : "不筛选（全部数据）";
+    }
+
+    private boolean hasValidAppliedItemClauses(ExportJobInput.Item item, List<String> defCodes, List<String> clauses) {
+        for (Map.Entry<String, Object> condition : item.conditions().entrySet()) {
+            String clause = appliedConditionClause(condition.getKey(), condition.getValue(), item.defCode(), defCodes);
+            if (clause == null) {
+                return false;
+            }
+            clauses.add(clause);
+        }
+        return true;
+    }
+
+    private String appliedConditionClause(String fieldCode, Object rawValue, String defCode, List<String> defCodes) {
+        if (StringUtils.isBlank(fieldCode)) {
+            return null;
+        }
+        List<String> values = conditionValues(AiJsonUtils.OBJECT_MAPPER.valueToTree(rawValue));
+        if (CollectionUtils.isEmpty(values)) {
+            return null;
+        }
+        ObjectNode entry = AiJsonUtils.OBJECT_MAPPER.createObjectNode();
+        entry.put("fieldCode", fieldCode);
+        entry.put("operator", CollectionUtils.size(values) > 1 ? "IN" : "EQ");
+        entry.put("defCode", defCode);
+        if (CollectionUtils.size(values) > 1) {
+            var array = entry.putArray("value");
+            values.forEach(array::add);
+        } else {
+            entry.put("value", values.getFirst());
+        }
+        return conditionSummaryClause(entry, defCodes, false);
     }
 
     private static ConditionView continuationConditionViewOf(Task task) {
@@ -1664,17 +1706,8 @@ public class ToolPreflightService {
      */
     private Impact stagingImpact(Long taskId, List<TaskItem> items, int defs, boolean english, String publishMode) {
         long rows = 0L;
-        try {
-            for (TaskItem item : items) {
-                rows += this.stagingRowRepository.countByTaskIdAndDefCode(taskId, item.getDefCode());
-            }
-        } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("preflight-staging-impact-read")) {
-                log.warn("publish impact could not read staged row count (treated as inestimable)", ex);
-            }
-            return new Impact(
-                    english ? "Will publish " + defs + " configuration items" : "将发布 " + defs + " 个配置项",
-                    "publish:" + defs + ":unknown");
+        for (TaskItem item : items) {
+            rows += this.stagingRowRepository.countByTaskIdAndDefCode(taskId, item.getDefCode());
         }
         if (!Strings.CS.equals("REPLACE", publishMode)) {
             String formatted = String.format(Locale.ROOT, "%,d", rows);
@@ -1687,21 +1720,9 @@ public class ToolPreflightService {
     }
 
     private Impact replaceImpact(Long taskId, List<TaskItem> items, int defs, long stagedRows, boolean english) {
+        ReplaceImpactBudget budget = new ReplaceImpactBudget(stagedRows);
         String formatted = String.format(Locale.ROOT, "%,d", stagedRows);
-        ReplaceDeletionImpact deletion;
-        try {
-            deletion = countReplaceDeletions(taskId, items);
-        } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("preflight-replace-impact-read")) {
-                log.warn("publish replace impact could not count existing rows for deletion (treated as inestimable)", ex);
-            }
-            return new Impact(
-                    english ? "Will publish " + defs + " configuration items · write/replace " + formatted
-                            + " staged rows; the number of existing rows to delete in the replaced scopes is unknown"
-                            : "将发布 " + defs + " 个配置项 · 写入/替换 " + formatted
-                            + " 行暂存数据；范围内删除的既有数据行数未知",
-                    "publish-replace:" + defs + ":" + stagedRows + ":unknown");
-        }
+        ReplaceDeletionImpact deletion = countReplaceDeletions(taskId, items, budget);
         String deleted = String.format(Locale.ROOT, "%,d", deletion.deletedRows());
         return new Impact(
                 english ? "Will publish " + defs + " configuration items · write/replace " + formatted
@@ -1715,7 +1736,45 @@ public class ToolPreflightService {
     private record ReplaceDeletionImpact(long deletedRows, String protectedFact) {
     }
 
-    private ReplaceDeletionImpact countReplaceDeletions(Long taskId, List<TaskItem> items) {
+    private static final class ReplaceImpactBudget {
+        private int pagesRead;
+        private int rowsRead;
+        private long stagedRows;
+
+        private ReplaceImpactBudget(long stagedRows) {
+            addStagedRows(stagedRows);
+        }
+
+        private void addStagedRows(long rows) {
+            stagedRows += rows;
+            if (stagedRows > REPLACE_IMPACT_MAX_ROWS) {
+                throw new CodedIllegalStateException(ErrorCodes.ILLEGAL_STATE,
+                        "Replace impact staged rows exceed limit " + REPLACE_IMPACT_MAX_ROWS
+                                + " (stagedRows=" + stagedRows + ")");
+            }
+        }
+
+        private void beforePage(String defCode) {
+            if (pagesRead >= REPLACE_IMPACT_MAX_PAGES) {
+                throw new CodedIllegalStateException(ErrorCodes.ILLEGAL_STATE,
+                        "Replace impact exceeded page limit " + REPLACE_IMPACT_MAX_PAGES
+                                + " (defCode=" + defCode + ")");
+            }
+            pagesRead++;
+        }
+
+        private void afterPage(int rows, String defCode) {
+            rowsRead += rows;
+            if (rowsRead > REPLACE_IMPACT_MAX_ROWS) {
+                throw new CodedIllegalStateException(ErrorCodes.ILLEGAL_STATE,
+                        "Replace impact exceeded row limit " + REPLACE_IMPACT_MAX_ROWS
+                                + " (defCode=" + defCode + ")");
+            }
+        }
+    }
+
+    private ReplaceDeletionImpact countReplaceDeletions(Long taskId, List<TaskItem> items,
+                                                        ReplaceImpactBudget budget) {
         if (this.definitionService == null || this.dataRowRepository == null) {
             throw new IllegalStateException("Replace impact counters are unavailable");
         }
@@ -1725,13 +1784,18 @@ public class ToolPreflightService {
             String defCode = item.getDefCode();
             ConfigDefinition definition = this.definitionService.findByCode(defCode);
             List<ConfigStagingRow> staged = this.stagingRowRepository.findByTaskIdAndDefCode(taskId, defCode);
-            deletedRows += countReplaceDeletions(defCode, scopeTypeOf(definition), staged, protectedDigest);
+            if (CollectionUtils.size(staged) > REPLACE_IMPACT_MAX_ROWS) {
+                throw new CodedIllegalStateException(ErrorCodes.ILLEGAL_STATE,
+                        "Replace impact staged rows exceed limit " + REPLACE_IMPACT_MAX_ROWS
+                                + " (defCode=" + defCode + ")");
+            }
+            deletedRows += countReplaceDeletions(defCode, scopeTypeOf(definition), staged, protectedDigest, budget);
         }
         return new ReplaceDeletionImpact(deletedRows, toHex(protectedDigest.digest()));
     }
 
     private long countReplaceDeletions(String defCode, String scopeType, List<ConfigStagingRow> staged,
-                                       MessageDigest protectedDigest) {
+                                       MessageDigest protectedDigest, ReplaceImpactBudget budget) {
         Map<String, Set<String>> keptKeysByScope = new LinkedHashMap<>();
         LocalDateTime importedAt = staged.stream().map(ConfigStagingRow::getCreatedAt)
                 .filter(Objects::nonNull).min(LocalDateTime::compareTo).orElse(null);
@@ -1741,17 +1805,22 @@ public class ToolPreflightService {
         long deletedRows = 0L;
         for (Map.Entry<String, Set<String>> entry : keptKeysByScope.entrySet()) {
             deletedRows += countReplaceDeletionsInScope(defCode, scopeType, entry.getKey(), entry.getValue(),
-                    importedAt, protectedDigest);
+                    importedAt, protectedDigest, budget);
         }
         return deletedRows;
     }
 
     private long countReplaceDeletionsInScope(String defCode, String scopeType, String scopeKey, Set<String> keptKeys,
-                                              LocalDateTime importedAt, MessageDigest protectedDigest) {
+                                              LocalDateTime importedAt, MessageDigest protectedDigest,
+                                              ReplaceImpactBudget budget) {
         long deletedRows = 0L;
-        for (int pageNo = 0; ; pageNo++) {
+        int pageNumber = 0;
+        while (true) {
+            budget.beforePage(defCode);
             Page<ConfigDataRow> page = this.dataRowRepository.findRowsInScopePaged(defCode, scopeType, scopeKey,
-                    PageRequest.of(pageNo, 500));
+                    PageRequest.of(pageNumber, REPLACE_IMPACT_PAGE_SIZE));
+            pageNumber++;
+            budget.afterPage(CollectionUtils.size(page.getContent()), defCode);
             for (ConfigDataRow row : page.getContent()) {
                 if (keptKeys.contains(row.getRowKey())) {
                     continue;
@@ -1846,19 +1915,12 @@ public class ToolPreflightService {
     private Long summedRows(Long taskId, String fileType) {
         long rows = 0L;
         boolean known = false;
-        try {
-            for (TaskFile file : this.taskFileRepository.findByTaskId(taskId)) {
-                if (!Strings.CS.equals(fileType, file.getFileType()) || file.getRowCount() == null) {
-                    continue;
-                }
-                rows += file.getRowCount();
-                known = true;
+        for (TaskFile file : this.taskFileRepository.findByTaskId(taskId)) {
+            if (!Strings.CS.equals(fileType, file.getFileType()) || file.getRowCount() == null) {
+                continue;
             }
-        } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("preflight-file-impact-read")) {
-                log.warn("impact could not read file row count (treated as inestimable)", ex);
-            }
-            return null;
+            rows += file.getRowCount();
+            known = true;
         }
         return known ? rows : null;
     }

@@ -1,0 +1,595 @@
+diff --git a/backend/src/main/java/com/example/configmgr/ai/context/ToolResultShrink.java b/backend/src/main/java/com/example/configmgr/ai/context/ToolResultShrink.java
+index 40a0685f..44919a3f 100644
+--- a/backend/src/main/java/com/example/configmgr/ai/context/ToolResultShrink.java
++++ b/backend/src/main/java/com/example/configmgr/ai/context/ToolResultShrink.java
+@@ -15,7 +15,7 @@ import java.util.Map;
+ import java.util.Set;
+ 
+ /**
+- * 越窗时的最后一刀：把<b>最新、未受保护</b>的工具结果<b>收窄</b>（C13 第 3 项）。
++ * 越窗时的最后一刀：把<b>最新、未受保护</b>的工具结果<b>收窄</b>。
+  *
+  * <h2>为什么需要它（与 L1 的分工）</h2>
+  * L1（{@link ToolResultClearing}）只清 {@code keep-tool-pairs} 之外的<b>旧</b>结果；最近的几对一律不碰
+@@ -177,7 +177,7 @@ public final class ToolResultShrink {
+ 			if (!truncation.truncated()) {
+ 				break;
+ 			}
+-			// I6：再收缩不得把<b>首次</b>的 originalChars 改写成"这次看到的长度"。
++			// 再收缩不得把<b>首次</b>的 originalChars 改写成"这次看到的长度"。
+ 			// 已被裁过的结果（如 originalChars=20000 / message≈5100）再收一刀时，forModel 只看得见
+ 			// 现在这份文本；沿用更大的那个才是"原文有多长"的事实（取两值最大，不新造字段）。
+ 			truncation = keepLargerOriginalChars(truncation, envelope.originalChars());
+@@ -209,7 +209,7 @@ public final class ToolResultShrink {
+ 	}
+ 
+ 	/**
+-	 * 保留更大的 {@code originalChars}（I6）：二次/多次收缩时，"早先那份原文有多长"不能被覆盖成
++	 * 保留更大的 {@code originalChars}：二次/多次收缩时，"早先那份原文有多长"不能被覆盖成
+ 	 * "这次看到的长度" —— 否则信封字段与台账全文自相矛盾。
+ 	 */
+ 	private static ToolResultLimiter.Truncation keepLargerOriginalChars(ToolResultLimiter.Truncation truncation,
+diff --git a/backend/src/main/java/com/example/configmgr/ai/context/TurnBudgetPlan.java b/backend/src/main/java/com/example/configmgr/ai/context/TurnBudgetPlan.java
+index f6baddb2..c342db10 100644
+--- a/backend/src/main/java/com/example/configmgr/ai/context/TurnBudgetPlan.java
++++ b/backend/src/main/java/com/example/configmgr/ai/context/TurnBudgetPlan.java
+@@ -3,7 +3,7 @@ package com.example.configmgr.ai.context;
+ import com.example.configmgr.common.ErrorCodes;
+ 
+ /**
+- * 轮内（工具回环）上下文预算判定（工具轮内上下文预算批）。
++ * 轮内（工具回环）上下文预算判定。
+  *
+  * <h2>它补的是哪一段</h2>
+  * 轮首压缩（{@link ContextCompactor}）只在"这一次请求发出前"判一次；一次带工具的轮次里，
+@@ -101,7 +101,7 @@ public final class TurnBudgetPlan {
+ 	/**
+ 	 * 轮内<b>硬截断</b>（越窗恢复丢最旧轮）的记账原因。
+ 	 *
+-	 * <p>与轮首 L3 的 {@code l3_hard_trim} <b>刻意不同串</b>：轮内事件不推进谱系（N1：最多写 L2），
++	 * <p>与轮首 L3 的 {@code l3_hard_trim} <b>刻意不同串</b>：轮内事件不推进谱系（最多写 L2），
+ 	 * 台账消费者要能一眼分出"轮首压缩的谱系推进"与"轮内临时救场"—— 否则按时间读台账会把
+ 	 * 轮内 L1/L3 事件误读成"谱系回退"。轮内事件统一以 {@code turn_} 前缀标识。
+ 	 */
+@@ -135,7 +135,7 @@ public final class TurnBudgetPlan {
+ 	 * @param deltaSinceUsageTokens  真值口径下"发出上一跳之后新增"的部分（本批工具结果 + 追加指令）
+ 	 * @param armed                  本轮是否已进入收尾（armed）
+ 	 * @param armedBatches           本轮 armed 之后已被拦下的工具批次数
+-	 * @param maxOutputTokens        本轮请求的生效 {@code max_tokens}（B1：预留取它与配置预留的较大值；
++	 * @param maxOutputTokens        本轮请求的生效 {@code max_tokens}（预留取它与配置预留的较大值；
+ 	 *                               {@code <=0} = 未声明，沿用配置预留）
+ 	 */
+ 	public record Request(int limitTokens, int reserveTokens, int l1Percent, int wrapUpPercent,
+@@ -178,7 +178,7 @@ public final class TurnBudgetPlan {
+ 		}
+ 
+ 		/**
+-		 * 该判定若以失败收尾，应使用的错误码（C13 第 5 项）。
++		 * 该判定若以失败收尾，应使用的错误码。
+ 		 *
+ 		 * <p><b>收尾被无视 ≠ 真越窗</b>：{@link #REASON_WRAP_UP_IGNORED} 是"模型在被要求收尾后仍反复
+ 		 * 要工具"（硬上界命中），与"prompt 真的吃掉了整窗"是两件事。两者若共用
+@@ -203,7 +203,7 @@ public final class TurnBudgetPlan {
+ 			return new Decision(Action.PROCEED, 0d, 0, 0, 0, true, REASON_LIMIT_UNKNOWN);
+ 		}
+ 		int limit = Math.max(0, request.limitTokens());
+-		// C13/B1：预留按实际窗口收口（小窗口下绝对预留会把分母压成个位数 ⇒ 退化分母），
++		// 预留按实际窗口收口（小窗口下绝对预留会把分母压成个位数 ⇒ 退化分母），
+ 		// 并与轮首同口径考虑本轮真实 max_tokens（声明 32000 时按 32000 留输出空间）
+ 		int reserve = ContextTrigger.effectiveReserve(limit, request.reserveTokens(), request.maxOutputTokens());
+ 		int nextEst = request.nextEstimate();
+diff --git a/backend/src/main/java/com/example/configmgr/ai/exec/AiExecutorConfig.java b/backend/src/main/java/com/example/configmgr/ai/exec/AiExecutorConfig.java
+index 38d00107..977f2633 100644
+--- a/backend/src/main/java/com/example/configmgr/ai/exec/AiExecutorConfig.java
++++ b/backend/src/main/java/com/example/configmgr/ai/exec/AiExecutorConfig.java
+@@ -14,36 +14,35 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
+ import java.util.concurrent.ScheduledExecutorService;
+ import java.util.concurrent.ScheduledThreadPoolExecutor;
+ import java.util.concurrent.ThreadPoolExecutor;
++import java.util.concurrent.TimeUnit;
+ 
+ /**
+- * AI 运行线程模型（S4.2 §2 exec/AiExecutorConfig + DC-12：禁用虚拟线程）。
++ * AI 运行线程模型（平台线程；不使用虚拟线程）。
+  *
+  * <h2>挂起专用有界平台线程池</h2>
+- * 一轮对话占用一条线程直至终帧 —— 挂起等待（确认门与 {@code generative_form} 自 2026-10-20
+- * 起<b>无上限</b>；即时执行类前端工具默认 120s）就是在这一条线程上阻塞的。因此：
++ * 一轮对话占用一条线程直至终帧 —— 挂起等待（确认门与 {@code generative_form}
++ * <b>无上限</b>；即时执行类前端工具默认 120s）就是在这一条线程上阻塞的。因此：
+  * <ul>
+  * <li>池容量 = {@code app.ai.suspend.pool-size}（默认 20）= <b>挂起并发上限</b>
+- * （ADR-2 重审 N1：BLOCKING 形态每次挂起实占本池 1 条 + 官方硬编码 boundedElastic 1 条）；</li>
+- * <li><b>队列容量 0</b>：池满即拒绝，而不是排队 —— SP-02 实测形态为
++ * （BLOCKING 形态每次挂起实占本池 1 条，另占官方 boundedElastic 1 条）；</li>
++ * <li><b>队列容量 0</b>：池满即拒绝，而不是排队 —— 形态为
+  * {@code ThreadPoolExecutor(..., SynchronousQueue, AbortPolicy)}，语义是"快速失败"
+  * （排队会让请求在无上限时长里等一个不知何时到来的槽位）；</li>
+  * <li>拒绝由 {@code AiController}/{@code ResumeService} 转成 <b>503
+- * {@code SUSPEND_POOL_SATURATED}</b>（与技术方案 v2.1.2 状态码口径统一；与 ADR-5 的
+- * <b>409</b> 会话并发区分：409 = 同一 sessionId 已有轮次，503 = 全局挂起容量用尽）。</li>
++ * {@code SUSPEND_POOL_SATURATED}</b>（503 = 全局挂起容量用尽；与
++ * <b>409</b> 会话并发区分：409 = 同一 sessionId 已有轮次）。</li>
+  * </ul>
+  *
+- * <p><b>容量取值</b>：确认门上限由
+- * 120s 抬到 240s 后，池满（20 条全被挂起占住、队列 0）时的 503 饱和窗口同比例翻倍 ——
+- * 单次挂起 2 分钟级 → 4 分钟级，池级最坏累计 40 分钟级 → 80 分钟级；若日后抬到 600s，
+- * 单次即 10 分钟级。容量暂不调整。
++ * <p><b>容量取值</b>：确认门单次挂起上限 240s；池满（20 条全被挂起占住、队列 0）时，
++ * 503 饱和窗口为分钟级，池级最坏累计 80 分钟级。容量暂不调整。
+  *
+  * <p>
+  * 运行线程使用平台线程池（虚拟线程全局禁用）。
+  *
+- * <h2>停机语义（线程治理·T-02）</h2>
+- * 两个池都<b>不再</b>用 {@code shutdownNow()}：中断在 {@code ResilientChatService} /
++ * <h2>停机语义</h2>
++ * 两个池都不使用 {@code shutdownNow()}：中断在 {@code ResilientChatService} /
+  * {@code SpToolCallingManager} 里被映射成"用户取消"，于是滚动发布会把在飞轮次写成
+- * {@code CANCELLED} 并落 {@code stopped} 记忆。现在统一为
++ * {@code CANCELLED} 并落 {@code stopped} 记忆。统一为
+  * {@code waitForTasksToCompleteOnShutdown = true} + 有界的 {@code awaitTerminationSeconds}：
+  * 等待上限内收尾的轮次照常落真实终态；超限后 Spring 只记 WARN、不补中断（在飞线程继续跑到自身预算），
+  * 进程退出由容器宽限期兜底。空闲核心线程同时允许回收（见 {@link #aiRunExecutor(AiProperties)}）。
+@@ -103,7 +102,7 @@ public class AiExecutorConfig {
+ 		// 日志链路：本轮锚点在提交时刻随任务进池（平台线程不继承 MDC）
+ 		// 身份传播：TTL 在提交时刻抓取租户/用户上下文，池线程执行首轮建快照/登记会话时身份不丢
+ 		executor.setTaskDecorator(aiTaskDecorator());
+-		// 空闲回收（线程资源治理·T-04）：core == max == 20 且不允许核心线程超时，任何一次峰值后
++		// 空闲回收：core == max == 20 且不允许核心线程超时，任何一次峰值后
+ 		// 实例会长期保留 20 条空转线程（每条约 1MB 栈地址空间）。允许超时后新任务按需重建线程
+ 		// （毫秒级）；SynchronousQueue + AbortPolicy 的"满即 503"语义不变。
+ 		executor.setAllowCoreThreadTimeOut(true);
+@@ -116,12 +115,12 @@ public class AiExecutorConfig {
+ 	}
+ 
+ 	/**
+-	 * 流式看门狗的调度器（韧性棒）：每 {@link StreamWatchdog#TICK_MILLIS}ms 一次节拍，
++	 * 流式看门狗的调度器：每 {@link StreamWatchdog#TICK_MILLIS}ms 一次节拍，
+ 	 * 判定首包静默 / 事件间静默 / 段预算；另承载每轮 5s 的保活心跳。
+ 	 *
+ 	 * <p>
+-	 * 2 条<b>平台</b>守护线程（DC-12 禁虚拟线程）。<b>节拍体不做任何 I/O</b>：
+-	 * 每轮 1Hz 的取消标志 Redis GET 已移到 {@link #aiCancelPoll()}（T-01），
++	 * 2 条<b>平台</b>守护线程。节拍体不做任何 I/O：
++	 * 每轮 1Hz 的取消标志 Redis GET 已移到 {@link #aiCancelPoll()}，
+ 	 * 节拍只读内存里的取消快照 + 常数次原子读，因此不会因 Redis 慢而整体停摆。
+ 	 * 轮与轮之间共用同一个调度器（任务按 runId 命名，便于日志定位）。
+ 	 *
+@@ -139,7 +138,7 @@ public class AiExecutorConfig {
+ 	}
+ 
+ 	/**
+-	 * 每轮 1Hz <b>取消标志轮询</b>的专用调度器（线程治理·T-01）。
++	 * 每轮 1Hz <b>取消标志轮询</b>的专用调度器。
+ 	 *
+ 	 * <p><b>为什么必须独立</b>：{@link StreamWatchdog} 的节拍里每次要读一次 Redis 权威取消标志
+ 	 * （{@code CancellationRegistry#cancelState}，同步 GET，{@code spring.data.redis.timeout}=2s）。
+@@ -170,6 +169,13 @@ public class AiExecutorConfig {
+ 		return TtlExecutors.getTtlScheduledExecutorService(raw);
+ 	}
+ 
++	/**
++	 * 会话销毁自动重试的单线程调度器：每 30s 一轮，单轮候选有界（最多 10 条）。
++	 *
++	 * <p>任务按持久化台账逐条恢复租户/用户身份（{@code SessionPurgeRetryRunner}），不依赖提交
++	 * 线程的 ThreadLocal 上下文，因此不需要 TtlExecutors 包装。队列由调度器内部的
++	 * DelayedWorkQueue 承载，生产者只有这一个周期任务。
++	 */
+ 	@Bean(name = "aiSessionPurgeRetryScheduler", destroyMethod = "shutdownNow")
+ 	public ScheduledExecutorService aiSessionPurgeRetryScheduler() {
+ 		ScheduledThreadPoolExecutor raw = new ScheduledThreadPoolExecutor(1,
+@@ -184,8 +190,15 @@ public class AiExecutorConfig {
+ 		return factory;
+ 	}
+ 
++	/**
++	 * 调度器统一策略：核心线程可回收、取消即出队、关闭后不执行延迟/周期任务。
++	 *
++	 * <p>ScheduledThreadPoolExecutor 的 DelayedWorkQueue 无界，但生产侧有界：看门狗与取消轮询
++	 * 每轮各一个任务（轮数上限为挂起池容量），销毁重试只有一个周期任务；配合
++	 * {@code setRemoveOnCancelPolicy(true)}，取消任务不会在队列里累积。
++	 */
+ 	private static void configureScheduler(ScheduledThreadPoolExecutor scheduler) {
+-		scheduler.setKeepAliveTime(IDLE_KEEP_ALIVE_SECONDS, java.util.concurrent.TimeUnit.SECONDS);
++		scheduler.setKeepAliveTime(IDLE_KEEP_ALIVE_SECONDS, TimeUnit.SECONDS);
+ 		scheduler.allowCoreThreadTimeOut(true);
+ 		scheduler.setRemoveOnCancelPolicy(true);
+ 		scheduler.setExecuteExistingDelayedTasksAfterShutdownPolicy(false);
+@@ -193,7 +206,7 @@ public class AiExecutorConfig {
+ 	}
+ 
+ 	/**
+-	 * 续跑触发的<b>轻量执行器</b>（T3-6a / A9）：承载 {@code ConfirmGate} 的
++	 * 续跑触发的<b>轻量执行器</b>：承载 {@code ConfirmGate} 的
+ 	 * "死卡兜底 → ResumeService.resume"动作，让 HTTP 线程（{@code POST /api/ai/confirm}）立即返回。
+ 	 *
+ 	 * <h2>为什么必须独立于挂起池</h2>
+@@ -214,7 +227,7 @@ public class AiExecutorConfig {
+ 		// 日志链路：POST /confirm 线程上的锚点随"死卡兜底续跑"任务一起进池
+ 		// 身份传播：同上，续跑触发线程同样需要请求身份
+ 		executor.setTaskDecorator(aiTaskDecorator());
+-		// 停机语义与运行池同口径（T-02）：触发动作虽短，但同样不得被 shutdownNow 中断 ——
++		// 停机语义与运行池同口径：触发动作虽短，但同样不得被 shutdownNow 中断 ——
+ 		// 中断会把"一次续跑派发"变成异常出口，而异常出口在 ConfirmGate 里按失败/饱和处理。
+ 		executor.setWaitForTasksToCompleteOnShutdown(true);
+ 		executor.setAwaitTerminationSeconds(TRIGGER_AWAIT_TERMINATION_SECONDS);
+diff --git a/backend/src/main/java/com/example/configmgr/ai/feedback/AiFeedback.java b/backend/src/main/java/com/example/configmgr/ai/feedback/AiFeedback.java
+index f6e1c58f..b7a3cc3b 100644
+--- a/backend/src/main/java/com/example/configmgr/ai/feedback/AiFeedback.java
++++ b/backend/src/main/java/com/example/configmgr/ai/feedback/AiFeedback.java
+@@ -16,10 +16,10 @@ import org.hibernate.annotations.UpdateTimestamp;
+ import java.time.LocalDateTime;
+ 
+ /**
+- * R-163 T5：AI 回复赞踩反馈条目（ai_feedback，net-new 表——parts[] 持久化不动的并列面）。
+- * message_id 在<b>身份内</b>唯一 ⇒ 同一消息反复上报 = 幂等 upsert；rating=0（取消）在端点层翻译为删行。
++ * AI 回复赞踩反馈条目（ai_feedback）。message_id 在<b>身份内</b>唯一 ⇒ 同一消息反复上报 =
++ * 幂等 upsert；rating=0（取消）在端点层翻译为删行。
+  *
+- * <p><b>身份隔离（当前协议）</b>：反馈是<b>会话数据</b>，必须按
++ * <p><b>身份隔离</b>：反馈是<b>会话数据</b>，必须按
+  * {@code tenant_id + user_id} 隔离 —— 两个身份可以用同一个 sessionId / messageId 而互不覆盖、
+  * 互不可见、互不误删。
+  * <ul>
+diff --git a/backend/src/main/java/com/example/configmgr/ai/feedback/AiFeedbackRepository.java b/backend/src/main/java/com/example/configmgr/ai/feedback/AiFeedbackRepository.java
+index 0bba9286..56660202 100644
+--- a/backend/src/main/java/com/example/configmgr/ai/feedback/AiFeedbackRepository.java
++++ b/backend/src/main/java/com/example/configmgr/ai/feedback/AiFeedbackRepository.java
+@@ -5,9 +5,9 @@ import org.springframework.data.jpa.repository.JpaRepository;
+ import java.util.List;
+ 
+ /**
+- * R-163 T5：赞踩反馈仓储——{@code (tenant_id, user_id, message_id)} 唯一支撑<b>身份内</b>幂等 upsert。
++ * 赞踩反馈仓储：{@code (tenant_id, user_id, message_id)} 唯一约束支撑<b>身份内</b>幂等 upsert。
+  *
+- * <p>所有查询都必须带 {@code tenantId/userId}（租户任务 2 收尾组 / V11）：反馈是会话数据，
++ * <p>所有查询都必须带 {@code tenantId/userId}：反馈是会话数据，
+  * 只按 {@code messageId} 查会把别人的行读出来并覆盖（跨租户同 messageId 是合法的）。
+  * 刻意<b>不</b>提供无身份的重载 —— 那等于给"跨身份读写"留一条最短路径。
+  */
+diff --git a/backend/src/main/java/com/example/configmgr/ai/feedback/ExcerptGuard.java b/backend/src/main/java/com/example/configmgr/ai/feedback/ExcerptGuard.java
+index 58020a8b..428ac540 100644
+--- a/backend/src/main/java/com/example/configmgr/ai/feedback/ExcerptGuard.java
++++ b/backend/src/main/java/com/example/configmgr/ai/feedback/ExcerptGuard.java
+@@ -6,27 +6,13 @@ import java.util.List;
+ import java.util.regex.Pattern;
+ 
+ /**
+- * 反馈摘录的<b>归档守卫</b>：{@code excerpt} 一旦入库（H2）就是永久事实、误伤不可逆，
+- * 因此命中高置信凭据时整条替换为 {@code [已隐去]}（而不是逐处脱敏）。
++ * 高置信凭据判定：命中时由调用方决定整条替换文本，本类只回答"是否敏感"。
+  *
+- * <h2>L-99 裁定下的存留理由</h2>
+- * 输入/输出 DLP 管道（{@code InputDlp} / {@code OutputGuard} / {@code SafetyRules} 的流式
+- * 掩码与阻断）已按用户裁定<b>整套删除</b> —— 项目没有敏感信息暴露面。本类不是那条管道的一部分：
+- * 它只服务"反馈摘录永久入库"这一个写点（{@code AiController} 的 {@code POST /api/feedback}），
+- * 该写点被用户明确要求保留（"不要删，只需指出其存在供裁决"）。
++ * <p>当前消费者：{@code AiController} 的反馈归档（{@code excerpt} 命中后存 {@code [已隐去]}）
++ * 与 {@code ResilientChatService} 的日志正文脱敏（命中后整段隐去、只留原文字符数）。本类不产出
++ * 掩码文本、不记规则 id、不写台账。
+  *
+- * <p>
+- * 与已删除的 {@code SafetyRules} 的差别（刻意保留最小面，不再扩张）：
+- * <ul>
+- * <li>只有"命中/未命中"一个判据，<b>没有</b> {@code TAIL_WINDOW} / {@code holdFrom} 之类的
+- * 流式尾部保留窗口；</li>
+- * <li>不产出 {@code [REDACTED:<id>]} 掩码文本、不记规则 id、不写台账 —— 归档侧只需要
+- * "这条能不能原样存"；</li>
+- * <li>规则表是<b>冻结快照</b>：不随 DLP 演进，改动必须先改用户裁定。</li>
+- * </ul>
+- *
+- * <p>
+- * 规则字面量仍按 {@code scripts/githooks/scan-lib.sh} 的"扫描器不自报"纪律拼接构造。
++ * <p>规则字面量按 {@code scripts/githooks/scan-lib.sh} 的"扫描器不自报"纪律拼接构造。
+  */
+ public final class ExcerptGuard {
+ 
+@@ -67,7 +53,7 @@ public final class ExcerptGuard {
+ 	 * <p>裸私钥头也算：截断的私钥同样是私钥本体。
+ 	 */
+ 	public static boolean isSensitive(String text) {
+-		if (StringUtils.isEmpty(text)) {
++		if (StringUtils.isBlank(text)) {
+ 			return false;
+ 		}
+ 		for (Pattern pattern : PATTERNS) {
+diff --git a/backend/src/main/java/com/example/configmgr/ai/form/DefinitionSelectionForm.java b/backend/src/main/java/com/example/configmgr/ai/form/DefinitionSelectionForm.java
+index dec79f55..1e29eabf 100644
+--- a/backend/src/main/java/com/example/configmgr/ai/form/DefinitionSelectionForm.java
++++ b/backend/src/main/java/com/example/configmgr/ai/form/DefinitionSelectionForm.java
+@@ -3,7 +3,6 @@ package com.example.configmgr.ai.form;
+ import com.example.configmgr.ai.config.AiJsonUtils;
+ import com.example.configmgr.ai.config.AiProperties;
+ import com.example.configmgr.ai.gate.ConfirmGate;
+-import com.example.configmgr.ai.gate.RunContextRefresher;
+ import com.example.configmgr.ai.memory.MessageJsonCodec;
+ import com.example.configmgr.ai.run.PendingToolCall;
+ import com.example.configmgr.ai.run.RunRegistry;
+@@ -17,10 +16,11 @@ import com.example.configmgr.ai.tool.ContextBuilder;
+ import com.example.configmgr.ai.tool.ToolOutcome;
+ import com.example.configmgr.common.jackson.JsonValues;
+ import com.example.configmgr.task.entity.Task;
++import com.example.configmgr.task.service.TaskSteps;
++import com.fasterxml.jackson.core.JsonProcessingException;
+ import com.fasterxml.jackson.databind.JsonNode;
+ import lombok.extern.slf4j.Slf4j;
+ import org.apache.commons.collections4.CollectionUtils;
+-import org.apache.commons.lang3.BooleanUtils;
+ import org.apache.commons.lang3.ObjectUtils;
+ import org.apache.commons.lang3.StringUtils;
+ import org.springframework.ai.chat.messages.Message;
+@@ -126,7 +126,7 @@ public class DefinitionSelectionForm extends HostForm {
+     /**
+      * 配置选择步骤（唯一注册定义见 {@code TaskSteps}；此处只是既有调用点的别名）。
+      */
+-    static final String SELECT_DEFS_STEP = com.example.configmgr.task.service.TaskSteps.SELECT_DEFS;
++    static final String SELECT_DEFS_STEP = TaskSteps.SELECT_DEFS;
+ 
+     /**
+      * 导出向导页（{@link ContextBuilder#SELECTION_PAGE_IDS} 的成员）。
+@@ -351,7 +351,7 @@ public class DefinitionSelectionForm extends HostForm {
+     private static Optional<String> toJson(Map<String, Object> arguments) {
+         try {
+             return Optional.of(AiJsonUtils.OBJECT_MAPPER.writeValueAsString(arguments));
+-        } catch (Exception ex) {
++        } catch (JsonProcessingException ex) {
+             log.warn("could not serialize host frontend tool arguments; not sent this time", ex);
+             return Optional.empty();
+         }
+diff --git a/backend/src/main/java/com/example/configmgr/ai/form/ExportStartForm.java b/backend/src/main/java/com/example/configmgr/ai/form/ExportStartForm.java
+index 0fef54f5..7a4ac2fe 100644
+--- a/backend/src/main/java/com/example/configmgr/ai/form/ExportStartForm.java
++++ b/backend/src/main/java/com/example/configmgr/ai/form/ExportStartForm.java
+@@ -1,5 +1,6 @@
+ package com.example.configmgr.ai.form;
+ 
++import com.example.configmgr.ai.config.AiJsonUtils;
+ import com.example.configmgr.ai.config.AiProperties;
+ import com.example.configmgr.ai.gate.ConfirmGate;
+ import com.example.configmgr.ai.gate.RunContextRefresher;
+@@ -20,6 +21,7 @@ import com.example.configmgr.job.service.JobService;
+ import com.example.configmgr.task.entity.Task;
+ import com.example.configmgr.task.service.TaskService;
+ import com.example.configmgr.task.service.TaskSteps;
++import com.fasterxml.jackson.core.JsonProcessingException;
+ import com.fasterxml.jackson.databind.JsonNode;
+ import lombok.extern.slf4j.Slf4j;
+ import org.apache.commons.collections4.CollectionUtils;
+@@ -33,8 +35,15 @@ import java.util.LinkedHashMap;
+ import java.util.LinkedHashSet;
+ import java.util.List;
+ import java.util.Map;
++import java.util.Optional;
+ import java.util.Set;
+ 
++/**
++ * 宿主导出的筛选与启动确认表单：在真实启动前挂起确认卡，复用既有确认门与续跑链路。
++ *
++ * <p>筛选卡与启动卡只在 park 装配下生效；非严格入口不满足条件时静默跳过，严格入口在配置
++ * 选择已保存后使用，任何不满足条件都抛出，避免续跑在没有启动卡时继续。
++ */
+ @Slf4j
+ @Component
+ public class ExportStartForm extends HostForm {
+@@ -65,10 +74,16 @@ public class ExportStartForm extends HostForm {
+         return TOOL_CALL_ID_PREFIX + (runId == null ? "" : runId + "-") + taskId;
+     }
+ 
++    /**
++     * 非严格入口：不满足挂起条件时静默返回 {@link ParkResult#NOT_DUE}。
++     */
+     public ParkResult parkIfDueAtExportResult(String runId, AiContext context, List<Message> history) {
+         return parkIfDueAtExportResult(runId, context, history, false, false);
+     }
+ 
++    /**
++     * 严格路径在配置选择已保存后使用：任何不满足条件都抛出，避免续跑在没有启动卡时继续。
++     */
+     private ParkResult parkIfDueAtExportResult(String runId, AiContext context, List<Message> history,
+                                                boolean definitionSelectionCompleted, boolean strict) {
+         if (runId == null || context == null || history == null || !isParkEnabled()) {
+@@ -76,26 +91,7 @@ public class ExportStartForm extends HostForm {
+         }
+         try {
+             Long taskId = context.getTaskId();
+-            if (taskId == null || this.taskService == null || this.preflight == null) {
+-                if (strict) {
+-                    throw new IllegalStateException("Export launch dependencies are unavailable runId=" + runId);
+-                }
+-                return ParkResult.NOT_DUE;
+-            }
+-            if (RunContextRefresher.hasExportFilterDraftWriteFailure(context)) {
+-                log.warn("export filter draft write failed; no empty launch confirmation parked runId={} taskId={}", runId, taskId);
+-                if (strict) {
+-                    throw new IllegalStateException("Export filter draft write failed runId=" + runId
+-                            + " taskId=" + taskId);
+-                }
+-                return ParkResult.NOT_DUE;
+-            }
+-            Task task = this.taskService.findById(taskId);
+-            if (!isExportReady(task, definitionSelectionCompleted)) {
+-                if (strict) {
+-                    throw new IllegalStateException("Task is not ready for export launch confirmation runId=" + runId
+-                            + " taskId=" + taskId);
+-                }
++            if (!isLaunchContextReady(runId, taskId, context, definitionSelectionCompleted, strict)) {
+                 return ParkResult.NOT_DUE;
+             }
+             List<PendingToolCall> pendings = this.store.pendings(runId);
+@@ -103,52 +99,15 @@ public class ExportStartForm extends HostForm {
+                 return ParkResult.NOT_DUE;
+             }
+             String toolCallId = toolCallId(runId, taskId);
+-            if (strict) {
+-                // 严格路径只复用“精确宿主身份 + 当前可接受的待决/批准”条目；其余旧卡一律失败，
+-                // 不得按同 id/同 taskId 猜测成幂等成功。
+-                if (reusableHostLaunch(pendings, runId, toolCallId) != null) {
+-                    return ParkResult.PARKED;
+-                }
+-                if (hasConflictingStartExport(pendings, taskId, toolCallId)) {
+-                    throw new IllegalStateException("Existing start_export entry cannot be reused as the host launch card runId="
+-                            + runId + " taskId=" + taskId);
+-                }
+-            } else if (hasStartExport(pendings, taskId, toolCallId)) {
+-                return ParkResult.NOT_DUE;
+-            }
+-            if (hasIssued(runId, toolCallId)
+-                    || !ObjectUtils.defaultIfNull(this.store.ledgerFor(runId, toolCallId), Map.<String, Object>of()).isEmpty()
+-                    || hasJobConflict(taskId)) {
+-                return ParkResult.NOT_DUE;
++            Optional<ParkResult> existing = existingLaunchResult(runId, taskId, pendings, toolCallId, strict);
++            if (existing.isPresent()) {
++                return existing.get();
+             }
+-            String arguments = this.preflight.prepareExport(this.store.get(runId).getSessionId(), runId,
+-                    "{\"taskId\":\"" + taskId + "\"}", context);
+-            ToolPreflightService.ExportStepPolicy policy = definitionSelectionCompleted
+-                    ? ToolPreflightService.ExportStepPolicy.HOST_AFTER_DEFINITION_SELECTION
+-                    : ToolPreflightService.ExportStepPolicy.EXPORT_ONLY;
+-            ToolPreflightService.PreflightReport report = this.preflight.inspect(AiToolNames.START_EXPORT, arguments,
+-                    context, policy);
+-            if (!report.pass()) {
+-                log.info("host start_export preflight failed; no confirmation parked runId={} taskId={} codes={}", runId, taskId,
+-                        report.failures().stream().map(ToolPreflightService.PreflightReport.Check::code).toList());
+-                if (strict) {
+-                    throw new IllegalStateException("Export launch preflight failed runId=" + runId
+-                            + " taskId=" + taskId);
+-                }
+-                return ParkResult.NOT_DUE;
+-            }
+-            return park(runId, history, confirm(toolCallId, arguments, report));
++            return prepareLaunch(runId, taskId, toolCallId, context, definitionSelectionCompleted, strict)
++                    .map(pending -> park(runId, history, pending))
++                    .orElse(ParkResult.NOT_DUE);
+         } catch (RunContextRefresher.ExportFilterDraftWriteException ex) {
+-            RunSnapshot snapshot = this.store.get(runId);
+-            if (snapshot != null) {
+-                snapshot.setContext(ex.context().toMap());
+-                this.store.save(snapshot);
+-            }
+-            log.warn("export filter draft write failed; blocked context saved and no launch confirmation parked runId={}", runId, ex);
+-            if (strict) {
+-                throw ex;
+-            }
+-            return ParkResult.NOT_DUE;
++            return handleDraftWriteFailure(runId, ex, strict);
+         } catch (RuntimeException ex) {
+             log.warn("host start_export confirmation was not parked (continue on existing path) runId={}", runId, ex);
+             if (strict) {
+@@ -158,6 +117,101 @@ public class ExportStartForm extends HostForm {
+         }
+     }
+ 
++    private boolean isLaunchContextReady(String runId, Long taskId, AiContext context,
++                                         boolean definitionSelectionCompleted, boolean strict) {
++        if (taskId == null || this.taskService == null || this.preflight == null) {
++            if (strict) {
++                throw new IllegalStateException("Export launch dependencies are unavailable runId=" + runId);
++            }
++            return false;
++        }
++        if (RunContextRefresher.hasExportFilterDraftWriteFailure(context)) {
++            log.warn("export filter draft write failed; no empty launch confirmation parked runId={} taskId={}", runId, taskId);
++            if (strict) {
++                throw new IllegalStateException("Export filter draft write failed runId=" + runId
++                        + " taskId=" + taskId);
++            }
++            return false;
++        }
++        Task task = this.taskService.findById(taskId);
++        if (!isExportReady(task, definitionSelectionCompleted)) {
++            if (strict) {
++                throw new IllegalStateException("Task is not ready for export launch confirmation runId=" + runId
++                        + " taskId=" + taskId);
++            }
++            return false;
++        }
++        return true;
++    }
++
++    private Optional<ParkResult> existingLaunchResult(String runId, long taskId, List<PendingToolCall> pendings,
++                                                      String toolCallId, boolean strict) {
++        if (strict) {
++            // 严格路径只复用“精确宿主身份 + 当前可接受的待决/批准”条目；其余旧卡一律失败，
++            // 不得按同 id/同 taskId 猜测成幂等成功。
++            if (reusableHostLaunch(pendings, runId, toolCallId) != null) {
++                return Optional.of(ParkResult.PARKED);
++            }
++            if (hasConflictingStartExport(pendings, taskId, toolCallId)) {
++                throw new IllegalStateException("Existing start_export entry cannot be reused as the host launch card runId="
++                        + runId + " taskId=" + taskId);
++            }
++            return Optional.empty();
++        }
++        return hasStartExport(pendings, taskId, toolCallId) ? Optional.of(ParkResult.NOT_DUE) : Optional.empty();
++    }
++
++    private Optional<PendingToolCall> prepareLaunch(String runId, long taskId, String toolCallId, AiContext context,
++                                                    boolean definitionSelectionCompleted, boolean strict) {
++        if (hasIssued(runId, toolCallId)
++                || !ObjectUtils.defaultIfNull(this.store.ledgerFor(runId, toolCallId), Map.<String, Object>of()).isEmpty()
++                || hasJobConflict(taskId)) {
++            return Optional.empty();
++        }
++        String arguments = this.preflight.prepareExport(this.store.get(runId).getSessionId(), runId,
++                exportArguments(taskId), context);
++        ToolPreflightService.ExportStepPolicy policy = definitionSelectionCompleted
++                ? ToolPreflightService.ExportStepPolicy.HOST_AFTER_DEFINITION_SELECTION
++                : ToolPreflightService.ExportStepPolicy.EXPORT_ONLY;
++        ToolPreflightService.PreflightReport report = this.preflight.inspect(AiToolNames.START_EXPORT, arguments,
++                context, policy);
++        if (!report.pass()) {
++            log.info("host start_export preflight failed; no confirmation parked runId={} taskId={} codes={}", runId, taskId,
++                    report.failures().stream().map(ToolPreflightService.PreflightReport.Check::code).toList());
++            if (strict) {
++                throw new IllegalStateException("Export launch preflight failed runId=" + runId
++                        + " taskId=" + taskId);
++            }
++            return Optional.empty();
++        }
++        return Optional.of(confirm(toolCallId, arguments, report));
++    }
++
++    private ParkResult handleDraftWriteFailure(String runId, RunContextRefresher.ExportFilterDraftWriteException ex,
++                                               boolean strict) {
++        RunSnapshot snapshot = this.store.get(runId);
++        if (snapshot != null) {
++            snapshot.setContext(ex.context().toMap());
++            this.store.save(snapshot);
++        }
++        log.warn("export filter draft write failed; blocked context saved and no launch confirmation parked runId={}", runId, ex);
++        if (strict) {
++            throw ex;
++        }
++        return ParkResult.NOT_DUE;
++    }
++
++    /**
++     * 启动卡预检入参：taskId 按十进制字符串写入，与 {@link AiJsonUtils} 的 Long 序列化口径一致。
++     */
++    private static String exportArguments(long taskId) {
++        try {
++            return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(Map.of("taskId", taskId));
++        } catch (JsonProcessingException ex) {
++            throw new IllegalStateException("Failed to serialize export task arguments", ex);
++        }
++    }
++
+     private ParkResult park(String runId, List<Message> history, PendingToolCall pending) {
+         try {
+             return shouldPark(runId, history, pending) ? ParkResult.PARKED : ParkResult.PARK_FAILED;
+diff --git a/backend/src/main/java/com/example/configmgr/ai/form/FormIssue.java b/backend/src/main/java/com/example/configmgr/ai/form/FormIssue.java
+index 46ea700b..921a069d 100644
+--- a/backend/src/main/java/com/example/configmgr/ai/form/FormIssue.java
++++ b/backend/src/main/java/com/example/configmgr/ai/form/FormIssue.java
+@@ -13,7 +13,7 @@ import org.apache.commons.lang3.StringUtils;
+  * <ul>
+  * <li>{@link #key}：字段键（表单级 / 参数级问题为空串；无法确定字段时用 {@code fields[i]} 定位）；</li>
+  * <li>{@link #code}：机器可读码（见 {@link FormIssueCodes}，前端据此决定字段红框与是否可重试）；</li>
+- * <li>{@link #message}：人读说明（与旧 {@code schemaReasons/resultReasons} 的文案逐条同源，既有断言不降）。</li>
++ * <li>{@link #message}：人读说明。</li>
+  * </ul>
+  *
+  * <p><b>不变量</b>：{@code message} 永远是给人/模型看的那一句；{@code code} 一旦发布就不再改名

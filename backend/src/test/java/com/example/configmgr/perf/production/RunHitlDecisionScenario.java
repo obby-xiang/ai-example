@@ -118,7 +118,7 @@ final class RunHitlDecisionScenario implements ProductionScenario {
 					"non-READ completion preserves the real side-effect result even when cancelled");
 			Map<String, Object> ledger = fixture.store.ledgerFor(runId, "call-" + runId);
 			support.require(dataset, "non_read_real_result_in_ledger",
-					ledger != null && "NON-READ-REAL-RESULT".equals(ledger.get("resultText")),
+					!ledger.isEmpty() && "NON-READ-REAL-RESULT".equals(ledger.get("resultText")),
 					"ledger contains the actual tool result, not a synthetic marker");
 			PendingToolCall stored = fixture.store.pending(runId, "call-" + runId);
 			support.require(dataset, "non_read_pending_result", stored != null
@@ -134,32 +134,33 @@ final class RunHitlDecisionScenario implements ProductionScenario {
 			ExecutorService pool = Executors.newFixedThreadPool(2);
 			try {
 				CyclicBarrier barrier = new CyclicBarrier(2);
-				Future<Boolean> completion = pool.submit(() -> support.identity(() -> {
+				Future<Boolean> completion = pool.submit(support.commandMetrics.wrap(() -> support.identity(() -> {
 					PendingToolCall pending = fixture.store.pending(runId, "call-" + runId);
 					PendingToolCall completed = completed(pending, epoch, fixture.lease.instanceId(), "RACE-REAL-RESULT");
 					await(barrier);
 					return fixture.store.completeExecutionWithLedger(runId, completed, "RACE-REAL-RESULT", epoch,
 							fixture.lease.instanceId(), true);
-				}));
-				Future<?> cancel = pool.submit(() -> support.identity(() -> {
+				})));
+				Future<?> cancel = pool.submit(support.commandMetrics.wrap(() -> support.identity(() -> {
 					await(barrier);
 					fixture.cancellations.cancel(runId, "perf-race");
 					return null;
-				}));
+				})));
 				cancel.get();
 				boolean wrote = completion.get();
 				Map<String, Object> ledger = fixture.store.ledgerFor(runId, "call-" + runId);
 				if (wrote) {
-					support.require(dataset, "race_complete_is_whole", ledger != null
+					support.require(dataset, "race_complete_is_whole", !ledger.isEmpty()
 							&& "RACE-REAL-RESULT".equals(ledger.get("resultText")),
 							"when completion wins, result and idempotency evidence are complete");
 				}
 				else {
-					support.require(dataset, "race_cancel_is_whole", ledger == null
+					support.require(dataset, "race_cancel_is_whole", ledger.isEmpty()
 							&& !support.redis.hasKey(fixture.store.idemKey(runId)),
 							"when cancellation wins, neither ledger nor idem is written");
 				}
 				dataset.attributes.put("raceCompletionWrote", wrote);
+				raceComplementOutcome(support, dataset, wrote);
 			}
 			catch (Exception ex) {
 				throw new IllegalStateException(ex);
@@ -168,6 +169,52 @@ final class RunHitlDecisionScenario implements ProductionScenario {
 				pool.shutdownNow();
 			}
 		}));
+	}
+
+	private void raceComplementOutcome(ProductionSupport support, Manifest.Dataset dataset,
+			boolean concurrentCompleteWon) {
+		String suffix = concurrentCompleteWon ? "race-cancel-wins" : "race-complete-wins";
+		String runId = TestRunIds.of(dataset.sessionId, suffix);
+		ProductionDomainSupport.ownRun(support, dataset, runId);
+		Fixture fixture = fixture(support, dataset, runId);
+		support.identity(() -> {
+			fixture.store.save(snapshot(support, dataset, runId));
+			fixture.store.putPending(runId, pending(runId, PendingToolCall.PENDING));
+			ProductionDomainSupport.ownSessionIndexes(support, dataset, fixture.store, dataset.sessionId);
+		});
+		RunStore.ClaimResult claim = support.identity(() -> fixture.store.tryClaimExecution(runId, "call-" + runId,
+				fixture.lease.instanceId()));
+		support.require(dataset, suffix + "_claim_won", claim.isWon(), "fresh run claim for complementary race outcome");
+		long epoch = claim.epoch();
+		support.stage(dataset, suffix, () -> support.identity(() -> {
+			PendingToolCall pending = fixture.store.pending(runId, "call-" + runId);
+			PendingToolCall completed = completed(pending, epoch, fixture.lease.instanceId(), "RACE-REAL-RESULT");
+			if (concurrentCompleteWon) {
+				fixture.cancellations.cancel(runId, "perf-race-complement");
+				boolean wrote = fixture.store.completeExecutionWithLedger(runId, completed, "RACE-REAL-RESULT", epoch,
+						fixture.lease.instanceId(), true);
+				Map<String, Object> ledger = fixture.store.ledgerFor(runId, "call-" + runId);
+				support.require(dataset, "race_cancel_is_whole", !wrote && ledger.isEmpty()
+						&& !support.redis.hasKey(fixture.store.idemKey(runId)),
+						"when cancellation wins, neither ledger nor idem is written");
+				dataset.attributes.put("raceComplementOutcome", "cancel");
+			}
+			else {
+				boolean wrote = fixture.store.completeExecutionWithLedger(runId, completed, "RACE-REAL-RESULT", epoch,
+						fixture.lease.instanceId(), true);
+				Map<String, Object> ledger = fixture.store.ledgerFor(runId, "call-" + runId);
+				boolean indexed = support.redis.opsForHash().hasKey(fixture.store.idemKey(runId),
+						RunStore.idemField(runId, "call-" + runId));
+				fixture.cancellations.cancel(runId, "perf-race-complement");
+				support.require(dataset, "race_complete_is_whole", wrote && !ledger.isEmpty()
+						&& "RACE-REAL-RESULT".equals(ledger.get("resultText")),
+						"when completion wins, result and idempotency evidence are complete");
+				support.require(dataset, "race_complete_idempotency_indexed", indexed,
+						"completion records the idempotency field before a later cancellation");
+				dataset.attributes.put("raceComplementOutcome", "complete");
+			}
+		}));
+		fixture.lease.release(fixture.acquisition.lease());
 	}
 
 	private void oldEpochCannotAdvance(ProductionSupport support, Manifest.Dataset dataset, Fixture fixture) {
@@ -207,11 +254,11 @@ final class RunHitlDecisionScenario implements ProductionScenario {
 			CyclicBarrier barrier = new CyclicBarrier(2);
 			List<Future<RunStore.DecisionClaim>> futures = new ArrayList<>();
 			for (int i = 0; i < 2; i++) {
-				futures.add(pool.submit(() -> {
+				futures.add(pool.submit(support.commandMetrics.wrap(() -> {
 					PendingToolCall approved = pending(runId, PendingToolCall.APPROVED);
 					await(barrier);
 					return support.identity(() -> fixture.store.tryApplyDecision(runId, approved));
-				}));
+				})));
 			}
 			int winners = 0;
 			for (Future<RunStore.DecisionClaim> future : futures) {

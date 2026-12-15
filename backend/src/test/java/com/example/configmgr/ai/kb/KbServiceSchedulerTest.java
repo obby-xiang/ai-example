@@ -5,10 +5,12 @@ import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.TenantUser;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Callable;
@@ -34,6 +36,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+@org.junit.jupiter.api.extension.ExtendWith(com.example.configmgr.ai.tenant.TenantContextExtension.class)
 class KbServiceSchedulerTest {
 
     @Test
@@ -51,18 +54,24 @@ class KbServiceSchedulerTest {
         ScheduledFuture<?> refresh = mock(ScheduledFuture.class);
         ScheduledFuture<?> poll = mock(ScheduledFuture.class);
         doReturn(initial).when(scheduler).submit(any(Runnable.class));
-        doReturn(refresh, poll).when(scheduler)
+        doReturn(refresh).when(scheduler)
+                .scheduleWithFixedDelay(any(Runnable.class), any(Instant.class), any(Duration.class));
+        doReturn(poll).when(scheduler)
                 .scheduleWithFixedDelay(any(Runnable.class), any(Duration.class));
         AiProperties properties = properties();
         properties.getKb().setRefreshInterval(Duration.ofSeconds(17));
         properties.getKb().getCache().setVersionPollInterval(Duration.ofMillis(23));
         KbService service = new KbService(properties, mock(CachedKbSource.class), scheduler);
-
+        Instant beforeStart = Instant.now();
         service.start();
+        Instant afterStart = Instant.now();
         service.stop();
 
         verify(scheduler).submit(any(Runnable.class));
-        verify(scheduler).scheduleWithFixedDelay(any(Runnable.class), eq(Duration.ofSeconds(17)));
+        ArgumentCaptor<Instant> refreshStart = ArgumentCaptor.forClass(Instant.class);
+        verify(scheduler).scheduleWithFixedDelay(any(Runnable.class), refreshStart.capture(),
+                eq(Duration.ofSeconds(17)));
+        assertThat(refreshStart.getValue()).isBetween(beforeStart.plusSeconds(17), afterStart.plusSeconds(17));
         verify(scheduler).scheduleWithFixedDelay(any(Runnable.class), eq(Duration.ofMillis(23)));
         verify(initial).cancel(false);
         verify(refresh).cancel(false);
@@ -273,34 +282,55 @@ class KbServiceSchedulerTest {
     }
 
     @Test
-    void stopTimeoutIsObservableBeforeResourcesClose() throws Exception {
+    void stopTimeoutKeepsLockAndSourceUntilInFlightRefreshCompletes() throws Exception {
         ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();
         scheduler.setPoolSize(1);
         scheduler.setThreadNamePrefix("kb-refresh-test-");
         scheduler.initialize();
-        AiProperties properties = properties();
+        Path indexDir = KbTestSupport.tempDirUnchecked("kb-stop-timeout-idx-");
+        AiProperties properties = KbTestSupport.props(KbTestSupport.tempDirUnchecked("kb-stop-timeout-kb-"),
+                indexDir);
         properties.getKb().setRefreshWaitBudget(Duration.ofMillis(40));
         CountDownLatch refreshEntered = new CountDownLatch(1);
         CountDownLatch allowRefreshExit = new CountDownLatch(1);
+        CountDownLatch sourceClosed = new CountDownLatch(1);
         CachedKbSource source = mock(CachedKbSource.class);
         when(source.fetchManifest(any(), anyBoolean(), any())).thenAnswer(invocation -> {
             refreshEntered.countDown();
             allowRefreshExit.await(2L, TimeUnit.SECONDS);
             return KbSource.ManifestFetch.notModified(null);
         });
-        KbService service = new KbService(properties, source, scheduler);
+        doAnswer(invocation -> {
+            sourceClosed.countDown();
+            return null;
+        }).when(source).close();
+        KbService service = new KbService(properties, tenantId -> source, scheduler, false, true, null, null,
+                System::currentTimeMillis, "inst-stop-timeout");
         ExecutorService callers = Executors.newSingleThreadExecutor();
         KbLifecycleRobustnessTest.LogCapture logs = KbLifecycleRobustnessTest.LogCapture.attachTo(KbService.class);
         try {
             callers.submit((Callable<Boolean>) service::refreshNow);
             assertThat(refreshEntered.await(1L, TimeUnit.SECONDS)).isTrue();
+            Path instanceDir = indexDir.resolve("tenant-" + com.example.configmgr.ai.tenant.TenantContextExtension.TENANT_ID)
+                    .resolve("instance-inst-stop-timeout");
+            assertThat(instanceDir.resolve("instance.lock")).isRegularFile();
 
             service.stop();
 
             assertThat(service.status().lastError()).contains("stop wait exceeded budget");
             assertThat(logs.messages(Level.WARN))
                     .anySatisfy(message -> assertThat(message).contains("KB stop wait exceeded budget"));
+            verify(source, never()).close();
+            java.nio.channels.FileChannel[] holder = new java.nio.channels.FileChannel[1];
+            assertThat(KbInstanceDirectory.tryLockForCleanup(instanceDir, holder))
+                    .as("stop 超时后刷新未完成，实例目录锁必须保持").isNull();
+
+            allowRefreshExit.countDown();
+            assertThat(sourceClosed.await(2L, TimeUnit.SECONDS)).isTrue();
             verify(source).close();
+            java.nio.channels.FileLock released = KbInstanceDirectory.tryLockForCleanup(instanceDir, holder);
+            assertThat(released).as("刷新完成后释放实例目录锁").isNotNull();
+            KbInstanceDirectory.closeQuietly(released, holder[0]);
         } finally {
             allowRefreshExit.countDown();
             callers.shutdownNow();
@@ -332,7 +362,7 @@ class KbServiceSchedulerTest {
         CachedKbSource source = mock(CachedKbSource.class);
         KbService service = new KbService(properties(), source, fixture.scheduler);
         assertThat(service.refreshNow()).isFalse();
-        Object monitor = org.springframework.test.util.ReflectionTestUtils.getField(service, "refreshMonitor");
+        Object monitor = service.refreshMonitorForTenant(com.example.configmgr.ai.tenant.TenantContextExtension.TENANT_ID);
         ExecutorService caller = Executors.newSingleThreadExecutor();
         try {
             Future<Boolean> execution;
@@ -372,6 +402,8 @@ class KbServiceSchedulerTest {
     void periodicPollDoesNotInheritCallerIdentity() {
         ThreadPoolTaskScheduler scheduler = mock(ThreadPoolTaskScheduler.class);
         AtomicReference<Runnable> poll = new AtomicReference<>();
+        when(scheduler.scheduleWithFixedDelay(any(Runnable.class), any(Instant.class), any(Duration.class)))
+                .thenReturn(mock(ScheduledFuture.class));
         when(scheduler.scheduleWithFixedDelay(any(Runnable.class), any(Duration.class)))
                 .thenAnswer(invocation -> {
                     poll.set(invocation.getArgument(0));
@@ -436,6 +468,71 @@ class KbServiceSchedulerTest {
         scheduler.shutdown();
     }
 
+    @Test
+    void waitBudgetExpiredBeforeFutureGetPreservesWaitSemantics() throws Exception {
+        SchedulerFixture fixture = new SchedulerFixture();
+        doAnswer(invocation -> {
+            fixture.managementCall.set(invocation.getArgument(0));
+            Thread.sleep(20L);
+            return fixture.management;
+        }).when(fixture.scheduler).submit(any(Callable.class));
+        when(fixture.management.cancel(false)).thenReturn(true);
+        AiProperties properties = properties();
+        properties.getKb().setRefreshWaitBudget(Duration.ofMillis(5));
+        KbService service = new KbService(properties, notModifiedSource(), fixture.scheduler);
+        KbLifecycleRobustnessTest.LogCapture logs = KbLifecycleRobustnessTest.LogCapture.attachTo(KbService.class);
+        try {
+            assertThat(service.refreshNow()).isFalse();
+
+            assertThat(service.status().lastError()).contains("wait exceeded budget");
+            verify(fixture.management, never()).get(anyLong(), any(TimeUnit.class));
+            assertThat(logs.messages(Level.WARN)).anySatisfy(message -> assertThat(message)
+                    .contains("exceeded budget")
+                    .doesNotContain("manifest", "C:" + "\\", "content="));
+        } finally {
+            service.stop();
+            logs.detach();
+        }
+    }
+
+    @Test
+    void workerCompletionDoesNotOverwriteWaitBudgetError() throws Exception {
+        ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();
+        scheduler.setPoolSize(1);
+        scheduler.setThreadNamePrefix("kb-refresh-test-");
+        scheduler.initialize();
+        AiProperties properties = properties();
+        properties.getKb().setRefreshWaitBudget(Duration.ofMillis(40));
+        CountDownLatch workerEntered = new CountDownLatch(1);
+        CountDownLatch releaseWorker = new CountDownLatch(1);
+        KbSource source = mock(KbSource.class);
+        when(source.fetchManifest(any(), anyBoolean(), any())).thenAnswer(invocation -> {
+            workerEntered.countDown();
+            releaseWorker.await(2L, TimeUnit.SECONDS);
+            throw new KbSourceException("injected source outage after wait budget was reported");
+        });
+        KbService service = new KbService(properties, source, scheduler);
+        ExecutorService caller = Executors.newSingleThreadExecutor();
+        try {
+            Future<Boolean> refresh = caller.submit((Callable<Boolean>) service::refreshNow);
+            assertThat(workerEntered.await(1L, TimeUnit.SECONDS)).isTrue();
+            assertThat(refresh.get(1L, TimeUnit.SECONDS)).isFalse();
+            assertThat(service.status().lastError()).contains("wait exceeded budget");
+
+            releaseWorker.countDown();
+            await(() -> !service
+                    .reloadRunningForTenant(com.example.configmgr.ai.tenant.TenantContextExtension.TENANT_ID).get(),
+                    2000L);
+
+            assertThat(service.status().lastError()).contains("wait exceeded budget");
+        } finally {
+            releaseWorker.countDown();
+            caller.shutdownNow();
+            service.stop();
+            scheduler.shutdown();
+        }
+    }
+
     private static KbSource notModifiedSource() throws KbSourceException {
         KbSource source = mock(KbSource.class);
         when(source.fetchManifest(any(), anyBoolean(), any())).thenReturn(KbSource.ManifestFetch.notModified(null));
@@ -470,6 +567,11 @@ class KbServiceSchedulerTest {
                 this.initial.set(invocation.getArgument(0));
                 return initialTask;
             }).when(this.scheduler).submit(any(Runnable.class));
+            when(this.scheduler.scheduleWithFixedDelay(any(Runnable.class), any(Instant.class), any(Duration.class)))
+                    .thenAnswer(invocation -> {
+                        this.periodic.add(invocation.getArgument(0));
+                        return mock(ScheduledFuture.class);
+                    });
             when(this.scheduler.scheduleWithFixedDelay(any(Runnable.class), any(Duration.class)))
                     .thenAnswer(invocation -> {
                         this.periodic.add(invocation.getArgument(0));

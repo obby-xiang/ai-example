@@ -5,11 +5,15 @@ import com.example.configmgr.ai.form.GenerativeFormGuard;
 import com.example.configmgr.ai.form.GenerativeFormRules;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.run.CancellationRegistry;
+import com.example.configmgr.ai.run.ClaimCoordinator;
+import com.example.configmgr.ai.run.ClaimRequest;
+import com.example.configmgr.ai.run.ClaimToken;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SseChatEmitter;
+import com.example.configmgr.ai.run.TestRunIds;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolMeta;
@@ -31,8 +35,10 @@ import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import org.springframework.ai.model.tool.ToolExecutionResult;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -61,7 +67,7 @@ import static org.mockito.Mockito.when;
  */
 class GenerativeFormGateTest {
 
-	private static final String RUN_ID = "run-form-gate";
+	private static final String RUN_ID = TestRunIds.of("run-form-gate", "form-gate");
 
 	private static final String CALL_ID = "call-form-1";
 
@@ -100,6 +106,8 @@ class GenerativeFormGateTest {
 
 	private final ToolActivityBeacon beacon = mock(ToolActivityBeacon.class);
 
+	private final ClaimCoordinator claimCoordinator = mock(ClaimCoordinator.class);
+
 	private final ToolRegistry toolRegistry = mock(ToolRegistry.class);
 
 	private final MessageJsonCodec codec = mock(MessageJsonCodec.class);
@@ -131,6 +139,10 @@ class GenerativeFormGateTest {
 	@BeforeEach
 	void stubCommon() {
 		this.identity = com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L);
+		when(this.claimCoordinator.tryClaim(any(ClaimRequest.class))).thenReturn(Optional.of(
+				new ClaimToken("gate-test", 1L, Instant.now().plusSeconds(300))));
+		when(this.claimCoordinator.release(anyString(), any(ClaimToken.class))).thenReturn(true);
+		this.gate.setClaimCoordinator(this.claimCoordinator);
 		when(this.cancellations.cancelState(RUN_ID)).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.registry.of(RUN_ID)).thenReturn(this.emitter);
 		when(this.store.get(RUN_ID)).thenReturn(snapshot());
@@ -220,7 +232,7 @@ class GenerativeFormGateTest {
 			assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
 			assertThat(pending.getStatus()).isEqualTo(PendingToolCall.FRONTEND_RESULT);
 			assertThat(pending.getResultText()).isEqualTo(values);
-			verify(GenerativeFormGateTest.this.store).putPending(RUN_ID, pending);
+			verify(GenerativeFormGateTest.this.store).putPending(eq(RUN_ID), eq(pending), any(ClaimToken.class));
 			verify(GenerativeFormGateTest.this.emitter).frontendToolResult(pending, values);
 		}
 
@@ -268,7 +280,8 @@ class GenerativeFormGateTest {
 
 			// 挂起未被消费：状态不变、不落库、不发帧（可修正后重试，或带 cancelled=true 放弃）
 			assertThat(pending.getStatus()).isEqualTo(PendingToolCall.PENDING);
-			verify(GenerativeFormGateTest.this.store, never()).putPending(eq(RUN_ID), any(PendingToolCall.class));
+			verify(GenerativeFormGateTest.this.store, never())
+				.putPending(eq(RUN_ID), any(PendingToolCall.class), any(ClaimToken.class));
 			verify(GenerativeFormGateTest.this.emitter, never()).frontendToolResult(any(PendingToolCall.class),
 					anyString());
 		}
@@ -284,7 +297,7 @@ class GenerativeFormGateTest {
 			assertThat(pending.getStatus()).isEqualTo(PendingToolCall.FRONTEND_CANCELLED);
 			assertThat(pending.getResultText()).startsWith("FRONTEND_CANCELLED").contains("未获得任何数据");
 			assertThat(pending.isExecuted()).isFalse();
-			verify(GenerativeFormGateTest.this.store).putPending(RUN_ID, pending);
+			verify(GenerativeFormGateTest.this.store).putPending(eq(RUN_ID), eq(pending), any(ClaimToken.class));
 			// 结局帧与"前端超时"同形（outcome=failed），前端不必为新终态再解析一种帧
 			verify(GenerativeFormGateTest.this.emitter).frontendToolResult(pending, pending.getResultText());
 		}
@@ -317,7 +330,8 @@ class GenerativeFormGateTest {
 
 			assertThat(again.outcome()).isEqualTo(ConfirmGate.Outcome.DUPLICATE);
 			assertThat(cancelled.outcome()).isEqualTo(ConfirmGate.Outcome.DUPLICATE);
-			verify(GenerativeFormGateTest.this.store, never()).putPending(eq(RUN_ID), any(PendingToolCall.class));
+			verify(GenerativeFormGateTest.this.store, never())
+				.putPending(eq(RUN_ID), any(PendingToolCall.class), any(ClaimToken.class));
 		}
 
 		/** 既有前端工具（无复核器）语义不变：任意文本结果照收。 */

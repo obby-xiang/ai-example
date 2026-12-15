@@ -107,7 +107,8 @@ class RunStoreFencedWriteTest {
 		assertThat(this.fake.string(FENCE_KEY)).as("fence 推到本次 epoch").isEqualTo(String.valueOf(lease.epoch()));
 		assertThat(load().getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
 		assertThat(load().getRunEpoch()).as("快照记下写入者的 epoch").isEqualTo(lease.epoch());
-		assertThat(this.fake.expiry(FENCE_KEY)).as("fence 键 TTL 随快照（内容 TTL 26h）").isEqualTo(Duration.ofHours(26));
+		assertThat(this.fake.expiry(FENCE_KEY)).as("fence 键 TTL 随快照 runDeadline+5min")
+			.isBetween(Duration.ofMinutes(64), Duration.ofMinutes(65));
 	}
 
 	/** E2：陈旧 epoch 写被拒 —— Redis 原值不变，且留 STALE_EPOCH 日志。 */
@@ -172,7 +173,7 @@ class RunStoreFencedWriteTest {
 		long fenced = snapshotWrites.stream().filter("fenced"::equals).count();
 		long plain = snapshotWrites.stream().filter("plain"::equals).count();
 		long sessionRunsRegistrations = this.fake.scriptBodies.stream()
-			.filter(body -> body.contains(FakeLeaseRedis.SESSION_RUNS_REGISTER_MARK)).count();
+			.filter(body -> body.contains(FakeLeaseRedis.SESSION_SLOT_RUNS_TOUCH_MARK)).count();
 		boolean leaseLessWarned = this.appender.list.stream()
 			.anyMatch(event -> event.getFormattedMessage().contains("lease-less"));
 
@@ -256,7 +257,7 @@ class RunStoreFencedWriteTest {
 		assertThat(this.fake.expiry(RUN_KEY)).as("TTL 刷新").isEqualTo(Duration.ofHours(26));
 		assertThat(this.fake.string(this.storeA.runStateKey(RUN_ID))).isEqualTo(RunSnapshot.SUSPENDED);
 		long registrations = this.fake.scriptBodies.stream()
-			.filter(body -> body.contains(FakeLeaseRedis.SESSION_RUNS_REGISTER_MARK)).count();
+			.filter(body -> body.contains(FakeLeaseRedis.SESSION_SLOT_RUNS_TOUCH_MARK)).count();
 		assertThat(registrations).as("写后索引联动只执行一次").isEqualTo(1L);
 	}
 
@@ -285,7 +286,8 @@ class RunStoreFencedWriteTest {
 			.noneMatch(body -> body.contains("FENCED_TERMINAL_SET") || body.contains("LEASE_FENCE_SET"));
 		assertThat(this.fake.string(FENCE_KEY)).as("无租约 ⇒ 不产生 fence 键").isNull();
 		assertThat(this.fake.string(RUN_KEY)).isNotNull();
-		assertThat(this.fake.expiry(RUN_KEY)).as("TTL 仍是内容 TTL（26h）").isEqualTo(Duration.ofHours(26));
+		assertThat(this.fake.expiry(RUN_KEY)).as("run 记录 TTL 为 runDeadline+5min")
+			.isBetween(Duration.ofMinutes(64), Duration.ofMinutes(65));
 		assertThat(load().getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
 	}
 
@@ -397,6 +399,7 @@ class RunStoreFencedWriteTest {
 		snapshot.setSessionId("s-1");
 		snapshot.setStatus(RunSnapshot.RUNNING);
 		snapshot.setCreatedBy("inst-seed");
+		snapshot.setCreatedAtMs(System.currentTimeMillis());
 		this.storeA.save(snapshot);
 	}
 

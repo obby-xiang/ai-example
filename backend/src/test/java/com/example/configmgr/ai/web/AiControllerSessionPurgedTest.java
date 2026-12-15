@@ -11,6 +11,7 @@ import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SseChatEmitter;
 import com.example.configmgr.ai.fact.ConversationPurgeGuard;
+import com.example.configmgr.ai.fact.FactAccessException;
 import com.example.configmgr.common.AiStateUnavailableException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
@@ -32,6 +33,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -102,6 +104,95 @@ class AiControllerSessionPurgedTest {
 	}
 
 	@Test
+	void purgedHistoryReadReturns410SessionPurged() throws Exception {
+		ConversationPurgeGuard guard = mock(ConversationPurgeGuard.class);
+		when(guard.isArmed("1001")).thenReturn(true);
+		when(this.facts.load("1001")).thenThrow(FactAccessException.expired());
+		AiController controller = controller(guard);
+
+		com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller).build()
+			.perform(get("/api/ai/history/1001"))
+			.andExpect(status().isGone())
+			.andExpect(jsonPath("$.code").value("SESSION_PURGED"))
+			.andExpect(jsonPath("$.sessionId").value("1001"))
+			.andExpect(jsonPath("$.action").value("NEW_SESSION"));
+
+		verify(guard).isArmed("1001");
+		verify(this.facts).load("1001");
+	}
+
+	@Test
+	void purgedContextReadReturns410SessionPurged() throws Exception {
+		ConversationPurgeGuard guard = mock(ConversationPurgeGuard.class);
+		when(guard.isArmed("1001")).thenReturn(true);
+		when(this.facts.load("1001")).thenThrow(FactAccessException.expired());
+		AiController controller = controller(guard);
+
+		com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller).build()
+			.perform(get("/api/ai/context/1001"))
+			.andExpect(status().isGone())
+			.andExpect(jsonPath("$.code").value("SESSION_PURGED"))
+			.andExpect(jsonPath("$.sessionId").value("1001"));
+
+		verify(guard).isArmed("1001");
+		verify(this.facts).load("1001");
+		verify(this.facts, never()).listPending(anyString());
+	}
+
+	@Test
+	void purgeGuardReadFailureOnHistoryAndContextStays503() throws Exception {
+		ConversationPurgeGuard guard = mock(ConversationPurgeGuard.class);
+		when(guard.isArmed("1001")).thenThrow(new AiStateUnavailableException("守卫不可读", null));
+		when(this.facts.load("1001")).thenThrow(FactAccessException.expired());
+		AiController controller = controller(guard);
+		MockMvc mvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller).build();
+
+		mvc.perform(get("/api/ai/history/1001"))
+			.andExpect(status().isServiceUnavailable())
+			.andExpect(jsonPath("$.code").value("AI_REDIS_UNAVAILABLE"));
+		mvc.perform(get("/api/ai/context/1001"))
+			.andExpect(status().isServiceUnavailable())
+			.andExpect(jsonPath("$.code").value("AI_REDIS_UNAVAILABLE"));
+
+		verify(guard, org.mockito.Mockito.times(2)).isArmed("1001");
+	}
+
+	@Test
+	void independentRuntimeFailureOnReadFacesStays503WithoutGuardLookup() throws Exception {
+		ConversationPurgeGuard guard = mock(ConversationPurgeGuard.class);
+		when(this.facts.load("1001")).thenThrow(new IllegalStateException("redis down"));
+		AiController controller = controller(guard);
+		MockMvc mvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller).build();
+
+		mvc.perform(get("/api/ai/history/1001"))
+			.andExpect(status().isServiceUnavailable())
+			.andExpect(jsonPath("$.code").value("AI_REDIS_UNAVAILABLE"));
+		mvc.perform(get("/api/ai/context/1001"))
+			.andExpect(status().isServiceUnavailable())
+			.andExpect(jsonPath("$.code").value("AI_REDIS_UNAVAILABLE"));
+
+		verify(guard, never()).isArmed(anyString());
+	}
+
+	@Test
+	void factAccessFailureWithUnarmedGuardStays503Not410() throws Exception {
+		ConversationPurgeGuard guard = mock(ConversationPurgeGuard.class);
+		when(guard.isArmed("1001")).thenReturn(false);
+		when(this.facts.load("1001")).thenThrow(FactAccessException.expired());
+		AiController controller = controller(guard);
+		MockMvc mvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller).build();
+
+		mvc.perform(get("/api/ai/history/1001"))
+			.andExpect(status().isServiceUnavailable())
+			.andExpect(jsonPath("$.code").value("AI_REDIS_UNAVAILABLE"));
+		mvc.perform(get("/api/ai/context/1001"))
+			.andExpect(status().isServiceUnavailable())
+			.andExpect(jsonPath("$.code").value("AI_REDIS_UNAVAILABLE"));
+
+		verify(guard, org.mockito.Mockito.times(2)).isArmed("1001");
+	}
+
+	@Test
 	void notPurgedSessionIsNotBlockedByTheGuard() throws Exception {
 		ConversationPurgeGuard guard = mock(ConversationPurgeGuard.class);
 		when(guard.isArmed("1001")).thenReturn(false);
@@ -150,6 +241,8 @@ class AiControllerSessionPurgedTest {
 		ReflectionTestUtils.setField(controller, "inputSanitizer", new InputSanitizer());
 		ReflectionTestUtils.setField(controller, "sessionPurgeGuard", guard);
 		ReflectionTestUtils.setField(controller, "conversationFactStore", this.facts);
+		ReflectionTestUtils.setField(controller, "projectionBuilder",
+				mock(com.example.configmgr.ai.projection.ProjectionBuilder.class));
 		ReflectionTestUtils.setField(controller, "claimCoordinator", this.claims);
 		when(this.claims.tryClaim(any())).thenReturn(java.util.Optional.of(this.claim));
 		when(this.claims.release(any(), any())).thenReturn(true);

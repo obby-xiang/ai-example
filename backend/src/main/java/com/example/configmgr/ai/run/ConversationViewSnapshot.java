@@ -2,6 +2,7 @@ package com.example.configmgr.ai.run;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.apache.commons.lang3.StringUtils;
 
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -77,6 +78,10 @@ public record ConversationViewSnapshot(
             @JsonProperty("payload") String payload,
             @JsonProperty("open") boolean open,
             @JsonProperty("closed") boolean closed) {
+
+        public ViewPart {
+            payload = StringUtils.defaultString(payload);
+        }
     }
 
     /**

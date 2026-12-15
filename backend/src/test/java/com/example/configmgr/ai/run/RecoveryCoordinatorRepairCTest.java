@@ -85,6 +85,8 @@ class RecoveryCoordinatorRepairCTest {
 
     private RecoveryCoordinator coordinator;
 
+    private ConversationTerminalKernel terminalKernel;
+
     private RequestContextUtils.SafeCloseable identity;
 
     @BeforeEach
@@ -93,6 +95,7 @@ class RecoveryCoordinatorRepairCTest {
         this.coordinator = new RecoveryCoordinator(this.facts, this.runs, new RecoveryViewMapper(),
                 RecoveryViewMapper.NO_RESULT_VIEW, this.claims, this.tools, this.chat);
         this.coordinator.setDriveExecutor(Runnable::run);
+        injectTerminalKernel();
 
         this.storedRun.set(run(OLD_RUN, RunSnapshot.SUSPENDED));
         when(this.runs.instanceId()).thenReturn("inst-c");
@@ -115,6 +118,7 @@ class RecoveryCoordinatorRepairCTest {
 
         when(this.claims.tryClaim(any())).thenReturn(Optional.of(this.token));
         when(this.claims.release(eq(CID), eq(this.token))).thenReturn(true);
+        stubTerminalLease(OLD_RUN);
 
         when(this.facts.load(CID)).thenReturn(snapshot(originalTurn()));
         when(this.facts.loadTail(eq(CID), anyInt())).thenReturn(snapshot(originalTurn()));
@@ -128,7 +132,8 @@ class RecoveryCoordinatorRepairCTest {
         when(this.facts.replaceTurn(eq(CID), any())).thenReturn(4L);
         when(this.facts.replaceTurn(eq(CID), any(), eq(this.token))).thenReturn(4L);
 
-        when(this.tools.resolvePending(eq(OLD_RUN), any(Prompt.class), any(PendingToolCall.class), any()))
+        when(this.tools.recoveryPrompt(anyString(), anyString())).thenReturn(new Prompt("recovery"));
+        when(this.tools.resolvePending(eq(OLD_RUN), any(Prompt.class), any(PendingToolCall.class), isNull()))
                 .thenReturn("tool-result");
         when(this.chat.buildProjection(eq(CID), any(AiContext.class), eq(true), isNull()))
                 .thenReturn(new ModelProjection("", List.of(new ProjectionMessage("user", "original user")),
@@ -139,6 +144,37 @@ class RecoveryCoordinatorRepairCTest {
     @AfterEach
     void tearDown() {
         this.identity.close();
+    }
+
+    private void stubTerminalLease(String runId) {
+        LeaseService.Lease lease = new LeaseService.Lease("lease-" + runId, 1L, "owner-lease", true);
+        when(this.runs.acquireRunLease(runId)).thenReturn(
+                new LeaseService.AcquireResult(LeaseService.AcquireOutcome.ACQUIRED, lease, true));
+    }
+
+    private void injectTerminalKernel() {
+        ConversationTerminalKernel kernel = mock(ConversationTerminalKernel.class);
+        when(kernel.tryCommit(any(RunSnapshot.class), any(ClaimToken.class), anyString(), any(TurnFact.class),
+                anyString())).thenAnswer(invocation -> fakeCommit(invocation.getArgument(0),
+                invocation.getArgument(1), invocation.getArgument(2), invocation.getArgument(3)));
+        when(kernel.tryCommit(any(RunSnapshot.class), any(ClaimToken.class), anyString(), any(TurnFact.class),
+                anyString(), anyMap())).thenAnswer(invocation -> fakeCommit(invocation.getArgument(0),
+                invocation.getArgument(1), invocation.getArgument(2), invocation.getArgument(3)));
+        this.terminalKernel = kernel;
+        org.springframework.test.util.ReflectionTestUtils.setField(this.coordinator, "terminalKernel", kernel);
+    }
+
+    private ConversationTerminalKernel.Result fakeCommit(RunSnapshot run, ClaimToken claim, String status,
+                                                         TurnFact finalTurn) {
+        if (!this.runs.isWritePermitted(run.getRunId(), claim, "recovery terminal")) {
+            return ConversationTerminalKernel.Result.unavailable();
+        }
+        run.setStatus(status);
+        if (!this.runs.save(run, claim)) {
+            return ConversationTerminalKernel.Result.unavailable();
+        }
+        when(this.facts.load(CID)).thenReturn(snapshot(finalTurn));
+        return ConversationTerminalKernel.Result.success();
     }
 
     @Test
@@ -157,7 +193,7 @@ class RecoveryCoordinatorRepairCTest {
         when(this.runs.tryApplyDecision(eq(OLD_RUN), any(PendingToolCall.class), eq(this.token)))
                 .thenReturn(new RunStore.DecisionClaim(true, "APPROVED"),
                         new RunStore.DecisionClaim(false, "APPROVED"));
-        when(this.tools.resolvePending(eq(OLD_RUN), any(Prompt.class), any(PendingToolCall.class), any()))
+        when(this.tools.resolvePending(eq(OLD_RUN), any(Prompt.class), any(PendingToolCall.class), isNull()))
                 .thenThrow(new AiStateUnavailableException("tool settlement unavailable"))
                 .thenReturn("tool-result");
 
@@ -167,7 +203,7 @@ class RecoveryCoordinatorRepairCTest {
         assertThat(first.outcome()).isEqualTo("UNAVAILABLE");
         assertThat(retry.outcome()).as("决策 guard 已写但卡仍 PENDING 时必须重试，不得 ALREADY_SETTLED")
                 .isNotEqualTo("ALREADY_SETTLED");
-        verify(this.tools, times(2)).resolvePending(eq(OLD_RUN), any(Prompt.class), any(PendingToolCall.class), any());
+        verify(this.tools, times(2)).resolvePending(eq(OLD_RUN), any(Prompt.class), any(PendingToolCall.class), isNull());
     }
 
     @Test
@@ -243,7 +279,8 @@ class RecoveryCoordinatorRepairCTest {
 
         executeApprove();
 
-        verify(this.facts).replaceTurn(eq(CID), captor.capture(), eq(this.token));
+        verify(this.terminalKernel).tryCommit(any(RunSnapshot.class), eq(this.token), eq(RunSnapshot.DONE),
+                captor.capture(), anyString());
         TurnFact saved = captor.getValue();
         assertThat(saved.turnId()).isEqualTo(TURN);
         assertThat(saved.messages()).anySatisfy(message ->
@@ -254,6 +291,7 @@ class RecoveryCoordinatorRepairCTest {
                 .extracting(PartFact::payload)
                 .anySatisfy(payload -> assertThat(payload).contains("tool-result"))
                 .anySatisfy(payload -> assertThat(payload).contains("old-result-2"));
+        verify(this.facts, never()).replaceTurn(eq(CID), any(), eq(this.token));
     }
 
     @Test
@@ -270,17 +308,13 @@ class RecoveryCoordinatorRepairCTest {
                                 new PartFact(callPartId, 2, "tool_call", CALL_ID)),
                                 assistantMetadata)));
         when(this.facts.load(CID)).thenReturn(snapshot(pendingTurn));
-        when(this.facts.replaceTurn(eq(CID), any())).thenAnswer(invocation -> {
-            TurnFact updated = invocation.getArgument(1);
-            when(this.facts.load(CID)).thenReturn(snapshot(updated));
-            return 4L;
-        });
         ArgumentCaptor<TurnFact> captor = ArgumentCaptor.forClass(TurnFact.class);
 
         RecoveryExecutionResult result = executeApprove();
 
         assertThat(result.outcome()).isEqualTo("APPROVED");
-        verify(this.facts).replaceTurn(eq(CID), captor.capture(), eq(this.token));
+        verify(this.terminalKernel).tryCommit(any(RunSnapshot.class), eq(this.token), eq(RunSnapshot.DONE),
+                captor.capture(), anyString());
         TurnFact saved = captor.getValue();
         assertThat(saved.messages()).extracting(MessageFact::role).containsExactly("user", "assistant", "tool");
         assertThat(saved.messages()).extracting(MessageFact::messageId)
@@ -299,6 +333,7 @@ class RecoveryCoordinatorRepairCTest {
                 .flatMap(message -> message.parts().stream()).toList();
         assertThat(parts).filteredOn(part -> "tool_call".equals(part.kind())).hasSize(1);
         assertThat(parts).filteredOn(part -> "reasoning".equals(part.kind())).hasSize(1);
+        verify(this.facts, never()).replaceTurn(eq(CID), any(), eq(this.token));
     }
 
     @Test
@@ -338,26 +373,20 @@ class RecoveryCoordinatorRepairCTest {
     }
 
     @Test
-    void mixedCardsOnlyExpireActuallyExpiredEntries() {
-        long now = System.currentTimeMillis();
+    void mixedCardsExpireThroughUnifiedTerminalCommitWithoutUnclaimedCardWrites() {
         PendingCardFact expired = card("card-expired", "call-expired", PendingStatus.PENDING, 1);
         PendingCardFact live = card("card-live", "call-live", PendingStatus.PENDING, 1);
-        PendingCardFact confirm = card("card-confirm", "call-confirm", PendingStatus.PENDING, 1);
-        when(this.facts.listPendingFacts(CID)).thenReturn(List.of(expired, live, confirm));
-        when(this.runs.pending(OLD_RUN, "call-expired")).thenReturn(pending("call-expired", now - 1_000L));
-        when(this.runs.pending(OLD_RUN, "call-live")).thenReturn(pending("call-live", now + 60_000L));
-        when(this.runs.pending(OLD_RUN, "call-confirm")).thenReturn(pending("call-confirm", null));
+        when(this.facts.listPendingFacts(CID)).thenReturn(List.of(expired, live));
 
         RecoveryExecutionResult result = this.coordinator.expire(CID, OLD_RUN);
 
         assertThat(result.outcome()).isEqualTo("EXPIRED");
-        assertThat(result.cardId()).isEqualTo("card-expired");
-        verify(this.facts, times(1))
-                .closeCard(eq(CID), eq("card-expired"), eq(PendingStatus.EXPIRED), eq(3L), eq(1));
+        verify(this.terminalKernel).tryCommit(any(RunSnapshot.class), eq(this.token), eq("EXPIRED"),
+                any(TurnFact.class), anyString());
         verify(this.facts, never())
-                .closeCard(eq(CID), eq("card-live"), any(PendingStatus.class), anyLong(), anyInt());
+                .closeCard(anyString(), anyString(), any(PendingStatus.class), anyLong(), anyInt());
         verify(this.facts, never())
-                .closeCard(eq(CID), eq("card-confirm"), any(PendingStatus.class), anyLong(), anyInt());
+                .closeCard(anyString(), anyString(), any(PendingStatus.class), anyLong(), anyInt(), any());
     }
 
     @Test
@@ -438,43 +467,43 @@ class RecoveryCoordinatorRepairCTest {
     }
 
     @Test
-    void expireReturnsUnavailableWhenCardReadFails() {
-        when(this.facts.listPendingFacts(CID)).thenThrow(new AiStateUnavailableException("card read failed"));
+    void expireReturnsUnavailableWhenTerminalCommitFails() {
+        when(this.runs.save(any(RunSnapshot.class), eq(this.token))).thenReturn(false);
 
         RecoveryExecutionResult result = this.coordinator.expire(CID, OLD_RUN);
 
-        assertThat(result.outcome()).as("读卡失败不得伪装成 EXPIRED").isEqualTo("UNAVAILABLE");
+        assertThat(result.outcome()).as("终态提交未确认不得伪装成 EXPIRED").isEqualTo("UNAVAILABLE");
     }
 
     @Test
-    void expireReturnsUnavailableWhenCardCloseFails() {
-        when(this.facts.listPendingFacts(CID)).thenReturn(
-                List.of(card(CARD, CALL_ID, PendingStatus.PENDING, 3)));
-        when(this.facts.currentEpoch(CID)).thenThrow(FactAccessException.purging());
+    void expireReturnsUnavailableWhenPersistedStatusDoesNotMatch() {
+        when(this.runs.get(OLD_RUN)).thenAnswer(invocation -> run(OLD_RUN, RunSnapshot.RUNNING));
 
         RecoveryExecutionResult result = this.coordinator.expire(CID, OLD_RUN);
 
-        assertThat(result.outcome()).as("关卡失败不得伪装成 EXPIRED").isEqualTo("UNAVAILABLE");
+        assertThat(result.outcome()).isEqualTo("UNAVAILABLE");
+        assertThat(result.code()).isEqualTo("TERMINAL_NOT_PERSISTED");
     }
 
     @Test
-    void stopReturnsUnavailableWhenCardReadFails() {
-        when(this.facts.listPendingFacts(CID)).thenThrow(new AiStateUnavailableException("card read failed"));
+    void stopReturnsUnavailableWhenTerminalCommitFails() {
+        this.storedRun.set(run(OLD_RUN, RunSnapshot.SUSPENDED));
+        when(this.runs.save(any(RunSnapshot.class), eq(this.token))).thenReturn(false);
 
         RecoveryExecutionResult result = this.coordinator.stop(CID, OLD_RUN);
 
-        assertThat(result.outcome()).as("读卡失败不得伪装成 CANCELLED").isEqualTo("UNAVAILABLE");
+        assertThat(result.outcome()).as("终态提交未确认不得伪装成 CANCELLED").isEqualTo("UNAVAILABLE");
     }
 
     @Test
-    void stopReturnsUnavailableWhenCardCloseFails() {
-        when(this.facts.listPendingFacts(CID)).thenReturn(
-                List.of(card(CARD, CALL_ID, PendingStatus.PENDING, 3)));
-        when(this.facts.currentEpoch(CID)).thenThrow(FactAccessException.purging());
+    void stopReturnsUnavailableWhenPersistedStatusDoesNotMatch() {
+        this.storedRun.set(run(OLD_RUN, RunSnapshot.SUSPENDED));
+        when(this.runs.get(OLD_RUN)).thenAnswer(invocation -> run(OLD_RUN, RunSnapshot.SUSPENDED));
 
         RecoveryExecutionResult result = this.coordinator.stop(CID, OLD_RUN);
 
-        assertThat(result.outcome()).as("关卡失败不得伪装成 CANCELLED").isEqualTo("UNAVAILABLE");
+        assertThat(result.outcome()).isEqualTo("UNAVAILABLE");
+        assertThat(result.code()).isEqualTo("TERMINAL_NOT_PERSISTED");
     }
 
     private static PendingCardFact card(String cardId, String toolCallId, PendingStatus status, int version) {

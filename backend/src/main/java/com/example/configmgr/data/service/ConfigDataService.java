@@ -27,6 +27,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
@@ -45,6 +46,10 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class ConfigDataService {
 
+    public static final int MAX_FILTER_ROWS = 50_000;
+
+    private static final int FILTER_READ_BATCH_SIZE = 500;
+
     @PersistenceContext
     private EntityManager entityManager;
 
@@ -60,6 +65,7 @@ public class ConfigDataService {
      * <p>注意口径细节：有条件时按该配置的<b>全部已发布行</b>过滤（仅按 scopeKey 收窄，
      * 不再按 scopeType 收窄）；无条件时仍走 DB 分页并按 scopeType + scopeKey 收窄。
      */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Page<ConfigDataRow> findPagedFiltered(String defCode, String scopeKey, QueryCondition condition,
                                                  int page, int size) {
         Map<String, ConfigField.FieldType> fieldTypes = fieldTypes(defCode, condition);
@@ -102,24 +108,55 @@ public class ConfigDataService {
 
     /**
      * 逐行求值：范围键收窄 + {@link ConditionEvaluator} 字段级条件（AND）。
+     *
+     * <p>按 rowKey 顺序分批读取，扫描总行数硬上限 {@value #MAX_FILTER_ROWS}；数据库、坏 JSON
+     * 或预算超限全部向上抛出，不返回部分结果。合法零行返回空列表。
      */
     private List<ConfigDataRow> filterRows(String defCode, String scopeKey, QueryCondition cond,
                                            Map<String, ConfigField.FieldType> fieldTypes) {
-        return dataRowRepository.findByDefCodeOrderByRowKey(defCode).stream()
-                .filter(r -> StringUtils.isBlank(scopeKey) || scopeKey.equals(r.getScopeKey()))
-                .filter(r -> {
-                    Map<String, Object> data;
-                    try {
-                        data = AiJsonUtils.OBJECT_MAPPER.readValue(r.getDataJson(), new TypeReference<>() {
-                        });
-                    } catch (Exception e) {
-                        LogThrottler.warn(log, "ConfigDataService.invalidRow", "Stored row JSON is invalid; excluding row", e);
-                        return false;
-                    }
-                    // 求值异常（如未登记的操作符）必须冒泡 → 400，不能被"行级兜底"吞成 0 行
-                    return ConditionEvaluator.matches(data, cond, fieldTypes);
-                })
-                .toList();
+        List<ConfigDataRow> matched = new ArrayList<>();
+        int offset = 0;
+        int scanned = 0;
+        while (true) {
+            int fetchSize = Math.min(FILTER_READ_BATCH_SIZE, MAX_FILTER_ROWS - scanned + 1);
+            List<ConfigDataRow> batch = entityManager.createQuery(
+                            "SELECT r FROM ConfigDataRow r WHERE r.defCode = :defCode ORDER BY r.rowKey",
+                            ConfigDataRow.class)
+                    .setParameter("defCode", defCode)
+                    .setFirstResult(offset)
+                    .setMaxResults(fetchSize)
+                    .getResultList();
+            if (CollectionUtils.isEmpty(batch)) {
+                break;
+            }
+            if (scanned + batch.size() > MAX_FILTER_ROWS) {
+                throw new IllegalStateException("Config data row scan exceeded limit " + MAX_FILTER_ROWS
+                        + " (defCode=" + defCode + ")");
+            }
+            for (ConfigDataRow row : batch) {
+                scanned++;
+                if (StringUtils.isNotBlank(scopeKey) && !scopeKey.equals(row.getScopeKey())) {
+                    continue;
+                }
+                Map<String, Object> data;
+                try {
+                    data = AiJsonUtils.OBJECT_MAPPER.readValue(row.getDataJson(), new TypeReference<>() {
+                    });
+                } catch (Exception e) {
+                    throw new IllegalStateException("Stored row JSON is invalid (defCode=" + defCode
+                            + ", rowKey=" + row.getRowKey() + ")", e);
+                }
+                // 求值异常（如未登记的操作符）必须冒泡 → 400，不能被"行级兜底"吞成 0 行
+                if (ConditionEvaluator.matches(data, cond, fieldTypes)) {
+                    matched.add(row);
+                }
+            }
+            offset += batch.size();
+            if (batch.size() < fetchSize) {
+                break;
+            }
+        }
+        return matched;
     }
 
     /**

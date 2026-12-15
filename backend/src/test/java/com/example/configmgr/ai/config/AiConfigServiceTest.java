@@ -24,6 +24,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * <li>版本热生效：把 {@code shouldReload} 恒 false ⇒ {@code versionBumpReloadsTheSnapshot} 变红。</li>
  * </ul>
  */
+@org.junit.jupiter.api.extension.ExtendWith(com.example.configmgr.ai.tenant.TenantContextExtension.class)
 class AiConfigServiceTest {
 
 	private final AiConfigTestFixture fixture = new AiConfigTestFixture();

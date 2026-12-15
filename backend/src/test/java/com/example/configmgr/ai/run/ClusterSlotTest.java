@@ -270,17 +270,20 @@ class ClusterSlotTest {
 		this.fake.resetCounters();
 		this.store.deleteRun(RUN_ID);
 
-		assertThat(this.fake.templateDeletes).as("14 键一条 DEL（不是 N 条单键删）").hasValue(1);
-		assertThat(this.fake.lastDeletedKeys).as("一条命令恰好带 14 个键").hasSize(14);
-		Set<String> expected = new LinkedHashSet<>(List.of(this.store.runKey(RUN_ID),
-				this.store.pendingKey(RUN_ID), this.store.claimKey(RUN_ID), this.store.ledgerKey(RUN_ID),
-				this.store.idemKey(RUN_ID), this.store.runStateKey(RUN_ID), this.store.runLeaseKey(RUN_ID),
-				this.store.fenceKey(RUN_ID), this.store.reqKey(RUN_ID), this.store.decidedKey(RUN_ID),
-				this.store.runLeaseEpochKey(RUN_ID),
-				RedisConversationEventStore.ackKey(CONVERSATION_ID, RUN_ID),
-				RedisConversationEventStore.terminalAttemptKey(CONVERSATION_ID, RUN_ID),
-				RedisConversationEventStore.terminalReceiptKey(CONVERSATION_ID, RUN_ID)));
-		assertThat(new LinkedHashSet<>(this.fake.lastDeletedKeys)).isEqualTo(expected);
+		assertThat(this.fake.scriptBodies.stream()
+				.anyMatch(body -> body.contains("-- RUN_DELETE"))).as("同槽 Lua 原子删除并簿记 runs/count").isTrue();
+		assertThat(this.fake.lastScriptKeys).as("删除脚本包含全部同槽 run 键与 runs/count")
+				.contains(this.store.runKey(RUN_ID), this.store.pendingKey(RUN_ID),
+						this.store.claimKey(RUN_ID), this.store.ledgerKey(RUN_ID),
+						this.store.idemKey(RUN_ID), this.store.runStateKey(RUN_ID),
+						this.store.runLeaseKey(RUN_ID), this.store.fenceKey(RUN_ID),
+						this.store.reqKey(RUN_ID), this.store.decidedKey(RUN_ID),
+						this.store.runLeaseEpochKey(RUN_ID),
+						RedisConversationEventStore.ackKey(CONVERSATION_ID, RUN_ID),
+						RedisConversationEventStore.terminalAttemptKey(CONVERSATION_ID, RUN_ID),
+						RedisConversationEventStore.terminalReceiptKey(CONVERSATION_ID, RUN_ID),
+						ConversationFactStore.runsKey(CONVERSATION_ID),
+						ConversationFactStore.runCountKey(CONVERSATION_ID));
 
 		assertThat(this.store.get(RUN_ID)).as("快照已删").isNull();
 		assertThat(this.fake.hashTables.get(this.store.pendingKey(RUN_ID))).as("待决已删").isNull();

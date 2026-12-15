@@ -2,6 +2,7 @@ package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.AiProviderRegistry;
+import com.example.configmgr.ai.conformance.FrameWire;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.example.configmgr.ai.fact.ConversationFactStore;
 import com.example.configmgr.ai.gate.ConfirmGate;
@@ -35,6 +36,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -181,6 +183,8 @@ class CancelFinalizeHandoffTest {
 
 	private RecoveryCoordinator coordinator;
 
+	private FrameWire frameWire;
+
 	private CancelledRunFinalizer finalizer;
 
 	private com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable identity;
@@ -224,7 +228,7 @@ class CancelFinalizeHandoffTest {
 			// 驱动线程的取消收尾（测试线程扮演；W-30 里是 ai-suspend-19）
 			this.service.cancelParked(RUN_ID);
 			assertThat(this.store.get(RUN_ID).getStatus()).as("取证明：这一次确实没写进去").isEqualTo(RunSnapshot.SUSPENDED);
-			assertThat(archivedTypes()).as("取证明：终帧也被同一判据丢弃").doesNotContain("done");
+			assertThat(frameTypes(this.frameWire)).as("取证明：终帧也被同一判据丢弃").doesNotContain("done");
 			assertThat(this.retryScheduled.await(5, TimeUnit.SECONDS))
 				.as("第一次交棒（设施仍不可用）必须排重试，而不是放弃")
 				.isTrue();
@@ -275,13 +279,15 @@ class CancelFinalizeHandoffTest {
 			.isEqualTo("ALREADY_TERMINAL");
 
 		// 防御性：即便调用方直接把终态交进 cancelParked，也不得改写（其它调用方/兜底路径）
+		FrameWire doneWire = FrameWire.attachTo(this.registry.of(DONE_RUN));
+		FrameWire failedWire = FrameWire.attachTo(this.registry.of(FAILED_RUN));
 		this.service.cancelParked(DONE_RUN);
 		this.service.cancelParked(FAILED_RUN);
 
 		assertThat(this.store.get(DONE_RUN).getStatus()).isEqualTo(RunSnapshot.DONE);
 		assertThat(this.store.get(FAILED_RUN).getStatus()).isEqualTo(RunSnapshot.FAILED);
-		assertThat(this.store.archivedTypes(DONE_RUN)).as("不得为已完成轮补取消终帧").doesNotContain("done");
-		assertThat(this.store.archivedTypes(FAILED_RUN)).doesNotContain("done");
+		assertThat(frameTypes(doneWire)).as("不得为已完成轮补取消终帧").doesNotContain("done");
+		assertThat(frameTypes(failedWire)).doesNotContain("done");
 	}
 
 	/**
@@ -302,7 +308,7 @@ class CancelFinalizeHandoffTest {
 			.as("写权限不可确认 ⇒ 有界重试（不是宣告完成，更不是调用模型）")
 			.isNotEmpty();
 		assertThat(this.store.get(RUN_ID).getStatus()).as("不得因交棒而驱动/改写").isEqualTo(RunSnapshot.SUSPENDED);
-		assertThat(archivedTypes()).isEmpty();
+		assertThat(frameTypes(this.frameWire)).isEmpty();
 
 		// 恢复后重试收敛：成功抢租恢复设施自证，重试任务重跑同一条 stop。
 		this.fake.heal();
@@ -333,7 +339,7 @@ class CancelFinalizeHandoffTest {
 			.as("同实例的在飞续跑已不可确认写权 ⇒ 本拍不并发")
 			.isEqualTo("UNAVAILABLE");
 		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
-		assertThat(archivedTypes()).isEmpty();
+		assertThat(frameTypes(this.frameWire)).isEmpty();
 	}
 
 	/** <b>I-3：写权限被占/不可确认 ⇒ 可重试结局，不写不推进。</b> */
@@ -350,7 +356,7 @@ class CancelFinalizeHandoffTest {
 
 		assertThat(this.retries).as("写权不可确认 ⇒ 延后重试，而不是终态").isNotEmpty();
 		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
-		assertThat(archivedTypes()).isEmpty();
+		assertThat(frameTypes(this.frameWire)).isEmpty();
 	}
 
 	/** 写权限不可确认不是 LOST，也不是可执行准入：取消收尾必须等待恢复。 */
@@ -365,7 +371,7 @@ class CancelFinalizeHandoffTest {
 
 		assertThat(this.coordinator.stop(RUN_ID).outcome()).isEqualTo("UNAVAILABLE");
 		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
-		assertThat(archivedTypes()).as("不可确认时不得写取消终帧").isEmpty();
+		assertThat(frameTypes(this.frameWire)).as("不可确认时不得写取消终帧").isEmpty();
 		assertThat(this.store.pending(RUN_ID, CALL_ID).isExecuted()).isFalse();
 		assertThat(this.store.claimedBy(RUN_ID, CALL_ID)).isNull();
 
@@ -472,15 +478,29 @@ class CancelFinalizeHandoffTest {
 	void parkExitDoesNotHandOffWhenWriteAuthorityIsHealthy() {
 		this.properties.getPark().setEnabled(true);
 		setUpService(this.tasks::add);
+		FrameWire[] postParkWire = new FrameWire[1];
+		when(this.cancellations.cancelState(anyString())).thenAnswer(invocation -> {
+			postParkWire[0] = FrameWire.attachTo(this.registry.of(RUN_ID));
+			return CancellationRegistry.CancelState.CANCELLED;
+		});
 		ConfirmGate gate = parkGate();
 		seedSuspendedRunWithPending();
+		LeaseService.Lease creatorLease = this.store.tryAcquireRunLease(RUN_ID).orElseThrow();
 		PendingToolCall pending = this.store.pending(RUN_ID, CALL_ID);
 
 		PendingToolCall cancelled = gate.awaitFrontendResult(RUN_ID, pending);
 
+		assertThat(this.leases.verifyHeld(this.store.runLeaseKey(RUN_ID), creatorLease.epoch()))
+			.as("本线程负责 cancelTerminal 时必须仍持有原 epoch").isEqualTo(LeaseService.Hold.HELD);
 		assertThat(cancelled.getStatus()).isEqualTo(PendingToolCall.CANCELLED);
 		assertThat(this.tasks).as("写权限正常 ⇒ 不交棒（随后由本线程 cancelTerminal 收尾，避免双终帧）").isEmpty();
-		assertThat(archivedTypes()).as("正常 park 取消仍按旧口径出结局帧").contains("frontend_tool_result");
+		assertThat(frameTypes(postParkWire[0])).as("正常 park 取消仍按旧口径出结局帧").contains("frontend_tool_result");
+
+		this.service.cancelParked(RUN_ID);
+
+		assertThat(this.store.get(RUN_ID).getStatus()).as("健康写权必须保留到本线程终态提交").isEqualTo(RunSnapshot.CANCELLED);
+		assertThat(frameTypes(postParkWire[0]).stream().filter("done"::equals).count())
+			.as("健康 park 取消只提交一个终帧").isEqualTo(1L);
 	}
 
 	// ── 装配 ────────────────────────────────────────────────────────────────
@@ -492,11 +512,46 @@ class CancelFinalizeHandoffTest {
 		when(this.cancellations.cancelState(anyString())).thenReturn(CancellationRegistry.CancelState.CANCELLED);
 		when(this.toolRegistry.forContext(any(AiContext.class))).thenReturn(List.of());
 		when(this.coordinatorFacts.listPendingFacts(anyString())).thenReturn(List.of());
+		when(this.coordinatorFacts.ownerAccess(anyString())).thenReturn(ConversationFactStore.OwnerAccess.OWNED);
+		if (this.frameWire == null) {
+			this.frameWire = FrameWire.attachTo(this.registry.of(RUN_ID));
+		}
 		this.service = com.example.configmgr.ai.run.TestChatServices.create(this.providerRegistry, this.chatMemory, this.codec, this.store,
 				this.registry, this.toolRegistry, this.contextBuilder, this.sessionService, this.properties,
 				this.cancellations, this.beacon, this.watchdogExecutor);
+		ClaimCoordinator claims = new ClaimCoordinator(this.leases, this.coordinatorFacts, System::currentTimeMillis);
 		this.coordinator = new RecoveryCoordinator(this.coordinatorFacts, this.store, new RecoveryViewMapper(),
-				RecoveryViewMapper.NO_RESULT_VIEW);
+				RecoveryViewMapper.NO_RESULT_VIEW, claims, null, null);
+		ConversationTerminalKernel kernel = mock(ConversationTerminalKernel.class);
+		when(kernel.tryCommit(any(RunSnapshot.class), nullable(ClaimToken.class), anyString(),
+				any(com.example.configmgr.ai.fact.TurnFact.class), nullable(String.class))).thenAnswer(invocation -> {
+					RunSnapshot run = invocation.getArgument(0);
+					ClaimToken claim = invocation.getArgument(1);
+					String status = invocation.getArgument(2);
+					if (!this.store.isWritePermitted(run.getRunId(), claim, "cancel finalize")) {
+						return ConversationTerminalKernel.Result.unavailable();
+					}
+					run.setStatus(status);
+					return this.store.isStatusSavedUnlessCancelled(run)
+							? ConversationTerminalKernel.Result.success()
+							: ConversationTerminalKernel.Result.unavailable();
+				});
+		when(kernel.tryCommit(any(RunSnapshot.class), nullable(ClaimToken.class), anyString(),
+				any(com.example.configmgr.ai.fact.TurnFact.class), nullable(String.class),
+				any(java.util.Map.class))).thenAnswer(invocation -> {
+					RunSnapshot run = invocation.getArgument(0);
+					ClaimToken claim = invocation.getArgument(1);
+					String status = invocation.getArgument(2);
+					if (!this.store.isWritePermitted(run.getRunId(), claim, "cancel finalize")) {
+						return ConversationTerminalKernel.Result.unavailable();
+					}
+					run.setStatus(status);
+					return this.store.isStatusSavedUnlessCancelled(run)
+							? ConversationTerminalKernel.Result.success()
+							: ConversationTerminalKernel.Result.unavailable();
+				});
+		ReflectionTestUtils.setField(this.service, "terminalKernel", kernel);
+		ReflectionTestUtils.setField(this.coordinator, "terminalKernel", kernel);
 
 		ObjectProvider<RecoveryCoordinator> provider = mock(ObjectProvider.class);
 		when(provider.getIfAvailable()).thenReturn(this.coordinator);
@@ -547,8 +602,9 @@ class CancelFinalizeHandoffTest {
 		return pending;
 	}
 
-	private List<String> archivedTypes() {
-		return this.store.archivedTypes(RUN_ID);
+	private static List<String> frameTypes(FrameWire wire) {
+		assertThat(wire).as("必须先在动作前挂载 FrameWire").isNotNull();
+		return wire.types();
 	}
 
 }

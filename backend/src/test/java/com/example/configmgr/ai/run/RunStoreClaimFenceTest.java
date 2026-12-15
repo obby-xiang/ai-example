@@ -136,11 +136,15 @@ class RunStoreClaimFenceTest {
 		assertThat(this.storeA.claimExecution(RUN_ID, "c-1", this.storeA.instanceId())).isTrue();
 
 		List<String> keys = this.fake.lastScriptKeys().stream().map(String::valueOf).toList();
-		assertThat(keys).as("认领脚本的四个键")
+		assertThat(keys).as("认领脚本的五个键（含当前会话 claim）")
 			.containsExactly(this.storeA.claimKey(RUN_ID), this.storeA.pendingKey(RUN_ID),
-					this.storeA.fenceKey(RUN_ID), CancellationRegistry.cancelKey(RUN_ID));
+					this.storeA.fenceKey(RUN_ID), CancellationRegistry.cancelKey(RUN_ID),
+					ClaimCoordinator.claimKey(SESSION_ID));
 		assertThat(keys).allSatisfy(key -> assertThat(key).as("键形必须带会话槽")
-			.contains("{c:" + SESSION_ID + "}:" + RUN_ID));
+			.contains("{c:" + SESSION_ID + "}"));
+		assertThat(keys).filteredOn(key -> !ClaimCoordinator.claimKey(SESSION_ID).equals(key))
+			.allSatisfy(key -> assertThat(key).as("run 级键形必须带会话槽与 runId")
+				.contains("{c:" + SESSION_ID + "}:" + RUN_ID));
 		int slot = FakeLeaseRedis.slot(this.storeA.claimKey(RUN_ID));
 		assertThat(keys).allSatisfy(key -> assertThat(FakeLeaseRedis.slot(key)).as("同槽：%s", key)
 			.isEqualTo(slot));

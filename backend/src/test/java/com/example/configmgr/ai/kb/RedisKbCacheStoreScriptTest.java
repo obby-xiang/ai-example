@@ -48,7 +48,7 @@ class RedisKbCacheStoreScriptTest {
         StringRedisTemplate redis = recordingRedis(calls);
         RedisKbCacheStore store = new RedisKbCacheStore(redis);
 
-        assertThat(store.incr(KbCache.GENERATION_KEY)).isEqualTo(1L);
+        assertThat(store.incr(KbCache.generationKey(1L))).isEqualTo(1L);
 
         assertThat(calls).hasSize(1);
         assertThat(calls.get(0).script()).contains("KB_CACHE_INCR_AND_EXPIRE");

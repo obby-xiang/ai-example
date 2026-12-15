@@ -2,6 +2,7 @@ package com.example.configmgr.ai.config;
 
 import com.example.configmgr.ai.config.db.AiProvider;
 import com.example.configmgr.ai.observe.LogSampling;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.core.type.TypeReference;
 import lombok.RequiredArgsConstructor;
@@ -22,7 +23,7 @@ import java.util.Objects;
  * 远端模型清单（{@code POST /api/ai/providers/{id}/models/fetch}；设计稿 §3.5）。
  *
  * <h2>不落库</h2>
- * 拉回来的 id 只进 Redis 缓存（键 {@code ai:cfg:models:<providerId>}，TTL 缺省 10min），
+ * 拉回来的 id 只进 Redis 缓存（键 {@code ai:cfg:models:<tenantId>:<providerId>}，TTL 缺省 10min），
  * <b>不</b>自动写 {@code ai_model}：allowlist 是人的决定（"哪些模型允许被选"），拉取只是给他一个勾选清单。
  *
  * <h2>缓存语义</h2>
@@ -56,6 +57,7 @@ public class AiModelCatalog {
      * @throws AiConfigException {@code PROVIDER_NOT_FOUND}（id 不存在）
      */
     public CatalogResult fetch(Long providerId, boolean refresh) {
+        long tenantId = RequestContextUtils.getTenantId();
         AiProvider provider = this.configService.provider(providerId)
                 .orElseThrow(() -> new AiConfigException(AiConfigWriter.CODE_PROVIDER_NOT_FOUND,
                         "Provider not found: " + providerId));
@@ -68,7 +70,7 @@ public class AiModelCatalog {
                     "库里的密钥无法解密：请到「设置 → AI」重新录入密钥，或让管理员恢复加密配置");
         }
         if (!refresh) {
-            CachedModels cached = readCache(providerId);
+            CachedModels cached = readCache(tenantId, providerId);
             if (cached.isHit()) {
                 return new CatalogResult(true, cached.models(), true, null, null);
             }
@@ -80,16 +82,26 @@ public class AiModelCatalog {
         if (!result.ok()) {
             return new CatalogResult(false, List.of(), false, result.code(), result.message());
         }
-        writeCache(providerId, result.models());
+        writeCache(tenantId, providerId, result.models());
         return new CatalogResult(true, result.models(), false, null, null);
     }
 
-    private CachedModels readCache(Long providerId) {
+    /**
+     * 租户内的模型清单缓存键；不允许无租户全局键。
+     */
+    public static String cacheKey(long tenantId, Long providerId) {
+        if (tenantId <= 0L) {
+            throw new IllegalArgumentException("tenantId must be positive: " + tenantId);
+        }
+        return CACHE_KEY_PREFIX + tenantId + ":" + providerId;
+    }
+
+    private CachedModels readCache(long tenantId, Long providerId) {
         if (this.redis == null) {
             return CachedModels.miss();
         }
         try {
-            String key = CACHE_KEY_PREFIX + providerId;
+            String key = cacheKey(tenantId, providerId);
             String raw = this.redis.opsForValue().get(key);
             if (StringUtils.isBlank(raw)) {
                 return CachedModels.miss();
@@ -106,7 +118,8 @@ public class AiModelCatalog {
             return new CachedModels(true, models);
         } catch (Exception ex) {
             if (LogSampling.canAcquire("model-catalog-cache-read")) {
-                log.warn("model catalog cache read failed providerId={} (treating as cache miss)", providerId, ex);
+                log.warn("model catalog cache read failed tenantId={} providerId={} (treating as cache miss)",
+                        tenantId, providerId, ex);
             }
             return CachedModels.miss();
         }
@@ -123,16 +136,17 @@ public class AiModelCatalog {
         }
     }
 
-    private void writeCache(Long providerId, List<String> models) {
+    private void writeCache(long tenantId, Long providerId, List<String> models) {
         if (this.redis == null) {
             return;
         }
         Duration ttl = AiProperties.effectiveModelsCacheTtl(this.properties.getConfig().getModelsCacheTtl());
         try {
-            this.redis.opsForValue().set(CACHE_KEY_PREFIX + providerId, toJson(models), ttl);
+            this.redis.opsForValue().set(cacheKey(tenantId, providerId), toJson(models), ttl);
         } catch (Exception ex) {
             if (LogSampling.canAcquire("model-catalog-cache-write")) {
-                log.warn("model catalog cache write failed providerId={} (response is unaffected)", providerId, ex);
+                log.warn("model catalog cache write failed tenantId={} providerId={} (response is unaffected)",
+                        tenantId, providerId, ex);
             }
             // 缓存写入失败不影响响应。
         }

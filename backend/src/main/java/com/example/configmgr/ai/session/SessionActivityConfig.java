@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.session;
 
 import com.example.configmgr.ai.fact.ConversationFactStore;
+import com.example.configmgr.ai.run.RunStore;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -17,7 +18,8 @@ public class SessionActivityConfig {
     @Bean
     public SessionActivityService sessionActivityService(ConversationFactStore facts,
                                                          SessionDueIndex due,
-                                                         RedisSessionClock redisSessionClock) {
-        return new SessionActivityService(facts, due, redisSessionClock);
+                                                         RedisSessionClock redisSessionClock,
+                                                         RunStore runs) {
+        return new SessionActivityService(facts, due, redisSessionClock, runs);
     }
 }

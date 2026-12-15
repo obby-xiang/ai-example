@@ -11,6 +11,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /**
  * 矩阵 M24：知识库配置缺省与启动期校验（倒挂/非正值 fail-fast，不静默纠正）。
  */
+@org.junit.jupiter.api.extension.ExtendWith(com.example.configmgr.ai.tenant.TenantContextExtension.class)
 class KbPropertiesTest {
 
     @Test

@@ -131,13 +131,14 @@ class RunStoreIdempotencyIndexTest {
 		assertThat(body.indexOf("'LLEN'")).as("脚本正文里必须出现 LLEN").isGreaterThanOrEqualTo(0);
 		assertThat(body.indexOf("'LLEN'")).as("下标先取（LLEN）再推入（RPUSH）")
 			.isLessThan(body.indexOf("'RPUSH'"));
-		assertThat(this.fake.lastScriptKeys()).as("KEYS 顺序 = [台账键, 索引键]")
-			.containsExactly(this.store.ledgerKey(RUN_ID), this.store.idemKey(RUN_ID));
+		assertThat(this.fake.lastScriptKeys()).as("KEYS 顺序 = [台账键, 索引键, 当前会话 claim 键]")
+			.containsExactly(this.store.ledgerKey(RUN_ID), this.store.idemKey(RUN_ID),
+					ClaimCoordinator.claimKey("conv-idem"));
 	}
 
 	@Test
 	void indexAndLedgerShareTheSessionTtlAndExpireTogether() {
-		Duration sessionTtl = this.properties.getSessionTtl();
+		Duration sessionTtl = this.properties.getEffectiveSessionContentTtl();
 
 		this.store.appendLedger(RUN_ID, entry("c-1"), "已执行");
 
@@ -148,7 +149,7 @@ class RunStoreIdempotencyIndexTest {
 
 		assertThat(this.fake.lists.containsKey(this.store.ledgerKey(RUN_ID))).as("台账随会话过期").isFalse();
 		assertThat(this.fake.hashTables.containsKey(this.store.idemKey(RUN_ID))).as("索引同寿").isFalse();
-		assertThat(this.store.idemFor(RUN_ID, "c-1")).isNull();
+		assertThat(this.store.idemFor(RUN_ID, "c-1")).isEmpty();
 	}
 
 	// ── I6：旧数据 / 坏索引的回落 ──────────────────────────────────────────
@@ -283,6 +284,7 @@ class RunStoreIdempotencyIndexTest {
 	void deleteRunLeavesResourceLocksAlone() {
 		// 资源锁按 taskId 记（LeaseKeys），与 run 的生死无关：轮次回收不能把别人的业务互斥一起放掉
 		this.fake.strings.put(LeaseKeys.task(7L), "1|task-7:import");
+		indexRun(RUN_ID);
 		this.store.appendLedger(RUN_ID, entry("c-1"), "已执行");
 
 		this.store.deleteRun(RUN_ID);
@@ -293,6 +295,7 @@ class RunStoreIdempotencyIndexTest {
 
 	@Test
 	void deleteRunClearsTheIdemIndexWithTheLedger() {
+		indexRun(RUN_ID);
 		this.store.appendLedger(RUN_ID, entry("c-1"), "已执行");
 
 		this.store.deleteRun(RUN_ID);
@@ -301,6 +304,14 @@ class RunStoreIdempotencyIndexTest {
 		assertThat(this.fake.lists.containsKey(this.store.ledgerKey(RUN_ID))).isFalse();
 		// 现行契约：未命中/已删净 = 空 Map（"没有执行记录"），不是 null。
 		assertThat(this.store.idemFor(RUN_ID, "c-1")).isEmpty();
+	}
+
+	private void indexRun(String runId) {
+		String conversationId = RunIds.conversationIdOf(runId);
+		String runsKey = com.example.configmgr.ai.fact.ConversationFactStore.runsKey(conversationId);
+		String countKey = com.example.configmgr.ai.fact.ConversationFactStore.runCountKey(conversationId);
+		this.fake.zsetsByKey.put(runsKey, new java.util.LinkedHashMap<>(Map.of(runId, 1.0)));
+		this.fake.strings.put(countKey, "1");
 	}
 
 	// ── M-05（V7 下沉）：跨实例同一 runId:toolCallId —— 认领恰一次、台账恰 1 条 ──

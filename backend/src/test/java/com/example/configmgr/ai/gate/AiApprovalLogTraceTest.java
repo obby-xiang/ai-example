@@ -36,13 +36,13 @@ import static org.mockito.Mockito.when;
 /**
  * 审批链路的日志用例（AI 可观测性专项·日志链路追踪批）。
  *
- * <p>挂起与决策是同一轮里<b>唯一会跨越人机边界</b>的两行：{@code approval_suspend} 回答"卡什么时候
+ * <p>挂起与决策是同一轮里<b>唯一会跨越人机边界</b>的两行：{@code approval_park} 回答"卡什么时候
  * 发出去、等的是谁"，{@code approval_decided} 回答"人什么时候拍的板、等了多久、谁拍的"。
  * 没有这两行，"这一轮为什么慢"永远只能靠时间戳猜。
  *
  * <table>
  * <caption>用例矩阵</caption>
- * <tr><td>G1</td><td>进入等待 ⇒ {@code approval_suspend}（toolCallId/tool/kind/无正文）</td></tr>
+ * <tr><td>G1</td><td>进入 park ⇒ {@code approval_park}（toolCallId/tool/kind/无正文）</td></tr>
  * <tr><td>G2</td><td>提交决策 ⇒ {@code approval_decided}（decision/waitedMs/actor）</td></tr>
  * <tr><td>G3</td><td>拒收（NOT_FOUND）也留一行，且有 outcome 字段——失败面同样可追</td></tr>
  * </table>
@@ -123,7 +123,7 @@ class AiApprovalLogTraceTest {
 		waiter.start();
 		try {
 			assertThat(requested.await(5, TimeUnit.SECONDS)).as("确认卡已发出").isTrue();
-			String line = awaitLine("approval_suspend");
+			String line = awaitLine("approval_park");
 			assertThat(line).contains("runId=" + RUN_ID).contains("toolCallId=" + TOOL_CALL_ID)
 				.contains("tool=start_export").contains("kind=confirm");
 		}

@@ -17,6 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  *
  * <p>kill：把某篇样例的 {@code id} 改成 32 位哈希或纯数字，本类变红。
  */
+@org.junit.jupiter.api.extension.ExtendWith(com.example.configmgr.ai.tenant.TenantContextExtension.class)
 class KbCitationIdConformanceTest {
 
     /** 可读 slug：小写字母开头，允许小写字母/数字/连字符（与仓内样例命名一致）。 */

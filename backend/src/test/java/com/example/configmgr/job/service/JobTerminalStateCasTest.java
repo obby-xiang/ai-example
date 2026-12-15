@@ -1,5 +1,8 @@
 package com.example.configmgr.job.service;
 
+import com.example.configmgr.ai.tenant.TenantContextExtension;
+import org.junit.jupiter.api.extension.ExtendWith;
+
 import com.example.configmgr.common.ConflictException;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.entity.JobItem;
@@ -15,6 +18,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
+import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
@@ -22,7 +26,6 @@ import javax.sql.DataSource;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CyclicBarrier;
@@ -34,6 +37,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.verify;
@@ -51,6 +55,7 @@ import static org.mockito.Mockito.verify;
  * <li>snapshot 不得把终态之后的进度写回旧值。</li>
  * </ul>
  */
+@ExtendWith(TenantContextExtension.class)
 @SpringBootTest
 @TestPropertySource(properties = {
         "spring.datasource.url=jdbc:h2:mem:r1-11-12-cas;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=10000",
@@ -61,6 +66,8 @@ class JobTerminalStateCasTest {
 
     @Autowired
     private JobService jobService;
+    @Autowired
+    private JobCancellationRegistry cancellationRegistry;
     @Autowired
     private JobProgressService progressService;
     @Autowired
@@ -249,8 +256,11 @@ class JobTerminalStateCasTest {
         doAnswer(invocation -> {
             statusSeenFromAnotherConnection.set(scalar(
                     "SELECT STATUS FROM JOBS WHERE ID = " + job.getId()));
-            return null;
-        }).when(this.valueOps).set(anyString(), anyString(), any(Duration.class));
+            return 1L;
+        }).when(this.redis).execute(
+                any(RedisScript.class),
+                eq(List.of(JobCancellationRegistry.CANCEL_PREFIX + job.getId())),
+                any(Object[].class));
 
         jobService.cancel(job.getId(), "api");
 
@@ -289,9 +299,18 @@ class JobTerminalStateCasTest {
             jobStatusSeen.set(scalar("SELECT STATUS FROM JOBS WHERE ID = " + job.getId()));
             taskStatusSeen.set(scalar("SELECT STATUS FROM TASKS WHERE ID = " + task.getId()));
             throw new RedisConnectionFailureException("redis down in test");
-        }).when(this.valueOps).set(anyString(), anyString(), any(Duration.class));
+        }).when(this.redis).execute(
+                any(RedisScript.class),
+                eq(List.of(JobCancellationRegistry.CANCEL_PREFIX + job.getId())),
+                any(Object[].class));
 
-        JobCancellationRegistry.CancelResult result = jobService.cancel(job.getId(), "api");
+        cancellationRegistry.register(job.getId());
+        JobCancellationRegistry.CancelResult result;
+        try {
+            result = jobService.cancel(job.getId(), "api");
+        } finally {
+            cancellationRegistry.unregister(job.getId());
+        }
 
         assertThat(result.redisWritten())
                 .as("Redis 失败只体现为降级标志，不得抛错/回滚").isFalse();
@@ -310,14 +329,20 @@ class JobTerminalStateCasTest {
         Job job = jobRepository.saveAndFlush(jobRow(task.getId(), Job.JobStatus.RUNNING));
 
         AtomicBoolean lateCompletionWon = new AtomicBoolean();
+        AtomicBoolean lateCompletionAttempted = new AtomicBoolean();
         doAnswer(invocation -> {
+            lateCompletionAttempted.set(true);
             lateCompletionWon.set(progressService.finish(
                     job.getId(), Job.JobStatus.COMPLETED, 0, 0, 10, 10));
-            return null;
-        }).when(this.valueOps).set(anyString(), anyString(), any(Duration.class));
+            return 1L;
+        }).when(this.redis).execute(
+                any(RedisScript.class),
+                eq(List.of(JobCancellationRegistry.CANCEL_PREFIX + job.getId())),
+                any(Object[].class));
 
         jobService.cancel(job.getId(), "api");
 
+        assertThat(lateCompletionAttempted.get()).isTrue();
         assertThat(lateCompletionWon.get())
                 .as("取消 CAS 已提交，迟到 COMPLETED 必须被丢弃（不得出现两个胜者）").isFalse();
         assertThat(reload(job.getId()).getStatus()).isEqualTo(Job.JobStatus.CANCELLED);

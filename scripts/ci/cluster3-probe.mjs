@@ -220,6 +220,8 @@ const REQUIRED_CASE_IDS = Object.freeze([...BASELINE_CASE_IDS, ...IDENTITY_CASE_
 
 const PLACEHOLDER_KEY = 'cluster3-stub-placeholder'
 const STUB_MODEL = 'ci-stub'
+const EXPORT_DEF_CODE = 'MERP_HTAX_SS_050'
+const EXPORT_DEF_CODES = Object.freeze(['MERP_HTAX_SS_050', 'MERP_HTAX_SS_060', 'MERP_HTAX_SS_070'])
 
 // 各实例统一的启动参数（产品键；数值是为 CI 时间预算收紧的**合法配置值**，
 // 不是绕过语义：租约/僵尸阈值仍满足产品启动期校验，只是把等待窗从分钟级压到秒级）。
@@ -633,6 +635,26 @@ function checkPresent(value, label) {
 const PRE_PARK_NOISE_TYPES = Object.freeze(['context', 'message_start', 'delta', 'message_end', 'retry', HEARTBEAT_TYPE])
 
 const PRE_PARK_BUSINESS_TYPES = Object.freeze(['start', 'suspended', 'confirm_request', 'tool_start'])
+const HOST_PRE_PARK_BUSINESS_TYPES = Object.freeze(['frontend_tool_request', 'frontend_tool_result'])
+
+function isHostLaunchToolCall(toolCallId) {
+  return typeof toolCallId === 'string' && toolCallId.startsWith('host-start-export-')
+}
+
+function suspendedIndexFor(frames, toolCallId) {
+  return frames.findLastIndex((frame) => frame.type === 'suspended'
+    && Array.isArray(frame.toolCalls)
+    && frame.toolCalls.some((entry) => entry && entry.toolCallId === toolCallId))
+}
+
+function assertHostLaunchPrerequisites(frames, label) {
+  for (const name of ['navigate_to', 'generative_form']) {
+    checkEq(frames.filter((frame) => frame.type === 'frontend_tool_request' && frame.name === name).length, 1,
+      `${label}：宿主前置 ${name} 请求帧数`)
+    checkEq(frames.filter((frame) => frame.type === 'frontend_tool_result' && frame.name === name).length, 1,
+      `${label}：宿主前置 ${name} 回灌帧数`)
+  }
+}
 
 /**
  * <b>"确认卡已到"的最小帧契约</b>（早杀路径用：收到 `confirm_request` 就返回，不等 park 收流）。
@@ -640,7 +662,7 @@ const PRE_PARK_BUSINESS_TYPES = Object.freeze(['start', 'suspended', 'confirm_re
  * <p>只断言"到这一刻为止产品必须已经给出的东西"：
  * <ul>
  *   <li>首帧是 `start`、恰一个；</li>
- *   <li>`suspended` 恰一个且先于 `confirm_request`（`SpToolCallingManager` 先发 suspended 再公布请求帧）；</li>
+ *   <li>普通确认卡恰一个 `suspended`；宿主启动链为导航、选择、启动三次，目标 `suspended` 先于 `confirm_request`；</li>
  *   <li>该 `toolCallId` 的 `confirm_request` 恰一个；</li>
  *   <li>没有终帧；业务帧 seq 从 1 逐号连续；除业务帧外只允许 `PRE_PARK_NOISE_TYPES`；</li>
  *   <li>**不**要求 `tool_start`：park 转换期间被杀时它可能还没落档（正是要测的窗口）。</li>
@@ -653,15 +675,23 @@ function assertCardReachedFrameSet(frames, toolCallId, label = '确认卡到达�
   check(business.length > 0, `${label}：一个业务帧都没收到（已收=${typesOf(frames).join(',')}）`)
   checkEq(business[0].type, 'start', `${label}：首个业务帧必须是 start（实得 ${typesOf(business).join(',')}）`)
   checkEq(countOf(business, 'start'), 1, `${label}：start 帧数`)
-  checkEq(countOf(business, 'suspended'), 1, `${label}：suspended 帧数`)
+  const hostLaunch = isHostLaunchToolCall(toolCallId)
+  checkEq(countOf(business, 'suspended'), hostLaunch ? 3 : 1, `${label}：suspended 帧数`)
+  if (hostLaunch) assertHostLaunchPrerequisites(business, label)
   checkEq(countOf(business, 'confirm_request', toolCallId), 1, `${label}：confirm_request 帧数（toolCallId=${toolCallId}）`)
   checkEq(countOf(business, 'done') + countOf(business, 'error'), 0, `${label}：确认卡之前不得出现终帧`)
-  const allowed = new Set([...PRE_PARK_BUSINESS_TYPES, ...PRE_PARK_NOISE_TYPES])
+  const allowed = new Set([
+    ...PRE_PARK_BUSINESS_TYPES,
+    ...PRE_PARK_NOISE_TYPES,
+    ...(hostLaunch ? HOST_PRE_PARK_BUSINESS_TYPES : [])
+  ])
   const unexpected = typesOf(business).filter((type) => !allowed.has(type))
   checkEq(unexpected.join(','), '', `${label}：出现确认卡之前不该有的帧型（已收=${typesOf(business).join(',')}）`)
+  const suspendedIndex = suspendedIndexFor(business, toolCallId)
+  check(suspendedIndex >= 0, `${label}：缺少目标 ${toolCallId} 对应的 suspended 帧`)
   check(
-    indexOf(business, 'suspended') < indexOf(business, 'confirm_request'),
-    `${label}：suspended 必须先于 confirm_request（实得 ${typesOf(business).join(',')}）`
+    suspendedIndex < indexOf(business, 'confirm_request'),
+    `${label}：目标 suspended 必须先于 confirm_request（实得 ${typesOf(business).join(',')}）`
   )
   checkSeqContiguous(seqs, 1, label)
   return { lastSeq: seqs[seqs.length - 1], types: typesOf(business).join(','), heartbeats: frames.length - business.length }
@@ -726,8 +756,9 @@ function assertParkedPayloads(frames, { toolCallId, label = 'park 载荷' }) {
     `${label}：confirm_request.cardVersion（confirm v2 expectedVersion 来源）`)
   check(card.irreversible === undefined || typeof card.irreversible === 'boolean', `${label}：confirm_request.irreversible 类型`)
 
-  const suspended = findOf(frames, 'suspended')
-  check(suspended, `${label}：缺少 suspended 帧`)
+  const suspendedIndex = suspendedIndexFor(frames, toolCallId)
+  const suspended = suspendedIndex >= 0 ? frames[suspendedIndex] : null
+  check(suspended, `${label}：缺少目标 ${toolCallId} 对应的 suspended 帧`)
   checkNonEmptyString(suspended.runId, `${label}：suspended.runId`)
   check(Array.isArray(suspended.toolCalls), `${label}：suspended.toolCalls 必须是数组`)
   const entry = suspended.toolCalls.find((item) => item && item.toolCallId === toolCallId)
@@ -866,8 +897,8 @@ function assertDeltaFrames(frames, { toolCallId, expectedName = null, label = '�
  * 全量回放帧册：一轮完整生命周期的帧面契约（比"某类型恰一次"更强）。
  *
  * 断言：每个非心跳帧都带整数 seq 且从 1 逐号连续；start 首帧、done 末帧且唯一、
- * `done.seq === 本次全量回放末号（replay tip）`；无 error；suspended / confirm_request / tool_start / tool_result /
- * confirm_decision 各恰一次；顺序 = suspended 先于 confirm_request、tool_start 先于 tool_result、
+ * `done.seq === 本次全量回放末号（replay tip）`；无 error；confirm_request / tool_start / tool_result /
+ * confirm_decision 各恰一次；普通链 suspended 一次、宿主启动链三次；顺序 = 目标 suspended 先于 confirm_request、tool_start 先于 tool_result、
  * confirm_decision 先于 tool_result；关键载荷（name/args/ok/outcome/result/decision/delta.text）
  * 必须自洽；帧型必须落在产品 16 型白名单内（`frontend/src/types/sse.ts` 的 `SseFrameTypes`）。
  */
@@ -904,14 +935,18 @@ function assertFrameLedger(frames, { toolCallId, label = '全量回放帧册' })
   checkEq(countOf(business, 'done'), 1, `${label}：done 帧数`)
   checkEq(countOf(business, 'error'), 0, `${label}：不得出现 error 帧`)
   checkEq(countOf(business, 'start'), 1, `${label}：start 帧数`)
-  checkEq(countOf(business, 'suspended'), 1, `${label}：suspended 帧数`)
+  const hostLaunch = isHostLaunchToolCall(toolCallId)
+  checkEq(countOf(business, 'suspended'), hostLaunch ? 3 : 1, `${label}：suspended 帧数`)
+  if (hostLaunch) assertHostLaunchPrerequisites(business, label)
   checkEq(countOf(business, 'confirm_request', toolCallId), 1, `${label}：confirm_request 帧数`)
   checkEq(countOf(business, 'confirm_decision', toolCallId), 1, `${label}：confirm_decision 帧数`)
   checkEq(countOf(business, 'tool_start', toolCallId), 1, `${label}：tool_start 帧数`)
   checkEq(countOf(business, 'tool_result', toolCallId), 1, `${label}：tool_result 帧数`)
+  const suspendedIndex = suspendedIndexFor(business, toolCallId)
+  check(suspendedIndex >= 0, `${label}：缺少目标 ${toolCallId} 对应的 suspended 帧`)
   check(
-    indexOf(business, 'suspended') < indexOf(business, 'confirm_request'),
-    `${label}：suspended 必须先于 confirm_request（实得 ${typesOf(business).join(',')}）`
+    suspendedIndex < indexOf(business, 'confirm_request'),
+    `${label}：目标 suspended 必须先于 confirm_request（实得 ${typesOf(business).join(',')}）`
   )
   check(
     indexOf(business, 'tool_start', toolCallId) < indexOf(business, 'tool_result', toolCallId),
@@ -2169,22 +2204,6 @@ async function selectDefs(key, taskId, defCodes) {
   return body.data
 }
 
-/**
- * 把任务推进到 EXPORT 步（`PUT /api/tasks/{id}/step`）。
- *
- * 产品自「统一导出条件状态与单轮闭环」起，导出预检是 fail-closed：任务不在 EXPORT 步就拒绝
- * `start_export`（STEP_READY），任一配置项条件未决定也拒绝（CONDITIONS_DECIDED，除非已在 EXPORT 步
- * 且条件留空 = 用户明确全量）。本网的挂起/接管用例要的是一个"用户已走到导出步、条件留空"的就绪任务，
- * 否则 start_export 只回预检失败文本，连确认卡都到不了 —— 那不是本网要验的语义。
- */
-async function readyToExport(key, taskId) {
-  const { record, body } = await putJson(key, `/api/tasks/${taskId}/step`, { step: 'EXPORT' }, { identity: PROBE_IDENTITIES.a })
-  checkEq(record.status, 200, `PUT step=EXPORT（${key}）HTTP`)
-  check(body && body.success === true && body.data, `推进到 EXPORT 失败：${record.text.slice(0, 400)}`)
-  checkEq(body.data.currentStep, 'EXPORT', `任务 ${taskId} 的权威步骤`)
-  return body.data
-}
-
 async function getTask(key, taskId) {
   const { record, body } = await getJson(key, `/api/tasks/${taskId}`, { identity: PROBE_IDENTITIES.a })
   checkEq(record.status, 200, `GET /api/tasks/${taskId}（${key}）HTTP`)
@@ -2588,23 +2607,133 @@ async function settleParkBoundary(stream, { toolCallId, timeoutMs = PARK_SETTLE_
 }
 
 /**
- * 从暂停的 run 里取「任务确认卡」的参数；不触发模型。
+ * 经当前宿主链构造筛选启动确认卡：导航回执 → 配置选择卡 → 筛选启动卡。
  *
- * <p>`waitForPark`（默认 true）= 等 park 收流后再返回（稳定基线：suspend-cross-instance /
- * 幂等用例用它）。`waitForPark: false` = **确认卡一到就返回**，把"park 转换窗口"留给调用方
- * （`suspend-kill-a` 收到卡立刻 SIGKILL —— 复审 B2 要求恢复的早杀覆盖；随本探针同批合入的候选分支
- * 已含 `ensureToolStart` 补发，断言的是"最终帧册恰一条 tool_start"这一不变量，而不是"哪一侧发的"）。
+ * <p>`waitForPark`（默认 true）= 等启动卡 park 收流后再返回；`waitForPark: false` =
+ * 启动卡一到就返回，把最终 park 转换窗口留给早杀用例。前置导航与选择卡总是先正常收流并回灌。
  */
 async function createSuspendedRun(
   key,
   { prefix, taskId, messageSuffix = '', waitForPark = true, evidenceName = null, identity = null }
 ) {
   const sessionId = await newSession(key, prefix, { identity })
-  const context = { page: 'tasks', taskType: 'EXPORT', step: 'EXPORT', taskId }
-  const message = `start_export 帮我导出 taskId=${taskId}${messageSuffix}`
+  const context = { page: 'tasks', taskType: 'EXPORT', step: 'SELECT_DEFS', taskId }
+  const message = `打开导出向导 taskId=${taskId}${messageSuffix}`
   const evidence = evidenceName || (waitForPark ? 'A-parked.jsonl' : 'A-park-transition.jsonl')
-  const stream = await chatOn(key, { sessionId, message, context }, { identity })
+
+  const navigationStream = await chatOn(key, { sessionId, message, context }, { identity })
   let runId = null
+  let navigationLastSeq = null
+  try {
+    const start = await navigationStream.waitType('start', { timeoutMs: 30000 })
+    runId = start.runId
+    const navigation = await navigationStream.waitFor(
+      (frame) => frame.type === 'frontend_tool_request' || frame.type === 'done' || frame.type === 'error',
+      { timeoutMs: 120000, label: '等待宿主导航请求' }
+    )
+    checkEq(navigation.type, 'frontend_tool_request', `宿主导航请求帧：${JSON.stringify(navigation).slice(0, 500)}`)
+    checkEq(navigation.name, 'navigate_to', '宿主导航工具名')
+    let how = null
+    try {
+      how = await navigationStream.waitClosed(PARK_SETTLE_TIMEOUT_MS, '等待导航 park 收流')
+    } finally {
+      saveFrames('A-host-navigation.jsonl', navigationStream.frames)
+    }
+    checkEq(how, 'end', '导航 park 必须是服务端正常收尾')
+    const summary = assertFrontendParkedFrameSet(navigationStream.frames, navigation.toolCallId)
+    assertFrontendParkedPayloads(navigationStream.frames, { toolCallId: navigation.toolCallId, label: '导航 park 载荷' })
+    navigationLastSeq = summary.lastSeq
+
+    const detail = await runDetail(key, runId, { identity })
+    const runEpoch = detail.snapshot ? detail.snapshot.runEpoch : null
+    check(runEpoch !== null && runEpoch !== undefined, '导航 park 后缺少 snapshot.runEpoch')
+    const claimantId = `cluster3-host-${uniqueId('claim')}`
+    const claim = await frontendToolClaimOn(key, {
+      runId,
+      runEpoch: Number(runEpoch),
+      toolCallId: navigation.toolCallId,
+      executionToken: navigation.executionToken,
+      claimantId
+    }, { identity })
+    saveEvidence('host-navigation-claim.json', { status: claim.record.status, body: claim.body })
+    checkEq(claim.record.status, 200, `宿主导航认领 HTTP：${claim.record.text.slice(0, 400)}`)
+    check(claim.body && claim.body.outcome === 'WON' && claim.body.won === true,
+      `宿主导航认领必须 WON：${claim.record.text.slice(0, 400)}`)
+    const submitted = await frontendToolResultOn(key, {
+      runId,
+      toolCallId: navigation.toolCallId,
+      result: JSON.stringify({ ok: true, page: 'export', taskId }),
+      outcome: 'ok',
+      executionToken: navigation.executionToken,
+      claimantId
+    }, { identity })
+    saveEvidence('host-navigation-result.json', { status: submitted.record.status, body: submitted.body })
+    checkEq(submitted.record.status, 200, `宿主导航回灌 HTTP：${submitted.record.text.slice(0, 400)}`)
+    check(submitted.body && submitted.body.accepted === true,
+      `宿主导航回灌必须 accepted：${submitted.record.text.slice(0, 400)}`)
+  } finally {
+    saveFrames('A-host-navigation.jsonl', navigationStream.frames)
+    navigationStream.close()
+  }
+  check(runId, '宿主导航后 runId 缺失')
+
+  const selectionStream = await reattachOn(key, runId, navigationLastSeq, { timeoutMs: 120000, identity })
+  let selectionLastSeq = null
+  try {
+    const selection = await selectionStream.waitFor(
+      (frame) => frame.type === 'frontend_tool_request' || frame.type === 'done' || frame.type === 'error',
+      { timeoutMs: 120000, label: '等待宿主配置选择卡' }
+    )
+    checkEq(selection.type, 'frontend_tool_request', `宿主选择卡请求帧：${JSON.stringify(selection).slice(0, 500)}`)
+    checkEq(selection.name, 'generative_form', '宿主选择卡工具名')
+    const args = typeof selection.args === 'string' ? JSON.parse(selection.args) : selection.args
+    const form = args && args.form
+    check(form && form.purpose === 'SELECT_DEFINITIONS', '宿主选择卡 purpose 必须是 SELECT_DEFINITIONS')
+    const fields = form && Array.isArray(form.fields) ? form.fields : []
+    checkEq(fields.length, 1, '宿主选择卡 fields 必须恰一个')
+    const field = fields[0]
+    check(field && field.key === 'defCodes' && field.type === 'multi_select' && field.required === true,
+      '宿主选择卡必须是必填 defCodes 多选')
+    const options = field && Array.isArray(field.options) ? field.options : []
+    check(options.some((option) => option && option.value === EXPORT_DEF_CODE), `宿主选择卡缺少真实编码 ${EXPORT_DEF_CODE}`)
+    const definitionDisplaySnapshot = options.map((option) => ({
+      code: option.value,
+      name: option.label,
+      level: 'L1',
+      description: option.label,
+      selected: option.value === EXPORT_DEF_CODE
+    }))
+    const result = JSON.stringify({ defCodes: [EXPORT_DEF_CODE], definitionDisplaySnapshot })
+
+    let how = null
+    try {
+      how = await selectionStream.waitClosed(PARK_SETTLE_TIMEOUT_MS, '等待配置选择卡 park 收流')
+    } finally {
+      saveFrames('A-host-selection.jsonl', selectionStream.frames)
+    }
+    checkEq(how, 'end', '配置选择卡 park 必须是服务端正常收尾')
+    selectionLastSeq = selectionStream.lastSeq()
+    const submitted = await frontendToolResultOn(key, {
+      runId,
+      toolCallId: selection.toolCallId,
+      result,
+      outcome: 'ok'
+    }, { identity })
+    saveEvidence('host-selection-result.json', {
+      status: submitted.record.status,
+      body: submitted.body,
+      result: JSON.parse(result)
+    })
+    checkEq(submitted.record.status, 200, `宿主选择回灌 HTTP：${submitted.record.text.slice(0, 400)}`)
+    check(submitted.body && submitted.body.accepted === true,
+      `宿主选择回灌必须 accepted：${submitted.record.text.slice(0, 400)}`)
+  } finally {
+    saveFrames('A-host-selection.jsonl', selectionStream.frames)
+    selectionStream.close()
+  }
+  check(selectionLastSeq !== null, '宿主选择卡 park 后 lastSeq 缺失')
+
+  const stream = await reattachOn(key, runId, 0, { timeoutMs: 120000, identity })
   let toolCallId = null
   let cardId = null
   let cardVersion = null
@@ -2612,21 +2741,21 @@ async function createSuspendedRun(
   try {
     const frame = await stream.waitFor((f) => f.type === 'confirm_request' || f.type === 'done' || f.type === 'error', {
       timeoutMs: 120000,
-      label: '等待确认卡'
+      label: '等待宿主筛选启动卡'
     })
     if (frame.type !== 'confirm_request') {
-      throw new Error(`期望确认卡，实得 ${frame.type}：${JSON.stringify(frame).slice(0, 500)}`)
+      throw new Error(`期望宿主筛选启动卡，实得 ${frame.type}：${JSON.stringify(frame).slice(0, 500)}`)
     }
     toolCallId = frame.toolCallId
+    check(toolCallId.startsWith('host-start-export-'), `筛选启动卡不是当前宿主条目：${toolCallId}`)
     cardId = frame.cardId || `tool:${toolCallId}`
     cardVersion = frame.cardVersion || null
-    // 证据优先：确认卡一到就把"客户端此刻看到的帧"落盘（早杀路径的 kill 之前也在这一步）。
     saveFrames(evidence, stream.frames)
     observed = waitForPark
       ? await settleParkBoundary(stream, { toolCallId, evidenceName: evidence })
       : (() => {
           const summary = assertCardReachedFrameSet(stream.frames, toolCallId)
-          const payload = assertParkedPayloads(stream.frames, { toolCallId, label: '确认卡载荷' })
+          const payload = assertParkedPayloads(stream.frames, { toolCallId, label: '宿主筛选启动卡载荷' })
           return {
             frames: stream.frames.slice(),
             lastSeq: summary.lastSeq,
@@ -2635,10 +2764,7 @@ async function createSuspendedRun(
             heartbeats: summary.heartbeats
           }
         })()
-    const start = observed.frames.find((f) => f.type === 'start')
-    runId = start ? start.runId : null
   } finally {
-    // 兜底取证：连"等卡超时/异常"也要留下当时收到的帧（写失败不得覆盖原始失败）。
     try {
       saveFrames(evidence, stream.frames)
     } catch {
@@ -2646,8 +2772,7 @@ async function createSuspendedRun(
     }
     stream.close()
   }
-  check(runId, `未收到 start 帧（runId 缺失）；已收帧=${observed ? observed.types : '空'}`)
-  check(toolCallId, `确认卡缺少 toolCallId；已收帧=${observed ? observed.types : '空'}`)
+  check(toolCallId, `宿主筛选启动卡缺少 toolCallId；已收帧=${observed ? observed.types : '空'}`)
   const result = {
     sessionId,
     taskId,
@@ -2664,8 +2789,6 @@ async function createSuspendedRun(
     message
   }
   if (waitForPark) {
-    // 客户端已收到的末号必须等于服务端归档末号：否则"已收流"与"已落档"之间有洞。
-    // 早杀路径不做这条（被杀后归档可能比客户端多一帧 —— 那正是要观测的信息）。
     const current = await currentRun(key, sessionId, { identity })
     checkEq(current.runId, runId, `park 后会话 Snapshot activeRunId（${key}）`)
     checkEq(current.snapshotStatus, 'SUSPENDED', `park 后快照状态（${key}）`)
@@ -3140,6 +3263,8 @@ async function verifyColdState() {
   const coldProvider = await waitColdSeededProvider()
   saveHealthSnapshot('cold-provider-identity.json', coldProvider)
   caseLog(`冷启动种子身份：providerId=${coldProvider.providerId} ids=${JSON.stringify(coldProvider.ids)}`)
+  await configureStubModelCapabilities(coldProvider.providerId)
+  caseLog(`${STUB_MODEL} 的 supportsToolCalling/supportsReasoning 已在三实例同时生效`)
 
   // /health 200 之后 ApplicationReady 的种子监听器仍可能在本实例里跑；等定义齐再判一致性。
   await Promise.all(INSTANCES.map((inst) => waitSeeded(inst.key)))
@@ -3462,8 +3587,7 @@ async function caseSuspendCrossInstance() {
   await ensureUp()
   const suffix = uniqueId('cross')
   const task = await createTask('c', 'EXPORT', `cluster3-suspend-${suffix}`)
-  await selectDefs('c', task.id, ['CURRENCY'])
-  await readyToExport('c', task.id)
+  await selectDefs('c', task.id, [EXPORT_DEF_CODE])
   const run = await createSuspendedRun('a', { prefix: 'cluster3-suspend', taskId: task.id, messageSuffix: ` ${suffix}` })
   caseLog(`挂起在 A（已 park 收流）runId=${run.runId} toolCallId=${run.toolCallId} taskId=${task.id} lastSeq=${run.lastSeq} 帧=${run.frames.map((f) => f.type).join(',')}（证据 ${run.evidence}）`)
 
@@ -3652,8 +3776,7 @@ async function caseSuspendCrossInstance() {
 
 async function newSuspendedTask(prefix) {
   const task = await createTask('a', 'EXPORT', `${prefix}-${uniqueId('t')}`)
-  await selectDefs('a', task.id, ['CURRENCY'])
-  await readyToExport('a', task.id)
+  await selectDefs('a', task.id, [EXPORT_DEF_CODE])
   return task
 }
 
@@ -3761,7 +3884,7 @@ async function caseIdempotencyCrossInstance() {
 async function caseSessionPurgeCrossInstance() {
   await ensureUp()
   const task = await createTask('a', 'EXPORT', `cluster3-purge-${uniqueId('t')}`)
-  await selectDefs('a', task.id, ['CURRENCY'])
+  await selectDefs('a', task.id, [EXPORT_DEF_CODE])
   const keep = await runPlainChat('a', 'cluster3-purge-keep')
   const target = await runPlainChat('a', 'cluster3-purge-target')
   // 数据库完整历史端点（/history/{sid}/messages）已随 ai_chat_message 移除 ⇒ 销毁前后的"存在/无残留"
@@ -3971,6 +4094,38 @@ async function availableModelsOf(key) {
   return body.data
 }
 
+async function configureStubModelCapabilities(providerId, timeoutMs = 20000) {
+  const put = await putJson('a', `/api/ai/providers/${providerId}/models/${STUB_MODEL}`, {
+    modelId: STUB_MODEL,
+    supportsToolCalling: true,
+    supportsReasoning: true
+  })
+  checkEq(put.record.status, 200, `启用 ${STUB_MODEL} 工具/推理能力 HTTP：${put.record.text.slice(0, 400)}`)
+  check(put.body && put.body.success === true && put.body.data,
+    `启用 ${STUB_MODEL} 能力响应异常：${put.record.text.slice(0, 400)}`)
+  check(put.body.data.supportsToolCalling === true && put.body.data.supportsReasoning === true,
+    `${STUB_MODEL} 保存后能力位未同时启用：${put.record.text.slice(0, 400)}`)
+
+  const observed = {}
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    let converged = true
+    for (const inst of INSTANCES) {
+      const models = await availableModelsOf(inst.key)
+      const row = models.find((model) => Number(model.providerId) === Number(providerId) && model.modelId === STUB_MODEL)
+      observed[inst.key] = row || null
+      if (!row || row.supportsToolCalling !== true || row.supportsReasoning !== true) converged = false
+    }
+    if (converged) {
+      saveEvidence('ci-stub-capabilities.json', { providerId, modelId: STUB_MODEL, observed })
+      return observed
+    }
+    await sleep(400)
+  }
+  saveEvidence('ci-stub-capabilities-last.json', { providerId, modelId: STUB_MODEL, observed })
+  throw new Error(`${STUB_MODEL} 工具/推理能力未在 ${timeoutMs}ms 内对三实例生效：${JSON.stringify(observed)}`)
+}
+
 async function caseConfigHotReload() {
   await ensureUp()
   const before = {}
@@ -3999,7 +4154,6 @@ async function caseConfigHotReload() {
   const bindingModelId = binding.modelId
 
   const pidsBefore = { ...STATE.pids }
-  const redisVersionBefore = redisGet('ai:cfg:ver')
   const base = before.a.temperature === null || before.a.temperature === undefined ? 0.2 : Number(before.a.temperature)
   const nextTemperature = Number((base === 0.2 ? 0.21 : 0.2).toFixed(4))
   // 与 AiConfigWriter.DefaultsCommand 当前 DTO 逐字段一致（providerId 是二元绑定的另一半）。
@@ -4055,9 +4209,6 @@ async function caseConfigHotReload() {
   const pidsAfter = { ...STATE.pids }
   checkEq(JSON.stringify(pidsAfter), JSON.stringify(pidsBefore), '配置热更新不应重启任何实例（pid 变化）')
 
-  const redisVersion = redisGet('ai:cfg:ver')
-  check(redisVersion, `Redis ai:cfg:ver 缺失（跨实例失效信号未写）`)
-  check(Number(redisVersion) > Number(redisVersionBefore || 0), `Redis ai:cfg:ver 未递增（${redisVersionBefore || '(空)'} → ${redisVersion}）`)
   const latency = Date.now() - putAt
 
   // 还原初值（尽力；不把还原失败算作本用例失败，但留证据）。
@@ -4080,8 +4231,6 @@ async function caseConfigHotReload() {
     healthAfter,
     observed,
     nextTemperature,
-    redisVersionBefore,
-    redisVersion,
     latencyMs: latency,
     pidsBefore,
     pidsAfter
@@ -4116,16 +4265,16 @@ async function downloadFile(key, taskId, codes, options = {}) {
 async function caseSharedFileDownload() {
   await ensureUp()
   const task = await createTask('a', 'EXPORT', `cluster3-files-${uniqueId('t')}`)
-  await selectDefs('a', task.id, ['CURRENCY'])
-  const template = await httpRequest(directUrl('a', `/api/tasks/${task.id}/files/templates?codes=CURRENCY`), {
+  await selectDefs('a', task.id, [EXPORT_DEF_CODE])
+  const template = await httpRequest(directUrl('a', `/api/tasks/${task.id}/files/templates?codes=${EXPORT_DEF_CODE}`), {
     timeoutMs: 30000,
     routeKind: 'template',
     directNode: directNode('a')
   })
   checkEq(template.status, 200, '下载模板 HTTP')
   checkGe(template.body.length, 1, '模板字节数')
-  const upload = multipartBody('file', 'CURRENCY.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', template.body)
-  const uploaded = await httpRequest(directUrl('a', `/api/tasks/${task.id}/files/upload`), {
+  const upload = multipartBody('file', `${EXPORT_DEF_CODE}.xlsx`, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', template.body)
+  const uploaded = await httpRequest(directUrl('a', `/api/tasks/${task.id}/files/upload?defCodes=${EXPORT_DEF_CODE}`), {
     method: 'POST',
     headers: {
       'Content-Type': `multipart/form-data; boundary=${upload.boundary}`,
@@ -4144,9 +4293,9 @@ async function caseSharedFileDownload() {
   const uploadedSha = sha256(template.body)
   const results = {}
   for (const [label, fetch] of [
-    ['B', () => downloadFile('b', task.id, 'CURRENCY')],
-    ['C', () => downloadFile('c', task.id, 'CURRENCY')],
-    ['proxy', () => downloadFile(null, task.id, 'CURRENCY', { viaProxy: true })]
+    ['B', () => downloadFile('b', task.id, EXPORT_DEF_CODE)],
+    ['C', () => downloadFile('c', task.id, EXPORT_DEF_CODE)],
+    ['proxy', () => downloadFile(null, task.id, EXPORT_DEF_CODE, { viaProxy: true })]
   ]) {
     const record = await fetch()
     checkEq(record.status, 200, `共享文件下载（${label}）HTTP`)
@@ -4177,16 +4326,16 @@ async function caseSharedFileDownload() {
  */
 async function createUploadedFixture(prefix) {
   const task = await createTask('a', 'EXPORT', `${prefix}-${uniqueId('t')}`)
-  await selectDefs('a', task.id, ['CURRENCY'])
-  const template = await httpRequest(directUrl('a', `/api/tasks/${task.id}/files/templates?codes=CURRENCY`), {
+  await selectDefs('a', task.id, [EXPORT_DEF_CODE])
+  const template = await httpRequest(directUrl('a', `/api/tasks/${task.id}/files/templates?codes=${EXPORT_DEF_CODE}`), {
     timeoutMs: 30000,
     routeKind: 'template',
     directNode: directNode('a')
   })
   checkEq(template.status, 200, `fixture 模板下载 HTTP（${prefix}）`)
   checkGe(template.body.length, 1, `fixture 模板字节数（${prefix}）`)
-  const upload = multipartBody('file', 'CURRENCY.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', template.body)
-  const uploaded = await httpRequest(directUrl('a', `/api/tasks/${task.id}/files/upload`), {
+  const upload = multipartBody('file', `${EXPORT_DEF_CODE}.xlsx`, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', template.body)
+  const uploaded = await httpRequest(directUrl('a', `/api/tasks/${task.id}/files/upload?defCodes=${EXPORT_DEF_CODE}`), {
     method: 'POST',
     headers: {
       'Content-Type': `multipart/form-data; boundary=${upload.boundary}`,
@@ -4201,12 +4350,11 @@ async function createUploadedFixture(prefix) {
   const uploadBody = jsonOf(uploaded, `fixture 上传响应（${prefix}）`)
   check(uploadBody && uploadBody.success === true, `fixture 上传响应 success !== true：${uploaded.text.slice(0, 400)}`)
   checkEq(Number(uploadBody.data.count), 1, `fixture 上传匹配文件数（${prefix}）`)
-  await readyToExport('a', task.id)
   return { taskId: task.id, sha256: sha256(template.body), bytes: template.body.length }
 }
 
 async function redownloadAfterKill(label, fixture) {
-  const record = await downloadFile(label, fixture.taskId, 'CURRENCY')
+  const record = await downloadFile(label, fixture.taskId, EXPORT_DEF_CODE)
   checkEq(record.status, 200, `A 死亡后共享文件下载（${label}）HTTP`)
   checkEq(sha256(record.body), fixture.sha256, `A 死亡后共享文件下载（${label}）sha256`)
 }
@@ -4382,7 +4530,7 @@ async function caseSuspendKillA() {
   takeover.jobs = jobs.length
   saveEvidence('takeover.json', takeover)
   checkEq(jobs.length, 1, '接管执行后作业数恰 1')
-  const history = await historyStable('c', run.sessionId, 'start_export')
+  const history = await historyStable('c', run.sessionId, run.message)
   takeover.historyTotal = history.total
   saveEvidence('takeover.json', takeover)
   checkGe(history.total, 2, 'A 死亡后 C 侧 history 至少 user + assistant')
@@ -4729,12 +4877,30 @@ async function waitJobStatus(key, jobId, expected, timeoutMs) {
   throw new Error(`作业 #${jobId} 在 ${timeoutMs}ms 内未到 ${expected}（最后：${JSON.stringify(last).slice(0, 800)}）`)
 }
 
+async function createExportJob(key, taskId) {
+  const schema = await getJson(key, `/api/tasks/${taskId}/export-filter-schema`)
+  checkEq(schema.record.status, 200, `GET export-filter-schema（${key}）HTTP：${schema.record.text.slice(0, 400)}`)
+  const current = schema.body && schema.body.success === true ? schema.body.data : null
+  check(current && Array.isArray(current.currentValues) && current.currentValues.length > 0,
+    `导出筛选 schema 缺少 currentValues：${schema.record.text.slice(0, 400)}`)
+  check(current.revision !== null && current.revision !== undefined, '导出筛选 schema 缺少 revision')
+  checkNonEmptyString(current.fingerprint, '导出筛选 schema fingerprint')
+  const input = {
+    taskId,
+    items: current.currentValues,
+    revision: current.revision,
+    fingerprint: current.fingerprint
+  }
+  const created = await postJson(key, `/api/tasks/${taskId}/jobs`, { jobType: 'EXPORT', input: input })
+  checkEq(created.record.status, 201, `创建导出作业 HTTP：${created.record.text.slice(0, 400)}`)
+  return { ...created, input }
+}
+
 async function caseJobKillA() {
   await ensureUp()
   const task = await createTask('a', 'EXPORT', `cluster3-job-kill-${uniqueId('t')}`)
-  await selectDefs('a', task.id, ['CURRENCY', 'DOC_TYPE', 'APPROVE_ROLE'])
-  const created = await postJson('a', `/api/tasks/${task.id}/jobs`, { jobType: 'EXPORT' })
-  checkEq(created.record.status, 201, `创建导出作业 HTTP：${created.record.text.slice(0, 400)}`)
+  await selectDefs('a', task.id, EXPORT_DEF_CODES)
+  const created = await createExportJob('a', task.id)
   const jobId = created.body && created.body.data ? created.body.data.id : null
   check(jobId, `创建作业响应缺少 data.id：${created.record.text.slice(0, 400)}`)
   caseLog(`作业 #${jobId} 在 A 启动；等待 RUNNING + progress>=1 后 kill A`)
@@ -4781,8 +4947,7 @@ async function caseJobKillA() {
   }
   check(keyGone, `重启后死 runner 键仍存在：${workerKey}（会阻塞同任务重试）`)
 
-  const retry = await postJson('b', `/api/tasks/${task.id}/jobs`, { jobType: 'EXPORT' })
-  checkEq(retry.record.status, 201, `重启后 B 侧重试 HTTP：${retry.record.text.slice(0, 500)}`)
+  const retry = await createExportJob('b', task.id)
   const retryId = retry.body && retry.body.data ? retry.body.data.id : null
   check(retryId && retryId !== jobId, '重试作业 id 必须存在且不同于被中断作业')
   const completed = await waitJobStatus('b', retryId, 'COMPLETED', 120000)
@@ -5979,8 +6144,7 @@ async function caseIdentityCrossInstance() {
   const whoB = PROBE_IDENTITIES.b
   const suffix = uniqueId('ident')
   const task = await createTask('c', 'EXPORT', `cluster3-identity-${suffix}`)
-  await selectDefs('c', task.id, ['CURRENCY'])
-  await readyToExport('c', task.id)
+  await selectDefs('c', task.id, [EXPORT_DEF_CODE])
 
   // ① A 身份在实例 A 挂起（确认门），且已 park 收流。
   const run = await createSuspendedRun('a', {
@@ -6141,7 +6305,7 @@ async function caseIdentityFrontendCrossInstance() {
   const whoB = PROBE_IDENTITIES.b
   const suffix = uniqueId('identfe')
   const task = await createTask('c', 'EXPORT', `cluster3-identity-frontend-${suffix}`)
-  await selectDefs('c', task.id, ['CURRENCY'])
+  await selectDefs('c', task.id, [EXPORT_DEF_CODE])
 
   // ① A 身份在实例 A 起"前端工具"挂起轮：桩路由 TC16-NAVIGATE（navigate_to，产品侧 @ToolChannel(FRONTEND)）。
   const park = await createFrontendParkedRun('a', {
@@ -6835,7 +6999,7 @@ function selfTestStatsCsv() {
 
 const SELF_TOOL_CALL_ID = 'tc-park'
 const SELF_TOOL_NAME = 'start_export'
-const SELF_ARGS = '{"taskId":7,"defCode":"CURRENCY"}'
+const SELF_ARGS = '{"taskId":7,"defCode":"MERP_HTAX_SS_050"}'
 
 /** 确认卡请求帧的载荷（`SseChatEmitter#confirmRequest` 的字段面）。 */
 function cardFrame(seq, overrides = {}) {
@@ -7709,13 +7873,46 @@ function selfTestProductContract() {
 function selfTestStubContract() {
   const routes = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'scripts/ci/stub-routes.json'), 'utf8'))
   check(Array.isArray(routes.routes), 'stub-routes.json 缺少 routes')
-  const exportRoute = routes.routes.find((route) => route.id === 'TC16-EXPORT')
-  check(exportRoute, 'stub 缺少 TC16-EXPORT 路由')
-  check(exportRoute.match.messageAny.includes('start_export'), 'TC16-EXPORT 匹配标记不是 start_export')
-  check(exportRoute.match.requiresTools.includes('start_export'), 'TC16-EXPORT 披露闸不是 start_export')
-  checkEq(exportRoute.tool, 'start_export', 'TC16-EXPORT 工具名')
+  const navigateRoute = routes.routes.find((route) => route.id === 'TC16-NAVIGATE')
+  check(navigateRoute, 'stub 缺少 TC16-NAVIGATE 路由')
+  check(navigateRoute.match.messageAny.includes('导出向导'), 'TC16-NAVIGATE 匹配标记不是导出向导')
+  check(navigateRoute.match.requiresTools.includes('navigate_to'), 'TC16-NAVIGATE 披露闸不是 navigate_to')
+  checkEq(navigateRoute.tool, 'navigate_to', 'TC16-NAVIGATE 工具名')
+  check(!JSON.stringify(routes).includes('start' + '_export'), 'stub 不得再披露或匹配退休的模型直调导出工具')
   check(typeof routes.convergence.maxCallsPerTurn === 'number', 'stub convergence.maxCallsPerTurn 缺失')
   return `routes=${routes.routes.length}`
+}
+
+function selfTestCurrentProtocolContract() {
+  const source = fs.readFileSync(fileURLToPath(import.meta.url), 'utf8')
+  const start = source.indexOf('function selfTestCurrentProtocolContract')
+  const body = start >= 0 ? source.slice(0, start) : source
+  check(!body.includes('async function readyToExport('), '旧 PUT step=EXPORT helper 必须删除')
+  check(!body.includes("redisGet('ai:cfg" + ":ver')"), '配置热更新不得再读旧 Redis 版本键')
+  for (const fakeCode of ['CURR' + 'ENCY', 'DOC' + '_TYPE', 'APPROVE' + '_ROLE']) {
+    check(!body.includes(fakeCode), `探针不得再使用不存在的定义编码 ${fakeCode}`)
+  }
+
+  const suspended = probeFunctionSource('createSuspendedRun')
+  check(!suspended.includes('start' + '_export'), '挂起 fixture 不得再由模型直调退休工具')
+  for (const needle of ['navigate_to', 'generative_form', 'definitionDisplaySnapshot', 'host-start-export-']) {
+    checkIncludes(suspended, needle, `当前宿主选择卡/筛选启动卡链路 ${needle}`)
+  }
+
+  const exportJob = probeFunctionSource('createExportJob')
+  for (const needle of ['export-filter-schema', 'currentValues', 'revision', 'fingerprint', "jobType: 'EXPORT'", 'input:']) {
+    checkIncludes(exportJob, needle, `完整导出作业 input ${needle}`)
+  }
+  for (const fixture of ['caseSharedFileDownload', 'createUploadedFixture']) {
+    checkIncludes(probeFunctionSource(fixture), 'defCodes=', `${fixture} 上传必须携带 defCodes`)
+  }
+
+  const capabilities = probeFunctionSource('configureStubModelCapabilities')
+  for (const needle of ['supportsToolCalling: true', 'supportsReasoning: true', 'availableModelsOf', 'INSTANCES']) {
+    checkIncludes(capabilities, needle, `ci-stub 能力位与多实例收敛 ${needle}`)
+  }
+  checkIncludes(probeFunctionSource('verifyColdState'), 'await configureStubModelCapabilities(', '冷启动必须等待 ci-stub 能力位生效')
+  return '当前宿主卡 + DB 版本 + 真实目录 + 完整作业输入 + 多实例能力位'
 }
 
 /** 实例启动参数契约：cluster 拓扑应用 h2tcp,cluster + AI_REDIS_CLUSTER_NODES，无旧 limit/startup 参数。 */
@@ -8512,7 +8709,8 @@ async function selfCheckMain() {
   await selfCheckAsync('park 收流屏障（真实 HTTP：收流/空回放正例 + 悬挂反例）', selfTestParkCloseBarrier)
   selfCheck('HAProxy stats CSV 解析', selfTestStatsCsv)
   selfCheck('产品端点/字段静态契约', selfTestProductContract)
-  selfCheck('桩路由表契约（TC16-EXPORT）', selfTestStubContract)
+  selfCheck('桩路由表契约（TC16-NAVIGATE / 无退休模型直调）', selfTestStubContract)
+  selfCheck('当前导出协议夹具（宿主卡 / 真实目录 / 完整输入 / 能力位）', selfTestCurrentProtocolContract)
   selfCheck('实例启动参数（h2tcp / LOCK_TIMEOUT / trusted-proxies）', selfTestInstanceArgs)
   selfCheck('双身份登记（A/B 同租户、均在产品目录、身份头口径）', selfTestProbeIdentities)
   selfCheck('身份边界（会话协议数据面必须带头 / 排除面只剩 health+tools+tenants）', selfTestIdentityBoundary)

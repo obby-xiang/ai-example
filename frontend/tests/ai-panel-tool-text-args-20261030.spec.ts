@@ -179,8 +179,8 @@ describe('skipped 默认隐藏：turn-limit 卡不上屏，结构化事实保留
     await wrapper.vm.$nextTick()
     await flushPromises()
 
+    await vi.waitFor(() => expect(wrapper.findAll('[data-testid="tool-output-text"]')).toHaveLength(2))
     const outputs = wrapper.findAll('[data-testid="tool-output-text"]')
-    expect(outputs).toHaveLength(2)
     expect(outputs[0]?.text()).toBe('Task #41 was created.')
     expect(outputs[1]?.text()).toBe(
       'Task #43 was created.'

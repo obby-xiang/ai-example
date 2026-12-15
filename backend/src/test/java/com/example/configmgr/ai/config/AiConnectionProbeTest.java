@@ -222,6 +222,10 @@ class AiConnectionProbeTest {
 				"java.net.UnknownHostException: " + secretHost,
 				new java.net.UnknownHostException(secretHost + "?key=" + secretKey));
 		try {
+			java.lang.reflect.Field limiters = com.example.configmgr.ai.observe.LogSampling.class
+					.getDeclaredField("LIMITERS");
+			limiters.setAccessible(true);
+			((java.util.Map<?, ?>) limiters.get(null)).clear();
 			java.lang.reflect.Method warn = AiConnectionProbe.class.getDeclaredMethod("warnProbeFailure",
 					String.class, long.class, Throwable.class);
 			warn.setAccessible(true);

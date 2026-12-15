@@ -19,6 +19,7 @@ import java.util.concurrent.locks.LockSupport;
 
 import com.example.configmgr.ai.config.RedisAvailability;
 import com.example.configmgr.config.AppProperties;
+import com.example.configmgr.common.sse.SseWriteResource;
 import com.example.configmgr.perf.redis.CountingRedis;
 import com.example.configmgr.perf.redis.Manifest;
 import com.example.configmgr.task.service.RedisTaskEventBus;
@@ -145,18 +146,21 @@ final class TaskEventScenario {
 			if (frameCount < 8 || frameCount > 256) {
 				throw new IllegalArgumentException("PERF_TASK_EVENT_SATURATION_FRAMES 必须在 8..256");
 			}
-			ThreadPoolExecutor dispatch = TaskEventScenarioSupport.executor("perf-task-dispatch", 1, 1);
-			ThreadPoolExecutor subscriptions = TaskEventScenarioSupport.executor("perf-task-subscription", 1, 4);
+			ThreadPoolExecutor dispatch = TaskEventScenarioSupport.executor("perf-task-dispatch", 1, 1,
+					support.commandMetrics);
+			ThreadPoolExecutor subscriptions = TaskEventScenarioSupport.executor("perf-task-subscription", 1, 4,
+					support.commandMetrics);
 			RedisTaskEventBus publisher = TaskEventScenarioSupport.bus(support, null);
 			RedisTaskEventBus receiver = new RedisTaskEventBus(support.redis, "redis", null,
 					dispatch, subscriptions);
 			CountDownLatch slowWriteStarted = new CountDownLatch(1);
 			CountDownLatch releaseSlowWrite = new CountDownLatch(1);
+			SseWriteResource writeResource = new SseWriteResource();
 			try {
 				AppProperties properties = new AppProperties();
 				properties.getTask().getSse().setWriteTimeout(Duration.ofMillis(500L));
 				properties.getTask().getSse().setEmitterTimeout(Duration.ofSeconds(5L));
-				TaskSseService service = new TaskSseService(properties, receiver);
+				TaskSseService service = new TaskSseService(properties, receiver, null, writeResource);
 				SseEmitter original = service.subscribe(taskId);
 				BlockingEmitter slow = new BlockingEmitter(slowWriteStarted, releaseSlowWrite);
 				TaskEventScenarioSupport.replaceEmitter(service, taskId, original, slow);
@@ -220,6 +224,7 @@ final class TaskEventScenario {
 				TaskEventScenarioSupport.stop(publisher, receiver);
 				dispatch.shutdownNow();
 				subscriptions.shutdownNow();
+				writeResource.close();
 				support.faults.clear();
 			}
 		}
@@ -322,7 +327,8 @@ final class TaskEventScenario {
 
 		private static void boundedRetries(ProductionSupport support, Manifest.Dataset dataset, long taskId) {
 			RedisTaskEventBus bus = TaskEventScenarioSupport.bus(support, null);
-			TaskEventScenarioSupport.ManualScheduler scheduler = new TaskEventScenarioSupport.ManualScheduler();
+			TaskEventScenarioSupport.ManualScheduler scheduler = new TaskEventScenarioSupport.ManualScheduler(
+					support.commandMetrics);
 			java.util.concurrent.atomic.AtomicLong retryClock = new java.util.concurrent.atomic.AtomicLong();
 			TaskSseService service = TaskEventScenarioSupport.serviceWithRetryClock(support, bus, retryClock::get,
 					scheduler);
@@ -372,8 +378,10 @@ final class TaskEventScenario {
 
 		private static void unsubscribeStopsRetry(ProductionSupport support, Manifest.Dataset dataset, long taskId) {
 			RedisTaskEventBus bus = TaskEventScenarioSupport.bus(support, null);
-			TaskEventScenarioSupport.ManualScheduler scheduler = new TaskEventScenarioSupport.ManualScheduler();
-			TaskSseService service = new TaskSseService(new AppProperties(), bus, scheduler);
+			TaskEventScenarioSupport.ManualScheduler scheduler = new TaskEventScenarioSupport.ManualScheduler(
+					support.commandMetrics);
+			TaskSseService service = TaskEventScenarioSupport.serviceWithRetryClock(support, bus, System::nanoTime,
+					scheduler);
 			try {
 				support.stage(dataset, "task_event_unsubscribe_cancels_pending_retry", () -> {
 					String channel = com.example.configmgr.task.service.TaskEventBus.CHANNEL_PREFIX + taskId;
@@ -401,7 +409,11 @@ final class TaskEventScenario {
 		}
 
 		private static void containerRebuild(ProductionSupport support, Manifest.Dataset dataset, long taskId) {
-			RedisTaskEventBus subscriber = TaskEventScenarioSupport.bus(support, null);
+			ThreadPoolExecutor dispatch = TaskEventScenarioSupport.executor("perf-container-dispatch", 1, 4,
+					support.commandMetrics);
+			ThreadPoolExecutor subscriptions = TaskEventScenarioSupport.executor("perf-container-subscription", 1, 4,
+					support.commandMetrics);
+			RedisTaskEventBus subscriber = new RedisTaskEventBus(support.redis, "redis", null, dispatch, subscriptions);
 			RedisTaskEventBus publisher = TaskEventScenarioSupport.bus(support, null);
 			List<String> received = new CopyOnWriteArrayList<>();
 			try {
@@ -429,6 +441,8 @@ final class TaskEventScenario {
 				subscriber.unsubscribe(taskId);
 				publisher.unsubscribe(taskId);
 				TaskEventScenarioSupport.stop(subscriber, publisher);
+				dispatch.shutdownNow();
+				subscriptions.shutdownNow();
 				support.faults.clear();
 			}
 		}
@@ -468,24 +482,29 @@ final class TaskEventScenarioSupport {
 			java.util.function.LongSupplier clock, java.util.concurrent.ScheduledExecutorService scheduler) {
 		try {
 			java.lang.reflect.Constructor<TaskSseService> constructor = TaskSseService.class.getDeclaredConstructor(
-					com.fasterxml.jackson.databind.ObjectMapper.class, AppProperties.class,
-					com.example.configmgr.task.service.TaskEventBus.class, java.util.function.LongSupplier.class,
-					java.util.concurrent.ScheduledExecutorService.class);
+					AppProperties.class, com.example.configmgr.task.service.TaskEventBus.class,
+					java.util.function.LongSupplier.class, java.util.concurrent.ScheduledExecutorService.class);
 			constructor.setAccessible(true);
-			return constructor.newInstance(support.mapper, new AppProperties(), bus, clock, scheduler);
+			return constructor.newInstance(new AppProperties(), bus, clock, scheduler);
 		}
 		catch (ReflectiveOperationException ex) {
 			throw new IllegalStateException("unable to inject the retry clock", ex);
 		}
 	}
 
-	static ThreadPoolExecutor executor(String prefix, int threads, int queueCapacity) {
+	static ThreadPoolExecutor executor(String prefix, int threads, int queueCapacity,
+			CommandObservation observation) {
 		return new ThreadPoolExecutor(threads, threads, 0L, TimeUnit.MILLISECONDS,
 				new LinkedBlockingQueue<>(queueCapacity), runnable -> {
 					Thread thread = new Thread(runnable, prefix);
 					thread.setDaemon(true);
 					return thread;
-				}, new ThreadPoolExecutor.AbortPolicy());
+				}, new ThreadPoolExecutor.AbortPolicy()) {
+			@Override
+			public void execute(Runnable command) {
+				super.execute(observation == null ? command : observation.wrap(command));
+			}
+		};
 	}
 
 	static void awaitSize(List<String> frames, int expected, String detail) {
@@ -540,18 +559,21 @@ final class TaskEventScenarioSupport {
 	static final class ManualScheduler extends ScheduledThreadPoolExecutor {
 
 		private final Queue<ManualFuture> pending = new ConcurrentLinkedQueue<>();
+		private final CommandObservation observation;
 		final List<Long> delays = new ArrayList<>();
 		int executed;
 		int cancelled;
 
-		ManualScheduler() {
+		ManualScheduler(CommandObservation observation) {
 			super(1);
+			this.observation = observation;
 		}
 
 		@Override
 		public ScheduledFuture<?> schedule(Runnable task, long delay, TimeUnit unit) {
 			this.delays.add(unit.toMillis(delay) / 1000L);
-			ManualFuture future = new ManualFuture(this, task);
+			Runnable wrapped = this.observation == null ? task : this.observation.wrap(task);
+			ManualFuture future = new ManualFuture(this, wrapped);
 			this.pending.add(future);
 			return future;
 		}

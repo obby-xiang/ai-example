@@ -1,11 +1,16 @@
 package com.example.configmgr.ai.gate;
 
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.example.configmgr.ai.fact.ConversationFactStore;
+import com.example.configmgr.ai.gate.SpToolCallingManager;
 import com.example.configmgr.ai.projection.ModelProjection;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.ClaimCoordinator;
 import com.example.configmgr.ai.run.ClaimToken;
+import com.example.configmgr.ai.run.FakeLeaseRedis;
+import com.example.configmgr.ai.run.FakeRenewScheduler;
+import com.example.configmgr.ai.run.LeaseService;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RecoveryCoordinator;
 import com.example.configmgr.ai.run.RecoveryExecutionResult;
@@ -18,6 +23,7 @@ import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SseChatEmitter;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
 import com.example.configmgr.ai.tenant.LocalRunKey;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -30,6 +36,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -42,6 +49,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -53,7 +61,7 @@ import static org.mockito.Mockito.when;
 class ConfirmGateContinuationLifecycleTest {
 
     private static final String CID = "1001";
-    private static final String RUN_ID = "1001.run";
+    private static final String RUN_ID = "1001.00000000-0000-4000-8000-000000000001";
     private static final String KEY = com.example.configmgr.ai.tenant.LocalRunKey.of(1L, 101L, RUN_ID);
 
     private final RunStore store = mock(RunStore.class);
@@ -500,6 +508,128 @@ class ConfirmGateContinuationLifecycleTest {
         assertThat(retries(gate).get(KEY)).as("d2 的预算必须从 1 开始，不得被 d1 改写").hasValue(1);
         assertThat(pending(gate)).as("d1 不得为 d2 制造或删除 pending").doesNotContainKey(KEY);
         verify(this.coordinator, times(2)).executeContinuation(anyString(), anyString(), any(), anyString());
+    }
+
+    @Test
+    void completionCallbackRunsAfterClaimAndRunLeaseAreCleaned() {
+        try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+            LifecycleAuthority local = newLifecycleAuthority(false);
+
+            RecoveryExecutionResult result = local.coordinator().executeContinuation(CID, RUN_ID,
+                    RecoveryCoordinator.ContinuationCause.FRONTEND_RESULT, "dispatch-a");
+
+            assertThat(result.outcome()).isEqualTo("DISPATCHED");
+            verify(local.runs(), times(1)).acquireRunLease(RUN_ID);
+            assertThat(local.memory().heldRunEpoch(RUN_ID)).isPositive();
+            assertThat(local.runs().claimFor(RUN_ID)).isNotNull();
+            assertThat(local.renewScheduler().activeCount()).isPositive();
+            assertThat(local.drives()).hasSize(1);
+
+            local.drives().getFirst().run();
+
+            assertThat(local.notifiedOutcome()).isEqualTo("CONTINUED");
+            assertThat(local.cleanedAtNotify()).as("完成回调必须发生在 execution context/claim/lease/续租清理之后").isTrue();
+            assertThat(local.driveCalls()).hasValue(1);
+            assertThat(local.memory().heldRunEpoch(RUN_ID)).isZero();
+            assertThat(local.renewScheduler().activeCount()).isZero();
+            assertThat(local.runs().claimFor(RUN_ID)).isNull();
+            assertThat(local.leaseFake().redis.opsForValue().get(ClaimCoordinator.claimKey(CID))).isNull();
+        }
+    }
+
+    @Test
+    void executorRejectionCleansClaimContextRunLeaseAndRenewal() {
+        try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+            LifecycleAuthority local = newLifecycleAuthority(true);
+
+            RecoveryExecutionResult result = local.coordinator().executeContinuation(CID, RUN_ID,
+                    RecoveryCoordinator.ContinuationCause.FRONTEND_RESULT, "dispatch-a");
+
+            assertThat(result.outcome()).isEqualTo("UNAVAILABLE");
+            assertThat(result.code()).isEqualTo("DRIVE_EXECUTOR_UNAVAILABLE");
+            verify(local.runs(), times(1)).acquireRunLease(RUN_ID);
+            assertThat(local.drives()).isEmpty();
+            assertThat(local.driveCalls()).hasValue(0);
+            assertThat(local.notifiedOutcome()).isNull();
+            assertThat(local.memory().heldRunEpoch(RUN_ID)).isZero();
+            assertThat(local.renewScheduler().activeCount()).isZero();
+            assertThat(local.runs().claimFor(RUN_ID)).isNull();
+            assertThat(local.leaseFake().redis.opsForValue().get(ClaimCoordinator.claimKey(CID))).isNull();
+        }
+    }
+
+    private LifecycleAuthority newLifecycleAuthority(boolean rejectExecutor) {
+        FakeLeaseRedis leaseFake = new FakeLeaseRedis();
+        AiProperties properties = new AiProperties();
+        FakeRenewScheduler renewScheduler = new FakeRenewScheduler();
+        LeaseService leases = new LeaseService(leaseFake.redis, properties, renewScheduler, "inst-life");
+        InMemoryRunStore memory = new InMemoryRunStore();
+        memory.useLeaseFacility(leases);
+        RunSnapshot snapshot = memory.seedRun(RUN_ID, CID);
+        snapshot.setTenantId(1L);
+        snapshot.setUserId(101L);
+        snapshot.setTurnId("turn-1");
+        snapshot.setStatus(RunSnapshot.SUSPENDED);
+        memory.save(snapshot);
+        RunStore runs = spy(memory);
+        ConversationFactStore facts = mock(ConversationFactStore.class);
+        when(facts.ownerAccess(CID)).thenReturn(ConversationFactStore.OwnerAccess.OWNED);
+        ClaimCoordinator claims = new ClaimCoordinator(leases, facts, System::currentTimeMillis);
+        List<Runnable> drives = new ArrayList<>();
+        List<String> outcomes = new ArrayList<>();
+        AtomicReference<String> notified = new AtomicReference<>();
+        AtomicBoolean cleaned = new AtomicBoolean();
+        AtomicInteger driveCalls = new AtomicInteger();
+        SseChatEmitter emitter = mock(SseChatEmitter.class);
+        ResilientChatService chat = mock(ResilientChatService.class, invocation -> {
+            String method = invocation.getMethod().getName();
+            if ("buildProjection".equals(method)) {
+                return new ModelProjection("", List.of(), List.of());
+            }
+            if ("emitterFor".equals(method)) {
+                return emitter;
+            }
+            if ("driveResumed".equals(method)) {
+                driveCalls.incrementAndGet();
+                return null;
+            }
+            return null;
+        });
+        RecoveryCoordinator coordinator = new RecoveryCoordinator(facts, runs, new RecoveryViewMapper(),
+                RecoveryViewMapper.NO_RESULT_VIEW, claims, mock(SpToolCallingManager.class), chat);
+        if (rejectExecutor) {
+            coordinator.setDriveExecutor(task -> {
+                throw new RejectedExecutionException("saturated");
+            });
+        } else {
+            coordinator.setDriveExecutor(drives::add);
+        }
+        coordinator.setDriveCompletionListener((conversationId, runId, tenantId, userId, cause, dispatchId,
+                                                      outcome) -> {
+            notified.set(outcome);
+            cleaned.set(runs.claimFor(RUN_ID) == null
+                    && renewScheduler.activeCount() == 0
+                    && memory.heldRunEpoch(RUN_ID) == 0L
+                    && leaseFake.redis.opsForValue().get(ClaimCoordinator.claimKey(CID)) == null);
+            outcomes.add(outcome);
+        });
+        return new LifecycleAuthority(leaseFake, renewScheduler, memory, runs, coordinator, drives, outcomes,
+                notified, cleaned, driveCalls);
+    }
+
+    private record LifecycleAuthority(FakeLeaseRedis leaseFake, FakeRenewScheduler renewScheduler,
+                                      InMemoryRunStore memory, RunStore runs, RecoveryCoordinator coordinator,
+                                      List<Runnable> drives, List<String> outcomes,
+                                      AtomicReference<String> notified, AtomicBoolean cleaned,
+                                      AtomicInteger driveCalls) {
+
+        String notifiedOutcome() {
+            return this.notified.get();
+        }
+
+        boolean cleanedAtNotify() {
+            return this.cleaned.get();
+        }
     }
 
     private static void await(CountDownLatch latch) {

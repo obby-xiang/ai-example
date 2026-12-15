@@ -22,6 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 第一段（{@code @Data} 生成的 {@code toString}）立刻把 {@code v1.k1...} 打出来 ⇒ 红。
  * 第二段锁的是"解析失败时的 WARN 也只许出现 provider code 与稳定 code"。
  */
+@org.junit.jupiter.api.extension.ExtendWith(com.example.configmgr.ai.tenant.TenantContextExtension.class)
 class AiProviderLeakTest {
 
 	private static final String SECRET = "leak-probe-value-fedcba9876543210";

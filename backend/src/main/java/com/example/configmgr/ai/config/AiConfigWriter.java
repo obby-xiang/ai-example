@@ -9,6 +9,7 @@ import com.example.configmgr.ai.config.db.AiProviderModelRepository;
 import com.example.configmgr.ai.config.db.AiProviderRepository;
 import com.example.configmgr.ai.config.db.AiSetting;
 import com.example.configmgr.ai.config.db.AiSettingRepository;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -292,12 +293,14 @@ public class AiConfigWriter {
         String apiKey = trimToNull(command.apiKey());
         KeyMaterial key = apiKey == null ? KeyMaterial.none() : sealKey(apiKey, code);
 
+        long tenantId = RequestContextUtils.getTenantId();
         AiProvider created = executeInTransaction(() -> {
-            if (this.providerRepository.findByCode(code).isPresent()) {
+            if (this.providerRepository.findByTenantIdAndCode(tenantId, code).isPresent()) {
                 throw new AiConfigException(CODE_PROVIDER_EXISTS, "Provider code already exists: " + code);
             }
             AiProvider provider = new AiProvider();
             provider.setId(this.idGenerator.nextProviderId());
+            provider.setTenantId(tenantId);
             provider.setCode(code);
             provider.setDisplayName(displayName);
             provider.setProtocol(AiProvider.PROTOCOL_OPENAI_COMPAT);
@@ -416,13 +419,14 @@ public class AiConfigWriter {
     public AiProvider deleteProvider(Long providerId, boolean hard) {
         AiProvider result = executeInTransaction(() -> {
             AiProvider existing = requireProvider(providerId);
-            long modelCount = CollectionUtils.size(this.modelRepository.findByProviderId(providerId));
+            long modelCount = CollectionUtils.size(
+                    this.modelRepository.findByTenantIdAndProviderId(existing.getTenantId(), providerId));
             if (hard) {
                 if (modelCount > 0) {
                     throw new AiConfigException(CODE_PROVIDER_IN_USE,
                             "Provider still has " + modelCount + " model references and cannot be hard-deleted; delete the models first or use soft delete");
                 }
-                this.providerRepository.deleteById(providerId);
+                this.providerRepository.delete(existing);
             } else {
                 existing.setEnabled(false);
                 this.providerRepository.saveAndFlush(existing);
@@ -447,11 +451,13 @@ public class AiConfigWriter {
 
         AiProviderModel created = executeInTransaction(() -> {
             AiProvider provider = requireProvider(providerId);
-            if (this.modelRepository.findByProviderIdAndModelId(providerId, modelId).isPresent()) {
+            if (this.modelRepository.findByTenantIdAndProviderIdAndModelId(provider.getTenantId(), providerId, modelId)
+                    .isPresent()) {
                 throw new AiConfigException(CODE_MODEL_EXISTS, "Model already exists in the allowlist: " + modelId);
             }
             AiProviderModel model = new AiProviderModel();
             model.setId(this.idGenerator.nextModelId());
+            model.setTenantId(provider.getTenantId());
             model.setProviderId(provider.getId());
             model.setModelId(modelId);
             model.setDisplayName(StringUtils.isNotBlank(command.displayName()) ? StringUtils.trim(command.displayName()) : modelId);
@@ -464,7 +470,7 @@ public class AiConfigWriter {
             model.setDefault(BooleanUtils.isTrue(command.isDefault()));
             model.setSortOrder(ObjectUtils.getIfNull(command.sortOrder(), 0));
             if (model.isDefault()) {
-                clearDefaultFlag(providerId, null);
+                clearDefaultFlag(provider.getTenantId(), providerId, null);
             }
             this.modelRepository.saveAndFlush(model);
             audit(ACTION_MODEL_ADD, "model", providerId + ":" + modelId,
@@ -480,8 +486,9 @@ public class AiConfigWriter {
             throw invalidParam("Request body is required");
         }
         AiProviderModel updated = executeInTransaction(() -> {
-            requireProvider(providerId);
-            AiProviderModel existing = this.modelRepository.findByProviderIdAndModelId(providerId, modelId)
+            AiProvider provider = requireProvider(providerId);
+            AiProviderModel existing = this.modelRepository.findByTenantIdAndProviderIdAndModelId(
+                            provider.getTenantId(), providerId, modelId)
                     .orElseThrow(() -> new AiConfigException(CODE_MODEL_NOT_FOUND,
                             "Model not found: " + providerId + "/" + modelId));
             if (StringUtils.isNotBlank(command.modelId()) && ObjectUtils.notEqual(StringUtils.trim(command.modelId()), modelId)) {
@@ -538,7 +545,7 @@ public class AiConfigWriter {
         if (command.isDefault() != null) {
             existing.setDefault(command.isDefault());
             if (BooleanUtils.isTrue(command.isDefault())) {
-                clearDefaultFlag(providerId, existing.getId());
+                clearDefaultFlag(existing.getTenantId(), providerId, existing.getId());
             }
         }
         this.modelRepository.saveAndFlush(existing);
@@ -550,8 +557,9 @@ public class AiConfigWriter {
 
     public AiProviderModel deleteModel(Long providerId, String modelId) {
         AiProviderModel result = executeInTransaction(() -> {
-            requireProvider(providerId);
-            AiProviderModel existing = this.modelRepository.findByProviderIdAndModelId(providerId, modelId)
+            AiProvider provider = requireProvider(providerId);
+            AiProviderModel existing = this.modelRepository.findByTenantIdAndProviderIdAndModelId(
+                            provider.getTenantId(), providerId, modelId)
                     .orElseThrow(() -> new AiConfigException(CODE_MODEL_NOT_FOUND,
                             "Model not found: " + providerId + "/" + modelId));
             this.modelRepository.delete(existing);
@@ -566,27 +574,12 @@ public class AiConfigWriter {
     // ── 全局默认参数 ────────────────────────────────────────────────────────
 
     public AiConfigService.Defaults updateDefaults(DefaultsCommand command) {
-        if (command == null) {
-            throw invalidParam("Request body is required");
-        }
-        if (command.temperature() != null && !isInRange(command.temperature(), MIN_TEMPERATURE, MAX_TEMPERATURE)) {
-            throw invalidParam("temperature must be in [" + MIN_TEMPERATURE + "," + MAX_TEMPERATURE + "] (current = "
-                    + command.temperature() + ")");
-        }
-        if (command.topP() != null && !isInRange(command.topP(), MIN_TOP_P, MAX_TOP_P)) {
-            throw invalidParam("top_p must be in [" + MIN_TOP_P + "," + MAX_TOP_P + "] (current = " + command.topP()
-                    + ")");
-        }
-        if (command.maxTokens() != null
-                && (command.maxTokens() < MIN_TOKENS || command.maxTokens() > MAX_TOKENS)) {
-            throw invalidParam("max_tokens must be in [" + MIN_TOKENS + "," + MAX_TOKENS + "] (current = "
-                    + command.maxTokens() + ")");
-        }
+        validateDefaultsCommand(command);
         String modelId = trimToNull(command.modelId());
         executeInTransaction(() -> {
             Long boundProviderId = resolveDefaultProvider(command.providerId(), modelId);
             if (modelId != null) {
-                Integer ceiling = maxOutputOf(boundProviderId, modelId);
+                Integer ceiling = maxOutputOf(RequestContextUtils.getTenantId(), boundProviderId, modelId);
                 if (ceiling != null && command.maxTokens() != null && command.maxTokens() > ceiling) {
                     throw invalidParam("max_tokens must not exceed the selected model max_output (" + ceiling + ")");
                 }
@@ -609,6 +602,25 @@ public class AiConfigWriter {
         });
         afterCommit();
         return this.configService.defaults();
+    }
+
+    private void validateDefaultsCommand(DefaultsCommand command) {
+        if (command == null) {
+            throw invalidParam("Request body is required");
+        }
+        if (command.temperature() != null && !isInRange(command.temperature(), MIN_TEMPERATURE, MAX_TEMPERATURE)) {
+            throw invalidParam("temperature must be in [" + MIN_TEMPERATURE + "," + MAX_TEMPERATURE + "] (current = "
+                    + command.temperature() + ")");
+        }
+        if (command.topP() != null && !isInRange(command.topP(), MIN_TOP_P, MAX_TOP_P)) {
+            throw invalidParam("top_p must be in [" + MIN_TOP_P + "," + MAX_TOP_P + "] (current = " + command.topP()
+                    + ")");
+        }
+        if (command.maxTokens() != null
+                && (command.maxTokens() < MIN_TOKENS || command.maxTokens() > MAX_TOKENS)) {
+            throw invalidParam("max_tokens must be in [" + MIN_TOKENS + "," + MAX_TOKENS + "] (current = "
+                    + command.maxTokens() + ")");
+        }
     }
 
     /**
@@ -639,15 +651,15 @@ public class AiConfigWriter {
         if (!provider.isEnabled()) {
             throw invalidParam("The default provider is disabled; enable it in Settings > AI or choose another default model");
         }
-        if (modelId != null && !hasEnabledModel(requestedProviderId, modelId)) {
+        if (modelId != null && !hasEnabledModel(provider.getTenantId(), requestedProviderId, modelId)) {
             throw new AiConfigException(CODE_MODEL_NOT_FOUND,
                     "Model is not enabled in this provider allowlist: " + requestedProviderId + "/" + modelId);
         }
         return requestedProviderId;
     }
 
-    private boolean hasEnabledModel(Long providerId, String modelId) {
-        return this.modelRepository.findByProviderIdAndModelId(providerId, modelId)
+    private boolean hasEnabledModel(Long tenantId, Long providerId, String modelId) {
+        return this.modelRepository.findByTenantIdAndProviderIdAndModelId(tenantId, providerId, modelId)
                 .filter(AiProviderModel::isEnabled)
                 .isPresent();
     }
@@ -658,11 +670,11 @@ public class AiConfigWriter {
      * <p>只按显式 {@code (providerId, modelId)} 精确取行：同名模型在别家的 {@code max_output} 不属于
      * 这个默认目标，不能参与取值。</p>
      */
-    private Integer maxOutputOf(Long providerId, String modelId) {
+    private Integer maxOutputOf(Long tenantId, Long providerId, String modelId) {
         if (providerId == null || modelId == null) {
             return null;
         }
-        return this.modelRepository.findByProviderIdAndModelId(providerId, modelId)
+        return this.modelRepository.findByTenantIdAndProviderIdAndModelId(tenantId, providerId, modelId)
                 .map(AiProviderModel::getMaxOutput)
                 .orElse(null);
     }
@@ -687,6 +699,7 @@ public class AiConfigWriter {
     private void audit(String action, String targetType, String targetId, Map<String, Object> diff) {
         AiConfigAudit audit = new AiConfigAudit();
         audit.setId(this.idGenerator.nextAuditId());
+        audit.setTenantId(RequestContextUtils.getTenantId());
         audit.setActor("local-user");
         audit.setAction(action);
         audit.setTargetType(targetType);
@@ -716,12 +729,15 @@ public class AiConfigWriter {
     }
 
     private void putSetting(String key, String value) {
+        long tenantId = RequestContextUtils.getTenantId();
         if (value == null) {
-            this.settingRepository.findBySettingKey(key).ifPresent(this.settingRepository::delete);
+            this.settingRepository.findByTenantIdAndSettingKey(tenantId, key)
+                    .ifPresent(this.settingRepository::delete);
             return;
         }
-        AiSetting setting = this.settingRepository.findBySettingKey(key).orElseGet(() -> {
+        AiSetting setting = this.settingRepository.findByTenantIdAndSettingKey(tenantId, key).orElseGet(() -> {
             AiSetting fresh = new AiSetting();
+            fresh.setTenantId(tenantId);
             fresh.setSettingKey(key);
             return fresh;
         });
@@ -729,8 +745,8 @@ public class AiConfigWriter {
         this.settingRepository.save(setting);
     }
 
-    private void clearDefaultFlag(Long providerId, Long exceptId) {
-        this.modelRepository.findByProviderId(providerId)
+    private void clearDefaultFlag(Long tenantId, Long providerId, Long exceptId) {
+        this.modelRepository.findByTenantIdAndProviderId(tenantId, providerId)
                 .stream()
                 .filter(AiProviderModel::isDefault)
                 .filter(model -> exceptId == null || !Objects.equals(exceptId, model.getId()))
@@ -746,7 +762,8 @@ public class AiConfigWriter {
         if (providerId == null) {
             throw new AiConfigException(CODE_PROVIDER_NOT_FOUND, "provider id is required");
         }
-        return this.providerRepository.findById(providerId)
+        long tenantId = RequestContextUtils.getTenantId();
+        return this.providerRepository.findByIdAndTenantId(providerId, tenantId)
                 .orElseThrow(() -> new AiConfigException(CODE_PROVIDER_NOT_FOUND, "Provider not found: " + providerId));
     }
 

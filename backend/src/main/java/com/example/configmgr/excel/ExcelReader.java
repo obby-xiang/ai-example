@@ -62,24 +62,30 @@ public class ExcelReader {
                     continue;
                 }
 
-                Map<String, Object> rowData = new LinkedHashMap<>();
-                for (int c = 0; c < CollectionUtils.size(fieldCodes); c++) {
-                    String code = fieldCodes.get(c);
-                    if (StringUtils.isBlank(code) || Strings.CS.startsWith(code, "_")) {
-                        continue;
-                    }
-                    Cell cell = row.getCell(c);
-                    Object value = getCellValue(cell, formatter, evaluator);
-                    if (value != null) {
-                        rowData.put(code, value);
-                    }
-                }
+                Map<String, Object> rowData = readDataRow(row, fieldCodes, formatter, evaluator);
                 if (MapUtils.isNotEmpty(rowData)) {
                     result.add(rowData);
                 }
             }
         }
         return CollectionUtils.isEmpty(result) ? List.of() : result;
+    }
+
+    private Map<String, Object> readDataRow(Row row, List<String> fieldCodes, DataFormatter formatter,
+                                            FormulaEvaluator evaluator) {
+        Map<String, Object> rowData = new LinkedHashMap<>();
+        for (int c = 0; c < CollectionUtils.size(fieldCodes); c++) {
+            String code = fieldCodes.get(c);
+            if (StringUtils.isBlank(code) || Strings.CS.startsWith(code, "_")) {
+                continue;
+            }
+            Cell cell = row.getCell(c);
+            Object value = getCellValue(cell, formatter, evaluator);
+            if (value != null) {
+                rowData.put(code, value);
+            }
+        }
+        return rowData;
     }
 
     /**

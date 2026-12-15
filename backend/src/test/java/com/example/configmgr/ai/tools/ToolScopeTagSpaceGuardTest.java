@@ -44,13 +44,13 @@ class ToolScopeTagSpaceGuardTest {
     private static final List<String> RESERVED_PAGE_TAGS = List.of("page:export", "page:import");
 
     /**
-     * 扫描下限：防止"扫描自身坏掉"被当成"没有违规"（当前 <b>31</b> 个 {@code @ToolScope} 声明：
-     * 13 个生产工具 + 18 个测试夹具）。
+     * 扫描下限：防止"扫描自身坏掉"被当成"没有违规"（当前 <b>23</b> 个 {@code @ToolScope} 声明：
+     * 13 个生产工具 + 10 个测试夹具）。
      *
      * <p>下限贴着真实声明数，才能让"扫描面被缩窄"暴露成红测；生产工具面的关键声明另由
      * {@link #scanCoversWholeSourceTree()} 逐个钉住，不依赖总数精确值。
      */
-    private static final int MIN_DECLARATIONS = 31;
+    private static final int MIN_DECLARATIONS = 23;
 
     @Test
     void noToolScopeUsesReservedWizardPageTags() {

@@ -1,6 +1,8 @@
 package com.example.configmgr.data.controller;
 
 import com.example.configmgr.common.ApiResponse;
+import com.example.configmgr.common.CodedIllegalArgumentException;
+import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.common.LogThrottler;
 import com.example.configmgr.common.ResourceNotFoundException;
 import com.example.configmgr.data.entity.ConfigDataRow;
@@ -29,6 +31,8 @@ public class DataController {
     private final DefinitionService definitionService;
     private final ConfigDataService configDataService;
 
+    private static final int MAX_PAGE_SIZE = 200;
+
     /**
      * scopeType 未传时按配置定义的层级推导（而非写死 GLOBAL）
      */
@@ -55,9 +59,8 @@ public class DataController {
      * {@code const size = ref(20)}）一致。依据业界依据 §8「分页大小主流默认」：GitHub 默认 30 /
      * 上限 100、Stripe 默认 10 / 范围 1–100。
      *
-     * <p><b>后端未强制硬上限</b>：本端点对 {@code size} 无 clamp、无校验，直通 {@code PageRequest.of}，
-     * 任意大值不会被拒也不会被截断。若要强制，可选 {@code Math.min(size, 100)}（静默夹取）或
-     * {@code @Max(100)} 校验 + 400（显式拒绝）。
+     * <p><b>分页硬上限 200</b>：{@code size > 200} 或 {@code size < 1} 在读取任何数据之前显式拒绝（400），
+     * 不做静默夹取，避免大页请求产生部分读取或部分成功结果。
      *
      * <p><b>改分页缺省值须连带复核</b>：{@code frontend/src/views/DataBrowserView.vue} 的
      * {@code const size = ref(20)} 与同页 {@code :page-sizes} 选项表（20/50/100）—— 三者须同口径。
@@ -69,6 +72,10 @@ public class DataController {
                                                  @RequestParam(required = false) String conditions,
                                                  @RequestParam(defaultValue = "0") int page,
                                                  @RequestParam(defaultValue = "20") int size) {
+        if (size < 1 || size > MAX_PAGE_SIZE) {
+            throw new CodedIllegalArgumentException(ErrorCodes.ILLEGAL_ARGUMENT,
+                    "size must be between 1 and " + MAX_PAGE_SIZE);
+        }
         QueryCondition cond = configDataService.parseCondition(conditions);
         if (cond != null) {
             return ApiResponse.ok(configDataService.findPagedFiltered(defCode, scopeKey, cond, page, size));

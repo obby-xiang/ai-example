@@ -77,7 +77,8 @@ final class StartupRunnerActiveScenario implements ProductionScenario {
 		String invalidKey = JobHeartbeatRegistry.RUNNER_ACTIVE_PREFIX + invalid;
 		String tickerAliveKey = JobHeartbeatRegistry.RUNNER_ACTIVE_PREFIX + tickerAlive;
 		for (String key : List.of(localDeadKey, remoteDeadKey, aliveKey, invalidKey, tickerAliveKey,
-				JobHeartbeatRegistry.BEAT_PREFIX + alive, JobHeartbeatRegistry.BEAT_PREFIX + tickerAlive)) {
+				JobHeartbeatRegistry.BEAT_PREFIX + localDead, JobHeartbeatRegistry.BEAT_PREFIX + alive,
+				JobHeartbeatRegistry.BEAT_PREFIX + tickerAlive)) {
 			support.own(dataset, key);
 		}
 		support.ownHashField(dataset, hostIndex, String.valueOf(localDead));

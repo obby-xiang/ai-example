@@ -38,6 +38,7 @@ import static org.mockito.Mockito.when;
  * <li>失败也写缓存 ⇒ {@link #probeFailureIsPropagatedAndNotCached()} 红。</li>
  * </ul>
  */
+@org.junit.jupiter.api.extension.ExtendWith(com.example.configmgr.ai.tenant.TenantContextExtension.class)
 class AiModelCatalogTest {
 
 	private static final Long PROVIDER_ID = 7L;
@@ -91,13 +92,14 @@ class AiModelCatalogTest {
 		assertThat(result.ok()).isTrue();
 		assertThat(result.cached()).isFalse();
 		assertThat(result.models()).containsExactly("m-1", "m-2");
-		assertThat(this.redisStore).containsKey(AiModelCatalog.CACHE_KEY_PREFIX + PROVIDER_ID);
-		assertThat(this.redisStore.get(AiModelCatalog.CACHE_KEY_PREFIX + PROVIDER_ID)).contains("m-1", "m-2");
+		String key = AiModelCatalog.cacheKey(1L, PROVIDER_ID);
+		assertThat(this.redisStore).containsKey(key);
+		assertThat(this.redisStore.get(key)).contains("m-1", "m-2");
 	}
 
 	@Test
 	void cacheHitAvoidsTheUpstreamCall() {
-		this.redisStore.put(AiModelCatalog.CACHE_KEY_PREFIX + PROVIDER_ID, "[\"cached-1\",\"cached-2\"]");
+		this.redisStore.put(AiModelCatalog.cacheKey(1L, PROVIDER_ID), "[\"cached-1\",\"cached-2\"]");
 
 		AiModelCatalog.CatalogResult result = this.catalog.fetch(PROVIDER_ID, false);
 
@@ -109,7 +111,7 @@ class AiModelCatalogTest {
 
 	@Test
 	void refreshTrueIgnoresTheCache() {
-		this.redisStore.put(AiModelCatalog.CACHE_KEY_PREFIX + PROVIDER_ID, "[\"cached-1\"]");
+		this.redisStore.put(AiModelCatalog.cacheKey(1L, PROVIDER_ID), "[\"cached-1\"]");
 		when(this.probe.fetchModels(any(), any(), any(), anyBoolean()))
 			.thenReturn(new AiConnectionProbe.ProbeResult(true, 200, 3L, null, null, 1, List.of("fresh-1")));
 
@@ -133,12 +135,12 @@ class AiModelCatalogTest {
 		assertThat(result.message()).contains("设置 → AI")
 			.doesNotContain("AI_SECRET_KEK", "KEK", "provider");
 		verify(this.probe, never()).fetchModels(any(), any(), any(), anyBoolean());
-		assertThat(this.redisStore).doesNotContainKey(AiModelCatalog.CACHE_KEY_PREFIX + PROVIDER_ID);
+		assertThat(this.redisStore).doesNotContainKey(AiModelCatalog.cacheKey(1L, PROVIDER_ID));
 	}
 
 	@Test
 	void cacheNeverMasksAnUnreadableKey() {
-		this.redisStore.put(AiModelCatalog.CACHE_KEY_PREFIX + PROVIDER_ID, "[\"cached-1\"]");
+		this.redisStore.put(AiModelCatalog.cacheKey(1L, PROVIDER_ID), "[\"cached-1\"]");
 		when(this.configService.resolveKey(any())).thenReturn(
 				new AiConfigService.KeyResolution(AiConfigService.KeyStatus.UNREADABLE, null, null));
 
@@ -159,7 +161,7 @@ class AiModelCatalogTest {
 		assertThat(result.ok()).isFalse();
 		assertThat(result.code()).isEqualTo(AiConnectionProbe.CODE_AUTH_FAILED);
 		assertThat(result.models()).isEmpty();
-		assertThat(this.redisStore).doesNotContainKey(AiModelCatalog.CACHE_KEY_PREFIX + PROVIDER_ID);
+		assertThat(this.redisStore).doesNotContainKey(AiModelCatalog.cacheKey(1L, PROVIDER_ID));
 	}
 
 	@Test
@@ -186,7 +188,7 @@ class AiModelCatalogTest {
 
 	@Test
 	void permanentLegacyCacheIsDeletedAndReloadedFromUpstream() {
-		String key = AiModelCatalog.CACHE_KEY_PREFIX + PROVIDER_ID;
+		String key = AiModelCatalog.cacheKey(1L, PROVIDER_ID);
 		this.redisStore.put(key, "[\"legacy\"]");
 		when(this.redis.getExpire(key)).thenReturn(-1L);
 		when(this.probe.fetchModels(any(), any(), any(), anyBoolean()))

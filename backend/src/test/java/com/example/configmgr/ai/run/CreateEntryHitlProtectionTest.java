@@ -280,6 +280,8 @@ class CreateEntryHitlProtectionTest {
 
     private RecoveryCoordinator coordinator;
 
+    private final Map<String, FrameWire> frameWires = new java.util.concurrent.ConcurrentHashMap<>();
+
     private ReasoningAwareOpenAiChatModel model;
 
     private static DefinitionCatalog definitionCatalog() {
@@ -447,6 +449,8 @@ class CreateEntryHitlProtectionTest {
         this.coordinator = new RecoveryCoordinator(this.facts, this.store, new RecoveryViewMapper(),
                 RecoveryViewMapper.NO_RESULT_VIEW, this.claims, this.manager, this.service);
         this.coordinator.setDriveExecutor(Runnable::run);
+        ReflectionTestUtils.setField(this.coordinator, "terminalKernel",
+                ReflectionTestUtils.getField(this.service, "terminalKernel"));
         stubFluentChain();
         when(this.cancellations.cancelState(anyString())).thenReturn(CancellationRegistry.CancelState.NOT_CANCELLED);
         when(this.cancellations.onCancel(anyString(), any())).thenReturn(() -> {
@@ -506,7 +510,7 @@ class CreateEntryHitlProtectionTest {
                 .contains("Synthetic Tax Unit 000");
         assertThat(pending.getConditionPrefillAudit().get("discarded")).asString()
                 .contains("TAX_UNIT_VALUE", "AMBIGUOUS");
-        assertThat(this.store.archivedTypes(RUN_ID)).containsOnlyOnce("confirm_request");
+        assertThat(frameTypes(RUN_ID)).containsOnlyOnce("confirm_request");
         verifyNoInteractions(this.taskService);
         org.mockito.Mockito.verify(this.api, org.mockito.Mockito.times(1))
                 .chatCompletionStream(any(ChatCompletionRequest.class), any());
@@ -608,7 +612,7 @@ class CreateEntryHitlProtectionTest {
         assertThat(pending.getStatus()).isEqualTo(PendingToolCall.PENDING);
         assertThat(pending.getArguments()).contains("\"defCodes\":[\"MERP_HTAX_SS_040\"]")
                 .contains("\"conditions\":{}").doesNotContain("taxUnitCode");
-        assertThat(this.store.archivedTypes(RUN_ID)).containsOnlyOnce("confirm_request");
+        assertThat(frameTypes(RUN_ID)).containsOnlyOnce("confirm_request");
         @SuppressWarnings("unchecked")
         Map<String, Object> audit = (Map<String, Object>) ReflectionTestUtils.getField(pending,
                 "conditionPrefillAudit");
@@ -642,7 +646,7 @@ class CreateEntryHitlProtectionTest {
                 .contains("\"conditions\":{}").doesNotContain("0021");
         assertThat(pending.getConditionPrefillAudit().get("originalConditions")).asString().contains("0021");
         assertThat(pending.getConditionPrefillAudit().get("discarded")).asString().contains("ENUM_VALUE", "NOT_FOUND");
-        assertThat(this.store.archivedTypes(RUN_ID)).containsOnlyOnce("confirm_request");
+        assertThat(frameTypes(RUN_ID)).containsOnlyOnce("confirm_request");
 
         stubCreatedTask();
         ConfirmGate.Submission submission = submitDecision(RUN_ID, CALL_ID, true);
@@ -670,7 +674,7 @@ class CreateEntryHitlProtectionTest {
         assertThat(pending.getConditionPrefillAudit().get("originalConditions")).asString().contains("not-an-object");
         assertThat(pending.getConditionPrefillAudit().get("discarded")).asString()
                 .contains("CONDITIONS", "INVALID_STRUCTURE");
-        assertThat(this.store.archivedTypes(RUN_ID)).containsOnlyOnce("confirm_request");
+        assertThat(frameTypes(RUN_ID)).containsOnlyOnce("confirm_request");
 
         stubCreatedTask();
         ConfirmGate.Submission submission = submitDecision(RUN_ID, CALL_ID, true);
@@ -699,7 +703,7 @@ class CreateEntryHitlProtectionTest {
                 .contains("\"operator\":\"IN\"").contains("\"value\":[\"0021\"]");
         assertThat(pending.getConditionPrefillAudit().get("inferences")).asString()
                 .contains("0021税则配置", DEF_140, "EXACT_TAX_UNIT");
-        assertThat(this.store.archivedTypes(RUN_ID)).containsOnlyOnce("confirm_request");
+        assertThat(frameTypes(RUN_ID)).containsOnlyOnce("confirm_request");
 
         stubCreatedTask();
         ConfirmGate.Submission submission = submitDecision(RUN_ID, CALL_ID, true);
@@ -786,7 +790,7 @@ class CreateEntryHitlProtectionTest {
         RunSnapshot snapshot = this.store.get(RUN_ID);
         assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
         assertThat(this.store.pending(RUN_ID, CALL_ID).getStatus()).isEqualTo(PendingToolCall.PENDING);
-        assertThat(this.store.archivedTypes(RUN_ID)).contains("confirm_request");
+        assertThat(frameTypes(RUN_ID)).contains("confirm_request");
         verifyNoInteractions(this.taskService);
         org.mockito.Mockito.verify(this.api).chatCompletionStream(any(ChatCompletionRequest.class), any());
     }
@@ -803,7 +807,7 @@ class CreateEntryHitlProtectionTest {
         RunSnapshot snapshot = this.store.get(RUN_ID);
         assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
         assertThat(snapshot.getError()).isNull();
-        assertThat(this.store.archivedTypes(RUN_ID)).contains("confirm_request");
+        assertThat(frameTypes(RUN_ID)).contains("confirm_request");
         PendingToolCall pending = this.store.pending(RUN_ID, CALL_ID);
         assertThat(pending.getStatus()).isEqualTo(PendingToolCall.PENDING);
         assertThat(pending.getArguments()).contains("\"defCodes\":[]");
@@ -823,7 +827,7 @@ class CreateEntryHitlProtectionTest {
         assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
         assertThat(snapshot.getError()).isNull();
         assertThat(snapshot.getFinalText()).isNullOrEmpty();
-        assertThat(this.store.archivedTypes(RUN_ID)).contains("confirm_request");
+        assertThat(frameTypes(RUN_ID)).contains("confirm_request");
         PendingToolCall pending = this.store.pending(RUN_ID, CALL_ID);
         assertThat(pending.getStatus()).isEqualTo(PendingToolCall.PENDING);
         assertThat(pending.getCode()).isNull();
@@ -847,7 +851,7 @@ class CreateEntryHitlProtectionTest {
         assertThat(pending.getStatus()).isEqualTo(PendingToolCall.PENDING);
         assertThat(pending.getArguments()).isEqualTo(arguments);
         assertThat(pending.getPreflight()).containsKey("reportHash");
-        assertThat(this.store.archivedTypes(RUN_ID)).containsOnlyOnce("confirm_request");
+        assertThat(frameTypes(RUN_ID)).containsOnlyOnce("confirm_request");
         verifyNoInteractions(this.taskService);
         org.mockito.Mockito.verify(this.api).chatCompletionStream(any(ChatCompletionRequest.class), any());
     }
@@ -877,6 +881,14 @@ class CreateEntryHitlProtectionTest {
                 .thenReturn(Flux.just(toolCallChunk(CALL_ID, AiToolNames.CREATE_TASK, ARGUMENTS)));
         chat();
         assertThat(this.store.pending(RUN_ID, CALL_ID).getStatus()).isEqualTo(PendingToolCall.PENDING);
+        FrameWire parkWire = requireFrameWire(RUN_ID);
+        assertThat(parkWire.types()).containsOnlyOnce("confirm_request");
+        FrameWire decisionWire;
+        try (com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable ignored =
+                com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L)) {
+            decisionWire = FrameWire.attachTo(this.registry.of(RUN_ID));
+        }
+        this.frameWires.put(RUN_ID, decisionWire);
 
         ConfirmGate.Submission submission = submitDecision(RUN_ID, CALL_ID, false);
 
@@ -885,7 +897,7 @@ class CreateEntryHitlProtectionTest {
         assertThat(this.store.get(RUN_ID).getStatus()).as("新链 REJECT：旧 run 落 DONE，不执行工具")
                 .isEqualTo(RunSnapshot.DONE);
         assertThat(this.store.pending(RUN_ID, CALL_ID).getStatus()).isEqualTo(PendingToolCall.REJECTED);
-        assertThat(this.store.archivedTypes(RUN_ID)).containsOnlyOnce("confirm_request");
+        assertThat(parkWire.types()).containsOnlyOnce("confirm_request");
         verifyNoInteractions(this.taskService);
         verifyNoInteractions(this.jobService);
         assertThat(this.store.ledger(RUN_ID)).noneMatch(record -> AiToolNames.CREATE_TASK.equals(record.get("name"))
@@ -899,7 +911,7 @@ class CreateEntryHitlProtectionTest {
                 && responses.getResponses().stream().anyMatch(response -> CALL_ID.equals(response.id())));
         assertHistoryToolResult(settledHistory, CALL_ID, "rejected", "REJECTED", "已拒绝，本次未执行。",
                 this.store.pending(RUN_ID, CALL_ID).getResultText());
-        List<Map<String, Object>> frames = FrameWire.normalize(this.store.events(RUN_ID));
+        List<Map<String, Object>> frames = FrameWire.normalize(requireFrameWire(RUN_ID).frames());
         assertThat(frames).filteredOn(frame -> "done".equals(frame.get("type"))).singleElement()
                 .satisfies(frame -> assertThat(frame).containsEntry("userStopped", false));
     }
@@ -913,7 +925,7 @@ class CreateEntryHitlProtectionTest {
         FrameWire wire;
         try (com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable ignored =
                 com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L)) {
-            wire = FrameWire.attachTo(this.registry.of(RUN_ID));
+            wire = frameWireFor(RUN_ID);
         }
         ExecutorService executor = Executors.newSingleThreadExecutor(runnable -> {
             Thread thread = new Thread(runnable, "inline-reject-stopped-test");
@@ -961,7 +973,7 @@ class CreateEntryHitlProtectionTest {
                 && Boolean.TRUE.equals(assistant.getMetadata().get(ResilientChatService.STOPPED_KEY)));
         assertHistoryToolResult(settledHistory, CALL_ID, "cancelled", "RUN_CANCELLED",
                 "本轮已停止，该操作未执行。", this.store.pending(RUN_ID, CALL_ID).getResultText());
-        assertThat(this.store.archivedTypes(RUN_ID)).containsOnlyOnce("confirm_request");
+        assertThat(frameTypes(RUN_ID)).containsOnlyOnce("confirm_request");
         verifyNoInteractions(this.taskService);
         verifyNoInteractions(this.jobService);
         org.mockito.Mockito.verify(this.api).chatCompletionStream(any(ChatCompletionRequest.class), any());
@@ -1017,7 +1029,7 @@ class CreateEntryHitlProtectionTest {
         assertThat(pending.getStatus()).isEqualTo(PendingToolCall.PRECHECK_FAILED);
         assertThat(pending.getCode()).isEqualTo(com.example.configmgr.ai.tool.ToolOutcome.CODE_PRECHECK_FAILED);
         assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.DONE);
-        assertThat(this.store.archivedTypes(RUN_ID)).doesNotContain("confirm_request");
+        assertThat(frameTypes(RUN_ID)).doesNotContain("confirm_request");
         verifyNoInteractions(this.taskService);
         verifyNoInteractions(this.jobService);
         org.mockito.Mockito.verify(this.api, org.mockito.Mockito.times(2))
@@ -1375,7 +1387,9 @@ class CreateEntryHitlProtectionTest {
                 new AiChatRequest.Context("tasks", null, null, null, Map.of()), null, null, null, null, null, null);
         try (com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable ignored =
                 com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L)) {
-            this.service.chat(RUN_ID, request, this.registry.of(RUN_ID));
+            SseChatEmitter out = this.registry.of(RUN_ID);
+            frameWireFor(RUN_ID);
+            this.service.chat(RUN_ID, request, out);
         }
     }
 
@@ -1384,8 +1398,24 @@ class CreateEntryHitlProtectionTest {
                 new AiChatRequest.Context("tasks", null, null, null, extra), null, null, null, null, null, null);
         try (com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable ignored =
                 com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L)) {
-            this.service.chat(runId, request, this.registry.of(runId));
+            SseChatEmitter out = this.registry.of(runId);
+            frameWireFor(runId);
+            this.service.chat(runId, request, out);
         }
+    }
+
+    private FrameWire frameWireFor(String runId) {
+        return this.frameWires.computeIfAbsent(runId, key -> FrameWire.attachTo(this.registry.of(key)));
+    }
+
+    private FrameWire requireFrameWire(String runId) {
+        FrameWire wire = this.frameWires.get(runId);
+        assertThat(wire).as("测试动作前必须为 runId=%s 挂载 FrameWire", runId).isNotNull();
+        return wire;
+    }
+
+    private List<String> frameTypes(String runId) {
+        return requireFrameWire(runId).types();
     }
 
     private ConfirmGate.Submission submitDecision(boolean approved) {
@@ -1468,7 +1498,7 @@ class CreateEntryHitlProtectionTest {
         assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.DONE);
         assertThat(snapshot.getFinalText()).isEqualTo("首次原文");
         assertThat(this.store.pendingsLenient(RUN_ID)).isEmpty();
-        assertThat(this.store.archivedTypes(RUN_ID)).doesNotContain("confirm_request");
+        assertThat(frameTypes(RUN_ID)).doesNotContain("confirm_request");
         org.mockito.Mockito.verify(this.api, org.mockito.Mockito.times(1))
                 .chatCompletionStream(any(ChatCompletionRequest.class), any());
     }
@@ -1485,7 +1515,7 @@ class CreateEntryHitlProtectionTest {
         assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.DONE);
         assertThat(snapshot.getFinalText()).isEqualTo("首次原文");
         assertThat(this.store.pendingsLenient(RUN_ID)).isEmpty();
-        assertThat(this.store.archivedTypes(RUN_ID)).doesNotContain("confirm_request");
+        assertThat(frameTypes(RUN_ID)).doesNotContain("confirm_request");
         org.mockito.Mockito.verify(this.api, org.mockito.Mockito.times(1))
                 .chatCompletionStream(any(ChatCompletionRequest.class), any());
     }
@@ -1503,7 +1533,7 @@ class CreateEntryHitlProtectionTest {
         assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.FAILED);
         assertThat(snapshot.getFinalText()).isEqualTo("截断");
         assertThat(this.store.pendingsLenient(RUN_ID)).isEmpty();
-        assertThat(this.store.archivedTypes(RUN_ID)).doesNotContain("confirm_request");
+        assertThat(frameTypes(RUN_ID)).doesNotContain("confirm_request");
         org.mockito.Mockito.verify(this.api, org.mockito.Mockito.times(1))
                 .chatCompletionStream(any(ChatCompletionRequest.class), any());
     }

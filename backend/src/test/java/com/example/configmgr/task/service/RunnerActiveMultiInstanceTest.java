@@ -1,5 +1,8 @@
 package com.example.configmgr.task.service;
 
+import com.example.configmgr.ai.tenant.TenantContextExtension;
+import org.junit.jupiter.api.extension.ExtendWith;
+
 import com.example.configmgr.common.ConflictException;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.repo.JobRepository;
@@ -49,6 +52,7 @@ import static org.mockito.Mockito.when;
  * <p>Spring 里的 {@link JobHeartbeatRegistry} 是 B 实例；手工 new 的 {@code instanceA} 共享同一个
  * mock Redis，模拟另一实例。测试默认 {@code runner-active-store=memory}，本类显式覆盖为 redis。
  */
+@ExtendWith(TenantContextExtension.class)
 @SpringBootTest
 @TestPropertySource(properties = {
         "spring.datasource.url=jdbc:h2:mem:r113-runner-multi;DB_CLOSE_DELAY=-1",

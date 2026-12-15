@@ -82,10 +82,11 @@ public class GlobalExceptionHandler {
      *
      * <p>必须排在 {@link #handleIllegalState} 之前由 Spring 按最具体类型选中；否则
      * {@link AiStateUnavailableException} 会被当成普通状态错误回 400，把 Redis 故障报成客户端错。
-     * 用户面文案固定为可重试短句，原始异常只进日志。
+     * 用户面文案固定为可重试短句，原始异常只进日志；SSE 或已提交响应复用流保护，只保留 503 状态而不写 JSON 体。
      */
     @ExceptionHandler(AiStateUnavailableException.class)
-    public ResponseEntity<?> handleAiStateUnavailable(AiStateUnavailableException e, HttpServletRequest request) {
+    public ResponseEntity<?> handleAiStateUnavailable(AiStateUnavailableException e, HttpServletRequest request,
+                                                      HttpServletResponse response) {
         log.warn("AI runtime dependency unavailable uri={}",
                 request == null ? null : request.getRequestURI(), e);
         HttpHeaders headers = HttpHeaders.EMPTY;
@@ -93,6 +94,9 @@ public class GlobalExceptionHandler {
             headers = new HttpHeaders();
             headers.set("Retry-After", String.valueOf(
                     com.example.configmgr.ai.run.ConversationFinalizingException.RETRY_AFTER_SECONDS));
+        }
+        if (isStreamingResponse(response)) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).headers(headers).build();
         }
         return respond(HttpStatus.SERVICE_UNAVAILABLE, ErrorCodes.AI_REDIS_UNAVAILABLE,
                 "AI 服务暂不可用，请稍后重试。", null, request, headers);

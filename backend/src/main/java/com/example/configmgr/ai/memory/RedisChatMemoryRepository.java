@@ -8,6 +8,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.Function;
 
 import org.apache.commons.collections4.CollectionUtils;
@@ -240,6 +241,13 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
      * 合并写的最多重试次数（每次重试都重读窗口再合并）。
      */
     static final int MERGE_ATTEMPTS = 5;
+
+    /**
+     * 合并写 CAS 落空后的有界指数退避（毫秒，带小抖动错开并发重试）。
+     */
+    private static final long MERGE_RETRY_BASE_BACKOFF_MS = 10L;
+
+    private static final long MERGE_RETRY_MAX_BACKOFF_MS = 80L;
 
     /**
      * {@link #findConversationIds()} 的 SCAN 批量（每次往返探测的键数；诊断面不需要更激进）。
@@ -587,26 +595,61 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
             merge = stageMerge(conversationId, merge);
             Long applied = executeMergeCas(conversationId, finalKey, versionKey, generationKey, expectedVersion,
                     expectedGeneration, merge);
-            if (applied != null && applied == CAS_SUPERSEDED) {
-                discardStaging(conversationId, merge.stagingKey());
-                // 写回期间历史被清空：放弃这一笔。重试等于把手里那份清空前的历史再写一遍。
-                log.warn("memory cleared during this write-back (generation changed), abandoning write conversationId={} runId={}"
-                        + " (pre-clear turns must not resurrect history)", conversationId, turn == null ? null : turn.runId());
+            MergeOutcome outcome = settleMergeApplied(conversationId, finalKey, turn, applied, merge);
+            if (outcome == MergeOutcome.ABANDONED) {
                 return false;
             }
-            if (applied != null && applied > 0L) {
-                afterMergeLanded(conversationId, finalKey);
+            if (outcome == MergeOutcome.LANDED) {
                 return true;
             }
-            // CAS 落空：另一写者在我们读之后动了窗口 ⇒ 清 staging、重读、重算。
-            discardStaging(conversationId, merge.stagingKey());
             if (log.isDebugEnabled()) {
                 log.debug("memory window merge CAS missed (retry {}/{}) conversationId={} runId={}", attempt, MERGE_ATTEMPTS,
                         conversationId, turn == null ? null : turn.runId());
             }
+            if (attempt < MERGE_ATTEMPTS) {
+                pauseBeforeMergeRetry(attempt);
+            }
         }
         throw new IllegalStateException("memory window merge CAS missed " + MERGE_ATTEMPTS
                 + " times in a row (concurrent writes too dense) conversationId=" + conversationId);
+    }
+
+    /**
+     * CAS 落空后的有界退避：并发重试若紧循环会持续相互顶掉；按尝试次数指数退避并叠加小抖动，
+     * 保留有界尝试次数与最终失败可观测性（不串行化、不扩大重试上限）。
+     */
+    private static void pauseBeforeMergeRetry(int attempt) {
+        long base = Math.min(MERGE_RETRY_MAX_BACKOFF_MS,
+                MERGE_RETRY_BASE_BACKOFF_MS << Math.min(attempt - 1, 3));
+        long delayMillis = Math.min(MERGE_RETRY_MAX_BACKOFF_MS,
+                base + ThreadLocalRandom.current().nextLong(base / 2 + 1L));
+        try {
+            Thread.sleep(delayMillis);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private enum MergeOutcome {
+        LANDED, ABANDONED, RETRY
+    }
+
+    private MergeOutcome settleMergeApplied(String conversationId, String finalKey, MemoryTurn turn,
+                                            Long applied, MergeAttempt merge) {
+        if (applied != null && applied == CAS_SUPERSEDED) {
+            discardStaging(conversationId, merge.stagingKey());
+            // 写回期间历史被清空：放弃这一笔。重试等于把手里那份清空前的历史再写一遍。
+            log.warn("memory cleared during this write-back (generation changed), abandoning write conversationId={} runId={}"
+                    + " (pre-clear turns must not resurrect history)", conversationId, turn == null ? null : turn.runId());
+            return MergeOutcome.ABANDONED;
+        }
+        if (applied != null && applied > 0L) {
+            afterMergeLanded(conversationId, finalKey);
+            return MergeOutcome.LANDED;
+        }
+        // CAS 落空：另一写者在我们读之后动了窗口 ⇒ 清 staging、重读、重算。
+        discardStaging(conversationId, merge.stagingKey());
+        return MergeOutcome.RETRY;
     }
 
     private boolean isUnchangedWindow(MergeAttempt merge, String finalKey) {

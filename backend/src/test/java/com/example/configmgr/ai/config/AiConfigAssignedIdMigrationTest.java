@@ -24,20 +24,21 @@ class AiConfigAssignedIdMigrationTest {
 
         assertThat(legacyIds).isNotEmpty();
         assertThat(jdbc.queryForList("SELECT id FROM ai_provider ORDER BY id", Long.class))
-                .isEqualTo(legacyIds);
+                .as("V10 不做旧数据迁移，无租户旧行直接清理").isEmpty();
         for (String table : List.of("AI_PROVIDER", "AI_MODEL", "AI_CONFIG_AUDIT")) {
             Boolean identity = jdbc.queryForObject("SELECT IS_IDENTITY FROM INFORMATION_SCHEMA.COLUMNS "
                     + "WHERE TABLE_NAME = ? AND COLUMN_NAME = 'ID'", Boolean.class, table);
             assertThat(identity).as(table + " must no longer generate ids").isFalse();
         }
 
-        jdbc.update("INSERT INTO ai_provider (id, code, display_name, base_url) VALUES (?, ?, ?, ?)",
-                9001L, "assigned-after-upgrade", "Assigned", "https://api.deepseek.com");
-        jdbc.update("INSERT INTO ai_model (id, provider_id, model_id) VALUES (?, ?, ?)",
-                9002L, 9001L, "assigned-model");
-        jdbc.update("INSERT INTO ai_config_audit (id, action, target_type) VALUES (?, ?, ?)",
-                9003L, "PROVIDER_CREATE", "provider");
-        assertThat(jdbc.queryForObject("SELECT id FROM ai_provider WHERE code = 'assigned-after-upgrade'",
+        jdbc.update("INSERT INTO ai_provider (id, tenant_id, code, display_name, base_url) VALUES (?, ?, ?, ?, ?)",
+                9001L, 1L, "assigned-after-upgrade", "Assigned", "https://api.deepseek.com");
+        jdbc.update("INSERT INTO ai_model (id, tenant_id, provider_id, model_id) VALUES (?, ?, ?, ?)",
+                9002L, 1L, 9001L, "assigned-model");
+        jdbc.update("INSERT INTO ai_config_audit (id, tenant_id, action, target_type) VALUES (?, ?, ?, ?)",
+                9003L, 1L, "PROVIDER_CREATE", "provider");
+        assertThat(jdbc.queryForObject(
+                "SELECT id FROM ai_provider WHERE tenant_id = 1 AND code = 'assigned-after-upgrade'",
                 Long.class)).isEqualTo(9001L);
         assertThat(jdbc.queryForObject("SELECT provider_id FROM ai_model WHERE id = 9002", Long.class))
                 .isEqualTo(9001L);

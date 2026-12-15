@@ -1,12 +1,26 @@
 package com.example.configmgr.ai.gate;
 
-import com.example.configmgr.ai.run.TestRunRegistryFactory;
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.conformance.FrameWire;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
+import com.example.configmgr.ai.run.AppendResult;
 import com.example.configmgr.ai.run.CancellationRegistry;
+import com.example.configmgr.ai.run.ClaimCoordinator;
+import com.example.configmgr.ai.run.ClaimToken;
+import com.example.configmgr.ai.run.ConversationDelta;
+import com.example.configmgr.ai.run.ConversationEventCandidate;
+import com.example.configmgr.ai.run.ConversationEventStore;
+import com.example.configmgr.ai.run.ConversationSnapshotProjector;
+import com.example.configmgr.ai.run.ConversationViewSnapshot;
+import com.example.configmgr.ai.run.FakeLeaseRedis;
+import com.example.configmgr.ai.run.FakeRenewScheduler;
+import com.example.configmgr.ai.run.LeaseService;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RecoveryCoordinator;
+import com.example.configmgr.ai.run.RecoveryExecutionResult;
+import com.example.configmgr.ai.run.RunExecutionContext;
+import com.example.configmgr.ai.run.RunIds;
 import com.example.configmgr.ai.run.RunParkedException;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
@@ -29,8 +43,10 @@ import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.BooleanSupplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -84,7 +100,14 @@ class ParkedFrontendExpiryTest {
 
 	private final InMemoryRunStore store = new InMemoryRunStore(true);
 
-	private final RunRegistry registry = TestRunRegistryFactory.create(this.store, null);
+	private final ConversationEventStore conversationEvents = mock(ConversationEventStore.class);
+
+	private final ConversationSnapshotProjector conversationProjector = mock(ConversationSnapshotProjector.class);
+
+	private final List<ConversationEventCandidate> archived = new CopyOnWriteArrayList<>();
+
+	private final RunRegistry registry = new RunRegistry(this.store, null, this.conversationEvents,
+			this.conversationProjector, null);
 
 	private final CancellationRegistry cancellations = mock(CancellationRegistry.class);
 
@@ -95,6 +118,13 @@ class ParkedFrontendExpiryTest {
 	private final RecoveryCoordinator recoveryCoordinator = mock(RecoveryCoordinator.class);
 
 	private final AiProperties properties = new AiProperties();
+
+	private final FakeLeaseRedis leaseFake = new FakeLeaseRedis();
+
+	private final LeaseService leases = new LeaseService(this.leaseFake.redis, this.properties,
+			new FakeRenewScheduler(), "instance-expiry");
+
+	private SpToolCallingManager manager;
 
 	@BeforeEach
 	void setUp() {
@@ -110,7 +140,10 @@ class ParkedFrontendExpiryTest {
 		ConfirmGate gate = new ConfirmGate(this.store, this.registry, this.properties, this.cancellations, this.beacon,
 				List.of(), Runnable::run, null, ToolExecutionExecutors.retryScheduler());
 		ReflectionTestUtils.setField(gate, "recoveryCoordinator", this.recoveryCoordinator);
-		SpToolCallingManager manager = new SpToolCallingManager(this.store, this.registry, gate, this.toolRegistry,
+		when(this.recoveryCoordinator.executeContinuation(eq(SESSION_ID), eq(RUN_ID),
+				eq(RecoveryCoordinator.ContinuationCause.FRONTEND_TIMEOUT), anyString()))
+			.thenReturn(RecoveryExecutionResult.of("CONTINUED", null, SESSION_ID, RUN_ID));
+		this.manager = new SpToolCallingManager(this.store, this.registry, gate, this.toolRegistry,
 				mock(MessageJsonCodec.class), this.beacon, this.cancellations, new ToolResultLimiter(this.properties),
 				List.of(), null, null, null, null, this.properties,
 				ToolExecutionExecutors.identityPropagating());
@@ -120,14 +153,46 @@ class ParkedFrontendExpiryTest {
 		snapshot.setModelId("test-model");
 		snapshot.setContext(AiContext.empty().toMap());
 		this.store.save(snapshot);
-
-		assertThatThrownBy(() -> manager.executeToolCalls(prompt(), response()))
-			.isInstanceOf(RunParkedException.class);
+		this.store.useLeaseFacility(this.leases);
+		this.store.acquireRunLease(RUN_ID);
+		LeaseService.Lease claimLease = this.leases.acquireFenced(ClaimCoordinator.claimKey(SESSION_ID),
+				ClaimCoordinator.claimFenceKey(SESSION_ID), Duration.ofSeconds(60), "owner-expiry").lease();
+		this.store.registerExecutionContext(new RunExecutionContext(SESSION_ID, RUN_ID, "turn-expiry",
+				new ClaimToken("owner-expiry", claimLease.epoch(), Instant.now().plusSeconds(300))));
+		String conversationId = RunIds.conversationIdOf(RUN_ID);
+		ConversationViewSnapshot base = new ConversationViewSnapshot(conversationId, 12L, 5L, RUN_ID,
+				RunSnapshot.RUNNING, List.of(), List.of(), false);
+		when(this.conversationProjector.project(conversationId)).thenReturn(base);
+		when(this.conversationProjector.applyCandidate(any(ConversationViewSnapshot.class),
+				any(ConversationDelta.class))).thenAnswer(invocation -> invocation.getArgument(0));
+		when(this.conversationEvents.append(any(ConversationEventCandidate.class))).thenAnswer(invocation -> {
+			ConversationEventCandidate candidate = invocation.getArgument(0);
+			this.archived.add(candidate);
+			return new AppendResult(candidate.conversationId(), candidate.runId(), candidate.eventId(),
+					100L + this.archived.size(), candidate.version(), base.coveredSeq(), 0L, false, "{}");
+		});
 	}
 
 	@Test
 	void parkedFrontendCardConvergesToTimedOutAndDispatchesTheResume() {
-		awaitTrue(() -> this.store.archivedTypes(RUN_ID).contains("frontend_tool_result"),
+		LeaseService.AcquireResult runLease = this.store.acquireRunLease(RUN_ID);
+		assertThat(runLease.outcome()).as("前置：健康 run lease 已建立").isEqualTo(LeaseService.AcquireOutcome.ACQUIRED);
+		assertThat(runLease.lease()).isNotNull();
+		assertThatThrownBy(() -> this.manager.executeToolCalls(prompt(), response()))
+			.isInstanceOf(RunParkedException.class);
+		assertThat(this.store.claimFor(RUN_ID)).as("park 后 claim 仍应存在").isNotNull();
+		assertThat(this.store.heldRunEpoch(RUN_ID)).as("park 退出已归还 driver 的 run lease")
+			.isEqualTo(0L);
+		LeaseService.AcquireResult expiryLease = this.store.acquireRunLease(RUN_ID);
+		assertThat(expiryLease.outcome()).as("到期归档前重新取得 run lease").isEqualTo(LeaseService.AcquireOutcome.ACQUIRED);
+		assertThat(expiryLease.lease()).isNotNull();
+		long expiryRunEpoch = expiryLease.lease().epoch();
+		assertThat(expiryRunEpoch).as("到期归档要求正 runEpoch").isPositive();
+		assertThat(this.store.heldRunEpoch(RUN_ID)).isEqualTo(expiryRunEpoch);
+		// park 出口已 completeSubscriptions 关闭等待期订阅流；到期帧在关流之后产出，
+		// 用关流后的新订阅者（重连语义）接收实时结局帧。
+		FrameWire wire = FrameWire.attachTo(this.registry.of(RUN_ID));
+		awaitTrue(() -> wire.types().contains("frontend_tool_result"),
 				5000, "park 后的即时前端工具必须在 expiresAt 到期收敛并发结局帧（不能永远 PENDING）");
 
 		PendingToolCall expired = this.store.pending(RUN_ID, CALL_ID);
@@ -135,9 +200,27 @@ class ParkedFrontendExpiryTest {
 		assertThat(expired.getOutcome()).isEqualTo(ToolOutcome.TIMEOUT.wire());
 		assertThat(expired.getCode()).isEqualTo(ToolOutcome.CODE_FRONTEND_TIMEOUT);
 		assertThat(expired.getReason()).isEqualTo("FRONTEND_TIMEOUT");
-		assertThat(this.store.archivedTypes(RUN_ID)).as("结局帧入档（重挂可见）")
-			.contains("frontend_tool_result");
-		assertThat(this.store.archivedTypes(RUN_ID)).as("到期收敛本身不是轮终态（终帧由续跑产出）")
+		assertThat(wire.types()).as("到期实时结局帧").contains("frontend_tool_result");
+		assertThat(wire.types()).as("到期收敛本身不是轮终态（终帧由续跑产出）")
+			.doesNotContain("done", "error");
+		List<ConversationEventCandidate> archivedFrames = this.archived.stream()
+			.filter(candidate -> "frontend_tool_result".equals(candidate.kind()))
+			.toList();
+		assertThat(archivedFrames).as("结局帧入档（重挂回放可见）").hasSize(1);
+		ConversationEventCandidate timeoutEvent = archivedFrames.get(0);
+		assertThat(timeoutEvent.runId()).isEqualTo(RUN_ID);
+		assertThat(timeoutEvent.runEpoch()).as("归档要求正 runEpoch").isEqualTo(expiryRunEpoch);
+		assertThat(timeoutEvent.claimFence()).as("归档要求有效 claim fence").isEqualTo(1L);
+		assertThat(timeoutEvent.version()).as("归档基于正版本快照").isPositive();
+		assertThat(timeoutEvent.baseCoveredSeq()).isEqualTo(5L);
+		assertThat(timeoutEvent.kind()).isEqualTo("frontend_tool_result");
+		assertThat(timeoutEvent.payload())
+			.containsEntry("toolCallId", CALL_ID)
+			.containsEntry("status", PendingToolCall.TIMEOUT)
+			.containsEntry("outcome", ToolOutcome.TIMEOUT.wire())
+			.containsEntry("code", ToolOutcome.CODE_FRONTEND_TIMEOUT);
+		assertThat(this.archived).as("到期收敛本身不是轮终态（终帧由续跑产出）")
+			.extracting(ConversationEventCandidate::kind)
 			.doesNotContain("done", "error");
 		assertThat(this.store.get(RUN_ID).getStatus()).as("派发不改变快照状态（驱动方负责翻 RUNNING）")
 			.isEqualTo(RunSnapshot.SUSPENDED);

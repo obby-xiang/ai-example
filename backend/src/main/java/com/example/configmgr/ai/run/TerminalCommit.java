@@ -39,698 +39,733 @@ public class TerminalCommit {
 
     private static final long MIN_ATTEMPT_TTL_MS = RUN_RECORD_TTL_MS;
 
-    private static final Set<String> TERMINAL_OUTCOMES = Set.of("DONE", "FAILED", "CANCELLED");
+    private static final Set<String> TERMINAL_OUTCOMES = Set.of("DONE", "FAILED", "CANCELLED", "EXPIRED");
 
     private static final Set<String> TERMINAL_CARD_STATUSES = Set.of(
             "APPROVED", "REJECTED", "CANCELLED", "EXPIRED");
 
-    private static final RedisScript<List> ATTEMPT_SCRIPT = new DefaultRedisScript<>("""
-            -- B6_TERMINAL_ATTEMPT
-            if redis.call('EXISTS', KEYS[2]) == 1 then return {-1, 0} end
-            if redis.call('HGET', KEYS[1], 'tenantId') ~= ARGV[1]
-               or redis.call('HGET', KEYS[1], 'userId') ~= ARGV[2] then
-              return {-2, 0}
-            end
-            if redis.call('HGET', KEYS[1], 'schemaVersion') ~= '1' then return {-3, 0} end
-            local now = tonumber(ARGV[3])
-            local expiresAt = tonumber(redis.call('HGET', KEYS[1], 'expiresAt'))
-            if not expiresAt or now >= expiresAt then return {-11, 0} end
-            local claimVal = redis.call('GET', KEYS[3])
-            local claimFence = 0
-            if claimVal then claimFence = tonumber(string.match(claimVal, '^(%d+)|')) or 0 end
-            if tonumber(ARGV[9]) <= 0 or claimFence ~= tonumber(ARGV[9]) then return {-6, 0} end
-            local metaVersion = tonumber(redis.call('HGET', KEYS[1], 'runVersion')) or 0
-            local metaActive = redis.call('HGET', KEYS[1], 'activeRunId') or ''
-            if metaVersion ~= tonumber(ARGV[12]) or metaActive ~= ARGV[7] then return {-7, 0} end
-            local runRaw = redis.call('GET', KEYS[4])
-            if not runRaw then return {-6, 0} end
-            local okRun, run = pcall(cjson.decode, runRaw)
-            if not okRun or type(run) ~= 'table' then return {-6, 0} end
-            if tostring(run.runId) ~= ARGV[7] or tostring(run.sessionId) ~= ARGV[6]
-               or tostring(run.tenantId) ~= ARGV[1] or tostring(run.userId) ~= ARGV[2] then
-              return {-6, 0}
-            end
-            local st = tostring(run.status or '')
-            if st == 'DONE' or st == 'FAILED' or st == 'CANCELLED' then return {-14, 0} end
-            if st ~= 'RUNNING' and st ~= 'SUSPENDED' then return {-14, 0} end
-            if run.cancelled == true and ARGV[11] ~= 'CANCELLED' then return {-8, 0} end
-            local rs = redis.call('GET', KEYS[5])
-            if rs == 'DONE' or rs == 'FAILED' or rs == 'CANCELLED' then return {-14, 0} end
-            local fence = tonumber(redis.call('GET', KEYS[7])) or 0
-            if fence > tonumber(ARGV[8]) then return {-6, 0} end
-            local lease = redis.call('GET', KEYS[6])
-            local leaseEpoch = 0
-            if lease then leaseEpoch = tonumber(string.match(lease, '^(%d+)|')) or 0 end
-            if leaseEpoch ~= tonumber(ARGV[8]) then return {-6, 0} end
-            local ttl = tonumber(ARGV[5])
-            if not ttl or ttl <= 0 then return {-9, 0} end
-            local contentTtl = expiresAt + tonumber(ARGV[13]) - now
-            if contentTtl > ttl then ttl = contentTtl end
-            local runPttl = redis.call('PTTL', KEYS[4])
-            if runPttl and runPttl > ttl then ttl = runPttl end
-            local existingEvent = redis.call('HGET', KEYS[8], 'terminalEventId')
-            local existingOutcome = redis.call('HGET', KEYS[8], 'terminalOutcome')
-            local pointer = redis.call('HGET', KEYS[1], 'terminalAttempt')
-            if existingEvent and existingEvent ~= '' then
-              if pointer and pointer ~= '' and pointer ~= ARGV[7] then return {-4, 0} end
-              if existingEvent == ARGV[10] and existingOutcome == ARGV[11]
-                 and tostring(redis.call('HGET', KEYS[8], 'runId')) == ARGV[7] then
-                redis.call('HSET', KEYS[8], 'ttl', ttl)
-                redis.call('PEXPIRE', KEYS[8], ttl)
-                redis.call('HSET', KEYS[1], 'terminalAttempt', ARGV[7],
-                  'terminalAttemptEventId', ARGV[10], 'terminalAttemptOutcome', ARGV[11])
-                return {1, ttl}
-              end
-              return {-8, 0}
-            end
-            if pointer and pointer ~= '' then
-              if pointer ~= ARGV[7] then return {-4, 0} end
-              local pointerEvent = redis.call('HGET', KEYS[1], 'terminalAttemptEventId')
-              local pointerOutcome = redis.call('HGET', KEYS[1], 'terminalAttemptOutcome')
-              if pointerEvent ~= ARGV[10] or pointerOutcome ~= ARGV[11] then return {-8, 0} end
-              redis.call('HSET', KEYS[8], 'runId', ARGV[7], 'runEpoch', ARGV[8],
-                'claimFence', ARGV[9], 'terminalEventId', ARGV[10], 'terminalOutcome', ARGV[11],
-                'version', ARGV[12], 'createdAt', ARGV[4], 'ttl', ttl)
-              redis.call('PEXPIRE', KEYS[8], ttl)
-              redis.call('HSET', KEYS[1], 'terminalAttempt', ARGV[7],
-                'terminalAttemptEventId', ARGV[10], 'terminalAttemptOutcome', ARGV[11])
-              return {2, ttl}
-            end
-            redis.call('HSET', KEYS[8], 'runId', ARGV[7], 'runEpoch', ARGV[8],
-              'claimFence', ARGV[9], 'terminalEventId', ARGV[10], 'terminalOutcome', ARGV[11],
-              'version', ARGV[12], 'createdAt', ARGV[4], 'ttl', ttl)
-            redis.call('PEXPIRE', KEYS[8], ttl)
-            redis.call('HSET', KEYS[1], 'terminalAttempt', ARGV[7],
-              'terminalAttemptEventId', ARGV[10], 'terminalAttemptOutcome', ARGV[11])
-            return {0, ttl}
-            """, List.class);
+    private static final RedisScript<List> ATTEMPT_SCRIPT = new DefaultRedisScript<>(
+            RunStore.RUN_INDEX_HELPER_LUA + """
+                    -- B6_TERMINAL_ATTEMPT
+                    if redis.call('EXISTS', KEYS[2]) == 1 then return {-1, 0} end
+                    if redis.call('HGET', KEYS[1], 'tenantId') ~= ARGV[1]
+                       or redis.call('HGET', KEYS[1], 'userId') ~= ARGV[2] then
+                      return {-2, 0}
+                    end
+                    if redis.call('HGET', KEYS[1], 'schemaVersion') ~= '1' then return {-3, 0} end
+                    local now = tonumber(ARGV[3])
+                    local expiresAt = tonumber(redis.call('HGET', KEYS[1], 'expiresAt'))
+                    if not expiresAt or now >= expiresAt then return {-11, 0} end
+                    local claimVal = redis.call('GET', KEYS[3])
+                    if ARGV[14] == '' or not claimVal or claimVal ~= ARGV[9] .. '|' .. ARGV[14] then
+                      return {-6, 0}
+                    end
+                    local metaVersion = tonumber(redis.call('HGET', KEYS[1], 'runVersion')) or 0
+                    local metaActive = redis.call('HGET', KEYS[1], 'activeRunId') or ''
+                    if metaVersion ~= tonumber(ARGV[12]) or metaActive ~= ARGV[7] then return {-7, 0} end
+                    local runRaw = redis.call('GET', KEYS[4])
+                    if not runRaw then return {-6, 0} end
+                    local okRun, run = pcall(cjson.decode, runRaw)
+                    if not okRun or type(run) ~= 'table' then return {-6, 0} end
+                    if tostring(run.runId) ~= ARGV[7] or tostring(run.sessionId) ~= ARGV[6]
+                       or tostring(run.tenantId) ~= ARGV[1] or tostring(run.userId) ~= ARGV[2] then
+                      return {-6, 0}
+                    end
+                    local st = tostring(run.status or '')
+                    if st == 'DONE' or st == 'FAILED' or st == 'CANCELLED' or st == 'EXPIRED' then return {-14, 0} end
+                    if st ~= 'RUNNING' and st ~= 'SUSPENDED' then return {-14, 0} end
+                    if run.cancelled == true and ARGV[11] ~= 'CANCELLED' then return {-8, 0} end
+                    local rs = redis.call('GET', KEYS[5])
+                    if rs == 'DONE' or rs == 'FAILED' or rs == 'CANCELLED' or rs == 'EXPIRED' then return {-14, 0} end
+                    local fence = tonumber(redis.call('GET', KEYS[7])) or 0
+                    if fence > tonumber(ARGV[8]) then return {-6, 0} end
+                    local lease = redis.call('GET', KEYS[6])
+                    if ARGV[15] == '' or not lease or lease ~= ARGV[8] .. '|' .. ARGV[15] then return {-6, 0} end
+                    local runCount, countErr = runIndexValidate(KEYS[10], KEYS[9], true, ARGV[7])
+                    if not runCount then return {-15, 0} end
+                    local function alignAttempt(ttl)
+                      local target = runIndexMaxTtl(ttl, {KEYS[4], KEYS[5], KEYS[8], KEYS[11], KEYS[12]})
+                      return runIndexAlignDiscovery(KEYS[10], KEYS[9], runCount, target)
+                    end
+                    local ttl = tonumber(ARGV[5])
+                    if not ttl or ttl <= 0 then return {-9, 0} end
+                    local contentTtl = expiresAt + tonumber(ARGV[13]) - now
+                    if contentTtl > ttl then ttl = contentTtl end
+                    local runPttl = redis.call('PTTL', KEYS[4])
+                    if runPttl and runPttl > ttl then ttl = runPttl end
+                    local existingEvent = redis.call('HGET', KEYS[8], 'terminalEventId')
+                    local existingOutcome = redis.call('HGET', KEYS[8], 'terminalOutcome')
+                    local pointer = redis.call('HGET', KEYS[1], 'terminalAttempt')
+                    if existingEvent and existingEvent ~= '' then
+                      if pointer and pointer ~= '' and pointer ~= ARGV[7] then return {-4, 0} end
+                      if existingEvent == ARGV[10] and existingOutcome == ARGV[11]
+                         and tostring(redis.call('HGET', KEYS[8], 'runId')) == ARGV[7] then
+                        redis.call('HSET', KEYS[8], 'ttl', ttl)
+                        redis.call('PEXPIRE', KEYS[8], ttl)
+                        redis.call('HSET', KEYS[1], 'terminalAttempt', ARGV[7],
+                          'terminalAttemptEventId', ARGV[10], 'terminalAttemptOutcome', ARGV[11])
+                        if not alignAttempt(ttl) then return {-15, 0} end
+                        return {1, ttl}
+                      end
+                      return {-8, 0}
+                    end
+                    if pointer and pointer ~= '' then
+                      if pointer ~= ARGV[7] then return {-4, 0} end
+                      local pointerEvent = redis.call('HGET', KEYS[1], 'terminalAttemptEventId')
+                      local pointerOutcome = redis.call('HGET', KEYS[1], 'terminalAttemptOutcome')
+                      if pointerEvent ~= ARGV[10] or pointerOutcome ~= ARGV[11] then return {-8, 0} end
+                      redis.call('HSET', KEYS[8], 'runId', ARGV[7], 'runEpoch', ARGV[8],
+                        'claimFence', ARGV[9], 'claimOwnerToken', ARGV[14], 'runLeaseOwner', ARGV[15],
+                        'terminalEventId', ARGV[10], 'terminalOutcome', ARGV[11],
+                        'version', ARGV[12], 'createdAt', ARGV[4], 'ttl', ttl)
+                      redis.call('PEXPIRE', KEYS[8], ttl)
+                      redis.call('HSET', KEYS[1], 'terminalAttempt', ARGV[7],
+                        'terminalAttemptEventId', ARGV[10], 'terminalAttemptOutcome', ARGV[11])
+                      if not alignAttempt(ttl) then return {-15, 0} end
+                      return {2, ttl}
+                    end
+                    redis.call('HSET', KEYS[8], 'runId', ARGV[7], 'runEpoch', ARGV[8],
+                      'claimFence', ARGV[9], 'claimOwnerToken', ARGV[14], 'runLeaseOwner', ARGV[15],
+                      'terminalEventId', ARGV[10], 'terminalOutcome', ARGV[11],
+                      'version', ARGV[12], 'createdAt', ARGV[4], 'ttl', ttl)
+                    redis.call('PEXPIRE', KEYS[8], ttl)
+                    redis.call('HSET', KEYS[1], 'terminalAttempt', ARGV[7],
+                      'terminalAttemptEventId', ARGV[10], 'terminalAttemptOutcome', ARGV[11])
+                    if not alignAttempt(ttl) then return {-15, 0} end
+                    return {0, ttl}
+                    """, List.class);
 
-    private static final RedisScript<List> COMMIT_SCRIPT = new DefaultRedisScript<>("""
-            -- B6_TERMINAL_COMMIT
-            local SENTINEL_EMPTY_MESSAGES = '__TERMINAL_FACT_EMPTY_MESSAGES_SENTINEL_8f3a7c__'
-            local SENTINEL_EMPTY_PARTS = '__TERMINAL_FACT_EMPTY_PARTS_SENTINEL_8f3a7c__'
-            if string.find(ARGV[17], SENTINEL_EMPTY_MESSAGES, 1, true) ~= nil
-               or string.find(ARGV[17], SENTINEL_EMPTY_PARTS, 1, true) ~= nil then
-              return {-9}
-            end
-            local function textOfParts(parts)
-              local text = ''
-              if type(parts) == 'table' then
-                for _, part in ipairs(parts) do
-                  if part.kind == 'text' then text = text .. tostring(part.payload or '') end
-                end
-              end
-              return text
-            end
-            local function hasPart(parts, kind, partId, prefix)
-              if type(parts) ~= 'table' then return false end
-              for _, part in ipairs(parts) do
-                if part.kind == kind then
-                  local pid = tostring(part.partId or '')
-                  if pid == partId then return true end
-                  if prefix and pid == prefix .. partId then return true end
-                end
-              end
-              return false
-            end
-            local function toolCallMatches(parts, partId, rawPayload)
-              if type(parts) ~= 'table' or type(rawPayload) ~= 'string' then return false end
-              local sep = string.find(rawPayload, string.char(0), 1, true)
-              if not sep then return false end
-              for _, part in ipairs(parts) do
-                if part.kind == 'tool_call' and tostring(part.partId or '') == partId then
-                  return tostring(part.payload or '') == rawPayload
-                end
-              end
-              return false
-            end
-            local function sameValue(a, b)
-              if type(a) ~= type(b) then return false end
-              if type(a) ~= 'table' then return a == b end
-              for k, v in pairs(a) do
-                if b[k] == nil or not sameValue(v, b[k]) then return false end
-              end
-              for k, _ in pairs(b) do
-                if a[k] == nil then return false end
-              end
-              return true
-            end
-            local B1_TURN_PAGE = 64
-            local B1_MAX_TURNS = 10000
-            local EVENT_PAGE = 500
-            local EVENT_MAX_ENTRIES = 10000
-            local function collectB1Messages()
-              local out = {}
-              local total = tonumber(redis.call('ZCARD', KEYS[2])) or 0
-              if total > B1_MAX_TURNS then return nil end
-              if total == 0 then return out end
-              local base = string.sub(KEYS[1], 1, #KEYS[1] - 5)
-              local offset = 0
-              local scanned = 0
-              while offset < total do
-                local ids = redis.call('ZRANGE', KEYS[2], offset, offset + B1_TURN_PAGE - 1)
-                if not ids or #ids < 1 or #ids > B1_TURN_PAGE then return nil end
-                for _, turnId in ipairs(ids) do
-                  scanned = scanned + 1
-                  if scanned > B1_MAX_TURNS then return nil end
-                  local raw = redis.call('HGET', base .. ':turn:' .. tostring(turnId), 'fact')
-                  if not raw then return nil end
-                  local ok, turn = pcall(cjson.decode, raw)
-                  if not ok or type(turn) ~= 'table' or type(turn.messages) ~= 'table' then
-                    return nil
-                  end
-                  for _, message in ipairs(turn.messages) do
-                    local mid = tostring(message.messageId or '')
-                    if mid ~= '' then
-                      out[mid] = string.upper(tostring(message.role or ''))
+    private static final RedisScript<List> COMMIT_SCRIPT = new DefaultRedisScript<>(
+            RunStore.RUN_INDEX_HELPER_LUA + """
+                    -- B6_TERMINAL_COMMIT
+                    local SENTINEL_EMPTY_MESSAGES = '__TERMINAL_FACT_EMPTY_MESSAGES_SENTINEL_8f3a7c__'
+                    local SENTINEL_EMPTY_PARTS = '__TERMINAL_FACT_EMPTY_PARTS_SENTINEL_8f3a7c__'
+                    if string.find(ARGV[17], SENTINEL_EMPTY_MESSAGES, 1, true) ~= nil
+                       or string.find(ARGV[17], SENTINEL_EMPTY_PARTS, 1, true) ~= nil then
+                      return {-9}
                     end
-                  end
-                end
-                offset = offset + #ids
-              end
-              if scanned ~= total then return nil end
-              return out
-            end
-            local function collectRunEventMessages(runId, metaSeq)
-              local out = {}
-              local len = tonumber(redis.call('XLEN', KEYS[6])) or 0
-              if len == 0 then return out end
-              if len > EVENT_MAX_ENTRIES then return nil end
-              local first = redis.call('XRANGE', KEYS[6], '-', '+', 'COUNT', 1)
-              local last = redis.call('XREVRANGE', KEYS[6], '+', '-', 'COUNT', 1)
-              if not first or #first < 1 or not last or #last < 1 then return nil end
-              local function entrySeq(entry)
-                return tonumber(string.match(tostring(entry[1]), '^(%d+)')) or 0
-              end
-              local firstSeq = entrySeq(first[1])
-              local lastSeq = entrySeq(last[1])
-              if lastSeq ~= metaSeq or firstSeq <= 0 or firstSeq > metaSeq then return nil end
-              local trim = tonumber(redis.call('GET', KEYS[7]))
-              if not trim or trim <= 0 or trim ~= firstSeq then return nil end
-              if len ~= metaSeq - firstSeq + 1 then return nil end
-              local cursor = firstSeq
-              local scanned = 0
-              while cursor <= metaSeq do
-                local entries = redis.call('XRANGE', KEYS[6], tostring(cursor) .. '-0', '+',
-                  'COUNT', EVENT_PAGE)
-                if not entries or #entries < 1 then return nil end
-                if scanned + #entries > len then return nil end
-                for i = 1, #entries do
-                  local entry = entries[i]
-                  local seq = entrySeq(entry)
-                  if seq ~= cursor + i - 1 then return nil end
-                  local fields = entry[2]
-                  if type(fields) ~= 'table' then return nil end
-                  local evRun, mid = '', ''
-                  for j = 1, #fields, 2 do
-                    if fields[j] == 'runId' then evRun = tostring(fields[j + 1] or '') end
-                    if fields[j] == 'messageId' then mid = tostring(fields[j + 1] or '') end
-                  end
-                  if evRun == runId and mid ~= '' then out[mid] = true end
-                end
-                scanned = scanned + #entries
-                cursor = entrySeq(entries[#entries]) + 1
-              end
-              if scanned ~= len or cursor ~= metaSeq + 1 then return nil end
-              return out
-            end
-            local function expectedCreatedAtMs(value)
-              if type(value) ~= 'number' then return nil end
-              if value ~= value or value == math.huge or value == -math.huge then return nil end
-              if value <= 0 or value ~= math.floor(value) then return nil end
-              return tostring(value)
-            end
-            local function optionalString(value)
-              if value == nil or value == cjson.null then return '' end
-              return tostring(value)
-            end
-            local function consistentTerminalSnapshot(oldSnap, finalSnap, fact, settles, runId, pendingById,
-                                                       metaSeq)
-              local finalById = {}
-              if type(finalSnap.messages) == 'table' then
-                for _, message in ipairs(finalSnap.messages) do
-                  local mid = tostring(message.messageId or '')
-                  if mid == '' or finalById[mid] then return false end
-                  finalById[mid] = message
-                end
-              else
-                return false
-              end
-              local finalTurnIds = {}
-              if type(fact.messages) == 'table' then
-                for _, message in ipairs(fact.messages) do
-                  local mid = tostring(message.messageId or '')
-                  if mid ~= '' then finalTurnIds[mid] = true end
-                end
-              end
-              if type(oldSnap.messages) == 'table' then
-                for _, message in ipairs(oldSnap.messages) do
-                  local mid = tostring(message.messageId or '')
-                  if mid ~= '' then
-                    local finalMsg = finalById[mid]
-                    if not finalMsg then return false end
-                    if not finalTurnIds[mid] and not sameValue(message, finalMsg) then return false end
-                  end
-                end
-              end
-              local oldMessageIds = {}
-              if type(oldSnap.messages) == 'table' then
-                for _, message in ipairs(oldSnap.messages) do
-                  local mid = tostring(message.messageId or '')
-                  if mid ~= '' then oldMessageIds[mid] = true end
-                end
-              end
-              local b1Messages = nil
-              local b1Loaded = false
-              local eventMessages = nil
-              local eventLoaded = false
-              for mid, finalMsg in pairs(finalById) do
-                if not oldMessageIds[mid] and not finalTurnIds[mid] then
-                  if not b1Loaded then
-                    b1Messages = collectB1Messages()
-                    b1Loaded = true
-                    if b1Messages == nil then return -1 end
-                  end
-                  local b1Role = b1Messages[mid]
-                  if b1Role then
-                    if string.upper(tostring(finalMsg.role or '')) ~= b1Role then return false end
-                  else
-                    if not eventLoaded then
-                      eventMessages = collectRunEventMessages(runId, metaSeq)
-                      eventLoaded = true
-                      if eventMessages == nil then return -1 end
-                    end
-                    if not eventMessages[mid] then return false end
-                  end
-                end
-              end
-              if type(fact.messages) == 'table' then
-                for _, message in ipairs(fact.messages) do
-                  local mid = tostring(message.messageId or '')
-                  local view = mid ~= '' and finalById[mid] or nil
-                  if not view then return false end
-                  if string.upper(tostring(message.role or ''))
-                     ~= string.upper(tostring(view.role or '')) then
-                    return false
-                  end
-                  if textOfParts(message.parts) ~= textOfParts(view.parts) then return false end
-                  if type(message.parts) == 'table' then
-                    for _, part in ipairs(message.parts) do
-                      local kind = tostring(part.kind or '')
-                      local partId = tostring(part.partId or '')
-                      if kind == 'tool_call' then
-                        if not toolCallMatches(view.parts, partId, part.payload) then return false end
-                      elseif kind == 'tool_result' then
-                        if not hasPart(view.parts, 'tool_result', partId, 'tool_result:') then
-                          return false
-                        end
-                      elseif kind == 'artifact_ref' then
-                        if not hasPart(view.parts, 'artifact_ref', partId, nil)
-                           and not hasPart(view.parts, 'tool_result', partId, 'tool_result:') then
-                          return false
+                    local function textOfParts(parts)
+                      local text = ''
+                      if type(parts) == 'table' then
+                        for _, part in ipairs(parts) do
+                          if part.kind == 'text' then text = text .. tostring(part.payload or '') end
                         end
                       end
+                      return text
                     end
-                  end
-                end
-              end
-              local finalCards = {}
-              if type(finalSnap.pendingCards) == 'table' then
-                for _, card in ipairs(finalSnap.pendingCards) do
-                  local cardId = tostring(card.cardId or '')
-                  if cardId == '' or finalCards[cardId] then return false end
-                  finalCards[cardId] = card
-                end
-              else
-                return false
-              end
-              local settlementById = {}
-              if type(settles) == 'table' then
-                for _, settlement in ipairs(settles) do
-                  local cardId = tostring(settlement.cardId or '')
-                  if cardId ~= '' then settlementById[cardId] = settlement end
-                end
-              end
-              if type(oldSnap.pendingCards) == 'table' then
-                for _, card in ipairs(oldSnap.pendingCards) do
-                  local cardId = tostring(card.cardId or '')
-                  if cardId ~= '' then
-                    local finalCard = finalCards[cardId]
-                    if not finalCard then return false end
-                    local settlement = settlementById[cardId]
-                    if settlement then
-                      local status = tostring(settlement.status or '')
-                      local decision = settlement.decision
-                      if decision == nil or tostring(decision) == '' then decision = status end
-                      if tostring(finalCard.status or '') ~= status
-                         or tostring(finalCard.decision or '') ~= tostring(decision)
-                         or not sameValue(card.type, finalCard.type)
-                         or not sameValue(card.runId, finalCard.runId)
-                         or not sameValue(card.turnId, finalCard.turnId)
-                         or not sameValue(card.schemaVersion, finalCard.schemaVersion)
-                         or not sameValue(card.version, finalCard.version)
-                         or not sameValue(card.toolCallId, finalCard.toolCallId)
-                         or not sameValue(card.createdAtMs, finalCard.createdAtMs) then
-                        return false
+                    local function hasPart(parts, kind, partId)
+                      if type(parts) ~= 'table' then return false end
+                      for _, part in ipairs(parts) do
+                        if part.kind == kind then
+                          local pid = tostring(part.partId or '')
+                          if pid == partId then return true end
+                        end
                       end
-                    elseif not sameValue(card, finalCard) then
                       return false
                     end
-                  end
-                end
-              end
-              local oldCardIds = {}
-              if type(oldSnap.pendingCards) == 'table' then
-                for _, card in ipairs(oldSnap.pendingCards) do
-                  local cardId = tostring(card.cardId or '')
-                  if cardId ~= '' then oldCardIds[cardId] = true end
-                end
-              end
-              for cardId, finalCard in pairs(finalCards) do
-                if not oldCardIds[cardId] then
-                  local pending = pendingById and pendingById[cardId] or nil
-                  if not pending then return false end
-                  local settlement = settlementById[cardId]
-                  local expectedStatus = tostring(pending.status or '')
-                  local expectedDecision = optionalString(pending.decision)
-                  if settlement then
-                    expectedStatus = tostring(settlement.status or '')
-                    local decision = settlement.decision
-                    if decision == nil or tostring(decision) == '' then decision = expectedStatus end
-                    expectedDecision = tostring(decision)
-                  end
-                  if optionalString(finalCard.status) ~= expectedStatus
-                     or optionalString(finalCard.decision) ~= expectedDecision
-                     or optionalString(finalCard.type) ~= optionalString(pending.type)
-                     or optionalString(finalCard.runId) ~= optionalString(pending.runId)
-                     or optionalString(finalCard.turnId) ~= optionalString(pending.turnId)
-                     or optionalString(finalCard.schemaVersion) ~= optionalString(pending.schemaVersion)
-                     or optionalString(finalCard.version) ~= optionalString(pending.version)
-                     or optionalString(finalCard.toolCallId) ~= optionalString(pending.toolCallId) then
-                    return false
-                  end
-                  local expectedCreated = expectedCreatedAtMs(pending.createdAtMs)
-                  if not expectedCreated
-                     or optionalString(finalCard.createdAtMs) ~= expectedCreated then
-                    return false
-                  end
-                end
-              end
-              if type(settles) == 'table' then
-                for _, settlement in ipairs(settles) do
-                  local cardId = tostring(settlement.cardId or '')
-                  local card = finalCards[cardId]
-                  if not card then return false end
-                  local status = tostring(settlement.status or '')
-                  local decision = settlement.decision
-                  if decision == nil or tostring(decision) == '' then decision = status end
-                  if tostring(card.runId or '') ~= runId then return false end
-                  if tostring(card.status or '') ~= status then return false end
-                  if tostring(card.decision or '') ~= tostring(decision) then return false end
-                end
-              end
-              return true
-            end
-            if redis.call('EXISTS', KEYS[8]) == 1 then return {-1} end
-            if redis.call('HGET', KEYS[1], 'tenantId') ~= ARGV[1]
-               or redis.call('HGET', KEYS[1], 'userId') ~= ARGV[2] then
-              return {-2}
-            end
-            if redis.call('HGET', KEYS[1], 'schemaVersion') ~= '1' then return {-3} end
-            local now = tonumber(ARGV[3])
-            local runTtl = tonumber(ARGV[24])
-            if not runTtl or runTtl <= 0 then return {-9} end
-            local expiresAt = tonumber(redis.call('HGET', KEYS[1], 'expiresAt'))
-            if not expiresAt or now >= expiresAt then return {-11} end
-            local contentTtl = expiresAt + tonumber(ARGV[4]) - now
-            local metaTtl = expiresAt + tonumber(ARGV[5]) - now
-            if contentTtl <= 0 or metaTtl <= 0 then return {-11} end
-            local receiptEvent = redis.call('HGET', KEYS[15], 'terminalEventId')
-            if receiptEvent and receiptEvent ~= '' then
-              local receiptOutcome = redis.call('HGET', KEYS[15], 'terminalOutcome')
-              local receiptFp = redis.call('HGET', KEYS[15], 'fingerprint')
-              if receiptOutcome ~= ARGV[10] or receiptEvent ~= ARGV[11]
-                 or receiptFp ~= ARGV[22] then return {-8} end
-              if redis.call('HGET', KEYS[1], 'terminalAttempt') == ARGV[7] then
-                redis.call('HDEL', KEYS[1], 'terminalAttempt', 'terminalAttemptEventId', 'terminalAttemptOutcome')
-                redis.call('DEL', KEYS[14])
-              end
-              return {1, tonumber(redis.call('HGET', KEYS[15], 'eventSeq')) or 0,
-                tonumber(redis.call('HGET', KEYS[15], 'lowSeq')) or 0,
-                tonumber(redis.call('HGET', KEYS[15], 'version')) or 0,
-                tonumber(redis.call('HGET', KEYS[15], 'factEpoch')) or 0,
-                tonumber(redis.call('HGET', KEYS[15], 'factVersion')) or 0,
-                tonumber(redis.call('HGET', KEYS[15], 'turnSeq')) or 0}
-            end
-            if redis.call('HGET', KEYS[1], 'terminalAttempt') ~= ARGV[7] then return {-4} end
-            if redis.call('HGET', KEYS[14], 'runId') ~= ARGV[7]
-               or redis.call('HGET', KEYS[14], 'runEpoch') ~= ARGV[8]
-               or redis.call('HGET', KEYS[14], 'claimFence') ~= ARGV[9] then return {-8} end
-            local mOutcome = redis.call('HGET', KEYS[14], 'terminalOutcome')
-            local mEvent = redis.call('HGET', KEYS[14], 'terminalEventId')
-            if mOutcome ~= ARGV[10] or mEvent ~= ARGV[11] then return {-8} end
-            local claimVal = redis.call('GET', KEYS[9])
-            local claimFence = 0
-            if claimVal then claimFence = tonumber(string.match(claimVal, '^(%d+)|')) or 0 end
-            if tonumber(ARGV[9]) <= 0 or claimFence ~= tonumber(ARGV[9]) then return {-6} end
-            local fence = tonumber(redis.call('GET', KEYS[13])) or 0
-            if fence > tonumber(ARGV[8]) then return {-6} end
-            local lease = redis.call('GET', KEYS[12])
-            local leaseEpoch = 0
-            if lease then leaseEpoch = tonumber(string.match(lease, '^(%d+)|')) or 0 end
-            if leaseEpoch ~= tonumber(ARGV[8]) then return {-6} end
-            local runRaw = redis.call('GET', KEYS[10])
-            if not runRaw then return {-6} end
-            local okRun, run = pcall(cjson.decode, runRaw)
-            if not okRun or type(run) ~= 'table' then return {-6} end
-            if tostring(run.runId) ~= ARGV[7] or tostring(run.sessionId) ~= ARGV[6] then return {-6} end
-            local runStatus = tostring(run.status or '')
-            local runCancelled = (run.cancelled == true) or runStatus == 'CANCELLED'
-            local rs = redis.call('GET', KEYS[11])
-            if rs == 'DONE' or rs == 'FAILED' or rs == 'CANCELLED'
-               or runStatus == 'DONE' or runStatus == 'FAILED' or runStatus == 'CANCELLED' then
-              return {-8}
-            end
-            if runStatus ~= 'RUNNING' and runStatus ~= 'SUSPENDED' then return {-14} end
-            if runCancelled and ARGV[10] ~= 'CANCELLED' then return {-8} end
-            local metaVersion = tonumber(redis.call('HGET', KEYS[1], 'runVersion')) or 0
-            local metaActive = redis.call('HGET', KEYS[1], 'activeRunId') or ''
-            if metaVersion ~= tonumber(ARGV[12]) or metaActive ~= ARGV[7] then return {-7} end
-            local metaSeq = tonumber(redis.call('HGET', KEYS[1], 'eventSeq')) or 0
-            if tonumber(ARGV[15]) ~= metaSeq then return {-5} end
-            local snapshotRaw = redis.call('GET', KEYS[5])
-            if not snapshotRaw then return {-10} end
-            local okSnap, snap = pcall(cjson.decode, snapshotRaw)
-            if not okSnap or type(snap) ~= 'table' then return {-10} end
-            if tonumber(snap.coveredSeq) ~= metaSeq or tonumber(snap.version) ~= metaVersion
-               or (snap.activeRunId or '') ~= metaActive then return {-10} end
-            local streamLen = redis.call('XLEN', KEYS[6])
-            local low
-            if streamLen > 0 then
-              local last = redis.call('XREVRANGE', KEYS[6], '+', '-', 'COUNT', 1)
-              if not last or #last < 1 then return {-10} end
-              local lastSeq = tonumber(string.match(last[1][1], '^(%d+)')) or 0
-              if lastSeq ~= metaSeq then return {-10} end
-              local first = redis.call('XRANGE', KEYS[6], '-', '+', 'COUNT', 1)
-              if not first or #first < 1 then return {-10} end
-              local firstSeq = tonumber(string.match(first[1][1], '^(%d+)')) or 0
-              local trim = tonumber(redis.call('GET', KEYS[7]))
-              if not trim or trim <= 0 or trim ~= firstSeq then return {-10} end
-              low = trim
-            else
-              low = metaSeq + 1
-            end
-            local nextSeq = metaSeq + 1
-            local curFactEpoch = tonumber(redis.call('HGET', KEYS[1], 'epoch')) or 1
-            local curFactVersion = tonumber(redis.call('HGET', KEYS[1], 'version')) or 0
-            if tonumber(ARGV[13]) ~= curFactEpoch or tonumber(ARGV[14]) ~= curFactVersion then
-              return {-14}
-            end
-            local okTurn, fact = pcall(cjson.decode, ARGV[17])
-            if not okTurn or type(fact) ~= 'table' then return {-9} end
-            if tostring(fact.turnId or ARGV[16]) ~= ARGV[16] then return {-9} end
-            local calls = {}
-            local results = {}
-            local prevKind, prevId = nil, nil
-            if type(fact.messages) == 'table' then
-              for _, message in ipairs(fact.messages) do
-                if type(message.parts) == 'table' then
-                  for _, part in ipairs(message.parts) do
-                    local kind, partId = part.kind, part.partId
-                    if kind == 'tool_call' then
-                      if calls[partId] then return {-10} end
-                      local prior = redis.call('HGET', KEYS[1], 'tool:' .. partId)
-                      if prior and prior ~= ARGV[16] then return {-7} end
-                      calls[partId] = true
-                    elseif kind == 'tool_result' or kind == 'artifact_ref' then
-                      if results[partId] then return {-8} end
-                      if not calls[partId] then return {-9} end
-                      if prevKind ~= 'tool_call' or prevId ~= partId then return {-12} end
-                      results[partId] = true
+                    local function modelToolCallId(message)
+                      if type(message) ~= 'table' or type(message.metadata) ~= 'table' then return nil end
+                      local value = message.metadata.toolCallId
+                      if type(value) ~= 'string' or value == '' then return nil end
+                      return value
                     end
-                    prevKind, prevId = kind, partId
-                  end
-                end
-              end
-            end
-            if fact.status == 'DONE' or fact.status == 'FINAL' then
-              for partId in pairs(calls) do
-                if not results[partId] and not redis.call('HGET', KEYS[1], 'pendingTool:' .. partId) then
-                  return {-11}
-                end
-              end
-            end
-            local okSet, settles = pcall(cjson.decode, ARGV[18])
-            if not okSet or type(settles) ~= 'table' then return {-9} end
-            local closes = {}
-            for _, settlement in ipairs(settles) do
-              local cardId = settlement.cardId
-              if not cardId or cardId == '' then return {-9} end
-              local rawCard = redis.call('HGET', KEYS[4], cardId)
-              if not rawCard then return {-3} end
-              local okCard, card = pcall(cjson.decode, rawCard)
-              if not okCard or type(card) ~= 'table' then return {-9} end
-              if tostring(card.runId) ~= ARGV[7] then return {-3} end
-              local expectedVersion = tonumber(settlement.expectedVersion) or 0
-              local status = tostring(settlement.status or '')
-              if status ~= 'APPROVED' and status ~= 'REJECTED' and status ~= 'CANCELLED'
-                 and status ~= 'EXPIRED' then
-                return {-9}
-              end
-              if card.status ~= 'PENDING' then
-                if card.status ~= status or (tonumber(card.version) or 0) ~= expectedVersion then
-                  return {-6}
-                end
-                closes[cardId] = {card = card, status = status, exact = true}
-              else
-                if (tonumber(card.version) or 0) ~= expectedVersion then return {-5} end
-                closes[cardId] = {card = card, status = status,
-                  decision = settlement.decision or status, exact = false}
-              end
-            end
-            local pendingAll = redis.call('HGETALL', KEYS[4])
-            local pendingById = {}
-            for i = 1, #pendingAll, 2 do
-              local cardId, rawCard = pendingAll[i], pendingAll[i + 1]
-              local okCard, card = pcall(cjson.decode, rawCard)
-              if okCard and type(card) == 'table' then
-                pendingById[tostring(cardId)] = card
-                if tostring(card.runId) == ARGV[7]
-                   and card.status == 'PENDING' and not closes[cardId] then
-                  return {-7}
-                end
-              end
-            end
-            local replaced, count = string.gsub(ARGV[19], ARGV[20], tostring(nextSeq), 1)
-            if count ~= 1 then return {-9} end
-            local snapJson, count2 = string.gsub(replaced, ARGV[21], tostring(metaVersion), 1)
-            if count2 ~= 1 then return {-9} end
-            local okFinalSnap, finalSnap = pcall(cjson.decode, snapJson)
-            if not okFinalSnap or type(finalSnap) ~= 'table' then return {-9} end
-            local consistency = consistentTerminalSnapshot(snap, finalSnap, fact, settles, ARGV[7],
-              pendingById, metaSeq)
-            if consistency == -1 then return {-10} end
-            if not consistency then return {-9} end
-            local existingTurnSeq = redis.call('HGET', KEYS[3], 'turnSeq')
-            local metaTurnSeq = tonumber(redis.call('HGET', KEYS[1], 'turnSeq')) or 0
-            local turnSeq = existingTurnSeq and tonumber(existingTurnSeq) or (metaTurnSeq + 1)
-            local nextFactEpoch = curFactEpoch + 1
-            local nextFactVersion = curFactVersion + 1
-            fact.turnSeq = turnSeq
-            fact.epoch = nextFactEpoch
-            if type(fact.messages) == 'table' then
-              for i, message in ipairs(fact.messages) do
-                message.messageSeq = i
-                if type(message.parts) == 'table' then
-                  for j, part in ipairs(message.parts) do part.partSeq = j end
-                end
-              end
-            end
-            local emptyMessages = type(fact.messages) == 'table' and next(fact.messages) == nil
-            local emptyPartsMessages = {}
-            if type(fact.messages) == 'table' then
-              for _, message in ipairs(fact.messages) do
-                if type(message.parts) == 'table' and next(message.parts) == nil then
-                  message.parts = SENTINEL_EMPTY_PARTS
-                  emptyPartsMessages[#emptyPartsMessages + 1] = message
-                end
-              end
-            end
-            if emptyMessages then
-              fact.messages = SENTINEL_EMPTY_MESSAGES
-            end
-            local encodedFact = cjson.encode(fact)
-            if emptyMessages then
-              fact.messages = {}
-              local restored, count = string.gsub(encodedFact,
-                '"messages":"' .. SENTINEL_EMPTY_MESSAGES .. '"', '"messages":[]', 1)
-              if count ~= 1 then return {-9} end
-              encodedFact = restored
-            end
-            if #emptyPartsMessages > 0 then
-              local restored, count = string.gsub(encodedFact,
-                '"parts":"' .. SENTINEL_EMPTY_PARTS .. '"', '"parts":[]')
-              if count ~= #emptyPartsMessages then return {-9} end
-              encodedFact = restored
-              for _, message in ipairs(emptyPartsMessages) do message.parts = {} end
-            end
-            run.status = ARGV[10]
-            if ARGV[10] == 'CANCELLED' then run.cancelled = true end
-            run.updatedAtMs = now
-            local updatedRunJson = cjson.encode(run)
-            local runPttl = redis.call('PTTL', KEYS[10])
-            local runRecordTtl = runTtl
-            if runPttl and runPttl > runRecordTtl then runRecordTtl = runPttl end
-            local added = redis.call('XADD', KEYS[6], tostring(nextSeq) .. '-0',
-              'seq', tostring(nextSeq), 'eventId', ARGV[11], 'runId', ARGV[7],
-              'version', ARGV[12], 'kind', 'terminal', 'payload', ARGV[23],
-              'replay', '', 'messageId', '', 'partId', '', 'open', '', 'closed', '',
-              'fingerprint', ARGV[22])
-            if not added then return {-10} end
-            local streamPttl = redis.call('PTTL', KEYS[6])
-            if streamPttl == -1 then redis.call('PEXPIRE', KEYS[6], runTtl) end
-            redis.call('SET', KEYS[5], snapJson, 'PX', contentTtl)
-            redis.call('SET', KEYS[7], low, 'PX', contentTtl)
-            for cardId, entry in pairs(closes) do
-              local card = entry.card
-              if not entry.exact then
-                card.status = entry.status
-                card.decision = entry.decision
-                redis.call('HSET', KEYS[4], cardId, cjson.encode(card))
-                if card.toolCallId and card.toolCallId ~= '' then
-                  redis.call('HDEL', KEYS[1], 'pendingTool:' .. card.toolCallId)
-                end
-              end
-              if not redis.call('HGET', KEYS[1], 'cardClosedEpoch:' .. cardId) then
-                redis.call('HSET', KEYS[1], 'cardClosedEpoch:' .. cardId, nextFactEpoch)
-              end
-            end
-            if redis.call('EXISTS', KEYS[4]) == 1 then redis.call('PEXPIRE', KEYS[4], contentTtl) end
-            redis.call('HSET', KEYS[3], 'fact', encodedFact, 'turnSeq', turnSeq, 'epoch', nextFactEpoch)
-            redis.call('ZADD', KEYS[2], turnSeq, ARGV[16])
-            for partId in pairs(calls) do redis.call('HSET', KEYS[1], 'tool:' .. partId, ARGV[16]) end
-            if fact.clientRequestId and fact.clientRequestId ~= '' then
-              redis.call('HSET', KEYS[1], 'req:' .. fact.clientRequestId, ARGV[16])
-            end
-            if not existingTurnSeq then redis.call('HSET', KEYS[1], 'turnSeq', turnSeq) end
-            redis.call('HSET', KEYS[1], 'epoch', nextFactEpoch)
-            redis.call('HINCRBY', KEYS[1], 'version', 1)
-            redis.call('HSET', KEYS[1], 'eventSeq', nextSeq, 'activeRunId', '', 'runStatus', 'IDLE')
-            redis.call('PEXPIRE', KEYS[1], metaTtl)
-            redis.call('PEXPIRE', KEYS[2], metaTtl)
-            redis.call('PEXPIRE', KEYS[3], metaTtl)
-            redis.call('SET', KEYS[10], updatedRunJson, 'PX', runRecordTtl)
-            redis.call('SET', KEYS[11], ARGV[10], 'PX', runRecordTtl)
-            redis.call('HSET', KEYS[15], 'terminalOutcome', ARGV[10], 'terminalEventId', ARGV[11],
-              'eventSeq', nextSeq, 'coveredSeq', nextSeq, 'version', metaVersion, 'lowSeq', low,
-              'factEpoch', nextFactEpoch, 'factVersion', nextFactVersion, 'turnSeq', turnSeq,
-              'fingerprint', ARGV[22], 'runEpoch', ARGV[8], 'claimFence', ARGV[9],
-              'command', ARGV[25])
-            redis.call('PEXPIRE', KEYS[15], contentTtl)
-            redis.call('HDEL', KEYS[1], 'terminalAttempt', 'terminalAttemptEventId', 'terminalAttemptOutcome')
-            redis.call('DEL', KEYS[14])
-            return {0, nextSeq, low, metaVersion, nextFactEpoch, nextFactVersion, turnSeq}
-            """, List.class);
+                    local function toolCallMatches(parts, partId, expectedId)
+                      if type(parts) ~= 'table' or type(expectedId) ~= 'string' or expectedId == '' then
+                        return false
+                      end
+                      for _, part in ipairs(parts) do
+                        if part.kind == 'tool_call' and tostring(part.partId or '') == partId then
+                          if type(part.payload) ~= 'string' then return false end
+                          local ok, decoded = pcall(cjson.decode, part.payload)
+                          if not ok or type(decoded) ~= 'table' then return false end
+                          if type(decoded.toolCallId) ~= 'string' or decoded.toolCallId ~= expectedId then
+                            return false
+                          end
+                          return type(decoded.id) == 'string' and decoded.id == expectedId
+                        end
+                      end
+                      return false
+                    end
+                    local function sameValue(a, b)
+                      if type(a) ~= type(b) then return false end
+                      if type(a) ~= 'table' then return a == b end
+                      for k, v in pairs(a) do
+                        if b[k] == nil or not sameValue(v, b[k]) then return false end
+                      end
+                      for k, _ in pairs(b) do
+                        if a[k] == nil then return false end
+                      end
+                      return true
+                    end
+                    local B1_TURN_PAGE = 64
+                    local B1_MAX_TURNS = 10000
+                    local EVENT_PAGE = 500
+                    local EVENT_MAX_ENTRIES = 10000
+                    local function collectB1Messages()
+                      local out = {}
+                      local total = tonumber(redis.call('ZCARD', KEYS[2])) or 0
+                      if total > B1_MAX_TURNS then return nil end
+                      if total == 0 then return out end
+                      local base = string.sub(KEYS[1], 1, #KEYS[1] - 5)
+                      local offset = 0
+                      local scanned = 0
+                      while offset < total do
+                        local ids = redis.call('ZRANGE', KEYS[2], offset, offset + B1_TURN_PAGE - 1)
+                        if not ids or #ids < 1 or #ids > B1_TURN_PAGE then return nil end
+                        for _, turnId in ipairs(ids) do
+                          scanned = scanned + 1
+                          if scanned > B1_MAX_TURNS then return nil end
+                          local raw = redis.call('HGET', base .. ':turn:' .. tostring(turnId), 'fact')
+                          if not raw then return nil end
+                          local ok, turn = pcall(cjson.decode, raw)
+                          if not ok or type(turn) ~= 'table' or type(turn.messages) ~= 'table' then
+                            return nil
+                          end
+                          for _, message in ipairs(turn.messages) do
+                            local mid = tostring(message.messageId or '')
+                            if mid ~= '' then
+                              out[mid] = string.upper(tostring(message.role or ''))
+                            end
+                          end
+                        end
+                        offset = offset + #ids
+                      end
+                      if scanned ~= total then return nil end
+                      return out
+                    end
+                    local function collectRunEventMessages(runId, metaSeq)
+                      local out = {}
+                      local len = tonumber(redis.call('XLEN', KEYS[6])) or 0
+                      if len == 0 then return out end
+                      if len > EVENT_MAX_ENTRIES then return nil end
+                      local first = redis.call('XRANGE', KEYS[6], '-', '+', 'COUNT', 1)
+                      local last = redis.call('XREVRANGE', KEYS[6], '+', '-', 'COUNT', 1)
+                      if not first or #first < 1 or not last or #last < 1 then return nil end
+                      local function entrySeq(entry)
+                        return tonumber(string.match(tostring(entry[1]), '^(%d+)')) or 0
+                      end
+                      local firstSeq = entrySeq(first[1])
+                      local lastSeq = entrySeq(last[1])
+                      if lastSeq ~= metaSeq or firstSeq <= 0 or firstSeq > metaSeq then return nil end
+                      local trim = tonumber(redis.call('GET', KEYS[7]))
+                      if not trim or trim <= 0 or trim ~= firstSeq then return nil end
+                      if len ~= metaSeq - firstSeq + 1 then return nil end
+                      local cursor = firstSeq
+                      local scanned = 0
+                      while cursor <= metaSeq do
+                        local entries = redis.call('XRANGE', KEYS[6], tostring(cursor) .. '-0', '+',
+                          'COUNT', EVENT_PAGE)
+                        if not entries or #entries < 1 then return nil end
+                        if scanned + #entries > len then return nil end
+                        for i = 1, #entries do
+                          local entry = entries[i]
+                          local seq = entrySeq(entry)
+                          if seq ~= cursor + i - 1 then return nil end
+                          local fields = entry[2]
+                          if type(fields) ~= 'table' then return nil end
+                          local evRun, mid = '', ''
+                          for j = 1, #fields, 2 do
+                            if fields[j] == 'runId' then evRun = tostring(fields[j + 1] or '') end
+                            if fields[j] == 'messageId' then mid = tostring(fields[j + 1] or '') end
+                          end
+                          if evRun == runId and mid ~= '' then out[mid] = true end
+                        end
+                        scanned = scanned + #entries
+                        cursor = entrySeq(entries[#entries]) + 1
+                      end
+                      if scanned ~= len or cursor ~= metaSeq + 1 then return nil end
+                      return out
+                    end
+                    local function expectedCreatedAtMs(value)
+                      if type(value) ~= 'number' then return nil end
+                      if value ~= value or value == math.huge or value == -math.huge then return nil end
+                      if value <= 0 or value ~= math.floor(value) then return nil end
+                      return tostring(value)
+                    end
+                    local function optionalString(value)
+                      if value == nil or value == cjson.null then return '' end
+                      return tostring(value)
+                    end
+                    local function consistentTerminalSnapshot(oldSnap, finalSnap, fact, settles, runId, pendingById,
+                                                               metaSeq)
+                      local finalById = {}
+                      if type(finalSnap.messages) == 'table' then
+                        for _, message in ipairs(finalSnap.messages) do
+                          local mid = tostring(message.messageId or '')
+                          if mid == '' or finalById[mid] then return false end
+                          finalById[mid] = message
+                        end
+                      else
+                        return false
+                      end
+                      local finalTurnIds = {}
+                      if type(fact.messages) == 'table' then
+                        for _, message in ipairs(fact.messages) do
+                          local mid = tostring(message.messageId or '')
+                          if mid ~= '' then finalTurnIds[mid] = true end
+                        end
+                      end
+                      if type(oldSnap.messages) == 'table' then
+                        for _, message in ipairs(oldSnap.messages) do
+                          local mid = tostring(message.messageId or '')
+                          if mid ~= '' then
+                            local finalMsg = finalById[mid]
+                            if not finalMsg then return false end
+                            if not finalTurnIds[mid] and not sameValue(message, finalMsg) then return false end
+                          end
+                        end
+                      end
+                      local oldMessageIds = {}
+                      if type(oldSnap.messages) == 'table' then
+                        for _, message in ipairs(oldSnap.messages) do
+                          local mid = tostring(message.messageId or '')
+                          if mid ~= '' then oldMessageIds[mid] = true end
+                        end
+                      end
+                      local b1Messages = nil
+                      local b1Loaded = false
+                      local eventMessages = nil
+                      local eventLoaded = false
+                      for mid, finalMsg in pairs(finalById) do
+                        if not oldMessageIds[mid] and not finalTurnIds[mid] then
+                          if not b1Loaded then
+                            b1Messages = collectB1Messages()
+                            b1Loaded = true
+                            if b1Messages == nil then return -1 end
+                          end
+                          local b1Role = b1Messages[mid]
+                          if b1Role then
+                            if string.upper(tostring(finalMsg.role or '')) ~= b1Role then return false end
+                          else
+                            if not eventLoaded then
+                              eventMessages = collectRunEventMessages(runId, metaSeq)
+                              eventLoaded = true
+                              if eventMessages == nil then return -1 end
+                            end
+                            if not eventMessages[mid] then return false end
+                          end
+                        end
+                      end
+                      if type(fact.messages) == 'table' then
+                        for _, message in ipairs(fact.messages) do
+                          local mid = tostring(message.messageId or '')
+                          local view = mid ~= '' and finalById[mid] or nil
+                          if not view then return false end
+                          if string.upper(tostring(message.role or ''))
+                             ~= string.upper(tostring(view.role or '')) then
+                            return false
+                          end
+                          if textOfParts(message.parts) ~= textOfParts(view.parts) then return false end
+                          if type(message.parts) == 'table' then
+                            for _, part in ipairs(message.parts) do
+                              local kind = tostring(part.kind or '')
+                              local partId = tostring(part.partId or '')
+                              if kind == 'tool_call' then
+                                if not toolCallMatches(view.parts, partId, modelToolCallId(message)) then
+                                  return false
+                                end
+                              elseif kind == 'tool_result' then
+                                if not hasPart(view.parts, 'tool_result', partId) then
+                                  return false
+                                end
+                              elseif kind == 'artifact_ref' then
+                                if not hasPart(view.parts, 'artifact_ref', partId)
+                                   and not hasPart(view.parts, 'tool_result', partId) then
+                                  return false
+                                end
+                              end
+                            end
+                          end
+                        end
+                      end
+                      local finalCards = {}
+                      if type(finalSnap.pendingCards) == 'table' then
+                        for _, card in ipairs(finalSnap.pendingCards) do
+                          local cardId = tostring(card.cardId or '')
+                          if cardId == '' or finalCards[cardId] then return false end
+                          finalCards[cardId] = card
+                        end
+                      else
+                        return false
+                      end
+                      local settlementById = {}
+                      if type(settles) == 'table' then
+                        for _, settlement in ipairs(settles) do
+                          local cardId = tostring(settlement.cardId or '')
+                          if cardId ~= '' then settlementById[cardId] = settlement end
+                        end
+                      end
+                      if type(oldSnap.pendingCards) == 'table' then
+                        for _, card in ipairs(oldSnap.pendingCards) do
+                          local cardId = tostring(card.cardId or '')
+                          if cardId ~= '' then
+                            local finalCard = finalCards[cardId]
+                            if not finalCard then return false end
+                            local settlement = settlementById[cardId]
+                            if settlement then
+                              local status = tostring(settlement.status or '')
+                              local decision = settlement.decision
+                              if decision == nil or tostring(decision) == '' then decision = status end
+                              if tostring(finalCard.status or '') ~= status
+                                 or tostring(finalCard.decision or '') ~= tostring(decision)
+                                 or not sameValue(card.type, finalCard.type)
+                                 or not sameValue(card.runId, finalCard.runId)
+                                 or not sameValue(card.turnId, finalCard.turnId)
+                                 or not sameValue(card.schemaVersion, finalCard.schemaVersion)
+                                 or not sameValue(card.version, finalCard.version)
+                                 or not sameValue(card.toolCallId, finalCard.toolCallId)
+                                 or not sameValue(card.createdAtMs, finalCard.createdAtMs) then
+                                return false
+                              end
+                            elseif not sameValue(card, finalCard) then
+                              return false
+                            end
+                          end
+                        end
+                      end
+                      local oldCardIds = {}
+                      if type(oldSnap.pendingCards) == 'table' then
+                        for _, card in ipairs(oldSnap.pendingCards) do
+                          local cardId = tostring(card.cardId or '')
+                          if cardId ~= '' then oldCardIds[cardId] = true end
+                        end
+                      end
+                      for cardId, finalCard in pairs(finalCards) do
+                        if not oldCardIds[cardId] then
+                          local pending = pendingById and pendingById[cardId] or nil
+                          if not pending then return false end
+                          local settlement = settlementById[cardId]
+                          local expectedStatus = tostring(pending.status or '')
+                          local expectedDecision = optionalString(pending.decision)
+                          if settlement then
+                            expectedStatus = tostring(settlement.status or '')
+                            local decision = settlement.decision
+                            if decision == nil or tostring(decision) == '' then decision = expectedStatus end
+                            expectedDecision = tostring(decision)
+                          end
+                          if optionalString(finalCard.status) ~= expectedStatus
+                             or optionalString(finalCard.decision) ~= expectedDecision
+                             or optionalString(finalCard.type) ~= optionalString(pending.type)
+                             or optionalString(finalCard.runId) ~= optionalString(pending.runId)
+                             or optionalString(finalCard.turnId) ~= optionalString(pending.turnId)
+                             or optionalString(finalCard.schemaVersion) ~= optionalString(pending.schemaVersion)
+                             or optionalString(finalCard.version) ~= optionalString(pending.version)
+                             or optionalString(finalCard.toolCallId) ~= optionalString(pending.toolCallId) then
+                            return false
+                          end
+                          local expectedCreated = expectedCreatedAtMs(pending.createdAtMs)
+                          if not expectedCreated
+                             or optionalString(finalCard.createdAtMs) ~= expectedCreated then
+                            return false
+                          end
+                        end
+                      end
+                      if type(settles) == 'table' then
+                        for _, settlement in ipairs(settles) do
+                          local cardId = tostring(settlement.cardId or '')
+                          local card = finalCards[cardId]
+                          if not card then return false end
+                          local status = tostring(settlement.status or '')
+                          local decision = settlement.decision
+                          if decision == nil or tostring(decision) == '' then decision = status end
+                          if tostring(card.runId or '') ~= runId then return false end
+                          if tostring(card.status or '') ~= status then return false end
+                          if tostring(card.decision or '') ~= tostring(decision) then return false end
+                        end
+                      end
+                      return true
+                    end
+                    if redis.call('EXISTS', KEYS[8]) == 1 then return {-1} end
+                    if redis.call('HGET', KEYS[1], 'tenantId') ~= ARGV[1]
+                       or redis.call('HGET', KEYS[1], 'userId') ~= ARGV[2] then
+                      return {-2}
+                    end
+                    if redis.call('HGET', KEYS[1], 'schemaVersion') ~= '1' then return {-3} end
+                    local now = tonumber(ARGV[3])
+                    local runTtl = tonumber(ARGV[24])
+                    if not runTtl or runTtl <= 0 then return {-9} end
+                    local expiresAt = tonumber(redis.call('HGET', KEYS[1], 'expiresAt'))
+                    if not expiresAt or now >= expiresAt then return {-11} end
+                    local contentTtl = expiresAt + tonumber(ARGV[4]) - now
+                    local metaTtl = expiresAt + tonumber(ARGV[5]) - now
+                    if contentTtl <= 0 or metaTtl <= 0 then return {-11} end
+                    local runCount, countErr = runIndexValidate(KEYS[17], KEYS[16], true, ARGV[7])
+                    if not runCount then return {-15} end
+                    local receiptEvent = redis.call('HGET', KEYS[15], 'terminalEventId')
+                    if receiptEvent and receiptEvent ~= '' then
+                      local receiptOutcome = redis.call('HGET', KEYS[15], 'terminalOutcome')
+                      local receiptFp = redis.call('HGET', KEYS[15], 'fingerprint')
+                      if receiptOutcome ~= ARGV[10] or receiptEvent ~= ARGV[11]
+                         or receiptFp ~= ARGV[22] then return {-8} end
+                      if redis.call('HGET', KEYS[1], 'terminalAttempt') == ARGV[7] then
+                        redis.call('HDEL', KEYS[1], 'terminalAttempt', 'terminalAttemptEventId', 'terminalAttemptOutcome')
+                        redis.call('DEL', KEYS[14])
+                      end
+                      local receiptTerminalAt = tonumber(redis.call('HGET', KEYS[15], 'terminalAt')) or tonumber(ARGV[3])
+                      redis.call('ZADD', KEYS[16], 'XX', receiptTerminalAt, ARGV[7])
+                      local replayTarget = runIndexMaxTtl(1,
+                        {KEYS[10], KEYS[11], KEYS[15], KEYS[18]})
+                      if not runIndexAlignDiscovery(KEYS[17], KEYS[16], runCount, replayTarget) then return {-15} end
+                      return {1, tonumber(redis.call('HGET', KEYS[15], 'eventSeq')) or 0,
+                        tonumber(redis.call('HGET', KEYS[15], 'lowSeq')) or 0,
+                        tonumber(redis.call('HGET', KEYS[15], 'version')) or 0,
+                        tonumber(redis.call('HGET', KEYS[15], 'factEpoch')) or 0,
+                        tonumber(redis.call('HGET', KEYS[15], 'factVersion')) or 0,
+                        tonumber(redis.call('HGET', KEYS[15], 'turnSeq')) or 0}
+                    end
+                    if redis.call('HGET', KEYS[1], 'terminalAttempt') ~= ARGV[7] then return {-4} end
+                    if redis.call('HGET', KEYS[14], 'runId') ~= ARGV[7]
+                       or redis.call('HGET', KEYS[14], 'runEpoch') ~= ARGV[8]
+                       or redis.call('HGET', KEYS[14], 'claimFence') ~= ARGV[9]
+                       or redis.call('HGET', KEYS[14], 'claimOwnerToken') ~= ARGV[26]
+                       or redis.call('HGET', KEYS[14], 'runLeaseOwner') ~= ARGV[27] then return {-8} end
+                    local mOutcome = redis.call('HGET', KEYS[14], 'terminalOutcome')
+                    local mEvent = redis.call('HGET', KEYS[14], 'terminalEventId')
+                    if mOutcome ~= ARGV[10] or mEvent ~= ARGV[11] then return {-8} end
+                    local claimVal = redis.call('GET', KEYS[9])
+                    if ARGV[26] == '' or not claimVal or claimVal ~= ARGV[9] .. '|' .. ARGV[26] then
+                      return {-6}
+                    end
+                    local fence = tonumber(redis.call('GET', KEYS[13])) or 0
+                    if fence > tonumber(ARGV[8]) then return {-6} end
+                    local lease = redis.call('GET', KEYS[12])
+                    if ARGV[27] == '' or not lease or lease ~= ARGV[8] .. '|' .. ARGV[27] then return {-6} end
+                    local runRaw = redis.call('GET', KEYS[10])
+                    if not runRaw then return {-6} end
+                    local okRun, run = pcall(cjson.decode, runRaw)
+                    if not okRun or type(run) ~= 'table' then return {-6} end
+                    if tostring(run.runId) ~= ARGV[7] or tostring(run.sessionId) ~= ARGV[6] then return {-6} end
+                    local runStatus = tostring(run.status or '')
+                    local runCancelled = (run.cancelled == true) or runStatus == 'CANCELLED'
+                    local rs = redis.call('GET', KEYS[11])
+                    if rs == 'DONE' or rs == 'FAILED' or rs == 'CANCELLED' or rs == 'EXPIRED'
+                       or runStatus == 'DONE' or runStatus == 'FAILED' or runStatus == 'CANCELLED'
+                       or runStatus == 'EXPIRED' then
+                      return {-8}
+                    end
+                    if runStatus ~= 'RUNNING' and runStatus ~= 'SUSPENDED' then return {-14} end
+                    if runCancelled and ARGV[10] ~= 'CANCELLED' then return {-8} end
+                    local metaVersion = tonumber(redis.call('HGET', KEYS[1], 'runVersion')) or 0
+                    local metaActive = redis.call('HGET', KEYS[1], 'activeRunId') or ''
+                    if metaVersion ~= tonumber(ARGV[12]) or metaActive ~= ARGV[7] then return {-7} end
+                    local metaSeq = tonumber(redis.call('HGET', KEYS[1], 'eventSeq')) or 0
+                    if tonumber(ARGV[15]) ~= metaSeq then return {-5} end
+                    local snapshotRaw = redis.call('GET', KEYS[5])
+                    if not snapshotRaw then return {-10} end
+                    local okSnap, snap = pcall(cjson.decode, snapshotRaw)
+                    if not okSnap or type(snap) ~= 'table' then return {-10} end
+                    if tonumber(snap.coveredSeq) ~= metaSeq or tonumber(snap.version) ~= metaVersion
+                       or (snap.activeRunId or '') ~= metaActive then return {-10} end
+                    local streamLen = redis.call('XLEN', KEYS[6])
+                    local low
+                    if streamLen > 0 then
+                      local last = redis.call('XREVRANGE', KEYS[6], '+', '-', 'COUNT', 1)
+                      if not last or #last < 1 then return {-10} end
+                      local lastSeq = tonumber(string.match(last[1][1], '^(%d+)')) or 0
+                      if lastSeq ~= metaSeq then return {-10} end
+                      local first = redis.call('XRANGE', KEYS[6], '-', '+', 'COUNT', 1)
+                      if not first or #first < 1 then return {-10} end
+                      local firstSeq = tonumber(string.match(first[1][1], '^(%d+)')) or 0
+                      local trim = tonumber(redis.call('GET', KEYS[7]))
+                      if not trim or trim <= 0 or trim ~= firstSeq then return {-10} end
+                      low = trim
+                    else
+                      low = metaSeq + 1
+                    end
+                    local nextSeq = metaSeq + 1
+                    local curFactEpoch = tonumber(redis.call('HGET', KEYS[1], 'epoch')) or 1
+                    local curFactVersion = tonumber(redis.call('HGET', KEYS[1], 'version')) or 0
+                    if tonumber(ARGV[13]) ~= curFactEpoch or tonumber(ARGV[14]) ~= curFactVersion then
+                      return {-14}
+                    end
+                    local okTurn, fact = pcall(cjson.decode, ARGV[17])
+                    if not okTurn or type(fact) ~= 'table' then return {-9} end
+                    if tostring(fact.turnId or ARGV[16]) ~= ARGV[16] then return {-9} end
+                    local calls = {}
+                    local results = {}
+                    local prevKind, prevId = nil, nil
+                    if type(fact.messages) == 'table' then
+                      for _, message in ipairs(fact.messages) do
+                        if type(message.parts) == 'table' then
+                          for _, part in ipairs(message.parts) do
+                            local kind, partId = part.kind, part.partId
+                            if kind == 'tool_call' then
+                              if calls[partId] then return {-10} end
+                              local prior = redis.call('HGET', KEYS[1], 'tool:' .. partId)
+                              if prior and prior ~= ARGV[16] then return {-7} end
+                              calls[partId] = true
+                            elseif kind == 'tool_result' or kind == 'artifact_ref' then
+                              if results[partId] then return {-8} end
+                              if not calls[partId] then return {-9} end
+                              if prevKind ~= 'tool_call' or prevId ~= partId then return {-12} end
+                              results[partId] = true
+                            end
+                            prevKind, prevId = kind, partId
+                          end
+                        end
+                      end
+                    end
+                    if fact.status == 'DONE' or fact.status == 'FINAL' then
+                      for partId in pairs(calls) do
+                        if not results[partId] and not redis.call('HGET', KEYS[1], 'pendingTool:' .. partId) then
+                          return {-11}
+                        end
+                      end
+                    end
+                    local okSet, settles = pcall(cjson.decode, ARGV[18])
+                    if not okSet or type(settles) ~= 'table' then return {-9} end
+                    local closes = {}
+                    for _, settlement in ipairs(settles) do
+                      local cardId = settlement.cardId
+                      if not cardId or cardId == '' then return {-9} end
+                      local rawCard = redis.call('HGET', KEYS[4], cardId)
+                      if not rawCard then return {-3} end
+                      local okCard, card = pcall(cjson.decode, rawCard)
+                      if not okCard or type(card) ~= 'table' then return {-9} end
+                      if tostring(card.runId) ~= ARGV[7] then return {-3} end
+                      local expectedVersion = tonumber(settlement.expectedVersion) or 0
+                      local status = tostring(settlement.status or '')
+                      if status ~= 'APPROVED' and status ~= 'REJECTED' and status ~= 'CANCELLED'
+                         and status ~= 'EXPIRED' then
+                        return {-9}
+                      end
+                      if card.status ~= 'PENDING' then
+                        if card.status ~= status or (tonumber(card.version) or 0) ~= expectedVersion then
+                          return {-6}
+                        end
+                        closes[cardId] = {card = card, status = status, exact = true}
+                      else
+                        if (tonumber(card.version) or 0) ~= expectedVersion then return {-5} end
+                        closes[cardId] = {card = card, status = status,
+                          decision = settlement.decision or status, exact = false}
+                      end
+                    end
+                    local pendingAll = redis.call('HGETALL', KEYS[4])
+                    local pendingById = {}
+                    for i = 1, #pendingAll, 2 do
+                      local cardId, rawCard = pendingAll[i], pendingAll[i + 1]
+                      local okCard, card = pcall(cjson.decode, rawCard)
+                      if okCard and type(card) == 'table' then
+                        pendingById[tostring(cardId)] = card
+                        if tostring(card.runId) == ARGV[7]
+                           and card.status == 'PENDING' and not closes[cardId] then
+                          return {-7}
+                        end
+                      end
+                    end
+                    local replaced, count = string.gsub(ARGV[19], ARGV[20], tostring(nextSeq), 1)
+                    if count ~= 1 then return {-9} end
+                    local snapJson, count2 = string.gsub(replaced, ARGV[21], tostring(metaVersion), 1)
+                    if count2 ~= 1 then return {-9} end
+                    local okFinalSnap, finalSnap = pcall(cjson.decode, snapJson)
+                    if not okFinalSnap or type(finalSnap) ~= 'table' then return {-9} end
+                    local consistency = consistentTerminalSnapshot(snap, finalSnap, fact, settles, ARGV[7],
+                      pendingById, metaSeq)
+                    if consistency == -1 then return {-10} end
+                    if not consistency then return {-9} end
+                    local existingTurnSeq = redis.call('HGET', KEYS[3], 'turnSeq')
+                    local metaTurnSeq = tonumber(redis.call('HGET', KEYS[1], 'turnSeq')) or 0
+                    local turnSeq = existingTurnSeq and tonumber(existingTurnSeq) or (metaTurnSeq + 1)
+                    local nextFactEpoch = curFactEpoch + 1
+                    local nextFactVersion = curFactVersion + 1
+                    fact.turnSeq = turnSeq
+                    fact.epoch = nextFactEpoch
+                    if type(fact.messages) == 'table' then
+                      for i, message in ipairs(fact.messages) do
+                        message.messageSeq = i
+                        if type(message.parts) == 'table' then
+                          for j, part in ipairs(message.parts) do part.partSeq = j end
+                        end
+                      end
+                    end
+                    local emptyMessages = type(fact.messages) == 'table' and next(fact.messages) == nil
+                    local emptyPartsMessages = {}
+                    if type(fact.messages) == 'table' then
+                      for _, message in ipairs(fact.messages) do
+                        if type(message.parts) == 'table' and next(message.parts) == nil then
+                          message.parts = SENTINEL_EMPTY_PARTS
+                          emptyPartsMessages[#emptyPartsMessages + 1] = message
+                        end
+                      end
+                    end
+                    if emptyMessages then
+                      fact.messages = SENTINEL_EMPTY_MESSAGES
+                    end
+                    local encodedFact = cjson.encode(fact)
+                    if emptyMessages then
+                      fact.messages = {}
+                      local restored, count = string.gsub(encodedFact,
+                        '"messages":"' .. SENTINEL_EMPTY_MESSAGES .. '"', '"messages":[]', 1)
+                      if count ~= 1 then return {-9} end
+                      encodedFact = restored
+                    end
+                    if #emptyPartsMessages > 0 then
+                      local restored, count = string.gsub(encodedFact,
+                        '"parts":"' .. SENTINEL_EMPTY_PARTS .. '"', '"parts":[]')
+                      if count ~= #emptyPartsMessages then return {-9} end
+                      encodedFact = restored
+                      for _, message in ipairs(emptyPartsMessages) do message.parts = {} end
+                    end
+                    run.status = ARGV[10]
+                    if ARGV[10] == 'CANCELLED' then run.cancelled = true end
+                    run.updatedAtMs = now
+                    local updatedRunJson = cjson.encode(run)
+                    local runRecordTtl = runTtl
+                    local added = redis.call('XADD', KEYS[6], tostring(nextSeq) .. '-0',
+                      'seq', tostring(nextSeq), 'eventId', ARGV[11], 'runId', ARGV[7],
+                      'version', ARGV[12], 'kind', 'terminal', 'payload', ARGV[23],
+                      'replay', '', 'messageId', '', 'partId', '', 'open', '', 'closed', '',
+                      'fingerprint', ARGV[22])
+                    if not added then return {-10} end
+                    local streamPttl = redis.call('PTTL', KEYS[6])
+                    if streamPttl == -1 then redis.call('PEXPIRE', KEYS[6], runTtl) end
+                    redis.call('SET', KEYS[5], snapJson, 'PX', contentTtl)
+                    redis.call('SET', KEYS[7], low, 'PX', contentTtl)
+                    for cardId, entry in pairs(closes) do
+                      local card = entry.card
+                      if not entry.exact then
+                        card.status = entry.status
+                        card.decision = entry.decision
+                        redis.call('HSET', KEYS[4], cardId, cjson.encode(card))
+                        if card.toolCallId and card.toolCallId ~= '' then
+                          redis.call('HDEL', KEYS[1], 'pendingTool:' .. card.toolCallId)
+                        end
+                      end
+                      if not redis.call('HGET', KEYS[1], 'cardClosedEpoch:' .. cardId) then
+                        redis.call('HSET', KEYS[1], 'cardClosedEpoch:' .. cardId, nextFactEpoch)
+                      end
+                    end
+                    if redis.call('EXISTS', KEYS[4]) == 1 then redis.call('PEXPIRE', KEYS[4], contentTtl) end
+                    redis.call('HSET', KEYS[3], 'fact', encodedFact, 'turnSeq', turnSeq, 'epoch', nextFactEpoch)
+                    redis.call('ZADD', KEYS[2], turnSeq, ARGV[16])
+                    for partId in pairs(calls) do redis.call('HSET', KEYS[1], 'tool:' .. partId, ARGV[16]) end
+                    if fact.clientRequestId and fact.clientRequestId ~= '' then
+                      redis.call('HSET', KEYS[1], 'req:' .. fact.clientRequestId, ARGV[16])
+                    end
+                    if not existingTurnSeq then redis.call('HSET', KEYS[1], 'turnSeq', turnSeq) end
+                    redis.call('HSET', KEYS[1], 'epoch', nextFactEpoch)
+                    redis.call('HINCRBY', KEYS[1], 'version', 1)
+                    redis.call('HSET', KEYS[1], 'eventSeq', nextSeq, 'activeRunId', '', 'runStatus', 'IDLE')
+                    redis.call('PEXPIRE', KEYS[1], metaTtl)
+                    redis.call('PEXPIRE', KEYS[2], metaTtl)
+                    redis.call('PEXPIRE', KEYS[3], metaTtl)
+                    redis.call('SET', KEYS[10], updatedRunJson, 'PX', runRecordTtl)
+                    redis.call('SET', KEYS[11], ARGV[10], 'PX', runRecordTtl)
+                    redis.call('HSET', KEYS[15], 'terminalOutcome', ARGV[10], 'terminalEventId', ARGV[11],
+                      'eventSeq', nextSeq, 'coveredSeq', nextSeq, 'version', metaVersion, 'lowSeq', low,
+                      'factEpoch', nextFactEpoch, 'factVersion', nextFactVersion, 'turnSeq', turnSeq,
+                      'fingerprint', ARGV[22], 'runEpoch', ARGV[8], 'claimFence', ARGV[9],
+                      'command', ARGV[25], 'terminalAt', ARGV[3])
+                    redis.call('PEXPIRE', KEYS[15], contentTtl)
+                    redis.call('HDEL', KEYS[1], 'terminalAttempt', 'terminalAttemptEventId', 'terminalAttemptOutcome')
+                    redis.call('DEL', KEYS[14])
+                    redis.call('ZADD', KEYS[16], 'XX', tonumber(ARGV[3]), ARGV[7])
+                    local discoveryTarget = runIndexMaxTtl(contentTtl,
+                      {KEYS[10], KEYS[11], KEYS[15], KEYS[18]})
+                    if discoveryTarget < runTtl then discoveryTarget = runTtl end
+                    if not runIndexAlignDiscovery(KEYS[17], KEYS[16], runCount, discoveryTarget) then return {-15} end
+                    return {0, nextSeq, low, metaVersion, nextFactEpoch, nextFactVersion, turnSeq}
+                    """, List.class);
 
     private static final RedisScript<List> RECEIPT_SCRIPT = new DefaultRedisScript<>("""
             -- B6_TERMINAL_RECEIPT
@@ -774,8 +809,10 @@ public class TerminalCommit {
      * 终态提交前先持久化同槽 FINALIZING 标记；返回实际标记 TTL（毫秒）。
      */
     public long beginFinalizing(String conversationId, String runId, long runEpoch, long claimFence,
-                                String terminalEventId, String terminalOutcome, long version) {
-        validateAttempt(conversationId, runId, runEpoch, claimFence, terminalEventId, terminalOutcome, version);
+                                String claimOwnerToken, String runLeaseOwner, String terminalEventId,
+                                String terminalOutcome, long version) {
+        validateAttempt(conversationId, runId, runEpoch, claimFence, claimOwnerToken, runLeaseOwner,
+                terminalEventId, terminalOutcome, version);
         TenantUser owner = RequestContextUtils.require();
         long now = this.clock.millis();
         List<?> raw = this.redis.execute(ATTEMPT_SCRIPT,
@@ -786,12 +823,17 @@ public class TerminalCommit {
                         RedisConversationEventStore.runStateKey(conversationId, runId),
                         RedisConversationEventStore.leaseKey(conversationId, runId),
                         RedisConversationEventStore.fenceKey(conversationId, runId),
-                        RedisConversationEventStore.terminalAttemptKey(conversationId, runId)),
+                        RedisConversationEventStore.terminalAttemptKey(conversationId, runId),
+                        ConversationFactStore.runsKey(conversationId),
+                        ConversationFactStore.runCountKey(conversationId),
+                        RedisConversationEventStore.ackKey(conversationId, runId),
+                        RedisConversationEventStore.terminalReceiptKey(conversationId, runId)),
                 String.valueOf(owner.tenantId()), String.valueOf(owner.userId()),
                 String.valueOf(now), String.valueOf(now), String.valueOf(MIN_ATTEMPT_TTL_MS),
                 conversationId, runId, String.valueOf(runEpoch), String.valueOf(claimFence),
                 terminalEventId, terminalOutcome, String.valueOf(version),
-                String.valueOf(RedisConversationEventStore.CONTENT_GRACE_MS));
+                String.valueOf(RedisConversationEventStore.CONTENT_GRACE_MS),
+                claimOwnerToken, runLeaseOwner);
         if (CollectionUtils.isEmpty(raw) || raw.size() < 2) {
             throw new AiStateUnavailableException("terminal attempt returned no result");
         }
@@ -826,7 +868,8 @@ public class TerminalCommit {
                 String.valueOf(command.baseCoveredSeq()), command.finalTurn().turnId(), finalTurnJson,
                 settlementsJson, template, String.valueOf(RedisConversationEventStore.COVERED_SENTINEL),
                 String.valueOf(RedisConversationEventStore.VERSION_SENTINEL), fingerprint,
-                terminalPayloadJson, String.valueOf(RUN_RECORD_TTL_MS), commandJson);
+                terminalPayloadJson, String.valueOf(RUN_RECORD_TTL_MS), commandJson,
+                command.claimOwnerToken(), command.runLeaseOwner());
         return parseCommitResult(command, raw);
     }
 
@@ -922,7 +965,10 @@ public class TerminalCommit {
                 RedisConversationEventStore.leaseKey(cid, runId),
                 RedisConversationEventStore.fenceKey(cid, runId),
                 RedisConversationEventStore.terminalAttemptKey(cid, runId),
-                RedisConversationEventStore.terminalReceiptKey(cid, runId));
+                RedisConversationEventStore.terminalReceiptKey(cid, runId),
+                ConversationFactStore.runsKey(cid),
+                ConversationFactStore.runCountKey(cid),
+                RedisConversationEventStore.ackKey(cid, runId));
     }
 
     private TerminalCommitResult parseCommitResult(TerminalCommitCommand command, List<?> raw) {
@@ -999,9 +1045,11 @@ public class TerminalCommit {
 
     private void validateCommandIdentity(TerminalCommitCommand command) {
         if (StringUtils.isBlank(command.conversationId()) || StringUtils.isBlank(command.runId())
+                || StringUtils.isBlank(command.claimOwnerToken()) || StringUtils.isBlank(command.runLeaseOwner())
                 || StringUtils.isBlank(command.terminalEventId())
                 || !TERMINAL_OUTCOMES.contains(command.terminalOutcome())) {
-            throw new IllegalArgumentException("conversationId/runId/terminalEventId/terminalOutcome required");
+            throw new IllegalArgumentException("conversationId/runId/claimOwnerToken/runLeaseOwner/"
+                    + "terminalEventId/terminalOutcome required");
         }
     }
 
@@ -1092,10 +1140,13 @@ public class TerminalCommit {
     }
 
     private void validateAttempt(String conversationId, String runId, long runEpoch, long claimFence,
-                                 String terminalEventId, String terminalOutcome, long version) {
+                                 String claimOwnerToken, String runLeaseOwner, String terminalEventId,
+                                 String terminalOutcome, long version) {
         if (StringUtils.isBlank(conversationId) || StringUtils.isBlank(runId)
+                || StringUtils.isBlank(claimOwnerToken) || StringUtils.isBlank(runLeaseOwner)
                 || StringUtils.isBlank(terminalEventId) || !TERMINAL_OUTCOMES.contains(terminalOutcome)) {
-            throw new IllegalArgumentException("conversationId/runId/terminalEventId/terminalOutcome required");
+            throw new IllegalArgumentException("conversationId/runId/claimOwnerToken/runLeaseOwner/"
+                    + "terminalEventId/terminalOutcome required");
         }
         if (runEpoch <= 0L || claimFence <= 0L || version <= 0L) {
             throw new IllegalArgumentException("runEpoch/claimFence/version must be positive");
@@ -1130,6 +1181,8 @@ public class TerminalCommit {
         material.put("runId", command.runId());
         material.put("runEpoch", command.runEpoch());
         material.put("claimFence", command.claimFence());
+        material.put("claimOwnerToken", command.claimOwnerToken());
+        material.put("runLeaseOwner", command.runLeaseOwner());
         material.put("terminalOutcome", command.terminalOutcome());
         material.put("terminalEventId", command.terminalEventId());
         material.put("version", command.version());

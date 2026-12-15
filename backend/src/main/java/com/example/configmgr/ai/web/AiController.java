@@ -674,7 +674,7 @@ public class AiController {
     /**
      * 已销毁会话不得开新轮；守卫不可读时 fail-closed。
      */
-    private ResponseEntity<?> sessionPurgeRejection(String sessionId) {
+    private ResponseEntity<Map<String, Object>> sessionPurgeRejection(String sessionId) {
         if (this.sessionPurgeGuard == null) {
             return null;
         }
@@ -803,9 +803,7 @@ public class AiController {
      */
     private void handleOutsideTurnException(ResilientChatService service, SseChatEmitter out, String sessionId,
                                             String runId, Exception ex, ClaimToken claim, boolean owned) {
-        String errorCode = ex instanceof SessionPurgedException ? ErrorCodes.SESSION_PURGED
-                : ex instanceof SessionExpiredException ? ErrorCodes.SESSION_EXPIRED
-                : ex instanceof AiStateUnavailableException ? ErrorCodes.AI_REDIS_UNAVAILABLE : ErrorCodes.AI_RUN_FAILED;
+        String errorCode = outsideTurnErrorCode(ex);
         if (ex instanceof SessionExpiredException || ex instanceof SessionPurgedException) {
             log.info("session terminal state before model call sessionId={} runId={} code={}", sessionId, runId,
                     errorCode);
@@ -814,10 +812,7 @@ public class AiController {
         }
         AiTrace.eventOn(runId, sessionId, "turn_exception", "code", "UNCAUGHT",
                 "type", ex.getClass().getSimpleName(), "msg", "Uncaught exception in AI turn");
-        String fallbackMessage = ErrorCodes.SESSION_EXPIRED.equals(errorCode)
-                ? "本次对话已过期，请新建对话后重试"
-                : ErrorCodes.SESSION_PURGED.equals(errorCode)
-                ? "该会话已被销毁，请新建对话后重试" : "AI 服务暂时不可用，请稍后重试。";
+        String fallbackMessage = outsideTurnFallbackMessage(errorCode);
         writeOutsideTurnFailure(runId, errorCode, out, claim, owned, result -> {
             service.clearTerminalRunState(runId);
             if (BooleanUtils.isTrue(out.terminalFrameArchivedSinceDriveStart())) {
@@ -837,6 +832,29 @@ public class AiController {
                 out.error(errorCode, localize(errorCode, fallbackMessage), extra);
             }
         });
+    }
+
+    private static String outsideTurnErrorCode(Exception ex) {
+        if (ex instanceof SessionPurgedException) {
+            return ErrorCodes.SESSION_PURGED;
+        }
+        if (ex instanceof SessionExpiredException) {
+            return ErrorCodes.SESSION_EXPIRED;
+        }
+        if (ex instanceof AiStateUnavailableException) {
+            return ErrorCodes.AI_REDIS_UNAVAILABLE;
+        }
+        return ErrorCodes.AI_RUN_FAILED;
+    }
+
+    private static String outsideTurnFallbackMessage(String errorCode) {
+        if (ErrorCodes.SESSION_EXPIRED.equals(errorCode)) {
+            return "本次对话已过期，请新建对话后重试";
+        }
+        if (ErrorCodes.SESSION_PURGED.equals(errorCode)) {
+            return "该会话已被销毁，请新建对话后重试";
+        }
+        return "AI 服务暂时不可用，请稍后重试。";
     }
 
     private void releaseUnstartedClientRequest(String sessionId, String clientRequestId, String runId) {
@@ -2344,6 +2362,12 @@ public class AiController {
             if (LogSampling.canAcquire("history-fact-read")) {
                 log.warn("history fact read failed sessionId={}", sessionId, ex);
             }
+            if (ex instanceof FactAccessException) {
+                ResponseEntity<Map<String, Object>> purgeRejection = sessionPurgeRejection(sessionId);
+                if (purgeRejection != null) {
+                    return purgeRejection;
+                }
+            }
             return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
         }
         int limit = latest == null ? 20 : Math.max(0, latest);
@@ -2635,6 +2659,12 @@ public class AiController {
             body = buildContextPayload(sessionId);
         } catch (RuntimeException ex) {
             log.warn("context B1 projection read failed sessionId={}", sessionId, ex);
+            if (ex instanceof FactAccessException) {
+                ResponseEntity<Map<String, Object>> purgeRejection = sessionPurgeRejection(sessionId);
+                if (purgeRejection != null) {
+                    return purgeRejection;
+                }
+            }
             return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
         }
         renewSessionActivity(sessionId, null);
@@ -2749,22 +2779,51 @@ public class AiController {
     @GetMapping("/health")
     public ResponseEntity<Map<String, Object>> health() {
         Map<String, Object> body = new LinkedHashMap<>();
-        body.put("available", this.availability.isAvailable());
-        String availabilityCode = this.availability.isAvailable() ? "AI_AVAILABLE" : this.availability.code();
-        body.put("code", availabilityCode);
+        HealthAvailability healthAvailability = resolveHealthAvailability();
+        body.put("available", healthAvailability.available());
+        body.put("code", healthAvailability.code());
         addHealthConfiguration(body);
         addHealthRuntime(body);
         addHealthObservability(body);
-        ResponseEntity<Map<String, Object>> unavailable = healthUnavailable(body, availabilityCode);
+        ResponseEntity<Map<String, Object>> unavailable = healthUnavailable(body, healthAvailability);
         return unavailable != null ? unavailable : ResponseEntity.ok(body);
+    }
+
+    private record HealthAvailability(boolean available, String code, String reason) {
+    }
+
+    /**
+     * 无身份的健康探测只按环境变量给出非租户诊断，不读取任何租户的 DB/缓存配置；
+     * 携带合法身份头时读取当前租户的配置快照。
+     */
+    private HealthAvailability resolveHealthAvailability() {
+        try {
+            boolean available = this.availability.isAvailable();
+            return new HealthAvailability(available, available ? "AI_AVAILABLE" : this.availability.code(),
+                    available ? null : this.availability.reason());
+        } catch (IllegalStateException ex) {
+            if (this.aiConfigService == null) {
+                throw ex;
+            }
+            boolean keyOk = StringUtils.isNotBlank(this.aiConfigService.envApiKey());
+            boolean modelOk = StringUtils.isNotBlank(this.aiConfigService.resolveEnvModelId());
+            if (keyOk && modelOk) {
+                return new HealthAvailability(true, "AI_AVAILABLE", null);
+            }
+            if (keyOk) {
+                return new HealthAvailability(false, AiConfigService.CODE_NO_MODEL_CONFIGURED,
+                        AiConfigService.NO_MODEL_REASON);
+            }
+            return new HealthAvailability(false, AiConfigService.CODE_UNAVAILABLE,
+                    AiConfigService.UNAVAILABLE_REASON);
+        }
     }
 
     /**
      * 默认模型、上下文上限与默认参数仍按配置快照优先、环境变量回落。
      */
     private void addHealthConfiguration(Map<String, Object> body) {
-        AiConfigService.ResolvedProvider resolved = this.aiConfigService == null ? null
-                : this.aiConfigService.resolveDefault().orElse(null);
+        AiConfigService.ResolvedProvider resolved = safeResolveDefault();
         body.put("model", resolved != null ? resolved.modelId()
                 : this.environment.getProperty("spring.ai.openai.chat.options.model", "(unset)"));
         body.put("providerId", resolved == null || resolved.providerId() == null ? null : resolved.providerId().toString());
@@ -2786,14 +2845,47 @@ public class AiController {
                 && this.properties.getContext().getSummaryOutputPriceRatio() != null
                 && this.properties.getContext().getFixedCost() != null);
         body.put("contextBudget", contextBudget);
-        body.put("providers", this.aiConfigService == null ? List.of() : this.aiConfigService.describeProviders());
-        AiConfigService.Defaults defaults = this.aiConfigService == null ? null : this.aiConfigService.defaults();
+        body.put("providers", safeDescribeProviders());
+        AiConfigService.Defaults defaults = safeDefaults();
         body.put("allowedParams", defaults == null || BooleanUtils.isNotFalse(defaults.allowUserParams()));
         Map<String, Object> defaultParams = new LinkedHashMap<>();
         defaultParams.put("temperature", defaults == null ? null : defaults.temperature());
         defaultParams.put("topP", defaults == null ? null : defaults.topP());
         defaultParams.put("maxTokens", defaults == null ? null : defaults.maxTokens());
         body.put("defaultParams", defaultParams);
+    }
+
+    private AiConfigService.ResolvedProvider safeResolveDefault() {
+        if (this.aiConfigService == null) {
+            return null;
+        }
+        try {
+            return this.aiConfigService.resolveDefault().orElse(null);
+        } catch (IllegalStateException ex) {
+            return null;
+        }
+    }
+
+    private List<Map<String, Object>> safeDescribeProviders() {
+        if (this.aiConfigService == null) {
+            return List.of();
+        }
+        try {
+            return this.aiConfigService.describeProviders();
+        } catch (IllegalStateException ex) {
+            return List.of();
+        }
+    }
+
+    private AiConfigService.Defaults safeDefaults() {
+        if (this.aiConfigService == null) {
+            return null;
+        }
+        try {
+            return this.aiConfigService.defaults();
+        } catch (IllegalStateException ex) {
+            return null;
+        }
     }
 
     private ContextLimitResolver.ResolveResult resolveHealthContextLimit(AiConfigService.ResolvedProvider resolved) {
@@ -2834,11 +2926,13 @@ public class AiController {
         }
     }
 
-    private ResponseEntity<Map<String, Object>> healthUnavailable(Map<String, Object> body, String availabilityCode) {
-        if (this.availability.isAvailable()) {
+    private ResponseEntity<Map<String, Object>> healthUnavailable(Map<String, Object> body,
+                                                                  HealthAvailability healthAvailability) {
+        if (healthAvailability.available()) {
             return null;
         }
-        body.put("message", localize(availabilityCode, StringUtils.defaultString(this.availability.reason())));
+        String availabilityCode = healthAvailability.code();
+        body.put("message", localize(availabilityCode, StringUtils.defaultString(healthAvailability.reason())));
         Map<String, Object> diagnostics = keyDiagnostics(availabilityCode);
         if (MapUtils.isNotEmpty(diagnostics)) {
             body.put("keyDiagnostics", diagnostics);
@@ -3226,7 +3320,6 @@ public class AiController {
             }
             return ResponseEntity.ok()
                     .contentType(MediaType.TEXT_EVENT_STREAM)
-                    .header(HEADER_HIGH_SEQ, Long.toString(page.highSeq()))
                     .body(emitter);
         } catch (ConversationFinalizingException ex) {
             return retryableUnavailable(true);
@@ -3240,7 +3333,7 @@ public class AiController {
     }
 
     /**
-     * 无响应句柄重载（测试/内部直调）；HTTP 路径仍通过带 {@link HttpServletResponse} 的方法写响应头。
+     * 无响应句柄重载（测试/内部直调）；HTTP 路径仍通过带 {@link HttpServletResponse} 的方法设置 SSE 响应。
      */
     public ResponseEntity<?> conversationStream(String conversationId, long cursor, int limit,
                                                 Long expectedVersion, String expectedRunId) {

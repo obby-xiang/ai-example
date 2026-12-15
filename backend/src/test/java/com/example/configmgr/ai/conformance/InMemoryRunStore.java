@@ -472,6 +472,16 @@ public class InMemoryRunStore extends RunStore {
 	}
 
 	/**
+	 * 显式 claim 重载：替身没有 Redis 会话 claim 设施，委托六参实现（保留 run lease/fence 与台账判定），
+	 * 避免落到 RunStore 的 null Redis 写路径。
+	 */
+	@Override
+	public boolean isExecutionCompletedWithLedger(String runId, PendingToolCall pending, String resultText,
+			long claimedEpoch, String claimedBy, boolean respectCancel, ClaimToken claim) {
+		return isExecutionCompletedWithLedger(runId, pending, resultText, claimedEpoch, claimedBy, respectCancel);
+	}
+
+	/**
 	 * 取消优先终态守卫（进程内复刻；批次2 / AR-05）：写入过取消态的轮，其后任何 FAILED/DONE 写一律被拒。
 	 *
 	 * <p>与真实 {@link RunStore#saveTerminalUnlessCancelled} 同一可判定契约：被拒 ⇒ {@code false}，
@@ -670,13 +680,16 @@ public class InMemoryRunStore extends RunStore {
 		synchronized (runLock(runId)) {
 			String field = pending.getToolCallId();
 			PendingToolCall current = pendingTable(runId).get(field);
-			if (current == null || !PendingToolCall.PENDING.equals(current.getStatus())) {
+			if (current == null) {
 				return new DecisionClaim(false, null);
+			}
+			Map<String, String> decided = decidedTable(runId);
+			String prev = decided.get(field);
+			if (!PendingToolCall.PENDING.equals(current.getStatus())) {
+				return new DecisionClaim(false, prev);
 			}
 			String value = pending.getStatus() + "|" + System.currentTimeMillis() + "|" + instanceId();
 			String requested = value.substring(0, value.indexOf('|'));
-			Map<String, String> decided = decidedTable(runId);
-			String prev = decided.get(field);
 			boolean repair = expectedGuard != null && expectedGuard.equals(prev)
 					&& requested.equals(prev.substring(0, prev.indexOf('|')));
 			if (prev != null && !repair) {
@@ -1303,6 +1316,27 @@ public class InMemoryRunStore extends RunStore {
 			putPending(runId, pending);
 		}
 		return new ClaimResult(ClaimOutcome.WON, epoch, fence);
+	}
+
+	/**
+	 * 显式 claim 重载：先过公开组合写门（显式 token 优先，空则解析执行上下文 token），
+	 * 写门拒绝返回 STALE_FENCE 且不写 claim 表或 pending 认领字段；通过后才走三参认领，
+	 * 保留 run lease/fence 与 putIfAbsent 单赢语义，也避免落到 RunStore 的 null Redis 写路径。
+	 */
+	@Override
+	public ClaimResult tryClaimExecution(String runId, String toolCallId, String executedBy, ClaimToken claim) {
+		if (!isWritePermitted(runId, claim, "new tool claim")) {
+			ClaimToken effective = claim != null ? claim : claimFor(runId);
+			if (effective != null) {
+				return new ClaimResult(ClaimOutcome.STALE_FENCE, heldRunEpoch(runId), 0L);
+			}
+			com.example.configmgr.ai.run.LeaseService.LeaseAuthority authority = runLeaseAuthority(runId);
+			long epoch = heldRunEpoch(runId);
+			long fence = authority.isReadOnly() || epoch <= 0L ? 0L
+					: this.fenceEpochs.getOrDefault(runId, 0L);
+			return new ClaimResult(ClaimOutcome.STALE_FENCE, epoch, fence);
+		}
+		return tryClaimExecution(runId, toolCallId, executedBy);
 	}
 
 	@Override

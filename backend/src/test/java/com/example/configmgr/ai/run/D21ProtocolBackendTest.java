@@ -61,7 +61,7 @@ class D21ProtocolBackendTest {
                                         false, true)),
                         Map.of("source", "d21", "nested", Map.of("k", "v")))),
                 List.of(new ConversationViewSnapshot.ViewPendingCard("card-1", "select", RUN_ID, "turn-1",
-                        1, 2, "PENDING", "decision-x", "call-1", 123456789L)), false);
+                        1, 2, "PENDING", "decision-x", "call-1", 123456789L)), true);
         String snapshotText = AiJsonUtils.OBJECT_MAPPER.writeValueAsString(snapshot);
         JsonNode snapshotJson = AiJsonUtils.OBJECT_MAPPER.readTree(snapshotText);
         assertThat(snapshotJson.has("tabId")).isTrue();
@@ -71,6 +71,7 @@ class D21ProtocolBackendTest {
         assertThat(snapshotJson.get("coveredSeq").asText()).isEqualTo("3");
         assertThat(snapshotJson.get("activeRunId").asText()).isEqualTo(RUN_ID);
         assertThat(snapshotJson.get("runStatus").asText()).isEqualTo(RunSnapshot.RUNNING);
+        assertThat(snapshotJson.get("degraded").asBoolean()).isTrue();
 
         ConversationViewSnapshot roundTrip = AiJsonUtils.OBJECT_MAPPER.readValue(snapshotText,
                 ConversationViewSnapshot.class);
@@ -80,6 +81,7 @@ class D21ProtocolBackendTest {
         assertThat(roundTrip.coveredSeq()).isEqualTo(3L);
         assertThat(roundTrip.activeRunId()).isEqualTo(RUN_ID);
         assertThat(roundTrip.runStatus()).isEqualTo(RunSnapshot.RUNNING);
+        assertThat(roundTrip.degraded()).isTrue();
         assertThat(roundTrip.messages()).singleElement().satisfies(message -> {
             assertThat(message.messageId()).isEqualTo("m2");
             assertThat(message.role()).isEqualTo("ASSISTANT");

@@ -20,7 +20,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * <p>
  * 三件事必须同时成立：<b>缺身份直接拒绝</b>（不落任何默认识别）、<b>组合要校验</b>
  * （目录外的拼装不放行）、<b>合法身份只在请求期间存在</b>（请求结束必须清理，不留在线程上）。
- * 模型配置不纳入本边界；任务业务接口与对话数据面一样需要合法身份。
+ * 模型配置子树与任务业务接口、对话数据面一样需要合法身份。
  */
 class TenantIdentityFilterTest {
 
@@ -163,7 +163,7 @@ class TenantIdentityFilterTest {
 	}
 
 	@Test
-	void modelConfigEndpointsAreOutsideTheTenantBoundary() throws Exception {
+	void modelConfigEndpointsRequireTenantIdentity() throws Exception {
 		MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/ai/providers");
 		MockHttpServletResponse response = new MockHttpServletResponse();
 		AtomicBoolean chainCalled = new AtomicBoolean(false);
@@ -171,7 +171,10 @@ class TenantIdentityFilterTest {
 
 		new TenantIdentityFilter().doFilter(request, response, chain);
 
-		assertThat(chainCalled).as("模型配置不纳入租户边界").isTrue();
+		assertThat(chainCalled).as("模型配置必须进入租户边界").isFalse();
+		assertThat(response.getStatus()).isEqualTo(400);
+		assertThat(this.mapper.readTree(response.getContentAsByteArray()).path("code").asText())
+			.isEqualTo(ErrorCodes.TENANT_IDENTITY_REQUIRED);
 		assertThat(RequestContextUtils.currentOrNull()).isNull();
 	}
 
@@ -192,10 +195,12 @@ class TenantIdentityFilterTest {
 		assertThat(root.getStatus()).as("/api/ai 本身也明确纳入边界（缺头 = 拒绝，不是静默跳过）").isEqualTo(400);
 
 		AtomicBoolean configSubtreeChain = new AtomicBoolean(false);
+		MockHttpServletResponse configSubtree = new MockHttpServletResponse();
 		new TenantIdentityFilter().doFilter(new MockHttpServletRequest("GET", "/api/ai/providers/1/models"),
-				new MockHttpServletResponse(), (req, res) -> configSubtreeChain.set(true));
+				configSubtree, (req, res) -> configSubtreeChain.set(true));
 
-		assertThat(configSubtreeChain).as("模型配置子树（providers/models/settings）仍不纳入").isTrue();
+		assertThat(configSubtreeChain).as("模型配置子树（providers/models/settings）同样纳入边界").isFalse();
+		assertThat(configSubtree.getStatus()).isEqualTo(400);
 	}
 
 	@Test

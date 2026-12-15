@@ -256,6 +256,21 @@ class SseChatEmitterRecoveryTest {
         assertThat(wire.frames().getFirst()).containsEntry("seq", 41L);
     }
 
+    @Test
+    void resumedEmitterRestoresOpenTextBoundaryAndTranscript() {
+        stubRecoveredArchive(40L, archivedRunEvents(), openTextSnapshot(40L, "hello"));
+        when(this.events.append(any(ConversationEventCandidate.class)))
+                .thenAnswer(invocation -> appendResult(invocation.getArgument(0), 41L));
+        SseChatEmitter emitter = emitter();
+        FrameWire.attachTo(emitter);
+
+        boolean startedAgain = emitter.isTextStarted();
+        emitter.delta("!");
+
+        assertThat(startedAgain).isFalse();
+        assertThat(emitter.transcriptFullText()).isEqualTo("hello!");
+    }
+
     private SseChatEmitter emitter() {
         return new SseChatEmitter(RUN_ID, this.store, this.events, this.projector, null);
     }

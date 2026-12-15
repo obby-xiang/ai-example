@@ -315,7 +315,7 @@ final class ConversationRecoveryDecisionTerminalScenario implements ProductionSc
 
 				TurnFact finalTurn = finalTurn(runtime, spec, "recovery approved final");
 				ConversationTerminalKernel.Result committed = runtime.kernel.tryCommit(newRun, claim,
-						RunSnapshot.DONE, finalTurn);
+						RunSnapshot.DONE, finalTurn, runtime.leases.instanceId());
 				support.require(dataset, "recovery_approve_kernel_commit",
 						committed.attempted() && committed.committed() && "COMMITTED".equals(committed.reason()),
 						"real ConversationTerminalKernel commits the new run: reason=" + committed.reason());

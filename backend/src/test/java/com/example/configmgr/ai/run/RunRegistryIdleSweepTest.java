@@ -22,9 +22,9 @@ import static org.mockito.Mockito.mock;
  */
 class RunRegistryIdleSweepTest {
 
-	private static final String RUN_ID = "run-idle-sweep";
+	private static final String RUN_ID = TestRunIds.of("s-idle-sweep", "idle-sweep");
 
-	private static final String OTHER_RUN_ID = "run-idle-sweep-other";
+	private static final String OTHER_RUN_ID = TestRunIds.of("s-idle-sweep", "idle-sweep-other");
 
 	private static final TenantUser A = new TenantUser(1L, 101L);
 

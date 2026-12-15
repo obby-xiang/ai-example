@@ -107,7 +107,7 @@ class RunStoreSlidingTtlTest {
 	}
 
 	@Test
-	void savingAnOldSnapshotAlsoRenewsTheFullTtl() {
+	void savingAnOldSnapshotIsBoundedByRunDeadlineInsteadOfSessionTtl() {
 		String runId = TestRunIds.of("conv-slide-old", "old-save");
 		RunSnapshot snapshot = seedSnapshot(runId, System.currentTimeMillis() - Duration.ofHours(30).toMillis());
 
@@ -119,8 +119,8 @@ class RunStoreSlidingTtlTest {
 						.contains("TERMINAL_SET_IF_NOT_CANCELLED")),
 				anyList(), args.capture());
 		assertThat(args.getValue()[1])
-				.as("轮快照每次写入整额续期（内容 TTL 26h；已过 24h 的旧轮也不回落成最小正 TTL）")
-				.isEqualTo(String.valueOf(Duration.ofHours(26).toMillis()));
+				.as("run 记录运行期 TTL 只能到 runDeadline+5min；超过 1h 的旧轮落最小正 TTL")
+				.isEqualTo(String.valueOf(1L));
 	}
 
 	@Test
@@ -149,15 +149,15 @@ class RunStoreSlidingTtlTest {
 	}
 
 	@Test
-	void suspensionHeartbeatRenewsEveryCardBackingKey() {
+	void suspensionHeartbeatRenewsPendingWhenSnapshotMissingButSkipsRunRecordFailClosed() {
 		String runId = TestRunIds.of("conv-slide-renew", "suspended-renew");
 
 		this.store.renewSuspensionTtl(runId);
 
-		// 断言口径 = "每个应续的键都续到了"，不锁调用次数形态（L-139：逐键 try 后，
-		// 单键失败不应改变其余键的续期；times(5) 会在"一个键失败"时变成假红）。
-		verify(this.redis).expire(this.store.runKey(runId), Duration.ofHours(26));
-		verify(this.redis).expire(this.store.runStateKey(runId), Duration.ofHours(26));
+		verify(this.redis, org.mockito.Mockito.never())
+			.expire(org.mockito.ArgumentMatchers.eq(this.store.runKey(runId)), any(Duration.class));
+		verify(this.redis, org.mockito.Mockito.never())
+			.expire(org.mockito.ArgumentMatchers.eq(this.store.runStateKey(runId)), any(Duration.class));
 		verify(this.redis).expire(this.store.pendingKey(runId), Duration.ofHours(26));
 	}
 
@@ -168,14 +168,17 @@ class RunStoreSlidingTtlTest {
 	@Test
 	void oneFailedRenewalDoesNotStopTheRestAndIsCounted() {
 		String runId = TestRunIds.of("conv-slide-renew-fail", "suspended-renew-failure");
+		seedSnapshot(runId, System.currentTimeMillis());
 		when(this.redis.expire(eq(this.store.pendingKey(runId)), any(Duration.class)))
 			.thenThrow(new IllegalStateException("模拟单键 EXPIRE 失败"));
 		long before = RedisDegradation.count(RedisDegradation.L139_RENEW_KEY);
 
 		this.store.renewSuspensionTtl(runId);
 
-		verify(this.redis).expire(this.store.runKey(runId), Duration.ofHours(26));
-		verify(this.redis).expire(this.store.runStateKey(runId), Duration.ofHours(26));
+		verify(this.redis).expire(org.mockito.ArgumentMatchers.eq(this.store.runKey(runId)),
+			org.mockito.ArgumentMatchers.argThat(this.isWithinRunRecordTtl()));
+		verify(this.redis).expire(org.mockito.ArgumentMatchers.eq(this.store.runStateKey(runId)),
+			org.mockito.ArgumentMatchers.argThat(this.isWithinRunRecordTtl()));
 		assertThat(RedisDegradation.count(RedisDegradation.L139_RENEW_KEY))
 			.as("单键失败必须计数（否则静默丢续期）")
 			.isGreaterThan(before);
@@ -185,13 +188,15 @@ class RunStoreSlidingTtlTest {
 	@Test
 	void connectionFailureStopsFurtherRenewalsAndCountsNotAttempted() {
 		String runId = TestRunIds.of("conv-slide-conn", "suspended-connection-failure");
+		seedSnapshot(runId, System.currentTimeMillis());
 		when(this.redis.expire(eq(this.store.runKey(runId)), any(Duration.class)))
 			.thenThrow(new RedisConnectionFailureException("模拟连接挂死"));
 		long notAttemptedBefore = RedisDegradation.count(RedisDegradation.L139_RENEW_NOT_ATTEMPTED);
 
 		this.store.renewSuspensionTtl(runId);
 
-		verify(this.redis).expire(this.store.runKey(runId), Duration.ofHours(26));
+		verify(this.redis).expire(org.mockito.ArgumentMatchers.eq(this.store.runKey(runId)),
+			org.mockito.ArgumentMatchers.argThat(this.isWithinRunRecordTtl()));
 		verify(this.redis, org.mockito.Mockito.never())
 			.expire(this.store.pendingKey(runId), Duration.ofHours(26));
 		assertThat(RedisDegradation.count(RedisDegradation.L139_RENEW_NOT_ATTEMPTED) - notAttemptedBefore)
@@ -203,6 +208,7 @@ class RunStoreSlidingTtlTest {
 	@Test
 	void wrappedConnectionFailureAlsoStopsFurtherRenewals() {
 		String runId = TestRunIds.of("conv-slide-wrapped", "suspended-wrapped-connection-failure");
+		seedSnapshot(runId, System.currentTimeMillis());
 		when(this.redis.expire(eq(this.store.runKey(runId)), any(Duration.class)))
 			.thenThrow(new RuntimeException("包装层", new RedisConnectionFailureException("连接挂死")));
 		long before = RedisDegradation.count(RedisDegradation.L139_RENEW_NOT_ATTEMPTED);
@@ -221,6 +227,7 @@ class RunStoreSlidingTtlTest {
 	@Test
 	void sameSlotBatchConnectionFailureCountsTheWholeGroupAsNotAttempted() {
 		String runId = TestRunIds.of("conv-slide-same-slot", "suspended-same-slot-failure");
+		seedSnapshot(runId, System.currentTimeMillis());
 		when(this.redis.execute(any(RedisScript.class), anyList(), anyString()))
 			.thenThrow(new RedisConnectionFailureException("模拟同槽脚本连接失败"));
 		long before = RedisDegradation.count(RedisDegradation.L139_RENEW_NOT_ATTEMPTED);
@@ -256,5 +263,11 @@ class RunStoreSlidingTtlTest {
 		ArgumentCaptor<Duration> captor = ArgumentCaptor.forClass(Duration.class);
 		verify(this.valueOps).set(org.mockito.ArgumentMatchers.eq(key), anyString(), captor.capture());
 		return captor.getValue();
+	}
+
+	private org.mockito.ArgumentMatcher<Duration> isWithinRunRecordTtl() {
+		return duration -> duration != null
+			&& duration.compareTo(Duration.ofMinutes(64)) >= 0
+			&& duration.compareTo(Duration.ofMinutes(65)) <= 0;
 	}
 }

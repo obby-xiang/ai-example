@@ -139,7 +139,7 @@ final class TranscriptPaginationScenario implements ProductionScenario {
 		try {
 			Constructor<ConversationTranscriptStore> constructor = ConversationTranscriptStore.class.getDeclaredConstructor(
 					org.springframework.data.redis.core.StringRedisTemplate.class,
-					com.fasterxml.jackson.databind.ObjectMapper.class, Duration.class, int.class, long.class);
+					Duration.class, int.class, long.class);
 			constructor.setAccessible(true);
 			return constructor.newInstance(support.redis, Duration.ofHours(1), maxEntries, maxBytes);
 		}

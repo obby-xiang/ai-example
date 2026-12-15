@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.session;
 
 import com.example.configmgr.ai.fact.ConversationFactStore;
+import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.common.AiStateUnavailableException;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
@@ -30,11 +31,19 @@ public final class SessionActivityService {
 
     private final RedisSessionClock clock;
 
+    private final RunStore runs;
+
     public SessionActivityService(ConversationFactStore facts, SessionDueIndex due,
                                   RedisSessionClock clock) {
+        this(facts, due, clock, null);
+    }
+
+    public SessionActivityService(ConversationFactStore facts, SessionDueIndex due,
+                                  RedisSessionClock clock, RunStore runs) {
         this.facts = Objects.requireNonNull(facts, "facts");
         this.due = Objects.requireNonNull(due, "due");
         this.clock = Objects.requireNonNull(clock, "clock");
+        this.runs = runs;
     }
 
     /**
@@ -83,11 +92,13 @@ public final class SessionActivityService {
             case THROTTLED -> {
                 if (touched.scriptExecuted()) {
                     reconcileDue(conversationId, touched);
+                    renewRunRecord(conversationId, now, touched);
                 }
                 return ActivityOutcome.THROTTLED;
             }
             case RENEWED -> {
                 reconcileDue(conversationId, touched);
+                renewRunRecord(conversationId, now, touched);
                 return ActivityOutcome.RENEWED;
             }
         }
@@ -119,6 +130,19 @@ public final class SessionActivityService {
         } catch (RuntimeException ex) {
             log.warn("user activity throttle release failed conversationId={}", conversationId, ex);
             original.addSuppressed(ex);
+        }
+    }
+
+    private void renewRunRecord(String conversationId, Instant now, ConversationFactStore.TouchResult touched) {
+        RunStore store = this.runs;
+        if (store == null) {
+            return;
+        }
+        try {
+            store.renewActiveRunRecordForActivity(conversationId, now);
+        } catch (RuntimeException ex) {
+            releaseThrottle(conversationId, touched.throttleToken(), ex);
+            throw fail(conversationId, "run", ex);
         }
     }
 

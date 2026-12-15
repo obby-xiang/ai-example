@@ -126,4 +126,19 @@ describe('Task 4 返修 C1：真实复制页签路径保留身份', () => {
     expect(sessionLockName(NEW_SESSION)).toBe('ai-session-7:71:2001')
     expect(locks.isHeld(sessionLockName(NEW_SESSION))).toBe(true)
   })
+
+  it('异步判锁期间当前选择暂不可读时，复制页签清场仍保留入口会话身份', async () => {
+    writeAiIdentity(IDENTITY)
+    sessionStorage.setItem('ai-session-id:7:71', OLD_SESSION)
+    locks.hold(sessionLockName(OLD_SESSION))
+    const store = useAiStore()
+
+    const ownership = store.ensureTabOwnership()
+    store.identity = null
+    await ownership
+
+    expect(sessionStorage.getItem('ai-identity')).toContain('"tenantId":"7"')
+    expect(sessionStorage.getItem('ai-identity')).toContain('"userId":"71"')
+    expect(identityHeaders()).toEqual({'X-Tenant-Id': '7', 'X-User-Id': '71'})
+  })
 })

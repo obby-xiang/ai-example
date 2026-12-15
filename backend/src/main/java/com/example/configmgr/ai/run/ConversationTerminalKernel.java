@@ -63,14 +63,24 @@ public class ConversationTerminalKernel {
     /**
      * 通过新 TerminalCommit 提交终态；失败/未知一律返回 UNAVAILABLE，由调用方保持终态未确认。
      */
-    public Result tryCommit(RunSnapshot run, ClaimToken claim, String status, TurnFact finalTurn) {
+    public Result tryCommit(RunSnapshot run, ClaimToken claim, String status, TurnFact finalTurn,
+                            String runLeaseOwner) {
+        return tryCommit(run, claim, status, finalTurn, runLeaseOwner, Map.of());
+    }
+
+    /**
+     * 显式卡结算覆盖的终态提交：未覆盖的 PENDING 卡按终态推导，覆盖项用于把卡收口为用户决策结局。
+     */
+    public Result tryCommit(RunSnapshot run, ClaimToken claim, String status, TurnFact finalTurn,
+                            String runLeaseOwner, Map<String, PendingStatus> cardOverrides) {
         if (this.terminalCommit == null || this.facts == null || this.events == null || this.projector == null) {
             return Result.unavailable();
         }
         if (run == null || finalTurn == null || StringUtils.isBlank(status)) {
             return Result.unavailable();
         }
-        if (!Set.of(RunSnapshot.DONE, RunSnapshot.FAILED, RunSnapshot.CANCELLED).contains(status)) {
+        if (!Set.of(RunSnapshot.DONE, RunSnapshot.FAILED, RunSnapshot.CANCELLED, RunSnapshot.EXPIRED)
+                .contains(status)) {
             throw new IllegalArgumentException("unsupported terminal outcome: " + status);
         }
         String cid = run.getSessionId();
@@ -81,14 +91,15 @@ public class ConversationTerminalKernel {
                 if (receipt != null) {
                     return reconcileReceipt(receipt, run, status, finalTurn);
                 }
-                if (claim == null) {
+                if (claim == null || StringUtils.isBlank(claim.ownerToken())
+                        || StringUtils.isBlank(runLeaseOwner)) {
                     return Result.unavailable();
                 }
                 KernelState state = loadState(cid, runId);
                 if (state == null) {
                     return Result.unavailable();
                 }
-                return commitState(state, run, claim, status, finalTurn);
+                return commitState(state, run, claim, status, finalTurn, runLeaseOwner, cardOverrides);
             } catch (RuntimeException ex) {
                 log.warn("terminal kernel state unreadable conversationId={} runId={} status={}",
                         cid, runId, status, ex);
@@ -135,14 +146,16 @@ public class ConversationTerminalKernel {
     }
 
     private Result commitState(KernelState state, RunSnapshot run, ClaimToken claim, String status,
-                               TurnFact finalTurn) {
+                               TurnFact finalTurn, String runLeaseOwner,
+                               Map<String, PendingStatus> cardOverrides) {
         String cid = run.getSessionId();
         String runId = run.getRunId();
         List<TerminalCommitCommand.CardSettlement> settlements;
         ConversationViewSnapshot terminalSnapshot;
         try {
-            settlements = settlements(cid, runId, status);
-            terminalSnapshot = terminalSnapshot(cid, state.current(), finalTurn, settlements,
+            settlements = settlements(cid, runId, status, cardOverrides);
+            String runTurnId = StringUtils.defaultIfBlank(run.getTurnId(), runId);
+            terminalSnapshot = terminalSnapshot(cid, runTurnId, state.current(), finalTurn, settlements,
                     !state.finalizing());
         } catch (RuntimeException ex) {
             log.warn("terminal kernel canonical snapshot failed conversationId={} runId={} status={}",
@@ -152,9 +165,10 @@ public class ConversationTerminalKernel {
         String eventId = terminalEventId(runId, status);
         try {
             this.terminalCommit.beginFinalizing(cid, runId, run.getRunEpoch(), claim.fence(),
-                    eventId, status, state.head().version());
+                    claim.ownerToken(), runLeaseOwner, eventId, status, state.head().version());
             TerminalCommitCommand command = new TerminalCommitCommand(cid, runId, run.getRunEpoch(),
-                    claim.fence(), status, eventId, state.head().version(), state.expectedEpoch(),
+                    claim.fence(), claim.ownerToken(), runLeaseOwner, status, eventId,
+                    state.head().version(), state.expectedEpoch(),
                     state.expectedVersion(), state.current().coveredSeq(), finalTurn, settlements,
                     terminalSnapshot, Map.of("outcome", status));
             TerminalCommitResult committed = this.terminalCommit.commit(command);
@@ -199,7 +213,8 @@ public class ConversationTerminalKernel {
                                long expectedEpoch, long expectedVersion, boolean finalizing) {
     }
 
-    private List<TerminalCommitCommand.CardSettlement> settlements(String cid, String runId, String status) {
+    private List<TerminalCommitCommand.CardSettlement> settlements(String cid, String runId, String status,
+                                                                   Map<String, PendingStatus> cardOverrides) {
         String pendingStatus = terminalCardStatus(status);
         List<TerminalCommitCommand.CardSettlement> out = new ArrayList<>();
         for (PendingCardFact card : this.facts.listPendingFacts(cid)) {
@@ -207,9 +222,11 @@ public class ConversationTerminalKernel {
                 continue;
             }
             boolean pending = card.status() == PendingStatus.PENDING;
-            String settlementStatus = pending ? pendingStatus : card.status().name();
+            PendingStatus override = cardOverrides == null ? null : cardOverrides.get(card.cardId());
+            String targetStatus = pending && override != null ? override.name() : pendingStatus;
+            String settlementStatus = pending ? targetStatus : card.status().name();
             String decision = pending
-                    ? pendingStatus
+                    ? targetStatus
                     : StringUtils.defaultIfBlank(card.decision(), settlementStatus);
             out.add(new TerminalCommitCommand.CardSettlement(card.cardId(), card.version(), settlementStatus,
                     decision));
@@ -221,11 +238,13 @@ public class ConversationTerminalKernel {
         return switch (status) {
             case RunSnapshot.CANCELLED -> PendingStatus.CANCELLED.name();
             case RunSnapshot.DONE -> PendingStatus.APPROVED.name();
+            case RunSnapshot.EXPIRED -> PendingStatus.EXPIRED.name();
             default -> PendingStatus.CANCELLED.name();
         };
     }
 
-    private ConversationViewSnapshot terminalSnapshot(String cid, ConversationViewSnapshot current,
+    private ConversationViewSnapshot terminalSnapshot(String cid, String runTurnId,
+                                                      ConversationViewSnapshot current,
                                                       TurnFact finalTurn,
                                                       List<TerminalCommitCommand.CardSettlement> settlements,
                                                       boolean includeProjected) {
@@ -245,30 +264,92 @@ public class ConversationTerminalKernel {
         for (MessageFact message : finalTurn.messages()) {
             finalMessageIds.add(message.messageId());
         }
-        messages.addAll(mappedMessages(cid, finalTurn));
+        List<ConversationViewSnapshot.ViewMessage> finalMapped = mappedMessages(cid, finalTurn);
+        messages.addAll(finalMapped);
         Set<String> seen = new HashSet<>();
-        for (ConversationViewSnapshot.ViewMessage message : messages) {
+        Map<String, Integer> indexById = new LinkedHashMap<>();
+        for (int index = 0; index < messages.size(); index++) {
+            ConversationViewSnapshot.ViewMessage message = messages.get(index);
             seen.add(message.messageId());
+            indexById.putIfAbsent(message.messageId(), index);
         }
-        if (includeProjected) {
-            appendActiveMessages(messages, seen, b1MessageIds, finalMessageIds,
+        boolean finalTurnCoversActive = Objects.equals(finalTurn.turnId(), runTurnId)
+                && !finalMessageIds.isEmpty()
+                && !current.messages().isEmpty()
+                && finalTurnCoversCurrent(finalMapped, current.messages());
+        if (!finalTurnCoversActive && includeProjected) {
+            mergeActiveMessages(messages, seen, indexById, b1MessageIds, finalMessageIds,
                     this.projector.project(cid).messages());
         }
-        appendActiveMessages(messages, seen, b1MessageIds, finalMessageIds, current.messages());
+        if (!finalTurnCoversActive) {
+            mergeActiveMessages(messages, seen, indexById, b1MessageIds, finalMessageIds, current.messages());
+        }
         List<ConversationViewSnapshot.ViewPendingCard> cards = pendingCards(pendingFacts, settlements);
         return new ConversationViewSnapshot(cid, current.version(), current.coveredSeq(), null, "IDLE",
                 messages, cards, current.degraded() || factSnapshot.degraded());
     }
 
-    private void appendActiveMessages(List<ConversationViewSnapshot.ViewMessage> messages, Set<String> seen,
-                                      Set<String> b1MessageIds, Set<String> finalMessageIds,
-                                      List<ConversationViewSnapshot.ViewMessage> candidates) {
-        for (ConversationViewSnapshot.ViewMessage message : candidates) {
-            if (!seen.contains(message.messageId()) && !b1MessageIds.contains(message.messageId())
-                    && !finalMessageIds.contains(message.messageId())) {
-                messages.add(message);
-                seen.add(message.messageId());
+    private boolean finalTurnCoversCurrent(List<ConversationViewSnapshot.ViewMessage> finalMapped,
+                                           List<ConversationViewSnapshot.ViewMessage> currentMessages) {
+        Map<String, ConversationViewSnapshot.ViewMessage> finalById = new LinkedHashMap<>();
+        for (ConversationViewSnapshot.ViewMessage message : finalMapped) {
+            finalById.putIfAbsent(message.messageId(), message);
+        }
+        for (ConversationViewSnapshot.ViewMessage current : currentMessages) {
+            ConversationViewSnapshot.ViewMessage covered = finalById.get(current.messageId());
+            if (covered == null) {
+                return false;
             }
+            Set<String> coveredPartIds = new HashSet<>();
+            for (ConversationViewSnapshot.ViewPart part : covered.parts()) {
+                coveredPartIds.add(part.partId());
+            }
+            for (ConversationViewSnapshot.ViewPart part : current.parts()) {
+                if (!coveredPartIds.contains(part.partId())) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    private void mergeActiveMessages(List<ConversationViewSnapshot.ViewMessage> messages, Set<String> seen,
+                                     Map<String, Integer> indexById, Set<String> b1MessageIds,
+                                     Set<String> finalMessageIds,
+                                     List<ConversationViewSnapshot.ViewMessage> candidates) {
+        for (ConversationViewSnapshot.ViewMessage message : candidates) {
+            String messageId = message.messageId();
+            Integer existingIndex = indexById.get(messageId);
+            if (existingIndex != null) {
+                mergeMissingParts(messages, existingIndex, message);
+                continue;
+            }
+            if (!seen.contains(messageId) && !b1MessageIds.contains(messageId)
+                    && !finalMessageIds.contains(messageId)) {
+                indexById.put(messageId, messages.size());
+                messages.add(message);
+                seen.add(messageId);
+            }
+        }
+    }
+
+    private static void mergeMissingParts(List<ConversationViewSnapshot.ViewMessage> messages, int index,
+                                          ConversationViewSnapshot.ViewMessage candidate) {
+        ConversationViewSnapshot.ViewMessage existing = messages.get(index);
+        Set<String> existingPartIds = new HashSet<>();
+        for (ConversationViewSnapshot.ViewPart part : existing.parts()) {
+            existingPartIds.add(part.partId());
+        }
+        List<ConversationViewSnapshot.ViewPart> merged = new ArrayList<>(existing.parts());
+        boolean changed = false;
+        for (ConversationViewSnapshot.ViewPart part : candidate.parts()) {
+            if (existingPartIds.add(part.partId())) {
+                merged.add(part);
+                changed = true;
+            }
+        }
+        if (changed) {
+            messages.set(index, existing.withParts(merged));
         }
     }
 

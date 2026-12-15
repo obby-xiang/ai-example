@@ -41,7 +41,7 @@ import static org.mockito.Mockito.when;
  * <ul>
  * <li>取租失败（Redis 不可用 / {@code ACCEPTED}+null lease）不发请求帧、不续租；</li>
  * <li>请求置位失败时按创建权归还租约（重入租约不得误还）；</li>
- * <li>取消出口当场还租；</li>
+ * <li>健康取消保留原租约到本线程终态提交；</li>
  * <li>park 退出按创建者句柄还租，失败/结果未知失败关闭；不得抢/删其他实例的租约。</li>
  * </ul>
  *
@@ -231,26 +231,23 @@ class ConfirmGateLeaseTest {
 	}
 
 	/**
-	 * 取消是<b>另一种</b>出口：整轮被终止（{@code done{cancelled:true}}），本线程不再驱动，
-	 * 所以当场还租是对的（报告理由见收口报告）。本用例把这条差异锁住，
-	 * 防止"把 C1 的修法照抄到取消路径"变成"取消后还占着续跑权"。
+	 * 健康取消由本线程继续执行终态提交，闸门退出时不得提前还租；
+	 * 终态提交后的释放与唯一终帧由 {@code CancelFinalizeHandoffTest} 验证。
 	 */
 	@Test
-	void cancelStillReleasesTheLeaseBecauseTheRunTerminates() throws Exception {
+	void healthyCancelRetainsTheLeaseForTerminalCommit() throws Exception {
 		seedSuspended(PendingToolCall.PENDING);
 		when(this.cancellations.cancelState(RUN_ID)).thenReturn(CancellationRegistry.CancelState.CANCELLED);
 		PendingToolCall entry = pendingEntry(PendingToolCall.PENDING);
 		Thread waiter = new Thread(() -> this.gate.awaitDecision(RUN_ID, entry), "c1-cancel");
 		waiter.setDaemon(true);
 		waiter.start();
-		// 取消是"加速通道"：进入等待即被 isCancelled 拦下
 		waiter.join(5_000L);
 
 		assertThat(waiter.isAlive()).isFalse();
 		assertThat(this.store.pending(RUN_ID, TOOL_CALL_ID).getStatus()).isEqualTo(PendingToolCall.CANCELLED);
-		assertThat(this.fake.string(this.store.runLeaseKey(RUN_ID))).as("本轮终止 ⇒ 还租").isNull();
-		assertThat(this.store.heldRunEpoch(RUN_ID)).isZero();
-		assertThat(this.renewScheduler.activeCount()).as("不再续租").isZero();
+		assertThat(this.fake.string(this.store.runLeaseKey(RUN_ID))).as("终态提交前保留原租约").isNotNull();
+		assertThat(this.store.heldRunEpoch(RUN_ID)).isPositive();
 	}
 
 	/** 创建者句柄在、但归还失败/结果未知 ⇒ 不得带着"谁在驱动"不明的租约进入 park（失败关闭）。 */
@@ -284,7 +281,7 @@ class ConfirmGateLeaseTest {
 		this.properties.getPark().setEnabled(true);
 		seedSuspended(PendingToolCall.PENDING);
 		java.util.concurrent.atomic.AtomicBoolean applied = new java.util.concurrent.atomic.AtomicBoolean();
-		when(this.cancellations.onCancel(eq(RUN_ID), any())).thenAnswer(invocation -> {
+		when(this.cancellations.cancelState(RUN_ID)).thenAnswer(invocation -> {
 			if (applied.compareAndSet(false, true)) {
 				long epoch = this.store.heldRunEpoch(RUN_ID);
 				this.fake.dropKey(this.store.runLeaseKey(RUN_ID));
@@ -292,8 +289,7 @@ class ConfirmGateLeaseTest {
 					.as("丢掉键并让进程内视图一起丢失（creator 句柄不可再取）")
 					.isEqualTo(LeaseService.Hold.LOST);
 			}
-			return (AutoCloseable) () -> {
-			};
+			return CancellationRegistry.CancelState.NOT_CANCELLED;
 		});
 
 		AtomicReference<Throwable> parked = parkUntilRunParked();

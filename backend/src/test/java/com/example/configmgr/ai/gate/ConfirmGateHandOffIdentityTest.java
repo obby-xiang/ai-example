@@ -10,6 +10,7 @@ import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.SseChatEmitter;
 import com.example.configmgr.ai.run.TestRunIds;
+import com.example.configmgr.ai.run.TestRunRegistryFactory;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.TenantUser;
@@ -52,7 +53,7 @@ class ConfirmGateHandOffIdentityTest {
 
 	private final InMemoryRunStore store = new InMemoryRunStore();
 
-	private final RunRegistry registry = mock(RunRegistry.class);
+	private final RunRegistry registry = TestRunRegistryFactory.create(this.store, this.properties);
 
 	private final SseChatEmitter emitter = mock(SseChatEmitter.class);
 
@@ -74,6 +75,9 @@ class ConfirmGateHandOffIdentityTest {
 	@Test
 	void anonymousWaiterIsRejectedBeforePark() {
 		seedSuspendedUnderRecordIdentity();
+		when(this.leases.acquireFenced(anyString(), anyString(), any(), isNull()))
+			.thenReturn(new LeaseService.AcquireResult(LeaseService.AcquireOutcome.ACQUIRED,
+				new LeaseService.Lease(this.store.runLeaseKey(RUN_ID), 1L, "inst-a", true), true));
 
 		assertThat(RequestContextUtils.currentOrNull()).as("前置：本线程无身份").isNull();
 		org.assertj.core.api.Assertions.assertThatThrownBy(

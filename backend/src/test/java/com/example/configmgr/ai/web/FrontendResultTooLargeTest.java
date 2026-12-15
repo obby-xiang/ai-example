@@ -8,9 +8,14 @@ import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunRegistry;
+import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
+import com.example.configmgr.ai.run.TestRunIds;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.common.ErrorBodyFactory;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.memory.ChatMemoryRepository;
@@ -57,6 +62,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  */
 class FrontendResultTooLargeTest {
 
+	private static final String SESSION_ID = "s-frontend-too-large";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "too-large");
+
+	private RequestContextUtils.SafeCloseable identityScope;
+
 	private final ConfirmGate gate = mock(ConfirmGate.class);
 
 	private final RunStore runStore = mock(RunStore.class);
@@ -68,16 +79,36 @@ class FrontendResultTooLargeTest {
 	/** 上限的唯一来源：{@code app.ai.result-budget.callback.max-chars}（本批不新增第二把尺子）。 */
 	private final int limit = new AiProperties().getResultBudget().getCallback().getMaxChars();
 
+	@BeforeEach
+	void bindOwnedRun() {
+		this.identityScope = RequestContextUtils.useContext(1L, 101L);
+		RunSnapshot snapshot = new RunSnapshot();
+		snapshot.setRunId(RUN_ID);
+		snapshot.setSessionId(SESSION_ID);
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
+		when(this.runStore.get(RUN_ID)).thenReturn(snapshot);
+		when(this.runStore.pending(anyString(), anyString())).thenAnswer(invocation ->
+				this.runStore.pendingLenient(invocation.getArgument(0), invocation.getArgument(1)));
+	}
+
+	@AfterEach
+	void releaseOwnedRun() {
+		if (this.identityScope != null) {
+			this.identityScope.close();
+		}
+	}
+
 	@Test
 	void overlongFormJsonIsRejectedBeforeTheGate() throws Exception {
 		PendingToolCall pending = pending("generative_form", PendingToolCall.KIND_FRONTEND,
 				PendingToolCall.PENDING);
-		when(this.runStore.pendingLenient("r-1", "c-1")).thenReturn(pending);
+		when(this.runStore.pendingLenient(RUN_ID, "c-1")).thenReturn(pending);
 		when(this.runStore.instanceId()).thenReturn("test-instance");
 		String formJson = "{\"keyword\":\"" + "A".repeat(9000) + "\",\"scope\":\"XN\"}";
 
 		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
-			.content(body("r-1", "c-1", formJson)))
+			.content(body(RUN_ID, "c-1", formJson)))
 			.andExpect(status().isBadRequest())
 			.andExpect(jsonPath("$.code").value("FRONTEND_RESULT_TOO_LARGE"))
 			.andExpect(jsonPath("$.accepted").value(false))
@@ -106,7 +137,7 @@ class FrontendResultTooLargeTest {
 		PendingToolCall pending = pending("generative_form", PendingToolCall.KIND_FRONTEND,
 				PendingToolCall.PENDING);
 		pending.setArguments(fixture.arguments());
-		when(this.runStore.pendingLenient("r-1", "c-1")).thenReturn(pending);
+		when(this.runStore.pendingLenient(RUN_ID, "c-1")).thenReturn(pending);
 		when(this.runStore.instanceId()).thenReturn("test-instance");
 		when(this.gate.submitFrontendResult(anyString(), anyString(), anyString(), any(), anyBoolean(), any(), any(),
 				org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.isNull()))
@@ -125,11 +156,11 @@ class FrontendResultTooLargeTest {
 			.as("合法普通 8000 + 1000 行快照必须通过真实规则复核").isEmpty();
 
 		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
-			.content(body("r-1", "c-1", result)))
+			.content(body(RUN_ID, "c-1", result)))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.truncated").value(false));
 
-		verify(this.gate).submitFrontendResult("r-1", "c-1", result, null, false, null, null, null, null);
+		verify(this.gate).submitFrontendResult(RUN_ID, "c-1", result, null, false, null, null, null, null);
 	}
 
 	@Test
@@ -137,7 +168,7 @@ class FrontendResultTooLargeTest {
 		PendingToolCall pending = pending("generative_form", PendingToolCall.KIND_FRONTEND,
 				PendingToolCall.PENDING);
 		pending.setArguments(selectionForm());
-		when(this.runStore.pendingLenient("r-1", "c-1")).thenReturn(pending);
+		when(this.runStore.pendingLenient(RUN_ID, "c-1")).thenReturn(pending);
 		when(this.runStore.instanceId()).thenReturn("test-instance");
 		when(this.gate.submitFrontendResult(anyString(), anyString(), anyString(), any(), anyBoolean(), any(), any(),
 				org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.isNull()))
@@ -148,11 +179,11 @@ class FrontendResultTooLargeTest {
 		assertThat(atLimit).hasSize(extended);
 
 		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
-			.content(body("r-1", "c-1", atLimit)))
+			.content(body(RUN_ID, "c-1", atLimit)))
 			.andExpect(status().isOk());
 		String over = "{\"definitionDisplaySnapshot\":[\"" + "A".repeat(extended - 33) + "\"]}";
 		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
-			.content(body("r-1", "c-1", over)))
+			.content(body(RUN_ID, "c-1", over)))
 			.andExpect(status().isBadRequest())
 			.andExpect(jsonPath("$.code").value("FRONTEND_RESULT_TOO_LARGE"))
 			.andExpect(jsonPath("$.limit").value(extended));
@@ -196,7 +227,7 @@ class FrontendResultTooLargeTest {
 	@Test
 	void overlongStructuredResultIsRejectedInsteadOfTruncatingJson() throws Exception {
 		PendingToolCall pending = pending("generative_form", PendingToolCall.KIND_FRONTEND, PendingToolCall.PENDING);
-		when(this.runStore.pendingLenient("r-1", "c-1")).thenReturn(pending);
+		when(this.runStore.pendingLenient(RUN_ID, "c-1")).thenReturn(pending);
 		when(this.runStore.instanceId()).thenReturn("test-instance");
 		StringBuilder summary = new StringBuilder("已应用（用户已确认）：generative_form\n");
 		while (summary.length() < this.limit + 500) {
@@ -213,7 +244,7 @@ class FrontendResultTooLargeTest {
 		assertThat(sheetResult).hasSizeGreaterThan(this.limit);
 
 		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
-			.content(body("r-1", "c-1", sheetResult)))
+			.content(body(RUN_ID, "c-1", sheetResult)))
 			.andExpect(status().isBadRequest())
 			.andExpect(jsonPath("$.code").value("FRONTEND_RESULT_TOO_LARGE"))
 			.andExpect(jsonPath("$.originalChars").value(sheetResult.length()));
@@ -229,25 +260,25 @@ class FrontendResultTooLargeTest {
 	void shortenedStructuredResultPassesThroughVerbatim() throws Exception {
 		PendingToolCall pending = pending("generative_form", PendingToolCall.KIND_FRONTEND,
 				PendingToolCall.PENDING);
-		when(this.runStore.pendingLenient("r-1", "c-1")).thenReturn(pending);
+		when(this.runStore.pendingLenient(RUN_ID, "c-1")).thenReturn(pending);
 		when(this.runStore.instanceId()).thenReturn("test-instance");
-		when(this.gate.submitFrontendResult("r-1", "c-1", "{\"keyword\":\"CNY\"}", null, false, null, null, null, null))
+		when(this.gate.submitFrontendResult(RUN_ID, "c-1", "{\"keyword\":\"CNY\"}", null, false, null, null, null, null))
 			.thenReturn(new ConfirmGate.Submission(ConfirmGate.Outcome.ACCEPTED,
 					settled(PendingToolCall.FRONTEND_RESULT), true, null));
 
 		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
-			.content(body("r-1", "c-1", "{\"keyword\":\"CNY\"}")))
+			.content(body(RUN_ID, "c-1", "{\"keyword\":\"CNY\"}")))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.accepted").value(true))
 			.andExpect(jsonPath("$.truncated").value(false));
 
-		verify(this.gate).submitFrontendResult("r-1", "c-1", "{\"keyword\":\"CNY\"}", null, false, null, null, null, null);
+		verify(this.gate).submitFrontendResult(RUN_ID, "c-1", "{\"keyword\":\"CNY\"}", null, false, null, null, null, null);
 	}
 
 	@Test
 	void overlongPlainTextIsStillTruncatedAndMarked() throws Exception {
 		PendingToolCall pending = pending("navigate_to", PendingToolCall.KIND_FRONTEND, PendingToolCall.PENDING);
-		when(this.runStore.pendingLenient("r-1", "c-1")).thenReturn(pending);
+		when(this.runStore.pendingLenient(RUN_ID, "c-1")).thenReturn(pending);
 		when(this.runStore.instanceId()).thenReturn("test-instance");
 		when(this.gate.submitFrontendResult(anyString(), anyString(), anyString(), any(), anyBoolean(), any(), org.mockito.ArgumentMatchers.isNull(),
 				org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.isNull()))
@@ -256,7 +287,7 @@ class FrontendResultTooLargeTest {
 		String huge = "行内容".repeat(3000);
 
 		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
-			.content(body("r-1", "c-1", huge)))
+			.content(body(RUN_ID, "c-1", huge)))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.truncated").value(true))
 			.andExpect(jsonPath("$.strategy").value("head"));
@@ -272,7 +303,7 @@ class FrontendResultTooLargeTest {
 	@Test
 	void bracePrefixedPlainTextIsNotMistakenForJson() throws Exception {
 		PendingToolCall pending = pending("navigate_to", PendingToolCall.KIND_FRONTEND, PendingToolCall.PENDING);
-		when(this.runStore.pendingLenient("r-1", "c-1")).thenReturn(pending);
+		when(this.runStore.pendingLenient(RUN_ID, "c-1")).thenReturn(pending);
 		when(this.runStore.instanceId()).thenReturn("test-instance");
 		when(this.gate.submitFrontendResult(anyString(), anyString(), anyString(), any(), anyBoolean(), any(), org.mockito.ArgumentMatchers.isNull(),
 				org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.isNull()))
@@ -281,7 +312,7 @@ class FrontendResultTooLargeTest {
 		String text = "{" + "页面结构说明".repeat(2000);
 
 		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
-			.content(body("r-1", "c-1", text)))
+			.content(body(RUN_ID, "c-1", text)))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.truncated").value(true));
 	}
@@ -290,12 +321,12 @@ class FrontendResultTooLargeTest {
 	@Test
 	void whitespacePrefixedJsonArrayCountsAsStructured() throws Exception {
 		PendingToolCall pending = pending("navigate_to", PendingToolCall.KIND_FRONTEND, PendingToolCall.PENDING);
-		when(this.runStore.pendingLenient("r-1", "c-1")).thenReturn(pending);
+		when(this.runStore.pendingLenient(RUN_ID, "c-1")).thenReturn(pending);
 		when(this.runStore.instanceId()).thenReturn("test-instance");
 		String arrayJson = "\n  [\"" + "row\",\"".repeat(2000) + "tail\"]";
 
 		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
-			.content(body("r-1", "c-1", arrayJson)))
+			.content(body(RUN_ID, "c-1", arrayJson)))
 			.andExpect(status().isBadRequest())
 			.andExpect(jsonPath("$.code").value("FRONTEND_RESULT_TOO_LARGE"));
 
@@ -308,7 +339,7 @@ class FrontendResultTooLargeTest {
 	void alreadyDecidedEntryKeepsDuplicateSemantics() throws Exception {
 		PendingToolCall pending = pending("generative_form", PendingToolCall.KIND_FRONTEND,
 				PendingToolCall.FRONTEND_RESULT);
-		when(this.runStore.pendingLenient("r-1", "c-1")).thenReturn(pending);
+		when(this.runStore.pendingLenient(RUN_ID, "c-1")).thenReturn(pending);
 		when(this.runStore.instanceId()).thenReturn("test-instance");
 		when(this.gate.submitFrontendResult(anyString(), anyString(), anyString(), any(), anyBoolean(), any(), org.mockito.ArgumentMatchers.isNull(),
 				org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.isNull()))
@@ -316,7 +347,7 @@ class FrontendResultTooLargeTest {
 		String formJson = "{\"keyword\":\"" + "A".repeat(9000) + "\"}";
 
 		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
-			.content(body("r-1", "c-1", formJson)))
+			.content(body(RUN_ID, "c-1", formJson)))
 			.andExpect(status().isConflict())
 			.andExpect(jsonPath("$.code").value("DUPLICATE_TOOL_CALL_ID"));
 
@@ -326,7 +357,7 @@ class FrontendResultTooLargeTest {
 
 	@Test
 	void unknownEntryKeepsUnknownToolCallSemantics() throws Exception {
-		when(this.runStore.pendingLenient("r-1", "c-1")).thenReturn(null);
+		when(this.runStore.pendingLenient(RUN_ID, "c-1")).thenReturn(null);
 		when(this.runStore.instanceId()).thenReturn("test-instance");
 		when(this.gate.submitFrontendResult(anyString(), anyString(), anyString(), any(), anyBoolean(), any(), org.mockito.ArgumentMatchers.isNull(),
 				org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.isNull()))
@@ -334,7 +365,7 @@ class FrontendResultTooLargeTest {
 		String formJson = "{\"keyword\":\"" + "A".repeat(9000) + "\"}";
 
 		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
-			.content(body("r-1", "c-1", formJson)))
+			.content(body(RUN_ID, "c-1", formJson)))
 			.andExpect(status().isConflict())
 			.andExpect(jsonPath("$.code").value("UNKNOWN_TOOL_CALL"));
 
@@ -349,12 +380,12 @@ class FrontendResultTooLargeTest {
 	@Test
 	void nonFrontendKindIsNotTakenOverByTheSizeGate() throws Exception {
 		PendingToolCall pending = pending("delete_task", PendingToolCall.KIND_CONFIRM, PendingToolCall.PENDING);
-		when(this.runStore.pendingLenient("r-1", "c-1")).thenReturn(pending);
+		when(this.runStore.pendingLenient(RUN_ID, "c-1")).thenReturn(pending);
 		when(this.runStore.instanceId()).thenReturn("test-instance");
 		String formJson = "{\"keyword\":\"" + "A".repeat(9000) + "\"}";
 
 		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
-			.content(body("r-1", "c-1", formJson)))
+			.content(body(RUN_ID, "c-1", formJson)))
 			.andExpect(status().isConflict())
 			.andExpect(jsonPath("$.code").value("TOOL_KIND_MISMATCH"));
 
@@ -371,19 +402,19 @@ class FrontendResultTooLargeTest {
 	 */
 	@Test
 	void shortResultReadsTheEntryOnceForTheKindCheckOnly() throws Exception {
-		when(this.runStore.pendingLenient("r-1", "c-1"))
+		when(this.runStore.pendingLenient(RUN_ID, "c-1"))
 			.thenReturn(pending("generative_form", PendingToolCall.KIND_FRONTEND, PendingToolCall.PENDING));
 		when(this.runStore.instanceId()).thenReturn("test-instance");
-		when(this.gate.submitFrontendResult("r-1", "c-1", "ok", null, false, null, null, null, null))
+		when(this.gate.submitFrontendResult(RUN_ID, "c-1", "ok", null, false, null, null, null, null))
 			.thenReturn(new ConfirmGate.Submission(ConfirmGate.Outcome.ACCEPTED,
 					settled(PendingToolCall.FRONTEND_RESULT), true, null));
 
 		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
-			.content(body("r-1", "c-1", "ok")))
+			.content(body(RUN_ID, "c-1", "ok")))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.truncated").value(false));
 
-		verify(this.runStore, org.mockito.Mockito.times(1)).pendingLenient("r-1", "c-1");
+		verify(this.runStore, org.mockito.Mockito.times(1)).pending(RUN_ID, "c-1");
 	}
 
 	/**
@@ -399,7 +430,7 @@ class FrontendResultTooLargeTest {
 		String formJson = "{\"keyword\":\"" + "A".repeat(9000) + "\"}";
 
 		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
-			.content(cancelledBody("r-1", "c-1", formJson)))
+			.content(cancelledBody(RUN_ID, "c-1", formJson)))
 			.andExpect(status().isOk());
 
 		verify(this.gate).submitFrontendResult(anyString(), anyString(), any(), any(),
@@ -417,13 +448,13 @@ class FrontendResultTooLargeTest {
 			MockMvc localizedMvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(localized).build();
 			PendingToolCall pending = pending("generative_form", PendingToolCall.KIND_FRONTEND,
 					PendingToolCall.PENDING);
-			when(this.runStore.pendingLenient("r-1", "c-1")).thenReturn(pending);
+			when(this.runStore.pendingLenient(RUN_ID, "c-1")).thenReturn(pending);
 			when(this.runStore.instanceId()).thenReturn("test-instance");
 			String formJson = "{\"keyword\":\"" + "A".repeat(9000) + "\"}";
 
 			localizedMvc
 				.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
-					.content(body("r-1", "c-1", formJson)))
+					.content(body(RUN_ID, "c-1", formJson)))
 				.andExpect(status().isBadRequest())
 				.andExpect(jsonPath("$.code").value("FRONTEND_RESULT_TOO_LARGE"))
 				.andExpect(jsonPath("$.message").value(

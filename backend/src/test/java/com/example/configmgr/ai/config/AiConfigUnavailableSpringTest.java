@@ -20,8 +20,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * {@code /chat} 503 且<b>不建流</b>，{@code /api/ai/providers} 空表 —— 这是"零迁移风险"的基线。
  *
  * <p>
- * 与批①之前唯一的差别是"模型侧 bean 现在存在但不被用"，对外响应逐字不变；这也是
- * "移除 conditional 之后没有行为回归"的整链路面证据。
+ * 无 provider 时 {@code /health} 503 的 {@code model} 跟随 {@code application.yml} 的
+ * {@code ${AI_MODEL:}} 空默认，且不暴露 {@code baseUrl}；这是当前对外响应契约的整链路面证据。
  *
  * <p>
  * <b>证红</b>：去掉 {@code AiController#chat} 的 availability 门（或让可用性恒 true）
@@ -34,6 +34,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 		// 显式清空 env key（覆盖 application.yml 的 ${AI_API_KEY:...} 占位）
 		"spring.ai.openai.api-key=",
 		"app.ai.config.reload-interval=0s" })
+@org.junit.jupiter.api.extension.ExtendWith(com.example.configmgr.ai.tenant.TenantContextExtension.class)
 class AiConfigUnavailableSpringTest {
 
 	@Autowired
@@ -59,14 +60,14 @@ class AiConfigUnavailableSpringTest {
 	}
 
 	@Test
-	void healthKeepsTheLegacy503ShapeWithNoProvider() throws Exception {
+	void healthKeeps503ShapeWithNoProvider() throws Exception {
 		this.mockMvc.perform(get("/api/ai/health"))
 			.andExpect(status().isServiceUnavailable())
 			.andExpect(jsonPath("$.available").value(false))
 			.andExpect(jsonPath("$.code").value("AI_UNAVAILABLE"))
-			// 旧键仍在、值与"从 env 回读"逐字相同（批①之前的形态）
-			.andExpect(jsonPath("$.model").value("deepseek-flash"))
-			.andExpect(jsonPath("$.baseUrl").value("https://api.deepseek.com"))
+			// model 跟随 application.yml 的空默认；/health 不暴露 baseUrl
+			.andExpect(jsonPath("$.model").value(""))
+			.andExpect(jsonPath("$.baseUrl").doesNotExist())
 			// 新增键以空值出现（additive，不改变 503 语义）
 			.andExpect(jsonPath("$.defaultModelId").doesNotExist())
 			.andExpect(jsonPath("$.providerId").doesNotExist())
@@ -91,7 +92,7 @@ class AiConfigUnavailableSpringTest {
 
 	@Test
 	void readOnlyConfigEndpointsDegradeToEmpty() throws Exception {
-		this.mockMvc.perform(get("/api/ai/providers"))
+		this.mockMvc.perform(get("/api/ai/providers").header("X-Tenant-Id", "1").header("X-User-Id", "101"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.success").value(true))
 			.andExpect(jsonPath("$.data").isEmpty());

@@ -82,6 +82,13 @@ class DefinitionSelectionFormSettlementTest {
 
 	private final ToolActivityBeacon beacon = mock(ToolActivityBeacon.class);
 
+	private final com.example.configmgr.ai.run.ClaimCoordinator claims =
+			mock(com.example.configmgr.ai.run.ClaimCoordinator.class);
+
+	private final com.example.configmgr.ai.run.ClaimToken claim =
+			new com.example.configmgr.ai.run.ClaimToken("owner-def-form", 1L,
+					java.time.Instant.now().plusSeconds(60));
+
 	private final AiProperties properties = new AiProperties();
 
 	private final List<SlotDefinition> definitions = new ArrayList<>(List.of(
@@ -118,6 +125,9 @@ class DefinitionSelectionFormSettlementTest {
 		});
 		this.gate = new ConfirmGate(this.store, this.registry, this.properties, this.cancellations, this.beacon,
 				List.of(this.guard));
+		when(this.claims.tryClaim(any())).thenReturn(java.util.Optional.of(this.claim));
+		when(this.claims.release(anyString(), any())).thenReturn(true);
+		org.springframework.test.util.ReflectionTestUtils.setField(this.gate, "claimCoordinator", this.claims);
 		this.form = new DefinitionSelectionForm(this.store, this.registry, this.gate, this.codec, this.properties,
 				this.catalog);
 		seedNewTaskRun();

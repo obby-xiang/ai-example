@@ -35,6 +35,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -435,6 +436,8 @@ class RecoveryCoordinatorExecuteAuthorityTest {
         factory.start();
         StringRedisTemplate redis = new StringRedisTemplate(factory);
         redis.afterPropertiesSet();
+        String runsKey = ConversationFactStore.runsKey(SESSION);
+        String countKey = ConversationFactStore.runCountKey(SESSION);
         List<String> keys = List.of(
                 ConversationFactStore.metaKey(SESSION), ConversationFactStore.guardKey(SESSION),
                 ClaimCoordinator.claimKey(SESSION),
@@ -442,7 +445,8 @@ class RecoveryCoordinatorExecuteAuthorityTest {
                 RedisConversationEventStore.runStateKey(SESSION, newRunId),
                 RedisConversationEventStore.fenceKey(SESSION, newRunId),
                 RedisConversationEventStore.leaseKey(SESSION, newRunId),
-                RedisConversationEventStore.terminalAttemptKey(SESSION, newRunId));
+                RedisConversationEventStore.terminalAttemptKey(SESSION, newRunId),
+                runsKey, countKey);
         try {
             redis.delete(keys);
             Map<String, String> meta = new LinkedHashMap<>();
@@ -464,11 +468,14 @@ class RecoveryCoordinatorExecuteAuthorityTest {
                     String.valueOf(claimFence), Duration.ofMinutes(5));
             redis.opsForValue().set(RedisConversationEventStore.leaseKey(SESSION, newRunId),
                     newEpoch + "|inst-a", Duration.ofMinutes(5));
+            redis.opsForZSet().add(runsKey, newRunId, persisted.getCreatedAtMs());
+            redis.expire(runsKey, Duration.ofMinutes(5));
+            redis.opsForValue().set(countKey, "1", Duration.ofMinutes(5));
 
             TerminalCommit terminalCommit = new TerminalCommit(redis, Clock.systemUTC());
             String terminalEventId = "terminal:" + newRunId + ":DONE";
             long ttl = terminalCommit.beginFinalizing(SESSION, newRunId, persisted.getRunEpoch(), claimFence,
-                    terminalEventId, "DONE", 1L);
+                    "claim-owner", "inst-a", terminalEventId, "DONE", 1L);
 
             assertThat(ttl).as("真实 TerminalCommit.beginFinalizing 必须接受持久化 runEpoch").isPositive();
             assertThat(redis.opsForHash().get(RedisConversationEventStore.terminalAttemptKey(SESSION, newRunId),
@@ -690,23 +697,42 @@ class RecoveryCoordinatorExecuteAuthorityTest {
 
         private void injectTerminalKernel(RecoveryCoordinator target) {
             ConversationTerminalKernel kernel = mock(ConversationTerminalKernel.class);
-            when(kernel.tryCommit(any(RunSnapshot.class), any(ClaimToken.class), anyString(), any(TurnFact.class)))
-                    .thenAnswer(invocation -> {
-                        RunSnapshot run = invocation.getArgument(0);
-                        ClaimToken claim = invocation.getArgument(1);
-                        String status = invocation.getArgument(2);
-                        if (!this.runs.isWritePermitted(run.getRunId(), claim, "recovery terminal")) {
-                            return ConversationTerminalKernel.Result.unavailable();
-                        }
-                        long heldEpoch = this.memory.heldRunEpoch(run.getRunId());
-                        if (heldEpoch <= 0L || run.getRunEpoch() != heldEpoch) {
-                            return ConversationTerminalKernel.Result.unavailable();
-                        }
-                        run.setStatus(status);
-                        this.memory.save(run);
-                        return ConversationTerminalKernel.Result.success();
-                    });
+            when(kernel.tryCommit(any(RunSnapshot.class), any(ClaimToken.class), anyString(), any(TurnFact.class),
+                    anyString())).thenAnswer(invocation -> fakeCommit(invocation.getArgument(0),
+                    invocation.getArgument(1), invocation.getArgument(2), invocation.getArgument(3), Map.of()));
+            when(kernel.tryCommit(any(RunSnapshot.class), any(ClaimToken.class), anyString(), any(TurnFact.class),
+                    anyString(), anyMap())).thenAnswer(invocation -> fakeCommit(invocation.getArgument(0),
+                    invocation.getArgument(1), invocation.getArgument(2), invocation.getArgument(3),
+                    invocation.getArgument(5)));
             ReflectionTestUtils.setField(target, "terminalKernel", kernel);
+        }
+
+        private ConversationTerminalKernel.Result fakeCommit(RunSnapshot run, ClaimToken claim, String status,
+                                                             TurnFact finalTurn,
+                                                             Map<String, PendingStatus> overrides) {
+            if (!this.runs.isWritePermitted(run.getRunId(), claim, "recovery terminal")) {
+                return ConversationTerminalKernel.Result.unavailable();
+            }
+            long heldEpoch = this.memory.heldRunEpoch(run.getRunId());
+            if (heldEpoch <= 0L || run.getRunEpoch() != heldEpoch) {
+                return ConversationTerminalKernel.Result.unavailable();
+            }
+            run.setStatus(status);
+            this.memory.save(run);
+            if (Objects.equals(OLD_RUN, run.getRunId())) {
+                this.turnRef.set(finalTurn);
+                PendingCardFact current = this.cardRef.get();
+                PendingStatus target = switch (status) {
+                    case RunSnapshot.DONE -> PendingStatus.APPROVED;
+                    case RunSnapshot.EXPIRED -> PendingStatus.EXPIRED;
+                    default -> PendingStatus.CANCELLED;
+                };
+                PendingStatus cardStatus = overrides.getOrDefault(current.cardId(), target);
+                this.cardRef.set(new PendingCardFact(current.cardId(), current.type(), current.runId(),
+                        current.turnId(), current.schemaVersion(), current.version(), cardStatus,
+                        cardStatus.name(), current.toolCallId(), current.createdAtMs()));
+            }
+            return ConversationTerminalKernel.Result.success();
         }
 
         private SseChatEmitter emitterFor(String runId) {
@@ -771,7 +797,8 @@ class RecoveryCoordinatorExecuteAuthorityTest {
         }
 
         private static PendingCardFact card(PendingStatus status) {
-            return new PendingCardFact(CARD, "TOOL", OLD_RUN, TURN, 1, 3, status, null, "call-1", Instant.now().toEpochMilli());
+            return new PendingCardFact(CARD, "TOOL", OLD_RUN, TURN, 1, 3, status, null, "call-1",
+                    Instant.now().toEpochMilli());
         }
     }
 }

@@ -6,16 +6,20 @@ import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.util.List;
 import java.util.Optional;
 
 /**
- * 全局配置键值仓储（主键 = 键名）。
+ * 租户配置键值仓储（主键 = tenant_id + setting_key）。
  */
-public interface AiSettingRepository extends JpaRepository<AiSetting, String> {
+public interface AiSettingRepository extends JpaRepository<AiSetting, AiSetting.Key> {
 
-    Optional<AiSetting> findBySettingKey(String settingKey);
+    Optional<AiSetting> findByTenantIdAndSettingKey(Long tenantId, String settingKey);
+
+    List<AiSetting> findAllByTenantId(Long tenantId);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("select setting from AiSetting setting where setting.settingKey = :settingKey")
-    Optional<AiSetting> findBySettingKeyForUpdate(@Param("settingKey") String settingKey);
+    @Query("select setting from AiSetting setting where setting.tenantId = :tenantId and setting.settingKey = :settingKey")
+    Optional<AiSetting> findByTenantIdAndSettingKeyForUpdate(@Param("tenantId") Long tenantId,
+                                                             @Param("settingKey") String settingKey);
 }

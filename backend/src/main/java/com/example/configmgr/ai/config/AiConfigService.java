@@ -8,6 +8,7 @@ import com.example.configmgr.ai.config.db.AiProviderRepository;
 import com.example.configmgr.ai.config.db.AiSetting;
 import com.example.configmgr.ai.config.db.AiSettingRepository;
 import com.example.configmgr.ai.observe.LogSampling;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -137,21 +138,39 @@ public class AiConfigService {
 
     private final OpenAiChatProperties chatProperties;
 
-    private final AtomicReference<CompletableFuture<RefreshOutcome>> refreshInFlight = new AtomicReference<>();
+    private final Map<Long, TenantState> tenantStates = new ConcurrentHashMap<>();
 
-    /**
-     * 按 provider code 记"已告警过解不开"，避免可用性探活逐秒刷 WARN。
-     */
-    private final Map<String, Boolean> unreadableWarned = new ConcurrentHashMap<>();
+    private static final class TenantState {
 
-    private volatile ConfigSnapshot snapshot;
+        private final long tenantId;
 
-    private volatile long lastCheckAtMs;
+        private final AtomicReference<CompletableFuture<RefreshOutcome>> refreshInFlight = new AtomicReference<>();
 
-    /**
-     * 上一次加载是否失败（M2）：失败 ⇒ 下一个 tick 无条件重试，不依赖版本号变化。
-     */
-    private volatile boolean lastLoadFailed;
+        /**
+         * 按 provider code 记"已告警过解不开"，避免可用性探活逐秒刷 WARN。
+         */
+        private final Map<String, Boolean> unreadableWarned = new ConcurrentHashMap<>();
+
+        private volatile ConfigSnapshot snapshot;
+
+        private volatile long lastCheckAtMs;
+
+        /**
+         * 上一次加载是否失败（M2）：失败 ⇒ 下一个 tick 无条件重试，不依赖版本号变化。
+         */
+        private volatile boolean lastLoadFailed;
+
+        private TenantState(long tenantId) {
+            this.tenantId = tenantId;
+        }
+    }
+
+    private TenantState stateFor(long tenantId) {
+        if (tenantId <= 0L) {
+            throw new IllegalArgumentException("tenantId must be positive: " + tenantId);
+        }
+        return this.tenantStates.computeIfAbsent(tenantId, TenantState::new);
+    }
 
     public AiConfigService(AiProviderRepository providerRepository, AiProviderModelRepository modelRepository,
                            AiSettingRepository settingRepository, Environment environment, AiKeyCipher cipher,
@@ -170,18 +189,23 @@ public class AiConfigService {
     // ── 快照 ────────────────────────────────────────────────────────────────
 
     /**
-     * 当前快照（必要时按版本号重载）。已有读者在刷新期间始终使用 last-good。
+     * 当前租户快照（必要时按版本号重载）。已有读者在刷新期间始终使用 last-good。
      */
     public ConfigSnapshot current() {
-        ConfigSnapshot snap = this.snapshot;
+        return current(RequestContextUtils.getTenantId());
+    }
+
+    ConfigSnapshot current(long tenantId) {
+        TenantState state = stateFor(tenantId);
+        ConfigSnapshot snap = state.snapshot;
         long now = System.currentTimeMillis();
-        if (snap == null || now - this.lastCheckAtMs >= reloadIntervalMs()) {
-            CompletableFuture<RefreshOutcome> flight = startRefresh(false);
+        if (snap == null || now - state.lastCheckAtMs >= reloadIntervalMs()) {
+            CompletableFuture<RefreshOutcome> flight = startRefresh(state, false);
             if (snap == null) {
-                awaitRefresh(flight, false);
+                awaitRefresh(state, flight, false);
             }
         }
-        ConfigSnapshot current = this.snapshot;
+        ConfigSnapshot current = state.snapshot;
         if (current == null) {
             throw new IllegalStateException("initial AI config snapshot is unavailable");
         }
@@ -192,7 +216,11 @@ public class AiConfigService {
      * 强制重载（种子或配置写提交后）。
      */
     public ConfigSnapshot reload() {
-        return reloadWithOutcome().snapshot();
+        return reload(RequestContextUtils.getTenantId());
+    }
+
+    ConfigSnapshot reload(long tenantId) {
+        return reloadWithOutcome(tenantId).snapshot();
     }
 
     /**
@@ -208,15 +236,20 @@ public class AiConfigService {
      * 强制重载并如实报告结局；等待超时不取消在途加载。
      */
     public ReloadResult reloadWithOutcome() {
+        return reloadWithOutcome(RequestContextUtils.getTenantId());
+    }
+
+    ReloadResult reloadWithOutcome(long tenantId) {
+        TenantState state = stateFor(tenantId);
         while (true) {
-            RefreshOutcome outcome = awaitRefresh(startRefresh(true), true);
+            RefreshOutcome outcome = awaitRefresh(state, startRefresh(state, true), true);
             if (outcome.forced()) {
                 return outcome.result();
             }
         }
     }
 
-    private RefreshOutcome awaitRefresh(CompletableFuture<RefreshOutcome> flight, boolean forced) {
+    private RefreshOutcome awaitRefresh(TenantState state, CompletableFuture<RefreshOutcome> flight, boolean forced) {
         try {
             return flight.get(REFRESH_WAIT_SECONDS, TimeUnit.SECONDS);
         } catch (InterruptedException ex) {
@@ -226,57 +259,57 @@ public class AiConfigService {
             // 等待失败时保留当前快照，并按原契约返回未刷新结果。
             log.warn("AI config refresh wait failed; using the current snapshot", ex);
         }
-        return new RefreshOutcome(new ReloadResult(this.snapshot, false), forced);
+        return new RefreshOutcome(new ReloadResult(state.snapshot, false), forced);
     }
 
     private record RefreshOutcome(ReloadResult result, boolean forced) {
     }
 
-    private CompletableFuture<RefreshOutcome> startRefresh(boolean force) {
+    private CompletableFuture<RefreshOutcome> startRefresh(TenantState state, boolean force) {
         while (true) {
-            CompletableFuture<RefreshOutcome> existing = this.refreshInFlight.get();
+            CompletableFuture<RefreshOutcome> existing = state.refreshInFlight.get();
             if (existing != null) {
                 return existing;
             }
             CompletableFuture<RefreshOutcome> candidate = new CompletableFuture<>();
-            if (!this.refreshInFlight.compareAndSet(null, candidate)) {
+            if (!state.refreshInFlight.compareAndSet(null, candidate)) {
                 continue;
             }
             try {
-                candidate.complete(performRefresh(force));
+                candidate.complete(performRefresh(state, force));
             } catch (RuntimeException ex) {
-                applyLoad(new LoadOutcome(this.snapshot, false));
-                this.lastCheckAtMs = System.currentTimeMillis();
+                applyLoad(state, new LoadOutcome(state.snapshot, false));
+                state.lastCheckAtMs = System.currentTimeMillis();
                 log.warn("config refresh failed (keeping last good snapshot)", ex);
-                candidate.complete(new RefreshOutcome(new ReloadResult(this.snapshot, false), force));
+                candidate.complete(new RefreshOutcome(new ReloadResult(state.snapshot, false), force));
             } finally {
-                this.refreshInFlight.compareAndSet(candidate, null);
+                state.refreshInFlight.compareAndSet(candidate, null);
             }
             return candidate;
         }
     }
 
-    private RefreshOutcome performRefresh(boolean force) {
-        ConfigSnapshot snap = this.snapshot;
+    private RefreshOutcome performRefresh(TenantState state, boolean force) {
+        ConfigSnapshot snap = state.snapshot;
         if (!force) {
-            if (!isReloadRequired(snap)) {
-                this.lastCheckAtMs = System.currentTimeMillis();
+            if (!isReloadRequired(state, snap)) {
+                state.lastCheckAtMs = System.currentTimeMillis();
                 return new RefreshOutcome(new ReloadResult(snap, true), false);
             }
-            LoadOutcome outcome = load();
-            applyLoad(outcome);
-            this.lastCheckAtMs = System.currentTimeMillis();
-            return new RefreshOutcome(new ReloadResult(this.snapshot, outcome.ok()), false);
+            LoadOutcome outcome = load(state);
+            applyLoad(state, outcome);
+            state.lastCheckAtMs = System.currentTimeMillis();
+            return new RefreshOutcome(new ReloadResult(state.snapshot, outcome.ok()), false);
         }
-        LoadOutcome outcome = load();
-        applyLoad(outcome);
-        this.lastCheckAtMs = System.currentTimeMillis();
-        return new RefreshOutcome(new ReloadResult(this.snapshot, outcome.ok()), true);
+        LoadOutcome outcome = load(state);
+        applyLoad(state, outcome);
+        state.lastCheckAtMs = System.currentTimeMillis();
+        return new RefreshOutcome(new ReloadResult(state.snapshot, outcome.ok()), true);
     }
 
-    private void applyLoad(LoadOutcome outcome) {
-        this.snapshot = outcome.snapshot();
-        this.lastLoadFailed = !outcome.ok();
+    private void applyLoad(TenantState state, LoadOutcome outcome) {
+        state.snapshot = outcome.snapshot();
+        state.lastLoadFailed = !outcome.ok();
     }
 
     private long reloadIntervalMs() {
@@ -287,62 +320,65 @@ public class AiConfigService {
     private record LoadOutcome(ConfigSnapshot snapshot, boolean ok) {
     }
 
-    private boolean isReloadRequired(ConfigSnapshot snap) {
-        if (snap == null || this.lastLoadFailed) {
+    private boolean isReloadRequired(TenantState state, ConfigSnapshot snap) {
+        if (snap == null || state.lastLoadFailed) {
             return true;
         }
-        Long dbVersion = readDbVersion();
+        Long dbVersion = readDbVersion(state.tenantId);
         return dbVersion != null && dbVersion != snap.version();
     }
 
-    private Long readDbVersion() {
+    private Long readDbVersion(long tenantId) {
         try {
-            return this.settingRepository.findBySettingKey(AiSetting.CONFIG_VERSION)
+            return this.settingRepository.findByTenantIdAndSettingKey(tenantId, AiSetting.CONFIG_VERSION)
                     .map(AiSetting::getValueJson)
                     .map(AiConfigService::parseVersion)
                     .orElse(0L);
         } catch (Exception ex) {
             if (LogSampling.canAcquire("config-version-read")) {
-                log.warn("config version read failed (keeping current snapshot until the next check)", ex);
+                log.warn("config version read failed tenantId={} (keeping current snapshot until the next check)",
+                        tenantId, ex);
             }
             return null;
         }
     }
 
-    private LoadOutcome load() {
+    private LoadOutcome load(TenantState state) {
         try {
             for (int attempt = 1; attempt <= 3; attempt++) {
-                Long before = readDbVersion();
+                Long before = readDbVersion(state.tenantId);
                 if (before == null) {
                     throw new IllegalStateException("config.version is unreadable before snapshot load");
                 }
-                ConfigSnapshot loaded = loadOnce();
-                Long after = readDbVersion();
+                ConfigSnapshot loaded = loadOnce(state.tenantId);
+                Long after = readDbVersion(state.tenantId);
                 if (after != null && Objects.equals(before, after) && loaded.version() == after) {
                     return new LoadOutcome(loaded, true);
                 }
                 if (log.isDebugEnabled()) {
-                    log.debug("config snapshot changed during load, retrying attempt={} before={} after={}", attempt, before, after);
+                    log.debug("config snapshot changed during load tenantId={} attempt={} before={} after={}",
+                            state.tenantId, attempt, before, after);
                 }
             }
             throw new IllegalStateException("config snapshot did not stabilize after 3 loads");
         } catch (Exception ex) {
             // 读库失败或版本持续变化时保留 last-good，绝不发布分批读取拼出的混合快照。
-            if (!this.lastLoadFailed) {
-                log.warn("config snapshot load failed (keeping last good snapshot; retried on next version check)",
-                        ex);
+            if (!state.lastLoadFailed) {
+                log.warn("config snapshot load failed tenantId={} (keeping last good snapshot; retried on next version check)",
+                        state.tenantId, ex);
             }
-            return new LoadOutcome(this.snapshot, false);
+            return new LoadOutcome(state.snapshot, false);
         }
     }
 
-    private ConfigSnapshot loadOnce() {
-        List<AiProvider> providers = this.providerRepository.findAllByOrderBySortOrderAscIdAsc();
+    private ConfigSnapshot loadOnce(long tenantId) {
+        List<AiProvider> providers = this.providerRepository.findAllByTenantIdOrderBySortOrderAscIdAsc(tenantId);
         List<Long> ids = providers.stream().map(AiProvider::getId).filter(Objects::nonNull).toList();
         List<AiProviderModel> models = CollectionUtils.isEmpty(ids) ? List.of()
-                : this.modelRepository.findByProviderIdInOrderBySortOrderAscIdAsc(ids);
+                : this.modelRepository.findByTenantIdAndProviderIdInOrderBySortOrderAscIdAsc(tenantId, ids);
         Map<String, String> settings = new LinkedHashMap<>();
-        this.settingRepository.findAll().forEach(setting -> settings.put(setting.getSettingKey(), setting.getValueJson()));
+        this.settingRepository.findAllByTenantId(tenantId)
+                .forEach(setting -> settings.put(setting.getSettingKey(), setting.getValueJson()));
         return new ConfigSnapshot(parseVersion(settings.get(AiSetting.CONFIG_VERSION)), providers, models, settings);
     }
 
@@ -392,7 +428,7 @@ public class AiConfigService {
     }
 
     /**
-     * 全局默认参数（{@code ai_setting}）的视图（{@code GET/PUT /api/ai/settings/defaults}）。
+     * 当前租户默认参数（{@code ai_setting}）的视图（{@code GET/PUT /api/ai/settings/defaults}）。
      *
      * <p>
      * <b>读时容错</b>（批① M3 的口径）：脏值（{@code "hot"} / {@code NaN} / 负数）不抛，按"未设置"
@@ -409,7 +445,7 @@ public class AiConfigService {
     }
 
     /**
-     * 当前全局默认参数。
+     * 当前租户默认参数。
      */
     public Defaults defaults() {
         ConfigSnapshot snap = current();
@@ -518,14 +554,20 @@ public class AiConfigService {
         if (!CollectionUtils.isEmpty(snap.providers())) {
             return snap.providers();
         }
-        return StringUtils.isNotBlank(envApiKey()) ? List.of(envSeedProvider()) : List.of();
+        return StringUtils.isNotBlank(envApiKey())
+                ? List.of(envSeedProvider(RequestContextUtils.getTenantId())) : List.of();
     }
 
     /**
      * 合成的 env 种子行 —— 内容与 {@link AiConfigSeeder} 将写入的行逐值一致（不是第二套真相）。
      */
     public AiProvider envSeedProvider() {
+        return envSeedProvider(RequestContextUtils.getTenantId());
+    }
+
+    public AiProvider envSeedProvider(long tenantId) {
         AiProvider provider = new AiProvider();
+        provider.setTenantId(tenantId);
         provider.setCode(ENV_PROVIDER_CODE);
         provider.setDisplayName(ENV_PROVIDER_DISPLAY_NAME);
         provider.setBaseUrl(resolveEnvBaseUrl());
@@ -542,7 +584,12 @@ public class AiConfigService {
      * 种子模型（与合成行配套；能力缺省关闭，上下文窗口未知时不写占位值）。
      */
     public AiProviderModel envSeedModel() {
+        return envSeedModel(RequestContextUtils.getTenantId());
+    }
+
+    public AiProviderModel envSeedModel(long tenantId) {
         AiProviderModel model = new AiProviderModel();
+        model.setTenantId(tenantId);
         model.setModelId(resolveEnvModelId());
         model.setDisplayName(resolveEnvModelId());
         model.setSupportsToolCalling(false);
@@ -1028,8 +1075,11 @@ public class AiConfigService {
     }
 
     private void warnOnceUnreadable(AiProvider provider, AiKeyCipher.KeyCipherException ex) {
-        String key = String.valueOf(provider.getCode());
-        if (this.unreadableWarned.putIfAbsent(key, Boolean.TRUE) == null) {
+        long tenantId = provider.getTenantId() != null ? provider.getTenantId()
+                : RequestContextUtils.getTenantId();
+        String key = tenantId + ":" + provider.getCode();
+        TenantState state = stateFor(tenantId);
+        if (state.unreadableWarned.putIfAbsent(key, Boolean.TRUE) == null) {
             log.warn("provider={} key cannot be decrypted ({}): reporting {}, not falling back to env key; fix = restore AI_SECRET_KEK"
                     + " or re-enter the key", key, ex.getCode(), CODE_KEY_UNREADABLE, ex);
         }
@@ -1164,7 +1214,7 @@ public class AiConfigService {
     }
 
     /**
-     * 全局默认参数（{@code ai_setting}）里的一项；缺省返回空。
+     * 当前租户默认参数（{@code ai_setting}）里的一项；缺省返回空。
      */
     public Optional<String> setting(String key) {
         return Optional.ofNullable(current().settings().get(key)).filter(StringUtils::isNotBlank);
@@ -1206,12 +1256,12 @@ public class AiConfigService {
          * 运行时缓存键的成分之一（不含明文 key）。
          */
         public String runtimeKey() {
-            return runtimeKeyOf(this);
+            return RequestContextUtils.getTenantId() + "|" + runtimeKeyOf(this);
         }
     }
 
     /**
-     * RuntimeKey = providerId | keyFingerprint | baseUrl | completionsPath（模型刻意不在内）。
+     * RuntimeKey = providerId | keyFingerprint | baseUrl | completionsPath（模型刻意不在内；租户由调用方加前缀）。
      */
     public static String runtimeKeyOf(ResolvedProvider resolved) {
         return String.valueOf(resolved.providerId() == null ? "env" : resolved.providerId()) + "|"

@@ -28,6 +28,7 @@ import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.chat.metadata.ChatResponseMetadata;
 import org.springframework.ai.openai.OpenAiChatOptions;
+import org.mockito.ArgumentCaptor;
 
 import java.util.List;
 import java.util.Map;
@@ -103,6 +104,8 @@ class ChatModelContractTest {
 
 	private ResilientChatService service;
 
+	private Prompt lastPrompt;
+
 	@BeforeEach
 	void setUp() {
 		this.watchdogExecutor = Executors.newSingleThreadScheduledExecutor(runnable -> {
@@ -139,8 +142,8 @@ class ChatModelContractTest {
 		// 锁住时参数必须被<b>丢弃</b>：派生运行态的 overrides 应是 NONE
 		when(this.providerRegistry.forRequest(any(), eq("deepseek-flash"), eq(AiProviderRegistry.Overrides.NONE)))
 			.thenReturn(runtime("deepseek-flash"));
-		when(this.streamSpec.chatResponse()).thenAnswer(invocation -> reactor.core.publisher.Flux.just(chunk("好了"),
-				terminal()));
+		when(this.chatModel.stream(any(Prompt.class))).thenAnswer(invocation -> reactor.core.publisher.Flux.just(
+				chunk("好了"), terminal()));
 
 		List<Map<String, Object>> frames = runChat(new AiChatRequest(SESSION_ID, "你好", null, "deepseek-flash",
 				7L, new AiChatRequest.Params(0.1d, 0.2d, 512), null, null, null));
@@ -156,8 +159,8 @@ class ChatModelContractTest {
 		when(this.providerRegistry.forRequest(any(), eq("deepseek-flash"),
 				eq(new AiProviderRegistry.Overrides(0.1d, 0.2d, 512))))
 			.thenReturn(runtime("deepseek-flash"));
-		when(this.streamSpec.chatResponse()).thenAnswer(invocation -> reactor.core.publisher.Flux.just(chunk("好了"),
-				terminal()));
+		when(this.chatModel.stream(any(Prompt.class))).thenAnswer(invocation -> reactor.core.publisher.Flux.just(
+				chunk("好了"), terminal()));
 
 		List<Map<String, Object>> frames = runChat(new AiChatRequest(SESSION_ID, "你好", null, "deepseek-flash",
 				7L, new AiChatRequest.Params(0.1d, 0.2d, 512), null, null, null));
@@ -183,15 +186,14 @@ class ChatModelContractTest {
 		when(this.providerRegistry.forRequest(any(), eq("plain-model"), any()))
 			.thenReturn(runtime("plain-model"));
 		when(this.providerRegistry.allowUserParams()).thenReturn(true);
-		when(this.streamSpec.chatResponse()).thenAnswer(invocation -> reactor.core.publisher.Flux.just(chunk("纯问答"),
-				terminal()));
+		when(this.chatModel.stream(any(Prompt.class))).thenAnswer(invocation -> reactor.core.publisher.Flux.just(
+				chunk("纯问答"), terminal()));
 
 		List<Map<String, Object>> frames = runChat(new AiChatRequest(SESSION_ID, "你好", null, "plain-model", 7L, null, null, null, null));
 
-		// 断言的是"交给模型的工具面"而不是内部读取：导出收尾的披露探测（disclosedStartExport）
-		// 会读一次 registry 的披露面，那不是把工具交给模型。
-		verify(this.requestSpec, never()).toolCallbacks(org.mockito.ArgumentMatchers
-			.<List<org.springframework.ai.tool.ToolCallback>>argThat(list -> list != null && !list.isEmpty()));
+		// 断言的是"交给模型的工具面"而不是内部读取：检查当前 ChatModel.stream 收到的 Prompt options。
+		OpenAiChatOptions options = (OpenAiChatOptions) this.lastPrompt.getOptions();
+		assertThat(options.getToolCallbacks()).isNullOrEmpty();
 		assertThat(FrameContract.ofType(frames, "tool_start")).as("不支持工具调用的模型不该有任何工具帧").isEmpty();
 		assertThat(FrameContract.oneOfType(frames, "done")).as("降级不是错误：正常 done 收尾").isNotNull();
 	}
@@ -204,7 +206,7 @@ class ChatModelContractTest {
 		stubFluentChain();
 		when(this.providerRegistry.allowUserParams()).thenReturn(true);
 		when(this.providerRegistry.forRequest(any(), eq("deepseek-pro"), any())).thenReturn(runtime("deepseek-pro"));
-		when(this.streamSpec.chatResponse()).thenAnswer(invocation -> reactor.core.publisher.Flux.just(
+		when(this.chatModel.stream(any(Prompt.class))).thenAnswer(invocation -> reactor.core.publisher.Flux.just(
 				chunkWithModel("好了", "deepseek-pro-0715"), terminalWithModel("deepseek-pro-0715")));
 
 		List<Map<String, Object>> frames = runChat(new AiChatRequest(SESSION_ID, "你好", null, "deepseek-pro", 7L, null, null, null, null));
@@ -218,8 +220,8 @@ class ChatModelContractTest {
 		stubFluentChain();
 		when(this.providerRegistry.allowUserParams()).thenReturn(true);
 		when(this.providerRegistry.forRequest(any(), eq("deepseek-pro"), any())).thenReturn(runtime("deepseek-pro"));
-		when(this.streamSpec.chatResponse()).thenAnswer(invocation -> reactor.core.publisher.Flux.just(chunk("好了"),
-				terminal()));
+		when(this.chatModel.stream(any(Prompt.class))).thenAnswer(invocation -> reactor.core.publisher.Flux.just(
+				chunk("好了"), terminal()));
 
 		List<Map<String, Object>> frames = runChat(new AiChatRequest(SESSION_ID, "你好", null, "deepseek-pro", 7L, null, null, null, null));
 
@@ -229,15 +231,10 @@ class ChatModelContractTest {
 
 	// ── 装配与执行 ──────────────────────────────────────────────────────────
 
-	/** {@code chat()} 走 ChatClient 的流式链：逐层返回同一个 spec，末端接回 {@code streamSpec}。 */
+	/** 当前 chat() 直接走 ChatModel.stream(Prompt)；默认给一个正常结束流，各用例可覆盖。 */
 	private void stubFluentChain() {
-		when(this.chatClient.prompt()).thenReturn(this.requestSpec);
-		when(this.requestSpec.system(any(String.class))).thenReturn(this.requestSpec);
-		when(this.requestSpec.user(any(String.class))).thenReturn(this.requestSpec);
-		when(this.requestSpec.advisors(any(java.util.function.Consumer.class))).thenReturn(this.requestSpec);
-		when(this.requestSpec.toolContext(any(java.util.Map.class))).thenReturn(this.requestSpec);
-		when(this.requestSpec.toolCallbacks(any(java.util.List.class))).thenReturn(this.requestSpec);
-		when(this.requestSpec.stream()).thenReturn(this.streamSpec);
+		when(this.chatModel.stream(any(Prompt.class))).thenAnswer(invocation -> reactor.core.publisher.Flux.just(
+				chunk("好了"), terminal()));
 	}
 
 	private void runtimeFor(String modelId) {
@@ -260,6 +257,9 @@ class ChatModelContractTest {
 		SseChatEmitter out = this.registry.of(RUN_ID);
 		FrameWire wire = FrameWire.attachTo(out);
 		this.service.chat(RUN_ID, request, out);
+		ArgumentCaptor<Prompt> prompt = ArgumentCaptor.forClass(Prompt.class);
+		verify(this.chatModel).stream(prompt.capture());
+		this.lastPrompt = prompt.getValue();
 		FrameContract.assertConformant(wire.frames());
 		return wire.frames();
 	}

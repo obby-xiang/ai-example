@@ -246,7 +246,7 @@ public final class ToolSchemaSnapshot {
             Approximate approximate = location.approximate();
             copiedLocation = new UserLocation(location.type(), approximate == null ? null
                     : new Approximate(approximate.city(), approximate.country(), approximate.region(),
-                            approximate.timezone()));
+                    approximate.timezone()));
         }
         return new WebSearchOptions(source.searchContextSize(), copiedLocation);
     }

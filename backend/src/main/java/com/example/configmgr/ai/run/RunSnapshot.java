@@ -42,7 +42,7 @@ import java.util.Objects;
  * {@link #reasoningEffort}/{@link #reasoningReplayEnabled}：
  * <b>生效参数与同模型协议回放策略冻结</b>
  * （首笔快照写死；同一 run 续跑不移志，新 run 才读新配置）；</li>
- * <li>{@link #status}：RUNNING / SUSPENDED / DONE / FAILED / CANCELLED —— 供重启后的发现与幂等判定。
+ * <li>{@link #status}：RUNNING / SUSPENDED / DONE / FAILED / CANCELLED / EXPIRED —— 供重启后的发现与幂等判定。
  *     <b>取消是吸收态</b>：快照写入路径的原子守卫保证任何非取消状态都不得从 CANCELLED 转出
  *     （见 {@code RunStore#saveStatusUnlessCancelled}）。</li>
  * </ul>
@@ -66,10 +66,15 @@ public class RunSnapshot {
     public static final String CANCELLED = "CANCELLED";
 
     /**
-     * 统一终态判定：DONE / FAILED / CANCELLED 为终态。
+     * 运行到期或会话到期收口（终态：显式 EXPIRED，不再续跑）。
+     */
+    public static final String EXPIRED = "EXPIRED";
+
+    /**
+     * 统一终态判定：DONE / FAILED / CANCELLED / EXPIRED 为终态。
      *
      * <h2>为什么必须唯一函数</h2>
-     * 若把 {@code DONE|FAILED|CANCELLED} 这一组字面量散落在多处
+     * 若把 {@code DONE|FAILED|CANCELLED|EXPIRED} 这一组字面量散落在多处
      * （{@code AiController#isTerminal}、{@code RunStore#save} 的 session→current 索引分支、
      * {@code RecoveryCoordinator} 的早退比较），
      * 任何一处漏改都会造成"一边认为终态、一边还在续跑"的分叉（例如终态轮被重新发现并驱动）。
@@ -78,7 +83,7 @@ public class RunSnapshot {
      */
     public static boolean isTerminal(String status) {
         return Objects.equals(DONE, status) || Objects.equals(FAILED, status)
-                || Objects.equals(CANCELLED, status);
+                || Objects.equals(CANCELLED, status) || Objects.equals(EXPIRED, status);
     }
 
     @JsonProperty("runId")

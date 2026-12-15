@@ -64,14 +64,28 @@ public final class TestChatServices {
         RunStore store = (RunStore) ReflectionTestUtils.getField(service, "store");
         ConversationTerminalKernel kernel = new ConversationTerminalKernel(null, facts, null, null, null) {
             @Override
-            public Result tryCommit(RunSnapshot run, ClaimToken claim, String status, TurnFact finalTurn) {
-                if (run != null) {
-                    run.setStatus(status);
-                    if (store != null) {
-                        store.save(run);
-                    }
+            public Result tryCommit(RunSnapshot run, ClaimToken claim, String status, TurnFact finalTurn,
+                                    String runLeaseOwner) {
+                return tryCommit(run, claim, status, finalTurn, runLeaseOwner, java.util.Map.of());
+            }
+
+            @Override
+            public Result tryCommit(RunSnapshot run, ClaimToken claim, String status, TurnFact finalTurn,
+                                    String runLeaseOwner,
+                                    java.util.Map<String, com.example.configmgr.ai.fact.PendingStatus> cardOverrides) {
+                if (run == null || store == null || run.getRunId() == null
+                        || !store.isWritePermitted(run.getRunId(), claim, "terminal commit")) {
+                    return Result.unavailable();
                 }
-                return Result.success();
+                if (finalTurn != null) {
+                    facts.create(run.getSessionId(), java.time.Instant.now());
+                    facts.replaceTurn(run.getSessionId(), finalTurn, claim);
+                }
+                run.setStatus(status);
+                if (RunSnapshot.CANCELLED.equals(status)) {
+                    run.setCancelled(true);
+                }
+                return store.isStatusSavedUnlessCancelled(run) ? Result.success() : Result.unavailable();
             }
         };
         ReflectionTestUtils.setField(service, "terminalKernel", kernel);

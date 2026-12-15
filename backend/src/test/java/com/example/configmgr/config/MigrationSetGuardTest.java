@@ -84,7 +84,7 @@ class MigrationSetGuardTest {
 		assertThat(h2Versions).as("H2 版本号不得重复（同号冲突会让 Flyway 启动失败）")
 				.doesNotHaveDuplicates();
 		assertThat(pgVersions).as("PG 版本号不得重复").doesNotHaveDuplicates();
-		assertThat(h2Versions).as("当前 H2 基线").containsExactly("1", "2", "3", "4", "5", "6", "7", "8");
+		assertThat(h2Versions).as("当前 H2 基线").containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10");
 		assertThat(pgVersions).as("两目录版本完整对齐：PG 不得缺号/多号")
 				.containsExactlyElementsOf(h2Versions);
 	}

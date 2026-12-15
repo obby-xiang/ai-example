@@ -3,8 +3,6 @@ package com.example.configmgr.job.service;
 import com.example.configmgr.config.AppProperties;
 import com.example.configmgr.data.entity.ConfigDataRow;
 import com.example.configmgr.data.entity.ConfigStagingRow;
-import com.example.configmgr.data.repo.ConfigDataRowRepository;
-import com.example.configmgr.data.repo.ConfigStagingRowRepository;
 import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.entity.ConfigField;
 import com.example.configmgr.definition.service.DefinitionService;
@@ -22,14 +20,21 @@ import com.example.configmgr.task.service.TaskService;
 import com.example.configmgr.task.service.TaskSseService;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.example.configmgr.ai.config.AiJsonUtils;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.interceptor.TransactionAspectSupport;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.HashMap;
 import java.util.HashSet;
@@ -59,8 +64,6 @@ public class PrecheckJobRunner {
 
     private final DefinitionService definitionService;
     private final DependencyResolver dependencyResolver;
-    private final ConfigDataRowRepository dataRowRepository;
-    private final ConfigStagingRowRepository stagingRowRepository;
     private final TaskItemRepository taskItemRepository;
     private final TaskFileRepository taskFileRepository;
     private final ValidationIssueRepository issueRepository;
@@ -73,8 +76,16 @@ public class PrecheckJobRunner {
     private final JobProgressService progressService;
     private final JobTerminalWriter terminalWriter;
     private final JobRepository jobRepository;
+    private final PlatformTransactionManager transactionManager;
 
-    @Transactional
+    public static final int MAX_REFERENCE_ROWS = 50_000;
+
+    private static final int REFERENCE_READ_BATCH_SIZE = 500;
+
+    @PersistenceContext
+    private EntityManager entityManager;
+
+    @Transactional(isolation = Isolation.REPEATABLE_READ)
     public void run(Job job) {
         final Long jobId = job.getId();
         final Long taskId = job.getTaskId();
@@ -98,8 +109,15 @@ public class PrecheckJobRunner {
         } catch (Exception e) {
             log.error("Precheck job failed", e);
             state.totalErrors++;
-            terminalWriter.complete(job, Job.JobStatus.FAILED, state.totalErrors, state.totalWarnings,
-                    state.processedRows, state.totalRows, doneEvent(job, Job.JobStatus.FAILED, state.totalErrors));
+            if (state.systemFailure) {
+                terminalWriter.completeNow(job, Job.JobStatus.FAILED, state.totalErrors, state.totalWarnings,
+                        state.processedRows, state.totalRows,
+                        doneEvent(job, Job.JobStatus.FAILED, state.totalErrors));
+            } else {
+                terminalWriter.complete(job, Job.JobStatus.FAILED, state.totalErrors, state.totalWarnings,
+                        state.processedRows, state.totalRows,
+                        doneEvent(job, Job.JobStatus.FAILED, state.totalErrors));
+            }
             return;
         }
         Job.JobStatus status = state.cancelled ? Job.JobStatus.CANCELLED
@@ -111,7 +129,8 @@ public class PrecheckJobRunner {
     }
 
     private void processItems(Job job, List<String> sorted,
-                              Map<String, Map<String, Map<String, Object>>> fingerprintSummary, RunState state) {
+                              Map<String, Map<String, Map<String, Object>>> fingerprintSummary, RunState state)
+            throws Exception {
         for (String defCode : sorted) {
             if (cancellationRegistry.isCancelled(job.getId())) {
                 state.cancelled = true;
@@ -131,12 +150,15 @@ public class PrecheckJobRunner {
     }
 
     private void processItem(Job job, String defCode, Long itemId, int itemCount,
-                             Map<String, Map<String, Map<String, Object>>> fingerprintSummary, RunState state) {
+                             Map<String, Map<String, Map<String, Object>>> fingerprintSummary, RunState state)
+            throws Exception {
         ItemState item = new ItemState();
         try {
             precheckItem(job, defCode, itemId, itemCount, fingerprintSummary, state, item);
         } catch (Exception e) {
-            handleItemFailure(job, defCode, itemId, itemCount, state, item, e);
+            markRollbackOnly();
+            state.systemFailure = true;
+            throw e;
         }
     }
 
@@ -250,13 +272,14 @@ public class PrecheckJobRunner {
     }
 
     private void validateReferences(Job job, ConfigDefinition def, String defCode,
-                                    List<Map<String, Object>> rows, ItemState item) {
+                                    List<Map<String, Object>> rows, ItemState item) throws Exception {
+        ReferenceReadBudget budget = new ReferenceReadBudget();
         for (ConfigField f : def.getFields()) {
             if (f.getFieldType() != ConfigField.FieldType.REFERENCE || f.getRefDefCode() == null) {
                 continue;
             }
             Set<String> validValues = loadValidRefValues(
-                    job.getTaskId(), f.getRefDefCode(), f.getRefFieldCode());
+                    job.getTaskId(), f.getRefDefCode(), f.getRefFieldCode(), budget);
             item.rowErrors += validateReferenceField(job, defCode, f, validValues, rows);
         }
     }
@@ -292,22 +315,15 @@ public class PrecheckJobRunner {
         issueRepository.save(issue);
     }
 
-    private void handleItemFailure(Job job, String defCode, Long itemId, int itemCount,
-                                   RunState state, ItemState item, Exception e) {
-        log.error("Precheck item failed defCode={}", defCode, e);
-        saveRowIssue(job, defCode, null, null, null, "检查过程出错，请查看服务日志或稍后重试");
-        state.totalErrors++;
-        state.finishedDefRows += item.defTotal;
-        state.processedRows = state.finishedDefRows;
-        state.totalRows = JobProgressTotals.denominator(0, state.discoveredRows,
-                itemCount - state.startedItems);
-        progressService.compensateItemFailure(itemId,
-                Math.max(item.defTotal, item.rowsSeen), item.defTotal);
-        taskService.updateItemStatus(job.getTaskId(), defCode, "FAILED");
+    private static void markRollbackOnly() {
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+        }
     }
 
     private static final class RunState {
         private boolean cancelled;
+        private boolean systemFailure;
         private int totalErrors;
         private int totalWarnings;
         private int processedRows;
@@ -315,6 +331,22 @@ public class PrecheckJobRunner {
         private int startedItems;
         private int finishedDefRows;
         private int totalRows;
+    }
+
+    private static final class ReferenceReadBudget {
+        private int rowsRead;
+
+        private int nextFetchSize() {
+            return Math.min(REFERENCE_READ_BATCH_SIZE, MAX_REFERENCE_ROWS - rowsRead + 1);
+        }
+
+        private void recordScanned(int count, String refDefCode) {
+            if (rowsRead + count > MAX_REFERENCE_ROWS) {
+                throw new IllegalStateException("Precheck reference row scan exceeded limit " + MAX_REFERENCE_ROWS
+                        + " (refDefCode=" + refDefCode + ")");
+            }
+            rowsRead += count;
+        }
     }
 
     private static final class ItemState {
@@ -362,12 +394,14 @@ public class PrecheckJobRunner {
             log.warn("Failed to serialize precheck fingerprint summary jobId={}", jobId, e);
             return;
         }
-        int updated = jobRepository.writeResultJsonIfInFlight(jobId, json, IN_FLIGHT);
-        if (updated == 0) {
-            if (log.isDebugEnabled()) {
+        TransactionTemplate requiresNew = new TransactionTemplate(this.transactionManager);
+        requiresNew.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        requiresNew.executeWithoutResult(status -> {
+            int updated = jobRepository.writeResultJsonIfInFlight(jobId, json, IN_FLIGHT);
+            if (updated == 0 && log.isDebugEnabled()) {
                 log.debug("Job already terminal, fingerprint summary not written jobId={}", jobId);
             }
-        }
+        });
     }
 
     private Map<String, Object> doneEvent(Job job, Job.JobStatus status, int errors) {
@@ -427,30 +461,82 @@ public class PrecheckJobRunner {
 
     /**
      * 加载被引用配置的合法值集合：已发布数据 + 本任务暂存数据。
+     *
+     * <p>按批读取，同一 item 内所有引用字段共用 {@link ReferenceReadBudget}，发布与暂存合计扫描行数
+     * 硬上限 {@value #MAX_REFERENCE_ROWS}；数据库、JSON 或预算异常全部向上抛出进入作业失败出口，
+     * 不返回部分值集。零行/零引用值合法返回空集合。
      */
-    private Set<String> loadValidRefValues(Long taskId, String refDefCode, String refFieldCode) {
+    private Set<String> loadValidRefValues(Long taskId, String refDefCode, String refFieldCode,
+                                           ReferenceReadBudget budget) throws Exception {
         Set<String> values = new HashSet<>();
-        try {
-            for (ConfigDataRow r : dataRowRepository.findByDefCodeOrderByRowKey(refDefCode)) {
-                Map<String, Object> data = AiJsonUtils.OBJECT_MAPPER.readValue(r.getDataJson(), new TypeReference<>() {
-                });
-                Object v = data.get(refFieldCode);
-                if (StringUtils.isNotBlank(Objects.toString(v, null))) {
-                    values.add(v.toString());
-                }
+        int offset = 0;
+        while (true) {
+            int fetchSize = budget.nextFetchSize();
+            List<ConfigDataRow> batch = entityManager.createQuery(
+                            "SELECT r FROM ConfigDataRow r WHERE r.defCode = :defCode ORDER BY r.rowKey",
+                            ConfigDataRow.class)
+                    .setParameter("defCode", refDefCode)
+                    .setFirstResult(offset)
+                    .setMaxResults(fetchSize)
+                    .getResultList();
+            if (CollectionUtils.isEmpty(batch)) {
+                break;
             }
-            for (ConfigStagingRow s : stagingRowRepository.findByTaskIdAndDefCode(taskId, refDefCode)) {
-                Map<String, Object> data = AiJsonUtils.OBJECT_MAPPER.readValue(s.getDataJson(), new TypeReference<>() {
-                });
-                Object v = data.get(refFieldCode);
-                if (StringUtils.isNotBlank(Objects.toString(v, null))) {
-                    values.add(v.toString());
-                }
+            addPublishedReferenceValues(values, batch, refFieldCode, refDefCode, budget);
+            offset += batch.size();
+            if (batch.size() < fetchSize) {
+                break;
             }
-        } catch (Exception e) {
-            log.warn("Failed to load reference value set refDef={}", refDefCode, e);
+        }
+        offset = 0;
+        while (true) {
+            int fetchSize = budget.nextFetchSize();
+            List<ConfigStagingRow> batch = entityManager.createQuery(
+                            "SELECT s FROM ConfigStagingRow s WHERE s.taskId = :taskId AND s.defCode = :defCode "
+                                    + "ORDER BY s.id", ConfigStagingRow.class)
+                    .setParameter("taskId", taskId)
+                    .setParameter("defCode", refDefCode)
+                    .setFirstResult(offset)
+                    .setMaxResults(fetchSize)
+                    .getResultList();
+            if (CollectionUtils.isEmpty(batch)) {
+                break;
+            }
+            addStagingReferenceValues(values, batch, refFieldCode, refDefCode, budget);
+            offset += batch.size();
+            if (batch.size() < fetchSize) {
+                break;
+            }
         }
         return values;
+    }
+
+    private void addPublishedReferenceValues(Set<String> values, List<ConfigDataRow> batch, String refFieldCode,
+                                             String refDefCode, ReferenceReadBudget budget) throws Exception {
+        budget.recordScanned(batch.size(), refDefCode);
+        for (ConfigDataRow row : batch) {
+            Map<String, Object> data = AiJsonUtils.OBJECT_MAPPER.readValue(row.getDataJson(),
+                    new TypeReference<>() {
+                    });
+            addReferenceValue(values, data.get(refFieldCode));
+        }
+    }
+
+    private void addStagingReferenceValues(Set<String> values, List<ConfigStagingRow> batch, String refFieldCode,
+                                           String refDefCode, ReferenceReadBudget budget) throws Exception {
+        budget.recordScanned(batch.size(), refDefCode);
+        for (ConfigStagingRow row : batch) {
+            Map<String, Object> data = AiJsonUtils.OBJECT_MAPPER.readValue(row.getDataJson(),
+                    new TypeReference<>() {
+                    });
+            addReferenceValue(values, data.get(refFieldCode));
+        }
+    }
+
+    private static void addReferenceValue(Set<String> values, Object value) {
+        if (StringUtils.isNotBlank(Objects.toString(value, null))) {
+            values.add(value.toString());
+        }
     }
 
     /**

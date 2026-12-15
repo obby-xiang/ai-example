@@ -80,8 +80,12 @@ public final class GateEvaluator {
 				case "empty", "minimal" -> thresholds.emptyP95Ms();
 				case "runs_50_terminal" -> thresholds.runs50P95Ms();
 				case "archives_2000" -> thresholds.archive2000P95Ms();
-				default -> Long.MAX_VALUE;
+				default -> -1L;
 			};
+			if (limit < 0L) {
+				unknowns.add(scenario + ": no explicit threshold configured");
+				continue;
+			}
 			if (outcome.p95Ms() > limit) {
 				failures.add(scenario + ": p95=" + outcome.p95Ms() + "ms > " + limit + "ms");
 			}

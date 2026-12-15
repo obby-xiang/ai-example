@@ -1,5 +1,8 @@
 package com.example.configmgr.job.service;
 
+import com.example.configmgr.ai.tenant.TenantContextExtension;
+import org.junit.jupiter.api.extension.ExtendWith;
+
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.repo.JobRepository;
 import com.example.configmgr.task.entity.Task;
@@ -28,6 +31,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * <p><b>不再用 Mockito 事务锁模拟串行化</b>：守卫已下沉为数据库条件 UPDATE，
  * 本用例直接跑在 H2 上，用真实行锁/提交顺序验证影响行数语义。
  */
+@ExtendWith(TenantContextExtension.class)
 @SpringBootTest
 @TestPropertySource(properties = {
         "spring.datasource.url=jdbc:h2:mem:r1-11-terminal-guard;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=10000",

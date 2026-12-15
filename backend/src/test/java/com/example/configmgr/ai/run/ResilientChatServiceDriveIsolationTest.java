@@ -22,6 +22,7 @@ import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.metadata.ChatResponseMetadata;
+import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
@@ -86,7 +87,9 @@ class ResilientChatServiceDriveIsolationTest {
 	private final AiProviderRegistry providerRegistry = mock(AiProviderRegistry.class);
 
 	private final ProviderRuntime runtime = new ProviderRuntime(null, "test-provider", "test-model",
-			"http://localhost", "/chat/completions", "test|runtime", null, null, this.chatModel, this.chatClient);
+			"http://localhost", "/chat/completions", "test|runtime",
+			org.springframework.ai.openai.OpenAiChatOptions.builder().model("test-model").build(), null,
+			this.chatModel, this.chatClient);
 
 	private final ChatMemory chatMemory = mock(ChatMemory.class);
 
@@ -135,7 +138,7 @@ class ResilientChatServiceDriveIsolationTest {
 	void drivingRunsAreScopedToIdentityPlusRunId() throws Exception {
 		CountDownLatch modelCalled = new CountDownLatch(1);
 		CountDownLatch release = new CountDownLatch(1);
-		when(this.streamSpec.chatResponse()).thenAnswer(invocation -> {
+		when(this.chatModel.stream(any(Prompt.class))).thenAnswer(invocation -> {
 			modelCalled.countDown();
 			release.await(10, TimeUnit.SECONDS);
 			return Flux.just(chunk("好了"), terminal());
@@ -175,14 +178,7 @@ class ResilientChatServiceDriveIsolationTest {
 	}
 
 	private void stubFluentChain() {
-		when(this.chatClient.prompt()).thenReturn(this.requestSpec);
-		when(this.requestSpec.system(any(String.class))).thenReturn(this.requestSpec);
-		when(this.requestSpec.user(any(String.class))).thenReturn(this.requestSpec);
-		when(this.requestSpec.advisors(any(java.util.function.Consumer.class))).thenReturn(this.requestSpec);
-		when(this.requestSpec.toolContext(any(java.util.Map.class))).thenReturn(this.requestSpec);
-		when(this.requestSpec.toolCallbacks(any(java.util.List.class))).thenReturn(this.requestSpec);
-		when(this.requestSpec.stream()).thenReturn(this.streamSpec);
-		when(this.streamSpec.chatResponse()).thenReturn(Flux.just(chunk("好了"), terminal()));
+		when(this.chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(chunk("好了"), terminal()));
 	}
 
 	private static ChatResponse chunk(String text) {

@@ -26,6 +26,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  *     （CI/E2E 的主路径会被判 400）。</li>
  * </ul>
  */
+@org.junit.jupiter.api.extension.ExtendWith(com.example.configmgr.ai.tenant.TenantContextExtension.class)
 class AiChatTargetResolutionTest {
 
 	private final AiConfigTestFixture fixture = new AiConfigTestFixture();

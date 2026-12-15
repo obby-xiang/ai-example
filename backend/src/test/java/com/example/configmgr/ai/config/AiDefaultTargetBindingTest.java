@@ -47,6 +47,7 @@ import static org.mockito.Mockito.when;
  * <li>max_tokens 上限按"全库第一个同名模型"取 ⇒ 第 5 条红（A 同名的 2048 会挡住 B 的 4096）。</li>
  * </ul>
  */
+@org.junit.jupiter.api.extension.ExtendWith(com.example.configmgr.ai.tenant.TenantContextExtension.class)
 class AiDefaultTargetBindingTest {
 
 	private final AiConfigTestFixture fixture = new AiConfigTestFixture();

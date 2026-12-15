@@ -2,6 +2,7 @@ package com.example.configmgr.task.service;
 
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.fact.ConversationFactStore;
+import com.example.configmgr.ai.fact.FactAccessException;
 import com.example.configmgr.ai.fact.FakeFactRedis;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.common.AiStateUnavailableException;
@@ -233,19 +234,47 @@ class ArtifactRefResolverTest {
     }
 
     @Test
-    void resolveExpiredRefIsGoneButBusinessDownloadStillWorks() throws Exception {
+    void resolveExpiredConversationThrowsExpiredButBusinessDownloadStillWorks() throws Exception {
         this.resolver.register(CONVERSATION, FILE_ID, 1L);
         ConversationFactStore expired = new ConversationFactStore(this.fake.redis, this.properties,
                 Clock.fixed(CLOCK.instant().plus(Duration.ofHours(25)), ZoneOffset.UTC));
         ArtifactRefResolver expiredResolver = new ArtifactRefResolver(expired,
                 this.taskFileRepository, this.taskService, this.fileStorage);
 
-        ArtifactRefResolver.Result result = expiredResolver.resolve(CONVERSATION,
+        assertThatThrownBy(() -> expiredResolver.resolve(CONVERSATION,
+                String.valueOf(FILE_ID), 3L))
+                .isInstanceOfSatisfying(FactAccessException.class,
+                        ex -> assertThat(ex.reason()).isEqualTo(FactAccessException.Reason.EXPIRED));
+        assertThat(this.fileStorage.read(STORAGE_KEY)).isEqualTo(CONTENT);
+        assertThat(this.taskService.findOwnedTaskRaw(TASK_ID)).isPresent();
+    }
+
+    @Test
+    void resolvePurgingConversationThrowsPurging() throws Exception {
+        this.resolver.register(CONVERSATION, FILE_ID, 1L);
+        this.fake.putStringValue(ConversationFactStore.guardKey(CONVERSATION), "PURGING:1:1");
+
+        assertThatThrownBy(() -> this.resolver.resolve(CONVERSATION, String.valueOf(FILE_ID), 3L))
+                .isInstanceOfSatisfying(FactAccessException.class,
+                        ex -> assertThat(ex.reason()).isEqualTo(FactAccessException.Reason.PURGING));
+    }
+
+    @Test
+    void resolvePurgedConversationThrowsExpired() throws Exception {
+        this.resolver.register(CONVERSATION, FILE_ID, 1L);
+        this.fake.putStringValue(ConversationFactStore.guardKey(CONVERSATION), "PURGED:1:1");
+
+        assertThatThrownBy(() -> this.resolver.resolve(CONVERSATION, String.valueOf(FILE_ID), 3L))
+                .isInstanceOfSatisfying(FactAccessException.class,
+                        ex -> assertThat(ex.reason()).isEqualTo(FactAccessException.Reason.EXPIRED));
+    }
+
+    @Test
+    void resolveNeverExistedConversationReturnsGoneReferenceMissing() {
+        ArtifactRefResolver.Result result = this.resolver.resolve("conv-never-existed",
                 String.valueOf(FILE_ID), 3L);
 
         assertGone(result, ArtifactRefResolver.GoneReason.REFERENCE_MISSING);
-        assertThat(this.fileStorage.read(STORAGE_KEY)).isEqualTo(CONTENT);
-        assertThat(this.taskService.findOwnedTaskRaw(TASK_ID)).isPresent();
     }
 
     @Test

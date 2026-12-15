@@ -11,6 +11,7 @@ import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.entity.ConfigField;
 import com.example.configmgr.task.repo.TaskRepository;
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -108,7 +109,15 @@ class HtaxSeedCatalogTest {
                 ]}}
                 """);
         assertThat(gst.status()).isEqualTo(CreateTaskReferenceResolver.Status.RESOLVED);
-        assertThat(gst.canonicalArguments()).contains("\"value\":\"GST\"");
+        JsonNode canonical = this.mapper.readTree(gst.canonicalArguments());
+        assertThat(canonical.path("conditions").isObject()).isTrue();
+        assertThat(canonical.path("conditions").size()).isZero();
+        assertThat(gst.discardedConditions()).hasSize(1);
+        CreateTaskReferenceResolver.DiscardedCondition discarded = gst.discardedConditions().getFirst();
+        assertThat(discarded.fieldIndex()).isEqualTo(0);
+        assertThat(discarded.kind()).isEqualTo("EXPORT_FILTER");
+        assertThat(discarded.reason()).isEqualTo("NOT_IN_FIXED_SCHEMA");
+        assertThat(discarded.originalCondition()).contains("GST");
     }
 
     private void assertOptions(ConfigField field, ConfigField.FieldType type, String... valuesAndLabels) {

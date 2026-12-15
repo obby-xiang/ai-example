@@ -1,17 +1,17 @@
 package com.example.configmgr.ai.fact;
 
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.run.RedisConversationEventStore;
+import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
+import com.example.configmgr.ai.tenant.TenantKeyScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 import org.springframework.data.redis.core.HashOperations;
-import org.springframework.data.redis.connection.RedisConnection;
-import org.springframework.data.redis.connection.RedisConnectionFactory;
-import org.springframework.data.redis.connection.RedisKeyCommands;
-import org.springframework.data.redis.core.Cursor;
-import org.springframework.data.redis.core.ScanOptions;
+import org.springframework.data.redis.core.SetOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.data.redis.core.ZSetOperations;
@@ -20,6 +20,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -28,6 +29,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -48,6 +50,9 @@ class ConversationFactStorePurgeTest {
     @SuppressWarnings("unchecked")
     private final ZSetOperations<String, String> zsets = mock(ZSetOperations.class);
 
+    @SuppressWarnings("unchecked")
+    private final SetOperations<String, String> sets = mock(SetOperations.class);
+
     private ConversationFactStore store;
 
     private RequestContextUtils.SafeCloseable identity;
@@ -60,19 +65,12 @@ class ConversationFactStorePurgeTest {
         when(this.redis.opsForHash()).thenReturn(this.hashes);
         when(this.redis.opsForValue()).thenReturn(this.values);
         when(this.redis.opsForZSet()).thenReturn(this.zsets);
+        when(this.redis.opsForSet()).thenReturn(this.sets);
+        when(this.sets.members(anyString())).thenReturn(Set.of());
         when(this.redis.delete(anyString())).thenReturn(false);
         when(this.redis.countExistingKeys(anyCollection())).thenReturn(0L);
         when(this.zsets.range(anyString(), anyLong(), anyLong())).thenReturn(Set.of());
-        RedisConnectionFactory connectionFactory = mock(RedisConnectionFactory.class);
-        RedisConnection connection = mock(RedisConnection.class);
-        RedisKeyCommands keyCommands = mock(RedisKeyCommands.class);
-        @SuppressWarnings("unchecked")
-        Cursor<byte[]> emptyScan = mock(Cursor.class);
-        when(emptyScan.hasNext()).thenReturn(false);
-        when(this.redis.getConnectionFactory()).thenReturn(connectionFactory);
-        when(connectionFactory.getConnection()).thenReturn(connection);
-        when(connection.keyCommands()).thenReturn(keyCommands);
-        when(keyCommands.scan(any(ScanOptions.class))).thenReturn(emptyScan);
+        doReturn(List.of(0L, "0")).when(this.redis).execute(any(), any(), any(Object[].class));
     }
 
     @AfterEach
@@ -90,7 +88,7 @@ class ConversationFactStorePurgeTest {
         assertThat(result.completed()).isTrue();
         assertThat(result.deletedKeys()).isZero();
         assertThat(result.phase()).isNotEqualTo("ABSENT");
-        verify(this.redis, never()).execute(any(), any(), any(Object[].class));
+        verify(this.redis, never()).getConnectionFactory();
     }
 
     @Test
@@ -120,7 +118,8 @@ class ConversationFactStorePurgeTest {
         assertThat(result.completed()).isTrue();
         verify(this.redis).delete(ConversationFactStore.pendingKey(CID));
         verify(this.redis).delete(ConversationFactStore.metaKey(CID));
-        verify(this.redis, never()).execute(any(), any(), any(Object[].class));
+        verify(this.redis, never()).getConnectionFactory();
+        verify(this.sets, never()).members(anyString());
         verify(this.zsets, never()).remove(anyString(), any(Object[].class));
         assertThat(this.values.get(ConversationFactStore.guardKey(CID))).isNull();
     }
@@ -160,6 +159,57 @@ class ConversationFactStorePurgeTest {
 
         assertThat(result.completed()).isFalse();
         assertThat(result.phase()).isEqualTo("turn");
+    }
+
+    @Test
+    void nonzeroRunCountFailsClosedAtRunKeys() {
+        when(this.hashes.entries(ConversationFactStore.metaKey(CID))).thenReturn(meta());
+        doReturn(List.of(0L, "2")).when(this.redis).execute(any(), any(), any(Object[].class));
+
+        PurgeResult result = this.store.delete(CID, 7L);
+
+        assertThat(result.completed()).isFalse();
+        assertThat(result.phase()).isEqualTo("runKeys");
+        verify(this.redis, never()).delete(ConversationFactStore.metaKey(CID));
+        verify(this.sets, never()).members(anyString());
+    }
+
+    @Test
+    void missingRunCountFailsClosedAtRunKeys() {
+        when(this.hashes.entries(ConversationFactStore.metaKey(CID))).thenReturn(meta());
+        doReturn(List.of(-1L, "count-missing")).when(this.redis).execute(any(), any(), any(Object[].class));
+
+        PurgeResult result = this.store.delete(CID, 7L);
+
+        assertThat(result.completed()).isFalse();
+        assertThat(result.phase()).isEqualTo("runKeys");
+        verify(this.redis, never()).delete(ConversationFactStore.metaKey(CID));
+    }
+
+    @Test
+    void metaActiveRunPointerWithZeroCountFailsClosedAtRunKeys() {
+        Map<Object, Object> meta = meta();
+        meta.put("activeRunId", CID + ".11111111-1111-1111-1111-111111111111");
+        when(this.hashes.entries(ConversationFactStore.metaKey(CID))).thenReturn(meta);
+
+        PurgeResult result = this.store.delete(CID, 7L);
+
+        assertThat(result.completed()).isFalse();
+        assertThat(result.phase()).isEqualTo("runKeys");
+        verify(this.redis, never()).delete(ConversationFactStore.metaKey(CID));
+    }
+
+    @Test
+    void factKeyDeleteFailureKeepsMetaForRetry() {
+        when(this.hashes.entries(ConversationFactStore.metaKey(CID))).thenReturn(meta());
+        when(this.redis.delete(ConversationFactStore.pendingKey(CID)))
+                .thenThrow(new IllegalStateException("simulated fact key delete failure"));
+
+        PurgeResult result = this.store.delete(CID, 7L);
+
+        assertThat(result.completed()).isFalse();
+        assertThat(result.phase()).isEqualTo("pending");
+        verify(this.redis, never()).delete(ConversationFactStore.metaKey(CID));
     }
 
     @Test
@@ -281,7 +331,8 @@ class ConversationFactStorePurgeTest {
                 .thenReturn(Set.of("turn-1"), Set.of());
         when(this.redis.delete(anyCollection())).thenReturn(0L);
         when(this.zsets.remove(anyString(), any(Object[].class))).thenReturn(0L);
-        when(this.redis.execute(any(), any(), any(Object[].class))).thenReturn(null);
+        doReturn(List.of(0L, "0")).doReturn(null)
+                .when(this.redis).execute(any(), any(), any(Object[].class));
 
         PurgeResult result = this.store.delete(CID, 7L);
 

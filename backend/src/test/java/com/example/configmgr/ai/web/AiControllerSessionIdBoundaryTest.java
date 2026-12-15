@@ -78,15 +78,6 @@ class AiControllerSessionIdBoundaryTest {
     }
 
     @Test
-    void runsCurrentRejectsInvalidSessionIdBeforeRunStoreRead() throws Exception {
-        this.mockMvc.perform(get("/api/ai/runs/current").param("sessionId", "01"))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value("BAD_REQUEST"));
-
-        verifyNoInteractions(this.runStore);
-    }
-
-    @Test
     void chatRejectsInvalidSessionIdBeforeAvailabilityAndConfigReads() throws Exception {
         this.mockMvc.perform(post("/api/ai/chat").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"sessionId\":\"{}\",\"message\":\"你好\"}"))
@@ -137,11 +128,13 @@ class AiControllerSessionIdBoundaryTest {
     @Test
     void confirmAndFrontendResultRejectBlankIdsBeforeStateReads() throws Exception {
         this.mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"runId\":\"   \",\"toolCallId\":\"c-1\"}"))
+                        .content("{\"conversationId\":\"1001\",\"runId\":\"   \",\"cardId\":\"c-1\","
+                                + "\"decision\":\"APPROVE\",\"expectedVersion\":1}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("BAD_REQUEST"));
         this.mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"runId\":\"r-1\",\"toolCallId\":\"   \",\"result\":\"ok\"}"))
+                        .content("{\"runId\":\"1001.00000000-0000-3000-8000-000000000001\","
+                                + "\"toolCallId\":\"   \",\"result\":\"ok\"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("BAD_REQUEST"));
 

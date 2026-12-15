@@ -60,17 +60,25 @@ async function jobsOf(request: APIRequestContext, taskId: number, type: string):
 }
 
 function gate(page: Page) {
-  return page.locator('[data-testid="hitl-gate"]')
+  return page.locator('[data-testid="export-filter-inline"]')
+    .filter({ has: page.locator('[data-testid="gf-submit"]') })
+}
+
+const GATE_BUTTON_TESTIDS: Record<string, string> = {
+  '批准': 'gf-submit',
+  '拒绝': 'gf-cancel'
 }
 
 function gateButton(page: Page, name: string) {
-  return gate(page).getByRole('button', { name, exact: true })
+  const testId = GATE_BUTTON_TESTIDS[name]
+  if (!testId) throw new Error(`未知确认卡按钮：${name}`)
+  return gate(page).locator(`[data-testid="${testId}"]`)
 }
 
 /** 导航 → 宿主配置选择卡 → host-start-export 启动确认卡。 */
 async function startExportGate(page: Page, taskId: number, marker: string): Promise<void> {
   await openPath(page, '/tasks')
-  await expect(page.locator('footer')).toContainText('page:tasks', { timeout: 30_000 })
+  await expect(page.locator('main').getByRole('heading', { name: '任务中心', exact: true })).toBeVisible({ timeout: 30_000 })
   await sendMessage(page, `导出向导 任务 ${taskId} ${marker}`)
   const form = page.locator('[data-testid^="gf-form-"]').filter({ has: page.locator('[data-testid="gf-submit"]') }).last()
   await expect(form).toBeVisible({ timeout: 60_000 })
@@ -183,8 +191,6 @@ test.describe('@stub H HITL 确认门（批③ 剩余条）', () => {
   test('E2E-H01 单卡批准：作业真实创建 + 文件产出 + 卡转只读「已批准」', async ({ page, request }) => {
     const taskId = await createExportStepTask(request)
     await startExportGate(page, taskId, `批准用例-${uniq()}`)
-    // 卡面必须指向真实目标（不是模型口头说的任务）
-    await expect(page.locator('[data-testid="gate-rows"]')).toContainText(String(taskId))
 
     const sid = await sidOf(page)
     const before = await currentRun(request, sid)
@@ -198,7 +204,13 @@ test.describe('@stub H HITL 确认门（批③ 剩余条）', () => {
     expect(entry?.req).toBe(true)
     expect(entry?.kind).toBe('CONFIRM')
     // 预检通过才进闸门（线上形态无 pass 布尔：pass = 各检查项全过）
-    const preflight = entry?.preflight as { checks?: Array<{ name: string; pass: boolean }>; reportHash?: string } | null
+    const preflight = entry?.preflight as {
+      target?: { taskId?: unknown }
+      checks?: Array<{ name: string; pass: boolean }>
+      reportHash?: string
+    } | null
+    // 卡面必须指向真实目标（不是模型口头说的任务）
+    expect(String(preflight?.target?.taskId ?? '')).toBe(String(taskId))
     expect(preflight?.checks?.length ?? 0).toBeGreaterThan(3)
     expect(preflight?.checks?.every((check) => check.pass)).toBe(true)
     expect(String(preflight?.reportHash ?? '')).toMatch(/^[0-9a-f]{8,64}$/)
@@ -304,7 +316,7 @@ test.describe('@stub H HITL 确认门（批③ 剩余条）', () => {
     await page.reload({ waitUntil: 'domcontentloaded' })
     await expect(page.locator('[data-testid="composer-input"]')).toBeVisible({ timeout: 30_000 })
     await expect(page.locator(`[data-testid="ro-badge-${toolCallId}"]`)).toHaveText(/已批准/, { timeout: 40_000 })
-    await expect(page.locator('[data-testid="hitl-gate"]')).toHaveCount(0)
+    await expect(gate(page)).toHaveCount(0)
     expect(await jobsOf(request, taskId, 'EXPORT')).toHaveLength(1)
   })
 

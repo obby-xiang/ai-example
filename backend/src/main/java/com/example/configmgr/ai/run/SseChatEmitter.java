@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiJsonUtils;
+import com.example.configmgr.ai.config.ProtocolJson;
 import com.example.configmgr.ai.history.TranscriptEntry;
 import com.example.configmgr.ai.observe.LogSampling;
 import com.example.configmgr.ai.resultview.ResultView;
@@ -15,10 +16,13 @@ import com.example.configmgr.ai.tool.TruncationContract;
 import com.example.configmgr.common.AiStateUnavailableException;
 import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.common.jackson.JsonValues;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
+import org.apache.commons.lang3.math.NumberUtils;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.dao.QueryTimeoutException;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
@@ -57,7 +61,23 @@ public class SseChatEmitter {
 
     private final String conversationId;
 
-    private final String assistantMessageId;
+    private final Object identityLock = new Object();
+
+    private volatile String assistantMessageId;
+
+    private final Map<String, ToolCallIdentity> toolCallIdentities = new ConcurrentHashMap<>();
+
+    private final Set<String> toolHostedMessages = ConcurrentHashMap.newKeySet();
+
+    private boolean identityResolved;
+
+    private String identityTurnId;
+
+    private int maxMessageSeq;
+
+    private volatile String textSegmentMessageId;
+
+    private volatile String reasoningSegmentMessageId;
 
     private final RunStore store;
 
@@ -117,7 +137,6 @@ public class SseChatEmitter {
                           ConversationSnapshotProjector projector, ToolResultLimiter resultLimiter) {
         this.runId = runId;
         this.conversationId = RunIds.conversationIdOf(runId);
-        this.assistantMessageId = "assistant-" + runId;
         this.store = store;
         this.events = events;
         this.projector = projector;
@@ -142,6 +161,8 @@ public class SseChatEmitter {
                 ConversationViewSnapshot snapshot = this.projector.project(this.conversationId);
                 List<ConversationDelta> archived = this.events.activeRunEvents(this.conversationId, this.runId, 500);
                 restoreSequence(snapshot, archived);
+                restoreIdentity(snapshot, archived);
+                restoreMessage(snapshot);
                 this.archiveStateRecovered = true;
             } catch (AiStateUnavailableException | DataAccessResourceFailureException | QueryTimeoutException ex) {
                 log.warn("SSE archive state recovery unavailable runId={}", this.runId, ex);
@@ -158,6 +179,250 @@ public class SseChatEmitter {
         this.eventSequence.set(CollectionUtils.size(archived));
         if (snapshot.version() > 0L) {
             this.confirmedVersion = Math.max(this.confirmedVersion, snapshot.version());
+        }
+    }
+
+    private void restoreIdentity(ConversationViewSnapshot snapshot, List<ConversationDelta> archived) {
+        synchronized (this.identityLock) {
+            String turnId = resolveTurnId();
+            this.identityTurnId = turnId;
+            int maxSeq = 0;
+            String streamingId = null;
+            int streamingSeq = -1;
+            if (snapshot != null) {
+                for (ConversationViewSnapshot.ViewMessage message : snapshot.messages()) {
+                    int seq = messageSeqOf(turnId, message.messageId());
+                    maxSeq = Math.max(maxSeq, seq);
+                    if (isStreamingAssistantMessage(turnId, message) && seq >= streamingSeq) {
+                        streamingId = message.messageId();
+                        streamingSeq = seq;
+                    }
+                    registerToolIdentitiesFromSnapshotMessage(message, turnId);
+                }
+            }
+            for (ConversationDelta delta : archived) {
+                maxSeq = Math.max(maxSeq, messageSeqOf(turnId, delta.messageId()));
+                registerToolIdentityFromDelta(delta, turnId);
+            }
+            this.maxMessageSeq = Math.max(this.maxMessageSeq, maxSeq);
+            if (StringUtils.isNotBlank(streamingId)) {
+                this.assistantMessageId = streamingId;
+            } else {
+                this.assistantMessageId = allocateNextMessageIdLocked();
+            }
+            this.identityResolved = true;
+        }
+    }
+
+    private void registerToolIdentityFromDelta(ConversationDelta delta, String turnId) {
+        Object rawId = delta.payload() == null ? null : delta.payload().get("toolCallId");
+        if (!(rawId instanceof String toolCallId) || StringUtils.isBlank(toolCallId)) {
+            return;
+        }
+        if (StringUtils.isBlank(delta.partId())) {
+            return;
+        }
+        String host = assistantHostOf(delta.partId(), delta.messageId(), turnId);
+        if (StringUtils.isBlank(host)) {
+            return;
+        }
+        this.toolHostedMessages.add(host);
+        this.toolCallIdentities.putIfAbsent(toolCallId, new ToolCallIdentity(host, delta.partId()));
+        this.maxMessageSeq = Math.max(this.maxMessageSeq, messageSeqOf(turnId, host));
+    }
+
+    private void registerToolIdentitiesFromSnapshotMessage(ConversationViewSnapshot.ViewMessage message,
+                                                           String turnId) {
+        for (ConversationViewSnapshot.ViewPart part : message.parts()) {
+            if (!isToolViewKind(part.kind())) {
+                continue;
+            }
+            Map<String, Object> payload = parsePayload(part.payload());
+            String toolCallId = payloadString(payload, "toolCallId");
+            if (StringUtils.isBlank(toolCallId)) {
+                toolCallId = payloadString(payload, "id");
+            }
+            if (StringUtils.isBlank(toolCallId)) {
+                continue;
+            }
+            String host = assistantHostOf(part.partId(), message.messageId(), turnId);
+            if (StringUtils.isBlank(host)) {
+                continue;
+            }
+            this.toolHostedMessages.add(host);
+            this.toolCallIdentities.putIfAbsent(toolCallId, new ToolCallIdentity(host, part.partId()));
+            this.maxMessageSeq = Math.max(this.maxMessageSeq, messageSeqOf(turnId, host));
+        }
+    }
+
+    private static boolean isStreamingAssistantMessage(String turnId, ConversationViewSnapshot.ViewMessage message) {
+        return Strings.CI.equals("assistant", StringUtils.defaultString(message.role()))
+                && Strings.CI.equals("streaming", StringUtils.defaultString(message.status()))
+                && messageSeqOf(turnId, message.messageId()) > 0;
+    }
+
+    private static boolean isToolViewKind(String kind) {
+        return Strings.CI.contains(StringUtils.defaultString(kind), "tool");
+    }
+
+    private static String assistantHostOf(String partId, String messageId, String turnId) {
+        if (Strings.CS.contains(StringUtils.defaultString(partId), ":tool:")) {
+            String host = StringUtils.substringBefore(partId, ":tool:");
+            if (messageSeqOf(turnId, host) > 0) {
+                return host;
+            }
+        }
+        if (StringUtils.isNotBlank(messageId)) {
+            String host = Strings.CS.removeEnd(messageId, ":r");
+            if (messageSeqOf(turnId, host) > 0) {
+                return host;
+            }
+        }
+        return null;
+    }
+
+    private static Map<String, Object> parsePayload(String raw) {
+        String candidate = StringUtils.trimToNull(raw);
+        if (candidate == null || !Strings.CS.startsWith(candidate, "{")) {
+            return Map.of();
+        }
+        try {
+            return ProtocolJson.MAP_READER.readValue(candidate);
+        } catch (JsonProcessingException ex) {
+            log.warn("invalid snapshot tool payload JSON chars={}", StringUtils.length(candidate), ex);
+            return Map.of();
+        }
+    }
+
+    private static String payloadString(Map<String, Object> payload, String key) {
+        Object value = payload.get(key);
+        return value instanceof String text ? text : null;
+    }
+
+    private static int messageSeqOf(String turnId, String messageId) {
+        String prefix = StringUtils.join(turnId, ":m");
+        if (messageId == null || !Strings.CS.startsWith(messageId, prefix)) {
+            return 0;
+        }
+        String suffix = StringUtils.substringAfter(messageId, prefix);
+        suffix = StringUtils.substringBefore(suffix, ":");
+        if (!StringUtils.isNumeric(suffix)) {
+            return 0;
+        }
+        int seq = NumberUtils.toInt(suffix, -1);
+        if (seq < 0) {
+            throw new NumberFormatException("message sequence overflow: " + messageId);
+        }
+        return seq;
+    }
+
+    private String resolveTurnId() {
+        if (this.store != null && RequestContextUtils.currentOrNull() != null) {
+            try {
+                RunSnapshot snapshot = this.store.get(this.runId);
+                if (snapshot != null && StringUtils.isNotBlank(snapshot.getTurnId())) {
+                    return snapshot.getTurnId();
+                }
+            } catch (RuntimeException ex) {
+                log.warn("SSE turn identity lookup failed runId={}", this.runId, ex);
+            }
+        }
+        return this.runId;
+    }
+
+    private void ensureIdentityResolvedLocked() {
+        if (this.identityResolved) {
+            return;
+        }
+        this.identityTurnId = resolveTurnId();
+        if (StringUtils.isBlank(this.assistantMessageId)) {
+            this.assistantMessageId = allocateNextMessageIdLocked();
+        }
+        this.identityResolved = true;
+    }
+
+    private String allocateNextMessageIdLocked() {
+        int nextSeq = this.maxMessageSeq < 1 ? 2 : Math.max(2, this.maxMessageSeq + 1);
+        this.maxMessageSeq = nextSeq;
+        return MessageTurnFactAdapter.messageId(this.identityTurnId, nextSeq);
+    }
+
+    private String currentStreamMessageId() {
+        synchronized (this.identityLock) {
+            ensureIdentityResolvedLocked();
+            if (this.toolHostedMessages.contains(this.assistantMessageId)) {
+                this.assistantMessageId = allocateNextMessageIdLocked();
+            }
+            return this.assistantMessageId;
+        }
+    }
+
+    private ToolCallIdentity reserveToolIdentity(String toolCallId) {
+        if (StringUtils.isBlank(toolCallId)) {
+            throw new AiStateUnavailableException(
+                    "canonical tool call missing model toolCallId runId=" + this.runId);
+        }
+        synchronized (this.identityLock) {
+            ensureIdentityResolvedLocked();
+            ToolCallIdentity existing = this.toolCallIdentities.get(toolCallId);
+            if (existing != null) {
+                return existing;
+            }
+            String host = this.assistantMessageId;
+            if (this.toolHostedMessages.contains(host)) {
+                host = allocateNextMessageIdLocked();
+                this.assistantMessageId = host;
+            }
+            this.toolHostedMessages.add(host);
+            ToolCallIdentity identity = new ToolCallIdentity(host,
+                    MessageTurnFactAdapter.toolPartId(host, 1));
+            this.toolCallIdentities.put(toolCallId, identity);
+            return identity;
+        }
+    }
+
+    private void restoreMessage(ConversationViewSnapshot snapshot) {
+        if (snapshot == null) {
+            return;
+        }
+        synchronized (this.identityLock) {
+            String turnId = StringUtils.defaultIfBlank(this.identityTurnId, resolveTurnId());
+            String current = this.assistantMessageId;
+            for (ConversationViewSnapshot.ViewMessage message : snapshot.messages()) {
+                if (messageSeqOf(turnId, message.messageId()) <= 0
+                        || !Strings.CI.equals("assistant", StringUtils.defaultString(message.role()))) {
+                    continue;
+                }
+                for (ConversationViewSnapshot.ViewPart part : message.parts()) {
+                    restorePart(message.messageId(), current, part);
+                }
+            }
+        }
+    }
+
+    private void restorePart(String messageId, String currentMessageId,
+                             ConversationViewSnapshot.ViewPart part) {
+        boolean open = part.open() && !part.closed();
+        if (Objects.equals(MessageTurnFactAdapter.textPartId(messageId), part.partId())) {
+            if (Objects.equals(currentMessageId, messageId)) {
+                this.textSegmentStarted.set(open);
+                this.textSegmentMessageId = messageId;
+            }
+            this.assistantText.append(StringUtils.defaultString(part.payload()));
+        }
+        if (Objects.equals(MessageTurnFactAdapter.reasoningPartId(messageId), part.partId())) {
+            if (Objects.equals(currentMessageId, messageId)) {
+                this.reasoningSegmentStarted.set(open);
+                this.reasoningChars.set(StringUtils.length(part.payload()));
+                this.reasoningSegmentMessageId = messageId;
+            }
+        }
+    }
+
+    private record ToolCallIdentity(String assistantMessageId, String partId) {
+
+        private String resultMessageId() {
+            return MessageTurnFactAdapter.resultMessageId(this.assistantMessageId);
         }
     }
 
@@ -270,6 +535,7 @@ public class SseChatEmitter {
     }
 
     public String transcriptFullText() {
+        restoreArchivedState();
         synchronized (this.emitLock) {
             return this.assistantText.toString();
         }
@@ -298,6 +564,7 @@ public class SseChatEmitter {
     }
 
     public void delta(String text) {
+        restoreArchivedState();
         synchronized (this.emitLock) {
             if (text != null) {
                 this.assistantText.append(text);
@@ -310,9 +577,11 @@ public class SseChatEmitter {
         if (StringUtils.isEmpty(text)) {
             return;
         }
+        restoreArchivedState();
         synchronized (this.emitLock) {
             if (this.reasoningSegmentStarted.compareAndSet(false, true)) {
                 this.reasoningChars.set(0L);
+                this.reasoningSegmentMessageId = currentStreamMessageId();
                 messageBoundary("start", "reasoning", null);
             }
             this.reasoningChars.addAndGet(StringUtils.length(text));
@@ -337,7 +606,16 @@ public class SseChatEmitter {
 
     private void emitDeltaFrame(String kind, String text) {
         Map<String, Object> frame = frame("delta");
-        frame.put("messageId", this.assistantMessageId);
+        String messageId = currentStreamMessageId();
+        frame.put("messageId", messageId);
+        boolean reasoning = "reasoning".equals(kind);
+        if (reasoning) {
+            this.reasoningSegmentMessageId = messageId;
+        } else {
+            this.textSegmentMessageId = messageId;
+        }
+        frame.put("partId", reasoning ? MessageTurnFactAdapter.reasoningPartId(messageId)
+                : MessageTurnFactAdapter.textPartId(messageId));
         if (kind != null) {
             frame.put("kind", kind);
         }
@@ -373,6 +651,7 @@ public class SseChatEmitter {
     }
 
     public boolean isReasoningEnded() {
+        restoreArchivedState();
         synchronized (this.emitLock) {
             if (!this.reasoningSegmentStarted.compareAndSet(true, false)) {
                 return false;
@@ -385,7 +664,13 @@ public class SseChatEmitter {
 
     public void messageBoundary(String phase, String kind, Map<String, Object> extra) {
         Map<String, Object> frame = frame("message_" + phase);
-        frame.put("messageId", this.assistantMessageId);
+        boolean reasoning = "reasoning".equals(kind);
+        String messageId = reasoning
+                ? StringUtils.defaultIfBlank(this.reasoningSegmentMessageId, currentStreamMessageId())
+                : StringUtils.defaultIfBlank(this.textSegmentMessageId, currentStreamMessageId());
+        frame.put("messageId", messageId);
+        frame.put("partId", reasoning ? MessageTurnFactAdapter.reasoningPartId(messageId)
+                : MessageTurnFactAdapter.textPartId(messageId));
         frame.put("kind", kind);
         if (extra != null) {
             frame.putAll(extra);
@@ -394,17 +679,20 @@ public class SseChatEmitter {
     }
 
     public boolean isTextStarted() {
+        restoreArchivedState();
         synchronized (this.emitLock) {
             isReasoningEnded();
             if (!this.textSegmentStarted.compareAndSet(false, true)) {
                 return false;
             }
+            this.textSegmentMessageId = currentStreamMessageId();
             messageBoundary("start", "text", null);
             return true;
         }
     }
 
     public boolean isTextEnded(int chars) {
+        restoreArchivedState();
         synchronized (this.emitLock) {
             isReasoningEnded();
             if (!this.textSegmentStarted.compareAndSet(true, false)) {
@@ -453,13 +741,18 @@ public class SseChatEmitter {
     }
 
     public void toolStart(PendingToolCall pending) {
+        restoreArchivedState();
+        String toolCallId = pending == null ? null : pending.getToolCallId();
+        ToolCallIdentity identity = reserveToolIdentity(toolCallId);
         Map<String, Object> frame = frame("tool_start");
-        frame.put("toolCallId", pending.getToolCallId());
+        frame.put("toolCallId", toolCallId);
+        frame.put("messageId", identity.assistantMessageId());
+        frame.put("partId", identity.partId());
         frame.put("name", pending.getName());
         frame.put("kind", pending.getKind());
         frame.put("args", pending.getArguments());
         emit(frame);
-        this.toolStarts.add(pending.getToolCallId());
+        this.toolStarts.add(toolCallId);
     }
 
     public boolean ensureToolStart(PendingToolCall pending) {
@@ -505,6 +798,8 @@ public class SseChatEmitter {
 
     public boolean isToolResultArchivedInternal(PendingToolCall pending, boolean reused, String result,
                                                 ResultView resultView, Map<String, Object> userTextArgs) {
+        restoreArchivedState();
+        ToolCallIdentity identity = reserveToolIdentity(pending == null ? null : pending.getToolCallId());
         ToolOutcome outcome = pending.effectiveOutcome();
         String code = pending.effectiveCode();
         Map<String, Object> frame = frame("tool_result");
@@ -523,7 +818,8 @@ public class SseChatEmitter {
         if (MapUtils.isNotEmpty(target)) {
             frame.put("target", target);
         }
-        frame.put("messageId", toolMessageId(pending));
+        frame.put("messageId", identity.resultMessageId());
+        frame.put("partId", identity.partId());
         Map<String, Object> effectiveUserTextArgs = new LinkedHashMap<>();
         if (Objects.equals(ErrorCodes.PRECHECK_FAILED, code)) {
             effectiveUserTextArgs.putAll(ToolResultUserText.preflightUserTextArgs(pending.getPreflight()));
@@ -602,11 +898,14 @@ public class SseChatEmitter {
     }
 
     public void frontendToolResult(PendingToolCall pending, String result) {
+        restoreArchivedState();
+        ToolCallIdentity identity = reserveToolIdentity(pending == null ? null : pending.getToolCallId());
         ToolOutcome outcome = pending.effectiveOutcome();
         String code = pending.effectiveCode();
         Map<String, Object> frame = frame("frontend_tool_result");
         frame.put("toolCallId", pending.getToolCallId());
         frame.put("name", pending.getName());
+        frame.put("kind", pending.getKind());
         frame.put("executed", false);
         frame.put("status", pending.getStatus());
         frame.put("outcome", outcome.wire());
@@ -617,7 +916,8 @@ public class SseChatEmitter {
         if (MapUtils.isNotEmpty(target)) {
             frame.put("target", target);
         }
-        frame.put("messageId", toolMessageId(pending));
+        frame.put("messageId", identity.resultMessageId());
+        frame.put("partId", identity.partId());
         frame.put("result", ToolResultUserText.forUser(outcome, pending.getName(), code, result, target));
         frame.put("userTextCode", ToolResultUserText.userTextCode(outcome, pending.getName(), code, target));
         markModelView(frame, pending.getName(), result);
@@ -932,8 +1232,16 @@ public class SseChatEmitter {
         return type;
     }
 
+    private static boolean isNonArchivedEventType(String type) {
+        return "done".equals(type) || "error".equals(type) || "heartbeat".equals(type);
+    }
+
+    private static String partKindOf(boolean reasoning) {
+        return reasoning ? "reasoning" : "text";
+    }
+
     private EventFields eventFieldsOf(String type, Map<String, Object> frame) {
-        if ("done".equals(type) || "error".equals(type) || "heartbeat".equals(type)) {
+        if (isNonArchivedEventType(type)) {
             return null;
         }
         Map<String, Object> payload = new LinkedHashMap<>(frame);
@@ -945,44 +1253,55 @@ public class SseChatEmitter {
         if ("delta".equals(type)) {
             String text = frame.get("text") == null ? null : String.valueOf(frame.get("text"));
             boolean reasoning = "reasoning".equals(frame.get("kind"));
+            String partKind = partKindOf(reasoning);
             payload.remove("text");
-            payload.put("partKind", reasoning ? "reasoning" : "text");
+            payload.put("partKind", partKind);
             payload.put("role", "ASSISTANT");
             if (text != null) {
                 payload.put("delta", text);
             }
-            return new EventFields("delta", payload, "delta", this.assistantMessageId,
-                    reasoning ? "reasoning" : "text", true, false);
+            String messageId = frameString(frame, "messageId");
+            String partId = frameString(frame, "partId");
+            return new EventFields("delta", payload, "delta", messageId, partId, true, false);
         }
         if ("message_start".equals(type) || "message_end".equals(type)) {
             boolean reasoning = "reasoning".equals(frame.get("kind"));
-            payload.put("partKind", reasoning ? "reasoning" : "text");
+            String partKind = partKindOf(reasoning);
+            payload.put("partKind", partKind);
             payload.put("role", "ASSISTANT");
             boolean start = "message_start".equals(type);
-            return new EventFields(type, payload, "delta", this.assistantMessageId,
-                    reasoning ? "reasoning" : "text", start, !start);
+            String messageId = frameString(frame, "messageId");
+            String partId = frameString(frame, "partId");
+            return new EventFields(type, payload, "delta", messageId, partId, start, !start);
         }
         if ("tool_start".equals(type)) {
-            String toolCallId = String.valueOf(frame.get("toolCallId"));
             payload.put("partKind", "tool");
             payload.put("role", "ASSISTANT");
             payload.put("toolKind", frame.get("kind"));
             payload.put("status", "running");
-            return new EventFields("tool_start", payload, "delta", this.assistantMessageId,
-                    toolCallId, true, false);
+            return new EventFields("tool_start", payload, "delta",
+                    frameString(frame, "messageId"), frameString(frame, "partId"), true, false);
         }
-        if ("tool_result".equals(type)) {
-            String toolCallId = String.valueOf(frame.get("toolCallId"));
-            payload.put("partKind", "tool");
-            payload.put("role", "ASSISTANT");
-            payload.put("toolKind", frame.get("kind"));
-            return new EventFields("tool_result", payload, "delta", this.assistantMessageId,
-                    toolCallId, false, true);
+        if ("tool_result".equals(type) || "frontend_tool_result".equals(type)) {
+            return toolResultFields(type, payload, frame);
         }
         if ("confirm_request".equals(type) && !payload.containsKey("kind")) {
             payload.put("kind", "CONFIRM");
         }
         return new EventFields(type, payload, null, null, null, null, null);
+    }
+
+    private static String frameString(Map<String, Object> frame, String key) {
+        Object value = frame.get(key);
+        return value == null ? null : String.valueOf(value);
+    }
+
+    private EventFields toolResultFields(String type, Map<String, Object> payload, Map<String, Object> frame) {
+        payload.put("partKind", "tool");
+        payload.put("role", "ASSISTANT");
+        payload.put("toolKind", frame.get("kind"));
+        return new EventFields(type, payload, "delta",
+                frameString(frame, "messageId"), frameString(frame, "partId"), false, true);
     }
 
     private AppendResult appendEvent(String type, String kind, EventFields fields) {
@@ -1037,10 +1356,6 @@ public class SseChatEmitter {
     private static long epochMs(Object atMs) {
         Long value = JsonValues.longValue(atMs);
         return value != null ? value : System.currentTimeMillis();
-    }
-
-    private static String toolMessageId(PendingToolCall pending) {
-        return "tool-" + pending.getToolCallId();
     }
 
     private record EventFields(String kind, Map<String, Object> payload, String replay, String messageId,

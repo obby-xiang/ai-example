@@ -8,6 +8,7 @@ import org.springframework.data.redis.core.Cursor;
 import org.springframework.data.redis.core.HashOperations;
 import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.ScanOptions;
+import org.springframework.data.redis.core.SetOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.data.redis.core.ZSetOperations;
@@ -77,6 +78,8 @@ public final class FakeFactRedis {
 
     private final ValueOperations<String, String> valueOps = mock(ValueOperations.class);
 
+    private final SetOperations<String, String> setOps = mock(SetOperations.class);
+
     private final RedisConnection pipelineConnection = mock(RedisConnection.class);
 
     private final List<Object> pipelineResults = new ArrayList<>();
@@ -85,6 +88,8 @@ public final class FakeFactRedis {
         when(this.redis.opsForHash()).thenReturn(this.hashOps);
         when(this.redis.opsForZSet()).thenReturn(this.zSetOps);
         when(this.redis.opsForValue()).thenReturn(this.valueOps);
+        when(this.redis.opsForSet()).thenReturn(this.setOps);
+        when(this.setOps.members(anyString())).thenReturn(Set.of());
 
         when(this.hashOps.entries(anyString())).thenAnswer(invocation -> {
             String key = String.valueOf((Object) invocation.getArgument(0));
@@ -379,6 +384,9 @@ public final class FakeFactRedis {
             return this.zsets.getOrDefault(keys.get(0), Map.of())
                     .containsKey(String.valueOf(args[0])) ? "1" : "0";
         }
+        if (text.contains("RUN_INDEX_TOTALS")) {
+            return runIndexTotals(keys);
+        }
         if (text.contains("DUE_PUT_FORWARD")) {
             if (this.failDueRegister) {
                 throw new IllegalStateException("simulated due register failure");
@@ -430,6 +438,27 @@ public final class FakeFactRedis {
         throw new UnsupportedOperationException("unmodelled script");
     }
 
+    private List<Object> runIndexTotals(List<String> keys) {
+        String raw = this.strings.get(keys.get(1));
+        if (raw == null) {
+            return List.of(-1L, "count-missing");
+        }
+        long count;
+        try {
+            count = Long.parseLong(raw);
+        } catch (NumberFormatException ex) {
+            return List.of(-1L, "count-invalid");
+        }
+        if (count < 0L) {
+            return List.of(-1L, "count-invalid");
+        }
+        int zcard = this.zsets.getOrDefault(keys.get(0), Map.of()).size();
+        if ((long) zcard != count) {
+            return List.of(-1L, "count-zcard-mismatch");
+        }
+        return List.of(0L, Long.toString(count));
+    }
+
     private Long duePutForward(List<String> keys, Object[] args) {
         String conversationId = String.valueOf(args[0]);
         double target = Double.parseDouble(String.valueOf(args[1]));
@@ -468,7 +497,12 @@ public final class FakeFactRedis {
         metaHash.put("version", "0");
         metaHash.put("turnSeq", "0");
         metaHash.put("messageSeq", "0");
-        this.ttls.put(keys.get(0), Duration.ofMillis(Long.parseLong(String.valueOf(args[4]))));
+        Duration createTtl = Duration.ofMillis(Long.parseLong(String.valueOf(args[4])));
+        this.ttls.put(keys.get(0), createTtl);
+        if (keys.size() > 2) {
+            this.strings.put(keys.get(2), "0");
+            this.ttls.put(keys.get(2), createTtl);
+        }
         return 1L;
     }
 

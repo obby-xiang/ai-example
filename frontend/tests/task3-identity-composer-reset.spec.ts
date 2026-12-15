@@ -140,6 +140,7 @@ describe('Task 3 · 跨身份草稿', () => {
     expect(sessionStorage.getItem(oldMirrorKey)).toBeNull()
     expect(api.deleteHistory).not.toHaveBeenCalled()
     wrapper.unmount()
+    await flushPromises()
   })
 
   it('重选同一身份不清草稿；真正切换才清', async () => {

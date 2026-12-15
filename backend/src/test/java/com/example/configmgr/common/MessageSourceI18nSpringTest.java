@@ -26,9 +26,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * {@code DelegatingMessageSource}；基座本身不承载任何文案，只负责触发自动配置。
  *
  * <p>本文件锁住三条事实：en 请求端到端拿到英文（Accept-Language → resolver →
- * LocaleContextHolder → ErrorBodyFactory → MessageSource）；zh 由
- * {@link ErrorBodyFactory} 短路为调用方原文（不查资源束）；resolver 把未支持 locale
- * 归一为 zh-CN（随后同样走 zh 短路）。基座零键与缺 key 断言保证它不会遮蔽
+ * LocaleContextHolder → ErrorBodyFactory → MessageSource）；zh 请求对英文 fallback 经
+ * {@code error.<CODE>} 码表本地化（含中文 fallback 仍直传）；resolver 把未支持 locale
+ * 归一为 zh-CN（随后同样走码表本地化）。基座零键与缺 key 断言保证它不会遮蔽
  * zh/en 束或兜底回退。
  */
 @SpringBootTest
@@ -112,23 +112,21 @@ class MessageSourceI18nSpringTest {
     }
 
     @Test
-    void chineseRequestKeepsCallerText() throws Exception {
-        // zh 在 ErrorBodyFactory 短路，不查资源束；基座存在与否都不影响该断言。
+    void chineseRequestLocalizesEnglishFallbackByCode() throws Exception {
+        // DefinitionService 使用英文 fallback；zh 请求经 ErrorBodyFactory 按 error.RESOURCE_NOT_FOUND 码表本地化。
         this.mockMvc.perform(get("/api/definitions/" + MISSING_DEFINITION)
                         .header("Accept-Language", "zh-CN"))
                 .andExpect(status().isNotFound())
-                .andExpect(jsonPath("$.message")
-                        .value("配置定义 不存在: " + MISSING_DEFINITION));
+                .andExpect(jsonPath("$.message").value("资源不存在"));
     }
 
     @Test
     void unsupportedLocaleStillFallsBackToChineseDefault() throws Exception {
-        // de-DE 在 resolver 即归一为 zh-CN，随后走 zh 短路，不到资源束。
+        // de-DE 在 resolver 即归一为 zh-CN，英文 fallback 经码表本地化。
         this.mockMvc.perform(get("/api/definitions/" + MISSING_DEFINITION)
                         .header("Accept-Language", "de-DE"))
                 .andExpect(status().isNotFound())
-                .andExpect(jsonPath("$.message")
-                        .value("配置定义 不存在: " + MISSING_DEFINITION));
+                .andExpect(jsonPath("$.message").value("资源不存在"));
     }
 
     @Test

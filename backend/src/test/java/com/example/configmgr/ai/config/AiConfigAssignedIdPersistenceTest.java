@@ -30,6 +30,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
         "spring.ai.openai.api-key=",
         "app.ai.config.reload-interval=0s",
         "app.ai.resume.on-startup=false" })
+@org.junit.jupiter.api.extension.ExtendWith(com.example.configmgr.ai.tenant.TenantContextExtension.class)
 class AiConfigAssignedIdPersistenceTest {
 
     @Autowired
@@ -59,21 +60,22 @@ class AiConfigAssignedIdPersistenceTest {
         AiProvider saved = this.providerRepository.saveAndFlush(provider(42L, "assigned", "Assigned"));
 
         assertThat(saved.getId()).isEqualTo(42L);
-        assertThat(this.providerRepository.findById(42L)).isPresent();
+        assertThat(this.providerRepository.findByIdAndTenantId(42L, 1L)).isPresent();
     }
 
     @Test
     void assignedIdConflictDoesNotOverwriteExistingProvider() {
         this.providerRepository.saveAndFlush(provider(41L, "original", "Original"));
         AiProvider conflicting = provider(41L, "conflicting", "Changed");
+        conflicting.setTenantId(2L);
 
         assertThatThrownBy(() -> this.providerRepository.saveAndFlush(conflicting))
                 .isInstanceOf(DataIntegrityViolationException.class);
 
-        AiProvider existing = this.providerRepository.findById(41L).orElseThrow();
+        AiProvider existing = this.providerRepository.findByIdAndTenantId(41L, 1L).orElseThrow();
         assertThat(existing.getCode()).isEqualTo("original");
         assertThat(existing.getDisplayName()).isEqualTo("Original");
-        assertThat(this.providerRepository.findByCode("conflicting")).isEmpty();
+        assertThat(this.providerRepository.findByTenantIdAndCode(1L, "conflicting")).isEmpty();
     }
 
     @Test
@@ -119,6 +121,7 @@ class AiConfigAssignedIdPersistenceTest {
     private static AiProvider provider(Long id, String code, String displayName) {
         AiProvider provider = new AiProvider();
         provider.setId(id);
+        provider.setTenantId(1L);
         provider.setCode(code);
         provider.setDisplayName(displayName);
         provider.setBaseUrl("https://api.deepseek.com");

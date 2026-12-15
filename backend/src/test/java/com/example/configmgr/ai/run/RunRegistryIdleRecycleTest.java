@@ -22,7 +22,7 @@ import static org.mockito.Mockito.mock;
  */
 class RunRegistryIdleRecycleTest {
 
-	private static final String RUN_ID = "run-idle-recycle";
+	private static final String RUN_ID = TestRunIds.of("s-idle-recycle", "idle-recycle");
 
 	private final InMemoryRunStore store = new InMemoryRunStore();
 

@@ -2,6 +2,7 @@ package com.example.configmgr.ai.config;
 
 import com.example.configmgr.ai.config.db.AiSetting;
 import com.example.configmgr.ai.gate.SpToolCallingManager;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import io.micrometer.observation.ObservationRegistry;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -118,7 +119,12 @@ public class AiProviderRegistry {
      * <p><b>初值 = {@link Long#MIN_VALUE}</b>：进程启动后第一次取用会"清一次空表"并把版本记为当时的值；
      * 之后的比较才有意义。
      */
-    private final AtomicLong lastEvictedConfigVersion = new AtomicLong(Long.MIN_VALUE);
+    private final Map<Long, AtomicLong> lastEvictedConfigVersions = new ConcurrentHashMap<>();
+
+    private AtomicLong versionState(long tenantId) {
+        return this.lastEvictedConfigVersions.computeIfAbsent(tenantId,
+                ignored -> new AtomicLong(Long.MIN_VALUE));
+    }
 
     /**
      * 上游流式连接的<b>读空闲</b>兜底（超时面治理批② 第 6 项；决策看板 {@code :16} = 300s）。
@@ -160,6 +166,7 @@ public class AiProviderRegistry {
      * 按解析结果取（或重建）实例。
      */
     public ProviderRuntime runtimeFor(AiConfigService.ResolvedProvider resolved) {
+        long tenantId = RequestContextUtils.getTenantId();
         ensureConfigVersion();
         String key = resolved.runtimeKey();
         ProviderRuntime cached = this.runtimes.get(key);
@@ -167,7 +174,7 @@ public class AiProviderRegistry {
             return cached;
         }
         synchronized (this.buildLock) {
-            long lockedVersion = ensureConfigVersionLocked();
+            long lockedVersion = ensureConfigVersionLocked(tenantId);
             cached = this.runtimes.get(key);
             if (cached != null && Strings.CS.equals(cached.modelId(), resolved.modelId())) {
                 return cached;
@@ -183,16 +190,19 @@ public class AiProviderRegistry {
             // 清缓存且**不插入**，本次请求继续用它（在飞不中断），下一次取用按新配置重建。
             long afterBuild = this.configService.current().version();
             if (afterBuild != lockedVersion) {
-                evictIfVersionChangedLocked(afterBuild);
-                log.info("config version changed during build ({} -> {}): instance not cached provider={} model={}",
-                        lockedVersion, afterBuild, resolved.providerCode(), resolved.modelId());
+                evictIfVersionChangedLocked(tenantId, afterBuild);
+                log.info("config version changed during build ({} -> {}): instance not cached tenantId={} provider={} model={}",
+                        lockedVersion, afterBuild, tenantId, resolved.providerCode(), resolved.modelId());
                 return rebuilt;
             }
-            this.runtimes.keySet().removeIf(existing -> ObjectUtils.notEqual(existing, key));
+            String tenantPrefix = tenantPrefixOf(key);
+            this.runtimes.keySet().removeIf(existing -> Strings.CS.startsWith(existing, tenantPrefix)
+                    && ObjectUtils.notEqual(existing, key));
             this.runtimes.put(key, rebuilt);
-            this.apis.keySet().removeIf(existing -> ObjectUtils.notEqual(existing, key));
+            this.apis.keySet().removeIf(existing -> Strings.CS.startsWith(existing, tenantPrefix)
+                    && ObjectUtils.notEqual(existing, key));
             this.apis.put(key, api);
-            this.lastEvictedConfigVersion.set(lockedVersion);
+            versionState(tenantId).set(lockedVersion);
             log.info("AI provider runtime {} provider={} model={} providerId={} configVersion={}",
                     cached == null ? "assembled" : "rebound", resolved.providerCode(), resolved.modelId(),
                     resolved.providerId(), lockedVersion);
@@ -207,41 +217,50 @@ public class AiProviderRegistry {
      * 在飞请求持有自己的 {@link ProviderRuntime} 引用，清表不改变它 —— 正在流的一轮不被打断。
      */
     private long ensureConfigVersion() {
+        long tenantId = RequestContextUtils.getTenantId();
         long version = this.configService.current().version();
-        if (version == this.lastEvictedConfigVersion.get()) {
+        if (version == versionState(tenantId).get()) {
             return version;
         }
         synchronized (this.buildLock) {
-            return ensureConfigVersionLocked();
+            return ensureConfigVersionLocked(tenantId);
         }
     }
 
     /**
      * 已持 {@link #buildLock} 的版本闸（调用方保证互斥）。
      */
-    private long ensureConfigVersionLocked() {
+    private long ensureConfigVersionLocked(long tenantId) {
         long version = this.configService.current().version();
-        evictIfVersionChangedLocked(version);
+        evictIfVersionChangedLocked(tenantId, version);
         return version;
     }
 
+    private static String tenantPrefixOf(String key) {
+        int separator = StringUtils.indexOf(key, '|');
+        return separator < 0 ? key + "|" : StringUtils.left(key, separator + 1);
+    }
+
     /**
-     * 版本不同即清表并记下新版本（调用方必须持 {@link #buildLock}）。
+     * 版本不同即清该租户运行态并记下新版本（调用方必须持 {@link #buildLock}）。
      *
-     * <p>只清 {@link #runtimes}（options/model/client），<b>保留</b> {@link #apis}：端点身份已在
+     * <p>只清当前租户的 {@link #runtimes}（options/model/client），<b>保留</b> {@link #apis}：端点身份已在
      * RuntimeKey 里，任何端点级变更都会换 key；这里的版本变化只可能让"默认参数/模型名"过期。
      */
-    private void evictIfVersionChangedLocked(long version) {
-        long last = this.lastEvictedConfigVersion.get();
+    private void evictIfVersionChangedLocked(long tenantId, long version) {
+        AtomicLong state = versionState(tenantId);
+        long last = state.get();
         if (version == last) {
             return;
         }
-        int evicted = MapUtils.size(this.runtimes);
-        this.runtimes.clear();
-        this.lastEvictedConfigVersion.set(version);
+        String prefix = tenantId + "|";
+        int before = MapUtils.size(this.runtimes);
+        this.runtimes.keySet().removeIf(existing -> Strings.CS.startsWith(existing, prefix));
+        int evicted = before - MapUtils.size(this.runtimes);
+        state.set(version);
         if (evicted > 0) {
-            log.info("config version {} -> {}: evicted {} provider runtime(s) (next turn/resume rebuilds with new defaults)", last,
-                    version, evicted);
+            log.info("config version {} -> {} tenantId={}: evicted {} provider runtime(s) (next turn/resume rebuilds with new defaults)",
+                    last, version, tenantId, evicted);
         }
     }
 
@@ -387,23 +406,27 @@ public class AiProviderRegistry {
      * <p>在飞请求持有自己的 {@link ProviderRuntime} 引用，本方法不清、不改它 —— 正在流的一轮不中断。
      */
     public void evictAll() {
+        long tenantId = RequestContextUtils.getTenantId();
         long version;
         try {
             version = this.configService.current().version();
         } catch (RuntimeException ex) {
             // 读不到版本时对齐到 MIN_VALUE：下一次取用会再清一次（空表清空是幂等的），不会漏淘汰。
             version = Long.MIN_VALUE;
-            log.warn("cannot read config version while clearing provider runtimes (next use realigns)", ex);
+            log.warn("cannot read config version while clearing provider runtimes tenantId={} (next use realigns)",
+                    tenantId, ex);
         }
+        String prefix = tenantId + "|";
         synchronized (this.buildLock) {
             int evicted = MapUtils.size(this.runtimes);
-            this.runtimes.clear();
-            // 手动/写路径的"全清"连 HTTP 客户端一起清（KEK 轮换等安全面操作）。
-            this.apis.clear();
-            this.lastEvictedConfigVersion.set(version);
+            this.runtimes.keySet().removeIf(existing -> Strings.CS.startsWith(existing, prefix));
+            // 手动/写路径的"全清"连当前租户的 HTTP 客户端一起清（KEK 轮换等安全面操作）。
+            this.apis.keySet().removeIf(existing -> Strings.CS.startsWith(existing, prefix));
+            evicted -= MapUtils.size(this.runtimes);
+            versionState(tenantId).set(version);
             if (evicted > 0) {
-                log.info("provider runtime cache cleared ({} entries, configVersion={}); next turn rebuilds from latest config", evicted,
-                        version);
+                log.info("provider runtime cache cleared tenantId={} ({} entries, configVersion={}); next turn rebuilds from latest config",
+                        tenantId, evicted, version);
             }
         }
     }
@@ -421,7 +444,9 @@ public class AiProviderRegistry {
             if (api == null) {
                 api = newApi(resolved);
             }
-            this.apis.keySet().removeIf(existing -> ObjectUtils.notEqual(existing, key));
+            String tenantPrefix = tenantPrefixOf(key);
+            this.apis.keySet().removeIf(existing -> Strings.CS.startsWith(existing, tenantPrefix)
+                    && ObjectUtils.notEqual(existing, key));
             this.apis.put(key, api);
             return api;
         }

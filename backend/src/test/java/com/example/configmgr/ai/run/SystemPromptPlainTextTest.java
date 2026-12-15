@@ -23,6 +23,7 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
@@ -42,31 +43,21 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * 批 F · F2 用例：输出字符面（乱码规避）规则必须写进系统提示词。
+ * D04/D05 用例：提示词的输出字符面口径。
  *
  * <p>
- * 问题面（用户评审 2026-10-22）：模型偶尔在正文里使用 emoji、装饰性符号或生僻排版字符，
- * 这些码位在部分终端/字体/导出链路里渲染成乱码，用户读到的是「锟斤拷」式的残字。
- * 约束只能写在提示词里（输出后过滤会把正常正文一并改写，且无法区分"用户明确要求"）。
+ * 固定 emoji 短指令、Markdown/Mermaid/代码块/必要 Unicode 的允许范围与“原文既有符号不清理”
+ * 必须逐字写入系统提示词；旧 F2 的“第 19 条纯文本规则”已被现行 Markdown 规格取代，不再存在。
  *
  * <p>
- * 本用例从真实装配点取证（{@code chat()} 传给 {@code ChatClient.system(..)} 的那一串），
- * 锁三件事：
- * <ol>
- * <li>第 19 条存在且<b>逐字</b>等于定稿措辞（正面指令 + 例外出口，见 {@link #PLAIN_TEXT_RULE}）；</li>
- * <li>编号顺延：17 / 18 / 19 都在，且 19 排在 18 之后（不改既有条目编号）；</li>
- * <li>例外口子只给「用户明确要求」——否则正常追问也会被规则挡掉。</li>
- * </ol>
- *
- * <p><b>证红方式</b>：把第 19 条整段删掉 ⇒ 三条全红；把「用户明确要求时除外」删掉 ⇒ 第 3 条红；
- * 把 19 插到 18 之前 ⇒ 第 2 条红。
+ * 本用例从真实装配点取证（{@code chat()} 传给 {@code ChatModel.stream(Prompt)} 的稳定主提示），
+ * 锁定固定短指令、第 12 条格式/Unicode 口径、既有符号保留以及旧纯文本规则不再出现。
  */
 @ExtendWith(TenantContextExtension.class)
 class SystemPromptPlainTextTest {
 
-	/** 定稿措辞（用户裁决 2026-10-22，逐字锁定；改一个字即视为语义变更）。 */
-	private static final String PLAIN_TEXT_RULE = "正文用纯文本表达：常规汉字与 ASCII、常见标点，必要时可用 Markdown 结构。"
-			+ "不使用 emoji、装饰性符号或生僻排版字符；用户明确要求时除外。";
+	private static final String EMOJI_SHORT_INSTRUCTION =
+			"跟随用户语言，简洁专业，保留必要术语和原始标识；未明确要求时不新增emoji，原文既有符号不清理。";
 
 	private static final String SESSION_ID = "s-plain-text";
 
@@ -141,46 +132,34 @@ class SystemPromptPlainTextTest {
 	}
 
 	@Test
-	void systemPromptPinsPlainTextOutputRuleVerbatim() {
+	void emojiShortInstructionIsPinnedVerbatim() {
 		String systemText = runTurnAndCaptureSystemText();
 
-		assertThat(systemText).as("F2：第 19 条必须逐字等于定稿措辞")
-			.contains(PLAIN_TEXT_RULE);
+		assertThat(systemText).as("D04：固定 emoji 短指令必须逐字存在")
+			.contains(EMOJI_SHORT_INSTRUCTION);
 	}
 
 	@Test
-	void plainTextRuleContinuesExistingNumbering() {
+	void markdownRuleAllowsFormattingAndUnicode() {
 		String systemText = runTurnAndCaptureSystemText();
 
-		int rule17 = systemText.indexOf("17.");
-		int rule18 = systemText.indexOf("18.");
-		int rule19 = systemText.indexOf("19.");
-		assertThat(rule17).as("F2：既有第 17 条不得丢").isGreaterThanOrEqualTo(0);
-		assertThat(rule18).as("F2：既有第 18 条不得丢").isGreaterThan(rule17);
-		assertThat(rule19).as("F2：新规则顺延为第 19 条，且排在 18 之后").isGreaterThan(rule18);
-		assertThat(systemText.indexOf(PLAIN_TEXT_RULE))
-			.as("F2：19 的正文紧跟编号（中间不夹别的条目）")
-			.isGreaterThan(rule19);
-		assertThat(countOccurrences(systemText, "\n19. 正文用纯文本表达"))
-			.as("F2：第 19 条只出现一次（重复行会被当成两条规则）")
-			.isEqualTo(1);
+		assertThat(systemText).as("现行第 12 条允许 Markdown / Mermaid / 代码块 / 必要 Unicode")
+			.contains("12. 可正常使用 Markdown、Mermaid、代码块及必要 Unicode 字符")
+			.contains("不把回答限制为英文、ASCII 或无格式纯文本")
+			.contains("也不清理逐字引用、代码、日志或原始数据中的既有符号");
 	}
 
 	@Test
-	void plainTextRuleKeepsPositiveFormAndNarrowException() {
+	void legacyPlainTextRuleIsRemovedButExistingSymbolsArePreserved() {
 		String systemText = runTurnAndCaptureSystemText();
 
-		assertThat(systemText).as("F2：正面指令 = 纯文本 + 常用标点 + 必要时 Markdown")
-			.contains("正文用纯文本表达")
-			.contains("常规汉字与 ASCII")
-			.contains("常见标点")
-			.contains("必要时可用 Markdown 结构");
-		assertThat(systemText).as("F2：负面清单点名 emoji / 装饰性符号 / 生僻排版字符")
-			.contains("不使用 emoji")
-			.contains("装饰性符号")
-			.contains("生僻排版字符");
-		assertThat(systemText).as("F2：例外只给「用户明确要求」，否则正常追问也会被挡")
-			.contains("用户明确要求时除外");
+		assertThat(systemText).as("原文既有符号不清理")
+			.contains("原文既有符号不清理")
+			.contains("也不清理逐字引用、代码、日志或原始数据中的既有符号");
+		assertThat(systemText).as("旧 F2 纯文本规则与旧编号不再出现")
+			.doesNotContain("正文用纯文本表达")
+			.doesNotContain("不使用 emoji、装饰性符号或生僻排版字符")
+			.doesNotContain("生僻排版字符");
 	}
 
 	// ── 装配与取证 ──────────────────────────────────────────────────────────
@@ -193,35 +172,21 @@ class SystemPromptPlainTextTest {
 		this.service.chat(RUN_ID, request, out);
 		FrameContract.assertConformant(wire.frames());
 
-		ArgumentCaptor<String> systemText = ArgumentCaptor.forClass(String.class);
-		verify(this.requestSpec).system(systemText.capture());
-		return systemText.getValue();
+		ArgumentCaptor<org.springframework.ai.chat.prompt.Prompt> prompt =
+				ArgumentCaptor.forClass(org.springframework.ai.chat.prompt.Prompt.class);
+		verify(this.chatModel).stream(prompt.capture());
+		return prompt.getValue().getInstructions().stream()
+			.filter(SystemMessage.class::isInstance)
+			.map(SystemMessage.class::cast)
+			.map(SystemMessage::getText)
+			.findFirst()
+			.orElseThrow();
 	}
 
-	private static int countOccurrences(String text, String needle) {
-		int count = 0;
-		int from = 0;
-		while (true) {
-			int at = text.indexOf(needle, from);
-			if (at < 0) {
-				return count;
-			}
-			count++;
-			from = at + needle.length();
-		}
-	}
-
-	/** {@code chat()} 走 ChatClient 的流式链：逐层返回同一个 spec，末端接回 {@code streamSpec}。 */
+	/** 当前 chat() 直接走 ChatModel.stream(Prompt)。 */
 	private void stubFluentChain() {
-		when(this.chatClient.prompt()).thenReturn(this.requestSpec);
-		when(this.requestSpec.system(any(String.class))).thenReturn(this.requestSpec);
-		when(this.requestSpec.user(any(String.class))).thenReturn(this.requestSpec);
-		when(this.requestSpec.advisors(any(java.util.function.Consumer.class))).thenReturn(this.requestSpec);
-		when(this.requestSpec.toolContext(any(java.util.Map.class))).thenReturn(this.requestSpec);
-		when(this.requestSpec.toolCallbacks(any(java.util.List.class))).thenReturn(this.requestSpec);
-		when(this.requestSpec.stream()).thenReturn(this.streamSpec);
-		when(this.streamSpec.chatResponse()).thenAnswer(invocation -> reactor.core.publisher.Flux.just(chunk("好了"),
-				terminal()));
+		when(this.chatModel.stream(any(org.springframework.ai.chat.prompt.Prompt.class)))
+			.thenAnswer(invocation -> reactor.core.publisher.Flux.just(chunk("好了"), terminal()));
 	}
 
 	private ProviderRuntime runtime(String modelId) {

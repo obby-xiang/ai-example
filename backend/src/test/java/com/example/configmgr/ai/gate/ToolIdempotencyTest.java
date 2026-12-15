@@ -6,8 +6,17 @@ import com.example.configmgr.ai.conformance.FrameContract;
 import com.example.configmgr.ai.conformance.FrameWire;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
+import com.example.configmgr.ai.run.AppendResult;
 import com.example.configmgr.ai.run.CancellationRegistry;
+import com.example.configmgr.ai.run.ClaimToken;
+import com.example.configmgr.ai.run.ConversationDelta;
+import com.example.configmgr.ai.run.ConversationEventCandidate;
+import com.example.configmgr.ai.run.ConversationEventStore;
+import com.example.configmgr.ai.run.ConversationSnapshotProjector;
+import com.example.configmgr.ai.run.ConversationViewSnapshot;
 import com.example.configmgr.ai.run.PendingToolCall;
+import com.example.configmgr.ai.run.RunExecutionContext;
+import com.example.configmgr.ai.run.RunIds;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.SseChatEmitter;
@@ -37,9 +46,11 @@ import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
 import org.springframework.ai.tool.method.MethodToolCallbackProvider;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -65,7 +76,7 @@ import static org.mockito.Mockito.when;
  * <li>I5 {@code STALE_FENCE} ⇒ 独立文案（"写回权已转移"），{@code executed=false}，
  * 且不再出现"由实例 null 认领"（红测基线）。RT-21 裁决后，旧驱动<b>没有共享帧写权</b>：
  * 结局只沿工具调用链回模型（{@code ToolResponseMessage} 含 blocked + 独立文案），
- * 共享 {@code tool_result} 帧被写门丢弃 —— "不吞结果"与"不许旧驱动写共享帧"同时成立。</li>
+ * 旧驱动不请求也不归档 {@code tool_result} 共享帧 —— "不吞结果"与"不许旧驱动写共享帧"同时成立。</li>
  * </ol>
  */
 @ExtendWith(TenantContextExtension.class)
@@ -106,8 +117,12 @@ class ToolIdempotencyTest {
 	}
 
 	private void wire(InMemoryRunStore runStore) {
+		wire(runStore, TestRunRegistryFactory.create(runStore, null));
+	}
+
+	private void wire(InMemoryRunStore runStore, RunRegistry runRegistry) {
 		this.store = runStore;
-		this.registry = TestRunRegistryFactory.create(runStore, null);
+		this.registry = runRegistry;
 		ConfirmGate gate = new ConfirmGate(runStore, this.registry, this.properties, this.cancellations, this.beacon,
 				List.of());
 		this.manager = SpToolCallingManagerTestFactory.create(runStore, this.registry, gate, this.toolRegistry, this.codec,
@@ -223,10 +238,28 @@ class ToolIdempotencyTest {
 	void staleFenceHasIndependentConclusionAndText() {
 		// 预执行挂起写入用测试局部 store 放行（生产 7 参 saveSuspended 的写权检查仍 fail-closed）；
 		// 认领仍走 InMemory 替身：heldEpoch=1 + fence=2 ⇒ STALE_FENCE。
-		wire(new StaleFenceStore());
+		StaleFenceStore staleStore = new StaleFenceStore();
+		ConversationEventStore conversationEvents = mock(ConversationEventStore.class);
+		ConversationSnapshotProjector conversationProjector = mock(ConversationSnapshotProjector.class);
+		List<ConversationEventCandidate> archived = new CopyOnWriteArrayList<>();
+		String conversationId = RunIds.conversationIdOf(RUN_ID);
+		ConversationViewSnapshot base = new ConversationViewSnapshot(conversationId, 12L, 5L, RUN_ID,
+				RunSnapshot.RUNNING, List.of(), List.of(), false);
+		when(conversationProjector.project(conversationId)).thenReturn(base);
+		when(conversationProjector.applyCandidate(any(ConversationViewSnapshot.class), any(ConversationDelta.class)))
+			.thenAnswer(invocation -> invocation.getArgument(0));
+		when(conversationEvents.append(any(ConversationEventCandidate.class))).thenAnswer(invocation -> {
+			ConversationEventCandidate candidate = invocation.getArgument(0);
+			archived.add(candidate);
+			return new AppendResult(candidate.conversationId(), candidate.runId(), candidate.eventId(),
+					100L + archived.size(), candidate.version(), base.coveredSeq(), 0L, false, "{}");
+		});
+		wire(staleStore, new RunRegistry(staleStore, null, conversationEvents, conversationProjector, null));
 		// 本进程仍持 epoch 1，但 fence 已被接管方推进到 2
 		this.store.seedHeldRunEpoch(RUN_ID, 1L);
 		this.store.seedFence(RUN_ID, 2L);
+		this.store.registerExecutionContext(new RunExecutionContext(SESSION_ID, RUN_ID, "turn-idem",
+				new ClaimToken("owner-idem", 1L, Instant.now().plusSeconds(300))));
 		// 替身的 fence 读口必须与生产同语义（读自己的 fence 投影，而不是落到 null redis 上 NPE）：
 		// 否则下面"没有共享帧"只是"读口坏了 ⇒ fail-closed 丢弃"的巧合，测试会因错误理由变绿。
 		assertThat(this.store.fenceEpoch(RUN_ID)).as("替身 fence 读口与生产同源（seedFence 即已落库的 fence）")
@@ -244,7 +277,16 @@ class ToolIdempotencyTest {
 
 		// ② RT-21：旧驱动不得写共享事件/帧（不给"结算必须发帧"任何豁免）
 		assertThat(wire.types()).as("旧驱动不得发 tool_result 共享帧（含实时扇出）").doesNotContain("tool_result");
-		assertThat(this.store.archivedTypes(RUN_ID)).as("旧驱动不得把 tool_result 落进事件日志")
+		assertThat(archived).as("归档捕获必须真实收到事件（非空证据）").isNotEmpty();
+		assertThat(archived).allSatisfy(candidate -> {
+			assertThat(candidate.runId()).isEqualTo(RUN_ID);
+			assertThat(candidate.runEpoch()).as("归档要求正 runEpoch").isEqualTo(1L);
+			assertThat(candidate.claimFence()).as("归档要求有效 claim fence").isEqualTo(1L);
+			assertThat(candidate.version()).as("归档基于正版本快照").isPositive();
+		});
+		assertThat(archived).extracting(ConversationEventCandidate::kind)
+			.as("旧驱动不得把 tool_result 落进事件日志")
+			.contains("suspended", "tool_start")
 			.doesNotContain("tool_result");
 
 		// ③ 结果不能被吞：机器可读结局 + 独立文案沿原工具调用链回到模型

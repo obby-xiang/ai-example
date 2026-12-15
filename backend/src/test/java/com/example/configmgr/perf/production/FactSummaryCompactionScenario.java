@@ -346,12 +346,12 @@ final class FactSummaryCompactionScenario implements ProductionScenario {
 					"production summary client uses 4 bounded platform threads, queue 8 and AbortPolicy");
 			List<Future<?>> accepted = new ArrayList<>();
 			for (int index = 0; index < 12; index++) {
-				accepted.add(callers.submit(() -> client.summarize(request, runtime)));
+				accepted.add(callers.submit(support.commandMetrics.wrap(() -> client.summarize(request, runtime))));
 			}
 			boolean fourStarted = started.await(5L, TimeUnit.SECONDS);
 			support.require(dataset, "b7_summary_pool_four_running", fourStarted,
 					"four summary tasks occupy the bounded pool threads");
-			Future<?> rejected = callers.submit(() -> client.summarize(request, runtime));
+			Future<?> rejected = callers.submit(support.commandMetrics.wrap(() -> client.summarize(request, runtime)));
 			Throwable rejection = null;
 			try {
 				rejected.get(5L, TimeUnit.SECONDS);

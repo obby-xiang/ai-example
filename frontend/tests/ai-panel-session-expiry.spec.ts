@@ -1,7 +1,7 @@
 /**
  * 2026-12-08：会话过期的发送前保护（不清输入、不建乐观气泡、不自动重发）。
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { installIdentityFixture } from './ai-identity-fixture'
@@ -39,6 +39,10 @@ const stubs = {
   'el-tag': { template: '<span class="tag"><slot /></span>' },
   FormRenderer: true
 }
+
+beforeAll(async () => {
+  await import('@/components/AiPanel/AiPanel.vue')
+}, 30_000)
 
 beforeEach(() => {
   sessionStorage.clear()
@@ -245,8 +249,10 @@ describe('2026-12-08 · SSE error 帧 SESSION_EXPIRED', () => {
     expect(api.chat).not.toHaveBeenCalled()
     expect(assistant.streaming).toBe(false)
     expect(assistant.done).toBe(true)
-    expect(wrapper.find('[data-testid="notice-bar"]').text()).toContain('本次对话已过期')
-    expect(wrapper.find('[data-testid="session-expired-readonly"]').exists()).toBe(true)
+    await vi.waitFor(() => {
+      expect(wrapper.find('[data-testid="notice-bar"]').text()).toContain('本次对话已过期')
+      expect(wrapper.find('[data-testid="session-expired-readonly"]').exists()).toBe(true)
+    })
     wrapper.unmount()
   })
 })

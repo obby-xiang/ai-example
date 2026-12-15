@@ -1,5 +1,7 @@
 package com.example.configmgr.data.service;
 
+import com.example.configmgr.common.CodedIllegalArgumentException;
+import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.data.entity.ConfigDataRow;
 import com.example.configmgr.data.repo.ConfigDataRowRepository;
 import com.example.configmgr.definition.repo.ConfigDefinitionRepository;
@@ -16,7 +18,6 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
@@ -191,9 +192,12 @@ class PublishedQueryConditionTest {
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("BETWEEN");
 
-        assertThatCode(() -> dataService.findPagedFiltered(SYS_PARAM, null, field("paramKey", "  ", "a"), 0, 10))
-                .as("空白操作符仍是'该字段不参与过滤'的既有口径，不得被本守卫误伤")
-                .doesNotThrowAnyException();
+        assertThatThrownBy(() -> dataService.findPagedFiltered(SYS_PARAM, null, field("paramKey", "  ", "a"), 0, 10))
+                .as("空白操作符属于非法条件结构，按 CONDITION_JSON_INVALID 拒绝")
+                .isInstanceOfSatisfying(CodedIllegalArgumentException.class, ex -> {
+                    assertThat(ex.getMessage()).isEqualTo("Invalid query condition structure");
+                    assertThat(ex.getCode()).isEqualTo(ErrorCodes.CONDITION_JSON_INVALID);
+                });
     }
 
     // ───────────────────────── helpers ─────────────────────────

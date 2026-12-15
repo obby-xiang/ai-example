@@ -30,12 +30,7 @@ export function nextSession(prefix = 's-aie2e'): string {
   return `${prefix}-${sessionSeq}`
 }
 
-/**
- * D21 测试辅助：非生产解析器、仅直接 store/parts 单测辅助，不构成旧协议兼容。
- * 该夹具为直接 store 单测调用的帧提供基础字段缺省值；真实 SSE/API 解析 wire fixture
- * 仍必须在原始载荷中显式携带 tabId/conversationId/version，不能依赖本辅助。
- * 帧构造：用例只关心与断言相关的字段，其余按契约缺省（类型面收窄在此一处）。
- */
+/** 帧构造：用例只关心与断言相关的字段，其余按契约缺省（类型面收窄在此一处）。 */
 export function frame(payload: Record<string, unknown>): SseFrame {
   return {
     tabId: null,

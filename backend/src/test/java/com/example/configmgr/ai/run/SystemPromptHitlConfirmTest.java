@@ -25,6 +25,7 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
@@ -235,22 +236,21 @@ class SystemPromptHitlConfirmTest {
 		this.service.chat(RUN_ID, request, out);
 		FrameContract.assertConformant(wire.frames());
 
-		ArgumentCaptor<String> systemText = ArgumentCaptor.forClass(String.class);
-		verify(this.requestSpec).system(systemText.capture());
-		return systemText.getValue();
+		ArgumentCaptor<org.springframework.ai.chat.prompt.Prompt> prompt =
+				ArgumentCaptor.forClass(org.springframework.ai.chat.prompt.Prompt.class);
+		verify(this.chatModel).stream(prompt.capture());
+		return prompt.getValue().getInstructions().stream()
+			.filter(SystemMessage.class::isInstance)
+			.map(SystemMessage.class::cast)
+			.map(SystemMessage::getText)
+			.findFirst()
+			.orElseThrow();
 	}
 
-	/** {@code chat()} 走 ChatClient 的流式链：逐层返回同一个 spec，末端接回 {@code streamSpec}。 */
+	/** 当前 chat() 直接走 ChatModel.stream(Prompt)。 */
 	private void stubFluentChain() {
-		when(this.chatClient.prompt()).thenReturn(this.requestSpec);
-		when(this.requestSpec.system(any(String.class))).thenReturn(this.requestSpec);
-		when(this.requestSpec.user(any(String.class))).thenReturn(this.requestSpec);
-		when(this.requestSpec.advisors(any(java.util.function.Consumer.class))).thenReturn(this.requestSpec);
-		when(this.requestSpec.toolContext(any(java.util.Map.class))).thenReturn(this.requestSpec);
-		when(this.requestSpec.toolCallbacks(any(java.util.List.class))).thenReturn(this.requestSpec);
-		when(this.requestSpec.stream()).thenReturn(this.streamSpec);
-		when(this.streamSpec.chatResponse()).thenAnswer(invocation -> reactor.core.publisher.Flux.just(chunk("好了"),
-				terminal()));
+		when(this.chatModel.stream(any(org.springframework.ai.chat.prompt.Prompt.class)))
+			.thenAnswer(invocation -> reactor.core.publisher.Flux.just(chunk("好了"), terminal()));
 	}
 
 	private ProviderRuntime runtime(String modelId) {

@@ -34,6 +34,7 @@ import static org.mockito.Mockito.when;
  * {@code unchangedPrivateBaseUrlSkipsTheGuard} 立刻 400 红。反例 {@code changedPrivateBaseUrlIsStillBlocked}
  * 保证"闸没有被整体关掉"。
  */
+@org.junit.jupiter.api.extension.ExtendWith(com.example.configmgr.ai.tenant.TenantContextExtension.class)
 class AiConfigWriterGuardTest {
 
 	private final AiConfigTestFixture fixture = new AiConfigTestFixture();

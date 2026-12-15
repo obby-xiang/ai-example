@@ -62,7 +62,7 @@ class SpToolCallingManagerTruncationPersistenceTest {
         executionCtor.setAccessible(true);
         Object execution = executionCtor.newInstance(text, true, false, false);
         return ReflectionTestUtils.invokeMethod(manager, "freshForSettlement", "run-1", null, pending,
-                execution, scope, null);
+                execution, scope);
     }
 
     private static SpToolCallingManager manager(RunStore store, ToolResultLimiter limiter,

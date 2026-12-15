@@ -14,6 +14,8 @@ public record TerminalCommitCommand(
         @JsonProperty("runId") String runId,
         @JsonProperty("runEpoch") long runEpoch,
         @JsonProperty("claimFence") long claimFence,
+        @JsonProperty("claimOwnerToken") String claimOwnerToken,
+        @JsonProperty("runLeaseOwner") String runLeaseOwner,
         @JsonProperty("terminalOutcome") String terminalOutcome,
         @JsonProperty("terminalEventId") String terminalEventId,
         @JsonProperty("version") long version,

@@ -13,9 +13,13 @@ import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.common.AiStateUnavailableException;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
+import org.apache.commons.lang3.math.NumberUtils;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -165,12 +169,14 @@ public class ConversationSnapshotProjector {
         List<ConversationViewSnapshot.ViewMessage> messages = new ArrayList<>();
         for (TurnFact turn : turns) {
             Map<String, String> callNames = toolCallNames(turn);
+            Map<String, String> modelCallIds = toolModelIds(turn);
             Map<String, ArtifactRef> artifactRefs = resolveArtifactRefs(conversationId, turn, facts);
             for (MessageFact message : turn.messages()) {
                 Map<String, Object> item = byEntryId.remove(message.messageId());
-                ConversationViewSnapshot.ViewMessage view = item == null ? null : toViewMessage(item, displayJson);
+                ConversationViewSnapshot.ViewMessage view = item == null ? null
+                        : toViewMessage(message, item, modelCallIds, displayJson);
                 List<ConversationViewSnapshot.ViewPart> artifacts =
-                        artifactParts(message, callNames, artifactRefs, displayJson);
+                        artifactParts(message, callNames, modelCallIds, artifactRefs, displayJson);
                 view = mergeMappedView(message, view, artifacts);
                 if (view != null) {
                     messages.add(view);
@@ -186,6 +192,128 @@ public class ConversationSnapshotProjector {
         return List.copyOf(messages);
     }
 
+    private static Map<String, String> toolModelIds(TurnFact turn) {
+        Map<String, String> calls = new LinkedHashMap<>();
+        for (MessageFact message : turn.messages()) {
+            validateUniquePartIds(message);
+            if (countParts(message, "tool_call") > 1L) {
+                throw new AiStateUnavailableException(
+                        "canonical tool_call message must contain exactly one toolCallId messageId="
+                                + message.messageId());
+            }
+            if (countToolResults(message) > 1L) {
+                throw new AiStateUnavailableException(
+                        "canonical tool result message must contain at most one result messageId="
+                                + message.messageId());
+            }
+            for (PartFact part : message.parts()) {
+                if (!"tool_call".equals(part.kind())) {
+                    continue;
+                }
+                requireAssistantRole(message, part.kind());
+                String modelId = requireModelToolCallId(message, "tool_call");
+                if (calls.putIfAbsent(part.partId(), modelId) != null) {
+                    throw new AiStateUnavailableException("canonical duplicate tool_call partId="
+                            + part.partId());
+                }
+            }
+        }
+        Map<String, String> modelCallIds = new LinkedHashMap<>();
+        Map<String, String> results = new LinkedHashMap<>();
+        for (MessageFact message : turn.messages()) {
+            for (PartFact part : message.parts()) {
+                if ("tool_result".equals(part.kind()) || "artifact_ref".equals(part.kind())) {
+                    requireToolRole(message, part.kind());
+                    String modelId = requireModelToolCallId(message, part.kind());
+                    String callId = calls.get(part.partId());
+                    if (callId == null) {
+                        throw new AiStateUnavailableException("canonical " + part.kind()
+                                + " missing paired tool_call partId=" + part.partId());
+                    }
+                    if (!Objects.equals(callId, modelId)) {
+                        throw new AiStateUnavailableException(
+                                "canonical tool_call/tool_result toolCallId mismatch call=" + callId
+                                        + " result=" + modelId);
+                    }
+                    if (results.putIfAbsent(part.partId(), modelId) != null) {
+                        throw new AiStateUnavailableException("canonical duplicate result partId="
+                                + part.partId());
+                    }
+                    modelCallIds.put(part.partId(), modelId);
+                }
+            }
+        }
+        modelCallIds.putAll(calls);
+        return modelCallIds;
+    }
+
+    private static void validateUniquePartIds(MessageFact message) {
+        Set<String> seen = new LinkedHashSet<>();
+        for (PartFact part : message.parts()) {
+            if (!seen.add(part.partId())) {
+                throw new AiStateUnavailableException("canonical duplicate partId=" + part.partId()
+                        + " messageId=" + message.messageId());
+            }
+        }
+    }
+
+    private static long countParts(MessageFact message, String kind) {
+        return message.parts().stream().filter(part -> kind.equals(part.kind())).count();
+    }
+
+    private static long countToolResults(MessageFact message) {
+        return message.parts().stream()
+                .filter(part -> "tool_result".equals(part.kind()) || "artifact_ref".equals(part.kind()))
+                .count();
+    }
+
+    private static void requireAssistantRole(MessageFact message, String context) {
+        if (!Strings.CI.equals("assistant", StringUtils.defaultString(message.role()))) {
+            throw new AiStateUnavailableException("canonical " + context
+                    + " must be an assistant message messageId=" + message.messageId());
+        }
+    }
+
+    private static void requireToolRole(MessageFact message, String context) {
+        if (!Strings.CI.equals("tool", StringUtils.defaultString(message.role()))) {
+            throw new AiStateUnavailableException("canonical " + context
+                    + " must be an independent tool message messageId=" + message.messageId());
+        }
+    }
+
+    private static String requireModelToolCallId(MessageFact message, String context) {
+        Object metadataValue = message == null || message.metadata() == null ? null
+                : message.metadata().get(MessageTurnFactAdapter.TOOL_CALL_ID_KEY);
+        if (metadataValue instanceof String value && StringUtils.isNotBlank(value)) {
+            return value;
+        }
+        throw new AiStateUnavailableException("canonical " + context
+                + " missing model toolCallId messageId=" + (message == null ? null : message.messageId()));
+    }
+
+    private static ConversationViewSnapshot.ViewMessage toViewMessage(
+            MessageFact message, Map<String, Object> item, Map<String, String> modelCallIds,
+            Function<Object, String> displayJson) {
+        String messageId = StringUtils.defaultIfBlank(stringOf(item.get("entryId")), message.messageId());
+        String role = StringUtils.defaultIfBlank(stringOf(item.get("type")), "ASSISTANT");
+        if (messageId == null) {
+            return null;
+        }
+        List<ConversationViewSnapshot.ViewPart> parts = new ArrayList<>();
+        String text = stringOf(item.get("text"));
+        if (StringUtils.isNotEmpty(text)) {
+            String textPartId = message.parts().stream()
+                    .filter(part -> "text".equals(part.kind()))
+                    .map(PartFact::partId)
+                    .findFirst()
+                    .orElse(messageId + ":text");
+            parts.add(new ConversationViewSnapshot.ViewPart(textPartId, "text", text, false, true));
+        }
+        appendToolCalls(parts, item.get("toolCalls"), message, modelCallIds, displayJson);
+        appendToolResponses(parts, item.get("toolResponses"), message, modelCallIds, displayJson);
+        return new ConversationViewSnapshot.ViewMessage(messageId, role, "CLOSED", parts, metadataOf(item));
+    }
+
     private static ConversationViewSnapshot.ViewMessage toViewMessage(Map<String, Object> item,
                                                                       Function<Object, String> displayJson) {
         String messageId = StringUtils.defaultIfBlank(stringOf(item.get("entryId")), null);
@@ -198,39 +326,106 @@ public class ConversationSnapshotProjector {
         if (StringUtils.isNotEmpty(text)) {
             parts.add(new ConversationViewSnapshot.ViewPart(messageId + ":text", "text", text, false, true));
         }
-        appendToolCalls(parts, item.get("toolCalls"), displayJson);
-        appendToolResponses(parts, item.get("toolResponses"), displayJson);
+        appendFallbackToolCalls(parts, item.get("toolCalls"), displayJson);
+        appendFallbackToolResponses(parts, item.get("toolResponses"), displayJson);
         return new ConversationViewSnapshot.ViewMessage(messageId, role, "CLOSED", parts, metadataOf(item));
     }
 
     private static void appendToolCalls(List<ConversationViewSnapshot.ViewPart> parts, Object rawCalls,
+                                        MessageFact message, Map<String, String> modelCallIds,
                                         Function<Object, String> displayJson) {
+        List<PartFact> canonical = message.parts().stream()
+                .filter(part -> "tool_call".equals(part.kind())).toList();
+        List<?> calls = rawCalls instanceof List<?> list ? list : List.of();
+        for (int index = 0; index < CollectionUtils.size(canonical); index++) {
+            PartFact part = canonical.get(index);
+            String modelId = modelCallIds.get(part.partId());
+            if (StringUtils.isBlank(modelId)) {
+                throw new AiStateUnavailableException(
+                        "canonical tool_call missing model toolCallId partId=" + part.partId());
+            }
+            Map<?, ?> call = index < CollectionUtils.size(calls)
+                    && calls.get(index) instanceof Map<?, ?> map ? map : Map.of();
+            Map<String, Object> payload = copyMap(call);
+            String fallbackName = StringUtils.substringBefore(
+                    StringUtils.defaultString(part.payload()), "\u0000");
+            String name = StringUtils.defaultIfBlank(stringOf(call.get("name")),
+                    StringUtils.defaultIfBlank(fallbackName, "tool"));
+            Object arguments = call.get("arguments");
+            String argsText = arguments instanceof String text ? text
+                    : (arguments != null ? displayJson.apply(arguments)
+                    : StringUtils.substringAfter(StringUtils.defaultString(part.payload()), "\u0000"));
+            payload.put("id", modelId);
+            payload.put("toolCallId", modelId);
+            payload.put("type", "function");
+            payload.put("name", name);
+            payload.put("arguments", argsText);
+            parts.add(new ConversationViewSnapshot.ViewPart(part.partId(), "tool_call",
+                    displayJson.apply(payload), false, true));
+        }
+    }
+
+    private static void appendToolResponses(List<ConversationViewSnapshot.ViewPart> parts, Object rawResponses,
+                                            MessageFact message, Map<String, String> modelCallIds,
+                                            Function<Object, String> displayJson) {
+        List<PartFact> canonical = message.parts().stream()
+                .filter(part -> "tool_result".equals(part.kind())).toList();
+        List<?> responses = rawResponses instanceof List<?> list ? list : List.of();
+        for (int index = 0; index < CollectionUtils.size(canonical); index++) {
+            PartFact part = canonical.get(index);
+            String modelId = modelCallIds.get(part.partId());
+            if (StringUtils.isBlank(modelId)) {
+                throw new AiStateUnavailableException(
+                        "canonical tool_result missing model toolCallId partId=" + part.partId());
+            }
+            Map<?, ?> response = index < CollectionUtils.size(responses)
+                    && responses.get(index) instanceof Map<?, ?> map ? map : Map.of();
+            Map<String, Object> payload = copyMap(response);
+            payload.put("id", modelId);
+            payload.put("toolCallId", modelId);
+            parts.add(new ConversationViewSnapshot.ViewPart(part.partId(), "tool_result",
+                    displayJson.apply(payload), false, true));
+        }
+    }
+
+    private static void appendFallbackToolCalls(List<ConversationViewSnapshot.ViewPart> parts, Object rawCalls,
+                                                Function<Object, String> displayJson) {
         if (!(rawCalls instanceof List<?> calls)) {
             return;
         }
         for (Object rawCall : calls) {
             if (rawCall instanceof Map<?, ?> call) {
                 String id = StringUtils.defaultIfBlank(stringOf(call.get("id")), "tool-call");
-                String name = StringUtils.defaultIfBlank(stringOf(call.get("name")), "tool");
-                Object arguments = call.get("arguments");
-                String argsText = arguments instanceof String text ? text : displayJson.apply(arguments);
+                Map<String, Object> payload = copyMap(call);
+                if (StringUtils.isBlank(stringOf(call.get("id")))) {
+                    payload.put("id", id);
+                }
                 parts.add(new ConversationViewSnapshot.ViewPart(id, "tool_call",
-                        StringUtils.join(List.of(name, StringUtils.defaultString(argsText)), '\u0000'),
-                        false, true));
+                        displayJson.apply(payload), false, true));
             }
         }
     }
 
-    private static void appendToolResponses(List<ConversationViewSnapshot.ViewPart> parts, Object rawResponses,
-                                            Function<Object, String> displayJson) {
+    private static Map<String, Object> copyMap(Map<?, ?> source) {
+        Map<String, Object> copy = new LinkedHashMap<>();
+        source.forEach((key, value) -> copy.put(Objects.toString(key, "null"), value));
+        return copy;
+    }
+
+    private static void appendFallbackToolResponses(List<ConversationViewSnapshot.ViewPart> parts,
+                                                    Object rawResponses,
+                                                    Function<Object, String> displayJson) {
         if (!(rawResponses instanceof List<?> responses)) {
             return;
         }
         for (Object rawResponse : responses) {
             if (rawResponse instanceof Map<?, ?> response) {
                 String id = StringUtils.defaultIfBlank(stringOf(response.get("id")), "tool-result");
-                parts.add(new ConversationViewSnapshot.ViewPart("tool_result:" + id, "tool_result",
-                        displayJson.apply(response), false, true));
+                Map<String, Object> payload = copyMap(response);
+                payload.putIfAbsent("id", id);
+                payload.putIfAbsent("toolCallId", id);
+                parts.add(new ConversationViewSnapshot.ViewPart(id, "tool_result",
+                        displayJson.apply(payload), false, true));
             }
         }
     }
@@ -317,17 +512,23 @@ public class ConversationSnapshotProjector {
     }
 
     private static List<ConversationViewSnapshot.ViewPart> artifactParts(
-            MessageFact message, Map<String, String> callNames, Map<String, ArtifactRef> refs,
-            Function<Object, String> displayJson) {
+            MessageFact message, Map<String, String> callNames, Map<String, String> modelCallIds,
+            Map<String, ArtifactRef> refs, Function<Object, String> displayJson) {
         List<ConversationViewSnapshot.ViewPart> parts = new ArrayList<>();
         for (PartFact part : message.parts()) {
             if (!"artifact_ref".equals(part.kind())) {
                 continue;
             }
+            String modelId = modelCallIds.get(part.partId());
+            if (StringUtils.isBlank(modelId)) {
+                throw new AiStateUnavailableException(
+                        "canonical artifact_ref missing model toolCallId partId=" + part.partId());
+            }
             String field = ArtifactRef.pointerField(part.payload());
             ArtifactRef ref = refs.get(field);
             Map<String, Object> payload = new LinkedHashMap<>();
-            payload.put("id", part.partId());
+            payload.put("id", modelId);
+            payload.put("toolCallId", modelId);
             payload.put("name", callNames.getOrDefault(part.partId(), "tool"));
             payload.put("responseData", ref == null ? StringUtils.defaultString(part.payload()) : ref.summary());
             Map<String, Object> artifactRef = new LinkedHashMap<>();
@@ -345,7 +546,7 @@ public class ConversationSnapshotProjector {
                 artifactRef.putAll(readPointer(part.payload()));
             }
             payload.put("artifactRef", artifactRef);
-            parts.add(new ConversationViewSnapshot.ViewPart("tool_result:" + part.partId(), "tool_result",
+            parts.add(new ConversationViewSnapshot.ViewPart(part.partId(), "tool_result",
                     displayJson.apply(payload), false, true));
         }
         return parts;
@@ -384,9 +585,32 @@ public class ConversationSnapshotProjector {
                     id -> new MutableMessage(id, roleOf(delta)));
             applyDelta(message, delta);
         }
-        for (MutableMessage message : active.values()) {
+        List<MutableMessage> ordered = new ArrayList<>(active.values());
+        ordered.sort(Comparator.comparingLong(item -> activeOrderKey(item.messageId)));
+        for (MutableMessage message : ordered) {
             messages.add(message.toViewMessage());
         }
+    }
+
+    private static long activeOrderKey(String messageId) {
+        int marker = Strings.CS.lastIndexOf(messageId, ":m");
+        if (marker < 0) {
+            return Long.MAX_VALUE;
+        }
+        String suffix = StringUtils.substring(messageId, marker + 2);
+        String digits = StringUtils.substringBefore(suffix, ":");
+        if (!StringUtils.isNumeric(digits)) {
+            return Long.MAX_VALUE;
+        }
+        long parsed = NumberUtils.toLong(digits, Long.MIN_VALUE);
+        if (parsed < 0L) {
+            throw new NumberFormatException("message sequence invalid or overflow: " + messageId);
+        }
+        if (parsed > Long.MAX_VALUE / 2L) {
+            throw new NumberFormatException("message sequence overflow: " + messageId);
+        }
+        long base = parsed * 2L;
+        return Strings.CS.startsWith(suffix, digits + ":r") ? base + 1L : base;
     }
 
     private boolean containsMessage(List<ConversationViewSnapshot.ViewMessage> messages, String messageId) {
@@ -411,12 +635,49 @@ public class ConversationSnapshotProjector {
         ConversationViewSnapshot.ViewPart existing = message.findPart(delta.partId());
         String kind = StringUtils.defaultIfBlank(stringOf(delta.payload().get("partKind")),
                 existing == null ? "text" : existing.kind());
-        String payload = nextPayload(existing, delta, "delta".equals(delta.replay()));
+        boolean toolPart = Strings.CI.contains(kind, "tool");
+        String payload = toolPart
+                && (hasToolIdentity(delta.payload()) || hasToolIdentity(
+                existing == null ? Map.of() : parseJsonObject(existing.payload())))
+                ? nextToolPayload(existing, delta.payload())
+                : nextPayload(existing, delta, "delta".equals(delta.replay()));
         boolean open = delta.open() != null ? delta.open() : existing == null || existing.open();
         boolean closed = delta.closed() != null ? delta.closed() : existing != null && existing.closed();
         ConversationViewSnapshot.ViewPart next = new ConversationViewSnapshot.ViewPart(
                 delta.partId(), kind, payload, open, closed);
         message.putPart(next);
+    }
+
+    private String nextToolPayload(ConversationViewSnapshot.ViewPart existing, Map<String, Object> deltaPayload) {
+        Map<String, Object> merged = new LinkedHashMap<>();
+        if (existing != null) {
+            merged.putAll(parseJsonObject(existing.payload()));
+        }
+        merged.putAll(deltaPayload);
+        Object toolCallId = merged.get("toolCallId");
+        if (toolCallId instanceof String id && StringUtils.isNotBlank(id)) {
+            merged.put("id", id);
+        } else if (merged.get("id") instanceof String id && StringUtils.isNotBlank(id)) {
+            merged.put("toolCallId", id);
+        }
+        return json(merged);
+    }
+
+    private static boolean hasToolIdentity(Map<String, Object> payload) {
+        return payload.get("toolCallId") instanceof String toolCallId && StringUtils.isNotBlank(toolCallId)
+                || payload.get("id") instanceof String id && StringUtils.isNotBlank(id);
+    }
+
+    private static Map<String, Object> parseJsonObject(String raw) {
+        if (!Strings.CS.startsWith(StringUtils.trim(StringUtils.defaultString(raw)), "{")) {
+            return Map.of();
+        }
+        try {
+            return ProtocolJson.MAP_READER.readValue(raw);
+        } catch (JsonProcessingException ex) {
+            log.warn("invalid snapshot tool payload JSON chars={}", StringUtils.length(raw), ex);
+            return Map.of();
+        }
     }
 
     private String nextPayload(ConversationViewSnapshot.ViewPart existing, ConversationDelta delta,

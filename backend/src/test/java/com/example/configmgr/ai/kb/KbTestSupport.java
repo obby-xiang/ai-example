@@ -42,6 +42,14 @@ final class KbTestSupport {
         return Files.createTempDirectory(prefix);
     }
 
+    static Path tempDirUnchecked(String prefix) {
+        try {
+            return tempDir(prefix);
+        } catch (IOException ex) {
+            throw new java.io.UncheckedIOException(ex);
+        }
+    }
+
     /** 用样例仓建一个已就绪的服务（每个用例独立索引目录）。 */
     static KbService samplesService() throws Exception {
         return service(samples(), tempDir("kb-idx-"));

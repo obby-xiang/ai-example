@@ -3,6 +3,7 @@ package com.example.configmgr.common;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import com.example.configmgr.testutil.AiJsonMockMvc;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
@@ -11,12 +12,19 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.io.IOException;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
  * <b>Q8② 回归</b>：全局异常处理器<b>不再对 SSE 响应二次写 JSON 体</b>。
@@ -107,15 +115,36 @@ class GlobalExceptionHandlerSseTest {
 
 
 	@Test
+	void aiStateUnavailableOnSseResponseSkipsJsonBody() throws Exception {
+		MockMvc mvc = AiJsonMockMvc.standaloneSetup(new FailingSseController())
+				.setControllerAdvice(this.handler)
+				.build();
+
+		mvc.perform(get("/test/ai-state-unavailable").accept(MediaType.TEXT_EVENT_STREAM))
+				.andExpect(status().isServiceUnavailable())
+				.andExpect(content().string(""));
+	}
+
+	@Test
 	void aiStateUnavailableMapsTo503Not400() {
 		ResponseEntity<?> handled = this.handler.handleAiStateUnavailable(
-				new AiStateUnavailableException("Redis 读失败（内部细节）"), request());
+				new AiStateUnavailableException("Redis 读失败（内部细节）"), request(), null);
 
 		assertThat(handled.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
 		ApiResponse<?> body = (ApiResponse<?>) handled.getBody();
 		assertThat(body.getCode()).isEqualTo(ErrorCodes.AI_REDIS_UNAVAILABLE);
 		assertThat(body.getMessage()).as("不得把基础设施异常原文当用户面文案")
 				.isEqualTo("AI 服务暂不可用，请稍后重试。");
+	}
+
+	@RestController
+	private static class FailingSseController {
+
+		@GetMapping(value = "/test/ai-state-unavailable", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+		public SseEmitter get(HttpServletResponse response) {
+			response.setContentType(MediaType.TEXT_EVENT_STREAM_VALUE);
+			throw new AiStateUnavailableException("Redis 读失败（内部细节）");
+		}
 	}
 
 	private static HttpServletRequest request() {

@@ -13,6 +13,7 @@ import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.ResilientChatService;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
+import com.example.configmgr.ai.run.TestRunIds;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
 import com.example.configmgr.ai.session.AiSessionService;
 import com.example.configmgr.ai.tool.AiContext;
@@ -66,9 +67,9 @@ import static org.mockito.Mockito.when;
  */
 class AiTurnLogTraceTest {
 
-	private static final String RUN_ID = "run-logtrace-1";
-
 	private static final String SESSION_ID = "s-logtrace-1";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "logtrace-1");
 
 	private static final String USER_TEXT = "用户问句-不要出现在日志里";
 

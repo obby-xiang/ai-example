@@ -41,6 +41,7 @@ import static org.mockito.Mockito.spy;
  * <li>evictAll 不进 buildLock ⇒ 第三例的并发收敛断言可能读到旧条目（红）。</li>
  * </ul>
  */
+@org.junit.jupiter.api.extension.ExtendWith(com.example.configmgr.ai.tenant.TenantContextExtension.class)
 class AiProviderRegistryConfigVersionTest {
 
 	private final AiConfigTestFixture fixture = new AiConfigTestFixture();

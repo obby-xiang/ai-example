@@ -147,23 +147,20 @@ class AiSessionServiceStatusTest {
 	}
 
 	@Test
-	void refreshFailureIsUnavailable() {
+	void ensureExistingDoesNotRenewTtl() {
 		when(this.redis.hasKey(AiSessionService.keyFor(SESSION_ID, TENANT, USER))).thenReturn(true);
-		when(this.redis.expire(anyString(), any(Duration.class)))
-			.thenThrow(new IllegalStateException("expire down"));
 
-		assertThatThrownBy(() -> this.service.ensureExisting(SESSION_ID))
-			.isInstanceOf(AiStateUnavailableException.class);
+		assertThat(this.service.ensureExisting(SESSION_ID)).isTrue();
+		verify(this.redis, never()).expire(anyString(), any(Duration.class));
 	}
 
 	@Test
-	void existingSessionStillAliveAfterRefreshReturnsTrue() {
+	void existingSessionStillAliveReturnsTrueWithoutExpire() {
 		String key = AiSessionService.keyFor(SESSION_ID, TENANT, USER);
 		when(this.redis.hasKey(key)).thenReturn(true);
-		when(this.redis.expire(eq(key), any(Duration.class))).thenReturn(true);
 
-		assertThat(this.service.ensureExisting(SESSION_ID)).as("正常存在并续期 ⇒ true").isTrue();
-		verify(this.redis).expire(eq(key), any(Duration.class));
+		assertThat(this.service.ensureExisting(SESSION_ID)).as("存在即 true，读取不续期").isTrue();
+		verify(this.redis, never()).expire(eq(key), any(Duration.class));
 	}
 
 }

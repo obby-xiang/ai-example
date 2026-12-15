@@ -217,7 +217,7 @@ class ParkSettlementOwnershipTest {
 			ConfirmGate.Submission submission = this.gateA.submitFrontendResult(RUN_ID, FRONT_CALL_B, AGG_TEXT,
 					"aie2e", false, "ok", null);
 			assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
-			assertThat(submission.woke()).as("复现前提：先答复的第二张卡命中的是预登记闸门").isTrue();
+			assertThat(submission.woke()).as("park 模型没有进程内等待闸门：决策不唤醒内存等待方，由结算观测面仲裁 end 发点").isFalse();
 
 			this.blockingTool.release.countDown();
 			assertThatThrownBy(() -> driving.get(20, TimeUnit.SECONDS))

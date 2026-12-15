@@ -98,10 +98,10 @@ final class JobWatchdogSingleflightScenario implements ProductionScenario {
 				P1ScenarioSupport.stopTicker(owner);
 				support.redis.delete(JobHeartbeatRegistry.BEAT_PREFIX + jobId);
 			});
-			Future<?> judged = pool.submit(() -> P1ScenarioSupport.scanWatchdog(watchdogB));
+			Future<?> judged = pool.submit(support.commandMetrics.wrap(() -> P1ScenarioSupport.scanWatchdog(watchdogB)));
 			P1ScenarioSupport.await(() -> terminalEntered.getCount() == 0L, 2_000L,
 					"watchdog B must hold the judge lease before terminal completion");
-			Future<?> deferred = pool.submit(() -> P1ScenarioSupport.scanWatchdog(watchdogC));
+			Future<?> deferred = pool.submit(support.commandMetrics.wrap(() -> P1ScenarioSupport.scanWatchdog(watchdogC)));
 			P1ScenarioSupport.stage(support, dataset, "watchdog_peer_singleflight", () -> {
 				try {
 					deferred.get(5L, TimeUnit.SECONDS);
@@ -227,6 +227,8 @@ final class TaskDeleteSlowRedisLockHoldScenario implements ProductionScenario {
 		task.setId(taskId);
 		task.setType(Task.TaskType.EXPORT);
 		task.setStatus(Task.TaskStatus.COMPLETED);
+			task.setTenantId(support.cfg.tenantId);
+			task.setUserId(support.cfg.userId);
 		AtomicLong lockedAt = new AtomicLong();
 		AtomicLong postGuardAt = new AtomicLong();
 		when(tasks.findByIdForUpdate(taskId)).thenAnswer(invocation -> {
@@ -249,7 +251,8 @@ final class TaskDeleteSlowRedisLockHoldScenario implements ProductionScenario {
 				files, mock(PlatformTransactionManager.class));
 		try {
 			CountingRedis.Snapshot beforeDelete = support.commandMetrics.snapshot();
-			P1ScenarioSupport.stage(support, dataset, "delete_with_four_terminal_history_jobs", () -> service.delete(taskId));
+			P1ScenarioSupport.stage(support, dataset, "delete_with_four_terminal_history_jobs",
+					() -> support.identity(() -> service.delete(taskId)));
 			CountingRedis.Snapshot deleteDelta = CountingRedis.delta(beforeDelete, support.commandMetrics.snapshot());
 			support.require(dataset, "all_terminal_history_checked_before_delete", deleteDelta.commands() == history.size()
 					&& postGuardAt.get() >= lockedAt.get() && lockedAt.get() > 0L,
@@ -266,7 +269,7 @@ final class TaskDeleteSlowRedisLockHoldScenario implements ProductionScenario {
 
 			String activeKey = JobHeartbeatRegistry.RUNNER_ACTIVE_PREFIX + jobIds.get(2);
 			support.redis.opsForValue().set(activeKey, "runner-perf-other-pid999-oldgen|1", support.ttl());
-			ConflictException activeConflict = expectConflict(() -> service.delete(taskId));
+			ConflictException activeConflict = expectConflict(() -> support.identity(() -> service.delete(taskId)));
 			support.require(dataset, "terminal_but_live_old_runner_blocks_delete", activeConflict != null
 					&& ErrorCodes.JOB_ALREADY_RUNNING.equals(activeConflict.getCode()),
 					"an older CANCELLED row still blocks deletion while its runner is alive");
@@ -276,7 +279,7 @@ final class TaskDeleteSlowRedisLockHoldScenario implements ProductionScenario {
 			AtomicReferenceConflict conflict = new AtomicReferenceConflict();
 			boolean injected = P1ScenarioSupport.fault(support, dataset, "get", activeKey, () ->
 					P1ScenarioSupport.stage(support, dataset, "delete_runner_probe_failure", () ->
-							conflict.value = expectConflict(() -> service.delete(taskId))));
+							conflict.value = expectConflict(() -> support.identity(() -> service.delete(taskId)))));
 			if (injected) {
 				support.require(dataset, "runner_probe_unknown_fails_closed", conflict.value != null
 						&& ErrorCodes.JOB_ALREADY_RUNNING.equals(conflict.value.getCode()),
@@ -300,7 +303,7 @@ final class TaskDeleteSlowRedisLockHoldScenario implements ProductionScenario {
 					AtomicReferenceConflict slowConflict = new AtomicReferenceConflict();
 					long started = System.nanoTime();
 					P1ScenarioSupport.stage(support, dataset, "slow_redis_delete_fail_closed", () ->
-							slowConflict.value = expectConflict(() -> slowService.delete(taskId)));
+							slowConflict.value = expectConflict(() -> support.identity(() -> slowService.delete(taskId))));
 					long elapsed = System.nanoTime() - started;
 					dataset.attributes.put("slowRedisDeleteFailureNanos", elapsed);
 					support.require(dataset, "slow_redis_failure_is_fail_closed", slowConflict.value != null
@@ -308,7 +311,8 @@ final class TaskDeleteSlowRedisLockHoldScenario implements ProductionScenario {
 							&& elapsed >= delayMs * 1_000_000L,
 							"the targeted GET really waits at the connection boundary, fails, and never authorizes deletion");
 					verify(tasks, times(1)).deleteById(taskId);
-					P1ScenarioSupport.stage(support, dataset, "slow_redis_followup_recovery", () -> service.delete(taskId));
+					P1ScenarioSupport.stage(support, dataset, "slow_redis_followup_recovery",
+							() -> support.identity(() -> service.delete(taskId)));
 					verify(tasks, times(2)).deleteById(taskId);
 				}
 				finally {

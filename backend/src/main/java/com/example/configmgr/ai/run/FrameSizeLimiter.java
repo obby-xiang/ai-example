@@ -106,15 +106,16 @@ public final class FrameSizeLimiter {
      *
      * @param frame    帧（含 {@code type}/业务字段与 {@code seq}）
      * @param maxBytes 单帧上限（UTF-8 字节；{@code <= 0} 表示不限制）
-     * @return 帧的 UTF-8 负载字节；序列化失败返回 {@code null}（调用方记日志并跳过本帧）
+     * @return 帧的 UTF-8 负载字节；序列化失败返回空字节数组（长度 0，调用方按
+     * {@link ArrayUtils#isEmpty} 判定并跳过本帧；合法 JSON 对象不会产生 0 字节负载）
      */
     public static byte[] apply(Map<String, Object> frame, int maxBytes) {
         if (frame == null) {
             return new byte[0];
         }
         byte[] full = serialize(frame);
-        if (full == null) {
-            return null;
+        if (ArrayUtils.isEmpty(full)) {
+            return new byte[0];
         }
         if (maxBytes <= 0 || ArrayUtils.getLength(full) <= maxBytes) {
             return full;   // 未超限：一字不改，直接复用本次序列化结果
@@ -137,8 +138,8 @@ public final class FrameSizeLimiter {
             int[] chars = markTruncated(frame, fields, originalChars,
                     TruncationContract.NOTICE_CODE_FRAME_TRUNCATED);
             byte[] retry = serialize(frame);
-            if (retry == null) {
-                return null;
+            if (ArrayUtils.isEmpty(retry)) {
+                return new byte[0];
             }
             if (ArrayUtils.getLength(retry) <= maxBytes) {
                 logDownsampled(frame, ArrayUtils.getLength(full), ArrayUtils.getLength(retry), maxBytes,
@@ -224,7 +225,7 @@ public final class FrameSizeLimiter {
         Map<String, Object> probe = new LinkedHashMap<>(frame);
         probe.put(field, "");
         byte[] empty = serialize(probe);
-        if (empty == null) {
+        if (ArrayUtils.isEmpty(empty)) {
             throw new IllegalStateException("Failed to serialize frame skeleton: type=" + frame.get("type") + " key=" + field
                     + " limit=" + maxBytes + " originalChars=" + StringUtils.length(value));
         }
@@ -270,7 +271,7 @@ public final class FrameSizeLimiter {
             Map<String, Object> candidate = new LinkedHashMap<>(probe);
             candidate.put(field, chunk);
             byte[] bytes = serialize(candidate);
-            if (bytes == null) {
+            if (ArrayUtils.isEmpty(bytes)) {
                 throw new IllegalStateException("Failed to serialize chunk skeleton: type=" + frame.get("type") + " key=" + field
                         + " limit=" + maxBytes + " originalChars=" + originalChars);
             }
@@ -466,7 +467,7 @@ public final class FrameSizeLimiter {
             if (LogSampling.canAcquire("frame-serialize-failed")) {
                 log.warn("frame serialization failed type={} (treated as unencodable)", frame.get("type"), ex);
             }
-            return null;
+            return new byte[0];
         }
     }
 }

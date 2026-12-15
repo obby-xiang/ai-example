@@ -20,11 +20,12 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * 追加 3 矩阵：冷启动从缓存重建、单飞、版本号传播、stale-if-error、
  * local 过缓存等价性、缓存键 30 分钟 TTL。
  */
+@org.junit.jupiter.api.extension.ExtendWith(com.example.configmgr.ai.tenant.TenantContextExtension.class)
 class CachedKbSourceTest {
 
     private final InMemoryKbCacheStore store = new InMemoryKbCacheStore();
 
-    private final KbCache cache = new KbCache(this.store);
+    private final KbCache cache = new KbCache(this.store, 1L);
 
     private CachedKbSource cached(KbSource delegate) {
         AiProperties.Kb kb = new AiProperties().getKb();
@@ -73,9 +74,9 @@ class CachedKbSourceTest {
         assertThat(this.cache.doc("region-tariff")).isPresent();
         assertThat(cachedLocal.cachedDocIds()).hasSize(20);
         // TTL 策略：文档、索引与清单键统一 30 分钟（刷新周期 10 分钟的 3 倍）
-        assertThat(this.cache.ttl(KbCache.docKey("region-tariff"))).isEqualTo(Duration.ofMinutes(30));
-        assertThat(this.cache.ttl(KbCache.DOC_IDS_KEY)).isEqualTo(Duration.ofMinutes(30));
-        assertThat(this.cache.ttl(KbCache.MANIFEST_KEY)).isEqualTo(Duration.ofMinutes(30));
+        assertThat(this.cache.ttl(this.cache.docKeyOf("region-tariff"))).isEqualTo(Duration.ofMinutes(30));
+        assertThat(this.cache.ttl(this.cache.docsKey())).isEqualTo(Duration.ofMinutes(30));
+        assertThat(this.cache.ttl(this.cache.manifestKey())).isEqualTo(Duration.ofMinutes(30));
     }
 
     @Test
@@ -202,10 +203,15 @@ class CachedKbSourceTest {
         FakeKbSource current = new FakeKbSource().put("doc-a", "文档A", "# 文档A\n## 定义\n当前正文。\n");
         CountDownLatch staleManifestWrite = new CountDownLatch(1);
         CountDownLatch releaseStaleManifestWrite = new CountDownLatch(1);
-        KbCache interleavingCache = new KbCache(this.store) {
+        String[] staleLeaseToken = new String[1];
+        KbCache interleavingCache = new KbCache(this.store, 1L) {
             @Override
             public boolean publishManifest(ManifestEntry entry, long generation, String leaseToken) {
                 if (generation == 2L) {
+                    staleLeaseToken[0] = leaseToken;
+                    if (!unlock(leaseToken)) {
+                        throw new AssertionError("旧刷新释放租约失败");
+                    }
                     staleManifestWrite.countDown();
                     try {
                         if (!releaseStaleManifestWrite.await(5, TimeUnit.SECONDS)) {
@@ -215,6 +221,9 @@ class CachedKbSourceTest {
                     catch (InterruptedException e) {
                         Thread.currentThread().interrupt();
                         throw new AssertionError(e);
+                    }
+                    if (!tryLock(leaseToken, Duration.ofSeconds(30))) {
+                        throw new AssertionError("旧刷新重新取得租约失败");
                     }
                 }
                 return super.publishManifest(entry, generation, leaseToken);
@@ -229,6 +238,7 @@ class CachedKbSourceTest {
         stale.version = "v2";
         CachedKbSource staleSource = new CachedKbSource(local(stale), interleavingCache,
                 new AiProperties().getKb());
+        staleSource.fetchManifest(null);
         Throwable[] staleError = new Throwable[1];
         Thread staleRefresh = new Thread(() -> {
             try {
@@ -241,11 +251,10 @@ class CachedKbSourceTest {
         staleRefresh.start();
         assertThat(staleManifestWrite.await(5, TimeUnit.SECONDS)).isTrue();
 
+        long noOpGeneration = 0L;
         try {
-            CachedKbSource noOp = new CachedKbSource(local(current), interleavingCache,
-                    new AiProperties().getKb());
-            noOp.fetchManifest(null, true);
-            long noOpGeneration = interleavingCache.generation();
+            warm.fetchManifest(null, true);
+            noOpGeneration = interleavingCache.generation();
             assertThat(noOpGeneration).isGreaterThan(2L);
         }
         finally {
@@ -254,16 +263,19 @@ class CachedKbSourceTest {
         staleRefresh.join(5000);
 
         assertThat(staleRefresh.isAlive()).isFalse();
-        assertThat(staleError).containsOnlyNulls();
+        assertThat(staleLeaseToken[0]).isNotBlank();
+        assertThat(staleError[0]).isInstanceOf(KbSourceException.class);
+        assertThat(staleError[0]).hasMessageContaining("corpus publication is forbidden");
         KbCache.ManifestEntry manifest = interleavingCache.manifest().orElseThrow();
         assertThat(manifest.etag()).isEqualTo("etag-v1");
         assertThat(manifest.json()).contains("\"version\":\"v1\"");
-        assertThat(interleavingCache.generation()).isEqualTo(1L);
+        assertThat(interleavingCache.generation()).isEqualTo(noOpGeneration);
         assertThat(interleavingCache.doc("doc-a").orElseThrow().content()).contains("当前正文");
         String generation = String.valueOf(interleavingCache.generation());
-        assertThat(this.store.hashGetAll(KbCache.MANIFEST_KEY).get(KbCache.F_GENERATION)).isEqualTo(generation);
-        assertThat(this.store.hashGetAll(KbCache.docKey("doc-a")).get(KbCache.F_GENERATION)).isEqualTo(generation);
-        assertThat(this.store.hashGetAll(KbCache.DOC_IDS_KEY).get("doc-a")).isEqualTo(generation);
+        assertThat(this.store.hashGetAll(this.cache.manifestKey()).get(KbCache.F_GENERATION)).isEqualTo(generation);
+        assertThat(this.store.hashGetAll(this.cache.docKeyOf("doc-a")).get(KbCache.F_GENERATION))
+                .isEqualTo(generation);
+        assertThat(this.store.hashGetAll(this.cache.docsKey()).get("doc-a")).isEqualTo(generation);
     }
 
     private static KbSource local(FakeKbSource delegate) {
@@ -370,7 +382,7 @@ class CachedKbSourceTest {
             }
         };
         FakeKbSource fake = new FakeKbSource().put("doc-a", "文档A", "# 文档A\n## 定义\n降级内容。\n");
-        CachedKbSource source = new CachedKbSource(fake, new KbCache(broken),
+        CachedKbSource source = new CachedKbSource(fake, new KbCache(broken, 1L),
                 new AiProperties().getKb());
 
         KbSource.ManifestFetch fetched = source.fetchManifest(null);

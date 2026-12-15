@@ -156,15 +156,7 @@ class RunStoreFirstSnapshotWriteTest {
 	private static final class FailingCreateStore extends InMemoryRunStore {
 
 		@Override
-		public RunSnapshot create(String runId, String sessionId, AiContext context, List<Message> history,
-				MessageJsonCodec codec, Long providerId, String modelId, RunSnapshot.FrozenParams frozen,
-				String clientRequestId, String requestText, long turnStartedAtMs) {
-			throw new AiStateUnavailableException("模拟首笔快照写失败 runId=" + runId);
-		}
-
-		/** 首轮实际走的是带请求扩展体与冻结推理策略的写口。 */
-		@Override
-		public RunSnapshot createWithReasoningPolicy(String runId, String sessionId, AiContext context,
+		public RunSnapshot createWithTurnId(String turnId, String runId, String sessionId, AiContext context,
 				List<Message> history, MessageJsonCodec codec, Long providerId, String modelId,
 				RunSnapshot.FrozenParams frozen, Map<String, Object> requestExtraBody, String clientRequestId,
 				String requestText, long turnStartedAtMs, String reasoningEffort, boolean reasoningReplayEnabled) {

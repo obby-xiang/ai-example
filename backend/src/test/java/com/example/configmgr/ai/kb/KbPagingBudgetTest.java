@@ -16,6 +16,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  *
  * <p>证红形态：短行文档的一页超过 200 行 ⇒ 限流器 head 截断 ⇒ 结构尾巴丢失。
  */
+@org.junit.jupiter.api.extension.ExtendWith(com.example.configmgr.ai.tenant.TenantContextExtension.class)
 class KbPagingBudgetTest {
 
     private static final String TOOL = "kb_read_doc";

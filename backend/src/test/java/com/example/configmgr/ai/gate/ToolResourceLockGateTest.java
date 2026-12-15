@@ -217,7 +217,7 @@ class ToolResourceLockGateTest {
 		assertThat(FrameContract.types(wireB.frames())).containsSubsequence("tool_start", "tool_result", "done");
 	}
 
-	// ── S2：帧序 tool_start → tool_result(blocked) → 后续照常 → done 无 error ──
+	// ── S2：帧序（前移公布 tool_start×2）→ tool_result(blocked) → 后续照常 → done 无 error ──
 
 	@Test
 	void blockedCallKeepsFrameOrderAndDoesNotHaltBatch() {
@@ -231,8 +231,8 @@ class ToolResourceLockGateTest {
 		finish(RUN_A);
 
 		List<Map<String, Object>> frames = wire.frames();
-		assertThat(FrameContract.types(frames)).containsExactly("start", "suspended", "tool_start", "tool_result",
-				"tool_start", "tool_result", "done");
+		assertThat(FrameContract.types(frames)).containsExactly("start", "suspended", "tool_start", "tool_start",
+				"tool_result", "tool_result", "done");
 		assertThat(FrameContract.types(frames)).doesNotContain("error");
 		FrameContract.assertConformant(frames);
 

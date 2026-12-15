@@ -1,0 +1,396 @@
+diff --git a/backend/src/main/java/com/example/configmgr/ai/context/CompactionFuse.java b/backend/src/main/java/com/example/configmgr/ai/context/CompactionFuse.java
+index cff06461..b2cfbde4 100644
+--- a/backend/src/main/java/com/example/configmgr/ai/context/CompactionFuse.java
++++ b/backend/src/main/java/com/example/configmgr/ai/context/CompactionFuse.java
+@@ -4,7 +4,7 @@ import com.example.configmgr.ai.config.AiProperties;
+ import org.apache.commons.lang3.ObjectUtils;
+ 
+ /**
+- * 摘要压缩熔断（上下文统计与压缩专项批③；设计稿 §3.5"熔断"）。
++ * 摘要压缩熔断（设计稿 §3.5"熔断"）。
+  *
+  * <h2>只被"摘要尝试"驱动</h2>
+  * 只有 L2/L3 的<b>摘要请求</b>成功/失败会改这套状态；L1（清工具结果）不进熔断 —— 可用性优先：
+diff --git a/backend/src/main/java/com/example/configmgr/ai/context/ContextSummaryClient.java b/backend/src/main/java/com/example/configmgr/ai/context/ContextSummaryClient.java
+index 7175c1ce..a663eabb 100644
+--- a/backend/src/main/java/com/example/configmgr/ai/context/ContextSummaryClient.java
++++ b/backend/src/main/java/com/example/configmgr/ai/context/ContextSummaryClient.java
+@@ -39,8 +39,7 @@ import java.util.concurrent.atomic.AtomicInteger;
+  * <h2>只用本轮 runtime</h2>
+  * 摘要与对话轮次<b>同一供应商、同一模型、同一 options</b>：provider 由 {@link ProviderRuntime#chatModel()}
+  * 承载，model 取自 {@link ProviderRuntime#modelId()}，options 从 {@link ProviderRuntime#options()} 复制。
+- * 本类<b>不再</b>读取 {@code registry.current()} 的全局默认，也<b>没有</b>独立摘要模型分支
+- * （{@code app.ai.context.summary-model} 键已按 AR-11 删除）——
++ * 本类只使用调用方传入的本轮 runtime，不读取全局默认，也没有独立摘要模型分支；
+  * 本轮没有 runtime 就直接失败，由编排层保持历史原样。
+  *
+  * <h2>为什么不复用 {@code ProviderRuntime#chatClient}</h2>
+@@ -58,7 +57,7 @@ import java.util.concurrent.atomic.AtomicInteger;
+  * {@code summary-timeout} 是<b>硬上限</b>：到点中断并抛错，由编排层走熔断失败路径（历史原样）。
+  * 不设超时等于让一轮对话被摘要请求挂住 —— 而这正是熔断要防的那类不可用。
+  *
+- * <h2>线程形态（超时面治理批① 第 5 项）</h2>
++ * <h2>线程形态</h2>
+  * 摘要跑在<b>有界平台线程池</b>上，不是 {@code newVirtualThreadPerTaskExecutor()}。理由是超时收口
+  * 依赖 {@code Future#cancel(true)}：中断在平台线程上能穿透到阻塞 socket 读（JDK HttpClient 会因此
+  * 中止请求），而对停在 native 阻塞读上的虚拟线程并不可靠（取消可能只标记了 future，请求继续跑）。
+@@ -202,7 +201,10 @@ public final class ContextSummaryClient implements RollingSummarizer.Summarizer
+ 			if (cause instanceof Exception failure) {
+ 				throw failure;
+ 			}
+-			throw new CodedIllegalStateException(ErrorCodes.AI_SUMMARY_UNAVAILABLE, "summary request failed: " + cause, cause);
++			if (cause instanceof Error error) {
++				throw error;
++			}
++			throw new CodedIllegalStateException(ErrorCodes.AI_SUMMARY_UNAVAILABLE, "summary request failed", cause);
+ 		}
+ 		catch (InterruptedException ex) {
+ 			future.cancel(true);
+@@ -246,6 +248,9 @@ public final class ContextSummaryClient implements RollingSummarizer.Summarizer
+ 	/**
+ 	 * 由 Spring 在容器关闭时调用（{@code @Bean} 的推断销毁方法）。先停止接收新任务并等待
+ 	 * {@value #SHUTDOWN_WAIT_SECONDS} 秒；超时或关闭线程被中断时取消未竟摘要，不把取消伪装成成功。
++	 *
++	 * <p>这里不使用 Guava 的 {@code MoreExecutors.shutdownAndAwaitTermination}：该工具在等待预算过半时就
++	 * {@code shutdownNow}，而本项目要求等满 {@value #SHUTDOWN_WAIT_SECONDS} 秒再取消，等待语义不同。
+ 	 */
+ 	public synchronized void close() {
+ 		if (this.executor.isShutdown()) {
+diff --git a/backend/src/main/java/com/example/configmgr/ai/context/ContextTrigger.java b/backend/src/main/java/com/example/configmgr/ai/context/ContextTrigger.java
+index c6d0639e..2061425a 100644
+--- a/backend/src/main/java/com/example/configmgr/ai/context/ContextTrigger.java
++++ b/backend/src/main/java/com/example/configmgr/ai/context/ContextTrigger.java
+@@ -4,7 +4,7 @@ import com.example.configmgr.ai.config.AiProperties;
+ import org.apache.commons.lang3.ObjectUtils;
+ 
+ /**
+- * 触发判定（上下文统计与压缩专项批①；设计稿 §3.2）。
++ * 触发判定（设计稿 §3.2）。
+  *
+  * <h2>两套口径分开（本设计的核心）</h2>
+  * <ul>
+diff --git a/backend/src/main/java/com/example/configmgr/ai/context/ConversationTurns.java b/backend/src/main/java/com/example/configmgr/ai/context/ConversationTurns.java
+index d4189959..d7478929 100644
+--- a/backend/src/main/java/com/example/configmgr/ai/context/ConversationTurns.java
++++ b/backend/src/main/java/com/example/configmgr/ai/context/ConversationTurns.java
+@@ -14,7 +14,7 @@ import java.util.List;
+ import java.util.Set;
+ 
+ /**
+- * 会话历史的 Turn 切分（上下文统计与压缩专项批③；设计稿 §3.5 L2"裁剪单位 = Turn"）。
++ * 会话历史的 Turn 切分（设计稿 §3.5 L2"裁剪单位 = Turn"）。
+  *
+  * <p>
+  * 口径与 Spring AI 的 {@code TurnWindow} 一致：<b>一条 {@code UserMessage} 起、到下一条
+diff --git a/backend/src/main/java/com/example/configmgr/ai/context/HardTrim.java b/backend/src/main/java/com/example/configmgr/ai/context/HardTrim.java
+index 135989e2..946822bd 100644
+--- a/backend/src/main/java/com/example/configmgr/ai/context/HardTrim.java
++++ b/backend/src/main/java/com/example/configmgr/ai/context/HardTrim.java
+@@ -9,7 +9,7 @@ import java.util.List;
+ import java.util.Set;
+ 
+ /**
+- * L3 硬截断兜底（上下文统计与压缩专项批③；设计稿 §3.5"按 Turn 丢最旧"）。
++ * L3 硬截断兜底（设计稿 §3.5"按 Turn 丢最旧"）。
+  *
+  * <h2>与 L2 的分工</h2>
+  * L2 用摘要"换掉"旧轮（信息还在，只是变短）；L3 是<b>最后一道</b>：摘要不可用或摘要后仍越 95% 线时，
+diff --git a/backend/src/main/java/com/example/configmgr/ai/context/MemoryWindow.java b/backend/src/main/java/com/example/configmgr/ai/context/MemoryWindow.java
+index 2567b0a9..e8f0a195 100644
+--- a/backend/src/main/java/com/example/configmgr/ai/context/MemoryWindow.java
++++ b/backend/src/main/java/com/example/configmgr/ai/context/MemoryWindow.java
+@@ -11,6 +11,8 @@ import java.util.LinkedHashMap;
+ import java.util.List;
+ import java.util.Map;
+ import java.util.Set;
++import java.util.function.IntPredicate;
++import java.util.function.ToIntFunction;
+ 
+ /**
+  * 记忆窗口（记忆窗口批）：<b>token 预算为主 + 条数兜底</b>。
+@@ -229,8 +231,8 @@ public final class MemoryWindow {
+      * @param measure   度量函数（token 或条数）
+      * @param stillOver 该度量的越线判据
+      */
+-    private static Drop dropOldestTurns(List<Message> messages, java.util.function.ToIntFunction<List<Message>> measure,
+-                                        java.util.function.IntPredicate stillOver, int floorMessages, Set<String> protectedRunIds) {
++    private static Drop dropOldestTurns(List<Message> messages, ToIntFunction<List<Message>> measure,
++                                        IntPredicate stillOver, int floorMessages, Set<String> protectedRunIds) {
+         List<ConversationTurns.Segment> segments = ConversationTurns.split(messages);
+         if (segments.size() <= 1) {
+             return new Drop(messages, 0);
+diff --git a/backend/src/main/java/com/example/configmgr/ai/context/RedisContextStateStore.java b/backend/src/main/java/com/example/configmgr/ai/context/RedisContextStateStore.java
+index f7567d48..47bf2b58 100644
+--- a/backend/src/main/java/com/example/configmgr/ai/context/RedisContextStateStore.java
++++ b/backend/src/main/java/com/example/configmgr/ai/context/RedisContextStateStore.java
+@@ -1,6 +1,7 @@
+ package com.example.configmgr.ai.context;
+ 
+ import com.example.configmgr.ai.config.AiProperties;
++import com.example.configmgr.ai.observe.LogSampling;
+ import com.example.configmgr.ai.run.SessionActivityRenewal;
+ import com.example.configmgr.ai.tenant.RequestContextUtils;
+ import com.example.configmgr.ai.tenant.TenantUser;
+@@ -10,7 +11,6 @@ import com.fasterxml.jackson.annotation.JsonProperty;
+ import com.fasterxml.jackson.core.type.TypeReference;
+ import com.example.configmgr.ai.config.AiJsonUtils;
+ import lombok.RequiredArgsConstructor;
+-import lombok.NonNull;
+ import lombok.extern.slf4j.Slf4j;
+ import org.apache.commons.collections4.MapUtils;
+ import org.apache.commons.lang3.ObjectUtils;
+@@ -19,6 +19,7 @@ import org.springframework.context.annotation.Primary;
+ import org.springframework.data.redis.core.StringRedisTemplate;
+ import org.springframework.data.redis.core.script.DefaultRedisScript;
+ import org.springframework.data.redis.core.script.RedisScript;
++import org.springframework.lang.NonNull;
+ import org.springframework.stereotype.Component;
+ 
+ import java.util.ArrayList;
+@@ -26,6 +27,7 @@ import java.util.Collections;
+ import java.util.LinkedHashMap;
+ import java.util.List;
+ import java.util.Map;
++import java.util.Objects;
+ 
+ @Slf4j
+ @Primary
+@@ -294,8 +296,8 @@ public class RedisContextStateStore implements ContextStateStore {
+ 			@JsonProperty("event") @NonNull Map<String, Object> event) {
+ 
+ 		public PendingCompaction {
+-			ledgerEvents = ledgerEvents == null ? List.of() : List.copyOf(ledgerEvents);
+-			event = Collections.unmodifiableMap(new LinkedHashMap<>(event == null ? Map.of() : event));
++			ledgerEvents = List.copyOf(Objects.requireNonNull(ledgerEvents, "ledgerEvents must not be null"));
++			event = Collections.unmodifiableMap(new LinkedHashMap<>(Objects.requireNonNull(event, "event must not be null")));
+ 		}
+ 	}
+ 
+@@ -351,7 +353,9 @@ public class RedisContextStateStore implements ContextStateStore {
+ 			}
+ 		}
+ 		catch (Exception ex) {
+-			log.warn("context event read failed key={} (treating as empty)", key, ex);
++			if (LogSampling.canAcquire("context-history-read")) {
++				log.warn("context history read failed sessionId={} (returning empty events)", sessionId, ex);
++			}
+ 		}
+ 		return out.isEmpty() ? List.of() : out;
+ 	}
+@@ -377,7 +381,10 @@ public class RedisContextStateStore implements ContextStateStore {
+ 			this.redis.expire(key, this.properties.getEffectiveSessionTtl());
+ 		}
+ 		catch (RuntimeException ex) {
+-			// 续期失败不影响本次读取，后续请求会重试。
++			// 续期失败不影响本次读取；后续真实活动会重试续期。
++			if (LogSampling.canAcquire("context-ttl-touch")) {
++				log.warn("context state ttl refresh failed (ignored; later activity retries)", ex);
++			}
+ 		}
+ 	}
+ 
+diff --git a/backend/src/main/java/com/example/configmgr/ai/context/RollingSummarizer.java b/backend/src/main/java/com/example/configmgr/ai/context/RollingSummarizer.java
+index c86e3f14..fe542674 100644
+--- a/backend/src/main/java/com/example/configmgr/ai/context/RollingSummarizer.java
++++ b/backend/src/main/java/com/example/configmgr/ai/context/RollingSummarizer.java
+@@ -2,9 +2,12 @@ package com.example.configmgr.ai.context;
+ 
+ import com.example.configmgr.ai.config.ProviderRuntime;
+ import com.example.configmgr.ai.history.SyntheticMessages;
++import com.example.configmgr.ai.observe.LogSampling;
+ import com.example.configmgr.ai.tool.PromptDelimiters;
+ import org.apache.commons.collections4.CollectionUtils;
+ import org.apache.commons.lang3.StringUtils;
++import org.slf4j.Logger;
++import org.slf4j.LoggerFactory;
+ import org.springframework.ai.chat.messages.AssistantMessage;
+ import org.springframework.ai.chat.messages.Message;
+ import org.springframework.ai.chat.messages.ToolResponseMessage;
+@@ -18,14 +21,14 @@ import java.util.Set;
+ import java.util.regex.Pattern;
+ 
+ /**
+- * L2 按 Turn 滑窗 + 递归摘要（上下文统计与压缩专项批③；设计稿 §3.5；摘要链最小统一批）。
++ * L2 按 Turn 滑窗 + 递归摘要（设计稿 §3.5）。
+  *
+  * <h2>为什么是"摘要"而不是"再清一点"</h2>
+  * L1 只清工具结果，用户与助手的正文还在；长会话里正文本身就是大头。摘要用<b>一段短文本替代
+  * 一串旧 Turn</b>：信息还在（六项保留清单里），体积却按数量级下降。代价是每次压缩都改写前缀、
+  * 缓存必然 miss，所以它由"每次最多升一级 + 滞回 60%"约束，不做每轮小裁剪。
+  *
+- * <h2>摘要链最小统一（本轮模型、单条消息、注入闭合）</h2>
++ * <h2>摘要链（本轮模型、单条消息、注入闭合）</h2>
+  * <ul>
+  * <li><b>只用本轮 runtime</b>：模型/供应商/options 全部来自 {@link ProviderRuntime}，不读全局默认，
+  * 也没有独立摘要模型分支；</li>
+@@ -54,6 +57,8 @@ import java.util.regex.Pattern;
+  */
+ public final class RollingSummarizer {
+ 
++	private static final Logger log = LoggerFactory.getLogger(RollingSummarizer.class);
++
+ 		/**
+ 	 * 摘要消息的固定前缀（前端/E2E 以它识别压缩摘要）。
+ 	 */
+@@ -240,6 +245,9 @@ public final class RollingSummarizer {
+ 			return unchanged(messages, requests[0], REASON_SUMMARY_FAILED);
+ 		}
+ 		catch (Exception ex) {
++			if (LogSampling.canAcquire("context-summary-failed")) {
++				log.warn("context summary failed (history unchanged)", ex);
++			}
+ 			return unchanged(messages, requests[0], REASON_SUMMARY_FAILED);
+ 		}
+ 		return buildSummaryPlan(messages, system, body, cutIndex, cut, prefix, work, Math.max(1, chunkTokens), nowMs);
+diff --git a/backend/src/main/java/com/example/configmgr/ai/context/SystemMessages.java b/backend/src/main/java/com/example/configmgr/ai/context/SystemMessages.java
+index fcb5466c..106f47ec 100644
+--- a/backend/src/main/java/com/example/configmgr/ai/context/SystemMessages.java
++++ b/backend/src/main/java/com/example/configmgr/ai/context/SystemMessages.java
+@@ -1,6 +1,7 @@
+ package com.example.configmgr.ai.context;
+ 
+ import org.apache.commons.collections4.CollectionUtils;
++import org.apache.commons.lang3.ObjectUtils;
+ import org.springframework.ai.chat.messages.Message;
+ import org.springframework.ai.chat.messages.MessageType;
+ 
+@@ -43,30 +44,34 @@ public final class SystemMessages {
+ 	}
+ 
+ 		/**
+-		 * 历史开头的系统段（不可变视图；没有则空表）。
++		 * 历史开头的系统段（只读子列表视图；没有则空表）。
+ 		 */
+ 	public static List<Message> leading(List<Message> messages) {
+ 		return messages == null ? List.of() : messages.subList(0, leadingCount(messages));
+ 	}
+ 
+ 		/**
+-		 * 系统段之后的可裁剪历史（没有系统段时返回入参本身 —— 保持"未改动即同引用"）。
++		 * 系统段之后的可裁剪历史（没有系统段时返回入参本身 —— 保持"未改动即同引用"；入参为 null 时返回空表）。
+ 		 */
+ 	public static List<Message> body(List<Message> messages) {
+ 		int count = leadingCount(messages);
+-		return count == 0 ? messages : messages.subList(count, messages.size());
++		if (count == 0) {
++			return ObjectUtils.defaultIfNull(messages, List.of());
++		}
++		return messages.subList(count, messages.size());
+ 	}
+ 
+ 		/**
+ 		 * 把系统段复位到 body 之前；系统段为空时返回 body 本身（同引用）。
+ 		 */
+ 	public static List<Message> reattach(List<Message> system, List<Message> body) {
++		List<Message> safeBody = ObjectUtils.defaultIfNull(body, List.of());
+ 		if (CollectionUtils.isEmpty(system)) {
+-			return body;
++			return safeBody;
+ 		}
+-		List<Message> out = new ArrayList<>(system.size() + body.size());
++		List<Message> out = new ArrayList<>(system.size() + safeBody.size());
+ 		out.addAll(system);
+-		out.addAll(body);
++		out.addAll(safeBody);
+ 		return out;
+ 	}
+ 
+diff --git a/backend/src/main/java/com/example/configmgr/ai/context/ToolResultClearing.java b/backend/src/main/java/com/example/configmgr/ai/context/ToolResultClearing.java
+index 74ea928e..812657dd 100644
+--- a/backend/src/main/java/com/example/configmgr/ai/context/ToolResultClearing.java
++++ b/backend/src/main/java/com/example/configmgr/ai/context/ToolResultClearing.java
+@@ -14,7 +14,7 @@ import java.util.Map;
+ import java.util.Set;
+ 
+ /**
+- * L1 工具结果清除（上下文统计与压缩专项批①，压缩谱系最轻一级；设计稿 §3.5）。
++ * L1 工具结果清除（压缩谱系最轻一级；设计稿 §3.5）。
+  *
+  * <h2>为什么最轻一级先做</h2>
+  * 工具结果通常占上下文的最大一块（一次 {@code list_*} 就能吃掉 8000 字符），而它对"下一步做什么"
+@@ -184,7 +184,7 @@ public final class ToolResultClearing {
+ 	}
+ 
+ 		/**
+-	 * 该消息是否属于受保护的 run（metadata.runId 命中；无归属的迁移期消息不保护）。
++	 * 该消息是否属于受保护的 run（metadata.runId 命中；无 runId 的消息不保护）。
+ 	 */
+ 	private static boolean isInProtectedRun(Message message, Set<String> protectedRuns) {
+ 		if (message == null || message.getMetadata() == null) {
+diff --git a/backend/src/test/java/com/example/configmgr/ai/context/ContextSummaryClientTest.java b/backend/src/test/java/com/example/configmgr/ai/context/ContextSummaryClientTest.java
+index ef7ce2f9..3f02c929 100644
+--- a/backend/src/test/java/com/example/configmgr/ai/context/ContextSummaryClientTest.java
++++ b/backend/src/test/java/com/example/configmgr/ai/context/ContextSummaryClientTest.java
+@@ -659,6 +659,22 @@ class ContextSummaryClientTest {
+ 		}
+ 	}
+ 
++	/** JVM 级错误不是"摘要不可用"：必须原样抛出，不能被包装成可重试的业务失败。 */
++	@Test
++	void fatalErrorFromModelCallIsRethrownAsIs() {
++		ContextSummaryClient client = new ContextSummaryClient(this.properties, (system, user, runtime) -> {
++			throw new AssertionError("fatal");
++		});
++		try {
++			assertThatThrownBy(() -> client.summarize("系统", "用户", TestProviderRuntime.runtime()))
++				.isInstanceOf(AssertionError.class)
++				.hasMessage("fatal");
++		}
++		finally {
++			client.close();
++		}
++	}
++
+ 	private static final ThreadMXBean THREADS = ManagementFactory.getThreadMXBean();
+ 
+ 	/**
+diff --git a/backend/src/test/java/com/example/configmgr/ai/context/SystemPrefixPreservationTest.java b/backend/src/test/java/com/example/configmgr/ai/context/SystemPrefixPreservationTest.java
+index 2d39b53d..b8015eb7 100644
+--- a/backend/src/test/java/com/example/configmgr/ai/context/SystemPrefixPreservationTest.java
++++ b/backend/src/test/java/com/example/configmgr/ai/context/SystemPrefixPreservationTest.java
+@@ -99,4 +99,10 @@ class SystemPrefixPreservationTest {
+ 		assertThat(plan.messages()).noneMatch(message -> message.getMessageType() == MessageType.SYSTEM);
+ 	}
+ 
++	@Test
++	void missingHistoryProducesAnEmptyBodyInsteadOfNull() {
++		assertThat(SystemMessages.body(null)).isEmpty();
++		assertThat(SystemMessages.reattach(null, null)).isEmpty();
++	}
++
+ }
+diff --git a/backend/src/test/java/com/example/configmgr/ai/run/RunStoreContextEventsTest.java b/backend/src/test/java/com/example/configmgr/ai/run/RunStoreContextEventsTest.java
+index 715f8900..a7ccbaed 100644
+--- a/backend/src/test/java/com/example/configmgr/ai/run/RunStoreContextEventsTest.java
++++ b/backend/src/test/java/com/example/configmgr/ai/run/RunStoreContextEventsTest.java
+@@ -1,6 +1,7 @@
+ package com.example.configmgr.ai.run;
+ 
+ import com.example.configmgr.ai.config.AiProperties;
++import com.example.configmgr.ai.context.ContextState;
+ import com.example.configmgr.ai.context.RedisContextStateStore;
+ import com.example.configmgr.ai.tenant.RequestContextUtils;
+ import com.fasterxml.jackson.databind.ObjectMapper;
+@@ -14,6 +15,7 @@ import java.util.List;
+ import java.util.Map;
+ 
+ import static org.assertj.core.api.Assertions.assertThat;
++import static org.assertj.core.api.Assertions.assertThatThrownBy;
+ import static org.mockito.ArgumentMatchers.anyList;
+ import static org.mockito.ArgumentMatchers.anyLong;
+ import static org.mockito.ArgumentMatchers.anyString;
+@@ -83,4 +85,14 @@ class RunStoreContextEventsTest {
+ 		}
+ 	}
+ 
++	@Test
++	void pendingCompactionRejectsNullComponentsBeforeRedis() {
++		assertThatThrownBy(() -> this.store.commitCompaction("s-1", "c-1", ContextState.EMPTY, null, Map.of()))
++			.isInstanceOf(NullPointerException.class)
++			.hasMessageContaining("ledgerEvents must not be null");
++		assertThatThrownBy(() -> this.store.commitCompaction("s-1", "c-1", ContextState.EMPTY, List.of(), null))
++			.isInstanceOf(NullPointerException.class)
++			.hasMessageContaining("event must not be null");
++	}
++
+ }

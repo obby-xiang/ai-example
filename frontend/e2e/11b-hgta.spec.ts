@@ -133,9 +133,10 @@ test.describe('@stub G 生成式表单', () => {
     await expect(page.locator('[data-testid="gf-submit"]')).toHaveCount(0, { timeout: 20_000 })
 
     // 选择已保存后，当前宿主链会挂出 host-start-export 启动确认卡：拒绝收尾，避免污染后续用例。
-    const hostGate = page.locator('[data-testid="hitl-gate"]')
+    const hostGate = page.locator('[data-testid="export-filter-inline"]')
+      .filter({ has: page.locator('[data-testid="gf-submit"]') })
     await expect(hostGate).toBeVisible({ timeout: 30_000 })
-    await hostGate.getByRole('button', { name: '拒绝', exact: true }).click()
+    await hostGate.locator('[data-testid="gf-cancel"]').click()
     await expect(hostGate).toHaveCount(0, { timeout: 20_000 })
     await waitRoundSettled(page, 60_000)
   })

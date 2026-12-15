@@ -1,0 +1,10 @@
+ .../configmgr/ai/context/ToolResultShrink.java     |   6 +-
+ .../configmgr/ai/context/TurnBudgetPlan.java       |  10 +-
+ .../configmgr/ai/exec/AiExecutorConfig.java        |  57 ++++---
+ .../example/configmgr/ai/feedback/AiFeedback.java  |   6 +-
+ .../ai/feedback/AiFeedbackRepository.java          |   4 +-
+ .../configmgr/ai/feedback/ExcerptGuard.java        |  26 +--
+ .../configmgr/ai/form/DefinitionSelectionForm.java |   8 +-
+ .../example/configmgr/ai/form/ExportStartForm.java | 182 +++++++++++++--------
+ .../com/example/configmgr/ai/form/FormIssue.java   |   2 +-
+ 9 files changed, 177 insertions(+), 124 deletions(-)

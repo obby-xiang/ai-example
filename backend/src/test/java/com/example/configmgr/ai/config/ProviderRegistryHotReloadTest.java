@@ -36,6 +36,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * <li>B14 的另一面：把"模型变了"当无事发生（不重绑）⇒ 请求体里的 model 仍是旧值 ⇒ 红。</li>
  * </ul>
  */
+@org.junit.jupiter.api.extension.ExtendWith(com.example.configmgr.ai.tenant.TenantContextExtension.class)
 class ProviderRegistryHotReloadTest {
 
 	private final AiConfigTestFixture fixture = new AiConfigTestFixture();

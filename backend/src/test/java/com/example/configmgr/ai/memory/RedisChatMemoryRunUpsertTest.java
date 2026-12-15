@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -282,23 +283,21 @@ class RedisChatMemoryRunUpsertTest {
 	}
 
 	/**
-	 * <b>无归属旧消息不得被另一个 run 的收敛整段删掉</b>（迁移期/旧版本写下的消息没有 runId）。
+	 * <b>窗口里的无归属消息不收养、不保留</b>（当前协议每个写者都先盖章；无 runId 的非摘要消息直接跳过）。
 	 *
-	 * <p>替换写只带来本轮历史：窗口里那些不在本轮历史里的无归属消息若被当成"已经在历史里"丢弃，
-	 * 旧会话内容就整段丢失。它们必须原样留在窗口最前，且不得被误归本轮。
+	 * <p>另一个 run 的收敛只落本轮块：无归属窗口消息既不进入结果，也不得被误归本轮。
 	 */
 	@Test
-	void legacyMessagesWithoutRunIdSurviveAnotherRunsConvergence() {
+	void unownedWindowMessagesWithoutRunIdAreIgnoredByAnotherRunsConvergence() {
 		this.fake.lists.put(this.repository.keyFor(CID), new CopyOnWriteArrayList<>(this.codec
 			.serializeAll(List.of(new UserMessage("旧会话问题"), new AssistantMessage("旧会话回答")))));
 
 		this.repository.upsertRun(CID, B, history("B问", "B答"), WINDOW, true);
 
 		List<Message> window = this.repository.findByConversationId(CID);
-		assertThat(texts(window)).as("无归属旧消息必须保留").containsExactly("旧会话问题", "旧会话回答", "B问", "B答");
-		assertThat(RunMemoryMerge.runIdOf(window.get(0))).as("保留的旧消息不得被误归本轮").isNull();
-		assertThat(RunMemoryMerge.runIdOf(window.get(1))).isNull();
-		assertThat(RunMemoryMerge.runIdOf(window.get(2))).isEqualTo(B.runId());
+		assertThat(texts(window)).as("无归属窗口消息被跳过，只保留本轮块").containsExactly("B问", "B答");
+		assertThat(window).as("结果全部归属本轮，不得保留无归属消息")
+			.allSatisfy(message -> assertThat(RunMemoryMerge.runIdOf(message)).isEqualTo(B.runId()));
 	}
 
 	/** 本轮历史里带着同一批旧消息 ⇒ 窗口里只留一份（去重后由本轮块重新盖章）。 */
@@ -313,27 +312,6 @@ class RedisChatMemoryRunUpsertTest {
 
 		assertThat(texts(this.repository.findByConversationId(CID))).as("旧消息只能出现一次")
 			.containsExactly("旧会话问题", "旧会话回答", "B问", "B答");
-	}
-
-	@Test
-	void concurrentRunsMigrateTheSameLegacyWindowOnlyOnce() {
-		this.fake.lists.put(this.repository.keyFor(CID), new CopyOnWriteArrayList<>(this.codec
-			.serializeAll(List.of(new UserMessage("旧会话问题"), new AssistantMessage("旧会话回答")))));
-		List<Message> aIncoming = new ArrayList<>(this.repository.findByConversationId(CID));
-		aIncoming.addAll(history("A问", "A答"));
-		List<Message> bIncoming = new ArrayList<>(this.repository.findByConversationId(CID));
-		bIncoming.addAll(history("B问", "B答"));
-
-		this.repository.upsertRun(CID, A, aIncoming, WINDOW, true);
-		this.repository.upsertRun(CID, B, bIncoming, WINDOW, true);
-
-		List<Message> window = this.repository.findByConversationId(CID);
-		assertThat(texts(window)).as("stale incoming 不得把已被其他 run 收养的旧消息再盖一次")
-			.containsExactly("旧会话问题", "旧会话回答", "A问", "A答", "B问", "B答");
-		assertThat(RunMemoryMerge.runIdOf(window.get(0))).isEqualTo(A.runId());
-		assertThat(RunMemoryMerge.runIdOf(window.get(1))).isEqualTo(A.runId());
-		assertThat(RunMemoryMerge.runIdOf(window.get(4))).as("本轮新消息仍归属本轮").isEqualTo(B.runId());
-		assertThat(RunMemoryMerge.runIdOf(window.get(5))).isEqualTo(B.runId());
 	}
 
 	/** 清空是"清历史"不是"封会话"：之后的新轮必须能重新写（tombstone 只让清空前的写者失效）。 */
@@ -418,6 +396,49 @@ class RedisChatMemoryRunUpsertTest {
 					.findByConversationId(CID))).as("另一身份读到自己的窗口，不串到 1/101")
 				.containsExactly("别人的问", "别人的答");
 		}
+	}
+
+	/**
+	 * 确定性竞争：每次 CAS 前都先让另一 run 落地（共 4 次），第 5 次尝试必须把全部 5 个 run block 合并收敛；
+	 * 重试之间必须存在有界退避等待（不得紧循环立即重试），且总尝试次数仍受 {@code MERGE_ATTEMPTS} 约束。
+	 */
+	@Test
+	void boundedRetryBackoffConvergesAllRunBlocksUnderDeterministicContention() {
+		List<MemoryTurn> competitors = List.of(B, C, new MemoryTurn("run-d", 4_000L),
+				new MemoryTurn("run-e", 5_000L));
+		List<Long> outerAttemptNanos = new ArrayList<>();
+		AtomicInteger outerAttempts = new AtomicInteger();
+		AtomicBoolean inHook = new AtomicBoolean();
+		this.fake.beforeScript = () -> {
+			if (!inHook.compareAndSet(false, true)) {
+				return;
+			}
+			try {
+				int attempt = outerAttempts.incrementAndGet();
+				outerAttemptNanos.add(System.nanoTime());
+				if (attempt > competitors.size()) {
+					return;
+				}
+				MemoryTurn competitor = competitors.get(attempt - 1);
+				String label = competitor.runId().substring(competitor.runId().length() - 1).toUpperCase();
+				new RedisChatMemoryRepository(this.fake.redis, this.codec, Duration.ofHours(6))
+					.upsertRun(CID, competitor, history(label + "问", label + "答"), WINDOW, true);
+			}
+			finally {
+				inHook.set(false);
+			}
+		};
+
+		this.repository.upsertRun(CID, A, history("A问", "A答"), WINDOW, true);
+
+		assertThat(texts(this.repository.findByConversationId(CID)))
+			.as("所有并发 run block 都必须在有界竞争中收敛，不得丢失任一轮")
+			.containsExactly("A问", "A答", "B问", "B答", "C问", "C答", "D问", "D答", "E问", "E答");
+		assertThat(outerAttempts.get()).as("重试次数保持有界（MERGE_ATTEMPTS=5）").isEqualTo(5);
+		long elapsedNanos = outerAttemptNanos.get(outerAttemptNanos.size() - 1) - outerAttemptNanos.get(0);
+		assertThat(elapsedNanos)
+			.as("CAS 落空后必须有有界退避等待，不得紧循环重试")
+			.isGreaterThanOrEqualTo(TimeUnit.MILLISECONDS.toNanos(50L));
 	}
 
 	// ───────────────────────── 辅助 ─────────────────────────

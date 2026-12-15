@@ -1,0 +1,14 @@
+ .../example/configmgr/ai/context/CompactionFuse.java    |  2 +-
+ .../configmgr/ai/context/ContextSummaryClient.java      | 13 +++++++++----
+ .../example/configmgr/ai/context/ContextTrigger.java    |  2 +-
+ .../example/configmgr/ai/context/ConversationTurns.java |  2 +-
+ .../java/com/example/configmgr/ai/context/HardTrim.java |  2 +-
+ .../com/example/configmgr/ai/context/MemoryWindow.java  |  6 ++++--
+ .../configmgr/ai/context/RedisContextStateStore.java    | 17 ++++++++++++-----
+ .../example/configmgr/ai/context/RollingSummarizer.java | 12 ++++++++++--
+ .../example/configmgr/ai/context/SystemMessages.java    | 17 +++++++++++------
+ .../configmgr/ai/context/ToolResultClearing.java        |  4 ++--
+ .../configmgr/ai/context/ContextSummaryClientTest.java  | 16 ++++++++++++++++
+ .../ai/context/SystemPrefixPreservationTest.java        |  6 ++++++
+ .../configmgr/ai/run/RunStoreContextEventsTest.java     | 12 ++++++++++++
+ 13 files changed, 86 insertions(+), 25 deletions(-)

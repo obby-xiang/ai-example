@@ -12,7 +12,6 @@ import java.util.Map;
 import java.util.stream.Stream;
 
 import com.example.configmgr.ai.kb.CachedKbSource;
-import com.example.configmgr.ai.kb.KbCache;
 import com.example.configmgr.ai.kb.KbDocMeta;
 import com.example.configmgr.ai.kb.KbHashing;
 import com.example.configmgr.ai.kb.KbManifest;
@@ -140,7 +139,7 @@ final class KbCorpusScenario implements ProductionScenario {
                 java.util.concurrent.CountDownLatch watcherStarted = new java.util.concurrent.CountDownLatch(1);
                 java.util.concurrent.ExecutorService watcher = java.util.concurrent.Executors.newSingleThreadExecutor();
                 try {
-                    java.util.concurrent.Future<?> observed = watcher.submit(() -> {
+                    java.util.concurrent.Future<?> observed = watcher.submit(support.commandMetrics.wrap(() -> {
                         watcherStarted.countDown();
                         long deadline = System.nanoTime() + Duration.ofSeconds(5).toNanos();
                         while (System.nanoTime() < deadline && waitError.get() == null) {
@@ -156,7 +155,7 @@ final class KbCorpusScenario implements ProductionScenario {
                                 throw new IllegalStateException(ex);
                             }
                         }
-                    });
+                    }));
                     watcherStarted.await();
                     support.require(dataset, "expired_wait_budget_returns_unconfirmed", !service.refreshNow(true),
                             "expired refresh wait budget returns false");

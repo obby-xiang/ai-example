@@ -18,6 +18,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
         "spring.ai.openai.chat.options.model=",
         "app.ai.config.reload-interval=0s",
         "app.ai.resume.on-startup=false" })
+@org.junit.jupiter.api.extension.ExtendWith(com.example.configmgr.ai.tenant.TenantContextExtension.class)
 class AiConfigMissingModelTest {
 
     @Autowired

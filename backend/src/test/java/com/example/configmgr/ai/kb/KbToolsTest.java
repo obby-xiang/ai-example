@@ -13,6 +13,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /**
  * 矩阵 M5/M7/M15/M16/M18：工具渲染、三态、fail-open、注入定界、8000 字符闸。
  */
+@org.junit.jupiter.api.extension.ExtendWith(com.example.configmgr.ai.tenant.TenantContextExtension.class)
 class KbToolsTest {
 
     @Test

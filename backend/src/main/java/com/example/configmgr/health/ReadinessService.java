@@ -153,27 +153,7 @@ public class ReadinessService {
 
         if (!isDraining) {
             for (ReadinessProbeRunner.Outcome outcome : this.runner.probe(this.probes)) {
-                ReadinessProbe probe = outcome.probe();
-                ProbeResult result = outcome.result();
-                String name = nameOf(probe);
-                Map<String, Object> entry = new LinkedHashMap<>();
-                entry.put("status", result.up() ? "UP" : "DOWN");
-                if (result.detail() != null) {
-                    entry.put("detail", result.detail());
-                }
-                entry.put("required", probe == null || probe.required());
-                checks.put(name, entry);
-                if (!result.up()) {
-                    if (probe != null && !probe.required()) {
-                        degraded.add(name);
-                        // 能力面由探针自己声明（不是"任意降级维度都算 AI 降级"）
-                        if (probe.capability() != null) {
-                            degradedCapabilities.add(probe.capability());
-                        }
-                    } else {
-                        down.add(name);
-                    }
-                }
+                recordProbeOutcome(outcome, checks, down, degraded, degradedCapabilities);
             }
         }
         boolean ready = !isDraining && CollectionUtils.isEmpty(down);
@@ -192,6 +172,31 @@ public class ReadinessService {
                 aiCapability(degradedCapabilities.contains(ReadinessProbe.CAPABILITY_AI))));
         body.put("checkedAt", Instant.now().toString());
         return new Snapshot(ready, body);
+    }
+
+    private void recordProbeOutcome(ReadinessProbeRunner.Outcome outcome, Map<String, Object> checks,
+                                    List<String> down, List<String> degraded, Set<String> degradedCapabilities) {
+        ReadinessProbe probe = outcome.probe();
+        ProbeResult result = outcome.result();
+        String name = nameOf(probe);
+        Map<String, Object> entry = new LinkedHashMap<>();
+        entry.put("status", result.up() ? "UP" : "DOWN");
+        if (result.detail() != null) {
+            entry.put("detail", result.detail());
+        }
+        entry.put("required", probe == null || probe.required());
+        checks.put(name, entry);
+        if (!result.up()) {
+            if (probe != null && !probe.required()) {
+                degraded.add(name);
+                // 能力面由探针自己声明（不是"任意降级维度都算 AI 降级"）
+                if (probe.capability() != null) {
+                    degradedCapabilities.add(probe.capability());
+                }
+            } else {
+                down.add(name);
+            }
+        }
     }
 
     /**

@@ -24,6 +24,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * <li>播种字节按 LF 落地 ⇒ manifest sha 与文件实算一致，刷新全程零 sha WARN。</li>
  * </ul>
  */
+@org.junit.jupiter.api.extension.ExtendWith(com.example.configmgr.ai.tenant.TenantContextExtension.class)
 class KbSampleSeedingTest {
 
     @Test

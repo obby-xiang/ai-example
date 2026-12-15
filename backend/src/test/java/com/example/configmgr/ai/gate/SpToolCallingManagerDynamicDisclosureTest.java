@@ -136,12 +136,12 @@ class SpToolCallingManagerDynamicDisclosureTest {
         when(this.store.instanceId()).thenReturn("test-instance");
         when(this.registry.of(RUN_ID)).thenReturn(this.emitter);
         when(this.cancellations.cancelState(RUN_ID)).thenReturn(CancellationRegistry.CancelState.NOT_CANCELLED);
-        when(this.store.tryClaimExecution(eq(RUN_ID), anyString(), anyString()))
+        when(this.store.tryClaimExecution(eq(RUN_ID), anyString(), anyString(), any()))
             .thenReturn(new RunStore.ClaimResult(RunStore.ClaimOutcome.WON, 0L, 0L));
         when(this.store.isExecutionCompletedWithLedger(eq(RUN_ID), any(PendingToolCall.class), anyString(),
-                org.mockito.ArgumentMatchers.anyLong(), anyString(), org.mockito.ArgumentMatchers.anyBoolean()))
+                org.mockito.ArgumentMatchers.anyLong(), anyString(), org.mockito.ArgumentMatchers.anyBoolean(), any()))
             .thenReturn(true);
-        when(this.taskService.findByIdRaw(any())).thenAnswer(invocation -> Optional.ofNullable(this.taskState.get())
+        when(this.taskService.findOwnedTaskRaw(any())).thenAnswer(invocation -> Optional.ofNullable(this.taskState.get())
             .filter(task -> task.getId() != null && task.getId().equals(invocation.getArgument(0))));
 
         when(this.store.snapshotOwner(RUN_ID)).thenReturn(new RunStore.SnapshotOwner(
@@ -257,7 +257,7 @@ class SpToolCallingManagerDynamicDisclosureTest {
         // 换页：旧页的 uiRegionCount 不再代表新页；其它 extra 原样保留
         assertThat(refreshed.getExtra()).doesNotContainKey("uiRegionCount");
         assertThat(refreshed.getExtra()).containsEntry("keep", "x");
-        verify(this.taskService, never()).findByIdRaw(any());
+        verify(this.taskService, never()).findOwnedTaskRaw(any());
     }
 
     // ── C：create_task 提取真实 taskId；刷新失败/无快照/空 callbacks 回落 ──────
@@ -284,7 +284,7 @@ class SpToolCallingManagerDynamicDisclosureTest {
         assertThat(afterCreate.getPage()).isEqualTo("tasks");
 
         // 刷新失败：TaskService 抛错 ⇒ 保留旧上下文，工具轮照常成功（不许把整轮打穿）
-        when(this.taskService.findByIdRaw(9L)).thenThrow(new IllegalStateException("db down"));
+        when(this.taskService.findOwnedTaskRaw(9L)).thenThrow(new IllegalStateException("db down"));
         ToolExecutionResult failedRefresh = run(boundary,
                 call("c2", "navigate_to", "{\"page\":\"export\",\"taskId\":9}"));
 

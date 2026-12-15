@@ -23,6 +23,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * <p>为什么用反射读 {@code readTimeout}：Spring 只给了 setter、没有 getter；而这条断言的
  * 价值恰恰是"值真的设进去了"（不是设了一个默认 0/null 的空招）。
  */
+@org.junit.jupiter.api.extension.ExtendWith(com.example.configmgr.ai.tenant.TenantContextExtension.class)
 class AiProviderRegistryUpstreamTimeoutTest {
 
 	@Test

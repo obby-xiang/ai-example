@@ -10,6 +10,7 @@ import org.springframework.data.redis.connection.RedisStandaloneConfiguration;
 import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
 
+import java.time.Duration;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -49,7 +50,20 @@ class RunStoreTerminalCancellationTest {
 		this.plainStore = new RunStore(this.redis, this.properties);
 		this.leases = new LeaseService(this.redis, this.properties, new FakeRenewScheduler(), "w30-cas-test");
 		this.fencedStore = new RunStore(this.redis, this.properties, this.leases);
+		String runsKey = com.example.configmgr.ai.fact.ConversationFactStore.runsKey("conv-w30");
+		String countKey = com.example.configmgr.ai.fact.ConversationFactStore.runCountKey("conv-w30");
+		this.redis.delete(List.of(runsKey, countKey));
 		for (String runId : List.of(PLAIN, FENCED, ORDINARY, FLAGGED, FENCED_OK, FENCED_FLAGGED)) {
+			this.redis.opsForZSet().add(runsKey, runId, 0.0);
+		}
+		this.redis.opsForValue().set(countKey, "6", Duration.ofHours(1));
+		this.redis.expire(runsKey, Duration.ofHours(1));
+	}
+
+	private void clearRun(String runId) {
+		String countKey = com.example.configmgr.ai.fact.ConversationFactStore.runCountKey(
+				RunIds.conversationIdOf(runId));
+		if (Boolean.TRUE.equals(this.redis.hasKey(countKey))) {
 			this.fencedStore.deleteRun(runId);
 		}
 	}
@@ -60,7 +74,7 @@ class RunStoreTerminalCancellationTest {
 			this.leases.release(this.held);
 		}
 		for (String runId : List.of(PLAIN, FENCED, ORDINARY, FLAGGED, FENCED_OK, FENCED_FLAGGED)) {
-			this.fencedStore.deleteRun(runId);
+			clearRun(runId);
 		}
 		this.factory.destroy();
 		if (this.identity != null) {
@@ -159,7 +173,7 @@ class RunStoreTerminalCancellationTest {
 	private static RunSnapshot snapshot(String runId, String status, boolean cancelled) {
 		RunSnapshot snapshot = new RunSnapshot();
 		snapshot.setRunId(runId);
-		snapshot.setSessionId("session-" + runId);
+		snapshot.setSessionId("conv-w30");
 		snapshot.setTenantId(1L);
 		snapshot.setUserId(101L);
 		snapshot.setStatus(status);

@@ -4,12 +4,12 @@ import com.example.configmgr.ai.config.AiConfigService;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.AiProviderRegistry;
 import com.example.configmgr.ai.config.ProviderRuntime;
-import com.example.configmgr.ai.history.TranscriptEntry;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.session.AiSessionService;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ContextBuilder;
 import com.example.configmgr.ai.tool.ToolRegistry;
+import com.example.configmgr.common.AiStateUnavailableException;
 import com.example.configmgr.common.ErrorCodes;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -133,24 +133,6 @@ class ResilientUtilityBranchesTest {
 				"run-g3-provider", snapshot)).as("异家 ⇒ 仍失败关闭").isInstanceOf(ProviderGoneException.class);
 	}
 
-	// ── C25-b：工具状态一致性 ──────────────────────────────────────────────────
-
-	/**
-	 * 两个不同 status ⇒ null（不再继续折算）；相同 status ⇒ 该 status；非字符串 state 仍 null。
-	 */
-	@Test
-	void targetToolStatusRequiresEveryRequiredIdToAgree() throws Exception {
-		TranscriptEntry same = entry("{\"entryId\":\"e1\",\"toolCallStates\":{\"a\":{\"status\":\"DONE\"},"
-				+ "\"b\":{\"status\":\"DONE\"}}}");
-		TranscriptEntry different = entry("{\"entryId\":\"e1\",\"toolCallStates\":{\"a\":{\"status\":\"DONE\"},"
-				+ "\"b\":{\"status\":\"PENDING\"}}}");
-		TranscriptEntry missingStatus = entry("{\"entryId\":\"e1\",\"toolCallStates\":{\"a\":{\"status\":1}}}");
-
-		assertThat(this.<String>invokeTargetToolStatus(same, List.of("a", "b"))).isEqualTo("DONE");
-		assertThat(this.<String>invokeTargetToolStatus(different, List.of("a", "b"))).isNull();
-		assertThat(this.<String>invokeTargetToolStatus(missingStatus, List.of("a"))).isNull();
-	}
-
 	// ── C25-c：受保护 pending 的收集 ───────────────────────────────────────────
 
 	/**
@@ -182,10 +164,10 @@ class ResilientUtilityBranchesTest {
 
 	/**
 	 * 中文 + 基础码走白名单原文；中文 + 派生码与英文均查 {@code error.<code>}；
-	 * code 为 null 仍在 {@code baseCode} 处失败（不因空安全相等变成正常返回）。
+	 * code 为 null 时按当前安全 fallback 查本地化文案。
 	 */
 	@Test
-	void messageForUsesEqualsForDerivedCodeAndStillFailsOnNullCode() {
+	void messageForUsesEqualsForDerivedCodeAndFallsBackOnNullCode() {
 		ReflectionTestUtils.setField(this.service, "messageSource", this.messageSource);
 		when(this.messageSource.getMessage(any(String.class),
 				org.mockito.ArgumentMatchers.<Object[]>isNull(), any(Locale.class))).thenReturn("copy");
@@ -202,7 +184,48 @@ class ResilientUtilityBranchesTest {
 		assertThat(this.invokeMessageFor(ErrorCodes.AI_RUN_FAILED)).isEqualTo("copy");
 		verify(this.messageSource).getMessage("error." + ErrorCodes.AI_RUN_FAILED, null, Locale.ENGLISH);
 
-		assertThatThrownBy(() -> this.invokeMessageFor(null)).isInstanceOf(NullPointerException.class);
+		assertThat(this.invokeMessageFor(null)).as("当前空码安全回落到本地化文案，不再抛 NPE").isEqualTo("copy");
+	}
+
+	@Test
+	void memoryConvergenceUsesStrictPendingsAndDoesNotReplaceFactsAfterReadFailure() {
+		String runId = "run-strict-pending";
+		String sessionId = "s-strict-pending";
+		RunSnapshot snapshot = new RunSnapshot();
+		snapshot.setRunId(runId);
+		snapshot.setSessionId(sessionId);
+		snapshot.setTurnId("turn-strict-pending");
+		snapshot.setClientRequestId("request-strict-pending");
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
+		snapshot.setCreatedAtMs(System.currentTimeMillis());
+		snapshot.setStatus(RunSnapshot.DONE);
+		when(this.store.isWritePermitted(runId, "memory convergence")).thenReturn(true);
+		when(this.store.get(runId)).thenReturn(snapshot);
+		when(this.store.pendings(runId)).thenThrow(new AiStateUnavailableException("pending read failed"));
+
+		assertThatThrownBy(() -> ReflectionTestUtils.invokeMethod(this.service, "convergeMemory", runId, sessionId,
+				List.of(new UserMessage("不能写入降级事实")))).isInstanceOf(AiStateUnavailableException.class);
+
+		verify(this.store).pendings(runId);
+		verify(this.store, never()).pendingsLenient(runId);
+		assertThat(TestChatServices.factsOf(this.service).turns(sessionId)).isEmpty();
+	}
+
+	@Test
+	void resumeSnapshotBindsTheCurrentlyHeldLeaseEpoch() {
+		String runId = "run-resume-epoch";
+		RunSnapshot snapshot = new RunSnapshot();
+		snapshot.setRunId(runId);
+		snapshot.setRunEpoch(1L);
+		when(this.store.get(runId)).thenReturn(snapshot);
+		when(this.store.heldRunEpoch(runId)).thenReturn(7L);
+
+		RunSnapshot resumed = ReflectionTestUtils.invokeMethod(this.service, "resumeSnapshot", runId);
+
+		assertThat(resumed).isNotNull();
+		assertThat(resumed.getRunEpoch()).as("接管后终态提交必须使用当前租约 epoch，而非崩溃前旧值")
+			.isEqualTo(7L);
 	}
 
 	@Test
@@ -241,14 +264,6 @@ class ResilientUtilityBranchesTest {
 
 	private Set<String> invokeProtectedToolCallIds() {
 		return ReflectionTestUtils.invokeMethod(this.service, "protectedToolCallIds", "run-self", "s-g3");
-	}
-
-	private String invokeTargetToolStatus(TranscriptEntry entry, List<String> ids) {
-		return ReflectionTestUtils.invokeMethod(ResilientChatService.class, "targetToolStatus", entry, ids);
-	}
-
-	private TranscriptEntry entry(String json) throws Exception {
-		return com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER.readValue(json, TranscriptEntry.class);
 	}
 
 	private static String component(Object value, String name) throws Exception {

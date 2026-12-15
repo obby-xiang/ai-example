@@ -3,13 +3,27 @@ package com.example.configmgr.ai.web;
 import com.example.configmgr.ai.config.AiAvailability;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.RedisAvailability;
+import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.history.SyntheticMessages;
 import com.example.configmgr.ai.resultview.ListTasksResultViewProvider;
+import com.example.configmgr.ai.run.AppendResult;
 import com.example.configmgr.ai.run.CancellationRegistry;
+import com.example.configmgr.ai.run.ClaimToken;
+import com.example.configmgr.ai.run.ConversationDelta;
+import com.example.configmgr.ai.run.ConversationEventCandidate;
+import com.example.configmgr.ai.run.ConversationEventStore;
+import com.example.configmgr.ai.run.ConversationSnapshotProjector;
+import com.example.configmgr.ai.run.ConversationViewSnapshot;
 import com.example.configmgr.ai.run.ResilientChatService;
+import com.example.configmgr.ai.run.RunExecutionContext;
+import com.example.configmgr.ai.run.RunIds;
 import com.example.configmgr.ai.run.RunRegistry;
+import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
+import com.example.configmgr.ai.run.SseChatEmitter;
+import com.example.configmgr.ai.run.TestRunIds;
+import com.example.configmgr.ai.tool.ToolResultLimiter;
 import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.service.TaskService;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -27,9 +41,12 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
+import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -74,6 +91,10 @@ class AiControllerHistoryPayloadTest {
 	private final ChatMemoryRepository chatMemoryRepository = mock(ChatMemoryRepository.class);
 
 	private static final String TRANSCRIPT_RUN = "run-history-payload";
+
+	private static final String LIVE_USER_TEXT_RUN = TestRunIds.of("s-history-payload", "user-text-code");
+
+	private static final String LIVE_CREATE_TASK_RUN = TestRunIds.of("s-history-payload", "create-task-user-text");
 
 	private static final long TRANSCRIPT_AT_MS = 1_700_000_000_000L;
 
@@ -206,10 +227,8 @@ class AiControllerHistoryPayloadTest {
 	@Test
 	void userTextCodeMatchesAcrossLiveToolResultAndHistory() throws Exception {
 		String code = com.example.configmgr.common.ErrorCodes.TOOL_STEP_LIMIT;
-		com.example.configmgr.ai.conformance.InMemoryRunStore frameStore =
-				new com.example.configmgr.ai.conformance.InMemoryRunStore();
-		com.example.configmgr.ai.run.SseChatEmitter out = com.example.configmgr.ai.run.TestRunRegistryFactory
-				.create(frameStore, new AiProperties()).of("run-user-text-code");
+		LiveArchive live = liveArchive(LIVE_USER_TEXT_RUN);
+		SseChatEmitter out = live.out();
 		com.example.configmgr.ai.run.PendingToolCall pending = new com.example.configmgr.ai.run.PendingToolCall();
 		pending.setToolCallId("tc-user-text");
 		pending.setName("list_tasks");
@@ -220,9 +239,10 @@ class AiControllerHistoryPayloadTest {
 
 		out.toolResult(pending, false, "内部排障原文");
 
-		Map<String, Object> frame = frameStore.events("run-user-text-code").get(0);
+		ConversationEventCandidate toolResult = live.archived().get(0);
+		org.assertj.core.api.Assertions.assertThat(toolResult.kind()).isEqualTo("tool_result");
+		Map<String, Object> frame = toolResult.payload();
 		org.assertj.core.api.Assertions.assertThat(frame)
-				.containsEntry("type", "tool_result")
 				.containsEntry("code", code)
 				.containsEntry("userTextCode", code);
 		org.assertj.core.api.Assertions.assertThat(String.valueOf(frame.get("result")))
@@ -230,9 +250,10 @@ class AiControllerHistoryPayloadTest {
 
 		pending.setKind(com.example.configmgr.ai.run.PendingToolCall.KIND_FRONTEND);
 		out.frontendToolResult(pending, "内部排障原文");
-		Map<String, Object> frontendFrame = frameStore.events("run-user-text-code").get(1);
+		ConversationEventCandidate frontendResult = live.archived().get(1);
+		org.assertj.core.api.Assertions.assertThat(frontendResult.kind()).isEqualTo("frontend_tool_result");
+		Map<String, Object> frontendFrame = frontendResult.payload();
 		org.assertj.core.api.Assertions.assertThat(frontendFrame)
-				.containsEntry("type", "frontend_tool_result")
 				.containsEntry("code", code)
 				.containsEntry("userTextCode", code);
 		org.assertj.core.api.Assertions.assertThat(String.valueOf(frontendFrame.get("result")))
@@ -255,16 +276,14 @@ class AiControllerHistoryPayloadTest {
 
 	@Test
 	void createTaskUserTextUsesStructuredFactsAcrossLiveAndHistory() throws Exception {
-		com.example.configmgr.ai.conformance.InMemoryRunStore frameStore =
-				new com.example.configmgr.ai.conformance.InMemoryRunStore();
-		com.example.configmgr.ai.run.SseChatEmitter out = com.example.configmgr.ai.run.TestRunRegistryFactory
-				.create(frameStore, new AiProperties()).of("run-create-task-user-text");
+		LiveArchive live = liveArchive(LIVE_CREATE_TASK_RUN);
+		SseChatEmitter out = live.out();
 
-		assertCreateTaskLiveFrame(frameStore, out, "created", 41L, "已创建导出任务 #999", true,
+		assertCreateTaskLiveFrame(live.archived(), out, "created", 41L, "已创建导出任务 #999", true,
 				"CREATE_TASK_SUCCESS", "任务 #41 已创建");
-		assertCreateTaskLiveFrame(frameStore, out, "reused", 42L, "本次复用任务 #998", true,
+		assertCreateTaskLiveFrame(live.archived(), out, "reused", 42L, "本次复用任务 #998", true,
 				"CREATE_TASK_SUCCESS", "任务 #42 已创建");
-		assertCreateTaskLiveFrame(frameStore, out, "create-only", 43L, "Task #997 created without opening the wizard", false,
+		assertCreateTaskLiveFrame(live.archived(), out, "create-only", 43L, "Task #997 created without opening the wizard", false,
 				"CREATE_TASK_CREATE_ONLY", "任务 #43 已创建");
 
 		String modelText = "Task #996 was created without opening the wizard";
@@ -317,8 +336,8 @@ class AiControllerHistoryPayloadTest {
 	}
 
 	private static void assertCreateTaskLiveFrame(
-			com.example.configmgr.ai.conformance.InMemoryRunStore frameStore,
-			com.example.configmgr.ai.run.SseChatEmitter out, String callId, long taskId, String modelText,
+			List<ConversationEventCandidate> archived,
+			SseChatEmitter out, String callId, long taskId, String modelText,
 			boolean openWizard, String expectedCode, String expectedText) {
 		com.example.configmgr.ai.run.PendingToolCall pending = new com.example.configmgr.ai.run.PendingToolCall();
 		pending.setToolCallId(callId);
@@ -331,13 +350,42 @@ class AiControllerHistoryPayloadTest {
 
 		out.toolResult(pending, false, modelText);
 
-		Map<String, Object> frame = frameStore.events("run-create-task-user-text").getLast();
+		Map<String, Object> frame = archived.getLast().payload();
 		org.assertj.core.api.Assertions.assertThat(frame).containsEntry("userTextCode", expectedCode);
 		org.assertj.core.api.Assertions.assertThat(frame.get("result")).isEqualTo(expectedText);
 		org.assertj.core.api.Assertions.assertThat(frame.get("target"))
 				.asInstanceOf(org.assertj.core.api.InstanceOfAssertFactories.MAP)
 				.containsEntry("taskId", String.valueOf(taskId))
 				.doesNotContainKey("jobId");
+	}
+
+	private static LiveArchive liveArchive(String runId) {
+		InMemoryRunStore frameStore = new InMemoryRunStore();
+		ConversationEventStore conversationEvents = mock(ConversationEventStore.class);
+		ConversationSnapshotProjector conversationProjector = mock(ConversationSnapshotProjector.class);
+		List<ConversationEventCandidate> archived = new ArrayList<>();
+		String conversationId = RunIds.conversationIdOf(runId);
+		frameStore.seedHeldRunEpoch(runId, 1L);
+		frameStore.registerExecutionContext(new RunExecutionContext(conversationId, runId, "turn-history-payload",
+				new ClaimToken("owner-history-payload", 1L, Instant.now().plusSeconds(300))));
+		ConversationViewSnapshot base = new ConversationViewSnapshot(conversationId, 12L, 5L, runId,
+				RunSnapshot.RUNNING, List.of(), List.of(), false);
+		when(conversationProjector.project(conversationId)).thenReturn(base);
+		when(conversationProjector.applyCandidate(any(ConversationViewSnapshot.class), any(ConversationDelta.class)))
+				.thenAnswer(invocation -> invocation.getArgument(0));
+		when(conversationEvents.append(any(ConversationEventCandidate.class))).thenAnswer(invocation -> {
+			ConversationEventCandidate candidate = invocation.getArgument(0);
+			archived.add(candidate);
+			return new AppendResult(candidate.conversationId(), candidate.runId(), candidate.eventId(),
+					100L + archived.size(), candidate.version(), base.coveredSeq(), 0L, false, "{}");
+		});
+		AiProperties properties = new AiProperties();
+		RunRegistry registry = new RunRegistry(frameStore, properties, conversationEvents, conversationProjector,
+				new ToolResultLimiter(properties));
+		return new LiveArchive(registry.of(runId), archived);
+	}
+
+	private record LiveArchive(SseChatEmitter out, List<ConversationEventCandidate> archived) {
 	}
 
 	@Test

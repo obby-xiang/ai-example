@@ -1,5 +1,8 @@
 package com.example.configmgr.job.service;
 
+import com.example.configmgr.ai.tenant.TenantContextExtension;
+import org.junit.jupiter.api.extension.ExtendWith;
+
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.data.repo.ConfigDataRowRepository;
 import com.example.configmgr.definition.entity.ConfigDefinition;
@@ -43,6 +46,7 @@ import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
 
@@ -52,6 +56,7 @@ import static org.mockito.Mockito.doAnswer;
  * <p>锁两件事：重复导出覆盖 {@code task_files.storage_path} 后旧件在提交成功时回收；
  * 提交期回滚（{@code STATUS_ROLLED_BACK}）时本次新写入件被回收、旧件与旧引用保留。
  */
+@ExtendWith(TenantContextExtension.class)
 @SpringBootTest
 @TestPropertySource(properties = {
         "spring.datasource.url=jdbc:h2:mem:export-storage-lifecycle;DB_CLOSE_DELAY=-1",
@@ -212,12 +217,12 @@ class ExportJobRunnerStorageLifecycleTest {
                 .thenReturn(new ExportJobInput(taskId,
                         List.of(new ExportJobInput.Item(DEF_CODE, java.util.Map.of())), 0, "test-fingerprint"));
 
-        // 等价于"内层参与事务（仓储/服务）抛错并被标记 rollback-only"：这里在读取数据行这一步
-        // 确定性复现（该调用位于 startItem 之后、finishItem 之前）。
+        // 等价于"内层参与事务（仓储/服务）抛错并被标记 rollback-only"：这里在读取数据行之前
+        // 的输入续期调用确定性复现（该调用位于 startItem 之后、finishItem 之前）。
         doAnswer(invocation -> {
             TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
             throw new IllegalStateException("模拟 finishItem 之前的失败");
-        }).when(this.dataRowRepository).findByDefCodeOrderByRowKey(anyString());
+        }).when(this.inputStore).renew(anyLong(), anyLong(), anyLong());
 
         try (var ignored = RequestContextUtils.useContext(1L, 101L)) {
             TransactionTemplate template = new TransactionTemplate(this.transactionManager);

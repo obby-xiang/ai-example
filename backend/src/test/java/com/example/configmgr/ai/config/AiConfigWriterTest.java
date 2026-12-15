@@ -9,7 +9,9 @@ import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.support.SimpleTransactionStatus;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.TransactionStatus;
+import org.springframework.transaction.support.AbstractTransactionStatus;
 
 import java.time.Duration;
 import java.util.LinkedHashMap;
@@ -37,6 +39,7 @@ import static org.mockito.Mockito.when;
  * <li>读侧节流：本实例写完好立刻可见（写路径主动 reload）；别的实例写完要等节流窗过期。</li>
  * </ul>
  */
+@org.junit.jupiter.api.extension.ExtendWith(com.example.configmgr.ai.tenant.TenantContextExtension.class)
 class AiConfigWriterTest {
 
 	private final AiConfigTestFixture fixture = new AiConfigTestFixture();
@@ -46,7 +49,64 @@ class AiConfigWriterTest {
 	@SuppressWarnings("unchecked")
 	private final ValueOperations<String, String> redisOps = mock(ValueOperations.class);
 
-	private final PlatformTransactionManager transactionManager = mock(PlatformTransactionManager.class);
+	private final PlatformTransactionManager transactionManager = new FixtureTransactionManager();
+
+	private final class FixtureTransactionManager implements PlatformTransactionManager {
+
+		@Override
+		public TransactionStatus getTransaction(TransactionDefinition definition) {
+			return new FixtureTransactionStatus(new LinkedHashMap<>(AiConfigWriterTest.this.fixture.settings),
+					AiConfigWriterTest.this.fixture.providers.stream()
+							.map(AiConfigTestFixture::copyProvider).toList(),
+					AiConfigWriterTest.this.fixture.models.stream()
+							.map(AiConfigTestFixture::copyModel).toList(),
+					AiConfigWriterTest.this.fixture.audits.size());
+		}
+
+		@Override
+		public void commit(TransactionStatus status) {
+			((FixtureTransactionStatus) status).flush();
+		}
+
+		@Override
+		public void rollback(TransactionStatus status) {
+			FixtureTransactionStatus snapshot = (FixtureTransactionStatus) status;
+			AiConfigTestFixture f = AiConfigWriterTest.this.fixture;
+			f.settings.clear();
+			f.settings.putAll(snapshot.settings);
+			f.providers.clear();
+			f.providers.addAll(snapshot.providers);
+			f.models.clear();
+			f.models.addAll(snapshot.models);
+			while (f.audits.size() > snapshot.auditCount) {
+				f.audits.removeLast();
+			}
+		}
+	}
+
+	private static final class FixtureTransactionStatus extends AbstractTransactionStatus {
+
+		@Override
+		public boolean isNewTransaction() {
+			return true;
+		}
+
+		private final Map<String, String> settings;
+
+		private final List<AiProvider> providers;
+
+		private final List<AiProviderModel> models;
+
+		private final int auditCount;
+
+		private FixtureTransactionStatus(Map<String, String> settings, List<AiProvider> providers,
+				List<AiProviderModel> models, int auditCount) {
+			this.settings = settings;
+			this.providers = providers;
+			this.models = models;
+			this.auditCount = auditCount;
+		}
+	}
 
 	private AiConfigWriter writer(String kek) {
 		return writer(kek, false);
@@ -54,7 +114,6 @@ class AiConfigWriterTest {
 
 	private AiConfigWriter writer(String kek, AiConfigService service) {
 		when(this.redis.opsForValue()).thenReturn(this.redisOps);
-		when(this.transactionManager.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
 		this.fixture.properties.getConfig().setAllowPrivateEndpoints(false);
 		return new AiConfigWriter(this.fixture.providerRepository, this.fixture.modelRepository,
 				this.fixture.settingRepository, this.fixture.auditRepository, new AiKeyCipher(kek),
@@ -65,8 +124,6 @@ class AiConfigWriterTest {
 
 	private AiConfigWriter writer(String kek, boolean allowPrivate) {
 		when(this.redis.opsForValue()).thenReturn(this.redisOps);
-		when(this.transactionManager.getTransaction(any()))
-			.thenReturn(new SimpleTransactionStatus());
 		this.fixture.properties.getConfig().setAllowPrivateEndpoints(allowPrivate);
 		AiConfigService service = this.fixture.service(kek);
 		return new AiConfigWriter(this.fixture.providerRepository, this.fixture.modelRepository,

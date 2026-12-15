@@ -1,7 +1,11 @@
 package com.example.configmgr.ai.kb;
 
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.run.InstanceId;
+import com.example.configmgr.ai.run.LeaseService;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.RunIdentityScope;
+import com.example.configmgr.ai.tenant.TenantUser;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import lombok.Getter;
@@ -39,8 +43,10 @@ import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.RegExUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.Strings;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import org.springframework.stereotype.Service;
 
@@ -59,14 +65,17 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.LongSupplier;
 import java.util.stream.Stream;
 
 /**
@@ -126,8 +135,57 @@ public class KbService {
 
     private final AiProperties properties;
 
+    /**
+     * 每个租户独立的知识源工厂；生产按租户目录/缓存实例创建，测试可直接给单源。
+     */
+    @FunctionalInterface
+    public interface KbSourceProvider {
 
-    private final KbSource source;
+        KbSource sourceFor(long tenantId);
+    }
+
+    private final KbSourceProvider sourceProvider;
+
+    private final boolean fixedSource;
+
+    private final KbScheduleStore scheduleStore;
+
+    private final LeaseService leaseService;
+
+    private final LongSupplier clock;
+
+    private final String instanceId;
+
+    private final KbInstanceCleanup instanceCleanup = new KbInstanceCleanup();
+
+    private static final long SHARED_VERSION_CHECK_INTERVAL_MILLIS = 30_000L;
+
+    private static final long INSTANCE_CLEANUP_INTERVAL_MILLIS = 24L * 60L * 60L * 1000L;
+
+    private static final long LEADER_TTL_MILLIS = 30_000L;
+
+    private static final long LEADER_RENEW_INTERVAL_MILLIS = 10_000L;
+
+    private static final String MISSING_SHARED_VERSION_KEY = "<missing-shared-corpus>";
+
+    private final Object leaderLock = new Object();
+
+    private final Object stopResourceLock = new Object();
+
+    private boolean analyzerClosed;
+
+    private volatile boolean stopFinalizeDone;
+
+    private final Map<Long, Integer> tenantWorkFailures = new ConcurrentHashMap<>();
+
+    private volatile LeaderLease leaderLease;
+
+    private volatile boolean cleanupMorePending;
+
+    private volatile long lastCleanupSweepStartMillis = Long.MIN_VALUE;
+
+    private record LeaderLease(LeaseService.Lease lease, boolean created) {
+    }
 
     /**
      * 索引/查询分析器：默认 smartcn（中文），{@code aliases_en} 单独用 standard（英文词干外的
@@ -136,18 +194,12 @@ public class KbService {
     private final Analyzer analyzer = new PerFieldAnalyzerWrapper(new SmartChineseAnalyzer(),
             Map.of(F_ALIASES_EN, new StandardAnalyzer()));
 
-    private volatile Snapshot snapshot;
-
-    private volatile String lastEtag;
-
-    private volatile String lastError = "";
-
-    private volatile Instant lastRefreshAt;
-
     /**
-     * 最近一次成功构建的内容寻址语料版本（null = 尚未同步）。
+     * 每个租户独立的状态（缓存源、快照、版本、失败计数、单飞刷新）。
      */
-    private volatile String lastObservedVersion;
+    private final Map<Long, TenantState> tenantStates = new ConcurrentHashMap<>();
+
+    private final ThreadLocal<TenantState> currentState = new ThreadLocal<>();
 
     /**
      * 同一版本最多自动重建几次（版本轮询通道）。用完即停，把该版本交回 10m 定时刷新 ——
@@ -160,28 +212,51 @@ public class KbService {
      */
     private static final int FAILURE_WARN_EVERY = 4;
 
-    // 下面三个字段只在 kb-refresh 单线程（pollVersionQuietly）里读写，故不加同步；
-    // 与 refreshNow（管理端点线程也会调）共享的只有 lastError / consecutiveFailures。
+    private static final class TenantState {
 
-    /**
-     * 正在退避重试的缓存版本（null = 没有在重试）。
-     */
-    private String retryVersion;
+        private final long tenantId;
 
-    /**
-     * 该版本已被自动重试失败了几次（0 = 尚未失败）。
-     */
-    private int retryAttempts;
+        private final KbSource source;
 
-    /**
-     * 下一次允许重试该版本的时刻（{@link System#nanoTime()} 基准：单调时钟，不受墙钟跳变影响）。
-     */
-    private long retryNotBeforeNanos;
+        private volatile Snapshot snapshot;
 
-    /**
-     * 连续刷新失败次数（WARN 节流用；任一成功路径清零）。管理端点线程也会调 refreshNow，故 volatile。
-     */
-    private volatile int consecutiveFailures;
+        private volatile String lastEtag;
+
+        private volatile String lastError = "";
+
+        private volatile Instant lastRefreshAt;
+
+        private volatile String lastObservedVersion;
+
+        private volatile long lastSharedCheckAtMillis;
+
+        private volatile boolean lastSharedCheckOk;
+
+        private volatile KbInstanceDirectory instanceDirectory;
+
+        private final Object instanceDirectoryMonitor = new Object();
+
+        private String retryVersion;
+
+        private int retryAttempts;
+
+        private long retryNotBeforeMillis;
+
+        private final AtomicBoolean resourcesClosed = new AtomicBoolean();
+
+        private volatile int consecutiveFailures;
+
+        private volatile RefreshSubmission submittedRefresh;
+
+        private final Object refreshMonitor = new Object();
+
+        private final AtomicBoolean reloadRunning = new AtomicBoolean();
+
+        private TenantState(long tenantId, KbSource source) {
+            this.tenantId = tenantId;
+            this.source = source;
+        }
+    }
 
     private final ThreadPoolTaskScheduler scheduler;
 
@@ -193,37 +268,142 @@ public class KbService {
 
     private volatile ScheduledFuture<?> versionPollTask;
 
-    private volatile RefreshSubmission submittedRefresh;
-
-    private final Object refreshMonitor = new Object();
-
     private final ThreadLocal<Boolean> refreshWorker = ThreadLocal.withInitial(() -> false);
 
-    private record RefreshSubmission(Future<Boolean> task, AtomicBoolean started, AtomicBoolean cancelled) {
+    private record RefreshSubmission(Future<Boolean> task, AtomicBoolean started, AtomicBoolean cancelled,
+                                     AtomicBoolean waitBudgetReported) {
     }
 
     public KbService(AiProperties properties, KbSource source) {
-        this.properties = properties;
-        this.source = source;
-        this.scheduler = new ThreadPoolTaskScheduler();
-        this.scheduler.setPoolSize(1);
-        this.scheduler.setThreadNamePrefix("kb-refresh-");
-        this.scheduler.setDaemon(true);
-        this.scheduler.setRemoveOnCancelPolicy(true);
-        this.scheduler.initialize();
-        this.ownsScheduler = true;
+        this(properties, fixedSourceProvider(source), createOwnedScheduler(), true, true, null, null,
+                System::currentTimeMillis, InstanceId.get());
+    }
+
+    public KbService(AiProperties properties, KbSource source,
+                     @Qualifier("kbRefreshScheduler") ThreadPoolTaskScheduler scheduler) {
+        this(properties, fixedSourceProvider(source), scheduler, false, true, null, null,
+                System::currentTimeMillis, InstanceId.get());
+    }
+
+    public KbService(AiProperties properties, KbSourceProvider sourceProvider,
+                     @Qualifier("kbRefreshScheduler") ThreadPoolTaskScheduler scheduler) {
+        this(properties, sourceProvider, scheduler, false, false, null, null,
+                System::currentTimeMillis, InstanceId.get());
     }
 
     @Autowired
-    public KbService(AiProperties properties, KbSource source,
-                     @Qualifier("kbRefreshScheduler") ThreadPoolTaskScheduler scheduler) {
-        this.properties = properties;
-        this.source = source;
-        this.scheduler = scheduler;
-        this.ownsScheduler = false;
+    public KbService(AiProperties properties, KbSourceProvider sourceProvider,
+                     @Qualifier("kbRefreshScheduler") ThreadPoolTaskScheduler scheduler,
+                     ObjectProvider<StringRedisTemplate> redisProvider,
+                     ObjectProvider<LeaseService> leaseProvider) {
+        this(properties, sourceProvider, scheduler, false, false, sharedScheduleStore(properties, redisProvider),
+                leaseProvider.getIfAvailable(), System::currentTimeMillis, InstanceId.get());
     }
 
-    private final AtomicBoolean reloadRunning = new AtomicBoolean();
+    private static KbScheduleStore sharedScheduleStore(AiProperties properties,
+                                                       ObjectProvider<StringRedisTemplate> redisProvider) {
+        StringRedisTemplate redis = redisProvider == null ? null : redisProvider.getIfAvailable();
+        if (redis == null || !properties.getKb().getCache().isEnabled()) {
+            return null;
+        }
+        return new RedisKbScheduleStore(redis);
+    }
+
+    /**
+     * 测试装配：允许注入共享调度存储、LeaseService、时钟和实例标识。
+     */
+    KbService(AiProperties properties, KbSourceProvider sourceProvider, ThreadPoolTaskScheduler scheduler,
+              boolean ownsScheduler, boolean fixedSource, KbScheduleStore scheduleStore, LeaseService leaseService,
+              LongSupplier clock, String instanceId) {
+        this.properties = properties;
+        this.sourceProvider = sourceProvider;
+        this.scheduler = scheduler;
+        this.ownsScheduler = ownsScheduler;
+        this.fixedSource = fixedSource;
+        this.scheduleStore = scheduleStore;
+        this.leaseService = leaseService;
+        this.clock = clock == null ? System::currentTimeMillis : clock;
+        this.instanceId = instanceId == null ? InstanceId.get() : instanceId;
+    }
+
+    private static ThreadPoolTaskScheduler createOwnedScheduler() {
+        ThreadPoolTaskScheduler owned = new ThreadPoolTaskScheduler();
+        owned.setPoolSize(1);
+        owned.setThreadNamePrefix("kb-refresh-");
+        owned.setDaemon(true);
+        owned.setRemoveOnCancelPolicy(true);
+        owned.initialize();
+        return owned;
+    }
+
+    private static KbSourceProvider fixedSourceProvider(KbSource source) {
+        return tenantId -> source;
+    }
+
+    Object refreshMonitorForTenant(long tenantId) {
+        return stateFor(tenantId).refreshMonitor;
+    }
+
+    AtomicBoolean reloadRunningForTenant(long tenantId) {
+        return stateFor(tenantId).reloadRunning;
+    }
+
+    private TenantState stateFor(long tenantId) {
+        if (tenantId <= 0L) {
+            throw new IllegalArgumentException("tenantId must be positive: " + tenantId);
+        }
+        return this.tenantStates.computeIfAbsent(tenantId, id -> {
+            KbSource created = this.sourceProvider.sourceFor(id);
+            created.prepare();
+            TenantState state = new TenantState(id, created);
+            ensureInstanceDirectory(state);
+            return state;
+        });
+    }
+
+    private KbInstanceDirectory ensureInstanceDirectory(TenantState state) {
+        KbInstanceDirectory existing = state.instanceDirectory;
+        if (existing != null && existing.isHeld()) {
+            return existing;
+        }
+        synchronized (state.instanceDirectoryMonitor) {
+            existing = state.instanceDirectory;
+            if (existing != null && existing.isHeld()) {
+                return existing;
+            }
+            Path baseIndexDir = Path.of(this.properties.getKb().getIndexDir()).toAbsolutePath().normalize();
+            KbInstanceDirectory acquired = KbInstanceDirectory.acquire(baseIndexDir, state.tenantId, this.instanceId);
+            if (acquired == null) {
+                throw new IllegalStateException("KB instance index directory lock unavailable tenantId="
+                        + state.tenantId + " indexDir=" + baseIndexDir);
+            }
+            state.instanceDirectory = acquired;
+            return acquired;
+        }
+    }
+
+    private TenantState currentTenantState() {
+        com.example.configmgr.ai.tenant.TenantUser identity =
+                com.example.configmgr.ai.tenant.RequestContextUtils.currentOrNull();
+        if (identity != null) {
+            return bindTenantState(identity.tenantId());
+        }
+        TenantState bound = this.currentState.get();
+        if (bound != null) {
+            return bound;
+        }
+        return bindTenantState(com.example.configmgr.ai.tenant.RequestContextUtils.getTenantId());
+    }
+
+    private TenantState bindTenantState(long tenantId) {
+        TenantState state = stateFor(tenantId);
+        this.currentState.set(state);
+        return state;
+    }
+
+    private TenantState st() {
+        return currentTenantState();
+    }
 
     @Getter
     private volatile boolean stopped;
@@ -236,92 +416,193 @@ public class KbService {
             log.info("Business knowledge base disabled (app.ai.kb.enabled=false)");
             return;
         }
-        // 首启自播种（local 源且目录为空时复制随包样例；http 源无操作）必须在第一次回源前完成
-        this.source.prepare();
-        // 首版索引由 refreshNow 的成功路径自己记 lastObservedVersion；失败时**不**记（下一拍重试同一版本）
-        this.initialRefreshTask = this.scheduler.submit(this::refreshQuietly);
+        if (this.scheduleStore != null && this.leaseService != null) {
+            startSharedMode();
+        } else {
+            startLocalMode();
+        }
+    }
+
+    private void startSharedMode() {
+        long tick = Math.max(1L, this.properties.getKb().getCache().getVersionPollInterval().toMillis());
+        this.initialRefreshTask = this.scheduler.submit(this::leaderTickQuietly);
+        this.refreshTask = this.scheduler.scheduleWithFixedDelay(withClearedIdentity(this::leaderTickQuietly),
+                Instant.now().plusMillis(tick), Duration.ofMillis(tick));
+        log.info("Business KB started in shared cache mode: scheduleTick={}ms refreshInterval={} dir={} index={}",
+                tick, this.properties.getKb().getRefreshInterval(), this.properties.getKb().getDir(),
+                this.properties.getKb().getIndexDir());
+    }
+
+    private void startLocalMode() {
+        List<Long> tenantIds = List.of();
+        if (this.fixedSource) {
+            long tenantId = RequestContextUtils.getTenantId();
+            stateFor(tenantId);
+            tenantIds = List.of(tenantId);
+        }
+        this.initialRefreshTask = this.scheduler.submit(this::refreshAllQuietly);
         long interval = Math.max(1, this.properties.getKb().getRefreshInterval().toMillis());
-        this.refreshTask = this.scheduler.scheduleWithFixedDelay(withClearedIdentity(this::refreshQuietly),
-                Duration.ofMillis(interval));
-        if (this.source instanceof CachedKbSource) {
+        this.refreshTask = this.scheduler.scheduleWithFixedDelay(withClearedIdentity(this::refreshAllQuietly),
+                Instant.now().plusMillis(interval), Duration.ofMillis(interval));
+        if (this.fixedSource && hasCachedSource(tenantIds)) {
             long poll = Math.max(1, this.properties.getKb().getCache().getVersionPollInterval().toMillis());
-            this.versionPollTask = this.scheduler.scheduleWithFixedDelay(withClearedIdentity(this::pollVersionQuietly),
+            this.versionPollTask = this.scheduler.scheduleWithFixedDelay(withClearedIdentity(this::pollAllQuietly),
                     Duration.ofMillis(poll));
         }
-        log.info("Business KB started: source={} dir={} index={} refresh={}", source.kind(),
-                this.properties.getKb().getDir(), this.properties.getKb().getIndexDir(),
+        log.info("Business KB started in local mode: fixedSource={} dir={} index={} refresh={}",
+                this.fixedSource, this.properties.getKb().getDir(), this.properties.getKb().getIndexDir(),
                 this.properties.getKb().getRefreshInterval());
+    }
+
+    private boolean hasCachedSource(List<Long> tenantIds) {
+        for (long tenantId : tenantIds) {
+            TenantState state = this.tenantStates.get(tenantId);
+            if (state != null && state.source instanceof CachedKbSource) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @PreDestroy
     public void stop() {
-        RefreshSubmission submission;
-        synchronized (this.refreshMonitor) {
-            this.stopped = true;
-            submission = this.submittedRefresh;
-        }
+        this.stopped = true;
         cancelTask(this.initialRefreshTask);
         cancelTask(this.refreshTask);
         cancelTask(this.versionPollTask);
-        cancelSubmittedRefresh(submission);
-        awaitRefreshCompletion();
+        stopLeaderLease();
+        List<TenantState> states = List.copyOf(this.tenantStates.values());
+        for (TenantState state : states) {
+            synchronized (state.refreshMonitor) {
+                if (state.submittedRefresh != null) {
+                    cancelSubmittedRefresh(state, state.submittedRefresh);
+                }
+            }
+        }
+        for (TenantState state : states) {
+            awaitRefreshCompletion(state);
+        }
         if (this.ownsScheduler) {
             this.scheduler.shutdown();
         }
-        if (this.source instanceof CachedKbSource cached) {
-            cached.close();
+        finalizeStopResourcesIfIdle();
+        this.stopFinalizeDone = true;
+        finalizeStopResourcesIfIdle();
+        this.currentState.remove();
+    }
+
+    private void finalizeStopResourcesIfIdle() {
+        if (!this.stopped) {
+            return;
         }
-        // 先摘引用再退休：acquire() 的循环读的就是这个字段，留着已退休的快照 ⇒ tryAcquire 恒 false
-        // 且快照引用不变 ⇒ 循环永不退出（停机期间的检索/读取请求 100% CPU 自旋）。
-        Snapshot current = this.snapshot;
-        this.snapshot = null;
+        boolean allIdle = true;
+        for (TenantState state : List.copyOf(this.tenantStates.values())) {
+            boolean running;
+            synchronized (state.refreshMonitor) {
+                running = state.reloadRunning.get();
+            }
+            if (running) {
+                allIdle = false;
+                continue;
+            }
+            releaseStateResources(state);
+        }
+        if (allIdle) {
+            synchronized (this.stopResourceLock) {
+                if (!this.analyzerClosed) {
+                    this.analyzerClosed = true;
+                    try {
+                        this.analyzer.close();
+                    } catch (Exception e) {
+                        // 停机阶段继续释放其余资源。
+                        if (LogSampling.canAcquire("kb-shutdown-close")) {
+                            log.warn("could not close the KB analyzer during shutdown; continuing with remaining resources", e);
+                        }
+                    }
+                }
+            }
+        } else {
+            log.info("KB stop resources retained until in-flight refreshes complete");
+        }
+    }
+
+    private void releaseStateResources(TenantState state) {
+        if (!state.resourcesClosed.compareAndSet(false, true)) {
+            return;
+        }
+        Snapshot current = state.snapshot;
+        state.snapshot = null;
         if (current != null) {
             current.retire();
         }
-        try {
-            this.analyzer.close();
-        } catch (Exception e) {
-            // 停机阶段继续释放其余资源。
-            if (LogSampling.canAcquire("kb-shutdown-close")) {
-                log.warn("could not close the KB analyzer during shutdown; continuing with remaining resources", e);
+        KbInstanceDirectory instanceDirectory = state.instanceDirectory;
+        if (instanceDirectory != null) {
+            instanceDirectory.close();
+        }
+        if (state.source instanceof CachedKbSource cached) {
+            cached.close();
+        }
+    }
+
+    private void stopLeaderLease() {
+        LeaderLease held = this.leaderLease;
+        if (held == null) {
+            return;
+        }
+        this.leaderLease = null;
+        if (this.leaseService != null) {
+            this.leaseService.stopDriving(held.lease());
+            if (held.created()) {
+                this.leaseService.release(held.lease());
             }
         }
     }
 
-    private void awaitRefreshCompletion() {
+    private void awaitRefreshCompletion(TenantState state) {
         Duration waitBudget = this.properties.getKb().getRefreshWaitBudget();
         long deadline = System.nanoTime() + Math.max(1L, waitBudget.toNanos());
         try {
-            synchronized (this.refreshMonitor) {
-                while (this.reloadRunning.get()) {
+            synchronized (state.refreshMonitor) {
+                while (state.reloadRunning.get()) {
                     long remaining = deadline - System.nanoTime();
                     if (remaining <= 0L) {
-                        this.lastError = "KB stop wait exceeded budget " + waitBudget.toMillis()
+                        state.lastError = "KB stop wait exceeded budget " + waitBudget.toMillis()
                                 + "ms; closing resources while refresh remains running";
-                        log.warn("KB stop wait exceeded budget {}ms; refresh remains running", waitBudget.toMillis());
+                        log.warn("KB stop wait exceeded budget {}ms tenantId={}; refresh remains running",
+                                waitBudget.toMillis(), state.tenantId);
                         return;
                     }
-                    TimeUnit.NANOSECONDS.timedWait(this.refreshMonitor, remaining);
+                    TimeUnit.NANOSECONDS.timedWait(state.refreshMonitor, remaining);
                 }
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            this.lastError = "KB stop wait was interrupted; closing resources while refresh remains running";
-            log.warn("KB stop wait interrupted; refresh remains running", e);
+            state.lastError = "KB stop wait was interrupted; closing resources while refresh remains running";
+            log.warn("KB stop wait interrupted tenantId={}; refresh remains running", state.tenantId, e);
         }
     }
 
-    private void cancelSubmittedRefresh(RefreshSubmission submission) {
+    private void cancelSubmittedRefresh(TenantState state, RefreshSubmission submission) {
         if (submission != null) {
-            cancelAwaitedRefresh(submission);
+            cancelAwaitedRefresh(state, submission);
+        }
+    }
+
+    private void clearReloadRunning(TenantState state) {
+        synchronized (state.refreshMonitor) {
+            state.reloadRunning.set(false);
+            state.refreshMonitor.notifyAll();
+        }
+    }
+
+    private void completeRefreshFuture() {
+        if (this.stopFinalizeDone) {
+            finalizeStopResourcesIfIdle();
         }
     }
 
     private void clearReloadRunning() {
-        synchronized (this.refreshMonitor) {
-            this.reloadRunning.set(false);
-            this.refreshMonitor.notifyAll();
-        }
+        clearReloadRunning(st());
     }
 
     private static Runnable withClearedIdentity(Runnable task) {
@@ -338,54 +619,84 @@ public class KbService {
         }
     }
 
-    private void refreshQuietly() {
+    private void refreshAllQuietly() {
+        for (TenantState state : List.copyOf(this.tenantStates.values())) {
+            runWithState(state, () -> refreshQuietly(state));
+        }
+        if (!this.stopped && this.scheduleStore == null) {
+            maybeRunInstanceCleanup(this.clock.getAsLong());
+        }
+    }
+
+    private void pollAllQuietly() {
+        for (TenantState state : List.copyOf(this.tenantStates.values())) {
+            runWithState(state, () -> pollVersionQuietly(state));
+        }
+    }
+
+    private void runWithState(TenantState state, Runnable action) {
+        callWithState(state, () -> {
+            action.run();
+            return null;
+        });
+    }
+
+    private <T> T callWithState(TenantState state, java.util.function.Supplier<T> action) {
+        TenantState previous = this.currentState.get();
+        this.currentState.set(state);
+        try {
+            return action.get();
+        } finally {
+            if (previous == null) {
+                this.currentState.remove();
+            } else {
+                this.currentState.set(previous);
+            }
+        }
+    }
+
+    private void refreshQuietly(TenantState state) {
         this.refreshWorker.set(true);
         try {
-            refreshNow();
+            runWithState(state, () -> isRefreshNowPerformed(false));
         } catch (Throwable e) {
             // doRefresh 已兜住业务失败；这里只兜"兜底逻辑自身"（绝不让定时线程死亡）
-            log.warn("KB scheduled refresh threw unexpectedly (old index kept)", e);
+            log.warn("KB scheduled refresh threw unexpectedly (old index kept) tenantId={}", state.tenantId, e);
         } finally {
             this.refreshWorker.remove();
+            completeRefreshFuture();
         }
     }
 
     /**
-     * 其它实例发布新 corpus version 后，从同一缓存清单重建；只把成功构建的版本记为已见。
+     * 其它实例发布新 corpus version 后，从本租户缓存清单重建；只把成功构建的版本记为已见。
      */
-    private void pollVersionQuietly() {
-        if (!(this.source instanceof CachedKbSource cached)) {
+    private void pollVersionQuietly(TenantState state) {
+        if (!(state.source instanceof CachedKbSource cached)) {
             return;
         }
         String version = cached.cachedCorpusVersion();
-        if (version == null || Objects.equals(version, this.lastObservedVersion)) {
+        if (version == null || Objects.equals(version, state.lastObservedVersion)) {
             return;
         }
-        if (!Objects.equals(version, this.retryVersion)) {
-            this.retryVersion = version;
-            this.retryAttempts = 0;
-            this.retryNotBeforeNanos = 0L;
+        long now = this.clock.getAsLong();
+        if (!Objects.equals(version, state.retryVersion)) {
+            state.retryVersion = version;
+            state.retryAttempts = 0;
+            state.retryNotBeforeMillis = 0L;
         }
-        if (this.retryAttempts >= MAX_VERSION_REBUILD_ATTEMPTS) {
+        if (state.retryAttempts >= MAX_VERSION_REBUILD_ATTEMPTS) {
             return;
         }
-        if (System.nanoTime() < this.retryNotBeforeNanos) {
+        if (now < state.retryNotBeforeMillis) {
             return;
         }
-        refreshQuietly();
-        if (Objects.equals(this.lastObservedVersion, version)) {
-            this.retryVersion = null;
-            this.retryAttempts = 0;
-            this.retryNotBeforeNanos = 0L;
+        refreshQuietly(state);
+        if (Objects.equals(state.lastObservedVersion, version)) {
+            resetSharedRebuildRetry(state);
             return;
         }
-        this.retryAttempts++;
-        this.retryNotBeforeNanos = System.nanoTime() + backoffMillis(this.retryAttempts) * 1_000_000L;
-        if (this.retryAttempts >= MAX_VERSION_REBUILD_ATTEMPTS) {
-            log.warn("KB version {} failed to rebuild {} times in a row; auto-retry paused "
-                            + "(old index kept, next attempt via scheduled refresh every {} or a new version)",
-                    version, this.retryAttempts, this.properties.getKb().getRefreshInterval());
-        }
+        recordSharedRebuildFailure(state, version, now);
     }
 
     /**
@@ -395,6 +706,362 @@ public class KbService {
         long poll = Math.max(1L, this.properties.getKb().getCache().getVersionPollInterval().toMillis());
         long cap = Math.max(poll, this.properties.getKb().getRefreshInterval().toMillis());
         return Math.min(cap, poll * Math.max(1, attempt));
+    }
+
+    // ---------------------------------------------------------------- shared cache coordination
+
+    void runLeaderTickForTests() {
+        leaderTickQuietly();
+    }
+
+    private void leaderTickQuietly() {
+        if (this.stopped || this.scheduleStore == null || this.leaseService == null) {
+            return;
+        }
+        try {
+            LeaderLease leader = ensureLeaderLease();
+            if (leader == null) {
+                return;
+            }
+            long now = this.clock.getAsLong();
+            List<KbScheduleStore.DueTenant> due = this.scheduleStore.dueBefore(now,
+                    KbInstanceCleanup.MAX_INSTANCES_PER_SWEEP);
+            for (KbScheduleStore.DueTenant entry : due) {
+                if (this.stopped || !isLeaderHeld(leader)) {
+                    return;
+                }
+                long deferMillis = SHARED_VERSION_CHECK_INTERVAL_MILLIS;
+                try {
+                    TenantState state = stateFor(entry.tenantId());
+                    deferMillis = runWithStateValue(state, () -> processLeaderTenant(state, now));
+                    this.tenantWorkFailures.remove(entry.tenantId());
+                } catch (RuntimeException ex) {
+                    int attempts = this.tenantWorkFailures.merge(entry.tenantId(), 1, Integer::sum);
+                    deferMillis = Math.max(SHARED_VERSION_CHECK_INTERVAL_MILLIS, backoffMillis(attempts));
+                    log.warn("KB shared leader tenant work failed tenantId={} attempts={} deferMs={} (old index kept)",
+                            entry.tenantId(), attempts, deferMillis, ex);
+                }
+                if (this.stopped || !isLeaderHeld(leader)) {
+                    return;
+                }
+                try {
+                    this.scheduleStore.advanceDue(entry.tenantId(),
+                            now + Math.max(SHARED_VERSION_CHECK_INTERVAL_MILLIS, deferMillis));
+                } catch (RuntimeException ex) {
+                    log.warn("KB shared leader advanceDue failed tenantId={} (will retry next tick)",
+                            entry.tenantId(), ex);
+                }
+            }
+            if (this.stopped || !isLeaderHeld(leader)) {
+                return;
+            }
+            cleanupInactiveTenants(leader, now);
+            if (this.stopped || !isLeaderHeld(leader)) {
+                return;
+            }
+            maybeRunInstanceCleanup(now);
+        } catch (RuntimeException ex) {
+            log.warn("KB shared leader tick failed (old index kept)", ex);
+        }
+    }
+
+    private LeaderLease ensureLeaderLease() {
+        LeaderLease current = this.leaderLease;
+        if (current != null) {
+            LeaseService.Hold hold = this.leaseService.verifyHeld(current.lease().key(), current.lease().epoch(),
+                    current.lease().owner());
+            if (hold == LeaseService.Hold.HELD) {
+                return current;
+            }
+            if (hold == LeaseService.Hold.LOST) {
+                this.leaseService.stopDriving(current.lease());
+                this.leaderLease = null;
+            }
+            return null;
+        }
+        synchronized (this.leaderLock) {
+            if (this.stopped) {
+                return null;
+            }
+            LeaseService.AcquireResult acquired = this.leaseService.acquireFenced(
+                    KbScheduleStore.LEADER_LEASE_KEY, KbScheduleStore.LEADER_FENCE_KEY,
+                    Duration.ofMillis(LEADER_TTL_MILLIS));
+            if (acquired.outcome() != LeaseService.AcquireOutcome.ACQUIRED || acquired.lease() == null) {
+                return null;
+            }
+            if (!acquired.created()) {
+                return null;
+            }
+            LeaderLease candidate = new LeaderLease(acquired.lease(), true);
+            try {
+                this.leaseService.markDriving(candidate.lease(), () -> !this.stopped, null,
+                        Duration.ofMillis(LEADER_TTL_MILLIS), Duration.ofMillis(LEADER_RENEW_INTERVAL_MILLIS));
+            } catch (RuntimeException ex) {
+                this.leaseService.release(candidate.lease());
+                log.warn("KB leader lease renewal registration failed; released leader lease", ex);
+                return null;
+            }
+            this.leaderLease = candidate;
+            return candidate;
+        }
+    }
+
+    private boolean isLeaderHeld(LeaderLease leader) {
+        if (this.stopped || leader == null || this.leaseService == null) {
+            return false;
+        }
+        LeaseService.Hold hold = this.leaseService.verifyHeld(leader.lease().key(), leader.lease().epoch(),
+                leader.lease().owner());
+        if (hold == LeaseService.Hold.HELD) {
+            return true;
+        }
+        if (hold == LeaseService.Hold.LOST) {
+            this.leaseService.stopDriving(leader.lease());
+            if (this.leaderLease == leader) {
+                this.leaderLease = null;
+            }
+        }
+        return false;
+    }
+
+    private long processLeaderTenant(TenantState state, long nowMillis) {
+        Long lastRefresh = this.scheduleStore.lastRefreshAt(state.tenantId);
+        long refreshInterval = Math.max(1L, this.properties.getKb().getRefreshInterval().toMillis());
+        boolean sourceDue = lastRefresh == null || nowMillis - lastRefresh >= refreshInterval;
+        String shared = sharedCorpusVersion(state);
+        if (sourceDue) {
+            refreshInline(state, true);
+            if (isSharedRefreshSatisfied(state)) {
+                resetSharedRebuildRetry(state);
+                return SHARED_VERSION_CHECK_INTERVAL_MILLIS;
+            }
+            String retryKey = retryKey(shared);
+            ensureRetryKey(state, retryKey);
+            recordSharedRebuildFailure(state, retryKey, nowMillis);
+            return retryDeferMillis(state, nowMillis, refreshInterval);
+        }
+        boolean snapshotMissing = state.snapshot == null;
+        boolean manifestMissing = StringUtils.isBlank(shared);
+        if (snapshotMissing || manifestMissing) {
+            String retryKey = retryKey(shared);
+            if (!shouldAttemptSharedRebuild(state, retryKey, nowMillis)) {
+                return retryDeferMillis(state, nowMillis, refreshInterval);
+            }
+            refreshInline(state, true);
+            if (isSharedRefreshSatisfied(state)) {
+                resetSharedRebuildRetry(state);
+                return SHARED_VERSION_CHECK_INTERVAL_MILLIS;
+            }
+            recordSharedRebuildFailure(state, retryKey, nowMillis);
+            return retryDeferMillis(state, nowMillis, refreshInterval);
+        }
+        if (Objects.equals(shared, state.lastObservedVersion)) {
+            resetSharedRebuildRetry(state);
+            return SHARED_VERSION_CHECK_INTERVAL_MILLIS;
+        }
+        if (!shouldAttemptSharedRebuild(state, shared, nowMillis)) {
+            return retryDeferMillis(state, nowMillis, refreshInterval);
+        }
+        refreshInline(state, false);
+        if (Objects.equals(shared, state.lastObservedVersion)) {
+            resetSharedRebuildRetry(state);
+            return SHARED_VERSION_CHECK_INTERVAL_MILLIS;
+        }
+        recordSharedRebuildFailure(state, shared, nowMillis);
+        return retryDeferMillis(state, nowMillis, refreshInterval);
+    }
+
+    private boolean isSharedRefreshSatisfied(TenantState state) {
+        if (state.snapshot == null || StringUtils.isNotBlank(state.lastError)) {
+            return false;
+        }
+        if (state.source instanceof CachedKbSource) {
+            return StringUtils.isNotBlank(sharedCorpusVersion(state));
+        }
+        return true;
+    }
+
+    private static String retryKey(String sharedVersion) {
+        return StringUtils.isBlank(sharedVersion) ? MISSING_SHARED_VERSION_KEY : sharedVersion;
+    }
+
+    private String sharedCorpusVersion(TenantState state) {
+        if (!(state.source instanceof CachedKbSource cached)) {
+            return null;
+        }
+        try {
+            return cached.cachedCorpusVersion();
+        } catch (RuntimeException ex) {
+            log.warn("KB shared corpus version read failed tenantId={}", state.tenantId, ex);
+            return null;
+        }
+    }
+
+    private void ensureRetryKey(TenantState state, String retryKey) {
+        if (!Objects.equals(retryKey, state.retryVersion)) {
+            state.retryVersion = retryKey;
+            state.retryAttempts = 0;
+            state.retryNotBeforeMillis = 0L;
+        }
+    }
+
+    private boolean shouldAttemptSharedRebuild(TenantState state, String retryKey, long nowMillis) {
+        ensureRetryKey(state, retryKey);
+        if (state.retryAttempts >= MAX_VERSION_REBUILD_ATTEMPTS) {
+            return false;
+        }
+        return nowMillis >= state.retryNotBeforeMillis;
+    }
+
+    private void resetSharedRebuildRetry(TenantState state) {
+        state.retryVersion = null;
+        state.retryAttempts = 0;
+        state.retryNotBeforeMillis = 0L;
+    }
+
+    private void recordSharedRebuildFailure(TenantState state, String retryKey, long nowMillis) {
+        if (!Objects.equals(retryKey, state.retryVersion)) {
+            ensureRetryKey(state, retryKey);
+        }
+        state.retryAttempts++;
+        state.retryNotBeforeMillis = nowMillis + backoffMillis(state.retryAttempts);
+        if (state.retryAttempts == MAX_VERSION_REBUILD_ATTEMPTS) {
+            log.warn("KB version {} failed to rebuild {} times in a row tenantId={}; auto-retry paused "
+                            + "(old index kept, next attempt via scheduled refresh every {} or a new version)",
+                    retryKey, state.retryAttempts, state.tenantId, this.properties.getKb().getRefreshInterval());
+        }
+    }
+
+    private long retryDeferMillis(TenantState state, long nowMillis, long refreshInterval) {
+        if (state.retryAttempts >= MAX_VERSION_REBUILD_ATTEMPTS) {
+            return Math.max(SHARED_VERSION_CHECK_INTERVAL_MILLIS, refreshInterval);
+        }
+        return Math.max(SHARED_VERSION_CHECK_INTERVAL_MILLIS, state.retryNotBeforeMillis - nowMillis);
+    }
+
+    private boolean refreshInline(TenantState state, boolean force) {
+        synchronized (state.refreshMonitor) {
+            if (!isRefreshAdmissionAllowed(state)) {
+                return false;
+            }
+        }
+        KbSource.RefreshBudget budget = KbSource.RefreshBudget.within(this.properties.getKb().getRefreshWaitBudget());
+        try {
+            return runWithStateValue(state, () -> isRefreshPerformed(force, budget, null));
+        } catch (RuntimeException ex) {
+            state.lastError = "KB refresh failed; retry later";
+            log.warn("KB inline refresh failed tenantId={} (old index kept)", state.tenantId, ex);
+            return false;
+        } finally {
+            clearReloadRunning(state);
+            completeRefreshFuture();
+        }
+    }
+
+    private void cleanupInactiveTenants(LeaderLease leader, long nowMillis) {
+        long cutoff = nowMillis - KbScheduleStore.ACTIVITY_TTL_MILLIS;
+        List<KbScheduleStore.ActiveTenant> expired = this.scheduleStore.expiredActive(cutoff,
+                KbInstanceCleanup.MAX_INSTANCES_PER_SWEEP);
+        for (KbScheduleStore.ActiveTenant entry : expired) {
+            if (this.stopped || !isLeaderHeld(leader)) {
+                return;
+            }
+            if (this.scheduleStore.removeInactiveIfScore(entry.tenantId(), entry.score())) {
+                this.tenantWorkFailures.remove(entry.tenantId());
+            }
+        }
+    }
+
+    private void noteTenantActivity(TenantState state) {
+        if (this.scheduleStore == null) {
+            return;
+        }
+        try {
+            this.scheduleStore.registerActivity(state.tenantId, this.clock.getAsLong());
+        } catch (RuntimeException ex) {
+            if (LogSampling.canAcquire("kb-schedule-activity")) {
+                log.warn("KB real tenant activity registration failed tenantId={}", state.tenantId, ex);
+            }
+        }
+    }
+
+    private TenantState beginRealTenantRequest() {
+        TenantState state = currentTenantState();
+        if (this.scheduleStore == null || BooleanUtils.isTrue(this.refreshWorker.get())) {
+            return state;
+        }
+        noteTenantActivity(state);
+        convergeFromSharedVersion(state);
+        return state;
+    }
+
+    private void convergeFromSharedVersion(TenantState state) {
+        long now = this.clock.getAsLong();
+        if (state.snapshot != null && state.lastSharedCheckOk
+                && now - state.lastSharedCheckAtMillis < SHARED_VERSION_CHECK_INTERVAL_MILLIS) {
+            return;
+        }
+        state.lastSharedCheckAtMillis = now;
+        String shared = sharedCorpusVersion(state);
+        boolean snapshotMissing = state.snapshot == null;
+        boolean manifestMissing = StringUtils.isBlank(shared);
+        boolean lazyRecovery = snapshotMissing || manifestMissing;
+        String retryKey = lazyRecovery ? retryKey(shared) : shared;
+        if (!lazyRecovery && Objects.equals(shared, state.lastObservedVersion)) {
+            state.lastSharedCheckOk = true;
+            resetSharedRebuildRetry(state);
+            return;
+        }
+        if (!shouldAttemptSharedRebuild(state, retryKey, now)) {
+            state.lastSharedCheckOk = false;
+            return;
+        }
+        performRequestRefresh(state, lazyRecovery);
+        if (Objects.equals(shared, state.lastObservedVersion) && !lazyRecovery) {
+            resetSharedRebuildRetry(state);
+        } else if (isSharedRefreshSatisfied(state)) {
+            resetSharedRebuildRetry(state);
+        } else {
+            recordSharedRebuildFailure(state, retryKey, now);
+        }
+        state.lastSharedCheckOk = isSharedRefreshSatisfied(state);
+    }
+
+    private boolean performRequestRefresh(TenantState state, boolean force) {
+        return runWithStateValue(state, () -> isRefreshNowPerformedWithState(state, force));
+    }
+
+    private <T> T runWithStateValue(TenantState state, java.util.function.Supplier<T> action) {
+        return callWithState(state, action);
+    }
+
+    private void maybeRunInstanceCleanup(long nowMillis) {
+        if (this.stopped) {
+            return;
+        }
+        boolean intervalElapsed = this.lastCleanupSweepStartMillis == Long.MIN_VALUE
+                || nowMillis - this.lastCleanupSweepStartMillis >= INSTANCE_CLEANUP_INTERVAL_MILLIS;
+        if (!this.cleanupMorePending && !intervalElapsed) {
+            return;
+        }
+        if (intervalElapsed) {
+            this.lastCleanupSweepStartMillis = nowMillis;
+        }
+        KbSource.RefreshBudget budget = KbSource.RefreshBudget.within(this.properties.getKb().getRefreshWaitBudget());
+        try {
+            KbInstanceCleanup.SweepResult result = this.instanceCleanup.sweep(
+                    Path.of(this.properties.getKb().getIndexDir()).toAbsolutePath().normalize(), budget);
+            this.cleanupMorePending = result.more();
+        } catch (RuntimeException ex) {
+            log.warn("KB stale instance directory cleanup failed (directories kept)", ex);
+        }
+    }
+
+    int runInstanceCleanupOnce(KbSource.RefreshBudget budget) {
+        KbInstanceCleanup.SweepResult result = this.instanceCleanup.sweep(
+                Path.of(this.properties.getKb().getIndexDir()).toAbsolutePath().normalize(), budget);
+        this.cleanupMorePending = result.more();
+        return result.deleted();
     }
 
     // ---------------------------------------------------------------- refresh
@@ -417,11 +1084,23 @@ public class KbService {
     }
 
     public boolean isRefreshNowPerformed(boolean force) {
+        TenantState state = currentTenantState();
+        if (this.scheduleStore != null && !BooleanUtils.isTrue(this.refreshWorker.get())) {
+            noteTenantActivity(state);
+        }
+        return isRefreshNowPerformedWithState(state, force);
+    }
+
+    private boolean isRefreshNowPerformedWithState(TenantState state, boolean force) {
+        return isRefreshNowPerformedBound(state, force);
+    }
+
+    private boolean isRefreshNowPerformedBound(TenantState state, boolean force) {
         Duration refreshWaitBudget = this.properties.getKb().getRefreshWaitBudget();
         KbSource.RefreshBudget budget = KbSource.RefreshBudget.within(refreshWaitBudget);
         if (this.scheduler == null || BooleanUtils.isTrue(this.refreshWorker.get())) {
-            synchronized (this.refreshMonitor) {
-                if (!isRefreshAdmissionAllowed()) {
+            synchronized (state.refreshMonitor) {
+                if (!isRefreshAdmissionAllowed(state)) {
                     return false;
                 }
             }
@@ -429,41 +1108,46 @@ public class KbService {
         }
 
         RefreshSubmission submission;
-        synchronized (this.refreshMonitor) {
-            if (!isRefreshAdmissionAllowed()) {
+        synchronized (state.refreshMonitor) {
+            if (!isRefreshAdmissionAllowed(state)) {
                 return false;
             }
-            submission = submitRefresh(force, budget);
+            submission = submitRefresh(state, force, budget);
         }
         if (submission == null) {
             return false;
         }
-        return isRefreshAwaited(submission, refreshWaitBudget, budget);
+        return isRefreshAwaited(state, submission, refreshWaitBudget, budget);
     }
 
-    private boolean isRefreshAdmissionAllowed() {
-        return enabled() && !this.stopped && this.reloadRunning.compareAndSet(false, true);
+    private boolean isRefreshAdmissionAllowed(TenantState state) {
+        return enabled() && !this.stopped && state.reloadRunning.compareAndSet(false, true);
     }
 
-    private RefreshSubmission submitRefresh(boolean force, KbSource.RefreshBudget budget) {
+    private RefreshSubmission submitRefresh(TenantState state, boolean force, KbSource.RefreshBudget budget) {
         AtomicBoolean started = new AtomicBoolean();
         AtomicBoolean cancelled = new AtomicBoolean();
+        AtomicBoolean waitBudgetReported = new AtomicBoolean();
         try {
-            Future<Boolean> task = this.scheduler.submit(() -> {
-                synchronized (this.refreshMonitor) {
-                    if (cancelled.get()) {
-                        return false;
+            Future<Boolean> task = this.scheduler.submit(() -> callWithState(state, () -> {
+                try {
+                    synchronized (state.refreshMonitor) {
+                        if (cancelled.get()) {
+                            return false;
+                        }
+                        started.set(true);
                     }
-                    started.set(true);
+                    return isRefreshPerformed(force, budget, waitBudgetReported);
+                } finally {
+                    completeRefreshFuture();
                 }
-                return isRefreshPerformed(force, budget);
-            });
-            RefreshSubmission submission = new RefreshSubmission(task, started, cancelled);
-            this.submittedRefresh = submission;
+            }));
+            RefreshSubmission submission = new RefreshSubmission(task, started, cancelled, waitBudgetReported);
+            state.submittedRefresh = submission;
             return submission;
         } catch (RejectedExecutionException e) {
-            clearReloadRunning();
-            this.lastError = "KB refresh executor is stopped";
+            clearReloadRunning(state);
+            state.lastError = "KB refresh executor is stopped";
             if (LogSampling.canAcquire("kb-refresh-rejected")) {
                 log.warn("KB refresh executor is stopped; the refresh request was rejected", e);
             }
@@ -471,50 +1155,57 @@ public class KbService {
         }
     }
 
-    private boolean isRefreshAwaited(RefreshSubmission submission, Duration refreshWaitBudget,
+    private boolean isRefreshAwaited(TenantState state, RefreshSubmission submission, Duration refreshWaitBudget,
                                      KbSource.RefreshBudget budget) {
+        long waitNanos;
         try {
-            return submission.task.get(budget.remaining().toNanos(), TimeUnit.NANOSECONDS);
+            waitNanos = budget.remaining().toNanos();
+        } catch (KbSourceException e) {
+            return waitBudgetExceeded(state, submission, refreshWaitBudget, e);
+        }
+        try {
+            return submission.task.get(waitNanos, TimeUnit.NANOSECONDS);
         } catch (TimeoutException e) {
-            boolean cancelledBeforeExecution = cancelAwaitedRefresh(submission);
-            this.lastError = "KB reload wait exceeded budget " + refreshWaitBudget.toMillis()
-                    + "ms; running I/O was not forcibly interrupted";
-            if (cancelledBeforeExecution) {
-                log.warn("KB refresh wait exceeded budget {}ms; queued refresh was cancelled before execution",
-                        refreshWaitBudget.toMillis(), e);
-            } else {
-                log.warn("KB refresh wait exceeded budget {}ms; running refresh was not forcibly interrupted",
-                        refreshWaitBudget.toMillis(), e);
-            }
-            return false;
+            return waitBudgetExceeded(state, submission, refreshWaitBudget, e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            cancelAwaitedRefresh(submission);
-            this.lastError = "KB reload wait was interrupted";
+            cancelAwaitedRefresh(state, submission);
+            state.lastError = "KB reload wait was interrupted";
             if (LogSampling.canAcquire("kb-refresh-wait-interrupted")) {
                 log.warn("interrupted while waiting for the KB refresh; the reload was cancelled", e);
             }
             return false;
         } catch (ExecutionException | CancellationException e) {
             if (e instanceof CancellationException && !submission.started.get()) {
-                clearReloadRunning();
+                clearReloadRunning(state);
             }
-            this.lastError = "KB refresh failed; retry later";
+            state.lastError = "KB refresh failed; retry later";
             log.warn("KB refresh execution failed", ObjectUtils.getIfNull(e.getCause(), e));
-            return false;
-        } catch (KbSourceException e) {
-            cancelAwaitedRefresh(submission);
-            this.lastError = "KB refresh failed; retry later";
-            log.warn("KB refresh failed", e);
             return false;
         }
     }
 
-    private boolean cancelAwaitedRefresh(RefreshSubmission submission) {
-        synchronized (this.refreshMonitor) {
+    private boolean waitBudgetExceeded(TenantState state, RefreshSubmission submission, Duration refreshWaitBudget,
+                                       Throwable cause) {
+        submission.waitBudgetReported().set(true);
+        boolean cancelledBeforeExecution = cancelAwaitedRefresh(state, submission);
+        state.lastError = "KB reload wait exceeded budget " + refreshWaitBudget.toMillis()
+                + "ms; running I/O was not forcibly interrupted";
+        if (cancelledBeforeExecution) {
+            log.warn("KB refresh wait exceeded budget {}ms; queued refresh was cancelled before execution",
+                    refreshWaitBudget.toMillis(), cause);
+        } else {
+            log.warn("KB refresh wait exceeded budget {}ms; running refresh was not forcibly interrupted",
+                    refreshWaitBudget.toMillis(), cause);
+        }
+        return false;
+    }
+
+    private boolean cancelAwaitedRefresh(TenantState state, RefreshSubmission submission) {
+        synchronized (state.refreshMonitor) {
             submission.cancelled.set(true);
             if (submission.task.cancel(false) && !submission.started.get()) {
-                clearReloadRunning();
+                clearReloadRunning(state);
                 return true;
             }
             return false;
@@ -522,17 +1213,30 @@ public class KbService {
     }
 
     private boolean isRefreshPerformed(boolean force, KbSource.RefreshBudget budget) {
+        return isRefreshPerformed(force, budget, null);
+    }
+
+    private boolean isRefreshPerformed(boolean force, KbSource.RefreshBudget budget,
+                                       AtomicBoolean waitBudgetReported) {
+        TenantState state = st();
+        if (this.scheduleStore != null) {
+            try {
+                this.scheduleStore.touchLastRefreshAttempt(state.tenantId, this.clock.getAsLong());
+            } catch (RuntimeException ex) {
+                log.warn("KB last-refresh attempt timestamp update failed tenantId={}", state.tenantId, ex);
+            }
+        }
         this.refreshWorker.set(true);
-        this.lastRefreshAt = Instant.now();
+        state.lastRefreshAt = Instant.now();
         Path buildDir = null;
         try {
-            KbSource.ManifestFetch fetched = this.source.fetchManifest(this.lastEtag, force, budget);
+            KbSource.ManifestFetch fetched = state.source.fetchManifest(state.lastEtag, force, budget);
             if (fetched.notModified()) {
                 if (fetched.etag() != null) {
-                    this.lastEtag = fetched.etag();
+                    state.lastEtag = fetched.etag();
                 }
-                this.consecutiveFailures = 0;
-                this.lastError = "";
+                state.consecutiveFailures = 0;
+                state.lastError = "";
                 markObservedVersion(fetched);
                 return false;
             }
@@ -542,13 +1246,13 @@ public class KbService {
             }
             manifest.validate();
 
-            Snapshot old = this.snapshot;
+            Snapshot old = state.snapshot;
             Map<String, KbDoc> nextDocs = collectDocs(manifest, fetched, old, budget);
             if (old != null && isSameDocuments(old, nextDocs)
                     && Objects.equals(old.manifest.version(), manifest.version())) {
-                this.lastEtag = fetched.etag();
-                this.consecutiveFailures = 0;
-                this.lastError = "";
+                state.lastEtag = fetched.etag();
+                state.consecutiveFailures = 0;
+                state.lastError = "";
                 markObservedVersion(fetched);
                 return false;
             }
@@ -556,16 +1260,17 @@ public class KbService {
             buildDir = newBuildDir(budget);
             return isSnapshotPublished(manifest, nextDocs, buildDir, fetched, budget);
         } catch (Exception e) {
-            handleRefreshFailure(e, buildDir, budget);
+            handleRefreshFailure(e, buildDir, budget, waitBudgetReported != null && waitBudgetReported.get());
             return false;
         } finally {
             this.refreshWorker.remove();
-            clearReloadRunning();
+            clearReloadRunning(state);
         }
     }
 
     private Map<String, KbDoc> collectDocs(KbManifest manifest, KbSource.ManifestFetch fetched, Snapshot old,
                                            KbSource.RefreshBudget budget) throws Exception {
+        TenantState state = st();
         Map<String, KbDoc> nextDocs = new LinkedHashMap<>();
         for (KbDocMeta meta : manifest.docs()) {
             budget.check();
@@ -576,7 +1281,7 @@ public class KbService {
             }
             String rawContent = fetched.contentFor(meta.id());
             if (rawContent == null) {
-                rawContent = this.source.fetchContent(meta, budget);
+                rawContent = state.source.fetchContent(meta, budget);
             }
             String content = MarkdownChunker.normalize(rawContent);
             String actualSha = KbHashing.sha256Text(content);
@@ -595,61 +1300,80 @@ public class KbService {
 
     private boolean isSnapshotPublished(KbManifest manifest, Map<String, KbDoc> nextDocs, Path buildDir,
                                         KbSource.ManifestFetch fetched, KbSource.RefreshBudget budget) throws Exception {
+        TenantState state = st();
         Snapshot built = buildSnapshot(manifest, nextDocs, buildDir, budget);
         if (this.stopped) {
             built.retire();
             return false;
         }
-        Snapshot previous = this.snapshot;
-        this.snapshot = built;
-        this.lastEtag = fetched.etag();
-        this.consecutiveFailures = 0;
-        this.lastError = "";
+        Snapshot previous = state.snapshot;
+        state.snapshot = built;
+        state.lastEtag = fetched.etag();
+        state.consecutiveFailures = 0;
+        state.lastError = "";
         markObservedVersion(fetched);
         if (previous != null) {
             previous.retire();
         }
-        log.info("Business KB index rebuilt: docs={} chunks={} source={} dir={}", MapUtils.size(nextDocs),
-                built.chunkCount, source.kind(), buildDir.getFileName());
+        log.info("Business KB index rebuilt tenantId={}: docs={} chunks={} source={} dir={}", state.tenantId,
+                MapUtils.size(nextDocs), built.chunkCount, state.source.kind(), buildDir.getFileName());
         return true;
     }
 
-    private void handleRefreshFailure(Exception e, Path buildDir, KbSource.RefreshBudget budget) {
-        this.lastError = "KB refresh failed; retry later";
-        this.consecutiveFailures++;
-        if ((this.consecutiveFailures - 1) % FAILURE_WARN_EVERY == 0) {
-            log.warn("KB refresh failed (old index kept, search surface unchanged; consecutive failure #{})",
-                    this.consecutiveFailures, e);
+    private void handleRefreshFailure(Exception e, Path buildDir, KbSource.RefreshBudget budget,
+                                      boolean waitBudgetReported) {
+        TenantState state = st();
+        boolean waitBudget = waitBudgetReported || isWaitBudgetExceeded(e);
+        if (!waitBudget || isWaitBudgetExceeded(e)) {
+            state.lastError = waitBudget ? waitBudgetFailureMessage(e) : "KB refresh failed; retry later";
+        }
+        state.consecutiveFailures++;
+        if ((state.consecutiveFailures - 1) % FAILURE_WARN_EVERY == 0) {
+            log.warn("KB refresh failed tenantId={} (old index kept, search surface unchanged; consecutive failure #{})",
+                    state.tenantId, state.consecutiveFailures, e);
         }
         if (buildDir != null) {
             try {
                 deleteRecursively(buildDir, budget);
             } catch (KbSourceException cleanupError) {
-                this.lastError = "KB refresh failed; retry later";
+                if (!waitBudget) {
+                    state.lastError = "KB refresh failed; retry later";
+                }
                 log.warn("KB build cleanup failed", cleanupError);
             }
         }
     }
 
+    private static boolean isWaitBudgetExceeded(Exception e) {
+        return e instanceof KbSourceException && e.getMessage() != null
+                && e.getMessage().contains("wait exceeded budget");
+    }
+
+    private static String waitBudgetFailureMessage(Exception e) {
+        return StringUtils.isNotBlank(e.getMessage()) ? e.getMessage()
+                : "KB refresh wait exceeded budget; underlying I/O may not be interruptible";
+    }
+
     private void markObservedVersion(KbSource.ManifestFetch fetched) {
         if (StringUtils.isNotBlank(fetched.corpusVersion())) {
-            this.lastObservedVersion = fetched.corpusVersion();
+            st().lastObservedVersion = fetched.corpusVersion();
         }
     }
 
     private Path newBuildDir(KbSource.RefreshBudget budget) throws Exception {
-        Path indexDir = Path.of(this.properties.getKb().getIndexDir()).toAbsolutePath().normalize();
+        TenantState state = st();
+        KbInstanceDirectory instanceDirectory = ensureInstanceDirectory(state);
+        Path instanceDir = instanceDirectory.dir();
         budget.check();
-        Files.createDirectories(indexDir);
+        cleanupStaleBuildDirs(instanceDir, budget);
         budget.check();
-        cleanupStaleBuildDirs(indexDir, budget);
-        budget.check();
-        return Files.createDirectories(indexDir.resolve("build-" + System.nanoTime()));
+        return Files.createDirectories(instanceDir.resolve("build-" + UUID.randomUUID()));
     }
 
-    private void cleanupStaleBuildDirs(Path indexDir, KbSource.RefreshBudget budget) throws KbSourceException {
-        Path live = this.snapshot == null ? null : this.snapshot.dir;
-        try (Stream<Path> children = Files.list(indexDir)) {
+    private void cleanupStaleBuildDirs(Path instanceDir, KbSource.RefreshBudget budget) throws KbSourceException {
+        Snapshot snapshot = st().snapshot;
+        Path live = snapshot == null ? null : snapshot.dir;
+        try (Stream<Path> children = Files.list(instanceDir)) {
             for (Path path : (Iterable<Path>) children::iterator) {
                 budget.check();
                 if (Files.isDirectory(path) && Strings.CS.startsWith(path.getFileName().toString(), "build-")
@@ -659,7 +1383,7 @@ public class KbService {
             }
             budget.check();
         } catch (IOException e) {
-            // 陈旧目录清理失败不影响当前索引，后续刷新会重试。
+            // 仅清理当前 instance 自己的旧 build；失败不影响当前索引，下一轮重试。
             if (LogSampling.canAcquire("kb-cleanup-stale-build-dir")) {
                 log.warn("could not clean a stale KB build directory; the next refresh will retry", e);
             }
@@ -774,6 +1498,7 @@ public class KbService {
     // ---------------------------------------------------------------- search
 
     public KbSearchResult search(String query, Integer topK) {
+        beginRealTenantRequest();
         if (!enabled()) {
             return KbSearchResult.disabled();
         }
@@ -907,7 +1632,7 @@ public class KbService {
      * 不需要也不应该携带可引用的 doc_id。
      */
     private List<String> suggestTitles(String query) {
-        Snapshot current = this.snapshot;
+        Snapshot current = st().snapshot;
         if (current == null) {
             return List.of();
         }
@@ -958,6 +1683,7 @@ public class KbService {
      * 先按字符切、再按行切，两者谁先到就按谁切；空页不会发生（至少前进 1 字符）。
      */
     public KbReadResult readDoc(String docId, String section, Integer offset, Integer maxChars, int maxRows) {
+        beginRealTenantRequest();
         if (!enabled()) {
             return KbReadResult.disabled();
         }
@@ -1081,6 +1807,7 @@ public class KbService {
     // ---------------------------------------------------------------- lookup
 
     public KbLookupResult lookup(String term) {
+        beginRealTenantRequest();
         String normalized = KbText.normalizeTerm(term);
         if (!enabled()) {
             return KbLookupResult.disabled(nullSafe(term), normalized);
@@ -1121,25 +1848,28 @@ public class KbService {
     }
 
     public boolean isReady() {
-        return this.snapshot != null;
+        beginRealTenantRequest();
+        return st().snapshot != null;
     }
 
     public KbStatus status() {
-        Snapshot current = this.snapshot;
+        TenantState state = beginRealTenantRequest();
+        Snapshot current = state.snapshot;
         if (!enabled()) {
-            return new KbStatus(false, false, source.kind(), "", 0, 0, null, this.lastRefreshAt, "");
+            return new KbStatus(false, false, state.source.kind(), "", 0, 0, null, state.lastRefreshAt, "");
         }
         if (current == null) {
-            return new KbStatus(true, false, source.kind(), "", 0, 0, null, this.lastRefreshAt,
-                    this.lastError);
+            return new KbStatus(true, false, state.source.kind(), "", 0, 0, null, state.lastRefreshAt,
+                    state.lastError);
         }
-        return new KbStatus(true, true, source.kind(), current.manifest.version(),
-                MapUtils.size(current.docs), current.chunkCount, current.builtAt, this.lastRefreshAt,
-                this.lastError);
+        return new KbStatus(true, true, state.source.kind(), current.manifest.version(),
+                MapUtils.size(current.docs), current.chunkCount, current.builtAt, state.lastRefreshAt,
+                state.lastError);
     }
 
     public List<KbDocMeta> catalog() {
-        Snapshot current = this.snapshot;
+        beginRealTenantRequest();
+        Snapshot current = st().snapshot;
         return current == null ? List.of() : current.manifest.docs();
     }
 
@@ -1147,7 +1877,8 @@ public class KbService {
      * 单篇已解析文档（诊断/增量用例用）。
      */
     public KbDoc document(String docId) {
-        Snapshot current = this.snapshot;
+        beginRealTenantRequest();
+        Snapshot current = st().snapshot;
         return current == null || docId == null ? null : current.docs.get(docId);
     }
 
@@ -1168,7 +1899,8 @@ public class KbService {
     }
 
     public String sourceKind() {
-        return this.source.kind();
+        beginRealTenantRequest();
+        return st().source.kind();
     }
 
     // ---------------------------------------------------------------- snapshot
@@ -1182,7 +1914,7 @@ public class KbService {
      */
     private Snapshot acquire() {
         while (!this.stopped) {
-            Snapshot current = this.snapshot;
+            Snapshot current = st().snapshot;
             if (current == null) {
                 return null;
             }

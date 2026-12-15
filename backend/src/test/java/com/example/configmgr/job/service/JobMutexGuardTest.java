@@ -1,5 +1,8 @@
 package com.example.configmgr.job.service;
 
+import com.example.configmgr.ai.tenant.TenantContextExtension;
+import org.junit.jupiter.api.extension.ExtendWith;
+
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.repo.JobRepository;
 import com.example.configmgr.task.entity.Task;
@@ -31,6 +34,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * <p>覆盖：PENDING/RUNNING 被拒（且不落新作业行）、终态（COMPLETED/CANCELLED）放行、
  * 不同类型互不影响、不同任务互不影响、被拒文案为码级安全中文（不回显作业号/状态等内部细节）。
  */
+@ExtendWith(TenantContextExtension.class)
 @SpringBootTest
 @AutoConfigureMockMvc
 @TestPropertySource(properties = {

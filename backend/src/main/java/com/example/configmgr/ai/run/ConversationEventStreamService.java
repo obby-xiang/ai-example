@@ -201,6 +201,11 @@ public class ConversationEventStreamService {
     }
 
     private boolean sendPage(StreamSession session, ReplayPage page) {
+        if (page.status() == ReplayPage.ReplayStatus.VERSION_MISMATCH
+                || page.status() == ReplayPage.ReplayStatus.RUN_SWITCH) {
+            closeForReplayMismatch(session, page);
+            return false;
+        }
         if (page.status() != ReplayPage.ReplayStatus.OK) {
             log.warn("conversation stream replay interrupted conversationId={} status={} (stream closed)",
                     session.conversationId, page.status());
@@ -218,6 +223,26 @@ public class ConversationEventStreamService {
             }
         }
         return true;
+    }
+
+    private void closeForReplayMismatch(StreamSession session, ReplayPage page) {
+        ConversationEventStore.ConversationHead head = requireHead(session);
+        if (isExpectedRunTerminal(session, page, head)) {
+            log.info("conversation stream expected run terminal conversationId={} status={}",
+                    session.conversationId, page.status());
+        } else {
+            log.info("conversation stream resnapshot required conversationId={} status={}",
+                    session.conversationId, page.status());
+        }
+        closeSession(session, null);
+    }
+
+    private static boolean isExpectedRunTerminal(StreamSession session, ReplayPage page,
+                                                 ConversationEventStore.ConversationHead head) {
+        return StringUtils.isNotBlank(session.expectedRunId)
+                && StringUtils.isBlank(head.activeRunId())
+                && Objects.equals("IDLE", head.runStatus())
+                && session.cursor >= page.highSeq();
     }
 
     private boolean isCurrentRunTerminal(StreamSession session, ConversationDelta delta, ReplayPage page) {

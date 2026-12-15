@@ -19,6 +19,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * <p>证据面与真机一致：走官方的 {@link MethodToolCallbackProvider}（生产注册路径），
  * 再看 {@code role:tool} 消息里的 {@code message} 首字符 —— 它必须是正文，不是引号。
  */
+@org.junit.jupiter.api.extension.ExtendWith(com.example.configmgr.ai.tenant.TenantContextExtension.class)
 class KbToolResultPlainTextTest {
 
     private static ToolCallback callback(KbTools tools, String name) {

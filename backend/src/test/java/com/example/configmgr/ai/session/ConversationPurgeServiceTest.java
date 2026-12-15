@@ -16,14 +16,11 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
 import org.springframework.data.redis.core.HashOperations;
-import org.springframework.data.redis.connection.RedisConnection;
-import org.springframework.data.redis.connection.RedisConnectionFactory;
-import org.springframework.data.redis.connection.RedisKeyCommands;
-import org.springframework.data.redis.core.Cursor;
-import org.springframework.data.redis.core.ScanOptions;
+import org.springframework.data.redis.core.SetOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.data.redis.core.ZSetOperations;
+import org.springframework.data.redis.core.script.RedisScript;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -38,9 +35,11 @@ import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -84,6 +83,10 @@ class ConversationPurgeServiceTest {
         this.service = new ConversationPurgeService(this.redis, this.facts, this.guard, this.runs, this.recovery,
                 this.due, this.clock);
         when(this.redis.opsForZSet()).thenReturn(this.zsets);
+        @SuppressWarnings("unchecked")
+        HashOperations<String, Object, Object> hashes = mock(HashOperations.class);
+        when(this.redis.opsForHash()).thenReturn(hashes);
+        when(hashes.get(anyString(), any())).thenReturn(null);
         when(this.clock.now()).thenReturn(Instant.parse("2026-12-14T01:00:00Z"));
         when(this.clock.nowMillis()).thenReturn(Instant.parse("2026-12-14T01:00:00Z").toEpochMilli());
         when(this.guard.acquire(eq(CID), eq(EPOCH), eq(1L), any(Duration.class)))
@@ -93,13 +96,17 @@ class ConversationPurgeServiceTest {
         when(this.redis.delete(anyString())).thenReturn(true);
         when(this.redis.hasKey(anyString())).thenReturn(false);
         when(this.redis.delete(any(Collection.class))).thenReturn(3L);
-        stubEmptyScan(this.redis);
+        stubEmptyRunIndex(this.redis);
         when(this.zsets.score(SessionDueIndex.DUE_KEY, CID)).thenReturn(null);
         when(this.due.remove(CID)).thenReturn(true);
-        when(this.runs.activeRunIdsStrict(CID, 100)).thenReturn(Set.of(RUN));
-        when(this.runs.sessionRunIds(CID, 100)).thenReturn(Set.of(RUN));
-        when(this.runs.get(RUN)).thenReturn(run(RunSnapshot.RUNNING));
-        when(this.runs.runLeaseKey(RUN)).thenReturn("lease-key");
+        when(this.runs.readRunIndexPage(eq(CID), eq("close-active-runs"), isNull(), eq(100)))
+                .thenReturn(new RunStore.SessionRunPage(1L, true,
+                        List.of(new RunStore.IndexedRun(RUN, 1.0))));
+        when(this.runs.readRunIndexHeadPage(CID, 64))
+                .thenReturn(new RunStore.SessionRunPage(1L, true,
+                        List.of(new RunStore.IndexedRun(RUN, 1.0))));
+        when(this.runs.readRunIndexCount(CID)).thenReturn(0L);
+        when(this.runs.get(RUN)).thenReturn(run(RunSnapshot.RUNNING), run(RunSnapshot.EXPIRED));
         when(this.recovery.expire(CID, RUN)).thenReturn(RecoveryExecutionResult.of("EXPIRED", null, CID, RUN));
         when(this.facts.delete(CID, EPOCH)).thenReturn(PurgeResult.completed(10));
     }
@@ -121,7 +128,6 @@ class ConversationPurgeServiceTest {
         InOrder order = inOrder(this.recovery, this.guard, this.redis, this.runs, this.facts, this.due);
         order.verify(this.recovery).expire(CID, RUN);
         order.verify(this.guard).acquire(eq(CID), eq(EPOCH), eq(1L), any(Duration.class));
-        order.verify(this.redis).delete("lease-key");
         order.verify(this.redis).delete(ConversationFactStore.compactionLeaseKey(CID));
         order.verify(this.runs).deleteRun(RUN, 1L, 101L);
         order.verify(this.redis).delete(List.of(ClaimCoordinator.claimKey(CID),
@@ -174,6 +180,20 @@ class ConversationPurgeServiceTest {
     void expireUnavailableRetriesBeforeAnyDelete() {
         when(this.recovery.expire(CID, RUN))
                 .thenReturn(RecoveryExecutionResult.of("UNAVAILABLE", null, CID, RUN));
+
+        ConversationPurgeService.PurgeOutcome outcome = this.service.purge(CID, OWNER, EPOCH, EXPIRED_AT, false);
+
+        assertThat(outcome.status()).isEqualTo(ConversationPurgeService.PurgeOutcome.Status.RETRY);
+        assertThat(outcome.phase()).isEqualTo("ACTIVE_RUN");
+        verify(this.guard, never()).acquire(anyString(), eq(EPOCH), eq(1L), any(Duration.class));
+        verify(this.redis, never()).delete(anyString());
+        verify(this.due, never()).remove(CID);
+    }
+
+    @Test
+    void expireOutcomeWithoutPersistedTerminalRunRetriesBeforeAnyDelete() {
+        when(this.runs.get(RUN)).thenReturn(run(RunSnapshot.RUNNING));
+        when(this.recovery.expire(CID, RUN)).thenReturn(RecoveryExecutionResult.of("EXPIRED", null, CID, RUN));
 
         ConversationPurgeService.PurgeOutcome outcome = this.service.purge(CID, OWNER, EPOCH, EXPIRED_AT, false);
 
@@ -249,7 +269,7 @@ class ConversationPurgeServiceTest {
             return false;
         });
         when(factZsets.range(anyString(), anyLong(), anyLong())).thenReturn(Set.of());
-        stubEmptyScan(factsRedis);
+        stubEmptyRunIndex(factsRedis);
         ConversationFactStore realFacts = new ConversationFactStore(factsRedis, new AiProperties(),
                 Clock.fixed(Instant.parse("2026-12-14T01:00:00Z"), ZoneOffset.UTC));
         ConversationPurgeService scoped = new ConversationPurgeService(this.redis, realFacts, this.guard,
@@ -324,7 +344,7 @@ class ConversationPurgeServiceTest {
         when(factsRedis.countExistingKeys(any())).thenReturn(0L);
         when(factsRedis.delete(anyString())).thenReturn(false);
         when(factZsets.range(anyString(), anyLong(), anyLong())).thenReturn(Set.of());
-        stubEmptyScan(factsRedis);
+        stubEmptyRunIndex(factsRedis);
         ConversationFactStore realFacts = new ConversationFactStore(factsRedis, new AiProperties(),
                 Clock.fixed(Instant.parse("2026-12-14T01:00:00Z"), ZoneOffset.UTC));
         return new ConversationPurgeService(this.redis, realFacts, this.guard, this.runs, this.recovery,
@@ -335,6 +355,7 @@ class ConversationPurgeServiceTest {
     void guardOnlyResidualContentDeleteFailureDoesNotFinishOrRemoveDue() {
         FakeFactRedis factRedis = new FakeFactRedis();
         factRedis.putStringValue(ConversationFactStore.guardKey(CID), "PURGING:" + EPOCH + ":1");
+        factRedis.putStringValue(ConversationFactStore.runCountKey(CID), "0");
         factRedis.putHashValue(ConversationFactStore.pendingKey(CID), "card-1", "{}");
         factRedis.setFailDeleteContaining(":pending");
         ConversationFactStore realFacts = new ConversationFactStore(factRedis.redis, new AiProperties(),
@@ -370,6 +391,7 @@ class ConversationPurgeServiceTest {
     void purgedGuardWithResidualContentReDeletesBeforeDueRemoval() {
         FakeFactRedis factRedis = new FakeFactRedis();
         factRedis.putStringValue(ConversationFactStore.guardKey(CID), "PURGED:" + EPOCH + ":1");
+        factRedis.putStringValue(ConversationFactStore.runCountKey(CID), "0");
         factRedis.putHashValue(ConversationFactStore.pendingKey(CID), "card-1", "{}");
         factRedis.putHashValue(ConversationFactStore.summaryKey(CID), "view", "s");
         factRedis.putHashValue(ConversationFactStore.feedbackKey(CID), "m1", "{}");
@@ -398,6 +420,7 @@ class ConversationPurgeServiceTest {
     void purgedGuardResidualDeleteFailureRetriesWithoutDueRemoval() {
         FakeFactRedis factRedis = new FakeFactRedis();
         factRedis.putStringValue(ConversationFactStore.guardKey(CID), "PURGED:" + EPOCH + ":1");
+        factRedis.putStringValue(ConversationFactStore.runCountKey(CID), "0");
         factRedis.putHashValue(ConversationFactStore.pendingKey(CID), "card-1", "{}");
         factRedis.setFailDeleteContaining(":pending");
         ConversationFactStore realFacts = new ConversationFactStore(factRedis.redis, new AiProperties(),
@@ -457,22 +480,46 @@ class ConversationPurgeServiceTest {
 
     @Test
     void exactlyHundredRunsProceeds() {
-        Set<String> ids = new LinkedHashSet<>();
+        List<RunStore.IndexedRun> entries = new java.util.ArrayList<>();
         for (int index = 0; index < 100; index++) {
-            ids.add("run-" + index);
+            entries.add(new RunStore.IndexedRun("run-" + index, (double) index));
         }
-        when(this.runs.activeRunIdsStrict(CID, 100)).thenReturn(ids);
+        when(this.runs.readRunIndexPage(eq(CID), eq("close-active-runs"), isNull(), eq(100)))
+                .thenReturn(new RunStore.SessionRunPage(100L, true, entries));
+        when(this.runs.readRunIndexHeadPage(CID, 64))
+                .thenReturn(new RunStore.SessionRunPage(100L, true, entries.subList(0, 64)));
+        when(this.runs.get(anyString())).thenReturn(run(RunSnapshot.DONE));
+
+        ConversationPurgeService.PurgeOutcome outcome = this.service.purge(CID, OWNER, EPOCH, EXPIRED_AT, false);
+
+        assertThat(outcome.status()).isEqualTo(ConversationPurgeService.PurgeOutcome.Status.RETRY);
+        assertThat(outcome.phase()).isEqualTo("RUN_LIMIT");
+        verify(this.recovery, never()).expire(anyString(), anyString());
+        verify(this.runs, org.mockito.Mockito.times(60)).deleteRun(anyString(), eq(1L), eq(101L));
+    }
+
+    @Test
+    void sixtyRunsProceedToCompletionWithinOtherKeyBudget() {
+        List<RunStore.IndexedRun> entries = new java.util.ArrayList<>();
+        for (int index = 0; index < 60; index++) {
+            entries.add(new RunStore.IndexedRun("run-" + index, (double) index));
+        }
+        when(this.runs.readRunIndexPage(eq(CID), eq("close-active-runs"), isNull(), eq(100)))
+                .thenReturn(new RunStore.SessionRunPage(60L, true, entries));
+        when(this.runs.readRunIndexHeadPage(CID, 64))
+                .thenReturn(new RunStore.SessionRunPage(60L, true, entries));
         when(this.runs.get(anyString())).thenReturn(run(RunSnapshot.DONE));
 
         ConversationPurgeService.PurgeOutcome outcome = this.service.purge(CID, OWNER, EPOCH, EXPIRED_AT, false);
 
         assertThat(outcome.status()).isEqualTo(ConversationPurgeService.PurgeOutcome.Status.COMPLETED);
         verify(this.recovery, never()).expire(anyString(), anyString());
+        verify(this.runs, org.mockito.Mockito.times(60)).deleteRun(anyString(), eq(1L), eq(101L));
     }
 
     @Test
     void oneHundredOneRunsFailsClosed() {
-        when(this.runs.activeRunIdsStrict(CID, 100))
+        when(this.runs.readRunIndexPage(eq(CID), eq("close-active-runs"), isNull(), eq(100)))
                 .thenThrow(new com.example.configmgr.common.AiStateUnavailableException("too many runs"));
 
         ConversationPurgeService.PurgeOutcome outcome = this.service.purge(CID, OWNER, EPOCH, EXPIRED_AT, false);
@@ -537,9 +584,12 @@ class ConversationPurgeServiceTest {
     void runEnumerationIsBounded() {
         this.service.purge(CID, OWNER, EPOCH, EXPIRED_AT, false);
 
-        verify(this.runs).activeRunIdsStrict(CID, 100);
-        verify(this.runs, org.mockito.Mockito.times(2)).sessionRunIds(CID, 100);
-        verify(this.runs, never()).sessionRunIds(CID);
+        verify(this.runs).readRunIndexPage(CID, "close-active-runs", null, 100);
+        verify(this.runs).readRunIndexHeadPage(CID, 64);
+        verify(this.runs).readRunIndexCount(CID);
+        verify(this.runs, never()).sessionRunIds(anyString());
+        verify(this.runs, never()).activeRunIdsStrict(anyString(),
+                org.mockito.ArgumentMatchers.anyInt());
     }
 
     private static RunSnapshot run(String status) {
@@ -550,15 +600,8 @@ class ConversationPurgeServiceTest {
     }
 
     @SuppressWarnings("unchecked")
-    private static void stubEmptyScan(StringRedisTemplate template) {
-        RedisConnectionFactory connectionFactory = mock(RedisConnectionFactory.class);
-        RedisConnection connection = mock(RedisConnection.class);
-        RedisKeyCommands keyCommands = mock(RedisKeyCommands.class);
-        Cursor<byte[]> emptyScan = mock(Cursor.class);
-        when(emptyScan.hasNext()).thenReturn(false);
-        when(template.getConnectionFactory()).thenReturn(connectionFactory);
-        when(connectionFactory.getConnection()).thenReturn(connection);
-        when(connection.keyCommands()).thenReturn(keyCommands);
-        when(keyCommands.scan(any(ScanOptions.class))).thenReturn(emptyScan);
+    private static void stubEmptyRunIndex(StringRedisTemplate template) {
+        when(template.execute(any(RedisScript.class), anyList(), any(Object[].class)))
+                .thenReturn(List.of(0L, "0"));
     }
 }

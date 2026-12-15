@@ -375,6 +375,18 @@ public class RunContextRefresher {
 
     private List<ExportJobInput.Item> mergedDraftItems(String runId, Task task, List<String> defCodes,
                                                        JsonNode conditions) {
+        Map<String, Map<String, Object>> conditionsByCode = initialDraftConditions(runId, task);
+        if (!conditions.isObject() || conditions.isEmpty()) {
+            for (String defCode : defCodes) {
+                conditionsByCode.put(defCode, Map.of());
+            }
+        } else {
+            applyStructuredConditions(defCodes, conditions, conditionsByCode);
+        }
+        return toDraftItems(defCodes, conditionsByCode);
+    }
+
+    private Map<String, Map<String, Object>> initialDraftConditions(String runId, Task task) {
         Map<String, Map<String, Object>> conditionsByCode = new LinkedHashMap<>();
         for (TaskItem item : ObjectUtils.getIfNull(task.getItems(), List.<TaskItem>of())) {
             if (item != null && StringUtils.isNotBlank(item.getDefCode())) {
@@ -389,33 +401,36 @@ public class RunContextRefresher {
                 }
             }
         }
-        if (!conditions.isObject() || conditions.isEmpty()) {
-            for (String defCode : defCodes) {
-                conditionsByCode.put(defCode, Map.of());
-            }
-        } else {
-            if (this.exportFilterConditionValidator == null) {
-                throw new IllegalStateException("Export filter validation is unavailable");
-            }
-            Set<String> named = namedDefCodes(conditions);
-            Map<String, Map<String, Object>> built = new LinkedHashMap<>();
-            for (ExportJobInput.Item item : this.exportFilterConditionValidator.buildDraftItems(defCodes, conditions)) {
-                if (item != null) {
-                    built.put(item.defCode(), item.conditions());
-                }
-            }
-            for (String defCode : defCodes) {
-                Map<String, Object> existing = conditionsByCode.getOrDefault(defCode, Map.of());
-                Map<String, Object> target = built.getOrDefault(defCode, Map.of());
-                if (named.contains(defCode)) {
-                    conditionsByCode.put(defCode, target);
-                } else {
-                    Map<String, Object> merged = new LinkedHashMap<>(existing);
-                    merged.putAll(target);
-                    conditionsByCode.put(defCode, merged);
-                }
+        return conditionsByCode;
+    }
+
+    private void applyStructuredConditions(List<String> defCodes, JsonNode conditions,
+                                           Map<String, Map<String, Object>> conditionsByCode) {
+        if (this.exportFilterConditionValidator == null) {
+            throw new IllegalStateException("Export filter validation is unavailable");
+        }
+        Set<String> named = namedDefCodes(conditions);
+        Map<String, Map<String, Object>> built = new LinkedHashMap<>();
+        for (ExportJobInput.Item item : this.exportFilterConditionValidator.buildDraftItems(defCodes, conditions)) {
+            if (item != null) {
+                built.put(item.defCode(), item.conditions());
             }
         }
+        for (String defCode : defCodes) {
+            Map<String, Object> existing = conditionsByCode.getOrDefault(defCode, Map.of());
+            Map<String, Object> target = built.getOrDefault(defCode, Map.of());
+            if (named.contains(defCode)) {
+                conditionsByCode.put(defCode, target);
+            } else {
+                Map<String, Object> merged = new LinkedHashMap<>(existing);
+                merged.putAll(target);
+                conditionsByCode.put(defCode, merged);
+            }
+        }
+    }
+
+    private static List<ExportJobInput.Item> toDraftItems(List<String> defCodes,
+                                                          Map<String, Map<String, Object>> conditionsByCode) {
         List<ExportJobInput.Item> items = new ArrayList<>(CollectionUtils.size(defCodes));
         for (String defCode : defCodes) {
             items.add(new ExportJobInput.Item(defCode, conditionsByCode.getOrDefault(defCode, Map.of())));

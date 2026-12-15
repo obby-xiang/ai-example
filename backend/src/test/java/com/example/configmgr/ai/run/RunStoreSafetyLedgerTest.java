@@ -92,7 +92,7 @@ class RunStoreSafetyLedgerTest {
             assertThat(AiJsonUtils.OBJECT_MAPPER.readTree(serverList.getFirst()).path("ruleId").asText())
                     .isEqualTo("rule-a");
             assertThat(serverTtlMs.get()).as("列表写入与 TTL 在同一次脚本里成立")
-                    .isEqualTo(properties.getEffectiveSessionTtl().toMillis());
+                    .isEqualTo(properties.getEffectiveSessionContentTtl().toMillis());
             store.appendSafetyEvent(SESSION, Map.of("ruleId", "rule-b"));
         } finally {
             logger.detachAppender(appender);
@@ -104,7 +104,7 @@ class RunStoreSafetyLedgerTest {
         assertThat(String.valueOf(firstArgs.get()[0])).contains("\"ruleId\":\"rule-a\"");
         assertThat(String.valueOf(firstArgs.get()[1])).isEqualTo("20");
         assertThat(Long.parseLong(String.valueOf(firstArgs.get()[2])))
-                .isEqualTo(properties.getEffectiveSessionTtl().toMillis());
+                .isEqualTo(properties.getEffectiveSessionContentTtl().toMillis());
         assertThat(serverList).as("执行前失败不改变服务端状态").hasSize(1);
         assertThat(appender.list).anySatisfy(logged -> {
             assertThat(logged.getLevel()).isEqualTo(Level.WARN);

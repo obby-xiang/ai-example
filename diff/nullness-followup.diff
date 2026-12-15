@@ -1,0 +1,105 @@
+diff --git a/backend/src/main/java/com/example/configmgr/ai/config/AiConnectionProbe.java b/backend/src/main/java/com/example/configmgr/ai/config/AiConnectionProbe.java
+index 7a183e80..954d1111 100644
+--- a/backend/src/main/java/com/example/configmgr/ai/config/AiConnectionProbe.java
++++ b/backend/src/main/java/com/example/configmgr/ai/config/AiConnectionProbe.java
+@@ -4,10 +4,10 @@ import com.example.configmgr.common.ErrorCodes;
+ import com.fasterxml.jackson.annotation.JsonFormat;
+ import com.fasterxml.jackson.annotation.JsonProperty;
+ import com.fasterxml.jackson.databind.JsonNode;
+-import lombok.NonNull;
+ import lombok.extern.slf4j.Slf4j;
+ import org.apache.commons.lang3.ArrayUtils;
+ import org.apache.commons.lang3.StringUtils;
++import org.springframework.lang.NonNull;
+ import org.springframework.stereotype.Component;
+ 
+ import java.net.URI;
+@@ -287,7 +287,7 @@ public class AiConnectionProbe {
+                               @JsonProperty("models") @NonNull List<String> models) {
+ 
+         public ProbeResult {
+-            models = models == null ? List.of() : List.copyOf(models);
++            models = List.copyOf(Objects.requireNonNull(models, "models must not be null"));
+         }
+     }
+ }
+diff --git a/backend/src/main/java/com/example/configmgr/ai/config/AiModelCatalog.java b/backend/src/main/java/com/example/configmgr/ai/config/AiModelCatalog.java
+index 20289203..753e5c80 100644
+--- a/backend/src/main/java/com/example/configmgr/ai/config/AiModelCatalog.java
++++ b/backend/src/main/java/com/example/configmgr/ai/config/AiModelCatalog.java
+@@ -4,16 +4,17 @@ import com.example.configmgr.ai.config.db.AiProvider;
+ import com.example.configmgr.ai.observe.LogSampling;
+ import com.fasterxml.jackson.annotation.JsonProperty;
+ import com.example.configmgr.ai.config.AiJsonUtils;
+-import lombok.NonNull;
+ import lombok.RequiredArgsConstructor;
+ import lombok.extern.slf4j.Slf4j;
+ import org.springframework.data.redis.core.StringRedisTemplate;
++import org.springframework.lang.NonNull;
+ import org.springframework.stereotype.Service;
+ import org.springframework.util.StringUtils;
+ 
+ import java.time.Duration;
+ import java.util.ArrayList;
+ import java.util.List;
++import java.util.Objects;
+ import java.util.Optional;
+ 
+ /**
+@@ -136,7 +137,7 @@ public class AiModelCatalog {
+                                 @JsonProperty("message") String message) {
+ 
+         public CatalogResult {
+-            models = models == null ? List.of() : List.copyOf(models);
++            models = List.copyOf(Objects.requireNonNull(models, "models must not be null"));
+         }
+     }
+ 
+diff --git a/backend/src/main/java/com/example/configmgr/common/ConflictException.java b/backend/src/main/java/com/example/configmgr/common/ConflictException.java
+index 81f56317..8a6a05bb 100644
+--- a/backend/src/main/java/com/example/configmgr/common/ConflictException.java
++++ b/backend/src/main/java/com/example/configmgr/common/ConflictException.java
+@@ -1,6 +1,8 @@
+ package com.example.configmgr.common;
+ 
+-import lombok.NonNull;
++import org.springframework.lang.NonNull;
++
++import java.util.Objects;
+ 
+ /**
+  * 业务冲突（HTTP 409）。带一个机器可读的 {@code code}（如 {@code JOB_ALREADY_FINAL}），
+@@ -12,7 +14,8 @@ public class ConflictException extends RuntimeException {
+ 
+     public ConflictException(@NonNull String code, @NonNull String message) {
+         super(message);
+-        this.code = code;
++        this.code = Objects.requireNonNull(code, "code must not be null");
++        Objects.requireNonNull(message, "message must not be null");
+     }
+ 
+     public String getCode() {
+diff --git a/backend/src/main/java/com/example/configmgr/common/ResourceNotFoundException.java b/backend/src/main/java/com/example/configmgr/common/ResourceNotFoundException.java
+index 422cf111..fa8a1155 100644
+--- a/backend/src/main/java/com/example/configmgr/common/ResourceNotFoundException.java
++++ b/backend/src/main/java/com/example/configmgr/common/ResourceNotFoundException.java
+@@ -1,6 +1,8 @@
+ package com.example.configmgr.common;
+ 
+-import lombok.NonNull;
++import org.springframework.lang.NonNull;
++
++import java.util.Objects;
+ 
+ /**
+  * 业务对象不存在（HTTP 404）。默认携带机器可读码 {@value #DEFAULT_CODE}；
+@@ -21,7 +23,8 @@ public class ResourceNotFoundException extends RuntimeException {
+ 
+     public ResourceNotFoundException(@NonNull String code, @NonNull String message) {
+         super(message);
+-        this.code = code;
++        this.code = Objects.requireNonNull(code, "code must not be null");
++        Objects.requireNonNull(message, "message must not be null");
+     }
+ 
+     public static ResourceNotFoundException of(String entity, Object id) {

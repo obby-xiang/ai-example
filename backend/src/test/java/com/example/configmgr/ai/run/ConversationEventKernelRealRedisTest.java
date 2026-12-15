@@ -11,6 +11,7 @@ import com.example.configmgr.ai.fact.PendingCardFact;
 import com.example.configmgr.ai.fact.PendingStatus;
 import com.example.configmgr.ai.fact.TurnFact;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
+import com.example.configmgr.ai.tenant.TenantKeyScope;
 import com.example.configmgr.common.AiStateUnavailableException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assumptions;
@@ -309,10 +310,11 @@ class ConversationEventKernelRealRedisTest {
                 Map.of())), List.of(), false);
         String terminalEventId = "terminal-switch-" + this.runId;
         TerminalCommitCommand terminalCommand = new TerminalCommitCommand(this.cid, this.runId,
-                RUN_EPOCH, CLAIM_FENCE, "DONE", terminalEventId, 1L, factEpoch, factVersion,
-                pre.eventSeq(), finalTurn, List.of(), terminalBase, Map.of("outcome", "DONE"));
+                RUN_EPOCH, CLAIM_FENCE, "claim-owner", "owner-" + this.runId, "DONE", terminalEventId,
+                1L, factEpoch, factVersion, pre.eventSeq(), finalTurn, List.of(), terminalBase,
+                Map.of("outcome", "DONE"));
         this.terminalCommit.beginFinalizing(this.cid, this.runId, RUN_EPOCH, CLAIM_FENCE,
-                terminalEventId, "DONE", 1L);
+                "claim-owner", "owner-" + this.runId, terminalEventId, "DONE", 1L);
         this.terminalCommit.commit(terminalCommand);
 
         String run2 = RunIds.newRunId(this.cid);
@@ -396,12 +398,13 @@ class ConversationEventKernelRealRedisTest {
                 List.of(new ConversationViewSnapshot.ViewPendingCard("card-1", "select", this.runId, this.turnId,
                         1, 1, "APPROVED", "APPROVED", "call-1", NOW.toEpochMilli())), false);
         TerminalCommitCommand command = new TerminalCommitCommand(this.cid, this.runId, RUN_EPOCH, CLAIM_FENCE,
-                "DONE", "terminal-evt-1", 1L, factEpoch, factVersion, 1L, finalTurn,
+                "claim-owner", "owner-" + this.runId, "DONE", "terminal-evt-1", 1L, factEpoch, factVersion,
+                1L, finalTurn,
                 List.of(new TerminalCommitCommand.CardSettlement("card-1", 1, "APPROVED", "APPROVED")),
                 terminalSnapshot, Map.of("outcome", "DONE"));
 
         long attemptTtl = this.terminalCommit.beginFinalizing(this.cid, this.runId, RUN_EPOCH, CLAIM_FENCE,
-                "terminal-evt-1", "DONE", 1L);
+                "claim-owner", "owner-" + this.runId, "terminal-evt-1", "DONE", 1L);
         assertThat(attemptTtl).isPositive();
         assertThat(this.redis.opsForHash().get(ConversationFactStore.metaKey(this.cid), "terminalAttempt"))
                 .isEqualTo(this.runId);
@@ -413,12 +416,14 @@ class ConversationEventKernelRealRedisTest {
                 .isInstanceOf(ConversationFinalizingException.class);
 
         TerminalCommitCommand staleFact = new TerminalCommitCommand(this.cid, this.runId, RUN_EPOCH, CLAIM_FENCE,
-                "DONE", "terminal-evt-1", 1L, factEpoch + 99, factVersion, 1L, finalTurn,
+                "claim-owner", "owner-" + this.runId, "DONE", "terminal-evt-1", 1L, factEpoch + 99,
+                factVersion, 1L, finalTurn,
                 List.of(new TerminalCommitCommand.CardSettlement("card-1", 1, "APPROVED", "APPROVED")),
                 terminalSnapshot, Map.of("outcome", "DONE"));
         assertThatThrownBy(() -> this.terminalCommit.commit(staleFact)).isInstanceOf(FactAccessException.class);
         TerminalCommitCommand staleVersion = new TerminalCommitCommand(this.cid, this.runId, RUN_EPOCH, CLAIM_FENCE,
-                "DONE", "terminal-evt-1", 1L, factEpoch, factVersion + 99, 1L, finalTurn,
+                "claim-owner", "owner-" + this.runId, "DONE", "terminal-evt-1", 1L, factEpoch,
+                factVersion + 99, 1L, finalTurn,
                 List.of(new TerminalCommitCommand.CardSettlement("card-1", 1, "APPROVED", "APPROVED")),
                 terminalSnapshot, Map.of("outcome", "DONE"));
         assertThatThrownBy(() -> this.terminalCommit.commit(staleVersion)).isInstanceOf(FactAccessException.class);
@@ -430,7 +435,8 @@ class ConversationEventKernelRealRedisTest {
                 List.of(new MessageFact("m-assistant", 0L, "assistant", "FINAL",
                         List.of(new PartFact("call-x", 1, "tool_call", "list\u0000{}")))));
         TerminalCommitCommand badTurn = new TerminalCommitCommand(this.cid, this.runId, RUN_EPOCH, CLAIM_FENCE,
-                "DONE", "terminal-evt-1", 1L, factEpoch, factVersion, 1L, badPairing,
+                "claim-owner", "owner-" + this.runId, "DONE", "terminal-evt-1", 1L, factEpoch, factVersion,
+                1L, badPairing,
                 List.of(new TerminalCommitCommand.CardSettlement("card-1", 1, "APPROVED", "APPROVED")),
                 terminalSnapshot, Map.of("outcome", "DONE"));
         assertThatThrownBy(() -> this.terminalCommit.commit(badTurn)).isInstanceOf(FactAccessException.class);
@@ -459,6 +465,21 @@ class ConversationEventKernelRealRedisTest {
                 this.redis.opsForValue().get(RedisConversationEventStore.runKey(this.cid, this.runId)),
                 RunSnapshot.class);
         assertThat(persistedRun.getStatus()).isEqualTo(RunSnapshot.DONE);
+        assertThat(this.redis.opsForValue().get(ConversationFactStore.runCountKey(this.cid)))
+                .as("TerminalCommit 首次不改变 run-count").isEqualTo("1");
+        assertThat(this.redis.opsForZSet().zCard(ConversationFactStore.runsKey(this.cid))).isEqualTo(1L);
+        Double terminalScore = this.redis.opsForZSet().score(ConversationFactStore.runsKey(this.cid), this.runId);
+        assertThat(terminalScore).isNotNull();
+        long countTtl = this.redis.getExpire(ConversationFactStore.runCountKey(this.cid), TimeUnit.MILLISECONDS);
+        long runsTtl = this.redis.getExpire(ConversationFactStore.runsKey(this.cid), TimeUnit.MILLISECONDS);
+        long runTtl = this.redis.getExpire(RedisConversationEventStore.runKey(this.cid, this.runId),
+                TimeUnit.MILLISECONDS);
+        long receiptTtl = this.redis.getExpire(RedisConversationEventStore.terminalReceiptKey(this.cid, this.runId),
+                TimeUnit.MILLISECONDS);
+        assertThat(countTtl).isPositive().isGreaterThanOrEqualTo(runTtl - 2_000L)
+                .isGreaterThanOrEqualTo(receiptTtl - 2_000L);
+        assertThat(runsTtl).isPositive().isGreaterThanOrEqualTo(runTtl - 2_000L)
+                .isGreaterThanOrEqualTo(receiptTtl - 2_000L);
         assertThat(this.redis.opsForHash().get(ConversationFactStore.pendingKey(this.cid), "card-1"))
                 .asString().contains("APPROVED");
         assertThat(this.redis.opsForHash().get(ConversationFactStore.pendingKey(this.cid), "card-other"))
@@ -481,22 +502,28 @@ class ConversationEventKernelRealRedisTest {
         assertThat(duplicate.duplicate()).isTrue();
         assertThat(duplicate.eventSeq()).isEqualTo(2L);
         assertThat(metaEventSeq()).isEqualTo("2");
+        assertThat(this.redis.opsForValue().get(ConversationFactStore.runCountKey(this.cid)))
+                .as("TerminalCommit 精确重放不改变 run-count").isEqualTo("1");
+        assertThat(this.redis.opsForZSet().zCard(ConversationFactStore.runsKey(this.cid))).isEqualTo(1L);
+        assertThat(this.redis.opsForZSet().score(ConversationFactStore.runsKey(this.cid), this.runId))
+                .isEqualTo(terminalScore);
         TerminalCommitCommand differentOutcome = new TerminalCommitCommand(this.cid, this.runId, RUN_EPOCH,
-                CLAIM_FENCE, "FAILED", "terminal-evt-1", 1L, factEpoch, factVersion, 1L, finalTurn,
-                List.of(), terminalSnapshot, Map.of("outcome", "FAILED"));
+                CLAIM_FENCE, "claim-owner", "owner-" + this.runId, "FAILED", "terminal-evt-1", 1L,
+                factEpoch, factVersion, 1L, finalTurn, List.of(), terminalSnapshot, Map.of("outcome", "FAILED"));
         assertThatThrownBy(() -> this.terminalCommit.commit(differentOutcome))
                 .isInstanceOf(FactAccessException.class);
         TurnFact changedTurn = new TurnFact(finalTurnId, 0L, factEpoch, "req-final", NOW, "FINAL",
                 List.of(new MessageFact("m-assistant", 0L, "assistant", "FINAL",
                         List.of(new PartFact("p-assistant", 1, "text", "changed")))));
         assertThatThrownBy(() -> this.terminalCommit.commit(new TerminalCommitCommand(this.cid, this.runId,
-                RUN_EPOCH, CLAIM_FENCE, "DONE", "terminal-evt-1", 1L, factEpoch, factVersion, 1L,
-                changedTurn, List.of(new TerminalCommitCommand.CardSettlement("card-1", 1, "APPROVED", "APPROVED")),
+                RUN_EPOCH, CLAIM_FENCE, "claim-owner", "owner-" + this.runId, "DONE", "terminal-evt-1",
+                1L, factEpoch, factVersion, 1L, changedTurn,
+                List.of(new TerminalCommitCommand.CardSettlement("card-1", 1, "APPROVED", "APPROVED")),
                 terminalSnapshot, Map.of("outcome", "DONE")))).isInstanceOf(FactAccessException.class);
         assertThatThrownBy(() -> this.terminalCommit.commit(new TerminalCommitCommand(this.cid, this.runId,
-                RUN_EPOCH, CLAIM_FENCE, "DONE", "terminal-evt-1", 1L, factEpoch, factVersion, 1L,
-                finalTurn, List.of(), terminalSnapshot, Map.of("outcome", "DONE"))))
-                .isInstanceOf(FactAccessException.class);
+                RUN_EPOCH, CLAIM_FENCE, "claim-owner", "owner-" + this.runId, "DONE", "terminal-evt-1",
+                1L, factEpoch, factVersion, 1L, finalTurn, List.of(), terminalSnapshot,
+                Map.of("outcome", "DONE")))).isInstanceOf(FactAccessException.class);
         ConversationViewSnapshot changedSnapshot = new ConversationViewSnapshot(this.cid, 1L, 1L,
                 null, "IDLE", List.of(
                 new ConversationViewSnapshot.ViewMessage("m-user", "USER", "CLOSED",
@@ -508,12 +535,14 @@ class ConversationEventKernelRealRedisTest {
                 List.of(new ConversationViewSnapshot.ViewPendingCard("card-1", "select", this.runId, this.turnId,
                         1, 1, "APPROVED", "APPROVED", "call-1", NOW.toEpochMilli())), false);
         assertThatThrownBy(() -> this.terminalCommit.commit(new TerminalCommitCommand(this.cid, this.runId,
-                RUN_EPOCH, CLAIM_FENCE, "DONE", "terminal-evt-1", 1L, factEpoch, factVersion, 1L,
-                finalTurn, List.of(new TerminalCommitCommand.CardSettlement("card-1", 1, "APPROVED", "APPROVED")),
+                RUN_EPOCH, CLAIM_FENCE, "claim-owner", "owner-" + this.runId, "DONE", "terminal-evt-1",
+                1L, factEpoch, factVersion, 1L, finalTurn,
+                List.of(new TerminalCommitCommand.CardSettlement("card-1", 1, "APPROVED", "APPROVED")),
                 changedSnapshot, Map.of("outcome", "DONE")))).isInstanceOf(FactAccessException.class);
         assertThatThrownBy(() -> this.terminalCommit.commit(new TerminalCommitCommand(this.cid, this.runId,
-                RUN_EPOCH, CLAIM_FENCE, "DONE", "terminal-evt-1", 1L, factEpoch, factVersion, 1L,
-                finalTurn, List.of(new TerminalCommitCommand.CardSettlement("card-1", 1, "APPROVED", "APPROVED")),
+                RUN_EPOCH, CLAIM_FENCE, "claim-owner", "owner-" + this.runId, "DONE", "terminal-evt-1",
+                1L, factEpoch, factVersion, 1L, finalTurn,
+                List.of(new TerminalCommitCommand.CardSettlement("card-1", 1, "APPROVED", "APPROVED")),
                 terminalSnapshot, Map.of("outcome", "DONE", "changed", "1"))))
                 .isInstanceOf(FactAccessException.class);
     }
@@ -648,6 +677,10 @@ class ConversationEventKernelRealRedisTest {
                 String.valueOf(runEpoch), Duration.ofHours(1));
         this.redis.opsForValue().set(ClaimCoordinator.claimKey(conversationId),
                 claimFence + "|claim-owner", Duration.ofSeconds(60));
+        this.redis.opsForZSet().add(ConversationFactStore.runsKey(conversationId), runId, 1.0);
+        Long zcard = this.redis.opsForZSet().zCard(ConversationFactStore.runsKey(conversationId));
+        this.redis.opsForValue().set(ConversationFactStore.runCountKey(conversationId),
+                String.valueOf(zcard == null ? 0L : zcard));
         trackRun(conversationId, runId);
     }
 
@@ -665,6 +698,9 @@ class ConversationEventKernelRealRedisTest {
                 RedisConversationEventStore.eventsKey(conversationId),
                 RedisConversationEventStore.snapshotKey(conversationId),
                 RedisConversationEventStore.eventTrimKey(conversationId),
+                ConversationFactStore.runsKey(conversationId),
+                ConversationFactStore.runCountKey(conversationId),
+                ConversationFactStore.purgeScanCursorKey(conversationId),
                 base + ":claim:fence"));
         this.cleanupKeys.add(ConversationFactStore.turnKey(conversationId, this.turnId));
     }

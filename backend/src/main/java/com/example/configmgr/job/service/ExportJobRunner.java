@@ -26,11 +26,14 @@ import com.example.configmgr.task.service.TaskService;
 import com.example.configmgr.task.service.TaskSseService;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.example.configmgr.ai.config.AiJsonUtils;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.interceptor.TransactionAspectSupport;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -70,6 +73,13 @@ public class ExportJobRunner {
     private final JobHeartbeatRegistry heartbeatRegistry;
     private final ExportJobInputStore inputStore;
 
+    public static final int MAX_EXPORT_ROWS = 50_000;
+
+    private static final int EXPORT_READ_BATCH_SIZE = 500;
+
+    @PersistenceContext
+    private EntityManager entityManager;
+
     /**
      * 作业级 issue 的 {@code def_code} 哨兵值（{@code validation_issues.def_code} 为 NOT NULL，
      * 作业级失败没有配置项归属；空串不可读、{@code null} 违反列约束，故用 {@code "-"}）。
@@ -80,7 +90,7 @@ public class ExportJobRunner {
      */
     private static final String JOB_LEVEL_DEF_CODE = "-";
 
-    @Transactional
+    @Transactional(isolation = Isolation.REPEATABLE_READ)
     public void run(Job job) {
         try {
             runExport(job);
@@ -246,14 +256,18 @@ public class ExportJobRunner {
         heartbeatRegistry.hold(job.getId());
         try {
             this.inputStore.renew(RequestContextUtils.getTenantId(), RequestContextUtils.getUserId(), job.getId());
-            List<ConfigDataRow> allRows = dataRowRepository.findByDefCodeOrderByRowKey(defCode);
-            item.defTotal = CollectionUtils.size(allRows);
+            long defTotal = dataRowRepository.countByDefCode(defCode);
+            if (defTotal > MAX_EXPORT_ROWS) {
+                throw new IllegalStateException("Export row scan exceeded limit " + MAX_EXPORT_ROWS
+                        + " (defCode=" + defCode + ", rows=" + defTotal + ")");
+            }
+            item.defTotal = Math.toIntExact(defTotal);
             state.discoveredRows += item.defTotal;
             state.totalRows = JobProgressTotals.denominator(estimatedRows, state.discoveredRows,
                     itemCount - state.startedItems);
             progressService.updateItem(itemId, 0, item.defTotal);
             progressService.snapshot(job.getId(), state.processedRows, state.totalRows);
-            filtered = filterRows(job, def, cond, allRows, itemId, state, item, filtered);
+            filtered = filterRows(job, def, defCode, cond, itemId, state, item, filtered);
             if (state.cancelled) {
                 return filtered;
             }
@@ -271,26 +285,51 @@ public class ExportJobRunner {
         }
     }
 
-    private List<Map<String, Object>> filterRows(Job job, ConfigDefinition def, QueryCondition cond,
-                                                 List<ConfigDataRow> allRows, Long itemId, RunState state,
-                                                 ItemState item, List<Map<String, Object>> filtered) throws Exception {
+    private List<Map<String, Object>> filterRows(Job job, ConfigDefinition def, String defCode, QueryCondition cond,
+                                                 Long itemId, RunState state, ItemState item,
+                                                 List<Map<String, Object>> filtered) throws Exception {
         Map<String, ConfigField.FieldType> fieldTypes = cond == null ? Map.of() : ConditionEvaluator.fieldTypes(def);
         if (cond != null) {
             ConditionEvaluator.validate(cond, fieldTypes);
         }
-        for (ConfigDataRow r : allRows) {
-            item.rowsSeen++;
-            Map<String, Object> data = AiJsonUtils.OBJECT_MAPPER.readValue(r.getDataJson(), new TypeReference<>() {
-            });
-            if (!ConditionEvaluator.matches(data, cond, fieldTypes)) {
-                continue;
+        int offset = 0;
+        int scanned = 0;
+        while (true) {
+            int fetchSize = Math.min(EXPORT_READ_BATCH_SIZE, MAX_EXPORT_ROWS - scanned + 1);
+            List<ConfigDataRow> batch = entityManager.createQuery(
+                            "SELECT r FROM ConfigDataRow r WHERE r.defCode = :defCode ORDER BY r.rowKey",
+                            ConfigDataRow.class)
+                    .setParameter("defCode", defCode)
+                    .setFirstResult(offset)
+                    .setMaxResults(fetchSize)
+                    .getResultList();
+            if (CollectionUtils.isEmpty(batch)) {
+                break;
             }
-            filtered.add(data);
-            if (CollectionUtils.size(filtered) % appProperties.getJob().getBatchSize() == 0) {
-                processFilterBatch(job, def, itemId, state, item);
-                if (state.cancelled) {
-                    break;
+            if (scanned + batch.size() > MAX_EXPORT_ROWS) {
+                throw new IllegalStateException("Export row scan exceeded limit " + MAX_EXPORT_ROWS
+                        + " (defCode=" + defCode + ")");
+            }
+            for (ConfigDataRow r : batch) {
+                scanned++;
+                item.rowsSeen++;
+                Map<String, Object> data = AiJsonUtils.OBJECT_MAPPER.readValue(r.getDataJson(),
+                        new TypeReference<>() {
+                        });
+                if (!ConditionEvaluator.matches(data, cond, fieldTypes)) {
+                    continue;
                 }
+                filtered.add(data);
+                if (CollectionUtils.size(filtered) % appProperties.getJob().getBatchSize() == 0) {
+                    processFilterBatch(job, def, itemId, state, item);
+                    if (state.cancelled) {
+                        return filtered;
+                    }
+                }
+            }
+            offset += batch.size();
+            if (batch.size() < fetchSize) {
+                break;
             }
         }
         return filtered;

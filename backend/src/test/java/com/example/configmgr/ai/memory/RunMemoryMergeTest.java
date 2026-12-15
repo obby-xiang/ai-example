@@ -273,21 +273,19 @@ class RunMemoryMergeTest {
 	}
 
 	/**
-	 * <b>无归属旧消息不得被替换写整段删掉</b>（迁移期/旧版本写下的消息没有 runId）。
+	 * <b>窗口里的无归属消息不收养、不合并</b>（当前协议每个写者都先盖章；无 runId 的非摘要消息直接跳过）。
 	 *
-	 * <p>替换写只会带来<b>本轮</b>的历史：窗口里那些不在本轮历史里的无归属消息若被当成"已经在历史里"
-	 * 丢掉，就会整段丢失旧会话内容。它们必须原样留在窗口（且不得被盖成本轮的 runId）。
+	 * <p>替换写只落本轮块：窗口里的无归属消息既不保留，也不得被并入或盖成本轮归属。
 	 */
 	@Test
-	void legacyMessagesOutsideTheIncomingHistorySurviveAReplaceWrite() {
-		List<Message> legacyWindow = List.of(user("旧会话问题"), assistant("旧会话回答"));
+	void unownedWindowMessagesAreIgnoredAndNeverAdopted() {
+		List<Message> unownedWindow = List.of(user("旧会话问题"), assistant("旧会话回答"));
 
-		List<Message> after = RunMemoryMerge.merge(legacyWindow, history("B问", "B答"), B, true, WINDOW);
+		List<Message> after = RunMemoryMerge.merge(unownedWindow, history("B问", "B答"), B, true, WINDOW);
 
-		assertThat(texts(after)).as("无归属旧消息必须保留，且排在最前").containsExactly("旧会话问题", "旧会话回答", "B问", "B答");
-		assertThat(RunMemoryMerge.runIdOf(after.get(0))).as("保留的旧消息不得被误归本轮").isNull();
-		assertThat(RunMemoryMerge.runIdOf(after.get(1))).isNull();
-		assertThat(RunMemoryMerge.runIdOf(after.get(2))).isEqualTo(B.runId());
+		assertThat(texts(after)).as("无归属窗口消息被跳过，只保留本轮块").containsExactly("B问", "B答");
+		assertThat(after).as("结果全部归属本轮，不得保留无归属消息")
+			.allSatisfy(message -> assertThat(RunMemoryMerge.runIdOf(message)).isEqualTo(B.runId()));
 	}
 
 	/** 本轮历史里已经带着同一批旧消息 ⇒ 保留的那份不能与它重复（按类型+正文+toolCallId 去重）。 */

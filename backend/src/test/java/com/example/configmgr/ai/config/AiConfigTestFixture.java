@@ -30,6 +30,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
@@ -64,6 +65,19 @@ final class AiConfigTestFixture {
 	final List<AiProviderModel> models = new CopyOnWriteArrayList<>();
 
 	final Map<String, String> settings = new ConcurrentHashMap<>();
+
+	final Map<Long, Map<String, String>> settingsByTenant = new ConcurrentHashMap<>();
+
+	private Map<String, String> settingsFor(long tenantId) {
+		if (tenantId == 1L) {
+			return this.settings;
+		}
+		return this.settingsByTenant.computeIfAbsent(tenantId, ignored -> new ConcurrentHashMap<>());
+	}
+
+	private static long tenantOf(Long tenantId) {
+		return tenantId == null ? 1L : tenantId;
+	}
 
 	final OpenAiConnectionProperties connectionProperties = new OpenAiConnectionProperties();
 
@@ -100,54 +114,87 @@ final class AiConfigTestFixture {
 		this.properties.getConfig().setReloadInterval(Duration.ZERO);
 		this.settings.put(AiSetting.CONFIG_VERSION, "1");
 
-		when(this.providerRepository.findAllByOrderBySortOrderAscIdAsc()).thenAnswer(invocation -> {
+		when(this.providerRepository.findAllByTenantIdOrderBySortOrderAscIdAsc(anyLong())).thenAnswer(invocation -> {
 			if (this.pendingProviderLoadFailures.get() > 0) {
 				this.pendingProviderLoadFailures.decrementAndGet();
 				throw new IllegalStateException("DB 不可用（测试注入的读库失败）");
 			}
-			return copyProviders(sortedProviders(this.providers, false));
+			long tenantId = invocation.getArgument(0);
+			return copyProviders(sortedProviders(this.providers.stream()
+				.filter(provider -> tenantOf(provider.getTenantId()) == tenantId)
+				.toList(), false));
 		});
-		when(this.providerRepository.count()).thenAnswer(invocation -> (long) this.providers.size());
-		when(this.providerRepository.findById(any())).thenAnswer(invocation -> this.providers.stream()
-			.filter(provider -> provider.getId().equals(invocation.getArgument(0)))
-			.findFirst()
-			.map(AiConfigTestFixture::copyProvider));
-		when(this.providerRepository.findByCode(anyString())).thenAnswer(invocation -> this.providers.stream()
-			.filter(provider -> provider.getCode().equals(invocation.getArgument(0)))
-			.findFirst()
-			.map(AiConfigTestFixture::copyProvider));
+		when(this.providerRepository.countByTenantId(anyLong())).thenAnswer(invocation -> {
+			long tenantId = invocation.getArgument(0);
+			return this.providers.stream().filter(provider -> tenantOf(provider.getTenantId()) == tenantId).count();
+		});
+		when(this.providerRepository.findByIdAndTenantId(any(), anyLong())).thenAnswer(invocation -> {
+			Long id = invocation.getArgument(0);
+			long tenantId = invocation.getArgument(1);
+			return this.providers.stream()
+				.filter(provider -> provider.getId().equals(id) && tenantOf(provider.getTenantId()) == tenantId)
+				.findFirst()
+				.map(AiConfigTestFixture::copyProvider);
+		});
+		when(this.providerRepository.findByTenantIdAndCode(anyLong(), anyString())).thenAnswer(invocation -> {
+			long tenantId = invocation.getArgument(0);
+			String code = invocation.getArgument(1);
+			return this.providers.stream()
+				.filter(provider -> tenantOf(provider.getTenantId()) == tenantId
+						&& provider.getCode().equals(code))
+				.findFirst()
+				.map(AiConfigTestFixture::copyProvider);
+		});
 		when(this.providerRepository.saveAndFlush(any(AiProvider.class))).thenAnswer(invocation -> {
 			AiProvider provider = invocation.getArgument(0);
+			if (provider.getTenantId() == null) {
+				provider.setTenantId(1L);
+			}
 			if (provider.getId() == null) {
 				provider.setId(this.ids.getAndIncrement());
 			}
-			// 与 JPA 同语义：同 id 覆盖（更新），同 code 不同 id 视为唯一约束冲突的替代
-			//（旧实现只删"同 code 不同 id"，于是 update 之后列表里会出现同一 id 的两份 ——
-			//  findByCode/findById 拿到的是旧的 ENV_SEED 那份，I-1 的回归用例正是靠它暴露的）
+			long tenantId = tenantOf(provider.getTenantId());
 			this.providers.removeIf(existing -> existing.getId().equals(provider.getId())
-					|| existing.getCode().equals(provider.getCode()));
+					|| (tenantOf(existing.getTenantId()) == tenantId
+							&& existing.getCode().equals(provider.getCode())));
 			this.providers.add(provider);
 			return provider;
 		});
 
-		when(this.modelRepository.findByProviderIdInOrderBySortOrderAscIdAsc(any()))
+		when(this.modelRepository.findByTenantIdAndProviderIdInOrderBySortOrderAscIdAsc(anyLong(), any()))
 			.thenAnswer(invocation -> {
-				Collection<Long> ids = invocation.getArgument(0);
+				long tenantId = invocation.getArgument(0);
+				Collection<Long> ids = invocation.getArgument(1);
 				return copyModels(sortedModels(this.models.stream()
+					.filter(model -> tenantOf(model.getTenantId()) == tenantId)
 					.filter(model -> ids.contains(model.getProviderId()))
 					.toList()));
 			});
-		when(this.modelRepository.findByProviderId(any())).thenAnswer(invocation -> this.models.stream()
-			.filter(model -> model.getProviderId().equals(invocation.getArgument(0)))
-			.toList());
-		when(this.modelRepository.findByProviderIdAndModelId(any(), anyString()))
-			.thenAnswer(invocation -> this.models.stream()
-				.filter(model -> model.getProviderId().equals(invocation.getArgument(0)))
-				.filter(model -> model.getModelId().equals(invocation.getArgument(1)))
-				.findFirst()
-				.map(AiConfigTestFixture::copyModel));
+		when(this.modelRepository.findByTenantIdAndProviderId(anyLong(), any())).thenAnswer(invocation -> {
+			long tenantId = invocation.getArgument(0);
+			Long providerId = invocation.getArgument(1);
+			return this.models.stream()
+				.filter(model -> tenantOf(model.getTenantId()) == tenantId)
+				.filter(model -> model.getProviderId().equals(providerId))
+				.toList();
+		});
+		when(this.modelRepository.findByTenantIdAndProviderIdAndModelId(anyLong(), any(), anyString()))
+			.thenAnswer(invocation -> {
+				long tenantId = invocation.getArgument(0);
+				Long providerId = invocation.getArgument(1);
+				String modelId = invocation.getArgument(2);
+				return this.models.stream()
+					.filter(model -> tenantOf(model.getTenantId()) == tenantId)
+					.filter(model -> model.getProviderId().equals(providerId))
+					.filter(model -> model.getModelId().equals(modelId))
+					.findFirst()
+					.map(AiConfigTestFixture::copyModel);
+			});
 		when(this.modelRepository.saveAndFlush(any(AiProviderModel.class))).thenAnswer(invocation -> {
 			AiProviderModel model = invocation.getArgument(0);
+			if (model.getTenantId() == null) {
+				model.setTenantId(1L);
+			}
 			if (model.getId() == null) {
 				model.setId(this.ids.getAndIncrement());
 			}
@@ -156,52 +203,69 @@ final class AiConfigTestFixture {
 			return model;
 		});
 
-		when(this.settingRepository.findAll()).thenAnswer(invocation -> this.settings.entrySet()
-			.stream()
-			.map(entry -> {
+		when(this.settingRepository.findAllByTenantId(anyLong())).thenAnswer(invocation -> {
+			long tenantId = invocation.getArgument(0);
+			return settingsFor(tenantId).entrySet().stream()
+				.map(entry -> {
+					AiSetting setting = new AiSetting();
+					setting.setTenantId(tenantId);
+					setting.setSettingKey(entry.getKey());
+					setting.setValueJson(entry.getValue());
+					return setting;
+				})
+				.toList();
+		});
+		when(this.settingRepository.findByTenantIdAndSettingKey(anyLong(), anyString())).thenAnswer(invocation -> {
+			long tenantId = invocation.getArgument(0);
+			String key = invocation.getArgument(1);
+			return Optional.ofNullable(settingsFor(tenantId).get(key)).map(value -> {
 				AiSetting setting = new AiSetting();
-				setting.setSettingKey(entry.getKey());
-				setting.setValueJson(entry.getValue());
-				return setting;
-			})
-			.toList());
-		when(this.settingRepository.findBySettingKey(anyString())).thenAnswer(invocation -> Optional
-			.ofNullable(this.settings.get(invocation.getArgument(0)))
-			.map(value -> {
-				AiSetting setting = new AiSetting();
-				setting.setSettingKey(invocation.getArgument(0));
+				setting.setTenantId(tenantId);
+				setting.setSettingKey(key);
 				setting.setValueJson(value);
 				return setting;
-			}));
-		when(this.settingRepository.findBySettingKeyForUpdate(anyString())).thenAnswer(invocation -> {
-			String key = invocation.getArgument(0);
-			String value = this.settings.get(key);
-			if (value == null) {
-				return Optional.empty();
-			}
-			AiSetting setting = new AiSetting();
-			setting.setSettingKey(key);
-			setting.setValueJson(value);
-			return Optional.of(setting);
+			});
 		});
+		when(this.settingRepository.findByTenantIdAndSettingKeyForUpdate(anyLong(), anyString()))
+			.thenAnswer(invocation -> {
+				long tenantId = invocation.getArgument(0);
+				String key = invocation.getArgument(1);
+				String value = settingsFor(tenantId).get(key);
+				if (value == null) {
+					return Optional.empty();
+				}
+				AiSetting setting = new AiSetting();
+				setting.setTenantId(tenantId);
+				setting.setSettingKey(key);
+				setting.setValueJson(value);
+				return Optional.of(setting);
+			});
 		when(this.settingRepository.saveAndFlush(any(AiSetting.class))).thenAnswer(invocation -> {
 			AiSetting setting = invocation.getArgument(0);
-			this.settings.put(setting.getSettingKey(), setting.getValueJson());
+			long tenantId = tenantOf(setting.getTenantId());
+			setting.setTenantId(tenantId);
+			settingsFor(tenantId).put(setting.getSettingKey(), setting.getValueJson());
 			return setting;
 		});
 		when(this.settingRepository.save(any(AiSetting.class))).thenAnswer(invocation -> {
 			AiSetting setting = invocation.getArgument(0);
-			this.settings.put(setting.getSettingKey(), setting.getValueJson());
+			long tenantId = tenantOf(setting.getTenantId());
+			setting.setTenantId(tenantId);
+			settingsFor(tenantId).put(setting.getSettingKey(), setting.getValueJson());
 			return setting;
 		});
 
 		// 批②：写路径的删除面（软删走 save、硬删走 delete）与审计表
-		// void 方法不能用 when(...)：走 doAnswer.doThrow 形态（Mockito 的显式约定）
 		doAnswer(invocation -> {
 			AiProviderModel removed = invocation.getArgument(0);
 			this.models.removeIf(existing -> existing.getId().equals(removed.getId()));
 			return null;
 		}).when(this.modelRepository).delete(any(AiProviderModel.class));
+		doAnswer(invocation -> {
+			AiProvider removed = invocation.getArgument(0);
+			this.providers.removeIf(existing -> existing.getId().equals(removed.getId()));
+			return null;
+		}).when(this.providerRepository).delete(any(AiProvider.class));
 		doAnswer(invocation -> {
 			Long removedId = invocation.getArgument(0);
 			this.providers.removeIf(existing -> existing.getId().equals(removedId));
@@ -241,9 +305,27 @@ final class AiConfigTestFixture {
 	}
 
 	private AiProvider add(AiProvider provider) {
+		if (provider.getTenantId() == null) {
+			provider.setTenantId(1L);
+		}
 		provider.setId(this.ids.getAndIncrement());
 		this.providers.add(provider);
 		return provider;
+	}
+
+	AiProvider addEnvProviderForTenant(long tenantId, String code, String baseUrl) {
+		AiProvider provider = baseProvider(code, baseUrl);
+		provider.setTenantId(tenantId);
+		provider.setKeyRef(AiProvider.KEY_REF_ENV);
+		provider.setKeyLast4("e11n");
+		provider.setSource(AiProvider.SOURCE_ENV_SEED);
+		return add(provider);
+	}
+
+	AiProviderModel addModelForTenant(long tenantId, Long providerId, String modelId, boolean isDefault) {
+		AiProviderModel model = addModel(providerId, modelId, isDefault);
+		model.setTenantId(tenantId);
+		return model;
 	}
 
 	AiProviderModel addModel(Long providerId, String modelId, boolean isDefault) {
@@ -253,6 +335,7 @@ final class AiConfigTestFixture {
 	AiProviderModel addModel(Long providerId, String modelId, boolean isDefault, boolean enabled) {
 		AiProviderModel model = new AiProviderModel();
 		model.setId(this.ids.getAndIncrement());
+		model.setTenantId(1L);
 		model.setProviderId(providerId);
 		model.setModelId(modelId);
 		model.setDisplayName(modelId);
@@ -379,6 +462,7 @@ final class AiConfigTestFixture {
 	static AiProvider copyProvider(AiProvider source) {
 		AiProvider copy = new AiProvider();
 		copy.setId(source.getId());
+		copy.setTenantId(source.getTenantId());
 		copy.setCode(source.getCode());
 		copy.setDisplayName(source.getDisplayName());
 		copy.setProtocol(source.getProtocol());
@@ -400,6 +484,7 @@ final class AiConfigTestFixture {
 	static AiProviderModel copyModel(AiProviderModel source) {
 		AiProviderModel copy = new AiProviderModel();
 		copy.setId(source.getId());
+		copy.setTenantId(source.getTenantId());
 		copy.setProviderId(source.getProviderId());
 		copy.setModelId(source.getModelId());
 		copy.setDisplayName(source.getDisplayName());

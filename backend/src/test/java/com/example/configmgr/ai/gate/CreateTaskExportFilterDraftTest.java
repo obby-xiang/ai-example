@@ -57,7 +57,7 @@ class CreateTaskExportFilterDraftTest {
 
     @BeforeEach
     void setUp() {
-        when(this.taskService.findByIdRaw(TASK_ID)).thenReturn(Optional.of(task()));
+        when(this.taskService.findOwnedTaskRaw(TASK_ID)).thenReturn(Optional.of(task()));
         when(this.runStore.snapshotOwner(RUN_ID)).thenReturn(new RunStore.SnapshotOwner(
                 RunStore.SnapshotOwner.State.ATTRIBUTED, SESSION_ID));
         this.context = new AnnotationConfigApplicationContext();
@@ -82,7 +82,7 @@ class CreateTaskExportFilterDraftTest {
     @Test
     void switchingTasksDeletesCurrentRunDraftWithoutTouchingConfirmations() {
         long nextTaskId = 43L;
-        when(this.taskService.findByIdRaw(nextTaskId)).thenReturn(Optional.of(task(nextTaskId)));
+        when(this.taskService.findOwnedTaskRaw(nextTaskId)).thenReturn(Optional.of(task(nextTaskId)));
         PendingToolCall createNext = settledCreateTask("""
                 {"type":"EXPORT","defCodes":[],"conditions":{}}
                 """);
@@ -100,7 +100,7 @@ class CreateTaskExportFilterDraftTest {
     @Test
     void switchingTasksClearsCreateTaskConditionsExtra() {
         long nextTaskId = 43L;
-        when(this.taskService.findByIdRaw(nextTaskId)).thenReturn(Optional.of(task(nextTaskId)));
+        when(this.taskService.findOwnedTaskRaw(nextTaskId)).thenReturn(Optional.of(task(nextTaskId)));
         PendingToolCall createNext = settledCreateTask("""
                 {"type":"EXPORT","defCodes":[],"conditions":{}}
                 """);
@@ -137,7 +137,7 @@ class CreateTaskExportFilterDraftTest {
             assertThat(item.conditions()).containsExactlyInAnyOrderEntriesOf(Map.of(
                     "code", "CNY", "name", "Renminbi", "category", "INVOICE", "taxTypes", List.of("VAT")));
         });
-        verify(this.taskService, only()).findByIdRaw(TASK_ID);
+        verify(this.taskService, only()).findOwnedTaskRaw(TASK_ID);
     }
 
     @Test

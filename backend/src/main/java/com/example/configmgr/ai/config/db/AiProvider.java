@@ -71,6 +71,13 @@ public class AiProvider implements Persistable<Long> {
     @JsonFormat(shape = JsonFormat.Shape.STRING)
     private Long id;
 
+    /**
+     * 所属租户（配置读写、缓存与运行时选择都按它过滤）。
+     */
+    @JsonIgnore
+    @Column(name = "tenant_id", nullable = false)
+    private Long tenantId;
+
     @JsonIgnore
     @ToString.Exclude
     @Transient

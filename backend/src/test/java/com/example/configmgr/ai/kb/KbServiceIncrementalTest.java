@@ -17,6 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * 矩阵 M13/M14：sha 增量、chunk 复用、热重载原子性、失败 fail-open。
  */
+@org.junit.jupiter.api.extension.ExtendWith(com.example.configmgr.ai.tenant.TenantContextExtension.class)
 class KbServiceIncrementalTest {
 
     /** 统计正文拉取次数的本地源。 */

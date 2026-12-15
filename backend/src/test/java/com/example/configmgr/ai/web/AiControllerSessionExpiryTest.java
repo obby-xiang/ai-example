@@ -126,7 +126,7 @@ class AiControllerSessionExpiryTest {
 				mock(com.example.configmgr.ai.run.SseChatEmitter.class);
 
 		ReflectionTestUtils.invokeMethod(this.controller, "handleOutsideTurnException", this.chatService, out,
-				"1001", "run-sse", new SessionExpiredException("1001"));
+				"1001", "run-sse", new SessionExpiredException("1001"), this.claim, true);
 
 		verify(out).error(org.mockito.ArgumentMatchers.eq(ErrorCodes.SESSION_EXPIRED),
 				org.mockito.ArgumentMatchers.anyString());
@@ -138,7 +138,7 @@ class AiControllerSessionExpiryTest {
 				mock(com.example.configmgr.ai.run.SseChatEmitter.class);
 
 		ReflectionTestUtils.invokeMethod(this.controller, "handleOutsideTurnException", this.chatService, out,
-				"1001", "run-sse", new com.example.configmgr.common.SessionPurgedException("1001"));
+				"1001", "run-sse", new com.example.configmgr.common.SessionPurgedException("1001"), this.claim, true);
 
 		verify(out).error(org.mockito.ArgumentMatchers.eq(ErrorCodes.SESSION_PURGED),
 				org.mockito.ArgumentMatchers.anyString());
@@ -156,7 +156,7 @@ class AiControllerSessionExpiryTest {
 			com.example.configmgr.ai.run.SseChatEmitter out =
 					mock(com.example.configmgr.ai.run.SseChatEmitter.class);
 			ReflectionTestUtils.invokeMethod(this.controller, "handleOutsideTurnException", this.chatService, out,
-					"1001", "run-log", new SessionExpiredException("1001"));
+					"1001", "run-log", new SessionExpiredException("1001"), this.claim, true);
 
 			java.util.List<ch.qos.logback.classic.spi.ILoggingEvent> events = java.util.List.copyOf(logs.list);
 			assertThat(events).noneMatch(event -> event.getLevel() == ch.qos.logback.classic.Level.ERROR

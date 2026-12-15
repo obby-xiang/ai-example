@@ -220,7 +220,7 @@ class RecoveryCoordinatorTest {
     }
 
     @Test
-    void expireWritesExpiredDistinctOutcome() {
+    void expireWritesExpiredRunAndCardsDistinctOutcome() {
         String conversationId = "conv-expire";
         String runId = TestRunIds.of(conversationId, "expire");
         long now = System.currentTimeMillis();
@@ -241,12 +241,11 @@ class RecoveryCoordinatorTest {
         assertThat(result.outcome()).isEqualTo("EXPIRED");
         assertThat(result.cardId()).isEqualTo("card-expire");
         assertThat(result.cardStatus()).isEqualTo(PendingStatus.EXPIRED);
-        assertThat(this.fixture.runs.get(runId).getStatus()).as("expire 不改 run 状态").isEqualTo(RunSnapshot.RUNNING);
+        assertThat(this.fixture.runs.get(runId).getStatus()).isEqualTo(RunSnapshot.EXPIRED);
+        assertThat(this.fixture.runs.get(runId).isCancelled()).isFalse();
         assertThat(cardStatuses(conversationId, "card-expire")).containsExactly(PendingStatus.EXPIRED);
-        assertThat(cardStatuses(conversationId, "card-live")).as("未到期卡不得关闭")
-                .containsExactly(PendingStatus.PENDING);
-        assertThat(cardStatuses(conversationId, "card-no-timeout")).as("无超时卡不得关闭")
-                .containsExactly(PendingStatus.PENDING);
+        assertThat(cardStatuses(conversationId, "card-live")).containsExactly(PendingStatus.EXPIRED);
+        assertThat(cardStatuses(conversationId, "card-no-timeout")).containsExactly(PendingStatus.EXPIRED);
         assertThat(cardStatuses(conversationId, "card-already-cancelled"))
                 .containsExactly(PendingStatus.CANCELLED);
     }
@@ -477,7 +476,18 @@ class RecoveryCoordinatorTest {
 
         private final ConversationFactStore facts;
 
-        private final InMemoryRunStore runs = new InMemoryRunStore();
+        private final InMemoryRunStore runs = new InMemoryRunStore() {
+            @Override
+            public boolean isWritePermitted(String runId, ClaimToken claim, String action) {
+                return claim != null;
+            }
+        };
+
+        private final ClaimCoordinator claims = mock(ClaimCoordinator.class);
+
+        private final ClaimToken claimToken = new ClaimToken("owner-test", 1L, Instant.now().plusSeconds(60));
+
+        private final ConversationTerminalKernel kernel = mock(ConversationTerminalKernel.class);
 
         private final RecoveryViewMapper mapper = new RecoveryViewMapper();
 
@@ -495,7 +505,60 @@ class RecoveryCoordinatorTest {
             this.identity = RequestContextUtils.useContext(TENANT_ID, USER_ID);
             this.facts = new ConversationFactStore(this.redis.redis, this.properties, clock);
             this.resolver = resolver;
-            this.coordinator = new RecoveryCoordinator(this.facts, this.runs, this.mapper, resolver);
+            stubKernel();
+            when(this.claims.tryClaim(org.mockito.ArgumentMatchers.any()))
+                    .thenReturn(java.util.Optional.of(this.claimToken));
+            when(this.claims.release(org.mockito.ArgumentMatchers.anyString(),
+                    org.mockito.ArgumentMatchers.any())).thenReturn(true);
+            this.coordinator = new RecoveryCoordinator(this.facts, this.runs, this.mapper, resolver,
+                    this.claims, null, null);
+            org.springframework.test.util.ReflectionTestUtils.setField(this.coordinator, "terminalKernel",
+                    this.kernel);
+        }
+
+        private void stubKernel() {
+            when(this.kernel.tryCommit(org.mockito.ArgumentMatchers.any(RunSnapshot.class),
+                    org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString(),
+                    org.mockito.ArgumentMatchers.any(TurnFact.class),
+                    org.mockito.ArgumentMatchers.anyString()))
+                    .thenAnswer(invocation -> fakeCommit(invocation.getArgument(0), invocation.getArgument(1),
+                            invocation.getArgument(2), Map.of()));
+            when(this.kernel.tryCommit(org.mockito.ArgumentMatchers.any(RunSnapshot.class),
+                    org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString(),
+                    org.mockito.ArgumentMatchers.any(TurnFact.class),
+                    org.mockito.ArgumentMatchers.anyString(),
+                    org.mockito.ArgumentMatchers.anyMap()))
+                    .thenAnswer(invocation -> fakeCommit(invocation.getArgument(0), invocation.getArgument(1),
+                            invocation.getArgument(2), invocation.getArgument(5)));
+        }
+
+        @SuppressWarnings("unchecked")
+        private ConversationTerminalKernel.Result fakeCommit(RunSnapshot run, ClaimToken claim, String status,
+                                                             Map<String, PendingStatus> overrides) {
+            if (claim == null) {
+                return ConversationTerminalKernel.Result.unavailable();
+            }
+            run.setStatus(status);
+            if (RunSnapshot.CANCELLED.equals(status)) {
+                run.setCancelled(true);
+            }
+            this.runs.save(run);
+            PendingStatus target = switch (status) {
+                case RunSnapshot.DONE -> PendingStatus.APPROVED;
+                case RunSnapshot.EXPIRED -> PendingStatus.EXPIRED;
+                default -> PendingStatus.CANCELLED;
+            };
+            String conversationId = run.getSessionId();
+            for (PendingCardFact card : this.facts.listPendingFacts(conversationId)) {
+                if (!java.util.Objects.equals(run.getRunId(), card.runId())
+                        || card.status() != PendingStatus.PENDING) {
+                    continue;
+                }
+                PendingStatus cardStatus = overrides.getOrDefault(card.cardId(), target);
+                this.facts.closeCard(conversationId, card.cardId(), cardStatus,
+                        this.facts.currentEpoch(conversationId), card.version());
+            }
+            return ConversationTerminalKernel.Result.success();
         }
 
         private void seedConversation(String conversationId, int turns) {
@@ -576,8 +639,7 @@ class RecoveryCoordinatorTest {
         private void seedCard(String conversationId, String cardId, String runId, int version) {
             long epoch = this.facts.currentEpoch(conversationId);
             this.facts.putPending(conversationId, new PendingCardFact(cardId, "TOOL", runId,
-                    runId, 1, version, PendingStatus.PENDING, null, "call-" + cardId,
-                    CLOCK.instant().toEpochMilli()),
+                    runId, 1, version, PendingStatus.PENDING, null, "call-" + cardId, CLOCK.instant().toEpochMilli()),
                     epoch);
         }
 

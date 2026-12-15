@@ -6,6 +6,8 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Supplier;
 
 /**
@@ -50,20 +52,23 @@ public final class HarnessMetrics {
 
 	}
 
-	private final List<StageRecord> stages = new ArrayList<>();
+	private final List<StageRecord> stages = new CopyOnWriteArrayList<>();
 
-	private final List<ProtocolRecord> protocols = new ArrayList<>();
+	private final List<ProtocolRecord> protocols = new CopyOnWriteArrayList<>();
 
-	private final Map<String, Aggregate> aggregates = new LinkedHashMap<>();
+	private final Map<String, Aggregate> aggregates = new ConcurrentHashMap<>();
 
-	private String currentScenario;
+	private volatile String currentScenario;
 
-	private int currentRound;
+	private volatile int currentRound;
 
 	public void beginRound(String scenario, int round) {
 		this.currentScenario = scenario;
 		this.currentRound = round;
-		aggregate(scenario).rounds.computeIfAbsent(round, ignored -> new Counter());
+		Aggregate aggregate = aggregate(scenario);
+		synchronized (aggregate) {
+			aggregate.rounds.computeIfAbsent(round, ignored -> new Counter());
+		}
 	}
 
 	public <T> T stage(CountingRedis redis, String scenario, int round, String name, Supplier<T> body) {
@@ -97,32 +102,40 @@ public final class HarnessMetrics {
 				delta.pipelineBatches(), delta.scanPages(), delta.slotChecks(), delta.requestBytes(),
 				delta.responseBytes(), true, status, detail));
 		Aggregate aggregate = aggregate(scenario);
-		Counter counter = aggregate.rounds.computeIfAbsent(round, ignored -> new Counter());
-		counter.commands += delta.commands();
-		counter.pipelineBatches += delta.pipelineBatches();
-		counter.scanPages += delta.scanPages();
-		counter.slotChecks += delta.slotChecks();
-		counter.requestBytes += delta.requestBytes();
-		counter.responseBytes += delta.responseBytes();
+		synchronized (aggregate) {
+			Counter counter = aggregate.rounds.computeIfAbsent(round, ignored -> new Counter());
+			counter.commands += delta.commands();
+			counter.pipelineBatches += delta.pipelineBatches();
+			counter.scanPages += delta.scanPages();
+			counter.slotChecks += delta.slotChecks();
+			counter.requestBytes += delta.requestBytes();
+			counter.responseBytes += delta.responseBytes();
+		}
 	}
 
 	public void deleteLatency(String scenario, int round, long nanos, boolean warmup) {
 		Aggregate aggregate = aggregate(scenario);
 		if (!warmup) {
-			aggregate.latenciesNanos.add(nanos);
+			synchronized (aggregate) {
+				aggregate.latenciesNanos.add(nanos);
+			}
 		}
 	}
 
 	/** Records one measured production command sample (start-to-result duration in nanos). */
 	public void commandLatency(String scenario, long nanos) {
 		Aggregate aggregate = aggregate(scenario);
-		aggregate.latenciesNanos.add(nanos);
+		synchronized (aggregate) {
+			aggregate.latenciesNanos.add(nanos);
+		}
 	}
 
 	public void scenarioStatus(String scenario, String status, String detail) {
 		Aggregate aggregate = aggregate(scenario);
-		aggregate.status = status;
-		aggregate.detail = detail == null ? "" : detail;
+		synchronized (aggregate) {
+			aggregate.status = status;
+			aggregate.detail = detail == null ? "" : detail;
+		}
 	}
 
 	public void protocol(String scenario, String name, boolean pass, String detail, long durationNanos) {
@@ -150,37 +163,39 @@ public final class HarnessMetrics {
 		if (aggregate == null) {
 			return null;
 		}
-		LatencyStats stats = LatencyStats.of(aggregate.latenciesNanos);
-		Counter last = aggregate.rounds.isEmpty() ? new Counter()
-				: aggregate.rounds.get(aggregate.rounds.keySet().stream().reduce((a, b) -> b).orElse(0));
-		return new GateEvaluator.Outcome(scenario, aggregate.status, stats.p95Ms(), last.commands,
-				last.scanPages);
+		synchronized (aggregate) {
+			LatencyStats stats = statsLocked(aggregate);
+			Counter last = lastCounterLocked(aggregate);
+			return new GateEvaluator.Outcome(scenario, aggregate.status, stats.p95Ms(), last.commands,
+					last.scanPages);
+		}
 	}
 
 	public Map<String, Object> summary(String scenario) {
 		Aggregate aggregate = aggregate(scenario);
-		LatencyStats stats = LatencyStats.of(aggregate.latenciesNanos);
-		Counter last = aggregate.rounds.isEmpty() ? new Counter()
-				: aggregate.rounds.get(aggregate.rounds.keySet().stream().reduce((a, b) -> b).orElse(0));
-		Map<String, Object> out = new LinkedHashMap<>();
-		out.put("scenario", scenario);
-		out.put("status", aggregate.status);
-		out.put("detail", aggregate.detail);
-		out.put("count", stats.count());
-		out.put("minMs", stats.minMs());
-		out.put("meanMs", stats.meanMs());
-		out.put("p50Ms", stats.p50Ms());
-		out.put("p95Ms", stats.p95Ms());
-		out.put("p99Ms", stats.p99Ms());
-		out.put("maxMs", stats.maxMs());
-		out.put("commands", last.commands);
-		out.put("pipelineBatches", last.pipelineBatches);
-		out.put("scanPages", last.scanPages);
-		out.put("slotChecks", last.slotChecks);
-		out.put("requestBytesEstimated", last.requestBytes);
-		out.put("responseBytesEstimated", last.responseBytes);
-		out.put("bytesEstimated", true);
-		return out;
+		synchronized (aggregate) {
+			LatencyStats stats = statsLocked(aggregate);
+			Counter last = lastCounterLocked(aggregate);
+			Map<String, Object> out = new LinkedHashMap<>();
+			out.put("scenario", scenario);
+			out.put("status", aggregate.status);
+			out.put("detail", aggregate.detail);
+			out.put("count", stats.count());
+			out.put("minMs", stats.minMs());
+			out.put("meanMs", stats.meanMs());
+			out.put("p50Ms", stats.p50Ms());
+			out.put("p95Ms", stats.p95Ms());
+			out.put("p99Ms", stats.p99Ms());
+			out.put("maxMs", stats.maxMs());
+			out.put("commands", last.commands);
+			out.put("pipelineBatches", last.pipelineBatches);
+			out.put("scanPages", last.scanPages);
+			out.put("slotChecks", last.slotChecks);
+			out.put("requestBytesEstimated", last.requestBytes);
+			out.put("responseBytesEstimated", last.responseBytes);
+			out.put("bytesEstimated", true);
+			return out;
+		}
 	}
 
 	public List<Map<String, Object>> allSummaries() {
@@ -193,10 +208,33 @@ public final class HarnessMetrics {
 
 	public Counter lastCounter(String scenario) {
 		Aggregate aggregate = this.aggregates.get(scenario);
-		if (aggregate == null || aggregate.rounds.isEmpty()) {
+		if (aggregate == null) {
 			return new Counter();
 		}
-		return aggregate.rounds.get(aggregate.rounds.keySet().stream().reduce((a, b) -> b).orElse(0));
+		synchronized (aggregate) {
+			return lastCounterLocked(aggregate);
+		}
+	}
+
+	private static LatencyStats statsLocked(Aggregate aggregate) {
+		return LatencyStats.of(new ArrayList<>(aggregate.latenciesNanos));
+	}
+
+	private static Counter lastCounterLocked(Aggregate aggregate) {
+		if (aggregate.rounds.isEmpty()) {
+			return new Counter();
+		}
+		Counter source = aggregate.rounds.get(aggregate.rounds.keySet().stream().reduce((a, b) -> b).orElse(0));
+		Counter copy = new Counter();
+		if (source != null) {
+			copy.commands = source.commands;
+			copy.pipelineBatches = source.pipelineBatches;
+			copy.scanPages = source.scanPages;
+			copy.slotChecks = source.slotChecks;
+			copy.requestBytes = source.requestBytes;
+			copy.responseBytes = source.responseBytes;
+		}
+		return copy;
 	}
 
 	private Aggregate aggregate(String scenario) {

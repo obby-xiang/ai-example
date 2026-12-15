@@ -174,6 +174,8 @@ class FileDownloadByteIdentityTest {
         task.setType(Task.TaskType.EXPORT);
         task.setTitle("下载字节一致性-" + String.join("-", defCodes));
         task.setCurrentStep("DEFINE");
+        task.setTenantId(1L);
+        task.setUserId(101L);
         long taskId = this.taskRepository.save(task).getId();
         int sort = 0;
         for (String defCode : defCodes) {

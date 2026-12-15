@@ -1,5 +1,8 @@
 package com.example.configmgr.job.service;
 
+import com.example.configmgr.ai.tenant.TenantContextExtension;
+import org.junit.jupiter.api.extension.ExtendWith;
+
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.data.entity.ConfigDataRow;
 import com.example.configmgr.data.repo.ConfigDataRowRepository;
@@ -43,6 +46,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * <p>作业级 issue（{@code defCode="-"}）的用例在
  * {@link ExportJobRunnerJobLevelIssueTest}（外层 catch 需要可注入的假件，故用纯 Mockito 形态）。
  */
+@ExtendWith(TenantContextExtension.class)
 @SpringBootTest
 @TestPropertySource(properties = {
         "spring.datasource.url=jdbc:h2:mem:t3b-export-issues;DB_CLOSE_DELAY=-1",

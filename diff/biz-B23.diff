@@ -1,0 +1,316 @@
+diff --git a/backend/src/main/java/com/example/configmgr/task/service/TaskService.java b/backend/src/main/java/com/example/configmgr/task/service/TaskService.java
+index 33a36863..8e849860 100644
+--- a/backend/src/main/java/com/example/configmgr/task/service/TaskService.java
++++ b/backend/src/main/java/com/example/configmgr/task/service/TaskService.java
+@@ -45,7 +45,6 @@ import java.security.NoSuchAlgorithmException;
+ import java.time.LocalDateTime;
+ import java.util.ArrayList;
+ import java.util.Arrays;
+-import java.util.HashMap;
+ import java.util.LinkedHashMap;
+ import java.util.LinkedHashSet;
+ import java.util.List;
+@@ -514,21 +513,25 @@ public class TaskService {
+         // 选择变更会回落权威步骤，终态任务上做这件事等于把已结束的任务重新拉回向导。
+         // 只拦"选择变更"，不改在途作业语义（FAILED/ACTIVE 照旧）。
+         assertTaskNotFinalized(task);
++        // 用户裁决：配置项至少选择一项；空集不得删除既有选择。
++        if (CollectionUtils.isEmpty(defCodes)) {
++            throw new CodedIllegalArgumentException(ErrorCodes.BAD_REQUEST,
++                    "At least one configuration code must be selected");
++        }
+         // 设置不可解析时先失败：选择初始化事实必须与其他设置键同源，不能丢弃后重建。
+         Map<String, Object> settings = readSettings(task);
+ 
++        // 重复编码按集合幂等去重，保留首次出现顺序；不 trim、不改写编码。
++        List<String> uniqueDefCodes = new ArrayList<>(new LinkedHashSet<>(defCodes));
++
+         // Remove items not in new selection
+-        if (!defCodes.isEmpty()) {
+-            taskItemRepository.deleteByTaskIdAndDefCodeNotIn(taskId, defCodes);
+-        } else {
+-            taskItemRepository.deleteAllByTaskId(taskId);
+-        }
++        taskItemRepository.deleteByTaskIdAndDefCodeNotIn(taskId, uniqueDefCodes);
+ 
+         // Add new items
+         List<TaskItem> existing = taskItemRepository.findByTaskIdOrderBySortOrder(taskId);
+         List<String> existingCodes = existing.stream().map(TaskItem::getDefCode).toList();
+-        for (int i = 0; i < defCodes.size(); i++) {
+-            String code = defCodes.get(i);
++        for (int i = 0; i < uniqueDefCodes.size(); i++) {
++            String code = uniqueDefCodes.get(i);
+             if (!existingCodes.contains(code)) {
+                 TaskItem item = new TaskItem();
+                 item.setTaskId(taskId);
+@@ -670,16 +673,8 @@ public class TaskService {
+         Task task = taskRepository.findById(taskId)
+                 .orElseThrow(() -> ResourceNotFoundException.of("Task", taskId));
+ 
+-        Map<String, Object> settings = new HashMap<>();
+-        if (StringUtils.isNotBlank(task.getSettingsJson())) {
+-            try {
+-                @SuppressWarnings("unchecked")
+-                Map<String, Object> parsed = AiJsonUtils.OBJECT_MAPPER.readValue(task.getSettingsJson(), Map.class);
+-                settings.putAll(parsed);
+-            } catch (Exception e) {
+-                log.warn("Task settings unparseable, rebuilding taskId={}", taskId, e);
+-            }
+-        }
++        // settings 不可解析时 fail-closed：不得以空 Map 重建并丢掉 aiCreateKey/aiCreateRun 等幂等标记。
++        Map<String, Object> settings = readSettings(task);
+         settings.put("importMode", mode);
+         try {
+             task.setSettingsJson(AiJsonUtils.OBJECT_MAPPER.writeValueAsString(settings));
+diff --git a/backend/src/main/java/com/example/configmgr/task/service/TaskSseService.java b/backend/src/main/java/com/example/configmgr/task/service/TaskSseService.java
+index f5e01ce7..c191f07f 100644
+--- a/backend/src/main/java/com/example/configmgr/task/service/TaskSseService.java
++++ b/backend/src/main/java/com/example/configmgr/task/service/TaskSseService.java
+@@ -5,6 +5,7 @@ import com.example.configmgr.common.sse.SseWriteBudget;
+ import com.example.configmgr.common.sse.SseWriteResource;
+ import com.example.configmgr.config.AppProperties;
+ import com.example.configmgr.ai.config.AiJsonUtils;
++import com.fasterxml.jackson.databind.node.ObjectNode;
+ import lombok.extern.slf4j.Slf4j;
+ import org.apache.commons.lang3.ObjectUtils;
+ import org.springframework.beans.factory.annotation.Autowired;
+@@ -292,7 +293,14 @@ public class TaskSseService {
+     public void publish(Long taskId, String type, Object data) {
+         final String json;
+         try {
+-            json = AiJsonUtils.OBJECT_MAPPER.writeValueAsString(Map.of("type", type, "data", data));
++            ObjectNode frame = AiJsonUtils.OBJECT_MAPPER.createObjectNode();
++            frame.put("type", type);
++            if (data == null) {
++                frame.putNull("data");
++            } else {
++                frame.set("data", AiJsonUtils.OBJECT_MAPPER.valueToTree(data));
++            }
++            json = AiJsonUtils.OBJECT_MAPPER.writeValueAsString(frame);
+         } catch (Exception e) {
+             log.warn("SSE frame serialization failed, frame not sent taskId={} type={}",
+                     taskId, type, e);
+diff --git a/backend/src/test/java/com/example/configmgr/task/service/TaskSelectDefsInitialStepTest.java b/backend/src/test/java/com/example/configmgr/task/service/TaskSelectDefsInitialStepTest.java
+index 37240d43..fe1bb713 100644
+--- a/backend/src/test/java/com/example/configmgr/task/service/TaskSelectDefsInitialStepTest.java
++++ b/backend/src/test/java/com/example/configmgr/task/service/TaskSelectDefsInitialStepTest.java
+@@ -1,12 +1,14 @@
+ package com.example.configmgr.task.service;
+ 
+ import com.example.configmgr.ai.config.AiJsonUtils;
++import com.example.configmgr.common.CodedIllegalArgumentException;
+ import com.example.configmgr.common.CodedIllegalStateException;
+ import com.example.configmgr.common.ConflictException;
+ import com.example.configmgr.common.ErrorCodes;
+ import com.example.configmgr.job.entity.Job;
+ import com.example.configmgr.job.repo.JobRepository;
+ import com.example.configmgr.task.entity.Task;
++import com.example.configmgr.task.entity.TaskItem;
+ import com.example.configmgr.task.repo.TaskItemRepository;
+ import com.example.configmgr.task.repo.TaskRepository;
+ import org.junit.jupiter.api.Test;
+@@ -100,37 +102,72 @@ class TaskSelectDefsInitialStepTest {
+     }
+ 
+     @Test
+-    void emptySelectionAlsoMarksSelectionInitialized() throws Exception {
+-        Task task = this.taskService.create(Task.TaskType.EXPORT, "AI导出-显式清空");
++    void emptySelectionIsRejectedAndPreservesExistingSelection() throws Exception {
++        Task task = this.taskService.create(Task.TaskType.EXPORT, "AI导出-空选择拒绝");
++        this.taskService.selectDefs(task.getId(), List.of("SYS_PARAM"));
++        Task before = this.taskService.findById(task.getId());
++        Map<String, Object> settingsBefore = settingsOf(task.getId());
+ 
+-        Task updated = this.taskService.selectDefs(task.getId(), List.of());
++        assertThatThrownBy(() -> this.taskService.selectDefs(task.getId(), List.of()))
++                .isInstanceOfSatisfying(CodedIllegalArgumentException.class,
++                        ex -> assertThat(ex.getCode()).isEqualTo(ErrorCodes.BAD_REQUEST));
+ 
+-        assertThat(updated.getItems()).isEmpty();
+-        assertThat(settingsOf(task.getId())).containsEntry("selectionInitialized", true);
++        Task after = this.taskService.findById(task.getId());
++        assertThat(after.getItems()).extracting(TaskItem::getDefCode).containsExactly("SYS_PARAM");
++        assertThat(after.getCurrentStep()).isEqualTo(before.getCurrentStep());
++        assertThat(settingsOf(task.getId())).isEqualTo(settingsBefore);
+     }
+ 
+-    /**
+-     * 用户明确清空<b>已有选择</b>：返回对象与落库的 {@code task_items} 必须都为空，且
+-     * {@code selectionInitialized=true}（"已初始化空集"与"尚未初始化"是两种状态）。
+-     *
+-     * <p>与 {@link #emptySelectionAlsoMarksSelectionInitialized()} 的区别是本用例先建出非空选择，
+-     * 因此真正走到"删除既有条目"的分支 —— 新建任务直接清空时删除无事可做，覆盖不到该路径。
+-     */
+     @Test
+-    void clearingExistingSelectionEmptiesPersistedItemsAndMarksInitialized() throws Exception {
+-        Task task = this.taskService.create(Task.TaskType.EXPORT, "AI导出-清空已有选择");
+-        this.taskService.selectDefs(task.getId(), List.of("SYS_PARAM", "ROLE_DICT"));
+-        assertThat(this.taskItemRepository.findByTaskIdOrderBySortOrder(task.getId()))
+-                .as("前置：先落两条选择")
+-                .hasSize(2);
++    void duplicateCodesAreDedupedKeepingFirstOccurrenceOrder() {
++        Task task = this.taskService.create(Task.TaskType.EXPORT, "AI导出-重复编码去重");
+ 
+-        Task updated = this.taskService.selectDefs(task.getId(), List.of());
++        Task updated = this.taskService.selectDefs(task.getId(),
++                List.of("SYS_PARAM", "ROLE_DICT", "SYS_PARAM", "ROLE_DICT"));
+ 
+-        assertThat(updated.getItems()).as("响应里的 items 必须为空").isEmpty();
++        assertThat(updated.getItems()).extracting(TaskItem::getDefCode)
++                .containsExactly("SYS_PARAM", "ROLE_DICT");
++        assertThat(updated.getItems()).extracting(TaskItem::getSortOrder).containsExactly(0, 1);
+         assertThat(this.taskItemRepository.findByTaskIdOrderBySortOrder(task.getId()))
+-                .as("task_items 实际行必须为空（不是只在响应对象上清）")
+-                .isEmpty();
+-        assertThat(settingsOf(task.getId())).containsEntry("selectionInitialized", true);
++                .extracting(TaskItem::getDefCode)
++                .containsExactly("SYS_PARAM", "ROLE_DICT");
++    }
++
++    @Test
++    void unreadableSettingsFailClosedAndPreserveRawJson() {
++        Task task = this.taskService.create(Task.TaskType.EXPORT, "AI导出-导入模式设置不可读");
++        Task stored = this.taskRepository.findById(task.getId()).orElseThrow();
++        stored.setSettingsJson("{not-json");
++        this.taskRepository.save(stored);
++
++        assertThatThrownBy(() -> this.taskService.setImportMode(task.getId(), "MERGE"))
++                .isInstanceOfSatisfying(CodedIllegalStateException.class,
++                        ex -> assertThat(ex.getCode()).isEqualTo(ErrorCodes.TASK_SETTINGS_UNREADABLE));
++
++        Task reloaded = this.taskService.findByIdRaw(task.getId()).orElseThrow();
++        assertThat(reloaded.getSettingsJson()).isEqualTo("{not-json");
++    }
++
++    @Test
++    void validModesUpdateOnlyImportModeAndPreserveMarkers() throws Exception {
++        Task task = this.taskService.create(Task.TaskType.EXPORT, "AI导出-导入模式合并");
++        Task stored = this.taskRepository.findById(task.getId()).orElseThrow();
++        stored.setSettingsJson("{\"aiCreateKey\":\"key-1\",\"aiCreateRun\":\"run-1\"}");
++        this.taskRepository.save(stored);
++
++        this.taskService.setImportMode(task.getId(), "REPLACE");
++
++        Map<String, Object> settings = settingsOf(task.getId());
++        assertThat(settings)
++                .containsEntry("aiCreateKey", "key-1")
++                .containsEntry("aiCreateRun", "run-1")
++                .containsEntry("importMode", "REPLACE");
++
++        this.taskService.setImportMode(task.getId(), "MERGE");
++        assertThat(settingsOf(task.getId()))
++                .containsEntry("importMode", "MERGE")
++                .containsEntry("aiCreateKey", "key-1")
++                .containsEntry("aiCreateRun", "run-1");
+     }
+ 
+     /**
+diff --git a/backend/src/test/java/com/example/configmgr/task/service/TaskSseServiceTest.java b/backend/src/test/java/com/example/configmgr/task/service/TaskSseServiceTest.java
+index f3d7a90a..e8c6f9b4 100644
+--- a/backend/src/test/java/com/example/configmgr/task/service/TaskSseServiceTest.java
++++ b/backend/src/test/java/com/example/configmgr/task/service/TaskSseServiceTest.java
+@@ -183,6 +183,22 @@ class TaskSseServiceTest {
+         assertThat(data).containsEntry("taskId", 7).containsEntry("status", "ACTIVE");
+     }
+ 
++    @Test
++    void nullDataPublishesExplicitJsonNull() throws Exception {
++        TaskSseService service = new TaskSseService(propertiesWithWriteTimeout(2_000L));
++        RecordingEmitter healthy = new RecordingEmitter();
++        subscribersOf(service, TASK_ID).add(healthy);
++
++        service.publish(TASK_ID, "JOB_PROGRESS", null);
++
++        assertThat(healthy.awaitPayloads(1, 5L)).isTrue();
++        @SuppressWarnings("unchecked")
++        Map<String, Object> parsed = MAPPER.readValue(healthy.payloads().getFirst(), Map.class);
++        assertThat(parsed).as("null data 仍使用 type/data 两字段信封")
++                .containsEntry("type", "JOB_PROGRESS").containsKey("data");
++        assertThat(parsed.get("data")).as("显式 JSON null，不是缺字段或空对象").isNull();
++    }
++
+     @Test
+     void failedFrameHonorsDebugSwitchAndStillRemovesEmitter() throws Exception {
+         Logger logger = (Logger) LoggerFactory.getLogger(TaskSseService.class);
+diff --git a/frontend/src/views/ExportWizardView.vue b/frontend/src/views/ExportWizardView.vue
+index 42c5973a..51084a96 100644
+--- a/frontend/src/views/ExportWizardView.vue
++++ b/frontend/src/views/ExportWizardView.vue
+@@ -31,7 +31,7 @@
+         </el-button>
+       </el-alert>
+       <div ref="aiExportSelectDefsRef">
+-        <DefSelector v-model="selectedDefs" :defs="defs" :loading="defsLoading" :disabled="isReadOnly"
++        <DefSelector :model-value="selectedDefs" :defs="defs" :loading="defsLoading" :disabled="isReadOnly"
+                      :show-meta="false"
+                      ai-ref-prefix="export.selectDefs"
+                      @update:model-value="onUserSelectionChanged"/>
+@@ -234,8 +234,9 @@ const selectedDefs = ref<string[]>([])
+ /**
+  * 选择是否已初始化（本页派生事实，不是新存储）。
+  *
+- * 恢复自服务端：`settingsJson.selectionInitialized` 或已有非空条目；用户/AI 明确改选、清空后置真。
+- * 默认全选**不**置真，也不写库。显式空集因此能在刷新后保持为空，而不会被再次默认全选。
++ * 恢复自服务端：`settingsJson.selectionInitialized` 或已有非空条目；用户/AI 明确改选后置真。
++ * 默认全选**不**置真，也不写库。用户取消最后一项时不发空数组、保持最后已选；服务端显式空集
++ * 仍可恢复并保持为空，不会被再次默认全选。
+  */
+ const selectionInitialized = ref(false)
+ /** 最近一次服务端确认的选中集快照：浏览器镜像据此判断“pending 是否仍建立在该权威之上”。 */
+@@ -803,6 +804,10 @@ function onUserSelectionChanged(codes: readonly string[]): void {
+   if (isReadOnly.value || forTask === null) {
+     return
+   }
++  // 用户取消最后一项时保持最后已选：空数组不写本地/工作区/草稿，也不调度保存。
++  if (codes.length === 0) {
++    return
++  }
+   selectedDefs.value = [...codes]
+   selectionInitialized.value = true
+   workspace.setSelectionInitialized(true)
+diff --git a/frontend/tests/export-wizard-selection-initialized.spec.ts b/frontend/tests/export-wizard-selection-initialized.spec.ts
+index ccdd5f80..73a6a12a 100644
+--- a/frontend/tests/export-wizard-selection-initialized.spec.ts
++++ b/frontend/tests/export-wizard-selection-initialized.spec.ts
+@@ -5,6 +5,7 @@
+ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+ import { flushPromises, shallowMount } from '@vue/test-utils'
+ import { defineComponent, h } from 'vue'
++import { ElMessage } from 'element-plus'
+ import type { VueWrapper } from '@vue/test-utils'
+ import { createPinia, setActivePinia } from 'pinia'
+ import ExportWizardView from '@/views/ExportWizardView.vue'
+@@ -221,22 +222,29 @@ describe('默认全选与显式空集', () => {
+     expect(workspace.selectionInitialized).toBe(true)
+   })
+ 
+-  it('用户清空后防抖保存空集（真实落库）', async () => {
++  it('用户取消最后一项时保持已选状态且不发送空自动保存', async () => {
+     const wrapper = await mountWizard(exportTask({items: [{defCode: 'DEF_A'}]}))
+     const workspace = useWorkspaceStore()
++    const selector = wrapper.findComponent({name: 'DefSelector'})
++    expect(selector.props('modelValue')).toEqual(['DEF_A'])
++    expect(workspace.selectedDefs).toEqual(['DEF_A'])
++    const warningsBefore = vi.mocked(ElMessage.warning).mock.calls.length
++    const errorsBefore = vi.mocked(ElMessage.error).mock.calls.length
+     vi.useFakeTimers()
+     try {
+       await wrapper.get('.def-selector-stub').trigger('click')
+       await flushPromises()
+-      expect(workspace.selectionInitialized).toBe(true)
+-
+       await vi.advanceTimersByTimeAsync(600)
+       await flushPromises()
+     } finally {
+       vi.useRealTimers()
+     }
+ 
+-    expect(api.selectDefs).toHaveBeenCalledWith('7', [])
++    expect(selector.props('modelValue')).toEqual(['DEF_A'])
++    expect(workspace.selectedDefs).toEqual(['DEF_A'])
++    expect(api.selectDefs).not.toHaveBeenCalled()
++    expect(vi.mocked(ElMessage.warning).mock.calls.length).toBe(warningsBefore)
++    expect(vi.mocked(ElMessage.error).mock.calls.length).toBe(errorsBefore)
+   })
+ })
+ 

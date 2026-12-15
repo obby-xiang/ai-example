@@ -14,6 +14,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -41,6 +42,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * <p>fix1（复审 I1）补上"重试有界"：失败可重试，但不能变成每 30s 一次全量回源 + 全量重建 + 一条 WARN。
  * 同一版本最多自动重建 {@value #VERSION_RETRY_BUDGET} 次（含退避），成功即停，新版本重新给预算。
  */
+@org.junit.jupiter.api.extension.ExtendWith(com.example.configmgr.ai.tenant.TenantContextExtension.class)
 class KbLifecycleRobustnessTest {
 
     /**
@@ -94,6 +96,7 @@ class KbLifecycleRobustnessTest {
         AiProperties properties = KbTestSupport.props(dir, KbTestSupport.tempDir("kb-idx-"));
         properties.getKb().getCache().setVersionPollInterval(Duration.ofMillis(20));
         FlakyCachedSource source = new FlakyCachedSource(dir, properties.getKb());
+        source.holdAfterFirstFailure();
         KbService service = new KbService(properties, source);
         try {
             service.start();
@@ -102,6 +105,7 @@ class KbLifecycleRobustnessTest {
 
             int afterFirstFailure = source.attempts();
             source.fail(false);
+            source.releaseAfterFirstFailure();
             // 失败后同一版本号必须还能再触发一次重建（RED：版本已被记为"已见"，轮询直接 return）
             awaitAtLeast(() -> source.attempts(), afterFirstFailure + 1, 3000);
 
@@ -116,6 +120,7 @@ class KbLifecycleRobustnessTest {
             assertThat(service.ready()).isTrue();
         }
         finally {
+            source.releaseAfterFirstFailure();
             service.stop();
         }
     }
@@ -228,17 +233,44 @@ class KbLifecycleRobustnessTest {
 
         private volatile long version = 1L;
 
+        private volatile CountDownLatch gateAfterFirstFailure;
+
         FlakyCachedSource(Path dir, AiProperties.Kb kb) {
             this(new LocalDirKbSource(dir), kb);
         }
 
         private FlakyCachedSource(LocalDirKbSource delegate, AiProperties.Kb kb) {
-            super(delegate, new KbCache(new InMemoryKbCacheStore()), kb);
+            super(delegate, new KbCache(new InMemoryKbCacheStore(), 1L), kb);
             this.delegate = delegate;
         }
 
         void fail(boolean fail) {
             this.fail = fail;
+        }
+
+        void holdAfterFirstFailure() {
+            this.gateAfterFirstFailure = new CountDownLatch(1);
+        }
+
+        void releaseAfterFirstFailure() {
+            CountDownLatch gate = this.gateAfterFirstFailure;
+            if (gate != null) {
+                gate.countDown();
+            }
+        }
+
+        private void awaitSubsequentAttemptGate() throws KbSourceException {
+            CountDownLatch gate = this.gateAfterFirstFailure;
+            if (gate == null || this.attempts.get() < 1) {
+                return;
+            }
+            try {
+                gate.await();
+            }
+            catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                throw new KbSourceException("test gate interrupted", ex);
+            }
         }
 
         int attempts() {
@@ -269,6 +301,7 @@ class KbLifecycleRobustnessTest {
 
         @Override
         public KbSource.ManifestFetch fetchManifest(String previousEtag, boolean force) throws KbSourceException {
+            awaitSubsequentAttemptGate();
             this.attempts.incrementAndGet();
             if (this.fail) {
                 throw new KbSourceException("注入的重建失败（磁盘/Lucene 异常模拟）");
@@ -280,6 +313,7 @@ class KbLifecycleRobustnessTest {
         public KbSource.ManifestFetch fetchManifest(String previousEtag, boolean force, KbSource.RefreshBudget budget)
                 throws KbSourceException {
             // CachedKbSource 的现行调用链走三参重载；不覆写它，attempts 永远为 0（故障注入失效）。
+            awaitSubsequentAttemptGate();
             budget.check();
             this.attempts.incrementAndGet();
             if (this.fail) {

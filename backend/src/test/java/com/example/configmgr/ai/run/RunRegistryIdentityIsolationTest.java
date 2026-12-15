@@ -25,7 +25,7 @@ import static org.mockito.Mockito.mock;
  */
 class RunRegistryIdentityIsolationTest {
 
-	private static final String RUN_ID = "run-shared-emitter";
+	private static final String RUN_ID = TestRunIds.of("s-shared-emitter", "shared-emitter");
 
 	private static final TenantUser A = new TenantUser(1L, 101L);
 

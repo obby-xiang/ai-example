@@ -9,6 +9,7 @@ import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
 import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.ai.tool.ToolRegistry;
+import com.example.configmgr.ai.tool.ToolResultEnvelope;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
 import com.example.configmgr.common.AiStateUnavailableException;
 import com.example.configmgr.export.filter.ExportFilterDraftStore;
@@ -110,7 +111,10 @@ class SpToolCallingManagerEditedExportInputTest {
 
         String result = this.manager.resolvePending(RUN_ID, null, this.pending, input);
 
-        assertThat(result).isEqualTo("done");
+        ToolResultEnvelope envelope = ToolResultEnvelope.fromJson(result);
+        assertThat(envelope).isNotNull();
+        assertThat(envelope.message()).isEqualTo("done");
+        assertThat(envelope.code()).isEqualTo("REJECTED");
         verify(this.drafts).write(SESSION_ID, RUN_ID, items);
         verify(this.drafts).confirm(SESSION_ID, RUN_ID, CALL_ID);
         verify(this.preflight).refreshConfirmedExport(eq(this.pending), any(), eq(next), any());

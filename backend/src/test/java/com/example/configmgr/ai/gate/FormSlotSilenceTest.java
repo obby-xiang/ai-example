@@ -2,6 +2,7 @@ package com.example.configmgr.ai.gate;
 
 import com.example.configmgr.ai.run.TestRunRegistryFactory;
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.conformance.FrameWire;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.run.CancellationRegistry;
@@ -116,11 +117,12 @@ class FormSlotSilenceTest {
 
 	@Test
 	void knownSlotFormKeepsEntryLogAndModelReceiptButEmitsNoUserVisibleToolFrames() {
+		FrameWire wire = FrameWire.attachTo(this.registry.of(RUN_ID));
 		ToolExecutionResult result = manager(rejecting(ErrorCodes.FORM_SLOTS_ALREADY_KNOWN)).executeToolCalls(prompt(),
 				response());
 
 		// ① 用户可见面：一条会产生卡片的工具帧都不发（tool_start / frontend_tool_result 都不发）
-		assertThat(this.store.archivedTypes(RUN_ID))
+		assertThat(wire.types())
 			.as("零副作用的拒绝不该在界面上留下任何卡片帧")
 			.doesNotContain("tool_start", "frontend_tool_result", "frontend_tool_request", "suspended");
 		// ② 条目仍在：状态/码与既有结算口径逐字一致（审计、幂等、排障都靠它）
@@ -137,12 +139,13 @@ class FormSlotSilenceTest {
 
 	@Test
 	void unknownSlotFormStillReachesTheUser() {
+		FrameWire wire = FrameWire.attachTo(this.registry.of(RUN_ID));
 		// 放行的表单在 park=true 下会挂起等人填：本批以 RunParkedException 交还线程（生产控制流）
 		assertThatThrownBy(() -> manager(accepting()).executeToolCalls(prompt(), response()))
 			.isInstanceOf(RunParkedException.class);
 
 		// 修复不得过度：槽位未知/歧义时表单必须照常下发（挂起 + 请求帧 + 工具卡）
-		assertThat(this.store.archivedTypes(RUN_ID))
+		assertThat(wire.types())
 			.as("未知配置仍要能用表单收集")
 			.contains("suspended", "frontend_tool_request", "tool_start");
 		assertThat(this.store.pending(RUN_ID, CALL_ID).getStatus()).isEqualTo(PendingToolCall.PENDING);
@@ -151,11 +154,12 @@ class FormSlotSilenceTest {
 
 	@Test
 	void otherFrontendRejectionsStillShowTheirFailureCard() {
+		FrameWire wire = FrameWire.attachTo(this.registry.of(RUN_ID));
 		// 合成的"非系统拒绝"码：钉住静默面只认 schema/槽位这两个码，不按工具名一刀切
 		this.manager(rejecting("SOME_OTHER_ARGUMENT_REJECTION")).executeToolCalls(prompt(), response());
 
 		// 系统拒绝之外的入参拒绝照旧给用户一张"这次没执行"的卡
-		assertThat(this.store.archivedTypes(RUN_ID)).contains("tool_start", "frontend_tool_result");
+		assertThat(wire.types()).contains("tool_start", "frontend_tool_result");
 		assertThat(this.store.pending(RUN_ID, CALL_ID).getCode()).isEqualTo("SOME_OTHER_ARGUMENT_REJECTION");
 		assertThat(this.store.pending(RUN_ID, CALL_ID).asMap()).containsEntry("transcriptSegmentRequired", true);
 	}

@@ -4,6 +4,8 @@ import com.example.configmgr.ai.run.TestRunRegistryFactory;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.example.configmgr.ai.run.CancellationRegistry;
+import com.example.configmgr.ai.run.ClaimCoordinator;
+import com.example.configmgr.ai.run.ClaimToken;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
@@ -15,7 +17,9 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -55,6 +59,8 @@ class ConfirmGateToolKindTest {
 
 	private final CancellationRegistry cancellations = mock(CancellationRegistry.class);
 
+	private final ClaimCoordinator claimCoordinator = mock(ClaimCoordinator.class);
+
 	private final ConfirmGate gate = new ConfirmGate(this.store, this.registry, new AiProperties(), this.cancellations,
 			new ToolActivityBeacon(), List.of());
 
@@ -63,6 +69,10 @@ class ConfirmGateToolKindTest {
 	@BeforeEach
 	void setUp() {
 		this.identity = RequestContextUtils.useContext(1L, 101L);
+		when(this.claimCoordinator.tryClaim(any())).thenReturn(Optional.of(
+				new ClaimToken("gate-test", 1L, Instant.now().plusSeconds(300))));
+		when(this.claimCoordinator.release(anyString(), any(ClaimToken.class))).thenReturn(true);
+		this.gate.setClaimCoordinator(this.claimCoordinator);
 		when(this.cancellations.cancelState(RUN)).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.cancellations.onCancel(anyString(), any())).thenAnswer(invocation -> (AutoCloseable) () -> {
 		});

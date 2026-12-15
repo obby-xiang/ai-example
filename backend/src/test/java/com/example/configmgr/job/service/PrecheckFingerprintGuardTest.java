@@ -1,5 +1,8 @@
 package com.example.configmgr.job.service;
 
+import com.example.configmgr.ai.tenant.TenantContextExtension;
+import org.junit.jupiter.api.extension.ExtendWith;
+
 import com.example.configmgr.common.ConflictException;
 import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.definition.entity.ConfigField;
@@ -52,6 +55,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * <li><b>⑥ 仅 IMPORT 生效</b>：PUBLISH 不查指纹（无指纹也放行），仍按既有状态守卫拒绝未通过的预检查。</li>
  * </ol>
  */
+@ExtendWith(TenantContextExtension.class)
 @SpringBootTest
 @AutoConfigureMockMvc
 @TestPropertySource(properties = {

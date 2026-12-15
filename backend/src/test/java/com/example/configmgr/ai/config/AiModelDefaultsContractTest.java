@@ -9,6 +9,7 @@ import java.nio.charset.StandardCharsets;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+@org.junit.jupiter.api.extension.ExtendWith(com.example.configmgr.ai.tenant.TenantContextExtension.class)
 class AiModelDefaultsContractTest {
 
     private final AiConfigTestFixture fixture = new AiConfigTestFixture();

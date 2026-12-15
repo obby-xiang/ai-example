@@ -975,14 +975,14 @@ export const CONVERSATION_MESSAGE_SCOPED_KINDS: ReadonlySet<string> = new Set([
   'message_start', 'message_delta', 'message_end',
   'part_start', 'part_delta', 'part_end',
   'text_delta', 'reasoning_delta',
-  'tool_call', 'tool_result', 'tool_start',
+  'tool_call', 'tool_result', 'tool_start', 'frontend_tool_result',
   'delta', 'replay'
 ])
 
 /** 无消息/part 语义的业务帧闭集（不得携带 messageId/partId/open/closed/replay）。 */
 export const CONVERSATION_NON_MESSAGE_KINDS: ReadonlySet<string> = new Set([
   'start', 'context', 'confirm_request', 'confirm_decision',
-  'frontend_tool_request', 'frontend_tool_result', 'suspended',
+  'frontend_tool_request', 'suspended',
   'heartbeat', 'retry', 'done', 'error', 'terminal',
   'pending_card', 'card_update', 'card', 'run_switch', 'snapshot'
 ])
@@ -1005,7 +1005,7 @@ function validNonMessagePayload(kind: string, payload: Record<string, unknown>):
     return isString(payload.toolCallId) && payload.toolCallId.length > 0
       && isString(payload.name) && payload.name.length > 0
   }
-  if (kind === 'confirm_decision' || kind === 'frontend_tool_result') {
+  if (kind === 'confirm_decision') {
     return isString(payload.toolCallId) && payload.toolCallId.length > 0
   }
   return true

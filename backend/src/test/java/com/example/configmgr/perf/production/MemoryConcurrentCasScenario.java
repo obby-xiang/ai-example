@@ -66,8 +66,8 @@ final class MemoryConcurrentCasScenario implements ProductionScenario {
 					"final/staging/index share the session hash tag");
 		});
 		support.stage(dataset, "memory_seed_old_history", () -> support.identity(() -> {
-			repository.saveAll(dataset.sessionId, List.of(new UserMessage("legacy-history"),
-					new AssistantMessage("legacy-answer")));
+			repository.upsertRun(dataset.sessionId, new MemoryTurn("legacy-run", 1L),
+					List.of(new UserMessage("legacy-history"), new AssistantMessage("legacy-answer")), 100, true);
 		}));
 		return dataset;
 	}
@@ -143,7 +143,7 @@ final class MemoryConcurrentCasScenario implements ProductionScenario {
 					int run = i;
 					String runId = com.example.configmgr.ai.run.TestRunIds.of(dataset.sessionId, "run-" + run);
 					dataset.runIds.add(runId);
-					futures.add(pool.submit(() -> {
+					futures.add(pool.submit(support.commandMetrics.wrap(() -> {
 						barrier.await();
 						Thread.sleep((run + 1L) * 20L);
 						for (int retry = 0; retry < 3; retry++) {
@@ -155,7 +155,7 @@ final class MemoryConcurrentCasScenario implements ProductionScenario {
 									Math.max(100, runs * 8), false));
 						}
 						return null;
-					}));
+					})));
 				}
 				for (Future<?> future : futures) {
 					future.get();
@@ -170,7 +170,7 @@ final class MemoryConcurrentCasScenario implements ProductionScenario {
 		});
 		List<Message> merged = support.identity(() -> repository.findByConversationId(dataset.sessionId));
 		for (int i = 0; i < runs; i++) {
-			String expected = dataset.sessionId + "-run-" + i + "-retry-2-";
+			String expected = com.example.configmgr.ai.run.TestRunIds.of(dataset.sessionId, "run-" + i) + "-retry-2-";
 			support.require(dataset, "run_block_preserved_" + i,
 					merged.stream().anyMatch(message -> message.getText() != null && message.getText().startsWith(expected)),
 					"concurrent CAS retained the latest block for " + expected);

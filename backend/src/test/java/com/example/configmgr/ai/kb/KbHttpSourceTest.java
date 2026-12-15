@@ -20,6 +20,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * 矩阵 M19–M23：HTTP 源等价性、ETag 短路、sha 增量、5xx/超时 fail-open、鉴权头不泄漏。
  */
+@org.junit.jupiter.api.extension.ExtendWith(com.example.configmgr.ai.tenant.TenantContextExtension.class)
 class KbHttpSourceTest {
 
     private TestServer server;
@@ -74,7 +75,7 @@ class KbHttpSourceTest {
         int docHitsBefore = this.server.docHits.getOrDefault("14-currency-scope.md", new AtomicInteger()).get();
         int otherHitsBefore = this.server.docHits.getOrDefault("01-region-tariff.md", new AtomicInteger()).get();
 
-        this.server.mutateManifestSha("currency-scope");
+        this.server.mutateDocumentAndManifestSha("currency-scope", "\n追加一行用于变更摘要与 SHA 校验。\n");
         assertThat(service.refreshNow()).isTrue();
 
         assertThat(this.server.docHits.get("14-currency-scope.md").get())
@@ -94,7 +95,7 @@ class KbHttpSourceTest {
         assertThat(service.refreshNow()).isFalse();
 
         assertThat(service.status().docCount()).isEqualTo(docs);
-        assertThat(service.status().lastError()).contains("500");
+        assertThat(service.status().lastError()).isEqualTo("KB refresh failed; retry later");
         assertThat(service.search("费率", 3).hits()).isNotEmpty();
     }
 
@@ -108,7 +109,7 @@ class KbHttpSourceTest {
         KbService shortTimeout = service(this.server, Duration.ofMillis(150), null, KbTestSupport.tempDir("kb-http2-"));
         assertThat(shortTimeout.refreshNow()).isFalse();
         assertThat(shortTimeout.status().ready()).isFalse();
-        assertThat(shortTimeout.status().lastError()).contains("超时");
+        assertThat(shortTimeout.status().lastError()).isEqualTo("KB refresh failed; retry later");
     }
 
     @Test
@@ -124,7 +125,7 @@ class KbHttpSourceTest {
         KbService denied = service(this.server, Duration.ofSeconds(5), "Bearer sample-token-123",
                 KbTestSupport.tempDir("kb-http2-"));
         assertThat(denied.refreshNow()).isFalse();
-        assertThat(denied.status().lastError()).contains("401")
+        assertThat(denied.status().lastError()).isEqualTo("KB refresh failed; retry later")
                 .doesNotContain("sample-token-123");
     }
 
@@ -167,16 +168,20 @@ class KbHttpSourceTest {
             return "http://127.0.0.1:" + this.server.getAddress().getPort();
         }
 
-        void mutateManifestSha(String docId) throws IOException {
+        void mutateDocumentAndManifestSha(String docId, String suffix) throws IOException {
             var mapper = KbTestSupport.mapper();
-            var node = mapper.readTree(Files.readAllBytes(this.root.resolve("manifest.json")));
+            java.nio.file.Path manifestPath = this.root.resolve("manifest.json");
+            var node = mapper.readTree(Files.readAllBytes(manifestPath));
             for (var doc : node.get("docs")) {
                 if (docId.equals(doc.get("id").asText())) {
-                    ((com.fasterxml.jackson.databind.node.ObjectNode) doc).put("sha", "tampered-" + docId);
+                    java.nio.file.Path docPath = this.root.resolve(doc.get("file").asText());
+                    String content = Files.readString(docPath, StandardCharsets.UTF_8) + suffix;
+                    Files.writeString(docPath, content, StandardCharsets.UTF_8);
+                    ((com.fasterxml.jackson.databind.node.ObjectNode) doc).put("sha", KbHashing.sha256Text(content));
                 }
             }
             byte[] bytes = mapper.writerWithDefaultPrettyPrinter().writeValueAsBytes(node);
-            Files.write(this.root.resolve("manifest.json"), bytes);
+            Files.write(manifestPath, bytes);
             this.manifestEtag = KbHashing.sha256Hex(bytes);
         }
 

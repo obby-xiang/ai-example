@@ -1,5 +1,8 @@
 package com.example.configmgr.job.service;
 
+import com.example.configmgr.ai.tenant.TenantContextExtension;
+import org.junit.jupiter.api.extension.ExtendWith;
+
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.entity.JobItem;
 import com.example.configmgr.job.repo.JobItemRepository;
@@ -48,6 +51,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 会插入一条没人能再收的 RUNNING 条目（它的 {@code finishItem}/{@code updateItem} 因父作业终态恒为
  * 0 行）。两条用例分别覆盖"终态已提交后的迟到开工"和"与终态写并发的开工（真实行锁串行化）"。
  */
+@ExtendWith(TenantContextExtension.class)
 @SpringBootTest
 @TestPropertySource(properties = {
         "spring.datasource.url=jdbc:h2:mem:job-watchdog-items;DB_CLOSE_DELAY=-1",
@@ -107,6 +111,8 @@ class JobWatchdogItemConvergenceTest {
         task.setType(Task.TaskType.EXPORT);
         task.setTitle("看门狗条目收敛");
         task.setCurrentStep("EXPORT");
+        task.setTenantId(1L);
+        task.setUserId(101L);
         this.taskId = this.taskRepository.save(task).getId();
     }
 

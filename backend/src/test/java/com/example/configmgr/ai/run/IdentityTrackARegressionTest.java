@@ -349,7 +349,8 @@ class IdentityTrackARegressionTest {
         AtomicReference<TurnFact> captured = new AtomicReference<>();
         ConversationTerminalKernel kernel = new ConversationTerminalKernel(null, null, null, null, null) {
             @Override
-            public Result tryCommit(RunSnapshot run, ClaimToken claim, String status, TurnFact finalTurn) {
+            public Result tryCommit(RunSnapshot run, ClaimToken claim, String status, TurnFact finalTurn,
+                                    String runLeaseOwner) {
                 captured.set(finalTurn);
                 return Result.success();
             }
@@ -410,7 +411,8 @@ class IdentityTrackARegressionTest {
         AtomicReference<TurnFact> captured = new AtomicReference<>();
         ConversationTerminalKernel kernel = new ConversationTerminalKernel(null, null, null, null, null) {
             @Override
-            public Result tryCommit(RunSnapshot run, ClaimToken claim, String status, TurnFact finalTurn) {
+            public Result tryCommit(RunSnapshot run, ClaimToken claim, String status, TurnFact finalTurn,
+                                    String runLeaseOwner) {
                 captured.set(finalTurn);
                 return Result.success();
             }

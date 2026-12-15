@@ -24,6 +24,7 @@ import static org.assertj.core.api.Assertions.assertThat;
         "spring.ai.openai.chat.options.model=seed-model",
         "app.ai.config.reload-interval=0s",
         "app.ai.resume.on-startup=false" })
+@org.junit.jupiter.api.extension.ExtendWith(com.example.configmgr.ai.tenant.TenantContextExtension.class)
 class AiConfigSeederAssignedIdTest {
 
     @Autowired
@@ -42,8 +43,9 @@ class AiConfigSeederAssignedIdTest {
 
     @Test
     void startupSeederAssignsTimeBasedIdsAndKeepsProviderModelAssociation() {
-        AiProvider provider = this.providerRepository.findByCode(AiConfigService.ENV_PROVIDER_CODE).orElseThrow();
-        List<AiProviderModel> models = this.modelRepository.findByProviderId(provider.getId());
+        AiProvider provider = this.providerRepository
+                .findByTenantIdAndCode(1L, AiConfigService.ENV_PROVIDER_CODE).orElseThrow();
+        List<AiProviderModel> models = this.modelRepository.findByTenantIdAndProviderId(1L, provider.getId());
 
         assertThat(provider.getId()).isGreaterThan(1_000_000_000_000L);
         assertThat(models).hasSize(1);

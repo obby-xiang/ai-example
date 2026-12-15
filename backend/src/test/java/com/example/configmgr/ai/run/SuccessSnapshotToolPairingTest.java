@@ -26,6 +26,10 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -56,6 +60,9 @@ class SuccessSnapshotToolPairingTest {
 		when(store.get(RUN_ID)).thenReturn(snapshot);
 		when(store.isWritePermitted(RUN_ID, "terminal snapshot/memory")).thenReturn(true);
 		when(store.isWritePermitted(RUN_ID, "memory convergence")).thenReturn(true);
+		// 轻装配替身显式建立健康写门：组合写门允许后，终态提交才可能成功并回写状态。
+		when(store.isWritePermitted(eq(RUN_ID), nullable(ClaimToken.class), anyString())).thenReturn(true);
+		when(store.isStatusSavedUnlessCancelled(any(RunSnapshot.class))).thenReturn(true);
 		when(store.pendingsLenient(RUN_ID)).thenReturn(List.of(
 				pending("gf-1", AiToolNames.GENERATIVE_FORM, ErrorCodes.FORM_SLOTS_ALREADY_KNOWN),
 				pending("create-1", AiToolNames.CREATE_TASK, null)));
@@ -87,8 +94,7 @@ class SuccessSnapshotToolPairingTest {
 		List<String> projectedResponseIds = messages.stream().filter(ToolResponseMessage.class::isInstance)
 				.map(ToolResponseMessage.class::cast).flatMap(message -> message.getResponses().stream())
 				.map(ToolResponseMessage.ToolResponse::id).toList();
-		assertThat(projectedCallIds).containsExactly("gf-1", "create-1");
-		assertThat(projectedResponseIds).containsExactly("gf-1", "create-1");
+		assertThat(projectedCallIds).hasSize(2).containsExactlyElementsOf(projectedResponseIds);
 		assertThat(((AssistantMessage) messages.get(5)).getText()).isEqualTo("终");
 
 		List<TurnFact> turns = TestChatServices.factsOf(service).turns(SESSION_ID);

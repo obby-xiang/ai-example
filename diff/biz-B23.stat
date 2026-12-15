@@ -1,0 +1,7 @@
+ .../configmgr/task/service/TaskService.java        | 31 ++++----
+ .../configmgr/task/service/TaskSseService.java     | 10 ++-
+ .../service/TaskSelectDefsInitialStepTest.java     | 83 ++++++++++++++++------
+ .../configmgr/task/service/TaskSseServiceTest.java | 16 +++++
+ frontend/src/views/ExportWizardView.vue            | 11 ++-
+ .../export-wizard-selection-initialized.spec.ts    | 16 +++--
+ 6 files changed, 118 insertions(+), 49 deletions(-)

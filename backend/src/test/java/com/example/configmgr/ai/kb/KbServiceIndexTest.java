@@ -9,6 +9,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * 矩阵 M3/M4/M5/M6：中文召回、别名召回、top_k 截断、三态空结果、命中档位。
  */
+@org.junit.jupiter.api.extension.ExtendWith(com.example.configmgr.ai.tenant.TenantContextExtension.class)
 class KbServiceIndexTest {
 
     @Test

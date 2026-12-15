@@ -10,6 +10,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * 追加 4 矩阵：aliases_en 桥接（英文查询命中中文语料）、提示词规则、样例覆盖。
  */
+@org.junit.jupiter.api.extension.ExtendWith(com.example.configmgr.ai.tenant.TenantContextExtension.class)
 class KbI18nTest {
 
     @Test

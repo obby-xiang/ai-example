@@ -48,6 +48,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 		"app.ai.resume.on-startup=false",
 		"AI_SECRET_KEK=WlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlo=" })
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
+@org.junit.jupiter.api.extension.ExtendWith(com.example.configmgr.ai.tenant.TenantContextExtension.class)
 class AiConfigWritePersistenceTest {
 
 	/** base64 的 32 字节（0x5a）：测试用 KEK，与生产无关（常量内联：@TestPropertySource 只收常量表达式）。 */
@@ -76,8 +77,9 @@ class AiConfigWritePersistenceTest {
 	@Order(1)
 	void startsEmptyWithTheMigrationVersion() {
 		assertThat(this.jdbcTemplate.queryForObject("SELECT COUNT(*) FROM ai_provider", Long.class)).isZero();
-		assertThat(this.jdbcTemplate.queryForObject(
-				"SELECT value_json FROM ai_setting WHERE setting_key='config.version'", String.class)).isEqualTo("1");
+		assertThat(this.jdbcTemplate.queryForList(
+				"SELECT value_json FROM ai_setting WHERE tenant_id = 1 AND setting_key='config.version'", String.class))
+			.isEmpty();
 		assertThat(this.configService.availability().available()).isFalse();
 	}
 
@@ -85,7 +87,8 @@ class AiConfigWritePersistenceTest {
 	@Order(2)
 	void privateBaseUrlIsRejectedByTheRealEndpoint() throws Exception {
 		this.mockMvc
-			.perform(post("/api/ai/providers").contentType(MediaType.APPLICATION_JSON)
+			.perform(post("/api/ai/providers").header("X-Tenant-Id", "1").header("X-User-Id", "101")
+				.contentType(MediaType.APPLICATION_JSON)
 				.content("{\"code\":\"loop\",\"displayName\":\"回环\",\"baseUrl\":\"http://127.0.0.1:18399\"}"))
 			.andExpect(status().isBadRequest())
 			.andExpect(jsonPath("$.code").value("BLOCKED_PRIVATE_ENDPOINT"));
@@ -96,7 +99,8 @@ class AiConfigWritePersistenceTest {
 	@Order(3)
 	void createPersistsTheEncryptedKeyAndBumpsTheVersion() throws Exception {
 		MvcResult result = this.mockMvc
-			.perform(post("/api/ai/providers").contentType(MediaType.APPLICATION_JSON)
+			.perform(post("/api/ai/providers").header("X-Tenant-Id", "1").header("X-User-Id", "101")
+				.contentType(MediaType.APPLICATION_JSON)
 				.content("{\"code\":\"custom-1\",\"displayName\":\"自定义端点\",\"baseUrl\":\"https://api.deepseek.com\","
 						+ "\"apiKey\":\"" + KEY + "\"}"))
 			.andExpect(status().isOk())
@@ -114,13 +118,14 @@ class AiConfigWritePersistenceTest {
 		assertThat(providerId).isPositive();
 
 		Map<String, Object> row = this.jdbcTemplate
-			.queryForMap("SELECT key_cipher, key_last4, key_ref, source FROM ai_provider WHERE code='custom-1'");
+			.queryForMap("SELECT key_cipher, key_last4, key_ref, source FROM ai_provider WHERE tenant_id=1 AND code='custom-1'");
 		assertThat((String) row.get("KEY_CIPHER")).startsWith("v1.k1.");
 		assertThat((String) row.get("KEY_LAST4")).isEqualTo("9900");
 		assertThat((String) row.get("KEY_REF")).isEqualTo("DB");
 		assertThat((String) row.get("SOURCE")).isEqualTo("DB");
 		assertThat(this.jdbcTemplate.queryForObject(
-				"SELECT value_json FROM ai_setting WHERE setting_key='config.version'", String.class)).isEqualTo("2");
+				"SELECT value_json FROM ai_setting WHERE tenant_id=1 AND setting_key='config.version'", String.class))
+			.isEqualTo("1");
 
 		// 读路径快照立刻可用 —— 但默认目标还缺"这一家自己的模型"：明确 NO_MODEL_CONFIGURED，
 		// 不借 env / 别家的模型名。
@@ -131,7 +136,8 @@ class AiConfigWritePersistenceTest {
 
 		// allowlist 一行（后续默认参数与硬删闸都依赖它存在）
 		this.mockMvc
-			.perform(post("/api/ai/providers/" + providerId + "/models").contentType(MediaType.APPLICATION_JSON)
+			.perform(post("/api/ai/providers/" + providerId + "/models").header("X-Tenant-Id", "1")
+				.header("X-User-Id", "101").contentType(MediaType.APPLICATION_JSON)
 				.content("{\"modelId\":\"m-1\",\"maxContext\":8000,\"maxOutput\":2048}"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.data.modelId").value("m-1"));
@@ -175,14 +181,15 @@ class AiConfigWritePersistenceTest {
 	void defaultsRoundTripThroughTheSettingsEndpoint() throws Exception {
 		// 当前协议成对提交默认目标：providerId 必填（不再按 modelId 猜 provider）。
 		this.mockMvc
-			.perform(put("/api/ai/settings/defaults").contentType(MediaType.APPLICATION_JSON)
+			.perform(put("/api/ai/settings/defaults").header("X-Tenant-Id", "1").header("X-User-Id", "101")
+				.contentType(MediaType.APPLICATION_JSON)
 				.content("{\"modelId\":\"m-1\",\"providerId\":\"" + providerId + "\",\"temperature\":0.3,"
 						+ "\"topP\":0.9,\"maxTokens\":1024,\"allowUserParams\":false}"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.data.modelId").value("m-1"))
 			.andExpect(jsonPath("$.data.providerId").value(providerId.toString()));
 
-		this.mockMvc.perform(get("/api/ai/settings/defaults"))
+		this.mockMvc.perform(get("/api/ai/settings/defaults").header("X-Tenant-Id", "1").header("X-User-Id", "101"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.data.modelId").value("m-1"))
 			.andExpect(jsonPath("$.data.providerId").value(providerId.toString()))
@@ -196,7 +203,8 @@ class AiConfigWritePersistenceTest {
 	@Order(7)
 	void updateAndSoftDeleteKeepTheRowAndClearTheKeyOnDemand() throws Exception {
 		this.mockMvc
-			.perform(put("/api/ai/providers/" + providerId).contentType(MediaType.APPLICATION_JSON)
+			.perform(put("/api/ai/providers/" + providerId).header("X-Tenant-Id", "1").header("X-User-Id", "101")
+				.contentType(MediaType.APPLICATION_JSON)
 				.content("{\"displayName\":\"改过名\",\"clearKey\":true}"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.data.displayName").value("改过名"))
@@ -204,22 +212,24 @@ class AiConfigWritePersistenceTest {
 			.andExpect(jsonPath("$.data.keyRef").value("NONE"));
 
 		Map<String, Object> row = this.jdbcTemplate
-			.queryForMap("SELECT key_cipher, key_last4, key_ref, display_name FROM ai_provider WHERE code='custom-1'");
+			.queryForMap("SELECT key_cipher, key_last4, key_ref, display_name FROM ai_provider WHERE tenant_id=1 AND code='custom-1'");
 		assertThat(row.get("KEY_CIPHER")).isNull();
 		assertThat(row.get("KEY_LAST4")).isNull();
 		assertThat((String) row.get("KEY_REF")).isEqualTo("NONE");
 		assertThat((String) row.get("DISPLAY_NAME")).isEqualTo("改过名");
 
 		// 硬删被模型引用挡住
-		this.mockMvc.perform(delete("/api/ai/providers/" + providerId).param("hard", "true"))
+		this.mockMvc.perform(delete("/api/ai/providers/" + providerId).header("X-Tenant-Id", "1")
+				.header("X-User-Id", "101").param("hard", "true"))
 			.andExpect(status().isConflict())
 			.andExpect(jsonPath("$.code").value("PROVIDER_IN_USE"));
 
-		this.mockMvc.perform(delete("/api/ai/providers/" + providerId))
+		this.mockMvc.perform(delete("/api/ai/providers/" + providerId).header("X-Tenant-Id", "1")
+				.header("X-User-Id", "101"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.data.enabled").value(false));
 		assertThat(this.jdbcTemplate.queryForObject(
-				"SELECT enabled FROM ai_provider WHERE code='custom-1'", Boolean.class)).isFalse();
+				"SELECT enabled FROM ai_provider WHERE tenant_id=1 AND code='custom-1'", Boolean.class)).isFalse();
 	}
 
 	@Test

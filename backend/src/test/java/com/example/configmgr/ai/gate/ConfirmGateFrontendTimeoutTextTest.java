@@ -2,25 +2,35 @@ package com.example.configmgr.ai.gate;
 
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.run.CancellationRegistry;
+import com.example.configmgr.ai.run.ClaimCoordinator;
+import com.example.configmgr.ai.run.ClaimToken;
 import com.example.configmgr.ai.run.LeaseService;
 import com.example.configmgr.ai.run.PendingToolCall;
+import com.example.configmgr.ai.run.RunParkedException;
 import com.example.configmgr.ai.run.RunRegistry;
+import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SseChatEmitter;
+import com.example.configmgr.ai.run.TestRunIds;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 
 import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -55,15 +65,9 @@ import static org.mockito.Mockito.when;
  */
 class ConfirmGateFrontendTimeoutTextTest {
 
-    private static final String RUN_ID = "run-timeout-text";
+    private static final String RUN_ID = TestRunIds.of("run-timeout-text", "timeout-text");
 
     private static final String TOOL_CALL_ID = "call-timeout-text";
-
-    /**
-     * "确认门不会超时"用例的观察窗口：跨过多个心跳节拍（2s）后仍未决，且在提交决策后立即收敛。
-     * 原上限（240s）无法在单测里真等，故本用例锁的是<b>语义</b>：没有到期分支、没有 timeout 帧。
-     */
-    private static final long CONFIRM_OBSERVE_MILLIS = 2500L;
 
     /** 从文案里读秒（"未在 N 秒内收到前端回执"），只认产出物本身，不认注入值。 */
     private static final Pattern SECONDS_IN_TEXT = Pattern.compile("未在 (\\d+) 秒内收到前端回执");
@@ -89,6 +93,10 @@ class ConfirmGateFrontendTimeoutTextTest {
 
     private final SseChatEmitter emitter = mock(SseChatEmitter.class);
 
+    private final ClaimCoordinator claimCoordinator = mock(ClaimCoordinator.class);
+
+    private final ControlledRetryScheduler scheduler = new ControlledRetryScheduler();
+
     @ParameterizedTest(name = "注入 {0} 秒 ⇒ 文案秒数为 {0}")
     @ValueSource(ints = { 2, 3 })
     @DisplayName("前端工具回执超时：文案里的秒数随注入的配置值走，不再说「未获得数据」")
@@ -98,7 +106,13 @@ class ConfirmGateFrontendTimeoutTextTest {
             PendingToolCall entry = pending(PendingToolCall.KIND_FRONTEND, "download_export_files");
             stubCommon(entry);
 
-            PendingToolCall resolved = gate.awaitFrontendResult(RUN_ID, entry);
+            assertThatThrownBy(() -> gate.awaitFrontendResult(RUN_ID, entry))
+                    .isInstanceOf(RunParkedException.class);
+            assertThat(this.scheduler.tasks).as("park 后按注入上限调度到期收敛").hasSize(1);
+            this.scheduler.runAll();
+            ArgumentCaptor<PendingToolCall> captor = ArgumentCaptor.forClass(PendingToolCall.class);
+            verify(this.store).putPending(eq(RUN_ID), captor.capture());
+            PendingToolCall resolved = captor.getValue();
 
             assertThat(resolved.getStatus()).isEqualTo(PendingToolCall.TIMEOUT);
             assertThat(resolved.getReason()).isEqualTo("FRONTEND_TIMEOUT");
@@ -123,38 +137,24 @@ class ConfirmGateFrontendTimeoutTextTest {
 
     /** {@code generative_form}：同一路径、按工具名豁免 —— 即使前端工具上限只有 1s，表单也照样等。 */
     @Test
-    @DisplayName("generative_form 不超时：前端工具上限 1s 也照样等用户填表")
-    void generativeFormIgnoresFrontendToolTimeout() throws Exception {
-        ConfirmGate gate = gateWithFrontendTimeoutSeconds(1);
-        PendingToolCall entry = pending(PendingToolCall.KIND_FRONTEND, "generative_form");
-        stubCommon(entry);
+    @DisplayName("generative_form 不超时：前端工具上限 1s 也不排到期任务，决策照常受理")
+    void generativeFormIgnoresFrontendToolTimeout() {
+        try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+            ConfirmGate gate = gateWithFrontendTimeoutSeconds(1);
+            PendingToolCall entry = pending(PendingToolCall.KIND_FRONTEND, "generative_form");
+            stubCommon(entry);
 
-        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newSingleThreadExecutor();
-        try {
-            java.util.concurrent.Future<PendingToolCall> awaited = pool.submit(() -> {
-                // pool 线程没有主线程身份；门内 LocalRunKey 需要 tenant/user，按测试统一身份补作用域。
-                try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
-                    return gate.awaitFrontendResult(RUN_ID, entry);
-                }
-            });
-            Thread.sleep(CONFIRM_OBSERVE_MILLIS);
-            assertThat(awaited.isDone())
+            assertThatThrownBy(() -> gate.awaitFrontendResult(RUN_ID, entry))
+                    .isInstanceOf(RunParkedException.class);
+            assertThat(this.scheduler.tasks)
                     .as("生成式表单没有死线（裁决第 2 条）：1s 上限对它不生效")
-                    .isFalse();
+                    .isEmpty();
 
-            // 决策信号的 latch 键同样按 tenant/user 拼出：主线程提交也需同一测试身份作用域。
-            ConfirmGate.Submission submission;
-            try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
-                submission = GateCalls.submit(gate, RUN_ID, TOOL_CALL_ID, "{\"keyword\":\"CNY\"}", "test");
-            }
+            ConfirmGate.Submission submission = GateCalls.submit(gate, RUN_ID, TOOL_CALL_ID,
+                    "{\"keyword\":\"CNY\"}", "test");
             assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
-
-            PendingToolCall resolved = awaited.get(5, java.util.concurrent.TimeUnit.SECONDS);
-            assertThat(resolved.getStatus()).isEqualTo(PendingToolCall.FRONTEND_RESULT);
+            assertThat(entry.getStatus()).isEqualTo(PendingToolCall.FRONTEND_RESULT);
             verify(this.emitter).frontendToolRequest(entry, null);
-        }
-        finally {
-            pool.shutdownNow();
         }
     }
 
@@ -167,17 +167,48 @@ class ConfirmGateFrontendTimeoutTextTest {
     private ConfirmGate gate(Consumer<AiProperties> tune) {
         AiProperties properties = new AiProperties();
         tune.accept(properties);
-        return new ConfirmGate(this.store, this.registry, properties, this.cancellations, this.beacon, List.of());
+        ConfirmGate gate = new ConfirmGate(this.store, this.registry, properties, this.cancellations, this.beacon,
+                List.of(), Runnable::run, null, this.scheduler);
+        when(this.claimCoordinator.tryClaim(any())).thenReturn(Optional.of(
+                new ClaimToken("gate-timeout", 1L, Instant.now().plusSeconds(300))));
+        when(this.claimCoordinator.release(anyString(), any(ClaimToken.class))).thenReturn(true);
+        gate.setClaimCoordinator(this.claimCoordinator);
+        return gate;
     }
 
-    /** 只 stub 等待循环真会读到的东西：闸门唤醒通道、取消通道、回执帧出口、状态读取。 */
+    /** 只 stub park/到期路径真会读到的东西：帧出口、取消通道、快照与待决状态读取。 */
     private void stubCommon(PendingToolCall entry) {
         when(this.registry.of(RUN_ID)).thenReturn(this.emitter);
         when(this.cancellations.cancelState(RUN_ID)).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);
-        when(this.cancellations.onCancel(anyString(), any())).thenReturn(() -> {
-        });
-        // 等待循环每拍重读一次；返回同一实例 = 一直 PENDING（模拟"外部始终没给结论"）
+        RunSnapshot snapshot = new RunSnapshot();
+        snapshot.setRunId(RUN_ID);
+        snapshot.setSessionId("s-timeout-text");
+        snapshot.setTenantId(1L);
+        snapshot.setUserId(101L);
+        snapshot.setStatus(RunSnapshot.SUSPENDED);
+        when(this.store.get(RUN_ID)).thenReturn(snapshot);
+        // 等待/到期路径复读待决条目；返回同一实例 = 未决时一直 PENDING。
         when(this.store.pending(RUN_ID, TOOL_CALL_ID)).thenReturn(entry);
+    }
+
+    /** 可控重试调度替身：不真等秒数，由用例显式驱动到期任务。 */
+    static final class ControlledRetryScheduler implements ConfirmGate.RetryScheduler {
+
+        final List<Runnable> tasks = new ArrayList<>();
+
+        @Override
+        public AutoCloseable schedule(Runnable task, Duration delay) {
+            this.tasks.add(task);
+            return () -> {
+            };
+        }
+
+        void runAll() {
+            List<Runnable> copy = new ArrayList<>(this.tasks);
+            this.tasks.clear();
+            copy.forEach(Runnable::run);
+        }
+
     }
 
     /** 从产出的文案里读回秒数（正则提取，不用注入值拼串 —— 否则断言与实现同源）。 */

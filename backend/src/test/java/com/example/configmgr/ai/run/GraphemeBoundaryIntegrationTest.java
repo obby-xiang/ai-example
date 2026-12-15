@@ -81,6 +81,17 @@ class GraphemeBoundaryIntegrationTest {
                 .hasMessageContaining("originalChars=" + (cluster.length() + 1));
     }
 
+    @Test
+    void serializationFailureReturnsEmptyBytesAndKeepsSplitFailureClosed() {
+        Map<String, Object> frame = skeleton("x");
+        frame.put("self", frame);
+
+        assertThat(FrameSizeLimiter.apply(frame, 1024)).isEmpty();
+        assertThatThrownBy(() -> FrameSizeLimiter.splitStringValue(frame, "text", 1024))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Failed to serialize frame skeleton");
+    }
+
     private void assertGrapheme(String cluster, String sanitizedCluster) {
         assertGrapheme(cluster, sanitizedCluster, sanitizedCluster.length());
     }
