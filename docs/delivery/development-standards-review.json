@@ -325,6 +325,57 @@
           "reason": "已核对 K3 终审 agent-1817 APPROVED、DeepSeek 独立复审 agent-294 APPROVED 与施工报告，并逐 hunk 复核最终暂存 RecoveryCoordinator.java 均在批准链范围内；IDEA Reformat 后 diff 仅一处缩进并再次核对；真实 IDEA Maven 编译 418 个源文件 BUILD SUCCESS，日志见 <local-log-dir>/compile-round7-recovery-commit.log；RecoveryCoordinatorExecuteAuthorityTest.java 作为测试代码排除于指纹，历史 RED/GREEN 及 154 项回归日志见 <local-log-dir>/red-round7-execute-authority.log、<local-log-dir>/green-round7-execute-authority.log、<local-log-dir>/green-round7-authority-regression.log，提交后回归与 H10 另行记录；未运行真实模型服务与全量测试。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:e0c3f2c12efaa260b030a8f73642f32c004ebee99871b1634c7a024b73fa0435",
+      "status": "reviewed",
+      "reason": "对当前暂存区唯一纳管生产文件 ConversationSnapshotProjector.java（7 insertions / 2 deletions，3 个 hunk）逐文件逐 hunk 复核：applyDelta 在 partId 提前返回前记录非 null 的 delta.closed 到 MutableMessage；MutableMessage 新增默认 false 的 closed 字段；toViewMessage 按 closed 输出 CLOSED/STREAMING。applyCandidate、TerminalCommit、ConversationTerminalKernel、RecoveryCoordinator 均未修改。该修复使 mergeActiveEvents 重投影与逐事件 applyCandidate 对 closed 序列状态一致，closed=false 可恢复 STREAMING，修复 H10 旧 Snapshot 活动消息 CLOSED 被重投影为 STREAMING 导致 COMMIT_SCRIPT consistency 失败返回 -9。K3 终审 agent-1817 APPROVED、DeepSeek 独立审查 agent-294 APPROVED 与施工报告一致。生产文件经 IDEA MCP Reformat Code 返回 ok 且 diff 未变；真实 IDEA Maven 编译 418 个源文件 BUILD SUCCESS，日志见 <local-log-dir>/compile-h10-closed-status-commit.log。B6Batch2ARealRedisTest.java 本次仅暂存本片 2 项测试及 helper（134 行，排除他人活动测试与 import hunk），测试代码不计入指纹；RED 2 项失败且确认 invalid terminal commit command -9，GREEN 2/2 及相邻 27 项通过，日志见 <local-log-dir>/red-h10-closed-status.log、<local-log-dir>/green-h10-closed-status.log、<local-log-dir>/green-h10-closed-status-adjacent.log，提交后回归与 H10 另行记录；H10 与真实模型服务在记录时 NOT_RUN。",
+      "reviewedAt": "2026-12-15T03:23:30.000Z",
+      "reviewer": "K3 agent-1817 终审 APPROVED；DeepSeek agent-294 独立审查 APPROVED；DeepSeek agent-301 按暂存区提交",
+      "specChanges": [
+        {
+          "change": "ConversationSnapshotProjector 的 MutableMessage 增加默认 false 的 closed 字段；applyDelta 在 partId 为空提前返回之前记录非 null 的 delta.closed；toViewMessage 按 closed 输出 CLOSED 或 STREAMING。",
+          "reason": "mergeActiveEvents 重投影原先固定输出 STREAMING，而 applyCandidate 按当前事件 closed 输出 CLOSED/STREAMING；H10 中旧 Snapshot 的活动消息因最后 tool_result closed=true 为 CLOSED，重投影为 STREAMING，TerminalCommit 的 consistentTerminalSnapshot 对非 finalTurn 消息执行完整 sameValue 比较时返回 false，Lua COMMIT_SCRIPT 返回 -9。",
+          "impact": "活动事件重投影状态与逐事件 applyCandidate 一致，后续 closed=false 可覆盖 true 恢复 STREAMING；parts、角色、顺序、metadata 和其他 run 卡片投影不变，applyCandidate 与终态 Lua、权限协调器均未修改；真实归档消息事件要求 closed 非空，重投影域内无 closed=null 分叉。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ConversationSnapshotProjector.java",
+          "status": "checked",
+          "reason": "逐 hunk 查看三处变更：applyDelta 在 full replay 清 parts 之后、partId 为空返回之前设置 message.closed = delta.closed()（仅非 null）；MutableMessage 增加 private boolean closed 默认 false；toViewMessage 使用 this.closed ? CLOSED : STREAMING 且保留原 messageId/role/parts/Map.of()。未改动 applyCandidate；IDEA Reformat 返回 ok 后 diff 仍仅这三处，无额外格式化噪声。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本批未新增依赖、import、配置或工具库；ConversationSnapshotProjector 沿用现有 MutableMessage、StringUtils、Map 与 ConversationViewSnapshot 结构，不引入新工具或第二套投影实现。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "仅增加私有 boolean 字段与条件赋值，保持现有 Java 21 与内部类风格；无新 API 签名、无废弃调用、无空值放宽；生产文件经 IDEA MCP Reformat Code 后 diff 不变。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "本批未新增或修改 catch、日志、失败关闭或异常出口；closed 字段和状态映射为纯内存投影逻辑，不涉及异常处理变化。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批只修复后端快照投影消息状态，不涉及前端组件、用户可见文案、确认卡片、i18n 或 ToC 交互变化。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "事件重投影读取 Redis 事件 delta 的 closed 字段并在内存维护最后关闭状态；未修改 Redis 键、TTL、Lua 脚本、终态提交协议或并发顺序，closed=false 可恢复 STREAMING 与 applyCandidate 一致。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批未修改 JSON/SSE 帧解析、Unicode 转换、文本截断或字素簇处理；仅记录并发布尔 closed 状态并映射为固定状态字符串。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "已逐 hunk 核对最终暂存生产 diff 与 K3 agent-1817 终审、DeepSeek agent-294 独立审查和施工报告一致；IDEA Reformat 返回 ok 且无 diff 变化，真实 IDEA Maven 编译 418 个源文件 BUILD SUCCESS，日志见 <local-log-dir>/compile-h10-closed-status-commit.log；B6 测试仅暂存本片 2 项测试及 helper（134 行），RED 2 项失败并确认 -9、GREEN 2/2、相邻 27 项全绿，日志见 <local-log-dir>/red-h10-closed-status.log、<local-log-dir>/green-h10-closed-status.log、<local-log-dir>/green-h10-closed-status-adjacent.log；提交后回归与 H10 另行记录，未运行真实模型服务。"
+        }
+      }
     }
   ]
 }

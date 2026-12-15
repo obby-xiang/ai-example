@@ -398,6 +398,9 @@ public class ConversationSnapshotProjector {
         if ("full".equals(delta.replay())) {
             message.parts.clear();
         }
+        if (delta.closed() != null) {
+            message.closed = delta.closed();
+        }
         if (StringUtils.isBlank(delta.partId())) {
             return;
         }
@@ -456,6 +459,8 @@ public class ConversationSnapshotProjector {
 
         private final List<ConversationViewSnapshot.ViewPart> parts = new ArrayList<>();
 
+        private boolean closed;
+
         private MutableMessage(String messageId, String role) {
             this.messageId = messageId;
             this.role = role;
@@ -488,8 +493,8 @@ public class ConversationSnapshotProjector {
         }
 
         private ConversationViewSnapshot.ViewMessage toViewMessage() {
-            return new ConversationViewSnapshot.ViewMessage(this.messageId, this.role, "STREAMING",
-                    this.parts, Map.of());
+            return new ConversationViewSnapshot.ViewMessage(this.messageId, this.role,
+                    this.closed ? "CLOSED" : "STREAMING", this.parts, Map.of());
         }
     }
 }

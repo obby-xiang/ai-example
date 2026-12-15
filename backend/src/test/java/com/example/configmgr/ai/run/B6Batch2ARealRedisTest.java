@@ -791,6 +791,140 @@ class B6Batch2ARealRedisTest {
     }
 
     @Test
+    void terminalKernelCommitsWhenActiveClosedMessageIsReprojectedAndReplaysSameEventId() throws Exception {
+        String activeMessageId = "assistant-" + RUN;
+        String partId = "host-start-export-" + RUN + "-1";
+        ConversationViewSnapshot current = this.events.snapshot(CID);
+        ConversationViewSnapshot.ViewMessage m1 = new ConversationViewSnapshot.ViewMessage("m1", "ASSISTANT",
+                "STREAMING",
+                List.of(new ConversationViewSnapshot.ViewPart("p1", "text", "hello", true, false)), Map.of());
+        ConversationViewSnapshot.ViewMessage openAssistant = new ConversationViewSnapshot.ViewMessage(
+                activeMessageId, "ASSISTANT", "STREAMING",
+                List.of(new ConversationViewSnapshot.ViewPart(partId, "tool", "", true, false)), Map.of());
+        List<ConversationViewSnapshot.ViewMessage> openMessages = new ArrayList<>(List.of(m1, openAssistant));
+        ConversationViewSnapshot openSnapshot = new ConversationViewSnapshot(CID, current.version(),
+                current.coveredSeq(), RUN, "RUNNING", openMessages, current.pendingCards());
+        Map<String, Object> openPayload = new LinkedHashMap<>();
+        openPayload.put("role", "ASSISTANT");
+        openPayload.put("partKind", "tool");
+        openPayload.put("kind", "tool_start");
+        AppendResult openAppend = this.events.append(new ConversationEventCandidate(CID, RUN, RUN_EPOCH, CLAIM_FENCE,
+                "evt-h10-active-open", current.version(), "tool_start", openPayload, "delta", activeMessageId,
+                partId, true, false, current.coveredSeq(), openSnapshot));
+        assertThat(openAppend.eventSeq()).isEqualTo(2L);
+
+        ConversationViewSnapshot opened = this.events.snapshot(CID);
+        assertThat(messageById(opened, activeMessageId).status()).isEqualTo("STREAMING");
+        ConversationViewSnapshot.ViewMessage closedAssistant = new ConversationViewSnapshot.ViewMessage(
+                activeMessageId, "ASSISTANT", "CLOSED",
+                List.of(new ConversationViewSnapshot.ViewPart(partId, "tool", "", false, true)), Map.of());
+        List<ConversationViewSnapshot.ViewMessage> closedMessages = new ArrayList<>();
+        for (ConversationViewSnapshot.ViewMessage message : opened.messages()) {
+            closedMessages.add(activeMessageId.equals(message.messageId()) ? closedAssistant : message);
+        }
+        ConversationViewSnapshot closedSnapshot = new ConversationViewSnapshot(CID, opened.version(),
+                opened.coveredSeq(), RUN, "RUNNING", closedMessages, opened.pendingCards());
+        Map<String, Object> closePayload = new LinkedHashMap<>();
+        closePayload.put("role", "ASSISTANT");
+        closePayload.put("partKind", "tool");
+        closePayload.put("kind", "tool_result");
+        AppendResult closeAppend = this.events.append(new ConversationEventCandidate(CID, RUN, RUN_EPOCH, CLAIM_FENCE,
+                "evt-h10-active-closed", opened.version(), "tool_result", closePayload, "delta", activeMessageId,
+                partId, false, true, opened.coveredSeq(), closedSnapshot));
+        assertThat(closeAppend.eventSeq()).isEqualTo(3L);
+
+        ConversationViewSnapshot oldSnapshot = this.events.snapshot(CID);
+        assertThat(messageById(oldSnapshot, activeMessageId).status()).isEqualTo("CLOSED");
+
+        String turnId = "turn-h10-closed";
+        TurnFact finalTurn = new TurnFact(turnId, 0L, this.facts.currentEpoch(CID), "req-h10-closed", NOW,
+                "DONE", List.of(new MessageFact(turnId + ":m1", 0L, "assistant", "FINAL",
+                        List.of(new PartFact(turnId + ":p1", 1, "text", "final after closed tool result")))));
+        RunSnapshot run = runSnapshot();
+        ClaimToken claim = new ClaimToken("claim-owner", CLAIM_FENCE, NOW.plusSeconds(60));
+        ConversationTerminalKernel kernel = kernel();
+
+        ConversationTerminalKernel.Result first = kernel.tryCommit(run, claim, RunSnapshot.DONE, finalTurn);
+
+        assertThat(first.attempted()).isTrue();
+        assertThat(first.committed()).as("closed active message must not be reprojected as STREAMING: "
+                + first.reason()).isTrue();
+        assertThat(first.commitResult()).isNotNull();
+        assertThat(first.commitResult().duplicate()).isFalse();
+        ConversationViewSnapshot committed = this.events.snapshot(CID);
+        assertThat(messageById(committed, activeMessageId).status()).isEqualTo("CLOSED");
+        assertThat(committed.messages()).extracting(ConversationViewSnapshot.ViewMessage::messageId)
+                .contains(activeMessageId, turnId + ":m1");
+        long eventSeq = first.commitResult().eventSeq();
+        String streamKey = RedisConversationEventStore.eventsKey(CID);
+        Long streamSize = this.redis.opsForStream().size(streamKey);
+        String snapshotJson = this.redis.opsForValue().get(RedisConversationEventStore.snapshotKey(CID));
+
+        ConversationTerminalKernel.Result replay = kernel.tryCommit(run, claim, RunSnapshot.DONE, finalTurn);
+
+        assertThat(replay.attempted()).isTrue();
+        assertThat(replay.committed()).isTrue();
+        assertThat(replay.reason()).isEqualTo("COMMITTED");
+        assertThat(replay.commitResult()).isNotNull();
+        assertThat(replay.commitResult().duplicate()).isTrue();
+        assertThat(replay.commitResult().eventSeq()).isEqualTo(eventSeq);
+        assertThat(this.redis.opsForStream().size(streamKey)).isEqualTo(streamSize);
+        assertThat(this.redis.opsForValue().get(RedisConversationEventStore.snapshotKey(CID)))
+                .isEqualTo(snapshotJson);
+    }
+
+    @Test
+    void applyCandidateAndActiveEventMergePreserveSameClosedSequenceStatus() {
+        ConversationSnapshotProjector projector = new ConversationSnapshotProjector(this.facts, this.events);
+        String messageId = "assistant-closed-sequence";
+        String partId = "part-closed-sequence";
+
+        ConversationSnapshotProjectionStep opened = appendProjectionEvent(projector, this.events.snapshot(CID),
+                messageId, partId, "tool_start", Map.of("role", "ASSISTANT", "partKind", "tool"), true, false,
+                "evt-status-open");
+        assertProjectionStatusEquivalent(projector, opened, messageId, "STREAMING");
+
+        ConversationSnapshotProjectionStep closed = appendProjectionEvent(projector, opened.stored(), messageId,
+                partId, "tool_result", Map.of("role", "ASSISTANT", "partKind", "tool"), false, true,
+                "evt-status-closed");
+        assertProjectionStatusEquivalent(projector, closed, messageId, "CLOSED");
+
+        ConversationSnapshotProjectionStep reopened = appendProjectionEvent(projector, closed.stored(), messageId,
+                partId, "part_delta", Map.of("role", "ASSISTANT", "partKind", "tool", "content", "again"),
+                true, false, "evt-status-reopened");
+        assertProjectionStatusEquivalent(projector, reopened, messageId, "STREAMING");
+    }
+
+    private ConversationSnapshotProjectionStep appendProjectionEvent(ConversationSnapshotProjector projector,
+                                                                     ConversationViewSnapshot current, String messageId,
+                                                                     String partId, String kind,
+                                                                     Map<String, Object> payload, boolean open,
+                                                                     boolean closed, String eventId) {
+        ConversationDelta delta = new ConversationDelta(CID, current.version(), 0L, RUN, kind, payload, messageId,
+                partId, open, closed, "delta");
+        ConversationViewSnapshot incremental = projector.applyCandidate(current, delta);
+        AppendResult appended = this.events.append(new ConversationEventCandidate(CID, RUN, RUN_EPOCH, CLAIM_FENCE,
+                eventId, current.version(), kind, payload, "delta", messageId, partId, open, closed,
+                current.coveredSeq(), incremental));
+        assertThat(appended.eventSeq()).isPositive();
+        return new ConversationSnapshotProjectionStep(incremental, this.events.snapshot(CID));
+    }
+
+    private void assertProjectionStatusEquivalent(ConversationSnapshotProjector projector,
+                                                  ConversationSnapshotProjectionStep step, String messageId,
+                                                  String expectedStatus) {
+        assertThat(messageById(step.incremental(), messageId).status()).isEqualTo(expectedStatus);
+        assertThat(messageById(step.stored(), messageId).status()).isEqualTo(expectedStatus);
+        assertThat(messageById(projector.project(CID), messageId).status())
+                .as("mergeActiveEvents 重投影状态须与逐事件 applyCandidate 一致")
+                .isEqualTo(expectedStatus);
+    }
+
+    private record ConversationSnapshotProjectionStep(ConversationViewSnapshot incremental,
+                                                      ConversationViewSnapshot stored) {
+    }
+
+    @Test
     void terminalAttemptRetryRenewsMarkerTtlAndRecoversExpiredMarker() {
         String attemptKey = RedisConversationEventStore.terminalAttemptKey(CID, RUN);
         long firstTtl = this.terminalCommit.beginFinalizing(CID, RUN, RUN_EPOCH, CLAIM_FENCE,
