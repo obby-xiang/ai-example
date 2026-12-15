@@ -1,9 +1,9 @@
 /**
  * `isAiConversationPath` 与后端 `TenantIdentityFilter` 的边界口径对齐。
  *
- * <p>后端排除面只有两类：`health` / `tools` / `tenants` 的**精确路径**，以及
- * `providers` / `models` / `settings` 的**整棵子树**。其余 `/api/ai` 根路径及其下的入口（含
- * `startup-resume` 的读取与扫描、`tools/...` 子路径）都在身份边界内。
+ * <p>后端排除面只有 `health` / `tools` / `tenants` 的**精确路径**；其余 `/api/ai` 根路径及其下
+ * 的入口（含 `providers` / `models` / `settings`、KB 路径、`startup-resume` 的读取与扫描、
+ * `tools/...` 子路径）都在身份边界内。
  */
 import { describe, expect, it } from 'vitest'
 import { isAiConversationPath } from '@/utils/ai-identity'
@@ -44,10 +44,13 @@ describe('isAiConversationPath 身份边界', () => {
     expect(isAiConversationPath('/api/ai/tenants/7/users')).toBe(true)
   })
 
-  it('providers models settings 整棵子树排除', () => {
-    expect(isAiConversationPath('/ai/providers')).toBe(false)
-    expect(isAiConversationPath('/ai/models/gpt')).toBe(false)
-    expect(isAiConversationPath('/api/ai/settings/ai')).toBe(false)
+  it('providers models settings 与 KB 路径属于身份域（按当前身份注入头）', () => {
+    expect(isAiConversationPath('/ai/providers')).toBe(true)
+    expect(isAiConversationPath('/api/ai/providers/7/models')).toBe(true)
+    expect(isAiConversationPath('/ai/models/gpt')).toBe(true)
+    expect(isAiConversationPath('/api/ai/settings/ai')).toBe(true)
+    expect(isAiConversationPath('/api/ai/kb')).toBe(true)
+    expect(isAiConversationPath('/api/ai/kb/reload')).toBe(true)
     expect(isAiConversationPath('/api/ai/providerz')).toBe(true)
   })
 })

@@ -6,8 +6,9 @@ import { toTaskIdText } from '@/utils/task-id'
  *
  * <h2>口径</h2>
  * <ul>
- * <li>身份作用于 AI 对话域与任务业务请求：会话、运行态、浏览器镜像、表单草稿、页签所有权与所有
- *   AI/任务请求头（{@code X-Tenant-Id} / {@code X-User-Id}）。业务数据本身与模型配置不纳入。</li>
+ * <li>身份作用于 AI 对话域、模型配置与 KB 路径及任务业务请求：会话、运行态、浏览器镜像、表单草稿、
+ *   页签所有权与所有 AI（含 providers/models/settings 与 KB 路径）/任务请求头
+ *   （{@code X-Tenant-Id} / {@code X-User-Id}）；仅 health/tools/tenants 精确路径不纳入。</li>
  * <li>身份存 {@code sessionStorage}（页签级，与其它页签状态同生命周期），键 {@link AI_IDENTITY_KEY}。</li>
  * <li>浏览器存储键一律带 {@code tenantId:userId} 指纹，不同身份**不共享**镜像、草稿、
  *   会话 id 与页签锁；身份缺失（尚未接入目录）时**不生成键**：会话/镜像/锁/草稿键构建
@@ -223,15 +224,12 @@ export function normalizeSessionId(raw: unknown): string {
  */
 const IDENTITY_EXCLUDED_EXACT = ['/ai/health', '/ai/tools', '/ai/tenants']
 
-/** 模型配置命名空间：整棵子树不参与租户隔离（与后端 `CONFIG_SUBTREES` 同口径）。 */
-const IDENTITY_CONFIG_SUBTREES = ['/ai/providers', '/ai/models', '/ai/settings']
-
 /**
  * 该 AI 或任务业务端点是否属于身份域（需要身份头）。
  *
  * <p>与后端 `TenantIdentityFilter` 的边界逐条对齐：`/tasks` 子树，以及 `/ai` 根路径及其下除
- * {@link IDENTITY_EXCLUDED_EXACT}（仅精确路径）与 {@link IDENTITY_CONFIG_SUBTREES}（整棵子树）
- * 之外的全部入口都带身份头 —— 包括 `runs`/`confirm`/`continuation`，以及 `tools/...` 子路径。
+ * {@link IDENTITY_EXCLUDED_EXACT}（仅精确路径）之外的全部入口都带身份头 —— 包括
+ * `providers`/`models`/`settings`、KB 路径、`runs`/`confirm`/`continuation`，以及 `tools/...` 子路径。
  */
 export function isAiConversationPath(url: string): boolean {
   let path = startsWith(url, '/api/') ? url.slice(4) : url
@@ -252,7 +250,5 @@ export function isAiConversationPath(url: string): boolean {
   if (IDENTITY_EXCLUDED_EXACT.includes(path)) {
     return false
   }
-  return !IDENTITY_CONFIG_SUBTREES.some(
-    (prefix) => path === prefix || startsWith(path, `${prefix}/`)
-  )
+  return true
 }

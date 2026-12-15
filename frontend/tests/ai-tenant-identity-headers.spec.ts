@@ -3,8 +3,9 @@
  *
  * <p>锁三件事：
  * <ol>
- * <li>AI 对话域请求统一带 `X-Tenant-Id` / `X-User-Id`；模型配置/目录（排除表）不带；</li>
- * <li>目录路径与后端一致（`/api/ai/tenants`），没有多余 404 回落；</li>
+ * <li>AI 对话域、模型配置（providers/models/settings）请求统一按当前身份带
+ *   `X-Tenant-Id` / `X-User-Id`；health/tools/tenants 精确路径不带；</li>
+ * <li>身份切换后设置页请求使用新身份；目录路径与后端一致（`/api/ai/tenants`），没有多余 404 回落；</li>
  * <li>`POST /api/ai/session` 的 19 位 long（> 2^53）是**JSON 字符串**：后端统一序列化，
  *   前端普通解析即可，不需要原始文本正则，也不把号读成 number。</li>
  * </ol>
@@ -13,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AxiosRequestConfig, AxiosResponse, InternalAxiosRequestConfig } from 'axios'
 import { http } from '@/api/http'
 import { aiApi } from '@/api/ai'
+import { aiConfigApi } from '@/api/aiConfig'
 import { resetAiIdentityCache, writeAiIdentity } from '@/utils/ai-identity'
 
 /** 超出 JS 安全整数的真实量级（时间戳 ms × 10^6）；JSON number 在该量级已丢精度。 */
@@ -62,12 +64,25 @@ afterEach(() => {
 })
 
 describe('Task 4 返修 C2/I3：身份头与长号发号', () => {
-  it('AI 对话请求带身份头；模型配置/健康/目录不带', async () => {
+  it('AI 对话与模型配置请求带当前身份头；health/tools/tenants 精确排除', async () => {
     writeAiIdentity({ tenantId: 7, userId: 71 })
 
     await aiApi.conversationSnapshot('1001')
     await aiApi.feedbackSubmit({ messageId: 'm-1', sessionId: '1001', rating: 1 })
+    await aiConfigApi.listProviders()
+    await aiConfigApi.createProvider({})
+    await aiConfigApi.updateProvider('7', {})
+    await aiConfigApi.deleteProvider('7')
+    await aiConfigApi.testProvider('7')
+    await aiConfigApi.fetchModels('7', false)
+    await aiConfigApi.listModels('7')
+    await aiConfigApi.addModel('7', {})
+    await aiConfigApi.updateModel('7', 'm1', {})
+    await aiConfigApi.deleteModel('7', 'm1')
+    await aiConfigApi.getDefaults()
+    await aiConfigApi.updateDefaults({})
     await aiApi.health()
+    await http.get('/ai/tools')
     await aiApi.tenantUsers()
 
     const byUrl = (suffix: string): InternalAxiosRequestConfig => {
@@ -87,8 +102,19 @@ describe('Task 4 返修 C2/I3：身份头与长号发号', () => {
       expect(tenantHeader(config)).toBe('7')
       expect(userHeader(config)).toBe('71')
     }
-    // 排除表：健康探针与身份目录本身不属于对话域。
-    for (const url of ['/ai/health', '/ai/tenants']) {
+    // 模型配置 provider/model/settings 请求全部按当前身份注入头。
+    const configCalls = captured.filter((config) => {
+      const url = config.url ?? ''
+      return url.startsWith('/ai/providers') || url.startsWith('/ai/settings')
+        || url.startsWith('/ai/models')
+    })
+    expect(configCalls).toHaveLength(12)
+    for (const config of configCalls) {
+      expect(tenantHeader(config)).toBe('7')
+      expect(userHeader(config)).toBe('71')
+    }
+    // 排除表仅保留 health/tools/tenants 精确路径。
+    for (const url of ['/ai/health', '/ai/tools', '/ai/tenants']) {
       const config = byUrl(url)
       expect(tenantHeader(config)).toBeNull()
       expect(userHeader(config)).toBeNull()
@@ -96,6 +122,23 @@ describe('Task 4 返修 C2/I3：身份头与长号发号', () => {
     // 目录路径与后端一致，没有 404 回落（只打一次 /ai/tenants）。
     expect(captured.filter((config) => (config.url ?? '').includes('tenant')).map((config) => config.url))
       .toEqual(['/ai/tenants'])
+  })
+
+  it('切换身份后设置页 provider/settings 请求使用新身份头', async () => {
+    writeAiIdentity({ tenantId: 7, userId: 71 })
+    await aiConfigApi.listProviders()
+    writeAiIdentity({ tenantId: 8, userId: 81 })
+    await aiConfigApi.getDefaults()
+
+    expect(captured).toHaveLength(2)
+    const first = captured[0]!
+    const second = captured[1]!
+    expect(first.url).toBe('/ai/providers')
+    expect((first.headers as { get?: (name: string) => string | null }).get?.('X-Tenant-Id')).toBe('7')
+    expect((first.headers as { get?: (name: string) => string | null }).get?.('X-User-Id')).toBe('71')
+    expect(second.url).toBe('/ai/settings/defaults')
+    expect((second.headers as { get?: (name: string) => string | null }).get?.('X-Tenant-Id')).toBe('8')
+    expect((second.headers as { get?: (name: string) => string | null }).get?.('X-User-Id')).toBe('81')
   })
 
   it('task list and detail reuse conversation identity headers while tenant directory stays unheaded', async () => {

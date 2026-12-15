@@ -1109,6 +1109,67 @@
           "reason": "暂存区仅含 pure-g3.diff 40 文件，cached diff 使用 --abbrev=7 与 pure-g3.diff SHA-256 06e6bf5c... 完全一致，未夹带 CAS/KB 注释/TenantContextExtension/取消脚本桩/两个未跟踪测试；IDEA Reformat 后仅工作区并行 catch 换行未暂存；当前工作区主源码真实 Maven compile 退出 0（仓外日志 g3/commit-compile-20261215.log）；check-d6-sync --standards 与完整 pre-commit 执行记录及推送后 G3 31 项/受影响 201 项回归结果追加至 remediation-g3-report.md，真实 Cluster/多实例/全量/服务启动为 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:bd8e9e71caaaac6796dddc04f9981a581711f0db1a643baff93cd3a5ebbcabb1",
+      "status": "reviewed",
+      "reason": "按独立 K3 终审 APPROVED（remediation-tenant-frontend-k3-review.md）与 DeepSeek 独立复审 APPROVED（remediation-tenant-frontend-ds-rereview.md）的纯 patch 包，使用 git apply --cached 将 review-packages/remediation-tenant-frontend-pure.diff 精确暂存，核对暂存区仅含 4 个体前端文件（2 个生产文件进入 v4 指纹，2 个测试文件按规则排除），纯 patch SHA-256 ef5b3c4c53959b936d493d6471da5428b2f5e1c5a4ad340c76c7f10ff6771af3、stat SHA-256 92471c2e5a37e64cbe9f2a15e09d838be815a7da50774807557cbab58052d711，git diff --cached --check 通过且不含任何 jobs 或 tabId 内容；工作区并行的 B8 /jobs 分支与 tabId:null fixture 行均未暂存也未回退。逐 hunk 复核：http.ts 仅注释更新；ai-identity.ts 删除 IDENTITY_CONFIG_SUBTREES 及子树排除，使 providers/models/settings 与 KB 路径按当前身份注入 X-Tenant-Id/X-User-Id，保留 /ai/health、/ai/tools、/ai/tenants 精确排除、/tasks 身份域与无身份时 identityHeaders 返回空对象 fail-closed；两个测试文件同步边界断言并新增 12 个配置请求携带身份头及切换身份后使用新身份用例。前端未使用 IDEA Reformat；真实 vue-tsc --noEmit、eslint src、npm run build 与 9/9 直接测试、16 文件 67/67 相关身份测试、推送后回归结果记录于 remediation-tenant-frontend-report.md 与仓外日志目录 <LOCAL_LOG_DIR>；前端全量测试、真实浏览器/E2E、KB 前端无调用面未验收均 NOT_RUN。",
+      "reviewedAt": "2026-12-15T17:00:57+08:00",
+      "reviewer": "agent-371 / DeepSeek/deepseek-flash（租户前端提交代理）",
+      "specChanges": [
+        {
+          "change": "frontend/src/utils/ai-identity.ts 删除 IDENTITY_CONFIG_SUBTREES = ['/ai/providers', '/ai/models', '/ai/settings'] 及 isAiConversationPath 中的子树排除判断，改为 /api/ai 根路径及其下除 /ai/health、/ai/tools、/ai/tenants 精确路径外的全部入口（含 providers/models/settings、KB 路径、runs/confirm/continuation、tools/... 子路径）均属于身份域，由 HTTP 请求拦截器按当前页签身份注入 X-Tenant-Id/X-User-Id。",
+          "reason": "模型配置与知识库配置按租户隔离，前端配置请求不得再绕过身份头；删除旧配置子树排除与后端 TenantIdentityFilter 仅精确排除三类路径的边界对齐。",
+          "impact": "providers/models/settings 与 KB 请求从无身份头变为按当前身份带 X-Tenant-Id/X-User-Id；/ai/health、/ai/tools、/ai/tenants 精确路径仍不带头，/tasks 子树、runs/confirm/continuation、tools 子路径与无身份时不加头 fail-closed 行为不变；/jobs 根及子树归属 B8 既有批准批次，不在本批暂存。"
+        },
+        {
+          "change": "frontend/src/api/http.ts 与 frontend/src/utils/ai-identity.ts 的 Javadoc/注释同步为：AI 端点（含模型配置 providers/models/settings 与 KB 路径）与任务业务请求统一按当前页签身份带 X-Tenant-Id/X-User-Id，仅 /ai/health、/ai/tools、/ai/tenants 精确路径不纳入，无身份不加头由后端 fail-closed；http.ts 拦截器运行时代码无变化。",
+          "reason": "原注释声称模型配置 / provider / KB 不纳入身份域，与删除配置子树排除后的当前实现不一致，必须同步刷新避免误导。",
+          "impact": "仅文档注释变化，HTTP 拦截器逻辑、显式身份头优先与 identityHeaders 补齐规则均未改。"
+        }
+      ],
+      "files": [
+        {
+          "path": "frontend/src/api/http.ts",
+          "status": "checked",
+          "reason": "逐 hunk 核对仅 1 个注释 hunk（第 261 行附近 +4/-3）：请求拦截器 Javadoc 由模型配置/provider/KB/审计/健康探针/租户目录不纳入改为 AI 端点（含模型配置 providers/models/settings 与 KB 路径）与任务业务请求统一按当前页签身份带头，仅 /ai/health、/ai/tools、/ai/tenants 精确路径不纳入、无身份不加头 fail-closed；无运行时代码、import 或 API 变化。"
+        },
+        {
+          "path": "frontend/src/utils/ai-identity.ts",
+          "status": "checked",
+          "reason": "逐 hunk 核对 3 个 hunk：顶部 Javadoc 同步身份作用于 AI 对话、模型配置与 KB 路径及任务请求且仅 health/tools/tenants 精确路径不纳入；删除 IDENTITY_CONFIG_SUBTREES 常量及对应注释；isAiConversationPath 末尾由 !IDENTITY_CONFIG_SUBTREES.some(...) 改为 return true，并同步函数 Javadoc。保留 IDENTITY_EXCLUDED_EXACT 精确排除、/api/ 前缀处理、/tasks 与 /ai 根判定及无身份不加头机制；未夹带工作区并行的 B8 /jobs 根及子树分支与注释。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本批仅删除前端常量与判断并更新注释，未新增依赖、import、工具库或 package.json 变更；isAiConversationPath 继续复用既有 startsWith 与数组 includes，不引入手写替代实现。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批无 Java 文件；前端 TypeScript 仅删除私有常量与简化返回值，未改公开导出函数签名、命名或类型，前端未使用 IDEA Reformat（按规范禁止用于前端），格式保持项目现有风格。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "本批未修改 catch、日志、降级或失败关闭实现；无身份时 identityHeaders 仍返回空对象不加头并由后端 fail-closed，未新增吞错或静默伪造身份。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "本批影响前端请求身份头注入路径：模型配置 providers/models/settings 与 KB 请求从无头改为按当前页签身份带头，身份切换后新请求使用新身份；设置页配置请求依赖该头按租户隔离，未改用户可见组件、文案或 i18n。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "本批仅改前端 HTTP 请求身份头判定与注释：X-Tenant-Id/X-User-Id 头附加范围扩大到 providers/models/settings 与 KB 路径，精确排除 health/tools/tenants 不变；未改 HTTP 路径、Axios 拦截器顺序、SSE/Redis 协议、Redis 键或并发控制，/jobs 与 tabId 并行改动未暂存。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批未修改 JSON/SSE 帧解析、UTF-8 编解码、文本截断或字素簇处理，仅路径字符串判定与头部注释变化。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "已逐文件逐 hunk 复核 git apply --cached 暂存的纯 patch，确认仅 4 文件、2 个生产文件计入指纹且无 jobs/tabId 内容；独立 K3 终审 APPROVED 与 DeepSeek 复审 APPROVED 及施工报告 remediation-tenant-frontend-report.md 一致；前端未使用 IDEA Reformat；真实 vue-tsc --noEmit 日志 tenant-final-typecheck-20261215.log、eslint src 日志 tenant-final-lint-20261215.log、npm run build 日志 tenant-final-build-20261215.log 保存于 <LOCAL_LOG_DIR>/tenant-frontend/；历史 RED red-20261215.log 为 3 failed/6 passed，GREEN 直接测试 green-direct-20261215.log 9/9、相关身份测试 green-related-20261215.log 16 文件 67/67；提交推送后回归与 HEAD=origin/main 核对结果追加至报告，前端全量、真实浏览器/E2E、KB 前端无调用面未验收均 NOT_RUN。"
+        }
+      }
     }
   ]
 }

@@ -261,9 +261,10 @@ export const http: AxiosInstance = axios.create({
  * 后端 `AcceptHeaderLocaleResolver` 默认 locale = zh-CN，**不带该头的调用方零变化**
  * （E2E / curl / 桩的既有行为不变）；带 `en-US` 时才取英文 messages。
  *
- * <p>Task 4：AI **对话域**与任务业务请求统一带 `X-Tenant-Id` / `X-User-Id`（来源 = 页签身份）。
- * 判定与排除口径见 {@link isAiConversationPath}：模型配置 / provider / KB / 审计 / 健康探针 /
- * 租户目录本身不纳入；无身份（尚未选身份）时不加头，由后端按缺少身份拒绝（fail-closed）。
+ * <p>Task 4：AI 端点（含模型配置 providers/models/settings 与 KB 路径）与任务业务请求统一按当前
+ * 页签身份带 `X-Tenant-Id` / `X-User-Id`。判定与精确排除口径见 {@link isAiConversationPath}：
+ * 仅 `/ai/health`、`/ai/tools`、`/ai/tenants` 精确路径不纳入；无身份（尚未选身份）时不加头，
+ * 由后端按缺少身份拒绝（fail-closed）。
  */
 http.interceptors.request.use((config) => {
   config.headers.set('Accept-Language', acceptLanguage())
