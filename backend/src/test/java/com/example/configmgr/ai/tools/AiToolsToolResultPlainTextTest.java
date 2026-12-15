@@ -113,7 +113,8 @@ class AiToolsToolResultPlainTextTest {
         when(definitionService.findByCode("CURRENCY")).thenReturn(currency);
 
         TaskService taskService = mock(TaskService.class);
-        when(taskService.findAll()).thenReturn(List.of(task()));
+        when(taskService.findRecent(AiTools.LIST_TASKS_MAX_ROWS)).thenReturn(List.of(task()));
+        when(taskService.countOwned()).thenReturn(1L);
         when(taskService.findById(1L)).thenReturn(task());
         when(taskService.createIdempotent(any(), any(), any()))
                 .thenReturn(new TaskService.CreateOutcome(task(), false));

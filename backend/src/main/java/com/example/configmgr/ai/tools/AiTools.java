@@ -290,8 +290,9 @@ public class AiTools {
     @ToolRisk(ToolMeta.RiskLevel.READ)
     @ToolCategory(ToolMeta.Category.R)
     public String listTasks() {
-        List<Task> tasks = taskService.findAll();
-        if (CollectionUtils.isEmpty(tasks)) {
+        List<Task> tasks = taskService.findRecent(LIST_TASKS_MAX_ROWS);
+        int total = Math.toIntExact(taskService.countOwned());
+        if (total == 0) {
             return LIST_TASKS_EMPTY_TEXT;
         }
         String rows = tasks.stream().limit(LIST_TASKS_MAX_ROWS).map(t ->
@@ -300,12 +301,11 @@ public class AiTools {
                                 LIST_TASKS_STEP_TOKEN, t.getCurrentStep(),
                                 LIST_TASKS_STATUS_TOKEN, t.getStatus()))
                 .collect(Collectors.joining("\n"));
-        if (CollectionUtils.size(tasks) <= LIST_TASKS_MAX_ROWS) {
-            return LIST_TASKS_TOTAL_PREFIX + CollectionUtils.size(tasks) + " 条，本次返回 "
-                    + CollectionUtils.size(tasks)
+        if (total <= LIST_TASKS_MAX_ROWS) {
+            return LIST_TASKS_TOTAL_PREFIX + total + " 条，本次返回 " + total
                     + " 条，完整列表）\n" + rows;
         }
-        return rows + "\n" + LIST_TASKS_TOTAL_PREFIX + CollectionUtils.size(tasks) + LIST_TASKS_TOTAL_SUFFIX;
+        return rows + "\n" + LIST_TASKS_TOTAL_PREFIX + total + LIST_TASKS_TOTAL_SUFFIX;
     }
 
     @Tool(name = AiToolNames.GET_WORKSPACE_STATE, description = "读取当前页面与工作区绑定任务的状态快照：第一行是当前页面；有任务时返回任务 ID、标题、类型、当前步骤、状态、 最近一条作业（id/类型/状态/进度/错误数）、EXPORT 导出文件数量与编码、选择是否已初始化及已保存配置项； 无作业/无文件时明确返回“无作业/无导出文件”。 选择已初始化且当前集合为空时明确返回“空，已明确清空”；未初始化时返回“未初始化”。 未打开任务时只返回页面与提示，不查询任务、作业或文件；只输出最近一条作业和文件数量/编码， 不输出 storagePath、全部历史作业或文件内容。 任务上下文由宿主提供；不自动创建或选择任务。 需要查找已有任务时改用 list_tasks；需要单个作业详情时改用 check_job_status。本工具只读，不推进步骤或启动作业；不得用于作业启动成功后的进度轮询或终态等待。",

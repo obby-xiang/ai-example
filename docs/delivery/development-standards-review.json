@@ -665,6 +665,82 @@
           "reason": "已逐 hunk 审查两个暂存生产文件与 4 个暂存测试文件，与 K3 agent-1817 终审 APPROVED、DeepSeek agent-294 独立复审 APPROVED 一致；引用既有日志 h10-fix-regression-final-20261215.log（8 文件 80/80）、h10-fix-playwright2-20261215.log（H10 1 passed）、h10-fix-typecheck-final-20261215.log（vue-tsc 通过），提交后由执行者复跑相关 8 文件 80 项、typecheck/lint/build 与 H10 Playwright；前端未用 IDEA Reformat，未运行后端编译/后端测试/真实模型均 NOT_RUN；已运行 node scripts/ci/check-d6-sync.mjs --standards 校验暂存指纹 sha256:a393d0b2eb26ecc2d66d37324ad97d06fcb07e288abb8792865372dde1cfd2f4 覆盖两个生产文件。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:900f6a7d9847f0849877f51958afca39cf3eb886c226b169653baea2be38bc91",
+      "status": "reviewed",
+      "reason": "对当前暂存区 4 个纳管生产文件逐文件逐 hunk 复核：TaskRepository.java 仅两个 hunk（新增 Slice import 与 Slice/count 两个查询方法），保留原 List 查询与 updatedAt DESC/id DESC 排序；TaskService.java 仅两个 hunk（新增 PageRequest import 与 findRecent/countOwned），findRecent 在 RequestContextUtils.require 后对 limit<=0 返回 List.of() 不查库，否则用 PageRequest.of(0, limit) 取 Slice content，countOwned 按相同 owner 独立计数；AiTools.java listTasks 仅两个 hunk，改用 findRecent(20)+countOwned 并以权威 total 输出空态、完整列表或截断文案，最多 20 行，行格式与字段顺序未变；ListTasksResultViewProvider.java 仅四个 hunk，实时 build 改用 findRecent(20)+countOwned 作为 totalRows，保留最多 20 行循环保护与 RuntimeException 返回 null，historical=true 仍只反解持久化原文不查库，相关 Javadoc 同步刷新。4 个生产文件均经 IDEA MCP Reformat Code 返回 ok，随后复核 git diff 仍仅为上述 hunk、无额外格式化噪声，git diff --check 通过；真实 IDEA Maven 编译命令 -DskipTests -Dmaven.compiler.useIncrementalCompilation=false compile 输出 Compiling 4 source files with javac 并 BUILD SUCCESS，日志见 <local-log-dir>/compile-query-pushdown-commit.log。K3 agent-1829（终审任务 agent-pajfxb6u）APPROVED、DeepSeek agent-294（独立审查任务 agent-5kereknk）APPROVED 与实际 diff 一致；7 个对应测试文件作为测试代码排除于指纹，历史 RED/GREEN 日志见 <local-log-dir>/red.log、<local-log-dir>/green.log（26 项全绿）；提交后回归复测与远端同步在记录时尚未执行（NOT_RUN，提交后另行记录），全量测试套件、真实模型服务、H10 均 NOT_RUN。",
+      "reviewedAt": "2026-12-15T14:03:00+08:00",
+      "reviewer": "K3 agent-1829 终审 APPROVED；DeepSeek agent-294 独立审查 APPROVED；DeepSeek agent-398 按暂存区提交",
+      "specChanges": [
+        {
+          "change": "TaskRepository 新增 Slice<Task> findByTenantIdAndUserIdOrderByUpdatedAtDescIdDesc(long, long, Pageable) 与 long countByTenantIdAndUserId(long, long)；TaskService 新增 findRecent(int limit)（limit<=0 返回空列表，否则 PageRequest.of(0,limit) 取 Slice content）与 countOwned()（独立 owner 计数）。",
+          "reason": "原 AiTools 与 ListTasksResultViewProvider 调用 TaskService.findAll() 一次性载入当前 owner 全部任务，再将列表截到 20 行；查询下推需要只取最近 20 行并单独提供权威总数，避免 Page 隐式重复 count。",
+          "impact": "当前 owner 任务查询从全量 List 变为带 limit 的 Slice 查询加独立 countOwned；排序仍为 updatedAt DESC、id DESC，跨 tenant/user 隔离不变；TaskService.findAll() 定义保留供现有测试引用，但两个生产调用链不再调用。"
+        },
+        {
+          "change": "AiTools.listTasks 改为 findRecent(LIST_TASKS_MAX_ROWS) 取最多 20 行并以 countOwned() 作为权威总数，total==0 返回空态文案，total<=20 输出完整列表文案，total>20 输出 20 行加仅显示前 20 条告知。",
+          "reason": "与查询下推配套，避免为判断总数再次全量载入任务表，同时保持工具对模型承诺的始终返回权威总数和最多 20 行。",
+          "impact": "模型可见输出格式、字段顺序、空态文案、完整列表与截断文案及行顺序均保持不变；仅底层查询变为 findRecent(20)+countOwned，且不再调用 findAll。"
+        },
+        {
+          "change": "ListTasksResultViewProvider 实时 build 改为 findRecent(AiTools.LIST_TASKS_MAX_ROWS) 与 countOwned()，以 countOwned 结果作为 ResultViews.table 的 totalRows，并同步刷新相关 Javadoc；historical=true 仍走 fromPersistedText 原文反解。",
+          "reason": "结果视图需与 AiTools 共用同一数据源、排序、20 行上限和权威总数，同时保持归档通道不查当前数据库的 BZ-33 语义。",
+          "impact": "实时表格最多 20 行，meta.truncated{shownRows,totalRows} 的 totalRows 来自当前 owner 独立计数；列定义、字段顺序、空态文案、异常返回 null 与历史归档反解行为均不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/repo/TaskRepository.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：hunk 1 仅新增 Slice import；hunk 2 新增返回 Slice 的 findByTenantIdAndUserIdOrderByUpdatedAtDescIdDesc(..., Pageable) 与 long countByTenantIdAndUserId，保留原 List 查询和既有 search/锁查询；方法名保持 updatedAt DESC/id DESC，Slice 不触发隐式 count；IDEA Reformat 返回 ok 后 diff 不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/service/TaskService.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：hunk 1 仅新增 PageRequest import；hunk 2 新增 findRecent(int limit) 与 countOwned()，均先 RequestContextUtils.require 取当前 owner，limit<=0 返回 List.of() 不查库，正常 limit 使用 PageRequest.of(0, limit) 取 Slice getContent，countOwned 调用 countByTenantIdAndUserId；原 findAll/search 方法未改；IDEA Reformat 返回 ok 后 diff 不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 listTasks 两个 hunk：查询改为 findRecent(LIST_TASKS_MAX_ROWS)，total 用 Math.toIntExact(countOwned())；total==0 返回原 LIST_TASKS_EMPTY_TEXT，total<=20 输出原完整列表文案，total>20 输出原截断告知；行格式化 String.format 与全部常量未改，无新增依赖；IDEA Reformat 返回 ok 后 diff 不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/resultview/ListTasksResultViewProvider.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对四个 hunk：实时 build 改 findRecent(AiTools.LIST_TASKS_MAX_ROWS)+countOwned 并将 totalRows 传入 ResultViews.table，保留 20 行上限循环与 RuntimeException 返回 null；historical 分支仍直接 fromPersistedText；两处 Javadoc 同步改为新查询口径；列定义、row 字段顺序与 EMPTY_TEXT 未改；IDEA Reformat 返回 ok 后 diff 不变。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增依赖、工具库或手写分页实现；TaskRepository 与 TaskService 复用既有 Spring Data JPA Pageable、Slice、PageRequest 与 RequestContextUtils.require()，仅引入同一既有包内类型，未改 pom.xml。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "新增 findRecent(int)、countOwned()、Slice 查询与 countByTenantIdAndUserId 命名符合既有 Service/Repository 风格；limit<=0 返回 List.of() 而非 null，使用 PageRequest.of(0, limit) 构造分页，Math.toIntExact 转换总数，未改任何既有方法签名或公开 API；4 个生产文件均经 IDEA Reformat Code 返回 ok。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "本批未新增或修改 catch、日志、限流或降级逻辑；ListTasksResultViewProvider 既有的 RuntimeException catch 与 LogSampling WARN 保持不变，AiTools 与 Service 无新增异常处理分支。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "AiTools.list_tasks 对模型/用户可见的空态文案、完整列表文案、截断告知与任务行格式均保持原常量原顺序；ResultView 表格列、字段顺序、i18n key 与空态文案未修改，未涉及前端组件或确认卡片交互。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "本批只修改任务列表的数据库只读查询与结果投影，未修改 REST/SSE 帧协议、JSON 结构、Redis 键/脚本/TTL、租约、锁、fence 或并发顺序；findRecent 与 countOwned 各自在 RequestContextUtils.require 的 owner 边界内只读执行。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批未修改 JSON/SSE 解析、UTF-8 解码、文本截断或字素簇处理；输出行仍由既有 String.format 和常量拼接，历史归档仍使用既有 substringBetween 原文解析逻辑，未新增截断或二次转码。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "已逐文件逐 hunk 复核当前暂存 4 个生产文件与 K3 agent-1829 终审、DeepSeek agent-294 独立审查及实际 diff 一致；4 个生产文件经 IDEA MCP Reformat Code 返回 ok 且 diff 未变，git diff --check 通过；真实 IDEA Maven 编译 4 个修改源文件 BUILD SUCCESS，日志见 <local-log-dir>/compile-query-pushdown-commit.log；历史 RED <local-log-dir>/red.log 为缺少新方法编译失败，GREEN <local-log-dir>/green.log 为 26 项全绿；提交后 26 项回归、远端同步与全量套件/真实模型/H10 边界在记录时 NOT_RUN。"
+        }
+      }
     }
   ]
 }

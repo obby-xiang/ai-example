@@ -21,7 +21,8 @@ class AiToolsControlFlowTest {
     @Test
     void emptyCatalogTaskAndWorkspaceBranchesKeepTheirText() {
         when(definitionService.findAll()).thenReturn(List.of());
-        when(taskService.findAll()).thenReturn(List.of());
+        when(taskService.findRecent(AiTools.LIST_TASKS_MAX_ROWS)).thenReturn(List.of());
+        when(taskService.countOwned()).thenReturn(0L);
 
         assertThat(tools.listConfigDefs()).isEqualTo(AiTools.LIST_CONFIG_DEFS_EMPTY_TEXT);
         assertThat(tools.listTasks()).isEqualTo(AiTools.LIST_TASKS_EMPTY_TEXT);

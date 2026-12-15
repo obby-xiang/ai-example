@@ -4,6 +4,7 @@ import com.example.configmgr.task.entity.Task;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Slice;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
@@ -50,6 +51,18 @@ public interface TaskRepository extends JpaRepository<Task, Long> {
      * 当前 owner 的任务列表，按记录更新时间倒序；同一时间按 id 兜底，保证跨页顺序稳定。
      */
     List<Task> findAllByTenantIdAndUserIdOrderByUpdatedAtDescIdDesc(long tenantId, long userId);
+
+    /**
+     * 当前 owner 最近的若干任务（查询下推）：按记录更新时间倒序、id 兜底，由调用方用
+     * {@link Pageable} 限制行数；{@link Slice} 不触发隐式 count。
+     */
+    Slice<Task> findByTenantIdAndUserIdOrderByUpdatedAtDescIdDesc(long tenantId, long userId, Pageable pageable);
+
+    /**
+     * 当前 owner 的任务总数；与 {@link #findByTenantIdAndUserIdOrderByUpdatedAtDescIdDesc} 分开，
+     * 避免分页查询的重复 count。
+     */
+    long countByTenantIdAndUserId(long tenantId, long userId);
 
     /**
      * 当前 owner 的历史任务检索：类型 / 状态 / 关键词筛选 + 分页，按创建时间倒序、id 兜底。

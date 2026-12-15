@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -39,7 +40,8 @@ class ListTasksHistoryProjectionTest {
 
 	@Test
 	void archivedRowsComeFromThePersistedTextAndNeverTouchTheDatabase() {
-		when(this.taskService.findAll()).thenReturn(List.of(currentTask(9L, "今天的标题")));
+		when(this.taskService.findRecent(AiTools.LIST_TASKS_MAX_ROWS))
+				.thenReturn(List.of(currentTask(9L, "今天的标题")));
 
 		ResultView view = provider().build("call-1", "list_tasks",
 				"- #7 [IMPORT] 当时的标题 步骤:PRECHECK 状态:ACTIVE\n- #8 [EXPORT] 另一条 步骤:SELECT_DEFS 状态:ACTIVE",
@@ -52,12 +54,14 @@ class ListTasksHistoryProjectionTest {
 				.containsEntry("title", "当时的标题").containsEntry("step", "PRECHECK")
 				.containsEntry("status", "ACTIVE");
 		assertThat(rows.get(1)).containsEntry("id", 8L).containsEntry("title", "另一条");
+		verify(this.taskService, never()).findRecent(anyInt());
+		verify(this.taskService, never()).countOwned();
 		verify(this.taskService, never()).findAll();
 	}
 
 	@Test
 	void archivedTruncationKeepsTheTotalsOfThatMoment() {
-		when(this.taskService.findAll()).thenReturn(List.of());
+		when(this.taskService.findRecent(AiTools.LIST_TASKS_MAX_ROWS)).thenReturn(List.of());
 		StringBuilder text = new StringBuilder();
 		for (int i = 0; i < AiTools.LIST_TASKS_MAX_ROWS; i++) {
 			text.append("- #").append(100 + i).append(" [EXPORT] 任务 ").append(i)
@@ -75,12 +79,15 @@ class ListTasksHistoryProjectionTest {
 				.as("截断三件套必须是当时的数字（75 条 / 显示 20 条），不得随当前库重算")
 				.containsEntry("shownRows", AiTools.LIST_TASKS_MAX_ROWS)
 				.containsEntry("totalRows", 75);
+		verify(this.taskService, never()).findRecent(anyInt());
+		verify(this.taskService, never()).countOwned();
 		verify(this.taskService, never()).findAll();
 	}
 
 	@Test
 	void archivedEmptyTaskListIsTheEmptyStatusNotAFailure() {
-		when(this.taskService.findAll()).thenReturn(List.of(currentTask(9L, "今天的标题")));
+		when(this.taskService.findRecent(AiTools.LIST_TASKS_MAX_ROWS))
+				.thenReturn(List.of(currentTask(9L, "今天的标题")));
 
 		Map<String, Object> map = provider().build("call-3", "list_tasks", AiTools.LIST_TASKS_EMPTY_TEXT, true)
 				.toMap();
@@ -90,23 +97,30 @@ class ListTasksHistoryProjectionTest {
 		@SuppressWarnings("unchecked")
 		Map<String, Object> empty = (Map<String, Object>) map.get("empty");
 		assertThat(empty.get("text")).isEqualTo(ListTasksResultViewProvider.EMPTY_TEXT);
+		verify(this.taskService, never()).findRecent(anyInt());
+		verify(this.taskService, never()).countOwned();
 		verify(this.taskService, never()).findAll();
 	}
 
 	@Test
 	void archivedTextInAnotherFormatYieldsNoViewInsteadOfLiveRows() {
-		when(this.taskService.findAll()).thenReturn(List.of(currentTask(9L, "今天的标题")));
+		when(this.taskService.findRecent(AiTools.LIST_TASKS_MAX_ROWS))
+				.thenReturn(List.of(currentTask(9L, "今天的标题")));
 
 		assertThat(provider().build("call-4", "list_tasks", "- #7 [IMPORT] 旧形态只有三列", true))
 				.as("解析不了就不出视图（卡面回落原文），绝不用今天的库补一张表")
 				.isNull();
 		assertThat(provider().build("call-5", "list_tasks", null, true)).isNull();
+		verify(this.taskService, never()).findRecent(anyInt());
+		verify(this.taskService, never()).countOwned();
 		verify(this.taskService, never()).findAll();
 	}
 
 	@Test
 	void liveFrameStillProjectsStructuredRowsFromTheService() {
-		when(this.taskService.findAll()).thenReturn(List.of(currentTask(9L, "今天的标题")));
+		when(this.taskService.findRecent(AiTools.LIST_TASKS_MAX_ROWS))
+				.thenReturn(List.of(currentTask(9L, "今天的标题")));
+		when(this.taskService.countOwned()).thenReturn(1L);
 
 		Map<String, Object> map = provider().build("call-6", "list_tasks",
 				"- #7 [IMPORT] 当时的标题 步骤:PRECHECK 状态:ACTIVE").toMap();
@@ -122,7 +136,8 @@ class ListTasksHistoryProjectionTest {
 		List<Task> tasks = List.of(
 				currentTask(7L, "出口报关导出"),
 				currentTask(8L, "进口报关导入"));
-		when(this.taskService.findAll()).thenReturn(tasks);
+		when(this.taskService.findRecent(AiTools.LIST_TASKS_MAX_ROWS)).thenReturn(tasks);
+		when(this.taskService.countOwned()).thenReturn(2L);
 		AiTools aiTools = new AiTools(mock(com.example.configmgr.definition.service.DefinitionService.class),
 				this.taskService, mock(com.example.configmgr.job.service.JobService.class));
 
@@ -143,19 +158,23 @@ class ListTasksHistoryProjectionTest {
 	 */
 	@Test
 	void producerTextKeepsItsExactShape() {
-		when(this.taskService.findAll()).thenReturn(List.of(currentTask(7L, "出口报关导出")));
+		when(this.taskService.findRecent(AiTools.LIST_TASKS_MAX_ROWS))
+				.thenReturn(List.of(currentTask(7L, "出口报关导出")));
+		when(this.taskService.countOwned()).thenReturn(1L);
 		assertThat(aiTools().listTasks())
 				.isEqualTo("（共 1 条，本次返回 1 条，完整列表）\n- #7 [EXPORT] 出口报关导出 步骤:EXPORT 状态:ACTIVE");
 
-		when(this.taskService.findAll()).thenReturn(List.of());
+		when(this.taskService.findRecent(AiTools.LIST_TASKS_MAX_ROWS)).thenReturn(List.of());
+		when(this.taskService.countOwned()).thenReturn(0L);
 		assertThat(aiTools().listTasks())
 				.isEqualTo("当前没有任务，可以创建一个新任务");
 
 		List<Task> many = new java.util.ArrayList<>();
-		for (int i = 0; i < AiTools.LIST_TASKS_MAX_ROWS + 1; i++) {
+		for (int i = 0; i < AiTools.LIST_TASKS_MAX_ROWS; i++) {
 			many.add(currentTask((long) i, "任务 " + i));
 		}
-		when(this.taskService.findAll()).thenReturn(many);
+		when(this.taskService.findRecent(AiTools.LIST_TASKS_MAX_ROWS)).thenReturn(many);
+		when(this.taskService.countOwned()).thenReturn((long) AiTools.LIST_TASKS_MAX_ROWS + 1);
 		String truncated = aiTools().listTasks();
 		assertThat(truncated.lines().count()).isEqualTo(AiTools.LIST_TASKS_MAX_ROWS + 1);
 		assertThat(truncated)

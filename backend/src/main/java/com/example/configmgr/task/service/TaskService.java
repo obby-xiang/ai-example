@@ -34,6 +34,7 @@ import org.apache.commons.lang3.RegExUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -81,6 +82,27 @@ public class TaskService {
         TenantUser owner = RequestContextUtils.require();
         return taskRepository.findAllByTenantIdAndUserIdOrderByUpdatedAtDescIdDesc(
                 owner.tenantId(), owner.userId());
+    }
+
+    /**
+     * 当前 owner 最近的至多 {@code limit} 条任务，按记录更新时间倒序、id 兜底；
+     * {@code limit <= 0} 直接返回空列表。
+     */
+    public List<Task> findRecent(int limit) {
+        TenantUser owner = RequestContextUtils.require();
+        if (limit <= 0) {
+            return List.of();
+        }
+        return taskRepository.findByTenantIdAndUserIdOrderByUpdatedAtDescIdDesc(
+                owner.tenantId(), owner.userId(), PageRequest.of(0, limit)).getContent();
+    }
+
+    /**
+     * 当前 owner 的任务总数；与 {@link #findRecent(int)} 配套，避免分页查询重复 count。
+     */
+    public long countOwned() {
+        TenantUser owner = RequestContextUtils.require();
+        return taskRepository.countByTenantIdAndUserId(owner.tenantId(), owner.userId());
     }
 
     /**

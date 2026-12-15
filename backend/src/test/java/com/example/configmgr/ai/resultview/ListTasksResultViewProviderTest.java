@@ -12,6 +12,8 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -45,9 +47,10 @@ class ListTasksResultViewProviderTest {
 
 	@Test
 	void buildsATableFromTheStructuredTaskList() {
-		when(this.taskService.findAll()).thenReturn(List.of(
+		when(this.taskService.findRecent(AiTools.LIST_TASKS_MAX_ROWS)).thenReturn(List.of(
 				task(7L, Task.TaskType.EXPORT, "出口报关导出", "EXPORT", Task.TaskStatus.ACTIVE),
 				task(8L, Task.TaskType.IMPORT, "进口报关导入", "IMPORT", Task.TaskStatus.COMPLETED)));
+		when(this.taskService.countOwned()).thenReturn(2L);
 
 		ResultView view = provider().build("call-9", "list_tasks", "- #7 [EXPORT] 出口报关导出 步骤:EXPORT 状态:ACTIVE");
 		assertThat(view).isNotNull();
@@ -69,15 +72,19 @@ class ListTasksResultViewProviderTest {
 		Map<String, Object> meta = (Map<String, Object>) map.get("meta");
 		assertThat(meta).containsEntry("source", "list_tasks");
 		assertThat(meta).doesNotContainKey("truncated");
+		verify(this.taskService).findRecent(AiTools.LIST_TASKS_MAX_ROWS);
+		verify(this.taskService).countOwned();
+		verify(this.taskService, never()).findAll();
 	}
 
 	@Test
 	void rowsBeyondTheToolLimitAreMarkedPartial() {
 		List<Task> tasks = new ArrayList<>();
-		for (int i = 0; i < AiTools.LIST_TASKS_MAX_ROWS + 1; i++) {
+		for (int i = 0; i < AiTools.LIST_TASKS_MAX_ROWS; i++) {
 			tasks.add(task((long) i, Task.TaskType.EXPORT, "任务 " + i, "EXPORT", Task.TaskStatus.ACTIVE));
 		}
-		when(this.taskService.findAll()).thenReturn(tasks);
+		when(this.taskService.findRecent(AiTools.LIST_TASKS_MAX_ROWS)).thenReturn(tasks);
+		when(this.taskService.countOwned()).thenReturn((long) AiTools.LIST_TASKS_MAX_ROWS + 1);
 
 		Map<String, Object> map = provider().build("call-1", "list_tasks", "rows").toMap();
 		assertThat(ResultViewTest.rowsOf(map)).hasSize(AiTools.LIST_TASKS_MAX_ROWS);
@@ -86,21 +93,25 @@ class ListTasksResultViewProviderTest {
 		Map<String, Object> truncated = (Map<String, Object>) ((Map<String, Object>) map.get("meta")).get("truncated");
 		assertThat(truncated).containsEntry("shownRows", AiTools.LIST_TASKS_MAX_ROWS)
 				.containsEntry("totalRows", AiTools.LIST_TASKS_MAX_ROWS + 1);
+		verify(this.taskService, never()).findAll();
 	}
 
 	@Test
 	void emptyTaskListDegradesToEmptyStatus() {
-		when(this.taskService.findAll()).thenReturn(List.of());
+		when(this.taskService.findRecent(AiTools.LIST_TASKS_MAX_ROWS)).thenReturn(List.of());
+		when(this.taskService.countOwned()).thenReturn(0L);
 		Map<String, Object> map = provider().build("call-2", "list_tasks", "当前没有任务").toMap();
 		assertThat(map).containsEntry("status", "empty");
 		assertThat(map).containsKey("empty");
 		assertThat(map).containsKey("fallback");
+		verify(this.taskService, never()).findAll();
 	}
 
 	/** 空任务列表 ≠ "任务列表无法以表格展示"：空态文案走工具自己的 key（设计稿 §3.2 `empty`）。 */
 	@Test
 	void emptyTaskListUsesTheTaskSpecificEmptyText() {
-		when(this.taskService.findAll()).thenReturn(List.of());
+		when(this.taskService.findRecent(AiTools.LIST_TASKS_MAX_ROWS)).thenReturn(List.of());
+		when(this.taskService.countOwned()).thenReturn(0L);
 		Map<String, Object> map = provider().build("call-2b", "list_tasks", "当前没有任务").toMap();
 		@SuppressWarnings("unchecked")
 		Map<String, Object> empty = (Map<String, Object>) map.get("empty");
@@ -112,7 +123,8 @@ class ListTasksResultViewProviderTest {
 
 	@Test
 	void serviceFailureYieldsNoViewInsteadOfBreakingTheFrame() {
-		when(this.taskService.findAll()).thenThrow(new IllegalStateException("db down"));
+		when(this.taskService.findRecent(AiTools.LIST_TASKS_MAX_ROWS))
+				.thenThrow(new IllegalStateException("db down"));
 		assertThat(provider().build("call-3", "list_tasks", "文本")).isNull();
 	}
 

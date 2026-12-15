@@ -11,6 +11,8 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -35,7 +37,8 @@ class AiToolsListTasksTruncationTest {
 
     @Test
     void truncatesToMaxRowsAndAppendsTotalCountNotice() {
-        when(taskService.findAll()).thenReturn(tasks(SPEC_MAX_ROWS + 1));
+        when(taskService.findRecent(SPEC_MAX_ROWS)).thenReturn(tasks(SPEC_MAX_ROWS));
+        when(taskService.countOwned()).thenReturn(21L);
 
         String text = aiTools.listTasks();
         List<String> lines = List.of(text.split("\n", -1));
@@ -47,11 +50,15 @@ class AiToolsListTasksTruncationTest {
         assertThat(lines.stream().filter(line -> line.startsWith("- #")).count()).isEqualTo(SPEC_MAX_ROWS);
         // 第 21 条只允许出现在告知里的数字中，不得作为任务行出现
         assertThat(text).doesNotContain("任务 21");
+        verify(taskService).findRecent(SPEC_MAX_ROWS);
+        verify(taskService).countOwned();
+        verify(taskService, never()).findAll();
     }
 
     @Test
     void doesNotAppendNoticeWhenRowCountEqualsMaxRows() {
-        when(taskService.findAll()).thenReturn(tasks(SPEC_MAX_ROWS));
+        when(taskService.findRecent(SPEC_MAX_ROWS)).thenReturn(tasks(SPEC_MAX_ROWS));
+        when(taskService.countOwned()).thenReturn(20L);
 
         String text = aiTools.listTasks();
 
@@ -59,6 +66,28 @@ class AiToolsListTasksTruncationTest {
         assertThat(text).doesNotContain("仅显示前");
         assertThat(text).contains("共 20 条").contains("本次返回 20 条");
         assertThat(text).contains("任务 20");
+        verify(taskService, never()).findAll();
+    }
+
+    @Test
+    void singleTaskReturnsCompleteListShape() {
+        when(taskService.findRecent(SPEC_MAX_ROWS)).thenReturn(tasks(1));
+        when(taskService.countOwned()).thenReturn(1L);
+
+        assertThat(aiTools.listTasks()).isEqualTo(
+                "（共 1 条，本次返回 1 条，完整列表）\n- #1 [EXPORT] 任务 1 步骤:STEP-1 状态:ACTIVE");
+        verify(taskService, never()).findAll();
+    }
+
+    @Test
+    void emptyTaskListReturnsEmptyTextWithoutRowQueryFallback() {
+        when(taskService.findRecent(SPEC_MAX_ROWS)).thenReturn(List.of());
+        when(taskService.countOwned()).thenReturn(0L);
+
+        assertThat(aiTools.listTasks()).isEqualTo(AiTools.LIST_TASKS_EMPTY_TEXT);
+        verify(taskService).findRecent(SPEC_MAX_ROWS);
+        verify(taskService).countOwned();
+        verify(taskService, never()).findAll();
     }
 
     private static List<Task> tasks(int count) {

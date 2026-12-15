@@ -29,8 +29,9 @@ import java.util.Optional;
  * <b>实时帧</b>（{@code SpToolCallingManager#resultViewOf}）走 {@link #build(String, String, String)}：
  * 行值来自服务层重新取数，而不是解析工具结果文本 —— 工具结果是给人/模型看的一行行文本，
  * 把它反解回结构化行等于把设计稿 §1.2 缺口 A 的"借文本当协议"原样搬进新契约，文案一改即静默失配。
- * 这里改为<b>同一数据源</b>（{@link TaskService#findAll()}，与 {@code AiTools#listTasks()} 同一次查询同一排序）
- * 取结构化行：视图与文本同源不同投影，与 {@code ResultView} 的"两通道同源"取向一致。
+ * 这里改为<b>同一数据源</b>（{@link TaskService#findRecent(int)} 与 {@link TaskService#countOwned()}，
+ * 与 {@code AiTools#listTasks()} 共用同一查询、同一排序和同一总数）取结构化行：视图与文本同源不同投影，
+ * 与 {@code ResultView} 的"两通道同源"取向一致。
  *
  * <p><b>历史归档</b>（{@code AiController#historyResultView}）走
  * {@link #build(String, String, String, boolean)} 的 {@code historical=true} 分支：那时"当时的
@@ -89,7 +90,8 @@ public class ListTasksResultViewProvider implements ToolResultViewProvider {
             return null;
         }
         try {
-            List<Task> tasks = this.taskService.findAll();
+            List<Task> tasks = this.taskService.findRecent(AiTools.LIST_TASKS_MAX_ROWS);
+            int totalRows = Math.toIntExact(this.taskService.countOwned());
             List<Map<String, Object>> rows = new ArrayList<>();
             for (Task task : tasks) {
                 if (CollectionUtils.size(rows) >= AiTools.LIST_TASKS_MAX_ROWS) {
@@ -98,7 +100,7 @@ public class ListTasksResultViewProvider implements ToolResultViewProvider {
                 rows.add(row(task));
             }
             return ResultViews.table("rv-" + toolCallId, "i18n:resultview.listTasks.title", columns(), rows,
-                    "i18n:resultview.listTasks.fallback", "list_tasks", viewBudget(), CollectionUtils.size(tasks),
+                    "i18n:resultview.listTasks.fallback", "list_tasks", viewBudget(), totalRows,
                     EMPTY_TEXT);
         } catch (RuntimeException ex) {
             if (LogSampling.canAcquire("list-tasks-view-build")) {
@@ -114,9 +116,9 @@ public class ListTasksResultViewProvider implements ToolResultViewProvider {
      * 历史归档改走<b>持久化结果原文</b>。
      *
      * <p><b>为什么归档不能查库</b>（BZ-33）：{@code /history} 每次刷新都为每条历史 {@code list_tasks}
-     * 重跑一次 {@code taskService.findAll()} —— 任务被改名/推进/删除后，归档卡面显示的是<b>今天</b>
-     * 的任务行，与同轮 assistant 文本、与当时的"共 N 条"告知全都对不上；顺带每次刷新还要全量载入
-     * 一遍任务表。归档时"当时的结构化数据源"已经不存在，唯一忠实的事实是那次调用的结果原文。
+     * 重查一次 {@code taskService.findRecent(...)} / {@code countOwned()} —— 任务被改名/推进/删除后，
+     * 归档卡面显示的是<b>今天</b>的任务行，与同轮 assistant 文本、与当时的"共 N 条"告知全都对不上。
+     * 归档时"当时的结构化数据源"已经不存在，唯一忠实的事实是那次调用的结果原文。
      */
     @Override
     public ResultView build(String toolCallId, String toolName, String resultText, boolean historical) {
