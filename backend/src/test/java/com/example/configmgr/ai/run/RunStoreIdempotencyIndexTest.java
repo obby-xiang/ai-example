@@ -2,6 +2,7 @@ package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
+import com.example.configmgr.common.AiStateUnavailableException;
 import com.example.configmgr.ai.tool.ToolOutcome;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -13,6 +14,7 @@ import java.time.Duration;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * 执行台账的<b>幂等索引</b>（B23L1 批③a / 裁决 6；I2 / I3 / I6）。
@@ -204,6 +206,60 @@ class RunStoreIdempotencyIndexTest {
 
 		assertThat(this.store.idemFor(RUN_ID, "never-called")).isEmpty();
 		assertThat(this.store.idemFor(RUN_ID, null)).isEmpty();
+	}
+
+	@Test
+	void ledgerForRejectsLedgerOverThousandBeforeScanningEvenIfTargetIsFirst() {
+		for (int i = 0; i < 1001; i++) {
+			this.fake.list(this.store.ledgerKey(RUN_ID)).add(legacyRecord("c-" + i, "结果 " + i));
+		}
+		this.fake.resetCounters();
+
+		assertThatThrownBy(() -> this.store.ledgerFor(RUN_ID, "c-0"))
+				.as("台账总数超过 1000 必须先失败，不能因目标在前 1000 条内而部分通过")
+				.isInstanceOf(AiStateUnavailableException.class);
+		assertThat(this.fake.listRangeCalls.get()).as("超限不得执行全表 LRANGE 扫描").isZero();
+	}
+
+	@Test
+	void ledgerForAllowsExactlyThousandEntries() {
+		for (int i = 0; i < 1000; i++) {
+			this.fake.list(this.store.ledgerKey(RUN_ID)).add(legacyRecord("c-" + i, "结果 " + i));
+		}
+		this.fake.resetCounters();
+
+		Map<String, Object> record = this.store.ledgerFor(RUN_ID, "c-999");
+
+		assertThat(record).containsEntry("toolCallId", "c-999").containsEntry("resultText", "结果 999");
+		assertThat(this.fake.listRangeCalls.get()).isEqualTo(1);
+	}
+
+	@Test
+	void ledgerAndLedgerForFailClosedWhenConcurrentAppendExceedsLimitAfterLlen() {
+		org.springframework.data.redis.core.StringRedisTemplate redis =
+				org.mockito.Mockito.mock(org.springframework.data.redis.core.StringRedisTemplate.class);
+		@SuppressWarnings("unchecked")
+		org.springframework.data.redis.core.ListOperations<String, String> ops =
+				org.mockito.Mockito.mock(org.springframework.data.redis.core.ListOperations.class);
+		org.mockito.Mockito.when(redis.opsForList()).thenReturn(ops);
+		org.mockito.Mockito.when(ops.size(org.mockito.ArgumentMatchers.anyString())).thenReturn(1000L);
+		java.util.List<String> rows = new java.util.ArrayList<>();
+		for (int i = 0; i <= 1000; i++) {
+			rows.add(legacyRecord("c-" + i, "结果 " + i));
+		}
+		org.mockito.Mockito.when(ops.range(org.mockito.ArgumentMatchers.anyString(),
+				org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyLong())).thenReturn(rows);
+		RunStore bounded = new RunStore(redis, this.properties);
+
+		assertThatThrownBy(() -> bounded.ledger(RUN_ID))
+				.as("LLEN=1000 后并发追加到 1001，ledger() 必须失败关闭")
+				.isInstanceOf(AiStateUnavailableException.class);
+		assertThatThrownBy(() -> bounded.ledgerFor(RUN_ID, "c-0"))
+				.as("LLEN=1000 后并发追加到 1001，ledgerFor() 必须失败关闭")
+				.isInstanceOf(AiStateUnavailableException.class);
+		org.mockito.Mockito.verify(ops, org.mockito.Mockito.times(2))
+				.range(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.eq(0L),
+						org.mockito.ArgumentMatchers.eq(1000L));
 	}
 
 	// ── additive：idemKey 字段 ────────────────────────────────────────────

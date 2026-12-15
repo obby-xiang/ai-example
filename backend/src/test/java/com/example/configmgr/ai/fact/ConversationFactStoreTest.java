@@ -214,13 +214,13 @@ class ConversationFactStoreTest {
         Instant t0 = CLOCK.instant();
         append("conv-p", new TurnFact("turn-p", 0L, 1L, null, t0, "DONE", List.of()));
         putPendingCurrent("conv-p", new PendingCardFact("c1", "CONFIRM", "run-1", "turn-p", 1,
-                PendingStatus.PENDING, t0));
+                PendingStatus.PENDING, t0.toEpochMilli()));
         putPendingCurrent("conv-p", new PendingCardFact("c2", "CONFIRM", "run-1", "turn-p", 1,
-                PendingStatus.PENDING, t0));
+                PendingStatus.PENDING, t0.toEpochMilli()));
         putPendingCurrent("conv-p", new PendingCardFact("c3", "CONFIRM", "run-1", "turn-p", 1,
-                PendingStatus.PENDING, t0));
+                PendingStatus.PENDING, t0.toEpochMilli()));
         putPendingCurrent("conv-p", new PendingCardFact("c4", "CONFIRM", "run-1", "turn-p", 1,
-                PendingStatus.PENDING, t0));
+                PendingStatus.PENDING, t0.toEpochMilli()));
 
         closeCardCurrent("conv-p", "c1", PendingStatus.APPROVED);
         closeCardCurrent("conv-p", "c2", PendingStatus.REJECTED);
@@ -233,11 +233,28 @@ class ConversationFactStoreTest {
     }
 
     @Test
+    void pendingFactJsonUsesCanonicalCreatedAtMsAndSortsByIt() {
+        Instant t0 = CLOCK.instant();
+        long ms = t0.toEpochMilli();
+        append("conv-ms", new TurnFact("turn-ms", 0L, 1L, null, t0, "DONE", List.of()));
+        putPendingCurrent("conv-ms", new PendingCardFact("card-ms-2", "CONFIRM", "run-1", "turn-ms", 1,
+                PendingStatus.PENDING, ms + 5));
+        putPendingCurrent("conv-ms", new PendingCardFact("card-ms-1", "CONFIRM", "run-1", "turn-ms", 1,
+                PendingStatus.PENDING, ms));
+
+        String raw = this.redis.hash(ConversationFactStore.pendingKey("conv-ms")).get("card-ms-1");
+        assertThat(raw).contains("\"createdAtMs\":" + ms).doesNotContain("\"createdAt\":");
+        List<PendingCardFact> facts = this.store.listPendingFacts("conv-ms");
+        assertThat(facts).extracting(PendingCardFact::cardId).containsExactly("card-ms-1", "card-ms-2");
+        assertThat(facts).extracting(PendingCardFact::createdAtMs).containsExactly(ms, ms + 5);
+    }
+
+    @Test
     void listPendingProjectsOnlyIdTypeStatus() throws Exception {
         Instant t0 = CLOCK.instant();
         append("conv-pl", new TurnFact("turn-pl", 0L, 1L, null, t0, "DONE", List.of()));
         putPendingCurrent("conv-pl", new PendingCardFact("card-1", "FILTER", "run-secret",
-                "turn-pl", 3, PendingStatus.PENDING, t0));
+                "turn-pl", 3, PendingStatus.PENDING, t0.toEpochMilli()));
 
         List<PendingCard> cards = this.store.listPending("conv-pl");
 
@@ -287,7 +304,7 @@ class ConversationFactStoreTest {
         Instant t0 = CLOCK.instant();
         append("conv-iso", new TurnFact("turn-iso", 0L, 1L, null, t0, "DONE", List.of()));
         putPendingCurrent("conv-iso", new PendingCardFact("card-iso", "CONFIRM", "run-1",
-                "turn-iso", 1, PendingStatus.PENDING, t0));
+                "turn-iso", 1, PendingStatus.PENDING, t0.toEpochMilli()));
 
         try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(2L, 202L)) {
             assertThat(this.store.load("conv-iso").exists()).isFalse();
@@ -311,7 +328,7 @@ class ConversationFactStoreTest {
         putSummary("conv-k", view("s-k", 1L, "x"));
         putFeedbackCurrent("conv-k", new FeedbackFact("f-k", "m1", 1, "r", t0));
         putPendingCurrent("conv-k", new PendingCardFact("card-k", "CONFIRM", "run-1",
-                "turn-k", 1, PendingStatus.PENDING, t0));
+                "turn-k", 1, PendingStatus.PENDING, t0.toEpochMilli()));
 
         String base = ConversationFactStore.baseKey("conv-k");
         assertThat(base).isEqualTo("ai:v1:{c:conv-k}");
@@ -350,7 +367,7 @@ class ConversationFactStoreTest {
         Instant t0 = CLOCK.instant();
         append("conv-e", new TurnFact("turn-e", 0L, 1L, null, t0, "DONE", List.of()));
         putPendingCurrent("conv-e", new PendingCardFact("card-e", "CONFIRM", "r", "turn-e",
-                1, PendingStatus.PENDING, t0));
+                1, PendingStatus.PENDING, t0.toEpochMilli()));
         String meta = ConversationFactStore.metaKey("conv-e");
         long expiresBefore = Long.parseLong(this.redis.hash(meta).get("expiresAt"));
         ConversationFactStore expired = new ConversationFactStore(this.redis.redis,
@@ -370,7 +387,7 @@ class ConversationFactStoreTest {
                         ex -> assertThat(ex.reason()).isEqualTo(FactAccessException.Reason.EXPIRED));
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> expired.putPending("conv-e",
                         new PendingCardFact("card-e2", "CONFIRM", "r", "turn-e",
-                                1, PendingStatus.PENDING, t0), 1L))
+                                1, PendingStatus.PENDING, t0.toEpochMilli()), 1L))
                 .isInstanceOfSatisfying(FactAccessException.class,
                         ex -> assertThat(ex.reason()).isEqualTo(FactAccessException.Reason.EXPIRED));
         org.assertj.core.api.Assertions.assertThatThrownBy(
@@ -391,7 +408,7 @@ class ConversationFactStoreTest {
         putSummary("conv-g", view("s", 1L, "old"));
         putFeedbackCurrent("conv-g", new FeedbackFact("f", "m1", 1, "old", t0));
         putPendingCurrent("conv-g", new PendingCardFact("card-g", "CONFIRM", "r", "turn-g",
-                1, PendingStatus.PENDING, t0));
+                1, PendingStatus.PENDING, t0.toEpochMilli()));
         String feedbackBefore = this.redis.hash(ConversationFactStore.feedbackKey("conv-g")).get("m1");
         this.redis.strings.put(ConversationFactStore.guardKey("conv-g"), "PURGING:9");
         this.redis.ttls.put(ConversationFactStore.guardKey("conv-g"), Duration.ofHours(1));
@@ -409,7 +426,7 @@ class ConversationFactStoreTest {
                         ex -> assertThat(ex.reason()).isEqualTo(FactAccessException.Reason.PURGING));
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> putPendingCurrent("conv-g",
                         new PendingCardFact("card-g2", "CONFIRM", "r", "turn-g",
-                                1, PendingStatus.PENDING, t0)))
+                                1, PendingStatus.PENDING, t0.toEpochMilli())))
                 .isInstanceOfSatisfying(FactAccessException.class,
                         ex -> assertThat(ex.reason()).isEqualTo(FactAccessException.Reason.PURGING));
         org.assertj.core.api.Assertions.assertThatThrownBy(
@@ -543,7 +560,7 @@ class ConversationFactStoreTest {
 
         append("conv-pending", new TurnFact("turn-pending-0", 0L, 1L, null, t0, "DONE", List.of()));
         putPendingCurrent("conv-pending", new PendingCardFact("card-pending", "CONFIRM", "r",
-                "turn-pending", 1, 1, PendingStatus.PENDING, null, "call-pending", t0));
+                "turn-pending", 1, 1, PendingStatus.PENDING, null, "call-pending", t0.toEpochMilli()));
         append("conv-pending", new TurnFact("turn-pending", 0L, 1L, null, t0, "DONE",
                 List.of(new MessageFact("m1", 0L, "assistant", "FINAL",
                         List.of(new PartFact("call-pending", 0, "tool_call", "{}"))))));
@@ -702,7 +719,7 @@ class ConversationFactStoreTest {
         Instant t0 = CLOCK.instant();
         append("conv-pf", new TurnFact("turn-pf", 0L, 1L, null, t0, "DONE", List.of()));
         putPendingCurrent("conv-pf", new PendingCardFact("card-pf", "CONFIRM", "r", "turn-pf",
-                1, PendingStatus.PENDING, t0));
+                1, PendingStatus.PENDING, t0.toEpochMilli()));
         this.redis.failDeleteContaining = ":pending";
         long epoch = systemEpoch("conv-pf");
 
@@ -727,7 +744,7 @@ class ConversationFactStoreTest {
         Instant t0 = CLOCK.instant();
         append("conv-go", new TurnFact("turn-go", 0L, 1L, null, t0, "DONE", List.of()));
         putPendingCurrent("conv-go", new PendingCardFact("card-go", "CONFIRM", "r", "turn-go",
-                1, PendingStatus.PENDING, t0));
+                1, PendingStatus.PENDING, t0.toEpochMilli()));
         putSummary("conv-go", view("s", 1L, "x"));
         putFeedbackCurrent("conv-go", new FeedbackFact("f", "m1", 1, "x", t0));
         this.redis.hash(ConversationFactStore.artifactRefsKey("conv-go")).put("file-1", "{}");
@@ -756,7 +773,7 @@ class ConversationFactStoreTest {
         Instant t0 = CLOCK.instant();
         append("conv-gf", new TurnFact("turn-gf", 0L, 1L, null, t0, "DONE", List.of()));
         putPendingCurrent("conv-gf", new PendingCardFact("card-gf", "CONFIRM", "r", "turn-gf",
-                1, PendingStatus.PENDING, t0));
+                1, PendingStatus.PENDING, t0.toEpochMilli()));
         long epoch = this.store.currentEpoch("conv-gf");
         this.redis.hashes.remove(ConversationFactStore.metaKey("conv-gf"));
         this.redis.strings.put(ConversationFactStore.guardKey("conv-gf"), "PURGING:" + epoch + ":1");
@@ -777,7 +794,7 @@ class ConversationFactStoreTest {
         Instant t0 = CLOCK.instant();
         append("conv-cc", new TurnFact("turn-cc", 0L, 1L, null, t0, "DONE", List.of()));
         putPendingCurrent("conv-cc", new PendingCardFact("card-cc", "CONFIRM", "r", "turn-cc",
-                1, PendingStatus.PENDING, t0));
+                1, PendingStatus.PENDING, t0.toEpochMilli()));
         java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(2);
         java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
         List<java.util.concurrent.Future<?>> futures = new java.util.ArrayList<>();
@@ -812,7 +829,7 @@ class ConversationFactStoreTest {
             append(conversationId, new TurnFact("turn-close-" + status, 0L, 1L, null, t0,
                     "DONE", List.of()));
             putPendingCurrent(conversationId, new PendingCardFact(cardId, "CONFIRM", "r",
-                    "turn-close-" + status, 1, 1, PendingStatus.PENDING, null, callId, t0));
+                    "turn-close-" + status, 1, 1, PendingStatus.PENDING, null, callId, t0.toEpochMilli()));
             closeCardCurrent(conversationId, cardId, status);
 
             TurnFact unpaired = new TurnFact("turn-after-" + status, 0L, 1L, null, t0, "DONE",
@@ -908,7 +925,7 @@ class ConversationFactStoreTest {
         Instant t0 = CLOCK.instant();
         append("conv-in", new TurnFact("turn-in", 0L, 1L, null, t0, "DONE", List.of()));
         putPendingCurrent("conv-in", new PendingCardFact("card-in", "CONFIRM", "r", "turn-in",
-                1, PendingStatus.PENDING, t0));
+                1, PendingStatus.PENDING, t0.toEpochMilli()));
         long epoch = systemEpoch("conv-in");
 
         try (RunIdentityScope.Scope ignored =
@@ -991,7 +1008,7 @@ class ConversationFactStoreTest {
         Instant t0 = CLOCK.instant();
         append("conv-lp", new TurnFact("turn-lp", 0L, 1L, null, t0, "DONE", List.of()));
         putPendingCurrent("conv-lp", new PendingCardFact("card-lp", "CONFIRM", "r", "turn-lp",
-                1, PendingStatus.PENDING, t0));
+                1, PendingStatus.PENDING, t0.toEpochMilli()));
         this.redis.strings.put(ConversationFactStore.guardKey("conv-lp"), "PURGING:2:1");
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> this.store.listPending("conv-lp"))
                 .isInstanceOfSatisfying(FactAccessException.class,
@@ -1046,7 +1063,7 @@ class ConversationFactStoreTest {
         Instant t0 = CLOCK.instant();
         append("conv-nf2", new TurnFact("turn-nf2", 0L, 1L, null, t0, "DONE", List.of()));
         putPendingCurrent("conv-nf2", new PendingCardFact("card-nf2", "CONFIRM", "r", "turn-nf2",
-                1, PendingStatus.PENDING, t0));
+                1, PendingStatus.PENDING, t0.toEpochMilli()));
 
         FactAccessException unknown = org.assertj.core.api.Assertions.catchThrowableOfType(
                 () -> closeCardCurrent("conv-nf2", "card-random", PendingStatus.APPROVED),
@@ -1186,7 +1203,7 @@ class ConversationFactStoreTest {
         Instant t0 = CLOCK.instant();
         append("conv-pf", new TurnFact("turn-pf", 0L, 1L, null, t0, "DONE", List.of()));
         putPendingCurrent("conv-pf", new PendingCardFact("card-pf", "FILTER", "run-pf-secret",
-                "turn-pf", 1, 7, PendingStatus.PENDING, null, "call-pf-secret", t0));
+                "turn-pf", 1, 7, PendingStatus.PENDING, null, "call-pf-secret", t0.toEpochMilli()));
 
         List<PendingCardFact> facts = this.store.listPendingFacts("conv-pf");
 
@@ -1215,7 +1232,7 @@ class ConversationFactStoreTest {
         Instant t0 = CLOCK.instant();
         append("conv-vm", new TurnFact("turn-vm", 0L, 1L, null, t0, "DONE", List.of()));
         putPendingCurrent("conv-vm", new PendingCardFact("card-vm", "TOOL", "run-vm", "turn-vm",
-                1, 1, PendingStatus.PENDING, null, "call-vm", t0));
+                1, 1, PendingStatus.PENDING, null, "call-vm", t0.toEpochMilli()));
         long epoch = this.store.currentEpoch("conv-vm");
 
         org.assertj.core.api.Assertions.assertThatThrownBy(() ->
@@ -1233,7 +1250,7 @@ class ConversationFactStoreTest {
         Instant t0 = CLOCK.instant();
         append("conv-tf", new TurnFact("turn-tf", 0L, 1L, null, t0, "DONE", List.of()));
         putPendingCurrent("conv-tf", new PendingCardFact("card-tf", "TOOL", "run-tf", "turn-tf",
-                1, 1, PendingStatus.PENDING, null, "call-tf", t0));
+                1, 1, PendingStatus.PENDING, null, "call-tf", t0.toEpochMilli()));
         long epoch = this.store.currentEpoch("conv-tf");
 
         long first = this.store.closeCard("conv-tf", "card-tf", PendingStatus.APPROVED, epoch, 1);

@@ -106,6 +106,7 @@ class RunStoreDecisionGuardTest {
 		PendingToolCall twoPart = this.store.pending(RUN_ID, CALL_ID);
 
 		assertThat(twoPart.getStatus()).as("两段式：状态收敛").isEqualTo(PendingToolCall.REJECTED);
+		assertThat(twoPart.getCode()).isEqualTo(com.example.configmgr.ai.tool.ToolOutcome.CODE_REJECTED);
 		assertThat(twoPart.getResolvedAtMs()).as("两段式：结算时刻不丢").isEqualTo(atMs);
 
 		String bareCallId = "call-bare";

@@ -15,12 +15,16 @@ class PendingToolCallTest {
     private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
     @Test
-    void rejectedStatusMapsToRejectedCode() {
+    void rejectedStatusDoesNotDeriveRejectedCodeWithoutExplicitCode() {
         PendingToolCall call = new PendingToolCall();
         call.setStatus(PendingToolCall.REJECTED);
         call.setOutcome(ToolOutcome.REJECTED.wire());
         call.setResultText("用户拒绝了该操作，工具未执行。");
 
+        assertThat(call.effectiveCode()).isNull();
+        assertThat(ToolOutcome.FAILED.retryable(call.effectiveCode())).isFalse();
+
+        call.setCode(ToolOutcome.CODE_REJECTED);
         assertThat(call.effectiveCode()).isEqualTo(ToolOutcome.CODE_REJECTED);
     }
 

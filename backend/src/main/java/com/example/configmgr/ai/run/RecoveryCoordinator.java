@@ -1563,6 +1563,7 @@ public class RecoveryCoordinator {
         pending.setStatus(PendingToolCall.REJECTED);
         pending.setReason(StringUtils.defaultIfBlank(cmd.reason(), "用户在恢复视图拒绝"));
         pending.setOutcome(ToolOutcome.REJECTED.wire());
+        pending.setCode(ToolOutcome.CODE_REJECTED);
         pending.setResultText("用户拒绝了该操作，工具未执行。");
         pending.setExecuted(false);
         pending.setResolvedAtMs(System.currentTimeMillis());

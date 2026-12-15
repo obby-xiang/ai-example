@@ -1690,7 +1690,7 @@ public class ConfirmGate {
         pending.setReason("由另一实例落库的决策（guard=" + decidedStatus + "）；本条为 WAL 补齐");
         if (Strings.CS.equals(PendingToolCall.REJECTED, decidedStatus)) {
             pending.setOutcome(ToolOutcome.REJECTED.wire());
-            pending.setCode(null);
+            pending.setCode(ToolOutcome.CODE_REJECTED);
             pending.setResultText("用户拒绝了该操作，工具未执行。");
         } else if (Strings.CS.equals(PendingToolCall.FRONTEND_CANCELLED, decidedStatus)) {
             pending.setOutcome(ToolOutcome.CANCELLED.wire());

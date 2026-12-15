@@ -345,7 +345,7 @@ abstract class HostForm {
                     this.store.claimFor(runId));
             for (String toolCallId : adapted.unresolvedToolCallIds()) {
                 PendingCardFact card = new PendingCardFact("tool:" + toolCallId, "TOOL", runId, turnId,
-                        1, 1, PendingStatus.PENDING, null, toolCallId, Instant.now());
+                        1, 1, PendingStatus.PENDING, null, toolCallId, Instant.now().toEpochMilli());
                 nextEpoch = this.conversationFactStore.putPending(snapshot.getSessionId(), card, nextEpoch,
                         this.store.claimFor(runId));
                 for (PendingToolCall pending : ObjectUtils.getIfNull(pendings, List.<PendingToolCall>of())) {

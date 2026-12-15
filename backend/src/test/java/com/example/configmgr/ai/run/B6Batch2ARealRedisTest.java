@@ -372,7 +372,7 @@ class B6Batch2ARealRedisTest {
                 List.of(new MessageFact("m-h2", 0L, "assistant", "FINAL",
                         List.of(new PartFact("p-h2", 1, "text", "second"))))));
         this.facts.putPending(CID, new PendingCardFact("card-other-run", "select", "other-run", "turn-x",
-                1, 1, PendingStatus.PENDING, null, "call-other", NOW), this.facts.currentEpoch(CID));
+                1, 1, PendingStatus.PENDING, null, "call-other", NOW.toEpochMilli()), this.facts.currentEpoch(CID));
         RunSnapshot run = runSnapshot();
         ClaimToken claim = new ClaimToken("claim-owner", CLAIM_FENCE, NOW.plusSeconds(60));
         TurnFact finalTurn = new TurnFact("turn-final", 0L, this.facts.currentEpoch(CID), "req-final", NOW,
@@ -592,7 +592,7 @@ class B6Batch2ARealRedisTest {
     void terminalKernelReplayAfterSuccessMatchesReceiptRejectsChangedContentAndAbsorbsOtherOutcome()
             throws Exception {
         this.facts.putPending(CID, new PendingCardFact("card-replay", "select", RUN, "turn-replay",
-                1, 1, PendingStatus.PENDING, null, "call-replay", NOW), this.facts.currentEpoch(CID));
+                1, 1, PendingStatus.PENDING, null, "call-replay", NOW.toEpochMilli()), this.facts.currentEpoch(CID));
         RunSnapshot run = runSnapshot();
         ClaimToken claim = new ClaimToken("claim-owner", CLAIM_FENCE, NOW.plusSeconds(60));
         TurnFact finalTurn = new TurnFact("turn-replay", 0L, this.facts.currentEpoch(CID), "req-replay", NOW,
@@ -722,7 +722,7 @@ class B6Batch2ARealRedisTest {
                     .findFirst().orElseThrow();
             PendingCardFact withoutDecision = new PendingCardFact(closed.cardId(), closed.type(), closed.runId(),
                     closed.turnId(), closed.schemaVersion(), closed.version(), closed.status(), null,
-                    closed.toolCallId(), closed.createdAt());
+                    closed.toolCallId(), closed.createdAtMs());
             this.redis.opsForHash().put(ConversationFactStore.pendingKey(CID), cardId,
                     AiJsonUtils.OBJECT_MAPPER.writeValueAsString(withoutDecision));
         }
@@ -768,7 +768,7 @@ class B6Batch2ARealRedisTest {
     private void seedOldSnapshotWithPendingCard(String cardId, String toolCallId, String suffix) {
         ConversationViewSnapshot current = this.events.snapshot(CID);
         PendingCardFact card = new PendingCardFact(cardId, "TOOL", RUN, RUN, 1, 1,
-                PendingStatus.PENDING, null, toolCallId, NOW);
+                PendingStatus.PENDING, null, toolCallId, NOW.toEpochMilli());
         this.facts.putPending(CID, card, this.facts.currentEpoch(CID));
         List<ConversationViewSnapshot.ViewPendingCard> cards = new ArrayList<>(current.pendingCards());
         cards.add(new ConversationViewSnapshot.ViewPendingCard(card.cardId(), card.type(), card.runId(),
@@ -1184,9 +1184,7 @@ class B6Batch2ARealRedisTest {
         assertThat(callMessage.role()).isEqualTo("ASSISTANT");
         ConversationViewSnapshot.ViewPart callPart = callMessage.parts().getFirst();
         assertThat(callPart.kind()).isEqualTo("tool_call");
-        Map<String, Object> callPayload = ProtocolJson.MAP_READER.readValue(callPart.payload());
-        assertThat(callPayload).containsEntry("id", "call-list")
-                .containsEntry("name", "list_tasks").containsEntry("arguments", "{\"page\":1}");
+        assertThat(callPart.payload()).isEqualTo("list_tasks\u0000{\"page\":1}");
 
         ConversationViewSnapshot.ViewMessage resultMessage = messageById(terminal, "m-result");
         assertThat(resultMessage.parts()).hasSize(1);
@@ -1240,8 +1238,7 @@ class B6Batch2ARealRedisTest {
         ConversationViewSnapshot.ViewMessage oldMessage = new ConversationViewSnapshot.ViewMessage("old-1",
                 "ASSISTANT", "CLOSED", List.of(
                 new ConversationViewSnapshot.ViewPart("call-old", "tool_call",
-                        "{\"id\":\"call-old\",\"type\":\"function\",\"name\":\"list_tasks\","
-                                + "\"arguments\":\"{}\"}", false, true),
+                        "list_tasks\u0000{}", false, true),
                 new ConversationViewSnapshot.ViewPart("old-1:text", "text", "old-body", false, true)),
                 Map.of("reasoningContent", "old-reasoning"));
         ConversationViewSnapshot.ViewPendingCard otherCard = new ConversationViewSnapshot.ViewPendingCard(
@@ -1335,8 +1332,7 @@ class B6Batch2ARealRedisTest {
             ConversationViewSnapshot.ViewMessage source, String arguments) {
         return new ConversationViewSnapshot.ViewMessage(source.messageId(), source.role(), source.status(),
                 List.of(new ConversationViewSnapshot.ViewPart("call-old", "tool_call",
-                        "{\"id\":\"call-old\",\"type\":\"function\",\"name\":\"list_tasks\","
-                                + "\"arguments\":\"" + arguments.replace("\"", "\\\"") + "\"}", false, true),
+                        "list_tasks\u0000" + arguments, false, true),
                         source.parts().get(1)), source.metadata());
     }
 
@@ -1399,7 +1395,7 @@ class B6Batch2ARealRedisTest {
                 true, false, run2Snapshot.coveredSeq(), run2Next));
         assertThat(appended.eventSeq()).isEqualTo(3L);
         this.facts.putPending(CID, new PendingCardFact("card-run2", "select", run2, "turn-run2",
-                1, 1, PendingStatus.PENDING, null, "call-run2", NOW), this.facts.currentEpoch(CID));
+                1, 1, PendingStatus.PENDING, null, "call-run2", NOW.toEpochMilli()), this.facts.currentEpoch(CID));
         assertThat(this.redis.opsForStream().size(streamKey)).isEqualTo(3L);
 
         ConversationTerminalKernel.Result replay = kernel.tryCommit(run1, null, RunSnapshot.DONE, finalTurn);
@@ -1472,7 +1468,7 @@ class B6Batch2ARealRedisTest {
         assertThat(this.redis.opsForStream().size(RedisConversationEventStore.eventsKey(CID))).isEqualTo(1L);
 
         this.facts.putPending(CID, new PendingCardFact("card-real", "select", "other-run", "turn-other",
-                1, 1, PendingStatus.PENDING, null, "call-real", NOW), this.facts.currentEpoch(CID));
+                1, 1, PendingStatus.PENDING, null, "call-real", NOW.toEpochMilli()), this.facts.currentEpoch(CID));
         long epochAfterPut = this.facts.currentEpoch(CID);
         long versionAfterPut = this.facts.currentFactVersion(CID);
         ConversationViewSnapshot authorizedExtraCard = new ConversationViewSnapshot(CID, 1L, 1L, null, "IDLE",
@@ -1577,6 +1573,66 @@ class B6Batch2ARealRedisTest {
                 terminal, Map.of("outcome", "DONE"))))
                 .isInstanceOf(com.example.configmgr.common.AiStateUnavailableException.class);
         assertTerminalWritesAbsent(snapshotBefore, runBefore, runStateBefore, "10001", 10001L);
+    }
+
+    @Test
+    void terminalCommitRejectsLegacyPendingCreatedAtForms() throws Exception {
+        String cardId = "card-legacy-created";
+        long ms = NOW.toEpochMilli();
+        TurnFact finalTurn = finalTurn("turn-legacy-created", "m-legacy-created", "body",
+                this.facts.currentEpoch(CID));
+        this.facts.putPending(CID, new PendingCardFact(cardId, "TOOL", RUN, finalTurn.turnId(), 1, 1,
+                PendingStatus.PENDING, null, "call-legacy", ms), this.facts.currentEpoch(CID));
+        String pendingKey = ConversationFactStore.pendingKey(CID);
+        String canonical = String.valueOf(this.redis.opsForHash().get(pendingKey, cardId));
+        assertThat(canonical).contains("\"createdAtMs\":" + ms);
+        long epoch = this.facts.currentEpoch(CID);
+        long version = this.facts.currentFactVersion(CID);
+        ConversationViewSnapshot.ViewPendingCard card = new ConversationViewSnapshot.ViewPendingCard(cardId,
+                "TOOL", RUN, finalTurn.turnId(), 1, 1, "APPROVED", "APPROVED", "call-legacy", ms);
+        ConversationViewSnapshot terminal = new ConversationViewSnapshot(CID, 1L, 1L, null, "IDLE",
+                List.of(textView("m-legacy-created", "body")), List.of(card));
+        String eventId = "terminal-legacy-created";
+        this.terminalCommit.beginFinalizing(CID, RUN, RUN_EPOCH, CLAIM_FENCE, eventId, "DONE", 1L);
+        List<String> badValues = List.of("\"1700000000000\"",
+                "\"2026-12-14T10:00:00Z\"", "0", "-1", "1e400");
+        for (String badValue : badValues) {
+            this.redis.opsForHash().put(pendingKey, cardId,
+                    canonical.replace("\"createdAtMs\":" + ms, "\"createdAtMs\":" + badValue));
+            TerminalCommitCommand command = new TerminalCommitCommand(CID, RUN, RUN_EPOCH, CLAIM_FENCE, "DONE",
+                    eventId, 1L, epoch, version, 1L, finalTurn,
+                    List.of(new TerminalCommitCommand.CardSettlement(cardId, 1, "APPROVED", "APPROVED")),
+                    terminal, Map.of("outcome", "DONE"));
+            assertThatThrownBy(() -> this.terminalCommit.commit(command))
+                    .as("legacy createdAtMs=%s must be rejected", badValue)
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
+        this.redis.opsForHash().put(pendingKey, cardId, canonical);
+    }
+
+    @Test
+    void terminalCommitAcceptsSmallPositiveCreatedAtMs() throws Exception {
+        String cardId = "card-small-positive-created";
+        long ms = 1L;
+        TurnFact finalTurn = finalTurn("turn-small-created", "m-small-created", "body",
+                this.facts.currentEpoch(CID));
+        this.facts.putPending(CID, new PendingCardFact(cardId, "TOOL", RUN, finalTurn.turnId(), 1, 1,
+                PendingStatus.PENDING, null, "call-small", ms), this.facts.currentEpoch(CID));
+        long epoch = this.facts.currentEpoch(CID);
+        long version = this.facts.currentFactVersion(CID);
+        ConversationViewSnapshot terminal = new ConversationViewSnapshot(CID, 1L, 1L, null, "IDLE",
+                List.of(textView("m-small-created", "body")),
+                List.of(new ConversationViewSnapshot.ViewPendingCard(cardId, "TOOL", RUN, finalTurn.turnId(),
+                        1, 1, "APPROVED", "APPROVED", "call-small", ms)));
+        String eventId = "terminal-small-created";
+        this.terminalCommit.beginFinalizing(CID, RUN, RUN_EPOCH, CLAIM_FENCE, eventId, "DONE", 1L);
+
+        TerminalCommitResult committed = this.terminalCommit.commit(new TerminalCommitCommand(CID, RUN,
+                RUN_EPOCH, CLAIM_FENCE, "DONE", eventId, 1L, epoch, version, 1L, finalTurn,
+                List.of(new TerminalCommitCommand.CardSettlement(cardId, 1, "APPROVED", "APPROVED")),
+                terminal, Map.of("outcome", "DONE")));
+
+        assertThat(committed.eventSeq()).isEqualTo(2L);
     }
 
     private void assertTerminalWritesAbsent(String snapshotBefore, String runBefore, String runStateBefore,

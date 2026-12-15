@@ -148,6 +148,42 @@ class ConfirmGateDismissAndSettleTest {
 	}
 
 	@Test
+	void walRepairForRejectedGuardWritesCanonicalRejectedCode() {
+		InMemoryRunStore race = new InMemoryRunStore(true) {
+			@Override
+			public DecisionClaim tryApplyDecision(String runId, PendingToolCall pending) {
+				tryRecordDecision(runId, pending.getToolCallId(), PendingToolCall.REJECTED);
+				return super.tryApplyDecision(runId, pending);
+			}
+
+			@Override
+			public DecisionClaim tryApplyDecision(String runId, PendingToolCall pending, ClaimToken claim) {
+				tryRecordDecision(runId, pending.getToolCallId(), PendingToolCall.REJECTED);
+				return super.tryApplyDecision(runId, pending);
+			}
+		};
+		RunSnapshot snapshot = race.seedRun(RUN_ID, SESSION_ID);
+		snapshot.setTenantId(TENANT_ID);
+		snapshot.setUserId(USER_ID);
+		snapshot.setStatus(RunSnapshot.SUSPENDED);
+		race.save(snapshot);
+		race.putPending(RUN_ID, pendingForm());
+		RunRegistry raceRegistry = mock(RunRegistry.class);
+		when(raceRegistry.of(RUN_ID)).thenReturn(mock(SseChatEmitter.class));
+		ConfirmGate raceGate = new ConfirmGate(race, raceRegistry, new AiProperties(), this.cancellations,
+				this.beacon, List.of());
+		raceGate.setClaimCoordinator(this.claimCoordinator);
+
+		ConfirmGate.Submission submission = GateCalls.submit(raceGate, RUN_ID, CALL_ID, "{}", "http-post", false);
+
+		assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.DUPLICATE);
+		PendingToolCall stored = race.pendingRaw(RUN_ID, CALL_ID);
+		assertThat(stored.getStatus()).isEqualTo(PendingToolCall.REJECTED);
+		assertThat(stored.getCode()).isEqualTo(com.example.configmgr.ai.tool.ToolOutcome.CODE_REJECTED);
+		assertThat(stored.effectiveCode()).isEqualTo(com.example.configmgr.ai.tool.ToolOutcome.CODE_REJECTED);
+	}
+
+	@Test
 	void dismissAfterLosingToAnotherWriterKeepsTheWrittenOutcomeAndEmitsNoFrame() {
 		FrameWire wire = FrameWire.attachTo(this.out);
 		// LateWriterStore 在原子决策写入前模拟另一写者把条目写成 REJECTED 并留下 decided guard（超时收敛）

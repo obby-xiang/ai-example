@@ -210,7 +210,11 @@ public class ConversationSnapshotProjector {
         for (Object rawCall : calls) {
             if (rawCall instanceof Map<?, ?> call) {
                 String id = StringUtils.defaultIfBlank(stringOf(call.get("id")), "tool-call");
-                parts.add(new ConversationViewSnapshot.ViewPart(id, "tool_call", displayJson.apply(call),
+                String name = StringUtils.defaultIfBlank(stringOf(call.get("name")), "tool");
+                Object arguments = call.get("arguments");
+                String argsText = arguments instanceof String text ? text : displayJson.apply(arguments);
+                parts.add(new ConversationViewSnapshot.ViewPart(id, "tool_call",
+                        StringUtils.join(List.of(name, StringUtils.defaultString(argsText)), '\u0000'),
                         false, true));
             }
         }
@@ -360,8 +364,7 @@ public class ConversationSnapshotProjector {
         for (PendingCardFact fact : pendingFacts) {
             cards.add(new ConversationViewSnapshot.ViewPendingCard(fact.cardId(), fact.type(), fact.runId(),
                     fact.turnId(), fact.schemaVersion(), fact.version(), fact.status().name(),
-                    fact.decision(), fact.toolCallId(),
-                    fact.createdAt() == null ? 0L : fact.createdAt().toEpochMilli()));
+                    fact.decision(), fact.toolCallId(), fact.createdAtMs()));
         }
         return cards;
     }

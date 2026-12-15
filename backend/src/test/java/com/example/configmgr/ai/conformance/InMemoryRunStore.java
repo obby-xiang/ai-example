@@ -660,6 +660,12 @@ public class InMemoryRunStore extends RunStore {
 		return applyDecisionInMemory(runId, pending, expectedGuard);
 	}
 
+	@Override
+	public DecisionClaim tryRepairDecision(String runId, PendingToolCall pending, String expectedGuard,
+										   ClaimToken claim) {
+		return tryRepairDecision(runId, pending, expectedGuard);
+	}
+
 	private DecisionClaim applyDecisionInMemory(String runId, PendingToolCall pending, String expectedGuard) {
 		synchronized (runLock(runId)) {
 			String field = pending.getToolCallId();

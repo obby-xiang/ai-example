@@ -1313,8 +1313,7 @@ public class ConversationFactStore {
         for (Object raw : this.redis.opsForHash().entries(pendingKey(conversationId)).values()) {
             facts.add(read(raw.toString(), PendingCardFact.class));
         }
-        facts.sort(Comparator.comparing(PendingCardFact::createdAt,
-                        Comparator.nullsFirst(Comparator.naturalOrder()))
+        facts.sort(Comparator.comparingLong(PendingCardFact::createdAtMs)
                 .thenComparing(PendingCardFact::cardId));
         return List.copyOf(facts);
     }

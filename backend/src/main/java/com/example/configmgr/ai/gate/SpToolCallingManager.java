@@ -3833,7 +3833,7 @@ public class SpToolCallingManager implements ToolCallingManager {
                 }
                 PendingCardFact card = new PendingCardFact("tool:" + pending.getToolCallId(), "TOOL",
                         snapshot.getRunId(), snapshot.getTurnId(), 1, 1, PendingStatus.PENDING,
-                        null, pending.getToolCallId(), Instant.now());
+                        null, pending.getToolCallId(), Instant.now().toEpochMilli());
                 pending.setCardId(card.cardId());
                 pending.setCardVersion(card.version());
                 epoch = this.conversationFactStore.putPending(snapshot.getSessionId(), card, epoch,
@@ -3980,7 +3980,7 @@ public class SpToolCallingManager implements ToolCallingManager {
                     executionClaim(runId));
             for (String toolCallId : adapted.unresolvedToolCallIds()) {
                 PendingCardFact card = new PendingCardFact("tool:" + toolCallId, "TOOL", runId, turnId,
-                        1, 1, PendingStatus.PENDING, null, toolCallId, Instant.now());
+                        1, 1, PendingStatus.PENDING, null, toolCallId, Instant.now().toEpochMilli());
                 nextEpoch = this.conversationFactStore.putPending(snapshot.getSessionId(), card, nextEpoch,
                         executionClaim(runId));
             }

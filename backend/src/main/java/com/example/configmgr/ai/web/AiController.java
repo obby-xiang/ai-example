@@ -1266,6 +1266,11 @@ public class AiController {
             return json(HttpStatus.BAD_REQUEST, errorBody(ErrorCodes.BAD_REQUEST,
                     "conversationId、runId、cardId、decision 与正数 expectedVersion 均为必填"));
         }
+        if (!Strings.CS.startsWith(request.cardId(), "tool:")
+                || StringUtils.isBlank(Strings.CS.removeStart(request.cardId(), "tool:"))) {
+            return json(HttpStatus.BAD_REQUEST, errorBody(ErrorCodes.BAD_REQUEST,
+                    "cardId 必须为 tool:<toolCallId>"));
+        }
         ConfirmationReason confirmationReason = confirmationReason(request);
         if (confirmationReason.rejection() != null) {
             return confirmationReason.rejection();
@@ -1316,34 +1321,31 @@ public class AiController {
     }
 
     /**
-     * 按 B1 cardId 严格读取真实待决条目：优先 {@code tool:<toolCallId>}/直接 toolCallId，
-     * 再查 PendingCardFact；cardId 非显式 tool id 且只有一个 pending 时按该 pending 归属。
+     * 按 B1 规范 cardId {@code tool:<toolCallId>} 严格读取真实待决条目，再查 PendingCardFact；
+     * 非 {@code tool:} 形式直接拒绝，不按裸 id 或唯一 pending 猜测归属。
      * 读取失败抛出 {@link AiStateUnavailableException}，由 /confirm 在 CAS/execute 前转 503。
      */
     private PendingToolCall pendingForCard(String conversationId, String runId, String cardId) {
+        if (!Strings.CS.startsWith(cardId, "tool:")) {
+            return null;
+        }
         String toolCallId = Strings.CS.removeStart(cardId, "tool:");
-        boolean explicitToolId = !Objects.equals(toolCallId, cardId);
+        if (StringUtils.isBlank(toolCallId)) {
+            return null;
+        }
         PendingToolCall direct = this.runStore.pending(runId, toolCallId);
         if (direct != null) {
             return direct;
         }
         ConversationFactStore facts = this.conversationFactStore;
-        if (facts != null) {
-            PendingToolCall byCard = facts.listPendingFacts(conversationId).stream()
-                    .filter(card -> Objects.equals(cardId, card.cardId()))
-                    .map(card -> this.runStore.pending(runId, card.toolCallId()))
-                    .filter(Objects::nonNull)
-                    .findFirst().orElse(null);
-            if (byCard != null) {
-                return byCard;
-            }
-        }
-        if (explicitToolId) {
+        if (facts == null) {
             return null;
         }
-        // 非显式 tool id 的卡片（兼容旧客户端/宿主卡）：只有唯一 pending 时才能无歧义归属。
-        List<PendingToolCall> pendings = this.runStore.pendings(runId);
-        return CollectionUtils.size(pendings) == 1 ? pendings.getFirst() : null;
+        return facts.listPendingFacts(conversationId).stream()
+                .filter(card -> Objects.equals(cardId, card.cardId()))
+                .map(card -> this.runStore.pending(runId, card.toolCallId()))
+                .filter(Objects::nonNull)
+                .findFirst().orElse(null);
     }
 
     private ResponseEntity<?> confirmExecutionResponse(RecoveryExecutionResult result) {
@@ -3447,7 +3449,7 @@ public class AiController {
                         new com.example.configmgr.ai.fact.PendingCardFact("tool:" + toolCallId, "TOOL",
                                 snapshot.getRunId(), turnId, 1, 1,
                                 com.example.configmgr.ai.fact.PendingStatus.PENDING, null, toolCallId,
-                                Instant.now());
+                                Instant.now().toEpochMilli());
                 nextEpoch = store.putPending(snapshot.getSessionId(), card, nextEpoch, claim);
             }
         } catch (RuntimeException ex) {

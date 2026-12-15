@@ -154,24 +154,12 @@ public class TerminalCommit {
               return false
             end
             local function toolCallMatches(parts, partId, rawPayload)
-              if type(parts) ~= 'table' then return false end
-              local raw = tostring(rawPayload or '')
-              local expectedName, expectedArgs = 'tool', raw
-              local sep = string.find(raw, string.char(0), 1, true)
-              if sep then
-                expectedName = string.sub(raw, 1, sep - 1)
-                expectedArgs = string.sub(raw, sep + 1)
-              end
+              if type(parts) ~= 'table' or type(rawPayload) ~= 'string' then return false end
+              local sep = string.find(rawPayload, string.char(0), 1, true)
+              if not sep then return false end
               for _, part in ipairs(parts) do
                 if part.kind == 'tool_call' and tostring(part.partId or '') == partId then
-                  local payload = tostring(part.payload or '')
-                  if payload == raw then return true end
-                  local ok, decoded = pcall(cjson.decode, payload)
-                  if ok and type(decoded) == 'table'
-                     and tostring(decoded.name or '') == expectedName
-                     and tostring(decoded.arguments or '') == expectedArgs then
-                    return true
-                  end
+                  return tostring(part.payload or '') == rawPayload
                 end
               end
               return false
@@ -267,24 +255,10 @@ public class TerminalCommit {
               return out
             end
             local function expectedCreatedAtMs(value)
-              if type(value) == 'number' then
-                if value > 100000000000 then return tostring(math.floor(value)) end
-                return tostring(math.floor(value * 1000 + 0.5))
-              end
-              if type(value) ~= 'string' or value == '' then return nil end
-              if string.match(value, '^%d+$') then return value end
-              local y, mo, d, h, mi, s = string.match(value,
-                '^(%d%d%d%d)%-(%d%d)%-(%d%d)T(%d%d):(%d%d):(%d%d)')
-              if not y then return nil end
-              local yy, mm, dd = tonumber(y), tonumber(mo), tonumber(d)
-              local hh, ii, ss = tonumber(h), tonumber(mi), tonumber(s)
-              if mm <= 2 then yy = yy - 1 end
-              local era = math.floor(yy / 400)
-              local yoe = yy - era * 400
-              local doy = math.floor((153 * (mm + (mm > 2 and -3 or 9)) + 2) / 5) + dd - 1
-              local doe = yoe * 365 + math.floor(yoe / 4) - math.floor(yoe / 100) + doy
-              local days = era * 146097 + doe - 719468
-              return tostring((days * 86400 + hh * 3600 + ii * 60 + ss) * 1000)
+              if type(value) ~= 'number' then return nil end
+              if value ~= value or value == math.huge or value == -math.huge then return nil end
+              if value <= 0 or value ~= math.floor(value) then return nil end
+              return tostring(value)
             end
             local function optionalString(value)
               if value == nil or value == cjson.null then return '' end
@@ -455,7 +429,7 @@ public class TerminalCommit {
                      or optionalString(finalCard.toolCallId) ~= optionalString(pending.toolCallId) then
                     return false
                   end
-                  local expectedCreated = expectedCreatedAtMs(pending.createdAt)
+                  local expectedCreated = expectedCreatedAtMs(pending.createdAtMs)
                   if not expectedCreated
                      or optionalString(finalCard.createdAtMs) ~= expectedCreated then
                     return false

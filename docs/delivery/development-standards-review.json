@@ -841,6 +841,137 @@
           "reason": "标准 maven test-compile BUILD SUCCESS；48 项 surefire 全部通过（StageBound 3、CommandObservation 13、Provenance 6、Batch1Gap 3、Gate 15、CleanupVerify 5、HarnessMetrics 3）；真实 9 场景证据保留 TaskEvent 关闭 Connection closed 异常和 stale_context 失败，不宣称全 23 或性能达标。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:6eafd7ce47931ec2f97073dea4dab6cf6a4998dd2dba2e9bf8b20700e9592915",
+      "status": "reviewed",
+      "reason": "历史兼容核心与台账批次最终暂存 21 个文件：13 个非测试生产文件进入 v4 指纹，8 个测试文件按规范排除；已逐文件逐 hunk 确认暂存区只含本批 hunk，未夹带工作区中他人的有界读取/性能施工 hunk。K3 agent-yh2kj6pj 终审 APPROVED、DeepSeek agent-12q22hwr 独立审查 APPROVED。按 K3 批准第 2 项，PendingToolCall.java 删除 effectiveCode 的 status/reason 推导，且 PendingToolCallTest 直接依赖该口径，故纳入本批；其余指定生产文件与 8 个对应测试均已纳入。13 个生产文件已执行 IDEA Reformat Code：仅 RunStore 中属于他人未暂存 hunk 的一处 Javadoc 缩进被调整，已复核且未暂存；本批暂存 hunk 无额外格式变化。真实强制主代码编译删除 target/classes 后以标准 Maven compile 覆盖 418 个生产源文件并 BUILD SUCCESS（/tmp/histcompat-force-compile.log）。已保存历史证据：目标 5 类 80/80、核心相邻 203/203、真实 Redis B6 45/45、台账 15/15（证据目录 historical-compat-core-cleanup/ 下 t7tests-targeted-80.log、t7tests-rerun-203.log、t7b6-realredis-45.log、t7k3b-runidem-15.log）；提交后回归测试在提交时 NOT_RUN，全量测试与独立 RED 日志 NOT_RUN。",
+      "reviewedAt": "2026-12-15T14:41:22+08:00",
+      "reviewer": "K3 agent-yh2kj6pj 终审 APPROVED；DeepSeek agent-12q22hwr 独立审查 APPROVED；DeepSeek agent-369 按最终暂存区逐 hunk 复核并提交",
+      "specChanges": [
+        {
+          "change": "PendingCardFact 的 Instant createdAt 改为 long createdAtMs；TerminalCommit Lua 改读 pending.createdAtMs；expectedCreatedAtMs 仅接受正的有限 JSON number 整数毫秒，拒绝字符串、日期、秒值、零、负数、非整数与 NaN/Infinity；投影、终止内核、排序与所有构造点统一使用 createdAtMs。",
+          "reason": "消除 Instant 字符串/秒值/旧格式兼容分支，统一 canonical 毫秒合同并允许任意正有限整数毫秒（含 1 等小正数）。",
+          "impact": "旧 createdAt/字符串/日期/秒值/0/负数 pending 卡在终态提交时被拒绝；正常以正有限整数毫秒写入的 pending 卡提交、排序、投影与恢复路径保持原行为，无迁移或双读分支。"
+        },
+        {
+          "change": "TerminalCommit Lua toolCallMatches 强制 rawPayload 为含 NUL 的字符串，且仅接受 part.payload 与 canonical 原文完全相等；ConversationSnapshotProjector 的 canonical tool_call payload 改为 StringUtils.join(List.of(name, defaultString(argsText)), NUL)。",
+          "reason": "删除 JSON 工具对象与裸字符串兼容解析，避免拼接歧义与历史载荷被伪造成匹配。",
+          "impact": "仅 canonical NUL 原文工具调用可通过终态校验；原 canonical 投影与提交路径不变。"
+        },
+        {
+          "change": "RecoveryCoordinator、RunStore、ConfirmGate 三处 REJECTED 收敛写点显式写入 ToolOutcome.CODE_REJECTED；PendingToolCall.effectiveCode 删除按 status/reason 推导，只返回持久化 code。",
+          "reason": "错误码必须由终态写点显式持久化，缺失 code 的异常数据不得被状态推导掩盖或重试。",
+          "impact": "缺失 code 的异常数据的 effectiveCode 为 null 且按不可重试处理；显式写入 CODE_REJECTED 的正常拒绝/WAL 补齐/恢复路径保持原结果语义。"
+        },
+        {
+          "change": "AiController /confirm 强制 cardId 为 tool:<非空 toolCallId>，非 tool:* 直接 400；pendingForCard 仅按 tool: 前缀严格读取，删除裸 toolCallId 与唯一 pending 回退。",
+          "reason": "封闭非规范 cardId 进入执行/工作区写回路径，避免猜测归属。",
+          "impact": "非 tool:* 请求不触发 coordinator/runStore 交互；规范 tool:<toolCallId> 的确认与回灌路径不变。"
+        },
+        {
+          "change": "RunStore ledger 与 ledgerFor 读取前先做最多 1000 条 LLEN 预检，range 最多读取 1001 条；并发追加导致返回条数超过 1000 时抛 AiStateUnavailableException 失败关闭；同步 363、1324 及其余台账注释为有界读取口径并使用 CollectionUtils.size。",
+          "reason": "限制台账读取网络与解析规模，避免无界全表扫描拖垮 Redis/服务。",
+          "impact": "台账超过 1000 条或 LLEN 后并发追加到 1001 条时失败关闭；1000 条以内正常读取、索引命中 LINDEX 与既有结果同形。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/fact/ConversationFactStore.java",
+          "status": "checked",
+          "reason": "仅暂存 hunk：listPendingFacts 排序由 Instant createdAt/null-first 改为 comparingLong(PendingCardFact::createdAtMs) 再按 cardId；未夹带同文件 encodeFact 与活动续期有界脚本等其他 hunk。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/fact/PendingCardFact.java",
+          "status": "checked",
+          "reason": "仅暂存 hunk：record 字段 Instant createdAt 改为 long createdAtMs，删除 Instant import，短构造器与 withStatus 同步传 createdAtMs；未保留旧字段或双读兼容分支。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/HostForm.java",
+          "status": "checked",
+          "reason": "仅暂存 hunk：未决工具卡构造传入 Instant.now().toEpochMilli() 以匹配 long createdAtMs，其他逻辑未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java",
+          "status": "checked",
+          "reason": "仅暂存 hunk：REJECTED 收敛时 pending.setCode 由 null 改为 ToolOutcome.CODE_REJECTED；同文件 cancel handoff 与 DecisionAuthority 等他人 hunk 未暂存。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "仅暂存 2 个 hunk：两处 PendingCardFact 构造的 Instant.now() 改为 toEpochMilli()；MapUtils、ledgerOf 与 settleBlocked 等其他 hunk 未暂存。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ConversationSnapshotProjector.java",
+          "status": "checked",
+          "reason": "仅暂存 2 个 hunk：tool_call payload 改为 StringUtils.join(List.of(name, StringUtils.defaultString(argsText)), NUL) canonical 原文；pending 卡时间改用 fact.createdAtMs()。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ConversationTerminalKernel.java",
+          "status": "checked",
+          "reason": "仅暂存 hunk：ViewPendingCard 时间参数改为 fact.createdAtMs()，其余逻辑未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/PendingToolCall.java",
+          "status": "checked",
+          "reason": "仅暂存 hunk：effectiveCode 删除按 status/reason 推导，直接返回持久化 code；注释同步为缺失即 null、不推导且不可重试。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RecoveryCoordinator.java",
+          "status": "checked",
+          "reason": "仅暂存 hunk：恢复视图拒绝写点显式 setCode(ToolOutcome.CODE_REJECTED)。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "仅暂存 hunk：PendingCardFact 构造的 java.time.Instant.now() 改为 toEpochMilli()；流启动时序、终局快照、tool states 与 artifact 等其他 hunk 未暂存。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java",
+          "status": "checked",
+          "reason": "仅暂存 11 个本批 hunk：REJECTED 收敛显式 CODE_REJECTED；ledger 与 ledgerFor 读取前 LLEN 预检上限 1000，readLedgerRows 以 range(0,1000) 最多读取 1001 条并在并发追加导致 CollectionUtils.size(raw)>1000 时抛 AiStateUnavailableException；同步 363、1324 及台账方法注释为有界读取口径。WAL、create 补偿、session 索引、activeRunOrder、批量读取、恢复分页与续期重构等他人 hunk 未暂存。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/TerminalCommit.java",
+          "status": "checked",
+          "reason": "仅暂存 hunk：Lua toolCallMatches 要求 rawPayload 为含 NUL 字符串且仅接受 canonical 原文，删除 JSON 对象与裸串兼容；expectedCreatedAtMs 只接受正有限 JSON number 整数毫秒并拒绝字符串、日期、秒值、0、负数、1e400 与非整数；读取 pending.createdAtMs。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiController.java",
+          "status": "checked",
+          "reason": "仅暂存 4 个本批 hunk：/confirm 使用 Strings.CS.startsWith/removeStart 与 StringUtils.isBlank 强制 cardId 为 tool:<toolCallId> 否则 400；pendingForCard 严格 tool: 前缀并删除裸 id 与唯一 pending 回退；pending 卡构造改 toEpochMilli()。outsideTurn、FactAccess 与 SSE header 等其他 hunk 未暂存。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增依赖；复用 commons-lang3 StringUtils/Strings.CS 的 join、startsWith、removeStart、isBlank 与 Spring CollectionUtils.size，未手写集合大小或字符串拼接替代。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "record 字段与构造统一使用 long createdAtMs；13 个生产文件已逐文件执行 IDEA Reformat Code，仅 RunStore 他人未暂存 hunk 的 Javadoc 缩进有一处变化并复核未暂存，本批暂存 hunk 无额外格式变化；无废弃 API 或包装类型比较。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "台账超限统一抛出 AiStateUnavailableException 失败关闭，未新增吞错、降级或采样；终态提交旧形式统一拒绝，错误可追踪。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "/confirm 对非 tool:<toolCallId> 返回 400 与明确文案，规范 tool: 确认路径保持原交互；未修改前端组件或目录。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "TerminalCommit Lua 改读 createdAtMs 并强制 canonical NUL 原文；ledger/ledgerFor 以 LLEN 1000 预检加 1001 上限读取检测并发追加并失败关闭；三处拒绝写点显式持久化 CODE_REJECTED；未新增 Redis 键或改变 TTL/状态机正常路径。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "tool_call canonical 载荷使用 StringUtils.join 与 NUL 分隔符，保持 UTF-16 字符串原样；未修改 SSE 帧结构、文本截断或字素簇处理。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "真实强制主代码编译覆盖 418 个生产源文件 BUILD SUCCESS（/tmp/histcompat-force-compile.log）；已保存目标 5 类 80/80、核心相邻 203/203、真实 Redis B6 45/45、台账 15/15 日志于 historical-compat-core-cleanup/。逐 hunk 复核暂存区仅含本批 21 文件，未夹带他人 hunk。提交后回归、全量与独立 RED 日志在提交时 NOT_RUN，不冒充通过。"
+        }
+      }
     }
   ]
 }

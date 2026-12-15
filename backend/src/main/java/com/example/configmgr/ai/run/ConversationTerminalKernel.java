@@ -302,7 +302,7 @@ public class ConversationTerminalKernel {
             }
             cards.add(new ConversationViewSnapshot.ViewPendingCard(fact.cardId(), fact.type(), fact.runId(),
                     fact.turnId(), fact.schemaVersion(), fact.version(), status, decision, fact.toolCallId(),
-                    fact.createdAt() == null ? 0L : fact.createdAt().toEpochMilli()));
+                    fact.createdAtMs()));
         }
         return cards;
     }

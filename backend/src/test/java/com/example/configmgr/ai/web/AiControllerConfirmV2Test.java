@@ -48,9 +48,11 @@ class AiControllerConfirmV2Test {
 
 	private static final String RUN_ID = TestRunIds.of(CONVERSATION, "confirm-v2");
 
-	private static final String CARD_ID = "card-1";
+	private static final String CARD_ID = "tool:card-1";
 
 	private final RecoveryCoordinator coordinator = mock(RecoveryCoordinator.class);
+
+	private final RunStore runStore = mock(RunStore.class);
 
 	private AiController controller;
 
@@ -61,7 +63,7 @@ class AiControllerConfirmV2Test {
 		this.scope = RequestContextUtils.useContext(1L, 101L);
 		this.controller = new AiController(mock(AiAvailability.class), provider(null),
 				mock(ChatMemory.class), mock(ChatMemoryRepository.class),
-				mock(ConfirmGate.class), mock(RunStore.class), mock(RunRegistry.class),
+				mock(ConfirmGate.class), this.runStore, mock(RunRegistry.class),
 				mock(CancellationRegistry.class), mock(RedisAvailability.class), mock(ThreadPoolTaskExecutor.class),
 				new AiProperties(), mock(Environment.class), mock(JobWatchdog.class));
 		ReflectionTestUtils.setField(this.controller, "inputSanitizer", new InputSanitizer());
@@ -103,6 +105,17 @@ class AiControllerConfirmV2Test {
 		assertStatus("NOT_FOUND", 404);
 		assertStatus("EXPIRED", 410);
 		assertStatus("PURGING", 410);
+	}
+
+	@Test
+	void nonToolCardIdIsRejectedWithoutExecutionOrWorkspaceWriteBack() {
+		ResponseEntity<?> response = this.controller.confirm(new ConfirmRequest(CONVERSATION, RUN_ID, "card-1",
+				ResumeDecision.APPROVE, 3, "approved",
+				new AiChatRequest.Context("export", "EXPORT", "EXPORT", 42L, "ACTIVE", Map.of()), null));
+
+		assertThat(response.getStatusCode().value()).isEqualTo(400);
+		assertThat(body(response)).containsEntry("code", "BAD_REQUEST");
+		org.mockito.Mockito.verifyNoInteractions(this.coordinator, this.runStore);
 	}
 
 	@Test

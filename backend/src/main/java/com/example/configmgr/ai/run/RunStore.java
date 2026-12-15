@@ -360,7 +360,9 @@ public class RunStore {
      *
      * <p>值 = 小型 JSON {@code {"name":...,"atMs":...,"toolCallId":...}}，<b>不含 resultText</b>。
      * field 的下标与台账位置一一对应，因此投影完整时可按下标顺序还原台账的计数口径；
-     * 投影不完整（写入失败 / 键被淘汰 / 值坏）时读侧回落到台账全表扫描（见 {@link #ledgerCounts}）。
+     * 投影不完整（写入失败 / 键被淘汰 / 值坏）时读侧回落有界台账读取（见 {@link #ledgerCounts}）：
+     * 先做最多 1000 条 LLEN 预检，再以 1001 条上限读取检测并发追加，超限抛
+     * {@link AiStateUnavailableException}（失败关闭）。
      */
     public static final String IDEM_META_FIELD_PREFIX = "~meta:";
 
@@ -1321,7 +1323,8 @@ public class RunStore {
      * <p>为什么必须合成一条脚本：先 {@code RPUSH} 再 {@code HSET}，两步之间崩溃会留下
      * "台账有记录、索引没有"的洞 —— 下一次续跑按索引查会查不到，于是<b>再执行一遍</b>
      * （工具是导入/发布这类不可撤销的副作用）；反过来先写索引再推台账，则会留下
-     * "索引指向一条不存在的记录"（读侧只能回落全表扫描，索引白建）。
+     * "索引指向一条不存在的记录"（读侧只能回落有界台账读取：先做最多 1000 条 LLEN 预检，
+     * 再以 1001 条上限读取检测并发追加，超限抛 {@link AiStateUnavailableException} 失败关闭；索引白建）。
      *
      * <p>索引下标在脚本内用 {@code LLEN} 现取（<b>推入前</b>的列表长度 = 本次记录的 0 基下标）：
      * Java 侧先读长度再推入会与并发写者竞争，拿到的下标指向别人的记录。
@@ -5266,7 +5269,7 @@ public class RunStore {
         pending.setExecuted(false);
         if (Objects.equals(PendingToolCall.REJECTED, status)) {
             pending.setOutcome(com.example.configmgr.ai.tool.ToolOutcome.REJECTED.wire());
-            pending.setCode(null);
+            pending.setCode(com.example.configmgr.ai.tool.ToolOutcome.CODE_REJECTED);
             if (pending.getResultText() == null) {
                 pending.setResultText("用户拒绝了该操作，工具未执行。");
             }
@@ -5814,8 +5817,9 @@ public class RunStore {
      *
      * <h2>索引不完整对账</h2>
      * 索引是"台账 + 索引同一条 Lua"的产物；脚本失败/键被淘汰时会出现"台账有、索引没有"。
-     * {@link #idemFor} 未命中索引时回落 {@link #ledgerFor} 的全表扫描，
-     * 因此索引<b>缺失</b>只影响快慢，不影响"是否已执行"的判定。
+     * {@link #idemFor} 未命中索引时回落 {@link #ledgerFor}：先做最多 1000 条的 LLEN 预检，
+     * 再以 1001 条上限读取检测并发追加，超限抛 {@link AiStateUnavailableException}（失败关闭）。
+     * 因此索引<b>缺失</b>只影响读取路径，不影响限额内"是否已执行"的判定。
      *
      * <h2>台账不可裁剪</h2>
      * 本方法只 {@code RPUSH}，全类<b>没有</b>对 {@code ai:ledger} 的 {@code LTRIM}/{@code LPOP}：
@@ -5954,8 +5958,31 @@ public class RunStore {
         }
     }
 
+    private static final int LEDGER_READ_LIMIT = 1000;
+
+    private long requireLedgerWithinReadLimit(String runId) {
+        Long size = this.redis.opsForList().size(ledgerKey(runId));
+        if (size == null) {
+            throw new AiStateUnavailableException("Failed to read execution ledger size runId=" + runId);
+        }
+        if (size > LEDGER_READ_LIMIT) {
+            throw new AiStateUnavailableException("Execution ledger exceeds read limit " + LEDGER_READ_LIMIT
+                    + " runId=" + runId + " size=" + size);
+        }
+        return size;
+    }
+
     public List<Map<String, Object>> ledger(String runId) {
-        List<String> raw = this.redis.opsForList().range(ledgerKey(runId), 0, -1);
+        requireLedgerWithinReadLimit(runId);
+        return readLedgerRows(runId);
+    }
+
+    private List<Map<String, Object>> readLedgerRows(String runId) {
+        List<String> raw = this.redis.opsForList().range(ledgerKey(runId), 0, LEDGER_READ_LIMIT);
+        if (CollectionUtils.size(raw) > LEDGER_READ_LIMIT) {
+            throw new AiStateUnavailableException("Execution ledger exceeds read limit " + LEDGER_READ_LIMIT
+                    + " runId=" + runId + " size=" + CollectionUtils.size(raw));
+        }
         List<Map<String, Object>> out = new ArrayList<>();
         if (CollectionUtils.isEmpty(raw)) {
             return out;
@@ -5978,7 +6005,8 @@ public class RunStore {
         if (toolCallId == null) {
             return Map.of();
         }
-        for (Map<String, Object> record : ledger(runId)) {
+        requireLedgerWithinReadLimit(runId);
+        for (Map<String, Object> record : readLedgerRows(runId)) {
             if (Objects.equals(toolCallId, record.get("toolCallId"))) {
                 return record;
             }
@@ -5987,15 +6015,15 @@ public class RunStore {
     }
 
     /**
-     * 取该 toolCallId 的台账记录：<b>先查幂等索引（O(1)），未命中再回落全表扫描</b>
+     * 取该 toolCallId 的台账记录：<b>先查幂等索引（O(1)），未命中再回落有界台账读取</b>
      * （与台账同一步）。
      *
      * <p>三条路径：
      * <ol>
      * <li>索引命中 → {@code LINDEX} 取回原记录（一次 {@code HGET} + 一次 {@code LINDEX}，O(N)，N 为到达该索引需遍历的元素数；索引之后的元素不增加成本，但成本随台账前缀线性增长）；</li>
-     * <li>索引未命中（索引写入失败 / 键被淘汰）→ {@link #ledgerFor} 扫描（结果与索引路径同形）；</li>
-     * <li>索引命中但取不回（下标越界/记录被删/JSON 坏）→ 同样回落扫描：索引只是加速面，
-     * <b>台账才是判据</b>，索引坏掉不能把"已执行"报成"没执行"（那会导致重复副作用）；</li>
+     * <li>索引未命中（索引写入失败 / 键被淘汰）→ {@link #ledgerFor} 读取（结果与索引路径同形；先做最多 1000 条 LLEN 预检，再以 1001 条上限读取检测并发追加，超限抛 {@link AiStateUnavailableException}）；</li>
+     * <li>索引命中但取不回（下标越界/记录被删/JSON 坏）→ 同样回落有界台账读取：索引只是加速面，
+     * <b>台账才是判据</b>，索引坏掉不能把"已执行"报成"没执行"（那会导致重复副作用；台账超限时失败关闭）；</li>
      * <li>索引命中但<b>指向别人的记录</b>（下标错位/索引被污染）→ 仍回落扫描（B23L1 批③b 复审 M-1）：
      * 重放必须"谁的结果回给谁"，把别人的执行结论当成本调用结果，比"没查到"更危险。</li>
      * </ol>
@@ -6357,8 +6385,10 @@ public class RunStore {
      * <b>不把整份 {@code ai:ledger}（含 resultText 正文）拉过网络、也不重复解析</b>。
      *
      * <p><b>回落</b>：投影不完整（下标不连续 / 条数与 {@code LLEN} 对不上 / 值解析失败）时，
-     * 按台账全表扫描 {@link #ledger(String)}。回落判据是"投影必须逐下标覆盖整份台账"，
-     * 因此条目与投影混排也不会少计；这是索引不完整对账，不做任何数据迁移。
+     * 回落有界台账读取 {@link #ledger(String)}：先做最多 1000 条 LLEN 预检，再以 1001 条上限读取
+     * 检测并发追加，超限抛 {@link AiStateUnavailableException}（失败关闭）。回落判据是
+     * "投影必须逐下标覆盖整份台账"，因此条目与投影混排也不会少计；这是索引不完整对账，
+     * 不做任何数据迁移。
      *
      * <p><b>故障分级</b>：连接/超时等数据访问资源故障<b>直接抛出</b>，不回落 —— 回落只会把同一次故障
      * 再等一遍（见 {@link #ledgerMetadata}）。
@@ -6386,7 +6416,9 @@ public class RunStore {
      * {@code ToolActivityBeacon} 覆盖。
      *
      * <p>与 {@link #ledgerCounts(String)} 同一投影/回落口径：正常路径只读小型元数据投影，
-     * 不传输 {@code resultText}；投影不完整时回落台账全表扫描，连接/超时等资源故障直接抛出。
+     * 不传输 {@code resultText}；投影不完整时回落有界台账读取（先做最多 1000 条 LLEN 预检，
+     * 再以 1001 条上限读取检测并发追加，超限抛 {@link AiStateUnavailableException}），
+     * 连接/超时等资源故障直接抛出。
      */
     public int ledgerCountSince(String runId, long sinceMs) {
         LedgerMetadataRead metadata = ledgerMetadata(runId);
@@ -6529,7 +6561,8 @@ public class RunStore {
 
     /**
      * 台账投影读取的故障分级：数据访问资源故障（连接不可用 / 命令超时）<b>原样上抛</b>；
-     * 其余（数据形态异常）由调用方回落全表扫描。
+     * 其余（数据形态异常）由调用方回落有界台账读取（先做最多 1000 条 LLEN 预检，
+     * 再以 1001 条上限读取检测并发追加，超限抛 {@link AiStateUnavailableException}）。
      *
      * <p>判据复用 {@link #isConnectionFailure}（沿 cause 链识别，兼容 {@code RedisSystemException}
      * 包装）—— 与同槽续期"连接类失败立即收手"同一口径。

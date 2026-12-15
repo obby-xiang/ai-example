@@ -4176,7 +4176,8 @@ public class ResilientChatService {
                 long nextEpoch = replaceTurnFact(sessionId, adapted.turn(), claim);
                 for (String toolCallId : adapted.unresolvedToolCallIds()) {
                     PendingCardFact card = new PendingCardFact("tool:" + toolCallId, "TOOL", runId, turnId,
-                            1, 1, PendingStatus.PENDING, null, toolCallId, java.time.Instant.now());
+                            1, 1, PendingStatus.PENDING, null, toolCallId,
+                            java.time.Instant.now().toEpochMilli());
                     nextEpoch = this.conversationFactStore.putPending(sessionId, card, nextEpoch, claim);
                 }
                 return;
