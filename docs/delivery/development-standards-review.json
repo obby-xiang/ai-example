@@ -493,6 +493,57 @@
           "reason": "已逐文件审查暂存 diff 与 K3 agent-1820 终审 APPROVED、DeepSeek agent-296 批准一致；文档-only 不适用编译与 IDEA Reformat，未运行产品测试、E2E、真实 Redis/Cluster 均 NOT_RUN；已运行 node scripts/ci/check-docs.mjs（退出码 1，仅 4 条未修改历史文档既有命名命中，与本次文件无关）与 node scripts/ci/check-d6-sync.mjs --standards（补记录后由完整 pre-commit 复核），当前指纹与三份暂存文件一致。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:89d6d012e19ed50f0c002734c650896e9d837b94ba3fda50e170ff8ed532e410",
+      "status": "reviewed",
+      "reason": "对当前暂存区唯一纳管生产文件 RecoveryCoordinator.java（+23/-0，2 个 hunk）逐 hunk 复核：新增 :825 persistNewRunEpoch 调用位于取得 newLeaseState 之后、startDriveRenewal 与 dispatchDriveAsync 之前；:848-868 私有 helper 在 newLeaseState 或 lease 为空时保持原行为直接返回，否则调用既有组合写门 runs.save(newRun, claim)，返回 false 抛 AiStateUnavailableException，保存成功后通过 runs.get(newRunId) 读回并校验 runEpoch 等于 newLeaseState.lease.epoch()，不一致或读回 null 同样抛 AiStateUnavailableException，由既有 dispatchApprovedNewRun catch 记录 WARN、清理新上下文与新 lease 并返回 UNAVAILABLE，不进入派发；未修改 RunStore、TerminalCommit、ResilientChatService，未绕写门；其余未暂存改动均为其他在途文件，未纳入本批。测试文件 RecoveryCoordinatorExecuteAuthorityTest.java 暂存新增 3 项用例与夹具两参 save 写门桩（145 行，测试代码不计入指纹）：深复制后 store.get 重读 runEpoch 等于新 lease epoch、隔离 Redis 6391 上真实 TerminalCommit.beginFinalizing 返回正 TTL 且 terminalAttempt.runEpoch 等于新 epoch、seedFence(999) 写门拒绝时返回 UNAVAILABLE 且无派发、快照/事件/租约/claim/续租清理正确。与 K3 agent-1817 终审 APPROVED、DeepSeek agent-294 独立审查 APPROVED 及实际 diff 一致；生产文件经 IDEA MCP Reformat Code 返回 ok 且 diff 不变；真实 IDEA Maven 编译命令覆盖 RecoveryCoordinator.java 并 BUILD SUCCESS（日志 <local-log-dir>/recovery-newrun-epoch-compile.log）；提交前测试证据 recovery-newrun-epoch-red.log（11 项中 2 failures 1 error 对应新增三项）、recovery-newrun-epoch-green.log（11/11、0 skipped、BUILD SUCCESS）、recovery-newrun-epoch-adjacent.log（66/66、BUILD SUCCESS）；指纹 sha256:89d6d012e19ed50f0c002734c650896e9d837b94ba3fda50e170ff8ed532e410 与当前暂存 RecoveryCoordinator.java 一致；提交后复测与 H10 在记录时尚未执行（NOT_RUN，提交后执行并另行记录）。",
+      "reviewedAt": "2026-12-15T12:20:30+08:00",
+      "reviewer": "K3 agent-1817 终审 APPROVED；DeepSeek agent-294 独立审查 APPROVED；DeepSeek agent-371 按暂存区提交",
+      "specChanges": [
+        {
+          "change": "RecoveryCoordinator.dispatchApprovedNewRun 取得新 run 租约后新增 persistNewRunEpoch：通过既有组合写门 runs.save(newRun, claim) 将持久化快照 runEpoch 写为新租约 epoch，并在派发前读回 runs.get(newRunId) 校验一致；写门拒绝或读回不一致时抛出 AiStateUnavailableException，由既有 catch 清理新 run 上下文与租约并返回 UNAVAILABLE，不派发。",
+          "reason": "H10 中 dispatchApprovedNewRun 在获取新租约前创建快照导致持久化 runEpoch=0，finishSuccess 重读快照后 TerminalCommit.beginFinalizing 报 runEpoch/claimFence/version must be positive；按 K3 批准方案在租约获取后补组合写门保存并读回复核。",
+          "impact": "新 run 持久化快照包含新租约正 runEpoch，真实终态提交可通过 validateAttempt；写门拒绝或 epoch 读回不一致时由原先继续派发改为清理后返回 UNAVAILABLE（fail-closed）；正常批准、旧 run 结算、续租注册与释放顺序不变，RunStore 与写门未改。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RecoveryCoordinator.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对两个 hunk：:825 在取得 newLeaseState 后、startDriveRenewal 前插入 persistNewRunEpoch 调用；:848-868 新增私有 helper，保留 newLeaseState 或 lease 为空时原行为，正常流程经既有 runs.save(newRun, claim) 组合写门写入并读回 runs.get(newRunId) 校验 runEpoch 等于 lease epoch，失败抛 AiStateUnavailableException 进入既有 catch 清理不派发；未改其它方法、RunStore 与写门。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "未新增或升级依赖，未引入新工具库或手搓工具；生产复用既有 RunStore.save/get 与 AiStateUnavailableException，测试使用既有 Lettuce、StringRedisTemplate、TerminalCommit 与 FakeLeaseRedis 夹具。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "新增私有方法 16 行、圈复杂度低，沿用既有 @Nullable 标注并在访问 newLeaseState.lease 前判空，未新增集合/字符串直接判空或长度调用，未改方法签名或超 50 行/复杂度 20；测试代码不适用编码风格门禁。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "新增失败出口抛 AiStateUnavailableException（英文技术消息带 conversationId、runId、expectedEpoch、persistedEpoch），仅进入既有 dispatchApprovedNewRun catch 的 log.warn 且保留 Throwable 与上下文；未新增静默 catch，未改既有日志级别、采样或脱敏。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批无前端组件、用户可见文案、i18n 或确认卡片交互修改；失败返回沿用既有 RecoveryExecutionResult UNAVAILABLE 口径。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "未直接访问 Redis 或修改键、TTL、Lua、锁；经既有 RunStore.save(snapshot, claim) 组合写门（run lease、会话 claim、fence 校验与 heldRunEpoch 写入）落库后再 startDriveRenewal 与派发；写门拒绝失败关闭、清理新上下文与 lease 且不派发，原续租注册与释放顺序不变。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未修改 JSON/SSE 解析、UTF-8 解码、截断或字素簇处理；测试仅在隔离 Redis 6391 写入既有快照 JSON 字符串并调用 beginFinalizing。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "按最终暂存区逐 hunk 审查生产 2 个 hunk 与测试新增 3 项及夹具写门桩；RED 日志显示 11 项中 2 failures 1 error 且均命中新增三项（persisted runEpoch=0、真实 validateAttempt 拒绝、写门未生效返回 APPROVED），GREEN 11/11、相邻 66/66、真实编译 1 源文件 BUILD SUCCESS、IDEA Reformat 返回 ok 无 diff；日志路径见 reason，提交后回归与 H10 提交后另行执行且记录时 NOT_RUN。"
+        }
+      }
     }
   ]
 }

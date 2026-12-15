@@ -822,6 +822,7 @@ public class RecoveryCoordinator {
                         failure.conversationId(), runId, newRunId, failure.cardId(), failure.cardStatus()), false);
             }
             newLeaseState = leaseAcquisition.state();
+            persistNewRunEpoch(conversationId, newRunId, newRun, claim, newLeaseState);
             startDriveRenewal(newLeaseState, newRun);
             boolean dispatched = dispatchDriveAsync(newContext, conversationId, newRun, false, newLeaseState);
             if (!dispatched) {
@@ -841,6 +842,28 @@ public class RecoveryCoordinator {
             cleanupLeaseState(newLeaseState);
             return new ClaimedResult(
                     RecoveryExecutionResult.of("UNAVAILABLE", null, conversationId, runId), false);
+        }
+    }
+
+    /**
+     * 新 run 必须在取得租约后把持久化快照的 {@code runEpoch} 对齐到租约 epoch：
+     * 终态提交的 {@code beginFinalizing} 与 {@code finishSuccess} 重读快照都依赖这个持久值。
+     */
+    private void persistNewRunEpoch(String conversationId, String newRunId, RunSnapshot newRun,
+                                    ClaimToken claim, @Nullable RunningLeaseState newLeaseState) {
+        if (newLeaseState == null || newLeaseState.lease == null) {
+            return;
+        }
+        if (!this.runs.save(newRun, claim)) {
+            throw new AiStateUnavailableException("recovery approved new run snapshot rejected by write gate "
+                    + "conversationId=" + conversationId + " runId=" + newRunId);
+        }
+        long expectedEpoch = newLeaseState.lease.epoch();
+        RunSnapshot persisted = this.runs.get(newRunId);
+        if (persisted == null || persisted.getRunEpoch() != expectedEpoch) {
+            throw new AiStateUnavailableException("recovery approved new run runEpoch not persisted "
+                    + "conversationId=" + conversationId + " runId=" + newRunId + " expectedEpoch=" + expectedEpoch
+                    + " persistedEpoch=" + (persisted == null ? -1L : persisted.getRunEpoch()));
         }
     }
 

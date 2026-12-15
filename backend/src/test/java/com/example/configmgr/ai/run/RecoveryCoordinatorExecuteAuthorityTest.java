@@ -1,5 +1,6 @@
 package com.example.configmgr.ai.run;
 
+import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.example.configmgr.ai.fact.ConversationFactStore;
@@ -16,13 +17,18 @@ import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.export.filter.ExportJobInput;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.data.redis.connection.RedisStandaloneConfiguration;
+import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -381,6 +387,135 @@ class RecoveryCoordinatorExecuteAuthorityTest {
                 any(PendingToolCall.class), any());
     }
 
+    @Test
+    void approvedNewRunPersistsLeaseEpochVisibleOnStoreReRead() {
+        this.fixture.memory.setDeepCopySnapshot(true);
+
+        RecoveryExecutionResult result = this.fixture.coordinator.execute(SESSION, OLD_RUN,
+                new ResumeCommand(CARD, ResumeDecision.APPROVE, 3));
+        assertThat(result.outcome()).isEqualTo("APPROVED");
+        String newRunId = result.newRunId();
+        assertThat(newRunId).isNotBlank();
+
+        this.fixture.drives.getFirst().run();
+
+        long newEpoch = this.fixture.newEpoch.get();
+        assertThat(newEpoch).isPositive();
+        RunSnapshot persisted = this.fixture.runs.get(newRunId);
+        assertThat(persisted).as("新 run 持久化快照必须可被 store.get 重读").isNotNull();
+        assertThat(persisted.getRunEpoch())
+                .as("持久化快照 runEpoch 必须等于新租约 epoch（修复前为 0，finishSuccess 重读即丢失）")
+                .isEqualTo(newEpoch);
+    }
+
+    @Test
+    void approvedNewRunRealBeginFinalizingAcceptsPersistedRunEpoch() throws Exception {
+        String port = System.getProperty("ai.test.redis.port");
+        Assumptions.assumeTrue(port != null && !port.isBlank(),
+                "NOT_RUN: 未提供 -Dai.test.redis.port（隔离 Redis 端口 6391）");
+        assertThat(port.trim()).isNotEqualTo("6379");
+        this.fixture.memory.setDeepCopySnapshot(true);
+
+        RecoveryExecutionResult result = this.fixture.coordinator.execute(SESSION, OLD_RUN,
+                new ResumeCommand(CARD, ResumeDecision.APPROVE, 3));
+        assertThat(result.outcome()).isEqualTo("APPROVED");
+        String newRunId = result.newRunId();
+        this.fixture.drives.getFirst().run();
+        long newEpoch = this.fixture.newEpoch.get();
+        long claimFence = this.fixture.newClaimFence.get();
+        assertThat(newEpoch).isPositive();
+        assertThat(claimFence).isPositive();
+        RunSnapshot persisted = this.fixture.runs.get(newRunId);
+        assertThat(persisted).isNotNull();
+
+        RedisStandaloneConfiguration configuration = new RedisStandaloneConfiguration("127.0.0.1",
+                Integer.parseInt(port.trim()));
+        LettuceConnectionFactory factory = new LettuceConnectionFactory(configuration);
+        factory.afterPropertiesSet();
+        factory.start();
+        StringRedisTemplate redis = new StringRedisTemplate(factory);
+        redis.afterPropertiesSet();
+        List<String> keys = List.of(
+                ConversationFactStore.metaKey(SESSION), ConversationFactStore.guardKey(SESSION),
+                ClaimCoordinator.claimKey(SESSION),
+                RedisConversationEventStore.runKey(SESSION, newRunId),
+                RedisConversationEventStore.runStateKey(SESSION, newRunId),
+                RedisConversationEventStore.fenceKey(SESSION, newRunId),
+                RedisConversationEventStore.leaseKey(SESSION, newRunId),
+                RedisConversationEventStore.terminalAttemptKey(SESSION, newRunId));
+        try {
+            redis.delete(keys);
+            Map<String, String> meta = new LinkedHashMap<>();
+            meta.put("tenantId", String.valueOf(TENANT));
+            meta.put("userId", String.valueOf(USER));
+            meta.put("schemaVersion", "1");
+            meta.put("expiresAt", String.valueOf(System.currentTimeMillis() + 600_000L));
+            meta.put("runVersion", "1");
+            meta.put("activeRunId", newRunId);
+            meta.put("runStatus", RunSnapshot.RUNNING);
+            redis.opsForHash().putAll(ConversationFactStore.metaKey(SESSION), meta);
+            redis.opsForValue().set(ClaimCoordinator.claimKey(SESSION), claimFence + "|claim-owner",
+                    Duration.ofMinutes(5));
+            redis.opsForValue().set(RedisConversationEventStore.runKey(SESSION, newRunId),
+                    AiJsonUtils.OBJECT_MAPPER.writeValueAsString(persisted), Duration.ofMinutes(5));
+            redis.opsForValue().set(RedisConversationEventStore.runStateKey(SESSION, newRunId),
+                    RunSnapshot.RUNNING, Duration.ofMinutes(5));
+            redis.opsForValue().set(RedisConversationEventStore.fenceKey(SESSION, newRunId),
+                    String.valueOf(claimFence), Duration.ofMinutes(5));
+            redis.opsForValue().set(RedisConversationEventStore.leaseKey(SESSION, newRunId),
+                    newEpoch + "|inst-a", Duration.ofMinutes(5));
+
+            TerminalCommit terminalCommit = new TerminalCommit(redis, Clock.systemUTC());
+            String terminalEventId = "terminal:" + newRunId + ":DONE";
+            long ttl = terminalCommit.beginFinalizing(SESSION, newRunId, persisted.getRunEpoch(), claimFence,
+                    terminalEventId, "DONE", 1L);
+
+            assertThat(ttl).as("真实 TerminalCommit.beginFinalizing 必须接受持久化 runEpoch").isPositive();
+            assertThat(redis.opsForHash().get(RedisConversationEventStore.terminalAttemptKey(SESSION, newRunId),
+                    "runEpoch")).isEqualTo(String.valueOf(newEpoch));
+        } finally {
+            redis.delete(keys);
+            factory.destroy();
+        }
+    }
+
+    @Test
+    void newRunSnapshotWriteGateRejectionLeavesNoSideEffectsAndDoesNotDispatch() {
+        String newRunId = expectedNewRunId();
+        // 新 run 的 fence 已越过本进程租约 epoch：组合写门在 run 租约侧拒写。
+        this.fixture.memory.seedFence(newRunId, 999L);
+
+        RecoveryExecutionResult result = this.fixture.coordinator.execute(SESSION, OLD_RUN,
+                new ResumeCommand(CARD, ResumeDecision.APPROVE, 3));
+
+        assertThat(result.outcome()).isEqualTo("UNAVAILABLE");
+        assertThat(result.code()).isNull();
+        assertThat(result.runId()).isEqualTo(OLD_RUN);
+        assertThat(this.fixture.jobs).hasValue(1);
+        assertThat(this.fixture.drives).isEmpty();
+        assertThat(this.fixture.driveCalls).hasValue(0);
+        assertThat(this.fixture.memory.get(OLD_RUN).getStatus()).isEqualTo(RunSnapshot.DONE);
+        RunSnapshot newRun = this.fixture.memory.get(newRunId);
+        assertThat(newRun.getStatus()).isEqualTo(RunSnapshot.RUNNING);
+        assertThat(newRun.getRunEpoch()).as("写门拒绝后快照无写入副作用").isZero();
+        assertThat(this.fixture.archived).extracting(ConversationEventCandidate::kind)
+                .containsExactly("tool_start", "tool_result");
+        assertThat(this.fixture.memory.heldRunEpoch(OLD_RUN)).isZero();
+        assertThat(this.fixture.memory.heldRunEpoch(newRunId)).isZero();
+        assertThat(this.fixture.runs.claimFor(OLD_RUN)).isNull();
+        assertThat(this.fixture.runs.claimFor(newRunId)).isNull();
+        assertThat(this.fixture.fake.redis.opsForValue().get(ClaimCoordinator.claimKey(SESSION))).isNull();
+        assertThat(this.fixture.fake.redis.opsForValue().get(this.fixture.memory.runLeaseKey(OLD_RUN))).isNull();
+        assertThat(this.fixture.fake.redis.opsForValue().get(this.fixture.memory.runLeaseKey(newRunId))).isNull();
+        assertThat(this.fixture.renewScheduler.activeCount()).isZero();
+        ArgumentCaptor<LeaseService.Lease> driven = ArgumentCaptor.forClass(LeaseService.Lease.class);
+        verify(this.fixture.leases, atLeastOnce()).markDriving(driven.capture(), any(BooleanSupplier.class),
+                any(TenantUser.class));
+        assertThat(driven.getAllValues())
+                .noneMatch(lease -> lease.key().equals(this.fixture.memory.runLeaseKey(newRunId)));
+        verify(this.fixture.runs).save(any(RunSnapshot.class), any(ClaimToken.class));
+    }
+
     private static String expectedNewRunId() {
         return SESSION + "." + UUID.nameUUIDFromBytes(
                 ("b3d-f:" + OLD_RUN + ":" + CARD).getBytes(StandardCharsets.UTF_8));
@@ -450,6 +585,16 @@ class RecoveryCoordinatorExecuteAuthorityTest {
             this.memory.save(run(RunSnapshot.SUSPENDED));
             this.advanceCounter(OLD_RUN, 2);
             this.runs = spy(this.memory);
+            // InMemoryRunStore 未覆写两参写门重载：替身按真实 RunStore 公开写门判定 + 内存落库建模。
+            doAnswer(invocation -> {
+                RunSnapshot snapshot = invocation.getArgument(0);
+                ClaimToken claim = invocation.getArgument(1);
+                if (!this.memory.isWritePermitted(snapshot.getRunId(), claim, "run snapshot")) {
+                    return false;
+                }
+                this.memory.save(snapshot);
+                return true;
+            }).when(this.runs).save(any(RunSnapshot.class), any(ClaimToken.class));
             this.claims = new ClaimCoordinator(this.leases, this.facts, System::currentTimeMillis);
             when(this.facts.ownerAccess(SESSION)).thenReturn(ConversationFactStore.OwnerAccess.OWNED);
             when(this.facts.load(SESSION)).thenAnswer(invocation -> snapshot(this.turnRef.get()));
