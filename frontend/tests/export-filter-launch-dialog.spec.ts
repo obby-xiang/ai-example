@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import ExportFilterLaunchDialog from '@/components/export/ExportFilterLaunchDialog.vue'
 import FormRenderer from '@/components/AiPanel/FormRenderer.vue'
@@ -178,6 +178,8 @@ beforeEach(() => {
     this.removeAttribute('open')
   })
 })
+
+enableAutoUnmount(afterEach)
 
 describe('ExportFilterLaunchDialog', () => {
   it('keepsDistinctOwnerTaxUnitsInOwnerFieldsAcrossRefreshAndUnchangedSubmit', async () => {
