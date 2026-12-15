@@ -54,16 +54,16 @@ class TenantIdentityFilterTest {
 	}
 
 	@Test
-	void zeroNegativeAndSystemIdsAreValidButUnregisteredCombinationsAreUnknown() throws Exception {
-		MockHttpServletResponse systemUser = new MockHttpServletResponse();
+	void zeroAndNegativeIdsAreValidButUnregisteredCombinationsAreUnknown() throws Exception {
+		MockHttpServletResponse negativeUser = new MockHttpServletResponse();
 		new TenantIdentityFilter()
-			.doFilter(request("POST", "/api/ai/chat", "1", "-1"), systemUser, failIfCalled());
+			.doFilter(request("POST", "/api/ai/chat", "1", "-1"), negativeUser, failIfCalled());
 
 		MockHttpServletResponse zeroTenant = new MockHttpServletResponse();
 		new TenantIdentityFilter()
 			.doFilter(request("POST", "/api/ai/chat", "0", "101"), zeroTenant, failIfCalled());
 
-		for (MockHttpServletResponse response : new MockHttpServletResponse[] { systemUser, zeroTenant }) {
+		for (MockHttpServletResponse response : new MockHttpServletResponse[] { negativeUser, zeroTenant }) {
 			assertThat(response.getStatus()).isEqualTo(400);
 			JsonNode body = this.mapper.readTree(response.getContentAsByteArray());
 			assertThat(body.path("code").asText()).as("ID 有效但目录未登记 ⇒ 归属未知")

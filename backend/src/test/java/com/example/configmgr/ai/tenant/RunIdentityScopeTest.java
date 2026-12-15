@@ -59,12 +59,12 @@ class RunIdentityScopeTest {
 
 	@Test
 	void allLongIdentitiesAreUsableAndScopeCleanupLeavesNoResidue() {
-		try (RunIdentityScope.Scope system = RunIdentityScope.open(5L, TenantUser.SYSTEM_USER_ID)) {
+		try (RunIdentityScope.Scope negative = RunIdentityScope.open(5L, -1L)) {
 			assertThat(RequestContextUtils.currentOrNull())
-				.as("系统账号（userId=-1）是合法身份").isEqualTo(new TenantUser(5L, TenantUser.SYSTEM_USER_ID));
+				.as("负 userId（-1）同样是合法身份").isEqualTo(new TenantUser(5L, -1L));
 		}
 		assertThat(RequestContextUtils.currentOrNull()).as("作用域结束不得残留").isNull();
-		assertThat(RunIdentityScope.usable(5L, TenantUser.SYSTEM_USER_ID)).isTrue();
+		assertThat(RunIdentityScope.usable(5L, -1L)).isTrue();
 		assertThat(RunIdentityScope.usable(0L, 7L)).as("tenantId=0 有效").isTrue();
 		assertThat(RunIdentityScope.usable(9L, 0L)).as("userId=0 有效").isTrue();
 		assertThat(RunIdentityScope.usable(9L, -2L)).as("负 userId 有效").isTrue();

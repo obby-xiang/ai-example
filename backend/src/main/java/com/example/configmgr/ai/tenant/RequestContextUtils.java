@@ -27,11 +27,6 @@ import com.alibaba.ttl.TransmittableThreadLocal;
  */
 public final class RequestContextUtils {
 
-    /**
-     * 系统账号约定 userId（系统任务标识；HTTP 入口仍由身份目录校验决定是否放行）。
-     */
-    public static final long SYSTEM_USER_ID = TenantUser.SYSTEM_USER_ID;
-
     private static final TransmittableThreadLocal<TenantUser> HOLDER = new TransmittableThreadLocal<>();
 
     private RequestContextUtils() {

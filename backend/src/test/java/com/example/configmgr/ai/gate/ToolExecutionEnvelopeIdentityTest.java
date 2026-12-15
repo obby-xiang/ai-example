@@ -50,7 +50,7 @@ class ToolExecutionEnvelopeIdentityTest {
 		assertThat(envelope.tenantId()).isEqualTo(9001L);
 		assertThat(envelope.userId()).isEqualTo(-1L);
 		assertThat(envelope.toSnapshot().getTenantId()).as("恢复出的快照必须带同一份租户").isEqualTo(9001L);
-		assertThat(envelope.toSnapshot().getUserId()).as("系统账号 -1 原样带回，不当成缺失").isEqualTo(-1L);
+		assertThat(envelope.toSnapshot().getUserId()).as("负 userId -1 原样带回，不当成缺失").isEqualTo(-1L);
 
 		Map<String, Object> carried = new LinkedHashMap<>();
 		carried.put("runId", envelope.runId());

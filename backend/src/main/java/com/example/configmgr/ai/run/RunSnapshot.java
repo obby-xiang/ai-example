@@ -108,7 +108,7 @@ public class RunSnapshot {
     private long tenantId;
 
     /**
-     * 本轮归属的用户（{@code -1} = 系统账号）。
+     * 本轮归属的用户（任意 long 值均有效，含 0 与负数）。
      *
      * <p>与 {@link #tenantId} 同源同寿：创建时一起固定，续跑只读。
      */

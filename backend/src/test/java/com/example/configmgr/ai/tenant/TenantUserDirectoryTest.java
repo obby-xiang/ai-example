@@ -10,7 +10,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 租户用户目录（{@link TenantUserDirectory}）的身份校验单点。
  *
  * <p>
- * 目录是"哪些 (tenantId,userId) 组合真实存在"的唯一事实源：HTTP 边界与系统任务都只认这里。
+ * 目录是"哪些 (tenantId,userId) 组合真实存在"的唯一事实源：HTTP 边界只认这里。
  * 校验必须<b>组合成立</b>才算通过 —— 租户存在、用户存在但组合不成立（跨租户拼装）同样拒绝。
  */
 class TenantUserDirectoryTest {

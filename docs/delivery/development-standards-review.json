@@ -4267,6 +4267,77 @@
           "reason": "依据批准终审 k3-backend-run-standards-final.md 的 SPEC/QUALITY/FINAL PASS 与范围报告逐文件核对 43 个暂存文件；已执行逐 hunk 暂存、reverse-check 反向 apply 与暂存/工作区 diff 哈希一致检查，IDEA Reformat 仅该 43 文件并审阅差异。真实证据沿用并核对：backend-run-compile6.log 主编译 BUILD SUCCESS、backend-run-testCompile4.log test-compile BUILD SUCCESS、backend-run-checkstyle7.log 0 Checkstyle violations、purge-log-tests.log 指定 8 类 80/80 通过（SettlementObservationPurgeContractTest 5 errors 为既有身份上下文失败并单列）、本次提交前隔离编译 BUILD SUCCESS（emergency-run-precommit-compile.log）；本次全源 checkstyle 复跑 24 项违规均位于已提交/范围外文件，不在暂存 43 文件。其他既有失败、PMD 环境失败、全量测试及真实 Redis/E2E 为 NOT_RUN 或按报告单列，不伪报全绿。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:c6aa33852149a3cae8c90ad8a28115dd07ea8e23a9172ff4f297df3e4b1d63dc",
+      "status": "reviewed",
+      "reason": "SYSTEM_USER_ID 及系统用户特殊语义移除提交执行：依据批准终审报告 k3-system-user-removal-final.md 的 SPEC/QUALITY/FINAL PASS，不重复方案审查。本次仅提交报告 system-user-removal-report.md 涉及的 8 个文件（3 个生产 Java、4 个测试、1 个现行迁移指南）及本 v4 记录：删除 TenantUser.SYSTEM_USER_ID 与 RequestContextUtils.SYSTEM_USER_ID 常量、系统账号/系统任务注释和测试 system 命名，RunSnapshot 注释改为任意 long，迁移指南同步普通 long 规则并删除系统账号走 HTTP 与定时任务专用说明；-1 仅作为普通 long，null 仍无效，RunIdentityScope.usable 对任意 long 保持 true，归属/权限/路由/后台按记录身份恢复及历史不可变材料和非生产脚本均未改。已逐 hunk 复核并仅暂存上述 8 文件，reverse-check 暂存区/工作区反向 apply 均通过且暂存与 HEAD diff 哈希一致；3 个生产 Java 执行 IDEA Reformat 返回 ok 无格式差异。真实证据：system-user-testCompile.log 主编译与 848 测试源 test-compile BUILD SUCCESS；system-user-tests.log 指定 16 类 47 项中 41 项通过（含 RunIdentityScopeTest 4/4、ToolExecutionEnvelopeIdentityTest 3/3、TenantIdentityFilterTest 11/11、TenantIdValidityTest 3/3、TenantUserDirectoryTest 1/1、RequestContextUtilsTest 4/4、SessionPurgePendingStoreIdentityValidityTest 1/1 等），补跑 TenantCancelAndFeedbackIsolationTest 1/1 通过（system-user-tests-extra.log），合计 42 项通过；另 6 项既有失败/错误单列（ConfirmGateHandOffIdentityTest 1、SpToolCallingManagerIdentityTest 1、SpToolCallingManagerRecordIdentityRecoveryTest 4，system-user-tests.log 与 system-user-tests-rerun.log 稳定复现，其中两类已有 backend-run-tests.log 同项失败，均位于未修改 gate 并发/恢复测试，与本次 diff 无交集）。全量测试、前端测试、E2E/真实服务/真实模型、PMD/Checkstyle/IDEA Inspect Code 与 D6 同步脚本为 NOT_RUN；推送后将在新 HEAD 干净归档复测 testCompile 与相关 42 项并如实回报，不以本记录冒充全绿。",
+      "reviewedAt": "2026-12-15T23:16:22+08:00",
+      "reviewer": "agent-406 / DeepSeek/deepseek-flash（SYSTEM_USER_ID 及系统用户语义移除提交执行者，依据独立 K3 PASS，不重复审查）",
+      "specChanges": [
+        {
+          "change": "删除 TenantUser.SYSTEM_USER_ID 与 RequestContextUtils.SYSTEM_USER_ID 公共常量及系统账号/系统任务注释，测试与 RunSnapshot 注释改为普通 long 语义。",
+          "reason": "按已批准方案移除系统用户特殊语义，使身份模型仅保留 primitive long 任意值有效与上下文 null 无效规则。",
+          "impact": "不再暴露 SYSTEM_USER_ID 常量；-1 作为普通 long 处理，不禁止、不新增默认 owner，身份目录、权限、路由、归属与后台按记录身份恢复语义不变。"
+        },
+        {
+          "change": "同步 D6 迁移指南租户身份契约与错误码表：删除系统账号走 HTTP 与系统账号仅供定时任务/启动恢复的说明，改为缺失或非数字 400、任意 long 普通身份值、组合未登记 400 及后台按记录真实归属恢复。",
+          "reason": "使现行迁移文档与当前实现一致，消除系统用户概念残留。",
+          "impact": "仅文档契约和错误码说明变化，不改变运行时代码、HTTP 状态码、错误码或路由权限。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunSnapshot.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核第 111 行用户归属注释由 -1 等于系统账号改为任意 long 值均有效（含 0 与负数）；字段、JSON 注解、序列化与恢复语义未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tenant/RequestContextUtils.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核删除系统账号 Javadoc 与 SYSTEM_USER_ID 别名常量；TTL 传播、require/currentOrNull、useContext/clearContext 与嵌套还原/跨线程关闭校验均未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tenant/TenantUser.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核删除系统任务账号注释与 SYSTEM_USER_ID 常量；record 字段、任意 long 有效规则及无 compact 数值校验保持不变。"
+        },
+        {
+          "path": "docs/delivery/06-新项目复用与落地指南.md",
+          "status": "checked",
+          "reason": "逐 hunk 复核第 483、486、1079 行租户身份契约与错误码表：删除系统账号走 HTTP、非正整数与定时任务专用语义，改为缺失/非数字 400、任意 long 普通值、未登记组合 400、无固定后台身份并按记录真实归属恢复；其他章节未改。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "逐 hunk 复核本次仅删除未使用常量/注释、调整测试文案并更新迁移指南，未新增或变更依赖、工具库或公共组件调用；无需依赖整改。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "逐 hunk 复核删除 TenantUser 与 RequestContextUtils 的 public static final SYSTEM_USER_ID 常量及注释，仓库内已无引用且 test-compile 全量编译通过；record、上下文方法及 RunSnapshot 字段/JSON 签名不变；3 个生产 Java 执行 IDEA Reformat 返回 ok 无格式差异。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "逐 hunk 复核未修改任何 catch、日志、异常类型或错误响应文案代码；仅删除常量与注释，fail-closed 行为不变。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批为后端身份常量/注释与迁移指南契约移除，不涉及前端页面、用户提示文案或交互流程；前端生产代码检索零命中且未改动。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "逐 hunk 复核未改 Redis 键/脚本/TTL、锁/fence、路由、权限、归属比较或并发逻辑；-1 仍为普通 long，null 仍无效，后台按记录身份恢复不变。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本次不涉及字符串裁剪、大小写或编码转换、JSON/SSE 帧解析或用户可见截断逻辑，仅常量清理、测试文案与文档更新。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "已按批准报告 k3-system-user-removal-final.md PASS 逐 hunk 核对仅暂存 8 个批准文件，reverse-check 暂存区/工作区反向 apply 通过且暂存与 HEAD diff 哈希一致，生产 Java IDEA Reformat 3 文件无差异；真实证据 system-user-testCompile.log BUILD SUCCESS、相关 42 项测试通过（41 项加补跑 1 项）、6 项既有失败单列并经 system-user-tests-rerun.log 复跑确认；全量测试、前端、E2E/真实服务、PMD/Checkstyle/IDEA Inspect 为 NOT_RUN；推送后另在新 HEAD 干净归档复测 testCompile 与相关 42 项并如实记录。"
+        }
+      }
     }
   ]
 }
