@@ -131,7 +131,8 @@ class IdentityTrackARegressionTest {
                         Map.of(MessageTurnFactAdapter.TOOL_CALL_ID_KEY, MODEL_CALL_1))));
 
         ModelProjection projection = new ProjectionBuilder().build(
-                new ProjectionInput("rules", "", List.of(), List.of(turn)));
+                new ProjectionInput("rules", "", List.of(), List.of(turn), List.of(),
+                        java.util.Set.of(TURN), com.example.configmgr.ai.context.ToolSchemaSnapshot.empty()));
 
         assertThat(projection.messages()).noneMatch(message -> "assistant".equals(message.role()));
     }

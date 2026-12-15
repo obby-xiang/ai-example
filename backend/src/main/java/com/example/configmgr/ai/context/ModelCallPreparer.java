@@ -241,29 +241,29 @@ public class ModelCallPreparer {
         ProjectionInput reloadedRaw = buildInput(request, reloaded, pending, bounded, toolSnapshot);
         ProjectionInput adjusted = planner.shrinkToolResults(reloadedRaw).input();
         int estimated = estimatePrompt(request, adjusted);
-        if (request.overflow() && exceedsWindow(estimated, view.windowTokens(), view.outputReserve())) {
-            return overflowSecondPhase(request, view, reloaded, pending, bounded, toolSnapshot, estimated);
-        }
-        BudgetPolicy.BudgetDecision finalDecision = finalDecision(request, view, reloaded, bounded,
+        BudgetPolicy.BudgetDecision observed = evaluateFinalBudget(request, view, reloaded, bounded,
                 toolSnapshot, estimated);
-        PreparedModelCall prepared = render(request, adjusted, view.windowTokens(), estimated, finalDecision,
+        if (observed.P() > observed.T()) {
+            return overflowSecondPhase(request, view, reloaded, pending, bounded, toolSnapshot, result);
+        }
+        enforceFinalLimits(view, observed);
+        PreparedModelCall prepared = render(request, adjusted, view.windowTokens(), estimated, observed,
                 CompactionPlanner.REASON_PLANNED, true, request.overflow() ? LEVEL_OVERFLOW : LEVEL_AUTO, result);
         checkWindow(estimated, view.windowTokens(), view.outputReserve());
         return prepared;
     }
 
-    private BudgetPolicy.BudgetDecision finalDecision(PrepareRequest request, BudgetView view,
-                                                      ConversationSnapshot snapshot,
-                                                      ContextBuilder.BoundedBusiness bounded,
-                                                      ToolSchemaSnapshot toolSnapshot, int estimated) {
+    private BudgetPolicy.BudgetDecision evaluateFinalBudget(PrepareRequest request, BudgetView view,
+                                                            ConversationSnapshot snapshot,
+                                                            ContextBuilder.BoundedBusiness bounded,
+                                                            ToolSchemaSnapshot toolSnapshot, int estimated) {
         int finalDelta = adjustedDelta(request.promptDeltaTokens(), view.rawPromptTokens(), estimated);
         BudgetPolicy.BudgetConfig config = BudgetConfigFactory.assemble(properties.getContext(),
                 limitResolver.resolveDetailed(request.runtime().providerId(), request.runtime().modelId()),
                 view.outputReserve(), view.systemTokens(), toolSnapshot.estimatedTokens(),
                 bounded.estimatedTokens(), estimateReasoningTokens(snapshot.turns()), finalDelta).config();
-        BudgetPolicy.BudgetDecision decision;
         try {
-            decision = budgetPolicy.evaluate(request.anchor(), config);
+            return budgetPolicy.evaluate(request.anchor(), config);
         } catch (IllegalArgumentException ex) {
             if (StringUtils.contains(ex.getMessage(), "available budget must be positive")
                     || StringUtils.contains(ex.getMessage(), "threshold must be at least")) {
@@ -271,6 +271,9 @@ public class ModelCallPreparer {
             }
             throw ex;
         }
+    }
+
+    private void enforceFinalLimits(BudgetView view, BudgetPolicy.BudgetDecision decision) {
         if (decision.B() <= 0) {
             throw tooLong("final budget B " + decision.B() + " <= 0");
         }
@@ -278,7 +281,6 @@ public class ModelCallPreparer {
             throw tooLong("final prompt " + decision.P() + " exceeds window-outputReserve "
                     + (view.windowTokens() - view.outputReserve()));
         }
-        return decision;
     }
 
     private PreparedModelCall finishWithoutSummary(PrepareRequest request, BudgetView view,
@@ -288,7 +290,7 @@ public class ModelCallPreparer {
         int estimated = estimatePrompt(request, adjusted);
         if (request.overflow() && exceedsWindow(estimated, view.windowTokens(), view.outputReserve())) {
             return overflowSecondPhase(request, view, view.snapshot(), view.pending(), view.bounded(),
-                    view.toolSnapshot(), estimated);
+                    view.toolSnapshot(), null);
         }
         PreparedModelCall prepared = render(request, adjusted, view.windowTokens(), estimated, decision, reason,
                 false, LEVEL_NONE, null);
@@ -299,18 +301,21 @@ public class ModelCallPreparer {
     private PreparedModelCall overflowSecondPhase(PrepareRequest request, BudgetView view,
                                                   ConversationSnapshot snapshot, List<PendingCard> pending,
                                                   ContextBuilder.BoundedBusiness bounded,
-                                                  ToolSchemaSnapshot toolSnapshot, int estimated) {
+                                                  ToolSchemaSnapshot toolSnapshot, SummaryResult publishedResult) {
         SummaryView summaryView = snapshot.summaryView();
         long coveredSeq = summaryView == null ? 0L : summaryView.summaryCoveredSeq();
         Set<String> pendingIds = pendingTurnIds(pending);
         List<TurnFact> minimalTurns = minimizeNonReasoning(snapshot.turns(), pendingIds, coveredSeq);
+        List<ToolResultView> minimalViews = toolResultViews(request.sessionId(), minimalTurns);
         ProjectionInput minimal = new ProjectionInput(request.systemRules(), bounded.text(), List.of(),
-                minimalTurns, List.of(), pendingIds, toolSnapshot, toProjectionSummary(summaryView), minimalTurns);
+                minimalTurns, minimalViews, pendingIds, toolSnapshot, toProjectionSummary(summaryView),
+                minimalTurns);
         int finalEstimated = estimatePrompt(request, minimal);
-        BudgetPolicy.BudgetDecision finalDecision = finalDecision(request, view, snapshot, bounded,
+        BudgetPolicy.BudgetDecision finalDecision = evaluateFinalBudget(request, view, snapshot, bounded,
                 toolSnapshot, finalEstimated);
+        enforceFinalLimits(view, finalDecision);
         PreparedModelCall prepared = render(request, minimal, view.windowTokens(), finalEstimated, finalDecision,
-                "OVERFLOW_MINIMIZED", true, LEVEL_OVERFLOW, null);
+                "OVERFLOW_MINIMIZED", true, LEVEL_OVERFLOW, publishedResult);
         checkWindow(finalEstimated, view.windowTokens(), view.outputReserve());
         return prepared;
     }
@@ -319,17 +324,41 @@ public class ModelCallPreparer {
         if (CollectionUtils.isEmpty(turns)) {
             return List.of();
         }
-        long latestClosed = turns.stream().filter(turn -> !pendingIds.contains(turn.turnId()))
-                .mapToLong(TurnFact::turnSeq).max().orElse(Long.MIN_VALUE);
-        long boundary = turns.stream().filter(turn -> pendingIds.contains(turn.turnId()))
+        long pendingBoundary = turns.stream().filter(turn -> pendingIds.contains(turn.turnId()))
                 .mapToLong(TurnFact::turnSeq).min().orElse(Long.MAX_VALUE);
+        long latestClosed = turns.stream().filter(turn -> turn.turnSeq() < pendingBoundary)
+                .mapToLong(TurnFact::turnSeq).max().orElse(Long.MIN_VALUE);
         List<TurnFact> out = new ArrayList<>();
         for (TurnFact turn : turns) {
-            boolean keep = turn.turnSeq() <= coveredSeq || pendingIds.contains(turn.turnId())
-                    || turn.turnSeq() >= boundary || turn.turnSeq() == latestClosed;
-            out.add(keep ? turn : minimizedTurn(turn));
+            if (turn.turnSeq() >= pendingBoundary) {
+                out.add(turn);
+            } else if (turn.turnSeq() == latestClosed) {
+                out.add(minimizedLatestClosedTurn(turn));
+            } else if (turn.turnSeq() <= coveredSeq) {
+                out.add(turn);
+            } else {
+                out.add(minimizedTurn(turn));
+            }
         }
         return out;
+    }
+
+    private TurnFact minimizedLatestClosedTurn(TurnFact turn) {
+        List<MessageFact> messages = new ArrayList<>();
+        for (MessageFact message : turn.messages()) {
+            List<PartFact> parts = new ArrayList<>();
+            for (PartFact part : message.parts()) {
+                if ("tool_result".equals(part.kind())) {
+                    parts.add(new PartFact(part.partId(), part.partSeq(), part.kind(), "[summary-covered]"));
+                } else {
+                    parts.add(part);
+                }
+            }
+            messages.add(new MessageFact(message.messageId(), message.messageSeq(), message.role(),
+                    message.status(), parts, message.metadata()));
+        }
+        return new TurnFact(turn.turnId(), turn.turnSeq(), turn.epoch(), turn.clientRequestId(),
+                turn.startedAt(), turn.status(), messages);
     }
 
     private TurnFact minimizedTurn(TurnFact turn) {
@@ -408,6 +437,16 @@ public class ModelCallPreparer {
     private List<ToolResultView> toolResultViews(String conversationId, List<TurnFact> turns) {
         Map<String, String> pointerFields = new LinkedHashMap<>();
         Set<String> requestedFields = new LinkedHashSet<>();
+        collectArtifactPointerFields(turns, pointerFields, requestedFields);
+        Map<String, ArtifactRef> refs = requestedFields.isEmpty() ? Map.of()
+                : factStore.findArtifactRefs(conversationId, requestedFields);
+        List<ToolResultView> views = new ArrayList<>();
+        appendToolResultViews(turns, pointerFields, refs, views);
+        return views;
+    }
+
+    private static void collectArtifactPointerFields(List<TurnFact> turns, Map<String, String> pointerFields,
+                                                     Set<String> requestedFields) {
         for (TurnFact turn : turns) {
             for (MessageFact message : turn.messages()) {
                 for (PartFact part : message.parts()) {
@@ -419,25 +458,33 @@ public class ModelCallPreparer {
                 }
             }
         }
-        Map<String, ArtifactRef> refs = requestedFields.isEmpty() ? Map.of()
-                : factStore.findArtifactRefs(conversationId, requestedFields);
-        List<ToolResultView> views = new ArrayList<>();
+    }
+
+    private static void appendToolResultViews(List<TurnFact> turns, Map<String, String> pointerFields,
+                                              Map<String, ArtifactRef> refs, List<ToolResultView> views) {
         for (TurnFact turn : turns) {
             for (MessageFact message : turn.messages()) {
                 for (PartFact part : message.parts()) {
-                    if ("tool_result".equals(part.kind())) {
-                        views.add(new ToolResultView(turn.turnId(), part.partId(), part.payload(), null));
-                    } else if ("artifact_ref".equals(part.kind())) {
-                        ArtifactRef ref = refs.get(pointerFields.get(partKey(turn.turnId(), part.partId())));
-                        if (ref == null) {
-                            throw new IllegalStateException("artifact reference missing: " + part.partId());
-                        }
-                        views.add(new ToolResultView(turn.turnId(), part.partId(), null, null, ref));
-                    }
+                    appendToolResultView(turn.turnId(), part, pointerFields, refs, views);
                 }
             }
         }
-        return views;
+    }
+
+    private static void appendToolResultView(String turnId, PartFact part, Map<String, String> pointerFields,
+                                             Map<String, ArtifactRef> refs, List<ToolResultView> views) {
+        if ("tool_result".equals(part.kind())) {
+            views.add(new ToolResultView(turnId, part.partId(), part.payload(), null));
+            return;
+        }
+        if (!"artifact_ref".equals(part.kind())) {
+            return;
+        }
+        ArtifactRef ref = refs.get(pointerFields.get(partKey(turnId, part.partId())));
+        if (ref == null) {
+            throw new IllegalStateException("artifact reference missing: " + part.partId());
+        }
+        views.add(new ToolResultView(turnId, part.partId(), null, null, ref));
     }
 
     private ConversationSnapshot loadSnapshot(String sessionId) {

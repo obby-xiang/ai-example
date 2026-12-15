@@ -45,7 +45,22 @@ public class ProjectionBuilder {
     public ModelProjection build(ProjectionInput input) {
         validateInput(input);
         ProjectionSummary summary = CompactionPlanner.validateActiveSummary(input);
+        String integrityError = CompactionPlanner.findIntegrityViolation(input);
+        if (integrityError != null) {
+            throw new AiStateUnavailableException("projection integrity failed: " + integrityError);
+        }
         List<ProjectionMessage> messages = new ArrayList<>();
+        appendLeadingSections(input, summary, messages);
+        List<TurnFact> turns = sortedTurns(input);
+        long protectedFrom = CompactionPlanner.protectedTurnBoundary(turns, input);
+        for (TurnFact turn : turns) {
+            appendTurn(input, turn, summary, protectedFrom, messages);
+        }
+        return new ModelProjection(input.systemRules(), messages, input.tools().names());
+    }
+
+    private static void appendLeadingSections(ProjectionInput input, ProjectionSummary summary,
+                                              List<ProjectionMessage> messages) {
         String business = businessText(input);
         if (StringUtils.isNotBlank(input.systemRules()) || StringUtils.isBlank(business)) {
             messages.add(new ProjectionMessage("system", StringUtils.defaultString(input.systemRules())));
@@ -56,32 +71,69 @@ public class ProjectionBuilder {
         if (summary != null) {
             messages.add(new ProjectionMessage("system", summary.content()));
         }
+    }
+
+    private static List<TurnFact> sortedTurns(ProjectionInput input) {
         List<TurnFact> turns = new ArrayList<>(input.turns());
         turns.sort(Comparator.comparingLong(TurnFact::turnSeq));
-        String latestTurnId = turns.isEmpty() ? null
-                : turns.getLast().turnId();
-        long protectedFrom = protectedFrom(turns, input);
-        for (TurnFact turn : turns) {
-            boolean covered = summary != null && turn.turnSeq() <= summary.summaryCoveredSeq();
-            List<MessageFact> turnMessages = new ArrayList<>(turn.messages());
-            turnMessages.sort(Comparator.comparingLong(MessageFact::messageSeq));
-            Set<String> completedCalls = completedToolCallIds(turnMessages);
-            Map<String, String> toolCallModelIds = validateToolIdentity(turnMessages);
-            for (MessageFact message : turnMessages) {
-                StringBuilder text = new StringBuilder();
-                StringBuilder reasoning = new StringBuilder();
-                boolean metadataPlaced = false;
-                List<PartFact> parts = new ArrayList<>(message.parts());
-                parts.sort(Comparator.comparingInt(PartFact::partSeq));
-                for (PartFact part : parts) {
-                    metadataPlaced = isMetadataPlacedAfterPart(input, turn, latestTurnId, protectedFrom,
-                            covered, completedCalls, toolCallModelIds, messages, message, text, reasoning,
-                            metadataPlaced, part);
-                }
-                flushText(messages, message, text, reasoning, metadataPlaced);
-            }
+        return turns;
+    }
+
+    private static void appendTurn(ProjectionInput input, TurnFact turn, ProjectionSummary summary,
+                                   long protectedFrom, List<ProjectionMessage> messages) {
+        boolean protectedTurn = turn.turnSeq() >= protectedFrom;
+        boolean covered = summary != null && turn.turnSeq() <= summary.summaryCoveredSeq() && !protectedTurn;
+        List<MessageFact> turnMessages = new ArrayList<>(turn.messages());
+        turnMessages.sort(Comparator.comparingLong(MessageFact::messageSeq));
+        Set<String> pairedCallIds = pairedCallPartIds(turnMessages);
+        for (MessageFact message : turnMessages) {
+            appendMessage(input, turn, protectedFrom, covered, pairedCallIds, messages, message);
         }
-        return new ModelProjection(input.systemRules(), messages, input.tools().names());
+    }
+
+    private static void appendMessage(ProjectionInput input, TurnFact turn, long protectedFrom, boolean covered,
+                                      Set<String> pairedCallIds, List<ProjectionMessage> messages,
+                                      MessageFact message) {
+        StringBuilder text = new StringBuilder();
+        boolean metadataPlaced = false;
+        List<PartFact> parts = new ArrayList<>(message.parts());
+        parts.sort(Comparator.comparingInt(PartFact::partSeq));
+        for (PartFact part : parts) {
+            metadataPlaced = appendPart(input, turn, protectedFrom, covered, pairedCallIds, messages, message,
+                    text, metadataPlaced, part);
+        }
+        flushText(messages, message, text, metadataPlaced);
+    }
+
+    private static boolean appendPart(ProjectionInput input, TurnFact turn, long protectedFrom, boolean covered,
+                                      Set<String> pairedCallIds, List<ProjectionMessage> messages,
+                                      MessageFact message, StringBuilder text, boolean metadataPlaced,
+                                      PartFact part) {
+        if ("reasoning".equals(part.kind())) {
+            throw new AiStateUnavailableException(
+                    "non-canonical reasoning part messageId=" + message.messageId()
+                            + " partId=" + part.partId());
+        }
+        if ("text".equals(part.kind()) && part.payload() != null) {
+            appendTextPart(covered, text, part);
+            return metadataPlaced;
+        }
+        if ("tool_call".equals(part.kind())) {
+            if (pairedCallIds.contains(part.partId())) {
+                appendToolCallPart(messages, message, text, part);
+                return true;
+            }
+            return metadataPlaced;
+        }
+        if ("tool_result".equals(part.kind())) {
+            appendToolResultPart(input, turn, protectedFrom, covered, messages, message, text, metadataPlaced, part);
+            return metadataPlaced;
+        }
+        if ("artifact_ref".equals(part.kind())) {
+            appendArtifactRefPart(input, turn, messages, message, text, metadataPlaced, part);
+            return metadataPlaced;
+        }
+        return metadataPlaced;
     }
 
     private static void validateInput(ProjectionInput input) {
@@ -90,120 +142,16 @@ public class ProjectionBuilder {
         }
     }
 
-    private static long protectedFrom(List<TurnFact> turns, ProjectionInput input) {
-        long pendingBoundary = Long.MAX_VALUE;
-        for (TurnFact turn : turns) {
-            if (input.pendingTurnIds().contains(turn.turnId())) {
-                pendingBoundary = Math.min(pendingBoundary, turn.turnSeq());
-            }
-        }
-        long latestClosed = Long.MIN_VALUE;
-        for (TurnFact turn : turns) {
-            if (turn.turnSeq() < pendingBoundary) {
-                latestClosed = Math.max(latestClosed, turn.turnSeq());
-            }
-        }
-        return latestClosed == Long.MIN_VALUE ? pendingBoundary : Math.min(pendingBoundary, latestClosed);
-    }
-
-    /**
-     * 按 part 类型把投影消息追加到 messages：text 累积，完成的 tool_call、tool_result 与
-     * artifact_ref 依次落位；被摘要覆盖的 turn 只把非 reasoning 可选 parts 替换为占位/引用，
-     * 保留消息骨架、metadata/reasoning 与工具配对。显式 reasoning part 按原始 part 顺序保留到
-     * assistant metadata（tool_call 前后的 reasoning 不因 metadataPlaced 或空 text 丢失）。
-     */
-    private static boolean isMetadataPlacedAfterPart(ProjectionInput input, TurnFact turn, String latestTurnId,
-                                                      long protectedFrom, boolean covered, Set<String> completedCalls,
-                                                      Map<String, String> toolCallModelIds,
-                                                      List<ProjectionMessage> messages, MessageFact message,
-                                                      StringBuilder text, StringBuilder reasoning,
-                                                      boolean metadataPlaced, PartFact part) {
-        if ("text".equals(part.kind()) && part.payload() != null) {
-            appendTextPart(covered, text, part);
-        } else if ("reasoning".equals(part.kind()) && part.payload() != null) {
-            appendReasoningPart(messages, message, text, reasoning, metadataPlaced, part);
-        } else if ("tool_call".equals(part.kind()) && completedCalls.contains(part.partId())) {
-            appendToolCallPart(messages, message, text, reasoning, part,
-                    toolCallModelIds.get(part.partId()));
-            return true;
-        } else if ("tool_result".equals(part.kind())) {
-            appendToolResultPart(input, turn, latestTurnId, protectedFrom, covered, messages, message,
-                    text, reasoning, metadataPlaced, part);
-        } else if ("artifact_ref".equals(part.kind())) {
-            appendArtifactRefPart(input, turn, messages, message, text, reasoning, metadataPlaced, part);
-        }
-        return metadataPlaced;
-    }
-
-    private static Map<String, String> validateToolIdentity(List<MessageFact> messages) {
-        Map<String, String> callModelIds = collectAndValidateToolCalls(messages);
-        validateToolResults(messages, callModelIds);
-        return callModelIds;
-    }
-
-    private static Map<String, String> collectAndValidateToolCalls(List<MessageFact> messages) {
-        Map<String, String> callModelIds = new LinkedHashMap<>();
+    private static Set<String> pairedCallPartIds(List<MessageFact> messages) {
+        Set<String> ids = new HashSet<>();
         for (MessageFact message : messages) {
-            int callCount = 0;
             for (PartFact part : message.parts()) {
-                if (!"tool_call".equals(part.kind())) {
-                    continue;
+                if ("tool_result".equals(part.kind()) || "artifact_ref".equals(part.kind())) {
+                    ids.add(part.partId());
                 }
-                callCount++;
-                if (!"assistant".equalsIgnoreCase(StringUtils.defaultString(message.role()))) {
-                    throw new AiStateUnavailableException(
-                            "canonical tool_call must be hosted by assistant messageId=" + message.messageId());
-                }
-                String modelId = requireModelToolCallId(message, "tool_call");
-                if (callModelIds.putIfAbsent(part.partId(), modelId) != null) {
-                    throw new AiStateUnavailableException("canonical duplicate tool_call partId=" + part.partId());
-                }
-            }
-            if (callCount > 1) {
-                throw new AiStateUnavailableException(
-                        "canonical tool_call message must contain exactly one tool_call messageId="
-                                + message.messageId());
             }
         }
-        return callModelIds;
-    }
-
-    private static void validateToolResults(List<MessageFact> messages, Map<String, String> callModelIds) {
-        Set<String> resultPartIds = new HashSet<>();
-        for (MessageFact message : messages) {
-            int resultCount = 0;
-            for (PartFact part : message.parts()) {
-                if (!"tool_result".equals(part.kind()) && !"artifact_ref".equals(part.kind())) {
-                    continue;
-                }
-                resultCount++;
-                if (!"tool".equalsIgnoreCase(StringUtils.defaultString(message.role()))) {
-                    throw new AiStateUnavailableException(
-                            "canonical tool_result must be an independent tool message messageId="
-                                    + message.messageId());
-                }
-                if (!resultPartIds.add(part.partId())) {
-                    throw new AiStateUnavailableException("canonical duplicate tool_result partId="
-                            + part.partId());
-                }
-                String modelId = requireModelToolCallId(message, "tool_result");
-                String callModelId = callModelIds.get(part.partId());
-                if (callModelId == null) {
-                    throw new AiStateUnavailableException(
-                            "canonical tool_result missing paired tool_call partId=" + part.partId());
-                }
-                if (!Objects.equals(callModelId, modelId)) {
-                    throw new AiStateUnavailableException(
-                            "canonical tool_call/tool_result toolCallId mismatch call=" + callModelId
-                                    + " result=" + modelId);
-                }
-            }
-            if (resultCount > 1) {
-                throw new AiStateUnavailableException(
-                        "canonical tool message must contain exactly one tool_result messageId="
-                                + message.messageId());
-            }
-        }
+        return ids;
     }
 
     private static String requireModelToolCallId(MessageFact message, String context) {
@@ -226,40 +174,28 @@ public class ProjectionBuilder {
         }
     }
 
-    private static void appendReasoningPart(List<ProjectionMessage> messages, MessageFact message,
-                                            StringBuilder text, StringBuilder reasoning,
-                                            boolean metadataPlaced, PartFact part) {
-        if (text.length() > 0) {
-            flushText(messages, message, text, reasoning, metadataPlaced);
-        }
-        reasoning.append(part.payload());
-    }
-
     private static void appendToolCallPart(List<ProjectionMessage> messages, MessageFact message,
-                                           StringBuilder text, StringBuilder reasoning, PartFact part,
-                                           String modelToolCallId) {
+                                           StringBuilder text, PartFact part) {
         messages.add(new ProjectionMessage("assistant", text.toString(), null,
-                List.of(toolCall(part, modelToolCallId)), metadataWithReasoning(message.metadata(), reasoning)));
+                List.of(toolCall(part, requireModelToolCallId(message, "tool_call"))), message.metadata()));
         text.setLength(0);
-        reasoning.setLength(0);
     }
 
-    private static void appendToolResultPart(ProjectionInput input, TurnFact turn, String latestTurnId,
+    private static void appendToolResultPart(ProjectionInput input, TurnFact turn,
                                              long protectedFrom, boolean covered, List<ProjectionMessage> messages,
-                                             MessageFact message, StringBuilder text, StringBuilder reasoning,
+                                             MessageFact message, StringBuilder text,
                                              boolean metadataPlaced, PartFact part) {
-        flushText(messages, message, text, reasoning, metadataPlaced);
+        flushText(messages, message, text, metadataPlaced);
         String content = covered
                 ? coveredToolResultContent(input, turn, part)
-                : toolResultContent(input, turn, latestTurnId, protectedFrom, part);
+                : toolResultContent(input, turn, protectedFrom, part);
         messages.add(new ProjectionMessage("tool", content, requireModelToolCallId(message, "tool_result")));
     }
 
     private static void appendArtifactRefPart(ProjectionInput input, TurnFact turn,
                                               List<ProjectionMessage> messages, MessageFact message,
-                                              StringBuilder text, StringBuilder reasoning,
-                                              boolean metadataPlaced, PartFact part) {
-        flushText(messages, message, text, reasoning, metadataPlaced);
+                                              StringBuilder text, boolean metadataPlaced, PartFact part) {
+        flushText(messages, message, text, metadataPlaced);
         ToolResultView view = findView(input, turn.turnId(), part.partId());
         if (view == null || view.artifactRef() == null) {
             throw new IllegalStateException(
@@ -279,39 +215,18 @@ public class ProjectionBuilder {
 
     /**
      * 正文非空时按原顺序落位；正文为空但 assistant 带真实 metadata（reasoning/stopped/errorCode 等）
-     * 或仍有尾部显式 reasoning 时也要保留一条投影消息；metadata 已随 tool_call 落盘时不再重复生成，
-     * 但后续 reasoning 仍需独立 assistant metadata 落点。
+     * 时也要保留一条投影消息；metadata 已随 tool_call 落盘时不再重复生成。metadata 原样透传。
      */
     private static void flushText(List<ProjectionMessage> messages, MessageFact message, StringBuilder text,
-                                  StringBuilder reasoning, boolean metadataPlaced) {
+                                  boolean metadataPlaced) {
         boolean hasText = StringUtils.isNotBlank(text);
-        boolean hasReasoning = reasoning != null && reasoning.length() > 0;
         boolean metadataOnly = !hasText && "assistant".equals(message.role())
-                && (hasReasoning || (!metadataPlaced && hasMeaningfulMetadata(message.metadata())));
+                && !metadataPlaced && hasMeaningfulMetadata(message.metadata());
         if (hasText || metadataOnly) {
-            Map<String, Object> metadata = metadataPlaced && !hasReasoning ? Map.of()
-                    : metadataWithReasoning(message.metadata(), reasoning);
-            messages.add(new ProjectionMessage(message.role(), text.toString(), null, List.of(), metadata));
+            messages.add(new ProjectionMessage(message.role(), text.toString(), null, List.of(),
+                    message.metadata()));
             text.setLength(0);
-            if (reasoning != null) {
-                reasoning.setLength(0);
-            }
         }
-    }
-
-    private static Map<String, Object> metadataWithReasoning(Map<String, Object> metadata,
-                                                             StringBuilder reasoning) {
-        if (reasoning == null || reasoning.length() == 0) {
-            return metadata;
-        }
-        Map<String, Object> copy = new LinkedHashMap<>(metadata == null ? Map.of() : metadata);
-        Object existing = copy.get("reasoningContent");
-        if (existing instanceof String text && StringUtils.isNotEmpty(text)) {
-            copy.put("reasoningContent", text + reasoning);
-        } else {
-            copy.put("reasoningContent", reasoning.toString());
-        }
-        return copy;
     }
 
     /**
@@ -321,18 +236,6 @@ public class ProjectionBuilder {
         return metadata != null && metadata.keySet().stream()
                 .anyMatch(key -> !org.springframework.ai.chat.messages.AbstractMessage.MESSAGE_TYPE.equals(key)
                         && !MessageTurnFactAdapter.TOOL_CALL_ID_KEY.equals(key));
-    }
-
-    private static Set<String> completedToolCallIds(List<MessageFact> messages) {
-        Set<String> results = new HashSet<>();
-        for (MessageFact message : messages) {
-            for (PartFact part : message.parts()) {
-                if ("tool_result".equals(part.kind()) || "artifact_ref".equals(part.kind())) {
-                    results.add(part.partId());
-                }
-            }
-        }
-        return results;
     }
 
     private static ProjectionToolCall toolCall(PartFact part, String modelToolCallId) {
@@ -360,9 +263,9 @@ public class ProjectionBuilder {
         return business.toString();
     }
 
-    private static String toolResultContent(ProjectionInput input, TurnFact turn, String latestTurnId,
-                                            long protectedFrom, PartFact part) {
-        boolean protectedTurn = turn.turnId().equals(latestTurnId) || turn.turnSeq() >= protectedFrom;
+    private static String toolResultContent(ProjectionInput input, TurnFact turn, long protectedFrom,
+                                            PartFact part) {
+        boolean protectedTurn = turn.turnSeq() >= protectedFrom;
         ToolResultView view = findView(input, turn.turnId(), part.partId());
         if (protectedTurn) {
             if (view != null && StringUtils.isNotBlank(view.fullText())) {

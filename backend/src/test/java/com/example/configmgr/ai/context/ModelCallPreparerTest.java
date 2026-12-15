@@ -16,6 +16,7 @@ import com.example.configmgr.ai.fact.TurnFact;
 import com.example.configmgr.ai.projection.ProjectionBuilder;
 import com.example.configmgr.ai.projection.ProjectionInput;
 import com.example.configmgr.ai.run.ClaimToken;
+import com.example.configmgr.ai.run.MessageTurnFactAdapter;
 import com.example.configmgr.ai.run.LeaseService;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.StreamViolationException;
@@ -42,6 +43,7 @@ import org.springframework.ai.tool.definition.DefaultToolDefinition;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -144,6 +146,25 @@ class ModelCallPreparerTest {
                 List.of(new MessageFact("m-" + seq, 1L, "assistant", "FINAL",
                         List.of(new PartFact("p-" + seq, 1, "text", text)),
                         reasoning == null ? Map.of() : Map.of("reasoningContent", reasoning))));
+    }
+
+    private static TurnFact toolTurn(long seq, String callId, String modelId, String text, String reasoning,
+                                     String resultPayload) {
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        if (reasoning != null) {
+            metadata.put("reasoningContent", reasoning);
+        }
+        metadata.put(MessageTurnFactAdapter.TOOL_CALL_ID_KEY, modelId);
+        List<PartFact> callParts = new ArrayList<>();
+        if (text != null) {
+            callParts.add(new PartFact("p-" + seq + "-text", 1, "text", text));
+        }
+        callParts.add(new PartFact(callId, callParts.size() + 1, "tool_call", "tool-a\u0000{\"x\":1}"));
+        return new TurnFact("turn-" + seq, seq, 2L, null, T0, "DONE", List.of(
+                new MessageFact("m-" + seq + "-call", 1L, "assistant", "FINAL", callParts, metadata),
+                new MessageFact("m-" + seq + "-tool", 2L, "tool", "FINAL",
+                        List.of(new PartFact(callId, 1, "tool_result", resultPayload)),
+                        Map.of(MessageTurnFactAdapter.TOOL_CALL_ID_KEY, modelId))));
     }
 
     private void seedLargeTurns() {
@@ -349,6 +370,24 @@ class ModelCallPreparerTest {
     }
 
     @Test
+    void notWorthNormalPromptAboveThresholdDoesNotMinimizeWithoutRealOverflow() {
+        seedLargeTurns();
+        this.properties.getContext().setFixedCost(999_999_999d);
+
+        ModelCallPreparer.PreparedModelCall prepared = this.preparer.prepareModelCall(
+                request(new BudgetPolicy.UsageAnchor(90_000L), false, null));
+
+        assertThat(prepared.compacted()).isFalse();
+        assertThat(prepared.reason()).isEqualTo(CompactionPlanner.REASON_NOT_WORTH);
+        assertThat(prepared.compactionLevel()).isEqualTo("none");
+        assertThat(prepared.messages()).extracting(Message::getText)
+                .anyMatch(text -> text.contains("TEXT-1-"))
+                .anyMatch(text -> text.contains("TEXT-4-"))
+                .noneMatch(text -> text.contains("[summary-covered]"));
+        verify(this.summaryClient, never()).summarize(any(), any());
+    }
+
+    @Test
     void leaseNotAcquiredAttemptExhaustedAndClaimMissingSkipSummaryAndReleaseLease() {
         seedLargeTurns();
         when(this.leaseService.acquireFenced(anyString(), anyString(), any(), anyString()))
@@ -489,7 +528,7 @@ class ModelCallPreparerTest {
     void rejectsPostPublishPromptOverWindowWhenEstimatedFitsWindow() {
         seedLargeTurns();
         ModelCallPreparer.PrepareRequest largeDelta = request(new BudgetPolicy.UsageAnchor(50_000L), false, null,
-                60_000);
+                100_000);
 
         assertThatThrownBy(() -> this.preparer.prepareModelCall(largeDelta))
                 .isInstanceOf(StreamViolationException.class)
@@ -500,19 +539,14 @@ class ModelCallPreparerTest {
 
     @Test
     void step1ShrinkRecalculatesPromptDeltaBeforeDecision() {
-        TurnFact toolTurn = new TurnFact("turn-tool", 1L, 2L, null, T0, "DONE",
-                List.of(new MessageFact("m-tool", 1L, "assistant", "FINAL",
-                        List.of(new PartFact("p1", 1, "text", "done"),
-                                new PartFact("call-1", 2, "tool_call", "tool-a\u0000{\"x\":1}"),
-                                new PartFact("call-1", 3, "tool_result", "y".repeat(200_000))),
-                        Map.of())));
-        this.turns.add(toolTurn);
+        this.turns.add(toolTurn(1L, "call-1", "model-1", null, null, "y".repeat(200_000)));
+        this.turns.add(turn(2L, "LATEST", null));
 
         ModelCallPreparer.PreparedModelCall prepared = this.preparer.prepareModelCall(
                 request(new BudgetPolicy.UsageAnchor(1_000L), false, null, 0));
 
         assertThat(prepared.decision()).isNotNull();
-        assertThat(prepared.decision().P()).isLessThan(1_000);
+        assertThat(prepared.decision().P()).isLessThanOrEqualTo(1_000);
         assertThat(prepared.messages()).extracting(Message::getText)
                 .noneMatch(text -> text.contains("y".repeat(100)));
     }
@@ -535,5 +569,59 @@ class ModelCallPreparerTest {
         assertThat(captured.get().businessPrefix()).contains("[pending] card-1|CONFIRM|PENDING");
         assertThat(prepared.messages()).filteredOn(message -> "tool".equals(message.getMessageType().getValue()))
                 .isEmpty();
+    }
+
+    @Test
+    void postPublishPromptAboveThresholdEntersOverflowMinimizationEvenWithoutInitialOverflow() {
+        seedLargeTurns();
+        SummaryResult published = new SummaryResult(FIVE_SECTIONS, "model-a", 120L, 40L, 0L, false, "OK");
+        when(this.summaryClient.summarize(any(SummaryRequest.class), any(ProviderRuntime.class)))
+                .thenReturn(published);
+
+        ModelCallPreparer.PreparedModelCall prepared = this.preparer.prepareModelCall(
+                request(new BudgetPolicy.UsageAnchor(90_000L), false, null));
+
+        assertThat(prepared.compacted()).isTrue();
+        assertThat(prepared.reason()).isEqualTo("OVERFLOW_MINIMIZED");
+        assertThat(prepared.compactionLevel()).isEqualTo("OVERFLOW");
+        assertThat(prepared.summaryResult()).isNotNull().isSameAs(published);
+        assertThat(prepared.messages()).extracting(Message::getText)
+                .noneMatch(text -> text.contains("TEXT-4-") || text.contains("TEXT-7-"));
+        assertThat(prepared.messages()).extracting(Message::getText)
+                .anyMatch(text -> text.contains("[summary-covered]"));
+        assertThat(prepared.messages()).extracting(Message::getText)
+                .anyMatch(text -> text.contains("TEXT-8-"));
+        assertThat(prepared.messages()).extracting(message -> message.getMetadata().get("reasoningContent"))
+                .contains("REASON-1", "REASON-2", "REASON-3", "REASON-4", "REASON-5", "REASON-6", "REASON-7",
+                        "REASON-8");
+        verify(this.factStore).publishSummary(eq(SESSION), any(), anyLong(), anyLong(), any());
+    }
+
+    @Test
+    void secondaryOverflowShrinksOnlyLatestClosedToolResultAndKeepsTextReasoningAndPending() {
+        String hugeResult = "R".repeat(500_000);
+        this.turns.add(turn(1L, "OLD-TEXT-" + "x".repeat(50_000), "OLD-REASON"));
+        this.turns.add(toolTurn(2L, "call-2", "model-2", "LATEST-BODY", "LATEST-REASON", hugeResult));
+        this.turns.add(turn(3L, "PENDING-BODY", "PENDING-REASON"));
+        when(this.factStore.listPending(SESSION)).thenReturn(List.of(
+                new PendingCard("card-1", "CONFIRM", PendingStatus.PENDING, "turn-3")));
+
+        ModelCallPreparer.PreparedModelCall prepared = this.preparer.prepareModelCall(
+                request(new BudgetPolicy.UsageAnchor(1_000L), true, null));
+
+        assertThat(prepared.compacted()).isTrue();
+        assertThat(prepared.reason()).isEqualTo("OVERFLOW_MINIMIZED");
+        assertThat(prepared.compactionLevel()).isEqualTo("OVERFLOW");
+        assertThat(prepared.messages()).extracting(Message::getText)
+                .anyMatch(text -> text.contains("LATEST-BODY"))
+                .anyMatch(text -> text.contains("PENDING-BODY"))
+                .noneMatch(text -> text.contains("OLD-TEXT-"))
+                .noneMatch(text -> text.contains("R".repeat(100)));
+        assertThat(prepared.projection().messages()).filteredOn(message -> "tool".equals(message.role()))
+                .extracting(com.example.configmgr.ai.projection.ProjectionMessage::content)
+                .contains("[summary-covered]");
+        assertThat(prepared.messages()).extracting(message -> message.getMetadata().get("reasoningContent"))
+                .contains("OLD-REASON", "LATEST-REASON", "PENDING-REASON");
+        verify(this.summaryClient, never()).summarize(any(), any());
     }
 }

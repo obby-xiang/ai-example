@@ -1418,6 +1418,112 @@
           "reason": "外部完整 HEAD archive 应用 pure-identity-a.diff 后 pure 基线主代码 418 sources 与目标测试源码编译通过，IdentityTrackARegressionTest 16/16、SuccessSnapshotToolPairingTest 1/1 共 17/17 通过（final-pure-17.log）；完整核心 321 项在纯 HEAD 基线因既有测试编译漂移/缺失 LiveB1 未能全量运行，日志 pure-core-321.log、pure-core-317-compat.log 如实记录，未外推为通过。真实仓库 git apply --cached 纯 patch 后 25 个暂存文件与 pure diff 变更体一致，git diff --cached --check、git apply --cached --reverse --check 通过，check-d6-sync --standards 校验本指纹；IDEA Reformat 后未夹带其他 hunk；推送后核心 321、HEAD=origin/main 结果追加至 remediation-identity-track-a-report.md；全量测试、真实模型、Redis/Cluster、多实例、前端/E2E 均 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:3758386bfeb8ef43a79f9235091accd8236f2f4a388516319f3713a4e71beadf",
+      "status": "reviewed",
+      "reason": "按独立 K3 FINAL APPROVED（remediation-g4-k3-review.md）与独立 DS FINAL APPROVED（remediation-g4-final-ds-review.md）的 G4 pure 包提交门禁，对暂存区逐文件逐 hunk 静态审查：仅暂存 pure-g4.diff 的 7 个代码/测试文件（3 个生产文件 CompactionPlanner.java、ModelCallPreparer.java、ProjectionBuilder.java 与 4 个直接测试文件）及 5 个 G4 文档；未整树暂存，未包含共享工作树其他批次的 degraded 构造参数、runLeaseOwner 签名迁移、D21、SCAN 或 Track B hunk。pure-g4.diff 7 文件 900+/283-，git apply --cached 应用后 git apply --cached --reverse --check 通过，暂存代码与批准 pure post 内容一致；git diff --cached --check 通过。3 个生产文件已执行 IDEA Reformat Code，仅 CompactionPlanner.java 工作区 shrinkMessageToolParts 续行缩进产生 1 行差异，已用 Read+Edit 恢复为 pure 暂存内容，最终工作树与暂存区 3 个生产文件无差异。以 git checkout-index 导出当前暂存快照到仓外临时目录后实际编译：主源码 javac 全量编译 RC=0，4 个直接测试类 javac 编译 RC=0（日志 main-compile.log、test-compile-direct42.log）。纯 post-image 直接 42 项 42/42 通过、相关 298 项在 pure 基线因 3 个测试类缺其他批次 PendingCardFact 测试 hunk 无法编译（NOT_RUN），剩余 24 类 228 项 216 pass/12 fail 为 pure 包外基线差异，已如实记录于 G4 文档。预提交前 check-d6-sync --standards 校验本指纹；推送后真实回归与 NOT_RUN 由主控登记接续文档，避免提交后修改产生额外文档提交。",
+      "reviewedAt": "2026-12-15T18:30:27+08:00",
+      "reviewer": "agent-385 / DeepSeek/deepseek-flash（G4 纯包提交与回归执行代理）",
+      "specChanges": [
+        {
+          "change": "ModelCallPreparer 在摘要发布后重新加载快照并计算最终预算决策，P' > T 即进入二级溢出最小化与最终判定；B<=0 或最终 P > W-O 失败关闭；普通 P>T + NOT_WORTH 的 finishWithoutSummary 不擅自最小化；发布后二级溢出保留本次 SummaryResult。",
+          "reason": "落实 03 规格 §5 步骤 7、§8 与 G4 批准的发布后重算 P' 和保护要求。",
+          "impact": "发布后投影超过阈值时按完整预算执行最小化与拒绝；P'<=T 保持 PLANNED；终态摘要发布顺序与既有异常出口不变。"
+        },
+        {
+          "change": "CompactionPlanner 引入统一 pending/protected 边界，步骤 1 跳过最新完整闭合轮与 pending 轮及之后轮次；摘要候选始终排除最新闭合轮；二级溢出只收缩最新完整闭合轮 tool_result，保留正文、其他非 reasoning 内容、reasoning metadata 与 pending。",
+          "reason": "落实最新完整闭合轮保护、pending 边界保护与仅二级溢出可收缩其 tool_result 的 G4 规格。",
+          "impact": "步骤 1 只裁剪更早未覆盖轮的大工具结果；最新轮正文与 pending 轮内容保留；最小化不删除轮次或 reasoning。"
+        },
+        {
+          "change": "CompactionPlanner 与 ProjectionBuilder 共用结构完整性校验：拒绝非 canonical reasoning part，闭合历史 tool_call/tool_result 必须双向、同 partId、同 model toolCallId 且相邻配对；压缩 dry-run 失败返回 INTEGRITY_FAILED 无 plan，普通投影违规抛 AiStateUnavailableException；步骤 1 前后比较 reasoningContent 有序快照。",
+          "reason": "落实 G4 投影与压缩 dry-run 的完整性和失败关闭要求。",
+          "impact": "缺失 call/result、孤儿 result、交错与跨轮配对不再被静默过滤；pending 轮仅允许未配对原始 call 且不进入 messages/delta；正常合法历史投影与摘要规划结果不变。"
+        },
+        {
+          "change": "ProjectionBuilder 删除 reasoning part 拼接与 metadataWithReasoning 逻辑，消息级 metadata 从 MessageFact 经 ProjectionMessage 到 Spring AI 原样透传，不合并、不拼接、不覆盖 reasoningContent 或改变 JSON 标量/容器类型；多 tool_call 仅首条 assistant 保留完整 metadata。",
+          "reason": "落实 03 §9/R26 的 metadata 唯一载体与退出非 canonical reasoning-part 输入要求。",
+          "impact": "字符串/非字符串 reasoningContent、stopped、errorCode、嵌套数组等键值类型保持不变；显式 reasoning part 失败关闭；不新建第二表示。"
+        },
+        {
+          "change": "CompactionPlanner 摘要 delta 仅含非 pending 边界覆盖轮的非 reasoning part，pending 仅以 id/type/status 业务文本进入前缀；G4 报告与 K3/DS/纯 post-image 验证文档归档至 docs/delivery/ai-dialogue-closeout-2026-12-15，报告冻结并注明提交后结果由主控登记接续文档。",
+          "reason": "落实摘要输入排除 reasoning/pending 原始卡要求与 G4 批准审查/验证证据归档要求。",
+          "impact": "摘要 delta 不含 reasoning/pending 原始卡、turnId 或未配对 call 参数；文档不改变运行时行为，供后续审查与回归登记追溯。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/CompactionPlanner.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 pure G4：shrinkToolResults 保护边界与 view/turn 跳过、dryRun 完整性校验与 reasoning 快照比较、摘要候选排除最新闭合轮、delta 排除 reasoning/pending、共享 pendingTurnBoundary/protectedTurnBoundary/findIntegrityViolation、validateTurnStructure 拆分为 collectMessageStructure/registerCall/registerResult/validateTurnPairings、角色比较使用 Strings.CI.equals；错误文案/顺序与正常结果保持，未含其他批次 hunk。已执行 IDEA Reformat Code，产生一处续行缩进差异后恢复为暂存 pure 内容；git apply --cached --reverse --check 通过。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ModelCallPreparer.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 pure G4：renderAfterPublish 重读并重算最终决策，observed.P()>observed.T() 进入 overflowSecondPhase，evaluateFinalBudget/enforceFinalLimits 分离，finishWithoutSummary 保持真实 overflow 才最小化，minimizeNonReasoning 保护 pending 与最新闭合轮仅收缩 tool_result，最小化投影重建 toolResultViews，publishedResult 透传；未含其他批次 hunk。IDEA Reformat Code 无工作区差异，cached 与暂存内容一致。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/projection/ProjectionBuilder.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 pure G4：build 调用共享完整性校验并在非法时抛 AiStateUnavailableException，拆分 appendLeadingSections/sortedTurns/appendTurn/appendMessage/appendPart，pending 未配对 call 跳过、配对 call/result 顺序渲染，删除 reasoning part 拼接与 metadataWithReasoning，assistant metadata 原样透传，covered/protected 边界保持；未含其他批次 hunk。IDEA Reformat Code 无工作区差异，cached 与暂存内容一致。"
+        },
+        {
+          "path": "docs/delivery/ai-dialogue-closeout-2026-12-15/remediation-g4-ds-review.md",
+          "status": "checked",
+          "reason": "既有 G4 DS 审查文档确认存在且原样暂存，未覆盖修改；内容为 G4 独立 DS 审查记录与证据。"
+        },
+        {
+          "path": "docs/delivery/ai-dialogue-closeout-2026-12-15/remediation-g4-final-ds-review.md",
+          "status": "checked",
+          "reason": "通过 Read+Write 从 .superpowers 批准输入复制到 closeout 目录，内容为 G4 五项质量返修独立 DS scoped 复审（SPEC/QUALITY/FINAL APPROVED），未改动审查结论。"
+        },
+        {
+          "path": "docs/delivery/ai-dialogue-closeout-2026-12-15/remediation-g4-k3-review.md",
+          "status": "checked",
+          "reason": "通过 Read+Write 复制 K3 终审报告，内容为 pure 包 7 文件/hunk 归属与 SPEC/QUALITY/FINAL APPROVED 结论，未改写原文。"
+        },
+        {
+          "path": "docs/delivery/ai-dialogue-closeout-2026-12-15/remediation-g4-pure-post-image-report.md",
+          "status": "checked",
+          "reason": "通过 Read+Write 从 pure post-image 报告复制为 closeout 同名报告，并仅按 pre-commit 脱敏要求将本机绝对路径替换为占位符，如实记录 pure post-image 主编译 RC=0、直接 42/42、相关 298 项 3 类无法编译 NOT_RUN、剩余 24 类 228 项 216 pass/12 fail 的基线差异与边界。"
+        },
+        {
+          "path": "docs/delivery/ai-dialogue-closeout-2026-12-15/remediation-g4-report.md",
+          "status": "checked",
+          "reason": "既有 G4 报告确认存在且仅追加提交冻结说明：提交 hash、推送后回归与 NOT_RUN 由主控登记接续文档，避免提交后修改形成额外文档提交；报告主体功能逻辑变化清单、RED/GREEN、日志与 NOT_RUN 保留。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "G4 三个生产文件与直接测试未新增或升级依赖、未改 pom.xml；仅复用既有 commons-lang3 StringUtils/Strings、Spring AI 消息与 Mockito/AssertJ/项目测试桩；ProjectionBuilder/CompactionPlanner/ModelCallPreparer 未引入第二 Store、兼容适配器或新公共工具库。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "仅使用 Read+Edit 修改生产代码，无 replace_all、脚本/正则改码或 IDEA apply_patch；3 个生产文件已执行 IDEA Reformat Code，仅 CompactionPlanner 一处续行缩进差异已恢复未暂存，最终暂存保持 pure 内容；validateTurnStructure/build 等拆分方法均 ≤50 行且复杂度 ≤20，两处角色比较改用 Strings.CI.equals，本批无 equalsIgnoreCase 残留；公共签名未破坏性变更，未新增废弃 API。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "完整性异常在普通投影抛带消息上下文的 AiStateUnavailableException，压缩 dry-run 返回 INTEGRITY_FAILED 无 plan，最终预算拒绝映射既有 StreamViolationException/CONTEXT_OVERFLOW；未新增 catch、空 catch、静默降级或日志采样，未吞掉异常或伪造成功；metadata 原样透传不修改值类型。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批仅修改后端投影、压缩规划/准备逻辑与直接测试及 G4 文档，未修改前端组件、用户可见文案、确认卡交互、i18n、SSE 帧协议或 ToC 路径。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "G4 变更仅涉及内存中的投影输入/压缩规划/预算决策，不修改 Redis 键、Lua 脚本、TTL、数据库访问、租约/并发协调或限流配额，不新增跨实例假设、本地共享状态或后台任务；未改变 API/SSE JSON 字段契约。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "保留字符串工具/字数估算与既有 grapheme 预览逻辑，不改变 SSE/JSON 帧解析、截断或代理对处理；metadata 中字符串、非字符串、嵌套数组与键值类型原样透传，未字符串化或重编码。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐文件逐 hunk 核对暂存 pure-G4 与批准 pure-g4.diff 一致，git apply --cached --reverse --check 与 git diff --cached --check 通过；以 git checkout-index 导出暂存快照实际主源码编译 RC=0、直接 4 个测试类编译 RC=0（main-compile.log、test-compile-direct42.log）；外部 pure post-image 直接 42/42 通过，相关 298 项按报告如实记录 3 类 NOT_RUN 与 24 类 228 项 216 pass/12 fail 基线差异，未冒充 pure 全绿；推送后真实 42/298 回归、提交 hash、NOT_RUN 待主控登记接续文档；全量测试、真实模型、Redis/Cluster、多实例、滚动、前端/E2E、perf 均 NOT_RUN。"
+        }
+      }
     }
   ]
 }

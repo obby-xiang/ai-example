@@ -7,8 +7,10 @@ import com.example.configmgr.ai.fact.TurnFact;
 import com.example.configmgr.ai.projection.ProjectionInput;
 import com.example.configmgr.ai.projection.ProjectionSummary;
 import com.example.configmgr.ai.projection.ToolResultView;
+import com.example.configmgr.ai.run.MessageTurnFactAdapter;
 import com.example.configmgr.common.GraphemeText;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -17,8 +19,11 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 
@@ -182,12 +187,15 @@ public final class CompactionPlanner {
      * 不伪造引用、不新建正文 store、不推进 summaryCoveredSeq。
      */
     public Step1Result shrinkToolResults(ProjectionInput input) {
+        List<TurnFact> sorted = sortedTurns(input);
         Set<String> coveredTurnIds = coveredTurnIds(input);
+        Set<String> protectedTurnIds = protectedTurnIds(sorted, input);
         List<String> shrunkIds = new ArrayList<>();
         List<ToolResultView> views = new ArrayList<>(input.toolResults());
         for (int i = 0; i < views.size(); i++) {
             ToolResultView view = views.get(i);
-            if (view.artifactRef() != null || coveredTurnIds.contains(view.turnId())) {
+            if (view.artifactRef() != null || coveredTurnIds.contains(view.turnId())
+                    || protectedTurnIds.contains(view.turnId()) || findTurn(sorted, view.turnId()) == null) {
                 continue;
             }
             String raw = firstNonBlank(view.fullText(), viewPayload(input, view));
@@ -203,9 +211,9 @@ public final class CompactionPlanner {
         }
         List<TurnFact> adjustedTurns = new ArrayList<>();
         boolean turnsChanged = false;
-        for (TurnFact turn : sortedTurns(input)) {
-            TurnFact adjusted = coveredTurnIds.contains(turn.turnId()) ? turn
-                    : shrinkTurnToolParts(turn, views);
+        for (TurnFact turn : sorted) {
+            TurnFact adjusted = coveredTurnIds.contains(turn.turnId())
+                    || protectedTurnIds.contains(turn.turnId()) ? turn : shrinkTurnToolParts(turn, views);
             if (adjusted != turn) {
                 turnsChanged = true;
             }
@@ -221,36 +229,72 @@ public final class CompactionPlanner {
         return new Step1Result(adjusted, true, List.copyOf(new LinkedHashSet<>(shrunkIds)));
     }
 
+    private static TurnFact findTurn(List<TurnFact> turns, String turnId) {
+        for (TurnFact turn : turns) {
+            if (turn.turnId().equals(turnId)) {
+                return turn;
+            }
+        }
+        return null;
+    }
+
+    private static Set<String> protectedTurnIds(List<TurnFact> sortedTurns, ProjectionInput input) {
+        long protectedFrom = protectedTurnBoundary(sortedTurns, input);
+        Set<String> ids = new HashSet<>();
+        for (TurnFact turn : sortedTurns) {
+            if (turn.turnSeq() >= protectedFrom) {
+                ids.add(turn.turnId());
+            }
+        }
+        return ids;
+    }
+
     private TurnFact shrinkTurnToolParts(TurnFact turn, List<ToolResultView> views) {
         boolean turnChanged = false;
         List<MessageFact> messages = new ArrayList<>();
         for (MessageFact message : sortedMessages(turn)) {
-            List<PartFact> parts = new ArrayList<>();
-            boolean messageChanged = false;
-            for (PartFact part : sortedParts(message)) {
-                PartFact next = part;
-                if (TOOL_RESULT.equals(part.kind())) {
-                    ToolResultView view = findView(views, turn.turnId(), part.partId());
-                    boolean hasRef = view != null && view.artifactRef() != null;
-                    String raw = view == null ? part.payload()
-                            : firstNonBlank(view.fullText(), part.payload());
-                    if (!hasRef && isOverToolLimit(raw)) {
-                        String replacement = view != null && StringUtils.isNotBlank(view.summaryText())
-                                ? view.summaryText() : boundedPreview(raw);
-                        next = new PartFact(part.partId(), part.partSeq(), part.kind(), replacement);
-                        messageChanged = true;
-                        turnChanged = true;
-                    }
-                }
-                parts.add(next);
+            MessageFact adjusted = shrinkMessageToolParts(turn.turnId(), message, views);
+            if (adjusted != message) {
+                turnChanged = true;
             }
-            messages.add(messageChanged
-                    ? new MessageFact(message.messageId(), message.messageSeq(), message.role(),
-                    message.status(), parts, message.metadata())
-                    : message);
+            messages.add(adjusted);
         }
         return turnChanged ? new TurnFact(turn.turnId(), turn.turnSeq(), turn.epoch(),
                 turn.clientRequestId(), turn.startedAt(), turn.status(), messages) : turn;
+    }
+
+    private static MessageFact shrinkMessageToolParts(String turnId, MessageFact message,
+                                                       List<ToolResultView> views) {
+        List<PartFact> parts = new ArrayList<>();
+        boolean messageChanged = false;
+        for (PartFact part : sortedParts(message)) {
+            PartFact adjusted = shrinkToolPart(turnId, part, views);
+            if (adjusted != part) {
+                messageChanged = true;
+            }
+            parts.add(adjusted);
+        }
+        if (!messageChanged) {
+            return message;
+        }
+        return new MessageFact(message.messageId(), message.messageSeq(), message.role(),
+                message.status(), parts, message.metadata());
+    }
+
+    private static PartFact shrinkToolPart(String turnId, PartFact part, List<ToolResultView> views) {
+        if (!TOOL_RESULT.equals(part.kind())) {
+            return part;
+        }
+        ToolResultView view = findView(views, turnId, part.partId());
+        boolean hasRef = view != null && view.artifactRef() != null;
+        String raw = view == null ? part.payload()
+                : firstNonBlank(view.fullText(), part.payload());
+        if (hasRef || !isOverToolLimit(raw)) {
+            return part;
+        }
+        String replacement = view != null && StringUtils.isNotBlank(view.summaryText())
+                ? view.summaryText() : boundedPreview(raw);
+        return new PartFact(part.partId(), part.partSeq(), part.kind(), replacement);
     }
 
     public Optional<CompactionPlan> plan(BudgetPolicy.BudgetDecision decision, ProjectionInput input,
@@ -327,18 +371,19 @@ public final class CompactionPlanner {
         Step1Result step1 = shrinkToolResults(input);
         ProjectionInput adjusted = step1.input();
         validateActiveSummary(adjusted);
-        List<TurnFact> turns = sortedTurns(adjusted);
-        long boundary = pendingBoundary(turns, adjusted);
-        List<TurnFact> closed = turns.stream().filter(turn -> turn.turnSeq() < boundary).toList();
-        if (!hasValidPairing(closed)) {
+        String integrity = findIntegrityViolation(adjusted);
+        if (integrity != null || !reasoningSnapshot(input.turns()).equals(reasoningSnapshot(adjusted.turns()))) {
             return emptyDryRun(step1, adjusted, REASON_INTEGRITY_FAILED, overflow);
         }
+        List<TurnFact> turns = sortedTurns(adjusted);
+        long boundary = pendingTurnBoundary(turns, adjusted);
+        List<TurnFact> closed = turns.stream().filter(turn -> turn.turnSeq() < boundary).toList();
         ProjectionSummary summary = adjusted.summary();
         long oldCovered = summary == null ? 0L : summary.summaryCoveredSeq();
         long latestClosed = closed.isEmpty() ? Long.MIN_VALUE : closed.getLast().turnSeq();
         List<TurnFact> candidates = closed.stream()
                 .filter(turn -> turn.turnSeq() > oldCovered)
-                .filter(turn -> overflow || turn.turnSeq() < latestClosed)
+                .filter(turn -> turn.turnSeq() < latestClosed)
                 .toList();
         if (candidates.isEmpty()) {
             return emptyDryRun(step1, adjusted, REASON_NOTHING_TO_COMPRESS, overflow);
@@ -462,8 +507,12 @@ public final class CompactionPlanner {
             businessBuilder.append("[pending] ").append(card.id()).append('|')
                     .append(card.type()).append('|').append(card.status().name());
         }
+        long pendingBoundary = pendingTurnBoundary(sortedTurns(adjusted), adjusted);
         List<String> delta = new ArrayList<>();
         for (TurnFact turn : covered) {
+            if (turn.turnSeq() >= pendingBoundary) {
+                continue;
+            }
             for (MessageFact message : sortedMessages(turn)) {
                 for (PartFact part : sortedParts(message)) {
                     if (REASONING_KIND.equals(part.kind())) {
@@ -479,13 +528,8 @@ public final class CompactionPlanner {
                 businessBuilder.toString(), previousSummary, delta, SUMMARY_TAIL_INSTRUCTION);
     }
 
-    private static long pendingBoundary(List<TurnFact> turns, ProjectionInput input) {
-        Set<String> pendingIds = new HashSet<>(input.pendingTurnIds());
-        for (PendingCard card : input.pendingCards()) {
-            if (StringUtils.isNotBlank(card.turnId())) {
-                pendingIds.add(card.turnId());
-            }
-        }
+    public static long pendingTurnBoundary(List<TurnFact> turns, ProjectionInput input) {
+        Set<String> pendingIds = pendingTurnIds(input);
         long boundary = Long.MAX_VALUE;
         for (TurnFact turn : turns) {
             if (pendingIds.contains(turn.turnId())) {
@@ -495,24 +539,195 @@ public final class CompactionPlanner {
         return boundary;
     }
 
-    private static boolean hasValidPairing(List<TurnFact> closed) {
-        for (TurnFact turn : closed) {
-            Set<String> calls = new HashSet<>();
-            Set<String> results = new HashSet<>();
-            for (MessageFact message : turn.messages()) {
-                for (PartFact part : message.parts()) {
-                    if (TOOL_CALL.equals(part.kind())) {
-                        calls.add(part.partId());
-                    } else if (TOOL_RESULT.equals(part.kind()) || ARTIFACT_REF.equals(part.kind())) {
-                        results.add(part.partId());
-                    }
-                }
-            }
-            if (!calls.equals(results)) {
-                return false;
+    private static Set<String> pendingTurnIds(ProjectionInput input) {
+        Set<String> pendingIds = new HashSet<>(input.pendingTurnIds());
+        for (PendingCard card : input.pendingCards()) {
+            if (StringUtils.isNotBlank(card.turnId())) {
+                pendingIds.add(card.turnId());
             }
         }
-        return true;
+        return pendingIds;
+    }
+
+    /**
+     * 保护边界：最新完整闭合轮（若无闭合轮则最早 pending 轮）及其后所有轮次不得被步骤 1/摘要裁剪。
+     */
+    public static long protectedTurnBoundary(List<TurnFact> turns, ProjectionInput input) {
+        long boundary = pendingTurnBoundary(turns, input);
+        long latestClosed = Long.MIN_VALUE;
+        for (TurnFact turn : turns) {
+            if (turn.turnSeq() < boundary) {
+                latestClosed = Math.max(latestClosed, turn.turnSeq());
+            }
+        }
+        return latestClosed == Long.MIN_VALUE ? boundary : latestClosed;
+    }
+
+    /**
+     * 投影与压缩共用的结构完整性校验：闭合历史 tool_call/tool_result 双向且相邻配对；
+     * 退出非 canonical reasoning part；pending 轮允许未配对原始 call（不进入投影/摘要），
+     * 但仍拒绝孤儿 result、跨轮配对与交错配对。返回 null 表示通过。
+     */
+    public static String findIntegrityViolation(ProjectionInput input) {
+        List<TurnFact> turns = sortedTurns(input);
+        Set<String> pendingIds = pendingTurnIds(input);
+        for (TurnFact turn : turns) {
+            String error = validateTurnStructure(turn, !pendingIds.contains(turn.turnId()));
+            if (error != null) {
+                return error;
+            }
+        }
+        return null;
+    }
+
+    private static String validateTurnStructure(TurnFact turn, boolean requireAllCallsPaired) {
+        List<MessageFact> messages = sortedMessages(turn);
+        Map<String, CallRef> calls = new LinkedHashMap<>();
+        Map<String, ResultRef> results = new LinkedHashMap<>();
+        for (int index = 0; index < messages.size(); index++) {
+            String error = collectMessageStructure(turn, index, messages.get(index), calls, results);
+            if (error != null) {
+                return error;
+            }
+        }
+        return validateTurnPairings(calls, results, requireAllCallsPaired);
+    }
+
+    private static String collectMessageStructure(TurnFact turn, int index, MessageFact message,
+                                                  Map<String, CallRef> calls, Map<String, ResultRef> results) {
+        List<PartFact> parts = sortedParts(message);
+        List<PartFact> callParts = new ArrayList<>();
+        List<PartFact> resultParts = new ArrayList<>();
+        for (PartFact part : parts) {
+            if (REASONING_KIND.equals(part.kind())) {
+                return "non-canonical reasoning part turnId=" + turn.turnId() + " messageId="
+                        + message.messageId() + " partId=" + part.partId();
+            }
+            if (TOOL_CALL.equals(part.kind())) {
+                callParts.add(part);
+            } else if (TOOL_RESULT.equals(part.kind()) || ARTIFACT_REF.equals(part.kind())) {
+                resultParts.add(part);
+            }
+        }
+        if (callParts.size() > 1) {
+            return "multiple tool_call parts in message turnId=" + turn.turnId()
+                    + " messageId=" + message.messageId();
+        }
+        if (resultParts.size() > 1) {
+            return "multiple tool_result parts in message turnId=" + turn.turnId()
+                    + " messageId=" + message.messageId();
+        }
+        if (callParts.size() == 1) {
+            String error = registerCall(index, message, parts, callParts.getFirst(), calls);
+            if (error != null) {
+                return error;
+            }
+        }
+        if (resultParts.size() == 1) {
+            return registerResult(index, message, parts, resultParts.getFirst(), results);
+        }
+        return null;
+    }
+
+    private static String registerCall(int index, MessageFact message, List<PartFact> parts, PartFact callPart,
+                                       Map<String, CallRef> calls) {
+        if (!Strings.CI.equals("assistant", message.role())) {
+            return "canonical tool_call must be hosted by assistant messageId=" + message.messageId();
+        }
+        if (!TOOL_CALL.equals(parts.getLast().kind())) {
+            return "tool_call must be the last part of its message messageId=" + message.messageId();
+        }
+        String modelId = modelToolCallId(message);
+        if (modelId == null) {
+            return "canonical tool_call missing model toolCallId messageId=" + message.messageId();
+        }
+        CallRef previous = calls.putIfAbsent(callPart.partId(),
+                new CallRef(index, modelId, message.messageId()));
+        if (previous != null) {
+            return "duplicate tool_call partId=" + callPart.partId();
+        }
+        return null;
+    }
+
+    private static String registerResult(int index, MessageFact message, List<PartFact> parts,
+                                         PartFact resultPart, Map<String, ResultRef> results) {
+        if (!Strings.CI.equals("tool", message.role())) {
+            return "canonical tool_result must be an independent tool message messageId="
+                    + message.messageId();
+        }
+        if (parts.size() != 1) {
+            return "tool result message must contain exactly one part messageId=" + message.messageId();
+        }
+        String modelId = modelToolCallId(message);
+        if (modelId == null) {
+            return "canonical tool_result missing model toolCallId messageId=" + message.messageId();
+        }
+        ResultRef previous = results.putIfAbsent(resultPart.partId(),
+                new ResultRef(index, modelId, message.messageId()));
+        if (previous != null) {
+            return "duplicate tool_result partId=" + resultPart.partId();
+        }
+        return null;
+    }
+
+    private static String validateTurnPairings(Map<String, CallRef> calls, Map<String, ResultRef> results,
+                                               boolean requireAllCallsPaired) {
+        for (Map.Entry<String, ResultRef> entry : results.entrySet()) {
+            CallRef call = calls.get(entry.getKey());
+            ResultRef result = entry.getValue();
+            if (call == null) {
+                return "canonical tool_result missing paired tool_call partId=" + entry.getKey()
+                        + " messageId=" + result.messageId();
+            }
+            if (!Objects.equals(call.modelId(), result.modelId())) {
+                return "canonical tool_call/tool_result toolCallId mismatch call=" + call.modelId()
+                        + " result=" + result.modelId();
+            }
+            if (result.messageIndex() != call.messageIndex() + 1) {
+                return "canonical tool_call/tool_result must be adjacent partId=" + entry.getKey();
+            }
+        }
+        if (!requireAllCallsPaired) {
+            return null;
+        }
+        for (Map.Entry<String, CallRef> entry : calls.entrySet()) {
+            if (!results.containsKey(entry.getKey())) {
+                return "closed history tool_call missing paired tool_result partId=" + entry.getKey();
+            }
+        }
+        return null;
+    }
+
+    private static String modelToolCallId(MessageFact message) {
+        Object value = message.metadata() == null ? null
+                : message.metadata().get(MessageTurnFactAdapter.TOOL_CALL_ID_KEY);
+        if (value instanceof String text && StringUtils.isNotBlank(text)) {
+            return text;
+        }
+        return null;
+    }
+
+    private record CallRef(int messageIndex, String modelId, String messageId) {
+    }
+
+    private record ResultRef(int messageIndex, String modelId, String messageId) {
+    }
+
+    private record ReasoningSnapshot(String turnId, String messageId, boolean present, Object value) {
+    }
+
+    private static List<ReasoningSnapshot> reasoningSnapshot(List<TurnFact> turns) {
+        List<TurnFact> orderedTurns = new ArrayList<>(turns);
+        orderedTurns.sort(Comparator.comparingLong(TurnFact::turnSeq));
+        List<ReasoningSnapshot> snapshots = new ArrayList<>();
+        for (TurnFact turn : orderedTurns) {
+            for (MessageFact message : sortedMessages(turn)) {
+                boolean present = message.metadata() != null && message.metadata().containsKey("reasoningContent");
+                Object value = present ? message.metadata().get("reasoningContent") : null;
+                snapshots.add(new ReasoningSnapshot(turn.turnId(), message.messageId(), present, value));
+            }
+        }
+        return snapshots;
     }
 
     private static String viewPayload(ProjectionInput input, ToolResultView view) {
