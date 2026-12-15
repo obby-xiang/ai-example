@@ -2491,6 +2491,132 @@
           "reason": "逐 hunk 核对暂存 diff：9 个目标文件暂存 blob 与 dcbedc43/2064f6fd 同路径 MATCH，E2E-L12 两个 hunk 通过 cached diff 核对且未含 AiTools ToolView/displayName/E2E-L17，git diff --cached --check 通过；以 git checkout-index 导出暂存 post-image 后实测：form-renderer-definition-selection.spec.ts 25/25 通过，ExportFilterSchemaServiceTest 3/3 与 HtaxRealExcelExportTest 8/8 共 11/11 通过，npm run typecheck 返回码 0；i18n-bootstrap.spec.ts 11/12 的 1 个保留键快照失败与基线 HEAD 一致且未修复、单独记录。提交前执行完整 pre-commit（secret scan 与 standards 门禁）。NOT_RUN：前端 E2E、全量 Vitest、npm run build/lint、后端全量测试与编译全量、真实后端/Redis/模型联调。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:697165ca3d6aeea8090106f863cf4fe7e3193f19f311f7cefdc5264213af49af",
+      "status": "reviewed",
+      "reason": "K3.1 Pro 最终复核 PASS（k3-aitools-final.md），用户批准按 main-new 已审查提交 13891917 + 077fdb35 直接提交推送 AiTools 工具定义收敛。逐 hunk 暂存并 reverse-check：23 个本批暂存文件仅含 AiTools 收敛生产/测试/文档/脚本/E2E 变更；5 个生产 Java 文件与 docs/delivery/06-新项目复用与落地指南.md 的暂存 blob 与 13891917 同路径逐一 MATCH，新增 OverriddenToolCallbackTest/ToolDefinitionConvergenceTest 与 077fdb35 同路径 MATCH，E2E 仅暂存 ToolView/displayName 与 E2E-L17 两个 hunk；未夹带其他批次文件或 review 历史。5 个后端生产文件执行 IDEA Reformat Code 均返回 ok 且与 13891917 无差异；暂存 diff 通过 git diff --cached --check 与 reverse-check，工作区与暂存区无本批未暂存差异。证据：全量 testCompile BUILD SUCCESS（375 main/831 test，aitools-testCompile.log）；聚焦 6 类 18 项中 16 通过、2 项为 373 基线既有提示词断言失败（CreateTaskOpenWizardPromptContractTest.capabilityRules... 与 PromptRulePacksTest.createTaskRules...，aitools-focused-tests.log）；工具相关包级 211 项存在既有基线失败（aitools-tool-tests.log，未冒充全绿）；node scripts/ci/check-d6-sync.test.mjs 36/36 通过（aitools-check-d6-sync-test.log）；前端 npm run typecheck 退出码 0（aitools-typecheck.log）。提交前执行完整 pre-commit（secret scan 与 standards 门禁），不绕过钩子。",
+      "reviewedAt": "2026-12-15T20:52:00+08:00",
+      "reviewer": "agent-297 / DeepSeek/deepseek-flash（AiTools 收敛施工与提交执行者）",
+      "specChanges": [
+        {
+          "change": "10 个非 KB 工具模型侧 description 由 resources/ai/tools.yaml 覆盖改为 AiTools 的 @Tool(description) 唯一来源；原 YAML 有效 description 文本逐字迁回注解。",
+          "reason": "按已审查提交 13891917 移除 YAML 与注解双定义源，消除启动期覆盖与漂移。",
+          "impact": "模型侧 10 条工具 description 文本按 373 YAML 有效文本保持不变，13 个工具集合、参数 schema、scope/risk/channel/category 不变；后续改描述只需改注解。"
+        },
+        {
+          "change": "删除 ToolDefinitionOverride、ToolDefinitionSource、ToolSchemaReconciler、ToolSnapshot、YamlToolDefinitionSource、resources/ai/tools.yaml 及 YAML 专属测试；ToolRegistry 删除 toolDefinitionSource 注入、applyOverrides 调用与方法，definitionsVersion 固定为 annotations。",
+          "reason": "按 13891917 收敛工具定义加载链，删除无消费的 YAML 覆盖/快照/对账类型与资源。",
+          "impact": "启动不再读取或校验 tools.yaml，无 YAML 覆盖日志；normalizeSchema/OverriddenToolCallback/ToolSchemaNormalizer、披露与名称/风险通道不变量、13 工具注册集合不变。"
+        },
+        {
+          "change": "ToolMeta 删除 title 字段并调整 titleKey 注释；GET /api/ai/tools 不再输出可选 title；definitionsVersion 从可变 YAML version（2026-12-07.6）变为固定 annotations。",
+          "reason": "YAML 删除后 title 无来源，definitionsVersion 不再有可变 YAML 版本，保留诊断字段。",
+          "impact": "API 响应少一个可选 title 字段，前端展示仍走 titleKey 对应 i18n；scripts/verification/ai-progressive-disclosure-eval.mjs 只要求 definitionsVersion 非空；titleKey/lang/riskLevel/channel/scopePatterns 保留。"
+        },
+        {
+          "change": "同步 06-新项目复用与落地指南工具定义说明，删除 check-d6-sync 的 backend-ai-tools 规则与 tools.yaml 测试路径，更新 E2E-L17 为注解契约标题。",
+          "reason": "删除已不存在 YAML 目录/文件的文档与门禁残留，避免分类规则指向失效路径。",
+          "impact": "仅文档、CI 门禁与测试断言变化；业务运行时、协议与其他工具行为不受影响。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/AiToolNames.java",
+          "status": "checked",
+          "reason": "逐 hunk 仅更新类注释删除 resources/ai/tools.yaml 与 applyOverrides 描述；常量、ALL、KB_TOOLS 未改，暂存 blob 与 13891917 MATCH，IDEA Reformat 无差异。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolDefinitionOverride.java",
+          "status": "checked",
+          "reason": "删除 YAML 覆盖记录类型；生产与测试消费已清空，13891917 与当前 373 相关消费点无残留。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolDefinitionSource.java",
+          "status": "checked",
+          "reason": "删除仅服务外置定义加载的接口；无实现、无注入，删除后无编译引用。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolMeta.java",
+          "status": "checked",
+          "reason": "逐 hunk 删除 title 字段及 @JsonProperty(\"title\")，titleKey 注释改为 tool.<name>.title；titleKey/lang/scopePatterns/riskLevel/channel/category 保留，与 13891917 MATCH。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolRegistry.java",
+          "status": "checked",
+          "reason": "逐 hunk 删除 toolDefinitionSource 注入、可变 snapshotVersion、applyOverrides() 及调用；新增私有常量 DEFINITIONS_VERSION=\"annotations\"，snapshotVersion() 固定返回，启动日志输出 annotations；normalizeSchema/OverriddenToolCallback/ToolSchemaNormalizer/披露与名称校验保留，与 13891917 MATCH。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolSchemaReconciler.java",
+          "status": "checked",
+          "reason": "删除仅用于 YAML inputSchema 与反射 schema 对账的类；YAML 删除后无任何引用。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolSnapshot.java",
+          "status": "checked",
+          "reason": "删除仅服务 YAML 加载结果的只读快照；无生产/测试消费残留。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/YamlToolDefinitionSource.java",
+          "status": "checked",
+          "reason": "删除 classpath ai/tools.yaml 加载器、解析与校验逻辑；生产不再有 YAML 定义源。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "逐 hunk 将 10 条 @Tool description 迁回 373 YAML 有效文本；方法签名、@ToolScope/@ToolRisk/@ToolCategory/@ToolParam、10 个工具名及 KbTools 3 工具均未改，暂存 blob 与 13891917 MATCH；ToolDefinitionConvergenceTest 13 工具哈希基线通过。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiToolsController.java",
+          "status": "checked",
+          "reason": "逐 hunk 删除可选 title 输出与注释，保留 titleKey/lang/riskLevel/channel/scopePatterns/definitionsVersion；暂存 blob 与 13891917 MATCH；AiToolsControllerTest 断言无 title 且 definitionsVersion=annotations。"
+        },
+        {
+          "path": "backend/src/main/resources/ai/tools.yaml",
+          "status": "checked",
+          "reason": "删除 10 条工具 YAML 覆盖定义（含 version 2026-12-07.6 与 lang zh），删除后 resources/ai 目录为空并移除；无其他资源配置引用 tools.yaml。"
+        },
+        {
+          "path": "docs/delivery/06-新项目复用与落地指南.md",
+          "status": "checked",
+          "reason": "逐 hunk 将 9 处 tools.yaml/YAML 配置说明更新为 AiTools 的 @Tool 注解唯一来源，删除工具定义覆盖/配置迁移/version 升级说明；暂存 blob 与 13891917 MATCH。"
+        },
+        {
+          "path": "scripts/ci/check-d6-sync.mjs",
+          "status": "checked",
+          "reason": "逐 hunk 仅删除 5 行 backend-ai-tools BLOCK_RULE（匹配 backend/src/main/resources/ai/），其他规则与日归档逻辑未改；与 13891917 对应 hunk 一致，node check-d6-sync.test.mjs 36/36 通过。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "未新增或升级依赖，未修改 pom.xml、package.json、锁文件；删除 YAML 加载/覆盖 Java 类，SnakeYAML 依赖按 13891917 方案保留未删；未手写公共工具替代现有工具。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "仅删除无消费类型/字段/方法并固定私有版本常量；AiToolNames 注释更新，ToolMeta/Controller 删除 title；5 个生产 Java 文件均执行 IDEA Reformat Code 返回 ok 且 diff 无格式变化；未新增废弃 API、命名或集合访问；暂存 blob 与 13891917 MATCH。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "ToolRegistry 启动日志仍记录 registered N tools (definitions=annotations)；删除 YAML 覆盖应用日志但未吞异常、未修改用户可见错误文案或 fail-fast 不变量；无新增日志限流或降级。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "API 删除无来源的冗余 title 字段，前端展示仍使用 titleKey 对应 i18n；E2E-L17 改为 titleKey/语言/风险/通道注解契约断言，仅测试文件（v4 排除）；无用户交互文案变化。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未修改 SSE/REST 协议字段（除删除可选 title）、Redis 键/Lua、租户隔离、线程池、锁、状态机或并发路径；工具注册/披露/确认门/执行路径未被本批改写。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "10 条中文 description 按 373 YAML 有效文本逐字迁回并保持 UTF-8；未修改流式解析、代理对、字素簇截断或 JSON 编码；ToolDefinitionConvergenceTest 以 UTF-8 SHA-256 校验逐字一致。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 审查 23 个暂存文件并 reverse-check；5 个生产 Java、06 文档与 13891917 MATCH，OverriddenToolCallbackTest/ToolDefinitionConvergenceTest 与 077fdb35 MATCH，E2E 仅含 ToolView/displayName 与 E2E-L17 hunk，未包含其他批次或 review 历史。全量 testCompile BUILD SUCCESS（375 main/831 test）；聚焦 6 类 18 项中 16 通过、2 项为 373 旧提示词断言既有失败；工具相关包级 211 项存在既有基线失败且未冒充全绿；check-d6-sync.test.mjs 36/36 通过；npm run typecheck 退出码 0；5 个生产文件 IDEA Reformat Code 返回 ok。NOT_RUN：前端 E2E、全量 Vitest、后端全量测试、真实模型/Redis/Cluster、check-d6-sync --standards 之外的 CI 工作流与 IDEA Inspect Code。"
+        }
+      }
     }
   ]
 }

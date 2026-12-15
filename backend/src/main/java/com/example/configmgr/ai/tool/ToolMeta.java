@@ -16,15 +16,10 @@ public class ToolMeta {
     @ToString.Include
     private String name;
     /**
-     * UI 用 i18n key（`tool.<toolKey>.title`）；前端据此渲染工具标题。
+     * UI 用 i18n key（`tool.<name>.title`）；前端据此渲染工具标题。
      */
     @JsonProperty("titleKey")
     private String titleKey;
-    /**
-     * UI 用中文标题（来自 YAML `title`；缺省空 ⇒ 前端回落 i18n / 工具名）。
-     */
-    @JsonProperty("title")
-    private String title;
     /**
      * 模型侧语言标签（zh / en），与用户 locale 无关。
      */
