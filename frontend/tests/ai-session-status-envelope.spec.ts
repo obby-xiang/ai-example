@@ -71,6 +71,7 @@ beforeEach(() => {
     installIdentityFixture({ sessionId: 7001 })
     api.tenantUsers.mockResolvedValue([{ tenantId: 7, users: [{ userId: 71, displayName: 'u' }] }])
     api.conversationSnapshot.mockImplementation(async (conversationId: string) => ({
+        tabId: null,
         conversationId,
         version: 1,
         coveredSeq: 0,

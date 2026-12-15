@@ -30,4 +30,10 @@ public record ConversationDelta(
                 ? Map.of()
                 : Collections.unmodifiableMap(new LinkedHashMap<>(payload));
     }
+
+    @JsonProperty("tabId")
+    @JsonInclude(JsonInclude.Include.ALWAYS)
+    public String tabId() {
+        return null;
+    }
 }

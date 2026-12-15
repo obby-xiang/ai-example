@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
-import { useAiStore } from '@/stores/ai'
+import { useAiStore } from './d21-wire-store-fixture'
 import { streamConversationEvents } from '@/api/sse'
 import { installIdentityFixture } from './ai-identity-fixture'
 import type { ConversationDelta, ConversationSnapshot } from '@/types/sse'
@@ -43,6 +43,7 @@ vi.mock('@/router', () => ({
 
 function snapshot(overrides: Partial<ConversationSnapshot> = {}): ConversationSnapshot {
   return {
+    tabId: null,
     conversationId: '7001',
     version: 1,
     coveredSeq: 5,
@@ -62,6 +63,7 @@ function snapshot(overrides: Partial<ConversationSnapshot> = {}): ConversationSn
 
 function toolDelta(overrides: Partial<ConversationDelta> = {}): ConversationDelta {
   return {
+    tabId: null,
     conversationId: '7001',
     version: 1,
     eventSeq: 6,
@@ -81,6 +83,7 @@ function toolDelta(overrides: Partial<ConversationDelta> = {}): ConversationDelt
 
 function partDelta(overrides: Partial<ConversationDelta> = {}): ConversationDelta {
   return {
+    tabId: null,
     conversationId: '7001',
     version: 1,
     eventSeq: 6,
@@ -194,7 +197,7 @@ describe('时序1：/stream 必须有传输 archive→live 边界（X-High-Seq /
     await vi.waitFor(() => expect(api.frontendToolResult).toHaveBeenCalledTimes(1))
     expect(api.frontendToolResult.mock.calls[0]?.[0]).toMatchObject({toolCallId: 'live-1'})
     controller!.enqueue(encoder.encode(`data: ${JSON.stringify({
-      conversationId: '7001', version: 1, eventSeq: 8, runId: 'run-1', kind: 'terminal', payload: {status: 'DONE'}
+      tabId: null, conversationId: '7001', version: 1, eventSeq: 8, runId: 'run-1', kind: 'terminal', payload: {status: 'DONE'}
     })}\n\n`))
     controller!.close()
   })
@@ -210,11 +213,11 @@ describe('时序1：/stream 必须有传输 archive→live 边界（X-High-Seq /
       }
     })
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(makeStream([
-      `data: ${JSON.stringify({kind: 'start', payload: {highSeq: 6}})}\n\n`,
+      `data: ${JSON.stringify({tabId: null, conversationId: '7001', version: 1, kind: 'start', payload: {highSeq: 6}})}\n\n`,
       `data: ${JSON.stringify(partDelta({eventSeq: 6, payload: {content: 'B'}}))}\n\n`,
       `data: ${JSON.stringify(partDelta({eventSeq: 7, payload: {content: 'C'}}))}\n\n`,
       `data: ${JSON.stringify({
-        conversationId: '7001', version: 1, eventSeq: 8, runId: 'run-1', kind: 'terminal', payload: {status: 'DONE'}
+        tabId: null, conversationId: '7001', version: 1, eventSeq: 8, runId: 'run-1', kind: 'terminal', payload: {status: 'DONE'}
       })}\n\n`
     ]), {status: 200, headers: {'content-type': 'text/event-stream'}})))
     const seen: Array<{seq: string; source?: string}> = []
@@ -233,7 +236,7 @@ describe('时序1：/stream 必须有传输 archive→live 边界（X-High-Seq /
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(makeStream([
       `data: ${JSON.stringify(partDelta({eventSeq: 6, payload: {content: 'B'}}))}\n\n`,
       `data: ${JSON.stringify({
-        conversationId: '7001', version: 1, eventSeq: 7, runId: 'run-1', kind: 'terminal', payload: {status: 'DONE'}
+        tabId: null, conversationId: '7001', version: 1, eventSeq: 7, runId: 'run-1', kind: 'terminal', payload: {status: 'DONE'}
       })}\n\n`
     ]), {status: 200, headers: {'content-type': 'text/event-stream'}})))
     const fallback: Array<string | undefined> = []

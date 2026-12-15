@@ -50,6 +50,7 @@ beforeEach(() => {
     }
     if (url === '/ai/conversations/1001/snapshot') {
       return respond(internal, {
+        tabId: null,
         conversationId: '1001', version: 1, coveredSeq: 0, activeRunId: null, runStatus: 'IDLE',
         messages: [], pendingCards: []
       })

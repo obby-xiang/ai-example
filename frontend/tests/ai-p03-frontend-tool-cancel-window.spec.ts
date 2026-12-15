@@ -20,7 +20,7 @@ import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import type { ChatMessage, ToolPart } from '@/types/ai'
 import type { SseFrame } from '@/types/sse'
-import { useAiStore } from '@/stores/ai'
+import { useAiStore } from './d21-wire-store-fixture'
 import { installIdentityFixture } from './ai-identity-fixture'
 import { FakeLockManager } from './tab-ownership-fixtures'
 
@@ -77,6 +77,9 @@ function armTool(
     message,
     frame: {
       type: 'frontend_tool_request',
+      tabId: null,
+      conversationId: 'conv-p03',
+      version: 1,
       toolCallId,
       name: 'probe.tool',
       args: '{}',

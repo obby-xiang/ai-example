@@ -15,8 +15,8 @@ import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import type { ChatMessage } from '@/types/ai'
 import type { SseFrame } from '@/types/sse'
-import { useAiStore } from '@/stores/ai'
-import { applyFrameToParts } from '@/utils/parts'
+import { useAiStore } from './d21-wire-store-fixture'
+import { applyFrameToParts } from './d21-wire-parts-fixture'
 import { aiSnapshot } from '@/utils/ai-dom-tools'
 import { registerAiRegion } from '@/utils/ai-regions'
 import { enterImportPage, makeRoot, resetAiTestState } from './ai-fixtures'
@@ -86,6 +86,9 @@ async function armHandoff(
     : store.appendAssistantMessage()
   const frame: Extract<SseFrame, { type: 'frontend_tool_request' }> = {
     type: 'frontend_tool_request',
+    tabId: null,
+    conversationId: 'conv-residue',
+    version: 1,
     toolCallId,
     name: 'ui_request_upload',
     args: '{}',

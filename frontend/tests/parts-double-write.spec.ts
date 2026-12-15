@@ -10,7 +10,7 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import type { ChatMessage, MessagePart, ToolPart } from '@/types/ai'
-import { useAiStore } from '@/stores/ai'
+import { useAiStore } from './d21-wire-store-fixture'
 import { mirrorStorageKey } from '@/utils/ai-identity'
 import { installIdentityFixture } from './ai-identity-fixture'
 

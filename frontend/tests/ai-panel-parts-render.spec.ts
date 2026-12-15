@@ -15,7 +15,7 @@ import ElementPlus from 'element-plus'
 import { createPinia, setActivePinia } from 'pinia'
 import type { ActiveGenerativeForm, AiHistoryMessage, ChatMessage, MessagePart, PendingToolCall, ToolPart } from '@/types/ai'
 import type { FormSpec } from '@/types/form-schema'
-import { useAiStore } from '@/stores/ai'
+import { useAiStore } from './d21-wire-store-fixture'
 import { installIdentityFixture } from './ai-identity-fixture'
 import { applyLocale } from '@/locales'
 import FormRenderer from '@/components/AiPanel/FormRenderer.vue'
@@ -5392,7 +5392,7 @@ describe('R-165 S5c：错误卡族（三变体分派 + 内联位置 + 动作钮�
     msg.id = 'a-err'
     store.messages = [msg]
     // 不传 assistantId ⇒ 帧归属「当前轮」（= 最后一条助手消息），走轮次内完整分支
-    store.handleFrame({ type: 'error', runId: 'run-1', code: 'context_length_exceeded', message: '本轮 132k / 128k token' })
+    store.handleFrame({ type: 'error', tabId: null, conversationId: 'conv-parts', version: 1, runId: 'run-1', code: 'context_length_exceeded', message: '本轮 132k / 128k token' })
     expect(msg.errorCard?.variant).toBe('context')
     expect(msg.errorCard?.detail).toBe('本轮 132k / 128k token')
     expect(msg.streaming).toBe(false)
@@ -5403,7 +5403,7 @@ describe('R-165 S5c：错误卡族（三变体分派 + 内联位置 + 动作钮�
     const msg2 = buildMessage([{ kind: 'text', seg: 0, text: '', streaming: true }], null, true)
     msg2.id = 'a-err2'
     store.messages = [msg2]
-    store.handleFrame({ type: 'error', runId: 'run-2', code: 'UPSTREAM_STREAM_ERROR', message: 'Service is too busy' })
+    store.handleFrame({ type: 'error', tabId: null, conversationId: 'conv-parts', version: 1, runId: 'run-2', code: 'UPSTREAM_STREAM_ERROR', message: 'Service is too busy' })
     expect(msg2.errorCard?.variant).toBe('generic') // 未分类 ⇒ 通用红卡（demo「其余沿用红卡」）
   })
 

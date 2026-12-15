@@ -28,6 +28,12 @@ public record ConversationViewSnapshot(
         pendingCards = List.copyOf(pendingCards == null ? List.of() : pendingCards);
     }
 
+    @JsonProperty("tabId")
+    @JsonInclude(JsonInclude.Include.ALWAYS)
+    public String tabId() {
+        return null;
+    }
+
     /**
      * 组装一个带新版本/覆盖序号的快照副本，消息与待决卡列表保持不可变。
      */

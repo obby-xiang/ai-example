@@ -6,7 +6,8 @@ import { flushPromises } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import * as storeModule from '@/stores/ai'
 import { useAiStore } from '@/stores/ai'
-import type { ConversationSnapshot } from '@/types/sse'
+import { parseConversationDeltaPayload, parseSseFrame } from '@/api/sse'
+import { toConversationDelta, toConversationSnapshot, type ConversationSnapshot } from '@/types/sse'
 import { installIdentityFixture } from './ai-identity-fixture'
 import { createFakeChat, type FakeChat } from './ai-fake-transport'
 import { pageEvent } from './tab-ownership-fixtures'
@@ -58,6 +59,7 @@ function snapshot(
   messages: ConversationSnapshot['messages'] = []
 ): ConversationSnapshot {
   return {
+    tabId: null,
     conversationId,
     version: 1,
     coveredSeq,
@@ -251,5 +253,208 @@ describe('D21-TAB-004：无会话迁移/共享游标注册表/多 run 并行入�
     expect(typeof store.conversationVersion).toBe('string')
     expect(Array.isArray(store.conversationCursor)).toBe(false)
     expect(Array.isArray(store.conversationActiveRunId)).toBe(false)
+  })
+})
+
+function chatWireFrame(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    type: 'delta',
+    tabId: null,
+    conversationId: 'conv-d21',
+    version: 3,
+    runId: 'run-d21',
+    seq: '2',
+    atMs: 1000,
+    text: 'hello',
+    ...overrides
+  }
+}
+
+function snapshotWire(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    tabId: null,
+    conversationId: 'conv-d21',
+    version: 3,
+    coveredSeq: 7,
+    activeRunId: null,
+    runStatus: 'IDLE',
+    messages: [],
+    pendingCards: [],
+    ...overrides
+  }
+}
+
+function deltaWire(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    tabId: null,
+    conversationId: 'conv-d21',
+    version: 3,
+    eventSeq: 7,
+    runId: 'run-d21',
+    kind: 'terminal',
+    payload: {status: 'DONE'},
+    ...overrides
+  }
+}
+
+describe('D21-TAB-003：真实协议载荷与严格 wire 解析', () => {
+  it('D21-TAB-003 真实 payload 经实际 SSE/API 解析入口保留 tabId:null、conversationId、version', () => {
+    const parsedChat = parseSseFrame(JSON.stringify(chatWireFrame({
+      type: 'start',
+      runId: 'run-d21',
+      sessionId: 'sess-d21',
+      seq: '1'
+    })))
+    expect(parsedChat).toMatchObject({
+      type: 'start',
+      tabId: null,
+      conversationId: 'conv-d21',
+      version: 3,
+      runId: 'run-d21'
+    })
+    expect(Object.prototype.hasOwnProperty.call(parsedChat, 'tabId')).toBe(true)
+
+    const snapshot = toConversationSnapshot(snapshotWire())
+    expect(snapshot).not.toBeNull()
+    expect(snapshot).toMatchObject({tabId: null, conversationId: 'conv-d21', version: 3})
+    expect(Object.prototype.hasOwnProperty.call(snapshot, 'tabId')).toBe(true)
+
+    const delta = parseConversationDeltaPayload(JSON.stringify(deltaWire()))
+    expect(delta).not.toBeNull()
+    expect(delta).toMatchObject({tabId: null, conversationId: 'conv-d21', version: 3})
+    expect(Object.prototype.hasOwnProperty.call(delta, 'tabId')).toBe(true)
+  })
+
+  it.each(['delta', 'error', 'done', 'heartbeat', 'start', 'tool_result', 'confirm_request'] as const)(
+    '/chat %s 帧接受 tabId:null 与正整数 version 并保留字段',
+    (type) => {
+      const extra = type === 'error'
+        ? {code: 'AI_RUN_FAILED', message: '失败'}
+        : type === 'heartbeat'
+          ? {phase: 'streaming'}
+          : {}
+      const frame = parseSseFrame(JSON.stringify(chatWireFrame({type, ...extra})))
+      expect(frame).toMatchObject({type, tabId: null, conversationId: 'conv-d21', version: 3})
+      expect(Object.prototype.hasOwnProperty.call(frame, 'tabId')).toBe(true)
+    }
+  )
+
+  it.each([
+    ['缺失', undefined, false],
+    ['字符串', 'tab-1', true],
+    ['数字', 1, true],
+    ['对象', {}, true],
+    ['布尔', true, true]
+  ] as const)('/chat 帧 tabId %s 失败关闭', (_label, tabId, include) => {
+    const frame = chatWireFrame()
+    if (include) {
+      frame.tabId = tabId
+    } else {
+      delete frame.tabId
+    }
+    expect(parseSseFrame(JSON.stringify(frame))).toBeNull()
+  })
+
+  it.each([
+    ['缺失', undefined, false],
+    ['字符串', 'tab-1', true],
+    ['数字', 1, true],
+    ['对象', {}, true]
+  ] as const)('canonical Snapshot tabId %s 失败关闭', (_label, tabId, include) => {
+    const raw = snapshotWire()
+    if (include) {
+      raw.tabId = tabId
+    } else {
+      delete raw.tabId
+    }
+    expect(toConversationSnapshot(raw)).toBeNull()
+  })
+
+  it.each([
+    ['缺失', undefined, false],
+    ['字符串', 'tab-1', true],
+    ['数字', 1, true],
+    ['对象', {}, true]
+  ] as const)('canonical Delta tabId %s 失败关闭', (_label, tabId, include) => {
+    const raw = deltaWire()
+    if (include) {
+      raw.tabId = tabId
+    } else {
+      delete raw.tabId
+    }
+    expect(toConversationDelta(raw)).toBeNull()
+  })
+
+  it('/chat 帧缺失或非法 conversationId/version 失败关闭', () => {
+    const cases: Array<[string, (frame: Record<string, unknown>) => void]> = [
+      ['缺失 conversationId', (frame) => { delete frame.conversationId }],
+      ['空 conversationId', (frame) => { frame.conversationId = '' }],
+      ['非字符串 conversationId', (frame) => { frame.conversationId = 1 }],
+      ['缺失 version', (frame) => { delete frame.version }],
+      ['字符串 version', (frame) => { frame.version = '3' }],
+      ['非整数 version', (frame) => { frame.version = 1.5 }],
+      ['负 version', (frame) => { frame.version = -1 }],
+      ['普通帧 version=0', (frame) => { frame.version = 0 }],
+      ['heartbeat version=0', (frame) => { frame.type = 'heartbeat'; frame.version = 0 }],
+      ['done unconfirmed version=0', (frame) => {
+        frame.type = 'done'; frame.unconfirmed = true; frame.version = 0
+      }],
+      ['error unconfirmed=false version=0', (frame) => {
+        frame.type = 'error'; frame.code = 'AI_RUN_FAILED'; frame.message = 'x'
+        frame.unconfirmed = false; frame.version = 0
+      }],
+      ['error 缺 unconfirmed version=0', (frame) => {
+        frame.type = 'error'; frame.code = 'AI_RUN_FAILED'; frame.message = 'x'; frame.version = 0
+      }]
+    ]
+    for (const [label, mutate] of cases) {
+      const frame = chatWireFrame()
+      mutate(frame)
+      expect(parseSseFrame(JSON.stringify(frame)), label).toBeNull()
+    }
+  })
+
+  it('/chat 仅 type=error + unconfirmed=true 接受 version=0，且不把 done 当成功', () => {
+    const errorFrame = parseSseFrame(JSON.stringify(chatWireFrame({
+      type: 'error',
+      code: 'AI_REDIS_UNAVAILABLE',
+      message: 'unknown terminal state',
+      unconfirmed: true,
+      version: 0
+    })))
+    expect(errorFrame).toMatchObject({
+      type: 'error',
+      unconfirmed: true,
+      version: 0,
+      tabId: null,
+      conversationId: 'conv-d21'
+    })
+
+    const doneFrame = parseSseFrame(JSON.stringify(chatWireFrame({
+      type: 'done',
+      unconfirmed: true,
+      version: 0
+    })))
+    expect(doneFrame).toBeNull()
+  })
+
+  it('heartbeat 也必须携带完整基础字段；不可确认版本的心跳失败关闭', () => {
+    const heartbeat = parseSseFrame(JSON.stringify(chatWireFrame({
+      type: 'heartbeat',
+      phase: 'streaming',
+      version: 4
+    })))
+    expect(heartbeat).toMatchObject({
+      type: 'heartbeat',
+      tabId: null,
+      conversationId: 'conv-d21',
+      version: 4,
+      phase: 'streaming'
+    })
+
+    const missingTab = chatWireFrame({type: 'heartbeat', phase: 'streaming'})
+    delete missingTab.tabId
+    expect(parseSseFrame(JSON.stringify(missingTab))).toBeNull()
+    expect(parseSseFrame(JSON.stringify(chatWireFrame({type: 'heartbeat', version: 0})))).toBeNull()
   })
 })

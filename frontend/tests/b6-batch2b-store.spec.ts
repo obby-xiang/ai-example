@@ -3,7 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { ApiError } from '@/api/http'
 import { streamConversationEvents } from '@/api/sse'
 import type { ConversationStreamHandlers, ConversationStreamOptions } from '@/api/sse'
-import { useAiStore } from '@/stores/ai'
+import { useAiStore } from './d21-wire-store-fixture'
 import { installIdentityFixture } from './ai-identity-fixture'
 import type { ConversationDelta, ConversationSnapshot } from '@/types/sse'
 
@@ -37,6 +37,7 @@ vi.mock('@/router', () => ({
 
 function snapshot(overrides: Partial<ConversationSnapshot> = {}): ConversationSnapshot {
   return {
+    tabId: null,
     conversationId: '7001',
     version: 1,
     coveredSeq: 5,
@@ -65,6 +66,7 @@ function snapshot(overrides: Partial<ConversationSnapshot> = {}): ConversationSn
 
 function partDelta(overrides: Partial<ConversationDelta> = {}): ConversationDelta {
   return {
+    tabId: null,
     conversationId: '7001',
     version: 1,
     eventSeq: 6,
@@ -240,6 +242,7 @@ describe('B6 Batch2B 跨代次回放', () => {
     })
     const requests: string[] = []
     const oldTerminal = {
+      tabId: null,
       conversationId: '7001',
       version: 1,
       eventSeq: 6,

@@ -31,7 +31,7 @@ class RunRegistryTerminalRecycleTest {
 
 	@Test
 	void terminalCompletionReleasesTheRegistryEntry() {
-		RunRegistry registry = new RunRegistry(this.store, null);
+		RunRegistry registry = TestRunRegistryFactory.create(this.store, null);
 		SseChatEmitter out = registry.of(RUN_ID);
 		FrameWire wire = FrameWire.attachTo(out);
 
@@ -48,7 +48,7 @@ class RunRegistryTerminalRecycleTest {
 
 	@Test
 	void subscriberDetachWithoutTerminalKeepsTheEmitterForReattach() {
-		RunRegistry registry = new RunRegistry(this.store, null);
+		RunRegistry registry = TestRunRegistryFactory.create(this.store, null);
 		SseChatEmitter out = registry.of(RUN_ID);
 		FrameWire wire = FrameWire.attachTo(out);
 
@@ -64,7 +64,7 @@ class RunRegistryTerminalRecycleTest {
 
 	@Test
 	void closeReleasesTheCurrentIdentityEntry() {
-		RunRegistry registry = new RunRegistry(this.store, null);
+		RunRegistry registry = TestRunRegistryFactory.create(this.store, null);
 		SseChatEmitter out = registry.of(RUN_ID);
 
 		registry.close(RUN_ID);

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
-import { useAiStore } from '@/stores/ai'
+import { useAiStore } from './d21-wire-store-fixture'
 import { streamConversationEvents, type ConversationStreamHandlers, type ConversationStreamOptions } from '@/api/sse'
 import { installIdentityFixture } from './ai-identity-fixture'
 import type { ConversationSnapshot } from '@/types/sse'
@@ -36,6 +36,7 @@ vi.mock('@/router', () => ({
 
 function snapshot(overrides: Partial<ConversationSnapshot> = {}): ConversationSnapshot {
   return {
+    tabId: null,
     conversationId: '7001',
     version: 1,
     coveredSeq: 5,
@@ -361,6 +362,7 @@ describe('会话事件流 EOF / terminal 恢复出口', () => {
   it('正常 terminal：不触发额外 resnapshot，不额外拉取快照或重连', async () => {
     api.conversationSnapshot.mockResolvedValue(snapshot({version: 1, coveredSeq: 5, activeRunId: 'run-1', runStatus: 'RUNNING'}))
     const terminal = {
+      tabId: null,
       conversationId: '7001',
       version: 1,
       eventSeq: 6,

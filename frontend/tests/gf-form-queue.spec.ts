@@ -16,7 +16,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
-import { useAiStore } from '@/stores/ai'
+import { useAiStore } from './d21-wire-store-fixture'
 import { installIdentityFixture } from './ai-identity-fixture'
 import { loadFormDraft, saveFormDraft } from '@/utils/form-draft'
 import type { ChatMessage } from '@/types/ai'
@@ -86,6 +86,9 @@ function message(): ChatMessage {
 function frame(form: unknown, toolCallId: string) {
   return {
     type: 'frontend_tool_request' as const,
+    tabId: null,
+    conversationId: 'conv-gf',
+    version: 1,
     name: 'generative_form',
     toolCallId,
     runId: 'run-1',

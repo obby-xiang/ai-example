@@ -194,6 +194,7 @@ function patchApi(options: IdentityFixtureOptions): void {
         // 无 active pinia 时按空会话处理
       }
       return {
+        tabId: null,
         conversationId,
         version: 1,
         coveredSeq: 0,

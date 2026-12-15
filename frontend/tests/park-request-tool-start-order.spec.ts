@@ -20,7 +20,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ChatMessage } from '@/types/ai'
 import type { SseToolStartFrame, ToolKind } from '@/types/sse'
-import { applyFrameToParts, deriveProjections } from '@/utils/parts'
+import { applyFrameToParts, deriveProjections } from './d21-wire-parts-fixture'
 
 function makeMessage(): ChatMessage {
   return {
@@ -39,6 +39,9 @@ function makeMessage(): ChatMessage {
 function requestFrame(toolCallId: string) {
   return {
     type: 'frontend_tool_request' as const,
+    tabId: null,
+    conversationId: 'conv-park',
+    version: 1,
     toolCallId,
     name: 'generative_form',
     args: '{"form":{"scenario":"FILTER"}}'
@@ -48,6 +51,9 @@ function requestFrame(toolCallId: string) {
 function toolStartFrame(toolCallId: string, kind: ToolKind = 'FRONTEND'): SseToolStartFrame {
   return {
     type: 'tool_start' as const,
+    tabId: null,
+    conversationId: 'conv-park',
+    version: 1,
     toolCallId,
     name: 'generative_form',
     kind,

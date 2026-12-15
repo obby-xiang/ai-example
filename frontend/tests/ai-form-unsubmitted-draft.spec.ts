@@ -4,7 +4,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { installIdentityFixture } from './ai-identity-fixture'
-import { useAiStore } from '@/stores/ai'
+import { useAiStore } from './d21-wire-store-fixture'
 import type { ChatMessage } from '@/types/ai'
 
 vi.mock('@/api/ai', () => ({

@@ -113,6 +113,7 @@ beforeEach(() => {
   }
   api.history.mockResolvedValue({ sessionId: OLD_SESSION, count: 0, messages: [] })
   api.conversationSnapshot.mockImplementation(async (conversationId: string) => ({
+    tabId: null,
     conversationId, version: 1, coveredSeq: 0, activeRunId: null, runStatus: 'IDLE',
     messages: [], pendingCards: []
   }))
@@ -338,7 +339,7 @@ describe('purge 提示后即时人工重发', () => {
     expect(api.chat).toHaveBeenCalledTimes(1)
     expect(store.restoringRecovery).toBe(true)
 
-    releaseHistory!({ conversationId: store.sessionId, version: 1, coveredSeq: 0, activeRunId: null, runStatus: 'IDLE', messages: [], pendingCards: [] })
+    releaseHistory!({ tabId: null, conversationId: store.sessionId, version: 1, coveredSeq: 0, activeRunId: null, runStatus: 'IDLE', messages: [], pendingCards: [] })
     await flushPromises()
     await vi.advanceTimersByTimeAsync(0)
     expect(store.noticeCode).toBeNull()

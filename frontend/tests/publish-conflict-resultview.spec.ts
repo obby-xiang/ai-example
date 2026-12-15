@@ -28,7 +28,7 @@ vi.mock('@/stores/task', () => ({
   useTaskStore: () => ({ watchPublishOutcome })
 }))
 
-import { useAiStore } from '@/stores/ai'
+import { useAiStore } from './d21-wire-store-fixture'
 
 /** 帧路径会落到「当前流式助手消息」上（done 消息不再接收帧）——按 toolCallId 跨消息找段。 */
 function findPart(messages: ChatMessage[], toolCallId: string): ToolPart {

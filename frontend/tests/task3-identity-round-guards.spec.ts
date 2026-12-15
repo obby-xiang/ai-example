@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { ApiError } from '@/api/http'
-import { heldSessionLockName, useAiStore } from '@/stores/ai'
+import { heldSessionLockName, useAiStore } from './d21-wire-store-fixture'
 import { formDraftStorageKey, resetAiIdentityCache, sessionLockName, writeAiIdentity } from '@/utils/ai-identity'
 import { installIdentityFixture } from './ai-identity-fixture'
 import { translate } from '@/composables/useCopy'
@@ -98,8 +98,8 @@ describe('Task 3 · 切换身份：旧轮 best-effort 取消', () => {
     // 旧身份下起一轮在途对话（start 帧确定 runId）。
     const inFlight = store.send('开始')
     await flushPromises()
-    fakeChat.last().emit({ type: 'start', runId: 'run-old', sessionId: '7001', seq: '1' })
-    fakeChat.last().emit({ type: 'delta', runId: 'run-old', seq: '2', text: '旧回答' })
+    fakeChat.last().emit({ type: 'start', tabId: null, conversationId: '7001', version: 1, runId: 'run-old', sessionId: '7001', seq: '1' })
+    fakeChat.last().emit({ type: 'delta', tabId: null, conversationId: '7001', version: 1, runId: 'run-old', seq: '2', text: '旧回答' })
     await flushPromises()
     expect(store.activeRunId).toBe('run-old')
 

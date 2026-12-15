@@ -6,7 +6,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
-import { useAiStore } from '@/stores/ai'
+import { useAiStore } from './d21-wire-store-fixture'
 import {
   clearFormDraft,
   formDraftKey,
@@ -59,6 +59,9 @@ function message(): ChatMessage {
 function frame(form: unknown, toolCallId = 'call-1') {
   return {
     type: 'frontend_tool_request' as const,
+    tabId: null,
+    conversationId: 'conv-gf',
+    version: 1,
     name: 'generative_form',
     toolCallId,
     runId: 'run-1',

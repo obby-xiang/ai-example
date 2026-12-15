@@ -28,6 +28,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -58,7 +59,7 @@ class LiveConfirmCardFactsTest {
     @BeforeEach
     void setUp() {
         this.identity = RequestContextUtils.useContext(1L, 101L);
-        this.emitter = new SseChatEmitter(RUN_ID, this.store, null, null, null);
+        this.emitter = protocolEmitter();
     }
 
     @AfterEach
@@ -136,7 +137,7 @@ class LiveConfirmCardFactsTest {
         assertThat(pending.getCardVersion()).as("RunStore pending 必须由真实回填写入 cardVersion")
                 .isEqualTo(1);
 
-        SseChatEmitter realEmitter = new SseChatEmitter(RUN_ID, store, null, null, null);
+        SseChatEmitter realEmitter = protocolEmitter();
         FrameWire wire = FrameWire.attachTo(realEmitter);
         realEmitter.confirmRequest(pending);
 
@@ -146,6 +147,38 @@ class LiveConfirmCardFactsTest {
                         .containsEntry("toolCallId", toolCallId)
                         .containsEntry("cardId", "tool:" + toolCallId)
                         .containsEntry("cardVersion", 1L));
+    }
+
+    private SseChatEmitter protocolEmitter() {
+        RunSnapshot run = new RunSnapshot();
+        run.setRunId(RUN_ID);
+        run.setTurnId("turn-live-confirm");
+        run.setSessionId(SESSION_ID);
+        run.setTenantId(1L);
+        run.setUserId(101L);
+        RunStore protocolStore = mock(RunStore.class);
+        when(protocolStore.get(RUN_ID)).thenReturn(run);
+        when(protocolStore.claimFor(RUN_ID)).thenReturn(new ClaimToken("confirm-owner", 3L, Instant.now()));
+        when(protocolStore.heldRunEpoch(RUN_ID)).thenReturn(1L);
+        String conversationId = RunIds.conversationIdOf(RUN_ID);
+        ConversationEventStore events = mock(ConversationEventStore.class);
+        ConversationSnapshotProjector projector = mock(ConversationSnapshotProjector.class);
+        ConversationViewSnapshot base = new ConversationViewSnapshot(conversationId, 5L, 0L, RUN_ID,
+                RunSnapshot.RUNNING, List.of(), List.of());
+        when(projector.project(conversationId)).thenReturn(base);
+        when(projector.applyCandidate(any(ConversationViewSnapshot.class), any(ConversationDelta.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+        when(events.activeRunEvents(anyString(), anyString(), anyInt())).thenReturn(List.of());
+        when(events.head(conversationId)).thenReturn(new ConversationEventStore.ConversationHead(
+                5L, 0L, RUN_ID, RunSnapshot.RUNNING, 1L, 0L));
+        long[] seq = {0L};
+        when(events.append(any(ConversationEventCandidate.class))).thenAnswer(invocation -> {
+            ConversationEventCandidate candidate = invocation.getArgument(0);
+            seq[0]++;
+            return new AppendResult(candidate.conversationId(), candidate.runId(), candidate.eventId(),
+                    seq[0], candidate.version(), seq[0], 0L, false, "{}");
+        });
+        return new SseChatEmitter(RUN_ID, protocolStore, events, projector, null);
     }
 
     private static void seedSuspendedRun(InMemoryRunStore store, MessageJsonCodec codec) {

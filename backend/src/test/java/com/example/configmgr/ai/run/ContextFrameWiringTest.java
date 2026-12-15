@@ -151,7 +151,37 @@ class ContextFrameWiringTest {
 	}
 
 	private SseChatEmitter emitter() {
-		return TestRunRegistryFactory.create(this.store, null).of(RUN_ID);
+		RunSnapshot run = new RunSnapshot();
+		run.setRunId(RUN_ID);
+		run.setTurnId("turn-ctx");
+		run.setSessionId(SESSION_ID);
+		run.setTenantId(1L);
+		run.setUserId(101L);
+		RunStore protocolStore = mock(RunStore.class);
+		when(protocolStore.get(RUN_ID)).thenReturn(run);
+		when(protocolStore.claimFor(RUN_ID)).thenReturn(
+				new ClaimToken("ctx-owner", 3L, java.time.Instant.now()));
+		when(protocolStore.heldRunEpoch(RUN_ID)).thenReturn(11L);
+		String conversationId = RunIds.conversationIdOf(RUN_ID);
+		ConversationEventStore events = mock(ConversationEventStore.class);
+		ConversationSnapshotProjector projector = mock(ConversationSnapshotProjector.class);
+		ConversationViewSnapshot base = new ConversationViewSnapshot(conversationId, 12L, 0L, RUN_ID,
+				RunSnapshot.RUNNING, List.of(), List.of());
+		when(projector.project(conversationId)).thenReturn(base);
+		when(projector.applyCandidate(any(ConversationViewSnapshot.class), any(ConversationDelta.class)))
+				.thenAnswer(invocation -> invocation.getArgument(0));
+		when(events.activeRunEvents(anyString(), anyString(),
+				org.mockito.ArgumentMatchers.anyInt())).thenReturn(List.of());
+		when(events.head(conversationId)).thenReturn(new ConversationEventStore.ConversationHead(
+				12L, 0L, RUN_ID, RunSnapshot.RUNNING, 1L, 0L));
+		long[] seq = {0L};
+		when(events.append(any(ConversationEventCandidate.class))).thenAnswer(invocation -> {
+			ConversationEventCandidate candidate = invocation.getArgument(0);
+			seq[0]++;
+			return new AppendResult(candidate.conversationId(), candidate.runId(), candidate.eventId(),
+					seq[0], candidate.version(), seq[0], 0L, false, "{}");
+		});
+		return new SseChatEmitter(RUN_ID, protocolStore, events, projector, null);
 	}
 
 	private List<Map<String, Object>> framesOf(com.example.configmgr.ai.conformance.FrameWire wire) {

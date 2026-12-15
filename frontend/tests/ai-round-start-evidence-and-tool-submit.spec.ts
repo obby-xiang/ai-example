@@ -17,7 +17,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import type { ChatMessage, ToolPart } from '@/types/ai'
 import type { SseFrame } from '@/types/sse'
 import { ApiError } from '@/api/http'
-import { useAiStore } from '@/stores/ai'
+import { useAiStore } from './d21-wire-store-fixture'
 import { installIdentityFixture } from './ai-identity-fixture'
 import { FakeLockManager } from './tab-ownership-fixtures'
 
@@ -58,6 +58,9 @@ function toolPart(message: ChatMessage, toolCallId: string): ToolPart {
 function requestFrame(toolCallId: string, runId: string): ToolRequestFrame {
   return {
     type: 'frontend_tool_request',
+    tabId: null,
+    conversationId: 'conv-round',
+    version: 1,
     toolCallId,
     name: 'probe.tool',
     args: '{}',

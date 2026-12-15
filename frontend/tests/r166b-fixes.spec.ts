@@ -17,7 +17,7 @@ import type { ChatMessage, ToolPart } from '@/types/ai'
 import {
   PAGE_ID_KEY,
   useAiStore
-} from '@/stores/ai'
+} from './d21-wire-store-fixture'
 import { mirrorStorageKey, sessionIdStorageKey, sessionLockName } from '@/utils/ai-identity'
 import { installIdentityFixture } from './ai-identity-fixture'
 import {

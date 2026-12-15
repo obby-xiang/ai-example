@@ -136,7 +136,8 @@ describe('C6-04 快照 2000 字符闸：字符裁行时尾行恒在（模型据�
 describe('C6-05 单帧 64KB：贴边帧整帧到达，多字节字符不被切碎', () => {
   it('65536 字节内的中文 tool_result ⇒ 单帧、字符数逐字保真、无替换符、前端不自行截断', () => {
     const overhead = JSON.stringify({
-      type: 'tool_result', toolCallId: 'c-64k', name: 'list_config_defs', kind: 'BACKEND',
+      type: 'tool_result', tabId: null, conversationId: 'conv-limit', version: 1,
+      toolCallId: 'c-64k', name: 'list_config_defs', kind: 'BACKEND',
       executed: true, result: '', status: 'SUCCEEDED'
     })
     // 每个汉字 3 字节：取整到"不超过 64KB 的最大整数个字符"

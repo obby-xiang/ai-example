@@ -34,6 +34,7 @@ function sseResponse(lines: string[], init: ResponseInit = {}): Response {
 
 function delta(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
+    tabId: null,
     conversationId: 'c-1',
     version: 1,
     eventSeq: 6,
@@ -53,6 +54,7 @@ describe('B6 Batch2B 会话 wire 校验', () => {
   it('Snapshot 必填字段缺失一律拒绝，合法快照保留字段', () => {
     expect(toConversationSnapshot({conversationId: 'c-1', version: 1})).toBeNull()
     const snapshot = toConversationSnapshot({
+      tabId: null,
       conversationId: 'c-1',
       version: 2,
       coveredSeq: 7,
@@ -71,10 +73,47 @@ describe('B6 Batch2B 会话 wire 校验', () => {
     })
     expect(snapshot).not.toBeNull()
     expect(snapshot?.conversationId).toBe('c-1')
+    expect(snapshot?.tabId).toBeNull()
+  })
+
+  it('实际 conversationSnapshot API 入口接受 tabId:null 并拒绝缺失/非 null tabId', async () => {
+    const base = {
+      tabId: null as null | string | number | Record<string, unknown>,
+      conversationId: 'c-api',
+      version: 1,
+      coveredSeq: 3,
+      activeRunId: null,
+      runStatus: 'IDLE',
+      messages: [],
+      pendingCards: []
+    }
+    const getSpy = vi.spyOn(http, 'get')
+    getSpy.mockResolvedValueOnce({data: base} as never)
+    await expect(conversationSnapshot('c-api')).resolves.toMatchObject({
+      tabId: null,
+      conversationId: 'c-api',
+      version: 1
+    })
+
+    const badValues: Array<{label: string; mutate: (value: Record<string, unknown>) => void}> = [
+      {label: '缺失', mutate: (value) => { delete value.tabId }},
+      {label: '字符串', mutate: (value) => { value.tabId = 'tab-1' }},
+      {label: '数字', mutate: (value) => { value.tabId = 1 }},
+      {label: '对象', mutate: (value) => { value.tabId = {} }}
+    ]
+    for (const item of badValues) {
+      const raw = {...base}
+      item.mutate(raw)
+      getSpy.mockResolvedValueOnce({data: raw} as never)
+      await expect(conversationSnapshot('c-api'), item.label).rejects.toMatchObject({
+        code: 'INVALID_CONVERSATION_SNAPSHOT'
+      })
+    }
   })
 
   it('工具 part 空串 payload 被接受，缺失或 null payload 仍被拒绝', () => {
     const toolSnapshot = (part: Record<string, unknown>) => ({
+      tabId: null,
       conversationId: 'c-1',
       version: 2,
       coveredSeq: 7,
@@ -113,6 +152,7 @@ describe('B6 Batch2B 会话 wire 校验', () => {
     expect(toConversationDelta(delta())).not.toBeNull()
     // 无消息/part 语义的帧不携带这些字段也合法
     expect(toConversationDelta({
+      tabId: null,
       conversationId: 'c-1',
       version: 1,
       eventSeq: 8,
@@ -134,6 +174,7 @@ describe('B6 Batch2B 只读 API 客户端', () => {
 
   it('snapshot/events/feedback 走会话级只读路径与编码参数', async () => {
     const snapshotBody = {
+      tabId: null,
       conversationId: 'c 1',
       version: 1,
       coveredSeq: 5,
@@ -148,6 +189,8 @@ describe('B6 Batch2B 只读 API 客户端', () => {
     const snapshot = await conversationSnapshot('c 1')
     expect(getSpy.mock.calls.at(-1)?.[0]).toBe('/ai/conversations/c%201/snapshot')
     expect(snapshot.conversationId).toBe('c 1')
+    expect(snapshot.tabId).toBeNull()
+    expect(snapshot.version).toBe(1)
 
     const page = {
       status: 'OK',
@@ -193,6 +236,7 @@ describe('B6 Batch2B 会话事件流', () => {
 
   it('按 UTF-8 流式解码合法 Delta 并随终态收流', async () => {
     const terminal = {
+      tabId: null,
       conversationId: 'c-1',
       version: 1,
       eventSeq: 7,
@@ -253,6 +297,7 @@ describe('B6 Batch2B 会话事件流', () => {
 
   it('跨代次回放：version1/runR1 cursor=N-1 → 旧terminal N → 新run N+1 不提前收口，非终态 EOF 触发 resnapshot 且带预期参数', async () => {
     const oldTerminal = {
+      tabId: null,
       conversationId: 'c-1',
       version: 1,
       eventSeq: 6,
@@ -367,6 +412,7 @@ describe('B6 Batch2B 会话事件流', () => {
     expect(info.terminal).toBe(false)
 
     const terminal = extra({
+      tabId: null,
       conversationId: 'c-1',
       version: 1,
       eventSeq: 6,

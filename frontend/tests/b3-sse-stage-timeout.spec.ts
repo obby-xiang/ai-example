@@ -124,19 +124,19 @@ describe('批次3 · POST /chat 分阶段超时', () => {
       }
     })
 
-    body.send({ type: 'start', runId: 'run-b3', sessionId: 's' })
+    body.send({ type: 'start', tabId: null, conversationId: 'conv-b3', version: 1, runId: 'run-b3', sessionId: 's' })
     await vi.advanceTimersByTimeAsync(20_000)
-    body.send({ type: 'heartbeat', phase: 'compacting', elapsedMs: 20_000 })
+    body.send({ type: 'heartbeat', tabId: null, conversationId: 'conv-b3', version: 1, phase: 'compacting', elapsedMs: 20_000 })
     await vi.advanceTimersByTimeAsync(20_000)
-    body.send({ type: 'heartbeat', phase: 'compacting', elapsedMs: 40_000 })
+    body.send({ type: 'heartbeat', tabId: null, conversationId: 'conv-b3', version: 1, phase: 'compacting', elapsedMs: 40_000 })
     await vi.advanceTimersByTimeAsync(20_000)
-    body.send({ type: 'heartbeat', phase: 'compacting', elapsedMs: 60_000 })
+    body.send({ type: 'heartbeat', tabId: null, conversationId: 'conv-b3', version: 1, phase: 'compacting', elapsedMs: 60_000 })
 
     // 60s > 45s：心跳续命成功，没有被帧间看门狗误杀
     await vi.advanceTimersByTimeAsync(1_000)
     expect(closed).toBeNull()
 
-    body.send({ type: 'done', runId: 'run-b3' })
+    body.send({ type: 'done', tabId: null, conversationId: 'conv-b3', version: 1, runId: 'run-b3' })
     const info = await pending
     expect(info.terminal).toBe(true)
   })

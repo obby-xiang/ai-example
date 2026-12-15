@@ -224,8 +224,8 @@ describe('B1：sse.ts 不再为挂起收流自动重连', () => {
     const requestedUrls: string[] = []
     const originalFetch = globalThis.fetch
     const sseText = [
-      'data: {"type":"start","runId":"run-1","sessionId":"s-1","seq":1,"atMs":1}\n\n',
-      'data: {"type":"confirm_request","runId":"run-1","toolCallId":"c1","name":"start_export",'
+      'data: {"type":"start","tabId":null,"conversationId":"conv-b1","version":1,"runId":"run-1","sessionId":"s-1","seq":1,"atMs":1}\n\n',
+      'data: {"type":"confirm_request","tabId":null,"conversationId":"conv-b1","version":1,"runId":"run-1","toolCallId":"c1","name":"start_export",'
         + '"args":"{}","seq":2,"atMs":2}\n\n'
     ].join('')
     globalThis.fetch = (async (url: string) => {
@@ -280,7 +280,7 @@ describe('B1：sse.ts 不再为挂起收流自动重连', () => {
       const encoder = new TextEncoder()
       const body = new ReadableStream<Uint8Array>({
         start(controller) {
-          controller.enqueue(encoder.encode('data: {"type":"start","runId":"run-1","sessionId":"s-1","seq":"1"}\n\n'))
+          controller.enqueue(encoder.encode('data: {"type":"start","tabId":null,"conversationId":"conv-b1","version":1,"runId":"run-1","sessionId":"s-1","seq":"1"}\n\n'))
           controller.close()
         }
       })

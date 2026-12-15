@@ -108,7 +108,7 @@ function toolPartOf(store: { messages: ChatMessage[] }, toolCallId: string): Too
 }
 
 function armGenerativeForm(store: AiStore, toolCallId: string): void {
-  store.handleFrame({ type: 'start', runId: 'run-9', sessionId: store.sessionId, seq: '1' })
+  store.handleFrame({ type: 'start', tabId: null, conversationId: 'conv-approved', version: 1, runId: 'run-9', sessionId: store.sessionId, seq: '1' })
   store.messages = [{
     id: 'a-gf',
     role: 'assistant',
@@ -157,9 +157,9 @@ describe('R01 · 确认门收到 410 过期丢包', () => {
     const { useAiStore } = await import('@/stores/ai')
     const store = useAiStore()
     store.sessionId = 'sess'
-    store.handleFrame({ type: 'start', runId: 'run-9', sessionId: store.sessionId, seq: '1' })
+    store.handleFrame({ type: 'start', tabId: null, conversationId: 'conv-approved', version: 1, runId: 'run-9', sessionId: store.sessionId, seq: '1' })
     store.appendAssistantMessage()
-    store.handleFrame({ type: 'confirm_request', toolCallId: 'c-exp', cardId: 'card:c-exp', cardVersion: 1, name: 'danger_tool', args: '{"x":1}', seq: '2' })
+    store.handleFrame({ type: 'confirm_request', tabId: null, conversationId: 'conv-approved', version: 1, toolCallId: 'c-exp', cardId: 'card:c-exp', cardVersion: 1, name: 'danger_tool', args: '{"x":1}', seq: '2' })
     api.confirm.mockRejectedValue(
       new ApiError('expired', 410, ErrorCode.SESSION_EXPIRED, { code: ErrorCode.SESSION_EXPIRED }))
 
@@ -182,7 +182,7 @@ describe('R01 · 前端工具回灌收到 410 过期丢包', () => {
     const { useAiStore } = await import('@/stores/ai')
     const store = useAiStore()
     store.sessionId = 'sess'
-    store.handleFrame({ type: 'start', runId: 'run-9', sessionId: store.sessionId, seq: '1' })
+    store.handleFrame({ type: 'start', tabId: null, conversationId: 'conv-approved', version: 1, runId: 'run-9', sessionId: store.sessionId, seq: '1' })
     api.frontendToolResult.mockRejectedValue(
       new ApiError('purged', 410, ErrorCode.SESSION_PURGED, { code: ErrorCode.SESSION_PURGED }))
 
@@ -322,9 +322,9 @@ describe('R01 round2 · 草稿持久化 / 旧失败清理 / 边界', () => {
     const { useAiStore } = await import('@/stores/ai')
     const store = useAiStore()
     store.sessionId = 'sess'
-    store.handleFrame({ type: 'start', runId: 'run-9', sessionId: store.sessionId, seq: '1' })
+    store.handleFrame({ type: 'start', tabId: null, conversationId: 'conv-approved', version: 1, runId: 'run-9', sessionId: store.sessionId, seq: '1' })
     store.appendAssistantMessage()
-    store.handleFrame({ type: 'confirm_request', toolCallId: 'c-old', cardId: 'card:c-old', cardVersion: 1, name: 'danger_tool', args: '{"x":1}', seq: '2' })
+    store.handleFrame({ type: 'confirm_request', tabId: null, conversationId: 'conv-approved', version: 1, toolCallId: 'c-old', cardId: 'card:c-old', cardVersion: 1, name: 'danger_tool', args: '{"x":1}', seq: '2' })
     const confirmPart = toolPartOf(store, 'c-old')!
     confirmPart.reason = '决策提交失败'
     confirmPart.userTextCode = 'SUBMIT_FAILED'

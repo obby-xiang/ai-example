@@ -16,9 +16,9 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import type { ChatMessage, ToolPart } from '@/types/ai'
-import { applyFrameToParts, deriveProjections, frontendResultStatus, historyToolCallStatus, outcomeStatus } from '@/utils/parts'
+import { applyFrameToParts, deriveProjections, frontendResultStatus, historyToolCallStatus, outcomeStatus } from './d21-wire-parts-fixture'
 import { cardStatusOf } from '@/utils/blocks'
-import { frameStatusToPendingStatus, useAiStore } from '@/stores/ai'
+import { frameStatusToPendingStatus, useAiStore } from './d21-wire-store-fixture'
 import { installIdentityFixture } from './ai-identity-fixture'
 
 const api = vi.hoisted(() => ({

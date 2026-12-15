@@ -10,8 +10,8 @@ import { createPinia, setActivePinia } from 'pinia'
 import { mount } from '@vue/test-utils'
 import type { ChatMessage } from '@/types/ai'
 import type { SseFrame } from '@/types/sse'
-import { useAiStore } from '@/stores/ai'
-import { applyFrameToParts } from '@/utils/parts'
+import { useAiStore } from './d21-wire-store-fixture'
+import { applyFrameToParts } from './d21-wire-parts-fixture'
 import { unregisterAiRegion } from '@/utils/ai-regions'
 import UploadHandoffCard from '@/components/AiPanel/UploadHandoffCard.vue'
 import { enterImportPage, makeRoot, resetAiTestState } from './ai-fixtures'
@@ -87,6 +87,9 @@ function armFrame(
   const message = store.appendAssistantMessage()
   const frame: Extract<SseFrame, { type: 'frontend_tool_request' }> = {
     type: 'frontend_tool_request',
+    tabId: null,
+    conversationId: 'conv-upload',
+    version: 1,
     toolCallId: 'ui-up-1',
     name: 'ui_request_upload',
     args: JSON.stringify(args),

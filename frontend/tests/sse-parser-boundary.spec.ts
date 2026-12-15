@@ -100,18 +100,20 @@ describe('C1 解析器分支覆盖（SseChunkParser / parseSseFrame）', () => {
     const payloads = collect([
       'da',
       'ta: {"type":"del',
-      'ta","seq":1,"text":"hi"}\n',
+      'ta","tabId":null,"conversationId":"conv-v3","version":1,"seq":1,"text":"hi"}\n',
       '\n'
     ])
-    expect(payloads).toEqual(['{"type":"delta","seq":1,"text":"hi"}'])
+    expect(payloads).toEqual([
+      '{"type":"delta","tabId":null,"conversationId":"conv-v3","version":1,"seq":1,"text":"hi"}'
+    ])
     expect(parseSseFrame(payloads[0] ?? '')).toMatchObject({ type: 'delta', text: 'hi' })
   })
 
   it('C1-02 一块多帧：单次 push 产出三个载荷且保持到达顺序', () => {
     const payloads = collect([
-      sseLine({ type: 'delta', seq: '1', text: 'A' })
-        + sseLine({ type: 'delta', seq: '2', text: 'B' })
-        + sseLine({ type: 'done', seq: '3', cancelled: false })
+      sseLine({ type: 'delta', tabId: null, conversationId: 'conv-v3', version: 1, seq: '1', text: 'A' })
+        + sseLine({ type: 'delta', tabId: null, conversationId: 'conv-v3', version: 1, seq: '2', text: 'B' })
+        + sseLine({ type: 'done', tabId: null, conversationId: 'conv-v3', version: 1, seq: '3', cancelled: false })
     ])
     expect(payloads).toHaveLength(3)
     expect(payloads.map((item) => (JSON.parse(item) as { text?: string }).text ?? 'done')).toEqual([
@@ -120,18 +122,22 @@ describe('C1 解析器分支覆盖（SseChunkParser / parseSseFrame）', () => {
   })
 
   it('C1-03 CRLF 归一：\\r\\n\\r\\n 分隔被识别为一个事件', () => {
-    const payloads = collect(['data: {"type":"delta","text":"crlf"}\r\n\r\n'])
-    expect(payloads).toEqual(['{"type":"delta","text":"crlf"}'])
+    const payloads = collect(['data: {"type":"delta","tabId":null,"conversationId":"conv-v3","version":1,"text":"crlf"}\r\n\r\n'])
+    expect(payloads).toEqual([
+      '{"type":"delta","tabId":null,"conversationId":"conv-v3","version":1,"text":"crlf"}'
+    ])
   })
 
   it('C1-04 仅 CR 归一：\\r\\r 分隔同样被识别', () => {
-    const payloads = collect(['data: {"type":"delta","text":"cr"}\r\r'])
-    expect(payloads).toEqual(['{"type":"delta","text":"cr"}'])
+    const payloads = collect(['data: {"type":"delta","tabId":null,"conversationId":"conv-v3","version":1,"text":"cr"}\r\r'])
+    expect(payloads).toEqual([
+      '{"type":"delta","tabId":null,"conversationId":"conv-v3","version":1,"text":"cr"}'
+    ])
   })
 
   it('C1-05 CRLF 跨块：\\r 与 \\n 分属两块时不得产生伪帧边界（多行 data 仍拼接）', () => {
     const payloads = collect([
-      'data: {"type":"delta",\r',
+      'data: {"type":"delta","tabId":null,"conversationId":"conv-v3","version":1,\r',
       '\ndata: "text":"跨块"}\r\n\r\n'
     ])
     expect(payloads).toHaveLength(1)
@@ -140,9 +146,11 @@ describe('C1 解析器分支覆盖（SseChunkParser / parseSseFrame）', () => {
 
   it('C1-06 多行 data：以 \\n 拼接后再解析', () => {
     const payloads = collect([
-      'data: {"type":"delta",\ndata: "seq":2,\ndata: "text":"多行"}\n\n'
+      'data: {"type":"delta","tabId":null,\ndata: "conversationId":"conv-v3",\ndata: "version":1,"seq":2,\ndata: "text":"多行"}\n\n'
     ])
-    expect(payloads).toEqual(['{"type":"delta",\n"seq":2,\n"text":"多行"}'])
+    expect(payloads).toEqual([
+      '{"type":"delta","tabId":null,\n"conversationId":"conv-v3",\n"version":1,"seq":2,\n"text":"多行"}'
+    ])
     expect(parseSseFrame(payloads[0] ?? '')).toMatchObject({ type: 'delta', text: '多行' })
   })
 
@@ -155,20 +163,28 @@ describe('C1 解析器分支覆盖（SseChunkParser / parseSseFrame）', () => {
 
   it('C1-08 注释行（: 开头）忽略：注释块不产载荷，同块内 data 不受影响', () => {
     expect(collect([': keep-alive\n\n'])).toEqual([])
-    const payloads = collect(['data: {"type":"delta","text":"a"}\n: 注释\n\n'])
-    expect(payloads).toEqual(['{"type":"delta","text":"a"}'])
+    const payloads = collect([
+      'data: {"type":"delta","tabId":null,"conversationId":"conv-v3","version":1,"text":"a"}\n: 注释\n\n'
+    ])
+    expect(payloads).toEqual([
+      '{"type":"delta","tabId":null,"conversationId":"conv-v3","version":1,"text":"a"}'
+    ])
     expect(parseSseFrame(payloads[0] ?? '')).toMatchObject({ type: 'delta', text: 'a' })
   })
 
   it('C1-09 帧分隔 \\n\\n 跨块：前块末 \\n + 后块首 \\n 才成帧', () => {
     const parser = new SseChunkParser()
-    expect(parser.push('data: {"type":"delta","text":"x"}\n')).toEqual([])
-    expect(parser.push('\n')).toEqual(['{"type":"delta","text":"x"}'])
+    expect(parser.push('data: {"type":"delta","tabId":null,"conversationId":"conv-v3","version":1,"text":"x"}\n')).toEqual([])
+    expect(parser.push('\n')).toEqual([
+      '{"type":"delta","tabId":null,"conversationId":"conv-v3","version":1,"text":"x"}'
+    ])
   })
 
   it('C1-10 流尾 flush：无结尾 \\n\\n 的残余块产出；空白残余与二次 flush 均为空', () => {
     const parser = new SseChunkParser()
-    expect(parser.push('data: {"type":"done","seq":"9","cancelled":false}')).toEqual([])
+    expect(parser.push(
+      'data: {"type":"done","tabId":null,"conversationId":"conv-v3","version":1,"seq":"9","cancelled":false}'
+    )).toEqual([])
     const flushed = parser.flush()
     expect(flushed).toHaveLength(1)
     expect(parseSseFrame(flushed[0] ?? '')).toMatchObject({ type: 'done', seq: '9' })
@@ -180,11 +196,15 @@ describe('C1 解析器分支覆盖（SseChunkParser / parseSseFrame）', () => {
   })
 
   it('C1-11 BOM：首块的 U+FEFF 不得吃掉首帧（data 行前的 BOM 与 data 值前的 BOM 都要容忍）', () => {
-    const payloads = collect(['\ufeffdata: {"type":"start","runId":"run-bom","seq":1}\n\n'])
+    const payloads = collect([
+      '\ufeffdata: {"type":"start","tabId":null,"conversationId":"conv-v3","version":1,"runId":"run-bom","seq":1}\n\n'
+    ])
     expect(payloads).toHaveLength(1)
     expect(parseSseFrame(payloads[0] ?? '')).toMatchObject({ type: 'start', runId: 'run-bom' })
 
-    expect(parseSseFrame('\ufeff{"type":"delta","text":"bom"}')).toMatchObject({
+    expect(parseSseFrame(
+      '\ufeff{"type":"delta","tabId":null,"conversationId":"conv-v3","version":1,"text":"bom"}'
+    )).toMatchObject({
       type: 'delta',
       text: 'bom'
     })
@@ -207,9 +227,11 @@ describe('C1 解析器分支覆盖（SseChunkParser / parseSseFrame）', () => {
 
   it('C1-14 event / id / retry 字段被忽略，只有 data 成为载荷', () => {
     const payloads = collect([
-      'event: delta\nid: 7\nretry: 3000\ndata: {"type":"delta","text":"fields"}\n\n'
+      'event: delta\nid: 7\nretry: 3000\ndata: {"type":"delta","tabId":null,"conversationId":"conv-v3","version":1,"text":"fields"}\n\n'
     ])
-    expect(payloads).toEqual(['{"type":"delta","text":"fields"}'])
+    expect(payloads).toEqual([
+      '{"type":"delta","tabId":null,"conversationId":"conv-v3","version":1,"text":"fields"}'
+    ])
     expect(collect(['event: ping\nretry: 3000\n\n'])).toEqual([])
   })
 
@@ -226,10 +248,10 @@ describe('C1 解析器分支覆盖（SseChunkParser / parseSseFrame）', () => {
 describe('C2 帧序异常（跳号 / 回退 / 重复 / 双 runId 交错）', () => {
   it('C2-01 seq 跳号与缺省：解析层不做连续性判定，业务帧全部投递', async () => {
     const { seen, info } = await runSse([
-      sseLine({ type: 'start', runId: 'run-j', seq: '1' })
-      + sseLine({ type: 'delta', runId: 'run-j', seq: '7', text: '跳' })
-      + 'data: {"type":"delta","runId":"run-j","text":"缺seq"}\n\n'
-      + sseLine({ type: 'done', runId: 'run-j', seq: '12', cancelled: false })
+      sseLine({ type: 'start', tabId: null, conversationId: 'conv-v3', version: 1, runId: 'run-j', seq: '1' })
+      + sseLine({ type: 'delta', tabId: null, conversationId: 'conv-v3', version: 1, runId: 'run-j', seq: '7', text: '跳' })
+      + 'data: {"type":"delta","tabId":null,"conversationId":"conv-v3","version":1,"runId":"run-j","text":"缺seq"}\n\n'
+      + sseLine({ type: 'done', tabId: null, conversationId: 'conv-v3', version: 1, runId: 'run-j', seq: '12', cancelled: false })
     ])
     expect(seen.map((item) => item.type)).toEqual(['start', 'delta', 'delta', 'done'])
     expect(seen[1]?.text).toBe('跳')
@@ -245,13 +267,13 @@ describe('C2 帧序异常（跳号 / 回退 / 重复 / 双 runId 交错）', () 
     FakeEventSource.urls = []
     ;(globalThis as unknown as { EventSource: unknown }).EventSource = FakeEventSource
     const { seen, info } = await runSse([
-      sseLine({ type: 'start', runId: 'run-A', seq: '1' })
-      + sseLine({ type: 'delta', runId: 'run-A', seq: '2', text: 'A1' })
-      + sseLine({ type: 'start', runId: 'run-B', seq: '1' })
-      + sseLine({ type: 'delta', runId: 'run-B', seq: '2', text: 'B' })
-      + sseLine({ type: 'done', runId: 'run-B', seq: '3', cancelled: false })
-      + sseLine({ type: 'delta', runId: 'run-A', seq: '3', text: 'A2' })
-      + sseLine({ type: 'done', runId: 'run-A', seq: '4', cancelled: false })
+      sseLine({ type: 'start', tabId: null, conversationId: 'conv-v3', version: 1, runId: 'run-A', seq: '1' })
+      + sseLine({ type: 'delta', tabId: null, conversationId: 'conv-v3', version: 1, runId: 'run-A', seq: '2', text: 'A1' })
+      + sseLine({ type: 'start', tabId: null, conversationId: 'conv-v3', version: 1, runId: 'run-B', seq: '1' })
+      + sseLine({ type: 'delta', tabId: null, conversationId: 'conv-v3', version: 1, runId: 'run-B', seq: '2', text: 'B' })
+      + sseLine({ type: 'done', tabId: null, conversationId: 'conv-v3', version: 1, runId: 'run-B', seq: '3', cancelled: false })
+      + sseLine({ type: 'delta', tabId: null, conversationId: 'conv-v3', version: 1, runId: 'run-A', seq: '3', text: 'A2' })
+      + sseLine({ type: 'done', tabId: null, conversationId: 'conv-v3', version: 1, runId: 'run-A', seq: '4', cancelled: false })
     ])
     expect(seen.map((item) => item.type)).toEqual(['start', 'delta', 'delta', 'done'])
     expect(seen.map((item) => item.text).filter(Boolean)).toEqual(['A1', 'A2'])
@@ -267,11 +289,11 @@ describe('C2 帧序异常（跳号 / 回退 / 重复 / 双 runId 交错）', () 
 describe('C3 未知帧前向兼容（对称于后端 FrameCompatReadTest）', () => {
   it('C3-01 未知帧类型不崩、不阻断后续帧（streamChat 全链）', async () => {
     const { seen, info } = await runSse([
-      sseLine({ type: 'start', runId: 'run-f', seq: '1' })
+      sseLine({ type: 'start', tabId: null, conversationId: 'conv-v3', version: 1, runId: 'run-f', seq: '1' })
       + sseLine({ type: 'future_frame', runId: 'run-f', seq: '2', payload: { x: 1 } })
       + 'data: 这不是 JSON\n\n'
-      + sseLine({ type: 'delta', runId: 'run-f', seq: '3', text: '后续' })
-      + sseLine({ type: 'done', runId: 'run-f', seq: '4', cancelled: false })
+      + sseLine({ type: 'delta', tabId: null, conversationId: 'conv-v3', version: 1, runId: 'run-f', seq: '3', text: '后续' })
+      + sseLine({ type: 'done', tabId: null, conversationId: 'conv-v3', version: 1, runId: 'run-f', seq: '4', cancelled: false })
     ])
     expect(seen.map((item) => item.type)).toEqual(['start', 'delta', 'done'])
     expect(seen[1]?.text).toBe('后续')
@@ -280,13 +302,17 @@ describe('C3 未知帧前向兼容（对称于后端 FrameCompatReadTest）', ()
 
   it('C3-02 现行思考增量 delta{kind:reasoning} 被接受；旧 type:reasoning 与真正未知 type 被拒', () => {
     // L-91 起思考段不另设帧型：走 delta 的可选 kind；旧 `type:'reasoning'` 已不是合法帧型。
-    expect(parseSseFrame('{"type":"delta","kind":"reasoning","text":"思考"}')).toMatchObject({
+    expect(parseSseFrame(
+      '{"type":"delta","tabId":null,"conversationId":"conv-v3","version":1,"kind":"reasoning","text":"思考"}'
+    )).toMatchObject({
       type: 'delta',
       kind: 'reasoning',
       text: '思考'
     })
     expect(parseSseFrame('{"type":"reasoning","text":"思考"}')).toBeNull()
-    expect(parseSseFrame('{"type":"context","level":"auto","before":1,"after":1}')).toMatchObject({
+    expect(parseSseFrame(
+      '{"type":"context","tabId":null,"conversationId":"conv-v3","version":1,"level":"auto","before":1,"after":1}'
+    )).toMatchObject({
       type: 'context'
     })
     expect(parseSseFrame('{"type":"reasoning_v2","text":"x"}')).toBeNull()
@@ -298,7 +324,10 @@ describe('C3 未知帧前向兼容（对称于后端 FrameCompatReadTest）', ()
 describe('C12 畸形输入（超长 / 控制字符 / 多字节边界 / 双向文本）', () => {
   it('C12-01 超长单行：20 万字符的 data 行完整解析', () => {
     const longText = 'x'.repeat(200_000)
-    const payload = JSON.stringify({ type: 'delta', runId: 'run-long', seq: '1', text: longText })
+    const payload = JSON.stringify({
+      type: 'delta', tabId: null, conversationId: 'conv-v3', version: 1,
+      runId: 'run-long', seq: '1', text: longText
+    })
     const payloads = collect([`data: ${payload.slice(0, 100_000)}`, `${payload.slice(100_000)}\n\n`])
     expect(payloads).toEqual([payload])
     const parsed = parseSseFrame(payloads[0] ?? '') as { text?: string } | null
@@ -306,14 +335,18 @@ describe('C12 畸形输入（超长 / 控制字符 / 多字节边界 / 双向文
   })
 
   it('C12-02 NUL / 裸控制字符：解析返回 null 不抛，流在坏帧之后继续', async () => {
-    expect(parseSseFrame('{"type":"delta","text":"a\u0000b"}')).toBeNull()
-    expect(parseSseFrame('{"type":"delta","text":"a\u0001b"}')).toBeNull()
+    expect(parseSseFrame(
+      '{"type":"delta","tabId":null,"conversationId":"conv-v3","version":1,"text":"a\u0000b"}'
+    )).toBeNull()
+    expect(parseSseFrame(
+      '{"type":"delta","tabId":null,"conversationId":"conv-v3","version":1,"text":"a\u0001b"}'
+    )).toBeNull()
 
     const { seen, info } = await runSse([
-      sseLine({ type: 'start', runId: 'run-nul', seq: '1' })
-      + 'data: {"type":"delta","text":"坏\u0000帧"}\n\n'
-      + sseLine({ type: 'delta', runId: 'run-nul', seq: '2', text: '好帧' })
-      + sseLine({ type: 'done', runId: 'run-nul', seq: '3', cancelled: false })
+      sseLine({ type: 'start', tabId: null, conversationId: 'conv-v3', version: 1, runId: 'run-nul', seq: '1' })
+      + 'data: {"type":"delta","tabId":null,"conversationId":"conv-v3","version":1,"text":"坏\u0000帧"}\n\n'
+      + sseLine({ type: 'delta', tabId: null, conversationId: 'conv-v3', version: 1, runId: 'run-nul', seq: '2', text: '好帧' })
+      + sseLine({ type: 'done', tabId: null, conversationId: 'conv-v3', version: 1, runId: 'run-nul', seq: '3', cancelled: false })
     ])
     expect(seen.map((item) => item.type)).toEqual(['start', 'delta', 'done'])
     expect(seen[1]?.text).toBe('好帧')
@@ -326,7 +359,9 @@ describe('C12 畸形输入（超长 / 控制字符 / 多字节边界 / 双向文
     const flag = '\u{1F1E8}\u{1F1F3}'
     const keycap = '1\uFE0F\u20E3'
     const text = `${family}${skin}${flag}${keycap}`
-    const parsed = parseSseFrame(JSON.stringify({ type: 'delta', text })) as { text?: string } | null
+    const parsed = parseSseFrame(JSON.stringify({
+      type: 'delta', tabId: null, conversationId: 'conv-v3', version: 1, text
+    })) as { text?: string } | null
     expect(parsed?.text).toBe(text)
     expect(parsed?.text).not.toContain('\uFFFD')
     expect(Array.from(parsed?.text ?? '')).toEqual(Array.from(text))
@@ -335,7 +370,9 @@ describe('C12 畸形输入（超长 / 控制字符 / 多字节边界 / 双向文
 
   it('C12-04 RTL：希伯来 / 阿拉伯文本与 RLO 控制符原样保留', () => {
     const text = '\u05E9\u05DC\u05D5\u05DD \u0645\u0631\u062D\u0628\u0627 \u202E123\u202C'
-    const payloads = collect([`data: ${JSON.stringify({ type: 'delta', text })}\n\n`])
+    const payloads = collect([`data: ${JSON.stringify({
+      type: 'delta', tabId: null, conversationId: 'conv-v3', version: 1, text
+    })}\n\n`])
     const parsed = parseSseFrame(payloads[0] ?? '') as { text?: string } | null
     expect(parsed?.text).toBe(text)
     expect(parsed?.text).not.toContain('\uFFFD')
@@ -343,9 +380,9 @@ describe('C12 畸形输入（超长 / 控制字符 / 多字节边界 / 双向文
 
   it('C12-05 半截 UTF-8 跨块：4 字节 emoji 被切成多块时不产生替换符、代理项对不碎', async () => {
     const text = '\u524D\u{1F468}\u200D\u{1F469}\u200D\u{1F467}\u200D\u{1F466}\u540E'
-    const sse = sseLine({ type: 'start', runId: 'run-u', seq: '1' })
-      + sseLine({ type: 'delta', runId: 'run-u', seq: '2', text })
-      + sseLine({ type: 'done', runId: 'run-u', seq: '3', cancelled: false })
+    const sse = sseLine({ type: 'start', tabId: null, conversationId: 'conv-v3', version: 1, runId: 'run-u', seq: '1' })
+      + sseLine({ type: 'delta', tabId: null, conversationId: 'conv-v3', version: 1, runId: 'run-u', seq: '2', text })
+      + sseLine({ type: 'done', tabId: null, conversationId: 'conv-v3', version: 1, runId: 'run-u', seq: '3', cancelled: false })
     const bytes = encode(sse)
     const textStart = encode(sse.slice(0, sse.indexOf(text))).length
     const { seen, info } = await runSse([
@@ -364,10 +401,10 @@ describe('C12 畸形输入（超长 / 控制字符 / 多字节边界 / 双向文
 
 describe('集成位（streamChat + fetch mock ReadableStream）', () => {
   it('I-01 终帧闸门的 flush 残余路径：done 之后、无结尾 \\n\\n 的迟到帧不落地', async () => {
-    const body = sseLine({ type: 'start', runId: 'run-t', seq: '1' })
-      + sseLine({ type: 'delta', runId: 'run-t', seq: '2', text: '正文' })
-      + sseLine({ type: 'done', runId: 'run-t', seq: '3', cancelled: false })
-      + 'data: {"type":"delta","runId":"run-t","seq":4,"text":"迟到"}'
+    const body = sseLine({ type: 'start', tabId: null, conversationId: 'conv-v3', version: 1, runId: 'run-t', seq: '1' })
+      + sseLine({ type: 'delta', tabId: null, conversationId: 'conv-v3', version: 1, runId: 'run-t', seq: '2', text: '正文' })
+      + sseLine({ type: 'done', tabId: null, conversationId: 'conv-v3', version: 1, runId: 'run-t', seq: '3', cancelled: false })
+      + 'data: {"type":"delta","tabId":null,"conversationId":"conv-v3","version":1,"runId":"run-t","seq":4,"text":"迟到"}'
     const { seen, info } = await runSse([body])
     expect(seen.map((item) => item.type)).toEqual(['start', 'delta', 'done'])
     expect(seen.map((item) => item.text).filter(Boolean)).toEqual(['正文'])

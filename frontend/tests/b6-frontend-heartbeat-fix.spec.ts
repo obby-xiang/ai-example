@@ -47,11 +47,12 @@ function controlledStream(signal?: AbortSignal | null): ControlledStream {
 }
 
 function heartbeat(): unknown {
-  return {kind: 'heartbeat'}
+  return {tabId: null, conversationId: '7001', version: 1, kind: 'heartbeat'}
 }
 
 function partDelta(eventSeq: number): unknown {
   return {
+    tabId: null,
     conversationId: '7001',
     version: 1,
     eventSeq,
@@ -68,6 +69,7 @@ function partDelta(eventSeq: number): unknown {
 
 function terminal(eventSeq: number): unknown {
   return {
+    tabId: null,
     conversationId: '7001',
     version: 1,
     eventSeq,

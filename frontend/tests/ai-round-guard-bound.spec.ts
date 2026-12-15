@@ -15,7 +15,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import type { ChatMessage } from '@/types/ai'
 import type { SseFrame } from '@/types/sse'
 import type { ActiveUploadHandoff } from '@/types/ui-handoff'
-import { useAiStore } from '@/stores/ai'
+import { useAiStore } from './d21-wire-store-fixture'
 import { APPLIED_SEQ_WINDOW, alreadyApplied, markApplied } from '@/utils/parts'
 import { resetAiTestState } from './ai-fixtures'
 
@@ -85,6 +85,9 @@ describe('B2-02 confirm：提交失败不得把已提交的卡改回待决', () 
     const assistant = store.appendAssistantMessage()
     store.handleFrame({
       type: 'confirm_request',
+      tabId: null,
+      conversationId: 'conv-guard',
+      version: 1,
       toolCallId: 'c1',
       cardId: 'tool:c1',
       cardVersion: 1,
@@ -222,7 +225,7 @@ describe('F33 换会话回收请求代次（旧在途响应不得落入新会话
     const store = useAiStore()
     store.sessionId = 'b07-h1'
     const gate = defer()
-    const snapshot = { conversationId: 'b07-h1', version: 1, coveredSeq: 0, activeRunId: null, runStatus: 'IDLE', messages: [], pendingCards: [] }
+    const snapshot = { tabId: null, conversationId: 'b07-h1', version: 1, coveredSeq: 0, activeRunId: null, runStatus: 'IDLE', messages: [], pendingCards: [] }
     const apiMock = api as Record<string, unknown>
     apiMock.conversationSnapshot = vi.fn()
       .mockImplementationOnce(async () => {

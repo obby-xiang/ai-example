@@ -12,11 +12,15 @@ import com.example.configmgr.ai.tool.ToolResultEnvelope;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
 import com.example.configmgr.ai.tool.ToolResultUserText;
 import com.example.configmgr.ai.tool.TruncationContract;
+import com.example.configmgr.common.AiStateUnavailableException;
 import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.common.jackson.JsonValues;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.dao.QueryTimeoutException;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.util.ArrayList;
@@ -99,6 +103,14 @@ public class SseChatEmitter {
 
     private final Set<String> toolResults = ConcurrentHashMap.newKeySet();
 
+    private boolean archiveStateRecovered;
+
+    private boolean archiveFailurePending;
+
+    private volatile long confirmedVersion;
+
+    private Map<String, Object> terminalFrameContent;
+
     private volatile Runnable recycleHook;
 
     public SseChatEmitter(String runId, RunStore store, ConversationEventStore events,
@@ -110,6 +122,43 @@ public class SseChatEmitter {
         this.events = events;
         this.projector = projector;
         this.resultLimiter = resultLimiter;
+        restoreArchivedState();
+    }
+
+    private boolean isArchiveConfigured() {
+        return this.events != null && this.projector != null && this.store != null;
+    }
+
+    private void restoreArchivedState() {
+        synchronized (this.emitLock) {
+            if (this.archiveStateRecovered || !isArchiveConfigured()) {
+                return;
+            }
+            TenantUser current = RequestContextUtils.currentOrNull();
+            if (current == null) {
+                return;
+            }
+            try (RunIdentityScope.Scope ignored = RunIdentityScope.open(current.tenantId(), current.userId())) {
+                ConversationViewSnapshot snapshot = this.projector.project(this.conversationId);
+                List<ConversationDelta> archived = this.events.activeRunEvents(this.conversationId, this.runId, 500);
+                restoreSequence(snapshot, archived);
+                this.archiveStateRecovered = true;
+            } catch (AiStateUnavailableException | DataAccessResourceFailureException | QueryTimeoutException ex) {
+                log.warn("SSE archive state recovery unavailable runId={}", this.runId, ex);
+            } catch (RuntimeException ex) {
+                log.warn("SSE archive state recovery failed runId={}", this.runId, ex);
+                throw ex;
+            }
+        }
+    }
+
+    private void restoreSequence(ConversationViewSnapshot snapshot, List<ConversationDelta> archived) {
+        this.localSeq.set(snapshot.coveredSeq());
+        this.lastSeq.set(snapshot.coveredSeq());
+        this.eventSequence.set(CollectionUtils.size(archived));
+        if (snapshot.version() > 0L) {
+            this.confirmedVersion = Math.max(this.confirmedVersion, snapshot.version());
+        }
     }
 
     public String runId() {
@@ -236,6 +285,8 @@ public class SseChatEmitter {
         Map<String, Object> frame = new LinkedHashMap<>();
         frame.put("type", type);
         frame.put("atMs", System.currentTimeMillis());
+        frame.put("conversationId", this.conversationId);
+        frame.put("tabId", null);
         return frame;
     }
 
@@ -375,11 +426,21 @@ public class SseChatEmitter {
     }
 
     public void heartbeat(Map<String, Object> data) {
+        if (!isArchiveConfigured() || !this.archiveStateRecovered) {
+            log.warn("SSE heartbeat archive unavailable runId={}", this.runId);
+            return;
+        }
         Map<String, Object> frame = frame("heartbeat");
         if (data != null) {
             frame.putAll(data);
         }
         frame.put("heartbeatSeq", this.heartbeatSeq.incrementAndGet());
+        long version = resolveVersionForProtocol();
+        if (version <= 0L) {
+            log.warn("SSE heartbeat version unavailable runId={}", this.runId);
+            return;
+        }
+        applyProtocolFields(frame, version);
         deliverOnly(frame);
     }
 
@@ -603,8 +664,7 @@ public class SseChatEmitter {
 
     public TerminalEmitOutcome doneWithOutcome(Map<String, Object> usage, String model,
                                                Map<String, Object> extra, Map<String, Object> context) {
-        return emitTerminal(doneFrame(usage, model, extra, context))
-                ? TerminalEmitOutcome.APPENDED : TerminalEmitOutcome.NOT_ARCHIVED;
+        return emitTerminal(doneFrame(usage, model, extra, context));
     }
 
     private Map<String, Object> doneFrame(Map<String, Object> usage, String model,
@@ -661,51 +721,171 @@ public class SseChatEmitter {
         if (MapUtils.isNotEmpty(extra)) {
             frame.putAll(extra);
         }
-        deliverOnly(frame);
+        long version = resolveVersionForProtocol();
+        boolean sequenceUnknown = isTerminalSequenceUnknown(version);
+        Map<String, Object> effective = canonicalTerminalFrame(frame, sequenceUnknown);
+        if (version <= 0L) {
+            effective.put("unconfirmed", true);
+        }
+        applyProtocolFields(effective, Math.max(version, 0L));
+        deliverOnly(effective);
         return this.subscribers.size();
     }
 
     /**
-     * 发一帧业务事件：映射为会话 Delta 归档（失败不阻塞 /chat 实时交付），再扇出实时帧。
+     * 发一帧业务事件：先映射为会话 Delta 归档，再按归档序号扇出实时帧。
      */
     private boolean emit(Map<String, Object> frame) {
+        restoreArchivedState();
         synchronized (this.emitLock) {
             String type = String.valueOf(frame.get("type"));
             String eventKind = eventKindOf(type);
             EventFields fields = eventFieldsOf(type, frame);
-            long seq = -1L;
-            long eventSeq = -1L;
+            long seq;
+            long version;
             if (fields != null) {
-                eventSeq = appendEvent(type, eventKind, fields);
-            }
-            if (eventSeq > 0L) {
-                seq = eventSeq;
-                this.lastSeq.accumulateAndGet(seq, Math::max);
+                if (!isArchiveConfigured()) {
+                    return recordArchiveFailure(type);
+                }
+                if (this.archiveFailurePending) {
+                    return false;
+                }
+                if (!this.archiveStateRecovered) {
+                    return recordArchiveFailure(type);
+                }
+                AppendResult result = appendEvent(type, eventKind, fields);
+                if (result == null || result.eventSeq() <= 0L || result.version() <= 0L) {
+                    return recordArchiveFailure(type);
+                }
+                this.confirmedVersion = Math.max(this.confirmedVersion, result.version());
+                version = result.version();
+                seq = result.eventSeq();
             } else {
+                version = resolveVersionForProtocol();
+                if (version <= 0L) {
+                    log.warn("SSE frame version unavailable runId={} type={}", this.runId, type);
+                    return false;
+                }
                 seq = this.localSeq.incrementAndGet();
-                this.lastSeq.accumulateAndGet(seq, Math::max);
             }
+            this.localSeq.accumulateAndGet(seq, Math::max);
+            this.lastSeq.accumulateAndGet(seq, Math::max);
             frame.putIfAbsent("runId", this.runId);
+            applyProtocolFields(frame, version);
             frame.put("seq", seq);
             return deliver(frame);
         }
     }
 
-    private boolean emitTerminal(Map<String, Object> frame) {
+    private boolean recordArchiveFailure(String type) {
+        this.archiveFailurePending = true;
+        log.warn("SSE business frame archive unavailable runId={} type={}", this.runId, type);
+        return false;
+    }
+
+    private TerminalEmitOutcome emitTerminal(Map<String, Object> frame) {
+        restoreArchivedState();
         synchronized (this.emitLock) {
-            long seq = this.localSeq.incrementAndGet();
-            this.lastSeq.accumulateAndGet(seq, Math::max);
-            frame.putIfAbsent("runId", this.runId);
-            frame.put("seq", seq);
-            boolean delivered = deliver(frame);
-            this.terminalFrameSeen.set(true);
-            this.lastTerminalSeq.set(seq);
-            if (seq > this.driveStartSeq.get()) {
-                this.driveTerminalSeen.set(true);
+            if (this.terminalFrameSeen.get()) {
+                return terminalRetryOutcome(frame);
             }
+            long version = resolveVersionForProtocol();
+            boolean sequenceUnknown = isTerminalSequenceUnknown(version);
+            boolean unknownDone = sequenceUnknown && Objects.equals("done", frame.get("type"));
+            Map<String, Object> effective = canonicalTerminalFrame(frame, sequenceUnknown);
+            TerminalEmitOutcome outcome = unknownDone ? TerminalEmitOutcome.CONFLICT
+                    : TerminalEmitOutcome.APPENDED;
+            if (!sequenceUnknown) {
+                assignTerminalSeq(effective);
+            }
+            if (version <= 0L) {
+                effective.put("unconfirmed", true);
+            }
+            applyProtocolFields(effective, Math.max(version, 0L));
+            effective.putIfAbsent("runId", this.runId);
+            if (!deliver(effective)) {
+                return TerminalEmitOutcome.NOT_ARCHIVED;
+            }
+            this.terminalFrameContent = terminalContent(effective);
+            this.terminalFrameSeen.set(true);
+            this.driveTerminalSeen.set(true);
             this.terminating.set(true);
-            return delivered;
+            return outcome;
         }
+    }
+
+    private TerminalEmitOutcome terminalRetryOutcome(Map<String, Object> frame) {
+        long version = resolveVersionForProtocol();
+        boolean sequenceUnknown = isTerminalSequenceUnknown(version);
+        Map<String, Object> normalized = canonicalTerminalFrame(frame, sequenceUnknown);
+        if (version <= 0L) {
+            normalized.put("unconfirmed", true);
+        }
+        applyProtocolFields(normalized, Math.max(version, 0L));
+        return Objects.equals(this.terminalFrameContent, terminalContent(normalized))
+                ? TerminalEmitOutcome.TERMINAL_IDEMPOTENT : TerminalEmitOutcome.CONFLICT;
+    }
+
+    private boolean isTerminalSequenceUnknown(long version) {
+        return !isArchiveConfigured() || !this.archiveStateRecovered
+                || this.archiveFailurePending || version <= 0L;
+    }
+
+    private Map<String, Object> canonicalTerminalFrame(Map<String, Object> frame, boolean sequenceUnknown) {
+        Map<String, Object> normalized = sequenceUnknown && Objects.equals("done", frame.get("type"))
+                ? unknownTerminalFrame() : new LinkedHashMap<>(frame);
+        if (sequenceUnknown) {
+            normalized.put("unconfirmed", true);
+        }
+        return normalized;
+    }
+
+    private void applyProtocolFields(Map<String, Object> frame, long version) {
+        frame.put("conversationId", this.conversationId);
+        frame.put("version", new com.fasterxml.jackson.databind.util.RawValue(Long.toString(version)));
+        frame.put("tabId", com.fasterxml.jackson.databind.node.NullNode.getInstance());
+    }
+
+    private Map<String, Object> terminalContent(Map<String, Object> frame) {
+        Map<String, Object> content = new LinkedHashMap<>(frame);
+        content.remove("atMs");
+        content.remove("seq");
+        return content;
+    }
+
+    private long resolveVersionForProtocol() {
+        if (this.confirmedVersion > 0L) {
+            return this.confirmedVersion;
+        }
+        if (this.events == null) {
+            return 0L;
+        }
+        try {
+            ConversationEventStore.ConversationHead head = this.events.head(this.conversationId);
+            if (head != null && head.version() > 0L) {
+                this.confirmedVersion = Math.max(this.confirmedVersion, head.version());
+                return this.confirmedVersion;
+            }
+        } catch (RuntimeException ex) {
+            log.warn("SSE conversation head version unavailable runId={}", this.runId, ex);
+        }
+        return 0L;
+    }
+
+    private Map<String, Object> unknownTerminalFrame() {
+        Map<String, Object> frame = frame("error");
+        frame.put("runId", this.runId);
+        frame.put("code", ErrorCodes.AI_REDIS_UNAVAILABLE);
+        frame.put("message", "AI 服务暂不可用，请稍后重试。");
+        frame.put("unconfirmed", true);
+        return frame;
+    }
+
+    private void assignTerminalSeq(Map<String, Object> frame) {
+        long seq = this.localSeq.incrementAndGet();
+        this.lastSeq.accumulateAndGet(seq, Math::max);
+        this.lastTerminalSeq.set(seq);
+        frame.put("seq", seq);
     }
 
     private void deliverOnly(Map<String, Object> frame) {
@@ -759,6 +939,9 @@ public class SseChatEmitter {
         Map<String, Object> payload = new LinkedHashMap<>(frame);
         payload.remove("type");
         payload.remove("seq");
+        payload.remove("conversationId");
+        payload.remove("version");
+        payload.remove("tabId");
         if ("delta".equals(type)) {
             String text = frame.get("text") == null ? null : String.valueOf(frame.get("text"));
             boolean reasoning = "reasoning".equals(frame.get("kind"));
@@ -802,25 +985,25 @@ public class SseChatEmitter {
         return new EventFields(type, payload, null, null, null, null, null);
     }
 
-    private long appendEvent(String type, String kind, EventFields fields) {
+    private AppendResult appendEvent(String type, String kind, EventFields fields) {
         if (this.events == null || this.projector == null || this.store == null) {
-            return -1L;
+            return null;
         }
         try {
             ClaimToken claim = this.store.claimFor(this.runId);
             long runEpoch = this.store.heldRunEpoch(this.runId);
             if (claim == null || runEpoch <= 0L) {
-                return -1L;
+                throw new IllegalStateException("conversation run authority is not active");
             }
             TenantUser current = RequestContextUtils.currentOrNull();
             try (RunIdentityScope.Scope ignored = current == null ? null
                     : RunIdentityScope.open(current.tenantId(), current.userId())) {
                 if (current == null) {
-                    return -1L;
+                    throw new IllegalStateException("conversation identity is required");
                 }
                 ConversationViewSnapshot base = this.projector.project(this.conversationId);
                 if (base.version() <= 0L) {
-                    return -1L;
+                    throw new IllegalStateException("conversation active run is not initialized");
                 }
                 ConversationDelta candidateDelta = new ConversationDelta(this.conversationId, base.version(),
                         0L, this.runId, kind, fields.payload, fields.messageId, fields.partId,
@@ -833,14 +1016,17 @@ public class SseChatEmitter {
                         fields.replay, fields.messageId, fields.partId, fields.open, fields.closed,
                         base.coveredSeq(), snapshotBase);
                 AppendResult result = this.events.append(candidate);
-                return result == null ? -1L : result.eventSeq();
+                return result == null || result.eventSeq() <= 0L ? null : result;
             }
-        } catch (RuntimeException ex) {
+        } catch (AiStateUnavailableException | DataAccessResourceFailureException | QueryTimeoutException ex) {
             if (LogSampling.canAcquire("sse-conversation-event-append")) {
-                log.warn("conversation event append failed runId={} type={} (live delivery continues)",
+                log.warn("conversation event append unavailable runId={} type={} (live business frame suppressed)",
                         this.runId, type, ex);
             }
-            return -1L;
+            return null;
+        } catch (RuntimeException ex) {
+            log.warn("conversation event append failed runId={} type={}", this.runId, type, ex);
+            throw ex;
         }
     }
 

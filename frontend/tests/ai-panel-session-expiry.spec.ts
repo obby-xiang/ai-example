@@ -234,7 +234,7 @@ describe('2026-12-08 · SSE error 帧 SESSION_EXPIRED', () => {
     store.messages = [assistant]
     const adopt = vi.spyOn(store, 'adoptFreshSession')
 
-    store.handleFrame({ type: 'error', runId: 'run-expired', code: 'SESSION_EXPIRED', message: '会话已过期' })
+    store.handleFrame({ type: 'error', tabId: null, conversationId: 'conv-expiry', version: 1, runId: 'run-expired', code: 'SESSION_EXPIRED', message: '会话已过期' })
     await flushPromises()
 
     expect(store.sessionExpiryState).toBe('expired')

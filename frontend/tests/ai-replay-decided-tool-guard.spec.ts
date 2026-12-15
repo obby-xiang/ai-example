@@ -27,7 +27,7 @@ import type { ChatMessage, ToolPart } from '@/types/ai'
 import type { SseFrame } from '@/types/sse'
 import { ApiError } from '@/api/http'
 import { ErrorCode } from '@/types/api'
-import { useAiStore } from '@/stores/ai'
+import { useAiStore } from './d21-wire-store-fixture'
 import { installIdentityFixture } from './ai-identity-fixture'
 
 const api = vi.hoisted(() => ({
@@ -77,6 +77,9 @@ function requestFrame(
 ): ToolRequestFrame {
   return {
     type: 'frontend_tool_request',
+    tabId: null,
+    conversationId: 'conv-replay',
+    version: 1,
     toolCallId,
     name,
     args: '{"defCodes":["A"]}',

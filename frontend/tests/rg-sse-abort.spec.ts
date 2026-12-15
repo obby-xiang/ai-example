@@ -19,9 +19,9 @@ describe('批G · S6：停止后不再写迟到帧', () => {
     const push: { second: (() => void) | null } = { second: null }
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
-        controller.enqueue(encoder.encode('data: {"type":"delta","text":"A","runId":"r1","seq":2}\n\n'))
+        controller.enqueue(encoder.encode('data: {"type":"delta","tabId":null,"conversationId":"conv-rg","version":1,"text":"A","runId":"r1","seq":2}\n\n'))
         push.second = () => {
-          controller.enqueue(encoder.encode('data: {"type":"delta","text":"B","runId":"r1","seq":3}\n\n'))
+          controller.enqueue(encoder.encode('data: {"type":"delta","tabId":null,"conversationId":"conv-rg","version":1,"text":"B","runId":"r1","seq":3}\n\n'))
           controller.close()
         }
       }

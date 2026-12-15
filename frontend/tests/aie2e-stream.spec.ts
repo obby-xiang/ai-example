@@ -191,11 +191,11 @@ describe('S-12（P0）：done 之后的迟到帧一条都不落地', () => {
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
         controller.enqueue(encoder.encode(
-          'data: {"type":"start","runId":"r12","seq":1}\n\n'
-          + 'data: {"type":"delta","runId":"r12","seq":2,"text":"正文"}\n\n'
-          + 'data: {"type":"done","runId":"r12","seq":3,"cancelled":false}\n\n'
-          + 'data: {"type":"delta","runId":"r12","seq":4,"text":"迟到一"}\n\n'
-          + 'data: {"type":"tool_start","runId":"r12","seq":5,"toolCallId":"late","name":"x","kind":"BACKEND"}\n\n'
+          'data: {"type":"start","tabId":null,"conversationId":"conv-e2e","version":1,"runId":"r12","seq":1}\n\n'
+          + 'data: {"type":"delta","tabId":null,"conversationId":"conv-e2e","version":1,"runId":"r12","seq":2,"text":"正文"}\n\n'
+          + 'data: {"type":"done","tabId":null,"conversationId":"conv-e2e","version":1,"runId":"r12","seq":3,"cancelled":false}\n\n'
+          + 'data: {"type":"delta","tabId":null,"conversationId":"conv-e2e","version":1,"runId":"r12","seq":4,"text":"迟到一"}\n\n'
+          + 'data: {"type":"tool_start","tabId":null,"conversationId":"conv-e2e","version":1,"runId":"r12","seq":5,"toolCallId":"late","name":"x","kind":"BACKEND"}\n\n'
         ))
         controller.close()
       }

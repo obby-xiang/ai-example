@@ -233,6 +233,11 @@ export type TruncationNoticeCode = 'frame_truncated' | 'frame_limit_unreached' |
 
 export interface SseFrameBase {
   type: SseFrameType
+  /** D21 协议预留：当前唯一合法值为 null；缺字段或任何非 null 值均失败关闭。 */
+  tabId: null
+  conversationId: string
+  /** /chat 帧已确认版本：正常帧必须为正整数；仅 type=error + unconfirmed=true 允许 0。 */
+  version: number
   runId?: string
   /**
    * 帧的单调序号（DC-14 T6，后端 Long 输出十进制字符串，后端每帧递增，重启续跑后接着归档里的最大值继续）。
@@ -642,16 +647,46 @@ export function isTerminalFrame(frame: SseFrame): frame is SseDoneFrame | SseErr
   return frame.type === 'done' || frame.type === 'error'
 }
 
-/** 运行时校验：把任意 JSON 值收窄为 SseFrame（只认后端白名单，未知帧丢弃）。 */
+function hasNullTabId(value: Record<string, unknown>): boolean {
+  return hasOwn(value, 'tabId') && value.tabId === null
+}
+
+function hasValidChatEnvelope(value: Record<string, unknown>): boolean {
+  if (!hasNullTabId(value)) {
+    return false
+  }
+  if (!isString(value.conversationId) || isObjectLike(value.conversationId) || value.conversationId.length === 0) {
+    return false
+  }
+  if (!hasOwn(value, 'version')) {
+    return false
+  }
+  const version = value.version
+  if (typeof version !== 'number' || !Number.isFinite(version) || !Number.isInteger(version)) {
+    return false
+  }
+  if (version > 0) {
+    return true
+  }
+  return version === 0 && value.type === 'error' && value.unconfirmed === true
+}
+
+/** 运行时校验：把任意 JSON 值收窄为 SseFrame（只认后端白名单，缺失协议基础字段或值非法一律丢弃）。 */
 export function toSseFrame(value: unknown): SseFrame | null {
   if (!isObjectLike(value)) {
     return null
   }
-  const candidate = value as { type?: unknown }
+  const candidate = value as Record<string, unknown>
   if (!isString(candidate.type) || isObjectLike(candidate.type)) {
     return null
   }
-  return (SseFrameTypes as readonly string[]).includes(candidate.type) ? (value as SseFrame) : null
+  if (!(SseFrameTypes as readonly string[]).includes(candidate.type)) {
+    return null
+  }
+  if (!hasValidChatEnvelope(candidate)) {
+    return null
+  }
+  return value as SseFrame
 }
 
 /** 十进制序号身份：只认十进制字符串并原样返回；其余（含 number）一律 null。 */
@@ -737,6 +772,7 @@ export interface ConversationPendingCard {
 
 /** GET /api/ai/conversations/{conversationId}/snapshot 的 canonical 全量快照。 */
 export interface ConversationSnapshot {
+  tabId: null
   conversationId: string
   version: ConversationLong
   coveredSeq: ConversationLong
@@ -751,6 +787,7 @@ export interface ConversationSnapshot {
  * 无消息/part 语义的帧不携带这些字段。
  */
 export interface ConversationDelta {
+  tabId: null
   conversationId: string
   version: ConversationLong
   eventSeq: ConversationLong
@@ -895,7 +932,8 @@ export function toConversationSnapshot(value: unknown): ConversationSnapshot | n
   if (!isPlainRecord(value)) {
     return null
   }
-  if (!isString(value.conversationId) || value.conversationId.length === 0
+  if (!hasNullTabId(value)
+    || !isString(value.conversationId) || value.conversationId.length === 0
     || !hasOwn(value, 'version') || conversationSeqText(value.version) === null
     || !hasOwn(value, 'coveredSeq') || conversationSeqText(value.coveredSeq) === null
     || !hasOwn(value, 'activeRunId')
@@ -921,6 +959,7 @@ export function toConversationSnapshot(value: unknown): ConversationSnapshot | n
     pendingCards.push(card)
   }
   return {
+    tabId: null,
     conversationId: value.conversationId,
     version: value.version as ConversationLong,
     coveredSeq: value.coveredSeq as ConversationLong,
@@ -983,7 +1022,8 @@ export function toConversationDelta(value: unknown): ConversationDelta | null {
   if (!isPlainRecord(value)) {
     return null
   }
-  if (!isString(value.conversationId) || value.conversationId.length === 0
+  if (!hasNullTabId(value)
+    || !isString(value.conversationId) || value.conversationId.length === 0
     || !hasOwn(value, 'version') || conversationSeqText(value.version) === null
     || !hasOwn(value, 'eventSeq') || conversationSeqText(value.eventSeq) === null
     || !isString(value.runId) || value.runId.length === 0
@@ -1025,6 +1065,7 @@ export function toConversationDelta(value: unknown): ConversationDelta | null {
     }
   }
   return {
+    tabId: null,
     conversationId: value.conversationId,
     version: value.version as ConversationLong,
     eventSeq: value.eventSeq as ConversationLong,

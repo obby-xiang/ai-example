@@ -26,9 +26,9 @@ import {
   sealTrailingStreamPart,
   submittedValuesFromResult,
   upsertToolPart
-} from '@/utils/parts'
+} from './d21-wire-parts-fixture'
 import { cardStatusOf, readOnlyStateOf } from '@/utils/blocks'
-import { useAiStore } from '@/stores/ai'
+import { useAiStore } from './d21-wire-store-fixture'
 import { translate } from '@/composables/useCopy'
 import { installIdentityFixture } from './ai-identity-fixture'
 

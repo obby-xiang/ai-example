@@ -1524,6 +1524,122 @@
           "reason": "逐文件逐 hunk 核对暂存 pure-G4 与批准 pure-g4.diff 一致，git apply --cached --reverse --check 与 git diff --cached --check 通过；以 git checkout-index 导出暂存快照实际主源码编译 RC=0、直接 4 个测试类编译 RC=0（main-compile.log、test-compile-direct42.log）；外部 pure post-image 直接 42/42 通过，相关 298 项按报告如实记录 3 类 NOT_RUN 与 24 类 228 项 216 pass/12 fail 基线差异，未冒充 pure 全绿；推送后真实 42/298 回归、提交 hash、NOT_RUN 待主控登记接续文档；全量测试、真实模型、Redis/Cluster、多实例、滚动、前端/E2E、perf 均 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:d10db5e83755bb2d9521f262da847af68558db9f9ba5d8f9bdf1eaff0bd8d571",
+      "status": "reviewed",
+      "reason": "按 D21 最终 pure scoped K3 APPROVED（remediation-d21-combined-k3-review.md 末尾）、独立 DS APPROVED（remediation-d21-pure-ds-review.md）及已批准 pure-d21-backend.diff（10 files，SHA256 e85ff2626a564db0f43972394f9a0cf0b0465e8b830b7ba222f77b80a8e64f7d）与 pure-d21-frontend.diff（51 files，SHA256 0cf8ca8e3784b25f701ed15fad63f61d05b7c0be0a5d65140ee5cad687e9ffb5）执行 D21 pure 包提交门禁：仅分别 git apply --cached 后端 pure 包和 -p2 前端 pure 包（共 61 个代码/测试文件），并暂存 7 个 D21 文档，未整树暂存，未纳入 combined 文档包、旧路径元数据或其他批次；git apply --cached --reverse --check 对两个 pure 包均通过，git diff --cached --check 通过，暂存区逐 hunk 核对仅含 D21 协议信封/严格解析/失败关闭/统一未知终态及直接测试适配，不含 degraded、Track B identityLock/toolCallIdentities/restoreMessage/frontend_tool_result、SCAN 等。3 个后端生产文件执行 IDEA Reformat Code 返回 ok、工作区无格式化差异，未对前端执行 IDEA 格式化或 apply_patch；实际工作树主编译与测试编译均 RC=0（actual-main-compile.log、actual-test-compile.log，工作树含其他未提交批次，不替代原 pure post-image 证据）。7 个文档仅按 pre-commit 脱敏要求把本机绝对路径/用户名替换为占位符，保留结论、计数、SHA256 与可定位证据描述；前端纯包说明源路径实际位于 review-packages 子目录，已用 Read+Write 复制到 closeout 同名文件。外部 pure post-image 既有证据为 D21 8/8、直接 emitter 28/28（合计 36/36）、前端 typecheck 通过及 4 files/104 tests，本提交 pre-commit 完整执行后推送；推送后独立 target 回归、hash 与 NOT_RUN 由主控登记接续文档，避免提交后修改报告。",
+      "reviewedAt": "2026-12-15T18:38:30+08:00",
+      "reviewer": "agent-398 / DeepSeek/deepseek-flash（D21 纯包提交与回归执行代理）",
+      "specChanges": [
+        {
+          "change": "ConversationDelta 与 ConversationViewSnapshot 新增只读 tabId() 访问器（@JsonProperty + @JsonInclude(ALWAYS) 固定输出 null），保持 HEAD 既有 record 构造签名，不引入 degraded。",
+          "reason": "落实 D21 协议预留 tabId 且防止 NON_NULL 省略。",
+          "impact": "Delta/Snapshot JSON 显式携带 tabId:null；既有字段、构造参数与往返结构不变。"
+        },
+        {
+          "change": "SseChatEmitter 统一 /chat 帧信封 conversationId/version/tabId；version 来自 AppendResult.version、恢复快照或轻量 events.head；archive 缺失、恢复失败、append/正版本失败与心跳失败关闭；emitTerminal、terminalRetryOutcome、unresolvedEnding 共用未知终态归一化、unconfirmed 与幂等比较；eventFieldsOf 从归档 payload 排除三协议字段。",
+          "reason": "落实 D21 统一协议信封、版本唯一来源、失败关闭与未知终态语义一致。",
+          "impact": "健康路径正常帧/终帧继续携带正数版本与原业务字段；失败或未知终态不伪造正常帧或 done；归档 payload 不重复携带信封字段；不包含 Track B 身份分配或 frontend_tool_result 归档变化。"
+        },
+        {
+          "change": "frontend/src/types/sse.ts 为 SseFrameBase、ConversationSnapshot、ConversationDelta 增加 tabId:null/conversationId/version 契约；toSseFrame 与 canonical Snapshot/Delta 严格校验自有点 tabId 为 null、conversationId 非空、version 为有限整数，唯一零版本例外限定 error+unconfirmed=true。",
+          "reason": "落实 D21 前端严格协议解析，不在生产解析器补默认值或兼容旧协议。",
+          "impact": "合法新协议帧与 canonical 对象保持原业务解析；非法字段失败关闭返回 null；未纳入 Track B frontend_tool_result 归类/校验或并行 S-03 测试。"
+        },
+        {
+          "change": "直接后端 D21/emitter 测试迁移与 7 份 D21 报告/审查/纯包说明文档纳入 docs/delivery/ai-dialogue-closeout-2026-12-15，文档仅作证据归档与绝对路径占位符脱敏。",
+          "reason": "使批准 pure 包可复现于 HEAD 并固化审查与验证证据；测试代码不纳入开发规范记录指纹。",
+          "impact": "仅测试夹具适配与文档归档，不改变生产运行时行为；提交后报告冻结，最终提交 hash、推送后回归与 NOT_RUN 由主控登记接续文档。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ConversationDelta.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对暂存 pure D21：仅新增 tabId() 访问器与 @JsonProperty/@JsonInclude(ALWAYS)，无构造签名或 degraded 变化；与 pure-d21-backend.diff 内容一致，reverse-check 通过；IDEA Reformat Code 无差异。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ConversationViewSnapshot.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对暂存 pure D21：仅新增 tabId() 访问器并保持 HEAD 7 参数 record，无 degraded 字段/构造参数、StringUtils 导入或 ViewPart compact 构造器；与 pure 包一致，reverse-check 通过；IDEA Reformat Code 无差异。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java",
+          "status": "checked",
+          "reason": "逐 10 个 hunk 核对暂存 pure D21（总 27 hunks 与 pure 包一致）：archive 恢复/序列/版本缓存、协议信封与 payload 去三字段、心跳失败关闭、appendEvent 失败关闭与异常传播、统一未知终态与终帧幂等；排除 Track B identityLock/身份恢复/frontend_tool_result 等全部并行 hunk；reverse-check 通过；IDEA Reformat Code 无差异。"
+        },
+        {
+          "path": "frontend/src/types/sse.ts",
+          "status": "checked",
+          "reason": "逐 hunk 核对暂存 pure D21：仅 SseFrameBase/ConversationSnapshot/ConversationDelta 的 tabId:null/conversationId/version 类型与严格解析、error+unconfirmed 零版本例外；不含 Track B frontend_tool_result 或身份恢复/S-03 hunk；reverse-check -p2 通过；未对前端执行 IDEA 格式化或 apply_patch。"
+        },
+        {
+          "path": "docs/delivery/ai-dialogue-closeout-2026-12-15/remediation-d21-backend-ds-final-review.md",
+          "status": "checked",
+          "reason": "独立 DeepSeek 最终复审文档（SPEC/QUALITY/FINAL APPROVED），仅按 pre-commit 要求将仓库/日志路径脱敏为占位符，结论与计数保留。"
+        },
+        {
+          "path": "docs/delivery/ai-dialogue-closeout-2026-12-15/remediation-d21-combined-k3-review.md",
+          "status": "checked",
+          "reason": "联合 K3 最新完整文档，包含末尾 D21 pure 前后端包 scoped FINAL APPROVED 与前置历史/复审记录；仅将本机路径替换为占位符，保留结论、SHA256、计数与边界。"
+        },
+        {
+          "path": "docs/delivery/ai-dialogue-closeout-2026-12-15/remediation-d21-frontend-pure-package.md",
+          "status": "checked",
+          "reason": "提示 S 根路径不存在，实际来源为 S/review-packages 同名文件，已用 Read+Write 复制到 closeout；仅按 pre-commit 脱敏绝对路径，保留前端 pure 51 文件、Track B/S-03 剔除、helper 默认值披露与 NOT_RUN 结论。"
+        },
+        {
+          "path": "docs/delivery/ai-dialogue-closeout-2026-12-15/remediation-d21-protocol-backend-report.md",
+          "status": "checked",
+          "reason": "既有 D21 后端施工报告，含功能逻辑变化清单、D21-only 增量说明、RED/GREEN 与 NOT_RUN；仅脱敏本机 target/日志路径，保留 8/8、67/67 与边界。"
+        },
+        {
+          "path": "docs/delivery/ai-dialogue-closeout-2026-12-15/remediation-d21-protocol-frontend-report.md",
+          "status": "checked",
+          "reason": "既有 D21 前端施工报告，含协议严格解析功能变化清单、RED/GREEN 与 NOT_RUN；仅脱敏仓库/日志绝对路径，保留 30/13/25/36 及 898/190/23 计数。"
+        },
+        {
+          "path": "docs/delivery/ai-dialogue-closeout-2026-12-15/remediation-d21-pure-ds-review.md",
+          "status": "checked",
+          "reason": "独立 DeepSeek pure 包审查（SPEC/QUALITY/FINAL APPROVED），仅脱敏完整原始输出为本机路径的占位符，保留包 SHA256、36/36、104 tests 与 NOT_RUN。"
+        },
+        {
+          "path": "docs/delivery/ai-dialogue-closeout-2026-12-15/remediation-d21-pure-package-report.md",
+          "status": "checked",
+          "reason": "D21 pure 包整理与外部 post-image 验证报告，仅按 pre-commit 脱敏仓库/外部根/日志绝对路径，保留前后端 pure diff SHA256、hunk 归属、D21 8/8、直接 emitter 28/28（合计 36/36）、前端 typecheck 与 104/104 计数及 NOT_RUN 边界。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "D21 三个后端生产文件与前端 sse.ts 未新增或升级依赖，未修改 pom/package 依赖；继续复用现有 Jackson、commons-lang3/lombok、Vue/TypeScript 与既有测试框架；未引入兼容层、第二存储或新公共工具库。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "仅按批准 pure diff 暂存生产代码，无脚本/正则改码、replace_all 或 IDEA apply_patch；3 个后端生产文件执行 IDEA Reformat Code 返回 ok 无差异；前端未执行 IDEA 格式化；新增/修改的 tabId 访问器、协议 helper、失败关闭与严格解析保持既有 API/编码风格，未新增废弃 API，包内 method/复杂度与编码风格未产生偏离批准 pure 内容的变更。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "SseChatEmitter 在 archive 恢复/append/head/心跳不可用或失败的 WARN 日志保留 Throwable 与 runId/type 上下文；业务帧、心跳与未知终态失败关闭，不吞异常、不静默降级、不伪造 done/版本/成功；eventFieldsOf 仅移除协议信封字段，错误码/message/extra 保持。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "D21 仅修改 /chat SSE/canonical 协议解析与后端 emitter 协议信封/失败关闭；未修改确认卡/表单/ToC 文案、组件交互或路由，不新增用户可见技术话术。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "协议信封 version 仅取 AppendResult.version、已读 Snapshot.version 或轻量 events.head，payload 去除 conversationId/version/tabId；未修改 Redis 键、Lua 脚本、TTL、数据库访问、租约或并发协调，不新增本地共享事实源；前端严格拒绝非法协议并在未知终态仅接受 error+unconfirmed version=0。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "D21 未改变文本截断、grapheme 处理或现有 UTF-8/JSON 编码；前端严格解析 /chat 与 canonical Snapshot/Delta 信封字段并失败关闭，RawValue/NullNode 保证后端 version 数值与 tabId:null 的 wire 形态；直接测试保留既有文本/推理/工具帧断言。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐文件逐 hunk 核对暂存 D21 代码与批准 pure-d21-backend.diff/pure-d21-frontend.diff 一致，两包 reverse-check 与 cached diff check 通过；3 个后端生产文件 IDEA Reformat Code 无差异；实际主编译与测试编译 RC=0（actual-main-compile.log、actual-test-compile.log，含其他未提交工作树批次）；原 pure post-image 证据为 D21 8/8、直接 emitter 28/28（36/36）、前端 typecheck 与 4 files/104 tests；提交前完成完整 pre-commit，推送后独立 target 真实回归与 NOT_RUN 由主控登记接续文档；真实 Redis/Cluster、真实模型、浏览器 HAR、全量套件继续 NOT_RUN。"
+        }
+      }
     }
   ]
 }

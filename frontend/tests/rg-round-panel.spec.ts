@@ -163,6 +163,7 @@ describe('批G · G6：在途轮输入框可输入、发送零响应（零提示
 describe('批G · G8：刷新后在途轮恢复停止入口', () => {
   it('RUNNING 会话快照恢复后（静默续收中）停止按钮出现，点击即取消该轮', async () => {
     api.conversationSnapshot.mockImplementation(async (conversationId: string) => ({
+      tabId: null,
       conversationId,
       version: 1,
       coveredSeq: 3,

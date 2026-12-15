@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { ApiError } from '@/api/http'
-import { useAiStore } from '@/stores/ai'
+import { useAiStore } from './d21-wire-store-fixture'
 import { installIdentityFixture } from './ai-identity-fixture'
 import type {
   ConversationDelta,
@@ -64,6 +64,7 @@ let eventPages: ConversationReplayPage[] = []
 
 function snapshot(overrides: Partial<ConversationSnapshot> = {}): ConversationSnapshot {
   return {
+    tabId: null,
     conversationId: '7001',
     version: 1,
     coveredSeq: 5,
@@ -139,6 +140,7 @@ function confirmSnapshotWithParts(): ConversationSnapshot {
 
 function delta(overrides: Partial<ConversationDelta> = {}): ConversationDelta {
   return {
+    tabId: null,
     conversationId: '7001',
     version: 1,
     eventSeq: 6,
@@ -162,6 +164,7 @@ function textOf(store: ReturnType<typeof useAiStore>, messageId = 'assistant-run
 
 function toolDelta(overrides: Partial<ConversationDelta> = {}): ConversationDelta {
   return {
+    tabId: null,
     conversationId: '7001',
     version: 1,
     eventSeq: 6,
