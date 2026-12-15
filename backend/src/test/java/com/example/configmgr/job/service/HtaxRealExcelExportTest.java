@@ -38,12 +38,14 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -134,28 +136,18 @@ class HtaxRealExcelExportTest {
     }
 
     @Test
-    void regimeCombinedCommonAndDedicatedConditionsWriteOnlyMatchingRowToExcel() throws Exception {
-        Job job = runExport(List.of(DEF_040), """
-                {"fields":[
-                  {"fieldCode":"taxCalcCommunityCode","operator":"IN","value":["0001"]},
-                  {"fieldCode":"taxSystemType","operator":"EQ","value":"ITX"},
-                  {"fieldCode":"enableFlag","operator":"EQ","value":"Y"}
-                ]}
-                """);
-
-        assertThat(excelCodes(job, DEF_040)).containsExactly("TR001");
+    void regimeCombinedCommonAndDedicatedConditionsAreRejectedAtLaunchWithoutCreatingJob() {
+        assertLaunchRejectsDedicatedFields(List.of(DEF_040), List.of(item(DEF_040, Map.of(
+                "taxCalcCommunityCode", List.of("0001"),
+                "taxSystemType", "ITX",
+                "enableFlag", "Y"))));
     }
 
     @Test
-    void categoryMultipleTaxUnitsAndEnableFlagWriteThreeMatchingRowsToExcel() throws Exception {
-        Job job = runExport(List.of(DEF_050), """
-                {"fields":[
-                  {"fieldCode":"taxCalcCommunityCode","operator":"IN","value":["0001","0002"]},
-                  {"fieldCode":"enableFlag","operator":"EQ","value":"Y"}
-                ]}
-                """);
-
-        assertThat(excelCodes(job, DEF_050)).containsExactly("TC001", "TC003", "TC004");
+    void categoryMultipleTaxUnitsWithDedicatedEnableFlagIsRejectedAtLaunchWithoutCreatingJob() {
+        assertLaunchRejectsDedicatedFields(List.of(DEF_050), List.of(item(DEF_050, Map.of(
+                "taxCalcCommunityCode", List.of("0001", "0002"),
+                "enableFlag", "Y"))));
     }
 
     @Test
@@ -169,27 +161,16 @@ class HtaxRealExcelExportTest {
     }
 
     @Test
-    void dedicatedConditionsRemainWithTheirTargetConfigurationInRealExcelFiles() throws Exception {
-        Job job = runExport(List.of(DEF_040, DEF_050), """
-                {"fields":[
-                  {"defCode":"MERP_HTAX_SS_040","fieldCode":"taxSystemType","operator":"EQ","value":"WHT"},
-                  {"defCode":"MERP_HTAX_SS_050","fieldCode":"taxCategoryType","operator":"EQ","value":"VAT"}
-                ]}
-                """);
-
-        assertThat(excelCodes(job, DEF_040)).containsExactly("TR003");
-        assertThat(excelCodes(job, DEF_050)).containsExactly("TC001", "TC002", "TC003");
+    void dedicatedConditionsPerConfigurationAreRejectedAtLaunchWithoutCreatingJob() {
+        assertLaunchRejectsDedicatedFields(List.of(DEF_040, DEF_050), List.of(
+                item(DEF_040, Map.of("taxSystemType", "WHT")),
+                item(DEF_050, Map.of("taxCategoryType", "VAT"))));
     }
 
     @Test
-    void openTextCategoryTypeFiltersUnlistedGstSeedRowIntoRealExcel() throws Exception {
-        Job job = runExport(List.of(DEF_050), """
-                {"fields":[
-                  {"fieldCode":"taxCategoryType","operator":"EQ","value":"GST"}
-                ]}
-                """);
-
-        assertThat(excelCodes(job, DEF_050)).containsExactly("TC004");
+    void openTextCategoryTypeIsRejectedAtLaunchWithoutCreatingJob() {
+        assertLaunchRejectsDedicatedFields(List.of(DEF_050), List.of(
+                item(DEF_050, Map.of("taxCategoryType", "GST"))));
     }
 
     @Test
@@ -216,6 +197,25 @@ class HtaxRealExcelExportTest {
                 """);
 
         assertThat(excelValues(job, DEF_140, 5)).containsExactly("TRULE0021");
+    }
+
+    private static ExportJobInput.Item item(String defCode, Map<String, Object> conditions) {
+        return new ExportJobInput.Item(defCode, conditions);
+    }
+
+    private void assertLaunchRejectsDedicatedFields(List<String> defCodes, List<ExportJobInput.Item> items) {
+        Task task = this.taskService.create(Task.TaskType.EXPORT, "HTAX真实Excel场景");
+        this.taskService.selectDefs(task.getId(), defCodes);
+        ExportJobInput submitted = new ExportJobInput(task.getId(), items, 7L, "stale-client-fingerprint");
+        try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+            assertThatThrownBy(() -> this.exportLaunchService.launch(submitted))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("Unknown export filter field");
+        }
+        assertThat(this.jobRepository.findByTaskId(task.getId())).isEmpty();
+        verify(this.inputStore, never()).freeze(anyLong(), anyLong(), anyLong(), anyLong(),
+                any(ExportFilterDraftStore.Draft.class));
+        verify(this.asyncJobExecutor, never()).execute(any());
     }
 
     private Job runExport(List<String> defCodes, String conditions) throws Exception {

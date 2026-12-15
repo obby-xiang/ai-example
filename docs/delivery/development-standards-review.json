@@ -2410,6 +2410,87 @@
           "reason": "逐项核对 36 个暂存文件：34 个 covered 文件与 origin/main-new 及 373 基线差异符合 K3 方案（AGENTS 仅删 AI 接续入口、规范仅恢复 R1 两段、28 归档字节一致、v4 脚本保留 tools.yaml 规则并修复首次迁移 seenFingerprints 初始化、测试路径仅恢复 tools.yaml 用例并新增一个首次迁移回归用例）；scripts/ci/check-d6-sync.test.mjs 按 v4 测试路径排除不进 files。新增回归测试旧实现 RED 为 duplicate-fingerprint（sha256:bbbb...），仅改初始化后定向 GREEN，完整测试 36/36 通过；最终暂存状态下 node scripts/ci/check-d6-sync.mjs --standards 与完整 pre-commit 通过，本记录 fingerprint 与最终暂存内容一致、无 no-confirmation、secret scan 通过；无产品代码/新架构实现/生成物，未运行后端全量测试、前端 Vitest/E2E、真实模型或 Redis/Cluster，等待独立 K3 最终复核后才允许提交。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:7a35199c20f7ceba4c0f911d5561d59e386e8a1a293ba4b1d4402b705584d2e0",
+      "status": "reviewed",
+      "reason": "K3.1 Pro 最终复核 PASS（k3-selection-filter-final.md），用户批准只提交配置选择计数与导出筛选收敛两批。逐 hunk 暂存并 reverse-check：FormRenderer.vue、zh-CN.json、en-US.json、form-renderer-definition-selection.spec.ts、docs/superpowers/plans/2026-12-09-ai-selection-count.md 暂存 blob 与 dcbedc43 同路径逐一 MATCH；ExportFilterSchemaService.java、ExportFilterSchemaServiceTest.java、HtaxRealExcelExportTest.java、docs/superpowers/specs/2026-11-30-export-fixed-filter-launch-design.md 暂存 blob 与 2064f6fd 同路径逐一 MATCH；frontend/e2e/12b-vl-tol.spec.ts 仅通过 git apply --cached 暂存 E2E-L12 两个 hunk（专属 taxRegimeCode 不出现、公共 taxCalcCommunityCode 提交值为 ['0001']），工作树中并行的 AiTools ToolView/displayName 与 E2E-L17 变化未进入暂存区，已用 cached diff 与 reverse diff 双向确认。测试文件按 development-standards/v4 排除不进指纹与 files。ExportFilterSchemaService.java 已执行 IDEA Reformat Code，返回 ok 且暂存/工作树 blob 仍与 2064f6fd 一致无差异。本记录为第 27 条 current 记录，追加后逻辑历史 566 条。以 git checkout-index 导出暂存 post-image 到仓外独立目录并用独立 POM 与独立 target 验证：form-renderer-definition-selection.spec.ts 25/25 通过（postimage-selection-tests.log）；ExportFilterSchemaServiceTest 3/3 与 HtaxRealExcelExportTest 8/8 共 11/11 通过（postimage-filter-tests.log 与 surefire 报告）；npm run typecheck 返回码 0（postimage-typecheck.log）；i18n-bootstrap.spec.ts 11/12，唯一失败为既有保留键快照 ai.hitl.createTaskConsequence.EXPORT/IMPORT 与基线 HEAD 一致，本批未改该键，单独记录于 postimage-i18n-tests.log 且不夹带修复。完整 pre-commit（secret scan 与 standards 门禁）在提交前执行；未处理工作树其他批次，未运行前端 E2E、全量 Vitest、后端全量测试、真实服务/Redis/模型。",
+      "reviewedAt": "2026-12-15T20:47:44+08:00",
+      "reviewer": "agent-398 / DeepSeek/deepseek-flash（选择计数与筛选收敛提交推送执行者）",
+      "specChanges": [
+        {
+          "change": "选择配置项卡片增加已选数量展示：FormRenderer.vue 在 fullTitle 右侧同一行或无标题时字段上方显示已选/有效行总数，新增 selectionCountCodes、selectionSelectedCount、selectionTotalCount、selectionCountText 计算属性；zh-CN.json 与 en-US.json 的 ai.gf.definitionSelection 新增 selectedCount 文案；form-renderer-definition-selection.spec.ts 新增 3 个用例；同步 docs/superpowers/plans/2026-12-09-ai-selection-count.md。",
+          "reason": "按已审查提交 dcbedc43 实现配置项选择数量展示，计数与实际 selectionRowsFor 有效行和 multiValues 交集一致，覆盖默认全选、部分勾选、全选、清空、草稿恢复和只读值，不改变表格、存储与提交协议。",
+          "impact": "选择卡用户可见新增已选 x/总数 项配置文案，zh-CN 与 en-US 占位符一致；不改变提交数据结构、草稿存储、后端 API 或卡片交互步骤。"
+        },
+        {
+          "change": "导出筛选收敛为仅公共计税单元：ExportFilterSchemaService.java 将 FILTER_DEFINITIONS 与 CONFIGURATION_FILTER_KEYS 同步置空为 Map.of()，移除 040/050/090 专属筛选项与映射，保留 COMMON_TAX_UNIT、commonFilters、validateFilterTables 与 schemaFor 行为；ExportFilterSchemaServiceTest 与 HtaxRealExcelExportTest 断言同步改为仅公共项和启动拒绝专属字段；设计文档 §3.1/§3.2 各补当前范围说明；E2E-L12 仅改两个 hunk 断言专属字段不出现且公共条件提交。",
+          "reason": "按已审查提交 2064f6fd 收敛筛选范围为仅公共计税单元，配置专属字段启动校验以 Unknown export filter field 拒绝且不创建作业、不冻结输入、不派发异步作业，避免保留旧筛选定义与映射。",
+          "impact": "040/050/090 配置筛选卡只显示公共计税单元，提交专属字段会被启动校验拒绝；公共筛选定义、校验与执行链保持不变，E2E-L12 对公共条件路径给出断言。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/export/filter/ExportFilterSchemaService.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对：FILTER_DEFINITIONS 与 CONFIGURATION_FILTER_KEYS 两个静态 Map 同步置空为 Map.of()，删除 040/050/090 专属筛选项与配置映射并添加当前范围注释；保留公共计税单元 COMMON_TAX_UNIT、commonFilters、validateFilterTables 对称校验、schemaFor 对已定义配置追加公共项及 definition==null 返回空列表路径。IDEA Reformat Code 返回 ok 无差异，暂存 blob 与 2064f6fd 一致。"
+        },
+        {
+          "path": "docs/superpowers/plans/2026-12-09-ai-selection-count.md",
+          "status": "checked",
+          "reason": "新增计划文档逐 hunk 与 dcbedc43 同路径一致（13 行），描述选择数量展示目标、实现范围与任务验证；文档保留原提交既有 AiPanel.vue Files 描述，不影响实际运行代码，属非测试文档纳入 v4 指纹。"
+        },
+        {
+          "path": "docs/superpowers/specs/2026-11-30-export-fixed-filter-launch-design.md",
+          "status": "checked",
+          "reason": "逐 hunk 仅新增 §3.1 与 §3.2 两行当前范围说明：配置专属筛选项已置空仅保留公共计税单元，公共筛选项仅实现 taxCalcCommunityCode；与 2064f6fd 同路径 blob 一致，无其他文档修改。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/FormRenderer.vue",
+          "status": "checked",
+          "reason": "逐 hunk 与 dcbedc43 一致：模板在有 fullTitle 时以 flex items-baseline justify-between 将标题与 gf-selection-count 同行，无标题时在选择卡字段上方独立显示；脚本新增 selectionCountCodes、selectionSelectedCount、selectionTotalCount、selectionCountText 计算属性，按 selectionRowsFor 实际有效行与 multiValues 交集计数，定义未加载或加载失败时不虚报，覆盖只读与草稿路径；未改表格、DefSelector、存储和提交值结构。"
+        },
+        {
+          "path": "frontend/src/locales/en-US.json",
+          "status": "checked",
+          "reason": "逐 hunk 仅新增 ai.gf.definitionSelection.selectedCount 一行 'Selected {selected}/{total} items'，与 dcbedc43 一致且与 zh-CN 占位符同名同数；未改其他 key。"
+        },
+        {
+          "path": "frontend/src/locales/zh-CN.json",
+          "status": "checked",
+          "reason": "逐 hunk 仅新增 ai.gf.definitionSelection.selectedCount 一行 '已选 {selected}/{total} 项配置'，与 dcbedc43 一致；未修改保留键 ai.hitl.createTaskConsequence.EXPORT/IMPORT，既有 i18n 快照失败与基线一致。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "未新增或升级任何依赖，未修改 package.json、yarn.lock 或 pom.xml；FormRenderer.vue 仅使用现有 Vue computed 与项目既有选择行工具，后端仅改用 JDK Map.of()，无新第三方库或手写公共工具替代。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "ExportFilterSchemaService.java 两个静态 Map 改用不可变 Map.of()，未引入废弃 API、集合访问或命名变化，方法长度与缩进符合规范，已执行 IDEA Reformat Code 返回 ok 且无格式差异；其余改动为前端组件、i18n、文档与测试文件，不涉及 Java 生产规则。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未新增或修改日志记录、异常捕获、对外错误文案或错误包装；专属筛选字段拒绝沿用既有 IllegalArgumentException 与 Unknown export filter field 校验出口，本批仅收缩筛选项定义集合。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "FormRenderer.vue 选择配置项卡片仅新增已选/总数文案，位置为标题右侧或无标题时字段上方，不增加行高、交互步骤或确认；数量按实际有效选择行与已选集合交集实时更新；i18n 双语占位符对齐；E2E-L12 仅在测试文件更新公共条件断言（测试路径按 v4 排除）。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未修改 Redis 键或 Lua、SSE/API 协议、租户隔离、线程池、锁或并发协调代码；筛选收敛只改后端内存筛选定义 Map 与 schema 返回集合，选择计数只改前端展示计算属性。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未修改 UTF-8/JSON/SSE 流式解析、grapheme 截断或模型文本处理；选择数量文案使用既有 vue-i18n {selected}/{total} 简单占位符插值，不涉及文本截断、大小写或解析逻辑。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 核对暂存 diff：9 个目标文件暂存 blob 与 dcbedc43/2064f6fd 同路径 MATCH，E2E-L12 两个 hunk 通过 cached diff 核对且未含 AiTools ToolView/displayName/E2E-L17，git diff --cached --check 通过；以 git checkout-index 导出暂存 post-image 后实测：form-renderer-definition-selection.spec.ts 25/25 通过，ExportFilterSchemaServiceTest 3/3 与 HtaxRealExcelExportTest 8/8 共 11/11 通过，npm run typecheck 返回码 0；i18n-bootstrap.spec.ts 11/12 的 1 个保留键快照失败与基线 HEAD 一致且未修复、单独记录。提交前执行完整 pre-commit（secret scan 与 standards 门禁）。NOT_RUN：前端 E2E、全量 Vitest、npm run build/lint、后端全量测试与编译全量、真实后端/Redis/模型联调。"
+        }
+      }
     }
   ]
 }

@@ -169,10 +169,13 @@ test.describe('@stub L 工具全量面（12b）', () => {
     await vlSnapshotWithRegion(page, 'export.selectDefs')
 
     await openManualFilterCard(page)
-    // 草案阶段：只填字段、不提交 —— 业务库与作业都必须零写入
-    const regime = page.locator('[data-testid="filter-MERP_HTAX_SS_040-taxRegimeCode"]')
-    await expect(regime).toBeVisible({ timeout: 30_000 })
-    await regime.fill('R1')
+    // 当前仅公共计税单元可筛选：配置专属字段不得再出现在卡面
+    await expect(page.locator('[data-testid="filter-MERP_HTAX_SS_040-taxRegimeCode"]')).toHaveCount(0)
+    // 草案阶段：只填公共条件、不提交 —— 业务库与作业都必须零写入
+    await page.locator('[data-testid="filter-__common__-taxCalcCommunityCode"]').click()
+    await expect(page.locator('[data-testid="tax-unit-option-0001"]')).toBeVisible({ timeout: 30_000 })
+    await page.locator('[data-testid="tax-unit-option-0001"]').click()
+    await page.keyboard.press('Escape')
     await page.waitForTimeout(500)
     expect(writes.conditionWrites).toHaveLength(0)
     expect(writes.jobPosts).toHaveLength(0)
@@ -193,7 +196,8 @@ test.describe('@stub L 工具全量面（12b）', () => {
     expect(writes.jobPosts).toHaveLength(1)
     expect(writes.conditionWrites).toHaveLength(0)
     const item = body.input?.items?.find((entry) => entry.defCode === 'MERP_HTAX_SS_040')
-    expect(item?.conditions?.taxRegimeCode).toBe('R1')
+    expect(item?.conditions?.taxCalcCommunityCode).toEqual(['0001'])
+    expect(item?.conditions).not.toHaveProperty('taxRegimeCode')
   })
 
   test('E2E-L12b 人工筛选卡：多值以数组提交，不换义成字符串', async ({ page, request }) => {

@@ -47,24 +47,9 @@ class ExportFilterSchemaServiceTest {
                 ExportFilterControl.MULTI_SELECT, null, false);
 
         assertThat(service.commonFilters()).containsExactly(common);
-        assertThat(service.schemaFor("MERP_HTAX_SS_040")).containsExactly(
-                new ExportFilterDefinition("taxRegimeCode", "税制编码", ExportFilterControl.EXACT_TEXT, null, false),
-                new ExportFilterDefinition("taxRegimeName", "税制名称", ExportFilterControl.FUZZY_TEXT, null, false),
-                new ExportFilterDefinition("taxSystemType", "税务体系类型", ExportFilterControl.SINGLE_SELECT,
-                        "static:MERP_HTAX_SS_040.taxSystemType", false),
-                new ExportFilterDefinition("enableFlag", "有效标识", ExportFilterControl.SINGLE_SELECT,
-                        "static:MERP_HTAX_SS_040.enableFlag", false), common);
-        assertThat(service.schemaFor("MERP_HTAX_SS_050")).containsExactly(
-                new ExportFilterDefinition("taxCategoryCode", "税种编码", ExportFilterControl.EXACT_TEXT, null, false),
-                new ExportFilterDefinition("taxCategoryName", "税种名称", ExportFilterControl.FUZZY_TEXT, null, false),
-                new ExportFilterDefinition("taxCategoryType", "税种类型", ExportFilterControl.EXACT_TEXT, null, false),
-                new ExportFilterDefinition("enableFlag", "有效标识", ExportFilterControl.SINGLE_SELECT,
-                        "static:MERP_HTAX_SS_050.enableFlag", false), common);
-        assertThat(service.schemaFor("MERP_HTAX_SS_090")).containsExactly(
-                new ExportFilterDefinition("taxRateCode", "税码编码", ExportFilterControl.EXACT_TEXT, null, false),
-                new ExportFilterDefinition("taxRateCodeName", "税码名称", ExportFilterControl.FUZZY_TEXT, null, false),
-                new ExportFilterDefinition("enableFlag", "有效标识", ExportFilterControl.SINGLE_SELECT,
-                        "static:MERP_HTAX_SS_090.enableFlag", false), common);
+        assertThat(service.schemaFor("MERP_HTAX_SS_040")).containsExactly(common);
+        assertThat(service.schemaFor("MERP_HTAX_SS_050")).containsExactly(common);
+        assertThat(service.schemaFor("MERP_HTAX_SS_090")).containsExactly(common);
         assertThat(service.schemaFor("MERP_HTAX_SS_110")).containsExactly(common);
         assertThat(service.schemaFor("UNKNOWN")).isEmpty();
         assertThat(service.schemaFor("CURRENCY")).isEmpty();

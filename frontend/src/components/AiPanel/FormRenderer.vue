@@ -9,9 +9,16 @@
         data-testid="gf-fields"
     >
       <div class="flex flex-col gap-[8px]">
-        <p v-if="fullTitle"
-           class="m-0 break-words text-[12.6px] font-semibold leading-[1.55] text-[#1f2328] [overflow-wrap:anywhere]"
-           data-testid="gf-full-title">{{ fullTitle }}</p>
+        <div v-if="fullTitle" class="flex items-baseline justify-between gap-x-[10px]">
+          <p class="m-0 min-w-0 flex-1 break-words text-[12.6px] font-semibold leading-[1.55] text-[#1f2328] [overflow-wrap:anywhere]"
+             data-testid="gf-full-title">{{ fullTitle }}</p>
+          <span v-if="isSelectionForm"
+                class="flex-none whitespace-nowrap text-[12px] leading-[1.55] text-[#57606a]"
+                data-testid="gf-selection-count">{{ selectionCountText }}</span>
+        </div>
+        <span v-else-if="isSelectionForm"
+              class="block text-[12px] leading-[1.55] text-[#57606a]"
+              data-testid="gf-selection-count">{{ selectionCountText }}</span>
         <div v-for="field in schema.fields" :key="field.key">
           <div
               v-if="isSectionStart(field)"
@@ -644,6 +651,39 @@ function isInteractiveSelection(field: FormFieldSpec): boolean {
 function selectionRowsFor(): readonly SelectorDefRow[] {
   return props.readonly === true ? readonlyOptionRows.value : selectionRows.value
 }
+
+/**
+ * 数量口径 = 实际可见的表格行集合：部分定义加载时按已加载行计数，避免 `2/1`；
+ * 定义尚未加载（或正在加载）时回退 options；加载失败/已加载为空时不虚报 N/N。
+ */
+const selectionCountCodes = computed<readonly string[]>(() => {
+  if (!isSelectionForm.value) {
+    return []
+  }
+  const rows = selectionRowsFor()
+  if (rows.length > 0) {
+    return rows.map((row) => row.code)
+  }
+  const pending = selectionLoading.value || (!selectionLoaded.value && !selectionError.value)
+  return pending ? (selectionField.value?.options ?? []).map((option) => option.value) : []
+})
+
+/** 已选 = 受控模型与表格行集合的交集：勾选/全选/取消/草稿恢复都实时反映。 */
+const selectionSelectedCount = computed(() => {
+  const field = selectionField.value
+  if (field === null) {
+    return 0
+  }
+  const codes = new Set(selectionCountCodes.value)
+  return multiValues(field).filter((code) => codes.has(code)).length
+})
+
+const selectionTotalCount = computed(() => selectionCountCodes.value.length)
+
+const selectionCountText = computed(() => t('ai.gf.definitionSelection.selectedCount', {
+  selected: selectionSelectedCount.value,
+  total: selectionTotalCount.value
+}))
 
 async function loadSelectionDefinitions(): Promise<void> {
   const field = selectionField.value
