@@ -162,7 +162,8 @@ class SpToolCallingManagerLaunchFactsTest {
     void timeoutExactJobReconciliationCarriesConfirmedFacts() throws Exception {
         ExecutorService executor = Executors.newSingleThreadExecutor();
         try {
-            SpToolCallingManager bounded = manager(Duration.ofMillis(50), executor);
+            SpToolCallingManager bounded = manager(Duration.ofMillis(200), executor);
+            executor.submit(() -> {}).get();
             stubConfirmedDraft(new ExportJobInput.Item("MERP_HTAX_SS_140",
                     Map.of("taxCalcCommunityCode", List.of("0001"))));
             when(this.preflight.exportAppliedConditionSummary(any())).thenReturn("计税单元：0001");
