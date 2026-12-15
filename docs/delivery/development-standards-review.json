@@ -2723,6 +2723,87 @@
           "reason": "逐 hunk 审查并 reverse-check 8 个生产文件与 12 个测试文件；7 个核心生产文件与 AiController 已执行 IDEA Reformat 返回 ok；RED/GREEN 日志（compat-red.log、compat-feedback-red.log、compat-green-focused.log、compat-feedback-green.log）与独立 target 编译日志 compat-compile.log 真实记录；聚焦通过 5/5、15/15 等结果，既有无关失败单列不冒充全绿；真实 Redis 6391 仅验证原生 API 探针，正式真实 Redis/Cluster 集成与全量/E2E 为 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:7c025a96323a8522f9b9480603e69723128dcea268521a54202dcfc4ffcfdd72",
+      "status": "reviewed",
+      "reason": "续跑通知与滚动恢复方案文档（2026-12-15 修订版，DESIGN_APPROVED）提交：方案目标为修复非持租实例 LEASE_HELD_ELSEWHERE 仅一次 35 秒重试及崩溃/滚动后已决 SUSPENDED 的 180 秒恢复空窗；明确全局 ai:recovery:due 先行注册且失败按 AI_REDIS_UNAVAILABLE 失败关闭，身份 due 事后补偿失败仅 WARN；分离禁止 defer 判据（SUSPENDED 存在非 BACKEND 外部项，不分 PENDING/已决）与允许续跑判据（无 PENDING 非 BACKEND 外部项，未决保持 PENDING_UNRESOLVED 禁止执行）；新增专用通知频道并按 owner+epoch 精确订阅退订及回调 Redis 真值复核；LEASE_HELD_ELSEWHERE 六次 1/2/4/8/16/32 秒共 63 秒有界重试；保留 member/TTL/持久键兼容并明确混合滚动旧 pod 延迟及回滚边界；仅静态设计审查，测试/Redis/多实例/滚动为 NOT_RUN。本次仅提交方案文档与 v4 审查记录，不实施生产代码。",
+      "reviewedAt": "2026-12-15T21:29:36+08:00",
+      "reviewer": "agent-408 / DeepSeek/deepseek-flash（续跑通知恢复方案文档提交准备执行者）",
+      "specChanges": [
+        {
+          "change": "方案目标与边界：只做可靠性小修，不新增 v2 索引、eventVersion、第二 member 格式、新持久 key 或新 TTL，不改正常 park 放租、RUNNING 180 秒窗口、26h TTL、decided/claim/fence/ledger/idem，不删 unresolvedEnding、到期收敛、120 秒 sweep、启动扫描或既有 retryDispatch。",
+          "reason": "解决 373 基线两类恢复问题，同时把改动限制在既有恢复链，避免扩大协议和新架构范围。",
+          "impact": "后续实施仅调整续跑通知与滚动恢复最小路径；本次仅提交 DESIGN_APPROVED 方案文档，不修改生产代码。"
+        },
+        {
+          "change": "全局 due 先行：决策接受前先注册或提前全局 ai:recovery:due 的三字段 member，全局注册失败按现有 AI_REDIS_UNAVAILABLE 失败关闭；pending 原子写与回执成功后补偿身份 ai:recovery:due:<tenant>:<user>，身份补偿失败仅 WARN。",
+          "reason": "全局索引是启动扫描和 sweep 恢复完整 tenantId/userId/runId 的必备凭据，不能后置为可选优化，也不能让已接受决策失去全局发现来源。",
+          "impact": "全局注册失败不接收决策且不返回成功；身份补偿失败不改变成功 POST/回执/decided 结果，由全局索引先接管；两个索引分别写入，不跨槽 Lua。"
+        },
+        {
+          "change": "分离禁止 defer 判据与允许续跑判据：SUSPENDED 且存在非 BACKEND 外部项时无论 PENDING 或已决均禁止 defer；允许续跑仍要求 SUSPENDED 且不存在 PENDING 的非 BACKEND 外部项，未决必须 PENDING_UNRESOLVED 不得执行。",
+          "reason": "封闭全局先行注册后未决扫描 defer 再在决策后退出导致重新等待 180 秒的竞态，同时防止把禁止 defer 误当允许执行。",
+          "impact": "覆盖多卡片 KIND_CONFIRM/KIND_FRONTEND 与全部已决状态；普通 RUNNING 和无非 BACKEND 外部项候选保持原 180 秒逻辑；未决候选只禁止 defer 不执行工具。"
+        },
+        {
+          "change": "新增独立 ai:resume-notify:<tenant>:<user>:<runId> 通知频道及 ResumeNotifyListener，订阅绑定 (runId, owner, epoch)，取租/自抢/交棒/续租登记均保证订阅建立，按 owner+epoch 精确退订，UNAVAILABLE 不按已丢租处理。",
+          "reason": "结果落库后主动通知持租者立即续跑，同时避免复用 ai:wake、旧代次迟到退订影响新 epoch 以及回调参数跳过恢复路径。",
+          "impact": "发布失败、订阅缺失或通知丢失只 WARN 不影响 POST；回调按 RunIdentityScope、Redis verifyHeld 真值复核、重读快照和 pending 后调用 triggerResume(runId, false, true)，监听线程只做有界派发。"
+        },
+        {
+          "change": "LEASE_HELD_ELSEWHERE 由单次 35 秒改为现有单线程 retryScheduler 上 1/2/4/8/16/32 秒六次探测，总窗口 63 秒；启动扫描遇 LEASE_HELD_ELSEWHERE 或单飞让位使用携带完整身份的异步有界后续任务；增加只读 isResuming(runId) 供 ConfirmGate 复核执行体。",
+          "reason": "覆盖当前 30 秒租约 TTL 及必要余量，避免通知丢失或 holder 崩溃时长期空窗，同时不在 ScanFlight/sweepExecutor 内 sleep 或占用调度线程。",
+          "impact": "每次只经 acquireFenced 抢租且耗尽不自行 rearm，交由 recovery due、120 秒 sweep 与启动扫描兜底；不增加共享 retryKey/Redis 计数；既有 retryDispatch 15 次、2-30 秒与耗尽一次 unresolvedEnding 不变。"
+        },
+        {
+          "change": "滚动与回滚边界：保持相同 member、TTL、pending/snapshot 字段和持久 key；混合滚动期旧 pod 仍执行旧 35 秒/180 秒逻辑并可暂时 defer 新 score，新代码加速保证仅适用于新路径或旧实例全部退出后，回滚验证覆盖旧写者 defer 后新代码再次发现。",
+          "reason": "避免在双向数据兼容基础上错误宣称混合滚动期已消除全部旧延迟，并明确旧实例与回滚场景的可恢复边界。",
+          "impact": "新实例通过决策、启动扫描和运行期补偿再次发现候选，不要求旧实例理解通知；文档如实限定加速范围，不修改既有持久协议。"
+        },
+        {
+          "change": "验证与证据边界：列出单元/集成、真实 Redis 6391、多实例与滚动验证要求；真实 Cluster/多实例/滚动不可用时逐项标记 NOT_RUN，不得用 standalone 或单测冒充。",
+          "reason": "明确后续实施验收所需的真实执行证据与不可伪造边界，并记录本次提交只有静态 DESIGN_APPROVED 审查。",
+          "impact": "本次文档提交对应测试、构建、真实 Redis/Cluster、多实例与滚动验证均为 NOT_RUN；不声称方案已实施或已验收。"
+        }
+      ],
+      "files": [
+        {
+          "path": "docs/delivery/ai-dialogue-resume-notification-recovery-plan-2026-12-15.md",
+          "status": "checked",
+          "reason": "新增续跑通知与滚动恢复最小改造方案文档（2026-12-15 修订版），与外部独立审查报告 k3-resume-recovery-plan-review.md 末尾 DESIGN_APPROVED 静态 scoped 复审结论一致；内容覆盖目标边界、全局 due 先行、禁止 defer 与允许续跑判据分离、owner+epoch 订阅、63 秒有界重试、滚动兼容和 NOT_RUN；本次仅提交该文档与 v4 审查记录，不夹带生产代码。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "方案文档未新增或修改依赖，仅复用既有 Redis/PubSub、retryScheduler 和恢复链能力，未引入公共工具或新依赖；本次无生产代码改动。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "方案文档仅记录设计约束与接口语义，未修改 Java/JS 源码、方法签名、命名或代码格式；本次无生产代码提交，后续实施再按门禁审查。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "方案规定全局注册失败按现有 AI_REDIS_UNAVAILABLE 失败关闭，身份补偿失败、通知发布/订阅缺失/丢失只 WARN 且可观测，不掩盖异常；不引入静默吞错或日志泄露，文档本身未实施代码。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "方案文档不涉及前端页面交互、卡片、表单、i18n 或用户可见 ToC 文案，仅描述后台续跑调度、恢复索引与滚动接管机制。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "方案规定全局 due 先行、禁止 defer 与允许续跑判据分离、owner+epoch 通知订阅与 verifyHeld 真值复核、63 秒有界重试不阻塞扫描，保持既有三字段 member/TTL/持久 key 且不新增 v2 索引或跨槽 Lua；本次仅提交文档未改协议实现。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "方案文档未修改 UTF-8、SSE/JSON 流式解析、代理对或字素簇截断逻辑；通知载荷仅含 runId 或非空调度标记，不涉及文本解析变更。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "方案批准依据为外部独立审查报告 k3-resume-recovery-plan-review.md 末尾 DESIGN_APPROVED 静态 scoped 复审；本次提交仅包含方案文档与 v4 审查记录，未运行测试、构建、真实 Redis/Cluster、多实例或滚动验证，方案第 6 节相关验证均如实标记 NOT_RUN，不冒充实施或验收通过。"
+        }
+      }
     }
   ]
 }
