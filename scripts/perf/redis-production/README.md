@@ -8,7 +8,7 @@ backend/src/test/java/com/example/configmgr/perf/production/
 
 复用现有 `HarnessConfig / RedisHarness / Manifest / HarnessMetrics / OutputWriter`，输出同名的 `manifest.json`、`results.json`、`protocols.json`、`verify.json`、`cleanup.json`。只连接显式隔离的 Redis；不启动 HTTP 服务、不执行项目测试、不驱动模型。DB 候选、事务、附件和文件依赖使用 Mockito 或场景独立目录隔离，Redis 命令、Lua、runner 和业务断言均由真实生产实现执行。
 
-**`test-compile` 已通过；真实 standalone / Cluster 执行与性能执行尚未执行（NOT_RUN）。真实 standalone/Cluster 结果必须由下述隔离设备执行产生，不能用静态编译代替实测 PASS，未实测前不得宣称性能或覆盖达标。**
+**静态 `test-compile` 已通过；完整 23/23 场景 standalone、真实 Cluster 与性能达标验收尚未执行（NOT_RUN）。现有真实 standalone 证据仅为两次 dirty 工作区的单场景开发证据（`_perf-b3-run-01/02`，standalone `127.0.0.1:6391`，`coverageStatus=PARTIAL / scenario subset`），不能作为 clean HEAD 验收或性能达标证据。真实 clean HEAD standalone/Cluster 结果必须由下述隔离设备执行产生，不能用静态编译代替实测 PASS，未实测前不得宣称性能或覆盖达标。**
 
 ## 终态错误分类与证据边界
 
@@ -25,11 +25,11 @@ backend/src/test/java/com/example/configmgr/perf/production/
 
 本入口无 HTTP、无真实模型，且 DB 候选等依赖使用 Mockito，因此无论直驱场景是否 PASS，都**不能外推证明**新的 assistant reasoning 捕获、API history 完整性（同 run 的最终 assistant、reasoning/工具/表单 parts、顺序和最终结局）或 `DONE + transcriptDegraded` 契约。上述三项必须取得真实 HTTP/API/SSE、真实 Redis 键与 TTL、以及真实业务数据库中既有业务结果的对照证据；AI 会话及运行数据仍不得落库，不能用 Mockito、静态编译或本直驱矩阵替代这些运行证据。
 
-## 场景清单（22）
+## 场景清单（23）
 
-当前 catalog 实际注册 22 个场景：P0 6、P1 8、P2 8。旧清单中已删除的旧场景不恢复，也不作为当前矩阵或覆盖声明。
+当前 catalog 实际注册 23 个场景：P0 7、P1 8、P2 8。旧清单中已删除的旧场景不恢复，也不作为当前矩阵或覆盖声明。
 
-### P0：删除主事故面与核心写协议（6）
+### P0：删除主事故面与核心写协议（7）
 
 - `startup_runner_active_scan_1m`（专用百万规模设备外部证据边界，独立属性标注）
 - `run_hitl_decision_claim_complete`（保留 HITL 单胜者/取消原子性/旧 epoch fence 与 run ledger/idem 断言）
@@ -37,6 +37,7 @@ backend/src/test/java/com/example/configmgr/perf/production/
 - `kb_generation_prune_recovery`
 - `lease_fenced_takeover_cluster`（run lease 与 B7 compaction lease 单创建者/epoch/takeover/fence 断言）
 - `conversation_event_snapshot_terminal`（B6：events/snapshot/replay/gap/trim、terminal attempt/receipt/commit/replay）
+- `conversation_recovery_decision_terminal`（B3a/B3d：真实 RunStore/LeaseService/ClaimCoordinator/ConversationFactStore/RedisConversationEventStore/TerminalCommit/ConversationTerminalKernel/RecoveryCoordinator 边界；`ToolPreflightService.inspect` 真实预检；APPROVE/REJECT/CANCEL 三套独立 conversation/run/card/turn fixture；新 run 首次派发前故障注入与重试无重复副作用；受控屏障下观察真实 `RENEW_SCRIPT` 续租刷新 TTL（未按未续租速率衰减）且 fence 保持，再经真实 `ConversationTerminalKernel.tryCommit` + receipt replay + `RunStore.get` 重读完成终态。**覆盖边界仅限恢复协调、租约续租、组合写门、终态提交与幂等**：工具执行入口 `RecoveryTools` 是受控 fixture（只真实调用 `ToolPreflightService.inspect` 与 `RunStore.appendLedger`），不验证模型生成或完整工具执行主链；`ConfirmGate` 仅列为相关类；`ResilientChatService` 仅执行构造器与 `emitterFor`（依赖 ContextBuilder/ToolRegistry/RunRegistry 为受控 mock），未执行 `buildProjection`/`driveResumed`；`SpToolCallingManager` 仅执行父类构造器，生产 `resolvePending` 被 `RecoveryTools` 覆写未执行；屏障释放后的 cleanup 仅作清理证据，不冒充真实恢复驱动执行证据）
 
 ### P1：高放大接口、跨实例一致性与资源治理（8）
 
@@ -83,7 +84,7 @@ backend/src/test/java/com/example/configmgr/perf/production/
 
 ## 覆盖与故障
 
-默认 `PERF_FAULT_INJECTION=true`、`PERF_FAULT_OPERATIONS=all`。完整 P0–P2 覆盖要求全部 22 场景及以下故障操作启用：
+默认 `PERF_FAULT_INJECTION=true`、`PERF_FAULT_OPERATIONS=all`。完整 P0–P2 覆盖要求全部 23 场景及以下故障操作启用：
 
 ```text
 rpush,sadd,rename,cas,staging_discard,hdel,eval,hgetall,set,get,
@@ -96,9 +97,9 @@ ping,subscribe,zrem,AI_FRAME_APPEND,scan,MEMORY_CLEAR,zrangebyscore,pexpire
 `coverageStatus` 由 harness 在每次写结果前统一评估（不依赖场景执行期的临时状态）：
 
 1. 任一选中场景在**本次执行**中通过 `ProductionScenario.coverageLimit` 声明限制 ⇒ `PARTIAL`，`coverageReason` 记录场景与限制原因；harness 不再回退读取历史 manifest 的 `coverageLimit` 属性，条件限制必须按本次执行重算。
-2. 选中场景不等于完整 22 场景 catalog ⇒ `PARTIAL`（`scenario subset`）。
+2. 选中场景不等于完整 23 场景 catalog ⇒ `PARTIAL`（`scenario subset`）。
 3. 必需故障操作未全部启用 ⇒ `PARTIAL`（`required fault not enabled`）。
-4. 只有完整 22 场景、全部必需 fault 启用且本次没有任何场景级 `coverageLimit` 时才为 `COMPLETE`。
+4. 只有完整 23 场景、全部必需 fault 启用且本次没有任何场景级 `coverageLimit` 时才为 `COMPLETE`。
 
 外部证据边界不转成直驱矩阵的永久 `coverageLimit`，而是保留在 manifest dataset 的独立属性中，不阻断直驱矩阵 `COMPLETE`：
 
@@ -109,7 +110,89 @@ ping,subscribe,zrem,AI_FRAME_APPEND,scan,MEMORY_CLEAR,zrangebyscore,pexpire
 - `memory_find_ids_scan`：仅当本次执行因 DBSIZE 超过 `PERF_MEMORY_FIND_IDS_MAX_KEYSPACE` 或不可知而跳过 SPI SCAN 时声明 `coverageLimit` 并记 `PARTIAL`；隔离小键空间成功执行会清除旧 `coverageLimit`（`generate` 也会清理历史跳过标记），执行真实枚举、排序/反转义、故障降级与恢复断言。
 - `run_hitl_decision_claim_complete` 继续保留当前有效 run/claim/cancel 键形、同槽断言、HITL 单胜者/取消原子性/旧 epoch fence，以及 run ledger/idem 断言，不因组件级场景标注而删减。
 
-外部浏览器、专用设备与单 master 定向故障验收需要独立证据；直驱矩阵 `COMPLETE` 只表示完整 22 场景与必需故障点执行完整，不得据此外推这些外部路径 PASS，也不得把外部属性改写成直驱结果。
+外部浏览器、专用设备与单 master 定向故障验收需要独立证据；直驱矩阵 `COMPLETE` 只表示完整 23 场景与必需故障点执行完整，不得据此外推这些外部路径 PASS，也不得把外部属性改写成直驱结果。
+
+## 性能门禁与覆盖口径（23 场景）
+
+- 23/23 场景的功能断言、provenance 与清理验证都必须通过；`conversation_recovery_decision_terminal` 与其余 21 个真实 Redis 场景必须有 `count>0` 的真实命令延迟样本（`p50/p95/p99/max` 与 `failedCommands` 归因写入 `results.json`）。
+- `startup_topology_contract` 是零命令契约场景：显式 `metricStatus=NOT_APPLICABLE`，不得有 Redis 命令样本（不得为凑样本额外发 PING），并以 `topology_binding_emits_no_redis_commands` 为产品断言。
+- 性能门禁 `ProductionPerformanceGate` 不提供统一默认阈值；每个真实 Redis 场景必须显式提供正整数的 `PERF_MAX_P95_MS_<SCENARIO>` 与 `PERF_MIN_SAMPLES_<SCENARIO>`（`<SCENARIO>` 为场景 ID 大写）。缺失、非法（非正整数/0/负数/非数字）或样本数不足均进入 `unknown` 且门禁不通过，p95 超限进入失败；`measure`/`verify` 与进程退出码均受影响。`startup_topology_contract` 继续 `NOT_APPLICABLE` 且要求零样本；场景状态为 `null`/非 `ok`、planned fault 零触发（planned != fired）或存在 `unfiredFaults` 均判失败。
+- `.env.example` 中上述变量全部留空作为待填写模板，不提供推荐值或默认通过值；上线/验收阈值由执行方按场景容量目标显式填写。
+- `verify` 在 cleanup 前核对功能、性能、provenance 与 retained；cleanup 后再次 `verify` 必须 23/23 dataset 均为 `state=cleaned`、`residue=0`、`retainedPresent=true`。`--keep` 或 cleanup dry-run 不得形成“cleanup 后 ok”的证据。
+- 预期故障注入按 `scenario/stage/command/expectedFaultId/reason` 恰好记录一次；任何未匹配预期故障规则的失败都会使 verify 失败。
+
+### 每场景性能门禁变量（22 个真实 Redis 场景）
+
+以下每个场景都需要同时设置 `PERF_MAX_P95_MS_<SCENARIO>` 与 `PERF_MIN_SAMPLES_<SCENARIO>` 两个正整数值；变量缺失或非法时该场景为 `unknown`，整次门禁不通过。`startup_topology_contract` 为 `NOT_APPLICABLE`，无需且不得设置阈值来凑样本。
+
+| 场景 ID | 最小样本变量 | 最大 P95 变量 |
+| --- | --- | --- |
+| `startup_runner_active_scan_1m` | `PERF_MIN_SAMPLES_STARTUP_RUNNER_ACTIVE_SCAN_1M` | `PERF_MAX_P95_MS_STARTUP_RUNNER_ACTIVE_SCAN_1M` |
+| `run_hitl_decision_claim_complete` | `PERF_MIN_SAMPLES_RUN_HITL_DECISION_CLAIM_COMPLETE` | `PERF_MAX_P95_MS_RUN_HITL_DECISION_CLAIM_COMPLETE` |
+| `memory_concurrent_cas_and_staging` | `PERF_MIN_SAMPLES_MEMORY_CONCURRENT_CAS_AND_STAGING` | `PERF_MAX_P95_MS_MEMORY_CONCURRENT_CAS_AND_STAGING` |
+| `kb_generation_prune_recovery` | `PERF_MIN_SAMPLES_KB_GENERATION_PRUNE_RECOVERY` | `PERF_MAX_P95_MS_KB_GENERATION_PRUNE_RECOVERY` |
+| `lease_fenced_takeover_cluster` | `PERF_MIN_SAMPLES_LEASE_FENCED_TAKEOVER_CLUSTER` | `PERF_MAX_P95_MS_LEASE_FENCED_TAKEOVER_CLUSTER` |
+| `conversation_event_snapshot_terminal` | `PERF_MIN_SAMPLES_CONVERSATION_EVENT_SNAPSHOT_TERMINAL` | `PERF_MAX_P95_MS_CONVERSATION_EVENT_SNAPSHOT_TERMINAL` |
+| `conversation_recovery_decision_terminal` | `PERF_MIN_SAMPLES_CONVERSATION_RECOVERY_DECISION_TERMINAL` | `PERF_MAX_P95_MS_CONVERSATION_RECOVERY_DECISION_TERMINAL` |
+| `job_watchdog_singleflight` | `PERF_MIN_SAMPLES_JOB_WATCHDOG_SINGLEFLIGHT` | `PERF_MAX_P95_MS_JOB_WATCHDOG_SINGLEFLIGHT` |
+| `task_delete_slow_redis_lock_hold` | `PERF_MIN_SAMPLES_TASK_DELETE_SLOW_REDIS_LOCK_HOLD` | `PERF_MAX_P95_MS_TASK_DELETE_SLOW_REDIS_LOCK_HOLD` |
+| `task_event_pubsub_fanout` | `PERF_MIN_SAMPLES_TASK_EVENT_PUBSUB_FANOUT` | `PERF_MAX_P95_MS_TASK_EVENT_PUBSUB_FANOUT` |
+| `task_event_slow_emitter_saturation` | `PERF_MIN_SAMPLES_TASK_EVENT_SLOW_EMITTER_SATURATION` | `PERF_MAX_P95_MS_TASK_EVENT_SLOW_EMITTER_SATURATION` |
+| `transcript_large_pagination` | `PERF_MIN_SAMPLES_TRANSCRIPT_LARGE_PAGINATION` | `PERF_MAX_P95_MS_TRANSCRIPT_LARGE_PAGINATION` |
+| `kb_refresh_large_corpus` | `PERF_MIN_SAMPLES_KB_REFRESH_LARGE_CORPUS` | `PERF_MAX_P95_MS_KB_REFRESH_LARGE_CORPUS` |
+| `redis_availability_down_recovery` | `PERF_MIN_SAMPLES_REDIS_AVAILABILITY_DOWN_RECOVERY` | `PERF_MAX_P95_MS_REDIS_AVAILABILITY_DOWN_RECOVERY` |
+| `fact_summary_compaction_lease_cas` | `PERF_MIN_SAMPLES_FACT_SUMMARY_COMPACTION_LEASE_CAS` | `PERF_MAX_P95_MS_FACT_SUMMARY_COMPACTION_LEASE_CAS` |
+| `task_event_redis_down_lazy_start` | `PERF_MIN_SAMPLES_TASK_EVENT_REDIS_DOWN_LAZY_START` | `PERF_MAX_P95_MS_TASK_EVENT_REDIS_DOWN_LAZY_START` |
+| `cancel_and_observation_lifecycle` | `PERF_MIN_SAMPLES_CANCEL_AND_OBSERVATION_LIFECYCLE` | `PERF_MAX_P95_MS_CANCEL_AND_OBSERVATION_LIFECYCLE` |
+| `memory_find_ids_scan` | `PERF_MIN_SAMPLES_MEMORY_FIND_IDS_SCAN` | `PERF_MAX_P95_MS_MEMORY_FIND_IDS_SCAN` |
+| `kb_cache_outage_fallback` | `PERF_MIN_SAMPLES_KB_CACHE_OUTAGE_FALLBACK` | `PERF_MAX_P95_MS_KB_CACHE_OUTAGE_FALLBACK` |
+| `ai_model_catalog_cache` | `PERF_MIN_SAMPLES_AI_MODEL_CATALOG_CACHE` | `PERF_MAX_P95_MS_AI_MODEL_CATALOG_CACHE` |
+| `create_task_draft_merge_large` | `PERF_MIN_SAMPLES_CREATE_TASK_DRAFT_MERGE_LARGE` | `PERF_MAX_P95_MS_CREATE_TASK_DRAFT_MERGE_LARGE` |
+| `health_degradation_observability` | `PERF_MIN_SAMPLES_HEALTH_DEGRADATION_OBSERVABILITY` | `PERF_MAX_P95_MS_HEALTH_DEGRADATION_OBSERVABILITY` |
+
+执行 `./run.sh all --execute` 前必须提供全部适用变量，否则 `measure`/`verify` 的 gate 决策为 `unknown`/失败并返回非零退出码。每个变量的值必须是正整数；`.env.example` 中它们全部为空占位，不提供推荐值或默认通过值。
+
+**Cluster clean HEAD 与 SHA 一致性**：最终 standalone 与 Cluster 证据必须来自同一已提交 clean HEAD（`git status --porcelain` 为空，HEAD 与 standalone 证据提交一致），且两份 provenance 的 `class/source/Lua SHA` 必须逐项一致；任何 SHA 缺失、`unavailable`、`error` 或不一致均使 verify 失败。本地 dirty 工作区只允许作为带 `dirty=true` 标记的开发证据，不能作为 clean HEAD 验收证据。
+- 新综合场景只登记并清理本场景 owned 键：old/new run 的 run/runstate/pending/claim/ledger/idem/seq/xevents/lease/fence/epoch/req/decided/xack/xtrim/receipt/attempt/ack、会话 meta/turns/turn/pending/summary/feedback/artifactRefs/guard/throttle/claim/claimFence/claimEpoch/events/snapshot/trim、session current/active/runs 索引以及 `ai:v1:due`、`ai:recovery:due` 成员；继续只用精确 `DEL/HDEL/ZREM`，不引入 `KEYS/FLUSH/SCAN` 清理。
+
+## 证据边界与不在本矩阵范围
+
+- **滚动部署不在本矩阵声明**：多实例滚动升级、浏览器多页签/刷新与连接恢复由 cluster3 多实例/浏览器验收承担，本直驱矩阵不覆盖、也不宣称覆盖。
+- **税则/税码/税区及页面刷新 E2E 不在本矩阵**：这些业务页面与浏览器交互属于另一 E2E 矩阵，不向 Redis 低层性能场景硬塞。
+- **ConfirmGate 不在恢复综合场景的已执行路径**：`conversation_recovery_decision_terminal` 的决策路径不经过 `ConfirmGate`，仅作为相关类记录，不写为已执行类。
+- **恢复综合场景不声明模型生成/完整工具主链**：该场景的真实执行类只包含存储/租约/claim/协调器/kernel/预检；`ResilientChatService` 仅真实执行构造器与 `emitterFor`（依赖 `ContextBuilder`/`ToolRegistry`/`RunRegistry` 为受控 mock），未执行 `buildProjection`/`driveResumed`，既不属于“未执行”也不属于受控 fixture；`SpToolCallingManager` 仅执行父类构造器，生产 `resolvePending` 被 `RecoveryTools` 覆写未执行；`ConfirmGate` 仅列为相关类；`ContextBuilder`、`ToolRegistry`、`RunRegistry` 与工具执行入口 `RecoveryTools` 均属受控 fixture，不写为已执行生产主链。屏障释放时新 run 已由真实 kernel 提交终态，恢复驱动会因非 RUNNING 跳过，因此 barrier 后只证明 context/claim/lease 清理，不证明真实恢复驱动执行。场景覆盖范围仅为恢复协调、续租、组合写门、终态提交与幂等。
+- **续租证据口径**：受控屏障观察的是真实 `RENEW_SCRIPT` 刷新 TTL 且未按未续租的 500ms 速率衰减、lease 值与 fence 保持不变，不宣称 TTL 单调增加；现有开发证据 Run 1 为 `2982→2938`、Run 2 为 `2851→2889`，两次 fence 均保持为 `2`。
+- **clean HEAD 与 SHA 一致性**：最终 standalone 与 Cluster 若声称验证同一实现，必须在同一 clean HEAD 基线上执行；Cluster 命令先检查工作区干净，并要求 `class/source/Lua SHA` 与最终 standalone 证据逐项一致。本地 dirty 工作区只能作为带明确 dirty 标记的开发证据，不能作为 clean HEAD 验收证据；dirty 结果只有在所有 class/source/Lua SHA 全部吻合并明确标记 `dirty=true` 时才允许记录。
+- 每批提交只能纳入本批批准文件，不得夹带无关 dirty 变更；本轮新增批准文件为场景类、catalog、gate 与 README（provenance 类清单如主控要求需单独补入批次文件，不在本批擅自修改）。
+
+## standalone 6391 设备执行命令
+
+```bash
+cd <repo>/scripts/perf/redis-production
+export MVN=/path/to/apache-maven/bin/mvn
+export PERF_MVN_MODE=offline
+export REDIS_MODE=standalone
+export REDIS_HOST=127.0.0.1
+export REDIS_PORT=6391
+export REDIS_DB=0
+export PERF_ISOLATED_ENV=true
+export PERF_NAMESPACE=prod-sa-smoke-001
+export PERF_OUTPUT_DIR=./out-sa-smoke-001
+export PERF_PROFILE=smoke
+export PERF_SCENARIOS=                    # 空 = 全部 23 场景，串行执行
+# 必须显式设置全部适用场景的 PERF_MAX_P95_MS_<SCENARIO> 与 PERF_MIN_SAMPLES_<SCENARIO> 正整数值（见上表）
+
+./run.sh doctor
+./run.sh all --execute
+
+# 也可分阶段复核同一证据链（generate→measure→verify→cleanup→再次 verify）：
+./run.sh generate --execute
+./run.sh measure --execute
+./run.sh verify
+./run.sh cleanup                      # dry-run，只列计划
+./run.sh cleanup --execute
+./run.sh verify
+```
 
 ## 配置
 
@@ -129,8 +212,11 @@ ping,subscribe,zrem,AI_FRAME_APPEND,scan,MEMORY_CLEAR,zrangebyscore,pexpire
 
 ## Cluster 设备执行命令
 
+> 前置：必须在待验收的 **clean HEAD** 基线上执行（`git status --porcelain` 为空，HEAD 与 standalone 证据的提交一致）；本机 dirty 工作区只能产出带明确 `dirty=true` 标记的开发证据。同一实现的前置由主控把批准变更提交到同一基线后满足，本批不夹带无关 dirty 变更。Cluster 证据必须与最终 standalone 证据的 `class/source/Lua SHA` 逐项一致；任何 SHA 缺失、`unavailable`、`error` 或不一致都使 verify 失败。滚动部署与税则页面 E2E 不在本矩阵声明范围。
+
 ```bash
 cd <repo>/scripts/perf/redis-production
+git status --porcelain                  # 必须为空（clean HEAD）
 export MVN=/path/to/apache-maven/bin/mvn
 export PERF_MVN_MODE=offline             # 新设备缺依赖时改 online
 export REDIS_MODE=cluster
@@ -141,7 +227,8 @@ export PERF_CONFIRM_REMOTE=true
 export PERF_NAMESPACE=prod-cl-smoke-001
 export PERF_OUTPUT_DIR=./out-cl-smoke-001
 export PERF_PROFILE=smoke
-export PERF_SCENARIOS=                    # 空 = 全部 22 场景
+export PERF_SCENARIOS=                    # 空 = 全部 23 场景
+# 必须显式设置全部适用场景的 PERF_MAX_P95_MS_<SCENARIO> 与 PERF_MIN_SAMPLES_<SCENARIO> 正整数值（见上表）
 
 ./run.sh doctor
 ./run.sh all --execute
@@ -168,4 +255,4 @@ export PERF_SCENARIOS=startup_runner_active_scan_1m
 ./run.sh all --execute
 ```
 
-Windows CMD 使用相同环境变量并执行 `run.cmd`。外部证据边界（真实浏览器、专用百万设备、单 master 定向故障、legacy 组件兼容场景）保留为 manifest dataset 的独立属性，不作为直驱矩阵的永久 `coverageLimit`；完整 Java 直驱矩阵只有在全部 22 场景、全部必需故障点都执行且本次没有任何场景级 `coverageLimit` 时 `coverageStatus=COMPLETE` 才成立，`COMPLETE` 不代表这些外部路径验收通过。未实测前不得宣称性能或覆盖达标。
+Windows CMD 使用相同环境变量并执行 `run.cmd`。外部证据边界（真实浏览器、专用百万设备、单 master 定向故障、legacy 组件兼容场景）保留为 manifest dataset 的独立属性，不作为直驱矩阵的永久 `coverageLimit`；完整 Java 直驱矩阵只有在全部 23 场景、全部必需故障点都执行且本次没有任何场景级 `coverageLimit` 时 `coverageStatus=COMPLETE` 才成立，`COMPLETE` 不代表这些外部路径验收通过。未实测前不得宣称性能或覆盖达标。
