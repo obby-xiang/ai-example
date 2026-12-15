@@ -544,6 +544,61 @@
           "reason": "按最终暂存区逐 hunk 审查生产 2 个 hunk 与测试新增 3 项及夹具写门桩；RED 日志显示 11 项中 2 failures 1 error 且均命中新增三项（persisted runEpoch=0、真实 validateAttempt 拒绝、写门未生效返回 APPROVED），GREEN 11/11、相邻 66/66、真实编译 1 源文件 BUILD SUCCESS、IDEA Reformat 返回 ok 无 diff；日志路径见 reason，提交后回归与 H10 提交后另行执行且记录时 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:7e210696cb904730ac0f0740219caedb4c17cee8df8b5292f3b92397ed1928a4",
+      "status": "reviewed",
+      "reason": "对当前暂存区三份仅文档变更逐 hunk 复核：docs/research/排查-生产代码非常规实现-2026-12-15.md 为新增 979 行，五域原始候选 13/25/17/15/17 共 87 条完整保留原始严重度、仓库相对路径行号、触发条件、实际影响与排除误报，并含已完成的两处“10 个子包→11 个子包”修订（第 30、466 行）；docs/research/复审-生产代码非常规实现-2026-12-15.md 为新增 783 行，完整记录三路 K3 的 CONFIRMED/DOWNGRADE/NOT_CONFIRMED、降级理由、全部排除项、2 项补充漏报、规格冲突与默认可达性，并含非AI-10 CONFIRMED→DOWNGRADE 与 K3-B 汇总非AI CONFIRMED 11→10、DOWNGRADE 4→5 修订且保留 8a/8b 分项；docs/research/README.md 仅新增第 106、107 条索引与 105→107 计数补记共 5 行，未改既有行。K3 agent-1827 终审 APPROVED、DeepSeek 独立审查 APPROVED，本批零代码/测试/配置改动，无规格变化；已运行 check-docs（退出码 1，仅 4 条未修改历史文档既有命名命中，与本次文件无关）与 check-d6-sync --standards（补记录后复核）；产品测试、编译、构建、E2E 均 NOT_RUN；暂存指纹 sha256:7e210696cb904730ac0f0740219caedb4c17cee8df8b5292f3b92397ed1928a4 与三份暂存文档一致。",
+      "reviewedAt": "2026-12-15T05:42:51.820Z",
+      "reviewer": "K3 agent-1827 终审 APPROVED；DeepSeek 独立审查 APPROVED；DeepSeek agent-297 按暂存区提交",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "docs/research/README.md",
+          "status": "checked",
+          "reason": "逐 hunk 核对仅 1 个 hunk：第 113 行后新增第 106、107 两条索引行及 105→107 计数补记共 +5 行，未修改既有件号、结论、历史计数句或其他内容；索引件号 1–107 连续，新增相对链接与两份文档实际路径一致。"
+        },
+        {
+          "path": "docs/research/复审-生产代码非常规实现-2026-12-15.md",
+          "status": "checked",
+          "reason": "新增文件全文 1 个 hunk（783 行）：三路 K3 裁决、降级理由、全部排除项、2 项补充漏报、规格冲突与默认可达性完整；非AI-10 已改为 DOWNGRADE｜低（原中），K3-B 汇总为非AI CONFIRMED 10 / DOWNGRADE 5 并保留 8a CONFIRMED / 8b NOT_CONFIRMED 分项；与 K3 agent-1827 终审及 DeepSeek 批准一致；仅文档，无代码/测试改动，NOT_RUN 与 dirty 边界明确。"
+        },
+        {
+          "path": "docs/research/排查-生产代码非常规实现-2026-12-15.md",
+          "status": "checked",
+          "reason": "新增文件全文 1 个 hunk（979 行）：五域 13/25/17/15/17 共 87 条候选完整，原始严重度、仓库相对路径行号、触发条件、实际影响、置信度与五域排除误报保留；仅含两处“10 个子包→11 个子包”修订（第 30、466 行）；明确只读静态 NOT_RUN、未改生产实现、dirty 基线与“功能逻辑变化清单：仅文档，无生产变化”；外部证据统一 <LOCAL_EVIDENCE>，无本机绝对路径或密钥。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本批仅新增与修改 docs/research 下三份 Markdown 文档及规范审查记录，未新增或升级任何依赖、工具库或公共代码。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批零 Java 或 TypeScript 源码修改，未改变接口签名、方法结构、集合/空值写法、命名或代码格式，仅整理审计事实文档。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "本批仅文档记录已有静态审计发现，不修改任何生产 catch、日志采样、异常出口或失败关闭实现，不引入运行期行为变化。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批无前端组件、用户可见文案、i18n 资源或确认卡片交互修改，文档仅陈述静态审计与复审结论，未改变当前用户界面。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "本批未修改 Redis 键、Lua 脚本、TTL、租约、锁、并发控制、SSE 协议或配置；文档中相关问题均为只读事实记录，不含修复或行为调整。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批仅写中文 Markdown 文档，未改变 JSON/SSE 解析、UTF-8 解码、文本截断或字素簇处理代码，审计中涉及的字素边界仅为事实描述。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "已逐 hunk 审查三份暂存文档：新增排查文档 979 行、新增复审文档 783 行、README 仅 +5 行索引与计数补记；与 K3 agent-1827 终审 APPROVED、DeepSeek 审查 APPROVED 及实际文件一致；已运行 node scripts/ci/check-docs.mjs（退出码 1，仅 4 条未修改历史文档既有命名命中：docs/research/ai-multitenancy-audit-2026-11-06 下 C/F/G/K 四文件，与本次文件无关）和 node scripts/ci/check-d6-sync.mjs --standards（补记录后由完整 pre-commit 复核）；文档-only 不适用编译与 IDEA Reformat，未运行产品测试、构建、E2E、真实 Redis/Cluster，均 NOT_RUN；暂存指纹 sha256:7e210696cb904730ac0f0740219caedb4c17cee8df8b5292f3b92397ed1928a4 与三份文档一致。"
+        }
+      }
     }
   ]
 }
