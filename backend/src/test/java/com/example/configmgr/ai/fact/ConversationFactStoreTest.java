@@ -5,9 +5,11 @@ import com.example.configmgr.ai.run.ClaimToken;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.RunIdentityScope;
 import com.example.configmgr.ai.tenant.TenantUser;
+import com.example.configmgr.common.AiStateUnavailableException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.data.redis.core.script.RedisScript;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -17,6 +19,10 @@ import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.Mockito.doReturn;
 
 class ConversationFactStoreTest {
 
@@ -1130,6 +1136,26 @@ class ConversationFactStoreTest {
                 .containsExactly(1L, 2L);
         assertThat(snapshot.turns().getFirst().messages()).extracting(MessageFact::messageId)
                 .containsExactly("m1");
+    }
+
+    @Test
+    void appendAndReplaceFailClosedWhenJsonPatchRejected() {
+        this.store.create("conv-patch-fail", CLOCK.instant());
+        long epoch = this.store.currentEpoch("conv-patch-fail");
+        doReturn(-14L).when(this.redis.redis)
+                .execute(any(RedisScript.class), anyList(), any(Object[].class));
+
+        TurnFact appendTurn = new TurnFact("turn-patch-append", 0L, epoch, "req-patch-append",
+                CLOCK.instant(), "FINAL", List.of());
+        assertThatThrownBy(() -> this.store.append("conv-patch-fail", appendTurn))
+                .isInstanceOf(AiStateUnavailableException.class)
+                .hasMessageContaining("json patch failed");
+
+        TurnFact replaceTurn = new TurnFact("turn-patch-replace", 0L, epoch, "req-patch-replace",
+                CLOCK.instant(), "FINAL", List.of());
+        assertThatThrownBy(() -> this.store.replaceTurn("conv-patch-fail", replaceTurn))
+                .isInstanceOf(AiStateUnavailableException.class)
+                .hasMessageContaining("json patch failed");
     }
 
     @Test

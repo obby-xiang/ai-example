@@ -3929,8 +3929,8 @@ public class SpToolCallingManager implements ToolCallingManager {
             appendCurrentRequestUserIfAbsent(out, current, snapshot);
             return out;
         } catch (RuntimeException ex) {
-            log.warn("B1 history rebuild failed runId={} (falling back to current prompt)", snapshot.getRunId(), ex);
-            return List.of();
+            log.warn("B1 history rebuild failed runId={}", snapshot.getRunId(), ex);
+            throw ex;
         }
     }
 

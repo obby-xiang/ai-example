@@ -1170,6 +1170,77 @@
           "reason": "已逐文件逐 hunk 复核 git apply --cached 暂存的纯 patch，确认仅 4 文件、2 个生产文件计入指纹且无 jobs/tabId 内容；独立 K3 终审 APPROVED 与 DeepSeek 复审 APPROVED 及施工报告 remediation-tenant-frontend-report.md 一致；前端未使用 IDEA Reformat；真实 vue-tsc --noEmit 日志 tenant-final-typecheck-20261215.log、eslint src 日志 tenant-final-lint-20261215.log、npm run build 日志 tenant-final-build-20261215.log 保存于 <LOCAL_LOG_DIR>/tenant-frontend/；历史 RED red-20261215.log 为 3 failed/6 passed，GREEN 直接测试 green-direct-20261215.log 9/9、相关身份测试 green-related-20261215.log 16 文件 67/67；提交推送后回归与 HEAD=origin/main 核对结果追加至报告，前端全量、真实浏览器/E2E、KB 前端无调用面未验收均 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:cf09f37bfa24df9f8e5253cf555f64297b41b6354c47f6b7f4cc6d3fd89912c1",
+      "status": "reviewed",
+      "reason": "按独立 K3 纯 G1 终审 APPROVED（remediation-g1-k3-review.md 第八节）与独立 DS APPROVED（remediation-g1-ds-review.md）的纯包流程，在外部完整 HEAD 源码归档上应用 review-packages/pure-g1.diff 形成纯 post-image 并完成真实编译与测试后才继续提交；真实仓库使用 git apply --cached 精确暂存，8 个暂存文件均在 pure-g1.stat 范围内，git show :path 与外部 g1-only 副本逐字节一致（8/8），git diff --cached --check 通过，无共享工作区其他 hunk。3 个纳管生产文件分别为 ConversationFactStore（FACT_JSON_PATCH_LUA/append/replace/-14 与 required 读取）、RunStore（仅 CONSUME_COMPACTION_ATTEMPT_SCRIPT 2 hunk）、SpToolCallingManager（仅 b1History 1 hunk）；5 个测试文件按规则排除于指纹但同批暂存。已在 3 个生产文件执行 IDEA Reformat Code，格式化返回的差异仅影响工作区（其他并行 hunk 与 Lua text block 空行格式变化），未纳入暂存区，cached 仍保持 pure-g1.diff 内容。纯 post-image 证据：外部 HEAD archive SHA-256 b8c6b49c7c0298014d44e4971916b3a5aec813d274060cf78e670c7fbde0b2d6，pure-main-compile.log 编译 418 个 HEAD 主源码文件退出码 0；6391 真实 Redis PING 输出 +PONG；pure-g1-direct-green.log 为 G1 直接测试 67/67 通过（0 skipped/0 aborted，含 ConversationFactStoreRealRedisTest 8 项与 RunStoreCompactionFidelityRealRedisTest 5 项真实 6391 Lua 测试）；pure-g1-related-green.log 为相关测试 53/53 通过（0 skipped/0 aborted）。完整直接类运行另有 10 个 purge/delete 既有基线失败，已在未打 pure patch 的 HEAD baseline ConversationFactStore 上复现为相同失败，与 G1 无关，G1 相关选择已单独通过并如实记录，未把既有失败写成 G1 PASS。pure-g1.diff SHA-256 b51500469669b5b01865e31800838e2ce101ba8774d010db6d462bd0a3776c5e；全量测试、真实 Redis Cluster、多实例、真实模型、E2E 均 NOT_RUN；推送后回归结果追加至 remediation-g1-report.md。",
+      "reviewedAt": "2026-12-15T17:24:47+08:00",
+      "reviewer": "agent-371 / DeepSeek/deepseek-flash（G1 纯包提交与回归代理）",
+      "specChanges": [
+        {
+          "change": "ConversationFactStore 增加 FACT_JSON_PATCH_LUA 无损 JSON 定位器，APPEND_SCRIPT/REPLACE_SCRIPT 仅替换顶层 turnSeq/epoch 与 messages[].messageSeq、parts[].partSeq 的数值 token，保留其余 ProtocolJson 原文；pcall(cjson.decode) 失败或 patch 定位失败在写入前返回 -14，Java append/replaceTurn 将 -14 映射为 AiStateUnavailableException；readTurns/readTailTurns/readTurnsPagewise/readTurn 对 pipeline 数量、畸形 hash、损坏 JSON/seq 与 required turn 缺失 fail-closed。",
+          "reason": "满足 G1 的 B1 事实 JSON 写回保真与一致读取要求，避免 cjson 重编码改变字段顺序/空数组/大整数/sentinel 与损坏数据被静默降级，并保证 required pending 所引用的 turn 缺失时失败关闭。",
+          "impact": "append/replace 仅在原 ProtocolJson 文本上更新服务端序号，metadata 与协议内容逐字节保留；-14 走 AiStateUnavailableException；required turn HASH/fact/id 缺失抛异常，非 required 缺失保持与 HEAD 相同的跳过行为（pure G1 不引入 degraded 字段依赖）；pipeline 数量不一致、hash 结果畸形与损坏 JSON 改为失败关闭。"
+        },
+        {
+          "change": "RunStore.CONSUME_COMPACTION_ATTEMPT_SCRIPT 新增顶层无损 JSON 定位器 patch_compaction_json，仅替换 autoCompactionAttempts/overflowCompactionAttempts 目标字段数值 token，字段缺失时在顶层对象闭合前插入；目标字段非 number 或 patch 失败返回 0 不写 SET，成功仍为 SET ... PX pttl。",
+          "reason": "G1 要求压缩尝试次数脚本只原子更新目标计数并保留其余 Snapshot JSON 与剩余 TTL，避免 cjson 整份重编码破坏字段顺序与嵌套空数组。",
+          "impact": "两类计数各只成功一次、互不混计、TTL 不重置等正常语义不变；字段缺失可插入；结构异常/畸形 JSON 失败关闭不写回；未修改 RunStore 其他方法或其他批次 hunk。"
+        },
+        {
+          "change": "SpToolCallingManager.b1History 的 RuntimeException catch 保留 log.warn（runId 与原始 Throwable）后 throw ex，不再 return List.of()；10 轮加 pending 的 loadTail 有界读取不变。",
+          "reason": "G1 要求 b1History 不得把读取异常替换为空 history，异常必须真实可观测并向上传播。",
+          "impact": "正常 10 轮投影与 pending 老轮补读行为不变；读取异常由空历史降级改为原异常传播；未修改 SpToolCallingManager 其他 hunk。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/fact/ConversationFactStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对暂存 pure patch 共 12 个 hunk：FACT_JSON_PATCH_LUA 与 APPEND/REPLACE 拼接及 predictedSeq/allocateSeq/patch_fact_json/-14 pcall、append/replaceTurn -14 映射、load/loadTail 读取入口、readTurnsPagewise/readTailTurns/readTurns(required)/readTurn/factReadFailure/TurnRead；未包含 CREATE_SCRIPT run count、ACTIVITY_TOUCH、purge tenant/user、currentEpochGuarded、runsKey/runCountKey、degraded 字段传递等其他批次内容。git show :path 与外部 g1-only 副本逐字节一致。IDEA Reformat 只产生工作区差异（Lua 空行缩进及并行 hunk 格式化），未暂存。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对仅 1 个暂存 hunk（@@ -3929,8 +3929,8 @@）：b1History catch 的 log.warn 删除 falling back 文案并保留 runId/Throwable 后 throw ex；未夹杂 MapUtils/ledgerOf、settleLostClaim、settleBlocked/frame 等其他并行 hunk；git show :path 与外部 g1-only 副本一致；IDEA Reformat 未把其他 hunk 纳入暂存。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对仅 CONSUME_COMPACTION_ATTEMPT_SCRIPT 的 2 个暂存 hunk：新增 skip_ws/scan_string/scan_value/patch_compaction_json 无损定位器和目标字段校验/替换/缺字段插入/PTTL SET；未包含 imports、run index、终态/TTL/lease/ledger/activity/消息身份等其他批次 hunk；git show :path 与外部 g1-only 副本一致；IDEA Reformat 的工作区格式变化未纳入暂存。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增或升级依赖、import 或工具库；生产改动仅使用既有 RedisScript/DefaultRedisScript、StringUtils/Objects 与标准 Java 集合，测试复用既有 ProtocolJson.WRITER、Lettuce、AssertJ/Mockito 与 TestRunIds，无手写公共能力替代，未改 pom.xml。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "3 个生产文件已按要求执行 IDEA Reformat Code；暂存内容保持 K3 批准的 pure patch，IDEA 对工作区 Lua text block 空行缩进及其他并行 hunk 的格式化变化未纳入 cached；新增私有方法命名符合既有 record/helper 风格，使用 Spring/现有空值与异常类型，未改公开 API 签名；Git apply --cached 后逐字节比对 cached 与 pure/g1-only 一致。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "append/replace 的 -14 转为带 conversationId 的 AiStateUnavailableException；factReadFailure 记录 WARN 保留 conversationId/detail 与原始 Throwable；b1History catch 保留 log.warn 与 Throwable 后原样 throw ex，不吞异常；RunStore 脚本解析/patch 失败返回 0 不写 SET，保持 fail-closed；未新增空 catch、静默降级或日志采样。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批仅修改后端事实存储、压缩计数 Lua 与工具历史读取，未修改前端组件、用户可见文案、确认卡交互、i18n 或 ToC 路径。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "Lua 改动在既有单脚本原子执行内做原始 JSON token 定位替换，未新增/重命名 Redis 键、未改变 TTL 档位与 PTTL 写回、未修改 claim/fence/turnSeq 正常递增语义；required/pipeline 失败关闭发生在写入前；未修改其他 RunStore/ConversationFactStore 脚本或并发锁协议。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "FACT_JSON_PATCH_LUA/compaction 定位器按 JSON 字符串与结构扫描，正确处理转义与任意 UTF-8 字节并原样保留，仅替换数值 token；测试覆盖中文 emoji、控制字符、转义与 sentinel 同形字符串的逐字节保真；未改变 SSE/JSON 帧解析、文本截断或字素簇逻辑。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "纯 post-image 在外部完整 HEAD archive（SHA-256 b8c6b49c...）应用 pure-g1.diff 后验证：pure-main-compile.log 编译 418 个主源码文件退出码 0；Redis 6391 PING 返回 +PONG；pure-g1-direct-green.log 直接测试 67/67（0 skipped/0 aborted，含 6391 真实 Lua 的 ConversationFactStoreRealRedisTest 8 项与 RunStoreCompactionFidelityRealRedisTest 5 项）；pure-g1-related-green.log 相关测试 53/53（0 skipped/0 aborted）。完整类运行另有 10 个 purge/delete 与 1 个 ArtifactRef purge 既有失败，已用未打 pure patch 的 HEAD baseline ConversationFactStore 复现为相同失败（pure-baseline-cfs-test.log），确认与 G1 无关，未伪装为 G1 PASS。暂存区 8 文件与 pure stat 一致，git diff --cached --check 通过，check-d6-sync --standards 校验本指纹；IDEA Reformat 已执行但工作区差异/其他 hunk 未暂存；推送后同 G1 测试集合、HEAD=origin/main 结果追加至 remediation-g1-report.md；全量测试、Redis Cluster、多实例、真实模型、E2E 均 NOT_RUN。"
+        }
+      }
     }
   ]
 }

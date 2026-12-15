@@ -12,6 +12,7 @@ import com.example.configmgr.ai.run.B1TestFactStore;
 import com.example.configmgr.ai.run.MessageTurnFactAdapter;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
+import com.example.configmgr.common.AiStateUnavailableException;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
@@ -25,6 +26,7 @@ import java.util.Set;
 import java.util.concurrent.ExecutorService;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -106,6 +108,46 @@ class SpToolCallingManagerHistoryTest {
         assertThat(partIds).contains("call-now").doesNotContain("prior");
         assertThat(appended.messages()).extracting(MessageFact::role)
                 .containsExactly("user", "assistant", "tool");
+    }
+
+    @Test
+    void b1HistoryPropagatesPendingReadFailureInsteadOfEmptyFallback() {
+        ConversationFactStore facts = mock(ConversationFactStore.class);
+        AiStateUnavailableException failure = new AiStateUnavailableException("pending read failed");
+        when(facts.listPending(SESSION_ID)).thenThrow(failure);
+        SpToolCallingManager manager = manager(mock(RunStore.class), facts);
+
+        assertThatThrownBy(() -> ReflectionTestUtils.invokeMethod(manager, "b1History", run("新请求")))
+                .isSameAs(failure);
+    }
+
+    @Test
+    void b1HistoryPropagatesTailReadFailureInsteadOfEmptyFallback() {
+        ConversationFactStore facts = mock(ConversationFactStore.class);
+        AiStateUnavailableException failure = new AiStateUnavailableException("tail read failed");
+        when(facts.listPending(SESSION_ID)).thenReturn(List.of());
+        when(facts.loadTail(SESSION_ID, 10, Set.of())).thenThrow(failure);
+        SpToolCallingManager manager = manager(mock(RunStore.class), facts);
+
+        assertThatThrownBy(() -> ReflectionTestUtils.invokeMethod(manager, "b1History", run("新请求")))
+                .isSameAs(failure);
+    }
+
+    @Test
+    void b1HistoryLoadsTenTailTurnsWhenNoPendingCards() {
+        ConversationFactStore facts = mock(ConversationFactStore.class);
+        when(facts.listPending(SESSION_ID)).thenReturn(List.of());
+        when(facts.loadTail(SESSION_ID, 10, Set.of())).thenReturn(
+                new ConversationSnapshot(SESSION_ID, 1L, 101L, Instant.now(), Instant.now(), Instant.now(),
+                        "ACTIVE", 1, 2L, List.of(), null, List.of()));
+        SpToolCallingManager manager = manager(mock(RunStore.class), facts);
+
+        List<Message> history = b1History(manager, run("新请求"));
+
+        verify(facts).loadTail(SESSION_ID, 10, Set.of());
+        assertThat(history).isNotEmpty();
+        assertThat(history.getLast()).isInstanceOf(UserMessage.class);
+        assertThat(history.getLast().getText()).isEqualTo("新请求");
     }
 
     @Test

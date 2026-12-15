@@ -7580,6 +7580,147 @@ public class RunStore {
      */
     private static final RedisScript<Long> CONSUME_COMPACTION_ATTEMPT_SCRIPT = new DefaultRedisScript<>("""
             -- CONSUME_COMPACTION_ATTEMPT
+            local function skip_ws(s, i)
+              local n = #s
+              while i <= n do
+                local c = string.byte(s, i)
+                if c == 32 or c == 9 or c == 10 or c == 13 then
+                  i = i + 1
+                else
+                  break
+                end
+              end
+              return i
+            end
+
+            local function scan_string(s, i)
+              local n = #s
+              if string.byte(s, i) ~= 34 then return nil end
+              i = i + 1
+              while i <= n do
+                local c = string.byte(s, i)
+                if c == 92 then
+                  i = i + 2
+                elseif c == 34 then
+                  return i + 1
+                else
+                  i = i + 1
+                end
+              end
+              return nil
+            end
+
+            local function scan_value(s, i, depth)
+              if depth > 512 then return nil end
+              i = skip_ws(s, i)
+              local c = string.byte(s, i)
+              if c == 123 then
+                i = skip_ws(s, i + 1)
+                if string.byte(s, i) == 125 then return i + 1 end
+                while true do
+                  i = skip_ws(s, i)
+                  i = scan_string(s, i)
+                  if not i then return nil end
+                  i = skip_ws(s, i)
+                  if string.byte(s, i) ~= 58 then return nil end
+                  i = scan_value(s, i + 1, depth + 1)
+                  if not i then return nil end
+                  i = skip_ws(s, i)
+                  local sep = string.byte(s, i)
+                  if sep == 44 then
+                    i = i + 1
+                  elseif sep == 125 then
+                    return i + 1
+                  else
+                    return nil
+                  end
+                end
+              elseif c == 91 then
+                i = skip_ws(s, i + 1)
+                if string.byte(s, i) == 93 then return i + 1 end
+                while true do
+                  i = scan_value(s, i, depth + 1)
+                  if not i then return nil end
+                  i = skip_ws(s, i)
+                  local sep = string.byte(s, i)
+                  if sep == 44 then
+                    i = i + 1
+                  elseif sep == 93 then
+                    return i + 1
+                  else
+                    return nil
+                  end
+                end
+              elseif c == 34 then
+                return scan_string(s, i)
+              elseif c and (c == 45 or (c >= 48 and c <= 57) or c == 116 or c == 102 or c == 110) then
+                local n = #s
+                while i <= n do
+                  local b = string.byte(s, i)
+                  if b == 32 or b == 9 or b == 10 or b == 13 or b == 44 or b == 93 or b == 125 then
+                    break
+                  end
+                  i = i + 1
+                end
+                return i
+              end
+              return nil
+            end
+
+            local function patch_compaction_json(raw, field, next_value)
+              local i = skip_ws(raw, 1)
+              if string.byte(raw, i) ~= 123 then return nil end
+              local target_key = '"' .. field .. '"'
+              local member_count = 0
+              local seen_target = false
+              local edit_pos = nil
+              local edit_stop = nil
+              i = skip_ws(raw, i + 1)
+              if string.byte(raw, i) == 125 then
+                if skip_ws(raw, i + 1) <= #raw then return nil end
+                local insert = target_key .. ':' .. next_value
+                return string.sub(raw, 1, i - 1) .. insert .. string.sub(raw, i)
+              end
+              while true do
+                member_count = member_count + 1
+                i = skip_ws(raw, i)
+                if string.byte(raw, i) ~= 34 then return nil end
+                local key_start = i
+                local key_end = scan_string(raw, i)
+                if not key_end then return nil end
+                local key = string.sub(raw, key_start, key_end - 1)
+                i = skip_ws(raw, key_end)
+                if string.byte(raw, i) ~= 58 then return nil end
+                i = skip_ws(raw, i + 1)
+                local value_start = i
+                i = scan_value(raw, i, 0)
+                if not i then return nil end
+                if key == target_key then
+                  if seen_target then return nil end
+                  seen_target = true
+                  edit_pos = value_start
+                  edit_stop = i - 1
+                end
+                i = skip_ws(raw, i)
+                local sep = string.byte(raw, i)
+                if sep == 44 then
+                  i = i + 1
+                elseif sep == 125 then
+                  local obj_end = i
+                  if skip_ws(raw, i + 1) <= #raw then return nil end
+                  if seen_target then
+                    return string.sub(raw, 1, edit_pos - 1) .. next_value
+                        .. string.sub(raw, edit_stop + 1)
+                  end
+                  local insert = target_key .. ':' .. next_value
+                  local prefix = member_count > 0 and ',' or ''
+                  return string.sub(raw, 1, obj_end - 1) .. prefix .. insert .. string.sub(raw, obj_end)
+                else
+                  return nil
+                end
+              end
+            end
+
             if ARGV[2] ~= '-' and redis.call('GET', KEYS[3]) ~= ARGV[2] then return 0 end
             local fence = redis.call('GET', KEYS[2])
             if not fence or tonumber(fence) > tonumber(ARGV[1]) or tonumber(ARGV[1]) <= 0 then return 0 end
@@ -7590,11 +7731,19 @@ public class RunStore {
             local ok, snapshot = pcall(cjson.decode, raw)
             if not ok or type(snapshot) ~= 'table' then return 0 end
             local field = ARGV[3]
-            local current = tonumber(snapshot[field] or 0)
+            local currentValue = snapshot[field]
+            local current
+            if currentValue == nil then
+              current = 0
+            elseif type(currentValue) == 'number' then
+              current = currentValue
+            else
+              return 0
+            end
             if current >= 1 then return -1 end
-            snapshot[field] = current + 1
-            local encoded = cjson.encode(snapshot)
-            redis.call('SET', KEYS[1], encoded, 'PX', pttl)
+            local patched = patch_compaction_json(raw, field, tostring(current + 1))
+            if not patched then return 0 end
+            redis.call('SET', KEYS[1], patched, 'PX', pttl)
             return 1
             """, Long.class);
 

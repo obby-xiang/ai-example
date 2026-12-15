@@ -158,7 +158,290 @@ public class ConversationFactStore {
             return 1
             """, Long.class);
 
-    private static final RedisScript<Long> APPEND_SCRIPT = new DefaultRedisScript<>("""
+    /**
+     * 无损 JSON 定位器：仅在原始 ProtocolJson 文本中定位顶层 turnSeq/epoch、
+     * messages[].messageSeq 与 messages[].parts[].partSeq 的值区间并替换为服务端序号，
+     * 其余字节（含 metadata 全类型、嵌套空数组、空 messages/parts 与转义）原样保留。
+     */
+    private static final String FACT_JSON_PATCH_LUA = """
+            local function skip_ws(s, i)
+              local n = #s
+              while i <= n do
+                local c = string.byte(s, i)
+                if c == 32 or c == 9 or c == 10 or c == 13 then
+                  i = i + 1
+                else
+                  break
+                end
+              end
+              return i
+            end
+
+            local function scan_string(s, i)
+              local n = #s
+              if string.byte(s, i) ~= 34 then return nil end
+              i = i + 1
+              while i <= n do
+                local c = string.byte(s, i)
+                if c == 92 then
+                  i = i + 2
+                elseif c == 34 then
+                  return i + 1
+                else
+                  i = i + 1
+                end
+              end
+              return nil
+            end
+
+            local function scan_value(s, i, depth)
+              if depth > 512 then return nil end
+              i = skip_ws(s, i)
+              local c = string.byte(s, i)
+              if c == 123 then
+                i = skip_ws(s, i + 1)
+                if string.byte(s, i) == 125 then return i + 1 end
+                while true do
+                  i = skip_ws(s, i)
+                  i = scan_string(s, i)
+                  if not i then return nil end
+                  i = skip_ws(s, i)
+                  if string.byte(s, i) ~= 58 then return nil end
+                  i = scan_value(s, i + 1, depth + 1)
+                  if not i then return nil end
+                  i = skip_ws(s, i)
+                  local sep = string.byte(s, i)
+                  if sep == 44 then
+                    i = i + 1
+                  elseif sep == 125 then
+                    return i + 1
+                  else
+                    return nil
+                  end
+                end
+              elseif c == 91 then
+                i = skip_ws(s, i + 1)
+                if string.byte(s, i) == 93 then return i + 1 end
+                while true do
+                  i = scan_value(s, i, depth + 1)
+                  if not i then return nil end
+                  i = skip_ws(s, i)
+                  local sep = string.byte(s, i)
+                  if sep == 44 then
+                    i = i + 1
+                  elseif sep == 93 then
+                    return i + 1
+                  else
+                    return nil
+                  end
+                end
+              elseif c == 34 then
+                return scan_string(s, i)
+              elseif c and (c == 45 or (c >= 48 and c <= 57) or c == 116 or c == 102 or c == 110) then
+                local n = #s
+                while i <= n do
+                  local b = string.byte(s, i)
+                  if b == 32 or b == 9 or b == 10 or b == 13 or b == 44 or b == 93 or b == 125 then
+                    break
+                  end
+                  i = i + 1
+                end
+                return i
+              end
+              return nil
+            end
+
+            local function add_edit(edits, pos, stop, text)
+              edits[#edits + 1] = {pos = pos, stop = stop, text = text}
+            end
+
+            local function patch_parts(s, i, edits)
+              if string.byte(s, i) ~= 91 then return nil end
+              i = skip_ws(s, i + 1)
+              if string.byte(s, i) == 93 then return i + 1 end
+              local index = 0
+              while true do
+                index = index + 1
+                i = skip_ws(s, i)
+                if string.byte(s, i) ~= 123 then return nil end
+                i = skip_ws(s, i + 1)
+                local seen_seq = false
+                if string.byte(s, i) == 125 then return nil end
+                while true do
+                  i = skip_ws(s, i)
+                  if string.byte(s, i) ~= 34 then return nil end
+                  local key_start = i
+                  local key_end = scan_string(s, i)
+                  if not key_end then return nil end
+                  local key = string.sub(s, key_start, key_end - 1)
+                  i = skip_ws(s, key_end)
+                  if string.byte(s, i) ~= 58 then return nil end
+                  i = skip_ws(s, i + 1)
+                  if key == '"partSeq"' then
+                    if seen_seq then return nil end
+                    local value_start = i
+                    i = scan_value(s, i, 0)
+                    if not i then return nil end
+                    add_edit(edits, value_start, i - 1, string.format('%d', index))
+                    seen_seq = true
+                  else
+                    i = scan_value(s, i, 0)
+                    if not i then return nil end
+                  end
+                  i = skip_ws(s, i)
+                  local sep = string.byte(s, i)
+                  if sep == 44 then
+                    i = i + 1
+                  elseif sep == 125 then
+                    i = i + 1
+                    break
+                  else
+                    return nil
+                  end
+                end
+                if not seen_seq then return nil end
+                i = skip_ws(s, i)
+                local sep = string.byte(s, i)
+                if sep == 44 then
+                  i = skip_ws(s, i + 1)
+                elseif sep == 93 then
+                  return i + 1
+                else
+                  return nil
+                end
+              end
+            end
+
+            local function patch_messages(s, i, edits)
+              if string.byte(s, i) ~= 91 then return nil end
+              i = skip_ws(s, i + 1)
+              if string.byte(s, i) == 93 then return i + 1 end
+              local index = 0
+              while true do
+                index = index + 1
+                i = skip_ws(s, i)
+                if string.byte(s, i) ~= 123 then return nil end
+                i = skip_ws(s, i + 1)
+                local seen_seq = false
+                local seen_parts = false
+                if string.byte(s, i) == 125 then return nil end
+                while true do
+                  i = skip_ws(s, i)
+                  if string.byte(s, i) ~= 34 then return nil end
+                  local key_start = i
+                  local key_end = scan_string(s, i)
+                  if not key_end then return nil end
+                  local key = string.sub(s, key_start, key_end - 1)
+                  i = skip_ws(s, key_end)
+                  if string.byte(s, i) ~= 58 then return nil end
+                  i = skip_ws(s, i + 1)
+                  if key == '"messageSeq"' then
+                    if seen_seq then return nil end
+                    local value_start = i
+                    i = scan_value(s, i, 0)
+                    if not i then return nil end
+                    add_edit(edits, value_start, i - 1, string.format('%d', index))
+                    seen_seq = true
+                  elseif key == '"parts"' then
+                    if seen_parts then return nil end
+                    i = patch_parts(s, i, edits)
+                    if not i then return nil end
+                    seen_parts = true
+                  else
+                    i = scan_value(s, i, 0)
+                    if not i then return nil end
+                  end
+                  i = skip_ws(s, i)
+                  local sep = string.byte(s, i)
+                  if sep == 44 then
+                    i = i + 1
+                  elseif sep == 125 then
+                    i = i + 1
+                    break
+                  else
+                    return nil
+                  end
+                end
+                if not seen_seq or not seen_parts then return nil end
+                i = skip_ws(s, i)
+                local sep = string.byte(s, i)
+                if sep == 44 then
+                  i = skip_ws(s, i + 1)
+                elseif sep == 93 then
+                  return i + 1
+                else
+                  return nil
+                end
+              end
+            end
+
+            local function patch_fact_json(raw, turn_seq, epoch)
+              local seq_text = string.format('%d', turn_seq)
+              local epoch_text = string.format('%d', epoch)
+              local i = skip_ws(raw, 1)
+              if string.byte(raw, i) ~= 123 then return nil end
+              local edits = {}
+              local seen_turn_seq = false
+              local seen_epoch = false
+              local seen_messages = false
+              i = skip_ws(raw, i + 1)
+              if string.byte(raw, i) == 125 then return nil end
+              while true do
+                i = skip_ws(raw, i)
+                if string.byte(raw, i) ~= 34 then return nil end
+                local key_start = i
+                local key_end = scan_string(raw, i)
+                if not key_end then return nil end
+                local key = string.sub(raw, key_start, key_end - 1)
+                i = skip_ws(raw, key_end)
+                if string.byte(raw, i) ~= 58 then return nil end
+                i = skip_ws(raw, i + 1)
+                if key == '"turnSeq"' then
+                  if seen_turn_seq then return nil end
+                  local value_start = i
+                  i = scan_value(raw, i, 0)
+                  if not i then return nil end
+                  add_edit(edits, value_start, i - 1, seq_text)
+                  seen_turn_seq = true
+                elseif key == '"epoch"' then
+                  if seen_epoch then return nil end
+                  local value_start = i
+                  i = scan_value(raw, i, 0)
+                  if not i then return nil end
+                  add_edit(edits, value_start, i - 1, epoch_text)
+                  seen_epoch = true
+                elseif key == '"messages"' then
+                  if seen_messages then return nil end
+                  i = patch_messages(raw, i, edits)
+                  if not i then return nil end
+                  seen_messages = true
+                else
+                  i = scan_value(raw, i, 0)
+                  if not i then return nil end
+                end
+                i = skip_ws(raw, i)
+                local sep = string.byte(raw, i)
+                if sep == 44 then
+                  i = i + 1
+                elseif sep == 125 then
+                  i = i + 1
+                  break
+                else
+                  return nil
+                end
+              end
+              if skip_ws(raw, i) <= #raw then return nil end
+              if not (seen_turn_seq and seen_epoch and seen_messages) then return nil end
+              table.sort(edits, function(a, b) return a.pos > b.pos end)
+              local patched = raw
+              for _, edit in ipairs(edits) do
+                patched = string.sub(patched, 1, edit.pos - 1) .. edit.text .. string.sub(patched, edit.stop + 1)
+              end
+              return patched
+            end
+            """;
+
+    private static final RedisScript<Long> APPEND_SCRIPT = new DefaultRedisScript<>(FACT_JSON_PATCH_LUA + """
             -- FACT_APPEND
             -- CLAIM_GATE: KEYS[5]=会话 claim 键, ARGV[11]=期望值（- = 不校验）
             if ARGV[11] ~= '-' and redis.call('GET', KEYS[5]) ~= ARGV[11] then return -13 end
@@ -182,7 +465,8 @@ public class ConversationFactStore {
             end
             local requestedEpoch = tonumber(ARGV[9])
             if requestedEpoch <= 0 or requestedEpoch ~= currentEpoch then return -4 end
-            local fact = cjson.decode(ARGV[8])
+            local decoded, fact = pcall(cjson.decode, ARGV[8])
+            if not decoded or type(fact) ~= 'table' then return -14 end
             local calls = {}
             local results = {}
             local previousKind = nil
@@ -218,18 +502,11 @@ public class ConversationFactStore {
               end
             end
             local nextEpoch = currentEpoch + 1
+            local predictedSeq = (tonumber(redis.call('HGET', KEYS[1], 'turnSeq')) or 0) + 1
+            local patched = patch_fact_json(ARGV[8], predictedSeq, nextEpoch)
+            if not patched then return -14 end
             local seq = redis.call('HINCRBY', KEYS[1], 'turnSeq', 1)
-            fact.turnSeq = seq
-            fact.epoch = nextEpoch
-            if type(fact.messages) == 'table' then
-              for i, message in ipairs(fact.messages) do
-                message.messageSeq = i
-                if type(message.parts) == 'table' then
-                  for j, part in ipairs(message.parts) do part.partSeq = j end
-                end
-              end
-            end
-            redis.call('HSET', KEYS[3], 'fact', cjson.encode(fact), 'turnSeq', seq, 'epoch', nextEpoch)
+            redis.call('HSET', KEYS[3], 'fact', patched, 'turnSeq', seq, 'epoch', nextEpoch)
             redis.call('ZADD', KEYS[2], seq, ARGV[7])
             for partId in pairs(calls) do
               redis.call('HSET', KEYS[1], 'tool:' .. partId, ARGV[7])
@@ -252,7 +529,7 @@ public class ConversationFactStore {
      *
      * <p>KEYS/ARGV 与 {@link #APPEND_SCRIPT} 相同。
      */
-    private static final RedisScript<Long> REPLACE_SCRIPT = new DefaultRedisScript<>("""
+    private static final RedisScript<Long> REPLACE_SCRIPT = new DefaultRedisScript<>(FACT_JSON_PATCH_LUA + """
             -- FACT_REPLACE
             -- CLAIM_GATE: KEYS[5]=会话 claim 键, ARGV[11]=期望值（- = 不校验）
             if ARGV[11] ~= '-' and redis.call('GET', KEYS[5]) ~= ARGV[11] then return -13 end
@@ -267,7 +544,8 @@ public class ConversationFactStore {
             local currentEpoch = tonumber(redis.call('HGET', KEYS[1], 'epoch')) or 1
             local requestedEpoch = tonumber(ARGV[9])
             if requestedEpoch <= 0 or requestedEpoch ~= currentEpoch then return -4 end
-            local fact = cjson.decode(ARGV[8])
+            local decoded, fact = pcall(cjson.decode, ARGV[8])
+            if not decoded or type(fact) ~= 'table' then return -14 end
             local calls = {}
             local results = {}
             local previousKind = nil
@@ -304,20 +582,17 @@ public class ConversationFactStore {
             end
             local nextEpoch = currentEpoch + 1
             local seq = tonumber(redis.call('HGET', KEYS[3], 'turnSeq'))
+            local allocateSeq = false
             if not seq then
+              seq = (tonumber(redis.call('HGET', KEYS[1], 'turnSeq')) or 0) + 1
+              allocateSeq = true
+            end
+            local patched = patch_fact_json(ARGV[8], seq, nextEpoch)
+            if not patched then return -14 end
+            if allocateSeq then
               seq = redis.call('HINCRBY', KEYS[1], 'turnSeq', 1)
             end
-            fact.turnSeq = seq
-            fact.epoch = nextEpoch
-            if type(fact.messages) == 'table' then
-              for i, message in ipairs(fact.messages) do
-                message.messageSeq = i
-                if type(message.parts) == 'table' then
-                  for j, part in ipairs(message.parts) do part.partSeq = j end
-                end
-              end
-            end
-            redis.call('HSET', KEYS[3], 'fact', cjson.encode(fact), 'turnSeq', seq, 'epoch', nextEpoch)
+            redis.call('HSET', KEYS[3], 'fact', patched, 'turnSeq', seq, 'epoch', nextEpoch)
             redis.call('ZADD', KEYS[2], seq, ARGV[7])
             for partId in pairs(calls) do
               redis.call('HSET', KEYS[1], 'tool:' .. partId, ARGV[7])
@@ -723,17 +998,15 @@ public class ConversationFactStore {
         long version = Long.parseLong(string(meta.get("version")));
         String turnsKey = turnsKey(conversationId);
         Long total = this.redis.opsForZSet().zCard(turnsKey);
-        long count = total == null ? 0L : total;
-        int batches = (int) ((count + BATCH_SIZE - 1) / BATCH_SIZE);
-        List<TurnFact> turns = new ArrayList<>();
-        for (int batch = 0; batch < batches; batch++) {
-            long start = (long) batch * BATCH_SIZE;
-            Set<String> ids = this.redis.opsForZSet().range(turnsKey, start, start + BATCH_SIZE - 1);
-            if (ids == null || ids.isEmpty()) {
-                break;
-            }
-            turns.addAll(readTurns(conversationId, ids));
+        if (total == null) {
+            throw factReadFailure(conversationId, "turn index cardinality returned null");
         }
+        if (total < 0L) {
+            throw factReadFailure(conversationId, "turn index cardinality invalid value=" + total);
+        }
+        long count = total;
+        TurnRead turnRead = readTurnsPagewise(conversationId, turnsKey, count);
+        List<TurnFact> turns = new ArrayList<>(turnRead.turns());
         checkGuard(conversationId);
         SummaryView summaryView = readSummaryView(conversationId);
         Object versionAfter = this.redis.opsForHash().get(metaKey(conversationId), "version");
@@ -786,18 +1059,8 @@ public class ConversationFactStore {
         int schemaVersion = requireSchema(meta);
         long epoch = Long.parseLong(string(meta.get("epoch")));
         long version = Long.parseLong(string(meta.get("version")));
-        Set<String> ids = new LinkedHashSet<>();
-        if (maxTurns > 0) {
-            Set<String> tail = this.redis.opsForZSet()
-                    .reverseRange(turnsKey(conversationId), 0, maxTurns - 1L);
-            if (tail != null) {
-                ids.addAll(tail);
-            }
-        }
-        if (requiredTurnIds != null) {
-            ids.addAll(requiredTurnIds);
-        }
-        List<TurnFact> turns = ids.isEmpty() ? new ArrayList<>() : readTurns(conversationId, ids);
+        TurnRead turnRead = readTailTurns(conversationId, maxTurns, requiredTurnIds);
+        List<TurnFact> turns = new ArrayList<>(turnRead.turns());
         checkGuard(conversationId);
         SummaryView summaryView = readSummaryView(conversationId);
         verifyVersionAfter(conversationId, version, "conversation changed while loading tail");
@@ -928,6 +1191,10 @@ public class ConversationFactStore {
         if (result == null) {
             throw new IllegalStateException("append did not return a turn sequence");
         }
+        if (result == -14L) {
+            throw new AiStateUnavailableException("fact json patch failed; refusing fact append conversationId="
+                    + conversationId);
+        }
         if (result == -13L) {
             throw new AiStateUnavailableException("conversation claim lost; refusing fact append conversationId="
                     + conversationId);
@@ -988,6 +1255,10 @@ public class ConversationFactStore {
                 StringUtils.defaultString(turn.clientRequestId()), claimExpected(claim));
         if (result == null) {
             throw new IllegalStateException("replaceTurn did not return a turn sequence");
+        }
+        if (result == -14L) {
+            throw new AiStateUnavailableException("fact json patch failed; refusing fact replace conversationId="
+                    + conversationId);
         }
         if (result == -13L) {
             throw new AiStateUnavailableException("conversation claim lost; refusing fact replace conversationId="
@@ -1995,7 +2266,66 @@ public class ConversationFactStore {
         return schemaVersion;
     }
 
-    private List<TurnFact> readTurns(String conversationId, Set<String> ids) {
+    private TurnRead readTurnsPagewise(String conversationId, String turnsKey, long count) {
+        int batches = (int) ((count + BATCH_SIZE - 1) / BATCH_SIZE);
+        List<TurnFact> turns = new ArrayList<>();
+        boolean missing = false;
+        long indexed = 0L;
+        for (int batch = 0; batch < batches; batch++) {
+            long start = (long) batch * BATCH_SIZE;
+            long expectedPageSize = Math.min(BATCH_SIZE, count - start);
+            Set<String> ids = this.redis.opsForZSet().range(turnsKey, start, start + BATCH_SIZE - 1);
+            if (ids == null) {
+                throw factReadFailure(conversationId,
+                        "turn index range returned null offset=" + start);
+            }
+            if ((long) ids.size() != expectedPageSize) {
+                throw factReadFailure(conversationId,
+                        "turn index range returned incomplete page offset=" + start
+                                + " expected=" + expectedPageSize + " actual=" + ids.size());
+            }
+            indexed += ids.size();
+            TurnRead read = readTurns(conversationId, ids);
+            turns.addAll(read.turns());
+            missing |= read.missing();
+        }
+        if (indexed != count) {
+            throw factReadFailure(conversationId,
+                    "turn index cardinality mismatch expected=" + count + " actual=" + indexed);
+        }
+        return new TurnRead(turns, missing);
+    }
+
+    private TurnRead readTailTurns(String conversationId, int maxTurns, Set<String> requiredTurnIds) {
+        Set<String> ids = new LinkedHashSet<>();
+        if (maxTurns > 0) {
+            Set<String> tail = this.redis.opsForZSet()
+                    .reverseRange(turnsKey(conversationId), 0, maxTurns - 1L);
+            if (tail == null) {
+                throw factReadFailure(conversationId, "turn index reverse range returned null");
+            }
+            if (tail.size() > maxTurns) {
+                throw factReadFailure(conversationId,
+                        "turn index reverse range returned malformed page size=" + tail.size());
+            }
+            ids.addAll(tail);
+        }
+        if (requiredTurnIds != null) {
+            ids.addAll(requiredTurnIds);
+        }
+        if (ids.isEmpty()) {
+            return new TurnRead(new ArrayList<>(), false);
+        }
+        Set<String> required = requiredTurnIds == null ? Set.of() : requiredTurnIds;
+        TurnRead read = readTurns(conversationId, ids, required);
+        return new TurnRead(read.turns(), read.missing());
+    }
+
+    private TurnRead readTurns(String conversationId, Set<String> ids) {
+        return readTurns(conversationId, ids, Set.of());
+    }
+
+    private TurnRead readTurns(String conversationId, Set<String> ids, Set<String> requiredIds) {
         List<String> idList = new ArrayList<>(ids);
         List<Object> results = this.redis.executePipelined((RedisCallback<Object>) connection -> {
             for (String turnId : idList) {
@@ -2005,18 +2335,56 @@ public class ConversationFactStore {
             }
             return null;
         });
-        List<TurnFact> turns = new ArrayList<>(idList.size());
-        for (int i = 0; i < idList.size() && i < results.size(); i++) {
-            Object raw = results.get(i);
-            if (!(raw instanceof List<?> values) || values.isEmpty() || values.getFirst() == null) {
-                continue;
-            }
-            TurnFact fact = read(text(values.getFirst()), TurnFact.class);
-            long seq = values.size() > 1 && values.get(1) != null
-                    ? Long.parseLong(text(values.get(1))) : fact.turnSeq();
-            turns.add(fact.withTurnSeq(seq));
+        if (results == null || results.size() != idList.size()) {
+            throw factReadFailure(conversationId,
+                    "turn hash pipeline result mismatch expected=" + idList.size()
+                            + " actual=" + (results == null ? "null" : results.size()));
         }
-        return turns;
+        List<TurnFact> turns = new ArrayList<>(idList.size());
+        boolean missing = false;
+        for (int i = 0; i < idList.size(); i++) {
+            String turnId = idList.get(i);
+            TurnRead single = readTurn(conversationId, turnId, results.get(i));
+            if (single.missing() && requiredIds.contains(turnId)) {
+                throw factReadFailure(conversationId, "required turn fact missing turnId=" + turnId);
+            }
+            turns.addAll(single.turns());
+            missing |= single.missing();
+        }
+        return new TurnRead(turns, missing);
+    }
+
+    private TurnRead readTurn(String conversationId, String turnId, Object raw) {
+        if (!(raw instanceof List<?> values) || values.size() != 2) {
+            throw factReadFailure(conversationId, "turn hash result malformed turnId=" + turnId);
+        }
+        if (values.getFirst() == null) {
+            return new TurnRead(List.of(), true);
+        }
+        try {
+            TurnFact fact = read(text(values.getFirst()), TurnFact.class);
+            long seq = values.get(1) == null
+                    ? fact.turnSeq() : Long.parseLong(text(values.get(1)));
+            return new TurnRead(List.of(fact.withTurnSeq(seq)), false);
+        } catch (RuntimeException ex) {
+            throw factReadFailure(conversationId, "turn fact unreadable turnId=" + turnId, ex);
+        }
+    }
+
+    private AiStateUnavailableException factReadFailure(String conversationId, String detail) {
+        log.warn("conversation fact read failed conversationId={} detail={}", conversationId, detail);
+        return new AiStateUnavailableException(
+                "conversation fact read failed conversationId=" + conversationId + " detail=" + detail);
+    }
+
+    private AiStateUnavailableException factReadFailure(String conversationId, String detail,
+                                                        Throwable cause) {
+        log.warn("conversation fact read failed conversationId={} detail={}", conversationId, detail, cause);
+        return new AiStateUnavailableException(
+                "conversation fact read failed conversationId=" + conversationId + " detail=" + detail, cause);
+    }
+
+    private record TurnRead(List<TurnFact> turns, boolean missing) {
     }
 
     private int deleteKey(String key) {
