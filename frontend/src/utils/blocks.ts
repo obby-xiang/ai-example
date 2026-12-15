@@ -11,7 +11,7 @@
  * 本文件**不依赖 store**（纯函数层，循 utils/parts.ts 分层自述）；展开态三态判定在
  * {@link resolveBlockExpanded}，用户触碰记录存 store 的 `expandedBlocks`（D4：会话内内存态）。
  */
-import {isEmpty, isFinite, isNil, isObjectLike, last} from 'lodash'
+import {isEmpty, isFinite, isNil, isObjectLike, last, trim} from 'lodash'
 import {GENERATIVE_FORM_TOOL, type MessagePart, type ReasoningPart, type ToolPart, type ToolRunStatus} from '@/types/ai'
 import type {SseExportFilterPending} from '@/types/sse'
 import {DEFINITION_DISPLAY_SNAPSHOT_KEY, parseFormSchema, type FormSpec} from '@/types/form-schema'
@@ -160,7 +160,7 @@ export interface ConflictRow {
 
 /** 空文本判据：undefined / 空串 / 全空白一律为空（`'{}'` 之外的第二类空兜底）。 */
 export function isBlankText(text: string | undefined | null): boolean {
-    return isNil(text) || text.trim() === ''
+    return isNil(text) || isEmpty(trim(text))
 }
 
 /** 敏感键名：口令、密钥、令牌及身份证件号在所有人读字段中统一掩码。 */
@@ -405,12 +405,12 @@ function argValueText(key: string, value: unknown): string {
 
 /** 可展示的编码/字段名：仅非空字符串；其它类型一律视为不可展示。 */
 function displayableCode(value: unknown): string | null {
-    return typeof value === 'string' && value.trim() !== '' ? value : null
+    return typeof value === 'string' && !isEmpty(trim(value)) ? value : null
 }
 
 /** 固定创建摘要里的配置文案：非空编码按展示快照补名称；其余（缺失/null/空/不可解析）统一“暂未确定”。 */
 function fixedConfigText(parsed: Record<string, unknown>, preflightSummary: string | null | undefined): string {
-    const summary = typeof preflightSummary === 'string' ? preflightSummary.trim() : ''
+    const summary = typeof preflightSummary === 'string' ? trim(preflightSummary) : ''
     if (summary !== '') {
         return summary
     }
@@ -421,14 +421,14 @@ function fixedConfigText(parsed: Record<string, unknown>, preflightSummary: stri
     const codes = raw
         .map(displayableCode)
         .filter((code): code is string => code !== null)
-    if (codes.length === 0) {
+    if (isEmpty(codes)) {
         return translate('ai.value.undetermined')
     }
     const names = new Map<string, string>()
     const snapshot = parsed[DEFINITION_DISPLAY_SNAPSHOT_KEY]
     if (Array.isArray(snapshot)) {
         for (const row of snapshot) {
-            if (row === null || typeof row !== 'object') {
+            if (!isObjectLike(row)) {
                 continue
             }
             const code = (row as {code?: unknown}).code
@@ -449,7 +449,7 @@ function fixedConfigText(parsed: Record<string, unknown>, preflightSummary: stri
 /** 仅展示用的标量：字符串/有限数字/布尔；null、对象、数组等无法展示的值一律丢弃。 */
 function displayableScalar(value: unknown): string | null {
     if (typeof value === 'string') {
-        return value.trim() === '' ? null : value
+        return isEmpty(trim(value)) ? null : value
     }
     if (typeof value === 'number') {
         return isFinite(value) ? String(value) : null
@@ -503,13 +503,13 @@ function safeConditionView(value: unknown): ConditionSummaryView | null {
                     values.push(text)
                 }
             }
-            if (!CONDITION_OPERATORS_WITHOUT_VALUE.includes(operator) && values.length === 0) {
+            if (!CONDITION_OPERATORS_WITHOUT_VALUE.includes(operator) && isEmpty(values)) {
                 continue
             }
             fields.push({fieldCode, operator, values})
         }
     }
-    if (fields.length === 0) {
+    if (isEmpty(fields)) {
         return null
     }
     return {empty: false, scopeKeys: [], fields}
@@ -634,7 +634,7 @@ function buildFormFields(parsed: Record<string, unknown>): FormFieldLite[] {
     }
     const fields: FormFieldLite[] = []
     for (const item of raw) {
-        if (!item || typeof item !== 'object') {
+        if (!isObjectLike(item)) {
             continue
         }
         const key = (item as { key?: unknown }).key
@@ -655,7 +655,7 @@ function buildFormFields(parsed: Record<string, unknown>): FormFieldLite[] {
         if (Array.isArray(options)) {
             const parsedOptions: Array<{ value: string; label?: string }> = []
             for (const option of options) {
-                if (option && typeof option === 'object' && typeof (option as { value?: unknown }).value === 'string') {
+                if (isObjectLike(option) && typeof (option as { value?: unknown }).value === 'string') {
                     const value = (option as { value: string }).value
                     const optionLabel = (option as { label?: unknown }).label
                     parsedOptions.push(typeof optionLabel === 'string' ? {value, label: optionLabel} : {value})
@@ -1058,7 +1058,7 @@ export function hasToolBody(part: ToolPart): boolean {
     if (part.requiresAction) {
         return true
     }
-    if (argRows(part).length > 0) {
+    if (!isEmpty(argRows(part))) {
         return true
     }
     if (!isBlankText(part.result)) {

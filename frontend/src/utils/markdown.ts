@@ -49,7 +49,7 @@
  *   ③ **>10000 字符的降级提示按条只出一次**：`renderMarkdown` 产物带 `degraded` 与 `degradeNotice`；
  *      同一消息（`blockKey` 去掉段号）的首个降级帧给文案，后续帧为 null，下一条消息不粘滞。
  */
-import {findLast, isEmpty, isObjectLike} from 'lodash'
+import {findLast, head, isEmpty, isObjectLike, trim} from 'lodash'
 import MarkdownIt from 'markdown-it'
 import type { MarkdownIt as MarkdownItInstance } from 'markdown-it'
 import DOMPurify from 'dompurify'
@@ -155,7 +155,7 @@ export const ALLOWED_URI_REGEXP =
 /** 图片 src 的额外约束（比 URI 白名单更严）：只放行 data:image/*（非 svg）与同源地址。 */
 export function isAllowedImageSrc(src: string): boolean {
   if (!src) return false
-  const value = src.trim()
+  const value = trim(src)
   if (/^data:image\/(?!svg)/i.test(value)) return true
   if (/^[a-z][a-z0-9+.\-]*:/i.test(value) || value.startsWith('//')) {
     // 绝对地址 / 协议相对地址：只有同源才放行（图片是"无需点击即出网"的外泄通道）
@@ -179,7 +179,7 @@ export function isSameOrigin(url: string): boolean {
 /** 是否站外 http(s) 链接（决定加 rel / 新窗口 / 外链标记）。 */
 export function isExternalHref(href: string): boolean {
   if (!href) return false
-  return /^https?:/i.test(href.trim()) && !isSameOrigin(href)
+  return /^https?:/i.test(trim(href)) && !isSameOrigin(href)
 }
 
 
@@ -719,7 +719,7 @@ let fenceRenderSeq = 0
 /** 当前围栏块的稳定身份（fence 规则内取值；`renderNow` 每块渲染前置位到该块的起始序号）。 */
 function nextFenceKey(info: string | undefined): string {
   fenceRenderSeq += 1
-  const lang = (info ?? '').trim().split(/\s+/)[0] ?? ''
+  const lang = head(trim(info ?? '').split(/\s+/)) ?? ''
   return `f${fenceRenderSeq}-${lang}`
 }
 
@@ -986,7 +986,7 @@ type MarkdownToken = ParsedSource['tokens'][number]
 
 function normalizedInlineCode(source: string): string {
   const normalized = source.replace(/\r?\n/g, ' ')
-  return normalized.startsWith(' ') && normalized.endsWith(' ') && normalized.trim() !== ''
+  return normalized.startsWith(' ') && normalized.endsWith(' ') && !isEmpty(trim(normalized))
     ? normalized.slice(1, -1)
     : normalized
 }
@@ -1361,7 +1361,7 @@ function encodeMermaidProtocolTags(source: string): string {
   for (const token of tokens) {
     for (const child of token.children ?? []) {
       if (child.type === 'html_inline' && MERMAID_PROTOCOL_TAG_RE.test(child.content)) {
-        encoded = encoded.split(child.content).join(escapeHtml(child.content))
+        encoded = encoded.replaceAll(child.content, escapeHtml(child.content))
       }
     }
   }
@@ -1396,6 +1396,7 @@ function loadMermaid(): Promise<typeof import('mermaid')> {
     .catch((error: unknown) => {
       // 失败不缓存（与 spreadjs.ts 同纪律）：动态 import 抖动/失败后下一次调用重试，
       // 而不是把一次失败永久钉成"mermaid 不可用"。
+      logCaughtError(error, 'markdown:load-mermaid')
       mermaidPromise = null
       throw error
     })

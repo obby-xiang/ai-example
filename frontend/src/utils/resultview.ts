@@ -19,7 +19,7 @@ import type {
     ResultViewStatus
 } from '@/types/resultview'
 import {logCaughtError} from '@/utils/log-caught-error'
-import {isEmpty, isObjectLike, isString} from 'lodash'
+import {isEmpty, isObjectLike, isString, take, trim} from 'lodash'
 
 
 /** 契约版本（major-only：major 不同即不兼容，走 fallback）。 */
@@ -168,7 +168,7 @@ export function resolveViewRows(
         return rowsOf(data.inline)
     }
     if (typeof data.ref === 'string') {
-        if (!isString(documentText) || isEmpty(documentText.trim())) {
+        if (!isString(documentText) || isEmpty(trim(documentText))) {
             return null
         }
         let document: unknown
@@ -191,7 +191,7 @@ function fallbackTextOf(raw: unknown): string {
         const fallback = (raw as Record<string, unknown>).fallback
         if (isObjectLike(fallback)) {
             const text = (fallback as Record<string, unknown>).text
-            if (isString(text) && !isEmpty(text.trim())) {
+            if (isString(text) && !isEmpty(trim(text))) {
                 return text
             }
         }
@@ -240,7 +240,7 @@ function repairEmptyText(view: ResultView): ResultView {
         return view
     }
     const current = view.empty?.text
-    const usable = isString(current) && !isEmpty(current.trim()) && current !== view.fallback?.text
+    const usable = isString(current) && !isEmpty(trim(current)) && current !== view.fallback?.text
     return usable ? view : {...view, empty: {...(view.empty ?? {}), text: RESULTVIEW_EMPTY_TEXT}}
 }
 
@@ -274,7 +274,7 @@ function resultViewCandidate(raw: unknown): Record<string, unknown> | null {
     const fallback = candidate.fallback
     return isObjectLike(fallback)
     && isString((fallback as Record<string, unknown>).text)
-    && !isEmpty(((fallback as Record<string, unknown>).text as string).trim())
+    && !isEmpty(trim((fallback as Record<string, unknown>).text as string))
         ? candidate
         : null
 }
@@ -291,7 +291,7 @@ function normalizeTableView(
     let trimmed: ResultView = view
     if (rows.length > RESULTVIEW_LIMITS.maxRows) {
         const totalRows = rows.length
-        const kept = rows.slice(0, RESULTVIEW_LIMITS.maxRows)
+        const kept = take(rows, RESULTVIEW_LIMITS.maxRows)
         status = 'partial'
         meta = {
             ...(meta ?? {}),
@@ -328,7 +328,7 @@ export function normalizeResultView(raw: unknown, documentText?: string | null):
         if (!Array.isArray(rawColumns) || isEmpty(rawColumns) || !rawColumns.every(isColumn)) {
             return {view: null, fallbackText}
         }
-        columns = rawColumns.slice(0, RESULTVIEW_LIMITS.maxColumns)
+        columns = take(rawColumns, RESULTVIEW_LIMITS.maxColumns)
     }
     const view = repairEmptyText({...(candidate as unknown as ResultView), columns})
     if (kind !== 'table') {

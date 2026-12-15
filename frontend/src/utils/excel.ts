@@ -16,7 +16,7 @@
  */
 
 import JSZip from 'jszip'
-import { find, head, isEmpty, isNil, isObjectLike, uniq } from 'lodash'
+import { find, head, isEmpty, isFinite, isNil, isObjectLike, size, take, trim, uniq } from 'lodash'
 import type GC from '@grapecity/spread-sheets'
 import { parseFieldOptions, type ConfigField } from '@/types/definition'
 import { loadSpreadCore, loadSpreadExcelIO, type SpreadSheets } from '@/utils/spreadjs'
@@ -102,7 +102,7 @@ export interface ExcelRowIssue extends ExcelCellIssue {
  */
 export function numericCellValue(text: string): number | string {
   const num = Number(text)
-  return Number.isFinite(num) && String(num) === text ? num : text
+  return isFinite(num) && String(num) === text ? num : text
 }
 
 /** 逐类型的取值规范化：空串 → null；布尔 → true/false；数值 → 数字串（保真优先）。 */
@@ -139,7 +139,7 @@ const EMPTY_ENUM_VALUES: readonly string[] = Object.freeze([])
 /** ENUM 字段的合法取值集合（同时接受 code 与 label，便于用户按中文填）。 */
 export function enumValues(field: ConfigField): readonly string[] {
   const values = uniq(parseFieldOptions(field).flatMap((option) => [option.value, option.label].filter(Boolean)))
-  return values.length === 0 ? EMPTY_ENUM_VALUES : values
+  return isEmpty(values) ? EMPTY_ENUM_VALUES : values
 }
 
 /**
@@ -164,7 +164,7 @@ export function validateCell(field: ConfigField, rawValue: unknown): ExcelCellIs
   switch (field.fieldType) {
     case 'NUMBER': {
       const num = Number(value)
-      return Number.isFinite(num)
+      return isFinite(num)
         ? null
         : { code: 'NUMBER', params: { fieldLabel: field.label, value }, reason: `字段 [${field.label}] 应为数字，实际为「${value}」` }
     }
@@ -186,11 +186,12 @@ export function validateCell(field: ConfigField, rawValue: unknown): ExcelCellIs
       if (allowed.includes(value)) {
         return null
       }
-      const shown = allowed.slice(0, 6)
+      const shown = take(allowed, 6)
+      const allowedMore = size(allowed) > 6
       return {
         code: 'ENUM',
-        params: { fieldLabel: field.label, value, allowed: shown, allowedMore: allowed.length > 6 },
-        reason: `字段 [${field.label}] 取值「${value}」不在可选范围（${shown.join('、')}${allowed.length > 6 ? '…' : ''}）`
+        params: { fieldLabel: field.label, value, allowed: shown, allowedMore },
+        reason: `字段 [${field.label}] 取值「${value}」不在可选范围（${shown.join('、')}${allowedMore ? '…' : ''}）`
       }
     }
     case 'BOOLEAN': {
@@ -232,9 +233,9 @@ export function validateRows(fields: readonly ConfigField[], rows: readonly Reco
         })
       }
     }
-    if (keyFields.length > 0) {
+    if (!isEmpty(keyFields)) {
       const keyText = keyFields.map((field) => String(row[field.code] ?? '').trim()).join('|')
-      if (keyText.replace(/\|/g, '').trim() !== '') {
+      if (!isEmpty(trim(keyText.replace(/\|/g, '')))) {
         const first = seenKeys.get(keyText)
         if (first !== undefined) {
           issues.push({
@@ -460,7 +461,7 @@ export function readRows(
 
   for (let column = 0; column < columnCount; column += 1) {
     const raw = sheet.getValue(0, column)
-    if (isNil(raw) || String(raw).trim() === '') {
+    if (isNil(raw) || isEmpty(trim(String(raw)))) {
       continue
     }
     const normalized = normalizeHeader(raw)
@@ -772,10 +773,10 @@ export async function buildTemplateWorkbookJson(
     applyColumnsToSheet(gs, sheet, fields)
 
     const rows: Array<Record<string, unknown>> = options.initialRows ? [...options.initialRows] : []
-    if (rows.length === 0 && options.sample !== false) {
+    if (isEmpty(rows) && options.sample !== false) {
       rows.push(sampleRow(fields))
     }
-    if (rows.length > 0) {
+    if (!isEmpty(rows)) {
       setRows(sheet, fields, rows)
     }
 

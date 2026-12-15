@@ -34,7 +34,7 @@
               v-if="(field.type !== 'multi_select' || isTaxUnitField(field)) && field.variant !== 'radio'"
               :for="controlId(field)"
               class="mb-[4px] block break-words text-[12.2px] [overflow-wrap:anywhere]"
-              :class="fieldIssues(field).length > 0 ? 'text-[#c0392b]' : 'text-[#57606a]'"
+              :class="!isEmpty(fieldIssues(field)) ? 'text-[#c0392b]' : 'text-[#57606a]'"
           >
             {{ field.label }}<span v-if="isRequired(field)" class="text-[#c0392b]" aria-hidden="true"> *</span>
           </label>
@@ -49,7 +49,7 @@
               :value="textValue(field.key)"
               :maxlength="MAX_TEXT_VALUE_CHARS"
               :disabled="isDisabled()"
-              :aria-invalid="fieldIssues(field).length > 0"
+              :aria-invalid="!isEmpty(fieldIssues(field))"
               :aria-required="isRequired(field)"
               :aria-describedby="describedBy(field)"
               @input="setValue(field.key, ($event.target as HTMLInputElement).value)"
@@ -58,12 +58,12 @@
               v-else-if="field.type === 'enum' && field.variant === 'radio'"
               :id="controlId(field)"
               class="m-0 min-w-0 border-0 p-0"
-              :aria-invalid="fieldIssues(field).length > 0"
+              :aria-invalid="!isEmpty(fieldIssues(field))"
               :aria-describedby="describedBy(field)"
           >
             <legend
                 class="mb-[4px] block break-words text-[12.2px] [overflow-wrap:anywhere]"
-                :class="fieldIssues(field).length > 0 ? 'text-[#c0392b]' : 'text-[#57606a]'"
+                :class="!isEmpty(fieldIssues(field)) ? 'text-[#c0392b]' : 'text-[#57606a]'"
             >{{ field.label }}<span v-if="isRequired(field)" class="text-[#c0392b]" aria-hidden="true"> *</span>
             </legend>
             <span class="flex flex-wrap gap-[6px]">
@@ -73,7 +73,7 @@
                     :name="controlId(field)"
                     value=""
                     class="m-0 accent-[#2563eb]"
-                    :checked="textValue(field.key) === ''"
+                    :checked="isEmpty(textValue(field.key))"
                     :disabled="isDisabled()"
                     @change="setValue(field.key, '')"
                 />
@@ -105,7 +105,7 @@
               :class="fieldClass(field)"
               :value="textValue(field.key)"
               :disabled="isDisabled()"
-              :aria-invalid="fieldIssues(field).length > 0"
+              :aria-invalid="!isEmpty(fieldIssues(field))"
               :aria-required="isRequired(field)"
               :aria-describedby="describedBy(field)"
               @change="setValue(field.key, ($event.target as HTMLSelectElement).value)"
@@ -124,7 +124,7 @@
               :model-value="multiValues(field)"
               :options="optionsOf(field)"
               :disabled="isDisabled()"
-              :aria-invalid="fieldIssues(field).length > 0"
+              :aria-invalid="!isEmpty(fieldIssues(field))"
               :aria-describedby="describedBy(field)"
               @update:model-value="setValue(field.key, $event)"
           />
@@ -133,7 +133,7 @@
               :data-testid="`gf-selection-${field.key}`"
               class="m-0 min-w-0 border-0 p-0"
               :aria-label="fieldLabel(field)"
-              :aria-invalid="fieldIssues(field).length > 0"
+              :aria-invalid="!isEmpty(fieldIssues(field))"
               :aria-describedby="describedBy(field)"
           >
             <DefSelector
@@ -166,16 +166,16 @@
               :id="controlId(field)"
               class="m-0 min-w-0 border-0 p-0"
               tabindex="-1"
-              :aria-invalid="fieldIssues(field).length > 0"
+              :aria-invalid="!isEmpty(fieldIssues(field))"
               :aria-describedby="describedBy(field)"
           >
             <legend
                 class="mb-[4px] block break-words text-[12.2px] [overflow-wrap:anywhere]"
-                :class="fieldIssues(field).length > 0 ? 'text-[#c0392b]' : 'text-[#57606a]'"
+                :class="!isEmpty(fieldIssues(field)) ? 'text-[#c0392b]' : 'text-[#57606a]'"
             >
               {{ field.label }}<span v-if="isRequired(field)" class="text-[#c0392b]" aria-hidden="true"> *</span>
             </legend>
-            <div v-if="showMultiTools(field)"
+            <div v-if="shouldShowMultiTools(field)"
                  class="mb-[6px] flex flex-wrap items-center gap-x-[10px] gap-y-[4px] text-[12px] text-[#57606a]">
               <label :for="`${controlId(field)}-select-all`"
                      class="inline-flex min-h-[24px] cursor-pointer items-center gap-[5px]">
@@ -196,7 +196,7 @@
                 {{
                   t('ai.gf.multiSelect.selectedCount', {
                     selected: multiSelectedCount(field),
-                    total: optionsOf(field).length
+                    total: size(optionsOf(field))
                   })
                 }}
               </span>
@@ -222,7 +222,7 @@
                     class="m-0 accent-[#2563eb]"
                     :checked="isMultiChecked(field, option.value)"
                     :disabled="isDisabled()"
-                    :aria-invalid="fieldIssues(field).length > 0"
+                    :aria-invalid="!isEmpty(fieldIssues(field))"
                     :aria-required="isRequired(field)"
                     :aria-describedby="describedBy(field)"
                     @change="onMultiToggle(field.key, option.value, ($event.target as HTMLInputElement).checked)"
@@ -252,8 +252,8 @@
             >{{ t('ai.gf.options.retry') }}
             </button>
           </div>
-          <span v-if="fieldIssues(field).length > 0" :id="errorId(field)" :class="[FMSG, 'mt-[5px]']">
-            {{ fieldIssues(field).map((issue) => issueText(field, issue)).join('；') }}
+          <span v-if="!isEmpty(fieldIssues(field))" :id="errorId(field)" :class="[FMSG, 'mt-[5px]']">
+            {{ join(fieldIssues(field).map((issue) => issueText(field, issue)), '；') }}
           </span>
         </div>
         <div
@@ -277,7 +277,7 @@
           type="button"
           data-testid="gf-cancel"
           :class="GF_CANCEL"
-          :disabled="disabled || businessWriteBlocked"
+          :disabled="isFormDisabled || businessWriteBlocked"
           @click="onCancel"
       >{{ t('ai.gf.cancel') }}
       </button>
@@ -286,7 +286,7 @@
           type="button"
           data-testid="gf-submit"
           :class="GF_SUBMIT"
-          :disabled="disabled || businessWriteBlocked || selectionSubmitBlocked"
+          :disabled="isFormDisabled || businessWriteBlocked || isSelectionSubmitBlocked"
           @click="onSubmit"
       >
         <span
@@ -322,7 +322,7 @@ import {
   type FormValueIssue
 } from '@/types/form-schema'
 import {SCROLLBAR_CLASS} from '@/utils/markdown'
-import {head} from 'lodash'
+import {head, includes, isArray, isEmpty, join, size} from 'lodash'
 import {nextReadonlyFormScope} from '@/utils/form-scope'
 import {flushFormDraft} from '@/utils/form-draft'
 import {definitionsApi} from '@/api/definitions'
@@ -386,7 +386,7 @@ const {t, te} = useI18n()
 
 const scope = props.toolCallId ?? nextReadonlyFormScope()
 const draftToolCallId = props.toolCallId
-const interactive = props.readonly !== true
+const isInteractive = props.readonly !== true
 
 const FI_BASE = 'w-full border rounded-[8px] px-[9px] py-[6px] font-[inherit] text-[13px] leading-[normal] text-[#1f2328] [outline:none] transition-colors duration-[150ms] motion-reduce:transition-none focus:border-[#2563eb] focus-visible:ring-2 focus-visible:ring-[#2563eb] focus-visible:ring-offset-1 disabled:cursor-default'
 const FI_DISABLED = 'disabled:bg-[#f6f7f9] disabled:text-[#8b949e]'
@@ -418,7 +418,7 @@ function initialModel(): Record<string, FormModelValue> {
           || (field.options ?? []).some((option) => option.value === value))) {
         base[field.key] = value
       }
-    } else if (field.type === 'multi_select' && Array.isArray(value)) {
+    } else if (field.type === 'multi_select' && isArray(value)) {
       if (field.optionsFrom?.sourceId !== undefined) {
         base[field.key] = value.filter((item): item is string => typeof item === 'string')
       } else {
@@ -451,7 +451,7 @@ watch(
     {deep: true, immediate: true}
 )
 
-const disabled = computed(() => props.readonly === true || props.submitting || props.disabled === true)
+const isFormDisabled = computed(() => props.readonly === true || props.submitting || props.disabled === true)
 
 function isSectionStart(field: FormFieldSpec): boolean {
   if (!field.sectionTitle) {
@@ -462,7 +462,7 @@ function isSectionStart(field: FormFieldSpec): boolean {
 }
 
 function controlIdOfKey(key: string): string {
-  return interactive ? `gf-field-${key}` : `gf-field-${scope}-${key}`
+  return isInteractive ? `gf-field-${key}` : `gf-field-${scope}-${key}`
 }
 
 function controlId(field: FormFieldSpec): string {
@@ -494,10 +494,10 @@ function describedBy(field: FormFieldSpec): string {
   if (optionStatusOf(field) !== null) {
     ids.push(optionStatusId(field))
   }
-  if (fieldIssues(field).length > 0) {
+  if (!isEmpty(fieldIssues(field))) {
     ids.push(errorId(field))
   }
-  return ids.join(' ')
+  return join(ids, ' ')
 }
 
 function isRequired(field: FormFieldSpec): boolean {
@@ -505,7 +505,7 @@ function isRequired(field: FormFieldSpec): boolean {
 }
 
 function isDisabled(): boolean {
-  return disabled.value
+  return isFormDisabled.value
 }
 
 function textValue(key: string): string {
@@ -542,7 +542,7 @@ function optionStatusOf(field: FormFieldSpec): OptionStatus | null {
   if (hasSourceFailed(field)) {
     return 'failed'
   }
-  return optionsOf(field).length === 0 ? 'empty' : null
+  return isEmpty(optionsOf(field)) ? 'empty' : null
 }
 
 function optionStatusText(field: FormFieldSpec): string {
@@ -603,7 +603,7 @@ const readonlySnapshotRows = computed<ConfigDefinition[]>(() => {
     return []
   }
   const raw = props.initialValues?.[DEFINITION_DISPLAY_SNAPSHOT_KEY]
-  if (!Array.isArray(raw)) {
+  if (!isArray(raw)) {
     return []
   }
   const rows: ConfigDefinition[] = []
@@ -612,15 +612,15 @@ const readonlySnapshotRows = computed<ConfigDefinition[]>(() => {
       continue
     }
     const item = entry as Record<string, unknown>
-    if (typeof item.code !== 'string' || item.code === '') {
+    if (typeof item.code !== 'string' || isEmpty(item.code)) {
       continue
     }
     rows.push({
       code: item.code,
       name: typeof item.name === 'string' ? item.name : '',
-      level: (typeof item.level === 'string' && item.level !== '' ? item.level : 'GLOBAL') as ConfigLevel,
+      level: (typeof item.level === 'string' && !isEmpty(item.level) ? item.level : 'GLOBAL') as ConfigLevel,
       description: typeof item.description === 'string' ? item.description : '',
-      sortOrder: rows.length,
+      sortOrder: size(rows),
       fields: []
     })
   }
@@ -635,7 +635,7 @@ const readonlyOptionRows = computed<SelectorDefRow[]>(() => {
   if (props.readonly !== true || !isSelectionForm.value) {
     return []
   }
-  if (readonlySnapshotRows.value.length > 0) {
+  if (!isEmpty(readonlySnapshotRows.value)) {
     return readonlySnapshotRows.value
   }
   return (selectionField.value?.options ?? []).map((option) => ({
@@ -661,7 +661,7 @@ const selectionCountCodes = computed<readonly string[]>(() => {
     return []
   }
   const rows = selectionRowsFor()
-  if (rows.length > 0) {
+  if (!isEmpty(rows)) {
     return rows.map((row) => row.code)
   }
   const pending = selectionLoading.value || (!selectionLoaded.value && !selectionError.value)
@@ -675,10 +675,10 @@ const selectionSelectedCount = computed(() => {
     return 0
   }
   const codes = new Set(selectionCountCodes.value)
-  return multiValues(field).filter((code) => codes.has(code)).length
+  return size(multiValues(field).filter((code) => codes.has(code)))
 })
 
-const selectionTotalCount = computed(() => selectionCountCodes.value.length)
+const selectionTotalCount = computed(() => size(selectionCountCodes.value))
 
 const selectionCountText = computed(() => t('ai.gf.definitionSelection.selectedCount', {
   selected: selectionSelectedCount.value,
@@ -705,8 +705,8 @@ async function loadSelectionDefinitions(): Promise<void> {
         .map((option) => byCode.get(option.value))
         .filter((definition): definition is ConfigDefinition => definition !== undefined)
     selectionRows.value = rows
-    const covered = options.length > 0
-        && rows.length === options.length
+    const covered = !isEmpty(options)
+        && size(rows) === size(options)
         && multiValues(field).every((code) => byCode.has(code))
     selectionLoaded.value = covered
     selectionError.value = !covered
@@ -724,13 +724,13 @@ async function loadSelectionDefinitions(): Promise<void> {
   }
 }
 
-const selectionEmpty = computed(() => {
+const isSelectionEmpty = computed(() => {
   const field = selectionField.value
-  return field !== null && props.readonly !== true && multiValues(field).length === 0
+  return field !== null && props.readonly !== true && isEmpty(multiValues(field))
 })
 
-const selectionSubmitBlocked = computed(() => isSelectionForm.value && props.readonly !== true
-    && (selectionEmpty.value || !selectionLoaded.value || selectionLoading.value || selectionError.value))
+const isSelectionSubmitBlocked = computed(() => isSelectionForm.value && props.readonly !== true
+    && (isSelectionEmpty.value || !selectionLoaded.value || selectionLoading.value || selectionError.value))
 
 function freezeSelectionSnapshot(values: Record<string, unknown>): Array<Record<string, unknown>> | null {
   const field = selectionField.value
@@ -738,7 +738,7 @@ function freezeSelectionSnapshot(values: Record<string, unknown>): Array<Record<
     return null
   }
   const raw = values[field.key]
-  const codes = Array.isArray(raw) ? raw.filter((item): item is string => typeof item === 'string') : []
+  const codes = isArray(raw) ? raw.filter((item): item is string => typeof item === 'string') : []
   const byCode = new Map(selectionRows.value.map((definition) => [definition.code, definition]))
   for (const code of codes) {
     if (!byCode.has(code)) {
@@ -757,35 +757,35 @@ function freezeSelectionSnapshot(values: Record<string, unknown>): Array<Record<
 
 function multiValues(field: FormFieldSpec): string[] {
   const value = model.value[field.key]
-  return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
+  return isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
 }
 
 function isMultiChecked(field: FormFieldSpec, value: string): boolean {
   const current = model.value[field.key]
-  return Array.isArray(current) && current.includes(value)
+  return isArray(current) && includes(current, value)
 }
 
 function multiSelectedCount(field: FormFieldSpec): number {
   const current = model.value[field.key]
-  if (!Array.isArray(current)) {
+  if (!isArray(current)) {
     return 0
   }
   const selected = new Set(current)
-  return optionsOf(field).filter((option) => selected.has(option.value)).length
+  return size(optionsOf(field).filter((option) => selected.has(option.value)))
 }
 
 function isMultiAllSelected(field: FormFieldSpec): boolean {
   const options = optionsOf(field)
-  return options.length > 0 && multiSelectedCount(field) === options.length
+  return !isEmpty(options) && multiSelectedCount(field) === size(options)
 }
 
 function isMultiPartiallySelected(field: FormFieldSpec): boolean {
   const selected = multiSelectedCount(field)
-  return selected > 0 && selected < optionsOf(field).length
+  return selected > 0 && selected < size(optionsOf(field))
 }
 
-function showMultiTools(field: FormFieldSpec): boolean {
-  const optionCount = optionsOf(field).length
+function shouldShowMultiTools(field: FormFieldSpec): boolean {
+  const optionCount = size(optionsOf(field))
   return optionCount > 6
       && optionStatusOf(field) === null
       && props.readonly !== true
@@ -793,7 +793,7 @@ function showMultiTools(field: FormFieldSpec): boolean {
 }
 
 function onMultiSelectAll(field: FormFieldSpec): void {
-  if (!showMultiTools(field)) {
+  if (!shouldShowMultiTools(field)) {
     return
   }
   const values = isMultiAllSelected(field) ? [] : optionsOf(field).map((option) => option.value)
@@ -802,19 +802,19 @@ function onMultiSelectAll(field: FormFieldSpec): void {
 
 function onMultiToggle(key: string, value: string, checked: boolean): void {
   const current = model.value[key]
-  const list = Array.isArray(current) ? current : []
+  const list = isArray(current) ? current : []
   setValue(key, checked ? [...list, value] : list.filter((item) => item !== value))
 }
 
 function optionsOf(field: FormFieldSpec): readonly FormFieldOption[] {
   const resolved = resolveFieldOptions(field, externalOptions.value)
-  if (props.readonly !== true || resolved.length > 0 || field.optionsFrom?.sourceId === undefined) {
+  if (props.readonly !== true || !isEmpty(resolved) || field.optionsFrom?.sourceId === undefined) {
     return resolved
   }
   const value = model.value[field.key]
-  const values = Array.isArray(value)
-      ? value.filter((item): item is string => typeof item === 'string' && item !== '')
-      : typeof value === 'string' && value !== '' ? [value] : []
+  const values = isArray(value)
+      ? value.filter((item): item is string => typeof item === 'string' && !isEmpty(item))
+      : typeof value === 'string' && !isEmpty(value) ? [value] : []
   return values.map((item) => ({value: item}))
 }
 
@@ -889,7 +889,7 @@ const liveSummary = computed(() => {
       parts.push(issueText(field, issue))
     }
   }
-  return parts.join(t('ai.gf.hintSeparator'))
+  return join(parts, t('ai.gf.hintSeparator'))
 })
 
 const canRetry = computed(() => (props.fieldErrors ?? []).every((issue) => isRetryableIssue(issue.code)))
@@ -897,13 +897,13 @@ const canRetry = computed(() => (props.fieldErrors ?? []).every((issue) => isRet
 const cardError = computed(() => {
   const hasCardIssue = localIssues.value.some((issue) => !props.schema.fields.some((field) => issue.key === field.key))
       || (props.fieldErrors ?? []).some((issue) => !props.schema.fields.some((field) => issue.key === field.key))
-      || Boolean(props.error)
+      || !isEmpty(props.error)
   return hasCardIssue ? t('ai.gf.cardError') : ''
 })
 
 function fieldClass(field: FormFieldSpec): string {
   const disabledTone = props.readonly === true ? FI_READONLY : FI_DISABLED
-  return `${FI_BASE} ${disabledTone} ${fieldIssues(field).length > 0 ? FI_BAD : FI_IDLE}`
+  return `${FI_BASE} ${disabledTone} ${!isEmpty(fieldIssues(field)) ? FI_BAD : FI_IDLE}`
 }
 
 async function focusFirstIssue(issues: FormValueIssue[]): Promise<void> {
@@ -926,19 +926,19 @@ async function focusFirstIssue(issues: FormValueIssue[]): Promise<void> {
 }
 
 function onCancel(): void {
-  if (disabled.value || props.businessWriteBlocked === true) {
+  if (isFormDisabled.value || props.businessWriteBlocked === true) {
     return
   }
   emit('cancel')
 }
 
 function onSubmit(): void {
-  if (disabled.value || props.businessWriteBlocked === true || selectionSubmitBlocked.value) {
+  if (isFormDisabled.value || props.businessWriteBlocked === true || isSelectionSubmitBlocked.value) {
     return
   }
   const issues = checkFormIssues(validationSchema.value, model.value, externalOptions.value)
   localIssues.value = issues
-  if (issues.length > 0) {
+  if (!isEmpty(issues)) {
     void focusFirstIssue(issues)
     return
   }

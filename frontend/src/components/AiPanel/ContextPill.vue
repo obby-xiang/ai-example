@@ -25,7 +25,7 @@
  * - 与发送钮的间距 = 父容器 `gap-[6px]` + 本组件 `mr-[18px]` = 24px（父容器不归本组件改）。
  */
 import { computed } from 'vue'
-import { isFinite } from 'lodash'
+import { find, isFinite, isNil, split, startsWith } from 'lodash'
 import { useI18n } from 'vue-i18n'
 import { useAiStore } from '@/stores/ai'
 import { contextTier, formatPercent, formatTokens, tierClass } from '@/utils/context-usage'
@@ -42,7 +42,7 @@ const tier = computed(() => contextTier(ai.contextUsage?.percent ?? null))
  */
 const value = computed<number | null>(() => {
   const percent = ai.contextUsage?.percent
-  if (percent === null || percent === undefined || !isFinite(percent)) {
+  if (isNil(percent) || !isFinite(percent)) {
     return null
   }
   return Math.min(100, Math.max(0, percent))
@@ -50,7 +50,7 @@ const value = computed<number | null>(() => {
 
 /** 档位配色只取文字色：圆环用 currentColor 填，边框/底色在圆环上没有意义。 */
 const ringClass = computed(
-  () => tierClass(tier.value).split(/\s+/).find((name) => name.startsWith('text-')) ?? ''
+  () => find(split(tierClass(tier.value), /\s+/), (name) => startsWith(name, 'text-')) ?? ''
 )
 
 /** 缺键回落内置中文（与批 E · E3 的文案出口同一惯例）。 */
@@ -77,10 +77,10 @@ const TIP_ARROW_CLASS =
 /** 唯一的一行：无记账 ⇒「暂无上下文占用」；上限未知 ⇒ 只说已用；有占比 ⇒ `上下文占用 42%`。 */
 const label = computed(() => {
   const usage = ai.contextUsage
-  if (!usage || (usage.percent === null && usage.usedTokens === 0)) {
+  if (!usage || (isNil(usage.percent) && usage.usedTokens === 0)) {
     return contextText('pillEmpty', {}, '暂无上下文占用')
   }
-  if (usage.percent === null) {
+  if (isNil(usage.percent)) {
     const used = `${usage.est ? '≈' : ''}${formatTokens(usage.usedTokens)}`
     return contextText('used', { used }, `上下文已用 ${used} tokens`)
   }

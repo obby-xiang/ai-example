@@ -2,11 +2,11 @@
   <div>
     <div v-if="job" class="flex items-center gap-3">
       <el-tag :type="statusType(job.status)" effect="dark">{{ statusLabel(job.status) }}</el-tag>
-      <span v-if="running && currentDefCode" class="text-[#606266] text-[13px]">{{ t('job.processing', { code: currentDefCode }) }}</span>
+      <span v-if="isRunning && currentDefCode" class="text-[#606266] text-[13px]">{{ t('job.processing', { code: currentDefCode }) }}</span>
       <span class="ml-auto text-[#909399] text-[13px]">{{ progressText }}</span>
       <!-- 只读壳内「取消作业」一律隐藏 —— 异类型作业并发态下
            任务 CANCELLED 时本组件仍可能有 PENDING/RUNNING 作业，按钮可见性只看作业态不够 -->
-      <el-button v-if="running && !readOnly" size="small" type="danger" plain @click="emit('cancel')">{{ t('job.cancelJob') }}</el-button>
+      <el-button v-if="isRunning && !readOnly" size="small" type="danger" plain @click="emit('cancel')">{{ t('job.cancelJob') }}</el-button>
     </div>
     <el-progress
       v-if="job"
@@ -21,10 +21,10 @@
     <div v-if="job && errorMessage" class="mb-2.5">
       <el-alert type="error" :title="errorMessage" :closable="false" show-icon />
     </div>
-    <el-table v-if="job && items.length" :data="items" size="small" border>
+    <el-table v-if="job && size(items)" :data="items" size="small" border>
       <el-table-column v-if="hasAnyDetail" type="expand">
         <template #default="{ row }">
-          <el-table v-if="detailOf(row.defCode).length" :data="detailOf(row.defCode)" size="small" class="my-1 mx-4">
+          <el-table v-if="size(detailOf(row.defCode))" :data="detailOf(row.defCode)" size="small" class="my-1 mx-4">
             <el-table-column prop="rowIndex" :label="t('job.rowIndex')" width="80">
               <template #default="{ row: issue }">{{ issue.rowIndex ?? '—' }}</template>
             </el-table-column>
@@ -77,7 +77,7 @@ import { useI18n } from 'vue-i18n'
  *   （发布冲突的 Q4 文案也从这里读，见 ImportWizardView 第 4 步）。
  */
 import { computed } from 'vue'
-import { findLast, orderBy } from 'lodash'
+import { findLast, orderBy, size } from 'lodash'
 import type { Job, JobStatus, Severity, ValidationIssue } from '@/types/job'
 import { progressView } from '@/utils/format'
 
@@ -102,7 +102,7 @@ const props = withDefaults(
 
 const emit = defineEmits<{ (event: 'cancel'): void }>()
 
-const running = computed(() => props.job !== null && ['PENDING', 'RUNNING'].includes(props.job.status))
+const isRunning = computed(() => props.job !== null && ['PENDING', 'RUNNING'].includes(props.job.status))
 
 const view = computed(() => progressView(props.job?.progress ?? 0, props.job?.total ?? 0))
 
@@ -138,7 +138,7 @@ function detailOf(defCode: string): ValidationIssue[] {
 }
 
 function errorRowsOf(defCode: string): number {
-  return props.issues.filter((issue) => issue.defCode === defCode && issue.severity === 'ERROR').length
+  return size(props.issues.filter((issue) => issue.defCode === defCode && issue.severity === 'ERROR'))
 }
 
 function firstMessageOf(defCode: string): string {

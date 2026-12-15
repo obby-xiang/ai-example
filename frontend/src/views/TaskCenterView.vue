@@ -165,6 +165,7 @@ import { useI18n } from 'vue-i18n'
  * - 进度列是**行级**口径：total 未知（-1）时显示"处理中"而不是百分比。
  */
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { trim } from 'lodash'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Plus, Refresh } from '@element-plus/icons-vue'
@@ -229,7 +230,7 @@ function onVisibilityChange(): void {
  * 草稿有实质改动时页码回到第一页（否则新筛选可能落在空页上）。
  */
 function canCommitFilterDraft(): boolean {
-  const keyword = filterKeyword.value.trim()
+  const keyword = trim(filterKeyword.value)
   if (
     keyword === taskStore.filterKeyword &&
     filterType.value === taskStore.filterType &&
@@ -247,7 +248,7 @@ function canCommitFilterDraft(): boolean {
 }
 
 function applyFilters(): void {
-  const keyword = filterKeyword.value.trim()
+  const keyword = trim(filterKeyword.value)
   filterKeyword.value = keyword
   taskStore.applyFilters({
     keyword,
@@ -417,7 +418,7 @@ function defaultTaskTitle(type: TaskType): string {
 
 async function createTask(): Promise<void> {
   // 名称非必填：留空取默认名；title 恒为非空字符串（后端列为 NOT NULL，传 null 会 500）
-  const title = createForm.title.trim() || defaultTaskTitle(createForm.type)
+  const title = trim(createForm.title) || defaultTaskTitle(createForm.type)
   creating.value = true
   try {
     const task = await taskStore.createTask(createForm.type, title)

@@ -20,7 +20,7 @@
  */
 
 import { defineStore } from 'pinia'
-import { find, isEmpty, isNil, uniq } from 'lodash'
+import { find, isEmpty, isNil, takeRight, uniq } from 'lodash'
 import { isNavigationFailure, NavigationFailureType } from 'vue-router'
 import router, { ROUTE_NAMES } from '@/router'
 import { saveBlob } from '@/api/http'
@@ -169,7 +169,7 @@ export const useWorkspaceStore = defineStore('workspace', {
       return '*'
     },
     /** 未进入任何向导时（任务中心/定义页/数据页）AI 只能拿到 page:* 口径的工具。 */
-    inWizard(state): boolean {
+    isInWizard(state): boolean {
       return state.taskType !== null && state.step !== null
     },
     /** 上下文摘要（AI 面板上下文条文案；i18n L-69：页面名/deco 走 locale，随 UI 语言）。 */
@@ -373,7 +373,7 @@ export const useWorkspaceStore = defineStore('workspace', {
         at: Date.now(),
         source: normalizeWorkspaceActionSource(source)
       }
-      this.recentActions = [...this.recentActions, record].slice(-WORKSPACE_ACTION_LIMIT)
+      this.recentActions = takeRight([...this.recentActions, record], WORKSPACE_ACTION_LIMIT)
       return record
     },
 
@@ -650,7 +650,7 @@ export async function dispatchUiEvent(event: UiEvent, lifetime?: UiEventLifetime
  *
  * 不能因为 `workspace.taskId` 没变就把中止当成功：任务号相同不等于路由动作被执行过。
  */
-function navigationPushFailed(result: unknown): boolean {
+function isNavigationPushFailed(result: unknown): boolean {
     if (!isNavigationFailure(result)) {
         return false
     }
@@ -664,7 +664,7 @@ async function runUiEvent(event: UiEvent, _lifetime?: UiEventLifetime): Promise<
     switch (event.type) {
       case 'open_page': {
         const routeName = PAGE_ROUTES[event.page]
-        if (navigationPushFailed(await router.push({ name: routeName }))) {
+        if (isNavigationPushFailed(await router.push({ name: routeName }))) {
           return fail(`导航被中止（浏览器取消或路由守卫拦截），未进入${PAGE_LABELS[event.page]}`)
         }
         return ok(`已打开${PAGE_LABELS[event.page]}`)
@@ -678,7 +678,7 @@ async function runUiEvent(event: UiEvent, _lifetime?: UiEventLifetime): Promise<
           return fail(`无法确认任务 #${event.taskId} 的类型（任务不存在或读取失败），未导航`)
         }
         const target = taskStore.resolveWizardRoute(event.taskId, taskType)
-        if (navigationPushFailed(await router.push(target))) {
+        if (isNavigationPushFailed(await router.push(target))) {
           return fail(`恢复任务 #${event.taskId} 的导航被中止（浏览器取消或路由守卫拦截），未进入向导`)
         }
         const isImport = target.name === ROUTE_NAMES.importWizard
@@ -694,7 +694,7 @@ async function runUiEvent(event: UiEvent, _lifetime?: UiEventLifetime): Promise<
         return outcome.handled ? ok(outcome.message) : fail(outcome.message)
       }
       case 'export_started': {
-        if (navigationPushFailed(await router.push({
+        if (isNavigationPushFailed(await router.push({
           name: ROUTE_NAMES.exportWizard,
           query: { taskId: String(event.taskId) }
         }))) {
@@ -713,6 +713,7 @@ async function runUiEvent(event: UiEvent, _lifetime?: UiEventLifetime): Promise<
             }
             saveBlob(await response.blob(), event.filename ?? 'download')
           } catch (error) {
+            logCaughtError(error, 'workspace:ui-event:download')
             const reason = controller.signal.aborted
               ? `下载失败：${DOWNLOAD_FETCH_TIMEOUT_MS / 1000} 秒内未取回文件（已中止本次请求），未写入任何文件`
               : userFacingErrorText(error, translate('views.export.msg.downloadFailed'))

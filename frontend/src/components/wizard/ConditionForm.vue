@@ -165,7 +165,7 @@ import {useI18n} from 'vue-i18n'
  * - 取值为空即视为"该字段未填 → 不提交"（EMPTY/NOT_EMPTY 例外，本就不带值）。
  */
 import {computed, ref, watch} from 'vue'
-import {compact, head, isEmpty} from 'lodash'
+import {compact, head, isArray, isEmpty, join, split, trim} from 'lodash'
 import {Delete, Plus} from '@element-plus/icons-vue'
 import {
   buildFieldConditions,
@@ -280,12 +280,12 @@ function isMultiValueOperator(operator: DraftOperator): boolean {
 
 /** 草案里的 `value` 对 `IN` 是逗号串（后端按字符串比较的承载约定），多选控件在此双向转换。 */
 function multiValuesOf(row: DraftRow): string[] {
-  return compact(row.value.split(',').map((item) => item.trim()))
+  return compact(split(row.value, ',').map((item) => trim(item)))
 }
 
 function setMultiValues(row: DraftRow, values: unknown): void {
-  const list = Array.isArray(values) ? values.map((item) => String(item)) : String(values ?? '').split(',')
-  row.value = compact(list.map((item) => item.trim())).join(',')
+  const list = isArray(values) ? values.map((item) => String(item)) : split(String(values ?? ''), ',')
+  row.value = join(compact(list.map((item) => trim(item))), ',')
 }
 
 /**

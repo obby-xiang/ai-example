@@ -124,7 +124,7 @@ export interface TaskOverview {
  *
  * 只反映服务端事实；非空条目本身也代表已持久化，由调用方一并判断。
  */
-export function readSelectionInitialized(task: Pick<Task, 'settingsJson'>): boolean {
+export function isSelectionInitialized(task: Pick<Task, 'settingsJson'>): boolean {
   if (!task.settingsJson) {
     return false
   }

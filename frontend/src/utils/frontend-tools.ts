@@ -49,7 +49,7 @@
  * （**异步挂起类**不再迟到 / 丢失；**同步阻塞主线程类**的边界见 `runWithBudget` 的说明）。
  */
 
-import {isFinite, isNil, isNumber, isObjectLike} from 'lodash'
+import {isEmpty, isFinite, isNil, isNumber, isObjectLike, sortBy} from 'lodash'
 import {HTTP_TIMEOUT_MS} from '@/utils/time-constants'
 import {toSafeEpochMs} from '@/utils/safe-time'
 import {
@@ -224,7 +224,7 @@ function coerceArgValue(spec: FrontendToolDescriptor['args'][number], value: unk
             return {ok: false, reason: `参数 ${spec.name} 应为字符串数组，实际为 ${String(value)}`}
         }
         const list = value.map((item) => String(item)).filter((item) => item !== '')
-        if (spec.required && list.length === 0) {
+        if (spec.required && isEmpty(list)) {
             return {ok: false, reason: `参数 ${spec.name} 不能为空（${spec.description}）`}
         }
         return {ok: true, value: list}
@@ -736,7 +736,7 @@ function dedupeSlotOf(call: FrontendToolCall): DedupeSlot | null {
 /** args 的稳定序列化（键排序，避免同参不同书写顺序被当成两次调用）。 */
 function stableArgsKey(args: Record<string, unknown>): string {
     const sorted: Record<string, unknown> = {}
-    for (const key of Object.keys(args).sort()) {
+    for (const key of sortBy(Object.keys(args))) {
         sorted[key] = args[key]
     }
     return JSON.stringify(sorted)
@@ -903,7 +903,7 @@ export async function waitForPageReady(page: WorkspacePageId, timeoutMs = PAGE_R
         () => {
             const workspace = useWorkspaceStore()
             return workspace.pageId === page
-                && (probes.length === 0 || probes.some((name) => getPageHandler(name) !== null))
+                && (isEmpty(probes) || probes.some((name) => getPageHandler(name) !== null))
         },
         (ready) => ready,
         timeoutMs
@@ -1004,7 +1004,7 @@ export async function waitForTaskBound(
             const workspace = useWorkspaceStore()
             return {
                 pageReady: workspace.pageId === page
-                    && (probes.length === 0 || probes.some((name) => getPageHandler(name) !== null)),
+                    && (isEmpty(probes) || probes.some((name) => getPageHandler(name) !== null)),
                 taskBound: workspace.taskId === String(expectedTaskId),
                 detailReady: isTaskDetailReady(page)
             }
@@ -1294,7 +1294,7 @@ function workspaceActionGate(action: WorkspaceAction, context: WorkspaceSnapshot
             result: `当前页面为${context.pageId}，${action.displayName}只支持：${action.allowPages.join('、')}。请先导航到目标页面再执行。`
         })
     }
-    if (action.allowSteps.length > 0 && !action.allowSteps.includes(context.step ?? '')) {
+    if (!isEmpty(action.allowSteps) && !action.allowSteps.includes(context.step ?? '')) {
         return makeExecution({
             outcome: 'failed',
             availability: 'unavailable',
@@ -1593,7 +1593,7 @@ function interpretHandlerOutcome(
         }
     }
     const result = `${label}执行结果未确认`
-    const rawReason = outcome !== null && typeof outcome === 'object' && 'reason' in outcome
+    const rawReason = isObjectLike(outcome) && 'reason' in (outcome as object)
         ? (outcome as { reason?: unknown }).reason
         : undefined
     const reason = typeof rawReason === 'string' && rawReason !== '' ? rawReason : result

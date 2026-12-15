@@ -1,4 +1,4 @@
-import {head, isEmpty, isObjectLike} from 'lodash'
+import {head, isEmpty, isObjectLike, trim} from 'lodash'
 
 /**
  * AI 可视可操作专项 · 区域注册表（设计稿 §3.4.1 / §3.5 围栏①）。
@@ -149,7 +149,7 @@ function assertRegionOptions(options: AiRegionOptions): void {
     if (!isObjectLike(options)) {
         throw new Error('registerAiRegion: options are required')
     }
-    if (typeof options.id !== 'string' || options.id.trim() === '') {
+    if (typeof options.id !== 'string' || isEmpty(trim(options.id))) {
         throw new Error('registerAiRegion: a non-empty region id is required (for example, import.upload)')
     }
     if (options.risk !== 'read' && options.risk !== 'mutate-local' && options.risk !== 'consequential') {
@@ -208,7 +208,7 @@ export function verbsOfElement(el: HTMLElement): AiVerb[] | null {
     if (isEmpty(raw)) {
         return null
     }
-    const allowed = raw.split(',').map((item) => item.trim()).filter((item): item is AiVerb =>
+    const allowed = raw.split(',').map((item) => trim(item)).filter((item): item is AiVerb =>
         item === 'click' || item === 'fill' || item === 'select' || item === 'scroll' || item === 'highlight')
     return allowed
 }
@@ -232,7 +232,7 @@ export function canUseVerb(el: HTMLElement, region: AiRegion, verb: AiVerb): boo
  * `"import.x"] , [data-y` 一类注入形态天然无效（T-54）。
  */
 export function resolveAiRef(ref: string): AiRegionHit | null {
-    if (typeof ref !== 'string' || ref.trim() === '') {
+    if (typeof ref !== 'string' || isEmpty(trim(ref))) {
         return null
     }
     for (const region of regions.values()) {
@@ -461,12 +461,12 @@ export function warnAiRegionAudit(targets?: readonly AiRegionAuditTarget[]): AiR
 /** 可访问名（与快照的 label 推导链同序，但不做 24 字截断）。 */
 function accessibleNameOf(el: HTMLElement): string {
     for (const attr of ['data-ai-label', 'aria-label', 'title']) {
-        const value = el.getAttribute(attr)?.trim() ?? ''
+        const value = trim(el.getAttribute(attr) ?? '')
         if (!isEmpty(value)) {
             return value
         }
     }
-    return (el.textContent ?? '').replace(/\s+/g, ' ').trim()
+    return trim((el.textContent ?? '').replace(/\s+/g, ' '))
 }
 
 /** 测试/页面卸载时清空（不进生产路径的语义：区域必须逐个注销）。 */

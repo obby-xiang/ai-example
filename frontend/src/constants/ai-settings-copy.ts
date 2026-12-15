@@ -185,7 +185,7 @@ export function softDeleteHint(modelCount: number): string {
 export function errorCodeOf(error: unknown): string | null {
   if (isObjectLike(error) && 'code' in (error as object)) {
     const code = (error as { code?: unknown }).code
-    if (typeof code === 'string' && code.length > 0) {
+    if (typeof code === 'string' && !isEmpty(code)) {
       return code
     }
   }

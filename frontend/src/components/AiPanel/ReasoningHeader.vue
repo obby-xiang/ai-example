@@ -18,7 +18,7 @@ const iconPaths = cardIconPaths('reasoning')
 const nowMs = ref(Date.now())
 let ticker: ReturnType<typeof setInterval> | null = null
 
-const live = computed(() => props.part.streaming && props.part.endedAt === undefined)
+const isLive = computed(() => props.part.streaming && props.part.endedAt === undefined)
 
 function stopTicker(): void {
   if (ticker !== null) {
@@ -30,7 +30,7 @@ function stopTicker(): void {
 function startTicker(): void {
   stopTicker()
   nowMs.value = Date.now()
-  if (!live.value || props.part.startedAt === undefined) {
+  if (!isLive.value || props.part.startedAt === undefined) {
     return
   }
   ticker = setInterval(() => {
@@ -38,7 +38,7 @@ function startTicker(): void {
   }, 1000)
 }
 
-watch(() => [live.value, props.part.startedAt] as const, startTicker, { immediate: true })
+watch(() => [isLive.value, props.part.startedAt] as const, startTicker, { immediate: true })
 onBeforeUnmount(stopTicker)
 
 const elapsedSeconds = computed(() => {
@@ -51,7 +51,7 @@ const timerText = computed(() => {
   return seconds === null ? null : t('ai.panel.thinkingSeconds', { seconds })
 })
 
-const titleText = computed(() => t(live.value ? 'ai.panel.thinkingLive' : 'ai.panel.thinking'))
+const titleText = computed(() => t(isLive.value ? 'ai.panel.thinkingLive' : 'ai.panel.thinking'))
 const bodyId = computed(() => `reasoning-body-${props.blockId}`)
 </script>
 
@@ -65,7 +65,7 @@ const bodyId = computed(() => `reasoning-body-${props.blockId}`)
     @click="emit('toggle')"
   >
     <span
-        :class="['flex h-[24px] w-[24px] flex-none items-center justify-center text-[#8b949e]', live ? 'animate-breathe motion-reduce:animate-none' : '']"
+        :class="['flex h-[24px] w-[24px] flex-none items-center justify-center text-[#8b949e]', isLive ? 'animate-breathe motion-reduce:animate-none' : '']"
         aria-hidden="true"
     >
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" focusable="false">
@@ -73,7 +73,7 @@ const bodyId = computed(() => `reasoning-body-${props.blockId}`)
       </svg>
     </span>
     <span
-        :class="['min-w-0 flex-1 truncate text-[12px] font-medium leading-[1.7] text-[#57606a]', live ? 'animate-breathe-text motion-reduce:animate-none' : '']"
+        :class="['min-w-0 flex-1 truncate text-[12px] font-medium leading-[1.7] text-[#57606a]', isLive ? 'animate-breathe-text motion-reduce:animate-none' : '']"
         :data-testid="'reasoning-title-' + blockId"
     >{{ titleText }}</span>
     <span

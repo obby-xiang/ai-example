@@ -1,5 +1,5 @@
 import {logCaughtError} from '@/utils/log-caught-error'
-import {map} from 'lodash'
+import {isArray, map} from 'lodash'
 /**
  * 配置定义契约。
  *
@@ -97,7 +97,7 @@ export function parseFieldOptions(field: Pick<ConfigField, 'optionsJson'>): read
     }
     try {
         const parsed: unknown = JSON.parse(field.optionsJson)
-        if (!Array.isArray(parsed)) {
+        if (!isArray(parsed)) {
             return EMPTY_FIELD_OPTIONS
         }
         return map(parsed, (item) => {

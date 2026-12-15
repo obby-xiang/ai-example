@@ -29,6 +29,7 @@ const inflightProviderOptions = new Map<string, Promise<readonly FormFieldOption
 <script setup lang="ts">
 import {computed} from 'vue'
 import {useI18n} from 'vue-i18n'
+import {isEmpty, trim} from 'lodash'
 import FormRenderer from '@/components/AiPanel/FormRenderer.vue'
 import type {ExportFilterItemInput, ExportFilterSchema} from '@/types/export-filter'
 import {exportFilterApi} from '@/api/export-filter'
@@ -78,11 +79,11 @@ async function loadOptions(provider: string): Promise<readonly FormFieldOption[]
     if (provider === 'tax-units') {
       const units = await exportFilterApi.taxUnits()
       return units.map((unit) => {
-        const code = String(unit.taxCalcCommunityCode ?? '').trim()
-        const name = String(unit.taxCalcCommunityName ?? '').trim()
+        const code = trim(String(unit.taxCalcCommunityCode ?? ''))
+        const name = trim(String(unit.taxCalcCommunityName ?? ''))
         return {
           value: unit.taxCalcCommunityCode,
-          label: code !== '' && name !== '' ? `${code} - ${name}` : String(unit.taxCalcCommunityCode ?? '')
+          label: !isEmpty(code) && !isEmpty(name) ? `${code} - ${name}` : String(unit.taxCalcCommunityCode ?? '')
         }
       })
     }

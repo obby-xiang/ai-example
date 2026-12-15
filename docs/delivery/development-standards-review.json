@@ -3551,6 +3551,296 @@
           "reason": "依据 FINAL APPROVED 及真实证据：config 58/58（backend-config-fix-green.log）、相关 115/115（backend-config-fix-relevant-tests.log）、purge 8 类 80/80（purge-log-tests.log）、WebConfig 10/10（webconfig-cors-test.log）、隔离 testCompile 通过（backend-config-fix-full-test-compile.log、purge-log-test-compile.log、webconfig-cors-test-compile.log）；非 AI 清单 138 Java + 25 资源逐文件核对；既有基线失败已按报告单列，未伪报全绿。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:922ae57df4989f6a6377b2133576382e159160cc83bb73f8091f21f01583a63a",
+      "status": "reviewed",
+      "reason": "前端 stores/api/utils 与 components/views/types/constants 两任务规范整改提交：依据独立 K3 终审 k3-frontend-standards-final.md 的 SPEC/QUALITY/FINAL PASS，不重复方案审查。本批仅提交 50 个 frontend/src 生产文件的规范整改与 v4 记录，未夹带 backend、scripts、测试、文档或生成物；保留已批准 TaxUnitMultiSelect 顺序修复（已在 HEAD a1327acc 提交）及当前工作树全部 Unicode 字符串 .length UTF-16 口径（AiPanel 输入/剩余字数/滚动指纹、form-schema 文本校验、AiSettingsView 前缀偏移）、全部严格布尔语义（stores/api/utils 37 处与 components/views/types 20 处，含 part.irreversible、消息 done/streaming/stopped/interrupted/truncated/unconfirmed、FormRenderer required/readonly/disabled、配置 synthetic/enabled/allowUserParams）。逐 hunk 暂存并 reverse-check 暂存 diff 与工作树 diff 哈希一致、反向 apply 检查通过；未执行前端 IDEA 格式化。证据边界：Unicode 定向 3 文件 6/6（unicode-length-green-rerun.log），严格布尔 components 2 文件 6/6（strict-boolean-components-green-focused.log），stores/api/utils 严格布尔定向 strict-boolean-green.log/strict-boolean-green2.log，typecheck exit 0（unicode-length-typecheck-rerun.log、strict-boolean-components-typecheck.log）；既有失败已单列：ai-panel-composer-limit 2 例既有 composerCounter 断言，ai-api-workspace-context 2 例既有 taskId 类型不匹配，ai-frontend-tool-abandon-writes R2 1 例，k31-store-sse-freeze 2 例与 r2-midstream-refresh 2 例 loadContext TypeError，ai-settings-* 既有 fixture/文案漂移；全量 Vitest、lint、build、E2E 与真实浏览器联调未运行（NOT_RUN），本提交不包含测试文件变更。",
+      "reviewedAt": "2026-12-15T22:39:57+08:00",
+      "reviewer": "agent-398 / DeepSeek/deepseek-flash（前端规范整改提交执行者，依据独立 K3 PASS）",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "frontend/src/api/sse.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核 SSE 响应头归档、flush 空行及错误体判断改 lodash trim/toLower/isEmpty/isObjectLike；恢复 signal.aborted/awaitingInput 等严格 === true 布尔判断，保留 preparing === true 协议校验；SSE 重连、超时、取消与帧解析协议未改。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/AiPanel.vue",
+          "status": "checked",
+          "reason": "逐 hunk 复核 AiPanel 输入/消息/门控/恢复代码改用 lodash 与 is* 布尔命名，part.irreversible 与消息 done/streaming/stopped/interrupted/truncated/unconfirmed 严格布尔判断恢复；输入上限、剩余字数及滚动指纹保留字符串 .length UTF-16 口径，setSelectionRange 与缓存键长度语义保留；卡片渲染、滚动跟随和会话状态机未改。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/ContextPill.vue",
+          "status": "checked",
+          "reason": "逐 hunk 复核 percent 空值判断改 isNil，split/find/startsWith 改 lodash；百分比与 usage 展示结果保持原值。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/FormRenderer.vue",
+          "status": "checked",
+          "reason": "逐 hunk 复核字段错误/文本值/options 判断改 lodash isEmpty/size/join/isArray；required、readonly、disabled 等表单字段恢复严格布尔比较，保留 typeof 原始类型判断；表单渲染、只读与提交禁用逻辑不变。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/ReasoningHeader.vue",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅将布尔 computed live 改名 isLive 并同步模板引用，渲染内容与交互无变化。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/UploadHandoffCard.vue",
+          "status": "checked",
+          "reason": "逐 hunk 复核上传文件名 trim/split/last/join 与 acceptText 判空改用 lodash；props.disabled === true 恢复严格布尔判断，上传、选择与取消交互不变。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/cardPresentation.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核卡片图标及未知需求文本改用 lodash trim/toLower/isEmpty，保留 typeof 原始判断与枚举映射键值，展示结果不变。"
+        },
+        {
+          "path": "frontend/src/components/JobProgress.vue",
+          "status": "checked",
+          "reason": "逐 hunk 复核进度错误行数组改用 size 判空，布尔 computed running 改名 isRunning 并同步模板，进度展示与错误行数量不变。"
+        },
+        {
+          "path": "frontend/src/components/SpreadGrid.vue",
+          "status": "checked",
+          "reason": "逐 hunk 复核 markedCells 原位清零/截断改 splice，字段与桶长度改 size，异常沿用 logCaughtError 路径；表格渲染与数据更新语义不变。"
+        },
+        {
+          "path": "frontend/src/components/export/ExportFilterFields.vue",
+          "status": "checked",
+          "reason": "逐 hunk 复核字段错误/文本值/专用 schema/不可用值与多选判断改 lodash isEmpty/isArray/trim/join，保留 isString 原始判断与 validate 暴露契约，筛选字段校验结果不变。"
+        },
+        {
+          "path": "frontend/src/components/export/ExportFilterForm.vue",
+          "status": "checked",
+          "reason": "逐 hunk 复核选项 code/name 使用 lodash trim 与 !isEmpty，选项加载和展示结果不变。"
+        },
+        {
+          "path": "frontend/src/components/export/ExportFilterLaunchDialog.vue",
+          "status": "checked",
+          "reason": "逐 hunk 复核可见错误判断改 isEmpty，readonly === true 与 validate() !== true 恢复严格布尔语义；草稿恢复、提交与交互不变。"
+        },
+        {
+          "path": "frontend/src/components/wizard/ConditionForm.vue",
+          "status": "checked",
+          "reason": "逐 hunk 复核多值切分/归一/连接改 lodash split/trim/compact/head/join，保留 draftContentEqual 导出与条件草稿往返语义。"
+        },
+        {
+          "path": "frontend/src/components/wizard/DefSelector.vue",
+          "status": "checked",
+          "reason": "逐 hunk 复核模板字段数量/依赖判断/join 改 size/isEmpty/join，布尔 computed 改名 isAllVisibleSelected/isPartiallyVisibleSelected 并同步模板，定义筛选和勾选交互不变。"
+        },
+        {
+          "path": "frontend/src/constants/ai-settings-copy.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核保留 typeof code === string 原始判断并将空串判断改 !isEmpty(code)，设置文案映射结果不变。"
+        },
+        {
+          "path": "frontend/src/constants/upload.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核 UPLOAD_ACCEPT 改 lodash join，扩展名小写改 toLower 并保留 slice/lastIndexOf 的 UTF-16 下标语义，上传 accept 与扩展名解析不变。"
+        },
+        {
+          "path": "frontend/src/stores/ai.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核 Web Locks/队列/工具决策/历史加载/恢复 catch 补 logCaughtError，空白判断改 isBlankText，首尾与对象键访问改 lodash，DOM isConnected 与消息字段恢复严格布尔语义，sameCodeSet 改名 isSameCodeSet 同步调用；API/SSE 协议与会话状态机不变。"
+        },
+        {
+          "path": "frontend/src/stores/task.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核 issues 截断改 take/size，筛选关键词 trim 复用，handlers.requireActive === true 恢复严格布尔判断；任务列表与轮询错误展示不变。"
+        },
+        {
+          "path": "frontend/src/stores/workspace.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核 recentActions 改 takeRight，abandoned === true 与 selectionInitialized === true 恢复严格布尔判断，navigationPushFailed/inWizard 改名 isNavigationPushFailed/isInWizard 并同步引用，下载 catch 补日志；工作区上下文与导航状态不变。"
+        },
+        {
+          "path": "frontend/src/types/ai.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核消息类型归一改 lodash toUpper 并同步注释中的比较表达式，消息类型结构与判断结果不变。"
+        },
+        {
+          "path": "frontend/src/types/condition.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核条件展开/数字日期校验/草稿模型/摘要/显示值改 lodash compact/find/isArray/isEmpty/isNil/join/split/toLower/trim，保留 draftContentEqual 导出与条件协议结构。"
+        },
+        {
+          "path": "frontend/src/types/definition.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核数组判断改 !isArray(parsed)，定义解析结果不变。"
+        },
+        {
+          "path": "frontend/src/types/form-schema.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核 schema/字段/选项/默认值/校验投影改 lodash 等价方法与严格布尔比较；text 字段 200 字符上限及错误计数保留字符串 value.length UTF-16 口径；schema 与校验结果不变。"
+        },
+        {
+          "path": "frontend/src/types/task.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核布尔函数 readSelectionInitialized 改名 isSelectionInitialized 并同步 ExportWizardView，parsed.selectionInitialized === true 恢复严格布尔判断，任务解析结果不变。"
+        },
+        {
+          "path": "frontend/src/types/workspace.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅更新注释中 handled === true/false 的文字说明，类型与字段语义无变化。"
+        },
+        {
+          "path": "frontend/src/utils/ai-dom-tools.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核 DOM matches/disabled/checked/isConnected/checkVisibility 恢复严格 === true/!== true/=== false 判断，文本与数组处理改 lodash trim/isEmpty/take/dropRight/lastElement/toLower；可见性、区域采集与快照逻辑不变。"
+        },
+        {
+          "path": "frontend/src/utils/ai-regions.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核 id/ref/verbs/可访问名空白判断改 lodash trim/isEmpty，DOM isConnected 恢复严格 !== true/=== true 判断；区域校验与审计结果不变。"
+        },
+        {
+          "path": "frontend/src/utils/ai-suggestions.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核候选数组长度与截断改 size/take，建议生成内容与顺序不变。"
+        },
+        {
+          "path": "frontend/src/utils/blocks.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核对象判断改 isObjectLike、数组判空改 isEmpty、文本空白改 isEmpty(trim(...))，块内容与标量展示结果不变。"
+        },
+        {
+          "path": "frontend/src/utils/card-content.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核卡片枚举与文本归一改 lodash trim/toLower/toUpper，内容与 locale key 输出不变。"
+        },
+        {
+          "path": "frontend/src/utils/definition-codes.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核数组判空改 isEmpty，context.loading === true 恢复严格布尔判断，定义编码问题判断与文案不变。"
+        },
+        {
+          "path": "frontend/src/utils/display-text.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核行 trim、标签小写与 Markdown 掩码还原改 lodash trim/toLower 与 replaceAll，展示文本与恢复结果不变。"
+        },
+        {
+          "path": "frontend/src/utils/excel.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核有限数判断改 lodash isFinite，数组截断/长度/判空改 take/size/isEmpty，trim 判断改 lodash 并保留原竖线净化顺序，Excel 校验与导出数据不变。"
+        },
+        {
+          "path": "frontend/src/utils/export-filter-form.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核公共 owner/target 首项改 first、判空改 isEmpty、公共值比较改 isEqual，writeCondition 空白判断改 isEmpty(trim(...))，筛选表单字段与提交值结构不变。"
+        },
+        {
+          "path": "frontend/src/utils/feedback.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核 sessionStorage 读取、JSON 解析与写入删除 3 处空 catch 改为 logCaughtError，反馈缓存回退与返回值不变。"
+        },
+        {
+          "path": "frontend/src/utils/format.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核 parseBackendTime/stepLabel 空值判断改 isEmpty 并以 step ?? 空串收口，时间与步骤格式化输出不变。"
+        },
+        {
+          "path": "frontend/src/utils/frontend-tools.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核列表/探测/允许步骤判空改 isEmpty，args 键排序改 sortBy，outcome 对象判断改 isObjectLike，browserSideEffect === true 恢复严格布尔判断；参数指纹与执行结局不变。"
+        },
+        {
+          "path": "frontend/src/utils/markdown.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核空白/属性/围栏信息判断改 lodash trim/head，some(...) === true 恢复严格布尔判断，mermaid 标签替换改 replaceAll，加载失败 catch 补 logCaughtError 后再重试或抛错；渲染输出不变。"
+        },
+        {
+          "path": "frontend/src/utils/parts.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核消息 parts 末项改 lastElement、对象判断改 isObjectLike、空白与唯一值改 isEmpty(trim(...))，streaming/done 与 irreversible 恢复严格布尔判断；消息段与工具部件写入结果不变。"
+        },
+        {
+          "path": "frontend/src/utils/publish-mode.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核空白判断改 isEmpty(trim(...))，模式判断改 toUpper(raw) === REPLACE，发布模式解析与 fail-closed 分支不变。"
+        },
+        {
+          "path": "frontend/src/utils/resultview.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核 trim 判断与行列截断改 lodash trim/take，结果视图行数与内容不变。"
+        },
+        {
+          "path": "frontend/src/utils/spreadjs.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核核心与 ExcelIO 加载失败 catch 补 logCaughtError 后清空缓存 Promise 并重抛，加载与重试行为不变。"
+        },
+        {
+          "path": "frontend/src/utils/ui-receipt.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核 reason/next 空白判断改 isEmpty(trim(...))，回执三段式文案输出不变。"
+        },
+        {
+          "path": "frontend/src/utils/url-sanitize.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核 hostname 小写、URL trim 与首段解析改 lodash first/toLower/trim，new URL catch 补 logCaughtError 后保持原回退，脱敏结果不变。"
+        },
+        {
+          "path": "frontend/src/utils/workspace-owner.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核 pendingTaskId JSON 解析空 catch 改 logCaughtError 并返回 null，归属证据解析结果不变。"
+        },
+        {
+          "path": "frontend/src/views/AiSettingsView.vue",
+          "status": "checked",
+          "reason": "逐 hunk 复核设置页数组判断改 isEmpty/size、字段处理改 lodash 与严格布尔比较，局部 isEmpty 改名 isProvidersEmpty 并新增 hasProviders/hasSyntheticProviders/hasFetchedModels；目标前缀字符串偏移保留 .length UTF-16 口径，设置展示与保存行为不变。"
+        },
+        {
+          "path": "frontend/src/views/DefinitionsView.vue",
+          "status": "checked",
+          "reason": "逐 hunk 复核定义列表/错误/关键词/schema JSON/校验保存改 lodash join/size/split/trim/isEmpty/toLower/toUpper，加载与编辑保存行为不变。"
+        },
+        {
+          "path": "frontend/src/views/ExportWizardView.vue",
+          "status": "checked",
+          "reason": "逐 hunk 复核同步 isSelectionInitialized 与内部布尔/集合函数命名，模板与脚本判空/截断/join/trim/数组判断改 lodash，guard?.() === true 恢复严格判断，STEP_KEYS[0] 改 head；导出向导步骤、状态机、校验与回执不变。"
+        },
+        {
+          "path": "frontend/src/views/ImportWizardView.vue",
+          "status": "checked",
+          "reason": "逐 hunk 复核导入模板判空/数量/join/take 改 lodash，布尔 computed 改名 isJobsKnown 并同步模板，guard?.() === true、errorNotified === true、notified !== true 恢复严格判断，STEP_KEYS[0] 改 head；导入向导流程不变。"
+        },
+        {
+          "path": "frontend/src/views/TaskCenterView.vue",
+          "status": "checked",
+          "reason": "逐 hunk 复核过滤与标题 trim 改 lodash trim，result?.handled === false 恢复严格布尔判断，任务中心筛选、创建与事件处理不变。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "逐 hunk 复核 50 个 frontend/src 文件：仅复用项目既有 lodash 4.18.1 的 trim/toLower/toUpper/isEmpty/isNil/isObjectLike/head/last/first/take/size/join/split/compact/find/isArray/isFinite/isPlainObject/isString/isEqual/sortBy/takeRight/dropRight/lastElement 等能力替换同义手写，未新增依赖、未新增工具库或复刻 lodash；字符串长度与 grapheme 口径按 §2.3.4 保留原生 .length/既有 grapheme 能力，未把 size 用于字符串计量。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "本批均为前端 TS/Vue/JS 生产文件，无 Java/Spring API 变更；逐文件核对布尔函数/computed 命名改为 is* 前缀并同步模板与脚本引用，保持导出函数 draftContentEqual/validate/isSelectionInitialized 等调用契约，保留严格布尔比较、数组/Map 判空与集合访问规范，未改接口或 JSON 字段。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "逐 hunk 复核 stores/ai、workspace、utils/feedback、spreadjs、markdown、url-sanitize、workspace-owner 等 catch 补 logCaughtError 并保留原返回值/重试/重抛，未新增静默吞错或错误文案；类型检查与既有异常路径不变，日志脱敏工具复用既有 logCaughtError，未新增敏感信息输出。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "逐 hunk 复核 AiPanel、FormRenderer、UploadHandoffCard、ExportFilterFields/LaunchDialog/Form、ConditionForm、DefSelector、AiSettingsView、DefinitionsView、ExportWizard/ImportWizard/TaskCenter 等 UI：仅做等价 lodash 替换、布尔命名同步和严格布尔恢复，卡片/表单/筛选/向导布局、文案、i18n 与状态机不变；输入字符上限保持 UTF-16 原口径。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "逐 hunk 复核 api/sse 与 stores/ai、task、workspace、utils/frontend-tools、parts、polling 等协议/并发路径：SSE 重连、取消、超时、工具结果与轮询生命周期、状态机均保持既有帧结构与请求体；严格布尔恢复确保非布尔值不误判协议字段，未改 Redis 键、后端接口或持久化字段。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "逐 hunk 复核 Unicode 与流式解析点：AiPanel 输入上限/剩余字数/滚动文本指纹、form-schema text 上限与错误计数、AiSettingsView 前缀切片偏移恢复字符串 .length UTF-16 口径；保留 graphene 截断与既有 Intl.Segmenter 逻辑，SSE/JSON/Markdown 帧完整解析、错误降级和编码边界未改，严格布尔恢复未引入转码变化。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "依据独立 K3 k3-frontend-standards-final.md 末尾 SPEC/QUALITY/FINAL PASS，不重复方案审查；逐 hunk 暂存并 reverse-check 确认仅 50 个 frontend/src 文件与 v4 记录暂存，diff 哈希一致且反向 apply 检查通过。真实证据：Unicode 三文件 6/6 通过（unicode-length-green-rerun.log），严格布尔 components 两文件 6/6（strict-boolean-components-green-focused.log），stores/api/utils 严格布尔定向 strict-boolean-green.log/strict-boolean-green2.log，npm run typecheck exit 0（unicode-length-typecheck-rerun.log、strict-boolean-components-typecheck.log）。其他既有失败单列：ai-panel-composer-limit 2 例既有 composerCounter 断言、ai-api-workspace-context 2 例既有 taskId 类型不匹配、ai-frontend-tool-abandon-writes R2 1 例、k31-store-sse-freeze 2 例与 r2-midstream-refresh 2 例 loadContext TypeError、ai-settings-* 既有 fixture/文案漂移。全量 Vitest、lint、build、E2E、真实浏览器联调与 IDEA 前端格式化为 NOT_RUN；本批未提交测试文件。"
+        }
+      }
     }
   ]
 }

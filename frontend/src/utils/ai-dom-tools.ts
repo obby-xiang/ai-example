@@ -18,7 +18,7 @@
  * <li><b>不猜</b>：ref 只做属性逐字比对（不拼选择器），入参不接受任何路径/选择器类键。</li>
  * </ol>
  */
-import {isEmpty, isNil} from 'lodash'
+import {dropRight, isEmpty, isNil, last as lastElement, take, toLower, trim} from 'lodash'
 import {useWorkspaceStore} from '@/stores/workspace'
 import type {FrontendToolOutcome} from '@/types/tools'
 import {translate} from '@/composables/useCopy'
@@ -192,7 +192,7 @@ function asString(value: unknown): string | null {
 }
 
 function normalizeSpace(text: string): string {
-    return text.replace(/\s+/g, ' ').trim()
+    return trim(text.replace(/\s+/g, ' '))
 }
 
 function truncate(text: string, max: number): string {
@@ -239,11 +239,11 @@ function labelTextOf(el: HTMLElement): string {
         return truncate(normalizeSpace(explicit), UI_LABEL_MAX_CHARS)
     }
     const aria = el.getAttribute('aria-label')
-    if (aria && aria.trim() !== '') {
+    if (aria && !isEmpty(trim(aria))) {
         return truncate(normalizeSpace(aria), UI_LABEL_MAX_CHARS)
     }
     const title = el.getAttribute('title')
-    if (title && title.trim() !== '') {
+    if (title && !isEmpty(trim(title))) {
         return truncate(normalizeSpace(title), UI_LABEL_MAX_CHARS)
     }
     const text = childTextExcludingBadges(el)
@@ -340,14 +340,14 @@ function stateOf(el: HTMLElement, role: UiRole): string {
 
 /** 内置 deny（不依赖标注，代码硬判；设计稿 §3.4.2）。 */
 function isBuiltinDenied(el: HTMLElement): boolean {
-    const tag = el.tagName.toLowerCase()
+    const tag = toLower(el.tagName)
     if (tag === 'input') {
-        const type = (el.getAttribute('type') ?? 'text').toLowerCase()
+        const type = toLower(el.getAttribute('type') ?? 'text')
         if (type === 'password' || type === 'file' || type === 'hidden') {
             return true
         }
     }
-    const autocomplete = (el.getAttribute('autocomplete') ?? '').toLowerCase()
+    const autocomplete = toLower(el.getAttribute('autocomplete') ?? '')
     if (autocomplete.startsWith('cc-')) {
         return true
     }
@@ -755,9 +755,9 @@ function walkRegionText(root: HTMLElement, sink: (text: string) => void): void {
             return
         }
         const children = Array.from(el.children) as HTMLElement[]
-        if (children.length === 0) {
+        if (isEmpty(children)) {
             const text = el.textContent ?? ''
-            if (text.trim() !== '') {
+            if (!isEmpty(trim(text))) {
                 sink(text)
             }
         } else {
@@ -797,7 +797,7 @@ function walkRegionText(root: HTMLElement, sink: (text: string) => void): void {
 
 /** 不可见 / 敏感 / 自身生成的高亮徽标：整棵子树都不采。 */
 function isTextSkipped(el: HTMLElement): boolean {
-    if (TEXT_SKIP_TAGS.has(el.tagName.toLowerCase())) {
+    if (TEXT_SKIP_TAGS.has(toLower(el.tagName))) {
         return true
     }
     if (el.hasAttribute('data-ai-deny') || el.hasAttribute('data-ai-highlight-badge')) {
@@ -852,10 +852,10 @@ function invalidHintOf(el: HTMLElement): string {
  */
 function renderTextSection(section: UiTextSection, maxChars: number): string {
     const cap = Math.min(UI_SNAPSHOT_TEXT_MAX_CHARS, maxChars)
-    if (section.lines.length === 0 || cap <= TEXT_SECTION_HEAD.length + 8) {
+    if (isEmpty(section.lines) || cap <= TEXT_SECTION_HEAD.length + 8) {
         return ''
     }
-    let body = section.lines.slice(0, UI_SNAPSHOT_TEXT_MAX_LINES)
+    let body = take(section.lines, UI_SNAPSHOT_TEXT_MAX_LINES)
     const compose = (): string => {
         const cut = body.length < section.lines.length
         const marker = cut
@@ -865,10 +865,10 @@ function renderTextSection(section: UiTextSection, maxChars: number): string {
     }
     let out = compose()
     while (body.length > 1 && out.length > cap) {
-        body = body.slice(0, body.length - 1)
+        body = dropRight(body, 1)
         out = compose()
     }
-    if (body.length === 0 || out.length > cap) {
+    if (isEmpty(body) || out.length > cap) {
         return ''
     }
     return out
@@ -896,7 +896,7 @@ export function capUiSnapshot(
     let lines = [...rows]
     let truncatedBy: 'rows' | 'chars' | null = null
     if (lines.length > limit) {
-        lines = lines.slice(0, limit)
+        lines = take(lines, limit)
         truncatedBy = 'rows'
     }
     const originalChars = [head, ...rows, '共 X'].join('\n').length
@@ -915,14 +915,14 @@ export function capUiSnapshot(
         if (truncatedBy === null) {
             truncatedBy = 'chars'
         }
-        while (lines.length > 0 && compose(lines, truncatedBy).length > UI_SNAPSHOT_MAX_CHARS) {
+        while (!isEmpty(lines) && compose(lines, truncatedBy).length > UI_SNAPSHOT_MAX_CHARS) {
             lines.pop()
         }
         control = compose(lines, truncatedBy)
     }
 
     // ② 文本段再塞进余量：余量不够时只有文本段被压缩（逐行回退），控件行一行不动
-    if (text && text.lines.length > 0) {
+    if (text && !isEmpty(text.lines)) {
         const section = renderTextSection(text, UI_SNAPSHOT_MAX_CHARS - control.length - 1)
         if (section !== '') {
             return `${control}\n${section}`
@@ -1004,7 +1004,7 @@ function checkFences(
                 + `请先导航到「${hit.region.page}」再操作（ref=${ref}）。`)
         }
     }
-    if (hit.region.allowSteps && hit.region.allowSteps.length > 0
+    if (hit.region.allowSteps && !isEmpty(hit.region.allowSteps)
         && (!ctx.step || !hit.region.allowSteps.includes(ctx.step))) {
         return {
             ok: false,
@@ -1164,7 +1164,7 @@ export function validateUploadArgs(
             .map((item) => String(item).replace(/^\./, '').toLowerCase())
             .filter((item) => item !== '')
         const illegal = normalized.filter((item) => item !== 'xlsx' && item !== 'zip')
-        if (illegal.length > 0) {
+        if (!isEmpty(illegal)) {
             return {
                 ok: false,
                 outcome: fail(`参数不合法，上传交接未执行：accept 只能收窄到 xlsx / zip（收到 ${illegal.join('、')}）。`, 'unavailable')
@@ -1191,7 +1191,7 @@ export function requestFilePicker(accept: readonly string[] | null): Promise<Fil
     if (typeof picker !== 'function') {
         return null
     }
-    const extensions = (accept && accept.length > 0 ? accept : ['xlsx', 'zip']).map((ext) => `.${ext}`)
+    const extensions = (accept && !isEmpty(accept) ? accept : ['xlsx', 'zip']).map((ext) => `.${ext}`)
     const options = {
         multiple: false,
         types: [{description: '配置数据文件', accept: {'application/octet-stream': extensions}}],
@@ -1210,7 +1210,7 @@ export function requestFilePicker(accept: readonly string[] | null): Promise<Fil
 /** 上传文件名的回显口径：只回 basename、≤64 字符（超长保留扩展名）、永不含盘符/路径分隔。 */
 export function uploadFileNameOf(file: File): string {
     const raw = typeof file.name === 'string' ? file.name : ''
-    const base = raw.split(/[\\/]/).pop() ?? ''
+    const base = lastElement(raw.split(/[\\/]/)) ?? ''
     if (base.length <= UI_UPLOAD_NAME_MAX_CHARS) {
         return base
     }

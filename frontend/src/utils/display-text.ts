@@ -1,7 +1,7 @@
 import { markdownCodeRanges } from '@/utils/markdown'
 import { logCaughtError } from '@/utils/log-caught-error'
 import { translate } from '@/composables/useCopy'
-import {isEmpty, isBoolean, isInteger, isNil, isObjectLike, isPlainObject, isString} from 'lodash'
+import {isEmpty, isBoolean, isInteger, isNil, isObjectLike, isPlainObject, isString, toLower, trim} from 'lodash'
 
 
 const PROTOCOL_TAG_RE = /<\s*\/?\s*(knowledge_catalog|knowledge|tool_result)\s*>/gi
@@ -316,7 +316,7 @@ function maskMarkdownCode(text: string): MarkdownMask {
 function restoreMarkdownCode(text: string, characters: MaskedCharacter[]): string {
   let restored = text
   for (const character of characters) {
-    restored = restored.split(character.token).join(character.source)
+    restored = restored.replaceAll(character.token, character.source)
   }
   return restored
 }
@@ -330,7 +330,7 @@ function plainSegment(text: string, protocol = false): string {
 }
 
 function projectLine(line: string, protocol: boolean): string | null {
-  const trimmed = line.trim()
+  const trimmed = trim(line)
   if (isEmpty(trimmed) || !protocol) {
     return line
   }
@@ -359,7 +359,7 @@ function joinDisplaySegments(segments: string[]): string {
 }
 
 function partialTagSuffix(text: string): string {
-  const lower = text.toLowerCase()
+  const lower = toLower(text)
   let suffix = ''
   for (const tag of TAG_PREFIXES) {
     for (let length = 2; length <= Math.min(tag.length - 1, text.length); length += 1) {
@@ -436,7 +436,7 @@ function projectDisplayTextCore(text: string): string {
   for (const match of text.matchAll(PROTOCOL_TAG_RE)) {
     const index = match.index
     const token = match[0]
-    const tag = match[1].toLowerCase()
+    const tag = toLower(match[1])
     const closing = /^<\s*\//.test(token)
     output.push(plainSegment(text.slice(cursor, index)))
     if (closing) {

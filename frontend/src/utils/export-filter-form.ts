@@ -1,4 +1,4 @@
-import {isEmpty, isString, uniq} from 'lodash'
+import {first, isEmpty, isEqual, isString, trim, uniq} from 'lodash'
 import type {
     ExportFilterItemInput,
     ExportFilterSchema,
@@ -33,19 +33,19 @@ export function createExportFilterFormPlan(
     const taxUnitSchema = selectedSchema.filter((entry) => entry.level === 'TAX_UNIT')
     const commonField = taxUnitSchema.flatMap((entry) => entry.fields)
         .find((field) => field.key === 'taxCalcCommunityCode')
-    const normalizedCommonValues = new Map<string, string>()
+    const normalizedCommonValues = new Map<string, unknown>()
     const commonOwners = taxUnitSchema.filter((entry) => {
         const value = currentValues.find((item) => item.defCode === entry.defCode)
             ?.conditions.taxCalcCommunityCode
         normalizedCommonValues.set(entry.defCode,
-            JSON.stringify(Array.isArray(value) ? uniq(value) : value ?? ''))
-        return Array.isArray(value) ? value.length > 0 : value !== undefined && value !== ''
+            Array.isArray(value) ? uniq(value) : value ?? '')
+        return Array.isArray(value) ? !isEmpty(value) : value !== undefined && value !== ''
     })
     const firstCommonValue = !isEmpty(commonOwners)
-        ? normalizedCommonValues.get(commonOwners[0]!.defCode)
+        ? normalizedCommonValues.get(first(commonOwners)!.defCode)
         : undefined
     const hasDistinctCommonValues = commonOwners
-        .some((entry) => normalizedCommonValues.get(entry.defCode) !== firstCommonValue)
+        .some((entry) => !isEqual(normalizedCommonValues.get(entry.defCode), firstCommonValue))
     const useCommonField = commonField !== undefined && !hasDistinctCommonValues
     const fields: FormFieldSpec[] = useCommonField ? [{
         ...toExportFormField(commonField, 'common_tax_unit'),
@@ -124,7 +124,7 @@ function toExportFormField(field: ExportFilterField, formKey: string): FormField
 export function exportFilterInitialValues(plan: ExportFilterFormPlan): Record<string, unknown> {
     const values: Record<string, unknown> = {}
     for (const binding of plan.bindings) {
-        const defCode = binding.defCode ?? plan.commonTargets[0]
+        const defCode = binding.defCode ?? first(plan.commonTargets)
         const item = plan.selectedItems.find((candidate) => candidate.defCode === defCode)
         values[binding.formKey] = item?.conditions[binding.conditionKey] ?? ''
     }
@@ -159,7 +159,7 @@ export function exportFilterItems(
 
 function writeCondition(item: ExportFilterItemInput, key: string, value: unknown): void {
     const normalized = Array.isArray(value) ? uniq(value) : value
-    if ((isString(normalized) && normalized.trim() !== '')
+    if ((isString(normalized) && !isEmpty(trim(normalized)))
         || (Array.isArray(normalized) && !isEmpty(normalized))) {
         item.conditions[key] = normalized as string | string[]
     } else {

@@ -5,6 +5,7 @@
  */
 
 import dayjs from 'dayjs'
+import { isEmpty } from 'lodash'
 import type { ProgressView } from '@/types/job'
 import { formatJobProgress } from '@/types/job'
 import { translate } from '@/composables/useCopy'
@@ -20,7 +21,7 @@ export const BACKEND_DATETIME_FORMAT = 'YYYY-MM-DD HH:mm:ss'
 
 /** 解析后端时间字符串（空值/非法值返回 null，避免各处 try/catch）。 */
 export function parseBackendTime(value: string | null | undefined): dayjs.Dayjs | null {
-  if (!value) {
+  if (isEmpty(value)) {
     return null
   }
   const parsed = dayjs(value)
@@ -89,10 +90,11 @@ export const STEP_LABELS: Record<string, string> = {
  * <p>仅用于模型回执、工作区动作和诊断；UI 展示必须使用 i18n 步骤文案入口。
  */
 export function stepLabel(step: string | null | undefined): string {
-  if (!step) {
+  const key = step ?? ''
+  if (isEmpty(key)) {
     return '—'
   }
-  return STEP_LABELS[step] ?? step
+  return STEP_LABELS[key] ?? key
 }
 
 /** 行级进度展示（total 未知 → "处理中"，不显示百分比）。 */

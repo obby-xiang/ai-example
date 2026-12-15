@@ -39,7 +39,7 @@
         />
       </div>
       <p
-          v-if="visibleLaunchError !== ''"
+          v-if="!isEmpty(visibleLaunchError)"
           class="pt-[10px] text-[12.5px] text-[#c0392b]"
           role="alert"
           data-testid="export-filter-launch-error"
@@ -66,7 +66,7 @@
 
 <script setup lang="ts">
 import {computed, nextTick, onMounted, ref, watch} from 'vue'
-import {cloneDeep, isEqual} from 'lodash'
+import {cloneDeep, isEmpty, isEqual} from 'lodash'
 import {useI18n} from 'vue-i18n'
 import ExportFilterFields from './ExportFilterFields.vue'
 import ExportFilterForm from './ExportFilterForm.vue'

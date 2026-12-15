@@ -1,8 +1,11 @@
+import { first, toLower, trim } from 'lodash'
+import { logCaughtError } from '@/utils/log-caught-error'
+
 const SOURCE_PATH_RE = /(?:\/src\/|\.(?:ts|tsx|vue|jsx?|mjs|cjs|css|html)(?:$|[?#]))/i
 const SCHEME_RE = /^[a-z][a-z\d+.-]*:/i
 
 function normalizeHostname(hostname: string): string {
-  return hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '')
+  return toLower(hostname).replace(/^\[|\]$/g, '').replace(/\.$/, '')
 }
 
 function ipv4Octets(host: string): number[] | null {
@@ -31,13 +34,13 @@ function isInternalHostname(hostname: string): boolean {
   if (host.startsWith('fc') || host.startsWith('fd')) {
     return true
   }
-  const firstHextet = Number.parseInt(host.split(':')[0], 16)
+  const firstHextet = Number.parseInt(first(host.split(':')) ?? '', 16)
   return !Number.isNaN(firstHextet) && firstHextet >= 0xfe80 && firstHextet <= 0xfebf
 }
 
 /** URL 仅保留非内部 origin + path；userinfo/query/hash 和源码路径不得进入日志。 */
 export function sanitizeUrl(raw: string): string {
-  const value = raw.trim()
+  const value = trim(raw)
   if (value === '') {
     return ''
   }
@@ -55,10 +58,11 @@ export function sanitizeUrl(raw: string): string {
     const host = normalizeHostname(parsed.hostname)
     const port = parsed.port === '' ? '' : `:${parsed.port}`
     return `${parsed.protocol}//${host}${port}${parsed.pathname}`
-  } catch {
+  } catch (error) {
+    logCaughtError(error, 'utils/url-sanitize.ts:parse')
     if (SCHEME_RE.test(value) || value.startsWith('//')) {
       return '[url]'
     }
-    return value.split(/[?#]/, 1)[0]
+    return first(value.split(/[?#]/, 1)) ?? ''
   }
 }

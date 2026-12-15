@@ -1,5 +1,6 @@
 import type { AiRunCurrentContext, AiRunCurrentEntry, ToolPart } from '@/types/ai'
 import { toTaskIdText } from '@/utils/task-id'
+import { logCaughtError } from '@/utils/log-caught-error'
 import { isEmpty, isNil, isString } from 'lodash'
 
 export interface WorkspaceOwnerEvidence {
@@ -28,7 +29,8 @@ function pendingTaskId(candidate: PendingOwnerEvidence | null | undefined): stri
     try {
       const parsed = JSON.parse(raw) as Record<string, unknown>
       return toTaskIdText(parsed.taskId) ?? toTaskIdText(parsed.draftTaskId)
-    } catch {
+    } catch (error) {
+      logCaughtError(error, 'utils/workspace-owner.ts:pending-task-id')
       return null
     }
   }

@@ -14,6 +14,8 @@
  *    故必须先等核心加载完（否则 ReferenceError: GC is not defined）。
  */
 
+import { logCaughtError } from '@/utils/log-caught-error'
+
 /** spreadjs 核心命名空间（`import * as GC from '@grapecity/spread-sheets'` 的形态）。 */
 export type SpreadSheets = typeof import('@grapecity/spread-sheets')
 
@@ -58,6 +60,7 @@ export function loadSpreadCore(): Promise<SpreadSheets> {
       return GC
     })().catch((error: unknown) => {
       // 失败不缓存：下次调用可以重试（离线/网络抖动场景）
+      logCaughtError(error, 'spreadjs:load-core')
       spreadCorePromise = null
       throw error
     })
@@ -73,6 +76,7 @@ export function loadSpreadExcelIO(): Promise<SpreadExcelIOModule> {
       const ns = await import('@grapecity/spread-excelio')
       return (ns as unknown as { default?: SpreadExcelIOModule }).default ?? (ns as unknown as SpreadExcelIOModule)
     })().catch((error: unknown) => {
+      logCaughtError(error, 'spreadjs:load-excelio')
       spreadExcelIoPromise = null
       throw error
     })

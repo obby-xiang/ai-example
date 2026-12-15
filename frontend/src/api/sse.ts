@@ -15,6 +15,7 @@
  * （SseChatEmitter#emit），所以两种通道共用同一个帧解析器。
  */
 
+import { isEmpty, isObjectLike, toLower, trim } from 'lodash'
 import { ApiError, FRONTEND_ERROR_CODES } from './http'
 import { acceptLanguage } from '@/locales'
 import { translate } from '@/composables/useCopy'
@@ -187,7 +188,7 @@ export function archiveTrimSignalOfHeaders(headers: Headers | null | undefined):
     return null
   }
   const pick = (name: string): string | null => headers.get(name)
-  const trimmed = (pick(ARCHIVE_TRIM_HEADERS.trimmed) ?? '').trim().toLowerCase()
+  const trimmed = toLower(trim(pick(ARCHIVE_TRIM_HEADERS.trimmed) ?? ''))
   if (trimmed !== 'true' && trimmed !== '1') {
     return null
   }
@@ -354,7 +355,7 @@ export class SseChunkParser {
       this.carryCr = false
     }
     this.assertEventSize(this.buffer.length)
-    if (!this.buffer.trim()) {
+    if (!trim(this.buffer)) {
       this.buffer = ''
       return []
     }
@@ -397,7 +398,7 @@ function extractData(block: string): string | null {
     }
     dataLines.push(line.slice(5).replace(/^ /, ''))
   }
-  return dataLines.length > 0 ? dataLines.join('\n') : null
+  return !isEmpty(dataLines) ? dataLines.join('\n') : null
 }
 
 /**
@@ -508,7 +509,7 @@ async function toResponseError(response: Response): Promise<ApiError> {
     logCaughtError(error, 'api/sse.ts:510')
     body = null
   }
-  if (body && typeof body === 'object') {
+  if (isObjectLike(body)) {
     const candidate = body as { code?: unknown; message?: unknown }
     if (typeof candidate.code === 'string') {
       code = candidate.code
@@ -740,7 +741,7 @@ export async function probeReattach(runId: string, signal?: AbortSignal): Promis
         logCaughtError(error, 'api/sse.ts:719')
         body = null
       }
-      if (body && typeof body === 'object' && (body as { preparing?: unknown }).preparing === true) {
+      if (isObjectLike(body) && (body as { preparing?: unknown }).preparing === true) {
         const candidate = body as { runId?: unknown; elapsedMs?: unknown; retryAfterMs?: unknown }
         const elapsedMs = toSafeEpochMs(candidate.elapsedMs as number | string | null | undefined)
         const retryAfterMs = toSafeEpochMs(candidate.retryAfterMs as number | string | null | undefined)

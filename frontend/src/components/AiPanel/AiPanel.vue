@@ -77,7 +77,7 @@
     <!-- 批 E · E1：能力位降级黄条随模型选择一起退场 —— 没有选择就没有"选了不支持工具的模型"
          这一状态；默认模型的工具能力由后端 `/health` 与真实调用结果说话。 -->
 
-    <div v-if="healthBlocksSend" :class="alertBox('primary')" data-testid="alert-degraded">
+    <div v-if="shouldBlockSendByHealth" :class="alertBox('primary')" data-testid="alert-degraded">
       <span :class="alertIcon('primary')" aria-hidden="true">↓</span>
       <div class="flex-1 min-w-0">
         <b class="block text-[12.6px] [font-weight:650] text-[#1f2328]">{{ t('ai.panel.unavailableDegraded') }}</b>
@@ -85,7 +85,7 @@
       </div>
     </div>
 
-    <div v-if="identityRetryVisible" :class="alertBox('error')" data-testid="alert-identity-unavailable">
+    <div v-if="isIdentityRetryVisible" :class="alertBox('error')" data-testid="alert-identity-unavailable">
       <span :class="alertIcon('error')" aria-hidden="true">!</span>
       <div class="flex-1 min-w-0">
         <b class="block text-[12.6px] [font-weight:650] text-[#1f2328]">{{ identityRetryTitle }}</b>
@@ -101,7 +101,7 @@
       </button>
     </div>
 
-    <div v-if="recoveryErrorVisible" :class="alertBox('error')" data-testid="alert-history-error">
+    <div v-if="isRecoveryErrorVisible" :class="alertBox('error')" data-testid="alert-history-error">
       <span :class="alertIcon('error')" aria-hidden="true">!</span>
       <div class="flex-1 min-w-0">
         <b class="block text-[12.6px] [font-weight:650] text-[#1f2328]">{{ recoveryErrorLabel() }}</b>
@@ -124,7 +124,7 @@
 
     <!-- 过期后旧内容只读标识：内容保留可见，发送与继续会话操作被拦截。 -->
     <div
-        v-if="sessionExpiredReadOnly"
+        v-if="isSessionExpiredReadOnly"
         class="m-2 flex items-center gap-[8px] rounded-[9px] border border-solid border-[#f0d5d0] bg-[#fdf1ef] px-[11px] py-[8px] text-[12.2px] leading-[1.6] text-[#1f2328]"
         data-testid="session-expired-readonly"
     >
@@ -137,15 +137,15 @@
          R-165 S3a（R11 指挥官裁决）：error 级通知改走 v7 `.enotice` 红族（浅红底 + 浅红描边 + 圆角 9 + ! 圆标）。
          上方已有池饱和专属 Alert 时，本槽不再叠一遍同义文案。 -->
     <div
-        v-if="noticeBarVisible"
+        v-if="isNoticeBarVisible"
         class="m-2 flex items-center gap-[8px] border px-[11px] py-[8px] text-[12.6px]"
-        :class="noticeIsError
+        :class="isNoticeError
         ? 'border-solid border-[#f0d5d0] bg-[#fdf1ef] text-[#1f2328] rounded-[9px]'
         : 'border-dashed border-[#e3e6ea] bg-[#f6f7f9] text-[#57606a] rounded-[10px]'"
         data-testid="notice-bar"
     >
       <span
-          v-if="noticeIsError"
+          v-if="isNoticeError"
           class="flex-[0_0_14px] w-[14px] h-[14px] rounded-[50%] border-solid border-[1.3px] border-[#c0392b] text-[#c0392b] text-[9px] font-bold flex items-center justify-center"
           aria-hidden="true"
       >!</span>
@@ -180,7 +180,7 @@
 
     <!-- 工作区动作回执（AI→业务方向）：成功且结果已在工具卡/业务页可见时由 store 静默
          （`SILENT_SUCCESS_UI_EVENTS`），本回执位只承接失败/被拒与视口外结果（如下载）。 -->
-    <div v-if="uiEventReceiptVisible" :class="alertBox('gray')" data-testid="alert-ui-event">
+    <div v-if="isUiEventReceiptVisible" :class="alertBox('gray')" data-testid="alert-ui-event">
       <span :class="alertIcon('gray')" aria-hidden="true">i</span>
       <div class="flex-1 min-w-0">
         <b class="block text-[12.6px] [font-weight:650] text-[#1f2328] break-words [overflow-wrap:anywhere]">{{
@@ -201,7 +201,7 @@
          不进 composer 底栏（那是模型配置批③ 的 model-picker 落点）。停止复用既有停止语义
          （`ai.stop()` 同时置"后续界面动词一律拒绝"，已执行的不回滚）。 -->
     <div
-        v-if="aiOperating"
+        v-if="isAiOperating"
         class="mx-2 mt-2 flex items-center gap-[8px] rounded-[9px] border border-solid border-[#dbeafe] bg-[#eff6ff] px-[11px] py-[7px]"
         data-testid="ai-operating-bar"
     >
@@ -241,7 +241,7 @@
           ref="msgWrapRef"
           role="log"
           :aria-label="t('ai.panel.logAria')"
-          :aria-busy="logBusy ? 'true' : 'false'"
+          :aria-busy="isLogBusy ? 'true' : 'false'"
           class="flex-1 overflow-y-auto overflow-x-hidden p-3"
           :class="[SCROLLBAR_CLASS, followBottom ? '[overflow-anchor:none]' : '', smoothBackActive ? 'scroll-smooth' : '']"
           @scroll.passive="onMsgScroll"
@@ -259,12 +259,12 @@
                bg-[length:220%_100%]）。v7 的 `animate-shimmer` 是 demo 临时 config 的私有动画
                （仓库 tailwind.config.js 禁改），改用内置 `animate-pulse`（同语义的无限循环渐隐，
                仓库无 shimmer keyframes 可挂）。 -->
-          <div v-if="!ai.messages.length && !ai.historyLoaded" data-testid="history-skeleton" class="p-2"
+          <div v-if="isEmpty(ai.messages) && !ai.historyLoaded" data-testid="history-skeleton" class="p-2"
                aria-hidden="true">
             <div v-for="(bar, i) in SKELETON_BARS" :key="i" :class="bar"></div>
           </div>
           <article
-              v-else-if="!ai.messages.length"
+              v-else-if="isEmpty(ai.messages)"
               class="m-3 rounded-[14px] border border-solid border-[#dbe6ff] bg-[#f8faff] p-[16px]"
               data-testid="empty-state"
           >
@@ -291,7 +291,7 @@
                   :key="chip.id"
                   type="button"
                   class="group flex w-full items-center gap-[10px] rounded-[10px] border border-solid border-[#dbe6ff] bg-white px-[11px] py-[9px] text-left transition-colors duration-[150ms] motion-reduce:transition-none hover:border-[#9bbcff] hover:bg-[#fbfdff] disabled:cursor-not-allowed disabled:opacity-60"
-                  :disabled="!chipsAvailable"
+                  :disabled="!isChipsAvailable"
                   data-testid="suggestion-chip"
                   :data-suggestion-id="chip.id"
                   :aria-label="t('ai.suggestions.fillAria', { text: t(`ai.suggestions.${chip.title}`) })"
@@ -502,7 +502,7 @@
                                   :class="['flex max-h-[min(280px,35vh)] flex-col gap-[8px] overflow-y-auto', SCROLLBAR_CLASS]">
 
                                 <div
-                                    v-if="gateRows(part).length > 0"
+                                    v-if="!isEmpty(gateRows(part))"
                                     class="rounded-[8px] border border-solid border-[#eef0f3] bg-white px-[10px] py-[2px]"
                                     :data-testid="'ro-rows-' + part.toolCallId"
                                 >
@@ -577,7 +577,7 @@
                                   :class="['flex flex-col gap-[8px] overflow-y-auto', toolContentLimitClass(part), SCROLLBAR_CLASS]"
                               >
 
-                                <div v-if="paramRows(part).length">
+                                <div v-if="!isEmpty(paramRows(part))">
                                   <div class="mb-[4px] block text-[11px] uppercase tracking-[.5px] text-[#8b949e]">{{
                                       t('ai.panel.args')
                                     }}
@@ -625,7 +625,7 @@
                                     :view="part.resultView"
                                     :document-text="part.result ?? null"
                                 />
-                                <div v-else-if="conflictRows(part).length"
+                                <div v-else-if="!isEmpty(conflictRows(part))"
                                      class="overflow-hidden rounded-[8px] border border-solid border-[#eef0f3]"
                                      data-testid="conflict-table">
                                   <div
@@ -659,7 +659,7 @@
                                   <div v-if="!exportFilterPending(part)" data-testid="hitl-gate">
                                     <!-- 字段表在内滚动；后果说明、复选框与操作按钮在外。 -->
                                     <div
-                                        v-if="gateRows(part).length > 0"
+                                        v-if="!isEmpty(gateRows(part))"
                                         class="max-h-[min(280px,35vh)] overflow-y-auto rounded-[8px] border border-solid border-[#eef0f3] bg-white px-[10px] py-[2px]"
                                         :class="SCROLLBAR_CLASS"
                                         data-testid="gate-rows"
@@ -681,7 +681,7 @@
                                         data-testid="gate-consequence"
                                     >{{ gateConsequenceText(part) }}
                                     </div>
-                                    <div v-if="part.irreversible" class="flex pt-[10px]" data-testid="gate-ack-row">
+                                    <div v-if="part.irreversible === true" class="flex pt-[10px]" data-testid="gate-ack-row">
                                       <label
                                           class="flex cursor-pointer items-start gap-[6px] text-[12.2px] leading-[1.5] text-[#1f2328]"
                                           data-testid="gate-ack"
@@ -691,7 +691,7 @@
                                             class="mt-[2px] flex-none cursor-pointer accent-[#2563eb]"
                                             data-testid="gate-ack-box"
                                             :checked="isGateAcked(part.toolCallId)"
-                                            :disabled="ai.businessWriteBlocked || isGateSubmitting(part.toolCallId) || sessionExpiredReadOnly"
+                                            :disabled="ai.businessWriteBlocked || isGateSubmitting(part.toolCallId) || isSessionExpiredReadOnly"
                                             @change="onGateAckChange(part.toolCallId, $event)"
                                         />
                                         <span class="min-w-0 break-words">{{ gateAckText(part) }}</span>
@@ -711,13 +711,13 @@
                                 <button
                                     type="button"
                                     class="flex-none whitespace-nowrap min-w-[56px] rounded-[8px] px-[13px] py-[5px] text-[12.6px] border border-solid border-[#e3e6ea] transition-all duration-[150ms] bg-white text-[#57606a] hover:border-[#8b949e] hover:text-[#1f2328] disabled:opacity-50 disabled:cursor-default"
-                                    :disabled="ai.businessWriteBlocked || isGateSubmitting(part.toolCallId) || sessionExpiredReadOnly"
+                                    :disabled="ai.businessWriteBlocked || isGateSubmitting(part.toolCallId) || isSessionExpiredReadOnly"
                                     @click="decide(false, part.toolCallId)"
                                 >{{ t('ai.panel.reject') }}</button>
                                 <button
                                     type="button"
                                     class="flex-none whitespace-nowrap min-w-[72px] rounded-[8px] px-[13px] py-[5px] text-[12.6px] border border-solid border-transparent transition-all duration-[150ms] bg-[#2563eb] text-white font-semibold hover:brightness-[1.08] disabled:opacity-50 disabled:cursor-default disabled:bg-[#8b949e] disabled:font-normal"
-                                    :disabled="ai.businessWriteBlocked || isGateSubmitting(part.toolCallId) || hasGateAckRequirement(part) || sessionExpiredReadOnly"
+                                    :disabled="ai.businessWriteBlocked || isGateSubmitting(part.toolCallId) || hasGateAckRequirement(part) || isSessionExpiredReadOnly"
                                     @click="decide(true, part.toolCallId)"
                                 >
                                   <span
@@ -762,7 +762,7 @@
                                       :key="liveForm.toolCallId"
                                       :schema="liveForm.form"
                                       :submitting="liveForm.status === 'submitting'"
-                                      :readonly="sessionExpiredReadOnly"
+                                      :readonly="isSessionExpiredReadOnly"
                                       :disabled="ai.restoringRecovery"
                                       :business-write-blocked="ai.businessWriteBlocked"
                                       :error="liveForm.error"
@@ -805,7 +805,7 @@
                                           type="button"
                                           class="flex-none whitespace-nowrap rounded-[8px] border border-solid border-[#e3e6ea] bg-white px-[11px] py-[4px] text-[12.2px] text-[#57606a] transition-colors duration-[150ms] hover:border-[#8b949e] hover:text-[#1f2328]"
                                           data-testid="gf-queue-cancel"
-                                          :disabled="ai.businessWriteBlocked || sessionExpiredReadOnly"
+                                          :disabled="ai.businessWriteBlocked || isSessionExpiredReadOnly"
                                           @click="onQueuedFormCancel(part.toolCallId)"
                                       >{{ t('ai.panel.gfQueue.cancel') }}
                                       </button>
@@ -824,7 +824,7 @@
                                       :reason="uploadHandoffReason(part)"
                                       :file-name="uploadHandoffFileName(part)"
                                       :interactive="part.requiresAction"
-                                      :disabled="ai.businessWriteBlocked || sessionExpiredReadOnly"
+                                      :disabled="ai.businessWriteBlocked || isSessionExpiredReadOnly"
                                       @choose="onUploadHandoffChoose"
                                       @cancel="onUploadHandoffCancel(part.toolCallId)"
                                   />
@@ -937,7 +937,7 @@
             </span>
                   <!-- 批G · S3：停止可见 —— 消息尾「已停止」标识（与「继续」入口互斥：停掉的轮不出继续） -->
                   <span
-                      v-if="m.role === 'assistant' && m.stopped"
+                      v-if="m.role === 'assistant' && m.stopped === true"
                       :data-testid="'msg-stopped-' + m.id"
                       class="inline-flex items-center gap-[4px] rounded-[6px] border border-solid border-[#e3e6ea] bg-[#f6f7f9] px-[6px] py-[1px] text-[10.5px] leading-[1.6] text-[#57606a]"
                   >
@@ -948,7 +948,7 @@
                        可见徽标用既有 warning 色调（与工具卡 warning 状态同族），sr-only 补全语义供读屏；
                        不使用 live region（持久状态，读屏顺读即可，不做打断式播报）。 -->
                   <span
-                      v-if="m.role === 'assistant' && m.truncated"
+                      v-if="m.role === 'assistant' && m.truncated === true"
                       :data-testid="'msg-truncated-' + m.id"
                       class="inline-flex items-center gap-[4px] rounded-[6px] border border-solid border-[#fde68a] bg-[#fffbeb] px-[6px] py-[1px] text-[10.5px] leading-[1.6] text-[#b45309]"
                   >
@@ -1100,7 +1100,7 @@
            定位仍 `bottom-3`（定位父级 = 消息滚动容器，下沿 = composer 顶，S3a 裁决保留）+
            `left-1/2 -translate-x-1/2` 水平居中；z-[6] 同 v7 `.fab`。 -->
       <button
-          v-if="showBackToBottom && ai.messages.length > 0"
+          v-if="showBackToBottom && !isEmpty(ai.messages)"
           type="button"
           data-testid="back-to-bottom"
           :title="t('ai.panel.backToBottom')"
@@ -1142,7 +1142,7 @@
                发送/停止钮与 ContextPill 的位置不动。 -->
           <span class="flex-1"></span>
           <span
-              v-if="composerCounterVisible"
+              v-if="isComposerCounterVisible"
               data-testid="composer-count"
               class="mr-[2px] flex-none text-[10.5px] leading-[1.6] tabular-nums"
               :class="composerCounterClass"
@@ -1376,7 +1376,7 @@
  */
 import {computed, nextTick, onBeforeUnmount, onMounted, onUpdated, ref, watch} from 'vue'
 import type {ComponentPublicInstance} from 'vue'
-import {head, isEmpty, isFinite, isNil, isObjectLike} from 'lodash'
+import {head, isArray, isEmpty, isFinite, isNil, isObjectLike, join, last, replace, size, split, startsWith, toLower, toUpper, trim} from 'lodash'
 import {ArrowRight} from '@element-plus/icons-vue'
 import {ElMessageBox} from 'element-plus'
 import {useAiStore} from '@/stores/ai'
@@ -1512,10 +1512,10 @@ watch(() => ai.activeUploadHandoff, (handoff) => {
  * - 任一轮在流式（含刷新在途/续跑）：内容仍在增长。
  * 读屏据此延后播报，不把半截内容当最终结果念。
  */
-const logBusy = computed(() => !ai.historyLoaded
+const isLogBusy = computed(() => !ai.historyLoaded
     || ai.restoringRecovery
     || ai.loading
-    || ai.messages.some((message) => message.streaming))
+    || ai.messages.some((message) => message.streaming === true))
 
 /**
  * B4：消息级压缩秒表 —— 只在本轮真实处于压缩中时每秒推进，组件卸载/压缩结束即停。
@@ -1532,7 +1532,7 @@ function stopCompactingTicker(): void {
 }
 
 watch(
-    () => ai.messages.some((message) => message.compactingStartedAtMs !== undefined && !message.done),
+    () => ai.messages.some((message) => message.compactingStartedAtMs !== undefined && message.done !== true),
     (active) => {
       stopCompactingTicker()
       compactingNow.value = Date.now()
@@ -1565,7 +1565,7 @@ function compactingLabel(message: ChatMessage): string {
  * 紫色退场不是事实（失败/停止/未提交都会退场），因此不播退出；秒表只走可见文本，
  * 不在 live region 内 —— 读屏不会被逐秒打断。
  */
-const compactingActive = computed(() => ai.messages.some((message) => isCompacting(message)))
+const isCompactingActive = computed(() => ai.messages.some((message) => isCompacting(message)))
 const compactionAnnouncement = ref('')
 /** 播报序号：清空→写入两步之间若又有新事件，旧的那次作废（只播最新事实）。 */
 let compactionAnnounceSeq = 0
@@ -1584,7 +1584,7 @@ async function announceCompaction(text: string): Promise<void> {
   compactionAnnouncement.value = text
 }
 
-watch(compactingActive, (active, was) => {
+watch(isCompactingActive, (active, was) => {
   if (active && !was) {
     void announceCompaction(t('ai.panel.compactingMessageAria'))
   }
@@ -1593,7 +1593,7 @@ watch(compactingActive, (active, was) => {
 watch(
     () => ai.lastCommittedCompactionEventId,
     (eventId) => {
-      if (eventId !== null && eventId !== '') {
+      if (eventId !== null && !isEmpty(eventId)) {
         void announceCompaction(t('ai.panel.compactionFinishedAria'))
       }
     }
@@ -1692,12 +1692,12 @@ function retryRecoveryLoad(): void {
   void ai.retryLoadHistory()
 }
 
-const recoveryErrorVisible = computed(() => recoveryErrorText() !== null)
+const isRecoveryErrorVisible = computed(() => recoveryErrorText() !== null)
 
 /** 409 回执里的进行中轮（`busyRun.runId`）；null = 后端没给可信 runId ⇒ 不出入口（不拿 activeRunId 猜）。 */
 function busyRunId(): string | null {
   const runId = ai.busyRun?.runId
-  return typeof runId === 'string' && runId.trim() !== '' ? runId : null
+  return typeof runId === 'string' && !isEmpty(trim(runId)) ? runId : null
 }
 
 function canReturnToActiveRun(): boolean {
@@ -1942,8 +1942,8 @@ const ERROR_CARD_TONE: Record<ErrorCardVariant, { box: string; icon: string; gly
  */
 function isErrorCardContinueVisible(message: ChatMessage): boolean {
   const card = message.errorCard
-  return card != null && card.variant === 'quota'
-      && Boolean(card.action)
+  return !isNil(card) && card.variant === 'quota'
+      && !isEmpty(card.action)
       && isFailedLastAssistant(message)
 }
 
@@ -2076,7 +2076,7 @@ function measureUserMsgOverflow(ids?: Iterable<string>): void {
     dirtyUserMsgIds.delete(id)
   }
   measurePasses.push(measured)
-  if (measurePasses.length > 32) {
+  if (size(measurePasses) > 32) {
     measurePasses.shift()
   }
   if (changed) {
@@ -2102,8 +2102,8 @@ function toggleUserMsg(id: string): void {
   void nextTick(() => measureUserMsgOverflow([id]))
 }
 
-/** 只保留仍在当前消息集里的 id；有删除才返回新引用（否则返回 null，不触发模板重渲）。 */
-function withoutMissingIds(current: Set<string>, live: Set<string>): Set<string> | null {
+/** 只保留仍在当前消息集里的 id；`changed=false` 时不产出新引用（不触发模板重渲）。 */
+function pruneMissingIds(current: Set<string>, live: Set<string>): { changed: boolean; value: Set<string> } {
   let next: Set<string> | null = null
   for (const id of current) {
     if (live.has(id)) {
@@ -2112,7 +2112,7 @@ function withoutMissingIds(current: Set<string>, live: Set<string>): Set<string>
     next ??= new Set(current)
     next.delete(id)
   }
-  return next
+  return next === null ? { changed: false, value: current } : { changed: true, value: next }
 }
 
 /**
@@ -2140,13 +2140,13 @@ function pruneUserMessageState(): void {
       dirtyUserMsgIds.delete(id)
     }
   }
-  const overflowed = withoutMissingIds(userMsgOverflowed.value, live)
-  if (overflowed !== null) {
-    userMsgOverflowed.value = overflowed
+  const overflowed = pruneMissingIds(userMsgOverflowed.value, live)
+  if (overflowed.changed) {
+    userMsgOverflowed.value = overflowed.value
   }
-  const expanded = withoutMissingIds(userMsgExpanded.value, live)
-  if (expanded !== null) {
-    userMsgExpanded.value = expanded
+  const expanded = pruneMissingIds(userMsgExpanded.value, live)
+  if (expanded.changed) {
+    userMsgExpanded.value = expanded.value
   }
 }
 
@@ -2169,24 +2169,24 @@ function isMsgCopied(id: string): boolean {
  * <p>`available` 来自健康探针：一次网络抖动 / 代理 502 / 体形态不符就会把它打成 false，
  * 不能直接拿它当发送闸 —— 那会让发送钮、Enter 与空态 chips 一起被禁用。两者必须分开：
  * <ul>
- * <li>探针**成功且明确说不可用**（`health !== null && available === false`）⇒ 仍按降级限制；</li>
+ * <li>探针**成功且明确说不可用**（`health !== null` 且 `available` 为 false）⇒ 仍按降级限制；</li>
  * <li>探针**失败 / 尚未探测**（`health === null`）⇒ 不拦发送、也不在首屏挂状态提示；
  *     发送闸只看真实轮次与挂起；真实不可用由后端在 `/chat` 上用具体错误码说话
  *     （AI_KEY_MISSING / NO_MODEL_CONFIGURED 等）。</li>
  * </ul>
  */
-const healthBlocksSend = computed(() => ai.health !== null && ai.available === false)
+const shouldBlockSendByHealth = computed(() => ai.health !== null && ai.available === false)
 /**
  * 身份未就绪时**发送禁用**（不是静默失败）。
  * - 目录不可用（端点缺失/失败/空目录）⇒ 明确不可用态，面板给横幅 + 重试；
- * - 发号未完成（`sessionReady === false`）⇒ 同样关发送闸，避免"点了没反应"。
+ * - 发号未完成（`sessionReady` 为 false）⇒ 同样关发送闸，避免"点了没反应"。
  */
-const identityBlocked = computed(() => ai.directoryStatus !== 'ready' || !ai.sessionReady)
+const isIdentityBlocked = computed(() => ai.directoryStatus !== 'ready' || !ai.sessionReady)
 /**
  * 身份横幅：目录不可用 **或** 发号**确实失败**（`sessionIssueFailed`）。
  * "正在发号"不是失败 —— 只用 `sessionReady=false` 判会导致每次切身份/首启都闪一次红条。
  */
-const identityRetryVisible = computed(
+const isIdentityRetryVisible = computed(
     () => ai.directoryStatus === 'unavailable' || ai.sessionIssueFailed
 )
 const identityRetryTitle = computed(
@@ -2197,8 +2197,8 @@ const identityRetryDetail = computed(
         ? (ai.directoryError ?? t('ai.notice.directoryFailed'))
         : t('ai.notice.sessionIssueFailed')
 )
-const chipsAvailable = computed(
-    () => !healthBlocksSend.value && !identityBlocked.value && ai.canSend && !ai.suspended && ai.pendingToolCall === null
+const isChipsAvailable = computed(
+    () => !shouldBlockSendByHealth.value && !isIdentityBlocked.value && ai.canSend && !ai.suspended && ai.pendingToolCall === null
 )
 const visibleEmptyStateChips = [
   {id: 'listDefs', title: 'listDefsTitle', prompt: 'listDefsPrompt', hint: 'listDefsHint', icon: '≡'},
@@ -2217,7 +2217,7 @@ async function confirmComposerOverwrite(nextText: string, title: string, message
   if (nextText === inputText.value) {
     return false
   }
-  if (inputText.value.trim() === '') {
+  if (isEmpty(trim(inputText.value))) {
     return true
   }
   try {
@@ -2241,7 +2241,7 @@ async function confirmComposerOverwrite(nextText: string, title: string, message
 }
 
 async function fillPreset(text: string): Promise<void> {
-  if (!chipsAvailable.value) {
+  if (!isChipsAvailable.value) {
     return
   }
   if (!(await confirmComposerOverwrite(text, t('ai.panel.overwriteTitle'), t('ai.panel.presetOverwriteConfirm')))) {
@@ -2255,14 +2255,14 @@ async function fillPreset(text: string): Promise<void> {
 
 /**
  * I8（R1）/ N1（R2）→ C 端减负：常驻健康胶囊与手动「重新检测」已退场。
- * 降级限制只保留与发送闸同源的 `healthBlocksSend`（探针成功且明确不可用 ⇒ 顶部降级条）；
+ * 降级限制只保留与发送闸同源的 `shouldBlockSendByHealth`（探针成功且明确不可用 ⇒ 顶部降级条）；
  * 探针失败 / 尚未探测只由后台探测与真实请求错误说话，不再在首屏挂状态胶囊。
  */
 const degradeReason = computed(() => ai.unavailableReason ?? t('ai.panel.degradeUnknown'))
 
 /** 输入始终可编辑；发送闸只拦发送，与建议 chip 共用同一份可执行状态。 */
 const canSubmit = computed(
-    () => chipsAvailable.value && inputText.value.trim().length > 0 && inputText.value.length <= MESSAGE_MAX_CHARS
+    () => isChipsAvailable.value && !isEmpty(trim(inputText.value)) && inputText.value.length <= MESSAGE_MAX_CHARS
 )
 
 /**
@@ -2272,9 +2272,9 @@ const canSubmit = computed(
  */
 const composerRemaining = computed(() => MESSAGE_MAX_CHARS - inputText.value.length)
 
-const composerOverLimit = computed(() => composerRemaining.value < 0)
+const isComposerOverLimit = computed(() => composerRemaining.value < 0)
 
-const composerCounterVisible = computed(() => composerRemaining.value <= 500)
+const isComposerCounterVisible = computed(() => composerRemaining.value <= 500)
 
 /**
  * 档位（M5 播报节流的判据）：一个档位内计数文本逐字变化，但**播报**只在档位跃迁时发生。
@@ -2284,7 +2284,7 @@ const composerCounterVisible = computed(() => composerRemaining.value <= 500)
 type ComposerTier = 'none' | 'near' | 'limit' | 'over'
 
 const composerTier = computed<ComposerTier>(() => {
-  if (composerOverLimit.value) {
+  if (isComposerOverLimit.value) {
     return 'over'
   }
   if (composerRemaining.value === 0) {
@@ -2308,7 +2308,7 @@ const composerTierAnnouncement = computed(() => {
 })
 
 const composerCounterText = computed(() => {
-  if (composerOverLimit.value) {
+  if (isComposerOverLimit.value) {
     return t('ai.panel.composer.overBy', {n: -composerRemaining.value})
   }
   if (composerRemaining.value === 0) {
@@ -2318,7 +2318,7 @@ const composerCounterText = computed(() => {
 })
 
 const composerCounterClass = computed(() => (
-    composerOverLimit.value ? 'text-[#c0392b]' : 'text-[#b45309]'
+    isComposerOverLimit.value ? 'text-[#c0392b]' : 'text-[#b45309]'
 ))
 
 /** compositionend 后约 30ms 内仍视为 IME 确认窗口（Safari 可能先送 compositionend 再送 Enter）。 */
@@ -2369,7 +2369,7 @@ function onComposerKeydown(event: KeyboardEvent): void {
 
 const inputPlaceholder = computed(() => {
   // I8：与发送闸同一判据 —— 探针失败不再谎报"不可用"
-  if (healthBlocksSend.value) {
+  if (shouldBlockSendByHealth.value) {
     return t('ai.panel.composer.placeholderUnavailable')
   }
   if (ai.suspended || ai.pendingToolCall) {
@@ -2397,7 +2397,7 @@ const formHostMessageId = computed(() => {
   if (!toolCallId) {
     return null
   }
-  for (let i = ai.messages.length - 1; i >= 0; i -= 1) {
+  for (let i = size(ai.messages) - 1; i >= 0; i -= 1) {
     const message = ai.messages[i]
     if (message?.parts.some((part) => part.kind === 'tool'
         && part.toolCallId === toolCallId
@@ -2410,21 +2410,21 @@ const formHostMessageId = computed(() => {
 })
 
 function isLastAssistantMessage(message: ChatMessage): boolean {
-  return message.role === 'assistant' && ai.messages[ai.messages.length - 1] === message
+  return message.role === 'assistant' && last(ai.messages) === message
 }
 
 function isTerminalMessage(message: ChatMessage): boolean {
   if (message.role === 'user') {
     return true
   }
-  return (message.done && !message.streaming)
+  return (message.done === true && message.streaming !== true)
       || message.stopped === true
       || message.interrupted === true
       || message.truncated === true
 }
 
 function isRecoveryLoading(message: ChatMessage): boolean {
-  const recoveryPending = ai.restoringRecovery || recoveryErrorVisible.value
+  const recoveryPending = ai.restoringRecovery || isRecoveryErrorVisible.value
       || ai.currentError !== null || ai.historyError !== null
   return message.role === 'assistant' && recoveryPending && !isTerminalMessage(message)
 }
@@ -2460,7 +2460,7 @@ function isCompacting(message: ChatMessage): boolean {
 }
 
 function isBreathing(message: ChatMessage): boolean {
-  const active = message.streaming || (isLastAssistantMessage(message) && ai.loading && !message.done)
+  const active = message.streaming === true || (isLastAssistantMessage(message) && ai.loading && message.done !== true)
   return message.role === 'assistant'
       && active
       && !isTerminalMessage(message)
@@ -2488,7 +2488,7 @@ function activityStateOf(message: ChatMessage): MessageActivityState {
 }
 
 const collapsedActivityState = computed<MessageActivityState>(() => {
-  for (let i = ai.messages.length - 1; i >= 0; i -= 1) {
+  for (let i = size(ai.messages) - 1; i >= 0; i -= 1) {
     const message = ai.messages[i]
     if (message === undefined || message.role !== 'assistant') {
       continue
@@ -2557,8 +2557,8 @@ function msgGapClass(index: number): string {
 
 function cardOnlyMessageGapClass(message: ChatMessage, index: number): string {
   const blocks = blocksOf(message)
-  return message.errorCard == null && !canShowMetaRow(message)
-  && blocks.length > 0 && blocks.every((block) => block.kind === 'activity')
+  return isNil(message.errorCard) && !canShowMetaRow(message)
+  && !isEmpty(blocks) && blocks.every((block) => block.kind === 'activity')
       ? msgGapClass(index)
       : ''
 }
@@ -2937,10 +2937,10 @@ function currentLocaleKey(): string {
 }
 
 function isSameStamp(left: readonly unknown[], right: readonly unknown[]): boolean {
-  if (left.length !== right.length) {
+  if (size(left) !== size(right)) {
     return false
   }
-  for (let i = 0; i < left.length; i += 1) {
+  for (let i = 0; i < size(left); i += 1) {
     if (!Object.is(left[i], right[i])) {
       return false
     }
@@ -3085,13 +3085,13 @@ function mmdTipSpan(label: string, below = false): string {
 /** SVG 填满由 fit/zoom 直接设置尺寸的 stage；viewBox 负责等比缩放。 */
 function prepareMermaidSvg(svg: string, extra = ''): string {
   const cls = `block h-full w-full max-w-none${extra === '' ? '' : ` ${extra}`}`
-  return svg.replace(/<svg\b([^>]*)>/, (_match: string, attrs: string) =>
-      `<svg${attrs.replace(/\s(?:class|style|width|height)="[^"]*"/g, '')} class="${cls}">`
+  return replace(svg, /<svg\b([^>]*)>/, (_match: string, attrs: string) =>
+      `<svg${replace(attrs, /\s(?:class|style|width|height)="[^"]*"/g, '')} class="${cls}">`
   )
 }
 
 function mermaidNaturalSize(svg: SVGElement | null): { width: number; height: number } {
-  const box = (svg?.getAttribute('viewBox') ?? '').trim().split(/[\s,]+/)
+  const box = split(trim(svg?.getAttribute('viewBox') ?? ''), /[\s,]+/)
   const width = Number(box[2])
   const height = Number(box[3])
   return {
@@ -3415,7 +3415,8 @@ function openMmdViewer(card: Element | null): void {
     return
   }
   mmdViewerSvg.value = prepareMermaidSvg(svg.outerHTML, 'select-text')
-  mmdViewerTitle.value = card.querySelector('.mmdc-name')?.textContent?.trim() ?? 'mermaid'
+  const mermaidTitle = card.querySelector('.mmdc-name')?.textContent
+  mmdViewerTitle.value = isNil(mermaidTitle) ? 'mermaid' : trim(mermaidTitle)
   mmdViewerSource.value = card.querySelector('.mmdc-src')?.textContent ?? ''
   mmdViewerCopied.value = false
   mmdViewerOpen.value = true
@@ -3456,16 +3457,16 @@ function downloadMmdViewerSvg(): void {
   const from = svg.querySelectorAll('*')
   const to = clone.querySelectorAll('*')
   const props = ['fill', 'stroke', 'stroke-width', 'stroke-dasharray', 'font-size', 'font-family', 'font-weight', 'text-anchor']
-  for (let i = 0; i < from.length; i += 1) {
+  for (let i = 0; i < size(from); i += 1) {
     const computed = window.getComputedStyle(from[i])
     for (const prop of props) {
       const value = computed.getPropertyValue(prop)
-      if (value !== '' && value !== 'none' && value !== 'normal') {
+      if (!isEmpty(value) && value !== 'none' && value !== 'normal') {
         to[i].setAttribute(prop, value)
       }
     }
   }
-  const box = (svg.getAttribute('viewBox') ?? '0 0 980 240').split(/[\s,]+/)
+  const box = split(svg.getAttribute('viewBox') ?? '0 0 980 240', /[\s,]+/)
   clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
   clone.setAttribute('width', box[2] ?? '980')
   clone.setAttribute('height', box[3] ?? '240')
@@ -3522,7 +3523,7 @@ let mermaidObserver: IntersectionObserver | null = null
  * document 内，用 `isConnected` 会把仍在屏上的槽也一并清掉。
  */
 function pruneDetachedMermaidPending(): void {
-  if (mermaidPending.size === 0) {
+  if (isEmpty(mermaidPending)) {
     return
   }
   const wrap = msgWrapRef.value
@@ -3551,7 +3552,7 @@ async function renderMermaidSlot(bubble: Element, code: Element, source: string)
       target = keyed
     } else {
       const candidates = current.filter((slot) => slot.textContent === source)
-      if (candidates.length !== 1) {
+      if (size(candidates) !== 1) {
         return
       }
       target = candidates[0]!
@@ -3615,9 +3616,9 @@ function hydrateMermaid(messageId: string, blocks: Array<{ index: number; key: s
   }
   const slots = Array.from(bubble.querySelectorAll('pre > code.language-mermaid'))
   let registered = blocks
-  if (registered.length === 0 && slots.length > 0) {
+  if (isEmpty(registered) && !isEmpty(slots)) {
     const message = ai.messages.find((item) => item.id === messageId)
-    const text = message?.parts.map((part) => part.kind === 'text' ? part.text : '').join('') ?? ''
+    const text = join(message?.parts.map((part) => part.kind === 'text' ? part.text : ''), '')
     if (message && text.length <= DEGRADE_AT_CHARS && !hasUnclosedFence(text)) {
       registered = slots.map((code, index) => ({index, key: '', source: code.textContent ?? ''}))
     }
@@ -3715,7 +3716,7 @@ function shouldShowToolPart(part: ToolPart): boolean {
 function blocksOf(message: ChatMessage): Block[] {
   const cached = blocksCache.get(message)
   if (cached && cached.parts === message.parts
-      && cached.signatures.length === message.parts.length
+      && size(cached.signatures) === size(message.parts)
       && cached.signatures.every((signature, index) => {
         const part = message.parts[index]
         return part !== undefined && isBlockPartSignatureMatch(part, signature)
@@ -4006,7 +4007,7 @@ function partMemo(part: MessagePart, block: Block): unknown[] {
       ai.sessionId,
       ai.businessWriteBlocked,
       // 过期/销毁由异步 status 探测置位：本行已渲染时只有并入 memo，控件才会随横幅一起失效/恢复。
-      sessionExpiredReadOnly.value
+      isSessionExpiredReadOnly.value
   )
   if (part.name === GENERATIVE_FORM_TOOL) {
     // 队列面只入**标量**（本卡位次 + 队列总数）：整条 `queuedForms` 数组身份入 memo，
@@ -4046,7 +4047,7 @@ function messageBaseDeps(message: ChatMessage, index: number): unknown[] {
   return [
     message.id,
     message.role,
-    message.parts.length,
+    size(message.parts),
     message.parts,
     message.streaming,
     message.done,
@@ -4075,7 +4076,7 @@ function messageBaseDeps(message: ChatMessage, index: number): unknown[] {
     activityStateOf(message),
     activityStateOf(message) === 'compacting' ? compactingLabel(message) : '',
     isFading(message),
-    recoveryErrorVisible.value,
+    isRecoveryErrorVisible.value,
     canShowContinue(message),
     isErrorCardContinueVisible(message),
     feedbackOf(message),
@@ -4177,12 +4178,12 @@ function uploadHandoffLabel(part: ToolPart): string {
     return t('ai.panel.uploadFallbackLabel')
   }
   const hit = resolveAiRef(handoff.ref)
-  const label = hit?.el.getAttribute('aria-label') ?? hit?.el.textContent?.trim() ?? ''
-  return label === '' ? t('ai.panel.uploadFallbackLabel') : label
+  const label = hit?.el.getAttribute('aria-label') ?? trim(hit?.el.textContent ?? '')
+  return isEmpty(label) ? t('ai.panel.uploadFallbackLabel') : label
 }
 
 /** 操作条：本轮仍在跑/挂起且刚播报过界面动作（停止后自动消失）。 */
-const aiOperating = computed(() => ai.uiAnnouncement !== null && (ai.loading || ai.suspended))
+const isAiOperating = computed(() => ai.uiAnnouncement !== null && (ai.loading || ai.suspended))
 /**
  * 播报句（F12）：运行时只存动作文本，前缀在这里由 `ai.panel.uiOperating` 组一次；
  * 可见操作条与 aria-live 共用同一句，避免「AI 正在操作…：AI 正在操作…」双前缀。
@@ -4233,7 +4234,7 @@ function formCardTitle(part: ToolPart): string {
   if (spec?.purpose === 'SELECT_DEFINITIONS') {
     return t(FORM_PURPOSE_TITLE_KEYS.SELECT_DEFINITIONS)
   }
-  return spec?.title?.trim() || t('ai.gf.title')
+  return trim(spec?.title) || t('ai.gf.title')
 }
 
 /** 卡头只表达短动作或用途；完整业务对象由卡体字段承担。 */
@@ -4250,7 +4251,7 @@ function cardTitle(part: ToolPart): string {
 }
 
 function formBodyTitle(part: ToolPart): string {
-  const title = cardFormSpec(part)?.title?.trim() ?? ''
+  const title = trim(cardFormSpec(part)?.title ?? '')
   return title === cardTitle(part) || title === t('ai.gf.title') ? '' : title
 }
 
@@ -4263,7 +4264,7 @@ const failedExportJobIds = computed(() => {
         continue
       }
       const jobId = parseToolArgs(part.args).jobId
-      if ((typeof jobId === 'number' && isFinite(jobId)) || (typeof jobId === 'string' && jobId !== '')) {
+      if ((typeof jobId === 'number' && isFinite(jobId)) || (typeof jobId === 'string' && !isEmpty(jobId))) {
         ids.add(String(jobId))
       }
     }
@@ -4276,7 +4277,7 @@ function hasFailedExportExecution(part: ToolPart): boolean {
     return false
   }
   const jobId = part.target?.jobId
-  if ((typeof jobId !== 'number' && typeof jobId !== 'string') || jobId === '') {
+  if ((typeof jobId !== 'number' && typeof jobId !== 'string') || (typeof jobId === 'string' && isEmpty(jobId))) {
     return false
   }
   return failedExportJobIds.value.has(String(jobId))
@@ -4347,7 +4348,7 @@ function conflictRows(part: ToolPart): ConflictRow[] {
 }
 
 function toolContentLimitClass(part: ToolPart): string {
-  return conflictRows(part).length > 0 ? 'max-h-[min(480px,60vh)]' : 'max-h-[min(280px,35vh)]'
+  return !isEmpty(conflictRows(part)) ? 'max-h-[min(480px,60vh)]' : 'max-h-[min(280px,35vh)]'
 }
 
 /**
@@ -4359,7 +4360,7 @@ function toolContentLimitClass(part: ToolPart): string {
  */
 function hasViewOutput(part: ToolPart): boolean {
   return cachedForLocale(outputByViewCache, part, 'hasViewOutput', [part.resultView, part.result], () => (
-      part.resultView != null && isRenderableView(part.resultView, part.result ?? null)
+      !isNil(part.resultView) && isRenderableView(part.resultView, part.result ?? null)
   ))
 }
 
@@ -4377,7 +4378,7 @@ interface TruncationCarrier {
 function truncationTitle(part: TruncationCarrier): string {
   const original = part.originalChars
   const returned = part.returnedChars
-  const hasNumbers = original != null && returned != null
+  const hasNumbers = !isNil(original) && !isNil(returned)
   if (part.noticeCode === 'frame_truncated' && hasNumbers) {
     return t('ai.panel.truncatedFrame', {original, returned})
   }
@@ -4401,14 +4402,14 @@ function jsonRecordText(record: Record<string, unknown>, depth: number): string 
     return ''
   }
   const rows: string[] = []
-  if (!isNil(record.message) && record.message !== '') {
-    const message = jsonValueText(record.message, depth + 1, false).trim()
+  if (!isNil(record.message) && !(typeof record.message === 'string' && isEmpty(record.message))) {
+    const message = trim(jsonValueText(record.message, depth + 1, false))
     if (message) {
       rows.push(message)
     }
   }
   for (const [key, value] of Object.entries(record)) {
-    const normalizedKey = key.replace(/[_-]/g, '').toLowerCase()
+    const normalizedKey = toLower(replace(key, /[_-]/g, ''))
     if (key === 'message' || JSON_TECHNICAL_KEYS.has(normalizedKey) || !canShowCardField(key)) {
       continue
     }
@@ -4418,14 +4419,14 @@ function jsonRecordText(record: Record<string, unknown>, depth: number): string 
       rows.push(`${cardFieldLabel(key)}: ${text}`)
     }
   }
-  return rows.join('\n')
+  return join(rows, '\n')
 }
 
 function jsonValueText(value: unknown, depth: number, sensitive: boolean): string {
   if (sensitive) {
     return MASKED_VALUE
   }
-  if (isNil(value) || value === '') {
+  if (isNil(value) || (typeof value === 'string' && isEmpty(value))) {
     return t('ai.value.empty')
   }
   if (typeof value === 'boolean') {
@@ -4435,8 +4436,8 @@ function jsonValueText(value: unknown, depth: number, sensitive: boolean): strin
     return isFinite(value) ? String(value) : ''
   }
   if (typeof value === 'string') {
-    const trimmed = value.trim()
-    if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    const trimmed = trim(value)
+    if (startsWith(trimmed, '{') || startsWith(trimmed, '[')) {
       if (depth >= 6) {
         return ''
       }
@@ -4449,8 +4450,8 @@ function jsonValueText(value: unknown, depth: number, sensitive: boolean): strin
     }
     return projectDisplayText(readableValue(value))
   }
-  if (Array.isArray(value)) {
-    return value.map((item) => jsonValueText(item, depth + 1, false)).filter(Boolean).join('\n')
+  if (isArray(value)) {
+    return join(value.map((item) => jsonValueText(item, depth + 1, false)).filter((item) => !isEmpty(item)), '\n')
   }
   if (isObjectLike(value)) {
     return jsonRecordText(value as Record<string, unknown>, depth)
@@ -4459,8 +4460,8 @@ function jsonValueText(value: unknown, depth: number, sensitive: boolean): strin
 }
 
 function displayToolResult(text: string | null | undefined): string {
-  const raw = (text ?? '').trim()
-  if (raw.startsWith('{') || raw.startsWith('[')) {
+  const raw = trim(text ?? '')
+  if (startsWith(raw, '{') || startsWith(raw, '[')) {
     try {
       return jsonValueText(JSON.parse(raw) as unknown, 0, false)
     } catch (error) {
@@ -4475,7 +4476,7 @@ function toolResultText(part: ToolPart): string {
   if (part.status === 'rejected' || part.decision === 'rejected') {
     return t('ai.panel.toolResult.REJECTED')
   }
-  const code = part.userTextCode?.trim()
+  const code = trim(part.userTextCode ?? '')
   if (!code) {
     return displayToolResult(part.result)
   }
@@ -4488,21 +4489,21 @@ function toolResultText(part: ToolPart): string {
       : null
   const key = code === 'CREATE_TASK_TURN_LIMIT' && createdTaskId !== null
       ? 'ai.panel.toolResult.CREATE_TASK_TURN_LIMIT_WITH_ID'
-      : code.startsWith('ai.') ? code : `ai.panel.toolResult.${code}`
+      : startsWith(code, 'ai.') ? code : `ai.panel.toolResult.${code}`
   const translated = t(key, {...args, id: createdTaskId ?? ''})
   return displayToolResult(translated === key ? part.result : translated)
 }
 
 function preflightResultText(args: Record<string, unknown>): string {
-  const reasons = Array.isArray(args.reasons) ? args.reasons : []
-  const items = reasons.length > 0 ? reasons : ['PREPARATION_REQUIRED']
+  const reasons = isArray(args.reasons) ? args.reasons : []
+  const items = !isEmpty(reasons) ? reasons : ['PREPARATION_REQUIRED']
   const lines = items.map((reason) => {
     const code = typeof reason === 'string' && ['MISSING_ITEMS', 'MISSING_UPLOAD', 'JOB_IN_FLIGHT', 'CONDITIONS_UNDECIDED'].includes(reason)
         ? reason
         : 'PREPARATION_REQUIRED'
     return `- ${t(`ai.panel.preflightReasons.${code}`)}`
   })
-  return `${t('ai.panel.preflightPrefix')}\n${lines.join('\n')}`
+  return `${t('ai.panel.preflightPrefix')}\n${join(lines, '\n')}`
 }
 
 function textPartOf(block: Block): TextPart | null {
@@ -4530,7 +4531,7 @@ function reasonText(part: ToolPart): string {
   if (part.resultView) {
     return reasonHeadline(reason)
   }
-  return conflictRows(part).length > 0 ? reasonHeadline(reason) : reason
+  return !isEmpty(conflictRows(part)) ? reasonHeadline(reason) : reason
 }
 
 // ── 给人看的话 / 给模型与排障看的话，分层展示 ─────────────
@@ -4621,19 +4622,19 @@ const ALERT_TONE: Record<'error' | 'primary' | 'success' | 'gray', { box: string
  * 通知级别由**写入通知时**随 `noticeSeverity` 落库，面板只读它；`lastRoundOutcome` 是轮次状态，
  * 不能让上一轮的错误把新会话/新轮的一条无害提示染红。
  */
-const noticeIsError = computed(() => ai.notice !== null && ai.noticeSeverity === 'error')
+const isNoticeError = computed(() => ai.notice !== null && ai.noticeSeverity === 'error')
 
 /** 池饱和已有专属 Alert 时，通知槽不再重复同一事实。 */
-const noticeCoveredByAlert = computed(() => (ai.poolSaturated !== null
+const isNoticeCoveredByAlert = computed(() => (ai.poolSaturated !== null
         && (ai.noticeCode === 'ai.notice.poolSaturated' || ai.noticeCode === 'ai.notice.poolSaturatedWithSize'))
-    || (healthBlocksSend.value && ai.noticeCode === 'ai.notice.aiDisabled'))
+    || (shouldBlockSendByHealth.value && ai.noticeCode === 'ai.notice.aiDisabled'))
 
-/** 自动恢复通知静默；最终恢复失败由 recoveryErrorVisible 单独呈现。 */
-const sessionExpiredReadOnly = computed(() => ai.sessionExpiryState === 'expired'
+/** 自动恢复通知静默；最终恢复失败由 isRecoveryErrorVisible 单独呈现。 */
+const isSessionExpiredReadOnly = computed(() => ai.sessionExpiryState === 'expired'
     || ai.sessionExpiryState === 'purged')
-const noticeBarVisible = computed(() => ai.notice !== null
+const isNoticeBarVisible = computed(() => ai.notice !== null
     && ai.noticeCode !== 'ai.notice.upstreamRetry'
-    && !noticeCoveredByAlert.value)
+    && !isNoticeCoveredByAlert.value)
 
 /**
  * 工作区动作回执位是否渲染。
@@ -4641,7 +4642,7 @@ const noticeBarVisible = computed(() => ai.notice !== null
  * <p>成功且结果已在工具卡/业务页可见的 ui_event 由 store 直接静默（不写回执位）；
  * 失败/被拒与视口外结果（如下载）仍会落到这里 —— 有内容就显示。
  */
-const uiEventReceiptVisible = computed(() => ai.lastUiEventResult !== null)
+const isUiEventReceiptVisible = computed(() => ai.lastUiEventResult !== null)
 
 /**
  * 通知槽文本（i18n L-69）：store 里 `notice` 是**设定时**的语言快照，`noticeCode/noticeArgs` 才是
@@ -4660,12 +4661,12 @@ function alertIcon(tone: keyof typeof ALERT_TONE): string {
 /** 创建任务只说明用户需要的后果；其他确认卡保留预检给出的真实业务影响。 */
 function gateConsequenceText(part: ToolPart): string | null {
   if (part.name === 'create_task') {
-    const type = part.preflight?.target?.type?.toUpperCase()
+    const type = toUpper(part.preflight?.target?.type ?? '')
     return type === 'EXPORT' || type === 'IMPORT'
         ? t(`ai.hitl.createTaskConsequence.${type}`)
         : null
   }
-  const impact = part.preflight?.impact?.trim() ?? ''
+  const impact = trim(part.preflight?.impact ?? '')
   return !isEmpty(impact) ? impact : null
 }
 
@@ -4682,11 +4683,11 @@ function gateRows(part: ToolPart): FieldRow[] {
             : [...argRows(part, true)]
         const preflight = part.preflight
         if (!preflight) {
-          return rows.filter((row) => row.key !== 'title' || (typeof row.value === 'string' && row.value.trim() !== ''))
+          return rows.filter((row) => row.key !== 'title' || (typeof row.value === 'string' && !isEmpty(trim(row.value))))
         }
         const target = preflight.target
         const targetRows: FieldRow[] = [
-          ...(!isNil(target.taskId) && `${target.taskId}` !== ''
+          ...(!isNil(target.taskId) && !isEmpty(String(target.taskId))
               ? [{key: 'taskId', label: cardFieldLabel('taskId'), value: String(target.taskId)}]
               : []),
           {
@@ -4701,17 +4702,17 @@ function gateRows(part: ToolPart): FieldRow[] {
             rows.push(row)
           }
         }
-        const configSummary = preflight.configSummary?.trim()
+        const configSummary = trim(preflight.configSummary ?? '')
         if (configSummary) {
           rows = rows.filter((row) => row.key !== 'defCodes')
           rows.push({key: 'defCodes', label: cardFieldLabel('defCodes'), value: configSummary})
         }
-        const conditionSummary = preflight.conditionSummary?.trim()
+        const conditionSummary = trim(preflight.conditionSummary ?? '')
         if (conditionSummary) {
           rows = rows.filter((row) => row.key !== 'conditions')
           rows.push({key: 'conditions', label: cardFieldLabel('conditions'), value: conditionSummary})
         }
-        const publishMode = preflight.publishMode?.trim()
+        const publishMode = trim(preflight.publishMode ?? '')
         if (publishMode) {
           rows = rows.filter((row) => row.key !== 'mode')
           rows.push({
@@ -4720,7 +4721,7 @@ function gateRows(part: ToolPart): FieldRow[] {
             value: localizedCardFieldValue('mode', publishMode) ?? publishMode
           })
         }
-        return rows.filter((row) => row.key !== 'title' || (typeof row.value === 'string' && row.value.trim() !== ''))
+        return rows.filter((row) => row.key !== 'title' || (typeof row.value === 'string' && !isEmpty(trim(row.value))))
       }
   )
 }
@@ -4866,17 +4867,17 @@ async function editMessage(m: ChatMessage): Promise<void> {
  * 否则刷新后失败/断流末条会一个「继续」都不出。
  */
 function isFailedLastAssistant(message: ChatMessage): boolean {
-  const last = ai.messages[ai.messages.length - 1]
+  const lastMessage = last(ai.messages)
   return message.role === 'assistant'
-      && last === message
+      && lastMessage === message
       // 只对**已收尾**的消息出恢复入口：流式/接管中的消息不是"失败的末条"
       && message.done === true
       && message.streaming !== true
       && message.stopped !== true
       && message.unconfirmed !== true
       && ai.lastRoundOutcome !== 'unconfirmed'
-      && (message.errorCard != null
-          || message.code != null
+      && (!isNil(message.errorCard)
+          || !isNil(message.code)
           || message.interrupted === true
           || ai.lastRoundOutcome === 'error'
           || ai.lastRoundOutcome === 'interrupted')
@@ -4889,7 +4890,7 @@ function isFailedLastAssistant(message: ChatMessage): boolean {
  * 普通 regenerate：不做；恢复期间继续入口保留但禁用，不发起新轮。
  */
 function canShowContinue(message: ChatMessage): boolean {
-  return !recoveryErrorVisible.value && isFailedLastAssistant(message) && !isErrorCardContinueVisible(message)
+  return !isRecoveryErrorVisible.value && isFailedLastAssistant(message) && !isErrorCardContinueVisible(message)
 }
 
 /** R-165 S1：操作行图标按钮配方 —— demo v7 `.icon-btn` 工具类逐条照搬（含 preflight 关闭下的
@@ -5044,8 +5045,8 @@ async function confirmSessionAliveBeforeSend(): Promise<boolean> {
 
 async function send(): Promise<void> {
   const draft = inputText.value
-  const text = draft.trim()
-  if (!text) {
+  const text = trim(draft)
+  if (isEmpty(text)) {
     // 空内容静默（用户没输入，不值得打扰）
     return
   }
@@ -5055,7 +5056,7 @@ async function send(): Promise<void> {
     return
   }
   // 身份目录不可用 / 尚未发号 ⇒ 发送闸关闭（按钮已 disabled，这里兜住回车路径）。
-  if (identityBlocked.value) {
+  if (isIdentityBlocked.value) {
     return
   }
   // 过期保护：在清空输入、创建乐观气泡之前确认会话仍存在；不过期才继续。
@@ -5080,7 +5081,7 @@ async function send(): Promise<void> {
     return
   }
   // 用户已在流式中写入新内容：不覆盖。
-  if (inputText.value !== '') {
+  if (!isEmpty(inputText.value)) {
     return
   }
   // 只有「**本条**确实被自动恢复接管」才不回稿 —— 判据必须同时满足三件：
@@ -5094,7 +5095,7 @@ async function send(): Promise<void> {
   // 这两类都要求消息已不在 / 没有消息 ⇒ 回落既有回稿路径。真失败（error）`loading` 本就为假，一字不变。
   const takenOverByRecovery = ai.loading
       && result.outcome === 'interrupted'
-      && result.userMessageId != null
+      && !isNil(result.userMessageId)
       && ai.messages.some((message) => message.id === result.userMessageId)
   if (takenOverByRecovery) {
     return
@@ -5136,7 +5137,7 @@ function messageCopyText(message: ChatMessage): string {
         .filter((part): part is ToolPart => part.kind === 'tool' && shouldShowToolPart(part))
         .map((part) => toolSummary(part))
   ]
-  return sections.filter((section) => section.trim() !== '').join('\n\n')
+  return join(sections.filter((section) => !isEmpty(trim(section))), '\n\n')
 }
 
 function setCopyFeedback(id: string, ok: boolean, empty = false): void {
@@ -5152,7 +5153,7 @@ function setCopyFeedback(id: string, ok: boolean, empty = false): void {
 
 /** 普通复制只接收正文与可见工具摘要，不读取工具原始参数、结果与诊断详情。 */
 async function copyText(id: string, text: string): Promise<void> {
-  if (text.trim() === '') {
+  if (isEmpty(trim(text))) {
     setCopyFeedback(id, false, true)
     return
   }
@@ -5168,13 +5169,13 @@ async function copyMessage(message: ChatMessage): Promise<void> {
  * 新建对话（会话销毁口径）：确认后清屏 + 换新 sessionId +
  * 完整销毁旧会话（服务端 purge；前端按响应 clientCleanup 精确清镜像/草稿）。
  */
-const newChatWaiting = computed(() => ai.suspended
+const isNewChatWaiting = computed(() => ai.suspended
     || ai.pendingConfirm !== null
     || ai.activeForm !== null
-    || ai.queuedForms.length > 0)
-const newChatNeedsConfirmation = computed(() => ai.messages.length > 0 || ai.loading || newChatWaiting.value)
+    || !isEmpty(ai.queuedForms))
+const isNewChatNeedsConfirmation = computed(() => !isEmpty(ai.messages) || ai.loading || isNewChatWaiting.value)
 const newChatNote = computed(() => {
-  if (newChatWaiting.value) {
+  if (isNewChatWaiting.value) {
     return t('ai.panel.newChatConfirm.pendingNote')
   }
   return ai.loading ? t('ai.panel.newChatConfirm.runningNote') : null
@@ -5188,7 +5189,7 @@ async function newChat(): Promise<void> {
   if (ai.restoringRecovery) {
     return
   }
-  if (!newChatNeedsConfirmation.value) {
+  if (!isNewChatNeedsConfirmation.value) {
     void ai.resetSession()
     return
   }
@@ -5199,7 +5200,7 @@ async function newChat(): Promise<void> {
   lines.push(t('ai.panel.newChatConfirm.draftNote'))
   try {
     await ElMessageBox.confirm(
-      lines.join('\n'),
+      join(lines, '\n'),
       t('ai.panel.newChatConfirm.title'),
       {
         type: 'warning',
@@ -5336,7 +5337,7 @@ function formQueuePosition(toolCallId: string): number {
 }
 
 function formQueueTotal(): number {
-  return ai.queuedForms.length + (ai.activeForm === null ? 0 : 1)
+  return size(ai.queuedForms) + (ai.activeForm === null ? 0 : 1)
 }
 
 /**
@@ -5375,11 +5376,11 @@ function onFormDraft(values: Record<string, unknown>): void {
 // 指纹里只为"再测一次"，量出来尺寸没变就不滚。
 watch(
     () => {
-      const last = ai.messages[ai.messages.length - 1]
-      const tail = last ? last.parts[last.parts.length - 1] : undefined
+      const lastMessage = last(ai.messages)
+      const tail = lastMessage ? lastMessage.parts[size(lastMessage.parts) - 1] : undefined
       const tailText = tail && (tail.kind === 'text' || tail.kind === 'reasoning') ? tail.text.length : 0
       const tailStatus = tail && tail.kind === 'tool' ? tail.status : ''
-      return `${ai.messages.length}|${last ? last.parts.length : 0}|${tail ? tail.kind : ''}|${tailText}|${tailStatus}|${last && last.pendingCall ? last.pendingCall.status : ''}`
+      return `${size(ai.messages)}|${lastMessage ? size(lastMessage.parts) : 0}|${tail ? tail.kind : ''}|${tailText}|${tailStatus}|${lastMessage && lastMessage.pendingCall ? lastMessage.pendingCall.status : ''}`
     },
     async () => {
       // 内容增量证据：消息数 / 末消息段数 / 末段 kind / 末段正文变长 —— 文本变长必然改尺寸，
@@ -5394,9 +5395,9 @@ watch(
       stickShape = shape
       // R-165 S4：用户消息长度也会随历史回读变化 —— 只把**末条用户消息**标脏，
       // 不再逐 token 扫全部用户正文；助手流式 token 不产生任何 measure。
-      const last = ai.messages[ai.messages.length - 1]
-      if (last?.role === 'user') {
-        markUserMsgDirty(last.id)
+      const lastMessage = last(ai.messages)
+      if (lastMessage?.role === 'user') {
+        markUserMsgDirty(lastMessage.id)
       }
       // 批 D · D2①：watch 回调跑在**组件更新之前**（flush:'pre'），此时读到的 scrollHeight 还是
       // 旧内容的高度。统一调度在 DOM 补丁之后再测量、再钉底（跟随态下才钉，尊重用户上滑）。
@@ -5438,11 +5439,11 @@ let stickCheckScheduled = false
 
 /** 当前内容形态（与滚动指纹同源口径）—— 基线必须等于**当前**现场，否则第一帧就会被误判成"变过"。 */
 function readStickShape(): { count: number; parts: number; kind: string; text: number } {
-  const last = ai.messages[ai.messages.length - 1]
-  const tail = last ? last.parts[last.parts.length - 1] : undefined
+  const lastMessage = last(ai.messages)
+  const tail = lastMessage ? lastMessage.parts[size(lastMessage.parts) - 1] : undefined
   return {
-    count: ai.messages.length,
-    parts: last ? last.parts.length : 0,
+    count: size(ai.messages),
+    parts: lastMessage ? size(lastMessage.parts) : 0,
     kind: tail ? tail.kind : '',
     text: tail && (tail.kind === 'text' || tail.kind === 'reasoning') ? tail.text.length : 0
   }
@@ -5595,7 +5596,7 @@ function attachMessageViewObservers(): void {
  * 只删"当前不存在"的 id，流式增量（消息仍在）不触发任何清理。
  */
 watch(
-    () => ai.messages.map((message) => message.id).join('\u0000'),
+    () => join(ai.messages.map((message) => message.id), '\u0000'),
     () => {
       pruneUserMessageState()
       // 消息树在本帧 patch 之后才摘节点：等 DOM 落地再判"是否还在当前容器里"。
@@ -5688,7 +5689,7 @@ onMounted(async () => {
   ai.startMirror()
   ai.startWorkspaceSync()
   void ai.probeHealth()
-  if (!ai.messages.length) {
+  if (isEmpty(ai.messages)) {
     await ai.loadHistory()
   }
   await checkPassiveSessionExpiry()
@@ -5745,7 +5746,7 @@ onBeforeUnmount(() => {
 defineExpose({
   __batch7aDebug: {
     get mermaidPendingSize() {
-      return mermaidPending.size
+      return size(mermaidPending)
     },
     get scrollBound() {
       return msgScrollBound
@@ -5754,7 +5755,7 @@ defineExpose({
       return Array.from(historyMdCache.keys())
     },
     get historyCacheSize() {
-      return historyMdCache.size
+      return size(historyMdCache)
     },
     get historyCacheBytes() {
       return historyMdCacheBytes
@@ -5766,7 +5767,7 @@ defineExpose({
       return historyMdMisses
     },
     get streamCacheSize() {
-      return streamMdCache.size
+      return size(streamMdCache)
     },
     get streamCacheBytes() {
       return streamMdCacheBytes

@@ -27,7 +27,7 @@
  */
 
 import { defineStore } from 'pinia'
-import { find, isEmpty, isSafeInteger, isString } from 'lodash'
+import { find, isEmpty, isSafeInteger, isString, size, take, trim } from 'lodash'
 import { ElMessage } from 'element-plus'
 import { ApiError } from '@/api/http'
 import { jobsApi } from '@/api/jobs'
@@ -184,9 +184,9 @@ function notifyJobWatch(message: string): void {
  * 本串只服务**模型侧**与旧段回退；字符串形态**刻意不动**（「reason 是否只留一句」是独立的模型侧决策）。
  */
 function formatPublishConflictSummary(jobId: number | string, issues: ValidationIssue[]): string {
-  const lines = issues.slice(0, 5).map((issue, index) =>
+  const lines = take(issues, 5).map((issue, index) =>
     `${index + 1}. ${issue.defCode}#${issue.rowKey ?? '-'}：${issue.message}`)
-  const head = issues.length > 5
+  const head = size(issues) > 5
     ? `发布作业 #${jobId} 校验冲突明细（共 ${issues.length} 处，仅列前 5 条）`
     : `发布作业 #${jobId} 校验冲突明细（共 ${issues.length} 处）`
   return [head, ...lines].join('\n')
@@ -293,8 +293,9 @@ export const useTaskStore = defineStore('task', {
       if (state.filterStatus) {
         params.status = state.filterStatus
       }
-      if (state.filterKeyword.trim()) {
-        params.keyword = state.filterKeyword.trim()
+      const keyword = trim(state.filterKeyword)
+      if (keyword) {
+        params.keyword = keyword
       }
       return params
     }

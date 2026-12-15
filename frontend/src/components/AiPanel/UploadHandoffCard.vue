@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, useId } from 'vue'
-import { isEmpty } from 'lodash'
+import { isEmpty, isArray, join, last, replace, split, trim } from 'lodash'
 import { useI18n } from 'vue-i18n'
 import BusinessCardHeader from '@/components/AiPanel/BusinessCardHeader.vue'
 import { UPLOAD_ACCEPT, UPLOAD_MAX_BYTES } from '@/constants/upload'
@@ -66,32 +66,32 @@ const statusTone = computed<HeaderTone>(() => {
 
 const entryLabel = computed(() => props.label ?? t('ai.uploadHandoff.fallbackEntry'))
 const displayFileName = computed(() => {
-  const raw = props.fileName?.trim() ?? ''
+  const raw = trim(props.fileName ?? '')
   if (isEmpty(raw)) {
     return ''
   }
-  return raw.split(/[\\/]/).pop() ?? ''
+  return last(split(raw, /[\\/]/)) ?? ''
 })
 
 const acceptText = computed(() => {
   const raw = props.accept
-  const list = Array.isArray(raw)
+  const list = isArray(raw)
     ? raw
-    : typeof raw === 'string' && raw !== ''
-      ? raw.split(',').map((item) => item.trim()).filter((item) => item !== '')
-      : UPLOAD_ACCEPT.split(',')
-  const effective = !isEmpty(list) ? list : UPLOAD_ACCEPT.split(',')
-  return effective.map((item) => `.${item.replace(/^\./, '')}`).join(' / ')
+    : typeof raw === 'string' && !isEmpty(raw)
+      ? split(raw, ',').map((item) => trim(item)).filter((item) => !isEmpty(item))
+      : split(UPLOAD_ACCEPT, ',')
+  const effective = !isEmpty(list) ? list : split(UPLOAD_ACCEPT, ',')
+  return join(effective.map((item) => `.${replace(item, /^\./, '')}`), ' / ')
 })
 const maxSizeText = `${UPLOAD_MAX_BYTES / 1024 / 1024}MB`
 const maxFilesPerSelection = 1
 
-const hasReason = computed(() => !isEmpty(props.reason?.trim()))
+const hasReason = computed(() => !isEmpty(trim(props.reason ?? '')))
 const isRetry = computed(() => props.status === 'failed' || (props.status === 'waiting' && hasReason.value))
-const chooseDisabled = computed(() => props.disabled === true || props.status === 'unsupported' || props.status === 'missing')
-const showChoose = computed(() => props.interactive && ['waiting', 'failed', 'unsupported', 'missing'].includes(props.status))
-const showCancel = computed(() => props.interactive && props.status !== 'uploaded' && props.status !== 'cancelled')
-const showEntryHint = computed(() => props.interactive && ['waiting', 'failed', 'unsupported'].includes(props.status))
+const isChooseDisabled = computed(() => props.disabled === true || props.status === 'unsupported' || props.status === 'missing')
+const canShowChoose = computed(() => props.interactive && ['waiting', 'failed', 'unsupported', 'missing'].includes(props.status))
+const canShowCancel = computed(() => props.interactive && props.status !== 'uploaded' && props.status !== 'cancelled')
+const canShowEntryHint = computed(() => props.interactive && ['waiting', 'failed', 'unsupported'].includes(props.status))
 
 const hint = computed(() => {
   if (props.status === 'unsupported') {
@@ -110,7 +110,7 @@ const hint = computed(() => {
 })
 
 function onChoose(): void {
-  if (!showChoose.value || chooseDisabled.value) {
+  if (!canShowChoose.value || isChooseDisabled.value) {
     return
   }
   expandedOverride.value = true
@@ -157,7 +157,7 @@ const SECONDARY_BUTTON = 'min-w-[56px] flex-none whitespace-nowrap rounded-[8px]
           <p class="m-0 text-[12.2px] leading-[1.55] text-[#57606a]">
             {{ t('ai.uploadHandoff.limitsHint', { accept: acceptText, maxSize: maxSizeText, maxFiles: maxFilesPerSelection }) }}
           </p>
-          <p v-if="showEntryHint" class="m-0 text-[12.2px] leading-[1.55] text-[#57606a]">
+          <p v-if="canShowEntryHint" class="m-0 text-[12.2px] leading-[1.55] text-[#57606a]">
             {{ t('ai.uploadHandoff.orClick', { label: entryLabel }) }}
           </p>
         </template>
@@ -166,19 +166,19 @@ const SECONDARY_BUTTON = 'min-w-[56px] flex-none whitespace-nowrap rounded-[8px]
           {{ hint }}
         </p>
 
-        <div v-if="showChoose || showCancel" class="flex flex-wrap items-center gap-[8px] pt-[2px]">
+        <div v-if="canShowChoose || canShowCancel" class="flex flex-wrap items-center gap-[8px] pt-[2px]">
           <button
-            v-if="showChoose"
+            v-if="canShowChoose"
             type="button"
             :class="PRIMARY_BUTTON"
             data-testid="upload-handoff-choose"
-            :disabled="chooseDisabled"
+            :disabled="isChooseDisabled"
             @click="onChoose"
           >
             {{ isRetry ? t('ai.uploadHandoff.retry') : t('ai.uploadHandoff.choose') }}
           </button>
           <button
-            v-if="showCancel"
+            v-if="canShowCancel"
             type="button"
             :class="SECONDARY_BUTTON"
             data-testid="upload-handoff-cancel"

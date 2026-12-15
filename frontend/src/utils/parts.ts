@@ -10,7 +10,7 @@
  *
  * 本文件**不依赖 store**（纯函数：入参 message 就地改写、返回 void），便于仓内 vitest 直测。
  */
-import { isFinite, isNil, isObjectLike, uniq } from 'lodash'
+import { isEmpty, isFinite, isNil, isObjectLike, last as lastElement, trim, uniq } from 'lodash'
 import { toTaskIdText } from '@/utils/task-id'
 import { toSafeEpochMs } from '@/utils/safe-time'
 import {
@@ -54,7 +54,7 @@ export function nextSeg(parts: MessagePart[]): number {
  */
 export function openStreamPart(message: ChatMessage, kind: 'text' | 'reasoning', atMs?: number | string): TextPart | ReasoningPart {
   const at = toSafeEpochMs(atMs)
-  const last = message.parts[message.parts.length - 1]
+  const last = lastElement(message.parts)
   if (last && last.kind === kind && last.streaming) {
     if (last.kind === 'reasoning') {
       noteReasoningFrame(last, at ?? undefined)
@@ -175,7 +175,7 @@ export function reasoningElapsedMs(part: ReasoningPart, nowMs: number): number |
  * 否则"已完成的消息里仍有 streaming 段"（刷新后由镜像重建会把这个假态一并持久化）。
  */
 export function sealTrailingStreamPart(message: ChatMessage): void {
-  const last = message.parts[message.parts.length - 1]
+  const last = lastElement(message.parts)
   if (last && (last.kind === 'text' || last.kind === 'reasoning') && last.streaming) {
     sealStreamPart(last)
   }
@@ -189,7 +189,7 @@ export function reopenRecoveredStreamPart(message: ChatMessage): void {
   if (message.streaming !== true || message.done !== false) {
     return
   }
-  const last = message.parts[message.parts.length - 1]
+  const last = lastElement(message.parts)
   if (isNil(last) || (last.kind !== 'text' && last.kind !== 'reasoning')) {
     return
   }
@@ -257,10 +257,10 @@ export function partDiagnosticText(part: MessagePart): string | null {
   }
   const values = [part.reason, part.result]
     .filter((value): value is string => typeof value === 'string'
-      && value.trim() !== ''
+      && !isEmpty(trim(value))
       && INTERNAL_MARKER_RE.test(value))
   const unique = uniq(values)
-  return unique.length > 0 ? unique.join('\n\n') : null
+  return !isEmpty(unique) ? unique.join('\n\n') : null
 }
 
 /** 定位工具段（不建段）。 */
@@ -283,11 +283,11 @@ export function findToolPart(message: ChatMessage, toolCallId: string): ToolPart
  */
 export function userTextArgsOf(part: Pick<ToolPart, 'userTextArgs' | 'target'>): Record<string, unknown> | null {
   const args = part.userTextArgs
-  if (args && typeof args === 'object') {
-    return args
+  if (isObjectLike(args)) {
+    return args as Record<string, unknown>
   }
   const target = part.target
-  return target && typeof target === 'object' ? target : null
+  return isObjectLike(target) ? target as Record<string, unknown> : null
 }
 
 /** 结构化插值里的数值参数（`12` 与 `"12"` 同义）；非整正数一律 `null`。 */
@@ -296,7 +296,7 @@ export function numericArgOf(args: Record<string, unknown> | null, key: string):
     return null
   }
   const raw = args[key]
-  const parsed = typeof raw === 'number' ? raw : typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : Number.NaN
+  const parsed = typeof raw === 'number' ? raw : typeof raw === 'string' && !isEmpty(trim(raw)) ? Number(raw) : Number.NaN
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null
 }
 

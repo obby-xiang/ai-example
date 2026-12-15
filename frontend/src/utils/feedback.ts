@@ -1,6 +1,7 @@
 import {isEmpty, isNil, isPlainObject} from 'lodash'
 import type {ChatMessage} from '@/types/ai'
 import type {AiIdentity} from '@/utils/ai-identity'
+import {logCaughtError} from '@/utils/log-caught-error'
 import {toTaskIdText} from '@/utils/task-id'
 
 /** 赞踩本地覆盖的评分值：1 赞、-1 踩、0 取消（取消也要保存，防历史旧评分回跳）。 */
@@ -67,7 +68,8 @@ export function readFeedbackCache(
   let raw: string | null = null
   try {
     raw = window.sessionStorage.getItem(key)
-  } catch {
+  } catch (error) {
+    logCaughtError(error, `feedback-cache:read:${key}`)
     return cached
   }
   if (raw === null) {
@@ -76,7 +78,8 @@ export function readFeedbackCache(
   let parsed: unknown
   try {
     parsed = JSON.parse(raw)
-  } catch {
+  } catch (error) {
+    logCaughtError(error, `feedback-cache:parse:${key}`)
     return cached
   }
   if (!isPlainObject(parsed)) {
@@ -114,8 +117,9 @@ export function writeFeedbackCache(
       return
     }
     window.sessionStorage.setItem(key, JSON.stringify(payload))
-  } catch {
+  } catch (error) {
     // 缓存是展示增强：写不进去时只保留内存态。
+    logCaughtError(error, `feedback-cache:write:${key}`)
   }
 }
 

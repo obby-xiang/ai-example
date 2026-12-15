@@ -19,7 +19,7 @@ import { useCopy } from '@/composables/useCopy'
  */
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { head, isFinite } from 'lodash'
+import { head, isEmpty, isFinite, isNil, size, startsWith, trim } from 'lodash'
 import { aiApi } from '@/api/ai'
 import type { AiHealth } from '@/types/ai'
 import { aiConfigApi, type AiDefaults, type AiModelRow, type AiProbeResult, type AiProviderView } from '@/api/aiConfig'
@@ -93,7 +93,10 @@ const allModels = computed(() =>
     .flatMap((p) => p.models.filter((m) => m.enabled).map((m) => ({ provider: p, model: m })))
 )
 
-const isEmpty = computed(() => providers.value.length === 0)
+const isProvidersEmpty = computed(() => isEmpty(providers.value))
+const hasProviders = computed(() => !isEmpty(providers.value))
+const hasSyntheticProviders = computed(() => !isEmpty(syntheticProviders.value))
+const hasFetchedModels = computed(() => !isEmpty(fetchedModels.value))
 
 function isBusy(key: string): boolean {
   return busy[key] === true
@@ -192,7 +195,7 @@ function defaultTargetKeyOf(providerId: string | number | null | undefined, mode
   if (!modelId) {
     return ''
   }
-  if (providerId != null) {
+  if (!isNil(providerId)) {
     return isSelectableTarget(providerId, modelId)
       ? modelTargetKey(providerId, modelId)
       : `${INVALID_TARGET_PREFIX}${providerId}::${modelId}`
@@ -200,14 +203,14 @@ function defaultTargetKeyOf(providerId: string | number | null | undefined, mode
   const owners = providers.value.filter((provider) =>
     provider.enabled && provider.models.some((model) => model.enabled && model.modelId === modelId)
   )
-  return owners.length === 1
+  return size(owners) === 1
     ? modelTargetKey(head(owners)!.id, modelId)
     : `${LEGACY_TARGET_PREFIX}${modelId}`
 }
 
 /** 当前回显是否停在"旧配置、未绑定"的临时选项上（模板据此渲染那一行）。 */
 const legacyDefaultModelId = computed(() => {
-  if (defaultsForm.target.startsWith(LEGACY_TARGET_PREFIX)) {
+  if (startsWith(defaultsForm.target, LEGACY_TARGET_PREFIX)) {
     return defaultsForm.target.slice(LEGACY_TARGET_PREFIX.length)
   }
   return ''
@@ -215,7 +218,7 @@ const legacyDefaultModelId = computed(() => {
 
 /** 当前回显是否停在"绑定已失效"的临时选项上；失效项的保存由后端 fail-closed 拒绝。 */
 const invalidDefaultTarget = computed(() => {
-  if (!defaultsForm.target.startsWith(INVALID_TARGET_PREFIX)) {
+  if (!startsWith(defaultsForm.target, INVALID_TARGET_PREFIX)) {
     return null
   }
   const rest = defaultsForm.target.slice(INVALID_TARGET_PREFIX.length)
@@ -229,13 +232,13 @@ const invalidDefaultTarget = computed(() => {
 
 /** 下拉值 → 提交二元组（空 = 两项都清掉）。 */
 function splitDefaultTarget(target: string): { providerId: string | null; modelId: string | null } {
-  if (target === '') {
+  if (isEmpty(target)) {
     return { providerId: null, modelId: null }
   }
-  if (target.startsWith(LEGACY_TARGET_PREFIX)) {
+  if (startsWith(target, LEGACY_TARGET_PREFIX)) {
     return { providerId: null, modelId: target.slice(LEGACY_TARGET_PREFIX.length) }
   }
-  const raw = target.startsWith(INVALID_TARGET_PREFIX)
+  const raw = startsWith(target, INVALID_TARGET_PREFIX)
     ? target.slice(INVALID_TARGET_PREFIX.length)
     : target
   const separator = raw.indexOf('::')
@@ -270,9 +273,9 @@ function fillDefaults(): void {
   const current = defaults.value
   const server: DefaultsSnapshot = {
     target: defaultTargetKeyOf(current?.providerId, current?.modelId),
-    temperature: current?.temperature == null ? '' : String(current.temperature),
-    topP: current?.topP == null ? '' : String(current.topP),
-    maxTokens: current?.maxTokens == null ? '' : String(current.maxTokens),
+    temperature: isNil(current?.temperature) ? '' : String(current.temperature),
+    topP: isNil(current?.topP) ? '' : String(current.topP),
+    maxTokens: isNil(current?.maxTokens) ? '' : String(current.maxTokens),
     allowUserParams: current?.allowUserParams !== false
   }
   const baseline = defaultsBaseline
@@ -303,7 +306,7 @@ function applyProviders(nextProviders: AiProviderView[]): void {
   providers.value = nextProviders
   fillForms()
   fillDefaults()
-  if (selectedProviderId.value == null && providers.value.length > 0) {
+  if (isNil(selectedProviderId.value) && !isEmpty(providers.value)) {
     selectedProviderId.value = head(providers.value)!.id
   }
 }
@@ -462,8 +465,8 @@ function providerBody(provider: AiProviderView) {
   if (modelsPath !== provider.modelsPath) {
     body.modelsPath = modelsPath
   }
-  const key = (form?.key ?? '').trim()
-  if (key !== '') {
+  const key = trim(form?.key ?? '')
+  if (!isEmpty(key)) {
     body.apiKey = key
   }
   return body
@@ -574,7 +577,7 @@ async function removeProvider(provider: AiProviderView): Promise<void> {
       }
       try {
         await aiConfigApi.deleteProvider(provider.id, false)
-        ElMessage.warning(softDeleteHint(provider.models.length))
+        ElMessage.warning(softDeleteHint(size(provider.models)))
         await refreshProviders()
       } catch (fallbackError) {
         logCaughtError(fallbackError, 'ai-settings:delete-fallback')
@@ -610,15 +613,15 @@ async function createProvider(): Promise<void> {
   await withBusy('create', async () => {
     try {
       const body: Record<string, unknown> = {
-        code: createForm.code.trim(),
-        displayName: createForm.displayName.trim(),
-        baseUrl: createForm.baseUrl.trim()
+        code: trim(createForm.code),
+        displayName: trim(createForm.displayName),
+        baseUrl: trim(createForm.baseUrl)
       }
-      if (createForm.modelsPath.trim() !== '') {
-        body.modelsPath = createForm.modelsPath.trim()
+      if (!isEmpty(trim(createForm.modelsPath))) {
+        body.modelsPath = trim(createForm.modelsPath)
       }
-      if (createForm.apiKey.trim() !== '') {
-        body.apiKey = createForm.apiKey.trim()
+      if (!isEmpty(trim(createForm.apiKey))) {
+        body.apiKey = trim(createForm.apiKey)
       }
       const created = await aiConfigApi.createProvider(body)
       selectedProviderId.value = created.id
@@ -661,7 +664,7 @@ async function pullModels(): Promise<void> {
       fetchedCached.value = result.cached
       if (!result.ok) {
         ElMessage.error(describeAiConfigError({ code: result.code ?? undefined }))
-      } else if (result.models.length === 0) {
+      } else if (isEmpty(result.models)) {
         ElMessage.warning(T.pulledEmpty)
       }
     } catch (error) {
@@ -680,7 +683,7 @@ function pullBusyKey(providerId: string): string {
 }
 
 /** 当前选中 provider 是否正在拉取（模板用；选中项为空 = 未在拉取）。 */
-const pulling = computed(() => (selectedProvider.value ? isBusy(pullBusyKey(selectedProvider.value.id)) : false))
+const isPulling = computed(() => (selectedProvider.value ? isBusy(pullBusyKey(selectedProvider.value.id)) : false))
 
 /**
  * 切换 provider ⇒ 清掉上一个 provider 的「可添加模型」清单。
@@ -716,8 +719,8 @@ type NumberFieldResult =
 
 /** 文本数字入口：空串仍是“未填写”，非空必须是有限数；非法值不得折成 null 静默清空。 */
 function parseNumberField(raw: string): NumberFieldResult {
-  const trimmed = raw.trim()
-  if (trimmed === '') {
+  const trimmed = trim(raw)
+  if (isEmpty(trimmed)) {
     return {kind: 'empty'}
   }
   const parsed = Number(trimmed)
@@ -738,7 +741,7 @@ async function addManualModel(): Promise<void> {
   }
   await withBusy('manual', async () => {
     try {
-      const body: Record<string, unknown> = { modelId: manualForm.modelId.trim() }
+      const body: Record<string, unknown> = { modelId: trim(manualForm.modelId) }
       if (maxContext.kind === 'valid') {
         body.maxContext = maxContext.value
       }
@@ -868,7 +871,7 @@ async function canConfirm(message: string, confirmText: string): Promise<boolean
     <h3 class="text-base font-semibold mb-1">{{ T.title }}</h3>
     <p class="text-xs text-[#909399] mb-3">{{ T.subtitle }}</p>
 
-    <div v-if="loading && providers.length === 0" class="text-sm text-[#909399]" data-testid="ai-settings-loading">{{ T.loading }}</div>
+    <div v-if="loading && isProvidersEmpty" class="text-sm text-[#909399]" data-testid="ai-settings-loading">{{ T.loading }}</div>
     <div
       v-if="loadError"
       class="text-sm text-[#f56c6c] px-3 py-2 rounded bg-[#fef0f0]"
@@ -878,10 +881,10 @@ async function canConfirm(message: string, confirmText: string): Promise<boolean
       <el-button size="small" class="ml-2" data-testid="ai-settings-retry" @click="load">{{ T.retry }}</el-button>
     </div>
 
-    <template v-if="providers.length > 0 || (!loading && !loadError)">
+    <template v-if="hasProviders || (!loading && !loadError)">
       <!-- M5：env 兜底未落库 -->
       <div
-        v-if="syntheticProviders.length > 0"
+        v-if="hasSyntheticProviders"
         class="mb-3 px-3 py-2 rounded bg-[#fdf6ec] text-[12px] text-[#b88230]"
         data-testid="env-fallback-hint"
       >
@@ -897,7 +900,7 @@ async function canConfirm(message: string, confirmText: string): Promise<boolean
       <!-- ① provider 卡片 -->
       <section class="mb-5" data-testid="provider-section">
         <h4 class="text-sm font-medium mb-2">{{ t('views.aiSettings.endpoints') }}</h4>
-        <p v-if="isEmpty" class="text-sm text-[#909399]" data-testid="ai-settings-empty">{{ T.empty }}</p>
+        <p v-if="isProvidersEmpty" class="text-sm text-[#909399]" data-testid="ai-settings-empty">{{ T.empty }}</p>
         <div
           v-for="provider in providers"
           :key="provider.id"
@@ -1037,25 +1040,25 @@ async function canConfirm(message: string, confirmText: string): Promise<boolean
           </select>
           <button
             class="px-2 py-1 rounded border border-solid border-[#dcdfe6] text-[12px]"
-            :disabled="!selectedProvider || pulling"
+            :disabled="!selectedProvider || isPulling"
             data-testid="pull-models"
             @click="pullModels"
           >
-            {{ pulling ? T.pulling : T.pullModels }}
+            {{ isPulling ? T.pulling : T.pullModels }}
           </button>
-          <span v-if="fetchedModels.length > 0" class="text-[11px] text-[#909399]">
-            {{ t('views.aiSettings.modelCount', { count: fetchedModels.length }) }}{{ fetchedCached ? T.pulledCached : '' }}
+          <span v-if="hasFetchedModels" class="text-[11px] text-[#909399]">
+            {{ t('views.aiSettings.modelCount', { count: size(fetchedModels) }) }}{{ fetchedCached ? T.pulledCached : '' }}
           </span>
         </div>
 
-        <div v-if="fetchedModels.length > 0" class="mb-2 flex flex-wrap gap-2" data-testid="fetched-models">
+        <div v-if="hasFetchedModels" class="mb-2 flex flex-wrap gap-2" data-testid="fetched-models">
           <span v-for="modelId in fetchedModels" :key="modelId" class="text-[12px] px-2 py-1 rounded bg-[#f4f4f5]">
             {{ modelId }}
             <button class="ml-1 text-[#409eff]" :disabled="isBusy(`add-${modelId}`)" data-testid="add-fetched-model" @click="addFetched(modelId)">{{ T.addModel }}</button>
           </span>
         </div>
 
-        <p v-if="!selectedProvider || selectedProvider.models.length === 0" class="text-sm text-[#909399]" data-testid="model-empty">
+        <p v-if="!selectedProvider || isEmpty(selectedProvider.models)" class="text-sm text-[#909399]" data-testid="model-empty">
           {{ T.modelsEmpty }}
         </p>
         <table v-else class="w-full text-[12px] border-collapse" data-testid="model-table">
