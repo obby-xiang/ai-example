@@ -87,6 +87,8 @@ class RunStoreDecisionGuardTest {
 		PendingToolCall twoPart = this.store.pending(RUN_ID, CALL_ID);
 
 		assertThat(twoPart.getStatus()).as("两段式：状态收敛").isEqualTo(PendingToolCall.REJECTED);
+		assertThat(twoPart.getCode()).as("guard 收敛为 REJECTED 时显式写 REJECTED code")
+			.isEqualTo(com.example.configmgr.ai.tool.ToolOutcome.CODE_REJECTED);
 		assertThat(twoPart.getResolvedAtMs()).as("两段式：结算时刻不丢").isEqualTo(atMs);
 
 		String bareCallId = "call-bare";
@@ -116,6 +118,8 @@ class RunStoreDecisionGuardTest {
 		PendingToolCall emptyTime = this.store.pending(RUN_ID, CALL_ID);
 
 		assertThat(emptyTime.getStatus()).as("空时间戳：状态照常合并").isEqualTo(PendingToolCall.REJECTED);
+		assertThat(emptyTime.getCode()).as("guard 收敛为 REJECTED 时显式写 REJECTED code")
+			.isEqualTo(com.example.configmgr.ai.tool.ToolOutcome.CODE_REJECTED);
 		assertThat(emptyTime.getResolvedAtMs()).as("空时间戳：时间缺省（且读取未抛错）").isZero();
 
 		String nonNumericCallId = "call-non-numeric";

@@ -5,13 +5,24 @@ import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.tenant.TenantKeyScope;
 import com.example.configmgr.common.AiStateUnavailableException;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.lettuce.core.MapScanCursor;
+import io.lettuce.core.ScanArgs;
+import io.lettuce.core.ScanCursor;
+import io.lettuce.core.api.async.RedisHashAsyncCommands;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.lang3.StringUtils;
+import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.stereotype.Component;
 
+import java.nio.charset.StandardCharsets;
+import java.util.AbstractMap;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -69,6 +80,15 @@ public class RedisFeedbackStore {
             end
             return removed
             """, Long.class);
+
+    static final int FEEDBACK_SCAN_HINT = 128;
+
+    static final int FEEDBACK_SCAN_MAX_FIELDS = 4096;
+
+    static final int FEEDBACK_SCAN_MAX_PAGES = 256;
+
+    record HscanPage(String cursor, List<Map.Entry<String, String>> entries) {
+    }
 
     private final StringRedisTemplate redis;
 
@@ -133,34 +153,115 @@ public class RedisFeedbackStore {
     }
 
     /**
-     * 读取会话内已存评分（一次 {@code HGETALL}；不续 TTL、不建索引、不逐消息查询）。
+     * 读取会话内已存评分：有界 {@code HSCAN}（不续 TTL、不建索引、不逐消息查询）。
      *
-     * <p>只返回 {@code 1}/{@code -1}：未评价、取消（{@code 0}）或缺少 {@code r} 的条目一律不输出。
-     * 值 JSON 解析失败按读取异常抛出，由 history 侧统一降级为空映射并留 WARN。
+     * <p>只返回整数 {@code 1}/{@code -1}：未评价、取消（{@code 0}）、缺少 {@code r} 或非整数 {@code r}
+     * 一律不输出。扫描失败、游标异常或字段/页预算耗尽统一抛 {@link AiStateUnavailableException}，
+     * 不返回部分 Map；值 JSON 解析失败按读取异常抛出，由 history 侧统一降级为空映射并留 WARN。
      */
     public Map<String, Integer> ratingsByMessage(String sessionId, long tenantId, long userId) {
-        Map<Object, Object> raw;
+        String key = keyFor(sessionId, tenantId, userId);
         try {
-            raw = this.redis.opsForHash().entries(keyFor(sessionId, tenantId, userId));
+            Map<String, Integer> ratings = scanRatings(key);
+            return ratings.isEmpty() ? Map.of() : ratings;
+        } catch (FeedbackParseException ex) {
+            throw ex;
+        } catch (AiStateUnavailableException ex) {
+            throw ex;
         } catch (RuntimeException ex) {
             throw new AiStateUnavailableException("Failed to read session feedback", ex);
         }
-        if (raw == null || raw.isEmpty()) {
-            return Map.of();
-        }
+    }
+
+    private Map<String, Integer> scanRatings(String key) {
         Map<String, Integer> ratings = new LinkedHashMap<>();
-        for (Map.Entry<Object, Object> entry : raw.entrySet()) {
-            int rating;
-            try {
-                rating = this.mapper.readTree(String.valueOf(entry.getValue())).path("r").asInt(0);
-            } catch (JsonProcessingException ex) {
-                throw new IllegalStateException("Failed to parse session feedback", ex);
+        String cursor = "0";
+        int pages = 0;
+        int fields = 0;
+        while (true) {
+            if (pages >= FEEDBACK_SCAN_MAX_PAGES) {
+                throw new AiStateUnavailableException("Session feedback scan page budget exceeded", null);
             }
+            HscanPage page = readFeedbackScanPage(key, cursor);
+            pages++;
+            if (page == null || StringUtils.isBlank(page.cursor())) {
+                throw new AiStateUnavailableException("Session feedback scan returned an invalid cursor", null);
+            }
+            fields = collectPageRatings(page, ratings, fields);
+            String next = page.cursor();
+            if (!"0".equals(next) && next.equals(cursor)) {
+                throw new AiStateUnavailableException("Session feedback scan cursor did not advance", null);
+            }
+            cursor = next;
+            if ("0".equals(cursor)) {
+                return ratings;
+            }
+        }
+    }
+
+    private int collectPageRatings(HscanPage page, Map<String, Integer> ratings, int fields) {
+        for (Map.Entry<String, String> entry : CollectionUtils.emptyIfNull(page.entries())) {
+            fields++;
+            if (fields > FEEDBACK_SCAN_MAX_FIELDS) {
+                throw new AiStateUnavailableException("Session feedback scan field budget exceeded", null);
+            }
+            int rating = parseRating(entry.getValue());
             if (rating == 1 || rating == -1) {
                 ratings.put(String.valueOf(entry.getKey()), rating);
             }
         }
-        return ratings.isEmpty() ? Map.of() : ratings;
+        return fields;
+    }
+
+    private int parseRating(String value) {
+        try {
+            JsonNode ratingNode = this.mapper.readTree(String.valueOf(value)).path("r");
+            if (!ratingNode.isIntegralNumber() || !ratingNode.canConvertToInt()) {
+                return 0;
+            }
+            return ratingNode.intValue();
+        } catch (JsonProcessingException ex) {
+            throw new FeedbackParseException("Failed to parse session feedback", ex);
+        }
+    }
+
+    private HscanPage readFeedbackScanPage(String key, String cursor) {
+        Object result = this.redis.execute((RedisCallback<Object>) connection -> {
+            Object nativeConnection = connection.getNativeConnection();
+            if (!(nativeConnection instanceof RedisHashAsyncCommands<?, ?> rawCommands)) {
+                throw new AiStateUnavailableException("Native Redis HSCAN commands unavailable", null);
+            }
+            @SuppressWarnings("unchecked")
+            RedisHashAsyncCommands<byte[], byte[]> commands = (RedisHashAsyncCommands<byte[], byte[]>) rawCommands;
+            MapScanCursor<byte[], byte[]> scan;
+            try {
+                scan = commands.hscan(key.getBytes(StandardCharsets.UTF_8), ScanCursor.of(cursor),
+                        ScanArgs.Builder.limit(FEEDBACK_SCAN_HINT)).toCompletableFuture().join();
+            } catch (RuntimeException ex) {
+                throw new AiStateUnavailableException("Failed to read session feedback", ex);
+            }
+            if (scan == null || scan.getMap() == null) {
+                throw new AiStateUnavailableException("Session feedback scan returned no page", null);
+            }
+            List<Map.Entry<String, String>> entries = new ArrayList<>();
+            for (Map.Entry<byte[], byte[]> entry : scan.getMap().entrySet()) {
+                String field = entry.getKey() == null ? null : new String(entry.getKey(), StandardCharsets.UTF_8);
+                String value = entry.getValue() == null ? null : new String(entry.getValue(), StandardCharsets.UTF_8);
+                entries.add(new AbstractMap.SimpleImmutableEntry<>(field, value));
+            }
+            return new HscanPage(scan.getCursor(), entries);
+        });
+        if (!(result instanceof HscanPage page)) {
+            throw new AiStateUnavailableException("Failed to read session feedback: invalid HSCAN page", null);
+        }
+        return page;
+    }
+
+    private static final class FeedbackParseException extends IllegalStateException {
+
+        private FeedbackParseException(String message, Throwable cause) {
+            super(message, cause);
+        }
     }
 
     private String valueJson(int rating, String reason, String excerpt) {

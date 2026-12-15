@@ -2617,6 +2617,112 @@
           "reason": "逐 hunk 审查 23 个暂存文件并 reverse-check；5 个生产 Java、06 文档与 13891917 MATCH，OverriddenToolCallbackTest/ToolDefinitionConvergenceTest 与 077fdb35 MATCH，E2E 仅含 ToolView/displayName 与 E2E-L17 hunk，未包含其他批次或 review 历史。全量 testCompile BUILD SUCCESS（375 main/831 test）；聚焦 6 类 18 项中 16 通过、2 项为 373 旧提示词断言既有失败；工具相关包级 211 项存在既有基线失败且未冒充全绿；check-d6-sync.test.mjs 36/36 通过；npm run typecheck 退出码 0；5 个生产文件 IDEA Reformat Code 返回 ok。NOT_RUN：前端 E2E、全量 Vitest、后端全量测试、真实模型/Redis/Cluster、check-d6-sync --standards 之外的 CI 工作流与 IDEA Inspect Code。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:4b69775a0cb60ea57c9454c2aa55ad0e5dbda129177a80ee983906bb01a9b756",
+      "status": "reviewed",
+      "reason": "373 适用边界：多格式历史兼容清理与性能有界读取提交（8 个 non-test 生产文件；12 个测试文件按 v4 测试路径排除，不计入 files；未提交、未推送前准备）：(1) PendingToolCall.effectiveCode 删除 status/reason 推导，仅返回显式非空 code；ConfirmGate 两处人工拒绝/WAL 修复与 RunStore 读侧决策收敛均显式写 ToolOutcome.CODE_REJECTED，合法成功无码不变；字段注释已同步当前协议。(2) RunStore.stripEpochPrefix 仅接受非负十进制 epoch + 首个 '|' + 非空白 instanceId，旧裸值/坏值显式 IllegalStateException，仅 field 缺失返回 null；claimedBy 合法 0|... 与正 epoch 保持。(3) RunStore.readSnapshot 在生产读边界校验顶层 runEpoch 存在且为合法非负未溢出整数（显式 0 合法），缺失/null/空白/非整数/越界/负值失败关闭；保持严格未知字段解析。(4) ReasoningOrigin.providerIdOf 只接受非空白 String 转 Long（保留大于 2^53 的大 Long），Number/非法/溢出拒绝；provider 键存在但非法直接使 fromMetadata 返回 null，不再因 currentProviderId=null 放行；env 缺 provider 键与 model 校验边界保留。(5) RedisFeedbackStore.ratingsByMessage 只输出 r 为整数 1/-1；读取改为每次真实 Lettuce 原生 HSCAN 请求逐次计页（通过 getNativeConnection 的公共 RedisHashAsyncCommands 无拓扑分支调用，MapScanCursor 单页返回；连续空页同样消耗 FEEDBACK_SCAN_MAX_PAGES=256 与字段预算 4096），空白/非前进游标、Redis/命令异常、预算耗尽抛 AiStateUnavailableException 且不返回部分 Map；方法按职责拆分后 ratingsByMessage 13 行/scanRatings 25 行/collectPageRatings 13 行/parseRating 11 行/readFeedbackScanPage 31 行，均 ≤50 且复杂度 ≤20；容器空值归一变更为 CollectionUtils.emptyIfNull(page.entries())；AiController 同步有界 HSCAN 注释。(6) RunStore.ledger/ledgerFor 改为 LRANGE 0 LEDGER_READ_MAX（预算+1哨兵）有界读取，ledger 超预算失败，ledgerFor 目标未找到且超预算失败不假空，idem/ledgerCounts/ledgerCountSince 回退传播失败不返回部分计数，索引命中/LINDEX 快路径保留；ResumeService.describe 删除顶层 ledger，改为 store.ledgerCounts(runId)，保留 ledgerCounts 形状与 keys.ledger。(7) RedisChatMemoryRepository.findByConversationId/rawWindow 统一有界完整窗口 WINDOW_READ_BUDGET=4096（预算+1哨兵），超预算在反序列化/合并/staging/CAS 前失败，不按 maxMessages 截断，预算内完整窗口/顺序/CAS/代次/销毁守卫/TTL/pin/摘要/tool 配对语义保持。未引入 TerminalCommit/新架构，未改 expectedCreatedAtMs、每帧投影、FrameStore、completeClientRequest、SessionActivityRenewal。逐 hunk 审查并暂存 8 个生产文件与 12 个测试改动，全部 reverse-check 通过，未夹带其他批次或生成物；7 个核心生产文件与 AiController 执行 IDEA Reformat 返回 ok。证据：首轮与反馈返修 RED 日志 compat-red.log、compat-feedback-red.log；聚焦 GREEN compat-green-focused.log 与 RedisFeedbackStoreTest 15/15（compat-feedback-green.log）；独立 compat-target test-compile 成功（compat-compile.log）；6391 探针验证原生 RedisHashAsyncCommands#hscan 路径可用，正式真实 Redis 集成测试因既有 RedisChatMemoryRepositorySaveAllEmptyTest 缺租户身份上下文未取得通过证据，真实 Redis/Cluster 集成与全量/E2E 均为 NOT_RUN，其他既有测试失败单列不冒充全绿。运行形态：本次测试/编译使用独立 target `<WORK_ROOT>/_docs-sync-373/compat-target`。",
+      "reviewedAt": "2026-12-15T21:08:05+08:00",
+      "reviewer": "agent-408 / DeepSeek/deepseek-flash（373 多格式清理与有界读取提交准备执行者）",
+      "specChanges": [
+        {
+          "change": "PendingToolCall.effectiveCode 不再按 status/reason 推导错误码，只接受显式持久化非空白 code；ConfirmGate 人工拒绝、WAL 修复与 RunStore 读侧决策收敛三处合法拒绝显式写 CODE_REJECTED。",
+          "reason": "清理旧多格式/宽松推导兼容，避免缺 code 的旧失败条目被伪造为确定错误码，同时保证当前合法拒绝路径保持 REJECTED。",
+          "impact": "缺 code 的旧/非法失败条目表现为无码；当前三处合法拒绝产生显式 CODE_REJECTED；成功终态仍可无码，其他显式业务码/UI_* 码不变。"
+        },
+        {
+          "change": "RunStore.stripEpochPrefix 拒绝旧裸 claim 与非法值；RunStore.readSnapshot 强制校验顶层 runEpoch 存在且为非负未溢出整数；ReasoningOrigin.providerIdOf 仅接受 String 并把 provider 键存在但非法视为无效来源。",
+          "reason": "清理旧 claim/快照/providerId 多形态兼容，防止损坏值被当成未认领、缺失当 0 或非法 provider 转 null 后在 env null 目标误放行。",
+          "impact": "旧/非法持久数据失败关闭或拒绝回放；合法 0|instanceId、正 epoch、显式 0/正 runEpoch、合法 String/大 Long provider 与 env 缺 provider 键行为保持。"
+        },
+        {
+          "change": "RedisFeedbackStore.ratingsByMessage 严格只输出整数 1/-1，并按每次真实 HSCAN 请求/响应计数实现有界读取（页预算 256、字段预算 4096、空页计入、游标异常/预算失败关闭）；按职责拆分为多个 ≤50 行方法并使用 CollectionUtils.emptyIfNull；AiController 注释同步为有界 HSCAN。",
+          "reason": "清理宽松 r 解析和整表 HGETALL/隐藏空页的 HSCAN 游标读法，落实有界读取、空页预算与项目 Java 质量门禁。",
+          "impact": "缺 r/非整数 r 不输出；空页和连续非零游标受预算约束，超限或异常抛 AiStateUnavailableException 不返回部分 Map；合法 1/-1 与调用方降级语义保持。"
+        },
+        {
+          "change": "RunStore.ledger/ledgerFor 改为 LRANGE 0 LEDGER_READ_MAX 的预算+1哨兵有界读取并保持回退失败传播；ResumeService.describe 删除顶层 ledger 字段，改为调用 store.ledgerCounts 并保留 keys.ledger。",
+          "reason": "清理台账无界全表读取与运行详情返回完整 ledger 正文；预算耗尽不得假空或返回部分计数，避免把未扫描完误判为未执行。",
+          "impact": "顶层 describe 响应不再包含 ledger（批准的唯一响应形状例外），ledgerCounts 形状与其他字段不变；超出台账预算的读取/查找/计数显式失败，索引命中/LINDEX 快路径不变。"
+        },
+        {
+          "change": "RedisChatMemoryRepository.findByConversationId 与 rawWindow 统一有界完整窗口读取（WINDOW_READ_BUDGET=4096，预算+1哨兵），超预算在反序列化、合并、staging 与 CAS 前抛出 AiStateUnavailableException；不按 maxMessages 截断。",
+          "reason": "落实会话记忆整窗读取性能资源边界，避免无界 LRANGE 0 -1，同时保持摘要/pinned/tool 对与多 run 块在预算内完整读取的语义。",
+          "impact": "超过固定存储预算的窗口由可读/可合并变为显式不可用；预算内完整窗口、顺序、CAS/代次/销毁守卫/TTL/pin/摘要与 tool 配对行为保持不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/feedback/RedisFeedbackStore.java",
+          "status": "checked",
+          "reason": "严格 r 整数解析；通过 RedisHashAsyncCommands 公共接口逐次执行真实 HSCAN 并计页（空页计入），页/字段预算、游标异常与失败关闭完整；方法拆分均 ≤50 行，容器空值使用 CollectionUtils.emptyIfNull；upsert/cancel/delete 逻辑未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java",
+          "status": "checked",
+          "reason": "人工拒绝与 WAL 修复两处合法拒绝显式写 pending.setCode(ToolOutcome.CODE_REJECTED)，其余审批/拒绝流程与结果文本未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/memory/ReasoningOrigin.java",
+          "status": "checked",
+          "reason": "providerIdOf 仅接受非空白 String 转 Long，Number/非法/溢出拒绝；provider 键存在非法时 fromMetadata 返回 null，防止 currentProviderId=null 误放行；合法大 Long 与 env 缺 provider 键形态保持。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/memory/RedisChatMemoryRepository.java",
+          "status": "checked",
+          "reason": "findByConversationId 与 rawWindow 共用 WINDOW_READ_BUDGET=4096 有界完整窗口读取（预算+1哨兵），超预算抛 AiStateUnavailableException 且在反序列化/staging/CAS 前失败；未按 maxMessages 截断，其余合并/CAS/TTL/守卫逻辑不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/PendingToolCall.java",
+          "status": "checked",
+          "reason": "effectiveCode 只返回显式非空白持久化 code，删除 status/reason 推导；字段注释同步当前协议；成功无码及其他显式码行为保持。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeService.java",
+          "status": "checked",
+          "reason": "describe 删除顶层 ledger 全量字段，改为直接使用 store.ledgerCounts(runId)；ledgerCounts 形状与 keys.ledger 诊断键保留，其他详情字段未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java",
+          "status": "checked",
+          "reason": "stripEpochPrefix 严格 epoch|instance 解析并拒绝裸/坏值；readSnapshot 校验 runEpoch 存在且合法非负整数；applyDecisionMarker 显式写 CODE_REJECTED；ledger/ledgerFor 使用 LRANGE 0 LEDGER_READ_MAX 预算+1哨兵，超预算失败不返回部分/假空，索引快路径与注释同步。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiController.java",
+          "status": "checked",
+          "reason": "仅将反馈映射注释由一次 HGETALL 更新为有界 HSCAN，未修改控制器行为、协议或错误处理。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "RedisFeedbackStore 容器空值归一复用已有 commons-collections4 CollectionUtils.emptyIfNull，未新增依赖或手写同义三元分支；其余公共工具/日志调用保持项目既有能力。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "ratingsByMessage 等高阶读取方法拆分后均 ≤50 行且复杂度 ≤20；effectiveCode 显式无码/显式码契约清晰；无新增废弃 API、无通配 import、无新依赖。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "RedisFeedbackStore/RunStore/ReasoningOrigin 失败路径继续抛出清晰异常并保留 cause，不返回部分 Map/部分计数或假空；未新增吞异常或日志泄露。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批仅后端清理与有界读取，未修改前端组件、卡片、表单、i18n 或用户可见 ToC 文案。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "Redis HSCAN 逐真实请求计页并有界；台账有界 LRANGE 预算+1哨兵与索引命中路径保留；记忆整窗预算+1哨兵且不按 maxMessages 截断；未新增拓扑分支/限流/新架构，Resume 去顶层 ledger 为批准范围变化。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未修改 UTF-8/流式解析、grapheme 截断或模型文本协议；RedisFeedbackStore 仅按 UTF-8 转换已有字节字段。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 审查并 reverse-check 8 个生产文件与 12 个测试文件；7 个核心生产文件与 AiController 已执行 IDEA Reformat 返回 ok；RED/GREEN 日志（compat-red.log、compat-feedback-red.log、compat-green-focused.log、compat-feedback-green.log）与独立 target 编译日志 compat-compile.log 真实记录；聚焦通过 5/5、15/15 等结果，既有无关失败单列不冒充全绿；真实 Redis 6391 仅验证原生 API 探针，正式真实 Redis/Cluster 集成与全量/E2E 为 NOT_RUN。"
+        }
+      }
     }
   ]
 }

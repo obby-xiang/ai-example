@@ -75,12 +75,40 @@ class RunStoreClaimEpochTest {
 		assertThat(claimed.isExecuted()).isTrue();
 	}
 
-	/** E5 兼容：旧数据里是裸 instanceId（没有 {@code |}），{@code claimedBy()} 原样返回。 */
+	/** E5 清理：旧裸值不再兼容，必须显式报错，不得当成未认领。 */
 	@Test
-	void legacyBareClaimValueIsStillReadable() {
+	void legacyBareClaimValueIsRejected() {
 		this.fake.table(CLAIM_KEY).put(CALL_ID, "instance-legacy-host-pid1-abc123");
 
-		assertThat(this.store.claimedBy(RUN_ID, CALL_ID)).isEqualTo("instance-legacy-host-pid1-abc123");
+		org.assertj.core.api.Assertions.assertThatThrownBy(() -> this.store.claimedBy(RUN_ID, CALL_ID))
+				.isInstanceOf(IllegalStateException.class)
+				.hasMessageContaining("claim");
+	}
+
+	/** 合法当前形态：0|instance 与正 epoch 仍可读；不法值全部拒绝；字段不存在才是未认领。 */
+	@Test
+	void invalidClaimValuesAreRejectedAndMissingFieldRemainsUnclaimed() {
+		assertThat(this.store.claimedBy(RUN_ID, "missing")).isNull();
+
+		for (String invalid : new String[] {
+				"",
+				"|inst",
+				"0|",
+				"0|   ",
+				"-1|inst",
+				"abc|inst",
+				"1|",
+				"1"}) {
+			this.fake.table(CLAIM_KEY).put(CALL_ID, invalid);
+			org.assertj.core.api.Assertions.assertThatThrownBy(() -> this.store.claimedBy(RUN_ID, CALL_ID))
+					.as("invalid claim must fail closed: " + invalid)
+					.isInstanceOf(IllegalStateException.class);
+		}
+
+		this.fake.table(CLAIM_KEY).put(CALL_ID, "0|inst-a");
+		assertThat(this.store.claimedBy(RUN_ID, CALL_ID)).isEqualTo("inst-a");
+		this.fake.table(CLAIM_KEY).put(CALL_ID, "12|inst-b");
+		assertThat(this.store.claimedBy(RUN_ID, CALL_ID)).isEqualTo("inst-b");
 	}
 
 	/** claim 键按会话内容 TTL 滑动续期（默认 26h）。 */

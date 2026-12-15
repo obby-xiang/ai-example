@@ -11,6 +11,7 @@ import com.example.configmgr.ai.run.ToolActivityBeacon;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.AiToolNames;
+import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.export.filter.ExportFilterDraftStore;
 import com.example.configmgr.export.filter.ExportJobInput;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -146,6 +147,7 @@ class ConfirmGateExportRejectionTest {
         assertThat(submission.resumeTrigger().triggered()).isFalse();
         PendingToolCall rejected = this.store.pending(RUN_ID, TOOL_CALL_ID);
         assertThat(rejected.getStatus()).isEqualTo(PendingToolCall.REJECTED);
+        assertThat(rejected.getCode()).as("合法拒绝路径必须显式写 REJECTED code").isEqualTo(ToolOutcome.CODE_REJECTED);
         assertThat(rejected.isExecuted()).isFalse();
         assertThat(rejected.getArguments()).isEqualTo(original);
         verify(this.draftStore, never()).read(anyString(), anyString());
@@ -162,6 +164,7 @@ class ConfirmGateExportRejectionTest {
         assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
         PendingToolCall rejected = this.store.pending(RUN_ID, TOOL_CALL_ID);
         assertThat(rejected.getStatus()).isEqualTo(PendingToolCall.REJECTED);
+        assertThat(rejected.getCode()).as("合法拒绝路径必须显式写 REJECTED code").isEqualTo(ToolOutcome.CODE_REJECTED);
         assertThat(rejected.getArguments()).isEqualTo(original);
         verify(this.draftStore, never()).read(anyString(), anyString());
         verify(this.draftStore, never()).write(anyString(), anyString(), anyList());
@@ -181,6 +184,7 @@ class ConfirmGateExportRejectionTest {
         assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
         PendingToolCall rejected = this.store.pending(RUN_ID, TOOL_CALL_ID);
         assertThat(rejected.getStatus()).isEqualTo(PendingToolCall.REJECTED);
+        assertThat(rejected.getCode()).as("合法拒绝路径必须显式写 REJECTED code").isEqualTo(ToolOutcome.CODE_REJECTED);
         assertThat(rejected.getArguments()).isEqualTo(original);
         verify(this.draftStore, never()).read(anyString(), anyString());
         verify(this.draftStore, never()).write(anyString(), anyString(), anyList());

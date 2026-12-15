@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.ObjectUtils;
+import org.apache.commons.lang3.StringUtils;
 import org.springframework.ai.chat.messages.AssistantMessage;
 
 import java.util.LinkedHashMap;
@@ -75,27 +76,31 @@ public record ReasoningOrigin(
         if (metadata == null) {
             return null;
         }
-        Object provider = metadata.get(KEY_PROVIDER_ID);
-        Object model = metadata.get(KEY_MODEL_ID);
-        if (provider == null && model == null) {
+        boolean providerPresent = metadata.containsKey(KEY_PROVIDER_ID);
+        boolean modelPresent = metadata.containsKey(KEY_MODEL_ID);
+        if (!providerPresent && !modelPresent) {
             return null;
         }
-        Long providerId = providerIdOf(provider);
+        Long providerId = null;
+        if (providerPresent) {
+            providerId = providerIdOf(metadata.get(KEY_PROVIDER_ID));
+            if (providerId == null) {
+                return null;
+            }
+        }
+        Object model = metadata.get(KEY_MODEL_ID);
         return new ReasoningOrigin(providerId, model instanceof String text ? text : null);
     }
 
     private static Long providerIdOf(Object raw) {
-        if (raw instanceof Number number) {
-            return number.longValue();
+        if (!(raw instanceof String text) || StringUtils.isBlank(text)) {
+            return null;
         }
-        if (raw instanceof String text) {
-            try {
-                return Long.valueOf(text);
-            } catch (NumberFormatException ex) {
-                return null;
-            }
+        try {
+            return Long.valueOf(text);
+        } catch (NumberFormatException ex) {
+            return null;
         }
-        return null;
     }
 
     /**

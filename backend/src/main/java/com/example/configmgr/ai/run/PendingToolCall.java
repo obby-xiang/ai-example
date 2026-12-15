@@ -203,9 +203,9 @@ public class PendingToolCall {
     private String outcome;
 
     /**
-     * 结果信封的机器可读码（null = 无码；旧数据按 status/reason 推导）。
+     * 结果信封的机器可读码（null = 无码；当前只接受显式持久化 code，不再按 status/reason 推导）。
      * 批 A 起前端也可自报 {@code UI_*} 机器码（回灌体 additive 字段，入口已归一）：
-     * {@link #effectiveCode()} 优先读本字段，因此前端码与后端码在帧/台账/卡面同源。
+     * {@link #effectiveCode()} 只返回本字段的明确非空白值，因此前端码与后端码在帧/台账/卡面同源。
      */
     @JsonProperty("code")
     @ToString.Include
@@ -386,24 +386,10 @@ public class PendingToolCall {
     }
 
     /**
-     * 条目当前错误码：优先取持久化 code，否则按状态/原因推导
-     * （{@code BLOCKED→SCOPE_NOT_DISCLOSED}、{@code TIMEOUT→reason}、{@code CANCELLED→RUN_CANCELLED} 等）。
+     * 条目当前错误码：只取明确、非空白的持久化 {@code code}，不再按状态/原因推导。
      */
     public String effectiveCode() {
-        if (StringUtils.isNotBlank(this.code)) {
-            return this.code;
-        }
-        return switch (this.status) {
-            case BLOCKED -> ToolOutcome.CODE_SCOPE_NOT_DISCLOSED;
-            case TIMEOUT -> StringUtils.defaultIfBlank(this.reason, "TIMEOUT");
-            case REJECTED -> ToolOutcome.CODE_REJECTED;
-            case REJECTED_ARGUMENTS -> StringUtils.defaultIfBlank(this.reason, "REJECTED_ARGUMENTS");
-            case CANCELLED -> ToolOutcome.CODE_RUN_CANCELLED;
-            case FRONTEND_CANCELLED -> ToolOutcome.CODE_FRONTEND_CANCELLED;
-            case SKIPPED -> ToolOutcome.CODE_UPSTREAM_FAILED;
-            case PRECHECK_FAILED -> ToolOutcome.CODE_PRECHECK_FAILED;
-            default -> null;
-        };
+        return StringUtils.isNotBlank(this.code) ? this.code : null;
     }
 
     /**

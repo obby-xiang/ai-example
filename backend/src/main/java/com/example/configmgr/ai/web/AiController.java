@@ -2704,7 +2704,7 @@ public class AiController {
     }
 
     /**
-     * 当前请求身份下的会话反馈映射（{@code messageId -> 1/-1}，一次 HGETALL）。
+     * 当前请求身份下的会话反馈映射（{@code messageId -> 1/-1}，有界 HSCAN）。
      *
      * <p>读取/解析失败按用户口径降级为 {@code {}}，history 继续 200；但必须留 WARN，
      * 不得静默吞异常。其他 history 读失败（如 transcript）不受此影响，仍按各自出口处理。

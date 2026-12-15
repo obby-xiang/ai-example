@@ -197,6 +197,11 @@ public class RunStore {
     public static final int RUN_LIST_PAGE_MAX = 256;
 
     /**
+     * 执行台账单次完整读取预算（超过即显式不可用，不得返回部分台账/计数）。
+     */
+    public static final int LEDGER_READ_MAX = 4096;
+
+    /**
      * 列表翻页实际生效的页大小（非正取默认值，超过硬上限截断）。
      *
      * <p>翻页响应回显的 {@code limit} 与 {@link #runListPage} 实际读取区间必须同源；
@@ -3101,6 +3106,7 @@ public class RunStore {
         RunSnapshot snapshot;
         try {
             snapshot = SNAPSHOT_READER.readValue(raw);
+            validateSnapshotRunEpoch(raw, runId);
         } catch (Exception ex) {
             // 值损坏 = 数据问题，不是依赖不可用：保持 IllegalStateException（不得转成 503）
             throw new IllegalStateException("Failed to read run snapshot " + runId, ex);
@@ -3113,6 +3119,45 @@ public class RunStore {
             return null;
         }
         return snapshot;
+    }
+
+    /**
+     * 快照顶层 {@code runEpoch} 必须是存在且合法的非负整数（显式 0 合法）；缺失/非法失败关闭。
+     */
+    private static void validateSnapshotRunEpoch(String raw, String runId) {
+        JsonNode root;
+        try {
+            root = AiJsonUtils.OBJECT_MAPPER.readTree(raw);
+        } catch (Exception ex) {
+            throw new IllegalArgumentException("Invalid run snapshot JSON runId=" + runId, ex);
+        }
+        if (root == null || !root.isObject()) {
+            throw new IllegalArgumentException("Run snapshot must be a JSON object runId=" + runId);
+        }
+        JsonNode epoch = root.get("runEpoch");
+        if (epoch == null) {
+            throw new IllegalArgumentException("Run snapshot is missing runEpoch runId=" + runId);
+        }
+        long value;
+        if (epoch.isTextual()) {
+            String text = epoch.textValue();
+            if (!text.matches("[0-9]+")) {
+                throw new IllegalArgumentException("Run snapshot runEpoch is not a non-negative integer runId="
+                        + runId);
+            }
+            try {
+                value = Long.parseLong(text);
+            } catch (NumberFormatException ex) {
+                throw new IllegalArgumentException("Run snapshot runEpoch overflows long runId=" + runId, ex);
+            }
+        } else if (epoch.isIntegralNumber() && epoch.canConvertToLong()) {
+            value = epoch.longValue();
+        } else {
+            throw new IllegalArgumentException("Run snapshot runEpoch must be an integer runId=" + runId);
+        }
+        if (value < 0L) {
+            throw new IllegalArgumentException("Run snapshot runEpoch must be non-negative runId=" + runId);
+        }
     }
 
     /**
@@ -4433,7 +4478,7 @@ public class RunStore {
         pending.setExecuted(false);
         if (PendingToolCall.REJECTED.equals(status)) {
             pending.setOutcome(com.example.configmgr.ai.tool.ToolOutcome.REJECTED.wire());
-            pending.setCode(null);
+            pending.setCode(com.example.configmgr.ai.tool.ToolOutcome.CODE_REJECTED);
             if (pending.getResultText() == null) {
                 pending.setResultText("用户拒绝了该操作，工具未执行。");
             }
@@ -4690,20 +4735,29 @@ public class RunStore {
     }
 
     /**
-     * 剥 {@code <epoch>|} 前缀：前缀 = 全数字 + 第一个 {@code |}（实例标识不可能长这样）。
-     * 不带该前缀的值原样返回（坏值不得被伪造成某个认领者，也不假装认领编号）。
+     * 剥 {@code <epoch>|} 前缀：只接受非负十进制 epoch、第一个 {@code |} 与非空白实例标识。
+     * 旧裸值、缺分隔符、空/非法 epoch、空实例标识均显式失败，不得当成未认领。
      */
     public static String stripEpochPrefix(String raw) {
+        if (raw == null) {
+            throw new IllegalStateException("Invalid claim value: null");
+        }
         int sep = raw.indexOf('|');
         if (sep <= 0) {
-            return raw;
+            throw new IllegalStateException("Invalid claim value (missing epoch separator): " + raw);
         }
-        for (int i = 0; i < sep; i++) {
-            if (!Character.isDigit(raw.charAt(i))) {
-                return raw;
+        String epoch = raw.substring(0, sep);
+        for (int i = 0; i < epoch.length(); i++) {
+            char ch = epoch.charAt(i);
+            if (ch < '0' || ch > '9') {
+                throw new IllegalStateException("Invalid claim epoch: " + raw);
             }
         }
-        return raw.substring(sep + 1);
+        String instance = raw.substring(sep + 1);
+        if (StringUtils.isBlank(instance)) {
+            throw new IllegalStateException("Invalid claim instance id: " + raw);
+        }
+        return instance;
     }
 
     /**
@@ -4833,19 +4887,35 @@ public class RunStore {
         }
     }
 
+    private List<String> readLedgerRawBounded(String runId) {
+        try {
+            return this.redis.opsForList().range(ledgerKey(runId), 0L, LEDGER_READ_MAX);
+        } catch (RuntimeException ex) {
+            throw new AiStateUnavailableException("Failed to read execution ledger " + runId, ex);
+        }
+    }
+
+    private static Map<String, Object> parseLedgerRecord(String item) {
+        try {
+            return AiJsonUtils.OBJECT_MAPPER.readValue(item, new TypeReference<Map<String, Object>>() {
+            });
+        } catch (Exception ex) {
+            throw new IllegalStateException("Failed to read execution ledger: " + item, ex);
+        }
+    }
+
     public List<Map<String, Object>> ledger(String runId) {
-        List<String> raw = this.redis.opsForList().range(ledgerKey(runId), 0, -1);
+        List<String> raw = readLedgerRawBounded(runId);
         List<Map<String, Object>> out = new ArrayList<>();
         if (CollectionUtils.isEmpty(raw)) {
             return out;
         }
+        if (raw.size() > LEDGER_READ_MAX) {
+            throw new AiStateUnavailableException("Execution ledger exceeds bounded read budget "
+                    + LEDGER_READ_MAX + " runId=" + runId, null);
+        }
         for (String item : raw) {
-            try {
-                out.add(AiJsonUtils.OBJECT_MAPPER.readValue(item, new TypeReference<Map<String, Object>>() {
-                }));
-            } catch (Exception ex) {
-                throw new IllegalStateException("Failed to read execution ledger: " + item, ex);
-            }
+            out.add(parseLedgerRecord(item));
         }
         return out;
     }
@@ -4857,10 +4927,21 @@ public class RunStore {
         if (toolCallId == null) {
             return Map.of();
         }
-        for (Map<String, Object> record : ledger(runId)) {
+        List<String> raw = readLedgerRawBounded(runId);
+        if (CollectionUtils.isEmpty(raw)) {
+            return Map.of();
+        }
+        boolean exceeded = raw.size() > LEDGER_READ_MAX;
+        int limit = Math.min(raw.size(), LEDGER_READ_MAX);
+        for (int i = 0; i < limit; i++) {
+            Map<String, Object> record = parseLedgerRecord(raw.get(i));
             if (toolCallId.equals(record.get("toolCallId"))) {
                 return record;
             }
+        }
+        if (exceeded) {
+            throw new AiStateUnavailableException("Execution ledger exceeds bounded read budget before toolCallId found "
+                    + LEDGER_READ_MAX + " runId=" + runId, null);
         }
         return Map.of();
     }
@@ -5277,9 +5358,9 @@ public class RunStore {
      * <p><b>故障分级</b>：只有<b>数据形态异常</b>（投影缺失 / 投影混排 / 值坏 /
      * 下标错位 / 键类型不对）才以 {@code available=false} 让调用方回落台账扫描；<b>数据访问资源故障</b>
      * （连接不可用、命令超时，可能被 {@code RedisSystemException} 等包装）<b>直接抛出</b>。
-     * 理由：回落 {@code LRANGE 0 -1} 并不能修复"Redis 读不到"，只会把同一次连接/超时故障
-     * 再等一遍（{@code LLEN} 等一个 {@code spring.data.redis.timeout}，{@code LRANGE} 再等一个），
-     * 把请求线程或启动扫描线程的等待时长翻倍。
+     * 理由：回落 {@code LRANGE 0 LEDGER_READ_MAX} 的预算+1哨兵读取并不能修复"Redis 读不到"，
+     * 只会把同一次连接/超时故障再等一遍（{@code LLEN} 等一个 {@code spring.data.redis.timeout}，
+     * 有界 {@code LRANGE} 再等一个），把请求线程或启动扫描线程的等待时长翻倍。
      *
      * <p><b>投影不完整的留痕</b>：每个回落点只打一条 {@code DEBUG}（含原因），
      * <b>不新增按 runId 的指标</b> —— "这批记录被外部改坏 / 索引写失败"是一次性事实，

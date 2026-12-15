@@ -30,6 +30,7 @@ import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.session.RedisClusterScanSupport;
 import com.example.configmgr.ai.session.SessionPurgeGuard;
 import com.example.configmgr.ai.tenant.TenantKeyScope;
+import com.example.configmgr.common.AiStateUnavailableException;
 
 /**
  * 基于 Spring Data Redis 普通数据结构实现的官方 {@link ChatMemoryRepository} SPI 扩展。
@@ -125,6 +126,11 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
     private static final Logger log = LoggerFactory.getLogger(RedisChatMemoryRepository.class);
 
     public static final String KEY_PREFIX = "chat:mem:";
+
+    /**
+     * 会话记忆整窗读取预算（独立于模型窗口 maxMessages；超过即显式不可用，不截断）。
+     */
+    public static final int WINDOW_READ_BUDGET = 4096;
 
     /**
      * staging 键前缀；与 final 键共享 {@code {<escapedId>}} hash tag。
@@ -469,7 +475,7 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
     @Override
     public List<Message> findByConversationId(String conversationId) {
         String finalKey = key(conversationId);
-        List<String> rawMessages = this.redis.opsForList().range(finalKey, 0, -1);
+        List<String> rawMessages = readRawWindowBounded(finalKey);
         if (CollectionUtils.isEmpty(rawMessages)) {
             return List.of();
         }
@@ -866,11 +872,22 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
     }
 
     /**
-     * 当前窗口原文（与 {@link #findByConversationId} 同口径）。
+     * 当前窗口原文（与 {@link #findByConversationId} 同口径的有界完整读取）。
      */
     private List<String> rawWindow(String finalKey) {
-        List<String> raw = this.redis.opsForList().range(finalKey, 0, -1);
-        return ObjectUtils.getIfNull(raw, List.of());
+        return readRawWindowBounded(finalKey);
+    }
+
+    private List<String> readRawWindowBounded(String finalKey) {
+        List<String> raw = this.redis.opsForList().range(finalKey, 0L, WINDOW_READ_BUDGET);
+        if (raw == null || raw.isEmpty()) {
+            return List.of();
+        }
+        if (raw.size() > WINDOW_READ_BUDGET) {
+            throw new AiStateUnavailableException("Memory window exceeds bounded read budget "
+                    + WINDOW_READ_BUDGET + " key=" + finalKey, null);
+        }
+        return raw;
     }
 
     private void stagePayload(String conversationId, String stagingKey, String stagingToken, List<String> payload) {

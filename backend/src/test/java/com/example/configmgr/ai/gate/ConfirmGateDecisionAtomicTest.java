@@ -9,6 +9,9 @@ import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.SseChatEmitter;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
 
@@ -97,6 +100,18 @@ class ConfirmGateDecisionAtomicTest {
 	private final ConfirmGate instanceA = gate();
 
 	private final ConfirmGate instanceB = gate();
+
+	private RequestContextUtils.SafeCloseable identity;
+
+	@BeforeEach
+	void setUpIdentity() {
+		this.identity = RequestContextUtils.useContext(1L, 101L);
+	}
+
+	@AfterEach
+	void tearDownIdentity() {
+		this.identity.close();
+	}
 
 	@Test
 	void twoInstancesSubmittingConcurrentlyYieldExactlyOneAcceptedAndOneDuplicate() throws Exception {
@@ -188,6 +203,8 @@ class ConfirmGateDecisionAtomicTest {
 		assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.DUPLICATE);
 		assertThat(this.store.pending(RUN_ID, TOOL_CALL_ID).getStatus())
 			.as("WAL 补齐：结论对读侧可见").isEqualTo(PendingToolCall.REJECTED);
+		assertThat(this.store.pendingRaw(RUN_ID, TOOL_CALL_ID).getCode())
+			.as("WAL 补齐拒绝必须显式落 REJECTED code").isEqualTo(com.example.configmgr.ai.tool.ToolOutcome.CODE_REJECTED);
 		// 补出来的结论由这个写者负责驱动（woke=false + 快照 SUSPENDED ⇒ 走死卡兜底）
 		verify(this.resumeService, times(1)).resume(RUN_ID);
 	}

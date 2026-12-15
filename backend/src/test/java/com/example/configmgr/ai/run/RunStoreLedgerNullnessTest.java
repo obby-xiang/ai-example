@@ -30,13 +30,13 @@ class RunStoreLedgerNullnessTest {
         RunStore store = new RunStore(redis, new AiProperties());
 
         try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
-            when(listOps.range(anyString(), eq(0L), eq(-1L))).thenReturn(null);
+            when(listOps.range(anyString(), eq(0L), eq((long) RunStore.LEDGER_READ_MAX))).thenReturn(null);
             assertThat(store.ledger("run-ledger-null")).as("range 返回 null → 空").isEmpty();
 
-            when(listOps.range(anyString(), eq(0L), eq(-1L))).thenReturn(List.of());
+            when(listOps.range(anyString(), eq(0L), eq((long) RunStore.LEDGER_READ_MAX))).thenReturn(List.of());
             assertThat(store.ledger("run-ledger-empty")).as("range 返回空表 → 空").isEmpty();
 
-            when(listOps.range(anyString(), eq(0L), eq(-1L)))
+            when(listOps.range(anyString(), eq(0L), eq((long) RunStore.LEDGER_READ_MAX)))
                     .thenReturn(List.of("{\"toolCallId\":\"call-1\"}"));
             assertThat(store.ledger("run-ledger-one")).singleElement()
                     .satisfies(record -> assertThat(record).containsEntry("toolCallId", "call-1"));

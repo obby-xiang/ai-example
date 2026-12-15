@@ -15,13 +15,43 @@ class PendingToolCallTest {
     private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
     @Test
-    void rejectedStatusMapsToRejectedCode() {
-        PendingToolCall call = new PendingToolCall();
-        call.setStatus(PendingToolCall.REJECTED);
-        call.setOutcome(ToolOutcome.REJECTED.wire());
-        call.setResultText("用户拒绝了该操作，工具未执行。");
+    void missingCodeIsNotDerivedFromStatusOrReason() {
+        for (String status : new String[] {
+                PendingToolCall.BLOCKED,
+                PendingToolCall.TIMEOUT,
+                PendingToolCall.REJECTED,
+                PendingToolCall.REJECTED_ARGUMENTS,
+                PendingToolCall.CANCELLED,
+                PendingToolCall.FRONTEND_CANCELLED,
+                PendingToolCall.SKIPPED,
+                PendingToolCall.PRECHECK_FAILED}) {
+            PendingToolCall call = new PendingToolCall();
+            call.setStatus(status);
+            call.setOutcome(ToolOutcome.REJECTED.wire());
+            call.setReason("legacy reason without explicit code");
+            call.setCode(null);
 
-        assertThat(call.effectiveCode()).isEqualTo(ToolOutcome.CODE_REJECTED);
+            assertThat(call.effectiveCode()).as("status/reason 不得推导错误码 status=" + status).isNull();
+            call.setCode("   ");
+            assertThat(call.effectiveCode()).as("空白 code 不得推导 status=" + status).isNull();
+        }
+    }
+
+    @Test
+    void explicitCodeIsReturnedAsPersisted() {
+        PendingToolCall rejected = new PendingToolCall();
+        rejected.setStatus(PendingToolCall.REJECTED);
+        rejected.setOutcome(ToolOutcome.REJECTED.wire());
+        rejected.setCode(ToolOutcome.CODE_REJECTED);
+
+        assertThat(rejected.effectiveCode()).isEqualTo(ToolOutcome.CODE_REJECTED);
+
+        PendingToolCall ok = new PendingToolCall();
+        ok.setStatus(PendingToolCall.EXECUTED);
+        ok.setOutcome(ToolOutcome.OK.wire());
+        ok.setCode(null);
+
+        assertThat(ok.effectiveCode()).as("成功终态允许无码").isNull();
     }
 
     @Test

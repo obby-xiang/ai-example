@@ -4,27 +4,29 @@ import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.common.AiStateUnavailableException;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-import org.springframework.data.redis.core.HashOperations;
+import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.RedisScript;
 
 import java.time.Duration;
+import java.util.AbstractMap;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * R2：每会话反馈 HASH 的单键写/取消/精确删除。
- *
- * <p>只验 store 自身：键形含身份、value 只含 r/q/x、TTL 为内容 TTL（默认 26h / 6h 口子→8h）、
- * Redis 失败抛 503 语义的异常；不做列表/扫描（store 没有读取列表方法）。
+ * R2：每会话反馈 HASH 的单键写/取消/精确删除，以及按实际 HSCAN 请求计数的有界读取与严格 r 解析。
  */
 class RedisFeedbackStoreTest {
 
@@ -95,43 +97,106 @@ class RedisFeedbackStoreTest {
     }
 
     @Test
-    void ratingsByMessageReturnsOnlyStoredOneAndMinusOneWithoutRenewingTtl() {
-        HashOperations<String, Object, Object> hash = hashOps();
-        when(hash.entries("ai:fb:1:101:1001")).thenReturn(Map.of(
-                "m-1", "{\"r\":1,\"q\":\"ok\"}",
-                "m-2", "{\"r\":-1}",
-                "m-3", "{\"r\":0}",
-                "m-4", "{\"q\":\"no rating\"}"));
+    void ratingsByMessageStrictlyParsesIntegerRatingAndCompletesWithinBudget() {
+        AtomicInteger calls = stubPages(List.of(page("0",
+                entry("m-1", "{\"r\":1,\"q\":\"ok\"}"),
+                entry("m-2", "{\"r\":-1}"),
+                entry("m-3", "{\"r\":0}"),
+                entry("m-4", "{\"q\":\"no rating\"}"),
+                entry("m-5", "{\"r\":\"1\"}"),
+                entry("m-6", "{\"r\":true}"),
+                entry("m-7", "{\"r\":1.0}"),
+                entry("m-8", "{\"r\":2}"),
+                entry("m-9", "{\"r\":null}"))));
 
         assertThat(this.store.ratingsByMessage(SESSION, TENANT, USER))
             .containsExactlyInAnyOrderEntriesOf(Map.of("m-1", 1, "m-2", -1));
-        org.mockito.Mockito.verify(this.redis, org.mockito.Mockito.never())
-            .expire(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any(Duration.class));
+        assertThat(calls.get()).isEqualTo(1);
+        verify(this.redis, never()).expire(anyString(), any(Duration.class));
     }
 
     @Test
-    void ratingsByMessageThrowsUnavailableWhenRedisFails() {
-        HashOperations<String, Object, Object> hash = hashOps();
-        when(hash.entries("ai:fb:1:101:1001")).thenThrow(new IllegalStateException("redis down"));
+    void ratingsByMessageCountsConsecutiveEmptyPagesAndCompletesWithinBudget() {
+        AtomicInteger calls = stubPages(List.of(
+                page("10"),
+                page("20"),
+                page("0", entry("m-1", "{\"r\":1}"))));
 
+        assertThat(this.store.ratingsByMessage(SESSION, TENANT, USER))
+            .containsExactlyInAnyOrderEntriesOf(Map.of("m-1", 1));
+        assertThat(calls.get()).as("连续空页也必须计入实际 HSCAN 请求").isEqualTo(3);
+    }
+
+    @Test
+    void ratingsByMessageReadsMultiplePages() {
+        AtomicInteger calls = stubPages(List.of(
+                page("10", entry("m-1", "{\"r\":1}")),
+                page("20", entry("m-2", "{\"r\":-1}")),
+                page("0", entry("m-3", "{\"q\":\"ignored\"}"), entry("m-4", "{\"r\":1}"))));
+
+        assertThat(this.store.ratingsByMessage(SESSION, TENANT, USER))
+            .containsExactlyInAnyOrderEntriesOf(Map.of("m-1", 1, "m-2", -1, "m-4", 1));
+        assertThat(calls.get()).isEqualTo(3);
+    }
+
+    @Test
+    void ratingsByMessageThrowsUnavailableWhenScanOrRedisFails() {
+        when(this.redis.execute(any(RedisCallback.class))).thenThrow(new IllegalStateException("redis down"));
+
+        assertThatThrownBy(() -> this.store.ratingsByMessage(SESSION, TENANT, USER))
+            .isInstanceOf(AiStateUnavailableException.class);
+
+        when(this.redis.execute(any(RedisCallback.class))).thenReturn(null);
         assertThatThrownBy(() -> this.store.ratingsByMessage(SESSION, TENANT, USER))
             .isInstanceOf(AiStateUnavailableException.class);
     }
 
     @Test
+    void ratingsByMessageRejectsBlankCursor() {
+        stubPages(List.of(page(" ")));
+        assertThatThrownBy(() -> this.store.ratingsByMessage(SESSION, TENANT, USER))
+            .isInstanceOf(AiStateUnavailableException.class);
+    }
+
+    @Test
+    void ratingsByMessageRejectsNonAdvancingCursor() {
+        AtomicInteger calls = stubPages(List.of(page("10"), page("10")));
+        assertThatThrownBy(() -> this.store.ratingsByMessage(SESSION, TENANT, USER))
+            .isInstanceOf(AiStateUnavailableException.class);
+        assertThat(calls.get()).as("同一非零游标重复返回必须终止").isEqualTo(2);
+    }
+
+    @Test
     void ratingsByMessagePropagatesMalformedJsonForTheCallerToDegrade() {
-        HashOperations<String, Object, Object> hash = hashOps();
-        when(hash.entries("ai:fb:1:101:1001")).thenReturn(Map.of("m-1", "not-json"));
+        stubPages(List.of(page("0", entry("m-1", "not-json"))));
 
         assertThatThrownBy(() -> this.store.ratingsByMessage(SESSION, TENANT, USER))
             .isInstanceOf(IllegalStateException.class);
     }
 
-    @SuppressWarnings("unchecked")
-    private HashOperations<String, Object, Object> hashOps() {
-        HashOperations<String, Object, Object> hash = mock(HashOperations.class);
-        when(this.redis.opsForHash()).thenReturn(hash);
-        return hash;
+    @Test
+    void ratingsByMessageFailsWithoutPartialMapWhenFieldBudgetExceeded() {
+        List<Map.Entry<String, String>> entries = new ArrayList<>();
+        for (int i = 0; i < RedisFeedbackStore.FEEDBACK_SCAN_MAX_FIELDS + 1; i++) {
+            entries.add(entry("m-" + i, "{\"r\":1}"));
+        }
+        AtomicInteger calls = stubPages(List.of(new RedisFeedbackStore.HscanPage("0", entries)));
+
+        assertThatThrownBy(() -> this.store.ratingsByMessage(SESSION, TENANT, USER))
+            .isInstanceOf(AiStateUnavailableException.class);
+        assertThat(calls.get()).isEqualTo(1);
+    }
+
+    @Test
+    void ratingsByMessageCountsEmptyPagesAndFailsAtPageBudget() {
+        AtomicInteger calls = new AtomicInteger();
+        when(this.redis.execute(any(RedisCallback.class))).thenAnswer(invocation ->
+            new RedisFeedbackStore.HscanPage(String.valueOf(calls.incrementAndGet()), List.of()));
+
+        assertThatThrownBy(() -> this.store.ratingsByMessage(SESSION, TENANT, USER))
+            .isInstanceOf(AiStateUnavailableException.class);
+        assertThat(calls.get()).as("空页也必须受实际 HSCAN 页预算约束")
+            .isEqualTo(RedisFeedbackStore.FEEDBACK_SCAN_MAX_PAGES);
     }
 
     @Test
@@ -142,4 +207,26 @@ class RedisFeedbackStoreTest {
         assertThatThrownBy(() -> this.store.upsert(SESSION, "m-1", 1, null, null, TENANT, USER))
             .isInstanceOf(AiStateUnavailableException.class);
     }
+
+    @SuppressWarnings({ "unchecked", "rawtypes" })
+    private AtomicInteger stubPages(List<RedisFeedbackStore.HscanPage> pages) {
+        AtomicInteger calls = new AtomicInteger();
+        when(this.redis.execute((RedisCallback) any())).thenAnswer(invocation -> {
+            int index = calls.getAndIncrement();
+            if (index >= pages.size()) {
+                throw new AssertionError("unexpected extra HSCAN request #" + (index + 1));
+            }
+            return pages.get(index);
+        });
+        return calls;
+    }
+
+    private static RedisFeedbackStore.HscanPage page(String cursor, Map.Entry<String, String>... entries) {
+        return new RedisFeedbackStore.HscanPage(cursor, List.of(entries));
+    }
+
+    private static Map.Entry<String, String> entry(String field, String value) {
+        return new AbstractMap.SimpleImmutableEntry<>(field, value);
+    }
+
 }

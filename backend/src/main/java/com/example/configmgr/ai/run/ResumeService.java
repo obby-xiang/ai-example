@@ -749,10 +749,7 @@ public class ResumeService {
         out.put("historyRoles", roles);
         out.put("inFlight", snapshot.getInFlightToolCalls().stream().map(PendingToolCall::asMap).toList());
         out.put("pending", pendings.stream().map(PendingToolCall::asMap).toList());
-        List<Map<String, Object>> ledger = this.store.ledger(runId);
-        out.put("ledger", ledger);
-        // C65：同一路径只读一次台账 —— 计数从已读出的记录派生，不再触发第二次全表读 + 解析。
-        out.put("ledgerCounts", RunStore.ledgerCountsOf(ledger));
+        out.put("ledgerCounts", this.store.ledgerCounts(runId));
         out.put("instanceId", this.store.instanceId());
         // 批次2（AR-01 / AR-09）：**失败现场**只读判据。
         // 全部来自 Redis（快照 + 台账 + 待决条目），不新增 DB 读写。
