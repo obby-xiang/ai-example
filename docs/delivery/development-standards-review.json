@@ -427,6 +427,72 @@
           "reason": "已逐 hunk 核对最终暂存 diff 与 K3 agent-1817 终审、DeepSeek agent-294 独立审查及施工报告一致；IDEA Reformat 返回 ok 且无 diff 变化，真实 IDEA Maven 编译 418 个源文件 BUILD SUCCESS，日志见 <local-log-dir>/compile-terminal-empty-arrays-commit.log；B6 仅暂存本片 import 与 3 项测试（163 行），RED 3 项失败显示 parts:{}、messages:{} 与 facts.load 读取失败且 sentinel 未拒绝，GREEN 3/3、相邻 30 项全绿，日志见 <local-log-dir>/red-terminal-empty-arrays.log、<local-log-dir>/green-terminal-empty-arrays.log、<local-log-dir>/green-terminal-empty-arrays-adjacent.log；提交后回归与 H10 另行记录，未运行真实模型服务。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:7387237ea2f509b41f7910f54241c2ecbaf3ab73d3878466247171f3b127982a",
+      "status": "reviewed",
+      "reason": "对最终暂存的三份文档逐文件核对：AGENTS.md 仅 1 个 hunk（+1/-1），在后台任务调度条款补充主控派发任何子智能体必须显式使用 run_in_background=true、不得以前台 Agent 调用阻塞当前对话、依赖结果时可做其他独立工作且无工作即结束回合由完成通知续接并禁止等待或轮询，原 WaitFor/TaskOutput/TaskList 禁止条款完整保留；docs/delivery/ai-dialogue-schema-versioning-plan-2026-12-15.md 为新增 194 行单文件 hunk，内容为最终简化版本方案（单一硬编码 conversationSchemaVersion、仅既有会话 storedMajor/binaryMajor 判定、新会话 CREATE/空快照物化不读 stored meta、Web 409 AI_CONVERSATION_SCHEMA_UNSUPPORTED 与缺失/非法 503、后台恢复/孤儿扫描无 HTTP 409 使用共享存储/领域版本拒绝、滚动双向拒绝、跨 MAJOR 只前滚、DELETE/purge/TTL 边界、测试矩阵与功能逻辑变化清单）；docs/research/AI对话版本兼容与滚动升级调研-2026-12-15.md 为新增 141 行单文件 hunk，保留 SemVer、AIP-180、AIP-185、GraphQL Schema Design、GraphQL Governance/Versioning、Confluent Schema Evolution、Martin Fowler Parallel Change（作者文章/非官方标准）、Azure Safe Deployments 官方 URL 与事实并同步本项目裁剪结论；三文件与 K3 agent-1820 终审 APPROVED、DeepSeek agent-296 批准一致，未包含代码、测试或其他文档。本批为文档-only，未编译、未 IDEA 格式化、未运行产品测试/E2E/真实 Redis/Cluster，均 NOT_RUN；已运行 node scripts/ci/check-docs.mjs（退出码 1，仅 4 条既有未修改历史文档 docs/research/ai-multitenancy-audit-2026-11-06/* 的命名命中，与本次三文件无关，未扩大修改索引）、node scripts/ci/check-d6-sync.mjs --standards（补记录前输出本指纹，补记录后由 pre-commit 复核）。指纹 sha256:7387237ea2f509b41f7910f54241c2ecbaf3ab73d3878466247171f3b127982a 与当前暂存 AGENTS.md、方案、调研三文件一致。",
+      "reviewedAt": "2026-12-15T03:49:54.933Z",
+      "reviewer": "K3 agent-1820 终审 APPROVED；DeepSeek agent-296 批准；DeepSeek agent-297 按暂存区提交",
+      "specChanges": [
+        {
+          "change": "AGENTS.md 后台任务调度条款新增：主控派发任何子智能体必须显式使用 run_in_background=true，不得以前台 Agent 调用阻塞当前对话；依赖子智能体结果时可做其他独立工作，没有可执行工作就立即结束当前回合，由完成通知续接，禁止等待或轮询；原禁止 WaitFor、TaskOutput/TaskList 轮询等条款保留。",
+          "reason": "用户明确最新硬要求，防止主控以前台 Agent 调用阻塞当前对话或在派发后等待轮询。",
+          "impact": "仅更新子智能体调度规范文本，不改变本批已提交代码或运行行为；后续主控必须按后台派发与完成通知续接执行。"
+        },
+        {
+          "change": "新增 AI 对话版本兼容与滚动升级调研文档与施工方案文档：统一单一硬编码 conversationSchemaVersion，既有会话仅比较 storedMajor/binaryMajor，新会话 CREATE 与空快照物化直接写当前版本和新 ID，Web 合法不匹配 409 AI_CONVERSATION_SCHEMA_UNSUPPORTED、缺失/非法 503，后台恢复/孤儿扫描使用共享存储/领域版本拒绝，跨 MAJOR 只前滚，文档状态用户已批准提交、未实施未测试。",
+          "reason": "固化用户最终裁决及 K3/DS 审查通过的最小化方案边界，作为后续批准实施依据，避免已删除的全局键、只读兼容、迁移与收尾机制回流。",
+          "impact": "本批仅提交文档，不实施版本方案，不改变当前运行时行为；后续实施须按文档的判定、错误契约、滚动/回滚、清理边界与测试矩阵执行。"
+        }
+      ],
+      "files": [
+        {
+          "path": "AGENTS.md",
+          "status": "checked",
+          "reason": "逐 hunk 审查确认仅第 95 行后台任务调度段落替换 1 行（+1/-1），在原有禁止等待/轮询、WaitFor/TaskOutput/TaskList 条款前后新增 run_in_background=true 强制要求与禁止前台阻塞规则；未夹带 AGENTS.md 其他 hunk，与 K3 agent-1820 终审及 DeepSeek agent-296 批准一致。"
+        },
+        {
+          "path": "docs/delivery/ai-dialogue-schema-versioning-plan-2026-12-15.md",
+          "status": "checked",
+          "reason": "逐文件审查新增 194 行方案文档（新文件单 hunk）：状态为用户已批准提交、未实施未测试，实际范围含 AGENTS.md/方案/调研；版本字段硬编码与创建/空快照物化例外、既有会话 storedMajor/binaryMajor 判定、Web 409 AI_CONVERSATION_SCHEMA_UNSUPPORTED/缺失非法 503、后台恢复/孤儿扫描共享存储/领域拒绝并保留可观测记录、滚动双向拒绝、跨 MAJOR 只前滚、DELETE/purge/TTL 边界、测试矩阵与功能逻辑变化清单均与已批准审查一致，未保留已删除机制。"
+        },
+        {
+          "path": "docs/research/AI对话版本兼容与滚动升级调研-2026-12-15.md",
+          "status": "checked",
+          "reason": "逐文件审查新增 141 行调研文档（新文件单 hunk）：保留 SemVer、Google AIP-180/AIP-185、GraphQL Schema Design、GraphQL Governance/Versioning、Confluent Schema Evolution、Martin Fowler Parallel Change（标注作者文章/模式参考非官方标准）、Azure Safe Deployments 的官方 URL 与事实；同步本项目避免迁移窗口/共享版本门/旧历史只读排空、硬编码版本与创建例外、Web/后台错误契约、跨 MAJOR 只前滚、仅 TTL 自然回收与显式 DELETE 拒绝等结论，与 K3/DS 批准一致。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "三份暂存文件均为 Markdown 文本，无 backend/pom.xml、frontend/package.json、import 或工具库变更，不涉及依赖授权或公共能力复用。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批无 Java 或 TypeScript 源码修改，未改变接口签名、命名、空值处理、record 定义、JDK 21 集合写法或代码格式。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "本批仅修改规范与调研方案文档，无生产代码 catch、日志、异常出口或失败关闭实现改动；文档仅描述未来错误契约与可观测记录要求。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批无前端组件、用户可见文案、i18n 资源或确认卡片代码修改；文档仅记录前端对 409 业务码提示开始新对话的约定，不改变当前运行交互。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "本批未修改 Redis 键、Lua 脚本、TTL、租约、锁、并发或 SSE 传输代码；版本判定与清理边界只作为未来实施文档约束，不改变现有运行协议。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批仅新增与修改中文 Markdown 文档，未改变 JSON/SSE 帧解析、UTF-8 解码、文本截断或字素簇处理代码。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "已逐文件审查暂存 diff 与 K3 agent-1820 终审 APPROVED、DeepSeek agent-296 批准一致；文档-only 不适用编译与 IDEA Reformat，未运行产品测试、E2E、真实 Redis/Cluster 均 NOT_RUN；已运行 node scripts/ci/check-docs.mjs（退出码 1，仅 4 条未修改历史文档既有命名命中，与本次文件无关）与 node scripts/ci/check-d6-sync.mjs --standards（补记录后由完整 pre-commit 复核），当前指纹与三份暂存文件一致。"
+        }
+      }
     }
   ]
 }
