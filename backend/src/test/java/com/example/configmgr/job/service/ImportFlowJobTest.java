@@ -80,7 +80,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @TestPropertySource(properties = {
         "spring.datasource.url=jdbc:h2:mem:s5a-import-flow;DB_CLOSE_DELAY=-1",
         "app.job.demo-batch-delay-ms=0",
-        "app.file.storage-path=./target/s5a-test-files"
+        "app.file.storage-path=${java.io.tmpdir}/s5a-test-files"
 })
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 class ImportFlowJobTest {

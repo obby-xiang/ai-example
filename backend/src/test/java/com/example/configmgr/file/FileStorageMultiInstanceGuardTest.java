@@ -10,17 +10,19 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.slf4j.LoggerFactory;
-import org.springframework.mock.env.MockEnvironment;
 
+import java.lang.reflect.Constructor;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 
 /**
- * 多实例判据与路径闸门：<b>h2tcp 单独激活</b>也必须要求绝对路径；显式开关同样生效；
- * 默认单实例（无 profile、开关 false）继续允许相对路径。
+ * 所有部署统一绝对路径闸门：不再区分 profile、数据源或 multiInstance 开关；
+ * 相对路径在任何部署下都以同一规则启动失败。
  */
 class FileStorageMultiInstanceGuardTest {
 
@@ -46,195 +48,126 @@ class FileStorageMultiInstanceGuardTest {
     }
 
     @Test
-    void h2tcpDatasourceAloneRejectsRelativeStoragePath() {
+    void defaultStoragePathIsAbsoluteUnderUserHomeAndAccepted() {
+        String expected = Path.of(System.getProperty("user.home"), "config-mgr", "files")
+            .toAbsolutePath()
+            .toString();
         AppProperties properties = new AppProperties();
-        properties.getFile().setStoragePath("./data/files");
-        MockEnvironment environment = env();
-        environment.withProperty("spring.datasource.url", "jdbc:h2:tcp://127.0.0.1:9092/./config_mgr");
 
-        assertThatThrownBy(() -> new FileStorageMultiInstanceGuard(properties, environment))
+        assertThat(properties.getFile().getStoragePath()).isEqualTo(expected);
+        assertThat(Path.of(properties.getFile().getStoragePath()).isAbsolute()).isTrue();
+        assertThatCode(() -> new FileStorageMultiInstanceGuard(properties)).doesNotThrowAnyException();
+    }
+
+    @Test
+    void relativePathFailsWithTheSameRuleInEveryDeployment() {
+        AppProperties properties = properties("./data/files");
+
+        assertThatThrownBy(() -> new FileStorageMultiInstanceGuard(properties))
             .isInstanceOf(IllegalStateException.class)
             .hasMessageContaining("absolute")
-            .hasMessageContaining(FileStorageMultiInstanceGuard.H2TCP_DATASOURCE_PREFIX);
-    }
-
-    @Test
-    void h2SslDatasourceAlsoCountsAsSharedDatabase() {
-        AppProperties properties = new AppProperties();
-        properties.getFile().setStoragePath("./data/files");
-        MockEnvironment environment = env();
-        environment.withProperty("spring.datasource.url", "jdbc:h2:ssl://127.0.0.1:9092/./config_mgr");
-
-        assertThatThrownBy(() -> new FileStorageMultiInstanceGuard(properties, environment))
-            .isInstanceOf(IllegalStateException.class)
-            .hasMessageContaining(FileStorageMultiInstanceGuard.H2SSL_DATASOURCE_PREFIX);
-    }
-
-    @Test
-    void postgresqlDatasourceAloneRejectsRelativeStoragePath() {
-        AppProperties properties = new AppProperties();
-        properties.getFile().setStoragePath("./data/files");
-        MockEnvironment environment = env();
-        environment.withProperty("spring.datasource.url", "jdbc:postgresql://db:5432/config_mgr");
-
-        assertThatThrownBy(() -> new FileStorageMultiInstanceGuard(properties, environment))
-            .isInstanceOf(IllegalStateException.class)
-            .hasMessageContaining("absolute")
-            .hasMessageContaining(FileStorageMultiInstanceGuard.POSTGRESQL_DATASOURCE_PREFIX);
-    }
-
-    @Test
-    void fileAndMemoryDatasourcesKeepSingleInstanceDevWorking() {
-        AppProperties properties = new AppProperties();
-        properties.getFile().setStoragePath("./data/files");
-        MockEnvironment file = env();
-        file.withProperty("spring.datasource.url", "jdbc:h2:file:./data/config_mgr_db");
-        MockEnvironment mem = env();
-        mem.withProperty("spring.datasource.url", "jdbc:h2:mem:unit-test");
-
-        assertThatCode(() -> new FileStorageMultiInstanceGuard(properties, file)).doesNotThrowAnyException();
-        assertThatCode(() -> new FileStorageMultiInstanceGuard(properties, mem)).doesNotThrowAnyException();
-    }
-
-    @Test
-    void defaultSingleInstanceDevKeepsRelativePathWorking() {
-        AppProperties properties = new AppProperties();
-        properties.getFile().setStoragePath("./data/files");
-
-        assertThatCode(() -> new FileStorageMultiInstanceGuard(properties, env()))
-            .as("默认单实例开发不受影响")
-            .doesNotThrowAnyException();
-    }
-
-    @Test
-    void h2tcpProfileAloneRejectsRelativeStoragePath() {
-        AppProperties properties = new AppProperties();
-        properties.getFile().setStoragePath("./data/files");
-
-        assertThatThrownBy(() -> new FileStorageMultiInstanceGuard(properties, env("h2tcp")))
-            .isInstanceOf(IllegalStateException.class)
-            .hasMessageContaining("app.file.storage-path")
-            .hasMessageContaining("absolute")
-            .hasMessageContaining("profile=h2tcp")
+            .hasMessageContaining(FileStorageMultiInstanceGuard.STORAGE_PATH_PROPERTY)
             .hasMessageContaining(FileStorageMultiInstanceGuard.STORAGE_PATH_ENV);
+        assertThat(failureMessage(properties))
+            .as("错误消息不得携带 profile/JDBC/multi-instance 旁路痕迹")
+            .doesNotContain("profile=", "jdbc:", "multi-instance");
     }
 
     @Test
-    void postgresqlProfileAloneRejectsRelativeStoragePath() {
-        AppProperties properties = new AppProperties();
-        properties.getFile().setStoragePath("./data/files");
+    void onlyAppPropertiesConstructorRemainsWithoutEnvironmentBypass() {
+        Constructor<?>[] constructors = FileStorageMultiInstanceGuard.class.getConstructors();
 
-        assertThatThrownBy(() -> new FileStorageMultiInstanceGuard(properties, env("postgresql")))
-            .isInstanceOf(IllegalStateException.class)
-            .hasMessageContaining("profile=postgresql")
-            .hasMessageContaining("absolute");
+        assertThat(constructors).hasSize(1);
+        assertThat(constructors[0].getParameterTypes()).containsExactly(AppProperties.class);
     }
 
     @Test
-    void multiInstanceAndClusterProfilesAlsoEnforceAbsolutePath() {
-        AppProperties properties = new AppProperties();
-        properties.getFile().setStoragePath("./data/files");
+    void absoluteStoragePathIsAcceptedInEveryDeployment() {
+        AppProperties properties = properties(this.sharedRoot.toAbsolutePath().toString());
 
-        assertThatThrownBy(() -> new FileStorageMultiInstanceGuard(properties, env("multi-instance")))
-            .isInstanceOf(IllegalStateException.class)
-            .hasMessageContaining("profile=multi-instance");
-        assertThatThrownBy(() -> new FileStorageMultiInstanceGuard(properties, env("cluster")))
-            .isInstanceOf(IllegalStateException.class)
-            .hasMessageContaining("profile=cluster");
+        assertThatCode(() -> new FileStorageMultiInstanceGuard(properties)).doesNotThrowAnyException();
     }
 
     @Test
-    void explicitSwitchEnforcesWithoutAnyProfile() {
-        AppProperties properties = new AppProperties();
-        properties.getFile().setStoragePath("./data/files");
-        properties.getFile().setMultiInstance(true);
-
-        assertThatThrownBy(() -> new FileStorageMultiInstanceGuard(properties, env()))
+    void blankOrUnresolvedPathAlsoFailsFastForEveryDeployment() {
+        AppProperties blank = properties("  ");
+        assertThatThrownBy(() -> new FileStorageMultiInstanceGuard(blank))
             .isInstanceOf(IllegalStateException.class)
-            .hasMessageContaining("app.file.multi-instance=true")
-            .hasMessageContaining("absolute");
-    }
+            .hasMessageContaining(FileStorageMultiInstanceGuard.STORAGE_PATH_PROPERTY);
 
-    @Test
-    void blankOrUnresolvedPathAlsoFailsFastUnderH2tcp() {
-        AppProperties blank = new AppProperties();
-        blank.getFile().setStoragePath("  ");
-        assertThatThrownBy(() -> new FileStorageMultiInstanceGuard(blank, env("h2tcp")))
-            .isInstanceOf(IllegalStateException.class)
-            .hasMessageContaining("app.file.storage-path");
-
-        AppProperties unresolved = new AppProperties();
-        unresolved.getFile().setStoragePath("${APP_FILE_STORAGE_PATH}");
-        assertThatThrownBy(() -> new FileStorageMultiInstanceGuard(unresolved, env("h2tcp")))
+        AppProperties unresolved = properties("${APP_FILE_STORAGE_PATH}");
+        assertThatThrownBy(() -> new FileStorageMultiInstanceGuard(unresolved))
             .isInstanceOf(IllegalStateException.class)
             .hasMessageContaining("unresolved");
     }
 
     @Test
-    void absoluteStoragePathIsAcceptedUnderEveryMultiInstanceSignal() {
-        AppProperties properties = new AppProperties();
-        properties.getFile().setStoragePath(this.sharedRoot.toAbsolutePath().toString());
-
-        assertThatCode(() -> new FileStorageMultiInstanceGuard(properties, env("h2tcp"))).doesNotThrowAnyException();
-        assertThatCode(() -> new FileStorageMultiInstanceGuard(properties, env("postgresql")))
-            .doesNotThrowAnyException();
-        assertThatCode(() -> new FileStorageMultiInstanceGuard(properties, env("cluster", "multi-instance")))
-            .doesNotThrowAnyException();
-    }
-
-    @Test
     void relativePathRejectionNeverEchoesTheConfiguredPath() {
         String configured = "./data/tenant-secret-files";
-        AppProperties properties = new AppProperties();
-        properties.getFile().setStoragePath(configured);
+        AppProperties properties = properties(configured);
 
-        assertThatThrownBy(() -> new FileStorageMultiInstanceGuard(properties, env("h2tcp")))
+        assertThatThrownBy(() -> new FileStorageMultiInstanceGuard(properties))
             .isInstanceOf(IllegalStateException.class)
-            .hasMessageContaining("profile=h2tcp")
             .hasMessageContaining(FileStorageMultiInstanceGuard.STORAGE_PATH_PROPERTY)
+            .hasMessageContaining("absolute")
             .hasMessageNotContaining(configured)
+            .hasMessageNotContaining("profile=")
             .hasNoCause();
     }
 
     @Test
     void unresolvedPlaceholderRejectionNeverEchoesTheConfiguredValue() {
-        AppProperties properties = new AppProperties();
-        properties.getFile().setStoragePath("${APP_FILE_STORAGE_PATH}/tenant-secret-files");
+        AppProperties properties = properties("${APP_FILE_STORAGE_PATH}/tenant-secret-files");
 
-        assertThatThrownBy(() -> new FileStorageMultiInstanceGuard(properties, env("h2tcp")))
+        assertThatThrownBy(() -> new FileStorageMultiInstanceGuard(properties))
             .isInstanceOf(IllegalStateException.class)
             .hasMessageContaining("unresolved")
-            .hasMessageContaining("profile=h2tcp")
             .hasMessageNotContaining("${")
             .hasMessageNotContaining("tenant-secret-files")
             .hasNoCause();
     }
 
     @Test
-    void invalidPathFailureAndWarnNeverEchoTheConfiguredPath() {
+    void invalidPathFailureAndWarnKeepSanitizedThrowableWithoutConfiguredPath() {
         String marker = "tenant-secret-files";
-        AppProperties properties = new AppProperties();
-        properties.getFile().setStoragePath("/srv/" + marker + "\u0000broken");
+        AppProperties properties = properties("/srv/" + marker + "\u0000broken");
 
-        assertThatThrownBy(() -> new FileStorageMultiInstanceGuard(properties, env("h2tcp")))
+        Throwable thrown = catchThrowable(() -> new FileStorageMultiInstanceGuard(properties));
+        assertThat(thrown)
             .isInstanceOf(IllegalStateException.class)
             .hasMessageContaining("is not a valid path")
-            .hasMessageContaining("profile=h2tcp")
-            .hasMessageNotContaining(marker)
-            .hasNoCause();
+            .hasMessageNotContaining(marker);
+        assertThat(thrown.getCause()).isInstanceOf(InvalidPathException.class);
+        InvalidPathException sanitized = (InvalidPathException) thrown.getCause();
+        assertThat(sanitized.getInput()).isEmpty();
+        assertThat(sanitized.getReason()).isNotBlank();
+        assertThat(sanitized.getMessage()).doesNotContain(marker).contains(sanitized.getReason());
 
         assertThat(this.logAppender.list).as("无效路径必须先留一条可观测的 WARN").isNotEmpty();
-        for (ILoggingEvent event : this.logAppender.list) {
-            assertThat(event.getFormattedMessage()).doesNotContain(marker);
-            assertThat(event.getThrowableProxy())
-                .as("原始 InvalidPathException 的消息含路径，不得作为 Throwable 记录")
-                .isNull();
-        }
+        ILoggingEvent event = this.logAppender.list.getLast();
+        assertThat(event.getFormattedMessage())
+            .contains(FileStorageMultiInstanceGuard.STORAGE_PATH_PROPERTY)
+            .doesNotContain(marker);
+        assertThat(event.getThrowableProxy()).as("WARN 必须保留脱敏 Throwable").isNotNull();
+        assertThat(event.getThrowableProxy().getClassName()).isEqualTo(InvalidPathException.class.getName());
+        assertThat(event.getThrowableProxy().getMessage())
+            .doesNotContain(marker)
+            .contains(sanitized.getReason());
     }
 
-    private static MockEnvironment env(String... profiles) {
-        MockEnvironment environment = new MockEnvironment();
-        environment.setActiveProfiles(profiles);
-        return environment;
+    private static AppProperties properties(String storagePath) {
+        AppProperties properties = new AppProperties();
+        properties.getFile().setStoragePath(storagePath);
+        return properties;
+    }
+
+    private static String failureMessage(AppProperties properties) {
+        try {
+            new FileStorageMultiInstanceGuard(properties);
+            return null;
+        }
+        catch (IllegalStateException ex) {
+            return ex.getMessage();
+        }
     }
 }

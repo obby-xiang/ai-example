@@ -54,7 +54,7 @@ import static org.mockito.Mockito.when;
         "spring.datasource.url=jdbc:h2:mem:p16-stale-multi;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=10000",
         "app.job.runner-active-store=redis",
         "app.job.demo-batch-delay-ms=0",
-        "app.file.storage-path=./target/p16-stale-multi-files"
+        "app.file.storage-path=${java.io.tmpdir}/p16-stale-multi-files"
 })
 @Transactional
 class StaleJobRecoveryMultiInstanceTest {

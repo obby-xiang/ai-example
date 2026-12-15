@@ -127,7 +127,7 @@ PREVIEW_DB_URL="jdbc:h2:file:./data/config_mgr_db_htax_20261203_0021_v1;DB_CLOSE
   bash scripts/local/start-backend.sh > "<RUNTIME_LOG_DIR>/backend-final-regression.log" 2>&1
 ```
 
-- 脚本进入 `backend/` 后启动 `config-mgr.jar`，参数为 `--server.port=8081 --spring.datasource.url=$PREVIEW_DB_URL --app.ai.memory.min-messages=30`。
+- 脚本进入 `backend/` 后启动 `config-mgr.jar`，参数为 `--server.port=8081 --spring.datasource.url=$PREVIEW_DB_URL --app.ai.memory.min-messages=30 --app.file.storage-path="$repo_root/backend/data/files"`（仓库绝对路径，满足所有部署统一绝对路径校验）。
 - 端口固定 **8081**；数据库固定 `backend/data/config_mgr_db_htax_20261203_0021_v1.mv.db`。脚本缺省 `config_mgr_db_local` 不是本次真实回归库。
 - **禁止**不设置 `PREVIEW_DB_URL`、使用应用默认 `config_mgr_db`、新建临时库、使用其他端口、用 IDEA 默认 run config 或 `spring-boot:run` 代替。
 - 若 IDEA 后端占用 8081，必须先关闭；启动脚本只会清理命令行含 `config-mgr.jar` 的对应进程。

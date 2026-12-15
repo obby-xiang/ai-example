@@ -31,7 +31,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 @TestPropertySource(properties = {
 		"spring.datasource.url=jdbc:h2:mem:health-ready-wiring;DB_CLOSE_DELAY=-1",
-		"app.file.storage-path=./target/health-ready-storage"
+		"app.file.storage-path=${java.io.tmpdir}/health-ready-storage"
 })
 class HealthEndpointWiringTest {
 

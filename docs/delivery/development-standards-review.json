@@ -1023,6 +1023,92 @@
           "reason": "已逐文件逐 hunk 核对 9 文件暂存区（frontend/src/stores/ai.ts 与 8 个 frontend/tests 文件，测试按规则排除在指纹外，无其他模块/后端/.superpowers 暂存）；仓外日志保存 d21-final-typecheck-20261215.log、d21-final-lint-20261215.log、d21-final-build-20261215.log 均退出 0，D21 单文件 6/6 与 14 文件 122/122 通过（d21-quality-green-20261215.log、d21-quality-related-20261215.log，K3 复核 d21-k3-comment-green-20261215.log 6/6）；真实浏览器/E2E/完整 D21 与 tabId 线上协议为 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:89899f5eb1d14098e46c2891da5f1818c21cdf48a42e19d4219c12656d6842f6",
+      "status": "reviewed",
+      "reason": "逐文件逐 hunk 核对暂存区仅含独立 K3 scoped APPROVED 的 pure-g3 包 40 文件，非测试 covered 7 文件与 pure-g3.diff 一致（cached diff 使用 --abbrev=7 与 pure-g3.diff SHA-256 06e6bf5c... 完全相同）：RedisClusterScanSupport.java 删除拓扑连接类型/节点遍历与单机分支，统一 StringRedisTemplate.scan 有界扫描、三维 ScanBudget 与失败关闭；FileStorageMultiInstanceGuard.java 构造期统一绝对路径校验、删除 multiInstance/profile/JDBC 旁路、单参构造器、InvalidPathException 脱敏 WARN/cause；AppProperties.java 删除 app.file.multi-instance 并改默认绝对路径；application.yml 仅保留 app.file hunk，application-cluster.yml 仅改注释；RedisChatMemoryRepository.java 仅保留两处扫描 Javadoc hunk；AGENTS.md 同步启动参数；27 个路径测试与 test resources 仅保留绝对路径/test resources hunk，排除并行 CAS/知识库注释/TenantContextExtension/取消脚本桩/两个未跟踪测试。4 个后端生产 Java 文件已按门禁执行 IDEA Reformat Code，仅 RedisChatMemoryRepository 并行 InterruptedException catch 换行产生工作区格式变化且未纳入 cached；当前工作区主源码真实 Maven compile（g3 隔离 target）退出 0，仓外日志为 g3/commit-compile-20261215.log。推送后运行 G3 31 项与受影响 201 项回归并追加 remediation-g3-report.md；真实 Redis Cluster、多实例、全量、服务启动仍为 NOT_RUN。",
+      "reviewedAt": "2026-12-15T16:53:48+08:00",
+      "reviewer": "agent-385 / DeepSeek/deepseek-flash（G3 提交与最终回归代理）",
+      "specChanges": [
+        {
+          "change": "删除 app.file.multi-instance 配置键，所有部署统一要求绝对路径；默认 storage-path 改为 ${user.home}/config-mgr/files 并支持 APP_FILE_STORAGE_PATH 覆盖",
+          "reason": "按 G3 拓扑中性与所有部署统一绝对路径校验要求，删除部署形态/profile/JDBC 旁路及多实例开关",
+          "impact": "任何部署的相对路径、空白或未解析占位符均启动失败；绝对路径部署与 APP_FILE_STORAGE_PATH 覆盖保持可用"
+        },
+        {
+          "change": "Redis 会话枚举扫描统一为 StringRedisTemplate.scan 同一有界抽象，null cursor/运行时失败统一失败关闭",
+          "reason": "删除 RedisClusterConnection/ClusterNode 拓扑分支、节点遍历与单机降级，保持三维 ScanBudget 与有序去重",
+          "impact": "standalone 与 Cluster 使用同一入口与错误语义；真实 Redis Cluster 行为依据当前 Spring Data Redis 与 Lettuce 契约，运行验证 NOT_RUN"
+        }
+      ],
+      "files": [
+        {
+          "path": "AGENTS.md",
+          "status": "checked",
+          "reason": "仅暂存启动参数文档单个 hunk：补入 --app.file.storage-path=\"$repo_root/backend/data/files\" 以匹配所有部署统一绝对路径校验；无其他文档 hunk。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/memory/RedisChatMemoryRepository.java",
+          "status": "checked",
+          "reason": "仅暂存两处扫描 Javadoc hunk：类级会话枚举说明改为统一有界扫描抽象，findConversationIds 注释同步 standalone/Cluster 同一抽象；CAS 退避/MergeOutcome/InterruptedException catch 等并行 hunk 未暂存，IDEA Reformat 仅在工作区改动该并行 catch 换行且未纳入 cached。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/RedisClusterScanSupport.java",
+          "status": "checked",
+          "reason": "仅暂存 G3 扫描重构 hunk：移除 RedisClusterConnection/ClusterNode/ConnectionFactory 类型判断与节点遍历，统一 template.scan 与 Cursor；保持三维 ScanBudget、LinkedHashSet 有序去重和 try-with-resources 关闭游标；null cursor 与运行时异常统一包装 AiStateUnavailableException 失败关闭，不返回部分结果。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/config/AppProperties.java",
+          "status": "checked",
+          "reason": "仅暂存 G3 hunk：删除 FileStorage.multiInstance 字段及 Javadoc，storagePath 默认改为 user.home/config-mgr/files 绝对路径；保留 Lombok 访问器，未改其他配置属性。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/file/FileStorageMultiInstanceGuard.java",
+          "status": "checked",
+          "reason": "仅暂存 G3 hunk：构造器仅接收 AppProperties，删除 multiInstance/profile/JDBC 旁路；所有部署无条件绝对路径校验，空白/未解析占位符/相对路径失败关闭；InvalidPathException 构造脱敏 cause 供 WARN 与抛出异常保留 Throwable 且不回显路径。"
+        },
+        {
+          "path": "backend/src/main/resources/application-cluster.yml",
+          "status": "checked",
+          "reason": "仅暂存 G3 注释 hunk：将 cluster profile 存储路径说明改为所有部署统一绝对路径约束；未改其他 cluster 配置属性。"
+        },
+        {
+          "path": "backend/src/main/resources/application.yml",
+          "status": "checked",
+          "reason": "仅暂存 app.file 单个 hunk：删除 app.file.multi-instance 声明，storage-path 默认改为 ${APP_FILE_STORAGE_PATH:${user.home}/config-mgr/files} 并更新注释；app.ai.knowledge 并行注释 hunk 未暂存。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增或升级依赖；扫描复用 Spring Data Redis StringRedisTemplate.scan 与 Cursor，Guard 复用 Path/InvalidPathException 与 LogThrottler，未手写公共工具替代；backend/pom.xml 并行改动未暂存。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "4 个后端生产 Java 文件已按门禁执行 IDEA Reformat Code；G3 暂存 hunk 无格式变化，RedisChatMemoryRepository 仅并行 InterruptedException catch 换行被格式化且未纳入 cached。纯包无新增废弃 API、包装类型比较或 Lombok equals/hashCode，已与 K3 审阅版本逐 hunk 一致。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "Guard 无效路径使用脱敏 InvalidPathException 保留 Throwable 于 WARN 与抛出 cause；Scan 失败/null cursor 统一失败关闭，不吞错不返回部分结果；G3 包不包含并行 InterruptedException catch，所有 catch 仍保留 WARN 与 Throwable。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "G3 仅修改后端 Redis 扫描、文件存储路径校验、配置与测试适配，未改前端组件、用户文案或交互；AGENTS.md 启动参数文档变更不影响 ToC 交互。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "会话枚举扫描使用统一有界 SCAN 与三维预算，保持会话过滤、反转义、有序去重；未改 Redis 协议键/TTL/状态机或数据库访问；文件存储路径所有部署统一绝对校验，不以本地内存作为跨实例事实源。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未修改 SSE 帧结构、模型协议文本解析、文本截断或 Unicode/字素簇处理；扫描仅处理会话 id 键过滤与反转义，保持既有实现。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "暂存区仅含 pure-g3.diff 40 文件，cached diff 使用 --abbrev=7 与 pure-g3.diff SHA-256 06e6bf5c... 完全一致，未夹带 CAS/KB 注释/TenantContextExtension/取消脚本桩/两个未跟踪测试；IDEA Reformat 后仅工作区并行 catch 换行未暂存；当前工作区主源码真实 Maven compile 退出 0（仓外日志 g3/commit-compile-20261215.log）；check-d6-sync --standards 与完整 pre-commit 执行记录及推送后 G3 31 项/受影响 201 项回归结果追加至 remediation-g3-report.md，真实 Cluster/多实例/全量/服务启动为 NOT_RUN。"
+        }
+      }
     }
   ]
 }

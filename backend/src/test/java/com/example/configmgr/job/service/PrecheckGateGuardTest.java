@@ -63,7 +63,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @TestPropertySource(properties = {
         "spring.datasource.url=jdbc:h2:mem:s5f-precheck-gate;DB_CLOSE_DELAY=-1",
         "app.job.demo-batch-delay-ms=0",
-        "app.file.storage-path=./target/s5f-test-files"
+        "app.file.storage-path=${java.io.tmpdir}/s5f-test-files"
 })
 class PrecheckGateGuardTest {
 

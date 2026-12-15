@@ -47,7 +47,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @TestPropertySource(properties = {
         "spring.datasource.url=jdbc:h2:mem:t3b-export-issues;DB_CLOSE_DELAY=-1",
         "app.job.demo-batch-delay-ms=0",
-        "app.file.storage-path=./target/t3b-export-issues-files"
+        "app.file.storage-path=${java.io.tmpdir}/t3b-export-issues-files"
 })
 class ExportJobRunnerIssuesTest {
 

@@ -51,7 +51,7 @@ import static org.mockito.Mockito.when;
 @TestPropertySource(properties = {
         "spring.datasource.url=jdbc:h2:mem:r113-runner-liveness;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=10000",
         "app.job.demo-batch-delay-ms=0",
-        "app.file.storage-path=./target/r113-liveness-test-files"
+        "app.file.storage-path=${java.io.tmpdir}/r113-liveness-test-files"
 })
 class TaskDeleteRunnerLivenessTest {
 

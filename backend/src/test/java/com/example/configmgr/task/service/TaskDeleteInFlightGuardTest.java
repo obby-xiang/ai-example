@@ -53,7 +53,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 @TestPropertySource(properties = {
         "spring.datasource.url=jdbc:h2:mem:r113-task-delete;DB_CLOSE_DELAY=-1",
-        "app.file.storage-path=./target/r113-test-files",
+        "app.file.storage-path=${java.io.tmpdir}/r113-test-files",
         "app.job.demo-batch-delay-ms=0"
 })
 class TaskDeleteInFlightGuardTest {

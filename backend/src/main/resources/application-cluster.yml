@@ -13,9 +13,9 @@ spring:
     activate:
       on-profile: cluster
 
-  # 多实例提醒：本 profile 同时被 FileStorageMultiInstanceGuard 视为"多实例部署"，
-  # app.file.storage-path 必须是共享存储的**绝对路径**（相对路径随各实例 JVM 工作目录漂移，
-  # 同一存储键会解析到不同目录）；配错即启动失败，而不是静默各写各的盘。
+  # 文件存储：所有部署（无论 standalone 还是 Cluster）统一要求 app.file.storage-path 为**绝对路径**；
+  # 相对路径随各实例 JVM 工作目录漂移，同一存储键会解析到不同目录；
+  # 配错即启动失败，而不是静默各写各的盘（由 FileStorageMultiInstanceGuard 校验）。
   #   例：APP_FILE_STORAGE_PATH=/mnt/shared/config-mgr/files
   data:
     redis:

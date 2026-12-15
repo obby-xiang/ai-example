@@ -44,7 +44,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @TestPropertySource(properties = {
         "spring.datasource.url=jdbc:h2:mem:r113-delete-create-race;DB_CLOSE_DELAY=-1",
         "app.job.demo-batch-delay-ms=0",
-        "app.file.storage-path=./target/r113-race-test-files"
+        "app.file.storage-path=${java.io.tmpdir}/r113-race-test-files"
 })
 class TaskDeleteJobCreateConcurrencyTest {
 

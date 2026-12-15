@@ -24,7 +24,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @TestPropertySource(properties = {
         "spring.datasource.url=jdbc:h2:mem:r152-late-completion;DB_CLOSE_DELAY=-1",
         "app.job.demo-batch-delay-ms=0",
-        "app.file.storage-path=./target/r152-late-completion-files"
+        "app.file.storage-path=${java.io.tmpdir}/r152-late-completion-files"
 })
 class JobTerminalWriterLateCompletionTest {
 

@@ -54,7 +54,7 @@ import static org.mockito.Mockito.when;
         // 看门狗不参与本类判据（终态必须由执行器自己写，不得靠 30min 兜底）
         "app.job.watchdog.scan-period=1h",
         "app.job.demo-batch-delay-ms=0",
-        "app.file.storage-path=./target/zero-item-files"
+        "app.file.storage-path=${java.io.tmpdir}/zero-item-files"
 })
 class ZeroItemJobTerminalTest {
 

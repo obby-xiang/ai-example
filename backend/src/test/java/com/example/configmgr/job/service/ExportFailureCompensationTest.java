@@ -47,7 +47,7 @@ import static org.mockito.Mockito.when;
 @TestPropertySource(properties = {
         "spring.datasource.url=jdbc:h2:mem:i4-export-failure;DB_CLOSE_DELAY=-1",
         "app.job.demo-batch-delay-ms=0",
-        "app.file.storage-path=./target/i4-export-failure-files"
+        "app.file.storage-path=${java.io.tmpdir}/i4-export-failure-files"
 })
 class ExportFailureCompensationTest {
 

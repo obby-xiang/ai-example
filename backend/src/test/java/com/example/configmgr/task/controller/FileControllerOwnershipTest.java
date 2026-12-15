@@ -37,7 +37,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 @TestPropertySource(properties = {
         "spring.datasource.url=jdbc:h2:mem:b5a-file-ownership;DB_CLOSE_DELAY=-1",
-        "app.file.storage-path=./target/b5a-file-ownership"
+        "app.file.storage-path=${java.io.tmpdir}/b5a-file-ownership"
 })
 class FileControllerOwnershipTest {
 

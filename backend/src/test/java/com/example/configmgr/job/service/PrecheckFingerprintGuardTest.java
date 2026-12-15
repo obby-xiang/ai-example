@@ -57,7 +57,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @TestPropertySource(properties = {
         "spring.datasource.url=jdbc:h2:mem:t3b-precheck-fingerprint;DB_CLOSE_DELAY=-1",
         "app.job.demo-batch-delay-ms=0",
-        "app.file.storage-path=./target/t3b-precheck-fingerprint-files"
+        "app.file.storage-path=${java.io.tmpdir}/t3b-precheck-fingerprint-files"
 })
 class PrecheckFingerprintGuardTest {
 

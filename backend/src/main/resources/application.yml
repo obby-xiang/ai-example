@@ -409,14 +409,11 @@ app:
   file:
     # 文件存储基目录（上传件/导出件/表单附件）。
     # 库里只存 UUID 相对键（uuid.xlsx），实际路径每次由本键解析 —— 换工作目录/换机器不再让历史引用失效。
-    # 多实例判据（任一成立即**必须配绝对路径**）：app.file.multi-instance=true，或激活以下 profile：
-    #   cluster（Redis Cluster）/ multi-instance / h2tcp（H2 TCP 共享库）/ postgresql（共享库切换）。
-    # 相对路径按各实例 JVM 工作目录解析，同一键在 A/B 会落到不同目录（A 写、B 读不到）。
-    # 启动期由 file/FileStorageMultiInstanceGuard fail-fast；默认单实例开发不校验，相对路径照旧可用。
-    # 环境变量：APP_FILE_STORAGE_PATH
-    storage-path: ./data/files
-    # 显式多实例开关（默认 false）：没有多实例 profile 的部署用本键开启同样的绝对路径校验。
-    multi-instance: false
+    # 所有部署形态统一要求绝对路径：相对路径按各实例 JVM 工作目录解析，同一键在 A/B 会落到不同目录
+    # （A 写、B 读不到）。
+    # 默认落在 ${user.home}/config-mgr/files；启动期由 file/FileStorageMultiInstanceGuard fail-fast，
+    # 部署可用环境变量 APP_FILE_STORAGE_PATH 覆盖为共享存储的绝对路径。
+    storage-path: ${APP_FILE_STORAGE_PATH:${user.home}/config-mgr/files}
   # ── 浏览器跨源边界（SEC-03）────────────────────────────────────────────────
   # 逗号分隔的 Spring origin pattern（可含 http://host:* 形态的端口通配，但不允许裸 *）。
   # 默认只放行本机开发前端（localhost / 127.0.0.1）；部署 profile 必须显式配置真实前端源

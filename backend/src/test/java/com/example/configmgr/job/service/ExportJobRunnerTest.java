@@ -42,7 +42,7 @@ import static org.mockito.Mockito.when;
 @TestPropertySource(properties = {
         "spring.datasource.url=jdbc:h2:mem:export-frozen-input;DB_CLOSE_DELAY=-1",
         "app.job.demo-batch-delay-ms=0",
-        "app.file.storage-path=./target/export-frozen-input-files"
+        "app.file.storage-path=${java.io.tmpdir}/export-frozen-input-files"
 })
 class ExportJobRunnerTest {
 

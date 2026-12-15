@@ -415,8 +415,17 @@ final class PurgeFakeRedis {
 			}
 			return removed;
 		});
-		// Cluster-safe scanner 的真实调用路径：StringRedisTemplate -> ConnectionFactory -> Connection。
-		// 不再为 template.scan 打桩（生产已禁止该调用；替身也不应替它自证）。
+		when(this.redis.scan(any(ScanOptions.class))).thenAnswer(invocation -> {
+			if (this.failScan) {
+				throw new IllegalStateException("模拟 SCAN 失败");
+			}
+			ScanOptions options = invocation.getArgument(0);
+			List<String> source = new ArrayList<>(allKeys());
+			source.addAll(this.standaloneScanDuplicates);
+			return stringCursorMatching(options == null ? null : options.getPattern(), source, () -> {
+				this.standaloneCursorCloses++;
+			});
+		});
 		when(this.redis.getConnectionFactory()).thenReturn(this.connectionFactory);
 		when(this.connectionFactory.getConnection()).thenAnswer(invocation -> this.clusterMode
 				? this.clusterConnection : this.standaloneConnection);
@@ -1029,6 +1038,16 @@ final class PurgeFakeRedis {
 		return new BytesCursor(keys, onClose, this.beforeHasNext, this.hasNextCalls);
 	}
 
+	private Cursor<String> stringCursorMatching(String glob, Collection<String> source, Runnable onClose) {
+		List<String> keys = new ArrayList<>();
+		for (String key : source) {
+			if (glob == null || globMatches(glob, key)) {
+				keys.add(key);
+			}
+		}
+		return new StringCursor(keys, onClose, this.beforeHasNext, this.hasNextCalls);
+	}
+
 	/** 增加一个 cluster master（默认无键；测试显式分配）。 */
 	RedisClusterNode addClusterMaster(String host, int port) {
 		RedisClusterNode node = mock(RedisClusterNode.class);
@@ -1198,6 +1217,69 @@ final class PurgeFakeRedis {
 		@Override
 		public void close() {
 			this.closed = true;
+		}
+
+		@Override
+		public boolean isClosed() {
+			return this.closed;
+		}
+
+		@Override
+		public long getCursorId() {
+			return 0;
+		}
+
+		@Override
+		public Cursor.CursorId getId() {
+			return Cursor.CursorId.of(0);
+		}
+
+		@Override
+		public long getPosition() {
+			return 0;
+		}
+
+	}
+
+	private static final class StringCursor implements Cursor<String> {
+
+		private final Iterator<String> iterator;
+
+		private final Runnable onClose;
+
+		private final Runnable beforeHasNext;
+
+		private final AtomicInteger hasNextCalls;
+
+		private boolean closed;
+
+		StringCursor(List<String> keys, Runnable onClose, Runnable beforeHasNext, AtomicInteger hasNextCalls) {
+			this.iterator = keys.iterator();
+			this.onClose = onClose;
+			this.beforeHasNext = beforeHasNext;
+			this.hasNextCalls = hasNextCalls;
+		}
+
+		@Override
+		public boolean hasNext() {
+			this.hasNextCalls.incrementAndGet();
+			if (this.beforeHasNext != null) {
+				this.beforeHasNext.run();
+			}
+			return !this.closed && this.iterator.hasNext();
+		}
+
+		@Override
+		public String next() {
+			return this.iterator.next();
+		}
+
+		@Override
+		public void close() {
+			if (!this.closed) {
+				this.closed = true;
+				this.onClose.run();
+			}
 		}
 
 		@Override

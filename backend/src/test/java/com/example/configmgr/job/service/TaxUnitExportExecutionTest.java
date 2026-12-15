@@ -39,7 +39,7 @@ import static org.mockito.Mockito.when;
 @TestPropertySource(properties = {
         "spring.datasource.url=jdbc:h2:mem:htax-export-tax-unit;DB_CLOSE_DELAY=-1",
         "app.job.demo-batch-delay-ms=0",
-        "app.file.storage-path=./target/htax-export-tax-unit-files"
+        "app.file.storage-path=${java.io.tmpdir}/htax-export-tax-unit-files"
 })
 class TaxUnitExportExecutionTest {
 

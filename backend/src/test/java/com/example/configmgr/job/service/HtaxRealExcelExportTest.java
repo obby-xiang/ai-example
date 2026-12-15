@@ -54,7 +54,7 @@ import static org.mockito.Mockito.when;
 @TestPropertySource(properties = {
         "spring.datasource.url=jdbc:h2:mem:htax-real-excel-export;DB_CLOSE_DELAY=-1",
         "app.job.demo-batch-delay-ms=0",
-        "app.file.storage-path=./target/htax-real-excel-export-files"
+        "app.file.storage-path=${java.io.tmpdir}/htax-real-excel-export-files"
 })
 class HtaxRealExcelExportTest {
 

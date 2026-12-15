@@ -61,7 +61,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 @TestPropertySource(properties = {
         "spring.datasource.url=jdbc:h2:mem:r1-fix-round1;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=10000",
         "app.job.demo-batch-delay-ms=0",
-        "app.file.storage-path=./target/r1-fix-round1-files"
+        "app.file.storage-path=${java.io.tmpdir}/r1-fix-round1-files"
 })
 class JobSideWriteGuardTest {
 

@@ -43,7 +43,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @TestPropertySource(properties = {
         "spring.datasource.url=jdbc:h2:mem:r137-ai-tools-throw;DB_CLOSE_DELAY=-1",
         "app.job.demo-batch-delay-ms=0",
-        "app.file.storage-path=./target/r137-ai-tools-throw-files"
+        "app.file.storage-path=${java.io.tmpdir}/r137-ai-tools-throw-files"
 })
 class AiToolsThrowPathTest {
 

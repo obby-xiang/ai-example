@@ -46,7 +46,7 @@ import static org.assertj.core.api.Assertions.assertThat;
         "app.task.sse.cross-instance-store=memory",
         "app.job.watchdog.scan-period=1h",
         "app.job.demo-batch-delay-ms=0",
-        "app.file.storage-path=./target/job-rollback-files"
+        "app.file.storage-path=${java.io.tmpdir}/job-rollback-files"
 })
 class JobRollbackTerminalFallbackTest {
 

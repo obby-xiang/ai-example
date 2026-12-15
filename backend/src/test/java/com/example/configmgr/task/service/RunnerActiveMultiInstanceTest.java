@@ -54,7 +54,7 @@ import static org.mockito.Mockito.when;
         "spring.datasource.url=jdbc:h2:mem:r113-runner-multi;DB_CLOSE_DELAY=-1",
         "app.job.runner-active-store=redis",
         "app.job.demo-batch-delay-ms=0",
-        "app.file.storage-path=./target/r113-multi-test-files"
+        "app.file.storage-path=${java.io.tmpdir}/r113-multi-test-files"
 })
 class RunnerActiveMultiInstanceTest {
 

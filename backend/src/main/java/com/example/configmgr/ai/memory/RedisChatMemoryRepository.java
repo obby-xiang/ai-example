@@ -94,7 +94,7 @@ import com.example.configmgr.ai.tenant.TenantKeyScope;
  * <h2>会话枚举（SPI 的 {@link #findConversationIds()}）</h2>
  * <ul>
  * <li>唯一真实来源是<b>数据键本身</b>：按<b>当前身份</b>的命名空间
- * {@code chat:mem:<tenantId>:<userId>:{<escapedId>}} 做<b>有界 SCAN</b>（Cluster 下逐 master 节点扫描），
+ * {@code chat:mem:<tenantId>:<userId>:{<escapedId>}} 通过统一有界扫描抽象执行 SCAN，
  * 只接受"以右花括号结尾"的数据键（排除 staging / :ver / :gen），反转义 id 后去重排序。</li>
  * <li><b>为什么不返回空表/抛错</b>：那是 SPI 的调用方（会话列举、诊断）会当成"没有会话"的假事实，
  * 抛 {@code UnsupportedOperationException} 更会让整条调用链失败；而数据键确实携带着 id，
@@ -408,9 +408,9 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
      * <li>只接受以右花括号结尾的键 —— 数据键的 tag 就是这个 id；{@code :ver} / {@code :gen} /
      *     {@code staging:} 三类键因此不会混进来；</li>
      * <li>反转义 hash tag 内的 id，去重、排序后返回（真实 id，不是"假空"）；</li>
-     * <li>standalone/Cluster 逐 master 均由 helper 关闭连接和游标并全局去重；结果键数、游标推进和
-     *     总工作时间均有上限，零匹配的大 keyspace 也受工作量预算约束；</li>
-     * <li>超限或任一 master 失败都抛出 {@code AiStateUnavailableException}，不返回部分集合。</li>
+     * <li>standalone 与 Cluster 走同一有界扫描抽象，游标关闭、全局去重、结果键数、游标推进和
+     *     总工作时间预算一致；零匹配的大 keyspace 也受工作量预算约束；</li>
+     * <li>超限或扫描失败都抛出 {@code AiStateUnavailableException}，不返回部分集合。</li>
      * </ul>
      *
      * <p><b>成本与口径</b>：SCAN 是 O(keyspace) 的遍历，本方法因此<b>只服务 SPI/诊断</b>（生产主链路

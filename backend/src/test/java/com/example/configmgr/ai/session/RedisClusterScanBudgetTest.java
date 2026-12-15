@@ -2,19 +2,18 @@ package com.example.configmgr.ai.session;
 
 import com.example.configmgr.common.AiStateUnavailableException;
 import org.junit.jupiter.api.Test;
-import org.springframework.data.redis.connection.RedisClusterNode;
 import org.springframework.data.redis.core.ScanOptions;
 
 import java.time.Duration;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.LockSupport;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
-import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 
 class RedisClusterScanBudgetTest {
 
@@ -39,7 +38,7 @@ class RedisClusterScanBudgetTest {
 		assertThatThrownBy(() -> scan(RedisClusterScanSupport.ScanBudget.of(10, 1, Duration.ofSeconds(2))))
 			.isInstanceOf(AiStateUnavailableException.class);
 		assertThat(this.fake.standaloneCursorCloses).isEqualTo(1);
-		assertThat(this.fake.standaloneConnectionCloses).hasValue(1);
+		verify(this.fake.redis, never()).getConnectionFactory();
 	}
 
 	@Test
@@ -51,11 +50,11 @@ class RedisClusterScanBudgetTest {
 			.isInstanceOf(AiStateUnavailableException.class);
 		assertThat(this.fake.hasNextCalls).hasValue(1);
 		assertThat(this.fake.standaloneCursorCloses).isEqualTo(1);
-		assertThat(this.fake.standaloneConnectionCloses).hasValue(1);
+		verify(this.fake.redis, never()).getConnectionFactory();
 	}
 
 	@Test
-	void exactMaxKeysWithOnlyDuplicateResultsOnSameNodeIsAccepted() {
+	void exactMaxKeysWithDuplicateResultsIsAccepted() {
 		pending("s-1");
 		this.fake.standaloneScanDuplicates.add(PENDING_PREFIX + "s-1");
 
@@ -64,82 +63,54 @@ class RedisClusterScanBudgetTest {
 		assertThat(scanned).containsExactly(PENDING_PREFIX + "s-1");
 		assertThat(this.fake.hasNextCalls).hasValue(3);
 		assertThat(this.fake.standaloneCursorCloses).isEqualTo(1);
-		assertThat(this.fake.standaloneConnectionCloses).hasValue(1);
+		verify(this.fake.redis, never()).getConnectionFactory();
 	}
 
 	@Test
-	void exactMaxKeysWithOnlyDuplicateResultsAcrossMastersIsAccepted() {
+	void topologyModeDoesNotChangeBudgetOutcome() {
+		pending("s-1");
+		pending("s-2");
+		RedisClusterScanSupport.ScanBudget tight = RedisClusterScanSupport.ScanBudget.of(1, 10, Duration.ofSeconds(2));
+		this.fake.clusterMode = false;
+		Throwable standalone = catchThrowable(() -> scan(tight));
 		this.fake.clusterMode = true;
-		RedisClusterNode first = this.fake.addClusterMaster("10.0.0.1", 7001);
-		RedisClusterNode second = this.fake.addClusterMaster("10.0.0.2", 7001);
-		this.fake.assignToMaster(first, PENDING_PREFIX + "s-1");
-		this.fake.assignToMaster(second, PENDING_PREFIX + "s-1");
+		Throwable cluster = catchThrowable(() -> scan(tight));
 
-		List<String> scanned = scan(RedisClusterScanSupport.ScanBudget.of(1, 10, Duration.ofSeconds(2)));
-
-		assertThat(scanned).containsExactly(PENDING_PREFIX + "s-1");
-		assertThat(this.fake.closedNodeCursors).containsExactlyInAnyOrder(first, second);
-		assertThat(this.fake.clusterConnectionCloses).hasValue(1);
+		assertThat(standalone).isInstanceOf(AiStateUnavailableException.class);
+		assertThat(cluster).isInstanceOf(AiStateUnavailableException.class);
+		assertThat(cluster.getClass()).isEqualTo(standalone.getClass());
+		verify(this.fake.redis, never()).getConnectionFactory();
 	}
 
 	@Test
-	void standaloneConnectionTimeoutRejectsNullCursor() {
-		doAnswer(invocation -> {
-			LockSupport.parkNanos(3_000_000_000L);
-			return this.fake.standaloneConnection;
-		}).when(this.fake.connectionFactory).getConnection();
-		when(this.fake.keyCommands.scan(any(ScanOptions.class))).thenReturn(null);
-
-		assertThatThrownBy(() -> scan(RedisClusterScanSupport.ScanBudget.of(10, 10, Duration.ofSeconds(2))))
-			.isInstanceOf(AiStateUnavailableException.class);
-		assertThat(this.fake.standaloneConnectionCloses).hasValue(1);
-	}
-
-	@Test
-	void standaloneScanTimeoutRejectsEmptyCursor() {
+	void templateScanTimeoutRejectsNullCursor() {
 		doAnswer(invocation -> {
 			LockSupport.parkNanos(3_000_000_000L);
 			return null;
-		}).when(this.fake.keyCommands).scan(any(ScanOptions.class));
+		}).when(this.fake.redis).scan(any(ScanOptions.class));
 
 		assertThatThrownBy(() -> scan(RedisClusterScanSupport.ScanBudget.of(10, 10, Duration.ofSeconds(2))))
 			.isInstanceOf(AiStateUnavailableException.class);
-		assertThat(this.fake.standaloneConnectionCloses).hasValue(1);
+		verify(this.fake.redis, never()).getConnectionFactory();
 	}
 
 	@Test
-	void clusterTopologyTimeoutRejectsBeforeAnyMasterScan() {
-		this.fake.clusterMode = true;
-		this.fake.addClusterMaster("10.0.0.1", 7001);
-		AtomicInteger scanCalls = new AtomicInteger();
-		doAnswer(invocation -> {
-			LockSupport.parkNanos(3_000_000_000L);
-			return this.fake.clusterMasters;
-		}).when(this.fake.clusterConnection).clusterGetNodes();
-		doAnswer(invocation -> {
-			scanCalls.incrementAndGet();
-			return null;
-		}).when(this.fake.clusterConnection).scan(any(RedisClusterNode.class), any(ScanOptions.class));
+	void nullCursorFailsClosedInsteadOfPretendingEmptyKeyspace() {
+		doAnswer(invocation -> null).when(this.fake.redis).scan(any(ScanOptions.class));
 
 		assertThatThrownBy(() -> scan(RedisClusterScanSupport.ScanBudget.of(10, 10, Duration.ofSeconds(2))))
 			.isInstanceOf(AiStateUnavailableException.class);
-		assertThat(scanCalls).hasValue(0);
-		assertThat(this.fake.clusterConnectionCloses).hasValue(1);
+		verify(this.fake.redis, never()).getConnectionFactory();
 	}
 
-	@Test
-	void allMasterNullCursorsCannotBypassDeadline() {
-		this.fake.clusterMode = true;
-		this.fake.addClusterMaster("10.0.0.1", 7001);
-		this.fake.addClusterMaster("10.0.0.2", 7001);
-		doAnswer(invocation -> {
-			LockSupport.parkNanos(3_000_000_000L);
+	private static Throwable catchThrowable(org.assertj.core.api.ThrowableAssert.ThrowingCallable callable) {
+		try {
+			callable.call();
 			return null;
-		}).when(this.fake.clusterConnection).scan(any(RedisClusterNode.class), any(ScanOptions.class));
-
-		assertThatThrownBy(() -> scan(RedisClusterScanSupport.ScanBudget.of(10, 10, Duration.ofSeconds(2))))
-			.isInstanceOf(AiStateUnavailableException.class);
-		assertThat(this.fake.clusterConnectionCloses).hasValue(1);
+		}
+		catch (Throwable ex) {
+			return ex;
+		}
 	}
 
 }

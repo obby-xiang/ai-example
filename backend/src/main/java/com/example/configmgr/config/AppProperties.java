@@ -10,6 +10,7 @@ import org.springframework.stereotype.Component;
 import lombok.Getter;
 import lombok.Setter;
 
+import java.nio.file.Path;
 import java.time.Duration;
 import java.time.temporal.ChronoUnit;
 
@@ -196,20 +197,9 @@ public class AppProperties {
     @Getter
     @Setter
     public static class FileStorage {
-        private String storagePath = "./data/files";
-
-        /**
-         * 显式多实例开关（{@code app.file.multi-instance}，默认 false）。
-         *
-         * <p>置 true 时，无论是否激活多实例 profile，都要求 {@link #storagePath} 为绝对路径
-         * （否则各实例按自己的 JVM 工作目录解析同一个相对键 → A 写 B 读不到）。
-         * 默认 false：单实例本地开发继续允许相对路径，行为不变。
-         *
-         * <p>多实例 profile（{@code cluster} / {@code multi-instance} / {@code h2tcp} /
-         * {@code postgresql}）即使不配置本键，也会被
-         * {@link com.example.configmgr.file.FileStorageMultiInstanceGuard} 视为多实例部署。
-         */
-        private boolean multiInstance = false;
+        private String storagePath = Path.of(System.getProperty("user.home"), "config-mgr", "files")
+                .toAbsolutePath()
+                .toString();
     }
 
     /**

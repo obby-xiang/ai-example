@@ -49,7 +49,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 @TestPropertySource(properties = {
         "spring.datasource.url=jdbc:h2:mem:r113-file-task-gone;DB_CLOSE_DELAY=-1",
-        "app.file.storage-path=./target/r113-file-task-gone"
+        "app.file.storage-path=${java.io.tmpdir}/r113-file-task-gone"
 })
 class FileControllerTaskGoneTest {
 
