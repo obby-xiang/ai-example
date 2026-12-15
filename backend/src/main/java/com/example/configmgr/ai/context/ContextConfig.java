@@ -4,10 +4,12 @@ import com.example.configmgr.ai.config.AiConfigService;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.db.AiProviderModel;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 import java.util.Objects;
+import java.util.concurrent.Executor;
 
 /**
  * 上下文能力的装配（上限解析 + 摘要客户端）。
@@ -41,11 +43,13 @@ public class ContextConfig {
      * <p>
      * 走 {@link ContextSummaryClient#production}：每次调用的 provider/model/options 由本轮
      * {@code ProviderRuntime} 传入，不持有注册表也不读全局默认；直接取 runtime 的 {@code ChatModel}，
-     * 不挂记忆 advisor —— 摘要是一次旁路请求，不能读写主会话记忆。
+     * 不挂记忆 advisor —— 摘要是一次旁路请求，不能读写主会话记忆。摘要与主对话共享同一个
+     * 有界、可停止的 {@code aiRunExecutor}，不设摘要私有线程池、队列或配额。
      */
     @Bean
-    public ContextSummaryClient contextSummaryClient(AiProperties properties) {
-        return ContextSummaryClient.production(properties);
+    public ContextSummaryClient contextSummaryClient(AiProperties properties,
+                                                     @Qualifier("aiRunExecutor") Executor modelCallExecutor) {
+        return ContextSummaryClient.production(properties, modelCallExecutor);
     }
 
     /**

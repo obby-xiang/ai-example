@@ -28,7 +28,14 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
 import org.slf4j.LoggerFactory;
+import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.metadata.ChatGenerationMetadata;
+import org.springframework.ai.chat.metadata.ChatResponseMetadata;
+import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.Generation;
+import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.definition.DefaultToolDefinition;
@@ -263,6 +270,37 @@ class ModelCallPreparerTest {
         assertThat(this.activeSummary.get().summaryId()).isEqualTo("old");
         verify(this.factStore, never()).publishSummary(anyString(), any(), anyLong(), anyLong(), any());
         verify(this.leaseService).release(this.lease);
+    }
+
+    @Test
+    void invalidFiveSectionSummaryFailsWithoutPublishingAndKeepsOldActive() {
+        seedLargeTurns();
+        this.activeSummary.set(activeSummary("old", 1L, 1L, "OLD-SUMMARY"));
+        ChatModel model = mock(ChatModel.class);
+        AssistantMessage bad = AssistantMessage.builder()
+                .content("目标与约束：A\n已完成动作：B").build();
+        when(model.call(any(Prompt.class))).thenReturn(new ChatResponse(
+                List.of(new Generation(bad, ChatGenerationMetadata.builder().finishReason("stop").build())),
+                ChatResponseMetadata.builder().model("model-a").build()));
+        this.runtime = new ProviderRuntime(1L, "test", "model-a", "http://localhost", "/chat/completions", "rk",
+                this.requestOptions, null, model, null);
+        ContextSummaryClient realClient = new ContextSummaryClient(this.properties, Runnable::run);
+        ModelCallPreparer realPreparer = new ModelCallPreparer(this.factStore, new ProjectionBuilder(),
+                new ContextBuilder(mock(TaskService.class)),
+                new ContextLimitResolver((providerId, modelId) -> 100_000), realClient,
+                this.leaseService, this.runStore, new BudgetPolicy(), this.properties);
+        try {
+            ModelCallPreparer.PreparedModelCall prepared = realPreparer.prepareModelCall(
+                    request(new BudgetPolicy.UsageAnchor(85_000L, 0L, false), false, null));
+
+            assertThat(prepared.compacted()).isFalse();
+            assertThat(prepared.reason()).isEqualTo("SUMMARY_FAILED");
+            assertThat(this.activeSummary.get().summaryId()).isEqualTo("old");
+            verify(this.factStore, never()).publishSummary(anyString(), any(), anyLong(), anyLong(), any());
+            verify(this.leaseService).release(this.lease);
+        } finally {
+            realClient.close();
+        }
     }
 
     @Test

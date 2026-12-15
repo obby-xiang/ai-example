@@ -1433,9 +1433,7 @@ public class ResilientChatService {
         ChatOptions base = runtime == null ? null : runtime.chatModel().getDefaultOptions();
         OpenAiChatOptions options = base instanceof OpenAiChatOptions openAiOptions
                 ? OpenAiChatOptions.fromOptions(openAiOptions) : OpenAiChatOptions.builder().build();
-        if (options.getMaxTokens() == null) {
-            options.setMaxTokens(com.example.configmgr.ai.context.BudgetConfigFactory.FROZEN_OUTPUT_RESERVE);
-        }
+        options.setMaxTokens(com.example.configmgr.ai.context.BudgetConfigFactory.FROZEN_OUTPUT_RESERVE);
         options.setToolCallbacks(callbacks);
         options.setInternalToolExecutionEnabled(true);
         return options;

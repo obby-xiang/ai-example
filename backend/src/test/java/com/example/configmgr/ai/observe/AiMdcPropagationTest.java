@@ -113,7 +113,8 @@ class AiMdcPropagationTest {
 			return new ChatResponse(List.of(new Generation(output)),
 					ChatResponseMetadata.builder().model("turn-model").build());
 		});
-		ContextSummaryClient client = new ContextSummaryClient(properties);
+		ThreadPoolTaskExecutor sharedExecutor = new AiExecutorConfig().aiRunExecutor(properties);
+		ContextSummaryClient client = new ContextSummaryClient(properties, sharedExecutor);
 		try {
 			AiTrace.bind(RUN_ID, SESSION_ID);
 			SummaryRequest request = new SummaryRequest("系统", ToolSchemaSnapshot.empty(), "业务",
@@ -122,11 +123,12 @@ class AiMdcPropagationTest {
 			SummaryResult result = client.summarize(request, TestProviderRuntime.runtime("turn-model", model));
 
 			assertThat(result.content()).contains("目标与约束");
-			assertThat(runIdSeenBySummary.get()).as("摘要旁路线程同样带着这一轮的锚点").isEqualTo(RUN_ID);
+			assertThat(runIdSeenBySummary.get()).as("摘要共享执行器同样带着这一轮的锚点").isEqualTo(RUN_ID);
 			assertThat(sessionIdSeenBySummary.get()).isEqualTo(SESSION_ID);
 		}
 		finally {
 			client.close();
+			sharedExecutor.shutdown();
 		}
 	}
 

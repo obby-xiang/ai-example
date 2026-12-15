@@ -27,18 +27,19 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CancellationException;
-import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.Executor;
 import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * 摘要模型客户端。
@@ -52,10 +53,10 @@ import java.util.concurrent.atomic.AtomicInteger;
  * 当前业务/投影前缀 + 旧 ACTIVE 摘要 + 新增非 reasoning delta + 末尾五段指令。工具调用、空正文、
  * 截断或非五段正文一律失败。
  *
- * <h2>超时与线程形态</h2>
- * {@code summary-timeout} 是单次摘要的硬上限；摘要跑在有界平台线程池上（{@value #POOL_THREADS} 线程、
- * 有界队列 {@value #QUEUE_CAPACITY}、{@code AbortPolicy}），队满或关闭映射为
- * {@code AI_SUMMARY_UNAVAILABLE}。超时、取消或中断都取消未完成任务并恢复中断标记。
+ * <h2>超时与共享资源</h2>
+ * {@code summary-timeout} 是单次摘要的硬上限；摘要与主对话共享同一个有界、可停止的模型调用执行器，
+ * 不设摘要私有线程池、队列或配额。共享执行器饱和或关闭时如实失败为 {@code AI_SUMMARY_UNAVAILABLE}。
+ * 超时、取消或中断都取消本次提交的任务并恢复中断标记；客户端关闭只取消自身在飞任务，不关闭共享执行器。
  */
 public final class ContextSummaryClient {
 
@@ -63,41 +64,26 @@ public final class ContextSummaryClient {
 
     private static final Logger log = LoggerFactory.getLogger(ContextSummaryClient.class);
 
-    /**
-     * 有界平台线程池（不是虚拟线程：见类注。守护线程 + 空闲回收）。
-     */
-    private static final int POOL_THREADS = 4;
+    private static final List<String> SECTION_TITLES = List.of(
+            "目标与约束", "已完成动作", "未完成与 pending", "关键事实与数字", "下一步建议");
 
-    /**
-     * 待执行摘要的排队上限；队满即拒绝（宁可判"摘要不可用"，也不无限排队等一个挂住的请求）。
-     */
-    private static final int QUEUE_CAPACITY = 8;
+    private final Executor executor;
 
-    /**
-     * 停机先停止接收新任务并等待在飞摘要收尾，超过此固定预算才取消。
-     */
-    private static final long SHUTDOWN_WAIT_SECONDS = 2L;
+    private final Set<Future<?>> inFlight = ConcurrentHashMap.newKeySet();
 
-    private static final AtomicInteger THREAD_NO = new AtomicInteger();
+    private final AtomicBoolean closed = new AtomicBoolean(false);
 
-    private final ThreadPoolExecutor executor;
-
-    public ContextSummaryClient(AiProperties properties) {
+    public ContextSummaryClient(AiProperties properties, Executor executor) {
         this.properties = properties;
-        ThreadPoolExecutor pool = new ThreadPoolExecutor(POOL_THREADS, POOL_THREADS, 30L, TimeUnit.SECONDS,
-                new ArrayBlockingQueue<>(QUEUE_CAPACITY), runnable -> Thread.ofPlatform()
-                .daemon(true).name("ctx-summary-" + THREAD_NO.incrementAndGet()).unstarted(runnable),
-                new ThreadPoolExecutor.AbortPolicy());
-        pool.allowCoreThreadTimeOut(true);
-        this.executor = pool;
+        this.executor = Objects.requireNonNull(executor, "shared model-call executor is required");
     }
 
     /**
-     * 生产装配：摘要只使用调用方传入的本轮 runtime（provider/model/options），
-     * 不持有注册表、也不读取全局默认。
+     * 生产装配：摘要只使用调用方传入的本轮 runtime（provider/model/options），并复用与主对话共享的
+     * 有界模型调用执行器；不持有注册表、也不读取全局默认。
      */
-    public static ContextSummaryClient production(AiProperties properties) {
-        return new ContextSummaryClient(properties);
+    public static ContextSummaryClient production(AiProperties properties, Executor executor) {
+        return new ContextSummaryClient(properties, executor);
     }
 
     /**
@@ -127,20 +113,9 @@ public final class ContextSummaryClient {
 
     private Prompt buildSummaryPrompt(SummaryRequest request, ProviderRuntime runtime) {
         ToolSchemaSnapshot snapshot = request.tools();
-        String model = StringUtils.isNotBlank(snapshot.model()) ? snapshot.model() : runtime.modelId();
-        OpenAiChatOptions options = OpenAiChatOptions.builder()
-                .model(model)
-                .temperature(snapshot.temperature())
-                .topP(snapshot.topP())
-                .maxTokens(snapshot.maxTokens())
-                .extraBody(snapshot.extraBody())
-                .reasoningEffort(snapshot.reasoningEffort())
-                .build();
-        if (CollectionUtils.isNotEmpty(snapshot.callbacks())) {
-            options.setToolCallbacks(snapshot.callbacks());
-        }
-        if (CollectionUtils.isNotEmpty(snapshot.toolNames())) {
-            options.setToolNames(snapshot.toolNames());
+        OpenAiChatOptions options = snapshot.optionsCopy();
+        if (StringUtils.isBlank(options.getModel())) {
+            options.setModel(runtime.modelId());
         }
         options.setInternalToolExecutionEnabled(false);
         List<Message> instructions = new ArrayList<>();
@@ -209,32 +184,159 @@ public final class ContextSummaryClient {
         if (StringUtils.isEmpty(text)) {
             throw unavailable("summary output is empty");
         }
-        String[] sections = {"目标与约束", "已完成动作", "未完成", "关键事实与数字", "下一步建议"};
-        int position = 0;
-        for (String section : sections) {
-            int index = Strings.CS.indexOf(text, section, position);
-            if (index < 0 || Strings.CS.indexOf(text, section, index + StringUtils.length(section)) >= 0) {
-                throw unavailable("summary output must contain exactly five ordered sections: " + section);
+        String[] lines = text.split("\\R", -1);
+        boolean[] sectionHasBody = new boolean[SECTION_TITLES.size()];
+        int currentSection = -1;
+        for (String rawLine : lines) {
+            HeadingLine heading = headingOf(rawLine);
+            if (heading.extra()) {
+                throw unavailable("summary output contains an unexpected heading line");
             }
-            position = index + StringUtils.length(section);
+            if (heading.index() >= 0) {
+                int index = heading.index();
+                if (index != currentSection + 1) {
+                    throw unavailable("summary output must contain exactly five ordered sections: "
+                            + SECTION_TITLES.get(index));
+                }
+                currentSection = index;
+                if (StringUtils.isNotEmpty(heading.inlineBody())) {
+                    sectionHasBody[index] = true;
+                }
+                continue;
+            }
+            if (StringUtils.isNotBlank(rawLine)) {
+                if (currentSection < 0) {
+                    throw unavailable("summary output must start with section heading: "
+                            + SECTION_TITLES.getFirst());
+                }
+                sectionHasBody[currentSection] = true;
+            }
+        }
+        for (int index = 0; index < SECTION_TITLES.size(); index++) {
+            if (currentSection < index) {
+                throw unavailable("summary output must contain exactly five ordered sections: missing "
+                        + SECTION_TITLES.get(index));
+            }
+            if (!sectionHasBody[index]) {
+                throw unavailable("summary output section body is empty: " + SECTION_TITLES.get(index));
+            }
         }
         return text;
     }
 
-    private <T> T runTimed(long timeoutMs, Callable<T> task) {
-        Duration timeout = Duration.ofMillis(timeoutMs);
-        Future<T> future;
-        TenantUser identity = RequestContextUtils.currentOrNull();
-        try {
-            future = this.executor.submit(AiTrace.wrapCallable(() -> {
-                try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
-                    return task.call();
+    private record HeadingLine(int index, boolean extra, String inlineBody) {
+        private static final HeadingLine NONE = new HeadingLine(-1, false, "");
+        private static final HeadingLine EXTRA = new HeadingLine(-1, true, "");
+    }
+
+    private static HeadingLine headingOf(String rawLine) {
+        String line = StringUtils.trim(rawLine);
+        if (StringUtils.isEmpty(line)) {
+            return HeadingLine.NONE;
+        }
+        boolean markdown = false;
+        String content = line;
+        int hashes = 0;
+        while (hashes < StringUtils.length(content) && content.charAt(hashes) == '#') {
+            hashes++;
+        }
+        if (hashes >= 1 && hashes <= 6) {
+            if (hashes == StringUtils.length(content)) {
+                return HeadingLine.EXTRA;
+            }
+            if (!Character.isWhitespace(content.charAt(hashes))) {
+                return HeadingLine.EXTRA;
+            }
+            markdown = true;
+            content = StringUtils.trim(StringUtils.substring(content, hashes));
+        }
+        if (Strings.CS.startsWith(content, "**") || Strings.CS.startsWith(content, "__")) {
+            String marker = StringUtils.substring(content, 0, 2);
+            String inner = StringUtils.substring(content, 2);
+            if (Strings.CS.endsWith(inner, marker)) {
+                String bare = StringUtils.trim(StringUtils.substring(inner, 0,
+                        StringUtils.length(inner) - StringUtils.length(marker)));
+                HeadingLine matched = matchTitle(bare, markdown, true);
+                return matched.index() >= 0 ? matched : HeadingLine.EXTRA;
+            }
+            HeadingLine matched = matchTitle(inner, markdown, true);
+            return matched.index() >= 0 ? matched : HeadingLine.NONE;
+        }
+        HeadingLine matched = matchTitle(content, markdown, false);
+        if (matched.index() >= 0) {
+            return matched;
+        }
+        return markdown ? HeadingLine.EXTRA : HeadingLine.NONE;
+    }
+
+    private static HeadingLine matchTitle(String text, boolean markdown, boolean boldTitle) {
+        for (int index = 0; index < SECTION_TITLES.size(); index++) {
+            String title = SECTION_TITLES.get(index);
+            if (!Strings.CS.startsWith(text, title)) {
+                continue;
+            }
+            int cut = StringUtils.length(title);
+            if (cut + 2 <= StringUtils.length(text)) {
+                String maybeMarker = StringUtils.substring(text, cut, cut + 2);
+                if ("**".equals(maybeMarker) || "__".equals(maybeMarker)) {
+                    cut += 2;
                 }
-            }));
+            }
+            String rest = StringUtils.substring(text, cut);
+            if (StringUtils.isEmpty(rest)) {
+                return new HeadingLine(index, false, "");
+            }
+            if (Strings.CS.startsWith(rest, "：") || Strings.CS.startsWith(rest, ":")) {
+                return new HeadingLine(index, false, StringUtils.trim(StringUtils.substring(rest, 1)));
+            }
+            if ((markdown || boldTitle) && Character.isWhitespace(rest.charAt(0))) {
+                return new HeadingLine(index, false, StringUtils.trim(rest));
+            }
+            return HeadingLine.NONE;
+        }
+        return HeadingLine.NONE;
+    }
+
+    private <T> T runTimed(long timeoutMs, Callable<T> task) {
+        FutureTask<T> future = submitShared(task);
+        try {
+            return awaitShared(future, timeoutMs);
+        } finally {
+            this.inFlight.remove(future);
+        }
+    }
+
+    private <T> FutureTask<T> submitShared(Callable<T> task) {
+        if (this.closed.get()) {
+            throw unavailable("summary model-call resource is closed");
+        }
+        TenantUser identity = RequestContextUtils.currentOrNull();
+        FutureTask<T> future = new FutureTask<>(AiTrace.wrapCallable(() -> {
+            try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
+                return task.call();
+            }
+        }));
+        try {
+            this.executor.execute(future);
         } catch (RejectedExecutionException ex) {
             throw new CodedIllegalStateException(ErrorCodes.AI_SUMMARY_UNAVAILABLE,
-                    "summary executor pool is saturated or closed (pool=" + POOL_THREADS + " queue=" + QUEUE_CAPACITY + ")", ex);
+                    "summary model-call executor rejected task (shared resource saturated or closed)", ex);
         }
+        return registerInFlight(future);
+    }
+
+    private <T> FutureTask<T> registerInFlight(FutureTask<T> future) {
+        this.inFlight.add(future);
+        if (this.closed.get()) {
+            future.cancel(true);
+            this.inFlight.remove(future);
+            throw unavailable("summary model-call resource is closed");
+        }
+        return future;
+    }
+
+    private <T> T awaitShared(FutureTask<T> future, long timeoutMs) {
+        Duration timeout = Duration.ofMillis(timeoutMs);
         try {
             return future.get(timeoutMs, TimeUnit.MILLISECONDS);
         } catch (TimeoutException ex) {
@@ -266,47 +368,23 @@ public final class ContextSummaryClient {
     }
 
     /**
-     * 由 Spring 在容器关闭时调用（{@code @Bean} 的推断销毁方法）。先停止接收新任务并等待
-     * {@value #SHUTDOWN_WAIT_SECONDS} 秒；超时或关闭线程被中断时取消未竟摘要，不把取消伪装成成功。
-     *
-     * <p>这里不使用 Guava 的 {@code MoreExecutors.shutdownAndAwaitTermination}：该工具在等待预算过半时就
-     * {@code shutdownNow}，而本项目要求等满 {@value #SHUTDOWN_WAIT_SECONDS} 秒再取消，等待语义不同。
+     * 由 Spring 在容器关闭时调用（{@code @Bean} 的推断销毁方法）。本客户端不拥有共享执行器：
+     * 只停止接收新摘要并取消本客户端在飞的任务，不关闭或中断共享执行器上的主对话任务。
      */
-    public synchronized void close() {
-        if (this.executor.isShutdown()) {
+    public void close() {
+        if (!this.closed.compareAndSet(false, true)) {
             return;
         }
-        this.executor.shutdown();
-        try {
-            if (!this.executor.awaitTermination(SHUTDOWN_WAIT_SECONDS, TimeUnit.SECONDS)) {
-                cancelUnfinished("timeout");
-            }
-        } catch (InterruptedException ex) {
-            try {
-                cancelUnfinished("interrupted");
-            } finally {
-                Thread.currentThread().interrupt();
+        int cancelled = 0;
+        for (Future<?> future : new ArrayList<>(this.inFlight)) {
+            if (future.cancel(true)) {
+                cancelled++;
             }
         }
-    }
-
-    private void cancelUnfinished(String reason) {
-        int active = this.executor.getActiveCount();
-        List<Runnable> queued = this.executor.shutdownNow();
-        for (Runnable task : queued) {
-            if (task instanceof Future<?> future) {
-                future.cancel(true);
-            }
+        this.inFlight.clear();
+        if (cancelled > 0) {
+            log.warn("summary model-call tasks cancelled on close count={}", cancelled);
         }
-        log.warn("summary executor cancelled unfinished tasks (reason={} queued={} active={} terminated={})", reason,
-                CollectionUtils.size(queued), active, this.executor.isTerminated());
-    }
-
-    /**
-     * 本客户端实际使用的执行池（诊断/用例断言"不是虚拟线程 + 有界"）。
-     */
-    ExecutorService executor() {
-        return this.executor;
     }
 
 }

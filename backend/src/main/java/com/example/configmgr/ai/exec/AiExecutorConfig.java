@@ -91,6 +91,12 @@ public class AiExecutorConfig {
      */
     private static final int IDLE_KEEP_ALIVE_SECONDS = 60;
 
+    /**
+     * 主对话与摘要共享的<b>有界、可停止模型调用执行器</b>（{@code aiRunExecutor}）：平台线程，
+     * 容量 = {@code app.ai.suspend.pool-size}，队列容量 0，{@code AbortPolicy}，空闲回收，
+     * 带 MDC/身份装饰器与有界停机。摘要客户端（{@code ContextSummaryClient}）注入本 Bean，
+     * 不再自建私有池或摘要配额；共享资源饱和或关闭时如实失败。
+     */
     @Bean(name = "aiRunExecutor", destroyMethod = "shutdown")
     public ThreadPoolTaskExecutor aiRunExecutor(AiProperties properties) {
         ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();

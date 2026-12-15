@@ -330,7 +330,10 @@ final class FactSummaryCompactionScenario implements ProductionScenario {
 			}
 			return fiveSectionResponse();
 		});
-		ContextSummaryClient client = new ContextSummaryClient(properties);
+		java.util.concurrent.ThreadPoolExecutor shared = new java.util.concurrent.ThreadPoolExecutor(4, 4, 30L,
+				TimeUnit.SECONDS, new java.util.concurrent.ArrayBlockingQueue<>(8),
+				new ThreadPoolExecutor.AbortPolicy());
+		ContextSummaryClient client = new ContextSummaryClient(properties, shared);
 		ProviderRuntime runtime = runtime(model);
 		SummaryRequest request = summaryRequest();
 		ExecutorService callers = Executors.newFixedThreadPool(14);
@@ -379,8 +382,8 @@ final class FactSummaryCompactionScenario implements ProductionScenario {
 			support.require(dataset, "b7_summary_client_close_rejects_new_calls",
 					closedFailure instanceof CodedIllegalStateException coded
 							&& ErrorCodes.AI_SUMMARY_UNAVAILABLE.equals(coded.getCode())
-							&& pool != null && pool.isShutdown(),
-					"close() shuts down the bounded executor and rejects further summaries");
+							&& pool != null && pool == shared && !shared.isShutdown(),
+					"close() rejects further summaries without shutting down the shared bounded executor");
 		}
 		catch (InterruptedException ex) {
 			Thread.currentThread().interrupt();
@@ -396,6 +399,7 @@ final class FactSummaryCompactionScenario implements ProductionScenario {
 			release.countDown();
 			callers.shutdownNow();
 			client.close();
+			shared.shutdownNow();
 		}
 	}
 
@@ -414,7 +418,8 @@ final class FactSummaryCompactionScenario implements ProductionScenario {
 			}
 			return fiveSectionResponse();
 		});
-		ContextSummaryClient client = new ContextSummaryClient(properties);
+		ExecutorService sharedExecutor = Executors.newFixedThreadPool(2);
+		ContextSummaryClient client = new ContextSummaryClient(properties, sharedExecutor);
 		try {
 			Throwable timeoutFailure = null;
 			try {
@@ -437,6 +442,7 @@ final class FactSummaryCompactionScenario implements ProductionScenario {
 		}
 		finally {
 			client.close();
+			sharedExecutor.shutdownNow();
 		}
 	}
 

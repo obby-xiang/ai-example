@@ -1241,6 +1241,92 @@
           "reason": "纯 post-image 在外部完整 HEAD archive（SHA-256 b8c6b49c...）应用 pure-g1.diff 后验证：pure-main-compile.log 编译 418 个主源码文件退出码 0；Redis 6391 PING 返回 +PONG；pure-g1-direct-green.log 直接测试 67/67（0 skipped/0 aborted，含 6391 真实 Lua 的 ConversationFactStoreRealRedisTest 8 项与 RunStoreCompactionFidelityRealRedisTest 5 项）；pure-g1-related-green.log 相关测试 53/53（0 skipped/0 aborted）。完整类运行另有 10 个 purge/delete 与 1 个 ArtifactRef purge 既有失败，已用未打 pure patch 的 HEAD baseline ConversationFactStore 复现为相同失败（pure-baseline-cfs-test.log），确认与 G1 无关，未伪装为 G1 PASS。暂存区 8 文件与 pure stat 一致，git diff --cached --check 通过，check-d6-sync --standards 校验本指纹；IDEA Reformat 已执行但工作区差异/其他 hunk 未暂存；推送后同 G1 测试集合、HEAD=origin/main 结果追加至 remediation-g1-report.md；全量测试、Redis Cluster、多实例、真实模型、E2E 均 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:becf3829c9bc5eb06408a2c42b71bf1b9e169c0bc426441e59302f4b3b8d1e74",
+      "status": "reviewed",
+      "reason": "按独立 K3 纯 G2 终审 APPROVED（remediation-g2-k3-review.md 末尾）与 DS 最终 APPROVED（remediation-g2-ds-final-review.md）的纯包流程，在外部完整 HEAD 源码归档 post 副本上应用 review-packages/pure-g2.diff 形成纯 post-image 并完成真实编译与测试后才提交；真实仓库使用 git apply --cached 精确暂存 pure-g2.diff，cached 12 文件与 pure-g2.stat 一致，hunks 与 pure-g2.diff 一致且 12/12 文件 LF 归一内容与 post 副本一致，未带入共享工作区其他 Track A/B、终态、degraded、启动顺序、artifact 投影等 hunk。5 个纳管生产文件均在 pure-g2.diff 范围：ContextConfig 仅共享 aiRunExecutor 注入；ContextSummaryClient 共享资源/FutureTask 超时取消拒绝、完整 options 副本仅关 internalToolExecutionEnabled、五段真实标题解析与 StringUtils/Strings.CS 及 runTimed 拆分；ToolSchemaSnapshot 完整不可变 options/深拷贝 ResponseFormat/FunctionTool/toolChoice/outputAudio/extraBody getter 与未知类型失败关闭、有序 callbacks/schema 与 StreamOptions 保真；AiExecutorConfig 仅共享执行器 Javadoc；ResilientChatService 仅 baseRequestOptions 无条件冻结 max_tokens=8192 单 hunk。7 个测试文件按规则排除于指纹但同批暂存（B7 15、Shared 6、Immutability 4、Wire 4、AiMdc 3、ModelCallPreparer 指定方法 1 = 33 项；另含 ModelCallPreparer 全类 14、AiExecutorConfig 2、B7RuntimePrepareWiring 14、B7ContextEndpoint 3 直接相关测试）。已在 5 个生产文件执行 IDEA Reformat Code，格式化返回差异仅在 ToolSchemaSnapshot 工作区一行缩进，未纳入暂存区，cached 仍保持 pure-g2.diff 内容。纯 post-image 证据：pure-main-compile.log EXIT=0；pure-g2-33.log 33 项通过（0 failure/0 error/0 skipped）；pure-g2-related.log 直接相关 33 项通过；git diff --cached --check 通过；check-d6-sync --standards 校验本指纹。全量测试、真实模型、Redis Cluster、多实例、E2E 均 NOT_RUN；推送后同 33 项与 HEAD=origin/main 结果追加至 remediation-g2-report.md。",
+      "reviewedAt": "2026-12-15T17:48:00+08:00",
+      "reviewer": "agent-406 / DeepSeek/deepseek-flash（G2 纯包提交与回归代理）",
+      "specChanges": [
+        {
+          "change": "ResilientChatService.baseRequestOptions 在最终请求 options 边界无条件 setMaxTokens(BudgetConfigFactory.FROZEN_OUTPUT_RESERVE=8192)，覆盖首轮、工具 loop、普通重试、provider overflow、续跑与摘要快照来源；原实现仅 getMaxTokens()==null 时填 8192。",
+          "reason": "03 规格与 B0 冻结要求每次模型请求显式输出预留 O=8192，不受 provider 默认、全局设置、请求 override 或冻结恢复快照的非 8192/null 值影响，且预算侧拒绝非 8192。",
+          "impact": "所有主请求与摘要最终 wire max_tokens 固定为 8192；原为 null/8192 的正常路径不变，非 8192 来源被纠正；不改模型配置管理 API 或其他调用链。"
+        },
+        {
+          "change": "ToolSchemaSnapshot 改为不可变持有完整 OpenAiChatOptions 副本（含 ResponseFormat/JsonSchema、FunctionTool/Function 双字段与 parameters、toolChoice、outputAudio、webSearchOptions、extraBody/Map/List/Set 深拷贝与未知可变类型 IllegalArgumentException 失败关闭），extraBody getter 返回嵌套副本；ContextSummaryClient 以 optionsCopy() 构造摘要请求，仅关闭 internalToolExecutionEnabled，不清空或重排 tools/schema。",
+          "reason": "03/R37 与 K3 项 9、K3-G2-01 要求摘要复用完整主请求 options 且快照不可被源对象或 getter 返回值后续 mutation 污染，禁止挑字段重建或浅引用假装不可变。",
+          "impact": "摘要 options 与主请求完整字段一致且仅内部工具执行关闭；callbacks/schema/toolNames 顺序、StreamOptions(false)/streamUsage(true)/null 语义、callbacks=null options 边界与 maxTokens=8192 冻结均保持；源/回调用例无法再通过共享可变引用影响快照。"
+        },
+        {
+          "change": "删除 ContextSummaryClient 私有 4 线程/8 队列线程池、静态线程编号与专属饱和文案，改为 ContextConfig 注入共享 @Qualifier(aiRunExecutor) Executor（AiExecutorConfig 仅补充共享 Javadoc）；摘要任务以 FutureTask 提交共享有界执行器，超时/取消/中断取消 Future 并恢复中断标记，拒绝映射 AI_SUMMARY_UNAVAILABLE 保留 cause，close 仅取消本 client 在飞任务不关闭共享池。",
+          "reason": "B0/R2/R7 与 K3 项 3 要求主对话与摘要共享同一有界、可停止模型调用资源规则与身份传播，保留 60s 超时、取消、连接释放和真实失败，不得保留摘要私有池/配额或无界队列。",
+          "impact": "摘要与主对话共享 aiRunExecutor（平台线程、有界队列 0、AbortPolicy、MDC/身份装饰与有界停机）；摘要成功路径、身份/MDC 传播与 60s 超时语义保持；饱和从私有 4/8 结局变为共享资源真实失败且 close 不关闭共享池。"
+        },
+        {
+          "change": "ContextSummaryClient 五段摘要校验改为按真实标题行、固定顺序、恰好五个标题解析（支持纯标题行/冒号同行/Markdown/粗体标题），正文允许重复标题词语；缺段、重复标题、乱序、额外标题、空段、空正文、截断与 tool call 拒绝且不发布；原生 trim/isEmpty/length/startsWith/endsWith/substring 改用 StringUtils/Strings.CS，保留 split(\\\\R,-1) 空段语义，runTimed 按职责拆分为不超过 50 行的方法。",
+          "reason": "03:242、K3 项 10 与 K3-G2-02/03 要求固定五段结构而非关键词黑名单，并遵守项目字符串公共 API 与方法长度规范。",
+          "impact": "合法五段摘要正文可自然重复目标与约束/未完成等词；非法结构一律 AI_SUMMARY_UNAVAILABLE 且 ModelCallPreparer 走 finishWithoutSummary 不发布、旧 ACTIVE 保留；解析规则与超时/取消/拒绝/保真语义在公共方法改造和拆方法后保持等价。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ContextConfig.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对仅 2 个 G2 hunk：新增 Qualifier/Executor import；contextSummaryClient(AiProperties, @Qualifier(aiRunExecutor) Executor) 注入并传给 ContextSummaryClient.production(properties, modelCallExecutor)，同步共享资源 Javadoc。无其他批次 hunk；git show :path 与外部 pure post 副本归一内容一致；IDEA Reformat 未产生该文件改动或暂存夹带。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ContextSummaryClient.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对纯 G2 完整文件：注入共享 Executor、删除私有池 4/8/静态编号、runTimed 拆为 submitShared/registerInFlight/awaitShared/runTimed（均不超过 50 行）、FutureTask 超时/取消/中断/拒绝 AI_SUMMARY_UNAVAILABLE 与 close 仅取消自身任务；摘要 options 用 snapshot.optionsCopy 仅设 internalToolExecutionEnabled=false；五段解析改 StringUtils/Strings.CS 且保留 split(\\\\R,-1) 与全部正负例。无私有池/配额残留；cached 与 pure post 内容一致；IDEA Reformat 无额外差异进入暂存。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ToolSchemaSnapshot.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对纯 G2 完整文件：不可变完整 options 副本拆分 copyOptions/copySamplingOptions/copyToolingOptions/copyWireOptions（均不超过 50 行）；ResponseFormat/JsonSchema/FunctionTool/Function 先 setJsonSchema 后恢复 parameters、toolChoice/outputAudio/webSearchOptions 深拷贝或重建、extraBody getter 深拷贝、未知可变类型 IllegalArgumentException 失败关闭；of(callbacks,null) 有序写回 callbacks、StreamOptions(false)/streamUsage(true)/null 保真、of/ofNames/empty 冻结 8192。cached 与 pure post 内容一致；IDEA Reformat 仅产生工作区一行续行缩进差异，未暂存，cached 保持 pure patch。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/exec/AiExecutorConfig.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对仅 1 个 G2 hunk：aiRunExecutor Bean 上方新增共享有界可停止模型调用执行器 Javadoc，明确摘要共享且不设私有池/配额；线程池参数、拒绝策略、装饰器、停机配置逐字未改。cached 与 pure post 内容一致，IDEA Reformat 无暂存额外 hunk。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对仅 1 个 G2 hunk（@@ -1433,9 +1433,7 @@）：baseRequestOptions 无条件 options.setMaxTokens(BudgetConfigFactory.FROZEN_OUTPUT_RESERVE)；未纳入 Track A 失败正文/kernelFinalTurn/resolveToolStates、Track B 消息身份、终态 lease owner/heldRunEpoch、degraded、启动顺序或 artifact 投影等其他并行 hunk。git show :path 与外部 pure post 副本归一内容一致，IDEA Reformat 无该文件额外暂存 hunk。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增或升级依赖、import 或工具库；生产改动复用既有 Spring AI OpenAiChatOptions/ResponseFormat/FunctionTool API、BudgetConfigFactory.FROZEN_OUTPUT_RESERVE、Spring Executor/@Qualifier 与 commons-lang3 3.18 的 StringUtils/Strings.CS，无废弃 API 或手写公共能力替代；测试复用既有 Mockito/AssertJ/TestRunIds/TestRunRegistryFactory/InMemoryRunStore 等，未改 pom.xml。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "5 个生产文件已执行 IDEA Reformat Code；返回差异仅 ToolSchemaSnapshot 工作区一行缩进，未暂存，cached 仍保持 K3 批准 pure-g2.diff 内容；新增复制/解析/提交方法均不超过 50 行，命名与现有 record/helper 风格一致，使用 Spring 与项目既有异常/null 契约，未改公开 API 兼容层；git apply --cached 后缓存内容与纯包 post 一致。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "摘要超时/取消/中断/拒绝保持 AI_SUMMARY_UNAVAILABLE 并保留原异常 cause，不吞错误；共享执行器拒绝与关闭竞态真实失败；未知可变 options 类型抛 IllegalArgumentException 失败关闭；五段非法输出在解析层拒绝并由 ModelCallPreparer 走 finishWithoutSummary 不发布、旧 ACTIVE 保留；未新增空 catch、静默降级、伪造成功或日志采样。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批仅修改后端模型请求 options、摘要客户端/快照与共享执行器装配及对应测试，未修改前端组件、用户可见文案、确认卡交互、i18n、SSE 帧协议或 ToC 路径。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "未修改 Redis 键、Lua 脚本、TTL、数据库访问、API/JSON wire 契约字段名或限流配额；8192 只改最终 options 取值；摘要共享既有有界 aiRunExecutor，FutureTask 超时/取消/close 竞态在内存内正确同步，身份/MDC 通过提交时捕获与装饰器传播；未新增无界线程/队列、本地共享状态或跨实例假设。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "五段解析按行保留空段（text.split(\\\\R,-1) 未被替换为 StringUtils.split），使用 StringUtils.trim/substring/isEmpty/length 与 Strings.CS 的 startsWith/endsWith 判断，不改变 UTF-16/中文/换行字节语义；未修改 SSE/JSON 帧解析、文本截断或字素簇逻辑，未引入新的用户可见截断。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "外部完整 HEAD archive 应用 pure-g2.diff 的纯 post-image 验证：pure-main-compile.log 真实 Maven compile EXIT=0；pure-g2-33.log 运行 G2 33 项（B7 15、Shared 6、Immutability 4、Wire 4、AiMdc 3、ModelCallPreparer 指定方法 1）全部 0 failure/0 error/0 skipped；pure-g2-related.log 直接相关测试 ModelCallPreparerTest 全类 14、AiExecutorConfigTest 2、B7RuntimePrepareWiringTest 14、B7ContextEndpointTest 3 全部通过（与 33 项重叠 1 个 ModelCallPreparer 方法）；git apply --cached 精确暂存 12 文件与 pure stat/内容一致，git diff --cached --check 通过；check-d6-sync --standards 校验本指纹。完整后端/前端全量、真实模型 HTTP、Redis/Cluster、多实例与 E2E 均 NOT_RUN，未以定向结果外推全量；推送后同 33 项与 HEAD=origin/main 核对结果追加至 remediation-g2-report.md。"
+        }
+      }
     }
   ]
 }
