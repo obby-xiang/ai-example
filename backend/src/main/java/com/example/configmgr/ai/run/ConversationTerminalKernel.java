@@ -200,13 +200,19 @@ public class ConversationTerminalKernel {
     }
 
     private List<TerminalCommitCommand.CardSettlement> settlements(String cid, String runId, String status) {
-        String cardStatus = terminalCardStatus(status);
+        String pendingStatus = terminalCardStatus(status);
         List<TerminalCommitCommand.CardSettlement> out = new ArrayList<>();
         for (PendingCardFact card : this.facts.listPendingFacts(cid)) {
-            if (Objects.equals(runId, card.runId()) && card.status() == PendingStatus.PENDING) {
-                out.add(new TerminalCommitCommand.CardSettlement(card.cardId(), card.version(), cardStatus,
-                        cardStatus));
+            if (!Objects.equals(runId, card.runId())) {
+                continue;
             }
+            boolean pending = card.status() == PendingStatus.PENDING;
+            String settlementStatus = pending ? pendingStatus : card.status().name();
+            String decision = pending
+                    ? pendingStatus
+                    : StringUtils.defaultIfBlank(card.decision(), settlementStatus);
+            out.add(new TerminalCommitCommand.CardSettlement(card.cardId(), card.version(), settlementStatus,
+                    decision));
         }
         return out;
     }

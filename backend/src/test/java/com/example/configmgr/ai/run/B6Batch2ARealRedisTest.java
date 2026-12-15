@@ -688,6 +688,109 @@ class B6Batch2ARealRedisTest {
     }
 
     @Test
+    void terminalKernelCommitsAfterPendingCardPreClosedApprovedAndReplaysSameEventId() throws Exception {
+        assertPreClosedCardCommitAndReplay(PendingStatus.APPROVED, false);
+    }
+
+    @Test
+    void terminalKernelCommitsAfterPendingCardPreClosedRejectedAndReplaysSameEventId() throws Exception {
+        assertPreClosedCardCommitAndReplay(PendingStatus.REJECTED, false);
+    }
+
+    @Test
+    void terminalKernelCommitsAfterPendingCardPreClosedCancelledAndReplaysSameEventId() throws Exception {
+        assertPreClosedCardCommitAndReplay(PendingStatus.CANCELLED, false);
+    }
+
+    @Test
+    void terminalKernelFallsBackToPreClosedCardStatusWhenDecisionBlank() throws Exception {
+        assertPreClosedCardCommitAndReplay(PendingStatus.REJECTED, true);
+    }
+
+    private void assertPreClosedCardCommitAndReplay(PendingStatus closedStatus, boolean blankDecision)
+            throws Exception {
+        String suffix = closedStatus.name().toLowerCase();
+        String cardId = "tool:card-preclosed-" + suffix;
+        String toolCallId = "call-preclosed-" + suffix;
+        seedOldSnapshotWithPendingCard(cardId, toolCallId, suffix);
+        long closeEpoch = this.facts.closeCard(CID, cardId, closedStatus, this.facts.currentEpoch(CID), 1);
+        assertThat(closeEpoch).isPositive();
+        if (blankDecision) {
+            PendingCardFact closed = this.facts.listPendingFacts(CID).stream()
+                    .filter(card -> cardId.equals(card.cardId()))
+                    .findFirst().orElseThrow();
+            PendingCardFact withoutDecision = new PendingCardFact(closed.cardId(), closed.type(), closed.runId(),
+                    closed.turnId(), closed.schemaVersion(), closed.version(), closed.status(), null,
+                    closed.toolCallId(), closed.createdAt());
+            this.redis.opsForHash().put(ConversationFactStore.pendingKey(CID), cardId,
+                    AiJsonUtils.OBJECT_MAPPER.writeValueAsString(withoutDecision));
+        }
+
+        RunSnapshot run = runSnapshot();
+        ClaimToken claim = new ClaimToken("claim-owner", CLAIM_FENCE, NOW.plusSeconds(60));
+        long factEpoch = this.facts.currentEpoch(CID);
+        TurnFact finalTurn = new TurnFact("turn-preclosed-" + suffix, 0L, factEpoch,
+                "req-preclosed-" + suffix, NOW, "FINAL", List.of());
+        ConversationTerminalKernel kernel = kernel();
+
+        ConversationTerminalKernel.Result first = kernel.tryCommit(run, claim, RunSnapshot.DONE, finalTurn);
+
+        assertThat(first.attempted()).isTrue();
+        assertThat(first.committed()).as("pre-closed card settlement rejected: " + first.reason()).isTrue();
+        assertThat(first.commitResult()).isNotNull();
+        assertThat(first.commitResult().duplicate()).isFalse();
+        ConversationViewSnapshot committed = this.events.snapshot(CID);
+        assertThat(committed.activeRunId()).isNull();
+        assertThat(committed.runStatus()).isEqualTo("IDLE");
+        ConversationViewSnapshot.ViewPendingCard storedCard = committed.pendingCards().stream()
+                .filter(card -> cardId.equals(card.cardId())).findFirst().orElseThrow();
+        assertThat(storedCard.status()).isEqualTo(closedStatus.name());
+        assertThat(storedCard.decision()).isEqualTo(closedStatus.name());
+        long eventSeq = first.commitResult().eventSeq();
+        String streamKey = RedisConversationEventStore.eventsKey(CID);
+        Long streamSize = this.redis.opsForStream().size(streamKey);
+        String snapshotJson = this.redis.opsForValue().get(RedisConversationEventStore.snapshotKey(CID));
+
+        ConversationTerminalKernel.Result replay = kernel.tryCommit(run, claim, RunSnapshot.DONE, finalTurn);
+
+        assertThat(replay.attempted()).isTrue();
+        assertThat(replay.committed()).isTrue();
+        assertThat(replay.reason()).isEqualTo("COMMITTED");
+        assertThat(replay.commitResult()).isNotNull();
+        assertThat(replay.commitResult().duplicate()).isTrue();
+        assertThat(replay.commitResult().eventSeq()).isEqualTo(eventSeq);
+        assertThat(this.redis.opsForStream().size(streamKey)).isEqualTo(streamSize);
+        assertThat(this.redis.opsForValue().get(RedisConversationEventStore.snapshotKey(CID)))
+                .isEqualTo(snapshotJson);
+    }
+
+    private void seedOldSnapshotWithPendingCard(String cardId, String toolCallId, String suffix) {
+        ConversationViewSnapshot current = this.events.snapshot(CID);
+        PendingCardFact card = new PendingCardFact(cardId, "TOOL", RUN, RUN, 1, 1,
+                PendingStatus.PENDING, null, toolCallId, NOW);
+        this.facts.putPending(CID, card, this.facts.currentEpoch(CID));
+        List<ConversationViewSnapshot.ViewPendingCard> cards = new ArrayList<>(current.pendingCards());
+        cards.add(new ConversationViewSnapshot.ViewPendingCard(card.cardId(), card.type(), card.runId(),
+                card.turnId(), card.schemaVersion(), card.version(), card.status().name(), card.decision(),
+                card.toolCallId(), NOW.toEpochMilli()));
+        ConversationViewSnapshot snapshotBase = new ConversationViewSnapshot(CID, current.version(),
+                current.coveredSeq(), RUN, "RUNNING", current.messages(), cards);
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("content", "pending-card-" + suffix);
+        payload.put("role", "ASSISTANT");
+        payload.put("partKind", "text");
+        AppendResult result = this.events.append(new ConversationEventCandidate(CID, RUN, RUN_EPOCH, CLAIM_FENCE,
+                "evt-old-pending-" + suffix, current.version(), "part_delta", payload, "delta", "m1", "p1",
+                true, false, current.coveredSeq(), snapshotBase));
+        assertThat(result.eventSeq()).isEqualTo(2L);
+        ConversationViewSnapshot oldSnapshot = this.events.snapshot(CID);
+        assertThat(oldSnapshot.pendingCards()).anySatisfy(viewCard -> {
+            assertThat(viewCard.cardId()).isEqualTo(cardId);
+            assertThat(viewCard.status()).isEqualTo("PENDING");
+        });
+    }
+
+    @Test
     void terminalAttemptRetryRenewsMarkerTtlAndRecoversExpiredMarker() {
         String attemptKey = RedisConversationEventStore.terminalAttemptKey(CID, RUN);
         long firstTtl = this.terminalCommit.beginFinalizing(CID, RUN, RUN_EPOCH, CLAIM_FENCE,

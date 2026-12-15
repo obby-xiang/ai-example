@@ -31,7 +31,7 @@ public record TerminalCommitCommand(
     }
 
     /**
-     * 本 run 待决卡收口命令；只允许收口属于本 run 的 PENDING 卡。
+     * 本 run 卡收口命令：PENDING 卡按终态收口；已终态卡以 status/version 精确匹配的 settlement 用于一致性校验与 receipt 重放。
      */
     public record CardSettlement(
             @JsonProperty("cardId") String cardId,

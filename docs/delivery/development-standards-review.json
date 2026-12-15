@@ -203,6 +203,67 @@
           "reason": "逐 hunk 核验了 AGENTS.md 的两个变更：新增「子智能体协同流程（权威顺序）」章节六步流程及第 7 条总则、原第 79 行替换后的方案权限与停止条款；独立审查证据为 DeepSeek agent-293 独立审查 APPROVED 与 K3 agent-1813 独立审查 APPROVED，且审查时序早于 DeepSeek agent-301 施工；本批为文档变更无运行测试，生产测试、编译、E2E、真实 Redis/模型服务均 NOT_RUN，仅以 git diff 与审查报告为静态文本证据，最终暂存指纹与门禁输出一致。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:62aaab4601270d5bdbf819136214d2fec045755b09c730bd8adc5133c0cd8603",
+      "status": "reviewed",
+      "reason": "对当前暂存区两个纳管生产文件逐文件逐 hunk 复核：ConversationTerminalKernel.java 仅 settlements 一个 hunk（+10/-4），现对当前 run 的所有卡生成 CardSettlement，PENDING 卡仍使用 terminalCardStatus(status) 生成相同 status/decision，已终态卡保留 card.status().name()、decision 为空或空白时回退 settlementStatus 并始终携带 card.version()，其他 run 卡直接 continue 跳过；TerminalCommitCommand.java 仅 CardSettlement Javadoc 一个 hunk（+1/-1），无代码、字段、JSON 或协议变化。独立 DeepSeek 审查 agent-294 APPROVED、K3 终审 agent-1817 APPROVED，注释报告确认 Javadoc 仅同步已终态 settlement 用于一致性校验与 receipt 重放的口径。两个生产文件均经 IDEA MCP Reformat Code 返回 ok，随后复核 git diff 仍仅上述两个 hunk、无额外格式化噪声且 git diff --check 通过；已用 IDEA Maven 强制重新编译生产源码，Compiling 418 source files with javac 后 BUILD SUCCESS，日志见 <local-log-dir>/compile-b6-preclosed-commit.log。B6Batch2ARealRedisTest.java 不计入规范指纹；仅暂存本批 4 项预闭环卡测试及 helper（103 行），未夹带工作区其余 3 项活动续期测试与 import hunk；RED/GREEN 历史证据为 <local-log-dir>/red-preclosed-card-approve.log、<local-log-dir>/green-preclosed-card-tests.log、<local-log-dir>/green-preclosed-card-adjacent.log，提交后回归复测另行记录；未运行 H10 或真实模型服务，边界为静态逐 hunk 复核、真实编译与测试证据。",
+      "reviewedAt": "2026-12-15T02:53:30.000Z",
+      "reviewer": "DeepSeek agent-294 独立审查 APPROVED；K3 agent-1817 终审 APPROVED；DeepSeek agent-301 按暂存区提交",
+      "specChanges": [
+        {
+          "change": "ConversationTerminalKernel.settlements 对当前 run 已终态卡也生成 CardSettlement：保留其原始终态 status、decision（空白回退 status）与 expectedVersion=card.version()，仅用于既有 TerminalCommit Lua 的 status/version 精确校验及 receipt 重放；PENDING 卡终态收口逻辑与其他 run 隔离保持不变。",
+          "reason": "RecoveryCoordinator 可能在终态提交前已通过 closeCard 预先关闭同一 run 的卡，旧 settlements 只返回 PENDING 卡会使既有 COMMIT_SCRIPT 的 settlement 一致性校验失败并返回 -9 invalid terminal commit command。",
+          "impact": "已预关卡的 APPROVED/REJECTED/CANCELLED 卡可完成终态提交并保持原 status/decision/version，其他 run 卡跳过且其 Snapshot 投影不变，PENDING 正常路径完全等价；本次未修改 TerminalCommit.java/Lua 校验，也未放宽精确匹配。"
+        },
+        {
+          "change": "TerminalCommitCommand.CardSettlement Javadoc 同步为：PENDING 卡按终态收口；已终态卡以 status/version 精确匹配的 settlement 用于一致性校验与 receipt 重放。",
+          "reason": "旧注释称只允许收口属于本 run 的 PENDING 卡，与当前 kernel 已终态卡生成 settlement 的行为不一致。",
+          "impact": "仅文档注释澄清，record 组件、JsonProperty 字段、序列化契约和运行行为均不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ConversationTerminalKernel.java",
+          "status": "checked",
+          "reason": "逐 hunk 查看 settlements：旧实现只对 runId 匹配且 status==PENDING 的卡生成 settlement；新实现先跳过 runId 不匹配的卡，再按 pending 分支保留 PENDING 卡的 terminalCardStatus(status) status/decision 原逻辑，已终态卡使用 card.status().name() 与 StringUtils.defaultIfBlank(card.decision(), settlementStatus)，expectedVersion 始终为 card.version()；仅此一个 hunk，无其他生产行为、日志异常出口或 Redis 协议变化，IDEA Reformat 后 diff 未变且真实编译通过。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/TerminalCommitCommand.java",
+          "status": "checked",
+          "reason": "逐 hunk 查看 CardSettlement 上方 Javadoc：仅把“只允许收口属于本 run 的 PENDING 卡”改为区分 PENDING 终态收口与已终态卡 status/version 精确匹配 settlement 的一致性校验和 receipt 重放；record 组件、JsonProperty 名称与类型均未改，IDEA Reformat 后 diff 未变。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "本批两个生产文件未新增依赖、import 或工具库；ConversationTerminalKernel 继续复用既有 StringUtils.defaultIfBlank、Objects.equals、PendingStatus 与 terminalCardStatus，不引入第二套状态映射或兼容分支。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "settlements 仅调整条件分支与局部变量，保持 Java 21 record/枚举现有风格；使用 StringUtils.defaultIfBlank 处理空或空白 decision，无新 API 签名、无废弃调用、无空指针放宽；两个生产文件均经 IDEA Reformat Code 且复核无额外 hunk。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "本批未新增或修改 catch、日志、失败关闭、降级或异常出口；终态提交由既有 TerminalCommit 校验失败返回结果，kernel 仅在既有 Result 路径报告状态，未吞异常。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批不涉及前端组件、用户可见文案、确认卡交互或 i18n 变化；CardSettlement 注释仅描述内部协议，不改变 ToC 交互与卡片呈现。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "settlements 仅向既有 TerminalCommitCommand 提供当前 run 卡的 status/decision/expectedVersion，未修改 TerminalCommit.java/Lua 脚本、Redis 键、TTL、租约、锁、代次或并发顺序；已终态卡仍受 Lua status/version 精确校验，未放宽协议校验。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批仅按枚举名称与既有字符串处理生成 CardSettlement，未改变 JSON/SSE 帧解析、Unicode 校验、文本截断或字素簇处理逻辑。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "已逐文件逐 hunk 核对最终暂存 diff 与 K3 agent-1817 终审、DeepSeek agent-294 独立审查及注释报告一致性；IDEA MCP Reformat Code 对两个生产 Java 文件返回 ok 且格式化后 hunk 不变；真实 IDEA Maven 编译命令编译 418 个源文件 BUILD SUCCESS，日志见 compile-b6-preclosed-commit.log；B6Batch2ARealRedisTest 仅暂存 4 项预闭环卡测试及 helper，历史 RED/GREEN/相邻 3 项日志见 red-preclosed-card-approve.log、green-preclosed-card-tests.log、green-preclosed-card-adjacent.log，提交后回归复测将另行记录；H10 与真实模型服务 NOT_RUN。"
+        }
+      }
     }
   ]
 }
