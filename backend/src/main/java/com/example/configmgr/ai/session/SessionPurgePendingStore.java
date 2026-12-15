@@ -10,6 +10,7 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import com.example.configmgr.ai.config.AiJsonUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -320,11 +321,11 @@ public class SessionPurgePendingStore {
                           String executionOwner, Long executionEpoch, Long leaseExpiresAtMs, String phase) {
 
         /**
-         * 记录里的身份（缺失/非法即失败：台账必须带身份）。
+         * 记录里的身份（任一 id 为 {@code null} 即失败；任意 long 值有效）。
          */
         public TenantUser identity() {
             if (!TenantKeyScope.hasIdentity(this.tenantId, this.userId)) {
-                throw new IllegalStateException("Session purge pending lacks a usable identity sessionId=" + this.sessionId
+                throw new IllegalStateException("Session purge pending lacks a tenant/user id sessionId=" + this.sessionId
                         + " (tenantId=" + this.tenantId + ", userId=" + this.userId + ")");
             }
             return new TenantUser(this.tenantId, this.userId);
@@ -497,11 +498,11 @@ public class SessionPurgePendingStore {
     }
 
     /**
-     * pending 键名（显式身份；身份来自记录/调用方，不可用 = 失败）。
+     * pending 键名（显式身份；身份来自记录/调用方，任一 id 为 {@code null} = 失败）。
      */
     public static String pendingKey(String sessionId, Long tenantId, Long userId) {
         if (!TenantKeyScope.hasIdentity(tenantId, userId)) {
-            throw new IllegalArgumentException("Session purge pending lacks a usable identity sessionId=" + sessionId
+            throw new IllegalArgumentException("Session purge pending lacks a tenant/user id sessionId=" + sessionId
                     + " (tenantId=" + tenantId + ", userId=" + userId + ")");
         }
         return TenantKeyScope.scoped(PENDING_PREFIX, tenantId, userId, sessionId);
@@ -623,7 +624,7 @@ public class SessionPurgePendingStore {
             return false;
         }
         try {
-            return Boolean.TRUE.equals(this.redis.hasKey(pendingKey(sessionId)));
+            return BooleanUtils.isTrue(this.redis.hasKey(pendingKey(sessionId)));
         } catch (RuntimeException ex) {
             throw new AiStateUnavailableException("Failed to read session purge pending state sessionId=" + sessionId, ex);
         }
@@ -666,7 +667,7 @@ public class SessionPurgePendingStore {
             return null;
         }
         if (!TenantKeyScope.hasIdentity(pending.tenantId(), pending.userId())) {
-            log.warn("Session purge pending has no usable identity member={} "
+            log.warn("Session purge pending lacks tenant/user id member={} "
                     + "(quarantined to the future; ledger and recovery entry kept)", member);
             quarantineDueMember(member, nowMs);
             return null;
@@ -921,8 +922,9 @@ public class SessionPurgePendingStore {
         } catch (RuntimeException ex) {
             // 读不回来：无法确认是否已重置。不猜着补回（退役态不占发现面）；
             // 并发 register 自己的 schedule 已写过到期项，手工路径不会因这次失败而丢。
-            if (log.isDebugEnabled())
+            if (log.isDebugEnabled()) {
                 log.debug("Ledger re-check after failed retirement failed key={} (not restored; next registration/operation self-heals)", key, ex);
+            }
             return;
         }
         if (latest == null) {
@@ -955,8 +957,9 @@ public class SessionPurgePendingStore {
         } catch (RuntimeException ex) {
             // 读不回来：无法确认是否已重置。不猜着补回（退役态不占发现面）；
             // 并发 register 自己的 schedule 已写过到期项，手工路径不会因这次失败而丢。
-            if (log.isDebugEnabled())
+            if (log.isDebugEnabled()) {
                 log.debug("Ledger re-check after retirement failed key={} (stays removed; next registration/operation self-heals)", key, ex);
+            }
             return;
         }
         if (latest == null) {
@@ -1062,7 +1065,9 @@ public class SessionPurgePendingStore {
             this.redis.execute(SCHEDULE_DUE, List.of(DUE_KEY), Long.toString(nextAtMs), key,
                     Long.toString(retentionTtl().toMillis()));
         } catch (RuntimeException ex) {
-            if (log.isDebugEnabled()) log.debug("Failed to correct session purge retry due score key={}", key, ex);
+            if (log.isDebugEnabled()) {
+                log.debug("Failed to correct session purge retry due score key={}", key, ex);
+            }
         }
     }
 

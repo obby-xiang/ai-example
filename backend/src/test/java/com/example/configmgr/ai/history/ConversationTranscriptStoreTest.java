@@ -447,16 +447,17 @@ class ConversationTranscriptStoreTest {
 		return sum;
 	}
 
-	/** 无身份 ⇒ 不写 legacy 命名空间（不同租户同名 sessionId 不得互相读到）。 */
+	/** 0/0 是有效身份：写入本身份命名空间，不写 legacy 键形，也不同其他身份互相读到。 */
 	@Test
-	void missingIdentityDoesNotWriteLegacy() {
+	void zeroIdentityWritesItsOwnNamespaceAndNotLegacyOrOtherIdentity() {
 		boolean written = this.store.append("s-1",  0L,  0L,
 				List.of(TranscriptEntries.user("run-a", 1L, 1L, "问题")), 1L);
 
-		assertThat(written).isFalse();
-		assertThat(this.hashes).isEmpty();
+		assertThat(written).isTrue();
+		assertThat(this.hashes).containsKey(ConversationTranscriptStore.dataKey("s-1", 0L, 0L));
 		assertThat(this.values).isEmpty();
-		assertThat(this.store.readPage("s-1", 0L, 0L, null, null).entries().isEmpty()).isTrue();
+		assertThat(this.store.readPage("s-1", 0L, 0L, null, null).entries()).hasSize(1);
+		assertThat(this.store.readPage("s-1", TENANT, USER, null, null).entries()).isEmpty();
 	}
 
 	/** 追加模型是显式的：一次 append 只写本次条目，不会隐式复制/补写 memory 基线。 */

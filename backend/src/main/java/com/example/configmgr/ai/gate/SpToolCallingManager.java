@@ -66,8 +66,10 @@ import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
+import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.SystemMessage;
@@ -91,7 +93,6 @@ import org.springframework.stereotype.Component;
 import java.time.Duration;
 import java.time.ZoneId;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -280,6 +281,7 @@ public class SpToolCallingManager implements ToolCallingManager {
                 this.toolTimeoutExecutor.shutdownNow();
             }
         } catch (InterruptedException ex) {
+            log.warn("tool timeout executor shutdown interrupted; forcing shutdownNow", ex);
             this.toolTimeoutExecutor.shutdownNow();
             Thread.currentThread().interrupt();
         }
@@ -834,6 +836,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         try {
             return Locale.forLanguageTag(String.valueOf(raw));
         } catch (RuntimeException ex) {
+            log.warn("Ignoring malformed reply locale in tool context", ex);
             return null;
         }
     }
@@ -851,7 +854,9 @@ public class SpToolCallingManager implements ToolCallingManager {
             turnText.flushPendingSegment();
         }
         Map<String, Object> toolContext = toolContextOf(prompt);
-        boolean suppressReasoning = toolContext != null && Boolean.TRUE.equals(toolContext.get(TOOL_CONTEXT_SUPPRESS_REASONING));
+        boolean suppressReasoning = toolContext != null
+                && toolContext.get(TOOL_CONTEXT_SUPPRESS_REASONING) instanceof Boolean suppressed
+                && BooleanUtils.isTrue(suppressed);
         String turnReasoning = turnText == null ? "" : turnText.reasoningText();
         if (suppressReasoning) {
             // 纠正请求的推理必须被丢弃；保留原轮推理，避免挂起快照与后续回放丢失最初思考段。
@@ -963,6 +968,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             root.put("type", "EXPORT");
             return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(root);
         } catch (Exception ex) {
+            log.warn("Failed to inject fixed export type into tool arguments; keeping original", ex);
             return argumentsJson;
         }
     }
@@ -1170,7 +1176,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         for (PendingToolCall previous : ObjectUtils.getIfNull(history, List.<PendingToolCall>of())) {
             if (previous != null && !candidate.getToolCallId().equals(previous.getToolCallId())
                     && candidate.getName().equals(previous.getName())
-                    && StringUtils.equals(candidate.getArguments(), previous.getArguments())
+                    && Strings.CS.equals(candidate.getArguments(), previous.getArguments())
                     && previous.effectiveOutcome() == ToolOutcome.OK && previous.getResultText() != null) {
                 return previous;
             }
@@ -1731,6 +1737,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         try {
             return Long.valueOf(String.valueOf(raw).trim());
         } catch (NumberFormatException ex) {
+            log.warn("Ignoring non-numeric long value in tool context", ex);
             return null;
         }
     }
@@ -3384,6 +3391,8 @@ public class SpToolCallingManager implements ToolCallingManager {
         try {
             input = ToolPreflightService.readExportInput(pending.getArguments());
         } catch (RuntimeException ex) {
+            log.warn("Failed to read export input for launch summary jobId={} toolCallId={}", job.getId(),
+                    pending.getToolCallId(), ex);
             return base;
         }
         if (CollectionUtils.isEmpty(input.items())) {
@@ -3392,10 +3401,10 @@ public class SpToolCallingManager implements ToolCallingManager {
         boolean confirmed = PendingToolCall.KIND_CONFIRM.equals(pending.getKind())
                 && (PendingToolCall.APPROVED.equals(pending.getStatus())
                 || PendingToolCall.EXECUTED.equals(pending.getStatus()));
-        String codes = String.join("、", input.items().stream()
+        String codes = StringUtils.join(input.items().stream()
                 .map(ExportJobInput.Item::defCode)
                 .filter(StringUtils::isNotBlank)
-                .toList());
+                .toList(), "、");
         String filters = null;
         if (this.preflight != null) {
             try {
@@ -3589,6 +3598,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             try {
                 return Long.valueOf(text);
             } catch (NumberFormatException ex) {
+                log.warn("Ignoring non-numeric provider id in execution envelope", ex);
                 return null;
             }
         }
@@ -3829,10 +3839,11 @@ public class SpToolCallingManager implements ToolCallingManager {
             throw new StreamViolationException(StreamViolationException.CANCELLED,
                     "Bounded execution was cancelled (tool=" + tool + ")");
         } catch (InterruptedException ex) {
+            log.warn("bounded tool execution wait interrupted tool={} runId={}", tool, cancellationRunId, ex);
             future.cancel(true);
             Thread.currentThread().interrupt();
             throw new StreamViolationException(StreamViolationException.CANCELLED,
-                    "Bounded execution wait interrupted; finishing the run as cancelled (tool=" + tool + ")");
+                    "Bounded execution wait interrupted; finishing the run as cancelled (tool=" + tool + ")", ex);
         } catch (ExecutionException ex) {
             Throwable cause = ex.getCause() == null ? ex : ex.getCause();
             if (cause instanceof RuntimeException runtime) {
@@ -4728,6 +4739,7 @@ public class SpToolCallingManager implements ToolCallingManager {
                     && RunSnapshot.RUNNING.equals(latest.getStatus())
                     && (CollectionUtils.isEmpty(latest.getInFlightToolCalls()));
         } catch (RuntimeException ex) {
+            log.warn("Failed to verify persisted settled tool hop runId={}", runId, ex);
             return false;
         }
     }
@@ -4860,6 +4872,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             List<String> persisted = latest.getInFlightToolCalls().stream().map(PendingToolCall::getToolCallId).toList();
             return !expected.isEmpty() && expected.equals(persisted);
         } catch (RuntimeException ex) {
+            log.warn("Failed to verify persisted suspended tool hop runId={}", runId, ex);
             return false;
         }
     }
@@ -5051,7 +5064,8 @@ public class SpToolCallingManager implements ToolCallingManager {
      * 没有身份时拼键直接失败，于是已存在的身份快照被当成"缺失"（随后恢复写覆盖活快照），
      * 写后复核也读不回来（把恢复判成"未落库"）。
      *
-     * <p>记录身份不可用 ⇒ 直接按"读不到"失败关闭（{@code null}），不尝试任何无身份读取。
+     * <p>记录身份不可用 ⇒ 直接按"读不到"失败关闭（{@code null}），不尝试任何无身份读取；
+     * 当前规则下 primitive long 任意值（含 0、负数）均有效，该判断仅作防御性兜底。
      */
     private RunSnapshot readRecordSnapshot(RunSnapshot record) {
         long tenantId = record.getTenantId();

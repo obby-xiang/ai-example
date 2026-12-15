@@ -29,6 +29,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.math.NumberUtils;
+import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.ai.chat.messages.Message;
@@ -76,7 +77,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * 会话活着，卡的后台数据就活着。
  * <p><b>hash tag（B23L1 批① Cluster 硬阻断；租户任务2 起 tag 含身份）</b>：run 级键的"一轮 13 键"<b>全部</b>带
  * {@code {<tenantId>:<userId>:run:<runId>}} tag（如 {@code ai:run:{1:101:run:<runId>}}），
- * 见 {@link #runTag(String)} —— 身份不可用时拼键直接失败，不存在无身份 run 键；
+ * 见 {@link #runTag(String)} —— 没有身份上下文时拼键直接失败，不存在无身份 run 键；
  * 既是 {@code FENCED_SET} / {@code IDEM_PUSH} 两条多键脚本的同槽前提，也让 {@link #deleteRun}
  * 的 13 键 {@code DEL} 回到"一条命令、原子生效"。{@code ai:cancel:} 与认领共用同一 tag，
  * 供取消检查与 claim 原子推进；{@code ai:beat:} 只进单键命令、不加 tag。下文的键形为可读性省去 tag。</p>
@@ -482,7 +483,7 @@ public class RunStore {
      *
      * <h2>口径</h2>
      * <ul>
-     * <li>只对<b>有记录身份</b>的轮次记账（没有记录身份的轮次拼不出索引键，也不进恢复发现面）；</li>
+     * <li>对记录了身份的轮次记账（identity id 为任意 long 值，含 0、负数）；</li>
      * <li>同一 run 的补写尝试至少间隔 {@value #RUN_INDEX_REPAIR_INTERVAL_MS}ms；</li>
      * <li><b>有界</b>：终态写与 {@link #deleteRun} 会移除自己的条目；超过
      *     {@value #RUN_INDEX_REPAIR_CAP} 条时整体清空（宁可多补几次，也不让纯加速表无界增长）；</li>
@@ -1584,8 +1585,8 @@ public class RunStore {
      * 由调用方改读并发那一份（不得用信封快照覆盖）。
      *
      * <h2>与 {@link #save} 同一套守卫</h2>
-     * 身份键由<b>记录身份</b>拼（{@link #openSnapshotWriteScope}：错身份直接拒写，无记录身份同样拒写
-     * —— 没有无身份命名空间）；续跑权只读（LOST/UNAVAILABLE）、持租时 fence 陈旧、快照已存在 ⇒ 都不写。
+     * 身份键由<b>记录身份</b>拼（{@link #openSnapshotWriteScope}：错身份直接拒写，不存在无身份命名空间）；
+     * 续跑权只读（LOST/UNAVAILABLE）、持租时 fence 陈旧、快照已存在 ⇒ 都不写。
      * 创建成功后与 {@link #save} 走同一段联动（session→current、会话→run 索引原子补登记），
      * 并<b>在本方法内</b> best-effort 补写全局 {@code ai:runs} 恢复索引（发现面的自愈入口）。
      *
@@ -1812,10 +1813,8 @@ public class RunStore {
      * 身份唯一来源是这条记录），而不是"当前线程碰巧是谁"。
      *
      * <ul>
-     * <li>记录有身份 ⇒ 在记录身份下写入；当前上下文是另一个身份 ⇒ <b>直接拒绝</b>
-     *     （否则一笔记错身份的写会落到别人的同名 runId 上）；</li>
-     * <li>记录<b>没有</b>身份（0/0/不可用）⇒ <b>拒绝</b>：写侧不得 adopt 成任何身份，
-     *     也不存在无身份命名空间可写；</li>
+     * <li>记录身份为任意 long 值（含 0、负数）均有效 ⇒ 在记录身份下写入；当前上下文是另一个身份 ⇒
+     *     <b>直接拒绝</b>（否则一笔记错身份的写会落到别人的同名 runId 上）；</li>
      * <li>当前上下文是另一个身份 ⇒ <b>拒绝</b>（见上）。</li>
      * </ul>
      */
@@ -1823,8 +1822,8 @@ public class RunStore {
         TenantUser owner = recordIdentityOf(snapshot);
         TenantUser current = RequestContextUtils.currentOrNull();
         if (owner == null) {
-            throw new IllegalStateException("Refusing to write run snapshot without ownership (0/0) runId=" + snapshot.getRunId()
-                    + " (currentIdentity=" + current + "): missing record identity fails closed; no anonymous namespace exists");
+            throw new IllegalStateException("Refusing to write run snapshot without a snapshot record runId="
+                    + snapshot.getRunId() + " (currentIdentity=" + current + ")");
         }
         if (current != null && !owner.equals(current)) {
             throw new IllegalStateException("Refusing to write a run snapshot owned by another identity runId=" + snapshot.getRunId() + " (recordOwner="
@@ -1977,9 +1976,6 @@ public class RunStore {
         }
         long tenantId = snapshot.getTenantId();
         long userId = snapshot.getUserId();
-        if (!TenantKeyScope.hasIdentity(tenantId, userId)) {
-            return;
-        }
         String member = RunKeyScope.indexMember(tenantId, userId, runId);
         if (this.runIndexRepairAtMs.size() >= RUN_INDEX_REPAIR_CAP && !this.runIndexRepairAtMs.containsKey(member)) {
             this.runIndexRepairAtMs.clear();
@@ -1991,8 +1987,7 @@ public class RunStore {
      * {@code ai:runs} 的<b>节流自愈</b>：同一 run 至多每 {@value #RUN_INDEX_REPAIR_INTERVAL_MS}ms
      * 尝试补写一次（{@link #addRunIndexBestEffort} 自身已 best-effort，失败不抛）。
      *
-     * <p>只对<b>有记录身份</b>的轮次记账（没有记录身份的轮次拼不出索引成员，也不进恢复发现面）。
-     * 表有界：终态/删除会移除条目，超过 {@value #RUN_INDEX_REPAIR_CAP} 条时整体清空。
+     * <p>表有界：终态/删除会移除条目，超过 {@value #RUN_INDEX_REPAIR_CAP} 条时整体清空。
      */
     private void repairRunIndexThrottled(RunSnapshot snapshot, String runId) {
         if (snapshot == null || runId == null) {
@@ -2000,9 +1995,6 @@ public class RunStore {
         }
         long tenantId = snapshot.getTenantId();
         long userId = snapshot.getUserId();
-        if (!TenantKeyScope.hasIdentity(tenantId, userId)) {
-            return;
-        }
         String member = RunKeyScope.indexMember(tenantId, userId, runId);
         long now = System.currentTimeMillis();
         Long last = this.runIndexRepairAtMs.get(member);
@@ -2019,11 +2011,9 @@ public class RunStore {
 
     /**
      * 清理节流自愈的进程内状态（终态写 / 删除轮次必须调用）。
-     *
-     * <p>身份不可用（{@code 0/0}）时无事可做：这类轮次从未进入节流表。
      */
     private void forgetRunIndexRepair(long tenantId, long userId, String runId) {
-        if (runId == null || !TenantKeyScope.hasIdentity(tenantId, userId)) {
+        if (runId == null) {
             return;
         }
         this.runIndexRepairAtMs.remove(RunKeyScope.indexMember(tenantId, userId, runId));
@@ -2108,9 +2098,6 @@ public class RunStore {
     private void addRunIndexBestEffort(RunSnapshot snapshot, String runId) {
         long tenantId = snapshot.getTenantId();
         long userId = snapshot.getUserId();
-        if (!TenantKeyScope.hasIdentity(tenantId, userId)) {
-            return;
-        }
         String member = RunKeyScope.indexMember(tenantId, userId, runId);
         try {
             String listKey = runListIndexKey(tenantId, userId);
@@ -2221,6 +2208,7 @@ public class RunStore {
             long fence = Long.parseLong(raw);
             return fence > epoch ? Long.valueOf(fence) : null;
         } catch (Exception ex) {
+            log.warn("Failed to inspect fence ahead of epoch runId={} epoch={}", runId, epoch, ex);
             return null;
         }
     }
@@ -2251,8 +2239,9 @@ public class RunStore {
                 log.warn("lease-less write runId={}: fence advanced to epoch={} (write allowed without lease; no "
                         + "resume-authority semantics; check lease view if this is a stale write after owner change)", runId, fence);
             } else {
-                if (log.isDebugEnabled())
+                if (log.isDebugEnabled()) {
                     log.debug("lease-less write runId={}: fence still epoch={} (already warned for this run; demoted to debug)", runId, fence);
+                }
             }
         } catch (Exception ex) {
             // 旁路观测失败不影响写回（E3 的可用性优先）
@@ -2657,6 +2646,7 @@ public class RunStore {
             String status = topLevelStatus(raw);
             return status == null ? RunLite.UNKNOWN : liteOf(status);
         } catch (RuntimeException ex) {
+            log.warn("Failed to read run-lite state runId={}; treating as unknown", runId, ex);
             return RunLite.UNKNOWN;
         }
     }
@@ -2716,13 +2706,8 @@ public class RunStore {
 
     /**
      * 按<b>记录身份</b>拼会话→run 索引键（快照写入/补写用；不依赖当前线程上下文）。
-     *
-     * <p>无身份上下文 = 失败（不生成无身份会话索引）。
      */
     private String sessionRunsKey(String sessionId, long tenantId, long userId) {
-        if (!TenantKeyScope.hasIdentity(tenantId, userId)) {
-            throw new IllegalArgumentException("session->run index requires explicit tenant/user; anonymous keys are forbidden");
-        }
         return TenantKeyScope.scoped(SESSION_RUNS_PREFIX, tenantId, userId, sessionId);
     }
 
@@ -2830,8 +2815,8 @@ public class RunStore {
     /**
      * 按<b>记录身份</b>续期会话→run 索引（恢复/续租线程等无请求上下文的路径用）。
      *
-     * @param tenantId 记录身份租户（必须可用：{@code 0} 拼键即失败）
-     * @param userId   记录身份用户
+     * @param tenantId 记录身份租户（primitive long 无 null；{@code 0} 与负数均按普通 long 身份值处理，不视为无效）
+     * @param userId   记录身份用户（primitive long 无 null；{@code 0} 与负数均按普通 long 身份值处理，不视为无效）
      */
     public void renewSessionRunsIndex(String sessionId, String runId, long tenantId, long userId) {
         if (StringUtils.isBlank(sessionId) || StringUtils.isBlank(runId) || this.redis == null) {
@@ -3071,14 +3056,9 @@ public class RunStore {
      * 信封），读与身份不再互相依赖。
      *
      * <p>归属复核与 {@link #get(String)} 同口径（记录身份必须等于给定身份，否则按不存在处理）；
-     * 但给定身份<b>不可用</b>时直接拒绝（{@link IllegalArgumentException}）—— 显式读口没有"无身份"
-     * 这种合法形态，缺身份必须 fail-closed，不存在可退的命名空间。
+     * primitive long 的任意值（含 0、负数）均为有效身份。
      */
     public RunSnapshot get(String runId, long tenantId, long userId) {
-        if (!RunIdentityScope.usable(tenantId, userId)) {
-            throw new IllegalArgumentException("Explicit-identity reads require a valid recorded identity (tenantId>0 and userId>0, or system -1): "
-                    + tenantId + "/" + userId + " runId=" + runId);
-        }
         return readSnapshot(runScopedKey(RUN_PREFIX, tenantId, userId, runId), runId,
                 new TenantUser(tenantId, userId));
     }
@@ -3161,13 +3141,10 @@ public class RunStore {
     }
 
     /**
-     * 记录里的身份；身份不可用（字段缺失 / 0 / 负值）返回 {@code null}。
+     * 记录里的身份；仅 {@code snapshot == null} 返回 {@code null}（任意 long 值均有效）。
      */
     private static TenantUser recordIdentityOf(RunSnapshot snapshot) {
-        if (snapshot == null || !RunIdentityScope.usable(snapshot.getTenantId(), snapshot.getUserId())) {
-            return null;
-        }
-        return new TenantUser(snapshot.getTenantId(), snapshot.getUserId());
+        return snapshot == null ? null : new TenantUser(snapshot.getTenantId(), snapshot.getUserId());
     }
 
     /**
@@ -3192,6 +3169,7 @@ public class RunStore {
                 RunSnapshot snapshot = get(runId);
                 return snapshot == null ? null : snapshot.getStatus();
             } catch (RuntimeException ex) {
+                log.warn("Failed to read in-memory run status runId={}", runId, ex);
                 return null;
             }
         }
@@ -3222,7 +3200,7 @@ public class RunStore {
      *     误判为假会提前放掉一个正在跑的轮的续跑权）。</li>
      * </ul>
      *
-     * @param identity 本轮记录身份（不可用 = 无法定位这一轮的键，保守视为仍活跃）
+     * @param identity 本轮记录身份（{@code null} = 无法定位这一轮的键，保守视为仍活跃）
      */
     public boolean isSnapshotNotTerminal(String runId, TenantUser identity) {
         if (StringUtils.isBlank(runId)) {
@@ -3238,6 +3216,7 @@ public class RunStore {
                 RunSnapshot snapshot = get(runId, identity.tenantId(), identity.userId());
                 return snapshot != null && !RunSnapshot.isTerminal(snapshot.getStatus());
             } catch (RuntimeException ex) {
+                log.warn("Failed to read in-memory snapshot terminal state runId={}; treating as active", runId, ex);
                 return true;
             }
         }
@@ -3256,6 +3235,7 @@ public class RunStore {
             // status 缺失 = 结构异常（缺省字段按 RUNNING 处理）：按"仍活跃"保守处理。
             return status == null || !RunSnapshot.isTerminal(status);
         } catch (RuntimeException ex) {
+            log.warn("Failed to read snapshot terminal state runId={}; treating as active", runId, ex);
             return true;
         }
     }
@@ -3288,6 +3268,7 @@ public class RunStore {
             }
             return null;
         } catch (Exception ex) {
+            log.warn("Failed to parse run status JSON", ex);
             return null;
         }
     }
@@ -3457,16 +3438,12 @@ public class RunStore {
      * {@code DEL} 会打在不存在的键上、{@code SREM} 摘不存在的成员，<b>既不抛错也不打日志</b> ——
      * 销毁报告成功而数据仍在。本重载把身份做成入参（来自记录/索引成员），并对不匹配<b>响亮失败</b>：
      * <ul>
-     * <li>身份不可用（{@code 0/0}）⇒ {@link IllegalArgumentException}（缺身份 fail-closed，不得静默 no-op 或按其它身份删除）；</li>
      * <li>记录存在但归属 ≠ 给定身份 ⇒ {@link IllegalStateException}（不得静默 no-op）；</li>
      * <li>记录已不在（重复销毁/已过期）⇒ 按给定身份删自己命名空间的残留键（幂等）。</li>
      * </ul>
+     * <p>primitive long 的任意值（含 0、负数）均为有效身份。
      */
     public void deleteRun(String runId, long tenantId, long userId) {
-        if (!RunIdentityScope.usable(tenantId, userId)) {
-            throw new IllegalArgumentException("Run deletion requires a valid recorded identity (tenantId>0 and userId>0, or system -1): "
-                    + tenantId + "/" + userId + " runId=" + runId);
-        }
         deleteRun(runId, new TenantUser(tenantId, userId));
     }
 
@@ -3708,8 +3685,9 @@ public class RunStore {
                             + "longer advances this run; recovery/takeover belongs to the new owner", action,
                     runId, detail);
         } else {
-            if (log.isDebugEnabled())
+            if (log.isDebugEnabled()) {
                 log.debug("resume authority read-only: refusing {} runId={} ({}; already warned for this run)", action, runId, detail);
+            }
         }
     }
 
@@ -3771,9 +3749,10 @@ public class RunStore {
             log.warn("resume authority stale: refusing {} runId={} (fence={} above local epoch={}: "
                     + "another instance took over; read-only recovery, no frames/ledger/seq)", action, runId, fence, epoch);
         } else {
-            if (log.isDebugEnabled())
+            if (log.isDebugEnabled()) {
                 log.debug("resume authority stale: refusing {} runId={} (fence={} > epoch={}; already warned for this run)", action, runId,
                         fence, epoch);
+            }
         }
     }
 
@@ -3832,10 +3811,6 @@ public class RunStore {
      * @return 本页成员、生效的 {@code offset/limit} 与权威续页游标
      */
     public RunListPage runListPage(long tenantId, long userId, long offset, int limit) {
-        if (!TenantKeyScope.hasIdentity(tenantId, userId)) {
-            throw new IllegalArgumentException("Run list reads require a valid identity (tenantId>0 and userId>0, or system -1): "
-                    + tenantId + "/" + userId);
-        }
         int pageSize = effectiveRunListPageSize(limit);
         long start = Math.max(0L, offset);
         // offset 已接近 long 上界时 start + pageSize - 1 不可表示：返回空末页（不进 Redis）。
@@ -3891,9 +3866,9 @@ public class RunStore {
      */
     private boolean isRunListMemberRemoved(long tenantId, long userId, String runId, long expectedScore) {
         try {
-            boolean snapshotGone = !Boolean.TRUE.equals(this.redis.hasKey(
+            boolean snapshotGone = BooleanUtils.isNotTrue(this.redis.hasKey(
                     runScopedKey(RUN_PREFIX, tenantId, userId, runId)));
-            boolean stateGone = !Boolean.TRUE.equals(this.redis.hasKey(
+            boolean stateGone = BooleanUtils.isNotTrue(this.redis.hasKey(
                     runScopedKey(RUN_STATE_PREFIX, tenantId, userId, runId)));
             if (!snapshotGone || !stateGone) {
                 return false;
@@ -5271,6 +5246,7 @@ public class RunStore {
         try {
             return Long.valueOf(head);
         } catch (NumberFormatException ex) {
+            log.warn("Ignoring malformed ledger index value", ex);
             return null;
         }
     }
@@ -5494,14 +5470,16 @@ public class RunStore {
      * <p>只打日志、不记账：这条路径的事实是"该 run 的投影不完整"，按 run 记指标会无界增长。
      */
     private static LedgerMetadataRead incompleteProjection(String runId, String reason) {
-        if (log.isDebugEnabled())
+        if (log.isDebugEnabled()) {
             log.debug("ledger metadata projection incomplete runId={} ({}; falling back to full scan)", runId, reason);
+        }
         return LedgerMetadataRead.unavailable();
     }
 
     private static LedgerMetadataRead incompleteProjection(String runId, String reason, Throwable error) {
-        if (log.isDebugEnabled())
+        if (log.isDebugEnabled()) {
             log.debug("ledger metadata projection incomplete runId={} ({}; falling back to full scan)", runId, reason, error);
+        }
         return LedgerMetadataRead.unavailable();
     }
 
@@ -5988,9 +5966,6 @@ public class RunStore {
         String runId = snapshot.getRunId();
         long tenantId = snapshot.getTenantId();
         long userId = snapshot.getUserId();
-        if (!TenantKeyScope.hasIdentity(tenantId, userId)) {
-            return;
-        }
         Duration ttl = ttlFor(runId);
         String member = RunKeyScope.indexMember(tenantId, userId, runId);
         renewZsetIndexMember("global-recovery", RECOVERY_DUE_INDEX, member, runId, ttl);
@@ -6096,7 +6071,7 @@ public class RunStore {
         try {
             Boolean first = this.redis.opsForHash().putIfAbsent(decidedKey(runId), toolCallId, value);
             this.redis.expire(decidedKey(runId), ttlFor(runId));
-            if (Boolean.TRUE.equals(first)) {
+            if (BooleanUtils.isTrue(first)) {
                 return new DecisionClaim(true, value);
             }
             Object current = this.redis.opsForHash().get(decidedKey(runId), toolCallId);
@@ -6281,6 +6256,7 @@ public class RunStore {
             JsonNode atMs = node.get("atMs");
             return atMs == null ? 0L : atMs.asLong();
         } catch (Exception ex) {
+            log.warn("Failed to parse event frame timestamp", ex);
             return 0L;
         }
     }
@@ -6307,6 +6283,7 @@ public class RunStore {
             String raw = this.redis.opsForValue().get(beatKey(runId));
             return Long.parseLong(ObjectUtils.getIfNull(raw, "0"));
         } catch (Exception ex) {
+            log.warn("Failed to read beat activity timestamp runId={}", runId, ex);
             return 0L;
         }
     }

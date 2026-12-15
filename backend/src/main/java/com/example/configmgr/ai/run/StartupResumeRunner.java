@@ -12,6 +12,7 @@ import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.common.ErrorCodes;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
@@ -66,8 +67,8 @@ import java.util.concurrent.locks.ReentrantLock;
  * <ul>
  * <li><b>系统面</b>（应用启动的自动扫描、运行期扫描）：跑在无身份线程上，候选来自
  * {@code ai:recovery:due} 的复合成员，逐轮按<b>该轮记录身份</b>推进 —— 不扫描租户列表、也不沿用线程身份。
- * 发现面只产出带身份的复合成员（{@code ResumeService.listRunsForRecovery()}），但入口仍对
- * {@code 0/0} 记录做硬校验：身份不可用一律记 {@link #LEGACY_NO_IDENTITY}、不驱动模型/工具。</li>
+ * 发现面只产出带身份的复合成员（{@code ResumeService.listRunsForRecovery()}）；身份 id 为任意
+ * long 值均有效（含 0、负数）。</li>
  * <li><b>请求面</b>（{@code POST /api/ai/startup-resume/scan}，线程有身份）：<b>只处理当前身份</b>的轮次。
  * 若候选里混入别的身份（列表实现变化、桩数据等），一律<b>既不续跑、也不进报告</b> —— runId 本身
  * 就是跨身份信息，不能借"跳过原因"回显。报告面（GET）同样按调用身份切片，
@@ -75,7 +76,7 @@ import java.util.concurrent.locks.ReentrantLock;
  * </ul>
  *
  * <p>启动/手工（{@link #scan(boolean)}）先用只读 due 页完成 park 到期预收敛，再与运行期
- * （{@link #sweep()}）从候选枚举开始共用 {@link #runPipeline}：身份门、0/0 硬校验、预算与
+ * （{@link #sweep()}）从候选枚举开始共用 {@link #runPipeline}：身份门、预算与
  * 发现态分类只实现一次；运行期另保留取消收尾/到期收敛两条旁路和租约判死，报告字段仍按各自契约组装。
  *
  * <h2>扫描成本：轻量投影 + 单飞 + 轮转（审计 S4 / F-03 的落地点）</h2>
@@ -111,16 +112,6 @@ import java.util.concurrent.locks.ReentrantLock;
 @Slf4j
 @Component
 public class StartupResumeRunner {
-
-    /**
-     * 系统扫描对<b>没有可用身份</b>的轮次的明确跳过原因（{@code tenantId<=0} 或
-     * {@code userId<=0 且 != -1}，即 {@code 0/0} 记录）。
-     *
-     * <p>当前发现面（{@code ResumeService.listRunsForRecovery()}）只产出带身份的复合成员，因此正常数据
-     * 不会落到本分支；但入口仍<b>硬校验</b>：身份不可用一律不驱动模型/工具，不伪造归属、
-     * 也不沿用扫描线程身份。防线不因"当前不产出"而删除。
-     */
-    public static final String LEGACY_NO_IDENTITY = "LEGACY_NO_IDENTITY";
 
     /**
      * 系统面扫描单飞键（无 tag 资源锁）：启动扫描与运行期兜底共用一把。
@@ -415,7 +406,7 @@ public class StartupResumeRunner {
     private void startupScan() {
         for (int attempt = 1; attempt <= STARTUP_SCAN_ATTEMPTS; attempt++) {
             Map<String, Object> report = scan(false);
-            if (!Boolean.TRUE.equals(report.get("deferred"))) {
+            if (!(report.get("deferred") instanceof Boolean deferred && BooleanUtils.isTrue(deferred))) {
                 return;
             }
             this.scanned.set(false);
@@ -488,13 +479,10 @@ public class StartupResumeRunner {
     }
 
     /**
-     * 记录身份是否等于给定身份：两侧都必须<b>可用</b>（{@code tenantId>0}、
-     * {@code userId>0 或 -1}）。{@code 0/0} 记录不属于任何身份 —— 不得被"恰好没有身份"
-     * 的调用方认领，也不得被请求面扫描拾起。
+     * 记录身份是否等于给定身份（任意 long 值均有效）。
      */
     private static boolean isSameIdentity(TenantUser identity, long tenantId, long userId) {
-        return identity != null && RunIdentityScope.usable(tenantId, userId) && identity.tenantId() == tenantId
-                && identity.userId() == userId;
+        return identity != null && identity.tenantId() == tenantId && identity.userId() == userId;
     }
 
     /**
@@ -520,10 +508,8 @@ public class StartupResumeRunner {
      * 也<b>不</b>把心跳算成业务活动（心跳只证明进程活着）。</li>
      * </ul>
      *
-     * <h2>四条不再扩大语义的边界</h2>
+     * <h2>边界</h2>
      * <ol>
-     * <li><b>无身份不驱动</b>：{@code tenantId/userId} 不可用的记录一律记 {@link #LEGACY_NO_IDENTITY}、
-     * 不调续跑（即使当前发现面不产出，入口硬校验仍保留）；</li>
      * <li><b>终态不复活</b>：{@code DONE/FAILED/CANCELLED} 在候选过滤就跳过（失败现场、完成事实不改写）；</li>
      * <li><b>不绕开人审</b>：仍有 {@code PENDING} 外部项（确认门/前端工具）一律跳过，与启动扫描同义；</li>
      * <li><b>挂起已决、无驱动才接管</b>：{@code SUSPENDED} 且条目全结算、活动超龄 ⇒ 按非僵尸续跑
@@ -647,7 +633,7 @@ public class StartupResumeRunner {
         Set<String> converged = new LinkedHashSet<>();
         for (RunStore.RecoveryCandidate candidate : candidates) {
             RunKeyScope.IndexRef ref = candidate.ref();
-            if (ref == null || !RunIdentityScope.usable(ref.tenantId(), ref.userId())) {
+            if (ref == null) {
                 continue;
             }
             if (!hasStartupExpiryBudget(budget, result)) {
@@ -709,7 +695,7 @@ public class StartupResumeRunner {
     }
 
     /**
-     * <b>扫描/兜底的公共核心管线</b>：候选枚举之后，身份门、0/0 硬校验、预算、发现态分类和
+     * <b>扫描/兜底的公共核心管线</b>：候选枚举之后，身份门、预算、发现态分类和
      * "取消收尾 / 到期收敛 / 续跑"都只在这里实现一次。
      *
      * <p>启动/手工已在发现前完成到期预收敛，本管线只跳过其已收敛轮次，避免重复续跑；
@@ -757,14 +743,6 @@ public class StartupResumeRunner {
             }
             return;
         }
-        if (!RunIdentityScope.usable(tenantId, userId)) {
-            result.skipped().add(mode == Mode.STARTUP
-                    ? scanDiscoverySkipItem(runId, status, tenantId, userId, run, LEGACY_NO_IDENTITY)
-                    : sweepSkipItem(runId, status, LEGACY_NO_IDENTITY));
-            log.info("scan skipped run without identity runId={} (reason={}; no model/tool drive)", runId,
-                    LEGACY_NO_IDENTITY);
-            return;
-        }
         if (mode == Mode.STARTUP && expired.contains(RunKeyScope.indexMember(tenantId, userId, runId))) {
             return;
         }
@@ -790,7 +768,8 @@ public class StartupResumeRunner {
 
     private boolean processRuntimeCancellation(Map<String, Object> run, String runId, String status, long tenantId,
                                                long userId, PipelineBudget budget, PipelineResult result) {
-        if (!Boolean.TRUE.equals(run.get("cancelled")) || RunSnapshot.isTerminal(status)) {
+        if (!(run.get("cancelled") instanceof Boolean cancelled && BooleanUtils.isTrue(cancelled))
+                || RunSnapshot.isTerminal(status)) {
             return false;
         }
         if (productive(result.resumed(), result.finalized(), result.expired()) >= budget.limit()) {
@@ -883,7 +862,7 @@ public class StartupResumeRunner {
         }
         budget.attempts++;
         result.resumed().add(resumeStartupCandidate(runId, tenantId, userId,
-                Boolean.TRUE.equals(run.get("zombieRunning"))));
+                run.get("zombieRunning") instanceof Boolean zombie && BooleanUtils.isTrue(zombie)));
     }
 
     private static Map<String, Object> startupBudgetSkipItem(String runId, long tenantId, long userId,
@@ -1206,6 +1185,7 @@ public class StartupResumeRunner {
         try {
             return waitMs <= 0L ? this.scanGate.tryLock() : this.scanGate.tryLock(waitMs, TimeUnit.MILLISECONDS);
         } catch (InterruptedException ex) {
+            log.warn("scan gate wait interrupted waitMs={}", waitMs, ex);
             Thread.currentThread().interrupt();
             return false;
         }
@@ -1228,6 +1208,7 @@ public class StartupResumeRunner {
             Thread.sleep(ms);
             return true;
         } catch (InterruptedException ex) {
+            log.warn("scan sleep interrupted ms={}", ms, ex);
             Thread.currentThread().interrupt();
             return false;
         }
@@ -1577,7 +1558,7 @@ public class StartupResumeRunner {
     }
 
     private static Discovery discoveryOf(Map<String, Object> run) {
-        if (Boolean.TRUE.equals(run.get("cancelled"))) {
+        if (run.get("cancelled") instanceof Boolean cancelled && BooleanUtils.isTrue(cancelled)) {
             return Discovery.CANCELLED;
         }
         Object unresolved = run.get("unresolvedExternal");
@@ -1589,7 +1570,8 @@ public class StartupResumeRunner {
         if (status == null || RunSnapshot.isTerminal(status)) {
             return Discovery.TERMINAL;
         }
-        if (RunSnapshot.RUNNING.equals(status) && !Boolean.TRUE.equals(run.get("zombieRunning"))) {
+        if (RunSnapshot.RUNNING.equals(status)
+                && !(run.get("zombieRunning") instanceof Boolean zombie && BooleanUtils.isTrue(zombie))) {
             return Discovery.RUNNING_ACTIVE;
         }
         return Discovery.TAKEABLE;
@@ -1634,8 +1616,8 @@ public class StartupResumeRunner {
 
     /**
      * 发现条目里的<b>记录身份</b>字段（{@code tenantId}/{@code userId}，由 {@code listRuns} 从
-     * {@code ai:recovery:due} 的复合成员交下来）。缺字段 ⇒ {@code 0}（旧快照/无归属成员：没有身份可恢复，
-     * 不猜、也不沿用扫描线程身份）。
+     * {@code ai:recovery:due} 的复合成员交下来）。缺字段 ⇒ {@code 0}（{@code 0} 与负数均为普通有效 long
+     * 身份值；不猜、也不沿用扫描线程身份）。
      */
     private static long identityField(Map<String, Object> run, String key) {
         return asLong(run.get(key));

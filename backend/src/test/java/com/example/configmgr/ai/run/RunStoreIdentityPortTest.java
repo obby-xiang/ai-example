@@ -23,7 +23,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  *     全局/身份恢复 due 索引，因此索引断言直接看 ZSET；</li>
  * <li>{@link RunStore#pruneRunIndex()}：恢复 due 索引里的<b>裸 runId</b>（迁移前遗留，无法还原身份）
  *     被机会式摘掉；仍存活的复合成员原样保留（不得误删活轮次的发现面）；</li>
- * <li>快照写口：0/0 记录在<b>有身份</b>的线程上必须 fail-closed，<b>不得 adopt</b> 成当前身份。</li>
+ * <li>快照写口：归属不一致必须 fail-closed（0/0、负数与正数身份均有效，但不能跨身份写入）。</li>
  * </ol>
  */
 class RunStoreIdentityPortTest {
@@ -60,9 +60,25 @@ class RunStoreIdentityPortTest {
 			.isInstanceOf(IllegalStateException.class);
 		assertThat(this.store.get(RUN_ID, TENANT_A, USER_A)).as("显式身份读口必须命中本身份的记录").isNotNull();
 		assertThat(this.store.get(RUN_ID, TENANT_B, USER_B)).as("别人的身份读不到这一轮（键面 + 归属复核）").isNull();
-		assertThatThrownBy(() -> this.store.get(RUN_ID, 0L, 0L))
-			.as("显式读口没有'无身份'这种合法形态：缺身份 fail-closed")
-			.isInstanceOf(IllegalArgumentException.class);
+		assertThat(this.store.get(RUN_ID, 0L, 0L))
+			.as("0/0 是有效身份读口，但读不到 1/101 命名空间的记录")
+			.isNull();
+	}
+
+	@Test
+	void zeroAndNegativeIdentitiesCanBeWrittenAndReadInTheirOwnScope() {
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(0L, 0L)) {
+			RunSnapshot created = createRun("run-zero-identity");
+			assertThat(created.getTenantId()).isZero();
+			assertThat(created.getUserId()).isZero();
+			assertThat(this.store.get("run-zero-identity")).isNotNull();
+		}
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(-5L, -7L)) {
+			RunSnapshot created = createRun("run-negative-identity");
+			assertThat(created.getTenantId()).isEqualTo(-5L);
+			assertThat(created.getUserId()).isEqualTo(-7L);
+			assertThat(this.store.get("run-negative-identity")).isNotNull();
+		}
 	}
 
 	@Test
@@ -116,7 +132,7 @@ class RunStoreIdentityPortTest {
 	}
 
 	@Test
-	void writingAZeroIdentityRecordUnderAnIdentityFailsClosedInsteadOfAdopting() {
+	void writingAZeroIdentityRecordUnderAnotherIdentityFailsClosedInsteadOfAdopting() {
 		RunSnapshot legacy = new RunSnapshot();
 		legacy.setRunId(RUN_ID);
 		legacy.setSessionId(SESSION_ID);
@@ -124,10 +140,9 @@ class RunStoreIdentityPortTest {
 
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_A, USER_A)) {
 			assertThatThrownBy(() -> this.store.save(legacy))
-				.as("0/0 记录不得以调用者身份 adopt 进新身份命名空间")
+				.as("0/0 记录与其他身份归属不一致 ⇒ 不得 adopt 进当前身份命名空间")
 				.isInstanceOf(IllegalStateException.class)
-				.hasMessageContaining("without ownership (0/0)")
-				.hasMessageContaining("fails closed");
+				.hasMessageContaining("owned by another identity");
 		}
 
 		assertThat(this.fake.strings.keySet()).as("拒绝不得留下任何键").noneMatch(key -> key.contains(RUN_ID));
@@ -161,11 +176,16 @@ class RunStoreIdentityPortTest {
 		}
 	}
 
-	private void createRun(long tenantId, long userId) {
+	private RunSnapshot createRun(long tenantId, long userId) {
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(tenantId, userId)) {
-			this.store.create(RUN_ID, SESSION_ID, AiContext.empty(), List.of(), this.codec, 1L, "test-model",
+			return this.store.create(RUN_ID, SESSION_ID, AiContext.empty(), List.of(), this.codec, 1L, "test-model",
 					new RunSnapshot.FrozenParams(null, null, 4096, false), "client-test", "请求文本", 1000L);
 		}
+	}
+
+	private RunSnapshot createRun(String runId) {
+		return this.store.create(runId, SESSION_ID, AiContext.empty(), List.of(), this.codec, 1L, "test-model",
+				new RunSnapshot.FrozenParams(null, null, 4096, false), "client-test", "请求文本", 1000L);
 	}
 
 }

@@ -149,7 +149,7 @@ public final class ErrorCodes {
      */
     public static final String AI_CONTEXT_UNAVAILABLE = "AI_CONTEXT_UNAVAILABLE";
     /**
-     * 400：AI 对话入口缺少租户/用户身份头（或格式非法/系统账号走 HTTP）——fail-closed。
+     * 400：AI 对话入口缺少租户/用户身份头，或头值不是合法十进制长整型字符串——fail-closed。
      */
     public static final String TENANT_IDENTITY_REQUIRED = "TENANT_IDENTITY_REQUIRED";
     /**

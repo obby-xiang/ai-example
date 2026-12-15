@@ -36,6 +36,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.ObjectProvider;
@@ -434,6 +435,7 @@ public class ConfirmGate {
                 this.retryExecutor.shutdownNow();
             }
         } catch (InterruptedException ex) {
+            log.warn("confirm gate retry executor shutdown interrupted; forcing shutdownNow", ex);
             this.retryExecutor.shutdownNow();
             Thread.currentThread().interrupt();
         }
@@ -646,7 +648,7 @@ public class ConfirmGate {
             if (!confirm && !PendingToolCall.KIND_FRONTEND.equals(pending.getKind())) {
                 continue;
             }
-            if (Boolean.TRUE.equals(pending.getReq())) {
+            if (BooleanUtils.isTrue(pending.getReq())) {
                 continue;
             }
             long atMs = System.currentTimeMillis();
@@ -687,7 +689,7 @@ public class ConfirmGate {
     }
 
     private PendingToolCall await(String runId, PendingToolCall pending, boolean confirm) {
-        boolean prePublished = this.properties.getPark().isEnabled() && Boolean.TRUE.equals(pending.getReq());
+        boolean prePublished = this.properties.getPark().isEnabled() && BooleanUtils.isTrue(pending.getReq());
         PendingToolCall decided = decidedRequestSlot(runId, pending);
         if (decided != null) {
             return decided;
@@ -1168,6 +1170,7 @@ public class ConfirmGate {
             }
             return this.store.heldRunEpoch(runId) == lease.epoch();
         } catch (Exception ex) {
+            log.warn("Failed to read driving authority state runId={}; treating as still driving", runId, ex);
             return true;
         }
     }
@@ -1216,8 +1219,9 @@ public class ConfirmGate {
             return;
         }
         if (!leases.isReleased(lease)) {
-            if (log.isDebugEnabled())
+            if (log.isDebugEnabled()) {
                 log.debug("waiter's resume lease release had no effect (current holder is no longer this epoch) runId={} epoch={}", runId, lease.epoch());
+            }
         }
     }
 
@@ -1423,6 +1427,7 @@ public class ConfirmGate {
             long atMs = Long.parseLong(parts[1]);
             return atMs > 0L && System.currentTimeMillis() - atMs > EXPIRY_CLAIM_STALE_MS;
         } catch (NumberFormatException ex) {
+            log.warn("Ignoring malformed expiry claim timestamp", ex);
             return false;
         }
     }
@@ -2606,8 +2611,9 @@ public class ConfirmGate {
             return ResumeTrigger.skipped("WOKE_IN_PROCESS_GATE", null);
         }
         if (hasActiveLatch(runId)) {
-            if (log.isDebugEnabled())
+            if (log.isDebugEnabled()) {
                 log.debug("dead-card fallback skipped: this process still has an active wait for the runId runId={}", runId);
+            }
             return ResumeTrigger.skipped("ACTIVE_LATCH_IN_PROCESS", null);
         }
         RunSnapshot snapshot = this.store.get(runId);
@@ -2800,9 +2806,10 @@ public class ConfirmGate {
                     ResumeTrigger trigger = triggerResume(runId, false, false);
                     if (!trigger.triggered()) {
                         // 常见于快照已 DONE / 已有人接管：本链到此为止，但不清计数（清零点只在外部触发）。
-                        if (log.isDebugEnabled())
+                        if (log.isDebugEnabled()) {
                             log.debug("resume re-dispatch not dispatched runId={} reason={} detail={}", runId, trigger.outcome(),
                                     trigger.detail());
+                        }
                     }
                 } catch (AiStateUnavailableException ex) {
                     // 这一拍连"快照是什么状态"都读不出来（Redis 断连/超时）：不是结局，是暂时不可确认。
@@ -2857,7 +2864,7 @@ public class ConfirmGate {
             return;
         }
         try {
-            if (Boolean.TRUE.equals(out.terminalFrameArchived())) {
+            if (BooleanUtils.isTrue(out.terminalFrameArchived())) {
                 // 归档里已有终帧（另一条路径已收尾）：交给它，不补第二帧
                 out.completeSubscriptions();
                 return;
@@ -2939,15 +2946,14 @@ public class ConfirmGate {
      *
      * <p>取值顺序 = 记录身份优先（{@code store.get} 在当前身份键下读，命中即用记录里的
      * {@code tenantId/userId}）；快照<b>尚未建立</b>时退回提交线程的当前身份（那就是即将创建这条记录的
-     * 身份）；快照存在但<b>无归属（0/0）</b>时返回 {@code null} —— 不沿用调用者身份（0/0 不得 adopt）。
+     * 身份）；快照存在时按记录里的 {@code tenantId/userId} 取得身份（任意 long 值均有效）。
      */
     private TenantUser recordIdentityNow(String runId) {
         TenantUser current = RequestContextUtils.currentOrNull();
         try {
             RunSnapshot snapshot = this.store.get(runId);
             if (snapshot != null) {
-                return RunIdentityScope.usable(snapshot.getTenantId(), snapshot.getUserId())
-                        ? new TenantUser(snapshot.getTenantId(), snapshot.getUserId()) : null;
+                return new TenantUser(snapshot.getTenantId(), snapshot.getUserId());
             }
         } catch (RuntimeException ex) {
             if (LogSampling.canAcquire("confirm-record-identity-read")) {
@@ -2978,6 +2984,12 @@ public class ConfirmGate {
         } catch (Exception ex) {
             log.warn("resume lease retry was not scheduled runId={}", runId, ex);
         }
+    }
+
+    private static boolean isLeaseRearmed(ResumeService.ResumeResult result) {
+        return result != null && result.body() != null
+                && result.body().get(ResumeService.LEASE_REARMED_KEY) instanceof Boolean rearmed
+                && BooleanUtils.isTrue(rearmed);
     }
 
     /**
@@ -3016,8 +3028,7 @@ public class ConfirmGate {
                 // 恒真续租在"驱动任务死了却没写终态"时会永久攥着租约，接管方只能干等。
                 markDrivingGuarded(lease, runId);
             }
-        } else if (result != null && result.outcome().isLeaseReleasable()
-                && !Boolean.TRUE.equals(result.body() == null ? null : result.body().get(ResumeService.LEASE_REARMED_KEY))) {
+        } else if (result != null && result.outcome().isLeaseReleasable() && !isLeaseRearmed(result)) {
             // L-19：与 ResumeService 同一条<b>归还白名单</b>（{@link ResumeService.Outcome#releasesLease}）。
             // IN_PROGRESS = 本进程有胜方在用<b>同一 token</b>，LEASE_HELD_ELSEWHERE = 租约已归别人 ——
             // 两者都<b>不还</b>。派发失败（EXECUTOR_SATURATED）与执行异常仍还租：

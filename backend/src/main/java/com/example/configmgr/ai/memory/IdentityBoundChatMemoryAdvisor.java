@@ -47,7 +47,7 @@ import reactor.core.scheduler.Scheduler;
  * <h2>为什么是装饰器 + 请求绑定，而不是线程继承</h2>
  * <ol>
  * <li><b>身份来自本轮请求/记录</b>：优先取随请求下发的 {@link ToolExecutionEnvelope}（请求边界由
- * {@code ResilientChatService} 冻结的权威记录事实，客户端无法伪造）；信封缺失/无身份（{@code 0/0}
+ * {@code ResilientChatService} 冻结的权威记录事实，客户端无法伪造）；信封缺失（{@code null} = 无记录身份
  * 旧快照）时取<b>发起调用那一拍</b>的线程身份（请求线程/本轮交棒线程，不是回调线程）；</li>
  * <li><b>显式绑定</b>：在 {@link #adviseStream}/{@link #adviseCall} 入口解析一次身份，构造一个
  * <b>本次调用专用</b>的官方 advisor，其 {@link ChatMemory} 由 {@link IdentityBoundChatMemory}
@@ -184,8 +184,7 @@ public final class IdentityBoundChatMemoryAdvisor implements BaseChatMemoryAdvis
      */
     private static TenantUser resolveIdentity(ChatClientRequest chatClientRequest) {
         ToolExecutionEnvelope envelope = envelopeOf(chatClientRequest);
-        TenantUser fromRecord = envelope != null && RunIdentityScope.usable(envelope.tenantId(), envelope.userId())
-                ? new TenantUser(envelope.tenantId(), envelope.userId()) : null;
+        TenantUser fromRecord = envelope != null ? new TenantUser(envelope.tenantId(), envelope.userId()) : null;
         return fromRecord != null ? fromRecord : RequestContextUtils.currentOrNull();
     }
 
@@ -194,8 +193,7 @@ public final class IdentityBoundChatMemoryAdvisor implements BaseChatMemoryAdvis
      *
      * <p>信封由本轮请求边界冻结（{@code ResilientChatService#toolContext}），随
      * {@code ToolCallingChatOptions.toolContext} 进请求；它不是客户端可填的字段，因此可作身份与
-     * 轮次归属的来源。旧快照的 {@code 0/0} 信封<b>没有身份</b>（返回的信封仍可用于 runId，
-     * 身份侧由 {@link RunIdentityScope#usable} 判定）。
+     * 轮次归属的来源。信封中的 {@code tenantId/userId} 任意 long 值均有效。
      */
     private static ToolExecutionEnvelope envelopeOf(ChatClientRequest chatClientRequest) {
         return ToolExecutionEnvelope.fromToolContext(toolContextOf(chatClientRequest));
@@ -227,7 +225,7 @@ public final class IdentityBoundChatMemoryAdvisor implements BaseChatMemoryAdvis
         private final ChatMemory delegate;
 
         /**
-         * {@code null} = 本轮没有可用身份（失败关闭）。
+         * {@code null} = 本轮没有身份对象（信封缺失且调用线程也无身份；失败关闭）。
          */
         private final TenantUser identity;
 

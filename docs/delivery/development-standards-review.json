@@ -2855,6 +2855,162 @@
           "reason": "本批依据独立 K3 复核 k3-tax-unit-order-final.md 的 SPEC/QUALITY/FINAL PASS，不重复审查；K3 引用 tax-unit-order-tests.log 记录旧实现 RED 4 项、修复后 tax-unit-multi-select 8/8、export-filter-fields 12/12、export-filter-form 10/10 与 typecheck rc=0；本记录只覆盖当前暂存的 TaxUnitMultiSelect.vue 与 v4 记录，测试文件按 v4 排除，提交后复测结果在交付日志中报告。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:0b6ab16e5c562de7bb0fdcc9e4f7f54e821bcaa62cecd8c1f3de205a28871c80",
+      "status": "reviewed",
+      "reason": "租户/用户 ID 有效性整改提交（20 个非测试生产文件逐 hunk 审查 + 20 个生产文件 IDEA Reformat Code + 9 个测试文件修改 + 新增 TenantIdValidityTest；测试路径按 v4 排除不进入 files）：boxed Long 仅 null 无效，primitive long 的 0、负数与其他值均为有效身份；归属相等校验、预置身份目录、权限/路由边界及 HTTP 与 run 键字符串解析结构保持不变，未新增系统用户特权分支。已依据独立 K3 最终复核报告末尾 FINAL APPROVED，不重复审查。",
+      "reviewedAt": "2026-12-15T21:50:20+08:00",
+      "reviewer": "agent-408 / DeepSeek/deepseek-flash（租户/用户 ID 有效性整改提交执行者）",
+      "specChanges": [
+        {
+          "change": "把身份有效性规则统一为 primitive long 任意值有效（含 0、负数），boxed Long 仅判断 null；删除 TenantUser、TenantKeyScope、RunIdentityScope、RequestContextUtils、TenantIdentityFilter、RunKeyScope 中的数值范围拒绝与非法格式推导。",
+          "reason": "按已批准的新规格收敛租户/用户 ID 有效性，避免 0 或负数身份被误判为无效、缺失或无归属。",
+          "impact": "0/负数可正常构造、绑定、拼键和解析；null 身份对象/上下文仍按原逻辑拒绝或清空；非数字字符串、会话/runId 解析与目录归属校验不变。"
+        },
+        {
+          "change": "RunStore、StartupResumeRunner、SseChatEmitter、RunRegistry、CancelledRunFinalizer、ResumeService、ConfirmGate、SpToolCallingManager、IdentityBoundChatMemoryAdvisor、AiSessionPurgeService、SessionPurgePendingStore、SessionPurgeRetryRunner、AiController 改为接受任意 long 记录身份，删除 hasIdentity/usable 旧数值早退或 identityInvalid 永久失败分支，并同步相关 Javadoc/注释。",
+          "reason": "使持久化读写、会话 purge、恢复扫描、执行信封、SSE 投递与 HTTP 所有权判断与统一 ID 规则一致，同时保持归属/权限/目录校验和原有 fail-closed 行为。",
+          "impact": "0/负数记录身份可按自身命名空间读写、恢复和清理；跨身份读写仍拒绝，缺失身份上下文仍失败关闭；旧记录/字符串解析规则与未改变的业务路径不变。"
+        },
+        {
+          "change": "同步 RunStore.renewSessionRunsIndex 与 StartupResumeRunner.identityField 等过时注释，明确 primitive long 无 null、0/负数均为普通有效身份值，缺字段回落 0 不再描述为无身份可恢复。",
+          "reason": "消除与当前 0/负数有效规则矛盾的旧语义 Javadoc，保证实现与注释一致。",
+          "impact": "仅注释语义更新，不改变任何运行逻辑或输出。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tenant/TenantUser.java",
+          "status": "checked",
+          "reason": "删除 TenantUser compact 构造的数值范围拒绝，保留任意 primitive long 字段与 SYSTEM_USER_ID 约定常量；注释明确 0、负数与其他值均有效，IDEA Reformat Code 后仅缩进/注释差异。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tenant/TenantIdentityFilter.java",
+          "status": "checked",
+          "reason": "仅删除解析后的 tenantId/userId 非正拒绝，保留缺头/空白 400、Long.parseLong 非数字拒绝及身份目录校验；HTTP 路由排除面与作用域清理未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tenant/TenantKeyScope.java",
+          "status": "checked",
+          "reason": "segmentOf(long,long) 删除 hasIdentity 数值拒绝，直接拼接任意 long；segmentOf(TenantUser) 仍对 null 对象抛错，hasIdentity(Long,Long) 仅判 null，注释同步并执行 IDEA Reformat Code。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tenant/RunIdentityScope.java",
+          "status": "checked",
+          "reason": "open(long,long) 对所有 long 建立并嵌套还原上下文，open(TenantUser) 仅对 null 走 denied/清空，usable(long,long) 恒 true；注释同步，IDEA Reformat Code 后逻辑未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tenant/RunKeyScope.java",
+          "status": "checked",
+          "reason": "删除 parseIndexMember 与 parseScopedKey 对解析出 0/负数的拒绝，保留格式、空 runId、Long.parseLong 非法返回 null 的解析结构；run tag/同槽键形未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tenant/RequestContextUtils.java",
+          "status": "checked",
+          "reason": "useContext 对任意 long 绑定上下文，仅同步注释说明 0/负数有效；无上下文 require/清空语义不变，IDEA Reformat Code 仅调整缩进。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java",
+          "status": "checked",
+          "reason": "显式身份读删/删除/列表分页与恢复索引/会话→run 索引/节流修复/续期路径删除 hasIdentity/usable 数值早退，recordIdentityOf 仅 snapshot null 返回 null，openSnapshotWriteScope 保留跨身份归属拒绝；同步 renewSessionRunsIndex 注释，IDEA Reformat Code 后逻辑未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/StartupResumeRunner.java",
+          "status": "checked",
+          "reason": "删除 LEGACY_NO_IDENTITY 跳过分支，0/负数记录与正数身份同样进入启动扫描与运行期扫描；isSameIdentity 仍仅比较 tenant/user，identityField 注释同步为 0/负数普通有效并执行 IDEA Reformat Code。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java",
+          "status": "checked",
+          "reason": "deliveryIdentity 直接使用记录 long，hintIdentity 仅在缺失时返回 null，删除 identityInvalid 永久失败字段/分支；读取异常退避与无身份失败关闭保持，IDEA Reformat Code 后差异已审。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunRegistry.java",
+          "status": "checked",
+          "reason": "hasLiveSubscriber 不再按 usable 提前否定，任意 long 身份按 LocalRunKey 查本地订阅；runId 空白/花括号校验与跨身份隔离保持。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/CancelledRunFinalizer.java",
+          "status": "checked",
+          "reason": "currentIdentity 直接返回当前上下文，不再按 usable 判 null；同身份+run 去重和终态收尾路径未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeService.java",
+          "status": "checked",
+          "reason": "仅同步身份相关 Javadoc/注释并配合 RunIdentityScope.open 对任意 long 生效；租赁/准入/取消/恢复判定逻辑与提供方解析未改，IDEA Reformat Code 差异已审。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java",
+          "status": "checked",
+          "reason": "recordIdentityNow 在 snapshot 非 null 时直接按记录 long 构造 TenantUser，仅无记录身份对象时回落当前上下文；闸门/租约/决策流程与日志未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "保留 hasIdentity/usable 防御分支但按新 helper 对 primitive long 恒放行，恢复与读取通过 RunIdentityScope.open 接受任意 long；工具披露/预检/执行与权限校验未改，注释与 Reformat 差异已审。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/memory/IdentityBoundChatMemoryAdvisor.java",
+          "status": "checked",
+          "reason": "resolveIdentity 在信封存在时直接按 long 构造身份，仅信封与线程身份都缺失才失败关闭；不得回退 legacy 命名空间与轮次绑定逻辑保持。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/SessionPurgePendingStore.java",
+          "status": "checked",
+          "reason": "Pending.identity/pendingKey/listDue 的 boxed id 校验收敛为仅 null 失败，0/负数正常返回身份与键；缺 id 成员隔离到未来并 WARN 保持不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/AiSessionPurgeService.java",
+          "status": "checked",
+          "reason": "仅同步身份隔离与归属复核相关注释，使 0/负数有效规则与实现一致；无身份仍失败，跨身份不删 run 的归属判断与 purge 流程未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/SessionPurgeRetryRunner.java",
+          "status": "checked",
+          "reason": "scopeOf 依赖 pending.identity 返回 TenantUser 后建立上下文，仅同步“任一 id 为 null 即失败”的注释；重试调度与间隔未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiController.java",
+          "status": "checked",
+          "reason": "isOwnedByCurrentIdentity 保留当前身份与 snapshot 归属 equality 比较并删除 usable 提前 false；HTTP 边界、路由与响应协议未改，IDEA Reformat Code 后差异已审。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/common/ErrorCodes.java",
+          "status": "checked",
+          "reason": "仅同步 TENANT_IDENTITY_REQUIRED 注释为缺头/非法十进制长整型字符串，错误码与消息文案未改。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本批只删除 ID 数值范围判断并同步注释，未新增或升级依赖，未引入手写公共工具替代；使用现有 Spring/Commons/Lombok 能力不变。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "未变更方法签名与公开契约；20 个生产文件逐 hunk 审查并执行 IDEA Reformat Code，差异已复核，无新增通配 import、Lombok 误用或空值注解违规。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "仅调整身份有效性分支；缺失身份上下文、null 身份对象、Redis 读取失败等既有失败关闭与 WARN/异常传播路径保留，未新增吞异常或敏感信息日志。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批修改后端身份判定与相关测试，未修改前端组件、卡片、表单、i18n 或用户可见 ToC 文案与交互。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "身份键形、hash tag、TTL 与 Redis 脚本协议未改；0/负数身份按同一身份段规则进入既有键面，恢复/会话 purge/租约并发路径未新增拓扑分支或限额。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未修改 UTF-8 编解码、SSE/JSON 流式解析、grapheme 截断或模型文本协议；仅调整身份 long 有效性判断与注释。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "依据独立最终复核报告末尾 FINAL APPROVED；真实证据为聚焦 7 类 30/30 通过（identity-focused-tests-final.log）、ConversationTranscriptStoreTest 16/16 通过、整体回归 38 项中 4 failures/1 error 属既有无关失败并单列（ConfirmGateHandOffIdentityTest 1、SseChatEmitterDeliveryInvariantTest 2、StartupResumeRunnerRuntimeSweepTest 1、StartupResumeRunnerSessionGateTest 1 error，identity-regression-failures-rerun.log）；RunStore/StartupResumeRunner 注释修正后独立 javac 编译通过（identity-comment-javac.log）。全量 testCompile 受并发工作树其他文件错误阻塞已如实记录；完整 Maven 全量/E2E/真实 Redis 集成与 IDEA Inspect Code 为 NOT_RUN。"
+        }
+      }
     }
   ]
 }

@@ -37,8 +37,8 @@ import java.util.Set;
  *
  * <h2>为什么拒绝而不是补默认身份</h2>
  * "取不到就算 tenant=0"会让一次漏带请求头的调用读写到另一个身份的数据；这类跨身份错误
- * 事后只能靠猜。因此缺头、非正数、系统账号（{@code userId=-1} 仅系统任务）与目录外组合
- * 一律 400，且不进入业务链。
+ * 事后只能靠猜。因此缺头、非数字格式与目录外组合一律 400，且不进入业务链；解析后的
+ * long 值本身不做正负范围限制（0、负数与其他长整型值均有效）。
  *
  * <h2>线程生命周期</h2>
  * 上下文只在处理本请求的线程上存在；{@code finally} 关闭作用域（无旧值即清空），
@@ -136,14 +136,6 @@ public class TenantIdentityFilter extends OncePerRequestFilter {
             tenantId = Long.parseLong(rawTenant.trim());
             userId = Long.parseLong(rawUser.trim());
         } catch (NumberFormatException ex) {
-            reject(response, ErrorCodes.TENANT_IDENTITY_REQUIRED, IDENTITY_REQUIRED_MESSAGE);
-            return;
-        }
-        if (tenantId <= 0L) {
-            reject(response, ErrorCodes.TENANT_IDENTITY_REQUIRED, IDENTITY_REQUIRED_MESSAGE);
-            return;
-        }
-        if (userId <= 0L) {
             reject(response, ErrorCodes.TENANT_IDENTITY_REQUIRED, IDENTITY_REQUIRED_MESSAGE);
             return;
         }

@@ -9,11 +9,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  *
  * <ol>
  * <li><b>嵌套还原</b>：外层（请求/交棒身份）→ 内层（记录身份）→ 关闭内层必须回到外层，
- *     关闭外层才回到进入前状态。若实现退化成"关闭即清空"，内层关闭后外层身份就丢了 ——
- *     之后所有按身份定键的操作都会落到 legacy 命名空间（静默的键分裂）；</li>
- * <li><b>0/0 = 显式无身份</b>：记录没有身份时<b>清空</b>线程身份。池化/定时线程上残留的调用者身份
- *     若被沿用，下游所有按身份定键的读写都会以<b>别人</b>的身份执行（"不伪造默认租户"的另一方面）；</li>
- * <li><b>系统账号（-1）可用</b>：系统恢复/定时任务的身份是合法的，不是"无身份"。</li>
+ *     关闭外层才回到进入前状态；</li>
+ * <li><b>任意 long 身份有效</b>：0、负数与正数都按记录身份建立作用域；</li>
+ * <li><b>null 身份被拒绝</b>：{@link RunIdentityScope#open(TenantUser)} 传入 null 清空线程身份。</li>
  * </ol>
  */
 class RunIdentityScopeTest {
@@ -31,28 +29,46 @@ class RunIdentityScopeTest {
 	}
 
 	@Test
-	void zeroIdentityClearsTheCallersIdentityAndRestoresItOnClose() {
+	void zeroAndNegativeIdentitiesBindAndRestoreOnClose() {
 		try (RequestContextUtils.SafeCloseable outer = RequestContextUtils.useContext(3L, 303L)) {
-			try (RunIdentityScope.Scope none = RunIdentityScope.open(0L, 0L)) {
+			try (RunIdentityScope.Scope zero = RunIdentityScope.open(0L, 0L)) {
 				assertThat(RequestContextUtils.currentOrNull())
-					.as("0/0 记录 ⇒ 显式无身份（不得沿用调用者身份）").isNull();
+					.as("0/0 是有效身份").isEqualTo(new TenantUser(0L, 0L));
+			}
+			try (RunIdentityScope.Scope negative = RunIdentityScope.open(-5L, -7L)) {
+				assertThat(RequestContextUtils.currentOrNull())
+					.as("负数身份同样有效").isEqualTo(new TenantUser(-5L, -7L));
 			}
 			assertThat(RequestContextUtils.currentOrNull()).as("关闭后还原调用者身份")
 				.isEqualTo(new TenantUser(3L, 303L));
 		}
+		assertThat(RequestContextUtils.currentOrNull()).as("最外层关闭后清理").isNull();
 	}
 
 	@Test
-	void systemAccountIdentityIsUsableAndNestedCleanupLeavesNoResidue() {
+	void nullIdentityClearsTheCallersIdentityAndRestoresItOnClose() {
+		try (RequestContextUtils.SafeCloseable outer = RequestContextUtils.useContext(3L, 303L)) {
+			try (RunIdentityScope.Scope none = RunIdentityScope.open((TenantUser) null)) {
+				assertThat(RequestContextUtils.currentOrNull()).as("null 身份 ⇒ 显式无身份").isNull();
+			}
+			assertThat(RequestContextUtils.currentOrNull()).as("关闭后还原调用者身份")
+				.isEqualTo(new TenantUser(3L, 303L));
+		}
+		assertThat(RequestContextUtils.currentOrNull()).isNull();
+	}
+
+	@Test
+	void allLongIdentitiesAreUsableAndScopeCleanupLeavesNoResidue() {
 		try (RunIdentityScope.Scope system = RunIdentityScope.open(5L, TenantUser.SYSTEM_USER_ID)) {
 			assertThat(RequestContextUtils.currentOrNull())
 				.as("系统账号（userId=-1）是合法身份").isEqualTo(new TenantUser(5L, TenantUser.SYSTEM_USER_ID));
 		}
 		assertThat(RequestContextUtils.currentOrNull()).as("作用域结束不得残留").isNull();
 		assertThat(RunIdentityScope.usable(5L, TenantUser.SYSTEM_USER_ID)).isTrue();
-		assertThat(RunIdentityScope.usable(0L, 7L)).as("tenantId=0 ⇒ 无身份").isFalse();
-		assertThat(RunIdentityScope.usable(9L, 0L)).as("userId=0 ⇒ 无身份").isFalse();
-		assertThat(RunIdentityScope.usable(9L, -2L)).as("userId<-1 ⇒ 无身份").isFalse();
+		assertThat(RunIdentityScope.usable(0L, 7L)).as("tenantId=0 有效").isTrue();
+		assertThat(RunIdentityScope.usable(9L, 0L)).as("userId=0 有效").isTrue();
+		assertThat(RunIdentityScope.usable(9L, -2L)).as("负 userId 有效").isTrue();
+		assertThat(RunIdentityScope.usable(9L, 201L)).as("正常正数有效").isTrue();
 	}
 
 }

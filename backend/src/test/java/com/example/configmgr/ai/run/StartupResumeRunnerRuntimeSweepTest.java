@@ -343,7 +343,7 @@ class StartupResumeRunnerRuntimeSweepTest {
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_ID, USER_ID)) {
 			RunSnapshot snapshot = this.store.create(runId, "s-" + runId, AiContext.empty(), List.of(),
 					this.codec, null, "sweep-test-model", new RunSnapshot.FrozenParams(null, null, 4096, false));
-			// 归属显式铺：扫描只会推进带身份的轮次（0/0 是 legacy，见 LEGACY_NO_IDENTITY）
+			// 归属显式铺：扫描按记录身份推进（任意 long 值均有效）
 			snapshot.setTenantId(TENANT_ID);
 			snapshot.setUserId(USER_ID);
 			snapshot.setStatus(status);

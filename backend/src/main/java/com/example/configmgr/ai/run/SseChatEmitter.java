@@ -24,6 +24,7 @@ import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.util.ArrayDeque;
@@ -370,16 +371,11 @@ public class SseChatEmitter {
      * 当前身份只作<b>取键提示</b>（记录键由身份拼出，没有它就无从读起），<b>绝不</b>当成权威 ——
      * 记录身份与它不同时以记录为准（"请求身份覆盖记录"会让帧写进另一个租户的键）。
      *
-     * <p>解析不到（没有取键提示 / 记录 0/0 / 读记录失败且无提示）⇒ {@code null} =
+     * <p>解析不到（没有取键提示 / 读记录失败且无提示）⇒ {@code null} =
      * <b>身份不可确认</b>：本拍不落档、不投递、不发布唤醒，按故障恢复处理（断连/重挂回放），
-     * 绝不退回无身份键或裸 runId 频道。
+     * 绝不退回无身份键或裸 runId 频道。记录里的 {@code tenantId/userId} 任意 long 值均有效。
      */
     private volatile TenantUser deliveryIdentity;
-
-    /**
-     * 记录存在但归属不可用（tenantId/userId = 0/0）⇒ 身份永久不可确认：不缓存提示身份、不回退任何键族。
-     */
-    private volatile boolean identityInvalid;
 
     /**
      * 构造线程的显式请求身份（只用于"按身份拼键去读记录"，不作权威身份；null = 无法拼键）。
@@ -987,8 +983,9 @@ public class SseChatEmitter {
                 try {
                     payload = AiJsonUtils.OBJECT_MAPPER.writeValueAsBytes(frame);
                 } catch (Exception ex) {
-                    if (LogSampling.canAcquire("sse-chat-exception-catch"))
+                    if (LogSampling.canAcquire("sse-chat-exception-catch")) {
                         log.warn("attach keepalive frame serialization failed runId={}", this.runId, ex);
+                    }
                     return;
                 }
                 // liveSeq = 0 ⇒ 既有心跳扇出分支：不补齐、不推进游标、不发布唤醒。
@@ -1151,8 +1148,9 @@ public class SseChatEmitter {
         }
         // 资源修复批：轮已终态且订阅者排空 ⇒ 通知注册表摘掉本条目（"最后一个离开的人关灯"）。
         fireRecycleIfTerminal();
-        if (log.isDebugEnabled())
+        if (log.isDebugEnabled()) {
             log.debug("subscriber delivery context closed runId={} reason={}", this.runId, reason);
+        }
     }
 
     /**
@@ -1189,8 +1187,9 @@ public class SseChatEmitter {
         try {
             hook.run();
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("sse-chat-runtime-catch"))
+            if (LogSampling.canAcquire("sse-chat-runtime-catch")) {
                 log.warn("emitter reclaim hook failed runId={}", this.runId, ex);
+            }
         }
     }
 
@@ -1378,9 +1377,10 @@ public class SseChatEmitter {
                     throw ex;
                 }
                 // 日志口径（minor）：staged 是<b>首批</b>入队帧数，不是整轮回放总数（分页续读在 drain 里）。
-                if (log.isDebugEnabled())
+                if (log.isDebugEnabled()) {
                     log.debug("reattach replay first page enqueued runId={} lastSeq={} staged={} morePages={}", this.runId, lastSeq,
                             plan.staged(), sub.replayActive());
+                }
                 if (plan.degraded()) {
                     warnOnce(this.replayDegradedWarned, "replay degraded runId={} terminal={} lastSeq={} staged={} (typed error then close, not normal empty replay)",
                             this.runId, sub.terminalExpected, lastSeq, plan.staged());
@@ -1492,8 +1492,9 @@ public class SseChatEmitter {
                 tail = this.frames.readRawFrom(this.runId, lastSeq - 1L, 1);
             }
         } catch (Exception ex) {
-            if (LogSampling.canAcquire("sse-chat-exception-catch"))
+            if (LogSampling.canAcquire("sse-chat-exception-catch")) {
                 log.warn("replay terminal probe failed runId={} lastSeq={}", this.runId, lastSeq, ex);
+            }
             return false;
         }
         if (CollectionUtils.isEmpty(tail)) {
@@ -1587,13 +1588,16 @@ public class SseChatEmitter {
                     }
                 }
             } catch (RuntimeException ex) {
-                if (LogSampling.canAcquire("sse-chat-runtime-catch"))
+                if (LogSampling.canAcquire("sse-chat-runtime-catch")) {
                     log.warn("driver floor read failed runId={} (unknown; failure exit still emits)", this.runId, ex);
+                }
                 floor = -1L;
             }
         }
         this.driveFloorSeq = floor;
-        if (log.isDebugEnabled()) log.debug("driver start runId={} archive floor={}", this.runId, floor);
+        if (log.isDebugEnabled()) {
+            log.debug("driver start runId={} archive floor={}", this.runId, floor);
+        }
     }
 
     /**
@@ -2251,8 +2255,9 @@ public class SseChatEmitter {
         try {
             return this.frames.lastSeqIfKnown(this.runId);
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("sse-chat-runtime-catch"))
+            if (LogSampling.canAcquire("sse-chat-runtime-catch")) {
                 log.warn("replay continuation tail probe failed runId={}", this.runId, ex);
+            }
             return null;
         }
     }
@@ -2294,8 +2299,9 @@ public class SseChatEmitter {
         try {
             raw = this.frames.readRawFrom(this.runId, cursor, pageLimit);
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("sse-chat-runtime-catch"))
+            if (LogSampling.canAcquire("sse-chat-runtime-catch")) {
                 log.warn("archive probe raw read failed runId={} cursor={}", this.runId, cursor, ex);
+            }
             return new ArchivePage(ArchiveScan.UNKNOWN, cursor, 0);
         }
         if (CollectionUtils.isEmpty(raw)) {
@@ -2323,8 +2329,9 @@ public class SseChatEmitter {
         try {
             typed = this.frames.readFromWithStatus(this.runId, cursor, pageLimit);
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("sse-chat-runtime-catch"))
+            if (LogSampling.canAcquire("sse-chat-runtime-catch")) {
                 log.warn("archive probe compat reader failed runId={} cursor={}", this.runId, cursor, ex);
+            }
             return new ArchivePage(ArchiveScan.UNKNOWN, cursor, 0);
         }
         if (typed == null || typed.degraded() || typed.truncated()) {
@@ -2332,12 +2339,7 @@ public class SseChatEmitter {
         }
         List<Map<String, Object>> page = firstReplayPage(typed.frames());
         if (page.isEmpty()) {
-            OptionalLong last = lastSeqIfKnownQuietly();
-            if (last == null || last.isEmpty()) {
-                return new ArchivePage(ArchiveScan.UNKNOWN, cursor, 0);
-            }
-            return new ArchivePage(last.getAsLong() <= cursor && !isArchiveUnavailableOrTruncated(cursor)
-                    ? ArchiveScan.NOT_FOUND : ArchiveScan.UNKNOWN, cursor, 0);
+            return archivePageForEmpty(cursor);
         }
         long next = cursor;
         for (Map<String, Object> frame : page) {
@@ -2349,19 +2351,32 @@ public class SseChatEmitter {
                 return new ArchivePage(ArchiveScan.FOUND, next, page.size());
             }
         }
-        if (next <= cursor) {
-            return new ArchivePage(ArchiveScan.UNKNOWN, next, page.size());
+        return archivePageAfterScan(cursor, next, page.size(), pageLimit);
+    }
+
+    private ArchivePage archivePageForEmpty(long cursor) {
+        OptionalLong last = lastSeqIfKnownQuietly();
+        if (last == null || last.isEmpty()) {
+            return new ArchivePage(ArchiveScan.UNKNOWN, cursor, 0);
         }
-        if (page.size() < pageLimit) {
+        return new ArchivePage(last.getAsLong() <= cursor && !isArchiveUnavailableOrTruncated(cursor)
+                ? ArchiveScan.NOT_FOUND : ArchiveScan.UNKNOWN, cursor, 0);
+    }
+
+    private ArchivePage archivePageAfterScan(long cursor, long next, int pageSize, int pageLimit) {
+        if (next <= cursor) {
+            return new ArchivePage(ArchiveScan.UNKNOWN, next, pageSize);
+        }
+        if (pageSize < pageLimit) {
             OptionalLong last = lastSeqIfKnownQuietly();
             if (last != null && last.isPresent() && last.getAsLong() <= next && !isArchiveUnavailableOrTruncated(cursor)) {
-                return new ArchivePage(ArchiveScan.NOT_FOUND, next, page.size());
+                return new ArchivePage(ArchiveScan.NOT_FOUND, next, pageSize);
             }
             if (last == null || last.isEmpty() || isArchiveUnavailableOrTruncated(cursor)) {
-                return new ArchivePage(ArchiveScan.UNKNOWN, next, page.size());
+                return new ArchivePage(ArchiveScan.UNKNOWN, next, pageSize);
             }
         }
-        return new ArchivePage(null, next, page.size());
+        return new ArchivePage(null, next, pageSize);
     }
 
     private boolean isArchiveUnavailableOrTruncated(long afterSeq) {
@@ -2369,6 +2384,10 @@ public class SseChatEmitter {
             FrameStore.ReadResult meta = this.frames.replayMeta(this.runId, afterSeq);
             return meta == null || meta.degraded() || meta.truncated();
         } catch (RuntimeException ex) {
+            if (LogSampling.canAcquire("sse-archive-meta-probe")) {
+                log.warn("archive metadata probe failed runId={} afterSeq={} (treated as unavailable/truncated)",
+                        this.runId, afterSeq, ex);
+            }
             return true;
         }
     }
@@ -2425,8 +2444,9 @@ public class SseChatEmitter {
             try {
                 page = this.frames.readRawAfterEntry(this.runId, cursor, pageLimit);
             } catch (RuntimeException ex) {
-                if (LogSampling.canAcquire("sse-chat-runtime-catch"))
+                if (LogSampling.canAcquire("sse-chat-runtime-catch")) {
                     log.warn("archive physical read failed runId={} cursor={}", this.runId, cursor, ex);
+                }
                 return ArchiveScan.UNKNOWN;
             }
             if (page == null) {
@@ -3151,9 +3171,10 @@ public class SseChatEmitter {
         frame.put(TruncationContract.STRATEGY_FIELD, view.strategy());
         frame.put(TruncationContract.ORIGINAL_CHARS_FIELD, view.originalChars());
         frame.put(TruncationContract.RETURNED_CHARS_FIELD, view.returnedChars());
-        if (log.isDebugEnabled())
+        if (log.isDebugEnabled()) {
             log.debug("model-side view truncated runId={} tool={} originalChars={} returnedChars={} strategy={}", this.runId,
                     toolName, view.originalChars(), view.returnedChars(), view.strategy());
+        }
     }
 
 
@@ -3445,7 +3466,7 @@ public class SseChatEmitter {
     }
 
     private static boolean hasTranscriptCall(List<TranscriptEntry.ToolCallView> calls, String toolCallId) {
-        return calls != null && calls.stream().anyMatch(call -> call != null && StringUtils.equals(call.id(), toolCallId));
+        return calls != null && calls.stream().anyMatch(call -> call != null && Strings.CS.equals(call.id(), toolCallId));
     }
 
     private static boolean isUniqueTranscriptSegmentGroup(List<List<TranscriptSegment>> groups) {
@@ -3466,6 +3487,9 @@ public class SseChatEmitter {
     }
 
     private void logLocalTranscriptMismatch(String entryId, String text, String reasoning) {
+        if (!log.isDebugEnabled()) {
+            return;
+        }
         int total = this.transcriptTimeline.size();
         log.debug("local transcript candidate mismatch runId={} entryId={} expectedTextChars={} "
                         + "expectedReasoningChars={} localSegments={} localSegmentSample={}/{} segments={}",
@@ -3683,7 +3707,7 @@ public class SseChatEmitter {
             return null;
         }
         TranscriptContent actual = transcriptContent(candidate);
-        return StringUtils.equals(actual.reasoning(), StringUtils.defaultString(reasoning)) ? actual : null;
+        return Strings.CS.equals(actual.reasoning(), StringUtils.defaultString(reasoning)) ? actual : null;
     }
 
     private static TranscriptContent transcriptOwnedToolContent(List<TranscriptSegment> timeline,
@@ -3691,7 +3715,7 @@ public class SseChatEmitter {
                                                                 String reasoning, String owner) {
         List<TranscriptSegment> owned = timeline.stream().filter(segment -> owner.equals(segment.entryId)).toList();
         TranscriptContent actual = transcriptContent(owned);
-        if (!StringUtils.equals(actual.reasoning(), StringUtils.defaultString(reasoning))
+        if (!Strings.CS.equals(actual.reasoning(), StringUtils.defaultString(reasoning))
                 || !isCompleteTranscriptSegments(owned, calls, actual.text(), actual.reasoning(), owner)) {
             return null;
         }
@@ -3940,10 +3964,7 @@ public class SseChatEmitter {
         if (type == null || !type.isTextual() || StringUtils.isEmpty(type.textValue())) {
             return null;
         }
-        if (kind != null && !kind.isNull() && !kind.isTextual()) {
-            return null;
-        }
-        if (toolCallId != null && !toolCallId.isNull() && !toolCallId.isTextual()) {
+        if (!isNullableTextual(kind) || !isNullableTextual(toolCallId)) {
             return null;
         }
         Long seq = transcriptRawSeq(root.get("seq"), rawSeq);
@@ -3960,6 +3981,10 @@ public class SseChatEmitter {
             frame.put("toolCallId", toolCallId.textValue());
         }
         return putTranscriptFramePayload(root, frame) ? frame : null;
+    }
+
+    private static boolean isNullableTextual(JsonNode node) {
+        return node == null || node.isNull() || node.isTextual();
     }
 
     /**
@@ -4200,7 +4225,7 @@ public class SseChatEmitter {
             for (int i = localIndex; i < this.transcriptTimeline.size()
                     && this.transcriptTimeline.get(i).seq == segment.seq; i++) {
                 TranscriptSegment local = this.transcriptTimeline.get(i);
-                if (local.kind.equals(segment.kind) && StringUtils.equals(local.toolCallId, segment.toolCallId)) {
+                if (local.kind.equals(segment.kind) && Strings.CS.equals(local.toolCallId, segment.toolCallId)) {
                     if (segment.entryId == null && local.entryId != null) {
                         segment.entryId = local.entryId;
                     }
@@ -4297,10 +4322,7 @@ public class SseChatEmitter {
                 return null;
             }
         }
-        if (log.isDebugEnabled()) {
-            log.debug("transcript tool candidate range start={} last={} summary={}", start, last,
-                    transcriptSegmentSummary(candidate));
-        }
+        logTranscriptToolCandidateRange(start, last, candidate);
         if (isCompleteTranscriptSegments(candidate, calls, text, reasoning, null)) {
             return candidate;
         }
@@ -4316,6 +4338,13 @@ public class SseChatEmitter {
             return null;
         }
         return candidate;
+    }
+
+    private static void logTranscriptToolCandidateRange(int start, int last, List<TranscriptSegment> candidate) {
+        if (log.isDebugEnabled()) {
+            log.debug("transcript tool candidate range start={} last={} summary={}", start, last,
+                    transcriptSegmentSummary(candidate));
+        }
     }
 
     private static String transcriptSegmentSummary(List<TranscriptSegment> segments) {
@@ -4351,7 +4380,7 @@ public class SseChatEmitter {
             return false;
         }
         TranscriptContent actual = transcriptContent(candidate);
-        if (!StringUtils.equals(actual.reasoning(), StringUtils.defaultString(reasoning))
+        if (!Strings.CS.equals(actual.reasoning(), StringUtils.defaultString(reasoning))
                 || !hasExpectedTranscriptCalls(candidate, calls)) {
             return false;
         }
@@ -4514,49 +4543,71 @@ public class SseChatEmitter {
         String type = String.valueOf(frame.get("type"));
         Long atMs = JsonValues.longValue(frame.get("atMs"));
         String kind = frame.get("kind") instanceof String value ? value : null;
-        if (("message_start".equals(type) || "message_end".equals(type))
-                && ("text".equals(kind) || "reasoning".equals(kind))) {
-            if (!timeline.isEmpty()) {
-                TranscriptSegment last = timeline.getLast();
-                last.messageBoundary = true;
-                if ("message_end".equals(type) && kind.equals(last.kind)) {
-                    last.endedAt = atMs;
-                }
-            }
+        if (isTranscriptMessageBoundary(type, kind)) {
+            recordTranscriptMessageBoundary(timeline, type, kind, atMs);
             return;
         }
         if ("delta".equals(type)) {
-            if (!(frame.get("text") instanceof String text) || text.isEmpty()) {
-                return;
-            }
-            String deltaKind = "reasoning".equals(kind) ? "reasoning" : "text";
-            TranscriptSegment last = timeline.isEmpty() ? null : timeline.getLast();
-            if (last != null && deltaKind.equals(last.kind) && !last.messageBoundary) {
-                last.text.append(text);
-                last.lastFrameAt = atMs;
-            } else {
-                TranscriptSegment segment = new TranscriptSegment(deltaKind, text, null, seq, null);
-                segment.startedAt = atMs;
-                segment.lastFrameAt = atMs;
-                timeline.add(segment);
-            }
+            recordTranscriptDelta(timeline, frame, seq, atMs, kind);
             return;
         }
         if ("suspended".equals(type) && frame.get("toolCalls") instanceof List<?> calls) {
-            for (Object raw : calls) {
-                if (raw instanceof Map<?, ?> call) {
-                    addTranscriptToolSegment(timeline, call.get("toolCallId"), seq);
-                }
-            }
+            recordSuspendedTranscriptTools(timeline, calls, seq);
             return;
         }
-        if (switch (type) {
+        if (isTranscriptToolFrameType(type)) {
+            addTranscriptToolSegment(timeline, frame.get("toolCallId"), seq);
+        }
+    }
+
+    private static boolean isTranscriptMessageBoundary(String type, String kind) {
+        return ("message_start".equals(type) || "message_end".equals(type))
+                && ("text".equals(kind) || "reasoning".equals(kind));
+    }
+
+    private static void recordTranscriptMessageBoundary(List<TranscriptSegment> timeline, String type, String kind,
+                                                        Long atMs) {
+        if (!timeline.isEmpty()) {
+            TranscriptSegment last = timeline.getLast();
+            last.messageBoundary = true;
+            if ("message_end".equals(type) && kind.equals(last.kind)) {
+                last.endedAt = atMs;
+            }
+        }
+    }
+
+    private static void recordTranscriptDelta(List<TranscriptSegment> timeline, Map<String, Object> frame, long seq,
+                                              Long atMs, String kind) {
+        if (!(frame.get("text") instanceof String text) || text.isEmpty()) {
+            return;
+        }
+        String deltaKind = "reasoning".equals(kind) ? "reasoning" : "text";
+        TranscriptSegment last = timeline.isEmpty() ? null : timeline.getLast();
+        if (last != null && deltaKind.equals(last.kind) && !last.messageBoundary) {
+            last.text.append(text);
+            last.lastFrameAt = atMs;
+        } else {
+            TranscriptSegment segment = new TranscriptSegment(deltaKind, text, null, seq, null);
+            segment.startedAt = atMs;
+            segment.lastFrameAt = atMs;
+            timeline.add(segment);
+        }
+    }
+
+    private static void recordSuspendedTranscriptTools(List<TranscriptSegment> timeline, List<?> calls, long seq) {
+        for (Object raw : calls) {
+            if (raw instanceof Map<?, ?> call) {
+                addTranscriptToolSegment(timeline, call.get("toolCallId"), seq);
+            }
+        }
+    }
+
+    private static boolean isTranscriptToolFrameType(String type) {
+        return switch (type) {
             case "tool_start", "tool_result", "confirm_request", "confirm_decision",
                  "frontend_tool_request", "frontend_tool_result" -> true;
             default -> false;
-        }) {
-            addTranscriptToolSegment(timeline, frame.get("toolCallId"), seq);
-        }
+        };
     }
 
     private static void addTranscriptToolSegment(List<TranscriptSegment> timeline, Object rawToolCallId, long seq) {
@@ -4743,9 +4794,10 @@ public class SseChatEmitter {
                     log.warn("SSE delivery identity unconfirmed, frame not "
                             + "archived/delivered runId={} type={} terminal={}", this.runId, frameType, terminal);
                 } else {
-                    if (log.isDebugEnabled())
+                    if (log.isDebugEnabled()) {
                         log.debug("SSE delivery identity unconfirmed, frame skipped runId={} type={} terminal={}", this.runId, frameType,
                                 terminal);
+                    }
                 }
                 if (terminal) {
                     Map<String, Object> extra = new LinkedHashMap<>();
@@ -4835,9 +4887,10 @@ public class SseChatEmitter {
             log.warn("run authority {}: dropping business frame (incl. terminal) "
                     + "runId={} type={} (run taken over by new owner, read-only here)", authority, this.runId, frameType);
         } else {
-            if (log.isDebugEnabled())
+            if (log.isDebugEnabled()) {
                 log.debug("run authority {}: dropping business frame (incl. terminal) runId={} type={}", authority,
                         this.runId, frameType);
+            }
         }
         return false;
     }
@@ -4879,8 +4932,9 @@ public class SseChatEmitter {
                 log.warn("event frame not archived, not delivered runId={} type={} "
                         + "(multi-instance ordering requires archive; further drops not re-warned)", this.runId, frame.get("type"));
             } else {
-                if (log.isDebugEnabled())
+                if (log.isDebugEnabled()) {
                     log.debug("event frame not archived, not delivered runId={} type={}", this.runId, frame.get("type"));
+                }
             }
             boolean terminal = "done".equals(frameType) || "error".equals(frameType);
             return new ArchiveOutcome(null, 0L, false, terminal, false, false, 0L, false);
@@ -5064,8 +5118,9 @@ public class SseChatEmitter {
                     UNARCHIVED_TERMINAL_GRACE_SECONDS, TimeUnit.SECONDS);
         } catch (RejectedExecutionException ex) {
             sub.unarchivedTerminalGrace.set(false);
-            if (LogSampling.canAcquire("sse-offline-terminal-grace"))
+            if (LogSampling.canAcquire("sse-offline-terminal-grace")) {
                 log.warn("offline reattach terminal grace not scheduled runId={} (scheduler shut down)", this.runId, ex);
+            }
         }
     }
 
@@ -5074,8 +5129,9 @@ public class SseChatEmitter {
             this.deliveryExecutor.execute(AiTrace.wrap(() -> runUnarchivedTerminalGrace(sub, scheduledGeneration)));
         } catch (RejectedExecutionException ex) {
             sub.unarchivedTerminalGrace.set(false);
-            if (LogSampling.canAcquire("sse-offline-terminal-grace"))
+            if (LogSampling.canAcquire("sse-offline-terminal-grace")) {
                 log.warn("offline reattach terminal grace not dispatched runId={}", this.runId, ex);
+            }
         }
     }
 
@@ -5096,8 +5152,10 @@ public class SseChatEmitter {
             return;
         }
         if (!isSnapshotStillTerminal()) {
-            if (log.isDebugEnabled()) log.debug("offline reattach terminal grace abandoned runId={} (snapshot "
-                    + "non-terminal/unreadable; may be redriven by another instance)", this.runId);
+            if (log.isDebugEnabled()) {
+                log.debug("offline reattach terminal grace abandoned runId={} (snapshot "
+                        + "non-terminal/unreadable; may be redriven by another instance)", this.runId);
+            }
             return;
         }
         if (synthesize) {
@@ -5132,8 +5190,9 @@ public class SseChatEmitter {
                 return snapshot != null && RunSnapshot.isTerminal(snapshot.getStatus());
             }
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("sse-chat-runtime-catch"))
+            if (LogSampling.canAcquire("sse-chat-runtime-catch")) {
                 log.warn("offline reattach terminal grace snapshot read failed runId={} (synthesis abandoned)", this.runId, ex);
+            }
             return false;
         }
     }
@@ -5417,8 +5476,9 @@ public class SseChatEmitter {
         try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
             bus.publish(this.runId, seq, terminal);
         } catch (Exception ex) {
-            if (LogSampling.canAcquire("sse-chat-exception-catch"))
+            if (LogSampling.canAcquire("sse-chat-exception-catch")) {
                 log.warn("frame wake publish failed runId={} seq={}", this.runId, seq, ex);
+            }
         }
     }
 
@@ -5729,10 +5789,9 @@ public class SseChatEmitter {
      * <ol>
      * <li>已解析过的记录身份 ⇒ 直接用（结果缓存，后续拍不再读）；</li>
      * <li>首次解析：用显式请求身份走 {@link RunStore#get(String, long, long)} 读本轮记录；
-     *     记录有可用身份 ⇒ 用记录里的 {@code tenantId/userId}；</li>
+     *     记录存在 ⇒ 用记录里的 {@code tenantId/userId}；</li>
      * <li>记录<b>不存在</b>（首轮快照还没建）⇒ 用显式请求身份（即即将创建这条记录的身份）；</li>
-     * <li>记录存在但归属是 0/0 ⇒ {@link #identityInvalid}，永久不可确认：不 adopt 请求身份、
-     *     不读写任何身份键（重挂/新写出器重新解析）。</li>
+     * <li>记录里的 {@code tenantId/userId} 任意 long 值均有效（含 0、负数）。</li>
      * </ol>
      *
      * <p><b>读取异常 ≠ 无身份</b>：读记录抛异常时不缓存，排有界退避后重试；这一拍用显式请求身份
@@ -5748,9 +5807,6 @@ public class SseChatEmitter {
         TenantUser known = this.deliveryIdentity;
         if (known != null) {
             return known;
-        }
-        if (this.identityInvalid) {
-            return null;
         }
         if (System.currentTimeMillis() < this.identityRetryAtMs.get()) {
             return hintIdentity();
@@ -5768,13 +5824,6 @@ public class SseChatEmitter {
         try {
             RunSnapshot snapshot = this.store.get(this.runId, hint.tenantId(), hint.userId());
             if (snapshot != null) {
-                if (!RunIdentityScope.usable(snapshot.getTenantId(), snapshot.getUserId())) {
-                    // 0/0 快照没有可继承的归属：本写出器不做任何身份键读写（不 adopt 提示身份）。
-                    this.identityInvalid = true;
-                    warnOnce(this.identityFailureWarned, "SSE delivery identity invalid runId={} (record has no usable tenant/user; "
-                            + "frames are neither archived nor delivered; client reattach/failure recovery)", this.runId);
-                    return null;
-                }
                 TenantUser resolved = new TenantUser(snapshot.getTenantId(), snapshot.getUserId());
                 this.deliveryIdentity = resolved;
                 clearIdentityBackoff();
@@ -5795,9 +5844,6 @@ public class SseChatEmitter {
     }
 
     private TenantUser deliveryIdentity() {
-        if (this.identityInvalid) {
-            return null;
-        }
         TenantUser known = this.deliveryIdentity;
         if (known != null) {
             return known;
@@ -5812,11 +5858,10 @@ public class SseChatEmitter {
     }
 
     /**
-     * 构造线程的显式请求身份（可读记录键的那一份）；不可用返回 {@code null}。
+     * 构造线程的显式请求身份（可读记录键的那一份）；没有请求身份返回 {@code null}。
      */
     private TenantUser hintIdentity() {
-        TenantUser hint = this.requestIdentityHint;
-        return hint != null && RunIdentityScope.usable(hint.tenantId(), hint.userId()) ? hint : null;
+        return this.requestIdentityHint;
     }
 
     /**
@@ -6285,8 +6330,9 @@ public class SseChatEmitter {
         try {
             sub.emitter.complete();
         } catch (Exception ex) {
-            if (LogSampling.canAcquire("sse-chat-exception-catch"))
+            if (LogSampling.canAcquire("sse-chat-exception-catch")) {
                 log.warn("SSE complete failed runId={}", this.runId, ex);
+            }
         }
     }
 

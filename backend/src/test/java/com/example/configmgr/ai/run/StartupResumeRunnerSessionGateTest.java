@@ -47,7 +47,7 @@ class StartupResumeRunnerSessionGateTest {
 
 	private static final String SESSION_ID = "s-startup-gate";
 
-	/** 语料带归属：启动扫描只推进带身份的轮次（无身份 legacy 轮一律跳过，见 LEGACY_NO_IDENTITY）。 */
+	/** 语料带归属：启动扫描按记录身份推进（任意 long 值均有效）。 */
 	private static final long TENANT_ID = 1L;
 
 	private static final long USER_ID = 101L;

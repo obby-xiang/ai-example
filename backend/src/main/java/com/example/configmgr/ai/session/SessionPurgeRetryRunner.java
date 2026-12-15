@@ -362,8 +362,9 @@ public class SessionPurgeRetryRunner {
         try {
             this.leases.stopDriving(LOCK_KEY, lease.owner());
         } catch (RuntimeException ex) {
-            if (log.isDebugEnabled())
+            if (log.isDebugEnabled()) {
                 log.debug("Failed to stop session purge retry lock renewal (TTL self-clears)", ex);
+            }
         }
         try {
             this.leases.release(lease);
@@ -427,7 +428,7 @@ public class SessionPurgeRetryRunner {
      * 台账身份的作用域。
      *
      * <p>重试线程是定时线程，没有请求身份。每次处理一条台账都按<b>记录</b>恢复 {@code tenantId/userId}；
-     * 记录没有可用身份即失败（不生成无身份键、不猜默认身份）。
+     * 记录缺少 tenantId/userId（任一为 null）即失败（不生成无身份键、不猜默认身份）。
      */
     private static RequestContextUtils.SafeCloseable scopeOf(SessionPurgePendingStore.Pending pending) {
         TenantUser identity = pending.identity();

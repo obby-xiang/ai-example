@@ -83,17 +83,22 @@ class RequestContextUtilsTest {
 	}
 
 	@Test
-	void systemUserIsTheOnlyNonPositiveUserAllowed() {
-		try (SafeCloseable ignored = RequestContextUtils.useContext(1L, RequestContextUtils.SYSTEM_USER_ID)) {
-			assertThat(RequestContextUtils.getUserId()).isEqualTo(-1L);
-			assertThat(RequestContextUtils.require().userId()).isEqualTo(TenantUser.SYSTEM_USER_ID);
+	void allLongIdsAreValidAndMissingContextIsStillRejected() {
+		try (SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+			assertThat(RequestContextUtils.getTenantId()).isEqualTo(1L);
+			assertThat(RequestContextUtils.getUserId()).isEqualTo(101L);
 		}
-		assertThatThrownBy(() -> RequestContextUtils.useContext(1L, 0L))
-			.as("userId=0 不是系统账号")
-			.isInstanceOf(IllegalArgumentException.class);
-		assertThatThrownBy(() -> RequestContextUtils.useContext(0L, 101L))
-			.as("tenantId 必须是正数")
-			.isInstanceOf(IllegalArgumentException.class);
+		try (SafeCloseable ignored = RequestContextUtils.useContext(0L, 0L)) {
+			assertThat(RequestContextUtils.getTenantId()).isEqualTo(0L);
+			assertThat(RequestContextUtils.getUserId()).isEqualTo(0L);
+		}
+		try (SafeCloseable ignored = RequestContextUtils.useContext(-5L, -7L)) {
+			assertThat(RequestContextUtils.getTenantId()).isEqualTo(-5L);
+			assertThat(RequestContextUtils.getUserId()).isEqualTo(-7L);
+		}
+		assertThatThrownBy(RequestContextUtils::getTenantId)
+			.as("没有身份上下文仍须 fail-closed")
+			.isInstanceOf(IllegalStateException.class);
 	}
 
 }

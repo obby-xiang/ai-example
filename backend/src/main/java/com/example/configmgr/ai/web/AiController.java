@@ -63,6 +63,7 @@ import com.example.configmgr.common.AiStateUnavailableException;
 import com.example.configmgr.common.SessionExpiredException;
 import com.example.configmgr.common.SessionPurgedException;
 import com.example.configmgr.common.ErrorBodyFactory;
+import com.example.configmgr.common.GraphemeText;
 import com.example.configmgr.job.service.JobWatchdog;
 import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.servlet.http.HttpServletResponse;
@@ -84,9 +85,11 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.ArrayUtils;
+import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.math.NumberUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.springframework.web.HttpMediaTypeNotAcceptableException;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -444,7 +447,7 @@ public class AiController {
         try {
             boundRunId = this.clientRequests.boundRunId(sessionId, clientRequestId);
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("client-request-pre-read")) {
+            if (log.isDebugEnabled() || LogSampling.canAcquire("client-request-pre-read")) {
                 log.warn("clientRequestId binding pre-read failed sessionId={}", sessionId, ex);
             }
         }
@@ -522,13 +525,14 @@ public class AiController {
      * 状态读失败 ⇒ 503，不冒充过期或销毁。
      */
     private ResponseEntity<?> sessionExpiredRejection(AiChatRequest request) {
-        if (!Boolean.TRUE.equals(request.expectExistingSession()) || this.aiSessionService == null) {
+        if (!BooleanUtils.isTrue(request.expectExistingSession()) || this.aiSessionService == null) {
             return null;
         }
         AiSessionService.SessionState state;
         try {
             state = this.aiSessionService.status(request.sessionId());
         } catch (AiStateUnavailableException ex) {
+            log.warn("session status unreadable sessionId={}", request.sessionId(), ex);
             deny(HttpStatus.SERVICE_UNAVAILABLE, RedisAvailability.code(), request.sessionId(), null,
                     "reason", "session_status_unreadable");
             return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
@@ -562,6 +566,7 @@ public class AiController {
         try {
             state = this.aiSessionService.status(sessionId);
         } catch (AiStateUnavailableException ex) {
+            log.warn("run session status unreadable sessionId={} runId={}", sessionId, runId, ex);
             deny(HttpStatus.SERVICE_UNAVAILABLE, RedisAvailability.code(), sessionId, runId,
                     "reason", "session_status_unreadable");
             return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
@@ -601,6 +606,7 @@ public class AiController {
         try {
             purged = this.sessionPurgeGuard.isArmed(sessionId);
         } catch (AiStateUnavailableException ex) {
+            log.warn("purge guard unreadable sessionId={}", sessionId, ex);
             deny(HttpStatus.SERVICE_UNAVAILABLE, RedisAvailability.code(), sessionId, null, "reason",
                     "purge_guard_unreadable");
             return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
@@ -618,7 +624,7 @@ public class AiController {
     private SessionGate.Busy acquireSessionGate(String sessionId, String runId) {
         SessionGate.Busy busy = this.sessionGate.acquire(sessionId, runId);
         if (busy != null && !busy.unknown() && isDeadRound(busy.runId())) {
-            if (LogSampling.canAcquire("dead-session-gate")) {
+            if (log.isDebugEnabled() || LogSampling.canAcquire("dead-session-gate")) {
                 log.warn("session gate held by dead run, allowing new turn sessionId={} deadRunId={} newRunId={}",
                         sessionId, busy.runId(), runId);
             }
@@ -655,7 +661,7 @@ public class AiController {
         try {
             claim = this.clientRequests.claim(sessionId, clientRequestId, runId);
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("client-request-claim")) {
+            if (log.isDebugEnabled() || LogSampling.canAcquire("client-request-claim")) {
                 log.warn("clientRequestId binding failed (Redis unavailable) sessionId={} runId={}", sessionId, runId, ex);
             }
             this.sessionGate.release(sessionId, runId);
@@ -699,7 +705,7 @@ public class AiController {
         try {
             this.aiRunExecutor.execute(() -> runChatTurn(service, effective, out, replyLocale, runId));
         } catch (RejectedExecutionException ex) {
-            if (LogSampling.canAcquire("turn-pool-saturated")) {
+            if (log.isDebugEnabled() || LogSampling.canAcquire("turn-pool-saturated")) {
                 log.warn("suspension executor pool saturated, rejecting turn sessionId={} runId={}", sessionId, runId, ex);
             }
             AiTrace.event("turn_rejected", "code", "SUSPEND_POOL_SATURATED");
@@ -739,7 +745,7 @@ public class AiController {
         if (ex instanceof SessionExpiredException || ex instanceof SessionPurgedException) {
             log.info("session terminal state before model call sessionId={} runId={} code={}", sessionId, runId,
                     errorCode);
-        } else if (LogSampling.canAcquire("outside-turn-exception")) {
+        } else if (log.isDebugEnabled() || LogSampling.canAcquire("outside-turn-exception")) {
             log.error("uncaught exception in AI turn sessionId={} runId={}", sessionId, runId, ex);
         }
         AiTrace.eventOn(runId, sessionId, "turn_exception", "code", "UNCAUGHT",
@@ -750,7 +756,7 @@ public class AiController {
                 ? "该会话已被销毁，请新建对话后重试" : "AI 服务暂时不可用，请稍后重试。";
         writeOutsideTurnFailure(runId, errorCode, () -> {
             service.clearTerminalRunState(runId);
-            if (Boolean.TRUE.equals(out.terminalFrameArchivedSinceDriveStart())) {
+            if (BooleanUtils.isTrue(out.terminalFrameArchivedSinceDriveStart())) {
                 log.info("failure terminal frame already archived for this drive; skipping outside-turn error runId={}", runId);
                 return;
             }
@@ -765,7 +771,7 @@ public class AiController {
         try {
             this.clientRequests.releaseBinding(sessionId, clientRequestId, runId);
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("client-request-release-unstarted")) {
+            if (log.isDebugEnabled() || LogSampling.canAcquire("client-request-release-unstarted")) {
                 log.warn("releasing clientRequestId binding of unstarted turn failed sessionId={}", sessionId, ex);
             }
         }
@@ -850,7 +856,7 @@ public class AiController {
             }
             return written;
         } catch (RuntimeException writeEx) {
-            if (LogSampling.canAcquire("outside-turn-failure-write")) {
+            if (log.isDebugEnabled() || LogSampling.canAcquire("outside-turn-failure-write")) {
                 log.warn("outside-turn failure state write failed runId={} (error frame still sent; recovery falls back to snapshot/lease)",
                         runId, writeEx);
             }
@@ -866,7 +872,7 @@ public class AiController {
             log.info("outside-turn exception emits no terminal frame: cancel flag set and snapshot absent (cancel first) runId={}", runId);
             return false;
         }
-        if (LogSampling.canAcquire("outside-turn-before-snapshot")) {
+        if (log.isDebugEnabled() || LogSampling.canAcquire("outside-turn-before-snapshot")) {
             log.warn("outside-turn exception before snapshot creation runId={} code={}; not creating snapshot (no naked save), error frame only",
                     runId, code);
         }
@@ -964,6 +970,7 @@ public class AiController {
                 return taskRejection;
             }
         } catch (RuntimeException ex) {
+            log.warn("workspace context validation failed runId={}", runId, ex);
             deny(HttpStatus.CONFLICT, ErrorCodes.TASK_CONTEXT_MISMATCH, null, runId,
                     "reason", "workspace_context_validation_failed");
             return json(HttpStatus.CONFLICT, errorBody(ErrorCodes.TASK_CONTEXT_MISMATCH,
@@ -976,13 +983,13 @@ public class AiController {
                 if (this.runStore.isContextUpdatedIfSuspended(snapshot, mergedContext)) {
                     log.info("workspace context written back to snapshot during suspension runId={} page={} taskId={} step={}",
                             runId, merged.getPage(), merged.getTaskId(), merged.getStep());
-                } else if (LogSampling.canAcquire("workspace-context-cas-miss")) {
+                } else if (log.isDebugEnabled() || LogSampling.canAcquire("workspace-context-cas-miss")) {
                     log.info("workspace context write skipped (snapshot changed during suspension; resume keeps previous context) runId={}",
                             runId);
                 }
             }
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("workspace-context-writeback")) {
+            if (log.isDebugEnabled() || LogSampling.canAcquire("workspace-context-writeback")) {
                 log.warn("workspace context write-back during suspension failed (ignored; resume falls back to previous context) runId={}",
                         runId, ex);
             }
@@ -1165,7 +1172,7 @@ public class AiController {
         if (contextRejection != null) {
             return contextRejection;
         }
-        boolean approved = Boolean.TRUE.equals(request.approved());
+        boolean approved = BooleanUtils.isTrue(request.approved());
         ConfirmGate.Submission submission = submitConfirmation(request, approved, confirmationReason.reason());
         ResponseEntity<?> rejection = confirmationRejection(request, submission);
         return rejection != null ? rejection : confirmationResponse(request, submission, approved);
@@ -1253,7 +1260,7 @@ public class AiController {
             return sessionRejection;
         }
         this.runStore.touchActiveRun(request.runId());
-        boolean cancelled = Boolean.TRUE.equals(request.cancelled());
+        boolean cancelled = BooleanUtils.isTrue(request.cancelled());
         PendingToolCall entry = this.runStore.pendingLenient(request.runId(), request.toolCallId());
         PendingToolCall wrongKind = wrongKindEntry(entry, PendingToolCall.KIND_FRONTEND);
         if (wrongKind != null) {
@@ -1302,10 +1309,10 @@ public class AiController {
         String marker = "…（" + notice + "）";
         int budget = Math.max(0, limit - marker.length());
         int end = Math.min(budget, result.length());
-        if (end > 0 && Character.isHighSurrogate(result.charAt(end - 1))) {
-            end--;
+        if (end > 0) {
+            end = GraphemeText.precedingBoundary(result, end);
         }
-        result = result.substring(0, end) + marker;
+        result = StringUtils.left(result, end) + marker;
         if (this.securityEvents != null) {
             this.securityEvents.payloadTruncated();
         }
@@ -1336,6 +1343,7 @@ public class AiController {
         try {
             return FormPurposes.isSelection(AiJsonUtils.OBJECT_MAPPER.readTree(argumentsJson).path("form"));
         } catch (Exception ex) {
+            log.warn("tool arguments could not be parsed while classifying selection arguments", ex);
             return false;
         }
     }
@@ -1507,7 +1515,7 @@ public class AiController {
             boolean handedOff = this.cancelFinalizer.handOff(runId, "CANCEL_REATTACH_PENDING");
             log.info("reattach handed off cancelled pending run runId={} handedOff={}", runId, handedOff);
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("reattach-cancel-handoff")) {
+            if (log.isDebugEnabled() || LogSampling.canAcquire("reattach-cancel-handoff")) {
                 log.warn("reattach cancel finalizer hand-off failed runId={}", runId, ex);
             }
         }
@@ -1517,7 +1525,7 @@ public class AiController {
         try {
             return this.confirmGate.convergeExpiredParkedFrontend(runId);
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("reattach-expired-converge")) {
+            if (log.isDebugEnabled() || LogSampling.canAcquire("reattach-expired-converge")) {
                 log.warn("reattach failed to consume expired park entries runId={} (treating as still waiting, subscription kept)",
                         runId, ex);
             }
@@ -1536,7 +1544,7 @@ public class AiController {
                         healed == null ? null : healed.outcome());
             }
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("reattach-self-heal")) {
+            if (log.isDebugEnabled() || LogSampling.canAcquire("reattach-self-heal")) {
                 log.warn("reattach self-heal reconcile failed runId={} (closing subscription, no leak)", runId, ex);
             }
             out.completeSubscriptions();
@@ -1645,7 +1653,7 @@ public class AiController {
             return status;
         }
         String code = stringField(frame, "code");
-        if (isCancellationCode(code) || Boolean.TRUE.equals(frame.get("cancelled"))) {
+        if (isCancellationCode(code) || isTrueObject(frame.get("cancelled"))) {
             return RunSnapshot.CANCELLED;
         }
         return "done".equals(frame.get("type")) ? RunSnapshot.DONE : RunSnapshot.FAILED;
@@ -1656,6 +1664,10 @@ public class AiController {
         return value instanceof String text && !text.isBlank() ? text : null;
     }
 
+    private static boolean isTrueObject(Object value) {
+        return value instanceof Boolean bool && BooleanUtils.isTrue(bool);
+    }
+
     private static boolean isCancellationCode(String code) {
         return ErrorCodes.AI_RUN_CANCELLED.equals(code)
                 || code != null && code.startsWith(ErrorCodes.AI_RUN_CANCELLED + "_");
@@ -1664,11 +1676,11 @@ public class AiController {
     private static void putTerminalFacts(Map<String, Object> body, Map<String, Object> frame) {
         String code = stringField(frame, "code");
         String message = stringField(frame, "message");
-        boolean unconfirmed = Boolean.TRUE.equals(frame.get("unconfirmed"))
+        boolean unconfirmed = isTrueObject(frame.get("unconfirmed"))
                 || "TURN_UNCONFIRMED".equals(code) || "unconfirmed".equals(frame.get("turnEnd"));
-        boolean transcriptDegraded = Boolean.TRUE.equals(frame.get("transcriptDegraded"))
+        boolean transcriptDegraded = isTrueObject(frame.get("transcriptDegraded"))
                 || "AI_TRANSCRIPT_INCOMPLETE".equals(code) || "AI_TRANSCRIPT_WRITE_FAILED".equals(code);
-        boolean cancelled = isCancellationCode(code) || Boolean.TRUE.equals(frame.get("cancelled"));
+        boolean cancelled = isCancellationCode(code) || isTrueObject(frame.get("cancelled"));
         Object complete = frame.get("historyComplete");
         if (code != null) {
             body.put("code", code);
@@ -1772,7 +1784,7 @@ public class AiController {
         try {
             return this.cancellations.cancelState(runId) == CancellationRegistry.CancelState.CANCELLED;
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("cancel-flag-read")) {
+            if (log.isDebugEnabled() || LogSampling.canAcquire("cancel-flag-read")) {
                 log.warn("reading cancel flag failed runId={} (continuing as not cancelled)", runId, ex);
             }
             return false;
@@ -1791,7 +1803,7 @@ public class AiController {
             Long atMs = com.example.configmgr.common.jackson.JsonValues.longValue(head.getFirst().get("atMs"));
             return ObjectUtils.getIfNull(atMs, 0L);
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("archive-head-read")) {
+            if (log.isDebugEnabled() || LogSampling.canAcquire("archive-head-read")) {
                 log.warn("reading first archived frame failed runId={} (reporting elapsedMs=0)", runId, ex);
             }
             return 0L;
@@ -1818,7 +1830,7 @@ public class AiController {
             String type = String.valueOf(frame.get("type"));
             return "done".equals(type) || "error".equals(type) ? new LinkedHashMap<>(frame) : Map.of();
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("archive-tail-read")) {
+            if (log.isDebugEnabled() || LogSampling.canAcquire("archive-tail-read")) {
                 log.warn("reading last archived frame failed runId={} (treating as non-terminal, still preparing)", runId, ex);
             }
             return Map.of();
@@ -1841,7 +1853,7 @@ public class AiController {
             }
             return false;
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("reattach-pending-read")) {
+            if (log.isDebugEnabled() || LogSampling.canAcquire("reattach-pending-read")) {
                 log.warn("reattach failed to read pending entries runId={} (closing as park, no hanging connection)", runId, ex);
             }
             return true;
@@ -1876,7 +1888,7 @@ public class AiController {
         } catch (Exception ex) {
             // 租约设施不可读 ⇒ 按"可能有人持有"处理（不放行），与 E3 的保守方向相反是因为
             // 这里的错误方向是并发双跑，不能靠乐观兜底
-            if (LogSampling.canAcquire("resume-lease-read")) {
+            if (log.isDebugEnabled() || LogSampling.canAcquire("resume-lease-read")) {
                 log.warn("reading resume lease failed runId={} (treating lease as held)", heldRunId, ex);
             }
             leaseHeld = true;
@@ -1947,12 +1959,12 @@ public class AiController {
             SessionActivityRenewal.Result result = renewal.renewActivity(identity.tenantId(), identity.userId(),
                     sessionId, StringUtils.trimToNull(runId), AiSessionService.keyFor(sessionId, identity));
             if (result == SessionActivityRenewal.Result.FAILED
-                    && LogSampling.canAcquire("ai-controller-activity-renew-result")) {
+                    && (log.isDebugEnabled() || LogSampling.canAcquire("ai-controller-activity-renew-result"))) {
                 log.warn("session activity renewal after user action did not renew sessionId={} runId={} result={}",
                         sessionId, runId, result);
             }
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("ai-controller-activity-renew")) {
+            if (log.isDebugEnabled() || LogSampling.canAcquire("ai-controller-activity-renew")) {
                 log.warn("session activity renewal after user action failed sessionId={} runId={}", sessionId, runId, ex);
             }
         }
@@ -2004,7 +2016,7 @@ public class AiController {
         try {
             outcome = this.clientRequests.cancel(request.sessionId(), request.clientRequestId());
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("cancel-client-request")) {
+            if (log.isDebugEnabled() || LogSampling.canAcquire("cancel-client-request")) {
                 log.warn("cancel by clientRequestId failed sessionId={} clientRequestId={}", request.sessionId(),
                         request.clientRequestId(), ex);
             }
@@ -2036,14 +2048,14 @@ public class AiController {
             RunSnapshot snapshot = ownedRun(outcome.runId());
             cancelBody = cancelKnownRun(outcome.runId(), snapshot);
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("cancel-bound-run")) {
+            if (log.isDebugEnabled() || LogSampling.canAcquire("cancel-bound-run")) {
                 log.warn("cancel of run bound to clientRequestId failed runId={}", outcome.runId(), ex);
             }
             return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
         }
         body.putAll(cancelBody);
         body.put("alreadyCancelled", outcome.alreadyCancelled()
-                || Boolean.TRUE.equals(cancelBody.get("alreadyCancelled")));
+                || isTrueObject(cancelBody.get("alreadyCancelled")));
         return ResponseEntity.ok(body);
     }
 
@@ -2089,8 +2101,8 @@ public class AiController {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("runId", runId);
         body.put("cancelled", true);
-        body.put("alreadyCancelled", Boolean.TRUE.equals(before.get("redisFlag"))
-                || Boolean.TRUE.equals(before.get("localFlag")));
+        body.put("alreadyCancelled", isTrueObject(before.get("redisFlag"))
+                || isTrueObject(before.get("localFlag")));
         body.put("redisFlagWritten", result.redisWritten());
         body.put("wokeInProcess", result.wokeInProcess());
         body.put("cancelKey", this.cancellations.keyFor(runId));
@@ -2150,7 +2162,7 @@ public class AiController {
             OptionalLong last = frames.lastSeqIfKnown(runId);
             return last.isPresent() && last.getAsLong() > 0L;
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("cancel-archive-ownership")) {
+            if (log.isDebugEnabled() || LogSampling.canAcquire("cancel-archive-ownership")) {
                 log.warn("reading archive for cancel ownership check failed runId={} (treating as unowned, cancel flag not written)",
                         runId, ex);
             }
@@ -2164,7 +2176,7 @@ public class AiController {
      * 核对记录里的 {@code tenantId/userId}，<b>不能只看"键里有这条记录"</b>。
      *
      * <p>键面本身已按身份分开（同 runId 不同身份落在不同键上），这里是<b>第二层</b>：
-     * 无身份记录（{@code tenantId=0/userId=0}）同样不算"我的"—— 它不得进入新身份读路径。
+     * 只比较记录里的 {@code tenantId/userId} 是否等于当前身份（任意 long 值均有效）。
      *
      * <p>返回 {@code false} 时调用方一律按<b>不存在</b>处理（不回显"这一轮在别人手里"）。
      *
@@ -2181,9 +2193,6 @@ public class AiController {
         if (current == null) {
             log.warn("ownership recheck rejected: no identity context on this thread runId={} (fail-closed, treated as nonexistent)",
                     snapshot.getRunId());
-            return false;
-        }
-        if (!RunIdentityScope.usable(snapshot.getTenantId(), snapshot.getUserId())) {
             return false;
         }
         return current.equals(new TenantUser(snapshot.getTenantId(), snapshot.getUserId()));
@@ -2329,7 +2338,7 @@ public class AiController {
         boolean readable = true;
         boolean gap = false;
         long firstSeq = 0L;
-        if (!Boolean.TRUE.equals(body.get("exists"))) {
+        if (!isTrueObject(body.get("exists"))) {
             return;
         }
         try {
@@ -2349,7 +2358,7 @@ public class AiController {
             gap = read.truncated();
         } catch (RuntimeException ex) {
             readable = false;
-            if (LogSampling.canAcquire("archive-integrity-probe")) {
+            if (log.isDebugEnabled() || LogSampling.canAcquire("archive-integrity-probe")) {
                 log.warn("archive integrity probe failed runId={} (treated as not provably complete)", runId, ex);
             }
         }
@@ -2467,7 +2476,7 @@ public class AiController {
         entry.put("kind", pending.getKind());
         entry.put("name", pending.getName());
         entry.put("arguments", pending.getArguments());
-        entry.put("req", Boolean.TRUE.equals(pending.getReq()));
+        entry.put("req", BooleanUtils.isTrue(pending.getReq()));
         entry.put("reqAtMs", pending.getReqAtMs() > 0L ? pending.getReqAtMs() : null);
         entry.put("expiresAt", pending.getExpiresAt());
         entry.put("atMs", pending.getAtMs());
@@ -2678,7 +2687,7 @@ public class AiController {
         try {
             transcriptPage = this.transcript.readPage(sessionId, before, latest);
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("history-transcript-read")) {
+            if (log.isDebugEnabled() || LogSampling.canAcquire("history-transcript-read")) {
                 log.warn("history transcript read failed sessionId={}", sessionId, ex);
             }
             return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
@@ -2721,7 +2730,7 @@ public class AiController {
         try {
             return store.ratingsByMessage(sessionId, identity.tenantId(), identity.userId());
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("history-feedback-read")) {
+            if (log.isDebugEnabled() || LogSampling.canAcquire("history-feedback-read")) {
                 log.warn("history feedback read failed sessionId={} (returning empty feedbacks)", sessionId, ex);
             }
             return Map.of();
@@ -2736,7 +2745,7 @@ public class AiController {
         try {
             raw = this.contextStateStore.events(sessionId);
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("history-compaction-read")) {
+            if (log.isDebugEnabled() || LogSampling.canAcquire("history-compaction-read")) {
                 log.warn("history compaction facts read failed sessionId={} (returning empty events)", sessionId, ex);
             }
             return List.of();
@@ -2811,7 +2820,7 @@ public class AiController {
         if (StringUtils.isBlank(entry.kind())) {
             return null;
         }
-        String type = entry.kind().toUpperCase();
+        String type = StringUtils.upperCase(entry.kind());
         return "USER".equals(type) || "ASSISTANT".equals(type) || "TOOL".equals(type) ? type : null;
     }
 
@@ -2868,7 +2877,7 @@ public class AiController {
         if (StringUtils.isNotBlank(entry.errorCardKey())) {
             item.put("errorCardKey", entry.errorCardKey());
         }
-        if (Boolean.TRUE.equals(entry.unconfirmed())) {
+        if (BooleanUtils.isTrue(entry.unconfirmed())) {
             item.put("unconfirmed", true);
         }
     }
@@ -2913,10 +2922,10 @@ public class AiController {
                 && StringUtils.isNotBlank(entry.reasoning())) {
             item.put(ResilientChatService.REASONING_METADATA_KEY, entry.reasoning());
         }
-        if (Boolean.TRUE.equals(entry.stopped())) {
+        if (BooleanUtils.isTrue(entry.stopped())) {
             item.put("stopped", true);
         }
-        if (Boolean.TRUE.equals(entry.truncated())) {
+        if (BooleanUtils.isTrue(entry.truncated())) {
             item.put(ResilientChatService.TRUNCATED_KEY, true);
         }
     }
@@ -2934,7 +2943,7 @@ public class AiController {
         if (StringUtils.isNotBlank(userTextCode)) {
             item.put("userTextCode", userTextCode);
         }
-        if (Boolean.TRUE.equals(entry.toolTruncated())) {
+        if (BooleanUtils.isTrue(entry.toolTruncated())) {
             item.put(TruncationContract.TRUNCATED_FIELD, true);
             item.put(TruncationContract.NOTICE_CODE_FIELD,
                     TruncationContract.NOTICE_CODE_MODEL_VIEW_TRUNCATED);
@@ -2997,7 +3006,7 @@ public class AiController {
      */
     private EnvelopeDisplayFacts envelopeDisplayFacts(String responseData) {
         String json = ToolResultEnvelope.unwrapModelJson(responseData);
-        if (!StringUtils.startsWith(StringUtils.trim(json), "{")) {
+        if (!Strings.CS.startsWith(StringUtils.trim(json), "{")) {
             return EnvelopeDisplayFacts.EMPTY;
         }
         try {
@@ -3014,7 +3023,7 @@ public class AiController {
                     code == null || code.isNull() ? null : code.asText(), target);
         } catch (Exception ex) {
             // 展示增强不得让 /history 500：解析失败按"无码"处理，原文照旧
-            if (LogSampling.canAcquire("history-envelope-code-parse")) {
+            if (log.isDebugEnabled() || LogSampling.canAcquire("history-envelope-code-parse")) {
                 log.warn("history tool result envelope code parse failed; passing through without code", ex);
             }
             return EnvelopeDisplayFacts.EMPTY;
@@ -3043,7 +3052,7 @@ public class AiController {
         }
         try {
             String json = ToolResultEnvelope.unwrapModelJson(responseData);
-            if (!StringUtils.startsWith(StringUtils.trim(json), "{")) {
+            if (!Strings.CS.startsWith(StringUtils.trim(json), "{")) {
                 return Map.of();
             }
             JsonNode node = AiJsonUtils.OBJECT_MAPPER.readTree(json);
@@ -3068,7 +3077,7 @@ public class AiController {
             return fields;
         } catch (Exception ex) {
             // 展示增强不得让 /history 500：解析失败按"无截断元数据"处理
-            if (LogSampling.canAcquire("history-truncation-parse")) {
+            if (log.isDebugEnabled() || LogSampling.canAcquire("history-truncation-parse")) {
                 log.warn("history tool result truncation metadata parse failed; passing through without fields", ex);
             }
             return Map.of();
@@ -3107,7 +3116,7 @@ public class AiController {
                         response.name(), resultText, true);
                 return view == null ? Map.of() : view.toMap();
             } catch (RuntimeException ex) {
-                if (LogSampling.canAcquire("history-result-view-build")) {
+                if (log.isDebugEnabled() || LogSampling.canAcquire("history-result-view-build")) {
                     log.warn("history resultView build failed (no view this time, card shape without view) tool={} toolCallId={}",
                             response.name(), response.id(), ex);
                 }
@@ -3123,13 +3132,14 @@ public class AiController {
      */
     private boolean isHistoryOutcomeOk(String responseData) {
         String json = ToolResultEnvelope.unwrapModelJson(responseData);
-        if (!StringUtils.startsWith(StringUtils.trim(json), "{")) {
+        if (!Strings.CS.startsWith(StringUtils.trim(json), "{")) {
             return true;
         }
         try {
             JsonNode node = AiJsonUtils.OBJECT_MAPPER.readTree(json);
             return node == null || !node.isObject() || node.path("ok").asBoolean(true);
         } catch (Exception ex) {
+            log.warn("history tool result envelope parse failed; treating as no failure evidence", ex);
             return true;
         }
     }
@@ -3149,7 +3159,7 @@ public class AiController {
      * 信封 JSON → {@code message} 原文；识别不了（非信封/普通 JSON 结果）一律原样返回。
      */
     private String unwrapEnvelope(String responseData) {
-        if (!StringUtils.startsWith(StringUtils.trim(responseData), "{")) {
+        if (!Strings.CS.startsWith(StringUtils.trim(responseData), "{")) {
             return responseData;
         }
         try {
@@ -3160,7 +3170,7 @@ public class AiController {
                 return node.path("message").asText();
             }
         } catch (Exception ex) {
-            if (LogSampling.canAcquire("history-envelope-unwrap")) {
+            if (log.isDebugEnabled() || LogSampling.canAcquire("history-envelope-unwrap")) {
                 log.warn("history tool result is not parseable envelope JSON; passing through raw text", ex);
             }
         }
@@ -3216,9 +3226,10 @@ public class AiController {
             memory = this.chatMemory.get(sessionId);
         } catch (RuntimeException ex) {
             // 读记忆失败 = Redis 抖动：与 /history 同口径如实 503，不假装"用了 0"
+            log.warn("context memory read failed sessionId={}", sessionId, ex);
             return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
         }
-        return ResponseEntity.ok(this.contextBreakdownService.snapshot(sessionId, memory, Boolean.TRUE.equals(ledger)));
+        return ResponseEntity.ok(this.contextBreakdownService.snapshot(sessionId, memory, BooleanUtils.isTrue(ledger)));
     }
 
     /**
@@ -3257,7 +3268,7 @@ public class AiController {
         body.put("compactionOn", this.contextCompactor != null && contextLimitTokens > 0);
         body.put("providers", this.aiConfigService == null ? List.of() : this.aiConfigService.describeProviders());
         AiConfigService.Defaults defaults = this.aiConfigService == null ? null : this.aiConfigService.defaults();
-        body.put("allowedParams", defaults == null || !Boolean.FALSE.equals(defaults.allowUserParams()));
+        body.put("allowedParams", defaults == null || BooleanUtils.isNotFalse(defaults.allowUserParams()));
         Map<String, Object> defaultParams = new LinkedHashMap<>();
         defaultParams.put("temperature", defaults == null ? null : defaults.temperature());
         defaultParams.put("topP", defaults == null ? null : defaults.topP());
@@ -3667,6 +3678,7 @@ public class AiController {
             renewSessionActivity(input.sessionId(), null);
             return ResponseEntity.ok(ApiResponse.ok(Map.of("saved", saved, "cancelled", cancelled)));
         } catch (AiStateUnavailableException ex) {
+            log.warn("feedback session state unavailable sessionId={}", input.sessionId(), ex);
             return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
         }
     }
@@ -3681,12 +3693,14 @@ public class AiController {
             armed = this.sessionPurgeGuard != null
                     && this.sessionPurgeGuard.isArmed(sessionId, identity.tenantId(), identity.userId());
         } catch (AiStateUnavailableException ex) {
+            log.warn("feedback purge guard unavailable after write sessionId={}", sessionId, ex);
             return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
         }
         boolean anchored;
         try {
             anchored = this.aiSessionService.anchorExists(sessionId, identity.tenantId(), identity.userId());
         } catch (AiStateUnavailableException ex) {
+            log.warn("feedback session anchor check unavailable after write sessionId={}", sessionId, ex);
             return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
         }
         if (!armed && anchored) {
@@ -3695,6 +3709,7 @@ public class AiController {
         try {
             this.feedbackStore.deleteSession(sessionId, identity.tenantId(), identity.userId());
         } catch (AiStateUnavailableException ex) {
+            log.warn("feedback cleanup after session purge unavailable sessionId={}", sessionId, ex);
             return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
         }
         return armed ? json(HttpStatus.GONE, sessionPurged(sessionId)) : feedbackMissingSession();
@@ -3734,6 +3749,7 @@ public class AiController {
         try {
             return new BigDecimal(number.toString()).intValueExact();
         } catch (NumberFormatException | ArithmeticException ex) {
+            log.warn("feedback rating is not an exact integer; rejecting value", ex);
             return null;
         }
     }

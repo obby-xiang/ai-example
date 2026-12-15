@@ -20,8 +20,10 @@ import io.lettuce.core.RedisFuture;
 import io.lettuce.core.cluster.api.async.RedisClusterAsyncCommands;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.springframework.ai.chat.memory.ChatMemoryRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.connection.DataType;
@@ -670,8 +672,8 @@ public class AiSessionPurgeService {
     }
 
     private ExistenceEnumeration readExistencePipeline(List<Boolean> existence) {
-        boolean transcriptData = existence.getFirst();
-        boolean transcript = existence.subList(0, 4).stream().anyMatch(Boolean::booleanValue);
+        boolean transcriptData = BooleanUtils.isTrue(existence.getFirst());
+        boolean transcript = existence.subList(0, 4).stream().anyMatch(value -> BooleanUtils.isTrue(value));
         ContextTargets context = new ContextTargets(existence.get(4), existence.get(5), existence.get(6),
                 existence.get(7));
         return new ExistenceEnumeration(context, transcriptData, transcript, existence.get(8), existence.get(9),
@@ -683,19 +685,20 @@ public class AiSessionPurgeService {
         String orderKey = com.example.configmgr.ai.history.ConversationTranscriptStore.orderKey(sessionId);
         String metaKey = com.example.configmgr.ai.history.ConversationTranscriptStore.metaKey(sessionId);
         String truncatedKey = com.example.configmgr.ai.history.ConversationTranscriptStore.truncatedKey(sessionId);
-        boolean transcriptData = Boolean.TRUE.equals(this.redis.hasKey(dataKey));
-        boolean transcript = transcriptData || Boolean.TRUE.equals(this.redis.hasKey(orderKey))
-                || Boolean.TRUE.equals(this.redis.hasKey(metaKey)) || Boolean.TRUE.equals(this.redis.hasKey(truncatedKey));
+        boolean transcriptData = BooleanUtils.isTrue(this.redis.hasKey(dataKey));
+        boolean transcript = transcriptData || BooleanUtils.isTrue(this.redis.hasKey(orderKey))
+                || BooleanUtils.isTrue(this.redis.hasKey(metaKey))
+                || BooleanUtils.isTrue(this.redis.hasKey(truncatedKey));
         ContextTargets context = new ContextTargets(
-                Boolean.TRUE.equals(this.redis.hasKey(this.runStore.contextKey(sessionId))),
-                Boolean.TRUE.equals(this.redis.hasKey(this.runStore.contextLedgerKey(sessionId))),
-                Boolean.TRUE.equals(this.redis.hasKey(TenantKeyScope.scoped(RunStore.SAFETY_PREFIX, sessionId))),
-                Boolean.TRUE.equals(this.redis.hasKey(this.runStore.contextEventsKey(sessionId))));
+                BooleanUtils.isTrue(this.redis.hasKey(this.runStore.contextKey(sessionId))),
+                BooleanUtils.isTrue(this.redis.hasKey(this.runStore.contextLedgerKey(sessionId))),
+                BooleanUtils.isTrue(this.redis.hasKey(TenantKeyScope.scoped(RunStore.SAFETY_PREFIX, sessionId))),
+                BooleanUtils.isTrue(this.redis.hasKey(this.runStore.contextEventsKey(sessionId))));
         return new ExistenceEnumeration(context, transcriptData, transcript,
-                Boolean.TRUE.equals(this.redis.hasKey(this.runStore.sessionCurrentKey(sessionId))),
-                Boolean.TRUE.equals(this.redis.hasKey(AiSessionService.keyFor(sessionId))),
-                Boolean.TRUE.equals(this.redis.hasKey(CreateTaskDraftStore.sessionKey(sessionId))),
-                Boolean.TRUE.equals(this.redis.hasKey(TenantKeyScope.scoped(RedisFeedbackStore.KEY_PREFIX, sessionId))));
+                BooleanUtils.isTrue(this.redis.hasKey(this.runStore.sessionCurrentKey(sessionId))),
+                BooleanUtils.isTrue(this.redis.hasKey(AiSessionService.keyFor(sessionId))),
+                BooleanUtils.isTrue(this.redis.hasKey(CreateTaskDraftStore.sessionKey(sessionId))),
+                BooleanUtils.isTrue(this.redis.hasKey(TenantKeyScope.scoped(RedisFeedbackStore.KEY_PREFIX, sessionId))));
     }
 
     private record RunEnumeration(List<RunTarget> runs, List<String> toolCallIds, List<String> warnings) {
@@ -742,7 +745,7 @@ public class AiSessionPurgeService {
     /**
      * run 快照是否属于<b>当前销毁身份</b>（只带 sessionId 的归属不够：sessionId 可跨身份重复）。
      *
-     * <p>快照身份必须与当前销毁身份完全一致；快照无身份（{@code 0/0}）视为<b>不可证明属于我</b> ⇒ 不删。
+     * <p>快照身份必须与当前销毁身份完全一致；不一致视为<b>不可证明属于我</b> ⇒ 不删。
      */
     private static boolean isBelongsToCurrentIdentity(RunSnapshot snapshot) {
         if (snapshot == null) {
@@ -772,13 +775,11 @@ public class AiSessionPurgeService {
             }
             List<Boolean> out = new ArrayList<>(keys.size());
             for (int index = 0; index < keys.size(); index++) {
-                out.add(Boolean.TRUE.equals(results.get(index)));
+                out.add(results.get(index) instanceof Boolean value && BooleanUtils.isTrue(value));
             }
             return out;
         } catch (RuntimeException ex) {
-            if (log.isDebugEnabled()) {
-                log.debug("Session purge existence pipeline failed; using ordered reads", ex);
-            }
+            log.warn("Session purge existence pipeline failed; using ordered reads keyCount={}", keys.size(), ex);
             return null;
         }
     }
@@ -848,7 +849,7 @@ public class AiSessionPurgeService {
                 snapshot.setStatus(RunSnapshot.FAILED);
                 snapshot.setCancelled(false);
             } else {
-                boolean cancelled = Boolean.parseBoolean(String.valueOf(terminal.get("cancelled")));
+                boolean cancelled = Strings.CI.equals("true", String.valueOf(terminal.get("cancelled")));
                 snapshot.setStatus(cancelled ? RunSnapshot.CANCELLED : RunSnapshot.DONE);
                 snapshot.setCancelled(cancelled);
             }
@@ -928,6 +929,7 @@ public class AiSessionPurgeService {
             try {
                 Thread.sleep(ACTIVE_POLL_MILLIS);
             } catch (InterruptedException ex) {
+                log.warn("session purge active-run wait interrupted", ex);
                 Thread.currentThread().interrupt();
                 return;
             }
@@ -1085,7 +1087,7 @@ public class AiSessionPurgeService {
             execution.checkpoint("VERIFY_MEMORY");
             MemoryCleanup cleanup = deleteMemoryKeys(execution, null, errors);
             if (!cleanup.deleted() || !errors.isEmpty()) {
-                isRecordFailureQuietly(execution, "memory verify: " + String.join("; ", errors));
+                isRecordFailureQuietly(execution, "memory verify: " + StringUtils.join(errors, "; "));
                 return new MemoryVerify(false, List.copyOf(errors));
             }
             execution.checkpoint("VERIFY_COMPLETE");
@@ -1300,7 +1302,7 @@ public class AiSessionPurgeService {
         boolean deleted = deleteTypedKeys(execution, keys, errors, warnings) > 0;
         for (TypedKey key : keys) {
             try {
-                if (Boolean.TRUE.equals(this.redis.hasKey(key.key()))) {
+                if (BooleanUtils.isTrue(this.redis.hasKey(key.key()))) {
                     errors.add(key.label() + "[" + key.key() + "]: 删除后仍有 transcript 残留（可重试）");
                 }
             } catch (RuntimeException ex) {
@@ -1431,7 +1433,7 @@ public class AiSessionPurgeService {
             if (value == null) {
                 return session;
             }
-            recordDeleted = Boolean.TRUE.equals(this.redis.delete(recordKey));
+            recordDeleted = BooleanUtils.isTrue(this.redis.delete(recordKey));
         } catch (RuntimeException ex) {
             errors.add("session: " + safeFailure());
         }
@@ -1455,7 +1457,7 @@ public class AiSessionPurgeService {
             if (value == null) {
                 currentDeleted = false;
             } else {
-                currentDeleted = Boolean.TRUE.equals(this.redis.delete(currentKey));
+                currentDeleted = BooleanUtils.isTrue(this.redis.delete(currentKey));
             }
         } catch (RuntimeException ex) {
             errors.add("sessionCurrent: " + safeFailure());

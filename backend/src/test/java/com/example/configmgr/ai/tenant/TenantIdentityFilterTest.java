@@ -18,8 +18,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * HTTP 身份边界（{@link TenantIdentityFilter}）的单点契约。
  *
  * <p>
- * 三件事必须同时成立：<b>缺身份直接拒绝</b>（不落任何默认识别）、<b>组合要校验</b>
- * （目录外的拼装不放行）、<b>合法身份只在请求期间存在</b>（请求结束必须清理，不留在线程上）。
+ * 四件事必须同时成立：<b>缺头或非数字头直接拒绝</b>（不落任何默认识别）、<b>解析后的 long 任意值有效</b>、
+ * <b>目录归属组合仍要校验</b>（目录外组合不放行）、<b>合法身份只在请求期间存在</b>（请求结束必须清理，不留在线程上）。
  * 模型配置不纳入本边界；任务业务接口与对话数据面一样需要合法身份。
  */
 class TenantIdentityFilterTest {
@@ -54,24 +54,35 @@ class TenantIdentityFilterTest {
 	}
 
 	@Test
-	void systemUserAndNonPositiveTenantAreRejectedOverHttp() throws Exception {
+	void zeroNegativeAndSystemIdsAreValidButUnregisteredCombinationsAreUnknown() throws Exception {
 		MockHttpServletResponse systemUser = new MockHttpServletResponse();
 		new TenantIdentityFilter()
 			.doFilter(request("POST", "/api/ai/chat", "1", "-1"), systemUser, failIfCalled());
 
-		MockHttpServletResponse response = new MockHttpServletResponse();
+		MockHttpServletResponse zeroTenant = new MockHttpServletResponse();
 		new TenantIdentityFilter()
-			.doFilter(request("POST", "/api/ai/chat", "0", "101"), response, failIfCalled());
+			.doFilter(request("POST", "/api/ai/chat", "0", "101"), zeroTenant, failIfCalled());
 
-		JsonNode systemBody = this.mapper.readTree(systemUser.getContentAsByteArray());
-		assertThat(systemUser.getStatus()).isEqualTo(400);
-		assertThat(systemBody.path("code").asText()).isEqualTo(ErrorCodes.TENANT_IDENTITY_REQUIRED);
-		assertThat(systemBody.path("message").asText())
-			.as("不得说明系统账号规则").isEqualTo("Tenant identity required").doesNotContain("系统账号");
-		assertThat(response.getStatus()).as("tenantId 必须是正数").isEqualTo(400);
+		for (MockHttpServletResponse response : new MockHttpServletResponse[] { systemUser, zeroTenant }) {
+			assertThat(response.getStatus()).isEqualTo(400);
+			JsonNode body = this.mapper.readTree(response.getContentAsByteArray());
+			assertThat(body.path("code").asText()).as("ID 有效但目录未登记 ⇒ 归属未知")
+				.isEqualTo(ErrorCodes.TENANT_IDENTITY_UNKNOWN);
+			assertThat(body.path("message").asText()).isEqualTo("Tenant identity unknown");
+		}
+	}
+
+	@Test
+	void nonNumericIdentityHeadersAreStillRejectedAsRequired() throws Exception {
+		MockHttpServletResponse response = new MockHttpServletResponse();
+		AtomicBoolean chainCalled = new AtomicBoolean(false);
+		new TenantIdentityFilter().doFilter(request("POST", "/api/ai/chat", "1", "not-a-number"), response,
+				(req, res) -> chainCalled.set(true));
+
+		assertThat(chainCalled).isFalse();
+		assertThat(response.getStatus()).isEqualTo(400);
 		JsonNode body = this.mapper.readTree(response.getContentAsByteArray());
 		assertThat(body.path("code").asText()).isEqualTo(ErrorCodes.TENANT_IDENTITY_REQUIRED);
-		assertThat(body.path("message").asText()).isEqualTo("Tenant identity required");
 	}
 
 	@Test

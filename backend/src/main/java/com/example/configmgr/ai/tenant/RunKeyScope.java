@@ -135,9 +135,6 @@ public final class RunKeyScope {
         try {
             long tenantId = Long.parseLong(member.substring(0, first));
             long userId = Long.parseLong(member.substring(first + 1, second));
-            if (tenantId <= 0L || (userId <= 0L && userId != TenantUser.SYSTEM_USER_ID)) {
-                return null;
-            }
             return new IndexRef(tenantId, userId, runId);
         } catch (NumberFormatException ex) {
             return null;
@@ -178,9 +175,6 @@ public final class RunKeyScope {
         try {
             long tenantId = Long.parseLong(parts[0]);
             long userId = Long.parseLong(parts[1]);
-            if (tenantId <= 0L || (userId <= 0L && userId != TenantUser.SYSTEM_USER_ID)) {
-                return null;
-            }
             return new RunRef(tenantId, userId, runId);
         } catch (NumberFormatException ex) {
             return null;

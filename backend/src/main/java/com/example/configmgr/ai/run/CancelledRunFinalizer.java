@@ -247,16 +247,11 @@ public class CancelledRunFinalizer {
     /**
      * 交棒时刻的<b>显式身份</b>：只读调用线程当前的 tenant/user 作用域，随任务携带到执行/重试线程。
      *
-     * <p>为什么不读快照：交棒执行体跑在 {@code aiResumeTrigger} / 重试调度线程上，那里没有请求身份，
-     * 而快照键由身份拼出。调用方（取消请求 / 驱动线程 / 确认门退出）都在各自的身份作用域内；
-     * 记录里的 0/0 旧字段不是"可继承的归属"，这里既不读它、也不拿它冒充身份。
-     *
      * <p>当前线程没有显式身份 ⇒ {@code null}：本轮拒绝交棒（进入下一拍/下一次入口重试）。
-     * 不伪造默认租户，也不读取记录里的 0/0 旧字段来猜归属。
+     * 任意 long 身份 id（含 0、负数）均有效。
      */
     private TenantUser currentIdentity() {
-        TenantUser current = RequestContextUtils.currentOrNull();
-        return current != null && RunIdentityScope.usable(current.tenantId(), current.userId()) ? current : null;
+        return RequestContextUtils.currentOrNull();
     }
 
     private void submit(String runId, String key, String cause, TenantUser identity) {

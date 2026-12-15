@@ -2,8 +2,6 @@ package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.tenant.LocalRunKey;
-import com.example.configmgr.ai.tenant.RunIdentityScope;
-import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
 import com.example.configmgr.common.sse.SseWriteBudget;
 import com.example.configmgr.common.sse.SseWriteResource;
@@ -278,13 +276,12 @@ public class RunRegistry {
      * （扫描侧从快照/索引取），直接问"这个身份的这一轮在本进程有没有活连接"即可，避免在
      * 无身份线程上退化为 O(全部 emitter)。
      *
-     * <p><b>身份不可用（0/0）</b>：没有可查的无身份桶，直接回答"没有活订阅者"（不猜身份）。
+     * <p>身份 {@code tenantId/userId} 为任意 long 值均有效。
      *
-     * @return {@code true} = 该精确身份条目存在且有订阅者；其余（含非法 runId/身份）一律 {@code false}
+     * @return {@code true} = 该精确身份条目存在且有订阅者；其余（含非法 runId）一律 {@code false}
      */
     public boolean hasLiveSubscriber(String runId, long tenantId, long userId) {
-        if (StringUtils.isBlank(runId) || runId.indexOf('{') >= 0 || runId.indexOf('}') >= 0
-                || !RunIdentityScope.usable(tenantId, userId)) {
+        if (StringUtils.isBlank(runId) || runId.indexOf('{') >= 0 || runId.indexOf('}') >= 0) {
             return false;
         }
         EmitterEntry entry = this.emitters.get(LocalRunKey.of(tenantId, userId, runId));
@@ -376,9 +373,10 @@ public class RunRegistry {
             }
             if (this.emitters.remove(candidate.getKey(), entry)) {
                 removed++;
-                if (log.isDebugEnabled())
+                if (log.isDebugEnabled()) {
                     log.debug("idle emitter entry reclaimed key={} runId={} (no subscribers/not writing/non-terminal)", candidate.getKey(),
                             entry.runId());
+                }
             }
         }
         if (removed > 0) {
