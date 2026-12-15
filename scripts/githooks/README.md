@@ -71,12 +71,13 @@ git commit --allow-secrets -m "..."
 
 ## 4.2 统一开发规范审查（pre-commit 第二道，强制）
 
-规范正文见 `docs/delivery/development-standards.md`，记录见 `docs/delivery/development-standards-review.json`。生产代码、非测试 CI/构建脚本及纳管文档仍按 v3 记录；测试代码（普通单元/E2E、压测、独立验收脚本、测试桩）不适用开发规范，test-only 无需 standards 记录。路径分类和文档白名单按统一规范自身规则判断，历史 v2 记录由 CI 兼容复核。
+规范正文见 `docs/delivery/development-standards.md`，记录见 `docs/delivery/development-standards-review.json`。生产代码、非测试 CI/构建脚本及纳管文档按 v4 记录；无 `archiveIndex` 的历史提交按 v3→v2 兼容；测试代码（普通单元/E2E、压测、独立验收脚本、测试桩）不适用开发规范，test-only 无需 standards 记录。路径分类和文档白名单按统一规范自身规则判断，历史 v2 记录由 CI 兼容复核。
 
 - 每条记录必须有 `fingerprint`、`status`、具体 `reason`、带时区的 `reviewedAt`、`reviewer`、`specChanges`、逐文件 `files` 和七域 `domains`。`specChanges` 每项为 `{change, reason, impact}`，三个字段都必填且具体。
-- standards 当前指纹版本为 `development-standards/v3`，只覆盖纳管的非测试代码和非测试文档：排序后的 JSON 元组 `[status, mode, fromPath, path, blob]`，Git `-z` 原始路径，禁用 rename detection。ledger 排除全链路使用原始 `String` 严格相等，文档白名单不把反斜杠当目录分隔。
-- 父 ledger 的 `reviews` 必须是当前 ledger 的严格前缀，历史不得删改或重排。父 ledger 中已有 fingerprint 不得再次追加，修改其他字段也不能复用。
-- 当前和父 ledger 的 `reviews` 缺失或非数组均返回 `rc=2`。父 ledger 只有经 Git 树确认不存在才视为空历史；pre-commit 的 unborn HEAD 单独视为空父历史，其他 Git/JSON/版本错误失败关闭。
+- standards 当前指纹版本为 `development-standards/v4`，只覆盖纳管的非测试代码和非测试文档；按日期归档文件进入 covered 与 `files`：排序后的 JSON 元组 `[status, mode, fromPath, path, blob]`，Git `-z` 原始路径，禁用 rename detection。ledger 排除全链路使用原始 `String` 严格相等，文档白名单不把反斜杠当目录分隔。
+- 当前文件只保留一个日期并携带 `{date,path,count}` 的 `archiveIndex`；历史日期归档到 `docs/delivery/development-standards-review-archive/` 目录，文件名由实际日期和 JSON 后缀组成且按字节不可变。父逻辑历史必须是当前逻辑历史的严格前缀，归档索引只能按日期追加；父逻辑历史中已有 fingerprint 不得复用。
+- 读取来源：pre-commit 从 Git index、CI 从 commit/第一父提交树读取 ledger、归档与目录清单；不可用工作区替代。归档缺失、孤儿、索引乱序/路径/count 不符、历史改写均失败关闭。
+- 当前和父 ledger 的 `reviews` 缺失或非数组均返回 `rc=2`；`archiveIndex` 存在但不是数组同样 rc=2。父 ledger 只有经 Git 树确认不存在才视为空历史；pre-commit 的 unborn HEAD 单独视为空父历史，其他 Git/JSON/版本错误失败关闭。
 - `status=reviewed` 适用于代码或混合变更；符合独立白名单的纯文档可用 `not-affected`。docs 下 JS/JSON/HTML 不自动算文档，原 D6 block 路径内纯文本文档可按白名单处理。
 - 所有理由拒绝空值、整体尖括号占位、已知模板原文、泛化子句及其连接组合；包含文件、hunk 或具体技术对象的说明不按组合规则误伤。`checked` 只表示人工逐 hunk 审查，不表示测试、真实接口或真实 Redis 已通过；结构校验不证明语义真实。
 

@@ -10,10 +10,12 @@
 2. 任何新增或升级依赖都必须得到用户明确授权；锁文件中出现不等于获得新依赖授权。
 3. 需求、协议、状态语义、用户文案、配置键、数值门槛或本规范发生变化时，必须在当次审查记录的 `specChanges` 中写明变化、原因和影响面；无变化使用空数组。
 4. 历史规格、研究稿和证据稿不被静默改写为“当前事实”。需要修正现行口径时，应同步对应规格或决策文档，并在记录中指向该变化。
-5. Java 方法行数、Java 方法复杂度、模型并发上限和审查记录是本批变更的硬门槛。发现既有越界 Java 方法时，本批触及的方法应一并收敛；无法收敛必须在理由中写明具体阻塞和后续去向，不得把旧代码存在当作新代码越界的理由。前端不设置单函数 50 行或圈复杂度 20 门槛。
+5. Java 方法行数、Java 方法复杂度、资源管理上限和审查记录是本批变更的硬门槛。发现既有越界 Java 方法时，本批触及的方法应一并收敛；无法收敛必须在理由中写明具体阻塞和后续去向，不得把旧代码存在当作新代码越界的理由。前端不设置单函数 50 行或圈复杂度 20 门槛。
 6. **禁止场景拟合与不合理实现**：不得为了适配特定场景、解决特定问题或通过特定用例，采用非常规、不通用、拟合用例、特例硬编码、骚操作、偏离规格、过度设计、绕过检查或掩盖真实问题/性能问题的做法。实现必须基于明确的通用业务语义和既有架构处理同类输入；测试可以构造具体边界，但生产实现不得识别测试话术、任务编号、固定数据或调用来源来特殊放行。不得通过降低断言、跳过验证、隐藏失败、伪造状态、无依据重试或增加旁路逻辑制造表面通过；发现根因不明、性能退化或规格冲突时，必须如实记录并处理，不得以新增复杂度掩盖。
 7. 代码文件必须使用 **UTF-8** 编码；缩进必须使用**空格**，禁止使用 Tab 字符。
 8. 规格不明确、用户原话与文档冲突或文档之间互相矛盾时，必须停止并询问用户，不得自行选择一种解释继续施工，也不得把 K3 审查建议写成用户裁定；DeepSeek 的盘点、根因分析与施工结论必须经独立 K3 复核后才能作为施工依据。
+9. **严格按已定方案与施工步骤执行**：以实现批准并通过独立复核的方案、施工清单和步骤为唯一依据，不得偏离、不得自行发挥、不得夹带清单外改动；方案与规范或用户要求冲突时按第 8 条停止并报告。本规范每一条都必须遵守，不得以“本批特殊”为由豁免或选择性执行。
+10. **发现其他违规必须登记整改**：施工或审查中发现其他违反本规范的既有生产代码，必须登记、按第 8 节审查并沿完整调用链验证后整改，不得遗漏；整改只修正违规，禁止借机增加功能或扩大范围。
 
 ## 2. 依赖与复用顺序（`dependency-reuse`）
 
@@ -27,27 +29,163 @@
 4. **其他通用能力**：仅可使用项目已有依赖中成熟、通用的包或框架能力；业务专用、项目内部或供应商特定实现不得冒充通用工具库。
 5. **手搓**：只有上述能力确实不满足时才自行实现，并在审查理由中说明已核对的库能力和缺口。
 
-- 字符串、集合、Map、数组及其他常见数据结构的处理必须优先使用上述公共工具能力。判空通常使用 `StringUtils`、`CollectionUtils`、`MapUtils`、`ArrayUtils` 等工具方法，并根据业务区分 `null`、空值和空白值，不得只用 `== null` 代替空容器或空字符串判断。确有只需判断 `null` 的特殊语义时可以例外，但必须有明确依据并在审查中说明。
-- 空值归一、默认值和包装同样必须复用语义匹配的公共方法，不得手写 `x == null ? empty : x` 等同义分支。例如按实际类型使用 `CollectionUtils.emptyIfNull`、`ListUtils.emptyIfNull`、`ListUtils.defaultIfNull`、`MapUtils.emptyIfNull`、`ObjectUtils.defaultIfNull`；使用前必须核对空实现的可变性、默认值类型和返回契约，不得为套工具方法改变原有语义。
-- 对象值相等比较优先使用 `Objects.equals(xxx, yyy)`，不等比较优先使用 Apache Commons Lang 的 `ObjectUtils.notEqual(xxx, yyy)`，不得重复手写一方判空后再调用 `equals` 的模板逻辑。基本类型、枚举和明确的引用同一性比较不受此限，不得把值相等与引用相等混用。
+- 对 **String、Collection、Map、数组及项目自有容器/DTO** 的判空、长度/大小、默认值、转换、首尾和相等比较，凡 JDK/语言级现成能力或 Apache Commons、Guava、Spring 等通用组件能够满足，均应优先复用，利用其对 `null`、空值、边界、校验和异常的统一处理，禁止手写同义逻辑，也禁止仅因当前实参看似非空就改用较脆弱的原生写法。框架/库标准 API 与重写契约按其官方语义使用；若其返回集合/Map/数组，仍须遵守 §3.1。默认映射如下（仅生产代码）：
+
+| 场景 | 推荐写法（后端） | 禁止 |
+|---|---|---|
+| 字符串判空/长度 | `StringUtils.isEmpty`、`isBlank`、`length` | 有适用工具时手写原生同义判断、仅 `s == null` 代替空串/空白判断；把正确 `StringUtils` 调用列为返工项 |
+| 集合判空/大小 | `CollectionUtils.isEmpty`、`size` | 有适用工具时直接手写同义判断；把正确 `CollectionUtils` 调用列为返工项 |
+| Map 判空/大小 | `MapUtils.isEmpty`、`size` | 有适用工具时直接手写同义判断；把正确 `MapUtils` 调用列为返工项 |
+| 数组判空/长度 | `ArrayUtils.isEmpty`、`getLength` | 有适用工具时直接用 `a.length == 0`、`a.length` 替代；把正确 `ArrayUtils.getLength` 列为返工项 |
+| 默认值/空值归一 | `ObjectUtils.defaultIfNull`、`StringUtils.defaultString`、`CollectionUtils.emptyIfNull`、`ListUtils.emptyIfNull/defaultIfNull`、`MapUtils.emptyIfNull`、`ArrayUtils.nullToEmpty` | `x == null ? ...`、用共享可变空集合代替空值 |
+| 类型转换 | `StringUtils.trimToNull`、`NumberUtils.toInt/toLong`、`BooleanUtils.toBooleanObject`、`Objects.toString` | 裸 `Integer.parseInt`、`String.valueOf(null)`、裸 `Boolean.parseBoolean` |
+| 首尾 | 有序集合 `getFirst()`/`getLast()`；数组用 `ArrayUtils.get` 或显式边界校验 | `get(0)`、`get(size()-1)`、`a[0]`、`a[a.length-1]` |
+| 相等/不等 | 相等用 `Objects.equals` 或 `Strings.CS.equals`（对 String 语义相同），不等用 `ObjectUtils.notEqual`，Boolean 三态用 `BooleanUtils`，忽略大小写用 `Strings.CI.equals` | 未判空直接 `equals`、包装类型用 `==`、把 `Objects.equals` 与 `Strings.CS.equals` 互相返工、把 `ObjectUtils.notEqual` 改成 `!Objects.equals` |
+
+- 上表是默认映射。仅当业务明确只区分 `null` 与非 `null`，且公共工具没有对应语义时，才可直接判 `null`，并在审查中说明；不得用直接 `isEmpty()`/`size()`/`length` 代替项目自有容器/DTO 的空值或长度判断。基本类型、枚举、明确的引用同一性比较及框架重写契约可例外，但必须说明依据。公共工具与语言级 API 都能正确表达时，以语义清晰、空值安全和减少改动为原则；既有正确写法不属于问题，禁止为统一风格或“精简”反复改写。
+- 框架/库标准 API 与重写契约（如 `Optional.isEmpty()/isPresent()`、`Page.isEmpty()`、`MultipartFile.isEmpty()`、`StringBuilder.length()`）按其官方语义直接使用，不属于本禁令；项目自有容器/DTO 不因名称相似而豁免。若这些 API 返回集合/Map/数组，仍须遵守 §3.1。
+- 公共库确无对应能力时，必须先查对应库的官方源码/文档确认缺口，再使用语言或框架的最小标准能力，并在审查中说明；不得另写同名工具类、复制库源码或引入第二套平行工具库。
+- 常用公共能力的语义边界必须按官方契约使用，不得为套工具改变语义：`Strings.CS.equals`/`Strings.CI.equals`、`StringUtils.defaultIfBlank/trimToNull`、`NumberUtils.toInt/toLong`、`CollectionUtils.containsAny/containsAll/isEqualCollection`、`MapUtils.getString/getInteger/getObject`、`Objects.equals`/`ObjectUtils.notEqual`。**commons-lang3 3.18 已废弃的 `StringUtils` 重载（`equals`/`equalsIgnoreCase`/`contains`/`startsWith`/`endsWith`/`compare`/`indexOf`/`appendIfMissing`/`removeStart`/`replace`/`replaceOnce` 等）一律改用 `Strings.CS`/`Strings.CI`（仅普通字符串判等也可用 `Objects.equals`），正则替换/删除改用 `RegExUtils`**；迁移映射见 §2.3.2。数值比较使用 `Integer.compare`、`Long.compare`、`Short.compare`、`Byte.compare` 或 `Comparator`，不得使用已废弃的 `NumberUtils.compare`。上述明确列出的非容器标准 API/框架 API（`Optional`、`Page`、`MultipartFile`、`StringBuilder`、`Instant`、`BigDecimal`、`Path`）按其契约直接使用，不强制包装成项目工具；String、Collection、Map、数组及项目自有容器/DTO 不在豁免范围。
+- `Optional` 只承载**单个非容器值**（可含 DTO、字符串、数值等）的缺失语义；不得用于集合、Map、数组返回值，也不得用 `Optional` 包装空容器规避空返回规则；其具体使用边界另行规范。
+- 空值归一、默认值和包装同样必须复用语义匹配的公共方法，不得手写 `x == null ? empty : x` 等同义分支。例如按实际类型使用 `CollectionUtils.emptyIfNull`、`ListUtils.emptyIfNull`、`ListUtils.defaultIfNull`、`MapUtils.emptyIfNull`、`ArrayUtils.nullToEmpty`、`ObjectUtils.defaultIfNull`；使用前必须核对空实现的可变性、默认值类型和返回契约，不得为套工具方法改变原有语义。
+- 对象值与字符串相等比较使用 `Objects.equals(xxx, yyy)`；对 String 也可用 `Strings.CS.equals`，二者语义相同，不得互相返工。不等比较使用 `ObjectUtils.notEqual(xxx, yyy)`，不得重复手写一方判空后再调用 `equals` 的模板逻辑，也不得把 `ObjectUtils.notEqual` 展开成 `!Objects.equals`。基本类型、枚举和明确的引用同一性比较不受此限，不得把值相等与引用相等混用。
 - 对象复制、资源与线程池关闭等常见能力同样先查公共库。例如当前 Guava 提供 `MoreExecutors.shutdownAndAwaitTermination` 时，不得另写一套相同关闭流程；库能力不能满足本项目的异常保序或多资源释放要求时，只补缺口，不重复实现已有部分。
 - 不得复制库源码、另写同名工具类或引入第二套并行工具库来绕过该顺序。
+- 字符串截断、拼接、前后缀、填充、大小写、替换、切分与去空白的专用映射见 §2.3。
 
 ### 2.2 前端
 
-- 样式优先使用 **Tailwind CSS** 与项目现有组件；数据处理必须使用项目已有 **lodash** 的适配能力，确认 lodash 没有对应能力后才允许手写。
-- 判空、类型判断、有限数值判断、集合处理、深拷贝、防抖、分组和排序等优先使用 `isNil`、`isString`、`isNumber`、`isFinite`、`isEmpty`、`cloneDeep`、`debounce`、`groupBy`、`orderBy` 等 lodash 能力，不得重复手写同义工具。
-- 选择 lodash 方法时必须核对其真实语义和边界，不得把 `isEmpty` 等方法的适用类型误用于不相干输入；新增封装必须有公共库无法表达的明确业务语义。
-- 不得在手写样式与 Tailwind 之间无依据地来回切换。Mermaid、Markdown、表格引擎等专用渲染继续复用现有组件，不因卡片治理另造渲染器。
+- 本节仅适用于前端生产代码；测试代码不新增开发规范负担，测试真实性要求不变。
+- 样式优先使用 **Tailwind CSS** 与项目现有组件；数据处理优先使用项目已有 **lodash** 的适配能力，标准 API 更简单且语义完全相同时可用于新代码，但既有正确 lodash 调用不得仅为统一风格或精简而反复改写。
+- 判空、大小、默认值、深层读取、集合处理、深拷贝、防抖、分组和排序等，凡 lodash 已有适配能力均应优先使用，复用其对 `null`/`NaN`/装箱值、边界和集合的统一处理，不得手写同义逻辑；只接受原始 string/number/boolean 时可使用语言级 `typeof`，禁止新增 lodash 类型守卫与 `!isObjectLike` 配对复刻 `typeof`。常用语义与反例如下：
 
-### 2.3 禁止自写脚本分析或修改源代码
+| 方法 | 正确语义/用途 | 反例与边界 |
+|---|---|---|
+| `isEmpty` | 对象无自有可枚举键、数组/字符串/arguments 长度为 0、Map/Set size 为 0 时为 true；`null`/`undefined`、数字、布尔也为 true | 不得用 `isEmpty(0)`、`isEmpty(false)` 判断“有值”；数字/布尔存在性用 `isNil`/`isNumber`/显式比较 |
+| `size` | 数组/字符串/arguments 返回 length，Map/Set 返回 size，对象返回自有可枚举键数；`null`/`undefined` 返回 0 | 不得用 `size(number)` 判断存在；不得用 `Object.keys` 手写同义计数 |
+| `isNil` | 仅 `null`/`undefined` 为 true | `''`、`0`、`NaN`、`false` 均不是 nil；不得用 `isNil` 判空字符串或空数组 |
+| `isString` / `isArray` | `isString` 同时接受原始与装箱 String；`isArray` 对数组为 true | 只接受原始字符串时可用 `typeof x === 'string'`；禁止新增 `isString(x) && !isObjectLike(x)` 配对复刻 `typeof`；两种正确写法不得强制互改；`isString(new String('x'))` 为 true，不要与原始字符串混用 |
+| `isNumber` / `isFinite` | `isNumber` 判断 number 类型并包含 `NaN`；`isFinite` 仅对有限原始 number 为 true | 只接受原始 number 时可用 `typeof x === 'number'`；不得用全局 `isFinite` 做类型判断（会强制转数字）；禁止新增与 `!isObjectLike` 配对复刻 `typeof` |
+| `isBoolean` | 同时接受原始 `boolean` 或装箱 `Boolean`，不判断真假 | 只接受原始 boolean 时可用 `typeof x === 'boolean'`；不得用 `isBoolean` 代替真假条件；禁止新增配对复刻 `typeof`；禁止装箱 `Boolean` |
+| `isPlainObject` | 仅普通对象（`Object` 构造或原型为 `null`）为 true | 数组、Map/Set、类实例、函数为 false；不要用它判断响应式代理、跨 realm 对象或“任意对象” |
+| `get` | 按路径安全读取；仅解析结果为 `undefined` 时返回默认值 | `get({a:null}, 'a', 'x')` 返回 `null` 而非 `'x'`；需要 null 也兜底时用 `defaultTo(get(...), x)` |
+| `has` | 检查**自有**属性路径 | 不检查继承属性；`has(obj, 'toString')` 为 false；需要继承属性时用 `hasIn` |
+| `defaultTo` | 仅 `null`、`undefined`、`NaN` 时返回默认值 | `''`、`0`、`false`、`[]` 会保留；不处理空串/空数组，需用 `isEmpty`/`size` 判断 |
+| `first` / `last` | 取首/尾元素；空数组返回 `undefined`；不修改数组 | 不得对不可信数组直接写 `arr[0]`/`arr[arr.length-1]`；首尾前先判空 |
+| `map` / `filter` / `find` | 返回新数组，不修改原集合；`find` 无匹配返回 `undefined` | 不得用 `map` 做副作用（用 `forEach`）；不得用 `filter` 代替对象筛选（用 `pickBy`/`omitBy`）；`find` 需要索引时用 `findIndex` |
+| `groupBy` | 返回以 iteratee 结果为键的普通对象；键会转字符串 | 数字键顺序不保证插入序；键类型/顺序敏感时用 `Map` 或自行分组 |
+| `sortBy` | 稳定排序，返回新数组；iteratee 可为属性、函数或数组；多字段/方向用 `orderBy` | 不做本地化排序；字符串本地化比较需在 iteratee 内用 `localeCompare`；不得用 `sort` 原地修改共享数组 |
+| `cloneDeep` | 深拷贝普通对象/数组/Map/Set/Date/RegExp 等 | 不用于函数、DOM、Vue reactive/Proxy 或依赖类私有状态的实例；这些需显式复制或 `toRaw` 后按契约处理 |
+| `debounce` | 返回带 `cancel`/`flush` 的函数；支持 leading/trailing | 仅客户端节流，不替代服务端或跨实例协调；组件卸载/切换时必须 `cancel`，不得让迟到回调写回旧状态 |
+| `isEqual` | 深度相等比较，用于对象/数组值比较 | 基本类型/引用同一性用 `===`；不得用 `==`；不得用 JSON 字符串化代替深比较 |
+
+- 原始 `boolean` 直接用于 `if`/三元条件；不得写 `=== true`、`Boolean(x)` 或 `new Boolean(x)` 包装。后端装箱 `Boolean` 按 §3.5 的 `BooleanUtils` 三态规则处理；前端避免使用装箱 `Boolean` 对象。
+- `map`/`filter`/`find` 的 iteratee 简写（属性名、`matches`、`matchesProperty`）必须核对其真实匹配语义；复杂条件写显式函数。
+- 不得用 `arr[0]`、`arr[arr.length-1]`、链式 `obj.a.b.c` 读取来路不明的数据；分别使用 `first`/`last`、`get`/`has`。
+- 不得手写 `debounce`/`throttle`、`groupBy`、`sortBy`、`cloneDeep` 等同义实现；lodash 无对应能力时才允许新增有明确业务语义的封装。
+- 不得在手写样式与 Tailwind 之间无依据地来回切换。Mermaid、Markdown、表格引擎等专用渲染继续复用现有组件，不因卡片治理另造渲染器。
+- 字符串/数组的截断、切分、拼接、填充、大小写与命名风格转换的专用映射见 §2.3。
+
+### 2.3 字符串操作与 Unicode 安全（`string-utils`）
+
+本节适用于前后端**生产代码**。目标不是"看到字符串就套工具"，而是：有语义相同的公共方法时必须复用；公共方法语义与当前行为不一致时，选匹配的那个并在审查中说明；任何替换都不得改变原文本、标记、空值或协议结构。
+
+#### 2.3.1 必须替换的手工写法
+
+| 手工写法（禁止） | 必须替换为 | 原因 |
+| --- | --- | --- |
+| `s.substring(0, n) + "..."`、`s.length() > n ? s.substring(0, n) + "..." : s` | `StringUtils.abbreviate(s, maxWidth)` / `abbreviate(s, marker, maxWidth)` | 省略号计入 `maxWidth`；手工写法常把总长度算超，且不处理 `null`/边界 |
+| `s.substring(0, n)`（只想截断，不加省略号） | `StringUtils.truncate(s, maxWidth)` / `left(s, n)` | 语义明确、越界与 `null` 安全 |
+| `String.join(",", list)` | `StringUtils.join(list, ",")` | `String.join` 把 `null` 元素渲染成 `"null"`（容器为 `null` 才 NPE）；`StringUtils.join` 把 `null` 元素渲染为空串 |
+| `s.startsWith(p) ? s.substring(p.length()) : s` | `Strings.CS.removeStart(s, p)`（忽略大小写用 `Strings.CI`） | 手写易漏长度判断与前缀为空的情形；`StringUtils.removeStart` 在 3.18 已废弃 |
+| `s.endsWith(x) ? s.substring(0, s.length() - x.length()) : s` | `Strings.CS.removeEnd(s, x)`（忽略大小写用 `Strings.CI`） | 同上；`StringUtils.removeEnd` 在 3.18 已废弃 |
+| 手写 `if (!s.endsWith(x)) s += x` / `if (!s.startsWith(p)) s = p + s` | `Strings.CS.appendIfMissing` / `Strings.CS.prependIfMissing` / `StringUtils.wrapIfMissing` | `StringUtils.appendIfMissing`/`prependIfMissing` 在 3.18 已废弃；`wrapIfMissing` 未废弃 |
+| 手写循环补空格/补零 | `leftPad` / `rightPad` / `center` / `repeat` | 负长度、`null`、padChar 截断语义统一 |
+| 手写 `while (Character.isWhitespace(...))` 去空白 | `strip` / `stripStart` / `stripEnd` / `deleteWhitespace` / `normalizeSpace` | 空白定义与连续空白折叠口径统一 |
+| 手写首字母大写/小写、逐字符大小写转换 | `capitalize` / `uncapitalize` / `upperCase` / `lowerCase`（需要 locale 时用带 `Locale` 重载） | 避免土耳其语 `i` 等 locale 陷阱 |
+| 手写 `indexOf` + `substring` 取分隔符前后/之间 | `substringBefore` / `substringAfter` / `substringBetween` | 未找到、分隔符为 `null`/空串的返回值统一 |
+| 手写数组拼接、切分、去前后段 | 前端 `join` / `concat` / `split` / `take*` / `drop*` | lodash 返回新数组，不修改原数组 |
+
+**注意**：`String.replace`/`Strings.CS.replace` 是**字面量**替换；正则替换必须用 `String#replaceAll`/`String#replaceFirst` 或 `RegExUtils.replaceAll`/`replaceFirst`（`StringUtils` 的同名正则版本在 3.18 已废弃并移至 `RegExUtils`），不得把正则传给字面量替换或反之。`StringUtils.split` 与 `String.split` 语义不同：前者把相邻分隔符视为一个并去掉首尾空段，后者保留空段；替换前必须核对当前行为，不得"换个相似方法"改变输出。
+
+#### 2.3.2 后端 `StringUtils` 语义表
+
+| 方法组 | 用途 | 关键语义与边界 |
+| --- | --- | --- |
+| `abbreviate(str, maxWidth)`、`abbreviate(str, marker, maxWidth)` | 单侧省略 | `maxWidth` 是**包含省略号的最终长度**；`str == null` 或 `marker == null` 返回原串；`marker == ""` 且 `maxWidth > 0` 时按长度截断（为空且 `maxWidth <= 0` 返回原串）；`marker` 非空时，`maxWidth < marker.length() + 1` 才抛 `IllegalArgumentException`（两参重载默认 `"..."`，即 `maxWidth < 4` 才抛） |
+| `abbreviateMiddle(str, middle, maxWidth)` | 保留首尾 | `middle` 计入 `maxWidth`；用于需要同时保留开头与结尾标识的场景 |
+| `truncate(str, maxWidth)`、`truncate(str, offset, maxWidth)` | 无省略号截断 | `null → null`；**负 `offset`/`maxWidth` 抛 `IllegalArgumentException`**；非负越界按契约裁剪；不要先 `substring` 再判断长度 |
+| `left` / `right` / `mid` | 定长取片段 | `null → null`；长度越界/负数按契约返回可预期结果，不抛越界异常 |
+| `substring` / `substringBefore` / `substringAfter` / `substringBetween` | 安全子串/分隔符取段 | `str == null → null`；`substringBefore/After` 未找到返回 `""`，`substringBetween` 未找到返回 `null`；不要手写 `indexOf` 分支 |
+| `join(Iterable/array, separator)` | 拼接 | `null` 容器 → `null`；`null` 元素 → `""`；分隔符为 `null` 时按契约视为无分隔 |
+| `split(str, separatorChar/String)` | 切分 | `null → null`；空串 → 空数组；**相邻分隔符视为一个**并删除首尾空段——与 `String.split` 不同，替换前核对 |
+| `Strings.CS.appendIfMissing` / `Strings.CI.appendIfMissing`、`Strings.CS.prependIfMissing` / `Strings.CI.prependIfMissing`；`StringUtils.wrapIfMissing` | 幂等加前后缀 | `StringUtils.appendIfMissing`/`prependIfMissing` 在 3.18 已废弃，改用 `Strings.CS`（忽略大小写用 `Strings.CI`）；`wrapIfMissing` 未废弃；`null` 输入/后缀按契约；空后缀不重复追加 |
+| `Strings.CS.removeStart` / `Strings.CI.removeStart`、`Strings.CS.removeEnd` / `Strings.CI.removeEnd` | 去前后缀 | `StringUtils.removeStart/removeEnd` 在 3.18 已废弃；只在前缀/后缀确实存在时移除；`null` 安全；不得用 `replace` 代替（会替换任意位置） |
+| `chomp` / `chop` | 去行尾/去末字符 | `chomp(str)` 只去一个换行（`\n`、`\r`、`\r\n`）；**`chomp(str, separator)` 已废弃，用 `Strings.CS.removeEnd`**；`chop` 删末尾**一个字符**，末尾为 `\r\n` 时成对删除；仍按 UTF-16 code unit，对 emoji/组合字符不安全，用户可见场景禁用 |
+| `Strings.CS/CI.replace`、`replaceOnce`；`StringUtils.replaceEach`、`overlay` | 字面量替换/覆盖 | `StringUtils.replace`/`replaceOnce` 在 3.18 已废弃（改用 `Strings.CS/CI`）；`replaceEach`/`overlay` 未废弃；均为字面量，不是正则；`str == null → null`；`search == null` 时返回原串；`replaceEach` 的 search/replacement 数组长度必须一致；`overlay` 的起止越界按契约裁剪 |
+| `strip` / `stripStart` / `stripEnd`（含 `stripChars`） | 去空白/指定字符 | 空白按 `Character.isWhitespace`；`deleteWhitespace` 删除全部空白；`normalizeSpace` 先 trim 再把连续空白折叠为一个空格 |
+| `leftPad` / `rightPad` / `center` / `repeat` | 填充/重复 | `padChar` 默认空格；`size <= str.length()` 原样返回；`null → null`；负长度不补；`repeat` 的分隔符版本只在段间插入 |
+| `upperCase` / `lowerCase` | 大小写 | `null → null`；默认 locale 可能受运行环境影响，协议标识/比较键用 `Locale.ROOT`，用户展示用用户 locale |
+| `capitalize` / `uncapitalize` | 首字符大小写 | `null → null`；只处理首字符，不改变其余字符；对组合字符/代理对不保证 grapheme 安全 |
+
+**commons-lang3 3.18 废弃迁移表**（项目 `backend/pom.xml` 锁定 3.18.0；以下 `StringUtils` 重载在 3.18 源码中带 `@Deprecated`，不得继续使用）：
+
+| 已废弃（禁止新增/继续调用） | 官方替代 | 说明 |
+| --- | --- | --- |
+| `StringUtils.equals` / `equalsIgnoreCase` / `equalsAny` / `equalsAnyIgnoreCase` / `compare` / `compareIgnoreCase` / `contains` / `containsIgnoreCase` / `containsAny` / `containsAnyIgnoreCase` / `startsWith` / `startsWithAny` / `startsWithIgnoreCase` / `endsWith` / `endsWithAny` / `endsWithIgnoreCase` / `indexOf` / `indexOfIgnoreCase` / `lastIndexOf` / `lastIndexOfIgnoreCase` | `Strings.CS` / `Strings.CI` 的同名实例方法 | `CS` 大小写敏感、`CI` 忽略大小写；不得再写 `StringUtils.*IgnoreCase` |
+| `StringUtils.appendIfMissing` / `appendIfMissingIgnoreCase` / `prependIfMissing` / `prependIfMissingIgnoreCase` | `Strings.CS/CI.appendIfMissing` / `prependIfMissing` | `wrapIfMissing` 未废弃，仍用 `StringUtils` |
+| `StringUtils.remove` / `removeIgnoreCase` / `removeStart` / `removeStartIgnoreCase` / `removeEnd` / `removeEndIgnoreCase` | `Strings.CS/CI` 对应方法 | 只做字面量前后缀/子串移除 |
+| `StringUtils.replace` / `replaceIgnoreCase` / `replaceOnce` / `replaceOnceIgnoreCase` | `Strings.CS/CI.replace` / `replaceOnce` | 字面量替换；`replaceEach`/`overlay` 未废弃 |
+| `StringUtils.replaceAll` / `replaceFirst` / `removeAll` / `removeFirst` / `removePattern` / `replacePattern` | `RegExUtils` 对应方法（或 `String#replaceAll`/`replaceFirst`） | 正则语义，不能与字面量替换混用 |
+| `StringUtils.defaultString(str, nullDefault)` | `Objects.toString(str, nullDefault)` | 单参 `defaultString(str)` 未废弃 |
+| `StringUtils.chomp(str, separator)` | `Strings.CS.removeEnd(str, separator)` | 单参 `chomp(str)` 未废弃 |
+| `StringUtils.toString(byte[], charsetName)` | `StringUtils.toEncodedString(byte[], Charset)` | 使用官方替代 API；`new String(bytes, Charset)` 为等效写法但非官方迁移映射 |
+
+**未废弃、继续使用 `StringUtils` 的常用项**：`abbreviate`/`abbreviateMiddle`/`truncate`/`left`/`right`/`mid`/`substringBefore/After/Between`/`join`/`split`/`wrapIfMissing`/`replaceEach`/`overlay`/`strip*`/`deleteWhitespace`/`normalizeSpace`/`leftPad`/`rightPad`/`center`/`repeat`/`upperCase`/`lowerCase`/`capitalize`/`uncapitalize`/`isEmpty`/`isBlank`/`defaultIfBlank`/`trimToNull`。**迁移只针对上表废弃项，不得把未废弃方法无意义地改写成 `Strings` 调用**。
+
+#### 2.3.3 前端 lodash 语义表
+
+| 方法组 | 用途 | 关键语义与边界 |
+| --- | --- | --- |
+| `truncate(string, {length, omission, separator})` | 截断 | `length` **包含 `omission`**（默认 `'...'`，默认 `length=30`）；给了 `separator` 会退到最近分隔符，可能短于 `length`；未给 `separator` 是硬切，可能切断代理对/组合字符——用户可见文本必须再做 grapheme 校验 |
+| `take` / `takeRight` / `drop` / `dropRight` | 取/去前后 N 个 | lodash 接受 array-like（字符串也可），但**项目要求先把字符串/array-like 转成数组**再调用；返回**新数组**；`n < 0` 视为 0；不修改原数组 |
+| `takeWhile` / `dropWhile` | 按谓词取/去 | 返回新数组；谓词不得有副作用 |
+| `join(array, separator=',')` | 拼接 | `null` 数组返回 `''`；元素按 `String()` 规则；不修改原数组 |
+| `concat(array, ...values)` | 合并 | 返回新数组；只展开一层；不修改原数组 |
+| `split(string, separator, limit)` | 切分 | `limit` 限制段数；分隔符语义按 lodash（字符串或正则），与 Java 不同 |
+| `replace(string, pattern, replacement)`；原生 `String.prototype.replaceAll` | 替换 | lodash **只有 `replace`**（只替换**首个**匹配），**没有 `replaceAll`、也没有 `replaceEach`**；全部替换用原生 `String.prototype.replaceAll`（ES2021；项目 tsconfig 为 ES2022，可使用；正则需 `g` 标志）或 `_.replace` + 全局正则；多组替换串行执行或使用项目自有明确函数，不得写成 lodash API |
+| `startsWith` / `endsWith` | 前后缀判断 | 大小写敏感；lodash **没有** `removeStart`/`removeEnd`，前端去前后缀只能在 `startsWith`/`endsWith` 判定后 `slice`，并显式校验长度与空值；不得用 `replace` 代替（会替换任意位置） |
+| `pad` / `padStart` / `padEnd` | 填充 | `length` 按 UTF-16 code unit；`chars` 会被截断；不保证 grapheme 安全 |
+| `trim` / `trimStart` / `trimEnd` | 去空白 | 默认空白按原生 `trim` 定义；可传 `chars`；不要手写正则去空白 |
+| `toUpper` / `toLower` | 大小写 | 不感知 locale；土耳其语等场景用 `toLocaleUpperCase`/`Intl`；协议标识统一用默认（非 locale）转换并固定比较口径 |
+| `capitalize` / `upperFirst` / `lowerFirst` | 首字母 | `capitalize` = 首字母大写 + 其余小写；只处理首字符，不保证 grapheme 安全 |
+| `camelCase` / `kebabCase` / `snakeCase` / `startCase` | 命名风格转换 | 按 lodash 的单词切分规则；只用于标识符/展示标签，不用于保留原文的协议字段；转换前确认原值可逆性要求 |
+
+**前端补充**：`sortBy` 不做本地化排序；需要按用户语言排序时，在 iteratee 内用 `localeCompare` 或 `Intl.Collator.compare`。`toUpper/toLower` 不替代 locale 感知的大小写；`Intl`/`localeCompare` 是专用能力，不要求也不允许用 lodash 重写。
+
+#### 2.3.4 Unicode、emoji 与用户可见字符安全
+
+- **口径分层**：UTF-16 code unit（Java `String.length()` / JS `string.length`）≠ code point（`codePointCount` / `Array.from`）≠ grapheme cluster（用户感知字符）。`StringUtils.truncate/left/mid/chop`、lodash `truncate/pad` 都按 code unit 工作，**公共方法不自动等于用户可见字符安全**。
+- **用户可见截断**（标题、摘要、卡片、提示、日志摘要）必须按 grapheme 边界：优先复用项目既有 grapheme 能力；无现成能力时，Java 用 `BreakIterator.getCharacterInstance()`，JS 用 `Intl.Segmenter`，不得手写 high/low surrogate 判断或按 `length-1` 硬切。
+- **模型协议截断**：只允许在**解析后的字符串字段**上截断，禁止直接截断序列化后的 JSON/SSE 帧；截断后必须仍是合法 JSON、字段结构不变；按 §7 的降级口径执行，并在 §8 记录（不得把半截 JSON 当完整帧）。
+- **Markdown/HTML**：不得在代码围栏、标签、实体中间截断；HTML/XSS 过滤与转义交给 DOMPurify 等专用组件，禁止用字符串工具（`StringUtils`/`Strings`/`RegExUtils`/lodash `replace`）手搓标签过滤。
+- **组合字符/emoji**：`e + ́`、ZWJ 家庭 emoji、旗帜、肤色修饰符都不得在中间切开；大小写转换也可能改变 code point 数量，做长度预算时按转换后的结果重新计量。
+
+#### 2.3.5 语义保持与审查要求
+
+- 替换前必须核对：`null` vs `""`、纯空白、末尾分隔符、省略号是否计入长度、大小写/locale、是否保留 Markdown/HTML 标记、是否改变 JSON 结构。
+- 公共方法语义与当前行为不一致时（例如 `StringUtils.split` 合并相邻分隔符、`String.split` 保留空段），**选与当前行为一致的那个**，不得为套工具改变输出；确需改变输出，必须在 `specChanges` 写明。
+- 审查归属 `dependency-reuse` 域：逐处说明所选方法、`null`/空值语义、是否涉及用户可见截断或协议截断、是否做了 grapheme 校验；测试按项目标准命令执行，可按方法、类、包或全量批量运行，不要求逐方法单独调用，不扩大测试代码规范范围。
+- **3.18 废弃检查**：本节所有 `StringUtils` 条目以 commons-lang3 **3.18.0** 源码为准；审查时必须先确认是否 `@Deprecated`，废弃项改用 `Strings.CS/CI` 或 `RegExUtils`，不得因“仍能编译”保留废弃调用；未废弃方法（见 §2.3.2 末段）继续用 `StringUtils`，不得无意义改写为 `Strings`。
+
+### 2.4 禁止自写脚本分析或修改源代码
 
 - 禁止编写 Python、Shell、PowerShell、JavaScript 等脚本或内联命令，对源代码进行方法识别、行数统计、圈复杂度计算、语法结构分析、批量替换或自动重构；不得通过正则、字符串切片、括号匹配等方式另造代码解析器。
 - 静态分析必须使用经批准的成熟组件及其规则能力。当前 Java 使用 Checkstyle 与 PMD；组件能力不满足项目口径时，应先审查并扩展其 AST 规则，不得退回自写脚本。
 - 源代码修改必须通过可逐文件、逐 hunk 审查的正常编辑流程完成。确需自动化重构时，只能使用经审查的成熟 AST 重构工具，不得使用自写脚本直接写入源文件。
 - 既有非测试 CI 和构建脚本不得承担上述源代码分析或修改职责；发现此类脚本不得以其结果作为开发验收或审查证据。
 
-### 2.4 禁止废弃引用，废弃代码直接删除
+### 2.5 禁止废弃引用，废弃代码直接删除
 
 - 禁止使用任何已废弃的方法、类、字段、配置、注解或其他引用，包括 JDK、公共库、框架和项目自建能力；不得因仍可编译、旧逻辑可用或兼容历史行为而继续调用，必须替换为当前推荐能力。
 - 已确认废弃的方法、类、字段、配置、分支或其他代码必须直接删除，并同步清理调用方和无效引用，不得继续保留死代码。
@@ -58,7 +196,7 @@
 
 ### 3.1 集合、Map 与数组返回
 
-- 返回集合、Map 或数组的方法不得返回 `null`；无结果返回空集合、空 Map 或空数组。
+- 返回集合、Map 或数组的方法不得返回 `null`；无结果返回空集合、空 Map 或空数组（统称空对象）。
 - 共享空实现只可用于不可变对象，例如 `List.of()`、`Set.of()`、`Map.of()` 或 `Collections.empty*()`。禁止共享可被调用方修改的空数组或空集合。
 - 返回空数组时新建数组，或返回私有共享数组的副本。返回内部数组、集合或 Map 前必须明确可变性契约：需要隔离时 defensive copy；需要只读时返回不可变视图或不可变副本。
 - 调用方不得假定返回值可修改。确需可修改返回值时，方法契约必须明确，且不得泄漏可破坏内部状态的共享实例。
@@ -67,6 +205,7 @@
 - 不同集合的 `null` 和修改语义不得混淆：`HashMap`/`LinkedHashMap` 允许一个 `null` key 和多个 `null` value；`ConcurrentHashMap`、`Hashtable` 禁止 `null` key/value；`TreeMap` 在自然排序下不接受 `null` key，自定义比较器是否支持必须单独确认；`Arrays.asList` 是定长视图，允许 `null` 和 `set`，但不支持 `add/remove`，且与原数组共享数据。
 - 不是自己创建的集合、字典、数组、实体或包装对象，不得默认可修改，也不得在无法确认副作用时直接修改。方法参数、库返回值、JPA/Jackson/Redis 投影、共享缓存和框架对象均按只读处理，除非其契约明确允许修改且不会破坏其他消费者。
 - 确需修改外部来源数据时，先核对 `null`、元素类型、重复键值和所有权，再创建自己拥有的可变副本，例如 `new ArrayList<>(source)` 或 `new LinkedHashMap<>(source)`；不得通过修改入参、共享实例或只读视图绕过限制，跨线程共享时还必须使用明确的并发与所有权策略。
+- 空集合/Map/数组的归一必须复用 §2.1 的 `emptyIfNull`/`defaultIfNull` 等公共方法，不得手写 `x == null ? empty : x`；`Optional` 仅承载单个非容器值，不用于集合/Map/数组返回（§3.5）。
 
 ### 3.2 方法规模与复杂度
 
@@ -79,7 +218,8 @@
 ### 3.3 命名、集合访问、import 与注释
 
 - 所有 `if/else/for/while/do-while` 等判断或循环控制语句的代码块必须显式使用 `{}`，即使块内只有一条语句、可以与条件写在同一行，也不得省略。禁止 `if (condition) return`、`else return`、`for (...) action()` 等无大括号写法；不得通过无大括号单语句分支规避逻辑审查。该规则适用于 Java、TypeScript、JavaScript、Vue 及其他代码文件。
-- 布尔方法使用 `is`、`has`、`can`、`should`、`get`、`contains`、`lock` 之一作为前缀。使用 `get` 或 `lock` 时必须确认语义确为布尔读取或锁状态获取，不得为了迎合名单制造误导名称。
+- 生产代码中，非重写的布尔方法必须使用 `is`、`has`、`can`、`should`、`get`、`contains`、`lock` 之一作为前缀。使用 `get` 或 `lock` 时必须确认语义确为布尔读取或锁状态获取，不得为了迎合名单制造误导名称。重写方法或框架/库契约要求固定名称时（如 `equals`、`compareTo`、接口回调、第三方基类）可保留原名，但必须在审查中说明契约来源和影响面。
+- 前端生产代码中，返回布尔值的函数、`computed`、store getter 和工具函数同样使用上述前缀，保持前后端一致；不得使用 `checkX`、`validX`、`enabledX`、`ok` 等无前缀命名。仅重写框架/库契约要求固定名称时例外，并说明契约来源。
 - 布尔 getter 改名或新增时，必须检查 JavaBean、Jackson、JSON 字段、Map 序列化、前端类型及持久化投影，避免 `isX`/`getX` 被序列化成不同字段或重复字段。
 - JDK 21 顺序集合首尾元素必须使用 `getFirst()` / `getLast()`，禁止 `get(0)`、`get(size() - 1)` 及等价手写索引；调用前仍须使用公共工具方法处理空集合。
 - 禁止通配 import，禁止 static import。完全限定名应通过单一明确 import 和可读命名简化；只有类型冲突无法消除时才保留必要的完全限定名。
@@ -111,14 +251,19 @@
 - Null 性注解只能使用 Spring 的 `@NonNull` / `@Nullable`，禁止使用 Lombok、JetBrains、JSpecify、SpotBugs 等其他组件的 Null 性注解，也不得新增另一套注解依赖。已确认非空的参数、返回值、字段和 record 组件应使用 Spring `@NonNull` 显式标记；注解不能替代外部输入、持久化数据和反序列化边界的实际校验。
 - 对已经具有明确 Spring `@NonNull` 契约的内部参数，调用方不得传 `null`，被调方法内部不再重复添加仅校验该契约的冗余分支、异常或默认值包装；不得为保留重复校验而省略必要注解。外部输入、HTTP/RPC、持久化、反序列化、框架反射及不受项目约束的第三方调用边界仍须按实际风险校验，契约不稳定或调用链尚未核实前不得删除现有防护。精简目标是消除重复而非削弱校验，每处删除都必须核对完整调用链和失败语义。
 - 基本类型与包装类型之间发生拆箱、比较、算术、条件判断或方法引用时，必须先处理包装类型为 `null` 的场景；包装对象比较不得误用引用相等代替值相等。
-- `Boolean` 不得直接用于 `if`、三元表达式或其他布尔条件。优先使用 Apache Commons Lang 的 `BooleanUtils.isTrue`、`isFalse`、`isNotTrue`、`isNotFalse` 等工具，并根据业务明确 `null` 应表示 false、true 还是独立未知状态；不得通过未经判空的 `booleanValue()` 拆箱。
+- `Boolean` 三态不得直接用于 `if`、三元表达式或其他布尔条件，必须按 `null` 语义使用 Apache Commons Lang `BooleanUtils`：`isTrue`/`isFalse` 只匹配对应布尔值；`isNotTrue`/`isNotFalse` **包含 `null`**（即 `isNotTrue(null)=true`、`isNotFalse(null)=true`）；需要默认值时用 `toBooleanDefaultIfNull`；外部 String/int 转 `Boolean` 且需保留未知 `null` 时用 `toBooleanObject`，已有 `Boolean` 直接传递；`negate`、`and`/`or`/`xor` 按语义使用，基本 `boolean` 比较可用 `BooleanUtils.compare`，三态比较用 `Boolean.compare` 或显式 `Comparator` 空值规则。
+- 为统一三态写法，禁止 `Boolean.TRUE.equals(...)`/`Boolean.FALSE.equals(...)`（并非这些写法本身有语义缺陷）；禁止未经判空的 `booleanValue()`、包装 `Boolean` 用 `==`、裸 `Boolean.parseBoolean`，以及把未知 `null` 静默伪造成确定 false/true；基本 `boolean` 本身不存在 `null`，不需要包装工具或空值分支。
 - 基本类型本身不可能为 `null`，不得增加无意义的判空；将包装类型转换为基本类型前必须完成空值归一或显式拒绝，且不得把未知状态静默伪造成确定事实。
+- `Optional` 只承载**单个非容器值**（可含 DTO、字符串、数值等）的缺失语义，不得用于集合、Map、数组返回值，也不得用 `Optional` 包装空容器规避 §3.1 的空返回规则；`Optional` 的判空使用 `isPresent`/`isEmpty`，不得与 `null` 混用。其字段、参数和返回值的完整使用边界另行规范。
 
 ## 4. 日志、异常与对外错误（`logging-exception-safety`）
 
 ### 4.1 日志
 
-- `catch` 中需要记录日志时使用 `error`、`warn` 或 `fatal`；必须同时控制重复来源、重试循环和逐帧/逐条处理造成的刷屏，可采用聚合、采样、限频或首末次记录。
+- **生产代码中，所有 `catch` 必须处理异常**：记录 WARN 及以上（`warn`/`error`，框架支持 `fatal` 时可用 `fatal`）并保留 `Throwable` 与上下文；仅当立即重新抛出/包装且**上层统一记录同样为 WARN 及以上并保留 `Throwable` 与上下文**时，才可不在本层重复记录，否则本层必须记录；禁止空 `catch`、只写注释、只返回默认值/空集合而不记录。确因业务语义可忽略时，必须记录 WARN 及依据，未知结局不得静默。
+- `catch` 日志同样受本节有效级别限流规则约束：仅实际生效级别 `INFO` 及以上可采样/限流；`DEBUG`/`TRACE` 配置下不得限流。限流必须保留首末次、计数或未知结局标记，不得借限流掩盖持续失败或未知状态。
+- 日志必须使用参数化占位符（如 `{}`），禁止用 `+` 拼接、`String.format` 或先构造完整字符串再输出；昂贵参数求值放在级别开关内。日志级别必须与事件严重性匹配，禁止用 `INFO` 记录异常；`ERROR` 仅用于异常/故障或经说明的特例，不得把正常业务分支默认记为 `ERROR`。
+- 异常原因必须可追踪：包装时保留 `cause`，记录时 `Throwable` 作为最后参数并带业务标识/操作/状态等上下文；不得只记录 message、异常类名或截断堆栈。日志不得包含密钥、令牌、密码、个人信息、原始上游响应体、敏感请求体或内部地址。
 - 日志采样/限频是否启用必须依据 logger **实际生效的配置级别**，而不是单条日志调用的级别。配置级别低于 `INFO`（即 `DEBUG`/`TRACE`）时不得启用日志采样/限频，保证诊断日志完整；只有配置级别为 `INFO` 及以上时才允许启用。不得用单条 `DEBUG`/`TRACE` 调用在配置 `INFO` 及以上时反向绕过本规则，也不得把“控制刷屏”误写成任何配置级别都必须限流。采样/限频不得削弱敏感信息保护、异常可观测和禁止掩盖错误的既有要求。
 - `DEBUG`、`TRACE` 日志必须先做对应级别开关判断。字符串拼接、序列化、大集合计算、远程读取等昂贵参数也必须在开关内求值，不能只依赖日志框架占位符惰性。
 - 禁止在日志中打印实体的 JSON 序列化结果，禁止在日志参数、字符串拼接或惰性 Supplier 中对实体、record、DTO、领域对象等调用 `writeValueAsString`、`toJson`、`toJSONString` 或同类序列化方法，避免序列化耗时、异常和敏感信息泄露影响业务。该禁令适用于所有日志级别，即使已判断 DEBUG/TRACE 开关也不得序列化实体。
@@ -126,13 +271,14 @@
 - 日志与异常技术消息使用英文硬编码；面向用户的业务文案走安全业务码和 i18n，不把中文技术异常硬编码进日志。
 - 记录异常时，异常对象必须作为最后一个 `Throwable` 参数传入，保留堆栈和因果链；不得只记录 `e.getMessage()` 替代异常对象。
 - 日志不得写入原始上游响应体、敏感请求体、密钥、令牌、服务器内部地址或个人信息。
-- 审查启动、运行和验证日志中的 `ERROR` 与异常堆栈时，必须分析其触发路径是否属于正常业务流程。正常业务流程通常不应产生报错日志；确有正常流程需要记录 `ERROR` 的特例，必须单独说明业务依据、触发场景和审查结论，不得仅因错误可复现、在预期内或不阻断流程就默认为正常。无法解释的按问题处理，与 `verification-review`（§8 第 6 条）的日志验收要求一致。
+- 审查启动、运行和验证日志中的 `WARN`/`ERROR` 与异常堆栈时，必须分析其触发路径是否属于正常业务流程。正常业务流程通常不应产生报错日志；确有正常流程需要记录 `ERROR` 的特例，必须单独说明业务依据、触发场景和审查结论，不得仅因错误可复现、在预期内或不阻断流程就默认为正常。无法解释的按问题处理，与 `verification-review`（§8 第 6 条）的日志验收要求一致。
 
 ### 4.2 异常与响应
 
 - 禁止把 `getMessage()`、异常类名、堆栈或上游原始错误直接返回前端。对外使用稳定、安全的业务码和通用 i18n 文案。
 - 安全业务码或 i18n 例外必须由审查人员逐条确认：只含已批准的业务动态字段，不含服务器、路径、SQL、Redis 键、内部类名和原始异常。
 - API 响应、验证报告、审查报告和证据附件不得保存原始异常体或原始响应体；确需排障样本时，只保留脱敏、白名单化且有界的数据。
+- 可预期的业务结果（校验失败、未找到、业务拒绝、容量不足、合法空结果）优先用返回值、状态或结果类型表达；异常只用于异常或故障路径，不得用异常驱动正常业务分支、把异常当控制流或把可预期结果包装成异常。
 - 降级必须呈现真实结果。不能把异常吞成空成功、伪造完成或把未确认状态改成确定成功。
 
 ## 5. ToC 设计、交互与渲染（`toc-interaction`）
@@ -196,11 +342,11 @@
 - 其他重试、轮询、缓存刷新、通知、定时清理和防抖场景也必须评估重复调用造成的性能放大，并按场景设置节流、去重、退避或抖动；跨实例共享的动作必须使用 Redis/数据库等共享协调机制，只有确属单实例本地的动作才可使用内存节流，不得以客户端防抖代替服务端跨实例控制。
 - 清理完成后必须留下可核验证据：真实键或游标前后对照、TTL、索引/游标回收、post 状态和必要的重试记录。不得只以“已调用清理方法”作为清理成功证据。
 
-### 6.3 模型并发
+### 6.3 模型调用资源边界
 
-- 模型调用总并发不得超过 **10**。直接聊天、压缩、摘要、KB、工具内部调用及其他间接模型路径共用同一限流边界，不得每个入口各放 10 个。
-- 新增间接调用时必须沿完整调用图核对限流获取与释放；取消、异常和超时都要释放许可，排队必须有界。
-- 压测验收不得把绕过生产模型并发上限的结果作为产品通过证据；被测产品仍须执行同一限流语义。该证据要求不向压测代码追加编码风格或工具库规范。
+- 不对模型调用设置总并发上限、全局限额、单实例配额或请求频率控制，不新增限流器、配额器或准入队列；直接聊天、压缩、摘要、KB 与工具内部调用按同一套资源管理规则执行，不按入口分别设限。
+- 每次调用必须受有界资源约束并可被停止：HTTP 超时、读超时、重试次数、连接与请求队列均有明确上限；取消、异常和超时都必须释放连接、缓冲、订阅等资源，不得泄漏。
+- 慢调用或大量调用不得拖垮业务服务、Redis、数据库或上游；确实无法完成时允许 AI 对话自身失败并如实上报，禁止为此挤占业务资源、伪造成功或通过压测旁路冒充生产能力。
 
 ### 6.4 线程池与定时任务池生命周期
 
@@ -227,25 +373,32 @@
 ### 6.7 多服务实例与 Redis Cluster
 
 - 后端禁止使用数据库序列、自增列、序列表、序列函数、存储过程或专用发号表生成序列号、发号或分配代次。需要跨服务实例共享的序号和代次使用 Redis 原子递增、CAS 等既有共享机制；仅局部生效的序号可在对应局部作用域内生成，不得为此访问任何数据库。
-- 开发实现必须默认按多服务实例和 Redis Cluster 运行，用户请求可能被随机路由到不同实例，不得假设会话亲和、固定实例或连续请求落在同一进程。创建、查询、确认、取消、恢复、重挂、导出和清理等后续请求落到任意实例时都必须可用。
+- 实现必须在多服务实例与 Redis Cluster 下正确运行，同时不得把这些当作前提：单个 Redis、单个服务实例同样必须可运行。用户请求可能被随机路由到不同实例，不得假设会话亲和、固定实例或连续请求落在同一进程。创建、查询、确认、取消、恢复、重挂、导出和清理等后续请求落到任意实例时都必须可用。
 - 不得把进程内 Map、本地锁、ThreadLocal、内存队列、单机调度或本地文件作为跨请求唯一事实源。共享状态必须存入具有租户隔离、最长 7 天 TTL 和明确一致性与恢复策略的 Redis/数据库；本地缓存只能作为可丢弃的性能优化，不得阻止其他实例读取真实状态。
 - 跨实例写入、取消、确认和执行必须幂等，使用唯一请求标识、原子操作、CAS、Lua、代次和 fencing 等机制防止重复执行、旧实例覆盖新状态或迟到请求复活终态。实例崩溃、租约过期和接管后必须能够恢复，续租与心跳不得代替终态 fencing。
 - Redis Cluster 多键读取、Lua、原子状态迁移和清理必须保证相关键位于同一 slot，必要时使用合法 hash tag；不得把 pipeline 当跨键事务，不得依赖单机 Redis 的跨槽原子性，并正确处理 MOVED/ASK、超时、部分失败和重试。
 - 每个请求都必须根据当次认证和权威存储重新建立上下文，不得依赖上一实例遗留的身份或内存状态；多实例定时任务、后台扫描和后台执行必须具备所有权、租约、 heartbeat、fence 和重复执行防护。
 - 审查涉及共享状态的改动时，必须核对实例 A 写入后实例 B 查询、确认、取消或恢复的路径，以及 Cluster 同槽、TTL、故障接管和随机路由场景，不得只按单实例或单节点 Redis 推断正确性。
+- **服务全生命周期必须纳入设计与审查**：除稳态多实例运行外，必须覆盖首次启动、就绪、正常运行、优雅关闭、进程崩溃、滚动部署、扩缩容、实例替换与回滚。跨请求事实必须在任何单点退出前持久化；不得把进程存活、固定部署顺序、会话亲和或旧实例完成收尾作为正确性的前提。
+- **启动必须立即恢复**：服务启动后应立即通过共享协调执行有界孤儿对账，覆盖未完成 run、待消费 pending、终态投递和失效租约等本域事实；不得等待首个固定调度周期或下一次用户动作才发现孤儿。多实例同时启动时必须通过共享 leader/lease 去重，未取得协调权的实例不得重复扫描，恢复执行必须幂等并携带代次/fence。
+- **关闭、崩溃与替换必须可接管**：优雅关闭必须停止接收新工作，并在有界时间内停止续期、取消订阅和本地任务、释放本实例持有的租约与资源；不得无限等待，也不得由旧实例在关闭后继续写入。进程崩溃无法优雅清理时，必须依靠持久事实、TTL、代次/fence 由任意新实例接管；旧实例的迟到回调、重试和恢复任务不得覆盖新代次、重复执行、复活终态或丢失帧。
+- **滚动部署必须专门验收**：涉及共享状态、恢复、通知、租约或后台任务的改动，必须在真实在飞流程中执行受控滚动，覆盖实例创建、就绪、替换和销毁发生在模型输出、工具执行、用户确认、前端结果回灌及终态投递等阶段的情况。必须记录替换时点、实例身份、租约/代次和恢复证据，证明无永久孤儿、无重复副作用、无终态复活、无帧丢失且等待有界；稳态多实例或重启后单独验证不得替代滚动过程验收。
 
 ### 6.8 租户隔离与规模容量
 
 - 不同租户的数据必须严格隔离。业务标识只能假定在租户内唯一，不能假定跨租户唯一；数据库约束、查询条件、Redis key、缓存、锁、幂等键、去重键、任务标识和审计记录必须包含合法租户边界，必要时同时包含用户边界，禁止跨租户去重、覆盖、读取或清理。
-- 容量评估按约十个租户、最多上百个服务实例进行，不能只计算单实例资源。线程数、队列、连接数、定时任务、轮询频率、Redis 请求量和后台扫描量必须评估“每实例 × 实例总数 × 租户数”的全局放大，并同时满足模型、数据库和 Redis 的全局限额。
+- 模型配置与知识库配置按租户隔离：读取、写入、缓存与选择都必须在合法租户边界内完成，禁止跨租户复用 provider、model、KB 索引或缓存条目。
+- AI 对话的全部数据（会话、transcript、帧与序号、表单、草案、待决、租约与恢复台账）必须同时带租户与用户边界，禁止跨租户或跨用户读写、覆盖与清理。
+- 容量评估按约十几个 Redis 节点（已有几十万至数百万 key）、服务实例动态伸缩最低 20 最高上百进行，不能只计算单实例资源；这些规模只用于容量与资源设计，不是限流依据。线程数、队列、连接数、定时任务、轮询频率、Redis 请求量和后台扫描量必须评估“每实例 × 实例总数 × 租户数”的全局放大，并同时满足数据库与 Redis 的容量上限。
 - 禁止按租户或实例无节制创建线程池、定时任务和轮询循环。优先使用共享有界执行器、全局租约、批量处理、事件驱动、指数退避和抖动，避免上百实例重复扫描同一租户；单实例看似很小的线程池或轮询间隔也必须先核算全局总量。
 - Redis 键数量、单键大小、SCAN 范围、pipeline 批量、TTL、内存和访问频率必须有界；不得因租户和实例增长产生永久键或无界索引。Cluster hash tag 只用于确需同槽原子操作的键组，不得把全部租户或全部数据集中到少数 slot 形成热点，并避免单租户热点影响其他租户。
-- 多租户共享执行器、队列和缓存必须具有配额、公平性和隔离策略，防止单租户或单实例占满资源；任务调度和清理按实际工作量去重，不得按“租户数 × 实例数”重复执行同一任务。
+- 多租户共享执行器、队列和缓存必须具有公平调度与隔离策略，防止单租户或单实例占满资源；任务调度和清理按实际工作量去重，不得按“租户数 × 实例数”重复执行同一任务。
 
 ### 6.9 容器规格与配置固定性
 
 - 项目按每个服务实例固定 **2C4G** 容器规格设计，线程池、定时任务池、连接池、队列、缓存、批量、并发、超时和其他容量配置必须使用经过审查的固定值或固定配置项及其明确上限，不得根据 CPU、内存或容器资源指标动态计算、自动扩缩或调整。
 - 项目代码和配置不得读取或依赖 CPU 核数、JVM/系统/容器内存、cgroup 指标或相关环境变量作为任何决策、计算或配置输入。禁止 `Runtime.availableProcessors()`、`maxMemory()/freeMemory()/totalMemory()`、操作系统资源 MXBean 及同类动态容量推导。
+- 服务实例数量由部署层动态伸缩（最低 20、最高上百），代码不得读取、推断或以实例数、Redis 节点数作为容量参数或执行分支的依据。
 - 不得以“适配机器”“提高利用率”为由引入 CPU/内存关联逻辑；容量只能通过明确的业务负载、全局实例数、租户数、下游限额和有界配置评估，超出容量时使用既有拒绝、背压、退避和降级策略，不得自行改变资源参数。
 
 ### 6.10 AI 对话数据库边界
@@ -272,6 +425,18 @@
 - 确有供应商扩展能力时，只能通过项目既有、供应商中立的配置与能力声明机制显式启用，并保持默认标准协议路径；扩展字段的接收、保存和回传必须有明确契约、兼容边界和失败可观测性，不得污染通用消息模型。新增独立供应商分支仍属禁止事项。
 - 模型不可用时按真实协议结果和安全通用错误处理，不得通过忽略 4xx/5xx、吞掉工具调用、伪造成功、静默跳过待处理表单或无限重试掩盖不兼容。验证须分别标明标准协议替身证据与真实供应商证据，单一 DeepSeek 结果不得外推为所有模型服务通过。
 
+### 6.13 架构与性能硬约束（2026-12-12）
+
+- **拓扑中性**：同一套实现必须能在单个 Redis、单个服务实例上运行，也能在 Redis Cluster 与多服务实例上运行；禁止 `isCluster`、`isMultiInstance`、节点数、实例数等拓扑判断和分支，禁止拓扑探测后再选择实现、走单机兜底或降级路径。跨实例共享状态与上下文传播按 §6.5、§6.7 执行；本地内存、锁、文件或 ThreadLocal 不得成为跨请求唯一事实源。
+- **服务全生命周期可恢复**：首次启动、优雅关闭、崩溃、滚动部署、扩缩容、替换和回滚均按 §6.7 纳入同一套实现与验收。启动立即经共享协调有界对账，关闭有界释放，崩溃由持久事实、TTL 和 fence 接管；不得以稳态多实例测试替代受控滚动验收，不得产生永久孤儿、重复副作用、终态复活或帧丢失。
+- **容量口径**：按约十几个 Redis 节点（已有几十万至数百万 key）、服务实例动态伸缩最低 20 最高上百、同时在线 AI 对话用户通常不超过 10 设计；这些数字只用于容量与资源设计，不是限流依据（§6.8）。
+- **不做请求限流或配额**：不设请求频率控制、全局限额、单实例配额，不新增限流器或配额器；模型调用与用户请求都不按配额准入。
+- **资源管理有界、可停止、可恢复**：线程池、连接池、队列、定时任务、超时、重试与轮询频率必须有明确上限，拒绝策略与停止/恢复路径必须可实现；单实例资源失控不得拖垮业务服务、Redis、数据库或其他基础设施。AI 对话自身不可用可接受，业务不可用不可接受。
+- **禁止的高危操作**：跨槽多键操作或 Lua、`KEYS`/`FLUSHDB`/`FLUSHALL`、无界 `SCAN`、无界 Lua 或无界批量、每实例重复高频任务，以及任何可能导致基础设施不可用的失控读取/写入。
+- **租户隔离**：模型配置与知识库配置按租户隔离，读取、写入、缓存、选择均不得跨租户；AI 对话全部数据按租户 + 用户隔离（§6.8）。
+- **调度必须共享协调且有界**：定时任务、轮询、清理、对账与后台扫描必须幂等、带代次/fence、经共享协调去重，并使用有界队列与有界批次；容量与频率有明确上限，禁止每个实例重复执行同一无意义工作，禁止按“租户数 × 实例数”放大调度。
+- **无旧兼容、无补丁保留**：按 §1.1 与 §6.1，不考虑旧数据、旧协议或旧实现兼容；不得以补丁式分支保留已知坏逻辑，确认废弃后直接删除并按当前明确规格实现。
+
 ## 7. Unicode 与流式解析（`unicode-stream-parsing`）
 
 - 字节流使用增量 UTF-8 解码，跨 chunk 保留未完成字节序列；禁止对每个二进制 chunk 独立 `new String(...)` 或等价的重复解码。
@@ -296,18 +461,18 @@
 
 ### 9.1 指纹、append-only 与防复用
 
-- pre-commit 执行敏感信息扫描和 `node scripts/ci/check-d6-sync.mjs --standards` 两道检查。统一规范门禁缺少 Node 或脚本，以及纳管变更缺少有效记录或指纹匹配时均阻断提交；敏感信息逃生口不能豁免它。pre-commit 只接受当前 v3 记录，不允许回退 v2 绕过。
-- standards 当前指纹版本为 `development-standards/v3`，只覆盖除 `development-standards-review.json` 自身以外的非测试代码和非测试文档。每个条目使用无歧义 JSON 元组 `[status, mode, fromPath, path, blob]` 排序后散列；路径取 Git `-z` 原始字符串，standards 禁用 rename detection，以删除加新增表示。
-- v3 测试路径按原始字符串识别，覆盖 `backend/src/test/`；`frontend/test/`、`frontend/tests/`、`frontend/e2e/` 及前端任意 `__tests__/`；全仓 `*.test.*`、`*.spec.*`；`scripts/verification/`、`scripts/perf/`、`scripts/ci/stub-*`；仓内现有的 `scripts/verify-e2e.ps1`、`scripts/b23l1-dual-instance.ps1`、`scripts/chat-panel-smoke.mjs`、`scripts/redis5-cluster-smoke.sh`、`scripts/m2t2a-smoke.mjs`；以及 `docs/verification/` 测试文档和 `test-results/`、`frontend/test-results/` 测试结果。`spike/` 和其他正常 CI、构建脚本不按名称整体排除。
+- pre-commit 执行敏感信息扫描和 `node scripts/ci/check-d6-sync.mjs --standards` 两道检查。统一规范门禁缺少 Node 或脚本，以及纳管变更缺少有效记录或指纹匹配时均阻断提交；敏感信息逃生口不能豁免它。pre-commit 只接受当前 v4 记录，不允许回退 v3/v2 绕过。
+- standards 当前指纹版本为 `development-standards/v4`，只覆盖除 `development-standards-review.json` 自身以外的非测试代码和非测试文档；归档文件进入 covered 与 `files`。每个条目使用无歧义 JSON 元组 `[status, mode, fromPath, path, blob]` 排序后散列；路径取 Git `-z` 原始字符串，standards 禁用 rename detection，以删除加新增表示。
+- v3 与 v4 测试路径按原始字符串识别，共享同一排除规则，覆盖 `backend/src/test/`；`frontend/test/`、`frontend/tests/`、`frontend/e2e/` 及前端任意 `__tests__/`；全仓 `*.test.*`、`*.spec.*`；`scripts/verification/`、`scripts/perf/`、`scripts/ci/stub-*`；仓内现有的 `scripts/verify-e2e.ps1`、`scripts/b23l1-dual-instance.ps1`、`scripts/chat-panel-smoke.mjs`、`scripts/redis5-cluster-smoke.sh`、`scripts/m2t2a-smoke.mjs`；以及 `docs/verification/` 测试文档和 `test-results/`、`frontend/test-results/` 测试结果。v2 保持旧的全变更规则。
 - 测试代码-only 或测试文档/结果-only 提交没有 covered 变更，无需 standards 记录，应与真正无暂存变更区分。混合提交的指纹和 `files` 只纳入非测试代码、非测试 CI/构建脚本及非测试文档，测试变更不进入记录。
-- 审查记录必须在同一提交**仅追加**。父 ledger 的 `reviews` 必须是当前 `reviews` 的严格前缀，历史条目不得删除、修改或重排。
-- 父 ledger 中已经出现过的 fingerprint 不得再次使用，即使修改理由、时间或其他字段也不视为新记录。审查后导致覆盖暂存状态变化的修改必须重新审查并生成新指纹。
-- 当前和父 ledger 的 `reviews` 都必须存在且为数组，缺失或非数组均为 `rc=2`。父 ledger 只有经 Git 树读取确认不存在时才按空历史处理；pre-commit 的 unborn HEAD 单独视为 `parentReviewText=null`，其他 Git 错误、非法 JSON、版本或结构不符均失败关闭。
+- 审查记录必须在同一提交**仅追加**。当前文件只允许一个 `reviewedAt` 日期，且必须晚于最后一个归档日期。父逻辑历史（按 `archiveIndex` 顺序展开归档 reviews 再接父当前 reviews）必须是当前逻辑历史（当前归档 reviews 接当前 reviews）的严格前缀，历史条目不得删除、修改或重排。
+- 父逻辑历史中已经出现过的 fingerprint 不得再次使用，即使修改理由、时间或其他字段也不视为新记录；归档内部、归档之间、当前已有记录也不得重复 fingerprint。审查后导致覆盖暂存状态变化的修改必须重新审查并生成新指纹。
+- 当前和父 ledger 的 `reviews` 都必须存在且为数组，缺失或非数组均为 `rc=2`；`archiveIndex` 存在时必须是数组，否则同为结构错误。父 ledger 只有经 Git 树读取确认不存在时才按空历史处理；pre-commit 的 unborn HEAD 单独视为 `parentReviewText=null`，其他 Git 错误、非法 JSON、版本或结构不符均失败关闭。
 
 ### 9.2 merge 与 CI 范围
 
 - CI 使用 `--standards --base <base> --head <head>` 验证范围内的**所有引入提交**，包括普通提交和 merge，不无条件跳过 merge，也不依赖修改分支保护。
-- CI 逐提交先按 v3 复核；有 covered 变更但当前 v3 指纹无匹配时，可回退 `development-standards/v2` 的全变更指纹和旧 `files` 规则验证历史记录，混合历史提交仍按 v2 的全部非 ledger 文件校验。测试代码-only 历史提交在 v3 无 covered 变更时自然通过，不强迫补旧记录。v3 已有匹配但记录无效、指纹复用、ledger 非 append-only 或 JSON/结构错误不得借 v2 回退放行。
+- CI 逐提交按版本选择：当前或父 ledger 任一侧存在 `archiveIndex` 时只按 v4 复核，v4 命中后即使记录无效、指纹复用或历史错误也不得降级；两侧都无 `archiveIndex` 时直接按 v3 复核，v3 无匹配时回退 `development-standards/v2` 的全变更指纹和旧 `files` 规则。不得先执行 v4 单日校验再回退。测试代码-only 历史提交在 v3/v4 无 covered 变更时自然通过，不强迫补旧记录。v4 已有匹配但记录无效、指纹复用、逻辑历史非前缀或 JSON/结构错误不得借 v3/v2 放行。
 - 两父 merge 先以 `git merge-tree --write-tree parent1 parent2` 计算自动合并预期 tree。merge tree 等于任一父 tree 仍可豁免；仅 merge-tree 状态 0 且 merge tree 等于该预期 tree 时才也可豁免，状态 1 必须追加 merge 自身记录。非法 tree 输出、其他退出状态和 octopus 继续失败关闭，所有引入提交仍逐笔验证。
 - 需要 merge 自身记录时，以第一父提交的 diff 和 ledger 为本次指纹及 append 基线，其他引入提交仍分别验证。
 - push 的 before 必须有效且是 head 祖先，全零、非祖先或异常空范围失败关闭。PR workflow 先执行 `git merge-base PR_BASE_SHA PR_HEAD_SHA` 求实际分叉点，再交给检查器，不能要求原始 `base.sha` 是 head 祖先。仅 base/head 解析为同一 commit 时允许空范围。
@@ -316,7 +481,7 @@
 
 每条记录至少包含：
 
-- `fingerprint`：当前 v3 纳管变更指纹；
+- `fingerprint`：当前 v4 纳管变更指纹；
 - `status`：`reviewed`，或符合下方白名单的纯文档变更使用 `not-affected`；
 - `reason`：本批逐 hunk 审查范围和结论的具体理由；
 - `reviewedAt`：带时区的 ISO 8601 时间；
@@ -327,11 +492,11 @@
 
 | 域 ID | 审查内容 |
 | --- | --- |
-| `dependency-reuse` | 依赖授权、Apache Commons/Guava/Spring、Tailwind/lodash 复用顺序 |
-| `java-api-style` | 空返回、可变性、Java 50 行与复杂度 20、布尔命名、首尾访问、import、JSON 显式字段名、Lombok、Long 字符串转换 |
-| `logging-exception-safety` | 日志级别与开关、英文技术消息、Throwable、脱敏、前端错误 |
+| `dependency-reuse` | 依赖授权、Apache Commons/Guava/Spring、Tailwind/lodash 复用顺序、工具方法映射、常用工具语义边界与 lodash 语义/反例 |
+| `java-api-style` | 空返回、可变性、判空/size/默认值/转换/相等工具、Optional 非容器单值边界、BooleanUtils 三态、Java 50 行与复杂度 20、布尔命名、首尾访问、import、JSON 显式字段名、Lombok、Long 字符串转换 |
+| `logging-exception-safety` | catch 必记 WARN+、上层统一记录边界、限流边界、参数化日志、级别与开关、英文技术消息、Throwable/原因链、脱敏、前端错误 |
 | `toc-interaction` | ToC 文案、静默恢复、动态字段、i18n、卡片与渲染 |
-| `protocol-redis-concurrency` | API/SSE、取消幂等、真实状态、Redis、pre/post、模型并发 |
+| `protocol-redis-concurrency` | API/SSE、取消幂等、真实状态、Redis、pre/post、模型调用资源边界 |
 | `unicode-stream-parsing` | UTF-8、代理对、字素簇、完整帧与降级、禁止二次转码 |
 | `verification-review` | 逐 hunk、证据真实性、规格变化、NOT_RUN 边界 |
 
@@ -383,8 +548,22 @@ standards 全链路的 ledger 排除都使用原始 `String` 严格相等，不�
 }
 ```
 
+## 9.6 日期归档
+
+- 归档目录：`docs/delivery/development-standards-review-archive/`；文件名与顶层 `date` 均为 `YYYY-MM-DD`，日期取 `reviewedAt` 字符串前 10 位（记录自身时区所表示的本地日期）。归档内每条记录的 `reviewedAt` 前 10 位必须等于该归档 `date`。
+- 归档文件形状：`{ "version": 1, "date": "YYYY-MM-DD", "reviews": [ ... ] }`；每条记录的内容、顺序和 fingerprint 与迁移前一致，不得重写、重排或重新生成。
+- 当前文件形状：`{ "version": 1, "archiveIndex": [{ "date", "path", "count" }], "reviews": [ ... ] }`。`archiveIndex` 按 date 严格升序、无重复、无孤儿；`path` 必须精确匹配归档目录与文件名；`count` 必须是正整数且等于该归档的 reviews 数量，不得建立空日期归档。归档目录内任何文件（包括非 `YYYY-MM-DD.json` 文件）都必须出现在索引中，否则按孤儿/无效失败。
+- 当前文件只允许一个日期，且该日期必须晚于最后一个归档日期；出现新日期或跨日期记录时先归档历史日期，否则 `archive-required`。
+- 归档文件按字节不可变：父提交存在的归档，在子提交中必须路径、date、count 相同且文本逐字节相同；索引只能在尾部追加新日期，不得删除、重排或改写历史条目。
+- 门禁先校验当前/父归档索引与文件集合，再展开逻辑历史：`归档 reviews（按索引顺序） + 当前 reviews`。父逻辑历史必须是当前逻辑历史的严格前缀；父逻辑历史中的 fingerprint 不得复用，归档内部/之间以及追加切片也不得重复；匹配当前 fingerprint 的确认记录必须位于 current `reviews`，不得只藏在新归档中。
+- 读取来源：pre-commit 从 Git index 读取当前 ledger/归档与目录清单，父侧从 HEAD 树读取；CI 从各 commit 与第一父提交树读取。Git 错误、缺失、坏 JSON、版本或结构不符均失败关闭（`rc=2`），索引/不可变/前缀/复用违规为 `rc=1`。
+- 迁移及以后使用 `development-standards/v4`。无 `archiveIndex` 的历史提交直接 v3→v2；任一侧有 `archiveIndex` 只按 v4，v4 命中后禁止降级。旧脚本的严格前缀判据不能检查迁移提交，迁移提交及以后不得用旧脚本复核。
+- 每日归档由施工者在每个日期第一次提交前手工完成；不引入定时器或自动提交。当前文件跨两个日期时门禁阻断，作为确定性提醒。
+
 ## 10. 本轮门禁实现的验证边界
 
 已执行一次历史 v2 只读 CLI 单点复核：`node scripts/ci/check-d6-sync.mjs --standards --base 57394dec --head 40398bcc`，新脚本回退 `development-standards/v2`，两个纳管文件的既有指纹与记录匹配，退出码 0。该结果只证明这一历史提交的兼容回退，不是 GitHub CI、pre-commit 或其他 v2/v3 场景通过证据。
 
-以下场景仅做静态实现复核，均为 `NOT_RUN`：v3 测试路径分类、混合提交排除、测试-only `no-covered`、pre-commit 拒绝 v2、其他历史提交的 v2 回退及混合历史 `files` 校验、exported 纯函数 legacy 默认行为；以及两父 merge-tree 预期 tree、父 tree 复用、evil merge、octopus、PR merge-base、push 祖先与空范围、全零 before、append 历史删改、父 fingerprint 防复用、组合套话及具体理由防误伤、mode/fromPath/原始 String 路径、rename 禁用、文档白名单、当前和父 `reviews` 缺失/非数组、父 ledger 读取/JSON/版本错误、unborn HEAD、`specChanges` 三字段。本次未修改普通测试代码、独立验收脚本或生产业务代码，未执行动态测试、普通测试、构建、pre-commit 或 GitHub CI；其余验证仅执行 `node --check scripts/ci/check-d6-sync.mjs` 和 `git diff --check`，另以只读 Git status/diff 逐 hunk 自审。不得据此主张上述场景已经动态通过。
+上一轮复核时以下场景仅做静态实现复核，均为 `NOT_RUN`：v3 测试路径分类、混合提交排除、测试-only `no-covered`、pre-commit 拒绝 v2、其他历史提交的 v2 回退及混合历史 `files` 校验、exported 纯函数 legacy 默认行为；以及两父 merge-tree 预期 tree、父 tree 复用、evil merge、octopus、PR merge-base、push 祖先与空范围、全零 before、append 历史删改、父 fingerprint 防复用、组合套话及具体理由防误伤、mode/fromPath/原始 String 路径、rename 禁用、文档白名单、当前和父 `reviews` 缺失/非数组、父 ledger 读取/JSON/版本错误、unborn HEAD、`specChanges` 三字段。该轮未修改普通测试代码、独立验收脚本或生产业务代码，未执行动态测试、普通测试、构建、pre-commit 或 GitHub CI；其余验证仅执行 `node --check scripts/ci/check-d6-sync.mjs` 和 `git diff --check`，另以只读 Git status/diff 逐 hunk 自审。不得据此主张上述场景已经动态通过。
+
+日归档门禁本轮已逐条单点运行（22 条）：首次迁移、同日追加、跨日归档、归档改写、fingerprint 复用、重复 fingerprint（含复用非匹配父 fingerprint）、索引乱序/路径/count、缺失/孤儿/非日期文件、归档内混日期、当前记录落在已归档日期、跨日期未清理、确认记录藏在新归档、无索引 v3→v2（含 v2 实际回退）、v3 测试排除、v3 混合测试回退、v4 命中禁降级。每项均以独立 `--test-name-pattern` 执行，未运行整文件或批量测试。pre-commit 从 Git index、CI 从 commit/parent tree 的归档读取路径已实现，但真实 Git 暂存区/提交范围、首版数据迁移、pre-commit 与 GitHub CI 集成均为 `NOT_RUN`；未执行构建、全量测试或服务启动。不得据此主张迁移提交或 CI 已通过。

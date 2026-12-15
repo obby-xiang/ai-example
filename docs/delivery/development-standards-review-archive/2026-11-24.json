@@ -1,0 +1,310 @@
+{
+  "version": 1,
+  "date": "2026-11-24",
+  "reviews": [
+    {
+      "fingerprint": "sha256:dc1ae57f3375a110bee020e7fd43074971dcd256f5b01105da893b0a28869d9f",
+      "status": "reviewed",
+      "reason": "逐hunk复核下一步失败可见、失败状态真实恢复、同代次单飞恢复和条件一致性；独立静态复审无分级问题。",
+      "reviewedAt": "2026-11-24T20:05:58+08:00",
+      "reviewer": "K3.1 Pro主会话静态复核、独立审查agent-1296、施工agent-1297",
+      "specChanges": [
+        {
+          "change": "nextStep等待并消费goStep失败，使用已有displayReason/reason安全提示；taskDetailReady=false时先复用loadTask恢复，成功后再推进。",
+          "reason": "原void调用使早期恢复/复核失败只表现为无反应，连续点击也只重复提示而没有真实重试。",
+          "impact": "失败可见且可重试，代次变化或恢复失败保持零未知写，提交前独立条件复核不放宽。"
+        },
+        {
+          "change": "loadTask按taskGeneration+taskId共享同一在途Promise，挂载、绑定和下一步重试均复用，finally按Promise身份清理。",
+          "reason": "初次加载与手动重试可并行完成，旧响应可能覆盖新恢复的详情和条件草案。",
+          "impact": "同代次不再并行恢复，旧响应不能覆盖新草案；恢复返回结构和提交前独立verifyRecoveredConditionDraft不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "frontend/src/views/ExportWizardView.vue",
+          "status": "checked",
+          "reason": "增加StepAdvanceOutcome.displayReason、失败恢复与单飞loadTask包装，保留既有校验、提示和步骤语义；已IDEA Reformat。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用现有loadTask/goStep/ElMessage和条件复核，无新增依赖、提示组件或第二套恢复状态。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "TypeScript控制分支显式大括号，Promise按身份清理，TaskLoadOutcome结构不变；已IDEA Reformat。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "失败继续使用现有安全displayReason/reason，不返回内部异常，恢复失败和代次变化不包装成功。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "失败可见且可重试，成功路径不新增提示，AJAX结果通过现有ElMessage可感知，不改变用户步骤心智。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "同代次单飞消除旧响应覆盖，任务代次隔离保持，条件一致性和零未知写不变，未新增数据库访问。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "不涉及文本解码或流解析，未改变草案内容或错误文案编码。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "agent-1296最终复核Critical/Important/Minor均为零；施工报告恢复/乱序/代次及既有串行用例独立通过，typecheck和3282模块build成功；主控未重跑测试，真实浏览器/Redis/Cluster/多实例和全量套件NOT_RUN，两个旧断言已逐条证明同基线同红。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:03a4289d197e47efdb60e97df634dda4c03a82a6b65b00a99090761f84fa070b",
+      "status": "reviewed",
+      "reason": "逐hunk复核同步任务切换、dispatch异步返回和两个watcher的动作归属，覆盖全部UiEvent分类与延迟反例；独立静态复审无分级问题。",
+      "reviewedAt": "2026-11-24T20:08:45+08:00",
+      "reviewer": "K3.1 Pro主会话静态复核、独立审查agent-1296、施工agent-1298",
+      "specChanges": [
+        {
+          "change": "任务身份实际变化时清空旧recentActions，enterPage与setTaskId使用同一身份边界；同ID和null→null不误清。",
+          "reason": "旧任务动作会在切换后继续作为当前工作区事实注入模型。",
+          "impact": "同步切换不再把A动作注入B，buildContext一次注入后clear语义保持不变。"
+        },
+        {
+          "change": "dispatchUiEvent按事件捕获任务作用域，异步返回仅在身份一致时写recentActions/recordAction；全部15个UiEvent完成分类。",
+          "reason": "等待期间切换任务会把A的同步返回结果写入B，单纯切换时清空不足。",
+          "impact": "任务写事件统一隔离，导航/刷新/下载保持undefined语义，原业务结果和ui_event_result广播不隐藏。"
+        },
+        {
+          "change": "start_publish与run_job watcher在reportUiEventResult写入前复核发起taskId。",
+          "reason": "作业终态 watcher 可在切换后晚到并重新追加A动作。",
+          "impact": "同任务晚到结果正常注入，A切B后的晚到结果不进入B，未新增并行动作存储。"
+        }
+      ],
+      "files": [
+        {
+          "path": "frontend/src/stores/ai.ts",
+          "status": "checked",
+          "reason": "start_publish watcher把发起时捕获taskId传给共同出口，保持冲突链接和回执语义；已IDEA Reformat。"
+        },
+        {
+          "path": "frontend/src/stores/workspace.ts",
+          "status": "checked",
+          "reason": "同步清空、dispatch全事件身份守卫和watcher共同出口统一隔离，保留导航、广播和业务结果；已IDEA Reformat。"
+        },
+        {
+          "path": "frontend/src/types/workspace.ts",
+          "status": "checked",
+          "reason": "同步更新任务身份变化时recentActions清理的公开契约注释；已IDEA Reformat。"
+        },
+        {
+          "path": "frontend/src/views/AiFeedbackView.vue",
+          "status": "checked",
+          "reason": "同步更新enterPage在任务变化时动作清理的注释，页面声明行为不变；已IDEA Reformat。"
+        },
+        {
+          "path": "frontend/src/views/AiSettingsView.vue",
+          "status": "checked",
+          "reason": "同步更新enterPage在任务变化时动作清理的注释，页面声明行为不变；已IDEA Reformat。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用现有taskId、UiEvent、recentActions与两个watcher，无新增依赖、并行动作存储或任务归属副本。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "TypeScript分支显式大括号，undefined与null分别表示非任务事件和空任务身份，未新增可变共享Map；已IDEA Reformat。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "跨任务只跳过工作区动作，真实业务结果和ui_event_result广播保留，不吞错或伪造执行结局。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "避免模型收到其他任务的动作摘要，用户无新增提示、操作或任务切换负担。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "入口捕获与异步返回双重身份核对覆盖setImportMode/createJob/cancelJob及watcher，同任务和空身份语义保留，无新增数据库访问。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "按结构化taskId和事件类型隔离，不按动作文案或摘要内容判断，不改变文本编码。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "agent-1296最终复核Critical/Important/Minor均为零；施工报告同步/延迟/watcher/全部事件用例独立通过，typecheck和3282模块build成功；主控未重跑测试，真实浏览器/Redis/Cluster/多实例和全量套件NOT_RUN，5个恢复超时均有同基线同红证据。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:a3ef471f7ef1b9de08707457530ca181173da80a6ca00f710fc8057be2e01e95",
+      "status": "reviewed",
+      "reason": "逐hunk复核首次工具候选正文归属、结构化CorrectionEvidence及所有start统一校验；合法prefix/parked恢复与失配失败均有对照，独立静态复审无分级问题。",
+      "reviewedAt": "2026-11-24T20:52:34+08:00",
+      "reviewer": "K3.1 Pro主会话静态复核、独立审查agent-1291、施工agent-1289",
+      "specChanges": [
+        {
+          "change": "首次未认领工具候选在所有start统一校验text/reasoning/required calls，普通路径不匹配即失败关闭，不再采用其他assistant正文覆盖当前entry。",
+          "reason": "原start==0可返回不完整候选，plain prev会被当成当前工具entry的cur，造成正文归属错误。",
+          "impact": "prev/cur失配不再写入或吞并当前正文，普通工具桥接、右扩完整即停和最终严格对账不变。"
+        },
+        {
+          "change": "引入CorrectionEvidence(prefix, fullText)，correction仅额外接受当前快照prefix+expected或parked完整正文，并贯穿transcriptToolContent/transcriptSegments及actual=null回退。",
+          "reason": "correctionActive布尔值不能证明actual属于当前entry，marker-only和错误prefix会产生通用豁免。",
+          "impact": "合法prefix恢复、前序已认领段和parked全文可恢复，失配和marker-only失败关闭，不使用endsWith或工具名/文案特判。"
+        },
+        {
+          "change": "前序已认领entry仍作为左边界，一致owner重入继续读取已认领完整正文。",
+          "reason": "合法correction需要允许prefix+expected但不能复用前序entry文本或改变owner。",
+          "impact": "当前entry仅含自身完整正文，前序entry独立保留，归档重放和重复恢复无重复append/remove。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "把当前快照CorrectionEvidence贯穿工具正文获取、回退和段对账，不再传无正文信息的布尔豁免；已IDEA Reformat。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java",
+          "status": "checked",
+          "reason": "所有start统一候选完整性校验，仅接受普通精确一致或快照证明的prefix+expected/parked全文；已IDEA Reformat。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用现有CorrectionPrefixes、候选对账和一致owner恢复，无新增依赖、并行转录状态或协议字段。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "两个生产Java均IDEA Reformat，方法保持50行/复杂度20门槛，结构化record证据和集合语义明确。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "失配与marker-only真实失败，不隐藏正文不一致或伪造完整历史，无新增敏感日志。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "避免工具卡和历史正文被其他assistant正文覆盖，不新增用户提示或操作。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "前序已认领边界和一致owner重入保持，快照证据贯穿回退与归档重放，重复恢复无重复写，无新增数据库访问。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "按完整段和结构化prefix/parked证据对账，不按文本后缀、工具名或字节位置拟合，reasoning和calls严格匹配。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "agent-1291最终复核Critical/Important/Minor均为零；施工报告17个相关独立单点逐个通过、362生产源clean compile成功；主控未重跑测试，真实模型/Redis/Cluster/多实例和全量套件NOT_RUN，Checkstyle仅保留三个既有问题。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:c831952ecd9742219ed8cc94e25413f5030cb8144532585c21cb673aa378920f",
+      "status": "reviewed",
+      "reason": "逐hunk复核挂起任务归属证据、前后端跨任务拒绝、创建前null、证据冲突与读取异常边界；独立静态复审无Critical/Important。",
+      "reviewedAt": "2026-11-24T20:57:25+08:00",
+      "reviewer": "K3.1 Pro主会话静态复核、独立审查agent-1290、施工agent-1292",
+      "specChanges": [
+        {
+          "change": "confirm/frontend-tool-result在合并工作区前校验原任务，原任务非空且与请求不同、非create无证据或证据读取异常均返回409 TASK_CONTEXT_MISMATCH。",
+          "reason": "A的挂起卡在切到B后会将B的任务事实写入A快照并继续决策，造成跨任务上下文污染。",
+          "impact": "拒绝时不写快照、不提交决策；同任务与旧客户端无context保持，合并/保存失败仍按原WARN回退语义处理。"
+        },
+        {
+          "change": "entry仅在快照taskId为空时补证；快照与entry均非空但不同即冲突，只有create_task可证明创建前null。",
+          "reason": "快照缺失/null会屏蔽pending已有任务证据，entry覆盖非空快照也会让冲突请求错误通过。",
+          "impact": "快照缺失但entry有A时拒绝B/null，快照与entry同值允许，非create无法证明为空失败关闭。"
+        },
+        {
+          "change": "runs/current additive返回run快照context；前端仅以run/pending/preflight/arguments推导归属，证据明确且同任务才附带当前workspace。",
+          "reason": "前端需要核对挂起归属，不能无条件把当前工作区附到旧卡请求。",
+          "impact": "跨任务或无法证明归属时不附带，后端仍做最终权威拒绝，不新增第二套任务状态或文案匹配。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiController.java",
+          "status": "checked",
+          "reason": "实现证据优先级/冲突校验、证据异常拒绝、创建null边界及runs/current context投影，保存失败语义独立；已IDEA Reformat。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/common/ErrorCodes.java",
+          "status": "checked",
+          "reason": "新增TASK_CONTEXT_MISMATCH稳定409业务码，保持既有错误码不变；已IDEA Reformat。"
+        },
+        {
+          "path": "backend/src/main/resources/messages_en.properties",
+          "status": "checked",
+          "reason": "新增任务切换通用英文提示，不含内部异常或技术路径。"
+        },
+        {
+          "path": "backend/src/main/resources/messages_zh.properties",
+          "status": "checked",
+          "reason": "新增返回原任务再处理的通用中文提示，不包含内部异常。"
+        },
+        {
+          "path": "frontend/src/api/ai.ts",
+          "status": "checked",
+          "reason": "confirm/frontendToolResult按挂起归属证据决定是否附带当前workspace，证据不足不附带；已IDEA Reformat。"
+        },
+        {
+          "path": "frontend/src/stores/ai.ts",
+          "status": "checked",
+          "reason": "恢复条目保留context并在确认/前端结果时生成归属证据，不改变原HITL和恢复语义；已IDEA Reformat。"
+        },
+        {
+          "path": "frontend/src/types/ai.ts",
+          "status": "checked",
+          "reason": "补充runs/current context类型以承接后端additive投影；已IDEA Reformat。"
+        },
+        {
+          "path": "frontend/src/types/api.ts",
+          "status": "checked",
+          "reason": "同步运行快照公开类型，不改变其他API字段；已IDEA Reformat。"
+        },
+        {
+          "path": "frontend/src/utils/workspace-owner.ts",
+          "status": "checked",
+          "reason": "统一区分有效正整数任务证据、未知/null与真正create_task，快照空时继续检查pending证据；已IDEA Reformat。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用run快照、pending/preflight/arguments、AiContext和现有错误码，无新增依赖、第二套任务状态或存储。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "后端及前端生产文件均IDEA Reformat，任务证据正整数校验和可空处理明确，控制分支显式大括号，未新增数据库访问。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "证据异常和冲突使用稳定业务码，合并/保存失败保留原WARN回退，不把未知归属包装成功或继续合并。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "跨任务请求以通用返回原任务提示拒绝，无技术话术、额外卡片或静默失败，同任务操作不变。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "快照与entry同值才合并，创建null单列，证据读取异常零保存零决策；前端不附带未知归属，后端权威拒绝防绕过，未新增AI数据库访问。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "任务证据按JSON结构解析，不按文案/contains识别，不改变SSE、正文或编码语义。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "agent-1290最终复审无Critical/Important；施工报告A/B/null/冲突/畸形证据/读取失败/保存失败等独立单点通过，362生产源编译和3283模块build成功；主控未重跑测试，真实HTTP/Redis/Cluster/多实例/浏览器和全量套件NOT_RUN。"
+        }
+      }
+    }
+  ]
+}

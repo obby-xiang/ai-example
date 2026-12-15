@@ -1,0 +1,2873 @@
+{
+  "version": 1,
+  "date": "2026-11-07",
+  "reviews": [
+    {
+      "fingerprint": "sha256:3c568f72d89fbdf9b1e136a7084be96950d977dca334a22b081d5a9a9a7c8247",
+      "status": "reviewed",
+      "reason": "统一开发规范与门禁逐文件逐hunk独立静态审查通过；merge冲突、PR范围、防复用、指纹完整性及文档口径均已复核，动态场景NOT_RUN；末尾空白已按diff检查清理。",
+      "reviewedAt": "2026-11-07T14:55:02+08:00",
+      "reviewer": "K3.1 Pro主控与agent-1008最终静态复审",
+      "specChanges": [
+        {
+          "change": "automaticMergeTree返回tree与conflicted，只有非冲突且merge tree等于预期tree才豁免merge自身记录。",
+          "reason": "merge-tree状态1代表冲突而不是环境错误，冲突预期tree不能作为干净merge豁免依据。",
+          "impact": "状态1且tree合法时要求merge追加记录，非法tree和其他退出状态失败关闭，父tree一致与octopus规则不变。"
+        },
+        {
+          "change": "STANDARDS_GENERIC_CLAUSES补充本次已检查、本批已检查及核查和全面检查等价泛化子句。",
+          "reason": "本次已检查加无异常和按规范执行的组合此前不能完整命中泛化子句集合。",
+          "impact": "三个指定组合样例均由已知子句完整覆盖，包含文件、hunk或具体技术对象的说明继续走防误伤通道。"
+        }
+      ],
+      "files": [
+        {
+          "path": ".github/workflows/ci.yml",
+          "status": "checked",
+          "reason": "已核对PR先执行git merge-base求真实分叉点、push保持before祖先约束及全零失败关闭，CI动态执行为NOT_RUN。"
+        },
+        {
+          "path": "AGENTS.md",
+          "status": "checked",
+          "reason": "已核对根级严格append、父fingerprint防复用和禁止绕过要求仍与本批实现一致，未漏出记录。"
+        },
+        {
+          "path": "README.md",
+          "status": "checked",
+          "reason": "已核对三道pre-commit、仅追加记录和统一规范入口说明保持有效，本轮未扩大其内容范围。"
+        },
+        {
+          "path": "docs/README.md",
+          "status": "checked",
+          "reason": "已核对文档地图中的统一规范与记录入口继续存在，本轮未修改其他导航或规格结论。"
+        },
+        {
+          "path": "docs/delivery/development-standards.md",
+          "status": "checked",
+          "reason": "已同步merge-tree、octopus、PR merge-base、原始String、组合套话、reviews结构和unborn边界及NOT_RUN清单。"
+        },
+        {
+          "path": "scripts/README.md",
+          "status": "checked",
+          "reason": "已将两道检查修正为三道，补充D6与standards记录入口及本地和范围命令，未修改测试说明。"
+        },
+        {
+          "path": "scripts/ci/check-d6-sync.mjs",
+          "status": "checked",
+          "reason": "已逐段核对automaticMergeTree的tree/conflicted返回、冲突时要求记录、非法输出失败关闭，以及三组泛化样例和具体技术对象防误伤。"
+        },
+        {
+          "path": "scripts/githooks/README.md",
+          "status": "checked",
+          "reason": "已核对merge-tree、PR merge-base、原始String、组合套话、父结构错误和unborn说明与实现一致。"
+        },
+        {
+          "path": "scripts/githooks/pre-commit",
+          "status": "checked",
+          "reason": "已核对第三道仍调用standards并失败关闭，敏感信息逃生口不影响规范门禁，脚本未新增绕过建议。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "本轮继续复用现有D6脚本、pre-commit、Git merge-tree与Node内置模块，未新增依赖或重复门禁框架。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "本轮无Java代码；新增JS辅助函数保持单一职责和明确命名import，无通配import或集合null返回。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "merge-tree、父ledger和unborn异常均按明确条件处理，其他错误输出英文安全摘要并失败关闭，不泄露原始响应体。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本轮仅修改门禁实现、规范与索引文档和审查记录，不涉及终端用户卡片、界面或交互文案。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "本轮未修改业务API、SSE、Redis键、取消状态机或任何直接及间接模型调用路径。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本轮未修改流式UTF-8解码、SSE帧解析、字素截断或Mermaid及Markdown渲染路径。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "仅完成逐hunk静态复核、JS与shell语法检查和v2指纹重算；merge、PR、unborn及全部动态场景保持NOT_RUN。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:483a0bad2786a1198c1724ef7dc78e51f7c6df36f65ea364d70aef812332a97a",
+      "status": "reviewed",
+      "reason": "当前28个生产文件及D6复核记录逐文件逐hunk最终静态复审通过：ConditionEvaluator.matches及JobProgressService、TaskEventBus、Heartbeat、seedIfAbsent、record访问器和条件步骤旧公开契约均已恢复；GenerativeFormRules旧方法仅作兼容委托。运行器状态拆分保持事务、回滚补偿、取消与批处理顺序，集合空返回、Optional导入、getFirst/getLast、显式import、DEBUG开关及日志Throwable和限频逐项核对无Critical/Important；测试未改，动态验证NOT_RUN。",
+      "reviewedAt": "2026-11-07T15:02:30+08:00",
+      "reviewer": "K3.1 Pro（agent-1003）最终复审",
+      "specChanges": [
+        {
+          "change": "GenerativeFormRules恢复public static conditionsStepAllowed(String step)，方法体仅调用isConditionsStepAllowed(step)作为旧公开Java契约的兼容委托。",
+          "reason": "布尔规范整改不能删除既有公开签名；兼容委托不新增条件步骤判据，也不改变JSON、JPA或HTTP协议规格。",
+          "impact": "旧调用方继续按原名编译运行，GenerativeFormGuard等内部调用方使用isConditionsStepAllowed，最终仍统一落到TaskSteps.allowsConditionCollection；测试未修改，无新增业务协议。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/GenerativeFormGuard.java",
+          "status": "checked",
+          "reason": "已核对条件事实与步骤门拆分保持原拒绝顺序，附件resolve/consume/reclaim保持keep集合和回收边界；私有布尔改名、StringUtils.isBlank及DEBUG开关均已覆盖。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/GenerativeFormRules.java",
+          "status": "checked",
+          "reason": "已核对schema/value校验拆分、Optional非空返回、共享不可变空表、java.util.Optional导入及getFirst/getLast；旧conditionsStepAllowed仅委托isConditionsStepAllowed，Guard调用与旧公开契约同时成立。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "已核对CollectionUtils.size、StringUtils.trim/upperCase、BooleanUtils.isNotFalse和Objects.toString的空值语义，createTask继续使用CreateOutcome.reused，工具签名与返回文本契约未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/controller/JobController.java",
+          "status": "checked",
+          "reason": "已核对显式Spring Web import及CancelResult.redisWritten/wokeInProcess旧访问器，取消端点仍输出原redisWritten与wokeInProcess字段。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/entity/Job.java",
+          "status": "checked",
+          "reason": "仅将Jakarta Persistence通配import展开为显式import，实体字段、关联、级联和JPA映射未发生变化。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/entity/JobItem.java",
+          "status": "checked",
+          "reason": "仅展开Jakarta Persistence显式import，job_items唯一约束、版本及进度字段映射保持原样。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/entity/ValidationIssue.java",
+          "status": "checked",
+          "reason": "仅展开Jakarta Persistence显式import，校验问题枚举、字段和表映射未改，不影响JSON或派生查询。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/service/ExportJobRunner.java",
+          "status": "checked",
+          "reason": "已核对RunState/ItemState拆分后hold/release、afterCompletion回滚收敛、文件回收、取消检查和批处理进度顺序不变，条件求值恢复ConditionEvaluator.matches。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/service/ImportJobRunner.java",
+          "status": "checked",
+          "reason": "已核对importItem/stageRows/saveStagingBatch拆分后saveAll、计数、清批、延迟、快照、SSE和取消的先后顺序以及项级失败补偿保持一致。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/service/JobCancellationRegistry.java",
+          "status": "checked",
+          "reason": "已核对私有布尔改名不改变本地置位与监听唤醒语义，监听异常保留Throwable并升级为WARN，CancelResult继续提供redisWritten/wokeInProcess旧访问器。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/service/JobHeartbeatRegistry.java",
+          "status": "checked",
+          "reason": "已核对beginRunner/cleanupDeadLocalRunner旧公开签名、代次fence和清理语义；心跳pipeline拆分、非空结果、DEBUG开关及权威读/代次写失败限频WARN均已复核。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/service/JobProgressService.java",
+          "status": "checked",
+          "reason": "已核对finish、updateItem、finishItem、两个compensateItemFailure重载及markItemFinal原公开签名全部保留，REQUIRES_NEW和条目收敛不变，DEBUG日志均有开关。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/service/JobService.java",
+          "status": "checked",
+          "reason": "已核对runner同步器、启动与执行拆分仍在afterCommit后派发并在失败时清理登记，beginRunner及取消record访问器保持旧契约；MissingNode显式导入和指纹解析WARN已检查。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/service/JobWatchdog.java",
+          "status": "checked",
+          "reason": "已核对租约权限、DB与心跳复核、issue写入、终态及取消拆分保持fail-closed与计数顺序，CancelResult旧访问器和DEBUG开关未回退。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/service/PrecheckJobRunner.java",
+          "status": "checked",
+          "reason": "已核对必填、重复键、引用校验helper拆分保持逐行错误计数、批处理取消和失败补偿，指纹摘要仍在终态前写入且进度快照先于SSE。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/service/PublishJobRunner.java",
+          "status": "checked",
+          "reason": "已核对REPLACE差集删除仍先于逐行upsert，分批进度、冲突计数、取消与PublishAbort回滚路径不变，私有PublishOutcome.isCancelled仅影响内部访问。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/service/StaleJobRecoveryRunner.java",
+          "status": "checked",
+          "reason": "已核对isRecoveryWritten私有改名后逐作业独立事务、runner存活fail-closed、条件终态与条目收敛顺序不变，DEBUG日志已加开关。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/seed/DataSeedRunner.java",
+          "status": "checked",
+          "reason": "已核对区域、项目和七组定义拆分后的执行顺序，isDefinitionsComplete使用非短路&确保各缺失单元仍全部播种，完成判据和事务后状态标记不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/seed/GlmSeedService.java",
+          "status": "checked",
+          "reason": "已核对公开seedIfAbsent及事务锁保持原契约，显式集合import替代通配import，私有FieldSpec.isRequired/isKey仅修改内部record访问器。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/controller/FileController.java",
+          "status": "checked",
+          "reason": "已核对uploadZip提取后逐条匹配、存储路径收集和RuntimeException清理不变，selected/targetCodes在长度守卫后使用getFirst，Spring Web均为显式import。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/controller/TaskController.java",
+          "status": "checked",
+          "reason": "仅将Spring Web通配import展开为显式import，任务端点、条件JSON处理和响应结构未发生变化。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/entity/Task.java",
+          "status": "checked",
+          "reason": "仅展开Jakarta Persistence显式import，任务状态、AI幂等列、items关联及唯一约束映射未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/entity/TaskFile.java",
+          "status": "checked",
+          "reason": "仅展开Jakarta Persistence显式import，task_files唯一约束、文件名与版本字段映射未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/entity/TaskItem.java",
+          "status": "checked",
+          "reason": "仅展开Jakarta Persistence显式import，task_items唯一约束和条件、排序字段映射保持原样。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/service/RedisTaskEventBus.java",
+          "status": "checked",
+          "reason": "已核对publish/subscribe旧接口及降级返回语义，私有isRedisKnownDown、容器与执行器关闭顺序不变，WARN保留Throwable且DEBUG均有开关。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/service/TaskService.java",
+          "status": "checked",
+          "reason": "已核对Jackson null显式失败关闭且CodedIllegalStateException不重复包装，CreateOutcome.reused旧契约保留；deleteTaskRecords维持原子删除顺序，Pattern/Set改显式import。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/service/TaskSseService.java",
+          "status": "checked",
+          "reason": "已核对eventBus.publish/subscribe旧调用、订阅锁与有界重试不变，私有isFrameSent保持写结果语义，心跳失败WARN及DEBUG开关和Throwable参数已复核。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/service/TaskSteps.java",
+          "status": "checked",
+          "reason": "已核对allowsConditionCollection旧公开签名保留，first在空序列守卫后使用getFirst，条件步骤判定与序列内容未改。"
+        },
+        {
+          "path": "docs/delivery/d6-review.json",
+          "status": "checked",
+          "reason": "已追加本批D6 not-affected复核记录，说明仅规范组件、方法结构、日志和公开兼容委托，迁移数据、协议、状态机及键面契约不变。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "本批复用既有Commons Lang、Commons Collections、Spring与JDK 21顺序集合API，未新增或升级依赖，也未另造重复工具框架。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "已核对Optional及空集合非空返回、共享空实现不可变、方法规模与复杂度、公开契约兼容委托、私有布尔命名、getFirst/getLast和显式import；无通配/static import或无冲突FQN。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "已核对catch的WARN/ERROR及末尾Throwable，心跳读取和代次写失败按首条及每100条限频，重复日志所有者与预期停机静默路径明确，DEBUG均有级别开关，未记录原始响应体。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批仅修改后端任务、作业、种子和生成式表单规则及守卫，不涉及前端卡片、滚动、样式、i18n或终端用户交互渲染。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "已核对旧Java/record/API字段与publish/subscribe契约、REQUIRES_NEW、回滚补偿、取消幂等、runner fence、SSE顺序和Redis失败降级；未引入无界Redis读取或模型并发路径。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批未修改增量UTF-8解码、SSE帧切分、字素截断或流式JSON/Mermaid解析，ZIP的UTF-8/GBK整包条目读取逻辑保持原样。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "按当前28个生产文件及D6复核记录逐hunk完成独立静态复审并关闭公开契约、Optional导入和首尾访问问题；测试文件未改，编译、测试、真实SSE/Redis及多实例运行均为NOT_RUN。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:bbe2395bb131d62ebebaa52c21cb0a8a4fee569f146918c3bc145231f4445c89",
+      "status": "reviewed",
+      "reason": "K3.1 Pro对六份提示词/工具/ToC整改过程文档及研究索引进行独立静态复核：69个官方URL均能在指定输入材料中找到，官方建议与项目裁决分层明确；固定emoji短指令逐字一致，AI按钮、不可逆结果型按钮、工具中文单语和原始结果不自动机器翻译的裁决一致；V01–V11均为NOT_RUN，索引第103件、计数102→103及日期2026-11-07准确。仅声明静态审查，官方页面实时抓取、测试、构建、真实模型、真实浏览器和真实接口均为NOT_RUN。",
+      "reviewedAt": "2026-11-07T15:08:30+08:00",
+      "reviewer": "K3.1 Pro（agent-1011）静态复核",
+      "specChanges": [
+        {
+          "change": "施工前裁决固定emoji短指令为“跟随用户语言，简洁专业，保留必要术语和原始标识；未明确要求时不新增emoji，原文既有符号不清理。”，并明确不限制Markdown。",
+          "reason": "统一助手新增装饰性符号与原文既有符号的处理边界，避免把emoji约束误写为英文、ASCII或纯文本限制。",
+          "impact": "约束后续系统提示词及新写ToC静态文案，逐字引用、代码、日志和原始数据中的既有符号不清理；本批仅记录文档裁决，生产行为未改，动态验证NOT_RUN。"
+        },
+        {
+          "change": "AI工具确认按钮采用“批准具体动作/不执行”，不可逆页面确认采用结果型按钮，均登记为呈现规格变化。",
+          "reason": "明确批准对象和动作后果，区分否决AI提议、业务审批、取消流程及删除对象，避免泛化的批准/拒绝和确定/取消造成歧义。",
+          "impact": "仅约束后续确认卡、写表及不可逆确认的呈现文案和必要参数，不改变确认门三态、风险级别、执行授权或业务流程；本批未实施生产变更，动态验证NOT_RUN。"
+        }
+      ],
+      "files": [
+        {
+          "path": "docs/research/prompt-tool-toc-copy-remediation/01-research.md",
+          "status": "checked",
+          "reason": "逐节核对官方来源名称、URL、输入材料支持的结论、共识/分歧及适用边界；69个URL均见于指定输入材料，未将二手整理或实时未抓取内容冒充官方实时核验。"
+        },
+        {
+          "path": "docs/research/prompt-tool-toc-copy-remediation/02-analysis.md",
+          "status": "checked",
+          "reason": "核对B01–B08、F01–F09、T01–T11的位置、消费路径、问题性质、优先级及非目标均沿用指定静态方案，明确行号时点且未把静态问题矩阵写成真实运行故障。"
+        },
+        {
+          "path": "docs/research/prompt-tool-toc-copy-remediation/03-decisions.md",
+          "status": "checked",
+          "reason": "核对D01–D16区分官方建议与项目决定，固定emoji短指令逐字准确，并完整记录四条语言通道、工具稳定中文单语、原始结果不自动机器翻译、AI按钮及不可逆结果型按钮的呈现规格变化。"
+        },
+        {
+          "path": "docs/research/prompt-tool-toc-copy-remediation/04-tasks.md",
+          "status": "checked",
+          "reason": "核对共享前置、A/B/C组任务的依赖、并行关系和文件边界，工具三处要求同批同步，ai-settings-copy.ts未猜造目录；V01–V11验收初始状态全部为NOT_RUN。"
+        },
+        {
+          "path": "docs/research/prompt-tool-toc-copy-remediation/05-conclusion.md",
+          "status": "checked",
+          "reason": "核对本文明确为施工前基线而非完成报告，实际变更、裁决落实、偏差和后续事项均留待回填；重复的emoji短指令与裁决件逐字一致，所有动态证据均为NOT_RUN。"
+        },
+        {
+          "path": "docs/research/prompt-tool-toc-copy-remediation/06-review.md",
+          "status": "checked",
+          "reason": "核对本文保持待审查模板，未预造实际发现、返修或放行结论；七规范域、呈现规格变化、逐hunk要求及动态验证NOT_RUN边界完整。"
+        },
+        {
+          "path": "docs/research/README.md",
+          "status": "checked",
+          "reason": "核对暂存diff仅将索引头部改为2026-11-07及102→103并追加第103件，条目链接指向新目录01-research.md，摘要与固定裁决和NOT_RUN状态一致，其他历史行未改。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本批仅新增整改过程文档和索引条目，未修改生产实现、依赖清单或锁文件，未新增或升级依赖，Apache Commons、Guava、Spring、Tailwind及lodash复用顺序不涉及。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批没有Java或通用生产代码变更，文档中的Java路径和方法锚点仅用于后续施工定位，不涉及集合返回、方法规模、布尔命名或import。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "本批未修改生产日志、异常处理、错误映射或日志脱敏实现；文档仅规划后续安全错误文案，未产生实际日志或异常行为变化。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "已核对ToC文案、完整i18n、真实状态、卡片和上传边界，以及固定emoji指令、AI“批准具体动作/不执行”和不可逆结果型按钮；相关按钮明确登记为呈现规格变化，未声称已施工。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "本批仅记录后续整改决策和任务，未修改API、SSE、Redis、确认门、pre/post、状态机、工具执行或模型并发，文档亦将这些内容列为非目标。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批未修改UTF-8解码、代理对或字素簇截断、SSE/JSON帧解析及二次转码；emoji和原文保留仅为后续文案裁决，不涉及流式实现。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "已对七份文档逐文件静态复核并检查暂存README diff，固定指令和V01–V11状态有明确证据；官方页面实时抓取、测试、构建、真实模型、浏览器和接口均为NOT_RUN，规范门禁结果以实际命令回执为准。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:bb3e2ec1adcb4b45fdce899b96b98a485db732b6a5eb5b31ebf27d6a00878ed2",
+      "status": "reviewed",
+      "reason": "主会话逐hunk核对并由agent-1016、agent-1015分别独立静态复审D6移除和前后端静态分析组件：D6正文与历史记录保留，pre-commit仅保留敏感信息扫描和standards；Checkstyle/PMD与ESLint坐标、规则、生产范围和显式执行方式一致，新配置可被Git跟踪。主会话两次执行yarn install --ignore-scripts均退出0；Maven、Checkstyle、PMD、ESLint、typecheck、测试、构建、pre-commit和CI均NOT_RUN。Checkstyle MethodLength不完整计入方法头注解、PMD空返回为保守分析，均保留人工审查，不冒充完整自动门禁。",
+      "reviewedAt": "2026-11-07T15:52:14+08:00",
+      "reviewer": "K3.1 Pro主会话，agent-1016与agent-1015独立静态复审",
+      "specChanges": [
+        {
+          "change": "默认D6检查从pre-commit和CI现行门禁移除，仅保留敏感信息扫描与统一开发规范审查；D6正文、d6-review.json及默认手动模式作为历史资料保留。",
+          "reason": "用户明确要求去掉D6提交拦截机制但保留文档和历史记录。",
+          "impact": "提交不再要求更新D6或新增d6-review记录；standards指纹、append-only、防复用、敏感信息扫描及失败关闭行为不变。"
+        },
+        {
+          "change": "新增禁止自写脚本或内联命令分析、统计、批量替换和自动重构源代码的规范，静态分析使用成熟组件，自动重构仅使用经审查的AST工具。",
+          "reason": "防止以正则、字符串切片或括号匹配另造解析器并绕过逐hunk审查。",
+          "impact": "自写脚本结果不得作为开发验收证据；Java采用Checkstyle/PMD，前端采用ESLint，既有CI、构建和压测脚本不得承担源代码分析或修改。"
+        },
+        {
+          "change": "后端引入Checkstyle/PMD显式静态分析配置，前端引入ESLint、typescript-eslint、eslint-plugin-vue和vue-eslint-parser及独立lint命令，均不绑定默认测试或构建生命周期。",
+          "reason": "以业界成熟AST组件替代自写分析脚本，组件及版本已由用户明确授权。",
+          "impact": "新增构建期/开发期工具和锁文件条目，不改变生产运行时依赖、API或默认构建行为；Java方法行数注解口径和SLF4J异常日志仍保留人工审查。"
+        },
+        {
+          "change": "单函数50行和圈复杂度20门槛明确仅适用于Java，前端不设置这两项限制；ESLint仅禁止生产TS/Vue中的命名空间通配导入。",
+          "reason": "用户明确取消前端函数行数和圈复杂度门槛，避免把Java规范机械扩展到Vue/TypeScript。",
+          "impact": "此前前端81个长方法和48个高复杂度方法不再作为整改或验收要求；Java的50行和圈复杂度20规范及Checkstyle配置保持不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "AGENTS.md",
+          "status": "checked",
+          "reason": "D6及d6-review明确为历史参考，standards逐hunk、指纹和pre-commit失败关闭要求保留，与现行两道提交检查一致。"
+        },
+        {
+          "path": "README.md",
+          "status": "checked",
+          "reason": "pre-commit说明仅保留敏感信息和standards，默认D6不再由pre-commit/CI调用且历史正文和记录保留。"
+        },
+        {
+          "path": "backend/pom.xml",
+          "status": "checked",
+          "reason": "Checkstyle 14.4.0、PMD 7.29.0及Maven插件版本固定，quality路径正确，仅分析生产源码且无executions/phase，不改变默认Maven生命周期。"
+        },
+        {
+          "path": "backend/quality/checkstyle.xml",
+          "status": "checked",
+          "reason": "MethodLength 50、CyclomaticComplexity 20及通配/static import规则符合Java规范；文件可跟踪，方法头注解不完整计入的口径已明确保留人工复核。"
+        },
+        {
+          "path": "backend/quality/pmd-ruleset.xml",
+          "status": "checked",
+          "reason": "仅保留集合/Map/数组空返回与认知复杂度规则，认知复杂度21起报告即20允许；不适用SLF4J的UseCorrectExceptionLogging已移除。"
+        },
+        {
+          "path": "docs/delivery/development-standards.md",
+          "status": "checked",
+          "reason": "D6门禁移除、自写脚本禁令、成熟组件要求和Java/前端方法指标边界均已同步，standards两道检查与七域审查未削弱。"
+        },
+        {
+          "path": "frontend/eslint.config.js",
+          "status": "checked",
+          "reason": "Vue flat/base与TypeScript parser分工正确，规则仅作用于src生产TS/Vue并禁止ImportNamespaceSpecifier，没有前端50行或圈复杂度规则。"
+        },
+        {
+          "path": "frontend/package.json",
+          "status": "checked",
+          "reason": "新增独立lint命令和四个ESLint相关精确版本，既有@types/lodash 4.17.25为用户此前明确授权；build/test/CI未串联lint。"
+        },
+        {
+          "path": "frontend/yarn.lock",
+          "status": "checked",
+          "reason": "ESLint及typescript-eslint传递依赖版本与package.json一致并包含resolved/integrity；@types/lodash仅合并4.17.25精确选择器，未改变其既有版本。"
+        },
+        {
+          "path": "scripts/README.md",
+          "status": "checked",
+          "reason": "脚本说明只保留standards现行命令和D6历史手动模式，不再提供默认D6提交门禁操作要求。"
+        },
+        {
+          "path": "scripts/ci/check-d6-sync.mjs",
+          "status": "checked",
+          "reason": "差异仅文件头注释、局限说明和帮助文本，standards判定、指纹、默认D6手动runD6路径及失败关闭逻辑未改。"
+        },
+        {
+          "path": "scripts/githooks/README.md",
+          "status": "checked",
+          "reason": "检查表、豁免和验证说明统一为敏感信息与standards两道检查，D6记录模板和退出说明仅作为历史资料，不再要求执行。"
+        },
+        {
+          "path": "scripts/githooks/pre-commit",
+          "status": "checked",
+          "reason": "D6函数、状态变量、调用、汇总和失败条件完整移除；敏感信息扫描及standards缺Node/脚本/记录/指纹失败关闭保持原样。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "新增Checkstyle、PMD、ESLint及Vue/TypeScript解析组件均经用户明确授权并采用成熟官方包；@types/lodash沿用既有授权，无自写分析器或重复工具框架。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "Java 50行、圈复杂度20和导入规则已组件化；方法头注解统计差异及PMD保守null分析仍需人工逐hunk复核，前端明确不适用50/20。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "未修改生产日志或异常行为；已删除仅支持Commons Logging的PMD规则，不宣称本配置自动覆盖SLF4J异常参数、日志级别或脱敏规范。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批只修改提交门禁、分析工具和规范文档，未变更任何用户界面、卡片、交互、文案或渲染行为。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "本批未修改API、SSE、Redis、取消确认、pre/post、状态机或模型调用，新增分析插件不进入生产运行路径。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批仅配置源码静态分析，不修改UTF-8、代理对、字素簇、SSE/JSON帧或流式解析实现。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "13个暂存文件已逐hunk核对，agent-1016与agent-1015独立静态复审均为PASS；yarn install --ignore-scripts两次退出0，其余分析、测试、构建、pre-commit和CI均NOT_RUN。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:c1285f7b3a54eb12316809a1e92d6f2303db1ba13b236c43bc37676e56536af6",
+      "status": "reviewed",
+      "reason": "ai/config、context、form、memory、kb范围当前65个生产Java文件已逐文件逐hunk独立静态复审，agent-1012最终结论PASS；前次复审发现的Commons StringUtils.hasText源码不兼容已在AiConfigWriter 14处、AiConnectionProbe 4处、AiProviderRegistry 2处、AiKeyCipher 4处合计24处修为isNotBlank并复核无残留。集合空实现、旧公开布尔签名兼容委托、条件表失败收口、KB租约代次及记忆staging/CAS均已逐项核对；测试、构建、Maven和真实Redis均NOT_RUN，本记录未运行门禁。",
+      "reviewedAt": "2026-11-07T16:04:48+08:00",
+      "reviewer": "K3.1 Pro agent-1012独立静态复审",
+      "specChanges": [
+        {
+          "change": "集合、Map和数组返回实施非null规范，空结果使用List.of、Set.of、Map.of或新建空数组；record入参先以共享不可变空实现补null再copyOf，缓存和pipeline等内部三态改用Optional表达缺失/非法与有效空值。",
+          "reason": "消除集合null返回及共享可变空对象，同时避免把未知数据源、缓存未命中、管道未执行与合法空结果混成同一种空集合语义。",
+          "impact": "FormOptionSourceRegistry未知来源不再以null作内部哨兵，调用方仍通过supports/isSupported区分非法来源，合法无选项继续返回空列表；AiConnectionProbe、AiModelCatalog和RedisFormAttachmentStore分别保留非法响应/缓存缺失/管道未执行与有效空结果的差别，AiKeyCipher缺失或非法KEK返回新建空数组且加密仍失败关闭，既有HTTP/Jackson响应结构不变。"
+        },
+        {
+          "change": "布尔方法按is/has/can/should/get/contains/lock规范命名，同时保留seed、allowsSummary、measured、everCompacted、known、lastMeasured、upgradeAllowed、hardOverflow、hysteresisUnlocked、readyToAdvance、refreshNow、ready、expired、fits及KbCache旧布尔入口作为兼容委托。",
+          "reason": "规范私有及新增布尔命名时不能删除既有公开Java签名，也不能因record访问器改名改变Jackson属性、JPA投影或旧测试编译契约。",
+          "impact": "旧调用方和旧测试继续经原签名获得同一结果，新名称仅作单向实现入口；私有record组件改名不影响公开Plan.summarised等访问器，实体和Jackson注解未改，既有JSON字段、JPA映射及前端协议不新增或重命名。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiConfigSeeder.java",
+          "status": "checked",
+          "reason": "公开seed保留并委托isSeedApplied，写种子拆出saveSeedProvider且私有布尔改为isSeedWritten/isSeedAlreadyLanded；事务锁、用户行保护、no-op不发版本及模型补齐顺序不变，新增DEBUG均有开关。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiConfigService.java",
+          "status": "checked",
+          "reason": "supportsToolCalling与allowUserParams保留旧签名并委托新规范名，刷新/解析方法拆分且重复DEBUG收敛；空模型和状态列表返回List.of，last-good快照、版本稳定重读和安全回退未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiConfigWriter.java",
+          "status": "checked",
+          "reason": "provider/model更新拆为prepare/apply，14处hasText改为Commons isNotBlank并复用BooleanUtils/ObjectUtils；code不可变、origin换绑重录key、事务版本递增、审计和afterCommit顺序保持，URI等FQN已显式导入。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiConnectionProbe.java",
+          "status": "checked",
+          "reason": "模型ID解析改为Optional<List<String>>以区分非法响应与合法空数组，4处hasText修复且请求执行helper保持超时/稳定错误码；有界响应仍一次性UTF-8解码，未引入增量流解析变化。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiEndpointGuard.java",
+          "status": "checked",
+          "reason": "元数据主机匹配复用ArrayUtils.contains，DNS失败仍返回新建空InetAddress数组并交由探活报UNREACHABLE；私网/元数据拦截判据及安全错误码未放宽。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiKeyCipher.java",
+          "status": "checked",
+          "reason": "4处hasText改为isNotBlank，KEK解析以非null空数组表示缺失/非法且requireKek继续失败关闭；HMAC十六进制复用Commons Codec Hex，密文AAD、指纹截断和last4契约不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiModelCatalog.java",
+          "status": "checked",
+          "reason": "readCache由nullable List改为Optional并直接供peekCache返回，缓存缺失/读取异常与合法空模型列表不再混淆；Redis读取失败仍按未命中处理，缓存写失败不影响真实探活响应。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiModelResolver.java",
+          "status": "checked",
+          "reason": "providerModels空值改由ObjectUtils.defaultIfNull补不可变List.of，默认启用模型和首个启用模型的选择顺序未改，显式modelId仍优先。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiProperties.java",
+          "status": "checked",
+          "reason": "上下文摘要及KB shape/refresh/cache校验拆为职责明确的helper，原阈值、配置键和异常文本逐项保留；HTTP base-url与本地dir空白判断改StringUtils.isBlank，未放宽启动校验。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiProviderRegistry.java",
+          "status": "checked",
+          "reason": "两处hasText修复为isNotBlank，Overrides空值复用ObjectUtils，runtimeKeys空时返回不可变Set.of；runtime复用、options覆盖和参数范围校验不变，Consumer改显式import。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/RedisAvailability.java",
+          "status": "checked",
+          "reason": "私有awaitProbe改名isProbeAvailable但single-flight CAS、超时等待和中断恢复不变；可用性翻转仍WARN并保留Throwable，持续失败DEBUG已移除以避免逐次刷屏。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/CompactionFuse.java",
+          "status": "checked",
+          "reason": "公开allowsSummary委托canSummarize，config/state/circuit空值复用ObjectUtils；OPEN冷却、HALF_OPEN单次尝试、失败计数和成功闭合状态机保持原判据。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ContextBreakdown.java",
+          "status": "checked",
+          "reason": "usage Map取值改MapUtils.getInteger并继续钳为非负，消息空判断复用CollectionUtils；system/tools单独计量、最后用户轮归属和used汇总逻辑未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ContextCompactor.java",
+          "status": "checked",
+          "reason": "决策、L2/L3动作、状态提交和台账拆为DecisionContext/ActionResult等helper，公开Plan.summarised保持；滞回升级、HITL降级、摘要熔断、清理后适配判断、CAS重试及事件字段顺序均保留，DEBUG增加开关。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ContextEstimator.java",
+          "status": "checked",
+          "reason": "文本、消息和工具schema空判断改StringUtils/CollectionUtils，CJK与ASCII估算、SYSTEM去重及工具schema计量算法未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ContextLimitResolver.java",
+          "status": "checked",
+          "reason": "ResolveResult.known保留并委托isKnown，modelId空白判断改StringUtils；provider身份必需、未知limit返回0/UNKNOWN及不跨provider猜测的边界不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ContextMeter.java",
+          "status": "checked",
+          "reason": "lastMeasured旧公开入口委托isLastMeasured，usage三值以ObjectUtils补0；空帧忽略、prompt/total异常判脏及completion最大值的计量规则未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ContextOverflow.java",
+          "status": "checked",
+          "reason": "仅将空文本判断替换为StringUtils.isEmpty，超限错误关键词的小写匹配、大小写Locale.ROOT及多文本扫描逻辑保持原样。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ContextState.java",
+          "status": "checked",
+          "reason": "measured与everCompacted旧访问器分别委托isMeasured/hasEverCompacted，raw空Map及空白providerId改Commons判断；脏字段宽松解析、缺省状态和谱系wire值不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ContextSummaryClient.java",
+          "status": "checked",
+          "reason": "runtime modelId和摘要正文空白判断改StringUtils，原始摘要trimToEmpty后仍要求闭合标签；本轮runtime限定、length截断拒绝及空摘要失败关闭未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ContextTrigger.java",
+          "status": "checked",
+          "reason": "upgradeAllowed、hardOverflow及两个hysteresisUnlocked公开重载全部保留并委托新is名称；升级逃逸、有效输出预留分母和未压缩即解锁判据逐项一致。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ConversationTurns.java",
+          "status": "checked",
+          "reason": "消息/segment空判断及保护run/tool集合默认值复用Commons，空输入仍List.of；按UserMessage切段、近期轮pin及保护ID向前扩窗逻辑不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/HardTrim.java",
+          "status": "checked",
+          "reason": "仅将messages空判断改为CollectionUtils.isEmpty，空输入Plan仍保留原messages引用；system前缀、tool配对和受保护run的硬截断规则未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/MemoryWindow.java",
+          "status": "checked",
+          "reason": "messages、Budget和protectedRunIds空值改ObjectUtils默认实现，空消息使用List.of；绝对token/count预算、turn保护及Drop裁剪顺序保持。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/RedisContextStateStore.java",
+          "status": "checked",
+          "reason": "HASH空判断、state/applied/model默认值复用Commons，熔断结果首项改getFirst且空事件返回List.of；CAS参数、代次结果校验和续期失败不影响读取的语义不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/RollingSummarizer.java",
+          "status": "checked",
+          "reason": "分段摘要、递归合并和Plan构建拆为SummaryWork流程，单段及首项访问改getFirst；空/异常摘要整次不变更、单段合并不重复请求、超预算保留全部段及请求计数均保持。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/SystemMessages.java",
+          "status": "checked",
+          "reason": "system空判断改CollectionUtils，空系统段仍直接返回原body引用；非空时system先于body及新建结果列表的行为不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ToolResultClearing.java",
+          "status": "checked",
+          "reason": "slot收集、清理计划及替换应用拆分，保护run判断改isInProtectedRun；keepToolPairs、活跃run/tool保护、占位符不复用截断标记和savedTokens非负钳制均保持。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ToolResultShrink.java",
+          "status": "checked",
+          "reason": "候选收窄、单slot三次尝试和消息重建拆为ShrinkPlan/SlotRewrite；最新优先、MIN_KEEP、originalChars取较大值、非法信封跳过及metadata保留未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/ConditionsForm.java",
+          "status": "checked",
+          "reason": "QUERY_COND求值、候选草案和confirm_step门禁拆分，草案立即park且构建失败返回true停止后续条件表；空集合/私有record布尔规范化，明确留空、取消、混批拒绝和条件未决fail-closed顺序保持。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/DefinitionSelectionForm.java",
+          "status": "checked",
+          "reason": "导航决策拆为NavigationDecision且createdInBatch先判null再比较，parkAdvanceIfDue公开入口委托shouldParkAdvance；首发/一次重试、页面归属证据、已知配置直选和批量去重未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/ExportConditionWorkflow.java",
+          "status": "checked",
+          "reason": "Plan.commands/undecided统一非null不可变化，readyToAdvance旧访问器委托canAdvance；SET/EXPLICIT_UNSET/UNDECIDED三态、EXPORT空白即明确全量及空code列表处理不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/FormIssue.java",
+          "status": "checked",
+          "reason": "record构造器仅用StringUtils.defaultString保证key/message非null，code字段、表单级工厂和结构化错误JSON形状未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/FormOptionSource.java",
+          "status": "checked",
+          "reason": "字段和层级选项源统一以StringUtils处理父值/标签，所有无结果分支返回List.of；非法父值不回落全量、数据库异常返回空选项及既有排序/去重规则保持。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/FormOptionSourceRegistry.java",
+          "status": "checked",
+          "reason": "未知sourceId的options由null改为List.of，supports保留并委托isSupported；非法来源仍可经supports判定，合法来源空选项不被误判为未知，API输出继续为非null数组。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/GenerativeFormAttachmentController.java",
+          "status": "checked",
+          "reason": "上传类型/容量校验、存储和旧件回收拆分，响应仍含fileId/fileName/size/contentType；登记失败回收新文件、新件登记后再删旧件、fieldKey先校验及options空数组语义均保持。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/GenerativeFormGuard.java",
+          "status": "checked",
+          "reason": "仅将条件步骤私有门调用及Javadoc指向保留的公开conditionsStepAllowed，私有isConditionsStepAllowed名称不变；QUERY_COND唯一放行及旧公开兼容委托继续共用同一判据。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/HostForm.java",
+          "status": "checked",
+          "reason": "park/parkAll等protected布尔方法改should命名，挂起写入拆为isParkStateSaved；saveSuspended失败仍逐条converge、合成指令不入记忆、正文/metadata同进同退及SSE发送顺序未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/RedisFormAttachmentStore.java",
+          "status": "checked",
+          "reason": "pipelineGet以Optional区分未执行与有效结果，批量续期/逐件回退、单键GET避免CROSSSLOT及索引TTL维护不变；列表/快照空返回不可变化，续期重复DEBUG移除且读取失败不误当空附件。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/TaskTypeForm.java",
+          "status": "checked",
+          "reason": "宿主调用同步为isParkEnabled/hasIssued/shouldPark，参数空白判断改StringUtils；缺失或非法type仍只发一次TASK_TYPE表并保留正文/metadata。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/CachedKbSource.java",
+          "status": "checked",
+          "reason": "租约刷新及collect/write/publish轮次拆分，shaMatches等私有布尔规范命名；ETag无条件重取、SHA复用、代次写入、发布前lease检查、stale-if-error和旧索引退休顺序均保持。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/HttpKbSource.java",
+          "status": "checked",
+          "reason": "env名、ETag、Authorization和baseUrl空白处理复用StringUtils；条件请求、鉴权读取失败不泄密且不带Authorization、超时预算及URL规范化行为不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbCache.java",
+          "status": "checked",
+          "reason": "新增is/has/lock规范布尔名并完整保留markDocGeneration、deleteDoc、publishManifest、tryLock、ownsLock、renewLock、unlock等旧委托；Lua代次fence/token比较及空docIds返回Set.of未改契约。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbDoc.java",
+          "status": "checked",
+          "reason": "sections/chunks先补List.of再List.copyOf，null与空输入均得到不可变列表；withMeta继续复用正文和切块，不改文档结构。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbDocMeta.java",
+          "status": "checked",
+          "reason": "tags/aliases/terms/aliasesEn统一不可变非null，summary默认空串且effectiveFile/displaySummary改Commons；JsonProperty aliases_en等Jackson映射和withSha字段顺序不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbLookupResult.java",
+          "status": "checked",
+          "reason": "suggestions不可变非null，answer/error默认空串；hit/notReady/disabled等工厂的真实状态和工具输出字段未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbManifest.java",
+          "status": "checked",
+          "reason": "version/generatedAt/docs实施非null及不可变空实现，文档id/title空白校验改StringUtils；重复id失败、JSON解析异常包装和empty工厂行为不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbReadResult.java",
+          "status": "checked",
+          "reason": "toc/candidates统一不可变非null，text/error默认空串；分页nextOffset、truncated和候选列表的既有协议字段未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbSampleSeeder.java",
+          "status": "checked",
+          "reason": "公开seedIfAbsent保留并委托isSeedApplied，私有播种布尔规范命名；资源缺失跳过、文件锁后重判、staging原子替换及失败WARN不变，DEBUG加开关。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbSearchResult.java",
+          "status": "checked",
+          "reason": "hits/searchedTerms/suggestions均先补不可变空表再copyOf，error默认空串；ok/noMatch/lowConfidence等状态及结果JSON字段不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbService.java",
+          "status": "checked",
+          "reason": "refreshNow两个旧重载和ready保留委托新规范名，刷新、建索引、排序和分页拆分；单飞reloadRunning、超时取消、旧快照保留、每4次WARN、引用计数及搜索阈值/分页offset均保持。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbSource.java",
+          "status": "checked",
+          "reason": "RefreshBudget.expired旧入口委托isExpired，ManifestFetch.contents以Map.of补null后copyOf；deadline单调时钟判据及条件请求内容不可变性不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbTerm.java",
+          "status": "checked",
+          "reason": "aliases改为非null不可变列表、answer默认空串，name/section及Jackson反序列化record形状未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbText.java",
+          "status": "checked",
+          "reason": "公开fits保留并委托canFit，distinctTerms空结果返回List.of且空白过滤改StringUtils；8000字预算、清理/包装、去重顺序和160字片段逻辑未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbTools.java",
+          "status": "checked",
+          "reason": "私有fitsModelSide改名canFitModelSide，未就绪仅记录通用WARN且模型仍只得固定UNAVAILABLE文本；页面缩减尝试、next_offset一致性和read/search/lookup工具输出未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/LocalDirKbSource.java",
+          "status": "checked",
+          "reason": "manifest/document读取复用Commons IO FileUtils并拆出ResolvedDoc，fetchContent仍直接返回Path对应文本；路径逃逸防护、缺文整份失败、BOM/LF归一化SHA校验及budget前后检查不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/MarkdownChunker.java",
+          "status": "checked",
+          "reason": "BlockScan与assembleChunks拆分区块扫描和组装，栈首尾改getLast/removeLast，空结果List.of；围栏/表格/段落边界、标题层级、chunk大小与未闭合围栏保留逻辑逐项保持。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/RedisKbCacheStore.java",
+          "status": "checked",
+          "reason": "空HASH返回Map.of，空字段HDEL继续守卫，删除/计数null以ObjectUtils补0；failure仍保留cause并只暴露动作、键族和异常类简单名，逐次DEBUG已移除且Lua键面未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/memory/IdentityBoundChatMemoryAdvisor.java",
+          "status": "checked",
+          "reason": "toolContext缺失统一Map.of并直接交给ToolExecutionEnvelope，denied私有改名isDenied；无身份时读返回空、写/清拒绝及有身份RunIdentityScope包裹语义不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/memory/MemoryTurn.java",
+          "status": "checked",
+          "reason": "runId空白校验改StringUtils，非法runId或起点仍由构造器抛出、of仍返回null供调用方失败处理；不伪造run归属的契约未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/memory/MemoryWindowSnapshot.java",
+          "status": "checked",
+          "reason": "messages先以List.of补null再List.copyOf，version/generation字段及快照不可变语义保持，调用方不能通过原列表改状态。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/memory/ReasoningOrigin.java",
+          "status": "checked",
+          "reason": "metadata空值以Map.of补默认，已有providerId/modelId任一键时不重复盖章的逻辑不变；无归属消息处理及来源metadata字段未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/memory/RedisChatMemoryRepository.java",
+          "status": "checked",
+          "reason": "merge拆为prepare/stage/executeCAS及MergeAttempt，未变化窗口先续期计数器且不写staging，空payload仍对finalKey执行delete CAS；代次变更放弃复活、失败清staging、purge fail-closed和活跃run查询三态均保持。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/memory/RunMemoryMerge.java",
+          "status": "checked",
+          "reason": "incoming前缀分区、run块收集/追加和排序合并拆分，空块列表返回List.of；摘要前缀替换、当前run所有权、清除单调、tool配对裁剪及pinnedRunIds保护不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/memory/SessionKeyCodec.java",
+          "status": "checked",
+          "reason": "conversationId空白校验改StringUtils.isBlank，非法id仍抛出同一IllegalArgumentException；Redis hash tag转义与Cluster同槽键生成逻辑未改。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "本批复用项目已有Commons Lang、Collections、IO和Codec完成空值、集合、文件及Hex处理，未修改pom或锁文件、未新增依赖；方法拆分继续复用既有Spring、Lucene、Jackson和Redis组件，没有另造平行工具框架。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "逐hunk核对集合/Map/数组非null、共享空实现不可变、record防御复制、长方法拆分、getFirst/getLast及显式import；旧公开布尔签名均有兼容委托，私有record改名不误伤公开访问器，Checkstyle/PMD未运行。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "保留的DEBUG均有级别开关，高频探活、续期、缓存和刷新重复DEBUG已收敛；WARN/ERROR继续将Throwable置末并保留因果，KB/探活/附件对外仍为稳定安全码和通用文案，未新增原始响应体或密钥日志。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "65个文件均为后端Java，未修改Vue、i18n、卡片、滚动或终端用户文案；HostForm仅调整内部挂起方法名和既有PendingToolCall流程，上传响应字段不变，没有新的ToC呈现变化。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "旧Java公开入口、Jackson字段和API响应保持兼容；条件确认失败关闭、KB lease/generation fence、记忆version/generation CAS、staging清理及附件批量回退均逐项核对，未新增无界Redis读取或模型调用并发路径，真实多实例/Redis为NOT_RUN。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批未修改SSE帧切分、增量UTF-8解码、代理对/字素截断或流式JSON解析；AiConnectionProbe仍在既有有界字节边界一次解码，LocalDirKbSource仍以UTF-8整文件读取，MarkdownChunker仅重组既有文本块扫描。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "依据当前65个暂存路径和逐hunk diff完成静态复核，agent-1012最终回执PASS；四个目标文件Grep确认24处isNotBlank且无hasText残留，规格变化和旧契约已登记，测试、构建、Maven、真实Redis、SSE及多实例运行均NOT_RUN，门禁留由主会话执行。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:3ff4f46d236bdb184f3795e41b7d025f007140af9d8412f94f625b00969d3323",
+      "status": "reviewed",
+      "reason": "当前51个前端生产文件已逐文件逐hunk独立静态复审，agent-1017最终结论PASS；前端函数不设50行和圈复杂度20验收门槛。8处共享空集合均Object.freeze并标readonly，canonical旧导出与Pinia公共getter/action已恢复，统一日志仅保留白名单投影且stack帧和URL脱敏；前次URL内部地址与解析失败泄漏已关闭。测试、构建、typecheck、lint、浏览器/E2E和真实SSE均NOT_RUN，本记录未运行门禁。",
+      "reviewedAt": "2026-11-07T16:26:08+08:00",
+      "reviewer": "K3.1 Pro agent-1017独立静态复审",
+      "specChanges": [
+        {
+          "change": "EMPTY_ROW_DATA、EMPTY_FIELD_OPTIONS、EMPTY_FORM_FIELD_OPTIONS、EMPTY_ENUM_VALUES、EMPTY_TOOL_ARGS、EMPTY_STRING_LIST、EMPTY_RESULT_ROWS、EMPTY_JOBS共8处共享空数组/对象改为Object.freeze，相关返回值、props、UiEvent.defCodes和store入参标readonly。",
+          "reason": "共享空集合必须不可变，调用方不得通过修改全局空实例污染其他表单、结果视图或任务；同时明确Pinia状态边界的写入所有权。",
+          "impact": "解析失败和无数据仍返回空集合而非null，非空输入的读取流程不变；workspace的reset/patch和setSelectedDefs在写入前复制数组/对象，FormRenderer与ResultView只读消费，未把冻结实例交回可变Pinia状态。"
+        },
+        {
+          "change": "新增logCaughtError统一异常日志投影，只输出name、净化后的stack帧、code、status；不输出原始message/config/headers，stack仅保留帧行并清理源码路径和URL，http与SSE等catch改走该helper，url-sanitize对内部地址及带scheme解析失败fail-closed。",
+          "reason": "原Axios异常、异常首行message和URL可能携带凭据、userinfo、query/hash、内部origin或本地源码路径，原始console.error不符合脱敏与刷屏控制要求。",
+          "impact": "日志按键5秒去重且最多保留512个键，form-draft每个失败catch只调用一次；URL仅重建非内部protocol/hostname/port/pathname，127/8、169.254/16、IPv6环回/ULA/link-local和localhost根点形式均被屏蔽，非法绝对URL返回[url]，普通相对API path仅去query/hash，业务异常映射和用户提示不变。"
+        },
+        {
+          "change": "恢复confirm-irreversible、types/condition、blocks、parts、frontend-tools、sheet-tools的canonical旧导出，以及Pinia sessionReady、available、submitFeedback、attachPublishConflict、removeTask、inWizard公共契约，不再以规范改名删除这些入口。",
+          "reason": "既有生产调用、旧测试导入和按旧key mock的测试替身依赖这些导出和Pinia getter/action，内部布尔命名整改不能造成源码公共契约回归。",
+          "impact": "AiPanel、TaskCenterView等消费点继续调用旧公共名称，既有导入和mock可保持；本批实际helper拆分和经核对的新布尔谓词改名不改变上述canonical契约，旧导入及Pinia状态消费无需迁移。"
+        }
+      ],
+      "files": [
+        {
+          "path": "frontend/src/App.vue",
+          "status": "checked",
+          "reason": "AI面板宽度读写localStorage失败改logCaughtError，仍保持本次偏好不持久化但不阻断界面；宽度数值校验和恢复逻辑未改。"
+        },
+        {
+          "path": "frontend/src/api/ai.ts",
+          "status": "checked",
+          "reason": "workspace上下文读取失败与健康检查异常接入白名单日志，上下文不可读仍返回undefined、health仍原样抛出；请求参数和API契约未改。"
+        },
+        {
+          "path": "frontend/src/api/http.ts",
+          "status": "checked",
+          "reason": "sanitizeUrl迁至专用模块并保留旧re-export，网络/HTTP错误不再输出完整Axios异常、headers或原始message；ApiError状态码、业务code和安全提示映射保持。"
+        },
+        {
+          "path": "frontend/src/api/sse.ts",
+          "status": "checked",
+          "reason": "pageHidden/waitForPageVisible改isPageHidden/getPageVisible并同步调用，catch统一脱敏日志；完整帧JSON解析、增量读取、取消/releaseLock、后台暂停和probeGeneration防旧写均保持，真实SSE为NOT_RUN。"
+        },
+        {
+          "path": "frontend/src/api/tasks.ts",
+          "status": "checked",
+          "reason": "任务事件订阅回调、JSON帧和OPEN回调异常接入helper；单订阅者异常仍隔离、非JSON心跳仍忽略、共享EventSource通道与回调注册契约未改。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/AiPanel.vue",
+          "status": "checked",
+          "reason": "布尔展示谓词规范命名并拆分流式/历史Markdown缓存和messageMemo，head替换首项访问；卡片状态/只读形态、门卡逐段toolCallId、LRU与Mermaid降级提示保持，JSON/复制失败仅安全日志。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/FormRenderer.vue",
+          "status": "checked",
+          "reason": "外部选项改readonly并使用冻结EMPTY_FORM_FIELD_OPTIONS，上传流程拆helper且附件仍先等会话；数据源失败按field/parent稳定键记录且不维护无界Set，序号防旧写和上传取消语义不变。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/cardPresentation.ts",
+          "status": "checked",
+          "reason": "unknownNeedsReview等布尔导出改has/is/isBusinessCard规范名，unknown真实结局、UNRECOVERABLE识别和默认展开判据未改，AiPanel消费已同步。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/resultview/ResultViewRenderer.vue",
+          "status": "checked",
+          "reason": "无视图或无行时统一使用冻结EMPTY_RESULT_ROWS，normalizeResultView和文档解析回退不变；渲染器仍收到readonly行集合。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/resultview/ResultViewTable.vue",
+          "status": "checked",
+          "reason": "rows prop改为readonly Record数组以匹配冻结空表和解析结果，表格列/行渲染方式未改，无新增可写共享状态。"
+        },
+        {
+          "path": "frontend/src/components/SpreadGrid.vue",
+          "status": "checked",
+          "reason": "SpreadJS事件绑定、挂起载入和resize观察拆为helper，异常接入helper且首项用head；restoring期间不发用户事件、pendingLoad结算、批量写入失败回执及销毁顺序保持。"
+        },
+        {
+          "path": "frontend/src/components/wizard/ConditionForm.vue",
+          "status": "checked",
+          "reason": "操作符值需求改hasOperatorValueRequirement，首项用head且缺字段返回冻结EMPTY_FIELD_OPTIONS；IN转单值、操作符禁用和新增行行为不变。"
+        },
+        {
+          "path": "frontend/src/locales/index.ts",
+          "status": "checked",
+          "reason": "语言存储异常直接导入logCaughtError，避免经ui-error形成底层循环；非法/不可读语言仍回默认，持久化失败不阻断内存态切换。"
+        },
+        {
+          "path": "frontend/src/main.ts",
+          "status": "checked",
+          "reason": "Vue全局errorHandler由原始console.error改为白名单logCaughtError，未捕获异常仍被记录但不再直接展开原始对象。"
+        },
+        {
+          "path": "frontend/src/stores/ai.ts",
+          "status": "checked",
+          "reason": "预览重算、身份/锁、镜像合并、前端工具fence等拆为helper并使用head/last/uniq；sessionReady、available、submitFeedback、attachPublishConflict旧契约保留，压缩事件锚点、终态复制、重复执行围栏和ai:chat-request/ai:job-sync安全日志均已核对。"
+        },
+        {
+          "path": "frontend/src/stores/task.ts",
+          "status": "checked",
+          "reason": "发布watch回调拆为publishWatchCallbacks并保持onSnapshot重置单次错误通知、onFinal清墙钟/dispose；removeTask旧action保留，作业事件谓词改名和明细失败降级不改变任务协议。"
+        },
+        {
+          "path": "frontend/src/stores/workspace.ts",
+          "status": "checked",
+          "reason": "reset/patch工作区页状态复制selectedDefs/queryConditions，setSelectedDefs接readonly并用uniq，inWizard旧getter保留；UiEventLifetime.abandoned仍按===true判断，异步任务身份/作废后写回边界不变。"
+        },
+        {
+          "path": "frontend/src/types/condition.ts",
+          "status": "checked",
+          "reason": "数字/日期草案校验拆helper，操作符与条件等价谓词规范命名，JSON解析异常安全记录；canonical条件导出保留，NUMBER/DATE/RANGE错误码和重建冻结语义未改。"
+        },
+        {
+          "path": "frontend/src/types/data.ts",
+          "status": "checked",
+          "reason": "新增冻结EMPTY_ROW_DATA并将parseRowData返回标Readonly，空/非法dataJson仍得空对象；解析失败只记录安全投影，不产生可变共享空状态。"
+        },
+        {
+          "path": "frontend/src/types/definition.ts",
+          "status": "checked",
+          "reason": "EMPTY_FIELD_OPTIONS冻结且parseFieldOptions返回readonly，选项映射复用lodash.map；非数组/非法JSON仍回共享空表，value/code与label/text映射不变。"
+        },
+        {
+          "path": "frontend/src/types/form-schema.ts",
+          "status": "checked",
+          "reason": "字段解析和联动校验拆分，新增冻结EMPTY_FORM_FIELD_OPTIONS并贯通readonly外部选项；未知op恒false、必填选项不可达fail-closed、级联清理和格式/范围校验不变。"
+        },
+        {
+          "path": "frontend/src/types/task.ts",
+          "status": "checked",
+          "reason": "settingsJson解析失败改白名单日志，仍返回null；仅MERGE/REPLACE被接受，未知导入模式不被猜测。"
+        },
+        {
+          "path": "frontend/src/types/tools.ts",
+          "status": "checked",
+          "reason": "select_defs.defCodes改readonly string[]以允许冻结/只读集合进入工作区边界，事件判别联合和其它工具参数结构未改。"
+        },
+        {
+          "path": "frontend/src/utils/ai-dom-tools.ts",
+          "status": "checked",
+          "reason": "DOM角色、snapshot参数和select应用拆helper，谓词改can/should并接入安全日志；区域/元素双层动词收紧、串行writeChain、填值白名单、超时如实失败及风险门不变。"
+        },
+        {
+          "path": "frontend/src/utils/ai-identity.ts",
+          "status": "checked",
+          "reason": "身份读写存储异常直接调用logCaughtError，避免ui-error循环；非法身份仍回null，隐私模式下内存身份继续有效，身份头生成未改。"
+        },
+        {
+          "path": "frontend/src/utils/ai-regions.ts",
+          "status": "checked",
+          "reason": "page首段使用head，verbAllowed改canUseVerb，区域审计按scope/element拆分；重复ref只报一次、缺可访问名、风险降级及root-detached判据均保持。"
+        },
+        {
+          "path": "frontend/src/utils/blocks.ts",
+          "status": "checked",
+          "reason": "只读状态按form/decision/status拆helper，首字段过滤改canShowCardField并用last取文件名；canonical blocks导出保留，已批准/未批准、取消/失败/未执行等真实卡态映射不变。"
+        },
+        {
+          "path": "frontend/src/utils/card-content.ts",
+          "status": "checked",
+          "reason": "表格replace/update/normalize规则文案拆helper，showCardField改canShowCardField；内部字段白名单、i18n插值和非法参数回退plan.rulesText保持不变。"
+        },
+        {
+          "path": "frontend/src/utils/condition-payload.ts",
+          "status": "checked",
+          "reason": "字符串解析和对象序列化异常接入logCaughtError，载荷损坏/不可序列化仍返回原拒绝理由；结构白名单校验与工具执行闸未放宽。"
+        },
+        {
+          "path": "frontend/src/utils/confirm-irreversible.ts",
+          "status": "checked",
+          "reason": "canonical confirmIrreversible导出保持，ElMessageBox的cancel/close明确返回false且不记异常，其它异常安全记录后仍不批准；不可逆确认文案和复选框结构未改。"
+        },
+        {
+          "path": "frontend/src/utils/display-text.ts",
+          "status": "checked",
+          "reason": "信封形状/offset校验和tool_result/generic标签投影拆helper，JSON失败安全记录；完整协议字段、nextOffset一致性、未闭合标签保留/隐藏及Markdown代码区保护语义保持。"
+        },
+        {
+          "path": "frontend/src/utils/error-card.ts",
+          "status": "checked",
+          "reason": "错误卡variant与文案选择拆为ErrorCardText/helper，专属Alert仍返回null；业务码分类、派生后缀、i18n标题/指南/动作和detail来源未改。"
+        },
+        {
+          "path": "frontend/src/utils/excel.ts",
+          "status": "checked",
+          "reason": "EMPTY_ENUM_VALUES冻结并复用head/uniq，列格式、表头和显示设置拆helper；验证器/冻结行等异常安全记录，列宽、校验规则、样例行与Content-Disposition回退不变。"
+        },
+        {
+          "path": "frontend/src/utils/form-draft.ts",
+          "status": "checked",
+          "reason": "写草稿谓词改canWriteDraftKey，每个存储失败catch只调用一次logCaughtError；仅成功写入更新lastWriteAt，250ms节流、失败可重试、读取/清理降级及无组件级失败Set保持。"
+        },
+        {
+          "path": "frontend/src/utils/frontend-tools.ts",
+          "status": "checked",
+          "reason": "参数coerce、恢复任务结局和工作区门拆helper，EMPTY_TOOL_ARGS/EMPTY_STRING_LIST冻结且返回readonly；canonical工具导出保留，可用性/降级回执、任务绑定和表格fence语义不变。"
+        },
+        {
+          "path": "frontend/src/utils/job-watch.ts",
+          "status": "checked",
+          "reason": "通道构造、终态回调和帧处理异常接入helper；SSE不可用仍继续轮询，onFinal Promise失败安全记录，dispose后迟到结果不透传的状态边界未改。"
+        },
+        {
+          "path": "frontend/src/utils/log-caught-error.ts",
+          "status": "checked",
+          "reason": "新增统一投影只含name/code/status及净化stack帧，排除异常首行message；5秒去重、512键上限、源码路径与URL清理完整，使用方均直接导入避免循环。"
+        },
+        {
+          "path": "frontend/src/utils/markdown.ts",
+          "status": "checked",
+          "reason": "renderChunk拆HTML生成、尾语言清理和Mermaid收集，解析/渲染失败接安全日志；fenceLedger finally回滚、sanitize/backfill、未闭合围栏降级和Mermaid源码回退均保持。"
+        },
+        {
+          "path": "frontend/src/utils/parts.ts",
+          "status": "checked",
+          "reason": "内部诊断谓词规范命名、诊断去重复用uniq，提交结果JSON异常安全记录；canonical parts导出保留，只有succeeded帧写submittedValues且first-wins，失败/取消不伪造提交值。"
+        },
+        {
+          "path": "frontend/src/utils/polling.ts",
+          "status": "checked",
+          "reason": "轮询run同步抛错接入logCaughtError，本次执行仍按原出口结束；异步调度、取消和错误由store/watcher承担的边界未改。"
+        },
+        {
+          "path": "frontend/src/utils/publish-mode.ts",
+          "status": "checked",
+          "reason": "importMode解析失败接安全日志，仍返回ok:false及原有人读原因；权威模式解析和不可用时不默认覆盖的判据不变。"
+        },
+        {
+          "path": "frontend/src/utils/resultview.ts",
+          "status": "checked",
+          "reason": "新增冻结EMPTY_RESULT_ROWS并贯通readonly，候选/表格规范化和冲突视图拆helper；版本/kind/status白名单、行列字节三闸、JSON失败fallback和冲突总数截断保持。"
+        },
+        {
+          "path": "frontend/src/utils/sheet-tools.ts",
+          "status": "checked",
+          "reason": "字符截断、条件求值、协作扫描、列诊断和撤销结局拆helper，head/last/uniq替换首尾及去重；canonical sheet导出保留，行指纹/身份闸、部分写入回执、撤销剩余项和预算取消语义不变。"
+        },
+        {
+          "path": "frontend/src/utils/ui-error.ts",
+          "status": "checked",
+          "reason": "userFacingErrorText先走logCaughtError并保留helper re-export，底层模块已改直接导入以断循环；SAFE_BUSINESS_MESSAGE_CODES之外仍回fallback，不向用户泄露原始异常。"
+        },
+        {
+          "path": "frontend/src/utils/ui-lifetime.ts",
+          "status": "checked",
+          "reason": "uiAbandoned改isUiAbandoned并同步guard， lifetime?.abandoned === true布尔契约未改；缺省lifetime仍恒false，作废回执不伪造执行结果。"
+        },
+        {
+          "path": "frontend/src/utils/url-sanitize.ts",
+          "status": "checked",
+          "reason": "新增hostname小写、IPv6方括号/DNS根点规范化，覆盖完整IPv4私网/环回/链路本地及IPv6 ::、::1、fc00::/7、fe80::/10；绝对URL解析失败固定[url]，成功重建不含userinfo/query/hash。"
+        },
+        {
+          "path": "frontend/src/views/AiSettingsView.vue",
+          "status": "checked",
+          "reason": "provider/model首项改head且非空断言均有前置长度条件，请求异常安全记录；canConfirm对cancel/close静默false，其它异常记录，软删回退和安全业务提示不变。"
+        },
+        {
+          "path": "frontend/src/views/DataBrowserView.vue",
+          "status": "checked",
+          "reason": "dataOf返回Readonly，首个定义使用head，区域/项目选项失败分别记录并回空数组；路由defCode优先和页面加载流程未改。"
+        },
+        {
+          "path": "frontend/src/views/ExportWizardView.vue",
+          "status": "checked",
+          "reason": "任务恢复、结果/作业载入、Xlsx构建和下载预检拆helper，head/uniq替代首尾/去重；条件恢复、任务代次、下载binding防旧交付、文件清单未知不判空及UI预算作废回执保持。"
+        },
+        {
+          "path": "frontend/src/views/ImportWizardView.vue",
+          "status": "checked",
+          "reason": "EMPTY_JOBS冻结，任务恢复、上传匹配、发布告警和脏区结算拆helper；cancel/close不记异常，文件清单未知不写回、任务代次防旧watch、权威importMode同步和已建作业真实告警不变。"
+        },
+        {
+          "path": "frontend/src/views/TaskCenterView.vue",
+          "status": "checked",
+          "reason": "筛选提交谓词改canCommitFilterDraft并同步翻页/分页/刷新调用，筛选草稿与已应用值边界不变；继续消费task store旧removeTask公共action。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "首项/末项/去重/映射复用现有lodash head、last、uniq、map，@types/lodash沿用已授权4.17.25；日志直接复用同一helper避免循环，未在这51个文件中新增依赖或以自写集合工具替代库能力。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "本批为Vue/TypeScript，不适用Java函数50行和圈复杂度20门槛；8个共享空集合均冻结并标readonly，Pinia写入前复制，lodash head/last的undefined分支及非空断言前置条件逐项核对，import均为明确命名。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "统一helper仅输出白名单name/code/status和无原始message的stack帧，路径/内部URL fail-closed脱敏；5秒去重与512键上限控制刷屏，form-draft单次记录、cancel/close静默及业务安全fallback保持，原始console.error已替换。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "卡片真实状态、只读回执、默认展开、内部字段隐藏和i18n文案均保持；不可逆确认取消不产生技术日志，上传/选项失败不阻断其它字段，未新增runId/toolCallId等终端文案或无界组件状态，浏览器呈现为NOT_RUN。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "canonical导出和Pinia公共契约恢复；SSE可见性/probeGeneration、历史镜像终态合并、前端工具执行台账/fence、UiEventLifetime、job watch dispose和下载任务binding均逐hunk核对，未改后端API/Redis或放宽异步状态机，真实SSE和异步运行NOT_RUN。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "api/sse仍按完整事件payload解析且增量TextDecoder读取路径未改，非法帧保持null/降级；Markdown仅拆分渲染helper，未闭合围栏、代码区范围、Mermaid源码回退和display-text不完整标签投影保持，无新增二次转码或代理对截断。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "按51个实际暂存路径逐hunk静态复核，agent-1017最终PASS且前次URL未关闭项已修复；公共契约、8处冻结空集合和日志脱敏有源码证据，前端无50/20要求，测试、构建、typecheck、lint、浏览器/E2E、真实SSE/历史恢复/异步状态机均NOT_RUN，门禁留由主会话执行。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:233062d7185237f5d157fdd9e81dbe538e0d72b21946194da54db2450d15ba08",
+      "status": "reviewed",
+      "reason": "当前185个后端AI生产文件及development-standards.md共186个暂存路径已逐文件逐hunk独立静态复审，配置agent-1012、接口agent-1013、session agent-1018、run agent-1025最终结论均PASS；集合presence、JSON/Long兼容、敏感输出、组合线程池、KB 30分钟、24小时会话续期及跨实例状态机问题均已关闭。测试、构建、Maven、真实Redis/Cluster和多实例运行均NOT_RUN，本记录未运行门禁。",
+      "reviewedAt": "2026-11-07T21:22:44+08:00",
+      "reviewer": "K3.1 Pro agent-1012/1013/1018/1025独立静态复审",
+      "specChanges": [
+        {
+          "change": "集合和Map返回统一非null及不可变防御性副本，TaskSlots、TranscriptEntry、FrontendToolResultRequest、RunSnapshot/PendingToolCall等以独立presence位区分字段缺失、非法值、有效空值和非空值。",
+          "reason": "空集合不能同时承担旧数据未知与已确认空两种语义，外部来源集合也不能被共享修改。",
+          "impact": "新增presence字段均为additive，旧构造器和旧读取投影保留；缺失时沿用旧三态/回退判据，合法空集合不再被误判为未同步，嵌套Map/List在写入前复制并只读暴露。"
+        },
+        {
+          "change": "JSON实体、record和构造参数显式声明@JsonProperty，long/Long使用@JsonFormat(STRING)，Map中的ID和时间戳同步字符串化，派生布尔属性按协议需要@JsonIgnore。",
+          "reason": "防止Java字段/访问器重命名隐式改变JSON，并避免JavaScript数值精度损失。",
+          "impact": "JSON输出Long为字符串，Jackson仍可将数字或数字字符串恢复为long/Long；epochMs等读取同时接受Number和数字字符串，旧前端字段名不变，合法双方向转换不依赖全局配置。"
+        },
+        {
+          "change": "ProviderCommand.apiKey改为WRITE_ONLY，ProviderView.baseUrl停止JSON输出，实体敏感字段和record自动toString改为白名单或长度摘要，AiProvider等敏感路径/keyLast4不进入toString。",
+          "reason": "明文密钥、内部地址、参数正文、消息正文和上下文不得经API、日志或自动toString泄露。",
+          "impact": "apiKey仅写入不读出，ProviderView保留业务必需字段但隐藏baseUrl；TranscriptEntry嵌套ToolCallView/SegmentView只输出ID、类型、名称和argumentsLength/textLength，ProviderRuntime/ToolExecutionEnvelope等不输出ChatModel、options或上下文正文。"
+        },
+        {
+          "change": "Lombok实体由@Data/@Value改为@Getter/@Setter及显式@ToString，禁止Lombok生成equals/hashCode；现行兼容API保留旧签名和委托且不加@Deprecated，development-standards.md同步集合、JSON、线程池、TTL和资源释放规则。",
+          "reason": "隐式相等性可能错误纳入敏感或框架字段，废弃标记与现行兼容委托职责冲突，规范需与实现一致。",
+          "impact": "JPA/Jackson实体保持身份与输出边界，旧公开方法和测试调用继续可用；仅真正无消费者的死代码删除，documented现行兼容入口不视为废弃，静态导入和通配import同步清理。"
+        },
+        {
+          "change": "线程池改为实例/Spring Bean中的固定有界组合，AiModelConfig提供按精确Bean名称条件装配的执行器，LeaseService固定2线程且最多1024个续租登记，ConfirmGate/SpToolCallingManager/CancelledRunFinalizer区分容器池与轻量自管池。",
+          "reason": "静态共享池、无界任务及继承覆写线程池会造成跨Context关闭、资源泄漏和容量不可控。",
+          "impact": "ScheduledThreadPoolExecutor仅作组合委托，线程/队列/拒绝策略/回收固定；@Qualifier与Bean name逐一匹配，容器池不重复销毁，自管池在@PreDestroy关闭，任务和订阅分别释放并恢复中断。"
+        },
+        {
+          "change": "KB缓存统一30分钟TTL，文档、文档ID集合、manifest和generation在读取、304及发布路径续期，RedisKbCacheStore新增touch并给计数器设置同样TTL。",
+          "reason": "KB是刷新型缓存，不应使用7天或永久数据，304未修改也必须延续有效缓存生命周期。",
+          "impact": "命中、未修改、重建和代次递增均回到30分钟，未命中不创建数据；旧索引在刷新失败时继续服务，release/generation fence不变，真实TTL核验NOT_RUN。"
+        },
+        {
+          "change": "AI对话数据采用24小时滑动TTL和60秒Redis跨实例节流，SessionActivityRenewal合并显式run/current/active/session-runs全历史并限制128 run、1024枚举项、4096续期键及64键批次；后台纯读不续期，purge guard统一隔离。",
+          "reason": "真实用户活动应续期全部会话关联数据，高频/多实例续期需共享节流且不能复活删除数据或把后台读取冒充活动。",
+          "impact": "transcript、RunStore、AiSessionService和上下文事件共用SET NX PX窗口及owner条件释放；严格校验pipeline回包，dataKey必须TRUE，超限/异常失败；pending/due/短租约保留各自TTL，RunStore后台快照纯读且FAILED不返回成功。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiConfigSeeder.java",
+          "status": "checked",
+          "reason": "公开seed保留并委托isSeedApplied，写种子拆出saveSeedProvider且私有布尔规范化；事务锁、用户行保护、no-op不发版本及模型补齐顺序不变，DEBUG均有开关。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiConfigService.java",
+          "status": "checked",
+          "reason": "Defaults/AvailableModel等显式JSON字段及Long字符串，ConfigSnapshot集合@NonNull并防御复制；旧布尔委托、last-good快照保留，provider状态Map移除baseUrl且空列表非null。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiConfigWriter.java",
+          "status": "checked",
+          "reason": "Provider/Model/Defaults命令显式JSON字段，apiKey WRITE_ONLY，ProviderUpdate安全toString；14处isNotBlank及prepare/apply拆分保持code不可变、origin换绑、事务版本和审计顺序。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiConnectionProbe.java",
+          "status": "checked",
+          "reason": "ProbeResult显式JSON、latencyMs字符串及models非null副本，Optional解析区分非法响应与有效空数组；4处hasText修复，稳定错误码和有界UTF-8响应处理不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiEndpointGuard.java",
+          "status": "checked",
+          "reason": "元数据主机匹配复用ArrayUtils.contains，DNS失败返回新建空InetAddress数组并交探活报UNREACHABLE；私网/元数据拦截和安全错误码未放宽。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiKeyCipher.java",
+          "status": "checked",
+          "reason": "4处hasText改isNotBlank，KEK缺失/非法以新建空数组表示且requireKek失败关闭；Hex指纹、AAD和last4契约不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiModelCatalog.java",
+          "status": "checked",
+          "reason": "CatalogResult显式JSON且models非null不可变，readCache Optional区分缺失/异常与合法空列表；Redis失败仍按未命中，缓存写失败不影响真实探活。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiModelConfig.java",
+          "status": "checked",
+          "reason": "新增三个按精确name条件的执行器Bean，工具超时时使用SynchronousQueue/AbortPolicy，两个调度器固定单线程并启用回收/取消出队；与三处@Qualifier匹配且容器管理生命周期。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiModelResolver.java",
+          "status": "checked",
+          "reason": "providerModels空值以不可变List.of补默认，显式modelId、默认启用模型及首个启用模型选择顺序未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiProperties.java",
+          "status": "checked",
+          "reason": "effectiveSessionTtl将缺省/非法配置回24小时并限制有效值不超过24小时，上下文/KB校验拆helper；原配置键、阈值和启动失败语义保持。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiProviderRegistry.java",
+          "status": "checked",
+          "reason": "两处hasText修复，Overrides空值复用ObjectUtils，runtimeKeys空时Set.of；runtime复用、options覆盖和参数范围校验不变，Consumer显式导入。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/ProviderRuntime.java",
+          "status": "checked",
+          "reason": "record新增白名单toString，仅输出providerId/providerCode/modelId，不包含ChatModel、OpenAiChatOptions或请求覆盖参数，避免配置与敏感运行态经日志泄漏。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/RedisAvailability.java",
+          "status": "checked",
+          "reason": "私有awaitProbe改isProbeAvailable但single-flight CAS、超时和中断恢复不变；可用性翻转WARN保留Throwable，持续失败不重复DEBUG。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/db/AiConfigAudit.java",
+          "status": "checked",
+          "reason": "@Data改@Getter/@Setter/@ToString以避免Lombok equals，字段显式@JsonProperty且id字符串；actor/diffJson排除toString，JPA审计映射不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/db/AiProvider.java",
+          "status": "checked",
+          "reason": "实体不再使用@Data，id显式字符串JSON，baseUrl/completionsPath/modelsPath/keyLast4均排除toString；keyCipher/keyFingerprint仍@JsonIgnore，isKeyDeclared派生属性关闭。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/db/AiProviderModel.java",
+          "status": "checked",
+          "reason": "@Data拆为Getter/Setter/ToString，id/providerId字符串化且所有JSON字段显式命名；default字段保持default，不再隐式生成equals/hashCode。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/db/AiSetting.java",
+          "status": "checked",
+          "reason": "实体改Getter/Setter/ToString并显式settingKey/valueJson/updatedAt字段，消除Lombok equals；复合主键和JSON设置内容映射未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/CompactionFuse.java",
+          "status": "checked",
+          "reason": "allowsSummary旧公开入口委托canSummarize，config/state/circuit空值复用ObjectUtils；OPEN冷却、HALF_OPEN、失败计数和成功闭合不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ContextBreakdown.java",
+          "status": "checked",
+          "reason": "usage取值改MapUtils.getInteger并钳非负，消息空判断复用CollectionUtils；system/tools单列和used汇总不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ContextBreakdownService.java",
+          "status": "checked",
+          "reason": "构造器改Lombok RequiredArgsConstructor，measuredAtMs/lastAtMs输出Long字符串；measured旧公开访问器调用保持，端点摘要结构不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ContextCompactor.java",
+          "status": "checked",
+          "reason": "决策/L2/L3/提交拆helper，压缩事件atMs改字符串，noop空消息统一List.of；滞回、HITL降级、熔断、CAS重试和公开Plan.summarised均保持。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ContextEstimator.java",
+          "status": "checked",
+          "reason": "文本/消息/schema空判断改Commons，CJK与ASCII估算、SYSTEM去重及工具schema计量算法未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ContextLimitResolver.java",
+          "status": "checked",
+          "reason": "ResolveResult显式limitTokens/source，known/isKnown派生属性@JsonIgnore且旧known保留；provider必需和UNKNOWN回退不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ContextMeter.java",
+          "status": "checked",
+          "reason": "lastMeasured/isLastMeasured派生属性@JsonIgnore并保留旧入口，usage空值补0；空帧忽略、脏usage判据和completion最大值不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ContextOverflow.java",
+          "status": "checked",
+          "reason": "仅将空文本判断替换为StringUtils.isEmpty，超限关键词小写匹配与多文本扫描逻辑不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ContextState.java",
+          "status": "checked",
+          "reason": "record全字段显式JSON，atMs/openUntilMs/providerId/version字符串化，派生measured等@JsonIgnore且旧委托保留；脏HASH宽松解析不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ContextSummaryClient.java",
+          "status": "checked",
+          "reason": "runtime modelId和摘要正文空白判断改StringUtils，摘要仍需闭合标签；本轮runtime限定、length拒绝及空摘要失败关闭不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ContextTrigger.java",
+          "status": "checked",
+          "reason": "upgradeAllowed、hardOverflow及hysteresisUnlocked旧公开重载全部委托新is名称；升级逃逸和输出预留分母判据一致。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ConversationTurns.java",
+          "status": "checked",
+          "reason": "空集合及保护集合默认值复用Commons，空输入List.of；UserMessage切段、近期轮pin和保护ID扩窗不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/HardTrim.java",
+          "status": "checked",
+          "reason": "空消息判断改CollectionUtils且空Plan统一非null列表；system前缀、tool配对和受保护run硬裁规则未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/MemoryWindow.java",
+          "status": "checked",
+          "reason": "messages/Budget/protectedRunIds空值改ObjectUtils默认实现；绝对token/count预算和Drop裁剪顺序保持。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/RedisContextStateStore.java",
+          "status": "checked",
+          "reason": "PendingCompaction显式JSON、ledgerEvents不可变副本及event只读Map，熔断首项getFirst；CAS参数、代次校验、空事件和续期降级不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/RollingSummarizer.java",
+          "status": "checked",
+          "reason": "分段摘要、合并和Plan构建拆SummaryWork，空消息统一List.of；空/异常摘要不变更、请求计数和超预算保留段语义不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/SystemMessages.java",
+          "status": "checked",
+          "reason": "system空判断改CollectionUtils，空系统段仍返回原body引用；非空system先于body不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ToolResultClearing.java",
+          "status": "checked",
+          "reason": "slot/计划/替换拆分且空消息统一List.of；keepToolPairs、活跃run保护、占位符和savedTokens非负钳制保持。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ToolResultShrink.java",
+          "status": "checked",
+          "reason": "ShrinkPlan/SlotRewrite拆分且空消息统一List.of；三次收窄、MIN_KEEP、originalChars取大值及非法信封跳过不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/feedback/AiFeedback.java",
+          "status": "checked",
+          "reason": "JPA通配import展开且@Data改Getter/Setter及onlyExplicitlyIncluded ToString，仅输出ID、租户用户、message/session和rating；正文、原因和摘录不进入日志，唯一约束不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/feedback/ExcerptGuard.java",
+          "status": "checked",
+          "reason": "敏感判断改isSensitive并保留旧sensitive委托，空文本用StringUtils；高置信凭据识别与调用方脱敏行为不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/ConditionsForm.java",
+          "status": "checked",
+          "reason": "QUERY_COND求值、候选草案和confirm门禁拆分，草案立即park且构建失败停止条件表；空集合/私有record规范化，明确留空、取消和未决fail-closed不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/DefinitionSelectionForm.java",
+          "status": "checked",
+          "reason": "导航决策拆NavigationDecision且createdInBatch先判null，parkAdvanceIfDue旧入口委托shouldParkAdvance；一次重试、页面归属和批量去重不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/ExportConditionWorkflow.java",
+          "status": "checked",
+          "reason": "Plan列表非null不可变，readyToAdvance委托canAdvance；SET/EXPLICIT_UNSET/UNDECIDED三态和EXPORT空白全量判据不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/FormAttachmentStore.java",
+          "status": "checked",
+          "reason": "Attachment显式JSON字段、size字符串及安全toString，storagePath不进摘要；附件登记协议字段保持，文件路径不进入日志。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/FormIssue.java",
+          "status": "checked",
+          "reason": "record构造器以StringUtils保证key/message非null，code和结构化错误JSON形状未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/FormOptionSource.java",
+          "status": "checked",
+          "reason": "字段/层级选项源以StringUtils处理父值和标签，无结果List.of；非法父值不回落全量，异常和排序规则不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/FormOptionSourceRegistry.java",
+          "status": "checked",
+          "reason": "未知sourceId返回List.of，supports委托isSupported；非法来源与合法空选项仍可区分，API数组非null。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/GenerativeFormAttachmentController.java",
+          "status": "checked",
+          "reason": "上传校验/存储/旧件回收拆分，响应字段不变；登记失败回收新文件、新件成功后再删旧件及fieldKey先校验不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/GenerativeFormGuard.java",
+          "status": "checked",
+          "reason": "条件步骤私有门继续调用保留的公开conditionsStepAllowed；QUERY_COND唯一放行和旧兼容委托共用判据。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/HostForm.java",
+          "status": "checked",
+          "reason": "park/parkAll改should命名，挂起写入拆isParkStateSaved；失败逐条converge、合成指令不入记忆及正文/metadata顺序不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/RedisFormAttachmentStore.java",
+          "status": "checked",
+          "reason": "pipelineGet Optional区分未执行与有效结果，批量/逐件续期回退保持；空列表/快照不可变，读失败不误当空附件。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/TaskTypeForm.java",
+          "status": "checked",
+          "reason": "宿主调用改isParkEnabled/hasIssued/shouldPark，参数空白判断改StringUtils；非法type只发一次TASK_TYPE表且正文/metadata保留。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java",
+          "status": "checked",
+          "reason": "等待准备/轮询/心跳/结束拆AwaitState，重试调度器改@Qualifier容器Bean加轻量自管回退；心跳不再续24小时数据，自管池独立关闭，Submission/ResumeTrigger显式JSON。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ContextFieldGate.java",
+          "status": "checked",
+          "reason": "page/taskType/taskStatus/step空值处理改StringUtils，extra空Map复用MapUtils；原未知字段理由、步骤空串语义和extra可变副本边界不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/InputSanitizer.java",
+          "status": "checked",
+          "reason": "SanitizeResult新增isChanged并保留changed旧委托，两个派生属性均@JsonIgnore；文本归一和字符差值协议不产生重复JSON。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/RunContextRefresher.java",
+          "status": "checked",
+          "reason": "supports旧入口委托isSupported，create_task任务ID以字符串写入extra并保留绑定/候选事实；草案写失败限频WARN，页面/UI区域同步规则不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "工具批次准备/执行/结算和预算拆ToolBatchState，工具超时池改精确@Qualifier注入并区分自管池；pre/post、幂等、条件闸、挂起顺序和关闭边界均静态复核。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolCallEndTrace.java",
+          "status": "checked",
+          "reason": "仲裁谓词改isArbitrationRequired，Map/String空值复用Commons；BACKEND直发、观测认领去重、sheet additive元数据和DEBUG开关不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolExecutionEnvelope.java",
+          "status": "checked",
+          "reason": "改record并显式JSON/Long字符串，context构造和访问均防御只读副本，toString仅数量与安全标识；fromToolContext缺失返回Map.of，restorableBy派生属性关闭且旧兼容保留。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolPreflightService.java",
+          "status": "checked",
+          "reason": "任务类型、最新预检、创建defCodes/条件及影响文案拆helper；创建与续任务pre-check事实分离、条件残缺拒绝和i18n安全回退不变，resultViewProviders空列表非null。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolResourceLocks.java",
+          "status": "checked",
+          "reason": "heldElsewhere/enabled/supports旧入口均保留并JsonIgnore派生属性，释放改用isReleased；任务/作业锁顺序、锁不可用降级及失败限频WARN保持。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolTargetResolver.java",
+          "status": "checked",
+          "reason": "supports委托isSupported，任务items空值List.of且Verdict.detail非null；四个作业工具目标归属和参数解析失败拒绝不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolUnknownReconciler.java",
+          "status": "checked",
+          "reason": "Reconciliation.isAdopted与旧adopted共存且JsonIgnore，空台账Map/result文本 Commons化；UNKNOWN不伪成功、台账证据与前端跳过逻辑不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/history/ConversationTranscriptStore.java",
+          "status": "checked",
+          "reason": "TTL改effectiveSessionTtl并接入统一SessionActivityRenewal，追加Lua不再逐键续期而由成功GET触发；分页条目副本、游标、截断及失败限频保持。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/history/SyntheticMessages.java",
+          "status": "checked",
+          "reason": "合成消息识别和去除纠正指令复用Commons，空结果List.of；Compaction标记和原文顺序不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/history/TranscriptEntries.java",
+          "status": "checked",
+          "reason": "assistant/tool条目生成和preflight合并拆helper，segments以presence而非null判空；真实状态证据、失败事实、Map空实现和entryId稳定性不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/history/TranscriptEntry.java",
+          "status": "checked",
+          "reason": "record显式JSON/Long字符串并新增三个additive presence，嵌套集合只读副本；toString只留安全标识/数量，参数和segment正文仅长度，旧26参构造器保留。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/AiKbController.java",
+          "status": "checked",
+          "reason": "构造器改RequiredArgsConstructor，refreshNow(true)旧公开调用保持；status/refresh端点和响应不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/CachedKbSource.java",
+          "status": "checked",
+          "reason": "租约调度改组合有界执行器，刷新轮次拆分并保持ETag/SHA/发布fence；304文档/索引/manifest续期接入30分钟策略，close只释放自管调度器。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/HttpKbSource.java",
+          "status": "checked",
+          "reason": "env/ETag/Authorization/baseUrl空白处理复用StringUtils；条件请求、鉴权失败不泄密和超时预算不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbCache.java",
+          "status": "checked",
+          "reason": "旧锁/发布/代次布尔入口全部保留委托，doc/docIds/manifest/generation读取调用touch续30分钟；Lua fence和空docIds Set.of不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbCacheStore.java",
+          "status": "checked",
+          "reason": "新增touch(key)续期接口并由Redis实现30分钟TTL，既有读写/Lua接口不变，为KB 304和读取续期提供统一出口。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbDoc.java",
+          "status": "checked",
+          "reason": "sections/chunks先补List.of再copyOf，null与空输入均不可变；withMeta复用正文/切块。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbDocMeta.java",
+          "status": "checked",
+          "reason": "record各组件显式JsonProperty且保留updated_at/aliases_en，列表非null不可变、summary默认空串；withSha和展示回退不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbLookupResult.java",
+          "status": "checked",
+          "reason": "字段显式JSON，suggestions不可变非null，answer/error默认空串；hit/notReady/disabled真实状态不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbManifest.java",
+          "status": "checked",
+          "reason": "version/generated_at/docs显式命名且非null不可变，id/title校验改StringUtils；重复id和非法文档失败不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbReadResult.java",
+          "status": "checked",
+          "reason": "字段显式JSON，toc/candidates不可变非null，text/error默认空串；分页nextOffset/truncated协议不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbSampleSeeder.java",
+          "status": "checked",
+          "reason": "seedIfAbsent旧入口委托isSeedApplied，资源缺失跳过、锁后重判和staging原子替换不变，DEBUG加开关。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbSearchHit.java",
+          "status": "checked",
+          "reason": "搜索命中record各字段显式JsonProperty，docId/title/section/snippet/updatedAt/match协议名称不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbSearchResult.java",
+          "status": "checked",
+          "reason": "字段显式JSON且hits/searchedTerms/suggestions不可变非null，error默认空串；ok/noMatch/lowConfidence状态不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbService.java",
+          "status": "checked",
+          "reason": "refreshNow/ready旧入口委托新名，调度改组合BoundedScheduledExecutor且刷新/索引/搜索拆分；单飞、旧快照、每4次WARN、引用计数和停止释放不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbSource.java",
+          "status": "checked",
+          "reason": "RefreshBudget.expired委托isExpired，ManifestFetch.contents以Map.of补null后copyOf；deadline与不可变内容契约不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbTerm.java",
+          "status": "checked",
+          "reason": "字段显式JSON，aliases非null不可变、answer默认空串；name/section映射不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbText.java",
+          "status": "checked",
+          "reason": "fits旧入口委托canFit，distinctTerms空结果List.of且空白过滤改StringUtils；8000预算、清理/包装和去重顺序不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbTools.java",
+          "status": "checked",
+          "reason": "私有fitsModelSide改canFitModelSide，未就绪只记录通用WARN且模型得固定UNAVAILABLE；页面缩减和next_offset一致性不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/LocalDirKbSource.java",
+          "status": "checked",
+          "reason": "文件读取复用Commons IO并拆ResolvedDoc，fetchContent直接返回文本；路径逃逸、缺文失败、SHA和budget检查不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/MarkdownChunker.java",
+          "status": "checked",
+          "reason": "BlockScan/assembleChunks拆分，栈首尾getLast/removeLast，空结果List.of；围栏/表格/标题层级和chunk边界不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/RedisKbCacheStore.java",
+          "status": "checked",
+          "reason": "CACHE_TTL固定30分钟并用于写入、touch、generation/incr，空HASH Map.of、HDEL空守卫和计数null补0；failure保留cause且不再逐次DEBUG。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/memory/IdentityBoundChatMemoryAdvisor.java",
+          "status": "checked",
+          "reason": "toolContext缺失统一Map.of并直接构造信封，denied改isDenied；无身份读空/写清拒绝及RunIdentityScope边界不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/memory/MemoryTurn.java",
+          "status": "checked",
+          "reason": "runId空白校验改StringUtils，非法归属仍构造抛出/of返回null；不伪造run。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/memory/MemoryWindowSnapshot.java",
+          "status": "checked",
+          "reason": "messages先List.of补null再copyOf，version/generation及不可变快照语义保持。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/memory/ReasoningOrigin.java",
+          "status": "checked",
+          "reason": "providerId显式JSON字符串且metadata写入同步toString，空metadata Map.of；已有来源键不重复盖章逻辑不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/memory/RedisChatMemoryRepository.java",
+          "status": "checked",
+          "reason": "merge拆prepare/stage/CAS，messages空值统一List.of，未变化不写staging，空payload直接delete CAS；代次放弃复活、失败清理和purge fail-closed不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/memory/RunMemoryMerge.java",
+          "status": "checked",
+          "reason": "前缀分区/run块/排序合并拆分，空块List.of；摘要替换、所有权、清除单调和tool配对裁剪不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/memory/SessionKeyCodec.java",
+          "status": "checked",
+          "reason": "conversationId空白校验改StringUtils，非法id仍抛同一异常；hash tag转义与Cluster同槽不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/observe/AiTrace.java",
+          "status": "checked",
+          "reason": "MDC空值/数字解析复用Commons并修正apply格式，Callable显式导入；trace上下文捕获恢复和事件字段清理不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/observe/LogSampling.java",
+          "status": "checked",
+          "reason": "新增按类别Guava RateLimiter的60秒一次canAcquire，仅控制诊断日志频率不改变业务控制流；用于本地间接异常WARN采样，不冒充跨实例会话节流。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/observe/RedisDegradation.java",
+          "status": "checked",
+          "reason": "降级事件名空白校验改StringUtils，仍拒绝无名计数；Micrometer指标映射不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/observe/SettlementObservationStore.java",
+          "status": "checked",
+          "reason": "properties空值ObjectUtils，claim/release/purge/TTL异常改分类采样WARN并保留Throwable；观测缺失不阻断结算及token所有权不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/resultview/ListTasksResultViewProvider.java",
+          "status": "checked",
+          "reason": "历史行解析由nullable Map改Map.of空实现，数字解析NumberUtils，视图构建失败限频WARN；无resultView时回退原文和行字段白名单不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/resultview/ResultView.java",
+          "status": "checked",
+          "reason": "columns/actions空判断改CollectionUtils，非空才输出字段；ResultView Map协议不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/resultview/ResultViewColumn.java",
+          "status": "checked",
+          "reason": "options非空才List.copyOf输出，空判断复用CollectionUtils；列key/type/label/width结构不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/resultview/ResultViews.java",
+          "status": "checked",
+          "reason": "文本/列校验改StringUtils，options及嵌套空Map/List改不可变空实现；非法列丢弃、整体fallback和文本脱敏不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/CancellationRegistry.java",
+          "status": "checked",
+          "reason": "degradedCancels以同一锁完成过期清理/容量检查/新增，新增不超4096且同slot可更新；取消监听异常采样WARN，Redis/本地取消事实与TTL边界不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/CancelledRunFinalizer.java",
+          "status": "checked",
+          "reason": "取消终局重试调度器改精确@Qualifier注入，轻量null回退创建单线程自管池并shutdownNow；公开构造器保留，终局清理和absent复核不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ClientRequestRegistry.java",
+          "status": "checked",
+          "reason": "完成查询改isCompleted并保留幂等身份维度，登记TTL仍以较短配置和7天上限约束；clientRequestId/runId完成事实不被后台续期伪造。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/CreateTaskDraftStore.java",
+          "status": "checked",
+          "reason": "草案条目集合@NonNull并保证读取空实现，RunStore/Redis不可用分别限频WARN；create_task结构化候选跨轮回退和身份隔离不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/FrameSizeLimiter.java",
+          "status": "checked",
+          "reason": "字段join、数组长度、末块访问和空字符串复用Commons，DEBUG加开关；逐字段预算、序列化探测、二分截取和超标标记算法未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/FrameWakeListener.java",
+          "status": "checked",
+          "reason": "register改isRegistered并拆installSubscription，身份捕获和bucket代次保持；订阅建立/提升/释放DEBUG均加开关，最后订阅者语义不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/LeaseKeys.java",
+          "status": "checked",
+          "reason": "jobType空白校验改StringUtils，非法类型仍抛CodedIllegalArgumentException；任务/作业锁键形状和租户边界不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/LeaseService.java",
+          "status": "checked",
+          "reason": "acquired/readOnly/releaseIfHeld旧公开委托及JsonIgnore恢复，续租固定2线程、同锁1024原子容量上限和停止登记；epoch单调、60秒回收、异常采样WARN及旧构造器不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/PendingToolCall.java",
+          "status": "checked",
+          "reason": "全字段显式JSON及Long字符串，preflight/sheetMeta有独立additive presence和只读非null Map；旧状态/结果字段和幂等信息不删。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/PromptRulePacks.java",
+          "status": "checked",
+          "reason": "任务/导航/条件/导出及表格读写规则拆为独立append helper，工具集合驱动的提示词内容、顺序和禁用边界不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RedisFrameStore.java",
+          "status": "checked",
+          "reason": "精确ID XADD+EXPIRE合并单键Lua，未知回包须同帧ID且PTTL>0并不超过min(对话TTL,7天)才认归档成功；24小时默认、无PERSIST及采样WARN保持。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RedisFrameWakeBus.java",
+          "status": "checked",
+          "reason": "容器、订阅池、派发池分别独立关闭，初始化失败destroy并addSuppressed；订阅派发异常采样WARN、中断恢复及容器所有权不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "首轮setup/execution/drive及续跑清理拆helper，AiTrace bind后立即进入finally；保活、驱动权、取消登记、信标和trace分别释放，toolCallingAllowed旧公开委托恢复。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeService.java",
+          "status": "checked",
+          "reason": "CancelAdmission统一持有会话门/租约，denied前取资源并在finally按租约→会话门逆序释放；locale、互斥、registry、trace和身份作用域独立清理，派生JSON属性忽略。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunRegistry.java",
+          "status": "checked",
+          "reason": "本地订阅回收谓词改isReclaimable并规范布尔命名，空闲判定和registry清理语义不变，未引入新的共享事实源。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunSnapshot.java",
+          "status": "checked",
+          "reason": "快照及FrozenParams显式JSON/Long字符串，messageJson/inFlight/context/resumedBy/assistantMetadata增加presence和防御副本；旧字段及恢复协议保持。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java",
+          "status": "checked",
+          "reason": "快照/挂起/恢复流程拆helper，后台快照纯读不触发统一续期，业务活动入口对FAILED返回false；CAS、pending、全历史索引和purge隔离已静态复核。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SessionActivityRenewal.java",
+          "status": "checked",
+          "reason": "新增统一60秒SET NX PX窗口、24小时全历史续期和purge guard，128/1024/4096总量及64键分批有界；pipeline严格回包，dataKey必须TRUE，缺失/类型错/后续失败均不RENEWED。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SessionKeyRegistry.java",
+          "status": "checked",
+          "reason": "会话键登记/读取布尔方法规范命名并保留身份作用域，session/run索引生命周期及删除安全不变，统一活动枚举可复用其全量run集合。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java",
+          "status": "checked",
+          "reason": "reasoningEnd/textStart/textEnd旧公开入口恢复，emitLock同时拦截terminalFrameSeen/terminating后心跳；epochMs兼容Number/数字字符串，共享写出/投递/attach调度器分别释放。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/StartupResumeRunner.java",
+          "status": "checked",
+          "reason": "启动扫描/接管/死亡判定拆helper，定时任务与执行器分别关闭且异常不互相阻断；扫描失败按活跃不接管、租约fence和后台不续用户活动语义不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/StreamViolationException.java",
+          "status": "checked",
+          "reason": "流违规查询改isBrokenStream，异常类型和对外安全错误映射不变，不把协议破坏伪造成正常终帧。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/StreamWatchdog.java",
+          "status": "checked",
+          "reason": "close按取消轮询→主任务→监听器分别保护并采样WARN，身份scope/tick异常限频；取消监听和上游dispose互不妨碍。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ToolActivityBeacon.java",
+          "status": "checked",
+          "reason": "信标等待/布尔谓词规范命名并保持工具活动观测边界，关闭和信号通知不改变真实执行结局。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/TurnKeepalive.java",
+          "status": "checked",
+          "reason": "生命周期锁、acceptingEmits和generation共同串行化停止/排程，实际出帧锁内复核；stop后不能开始新心跳，发送失败仅采样WARN。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/UpstreamErrorClassifier.java",
+          "status": "checked",
+          "reason": "错误消息匹配改isMessageContains并保留Throwable因果遍历，原上游分类、重试/断流判定和安全摘要不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/UsageDetails.java",
+          "status": "checked",
+          "reason": "可选usage维度提取失败改分类采样WARN，仍不影响本轮；真实usage字段和缺失维度回退不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/AiSessionPurgeService.java",
+          "status": "checked",
+          "reason": "purge准备/执行/结束拆分，枚举/guard/H2失败均在Redis删除前中止，身份不匹配run跳过；guard所有权、验证调度、deferred/errors和memory证据保持。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/AiSessionService.java",
+          "status": "checked",
+          "reason": "成功GET历史/上下文接入统一续期，仍要求无failureCause、2xx和精确路径；会话创建/读取业务活动与后台重试分离，purge拒绝不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/RedisClusterScanSupport.java",
+          "status": "checked",
+          "reason": "Cluster扫描辅助仅规范空值处理，游标、页大小和终止边界未改，未引入KEYS或无界SCAN。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/SessionGate.java",
+          "status": "checked",
+          "reason": "会话门获取/释放及busy判断拆helper并规范布尔名，owner代次与跨实例互斥不变；denied和获取异常均能释放已持有资源。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/SessionPurgeDatabase.java",
+          "status": "checked",
+          "reason": "数据库删除辅助仅规范空值/布尔处理，租户用户条件和反馈删除顺序未改，仍作为Redis purge前置事实。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/SessionPurgeGuard.java",
+          "status": "checked",
+          "reason": "retainOrArmIfOwner/disarmQuietly旧入口保留并委托is名称，guard TTL有效值与owner前缀校验不变；续期入口armed跳过、读异常失败。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/SessionPurgePendingStore.java",
+          "status": "checked",
+          "reason": "pending Lua写入/CAS统一PX，due原子ZADD+PEXPIRE，普通三参与退役四参语义保持；AcquireResult.acquired旧委托及JsonIgnore保留，腐败记录隔离和attempts上限不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/SessionPurgeRetryRunner.java",
+          "status": "checked",
+          "reason": "重试候选处理拆分并保持HEAD acquired()/release()旧契约，roundLive=false→stopDriving→release逐项执行；过期、耗尽量和失败pending保留，后台不触发用户续期。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/slot/ConditionAssessment.java",
+          "status": "checked",
+          "reason": "无效字段事实改私有INVALID_FACTS哨兵，集合空实现统一；未知键/残缺字段仍UNDECIDED不当作全量，scopeKeys和条件事实解析不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/slot/ConditionCommand.java",
+          "status": "checked",
+          "reason": "defCode/conditionJson空白归一改StringUtils，SET无JSON仍抛出；命令三态校验不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/slot/DefinitionSlotCatalog.java",
+          "status": "checked",
+          "reason": "定义/选项集合空实现统一，options_json异常限频WARN；不可枚举选项按缺失处理且字段映射不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/slot/SlotDefinition.java",
+          "status": "checked",
+          "reason": "record显式JSON，SlotField.isKey映射仍key且旧key()@JsonIgnore，单主键getFirst；字段/选项结构不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/slot/TaskIntent.java",
+          "status": "checked",
+          "reason": "新任务/导出意图空白判断改StringUtils，合成消息排除和意图识别规则不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/slot/TaskSlotParser.java",
+          "status": "checked",
+          "reason": "选择与条件解析拆SelectionResolution/ConditionResolution，首项getFirst和空集合统一；歧义不猜、裸值唯一主键/合法候选约束不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/slot/TaskSlotResolver.java",
+          "status": "checked",
+          "reason": "新增PageSelection presence区分未同步与权威空，旧pageSelectedDefCodes仅作列表投影；补全参数/条件拆helper且失败保留原文，任务条目回退不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/slot/TaskSlots.java",
+          "status": "checked",
+          "reason": "新增undecidedDefCodesPresent additive位，所有列表非null副本，旧七参/三参构造器保留；缺失走旧覆盖判据，显式空表示已核对无缺口，派生JSON忽略。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tenant/RunKeyScope.java",
+          "status": "checked",
+          "reason": "身份/runId/key形态判断改StringUtils，仍拒绝无身份、空白和花括号；hash tag和索引解析兼容不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tenant/TenantIdentityFilter.java",
+          "status": "checked",
+          "reason": "Spring hasText替换为Commons isNotBlank，contextPath/尾斜杠规范化复用StringUtils；身份头缺失/未登记仍按原错误码拒绝。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tenant/TenantUserDirectory.java",
+          "status": "checked",
+          "reason": "tenantId/userId显式JSON字符串，users空值List.copyOf且NON_EMPTY，exists旧入口委托isRegistered；目录内容和require校验不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/AiContext.java",
+          "status": "checked",
+          "reason": "@Data改Getter/Setter及白名单ToString，taskId显式字符串，toMap同步字符串并给extra只读副本；仅taskId进入日志摘要，页面字段协议不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/AiToolNames.java",
+          "status": "checked",
+          "reason": "工具名空白和已知集合判断改StringUtils，ConfirmTool.of仍Optional.empty，工具名协议不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ContextBuilder.java",
+          "status": "checked",
+          "reason": "页面未同步改私有UNSYNCED_SELECTION哨兵并复用PageSelection三态，安全编码排序拆helper；序列化失败限频WARN且回退文本不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/FrontendToolGuard.java",
+          "status": "checked",
+          "reason": "新增isSupported/isStructuredResult规范入口并保留旧委托，Verdict显式JSON且retryable派生属性JsonIgnore；问题列表副本和拒绝文案不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/PromptDelimiters.java",
+          "status": "checked",
+          "reason": "空文本/空标签数组复用Commons，标签中和和非法空白名称拒绝不变，未改变提示词边界处理。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/SheetAudit.java",
+          "status": "checked",
+          "reason": "审计数值字段及atMs改字符串，sanitize空Map/样本统计和台账写入限频WARN；covers旧入口委托isCovered，白名单元数据不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/SheetSwitches.java",
+          "status": "checked",
+          "reason": "read/write/allows派生属性规范并JsonIgnore且旧委托保留，披露与执行共用isAllowed；read/write双闸及disabledGate原因不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/SheetWriteGuard.java",
+          "status": "checked",
+          "reason": "undo参数校验拆inspectUndo，JSON空白和字段/操作符判断改StringUtils；撤销只认defCode、写工具闭集和结果拒绝语义不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolCategory.java",
+          "status": "checked",
+          "reason": "仅将java.lang.annotation通配import展开为显式类型，注解保留策略和目标不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolChannel.java",
+          "status": "checked",
+          "reason": "仅展开注解类型显式import，channel元数据定义不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolDefinitionOverride.java",
+          "status": "checked",
+          "reason": "record字段显式JSON，isPublished映射published且旧published()JsonIgnore；description/schema/default名称回退不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolMeta.java",
+          "status": "checked",
+          "reason": "@Data改Getter/Setter和白名单ToString，字段显式JSON，仅name/risk/channel/category进入摘要；callback及scopeArrays不进日志。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolOutcome.java",
+          "status": "checked",
+          "reason": "fromWire空白判断改StringUtils，未知wire仍回null，结局映射不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolRegistry.java",
+          "status": "checked",
+          "reason": "Bean扫描/注册/披露谓词拆helper，通配import展开且失败聚合getFirst；matchesContext等旧公开委托保留，scope/state/KB/sheet披露与执行一致性不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolResultEnvelope.java",
+          "status": "checked",
+          "reason": "显式JSON并新增targetStatus MISSING/INVALID/PRESENT，target非null只读副本及taskId字符串化；toString不含message/evidence，withTruncation保留状态。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolResultLimiter.java",
+          "status": "checked",
+          "reason": "纯文本和marker-only截断拆helper，truncated旧入口委托isTruncated；字符/行预算、structured判断和返回长度自洽不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolResultUserText.java",
+          "status": "checked",
+          "reason": "模型文本空值改StringUtils，创建/复用任务ID提取及安全用户文案回退不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolRisk.java",
+          "status": "checked",
+          "reason": "仅展开注解类型显式import，风险元数据定义不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolSchemaNormalizer.java",
+          "status": "checked",
+          "reason": "inputSchema空白判断改StringUtils，空值原样返回及schema归一逻辑不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolSchemaReconciler.java",
+          "status": "checked",
+          "reason": "schema差异集合为空时统一Set.of，原有字段对照与差异内容不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolScope.java",
+          "status": "checked",
+          "reason": "仅展开注解类型显式import，scope元数据定义不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolSnapshot.java",
+          "status": "checked",
+          "reason": "record字段显式JSON，发布判断改isPublished；按modelName查找和不可变快照边界不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/TruncationContract.java",
+          "status": "checked",
+          "reason": "前导空白和preview默认值改StringUtils，结构识别、notice标记和JSON解析契约不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/UiPrimitiveGuard.java",
+          "status": "checked",
+          "reason": "supports/isSupported并存，禁用字段、标量和数组参数校验拆helper；ref/limit/delta/kinds/accept闭集及结果敏感标记拒绝不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/WizardActionGuard.java",
+          "status": "checked",
+          "reason": "codes/定义/字段校验拆helper，任务读取失败限频WARN且不追加谓词；mode大小写、字段闭集、重复字段和条件值校验不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/YamlToolDefinitionSource.java",
+          "status": "checked",
+          "reason": "YAML version/lang文本转换复用Objects/StringUtils，缺省unknown和覆盖map构建不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiChatRequest.java",
+          "status": "checked",
+          "reason": "请求及Context/Params显式JSON，providerId/taskId字符串，toString只含安全标识和message/displayText长度；正文、context extra和温度参数不进入日志。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiConfigController.java",
+          "status": "checked",
+          "reason": "provider/model列表空时List.of，displayName回退ObjectUtils，guarded Supplier显式导入；稳定业务码/HTTP状态和DEBUG开关不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiController.java",
+          "status": "checked",
+          "reason": "chat预读/消毒/提交、确认/前端结果、重挂/历史/健康及反馈拆helper，空列表非null；会话门/幂等/取消/终帧和敏感摘录边界保持，不再新增技术文案。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiToolsController.java",
+          "status": "checked",
+          "reason": "toolNames/tools空列表统一List.of，definitionsVersion和工具披露响应结构不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/ConfirmRequest.java",
+          "status": "checked",
+          "reason": "字段显式JSON，toString只输出runId/toolCallId/approved而不含reason/context；确认输入协议不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/FrontendToolResultRequest.java",
+          "status": "checked",
+          "reason": "新增sheetMetaPresent additive字段，sheetMeta只读非null副本，旧九参构造器保留；toString仅数量/状态不含result正文，UI code白名单不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/dto/AvailableModelView.java",
+          "status": "checked",
+          "reason": "providerId显式JSON字符串，其余模型字段名称固定，isDefault协议不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/dto/DefaultsView.java",
+          "status": "checked",
+          "reason": "version/providerId显式JSON字符串，默认模型和allowUserParams等字段兼容不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/dto/FetchModelsView.java",
+          "status": "checked",
+          "reason": "models以@NonNull标注并List.copyOf归一空值，字段显式JSON；cached/code/message及有效空模型列表语义不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/dto/ModelView.java",
+          "status": "checked",
+          "reason": "id显式JSON字符串，模型能力/default/enabled等字段显式命名，协议不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/dto/ProbeView.java",
+          "status": "checked",
+          "reason": "latencyMs显式JSON字符串，status/code/message/modelCount字段固定，探活结果结构不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/dto/ProviderView.java",
+          "status": "checked",
+          "reason": "id字符串且models非null副本，baseUrl明确@JsonIgnore，toString仅业务标识/状态不含地址和keyLast4；其余配置视图字段保持。"
+        },
+        {
+          "path": "docs/delivery/development-standards.md",
+          "status": "checked",
+          "reason": "新增废弃代码、集合所有权、JSON/Lombok/Long、日志禁实体序列化、24小时会话TTL、线程池/多实例/容量及资源释放条款，与186文件实现逐项一致；现行兼容API不被误判为废弃。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用Commons Lang/Collections/IO/Codec、Guava RateLimiter、Jackson、Lombok Getter/Setter/ToString及Spring Bean生命周期，未新增依赖；执行器以ScheduledThreadPoolExecutor组合而非继承，无重复工具框架。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "集合非null、presence additive、只读防御副本、getFirst/getLast、显式import和Java 50/20拆分均逐hunk核对；JSON显式字段、Long字符串双向转换、禁止Lombok equals及旧公开API不加@Deprecated均有具体覆盖。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "apiKey WRITE_ONLY、baseUrl及敏感record组件关闭输出，toString只留白名单/长度；DEBUG有开关，间接异常按类别采样WARN且Throwable置末，禁止实体JSON日志，原始业务异常与addSuppressed清理保序。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "provider敏感baseUrl不再输出，历史/模型/条件/附件字段保持既有名称和真实状态，Long字符串避免前端精度丢失；错误码、i18n、表单回执、transcript正文消费及用户提示不被技术异常或toString污染，浏览器实测NOT_RUN。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "JSON/presence向后兼容、租约/fence/CAS、前端工具幂等、帧精确ID/TTL、24小时全历史续期、60秒Redis跨实例节流、后台纯读和purge隔离均覆盖；固定有界池与Spring生命周期及多实例随机路由仅静态审查，真实Redis/Cluster/多实例NOT_RUN。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "SSE仍按完整帧解析并保持增量字节读取，FrameSizeLimiter逐字段序列化预算/二分截取/超标标记未改，ToolResultLimiter和MarkdownChunker边界保持；未新增逐chunk独立UTF-8解码、代理对截断或二次转码，真实SSE NOT_RUN。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "按186个实际暂存路径逐hunk静态复核，agent-1012/1013/1018/1025四区最终PASS，前次严格pipeline回包、Bean name、嵌套toString、CancelAdmission及保活竞态均已关闭；测试、构建、Maven、真实Redis/Cluster、API/SSE、多实例及TTL动态核验均NOT_RUN，门禁留由主会话执行。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:27b385b556f1f6a34676534780bee24078bcd178c9b434cb7e88c9ae4b272689",
+      "status": "reviewed",
+      "reason": "agent-1030对A1/A2/A3七个文件逐hunk独立静态复审均为PASS，A4 KbTools核对无需修改。固定emoji指令、语言优先级、术语与原文保留、确认和跳步、编辑器与下载、18项工具描述及YAML版本均符合裁决；工具名、Schema、风险、确认门、检索和执行逻辑未改。测试、构建、Maven、真实模型和真实接口均NOT_RUN。",
+      "reviewedAt": "2026-11-07T22:04:40+08:00",
+      "reviewer": "K3.1 Pro agent-1030独立静态复审",
+      "specChanges": [
+        {
+          "change": "系统提示词集中语言优先级并加入固定emoji短指令，补全术语、原始标识、Markdown、Unicode、确认和不确定性边界。",
+          "reason": "统一助手回答语言与原文保留规则，消除二次确认和格式限制歧义。",
+          "impact": "仅改变模型侧提示文本，不改变locale解析、线程传播、确认门、KB检索或业务执行。"
+        },
+        {
+          "change": "能力包和工具描述区分不得擅自跳步与合法目标步骤、查看/编辑与下载，18项工具定义按消歧需要同步，tools.yaml版本由2026-10-27.28升至.29并追加一条记录。",
+          "reason": "减少工具选择、参数来源、创建确认和下载结局歧义，保持三处定义一致。",
+          "impact": "仅修改提示词、注解参数说明、YAML描述和前端两项镜像，工具名、Schema、风险、披露、执行和前端协议不变。"
+        },
+        {
+          "change": "AI工具确认与结果文案明确不得重复确认已有有效裁决，同时具体动作仍须按风险进入确认。",
+          "reason": "区分重复收集信息与具体动作审批，避免跳过或重复审批。",
+          "impact": "仅调整模型侧确认说明，不改变确认门三态、执行授权或状态机。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbPromptSection.java",
+          "status": "checked",
+          "reason": "KB段引用统一语言优先级，doc_id、章节和标题保留原文，检索、翻页和引用行为未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/PromptRulePacks.java",
+          "status": "checked",
+          "reason": "不得擅自跳步与合法目标步骤、查看/编辑与下载边界符合裁决，能力包结构和工具名不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ReplyLanguage.java",
+          "status": "checked",
+          "reason": "集中五级语言优先级和短指令继承，术语、标识、逐字引文及外部原始值保留，of/current解析未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "固定emoji指令逐字一致，主提示引用统一语言段并区分信息确认和动作审批，未改执行逻辑。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "18项注解缺省与YAML同步，参数说明补充而方法体、Schema、风险、披露和确认执行未改。"
+        },
+        {
+          "path": "backend/src/main/resources/ai/tools.yaml",
+          "status": "checked",
+          "reason": "版本仅升一次至2026-10-27.29并追加单条记录，描述与Java注解和前端镜像一致。"
+        },
+        {
+          "path": "frontend/src/types/tools.ts",
+          "status": "checked",
+          "reason": "仅同步编辑器与下载两项镜像，明确成功导出前置、文件形式和未知结局，不改前端协议。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本批仅修改既有提示词、工具描述和前端镜像，未新增或升级依赖，也未另造工具或分析框架。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批没有Java方法结构、集合、布尔命名、Lombok或线程资源实现变化，仅修改既有字符串和注解描述。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "技术异常摘要和原始标识保留英文及原文，未把异常消息或原始工具结果改写成面向用户文案，未修改生产日志调用。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "确认、跳步、查看/下载、工具返回和前端镜像均按ToC消歧规则审查，未引入技术话术或改变业务状态。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "本批未修改API、SSE、Redis、状态机、确认门、线程池或模型并发实现，仅变更提示词和描述。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "明确不限制Markdown、Mermaid、代码块、Unicode和原文既有符号，未修改增量解码、帧解析或二次转码实现。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "七个暂存文件已逐hunk独立静态复审，A1/A2/A3均PASS，A4无修改；测试、构建、真实模型、浏览器和接口均NOT_RUN。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:14e0eb62fa5e8eae630297e2c1adade396186102407157f1bb456481e61da588",
+      "status": "reviewed",
+      "reason": "当前20个前端文案及关联模板文件已逐文件逐hunk独立静态复审，agent-1030整体结论PASS；HITL具体动作批准、不可逆结果型按钮、未知值安全兜底、异常脱敏、上传前置限制、设置常显标签和中英参数化消息均已核对，前次导入异常原文及未知范围类型缺口已关闭。仅呈现层变化，测试、构建、typecheck、浏览器和真实接口均NOT_RUN，本记录未运行门禁。",
+      "reviewedAt": "2026-11-07T22:48:07+08:00",
+      "reviewer": "K3.1 Pro agent-1030独立静态复审",
+      "specChanges": [
+        {
+          "change": "HITL批准按钮改为“批准{action}/不执行”，SheetPreview按{cells}展示应用结果，confirmIrreversible的confirmText/cancelText改为必传且删除通用回退，所有删除、停用、清密钥、取消作业、放弃编辑和REPLACE发布调用传入结果型按钮。",
+          "reason": "高风险确认必须点明动作对象与后果，否决只表示不执行提议，保留出口需说明保留对象，避免通用确定/取消造成误授权。",
+          "impact": "仅对话框和按钮呈现变化，beforeClose勾选闸、批准/取消布尔结果、作业调用、表格应用、发布模式和业务执行顺序不变，未改API或确认门状态机。"
+        },
+        {
+          "change": "未知工具名、未知枚举和未知状态使用“其他操作/未知值/需人工核对”等安全兜底，仅符合公开代码形态的枚举可附代码；普通异常统一使用白名单或安全通用文案，上传选择前展示格式、5MB和单文件限制。",
+          "reason": "内部工具名、异常原文和未知值不能误导用户或泄露实现细节，上传限制必须在文件选择前可见。",
+          "impact": "AiPanel/tool-summaries不再回显未注册name，DataBrowser未知scopeType显示未知值，ui-error及导入步骤不再上屏普通异常原文；仅展示与错误投影变化，实际工具参数、状态值、上传multiple=false和既有 accept 校验不变。"
+        },
+        {
+          "change": "AI设置新建端点和手动模型改为常显label及用途hint，反馈关联ID收进二级技术详情，定义主说明与key/isKey技术说明分离；中英locale补齐HITL、写表、上传、设置、发布、步骤和分页消息的参数化文本。",
+          "reason": "占位符不能替代表单字段含义，技术标识应留在二级说明，所有面向用户动态内容必须随locale完整翻译并使用命名参数。",
+          "impact": "probeOk/probeFailed以count/latencyMs/reason构造，上传使用accept/maxSize/maxFiles，写表使用cells，发布与任务使用taskId/jobId/title/modelId等参数；仅信息架构与文案变化，配置字段、反馈记录和定义数据不变。"
+        },
+        {
+          "change": "本批规格变更严格限定为呈现层：非白名单异常不上屏，SafeDownloadError仅承载本地显式构造的安全下载文案，readToolResultPage将分页进度改为本地化模板。",
+          "reason": "需要同时保证错误脱敏、真实结果可核对以及流式/分页协议不被文案修改破坏。",
+          "impact": "logCaughtError继续保留脱敏技术日志，下载/步骤/保存的真实ok/failed及重试路径不变；分页content、shown、total和nextOffset计算不变，不修改SSE、Redis、API、工具执行或异步状态机。"
+        }
+      ],
+      "files": [
+        {
+          "path": "frontend/src/components/AiPanel/AiPanel.vue",
+          "status": "checked",
+          "reason": "HITL批准按钮传toolLabel动作名，未知工具/创建类型/状态改安全通用兜底，摘要不再按内部name剥壳；门卡decide、工具数据和状态机未改。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/FormRenderer.vue",
+          "status": "checked",
+          "reason": "已识别字段错误仅传label/limit/min/max/format等安全参数，未知码与卡级错误使用通用文案；原始message不再上屏，字段校验、提交和取消流程不变。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/SheetPreviewCard.vue",
+          "status": "checked",
+          "reason": "应用及应用中按钮传入plan.cellsCount，显示“应用N格改动”，取消侧保留当前表格；预览档位、应用调用和单元格计数来源不变。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/UploadHandoffCard.vue",
+          "status": "checked",
+          "reason": "复用UPLOAD_ACCEPT和UPLOAD_MAX_BYTES，选择前展示.xlsx/.zip、5MB和每次1个文件；maxFiles与multiple=false一致，实际上传和回灌行为未改。"
+        },
+        {
+          "path": "frontend/src/constants/ai-settings-copy.ts",
+          "status": "checked",
+          "reason": "新增设置hint/placeholder键和probeOkText/probeFailedText参数化函数，探测失败只按稳定code描述；未知码不回显后端消息，既有COPY_KEYS消费保持。"
+        },
+        {
+          "path": "frontend/src/locales/en-US.json",
+          "status": "checked",
+          "reason": "英文新增HITL、未知值、写表cells、上传限制、设置hint、结果型确认、发布/步骤/分页及安全异常文案；与中文键集和命名参数逐项对应。"
+        },
+        {
+          "path": "frontend/src/locales/zh-CN.json",
+          "status": "checked",
+          "reason": "中文补齐“批准{action}/不执行”、保留出口、未知状态和错误安全兜底，按钮点明对象与后果；所有动态值使用命名参数，业务状态值本身未改。"
+        },
+        {
+          "path": "frontend/src/utils/card-content.ts",
+          "status": "checked",
+          "reason": "统一枚举原文归一和unknownEnumText，未知任务/作业/范围/模式/步骤/状态使用安全兜底，只有公开大写代码可附加；已知映射保持不变。"
+        },
+        {
+          "path": "frontend/src/utils/confirm-irreversible.ts",
+          "status": "checked",
+          "reason": "confirmText/cancelText改为必传并直接设置按钮，无通用回退，REPLACE发布传结果型按钮；beforeClose勾选闸和取消/异常boolean语义不变。"
+        },
+        {
+          "path": "frontend/src/utils/display-text.ts",
+          "status": "checked",
+          "reason": "工具分页进度改readToolResultPage.complete/hasMore本地化模板，content/shown/total参数化；offset、原文内容和分页协议计算未改。"
+        },
+        {
+          "path": "frontend/src/utils/publish-mode.ts",
+          "status": "checked",
+          "reason": "settingsJson非字符串、解析失败和任务读取失败分别使用publishModeUnreadable/Invalid/LoadFailed安全消息，不再输出原始异常或设置细节；权威模式解析和fail-closed不变。"
+        },
+        {
+          "path": "frontend/src/utils/tool-summaries.ts",
+          "status": "checked",
+          "reason": "unknown状态也有“需人工核对”文案，无映射工具使用“其他操作+状态”而不带内部name；已有summary模板与真实args消费不变。"
+        },
+        {
+          "path": "frontend/src/utils/ui-error.ts",
+          "status": "checked",
+          "reason": "非ApiError及普通Error统一返回fallback，白名单ApiError安全消息例外保留；logCaughtError继续记录脱敏技术日志，原始异常不上屏。"
+        },
+        {
+          "path": "frontend/src/views/AiFeedbackView.vue",
+          "status": "checked",
+          "reason": "消息摘要优先真实excerpt，缺失时提示查看技术详情，完整session/message ID移至details；只读反馈列表和rating/reason数据未改。"
+        },
+        {
+          "path": "frontend/src/views/AiSettingsView.vue",
+          "status": "checked",
+          "reason": "新建端点和手动模型使用常显label/hint，探测结果参数化，删除/停用/清密钥分别传结果型按钮；保存、探测、软删回退和canConfirm取消分支不变。"
+        },
+        {
+          "path": "frontend/src/views/DataBrowserView.vue",
+          "status": "checked",
+          "reason": "scopeTypeLabel仅映射GLOBAL/REGION/PROJECT，默认改ai.value.unknown而不再显示字段名“范围”；行详情与表格列均复用同一安全标签，查询逻辑不变。"
+        },
+        {
+          "path": "frontend/src/views/DefinitionsView.vue",
+          "status": "checked",
+          "reason": "主说明与技术说明分离，key/isKey差异通过keyField/legacyKeyField参数展示；定义筛选、模板下载和编辑功能未改。"
+        },
+        {
+          "path": "frontend/src/views/ExportWizardView.vue",
+          "status": "checked",
+          "reason": "步骤同步/保存/编辑器/下载普通异常改安全兜底，SafeDownloadError仅保留本地安全文案；重新导出和取消作业接结果型按钮，任务代次、下载和回灌顺序不变。"
+        },
+        {
+          "path": "frontend/src/views/ImportWizardView.vue",
+          "status": "checked",
+          "reason": "syncStepToBackend改用userFacingErrorText安全兜底，上传/切换/取消勾选/离开及取消作业按钮全部结果化；文件清单提示本地化，步骤同步和编辑写回状态机不变。"
+        },
+        {
+          "path": "frontend/src/views/TaskCenterView.vue",
+          "status": "checked",
+          "reason": "当前步骤按locale映射且未知步骤/状态安全兜底，加载错误直接使用store安全文本；取消和删除任务传jobId/title结果型按钮，removeTask等公共契约不变。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本批仅修改现有Vue/TypeScript文案与模板，复用既有translate、UPLOAD_ACCEPT/UPLOAD_MAX_BYTES和logCaughtError，未新增依赖、工具框架或集合处理库，Tailwind结构只做既有类名排版。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "20个文件均为前端文案、locale JSON和模板调用，没有Java集合、Lombok、import或JSON实体变更；前端本来就不适用函数50行/圈复杂度20门槛，未引入新的公共API形态。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "普通Error.message、String(error)、后端表单message和发布settingsJson细节均不再上屏，只有白名单业务错误与本地SafeDownloadError安全文案可显示；logCaughtError仍保留脱敏日志，未把异常通道改成静默失败。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "HITL批准具体动作、不可逆结果型按钮、未知工具/枚举/状态、上传前置限制、常显标签、反馈二级ID和中英参数化文案逐项核对；仅呈现变化，真实卡片状态、字段数据和操作出口保持。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "本批不修改API请求/响应、SSE、Redis、确认门、pre/post、工具执行、取消/重试状态机或模型并发；按钮文案和安全错误投影不改变既有布尔结局及业务执行顺序，真实接口未运行。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "readToolResultPage仅将既有content/shown/total插入locale纯文本，offset和原文内容不变；未修改增量UTF-8、SSE帧、Markdown/Mermaid解析、字素截断或二次转码，参数化中文文案不引入解析变化。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "按20个实际暂存路径逐hunk静态复核，agent-1030最终整体PASS，专项回执中的C6按钮完整性及整体回执中的导入异常/未知范围问题均已关闭；测试、构建、typecheck、浏览器、真实模型和真实接口均NOT_RUN，门禁留由主会话执行。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:4c4dcf0b0fe5ff98ccd67ae8ad999ba8f7630fbed9d544f20693c0e942e20ef6",
+      "status": "reviewed",
+      "reason": "README新增独立用例与压测导航，明确当前真机文档、历史参考、单元/API、真实浏览器、压测、多实例和五个工作流入口；会话TTL说明同步为最后真实用户活动起24小时滑动及跨实例节流。仅文档导航和口径修正，未修改测试、压测脚本或生产代码，动态执行NOT_RUN。",
+      "reviewedAt": "2026-11-07T22:50:56+08:00",
+      "reviewer": "K3.1 Pro主会话静态复核",
+      "specChanges": [
+        {
+          "change": "README集中登记独立测试文档、API/浏览器脚本、压测目录和工作流入口，并将旧会话6小时TTL描述修正为最后用户活动起24小时滑动。",
+          "reason": "避免测试资产定位错误并保持会话生命周期文档与当前实现一致。",
+          "impact": "只改变文档导航和说明，不改变测试、压测或生产行为；真实执行证据仍需单独记录。"
+        }
+      ],
+      "files": [
+        {
+          "path": "README.md",
+          "status": "checked",
+          "reason": "导航区分当前真机主文档、历史蓝本、生产测试策略和遗留参考，列出独立脚本、浏览器、压测、多实例及workflow路径；旧6小时TTL已纠正为24小时滑动。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本批仅修改README导航，没有新增或升级任何依赖、组件或构建配置。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批没有Java或通用代码变更，集合、JSON、Lombok、命名及import规则均不涉及。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "本批没有日志、异常处理或敏感信息实现变化，README未写入任何密钥或异常正文。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批只增加测试资产导航，未修改用户界面文案、卡片、交互或渲染。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "README会话TTL说明已与最后真实用户活动起24小时滑动及跨实例节流续期一致，未把7天上限误写成对话目标。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批未修改UTF-8、SSE帧、JSON流式解析、代理对或字素截断实现。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "README单个文档已静态复核路径和证据口径，明确动态结果默认NOT_RUN且真实执行需另记证据；未执行测试、构建或压测。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:6013c990337ff9b9f7ccf7ac6a6cb6a314b399ea8d92c62e9b674a2c8dee248e",
+      "status": "reviewed",
+      "reason": "README独立复测入口已纠正为docs/verification/AI对话独立复测清单-2026-11-05.md，并补充当前对话第六至十一轮压测的A/B/C/D/E套件、27项接口、43个Redis场景、39个DELETE measure、真实Cluster/模型环境、证据目录和本轮Long/TTL/节流/purge/总量上限预期。历史结果与当前HEAD明确隔离，未把历史PASS写成当前通过。",
+      "reviewedAt": "2026-11-07T22:53:41+08:00",
+      "reviewer": "K3.1 Pro主会话按当前对话记录静态复核",
+      "specChanges": [
+        {
+          "change": "README将当前独立复测主文档改为docs/verification/AI对话独立复测清单-2026-11-05.md，并把研究目录两份文档仅列为设计蓝本。",
+          "reason": "当前对话实际创建和多次补充的是该独立复测清单，先前导航误把设计稿当成实际执行主文档。",
+          "impact": "修正文档导航，不改变测试、压测或生产行为。"
+        },
+        {
+          "change": "README补充近期压测套件、环境、证据路径及本轮Long字符串、24小时滑动TTL、60秒分布式节流、purge隔离和128/1024/4096硬上限预期。",
+          "reason": "使压测导航覆盖当前对话第六至十一轮的真实执行内容与本批新增规格，避免只登记旧压测面。",
+          "impact": "仅更新测试与压测说明；历史轮次不视为当前HEAD证据，当前代码仍需重新执行。"
+        }
+      ],
+      "files": [
+        {
+          "path": "README.md",
+          "status": "checked",
+          "reason": "独立清单、API脚本、Desktop浏览器、压测目录、多实例和workflow入口均已核对；近期A/B/C/D/E套件、证据目录与NOT_RUN边界明确，未将设计稿或历史PASS冒充当前执行结果。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本批只修改README导航与压测说明，没有新增依赖、组件或构建配置。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批没有Java或通用代码变更，仅文档列示JSON/Long等测试预期，未改变实现。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "README未写入密钥、异常正文或敏感配置，只记录环境类型和证据目录，未修改日志实现。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批只调整测试与压测文档导航，未修改用户界面、卡片、交互或文案。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "压测说明覆盖24小时滑动TTL、60秒Redis跨实例节流、purge guard、dataKey成功条件、Cluster同槽/多实例和128 run、1024枚举项、4096键硬上限，未把7天作为对话目标。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "压测场景明确SSE seqGaps、dupSeqs、丢帧、重复、乱序及旧数值/数字字符串兼容检查，未修改流式实现。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "按当前对话实际压测报告和独立复测文件复核，历史证据与当前HEAD隔离，所有新执行结果均保持NOT_RUN，未执行测试、构建或压测。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:51a82763a6ca542687089791104426c74a084fb565cbae2a214d6fb3afa9a5ce",
+      "status": "reviewed",
+      "reason": "README测试导航已移除研究设计稿、merge测试策略和test-cases遗留参考，只保留当前独立复测清单、API/浏览器脚本、压测目录、多实例与workflow入口；同时清理目录结构中遗留test-cases说明。压测场景和证据边界未改，动态执行NOT_RUN。",
+      "reviewedAt": "2026-11-07T22:56:35+08:00",
+      "reviewer": "K3.1 Pro主会话静态复核",
+      "specChanges": [
+        {
+          "change": "README不再列入历史遗留测试文档，仅保留当前复测与执行资产导航。",
+          "reason": "避免把遗留参考件混入当前测试入口并造成持续误用。",
+          "impact": "只删除文档导航中的历史条目，不删除或修改历史文件本身，也不改变测试、压测或生产行为。"
+        }
+      ],
+      "files": [
+        {
+          "path": "README.md",
+          "status": "checked",
+          "reason": "已删除研究设计稿、merge/04-测试用例文档、docs/test-cases.md及目录结构中的遗留test-cases说明，保留当前独立复测清单和实际脚本、压测、浏览器、多实例入口。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本批仅删除README历史导航条目，没有新增或升级依赖。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批没有Java或通用代码变更，集合、JSON、Lombok和import均不涉及。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "本批没有日志、异常或敏感信息实现变化，仅删除文档历史入口。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批未修改用户界面、卡片、文案、交互或渲染。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "本批只删除历史文档导航，未改变API、SSE、Redis、并发、TTL或状态机实现。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批未修改UTF-8、SSE/JSON帧或流式解析实现。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "README仅保留当前独立复测与执行入口，历史文件本身未改，压测场景和NOT_RUN边界保持；未执行测试、构建或压测。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:0597c19c3debde32fe50f47429e413781fc24815ce5b6314248b08111b5aae50",
+      "status": "reviewed",
+      "reason": "单独审查本地启动目录排除规则：scripts/local/下的模型环境文件、前后端启动脚本和说明均不进入版本控制；git check-ignore已逐项命中该规则。未读取、输出或提交模型密钥，未修改生产、测试或压测代码。",
+      "reviewedAt": "2026-11-07T23:27:17+08:00",
+      "reviewer": "K3.1 Pro主会话逐hunk静态复核",
+      "specChanges": [
+        {
+          "change": "将scripts/local/整个本地启动目录加入Git忽略规则。",
+          "reason": "本地目录包含真实模型环境配置，启动脚本和说明也只用于本机，不应入库或外发。",
+          "impact": "仅阻止本地启动资产被意外暂存，不改变服务启动命令、应用配置或运行行为。"
+        }
+      ],
+      "files": [
+        {
+          "path": ".gitignore",
+          "status": "checked",
+          "reason": "新增scripts/local/单一目录排除，未放宽其他敏感文件规则；check-ignore确认model.env、两个启动脚本和README均由该条规则覆盖。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本批只新增Git忽略目录，没有引入、升级或替换任何依赖与组件。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批没有Java、前端或通用源代码变化，集合、JSON、命名和import规则不适用。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "排除规则防止本地model.env及真实模型连接配置进入提交；未读取或记录密钥内容，也未修改日志和异常实现。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批仅调整版本控制忽略范围，没有用户界面、文案、卡片或渲染变化。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "本批不修改API、SSE、Redis、TTL、并发或状态机，本地启动脚本内容也未纳入提交。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批仅增加文本忽略规则，不涉及UTF-8、流式帧、JSON或字符截断。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "已逐hunk核对暂存的.gitignore，并用git check-ignore验证四个本地文件均命中预期规则；构建、测试和服务运行验证本批NOT_RUN。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:40b28e4334a3f00cbb28f847b4db7205c6c85884cdf48df5e58e776cbd10e245",
+      "status": "reviewed",
+      "reason": "独立复测清单仅追加C-72～C-110共39条场景，覆盖JSON/presence/集合/Lombok、敏感输出、执行器、KB与会话TTL、purge、多实例Cluster、资源释放、提示词/HITL和双语ToC页面。独立审查agent-1030复审PASS，四项返修均已对照生产实现关闭；主会话已逐hunk核对暂存diff，既有用例与证据未改写，新增场景全部NOT_RUN。",
+      "reviewedAt": "2026-11-07T23:28:32+08:00",
+      "reviewer": "K3.1 Pro主会话逐hunk复核，agent-1030独立静态复审",
+      "specChanges": [
+        {
+          "change": "独立复测清单新增39条验收场景及真实接口、SSE、Redis、浏览器证据要求。",
+          "reason": "将本轮生产规范整改、会话24小时滑动续期、跨实例节流、有界容量和ToC文案要求转化为可独立执行的验收清单。",
+          "impact": "只增加后续验收场景与证据口径，不修改生产协议、测试代码或历史结果；所有新增场景仍待真实环境执行。"
+        }
+      ],
+      "files": [
+        {
+          "path": "docs/verification/AI对话独立复测清单-2026-11-05.md",
+          "status": "checked",
+          "reason": "C-72改为仓外反射核对@JsonProperty公开契约；C-82区分敏感字段、ProviderView白名单和baseUrl；C-93/C-94分离purge与dataKey续期；C-95～C-97限定SessionActivityRenewal上限，编号连续且39条均为NOT_RUN。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本批仅追加Markdown验收场景，没有引入或升级依赖；仓外探针要求不改变项目组件。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "用例逐项覆盖显式JSON字段名、Long字符串双向转换、presence、空值、集合可变性、Boolean拆箱、Lombok相等性和执行器装配的后续验收，不声称实现已动态通过。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "C-82～C-84明确敏感JSON、toString、日志白名单、实体序列化禁令和Throwable保留的证据要求，金丝雀值不得进入真实密钥或日志。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "C-103～C-110覆盖语言选择、工具/HITL业务文案、不可逆结果、中英文页面、宽窄屏、键盘和ARIA，要求无技术话术、裸key或危险后果截断。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "C-88～C-102核对KB约30分钟TTL、对话24小时滑动续期、60秒Redis跨实例节流、后台纯读、purge隔离、dataKey成功条件、128/1024/4096上限、Cluster同槽和随机路由。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "SSE与JSON证据要求保留真实帧、字符串Long往返及SSE/REST语言一致性；本批没有修改UTF-8、代理对、字素簇或流式解析实现。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "agent-1030独立复审PASS且主会话逐hunk核对当前暂存diff；39条执行状态全部NOT_RUN，测试、构建、HTTP/SSE/Redis/浏览器、真实模型与多实例验证均未执行。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:379c047afb54c040bdbc29e717811da3c2f4a5f427c257f2c905e83cec10aadc",
+      "status": "reviewed",
+      "reason": "将非测试代码编译通过明确为提交和推送前置门禁，并同步开发规范正文与AGENTS提交清单。规则要求实际编译命令覆盖本次修改、错误清零并记录命令/范围/结果，明确不执行测试不等于不编译，静态审查、其他模块结果和旧构建产物均不能替代。已逐hunk复核两个暂存文档，本批没有代码修改。",
+      "reviewedAt": "2026-11-07T23:41:52+08:00",
+      "reviewer": "K3.1 Pro主会话按用户明确规格逐hunk复核",
+      "specChanges": [
+        {
+          "change": "新增非测试代码编译门禁：修改相关代码必须实际编译通过，失败时禁止提交和推送，并禁止以静态审查或旧产物替代。",
+          "reason": "此前大范围整改只依赖静态审查且延后编译，导致语法和跨文件类型错误积累，需要从制度上强制每批代码具备编译证据。",
+          "impact": "后续所有非测试代码提交均须记录实际编译命令、覆盖范围和成功结果；测试是否执行仍按各自任务约束，不影响编译门禁。"
+        }
+      ],
+      "files": [
+        {
+          "path": "AGENTS.md",
+          "status": "checked",
+          "reason": "提交清单新增第4项实际编译要求，原门禁执行和pre-commit要求顺延为第5、6项，内容与开发规范一致。"
+        },
+        {
+          "path": "docs/delivery/development-standards.md",
+          "status": "checked",
+          "reason": "验证与独立审查章节新增编译命令覆盖、零错误、证据记录和旧产物禁令，原最终暂存审查及验证边界条款顺延且正文未改。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本批只修改两份Markdown门禁说明，没有新增或升级依赖、组件和构建工具。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批没有Java或通用代码变更，未调整集合、JSON、Lombok、命名和import技术规范。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "本批未修改日志、异常、脱敏或错误响应规则，仅要求编译结果真实记录。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批只增加开发提交门禁，没有用户界面、卡片、交互或文案变化。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "本批不修改API、SSE、Redis、TTL、模型并发或多实例规则与实现。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批没有UTF-8、SSE帧、JSON流式解析或字符截断变化。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "两份暂存文档已逐hunk核对，新增规则明确编译证据不得由静态审查或旧产物冒充；本批纯文档无需代码编译，当前生产修复的编译失败不得据此记为通过。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:a12022cd823205ade7b6f95a3ea6de637cdafd8439d2f1a772b8179a2c708f1b",
+      "status": "reviewed",
+      "reason": "新增IDEA代码质量门禁并同步AGENTS提交清单：代码必须先经IDEA Reformat Code格式化，再通过IDEA Inspect Code检查；检查问题修复后必须再次IDEA格式化并复查闭环。规则明确人工浏览、其他格式化工具和编译成功都不能替代IDEA操作，审查记录必须包含操作、文件范围、profile、问题修复与再次格式化结果。已逐hunk复核两个暂存文档。",
+      "reviewedAt": "2026-11-07T23:43:28+08:00",
+      "reviewer": "K3.1 Pro主会话按用户明确规格逐hunk复核",
+      "specChanges": [
+        {
+          "change": "新增IDEA Reformat Code与Inspect Code提交门禁，并要求检查问题修复后再次IDEA格式化和复查。",
+          "reason": "将格式化和IDEA静态检查变成可追溯的代码交付步骤，避免只做编译和人工审查而遗漏IDEA检查问题。",
+          "impact": "后续代码提交须记录IDEA操作、实际文件、检查profile、问题修复与再次格式化结果；格式化产生的变化重新进入逐hunk审查。"
+        }
+      ],
+      "files": [
+        {
+          "path": "AGENTS.md",
+          "status": "checked",
+          "reason": "提交清单第5项新增IDEA格式化、检查、修复后再次格式化和证据要求，原standards门禁与pre-commit条款顺延且未改。"
+        },
+        {
+          "path": "docs/delivery/development-standards.md",
+          "status": "checked",
+          "reason": "验证与独立审查章节第5项完整定义IDEA操作顺序、不可替代性、记录字段和格式化后重审要求，原最终暂存审查及验证边界顺延。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "本批指定复用现有IDEA Reformat Code和Inspect Code能力，没有新增格式化、静态分析依赖或组件。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批只增加格式化与检查流程，没有调整Java集合、JSON、Lombok、命名或import规则，也没有代码变更。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "本批未修改日志、异常、脱敏或错误响应规则，IDEA检查记录不得因此写入密钥或异常正文。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批仅修改开发门禁文档，没有用户界面、卡片、文案或渲染变化。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "本批不修改API、SSE、Redis、TTL、并发或状态机规则与实现。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批没有UTF-8、流式帧、JSON解析或字符截断实现变化。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "两个暂存文档已逐hunk核对，IDEA操作顺序、证据字段和格式化后重审明确；本批纯文档无需执行IDEA代码格式化或Inspect Code，当前生产代码尚未据此记为通过。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:16137008b75729f0ed4ed4a4c04bd93ec53ca983ef9da17e0628d64186bf6309",
+      "status": "reviewed",
+      "reason": "AGENTS新增IDEA工具边界：文件读取、写入和直接代码修改必须使用能展示差异并保留读写记录的内置工具，禁止IDEA apply_patch；IDEA Inspect Code、重构和Reformat Code仍按上一门禁允许使用，但产生或暴露的变化必须通过可见diff逐hunk审查。已核对单个暂存文档的全部差异。",
+      "reviewedAt": "2026-11-07T23:47:24+08:00",
+      "reviewer": "K3.1 Pro主会话按用户明确规格逐hunk复核",
+      "specChanges": [
+        {
+          "change": "禁止使用IDEA能力读写文件或直接修改代码，明确禁止IDEA apply_patch；Inspect、重构和格式化命令保留为允许的例外。",
+          "reason": "确保所有直接文件操作都有可见差异与读写记录，同时保留已要求的IDEA检查、重构和格式化质量门禁。",
+          "impact": "后续直接编辑统一走内置可记录工具；IDEA检查、重构和格式化后仍须查看完整diff并重新审查，不允许隐藏文件变化。"
+        }
+      ],
+      "files": [
+        {
+          "path": "AGENTS.md",
+          "status": "checked",
+          "reason": "新增段落同时列出禁止的IDEA读写/直接修改/apply_patch与允许的Inspect、重构、Reformat Code，且要求执行后可见diff逐hunk审查，与现有IDEA门禁无冲突。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本批只规定现有工具的使用边界，没有新增、升级或替换依赖和组件。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批没有Java或通用代码修改，未调整集合、JSON、Lombok、命名或import规范。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "本批没有日志、异常、脱敏或错误响应实现变化，仅增加工具可追溯性要求。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批只修改项目协作说明，没有用户界面、卡片、文案或交互变化。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "本批不涉及API、SSE、Redis、TTL、模型并发或状态机实现。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批未修改UTF-8、流式帧、JSON解析或字符截断规则与实现。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "AGENTS单个新增段落已逐hunk复核，要求直接文件操作保留读写记录、禁止apply_patch并让IDEA重构/格式化差异重新进入审查；本批纯文档无需IDEA代码检查或编译。"
+        }
+      }
+    }
+  ]
+}

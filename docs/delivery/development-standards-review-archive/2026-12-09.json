@@ -1,0 +1,481 @@
+{
+  "version": 1,
+  "date": "2026-12-09",
+  "reviews": [
+    {
+      "fingerprint": "sha256:b0f5b6077dd11a019a2edfa574af9369be54abc301be464f6bc3053c1cefe8bb",
+      "status": "reviewed",
+      "reason": "R06仅将sessionExpiryPrompted及原注释从Pinia actions移入state，去重键、32条上限、清理、提示、不持久化均不变，不加防御掩盖。DeepSeek独立审查与K3终审APPROVED_FOR_MERGE；结构用例自然RED→GREEN，ALIVE/EXPIRED/PURGED/清理四项为移动前已绿的回归锁，typecheck/lint/build通过。真实浏览器devtools验证NOT_RUN。",
+      "reviewedAt": "2026-12-09T00:00:07+08:00",
+      "reviewer": "施工DeepSeek agent-1539；独立DeepSeek agent-293；K3.1 Pro agent-1640终审APPROVED_FOR_MERGE",
+      "specChanges": [],
+      "files": [
+        {"path":"frontend/src/stores/ai.ts","status":"checked","reason":"过期提示去重数组移入state，原行为逻辑和注释不变。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"not-affected","reason":"无新增依赖或工具方法变化。"},
+        "java-api-style": {"status":"not-affected","reason":"仅前端Pinia状态归属调整，未使用IDEA。"},
+        "logging-exception-safety": {"status":"checked","reason":"消除devtools包装后filter/includes类型错误根因，无异常掩盖。"},
+        "toc-interaction": {"status":"checked","reason":"提示文案、去重与按页签内存态保持，不新增用户提示。"},
+        "protocol-redis-concurrency": {"status":"not-affected","reason":"未改Redis、TTL、协议或跨实例行为。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
+        "verification-review": {"status":"checked","reason":"双审批准，结构RED/GREEN与构建真实，行为回归性质和浏览器NOT_RUN如实。"}
+      }
+    },
+    {
+      "fingerprint": "sha256:90f0ea4cad613c828a39ede8544bc8e0c4c300d70e674e49d9bd04b709b4ca9c",
+      "status": "reviewed",
+      "reason": "R01后端confirm/frontendToolResult/resume在副作用前按ownedRun+只读status拦截EXPIRED/PURGED/503，ALIVE和归属出口不变；R03删除取消写草稿/pending参数刷新及死validate参数，批准路径不变。DeepSeek两轮审查与K3终审APPROVED_FOR_MERGE；逐方法RED/GREEN、pendingLenient无副作用断言及822测试源编译真实。毫秒竞态、生产恒注入和真实联调NOT_RUN保留。",
+      "reviewedAt": "2026-12-09T00:58:10+08:00",
+      "reviewer": "施工DeepSeek agent-301；独立DeepSeek agent-297/agent-293；K3.1 Pro agent-1640终审APPROVED_FOR_MERGE",
+      "specChanges": [
+        {"change":"过期会话禁止确认、回灌和续跑。","reason":"实测过期HITL仍创建任务。","impact":"410先于决策族409且无业务副作用，取消回灌同样拦截。"},
+        {"change":"筛选取消不再保存草稿或改写pending参数。","reason":"取消不应走提交校验。","impact":"仅REJECTED且参数原值，批准写草稿逻辑不变。"}
+      ],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java","status":"checked","reason":"删除取消保存与死参数，批准验证保持。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/web/AiController.java","status":"checked","reason":"三入口统一只读会话守卫与410/503映射。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用ownedRun、status和既有错误响应，无新增依赖。"},
+        "java-api-style": {"status":"checked","reason":"私有守卫与死代码删除符合规范，主仓合并后IDEA格式化。"},
+        "logging-exception-safety": {"status":"checked","reason":"过期/销毁/503真实分流，未知run不虚构状态。"},
+        "toc-interaction": {"status":"checked","reason":"过期操作无副作用，正常ALIVE流程不变。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"身份归属与只读状态检查，不宣称消除执行竞态。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
+        "verification-review": {"status":"checked","reason":"双审批准，单点和822测试源编译真实，运行态NOT_RUN。"}
+      }
+    },
+    {
+      "fingerprint": "sha256:cd497d170575a449f094509d2e36f08dd27a2f25da8ff3368de00b606fffb6db",
+      "status": "reviewed",
+      "reason": "R04取消快照仅改中性“本轮已取消”；R05导出成功结果回显批准、配置与具体筛选并加通用事实规则，null/空items/部分不可解析/Map嵌套/未知不伪造，IN与精确超时对账覆盖，死english参数删除。DeepSeek独立复审与K3终审APPROVED_FOR_MERGE；逐方法单点和主源/823测试源编译真实，真实模型终答及执行器NOT_RUN。",
+      "reviewedAt": "2026-12-09T00:58:11+08:00",
+      "reviewer": "施工DeepSeek agent-301；独立DeepSeek agent-294/agent-293；K3.1 Pro agent-1641终审APPROVED_FOR_MERGE",
+      "specChanges": [
+        {"change":"取消快照使用中性文案。","reason":"原快照错误推断用户和上游断线。","impact":"状态/终帧/协议不变。"},
+        {"change":"导出工具结果携带已确认事实。","reason":"模型只能看到作业号导致误报筛选和批准。","impact":"正常结果含配置/条件/批准，未知和拒绝不得伪报。"}
+      ],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java","status":"checked","reason":"正常与精确超时共用事实结果生成，未知安全。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/gate/ToolPreflightService.java","status":"checked","reason":"标量条件摘要与不可解析整段回退，无伪值。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/PromptRulePacks.java","status":"checked","reason":"仅通用工具事实约束，无关键词匹配。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java","status":"checked","reason":"仅取消快照中性文案。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用AiJson与既有条件摘要，无新存储或依赖。"},
+        "java-api-style": {"status":"checked","reason":"死参数删除，主仓合并后后端IDEA格式化。"},
+        "logging-exception-safety": {"status":"checked","reason":"未知/拒绝不伪装批准启动，取消不错误归因。"},
+        "toc-interaction": {"status":"checked","reason":"AI获得真实确认事实，无新增提示或UI。"},
+        "protocol-redis-concurrency": {"status":"not-affected","reason":"未改Redis、锁、TTL或并发协议。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
+        "verification-review": {"status":"checked","reason":"双审批准，边界单点与编译真实，端到端NOT_RUN。"}
+      }
+    },
+    {
+      "fingerprint": "sha256:14fe75ed8c8cf42349f13e7edcbd9fb778cd6e068f50248a5f7033df402dc1a8",
+      "status": "reviewed",
+      "reason": "前端批准项R01/R03/R07/R08/R09/R11：过期确认/回灌/GF提交及取消统一只读、草稿保存与history/镜像恢复，清旧失败；筛选取消已取消；轮询技术链和旧结果提示彻底清退；扫描文案修正；过期赞踩早退。DeepSeek多轮独立审查与K3分项终审APPROVED_FOR_MERGE；所有新增/返修用例单it RED/GREEN，回归及最终typecheck/lint/build通过，真实浏览器NOT_RUN。R06主仓已合入，R10未动。",
+      "reviewedAt": "2026-12-09T00:58:12+08:00",
+      "reviewer": "施工DeepSeek agent-1539；独立DeepSeek agent-293/agent-294；K3.1 Pro agent-1640/agent-1642终审APPROVED_FOR_MERGE",
+      "specChanges": [
+        {"change":"过期会话卡全部只读且草稿保留。","reason":"过期继续会话操作必须暂停。","impact":"提交/取消无业务副作用，无通用失败，刷新只读恢复。"},
+        {"change":"筛选取消显示已取消。","reason":"取消不是提交校验失败。","impact":"不传筛选input，其他卡状态不变。"},
+        {"change":"删除轮询技术和旧结果提示。","reason":"用户明确清退无价值提示。","impact":"轮询/批次/下载功能不变。"},
+        {"change":"进度显示扫描口径。","reason":"扫描数与文件行数含义不同。","impact":"仅中英文文案，指标不变。"}
+      ],
+      "files": [
+        {"path":"frontend/src/components/AiPanel/AiPanel.vue","status":"checked","reason":"筛选取消载荷与过期赞踩早退。"},
+        {"path":"frontend/src/components/JobProgress.vue","status":"checked","reason":"删除轮询技术提示，进度功能不变。"},
+        {"path":"frontend/src/locales/en-US.json","status":"checked","reason":"英文死文案清理与扫描口径。"},
+        {"path":"frontend/src/locales/zh-CN.json","status":"checked","reason":"中文死文案清理与扫描口径。"},
+        {"path":"frontend/src/stores/ai.ts","status":"checked","reason":"过期只读、草稿持久化/恢复及取消收口。"},
+        {"path":"frontend/src/utils/blocks.ts","status":"checked","reason":"仅筛选取消状态文案与中性色。"},
+        {"path":"frontend/src/utils/job-watch.ts","status":"checked","reason":"删除纯通知channel接口，轮询纪律保留。"},
+        {"path":"frontend/src/views/ExportWizardView.vue","status":"checked","reason":"删除旧结果展示和channel接线，文件逻辑不变。"},
+        {"path":"frontend/src/views/ImportWizardView.vue","status":"checked","reason":"仅删除channel提示接线，人工导入不变。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用现有Pinia、表单草稿和只读卡，无新增依赖。"},
+        "java-api-style": {"status":"not-affected","reason":"仅前端Vue/TypeScript，未使用IDEA。"},
+        "logging-exception-safety": {"status":"checked","reason":"过期不伪装提交/取消失败，正常异常语义不变。"},
+        "toc-interaction": {"status":"checked","reason":"只读草稿保留，技术与旧结果提示清退。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"前端410状态收口配合后端，不改存储/并发协议。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
+        "verification-review": {"status":"checked","reason":"双审批准，单it证据与最终构建真实，浏览器NOT_RUN。"}
+      }
+    },
+    {
+      "fingerprint": "sha256:0cb76f41c7dc1d2d70839709d2734ee038ac4b6ae2a2899a609aa13207a45bf3",
+      "status": "reviewed",
+      "reason": "R02 Phase1仅对实际thinking+tools的同源历史校验自身reasoning，跨源/disabled/空tools保持原行为，缺失本地非重试码与中性文案；写侧诊断定位工具执行早于capture排空，park收尾仅恢复当前attempt累加器B，未猜改HostForm/Resume/failure。DeepSeek独立审查与K3批准Phase1+挂起工具跳窄修复；自然RED/GREEN、第二次HTTP及379主源/821测试源编译真实。全快照RMW同代覆盖微窗口、架构时序未消除及真实长多轮NOT_RUN保留，R02不宣称完整修复。",
+      "reviewedAt": "2026-12-09T00:58:13+08:00",
+      "reviewer": "施工DeepSeek agent-297；独立DeepSeek agent-294/agent-293；K3.1 Pro agent-1641终审APPROVED_FOR_MERGE",
+      "specChanges": [
+        {"change":"缺失同源思考内容时本地失败关闭。","reason":"避免必然上游400并提高可诊断性。","impact":"非重试本地码和中性文案，不发送HTTP、不复制思考。"},
+        {"change":"挂起工具跳恢复当前响应思考载体。","reason":"capture未排空导致快照metadata空。","impact":"仅SUSPENDED+空metadata+当前attempt非空，租约/fence保持。"}
+      ],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/memory/ReasoningReplayMissingException.java","status":"checked","reason":"本地缺失专用异常，不含思考正文。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java","status":"checked","reason":"本地文案与挂起工具跳当前B窄恢复，RMW边界保留。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/UpstreamErrorClassifier.java","status":"checked","reason":"专用异常映射非重试本地码。"},
+        {"path":"backend/src/main/java/com/example/configmgr/common/ErrorCodes.java","status":"checked","reason":"新增AI_REASONING_REPLAY_MISSING。"},
+        {"path":"backend/src/main/java/org/springframework/ai/openai/ReasoningAwareOpenAiChatModel.java","status":"checked","reason":"实际thinking/tools/同源门槛与缺失诊断，不补伪造值。"},
+        {"path":"backend/src/main/resources/messages_en.properties","status":"checked","reason":"新增error.AI_REASONING_REPLAY_MISSING英文消息键，与ErrorCodes常量对应。"},
+        {"path":"backend/src/main/resources/messages_zh.properties","status":"checked","reason":"新增error.AI_REASONING_REPLAY_MISSING中文消息键，与ErrorCodes常量对应。"},
+        {"path":"frontend/src/types/api.ts","status":"checked","reason":"前端错误码镜像新增，无UI扩展。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用现有origin、extraBody、错误映射和RunStore，无版本/依赖变化。"},
+        "java-api-style": {"status":"checked","reason":"CollectionUtils/MapUtils复用，主仓合并后后端IDEA格式化。"},
+        "logging-exception-safety": {"status":"checked","reason":"诊断无思考正文，本地失败不伪装上游，非重试。"},
+        "toc-interaction": {"status":"checked","reason":"缺失时中性提示重新发送，不暴露技术细节。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"同源回放与fence保持，RMW同代微窗口如实登记。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或文本流解析。"},
+        "verification-review": {"status":"checked","reason":"双审批准窄修复，单点与编译真实，整体partial及长多轮NOT_RUN明确。"}
+      }
+    },
+    {
+      "fingerprint": "sha256:77760f54508f093900123f4db73284cd694235b204b497119cbf2cbb784ffaed",
+      "status": "reviewed",
+      "reason": "主仓对ReasoningAwareOpenAiChatModel执行IDEA Reformat，Tab转空格、缩进和import空行对齐，165+/166-均为格式，无功能逻辑变化；其余9个后端生产文件格式化无差异。格式化后后端test-compile与前端build通过。",
+      "reviewedAt": "2026-12-09T01:10:54+08:00",
+      "reviewer": "主控逐段核对IDEA格式化差异与最终构建",
+      "specChanges": [],
+      "files": [
+        {"path":"backend/src/main/java/org/springframework/ai/openai/ReasoningAwareOpenAiChatModel.java","status":"checked","reason":"IDEA仅空格缩进、构造器参数对齐和import空行，请求校验逻辑不变。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"not-affected","reason":"格式化未改依赖或工具调用。"},
+        "java-api-style": {"status":"checked","reason":"Tab清理为空格并统一IDEA后端格式。"},
+        "logging-exception-safety": {"status":"not-affected","reason":"异常、日志字段和级别不变。"},
+        "toc-interaction": {"status":"not-affected","reason":"无用户交互或文案变化。"},
+        "protocol-redis-concurrency": {"status":"not-affected","reason":"回放协议与并发逻辑不变。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
+        "verification-review": {"status":"checked","reason":"可见格式化diff逐段核对，主线test-compile与前端build成功。"}
+      }
+    },
+    {
+      "fingerprint": "sha256:85847f5faf3d8cb5b9ccadf462028cac7d95022362bf63d5772f0facd6422c44",
+      "status": "reviewed",
+      "reason": "用户批准模型协议无损分层规范：模型接口、模型记忆及恢复数据以Spring AI ModelOptionsUtils只读reader/writer为基准，用户展示及非模型状态保留AiJsonUtils；Redis按数据用途划界，混合快照按字段处理，禁止新mapper/Bean/copy/configure及双写。仅文档规则变更，代码施工另批双审。",
+      "reviewedAt": "2026-12-09T08:41:15+08:00",
+      "reviewer": "主控按用户裁定整合DeepSeek与K3架构分析，文档差异核对",
+      "specChanges": [
+        {"change":"模型协议与用户展示JSON分层。","reason":"项目trim/空转null/数字字符串化不得污染模型协议及恢复数据。","impact":"模型相关数据Spring AI无损，用户出口保留现有定制。"}
+      ],
+      "files": [
+        {"path":"AGENTS.md","status":"checked","reason":"同步模型协议/用户展示mapper边界与禁止新增实例。"},
+        {"path":"docs/delivery/development-standards.md","status":"checked","reason":"§3.4激活无损协议、Redis用途划界和出口投影规则。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"仅允许只读复用现有Spring AI与项目mapper，不新增依赖或实例。"},
+        "java-api-style": {"status":"not-affected","reason":"本笔仅规范文档，无代码风格变化。"},
+        "logging-exception-safety": {"status":"not-affected","reason":"未改日志或异常规则。"},
+        "toc-interaction": {"status":"checked","reason":"用户展示出口契约保留，模型协议变化不直接增加提示。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"按模型恢复与用户状态用途明确JSON及Redis边界，禁止双写。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析规则。"},
+        "verification-review": {"status":"checked","reason":"文档仅记录用户批准方案，代码效果和测试不得据此预审通过。"}
+      }
+    },
+    {
+      "fingerprint": "sha256:35606bb624bb3ddff8e5fb9dabedc049256c23c184f0f9465982452740389b06",
+      "status": "reviewed",
+      "reason": "N03仅AiPanel五处展示绑定复用sessionExpiredReadOnly，过期/销毁时HITL、活动/队列GF和上传交接禁用或只读；Store/后端/草稿不动，ALIVE/UNKNOWN不变。DeepSeek独立审查与K3终审APPROVED_FOR_MERGE；EXPIRED/PURGED单it RED/GREEN、ALIVE/UNKNOWN基线及typecheck/lint/build通过，真实浏览器NOT_RUN。",
+      "reviewedAt": "2026-12-09T09:05:00+08:00",
+      "reviewer": "施工DeepSeek agent-1539；独立DeepSeek agent-293；K3.1 Pro agent-1640终审APPROVED_FOR_MERGE",
+      "specChanges": [
+        {"change":"过期会话恢复卡立即只读。","reason":"原按钮恢复后可点但与只读横幅不一致。","impact":"无请求无副作用，输入与草稿保留，正常/未知状态不禁用。"}
+      ],
+      "files": [
+        {"path":"frontend/src/components/AiPanel/AiPanel.vue","status":"checked","reason":"现有过期computed并入五处disabled/readonly，无新状态。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用现有computed和FormRenderer readonly，无新增依赖。"},
+        "java-api-style": {"status":"not-affected","reason":"仅前端Vue绑定，未使用IDEA。"},
+        "logging-exception-safety": {"status":"checked","reason":"UNKNOWN不误报过期，既有入口守卫保留。"},
+        "toc-interaction": {"status":"checked","reason":"过期立即只读且草稿保留，无新增提示。"},
+        "protocol-redis-concurrency": {"status":"not-affected","reason":"未改协议、Redis或并发行为。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
+        "verification-review": {"status":"checked","reason":"双审批准，单it与构建真实，上传直测和浏览器NOT_RUN不冒充。"}
+      }
+    },
+    {
+      "fingerprint": "sha256:976f70e1b704792e4d78c5ca4e3182f8b5d19e5e8d5b6e1db43d6859d6dedb47",
+      "status": "reviewed",
+      "reason": "N01真实DeepSeek流式/非流式探针证明无reasoning键/空串均200；guard收窄为同源且metadata明确标记reasoningContent键但空/空白/null才本地失败，普通/宿主无键放行，挂起B恢复保留。N02仅一条通用后续确认授权规则。DeepSeek两轮审查与K3终审APPROVED_FOR_MERGE；plain/host后置mutation RED→GREEN、空白/null/错误码/A/B单点及379主源824测试源编译真实，原施工非完整TDD和既有PromptRulePacks红如实，真实长多轮/模型遵循NOT_RUN。",
+      "reviewedAt": "2026-12-09T09:20:17+08:00",
+      "reviewer": "施工DeepSeek agent-297；独立DeepSeek agent-294；K3.1 Pro agent-1641终审APPROVED_FOR_MERGE",
+      "specChanges": [
+        {"change":"普通无思考回复不再被本地回放守卫拦截。","reason":"无键代表未产生思考，不等于真实载体丢失。","impact":"普通多轮/宿主assistant放行，有键空白仍失败关闭。"},
+        {"change":"后续确认卡批准覆盖此前自动执行限制。","reason":"新的明确授权不得被模型称为未经确认或偏差。","impact":"仅通用提示规则，业务与协议不变，模型残差仍可能存在。"}
+      ],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/PromptRulePacks.java","status":"checked","reason":"仅合并一条通用后续批准事实规则，无新存储/后处理。"},
+        {"path":"backend/src/main/java/org/springframework/ai/openai/ReasoningAwareOpenAiChatModel.java","status":"checked","reason":"仅标记键空白触发本地缺失，方法名同步收窄语义。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用现有metadata和guard，无新依赖/marker体系。"},
+        "java-api-style": {"status":"checked","reason":"私有方法准确命名，主仓合并后IDEA格式化。"},
+        "logging-exception-safety": {"status":"checked","reason":"真实空白载体仍非重试失败，无键不再误报。"},
+        "toc-interaction": {"status":"checked","reason":"普通多轮恢复可用，提示词不向用户增加技术话术。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"同源回放/跨源/disabled/挂起B不变，无复制伪造。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式文本解析。"},
+        "verification-review": {"status":"checked","reason":"双审批准，真实探针/单点/编译和TDD边界如实，长链NOT_RUN。"}
+      }
+    },
+    {
+      "fingerprint": "sha256:44ab22a7b4694aadbb1e984e80b51ceee1ec72dfc205b16f0aa3eba0f6bf5fe3",
+      "status": "reviewed",
+      "reason": "模型协议无损整改：ProtocolJson仅从ModelOptionsUtils派生reader/writer；extraBody/schema/消息codec、RunSnapshot与Pending协议字段、前端回灌原文按边界切换，非法工具载体显式失败；Transcript/SSE/普通状态保留AiJson，无新mapper/Bean/copy/configure/双写/旧兼容。DeepSeek两轮审查与K3终审APPROVED_FOR_MERGE；自然RED/GREEN、性质锁、回归及380主源831测试源编译真实，中间RED和测试注释已校准，真实模型E2E/Cluster NOT_RUN。",
+      "reviewedAt": "2026-12-09T09:45:06+08:00",
+      "reviewer": "施工DeepSeek agent-301；独立DeepSeek agent-294；K3.1 Pro agent-1641终审APPROVED_FOR_MERGE",
+      "specChanges": [
+        {"change":"模型协议数据使用Spring AI无损序列化。","reason":"项目trim/空转null/数字字符串化不得改变模型输入输出及恢复数据。","impact":"extraBody/schema/codec/恢复字段保留原值与类型，用户出口仍AiJson。"},
+        {"change":"非法Redis工具载体在解码时失败。","reason":"避免全null工具调用延迟到模型请求才失败。","impact":"必填字段/容器严格校验，合法可选name和空responseData保留。"}
+      ],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/config/AiConfigService.java","status":"checked","reason":"extraBody读取使用协议reader并保留trailing/scale。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/config/AiConfigWriter.java","status":"checked","reason":"extraBody写侧使用协议writer，不改配置业务。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/config/ProtocolJson.java","status":"checked","reason":"统一只读派生Spring AI reader/writer与字段桥接，无新mapper。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/memory/MessageJsonCodec.java","status":"checked","reason":"消息内容/metadata/思考无损，非法工具载体显式失败。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/PendingToolCall.java","status":"checked","reason":"arguments/resultText字段不被trim或空转null。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/RunSnapshot.java","status":"checked","reason":"assistantMetadata/requestExtraBody字段协议桥接，assistantContent保留空白。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/tool/ToolSchemaNormalizer.java","status":"checked","reason":"$defs树读写协议无损，无$defs原串不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/web/FrontendToolResultRequest.java","status":"checked","reason":"result原样回灌，不被全局字符串反序列化修剪。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"只读复用Spring AI既有mapper，无新依赖/实例/Bean/converter。"},
+        "java-api-style": {"status":"checked","reason":"字段级桥接遵循混合快照边界，主仓合并后IDEA格式化。"},
+        "logging-exception-safety": {"status":"checked","reason":"非法工具数据明确失败，不静默变全null或伪造值。"},
+        "toc-interaction": {"status":"checked","reason":"用户REST/SSE和Transcript展示契约保持。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"模型记忆与恢复字段无损，无双写第二事实或旧兼容。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
+        "verification-review": {"status":"checked","reason":"双审批准，单点与编译真实，中间失败披露，端到端NOT_RUN。"}
+      }
+    },
+    {
+      "fingerprint": "sha256:5ab3ac47613f7a9260b6ade24b10bf253b3b96d15db20c7e7cfa589b3a3b548f",
+      "status": "reviewed",
+      "reason": "主仓IDEA格式化MessageJsonCodec和ToolSchemaNormalizer：Tab转空格、catch/缩进及import空行对齐，201+/207-均为格式，无功能逻辑变化；其余8个后端生产文件无格式差异。格式化后后端test-compile和前端build通过。",
+      "reviewedAt": "2026-12-09T09:50:12+08:00",
+      "reviewer": "主控逐段核对IDEA格式化差异与最终构建",
+      "specChanges": [],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/memory/MessageJsonCodec.java","status":"checked","reason":"仅空格缩进/catch对齐，协议codec与工具校验不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/tool/ToolSchemaNormalizer.java","status":"checked","reason":"仅import空行格式，schema逻辑不变。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"not-affected","reason":"格式化未改依赖或工具调用。"},
+        "java-api-style": {"status":"checked","reason":"后端IDEA格式和空格缩进统一。"},
+        "logging-exception-safety": {"status":"not-affected","reason":"异常和日志不变。"},
+        "toc-interaction": {"status":"not-affected","reason":"无用户交互或文案变化。"},
+        "protocol-redis-concurrency": {"status":"not-affected","reason":"序列化、Redis与恢复逻辑不变。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
+        "verification-review": {"status":"checked","reason":"可见格式diff核对，主线test-compile与前端build成功。"}
+      }
+    },
+    {
+      "fingerprint": "sha256:b983b46890740389abb5c13192adfb428c0a802f3d87ce78768f38c576db27d2",
+      "status": "reviewed",
+      "reason": "N03真实复验发现partMemo缺过期依赖，仅追加sessionExpiredReadOnly.value使同一行随异步过期/恢复失效刷新；绑定/Store/后端不变。DeepSeek独立审查与K3终审APPROVED_FOR_MERGE；测试不重建messages，HITL/GF/PURGED/UNKNOWN-ALIVE恢复同一行更新、零请求和值保留，单it RED/GREEN及typecheck/lint/build通过，真实浏览器复验待合并。",
+      "reviewedAt": "2026-12-09T10:08:25+08:00",
+      "reviewer": "施工DeepSeek agent-1539；独立DeepSeek agent-293；K3.1 Pro agent-1640终审APPROVED_FOR_MERGE",
+      "specChanges": [
+        {"change":"卡片memo包含过期状态布尔值。","reason":"横幅更新但已渲染卡片保留旧props。","impact":"同一卡立即只读并可随正常状态恢复，无新状态机。"}
+      ],
+      "files": [
+        {"path":"frontend/src/components/AiPanel/AiPanel.vue","status":"checked","reason":"partMemo依赖追加computed.value，非稳定ComputedRef对象。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用现有computed.value和memo，无新增依赖。"},
+        "java-api-style": {"status":"not-affected","reason":"仅前端Vue依赖数组，未使用IDEA。"},
+        "logging-exception-safety": {"status":"checked","reason":"UNKNOWN/ALIVE恢复可用，无异常掩盖。"},
+        "toc-interaction": {"status":"checked","reason":"过期立即只读、草稿值保留，正常状态恢复交互。"},
+        "protocol-redis-concurrency": {"status":"not-affected","reason":"未改协议、Redis或并发行为。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
+        "verification-review": {"status":"checked","reason":"双审批准，真实时序单点和构建通过，浏览器复验另行。"}
+      }
+    },
+    {
+      "fingerprint": "sha256:83071c0a7e596dffb4bce930fda9a6b851ba8eb210514390cb2d69aa7ff342f0",
+      "status": "reviewed",
+      "reason": "AI消息赞踩覆盖层增加sessionStorage页签缓存，按tenant/user/session归一隔离并保存取消0；失败静默按现场和消息操作代次回滚，避免同值三连点及跨现场迟到失败覆盖新状态。Redis历史与上报API不变。DeepSeek独立复审和K3终审APPROVED_FOR_MERGE；单it RED/GREEN、相邻用例及前端build真实，浏览器F5复验合入后执行。",
+      "reviewedAt": "2026-12-09T12:46:00+08:00",
+      "reviewer": "施工DeepSeek agent-297；独立DeepSeek agent-296；K3.1 Pro agent-1643终审APPROVED_FOR_MERGE",
+      "specChanges": [
+        {"change":"赞踩状态增加sessionStorage页签展示缓存。","reason":"刷新历史返回前避免已评价状态闪成未选。","impact":"同页签刷新立即恢复，身份和会话隔离，Redis仍为事实源。"},
+        {"change":"评价上报失败改为静默回滚。","reason":"评价非关键对话链路，失败提示增加用户干扰。","impact":"恢复点击前状态且不弹评价失败提示，会话过期提示不变。"}
+      ],
+      "files": [
+        {"path":"frontend/src/components/AiPanel/AiPanel.vue","status":"checked","reason":"评价Map加载页签缓存，点击与失败按现场和消息代次条件回写，正常上报序列不变。"},
+        {"path":"frontend/src/utils/feedback.ts","status":"checked","reason":"使用lodash与toTaskIdText实现身份归一、缓存读写和条件回滚，非法条目跳过且存储异常不影响对话。"},
+        {"path":"frontend/src/stores/ai.ts","status":"checked","reason":"仅同步submitFeedback及showRawNotice注释，未改store运行逻辑。"},
+        {"path":"frontend/src/locales/zh-CN.json","status":"checked","reason":"删除不再使用的feedbackFailed中文文案，其余评价文案保留。"},
+        {"path":"frontend/src/locales/en-US.json","status":"checked","reason":"删除不再使用的feedbackFailed英文文案，其余评价文案保留。"},
+        {"path":"docs/superpowers/specs/2026-12-09-ai-feedback-session-storage-design.md","status":"checked","reason":"记录用户批准的sessionStorage展示缓存、Redis事实源和失败静默边界。"},
+        {"path":"docs/superpowers/plans/2026-12-09-ai-feedback-session-storage.md","status":"checked","reason":"记录单it TDD、隔离与回滚施工步骤，未扩散后端或协议。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"feedback.ts复用lodash和现有toTaskIdText，未新增依赖或手造ID归一。"},
+        "java-api-style": {"status":"not-affected","reason":"仅前端TypeScript/Vue与文档，未改Java且前端未使用IDEA格式化。"},
+        "logging-exception-safety": {"status":"checked","reason":"Storage异常仅降级展示缓存，上报失败仍logCaughtError并真实回滚，不伪造服务端成功。"},
+        "toc-interaction": {"status":"checked","reason":"刷新选中态稳定，失败无干扰提示，取消和互斥交互保持。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"缓存仅浏览器页签展示层，Redis/API不变；现场和消息代次防迟到失败覆盖。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"仅评价状态Map和Storage键值，未改Unicode或流式解析。"},
+        "verification-review": {"status":"checked","reason":"双审批准；logs/06-10含单it RED/GREEN及build，未跑全量与真实F5已明确NOT_RUN。"}
+      }
+    },
+    {
+      "fingerprint": "sha256:75c7770aba0b8cc9bc08e6d4314437e17f5fc34a96277020390f3ddbd12e6e56",
+      "status": "reviewed",
+      "reason": "修复流式回复中本地镜像不可用时以archiveMaxSeq冒充已应用锚点导致正文前缀丢失：无appliedSeq且无本地进度从0重放，有本地进度维持归档尾与recoveryGap，有appliedSeq维持差量。挂起卡重建不记本地进度，rebuildPendingCard禁止复用上一轮assistant，持久工具物化防重保留。DeepSeek独立复审与K3终审APPROVED_FOR_MERGE；单it RED/GREEN、相邻保护和build真实，真实浏览器合入后复验。",
+      "reviewedAt": "2026-12-09T12:56:04+08:00",
+      "reviewer": "施工DeepSeek agent-301；独立DeepSeek agent-294；K3.1 Pro agent-1642终审APPROVED_FOR_MERGE",
+      "specChanges": [
+        {"change":"无本地镜像和已应用帧锚点时从0全量重放。","reason":"archiveMaxSeq是服务端归档尾，不代表空镜像客户端已接收位置。","impact":"恢复完整正文前缀，正常差量续收和旧镜像缺口语义不变。"},
+        {"change":"挂起卡恢复不再复用上一轮assistant。","reason":"全量重放需要当前轮独立宿主，避免污染上一轮回答。","impact":"上一轮内容保持不变，当前轮正文与待决卡独立恢复。"}
+      ],
+      "files": [
+        {"path":"frontend/src/stores/ai.ts","status":"checked","reason":"新增纯函数统一候选重放锚点，两处恢复复用；挂起卡宿主按当前runId收窄，物化守卫不变。"},
+        {"path":"docs/superpowers/plans/2026-12-09-ai-stream-refresh-anchor.md","status":"checked","reason":"记录单it TDD、正常差量和工具防重保护及真实浏览器验证边界。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用appliedSeqOfRun、hasProgressMessage、现有帧去重和工具物化守卫，无新依赖。"},
+        "java-api-style": {"status":"not-affected","reason":"仅前端TypeScript与计划文档，未改Java且未使用IDEA格式化前端。"},
+        "logging-exception-safety": {"status":"checked","reason":"无新增catch或异常降级，recoveryGap仅用于确有本地进度但缺帧锚点的旧镜像。"},
+        "toc-interaction": {"status":"checked","reason":"空镜像刷新恢复完整当前轮且不污染旧轮，不增加用户提示或新交互。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"仅调整既有SSE重放lastSeq候选值，后端协议、Redis、锁与TTL均未改。"},
+        "unicode-stream-parsing": {"status":"checked","reason":"正文仍由既有帧去重与append链路处理，新增用例验证完整且不重复。"},
+        "verification-review": {"status":"checked","reason":"双审批准；fix1日志含两个新场景、三个相邻单点和build，保护性invariant自然PASS如实披露，E2E为NOT_RUN。"}
+      }
+    },
+    {
+      "fingerprint": "sha256:17d6f9f7a59318ae52e8afa81ffe822159ea0144c4edfdb0532b109adde0e709",
+      "status": "reviewed",
+      "reason": "统一AI刷新时history与镜像同轮合并：history滞后不再丢完成轮，无segments保留工具段，状态/result/args决定覆盖，name与args占位不反写，seq空但含本地事实的筛选段保留；补完成轮旧宿主门禁、在途pre-transcript保护与跨消息toolCallId去重。DeepSeek复审与K3终审APPROVED_FOR_MERGE；D1-D5及各保护单it RED/GREEN和build真实，两条R5在BASE同样失败，真实浏览器合入后复测。",
+      "reviewedAt": "2026-12-09T19:44:12+08:00",
+      "reviewer": "施工DeepSeek agent-297；独立DeepSeek agent-294；K3.1 Pro agent-1645终审APPROVED_FOR_MERGE",
+      "specChanges": [
+        {"change":"history未完整覆盖时保留并合并镜像当前轮。","reason":"异步history滞后或缺段不得销毁正文、工具和本地草稿。","impact":"完整history仍权威，同轮按状态与字段合并，不按inFlight一刀切。"},
+        {"change":"恢复合并增加新旧轮与占位值保护。","reason":"避免旧完成轮复活、跨消息重复卡和未知工具/空参数反写真实值。","impact":"在途用户气泡保留，完成旧轮不追加，合法状态单调与requiresAction终态不变。"}
+      ],
+      "files": [
+        {"path":"frontend/src/stores/ai.ts","status":"checked","reason":"仅既有buildHistoryMessages/mergeMirrorInFlightRound/part合并链调整，无卡类型分支或新状态机。"},
+        {"path":"docs/superpowers/plans/2026-12-09-ai-history-mirror-merge.md","status":"checked","reason":"记录五类故障、正常权威与去重保护及单it验证边界。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用现有toolStatusRank、lodash isNil/isEmpty及part合并函数，未新增依赖。"},
+        "java-api-style": {"status":"not-affected","reason":"仅前端TypeScript与计划文档，未改Java且未使用IDEA格式化前端。"},
+        "logging-exception-safety": {"status":"checked","reason":"无新增异常吞没；无segments/顺序未知继续recoveryGap，测试mock异常已清理。"},
+        "toc-interaction": {"status":"checked","reason":"刷新保留正文、卡片、筛选草稿和用户提问，不新增提示或卡类型交互。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"未改API/Redis/协议；同run/toolCallId去重，状态单调且不复活requiresAction。"},
+        "unicode-stream-parsing": {"status":"checked","reason":"合法segments帧序不变，缺段不伪造seq并保守披露，正文和工具不重复。"},
+        "verification-review": {"status":"checked","reason":"双审批准，fix2日志逐单it及build真实，BASE既有红和浏览器NOT_RUN如实披露。"}
+      }
+    },
+    {
+      "fingerprint": "sha256:c128440f06fcda9e996bbebb18b981a9195de98e1a605b893e674c87542325d3",
+      "status": "reviewed",
+      "reason": "修复快照重复恢复和表单草稿生命周期：同签名去重先于队列清理；活动/队列取消及取消帧先到保留只读草稿，cancelled/expired hydrate与prune保留当前会话值，成功仍清；inline筛选复用既有toolCallId草稿，渲染peek不写盘，输入提交后权威args接管。DeepSeek复审与K3终审APPROVED_FOR_MERGE；4处旧断言按新规格更新并单点复跑，故障RED/GREEN及build真实，浏览器合入后复测。",
+      "reviewedAt": "2026-12-09T20:56:57+08:00",
+      "reviewer": "施工DeepSeek agent-1539；独立DeepSeek agent-294；K3.1 Pro agent-1645终审APPROVED_FOR_MERGE",
+      "specChanges": [
+        {"change":"取消/过期表单保留未提交值作只读展示。","reason":"取消操作不等于丢弃用户已填内容，刷新后仍需可见。","impact":"复用既有草稿和unsubmittedFormValues，不写submittedValues、不复活表单，成功提交仍清理。"},
+        {"change":"inline筛选使用既有toolCallId表单草稿。","reason":"真实无镜像和连续刷新时仅part.exportFilterDraft不足。","impact":"复用cm.ai.form.draft，不新增键/协议；提交后权威args接管。"},
+        {"change":"同签名快照去重先于破坏性清队列。","reason":"重复恢复不得清掉第二张等待卡及草稿。","impact":"相同快照保留队列，变化签名/换轮/换会话仍清理。"}
+      ],
+      "files": [
+        {"path":"frontend/src/stores/ai.ts","status":"checked","reason":"统一快照签名清理、取消终态草稿保留、hydrate/prune和提交清理，未改anchor或后端。"},
+        {"path":"frontend/src/components/AiPanel/AiPanel.vue","status":"checked","reason":"inline草稿写既有信封并用peek读取，渲染不再同步flush。"},
+        {"path":"frontend/src/components/export/ExportFilterLaunchDialog.vue","status":"checked","reason":"inline初始化按revision/fingerprint恢复既有toolCallId草稿，提交仍走原确认链。"},
+        {"path":"frontend/src/utils/form-draft.ts","status":"checked","reason":"新增peek只读，load仍先flush，保留250ms合并。"},
+        {"path":"docs/superpowers/plans/2026-12-09-ai-snapshot-form-drafts.md","status":"checked","reason":"记录队列、取消、prune和inline草稿的单it验证范围。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用现有form-draft、快照签名和part终态能力，无新存储/依赖。"},
+        "java-api-style": {"status":"not-affected","reason":"仅前端TypeScript/Vue与文档，未改Java且未使用IDEA格式化前端。"},
+        "logging-exception-safety": {"status":"checked","reason":"未吞异常；无权威history时不prune，测试mock异常在报告中披露。"},
+        "toc-interaction": {"status":"checked","reason":"取消和刷新保留用户已填值且只读，不复活卡、不增加提示或重复提交。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"草稿按tenant/user/toolCallId隔离，签名含session/run；未改API/Redis/作业。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"仅表单值与快照队列，未改编码或流式文本解析。"},
+        "verification-review": {"status":"checked","reason":"双审批准；fix1原始RED/GREEN、4处旧测试单点更新及build真实，浏览器NOT_RUN明确。"}
+      }
+    },
+    {
+      "fingerprint": "sha256:9dadd8a1b2c13b7831bff5bde8d243e9267aa0ea2ee2087c51f080c92d6063f2",
+      "status": "reviewed",
+      "reason": "保持原DONE-first与取消语义，打通transcript永久degraded后的真实恢复：归档记录transcriptDegraded证据，recover仅接受INCOMPLETE及带标志的WRITE_FAILED/REDIS_UNAVAILABLE，普通Redis/unconfirmed拒绝；degraded和resume后幂等收敛模型记忆，记忆异常不吞degraded或降级historyComplete。DeepSeek复审与K3终审APPROVED_FOR_MERGE；真实degraded→ResumeService.resume、生产upsertRun重复幂等、取消/最终编译及BASE对照真实，短暂DONE→transcript窗口、多实例与真实故障注入NOT_RUN。",
+      "reviewedAt": "2026-12-09T21:11:36+08:00",
+      "reviewer": "施工DeepSeek agent-301；独立DeepSeek agent-296；K3.1 Pro agent-1646终审APPROVED_FOR_MERGE",
+      "specChanges": [
+        {"change":"扩展DONE degraded的transcript恢复准入。","reason":"完整final事实已在DONE快照，但原recover只认INCOMPLETE，WRITE_FAILED/REDIS导致历史永久缺失。","impact":"带明确degraded证据的失败可经既有/resume恢复，普通Redis错误不误恢复。"},
+        {"change":"degraded与恢复后幂等收敛模型记忆。","reason":"只修transcript会让下一轮模型上下文缺本轮回答。","impact":"重复/resume不增长不重复，记忆异常不阻断已确认恢复。"}
+      ],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java","status":"checked","reason":"保持DONE-first，扩展recover白名单并为degraded/recover记忆收敛增加异常边界。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java","status":"checked","reason":"归档terminal增加transcriptDegraded证据，普通错误不误标。"},
+        {"path":"docs/superpowers/plans/2026-12-09-ai-terminal-transcript-order.md","status":"checked","reason":"记录终态恢复目标、取消/fence与单方法验证边界；预写路线未纳入最终代码。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用既有DONE快照、ResumeService、recoverTerminalTranscript与upsertRun，无新协议或依赖。"},
+        "java-api-style": {"status":"checked","reason":"Java终态代码保持既有结构，合入主仓后执行IDEA Reformat并复核diff。"},
+        "logging-exception-safety": {"status":"checked","reason":"记忆异常明确WARN，degraded和historyComplete不被吞；普通错误恢复拒绝。"},
+        "toc-interaction": {"status":"checked","reason":"永久历史缺失可恢复，无新增用户提示；短暂DONE窗口明确保留。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"沿用DONE CAS、租约/fence与Redis归档，重复/resume幂等，不改DB或current策略。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改帧文本、Unicode或流式解析。"},
+        "verification-review": {"status":"checked","reason":"双审批准；最终源码I3/M1/E2、取消和编译证据真实，reasoning BASE/最终失败及多实例NOT_RUN如实。"}
+      }
+    },
+    {
+      "fingerprint": "sha256:c9f4aefd074d6bc4e0fa3fed02fa7b13e1af5ae0e3ea4a3db5077342ad04de04",
+      "status": "reviewed",
+      "reason": "恢复采用三模式：正数appliedSeq或持久工具物化边界增量续收，真正空宿主从0重放，有现场无可靠边界await-history保留现场并有界重试；req=false交互PENDING卡按权威kind/args重建，自动工具仍req=true才驱动。runSeq只由真实正数帧更新，撤回清段重建与archiveMaxSeq冒充锚点。DeepSeek复审与K3终审APPROVED_FOR_MERGE；post-park/决策/真实重试/卡唯一等单it及build通过，五例BASE同败，post-park可能等待下一持久化写点。",
+      "reviewedAt": "2026-12-09T23:01:25+08:00",
+      "reviewer": "施工DeepSeek agent-297；独立DeepSeek agent-294；K3.1 Pro agent-1647终审APPROVED_FOR_MERGE",
+      "specChanges": [
+        {"change":"无可靠恢复边界时保留现场等待history。","reason":"从0清段重建会重复正文和控制副作用，archiveMaxSeq会跳过post-park。","impact":"已有正文/工具/event不清不建连，等下一持久化边界后增量恢复，不伪造立即完整。"},
+        {"change":"req=false不再阻止交互卡重建。","reason":"权威PENDING已含kind/args，请求标记丢失不应让确认/表单消失。","impact":"CONFIRM/GF等卡可恢复，迟到帧按toolCallId合并；自动工具不擅自驱动。"},
+        {"change":"runSeq只在真实正数帧应用后记账。","reason":"连接请求lastSeq=0不是已应用事实。","impact":"重试不会把synthetic zero当锚点，空宿主可安全从0恢复。"}
+      ],
+      "files": [
+        {"path":"frontend/src/stores/ai.ts","status":"checked","reason":"统一三模式恢复、await早退和交互卡重建，未改后端协议或新增状态机。"},
+        {"path":"docs/superpowers/plans/2026-12-09-ai-resume-anchor-pending.md","status":"checked","reason":"记录物化边界、await-history、交互卡和自动工具验证边界。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用persistentMaterializedToolSeq、history重试和toolCallId幂等，无新依赖或存储。"},
+        "java-api-style": {"status":"not-affected","reason":"仅前端TypeScript与计划文档，未改Java且未使用IDEA格式化前端。"},
+        "logging-exception-safety": {"status":"checked","reason":"无边界标history-unavailable，不伪装archive-window或恢复成功，自动重试有界。"},
+        "toc-interaction": {"status":"checked","reason":"保留正文、卡片和草稿，不重复导航/POST；post-park延迟恢复边界明确。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"按真实帧和toolCallId去重，自动工具req=true才驱动，不改后端/Redis/协议。"},
+        "unicode-stream-parsing": {"status":"checked","reason":"非空宿主不从0追加正文，空宿主重放按真实帧序号去重。"},
+        "verification-review": {"status":"checked","reason":"双审批准，fix2及final-test单it/build真实，五例BASE同败和浏览器NOT_RUN披露。"}
+      }
+    },
+    {
+      "fingerprint": "sha256:d133f74da5c9b54efc542a3e13e1342f8fdc440c718a2794b34e739eb704cb2c",
+      "status": "reviewed",
+      "reason": "选择配置项卡片新增轻量已选数量：有副标题时同行右侧显示，无标题时独立一行，非选择卡不渲染；数量与实际表格行集合求交，勾选/全选/取消/草稿恢复及只读提交值实时一致，部分定义不虚报。DeepSeek复审与K3终审APPROVED_FOR_MERGE；无标题/部分定义/原数量及只读回归单it和build真实，浏览器截图合入后复核。",
+      "reviewedAt": "2026-12-09T23:20:42+08:00",
+      "reviewer": "施工DeepSeek agent-1539；独立DeepSeek agent-294；K3.1 Pro agent-1648终审APPROVED_FOR_MERGE",
+      "specChanges": [
+        {"change":"选择配置项卡片显示已选x/总数项配置。","reason":"用户需要不逐行清点即可确认选择范围。","impact":"仅展示受控选择与实际行集合，提交、冻结快照、草稿和表格布局不变。"}
+      ],
+      "files": [
+        {"path":"frontend/src/components/AiPanel/FormRenderer.vue","status":"checked","reason":"仅选择表单渲染计数computed与轻量展示，非选择卡不渲染。"},
+        {"path":"frontend/src/locales/zh-CN.json","status":"checked","reason":"新增选择计数中文文案。"},
+        {"path":"frontend/src/locales/en-US.json","status":"checked","reason":"新增选择计数英文文案。"},
+        {"path":"docs/superpowers/plans/2026-12-09-ai-selection-count.md","status":"checked","reason":"记录数量来源、无标题与部分定义边界及单it验证。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用现有受控模型、行集合和i18n，无新增依赖或状态。"},
+        "java-api-style": {"status":"not-affected","reason":"仅前端Vue/JSON与计划文档，未改Java且未使用IDEA格式化前端。"},
+        "logging-exception-safety": {"status":"not-affected","reason":"纯展示计算，无异常或日志路径变化。"},
+        "toc-interaction": {"status":"checked","reason":"轻量显示选择范围，不新增提示、确认或操作，部分定义不虚报。"},
+        "protocol-redis-concurrency": {"status":"not-affected","reason":"未改提交载荷、API、存储或并发。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改文本编码或流式解析。"},
+        "verification-review": {"status":"checked","reason":"双审批准，fix1原始RED/GREEN和build真实，浏览器截图NOT_RUN。"}
+      }
+    }
+  ]
+}

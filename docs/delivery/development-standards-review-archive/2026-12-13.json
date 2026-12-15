@@ -1,0 +1,1776 @@
+{
+  "version": 1,
+  "date": "2026-12-13",
+  "reviews": [
+    {
+      "fingerprint": "sha256:324d2797735a1790e1a0e0ece5b268453984dea69c099a5abfe36deb5d26ff50",
+      "status": "reviewed",
+      "reason": "本批仅更新1个非测试文档 docs/delivery/htax-multi-instance-sse-stuck-remediation-plan-2026-12-12.md，把三项修复定稿为四项：新增第四项“订阅静默丢失的强制重订”，明确 resubscribe 唯一签名、监听器锁内单飞、旧 handle 先 close 后 subscribe、失败保留桶与目标；失效判据为有订阅者 + lastSeqIfKnown 非 null 且 head>from + 10s 无 wake，onWake 在身份/补帧前更新时间戳，重订完成后用 recoveredAt 计算 silentMs 再 markWakeEvidence，失效期 reconcile 5s、真实 wake 恢复 30s；不新增线程/Redis 键/NUMSUB/拓扑分支。前三项完整保留。K3 agent 已 APPROVED；本仓未跑测试/E2E，PMD NOT_RUN。",
+      "reviewedAt": "2026-12-13T12:54:55+08:00",
+      "reviewer": "DeepSeek agent-398；K3 agent APPROVED",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "docs/delivery/development-standards-review-archive/2026-12-12.json",
+          "status": "checked",
+          "reason": "2026-12-12 的 18 条历史审查记录按日期归档；本批新增 2026-12-13 单条记录，archiveIndex 追加该文件，未改写既有归档。"
+        },
+        {
+          "path": "docs/delivery/htax-multi-instance-sse-stuck-remediation-plan-2026-12-12.md",
+          "status": "checked",
+          "reason": "方案文档由三项扩为四项：新增第四项订阅静默丢失强制重订（resubscribe 签名、先关旧 handle 再订新 handle、单飞与桶保留、失效判据含 null/head<=from 不重订、onWake 时间戳、重订完成后 recoveredAt 计算 silentMs、5s/30s 切换、七场景与回滚），前三项原文保留；未改生产代码。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "纯文档更新，未新增依赖、import 或工具选型；方案复用既有 5s 节拍、有界 deliveryExecutor、RunIdentityScope、LogSampling、FrameStore.lastSeqIfKnown。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "文档新增 FrameWakeListener.resubscribe(String, WakeTarget) 唯一签名，返回 boolean；FrameWakeBus.subscribeHandle 签名不变；本仓无 Java 代码改动。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "文档规定重订/订阅失败只 WARN 并保留 Throwable 与 runId，silentMs 使用 recoveredAt 计算，禁止重读新时间戳；本仓无日志代码改动。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "文档不涉及用户文案、卡片或 i18n；仅说明静默重订不产生重复帧/HITL 卡。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "文档明确不改 SSE 协议、Redis 键与 TTL、频道名、30s 对账语义；不新增线程、NUMSUB、拓扑分支，旧句柄先关后订且桶内单飞。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "文档不涉及 UTF-8 解码、字素边界或流式帧解析，未改截断与解析口径。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "文档给出第四项七场景与单点断言：resubscribe 先关后订、失败保留桶、单飞无重复、null/head<=from 不重订、阻塞重订不立即重复、silentMs>0、恢复 30s 与 HITL 不重复；K3 APPROVED；未跑测试/E2E，PMD NOT_RUN。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:711d6bab8e1c7a0abdfea02ca39281cbfb804994a456cbe4c3f8d983bfeef269",
+      "status": "reviewed",
+      "reason": "本批仅更新1个非测试文档 docs/delivery/htax-multi-instance-sse-stuck-remediation-plan-2026-12-12.md，收紧第四项“wake 订阅静默丢失”方案：force 必须同时满足曾真实收到 wake（lastWakeReceivedAtMs>0）、非 SUSPENDED、未读帧、10s 无 wake、60s 强制间隔；首订失败只走 5/10/20/40/60s 有界退避且永不 force，A 从未发 wake 不 force；checkWakeLiveness 在快照读取前解析 deliveryIdentity 并在身份作用域 store.get，身份缺失/快照缺失/读取异常不 force；A 侧 publish 增加每波最多 3 次、50/150ms 有界重试，第三次失败仅在 pendingSeq>attemptedSeq 时开新波次，相等则移除 state 停止；正常 SUSPENDED 不误判，真实 wake 才恢复 30s。K3 已 APPROVED；本仓未跑测试/E2E，PMD NOT_RUN。",
+      "reviewedAt": "2026-12-13T13:29:04+08:00",
+      "reviewer": "DeepSeek agent-398；K3 agent APPROVED",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "docs/delivery/htax-multi-instance-sse-stuck-remediation-plan-2026-12-12.md",
+          "status": "checked",
+          "reason": "方案第四项收紧：force 五条件（曾真实 wake、非 SUSPENDED、未读帧、10s 静默、60s 间隔）、首订 5/10/20/40/60s 有界退避且不 force、A 侧 publish 3 次/50-150ms 有界重试与 attemptedSeq 停止/新波次、checkWakeLiveness 身份作用域与未知不 force；同步伪代码、测试、矩阵与上线监控；未改生产代码。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "纯文档更新，未新增依赖/import；复用既有 5s 节拍、有界 deliveryExecutor、RunIdentityScope、RunStore.get、RedisFrameWakeBus 既有 dispatchExecutor。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "文档保持 FrameWakeListener.resubscribe(String, WakeTarget) 与 FrameWakeBus.publish 公共签名不变；仅允许 RedisFrameWakeBus 私有 publishNow 返回 boolean；本仓无 Java 代码改动。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "文档规定 publish/订阅失败 WARN 保留 Throwable 与 runId，silentMs 使用 onWake 记录的 lastWakeReceivedAtMs 计算；身份/快照读取异常不 force；本仓无日志代码改动。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "文档不涉及用户文案、卡片或 i18n；仅说明正常 SUSPENDED 不误重订、不合成终帧、HITL 卡不重复。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "不改 SSE 协议、Redis 键/TTL、频道名；不新增线程/NUMSUB/拓扑分支；强制重订单飞、旧句柄先关后订、60s 间隔、publish 有界重试均复用既有执行器。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "文档不涉及 UTF-8 解码、字素边界或流式帧解析，未改截断与解析口径。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "文档给出十场景与矩阵：曾真实 wake 才 force、A 无 wake 不 force、SUSPENDED 不 force、首订退避、60s 上限、publish 第三次失败无新 seq 停止/更大 seq 新波次、身份未知不 force；K3 APPROVED；未跑测试/E2E，PMD NOT_RUN。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:36b9bed877e69a64a07504b8af001253ce6f3f3e2f3a685aaf0df7ca759ca02d",
+      "status": "reviewed",
+      "reason": "feature/ai-conversation-architecture-20261212 以 --no-ff 合入 main：B0 目标架构冻结、B1 事实存储与待决卡契约、B2 投影与上下文预算策略及对应方案/规范文档进入 main；本记录只覆盖本次 merge 的纳管变更。按用户最终裁决，main 账本只保留自身历史并追加本合并记录，feature 分支的 4 条审查记录（81de2b2b、cb25eb94、f5c8aff8、669f53a1）仍保留在 feature 提交历史，不并入 main 账本；2026-12-12 归档与 archiveIndex 维持 main 原内容不变。合并后未重跑全量测试与 E2E，PMD 为 NOT_RUN；B1/B2 的逐方法测试与 compile/checkstyle 证据见 feature 提交历史中的审查记录。",
+      "reviewedAt": "2026-12-13T14:53:28+08:00",
+      "reviewer": "DeepSeek agent-398；用户最终裁决合入",
+      "specChanges": [
+        {
+          "change": "合入 B0 目标架构冻结与 B1/B2 施工基线：ai.fact 单一事实存储（create/append 分离、meta.epoch 唯一代次链、pending 同槽 CAS、system purge）、投影与上下文预算策略进入 main。",
+          "reason": "用户授权按冻结的目标架构开工，并要求账本冲突按 main 历史优先、feature 记录留在原提交历史。",
+          "impact": "新域代码与文档进入 main；后续批次按 B0 冻结矩阵和 B1/B2 契约继续，不再使用旧 messageJson/旧记忆链作为活动事实源。"
+        },
+        {
+          "change": "开发规范 §6.2 的“内容 TTL = 口子 + 固定 2 小时（默认 26 小时）”改为 B0 分档：meta/turn/turns +5 分钟，pending/summary/feedback/artifactRefs +30 分钟，guard +48 小时，run 记录与 stream 终态独立 1 小时；会话锚点仍 24 小时滑动。",
+          "reason": "固定 +2h 单一宽限掩盖短生命周期键与 guard 的不同回收边界，与 B0 冻结分档冲突。",
+          "impact": "口子最后续的纪律保留；旧 26 小时口径从开发规范删除，影响所有会话内容的续期与回收评估。"
+        },
+        {
+          "change": "删除模型调用总并发 10、请求频率控制、全局限额与单实例配额条款，§1.5 硬门槛改为资源管理上限，§6.3 重写为模型调用资源边界（超时/重试/连接/队列有界，可停止、可释放）。",
+          "reason": "用户明确不做请求限流与配额，并发上限不是本项目的资源管理手段。",
+          "impact": "AGENTS、§1.5、§6.3、§9.3 同步；压测绕过限流的旧要求删除，AI 对话自身不可用可接受。"
+        },
+        {
+          "change": "新增租户隔离（模型/知识库配置按租户，AI 数据按租户+用户）、拓扑中性（单 Redis 单实例与 Cluster 多实例同一套代码，禁止 isCluster/isMultiInstance/节点数/实例数分支）、容量口径（约十几个 Redis 节点、实例 20 至上百、仅用于容量设计）与 §6.13 架构性能硬约束。",
+          "reason": "用户要求两种拓扑同一实现、配置与数据按租户隔离，并给出最新真实容量口径。",
+          "impact": "AGENTS 红线与 §6.7/§6.8/§6.9/§6.13 同步；跨实例协调、幂等、代次/fence 与同槽要求保留。"
+        }
+      ],
+      "files": [
+        {
+          "path": "AGENTS.md",
+          "status": "checked",
+          "reason": "合入 feature 的架构施工约定：整域删除重写红线、拓扑中性、租户隔离、容量口径与资源有界条款；账本归档规则本身未改，仍要求当前文件只放同一 reviewedAt 日期记录并携带 archiveIndex。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/BudgetPolicy.java",
+          "status": "checked",
+          "reason": "新增 B2 上下文预算策略：预算扣减、T=min(floor(0.8W),B)、q/h/m 成本与缺锚点处理，均为独立纯计算，不访问存储或活动链。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/fact/ConversationFactStore.java",
+          "status": "checked",
+          "reason": "新增 B1 单一事实存储：create/append 分离、meta.epoch 代次链、同槽 CAS、summary/feedback/pending、system purge 与 Redis 5 PTTL+SET XX PX；本次合并未改其实现。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/fact/ConversationSnapshot.java",
+          "status": "checked",
+          "reason": "只读快照 record（conversationId/owner/时间/state/schemaVersion/epoch/turns/summaryView/feedback），空快照与 exists 语义明确。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/fact/FactAccessException.java",
+          "status": "checked",
+          "reason": "统一 NOT_FOUND/EXPIRED/PURGING/CONFLICT/STALE_EPOCH/SCHEMA_UNSUPPORTED/UNAUTHORIZED typed 失败，未知或他人会话统一 NOT_FOUND，避免存在性泄露。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/fact/FeedbackFact.java",
+          "status": "checked",
+          "reason": "feedback 富结构 record：feedbackId/messageId/rating/reasonCode/createdAt，不复制消息正文。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/fact/MessageFact.java",
+          "status": "checked",
+          "reason": "message 事实 record：messageId/messageSeq/role/status/parts，服务端定序后不可变并提供 withMessageSeq。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/fact/PartFact.java",
+          "status": "checked",
+          "reason": "part 事实 record：partId/partSeq/kind/payload，tool_call 与 tool_result 以 partId 配对并由 append 校验相邻关系。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/fact/PendingCard.java",
+          "status": "checked",
+          "reason": "待决卡最小投影 record：仅 id/type/status，不含 runId/turnId/version/tool 参数。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/fact/PendingCardFact.java",
+          "status": "checked",
+          "reason": "待决卡写入事实：schemaVersion/version/status/decision/toolCallId/createdAt；toolCallId 支撑 PENDING 卡配对豁免与终态 HDEL。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/fact/PendingStatus.java",
+          "status": "checked",
+          "reason": "PENDING/APPROVED/REJECTED/CANCELLED/EXPIRED 五态与 isTerminal，四终态 CAS 语义由 B1 测试覆盖。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/fact/PurgeResult.java",
+          "status": "checked",
+          "reason": "system purge 分批结果 record：completed/stale/deletedKeys/failedKeys/phase，部分失败保留 PURGING 可重入。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/fact/SummaryView.java",
+          "status": "checked",
+          "reason": "摘要派生视图 record：summaryId/summaryCoveredSeq/model/promptVersion/degraded/createdAt/content，withCoveredSeq 保持只增。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/fact/TurnFact.java",
+          "status": "checked",
+          "reason": "轮次事实 record：turnId/turnSeq/epoch/clientRequestId/startedAt/status/messages，epoch<=0 构造即拒绝。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/projection/ModelProjection.java",
+          "status": "checked",
+          "reason": "投影结果载体：稳定 system、消息列表与工具列表，不含存储或活动调用。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/projection/ProjectionBuilder.java",
+          "status": "checked",
+          "reason": "从 B1 轮次构建模型投影：稳定 system、待决轮保护、仅投影已有同 id tool_result 的 tool_call、旧轮工具结果预览按 grapheme 边界截断且省略号计入 2048。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/projection/ProjectionInput.java",
+          "status": "checked",
+          "reason": "投影输入：system 规则、任务视图、pending 卡、最近轮次、工具结果视图与 pendingTurnIds。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/projection/ProjectionMessage.java",
+          "status": "checked",
+          "reason": "投影消息结构：role/content/toolCallId/toolCalls，供唯一转换口还原 Spring AI 消息。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/projection/ProjectionMessages.java",
+          "status": "checked",
+          "reason": "ProjectionMessage 到 Spring AI 消息的唯一转换口，保留已完成 assistant toolCalls，避免多处分叉。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/projection/ProjectionToolCall.java",
+          "status": "checked",
+          "reason": "仅承载工具调用 id/name/arguments 的不可变结构。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/projection/ToolResultView.java",
+          "status": "checked",
+          "reason": "仅承载工具结果 fullText/summaryText 两个投影字段，供最近轮全文与旧轮预览选择。"
+        },
+        {
+          "path": "docs/delivery/ai-dialogue-architecture-rulings-2026-12-13.md",
+          "status": "checked",
+          "reason": "架构裁决台账 R1–R17：无限流/配额、租户隔离、容量口径、拓扑中性、资源有界、整域删除重写、D20 用例修正与 ai.fact 落位；与合并后的实现和规范一致。"
+        },
+        {
+          "path": "docs/delivery/development-standards.md",
+          "status": "checked",
+          "reason": "§1 新增第 9/10 条；§1.5 硬门槛改为资源管理上限；§6.2 内容 TTL 改 B0 分档；§6.3 重写为模型调用资源边界；§6.7 第 2 条与新增 §6.13 要求拓扑中性；§6.8 增加租户隔离两条并更新容量口径；§6.9 增加实例数动态伸缩。"
+        },
+        {
+          "path": "docs/superpowers/plans/2026-12-12-ai-dialogue-target-implementation.md",
+          "status": "checked",
+          "reason": "实施计划状态改为已授权开工，B0/B1/B2 的 Produces、依赖与代码落位按冻结方案更新；删除模型并发上限 10 的表述。"
+        },
+        {
+          "path": "docs/superpowers/plans/2026-12-13-ai-dialogue-target-b0-freeze.md",
+          "status": "checked",
+          "reason": "新增 B0 冻结文档：184 用例矩阵、D20 两条修正、TTL/租约数值、B1–B8 依赖（B7 依赖 B2+B3+B5）与旧链删除顺序（ToolResultClearing）。"
+        },
+        {
+          "path": "docs/superpowers/specs/2026-12-12-ai-dialogue-target/01-领域模型与Redis生命周期.md",
+          "status": "checked",
+          "reason": "领域模型与 Redis 生命周期同步 B1：meta.epoch/version、创建与 append 分离、feedback 富结构、guard PURGING/PURGED、Redis5 PTTL+SET XX PX 与 due ZSCORE 清理。"
+        },
+        {
+          "path": "docs/superpowers/specs/2026-12-12-ai-dialogue-target/06-完整测试用例.md",
+          "status": "checked",
+          "reason": "D20-ISO-001/005、D13-FB-001/002/003 与 D03 配对/幂等用例按目标架构同步；用例总数与主责批次按 B0 矩阵执行。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "合并未新增或升级依赖：B1 复用 Spring Data Redis、ProtocolJson、RunIdentityScope 与 TenantUser；B2 复用 Spring AI 与既有 GraphemeText，未引入新序列化栈或公共工具库。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "新增类型以不可变 record 和显式 typed exception 为主，布尔方法命名与集合处理符合规范；公共消息转换收敛到 ProjectionMessages；未放宽方法行数或复杂度门槛。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "B1 Redis/JSON 失败使用 typed 异常，WARN 保留 conversationId/runId/epoch 与 Throwable；B2 投影失败 fail-closed 并记录原因；未新增空 catch 或吞错包装。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "本次合并不改用户可见文案、卡片、HITL 交互或 SSE 帧契约；只替换模型历史读取与事实存储，前端契约保持。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "B1 所有会话键同槽 ai:v1:{c:<cid>}，epoch CAS 原子+1，guard PURGING/PURGED:<epoch>:<tenantId>，Redis 5 用 PTTL+SET XX PX，due/turn 用 ZSCORE+ZREM+ZSCORE；无跨槽多键、KEYS/SCAN、拓扑分支或本地唯一事实源。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "工具结果预览使用 GraphemeText 前置边界，省略号计入 2048 字符上限；B1 事实 JSON 走 ProtocolJson 原样往返；未改 SSE 帧协议或流式解析。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "本合并只解决账本与代码冲突，合并前 B1/B2 已由 feature 分支持续 compile/checkstyle 与逐方法单点测试覆盖（证据与 K3 结论在 feature 提交历史）；合并后未重跑全量测试与 E2E，PMD 为 NOT_RUN，不能据此宣称产品级通过。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:d1db60557fed9395e7c1ec44a4f0531a64401a5927cda067281c8321e53d3a19",
+      "status": "reviewed",
+      "reason": "本批仅更新 1 个非测试方案文档 docs/delivery/htax-multi-instance-sse-stuck-remediation-plan-2026-12-12.md：新增第五项 replay 期间实时帧缓冲与补发（Subscription.replayLivePending，ArrayDeque，容量复用 queueCapacity，guarded by emitLock；心跳直入原队列；replayActive 转 false 的同一拍按 seq 升序 + wakeFloor 去重补发后恢复直投；溢出显式 evict；降级先补业务帧再 typed error；取消/关闭/abort 清空缓冲；HITL tool_start 唯一），并把全文“四项”统一为“五项”，补 6 个单点测试与验收指标。不新增线程、Redis 键、配置项或拓扑分支；未改生产代码。K3 已 APPROVED（tasks/agent-6w4d2wql）；本仓未跑测试/E2E，PMD 为 NOT_RUN。",
+      "reviewedAt": "2026-12-13T15:23:22+08:00",
+      "reviewer": "DeepSeek agent-398；K3 APPROVED",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "docs/delivery/htax-multi-instance-sse-stuck-remediation-plan-2026-12-12.md",
+          "status": "checked",
+          "reason": "新增 §5B 修改点 5：精确文件/方法（SseChatEmitter 的 fanOutToSubscribers/processWakePage/deliverReconciledPage/refreshReplayActive/finishDegradedReplay/abortReplayLocked/closeSubscription）、缓冲类型与字段（ArrayDeque<ReplayLiveFrame>、long seq/String payload/boolean terminal）、容量 queueCapacity、三条入缓冲路径、唯一补发收口与 wakeFloor 推进口径、降级/溢出/取消/关闭处理、不新增资源、实施步骤与回滚；§7.3 新增 6 个单点测试，§8 新增指标 21–27，§9/§10 同步五项。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "纯文档变更，未新增依赖、import 或工具选型；方案只复用既有 ArrayDeque、queueCapacity、emitLock、kickDrain 与 deliveryExecutor。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "文档给出的 ReplayLiveFrame 为 emitter 私有静态嵌套类，Subscription 增加包内可见诊断口 replayLiveBufferedCount()，不改公共 API；refreshReplayActive 改实例方法不新增公共签名。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "溢出与 abort 均要求显式 evict/close 并按既有 WARN 采样口径记录 dropped 数量与原因，不静默丢弃、不吞异常；降级保留既有 typed error 形态。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "文档明确不改 SSE 协议、HITL 卡协议与 tool_start 唯一性；用户可见帧只多不少，无文案或交互变化。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "缓冲是进程内 Subscription 内存字段，不新增 Redis 键/频道、不新增线程、不改 queueCapacity 与 seq 语义；补发与实时直投在同一 emitLock 内，无跨实例/拓扑分支。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "本批不涉及 UTF-8 解码、字素边界或流式解析；ReplayLiveFrame 原样保存既有 payload 字符串，不改帧协议与截断口径。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "文档给出 6 个单点测试（正常补发、同 seq 去重、溢出摘除、降级顺序、关闭清理、HITL 唯一）与指标 21–27，要求每方法独立 RED→GREEN；K3 已 APPROVED（tasks/agent-6w4d2wql）；本仓未跑测试/E2E，PMD 为 NOT_RUN。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:214bef8f5a0d3b87d12e40dcb3ab6929d3472cfde2ec5c4cf0ccbda8aa4402e5",
+      "status": "reviewed",
+      "reason": "AGENTS.md 新增第11条：所有提交与推送统一使用 main，未经用户明确允许禁止创建、切换、合并、推送或使用其他分支；既有其他分支仅在用户明确指定时操作。",
+      "reviewedAt": "2026-12-13T07:27:39.783Z",
+      "reviewer": "DeepSeek agent-405；K3 agent-1724",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "AGENTS.md",
+          "status": "checked",
+          "reason": "新增 main 唯一提交推送分支约束及用户明确授权例外，覆盖主控与所有子智能体，未改其他开发规范。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "仅分支约束文档变更，不涉及依赖或工具选型。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "未修改 Java 或前端代码，不影响编码风格。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "未修改日志、异常或错误处理逻辑。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "未修改用户文案、卡片或交互。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "未修改 Redis、并发、实例或协议实现。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "未修改编码、截断或流式解析。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "K3 已 APPROVED 第11条与现有门禁/worktree条款兼容；未运行测试/E2E，PMD NOT_RUN。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:0cb7971e5c602fc944561842200a62feda7f1c03bb570123f86b6c5b56b90d9c",
+      "status": "reviewed",
+      "reason": "B2 收口：生产模型历史读写切到 B1 ConversationFactStore + ProjectionBuilder 唯一闭环，RunStore.messageJson 停止写入，ChatMemory/MessageChatMemoryAdvisor/transcript 旧链删除；同批包含 replaceTurn/currentTurn/resultTruncated/MessageFact.metadata/loadTail/pending turn 保护、PendingCard.turnId 仅 @JsonIgnore 对外隐藏，以及 109 个测试文件迁移（测试代码排除指纹）。K3 最终审查三项已修复：ProjectionBuilder 保留空正文 reasoning metadata 投影；/history 恢复 tool_call name/arguments 拆分、tool_result 用户面原文与 assistant metadata 载荷；7 个测试类的旧 transcript 反射注入全部清理并按 B1/新驱动链迁移（AiControllerHistoryPayloadTest 27 例）。IDEA Reformat 已对 18 个生产 Java 文件执行并返回 ok，compile/checkstyle 与 test-compile 通过；r15/r17 已补单测 RED/GREEN。K3.1 Pro 审查者 agent-1724 已对本指纹给出 APPROVED，前次三项阻断（空正文 reasoning 投影、/history 载荷恢复、7 类旧 transcript 注入清理）全部关闭，完整审查输出保存于 <K3_REVIEW_OUTPUT>；DeepSeek agent-405 的记录保留，本条只记录已完成的逐文件、逐 hunk 审查与真实证据边界。",
+      "reviewedAt": "2026-12-13T18:07:52+08:00",
+      "reviewer": "DeepSeek agent-405；K3 agent-1724",
+      "specChanges": [
+        {
+          "change": "生产历史读写闭环切换到 B1 facts + B2 projection：ResilientChatService、ResumeService、AiController 只通过 ConversationFactStore 的 turn/message/part/pending 事实与 ProjectionBuilder 生成模型历史；RunStore.create/saveSuspended 不再写 messageJson，ChatClient 不再挂 memory advisor。",
+          "reason": "旧 ChatMemory/MemoryWindow/transcript 双写会形成第二事实源，挂起、续跑、终态三处历史可能分叉。",
+          "impact": "模型请求、B1 事实与 /history 投影同源；RunSnapshot.messageJson 字段本身留待 B3 删除，本批不扩 B3。"
+        },
+        {
+          "change": "ConversationFactStore 新增 replaceTurn 与 FACT_REPLACE Lua：同 turnId 整体替换并复用 turnSeq，校验 owner/epoch/status/schema/guard 与 turn 内 tool_call→tool_result 配对；SpToolCallingManager.appendHistoryFacts 与 ResilientChatService.appendTurnFacts 改用 replaceTurn。",
+          "reason": "同一 run 的挂起批与最终终态此前按 clientRequestId 幂等短路，无法收敛到同一条 TurnFact。",
+          "impact": "工具批与终态只保留一条 turn，不新增 Redis 键；append 原语义保留给其他调用方。"
+        },
+        {
+          "change": "MessageTurnFactAdapter.currentTurn(history,requestText) 按最后一条非 synthetic USER 截取当前轮；ResilientChatService 与 SpToolCallingManager 的事实写入共用该截取。",
+          "reason": "整窗适配会把上一轮 tool_call 再次写入本轮，触发 B1 配对校验 -7 并重复落盘。",
+          "impact": "当前轮 user 之前的旧工具配对不再进入本轮事实；续跑、挂起、终态写点同口径。"
+        },
+        {
+          "change": "PendingToolCall 新增 resultTruncated；freshForSettlement/modelData 共用 ToolResultLimiter.Truncation，ledgerWrite、replayLedger 与 RunStore.readSnapshotEvidence 从 pending 或 ledger 的 resultTruncated 取截断证据，删除 messageJson 文本匹配。",
+          "reason": "messageJson 不再写入，且按文本匹配 truncated 字段会把用户正文误判为截断。",
+          "impact": "read_tool_result 仍拒绝未截断结果；模型信封 truncated 与回读证据同一判定；不新增 Redis 键。"
+        },
+        {
+          "change": "MessageFact 与 ProjectionMessage 增加 metadata Map；MessageTurnFactAdapter 原样搬运 assistant metadata，ProjectionBuilder 与 ProjectionMessages 恢复 reasoning_content、stopped、errorCode、truncated 与 provider/model 来源键；正文为空但带事实 metadata 的 assistant 保留，assistantWithTurnContent 对空 reasoning 不落空键。",
+          "reason": "B1 收敛后 reasoning 等 metadata 丢失会导致带 tools 的下一轮无法回放 reasoning（DeepSeek 400），并丢失 stopped/error 事实。",
+          "impact": "metadata 不筛选、不改名、不字符串化；多 tool_call assistant 的 metadata 只随首条事实落盘；空正文且无事实的 assistant 仍不写。"
+        },
+        {
+          "change": "ConversationFactStore.loadTail(sessionId,maxTurns,requiredTurnIds) 提供有界末 N 轮并按 id 补读 pending 轮；appendTurnFacts、appendFailureFacts、feedback 的纯 epoch/exists 读取改为 loadTail(sessionId,1)。",
+          "reason": "全量 load 会反序列化整份会话 turn，只为 epoch 与存在性；pending 轮可能早于末 N 轮，必须按 id 补读。",
+          "impact": "读取上界为 maxTurns+ids，不新增键或命令；replaceTurn、feedback 与失败写入语义不变。"
+        },
+        {
+          "change": "PendingCard 增加 turnId（仅投影待决轮保护，模型正文仍只输出 id/type/status）；PendingCardFact 显式携带 toolCallId；挂起、结算与宿主表单 park 写 PENDING 卡并保持 cardId=tool:<id> 幂等。",
+          "reason": "待决轮必须阻止旧工具结果被清成占位符，无 toolCallId 的卡会造成无归属卡。",
+          "impact": "投影 pendingTurnIds 保护待决轮及之后结果；pending 卡状态与幂等不变。"
+        },
+        {
+          "change": "删除 ResilientChatService chatMemory/chatMemoryRepository 字段与旧窗口死方法、TerminalOutboxRelay transcript 注入与 isAppended/isConfirmed、SpToolCallingManager transcript 构造与死代码、SessionActivityRenewal chat:mem staging 扫描、AiProviderRegistry memory advisor；ResumeService 删除 messageJson/transcript/旧压缩入口。",
+          "reason": "旧链与 B1 读写并存会双写、重复 TTL、重复历史源，且 transcript 写入已无生产调用。",
+          "impact": "outbox 历史确认只查 B1 turn；活动续期只 B1 touch；构造器与工厂同步更新，无兼容委托。"
+        },
+        {
+          "change": "109 个测试文件随批排除指纹：B1TestFactStore、TestChatServices、ResumeTestFixture 提供 B1 fake，messageJson/transcript/ChatMemory 断言迁到 B1 turn 与 metadata；SpToolCallingManagerTurnBudgetTest 全部 35 方法补 seedFacts 并逐方法 RED→GREEN；账本仅覆盖 22 个纳管文件。",
+          "reason": "B2 后 persistedHistory 只来自 B1，不再回落 prompt instructions；旧断言继续读 messageJson 会产生假绿或错误失败。",
+          "impact": "测试代码不进指纹；预算、结算、历史配对断言保留；无 @Disabled。"
+        },
+        {
+          "change": "K3 最终审查修复：ProjectionBuilder.flushText 在 assistant 正文为空但 metadata（排除 messageType）非空时仍生成投影消息并携带 reasoning/stopped/error；AiController /history 恢复 tool_call 的 name\\u0000arguments 拆分、tool_result 用户面原文/userTextCode/截断字段/resultView 与 assistant metadata 透出，空正文 metadata 不再过滤，total 恢复字符串、latest=0/-1 空页；删除 7 个测试类对已删除 transcript 字段的反射注入，AiControllerHistoryPayloadTest 27 例迁 B1。",
+          "reason": "空正文 reasoning 事实若不投影会在下一次请求丢失 reasoning_content；/history 的 B1 转换不得以模型信封替代既有用户面载荷；旧 transcript 字段已删除，测试 setup 必须按 B1 与新驱动链装配。",
+          "impact": "模型请求与 /history 载荷恢复既有契约；测试断言保留，仅按新的 B1 事实/分页口径调整 seed 与索引；未删弱化测试，无 @Disabled。"
+        }
+      ],
+      "files": [
+        {
+          "path": "AGENTS.md",
+          "status": "checked",
+          "reason": "仅把 CU 禁令扩到主控与所有子智能体，并要求发现调用立即停止；未改规范门禁或审查流程。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiProviderRegistry.java",
+          "status": "checked",
+          "reason": "三个 ChatClient.builder 去掉 memoryAdvisor，避免 advisor 再从 ChatMemory 读第二份历史；ProviderRuntime 其余字段与模型解析不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/fact/ConversationFactConfig.java",
+          "status": "checked",
+          "reason": "新增 Spring @Configuration，装配 ConversationFactStore、ProjectionBuilder、BudgetPolicy 三个 Bean；不新增 Redis 键或活动调用链。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/fact/ConversationFactStore.java",
+          "status": "checked",
+          "reason": "B1 单事实存储：FACT_REPLACE 同 turn 替换复用 turnSeq、loadTail 有界读取与 requiredTurnIds 补读、pending/feedback/touch 的 epoch CAS 与 guard；无第二事实源。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/fact/MessageFact.java",
+          "status": "checked",
+          "reason": "新增不可变 metadata Map（LinkedHashMap 包 unmodifiable），保留 5 参构造兼容旧事实，withMessageSeq 透传 metadata；不影响既有 JSON 字段。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/fact/PendingCard.java",
+          "status": "checked",
+          "reason": "保留四组件并给 turnId 加 @JsonIgnore：生产 listPending 仍读取真实 turnId 做待决轮保护，JSON 投影只暴露 id/type/status；保留 3 参构造避免破坏既有构造点；ConversationFactStoreTest 已验证组件/真实 turnId/JSON 不泄漏，44/44 GREEN。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/HostForm.java",
+          "status": "checked",
+          "reason": "宿主表单 park 在 saveSuspended 后按当前轮写 B1 turn 事实与 PENDING 卡（cardId=tool:<id>），写失败只 WARN 不影响 park；未新增线程或第二存储。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "工具批/挂起/结算历史改用 B1 loadTail 投影与 replaceTurn/currentTurn；截断 flag 与模型信封共用 Truncation；空 reasoning 不落空键；删除 transcript 构造、死代码与旧方法名，未改工具执行/确认门语义。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/projection/ProjectionBuilder.java",
+          "status": "checked",
+          "reason": "tool_call/flushText 把 MessageFact.metadata 原样带到 ProjectionMessage；正文为空但 assistant metadata（排除 messageType）非空时仍生成投影消息并保留 reasoning/stopped/error，空正文且无 metadata 才跳过；保持 pending 轮保护、part 顺序与 2048 字符 GraphemeText 预览，不新增存储读取。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/projection/ProjectionMessage.java",
+          "status": "checked",
+          "reason": "record 增加 metadata Map 并保留既有 2/3/4 参构造重载；不可变复制，不改变 toolCalls/toolCallId 语义。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/projection/ProjectionMessages.java",
+          "status": "checked",
+          "reason": "assistant 转换时用 builder.properties 恢复 metadata（reasoning/stopped/errorCode），其余 role 转换逐字不变，是唯一消息转换口。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/MessageTurnFactAdapter.java",
+          "status": "checked",
+          "reason": "Spring AI 历史转 TurnFact 的唯一适配器：多 tool_call 展开相邻 tool_call→tool_result、未决调用不伪造结果、metadata 原样、空正文带事实 metadata 保留、currentTurn 按非 synthetic user 截取。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/PendingToolCall.java",
+          "status": "checked",
+          "reason": "新增 resultTruncated JSON 字段，仅承载模型侧截断证据，不改变 resultText 的用户可读全文语义或 pending 状态机。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "首轮/重试/续跑统一走 B1 投影与 chatModel.stream；appendTurnFacts 用 replaceTurn/currentTurn，b1History 按 run user 去重并以 loadTail(1) 取 epoch；失败/取消/空回复历史收敛 B1；删除 ChatMemory/transcript 字段与死方法。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeService.java",
+          "status": "checked",
+          "reason": "restoreResumeHistory 改 B1 投影，缺当前 user 时补 requestText；completeToolRebuild 在清 inFlight 前 persistResumedTurnFacts；删除 messageJson、transcript 与旧压缩入口，补执行/租约/终态语义不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java",
+          "status": "checked",
+          "reason": "create/saveSuspended 停止写 messageJson；readSnapshotEvidence 不再解析 messageJson 文本，改从 pending/ledger 的 resultTruncated 取证；ledgerWrite 写入该 flag，其余快照/租约/outbox 语义不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SessionActivityRenewal.java",
+          "status": "checked",
+          "reason": "删除 chat:mem staging 扫描与 planStaging，改用 B1 conversationFactStore.touch 作为会话 TTL 唯一入口；活动续期预算基数与分拍随键族同步收敛。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/TerminalOutboxRelay.java",
+          "status": "checked",
+          "reason": "历史确认只查本轮 B1 turn 是否存在，删除 ConversationTranscriptStore 注入、isAppended/isConfirmed 与部分写入去重死逻辑；构造器只接收 RunStore，outbox 删除/current 清理顺序不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiController.java",
+          "status": "checked",
+          "reason": "/history 与 /context 改 B1 turn/投影分页；K3 修复恢复 tool_call name/arguments 拆分、tool_result 用户面原文/userTextCode/截断字段/resultView 与 assistant metadata 透出，空正文 metadata 不过滤，total 字符串化、latest=0/-1 空页；feedback 与 appendFailureFacts 用 B1 loadTail(1)/replaceTurn，失败事实写 PENDING 卡；删除 transcript 唯一读源与旧字段，REST/SSE 契约与 503/400 出口不变。"
+        },
+        {
+          "path": "docs/delivery/ai-dialogue-architecture-rulings-2026-12-13.md",
+          "status": "checked",
+          "reason": "追加 R18-R28 裁决：投影/预算口径、生产接线、replaceTurn 幂等、reasoning metadata、pending 轮与截断证据；文档记录与批次代码一致。"
+        },
+        {
+          "path": "docs/superpowers/specs/2026-12-12-ai-dialogue-target/02-运行恢复与交互规格.md",
+          "status": "checked",
+          "reason": "补充 B2 投影字段、part 顺序、2048 字符预览、metadata 原样往返、pendingTurnIds/loadTail 与 resultTruncated 回读口径，未改既有恢复状态机。"
+        },
+        {
+          "path": "docs/superpowers/specs/2026-12-12-ai-dialogue-target/03-模型上下文与压缩规格.md",
+          "status": "checked",
+          "reason": "补充 BudgetPolicy 的 P/T/B/q/h/m 与 worthCompacting 不等式、B2 预览字符上限、B1 事实投影与截断/loadTail 口径；未新增限流或配额。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用 Spring AI 的 AssistantMessage/SystemMessage/ToolResponseMessage、Commons（StringUtils/CollectionUtils/ObjectUtils）、既有 GraphemeText、B1 事实类型与 ToolResultLimiter；未新增依赖或自写判空/拼接工具。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "新增结构优先 record 与不可变 List/Map，MessageFact/ProjectionMessage/PendingCard 保留兼容构造重载；使用 JDK21 getFirst/getLast、显式大括号与参数化日志，未引入 Lombok 或新注解。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "B1 读取/写入失败按 fail-closed 或 WARN+Throwable 记录，不空 catch；replaceTurn/Lua 条件不满足抛 AiStateUnavailableException；未吞掉取消、失败或截断未知状态。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "取消、空回复、失败、挂起与前端表单卡沿用既有终态与文案；/history 改 B1 后仍分页返回原文与 feedback；未新增确认步骤或技术话术。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "B1 单事实存储使用 meta.epoch CAS、FACT_REPLACE/APPEND 同槽脚本与 loadTail 有界读取；pending/feedback/touch 均带 epoch 与租户边界，不新增跨槽、无界 SCAN 或数据库访问。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "投影预览仍按 GraphemeText 边界在 2048-3 处截断并计入省略号；metadata 原样保存不改写 reasoning 文本；SSE 帧字段与 JSON 解析链路未改。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "证据：IDEA Reformat 已对 18 个生产 Java 文件执行并返回 ok；compile/checkstyle 与 test-compile 通过；r5-r14 各批单点日志、SpToolCallingManagerTurnBudgetTest 35/35；r15 补 PendingCard.turnId 单测 RED/GREEN 与 ConversationFactStoreTest 44/44；r17 补空正文 reasoning 投影 RED/GREEN、AiControllerHistoryPayloadTest 27/27、9 类受影响套件 110/110，并有 HistoryPayload/LogTrace/Ownership 逐方法 GREEN 日志；/history 载荷、7 类旧 transcript 注入清理与 FirstTurnDriveOwnership 新驱动链重定向均已复验。未跑全量/E2E，PMD NOT_RUN；K3.1 Pro 审查者 agent-1724 已对本指纹给出 APPROVED，前次三项阻断（空正文 reasoning 投影、/history 载荷恢复、7 类旧 transcript 注入清理）全部关闭，完整审查输出保存于 <K3_REVIEW_OUTPUT>；DeepSeek agent-405 的记录保留。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:0754022b6849522c062ccfa9542c66dbacc70f54eba35c8f1e1889fdfd6e37f1",
+      "status": "reviewed",
+      "reason": "B3a/B3b 基础模块与 R33 返修收口：对当前暂存区 19 个纳管文件（15 个生产 Java + AGENTS.md + 3 个非测试文档）逐文件、逐 hunk 复核。恢复只读协调器、版本化卡关闭、会话级 claim、meta-only ownerAccess、租约释放与 /history 共享映射均按 R29/R30/R33 落地；AGENTS.md 同步 K3 默认新建短上下文学智能体、DeepSeek 优先复用占位池且不得复用长对话膨胀旧实例的调度规则；8 个测试文件按 v4 规则排除指纹。证据：K3 agent-1728 已 APPROVED（agent-2q509hw2）；5 个 /history 端点全 GREEN；compile 与 Checkstyle 0 违规、test-compile 通过；其余 41/41 个 green-fix 单方法、残留 7/7、currentEpoch 验证与 IDEA Reformat 15 个生产文件均保持原结论；日志使用占位符，未写本机绝对路径；真实 Cluster/E2E/PMD 仍为 NOT_RUN。",
+      "reviewedAt": "2026-12-13T22:41:46+08:00",
+      "reviewer": "DeepSeek agent-1742",
+      "specChanges": [
+        {
+          "change": "恢复只读：变更前没有统一的只读恢复协调器，展示与版本校验无独立入口；变更后新增 RecoveryCoordinator.resume(conversationId,runId,@Nullable ResumeCommand)，cmd=null 仅展示，非 null 只校验卡版本与陈旧卡并返回 VERSION_MISMATCH/SCENE_CHANGED 或 STALE_CARD/CARD_REASK_REQUIRED，不 touch、不 claim、不写事实、不建 run/作业、不调工具。",
+          "reason": "R29 要求展示、版本与陈旧卡检查无副作用，副作用只能走独立 execute/stop/expire；本批只落只读协调器。",
+          "impact": "不变路径：既有 /history、/runs 与 chat 执行链未接线；直接证据：RecoveryCoordinatorTest 的 resumeReturnsFullMessagesSceneAndCards、resumeHasNoTouchClaimOrSideEffect、resumeVersionMismatchReturnsSceneChanged、resumeStaleCardRequiresReask、resumeFactReadFailureReturnsUnavailableAndWarns 等单方法 GREEN（<B3_TEST_LOGS>/green-fix-30 至 green-fix-35）。"
+        },
+        {
+          "change": "卡版本：变更前只有四参 closeCard，无卡版本校验；变更后新增五参 closeCard(conversationId,cardId,status,expectedEpoch,expectedVersion)，PendingCardFact.version 为唯一卡版本权威，meta.epoch 仅作事实 CAS；同槽 Lua 校验 guard/expiry/epoch/version/PENDING，卡缺失或非 PENDING 或非精确重放返回 STALE_CARD，版本不符返回 VERSION_MISMATCH，精确重放返回首次关闭 epoch 且不重复写、不推进 epoch。",
+          "reason": "显式用户决策必须可区分版本冲突与陈旧卡，正常业务拒绝不得用异常控制流表达。",
+          "impact": "不变路径：四参 closeCard 仍用于 stop/expiry 系统收口，pending 键、TTL 与卡 JSON 形状不变；直接证据：ConversationFactStoreTest#closeCardVersionMismatchDoesNotWrite、#closeCardTerminalKeepsFirstOutcome（<B3_TEST_LOGS>/green-fix-37、green-fix-38，EXIT=0）。"
+        },
+        {
+          "change": "会话 claim：变更前没有 per-conversation claim；变更后 ClaimCoordinator 以 baseKey(cid) 派生 :claim 与 :claim:fence，每个 conversationId 仅一把 claim，runId/kind 只作诊断，TTL=60s、执行期续租=20s，值与续租/释放同时校验 ownerToken+fence；只有 created=true 返回 token，同 owner 重试与异 owner 占用均返回 empty，UNAVAILABLE 抛 AiStateUnavailableException 失败关闭。",
+          "reason": "R29 要求 run/压缩高层单飞，且不得按 runId/kind 分键；不可确认状态必须失败关闭。",
+          "impact": "不变路径：run lease/fence 与工具 (runId,toolCallId) claim 职责不变，chat/恢复执行链未接线；直接证据：ClaimCoordinatorTest#tryClaimConversationSingleFlightAcrossRunAndKind、#tryClaimSameOwnerRetryReturnsEmpty、#tryClaimAfterExpiryGetsHigherFence、#tryClaimUnavailableFailsClosed、#claimChecksOwnerAndSharesConversationSlot（<B3_TEST_LOGS>/green-fix-20 至 green-fix-23、green-fix-28）。"
+        },
+        {
+          "change": "ownerAccess：变更前 requireOwned 内联读 meta 并抛异常、claim 侧需要全量 load 才能校验归属；变更后 ConversationFactStore 抽取共享 ownerMeta 并提供结果型 ownerAccess（OWNED/NOT_FOUND/EXPIRED/PURGING），正常不存在、跨身份、过期与清理中由结果表达且不 WARN，schema/基础设施不可确认仍 WARN+Throwable 并按 UNAVAILABLE 失败关闭；currentEpoch 按 R33 继续只读 meta，不新增 guard 拒绝。",
+          "reason": "claim 的 owner 校验不得全量读取历史正文，正常拒绝也不得制造 WARN 噪声；currentEpoch 的既有只读契约不得被 guard 改写。",
+          "impact": "不变路径：写路径仍由原 Lua guard 强制，requireOwned 的异常类型与 expiresAt/schema 判定不变；直接证据：ConversationFactStoreTest#ownerAccessReturnsGuardStateWithoutReadingTurns、#currentEpochKeepsLegacyGuardSemantics（<B3_TEST_LOGS>/green-b3b-03、green-b3b-04），ClaimCoordinatorTest#ownerCheckUsesMetaOnlyRead、#crossOwnerIsNotFoundWithoutWarn（green-fix-14、green-fix-15）。"
+        },
+        {
+          "change": "租约释放：变更前 isReleased 在 released<=0 时无条件落 LOST/UNAVAILABLE 墓碑，带 tag 异常分支无条件清理本进程状态；变更后复用 held.remove(viewKey,lease) 的结果，只有移除了本任才 stopDrivingExact 并落墓碑，迟到旧 epoch 的 released=0 不再毒化同 owner 新一任；异常分支仅在 held.remove 命中当前这一任时清理；ClaimCoordinator.release 用 try/finally 调 stopDriving(lease)。",
+          "reason": "R30/R33 要求释放失败或迟到释放只能影响自己的 (key,owner,epoch)，不能停掉或毒化新一任，也不能留下永久本地重入障碍。",
+          "impact": "不变路径：released>0 清 ended、资源锁无 tag 路径与 Redis 键 TTL 收敛不变；直接证据：LeaseServiceTest#lateReleasedZeroDoesNotPoisonNewEpoch、#lateReleaseFailureDoesNotStopNewEpoch、#releaseFailureRemovesHeldAndStopsRenew（<B3_TEST_LOGS>/green-residual-lateReleasedZeroDoesNotPoisonNewEpoch、green-fix-10、green-fix-11）。"
+        },
+        {
+          "change": "history 映射：变更前 AiController 私有 b1HistoryItems 及其辅助方法承担 B1 turn 到 UI history 的映射；变更后抽取 RecoveryViewMapper 作为唯一映射，/history 与恢复共用，tool_call 的 name/arguments 用 Strings.CS.contains 加 StringUtils.substringBefore/After 拆分，assistant metadata additive 透出，tool_result 先剥模型外壳，再按 outcome/retryable/message 三字段名预检与类型签名解析信封，恢复用户面原文、截断字段与 resultView，非信封回退 modelStripped。",
+          "reason": "R29/R30 要求 UI 全量历史来自 B1，恢复与历史不得各维护一份映射；模型侧外壳不得重新展示给用户。",
+          "impact": "不变路径：分页、count/total、toolCalls/toolResponses、assistant metadata 与 /history 响应字段保持；直接证据：RecoveryViewMapperTest#historyToolCallSplitsNullSeparatorWithSharedUtils、#plainTextToolResultDoesNotWarn、#ordinaryJsonToolResultDoesNotWarn、#malformedEnvelopeCandidateWarnsAndPreservesText（<B3_TEST_LOGS>/green-fix-04 至 green-fix-07）；/history 5 个端点单方法日志已落盘，但终审尚未确认，按进行中口径不列为已通过。"
+        },
+        {
+          "change": "R33 修复：变更前 released=0 会毒化同 owner 新 epoch、任何以花括号开头的非法 JSON 都会 WARN、审查曾要求 currentEpoch 增加 guard 拒绝；变更后 released=0 仅在本任被 held.remove 命中时落墓碑，JSON 在 Jackson 前先检查 outcome/retryable/message 三字段名（缺任一按普通结果不 WARN，同现但语法非法 WARN+Throwable，语法合法后继续类型签名），currentEpoch 保持只读 meta 不加 guard 拒绝，ownerAccess 才返回 PURGING/EXPIRED。",
+          "reason": "R33 裁决：旧 lease 不得毒化新一任，普通工具结果不得被包装成故障噪声，currentEpoch 不得破坏既有只读调用契约。",
+          "impact": "不变路径：合法信封解析、类型签名、截断字段、modelStripped 回退与写路径 Lua guard 不变；直接证据：LeaseServiceTest#lateReleasedZeroDoesNotPoisonNewEpoch、RecoveryViewMapperTest#malformedJsonWithoutEnvelopeSignatureDoesNotWarn、#malformedJsonWithEnvelopeSignatureWarnsAndPreservesText、#jsonWithWrongEnvelopeFieldTypesDoesNotWarn（残留 7/7 逐方法复验，<B3_TEST_LOGS>/green-residual-*）。"
+        },
+        {
+          "change": "R31/R32 边界：变更前 R31（run/lease/fence/tool-claim/ledger/stream 统一 {c:<cid>} 同槽、runId 采用 cid.canonic-uuid）与 R32（execute/stop/expire、continuation、RunExecutionContext、旧链删除）只有裁决文本；变更后本批仍只落 R29/R30/R33 的 B3a/B3b 只读与 claim 基础模块，R31/R32 继续作为后续 B3c/B3d 方案文档，未在当前暂存 diff 实施。",
+          "reason": "B3 定稿要求 B3c/B3d 在 B3a/B3b 验收后分批施工，禁止提前接入执行链或同槽键迁移。",
+          "impact": "不变路径：现有 run/lease 键形、/resume 链路与 SessionGate/ConfirmGate 未在本批改动；证据边界：R31/R32 仅见裁决与 task-B3c/task-B3d 方案文档，暂存代码无对应实现；真实 Cluster 与 E2E 未运行。"
+        },
+        {
+          "change": "文档同步：变更前裁决文档尚未包含 R29-R33，02 规格没有 B3 冻结契约，待决清单没有租户/用户有效性判断条目；变更后 rulings 追加 R29-R33，02 规格补恢复只读、卡版本、claim 与展示边界，pending-decisions 第 7 项登记该整改挂起，文档文本与暂存实现及未实施边界一致。",
+          "reason": "施工与审查依据必须可追溯，且不得把仅方案或已挂起事项写成已实施。",
+          "impact": "不变路径：既有恢复状态机、幂等键与其他待决项未改；直接证据：三份文档的暂存 diff 仅新增上述段落，未改既有正文。"
+        },
+        {
+          "change": "子智能体调度：变更前 K3.1 Pro 与 DeepSeek 共用单实例不超过 4 轮、第 5 轮新建的机械复用口径；变更后 K3.1 Pro 独立审查默认新建短上下文实例，只有同一缺陷的连续短返修且上下文仍短时才可复用，DeepSeek 优先复用已初始化占位池但不得复用长对话且上下文明显膨胀的旧实例。",
+          "reason": "独立审查必须与施工者隔离并避免长上下文污染；DeepSeek 占位池复用可减少重复初始化，但旧长实例仍会污染判断。",
+          "impact": "不变路径：模型元数据核验、真实 agentId 与 wire 路径下发、身份自证及独立审查要求不变；直接证据：AGENTS.md 暂存 diff 仅替换该一段调度表述。"
+        }
+      ],
+      "files": [
+        {
+          "path": "AGENTS.md",
+          "status": "checked",
+          "reason": "逐 hunk 复核子智能体调度条款：K3.1 Pro 独立审查默认新建短上下文学智能体，仅同一缺陷的连续短返修且上下文仍短时可复用；DeepSeek 优先复用已初始化占位池以减少重复初始化，但不得复用此前长对话且上下文明显膨胀的旧实例。删除原先按轮数机械复用的表述，未改模型元数据核验、wire 路径下发或身份自证条款。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/fact/ConversationFactStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 ownerMeta/ownerAccess、currentEpoch、listPendingFacts、PENDING_CLOSE_VERSIONED_SCRIPT 与五参 closeCard。ownerAccess 只读 meta 加 guard，正常不存在/跨身份/过期/清理中以 OWNED/NOT_FOUND/EXPIRED/PURGING 返回；currentEpoch 按 R33 仍只读 meta；closeCard 在同槽 Lua 校验 expiry/epoch/version/PENDING，卡缺失或非 PENDING 或非精确重放映射 STALE_CARD、版本不符映射 VERSION_MISMATCH，精确重放返回首次关闭 epoch 且不推进；四参 closeCard 与既有 turn/pending 读写不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/fact/FactAccessException.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 Reason 新增 VERSION_MISMATCH/STALE_CARD 与 versionMismatch/staleCard 工厂；仅新增可区分拒绝载体，既有 NOT_FOUND/EXPIRED/PURGING/SCHEMA_UNSUPPORTED 等 reason、消息与调用分支未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ClaimCoordinator.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 tryClaim/renew/release/requireOwner。claim 键与 fence 同槽，TTL 60s、续租 20s，只有 created=true 返回 token；ownerAccess 正常拒绝结果化不 WARN，schema/基础设施 WARN+Throwable 后 UNAVAILABLE；renew 返回 RENEWED/LOST/UNAVAILABLE；release 在 try/finally 中 stopDriving(lease)，null token 在 Redis 前抛 IllegalArgumentException；未接 chat/恢复执行链。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ClaimRenewal.java",
+          "status": "checked",
+          "reason": "复核三态 record RENEWED/LOST/UNAVAILABLE 与 token 可空语义；仅作为协调器返回值，不新增存储、线程或调度。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ClaimRequest.java",
+          "status": "checked",
+          "reason": "复核四字段 record；conversationId 用于键派生，runId/kind 明确仅作诊断，ownerToken 参与 owner+fence 证明；无分键或身份特判。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ClaimToken.java",
+          "status": "checked",
+          "reason": "复核 ownerToken/fence/expiresAt record；expiresAt 由注入时钟生成，Redis TTL 仍为失效权威；没有额外状态或本地事实源。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/LeaseService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 markDriving 新增 renewInterval 重载：原重载委托、run 仍用配置间隔，claim 显式 20s，复用同一有界调度池；isReleased 复用 held.remove 结果，released=0 仅在本任被移除后落 LOST/UNAVAILABLE，迟到旧 epoch 不毒化新一任；异常分支仅在 held.remove(viewKey,lease) 命中时 stopDrivingExact 并保留 UNAVAILABLE；released>0 清 ended 与资源锁路径不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RecoveryCardView.java",
+          "status": "checked",
+          "reason": "复核恢复卡视图字段 id/type/status/runId/version；不含 toolCallId 或原始参数，模型侧 PendingCard 仍只暴露 id/type/status/turnId。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RecoveryCoordinator.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 resume/render/accessFailure。resume 只读 load、RunStore.get 与 listPendingFacts，不 touch/claim/写事实/建 run/作业/调工具；cmd 非 null 只校验 runId/PENDING/version 并返回 VERSION_MISMATCH/SCENE_CHANGED 或 STALE_CARD/CARD_REASK_REQUIRED；NOT_FOUND/越权/EXPIRED/PURGING 不 WARN，基础设施异常 WARN+Throwable 后 UNAVAILABLE；run 归属按当前 tenant/user 复核。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RecoveryOutcome.java",
+          "status": "checked",
+          "reason": "复核 READY/ACCEPTED/VERSION_MISMATCH/STALE_CARD/CLAIM_HELD/UNAVAILABLE/NOT_FOUND/EXPIRED/PURGING；正常业务拒绝以返回值表达，未新增异常出口。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RecoveryView.java",
+          "status": "checked",
+          "reason": "复核 record 构造用 CollectionUtils.emptyIfNull 与 MapUtils.emptyIfNull 归一 messages/scene/pendingCards 为不可变集合；字段形状与既有调用方不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RecoveryViewMapper.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核从 AiController 抽取的映射：tool_call 用 Strings.CS.contains 加 StringUtils.substringBefore/After 拆分 name/arguments；assistant metadata additive 透出；tool_result 先剥模型外壳，再按 outcome/retryable/message 三字段名预检与类型签名解析信封，恢复用户面原文、截断字段与 resultView，非信封回退 modelStripped；普通文本与普通 JSON 不 WARN，仅候选信封解析失败 WARN+Throwable。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeCommand.java",
+          "status": "checked",
+          "reason": "复核 cardId/decision/expectedVersion record 与构造校验；cardId 非空、decision 非空、expectedVersion 大于 0，避免非法命令进入协调器。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeDecision.java",
+          "status": "checked",
+          "reason": "复核 APPROVE/REJECT/CANCEL 三值；REJECT 与 CANCEL 保持不同结局，未新增隐式分支。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiController.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核删除私有 b1HistoryItems/historyToolCalls/historyType/addHistoryAssistantMetadata/historyToolResponse/parseHistoryEnvelope 副本，改由 HISTORY_MAPPER.mapTurns(pageTurns, this::historyResultView) 统一映射；分页、count/total、toolCalls/toolResponses、metadata、resultView 与错误出口未改；未引入 controller 到 RecoveryCoordinator 的循环依赖。"
+        },
+        {
+          "path": "docs/delivery/ai-dialogue-architecture-rulings-2026-12-13.md",
+          "status": "checked",
+          "reason": "复核新增 R29-R33 文本与暂存实现对应：R29 恢复只读/卡版本/claim，R30 基础模块返修，R31 run 同槽键与准备窗口，R32 B3d 执行恢复，R33 released=0/JSON 分类/currentEpoch 冲突；R31/R32 仅方案文档，未声称已实施。"
+        },
+        {
+          "path": "docs/delivery/development-standards-pending-decisions-2026-12-12.md",
+          "status": "checked",
+          "reason": "复核新增第 7 项租户/用户有效性判断：仅登记为 AI 对话架构完成后的独立整改，明确本轮不得修改相关生产逻辑；未改当前代码或其他待决项。"
+        },
+        {
+          "path": "docs/superpowers/specs/2026-12-12-ai-dialogue-target/02-运行恢复与交互规格.md",
+          "status": "checked",
+          "reason": "复核新增 B3 冻结实现契约：resume 只读与独立 execute/stop/expire、ResumeCommand/卡版本、UI 全量 B1 与 /context 十轮投影边界、claim 60s/20s 同槽键、旧链退出顺序；既有恢复状态机与幂等键未改。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用 Spring AI AbstractMessage、Commons CollectionUtils/MapUtils/StringUtils/Strings、Jackson AiJsonUtils、LeaseService 既有 acquireFenced/renewState/markDriving；未新增依赖、未自写判空或字符串拆分；JSON 仍走项目既定 mapper。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "新增 DTO 优先 record（ClaimRequest/ClaimToken/ClaimRenewal/RecoveryView/RecoveryCardView/ResumeCommand/ResumeDecision/OwnerMeta），使用 JDK21 集合首尾能力、显式大括号与参数化日志；expectedVersion 校验正数；未引入 Lombok 或新注释框架；IDEA Reformat 覆盖 15 个生产 Java 文件。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "正常 NOT_FOUND/跨身份/EXPIRED/PURGING 与普通工具结果不 WARN；DataAccessException、AiStateUnavailableException 与候选信封解析失败 WARN+Throwable 并保留 conversationId/runId/operation 上下文；release 失败仍返回 false 且 finally 停续租；无空 catch 或静默降级。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "恢复视图以 outcome/code 表达版本冲突与陈旧卡，提示重问或现场变化，不新增技术话术或重复确认；/history 用户面原文与 resultView 保持；后台 resume 不 touch。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "claim 键与 fence/epoch 计数器同槽（baseKey(cid) 派生），TTL 60s、续租 20s 复用有界调度；关闭卡脚本同槽校验 guard/epoch/version；租约释放以 owner+fence compare-delete；无跨槽、KEYS/SCAN、全局限流；租户与用户边界由 B1 meta/owner 及 RequestContext 保证。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "tool_call 分隔符只在解析后的字符串字段上拆分，未改 JSON 或 SSE 帧结构；历史工具结果按原文与信封字段处理；字符串操作统一使用 commons-lang3；本次未新增用户可见截断点。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "证据：K3 agent-1728 已 APPROVED（agent-2q509hw2）；41/41 个 green-fix 单方法日志均 EXIT=0；残留修复 7/7 逐方法复验，其中 3 条为 -q 无输出日志，报告记录 EXIT=0；currentEpoch 新测试、ownerAccess 新测试及 2 个既有回归方法；IDEA Reformat 对 15 个生产 Java 文件执行，仅 ClaimCoordinator 的 catch/finally 大括号风格被调整，其余已匹配；5 个 /history 端点全 GREEN；compile 与 Checkstyle 0 违规、test-compile 通过；日志统一使用 <B3_TEST_LOGS>/<B3_BUILD_LOGS> 占位，未写本机绝对路径；真实 Redis Cluster、E2E、PMD 仍 NOT_RUN。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:dda899c8de54fdb2e37bd3b28b1453e86543a25745205ee30c7e07d1b1cf4c36",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核 B3c 暂存的 9 个纳管生产文件：runId 改为 <conversationId>.<canonical-lowercase-uuid> 并成为会话槽唯一来源；run/lease/fence/claim/ledger/stream/cancel/xack/xtrim 键统一 prefix+{c:<escaped-cid>}:<runId>，删除身份拼键重载；RunStore.create 改原子 create-if-absent 并校验 runId 会话与 sessionId 一致，created=true 才登记索引，created<=0 不再用调用方快照盲补；epochKeyFor 使用 tag+完整后缀（run=:<runId>、claim=:claim），无 tag 返回 null、tag 后无后缀抛 IllegalArgumentException；即删除了 hasOwnArchive 归属证明，改为快照记录身份或 sessionGate.currentRunIdStrict 两级证明，非法/无归属统一 404，confirm/frontend 无归属 409，pending/runs/ui-snapshot 不再用 200 空体掩盖；SessionKeyRegistry.sampleKey 改用固定合法样例 runId。测试夹具统一 TestRunIds.of(cid,seed)，测试代码不进指纹。",
+      "reviewedAt": "2026-12-13T16:20:47Z",
+      "reviewer": "DeepSeek agent-1747；K3 agent-1752 终审中",
+      "specChanges": [
+        {
+          "change": "runId 从裸 UUID 改为 <conversationId>.<canonical-lowercase-uuid>，按最后一个点切分；RunIds.newRunId/conversationIdOf/isValid 统一拼写与解析。",
+          "reason": "R31 要求 runId 自描述会话，键槽可由 runId 反解，禁止反向索引、SCAN 或第二份映射。",
+          "impact": "控制器 /chat 的 runId 生成、RunStore.create 的 runId/sessionId 一致校验、RunKeyScope.tag 与 parseScopedKey 全部走同一口径；裸 UUID/大写/缩写/后缀在解析处直接 IllegalArgumentException 或返回 null。证据：RunIds 4/4、RunKeyScope 5/5。"
+        },
+        {
+          "change": "run 级 Redis 键形从 {<tenantId>:<userId>:run:<runId>} 改为 {c:<escaped-conversationId>}:<runId>，删除 RunKeyScope/RunStore 的身份拼键重载；LocalRunKey 改用 TenantKeyScope 的 <tenantId>:<userId>:<runId> 进程内键。",
+          "reason": "R31 冻结会话槽同槽键，身份不得进入 Redis 键；同槽是 deleteRun 16 键原子 DEL 与多键 Lua 不 CROSSSLOT 的前提。",
+          "impact": "run/lease/fence/claim/ledger/stream/cancel/xack/xtrim 键共享 {c:<cid>}；beat/activity/observed、session current/active/runs、ai:creq 仍保持 tenant/user 单键边界；同一 runId 不再按身份分键，跨身份由记录归属校验而非键面隔离。证据：RunStore 19 GREEN、controller 15/15。"
+        },
+        {
+          "change": "RunStore.create 从先登记会话索引再首笔写改为原子 create-if-absent：runId 会话与 sessionId 不一致抛 IllegalArgumentException，已存在快照抛 IllegalStateException 且绝不覆盖，created<=0 不再盲补索引；get(String) 显式 require 身份；deleteRun 先读实际记录核对 owner，错身份响亮失败。",
+          "reason": "R31 要求 create 防并发覆盖与伪造索引，created=true 才 afterSnapshotWrite/登记索引；共享会话槽后键面不再提供身份隔离，删除前必须核对记录归属。",
+          "impact": "正常新建路径仍返回同一 RunSnapshot；已有记录不被覆盖；恢复型显式身份读口改按 runId 的会话槽拼键、身份只做记录复核；deleteRun 仍为 16 键原子 DEL。证据：RunStore 19 GREEN（含 create 三例、identity port、fence-ahead、claim/fence、UI 快照、租户隔离）。"
+        },
+        {
+          "change": "LeaseService.epochKeyFor 从 EPHEMERAL tag-only 改为 EPOCH_PREFIX+tag+完整后缀；run 计数器为 ai:lease:epoch:{c:<cid>}:<runId>，claim 计数器为 ai:lease:epoch:{c:<cid>}:claim；无 tag 返回 null，tag 后无后缀抛 IllegalArgumentException；ClaimCoordinator.claimEpochKey 统一派生 claim 计数器。",
+          "reason": "R31 要求 run/claim 计数器独立同槽，tag-only 会让同会话多轮串线、删除一轮误伤会话级计数；无后缀必须失败关闭。",
+          "impact": "ACQUIRE/续租/释放 Lua 与 TTL 未改，仅取号键派生变化；runLeaseEpochKey 与 epochKeyFor(runLeaseKey) 逐字一致；deleteRun 仍删 16 键。证据：epoch 4 个 RED、4 个 GREEN 与 11 个受影响方法逐条复验。"
+        },
+        {
+          "change": "AiController 只带 runId 的入口改为两级归属证明：快照 tenantId/userId 等于当前身份，或快照未建时 sessionGate.currentRunIdStrict(RunIds.conversationIdOf(runId))==runId；删除 hasOwnArchive；非法 runId 统一 404；confirm/frontend 无归属 409；pending/runs/ui-snapshot 无归属 404，不再返回 200 空体。",
+          "reason": "R31 明确归档不能证明归属，非法 runId 不是归属证明；共享槽键下必须由记录身份或准备窗口证明收口，避免跨身份取消/回放/待决读写。",
+          "impact": "合法且归属当前的 run 仍走原快照/执行链，成功 JSON 形状不变；/pending 与 /runs/{runId} Java 返回类型改为 ResponseEntity<?>；cancel/client-request 的 ClientRequestRegistry 身份映射未改。证据：controller 15/15。"
+        },
+        {
+          "change": "测试夹具新增 TestRunIds.of(cid,seed)，确定性生成合法 runId；RunIdsTest/RunKeyScopeTest 与 C3/C4/C5 受影响测试全部迁移为该夹具并同步键断言；保留旧键/非法 runId 负例。",
+          "reason": "R31 要求先共享夹具再键断言与跨身份入口，禁止全局替换、双键和同一 runId 两身份旧前提。",
+          "impact": "40 个测试文件被门禁排除、不进入指纹；纯 mock/DTO/InMemoryRunStore 未改；负例仍验证旧身份 tag/裸 runId 不被采用。证据：RunIds 4/4、RunKeyScope 5/5、epoch 4+11、RunStore 19 GREEN、controller 15/15。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunIds.java",
+          "status": "checked",
+          "reason": "新增 runId 唯一拼写/解析：newRunId 用 SessionKeyCodec.requireId 校验 cid 后拼 <cid>.<UUID>；conversationIdOf 按最后一个点切分并严格校验 36 位小写 canonical UUID，失败抛 IllegalArgumentException；isValid 不抛异常供键解析候选过滤；无反向索引、无 SCAN、未引入第二份映射。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tenant/RunKeyScope.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 tag 改为 {c:<SessionKeyCodec.escapedId(cid)>}，scoped 为 prefix+tag+':'+runId；删除 tag/scoped 的身份重载；parseScopedKey 只认会话槽 tag 且要求转义会话与 runId 自带会话逐字一致，无 tag/旧身份 tag/不匹配/非法 runId 一律 null；RunRef 改为 (conversationId,runId)；indexMember/IndexRef 身份复合索引未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：全部 run 键访问器与内部调用改二参 runScopedKey，删除 runTag/runScopedKey 身份重载；create 增加 runId 会话==sessionId 校验并改 isCreatedIfAbsent 原子条件写，已存在抛 IllegalStateException 不覆盖，created=true 才 afterSnapshotWrite/索引，created<=0 不再盲补索引；get(String) 先 RequestContextUtils.require 再按记录身份复核；readForDelete 直读共享槽实际记录并校验 owner，错身份抛 IllegalStateException；deleteRun 16 键集合与原子 DEL 未改；未改 Lua。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tenant/LocalRunKey.java",
+          "status": "checked",
+          "reason": "本地进程内键从借 Redis 身份 tag 改为 TenantKeyScope.scoped(prefix='', tenantId, userId, runId)，保持 tenant+user 进程内隔离；无身份仍直接失败，不生成无身份本地桶；未改任何 Redis run 键或裸 runId。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/StartupResumeRunner.java",
+          "status": "checked",
+          "reason": "仅将 leaseKeyOf 的四参身份拼键改为二参 runScopedKey(LEASE_RUN_PREFIX, runId)，租约键改由 runId 的会话槽推导；记录身份仍用于索引成员/身份作用域，续跑选择与执行行为未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/LeaseService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 epochKeyFor：tag 为空返回 null；取 tag 后完整后缀，后缀为空抛 IllegalArgumentException；返回 EPOCH_PREFIX+tag+suffix。run 得到 ai:lease:epoch:{c:<cid>}:<runId>，claim 得到 ...:claim；未改 ACQUIRE/RENEW/VERIFY/RELEASE Lua、TTL、fence 对账与 deleteRun 16 键；注释与 EPOCH_PREFIX 文档同步。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ClaimCoordinator.java",
+          "status": "checked",
+          "reason": "新增 public static claimEpochKey(conversationId)，经 LeaseService.epochKeyFor(claimKey(cid)) 统一派生 ai:lease:epoch:{c:<cid>}:claim；抢租仍只走 acquireFenced，created=true 才返回 token；claim TTL 60s、续租 20s、owner+fence 校验与失败关闭未改；类注释同步计数器独立同槽。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SessionKeyRegistry.java",
+          "status": "checked",
+          "reason": "sampleKey 对 run 级前缀改用固定合法 SAMPLE_RUN_ID 走 RunKeyScope.scoped，类加载不依赖线程身份；beat/activity/observed 仍用 TenantKeyScope 固定身份占位；同步全局资源锁计数器与 per-run/claim 计数器的注释；run 20/session 7 登记数、续期面（心跳 9/读侧 5/写侧 6）与删除面 16 键未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiController.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：/chat 改 RunIds.newRunId(sessionId)；新增 accessRun 两级证明（RunIds.isValid、快照记录身份、sessionGate.currentRunIdStrict 准备窗口），删除 hasOwnArchive 及其归属用途；events/probe/cancel/cancelStatus/pending/runs/ui-snapshot/resume 接入；confirm/frontend 非法 404、无归属 409；pending 不再 200 空体，runs 无归属 404；ownedRun/isOwnedOrAbsent 统一包装；成功响应 JSON 形状与执行链未改。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用 commons-lang3 3.18 的 StringUtils/Strings/NumberUtils、项目 SessionKeyCodec.requireId/escapedId、TenantKeyScope 与既有 LeaseService/RunStore 设施；runId 校验用 UUID.randomUUID 与 nameUUIDFromBytes（测试夹具）；未新增依赖、未自写正则解析器或字符串拆分。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "新增/修改使用 record（RunKeyScope.RunRef、AiController.RunAccess）、既有 final class 与静态工厂；集合首尾、显式大括号、参数化日志与 UTF-8 空格缩进保持；无废弃 API、无 Lombok 隐式 equals/hashCode、无新的 null 性注解；IDEA Reformat 覆盖 9 个生产 Java 文件并已逐 hunk 复核。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "非法 runId、跨身份/无归属拒绝以 WARN 记录 runId 与 owner/current 上下文；sessionGate 归属读取失败 WARN+Throwable 并 fail-closed；create 的非法参数用 IllegalArgumentException、已存在用 IllegalStateException、Redis 写失败用 AiStateUnavailableException，均保留原因；无空 catch、无把失败包装成成功；未新增限流或采样掩盖。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "只带 runId 的读/写入口对非法、跨身份、无 preparing 证明统一按不存在处理：pending/runs/ui-snapshot/cancel/events 404，confirm/frontend 409；成功路径字段与卡片语义不变，不新增技术话术或重复确认；准备窗口仍可正常取消/挂订阅，不把正常首轮误报为不存在。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "run 级键统一 {c:<escaped-cid>} 会话槽，runId 在 tag 后，三条多键 Lua 与 deleteRun 的 16 键 DEL 保持同槽；epoch 计数器 tag+完整后缀使 run/claim 独立；create 用原子 create-if-absent 防并发覆盖；无跨槽操作、KEYS/SCAN/FLUSH、全局限流；单 Redis/单实例与 Cluster/多实例同一实现，无拓扑分支。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "runId 只接受 ASCII 小写 hex UUID 与 SessionKeyCodec 校验后的 cid，解析失败不带猜测；键解析在解析后的字符串字段上进行，未改 JSON/SSE 帧结构；未新增用户可见截断点，字符串操作复用 commons-lang3/Strings；会话 id 含点按最后一个分隔符切分，不使用正则解析器。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "证据：RunIds 4/4、RunKeyScope 5/5、epoch 4 个 RED + 4 个 GREEN + 11 个受影响方法逐条复验、RunStore 19 个 GREEN、controller 15/15 均为单方法离线 Maven 日志；IDEA Reformat 9 个生产 Java 文件已执行并复核；compile/checkstyle/test-compile 当前进行中，尚未以本轮结果宣称通过；真实 Redis Cluster、E2E、PMD NOT_RUN；日志统一使用 <B3C_TEST_LOGS>/<B3C_BUILD_LOGS> 占位，未写本机绝对路径。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:66007f8e4eee39ab036c59de432e7b5f5c20ae3b091b0a778551ac0318b1eac6",
+      "status": "reviewed",
+      "reason": "对当前暂存区 247 个文件中的 18 个纳管生产 Java 文件逐文件、逐 hunk 复核，228 个测试文件按 v4 规则排除指纹与 files；最终指纹 sha256:66007f8e4eee39ab036c59de432e7b5f5c20ae3b091b0a778551ac0318b1eac6。B3c 以 runId <conversationId>.<canonical-lowercase-uuid> 自描述会话，run/lease/fence/claim/ledger/stream/cancel/xack/xtrim 键统一 <prefix>{c:<escaped-cid>}:<runId> 同槽；RunStore.create 改原子 create-if-absent 且 runId 会话必须等于 sessionId；get(String) 显式 require 身份；deleteRun 先读共享槽实际记录并复核归属，读取失败 WARN+Throwable 后重抛；LeaseService.epochKeyFor 改 tag+完整后缀，run/claim 计数器独立；AiController.accessRun 以 RunIds.isValid、currentOrNull 无身份短路、快照记录身份、sessionGate 准备窗口逐级收口，删除 hasOwnArchive；AiSessionPurgeService 的观测/帧附加键删除改为 executePipelined 并在 standalone/Cluster 同一实现。证据：控制器身份 55+2、同槽 47、C4/C7 51+19 修复、快照 33+25 修复、恢复帧 174+49 修复、会话 9+13 修复均为单方法离线 Maven；RunStore delete 新增 2 个与拆分读口、排序修复、续跑 2 个、purge 新增 4 个+原 24 个+残留 11 个、帧 49 个修复；IDEA Reformat 18 个文件 ok；最终 delivery 编译进行中；真实 Cluster/E2E/PMD NOT_RUN；日志统一使用 <B3C_TEST_LOGS>/<B3C_BUILD_LOGS> 占位。K3 agent-1754 复核中，本记录是 DeepSeek agent-1730 的逐 hunk 结论。",
+      "reviewedAt": "2026-12-13T19:07:01Z",
+      "reviewer": "DeepSeek agent-1730；K3 agent-1754 复核中",
+      "specChanges": [
+        {
+          "change": "runId 由裸 UUID.randomUUID().toString() 改为 <conversationId>.<canonical-lowercase-uuid>：RunIds.newRunId 先经 SessionKeyCodec.requireId 校验 cid 再拼接 UUID，conversationIdOf 按最后一个点切分并严格校验 36 位小写 canonical UUID，isValid 供候选过滤且不抛异常；AiController /chat 改用 RunIds.newRunId(effective.sessionId())。",
+          "reason": "R31 要求 runId 自描述会话，键槽必须能从 runId 反解，禁止反向索引、SCAN 或第二份会话映射。",
+          "impact": "不变路径：合法 runId 仍是贯穿会话门、幂等 claim 与执行链的单一字符串；裸 UUID、大写、无连字符缩写、分组长度不符与尾随内容仍在解析口失败。直接证据：控制器身份 55+2 与同槽 47 个单方法 GREEN，RunIds 4/4。"
+        },
+        {
+          "change": "run 级 Redis 键由 <prefix>{<tenantId>:<userId>:run:<runId>} 改为 <prefix>{c:<escaped-cid>}:<runId>；RunKeyScope 删除身份 tag/scoped 重载，parseScopedKey 只认会话槽 tag 并要求 tag 内转义会话与 runId 自带会话逐字一致，RunRef 由 (tenantId,userId,runId) 改 (conversationId,runId)；LocalRunKey 进程内键改用 TenantKeyScope 的 <tenantId>:<userId>:<runId>。",
+          "reason": "R31 冻结会话槽同槽键，身份不得进入 Redis 键；同槽是 deleteRun 16 键原子 DEL 与 FENCED_SET、IDEM_PUSH、ACQUIRE 三条多键 Lua 不 CROSSSLOT 的前提。",
+          "impact": "不变路径：beat/activity/observed、session current/active/runs、ai:creq 仍按 tenant/user 单键边界；同一轮的 run 级键仍共享一个 tag，16 键集合未变。直接证据：同槽 47 个方法、快照 33+25 个方法 GREEN。"
+        },
+        {
+          "change": "RunStore.create 由 registerSessionRun→primeRunIndexRepair→isPersist 无条件首写改为原子 create-if-absent：先 RunIds.conversationIdOf(runId) 并要求等于 sessionId，快照已存在抛 IllegalStateException 且绝不覆盖，created=true 才 afterSnapshotWrite 与索引补写，created<=0 不再用调用方快照盲补索引。",
+          "reason": "R31 要求首笔快照写与存在性判定处于同一原子步，防止并发创建覆盖与调用方以他身份快照伪造发现面索引。",
+          "impact": "不变路径：合法新建仍返回同一 RunSnapshot，持租时仍走 fenced 条件创建，FENCED_SET、终态 CAS、工具认领与恰好一次路径未改。直接证据：快照 33+25 个单方法 GREEN（RunStoreCreateTest、RunStoreCreateIfAbsentTest 等）。"
+        },
+        {
+          "change": "deleteRun 的 readForDelete 改为直接读共享会话槽实际记录且不做 owner 过滤：读取失败 WARN+Throwable 后原样重抛；快照存在但 recordIdentityOf 为空抛 IllegalStateException；记录身份与删除身份不符抛 IllegalStateException；只有实际读取为 null 才幂等清理 16 键残留。",
+          "reason": "共享会话槽后键面不再隔离身份，错误身份删除必须由实际记录归属拦截；归属不可确认时继续 DEL 会删掉别人的轮次。",
+          "impact": "不变路径：16 键同槽原子 DEL、索引清理、租约释放与终态 outbox 行为不变；记录身份一致时仍正常删除。直接证据：RunStore delete 新增 2 个与拆分读口方法 GREEN。"
+        },
+        {
+          "change": "LeaseService.epochKeyFor 由 EPOCH_PREFIX+hashTag 改为 EPOCH_PREFIX+tag+tag 后完整后缀：run 为 ai:lease:epoch:{c:<cid>}:<runId>，claim 为 ai:lease:epoch:{c:<cid>}:claim；无 tag 返回 null，tag 后无后缀抛 IllegalArgumentException；ClaimCoordinator 新增 claimEpochKey(conversationId) 经同一入口派生 claim 计数器。",
+          "reason": "tag-only 计数器会让同会话多轮与 claim 共用一条线，导致 fence 串线、删除一轮误伤会话级计数；run/claim 必须独立且与各自租约/fence 同槽。",
+          "impact": "不变路径：ACQUIRE/续租/释放 Lua、TTL、owner+fence 校验与 deleteRun 16 键未改；无 tag 资源锁仍走全局 ai:lease:epoch。直接证据：C4/C7 51+19 个修复复验 GREEN。"
+        },
+        {
+          "change": "AiController 只带 runId 的入口统一 accessRun：先 RunIds.isValid，再 RequestContextUtils.currentOrNull 为空直接 denied（无身份不再调用真实 RunStore.get），快照存在核对记录身份，快照缺失仅接受 sessionGate.currentRunIdStrict(RunIds.conversationIdOf(runId))==runId 的准备窗口证明；删除 hasOwnArchive；confirm/frontend 无归属 409，pending/runs/ui-snapshot/events/cancel 无归属 404；/runs/{runId} 与 /pending/{runId} 返回类型改 ResponseEntity<?>。",
+          "reason": "R31 明确归档不能证明归属、非法 runId 不是归属证明；真实 RunStore.get 在无身份时先抛 require 异常，必须前置短路才能保证真实无身份 404。",
+          "impact": "不变路径：合法且归属当前的轮次仍走原快照/执行链，成功 JSON 形状、取消旗标写入与恢复语义不变；准备窗口仍可进入取消与订阅。直接证据：控制器身份 55+2 个单方法 GREEN（含 runDetail/cancel 两个无上下文方法）。"
+        },
+        {
+          "change": "AiSessionPurgeService.deleteObservabilityKeys 由仅 Cluster 的 RedisClusterAsyncCommands+RedisFuture 改为 executePipelined(RedisCallback) 逐键 DEL，并按回包数量与 Number 类型判定成功；相关 15 键表述统一为 16 键。",
+          "reason": "原实现依赖 Cluster 原生连接，standalone 会抛 IllegalStateException 且观测/帧附加键无法删除；pipeline 在单 Redis 与 Cluster 下同一实现，满足拓扑中性。",
+          "impact": "不变路径：16 键主删除、xack/xtrim 键集合、索引清理顺序、活跃 run 延后与 TTL 未改。直接证据：purge 新增 4 个+原 24 个+残留 11 个方法 GREEN。"
+        },
+        {
+          "change": "同步 AiProperties、ConfirmGate、SettlementObservationStore、CancellationRegistry、CancelledRunFinalizer、ClientRequestRegistry、LeaseKeys、RedisFrameStore、SessionKeyRegistry、StartupResumeRunner 等文件中的旧身份 tag、{run:<runId>}、'恒 null'、'15 键' 表述为会话槽键形与 fail-closed 实际行为；测试侧 228 个文件以 TestRunIds.of(cid,seed) 迁移裸 runId，新增 RunIdsTest、RunKeyScopeTest、TestRunIds、RunStoreCreateTest，并保留旧键与非法 runId 负例。",
+          "reason": "注释必须与当前键形和无身份时的抛异常行为一致；测试夹具必须生成可被 RunIds 严格解析的 runId，否则真实 RunStore/RedisFrameStore 路径在运行期直接失败。",
+          "impact": "不变路径：所有键拼装逻辑、Lua、TTL、归属分支与错误码未因注释修改而变化；测试代码按 v4 排除指纹。直接证据：IDEA Reformat 18 个文件 ok，228 个测试文件迁移与修复复验 GREEN。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiProperties.java",
+          "status": "checked",
+          "reason": "只改 per-run 计数器 Javadoc：ai:lease:epoch:{run:<runId>} → ai:lease:epoch:{c:<escaped-cid>}:<runId>；租约 TTL、资源锁全局计数器与配置属性未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核为文案/注释：取消权威态与租约键改 ai:cancel/ai:lease:run 的 {c:<escaped-cid>}:<runId> 形态；readIdleSnapshot 与 recordIdentityNow 的 '键由身份拼出/恒 null' 改为 '读口要求身份复核、无身份 get 抛异常'；取消 hand-off 失败告警键形同步。runIdOf 仍委托 RunStore 反解，租约重试、到期裁决、取消与等待分支未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/observe/SettlementObservationStore.java",
+          "status": "checked",
+          "reason": "只改类注与单键脚本注释：observation 键不带 run 会话槽 tag，仅说明从 {run:<runId>} 改为 {c:<escaped-cid>} 语义；OBSERVE_SCRIPT 仍只有一把 KEYS，键拼装、TTL 与身份校验未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/CancellationRegistry.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核类注与 cancelKey Javadoc：权威态键由身份 tag 改为 {c:<escaped-cid>}:<runId>，删除'两个身份各自生成同一 runId'旧前提，改为跨身份由记录归属校验；cancelKey 仍走 RunStore.runScopedKey，flags/listeners 加速态与 TTL 未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/CancelledRunFinalizer.java",
+          "status": "checked",
+          "reason": "只改 Javadoc：快照'键由身份拼出'改为'读口要求当前身份复核'，取消事实键改 {c:<escaped-cid>}:<runId>；清理范围、幂等语义与不碰租约/帧/快照的行为未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ClaimCoordinator.java",
+          "status": "checked",
+          "reason": "新增 claimEpochKey(conversationId)=LeaseService.epochKeyFor(claimKey(cid))，使 claim 计数器为 ai:lease:epoch:{c:<cid>}:claim 且与 run 计数器独立；tryClaim/renew/release/requireOwner 的 TTL 60s、续租 20s、owner+fence 校验、created=true 才返回 token 与失败关闭语义未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ClientRequestRegistry.java",
+          "status": "checked",
+          "reason": "只改类注中的取消旗标键形为 {c:<escaped-cid>}:<runId>；单键 HGET/HSET/HDEL/PEXPIRE/HSCAN 与'取消旗标不放进本脚本'的 CROSSSLOT 边界未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/LeaseKeys.java",
+          "status": "checked",
+          "reason": "只改类注中续跑权租约键形为 ai:lease:run:{c:<escaped-cid>}:<runId>；按 taskId 记的业务资源锁键形、TTL 与用途未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/LeaseService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 epochKeyFor：无 tag 返回 null；tag 后完整后缀为空抛 IllegalArgumentException；返回 EPOCH_PREFIX+tag+suffix，run 与 claim 各一条计数器线。ACQUIRE/RENEW/VERIFY/RELEASE Lua、TTL、fence 对账、held/ended 本地状态与 hashTagOf 规则未改，相关 Javadoc 同步为新键形。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RedisFrameStore.java",
+          "status": "checked",
+          "reason": "只改键族 Javadoc：身份 tag 改 run 会话槽 {c:<escaped-cid>}:<runId>，'一轮 15 键'改 16 键；seq/xevents/ack/xtrim 键仍全部经 RunStore.runScopedKey，取号与九键落档脚本、窗口裁剪与幂等标记逻辑未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunIds.java",
+          "status": "checked",
+          "reason": "新增 runId 唯一拼写/解析：newRunId 用 SessionKeyCodec.requireId 校验 cid 后拼 <cid>.<UUID>；conversationIdOf 按最后一个点切分并严格校验 36 位小写 canonical UUID，失败抛 IllegalArgumentException；isValid 对空/无分隔符/非法 UUID 返回 false 且不抛异常；无反向索引、无 SCAN、无第二份映射。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：全部 run 键访问器改二参 runScopedKey 并删除身份重载；create 增加 runId 会话==sessionId 校验并改原子 create-if-absent，已存在抛 IllegalStateException，created=true 才补索引；get(String) 先 RequestContextUtils.require；readForDelete 直读共享槽实际记录、读取失败 WARN+Throwable 重抛、无记录身份或归属不符抛 IllegalStateException，仅记录不存在才幂等清理；deleteRun 16 键集合与原子 DEL 未改；所有旧身份 tag Javadoc 同步。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SessionKeyRegistry.java",
+          "status": "checked",
+          "reason": "sampleKey 对 run 级前缀改用固定合法 SAMPLE_RUN_ID 走 RunKeyScope.scoped，类加载不依赖线程身份；同步 per-run/claim 计数器与全局计数器的注释；run 20/session 7 登记数、心跳 9/读侧 5/写侧 6 续期面与 16 键删除面未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/StartupResumeRunner.java",
+          "status": "checked",
+          "reason": "leaseKeyOf 由四参身份拼键改二参 runScopedKey(LEASE_RUN_PREFIX, runId)，租约键由会话槽派生；判死注释同步为'扫描与驱动看到同一把锁'；isHeldStrict 判活、异常折 fail-closed、索引成员与续跑选择未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/AiSessionPurgeService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 deleteObservabilityKeys：删除 Lettuce Cluster 专用 async 分支，改 executePipelined 逐键 DEL，校验回包数量并对非 Number 结果记可重试错误；删除不再使用的 RedisFuture/RedisClusterAsyncCommands/CompletableFuture import；15→16 键与身份隔离注释同步；销毁候选、16 键主删除、索引清理与活跃 run defer 逻辑未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tenant/LocalRunKey.java",
+          "status": "checked",
+          "reason": "进程内键从借 Redis 身份 tag 改为 TenantKeyScope.scoped('',tenantId,userId,runId)，保持 tenant+user 本地隔离；无身份仍 RequestContextUtils.require 或显式抛 IllegalArgumentException，不生成无身份本地桶；未改任何 Redis run 键。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tenant/RunKeyScope.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 tag 为 {c:<SessionKeyCodec.escapedId(cid)>}，scoped 为 prefix+tag+':'+runId；删除 tag/scoped 的身份重载；parseScopedKey 只认 {c:...} 前缀、要求冒号、RunIds.isValid 与 tag 会话==runId 会话，否则 null；RunRef 改 (conversationId,runId)；indexMember/IndexRef 与 TenantKeyScope 未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiController.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：/chat 改 RunIds.newRunId；accessRun 增加 RunIds.isValid、currentOrNull 无身份短路、RunStore.get 后记录身份复核、sessionGate.currentRunIdStrict 准备窗口，删除 hasOwnArchive；events/probe/cancel/cancelStatus/pending/runs/ui-snapshot/resume 接入；confirm/frontend 非法 404、无归属 409；pending 不再 200 空体，runs 无归属 404；ownedRun/isOwnedOrAbsent 统一包装为 RunAccess；成功响应 JSON 形状与执行链未改。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用 commons-lang3 3.18 StringUtils/Strings/NumberUtils、SessionKeyCodec.requireId/escapedId、TenantKeyScope 与既有 LeaseService/RunStore/DeleteRun 设施；新增 UUID.randomUUID 仅用于 runId，未新增依赖、未自写正则解析器或字符串拼接工具，未引入 lodash 等无关库。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "新增 RunAccess/RunRef 使用 record，RunIds 为 final class+静态方法；集合首尾与显式大括号、参数化日志、UTF-8 空格缩进保持；未引入 Lombok 隐式 equals/hashCode 或新的 null 性注解；IDEA Reformat 18 个生产 Java 文件执行并返回 ok，差异已逐 hunk 复核。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "非法/无身份/跨身份访问以 WARN 记录 runId 与 owner/current 上下文并 fail-closed；deleteRun 读取失败 WARN+Throwable 后原样重抛，无记录身份与归属不符抛 IllegalStateException；create 参数错误用 IllegalArgumentException、已存在用 IllegalStateException、Redis 写失败用 AiStateUnavailableException；未新增空 catch、静默降级或把失败包装成成功。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "只带 runId 的读写入口对非法、无身份、跨身份与无准备窗口证明统一按不存在回答：events/cancel/cancelStatus/pending/runs/ui-snapshot 404，confirm/frontend 409；成功路径字段与卡片语义不变，不新增技术话术、重复确认或跨身份状态探测。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "run 级 16 键统一 {c:<escaped-cid>} 会话槽，runId 在 tag 后，多键 Lua 与原子 DEL 同槽；create 用原子 create-if-absent 防并发覆盖；epoch 计数器按 tag+完整后缀使 run 与 claim 独立；purge 观测键删除改 pipeline 并校验回包；无跨槽、KEYS/SCAN/FLUSH、全局限流或拓扑分支，单机与 Cluster 同一实现。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "runId 只接受 ASCII 小写 hex UUID 与 SessionKeyCodec 校验/转义后的 cid，按最后一个点切分而不使用正则解析器；键解析只作用于解析后的字符串；JSON 与 SSE 帧结构、用户可见文本与既有 grapheme 截断点未改。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "证据：控制器身份 55+2、同槽 47、C4/C7 51+19 修复、快照 33+25 修复、恢复帧 174+49 修复、会话 9+13 修复，均为单方法离线 Maven；RunStore delete 新增 2 个与拆分读口、排序修复、续跑 2 个、purge 新增 4 个+原 24 个+残留 11 个、帧 49 个修复；IDEA Reformat 18 个文件 ok；最终 delivery 编译进行中，尚无最终编译结论；真实 Redis Cluster、E2E、PMD NOT_RUN；日志统一使用 <B3C_TEST_LOGS>/<B3C_BUILD_LOGS> 占位，未写本机绝对路径。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:d70c91241fbfec46cd8331947a3750aec11a78c668a568b9ab0d9a5f2fd52ae2",
+      "status": "reviewed",
+      "reason": "对当前暂存区 250 个文件中的 18 个纳管生产 Java 文件逐文件、逐 hunk 复核，231 个测试文件按 v4 规则排除指纹与 files；最终指纹 sha256:d70c91241fbfec46cd8331947a3750aec11a78c668a568b9ab0d9a5f2fd52ae2。相对上一条 66007 记录，新增纳入 3 个严格键夹具（AiResumeExactProviderBindingTest、HostFormParkAllTest、DefinitionSelectionFormSettlementTest 的裸 runId 改 TestRunIds.of）与 2 处生产注释（AiController 会话销毁 15→16 键、StartupResumeRunner.leaseKeyOf 改只按 runId 会话槽派生）。B3c 主体仍为：runId <conversationId>.<canonical-lowercase-uuid> 自描述会话，run/lease/fence/claim/ledger/stream/cancel/xack/xtrim 键统一 <prefix>{c:<escaped-cid>}:<runId> 同槽；RunStore.create 原子 create-if-absent 且 runId 会话必须等于 sessionId；get(String) 显式 require 身份；deleteRun 先读共享槽实际记录并复核归属，读取失败 WARN+Throwable 后重抛；LeaseService.epochKeyFor 改 tag+完整后缀，run/claim 计数器独立；AiController.accessRun 以 RunIds.isValid、currentOrNull 无身份短路、快照记录身份、sessionGate 准备窗口逐级收口；AiSessionPurgeService 的观测/帧附加键删除改 executePipelined 并在 standalone/Cluster 同一实现。证据：控制器身份 55+2、同槽 47、C4/C7 51+19 修复、快照 33+25 修复、恢复帧 174+49 修复、会话 9+13 修复，均为单方法离线 Maven；RunStore delete 新增 2 个与拆分读口、排序修复、续跑 2 个、purge 新增 4 个+原 24 个+残留 11 个、帧 49 个修复；AiResumeExactProviderBindingTest 11/11、HostFormParkAllTest 5/5、DefinitionSelectionFormSettlementTest 11/11 全部 1/0/0；compile+Checkstyle 0 违规、test-compile 通过；最终 delivery 编译已完成且 0 违规；真实 Cluster/E2E/PMD NOT_RUN；日志统一使用 <B3C_TEST_LOGS>/<B3C_BUILD_LOGS> 占位。K3 agent-1754 已 APPROVED，本记录是 DeepSeek agent-1730 的逐 hunk 结论。",
+      "reviewedAt": "2026-12-13T19:34:48Z",
+      "reviewer": "DeepSeek agent-1730；K3 agent-1754 APPROVED",
+      "specChanges": [
+        {
+          "change": "runId 由裸 UUID.randomUUID().toString() 改为 <conversationId>.<canonical-lowercase-uuid>：RunIds.newRunId 先经 SessionKeyCodec.requireId 校验 cid 再拼接 UUID，conversationIdOf 按最后一个点切分并严格校验 36 位小写 canonical UUID，isValid 供候选过滤且不抛异常；AiController /chat 改用 RunIds.newRunId(effective.sessionId())。",
+          "reason": "R31 要求 runId 自描述会话，键槽必须能从 runId 反解，禁止反向索引、SCAN 或第二份会话映射。",
+          "impact": "不变路径：合法 runId 仍是贯穿会话门、幂等 claim 与执行链的单一字符串；裸 UUID、大写、无连字符缩写、分组长度不符与尾随内容仍在解析口失败。直接证据：控制器身份 55+2 与同槽 47 个单方法 GREEN，RunIds 4/4。"
+        },
+        {
+          "change": "run 级 Redis 键由 <prefix>{<tenantId>:<userId>:run:<runId>} 改为 <prefix>{c:<escaped-cid>}:<runId>；RunKeyScope 删除身份 tag/scoped 重载，parseScopedKey 只认会话槽 tag 并要求 tag 内转义会话与 runId 自带会话逐字一致，RunRef 由 (tenantId,userId,runId) 改 (conversationId,runId)；LocalRunKey 进程内键改用 TenantKeyScope 的 <tenantId>:<userId>:<runId>。",
+          "reason": "R31 冻结会话槽同槽键，身份不得进入 Redis 键；同槽是 deleteRun 16 键原子 DEL 与 FENCED_SET、IDEM_PUSH、ACQUIRE 三条多键 Lua 不 CROSSSLOT 的前提。",
+          "impact": "不变路径：beat/activity/observed、session current/active/runs、ai:creq 仍按 tenant/user 单键边界；同一轮的 run 级键仍共享一个 tag，16 键集合未变。直接证据：同槽 47 个方法、快照 33+25 个方法 GREEN。"
+        },
+        {
+          "change": "RunStore.create 由 registerSessionRun→primeRunIndexRepair→isPersist 无条件首写改为原子 create-if-absent：先 RunIds.conversationIdOf(runId) 并要求等于 sessionId，快照已存在抛 IllegalStateException 且绝不覆盖，created=true 才 afterSnapshotWrite 与索引补写，created<=0 不再用调用方快照盲补索引。",
+          "reason": "R31 要求首笔快照写与存在性判定处于同一原子步，防止并发创建覆盖与调用方以他身份快照伪造发现面索引。",
+          "impact": "不变路径：合法新建仍返回同一 RunSnapshot，持租时仍走 fenced 条件创建，FENCED_SET、终态 CAS、工具认领与恰好一次路径未改。直接证据：快照 33+25 个单方法 GREEN（RunStoreCreateTest、RunStoreCreateIfAbsentTest 等）。"
+        },
+        {
+          "change": "deleteRun 的 readForDelete 改为直接读共享会话槽实际记录且不做 owner 过滤：读取失败 WARN+Throwable 后原样重抛；快照存在但 recordIdentityOf 为空抛 IllegalStateException；记录身份与删除身份不符抛 IllegalStateException；只有实际读取为 null 才幂等清理 16 键残留。",
+          "reason": "共享会话槽后键面不再隔离身份，错误身份删除必须由实际记录归属拦截；归属不可确认时继续 DEL 会删掉别人的轮次。",
+          "impact": "不变路径：16 键同槽原子 DEL、索引清理、租约释放与终态 outbox 行为不变；记录身份一致时仍正常删除。直接证据：RunStore delete 新增 2 个与拆分读口方法 GREEN。"
+        },
+        {
+          "change": "LeaseService.epochKeyFor 由 EPOCH_PREFIX+hashTag 改为 EPOCH_PREFIX+tag+tag 后完整后缀：run 为 ai:lease:epoch:{c:<cid>}:<runId>，claim 为 ai:lease:epoch:{c:<cid>}:claim；无 tag 返回 null，tag 后无后缀抛 IllegalArgumentException；ClaimCoordinator 新增 claimEpochKey(conversationId) 经同一入口派生 claim 计数器。",
+          "reason": "tag-only 计数器会让同会话多轮与 claim 共用一条线，导致 fence 串线、删除一轮误伤会话级计数；run/claim 必须独立且与各自租约/fence 同槽。",
+          "impact": "不变路径：ACQUIRE/续租/释放 Lua、TTL、owner+fence 校验与 deleteRun 16 键未改；无 tag 资源锁仍走全局 ai:lease:epoch。直接证据：C4/C7 51+19 个修复复验 GREEN。"
+        },
+        {
+          "change": "AiController 只带 runId 的入口统一 accessRun：先 RunIds.isValid，再 RequestContextUtils.currentOrNull 为空直接 denied（无身份不再调用真实 RunStore.get），快照存在核对记录身份，快照缺失仅接受 sessionGate.currentRunIdStrict(RunIds.conversationIdOf(runId))==runId 的准备窗口证明；删除 hasOwnArchive；confirm/frontend 无归属 409，pending/runs/ui-snapshot/events/cancel 无归属 404；/runs/{runId} 与 /pending/{runId} 返回类型改 ResponseEntity<?>。",
+          "reason": "R31 明确归档不能证明归属、非法 runId 不是归属证明；真实 RunStore.get 在无身份时先抛 require 异常，必须前置短路才能保证真实无身份 404。",
+          "impact": "不变路径：合法且归属当前的轮次仍走原快照/执行链，成功 JSON 形状、取消旗标写入与恢复语义不变；准备窗口仍可进入取消与订阅。直接证据：控制器身份 55+2 个单方法 GREEN（含 runDetail/cancel 两个无上下文方法）。"
+        },
+        {
+          "change": "AiSessionPurgeService.deleteObservabilityKeys 由仅 Cluster 的 RedisClusterAsyncCommands+RedisFuture 改为 executePipelined(RedisCallback) 逐键 DEL，并按回包数量与 Number 类型判定成功；相关 15 键表述统一为 16 键。",
+          "reason": "原实现依赖 Cluster 原生连接，standalone 会抛 IllegalStateException 且观测/帧附加键无法删除；pipeline 在单 Redis 与 Cluster 下同一实现，满足拓扑中性。",
+          "impact": "不变路径：16 键主删除、xack/xtrim 键集合、索引清理顺序、活跃 run 延后与 TTL 未改。直接证据：purge 新增 4 个+原 24 个+残留 11 个方法 GREEN。"
+        },
+        {
+          "change": "同步 AiProperties、ConfirmGate、SettlementObservationStore、CancellationRegistry、CancelledRunFinalizer、ClientRequestRegistry、LeaseKeys、RedisFrameStore、SessionKeyRegistry、StartupResumeRunner 等文件中的旧身份 tag、{run:<runId>}、'恒 null'、'15 键' 表述为会话槽键形与 fail-closed 实际行为；新增 3 个严格键夹具把裸 runId 改为 TestRunIds.of(cid,seed)：AiResumeExactProviderBindingTest（11 个方法）、HostFormParkAllTest（5 个方法）、DefinitionSelectionFormSettlementTest（11 个方法）；另将 AiController 会话销毁说明与 StartupResumeRunner.leaseKeyOf Javadoc 改为 16 键与只按 runId 会话槽派生。测试侧共 231 个文件以 TestRunIds.of(cid,seed) 迁移裸 runId，保留旧键与非法 runId 负例。",
+          "reason": "注释必须与当前键形和无身份时的抛异常行为一致；测试夹具必须生成可被 RunIds 严格解析的 runId，否则真实 RunStore/RedisFrameStore 路径在运行期直接失败；InMemoryRunStore 继承的真实键方法同样要求合法 runId。",
+          "impact": "不变路径：所有键拼装逻辑、Lua、TTL、归属分支与错误码未因注释修改而变化；3 个夹具的 seed、mock、业务断言与负例均未改；测试代码按 v4 排除指纹。直接证据：IDEA Reformat 18 个文件 ok；AiResumeExactProviderBindingTest 11/11、HostFormParkAllTest 5/5、DefinitionSelectionFormSettlementTest 11/11 全部 1/0/0。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiProperties.java",
+          "status": "checked",
+          "reason": "只改 per-run 计数器 Javadoc：ai:lease:epoch:{run:<runId>} → ai:lease:epoch:{c:<escaped-cid>}:<runId>；租约 TTL、资源锁全局计数器与配置属性未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核为文案/注释：取消权威态与租约键改 ai:cancel/ai:lease:run 的 {c:<escaped-cid>}:<runId> 形态；readIdleSnapshot 与 recordIdentityNow 的 '键由身份拼出/恒 null' 改为 '读口要求身份复核、无身份 get 抛异常'；取消 hand-off 失败告警键形同步。runIdOf 仍委托 RunStore 反解，租约重试、到期裁决、取消与等待分支未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/observe/SettlementObservationStore.java",
+          "status": "checked",
+          "reason": "只改类注与单键脚本注释：observation 键不带 run 会话槽 tag，仅说明从 {run:<runId>} 改为 {c:<escaped-cid>} 语义；OBSERVE_SCRIPT 仍只有一把 KEYS，键拼装、TTL 与身份校验未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/CancellationRegistry.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核类注与 cancelKey Javadoc：权威态键由身份 tag 改为 {c:<escaped-cid>}:<runId>，删除'两个身份各自生成同一 runId'旧前提，改为跨身份由记录归属校验；cancelKey 仍走 RunStore.runScopedKey，flags/listeners 加速态与 TTL 未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/CancelledRunFinalizer.java",
+          "status": "checked",
+          "reason": "只改 Javadoc：快照'键由身份拼出'改为'读口要求当前身份复核'，取消事实键改 {c:<escaped-cid>}:<runId>；清理范围、幂等语义与不碰租约/帧/快照的行为未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ClaimCoordinator.java",
+          "status": "checked",
+          "reason": "新增 claimEpochKey(conversationId)=LeaseService.epochKeyFor(claimKey(cid))，使 claim 计数器为 ai:lease:epoch:{c:<cid>}:claim 且与 run 计数器独立；tryClaim/renew/release/requireOwner 的 TTL 60s、续租 20s、owner+fence 校验、created=true 才返回 token 与失败关闭语义未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ClientRequestRegistry.java",
+          "status": "checked",
+          "reason": "只改类注中的取消旗标键形为 {c:<escaped-cid>}:<runId>；单键 HGET/HSET/HDEL/PEXPIRE/HSCAN 与'取消旗标不放进本脚本'的 CROSSSLOT 边界未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/LeaseKeys.java",
+          "status": "checked",
+          "reason": "只改类注中续跑权租约键形为 ai:lease:run:{c:<escaped-cid>}:<runId>；按 taskId 记的业务资源锁键形、TTL 与用途未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/LeaseService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 epochKeyFor：无 tag 返回 null；tag 后完整后缀为空抛 IllegalArgumentException；返回 EPOCH_PREFIX+tag+suffix，run 与 claim 各一条计数器线。ACQUIRE/RENEW/VERIFY/RELEASE Lua、TTL、fence 对账、held/ended 本地状态与 hashTagOf 规则未改，相关 Javadoc 同步为新键形。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RedisFrameStore.java",
+          "status": "checked",
+          "reason": "只改键族 Javadoc：身份 tag 改 run 会话槽 {c:<escaped-cid>}:<runId>，'一轮 15 键'改 16 键；seq/xevents/ack/xtrim 键仍全部经 RunStore.runScopedKey，取号与九键落档脚本、窗口裁剪与幂等标记逻辑未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunIds.java",
+          "status": "checked",
+          "reason": "新增 runId 唯一拼写/解析：newRunId 用 SessionKeyCodec.requireId 校验 cid 后拼 <cid>.<UUID>；conversationIdOf 按最后一个点切分并严格校验 36 位小写 canonical UUID，失败抛 IllegalArgumentException；isValid 对空/无分隔符/非法 UUID 返回 false 且不抛异常；无反向索引、无 SCAN、无第二份映射。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：全部 run 键访问器改二参 runScopedKey 并删除身份重载；create 增加 runId 会话==sessionId 校验并改原子 create-if-absent，已存在抛 IllegalStateException，created=true 才补索引；get(String) 先 RequestContextUtils.require；readForDelete 直读共享槽实际记录、读取失败 WARN+Throwable 重抛、无记录身份或归属不符抛 IllegalStateException，仅记录不存在才幂等清理；deleteRun 16 键集合与原子 DEL 未改；所有旧身份 tag Javadoc 同步。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SessionKeyRegistry.java",
+          "status": "checked",
+          "reason": "sampleKey 对 run 级前缀改用固定合法 SAMPLE_RUN_ID 走 RunKeyScope.scoped，类加载不依赖线程身份；同步 per-run/claim 计数器与全局计数器的注释；run 20/session 7 登记数、心跳 9/读侧 5/写侧 6 续期面与 16 键删除面未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/StartupResumeRunner.java",
+          "status": "checked",
+          "reason": "leaseKeyOf 由四参身份拼键改二参 runScopedKey(LEASE_RUN_PREFIX, runId)，租约键由会话槽派生；本轮再把该 Javadoc 由'按记录身份'改为'只按 runId 的会话槽派生'，并把判死注释同步为'扫描与驱动看到同一把锁'；isHeldStrict 判活、异常折 fail-closed、索引成员与续跑选择未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/AiSessionPurgeService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 deleteObservabilityKeys：删除 Lettuce Cluster 专用 async 分支，改 executePipelined 逐键 DEL，校验回包数量并对非 Number 结果记可重试错误；删除不再使用的 RedisFuture/RedisClusterAsyncCommands/CompletableFuture import；15→16 键与身份隔离注释同步；销毁候选、16 键主删除、索引清理与活跃 run defer 逻辑未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tenant/LocalRunKey.java",
+          "status": "checked",
+          "reason": "进程内键从借 Redis 身份 tag 改为 TenantKeyScope.scoped('',tenantId,userId,runId)，保持 tenant+user 本地隔离；无身份仍 RequestContextUtils.require 或显式抛 IllegalArgumentException，不生成无身份本地桶；未改任何 Redis run 键。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tenant/RunKeyScope.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 tag 为 {c:<SessionKeyCodec.escapedId(cid)>}，scoped 为 prefix+tag+':'+runId；删除 tag/scoped 的身份重载；parseScopedKey 只认 {c:...} 前缀、要求冒号、RunIds.isValid 与 tag 会话==runId 会话，否则 null；RunRef 改 (conversationId,runId)；indexMember/IndexRef 与 TenantKeyScope 未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiController.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：/chat 改 RunIds.newRunId；accessRun 增加 RunIds.isValid、currentOrNull 无身份短路、RunStore.get 后记录身份复核、sessionGate.currentRunIdStrict 准备窗口，删除 hasOwnArchive；events/probe/cancel/cancelStatus/pending/runs/ui-snapshot/resume 接入；confirm/frontend 非法 404、无归属 409；pending 不再 200 空体，runs 无归属 404；ownedRun/isOwnedOrAbsent 统一包装为 RunAccess；本轮再把会话销毁说明的两处 '15 键' 改为 '16 键'；成功响应 JSON 形状与执行链未改。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用 commons-lang3 3.18 StringUtils/Strings/NumberUtils、SessionKeyCodec.requireId/escapedId、TenantKeyScope 与既有 LeaseService/RunStore/DeleteRun 设施；新增 UUID.randomUUID 仅用于 runId，测试侧复用既有 TestRunIds.of；未新增依赖、未自写正则解析器或字符串拼接工具。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "新增 RunAccess/RunRef 使用 record，RunIds 为 final class+静态方法；集合首尾与显式大括号、参数化日志、UTF-8 空格缩进保持；3 个夹具只替换 runId 常量与 import，未改方法体；未引入 Lombok 隐式 equals/hashCode 或新的 null 性注解；IDEA Reformat 18 个生产 Java 文件执行并返回 ok。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "非法/无身份/跨身份访问以 WARN 记录 runId 与 owner/current 上下文并 fail-closed；deleteRun 读取失败 WARN+Throwable 后原样重抛，无记录身份与归属不符抛 IllegalStateException；create 参数错误用 IllegalArgumentException、已存在用 IllegalStateException、Redis 写失败用 AiStateUnavailableException；3 个夹具的 RED 均为 RunIds 严格解析抛 IllegalArgumentException，修复未放宽该失败关闭；未新增空 catch 或静默降级。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "只带 runId 的读写入口对非法、无身份、跨身份与无准备窗口证明统一按不存在回答：events/cancel/cancelStatus/pending/runs/ui-snapshot 404，confirm/frontend 409；成功路径字段与卡片语义不变，不新增技术话术、重复确认或跨身份状态探测。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "run 级 16 键统一 {c:<escaped-cid>} 会话槽，runId 在 tag 后，多键 Lua 与原子 DEL 同槽；create 用原子 create-if-absent 防并发覆盖；epoch 计数器按 tag+完整后缀使 run 与 claim 独立；purge 观测键删除改 pipeline 并校验回包；无跨槽、KEYS/SCAN/FLUSH、全局限流或拓扑分支，单机与 Cluster 同一实现。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "runId 只接受 ASCII 小写 hex UUID 与 SessionKeyCodec 校验/转义后的 cid，按最后一个点切分而不使用正则解析器；键解析只作用于解析后的字符串；JSON 与 SSE 帧结构、用户可见文本与既有 grapheme 截断点未改。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "证据：控制器身份 55+2、同槽 47、C4/C7 51+19 修复、快照 33+25 修复、恢复帧 174+49 修复、会话 9+13 修复，均为单方法离线 Maven；RunStore delete 新增 2 个与拆分读口、排序修复、续跑 2 个、purge 新增 4 个+原 24 个+残留 11 个、帧 49 个修复；最后 3 个夹具 AiResumeExactProviderBindingTest 11/11、HostFormParkAllTest 5/5、DefinitionSelectionFormSettlementTest 11/11 全部 1/0/0；IDEA Reformat 18 个文件 ok；compile+Checkstyle 0 违规、test-compile 通过；最终 delivery 编译已完成且 0 违规；真实 Redis Cluster、E2E、PMD NOT_RUN；日志统一使用 <B3C_TEST_LOGS>/<B3C_BUILD_LOGS> 占位，未写本机绝对路径。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:ab293f2bbb87d799ed339b74f4764f1c64c932c27c8c0353bcacf181d5db87b3",
+      "status": "reviewed",
+      "reason": "对当前暂存区的 B4 基座 7 个文件逐文件、逐 hunk 复核：新增 RedisSessionClock/SessionTtlPolicy/SessionDueIndex 3 个生产类、3 个对应测试文件（v4 排除测试指纹与 files）及 R34/R35 架构裁决文档。RedisSessionClock 只读 Redis TIME 毫秒并 fail-closed；SessionTtlPolicy 固化 24h 滑动、24h 上限、5/30min 宽限；SessionDueIndex 以单键 Lua 实现 due 只增、score-CAS 孤儿删除、最晚 member score+48h 的 due TTL 只增、ZRANGEBYSCORE LIMIT≤100、null/incomplete/删除异常失败关闭。R34/R35 是后续 B4 生命周期/purge 与 B5 Artifact 的方案裁决，不是本批实现；本批未改 ConversationFactStore，未接 purge、活动执行链、B3c/d/B6。证据：主仓 37/37 个方法逐方法独立 Maven GREEN（RedisSessionClockTest 6、SessionTtlPolicyTest 8、SessionDueIndexTest 23），含 TIME 0/负值、due TTL 创建/前移/扩展/不缩短、score-CAS、null/incomplete、写入/删除异常；真实 RED 不足已如实记录（11 个新增行为 RED；TIME 0/负值、写入异常、不缩短为既有 GREEN 回归；K3 点名 4 方法为修复后 GREEN）。IDEA Reformat 3 个生产文件 ok；compile+Checkstyle 0 违规、test-compile 通过；真实 Redis 5.0.14 Cluster/E2E/PMD NOT_RUN；日志占位 <B4_TEST_LOGS>/<B4_BUILD_LOGS>。K3 agent-1751 STATIC_APPROVED，本记录为 DeepSeek agent-1743 的逐 hunk 结论。",
+      "reviewedAt": "2026-12-13T19:40:02Z",
+      "reviewer": "DeepSeek agent-1743；K3 agent-1751 STATIC_APPROVED",
+      "specChanges": [
+        {
+          "change": "新增 RedisSessionClock：所有到期判断读取 Redis TIME 毫秒值；null、0、负数与 Redis 异常统一抛 AiStateUnavailableException，无本地时钟回退。",
+          "reason": "多实例本地时钟偏差会造成提前过期或过期仍可续；B4 定稿要求统一 Redis TIME。",
+          "impact": "未接线，现有调用路径与 API 不变；RedisSessionClockTest 6 个单方法覆盖正常、缺失、0、负数、异常与测试接缝。"
+        },
+        {
+          "change": "新增 SessionTtlPolicy：expiresAt=lastActivityAt+24h；配置大于 24h 收口到 24h、小于 24h 保留；非法配置失败关闭；META/CONTENT 宽限分别 +5min/+30min；isExpired 使用 Redis TIME；ttlMillis 到期后返回非正值由调用方拒绝写回。",
+          "reason": "冻结 24h 滑动、不叠加固定保留期与 5/30min 宽限，避免各子系统自建 TTL 时钟。",
+          "impact": "纯计算类，未接线；原 ConversationFactStore/AiProperties TTL 路径未改；SessionTtlPolicyTest 8 个单方法覆盖滑动、上限、下限、非法配置、档位、等值边界与非正值。"
+        },
+        {
+          "change": "新增 SessionDueIndex：ai:v1:due 的 register/reschedule 用单键 Lua ZSCORE 比较后 ZADD（只前移）；同一 Lua 以 Redis TIME 与最晚 member score+48h 维护 due TTL，PTTL 只增，空集合 DEL；findDue 用 ZRANGEBYSCORE LIMIT≤100；remove/removeIfScore 走单键 Lua；孤儿回收仅 ZSCORE 等于查询 score 才 ZREM；rows/tuple/字段/ZREM null 统一 AiStateUnavailableException；hasMeta/hasGuard 用 BooleanUtils.isFalse。",
+          "reason": "Redis 5 不支持 ZADD GT/EXPIRE GT；due 必须有生命周期且不得先于 guard 消失；查询后前移不得被孤儿回收误删；未知结果不得包装成空成功。",
+          "impact": "未接线；B1 create/touch、purge、sweeper 与活动入口未改；SessionDueIndexTest 23 个单方法覆盖只增、TTL 创建/前移/扩展/不缩短/删空、score-CAS、≤100、null/incomplete、写入/删除异常与空白 id。"
+        },
+        {
+          "change": "R34 追加 B4 生命周期、due、purge/guard、活动、B3c/B3d 依赖、显式 DELETE、旧链删除与资源上限的后续裁决；R35 追加 B5 Artifact 信封、存储、投影、版本/hash、Resolver 与业务所有权的后续裁决。",
+          "reason": "为后续批次冻结方案与依赖边界；本批只落 B4 三个独立基座。",
+          "impact": "R34/R35 是后续方案文档，不是本批实现；本批未改 ConversationFactStore、purge、活动执行链、B3c/d 或 B6，不声称完成 R34/R35 的接线与验收。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/RedisSessionClock.java",
+          "status": "checked",
+          "reason": "新增 final class：生产构造器读取 Redis TIME 的 MILLISECONDS，null/0/负值与 Redis 异常抛 AiStateUnavailableException；同包包私有构造器只作确定性测试接缝；无本地时钟回退；未接线。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/SessionTtlPolicy.java",
+          "status": "checked",
+          "reason": "新增 final class：nextDeadline 只用 lastActivityAt+sessionTtl；effectiveSessionTtl 对 null/0/负值抛 IllegalArgumentException 并把大于 24h 压到 24h；Tier META/CONTENT 分别加 5/30min；isExpired 用 RedisSessionClock，ttlMillis 到期后返回非正值；未接线。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/SessionDueIndex.java",
+          "status": "checked",
+          "reason": "新增 final class：DUE_PUT_FORWARD 单键 Lua 只前移并在同一脚本内用 TIME+ZREVRANGE+PTTL+PEXPIRE 维护最晚 score+48h 的 due TTL（只增、空集合 DEL）；DUE_REMOVE_IF_SCORE 仅在 ZSCORE 等于查询 score 时 ZREM；DUE_REMOVE 保留无条件删除并在 ZCARD=0 时 DEL；findDue 的 rows/tuple/字段 null 与 remove 的 null 结果统一抛 AiStateUnavailableException；hasMeta/hasGuard 用 BooleanUtils.isFalse；LIMIT≤100；未接线。"
+        },
+        {
+          "path": "docs/delivery/ai-dialogue-architecture-rulings-2026-12-13.md",
+          "status": "checked",
+          "reason": "仅追加 R34/R35 两节：R34 冻结 B4 的 Redis 5 PTTL/GT、due 归属与 TTL、purge 顺序、活动入口、B3c/B3d 依赖、显式 DELETE、旧链删除与资源上限；R35 冻结 B5 Artifact 信封、存储、投影、版本/hash、Resolver 与业务所有权。两节均为后续方案裁决，本批只实现三个基座，未接线、未声称完成 R34/R35。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用 Spring Data Redis 的 StringRedisTemplate/DefaultRedisScript/RedisScript 与 commons-lang3 3.18 StringUtils/BooleanUtils、common AiStateUnavailableException；测试复用既有 JUnit 5/AssertJ/Mockito，未新增依赖、未自写正则或解析器、未改 ObjectMapper。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "三个生产类均为 final class，DueEntry/OrphanSweepResult 用 record；集合返回 List.of/List.copyOf，缺失用 Objects.requireNonNull 或明确抛错，不用 Optional 承载容器；三态布尔用 BooleanUtils.isFalse；无 Lombok、无 get(0)、无包装类型 ==；IDEA Reformat 3 个生产文件返回 ok。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "RedisSessionClock 对 Redis TIME 失败保留 cause 并抛 AiStateUnavailableException；SessionDueIndex 对 query/write/remove/score-CAS 的 null、异常和空 tuple 统一失败关闭，不静默返回空成功；无空 catch、无日志采样掩盖、无敏感正文，异常消息只含 conversationId 与固定技术原因，由调用方记录 WARN+Throwable。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批只新增未接线的 session 基座，无 Controller、API/SSE 响应、前端文案、卡片或用户交互变化；ToC 交互路径未触碰。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "due 写入/删除均为单键 Lua，无跨槽多键 Lua；Redis 5 兼容，不使用 ZADD GT/EXPIRE GT/KEEPTTL；due TTL 取最晚 member score+48h 且 PTTL 只增，空集合 DEL；score-CAS 防止查询后前移被误删；LIMIT≤100，无 SCAN/KEYS/FLUSH/无界批量；Redis TIME 作为唯一到期时钟；未接线，无拓扑分支。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "三个基座不解析 JSON/SSE 帧、不做文本截断或用户可见输出；只处理 conversationId、Instant 与 Redis score，未改变既有 grapheme/UTF-8 边界。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "证据：主仓 37/37 个方法逐方法独立离线 Maven GREEN（RedisSessionClockTest 6、SessionTtlPolicyTest 8、SessionDueIndexTest 23）；其中 11 个新增行为 RED，TIME 0/负值、写入异常与不缩短为既有 GREEN 回归，K3 点名 4 方法为修复后 GREEN，报告已如实记录 RED 不足；IDEA Reformat 3 个生产文件 ok；compile+Checkstyle 0 违规、test-compile 通过；真实 Redis 5.0.14 Cluster、E2E、PMD NOT_RUN；日志占位 <B4_TEST_LOGS>/<B4_BUILD_LOGS>，未写本机绝对路径；K3 agent-1751 STATIC_APPROVED。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:bfe10ae2ce1f46c02994c162665a91232e160259fe54c34bbae3cbf97884a114",
+      "status": "reviewed",
+      "reason": "对当前暂存区的 B5a 业务所有权 11 个纳管文件逐文件、逐 hunk 复核：tasks 新增 tenant_id/user_id 并允许历史 NULL，H2/PostgreSQL 各新增 V9 owner-scoped 唯一约束；普通与 AI 幂等创建写当前身份，AI 幂等查询/冲突回查按 owner 收敛；TaskService/TaskRepository 的 findAll/search/findById/getFiles/lockForUpdate 改 owner-scoped，历史 NULL owner 与不存在统一 404；FileController 上传/保存/单文件/批量/选择/模板下载在仓储/文件系统访问前校验 owner；JobService/JobController、ToolTargetResolver、RunContextRefresher 的用户面任务/作业读取改 owner-scoped，AiTools.checkJobStatus 经 JobService 自动获得校验；未改任务/作业状态机，未把 conversation/transcript/artifactRef 写入业务表。测试证据为新增 10 个 owner 方法与受影响 17 个单方法逐方法离线 Maven；生产 compile 通过；test-compile 当前仅被 B3d 正在修改的 RecoveryCoordinatorTest 构造器（4 参测试 vs 3 参生产）及 :116 String/capture 类型错误阻断，未用旧结果掩盖；真实 Redis Cluster、E2E、PMD NOT_RUN；日志占位 <B5_OWNER_TEST_LOGS>/<B5_BUILD_LOGS>，未写本机绝对路径。K3 agent-1753 前次 CHANGES_REQUIRED，本次 P0 owner 旁路返修后待其复核。",
+      "reviewedAt": "2026-12-13T19:55:00Z",
+      "reviewer": "DeepSeek agent-1744；K3 agent-1753 前次 CHANGES_REQUIRED，本次修复后待复核",
+      "specChanges": [
+        {
+          "change": "tasks 新增 tenant_id/user_id（Long，允许历史 NULL），task_files 通过 task_id 继承归属；H2/PostgreSQL 新增 V9 迁移，把 AI 幂等唯一约束改为 (tenant_id,user_id,ai_create_run) 与 (tenant_id,user_id,ai_create_key)。",
+          "reason": "业务任务必须按租户+用户隔离；历史行没有可恢复 owner，保留 NULL 并由 owner 查询 fail-closed；不同 owner 可使用相同 AI 幂等键。",
+          "impact": "普通创建与 AI 幂等创建写当前身份；同一 owner 同键仍复用、异键仍冲突；无 owner 历史行对任何 owner 不可见（404/empty）。"
+        },
+        {
+          "change": "TaskRepository/TaskService 的 findAll/search/findById/getFiles/lockForUpdate 改为 owner-scoped；新增 requireOwnedTaskRaw/findOwnedTaskRaw；findByIdRaw/tryLockForUpdate 仅保留给后台恢复/终态写入。",
+          "reason": "用户面任务读取、锁、文件列表与创建不得跨 owner；历史 NULL owner 不得被默认所有者兜底。",
+          "impact": "当前 owner 的排序、分页、items 水合、锁顺序 task→job、文件列表内容保持不变；他人/不存在统一 404。"
+        },
+        {
+          "change": "JobService.findById/findByTaskId/findIssues/findTask 与 JobController.exportFilterSchema 增加 owner 校验；ToolTargetResolver 改依赖 TaskService.findOwnedTaskRaw；RunContextRefresher 改 findOwnedTaskRaw；AiTools.checkJobStatus 经 JobService 自动获得 owner 校验。",
+          "reason": "补齐 job/resultJson/issues、AI 预检目标、运行上下文与导出 schema 的跨用户裸查询旁路。",
+          "impact": "当前 owner 的作业详情、列表、问题分页、预检、目标校验、上下文刷新与 schema 字段不变；非 owner 统一 404/empty，且不泄露 taskId。"
+        },
+        {
+          "change": "FileController 上传/保存/单文件/批量/选择/模板下载在仓储或文件系统访问前 requireOwnedTask；上传先于 defCodes 定义查询校验 owner；TaskController SSE 订阅前 findById。",
+          "reason": "D20-ISO-004 要求知道 taskId 也不能跨用户读写文件或订阅任务流。",
+          "impact": "当前 owner 的上传匹配/zip/回滚、保存覆盖/版本冲突、下载字节/MIME、模板与 SSE 正常路径不变；非 owner 返回 404。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/entity/Task.java",
+          "status": "checked",
+          "reason": "新增 tenantId/userId（@JsonIgnore，Long 允许历史 NULL）；@Table 唯一约束改为 (tenant_id,user_id,ai_create_run) 与 (tenant_id,user_id,ai_create_key)；未改任务状态枚举、items 关系或 JSON 既有字段集。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/repo/TaskRepository.java",
+          "status": "checked",
+          "reason": "新增 findByIdAndTenantIdAndUserId、owner-scoped findAll/search 与 AI 幂等查询；删除无 owner 的 findAllOrdered/search/幂等查询；search 在类型/状态/关键词/排序前加 tenantId/userId 条件；findByIdForUpdate 保留给锁入口后置 owner 校验。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/service/TaskService.java",
+          "status": "checked",
+          "reason": "findAll/search/findById/getFiles/lockForUpdate owner 化；新增 requireOwnedTaskRaw/findOwnedTaskRaw；create 与 createIdempotent 写 owner，AI 幂等查询/冲突回查/续接按 owner；findByIdRaw 注释限定后台恢复/终态写入；未改 task/job 状态机。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/controller/FileController.java",
+          "status": "checked",
+          "reason": "注入 TaskService 替代 TaskRepository；upload/save/download/download-all/download-selected/templates 均在仓储/文件系统访问前 requireOwnedTask；lockTask 改 TaskService.lockForUpdate；当前 owner 的 defCodes 匹配、zip、覆盖/回滚、字节与 MIME 路径不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/controller/TaskController.java",
+          "status": "checked",
+          "reason": "SSE /{id}/events 订阅前 taskService.findById(id) 做 owner 校验；list/get/overview/files 经既有 owner-scoped service 读取；响应字段与事件流格式未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/controller/JobController.java",
+          "status": "checked",
+          "reason": "export-filter-schema 在读取 task_items 前调用 jobService.requireOwnedTask(taskId)；schema/currentValues/fingerprint 结构不变，非 owner 404。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/service/JobService.java",
+          "status": "checked",
+          "reason": "findById 先按 job.taskId 做 owner 校验，owner 失败转 Job not found 不泄露 taskId；findByTaskId/findIssues/findTask/task() 改 owner-scoped；cancel 经 owner-safe findById 在终态 409 之前返回 404；作业 CAS/Redis/SSE 与状态机未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolTargetResolver.java",
+          "status": "checked",
+          "reason": "依赖由 TaskRepository 改为 TaskService；任务读取改 findOwnedTaskRaw，他人/历史 NULL owner 与不存在同判 TARGET_INVALID；仓储/身份异常仍失败开放；任务类型与 defCode 校验逻辑未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/RunContextRefresher.java",
+          "status": "checked",
+          "reason": "requireTask 由 findByIdRaw 改 findOwnedTaskRaw（owner-scoped、不水合 items）；当前 owner 的 type/currentStep/status 刷新与异常路径不变。"
+        },
+        {
+          "path": "backend/src/main/resources/db/migration/V9__task_ownership.sql",
+          "status": "checked",
+          "reason": "H2：tasks 加 tenant_id/user_id；删除旧 owner-unaware 幂等唯一约束并重建 owner-scoped 约束；列可空以保留历史 NULL；未改其他表。"
+        },
+        {
+          "path": "backend/src/main/resources/db/postgresql/V9__task_ownership.sql",
+          "status": "checked",
+          "reason": "PostgreSQL 同义 V9：加列、DROP CONSTRAINT IF EXISTS、重建 owner-scoped 唯一约束；与 H2 迁移语义一致。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用既有 RequestContextUtils/TenantUser 身份上下文、TaskService/TaskRepository、ResourceNotFoundException、Spring Data JPA 派生查询；未新增依赖、未新增公共工具、未改 AiJsonUtils/ObjectMapper，未自写解析器或批量脚本。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "owner 字段为 Long 并 @JsonIgnore；无 Lombok 隐式 equals/hashCode；集合/字符串判空沿用现状；新增方法为 private/public 明确命名，未用 get(0) 或包装类型 ==；方法体保持显式大括号；本次为 owner hunk 合并，未引入无关格式改动。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "owner 失败统一走 ResourceNotFoundException 404/empty，JobService 将 owner 失败转为 Job not found 且不泄露他人 taskId/resultJson；未新增空 catch、静默降级或敏感日志；ToolTargetResolver 继续对仓储/身份异常失败开放并保留 WARN+Throwable；未把异常包装成成功。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "用户面越权统一 404/empty，不新增技术话术、重复确认或状态探测；当前 owner 的上传/下载/SSE/导出 schema 正常路径与既有文案不变；历史 NULL owner 视为不存在，不向前端暴露。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "本批只改业务 DB owner 列/唯一约束与查询，不新增 Redis 键、Lua、TTL 或拓扑分支；owner-scoped 唯一约束由数据库保证，不同 owner 同名幂等键不冲突；锁顺序 task→job 未变，无跨槽或全局限流改动。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "不解析 JSON/SSE 帧、不改文本截断或用户可见输出；owner 校验只读取 Long/String 身份与 taskId，不触碰 grapheme/UTF-8 边界或流结构。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "证据：新增 10 个 owner 目标方法与受影响 17 个单方法逐方法离线 Maven GREEN，RED 日志覆盖 job/findTask/history-NULL/export-schema/AiTools/run-context/target-validator 等旁路；生产 compile 通过；test-compile 当前仅被 B3d 正在修改的 RecoveryCoordinatorTest 构造器（4 参测试 vs 3 参生产）及 :116 String/capture 类型错误阻断，未写成 PASS；真实 Redis Cluster、E2E、PMD NOT_RUN；日志占位 <B5_OWNER_TEST_LOGS>/<B5_BUILD_LOGS>，未写本机绝对路径；K3 agent-1753 前次 CHANGES_REQUIRED，本次修复后待复核。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:81db56696c6772184cfa3c4482d5d17d390d1dfb9f5e148f2b871f96e0c4f2d9",
+      "status": "reviewed",
+      "reason": "对当前暂存区 B5 完整 20 个纳管文件与 29 个测试逐文件、逐 hunk 复核：B5a 在 tasks 增加 tenant_id/user_id（历史 NULL fail-closed），H2/PostgreSQL V9 将 AI 幂等唯一约束改为 owner-scoped；TaskService/TaskRepository 的创建、列表、搜索、单读、文件列表与行锁改 owner-scoped，FileController 上传/保存/下载/批量/选择/模板在仓储或文件系统前校验 owner，TaskController SSE 订阅前校验 owner，JobService/JobController、ToolTargetResolver、RunContextRefresher 的用户面任务/作业读取统一经 owner 查询，未改任务/作业状态机。B5b 新增 ArtifactRef 八字段信封，ConversationFactStore 以 artifactId:version 为 field、同槽 Lua 先读 existing 实现原 expectedEpoch 精确重放/异信封冲突/新 field 校验 epoch，TTL=expiresAt+30min-now，提供单条与有界 HMGET；ToolResultView/ProjectionBuilder 遇 artifact_ref 只渲染八字段+verifiable，不回退 fullText；ResilientChatService 只对投影窗口一次批量 HMGET，缺失/故障 fail-closed，并保留 B3c/B3d turnId。B5c 新增唯一 ArtifactRefResolver：register 从已有 TaskFile+流式 digest 登记且不建作业；resolve 依次校验会话 owner/引用、TaskFile→Task 业务 owner、version、hash、size，失败返回 sealed Gone 六态，依赖故障抛异常不折 Gone；ref 过期 AI 取 Gone 但 owner 业务下载仍可用，删 transcript 不影响文件，删 TaskFile 行后 Gone。文档 02/03/04 同步 B5 契约。证据：owner 新增 10 个方法与受影响 17 个单方法逐方法 GREEN；Artifact 主仓合并 7 个方法、Resolver 13 个方法逐方法 RED→GREEN；生产 compile 与 B5 合并后 test-compile 通过；Checkstyle 未作为 B5 门槛，若仍有 B3d 正在修改文件的告警不归 B5；真实 Redis Cluster、E2E、PMD NOT_RUN；日志占位 <B5_TEST_LOGS>/<B5_BUILD_LOGS>，未写本机绝对路径。K3 agent-1756 终审中。",
+      "reviewedAt": "2026-12-13T21:08:49.192Z",
+      "reviewer": "DeepSeek agent-1740；K3 agent-1756 终审中",
+      "specChanges": [
+        {
+          "change": "tasks 增加 tenant_id/user_id（允许历史 NULL），task_files 通过 task_id 继承；H2/PostgreSQL 新增 V9，把 AI 幂等唯一约束改为 (tenant_id,user_id,ai_create_run) 与 (tenant_id,user_id,ai_create_key)。",
+          "reason": "任务与文件必须按租户+用户隔离；历史行没有可恢复 owner，保留 NULL 并由 owner 查询 fail-closed。",
+          "impact": "普通与 AI 幂等创建写当前身份；同一 owner 同键仍复用、异键仍冲突；无 owner 历史行对任何 owner 不可见。"
+        },
+        {
+          "change": "TaskService/TaskRepository 的创建、列表、搜索、单读、getFiles、lockForUpdate 改 owner-scoped；FileController 各上传/保存/下载入口与 TaskController SSE 订阅在仓储或文件系统访问前校验 owner；JobService/JobController、ToolTargetResolver、RunContextRefresher 的用户面任务/作业读取改 owner-scoped。",
+          "reason": "D20-ISO-004 要求知道 taskId/jobId 也不能跨用户读写任务、作业、文件或订阅事件流；历史 NULL owner 必须 fail-closed。",
+          "impact": "当前 owner 的排序、分页、items 水合、上传匹配、zip、覆盖回滚、下载字节/MIME、SSE 与作业字段不变；他人/不存在统一 404/empty，不泄露 taskId/resultJson。"
+        },
+        {
+          "change": "新增 ArtifactRef 八字段信封（artifactId/version/sha256/name/mime/size/summary/preview）；ConversationFactStore 新增 artifactId:version field 的同槽 Lua 与单条/有界 HMGET 读取；append/replace 把 artifact_ref 视为完成 tool result 配对。",
+          "reason": "会话只保存可验证指针，不复制产物正文；版本/hash 必须与业务文件精确绑定，重复登记幂等、异信封冲突。",
+          "impact": "Lua 在 owner/schema/guard/expiry 后先读 existing：原 expectedEpoch 的完整信封精确重放刷 TTL 返回当前 epoch，不同信封 CONFLICT，只有新 field 才校验 expectedEpoch 并推进；TTL 与既有 artifactRefs 生命周期一致；普通 tool_result 路径不变。"
+        },
+        {
+          "change": "ToolResultView 增加 artifactRef；ProjectionBuilder 遇 artifact_ref 只渲染八字段+verifiable，不回退 fullText；ResilientChatService 对投影窗口内指针只做一次批量 findArtifactRefs，缺失/读取故障 fail-closed。",
+          "reason": "模型上下文只应看到指针信封，不得回退正文或第二份列表；缺引用必须失败关闭。",
+          "impact": "普通 tool_result 最近轮全文、旧轮摘要/grapheme 预览不变；artifact_ref 计入已完成调用；B3c/B3d 的 turnId 与 claim 写门保持不变。"
+        },
+        {
+          "change": "新增唯一 ArtifactRefResolver：register 从已有 TaskFile 与流式 digest 生成八字段并 putArtifactRef，不创建任务/作业/物理文件；resolve 依次校验会话 owner/引用、TaskFile→Task 业务 owner、version、sha256、size，失败返回 sealed Gone(REFERENCE_MISSING/ARTIFACT_MISSING/UNVERIFIABLE/VERSION_MISMATCH/HASH_MISMATCH/METADATA_MISMATCH)。",
+          "reason": "会话引用必须与业务文件的双重 owner、版本与内容指纹绑定；正常失效与基础设施故障必须区分。",
+          "impact": "成功返回已验证引用与业务下载字节；ref/会话过期时 AI 取 Gone 但 owner 业务下载仍成功；删 transcript 不删文件；删 TaskFile 行后 Gone；IOException/仓储/事实存储故障抛异常，不映射 Gone。"
+        },
+        {
+          "change": "同步 02 运行恢复与交互规格、03 模型上下文与压缩规格、04 扩展边界与决策的 B5 契约。",
+          "reason": "B5 定稿要求 ToolResultView、八字段信封/存储/投影与 Resolver/Gone/双重 owner 鉴权进入规格正文。",
+          "impact": "仅文档契约更新，不改运行时行为；02/03/04 与当前实现一致。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/fact/ArtifactRef.java",
+          "status": "checked",
+          "reason": "新增八字段 record；artifactId/name/mime/summary 必填、version>0、size>=0，sha256 仅 64 位小写可验证；preview 按 GraphemeText 2048；八字段逐一 @JsonProperty，verifiable 用 @JsonIgnore；指针 reader 派生自 ProtocolJson 并开启 FAIL_ON_TRAILING_TOKENS，BigInteger version 先校验 long 范围。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/fact/ConversationFactStore.java",
+          "status": "checked",
+          "reason": "新增 FACT_ARTIFACT_PUT：owner/schema/guard/expiry 后先读 existing，相同信封刷既定 TTL 返回当前 epoch，不同信封 -3，新 field 才校验 expectedEpoch 并推进；新增单条 findArtifactRef 与一次 HMGET pipeline 的 findArtifactRefs；append/replace 接受 artifact_ref 配对；保留 B3c/B3d claim 写门与三参 append/replaceTurn。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/RunContextRefresher.java",
+          "status": "checked",
+          "reason": "用户面任务读取改走 TaskService.findOwnedTaskRaw，他人/不存在任务不再进入运行上下文；刷新失败保留原快照步骤并记录 WARN，未改正常 owner 刷新路径。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolTargetResolver.java",
+          "status": "checked",
+          "reason": "任务目标校验改依赖 TaskService.findOwnedTaskRaw；他人/不存在任务按 invalid 处理且不泄露存在性；仓储/身份异常保持 fail-open 并记录 WARN+Throwable，未改任务类型不匹配与四工具目标校验。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/projection/ProjectionBuilder.java",
+          "status": "checked",
+          "reason": "新增 artifact_ref 分支：有 view 时只渲染八字段+verifiable，缺失 envelope 抛 IllegalStateException，不回退 fullText/summary/payload；artifact_ref 计入已完成 tool result；普通 tool_result 最近轮全文/旧轮预览逻辑不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/projection/ToolResultView.java",
+          "status": "checked",
+          "reason": "record 增加 ArtifactRef artifactRef，并保留四参构造委托 null；普通 tool_result 调用方无需改动，artifact 分支由 ProjectionBuilder 消费。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "toolResultViews 先扫描有界窗口内的 artifact_ref 指针并只调用一次 findArtifactRefs，缺引用抛 AiStateUnavailableException；普通 tool_result 仍按原 payload 生成 view；未改 B3c/B3d 的 turnId、claim 与运行链。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/controller/JobController.java",
+          "status": "checked",
+          "reason": "exportFilterSchema 在读取 taskItemRepository 前经 TaskService 校验任务 owner；作业列表/详情/issues/diff/cancel 经 JobService owner-safe 查询；响应字段与正常导出 schema 不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/service/JobService.java",
+          "status": "checked",
+          "reason": "findById/findByTaskId/findIssues/cancel/findTask 的用户面调用链先由 job.taskId 建立 Task.owner 鉴权；他人、不存在与历史 NULL owner 统一 404/empty；findByIdRaw/tryLockForUpdate 仅保留给已确认的后台恢复/终态写入。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/controller/FileController.java",
+          "status": "checked",
+          "reason": "上传/保存/单文件/批量/选择/模板下载均在仓储或文件系统访问前 requireOwnedTask；上传先于 defCodes 定义查询校验 owner；当前 owner 的 zip、覆盖回滚、字节与 MIME 路径不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/controller/TaskController.java",
+          "status": "checked",
+          "reason": "SSE 订阅前通过 findById 做 owner 校验，他人/不存在任务不建立事件流；当前 owner 的订阅路径与事件帧不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/entity/Task.java",
+          "status": "checked",
+          "reason": "新增 tenantId/userId（Long，允许历史 NULL，@JsonIgnore）；唯一约束改为 (tenant_id,user_id,ai_create_run) 与 (tenant_id,user_id,ai_create_key)；未改任务状态枚举、items 关系或既有 JSON 字段集。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/repo/TaskRepository.java",
+          "status": "checked",
+          "reason": "新增 owner-scoped 单条/列表/搜索与 AI 幂等查询；删除无 owner 的全局查询；findByIdForUpdate 保留给锁入口后置 owner 校验；搜索条件与排序保持原语义。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/service/ArtifactRefResolver.java",
+          "status": "checked",
+          "reason": "新增唯一 Resolver（既有 task.service 包）：register 读取已有 TaskFile、校验 Task owner、流式 digest 后 putArtifactRef；resolve 按会话引用→TaskFile→Task owner→version→sha256→size 校验，成功返回引用与内容，正常失效返回 sealed Gone 六态，IO/仓储/事实存储故障抛异常；未新增端口/包/HTTP 路由。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/service/TaskService.java",
+          "status": "checked",
+          "reason": "普通与 AI 幂等创建写当前 owner；findAll/search/findById/getFiles/lockForUpdate owner 化；新增 requireOwnedTaskRaw/findOwnedTaskRaw；AI 幂等查询/冲突回查/续接按 owner；findByIdRaw 仍限后台恢复与终态写入；未改任务/作业状态机。"
+        },
+        {
+          "path": "backend/src/main/resources/db/migration/V9__task_ownership.sql",
+          "status": "checked",
+          "reason": "H2 迁移新增 tasks.tenant_id/user_id，删除旧全局 AI 幂等约束并建立 owner-scoped 唯一约束；不改 task_files 列，不写历史 owner。"
+        },
+        {
+          "path": "backend/src/main/resources/db/postgresql/V9__task_ownership.sql",
+          "status": "checked",
+          "reason": "PostgreSQL 同义迁移；使用 IF EXISTS 删除旧约束并建立 owner-scoped 唯一约束，与 H2 版本语义一致。"
+        },
+        {
+          "path": "docs/superpowers/specs/2026-12-12-ai-dialogue-target/02-运行恢复与交互规格.md",
+          "status": "checked",
+          "reason": "§4.1 增加 B5 ToolResultView.artifactRef、artifact_ref 指针 payload、八字段信封与投影不回退 fullText 的契约。"
+        },
+        {
+          "path": "docs/superpowers/specs/2026-12-12-ai-dialogue-target/03-模型上下文与压缩规格.md",
+          "status": "checked",
+          "reason": "新增 §2.1，写明 artifactId:version field、八字段严格 JSON、指针尾随 token/long 范围拒绝、精确重放与有界 HMGET 契约。"
+        },
+        {
+          "path": "docs/superpowers/specs/2026-12-12-ai-dialogue-target/04-扩展边界与决策.md",
+          "status": "checked",
+          "reason": "ArtifactRefResolver 行更新为八字段指针、会话 owner + TaskFile/Task 业务 owner 双重鉴权与 sealed Gone 六态，依赖故障不算 Gone。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用既有 TaskService/TaskRepository/TaskFileRepository、FileStorageService.digest/read、ConversationFactStore、ProtocolJson、Spring MediaTypeFactory、Apache StringUtils/ObjectUtils；未新增依赖、公共工具、Reader 端口或新包，未自写解析器/批量脚本。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "ArtifactRef 为 record 并逐字段 @JsonProperty；Resolver 使用嵌套 sealed Result/record/enum，register 14 行、resolve 27 行；owner 字段 Long 且 @JsonIgnore；未用 get(0)，方法体显式大括号，无 Lombok 隐式 equals/hashCode。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "Resolver 仅把 IOException 包装为 AiStateUnavailableException 并保留 cause，fact store/仓储故障原样抛出，不折 Gone；owner 失败统一 404/empty；ToolTargetResolver 仓储异常保持 fail-open 并 WARN+Throwable；无空 catch、静默降级或敏感日志。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "跨 owner 的任务/文件/作业/SSE 统一 404/empty，不暴露存在性；B5 未新增 AI HTTP 路由、错误码或用户文案，Gone 的 404 映射留给后续；当前 owner 的上传/下载/导出/SSE 正常路径与文案不变。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "artifactRefs 使用 meta/artifactRefs/guard 同槽 Lua；精确重放先读 existing、同槽 TTL 与 epoch 推进原子完成；读取仅单条/窗口 HMGET，无 HGETALL/SCAN/KEYS/无界批量；B3c/B3d claim 写门与 fence 语义保留，无拓扑判断或全局限流。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "preview 使用 GraphemeText 2048 边界；指针解析使用 ProtocolJson 派生 reader 并拒绝尾随 token；投影信封使用 ProtocolJson.WRITER；未手写 JSON/SSE 解析或 grapheme 不安全截断，未改流式帧结构。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "证据：owner 新增 10 个目标方法与受影响 17 个单方法逐方法 GREEN；Artifact 主仓合并 7 个方法（八字段/精确重放/并发/指针/投影/HMGET）逐方法通过；Resolver 13 个方法逐方法 RED→GREEN；生产 compile 与 B5 合并后 test-compile 通过；Checkstyle 未作为 B5 门槛，若仍有 B3d 正在修改文件的告警不归 B5；真实 Redis Cluster、E2E、PMD NOT_RUN；日志占位 <B5_TEST_LOGS>/<B5_BUILD_LOGS>，未写本机绝对路径；K3 agent-1756 终审中。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:074b3701e13dc9d3f30a0ac820a8d9c1eaa3b2874a688af9e90351b7c3f358b2",
+      "status": "reviewed",
+      "reason": "对更新后的暂存区 B5 20 个纳管文件与 29 个测试复核：在上一轮 81db 记录基础上，K3 agent-1756 已 APPROVED Resolver 三项返修——fileName 缺失/空白回退 `defCode + .xlsx` 且 storagePath 不进入信封；digest 与最终 read 的 NoSuchFileException 分别映射 Gone(ARTIFACT_MISSING)，其他 IOException 仍为依赖故障；artifactId 改用 Apache Commons NumberUtils.toLong 默认重载，非数字/非正按缺失产物处理。另完成 Checkstyle B5 收口：8 个生产文件星号导入改精确导入，ProjectionBuilder#build 由 57 行拆为 35 行并提取 30 行 appendPartMessage（行为不变），ConfirmGate/AiController 未触碰。IDEA Reformat 已执行 14 个 B5 生产文件，随后精确导入与 helper 提取经逐 hunk 审查。功能逻辑清单与当前 diff 一致。证据：owner 新增 10 + 受影响 17；Artifact 主仓合并 7；Resolver 原 13 + 返修 11 个单方法 GREEN；最终生产 compile+Checkstyle 通过 <B5_BUILD_LOGS>/final-compile-checkstyle-05.log；最终 test-compile 通过 <B5_BUILD_LOGS>/test-compile-current-04.log；真实 Cluster/E2E/PMD NOT_RUN。K3 agent-1756 APPROVED。",
+      "reviewedAt": "2026-12-13T21:48:53Z",
+      "reviewer": "DeepSeek agent-1740；K3 agent-1756 APPROVED",
+      "specChanges": [
+        {
+          "change": "tasks 增加 tenant_id/user_id（允许历史 NULL），task_files 通过 task_id 继承；H2/PostgreSQL 新增 V9，把 AI 幂等唯一约束改为 (tenant_id,user_id,ai_create_run) 与 (tenant_id,user_id,ai_create_key)。",
+          "reason": "任务与文件必须按租户+用户隔离；历史行没有可恢复 owner，保留 NULL 并由 owner 查询 fail-closed。",
+          "impact": "普通与 AI 幂等创建写当前身份；同一 owner 同键仍复用、异键仍冲突；无 owner 历史行对任何 owner 不可见。"
+        },
+        {
+          "change": "TaskService/TaskRepository 的创建、列表、搜索、单读、getFiles、lockForUpdate 改 owner-scoped；FileController 各上传/保存/下载入口与 TaskController SSE 订阅在仓储或文件系统访问前校验 owner；JobService/JobController、ToolTargetResolver、RunContextRefresher 的用户面任务/作业读取改 owner-scoped。",
+          "reason": "D20-ISO-004 要求知道 taskId/jobId 也不能跨用户读写任务、作业、文件或订阅事件流；历史 NULL owner 必须 fail-closed。",
+          "impact": "当前 owner 的排序、分页、items 水合、上传匹配、zip、覆盖回滚、下载字节/MIME、SSE 与作业字段不变；他人/不存在统一 404/empty，不泄露 taskId/resultJson。"
+        },
+        {
+          "change": "新增 ArtifactRef 八字段信封（artifactId/version/sha256/name/mime/size/summary/preview）；ConversationFactStore 新增 artifactId:version field 的同槽 Lua 与单条/有界 HMGET 读取；append/replace 把 artifact_ref 视为完成 tool result 配对。",
+          "reason": "会话只保存可验证指针，不复制产物正文；版本/hash 必须与业务文件精确绑定，重复登记幂等、异信封冲突。",
+          "impact": "Lua 在 owner/schema/guard/expiry 后先读 existing：原 expectedEpoch 的完整信封精确重放刷 TTL 返回当前 epoch，不同信封 CONFLICT，只有新 field 才校验 expectedEpoch 并推进；TTL 与既有 artifactRefs 生命周期一致；普通 tool_result 路径不变。"
+        },
+        {
+          "change": "ToolResultView 增加 artifactRef；ProjectionBuilder 遇 artifact_ref 只渲染八字段+verifiable，不回退 fullText；ResilientChatService 对投影窗口内指针只做一次批量 findArtifactRefs，缺失/读取故障 fail-closed。",
+          "reason": "模型上下文只应看到指针信封，不得回退正文或第二份列表；缺引用必须失败关闭。",
+          "impact": "普通 tool_result 最近轮全文、旧轮摘要/grapheme 预览不变；artifact_ref 计入已完成调用；B3c/B3d 的 turnId 与 claim 写门保持不变。"
+        },
+        {
+          "change": "新增唯一 ArtifactRefResolver：register 从已有 TaskFile 与流式 digest 生成八字段并 putArtifactRef，不创建任务/作业/物理文件；fileName 缺失/空白回退 defCode + .xlsx 且不写 storagePath；resolve 依次校验会话 owner/引用、TaskFile→Task 业务 owner、version、sha256、size，失败返回 sealed Gone 六态；digest/最终 read 的 NoSuchFileException 映射 Gone(ARTIFACT_MISSING)，其他 IOException 仍抛依赖故障；artifactId 用 NumberUtils.toLong，非数字/非正按缺失产物。",
+          "reason": "会话引用必须与业务文件的双重 owner、版本与内容指纹绑定；正常失效与基础设施故障必须区分；文件名不能泄露内部存储键，异常不作为正常无效引用的控制流。",
+          "impact": "成功返回已验证引用与业务下载字节；ref/会话过期时 AI 取 Gone 但 owner 业务下载仍成功；删 transcript 不删文件；删 TaskFile 行或物理文件缺失后 Gone；其他 IO/仓储/事实存储故障仍抛异常。"
+        },
+        {
+          "change": "同步 02 运行恢复与交互规格、03 模型上下文与压缩规格、04 扩展边界与决策的 B5 契约。",
+          "reason": "B5 定稿要求 ToolResultView、八字段信封/存储/投影与 Resolver/Gone/双重 owner 鉴权进入规格正文。",
+          "impact": "仅文档契约更新，不改运行时行为；02/03/04 与当前实现一致。"
+        },
+        {
+          "change": "Checkstyle B5 收口：ConversationFactStore/ProjectionBuilder/ResilientChatService/JobController/FileController/TaskController/Task/TaskService 的星号导入改精确导入；ProjectionBuilder#build 提取 appendPartMessage（build 57→35 行，helper 30 行）。",
+          "reason": "消除 B5 相关 AvoidStarImport 与方法长度告警；ConfirmGate/AiController 由另一组负责，未触碰。",
+          "impact": "无功能逻辑变化：导入仅声明变化；part 处理顺序、text 累积、flushText 调用点与最终 ModelProjection 构造不变；IDEA Reformat 后已逐 hunk 审查。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/fact/ArtifactRef.java",
+          "status": "checked",
+          "reason": "新增八字段 record；artifactId/name/mime/summary 必填、version>0、size>=0，sha256 仅 64 位小写可验证；preview 按 GraphemeText 2048；八字段逐一 @JsonProperty，verifiable 用 @JsonIgnore；指针 reader 派生自 ProtocolJson 并开启 FAIL_ON_TRAILING_TOKENS，BigInteger version 先校验 long 范围。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/fact/ConversationFactStore.java",
+          "status": "checked",
+          "reason": "新增 FACT_ARTIFACT_PUT：owner/schema/guard/expiry 后先读 existing，相同信封刷既定 TTL 返回当前 epoch，不同信封 -3，新 field 才校验 expectedEpoch 并推进；新增单条 findArtifactRef 与一次 HMGET pipeline 的 findArtifactRefs；append/replace 接受 artifact_ref 配对；保留 B3c/B3d claim 写门与三参 append/replaceTurn；java.util 星号导入已改精确导入。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/RunContextRefresher.java",
+          "status": "checked",
+          "reason": "用户面任务读取改走 TaskService.findOwnedTaskRaw，他人/不存在任务不再进入运行上下文；刷新失败保留原快照步骤并记录 WARN，未改正常 owner 刷新路径。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolTargetResolver.java",
+          "status": "checked",
+          "reason": "任务目标校验改依赖 TaskService.findOwnedTaskRaw；他人/不存在任务按 invalid 处理且不泄露存在性；仓储/身份异常保持 fail-open 并记录 WARN+Throwable，未改任务类型不匹配与四工具目标校验。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/projection/ProjectionBuilder.java",
+          "status": "checked",
+          "reason": "artifact_ref 分支只渲染八字段+verifiable，缺失 envelope 抛 IllegalStateException，不回退 fullText/summary/payload；普通 tool_result 逻辑不变；fact/java.util 星号导入改精确导入；build 57→35 行，提取 appendPartMessage 30 行，part 处理顺序与调用点不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/projection/ToolResultView.java",
+          "status": "checked",
+          "reason": "record 增加 ArtifactRef artifactRef，并保留四参构造委托 null；普通 tool_result 调用方无需改动，artifact 分支由 ProjectionBuilder 消费。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "toolResultViews 先扫描有界窗口内的 artifact_ref 指针并只调用一次 findArtifactRefs，缺引用抛 AiStateUnavailableException；普通 tool_result 仍按原 payload 生成 view；未改 B3c/B3d turnId、claim 与运行链；9 个星号导入已改精确导入。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/controller/JobController.java",
+          "status": "checked",
+          "reason": "exportFilterSchema 在读取 taskItemRepository 前经 TaskService 校验任务 owner；作业列表/详情/issues/diff/cancel 经 JobService owner-safe 查询；响应字段与正常导出 schema 不变；export.filter 与 web.bind.annotation 星号导入已改精确导入。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/service/JobService.java",
+          "status": "checked",
+          "reason": "findById/findByTaskId/findIssues/cancel/findTask 的用户面调用链先由 job.taskId 建立 Task.owner 鉴权；他人、不存在与历史 NULL owner 统一 404/empty；findByIdRaw/tryLockForUpdate 仅保留给已确认的后台恢复/终态写入。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/controller/FileController.java",
+          "status": "checked",
+          "reason": "上传/保存/单文件/批量/选择/模板下载均在仓储或文件系统访问前 requireOwnedTask；上传先于 defCodes 定义查询校验 owner；当前 owner 的 zip、覆盖回滚、字节与 MIME 路径不变；common/web.bind.annotation/java.util 星号导入已改精确导入。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/controller/TaskController.java",
+          "status": "checked",
+          "reason": "SSE 订阅前通过 findById 做 owner 校验，他人/不存在任务不建立事件流；当前 owner 的订阅路径与事件帧不变；web.bind.annotation/java.util 星号导入已改精确导入。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/entity/Task.java",
+          "status": "checked",
+          "reason": "新增 tenantId/userId（Long，允许历史 NULL，@JsonIgnore）；唯一约束改为 (tenant_id,user_id,ai_create_run) 与 (tenant_id,user_id,ai_create_key)；未改任务状态枚举、items 关系或既有 JSON 字段集；jakarta.persistence 星号导入已改精确导入。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/repo/TaskRepository.java",
+          "status": "checked",
+          "reason": "新增 owner-scoped 单条/列表/搜索与 AI 幂等查询；删除无 owner 的全局查询；findByIdForUpdate 保留给锁入口后置 owner 校验；搜索条件与排序保持原语义。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/service/ArtifactRefResolver.java",
+          "status": "checked",
+          "reason": "唯一 Resolver：register 从已有 TaskFile 与流式 digest 登记；name 缺失/空白回退 defCode + .xlsx，storagePath 不进入信封；resolve 按会话引用→TaskFile→Task owner→version→sha256→size 校验，成功返回引用与内容，正常失效返回 sealed Gone 六态；digest/read 的 NoSuchFileException → ARTIFACT_MISSING，其他 IOException 抛依赖故障；artifactId 用 NumberUtils.toLong，非数字/非正按缺失产物；未新增端口/包/HTTP 路由。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/service/TaskService.java",
+          "status": "checked",
+          "reason": "普通与 AI 幂等创建写当前 owner；findAll/search/findById/getFiles/lockForUpdate owner 化；新增 requireOwnedTaskRaw/findOwnedTaskRaw；AI 幂等查询/冲突回查/续接按 owner；findByIdRaw 仍限后台恢复与终态写入；未改任务/作业状态机；common/java.util 星号导入已改精确导入。"
+        },
+        {
+          "path": "backend/src/main/resources/db/migration/V9__task_ownership.sql",
+          "status": "checked",
+          "reason": "H2 迁移新增 tasks.tenant_id/user_id，删除旧全局 AI 幂等约束并建立 owner-scoped 唯一约束；不改 task_files 列，不写历史 owner。"
+        },
+        {
+          "path": "backend/src/main/resources/db/postgresql/V9__task_ownership.sql",
+          "status": "checked",
+          "reason": "PostgreSQL 同义迁移；使用 IF EXISTS 删除旧约束并建立 owner-scoped 唯一约束，与 H2 版本语义一致。"
+        },
+        {
+          "path": "docs/superpowers/specs/2026-12-12-ai-dialogue-target/02-运行恢复与交互规格.md",
+          "status": "checked",
+          "reason": "§4.1 增加 B5 ToolResultView.artifactRef、artifact_ref 指针 payload、八字段信封与投影不回退 fullText 的契约。"
+        },
+        {
+          "path": "docs/superpowers/specs/2026-12-12-ai-dialogue-target/03-模型上下文与压缩规格.md",
+          "status": "checked",
+          "reason": "新增 §2.1，写明 artifactId:version field、八字段严格 JSON、指针尾随 token/long 范围拒绝、精确重放与有界 HMGET 契约。"
+        },
+        {
+          "path": "docs/superpowers/specs/2026-12-12-ai-dialogue-target/04-扩展边界与决策.md",
+          "status": "checked",
+          "reason": "ArtifactRefResolver 行更新为八字段指针、会话 owner + TaskFile/Task 业务 owner 双重鉴权与 sealed Gone 六态，依赖故障不算 Gone。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用既有 TaskService/TaskRepository/TaskFileRepository、FileStorageService.digest/read、ConversationFactStore、ProtocolJson、Spring MediaTypeFactory、Apache StringUtils/ObjectUtils/NumberUtils；未新增依赖、公共工具、Reader 端口或新包，未自写解析器/批量脚本。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "ArtifactRef 为 record 并逐字段 @JsonProperty；Resolver 使用嵌套 sealed Result/record/enum；ProjectionBuilder#build 35 行、appendPartMessage 30 行；8 个生产文件星号导入已改精确导入；未用 get(0)，方法体显式大括号，无 Lombok 隐式 equals/hashCode。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "Resolver 对 digest/read 的 NoSuchFileException 返回 Gone(ARTIFACT_MISSING)，其他 IOException 包装 AiStateUnavailableException 并保留 cause；fact store/仓储故障原样抛出；owner 失败统一 404/empty；ToolTargetResolver 仓储异常保持 fail-open 并 WARN+Throwable；无空 catch、静默降级或敏感日志。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "跨 owner 的任务/文件/作业/SSE 统一 404/empty，不暴露存在性；B5 未新增 AI HTTP 路由、错误码或用户文案；当前 owner 的上传/下载/导出/SSE 正常路径与文案不变。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "artifactRefs 使用 meta/artifactRefs/guard 同槽 Lua；精确重放先读 existing、同槽 TTL 与 epoch 推进原子完成；读取仅单条/窗口 HMGET，无 HGETALL/SCAN/KEYS/无界批量；B3c/B3d claim 写门与 fence 语义保留，无拓扑判断或全局限流。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "preview 使用 GraphemeText 2048 边界；指针解析使用 ProtocolJson 派生 reader 并拒绝尾随 token；投影信封使用 ProtocolJson.WRITER；未手写 JSON/SSE 解析或 grapheme 不安全截断，未改流式帧结构。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "证据：owner 新增 10 + 受影响 17；Artifact 主仓合并 7 个方法逐方法通过；Resolver 原 13 个方法 RED→GREEN，返修 11 个单方法 GREEN（filename null/blank、digest/read 缺失、read 其他 IO、非数字、成功/注册/过期回归）；IDEA Reformat 已执行 14 个 B5 生产文件，随后精确导入与 ProjectionBuilder helper 提取经逐 hunk 审查；最终生产 compile+Checkstyle 通过 <B5_BUILD_LOGS>/final-compile-checkstyle-05.log；最终 test-compile 通过 <B5_BUILD_LOGS>/test-compile-current-04.log；真实 Redis Cluster、E2E、PMD NOT_RUN；日志占位 <B5_TEST_LOGS>/<B5_BUILD_LOGS>，未写本机绝对路径；K3 agent-1756 APPROVED。"
+        }
+      }
+    }
+  ]
+}
