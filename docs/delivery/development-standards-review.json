@@ -1842,6 +1842,166 @@
           "reason": "逐 hunk 核对暂存 21 测试文件与批准包一致，无生产文件；reverse-check、cached diff check 通过；暂存 3 文档已脱敏路径字段；零排除 compile/36/103 证据见批准报告与日志。实际工作树零排除全量 testCompile（418 主源 + 766 测试源）通过，提交前完整 pre-commit；推送后从最新提交干净归档再次零 testExcludes 编译并重跑 36/36 与 103/103（Redis 6391）；全量后端测试运行、Cluster、滚动、性能、真实模型、前端 E2E/全量 Vitest 继续 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:7d572f92b78a9fde1958443bf1b579f15055d159353608fa24e477d3b3f66403",
+      "status": "reviewed",
+      "reason": "最终接续文档与剩余证据材料文档-only提交：AGENTS.md 仅末尾追加接续入口，其余原内容未改；提交包含接续方案、K3 FINAL_DESIGN_APPROVED 审查、独立 DS 全项 APPROVED 审查，以及 docs/delivery/ai-dialogue-closeout-2026-12-15/ 中 20 个尚未提交的 SCAN/TrackB/KB/后续施工依据/progress 材料，不修改或重复暂存已由 G4/D21/degraded/集成提交的 22 个文档，不暂存生产/测试/diff/临时日志或其他工作树文件。全部本批文档逐文件核对最终暂存 diff；仅在本批未提交文档中将本机绝对路径/用户名替换为 <REPO_ROOT>/<WORK_ROOT>/<USER_HOME>/<IDEA_MAVEN> 等占位符，未改提交 hash、结论、测试计数、方案步骤或引用文件名，未改已提交历史文档。完整 pre-commit 敏感扫描通过；文档-only 未运行代码测试，推送后核对 HEAD=origin/main、AGENTS 可打开接续文档及第 3/12 节引用文件存在；全量后端/前端及真实模型/Cluster/E2E 与后续批次均 NOT_RUN。",
+      "reviewedAt": "2026-12-15T19:24:00+08:00",
+      "reviewer": "agent-297 / DeepSeek/deepseek-flash（最终接续文档提交执行者）",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "AGENTS.md",
+          "status": "checked",
+          "reason": "仅末尾新增 AI 对话任务接续入口段落，原内容零改动；引用 docs/delivery/ai-dialogue-closeout-and-continuation-2026-12-15.md 存在。"
+        },
+        {
+          "path": "docs/delivery/ai-dialogue-closeout-and-continuation-2026-12-15.md",
+          "status": "checked",
+          "reason": "最终接续方案全文纳入并脱敏本机路径占位符，结论/步骤/提交 hash/引用文件名未改；第 3/12 节引用文件将按映射核对存在。"
+        },
+        {
+          "path": "docs/delivery/ai-dialogue-closeout-and-continuation-2026-12-15-k3-review.md",
+          "status": "checked",
+          "reason": "独立 K3 审查报告全文纳入，末尾 FINAL_DESIGN_APPROVED 保持原样，无本机路径修改。"
+        },
+        {
+          "path": "docs/delivery/ai-dialogue-closeout-and-continuation-2026-12-15-ds-review.md",
+          "status": "checked",
+          "reason": "独立 DS 全项 APPROVED 审查全文纳入，结论与覆盖边界未改。"
+        },
+        {
+          "path": "docs/delivery/ai-dialogue-closeout-2026-12-15/remediation-context-final-k3-approval.md",
+          "status": "checked",
+          "reason": "G1–G5 最终清单独立 K3 批准依据；仅仓库根路径替换为 <REPO_ROOT>，批准内容不变。"
+        },
+        {
+          "path": "docs/delivery/ai-dialogue-closeout-2026-12-15/remediation-context-final-plan.md",
+          "status": "checked",
+          "reason": "03/04 最终施工清单依据；仅仓库根路径替换为 <REPO_ROOT>，范围与步骤不变。"
+        },
+        {
+          "path": "docs/delivery/ai-dialogue-closeout-2026-12-15/remediation-g4-brief.md",
+          "status": "checked",
+          "reason": "G4 直接引用 brief；仅本机仓库/外部工作日志与 target 路径替换为清晰占位符，brief 要求不变。"
+        },
+        {
+          "path": "docs/delivery/ai-dialogue-closeout-2026-12-15/remediation-identity-b-k3-review.md",
+          "status": "checked",
+          "reason": "Track B K3 审查依据；仅本机路径替换占位符，审查结论/证据计数不变。"
+        },
+        {
+          "path": "docs/delivery/ai-dialogue-closeout-2026-12-15/remediation-identity-b-redis-fix-report.md",
+          "status": "checked",
+          "reason": "Track B 真实 Redis 返修报告，K3 最终缺失项已闭合；仅本机路径/IDE Maven 路径替换占位符，内容不变。"
+        },
+        {
+          "path": "docs/delivery/ai-dialogue-closeout-2026-12-15/remediation-identity-fix-k3-review.md",
+          "status": "checked",
+          "reason": "消息身份返修方案 K3 审查依据；仅仓库/用户主目录路径替换占位符，结论不变。"
+        },
+        {
+          "path": "docs/delivery/ai-dialogue-closeout-2026-12-15/remediation-identity-fix-plan.md",
+          "status": "checked",
+          "reason": "消息身份返修方案被后续批次直接引用；仅仓库根路径替换占位符，D1–D8 与边界不变。"
+        },
+        {
+          "path": "docs/delivery/ai-dialogue-closeout-2026-12-15/remediation-identity-track-b-report.md",
+          "status": "checked",
+          "reason": "Track B 施工报告；仅本机路径替换为占位符，功能变化清单与计数不变。"
+        },
+        {
+          "path": "docs/delivery/ai-dialogue-closeout-2026-12-15/remediation-progress-ledger.md",
+          "status": "checked",
+          "reason": "progress 账本逐字归档（仅本机路径占位符脱敏），历史记录与提交顺序未改。"
+        },
+        {
+          "path": "docs/delivery/ai-dialogue-closeout-2026-12-15/remediation-scan-cursor-fix-k3-review.md",
+          "status": "checked",
+          "reason": "SCAN 游标返修 K3 方案批准依据；全文纳入无本机路径，结论不变。"
+        },
+        {
+          "path": "docs/delivery/ai-dialogue-closeout-2026-12-15/remediation-scan-cursor-fix-plan.md",
+          "status": "checked",
+          "reason": "SCAN 游标返修方案被后续批引用；仅外部日志路径替换占位符，方案步骤不变。"
+        },
+        {
+          "path": "docs/delivery/ai-dialogue-closeout-2026-12-15/remediation-scan-fix-ds-review.md",
+          "status": "checked",
+          "reason": "SCAN 独立 DS 原始审查输出归档；仅路径替换占位符，阻断与结论不变。"
+        },
+        {
+          "path": "docs/delivery/ai-dialogue-closeout-2026-12-15/remediation-scan-fix-k3-review.md",
+          "status": "checked",
+          "reason": "SCAN 方案多轮 K3 审查依据；全文纳入，DESIGN_APPROVED 与阻断记录保持原样。"
+        },
+        {
+          "path": "docs/delivery/ai-dialogue-closeout-2026-12-15/remediation-scan-fix-plan.md",
+          "status": "checked",
+          "reason": "SCAN 根治方案全文纳入，无本机路径，范围与预算/判定表不变。"
+        },
+        {
+          "path": "docs/delivery/ai-dialogue-closeout-2026-12-15/remediation-scan-fix-report.md",
+          "status": "checked",
+          "reason": "SCAN 施工报告全文纳入；仅本机路径替换占位符，GREEN/NOT_RUN 结论不变。"
+        },
+        {
+          "path": "docs/delivery/ai-dialogue-closeout-2026-12-15/remediation-tenant-backend-brief.md",
+          "status": "checked",
+          "reason": "KB 后端 brief 被后续直接引用；仅本机路径替换占位符，范围不变。"
+        },
+        {
+          "path": "docs/delivery/ai-dialogue-closeout-2026-12-15/remediation-tenant-backend-ds-round2-review.md",
+          "status": "checked",
+          "reason": "KB 后端 DS 复审依据；仅本机路径替换占位符，八项判定与 CHANGES_REQUIRED 不变。"
+        },
+        {
+          "path": "docs/delivery/ai-dialogue-closeout-2026-12-15/remediation-tenant-backend-report.md",
+          "status": "checked",
+          "reason": "KB 后端施工报告；仅本机路径替换占位符，功能清单与日志结果不变。"
+        },
+        {
+          "path": "docs/delivery/ai-dialogue-closeout-2026-12-15/remediation-tenant-fix-k3-review.md",
+          "status": "checked",
+          "reason": "KB 租户方案多轮 K3 审查依据；仅仓库根路径替换占位符，最终 DESIGN_APPROVED 不变。"
+        },
+        {
+          "path": "docs/delivery/ai-dialogue-closeout-2026-12-15/remediation-tenant-fix-plan.md",
+          "status": "checked",
+          "reason": "KB 租户返修方案被后续批次直接引用；全文纳入，范围与必测不变。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本批仅文档与 AGENTS 接续入口，不新增或升级依赖、import、工具库或构建配置。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "未修改任何 Java 源码、测试代码或 API；仅文档路径脱敏与证据归档，无代码风格或 API 变化。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未修改生产日志、异常处理或失败关闭逻辑；文档仅记录既有审查结论与边界。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未修改前端组件、确认卡、表单、i18n 或用户可见 ToC 交互；接续文档仅记录暂停与后续要求。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未修改 Redis 键/Lua/并发协议、SSE 或生产代码；仅归档既有 SCAN/TrackB/KB 等方案与审查材料。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未修改 UTF-8/JSON/SSE/截断或模型文本逻辑；脱敏仅替换本机路径为 ASCII 占位符，不改结论或计数。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐文件核对最终暂存 24 文档（AGENTS 仅追加、接续方案/K3 FINAL_DESIGN_APPROVED/DS 全项 APPROVED、20 个未提交剩余材料）与批准范围一致，无生产/测试/已提交历史文档改动；本批文档仅做允许的本机路径/用户名占位符替换并重新暂存，git diff --cached --check 与敏感扫描通过，check-d6-sync --standards 校验本指纹；文档-only 未运行代码测试，文档明确全量/真实模型/Cluster/E2E 与后续批次 NOT_RUN；推送后核对 HEAD=origin/main、AGENTS 可打开接续文档与第 3/12 节引用文件存在，剩余工作树边界保持不变。"
+        }
+      }
     }
   ]
 }
