@@ -10,7 +10,7 @@
  *   - 前端工具：真模块直调 `executeFrontendTool`（真 DOM、真下载、真落库）。
  */
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
-import { apiUrl, createExportedTask, sendMessage, waitRoundSettled } from './support/helpers'
+import { E2E_DEF_CODE, apiUrl, createExportedTask, sendMessage, waitRoundSettled } from './support/helpers'
 import { aiIdentityHeaders } from './support/ai-identity'
 import {
   ensureVlStack,
@@ -166,8 +166,8 @@ test.describe('@stub L 工具全量面（12b）', () => {
     await expect(card).toBeVisible({ timeout: 30_000 })
     await expect(card.locator('[data-testid^="card-status-"]')).toHaveAttribute('data-state', 'succeeded', { timeout: 20_000 })
     const output = card.locator('[data-testid="tool-output-text"]')
-    await expect(output).toContainText('CURRENCY')
-    await expect(output).toContainText('DOC_TYPE')
+    await expect(output).toContainText(E2E_DEF_CODE)
+    await expect(output).toContainText('MERP_HTAX_SS_040')
     await waitRoundSettled(page, 60_000)
   })
 
@@ -252,13 +252,13 @@ test.describe('@stub L 工具全量面（12b）', () => {
     await vlSnapshotWithRegion(page, 'export.selectDefs')
 
     const downloadPromise = page.waitForEvent('download', { timeout: 90_000 })
-    const outcome = await callUntil(page, 'download_export_files', { taskId, defCodes: ['CURRENCY'] },
-      (view) => String(view.result ?? '').includes('CURRENCY'))
+    const outcome = await callUntil(page, 'download_export_files', { taskId, defCodes: [E2E_DEF_CODE] },
+      (view) => String(view.result ?? '').includes(E2E_DEF_CODE))
     const download = await downloadPromise
     const name = download.suggestedFilename()
-    expect(name).toMatch(/CURRENCY/)
+    expect(name).toContain(E2E_DEF_CODE)
     expect(name).toMatch(/\.(xlsx|zip)$/)
-    expect(String(outcome.result ?? '')).toContain('CURRENCY')
+    expect(String(outcome.result ?? '')).toContain(E2E_DEF_CODE)
   })
 
   test('E2E-L15b 定义列表不可用（0 字段）：download_export_files 必须确定性失败且零下载', async ({ page, request }) => {
@@ -273,7 +273,7 @@ test.describe('@stub L 工具全量面（12b）', () => {
     await vlOpenApp(page, `/export?taskId=${taskId}`)
     await vlSnapshotWithRegion(page, 'export.selectDefs')
 
-    const outcome = await callUntil(page, 'download_export_files', { taskId, defCodes: ['CURRENCY'] },
+    const outcome = await callUntil(page, 'download_export_files', { taskId, defCodes: [E2E_DEF_CODE] },
       (view) => view.outcome === 'failed' && String(view.result ?? '').includes('字段'))
     expect(String(outcome.outcome)).toBe('failed')
     expect(String(outcome.result ?? '')).toContain('字段')
@@ -297,7 +297,7 @@ test.describe('@stub L 工具全量面（12b）', () => {
 
     // ② 执行面：不在允许页面时前端工具直接拒执（不静默执行）
     await vlOpenApp(page, '/tasks')
-    const denied = await vlCall(page, 'download_export_files', { taskId: 1, defCodes: ['CURRENCY'] })
+    const denied = await vlCall(page, 'download_export_files', { taskId: 1, defCodes: [E2E_DEF_CODE] })
     expect(denied.outcome).toBe('failed')
     expect(denied.availability).toBe('unavailable')
     expect(String(denied.result)).toContain('不支持下载导出文件')

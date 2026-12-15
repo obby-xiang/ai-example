@@ -10,12 +10,12 @@
  *
  * <h2>口径（与后端逐条同构）</h2>
  * <ul>
- * <li>{@link isAiConversationPath}：`/api/ai` 与 `/api/ai/` 下**除**精确排除路径
- *   （`health` / `tools` / `tenants`）与**模型配置子树**（`providers` / `models` / `settings`）
- *   之外全部受保护 —— 会话级 Snapshot/Events/Stream/Feedback 与 run 读写面都只处理
- *   **当前身份**的会话，所以和前端 `utils/ai-identity.ts`、后端 `TenantIdentityFilter.EXCLUDED_EXACT`
- *   一样把它们留在边界内（漏带头 = 400，跨身份读取在边界上就不成立）。业务数据（`/api/tasks` 等）
- *   与模型配置**不加**身份头。</li>
+ * <li>{@link isAiConversationPath}：`/api/tasks`、`/api/jobs` 子树，以及 `/api/ai` 与 `/api/ai/` 下
+ *   **除**精确排除路径（`health` / `tools` / `tenants`）与**模型配置子树**
+ *   （`providers` / `models` / `settings`）之外全部受保护 —— 会话级 Snapshot/Events/Stream/Feedback
+ *   与 run 读写面都只处理**当前身份**的会话，所以和前端 `utils/ai-identity.ts`、后端
+ *   `TenantIdentityFilter.EXCLUDED_EXACT` 一样把它们留在边界内（漏带头 = 400，跨身份读取在边界上就不成立）。
+ *   公共排除路径与模型配置**不加**身份头。</li>
  * <li>{@link newAiSession}：先 `POST /api/ai/session` 取号，读取 `data.sessionId`（后端统一序列化的
  *   十进制字符串；号是 `long`，可能超过 2^53，不能当 JSON number 读）。号值由后端
  *   `IdGenerator` 发放（当前实现 = 毫秒时间戳），**不按位数**判定合法性；撞号（同毫秒）
@@ -42,7 +42,7 @@ export function identityFingerprint(identity: AiIdentity = AI_IDENTITY): string 
   return `${identity.tenantId}:${identity.userId}`
 }
 
-/** 身份请求头（只给对话数据面用；业务/模型配置不加）。 */
+/** 身份请求头（对话数据面与任务/作业业务面使用；公共排除路径/模型配置不加）。 */
 export function aiIdentityHeaders(identity: AiIdentity = AI_IDENTITY): Record<string, string> {
   return {
     'X-Tenant-Id': String(identity.tenantId),
@@ -61,7 +61,7 @@ const EXCLUDED_EXACT = new Set(['/api/ai/health', '/api/ai/tools', '/api/ai/tena
 /** 模型配置命名空间（整个子树不做租户隔离）。 */
 const CONFIG_SUBTREES = ['/api/ai/providers', '/api/ai/models', '/api/ai/settings']
 
-/** 该 URL / 路径是否属于 AI **对话数据面**（= 必须带身份头）。 */
+/** 该 URL / 路径是否属于身份域（AI 对话数据面与任务/作业业务面必须带身份头）。 */
 export function isAiConversationPath(urlOrPath: string): boolean {
   let path = urlOrPath
   if (/^https?:\/\//i.test(path)) {
@@ -76,13 +76,14 @@ export function isAiConversationPath(urlOrPath: string): boolean {
   if (queryAt >= 0) {
     path = path.slice(0, queryAt)
   }
-  if (!path.startsWith('/api/ai')) {
-    return false
-  }
-  if (path !== '/api/ai' && !path.startsWith('/api/ai/')) {
-    return false
-  }
   const normalized = path.length > 1 && path.endsWith('/') ? path.slice(0, -1) : path
+  if (normalized === '/api/tasks' || normalized.startsWith('/api/tasks/')
+    || normalized === '/api/jobs' || normalized.startsWith('/api/jobs/')) {
+    return true
+  }
+  if (normalized !== '/api/ai' && !normalized.startsWith('/api/ai/')) {
+    return false
+  }
   if (EXCLUDED_EXACT.has(normalized)) {
     return false
   }
@@ -100,7 +101,7 @@ export function aiHeaders(urlOrPath: string, identity: AiIdentity = AI_IDENTITY)
 }
 
 /**
- * `fetch` 封装：AI 对话数据面自动带身份头；其余请求**原样**（不无脑加头，业务/模型配置不加）。
+ * `fetch` 封装：身份域自动带身份头；公共排除路径与模型配置保持不加。
  */
 export function aiFetch(url: string, init: RequestInit = {}, identity: AiIdentity = AI_IDENTITY): Promise<Response> {
   const merged: Record<string, string> = {

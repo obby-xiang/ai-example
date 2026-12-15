@@ -12,6 +12,7 @@ import {
   TURN_TEXT,
   api,
   assistantBubble,
+  E2E_DEF_CODE,
   assistantText,
   createPublishableImportTask,
   openApp,
@@ -402,8 +403,9 @@ test.describe('@stub S 流式稳定', () => {
 
     const frames = parseSse(await chat.body())
     const done = frames.find((frame) => frame.type === 'done')
-    const usage = done!.usage as Record<string, number>
-    const doneContext = done!.context as { usedTokens: number; limitTokens: number | null }
+    if (!done) throw new Error('S08 /chat 缺少 done 帧')
+    const usage = done.usage as Record<string, number>
+    const doneContext = done.context as { usedTokens: number; limitTokens: number | null }
 
     const sid = await sessionId(page)
     // `/api/ai/context/{sid}` 是**裸载荷**（不走 {success,data} 信封，与 /history 不同）
@@ -464,7 +466,8 @@ test.describe('@stub S 流式稳定', () => {
    * 缺省字符集解码（非 UTF-8），把它拿来量 UTF-8 字节会把中文放大（假超限）。因此**字节上限**
    * 与**原文长度**都从会话事件归档量：`GET /api/ai/conversations/{id}/events`（分页聚合）由
    * Node 侧按 UTF-8 量每条 ConversationDelta 的整帧 JSON；
-   * 实时流只用来对齐非终态帧集（seq/type 逐位相同）与"UI 画出了收到的每一片"。
+   * 实时流的 start/message_end transport 包装单独核验，其余 canonical 内容/工具帧与归档逐段对齐，
+   * 并检查实时与归档拼接正文一致以及"UI 画出了收到的每一片"。
    */
   test('E2E-S13 百 KB 大帧：同 messageId 跨帧分片、每帧合法且 ≤64KB、正文完整、前端零解析异常', async ({ page }) => {
     const consoleErrors: string[] = []
@@ -495,12 +498,16 @@ test.describe('@stub S 流式稳定', () => {
     const archived = archivedAll.filter((frame) => frame.type !== 'heartbeat')
     expect(archived.length).toBeGreaterThan(0)
 
-    // ③ 实时 == 归档（非终态业务帧）：同一帧集（seq/type 逐位相同）⇒ 分片没有丢帧/重发。
-    //    终态在 /chat 用 localSeq、在归档用会话 eventSeq，故终态单独按语义计数。
+    // ③ transport 包装与 canonical 内容分面：/chat 的 start/message_end 单独核验；
+    //    其余内容/工具帧按 seq/type 逐段对账，终态按各自帧面的语义计数。
+    const transportWrapperTypes = new Set(['start', 'message_end'])
     const terminalTypes = new Set(['done', 'error'])
-    const shape = (frames: SseFrame[]) =>
-      frames.filter((frame) => !terminalTypes.has(frame.type)).map((frame) => `${frame.type}#${String(frame.seq)}`)
-    expect(shape(live)).toEqual(shape(archived))
+    const canonicalShape = (frames: SseFrame[]) => frames
+      .filter((frame) => !transportWrapperTypes.has(frame.type) && !terminalTypes.has(frame.type))
+      .map((frame) => `${frame.type}#${String(frame.seq)}`)
+    expect(countType(live, 'start')).toBe(1)
+    expect(countType(live, 'message_end')).toBe(1)
+    expect(canonicalShape(live)).toEqual(canonicalShape(archived))
     expect(countType(archived, 'done')).toBe(1)
     expect(countType(live, 'done')).toBe(1)
 
@@ -519,6 +526,7 @@ test.describe('@stub S 流式稳定', () => {
     // ⑤ 拼接正文完整：桩注入 102400 字符，一字不少（分片不得丢字/重字），轮次正常收尾。
     const text = deltaText(archived)
     expect(text.length).toBe(102400)
+    expect(deltaText(live)).toBe(text)
 
     // ⑥ 渲染长度与归档正文一致（UI 用 TextDecoder('utf-8') 解流，画出的就是这 102400 字）；
     //    只量 `.md-body` 正文，排除截断提示角标/布局空白。
@@ -682,7 +690,7 @@ test.describe('@stub R 刷新恢复', () => {
     await sendMessage(page, P('配置定义 R02-第一轮'))
     await waitRoundSettled(page, 60_000)
     await expect(page.locator('[data-testid^="tool-card-"]')).toHaveCount(1)
-    await expect(assistantBubble(page)).toContainText('CURRENCY')
+    await expect(assistantBubble(page)).toContainText(E2E_DEF_CODE)
 
     // 第 2 轮：流式中刷新
     await sendMessage(page, P('turn-text stall-frames=2000 R02-第二轮'))
@@ -863,26 +871,24 @@ test.describe('@stub R 刷新恢复', () => {
     await page.reload({ waitUntil: 'domcontentloaded' })
     await expect(page.locator('[data-testid="gf-fields"]')).toBeVisible({ timeout: 30_000 })
 
-    // ① 标题与字段完整重建
-    await expect(page.locator('[data-testid^="msg-bubble-"]').last()).toContainText('七型渲染基线')
-    for (const key of ['f_text', 'f_number', 'f_boolean', 'f_date', 'f_enum']) {
-      await expect(page.locator(`#gf-field-${key}`)).toBeVisible()
+    // ① 标题与固定选择字段完整重建
+    await expect(page.locator('[data-testid="gf-full-title"]').last()).toHaveText('选择配置项')
+    const selection = page.locator('[data-testid="gf-selection-defCodes"]').last()
+    await expect(selection).toBeVisible()
+    for (const code of [E2E_DEF_CODE, 'MERP_HTAX_SS_040']) {
+      await expect(selection.locator('.el-table__row').filter({ hasText: code })).toBeVisible()
     }
     // ② 无倒计时：**卡面**不得出现「剩余 Ns」类文案（去超时裁决的直接可见面）。
     //    2026-10-28 起面板元信息行新增「本轮运行态剩余约 N 小时」（ai.panel.runStatus.hours，会话寿命），
     //    它不在卡面、也不是表单倒计时 ⇒ 判据按注释原义收窄到表单卡（`gf-form-*`），字符串仍为「剩余」。
     await expect(page.locator('[data-testid^="gf-form-"]').last()).not.toContainText('剩余')
-    // ③ 控件真可交互（真鼠标坐标勾选 boolean）
-    const toggle = page.locator('#gf-field-f_boolean')
-    await toggle.scrollIntoViewIfNeeded()
-    const box = await toggle.boundingBox()
-    expect(box).not.toBeNull()
-    await page.mouse.click(box!.x + box!.width / 2, box!.y + box!.height / 2)
-    await expect(toggle).toBeChecked()
+    // ③ 控件真可交互：勾选真实配置项行
+    const targetRow = selection.locator('.el-table__row').filter({ hasText: E2E_DEF_CODE })
+    const targetCheckbox = targetRow.locator('input[type="checkbox"]')
+    await targetRow.locator('.el-checkbox').click()
+    await expect(targetCheckbox).toBeChecked()
 
-    // ④ 必填项与其余字段填好并提交：本轮跑完（空 date 会被表单校验拦下，属既有校验口径）
-    await page.locator('#gf-field-f_text').fill('R08 恢复后提交')
-    await page.locator('#gf-field-f_date').fill('2026-10-23')
+    // ④ 必填字段填好并提交：本轮跑完
     await page.locator('[data-testid="gf-submit"]').click()
     await expect(page.locator('[data-testid="gf-submit"]')).toHaveCount(0, { timeout: 30_000 })
     await expect(page.locator('[data-testid="gf-error"]')).toHaveCount(0)
@@ -891,32 +897,30 @@ test.describe('@stub R 刷新恢复', () => {
   })
 
   /**
-   * R-09 表单已填一半刷新：四字段逐值相等（boolean 必须 true，非 schema 默认），草稿来自本机镜像。
+   * R-09 表单已填一半刷新：多选值逐值相等，草稿来自本机镜像。
    */
-  test('E2E-R09 表单填一半刷新：text/enum/boolean/multi_select 逐值相等', async ({ page }) => {
+  test('E2E-R09 固定选择表单填一半刷新：多选逐值相等', async ({ page }) => {
     await openApp(page)
     await sendMessage(page, P('gf-seven-types R09'))
     await expect(page.locator('[data-testid="gf-fields"]')).toBeVisible({ timeout: 40_000 })
 
-    await page.locator('#gf-field-f_text').fill('CURRENCY')
-    await page.locator('#gf-field-f_enum').selectOption('HD')
-    const toggle = page.locator('#gf-field-f_boolean')
-    const box = await toggle.boundingBox()
-    expect(box).not.toBeNull()
-    await page.mouse.click(box!.x + box!.width / 2, box!.y + box!.height / 2)
-    await page.locator('#gf-field-f_multi-A').check()
-    await page.locator('#gf-field-f_multi-B').check()
-    await expect(page.locator('#gf-field-f_multi-B')).toBeChecked()
+    const selection = page.locator('[data-testid="gf-selection-defCodes"]').last()
+    const row050 = selection.locator('.el-table__row').filter({ hasText: E2E_DEF_CODE })
+    const row040 = selection.locator('.el-table__row').filter({ hasText: 'MERP_HTAX_SS_040' })
+    await row050.locator('.el-checkbox').click()
+    await row040.locator('.el-checkbox').click()
+    await expect(row050.locator('input[type="checkbox"]')).toBeChecked()
+    await expect(row040.locator('input[type="checkbox"]')).toBeChecked()
 
     await page.reload({ waitUntil: 'domcontentloaded' })
     await expect(page.locator('[data-testid="gf-fields"]')).toBeVisible({ timeout: 30_000 })
 
-    // 逐值相等（boolean 必须为 true —— 不是 schema 默认 false）
-    await expect(page.locator('#gf-field-f_text')).toHaveValue('CURRENCY')
-    await expect(page.locator('#gf-field-f_enum')).toHaveValue('HD')
-    await expect(page.locator('#gf-field-f_boolean')).toBeChecked()
-    await expect(page.locator('#gf-field-f_multi-A')).toBeChecked()
-    await expect(page.locator('#gf-field-f_multi-B')).toBeChecked()
+    // 逐值相等：两行勾选均从本机镜像恢复
+    const selectionAfter = page.locator('[data-testid="gf-selection-defCodes"]').last()
+    await expect(selectionAfter.locator('.el-table__row').filter({ hasText: E2E_DEF_CODE })
+      .locator('input[type="checkbox"]')).toBeChecked()
+    await expect(selectionAfter.locator('.el-table__row').filter({ hasText: 'MERP_HTAX_SS_040' })
+      .locator('input[type="checkbox"]')).toBeChecked()
 
     // 草稿键按 toolCallId 隔离：本会话只有这一份
     const draftKeys = (await sessionStorageKeys(page)).filter((key) => key.startsWith('cm.ai.form.draft.'))
@@ -1135,7 +1139,8 @@ test.describe('@stub P 手工停止', () => {
     // 折叠态（回合结束自动收卡头）同样能断「禁用」这一条。
     const readOnlyForm = page.locator('[data-testid^="ro-form-"]')
     await expect(readOnlyForm).toHaveCount(1)
-    await expect(readOnlyForm.locator('[data-testid$="-f_text"]')).toBeDisabled()
+    await expect(readOnlyForm.locator('[data-testid="gf-selection-defCodes"] input[type="checkbox"]').first())
+      .toBeDisabled()
     // ② 卡显示「已取消」并注明"填写内容不作记录"（只读回执形态）
     const badge = page.locator('[data-testid^="ro-badge-"]').last()
     await expect(badge).toContainText('已取消', { timeout: 10_000 })

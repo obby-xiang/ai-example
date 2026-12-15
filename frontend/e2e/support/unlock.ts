@@ -9,8 +9,8 @@
  * （收敛契约 ③），因此「一轮一条请求级工具」是本域用例的固定形态。
  */
 import { expect, type APIRequestContext, type Page } from '@playwright/test'
-import { api, apiUrl, openPath, waitJob, type JobView } from './helpers'
-import { aiFetch } from './ai-identity'
+import { api, apiUrl, E2E_DEF_CODE, openPath, waitJob, type JobView } from './helpers'
+import { aiFetch, aiRequestOptions } from './ai-identity'
 
 export const API_BASE = process.env.E2E_API_BASE
   ?? `http://127.0.0.1:${process.env.E2E_BACKEND_PORT ?? '18330'}`
@@ -193,7 +193,7 @@ export async function sendAndWaitGate(page: Page, text: string, timeout = 40_000
 export async function createImportTaskAtStep(
   request: APIRequestContext,
   step: 'UPLOAD' | 'PRECHECK' | 'IMPORT',
-  defCode = 'DOC_TYPE'
+  defCode = E2E_DEF_CODE
 ): Promise<number> {
   const task = await api.post<{ id: number }>(request, '/api/tasks', {
     type: 'IMPORT',
@@ -201,10 +201,12 @@ export async function createImportTaskAtStep(
   })
   const id = task.id
   await api.post(request, `/api/tasks/${id}/select-defs`, { defCodes: [defCode] })
-  const template = await request.get(apiUrl(`/api/tasks/${id}/files/templates?codes=${defCode}`))
+  const templatePath = `/api/tasks/${id}/files/templates?codes=${encodeURIComponent(defCode)}`
+  const template = await request.get(apiUrl(templatePath), aiRequestOptions(templatePath))
   if (!template.ok()) throw new Error(`模板下载失败：HTTP ${template.status()}`)
   const bytes = await template.body()
-  const upload = await request.post(apiUrl(`/api/tasks/${id}/files/upload`), {
+  const uploadPath = `/api/tasks/${id}/files/upload?defCodes=${encodeURIComponent(defCode)}`
+  const upload = await request.post(apiUrl(uploadPath), aiRequestOptions(uploadPath, {
     multipart: {
       file: {
         name: `${defCode}_unlock.xlsx`,
@@ -212,7 +214,7 @@ export async function createImportTaskAtStep(
         buffer: bytes
       }
     }
-  })
+  }))
   if (!upload.ok()) throw new Error(`上传失败：HTTP ${upload.status()} ${await upload.text()}`)
   if (step === 'IMPORT') {
     const job = await api.post<JobView>(request, `/api/tasks/${id}/jobs`, { jobType: 'PRECHECK' })

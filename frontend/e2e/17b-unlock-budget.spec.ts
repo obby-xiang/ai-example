@@ -15,7 +15,7 @@
  * 断言仍是「形状 + 终态」（不落在模型语义上）。
  */
 import { expect, test, type APIRequestContext } from '@playwright/test'
-import { createPublishableImportTask, openPath, sessionId as pageSessionId, waitRoundSettled } from './support/helpers'
+import { E2E_DEF_CODE, createPublishableImportTask, openPath, sessionId as pageSessionId, waitRoundSettled } from './support/helpers'
 import { legacyCurrentRun, rawEnvelope } from './support/conversation'
 import {
   chatStream,
@@ -78,7 +78,7 @@ test.describe('@stub S 超时面（缩小阈值的独立档）', () => {
    * `outcome=timeout` + `code=TOOL_TIMEOUT` + `executed=false`，**轮继续**到 done（不判整轮失败）。
    */
   test('E2E-S09 工具执行超时：outcome=timeout/TOOL_TIMEOUT、executed=false、轮继续到 done', async () => {
-    const run = await chatStream(sid('s09'), `tool=get_config_def&args={"code":"CURRENCY"} ${uniq('S09')}`, {
+    const run = await chatStream(sid('s09'), `tool=get_config_def&args={"code":"${E2E_DEF_CODE}"} ${uniq('S09')}`, {
       page: 'definitions'
     })
     const res = toolResults(run.frames).find((frame) => frame.name === 'get_config_def')

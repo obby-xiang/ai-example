@@ -26,6 +26,7 @@ import {
   api,
   apiUrl,
   createExportedTask,
+  E2E_DEF_CODE,
   openPath,
   sessionId as pageSessionId,
   until,
@@ -34,6 +35,7 @@ import {
   type JobView
 } from './support/helpers'
 import { confirmCard, conversationReplayFrames, legacyCurrentRun } from './support/conversation'
+import { aiRequestOptions } from './support/ai-identity'
 import {
   API_BASE,
   chatStream,
@@ -199,10 +201,12 @@ test.describe('@stub A 上传交接卡', () => {
     await startUploadHandoff(page)
 
     // 用户（用例代为）走页面既有上传链：el-upload 的隐藏 input 直接喂真文件
-    const template = await request.get(apiUrl(`/api/tasks/${taskId}/files/templates?codes=DOC_TYPE`))
+    const templatePath = `/api/tasks/${taskId}/files/templates?codes=${E2E_DEF_CODE}`
+    const template = await request.get(apiUrl(templatePath), aiRequestOptions(templatePath))
+    expect(template.ok()).toBe(true)
     const bytes = await template.body()
     await page.locator('input[type="file"]').setInputFiles({
-      name: 'DOC_TYPE_unlock.xlsx',
+      name: `${E2E_DEF_CODE}_unlock.xlsx`,
       mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       buffer: bytes
     })
@@ -230,14 +234,14 @@ test.describe('@stub A 上传交接卡', () => {
 test.describe('@stub L 请求级工具路由', () => {
   /** L-02 `get_config_def`：有 ⇒ 字段详情；无 ⇒ 结构化失败（不 500、不空对象、轮继续）。 */
   test('E2E-L02 get_config_def：命中返回字段集、不存在结构化失败且轮继续', async () => {
-    const hit = await chatStream(sid('l02a'), `tool=get_config_def&args={"code":"CURRENCY"} ${uniq('L02')}`, {
+    const hit = await chatStream(sid('l02a'), `tool=get_config_def&args={"code":"${E2E_DEF_CODE}"} ${uniq('L02')}`, {
       page: 'definitions'
     })
     expect(hit.status).toBe(200)
     const ok = toolResults(hit.frames).find((frame) => frame.name === 'get_config_def')
     expect(ok, '应有一个 get_config_def 的 tool_result').toBeTruthy()
     expect(ok?.ok).toBe(true)
-    expect(String(ok?.result)).toContain('CURRENCY')
+    expect(String(ok?.result)).toContain(E2E_DEF_CODE)
     expect(String(ok?.result)).toMatch(/字段|必填|类型/)
     expect(doneFrame(hit.frames).type).toBe('done')
 

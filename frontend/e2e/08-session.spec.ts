@@ -1,8 +1,8 @@
 /**
  * 批① P0 · N 域（会话管理）+ F 域（消息操作）+ Q 域（空态 chips）
- * N-01 新建对话：清屏 + 按钮置灰 + 会话 id 换新 + 旧镜像删除
+ * N-01 新建对话：清屏 + 按钮 enabled + 会话 id 换新 + 旧镜像删除
  * F-05 复制消息：剪贴板文本与正文逐字符相等
- * Q-01 空态 chips 点即发（不回填输入框）
+ * Q-01 空态 chips 回填（不直发，手动发送）
  */
 import { expect, test } from '@playwright/test'
 import { TURN_TEXT, apiUrl, openApp, sendMessage, sessionId, waitRoundSettled } from './support/helpers'
@@ -11,7 +11,7 @@ import { aiRequestOptions, pageMirrorKeyOf } from './support/ai-identity'
 test.describe('@stub N 会话 / F 消息操作 / Q 快捷操作', () => {
   test.use({ permissions: ['clipboard-read', 'clipboard-write'] })
 
-  test('E2E-N01 新建对话：清屏、按钮置灰、会话 id 换新、旧镜像键删除', async ({ page, request }) => {
+  test('E2E-N01 新建对话：清屏、按钮 enabled、会话 id 换新、旧镜像键删除', async ({ page, request }) => {
     await openApp(page)
     await sendMessage(page, 'turn-text 用例-N01')
     await waitRoundSettled(page)
@@ -76,18 +76,22 @@ test.describe('@stub N 会话 / F 消息操作 / Q 快捷操作', () => {
     expect(copied).toBe(TURN_TEXT)
   })
 
-  test('E2E-Q01 空态 chip 点即发：直接发送、不回填输入框、发出后 chips 消失', async ({ page }) => {
+  test('E2E-Q01 空态 chip 回填：填入输入框且不直发，手动发送后 chips 消失', async ({ page }) => {
     await openApp(page)
-    const chip = page.locator('[data-testid="suggestion-chip"]').first()
+    const chip = page.locator('[data-testid="suggestion-chip"][data-suggestion-id="listDefs"]')
     await expect(chip).toBeVisible()
-    const text = (await chip.innerText()).trim()
+    const text = '列出全部配置定义'
 
     await chip.click()
-    // 用户气泡直接出现（点即发，不是把文案塞进输入框）
+    await expect(page.locator('[data-testid="composer-input"]')).toHaveValue(text)
+    await expect(page.locator('[data-testid^="msg-bubble-"]')).toHaveCount(0)
+    await expect(page.locator('[data-testid="suggestion-chip"]')).not.toHaveCount(0)
+
+    await page.locator('[data-testid="send-btn"]').click()
     await expect(page.locator('[data-testid^="msg-bubble-"]').filter({ hasText: text }).first()).toBeVisible({
       timeout: 15_000
     })
-    expect(await page.locator('[data-testid="composer-input"]').inputValue()).toBe('')
+    await expect(page.locator('[data-testid="composer-input"]')).toHaveValue('')
     await expect(page.locator('[data-testid="suggestion-chip"]')).toHaveCount(0)
     await waitRoundSettled(page)
   })

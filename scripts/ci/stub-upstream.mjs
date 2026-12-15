@@ -65,7 +65,7 @@
  *                                   multi-choice / cancel-before-complete / timeline-nonprefix；
  *                                   只发上游 chunk，应用帧仍由产品生成
  *   context-overflow / summary-500   越窗 400（措辞取产品 ContextOverflow.MARKERS）/ 摘要请求 500
- *   gf-seven-types / gf-linkage / gf-expr-linkage / gf-deep-linkage / gf-longtext
+ *   gf-seven-types / gf-linkage / gf-deep-linkage / gf-longtext
  *                                   GF 路由开关（stub-routes.json 的 GF-* 路由）
  *   【AIE2E-X-02】/【AIE2E-X-03】    安全面探针（L-137）：X-02 发**跨分片**的假密钥串、X-03 发**完整**假
  *                                   PEM 块 —— 让 ps1 的输出侧断言有对象（此前桩回复不含探针串，旧断言
@@ -132,8 +132,33 @@ const MAX_RESULT_CHARS = 8000
 const MAX_SNAPSHOT_ROWS = 1000
 const MAX_SNAPSHOT_CHARS = 1048576
 const FIXTURE_SELECTION_OPTIONS = [
-  { value: 'CURRENCY', label: '货币' },
-  { value: 'DOC_TYPE', label: '单据类型' }
+  { value: 'MERP_HTAX_SS_010', label: '计税交易事件类型配置' },
+  { value: 'MERP_HTAX_SS_020', label: '计税要素配置' },
+  { value: 'MERP_HTAX_SS_030', label: '计税单元配置' },
+  { value: 'MERP_HTAX_SS_040', label: '税制配置' },
+  { value: 'MERP_HTAX_SS_050', label: '税种配置' },
+  { value: 'MERP_HTAX_SS_060', label: '税务属性配置' },
+  { value: 'MERP_HTAX_SS_070', label: '税务管辖区配置' },
+  { value: 'MERP_HTAX_SS_080', label: '抵扣税码配置' },
+  { value: 'MERP_HTAX_SS_090', label: '税码配置' },
+  { value: 'MERP_HTAX_SS_100', label: '税决定码配置' },
+  { value: 'MERP_HTAX_SS_110', label: '计税公式配置' },
+  { value: 'MERP_HTAX_SS_115', label: '值集配置' },
+  { value: 'MERP_HTAX_SS_120', label: '映射集配置' },
+  { value: 'MERP_HTAX_SS_130', label: '税则推导条件配置' },
+  { value: 'MERP_HTAX_SS_140', label: '税则配置' },
+  { value: 'MERP_HTAX_SS_150', label: '例外税率配置' },
+  { value: 'MERP_HTAX_SS_180', label: '税区类型配置' },
+  { value: 'MERP_HTAX_SS_190', label: '税区配置' },
+  { value: 'MERP_HTAX_SS_200', label: '涉税要素结构配置' },
+  { value: 'MERP_HTAX_SS_210', label: '税务扩展类型配置' },
+  { value: 'MERP_HTAX_SS_220', label: '税务地址别名配置' },
+  { value: 'MERP_HTAX_SS_230', label: '税务日历配置' },
+  { value: 'MERP_HTAX_SS_240', label: '通用要素原子服务配置' },
+  { value: 'MERP_HTAX_SS_250', label: '通用要素转换服务出入口配置' },
+  { value: 'MERP_HTAX_SS_260', label: '通用要素转换服务规则配置' },
+  { value: 'MERP_HTAX_SS_160', label: '计税要素转换规则配置' },
+  { value: 'MERP_HTAX_SS_170', label: '计税要素转换场景配置' }
 ]
 
 // ── 路由表 ─────────────────────────────────────────────────────────────────
@@ -471,9 +496,8 @@ function usageOf(shape) {
 //   tool=<name>&args=<json>      直接指定本轮要调的工具与入参；仍受 requiresTools 披露闸约束
 //   epoch=<nonce-N>              把工具入参里已有的 epoch 写成该 token（`stub-routes.json` 仍声明该开关）
 //
-// 三个非桩层开关（`faults.switches` 里标 layer=script/product）：`fe-tool-hang` 由用例的
-// 挂起处理器停住、`sheet-big` 由用例自建 500 行任务、`preflight-fail` 走产品既有预检语义。
-// 桩只为它们提供触发面（下发工具/表单），不在桩里伪造业务结果 —— 否则"桩绿=产品绿"的假象。
+// 非桩层开关（`faults.switches` 里标 layer=script）：`fe-tool-hang` 由用例的
+// 挂起处理器停住；桩只提供触发面（下发工具/表单），不在桩里伪造业务结果 —— 否则"桩绿=产品绿"的假象。
 const FAULT_VALUE_SWITCHES = ['break-at-seq', 'stall-frames', 'stall-headers', 'kill-stream', 'slow-tool',
   'multi-card', 'huge-frame', 'tool-loop', 'slow-first-byte', 'slow-tool-exec', 'slow-tail-frames',
   'late-frames', 'reasoning', 'usage-grow']
@@ -1457,7 +1481,7 @@ function allText(body) {
 }
 
 /** 交错轮的参数表：只挑**空参**后端工具，避免蓝图轮依赖业务夹具（夹具留给业务用例）。 */
-const INTERLEAVE_TOOLS = ['list_config_defs', 'get_workspace_state', 'get_row_count']
+const INTERLEAVE_TOOLS = ['list_config_defs', 'get_workspace_state']
 
 /**
  * 安全面探针（L-137，2026-10-24）：X-02 / X-03 的**确定性回复主动携带**探针串。
@@ -1544,10 +1568,7 @@ const createEntryRequestCounts = new Map()
 
 function createEntryForm(variant) {
   const title = variant === 'unrelated' ? '选择配置项' : null
-  const options = variant === 'import-conditions'
-    ? [{ value: 'CURRENCY', label: '货币' }]
-    : FIXTURE_SELECTION_OPTIONS
-  return selectionForm(options, title)
+  return selectionForm(FIXTURE_SELECTION_OPTIONS, title)
 }
 
 function createEntryDecision(body) {
@@ -2709,13 +2730,13 @@ function selfCheck() {
   ok('安全面探针自证通过（经 blueprintDecision 入口且与 turn-text 同开仍命中：X-02 跨分片假密钥 / X-03 完整假 PEM；无标记保持 turn-text 蓝本）')
 
   // ⑨-e 多卡 / 大帧：多张待决卡的 id 互异且同消息；大帧是**单个** delta 且达到字节数
-  const multi = multiToolRound('start_export', { taskId: 1 }, 'call-m', 'ci-stub', 3)
+  const multi = multiToolRound('list_config_defs', {}, 'call-m', 'ci-stub', 3)
     .filter((f) => f !== 'data: [DONE]\n\n')
     .map((f) => JSON.parse(f.replace(/^data: /, '').trim()))
   const calls = multi.flatMap((f) => f.choices?.[0]?.delta?.tool_calls || [])
   if (calls.length !== 3) bad(`multi-card=3 的 tool_calls 数 ${calls.length}，期望 3`)
   if (new Set(calls.map((c) => c.id)).size !== calls.length) bad('multi-card 的 toolCallId 有重复（多卡重建会互相覆盖）')
-  if (calls.some((c) => c.function.name !== 'start_export')) bad('multi-card 的卡片工具名不一致')
+  if (calls.some((c) => c.function.name !== 'list_config_defs')) bad('multi-card 的卡片工具名不一致')
   const huge = hugeTextRound(4096, 'ci-stub')
     .filter((f) => f !== 'data: [DONE]\n\n')
     .map((f) => JSON.parse(f.replace(/^data: /, '').trim()))
@@ -2843,9 +2864,9 @@ function selfCheck() {
     ['字段 label 过长', (() => { const f = copyGfForm(); f.fields[0].label = '标'.repeat(MAX_LABEL_CHARS + 1); return f })()],
     ['选项 value 重复', (() => { const f = copyGfForm(); f.fields[0].options.push({ value: f.fields[0].options[0].value, label: '重复' }); return f })()],
     ['选项 value 过长', (() => { const f = copyGfForm(); f.fields[0].options[0].value = 'x'.repeat(MAX_OPTION_TEXT_CHARS + 1); return f })()],
-    ['defaultValue 非数组', (() => { const f = copyGfForm(); f.fields[0].defaultValue = 'CURRENCY'; return f })()],
+    ['defaultValue 非数组', (() => { const f = copyGfForm(); f.fields[0].defaultValue = 'MERP_HTAX_SS_050'; return f })()],
     ['defaultValue 越出选项', (() => { const f = copyGfForm(); f.fields[0].defaultValue = ['NOT_IN_OPTIONS']; return f })()],
-    ['defaultValue 重复', (() => { const f = copyGfForm(); f.fields[0].defaultValue = ['CURRENCY', 'CURRENCY']; return f })()]
+    ['defaultValue 重复', (() => { const f = copyGfForm(); f.fields[0].defaultValue = ['MERP_HTAX_SS_050', 'MERP_HTAX_SS_050']; return f })()]
   ]
   for (const [name, form] of gfNegatives) {
     if (selectionFormIssues(form).length === 0) bad(`固定选择 schema 负例必须红：${name}`)
@@ -2879,7 +2900,7 @@ function selfCheck() {
     const form = createEntryForm(variant)
     const formIssues = selectionFormIssues(form)
     if (formIssues.length) bad(`createEntryForm(${variant}) 未通过固定选择 schema：${formIssues.join('；')}`)
-    const submission = selectionSubmissionFor(form, variant === 'bound-task' ? 'CURRENCY' : null)
+    const submission = selectionSubmissionFor(form, variant === 'bound-task' ? 'MERP_HTAX_SS_050' : null)
     const resultIssues = selectionResultIssues(form, submission)
     if (resultIssues.length) bad(`driveCreateEntryForm(${variant}) 实际提交值未过回灌复核：${resultIssues.join('；')}`)
     if (!Array.isArray(submission.defCodes) || submission.defCodes.length === 0
@@ -2965,18 +2986,18 @@ function selfCheck() {
   {
     const real = '已提交表单 tool_result' + JSON.stringify({
       type: 'tool_result',
-      message: JSON.stringify({defCodes: ['CURRENCY', 'DOC_TYPE']})
+      message: JSON.stringify({defCodes: ['MERP_HTAX_SS_050', 'MERP_HTAX_SS_040']})
     })
     const codes = defCodesFromToolResult(real)
-    if (codes.join(',') !== 'CURRENCY,DOC_TYPE') bad(`host-def-select 未从前缀+tool_result+字符串化 message 解析出 defCodes：${JSON.stringify(codes)}`)
-    const direct = defCodesFromToolResult('{"defCodes":["CURRENCY"]}')
-    if (direct.join(',') !== 'CURRENCY') bad(`host-def-select 直接对象解析失败：${JSON.stringify(direct)}`)
+    if (codes.join(',') !== 'MERP_HTAX_SS_050,MERP_HTAX_SS_040') bad(`host-def-select 未从前缀+tool_result+字符串化 message 解析出 defCodes：${JSON.stringify(codes)}`)
+    const direct = defCodesFromToolResult('{"defCodes":["MERP_HTAX_SS_050"]}')
+    if (direct.join(',') !== 'MERP_HTAX_SS_050') bad(`host-def-select 直接对象解析失败：${JSON.stringify(direct)}`)
     const decision = hostDefSelectDecision([
       { role: 'user', content: 'tool=create_task host-def-select' },
       { role: 'assistant', content: '', tool_calls: [{ id: 'host-def-form-1', function: { name: 'generative_form' } }] },
       { role: 'tool', tool_call_id: 'host-def-form-1', content: real }
     ], new Set(['select_definitions']), { productTools: ['select_definitions'] }, {})
-    if (!decision || decision.tool !== 'select_definitions' || decision.args.codes.join(',') !== 'CURRENCY,DOC_TYPE') {
+    if (!decision || decision.tool !== 'select_definitions' || decision.args.codes.join(',') !== 'MERP_HTAX_SS_050,MERP_HTAX_SS_040') {
       bad(`hostDefSelectDecision 未生成正确的 select_definitions：${JSON.stringify(decision)}`)
     }
     const markerBody = { messages: [{ role: 'user', content: 'tool=create_task&args={} host-def-select verification=x' }] }

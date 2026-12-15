@@ -12,7 +12,7 @@
  * <li>人工提交筛选卡<b>恰好创建一次</b>作业（不重复提交）；</li>
  * <li>条件值以结构化对象进入作业输入，不由页面改写。</li>
  * </ul>
- * 多值数组不换义由 `12b-vl-tol.spec.ts#E2E-L12b` 覆盖（CURRENCY 没有专用筛选字段）。
+ * 多值数组不换义由 `12b-vl-tol.spec.ts#E2E-L12b` 覆盖（税种配置没有专用筛选字段）。
  *
  * <h2>为什么必须真机 + 真模型</h2>
  * park 链路只在真装配下存在（验卡挂起 → 决策落库 → 续跑重建 → 下一跳）；
@@ -136,7 +136,7 @@ test.describe('@real 19 多步工作流上下文刷新（双卡唯一流程）',
     const writes = watchFlowWrites(page)
 
     await openApp(page)
-    await sendMessage(page, '把 CURRENCY 货币字典里的全部行导出，直接开始')
+    await sendMessage(page, '把税种配置里的全部行导出，直接开始')
 
     // create_task 的可逆确认卡（保留原场景的人工批准）
     const approvals = await approveGatesUntilSettled(page, 180_000)

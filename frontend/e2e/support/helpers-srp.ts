@@ -138,12 +138,16 @@ export function historySegments(history: { messages?: HistoryMessage[] }): strin
  */
 export function captureChat(page: Page): { body: () => Promise<string> } {
   let resolveBody: (value: string) => void = () => undefined
-  const body = new Promise<string>((done) => {
+  let rejectBody: (reason: unknown) => void = () => undefined
+  const body = new Promise<string>((done, fail) => {
     resolveBody = done
+    rejectBody = fail
   })
+  // 监听器可能先于调用方取 body 失败；登记分支避免未处理拒绝，原始 Promise 仍向调用方拒绝。
+  void body.catch(() => undefined)
   page.on('response', (response) => {
     if (!response.url().includes('/api/ai/chat')) return
-    void response.text().then((text) => resolveBody(text)).catch(() => resolveBody(''))
+    void response.text().then((text) => resolveBody(text)).catch((error: unknown) => rejectBody(error))
   })
   return { body: () => body }
 }

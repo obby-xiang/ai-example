@@ -44,7 +44,8 @@ import { confirmCard, legacyCurrentRun } from './support/conversation'
 const PUBLISH_CONTEXT = (taskId: number) => ({ page: 'import', taskType: 'IMPORT', step: 'PUBLISH', taskId })
 
 async function jobsOf(request: APIRequestContext, taskId: number): Promise<JobView[]> {
-  const res = await request.get(`${API}/api/tasks/${taskId}/jobs`)
+  const path = `/api/tasks/${taskId}/jobs`
+  const res = await request.get(`${API}${path}`, aiRequestOptions(path))
   const json = (await res.json()) as { data?: JobView[] }
   return json.data ?? []
 }

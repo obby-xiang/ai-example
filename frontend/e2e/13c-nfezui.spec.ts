@@ -12,6 +12,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import {
+  apiRaw,
   assistantBubbles,
   cjkHits,
   createTask,
@@ -26,6 +27,7 @@ import {
   userBubbles,
   waitSettled
 } from './support/helpers-nfezui'
+import { E2E_DEF_CODE } from './support/helpers'
 
 const KNOWN_CJK_RESIDUE = new Set([
   // 发现项（产品未 i18n，本轮不修：AiPanel.vue 被同族并行改动中）：
@@ -175,7 +177,7 @@ test.describe('@stub 13c · I i18n 双语', () => {
     }
   })
 
-  test('E2E-I08 切语言不丢状态：消息/草稿/待决卡/轮次在 zh↔en 之间保持', async ({ page }) => {
+  test('E2E-I08 切语言不丢状态：消息/草稿/待决卡/轮次在 zh↔en 之间保持', async ({ page, request }) => {
     await openPanel(page)
     await send(page, `turn-text 用例-I08-a-${unique('a')}`)
     await waitSettled(page)
@@ -193,22 +195,36 @@ test.describe('@stub 13c · I i18n 双语', () => {
     await expect(page.locator('[data-testid="composer-input"]')).toHaveValue('草稿-I08')
     expect(await page.locator('[data-testid^="msg-bubble-"]').count()).toBe(bubbleCount)
 
-    // ② 待决卡（GF 表单）：挂起中切语言，表单结构与已填值保持
+    // ② 待决卡（当前固定 SELECT_DEFINITIONS 选择卡）：挂起中切语言，表单结构与已勾选值保持
     //    注：挂起态输入区被硬禁用（composerHardDisabled），故草稿面在第 ① 段单独验，不与之叠加。
     await page.locator('[data-testid="composer-input"]').fill('')
-    await send(page, 'scenario=FILTER 用例-I08-form')
+    const task = await createTask(request, `NFEZUI-I08-form-${unique('t')}`)
+    const selected = await apiRaw(request, 'post', `/api/tasks/${task.id}/select-defs`, {
+      defCodes: [E2E_DEF_CODE]
+    })
+    expect(selected.ok()).toBe(true)
+    await openPanel(page, `/export?taskId=${task.id}`)
+    await send(page, `gf-filter 用例-I08-form-${unique('i')}`)
     const fields = page.locator('[data-testid="gf-fields"]')
     await expect(fields).toBeVisible({ timeout: 60_000 })
-    await page.locator('#gf-field-keyword').first().fill('nfezui-i08-draft')
+    const selection = page.locator('[data-testid="gf-selection-defCodes"]').last()
+    await expect(selection).toBeVisible({ timeout: 30_000 })
+    const row = selection.locator('.el-table__row').filter({ hasText: E2E_DEF_CODE })
+    await row.locator('.el-checkbox').click()
+    await expect(row.locator('input[type="checkbox"]')).toBeChecked()
     const bubblesWithForm = await page.locator('[data-testid^="msg-bubble-"]').count()
 
     await switchToEnglish(page)
     await expect(fields).toBeVisible()
-    await expect(page.locator('#gf-field-keyword').first()).toHaveValue('nfezui-i08-draft')
+    const selectionEn = page.locator('[data-testid="gf-selection-defCodes"]').last()
+    await expect(selectionEn.locator('.el-table__row').filter({ hasText: E2E_DEF_CODE })
+      .locator('input[type="checkbox"]')).toBeChecked()
     expect(await page.locator('[data-testid^="msg-bubble-"]').count()).toBe(bubblesWithForm)
 
     await switchToChinese(page)
-    await expect(page.locator('#gf-field-keyword').first()).toHaveValue('nfezui-i08-draft')
+    const selectionZh = page.locator('[data-testid="gf-selection-defCodes"]').last()
+    await expect(selectionZh.locator('.el-table__row').filter({ hasText: E2E_DEF_CODE })
+      .locator('input[type="checkbox"]')).toBeChecked()
     expect(await page.locator('[data-testid^="msg-bubble-"]').count()).toBe(bubblesWithForm)
   })
 

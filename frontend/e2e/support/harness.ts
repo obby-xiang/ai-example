@@ -442,6 +442,52 @@ function envWithAi(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return copy
 }
 
+async function enableStubModelCapabilities(): Promise<void> {
+  const providersResponse = await fetch(`${URLS.api}/api/ai/providers`)
+  const providersBody = await providersResponse.json() as {
+    success?: boolean
+    data?: Array<{ id: string; baseUrl: string; models: Array<{ modelId: string }> }>
+  }
+  if (!providersResponse.ok || providersBody.success !== true) {
+    throw new Error(`读取桩模型配置失败：HTTP ${providersResponse.status}`)
+  }
+  const provider = (providersBody.data ?? []).find((row) => row.baseUrl === URLS.stub)
+  const model = provider?.models.find((row) => row.modelId === 'e2e-stub-model')
+  if (!provider || !model) {
+    throw new Error('桩模型行不存在：e2e-stub-model')
+  }
+  const modelPath = `/api/ai/providers/${provider.id}/models/${encodeURIComponent(model.modelId)}`
+  const updateResponse = await fetch(`${URLS.api}${modelPath}`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ supportsToolCalling: true, supportsReasoning: true })
+  })
+  const updateBody = await updateResponse.json() as {
+    success?: boolean
+    data?: { supportsToolCalling?: boolean; supportsReasoning?: boolean }
+  }
+  if (!updateResponse.ok || updateBody.success !== true
+    || updateBody.data?.supportsToolCalling !== true || updateBody.data?.supportsReasoning !== true) {
+    throw new Error(`启用桩模型工具/思考能力失败：HTTP ${updateResponse.status}`)
+  }
+  await waitForHttp(`${URLS.api}/api/ai/models`, '桩模型工具/思考能力生效', (body) => {
+    try {
+      const json = JSON.parse(body) as {
+        data?: Array<{
+          providerId?: string
+          modelId?: string
+          supportsToolCalling?: boolean
+          supportsReasoning?: boolean
+        }>
+      }
+      return (json.data ?? []).some((row) => row.providerId === provider.id && row.modelId === model.modelId
+        && row.supportsToolCalling === true && row.supportsReasoning === true)
+    } catch {
+      return false
+    }
+  }, READY_TIMEOUT_MS)
+}
+
 async function waitForMainReady(): Promise<void> {
   await waitForHttp(
     `${URLS.api}/api/ai/health`,
@@ -586,6 +632,9 @@ export async function startServices(options: StartOptions = {}): Promise<void> {
 
   if (only.includes('main') && !SHARED_AI_STACK) {
     await waitForMainReady()
+  }
+  if (only.includes('main') && MODE === 'stub') {
+    await enableStubModelCapabilities()
   }
 
   if (only.includes('degraded') && SHARED_AI_STACK) {

@@ -29,6 +29,7 @@
  *   npx playwright test e2e/16-kqc-c.spec.ts
  */
 import { expect, test } from '@playwright/test'
+import { E2E_DEF_CODE } from './support/helpers'
 import {
   aiHealth,
   chatRound,
@@ -63,7 +64,7 @@ const LINEAGE_WINDOW = 38000
 const ENV_FALLBACK_LIMIT = 30000
 
 /** 工具面：恒常披露的只读业务工具（KB 三工具见文件头 B-KB-1 注）。 */
-const TOOL_CALL = 'tool=get_config_def&args={"code":"CURRENCY"}'
+const TOOL_CALL = `tool=get_config_def&args={"code":"${E2E_DEF_CODE}"}`
 /**
  * 压缩判据读上一轮 usage 真值 ⇒ 桩要给一份"够大但不越窗"的真值。
  *
@@ -301,8 +302,8 @@ test('@stub E2E-C10 摘要失败不静默：上游 500 ⇒ 不发布新摘要、
       await assertSummaryConsistent(beforeState, sid, `C10-before-${attempt}`)
       const beforeIdentity = summaryIdentityOf(beforeState)
       const baselineTexts = toolTextsOf(armContinuation)
-        .filter((text) => text.includes('CURRENCY') && !text.includes('[summary-covered]'))
-      expect(baselineTexts.length, '失败前必须存在未被旧摘要覆盖的历史工具结果原文（含 CURRENCY 且非占位）')
+        .filter((text) => text.includes(E2E_DEF_CODE) && !text.includes('[summary-covered]'))
+      expect(baselineTexts.length, `失败前必须存在未被旧摘要覆盖的历史工具结果原文（含 ${E2E_DEF_CODE} 且非占位）`)
         .toBeGreaterThan(0)
 
       const beforeStub = maxStubIndex()
@@ -325,7 +326,7 @@ test('@stub E2E-C10 摘要失败不静默：上游 500 ⇒ 不发布新摘要、
         .toEqual(beforeIdentity)
 
       const afterTexts = toolTextsOf(continuation)
-      const afterOriginal = afterTexts.filter((text) => text.includes('CURRENCY') && !text.includes('[summary-covered]'))
+      const afterOriginal = afterTexts.filter((text) => text.includes(E2E_DEF_CODE) && !text.includes('[summary-covered]'))
       // 失败前已存在且未被旧摘要覆盖的历史工具结果原文必须保留；本轮另新增一条 ⇒ 原文条数至少 +1
       expect(afterOriginal.length, '失败前未覆盖的历史工具结果原文必须保留（不得被占位替换）')
         .toBeGreaterThanOrEqual(baselineTexts.length + 1)

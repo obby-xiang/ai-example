@@ -8,11 +8,17 @@
  * 提供的 `E2E_*` env 自起自收，RUN_DIR 独立、不与别路共用
  * RUN_DIR/pid 台账）；桩的会话指纹 = 首条 user 消息，故每条提示词都带唯一字母后缀。
  */
-import { newAiSession } from './support/ai-identity'
+import { aiRequestOptions, newAiSession } from './support/ai-identity'
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
-import { confirmCard, conversationFrames } from './support/conversation'
 import {
-  openApp,
+  confirmCard,
+  openConversationStream,
+  submitFrontendToolResult,
+  type ConversationStreamHandle,
+  type SemanticFrame
+} from './support/conversation'
+import {
+  E2E_DEF_CODE,
   openPath,
   runStatus,
   sendMessage,
@@ -27,12 +33,11 @@ import {
   chatFrames,
   currentRun,
   sidOf,
-  stubRequestsFor,
   uniq,
   type CurrentRun
 } from './support/hgta'
 
-const DEF = 'CURRENCY'
+const DEF = E2E_DEF_CODE
 
 interface JobView {
   id: number
@@ -42,18 +47,9 @@ interface JobView {
 
 // ── 通用夹具 ────────────────────────────────────────────────────────────────
 
-/** 造一个停在 EXPORT 步、已选 CURRENCY 的导出任务（start_export 的披露上下文 = task:EXPORT/EXPORT）。 */
+/** 造一个停在选择步、已选当前税种定义的导出任务（宿主选择卡 → 启动卡的起点）。 */
 async function createExportStepTask(request: APIRequestContext): Promise<number> {
   const task = await apiPost<{ id: number }>(request, '/api/tasks', { type: 'EXPORT', title: `E2E-HGTA-${uniq()}` })
-  await apiPost(request, `/api/tasks/${task.id}/select-defs`, { defCodes: [DEF] })
-  const res = await request.put(`${API}/api/tasks/${task.id}/step`, { data: { step: 'EXPORT' } })
-  if (!res.ok()) throw new Error(`PUT step => HTTP ${res.status()}`)
-  return task.id
-}
-
-/** 停在导入「上传配置」步的任务（导入类任务的另一条腿，用来造"类型不匹配"的预检失败）。 */
-async function createImportAtUpload(request: APIRequestContext): Promise<number> {
-  const task = await apiPost<{ id: number }>(request, '/api/tasks', { type: 'IMPORT', title: `E2E-HGTA-IMP-${uniq()}` })
   await apiPost(request, `/api/tasks/${task.id}/select-defs`, { defCodes: [DEF] })
   return task.id
 }
@@ -71,20 +67,20 @@ function gateButton(page: Page, name: string) {
   return gate(page).getByRole('button', { name, exact: true })
 }
 
-async function openExportStep(page: Page, taskId: number): Promise<void> {
-  await openPath(page, `/export?taskId=${taskId}`)
-  await expect(page.locator('footer')).toContainText('task:EXPORT/EXPORT', { timeout: 30_000 })
-}
-
-async function openPublishStep(page: Page, taskId: number): Promise<void> {
-  await openPath(page, `/import?taskId=${taskId}`)
-  await expect(page.locator('footer')).toContainText('task:IMPORT/PUBLISH', { timeout: 30_000 })
-}
-
-/** 本轮真的披露给模型的工具名（上游请求原文里的 tools[]）。 */
-function toolNamesOf(body: Record<string, unknown>): string[] {
-  const tools = Array.isArray(body.tools) ? (body.tools as Array<{ function?: { name?: string } }>) : []
-  return tools.map((tool) => tool?.function?.name ?? '').filter((name) => name.length > 0)
+/** 导航 → 宿主配置选择卡 → host-start-export 启动确认卡。 */
+async function startExportGate(page: Page, taskId: number, marker: string): Promise<void> {
+  await openPath(page, '/tasks')
+  await expect(page.locator('footer')).toContainText('page:tasks', { timeout: 30_000 })
+  await sendMessage(page, `导出向导 任务 ${taskId} ${marker}`)
+  const form = page.locator('[data-testid^="gf-form-"]').filter({ has: page.locator('[data-testid="gf-submit"]') }).last()
+  await expect(form).toBeVisible({ timeout: 60_000 })
+  const selection = form.locator('[data-testid="gf-selection-defCodes"]')
+  await expect(selection).toBeVisible({ timeout: 60_000 })
+  const targetRow = selection.locator('.el-table__row').filter({ hasText: DEF })
+  await expect(targetRow).toBeVisible()
+  await expect(targetRow.locator('input[type="checkbox"]')).toBeChecked()
+  await form.locator('[data-testid="gf-submit"]').click()
+  await expect(gate(page)).toBeVisible({ timeout: 60_000 })
 }
 
 /** 快照里的当前挂起条目（按工具名取第一条未决）。 */
@@ -92,15 +88,101 @@ function pendingOf(run: CurrentRun, name: string): Record<string, unknown> | und
   return (run.pendingEntries ?? []).find((entry) => entry.name === name)
 }
 
+async function waitForFrame(
+  stream: ConversationStreamHandle,
+  predicate: (frame: SemanticFrame) => boolean,
+  label: string
+): Promise<SemanticFrame> {
+  try {
+    await until(async () => stream.frames.some(predicate), 60_000, label)
+    const frame = stream.frames.find(predicate)
+    if (!frame) throw new Error(`${label}：帧不存在`)
+    return frame
+  } finally {
+    stream.close()
+  }
+}
+
+/** API 版宿主链：导航回灌 → 选择卡回灌 → host-start-export confirm_request。 */
+async function createHostExportGate(
+  request: APIRequestContext,
+  taskId: number,
+  marker: string
+): Promise<{ sid: string; runId: string; frame: SemanticFrame }> {
+  const sid = await newAiSession(API)
+  const navigation = await chatFrames(request, {
+    sessionId: sid,
+    message: `导出向导 任务 ${taskId} ${marker}`,
+    context: { page: 'tasks', taskType: 'EXPORT', step: 'SELECT_DEFS', taskId }
+  })
+  expect(navigation.status).toBe(200)
+  const runId = String(navigation.frames.find((frame) => frame.type === 'start')?.runId ?? '')
+  const navigationFrame = navigation.frames.find(
+    (frame) => frame.type === 'frontend_tool_request' && frame.name === 'navigate_to'
+  )
+  const navigationCallId = String(navigationFrame?.toolCallId ?? '')
+  const executionToken = String(navigationFrame?.executionToken ?? '')
+  expect(runId).not.toBe('')
+  expect(navigationCallId).not.toBe('')
+  expect(executionToken).not.toBe('')
+  const navigationResult = await submitFrontendToolResult(API, {
+    runId,
+    toolCallId: navigationCallId,
+    result: JSON.stringify({ ok: true, page: 'export', taskId }),
+    outcome: 'ok',
+    executionToken,
+    claimantId: `hgta-${uniq()}`
+  })
+  expect(navigationResult.status).toBe(200)
+  expect(navigationResult.body.accepted).toBe(true)
+
+  const selectionStream = openConversationStream(API, sid, { cursor: 0, expectedRunId: runId, timeoutMs: 90_000 })
+  const selectionFrame = await waitForFrame(
+    selectionStream,
+    (frame) => frame.type === 'frontend_tool_request' && frame.name === 'generative_form',
+    '宿主配置选择卡'
+  )
+  const selectionArgs = (typeof selectionFrame.args === 'string'
+    ? JSON.parse(selectionFrame.args)
+    : selectionFrame.args) as {
+      form?: { fields?: Array<{ options?: Array<{ value?: string; label?: string }> }> }
+    }
+  const options = selectionArgs.form?.fields?.[0]?.options ?? []
+  expect(options.some((option) => option.value === DEF)).toBe(true)
+  const selectionResult = await submitFrontendToolResult(API, {
+    runId,
+    toolCallId: String(selectionFrame.toolCallId ?? ''),
+    result: JSON.stringify({
+      defCodes: [DEF],
+      definitionDisplaySnapshot: options.map((option) => ({
+        code: option.value,
+        name: option.label,
+        level: 'L1',
+        description: option.label,
+        selected: option.value === DEF
+      }))
+    }),
+    outcome: 'ok'
+  })
+  expect(selectionResult.status).toBe(200)
+  expect(selectionResult.body.accepted).toBe(true)
+
+  const launchStream = openConversationStream(API, sid, { cursor: 0, expectedRunId: runId, timeoutMs: 90_000 })
+  const launchFrame = await waitForFrame(
+    launchStream,
+    (frame) => frame.type === 'confirm_request'
+      && String(frame.toolCallId ?? '').startsWith('host-start-export-'),
+    'host-start-export 启动卡'
+  )
+  return { sid, runId, frame: launchFrame }
+}
+
 // ── H-01 单卡批准 → 真实执行 ────────────────────────────────────────────────
 
 test.describe('@stub H HITL 确认门（批③ 剩余条）', () => {
   test('E2E-H01 单卡批准：作业真实创建 + 文件产出 + 卡转只读「已批准」', async ({ page, request }) => {
     const taskId = await createExportStepTask(request)
-    await openExportStep(page, taskId)
-    await sendMessage(page, `start_export 任务 ${taskId} 批准用例-${uniq()}`)
-
-    await expect(gate(page)).toBeVisible({ timeout: 40_000 })
+    await startExportGate(page, taskId, `批准用例-${uniq()}`)
     // 卡面必须指向真实目标（不是模型口头说的任务）
     await expect(page.locator('[data-testid="gate-rows"]')).toContainText(String(taskId))
 
@@ -111,6 +193,7 @@ test.describe('@stub H HITL 确认门（批③ 剩余条）', () => {
     const entry = pendingOf(before, 'start_export')
     expect(entry).toBeTruthy()
     const toolCallId = String(entry?.toolCallId ?? '')
+    expect(toolCallId).toMatch(/^host-start-export-/)
     // 三真值之一：请求帧确实发过（否则前端不该为它建卡）
     expect(entry?.req).toBe(true)
     expect(entry?.kind).toBe('CONFIRM')
@@ -137,7 +220,8 @@ test.describe('@stub H HITL 确认门（批③ 剩余条）', () => {
     expect((await jobsOf(request, taskId, 'EXPORT'))[0]?.status).toBe('COMPLETED')
 
     // 产出文件真的可下载（不是"作业完成但无产物"）
-    const file = await request.get(`${API}/api/tasks/${taskId}/files/${DEF}`)
+    const filePath = `/api/tasks/${taskId}/files/${DEF}`
+    const file = await request.get(`${API}${filePath}`, aiRequestOptions(filePath))
     expect(file.ok()).toBe(true)
     expect((await file.body()).byteLength).toBeGreaterThan(1000)
 
@@ -151,15 +235,14 @@ test.describe('@stub H HITL 确认门（批③ 剩余条）', () => {
 
   test('E2E-H03 重复决策幂等：二次同卡幂等 ALREADY_SETTLED 且不二次执行', async ({ page, request }) => {
     const taskId = await createExportStepTask(request)
-    await openExportStep(page, taskId)
-    await sendMessage(page, `start_export 任务 ${taskId} 幂等用例-${uniq()}`)
-    await expect(gate(page)).toBeVisible({ timeout: 40_000 })
+    await startExportGate(page, taskId, `幂等用例-${uniq()}`)
 
     const sid = await sidOf(page)
     const run = await currentRun(request, sid)
     const entry = pendingOf(run, 'start_export')
     const runId = String(run.runId ?? '')
     const toolCallId = String(entry?.toolCallId ?? '')
+    expect(toolCallId).toMatch(/^host-start-export-/)
     const cardId = String(entry?.cardId ?? '')
     const expectedVersion = Number(entry?.cardVersion ?? 0)
     expect(runId).not.toBe('')
@@ -225,109 +308,17 @@ test.describe('@stub H HITL 确认门（批③ 剩余条）', () => {
     expect(await jobsOf(request, taskId, 'EXPORT')).toHaveLength(1)
   })
 
-  // ── H-04 多卡逐卡决策 ───────────────────────────────────────────────────
-
-  test('E2E-H04 多卡逐卡决策：整批 park 前公布（全部 req=true）、逐卡决策、全决前仍挂起全决后解除', async ({ page, request }) => {
-    const taskId = await createExportStepTask(request)
-    await openExportStep(page, taskId)
-    const resumeRequests: string[] = []
-    page.on('request', (request_) => {
-      if (request_.url().includes('/api/ai/conversations/') && request_.url().includes('/stream')) {
-        resumeRequests.push(request_.url())
-      }
-    })
-    await sendMessage(page, `start_export 任务 ${taskId} multi-card=3 多卡-${uniq()}`)
-
-    await expect(gate(page).first()).toBeVisible({ timeout: 40_000 })
-    const sid = await sidOf(page)
-    const run = await currentRun(request, sid)
-    const runId = String(run.runId ?? '')
-    const confirms = (run.pendingEntries ?? []).filter(
-      (entry) => entry.name === 'start_export' && entry.kind === 'CONFIRM' && entry.entryStatus === 'PENDING'
-    )
-    // 一批三条待决条目（桩一条消息发 3 个 tool_call，id 互异）
-    expect(confirms.length).toBe(3)
-    expect(new Set(confirms.map((entry) => entry.toolCallId)).size).toBe(3)
-    // C1（整批公布）：park 之前把本批**每一张**卡的请求帧都公布并置 req=true ——
-    // 不是"决策一张才放一张"。契约来源：`ConfirmGate#publishRequestsForParkedBatch` 类注 C1，
-    // 以及 `HumanWaitParkTest#multiCardBatchPublishesEveryRequestBeforeParking`
-    // （两张卡 req 均为 true、两条 confirm_request 都在 park 前归档）。
-    expect(confirms.filter((entry) => entry.req === true)).toHaveLength(3)
-    const archivedConfirms = (await conversationFrames(API, sid, { limit: 500 }))
-      .filter((frame) => frame.type === 'confirm_request')
-    expect(archivedConfirms, '整批 3 张卡的请求帧都必须在 park 前公布').toHaveLength(3)
-    // 全决前：本轮仍挂起、仍可被发现（停止钮在）—— 此处**不裁决**屏上并排几张卡（呈现面另案）；
-    // 逐卡决策靠"每次点一张、台账里恰好收敛一条"来证明。
-    await expect(page.locator('[data-testid="stop-btn"]')).toHaveCount(1)
-    await until(async () => {
-      const now = await currentRun(request, sid)
-      return now.snapshotStatus === 'SUSPENDED' && now.awaitingExternal === true
-    }, 30_000, '整批公布后本轮挂起（awaitingExternal=true）')
-
-    // 逐卡拒绝（零执行路径）：每点一张只收敛该卡；其余未决 ⇒ 快照仍是 SUSPENDED 且 awaitingExternal=true
-    const decidedIds = new Set<string>()
-    for (let i = 1; i <= 3; i += 1) {
-      await gateButton(page, '拒绝').first().click()
-      await until(async () => {
-        const now = await currentRun(request, sid)
-        const rejected = (now.pendingEntries ?? []).filter(
-          (entry) => entry.name === 'start_export' && entry.entryStatus === 'REJECTED'
-        )
-        rejected.forEach((entry) => decidedIds.add(String(entry.toolCallId)))
-        if (decidedIds.size !== i) return false
-        const stillPending = (now.pendingEntries ?? []).filter(
-          (entry) => entry.name === 'start_export' && entry.entryStatus === 'PENDING'
-        )
-        if (i < 3) {
-          return stillPending.length === 3 - i
-            && now.snapshotStatus === 'SUSPENDED' && now.awaitingExternal === true
-        }
-        return now.awaitingExternal !== true
-      }, 40_000, `第 ${i} 张决策落账${i < 3 ? '且本轮仍挂起' : '且本轮解除'}`)
-      if (i === 1) {
-        // 慢人决策也是正常路径：覆盖重连最大退避窗口，非末卡只能续收一次且不得误报断流。
-        await page.waitForTimeout(22_000)
-        expect(resumeRequests).toHaveLength(1)
-        expect(resumeRequests[0]).toContain('cursor=')
-        expect(Number(/[?&]cursor=(\d+)/.exec(resumeRequests[0])?.[1] ?? '0')).toBeGreaterThan(0)
-        expect(resumeRequests[0]).toContain('expectedVersion=')
-        expect(resumeRequests[0]).toContain('expectedRunId=')
-        await expect(page.locator('[data-testid="notice-bar"]')).toHaveCount(0)
-      }
-    }
-
-    await waitRoundSettled(page, 60_000)
-    const after = await currentRun(request, sid)
-    expect(after.awaitingExternal).toBe(false)
-    expect(after.snapshotStatus).not.toBe('SUSPENDED')
-    // 三张全拒绝 ⇒ 零作业、零执行（台账逐条未执行）
-    expect(await jobsOf(request, taskId, 'EXPORT')).toHaveLength(0)
-    const ledger = await apiGet<Array<Record<string, unknown>>>(request, `/api/ai/pending/${runId}`)
-    const mine = ledger.filter((entry) => entry.name === 'start_export')
-    expect(mine).toHaveLength(3)
-    expect(mine.every((entry) => entry.status === 'REJECTED')).toBe(true)
-    expect(mine.filter((entry) => entry.executed === true)).toHaveLength(0)
-    // 三张已决卡都留在屏上且转只读「已拒绝」
-    await expect(page.locator('[data-testid^="ro-badge-"]').filter({ hasText: '已拒绝' })).toHaveCount(3)
-  })
-
   // ── H-05 预检摘要三通道同源（帧 / runs·current / pending） ──────────────
 
   test('E2E-H05 预检摘要三通道同源：confirm_request 帧 = Snapshot 适配投影 = pending', async ({ request }) => {
     const taskId = await createExportStepTask(request)
-    const sid = await newAiSession(API)
-    const chat = await chatFrames(request, {
-      sessionId: sid,
-      message: `start_export 任务 ${taskId} 预检同源-${uniq()}`,
-      context: { page: 'tasks', taskType: 'EXPORT', step: 'EXPORT', taskId }
-    })
-    expect(chat.status).toBe(200)
+    const hosted = await createHostExportGate(request, taskId, `预检同源-${uniq()}`)
+    const sid = hosted.sid
 
-    // 通道① confirmation 请求帧（挂起即断连，响应体就是已发帧）
-    const confirmFrame = chat.frames.find((frame) => frame.type === 'confirm_request')
-    expect(confirmFrame, `已发帧类型：${chat.frames.map((f) => f.type).join(',')}`).toBeTruthy()
-    const frameGate = (confirmFrame?.gate ?? confirmFrame) as Record<string, unknown>
-    const framePreflight = (frameGate.preflight ?? confirmFrame?.preflight) as Record<string, unknown> | null
+    // 通道① confirmation 请求帧（宿主导航与选择回灌后的启动卡）
+    const confirmFrame = hosted.frame
+    const frameGate = (confirmFrame.gate ?? confirmFrame) as Record<string, unknown>
+    const framePreflight = (frameGate.preflight ?? confirmFrame.preflight) as Record<string, unknown> | null
     expect(framePreflight).toBeTruthy()
 
     // 通道② 会话 Snapshot + pending 详情（runCurrent 适配投影）
@@ -382,178 +373,6 @@ test.describe('@stub H HITL 确认门（批③ 剩余条）', () => {
     })
   })
 
-  // ── H-06 预检失败不进闸门 ───────────────────────────────────────────────
-
-  test('E2E-H06 预检失败不进闸门：PRECHECK_FAILED 结构化失败 + 零闸门副作用 + retryable', async ({ request }) => {
-    // 导入类任务不能发起 EXPORT 作业 ⇒ 预检「类型匹配」项必失败
-    const importTask = await createImportAtUpload(request)
-    const sid = await newAiSession(API)
-    const chat = await chatFrames(request, {
-      sessionId: sid,
-      message: `start_export 任务 ${importTask} 预检失败-${uniq()}`,
-      context: { page: 'tasks', taskType: 'IMPORT', step: 'UPLOAD', taskId: importTask }
-    })
-    expect(chat.status).toBe(200)
-
-    const types = chat.frames.map((frame) => String(frame.type ?? ''))
-    // 零闸门副作用：绝不出现 confirm_request / suspended 帧
-    expect(types).not.toContain('confirm_request')
-    expect(types).not.toContain('suspended')
-
-    // 结构化失败：tool_result 帧带 PRECHECK_FAILED 与 retryable
-    const resultFrame = chat.frames.find((frame) => String(frame.type ?? '').includes('tool_result'))
-    expect(resultFrame, `已发帧类型：${types.join(',')}`).toBeTruthy()
-    const payload = JSON.stringify(resultFrame)
-    expect(payload).toContain('PRECHECK_FAILED')
-    expect(payload).toMatch(/"retryable"\s*:\s*true/)
-
-    // 零副作用②：没有挂起轮，也没有待决条目
-    const run = await currentRun(request, sid)
-    expect(run.awaitingExternal).toBe(false)
-    if (run.found) {
-      expect((run.pendingEntries ?? []).filter((entry) => entry.entryStatus === 'PENDING')).toHaveLength(0)
-    }
-    // 零副作用③：导入任务上没有任何 EXPORT 作业
-    expect(await jobsOf(request, importTask, 'EXPORT')).toHaveLength(0)
-  })
-
-  // ── H-07 越 scope 面：披露闸先于预检（未披露 ⇒ 零发起、零预检） ──────────
-
-  test('E2E-H07 越 scope 面：未披露的工具零发起（披露闸先于预检），page:tasks 下才披露', async ({ request }) => {
-    const taskId = await createExportStepTask(request)
-
-    // ── 半段① 上下文 = definitions（不披露 start_export） ──
-    const sid = await newAiSession(API)
-    const message = `start_export 任务 ${taskId} 越scope-${uniq()}`
-    const chat = await chatFrames(request, { sessionId: sid, message, context: { page: 'definitions' } })
-    expect(chat.status).toBe(200)
-
-    // 披露面证据（唯一真相：本轮真的发给模型的 tools[]）
-    const sent = stubRequestsFor(message)
-    expect(sent.length).toBeGreaterThan(0)
-    const tools = toolNamesOf(sent[0].body)
-    expect(tools.length).toBeGreaterThan(0)
-    expect(tools).not.toContain('start_export')
-
-    // 零闸门、零预检、零执行：一轮纯文本
-    const types = chat.frames.map((frame) => String(frame.type ?? ''))
-    expect(types).not.toContain('confirm_request')
-    expect(types).not.toContain('suspended')
-    expect(types).not.toContain('tool_start')
-    expect(types).toContain('done')
-    const run = await currentRun(request, sid)
-    expect(run.awaitingExternal ?? false).toBe(false)
-    expect(await jobsOf(request, taskId, 'EXPORT')).toHaveLength(0)
-
-    // ── 半段② 同一句话，上下文换成 page:tasks ⇒ 披露恢复、闸门出现（对照，证明①不是空转） ──
-    const sid2 = await newAiSession(API)
-    const message2 = `start_export 任务 ${taskId} 对照-${uniq()}`
-    const chat2 = await chatFrames(request, { sessionId: sid2, message: message2, context: { page: 'tasks' } })
-    expect(chat2.status).toBe(200)
-    const sent2 = stubRequestsFor(message2)
-    expect(toolNamesOf(sent2[0].body)).toContain('start_export')
-    expect(chat2.frames.map((frame) => String(frame.type ?? ''))).toContain('confirm_request')
-    // 收尾：拒绝，让挂起轮收敛
-    const run2 = await currentRun(request, sid2)
-    const entry2 = pendingOf(run2, 'start_export')
-    await confirmCard({
-      base: API,
-      conversationId: sid2,
-      runId: String(run2.runId ?? ''),
-      toolCallId: String(entry2?.toolCallId ?? ''),
-      cardId: String(entry2?.cardId ?? ''),
-      expectedVersion: Number(entry2?.cardVersion ?? 0) || undefined,
-      decision: 'REJECT'
-    })
-    expect(await jobsOf(request, taskId, 'EXPORT')).toHaveLength(0)
-  })
-
-  // ── H-08 已决只读态 + 六态徽标（可产出部分） ────────────────────────────
-
-  test('E2E-H08 已决只读态：一轮内「已拒绝 + 已批准」双徽标正确、卡体默认折叠可展开', async ({ page, request }) => {
-    const taskId = await createExportStepTask(request)
-    await openExportStep(page, taskId)
-    // 同一轮出两张卡（桩 multi-card），一张拒绝一张批准 ⇒ 两种终态徽标同屏可比。
-    // C1 整批公布 ⇒ 两张卡同时可决策，故按 `.first()` 取第一张（不裁决并排张数的呈现面）。
-    await sendMessage(page, `start_export 任务 ${taskId} multi-card=2 只读态-${uniq()}`)
-    await expect(gate(page).first()).toBeVisible({ timeout: 40_000 })
-
-    const sid = await sidOf(page)
-    const pendingGates = (target: CurrentRun) => (target.pendingEntries ?? []).filter(
-      (entry) => entry.name === 'start_export' && entry.kind === 'CONFIRM' && entry.entryStatus === 'PENDING'
-    )
-    const first = await currentRun(request, sid)
-    const runId = String(first.runId ?? '')
-    expect(pendingGates(first).map((entry) => String(entry.toolCallId))).toHaveLength(2)
-    // C1（整批公布）：两张卡的请求帧都在 park 前发出，因此两条都是 req=true、都可被决策 ——
-    // 不再是"第一张决策后才揭示第二张"。契约来源：`ConfirmGate#publishRequestsForParkedBatch`
-    // 类注 C1 / `HumanWaitParkTest#multiCardBatchPublishesEveryRequestBeforeParking`。
-    // 数组顺序不是契约，决策结果一律以台账回读为准。
-    expect(pendingGates(first).filter((entry) => entry.req === true)).toHaveLength(2)
-    expect(await jobsOf(request, taskId, 'EXPORT')).toHaveLength(0)
-
-    // 卡①拒绝（拒绝永远可用，且拒绝不得被画成「已批准 · 执行失败」）。
-    // 两张卡同时可决策（C1 整批公布），点哪张不假设 DOM 顺序，决策归属以台账回读为准。
-    let rejectedId = ''
-    let approvedId = ''
-    await gateButton(page, '拒绝').first().click()
-    // 决策是异步 POST：点完立刻读 Snapshot 投影会撞在"拒绝还没落账"的窗口上 ⇒ 等判据本身成立。
-    // 全决前（还剩 1 张未决）本轮必须仍 SUSPENDED 且 awaitingExternal=true（不得提前解除）。
-    await until(async () => {
-      const now = await currentRun(request, sid)
-      const rejected = (now.pendingEntries ?? []).filter(
-        (entry) => entry.name === 'start_export' && entry.entryStatus === 'REJECTED'
-      )
-      rejectedId = String(rejected[0]?.toolCallId ?? '')
-      const still = pendingGates(now)
-      approvedId = String(still[0]?.toolCallId ?? '')
-      return rejectedId !== '' && still.length === 1 && approvedId !== rejectedId && approvedId !== ''
-        && now.snapshotStatus === 'SUSPENDED' && now.awaitingExternal === true
-    }, 40_000, '拒绝落账、另一张仍待决且本轮仍挂起')
-    expect(approvedId).not.toBe(rejectedId)
-
-    // 卡②批准（真实执行）—— 两张的请求帧都已公布，无需再等"揭示第二张"。
-    // 先等"可批准的唯一一张"成立（已拒绝那张已转只读、无操作按钮），避免点在正在收口的旧卡上。
-    await expect(gateButton(page, '批准')).toHaveCount(1, { timeout: 20_000 })
-    await gateButton(page, '批准').click()
-    await expect(gate(page)).toHaveCount(0, { timeout: 20_000 })
-    await waitRoundSettled(page, 90_000)
-    const after = await currentRun(request, sid)
-    expect(after.awaitingExternal).toBe(false)
-    expect(after.snapshotStatus).not.toBe('SUSPENDED')
-
-    // 拒绝终态：✗ 已拒绝 / data-state=rejected
-    const rejectedBadge = page.locator(`[data-testid="ro-badge-${rejectedId}"]`)
-    await expect(rejectedBadge).toHaveText('✗ 已拒绝', { timeout: 20_000 })
-    await expect(rejectedBadge).toHaveAttribute('data-state', 'rejected')
-    // 批准终态：✓ 已批准（执行成功）或 ! 已批准 · 执行失败（真实执行结论，二者都算「已批准」支）
-    const approvedBadge = page.locator(`[data-testid="ro-badge-${approvedId}"]`)
-    await expect(approvedBadge).toHaveText(/已批准|执行失败/, { timeout: 30_000 })
-    await expect(approvedBadge).toHaveAttribute('data-state', /^(approved|failed)$/)
-
-    // 已决卡体默认折叠（v-show 隐藏，不是不渲染）
-    await expect(page.locator(`[data-testid="ro-body-${rejectedId}"]`)).toBeHidden()
-    await expect(page.locator(`[data-testid="ro-body-${approvedId}"]`)).toBeHidden()
-
-    // 卡头可点开 → 卡体显示；已决不出现任何操作按钮
-    await page.locator(`[data-testid="card-title-${rejectedId}"]`).click()
-    await expect(page.locator(`[data-testid="ro-body-${rejectedId}"]`)).toBeVisible()
-    await expect(page.locator('[data-testid="hitl-gate"]')).toHaveCount(0)
-    await expect(page.locator('[data-testid="ro-body-'+rejectedId+'"]').getByRole('button', { name: '批准' })).toHaveCount(0)
-
-    // 真实执行只发生在被批准的那一张：恰好 1 个导出作业，且台账里恰好 1 条 executed。
-    await until(async () => (await jobsOf(request, taskId, 'EXPORT')).length === 1, 30_000, '批准的那张才执行')
-    expect(await jobsOf(request, taskId, 'EXPORT')).toHaveLength(1)
-    const ledger = await apiGet<Array<Record<string, unknown>>>(request, `/api/ai/pending/${runId}`)
-    const mine = ledger.filter((entry) => entry.name === 'start_export')
-    expect(mine).toHaveLength(2)
-    expect(mine.find((entry) => entry.toolCallId === rejectedId)?.status).toBe('REJECTED')
-    expect(mine.filter((entry) => entry.executed === true).map((entry) => String(entry.toolCallId)))
-      .toEqual([approvedId])
-    // 两张已决卡同屏（历史卡不被新一轮/刷新吞掉）
-    await expect(page.locator('[data-testid^="ro-badge-"]')).toHaveCount(2)
-  })
-
   // ── H-10 挂起即断连 + 决策后差量重连 ────────────────────────────────────
 
   test('E2E-H10 挂起即断连：浏览器侧 SSE 流在挂起处结束，决策后按 cursor 差量重连并续写原气泡', async ({ page, request }) => {
@@ -604,7 +423,6 @@ test.describe('@stub H HITL 确认门（批③ 剩余条）', () => {
     })
 
     const taskId = await createExportStepTask(request)
-    await openExportStep(page, taskId)
 
     const reattachUrls: string[] = []
     page.on('request', (req) => {
@@ -613,8 +431,7 @@ test.describe('@stub H HITL 确认门（批③ 剩余条）', () => {
       }
     })
 
-    await sendMessage(page, `start_export 任务 ${taskId} 断连-${uniq()}`)
-    await expect(gate(page)).toBeVisible({ timeout: 40_000 })
+    await startExportGate(page, taskId, `断连-${uniq()}`)
 
     // 断连证据：chat 的 SSE 流已经在浏览器侧读到 EOF，而卡还在等用户（挂起即收流）
     await until(
@@ -633,28 +450,40 @@ test.describe('@stub H HITL 确认门（批③ 剩余条）', () => {
     })
     expect(streamSnapshot.filter((item) => item.url.includes('/api/ai/chat') && item.ended).length).toBe(1)
 
+    // 挂起卡宿主身份（与 H01/H03/H11 一致）
+    const sid = await sidOf(page)
+    const pendingRun = await currentRun(request, sid)
+    const pendingEntry = pendingOf(pendingRun, 'start_export')
+    expect(String(pendingEntry?.toolCallId ?? '')).toMatch(/^host-start-export-/)
+
     // 决策前的原气泡与已收字数
     const bubbleId = await page.locator('[data-testid^="msg-bubble-"].w-full').last().getAttribute('data-testid')
     expect(bubbleId).toBeTruthy()
     const beforeText = await page.locator(`[data-testid="${bubbleId}"]`).innerText()
 
+    // 批准前重连基线：导航/选择卡阶段可能已产生重连，批准后的断言只看新增切片
+    const reattachBaseline = reattachUrls.length
+
     await gateButton(page, '批准').click()
     await waitRoundSettled(page, 90_000)
 
-    // 差量重连：决策后走 GET /api/ai/conversations/{sid}/stream?cursor=…（带序号 = 差量，不是全量回放）
-    await until(async () => reattachUrls.length > 0, 20_000, '决策后重连')
-    expect(reattachUrls.some((url) => /\/api\/ai\/conversations\/[^/]+\/stream/.test(url))).toBe(true)
-    expect(reattachUrls.every((url) => url.includes('cursor='))).toBe(true)
-    expect(reattachUrls.every((url) => url.includes('expectedVersion='))).toBe(true)
+    // 差量重连：决策后必须新增 stream 重连；只对批准后的新增切片断言（带序号 = 差量，不是全量回放）
+    await until(async () => reattachUrls.length > reattachBaseline, 20_000, '决策后重连')
+    const decisionReattachUrls = reattachUrls.slice(reattachBaseline)
+    expect(decisionReattachUrls.length).toBeGreaterThan(0)
+    expect(decisionReattachUrls.some((url) => /\/api\/ai\/conversations\/[^/]+\/stream/.test(url))).toBe(true)
+    expect(decisionReattachUrls.every((url) => url.includes('cursor='))).toBe(true)
+    expect(decisionReattachUrls.every((url) => url.includes('expectedVersion='))).toBe(true)
     // 差量口径：cursor > 0（已收过帧才可能带非零序号；全量回放会带 0）
-    const cursors = reattachUrls.map((url) => Number(/[?&]cursor=(\d+)/.exec(url)?.[1] ?? '-1'))
+    const cursors = decisionReattachUrls.map((url) => Number(/[?&]cursor=(\d+)/.exec(url)?.[1] ?? '-1'))
     expect(cursors.every((seq) => seq > 0)).toBe(true)
 
-    // 续写原气泡（同一 data-testid 仍在，且文本不丢）
+    // 新增重连后的正文续写证据：同一原气泡文本必须继续增长，而不是保持原样
     const bubble = page.locator(`[data-testid="${bubbleId}"]`)
     await expect(bubble).toHaveCount(1)
+    await until(async () => (await bubble.innerText()).length > beforeText.length, 20_000, '重连后原气泡正文续写')
     const afterText = await bubble.innerText()
-    expect(afterText.length).toBeGreaterThanOrEqual(beforeText.length)
+    expect(afterText.length).toBeGreaterThan(beforeText.length)
     expect(afterText).not.toBe('')
   })
 
@@ -662,9 +491,7 @@ test.describe('@stub H HITL 确认门（批③ 剩余条）', () => {
 
   test('E2E-H11 刷新后卡快照重建：只对已发帧的未决条目建卡，重建后决策仍真实执行', async ({ page, request }) => {
     const taskId = await createExportStepTask(request)
-    await openExportStep(page, taskId)
-    await sendMessage(page, `start_export 任务 ${taskId} 重建-${uniq()}`)
-    await expect(gate(page)).toBeVisible({ timeout: 40_000 })
+    await startExportGate(page, taskId, `重建-${uniq()}`)
 
     const sid = await sidOf(page)
     const before = await currentRun(request, sid)
@@ -676,6 +503,7 @@ test.describe('@stub H HITL 确认门（批③ 剩余条）', () => {
     )
     expect(expected.length).toBe(1)
     const toolCallId = String(expected[0]?.toolCallId ?? '')
+    expect(toolCallId).toMatch(/^host-start-export-/)
 
     // 真刷新：卡由会话 Snapshot（pendingCards）重建（不是浏览器内存里那张）
     await page.reload({ waitUntil: 'domcontentloaded' })

@@ -905,7 +905,7 @@ test.describe('@real 16 KQC 真模型（CI 手工触发；本地不跑）', () =
       for (let turn = 1; turn <= 6; turn += 1) {
         const round = await chatRound(
           sid,
-          `第 ${turn} 轮：分别用 get_config_def 查询 CURRENCY、DOC_TYPE、APPROVE_ROLE 三个配置定义的字段详情`
+          `第 ${turn} 轮：分别用 get_config_def 查询 MERP_HTAX_SS_040、MERP_HTAX_SS_050、MERP_HTAX_SS_060 三个配置定义的字段详情`
             + '（三个编码各调用一次工具，不要合并成一次），再用一句话复述上一轮结论。'
         )
         // 真模型轮可能不给 done（HTTP 409 会话门 / 上游 error 终帧 / 空流）—— 红时把

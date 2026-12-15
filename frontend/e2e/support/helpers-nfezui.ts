@@ -7,6 +7,7 @@
  */
 import { expect, type APIRequestContext, type Page } from '@playwright/test'
 import { aiRequestOptions, pageSessionId } from './ai-identity'
+import { E2E_DEF_CODE } from './helpers'
 
 export const NFEZUI_API = process.env.E2E_API_BASE ?? `http://127.0.0.1:${process.env.E2E_BACKEND_PORT ?? '19130'}`
 export const NFEZUI_DEGRADED_API = process.env.E2E_DEGRADED_API_BASE
@@ -191,7 +192,8 @@ export async function listTasks(request: APIRequestContext, size = 200): Promise
 
 /** 造一条任务（Z 域视图夹具）。 */
 export async function createTask(request: APIRequestContext, title: string, type = 'EXPORT'): Promise<TaskRow> {
-  const res = await request.post(`${NFEZUI_API}/api/tasks`, { data: { type, title } })
+  const path = '/api/tasks'
+  const res = await request.post(`${NFEZUI_API}${path}`, aiRequestOptions(path, { data: { type, title } }))
   if (!res.ok()) throw new Error(`POST /api/tasks => HTTP ${res.status()} ${await res.text()}`)
   const json = (await res.json()) as ApiEnvelope<TaskRow>
   const row = (json.data ?? json) as TaskRow
@@ -203,7 +205,8 @@ export async function createTask(request: APIRequestContext, title: string, type
 export async function deleteAllTasks(request: APIRequestContext): Promise<number> {
   let removed = 0
   for (const task of await listTasks(request)) {
-    const res = await request.delete(`${NFEZUI_API}/api/tasks/${task.id}`)
+    const path = `/api/tasks/${task.id}`
+    const res = await request.delete(`${NFEZUI_API}${path}`, aiRequestOptions(path))
     if (res.ok()) removed += 1
   }
   return removed
@@ -321,16 +324,20 @@ export async function storeEval<T>(
   }, { source: fn.toString(), payload: arg })
 }
 
-/** 造一个「上传配置」步、已勾选 DOC_TYPE 的导入任务（界面原语区域的宿主）。 */
-export async function createImportTaskAtUpload(request: APIRequestContext, defCode = 'DOC_TYPE'): Promise<number> {
-  const task = await request.post(`${NFEZUI_API}/api/tasks`, {
+/** 造一个「上传配置」步、已勾选真实税种定义的导入任务（界面原语区域的宿主）。 */
+export async function createImportTaskAtUpload(request: APIRequestContext, defCode = E2E_DEF_CODE): Promise<number> {
+  const taskPath = '/api/tasks'
+  const task = await request.post(`${NFEZUI_API}${taskPath}`, aiRequestOptions(taskPath, {
     data: { type: 'IMPORT', title: `NFEZUI-UP-${Date.now()}` }
-  })
+  }))
   if (!task.ok()) throw new Error(`POST /api/tasks => HTTP ${task.status()}`)
   const json = (await task.json()) as ApiEnvelope<{ id: number }>
   const id = (json.data ?? json) as unknown as number | { id: number }
   const taskId = typeof id === 'number' ? id : id.id
-  const selected = await request.post(`${NFEZUI_API}/api/tasks/${taskId}/select-defs`, { data: { defCodes: [defCode] } })
+  const selectPath = `/api/tasks/${taskId}/select-defs`
+  const selected = await request.post(`${NFEZUI_API}${selectPath}`, aiRequestOptions(selectPath, {
+    data: { defCodes: [defCode] }
+  }))
   if (!selected.ok()) throw new Error(`select-defs => HTTP ${selected.status()} ${await selected.text()}`)
   return taskId
 }

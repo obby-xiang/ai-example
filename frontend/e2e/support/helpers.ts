@@ -3,7 +3,7 @@
  * 断言面一律 data-testid / 终态文本（设计稿 §0.2 A 级纪律）。
  */
 import { expect, type APIRequestContext, type Page } from '@playwright/test'
-import { aiHeaders, pageSessionId } from './ai-identity'
+import { aiRequestOptions, pageSessionId } from './ai-identity'
 import { legacyCurrentRun, type LegacyCurrentRun } from './conversation'
 
 export const API = process.env.E2E_API_BASE ?? `http://127.0.0.1:${process.env.E2E_BACKEND_PORT ?? '18330'}`
@@ -11,6 +11,8 @@ export const DEGRADED_API = process.env.E2E_DEGRADED_API_BASE
   ?? `http://127.0.0.1:${process.env.E2E_DEGRADED_BACKEND_PORT ?? '18331'}`
 export const DEGRADED_APP = process.env.E2E_DEGRADED_APP
   ?? `http://127.0.0.1:${process.env.E2E_DEGRADED_APP_PORT ?? '18402'}`
+
+export const E2E_DEF_CODE = 'MERP_HTAX_SS_050'
 
 /** 桩 turn-text 的确定性文本（事实源 = scripts/ci/stub-upstream.mjs 的 TURN_TEXT）。 */
 export const TURN_TEXT = '命名轮蓝本：这是一段确定性文本，用于验证纯文本流的帧序完整性（start 恰 1 / delta ≥ 1 / done 恰 1），'
@@ -21,14 +23,13 @@ export function apiUrl(path: string, base = API): string {
 }
 
 /**
- * 统一 HTTP 取值口：AI 对话数据面（`/api/ai` 下除 health/tools/tenants 与
- * providers/models/settings 子树）**自动带身份头**；业务数据与模型配置原样不加。
+ * 统一 HTTP 取值口：AI 对话数据面与任务/作业业务面**自动带身份头**；
+ * health/tools/tenants 与 providers/models/settings 子树保持公共排除。
  * 会话级只读接口（snapshot/events/feedback/stream）返回裸 JSON，走 `support/conversation.ts`。
  */
 async function data<T>(request: APIRequestContext, method: 'get' | 'post' | 'put', path: string, body?: unknown): Promise<T> {
-  const headers = aiHeaders(path)
-  const options = { ...(body === undefined ? {} : { data: body }), ...(Object.keys(headers).length > 0 ? { headers } : {}) }
-  const res = await request[method](apiUrl(path), Object.keys(options).length === 0 ? undefined : options)
+  const options = aiRequestOptions(path, body === undefined ? {} : { data: body })
+  const res = await request[method](apiUrl(path), options)
   if (!res.ok()) throw new Error(`${method.toUpperCase()} ${path} => HTTP ${res.status()} ${await res.text()}`)
   const json = (await res.json()) as { success?: boolean; data?: T }
   if (json.success === false) throw new Error(`${method.toUpperCase()} ${path} => success=false`)
@@ -57,22 +58,48 @@ export async function waitJob(request: APIRequestContext, jobId: number, timeout
   throw new Error(`作业 #${jobId} 未在 ${timeoutMs / 1000}s 内到达终态`)
 }
 
+interface ExportFilterSchema {
+  currentValues?: Array<Record<string, unknown>>
+  revision?: number | string | null
+  fingerprint?: string
+}
+
+/** 用当前筛选 schema 的完整快照创建 EXPORT 作业；通用 PUT step=EXPORT 已退休。 */
+export async function createExportJob(request: APIRequestContext, taskId: number): Promise<JobView> {
+  const schema = await api.get<ExportFilterSchema>(request, `/api/tasks/${taskId}/export-filter-schema`)
+  if (!Array.isArray(schema.currentValues) || schema.currentValues.length === 0) {
+    throw new Error(`任务 #${taskId} 的 export-filter-schema 缺少 currentValues`)
+  }
+  if (schema.revision === null || schema.revision === undefined || !schema.fingerprint) {
+    throw new Error(`任务 #${taskId} 的 export-filter-schema 缺少 revision/fingerprint`)
+  }
+  const input = {
+    taskId,
+    items: schema.currentValues,
+    revision: schema.revision,
+    fingerprint: schema.fingerprint
+  }
+  return api.post<JobView>(request, `/api/tasks/${taskId}/jobs`, { jobType: 'EXPORT', input })
+}
+
 /** 造一个"可发布"的导入任务：模板 xlsx → 上传 → PRECHECK 通过 → step=PUBLISH。 */export async function createPublishableImportTask(request: APIRequestContext): Promise<number> {
   const task = await api.post<{ id: number }>(request, '/api/tasks', { type: 'IMPORT', title: `E2E-PUB-${Date.now()}` })
   const id = task.id
-  await api.post(request, `/api/tasks/${id}/select-defs`, { defCodes: ['DOC_TYPE'] })
-  const template = await request.get(apiUrl(`/api/tasks/${id}/files/templates?codes=DOC_TYPE`))
+  await api.post(request, `/api/tasks/${id}/select-defs`, { defCodes: [E2E_DEF_CODE] })
+  const templatePath = `/api/tasks/${id}/files/templates?codes=${E2E_DEF_CODE}`
+  const template = await request.get(apiUrl(templatePath), aiRequestOptions(templatePath))
   if (!template.ok()) throw new Error(`模板下载失败：HTTP ${template.status()}`)
   const bytes = await template.body()
-  const upload = await request.post(apiUrl(`/api/tasks/${id}/files/upload`), {
+  const uploadPath = `/api/tasks/${id}/files/upload?defCodes=${E2E_DEF_CODE}`
+  const upload = await request.post(apiUrl(uploadPath), aiRequestOptions(uploadPath, {
     multipart: {
       file: {
-        name: 'DOC_TYPE_e2e.xlsx',
+        name: `${E2E_DEF_CODE}_e2e.xlsx`,
         mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         buffer: bytes
       }
     }
-  })
+  }))
   if (!upload.ok()) throw new Error(`上传失败：HTTP ${upload.status()} ${await upload.text()}`)
   const job = await api.post<JobView>(request, `/api/tasks/${id}/jobs`, { jobType: 'PRECHECK' })
   const final = await waitJob(request, job.id)
@@ -81,70 +108,20 @@ export async function waitJob(request: APIRequestContext, jobId: number, timeout
   return id
 }
 
-/** 造一个停在「上传配置」步、已勾选 DOC_TYPE 的导入任务（上传区按钮因此可用）。 */
+/** 造一个停在「上传配置」步、已勾选真实税种定义的导入任务（上传区按钮因此可用）。 */
 export async function createImportTaskAtUpload(request: APIRequestContext): Promise<number> {
   const task = await api.post<{ id: number }>(request, '/api/tasks', { type: 'IMPORT', title: `E2E-UP-${Date.now()}` })
   const id = task.id
-  await api.post(request, `/api/tasks/${id}/select-defs`, { defCodes: ['DOC_TYPE'] })
+  await api.post(request, `/api/tasks/${id}/select-defs`, { defCodes: [E2E_DEF_CODE] })
   return id
 }
 
-/** 造一个「上传配置」步且已有上传文件的导入任务（表格出现在该页，任务未终态 ⇒ 可写）。 */
-export async function createUploadedImportTask(request: APIRequestContext, defCode = 'CURRENCY'): Promise<number> {
-  const task = await api.post<{ id: number }>(request, '/api/tasks', { type: 'IMPORT', title: `E2E-UP-${Date.now()}` })
-  const id = task.id
-  await api.post(request, `/api/tasks/${id}/select-defs`, { defCodes: [defCode] })
-  const template = await request.get(apiUrl(`/api/tasks/${id}/files/templates?codes=${defCode}`))
-  if (!template.ok()) throw new Error(`模板下载失败：HTTP ${template.status()}`)
-  const bytes = await template.body()
-  const upload = await request.post(apiUrl(`/api/tasks/${id}/files/upload`), {
-    multipart: {
-      file: {
-        name: `${defCode}_e2e.xlsx`,
-        mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        buffer: bytes
-      }
-    }
-  })
-  if (!upload.ok()) throw new Error(`上传失败：HTTP ${upload.status()} ${await upload.text()}`)
-  return id
-}
-
-/** 用「真导出结果」当导入文件：保证表里有业务行（模板可能只有表头）。 */
-export async function createSheetImportTask(request: APIRequestContext, defCode = 'CURRENCY'): Promise<number> {
-  const exportTask = await api.post<{ id: number }>(request, '/api/tasks', { type: 'EXPORT', title: `E2E-SRC-${Date.now()}` })
-  await api.post(request, `/api/tasks/${exportTask.id}/select-defs`, { defCodes: [defCode] })
-  await api.put(request, `/api/tasks/${exportTask.id}/step`, { step: 'EXPORT' })
-  const job = await api.post<JobView>(request, `/api/tasks/${exportTask.id}/jobs`, { jobType: 'EXPORT' })
-  const final = await waitJob(request, job.id)
-  if (final.status !== 'COMPLETED') throw new Error(`源导出作业终态 ${final.status}`)
-  const file = await request.get(apiUrl(`/api/tasks/${exportTask.id}/files/${defCode}`))
-  if (!file.ok()) throw new Error(`导出文件下载失败：HTTP ${file.status()}`)
-  const bytes = await file.body()
-
-  const task = await api.post<{ id: number }>(request, '/api/tasks', { type: 'IMPORT', title: `E2E-UP-${Date.now()}` })
-  const id = task.id
-  await api.post(request, `/api/tasks/${id}/select-defs`, { defCodes: [defCode] })
-  const upload = await request.post(apiUrl(`/api/tasks/${id}/files/upload`), {
-    multipart: {
-      file: {
-        name: `${defCode}_e2e.xlsx`,
-        mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        buffer: bytes
-      }
-    }
-  })
-  if (!upload.ok()) throw new Error(`上传失败：HTTP ${upload.status()} ${await upload.text()}`)
-  return id
-}
-
-/** 造一个已导出完成的 EXPORT 任务（结果表格 = CURRENCY）。 */
+/** 造一个已导出完成的 EXPORT 任务（结果表格 = 当前税种定义）。 */
 export async function createExportedTask(request: APIRequestContext): Promise<number> {
   const task = await api.post<{ id: number }>(request, '/api/tasks', { type: 'EXPORT', title: `E2E-SHEET-${Date.now()}` })
   const id = task.id
-  await api.post(request, `/api/tasks/${id}/select-defs`, { defCodes: ['CURRENCY'] })
-  await api.put(request, `/api/tasks/${id}/step`, { step: 'EXPORT' })
-  const job = await api.post<JobView>(request, `/api/tasks/${id}/jobs`, { jobType: 'EXPORT' })
+  await api.post(request, `/api/tasks/${id}/select-defs`, { defCodes: [E2E_DEF_CODE] })
+  const job = await createExportJob(request, id)
   const final = await waitJob(request, job.id)
   if (final.status !== 'COMPLETED') throw new Error(`EXPORT 终态 ${final.status}`)
   return id
