@@ -245,7 +245,7 @@ describe('L-91 渲染：思考块独立成框、可折叠、不混入正文', ()
 // ── ④ #3：思考卡呼吸与独立滚动 ──────────────────────────────────────────────
 
 describe('#3 思考卡呼吸状态', () => {
-  it('live 思考复用既有呼吸类，message_end 后图标与标题都移除', async () => {
+  it('live 仅标题呼吸，图标静态；message_end 后标题移除呼吸', async () => {
     const message = messageWithReasoning('正在思考', '')
     message.streaming = true
     message.done = false
@@ -255,8 +255,9 @@ describe('#3 思考卡呼吸状态', () => {
     const wrapper = await mountPanel([message])
     const toggle = wrapper.find('[data-testid^="reasoning-toggle-"]')
     const blockId = toggle.attributes('data-testid')!.replace('reasoning-toggle-', '')
-    expect((toggle.element.firstElementChild as HTMLElement).classList.contains('animate-breathe')).toBe(true)
-    expect((toggle.element.firstElementChild as HTMLElement).classList.contains('motion-reduce:animate-none')).toBe(true)
+    const liveIcon = toggle.element.firstElementChild as HTMLElement
+    expect(liveIcon.classList.contains('animate-breathe')).toBe(false)
+    expect(liveIcon.classList.contains('motion-reduce:animate-none')).toBe(false)
     expect(wrapper.get(`[data-testid="reasoning-title-${blockId}"]`).classes())
       .toEqual(expect.arrayContaining(['animate-breathe-text', 'motion-reduce:animate-none']))
 
@@ -271,8 +272,9 @@ describe('#3 思考卡呼吸状态', () => {
     await wrapper.vm.$nextTick()
 
     const settled = wrapper.find('[data-testid^="reasoning-toggle-"]')
-    expect((settled.element.firstElementChild as HTMLElement).classList.contains('animate-breathe')).toBe(false)
-    expect((settled.element.firstElementChild as HTMLElement).classList.contains('motion-reduce:animate-none')).toBe(false)
+    const settledIcon = settled.element.firstElementChild as HTMLElement
+    expect(settledIcon.classList.contains('animate-breathe')).toBe(false)
+    expect(settledIcon.classList.contains('motion-reduce:animate-none')).toBe(false)
     expect(wrapper.get(`[data-testid="reasoning-title-${blockId}"]`).classes())
       .not.toContain('animate-breathe-text')
     expect(wrapper.get(`[data-testid="reasoning-title-${blockId}"]`).classes())

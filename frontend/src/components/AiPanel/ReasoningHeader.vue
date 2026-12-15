@@ -65,7 +65,7 @@ const bodyId = computed(() => `reasoning-body-${props.blockId}`)
     @click="emit('toggle')"
   >
     <span
-        :class="['flex h-[24px] w-[24px] flex-none items-center justify-center text-[#8b949e]', isLive ? 'animate-breathe motion-reduce:animate-none' : '']"
+        class="flex h-[24px] w-[24px] flex-none items-center justify-center text-[#8b949e]"
         aria-hidden="true"
     >
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" focusable="false">
