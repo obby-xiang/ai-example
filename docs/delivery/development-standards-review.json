@@ -264,6 +264,67 @@
           "reason": "已逐文件逐 hunk 核对最终暂存 diff 与 K3 agent-1817 终审、DeepSeek agent-294 独立审查及注释报告一致性；IDEA MCP Reformat Code 对两个生产 Java 文件返回 ok 且格式化后 hunk 不变；真实 IDEA Maven 编译命令编译 418 个源文件 BUILD SUCCESS，日志见 compile-b6-preclosed-commit.log；B6Batch2ARealRedisTest 仅暂存 4 项预闭环卡测试及 helper，历史 RED/GREEN/相邻 3 项日志见 red-preclosed-card-approve.log、green-preclosed-card-tests.log、green-preclosed-card-adjacent.log，提交后回归复测将另行记录；H10 与真实模型服务 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:4e8fc3c0d6bd03c40e984176456a99bcc4a515dc9ae62d6dff1c2530dd610933",
+      "status": "reviewed",
+      "reason": "对当前暂存区唯一纳管生产文件 RecoveryCoordinator.java（195 insertions / 37 deletions，全部位于已批准权限链范围内）逐文件逐 hunk 复核：延续既有 continuation lease 获取与清理、continuation 驱动前组合写门复核、旧 run startDriveRenewal 局部异常捕获、dispatchApprovedNewRun 新 lease 获取及失败字段对齐、新 lease 注销处置、RunParkedException 与 StreamViolationException 原样上抛的权限链，并在本轮补齐四项审查要求——新 run lease 在派发前显式登记续租、新 lease 失败结果保留 outcome/code 并保持主 runId 为旧 run 与 newRunId 字段为新 run、execute 中 startDriveRenewal 异常记录 WARN 并返回 UNAVAILABLE（executeWithClaim 与其控制信号在 catch 之外）、dispatchApprovedNewRun 通用运行时异常清理新上下文与新 lease 后返回 UNAVAILABLE。K3 终审 agent-1817 APPROVED、DeepSeek 独立复审 agent-294 APPROVED 与施工报告一致，未发现超范围 hunk。已执行 IDEA MCP Reformat Code，格式化仅调整 terminal commit persisted state mismatch 日志字符串拼接一行的缩进，复核 diff 无其他变化且 git diff --check 通过；真实 IDEA Maven 编译重新编译 418 个源文件 BUILD SUCCESS，日志见 <local-log-dir>/compile-round7-recovery-commit.log。RecoveryCoordinatorExecuteAuthorityTest.java 为新增测试且不计入规范指纹；历史 RED 8 项中 4 失败 1 错误、GREEN 目标类 8/8、权限回归 12 类 154 项全绿证据见 <local-log-dir>/red-round7-execute-authority.log、<local-log-dir>/green-round7-execute-authority.log、<local-log-dir>/green-round7-authority-regression.log，提交后回归复测另行记录；H10 与真实模型服务本记录时 NOT_RUN。",
+      "reviewedAt": "2026-12-15T02:58:10.000Z",
+      "reviewer": "K3 agent-1817 终审 APPROVED；DeepSeek agent-294 独立复审 APPROVED；DeepSeek agent-301 按暂存区提交",
+      "specChanges": [
+        {
+          "change": "RecoveryCoordinator.dispatchApprovedNewRun 取得新 run lease 后在 dispatchDriveAsync 前显式调用 startDriveRenewal(newLeaseState, newRun)；新 lease 获取失败时保留 outcome/code/conversationId/cardId/cardStatus 并将主 runId 设为旧 run、newRunId 字段设为新 run；try 内运行时异常改为记录 WARN、清理新上下文与新 lease 后返回 UNAVAILABLE。",
+          "reason": "旧实现仅复用 dispatchDriveAsync 而不登记新 run lease 续租，长驱动可能丢失 lease/fence；新 lease 失败结果的主 runId 与决策所属旧 run 不一致；运行时异常直接外抛缺少结构化失败出口。",
+          "impact": "新 run 正常创建、lease 获取、写门复核、派发与成功返回 APPROVED 的路径不变；新 lease 登记续租为新增保障；CLAIM_HELD/LEASE_UNAVAILABLE 等失败仍保留原 outcome/code 且主 runId 统一为旧 run；新上下文与新 lease 由失败分支清理，旧上下文与 claim 仍由 execute finally 清理一次。"
+        },
+        {
+          "change": "RecoveryCoordinator.execute 将 startDriveRenewal(leaseState, run) 单独包裹 RuntimeException 捕获，WARN 保留异常对象与 conversationId/runId 并返回 UNAVAILABLE，finally 既有清理不变。",
+          "reason": "续租登记失败属于驱动前的前置失败，需要失败关闭并返回结构化结果，同时不得把 executeWithClaim 及 RunParkedException/StreamViolationException 控制信号纳入该 catch。",
+          "impact": "续租登记成功后的写门、批准结算、异步派发、lease/claim/context 清理与成功结果不变；续租登记异常时旧 lease 仍按 created/owner/epoch 所有权停止续租并释放、claim 释放且返回 UNAVAILABLE。"
+        },
+        {
+          "change": "RecoveryCoordinator 延续已批准的 continuation lease 权限链：acquireContinuationLease 获取 run lease 并映射 CLAIM_HELD/UNAVAILABLE/LEASE_UNAVAILABLE；continuation 驱动每次尝试前复核 isWritePermitted 组合写门；cleanupContinuationPermissions 统一清理 context/registry/lease/claim；终态提交后读回校验持久状态。",
+          "reason": "保证 continuation 与显式 execute 在跨实例租约、claim、fence 和终态持久化上的授权一致，任何丢租、fence 前进或 claim 失效均失败关闭，避免无权限驱动或误报成功。",
+          "impact": "正常持租且写门有效的驱动/归档路径保持不变；无权限或基础设施异常返回 UNAVAILABLE/CLAIM_HELD 并清理自有租约与 claim，不新增数据库访问或兼容分支，不改变 Lua 校验。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RecoveryCoordinator.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核当前暂存 diff：execute 复用 acquireContinuationLease、同步 runEpoch、仅对 startDriveRenewal 局部 catch RuntimeException 并返回 UNAVAILABLE、finally 仅在 claim 非空时清理上下文/lease/claim；acquireContinuationLease 与 dispatchContinuationWithLease 保持租约/claim/写门/清理链并调用 startDriveRenewal；dispatchApprovedNewRun 在新 lease 失败时重建结果保留 outcome/code 且主 runId=旧 run、newRunId=新 run，成功后先 startDriveRenewal 再 dispatchDriveAsync，执行器拒绝或运行时异常均清理新上下文与新 lease；isContinuationWritableForDrive 与 cleanupContinuationPermissions、terminal commit 读回校验均属已批准权限链。IDEA Reformat 后仅一处字符串拼接缩进变化，已复核无额外 hunk。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "本批未新增依赖、import、配置或工具库；RecoveryCoordinator 继续复用已有 LeaseService、ClaimCoordinator、StringUtils、Objects、RunStore 与既有 RunningLeaseState/startDriveRenewal 机制，不新增第二套续租或清理实现。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "修改保持现有 Java 21 风格、record 与方法签名，使用局部变量、@Nullable 与空值安全判空，不新增废弃 API 或兼容分支；生产文件经 IDEA MCP Reformat Code，格式化差异仅一处缩进且已复核。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "所有新增 catch 均以 WARN 记录 Throwable 与 conversationId/runId/newRunId 等上下文并失败关闭返回 UNAVAILABLE；startDriveRenewal 捕获范围仅限自身，executeWithClaim 与 RunParkedException/StreamViolationException 控制信号不被吞，清理链异常各自 WARN 且不阻断后续释放。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批仅修改后端权限协调器，不涉及前端组件、用户可见文案、确认卡片、i18n 或 ToC 交互路径；失败结果仅通过既有 RecoveryExecutionResult 契约表达。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "本批涉及既有 run lease、会话 claim、fence 与异步驱动清理：新 run lease 登记续租复用 3 参 markDriving 与 created/owner/epoch 所有权；失败出口保留 CLAIM_HELD/LEASE_UNAVAILABLE 并清理自有租约与 claim；未修改 Redis 键、TTL、Lua 脚本或数据库访问，不引入跨槽操作或拓扑分支。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批未修改 JSON/SSE 帧结构、Unicode 解码、文本截断、字素簇或流解析逻辑；改动仅涉及权限租约、claim 与执行结果分支。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "已核对 K3 终审 agent-1817 APPROVED、DeepSeek 独立复审 agent-294 APPROVED 与施工报告，并逐 hunk 复核最终暂存 RecoveryCoordinator.java 均在批准链范围内；IDEA Reformat 后 diff 仅一处缩进并再次核对；真实 IDEA Maven 编译 418 个源文件 BUILD SUCCESS，日志见 <local-log-dir>/compile-round7-recovery-commit.log；RecoveryCoordinatorExecuteAuthorityTest.java 作为测试代码排除于指纹，历史 RED/GREEN 及 154 项回归日志见 <local-log-dir>/red-round7-execute-authority.log、<local-log-dir>/green-round7-execute-authority.log、<local-log-dir>/green-round7-authority-regression.log，提交后回归与 H10 另行记录；未运行真实模型服务与全量测试。"
+        }
+      }
     }
   ]
 }
