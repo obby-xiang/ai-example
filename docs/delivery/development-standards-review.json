@@ -3886,6 +3886,132 @@
           "reason": "独立只读复核后执行最小集成修复：修复前干净归档 ToolPreflightServiceTest 因 takesValue 不存在编译失败；修复后干净归档编译通过并复跑该测试 72 项（7 failures/4 errors，逐项记录在 emergency-after-toolpreflight.log）。推送后将在新 HEAD 干净归档执行完整 testCompile 及 ToolPreflightServiceTest、config 58、相关 115、purge 80、WebConfig 10 并如实报告失败与未执行项，不虚报全绿。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:e4c00062890e96867ab2ed0cae9a0e945ba9c6a0deb4eabb4610f8547fbde42a",
+      "status": "reviewed",
+      "reason": "续跑通知与滚动恢复闭环提交：依据同目录独立终审报告 k3-final-review.md 末尾三个恢复阻断返修 FINAL=APPROVED 与 report.md 证据，不重复方案审查；逐 hunk 暂存并 reverse-check 确认仅包含 13 个续跑/通知/租约接线生产文件与对应测试，未包含其他 ai/run、ai/gate、ai/memory、ai/session 规范整改文件、暂存区外改动或后端生成物；LeaseService 的 BooleanUtils/Strings 预存规范整改 hunk、RunStore 的 StringUtils.trim 预存 hunk 已从暂存区反向剔除，保留在工作树未提交。核对实现包含全局 due 先行、双判据与 PENDING_UNKNOWN、owner+epoch 精确退订与 LOST/TTL 清理、发布/回调 woke=false、1/2/4/8/16/32 秒 63 秒链、启动扫描异步有界后续与 forceTakeover 传递、isResuming、@Lazy 断环、真实 Spring 装配及 RUNNING zombie 接管。生产 Java 已执行 IDEA Reformat，实际差异仅为 ResumeNotifyTrigger 的 Javadoc 参数对齐，已审阅确认无语义变化。真实证据：green-k3-compile.log testCompile RC=0；green-k3.log 91/91（Failures 0/Errors 0/Skipped 0）；真实 Redis 6391 的 ResumeRecoveryRedisIntegrationTest 8/8 与 RedisResumeNotifyRedisTest 1/1；ResumeNotifyAssemblyContextTest 真实 Spring 装配通过；StartupResumeRuntimeRecoveryTest 验证已决 SUSPENDED 外部项真实 sweep 续跑及 RUNNING/仅 BACKEND/未决边界，StartupResumeFollowUpTest 验证 zombieRunning=true 六拍 forceTakeover 链。Cluster/多实例滚动与真实 Redis 30 秒 TTL 自然等待仍为 NOT_RUN，不冒充通过。",
+      "reviewedAt": "2026-12-15T22:55:20+08:00",
+      "reviewer": "agent-408 / DeepSeek/deepseek-flash（续跑通知与滚动恢复提交执行者）",
+      "specChanges": [
+        {
+          "change": "决策/前端结果/取消/dismiss/超时接受前先行注册全局 ai:recovery:due（完整 tenant/user/runId，失败按 AI_REDIS_UNAVAILABLE 拒绝），回执后补偿身份 due 并在全局发现时补建身份 member；恢复扫描以严格 pending 读取区分 PENDING_UNKNOWN，失败时既不 defer 也不执行；分离禁止 defer 与允许续跑判据并在快照写/defer 并发后复核提前 due。",
+          "reason": "关闭决策刚落库后候选被 180 秒 defer 或被发现成无外部项的竞态，确保已决决策立即可恢复且未决/未知状态不执行。",
+          "impact": "影响 RunStore 恢复索引脚本与字段、ConfirmGate 决策路径、ResumeService 恢复投影与 StartupResumeRunner 跳过分类；未改变既有持久 key/成员格式/TTL，未引入新索引或容量上限；未决 PENDING_UNRESOLVED 与终态/取消约束保持。"
+        },
+        {
+          "change": "新增 ai:resume-notify 专用 Redis Pub/Sub 通知：决策回执后按身份发布 runId 载荷，LeaseService 在取租/交棒/丢租/释放/删除及终态释放时按 owner+epoch 注册与精确退订，监听回调经 Redis 真值复核租约/fence/快照/pending 后以 woke=false、fromNotify=true 经有界执行器派发 triggerResume；LOST 回调立即退订，TTL 到期由复用 aiResumeLeaseRetryScheduler 的按 epoch 有界复核清理，UNAVAILABLE 保留；RedisResumeNotifyTruth 以 @Lazy RunStore 断开构造期循环依赖。",
+          "reason": "让持租实例秒级感知非持租实例落库结果，避免陈旧订阅与旧 epoch 累积，并解决默认禁止循环引用下应用无法启动的装配阻断。",
+          "impact": "新增 5 个独立通知端口/实现类与监听组件，复用现有 Redis Pub/Sub、有界执行器与调度器；发布/订阅失败只 WARN 不影响 POST；通知只作调度提示，执行事实仍由 pending/lease/fence/claim/幂等记录裁决。"
+        },
+        {
+          "change": "LEASE_HELD_ELSEWHERE 改为既有 retryScheduler 上的 1/2/4/8/16/32 秒共 6 次有界探测（63 秒），耗尽不 rearm；启动扫描遇 LEASE_HELD_ELSEWHERE 创建携带完整身份的异步有界后续任务并传递 forceTakeover/zombie 标记，单飞让位改为异步重试不在 sweepExecutor 内 sleep；ResumeService 增加只读 isResuming，ConfirmGate 续租复核要求本进程仍有执行体或 active latch。",
+          "reason": "覆盖默认 30 秒租约 TTL 与持租者崩溃后的接管空窗，修复 zombie RUNNING 首次 forceTakeover=true 后续拍丢失导致永远 ALREADY_RUNNING 的阻断，并避免无执行体持续续租。",
+          "impact": "变更 ConfirmGate 租约重试与续租存活判据、StartupResumeRunner 启动后续任务与让位调度、ResumeService 只读状态口；保留 retryDispatch 既有 15 次预算、120 秒 sweep、到期收敛与 unresolvedEnding，不新增线程池或持久重试计数。"
+        },
+        {
+          "change": "运行期 sweep 对已决 SUSPENDED 且存在非 BACKEND 外部项的禁止 defer 候选豁免 180 秒业务活动年龄门槛；普通 RUNNING 与仅 BACKEND 项候选中仍保持原 180 秒窗口。",
+          "reason": "关闭决策刚落库的已决 SUSPENDED 在运行期扫描被判 ACTIVE 而等待 180 秒的 K3 阻断，同时保留 lease/live-subscriber/取消/终态/未决约束。",
+          "impact": "仅影响 StartupResumeRunner.processRuntimeResume/isDeadWithoutDriver 与 ResumeService recoveryRun 的 hasExternalItem 投影；复核仍按 leaseHeld、本进程真实订阅者、取消、终态、PENDING_UNRESOLVED 与读取失败 fail-closed 执行。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：新增可选 ResumeNotifyBus 注入与 setter、markDecisionRecoveryDue/afterDecisionReceipt/publishResumeNotify 接入决策、前端结果、取消、dismiss、超时路径；isStillDriving 增加 service.isResuming/hasActiveLatch 复核；triggerResume 改 public 供有界通知派发；scheduleLeaseRetry 改为 1/2/4/8/16/32 秒原子计数链并在 clearRunState 清理；未改既有幂等、回执顺序与 retryDispatch 预算。IDEA Reformat 该文件无差异。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/LeaseService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅续跑通知接线：新增 RunKeyScope import、ResumeNotifyListener 可选注入与 notifyResumeRegister/Lost/Unavailable/Released/IfAcquired/notifyRunDeleted；在 acquire、markDriving、verifyHeld、renewState、isReleased LOST/UNAVAILABLE/释放分支同步精确通知；通知异常只 WARN 不影响租约结果。预存 BooleanUtils/Strings/probe/日志规范整改 hunk 未纳入暂存区。IDEA Reformat 该文件无差异。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RedisResumeNotifyBus.java",
+          "status": "checked",
+          "reason": "新增专用 Pub/Sub 实现：频道 ai:resume-notify:<tenant>:<user>:<runId>，publish 仅发送 runId，subscribe 复用 StringRedisTemplate 连接工厂与 aiResumeTrigger 有界执行器，懒启动 RedisMessageListenerContainer，失败/关闭只 WARN；不新增线程池、不复用 ai:wake。IDEA Reformat 无差异。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RedisResumeNotifyTruth.java",
+          "status": "checked",
+          "reason": "新增 Redis 真值复核：verifyLease 走 LeaseService.verifyHeld(owner,epoch) 并要求 fenceEpoch==epoch，UNAVAILABLE/LOST 区分；isResumeReady 复用 ResumeRecoveryPolicy.isResumeAllowed（SUSPENDED 且无 PENDING 非 BACKEND 项）；RunStore 构造参数使用 @Lazy 断开 Spring 循环引用，异常按不可派发处理并 WARN。IDEA Reformat 无差异。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeNotifyBus.java",
+          "status": "checked",
+          "reason": "新增通知总线端口：定义 tenant/user/runId 维度的 ai:resume-notify 频道、publish 与可关闭 Subscription subscribe 契约，不承载执行事实。IDEA Reformat 无差异。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeNotifyListener.java",
+          "status": "checked",
+          "reason": "新增并复核：@Component；按 identity+runId+owner+epoch 幂等注册与精确退订；dispatch 在真值 LOST 时立即 onLeaseLost 退订、UNAVAILABLE 不误退、HELD+ready 后仅触发 woke=false/fromNotify=true；复用 aiResumeLeaseRetryScheduler 按租约 TTL 调度单任务复核，HELD 保留下一拍、UNAVAILABLE/异常保留下一拍、LOST 清理并取消 future；unregister/shutdown 取消 verifyFuture；回调开 RunIdentityScope。IDEA Reformat 无差异。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeNotifyTrigger.java",
+          "status": "checked",
+          "reason": "新增通知触发端口：固定 triggerResume(runId,woke,fromNotify) 契约，约定通知触发传 woke=false、fromNotify=true；仅 IDEA Reformat 调整 Javadoc 参数对齐，无语义变化。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeNotifyTriggerAdapter.java",
+          "status": "checked",
+          "reason": "新增通知到既有续跑入口的适配器：监听线程取 ConfirmGate 后仅向注入的有界 aiResumeTrigger 执行器提交 gate.triggerResume(runId,woke,fromNotify)，拒绝与执行异常只 WARN，不在监听线程执行模型/重建/长重试。IDEA Reformat 无差异。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeNotifyTruth.java",
+          "status": "checked",
+          "reason": "新增真值端口：LeaseState HELD/LOST/UNAVAILABLE 与 verifyLease、isResumeReady 契约，供监听回调复核代次与可续跑状态。IDEA Reformat 无差异。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeRecoveryPolicy.java",
+          "status": "checked",
+          "reason": "新增统一恢复判据工具：hasNonBackendExternalItem/hasPendingExternalItem/isSuspendedWithExternalItem/isResumeAllowed，明确分离禁止 defer（SUSPENDED+任意非 BACKEND 外部项）与允许续跑（无 PENDING 非 BACKEND 项），供 RunStore、ResumeService、RedisResumeNotifyTruth 复用。IDEA Reformat 无差异。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：recoveryRun 用严格 store.pendings 读取，异常标记 pendingUnknown=true 并跳过 defer（不写 now+180s）且投影 pendingUnknown/hasExternalItem；禁止 defer 判据豁免仅作用于 SUSPENDED 外部项，并保留并发复核 advanceSuspendedRecoveryDueBestEffort；新增只读 isResuming(runId) 检查 chatService.isDriving 与 resuming 表，异常 WARN 返回 false。IDEA Reformat 无差异。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：新增 RECOVERY_DUE_ADVANCE/RECOVERY_DUE_ENSURE 脚本；addRunIndexBestEffort 对 SUSPENDED 外部项双索引提前到当前时间；新增 markDecidedSuspendedRecoveryDue（完整 member、失败 AI_REDIS_UNAVAILABLE）、compensateIdentityRecoveryDue（仅 runId、失败 WARN）、advanceSuspendedRecoveryDueBestEffort、ensureIdentityRecoveryDueBestEffort；deleteRunKeys 同步 notifyRunDeleted。预存 StringUtils.trim 规范整改 hunk 未纳入暂存区。IDEA Reformat 无差异。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/StartupResumeRunner.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：注入 aiResumeLeaseRetryScheduler，新增有界 followUpChains Map 保存 forceTakeover 并异步 6 拍重读恢复入口，@PreDestroy 清理；启动单飞让位改零等待推进 + 异步 3 拍重试，不在 sweepExecutor sleep；新增 Discovery.PENDING_UNKNOWN 在 TAKEABLE 前跳过；isDeadWithoutDriver 仅对 SUSPENDED+hasExternalItem 禁止 defer 候选豁免年龄，保留 lease/live/终态/状态约束；普通 RUNNING 与无外部项仍按 180 秒 RunLiveness。IDEA Reformat 无差异。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "逐 hunk 复核 13 个生产文件：复用现有 Spring ObjectProvider/Qualifier/@Lazy、Apache Commons ObjectUtils/StringUtils/BooleanUtils、既有 StringRedisTemplate/RedisMessageListenerContainer、aiResumeTrigger 与 aiResumeLeaseRetryScheduler，未新增依赖或工具库；新方法判空、默认值、字符串与集合处理采用既有成熟 API，无自写同义实现。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "逐 hunk 复核：新增 boolean 方法使用 is/has 前缀（isResuming/hasExternalItem/isDeferBlockedSuspended/notifyResumeIfAcquired 等），不可变载体使用 record；return 集合非 null；未使用禁用三态比较或废弃 API；新增方法长度与复杂度均在限制内；IDEA Reformat 覆盖全部 13 个生产文件，仅 ResumeNotifyTrigger Javadoc 参数间距变化并已审阅。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "逐 hunk 复核：所有新增 catch（due 注册/补偿/修复、lease 通知钩子、通知发布/订阅/复核、recovery pending 严格读取、isResuming、启动后续调度）均记录 WARN/ERROR 并保留异常与 runId/key/owner/epoch 上下文；发布与通知失败只 WARN 不影响 POST；日志参数化，不输出正文/凭据；无空 catch 或静默吞错；IDEA Reformat 后未见日志语义变化。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批 13 个生产文件均为后端续跑、租约与 Redis 通知接线，不涉及前端 ToC 页面、AI 卡片渲染、i18n 文案或表单交互；确认无前端组件或接口 UI 契约改动。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "逐 hunk 复核：新增 due ZSET advance/ensure 脚本保持单键同槽、只提前 score 并复用原 TTL，无跨槽 Lua；通知频道按 tenant/user/runId 独立且不复用 ai:wake；owner+epoch 精确注册/退订与 LOST/TTL 复核避免旧 epoch 影响新 epoch；租约重试保持 1/2/4/8/16/32 秒有界不删他人租约；启动后续链/复核单任务有界且取消干净，未新增线程池或永久登记。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批不修改 UTF-8 增量解码、SSE/JSON 帧解析或用户可见文本截断；通知载荷仅 runId，不承载正文、参数或结果，未引入编码或代理对/字素簇处理变化。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "依据独立终审报告 k3-final-review.md 末尾 FINAL=APPROVED，逐 hunk 暂存并 reverse-check（staged-feature.patch）确认范围仅 13 个续跑生产文件及 14 个对应测试；生产文件已 IDEA Reformat 并审差异；真实证据：green-k3-compile.log test-compile 45 test sources BUILD SUCCESS；green-k3.log 91 tests / 0 failures / 0 errors / 0 skipped，含真实 Redis 6391 ResumeRecoveryRedisIntegrationTest 8/8、RedisResumeNotifyRedisTest 1/1、ResumeNotifyAssemblyContextTest 真实 Spring 装配 1/1、StartupResumeRuntimeRecoveryTest 真实 sweep 2/2、StartupResumeFollowUpTest zombie 63 秒链 5/5；red-k3.log 记录三项阻断 RED；Cluster/多实例滚动与真实 Redis 30 秒 TTL 自然等待为 NOT_RUN，未写成通过。"
+        }
+      }
     }
   ]
 }

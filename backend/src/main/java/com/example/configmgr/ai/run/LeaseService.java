@@ -4,6 +4,7 @@ import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.observe.LogSampling;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.RunIdentityScope;
+import com.example.configmgr.ai.tenant.RunKeyScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.annotation.PreDestroy;
@@ -448,6 +449,98 @@ public class LeaseService {
 
     private final String instanceId;
 
+    @Autowired(required = false)
+    private volatile ResumeNotifyListener resumeNotifyListener;
+
+    void setResumeNotifyListenerForTest(ResumeNotifyListener listener) {
+        this.resumeNotifyListener = listener;
+    }
+
+    private void notifyResumeRegister(Lease lease, TenantUser identityHint) {
+        ResumeNotifyListener listener = this.resumeNotifyListener;
+        if (listener == null || lease == null || lease.key() == null) {
+            return;
+        }
+        RunKeyScope.RunRef ref = RunKeyScope.parseScopedKey(RunStore.LEASE_RUN_PREFIX, lease.key());
+        if (ref == null) {
+            return;
+        }
+        TenantUser identity = identityHint != null ? identityHint : ref.identity();
+        try {
+            listener.register(identity, ref.runId(), lease.owner(), lease.epoch());
+        } catch (RuntimeException ex) {
+            log.warn("resume notify register failed key={} owner={} epoch={} (continuing without notification)",
+                    lease.key(), lease.owner(), lease.epoch(), ex);
+        }
+    }
+
+    private void notifyResumeLost(String key, long epoch, String owner) {
+        ResumeNotifyListener listener = this.resumeNotifyListener;
+        if (listener == null || key == null) {
+            return;
+        }
+        RunKeyScope.RunRef ref = RunKeyScope.parseScopedKey(RunStore.LEASE_RUN_PREFIX, key);
+        if (ref == null) {
+            return;
+        }
+        try {
+            listener.onLeaseLost(ref.identity(), ref.runId(), owner(owner), epoch);
+        } catch (RuntimeException ex) {
+            log.warn("resume notify lost event failed key={} owner={} epoch={}", key, owner, epoch, ex);
+        }
+    }
+
+    private void notifyResumeUnavailable(String key, long epoch, String owner) {
+        ResumeNotifyListener listener = this.resumeNotifyListener;
+        if (listener == null || key == null) {
+            return;
+        }
+        RunKeyScope.RunRef ref = RunKeyScope.parseScopedKey(RunStore.LEASE_RUN_PREFIX, key);
+        if (ref == null) {
+            return;
+        }
+        try {
+            listener.onLeaseUnavailable(ref.identity(), ref.runId(), owner(owner), epoch);
+        } catch (RuntimeException ex) {
+            log.warn("resume notify unavailable event failed key={} owner={} epoch={}", key, owner, epoch, ex);
+        }
+    }
+
+    private void notifyResumeReleased(Lease lease) {
+        ResumeNotifyListener listener = this.resumeNotifyListener;
+        if (listener == null || lease == null || lease.key() == null) {
+            return;
+        }
+        RunKeyScope.RunRef ref = RunKeyScope.parseScopedKey(RunStore.LEASE_RUN_PREFIX, lease.key());
+        if (ref == null) {
+            return;
+        }
+        try {
+            listener.onLeaseReleased(ref.identity(), ref.runId(), lease.owner(), lease.epoch());
+        } catch (RuntimeException ex) {
+            log.warn("resume notify release event failed key={} owner={} epoch={}", lease.key(), lease.owner(),
+                    lease.epoch(), ex);
+        }
+    }
+
+    public void notifyRunDeleted(TenantUser identity, String runId) {
+        ResumeNotifyListener listener = this.resumeNotifyListener;
+        if (listener == null || identity == null || StringUtils.isBlank(runId)) {
+            return;
+        }
+        try {
+            listener.onRunDeleted(identity, runId);
+        } catch (RuntimeException ex) {
+            log.warn("resume notify delete event failed runId={}", runId, ex);
+        }
+    }
+
+    private void notifyResumeIfAcquired(AcquireResult result) {
+        if (result != null && result.isAcquired() && result.lease() != null) {
+            notifyResumeRegister(result.lease(), null);
+        }
+    }
+
     /**
      * 进程内所有权视图（{@code key + "\0" + owner} → 已到手的租约）。
      */
@@ -691,18 +784,23 @@ public class LeaseService {
         if (already != null) {
             // 可重入短路：同 owner 重复 acquire 不得再 SET（L3），也不消耗新 epoch。
             // created=false：租约不是这次调用创建的 ⇒ 本次调用没有释放权。
+            notifyResumeRegister(already, null);
             return new AcquireResult(AcquireOutcome.ACQUIRED, already, false);
         }
         try {
             if (fenceKey == null) {
                 // 无 fence（资源锁）：取号走全局计数器（仅 token 用，不参与 fencing），两步式。
-                return acquireWithoutFence(key, holder, viewKey, effective);
+                AcquireResult result = acquireWithoutFence(key, holder, viewKey, effective);
+                notifyResumeIfAcquired(result);
+                return result;
             }
             // 带 fence：三键同槽原子自愈。入口闸已保证 tag 与 fence 同槽。
             String epochKey = epochKeyFor(key);
             String raw = this.redis.execute(ACQUIRE_SCRIPT, List.of(key, epochKey, fenceKey), holder,
                     String.valueOf(effective.toMillis()), String.valueOf(epochTtlMillis()));
-            return interpret(key, holder, viewKey, raw);
+            AcquireResult result = interpret(key, holder, viewKey, raw);
+            notifyResumeIfAcquired(result);
+            return result;
         } catch (Exception ex) {
             if (isLocalThreadInterrupt(ex)) {
                 // 本线程被取消/中断（取消一轮会 dispose 上游，boundedElastic 工具线程真的会被 interrupt）：
@@ -816,6 +914,7 @@ public class LeaseService {
             if (local != null && local.epoch() == epoch) {
                 this.held.remove(viewKey, local);
             }
+            notifyResumeLost(key, epoch, holder);
             return Hold.LOST;
         } catch (Exception ex) {
             // 局部中断只让"这一任"降级（run 墓碑钉住只读），不动设施健康位。
@@ -823,6 +922,7 @@ public class LeaseService {
             if (hashTagOf(key) != null) {
                 markEnded(viewKey, LeaseAuthority.UNAVAILABLE);
             }
+            notifyResumeUnavailable(key, epoch, holder);
             log.warn("lease ownership check degraded key={} owner={} epoch={} (Redis unavailable; read-only, no progress)", key, holder,
                     epoch, ex);
             return Hold.UNAVAILABLE;
@@ -868,6 +968,7 @@ public class LeaseService {
             if (hashTagOf(lease.key()) != null) {
                 markEnded(viewKey, LeaseAuthority.LOST);
             }
+            notifyResumeLost(lease.key(), lease.epoch(), lease.owner());
             return RenewOutcome.LOST;
         } catch (Exception ex) {
             // 局部中断只影响这一拍（run 的 UNAVAILABLE 墓碑钉住只读），不动设施健康位。
@@ -875,6 +976,7 @@ public class LeaseService {
             if (hashTagOf(lease.key()) != null) {
                 markEnded(viewKey, LeaseAuthority.UNAVAILABLE);
             }
+            notifyResumeUnavailable(lease.key(), lease.epoch(), lease.owner());
             if (LogSampling.canAcquire("lease-renew")) {
                 log.warn("lease renew failed key={} epoch={}", lease.key(), lease.epoch(), ex);
             }
@@ -906,8 +1008,14 @@ public class LeaseService {
                 // 自愿归还：这一任已经结束，墓碑一并清掉（之后若还有迟到写，那是调用方 bug，
                 // 由 RunStore 的"终态之后不再写"契约兜底；保留墓碑会让正常的下一任被误判只读）。
                 this.ended.remove(viewKey);
+                notifyResumeReleased(lease);
             } else if (hashTagOf(lease.key()) != null) {
                 markEnded(viewKey, released == null ? LeaseAuthority.UNAVAILABLE : LeaseAuthority.LOST);
+                if (released == null) {
+                    notifyResumeUnavailable(lease.key(), lease.epoch(), lease.owner());
+                } else {
+                    notifyResumeLost(lease.key(), lease.epoch(), lease.owner());
+                }
             }
             return released != null && released > 0L;
         } catch (Exception ex) {
@@ -923,6 +1031,7 @@ public class LeaseService {
             } else {
                 markEnded(viewKey, LeaseAuthority.UNAVAILABLE);
             }
+            notifyResumeUnavailable(lease.key(), lease.epoch(), lease.owner());
             if (LogSampling.canAcquire("lease-release")) {
                 log.warn("lease release failed key={} epoch={}", lease.key(), lease.epoch(), ex);
             }
@@ -1234,6 +1343,7 @@ public class LeaseService {
         if (lease == null) {
             return;
         }
+        notifyResumeRegister(lease, identity);
         BooleanSupplier check = ObjectUtils.getIfNull(alive, ALWAYS_ALIVE);
         BooleanSupplier throttled = throttled(check);
         Duration interval = this.properties.getLease().getRenewInterval();

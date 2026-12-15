@@ -14,7 +14,9 @@ import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
+import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
@@ -200,6 +202,30 @@ public class StartupResumeRunner {
     @Autowired(required = false)
     private ConfirmGate confirmGate;
 
+    /**
+     * 异步有界后续任务（租约让位探测、启动拍让位重试）的调度器；未注入时回退本类自管执行器。
+     */
+    @Autowired(required = false)
+    @Qualifier("aiResumeLeaseRetryScheduler")
+    private ScheduledExecutorService followUpScheduler;
+
+    /**
+     * 进行中的租约让位后续链（键 = {@code tenantId:userId:runId}，值 = 该链是否 zombie 接管；容量有界）。
+     */
+    private final Map<String, Boolean> followUpChains = new ConcurrentHashMap<>();
+
+    /**
+     * 租约让位后续链的最大并发数（有界）。
+     */
+    private static final int MAX_FOLLOW_UP_CHAINS = 1024;
+
+    /**
+     * 租约让位后续探测的总拍数（与确认门租约重试同一退避序列）。
+     */
+    private static final int FOLLOW_UP_MAX_ATTEMPTS = 6;
+
+    private volatile boolean followUpClosed;
+
     private final AtomicBoolean scanned = new AtomicBoolean();
 
     /**
@@ -363,6 +389,10 @@ public class StartupResumeRunner {
      * 扫描并续跑（同一实例只自动跑一次；运维端点可强制重扫）。
      */
     public Map<String, Object> scan(boolean force) {
+        return scan(force, SCAN_LEASE_WAIT_MS);
+    }
+
+    private Map<String, Object> scan(boolean force, long waitMs) {
         if (!force && !this.scanned.compareAndSet(false, true)) {
             return this.lastScan;
         }
@@ -373,7 +403,7 @@ public class StartupResumeRunner {
             log.info("startup auto-resume scan skipped: AI unavailable ({})", this.availability.code());
             return this.lastScan;
         }
-        ScanFlight flight = tryStartScan("startup/manual", SCAN_LEASE_WAIT_MS);
+        ScanFlight flight = tryStartScan("startup/manual", waitMs);
         if (flight == null) {
             // 单飞没抢到：另一个执行体（本进程另一线程/另一实例）正在扫同一批候选 ——
             // 系统面扫描本身就是全租户口径，手工扫描按身份单飞，因此"让位"不会漏掉哪一轮。
@@ -404,21 +434,53 @@ public class StartupResumeRunner {
      * 总等待 = 每拍有界等待 × 次数 + 间隔抖动，仍在"启动时效"范围内。
      */
     private void startupScan() {
-        for (int attempt = 1; attempt <= STARTUP_SCAN_ATTEMPTS; attempt++) {
-            Map<String, Object> report = scan(false);
-            if (!(report.get("deferred") instanceof Boolean deferred && BooleanUtils.isTrue(deferred))) {
-                return;
+        runStartupScanAttempt(1, RequestContextUtils.currentOrNull());
+    }
+
+    private void runStartupScanAttempt(int attempt, TenantUser caller) {
+        try {
+            if (caller == null) {
+                startupScanAttempt(attempt, null);
+            } else {
+                try (RunIdentityScope.Scope ignored = RunIdentityScope.open(caller.tenantId(), caller.userId())) {
+                    startupScanAttempt(attempt, caller);
+                }
             }
-            this.scanned.set(false);
-            if (attempt == STARTUP_SCAN_ATTEMPTS) {
-                log.info("startup auto-resume deferred: single-flight seat not acquired within "
-                        + "{} ticks (another instance/this process scanning; coverage not lost)", attempt);
-                return;
-            }
-            if (!isSleepQuietly(STARTUP_SCAN_RETRY_MS + ThreadLocalRandom.current().nextLong(STARTUP_SCAN_RETRY_MS))) {
-                return;
-            }
+        } catch (Throwable ex) {
+            log.error("startup auto-resume deferred retry uncaught exception attempt={}", attempt, ex);
         }
+    }
+
+    private void startupScanAttempt(int attempt, TenantUser caller) {
+        Map<String, Object> report = scan(false, 0L);
+        if (!(report.get("deferred") instanceof Boolean deferred && BooleanUtils.isTrue(deferred))) {
+            return;
+        }
+        this.scanned.set(false);
+        if (attempt >= STARTUP_SCAN_ATTEMPTS) {
+            log.info("startup auto-resume deferred: single-flight seat not acquired within "
+                    + "{} ticks (another instance/this process scanning; coverage not lost)", attempt);
+            return;
+        }
+        ScheduledExecutorService scheduler = followUpExecutor();
+        if (this.followUpClosed || scheduler == null) {
+            log.warn("startup auto-resume deferred retry skipped: no scheduler available attempt={}", attempt);
+            return;
+        }
+        long delayMs = STARTUP_SCAN_RETRY_MS + ThreadLocalRandom.current().nextLong(STARTUP_SCAN_RETRY_MS);
+        try {
+            scheduler.schedule(() -> runStartupScanAttempt(attempt + 1, caller), delayMs, TimeUnit.MILLISECONDS);
+        } catch (RuntimeException ex) {
+            log.warn("startup auto-resume deferred retry schedule failed attempt={}", attempt, ex);
+        }
+    }
+
+    private ScheduledExecutorService followUpExecutor() {
+        return this.followUpScheduler != null ? this.followUpScheduler : this.sweepExecutor;
+    }
+
+    void setFollowUpSchedulerForTest(ScheduledExecutorService scheduler) {
+        this.followUpScheduler = scheduler;
     }
 
     public Map<String, Object> lastScan() {
@@ -834,7 +896,8 @@ public class StartupResumeRunner {
 
     private void processRuntimeResume(Map<String, Object> run, String runId, String status, long tenantId,
                                       long userId, PipelineBudget budget, PipelineResult result) {
-        if (!isDeadWithoutDriver(run, status, budget.nowMs(), budget.zombieAgeMs())) {
+        boolean ageExempt = isDeferBlockedSuspended(run, status);
+        if (!isDeadWithoutDriver(run, status, budget.nowMs(), budget.zombieAgeMs(), ageExempt)) {
             result.skipped().add(sweepSkipItem(runId, status, "ACTIVE"));
             return;
         }
@@ -940,6 +1003,9 @@ public class StartupResumeRunner {
         AiTrace.bind(runId, null);
         try {
             ResumeService.ResumeResult result = resumeWithRunIdentity(runId, zombie, tenantId, userId);
+            if (result != null && result.outcome() == ResumeService.Outcome.LEASE_HELD_ELSEWHERE) {
+                scheduleLeaseHeldFollowUp(runId, tenantId, userId, zombie);
+            }
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("runId", runId);
             item.put("tenantId", tenantId);
@@ -953,6 +1019,58 @@ public class StartupResumeRunner {
             return resumeExceptionItem(runId);
         } finally {
             AiTrace.clear();
+        }
+    }
+
+    private void scheduleLeaseHeldFollowUp(String runId, long tenantId, long userId, boolean forceTakeover) {
+        if (StringUtils.isBlank(runId) || this.followUpClosed) {
+            return;
+        }
+        String key = tenantId + ":" + userId + ":" + runId;
+        if (!this.followUpChains.containsKey(key) && this.followUpChains.size() >= MAX_FOLLOW_UP_CHAINS) {
+            log.warn("startup resume lease-held follow-up skipped: chain bound reached runId={}", runId);
+            return;
+        }
+        this.followUpChains.put(key, forceTakeover);
+        scheduleLeaseHeldFollowUpAttempt(key, runId, tenantId, userId, 1, forceTakeover);
+    }
+
+    private void scheduleLeaseHeldFollowUpAttempt(String key, String runId, long tenantId, long userId, int attempt,
+                                                  boolean forceTakeover) {
+        ScheduledExecutorService scheduler = followUpExecutor();
+        if (this.followUpClosed || scheduler == null) {
+            this.followUpChains.remove(key);
+            log.warn("startup resume lease-held follow-up unavailable: no scheduler runId={}", runId);
+            return;
+        }
+        long delayMs = 1000L << (attempt - 1);
+        try {
+            scheduler.schedule(() -> runLeaseHeldFollowUp(key, runId, tenantId, userId, attempt, forceTakeover),
+                    delayMs, TimeUnit.MILLISECONDS);
+        } catch (RuntimeException ex) {
+            this.followUpChains.remove(key);
+            log.warn("startup resume lease-held follow-up schedule failed runId={} attempt={}", runId, attempt, ex);
+        }
+    }
+
+    private void runLeaseHeldFollowUp(String key, String runId, long tenantId, long userId, int attempt,
+                                      boolean forceTakeover) {
+        boolean rescheduled = false;
+        try {
+            AiTrace.bind(runId, null);
+            ResumeService.ResumeResult result = resumeWithRunIdentity(runId, forceTakeover, tenantId, userId);
+            if (result != null && result.outcome() == ResumeService.Outcome.LEASE_HELD_ELSEWHERE
+                    && attempt < FOLLOW_UP_MAX_ATTEMPTS) {
+                scheduleLeaseHeldFollowUpAttempt(key, runId, tenantId, userId, attempt + 1, forceTakeover);
+                rescheduled = true;
+            }
+        } catch (RuntimeException ex) {
+            log.warn("startup resume lease-held follow-up attempt failed runId={} attempt={}", runId, attempt, ex);
+        } finally {
+            AiTrace.clear();
+            if (!rescheduled) {
+                this.followUpChains.remove(key);
+            }
         }
     }
 
@@ -1394,6 +1512,8 @@ public class StartupResumeRunner {
      */
     @PreDestroy
     public void destroyRuntimeSweep() {
+        this.followUpClosed = true;
+        this.followUpChains.clear();
         stopRuntimeSweep();
         try {
             if (this.sweepExecutor != null) {
@@ -1484,7 +1604,15 @@ public class StartupResumeRunner {
      * <p>租约读不出来时按"可能有人持有"处理（fail-closed）：这里的错误方向是并发双跑，
      * 不能靠乐观兜底。
      */
-    private boolean isDeadWithoutDriver(Map<String, Object> run, String status, long nowMs, long zombieAgeMs) {
+    private static boolean isDeferBlockedSuspended(Map<String, Object> run, String status) {
+        if (!RunSnapshot.SUSPENDED.equals(status)) {
+            return false;
+        }
+        return run.get("hasExternalItem") instanceof Boolean hasExternal && BooleanUtils.isTrue(hasExternal);
+    }
+
+    private boolean isDeadWithoutDriver(Map<String, Object> run, String status, long nowMs, long zombieAgeMs,
+                                        boolean ageExempt) {
         String runId = String.valueOf(run.get("runId"));
         boolean leaseHeld;
         try {
@@ -1513,6 +1641,17 @@ public class StartupResumeRunner {
                 log.warn("runtime scan read local subscription failed runId={} (treating as active, no takeover)", runId, ex);
             }
             liveInProcess = true;
+        }
+        if (ageExempt) {
+            // 仅对"禁止 defer"候选（SUSPENDED + 非 BACKEND 外部项）豁免年龄门槛；
+            // lease / 本进程活订阅 / 取消 / 终态 / 未决约束保持不变。
+            if (status == null || RunSnapshot.isTerminal(status)) {
+                return true;
+            }
+            if (!RunSnapshot.RUNNING.equals(status) && !RunSnapshot.SUSPENDED.equals(status)) {
+                return true;
+            }
+            return !leaseHeld && !liveInProcess;
         }
         long updatedAtMs = asLong(run.get("updatedAtMs"));
         // 发现面的 activeAtMs = max(快照写入, 最后一条非心跳业务帧) —— 与 RunLiveness 的第 2/3 参同义
@@ -1551,6 +1690,11 @@ public class StartupResumeRunner {
         TERMINAL,
 
         /**
+         * 待决条目读取失败（UNKNOWN）：既不能执行也不能 defer。
+         */
+        PENDING_UNKNOWN,
+
+        /**
          * RUNNING 且业务活动仍在僵尸窗口内：可能是活轮，不接管。
          */
         RUNNING_ACTIVE
@@ -1560,6 +1704,9 @@ public class StartupResumeRunner {
     private static Discovery discoveryOf(Map<String, Object> run) {
         if (run.get("cancelled") instanceof Boolean cancelled && BooleanUtils.isTrue(cancelled)) {
             return Discovery.CANCELLED;
+        }
+        if (run.get("pendingUnknown") instanceof Boolean pendingUnknown && BooleanUtils.isTrue(pendingUnknown)) {
+            return Discovery.PENDING_UNKNOWN;
         }
         Object unresolved = run.get("unresolvedExternal");
         if (unresolved instanceof List<?> list && !list.isEmpty()) {
@@ -1584,6 +1731,7 @@ public class StartupResumeRunner {
         return switch (discovery) {
             case CANCELLED -> "CANCELLED";
             case PENDING_UNRESOLVED -> "PENDING_UNRESOLVED";
+            case PENDING_UNKNOWN -> "PENDING_UNKNOWN";
             case TAKEABLE -> null;
             default -> "TERMINAL_OR_RUNNING";
         };
@@ -1596,6 +1744,7 @@ public class StartupResumeRunner {
         return switch (discovery) {
             case CANCELLED -> "CANCELLED";
             case PENDING_UNRESOLVED -> "PENDING_UNRESOLVED";
+            case PENDING_UNKNOWN -> "PENDING_UNKNOWN";
             case TERMINAL -> "TERMINAL";
             case RUNNING_ACTIVE -> "ACTIVE";
             case TAKEABLE -> null;

@@ -12,6 +12,7 @@ import com.example.configmgr.ai.run.DispatchRetryBackoff;
 import com.example.configmgr.ai.run.LeaseService;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.ReplyLanguage;
+import com.example.configmgr.ai.run.ResumeNotifyBus;
 import com.example.configmgr.ai.run.ResumeService;
 import com.example.configmgr.ai.run.RunParkedException;
 import com.example.configmgr.ai.run.RunRegistry;
@@ -478,6 +479,46 @@ public class ConfirmGate {
      * "这一轮没人管"（主 CI run 40211303032 · W-30）。
      */
     private CancelledRunFinalizer cancelFinalizer;
+
+    @Autowired(required = false)
+    private ResumeNotifyBus resumeNotifyBus;
+
+    private final Map<String, AtomicInteger> leaseRetryChains = new ConcurrentHashMap<>();
+
+    void setResumeNotifyBusForTest(ResumeNotifyBus bus) {
+        this.resumeNotifyBus = bus;
+    }
+
+    private void markDecisionRecoveryDue(String runId) {
+        this.store.markDecidedSuspendedRecoveryDue(sessionOf(runId), runId);
+    }
+
+    private void afterDecisionReceipt(String runId) {
+        try {
+            this.store.compensateIdentityRecoveryDue(runId);
+        } catch (RuntimeException ex) {
+            log.warn("identity recovery due compensation failed runId={} (decision and receipt remain successful)",
+                    runId, ex);
+        }
+        publishResumeNotify(runId);
+    }
+
+    private void publishResumeNotify(String runId) {
+        ResumeNotifyBus bus = this.resumeNotifyBus;
+        if (bus == null) {
+            return;
+        }
+        TenantUser identity = RequestContextUtils.currentOrNull();
+        if (identity == null) {
+            log.warn("resume notify publish skipped (no explicit identity) runId={}", runId);
+            return;
+        }
+        try {
+            bus.publish(identity, runId);
+        } catch (RuntimeException ex) {
+            log.warn("resume notify publish failed runId={} (decision and receipt remain successful)", runId, ex);
+        }
+    }
 
     /**
      * 可选注入（取消收尾的接管通路；缺失时退化为"本线程负责收尾"的旧口径）。
@@ -1168,7 +1209,11 @@ public class ConfirmGate {
             if (!this.store.isSnapshotNotTerminal(runId, identity)) {
                 return false;
             }
-            return this.store.heldRunEpoch(runId) == lease.epoch();
+            if (this.store.heldRunEpoch(runId) != lease.epoch()) {
+                return false;
+            }
+            ResumeService service = this.resumeServiceProvider == null ? null : this.resumeServiceProvider.getIfAvailable();
+            return service == null || service.isResuming(runId) || hasActiveLatch(runId);
         } catch (Exception ex) {
             log.warn("Failed to read driving authority state runId={}; treating as still driving", runId, ex);
             return true;
@@ -1332,6 +1377,7 @@ public class ConfirmGate {
             fresh.setExecuted(false);
             fresh.setResolvedAtMs(System.currentTimeMillis());
             fresh.setResultText("本轮对话已被用户取消，该工具未执行。");
+            markDecisionRecoveryDue(runId);
             if (!this.store.cancelPending(runId, fresh)) {
                 PendingToolCall current = this.store.pendingLenient(runId, pending.getToolCallId());
                 return ObjectUtils.getIfNull(current, pending);
@@ -1343,6 +1389,7 @@ public class ConfirmGate {
         } else {
             out.frontendToolResult(fresh, fresh.getResultText());
         }
+        afterDecisionReceipt(runId);
         log.info("park wait cancelled runId={} toolCallId={} kind={} waitedS={}", runId, pending.getToolCallId(),
                 confirm ? "confirm" : "frontend-tool", (System.currentTimeMillis() - startedAt) / 1000);
         traceDecision(runId, pending.getToolCallId(), "cancel", fresh, "ACCEPTED", "user");
@@ -1386,6 +1433,7 @@ public class ConfirmGate {
             return new ExpiryResult(fresh, false, ExpiryEmission.NOT_ATTEMPTED, ExpiryEmission.NOT_ATTEMPTED);
         }
         PendingToolCall timedOut = applyFrontendTimeout(fresh, timeoutSeconds);
+        markDecisionRecoveryDue(runId);
         RunStore.DecisionClaim claim = this.store.tryApplyDecision(runId, timedOut);
         if (claim == null) {
             return writeFrontendTimeout(runId, timedOut, timeoutSeconds);
@@ -1459,6 +1507,7 @@ public class ConfirmGate {
     private ExpiryResult completeFrontendTimeoutDecision(String runId, PendingToolCall timedOut) {
         ExpiryEmission frame = emitFrontendTimeoutFrame(runId, timedOut);
         ExpiryEmission trace = traceFrontendTimeoutDecision(runId, timedOut);
+        afterDecisionReceipt(runId);
         return new ExpiryResult(timedOut, true, frame, trace);
     }
 
@@ -1946,6 +1995,7 @@ public class ConfirmGate {
             pending.setOutcome(null);
             pending.setCode(null);
         }
+        markDecisionRecoveryDue(runId);
         RunStore.DecisionClaim claim = this.store.tryApplyDecision(runId, pending);
         if (claim != null && !claim.won()) {
             return convergeOnDecided(runId, toolCallId, claim.recorded());
@@ -1960,6 +2010,7 @@ public class ConfirmGate {
             this.registry.of(runId).confirmDecision(pending, approved ? "approve" : "reject", pending.getReason(), 0L);
             woke = signal(runId, toolCallId);
         }
+        afterDecisionReceipt(runId);
         // ===== park 结算：拒绝也是"这张卡的结论"（独立复审 M-2′）=====
         // park 开启时整批 tool_start 已前移公布，而首张确认卡在 await 处直接穿出批循环
         // （RunParkedException）—— 循环末尾的 emitOnce 永远不会执行。用户拒绝落在另一个请求/实例上，
@@ -2368,11 +2419,13 @@ public class ConfirmGate {
         String resultText = StringUtils.defaultString(result);
         pending.setResultText(resultText);
         pending.setResolvedAtMs(System.currentTimeMillis());
+        markDecisionRecoveryDue(runId);
         RunStore.DecisionClaim claim = this.store.tryApplyDecision(runId, pending);
         if (claim != null && !claim.won()) {
             return convergeOnDecided(runId, toolCallId, claim.recorded());
         }
         boolean woke = emitFrontendDecision(runId, toolCallId, pending, claim, resultText);
+        afterDecisionReceipt(runId);
         // ===== park 结算：决策写胜者也是候选发点（在提交锁之外）=====
         // ① 不判 woke（那是实例内事实，见 settleParkedToolCall 的方法注）：park 开启时本行与源实例
         //    批循环可能先后都到，由 ai:observed 的首写者仲裁；非 park 时结算权始终在等待线程手上。
@@ -2417,6 +2470,7 @@ public class ConfirmGate {
         pending.setResolvedAtMs(System.currentTimeMillis());
         String text = cancellationText();
         pending.setResultText(text);
+        markDecisionRecoveryDue(runId);
         RunStore.DecisionClaim claim = this.store.tryApplyDecision(runId, pending);
         if (claim != null && !claim.won()) {
             return convergeOnDecided(runId, pending.getToolCallId(), claim.recorded());
@@ -2429,6 +2483,7 @@ public class ConfirmGate {
             this.registry.of(runId).frontendToolResult(pending, text);
             woke = signal(runId, pending.getToolCallId());
         }
+        afterDecisionReceipt(runId);
         // 与回灌同一口径：锁外发、按 ai:observed 仲裁、次序在结局帧与唤醒之后、续跑派发之前
         if (canPublishRequestsAheadOfLoop()) {
             settleParkedToolCall(runId, pending, text);
@@ -2601,7 +2656,7 @@ public class ConfirmGate {
      *                   续命（holder 活着就一直重排会让一个死卡永久占用重试线程），也<b>不 rearm</b> 重派发预算
      *                   （{@code allowRetry=true} 是 {@link #dispatchRetries} 唯一的清零点：一个外部触发 = 一个周期）
      */
-    private ResumeTrigger triggerResume(String runId, boolean woke, boolean allowRetry) {
+    public ResumeTrigger triggerResume(String runId, boolean woke, boolean allowRetry) {
         if (allowRetry) {
             // 外部触发入口：开一个新的重派发周期。放在最前面（即便下面因 woke/latch/状态被跳过），
             // 语义仍是"用户/系统的这次明确动作重新拥有完整预算"。调度器内部续派不会走到这里。
@@ -2920,6 +2975,7 @@ public class ConfirmGate {
             return;
         }
         this.dispatchRetries.remove(LocalRunKey.of(runId));
+        this.leaseRetryChains.remove(LocalRunKey.of(runId));
     }
 
     /**
@@ -2973,16 +3029,41 @@ public class ConfirmGate {
     private void scheduleLeaseRetry(String runId) {
         // 身份随任务携带：租约重试跑在定时线程上（无身份），而租约/快照键都由身份拼出。
         TenantUser identity = recordIdentityNow(runId);
+        String key = LocalRunKey.of(runId);
+        AtomicInteger chain = new AtomicInteger(1);
+        this.leaseRetryChains.put(key, chain);
+        scheduleLeaseRetryAttempt(runId, identity, key, chain, 1);
+    }
+
+    /**
+     * 覆盖租约 TTL 的六次有界探测：1/2/4/8/16/32 秒（合计 63 秒）；耗尽不再自行 rearm。
+     */
+    private void scheduleLeaseRetryAttempt(String runId, TenantUser identity, String key, AtomicInteger chain,
+                                           int attempt) {
+        long delaySeconds = 1L << (attempt - 1);
         try {
             this.retryScheduler.schedule(() -> {
-                try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
-                    triggerResume(runId, false, false);
-                } catch (Exception ex) {
-                    log.warn("resume lease retry threw runId={}", runId, ex);
+                if (this.leaseRetryChains.get(key) != chain) {
+                    return;
                 }
-            }, this.properties.getLease().getRetryDelay());
+                ResumeTrigger trigger = null;
+                try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
+                    trigger = triggerResume(runId, false, false);
+                } catch (Exception ex) {
+                    log.warn("resume lease retry threw runId={} attempt={}", runId, attempt, ex);
+                }
+                if (this.leaseRetryChains.get(key) != chain) {
+                    return;
+                }
+                if (trigger != null && "LEASE_HELD_ELSEWHERE".equals(trigger.outcome()) && attempt < 6) {
+                    scheduleLeaseRetryAttempt(runId, identity, key, chain, attempt + 1);
+                } else {
+                    this.leaseRetryChains.remove(key, chain);
+                }
+            }, Duration.ofSeconds(delaySeconds));
         } catch (Exception ex) {
-            log.warn("resume lease retry was not scheduled runId={}", runId, ex);
+            this.leaseRetryChains.remove(key, chain);
+            log.warn("resume lease retry was not scheduled runId={} attempt={}", runId, attempt, ex);
         }
     }
 

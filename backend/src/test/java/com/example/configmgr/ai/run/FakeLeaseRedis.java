@@ -872,6 +872,29 @@ public final class FakeLeaseRedis {
 			touchTtl(key, Duration.ofMillis(Long.parseLong(str(args.get(2)))));
 			return 1L;
 		}
+		if (body.contains("-- RECOVERY_DUE_ADVANCE")) {
+			String key = str(keys.get(0));
+			double target = Double.parseDouble(str(args.get(0)));
+			String member = str(args.get(1));
+			Duration ttl = Duration.ofMillis(Long.parseLong(str(args.get(2))));
+			Double current = zscore(key, member);
+			if (current != null && current < target) {
+				target = current;
+			}
+			zadd(key, member, target);
+			touchTtl(key, ttl);
+			return 1L;
+		}
+		if (body.contains("-- RECOVERY_DUE_ENSURE")) {
+			String key = str(keys.get(0));
+			String member = str(args.get(1));
+			if (zscore(key, member) != null) {
+				return 0L;
+			}
+			zadd(key, member, Double.parseDouble(str(args.get(0))));
+			touchTtl(key, Duration.ofMillis(Long.parseLong(str(args.get(2)))));
+			return 1L;
+		}
 		if (body.contains("ZSCORE") && body.contains("ZREM")) {
 			String key = str(keys.get(0));
 			long expected = Long.parseLong(str(args.get(0)));

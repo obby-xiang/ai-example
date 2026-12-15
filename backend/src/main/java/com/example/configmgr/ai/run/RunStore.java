@@ -239,6 +239,28 @@ public class RunStore {
             return 1
             """, Long.class);
 
+    private static final RedisScript<Long> RECOVERY_DUE_ADVANCE_SCRIPT = new DefaultRedisScript<>("""
+            -- RECOVERY_DUE_ADVANCE
+            local current = redis.call('ZSCORE', KEYS[1], ARGV[2])
+            local target = tonumber(ARGV[1])
+            if current and tonumber(current) < target then
+              target = tonumber(current)
+            end
+            redis.call('ZADD', KEYS[1], target, ARGV[2])
+            if tonumber(ARGV[3]) > 0 then redis.call('PEXPIRE', KEYS[1], ARGV[3]) end
+            return 1
+            """, Long.class);
+
+    private static final RedisScript<Long> RECOVERY_DUE_ENSURE_SCRIPT = new DefaultRedisScript<>("""
+            -- RECOVERY_DUE_ENSURE
+            if redis.call('ZSCORE', KEYS[1], ARGV[2]) then
+              return 0
+            end
+            redis.call('ZADD', KEYS[1], ARGV[1], ARGV[2])
+            if tonumber(ARGV[3]) > 0 then redis.call('PEXPIRE', KEYS[1], ARGV[3]) end
+            return 1
+            """, Long.class);
+
     private static final RedisScript<Long> RECOVERY_REMOVE_SCRIPT = new DefaultRedisScript<>("""
             local current = redis.call('ZSCORE', KEYS[1], ARGV[2])
             if not current or tonumber(current) ~= tonumber(ARGV[1]) then return 0 end
@@ -2108,6 +2130,10 @@ public class RunStore {
             if (RunSnapshot.isTerminal(snapshot.getStatus())) {
                 this.redis.opsForZSet().remove(RECOVERY_DUE_INDEX, member);
                 this.redis.opsForZSet().remove(identityDueKey, runId);
+            } else if (ResumeRecoveryPolicy.isSuspendedWithExternalItem(snapshot)) {
+                String dueAt = String.valueOf(System.currentTimeMillis());
+                this.redis.execute(RECOVERY_DUE_ADVANCE_SCRIPT, List.of(RECOVERY_DUE_INDEX), dueAt, member, ttlMs);
+                this.redis.execute(RECOVERY_DUE_ADVANCE_SCRIPT, List.of(identityDueKey), dueAt, runId, ttlMs);
             } else {
                 String dueAt = String.valueOf(recoveryDueAt(snapshot.getUpdatedAtMs()));
                 this.redis.execute(ZSET_INDEX_REGISTER_SCRIPT, List.of(RECOVERY_DUE_INDEX), dueAt, member, ttlMs);
@@ -2115,6 +2141,84 @@ public class RunStore {
             }
         } catch (Exception ex) {
             log.warn("run recovery/list index backfill failed runId={} (later writes self-heal)", runId, ex);
+        }
+    }
+
+    /**
+     * 决策接受前先行注册全局恢复 due（完整 tenant/user/runId；已存在时只允许提前）。
+     */
+    public void markDecidedSuspendedRecoveryDue(String conversationId, String runId) {
+        TenantUser identity = RequestContextUtils.currentOrNull();
+        if (identity == null || StringUtils.isBlank(runId)) {
+            throw new AiStateUnavailableException("Failed to register global recovery due without explicit identity runId=" + runId);
+        }
+        String member = RunKeyScope.indexMember(identity, runId);
+        try {
+            this.redis.execute(RECOVERY_DUE_ADVANCE_SCRIPT, List.of(RECOVERY_DUE_INDEX),
+                    String.valueOf(System.currentTimeMillis()), member,
+                    String.valueOf(ttlFor(runId).toMillis()));
+        } catch (Exception ex) {
+            log.warn("global recovery due registration failed runId={} conversationId={}", runId, conversationId, ex);
+            throw new AiStateUnavailableException("Failed to register global recovery due runId=" + runId
+                    + " conversationId=" + conversationId, ex);
+        }
+    }
+
+    /**
+     * pending 原子写与回执成功后的身份恢复 due 补偿（失败仅 WARN，不改写已完成决策）。
+     */
+    public void compensateIdentityRecoveryDue(String runId) {
+        TenantUser identity = RequestContextUtils.currentOrNull();
+        if (identity == null || StringUtils.isBlank(runId)) {
+            log.warn("identity recovery due compensation skipped (missing identity or runId) runId={}", runId);
+            return;
+        }
+        try {
+            String identityKey = identityRecoveryDueKey(identity.tenantId(), identity.userId());
+            this.redis.execute(RECOVERY_DUE_ADVANCE_SCRIPT, List.of(identityKey),
+                    String.valueOf(System.currentTimeMillis()), runId,
+                    String.valueOf(ttlFor(runId).toMillis()));
+        } catch (Exception ex) {
+            log.warn("identity recovery due compensation failed runId={} (global due remains authoritative)", runId, ex);
+        }
+    }
+
+    /**
+     * SUSPENDED 且存在非 BACKEND 外部项时把双索引 score 提前到当前时间（只提前，失败仅 WARN）。
+     *
+     * <p>用于抵消快照写与 defer 并发时旧读者把 score 重新推迟：快照写先发生 ⇒ defer 的期望 score 失配而失败；
+     * defer 先发生 ⇒ 这里再提前覆盖。
+     */
+    public void advanceSuspendedRecoveryDueBestEffort(String runId, long tenantId, long userId) {
+        if (StringUtils.isBlank(runId)) {
+            return;
+        }
+        try {
+            String dueAt = String.valueOf(System.currentTimeMillis());
+            String ttlMs = String.valueOf(ttlFor(runId).toMillis());
+            String member = RunKeyScope.indexMember(tenantId, userId, runId);
+            this.redis.execute(RECOVERY_DUE_ADVANCE_SCRIPT, List.of(RECOVERY_DUE_INDEX), dueAt, member, ttlMs);
+            String identityKey = identityRecoveryDueKey(tenantId, userId);
+            this.redis.execute(RECOVERY_DUE_ADVANCE_SCRIPT, List.of(identityKey), dueAt, runId, ttlMs);
+        } catch (Exception ex) {
+            log.warn("suspended recovery due advance failed runId={} (later writes self-heal)", runId, ex);
+        }
+    }
+
+    /**
+     * 全局索引发现后补建缺失的身份 due member（只补缺失，不改写既有 score；失败仅 WARN）。
+     */
+    public void ensureIdentityRecoveryDueBestEffort(String runId, long tenantId, long userId, long dueAtMs) {
+        if (StringUtils.isBlank(runId)) {
+            return;
+        }
+        try {
+            String identityKey = identityRecoveryDueKey(tenantId, userId);
+            this.redis.execute(RECOVERY_DUE_ENSURE_SCRIPT, List.of(identityKey),
+                    String.valueOf(Math.max(0L, dueAtMs)), runId,
+                    String.valueOf(ttlFor(runId).toMillis()));
+        } catch (Exception ex) {
+            log.warn("identity recovery due repair failed runId={} (global due remains authoritative)", runId, ex);
         }
     }
 
@@ -3529,6 +3633,10 @@ public class RunStore {
         // 把已删净的轮次重新 deferred）。stale 成员由 prune / 恢复面按快照缺失跳过，best-effort 即可。
         if (!isCleanupRunIndexesPipelined(runId, snapshot, identity)) {
             cleanupRunIndexesSeparately(runId, snapshot, identity);
+        }
+        LeaseService leases = leaseService();
+        if (leases != null && identity != null) {
+            leases.notifyRunDeleted(identity, runId);
         }
     }
 

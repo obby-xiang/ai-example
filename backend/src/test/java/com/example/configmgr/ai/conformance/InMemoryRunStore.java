@@ -136,6 +136,22 @@ public class InMemoryRunStore extends RunStore {
 		return this.leaseFacility;
 	}
 
+	@Override
+	public void markDecidedSuspendedRecoveryDue(String conversationId, String runId) {
+	}
+
+	@Override
+	public void compensateIdentityRecoveryDue(String runId) {
+	}
+
+	@Override
+	public void ensureIdentityRecoveryDueBestEffort(String runId, long tenantId, long userId, long dueAtMs) {
+	}
+
+	@Override
+	public void advanceSuspendedRecoveryDueBestEffort(String runId, long tenantId, long userId) {
+	}
+
 	private static final ObjectMapper JSON = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	/** 每 run 的临界区锁：多键写（pending + ledger/idem + decided）必须在同一把锁内完成。 */

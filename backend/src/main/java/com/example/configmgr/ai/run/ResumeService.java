@@ -657,7 +657,16 @@ public class ResumeService {
         if (snapshot == null) {
             return null;
         }
-        List<PendingToolCall> pendings = this.store.pendingsLenient(runId);
+        List<PendingToolCall> pendings;
+        boolean pendingUnknown = false;
+        try {
+            pendings = this.store.pendings(runId);
+        } catch (RuntimeException ex) {
+            pendingUnknown = true;
+            pendings = List.of();
+            log.warn("recovery discovery pending read failed runId={} (treating pending state as UNKNOWN; no defer, no execute)",
+                    runId, ex);
+        }
         CancellationRegistry.CancelState cancelState = this.cancellations.cancelState(runId);
         if (cancelState == CancellationRegistry.CancelState.UNKNOWN) {
             // 与列表面同一口径：UNKNOWN 按"未取消"继续，但绝不当成"已确认未取消"写回任何状态。
@@ -669,8 +678,17 @@ public class ResumeService {
         if (RunSnapshot.isTerminal(snapshot.getStatus())) {
             this.store.isRecoveryCandidateRemoved(runId, tenantId, userId, expectedDueAtMs);
         } else {
-            this.store.isRecoveryCandidateDeferred(runId, tenantId, userId, expectedDueAtMs,
-                    System.currentTimeMillis() + this.properties.getResume().getZombieAge().toMillis());
+            boolean noDefer = !pendingUnknown
+                    && RunSnapshot.SUSPENDED.equals(snapshot.getStatus())
+                    && ResumeRecoveryPolicy.hasNonBackendExternalItem(pendings);
+            if (!noDefer && !pendingUnknown) {
+                this.store.isRecoveryCandidateDeferred(runId, tenantId, userId, expectedDueAtMs,
+                        System.currentTimeMillis() + this.properties.getResume().getZombieAge().toMillis());
+                if (isSuspendedExternalAfterDefer(runId)) {
+                    this.store.advanceSuspendedRecoveryDueBestEffort(runId, tenantId, userId);
+                }
+            }
+            this.store.ensureIdentityRecoveryDueBestEffort(runId, tenantId, userId, expectedDueAtMs);
         }
         Map<String, Object> item = new LinkedHashMap<>();
         item.put("runId", runId);
@@ -682,9 +700,32 @@ public class ResumeService {
         item.put("activeAtMs", activeAtMs);
         item.put("cancelled", cancelState == CancellationRegistry.CancelState.CANCELLED);
         item.put("zombieRunning", isZombieRunning(snapshot, activeAtMs));
+        item.put("pendingUnknown", pendingUnknown);
+        item.put("hasExternalItem", !pendingUnknown && ResumeRecoveryPolicy.hasNonBackendExternalItem(pendings));
         item.put("pendingUnresolved", pendingIds(pendings, false));
         item.put("unresolvedExternal", pendingIds(pendings, true));
         return item;
+    }
+
+    /**
+     * defer 之后的并发兜底复核：快照刚被并发写成 SUSPENDED 且带非 BACKEND 外部项时，不允许 defer 生效。
+     */
+    private boolean isSuspendedExternalAfterDefer(String runId) {
+        try {
+            if (!RunSnapshot.SUSPENDED.equals(this.store.runStatus(runId))) {
+                return false;
+            }
+        } catch (RuntimeException ex) {
+            log.warn("recovery post-defer status recheck failed runId={} (defer remains, later snapshot write self-heals)",
+                    runId, ex);
+            return false;
+        }
+        try {
+            return ResumeRecoveryPolicy.hasNonBackendExternalItem(this.store.pendings(runId));
+        } catch (RuntimeException ex) {
+            log.warn("recovery post-defer pending recheck failed runId={} (advancing due, not deferring)", runId, ex);
+            return true;
+        }
     }
 
     /**
@@ -726,6 +767,24 @@ public class ResumeService {
     public long activeAtMs(RunSnapshot snapshot) {
         long lastEvent = this.store.lastActivityAtMs(snapshot.getRunId());
         return Math.max(snapshot.getUpdatedAtMs(), lastEvent);
+    }
+
+    /**
+     * 只读判据：本进程是否仍有该轮执行体（续跑中或首轮驱动中），供续租存活复核。
+     */
+    public boolean isResuming(String runId) {
+        if (StringUtils.isBlank(runId)) {
+            return false;
+        }
+        try {
+            if (this.chatService != null && this.chatService.isDriving(runId)) {
+                return true;
+            }
+            return this.resuming.containsKey(LocalRunKey.of(runId));
+        } catch (RuntimeException ex) {
+            log.warn("isResuming probe failed runId={} (treating as not resuming)", runId, ex);
+            return false;
+        }
     }
 
     /**

@@ -292,8 +292,9 @@ class ConfirmGateLeaseTest {
 	@Test
 	void losingTheLeaseStillPersistsTheDecisionAndSkipsTheResume() {
 		seedSuspended(PendingToolCall.PENDING);
-		long heldByOther = this.otherLeases.tryAcquire(this.store.runLeaseKey(RUN_ID),
-				this.properties.getLease().getTtl()).orElseThrow().epoch();
+		long heldByOther = this.otherLeases
+				.tryAcquireFenced(this.store.runLeaseKey(RUN_ID), this.store.fenceKey(RUN_ID),
+						this.properties.getLease().getTtl()).orElseThrow().epoch();
 
 		ConfirmGate.Submission submission = this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, "同意");
 
@@ -305,9 +306,9 @@ class ConfirmGateLeaseTest {
 		// 决策的三件事照旧：条目已决 + 回执帧恰一次
 		assertThat(this.store.pending(RUN_ID, TOOL_CALL_ID).getStatus()).isEqualTo(PendingToolCall.APPROVED);
 		verify(this.emitter, times(1)).confirmDecision(any(PendingToolCall.class), anyString(), any(), eq(0L));
-		// 一次性延迟重试已排（救 holder 已死的场景），间隔 = lease.retry-delay
+		// 有界租约探测首拍已排（1/2/4/8/16/32 秒，救 holder 已死的场景）
 		assertThat(this.retry.scheduled).isEqualTo(1);
-		assertThat(this.retry.delay).isEqualTo(Duration.ofSeconds(35));
+		assertThat(this.retry.delay).isEqualTo(Duration.ofSeconds(1));
 		assertThat(this.store.heldRunEpoch(RUN_ID)).as("别人的租约不据为己有").isZero();
 		assertThat(this.fake.string(this.store.runLeaseKey(RUN_ID)))
 			.isEqualTo(heldByOther + "|inst-b");
@@ -542,8 +543,9 @@ class ConfirmGateLeaseTest {
 	@Test
 	void delayedRetryDispatchesTheResumeOnceTheHoldersLeaseIsGone() {
 		seedSuspended(PendingToolCall.PENDING);
-		long heldByOther = this.otherLeases.tryAcquire(this.store.runLeaseKey(RUN_ID),
-				this.properties.getLease().getTtl()).orElseThrow().epoch();
+		long heldByOther = this.otherLeases
+				.tryAcquireFenced(this.store.runLeaseKey(RUN_ID), this.store.fenceKey(RUN_ID),
+						this.properties.getLease().getTtl()).orElseThrow().epoch();
 		assertThat(this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, "同意").resumeTrigger().outcome())
 			.isEqualTo("LEASE_HELD_ELSEWHERE");
 
@@ -603,14 +605,16 @@ class ConfirmGateLeaseTest {
 	void retryStaysQuietWhileTheHolderLivesAndTheNextInputTakesOverAfterItDies() {
 		seedSuspended(PendingToolCall.PENDING);
 		seedPending(OTHER_TOOL_CALL_ID, PendingToolCall.PENDING);
-		long heldByOther = this.otherLeases.tryAcquire(this.store.runLeaseKey(RUN_ID),
-				this.properties.getLease().getTtl()).orElseThrow().epoch();
+		long heldByOther = this.otherLeases
+				.tryAcquireFenced(this.store.runLeaseKey(RUN_ID), this.store.fenceKey(RUN_ID),
+						this.properties.getLease().getTtl()).orElseThrow().epoch();
 
 		assertThat(this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, "同意").resumeTrigger().outcome())
 			.isEqualTo("LEASE_HELD_ELSEWHERE");
 		this.retry.runAll();
 		assertThat(this.dispatched).as("holder 还活着 ⇒ 重试一拍不派发").isEmpty();
-		assertThat(this.retry.scheduled).as("一次性重试：失败后不得再排下一次").isEqualTo(1);
+		assertThat(this.retry.scheduled).as("有界链：holder 仍持租时排下一拍探测").isEqualTo(2);
+		assertThat(this.retry.delay).as("第二拍间隔 2 秒").isEqualTo(Duration.ofSeconds(2));
 		assertThat(this.fake.string(this.store.runLeaseKey(RUN_ID))).isEqualTo(heldByOther + "|inst-b");
 
 		// holder 进程死亡（TTL 到期）后，同批另一张卡的决策成为下一次触发点
@@ -638,8 +642,9 @@ class ConfirmGateLeaseTest {
 
 		// 等待方卡顿超过 TTL：租约过期，另一实例接管
 		this.fake.dropKey(this.store.runLeaseKey(RUN_ID));
-		long takeoverEpoch = this.otherLeases.tryAcquire(this.store.runLeaseKey(RUN_ID),
-				this.properties.getLease().getTtl()).orElseThrow().epoch();
+		long takeoverEpoch = this.otherLeases
+				.tryAcquireFenced(this.store.runLeaseKey(RUN_ID), this.store.fenceKey(RUN_ID),
+						this.properties.getLease().getTtl()).orElseThrow().epoch();
 		assertThat(takeoverEpoch).isGreaterThan(staleEpoch);
 
 		// 等待方异常退出（中断）：它的 release 带着过期 epoch
@@ -822,6 +827,26 @@ class ConfirmGateLeaseTest {
 		assertThat(epoch).isPositive();
 	}
 
+	@Test
+	void renewalStopsOnceTheLocalExecutorExitsEvenIfSnapshotRemainsNonTerminal() {
+		seedSuspended(PendingToolCall.PENDING);
+		assertThat(this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, "同意").resumeTrigger().outcome())
+			.isEqualTo("SCHEDULED");
+		drainDispatch();
+		assertThat(this.renewScheduler.activeCount()).as("ACCEPTED ⇒ 交续租调度器").isEqualTo(1);
+		long epoch = this.store.heldRunEpoch(RUN_ID);
+		int renewCallsBefore = this.fake.renewCalls.get();
+		when(this.resumeService.isResuming(RUN_ID)).thenReturn(false);
+
+		this.renewScheduler.tick();
+
+		assertThat(this.fake.renewCalls.get()).as("执行体已退出 ⇒ 不得无执行体续租").isEqualTo(renewCallsBefore);
+		assertThat(this.fake.string(this.store.runLeaseKey(RUN_ID))).as("判据转假 ⇒ 归还租约").isNull();
+		assertThat(this.renewScheduler.activeCount()).isZero();
+		assertThat(this.store.heldRunEpoch(RUN_ID)).isZero();
+		assertThat(epoch).isPositive();
+	}
+
 	// ── 重入命中：非 ACCEPTED 不得还掉"别人那一任" ───────────────────────
 
 	/**
@@ -874,6 +899,7 @@ class ConfirmGateLeaseTest {
 			.isEqualTo(1);
 		assertThat(this.fake.string(this.store.runLeaseKey(RUN_ID))).isNull();
 		assertThat(this.store.heldRunEpoch(RUN_ID)).isZero();
+		when(this.resumeService.isResuming(RUN_ID)).thenReturn(true);
 
 		ConfirmGate.Submission submission = this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, "同意");
 
