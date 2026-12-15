@@ -20,6 +20,7 @@ import com.example.configmgr.task.entity.TaskItem;
 import com.example.configmgr.task.service.TaskService;
 import com.fasterxml.jackson.databind.JsonNode;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -155,7 +156,8 @@ public class RunContextRefresher {
 
     public static boolean hasExportFilterDraftWriteFailure(AiContext context) {
         return context != null && context.getExtra() != null
-                && Boolean.TRUE.equals(context.getExtra().get(EXTRA_EXPORT_FILTER_DRAFT_WRITE_FAILED));
+                && context.getExtra().get(EXTRA_EXPORT_FILTER_DRAFT_WRITE_FAILED) instanceof Boolean failed
+                && BooleanUtils.isTrue(failed);
     }
 
     /**
@@ -271,7 +273,7 @@ public class RunContextRefresher {
         Map<String, Object> extra = ObjectUtils.getIfNull(base.getExtra(), LinkedHashMap::new);
         extra.put(EXTRA_CREATE_TASK_TASK_ID, String.valueOf(taskId));
         if (StringUtils.isNotBlank(runId)) {
-            extra.put(EXTRA_CREATE_TASK_RUN_ID, runId.trim());
+            extra.put(EXTRA_CREATE_TASK_RUN_ID, StringUtils.trim(runId));
         }
         base.setExtra(extra);
     }
@@ -635,6 +637,7 @@ public class RunContextRefresher {
         try {
             return AiJsonUtils.OBJECT_MAPPER.readTree(argumentsJson);
         } catch (Exception ex) {
+            log.warn("Failed to parse tool arguments JSON", ex);
             return null;
         }
     }
@@ -687,9 +690,9 @@ public class RunContextRefresher {
         }
         List<String> out = new ArrayList<>();
         for (JsonNode element : raw) {
-            if (element != null && element.isTextual() && !element.asText().isBlank()
-                    && !out.contains(element.asText().trim())) {
-                out.add(element.asText().trim());
+            String value = element == null || !element.isTextual() ? null : StringUtils.trim(element.asText());
+            if (StringUtils.isNotBlank(value) && !out.contains(value)) {
+                out.add(value);
             }
         }
         return out;
@@ -700,7 +703,7 @@ public class RunContextRefresher {
             return null;
         }
         String value = node.asText();
-        return StringUtils.isBlank(value) ? null : value.trim();
+        return StringUtils.isBlank(value) ? null : StringUtils.trim(value);
     }
 
 }

@@ -1735,7 +1735,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             return null;
         }
         try {
-            return Long.valueOf(String.valueOf(raw).trim());
+            return Long.valueOf(StringUtils.trim(String.valueOf(raw)));
         } catch (NumberFormatException ex) {
             log.warn("Ignoring non-numeric long value in tool context", ex);
             return null;

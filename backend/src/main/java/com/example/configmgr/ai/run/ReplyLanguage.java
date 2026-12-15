@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.run;
 
 import com.example.configmgr.common.ErrorBodyFactory;
+import org.apache.commons.lang3.Strings;
 
 import java.util.Locale;
 
@@ -43,7 +44,7 @@ public record ReplyLanguage(String tag) {
      * 语言归一：只有 {@code en} 走英文，其余（含 null / 其它语言）一律中文。
      */
     public static ReplyLanguage of(Locale locale) {
-        return locale != null && "en".equalsIgnoreCase(locale.getLanguage())
+        return locale != null && Strings.CI.equals("en", locale.getLanguage())
                 ? new ReplyLanguage(EN_US) : DEFAULT;
     }
 

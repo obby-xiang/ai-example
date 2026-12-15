@@ -15,44 +15,44 @@ import org.springframework.ai.chat.messages.Message;
  */
 public final class PerRunChatMemory implements RunScopedChatMemory {
 
-	private static final Logger log = LoggerFactory.getLogger(PerRunChatMemory.class);
+    private static final Logger log = LoggerFactory.getLogger(PerRunChatMemory.class);
 
-	private final ChatMemory delegate;
+    private final ChatMemory delegate;
 
-	private final RunUpsertChatMemoryRepository repository;
+    private final RunUpsertChatMemoryRepository repository;
 
-	private final int maxMessages;
+    private final int maxMessages;
 
-	public PerRunChatMemory(ChatMemory delegate, RunUpsertChatMemoryRepository repository, int maxMessages) {
-		this.delegate = delegate;
-		this.repository = repository;
-		this.maxMessages = maxMessages;
-	}
+    public PerRunChatMemory(ChatMemory delegate, RunUpsertChatMemoryRepository repository, int maxMessages) {
+        this.delegate = delegate;
+        this.repository = repository;
+        this.maxMessages = maxMessages;
+    }
 
-	@Override
-	public void add(String conversationId, List<Message> messages) {
-		log.warn("memory add without turn ownership refused conversationId={} (every write must carry runId)",
-				conversationId);
-	}
+    @Override
+    public void add(String conversationId, List<Message> messages) {
+        log.warn("memory add without turn ownership refused conversationId={} (every write must carry runId)",
+                conversationId);
+    }
 
-	@Override
-	public void add(String conversationId, MemoryTurn turn, List<Message> messages) {
-		if (turn == null) {
-			log.warn("memory add without turn ownership refused conversationId={} (every write must carry runId)",
-					conversationId);
-			return;
-		}
-		this.repository.upsertRun(conversationId, turn, messages, this.maxMessages, false);
-	}
+    @Override
+    public void add(String conversationId, MemoryTurn turn, List<Message> messages) {
+        if (turn == null) {
+            log.warn("memory add without turn ownership refused conversationId={} (every write must carry runId)",
+                    conversationId);
+            return;
+        }
+        this.repository.upsertRun(conversationId, turn, messages, this.maxMessages, false);
+    }
 
-	@Override
-	public List<Message> get(String conversationId) {
-		return this.delegate.get(conversationId);
-	}
+    @Override
+    public List<Message> get(String conversationId) {
+        return this.delegate.get(conversationId);
+    }
 
-	@Override
-	public void clear(String conversationId) {
-		this.delegate.clear(conversationId);
-	}
+    @Override
+    public void clear(String conversationId) {
+        this.delegate.clear(conversationId);
+    }
 
 }

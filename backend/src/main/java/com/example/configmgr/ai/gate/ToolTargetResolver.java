@@ -13,6 +13,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
@@ -157,7 +158,7 @@ public class ToolTargetResolver {
         // 带 defCode 的作业类工具一旦出现，同样按"属于该任务"硬校验（设计稿 §2.3）。
         JsonNode defNode = node.get("defCode");
         if (defNode != null && !defNode.isNull() && !defNode.asText().isBlank()) {
-            Verdict defVerdict = checkDefCode(defNode.asText().trim(), task);
+            Verdict defVerdict = checkDefCode(StringUtils.trim(defNode.asText()), task);
             if (!defVerdict.valid()) {
                 return defVerdict;
             }
@@ -178,7 +179,7 @@ public class ToolTargetResolver {
         List<TaskItem> items = ObjectUtils.getIfNull(task.getItems(), List.of());
         boolean belongs = items.stream()
                 .anyMatch(item -> item != null && item.getDefCode() != null
-                        && item.getDefCode().equalsIgnoreCase(defCode));
+                        && Strings.CI.equals(item.getDefCode(), defCode));
         return belongs ? Verdict.ok()
                 : Verdict.invalid("配置定义 " + defCode + " 不在任务 #" + task.getId() + " 内");
     }
@@ -190,6 +191,7 @@ public class ToolTargetResolver {
         try {
             return AiJsonUtils.OBJECT_MAPPER.readTree(argumentsJson);
         } catch (Exception ex) {
+            log.warn("Failed to parse tool target arguments", ex);
             return null;
         }
     }

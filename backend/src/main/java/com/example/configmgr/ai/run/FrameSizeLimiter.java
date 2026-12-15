@@ -421,6 +421,7 @@ public final class FrameSizeLimiter {
         try {
             return AiJsonUtils.OBJECT_MAPPER.writeValueAsBytes(value).length - 2;
         } catch (Exception ex) {
+            log.warn("Failed to measure escaped JSON length; falling back to raw length={}", value.length(), ex);
             return value.length();
         }
     }
@@ -454,6 +455,7 @@ public final class FrameSizeLimiter {
         try {
             return AiJsonUtils.OBJECT_MAPPER.writeValueAsBytes(frame);
         } catch (Exception ex) {
+            log.warn("Failed to serialize SSE frame payload", ex);
             return null;
         }
     }

@@ -7,6 +7,7 @@ import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.common.AiStateUnavailableException;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -317,7 +318,8 @@ public class SessionGate {
             if (!this.watchdog.awaitTermination(WATCHDOG_SHUTDOWN_WAIT_SECONDS, TimeUnit.SECONDS)) {
                 this.watchdog.shutdownNow();
             }
-        } catch (InterruptedException e) {
+        } catch (InterruptedException ex) {
+            log.warn("session gate watchdog shutdown interrupted; forcing shutdownNow", ex);
             this.watchdog.shutdownNow();
             Thread.currentThread().interrupt();
         }
@@ -376,7 +378,7 @@ public class SessionGate {
             }
             // 重入（同一轮再次 acquire，例如"首轮 park 后由 ResumeService 重新取门"）
             Boolean taken = takeLock(gateKey, runId, token);
-            if (Boolean.TRUE.equals(taken)) {
+            if (BooleanUtils.isTrue(taken)) {
                 previous.token = token;
                 previous.lockValue = encode(runId, token);
                 previous.lastConfirmedAtMs = nowMs();
@@ -386,7 +388,7 @@ public class SessionGate {
                 startWatchdog(gateKey, runId, previous.lockValue, previous);
                 return null;
             }
-            if (Boolean.FALSE.equals(taken)) {
+            if (BooleanUtils.isFalse(taken)) {
                 // 锁已被另一轮拿走（park 期间锁到期后别人接管）：不覆盖、不续看门狗，
                 // holder 保持原 token（本轮进程内仍是它的门），对外如实报"另一轮在跑"
                 return busyHeldByAnother(gateKey, sessionId);
@@ -399,13 +401,13 @@ public class SessionGate {
         }
 
         Boolean taken = takeLock(gateKey, runId, token);
-        if (Boolean.TRUE.equals(taken)) {
+        if (BooleanUtils.isTrue(taken)) {
             candidate.lockValue = encode(runId, token);
             candidate.lastConfirmedAtMs = nowMs();
             startWatchdog(gateKey, runId, candidate.lockValue, candidate);
             return null;
         }
-        if (Boolean.FALSE.equals(taken)) {
+        if (BooleanUtils.isFalse(taken)) {
             // 另一实例持有：让出进程内门，按对方 runId 拒绝（读不到持有者 ⇒ unknown，不回退成自己）
             this.inProcess.remove(gateKey, candidate);
             return busyHeldByAnother(gateKey, sessionId);
@@ -476,7 +478,7 @@ public class SessionGate {
             }
         }
         Boolean deleted = runLockScript(gateKey, RELEASE_SCRIPT, "release", expected);
-        if (Boolean.TRUE.equals(deleted)) {
+        if (BooleanUtils.isTrue(deleted)) {
             released = true;
         } else if (deleted == null) {
             this.lockLost.incrementAndGet();
@@ -579,6 +581,7 @@ public class SessionGate {
         try {
             return runIdOfValue(this.redis.opsForValue().get(gateKey(sessionId)));
         } catch (Exception ex) {
+            log.warn("Failed to read session gate current run sessionId={}", sessionId, ex);
             return null;
         }
     }
@@ -746,8 +749,9 @@ public class SessionGate {
         try {
             return holder.lockValue.equals(this.redis.opsForValue().get(holder.gateKey));
         } catch (Exception ex) {
-            if (log.isDebugEnabled())
+            if (log.isDebugEnabled()) {
                 log.debug("Session gate sweep could not verify lock key={} (treated as still held)", holder.gateKey, ex);
+            }
             return true;
         }
     }
@@ -765,14 +769,16 @@ public class SessionGate {
         try {
             Long result = this.redis.execute(script, List.of(gateKey), args);
             if (result == null) {
-                if (log.isDebugEnabled())
+                if (log.isDebugEnabled()) {
                     log.debug("Session lock {} outcome unknown (script returned null) key={} (no fallback write)", action, gateKey);
+                }
                 return null;
             }
             return result == 1L;
         } catch (Exception ex) {
-            if (log.isDebugEnabled())
+            if (log.isDebugEnabled()) {
                 log.debug("Session lock {} failed key={} (Redis error, no fallback write)", action, gateKey, ex);
+            }
             return null;
         }
     }
@@ -787,9 +793,10 @@ public class SessionGate {
     private Busy busyHeldByAnother(String gateKey, String sessionId) {
         String observed = observedRunId(gateKey);
         if (observed == null) {
-            if (log.isDebugEnabled())
+            if (log.isDebugEnabled()) {
                 log.debug("Session gate busy but holder unknown sessionId={} (diagnostic read failed / lock gone: "
                         + "reject as unknown, never fall back to the caller runId)", sessionId);
+            }
             return new Busy(null, true, true);
         }
         return new Busy(observed, false);
@@ -804,8 +811,9 @@ public class SessionGate {
         try {
             return runIdOfValue(this.redis.opsForValue().get(gateKey));
         } catch (Exception ex) {
-            if (log.isDebugEnabled())
+            if (log.isDebugEnabled()) {
                 log.debug("Failed to read session gate holder key={} (treated as unknown)", gateKey, ex);
+            }
             return null;
         }
     }

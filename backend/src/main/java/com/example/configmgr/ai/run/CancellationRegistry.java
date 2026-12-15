@@ -389,8 +389,9 @@ public class CancellationRegistry {
         if (this.degraded
                 && System.currentTimeMillis() - this.lastDegradedPollAtMs.get() < DEGRADED_POLL_BACKOFF_MS) {
             // 退避期不访问 Redis，但仍是 UNKNOWN；调用方（cancelState）会计数，这里留 debug 供排障。
-            if (log.isDebugEnabled())
+            if (log.isDebugEnabled()) {
                 log.debug("cancel flag read in 5s backoff, returning UNKNOWN this tick runId={}", runId);
+            }
             return RedisRead.unknown(this.lastReadFailure);
         }
         this.lastDegradedPollAtMs.set(System.currentTimeMillis());

@@ -5,6 +5,8 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.messages.AssistantMessage;
 
 import java.util.LinkedHashMap;
@@ -41,6 +43,8 @@ import java.util.Objects;
 public record ReasoningOrigin(
         @JsonProperty("providerId") @JsonFormat(shape = JsonFormat.Shape.STRING) Long providerId,
         @JsonProperty("modelId") String modelId) {
+
+    private static final Logger log = LoggerFactory.getLogger(ReasoningOrigin.class);
 
     /**
      * metadata 键：产出该消息的供应方主键（中性、无密钥）。
@@ -99,6 +103,7 @@ public record ReasoningOrigin(
         try {
             return Long.valueOf(text);
         } catch (NumberFormatException ex) {
+            log.warn("Ignoring malformed reasoning origin provider id", ex);
             return null;
         }
     }

@@ -93,7 +93,7 @@ public class ContextFieldGate {
         if (StringUtils.isBlank(raw)) {
             return "";
         }
-        String trimmed = raw.trim();
+        String trimmed = StringUtils.trim(raw);
         if (ContextBuilder.PAGE_LABELS.containsKey(trimmed)) {
             return trimmed;
         }
@@ -105,7 +105,7 @@ public class ContextFieldGate {
         if (StringUtils.isBlank(raw)) {
             return null;
         }
-        String upper = raw.trim().toUpperCase(Locale.ROOT);
+        String upper = StringUtils.upperCase(StringUtils.trim(raw), Locale.ROOT);
         if (TASK_TYPES.contains(upper)) {
             return upper;
         }
@@ -117,7 +117,7 @@ public class ContextFieldGate {
         if (StringUtils.isBlank(raw)) {
             return null;
         }
-        String upper = raw.trim().toUpperCase(Locale.ROOT);
+        String upper = StringUtils.upperCase(StringUtils.trim(raw), Locale.ROOT);
         if (TASK_STATUSES.contains(upper)) {
             return upper;
         }
@@ -195,9 +195,11 @@ public class ContextFieldGate {
         }
         if (raw instanceof String text) {
             try {
-                double value = Double.parseDouble(text.trim());
-                return Double.isFinite(value) ? text.trim() : null;
+                String trimmed = StringUtils.trim(text);
+                double value = Double.parseDouble(trimmed);
+                return Double.isFinite(value) ? trimmed : null;
             } catch (NumberFormatException ex) {
+                log.warn("Ignoring non-numeric context tag value", ex);
                 return null;
             }
         }

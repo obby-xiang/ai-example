@@ -8,10 +8,10 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.example.configmgr.ai.config.AiJsonUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.data.domain.Range;
-import org.springframework.data.redis.connection.RedisConnection;
 import org.springframework.data.redis.connection.stream.ByteRecord;
 import org.springframework.data.redis.connection.stream.MapRecord;
 import org.springframework.data.redis.core.RedisCallback;
@@ -25,7 +25,6 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.OptionalLong;
@@ -851,8 +850,9 @@ public class RedisFrameStore implements FrameStore {
 
     private static long parseSeq(String text) {
         try {
-            return Long.parseLong(text.trim());
+            return Long.parseLong(StringUtils.trim(text));
         } catch (RuntimeException ex) {
+            log.warn("Ignoring malformed event sequence value", ex);
             return 0L;
         }
     }
@@ -963,12 +963,12 @@ public class RedisFrameStore implements FrameStore {
     private static String terminalIdentity(Map<String, Object> frame) {
         String type = String.valueOf(frame.get("type"));
         if ("done".equals(type)) {
-            return Boolean.TRUE.equals(frame.get("cancelled")) ? "done:1" : "done:0";
+            return frame.get("cancelled") instanceof Boolean cancelled && BooleanUtils.isTrue(cancelled) ? "done:1" : "done:0";
         }
         if ("error".equals(type)) {
             Object code = frame.get("code");
             return "error:" + (code == null ? "" : String.valueOf(code))
-                    + (Boolean.TRUE.equals(frame.get("unconfirmed")) ? ":u1" : ":u0");
+                    + (frame.get("unconfirmed") instanceof Boolean unconfirmed && BooleanUtils.isTrue(unconfirmed) ? ":u1" : ":u0");
         }
         return "";
     }
@@ -1511,7 +1511,7 @@ public class RedisFrameStore implements FrameStore {
             if (StringUtils.isBlank(raw)) {
                 return new TrimWatermark(null, true);
             }
-            long value = Long.parseLong(raw.trim());
+            long value = Long.parseLong(StringUtils.trim(raw));
             return new TrimWatermark(value > 0L ? value : null, true);
         } catch (Exception ex) {
             if (LogSampling.canAcquire("frame-archive-trim-read")) {
@@ -1720,6 +1720,7 @@ public class RedisFrameStore implements FrameStore {
                 try {
                     return Long.parseLong(org.apache.commons.codec.binary.StringUtils.newStringUtf8(entry.getValue()));
                 } catch (NumberFormatException ex) {
+                    log.warn("Ignoring malformed stream seq field", ex);
                     return 0L;
                 }
             }
@@ -1964,6 +1965,7 @@ public class RedisFrameStore implements FrameStore {
             String raw = this.redis.opsForValue().get(seqKey(runId));
             return Math.max(0L, Long.parseLong(ObjectUtils.getIfNull(raw, "0")));
         } catch (Exception ex) {
+            log.warn("Failed to read issued sequence runId={}", runId, ex);
             return 0L;
         }
     }

@@ -5,6 +5,7 @@ import com.example.configmgr.ai.tool.AiContext;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.UserMessage;
@@ -121,7 +122,7 @@ public final class CorrectionPrefixes {
                     continue;
                 }
                 String text = assistant.getText();
-                if (!StringUtils.startsWith(text, prefix)) {
+                if (!Strings.CS.startsWith(text, prefix)) {
                     sanitized.add(assistant);
                     continue;
                 }

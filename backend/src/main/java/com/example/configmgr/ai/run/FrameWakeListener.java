@@ -251,6 +251,7 @@ public class FrameWakeListener {
             subscription = this.bus.subscribeHandle(runId, bucket.generation,
                     upper -> dispatch(key, runId, upper));
         } catch (Exception ex) {
+            log.warn("frame wake subscribe failed runId={} identity={}", runId, identity, ex);
             subscription = null;
         } catch (Throwable error) {
             // Error（如容器级 OOM/断言）也必须先把桶撤掉再抛出：否则该 key 永远停在"订阅在途"，

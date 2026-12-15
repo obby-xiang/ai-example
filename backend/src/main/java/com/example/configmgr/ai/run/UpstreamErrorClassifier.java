@@ -1,5 +1,7 @@
 package com.example.configmgr.ai.run;
 
+import lombok.extern.slf4j.Slf4j;
+
 import java.io.IOException;
 import java.time.Instant;
 import java.time.ZonedDateTime;
@@ -12,6 +14,7 @@ import com.example.configmgr.ai.context.ContextOverflow;
 import com.example.configmgr.ai.memory.ReasoningReplayMissingException;
 import com.example.configmgr.common.ErrorCodes;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.springframework.ai.retry.NonTransientAiException;
 import org.springframework.ai.retry.TransientAiException;
 import org.springframework.http.HttpHeaders;
@@ -56,6 +59,7 @@ import org.springframework.web.reactive.function.client.WebClientResponseExcepti
  * 网关/兼容层可能用 HTTP 200 + 错误体返回错误。这类异常带 2xx 状态 ⇒ 归
  * {@link ErrorCodes#UPSTREAM_STREAM_ERROR} 且不重试（协议异常，不是瞬时故障）。
  */
+@Slf4j
 public final class UpstreamErrorClassifier {
 
     private UpstreamErrorClassifier() {
@@ -160,7 +164,7 @@ public final class UpstreamErrorClassifier {
         if (StringUtils.isBlank(raw)) {
             return null;
         }
-        String value = raw.trim().toLowerCase(Locale.ROOT).replace('-', '_');
+        String value = Strings.CS.replace(StringUtils.lowerCase(StringUtils.trim(raw), Locale.ROOT), "-", "_");
         return switch (value) {
             case "stop" -> Finish.STOP;
             case "length" -> Finish.LENGTH;
@@ -223,18 +227,20 @@ public final class UpstreamErrorClassifier {
         if (StringUtils.isBlank(raw)) {
             return null;
         }
-        String value = raw.trim();
+        String value = StringUtils.trim(raw);
         try {
             long seconds = Long.parseLong(value);
             return seconds < 0 ? null : Math.multiplyExact(seconds, 1_000L);
-        } catch (NumberFormatException | ArithmeticException ignored) {
+        } catch (NumberFormatException | ArithmeticException ex) {
             // 不是秒数：再试 HTTP-date
+            log.warn("Retry-After header value is not numeric seconds; trying HTTP-date format", ex);
         }
         try {
             ZonedDateTime at = ZonedDateTime.parse(value, DateTimeFormatter.RFC_1123_DATE_TIME);
             long millis = at.toInstant().toEpochMilli() - now.toEpochMilli();
             return Math.max(0L, millis);
-        } catch (DateTimeParseException ignored) {
+        } catch (DateTimeParseException ex) {
+            log.warn("Retry-After header value is neither numeric seconds nor HTTP-date", ex);
             return null;
         }
     }

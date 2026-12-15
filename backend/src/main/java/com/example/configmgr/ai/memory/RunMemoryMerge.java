@@ -8,8 +8,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
+import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.MessageType;
@@ -48,6 +51,7 @@ import org.springframework.ai.chat.messages.UserMessage;
  * "向后跳过 {@code TOOL}"的配对安全位置；若仍会出空窗、孤儿 {@code TOOL} 或拆配对，则<b>不裁</b>
  * （窗口如实超过 {@code maxMessages}，交由上层预算/上游报错）。活跃 run 的 pin 优先于条数上限。
  */
+@Slf4j
 public final class RunMemoryMerge {
 
     /**
@@ -95,7 +99,8 @@ public final class RunMemoryMerge {
             return false;
         }
         Object flag = message.getMetadata().get(COMPACTED_KEY);
-        return Boolean.TRUE.equals(flag) || StringUtils.equalsIgnoreCase("true", String.valueOf(flag));
+        return BooleanUtils.isTrue(flag instanceof Boolean value ? value : null)
+                || Strings.CI.equals("true", String.valueOf(flag));
     }
 
     private static List<Message> selectDigests(List<Message> incoming, List<Message> current, boolean replacePrefix) {
@@ -141,6 +146,7 @@ public final class RunMemoryMerge {
             try {
                 return Long.parseLong(text);
             } catch (NumberFormatException ex) {
+                log.warn("Ignoring non-numeric memory turn timestamp", ex);
                 return 0L;
             }
         }

@@ -2,7 +2,6 @@ package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.tool.ToolOutcome;
 import com.fasterxml.jackson.annotation.JsonFormat;
-import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
@@ -11,10 +10,10 @@ import lombok.Getter;
 import lombok.Setter;
 import lombok.ToString;
 import org.apache.commons.collections4.MapUtils;
+import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -436,7 +435,7 @@ public class PendingToolCall {
         out.put("resolvedAtMs", Long.toString(this.resolvedAtMs));
         out.put("expiresAt", this.expiresAt == null ? null : String.valueOf(this.expiresAt));
         out.put("atMs", this.atMs == null ? null : String.valueOf(this.atMs));
-        out.put("req", Boolean.TRUE.equals(this.req));
+        out.put("req", BooleanUtils.isTrue(this.req));
         out.put("reqAtMs", Long.toString(this.reqAtMs));
         if (!getPreflight().isEmpty()) {
             out.put("preflight", getPreflight());

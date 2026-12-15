@@ -6014,7 +6014,7 @@ public class RunStore {
             return false;
         }
         for (int i = 0; i < parts.length; i++) {
-            if ("-1".equals(parts[i].trim())) {
+            if ("-1".equals(StringUtils.trim(parts[i]))) {
                 // 单键失败已在脚本内隔离（pcall）：只计数，其余键的续期不受影响
                 RedisDegradation.record(RedisDegradation.L139_RENEW_KEY);
                 if (LogSampling.canAcquire("renew-key-isolated-failure")) {

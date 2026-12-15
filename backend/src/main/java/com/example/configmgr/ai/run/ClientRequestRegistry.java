@@ -5,6 +5,7 @@ import com.example.configmgr.ai.tenant.TenantKeyScope;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.data.redis.core.script.RedisScript;
@@ -335,7 +336,7 @@ public class ClientRequestRegistry {
         if ("CANCELLED".equals(result)) {
             return new Claim(ClaimState.CANCELLED, null);
         }
-        String existing = result.startsWith("EXISTS:") ? result.substring("EXISTS:".length()) : result;
+        String existing = Strings.CS.removeStart(result, "EXISTS:");
         String boundRunId = boundRunIdOf(existing, now, COMPLETED_RETENTION.toMillis());
         log.warn("clientRequestId already bound to another run, reuse rejected clientRequestId={} existing={}", clientRequestId, existing);
         return new Claim(ClaimState.ALREADY_BOUND, boundRunId);
@@ -461,6 +462,7 @@ public class ClientRequestRegistry {
         try {
             completedAt = Long.parseLong(value.substring(separator + 1));
         } catch (NumberFormatException ex) {
+            log.warn("Ignoring malformed completed-request timestamp", ex);
             return null;
         }
         if (now - completedAt >= retentionMs) {

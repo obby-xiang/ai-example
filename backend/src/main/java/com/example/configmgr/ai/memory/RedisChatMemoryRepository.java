@@ -12,6 +12,7 @@ import java.util.UUID;
 import java.util.function.Function;
 
 import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.slf4j.Logger;
@@ -456,7 +457,9 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
      * {@link #escapedId(String)} 的逆操作（顺序相反：先还原花括号，最后还原 {@code %}）。
      */
     private static String unescapeId(String escaped) {
-        return escaped.replace("%7D", "}").replace("%7B", "{").replace("%25", "%");
+        return StringUtils.replaceEach(escaped,
+                new String[]{"%7D", "%7B", "%25"},
+                new String[]{"}", "{", "%"});
     }
 
     /**
@@ -466,7 +469,7 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
      * 必须看数据键本身是否真的不在了。
      */
     public boolean hasLiveMemory(String conversationId) {
-        return Boolean.TRUE.equals(this.redis.hasKey(key(conversationId)));
+        return BooleanUtils.isTrue(this.redis.hasKey(key(conversationId)));
     }
 
     /**
@@ -773,6 +776,7 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
         try {
             return Long.parseLong(raw);
         } catch (NumberFormatException ex) {
+            log.warn("Ignoring non-numeric memory counter value", ex);
             return 0L;
         }
     }

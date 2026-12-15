@@ -2,7 +2,6 @@ package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.ProtocolJson;
 import com.fasterxml.jackson.annotation.JsonFormat;
-import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
@@ -13,6 +12,7 @@ import lombok.Setter;
 import lombok.ToString;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
+import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.StringUtils;
 
 import java.util.ArrayList;
@@ -380,7 +380,7 @@ public class RunSnapshot {
      */
     public FrozenParams frozenParams() {
         return new FrozenParams(this.temperature, this.topP, this.maxTokens,
-                Boolean.TRUE.equals(this.paramsLocked));
+                BooleanUtils.isTrue(this.paramsLocked));
     }
 
     public void freezeReasoningPolicies(String initialReasoningEffort, boolean initialReasoningReplayEnabled) {

@@ -9,8 +9,10 @@ import com.example.configmgr.ai.tenant.TenantUser;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.connection.RedisConnection;
 import org.springframework.data.redis.core.RedisCallback;
@@ -1384,10 +1386,10 @@ public class LeaseService {
         java.util.concurrent.atomic.AtomicReference<Boolean> lastVerdict = new java.util.concurrent.atomic.AtomicReference<>();
         return () -> {
             Boolean cached = lastVerdict.get();
-            if (Boolean.FALSE.equals(cached)) {
+            if (BooleanUtils.isFalse(cached)) {
                 return false;
             }
-            if (Boolean.TRUE.equals(cached)
+            if (BooleanUtils.isTrue(cached)
                     && ticks.incrementAndGet() % ALIVE_CHECK_EVERY_TICKS != 0) {
                 return true;
             }
@@ -1545,7 +1547,7 @@ public class LeaseService {
             return false;
         }
         try {
-            return Boolean.TRUE.equals(this.redis.hasKey(key));
+            return BooleanUtils.isTrue(this.redis.hasKey(key));
         } catch (Exception ex) {
             if (LogSampling.canAcquire("lease-read-only-probe")) {
                 log.warn("lease read-only probe failed key={}", key, ex);
@@ -1571,7 +1573,7 @@ public class LeaseService {
         if (key == null) {
             return false;
         }
-        return Boolean.TRUE.equals(this.redis.hasKey(key));
+        return BooleanUtils.isTrue(this.redis.hasKey(key));
     }
 
     // ── 健康度 ──────────────────────────────────────────────────────────────
@@ -1583,7 +1585,7 @@ public class LeaseService {
      * （Redis 恢复后需要能自己回绿）。中断线程上的失败同样只回答"这次探不出来"，不宣布设施坏。
      */
     public boolean leaseOk() {
-        return Boolean.TRUE.equals(probeFacility());
+        return BooleanUtils.isTrue(probeFacility());
     }
 
     /**
@@ -1597,7 +1599,7 @@ public class LeaseService {
     private Boolean probeFacility() {
         try {
             String pong = this.redis.execute((RedisCallback<String>) RedisConnection::ping);
-            boolean ok = pong != null && "PONG".equalsIgnoreCase(pong);
+            boolean ok = pong != null && Strings.CI.equals("PONG", pong);
             if (ok) {
                 this.facilityHealthy = true;
             }
@@ -1736,6 +1738,7 @@ public class LeaseService {
         try {
             return new Lease(key, Long.parseLong(parts[0]), parts[1]);
         } catch (NumberFormatException ex) {
+            log.warn("Ignoring malformed lease value key={}", key, ex);
             return null;
         }
     }

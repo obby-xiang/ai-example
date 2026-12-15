@@ -28,36 +28,36 @@ import java.util.concurrent.atomic.AtomicLong;
 @Component
 public class SecurityEvents {
 
-	private final AtomicLong inputRejected = new AtomicLong();
+    private final AtomicLong inputRejected = new AtomicLong();
 
-	private final AtomicLong contextDowngraded = new AtomicLong();
+    private final AtomicLong contextDowngraded = new AtomicLong();
 
-	private final AtomicLong payloadTruncated = new AtomicLong();
+    private final AtomicLong payloadTruncated = new AtomicLong();
 
-	public void inputRejected() {
-		this.inputRejected.incrementAndGet();
-	}
+    public void inputRejected() {
+        this.inputRejected.incrementAndGet();
+    }
 
-	public void contextDowngraded(int count) {
-		if (count > 0) {
-			this.contextDowngraded.addAndGet(count);
-		}
-	}
+    public void contextDowngraded(int count) {
+        if (count > 0) {
+            this.contextDowngraded.addAndGet(count);
+        }
+    }
 
-	public void payloadTruncated() {
-		this.payloadTruncated.incrementAndGet();
-	}
+    public void payloadTruncated() {
+        this.payloadTruncated.incrementAndGet();
+    }
 
-		/**
-		 * 快照（顺序固定，便于 {@code /health} 阅读与用例断言）。
-		 */
-	public Map<String, Object> metrics() {
-		Map<String, Object> out = new LinkedHashMap<>();
-		out.put("scope", "process");
-		out.put("inputRejected", this.inputRejected.get());
-		out.put("contextDowngraded", this.contextDowngraded.get());
-		out.put("payloadTruncated", this.payloadTruncated.get());
-		return out;
-	}
+    /**
+     * 快照（顺序固定，便于 {@code /health} 阅读与用例断言）。
+     */
+    public Map<String, Object> metrics() {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("scope", "process");
+        out.put("inputRejected", this.inputRejected.get());
+        out.put("contextDowngraded", this.contextDowngraded.get());
+        out.put("payloadTruncated", this.payloadTruncated.get());
+        return out;
+    }
 
 }

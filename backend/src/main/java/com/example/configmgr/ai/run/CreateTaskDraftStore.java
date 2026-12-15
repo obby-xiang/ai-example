@@ -96,7 +96,9 @@ public class CreateTaskDraftStore {
      * 无碰撞转义（顺序不能反：先 {@code %} 再花括号，避免二次转义）。
      */
     private static String escapedSessionId(String sessionId) {
-        return sessionId.replace("%", "%25").replace("{", "%7B").replace("}", "%7D");
+        return StringUtils.replaceEach(sessionId,
+                new String[]{"%", "{", "}"},
+                new String[]{"%25", "%7B", "%7D"});
     }
 
     /**

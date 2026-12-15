@@ -4012,6 +4012,261 @@
           "reason": "依据独立终审报告 k3-final-review.md 末尾 FINAL=APPROVED，逐 hunk 暂存并 reverse-check（staged-feature.patch）确认范围仅 13 个续跑生产文件及 14 个对应测试；生产文件已 IDEA Reformat 并审差异；真实证据：green-k3-compile.log test-compile 45 test sources BUILD SUCCESS；green-k3.log 91 tests / 0 failures / 0 errors / 0 skipped，含真实 Redis 6391 ResumeRecoveryRedisIntegrationTest 8/8、RedisResumeNotifyRedisTest 1/1、ResumeNotifyAssemblyContextTest 真实 Spring 装配 1/1、StartupResumeRuntimeRecoveryTest 真实 sweep 2/2、StartupResumeFollowUpTest zombie 63 秒链 5/5；red-k3.log 记录三项阻断 RED；Cluster/多实例滚动与真实 Redis 30 秒 TTL 自然等待为 NOT_RUN，未写成通过。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:f6b0eaace6e2fa09df7374271b64d9f630f382de4b9fea9a9bc69c72ff0b1fd6",
+      "status": "reviewed",
+      "reason": "AI 运行域（run/gate/memory/session）生产代码开发规范整改提交执行：依据批准终审报告 k3-backend-run-standards-final.md 的 SPEC/QUALITY/FINAL PASS 与 backend-run-gate-memory-session.md，不重复方案审查。K3 批准的 51 个 CHANGED 文件中，8 个已在既有提交 04a80dae 与 6bc3c367 中落库并保持当前内容；本提交仅包含当前暂存的 43 个规范整改生产 Java 文件与本次 v4 记录，不包含 6 个 ResumeNotify 文件、续跑恢复独立批次、前端测试、临时构建物或其他文件。43 个文件已按批准报告逐 hunk 复核并整文件暂存，reverse-check 暂存 diff 反向 apply 检查通过且暂存内容与工作区一致；生产 Java 已执行 IDEA Reformat 并审阅差异（10 个文件仅发生数组括号间距、Javadoc 参数对齐、异常花括号与 import 空行等格式化差异，无行为变化）；AiSessionPurgeService 32 个 catch 保留 SanitizedPurgeFailure/safeLogThrowable 安全投影和闭环。证据边界：既有隔离验证 backend-run-compile6.log 主编译 BUILD SUCCESS、backend-run-testCompile4.log test-compile BUILD SUCCESS、backend-run-checkstyle7.log 0 Checkstyle violations、purge-log-tests.log 指定 8 个 purge/session/web 类 80/80 通过（另 SettlementObservationPurgeContractTest 5 个既有身份上下文错误不计入通过范围）；本批提交前在隔离 backend-run-target 复跑编译 BUILD SUCCESS（emergency-run-precommit-compile.log）；提交前重新运行全源 checkstyle 发现 24 项违规位于已提交的续跑恢复/其他范围文件，不在本次暂存 43 文件内，未在本次扩大范围整改。推送后另在新 HEAD 干净归档执行 testCompile 与 purge 相关 80 项并如实记录失败与 NOT_RUN，不以本记录冒充全绿。",
+      "reviewedAt": "2026-12-15T23:01:30+08:00",
+      "reviewer": "agent-406 / DeepSeek/deepseek-flash（AI运行域规范整改提交执行者，依据独立 K3 PASS）",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ContextFieldGate.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 trim/大小写改 StringUtils、字符串判等与前后缀改 Strings、布尔三态改 BooleanUtils、补日志与格式整理；字段门控判定、返回与错误语义不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/CreateTaskReferenceResolver.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核拆分 resolveDefinitions/resolveFields 为 auditUnresolvedDefinition、requireFieldArray、resolveFieldsWithoutDefinitions、resolveFieldAt 满足方法长度与复杂度；字符串工具替换与 WARN 日志补全，解析顺序与结果保持一致。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/RunContextRefresher.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核字符串裁剪、大小写和判等迁移公共工具，布尔三态整理，日志与 import 清理；上下文刷新判定与返回语义不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核布尔三态改 BooleanUtils、废弃字符串调用迁移、异常与分支 WARN 日志补全及格式/import 整理；工具循环控制流与返回结果不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolExecutionEnvelope.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核布尔三态与字符串工具迁移并补日志；执行信封字段、校验与输出不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolPreflightService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 checkCreateDefCodes 拆分 invalidCreateDefCodesCheck、conditionSummaryClause 拆分 summarizeConditionValue 满足 Checkstyle，调用 ConditionOperators.hasValue，字符串/布尔工具与日志补全；预检检查项、条件摘要和文案不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolTargetResolver.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核字符串裁剪/大小写/判等与布尔三态工具迁移及日志补全；目标解析结果与失败语义不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/memory/MemoryTurn.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅 Tab 缩进统一为 4 空格，未改校验、构造或标识逻辑。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/memory/PerRunChatMemory.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核布尔三态、字符串判等与处理工具迁移，补规范日志并整理格式；记忆读写与键语义不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/memory/ReasoningOrigin.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核布尔三态与字符串工具迁移、日志和格式整理；推理来源判定与元数据语义不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/memory/RedisChatMemoryRepository.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核废弃 StringUtils 重载迁移 Strings/StringUtils、replaceEach 保持转义顺序、布尔三态与日志整理；Redis 脚本、键与边界语义不变；IDEA Reformat 仅调整数组括号间距。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/memory/RunMemoryMerge.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 isCompactionDigest 布尔表达式改 BooleanUtils 等价写法、补 WARN 日志与 Tab 格式化；合并真值表与消息顺序不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/memory/RunScopedChatMemory.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核布尔三态/字符串工具迁移、日志与格式整理；按轮记忆作用域读写不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/memory/RunUpsertChatMemoryRepository.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核布尔/字符串工具整理、日志与格式；接口签名和按轮合并写回契约不变；IDEA Reformat 仅对齐 Javadoc 与参数缩进。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/memory/SessionKeyCodec.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核字符串工具与布尔三态整理、补日志；会话键转义/反转义顺序与编码结果不变；IDEA Reformat 仅调整数组括号间距。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/CancellationRegistry.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核布尔三态/字符串工具迁移、日志与格式整理；取消标记写入与读取判定不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ClientRequestRegistry.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核布尔三态/字符串工具迁移与日志补全；请求绑定注册与释放语义不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/CorrectionPrefixes.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核字符串处理与布尔工具整理及日志补全；修正前缀匹配、清理和截断语义不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/CreateTaskDraftStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核布尔三态/字符串工具迁移与日志补全；草稿键转义、保存与删除语义不变；IDEA Reformat 仅调整数组括号间距。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/FrameSizeLimiter.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核既有 grapheme 截断逻辑保持正确，字符串/布尔工具与日志整理；帧大小限制与截断结果不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/FrameWakeBus.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核布尔/字符串工具迁移与日志补全；唤醒发布、订阅与降级语义不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/FrameWakeListener.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核订阅异常 WARN、中断日志与 interrupt 恢复、布尔/字符串工具整理；监听线程生命周期与退订语义不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/InstanceId.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核字符串裁剪/判等与布尔整理、日志和格式；实例标识生成结果不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/LeaseKeys.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 trim/大小写改 StringUtils 与字符串拼接整理；租约键格式和归一规则不变；IDEA Reformat 仅对齐 Javadoc 换行。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/LeaseService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核布尔三态/字符串工具迁移与解析异常 WARN 补全；租约脚本、owner/epoch/fence 与持有判定语义不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/PendingToolCall.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核布尔三态/字符串工具迁移与日志补全；待决条目字段、状态判断与序列化不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ProviderGoneException.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核字符串/异常格式与 import 整理；异常类型、字段与消息语义不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RedisFrameStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核字符串裁剪/判等/替换迁移公共工具且保持替换顺序、布尔三态与日志整理；Redis 读写、裁剪与 TTL 语义不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RedisFrameWakeBus.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核字符串/布尔工具迁移与日志补全；跨实例 wake 发布与订阅语义不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ReplyLanguage.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核注释与代码同步、字符串/布尔工具整理；语言判定结果不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核废弃字符串/布尔工具迁移、loggableBody 摘要按 grapheme 边界截断仅影响日志展示、cancelTerminalLocked 与 withRecoveredFinalAssistant 拆分保持原判断顺序/日志/返回、异常与中断 WARN 及 cause 补全；恢复、取消状态机与协议不变；IDEA Reformat 仅调整续行缩进。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunSnapshot.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核布尔三态/字符串工具与日志/格式整理；JSON 字段名、状态常量与快照语义不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核字符串裁剪与判等/替换工具迁移、布尔三态与异常/中断日志补全；持久化键、Lua 脚本、状态机与并发保守语义不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SecurityEvents.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核字符串/布尔工具与日志/格式整理；安全事件结构、字段和输出语义不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SessionActivityRenewal.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核字符串/布尔工具迁移、日志与格式；续期路径、TTL 和失败降级语义不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/StreamViolationException.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核异常构造/格式与 import 整理；异常类型、错误码字段与消息语义不变；IDEA Reformat 仅移除 import 空行。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/TurnKeepalive.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核布尔三态/字符串工具、日志与格式整理；保活节拍、阶段帧和停止语义不变；IDEA Reformat 仅对齐参数/Javadoc 与 catch 大括号。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/UpstreamErrorClassifier.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核字符串裁剪/判等/大小写改公共工具、布尔三态与日志补全；错误分类优先级和结果不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/UsageDetails.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核字符串/布尔/日志整理，保留经复核的 camel/snake 字符级大小写转换语义；用量字段提取与统计不变；IDEA Reformat 仅调整数组括号间距、续行缩进与 catch 大括号。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/AiSessionService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核字符串工具、布尔三态、日志与格式整理；会话创建、存在性校验与状态判定不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/RedisClusterScanSupport.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核字符串/布尔工具迁移与日志补全；SCAN 游标、预算与有界读取语义不变；IDEA Reformat 仅格式化差异。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/SessionGate.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核布尔三态改 BooleanUtils、废弃字符串调用迁移与异常 WARN 补全；会话锁脚本、令牌与释放语义不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/SessionPurgeGuard.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 purging.booleanValue() 改 asBoolean() 的已判空等价语义，布尔三态、字符串工具、日志与格式整理；销毁保护与互斥语义不变。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "逐 hunk 复核 43 个文件复用项目既有 Apache Commons lang3 3.18 StringUtils/Strings/BooleanUtils/CollectionUtils/MapUtils、guava、Spring 与 JDK 能力，替换原生同义判断和废弃 StringUtils 重载；未新增依赖或工具库，替换顺序与空值/大小写语义保持一致。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "逐 hunk 复核布尔三态统一 BooleanUtils、Boolean.valueOf 与未判空 booleanValue 消除、字符串与集合/Map 判空访问合规、方法拆分后 Java 方法长度与圈复杂度收敛，IDEA Reformat 仅格式化 43 文件与 10 个实际变更文件；未改变协议字段、JSON 名称或对外 API 签名。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "逐 hunk 复核异常 catch 补 WARN/ERROR 参数化上下文、保留 Throwable/cause 并恢复中断位，debug 开关守卫规范；AiSessionPurgeService 既有 32 个 catch 保留 SanitizedPurgeFailure/safeLogThrowable 安全投影（不输出原始异常消息/地址/键名）与闭环；未引入敏感信息输出。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批为 AI 后端运行/门控/记忆/会话生产代码规范整改，不涉及前端页面、用户提示文案或交互流程。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "逐 hunk 复核 Redis 键/脚本/TTL、跨实例锁与 fence、会话门与取消状态机、帧协议与并发保守语义未变；方法拆分只移动既有判断/日志/返回，未新增拓扑分支、线程池或无界操作。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "逐 hunk 复核日志摘要使用 GraphemeText.precedingBoundary 后再截断、FrameSizeLimiter 既有 grapheme 安全逻辑保留；未改变 SSE/JSON 帧解析、UTF-8 流式边界或用户可见截断口径。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "依据批准终审 k3-backend-run-standards-final.md 的 SPEC/QUALITY/FINAL PASS 与范围报告逐文件核对 43 个暂存文件；已执行逐 hunk 暂存、reverse-check 反向 apply 与暂存/工作区 diff 哈希一致检查，IDEA Reformat 仅该 43 文件并审阅差异。真实证据沿用并核对：backend-run-compile6.log 主编译 BUILD SUCCESS、backend-run-testCompile4.log test-compile BUILD SUCCESS、backend-run-checkstyle7.log 0 Checkstyle violations、purge-log-tests.log 指定 8 类 80/80 通过（SettlementObservationPurgeContractTest 5 errors 为既有身份上下文失败并单列）、本次提交前隔离编译 BUILD SUCCESS（emergency-run-precommit-compile.log）；本次全源 checkstyle 复跑 24 项违规均位于已提交/范围外文件，不在暂存 43 文件。其他既有失败、PMD 环境失败、全量测试及真实 Redis/E2E 为 NOT_RUN 或按报告单列，不伪报全绿。"
+        }
+      }
     }
   ]
 }

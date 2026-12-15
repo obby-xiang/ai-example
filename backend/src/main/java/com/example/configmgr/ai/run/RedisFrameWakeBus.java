@@ -141,18 +141,20 @@ public class RedisFrameWakeBus implements FrameWakeBus {
                 TimeUnit.SECONDS, new LinkedBlockingQueue<>(DISPATCH_QUEUE_CAPACITY), Executors.defaultThreadFactory(),
                 (runnable, executor) -> {
                     WAKE_DISPATCH_SATURATIONS.incrementAndGet();
-                    if (log.isDebugEnabled())
+                    if (log.isDebugEnabled()) {
                         log.debug("frame wake dispatch executor saturated (threads {} / queue {}): running inline on caller (no notification lost)",
                                 executor.getMaximumPoolSize(), executor.getQueue().size());
+                    }
                     runnable.run();
                 });
         this.dispatchExecutor.allowCoreThreadTimeOut(true);
         this.subscriptionExecutor = new ThreadPoolExecutor(SUBSCRIBE_CORE_THREADS, SUBSCRIBE_MAX_THREADS,
                 60L, TimeUnit.SECONDS, new LinkedBlockingQueue<>(SUBSCRIBE_QUEUE_CAPACITY), Executors.defaultThreadFactory(),
                 (runnable, executor) -> {
-                    if (log.isDebugEnabled())
+                    if (log.isDebugEnabled()) {
                         log.debug("frame wake subscription executor saturated (threads {} / queue {}): running inline on caller",
                                 executor.getMaximumPoolSize(), executor.getQueue().size());
+                    }
                     runnable.run();
                 });
         this.subscriptionExecutor.allowCoreThreadTimeOut(true);
@@ -224,6 +226,7 @@ public class RedisFrameWakeBus implements FrameWakeBus {
                 publishNow(channel, seq);
             }
         } catch (InterruptedException ex) {
+            log.warn("frame wake publish drain interrupted", ex);
             Thread.currentThread().interrupt();
         } finally {
             synchronized (state) {
@@ -424,6 +427,7 @@ public class RedisFrameWakeBus implements FrameWakeBus {
                 executor.shutdownNow();
             }
         } catch (InterruptedException ex) {
+            log.warn("frame wake executor shutdown interrupted; forcing shutdownNow", ex);
             executor.shutdownNow();
             Thread.currentThread().interrupt();
         }
@@ -434,8 +438,9 @@ public class RedisFrameWakeBus implements FrameWakeBus {
             return 0L;
         }
         try {
-            return Long.parseLong(StringUtils.newStringUtf8(body).trim());
+            return Long.parseLong(org.apache.commons.lang3.StringUtils.trim(StringUtils.newStringUtf8(body)));
         } catch (NumberFormatException ex) {
+            log.warn("Ignoring malformed wake upper bound", ex);
             return 0L;
         }
     }

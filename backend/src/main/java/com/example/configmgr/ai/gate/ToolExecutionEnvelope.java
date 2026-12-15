@@ -5,8 +5,11 @@ import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -55,6 +58,8 @@ public record ToolExecutionEnvelope(@JsonProperty("runId") String runId,
                                     @JsonProperty("seqFloor") @JsonFormat(shape = JsonFormat.Shape.STRING) long seqFloor,
                                     @JsonProperty("requestExtraBody") @JsonInclude(JsonInclude.Include.NON_EMPTY) Map<String, Object> requestExtraBody,
                                     @JsonProperty("requestExtraBodyPresent") boolean requestExtraBodyPresent) {
+
+    private static final Logger log = LoggerFactory.getLogger(ToolExecutionEnvelope.class);
 
     /**
      * {@code toolContext} 里的键名（写入方与读取方共用这一个常量）。
@@ -223,7 +228,7 @@ public record ToolExecutionEnvelope(@JsonProperty("runId") String runId,
         Double temperature = doubleOrNull(map.get("temperature"));
         Double topP = doubleOrNull(map.get("topP"));
         Integer maxTokens = intOrNull(map.get("maxTokens"));
-        boolean paramsLocked = Boolean.TRUE.equals(map.get("paramsLocked"));
+        boolean paramsLocked = map.get("paramsLocked") instanceof Boolean locked && BooleanUtils.isTrue(locked);
         return new RunSnapshot.FrozenParams(temperature, topP, maxTokens, paramsLocked);
     }
 
@@ -251,6 +256,7 @@ public record ToolExecutionEnvelope(@JsonProperty("runId") String runId,
         try {
             return Long.valueOf(String.valueOf(raw));
         } catch (NumberFormatException ex) {
+            log.warn("Ignoring non-numeric long value in execution envelope", ex);
             return null;
         }
     }
@@ -280,6 +286,7 @@ public record ToolExecutionEnvelope(@JsonProperty("runId") String runId,
         try {
             return Double.valueOf(String.valueOf(raw));
         } catch (NumberFormatException ex) {
+            log.warn("Ignoring non-numeric double value in execution envelope", ex);
             return null;
         }
     }

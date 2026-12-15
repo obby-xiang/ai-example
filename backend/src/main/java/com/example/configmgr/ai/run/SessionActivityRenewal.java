@@ -21,6 +21,7 @@ import io.lettuce.core.ScanCursor;
 import io.lettuce.core.ValueScanCursor;
 import io.lettuce.core.cluster.api.async.RedisClusterAsyncCommands;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.connection.RedisConnection;
@@ -308,7 +309,7 @@ public class SessionActivityRenewal {
         if (acquired == null) {
             return Result.FAILED;
         }
-        if (Boolean.FALSE.equals(acquired)) {
+        if (BooleanUtils.isFalse(acquired)) {
             return Result.SKIPPED;
         }
         if (!renewAll(tenantId, userId, sessionId, runId, dataKey)) {
@@ -519,7 +520,7 @@ public class SessionActivityRenewal {
             if (results == null || results.size() != 1 || !(results.getFirst() instanceof Boolean renewed)) {
                 return false;
             }
-            if (!Boolean.TRUE.equals(renewed)) {
+            if (BooleanUtils.isNotTrue(renewed)) {
                 if (log.isDebugEnabled()) {
                     log.debug("session activity gate missing sessionId={} (not renewed)", sessionId);
                 }
@@ -1019,6 +1020,7 @@ public class SessionActivityRenewal {
         try {
             return Long.parseLong(value);
         } catch (NumberFormatException ex) {
+            log.warn("Ignoring malformed numeric value in session activity renewal", ex);
             return 0L;
         }
     }
@@ -1132,9 +1134,9 @@ public class SessionActivityRenewal {
                 for (int index = 0; index < batch.size(); index++) {
                     Object result = results.get(index);
                     String key = batch.get(index);
-                    if (!(result instanceof Boolean)) {
+                    if (!(result instanceof Boolean value)) {
                         success = false;
-                    } else if (Boolean.FALSE.equals(result)) {
+                    } else if (BooleanUtils.isFalse(value)) {
                         missingKeys++;
                     } else if (dataKeyPlanned && key.equals(dataKey)) {
                         dataKeyRenewed = true;
