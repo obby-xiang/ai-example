@@ -268,7 +268,7 @@ class SseChatEmitterRecoveryTest {
 
     private static ConversationViewSnapshot emptySnapshot(long coveredSeq) {
         return new ConversationViewSnapshot(CONVERSATION_ID, 9L, coveredSeq, RUN_ID,
-                RunSnapshot.RUNNING, List.of(), List.of());
+                RunSnapshot.RUNNING, List.of(), List.of(), false);
     }
 
     private static ConversationViewSnapshot openTextSnapshot(long coveredSeq, String text) {
@@ -277,7 +277,7 @@ class SseChatEmitterRecoveryTest {
         ConversationViewSnapshot.ViewMessage message = new ConversationViewSnapshot.ViewMessage(
                 MESSAGE_ID, "ASSISTANT", "STREAMING", List.of(textPart), Map.of());
         return new ConversationViewSnapshot(CONVERSATION_ID, 9L, coveredSeq, RUN_ID,
-                RunSnapshot.RUNNING, List.of(message), List.of());
+                RunSnapshot.RUNNING, List.of(message), List.of(), false);
     }
 
     private static List<ConversationDelta> archivedRunEvents() {

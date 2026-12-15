@@ -64,7 +64,7 @@ class RecoveryCoordinatorDecisionConflictTest {
 		run.setStatus(RunSnapshot.SUSPENDED);
 		when(this.runs.get(RUN_ID)).thenReturn(run);
 		PendingCardFact card = new PendingCardFact(CARD_ID, "TOOL", RUN_ID, "turn-1", 1, 3,
-				PendingStatus.PENDING, null, "call-1", Instant.now());
+				PendingStatus.PENDING, null, "call-1", Instant.now().toEpochMilli());
 		when(this.facts.listPendingFacts(CID)).thenReturn(List.of(card));
 		when(this.claims.tryClaim(any())).thenReturn(Optional.of(this.token));
 		when(this.runs.isWritePermitted(RUN_ID, this.token, "recovery execute")).thenReturn(true);
@@ -105,7 +105,7 @@ class RecoveryCoordinatorDecisionConflictTest {
 		RunSnapshot done = snapshot(RunSnapshot.DONE);
 		when(this.runs.get(RUN_ID)).thenReturn(suspended, done, done);
 		PendingCardFact rejected = new PendingCardFact(CARD_ID, "TOOL", RUN_ID, "turn-1", 1, 3,
-				PendingStatus.REJECTED, null, "call-1", Instant.now());
+				PendingStatus.REJECTED, null, "call-1", Instant.now().toEpochMilli());
 		when(this.facts.listPendingFacts(CID)).thenReturn(List.of(rejected));
 		com.example.configmgr.ai.fact.TurnFact turn = new com.example.configmgr.ai.fact.TurnFact("turn-1", 1L, 1L,
 				null, Instant.now(), "DONE", List.of(
@@ -135,7 +135,7 @@ class RecoveryCoordinatorDecisionConflictTest {
 		when(this.runs.get(RUN_ID)).thenReturn(snapshot(RunSnapshot.SUSPENDED), snapshot(RunSnapshot.DONE),
 				snapshot(RunSnapshot.DONE));
 		PendingCardFact approvedCard = new PendingCardFact(CARD_ID, "TOOL", RUN_ID, "turn-1", 1, 3,
-				PendingStatus.APPROVED, null, "call-1", Instant.now());
+				PendingStatus.APPROVED, null, "call-1", Instant.now().toEpochMilli());
 		when(this.facts.listPendingFacts(CID)).thenReturn(List.of(approvedCard));
 		when(this.facts.load(CID)).thenReturn(conversationWithToolResult());
 		when(this.runs.pending(RUN_ID, "call-1")).thenReturn(pending(PendingToolCall.REJECTED));
@@ -153,7 +153,7 @@ class RecoveryCoordinatorDecisionConflictTest {
 		when(this.runs.get(RUN_ID)).thenReturn(snapshot(RunSnapshot.SUSPENDED), snapshot(RunSnapshot.DONE),
 				snapshot(RunSnapshot.DONE));
 		PendingCardFact rejectedCard = new PendingCardFact(CARD_ID, "TOOL", RUN_ID, "turn-1", 1, 3,
-				PendingStatus.REJECTED, null, "call-1", Instant.now());
+				PendingStatus.REJECTED, null, "call-1", Instant.now().toEpochMilli());
 		when(this.facts.listPendingFacts(CID)).thenReturn(List.of(rejectedCard));
 		when(this.facts.load(CID)).thenReturn(conversationWithToolResult());
 		when(this.runs.pending(RUN_ID, "call-1")).thenReturn(pending(PendingToolCall.APPROVED));

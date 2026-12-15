@@ -61,7 +61,7 @@ class D21ProtocolBackendTest {
                                         false, true)),
                         Map.of("source", "d21", "nested", Map.of("k", "v")))),
                 List.of(new ConversationViewSnapshot.ViewPendingCard("card-1", "select", RUN_ID, "turn-1",
-                        1, 2, "PENDING", "decision-x", "call-1", 123456789L)));
+                        1, 2, "PENDING", "decision-x", "call-1", 123456789L)), false);
         String snapshotText = AiJsonUtils.OBJECT_MAPPER.writeValueAsString(snapshot);
         JsonNode snapshotJson = AiJsonUtils.OBJECT_MAPPER.readTree(snapshotText);
         assertThat(snapshotJson.has("tabId")).isTrue();
@@ -471,7 +471,7 @@ class D21ProtocolBackendTest {
         ConversationEventStore events = mock(ConversationEventStore.class);
         ConversationSnapshotProjector projector = mock(ConversationSnapshotProjector.class);
         ConversationViewSnapshot base = new ConversationViewSnapshot(CONVERSATION_ID, version, coveredSeq,
-                RUN_ID, RunSnapshot.RUNNING, List.of(), List.of());
+                RUN_ID, RunSnapshot.RUNNING, List.of(), List.of(), false);
         when(projector.project(CONVERSATION_ID)).thenReturn(base);
         when(projector.applyCandidate(any(ConversationViewSnapshot.class), any(ConversationDelta.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));

@@ -222,7 +222,7 @@ class MultiCardParkResumeTest {
     void selectDefinitionsCancellationIsAlreadySettledWithoutDriving() {
         when(this.facts.listPendingFacts(SESSION_ID)).thenReturn(List.of(
                 new PendingCardFact(CARD_1, "TOOL", RUN_ID, TURN, 1, 1, PendingStatus.CANCELLED, null, CALL_1,
-                        Instant.now())));
+                        Instant.now().toEpochMilli())));
 
         RecoveryExecutionResult result = execute(CARD_1, ResumeDecision.CANCEL);
 
@@ -273,7 +273,7 @@ class MultiCardParkResumeTest {
         when(this.facts.listPendingFacts(SESSION_ID)).thenReturn(List.of(
                 card(CARD_1, CALL_1, PendingStatus.PENDING, 1),
                 new PendingCardFact(CARD_2, "TOOL", RUN_ID, TURN, 1, 1, PendingStatus.PENDING, null, CALL_2,
-                        Instant.now())));
+                        Instant.now().toEpochMilli())));
 
         RecoveryExecutionResult result = execute(CARD_2, ResumeDecision.CANCEL);
 
@@ -337,7 +337,7 @@ class MultiCardParkResumeTest {
     }
 
     private static PendingCardFact card(String cardId, String callId, PendingStatus status, int version) {
-        return new PendingCardFact(cardId, "TOOL", RUN_ID, TURN, 1, version, status, null, callId, Instant.now());
+        return new PendingCardFact(cardId, "TOOL", RUN_ID, TURN, 1, version, status, null, callId, Instant.now().toEpochMilli());
     }
 
     private static PendingToolCall pending(String callId) {

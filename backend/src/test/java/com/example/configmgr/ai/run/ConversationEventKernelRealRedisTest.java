@@ -374,9 +374,9 @@ class ConversationEventKernelRealRedisTest {
                 emptySnapshot(1L, 0L), "m1", "p1", "hello"));
         assertThat(first.eventSeq()).isEqualTo(1L);
         this.facts.putPending(this.cid, new PendingCardFact("card-1", "select", this.runId, this.turnId,
-                1, 1, PendingStatus.PENDING, null, "call-1", NOW), currentEpoch(this.cid));
+                1, 1, PendingStatus.PENDING, null, "call-1", NOW.toEpochMilli()), currentEpoch(this.cid));
         this.facts.putPending(this.cid, new PendingCardFact("card-other", "select", "other-run", this.turnId,
-                1, 1, PendingStatus.PENDING, null, "call-2", NOW.plusSeconds(1)), currentEpoch(this.cid));
+                1, 1, PendingStatus.PENDING, null, "call-2", NOW.plusSeconds(1).toEpochMilli()), currentEpoch(this.cid));
         long factEpoch = currentEpoch(this.cid);
         long factVersion = currentFactVersion(this.cid);
         String finalTurnId = "turn-final-" + UUID.randomUUID();
@@ -577,7 +577,7 @@ class ConversationEventKernelRealRedisTest {
                         List.of(new PartFact("p-b1", 1, "text", "completed")))));
         this.facts.append(this.cid, turn);
         this.facts.putPending(this.cid, new PendingCardFact("card-proj", "select", this.runId, this.turnId,
-                1, 1, PendingStatus.PENDING, null, "call-proj", NOW), currentEpoch(this.cid));
+                1, 1, PendingStatus.PENDING, null, "call-proj", NOW.toEpochMilli()), currentEpoch(this.cid));
         ConversationSnapshotProjector projector = new ConversationSnapshotProjector(this.facts, this.store);
         ConversationViewSnapshot projected = projector.project(this.cid);
         assertThat(projected.messages()).extracting(ConversationViewSnapshot.ViewMessage::messageId).contains("m-b1");

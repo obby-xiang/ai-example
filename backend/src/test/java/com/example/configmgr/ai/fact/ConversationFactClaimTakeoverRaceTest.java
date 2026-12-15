@@ -168,6 +168,6 @@ class ConversationFactClaimTakeoverRaceTest {
 
     private static PendingCardFact card(String cardId, String toolCallId) {
         return new PendingCardFact(cardId, "TOOL", RUN_ID, TURN_ID, 1, 1, PendingStatus.PENDING,
-                null, toolCallId, NOW);
+                null, toolCallId, NOW.toEpochMilli());
     }
 }

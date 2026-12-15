@@ -609,7 +609,7 @@ class RecoveryCoordinatorExecuteAuthorityTest {
                     any(ClaimToken.class))).thenAnswer(invocation -> {
                         PendingStatus status = invocation.getArgument(2);
                         this.cardRef.set(new PendingCardFact(CARD, "TOOL", OLD_RUN, TURN, 1, 3, status,
-                                null, "call-1", Instant.now()));
+                                null, "call-1", Instant.now().toEpochMilli()));
                         return 4L;
                     });
             doAnswer(invocation -> {
@@ -771,7 +771,7 @@ class RecoveryCoordinatorExecuteAuthorityTest {
         }
 
         private static PendingCardFact card(PendingStatus status) {
-            return new PendingCardFact(CARD, "TOOL", OLD_RUN, TURN, 1, 3, status, null, "call-1", Instant.now());
+            return new PendingCardFact(CARD, "TOOL", OLD_RUN, TURN, 1, 3, status, null, "call-1", Instant.now().toEpochMilli());
         }
     }
 }

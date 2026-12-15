@@ -479,7 +479,7 @@ class RecoveryCoordinatorRepairCTest {
 
     private static PendingCardFact card(String cardId, String toolCallId, PendingStatus status, int version) {
         return new PendingCardFact(cardId, "TOOL", OLD_RUN, TURN, 1, version, status, null, toolCallId,
-                Instant.now());
+                Instant.now().toEpochMilli());
     }
 
     private static PendingToolCall pending(String toolCallId, Long expiresAt) {

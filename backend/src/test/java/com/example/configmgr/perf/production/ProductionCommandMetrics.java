@@ -4,31 +4,26 @@ import java.nio.charset.StandardCharsets;
 import java.util.concurrent.atomic.AtomicLong;
 
 import com.example.configmgr.perf.redis.CountingRedis;
-import io.lettuce.core.event.command.CommandFailedEvent;
-import io.lettuce.core.event.command.CommandListener;
-import io.lettuce.core.event.command.CommandStartedEvent;
 import io.lettuce.core.protocol.CommandArgs;
 import io.lettuce.core.protocol.RedisCommand;
 
-/** Counts real commands emitted by production classes on the shared Lettuce client. */
-final class ProductionCommandMetrics implements CommandListener {
+/** Real command counters shared by the production harness; timing and failure attribution live in CommandObservation. */
+class ProductionCommandMetrics {
 
-	private final AtomicLong commands = new AtomicLong();
+	protected final AtomicLong commands = new AtomicLong();
 
-	private final AtomicLong scanPages = new AtomicLong();
+	protected final AtomicLong scanPages = new AtomicLong();
 
-	private final AtomicLong keyspaceScanPages = new AtomicLong();
+	protected final AtomicLong keyspaceScanPages = new AtomicLong();
 
-	private final AtomicLong hashScanPages = new AtomicLong();
+	protected final AtomicLong hashScanPages = new AtomicLong();
 
-	private final AtomicLong requestBytes = new AtomicLong();
+	protected final AtomicLong requestBytes = new AtomicLong();
 
-	private final AtomicLong failedCommands = new AtomicLong();
+	protected final AtomicLong failedCommands = new AtomicLong();
 
-	@Override
-	public void commandStarted(CommandStartedEvent event) {
+	protected void onCommandStarted(RedisCommand<?, ?, ?> command) {
 		this.commands.incrementAndGet();
-		RedisCommand<?, ?, ?> command = event.getCommand();
 		String type = String.valueOf(command.getType());
 		if ("SCAN".equals(type) || "HSCAN".equals(type) || "SSCAN".equals(type) || "ZSCAN".equals(type)) {
 			this.scanPages.incrementAndGet();
@@ -45,8 +40,7 @@ final class ProductionCommandMetrics implements CommandListener {
 		}
 	}
 
-	@Override
-	public void commandFailed(CommandFailedEvent event) {
+	protected void onCommandFailed() {
 		this.failedCommands.incrementAndGet();
 	}
 

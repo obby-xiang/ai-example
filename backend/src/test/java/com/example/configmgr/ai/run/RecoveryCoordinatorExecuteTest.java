@@ -818,7 +818,7 @@ class RecoveryCoordinatorExecuteTest {
     }
 
     private static PendingCardFact card(PendingStatus status, int version) {
-        return new PendingCardFact(CARD, "TOOL", OLD_RUN, TURN, 1, version, status, null, "call-1", Instant.now());
+        return new PendingCardFact(CARD, "TOOL", OLD_RUN, TURN, 1, version, status, null, "call-1", Instant.now().toEpochMilli());
     }
 
     private static PendingToolCall pending() {

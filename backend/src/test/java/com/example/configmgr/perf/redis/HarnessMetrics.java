@@ -113,6 +113,12 @@ public final class HarnessMetrics {
 		}
 	}
 
+	/** Records one measured production command sample (start-to-result duration in nanos). */
+	public void commandLatency(String scenario, long nanos) {
+		Aggregate aggregate = aggregate(scenario);
+		aggregate.latenciesNanos.add(nanos);
+	}
+
 	public void scenarioStatus(String scenario, String status, String detail) {
 		Aggregate aggregate = aggregate(scenario);
 		aggregate.status = status;

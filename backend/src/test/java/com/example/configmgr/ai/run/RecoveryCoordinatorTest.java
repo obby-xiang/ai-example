@@ -576,7 +576,8 @@ class RecoveryCoordinatorTest {
         private void seedCard(String conversationId, String cardId, String runId, int version) {
             long epoch = this.facts.currentEpoch(conversationId);
             this.facts.putPending(conversationId, new PendingCardFact(cardId, "TOOL", runId,
-                    runId, 1, version, PendingStatus.PENDING, null, "call-" + cardId, CLOCK.instant()),
+                    runId, 1, version, PendingStatus.PENDING, null, "call-" + cardId,
+                    CLOCK.instant().toEpochMilli()),
                     epoch);
         }
 

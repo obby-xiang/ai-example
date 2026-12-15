@@ -1776,6 +1776,72 @@
           "reason": "逐文件逐 hunk 核对暂存 36 文件与固定基线批准包一致，git apply --cached --check、reverse-check、git diff --cached --check 通过；三处剔除方法/createdAtMs 在暂存代码 diff 0 命中，RecoveryCoordinatorDecisionConflictTest 仅两处 false；ConversationViewSnapshot 同时有 tabId 与 degraded，ModelCallPreparerTest 保留 G4+degraded。实际工作树主源码 423 文件与测试 794 文件编译均 BUILD SUCCESS（actual-main-compile.log、actual-test-compile.log，含其他未提交批次）；pure post-image 证据 main 418、test 715 与 pure-direct-103.log 103/103 保持；提交前执行完整 pre-commit，推送后从最新提交干净归档重跑 103 项并由主控登记 hash；真实 Cluster/滚动/性能/真实模型/全量/前端 E2E 继续 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:9d6fc0f8c93cc55dcb57ff5cbd1efac4d38de007e30f949b0c795f0605461bd4",
+      "status": "reviewed",
+      "reason": "按 D21+degraded 零排除测试集成补丁的独立 K3 APPROVED（remediation-degraded-integration-k3-review.md）与独立 DS APPROVED（remediation-degraded-integration-ds-review.md）执行提交门禁：基线 HEAD a7449b33，仅 git apply --cached remediation-d21-degraded-integration.diff（21 个 backend/src/test/java 测试/测试辅助文件，47+/46-，无生产文件），并暂存 3 个集成报告/审查文档，未整树暂存、未混入 SCAN/TrackB/KB 或任何生产 hunk。git apply --cached --check、reverse-check、git diff --cached --check 通过；6 文件 8 处 ConversationViewSnapshot 仅 7→8 参补 false 且 D21 测试未新增 degraded 断言；其余 15 文件仅为 PendingCardFact Instant→long、createdAtMs 与测试观测辅助 API 编译适配，未改动断言。文档按 pre-commit 路径扫描要求仅将 k3 review 的本机仓库路径脱敏为占位符，保留结论与计数。测试代码不纳入 standards 指纹；本记录覆盖 3 个新增文档。实际工作树零排除全量 testCompile（766 测试源、418 主源）BUILD SUCCESS；提交前执行完整 pre-commit，推送后从最新提交干净归档再次零 testExcludes 编译并执行 D21 36/36 与 degraded 103/103；hash 与回归结果由主控登记接续文档，提交后不再修改报告。",
+      "reviewedAt": "2026-12-15T19:08:41+08:00",
+      "reviewer": "agent-408 / DeepSeek/deepseek-flash（D21+degraded 零排除测试集成提交与回归执行代理）",
+      "specChanges": [
+        {
+          "change": "新增 remediation-d21-degraded-integration.diff 的 21 个测试/测试辅助文件改动：6 个 D21/直接 emitter 测试辅助将 ConversationViewSnapshot 构造从 7 参迁移为 8 参并在末尾传 false（D21ProtocolBackendTest 不新增 degraded 断言）；13 个测试/场景文件将 PendingCardFact 时间实参转为 epoch milli 并迁移 createdAtMs；ProductionCommandMetrics 提供 protected onCommandStarted/onCommandFailed 计数钩子，HarnessMetrics 增加 commandLatency 测试辅助方法。",
+          "reason": "关闭 a7449b33 推送后无排除全量 testCompile 暴露的 D21+degraded 测试构造集成遗漏及既有测试 API/辅助编译失配，达到零 testExcludes 硬门槛；均由独立 DS/K3 APPROVED 的纯测试补丁约束。",
+          "impact": "仅测试源码与测试观测辅助可编译性/构造参数适配；不修改任何生产代码、不改变生产或测试断言、不改变业务行为；D21 测试不获得 degraded 断言归属，未混入 SCAN/TrackB/KB。"
+        },
+        {
+          "change": "将 remediation-degraded-integration-report.md、remediation-degraded-integration-ds-review.md、remediation-degraded-integration-k3-review.md 纳入 docs/delivery/ai-dialogue-closeout-2026-12-15，并对文档中本机绝对路径做占位符脱敏。",
+          "reason": "固化本补丁的功能逻辑变化清单、文件清单、零排除编译/回归证据、APPROVED 结论与 NOT_RUN 边界，同时满足 pre-commit 路径扫描。",
+          "impact": "仅新增文档与路径占位符脱敏，不改变结论、真实计数或证据边界；提交后不修改报告，hash 与回归由主控登记。"
+        }
+      ],
+      "files": [
+        {
+          "path": "docs/delivery/ai-dialogue-closeout-2026-12-15/remediation-degraded-integration-ds-review.md",
+          "status": "checked",
+          "reason": "独立 DeepSeek APPROVED 审查文档，记录 21 测试文件 47+/46-、无生产/断言/越界内容与 36/36、103/103 证据；README/路径说明不含绝对路径命中。"
+        },
+        {
+          "path": "docs/delivery/ai-dialogue-closeout-2026-12-15/remediation-degraded-integration-k3-review.md",
+          "status": "checked",
+          "reason": "独立 K3 APPROVED 终审文档，记录 32 个 hunk、D21 构造 8 处补 false、其余 15 文件最小编译适配及零排除编译/回归证据；仅将审查仓库本机路径脱敏为 <REPO_ROOT> 占位符，结论与计数不变。"
+        },
+        {
+          "path": "docs/delivery/ai-dialogue-closeout-2026-12-15/remediation-degraded-integration-report.md",
+          "status": "checked",
+          "reason": "施工报告，包含无生产功能变化声明、仅测试构造/API 适配清单、21 文件统计、main 418/test 766 零排除编译、D21 36/36、degraded 103/103 与 NOT_RUN 边界；路径使用占位符，结论与计数完整。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本补丁未新增或升级依赖，未修改 pom/package 依赖或公共工具库；仅测试构造参数与测试观测辅助方法适配，测试代码不纳入规范指纹。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "生产代码零改动；21 个测试文件按批准补丁逐 hunk 暂存，ConversationViewSnapshot 8 参末尾 false、PendingCardFact epoch milli、createdAtMs、ProductionCommandMetrics/HarnessMetrics 测试辅助签名与既有调用一致；未使用脚本/正则改码、replace_all、apply_patch 或 CU，未改动断言。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "本补丁不修改任何生产日志、异常处理或测试断言；仅测试构造/辅助方法签名适配，不引入吞异常或伪成功路径。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "仅修改测试源码与归档文档，不涉及前端组件、确认卡/表单、ToC 文案或用户交互。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未修改 Redis 键/Lua/并发协调/生产协议实现；仅测试构造末尾 false 与时间参数适配，D21 协议测试语义和 degraded 生产实现保持不变。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未修改字符串截断、grapheme、UTF-8/JSON/SSE 解析或任何模型/文本匹配逻辑；无编码或流解析改动。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 核对暂存 21 测试文件与批准包一致，无生产文件；reverse-check、cached diff check 通过；暂存 3 文档已脱敏路径字段；零排除 compile/36/103 证据见批准报告与日志。实际工作树零排除全量 testCompile（418 主源 + 766 测试源）通过，提交前完整 pre-commit；推送后从最新提交干净归档再次零 testExcludes 编译并重跑 36/36 与 103/103（Redis 6391）；全量后端测试运行、Cluster、滚动、性能、真实模型、前端 E2E/全量 Vitest 继续 NOT_RUN。"
+        }
+      }
     }
   ]
 }

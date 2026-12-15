@@ -1417,7 +1417,7 @@ class CreateEntryHitlProtectionTest {
                         RunSnapshot run = this.store.get(runId);
                         PendingCardFact seeded = new PendingCardFact("card-" + callId, "create_task", runId,
                                 run == null ? null : run.getTurnId(), 1, 1, PendingStatus.PENDING, null, callId,
-                                Instant.now());
+                                Instant.now().toEpochMilli());
                         this.facts.putPending(SESSION_ID, seeded, this.facts.currentEpoch(SESSION_ID), null);
                         return seeded;
                     });

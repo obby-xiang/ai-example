@@ -240,7 +240,7 @@ class TurnKeepaliveTest {
 		ConversationEventStore events = mock(ConversationEventStore.class);
 		ConversationSnapshotProjector projector = mock(ConversationSnapshotProjector.class);
 		ConversationViewSnapshot base = new ConversationViewSnapshot(conversationId, 4L, 0L, RUN_ID,
-				RunSnapshot.RUNNING, List.of(), List.of());
+				RunSnapshot.RUNNING, List.of(), List.of(), false);
 		when(projector.project(conversationId)).thenReturn(base);
 		when(projector.applyCandidate(any(ConversationViewSnapshot.class), any(ConversationDelta.class)))
 				.thenAnswer(invocation -> invocation.getArgument(0));

@@ -136,7 +136,7 @@ class RecoveryCoordinatorCollaboratorContractTest {
 
 	private static PendingCardFact card() {
 		return new PendingCardFact(CARD_ID, "confirm", RUN_ID, "turn-1", 1, 1, PendingStatus.PENDING,
-				null, TOOL_CALL_ID, Instant.now());
+				null, TOOL_CALL_ID, Instant.now().toEpochMilli());
 	}
 
 	private static PendingToolCall pending() {

@@ -41,7 +41,7 @@ public final class TestRunRegistryFactory {
 			String conversationId = invocation.getArgument(0);
 			long coveredSeq = sequences.computeIfAbsent(conversationId, ignored -> new long[]{0L})[0];
 			return new ConversationViewSnapshot(conversationId, 1L, coveredSeq, null,
-					RunSnapshot.RUNNING, List.of(), List.of());
+					RunSnapshot.RUNNING, List.of(), List.of(), false);
 		});
 		when(projector.applyCandidate(any(ConversationViewSnapshot.class), any(ConversationDelta.class)))
 				.thenAnswer(invocation -> invocation.getArgument(0));

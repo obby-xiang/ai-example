@@ -354,7 +354,7 @@ final class ConversationEventTerminalScenario implements ProductionScenario {
 			appendProjectionEvent(events, cardProjector, initial, cid, cardsRun, "evt-cards-init", "m-cards-live",
 					"p-cards-live", "part_delta", payload("cards-live"), true, false);
 			ConversationViewSnapshot base = events.snapshot(cid);
-			Instant cardAt = Instant.now();
+			long cardAt = Instant.now().toEpochMilli();
 			List<PendingCardFact> pendingFacts = List.of(
 					new PendingCardFact("card-approved", "TOOL", cardsRun, cardsRun, 1, 1,
 							PendingStatus.PENDING, null, "call-approved", cardAt),
@@ -642,7 +642,7 @@ final class ConversationEventTerminalScenario implements ProductionScenario {
 	private static ConversationViewSnapshot.ViewPendingCard viewCard(PendingCardFact card) {
 		return new ConversationViewSnapshot.ViewPendingCard(card.cardId(), card.type(), card.runId(), card.turnId(),
 				card.schemaVersion(), card.version(), card.status().name(), card.decision(), card.toolCallId(),
-				card.createdAt() == null ? 0L : card.createdAt().toEpochMilli());
+				card.createdAtMs());
 	}
 
 	private static void requireCardSettled(ProductionSupport support, Manifest.Dataset dataset, String assertionName,

@@ -189,7 +189,7 @@ final class ConversationRecoveryDecisionTerminalScenario implements ProductionSc
 			long nowMs = System.currentTimeMillis();
 			facts.create(spec.conversationId(), Instant.ofEpochMilli(nowMs));
 			PendingCardFact card = new PendingCardFact(spec.cardId(), "CONFIRM", spec.oldRunId(), spec.turnId(),
-					1, 1, PendingStatus.PENDING, null, spec.toolCallId(), Instant.ofEpochMilli(nowMs));
+					1, 1, PendingStatus.PENDING, null, spec.toolCallId(), nowMs);
 			facts.putPending(spec.conversationId(), card, facts.currentEpoch(spec.conversationId()));
 			TurnFact turn = new TurnFact(spec.turnId(), 0L, facts.currentEpoch(spec.conversationId()),
 					"creq-" + spec.oldRunId(), Instant.ofEpochMilli(nowMs), "RUNNING", List.of(
