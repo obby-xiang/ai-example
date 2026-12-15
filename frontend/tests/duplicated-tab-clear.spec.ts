@@ -3,10 +3,10 @@
  *
  * <p>本套用例同时充当"判据可靠性"证据：只有 Web Locks 显示该会话锁被**另一个文档**持有时，
  * 本页签才被判为复制品并清空；拿到锁（普通刷新 / 快重载）或环境无 Web Locks（无法确认）
- * 一律**不清**；带一次性返回意向的慢重载只降级、不清。
+ * 一律**不清**；不做 BroadcastChannel 广播或跨页签接手。
  *
  * <p>清空范围 = 本页签**自己**的整份 sessionStorage（含继承来的镜像、未提交表单草稿、业务页签键），
- * 随后重建 pageId 与 sessionId。localStorage、原页签的锁/广播、服务端会话都不碰。
+ * 随后重建 pageId 与 sessionId。localStorage、原页签的锁、服务端会话都不碰。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
@@ -14,15 +14,11 @@ import { createPinia, setActivePinia } from 'pinia'
 import {
   LOCK_PROBE_ATTEMPTS,
   LOCK_PROBE_RETRY_MS,
-  OWNERSHIP_CHANNEL_NAME,
   PAGE_ID_KEY,
-  RETURN_INTENT_KEY,
   useAiStore
 } from '@/stores/ai'
 import {
   AI_IDENTITY_KEY,
-  currentAiIdentity,
-  identityFingerprint,
   mirrorStorageKey,
   sessionIdStorageKey,
   sessionLockName
@@ -103,14 +99,6 @@ function seedDuplicatedTab(sessionId: string, pageId: string): void {
   localStorage.setItem('cm.sidebar-width', '280')
 }
 
-/** 监听所有权广播，返回收到的消息（用于证明"原页签侧"没被影响）。 */
-function watchOwnership(): Array<Record<string, unknown>> {
-  const seen: Array<Record<string, unknown>> = []
-  const witness = new FakeBroadcastChannel(OWNERSHIP_CHANNEL_NAME)
-  witness.onmessage = (event) => seen.push(event.data as Record<string, unknown>)
-  return seen
-}
-
 /** Web Locks API 直接 reject（探活"无法确认"，不是"锁被占用"）。 */
 class RejectingLockManager {
   requests = 0
@@ -178,34 +166,21 @@ describe('① 判据：复制页签与普通刷新必须被区别对待', () => 
     expect(sessionStorage.getItem('import-wizard-draft')).not.toBeNull()
   })
 
-  it('慢重载（带一次性返回意向、锁已被副本接手）⇒ 降级但不清：整份现场还在', async () => {
+  it('旧返回意向键不再生效：锁被占时仍按复制页签清空并换新会话', async () => {
     sessionStorage.setItem(PAGE_ID_KEY, 'page-slow')
     seedTab('9103')
+    sessionStorage.setItem('ai-session-return-intent', JSON.stringify({ sessionId: '9103' }))
     sessionStorage.setItem(FORM_DRAFT_PREFIX + 'call-1', JSON.stringify({ name: '草稿' }))
-    sessionStorage.setItem(
-      RETURN_INTENT_KEY,
-      JSON.stringify({
-        sessionId: '9103',
-        pageId: 'page-slow',
-        at: Date.now(),
-        fingerprint: identityFingerprint(currentAiIdentity()!)
-      })
-    )
     locks.hold(sessionLockName('9103'))
 
     const store = useAiStore()
-    store.recordUserMessage('刷新前正在看的记录')
     const clear = vi.spyOn(Storage.prototype, 'clear')
     await store.ensureTabOwnership()
 
-    expect(store.tabOwnership).toBe('duplicate')
-    expect(clear).not.toHaveBeenCalled()
-    expect(store.sessionId).toBe('9103')
-    expect(store.messages).toHaveLength(1)
-    expect(sessionStorage.getItem(mirrorStorageKey('9103'))).not.toBeNull()
-    expect(sessionStorage.getItem(FORM_DRAFT_PREFIX + 'call-1')).not.toBeNull()
-    // 返回意向已一次性消费（下次刷新不再走降级路）
-    expect(sessionStorage.getItem(RETURN_INTENT_KEY)).toBeNull()
+    expect(store.tabOwnership).toBe('owner')
+    expect(clear).toHaveBeenCalledTimes(1)
+    expect(store.sessionId).not.toBe('9103')
+    expect(sessionStorage.getItem('ai-session-return-intent')).toBeNull()
   })
 
   it('环境无 Web Locks（无法确认复制）⇒ unsupported，不清：宁可残留也不误伤刷新', () => {
@@ -290,10 +265,9 @@ describe('② 确认复制之后：清一次 → 新 pageId → 新 AI 会话', 
     )
   })
 
-  it('只清本页签副本：localStorage、原页签的锁与广播、服务端会话都不动', async () => {
+  it('只清本页签副本：localStorage、原页签的锁、服务端会话都不动且不创建广播', async () => {
     seedDuplicatedTab('9101', 'page-copy')
     locks.hold(sessionLockName('9101'))
-    const seen = watchOwnership()
 
     const store = useAiStore()
     await store.ensureTabOwnership()
@@ -306,11 +280,8 @@ describe('② 确认复制之后：清一次 → 新 pageId → 新 AI 会话', 
     expect(locks.isHeld(sessionLockName('9101'))).toBe(true)
     // 原页签的服务端会话一个字都没删
     expect(api.deleteHistory).not.toHaveBeenCalled()
-    // 广播只出现本页签新会话的 claim，没有替原会话认领
-    const claims = seen.filter((message) => message.kind === 'claim')
-    expect(claims).toHaveLength(1)
-    expect(claims[0]).toMatchObject({ sessionId: store.sessionId })
-    expect(claims[0]?.sessionId).not.toBe('9101')
+    // 不创建/发送任何跨页签广播
+    expect(channels.size).toBe(0)
     // 新会话的锁由本页签持有
     expect(locks.isHeld(sessionLockName(store.sessionId))).toBe(true)
   })

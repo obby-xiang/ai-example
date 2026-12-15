@@ -7,12 +7,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { ApiError } from '@/api/http'
-import { OWNERSHIP_CHANNEL_NAME, RETURN_INTENT_KEY, heldSessionLockName, useAiStore } from '@/stores/ai'
+import { heldSessionLockName, useAiStore } from '@/stores/ai'
 import { formDraftStorageKey, resetAiIdentityCache, sessionLockName, writeAiIdentity } from '@/utils/ai-identity'
 import { installIdentityFixture } from './ai-identity-fixture'
 import { translate } from '@/composables/useCopy'
 import { createFakeChat, type FakeChat } from './ai-fake-transport'
-import { FakeBroadcastChannel, FakeLockManager, channels } from './tab-ownership-fixtures'
+import { FakeLockManager } from './tab-ownership-fixtures'
 import type { ChatMessage } from '@/types/ai'
 
 const api = vi.hoisted(() => ({
@@ -77,16 +77,12 @@ beforeEach(() => {
   api.feedbackSubmit.mockResolvedValue({ saved: true })
   fakeChat = createFakeChat()
   api.chat.mockImplementation(fakeChat.impl)
-  vi.stubGlobal('BroadcastChannel', FakeBroadcastChannel)
 })
 
 afterEach(() => {
-  // 收掉本例的 fake transport 与观察频道，避免旧回包/旧广播在下一例继续写共享 storage。
+  // 收掉本例的 fake transport，避免旧回包在下一例继续写共享 storage。
   for (const transport of fakeChat?.transports ?? []) {
     transport.close({ reason: 'test-teardown' })
-  }
-  for (const channel of [...channels]) {
-    channel.close()
   }
   vi.unstubAllGlobals()
   Object.defineProperty(navigator, 'locks', { value: undefined, configurable: true })
@@ -274,7 +270,7 @@ describe('Task 3 · 发号与停止的落地归属', () => {
     expect(locks.isHeld(sessionLockName('9001', OLD))).toBe(true)
   })
 
-  it('切换身份：新会话只认领一次（不再由 ensureSession 与 enterIdentity 各探一次）', async () => {
+  it('切换身份：新会话只认领一次且不产生跨页签广播', async () => {
     const locks = new FakeLockManager()
     Object.defineProperty(navigator, 'locks', { value: locks, configurable: true })
     const store = useAiStore()
@@ -282,17 +278,13 @@ describe('Task 3 · 发号与停止的落地归属', () => {
     await store.ensureTabOwnership()
     expect(store.tabOwnership).toBe('owner')
 
-    const claims: Array<Record<string, unknown>> = []
-    const observer = new FakeBroadcastChannel(OWNERSHIP_CHANNEL_NAME)
-    observer.onmessage = (event) => {
-      claims.push(event.data as Record<string, unknown>)
-    }
-
     await store.switchIdentity(NEW.tenantId, NEW.userId)
     await flushPromises()
     expect(store.sessionId).toBe('8001')
     expect(store.tabOwnership).toBe('owner')
-    expect(claims.filter((message) => message.kind === 'claim' && message.sessionId === '8001')).toHaveLength(1)
+    expect(heldSessionLockName()).toBe(sessionLockName('8001', NEW))
+    expect(locks.isHeld(sessionLockName('8001', NEW))).toBe(true)
+    expect(locks.isHeld(sessionLockName('7001', OLD))).toBe(false)
   })
 
   it('释放旧会话锁按操作入口捕获的身份：全局身份漂移不得漏放/错放', async () => {
@@ -312,7 +304,7 @@ describe('Task 3 · 发号与停止的落地归属', () => {
     expect(locks.isHeld(sessionLockName('7001', OLD))).toBe(false)
   })
 
-  it('返回意向按操作入口捕获的身份落盘：全局身份漂移不得写成新身份', async () => {
+  it('页面离开不再写返回意向或广播', async () => {
     const locks = new FakeLockManager()
     Object.defineProperty(navigator, 'locks', { value: locks, configurable: true })
     const store = useAiStore()
@@ -322,9 +314,7 @@ describe('Task 3 · 发号与停止的落地归属', () => {
     writeAiIdentity(NEW)
     window.dispatchEvent(new Event('pagehide'))
 
-    const raw = sessionStorage.getItem(RETURN_INTENT_KEY)
-    expect(raw).not.toBeNull()
-    expect(JSON.parse(raw!)).toMatchObject({ sessionId: '7001', fingerprint: '7:71' })
+    expect(sessionStorage.getItem('ai-session-return-intent')).toBeNull()
   })
 
   it('无 Web Locks：发号成功不得冒充 owner（保持 unsupported）', async () => {
@@ -411,25 +401,22 @@ describe('Task 3 · 发号与停止的落地归属', () => {
 })
 
 describe('Task 3 · 恢复挂起轮', () => {
-  it('ownership 广播固定捕获会话身份：全局身份漂移不改写 claim 的身份', async () => {
+  it('所有权认领固定按会话身份：全局身份漂移不改写锁名', async () => {
     const locks = new FakeLockManager()
     Object.defineProperty(navigator, 'locks', { value: locks, configurable: true })
     const store = useAiStore()
     await store.ensureTabOwnership()
     expect(store.tabOwnership).toBe('owner')
 
-    const seen: Array<Record<string, unknown>> = []
-    const observer = new FakeBroadcastChannel(OWNERSHIP_CHANNEL_NAME)
-    observer.onmessage = (event) => {
-      seen.push(event.data as Record<string, unknown>)
-    }
-
-    // 身份事实源被别处改写（另一个入口只写了 storage/缓存），而会话 7001 仍属于 7:71。
+    // 身份事实源被别处改写（另一个入口只写了 storage/缓存），而会话仍属于 7:71。
     writeAiIdentity(NEW)
-    await store.claimSessionOwnership('7001')
+    store.sessionId = '7002'
+    store.sessionIdentity = OLD
+    await store.claimSessionOwnership('7002')
 
-    const claim = seen.filter((message) => message.kind === 'claim').at(-1)
-    expect(claim).toMatchObject({ sessionId: '7001', tenantId: '7', userId: '71' })
+    expect(heldSessionLockName()).toBe(sessionLockName('7002', OLD))
+    expect(locks.isHeld(sessionLockName('7002', OLD))).toBe(true)
+    expect(locks.isHeld(sessionLockName('7002', NEW))).toBe(false)
   })
 })
 

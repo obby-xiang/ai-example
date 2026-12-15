@@ -354,7 +354,6 @@ async function forceIdentitySession(
     applyIdentity: () => void,
     ensureSession: () => Promise<void>
 ): Promise<void> {
-    clearHandoffOrigin()
     adoptFresh()
     writeAiIdentity(identity)
     applyIdentity()
@@ -368,30 +367,13 @@ async function forceIdentitySession(
 
 async function prepareDuplicatedTab(
     identity: AiIdentity | null,
-    sourceSessionId: string,
-    identityAtEntry: AiIdentity | null,
     adoptFresh: () => void,
     ensureSession: () => Promise<void>
 ): Promise<void> {
     clearDuplicatedTabStorage(identity)
     adoptFresh()
-    rememberHandoffOrigin(sourceSessionId, identityAtEntry)
     rotatePageId()
     await ensureSession()
-}
-
-function claimOwnerSession(sessionId: string, identity: AiIdentity | null): void {
-    ownedSessionId = sessionId
-    clearReturnIntentPending()
-    postOwnership('claim', sessionId, identity)
-}
-
-function claimReturningSession(sessionId: string, identityAtEntry: AiIdentity | null): void {
-    returnIntentPending = {
-        sessionId,
-        fingerprint: identityAtEntry ? identityFingerprint(identityAtEntry) : ''
-    }
-    postOwnership('claim', sessionId, identityAtEntry, {returning: true})
 }
 
 function releaseProbedSessionLock(verdict: Awaited<ReturnType<typeof probeSessionLock>>): void {
@@ -1343,130 +1325,32 @@ function isUnknownOutcomeError(error: ApiError): boolean {
 }
 
 /**
- * ── RC-4：复制页签会话隔离（三层握手，**替换** R-166 口径⑤的 navigation type 判据）─────────
+ * ── 复制页签会话隔离（pageId + Web Locks；不做跨页签广播/会话迁移）─────────
  *
- * <h3>为什么换判据</h3>
- * R-166 用 `performance.getEntriesByType('navigation')[0].type` 判页签旅程：`navigate` 判
- * "新页签 / 复制页签 / 手输地址"、`reload` 与 `back_forward` 判"同一页签"。真机实测
- * **复制页签 = `back_forward`**（浏览器按历史恢复复制）⇒ 判据整个作废：复制页签会连
- * `sessionStorage` 一起继承，两页签共写同一后端会话，正是本项要修的场景。
- *
- * <h3>三层握手（业界口径）</h3>
+ * <h3>判据</h3>
  * ① **pageId**：每页签一个 `crypto.randomUUID()` 存 `sessionStorage`（`ai-tab-page-id`）——
- *    本页签身份，随刷新保持；复制页签会继承原值，故**判为复制品时轮换**。
- * ② **Web Locks 探活**（决定性判据）：`navigator.locks.request('ai-session-<sessionId>',
- *    { ifAvailable: true })` —— 拿到锁 ⇒ 本页签是原页签（持锁到文档销毁）；回调收到 `null`
- *    ⇒ 该会话已被另一页签持有 ⇒ **本页签是复制品** ⇒ 起新会话，不接管原会话。
- *    锁是浏览器按**文档（页签）**维护的资源，不依赖任何前端启发式。
- * ③ **BroadcastChannel**（`ai-session-ownership`）：`claim` / `released` 两种广播 ——
- *    原页签 `pagehide` 时广播 `released`（**让渡意向**），被判为复制品的**空白**页签在
- *    {@link OWNERSHIP_RELEASE_GRACE_MS} 宽限后**再探一次锁**才接手；原页签在这段期间重新广播
- *    `claim`（刷新回来拿到同一把锁）⇒ 副本撤销接手。
+ *    本页签身份，随刷新保持；复制页签会继承原值，判为复制品时轮换。
+ * ② **Web Locks 探活**：`navigator.locks.request('ai-session-<sessionId>',
+ *    {ifAvailable: true})` —— 拿到锁 ⇒ 本页签是原页签（持锁到文档销毁）；回调收到 `null`
+ *    ⇒ 该会话已被另一页签持有 ⇒ 本页签是复制品 ⇒ 清空继承现场并起新会话。
+ *    锁是浏览器按文档（页签）维护的资源，不依赖任何前端启发式。
  *
- * <h3>为什么 `released` 不是"立刻交接"</h3>
- * `pagehide` 一到就 `released` + 释放锁会让刷新 / 慢重载时空白副本立刻接手，原页签的新文档
- * 回来反被判成复制品并清屏。故 `pagehide` 只广播意向、**不**同步释放锁（锁的真实归属由浏览器在
- * 文档销毁时裁决），并给副本一段**有界宽限**：
- * <ul>
- * <li>宽限是**顺序辅助**，不是"某毫秒能证明所有浏览器/任意慢重载"——锁始终是唯一裁决；</li>
- * <li>确实关掉的页签：文档销毁 ⇒ 锁释放 ⇒ 副本宽限后探活拿到锁，照旧接手（现有意图保留）；</li>
- * <li>比宽限还慢的重载：副本可能先接手。回来的原页签凭 `pagehide` 写下的**返回意向**
- *   （{@link RETURN_INTENT_KEY}，一次性、按 pageId + 时效校验）认出自己不是复制品，只把角色
- *   降级为 'duplicate'，**不清会话、不清屏**（复制页签没有这份意向，仍走"换新会话 + 清镜像"）。</li>
- * </ul>
- *
- * <h3>bfcache</h3>
- * `pagehide.persisted` 为 true = 文档进 bfcache（还会回来）⇒ **不广播、不释放**；`pageshow`
- * 恢复后做一次**有界重认领**：锁仍归我 ⇒ 重播 `claim`；锁已归别人 ⇒ 角色降级为 'duplicate'，
- * 但不清会话（清屏在 bfcache 恢复时是灾难），也不再自认 owner（不双广播）。
- *
- * 环境不支持 Web Locks（旧浏览器 / jsdom）⇒ 判 'unsupported'，按**恢复**处理（保守：不丢现场，
- * 与 R-166 时代"读不到导航条目按恢复"同一兜底方向）。
+ * <p>不做跨页签广播、不做会话接手/迁移/共享游标；环境不支持 Web Locks
+ * （旧浏览器 / jsdom）⇒ 判 'unsupported'，按恢复处理。
  */
 
-/** 本页签 pageId 的 sessionStorage 键（RC-4 ①）。 */
+/** 本页签 pageId 的 sessionStorage 键。 */
 export const PAGE_ID_KEY = 'ai-tab-page-id'
-/** 所有权广播通道名（RC-4 ③）。 */
-export const OWNERSHIP_CHANNEL_NAME = 'ai-session-ownership'
-/** 锁探活次数与间隔（RC-4 ②）：刷新时旧文档的锁可能尚未随文档销毁释放，限次重试再判"被占"。 */
+/** 锁探活次数与间隔：刷新时旧文档的锁可能尚未随文档销毁释放，限次重试再判"被占"。 */
 export const LOCK_PROBE_ATTEMPTS = 3
 export const LOCK_PROBE_RETRY_MS = 150
-/**
- * 让渡宽限（毫秒）：副本收到 `released` 后等这么久再探活/接手，给原页签的新文档留出"拿回同一把锁
- * 并重播 claim"的窗口（`claim` 会撤销待接手）。取 1500ms 只是常见刷新时长的折中，**不是正确性证明**
- * —— 真正的裁决仍是锁；慢于宽限的重载由 {@link RETURN_INTENT_KEY} 的降级路兜住"不清屏"。
- */
-export const OWNERSHIP_RELEASE_GRACE_MS = 1500
-/** 「本页签刚从 pagehide 回来」的一次性意向键（慢重载时用来区分"回来的原页签"与"复制页签"）。 */
-export const RETURN_INTENT_KEY = 'ai-session-return-intent'
-/** 返回意向的有效期：过期的意向不再可信（避免旧值把后续复制页签误判成原页签）。 */
-export const RETURN_INTENT_TTL_MS = 60_000
 
-/** 本页签的会话所有权角色（RC-4）：'duplicate' = 由复制产生、已换新会话且尚未接手原会话；
- *  'unsupported' = 环境无 Web Locks（旧浏览器）⇒ 按恢复处理（终态，不再探活）。 */
+/** 本页签的会话所有权角色：'duplicate' = 判为复制页签后将换新会话；'unsupported' = 环境无 Web Locks。 */
 export type TabOwnership = 'unknown' | 'owner' | 'duplicate' | 'unsupported'
-
-/** 所有权通道的最小面（环境无 `BroadcastChannel` 时为 null）。 */
-interface OwnershipChannel {
-    postMessage(data: unknown): void
-
-    close(): void
-
-    onmessage: ((event: { data: unknown }) => void) | null
-}
-
-/** 通道消息（RC-4 ③）：`claim` = 认领 / `released` = 原页签离开、所有权让渡。 */
-export interface OwnershipMessage {
-    kind: 'claim' | 'released'
-    sessionId: string
-    pageId: string
-    /**
-     * 身份指纹（`tenantId` + `userId`）。带身份时**必填**且必须与接收方身份一致 ——
-     * 不同租户/用户不得互相接管会话；无身份（未接目录）时缺省，保持旧单用户口径。
-     */
-    tenantId?: string | number
-    userId?: string | number
-    /**
-     * **返回意向**标记 —— 来自"慢重载回来的原页签"的 `claim`。
-     *
-     * <p>它在探活时被判为 duplicate（会话已被空白副本接手），但又确实带着有效的
-     * `pagehide` 返回意向 ⇒ 当前持有者应当**静默让回**（否则 1500ms 宽限一过，原页签回来就
-     * 只能降级坐等，会话永远归副本）。接收方只在"本页签正是接管方、且仍然空白"时才动作。
-     */
-    returning?: boolean
-}
 
 /** 本页签持有的会话锁与自有会话 id（模块级：文档级资源，不进响应式状态）。 */
 let heldLock: { name: string; release: () => void } | null = null
 let ownedSessionId: string | null = null
-
-function releasePreviousSessionLock(
-    previousLock: { name: string; release: () => void },
-    previous: string,
-    identity: AiIdentity | null
-): void {
-    postOwnership('released', previous, identity)
-    try {
-        previousLock.release()
-    } catch (error) {
-        logCaughtError(error, 'ai:take-over:release-previous')
-    }
-}
-
-function persistTakenOverSession(sessionId: string, previous: string, identity: AiIdentity | null): void {
-    if (identity === null) {
-        // 无身份 = 没有键形：保持未初始化，不写裸键、也不迁移旧键。
-        return
-    }
-    const sessionKey = sessionIdStorageKey(identity)
-    const mirrorKey = mirrorStorageKey(previous, identity)
-    try {
-        sessionStorage.setItem(sessionKey, sessionId)
-        sessionStorage.removeItem(mirrorKey)
-    } catch (error) {
-        logCaughtError(error, 'ai:take-over:persist')
-    }
-}
 
 /**
  * 只读探针（诊断/测试）：本页签当前记账的会话锁名（null = 账本为空）。
@@ -1474,23 +1358,6 @@ function persistTakenOverSession(sessionId: string, previous: string, identity: 
  */
 export function heldSessionLockName(): string | null {
     return heldLock?.name ?? null
-}
-
-let ownershipChannel: OwnershipChannel | null = null
-let ownershipLifecycleBound = false
-/** 本页签曾在 pagehide 里"离开"过（bfcache 冻结 / 卸载）——`pageshow` 只在此时重认领。 */
-let ownershipHidden = false
-/** 待接手的让渡（`released` 之后的宽限计时器）；`claim` 到达即撤销。 */
-let pendingTakeover: { sessionId: string; timer: ReturnType<typeof setTimeout> } | null = null
-/** 生命周期监听只绑一次，回调里的 store 面由最近一次 `ensureTabOwnership` 的实例提供。 */
-let tabStore: TabOwnershipSink | null = null
-
-/** 生命周期回调需要的 store 最小面（避免闭包捕获某一个 pinia 实例）。 */
-interface TabOwnershipSink {
-    revalidateTabOwnership(): Promise<void>
-
-    /** 该 store 当前**会话**归属的身份（生命周期广播按它发，不现读全局身份）。 */
-    sessionIdentity: AiIdentity | null
 }
 
 function sleep(ms: number): Promise<void> {
@@ -1506,7 +1373,7 @@ function readPageId(): string {
     }
 }
 
-/** 本页签 pageId（RC-4 ①）：缺失即生成落盘；复制页签继承原值，判为复制品时由调用方轮换。 */
+/** 本页签 pageId：缺失即生成落盘；复制页签继承原值，判为复制品时由调用方轮换。 */
 function ensurePageId(): string {
     const stored = readPageId()
     return !isEmpty(stored) ? stored : rotatePageId()
@@ -1523,97 +1390,6 @@ function rotatePageId(): string {
     return created
 }
 
-function channelCtor(): (new (name: string) => OwnershipChannel) | null {
-    const ctor = (globalThis as { BroadcastChannel?: new (name: string) => OwnershipChannel }).BroadcastChannel
-    return isFunction(ctor) ? ctor : null
-}
-
-/** 关掉旧通道再开新的（RC-4 ③）：同一文档只留一条所有权通道，重复初始化不叠加监听。 */
-function openOwnershipChannel(onMessage: (message: OwnershipMessage) => void): void {
-    closeOwnershipChannel()
-    const ctor = channelCtor()
-    if (!ctor) {
-        return
-    }
-    try {
-        const channel = new ctor(OWNERSHIP_CHANNEL_NAME)
-        channel.onmessage = (event) => {
-            const data = event.data as Partial<OwnershipMessage> | null
-            if (!data || (data.kind !== 'claim' && data.kind !== 'released')
-                || !isString(data.sessionId) || isObjectLike(data.sessionId)) {
-                return
-            }
-            onMessage({
-                kind: data.kind,
-                sessionId: data.sessionId,
-                pageId: isString(data.pageId) && !isObjectLike(data.pageId) ? data.pageId : '',
-                ...(isNumber(data.tenantId) ? {tenantId: data.tenantId} : {}),
-                ...(isNumber(data.userId) ? {userId: data.userId} : {}),
-                // F1：返回意向必须随消息透传（被丢弃就等于"慢重载只能坐等被抢"）
-                ...(isBoolean(data.returning) && data.returning ? {returning: true} : {})
-            })
-        }
-        ownershipChannel = channel
-    } catch (error) {
-        logCaughtError(error, 'stores/ai.ts:1309')
-        ownershipChannel = null
-    }
-}
-
-function closeOwnershipChannel(): void {
-    try {
-        ownershipChannel?.close()
-    } catch (error) {
-        logCaughtError(error, 'stores/ai.ts:1317')
-        // 关不掉只影响本页签的广播能力，不影响所有权判定
-    }
-    ownershipChannel = null
-}
-
-/**
- * 所有权消息的身份判据（Task 4）：双方身份必须**完全一致**（含"双方都无身份"的旧单用户口径）。
- * 不同租户/用户之间既不认领也不让渡 —— 收到异身份消息一律忽略，避免跨身份接管。
- */
-function isOwnershipIdentityMatch(message: OwnershipMessage, identity: AiIdentity | null): boolean {
-    const hasMessageIdentity = message.tenantId !== undefined && message.userId !== undefined
-    if (identity === null) {
-        return !hasMessageIdentity
-    }
-    return hasMessageIdentity
-        && String(message.tenantId) === String(identity.tenantId)
-        && String(message.userId) === String(identity.userId)
-}
-
-/**
- * 广播一条所有权消息。
- *
- * <p>身份**由调用方在所有权动作入口捕获**后传入 —— 广播描述的是"这个**会话**归谁"，
- * 不是"广播这一刻界面选中的是谁"。若在回调里现读 `currentAiIdentity()`，探活/退避期间发生的
- * 身份切换会把旧会话的 claim 贴上**新**身份指纹（接管方据此拒绝接手，旧会话变成谁都接不了的孤儿）。
- */
-function postOwnership(
-    kind: OwnershipMessage['kind'],
-    sessionId: string,
-    identity: AiIdentity | null,
-    options: { returning?: boolean } = {}
-): void {
-    // 身份指纹随消息发出（接管方据此拒绝跨租户/跨用户接手）；无身份时省略字段，保持旧单用户口径。
-    const message: OwnershipMessage = {
-        kind,
-        sessionId,
-        pageId: readPageId(),
-        ...(identity ? {tenantId: identity.tenantId, userId: identity.userId} : {}),
-        // F1：返回意向（只由"带有效返回意向、却被判 duplicate 的原页签"发出）
-        ...(defaultTo(options.returning, false) ? {returning: true} : {})
-    }
-    try {
-        ownershipChannel?.postMessage(message)
-    } catch (error) {
-        logCaughtError(error, 'stores/ai.ts:1361')
-        // 广播失败只影响让渡，不影响本页签继续用当前会话
-    }
-}
-
 /** Web Locks 面（RC-4 ②）：环境不支持时为 null ⇒ 判 'unknown' 走恢复兜底。 */
 function lockManager(): LockManager | null {
     try {
@@ -1628,7 +1404,7 @@ function lockManager(): LockManager | null {
 /**
  * 会话锁探活（RC-4 ②）：'granted' = 锁到手（本页签是原页签，持锁至文档销毁）；
  * 回调收到 `null` = 'occupied'（别的页签持着该会话 ⇒ 本页签是复制品）；无锁能力 = 'unsupported'。
- * 调用入口已先判锁能力（`ensureTabOwnership`），这里的 'unsupported' 只服务认领/让渡两个补路。
+ * 调用入口已先判锁能力（`ensureTabOwnership`），这里的 'unsupported' 只服务认领补路。
  *
  * <p>API 失败（`request` 同步抛错 / promise reject）一律判 'unsupported'，**绝不**判 'occupied'：
  * 前者只说明"无法确认"，后者是"另一文档确持锁"的正面证据。判定下游连着不可恢复的整份清空
@@ -1670,7 +1446,7 @@ async function probeSessionLock(
                 }
                 ownedSessionId = sessionId
                 settle('granted')
-                // 常挂 promise = 持锁到文档销毁（释放由浏览器负责；让渡/离开时显式释放）
+                // 常挂 promise = 持锁到文档销毁（换会话或文档销毁时显式释放）
                 return new Promise<void>((release) => {
                     heldLock = {name, release}
                 })
@@ -1685,7 +1461,7 @@ async function probeSessionLock(
     })
 }
 
-/** 释放本页签持有的会话锁（让渡 / 离开页面时用；文档销毁时浏览器自会释放）。 */
+/** 释放本页签持有的会话锁（换会话时用；文档销毁时浏览器自会释放）。 */
 function releaseSessionLock(): void {
     const held = heldLock
     heldLock = null
@@ -1694,7 +1470,7 @@ function releaseSessionLock(): void {
         held?.release()
     } catch (error) {
         logCaughtError(error, 'stores/ai.ts:1435')
-        // 释放失败只影响让渡时序
+        // 释放失败只影响后续锁释放时序
     }
 }
 
@@ -1730,139 +1506,8 @@ function releaseOwnLock(
     releaseSessionLock()
 }
 
-/** 撤销待接手的让渡（`claim` 到达 / 重新判定角色 / 换会话时）。 */
-function cancelPendingTakeover(): void {
-    if (pendingTakeover === null) {
-        return
-    }
-    clearTimeout(pendingTakeover.timer)
-    pendingTakeover = null
-}
-
-/** 记下"本页签刚从 pagehide 离开"的意向（刷新/慢重载回来后据此认出自己不是复制品）。 */
-function rememberReturnIntent(
-    sessionId: string,
-    identity: AiIdentity | null = currentAiIdentity()
-): void {
-    try {
-        sessionStorage.setItem(
-            RETURN_INTENT_KEY,
-            JSON.stringify({
-                sessionId,
-                pageId: readPageId(),
-                at: Date.now(),
-                ...(identity ? {fingerprint: identityFingerprint(identity)} : {})
-            })
-        )
-    } catch (error) {
-        logCaughtError(error, 'stores/ai.ts:1490')
-        // 隐私模式/配额：写不进去只是少一条降级保护，不影响所有权判定
-    }
-}
-
 /**
- * 读取并**消费**返回意向：一次性（读到即删），且必须同会话 + 同 pageId + 未过期。
- * 任何不自洽的意向都当不存在 —— 复制页签继承了旧意向时，最多退化成"不清屏"的无害降级。
- */
-function canTakeReturnIntent(sessionId: string): boolean {
-    let raw: string | null = null
-    try {
-        raw = sessionStorage.getItem(RETURN_INTENT_KEY)
-        if (raw !== null) {
-            sessionStorage.removeItem(RETURN_INTENT_KEY)
-        }
-    } catch (error) {
-        logCaughtError(error, 'stores/ai.ts:1506')
-        return false
-    }
-    if (raw === null) {
-        return false
-    }
-    try {
-        const value = JSON.parse(raw) as { sessionId?: unknown; pageId?: unknown; at?: unknown; fingerprint?: unknown }
-        const identity = currentAiIdentity()
-        const fingerprintMatches = identity
-            ? value.fingerprint === identityFingerprint(identity)
-            : value.fingerprint === undefined
-        return value.sessionId === sessionId
-            && value.pageId === readPageId()
-            && fingerprintMatches
-            && isNumber(value.at)
-            && Date.now() - value.at <= RETURN_INTENT_TTL_MS
-    } catch (error) {
-        logCaughtError(error, 'stores/ai.ts:1523')
-        return false
-    }
-}
-
-/**
- * 复制来源会话：被判为复制页签时记下"从哪个会话复制来的"，作为让渡**接手资格**。
- *
- * <p>为什么不能只看角色：复制页签判完就向后端取自己的号并认领锁 ⇒ 角色立刻是 'owner'，
- * 而 `onOwnershipMessage` 只认 'duplicate' 的页签接手 `released`
- * —— "原页签关闭 ⇒ 空白副本接手原会话"整条路径因此**永远不可达**（关掉原页签后另一个页签
- * 只剩一个空会话）。资格只对**这一段记录**生效（别的会话的 `released` 一律不接手，防劫持），
- * 并在用户主动新建对话 / 切换身份时作废（那时页签已有自己的会话意图，再换会话就是串会话）。
- *
- * <p>`takenOver`（F1）：资格用掉之后**不删记录**，改标记"本页签是接管来的" —— 慢重载回来的
- * 原页签带有效返回意向广播 `claim.returning` 时，只有这个标记能证明"该让回"。
- */
-let handoffOrigin: { sessionId: string; fingerprint: string; takenOver: boolean } | null = null
-
-function rememberHandoffOrigin(sessionId: string, identity: AiIdentity | null): void {
-    handoffOrigin = {
-        sessionId,
-        fingerprint: identity ? identityFingerprint(identity) : '',
-        takenOver: false
-    }
-}
-
-function markHandoffTakenOver(sessionId: string, identity: AiIdentity | null): void {
-    if (handoffOrigin === null || handoffOrigin.sessionId !== sessionId) {
-        return
-    }
-    handoffOrigin = {
-        ...handoffOrigin,
-        fingerprint: identity ? identityFingerprint(identity) : handoffOrigin.fingerprint,
-        takenOver: true
-    }
-}
-
-function clearHandoffOrigin(): void {
-    handoffOrigin = null
-}
-
-/** 接手**资格**（尚未用过）：仍是复制来源那一段、且身份一致。 */
-function isHandoffOriginMatch(sessionId: string, identity: AiIdentity | null): boolean {
-    if (handoffOrigin === null || handoffOrigin.sessionId !== sessionId || handoffOrigin.takenOver) {
-        return false
-    }
-    return handoffOrigin.fingerprint === (identity ? identityFingerprint(identity) : '')
-}
-
-/** F1 回让资格：本页签**确实是从这条会话接管来的**（资格已用掉），且身份一致。 */
-function isTookOverOriginMatch(sessionId: string, identity: AiIdentity | null): boolean {
-    if (handoffOrigin === null || handoffOrigin.sessionId !== sessionId || !handoffOrigin.takenOver) {
-        return false
-    }
-    return handoffOrigin.fingerprint === (identity ? identityFingerprint(identity) : '')
-}
-
-/**
- * 本页签"带着有效返回意向、但会话已被接收手"的待收回记录（F1）。
- *
- * <p>慢重载的原页签回来时探活必然 occupied（会话归副本）⇒ 只能降级 duplicate。它把返回意向
- * 随 `claim` 广播出去；接管方空白时静默让回（先放锁再广播 `released`）。本页签收到"自己这条
- * 会话的 released"时据此重新探活认领 —— 不靠宽限、不靠重试，只靠这两条可观测消息。
- */
-let returnIntentPending: { sessionId: string; fingerprint: string } | null = null
-
-function clearReturnIntentPending(): void {
-    returnIntentPending = null
-}
-
-/**
- * 三层握手的判定入口（RC-4）：锁被占**限次重试**（`LOCK_PROBE_ATTEMPTS` × `LOCK_PROBE_RETRY_MS`）
+ * 复制页签判定入口：锁被占**限次重试**（`LOCK_PROBE_ATTEMPTS` × `LOCK_PROBE_RETRY_MS`）
  * —— 刷新场景里旧文档的锁可能尚未随文档销毁释放，早判会把刷新误判成复制品。
  *
  * <p>`duplicate` 只能由**每一次探活都真实收到 `null` 回调**得出；探活 API 失败（'unsupported'）
@@ -1887,49 +1532,6 @@ async function resolveTabOwnership(
     return 'duplicate'
 }
 
-/**
- * 页签生命周期（RC-4 ③）：`pagehide` 广播**让渡意向**，`pageshow` 重新探活。只绑一次。
- *
- * <p>`pagehide` 不再同步释放锁 —— 刷新场景里新的文档要能立刻重新拿到同一把锁（浏览器在文档
- * 销毁时才释放）。宽限到期仍未销毁的文档自己做一次清理，避免长期占着"已让渡"的锁。
- *
- * <p>`pagehide.persisted` 为 true（进 bfcache）连意向都不发：文档还活着，锁与会话都在，
- * 广播只会让空白副本接手一个还会回来的页签。
- */
-function bindOwnershipLifecycle(): void {
-    if (ownershipLifecycleBound) {
-        return
-    }
-    ownershipLifecycleBound = true
-    window.addEventListener('pagehide', (event) => {
-        if (ownedSessionId === null) {
-            return
-        }
-        ownershipHidden = true
-        if (defaultTo((event as PageTransitionEvent).persisted, false)) {
-            return
-        }
-        const sid = ownedSessionId
-        // 让渡/返回意向的身份 = **该会话**的身份（捕获于认领时），不是现读的全局身份。
-        const identity = tabStore?.sessionIdentity ?? currentAiIdentity()
-        postOwnership('released', sid, identity)
-        rememberReturnIntent(sid, identity)
-        // 卸载路径上这个计时器不会跑（文档先销毁，锁由浏览器释放）；跑得到说明文档还活着 ⇒ 释放不占着
-        setTimeout(() => {
-            if (ownedSessionId === sid) {
-                releaseSessionLock()
-            }
-        }, OWNERSHIP_RELEASE_GRACE_MS)
-    })
-    window.addEventListener('pageshow', () => {
-        if (!ownershipHidden) {
-            return
-        }
-        ownershipHidden = false
-        void tabStore?.revalidateTabOwnership()
-    })
-}
-
 /** R-166 口径⑤：清掉本页签全部镜像引用（键前缀口径，不依赖当前 sessionId）。 */
 function clearMirrorRefs(): void {
     try {
@@ -1952,12 +1554,12 @@ function clearMirrorRefs(): void {
  *
  * <p>只在这一条路径上允许整份清空 —— 调用点必须已经由 {@link resolveTabOwnership} 用 Web Locks
  * **证实**"该会话锁被另一个文档持有"（每一次 `ifAvailable` 探活都真实收到 `null` 回调；
- * 探活 API 失败只算 'unsupported'，不构成复制的证据），且不是带着返回意向回来的原页签。清空发生在
+ * 探活 API 失败只算 'unsupported'，不构成复制的证据）。清空发生在
  * `adoptFreshSession()` / `rotatePageId()` **之前**：先抹掉继承现场（会话镜像、未提交表单草稿、
  * 业务页签键），再写回全新的 sessionId 与 pageId；顺序反了会把刚建的新身份一起抹掉。
  *
- * <p>边界：**只清本页签**（sessionStorage 按页签隔离），`localStorage` 一个字不碰；原页签的锁、
- * 广播与服务端会话都不受影响。`clear()` 不可用（隐私模式/被禁用）时退回镜像前缀清理 ——
+ * <p>边界：**只清本页签**（sessionStorage 按页签隔离），`localStorage` 一个字不碰；原页签的锁
+ * 与服务端会话都不受影响。`clear()` 不可用（隐私模式/被禁用）时退回镜像前缀清理 ——
  * 宁可残留，也不抛错打断"本页签用新 id"。
  */
 function clearDuplicatedTabStorage(identity: AiIdentity | null): void {
@@ -4736,11 +4338,12 @@ export const useAiStore = defineStore('ai', {
          */
         sessionIssueFailed: false,
         /**
-         * 本页签的会话所有权角色（RC-4）：'unknown' = 尚未判定；'owner' = 本页签持有会话锁；
-         * 'duplicate' = 由复制产生、已就地换新会话且**尚未**接手原会话（让渡判据）；
-         * 'unsupported' = 环境无 Web Locks，按恢复处理（终态）。
+         * 本页签的会话所有权角色：'unknown' = 尚未判定；'owner' = 本页签持有会话锁；
+         * 'duplicate' = 判为复制页签（将换新会话）；'unsupported' = 环境无 Web Locks，按恢复处理。
          */
         tabOwnership: 'unknown' as TabOwnership,
+        /** 多页签预留（可空）：当前恒为 null，不做跨页签同步/共享游标。 */
+        tabId: null as string | null,
         /** AI 面板是否展开（裁剪性：收起后业务照常；同源布局偏好，刷新及其他页签保持用户选择） */
         expanded: canInitExpanded(),
         messages: [] as ChatMessage[],
@@ -8673,9 +8276,9 @@ export const useAiStore = defineStore('ai', {
                     if (isCurrentRound()) {
                         this.adoptFreshSession()
                         // 新 id 的锁归本页签（新发号必然空闲）—— 与 resetSession 同口径，别让本页签
-                        // 换完 id 却不持锁（否则页签生命周期的重认领/让渡对它全部失灵）。
+                        // 换完 id 却不持锁。
                         // 取号必须等后端发号（恢复面只到"给新会话做一次对账"）；取不到就不认领。
-                        // 认领由 `ensureSession()` 统一完成（只探一次、只 claim 一次；无锁环境保持 unsupported）。
+                        // 认领由 `ensureSession()` 统一完成（只探一次、只认领一次；无锁环境保持 unsupported）。
                         await this.ensureSession()
                         setNotice(this, 'ai.notice.sessionPurged')
                         purgedRecovered = true
@@ -9925,10 +9528,9 @@ export const useAiStore = defineStore('ai', {
          * 清**孤儿**草稿键 —— 前缀扫描 + 在场白名单，绝不整份 clear。
          *
          * <p>"在场" = 活动表单 / 排队表单 / 仍 `requiresAction` 的工具段（确认门、前端卡、待填表单）。
-         * 终态卡与上一会话留下的 `cm.ai.form.draft.<toolCallId>` 都不在场 ⇒ 删除。换会话时
-         * `adoptFreshSession` 先收口活动/排队表单，故白名单为空、全部清掉；接手让渡会话后由
-         * `takeOverSession` 在历史载入后调用，保留新会话仍在场的那几张。history/快照尚不可用时
-         * 不判定孤儿，待权威恢复成功后再按真实在场集合清理。
+         * 终态卡与上一会话留下的 `cm.ai.form.draft.<toolCallId>` 都不在场 ⇒ 删除。仅
+         * `adoptFreshSession` 换会话清场后调用（活动/排队表单已先收口，故白名单通常为空、全部清掉）；
+         * history/快照尚不可用时不判定孤儿，待权威恢复成功后再按真实在场集合清理。
          */
         pruneOrphanFormDrafts(): void {
             if (this.historyError !== null || this.recoveryGap?.reason === 'history-unavailable'
@@ -11740,7 +11342,6 @@ export const useAiStore = defineStore('ai', {
                 // 新会话 ≠ 旧会话）⇒ `adoptFreshSession()` 按旧身份键删掉那份失效镜像、并按旧身份前缀
                 // 清孤儿表单草稿（释放 sessionStorage 配额）。此时身份仍是旧的，键形才对。
                 // **后端历史原样保留**（不调任何 purge 端点）。
-                // 用户主动切身份 = 换会话意图 ⇒ 复制来源的接手资格作废（防跨身份/串会话接手）。
                 await forceIdentitySession(
                     identity,
                     () => this.adoptFreshSession(),
@@ -11784,8 +11385,7 @@ export const useAiStore = defineStore('ai', {
                         clearNotice(this)
                     }
                     // 号确定之后才认领（探活/认领口只在锁真的到手时记 owner；发号失败/被抢占时不得留下
-                    // "owner 但无会话"的假状态）。启动期（角色仍 unknown）先补一次所有权判定，
-                    // 完成 BroadcastChannel / pagehide-pageshow 的绑定，否则本页签不会响应别人的 released。
+                    // "owner 但无会话"的假状态）。启动期（角色仍 unknown）先补一次所有权判定。
                     if (this.tabOwnership === 'unknown') {
                         const pending = this.ensureTabOwnership()
                         if (pending !== null) {
@@ -11858,7 +11458,7 @@ export const useAiStore = defineStore('ai', {
             }
         },
 
-        /** 换会话/接手后清过期展示状态；只清该会话自己的过期提示，不 blanket 清其他通知。 */
+        /** 换会话后清过期展示状态；只清该会话自己的过期提示，不 blanket 清其他通知。 */
         clearSessionExpiryState(): void {
             this.sessionExpiryState = 'unknown'
             this.sessionExpiryPrompted = []
@@ -11975,10 +11575,9 @@ export const useAiStore = defineStore('ai', {
                     // 隐私模式/配额：本页签内存态照常使用（刷新后重新发号）
                 }
                 // 发号成功 = 本页签自己的**新会话** ⇒ 在这里**统一**补齐所有权
-                // （只探一次、只 claim 一次；enterIdentity / 发号重试等入口不再各自补探）：
-                // 启动期（角色仍 unknown）先补一次判定（绑定生命周期 / 识别复制页签，判定内部会认领）；
-                // 其余情形（复制页签/切换/新建对话的发号重试成功）直接认领新号 —— 不能停在
-                // 'duplicate' / 无锁，否则别的页签会把本页签的新会话当"空白副本"接手。
+                // （只探一次、只认领一次；enterIdentity / 发号重试等入口不再各自补探）：
+                // 启动期（角色仍 unknown）先补一次判定（识别复制页签，判定内部会认领）；
+                // 其余情形（复制页签/切换/新建对话的发号重试成功）直接认领新号。
                 // 无 Web Locks 的环境由认领口置 'unsupported'，**不得冒充 owner**。
                 if (this.tabOwnership === 'unknown') {
                     const pending = this.ensureTabOwnership()
@@ -12020,14 +11619,7 @@ export const useAiStore = defineStore('ai', {
             }
             // 收口（③）：换 id 前只释放**本页签文档持有、且属于旧会话**的锁 —— 否则新会话的锁随后
             // 覆盖 `heldLock`，旧锁的释放句柄丢失，会一直占着到文档销毁（别的页签探活被误判"原页签还在"）。
-            // 不广播 `released`：旧会话可能已被本页签销毁（新建对话），邀请别人接手只会接到一个空壳。
             releaseOwnLock(oldSessionId, oldIdentity)
-            // 待接手的让渡属于"上一身份"，换会话即作废
-            cancelPendingTakeover()
-            // F7：换会话 = 本页签换了会话意图 ⇒ 复制来源的接手资格、以及"等待收回"的返回意向一并作废
-            // （410 SESSION_PURGED 走的正是 adoptFreshSession：不清就会在这之后去接管原会话）。
-            clearHandoffOrigin()
-            clearReturnIntentPending()
             // 换会话 = 真正换轮 —— 旧会话在途的前端工具结局不得写进新会话
             roundEpoch += 1
             // B2：旧会话排队中的工具随会话作废（判据见 `enqueueFrontendTool`）
@@ -12071,7 +11663,7 @@ export const useAiStore = defineStore('ai', {
             const scopeIdentity = this.identity
             try {
                 // 旧镜像按**旧身份**键删。`keepMirror` 只剩"启动补入"那条恢复入口用（指针还在、
-                // 会话可恢复 ⇒ 镜像必须留着给 `loadHistory` 读）；用户身份切换/新建对话/接管一律删。
+                // 会话可恢复 ⇒ 镜像必须留着给 `loadHistory` 读）；用户身份切换/新建对话/410 清场/复制页签一律删。
                 if (!options.keepMirror && !isEmpty(oldSessionId) && oldIdentity !== null) {
                     sessionStorage.removeItem(mirrorStorageKey(oldSessionId, oldIdentity))
                 }
@@ -12179,20 +11771,14 @@ export const useAiStore = defineStore('ai', {
         },
 
         /**
-         * RC-4：解析本页签的会话所有权（三层握手入口，面板挂载时调用一次）。
+         * 解析本页签的会话所有权（面板挂载时调用一次）。
          *
-         * - **原页签**（锁到手）⇒ 沿用会话 id，广播 `claim`；
+         * - **原页签**（锁到手）⇒ 沿用会话 id 并持有会话锁；
          * - **环境无 Web Locks**（旧浏览器 / jsdom）⇒ 'unsupported'，按**恢复**处理（保守）：
-         *   这一段**同步**收口并返回 `null` —— 调用方（面板 onMounted）不必为一次空判定多等
-         *   一个 microtask，既有挂载时序一格不动；
-         * - **复制页签**（锁被原页签持有）⇒ 对本页签整份 `sessionStorage` 清**一次**（继承的会话镜像、
-         *   未提交表单草稿、业务页签键都不带走；`localStorage` 不动），随后 `adoptFreshSession()` 起
-         *   新会话 + 轮换 pageId：**不接管**原会话、**不删**原会话的后端记忆；复制提示保持静默；
-         *   同时记下**复制来源会话**（接手资格），让渡监听随之装上（原页签关闭后由
-         *   `onOwnershipMessage` 按资格 + 锁决定是否接手）；
-         * - **慢重载回来的原页签**（带着 `pagehide` 写下的返回意向、锁却已被副本接手）⇒ 角色降级为
-         *   'duplicate'：**不清会话、不清屏、不轮换 pageId、不认领锁**；同时把**返回意向随 `claim`
-         *   广播出去**（F1）—— 接管方若仍是空白就静默让回，本页签收到让回后重新认领（不靠宽限）。
+         *   这一段**同步**收口并返回 `null`；
+         * - **复制页签**（锁被原页签持有）⇒ 对本页签整份 `sessionStorage` 清**一次**，随后
+         *   `adoptFreshSession()` 起新会话 + 轮换 pageId：**不接管**原会话、**不删**原会话的后端记忆；
+         *   不做跨页签广播或会话接手。
          *
          * 幂等：判定过一次（角色非 'unknown'）即不再重复探活。
          *
@@ -12211,43 +11797,29 @@ export const useAiStore = defineStore('ai', {
             if (isEmpty(this.sessionId)) {
                 return null
             }
-            // 生命周期监听只绑一次，回调里的 store 面取**最近一次**判定的实例（pinia 可能被换掉）
-            tabStore = this
-            // 上一身份的待接手一律作废（重新判定角色 = 从头谈）
-            cancelPendingTakeover()
             ensurePageId()
-            openOwnershipChannel((message) => this.onOwnershipMessage(message))
-            bindOwnershipLifecycle()
             if (!lockManager()) {
                 this.tabOwnership = 'unsupported'
                 return null
             }
             const sid = this.sessionId
             const epochAtEntry = sessionEpoch
-            // 判定/认领/广播都按**入口捕获**的会话身份（探活是异步的，期间身份可能被切走）。
+            // 判定/认领都按**入口捕获**的会话身份（探活是异步的，期间身份可能被切走）。
             const identityAtEntry = this.sessionIdentity
-            // 返回意向一次性消费：无论这次判成 owner 还是 duplicate，都不能留到下一次刷新
-            const returning = canTakeReturnIntent(sid)
             const task = (async (): Promise<void> => {
                 const role = await resolveTabOwnership(sid, identityAtEntry)
                 if (this.sessionId !== sid || epochAtEntry !== sessionEpoch) {
-                    // 探活在途期间会话已被换掉（新建对话 / 让渡）：不为旧会话落任何角色
+                    // 探活在途期间会话已被换掉（新建对话）：不为旧会话落任何角色
                     return
                 }
                 this.tabOwnership = role
                 if (role === 'owner') {
-                    claimOwnerSession(sid, this.sessionIdentity)
+                    ownedSessionId = sid
                     return
                 }
                 if (role === 'duplicate') {
-                    if (returning) {
-                        claimReturningSession(sid, identityAtEntry)
-                        return
-                    }
                     await prepareDuplicatedTab(
                         this.identity ?? identityAtEntry,
-                        sid,
-                        identityAtEntry,
                         () => this.adoptFreshSession(),
                         async () => {
                             await this.ensureSession()
@@ -12265,50 +11837,7 @@ export const useAiStore = defineStore('ai', {
         },
 
         /**
-         * RC-4 ④：`pageshow` 后的有界重认领 / 降级（bfcache 恢复时角色可能已过期）。
-         *
-         * <p>只在"本页签自认 owner"时动作，且以锁为唯一裁决（`resolveTabOwnership` 限次重试）：
-         * 锁仍归我 ⇒ 重新广播 `claim`（别的页签此间可能已把本页签当"离开"）；锁已归别人 ⇒ 角色降级为
-         * 'duplicate' 并**停止自认 owner**（不再广播 claim），但**不清会话、不清屏** ——
-         * bfcache 恢复不是"新建对话"，清屏会把用户刚恢复的记录抹掉。
-         *
-         * <p>取舍：账本里的 `heldLock` 无法证明浏览器在冻结期间是否仍替我们持锁（自持锁的
-         * `ifAvailable` 探活会短路成 granted），所以这里**先释放、再真探**。释放到重新认领之间有一个
-         * 微任务级窗口：真有别的页签在此刻抢先，它按锁就是新 owner，本页签降级 —— 这正是"以锁为准"，
-         * 比"两个页签同时自认 owner"安全。
-         */
-        async revalidateTabOwnership(): Promise<void> {
-            const sid = this.sessionId
-            if (sid === null || this.tabOwnership !== 'owner' || ownedSessionId !== sid) {
-                return
-            }
-            // bfcache 冻结期间浏览器可能已经释放了本页签的锁，而账本里的 `heldLock` 仍是旧引用
-            // （自持锁的 ifAvailable 探活会因短路而谎报 granted）⇒ 先扔掉账本、再**真**探一次。
-            // 仍然空闲 ⇒ 锁还是我们的（重新认领）；已被别人拿走 ⇒ 对方就是新 owner（降级）。
-            releaseSessionLock()
-            const identityAtEntry = this.sessionIdentity
-            const role = await resolveTabOwnership(sid, identityAtEntry)
-            // 探活在途期间现场已变（换会话 / 已降级）⇒ 不落任何结论
-            if (this.sessionId !== sid || this.tabOwnership !== 'owner') {
-                return
-            }
-            if (role === 'owner') {
-                ownedSessionId = sid
-                postOwnership('claim', sid, this.sessionIdentity)
-                return
-            }
-            if (role === 'duplicate') {
-                this.tabOwnership = 'duplicate'
-                cancelPendingTakeover()
-            }
-        },
-
-        /**
-         * RC-4 ②：为本页签会话认领所有权锁（新会话 id 必然空闲），拿到后广播 `claim`。
-         *
-         * <p>探活与广播都按**该会话**的身份（`sessionIdentity`）—— 探活是异步的，期间身份
-         * 可能已被切走；此刻若现读全局身份，会去探/认领**新身份**名下的同名会话锁，并把旧会话的
-         * claim 贴上错误指纹（真正的主人再也接不回来）。
+         * 为本页签会话认领所有权锁（新会话 id 必然空闲）；探活按该会话的身份（`sessionIdentity`）。
          */
         async claimSessionOwnership(sessionId: string): Promise<void> {
             if (isEmpty(sessionId)) {
@@ -12317,8 +11846,7 @@ export const useAiStore = defineStore('ai', {
             const identity = this.sessionIdentity
             const verdict = await probeSessionLock(sessionId, identity)
             if (verdict === 'unsupported') {
-                // 无 Web Locks ⇒ 只能按"无锁能力"记，绝不冒充 owner（否则页签关闭后
-                // 别的页签会以为原页签仍持锁）。
+                // 无 Web Locks ⇒ 只能按"无锁能力"记，绝不冒充 owner。
                 if (this.sessionId === sessionId) {
                     this.tabOwnership = 'unsupported'
                 }
@@ -12329,216 +11857,6 @@ export const useAiStore = defineStore('ai', {
             }
             ownedSessionId = sessionId
             this.tabOwnership = 'owner'
-            postOwnership('claim', sessionId, identity)
-        },
-
-        /**
-         * RC-4 ③：所有权广播处理。
-         *
-         * - `claim`：原页签（刷新回来的新文档）重新认领 ⇒ 撤销本页签待接手的让渡（宽限的意义所在）。
-         *   带 `returning` 的 `claim` = **慢重载回来的原页签**（F1）：本页签若正是"从这条会话复制来的
-         *   接管方"且仍空白 ⇒ **静默让回**（不靠延长宽限）。
-         * - `released`：**让渡意向**，不是"立刻交接" —— 空白副本等 {@link OWNERSHIP_RELEASE_GRACE_MS}
-         *   再探活接手（`takeOverSession` 内的探活仍是最终裁决）。若本页签正带着返回意向、且这条正是
-         *   自己那条会话的让回 ⇒ 重新认领（F1 的另一半）。
-         *
-         * 只有"**有接手资格**、且自己这边**还没产生任何内容**"的页签接手 —— 已经在自己会话里说过话的
-         * 页签不换会话（换掉会让用户眼前内容跳变）。资格有两条：① 角色仍是 `duplicate`（待接手的
-         * 空白副本）；② 角色已是 `owner`，但本页签是**从这条会话复制来的**（记下的复制来源，
-         * 用户主动新建 / 切身份即作废）。其余消息（自己的回声 / 别人的会话 id）一律忽略。
-         */
-        onOwnershipMessage(message: OwnershipMessage): void {
-            // 不同身份（租户/用户）的页签不互相认领/让渡 —— 接管必须同 tenant + user。
-            if (!isOwnershipIdentityMatch(message, this.identity)) {
-                return
-            }
-            // F8：资格/让回属于**会话**，一律按 `sessionIdentity` 判（界面当前选中的 identity 可能已切走）。
-            const sessionIdentity = this.sessionIdentity
-            if (message.kind === 'claim') {
-                // F1：慢重载回来的原页签带有效返回意向 ⇒ 本页签是接管方且仍空白就让回（静默）。
-                if (defaultTo(message.returning, false)
-                    && this.sessionId === message.sessionId
-                    && this.tabOwnership === 'owner'
-                    && isTookOverOriginMatch(message.sessionId, sessionIdentity)) {
-                    void this.giveBackTakenOverSession(message.sessionId)
-                    return
-                }
-                if (pendingTakeover?.sessionId === message.sessionId) {
-                    cancelPendingTakeover()
-                }
-                return
-            }
-            // F1（另一半）：本页签带着返回意向、且这条 released 正是**自己那条会话**的让回 ⇒ 重新认领。
-            if (returnIntentPending !== null
-                && returnIntentPending.sessionId === message.sessionId
-                && this.sessionId === message.sessionId) {
-                void this.reclaimReturnedSession(message.sessionId)
-                return
-            }
-            if (message.sessionId === this.sessionId) {
-                return
-            }
-            // 接手资格有两条并列来源 —— ① 仍在"待接手"的 duplicate；
-            // ② 角色已是 owner，但本页签是**从这条会话复制来的空白页签**（复制来源已记录）。
-            // 只看 ① 不够：复制页签取号后角色立刻变 owner ⇒ ② 这条路径永远不可达。
-            const handoff = this.tabOwnership === 'duplicate'
-                || isHandoffOriginMatch(message.sessionId, sessionIdentity)
-            if (!handoff) {
-                return
-            }
-            if (!isEmpty(this.messages) || this.loading || this.activeRunId !== null) {
-                // 已经在这页签产生内容 ⇒ 永不接手，且**资格作废**（此后即便屏被清空也不得再回头接手）
-                if (isHandoffOriginMatch(message.sessionId, sessionIdentity)) {
-                    clearHandoffOrigin()
-                }
-                return
-            }
-            // 宽限后再探活：原页签在此期间重播 claim（刷新回来）⇒ 计时器已撤销，本页签不抢
-            cancelPendingTakeover()
-            const sessionId = message.sessionId
-            const timer = setTimeout(() => {
-                pendingTakeover = null
-                // 宽限期间现场可能已变（用户新建对话 / 接管完成 / 降级 / 已说话）：只有仍具资格才接手
-                if (this.tabOwnership !== 'duplicate'
-                    && !isHandoffOriginMatch(sessionId, this.sessionIdentity)) {
-                    return
-                }
-                void this.takeOverSession(sessionId)
-            }, OWNERSHIP_RELEASE_GRACE_MS)
-            pendingTakeover = {sessionId, timer}
-        },
-
-        /**
-         * F1：**静默让回**接手的会话 —— 慢重载回来的原页签带着有效返回意向要它。
-         *
-         * <p>顺序不可反：先放锁、再广播 `released` —— 对方据此重新探活，探到"锁空闲"才认账。
-         * 让回只在本页签**仍是接管方 + 仍空白 + 身份一致**时成立（已产生内容就不换会话；身份分叉不碰）。
-         * 让回后本页签回到自己的空白会话（取新号并认领），全程无提示。
-         */
-        async giveBackTakenOverSession(sessionId: string): Promise<void> {
-            const identityAtEntry = this.sessionIdentity
-            if (!isTookOverOriginMatch(sessionId, identityAtEntry)) {
-                return
-            }
-            if (this.sessionId !== sessionId || this.tabOwnership !== 'owner') {
-                return
-            }
-            if (!isEmpty(this.messages) || this.loading || this.activeRunId !== null) {
-                // 已经在这条会话里产生了内容 ⇒ 让回会换掉用户眼前内容：保持现状，资格作废（不再反复让回）
-                clearHandoffOrigin()
-                return
-            }
-            releaseOwnLock(sessionId, identityAtEntry)
-            postOwnership('released', sessionId, identityAtEntry)
-            // adoptFreshSession 会一并清掉资格与返回意向记录（F7），随后取自己的新号并认领。
-            this.adoptFreshSession()
-            await this.ensureSession()
-        },
-
-        /**
-         * F1：**重新认领**被让回的原会话 —— 本页签带着有效返回意向、且收到自己那条会话的 `released`。
-         *
-         * <p>以锁为唯一裁决（限次探活）：拿到 ⇒ 恢复 owner 并重播 `claim`；拿不到 ⇒ 保持 duplicate
-         * （别人抢先就是别人），不留任何"半认领"状态。全程静默、不重读历史（屏上内容本来就是这条会话的）。
-         */
-        async reclaimReturnedSession(sessionId: string): Promise<void> {
-            const pending = returnIntentPending
-            if (pending === null || pending.sessionId !== sessionId) {
-                return
-            }
-            const identityAtEntry = this.sessionIdentity
-            if (pending.fingerprint !== (identityAtEntry ? identityFingerprint(identityAtEntry) : '')) {
-                clearReturnIntentPending()
-                return
-            }
-            if (this.sessionId !== sessionId || this.tabOwnership !== 'duplicate') {
-                clearReturnIntentPending()
-                return
-            }
-            const verdict = await probeSessionLock(sessionId, identityAtEntry)
-            // 探活期间现场可能已变（换会话 / 已有人认领 / 意向已被消费）
-            if (returnIntentPending !== pending || this.sessionId !== sessionId) {
-                return
-            }
-            clearReturnIntentPending()
-            if (verdict !== 'granted') {
-                return
-            }
-            ownedSessionId = sessionId
-            this.tabOwnership = 'owner'
-            postOwnership('claim', sessionId, identityAtEntry)
-        },
-
-        /**
-         * RC-4 ③：接手让渡过来的会话 —— **以锁为准**：先探活（原页签的锁随文档销毁释放，探到才认账），
-         * 再换 id + 读回该会话历史。二次判据同 `onOwnershipMessage`（探活是异步的，期间可能已说话）。
-         *
-         * <p>账本口径：`probeSessionLock` 一拿到锁就**就地覆盖** `heldLock`/`ownedSessionId`（这是"本页签
-         * 只持一把锁"的记账方式），所以旧空白会话那把锁的释放句柄必须在探活**之前**捕获 —— 否则句柄被
-         * 覆盖后再也没有释放点，会挂到文档销毁。二次判据拒绝接手时同样要把刚探到的锁还回去，
-         * 保持"本页签只持自己会话的锁"。
-         */
-        async takeOverSession(sessionId: string): Promise<void> {
-            const previous = this.sessionId
-            const previousLock = ownedSessionId === previous ? heldLock : null
-            // F8：资格属于会话 —— 探活/广播都按 `sessionIdentity`（不是界面当前选中的 identity）。
-            const identityAtEntry = this.sessionIdentity
-            const verdict = await probeSessionLock(sessionId, identityAtEntry)
-            if (verdict !== 'granted') {
-                return
-            }
-            // 探活是异步的，期间身份可能已切走 —— 不同身份不得接手（锁已探到也要还回去）。
-            if (!isSameIdentity(identityAtEntry, this.sessionIdentity)) {
-                releaseOwnLock(sessionId, identityAtEntry)
-                return
-            }
-            // 探活是异步的 —— 期间用户可能**主动新建对话 / 换会话**（adoptFreshSession
-            // 已清场换号），也可能资格已被作废。会话身份变了、或"待接手角色 / 接手资格"都不再成立
-            // ⇒ 整体放弃并把锁还回去（否则探活回来会把刚新建的会话直接覆盖掉）。
-            if (this.sessionId !== previous
-                || !(this.tabOwnership === 'duplicate' || isHandoffOriginMatch(sessionId, identityAtEntry))) {
-                releaseOwnLock(sessionId, identityAtEntry)
-                return
-            }
-            if (!isEmpty(this.messages) || this.loading || this.activeRunId !== null) {
-                // 探活已把账本换成"待接手"的锁，但二次判据不允许接手 ⇒ 立刻还回去（不占别人的会话）
-                releaseOwnLock(sessionId, identityAtEntry)
-                // 用户已经在这页签说话 ⇒ 复制来源的接手资格作废（不把眼前内容换掉，也不再反复重试）
-                if (isHandoffOriginMatch(sessionId, identityAtEntry)) {
-                    clearHandoffOrigin()
-                }
-                return
-            }
-            if (previousLock !== null) {
-                releasePreviousSessionLock(previousLock, previous, identityAtEntry)
-            }
-            this.sessionId = sessionId
-            this.sessionIdentity = this.identity
-            this.sessionIssueFailed = false
-            this.unsubmittedFormValues = {}
-            this.clearSessionExpiryState()
-            // 接手让渡会话 = 放弃本页签的空白旧会话（指针已被新会话覆盖，旧 id 不再可恢复）：
-            // 回收其请求代次，避免每次接手让渡都留下一条永不删除的 sessionId 键。
-            if (!isEmpty(previous) && previous !== sessionId) {
-                historyRequestGenerations.delete(previous)
-                contextRequestGenerations.delete(previous)
-            }
-            if (this.noticeCode === 'ai.notice.sessionIssueFailed') {
-                clearNotice(this)
-            }
-            persistTakenOverSession(sessionId, previous, this.identity)
-            this.tabOwnership = 'owner'
-            ownedSessionId = sessionId
-            // 资格用掉 ⇒ 标记"这条会话是本页签接管来的"（F1：原页签带返回意向回来时据此静默让回）。
-            markHandoffTakenOver(sessionId, identityAtEntry)
-            // claim 的身份 = 接手入口捕获的身份（探活期间切走的身份不参与这条会话的广播）。
-            postOwnership('claim', sessionId, identityAtEntry)
-            // 接手的是**另一个会话**，上一身份的 ui_event 回执 / 轮结局不带走。
-            this.lastUiEventResult = null
-            this.lastRoundOutcome = 'ok'
-            await this.loadHistory()
-            // 历史载入后再清孤儿草稿 —— 此时"在场"（仍待动作的表单卡）才是最终集合。
-            this.pruneOrphanFormDrafts()
         },
 
         /**
@@ -12563,9 +11881,6 @@ export const useAiStore = defineStore('ai', {
             }
             const task = (async (): Promise<void> => {
                 authoritativeTerminalSealedRunId = null
-                // 用户主动新建对话 = 本页签自己的会话意图 ⇒ 复制来源的接手资格作废
-                // （此后原会话让渡也不接手，防"新建完之后又被换回原会话"的串会话）。
-                clearHandoffOrigin()
                 // 输入框草稿跨会话保留：先捕获，换会话后立即恢复，再由首次发号继承到新会话。
                 const draft = this.composerDraft
                 this.adoptFreshSession()

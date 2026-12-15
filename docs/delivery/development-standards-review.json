@@ -972,6 +972,57 @@
           "reason": "真实强制主代码编译覆盖 418 个生产源文件 BUILD SUCCESS（/tmp/histcompat-force-compile.log）；已保存目标 5 类 80/80、核心相邻 203/203、真实 Redis B6 45/45、台账 15/15 日志于 historical-compat-core-cleanup/。逐 hunk 复核暂存区仅含本批 21 文件，未夹带他人 hunk。提交后回归、全量与独立 RED 日志在提交时 NOT_RUN，不冒充通过。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:2fa7fcb5b3e4d6577de8e523bfe6bf2a68aafcf95d83904c6b47d75a8faf106a",
+      "status": "reviewed",
+      "reason": "逐文件逐 hunk 核对暂存区仅含 D21 9 文件：frontend/src/stores/ai.ts 删除 BroadcastChannel 创建/收发、handoff/takenOver/returnIntent 状态、takeOverSession/onOwnershipMessage/reclaimReturnedSession/giveBackTakenOverSession/revalidateTabOwnership 与 pagehide/pageshow 生命周期重认领，保留 Web Locks 复制页签隔离，新增可空 tabId:null 预留并清理过时注释；8 个测试文件同步迁移为无广播/不迁移/不抢锁断言并新增 D21 边界用例。vue-tsc、eslint src、npm run build 均退出 0；D21 单文件 6/6、14 个相关测试文件 122/122 通过；DS 复审与 K3 scoped 终审均 APPROVED。",
+      "reviewedAt": "2026-12-15T15:45:39+08:00",
+      "reviewer": "agent-371 / DeepSeek/deepseek-flash（D21 提交与最终回归代理）",
+      "specChanges": [
+        {
+          "change": "前端 AI store 移除跨页签 BroadcastChannel 广播、handoff/takenOver/返回意向状态与跨页签会话接手入口，保留 Web Locks 复制页签隔离并新增可空 tabId:null 预留",
+          "reason": "按原方案 D21 多页签边界要求只预留可空 tabId，不实现跨页签同步、会话迁移、共享游标或多 run 并行接口",
+          "impact": "同会话页签不再因广播让渡而迁移或抢锁；复制页签独立换新会话；各页签保持独立 conversationVersion/conversationCursor/conversationSnapshotKey；相关测试改为无广播/不接管断言"
+        }
+      ],
+      "files": [
+        {
+          "path": "frontend/src/stores/ai.ts",
+          "status": "checked",
+          "reason": "仅暂存本批 D21 hunk：删除 OWNERSHIP_CHANNEL_NAME/OwnershipChannel/OwnershipMessage/channelCtor/openOwnershipChannel/closeOwnershipChannel/postOwnership/isOwnershipIdentityMatch、handoffOrigin/takenOver/returnIntentPending/RETURN_INTENT_KEY/OWNERSHIP_RELEASE_GRACE_MS/pendingTakeover/bindOwnershipLifecycle 及 store 内 onOwnershipMessage/takeOverSession/giveBackTakenOverSession/reclaimReturnedSession/revalidateTabOwnership；ensureTabOwnership 仅保留 owner/duplicate/unsupported 判定与 prepareDuplicatedTab，新增 tabId:null 可空预留，并同步清理过时注释与 pruneOrphanFormDrafts 调用方说明；未改后端、协议 DTO 或其他前端模块。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "frontend/src/stores/ai.ts 本批仅删除既有 BroadcastChannel/所有权接管实现、常量与注释并新增 null 状态字段，未新增依赖、工具库或手写公共能力替代；原有 lodash 与项目工具调用保持不变。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "改动文件为 frontend/src/stores/ai.ts（TypeScript），不涉及 Java record/Lombok/BooleanUtils/方法行数规范；前端未使用 IDEA Reformat，经 vue-tsc --noEmit 与 eslint src 验证退出 0。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "删除页签广播、handoff 与 pagehide/pageshow 路径时一并移除其 catch/log 代码，未新增吞错、静默降级、采样或新日志；保留的 lock/probe 错误处理未改变，未引入异常控制流。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "D21 改动影响同会话多页签行为：移除广播让渡/接手后，复制页签保持自己的会话，用户侧组件与 i18n 文案未改动；新增 D21 store 用例验证 A 页发送不触发 B 页新 run/双写及刷新同快照展示。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "删除 BroadcastChannel 的 ai-session-ownership claim/released 消息与所有权生命周期重认领/接手；未改 HTTP/SSE/DTO/Redis 协议，Web Locks 锁名与复制页签判定保留；tabId 仅为本地可空 Pinia state，线上协议字段未改。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未修改 frontend/src/stores/ai.ts 的 SSE 帧解析、文本截断或 Unicode/字素簇处理；删除的是广播/接管状态与注释，新增 D21 测试不涉及文本协议或编码变更。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "已逐文件逐 hunk 核对 9 文件暂存区（frontend/src/stores/ai.ts 与 8 个 frontend/tests 文件，测试按规则排除在指纹外，无其他模块/后端/.superpowers 暂存）；仓外日志保存 d21-final-typecheck-20261215.log、d21-final-lint-20261215.log、d21-final-build-20261215.log 均退出 0，D21 单文件 6/6 与 14 文件 122/122 通过（d21-quality-green-20261215.log、d21-quality-related-20261215.log，K3 复核 d21-k3-comment-green-20261215.log 6/6）；真实浏览器/E2E/完整 D21 与 tabId 线上协议为 NOT_RUN。"
+        }
+      }
     }
   ]
 }

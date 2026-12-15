@@ -4,11 +4,10 @@
  * RC-2：GF `submittedValues` 写回**不依赖 `activeForm` 身份** —— 结局帧先于 `POST /frontend-tool-result`
  *       应答到达时（`handleFrame` 把 activeForm 置 null），旧连线会把值随守卫一起丢掉；
  * RC-3：前端工具的参数错误文案**人话化**（指名缺/错哪个字段），任何路径不含 JSON 特征；
- * RC-4：复制页签隔离**三层握手**（pageId + Web Locks 探活 + BroadcastChannel 让渡）——
- *       替换 R-166 口径⑤的 navigation type 判据（真机复制页签 = back_forward，判据作废）。
+ * RC-4：复制页签隔离（pageId + Web Locks 探活），不做跨页签广播或会话接手。
  *
  * 风格照抄 frontend-tool-result-terminal.spec.ts：只驱动真实 store / 真实前端工具入口，不挂载面板。
- * jsdom 无 Web Locks 与 BroadcastChannel 实现 ⇒ 两者都用 tests/tab-ownership-fixtures.ts 的最小桩
+ * jsdom 无 Web Locks 与 BroadcastChannel 实现 ⇒ 用 tests/tab-ownership-fixtures.ts 的最小桩
  * 接管（桩语义照规范：`ifAvailable` 命中占用即以 `null` 回调）。
  */
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
@@ -16,10 +15,6 @@ import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import type { ChatMessage, ToolPart } from '@/types/ai'
 import {
-  LOCK_PROBE_ATTEMPTS,
-  LOCK_PROBE_RETRY_MS,
-  OWNERSHIP_CHANNEL_NAME,
-  OWNERSHIP_RELEASE_GRACE_MS,
   PAGE_ID_KEY,
   useAiStore
 } from '@/stores/ai'
@@ -29,8 +24,7 @@ import {
   channels,
   FakeBroadcastChannel,
   FakeLockManager,
-  seedTab,
-  wait
+  seedTab
 } from './tab-ownership-fixtures'
 import { executeFrontendTool } from '@/utils/frontend-tools'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -66,8 +60,6 @@ vi.mock('@/router', () => ({
  */
 
 let locks: FakeLockManager
-/** 探活重试的最坏耗时 + 余量（`resolveTabOwnership` 是 3 × 150ms）。 */
-const PROBE_BUDGET_MS = LOCK_PROBE_ATTEMPTS * LOCK_PROBE_RETRY_MS + 400
 
 /** 造一条前端工具段（不依赖真实帧路，RC-1/RC-2 之外的断言用不到）。 */
 function toolPartsOf(message: ChatMessage): ToolPart[] {
@@ -526,13 +518,9 @@ describe('RC-3：前端工具参数错误文案人话化（任何路径不内嵌
   })
 })
 
-describe('RC-4：复制页签三层握手（pageId + Web Locks + BroadcastChannel）', () => {
-  it('①/② 锁空闲 ⇒ 按恢复处理：沿用存量会话 id、pageId 落盘、广播 claim', async () => {
+describe('RC-4：复制页签仅按 pageId + Web Locks 隔离（不做广播/接手）', () => {
+  it('①/② 锁空闲 ⇒ 恢复存量会话且不创建 BroadcastChannel', async () => {
     seedTab('9401')
-    const witness = new FakeBroadcastChannel(OWNERSHIP_CHANNEL_NAME)
-    const seen: unknown[] = []
-    witness.onmessage = (event) => seen.push(event.data)
-
     const store = useAiStore()
     expect(store.sessionId).toBe('9401')
     await store.ensureTabOwnership()
@@ -540,12 +528,12 @@ describe('RC-4：复制页签三层握手（pageId + Web Locks + BroadcastChanne
     expect(store.tabOwnership).toBe('owner')
     expect(store.sessionId).toBe('9401')
     expect(sessionStorage.getItem(PAGE_ID_KEY)).toBeTruthy()
-    expect(seen).toMatchObject([{ kind: 'claim', sessionId: '9401', pageId: sessionStorage.getItem(PAGE_ID_KEY), tenantId: '7', userId: '71' }])
+    expect(channels.size).toBe(0)
 
     // 幂等：判定过就不再重复探活/换身份
     await store.ensureTabOwnership()
     expect(store.sessionId).toBe('9401')
-    expect(seen).toHaveLength(1)
+    expect(channels.size).toBe(0)
   })
 
   it('② 锁被占 ⇒ 复制页签起新会话：不接管原会话、清继承镜像、轮换 pageId', async () => {
@@ -565,6 +553,7 @@ describe('RC-4：复制页签三层握手（pageId + Web Locks + BroadcastChanne
     // 继承来的镜像引用已清、pageId 已轮换（同源广播里两个页签必须可区分）
     expect(sessionStorage.getItem(mirrorStorageKey('9402'))).toBeNull()
     expect(sessionStorage.getItem(PAGE_ID_KEY)).not.toBe('page-original')
+    expect(channels.size).toBe(0)
   })
 
   it('② 环境无 Web Locks ⇒ 按恢复处理（同步收口：不返回 promise，不丢现场）', async () => {
@@ -577,7 +566,7 @@ describe('RC-4：复制页签三层握手（pageId + Web Locks + BroadcastChanne
     expect(sessionStorage.getItem(mirrorStorageKey('9403'))).not.toBeNull()
   })
 
-  it('③ 原页签关闭广播 ⇒ 空白复制页签按复制来源接手原会话（N09/M07）', async () => {
+  it('③ 原页签锁释放后复制页签保持自己的会话，不迁移/不读原会话历史', async () => {
     seedTab('9404')
     locks.hold(sessionLockName('9404'))
 
@@ -587,99 +576,30 @@ describe('RC-4：复制页签三层握手（pageId + Web Locks + BroadcastChanne
     expect(store.tabOwnership).toBe('owner')
     expect(ownSession).not.toBe('9404')
 
-    // 原页签关闭：锁随之释放 + pagehide 广播 released
     locks.release(sessionLockName('9404'))
-    new FakeBroadcastChannel(OWNERSHIP_CHANNEL_NAME).postMessage({
-      kind: 'released',
-      sessionId: '9404',
-      pageId: 'page-original',
-      tenantId: 7,
-      userId: 71
-    })
-    // 宽限内不抢：原页签可能只是刷新，回来后会重播 claim（见 tab-ownership-lifecycle.spec.ts）
     await flushPromises()
+
     expect(store.sessionId).toBe(ownSession)
-
-    await wait(OWNERSHIP_RELEASE_GRACE_MS + PROBE_BUDGET_MS)
-
-    // 宽限到期且锁已空闲 ⇒ 空白副本按**复制来源**静默接手原会话（旧实现把这条路径写成不可达）
-    expect(store.sessionId).toBe('9404')
     expect(store.tabOwnership).toBe('owner')
-    expect(sessionStorage.getItem(sessionIdStorageKey())).toBe('9404')
-    expect(api.conversationSnapshot).toHaveBeenCalledWith('9404')
-    expect(locks.isHeld(sessionLockName('9404'))).toBe(true)
-    // 静默接手：不新增提示，也不删原会话的后端记忆
+    expect(api.conversationSnapshot.mock.calls.map((call) => call[0])).not.toContain('9404')
+    expect(locks.isHeld(sessionLockName('9404'))).toBe(false)
+    expect(locks.isHeld(sessionLockName(ownSession))).toBe(true)
     expect(store.notice).toBeNull()
     expect(api.deleteHistory).not.toHaveBeenCalled()
+    expect(channels.size).toBe(0)
   })
 
-  it('③ 锁仍被占 ⇒ 广播不可信，复制页签不接管原会话（宽限之后也不接管）', async () => {
-    seedTab('9405')
-    locks.hold(sessionLockName('9405'))
-
-    const store = useAiStore()
-    await store.ensureTabOwnership()
-    const ownSession = store.sessionId
-
-    // 广播到达但锁没释放（例：旧页签只是隐藏/误报）⇒ 以锁为准
-    new FakeBroadcastChannel(OWNERSHIP_CHANNEL_NAME).postMessage({
-      kind: 'released',
-      sessionId: '9405',
-      pageId: 'page-original'
-    })
-    await wait(OWNERSHIP_RELEASE_GRACE_MS + PROBE_BUDGET_MS)
-
-    expect(store.sessionId).toBe(ownSession)
-    expect(store.tabOwnership).toBe('owner')
-    expect(api.conversationSnapshot.mock.calls.map((call) => call[0])).not.toContain('9405')
-  })
-
-  it('③ 复制页签已产生内容 ⇒ 不接手（不把用户眼前内容换掉）', async () => {
-    seedTab('9406')
-    locks.hold(sessionLockName('9406'))
-
-    const store = useAiStore()
-    await store.ensureTabOwnership()
-    const ownSession = store.sessionId
-    store.recordUserMessage('我这边已经说话了')
-
-    locks.release(sessionLockName('9406'))
-    new FakeBroadcastChannel(OWNERSHIP_CHANNEL_NAME).postMessage({
-      kind: 'released',
-      sessionId: '9406',
-      pageId: 'page-original'
-    })
-    await wait(OWNERSHIP_RELEASE_GRACE_MS + PROBE_BUDGET_MS)
-
-    expect(store.sessionId).toBe(ownSession)
-    expect(store.tabOwnership).toBe('owner')
-  })
-
-  it('③ 原页签离开（pagehide）⇒ 广播 released；锁不在 pagehide 同步释放（刷新要能立刻认领）', async () => {
+  it('③ pagehide 不广播 released，也不同步释放锁或写返回意向', async () => {
     seedTab('9407')
-    const witness = new FakeBroadcastChannel(OWNERSHIP_CHANNEL_NAME)
-    const seen: unknown[] = []
-    witness.onmessage = (event) => seen.push(event.data)
-
     const store = useAiStore()
     await store.ensureTabOwnership()
-    expect(seen).toMatchObject([{ kind: 'claim', sessionId: '9407', pageId: sessionStorage.getItem(PAGE_ID_KEY), tenantId: '7', userId: '71' }])
 
     window.dispatchEvent(new Event('pagehide'))
     await flushPromises()
-    expect(seen).toHaveLength(2)
-    expect(seen[1]).toMatchObject({ kind: 'released', sessionId: '9407' })
-    // 刷新场景：新文档要能马上拿到同一把锁 ⇒ 旧文档不在这里同步释放
+
+    expect(channels.size).toBe(0)
+    expect(sessionStorage.getItem('ai-session-return-intent')).toBeNull()
     expect(locks.isHeld(sessionLockName('9407'))).toBe(true)
-
-    // 文档真销毁（等价面：宽限到期后旧文档自己的清理）⇒ 另一个页签可以接手同一个会话
-    await wait(OWNERSHIP_RELEASE_GRACE_MS + 200)
-    expect(locks.isHeld(sessionLockName('9407'))).toBe(false)
-
-    setActivePinia(createPinia())
-    const next = useAiStore()
-    await next.ensureTabOwnership()
-    expect(next.tabOwnership).toBe('owner')
-    expect(next.sessionId).toBe('9407')
+    expect(store.sessionId).toBe('9407')
   })
 })
