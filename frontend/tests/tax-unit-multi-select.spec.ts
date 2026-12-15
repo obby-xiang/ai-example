@@ -30,10 +30,10 @@ describe('TaxUnitMultiSelect', () => {
 
     await filter('TU0002')
     await wrapper.vm.$nextTick()
-    expect(wrapper.findAllComponents(ElOption).map((option) => option.props('value'))).toEqual(['TU0001', 'TU0002'])
+    expect(wrapper.findAllComponents(ElOption).map((option) => option.props('value'))).toEqual(['TU0002'])
     await filter('Synthetic Tax Unit 049')
     await wrapper.vm.$nextTick()
-    expect(wrapper.findAllComponents(ElOption).map((option) => option.props('value'))).toEqual(['TU0001', 'TU0499'])
+    expect(wrapper.findAllComponents(ElOption).map((option) => option.props('value'))).toEqual(['TU0499'])
     await filter('示例计税单元0001')
     await wrapper.vm.$nextTick()
     expect(wrapper.findAllComponents(ElOption).map((option) => option.props('value'))).toEqual(['TU0001'])
@@ -41,6 +41,72 @@ describe('TaxUnitMultiSelect', () => {
     select.vm.$emit('update:modelValue', ['TU0001', 'TU0002', 'TU0001'])
     await wrapper.vm.$nextTick()
     expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual([['TU0001', 'TU0002']])
+  })
+
+  it('keeps option order determined only by props.options across selection changes', async () => {
+    const wrapper = mount(TaxUnitMultiSelect, {
+      props: { id: 'tax-unit-order', modelValue: [], options }
+    })
+    const optionValues = () => wrapper.findAllComponents(ElOption).map((option) => option.props('value'))
+    expect(optionValues()).toEqual(['TU0001', 'TU0002', 'TU0499'])
+
+    const select = wrapper.findComponent(ElSelect)
+    select.vm.$emit('update:modelValue', ['TU0002'])
+    await wrapper.setProps({ modelValue: ['TU0002'] })
+    await wrapper.vm.$nextTick()
+    expect(optionValues()).toEqual(['TU0001', 'TU0002', 'TU0499'])
+
+    select.vm.$emit('update:modelValue', ['TU0499', 'TU0001'])
+    await wrapper.setProps({ modelValue: ['TU0499', 'TU0001'] })
+    await wrapper.vm.$nextTick()
+    expect(optionValues()).toEqual(['TU0001', 'TU0002', 'TU0499'])
+
+    select.vm.$emit('update:modelValue', [])
+    await wrapper.setProps({ modelValue: [] })
+    await wrapper.vm.$nextTick()
+    expect(optionValues()).toEqual(['TU0001', 'TU0002', 'TU0499'])
+  })
+
+  it('does not pin selected values into search results', async () => {
+    const wrapper = mount(TaxUnitMultiSelect, {
+      props: { id: 'tax-unit-search-order', modelValue: ['TU0001', 'TU0002'], options }
+    })
+    const filter = wrapper.findComponent(ElSelect).props('filterMethod') as (query: string) => void
+    const optionValues = () => wrapper.findAllComponents(ElOption).map((option) => option.props('value'))
+
+    await filter('TU0499')
+    await wrapper.vm.$nextTick()
+    expect(optionValues()).toEqual(['TU0499'])
+    await filter('0002')
+    await wrapper.vm.$nextTick()
+    expect(optionValues()).toEqual(['TU0002'])
+    await filter('')
+    await wrapper.vm.$nextTick()
+    expect(optionValues()).toEqual(['TU0001', 'TU0002', 'TU0499'])
+  })
+
+  it('appends missing selected values at the end without disturbing catalog or search order', async () => {
+    const wrapper = mount(TaxUnitMultiSelect, {
+      props: { id: 'tax-unit-async-order', modelValue: ['TU0002', 'TU9999'], options: [] }
+    })
+    const optionValues = () => wrapper.findAllComponents(ElOption).map((option) => option.props('value'))
+    expect(optionValues()).toEqual(['TU0002', 'TU9999'])
+
+    await wrapper.setProps({ options: [options[2]] })
+    await wrapper.vm.$nextTick()
+    expect(optionValues()).toEqual(['TU0499', 'TU0002', 'TU9999'])
+
+    const filter = wrapper.findComponent(ElSelect).props('filterMethod') as (query: string) => void
+    await filter('0499')
+    await wrapper.vm.$nextTick()
+    expect(optionValues()).toEqual(['TU0499'])
+    await filter('')
+    await wrapper.vm.$nextTick()
+    expect(optionValues()).toEqual(['TU0499', 'TU0002', 'TU9999'])
+
+    await wrapper.setProps({ options })
+    await wrapper.vm.$nextTick()
+    expect(optionValues()).toEqual(['TU0001', 'TU0002', 'TU0499', 'TU9999'])
   })
 
   it('keeps initial selections visible before and after asynchronous catalog loads', async () => {

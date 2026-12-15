@@ -2804,6 +2804,57 @@
           "reason": "方案批准依据为外部独立审查报告 k3-resume-recovery-plan-review.md 末尾 DESIGN_APPROVED 静态 scoped 复审；本次提交仅包含方案文档与 v4 审查记录，未运行测试、构建、真实 Redis/Cluster、多实例或滚动验证，方案第 6 节相关验证均如实标记 NOT_RUN，不冒充实施或验收通过。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:0a581f0aecaf1d40fb45d7d911dfa2d8238f8b689ffc7f36042d159bdad51935",
+      "status": "reviewed",
+      "reason": "TaxUnitMultiSelect 排序修复提交（K3 独立复核 k3-tax-unit-order-final.md 末尾 SPEC/QUALITY/FINAL PASS）：逐 hunk 复核 frontend/src/components/export/TaxUnitMultiSelect.vue 两处改动——导入由 lodash uniq 扩展为 includes/isEmpty/toLower/trim/uniq；filteredOptions 删除 selectedOptions 置顶及 selected 集合排除逻辑，非空关键字仅过滤原始 props.options，空关键字保持 props.options 原始顺序，仅将 props.options 中缺失的已选值经 uniq 去重后按 modelValue 首次出现顺序追加末尾；未改 updateValue 去重、el-option 的 key/label/value、data-testid 与卡片模板结构。测试文件 frontend/tests/tax-unit-multi-select.spec.ts 按 v4 测试路径排除不进入指纹与 files，已核对新增排序/搜索/异步缺失值回归与实现一致。本批仅暂存上述两文件与 v4 记录，不夹带其他工作树文件。K3 复核日志 tax-unit-order-tests.log：旧实现 RED 4 项、修复后 GREEN 8/8，ExportFilterFields/Form 22/22、typecheck rc=0；推送后干净归档复测另行执行并记录。",
+      "reviewedAt": "2026-12-15T21:37:12+08:00",
+      "reviewer": "agent-383 / DeepSeek/deepseek-flash（TaxUnitMultiSelect 排序修复提交执行者，依据独立 K3 PASS 复核）",
+      "specChanges": [
+        {
+          "change": "TaxUnitMultiSelect 的已选项不再被 selectedOptions 置顶到列表前部或搜索结果前部；空搜索严格保持 props.options 原始顺序，仅将目录中缺失的已选值经 uniq 去重后按 modelValue 首次出现顺序追加到末尾。",
+          "reason": "筛选条件切换时已选值置顶会导致下拉选项列表顺序跳动，修复为选项顺序由目录顺序稳定决定并保留异步加载前已选值可见性。",
+          "impact": "非空搜索只返回过滤命中的原始选项，不再强制包含已选值；空搜索与搜索状态下的选项顺序由 props.options 加末尾缺失值决定；提交值去重 updateValue 与既有交互契约不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "frontend/src/components/export/TaxUnitMultiSelect.vue",
+          "status": "checked",
+          "reason": "逐 hunk 复核 Vue 组件：lodash 导入新增 includes/isEmpty/toLower/trim 并复用既有 uniq；filteredOptions 移除 selected 与 selectedOptions 构造，关键字非空时仅过滤 props.options 并以 toLower/trim/includes 匹配 value+label，关键字为空时直接展开 props.options，再用 Set 判断已知值后仅把缺失已选值去重并追加末尾；updateValue 的更新去重、el-option key/label/value、data-testid 与模板结构均保持原样，K3 tax-unit-order-final.md 判定 PASS。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增依赖；组件复用既有 lodash 的 includes/isEmpty/toLower/trim/uniq 处理字符串与集合，未引入手写同义判断或新工具库，符合前端 lodash 复用顺序。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批仅修改前端 Vue/TypeScript 组件与对应测试，不涉及 Java/Spring API、方法签名、Lombok、空值注解或后端编译范围。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "filteredOptions 纯计算改动未新增 catch、日志、错误文案、异步异常路径或脱敏处理，未改变既有组件异常与错误展示行为。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "复核筛选下拉交互：选择变化或搜索时选项顺序不再因已选集合重排而跳动，空搜索保持目录顺序，缺失已选值仅在末尾追加且既有点击/展示交互与文案不变。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "改动仅作用于前端本地 computed 过滤与排序，未变更 API/SSE 协议、Redis 键/TTL、并发调度、取消或持久化状态。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改动 UTF-8/流式解析、SSE/JSON 帧或截断逻辑；搜索仍对既有 value/label 字符串做 trim 与 toLower 匹配，未新增编码或字素截断行为。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "本批依据独立 K3 复核 k3-tax-unit-order-final.md 的 SPEC/QUALITY/FINAL PASS，不重复审查；K3 引用 tax-unit-order-tests.log 记录旧实现 RED 4 项、修复后 tax-unit-multi-select 8/8、export-filter-fields 12/12、export-filter-form 10/10 与 typecheck rc=0；本记录只覆盖当前暂存的 TaxUnitMultiSelect.vue 与 v4 记录，测试文件按 v4 排除，提交后复测结果在交付日志中报告。"
+        }
+      }
     }
   ]
 }
