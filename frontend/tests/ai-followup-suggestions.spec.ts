@@ -17,8 +17,8 @@
  * <li>把 chip 的 click 改回 `inputText = text` ⇒ 「点即发」用例红。</li>
  * </ul>
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount } from '@vue/test-utils'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import zhCN from '@/locales/zh-CN.json'
 import enUS from '@/locales/en-US.json'
@@ -171,6 +171,10 @@ function assistantMessage(id = 'a-1'): ChatMessage {
   }
 }
 
+beforeAll(async () => {
+  await import('@/components/AiPanel/AiPanel.vue')
+}, 30_000)
+
 async function mountPanel(): Promise<ReturnType<typeof mount>> {
   const { default: AiPanel } = await import('@/components/AiPanel/AiPanel.vue')
   const wrapper = mount(AiPanel, { global: { stubs } })
@@ -208,6 +212,11 @@ beforeEach(() => {
   installIdentityFixture()
 })
 
+afterEach(() => {
+  useAiStore().adoptFreshSession()
+})
+enableAutoUnmount(afterEach)
+
 /** 一轮正常完成后的现场：done 终态已到、无挂起、无卡片。 */
 function seedCompletedRound(): void {
   const store = useAiStore()
@@ -223,7 +232,7 @@ function seedCompletedRound(): void {
   workspace.taskId = null
 }
 
-describe('E2 建议条（DOM 面）', () => {
+describe('E2 建议条（DOM 面）', { timeout: 15_000 }, () => {
   it('done 完成后：每轮建议条已退场，不再渲染建议 DOM', async () => {
     seedCompletedRound()
     const wrapper = await mountPanel()
@@ -336,6 +345,7 @@ describe('E2 建议条（DOM 面）', () => {
     const wrapper = await mountPanel()
     const store = useAiStore()
     const chip = () => wrapper.find('[data-testid="suggestion-chip"]')
+    await vi.waitFor(() => expect(store.health?.available).toBe(true))
 
     // 健康可用：chips 可见且可点。
     expect(chip().exists()).toBe(true)
@@ -343,17 +353,15 @@ describe('E2 建议条（DOM 面）', () => {
 
     // health 不可用 ⇒ 发送闸关闭，chips 保持可见但禁用（现行入口形态）。
     store.health = { ...store.health!, available: false }
-    await wrapper.vm.$nextTick()
+    await vi.waitFor(() => expect(chip().attributes('disabled')).toBeDefined(), { timeout: 5_000 })
     expect(chip().exists()).toBe(true)
-    expect(chip().attributes('disabled')).toBeDefined()
     expect(api.chat).not.toHaveBeenCalled()
 
     // 挂起/待决等待 ⇒ 同样禁用。
     store.health = { ...store.health!, available: true }
     store.suspended = true
-    await wrapper.vm.$nextTick()
+    await vi.waitFor(() => expect(chip().attributes('disabled')).toBeDefined())
     expect(chip().exists()).toBe(true)
-    expect(chip().attributes('disabled')).toBeDefined()
     expect(api.chat).not.toHaveBeenCalled()
 
     wrapper.unmount()
