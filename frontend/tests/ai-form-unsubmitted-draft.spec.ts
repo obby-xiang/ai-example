@@ -4,6 +4,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { installIdentityFixture } from './ai-identity-fixture'
+import { useAiStore } from '@/stores/ai'
 import type { ChatMessage } from '@/types/ai'
 
 vi.mock('@/api/ai', () => ({
@@ -67,7 +68,6 @@ beforeEach(() => {
 
 describe('2026-12-08 · 未提交草稿展示副本', () => {
   it('停止：保留当前填写值到展示副本，活动表单收起', async () => {
-    const { useAiStore } = await import('@/stores/ai')
     const store = useAiStore()
     store.presentGenerativeForm('call-stop', 'run-1', schema)
     store.updateFormDraft({ defCodes: ['A'] })
@@ -79,7 +79,6 @@ describe('2026-12-08 · 未提交草稿展示副本', () => {
   })
 
   it('显式取消：草稿保留在既有 sessionStorage 键，值只进展示副本、不进 submittedValues', async () => {
-    const { useAiStore } = await import('@/stores/ai')
     const { loadFormDraft } = await import('@/utils/form-draft')
     const store = useAiStore()
     store.messages = [gfMessage('call-cancel')]
@@ -99,7 +98,6 @@ describe('2026-12-08 · 未提交草稿展示副本', () => {
 
 describe('2026-12-08 · 队列取消 / 取消未知 / 提交同步', () => {
   it('队列取消：sessionStorage 草稿保留并落到展示副本', async () => {
-    const { useAiStore } = await import('@/stores/ai')
     const { loadFormDraft, saveFormDraft } = await import('@/utils/form-draft')
     const store = useAiStore()
     store.presentGenerativeForm('call-active', 'run-1', schema)
@@ -114,7 +112,6 @@ describe('2026-12-08 · 队列取消 / 取消未知 / 提交同步', () => {
   })
 
   it('取消未知：保持待确认（cancelling），期间停止不冻结为已提交', async () => {
-    const { useAiStore } = await import('@/stores/ai')
     const { aiApi } = await import('@/api/ai')
     const store = useAiStore()
     store.messages = [{
@@ -147,7 +144,6 @@ describe('2026-12-08 · 队列取消 / 取消未知 / 提交同步', () => {
   })
 
   it('提交先把本次 values（含选择快照）同步回表单', async () => {
-    const { useAiStore } = await import('@/stores/ai')
     const { DEFINITION_DISPLAY_SNAPSHOT_KEY } = await import('@/types/form-schema')
     const store = useAiStore()
     store.presentGenerativeForm('call-submit', 'run-1', schema)
@@ -167,7 +163,6 @@ describe('2026-12-08 · 队列取消 / 取消未知 / 提交同步', () => {
 
 describe('2026-12-08 · 过期后继续会话操作拦截', () => {
   it('会话已过期：表单提交被拦截，不发请求并给出过期提示', async () => {
-    const { useAiStore } = await import('@/stores/ai')
     const store = useAiStore()
     store.presentGenerativeForm('call-blocked', 'run-1', schema)
     store.sessionExpiryState = 'expired'
@@ -182,7 +177,6 @@ describe('2026-12-08 · 过期后继续会话操作拦截', () => {
 
 describe('2026-12-08 · 过期后确认/赞踩拦截', () => {
   it('过期后确认门与赞踩入口被统一拦截', async () => {
-    const { useAiStore } = await import('@/stores/ai')
     const { aiApi } = await import('@/api/ai')
     const store = useAiStore()
     store.sessionId = '7001'
@@ -199,7 +193,6 @@ describe('2026-12-08 · 过期后确认/赞踩拦截', () => {
 
 describe('2026-12-08 · SSE 重连检查', () => {
   it('重连时检查会话：EXPIRED 给单条过期提示', async () => {
-    const { useAiStore } = await import('@/stores/ai')
     const store = useAiStore()
     store.sessionId = '7001'
     vi.spyOn(store, 'checkSessionStatus').mockResolvedValue('EXPIRED')
@@ -212,7 +205,6 @@ describe('2026-12-08 · SSE 重连检查', () => {
 
 describe('2026-12-09 · 取消与只读草稿生命周期', () => {
   it('活动取消后连续两次 history 仍保留只读草稿', async () => {
-    const { useAiStore } = await import('@/stores/ai')
     const { loadFormDraft } = await import('@/utils/form-draft')
     const store = useAiStore()
     store.sessionId = 'sess-cancel'
@@ -226,7 +218,6 @@ describe('2026-12-09 · 取消与只读草稿生命周期', () => {
   })
 
   it('取消帧先到仍保留当前会话草稿与只读回退', async () => {
-    const { useAiStore } = await import('@/stores/ai')
     const { loadFormDraft } = await import('@/utils/form-draft')
     const store = useAiStore()
     store.handleFrame({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: '1' })
@@ -253,7 +244,6 @@ describe('2026-12-09 · 取消与只读草稿生命周期', () => {
   })
 
   it('orphan prune 保留当前会话 cancelled/expired 只读草稿，真孤儿仍删除', async () => {
-    const { useAiStore } = await import('@/stores/ai')
     const { loadFormDraft, saveFormDraft } = await import('@/utils/form-draft')
     const store = useAiStore()
     store.messages = [gfMessage('keep-cancel'), gfMessage('keep-expired')]
@@ -275,7 +265,6 @@ describe('2026-12-09 · 取消与只读草稿生命周期', () => {
   })
 
   it('成功提交仍清 sessionStorage 草稿', async () => {
-    const { useAiStore } = await import('@/stores/ai')
     const { loadFormDraft } = await import('@/utils/form-draft')
     const store = useAiStore()
     store.messages = [gfMessage('call-submit-clear')]
@@ -289,7 +278,6 @@ describe('2026-12-09 · 取消与只读草稿生命周期', () => {
   })
 
   it('多宿主成功终态不因陈旧 cancelled 段保留草稿', async () => {
-    const { useAiStore } = await import('@/stores/ai')
     const { loadFormDraft, saveFormDraft } = await import('@/utils/form-draft')
     const store = useAiStore()
     const cancelled = gfMessage('multi-host')
@@ -308,7 +296,6 @@ describe('2026-12-09 · 取消与只读草稿生命周期', () => {
   })
 
   it('prune 保留已排队未呈现的表单草稿', async () => {
-    const { useAiStore } = await import('@/stores/ai')
     const { loadFormDraft, saveFormDraft } = await import('@/utils/form-draft')
     const store = useAiStore()
     const host = gfMessage('active-card')
@@ -329,7 +316,6 @@ describe('2026-12-09 · 取消与只读草稿生命周期', () => {
   })
 
   it('prune 与 hydrate 同口径：历史缺 kind2 的取消表单草稿仍保留', async () => {
-    const { useAiStore } = await import('@/stores/ai')
     const { loadFormDraft, saveFormDraft } = await import('@/utils/form-draft')
     const store = useAiStore()
     store.messages = [{

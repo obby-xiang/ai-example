@@ -14,7 +14,6 @@ import { createPinia, setActivePinia } from 'pinia'
 import { ApiError } from '@/api/http'
 import { applyLocale } from '@/locales'
 import zhCN from '@/locales/zh-CN.json'
-import { useAiStore } from '@/stores/ai'
 import { installIdentityFixture } from './ai-identity-fixture'
 import { createFakeChat, type FakeChat } from './ai-fake-transport'
 
@@ -44,12 +43,15 @@ const stubs = {
 }
 
 let fakeChat: FakeChat
+let useAiStore: typeof import('@/stores/ai')['useAiStore']
+let AiPanel: typeof import('@/components/AiPanel/AiPanel.vue')['default']
 
 beforeAll(async () => {
   await import('@/components/AiPanel/AiPanel.vue')
 }, 30_000)
 
-beforeEach(() => {
+beforeEach(async () => {
+  vi.resetModules()
   sessionStorage.clear()
   setActivePinia(createPinia())
   for (const fn of Object.values(api)) {
@@ -75,7 +77,9 @@ beforeEach(() => {
   api.chat.mockImplementation(fakeChat.impl)
   api.uiSnapshot.mockRejectedValue(new Error('snapshot unavailable'))
   installIdentityFixture()
-})
+  ;({ useAiStore } = await import('@/stores/ai'))
+  ;({ default: AiPanel } = await import('@/components/AiPanel/AiPanel.vue'))
+}, 30_000)
 
 /**
  * 跨用例收尾：本文件的 `reattachRun` 桩永不结算 ⇒ 模块级在途连接（`currentAbort`）不会自行
@@ -95,7 +99,6 @@ afterEach(() => {
 enableAutoUnmount(afterEach)
 
 async function mountPanel(): Promise<ReturnType<typeof mount>> {
-  const { default: AiPanel } = await import('@/components/AiPanel/AiPanel.vue')
   const wrapper = mount(AiPanel, { global: { stubs } })
   await wrapper.vm.$nextTick()
   await flushPromises()
@@ -123,7 +126,7 @@ describe('M-15 健康探针失败不再锁死输入', { timeout: 20_000 }, () =>
     api.health.mockResolvedValue({ available: false, code: 'AI_UNAVAILABLE', message: '未配置可用模型' })
     const wrapper = await mountPanel()
     const store = useAiStore()
-    expect(store.health).not.toBeNull()
+    await vi.waitFor(() => expect(store.health?.available).toBe(false), { timeout: 5_000 })
     await wrapper.find('[data-testid="composer-input"]').setValue('不可用时不能发')
 
     expect(wrapper.find('[data-testid="send-btn"]').attributes('disabled')).toBeDefined()
@@ -182,7 +185,7 @@ describe('I8 健康提示文案与发送闸同一判据', { timeout: 20_000 }, (
     ))
     const wrapper = await mountPanel()
     const store = useAiStore()
-    expect(store.healthError).toContain('AI_API_KEY')
+    await vi.waitFor(() => expect(store.healthError).toContain('AI_API_KEY'), { timeout: 5_000 })
     expect(wrapper.find('[data-testid="health-chip"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="alert-degraded"]').exists()).toBe(false)
 
