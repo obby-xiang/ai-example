@@ -23,6 +23,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -339,7 +340,7 @@ public class DefinitionSelectionForm extends HostForm {
         if (StringUtils.isBlank(taskType)) {
             return null;
         }
-        if (Task.TaskType.EXPORT.name().equalsIgnoreCase(taskType.trim())) {
+        if (Strings.CI.equals(Task.TaskType.EXPORT.name(), StringUtils.trim(taskType))) {
             return EXPORT_PAGE;
         }
         return null;
@@ -414,10 +415,10 @@ public class DefinitionSelectionForm extends HostForm {
      */
     private static Long firstHostNavigationTaskId(String runId, String toolCallId) {
         String expectedPrefix = NAVIGATE_TOOL_CALL_ID_PREFIX + runId + "-";
-        if (toolCallId == null || !toolCallId.startsWith(expectedPrefix)) {
+        if (toolCallId == null || !Strings.CS.startsWith(toolCallId, expectedPrefix)) {
             return null;
         }
-        String suffix = toolCallId.substring(expectedPrefix.length());
+        String suffix = Strings.CS.removeStart(toolCallId, expectedPrefix);
         if (suffix.isEmpty()) {
             return null;
         }
@@ -430,6 +431,7 @@ public class DefinitionSelectionForm extends HostForm {
         try {
             return Long.valueOf(suffix);
         } catch (NumberFormatException ex) {
+            log.warn("host navigation task id overflow runId={} toolCallId={}", runId, toolCallId, ex);
             return null;
         }
     }
@@ -624,9 +626,8 @@ public class DefinitionSelectionForm extends HostForm {
         if (StringUtils.isBlank(name)) {
             return definition.code();
         }
-        String trimmed = name.trim();
-        return trimmed.length() > GenerativeFormRules.MAX_OPTION_TEXT_CHARS
-                ? trimmed.substring(0, GenerativeFormRules.MAX_OPTION_TEXT_CHARS) : trimmed;
+        String trimmed = StringUtils.trim(name);
+        return StringUtils.truncate(trimmed, GenerativeFormRules.MAX_OPTION_TEXT_CHARS);
     }
 
 }

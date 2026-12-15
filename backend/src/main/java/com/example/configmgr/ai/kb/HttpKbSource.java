@@ -3,6 +3,7 @@ package com.example.configmgr.ai.kb;
 import com.example.configmgr.ai.config.AiJsonUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 
 import java.io.IOException;
 import java.net.URI;
@@ -53,7 +54,7 @@ public class HttpKbSource implements KbSource {
     }
 
     HttpKbSource(String baseUrl, Duration connectTimeout, Duration readTimeout, String authEnv,
-            java.util.function.Supplier<String> authSupplier) {
+                 java.util.function.Supplier<String> authSupplier) {
         this.baseUrl = normalizeBase(baseUrl);
         this.connectTimeout = connectTimeout;
         this.readTimeout = readTimeout;
@@ -71,8 +72,8 @@ public class HttpKbSource implements KbSource {
         }
         try {
             return System.getenv(name);
-        }
-        catch (SecurityException e) {
+        } catch (SecurityException e) {
+            log.warn("KB HTTP auth environment variable could not be read; continuing without Authorization header", e);
             return null;
         }
     }
@@ -157,8 +158,8 @@ public class HttpKbSource implements KbSource {
     private String authHeaderValue() {
         try {
             return this.authSupplier == null ? null : this.authSupplier.get();
-        }
-        catch (RuntimeException e) {
+        } catch (RuntimeException e) {
+            log.warn("KB HTTP auth supplier failed; sending request without Authorization header", e);
             return null;
         }
     }
@@ -166,15 +167,12 @@ public class HttpKbSource implements KbSource {
     private HttpResponse<byte[]> send(HttpRequest request, String target, Duration timeout) throws KbSourceException {
         try {
             return this.client.send(request, HttpResponse.BodyHandlers.ofByteArray());
-        }
-        catch (HttpTimeoutException e) {
+        } catch (HttpTimeoutException e) {
             throw new KbSourceException("Request timed out (budget " + timeout.toMillis() + "ms): " + target, e);
-        }
-        catch (IOException e) {
+        } catch (IOException e) {
             // 只报"连不上"的类别与目标名：不拼 URL（避免把带查询串/凭据的地址带进日志面）
             throw new KbSourceException("Cannot connect to knowledge service (" + target + "): " + e.getClass().getSimpleName(), e);
-        }
-        catch (InterruptedException e) {
+        } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new KbSourceException("Request interrupted: " + target, e);
         }
@@ -203,7 +201,7 @@ public class HttpKbSource implements KbSource {
             if (encoded.length() > 0) {
                 encoded.append('/');
             }
-            encoded.append(URLEncoder.encode(segment, StandardCharsets.UTF_8).replace("+", "%20"));
+            encoded.append(Strings.CS.replace(URLEncoder.encode(segment, StandardCharsets.UTF_8), "+", "%20"));
         }
         return uri(this.baseUrl + "/" + encoded);
     }
@@ -211,18 +209,13 @@ public class HttpKbSource implements KbSource {
     private static URI uri(String value) throws KbSourceException {
         try {
             return URI.create(value);
-        }
-        catch (IllegalArgumentException e) {
-            throw new KbSourceException("Invalid knowledge service URL; check app.ai.kb.http.base-url");
+        } catch (IllegalArgumentException e) {
+            throw new KbSourceException("Invalid knowledge service URL; check app.ai.kb.http.base-url", e);
         }
     }
 
     private static String normalizeBase(String baseUrl) {
-        String value = StringUtils.trimToEmpty(baseUrl);
-        while (value.endsWith("/")) {
-            value = value.substring(0, value.length() - 1);
-        }
-        return value;
+        return StringUtils.stripEnd(StringUtils.trimToEmpty(baseUrl), "/");
     }
 
     /**

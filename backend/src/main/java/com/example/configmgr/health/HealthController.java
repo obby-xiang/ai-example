@@ -20,7 +20,7 @@ import java.util.Map;
  * <b>不</b>查任何外部依赖。依赖故障时它必须仍是 200 —— 否则编排器会把"Redis 抖动"
  * 判成"进程死了"并重启，重启并不能修好 Redis，只会放大震荡。draining 期间同样 200。</li>
  * <li>{@code GET /health/ready}：<b>就绪</b>。只查**硬依赖**（DB/存储/种子，由
- * {@link ReadinessProbe#required()} 声明），任一不可用、或实例正在关闭 ⇒ <b>503</b>；
+ * {@link ReadinessProbe#isRequired()} 声明），任一不可用、或实例正在关闭 ⇒ <b>503</b>；
  * LB 据此把本实例从路由摘掉（"readiness 支持路由摘除"）。Redis 是**降级维度**：
  * DOWN 时仍在响应体里如实报告（{@code checks.redis=DOWN}、{@code degraded}、AI capability 标降级），
  * 但不摘流 —— 详见 {@link ReadinessService} 与 {@link RedisReadinessProbe} 的类注。</li>
@@ -44,34 +44,34 @@ import java.util.Map;
 @RequestMapping("/health")
 public class HealthController {
 
-	private final ReadinessService readinessService;
+    private final ReadinessService readinessService;
 
-	public HealthController(ReadinessService readinessService) {
-		this.readinessService = readinessService;
-	}
+    public HealthController(ReadinessService readinessService) {
+        this.readinessService = readinessService;
+    }
 
-	/**
-	 * 存活：恒 200（draining 也 200），不带任何外部依赖探测。
-	 */
-	@GetMapping("/live")
-	public ResponseEntity<Map<String, Object>> live() {
-		Map<String, Object> body = new LinkedHashMap<>();
-		body.put("status", "UP");
-		body.put("draining", this.readinessService.isDraining());
-		body.put("checkedAt", Instant.now().toString());
-		return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(body);
-	}
+    /**
+     * 存活：恒 200（draining 也 200），不带任何外部依赖探测。
+     */
+    @GetMapping("/live")
+    public ResponseEntity<Map<String, Object>> live() {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("status", "UP");
+        body.put("draining", this.readinessService.isDraining());
+        body.put("checkedAt", Instant.now().toString());
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(body);
+    }
 
-	/**
-	 * 就绪：200 = 可接流量；503 = 摘流（依赖不可用或正在关闭）。
-	 */
-	@GetMapping("/ready")
-	public ResponseEntity<Map<String, Object>> ready() {
-		ReadinessService.Snapshot snapshot = this.readinessService.check();
-		ResponseEntity.BodyBuilder builder = ResponseEntity
-				.status(snapshot.ready() ? HttpStatus.OK : HttpStatus.SERVICE_UNAVAILABLE)
-				.cacheControl(CacheControl.noStore());
-		return builder.body(snapshot.body());
-	}
+    /**
+     * 就绪：200 = 可接流量；503 = 摘流（依赖不可用或正在关闭）。
+     */
+    @GetMapping("/ready")
+    public ResponseEntity<Map<String, Object>> ready() {
+        ReadinessService.Snapshot snapshot = this.readinessService.check();
+        ResponseEntity.BodyBuilder builder = ResponseEntity
+                .status(snapshot.ready() ? HttpStatus.OK : HttpStatus.SERVICE_UNAVAILABLE)
+                .cacheControl(CacheControl.noStore());
+        return builder.body(snapshot.body());
+    }
 
 }

@@ -6,10 +6,10 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.core.type.TypeReference;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.StringUtils;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.lang.NonNull;
 import org.springframework.stereotype.Service;
-import org.springframework.util.StringUtils;
 
 import java.time.Duration;
 import java.util.ArrayList;
@@ -90,7 +90,7 @@ public class AiModelCatalog {
         try {
             String key = CACHE_KEY_PREFIX + providerId;
             String raw = this.redis.opsForValue().get(key);
-            if (!StringUtils.hasText(raw)) {
+            if (StringUtils.isBlank(raw)) {
                 return Optional.empty();
             }
             if (Long.valueOf(-1L).equals(this.redis.getExpire(key))) {
@@ -100,7 +100,7 @@ public class AiModelCatalog {
             return Optional.of(AiJsonUtils.OBJECT_MAPPER.readValue(raw, new TypeReference<List<String>>() {
             }));
         } catch (Exception ex) {
-            if (LogSampling.canAcquire("model-catalog-cache-read")) {
+            if (log.isDebugEnabled() || LogSampling.canAcquire("model-catalog-cache-read")) {
                 log.warn("model catalog cache read failed providerId={} (treating as cache miss)", providerId, ex);
             }
             return Optional.empty();
@@ -115,7 +115,7 @@ public class AiModelCatalog {
         try {
             this.redis.opsForValue().set(CACHE_KEY_PREFIX + providerId, toJson(models), ttl);
         } catch (Exception ex) {
-            if (LogSampling.canAcquire("model-catalog-cache-write")) {
+            if (log.isDebugEnabled() || LogSampling.canAcquire("model-catalog-cache-write")) {
                 log.warn("model catalog cache write failed providerId={} (response is unaffected)", providerId, ex);
             }
             // 缓存写入失败不影响响应。

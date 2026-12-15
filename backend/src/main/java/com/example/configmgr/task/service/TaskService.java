@@ -27,7 +27,10 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.codec.binary.Hex;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.IterableUtils;
+import org.apache.commons.lang3.ArrayUtils;
+import org.apache.commons.lang3.RegExUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -49,6 +52,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -174,7 +178,7 @@ public class TaskService {
      */
     public CreateOutcome createIdempotent(Task.TaskType type, String title, String runId, Long continuationTaskId) {
         String normalizedTitle = normalizeCreateName(title);
-        String runToken = StringUtils.isBlank(runId) ? null : runId.trim();
+        String runToken = StringUtils.isBlank(runId) ? null : StringUtils.trim(runId);
         String key = createIdempotencyKey(type, normalizedTitle, runToken);
         Object lock = createLock(runToken == null ? "key:" + key : "run:" + runToken);
         synchronized (lock) {
@@ -200,7 +204,7 @@ public class TaskService {
         if (runToken != null) {
             Optional<Task> inRun = this.taskRepository.findFirstByAiCreateRunOrderByIdAsc(runToken);
             if (inRun.isPresent()) {
-                if (continuationTaskId != null && !inRun.get().getId().equals(continuationTaskId)) {
+                if (continuationTaskId != null && !Objects.equals(inRun.get().getId(), continuationTaskId)) {
                     throw new ConflictException(ErrorCodes.CREATE_TASK_CONFLICT,
                             "Task #" + inRun.get().getId() + " was already created in this turn; "
                                     + "the explicit continuation target #" + continuationTaskId
@@ -264,7 +268,7 @@ public class TaskService {
         Map<String, String> runKeys = continuationRunKeys(settings, existing.getId());
         String priorKey = runKeys.get(runToken);
         if (priorKey != null) {
-            if (priorKey.equals(key)) {
+            if (Objects.equals(priorKey, key)) {
                 log.info("create_task continuation same-run key hit taskId={} runId={}", existing.getId(), runToken);
                 return new CreateOutcome(existing, true);
             }
@@ -340,7 +344,7 @@ public class TaskService {
 
     public static String effectiveCreateTitle(Task.TaskType type, String title) {
         if (StringUtils.isNotBlank(title)) {
-            return title.trim();
+            return StringUtils.trim(title);
         }
         if (type == Task.TaskType.EXPORT) {
             return "导出任务";
@@ -403,7 +407,7 @@ public class TaskService {
      * 同轮已有任务：同键复用，不同键 = 本轮已创建过（单轮上限 1）。
      */
     private CreateOutcome reuseOrConflict(Task existing, String key, String runToken) {
-        if (key.equals(existing.getAiCreateKey())) {
+        if (Objects.equals(key, existing.getAiCreateKey())) {
             log.info("create_task same-run idempotency key hit, task reused taskId={} runId={}",
                     existing.getId(), runToken);
             return new CreateOutcome(existing, true);
@@ -477,11 +481,11 @@ public class TaskService {
     }
 
     private static Object createLock(String scope) {
-        return CREATE_LOCKS[Math.floorMod(scope.hashCode(), CREATE_LOCKS.length)];
+        return CREATE_LOCKS[Math.floorMod(scope.hashCode(), ArrayUtils.getLength(CREATE_LOCKS))];
     }
 
     private static String normalizeCreateName(String title) {
-        String normalized = StringUtils.trimToEmpty(title).replaceAll("\\s+", " ");
+        String normalized = RegExUtils.replaceAll(StringUtils.trimToEmpty(title), "\\s+", " ");
         return StringUtils.defaultIfEmpty(normalized, "未命名任务");
     }
 
@@ -489,7 +493,7 @@ public class TaskService {
      * 幂等键：name（规范化标题）+ parent（runId）+ 稳定参数（type）的 sha256。
      */
     static String createIdempotencyKey(Task.TaskType type, String normalizedTitle, String runToken) {
-        String material = "create_task|name=" + normalizedTitle + "|parent=" + StringUtils.defaultString(runToken, "-")
+        String material = "create_task|name=" + normalizedTitle + "|parent=" + Objects.toString(runToken, "-")
                 + "|params=" + type.name();
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256")
@@ -530,7 +534,7 @@ public class TaskService {
         // Add new items
         List<TaskItem> existing = taskItemRepository.findByTaskIdOrderBySortOrder(taskId);
         List<String> existingCodes = existing.stream().map(TaskItem::getDefCode).toList();
-        for (int i = 0; i < uniqueDefCodes.size(); i++) {
+        for (int i = 0; i < CollectionUtils.size(uniqueDefCodes); i++) {
             String code = uniqueDefCodes.get(i);
             if (!existingCodes.contains(code)) {
                 TaskItem item = new TaskItem();
@@ -576,7 +580,7 @@ public class TaskService {
         if (StringUtils.isBlank(step)) {
             throw new CodedIllegalArgumentException(ErrorCodes.STEP_REQUIRED, "Target step must not be empty");
         }
-        String normalized = step.trim();
+        String normalized = StringUtils.trim(step);
         if (!STEP_FORMAT.matcher(normalized).matches()) {
             throw new CodedIllegalArgumentException(ErrorCodes.STEP_INVALID, "Invalid target step format: " + step
                     + "; use uppercase letters, digits, and underscores (for example, "
@@ -589,7 +593,7 @@ public class TaskService {
         }
         // EV2：EXPORT 是作业结果态，只能由真实作业创建/完成的既有域路径写入；
         // 通用步骤跳转（REST / 页面 / 任何入口）一律拒绝，避免"没有 Job 却已在 EXPORT"。
-        if (TaskSteps.EXPORT.equals(normalized)) {
+        if (Strings.CS.equals(TaskSteps.EXPORT, normalized)) {
             throw new CodedIllegalArgumentException(ErrorCodes.STEP_INVALID,
                     "EXPORT step is written only after a real export job is created");
         }
@@ -666,7 +670,7 @@ public class TaskService {
      */
     @Transactional
     public Task setImportMode(Long taskId, String mode) {
-        if (!"MERGE".equals(mode) && !"REPLACE".equals(mode)) {
+        if (!Strings.CS.equals("MERGE", mode) && !Strings.CS.equals("REPLACE", mode)) {
             throw new CodedIllegalArgumentException(ErrorCodes.IMPORT_MODE_INVALID,
                     "Import mode must be MERGE or REPLACE");
         }
@@ -817,9 +821,10 @@ public class TaskService {
                     job -> heartbeatRegistry.isRunnerAlive(job.getId()));
         } catch (JobHeartbeatRegistry.RunnerActiveStateUnavailableException e) {
             // C1 / 多实例：Redis 不可用时不能把“查不到”当成“没有 runner”。fail-closed。
+            log.warn("Task deletion refused because runner state is unavailable taskId={}", taskId, e);
             throw new ConflictException(ErrorCodes.JOB_ALREADY_RUNNING,
                     "Could not confirm whether jobs for task #" + taskId + " have finished because Redis is unavailable; "
-                            + "deletion was refused to avoid orphan data, please retry later");
+                            + "deletion was refused to avoid orphan data, please retry later", e);
         }
         if (finishing != null) {
             throw new ConflictException(ErrorCodes.JOB_ALREADY_RUNNING,
@@ -830,12 +835,13 @@ public class TaskService {
 
         List<TaskFile> files = taskFileRepository.findByTaskId(taskId);
         List<Long> jobIds = jobs.stream().map(Job::getId).toList();
-        long stagingRows = stagingRowRepository.findByTaskId(taskId).size();
+        long stagingRows = CollectionUtils.size(stagingRowRepository.findByTaskId(taskId));
 
         // FR-4.4「删除动作入操作流水」本期形态：结构化日志行（动作/对象/前值摘要/来源/时间，
         // 无主体维度）。AuditLog 表尚未落库，当前只写日志。
         log.info("audit action=DELETE_TASK object=task#{} before=type={} status={} jobs={} stagingRows={} files={} source=ui/api at={}",
-                taskId, task.getType(), task.getStatus(), jobIds.size(), stagingRows, files.size(), LocalDateTime.now());
+                taskId, task.getType(), task.getStatus(), CollectionUtils.size(jobIds), stagingRows,
+                CollectionUtils.size(files), LocalDateTime.now());
 
         deleteTaskRecords(taskId, jobIds);
 
@@ -867,7 +873,7 @@ public class TaskService {
     }
 
     private void deleteTaskRecords(Long taskId, List<Long> jobIds) {
-        if (!jobIds.isEmpty()) {
+        if (CollectionUtils.isNotEmpty(jobIds)) {
             issueRepository.deleteByJobIdIn(jobIds);
             jobItemRepository.deleteByJobIdIn(jobIds);
         }

@@ -141,12 +141,12 @@ public class KbTools {
 
     private String renderSearch(KbSearchResult result, int topK) {
         StringBuilder sb = new StringBuilder();
-        sb.append("状态: ").append(result.state().name().toLowerCase()).append('\n');
-        sb.append("查询词: ").append(String.join(", ", result.searchedTerms())).append('\n');
+        sb.append("状态: ").append(StringUtils.lowerCase(result.state().name())).append('\n');
+        sb.append("查询词: ").append(StringUtils.join(result.searchedTerms(), ", ")).append('\n');
         if (result.state() == KbSearchResult.State.NO_MATCH) {
             sb.append("未检索到相关知识。\n");
             if (!result.suggestions().isEmpty()) {
-                sb.append("可参考的标题: ").append(String.join("；", result.suggestions())).append('\n');
+                sb.append("可参考的标题: ").append(StringUtils.join(result.suggestions(), "；")).append('\n');
                 // 候选只用于换词重查：不带 doc_id（真机 K-10 的泄漏面），且必须说清它不是命中
                 sb.append("提示: 以上仅为近似标题，不是命中；只用于换用同义词/正式名称重查，"
                         + "不得在答复中列举或引用。\n");
@@ -332,7 +332,7 @@ public class KbTools {
                     .append(" | normalized=").append(result.normalized()).append('\n');
             sb.append("未找到该术语的预制解释。\n");
             if (!result.suggestions().isEmpty()) {
-                sb.append("相近的预制术语: ").append(String.join("；", result.suggestions())).append('\n');
+                sb.append("相近的预制术语: ").append(StringUtils.join(result.suggestions(), "；")).append('\n');
             }
             sb.append("next=use kb_search：请用 kb_search 检索该术语（原词 + 同义词并行），"
                     + "必要时用 kb_read_doc 读原文；仍无结果时明说未找到，不要编造解释。\n");

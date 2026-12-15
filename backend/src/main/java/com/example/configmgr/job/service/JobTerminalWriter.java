@@ -4,6 +4,7 @@ import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.task.service.TaskService;
 import com.example.configmgr.task.service.TaskSseService;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.BooleanUtils;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -112,7 +113,7 @@ public class JobTerminalWriter {
             // TASK_FINALIZED——finish 落写后（独立事务，作业终态先行可见）该形态恒成立（IMPORT→PUBLISH
             // 链上任务在 IMPORT 完成时即已 COMPLETED），故完成步骤走专用收口 writeCompletionStep
             // （不走外部跳步守卫、CANCELLED 仍拒）；任务态写统一走 applyJobOutcome（受 B2 吸收态闸保护）。
-            boolean wroteTerminal = Boolean.TRUE.equals(requiresNew.execute(status -> {
+            boolean wroteTerminal = BooleanUtils.isTrue(requiresNew.execute(status -> {
                 // 不变量：progressService.finish 内部必须用 REQUIRES_NEW 并先行提交（见
                 // JobProgressService#finish），因此此处已不持有 job 行锁。随后统一按
                 // task → job 之外的方向写 task：先锁 task，再 writeCompletionStep/applyJobOutcome。

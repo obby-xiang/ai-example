@@ -3,6 +3,7 @@ package com.example.configmgr.common;
 import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.MessageSource;
 import org.springframework.context.i18n.LocaleContext;
@@ -106,7 +107,7 @@ public class ErrorBodyFactory {
     }
 
     static boolean isChinese(Locale locale) {
-        return locale == null || "zh".equalsIgnoreCase(locale.getLanguage());
+        return locale == null || Strings.CI.equals("zh", locale.getLanguage());
     }
 
     private static boolean containsHan(String text) {

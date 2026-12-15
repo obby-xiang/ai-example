@@ -1,5 +1,6 @@
 package com.example.configmgr.ai.kb;
 
+import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
 
@@ -40,6 +41,7 @@ import java.util.Set;
  * JSON/version（最后分批回收下线文档）。索引先于正文是硬约束：正文与索引在写入或 304 活动时续 30 分钟 TTL，索引用于找回待删正文；
  * 反过来"索引有、正文无"无害，下一轮补写正文或删空键后摘索引。
  */
+@Slf4j
 public class KbCache {
 
     public static final String DOC_PREFIX = "kb:cache:doc:";
@@ -271,9 +273,9 @@ public class KbCache {
             return 0L;
         }
         try {
-            return Long.parseLong(raw.strip());
-        }
-        catch (NumberFormatException e) {
+            return Long.parseLong(StringUtils.strip(raw));
+        } catch (NumberFormatException e) {
+            log.warn("KB cache generation value is not a valid number; treating as 0", e);
             return 0L;
         }
     }

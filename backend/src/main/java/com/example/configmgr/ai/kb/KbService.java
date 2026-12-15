@@ -32,8 +32,10 @@ import org.apache.lucene.search.TermQuery;
 import org.apache.lucene.search.similarities.BM25Similarity;
 import org.apache.lucene.store.Directory;
 import org.apache.lucene.store.FSDirectory;
+import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
@@ -278,6 +280,7 @@ public class KbService {
             this.analyzer.close();
         } catch (Exception e) {
             // 停机阶段继续释放其余资源。
+            log.warn("KB analyzer close failed during shutdown; continuing resource cleanup", e);
         }
     }
 
@@ -412,7 +415,7 @@ public class KbService {
     public boolean isRefreshNowPerformed(boolean force) {
         Duration refreshWaitBudget = this.properties.getKb().getRefreshWaitBudget();
         KbSource.RefreshBudget budget = KbSource.RefreshBudget.within(refreshWaitBudget);
-        if (this.scheduler == null || Boolean.TRUE.equals(this.refreshWorker.get())) {
+        if (this.scheduler == null || BooleanUtils.isTrue(this.refreshWorker.get())) {
             synchronized (this.refreshMonitor) {
                 if (!isRefreshAdmissionAllowed()) {
                     return false;
@@ -457,6 +460,7 @@ public class KbService {
         } catch (RejectedExecutionException e) {
             clearReloadRunning();
             this.lastError = "KB refresh executor is stopped";
+            log.warn("KB refresh submission rejected because executor is stopped", e);
             return null;
         }
     }
@@ -481,6 +485,7 @@ public class KbService {
             Thread.currentThread().interrupt();
             cancelAwaitedRefresh(submission);
             this.lastError = "KB reload wait was interrupted";
+            log.warn("KB reload wait interrupted", e);
             return false;
         } catch (ExecutionException | CancellationException e) {
             if (e instanceof CancellationException && !submission.started.get()) {
@@ -604,7 +609,7 @@ public class KbService {
     private void handleRefreshFailure(Exception e, Path buildDir, KbSource.RefreshBudget budget) {
         this.lastError = "KB refresh failed; retry later";
         this.consecutiveFailures++;
-        if ((this.consecutiveFailures - 1) % FAILURE_WARN_EVERY == 0) {
+        if (log.isDebugEnabled() || (this.consecutiveFailures - 1) % FAILURE_WARN_EVERY == 0) {
             log.warn("KB refresh failed (old index kept, search surface unchanged; consecutive failure #{})",
                     this.consecutiveFailures, e);
         }
@@ -639,7 +644,7 @@ public class KbService {
         try (Stream<Path> children = Files.list(indexDir)) {
             for (Path path : (Iterable<Path>) children::iterator) {
                 budget.check();
-                if (Files.isDirectory(path) && path.getFileName().toString().startsWith("build-")
+                if (Files.isDirectory(path) && Strings.CS.startsWith(path.getFileName().toString(), "build-")
                         && (live == null || !path.equals(live))) {
                     deleteRecursively(path, budget);
                 }
@@ -647,6 +652,7 @@ public class KbService {
             budget.check();
         } catch (IOException e) {
             // 陈旧目录清理失败不影响当前索引，后续刷新会重试。
+            log.warn("KB stale build directory cleanup failed; will retry on a later refresh", e);
         }
     }
 
@@ -666,14 +672,16 @@ public class KbService {
             if (reader != null) {
                 try {
                     reader.close();
-                } catch (IOException ignored) {
+                } catch (IOException closeError) {
                     // 构建失败路径：清理优先
+                    log.warn("KB index reader close failed while cleaning up after build failure", closeError);
                 }
             }
             try {
                 directory.close();
-            } catch (IOException ignored) {
+            } catch (IOException closeError) {
                 // 同上
+                log.warn("KB index directory close failed while cleaning up after build failure", closeError);
             }
             throw e;
         }
@@ -688,9 +696,9 @@ public class KbService {
         try (IndexWriter writer = new IndexWriter(directory, config)) {
             for (KbDoc doc : docs.values()) {
                 budget.check();
-                String aliases = String.join(" ", doc.meta().aliases());
-                String aliasesEn = String.join(" ", doc.meta().aliasesEn());
-                String tags = String.join(" ", doc.meta().tags());
+                String aliases = StringUtils.join(doc.meta().aliases(), " ");
+                String aliasesEn = StringUtils.join(doc.meta().aliasesEn(), " ");
+                String tags = StringUtils.join(doc.meta().tags(), " ");
                 for (KbChunk chunk : doc.chunks()) {
                     budget.check();
                     Document document = new Document();
@@ -869,8 +877,11 @@ public class KbService {
         if (body == null) {
             return "";
         }
-        if (section != null && body.startsWith(section + "\n")) {
-            return body.substring(section.length() + 1);
+        if (section != null) {
+            String prefix = section + "\n";
+            if (Strings.CS.startsWith(body, prefix)) {
+                return Strings.CS.removeStart(body, prefix);
+            }
         }
         return body;
     }
@@ -913,7 +924,7 @@ public class KbService {
         Set<String> grams = new HashSet<>();
         String normalized = text.replaceAll("\\s+", "");
         for (int i = 0; i + 1 < normalized.length(); i++) {
-            grams.add(normalized.substring(i, i + 2));
+            grams.add(StringUtils.substring(normalized, i, i + 2));
         }
         if (normalized.length() == 1) {
             grams.add(normalized);
@@ -989,7 +1000,7 @@ public class KbService {
                 to = Math.min(scopeLength, from + 1);
             }
         }
-        String text = doc.content().substring(scopeStart + from, scopeStart + to);
+        String text = StringUtils.substring(doc.content(), scopeStart + from, scopeStart + to);
         boolean truncated = to < scopeLength;
         int nextOffset = truncated ? to : -1;
         List<String> toc = firstScreen ? doc.sections().stream().map(s -> s.tocLine()).toList()
@@ -1021,7 +1032,7 @@ public class KbService {
     }
 
     private SectionMatch resolveSection(KbDoc doc, String section) {
-        String wanted = section.strip();
+        String wanted = StringUtils.strip(section);
         KbSection exact = null;
         List<KbSection> suffixMatches = new ArrayList<>();
         for (KbSection candidate : doc.sections()) {
@@ -1029,7 +1040,7 @@ public class KbService {
                 exact = candidate;
                 break;
             }
-            if (candidate.path().endsWith(" > " + wanted)) {
+            if (Strings.CS.endsWith(candidate.path(), " > " + wanted)) {
                 suffixMatches.add(candidate);
             }
         }
@@ -1202,12 +1213,14 @@ public class KbService {
             walk.sorted(Comparator.reverseOrder()).forEach(item -> {
                 try {
                     Files.deleteIfExists(item);
-                } catch (IOException ignored) {
+                } catch (IOException deleteError) {
                     // 关闭失败/占用时保留目录，下次刷新再清（不影响检索面）
+                    log.warn("KB cleanup could not delete path {}; leaving it for later cleanup", item, deleteError);
                 }
             });
-        } catch (IOException ignored) {
+        } catch (IOException listError) {
             // 同上
+            log.warn("KB cleanup could not walk path {}; leaving it for later cleanup", path, listError);
         }
     }
 
@@ -1225,13 +1238,15 @@ public class KbService {
                 budget.check();
                 try {
                     Files.deleteIfExists(item);
-                } catch (IOException ignored) {
+                } catch (IOException deleteError) {
                     // 单个文件系统调用不可硬中断；下一可控点再检查预算。
+                    log.warn("KB budgeted cleanup could not delete path {}; leaving it for later cleanup", item, deleteError);
                 }
             }
             budget.check();
-        } catch (IOException ignored) {
+        } catch (IOException listError) {
             // 与无预算的快照清理一致：占用或删除失败留待后续收口。
+            log.warn("KB budgeted cleanup could not walk path {}; leaving it for later cleanup", path, listError);
         }
     }
 
@@ -1317,11 +1332,13 @@ public class KbService {
                 this.reader.close();
             } catch (IOException e) {
                 // 关闭失败不掩盖检索面；目录清理仍继续
+                log.warn("KB snapshot reader close failed; continuing directory cleanup", e);
             }
             try {
                 this.directory.close();
             } catch (IOException e) {
                 // 同上
+                log.warn("KB snapshot directory close failed; continuing recursive cleanup", e);
             }
             deleteRecursively(this.dir);
         }

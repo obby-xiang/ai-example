@@ -137,6 +137,7 @@ public final class KbSampleSeeder {
         try {
             return channel.tryLock();
         } catch (OverlappingFileLockException e) {
+            log.warn("KB sample seed lock is already held in this JVM; skipping seeding", e);
             return null;
         }
     }
@@ -209,6 +210,7 @@ public final class KbSampleSeeder {
         try {
             Files.move(staging, this.targetDir, StandardCopyOption.ATOMIC_MOVE);
         } catch (AtomicMoveNotSupportedException e) {
+            log.warn("Atomic move is not supported for KB sample seeding; falling back to non-atomic move", e);
             Files.move(staging, this.targetDir);
         }
     }
@@ -228,12 +230,14 @@ public final class KbSampleSeeder {
             walk.sorted(Comparator.reverseOrder()).forEach(item -> {
                 try {
                     Files.deleteIfExists(item);
-                } catch (IOException ignored) {
+                } catch (IOException cleanupError) {
                     // 清理失败留待下轮；staging 目录名不参与知识源扫描
+                    log.warn("Failed to delete staging KB sample path {}; leaving it for later cleanup", item, cleanupError);
                 }
             });
-        } catch (IOException ignored) {
+        } catch (IOException cleanupError) {
             // 同上
+            log.warn("Failed to clean up staging KB sample directory {}", path, cleanupError);
         }
     }
 

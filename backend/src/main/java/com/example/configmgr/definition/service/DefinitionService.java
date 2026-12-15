@@ -26,7 +26,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.stream.Collectors;
 
 @Slf4j
 @Service
@@ -81,14 +80,15 @@ public class DefinitionService {
         }
         validateDependencies(definition);
         // Set defCode on all fields
-        for (int i = 0; i < definition.getFields().size(); i++) {
+        for (int i = 0; i < CollectionUtils.size(definition.getFields()); i++) {
             ConfigField f = definition.getFields().get(i);
             f.setDefCode(definition.getCode());
             f.setSortOrder(i);
         }
         ConfigDefinition saved = definitionRepository.save(definition);
         log.info("audit action=CREATE_DEFINITION object=def#{} summary=name={} level={} fields={} source=ui/api at={}",
-                saved.getCode(), saved.getName(), saved.getLevel(), saved.getFields().size(), LocalDateTime.now());
+                saved.getCode(), saved.getName(), saved.getLevel(), CollectionUtils.size(saved.getFields()),
+                LocalDateTime.now());
         return saved;
     }
 
@@ -130,9 +130,9 @@ public class DefinitionService {
 
         List<ConfigField> referencing = fieldRepository.findByRefDefCode(code);
         if (CollectionUtils.isNotEmpty(referencing)) {
-            String refs = referencing.stream()
+            String refs = StringUtils.join(referencing.stream()
                     .map(f -> f.getDefCode() + "." + f.getCode())
-                    .distinct().sorted().collect(Collectors.joining(", "));
+                    .distinct().sorted().toList(), ", ");
             throw new ConflictException(ErrorCodes.DEFINITION_REFERENCED,
                     "Configuration definition " + code + " is referenced by " + refs + "; remove those references first");
         }
@@ -145,7 +145,7 @@ public class DefinitionService {
         }
 
         long cascadedStagingRows = stagingRowRepository.countByDefCode(code);
-        long cascadedFields = existing.getFields().size();
+        long cascadedFields = CollectionUtils.size(existing.getFields());
         String before = "name=" + existing.getName() + ",level=" + existing.getLevel()
                 + ",fields=" + cascadedFields + ",stagingRows=" + cascadedStagingRows
                 + ",publishedRows=0,referencedBy=0";
@@ -198,7 +198,7 @@ public class DefinitionService {
         mergeFields(existing, update.getFields());
         ConfigDefinition saved = definitionRepository.save(existing);
         log.info("audit action=UPDATE_DEFINITION object=def#{} summary=name={} level={} fields={}({}) source=ui/api at={}",
-                code, existing.getName(), existing.getLevel(), existing.getFields().size(),
+                code, existing.getName(), existing.getLevel(), CollectionUtils.size(existing.getFields()),
                 existing.getFields().stream().map(ConfigField::getCode).toList(), LocalDateTime.now());
         return saved;
     }
@@ -258,7 +258,7 @@ public class DefinitionService {
             throw new CodedIllegalArgumentException(ErrorCodes.ILLEGAL_ARGUMENT,
                     "fields must not be null; use an empty list for an empty definition");
         }
-        if (fields.isEmpty()) {
+        if (CollectionUtils.isEmpty(fields)) {
             return; // 允许空定义（后续再补字段）
         }
         Set<String> codes = new HashSet<>();

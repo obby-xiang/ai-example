@@ -5,6 +5,7 @@ import com.example.configmgr.ai.slot.SlotDefinition;
 import com.example.configmgr.ai.slot.SlotDefinition.SlotField;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.springframework.lang.NonNull;
 import org.springframework.stereotype.Service;
 
@@ -123,7 +124,7 @@ public class ExportFilterSchemaService {
     private SlotDefinition definitionFor(List<SlotDefinition> definitions, String defCode) {
         if (CollectionUtils.isNotEmpty(definitions)) {
             for (SlotDefinition definition : definitions) {
-                if (definition != null && defCode.equals(definition.code())) {
+                if (definition != null && Strings.CS.equals(defCode, definition.code())) {
                     return definition;
                 }
             }

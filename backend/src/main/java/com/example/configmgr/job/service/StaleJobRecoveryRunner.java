@@ -5,6 +5,8 @@ import com.example.configmgr.job.repo.JobItemRepository;
 import com.example.configmgr.job.repo.JobRepository;
 import com.example.configmgr.task.service.TaskService;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.lang3.BooleanUtils;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.core.annotation.Order;
@@ -105,7 +107,7 @@ public class StaleJobRecoveryRunner implements ApplicationRunner {
         while (true) {
             List<JobRepository.InFlightJobRef> batch =
                     jobRepository.findInFlightRefsAfter(afterId, IN_FLIGHT, PageRequest.of(0, BATCH_SIZE));
-            if (batch.isEmpty()) {
+            if (CollectionUtils.isEmpty(batch)) {
                 break;
             }
             for (JobRepository.InFlightJobRef ref : batch) {
@@ -184,7 +186,7 @@ public class StaleJobRecoveryRunner implements ApplicationRunner {
                     jobId, ref.getJobType(), normalized, taskId);
             return true;
         });
-        if (Boolean.TRUE.equals(recovered)) {
+        if (BooleanUtils.isTrue(recovered)) {
             heartbeatRegistry.revokeRunner(jobId);
             return true;
         }

@@ -1,8 +1,13 @@
 package com.example.configmgr.ai.config;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.slf4j.LoggerFactory;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -121,6 +126,29 @@ class AiEndpointGuardTest {
 			.isInstanceOf(AiEndpointGuard.GuardException.class)
 			.extracting(ex -> ((AiEndpointGuard.GuardException) ex).getCode())
 			.isEqualTo(AiEndpointGuard.CODE_INVALID_BASE_URL);
+	}
+
+	@Test
+	void unresolvableHostWarnOmitsHostPathCredentialsAndThrowable() {
+		Logger logger = (Logger) LoggerFactory.getLogger(AiEndpointGuard.class);
+		ListAppender<ILoggingEvent> logs = new ListAppender<>();
+		logs.start();
+		logger.addAppender(logs);
+		try {
+			String url = "http://internal-secret.invalid/private/path?token=sk-live-secret";
+			assertThat(guard(false).checkForWrite(url)).isEqualTo(url);
+
+			assertThat(logs.list).isNotEmpty();
+			assertThat(logs.list).allSatisfy(event -> {
+				assertThat(event.getLevel()).isEqualTo(Level.WARN);
+				assertThat(event.getFormattedMessage())
+					.doesNotContain("internal-secret", "private/path", "sk-live-secret");
+				assertThat(event.getThrowableProxy()).isNull();
+			});
+		} finally {
+			logger.detachAppender(logs);
+			logs.stop();
+		}
 	}
 
 }

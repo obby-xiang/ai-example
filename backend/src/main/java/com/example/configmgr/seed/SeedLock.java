@@ -2,6 +2,7 @@ package com.example.configmgr.seed;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
@@ -61,7 +62,7 @@ public class SeedLock {
         }
         List<String> rows = this.jdbcTemplate.queryForList(
                 "SELECT lock_name FROM app_lock WHERE lock_name = ? FOR UPDATE", String.class, lockName);
-        if (rows.isEmpty()) {
+        if (CollectionUtils.isEmpty(rows)) {
             throw new IllegalStateException("app_lock row '" + lockName + "' is missing; the V1__schema baseline has not been applied "
                     + "(H2: classpath:db/migration; PostgreSQL: classpath:db/postgresql), so seed single-flight cannot be enforced");
         }
@@ -81,7 +82,7 @@ public class SeedLock {
                 return StringUtils.left(name, 128);
             }
         } catch (RuntimeException ignored) {
-            // 取不到就用固定占位（holder 只作观测，不参与判定）
+            log.warn("Failed to resolve seedLockHolder, using fallback holder", ignored);
         }
         return "unknown";
     }

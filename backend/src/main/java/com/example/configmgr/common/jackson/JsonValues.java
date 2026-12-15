@@ -1,9 +1,13 @@
 package com.example.configmgr.common.jackson;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.google.common.primitives.Longs;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 
 import java.math.BigDecimal;
+import java.math.BigInteger;
+import java.util.regex.Pattern;
 
 /**
  * 统一 JSON 数字读取的边界工具。
@@ -20,6 +24,9 @@ import java.math.BigDecimal;
  * {@link #longValueExact(JsonNode)} 提供 —— 精确整数规范化，小数/布尔/溢出仍返回 {@code null}。
  */
 public final class JsonValues {
+
+    private static final Pattern DECIMAL_TEXT =
+            Pattern.compile("[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?");
 
     private JsonValues() {
     }
@@ -44,8 +51,7 @@ public final class JsonValues {
         }
         try {
             return Long.parseLong(text);
-        }
-        catch (NumberFormatException ex) {
+        } catch (NumberFormatException ex) {
             throw new IllegalArgumentException("JSON long is not a decimal long: " + text, ex);
         }
     }
@@ -81,12 +87,11 @@ public final class JsonValues {
             return node.canConvertToLong() ? node.asLong() : null;
         }
         if (node.isFloatingPointNumber()) {
-            try {
-                return exactLong(node.decimalValue());
-            }
-            catch (NumberFormatException ex) {
+            double value = node.doubleValue();
+            if (!Double.isFinite(value)) {
                 return null;
             }
+            return exactLong(node.decimalValue());
         }
         if (node.isTextual()) {
             return parseDecimalLong(node.asText());
@@ -95,32 +100,58 @@ public final class JsonValues {
     }
 
     private static Long exactLong(Number number) {
-        try {
-            return exactLong(new BigDecimal(number.toString()));
+        if (number instanceof BigDecimal decimal) {
+            return exactLong(decimal);
         }
-        catch (NumberFormatException ex) {
+        if (number instanceof Double value) {
+            return value.isNaN() || value.isInfinite() ? null : exactLong(BigDecimal.valueOf(value));
+        }
+        if (number instanceof Float value) {
+            return value.isNaN() || value.isInfinite() ? null : exactLong(new BigDecimal(Float.toString(value)));
+        }
+        if (number instanceof BigInteger value) {
+            return exactLong(new BigDecimal(value));
+        }
+        BigDecimal decimal = decimalOrNull(number.toString());
+        return decimal == null ? null : exactLong(decimal);
+    }
+
+    private static BigDecimal decimalOrNull(String text) {
+        if (!DECIMAL_TEXT.matcher(text).matches()) {
             return null;
         }
+        int exponent = Strings.CS.indexOf(text, "e");
+        if (exponent < 0) {
+            exponent = Strings.CS.indexOf(text, "E");
+        }
+        if (exponent >= 0 && StringUtils.length(text) - exponent - 1 > 9) {
+            return null;
+        }
+        return new BigDecimal(text);
     }
 
     private static Long exactLong(BigDecimal decimal) {
-        try {
-            return decimal.longValueExact();
-        }
-        catch (ArithmeticException ex) {
+        BigDecimal normalized = decimal.stripTrailingZeros();
+        if (normalized.scale() > 0
+                || normalized.compareTo(BigDecimal.valueOf(Long.MIN_VALUE)) < 0
+                || normalized.compareTo(BigDecimal.valueOf(Long.MAX_VALUE)) > 0) {
             return null;
         }
+        return normalized.longValue();
     }
 
     private static Long parseDecimalLong(String text) {
         if (StringUtils.isBlank(text)) {
             return null;
         }
-        try {
-            return Long.parseLong(text.trim());
-        }
-        catch (NumberFormatException ex) {
-            return null;
-        }
+        return parseLongOrNull(StringUtils.trim(text));
+    }
+
+    /**
+     * 与 {@link Long#parseLong(String)} 的十进制口径一致（允许前导正负号），溢出/非十进制返回 null。
+     */
+    private static Long parseLongOrNull(String text) {
+        String digits = Strings.CS.startsWith(text, "+") ? StringUtils.substring(text, 1) : text;
+        return Longs.tryParse(digits);
     }
 }

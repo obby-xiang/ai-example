@@ -1,10 +1,15 @@
 package com.example.configmgr.ai.config;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -254,6 +259,32 @@ class AiConnectionProbeTest {
 				"/models-ok/models", "probe-key", true);
 		assertThat(result.ok()).isTrue();
 		assertThat(result.modelCount()).isEqualTo(2);
+	}
+
+	@Test
+	void invalidUriWarnOmitsBaseUrlPathCredentialsAndThrowable() {
+		Logger logger = (Logger) LoggerFactory.getLogger(AiConnectionProbe.class);
+		ListAppender<ILoggingEvent> logs = new ListAppender<>();
+		logs.start();
+		logger.addAppender(logs);
+		try {
+			AiConnectionProbe.ProbeResult result = probe(true, Duration.ofSeconds(2)).fetchModels(
+					"http://internal-gateway.invalid/private-base",
+					"/models internal-path sk-live-secret", "sk-live-secret", false);
+
+			assertThat(result.ok()).isFalse();
+			assertThat(result.code()).isEqualTo(AiEndpointGuard.CODE_INVALID_BASE_URL);
+			assertThat(logs.list).isNotEmpty();
+			assertThat(logs.list).allSatisfy(event -> {
+				assertThat(event.getLevel()).isEqualTo(Level.WARN);
+				assertThat(event.getFormattedMessage())
+					.doesNotContain("internal-gateway", "private-base", "internal-path", "sk-live-secret");
+				assertThat(event.getThrowableProxy()).isNull();
+			});
+		} finally {
+			logger.detachAppender(logs);
+			logs.stop();
+		}
 	}
 
 }

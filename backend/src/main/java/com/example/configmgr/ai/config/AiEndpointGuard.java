@@ -1,12 +1,12 @@
 package com.example.configmgr.ai.config;
 
 import com.example.configmgr.common.ErrorCodes;
-
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.ArrayUtils;
+import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.springframework.stereotype.Component;
-import org.springframework.util.StringUtils;
 
 import java.net.InetAddress;
 import java.net.URI;
@@ -62,8 +62,8 @@ public class AiEndpointGuard {
     /**
      * 云元数据主机名（IP 形态由 link-local 判定覆盖；这里兜住"名字解析到元数据"的写法）。
      */
-    private static final String[] METADATA_HOSTS = { "metadata.google.internal", "metadata", "instance-data",
-            "metadata.azure.com" };
+    private static final String[] METADATA_HOSTS = {"metadata.google.internal", "metadata", "instance-data",
+            "metadata.azure.com"};
 
     private final AiProperties properties;
 
@@ -86,7 +86,7 @@ public class AiEndpointGuard {
     private String check(String baseUrl, boolean trusted) {
         String url = normalise(baseUrl);
         URI uri = parse(url);
-        String scheme = uri.getScheme().toLowerCase(Locale.ROOT);
+        String scheme = StringUtils.lowerCase(uri.getScheme(), Locale.ROOT);
         if (!"http".equals(scheme) && !"https".equals(scheme)) {
             throw invalid();
         }
@@ -94,7 +94,7 @@ public class AiEndpointGuard {
             throw invalid();
         }
         String host = uri.getHost();
-        if (!StringUtils.hasText(host)) {
+        if (StringUtils.isBlank(host)) {
             throw invalid();
         }
         if (uri.getPort() != -1 && (uri.getPort() < 1 || uri.getPort() > 65535)) {
@@ -128,13 +128,10 @@ public class AiEndpointGuard {
      * （部分网关按双斜杠判 404）。
      */
     private static String normalise(String baseUrl) {
-        if (!StringUtils.hasText(baseUrl)) {
+        if (StringUtils.isBlank(baseUrl)) {
             throw invalid();
         }
-        String url = baseUrl.trim();
-        while (url.endsWith("/")) {
-            url = url.substring(0, url.length() - 1);
-        }
+        String url = StringUtils.stripEnd(StringUtils.trim(baseUrl), "/");
         if (url.length() > MAX_URL_LENGTH) {
             throw invalid();
         }
@@ -145,8 +142,9 @@ public class AiEndpointGuard {
         URI uri;
         try {
             uri = new URI(url);
-        }
-        catch (Exception ex) {
+        } catch (Exception ex) {
+            // 入参可能包含凭据/内网地址，日志只记录异常原因类别，不打印原始 URL。
+            log.warn("model service base URL rejected: invalid URI (cause={})", ex.getClass().getSimpleName());
             throw invalid();
         }
         if (uri.getScheme() == null) {
@@ -156,21 +154,22 @@ public class AiEndpointGuard {
     }
 
     private static boolean isMetadataHost(String host) {
-        String lower = host.toLowerCase(Locale.ROOT);
+        String lower = StringUtils.lowerCase(host, Locale.ROOT);
         return ArrayUtils.contains(METADATA_HOSTS, lower);
     }
 
     private static InetAddress[] resolve(String host) {
         String literal = host;
         // URI#getHost 对 IPv6 字面量保留方括号（"[::1]"），InetAddress 不认
-        if (literal.startsWith("[") && literal.endsWith("]")) {
-            literal = literal.substring(1, literal.length() - 1);
+        if (Strings.CS.startsWith(literal, "[") && Strings.CS.endsWith(literal, "]")) {
+            literal = StringUtils.substring(literal, 1, literal.length() - 1);
         }
         try {
             return InetAddress.getAllByName(literal);
-        }
-        catch (UnknownHostException ex) {
+        } catch (UnknownHostException ex) {
             // 解析不出来 ⇒ 连接不上 ⇒ 交给探活报 UNREACHABLE（见类注"已知限制"）
+            log.warn("model service host could not be resolved; treating as unreachable (cause={})",
+                    ex.getClass().getSimpleName());
             return new InetAddress[0];
         }
     }

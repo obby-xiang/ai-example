@@ -8,6 +8,7 @@ import com.example.configmgr.excel.ExcelTemplateBuilder;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -21,7 +22,6 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.io.IOException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -49,8 +49,8 @@ public class DefinitionController {
                 : definitionService.findAll();
         if (StringUtils.isNotBlank(keyword)) {
             defs = defs.stream().filter(d ->
-                    StringUtils.contains(d.getCode(), keyword) || StringUtils.contains(d.getName(), keyword)
-                            || StringUtils.contains(d.getKeyword(), keyword)).toList();
+                    Strings.CS.contains(d.getCode(), keyword) || Strings.CS.contains(d.getName(), keyword)
+                            || Strings.CS.contains(d.getKeyword(), keyword)).toList();
         }
         return ApiResponse.ok(defs);
     }

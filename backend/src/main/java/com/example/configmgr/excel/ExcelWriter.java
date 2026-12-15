@@ -2,6 +2,7 @@ package com.example.configmgr.excel;
 
 import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.entity.ConfigField;
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellStyle;
 import org.apache.poi.ss.usermodel.FillPatternType;
@@ -34,7 +35,7 @@ public class ExcelWriter {
             // Header row
             Row header = sheet.createRow(0);
             CellStyle headerStyle = createHeaderStyle(wb);
-            for (int c = 0; c < fields.size(); c++) {
+            for (int c = 0; c < CollectionUtils.size(fields); c++) {
                 ConfigField f = fields.get(c);
                 Cell cell = header.createCell(c);
                 cell.setCellValue((f.isRequired() ? "*" : "") + f.getLabel());
@@ -43,14 +44,16 @@ public class ExcelWriter {
             }
 
             // Data rows
-            for (int r = 0; r < rows.size(); r++) {
+            for (int r = 0; r < CollectionUtils.size(rows); r++) {
                 Row row = sheet.createRow(r + 1);
                 Map<String, Object> data = rows.get(r);
-                for (int c = 0; c < fields.size(); c++) {
+                for (int c = 0; c < CollectionUtils.size(fields); c++) {
                     ConfigField f = fields.get(c);
                     Object val = data.get(f.getCode());
                     Cell cell = row.createCell(c);
-                    if (val != null) cell.setCellValue(val.toString());
+                    if (val != null) {
+                        cell.setCellValue(val.toString());
+                    }
                 }
             }
 
@@ -75,7 +78,7 @@ public class ExcelWriter {
         Row codeRow = meta.createRow(1);
         labelRow.createCell(0).setCellValue("def_code");
         codeRow.createCell(0).setCellValue(defCode);
-        for (int i = 0; i < fields.size(); i++) {
+        for (int i = 0; i < CollectionUtils.size(fields); i++) {
             labelRow.createCell(i + 1).setCellValue(fields.get(i).getLabel());
             codeRow.createCell(i + 1).setCellValue(fields.get(i).getCode());
         }

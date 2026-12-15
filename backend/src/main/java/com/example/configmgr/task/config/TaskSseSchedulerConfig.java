@@ -1,6 +1,7 @@
 package com.example.configmgr.task.config;
 
 import com.alibaba.ttl.threadpool.TtlExecutors;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -40,6 +41,7 @@ import java.util.concurrent.TimeUnit;
  * <p>Bean 是<b>单例、启动期就绪</b>（不是"用到时才在循环里现建"）：{@link ScheduledThreadPoolExecutor}
  * 本身不在构造时起线程，没有订阅者时零线程开销，因此无需懒加载包装。
  */
+@Slf4j
 @Configuration
 public class TaskSseSchedulerConfig {
 
@@ -109,6 +111,7 @@ public class TaskSseSchedulerConfig {
                     this.scheduler.shutdownNow();
                 }
             } catch (InterruptedException e) {
+                log.warn("Task SSE scheduler shutdown interrupted; forcing shutdownNow", e);
                 this.scheduler.shutdownNow();
                 Thread.currentThread().interrupt();
             }

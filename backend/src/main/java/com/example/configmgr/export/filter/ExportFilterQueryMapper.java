@@ -4,6 +4,7 @@ import com.example.configmgr.data.service.QueryCondition;
 import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.entity.ConfigField;
 import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.lang3.Strings;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -18,7 +19,7 @@ public final class ExportFilterQueryMapper {
     }
 
     public static String queryKey(Collection<String> rowFields, String fieldCode) {
-        if (!TaxUnitCatalog.COMMON_FIELD_CODE.equals(fieldCode)) {
+        if (!Strings.CS.equals(TaxUnitCatalog.COMMON_FIELD_CODE, fieldCode)) {
             return fieldCode;
         }
         if (rowFields == null) {
@@ -35,7 +36,7 @@ public final class ExportFilterQueryMapper {
         List<String> rowFields = CollectionUtils.emptyIfNull(definition.getFields()).stream()
                 .filter(Objects::nonNull)
                 .map(ConfigField::getCode).toList();
-        List<QueryCondition.FieldCondition> fields = new ArrayList<>(source.getFields().size());
+        List<QueryCondition.FieldCondition> fields = new ArrayList<>(CollectionUtils.size(source.getFields()));
         for (QueryCondition.FieldCondition field : source.getFields()) {
             if (field == null) {
                 continue;

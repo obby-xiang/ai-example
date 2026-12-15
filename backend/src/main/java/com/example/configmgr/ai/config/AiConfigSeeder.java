@@ -6,6 +6,7 @@ import com.example.configmgr.ai.config.db.AiProviderModelRepository;
 import com.example.configmgr.ai.config.db.AiProviderRepository;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.ObjectUtils;
+import org.apache.commons.lang3.StringUtils;
 import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
@@ -13,7 +14,6 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.springframework.util.StringUtils;
 
 import java.util.Optional;
 
@@ -106,7 +106,7 @@ public class AiConfigSeeder implements ApplicationRunner {
             }
             return false;
         }
-        if (!StringUtils.hasText(envKey)) {
+        if (StringUtils.isBlank(envKey)) {
             if (existing == 0) {
                 log.info("AI config seeding skipped: ai_provider empty and no AI_API_KEY/DEEPSEEK_API_KEY configured"
                         + " (/health degrades to 503 AI_UNAVAILABLE)");
@@ -115,7 +115,7 @@ public class AiConfigSeeder implements ApplicationRunner {
             }
             return false;
         }
-        if (!StringUtils.hasText(this.configService.resolveEnvModelId())) {
+        if (StringUtils.isBlank(this.configService.resolveEnvModelId())) {
             log.info("AI config seeding skipped: env model is not configured (/health degrades to NO_MODEL_CONFIGURED)");
             return false;
         }

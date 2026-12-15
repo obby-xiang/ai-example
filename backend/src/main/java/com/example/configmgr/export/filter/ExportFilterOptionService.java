@@ -6,6 +6,7 @@ import com.example.configmgr.ai.slot.SlotDefinition;
 import com.example.configmgr.ai.slot.SlotDefinition.SlotField;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.springframework.lang.NonNull;
 import org.springframework.stereotype.Service;
 
@@ -61,7 +62,7 @@ public class ExportFilterOptionService {
             if (definition == null) {
                 continue;
             }
-            if (providerKey.equals("service:definition_fields:" + definition.code())) {
+            if (Strings.CS.equals(providerKey, "service:definition_fields:" + definition.code())) {
                 String defCode = definition.code();
                 return () -> this.businessOptions.options("definition_fields", defCode);
             }
@@ -75,7 +76,7 @@ public class ExportFilterOptionService {
 
     private ExportFilterOptionProvider serviceDefinitionProvider(String providerKey) {
         for (String level : SERVICE_DEFINITION_LEVELS) {
-            if (providerKey.equals("service:definitions:" + level)) {
+            if (Strings.CS.equals(providerKey, "service:definitions:" + level)) {
                 return () -> this.businessOptions.options("definitions", level);
             }
         }
@@ -87,7 +88,7 @@ public class ExportFilterOptionService {
             if (field == null || CollectionUtils.isEmpty(field.optionValues())) {
                 continue;
             }
-            if (providerKey.equals("static:" + definition.code() + "." + field.code())) {
+            if (Strings.CS.equals(providerKey, "static:" + definition.code() + "." + field.code())) {
                 return new StaticExportFilterOptionProvider(field.optionValues());
             }
         }

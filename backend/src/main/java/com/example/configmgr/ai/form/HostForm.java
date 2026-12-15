@@ -450,6 +450,7 @@ abstract class HostForm {
         try {
             return AiJsonUtils.OBJECT_MAPPER.readTree(json);
         } catch (Exception ex) {
+            log.warn("host form JSON arguments could not be parsed; treating as absent", ex);
             return null;
         }
     }

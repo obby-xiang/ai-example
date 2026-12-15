@@ -3,6 +3,7 @@ package com.example.configmgr.ai.kb;
 import com.example.configmgr.ai.config.AiJsonUtils;
 import org.apache.commons.io.FileUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -106,7 +107,7 @@ public class LocalDirKbSource implements KbSource {
         }
         String content = new String(body, StandardCharsets.UTF_8);
         String actualSha = KbHashing.sha256Text(content);
-        if (StringUtils.isNotBlank(meta.sha()) && !meta.sha().equalsIgnoreCase(actualSha)) {
+        if (StringUtils.isNotBlank(meta.sha()) && !Strings.CI.equals(meta.sha(), actualSha)) {
             throw new KbSourceException("KB content SHA-256 (BOM stripped, LF normalized) does not match manifest: " + meta.id());
         }
         String updatedAt = StringUtils.defaultString(meta.updatedAt());

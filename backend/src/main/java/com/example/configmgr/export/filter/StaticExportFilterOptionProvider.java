@@ -1,5 +1,6 @@
 package com.example.configmgr.export.filter;
 
+import org.apache.commons.collections4.CollectionUtils;
 import org.springframework.lang.NonNull;
 
 import java.util.ArrayList;
@@ -12,7 +13,7 @@ public final class StaticExportFilterOptionProvider implements ExportFilterOptio
     private final List<Map<String, String>> options;
 
     public StaticExportFilterOptionProvider(@NonNull List<String> values) {
-        List<Map<String, String>> declared = new ArrayList<>(values.size());
+        List<Map<String, String>> declared = new ArrayList<>(CollectionUtils.size(values));
         for (String value : values) {
             Objects.requireNonNull(value, "value");
             declared.add(Map.of("value", value, "label", value));

@@ -169,6 +169,17 @@ class GenerativeFormGuardSlotsTest {
 	}
 
 	@Test
+	void invalidJsonPreviewKeepsNbspAndEmSpaceAndCollapsesAsciiWhitespace() {
+		FrontendToolGuard.Verdict verdict = this.guard.inspectResult(null,
+				"{ \t\n\u00A0\"bad\":\u2003\r\n}");
+
+		assertThat(verdict.accepted()).isFalse();
+		assertThat(verdict.issues()).hasSize(1);
+		assertThat(verdict.issues().getFirst().message())
+			.contains("回灌内容无法解析为 JSON：{ \u00A0\"bad\":\u2003 }（");
+	}
+
+	@Test
 	void catalogReadFailureIsFailClosed() {
 		GenerativeFormGuard failingGuard = new GenerativeFormGuard(() -> {
 			throw new IllegalStateException("catalog unavailable");

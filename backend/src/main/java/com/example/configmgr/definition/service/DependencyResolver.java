@@ -15,6 +15,7 @@ import java.util.HashSet;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Queue;
 import java.util.Set;
 
@@ -57,7 +58,7 @@ public class DependencyResolver {
             }
             CollectionUtils.emptyIfNull(def.getFields()).forEach(f -> {
                 // 定义级自引用不提供跨定义先后信息；自身边忽略，多节点环仍由拓扑排序失败。
-                if (f.getRefDefCode() != null && !code.equals(f.getRefDefCode())
+                if (f.getRefDefCode() != null && !Objects.equals(code, f.getRefDefCode())
                         && defCodes.contains(f.getRefDefCode())) {
                     deps.get(code).add(f.getRefDefCode());
                 }
@@ -78,7 +79,7 @@ public class DependencyResolver {
         }
         Map<String, Integer> degree = new HashMap<>();
         for (String code : defCodes) {
-            degree.put(code, deps.get(code).size());
+            degree.put(code, CollectionUtils.size(deps.get(code)));
         }
 
         Queue<String> queue = new LinkedList<>();
@@ -89,7 +90,7 @@ public class DependencyResolver {
         }
 
         List<String> sorted = new ArrayList<>();
-        while (!queue.isEmpty()) {
+        while (CollectionUtils.isNotEmpty(queue)) {
             String current = queue.poll();
             sorted.add(current);
             Set<String> successors = revDeps.getOrDefault(current, Collections.emptySet());
@@ -101,7 +102,7 @@ public class DependencyResolver {
             }
         }
 
-        if (sorted.size() != defCodes.size()) {
+        if (CollectionUtils.size(sorted) != CollectionUtils.size(defCodes)) {
             Set<String> remaining = new HashSet<>(defCodes);
             remaining.removeAll(sorted);
             throw new CodedIllegalStateException(ErrorCodes.DEFINITION_DEPENDENCY_CYCLE,

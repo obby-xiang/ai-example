@@ -1,9 +1,10 @@
 package com.example.configmgr.seed;
 
 import com.example.configmgr.ai.config.AiJsonUtils;
-
 import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.entity.ConfigField;
+import org.apache.commons.lang3.ArrayUtils;
+import org.apache.commons.lang3.Strings;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -443,7 +444,7 @@ final class HtaxCatalog {
         definition.setDeps(deps);
         definition.setKeyword(keyword);
         List<ConfigField> assigned = new ArrayList<>();
-        for (int index = 0; index < fields.length; index++) {
+        for (int index = 0; index < ArrayUtils.getLength(fields); index++) {
             ConfigField field = fields[index];
             field.setDefCode(code);
             field.setSortOrder(index);
@@ -474,17 +475,17 @@ final class HtaxCatalog {
     }
 
     private static String enumLabel(String code, String value) {
-        if ("taxSystemType".equals(code)) {
+        if (Strings.CS.equals("taxSystemType", code)) {
             return switch (value) {
                 case "ITX" -> "间接税";
                 case "WHT" -> "代扣税";
                 default -> value;
             };
         }
-        if ("enableFlag".equals(code) || code.endsWith("EnableFlag")) {
+        if (Strings.CS.equals("enableFlag", code) || Strings.CS.endsWith(code, "EnableFlag")) {
             return flagLabel(value, "有效", "无效");
         }
-        if (code.endsWith("Flag")) {
+        if (Strings.CS.endsWith(code, "Flag")) {
             return flagLabel(value, "是", "否");
         }
         return value;

@@ -2,7 +2,7 @@ package com.example.configmgr.ai.config;
 
 import com.example.configmgr.ai.config.db.AiProviderModel;
 import org.apache.commons.lang3.ObjectUtils;
-import org.springframework.util.StringUtils;
+import org.apache.commons.lang3.StringUtils;
 
 import java.util.Collection;
 import java.util.List;
@@ -40,7 +40,7 @@ public final class AiModelResolver {
      */
     public static String resolve(String explicitModelId, Collection<AiProviderModel> providerModels,
                                  String settingDefaultModelId, String envDefaultModelId) {
-        if (StringUtils.hasText(explicitModelId)) {
+        if (StringUtils.isNotBlank(explicitModelId)) {
             return explicitModelId.trim();
         }
         Collection<AiProviderModel> models = ObjectUtils.getIfNull(providerModels, List.of());
@@ -55,9 +55,9 @@ public final class AiModelResolver {
         if (firstEnabled.isPresent()) {
             return firstEnabled.get().getModelId();
         }
-        if (StringUtils.hasText(settingDefaultModelId)) {
+        if (StringUtils.isNotBlank(settingDefaultModelId)) {
             return settingDefaultModelId.trim();
         }
-        return StringUtils.hasText(envDefaultModelId) ? envDefaultModelId.trim() : null;
+        return StringUtils.isBlank(envDefaultModelId) ? null : StringUtils.trim(envDefaultModelId);
     }
 }

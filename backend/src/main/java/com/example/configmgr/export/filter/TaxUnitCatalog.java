@@ -1,5 +1,9 @@
 package com.example.configmgr.export.filter;
 
+import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.lang3.ArrayUtils;
+import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.lang.NonNull;
 import org.springframework.stereotype.Component;
@@ -52,18 +56,18 @@ public class TaxUnitCatalog {
         ClassPathResource resource = new ClassPathResource("seed/htax-tax-units.csv");
         try (BufferedReader reader = new BufferedReader(
                 new InputStreamReader(resource.getInputStream(), StandardCharsets.UTF_8))) {
-            if (!HEADER.equals(reader.readLine())) {
+            if (!Strings.CS.equals(HEADER, reader.readLine())) {
                 throw new IllegalStateException("Tax unit seed header is invalid");
             }
             List<TaxUnitOption> units = new ArrayList<>(500);
             String line;
             while ((line = reader.readLine()) != null) {
-                if (units.size() >= 500) {
+                if (CollectionUtils.size(units) >= 500) {
                     throw new IllegalStateException("Tax unit seed exceeds 500 rows");
                 }
-                units.add(parse(line, units.size()));
+                units.add(parse(line, CollectionUtils.size(units)));
             }
-            if (units.size() != 500) {
+            if (CollectionUtils.size(units) != 500) {
                 throw new IllegalStateException("Tax unit seed must contain exactly 500 rows");
             }
             validateUnique(units);
@@ -74,20 +78,21 @@ public class TaxUnitCatalog {
     }
 
     private TaxUnitOption parse(String line, int index) {
-        String[] columns = line.split(",", -1);
-        if (columns.length != 7) {
+        String[] columns = StringUtils.splitPreserveAllTokens(line, ',');
+        if (ArrayUtils.getLength(columns) != 7) {
             throw new IllegalStateException("Tax unit seed row must contain seven columns");
         }
         String sequence = String.format(Locale.ROOT, "%04d", index + 1);
         TaxUnitOption unit = new TaxUnitOption(columns[0], columns[1], columns[2], columns[3], columns[4], columns[5],
                 columns[6]);
-        boolean valid = unit.taxCalcCommunityCode().equals(sequence)
-                && unit.taxCalcCommunityName().equals("Synthetic Tax Unit " + sequence)
-                && unit.taxCalcCommunityNameAlias().equals("示例计税单元" + sequence)
-                && unit.territoryCode().equals(TERRITORIES.get(index % TERRITORIES.size()))
-                && unit.enableFlag().equals("Y")
-                && unit.effectiveDate().equals("2026-01-01")
-                && unit.disableDate().isEmpty();
+        boolean valid = Strings.CS.equals(unit.taxCalcCommunityCode(), sequence)
+                && Strings.CS.equals(unit.taxCalcCommunityName(), "Synthetic Tax Unit " + sequence)
+                && Strings.CS.equals(unit.taxCalcCommunityNameAlias(), "示例计税单元" + sequence)
+                && Strings.CS.equals(unit.territoryCode(),
+                TERRITORIES.get(index % CollectionUtils.size(TERRITORIES)))
+                && Strings.CS.equals(unit.enableFlag(), "Y")
+                && Strings.CS.equals(unit.effectiveDate(), "2026-01-01")
+                && StringUtils.isEmpty(unit.disableDate());
         if (!valid) {
             throw new IllegalStateException("Tax unit seed row does not match the approved synthetic catalog");
         }

@@ -181,8 +181,11 @@ public interface FormOptionSource {
                 return null;
             }
             try {
-                return ConfigDefinition.ConfigLevel.valueOf(parentValue.trim().toUpperCase(Locale.ROOT));
+                return ConfigDefinition.ConfigLevel.valueOf(
+                        StringUtils.upperCase(StringUtils.trim(parentValue), Locale.ROOT));
             } catch (IllegalArgumentException ex) {
+                log.warn("form option source level is invalid sourceId={} parentValueLength={}",
+                        ID, StringUtils.length(parentValue), ex);
                 return null;
             }
         }

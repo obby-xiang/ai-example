@@ -145,7 +145,7 @@ public final class GenerativeFormRules {
         for (String name : names(form)) {
             if (!FORM_ATTRIBUTES.contains(name)) {
                 issues.add(FormIssue.form(FormIssueCodes.FORM_EXTRA_ATTRIBUTE,
-                        "form 不允许的属性：" + name + "（表单属性白名单：" + String.join("/", sorted(FORM_ATTRIBUTES))
+                        "form 不允许的属性：" + name + "（表单属性白名单：" + StringUtils.join(sorted(FORM_ATTRIBUTES), "/")
                                 + "）"));
             }
         }
@@ -207,7 +207,7 @@ public final class GenerativeFormRules {
         for (String name : names(field)) {
             if (!FIELD_ATTRIBUTES.contains(name)) {
                 issues.add(FormIssue.form(FormIssueCodes.FIELD_EXTRA_ATTRIBUTE,
-                        "字段不允许的属性：" + name + "（字段属性白名单：" + String.join("/", sorted(FIELD_ATTRIBUTES))
+                        "字段不允许的属性：" + name + "（字段属性白名单：" + StringUtils.join(sorted(FIELD_ATTRIBUTES), "/")
                                 + "）"));
             }
         }
@@ -479,7 +479,7 @@ public final class GenerativeFormRules {
             Set<String> missing = new LinkedHashSet<>(optionValues);
             missing.removeAll(seenCodes);
             issues.add(snapshotInvalid(DISPLAY_SNAPSHOT_KEY + " 必须覆盖当次 options 的全量行（缺少："
-                    + String.join(", ", missing) + "）"));
+                    + StringUtils.join(missing, ", ") + "）"));
         }
         if (!selectedCodes.equals(expectedCodes)) {
             issues.add(snapshotInvalid(DISPLAY_SNAPSHOT_KEY + " 的 selected=true 项必须与 defCodes 精确一致"));

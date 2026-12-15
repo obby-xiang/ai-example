@@ -18,6 +18,12 @@ public class ConflictException extends RuntimeException {
         Objects.requireNonNull(message, "message must not be null");
     }
 
+    public ConflictException(@NonNull String code, @NonNull String message, Throwable cause) {
+        super(message, cause);
+        this.code = Objects.requireNonNull(code, "code must not be null");
+        Objects.requireNonNull(message, "message must not be null");
+    }
+
     public String getCode() {
         return code;
     }

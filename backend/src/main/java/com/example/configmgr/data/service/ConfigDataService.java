@@ -38,7 +38,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
-import java.util.stream.Collectors;
 
 @Slf4j
 @Service
@@ -68,10 +67,10 @@ public class ConfigDataService {
         }
         List<ConfigDataRow> matched = filterRows(defCode, scopeKey, condition, fieldTypes);
         PageRequest pageable = PageRequest.of(page, size);
-        int from = (int) Math.min(pageable.getOffset(), matched.size());
+        int from = (int) Math.min(pageable.getOffset(), CollectionUtils.size(matched));
         long requestedEnd = (long) from + pageable.getPageSize();
-        int to = (int) Math.min(requestedEnd, matched.size());
-        return new PageImpl<>(matched.subList(from, to), pageable, matched.size());
+        int to = (int) Math.min(requestedEnd, CollectionUtils.size(matched));
+        return new PageImpl<>(matched.subList(from, to), pageable, CollectionUtils.size(matched));
     }
 
     /**
@@ -106,7 +105,7 @@ public class ConfigDataService {
     private List<ConfigDataRow> filterRows(String defCode, String scopeKey, QueryCondition cond,
                                            Map<String, ConfigField.FieldType> fieldTypes) {
         return dataRowRepository.findByDefCodeOrderByRowKey(defCode).stream()
-                .filter(r -> StringUtils.isBlank(scopeKey) || scopeKey.equals(r.getScopeKey()))
+                .filter(r -> StringUtils.isBlank(scopeKey) || Objects.equals(scopeKey, r.getScopeKey()))
                 .filter(r -> {
                     Map<String, Object> data;
                     try {
@@ -133,6 +132,7 @@ public class ConfigDataService {
         try {
             definition = definitionService.findByCode(defCode);
         } catch (ResourceNotFoundException e) {
+            LogThrottler.warn(log, "ConfigDataService.fieldTypes", "Definition not found for field types; using empty map", e);
             return Map.of();
         }
         return ConditionEvaluator.fieldTypes(definition);
@@ -174,9 +174,9 @@ public class ConfigDataService {
     }
 
     public static String buildRowKey(Map<String, Object> data, List<String> keyFields) {
-        return keyFields.stream()
+        return StringUtils.join(keyFields.stream()
                 .map(k -> Objects.toString(data.get(k), ""))
-                .collect(Collectors.joining("|"));
+                .toList(), "|");
     }
 
     // ────────────── 发布路径（行级 upsert + 范围差集删除）──────────────
@@ -243,6 +243,6 @@ public class ConfigDataService {
                 dataRowRepository.delete(row);
             }
         }
-        return protectedRows.isEmpty() ? List.of() : protectedRows;
+        return CollectionUtils.isEmpty(protectedRows) ? List.of() : protectedRows;
     }
 }

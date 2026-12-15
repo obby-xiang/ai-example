@@ -1,5 +1,6 @@
 package com.example.configmgr.ai.config;
 
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.retry.TransientAiException;
 import org.springframework.retry.RetryContext;
 import org.springframework.retry.backoff.BackOffContext;
@@ -51,6 +52,7 @@ import java.util.function.DoubleSupplier;
  * 只对当前 {@value #MAX_ATTEMPTS} 次尝试（2 次重试，1875ms）给出可断言上界，不是任意轮数的预算。
  * 抖动源可注入以便稳定测试。
  */
+@Slf4j
 public final class AiRetryDefaults {
 
     /**
@@ -124,8 +126,9 @@ public final class AiRetryDefaults {
             Class<? extends Throwable> webClientRequest = (Class<? extends Throwable>) Class
                     .forName("org.springframework.web.reactive.function.client.WebClientRequestException");
             map.put(webClientRequest, true);
-        } catch (ClassNotFoundException ignored) {
+        } catch (ClassNotFoundException ex) {
             // 反应式客户端不在 classpath：该条豁免可省
+            log.warn("WebClientRequestException is not on the classpath; reactive client failures are not retried", ex);
         }
         return map;
     }
@@ -191,6 +194,7 @@ public final class AiRetryDefaults {
                 Thread.sleep(sleep);
             } catch (InterruptedException ex) {
                 Thread.currentThread().interrupt();
+                log.warn("model retry backoff interrupted sleepMs={}", sleep, ex);
                 throw new BackOffInterruptedException("Model retry backoff interrupted (" + sleep + "ms)", ex);
             }
         }

@@ -3,6 +3,7 @@ package com.example.configmgr.config;
 import com.example.configmgr.common.LogThrottler;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.ArrayUtils;
+import org.apache.commons.lang3.Strings;
 
 import javax.sql.DataSource;
 import java.io.PrintWriter;
@@ -117,13 +118,13 @@ final class FlywayConnectionPin {
                     NonClosingConnection.class.getClassLoader(), new Class<?>[]{Connection.class},
                     (proxy, method, args) -> {
                         String name = method.getName();
-                        if ("close".equals(name)) {
+                        if (Strings.CS.equals("close", name)) {
                             return null;
                         }
-                        if ("isClosed".equals(name)) {
+                        if (Strings.CS.equals("isClosed", name)) {
                             return false;
                         }
-                        if ("unwrap".equals(name) && ArrayUtils.getLength(args) == 1
+                        if (Strings.CS.equals("unwrap", name) && ArrayUtils.getLength(args) == 1
                                 && ((Class<?>) args[0]).isInstance(target)) {
                             return target;
                         }

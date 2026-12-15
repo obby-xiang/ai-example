@@ -89,6 +89,7 @@ public class AiSessionPurgeController {
         try {
             result = this.purgeService.purge(sessionId, InstanceId.get());
         } catch (IllegalArgumentException ex) {
+            log.warn("session purge request rejected sessionId={}", sessionId, ex);
             return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                     .body(errorBody("BAD_REQUEST", "会话销毁请求无效，请检查请求后重试"));
         }

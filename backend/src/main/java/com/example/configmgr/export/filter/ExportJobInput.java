@@ -2,6 +2,8 @@ package com.example.configmgr.export.filter;
 
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.lang3.ArrayUtils;
 import org.springframework.lang.NonNull;
 
 import java.lang.reflect.Array;
@@ -51,7 +53,7 @@ public record ExportJobInput(@JsonProperty("taskId") @JsonFormat(shape = JsonFor
                 return immutableList(list);
             }
             if (value.getClass().isArray()) {
-                int length = Array.getLength(value);
+                int length = ArrayUtils.getLength(value);
                 List<Object> copy = new ArrayList<>(length);
                 for (int index = 0; index < length; index++) {
                     copy.add(immutableValue(Array.get(value, index)));
@@ -62,7 +64,7 @@ public record ExportJobInput(@JsonProperty("taskId") @JsonFormat(shape = JsonFor
         }
 
         private static List<Object> immutableList(List<?> source) {
-            List<Object> copy = new ArrayList<>(source.size());
+            List<Object> copy = new ArrayList<>(CollectionUtils.size(source));
             for (Object value : source) {
                 copy.add(immutableValue(value));
             }

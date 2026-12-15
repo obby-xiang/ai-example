@@ -3,6 +3,7 @@ package com.example.configmgr.ai.kb;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
+import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
@@ -300,7 +301,7 @@ public class RedisKbCacheStore implements KbCacheStore {
     public boolean setIfAbsent(String key, String value, Duration ttl) {
         try {
             Boolean acquired = this.redis.opsForValue().setIfAbsent(key, value, ttl);
-            return Boolean.TRUE.equals(acquired);
+            return BooleanUtils.isTrue(acquired);
         } catch (RuntimeException e) {
             throw failure("Failed to acquire cache lock", key, e);
         }

@@ -43,7 +43,7 @@ class RedisReadinessProbe implements ReadinessProbe {
      * 降级维度：DOWN 只影响 AI capability 与观测面，不影响 ready（见类注）。
      */
     @Override
-    public boolean required() {
+    public boolean isRequired() {
         return false;
     }
 

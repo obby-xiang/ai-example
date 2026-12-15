@@ -19,6 +19,7 @@ import com.example.configmgr.task.entity.TaskItem;
 import com.example.configmgr.task.repo.TaskItemRepository;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.RequiredArgsConstructor;
+import org.apache.commons.collections4.CollectionUtils;
 import org.springframework.data.domain.Page;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -33,6 +34,7 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 @RestController
 @RequestMapping("/api")
@@ -61,7 +63,7 @@ public class JobController {
             if (body.input() == null) {
                 throw new IllegalArgumentException("A complete export input is required");
             }
-            if (!taskId.equals(body.input().taskId())) {
+            if (!Objects.equals(taskId, body.input().taskId())) {
                 throw new IllegalArgumentException("Export input task does not match the request path");
             }
             Job launched = this.exportLaunchService.launch(body.input());
@@ -77,7 +79,7 @@ public class JobController {
         List<ExportJobInput.Item> currentValues = new ArrayList<>();
         for (TaskItem item : this.taskItemRepository.findByTaskIdOrderBySortOrder(taskId)) {
             List<ExportFilterDefinition> fields = this.exportFilterSchemaService.schemaFor(item.getDefCode());
-            if (!fields.isEmpty()) {
+            if (CollectionUtils.isNotEmpty(fields)) {
                 schema.add(new ExportFilterSchemaResponse.Schema(item.getDefCode(),
                         this.exportFilterSchemaService.displayNameFor(item.getDefCode()),
                         this.exportFilterSchemaService.levelFor(item.getDefCode()), fields));

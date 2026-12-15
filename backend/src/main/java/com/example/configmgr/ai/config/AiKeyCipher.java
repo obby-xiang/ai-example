@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.config;
 
 import com.example.configmgr.common.ErrorCodes;
+import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.codec.binary.Hex;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -44,6 +45,7 @@ import java.util.regex.Pattern;
  * 内存擦除需要 {@code ByteBuffer}/{@code Destroyable} 级别的全程约定，超出本专项范围。
  * 现有边界改为：明文只在 {@code encrypt}/{@code decrypt} 的局部变量里存在、绝不进日志/异常消息。
  */
+@Slf4j
 @Component
 public class AiKeyCipher {
 
@@ -191,6 +193,7 @@ public class AiKeyCipher {
                     + encoder.encodeToString(sealed);
         } catch (Exception ex) {
             // 不回显任何密文/明文片段：异常消息只描述失败类别，原始异常仅作为 cause 供内部日志使用。
+            log.warn("key encryption failed; AES/GCM operation rejected", ex);
             throw new KeyCipherException(CODE_KEY_UNREADABLE, "Encryption failed because AES/GCM is unavailable", ex);
         }
     }
@@ -220,6 +223,7 @@ public class AiKeyCipher {
             cipher.updateAAD(aad(providerCode, keyRef));
             return new String(cipher.doFinal(sealed), StandardCharsets.UTF_8);
         } catch (Exception ex) {
+            log.warn("key decryption failed; ciphertext envelope or KEK mismatch", ex);
             throw new KeyCipherException(CODE_KEY_UNREADABLE,
                     "Ciphertext cannot be decrypted because the KEK or kid changed, or the ciphertext belongs to another provider row", ex);
         }
@@ -238,8 +242,9 @@ public class AiKeyCipher {
             byte[] digest = mac.doFinal(StringUtils.defaultString(plaintext)
                     .getBytes(StandardCharsets.UTF_8));
             String hex = Hex.encodeHexString(digest);
-            return hex.substring(0, FINGERPRINT_HEX_CHARS);
+            return StringUtils.left(hex, FINGERPRINT_HEX_CHARS);
         } catch (Exception ex) {
+            log.warn("key fingerprint computation failed", ex);
             throw new KeyCipherException(CODE_KEK_MISSING, "Failed to compute the key fingerprint", ex);
         }
     }
@@ -251,7 +256,7 @@ public class AiKeyCipher {
         if (StringUtils.isBlank(key)) {
             return null;
         }
-        return key.length() <= 4 ? key : key.substring(key.length() - 4);
+        return StringUtils.right(key, 4);
     }
 
     // ── 内部 ────────────────────────────────────────────────────────────────
@@ -273,6 +278,7 @@ public class AiKeyCipher {
             byte[] decoded = Base64.getDecoder().decode(this.kekBase64.trim());
             return decoded.length == KEK_BYTES ? decoded : new byte[0];
         } catch (IllegalArgumentException ex) {
+            log.warn("AI_SECRET_KEK is not valid base64; treating the key as not configured", ex);
             return new byte[0];
         }
     }

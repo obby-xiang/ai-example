@@ -3011,6 +3011,546 @@
           "reason": "依据独立最终复核报告末尾 FINAL APPROVED；真实证据为聚焦 7 类 30/30 通过（identity-focused-tests-final.log）、ConversationTranscriptStoreTest 16/16 通过、整体回归 38 项中 4 failures/1 error 属既有无关失败并单列（ConfirmGateHandOffIdentityTest 1、SseChatEmitterDeliveryInvariantTest 2、StartupResumeRunnerRuntimeSweepTest 1、StartupResumeRunnerSessionGateTest 1 error，identity-regression-failures-rerun.log）；RunStore/StartupResumeRunner 注释修正后独立 javac 编译通过（identity-comment-javac.log）。全量 testCompile 受并发工作树其他文件错误阻塞已如实记录；完整 Maven 全量/E2E/真实 Redis 集成与 IDEA Inspect Code 为 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:7f8090fa89647f00d085fd74ecc93d04ac8d890959346c5369781e53376a48b6",
+      "status": "reviewed",
+      "reason": "后端 config/web/form/kb（backend-config-web-kb.md 34 个文件中 33 个未提交生产文件，AiController 已在 HEAD 不重复纳入）、AiSessionPurgeService 异常日志闭环、非 AI 生产代码与资源（backend-non-ai.md 64 Java + 2 资源）规范整改、以及 WebConfig K3 CORS origin 日志脱敏的合并提交。依据独立 K3 终审报告 k3-backend-config-non-ai-final.md 末尾 FINAL APPROVED 直接提交，不重复审查；逐 hunk 暂存并 reverse-check 确认仅包含已批准范围，未包含其他 ai/run/gate/memory/session 文件或续跑文件；生产 Java 已执行 IDEA Reformat 并审阅差异。真实证据：config 58/58、相关 115/115、purge 8 类 80/80、WebConfig 10/10、testCompile 通过，非 AI 清单 138 Java + 25 资源已核对；提交后干净归档复测另行记录。",
+      "reviewedAt": "2026-12-15T22:36:31+08:00",
+      "reviewer": "agent-297 / DeepSeek/deepseek-flash（后端整改提交执行者）",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiConfigSeeder.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：Spring `StringUtils.hasText` 否定判断改 Commons Lang `StringUtils.isBlank`，替换导入。；行为一致依据：`hasText(x)` 与 `!isBlank(x)` 对 `null`/空串/纯空白语义完全等价；影响种子前置判断返回值不变。（IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiConfigService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：① `Boolean.TRUE/FALSE.equals` 改 `BooleanUtils.isTrue/isNotFalse`；② 为 `awaitRefresh`、`parseVersion/parseLong/parseDouble/parseInteger`、`fingerprintOf`、`sanitizeBaseUrl` 的 catch 补 `WARN`；③ `LogSampling` 守卫增加 `log.isDebugEnabled()`；④ Spring `hasText` 改 Commons `isBlank/isNotBlank`，`text`/`resolveChatTarget`/`bindingState` 使用 `StringUtils.isBlank(raw) ? null : StringUtils.trim(raw)`，移除 Spring StringUtils 导入。；行为一致依据：`BooleanUtils` 三态语义与显式 `Boolean.TRUE/FALSE.equals` 等价；`!hasText` 等价于 `isBlank`；三元式精确保持原 Spring `hasText ? trim : null` 语义（U+2003 视为空白返回 null、NBSP 不被 String.trim 改写、普通空白 trim、null 返回 null）。新增日志仅进入既有降级/回退分支，不改变返回值、快照、异常类型与对外响应。`sanitizeBaseUrl` 日志仅记录 `reason/index` 不输出原始 URL，避免凭据/内部地址泄漏。DEBUG 下不再采样，符合 §4.1。（IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiConfigVersionPublisher.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：Spring `StringUtils.hasText` 否定判断改 Commons `StringUtils.isBlank`，替换导入。；行为一致依据：`hasText` 否定与 `isBlank` 等价；版本解析结果与日志不变。（IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiConfigWriter.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：① `Boolean.TRUE.equals` 改 `BooleanUtils.isTrue`；② `requestExtraBodyJson` 的 `JsonProcessingException` 通过 `initCause` 保留原因链；③ `originOf` 的 scheme/host 改 `StringUtils.lowerCase(..., Locale.ROOT)`，`URISyntaxException` 补 `WARN`（仅 reason/index）。；行为一致依据：三态判断、错误 code/状态与返回值不变；保留 cause 只在异常链中增加原因，不改变对外 `AiConfigException` 构造；小写转换使用 `Locale.ROOT` 与原行为一致；日志不打印 baseUrl 原文。（IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiConnectionProbe.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：补齐 guard/URI/timeout/interrupt/execution/runtime/JSON 解析 catch 的 `WARN`；`normalisePath` 前缀判断改用 `Strings.CS.startsWith`；`IllegalArgumentException` 的 WARN 仅记录异常简单类名，不传 Throwable/原始 baseUrl+path。；行为一致依据：所有探测分支仍返回原 `ProbeResult` 稳定 code 与中文文案；日志不写上游响应体、地址、路径或凭据；`startsWith` 对字符串语义不变。（IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiEndpointGuard.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：Spring `StringUtils` 改为 Commons Lang（`hasText`→`isBlank`，`trim`+去尾 `/` 循环改 `stripEnd(trim(...), \"/\")`）；scheme/host 小写改 Commons；IPv6 去括号改 `Strings.CS` + `StringUtils.substring`；`parse` catch 仅记异常简单类名，`resolve` 的 `UnknownHostException` 仅记异常简单类名，不输出 host 或 Throwable。；行为一致依据：`isBlank` 与 `!hasText` 等价；`stripEnd` 等价于原循环去所有尾部斜杠；IPv6 `startsWith/endsWith/substring` 范围与原逻辑一致；日志不输出原始 URL、host、路径、凭据或 Throwable 原文，保留返回空地址数组的既有降级路径。（IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiKeyCipher.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：新增 `@Slf4j`，encrypt/decrypt/fingerprint/resolveKek catch 补 `WARN`；`fingerprint` 截断改 `StringUtils.left`，`last4` 改 `StringUtils.right`。；行为一致依据：仍抛原 `KeyCipherException` code 与消息；日志不输出明文/密钥/密文；原 `hex.substring(0,16)` 与 `StringUtils.left(hex,16)` 对定长 hex 等价；原 `len<=4 ? key : 取后4位` 与 `right(key,4)` 等价（短串原样返回）。（IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiModelCatalog.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：`LogSampling` 守卫增加 `log.isDebugEnabled()`；Spring `hasText` 改进 Commons `isBlank`，替换导入。；行为一致依据：缓存读写降级行为与返回值不变；`isBlank` 与原 `!hasText` 等价；DEBUG/TRACE 下不再限流。（IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiModelResolver.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：Spring `StringUtils.hasText` 改 Commons `isNotBlank`；env 兜底改 `StringUtils.isBlank(envDefaultModelId) ? null : StringUtils.trim(envDefaultModelId)`，替换导入。；行为一致依据：显式/默认/env 模型名解析优先级不变；三元式精确保持原 Spring `hasText ? trim : null` 语义（U+2003 视为空白返回 null、NBSP 保留、普通空白 trim、null 返回 null）。（IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiProviderRegistry.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：`abbreviate` 在超过 32 字符时改为 `GraphemeText.precedingBoundary(text, 32)` + `StringUtils.left` 后加 `…`；`Double.parseDouble`/`Integer.parseInt` 前改 `StringUtils.trim`。；行为一致依据：未超长文本原样返回；超长文本不切断用户可见 grapheme（避免切坏 emoji/组合字符），对普通 ASCII 结果与原 32 字符截断完全一致；`StringUtils.trim` 与 `String.trim` 对已判定字符串等价。（IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiRetryDefaults.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：新增 `@Slf4j`，`ClassNotFoundException` 与退避 `InterruptedException` catch 补 `WARN`。；行为一致依据：类缺失仍跳过该重试豁免；中断仍保持 `Thread.currentThread().interrupt()` 并抛原异常；重试次数/退避时长不变。（IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/RedisAvailability.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：`isProbeAvailable` 改 `BooleanUtils.isTrue`；wait 的 `InterruptedException` 与其他异常补 `WARN`。；行为一致依据：三态 `Boolean` 语义与原 `Boolean.TRUE.equals` 等价；等待失败仍返回最近可用性；不改变探活单飞、缓存 TTL 与失败计数。（IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/DefinitionSelectionForm.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：`equalsIgnoreCase` 改 `Strings.CI.equals`；toolCallId 前缀判断/截取改 `Strings.CS.startsWith/removeStart`；`NumberFormatException` catch 补 `WARN`；`label()` 改 `StringUtils.trim` + `StringUtils.truncate`。；行为一致依据：忽略大小写与前缀语义等价；ID 溢出仍返回 `null`；`label` 对 `null` 由调用前空白判断保证，`truncate` 保留原长度截断结果（不新增省略号）。（IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/FormOptionSource.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：level 归一改 `StringUtils.trim/upperCase(..., Locale.ROOT)`；level `IllegalArgumentException` catch 补 `WARN`（仅记录长度不记录 parentValue 原文）。`ResourceNotFoundException` 分支保持原无日志返回空列表（既有测试锁定该预期业务空结果不得输出 WARN）。；行为一致依据：找不到定义仍返回空列表、非法 level 仍返回 `null`；枚举解析与大小写归一结果不变；新增日志不输出可能含个人信息的值，仅长度，且不改变返回值。（IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/GenerativeFormGuard.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：引入 `GraphemeText`；JSON 解析失败 catch 补 `WARN`；`abbreviate` 使用 `StringUtils.trim(RegExUtils.replaceAll(text, \"\\\\s+\", \" \"))` + grapheme 截断 + `StringUtils.left`；`String.join` 改 `StringUtils.join`。；行为一致依据：`RegExUtils.replaceAll(text, \"\\\\s+\", \" \")` + `StringUtils.trim` 与原正则 `replaceAll(\"\\\\s+\", \" \").trim()` 逐字符一致（只折叠 ASCII `\\s`，NBSP/U+2003 等不改变）；截断对普通文本一致，不切断 grapheme；`StringUtils.join` 对真实非 null 列表输出与 `String.join` 一致（空元素语义更安全），仅不改变现有表单文案。（IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/GenerativeFormRules.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：3 处 `String.join` 改 `StringUtils.join`。；行为一致依据：属性白名单与缺失项列表来自非 null 集合且元素非 null，输出字符串逐字一致；不改变校验码与规则。（IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/HostForm.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：JSON 参数解析失败 catch 补 `WARN`。；行为一致依据：仍按“视为缺失参数”返回 `null`，表单挂起/续跑流程不变。（IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/AiKbController.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：`sha` 超 12 位截断改 `StringUtils.truncate(sha, 12) + \"…\"`。；行为一致依据：对 12 位以内原样返回、超长结果与前缀等价；返回 JSON 字段与值不变。（IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/CachedKbSource.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：`equalsIgnoreCase` 改 `Strings.CI.equals`；同步失败 unlock、prune lease 失效、lease renewal 失败、close unlock 的 catch 补 `WARN`。；行为一致依据：SHA/来源类型判断语义等价；异常路径仍按原逻辑继续降级/抛原异常，新增日志不改变同步与回收结果。`noteCacheDown` 保持首次降级 WARN。（IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/HttpKbSource.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：环境变量/`authSupplier` 的 catch 补 `WARN`；`replace(\"+\",\"%20\")` 改 `Strings.CS.replace`；`URI.create` 包装 `KbSourceException` 时保留 cause；`normalizeBase` 改 `StringUtils.stripEnd(StringUtils.trimToEmpty(...), \"/\")`。；行为一致依据：URL 编码结果逐字一致；`URI.create` 失败仍抛相同消息的 `KbSourceException`（增加 cause）；尾部斜杠去除等价；新增日志不输出 Authorization 头/密钥。（IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbCache.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：新增 `@Slf4j`；generation 块改 `StringUtils.strip`；`NumberFormatException` catch 补 `WARN`。；行为一致依据：解析成功时结果不变，失败仍回落 0；不改变缓存键/TTL/代次逻辑。（IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbHashing.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：`charAt(0)==FEFF`/`substring(1)` 改 `Strings.CS.removeStart(text, \"\\uFEFF\")`。；行为一致依据：仅移除开头 BOM，对空串/无 BOM 原样返回，哈希前后语义不变。（IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbSampleSeeder.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：文件锁冲突、非原子移动降级、清理失败 catch 补 `WARN`。；行为一致依据：仍按原策略跳过种子/降级移动/留待清理；种子内容与启动结果不变。（IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：① `Boolean.TRUE.equals` 改 `BooleanUtils.isTrue`；② analyzer close/线程池拒绝/中断/陈旧目录清理/构建清理/递归清理/Snapshot close 等 catch 补 `WARN`；③ `String.join` 改 `StringUtils.join`；④ 前缀判断与去前缀改 `Strings.CS`；⑤ 若干 `substring`/`strip`/`endsWith`/`startsWith` 改 Commons；⑥ `handleRefreshFailure` 守卫增加 `log.isDebugEnabled()`。；行为一致依据：三态判断、索引字段拼接内容、章节路径前缀剥离、查找/截断与清理路径均保持输出一致；原每 4 次失败 WARN 的频率不变，DEBUG 下不再限流；新增日志不改索引发布、检索结果、错误返回与资源释放顺序。（IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbText.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：`toLowerCase()` 改 `StringUtils.lowerCase`；`indexOf` 改 `Strings.CS.indexOf`；`substring().strip()` 改 `StringUtils.strip(StringUtils.substring(...))`；截断改 `StringUtils.left`；term 去空白改 `StringUtils.strip`。；行为一致依据：所有方法对相同输入生成相同窗口/摘要/术语列表；`Strings.CS.indexOf` 为大小写敏感语义与原 `String.indexOf` 一致；不改变 grapheme 预算边界。（IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbTools.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：`state().name().toLowerCase()` 改 `StringUtils.lowerCase`；3 处 `String.join` 改 `StringUtils.join`。；行为一致依据：渲染给模型的文本内容和状态词不变（输入为枚举名/非 null 列表）。（IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/LocalDirKbSource.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：SHA 比较改 `Strings.CI.equals`。；行为一致依据：忽略大小写比较语义与原 `equalsIgnoreCase` 一致；校验失败仍抛相同异常。（IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/MarkdownChunker.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：多处 `substring`/`stripLeading`/`stripTrailing`/`strip` 改 Commons 等价方法；围栏/标题 `startsWith`/`endsWith`/尾部 `#` 去除改 `Strings.CS`。；行为一致依据：`stripStart(x,null)`/`stripEnd(x,null)` 与 Java `stripLeading/stripTrailing` 使用同一空白口径；切块边界、区块内容、标题解析及围栏关闭条件逐字等价。（IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/RedisKbCacheStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：引入 `BooleanUtils`，`Boolean.TRUE.equals(acquired)` 改 `BooleanUtils.isTrue`。；行为一致依据：锁获取返回值对 true/false/null 语义不变；异常包装仍经 `failure(..., cause)` 保留原因。（IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/AiSessionPurgeService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 AiSessionPurgeService 异常日志闭环：全部 32 个 catch 核对，31 个补充/规范化 WARN 日志并带安全上下文与 Throwable/安全异常投影，1 个立即重抛由上层 WARN 覆盖；原有 5 处 WARN 统一改为 safeLogThrowable 安全投影，不输出可能含内部地址/键名的原始消息；返回值、errors/warnings、complete 与重试语义不变（IDEA Reformat 后差异已审）。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiConfigController.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：引入 `BooleanUtils`，`Boolean.TRUE.equals` 改 `BooleanUtils.isTrue`；`guarded` 的 `AiConfigException`/`GuardException`/`KeyCipherException` catch 补 `WARN`。；行为一致依据：对 `null/false/true` 判断等价；仍返回原 HTTP 状态码与错误 code，新增日志仅提高失败可观测性；`toString` 未输出敏感字段。（IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiSessionController.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：新增 `@Slf4j`；status 的 `AiStateUnavailableException` 与重编号 jitter `InterruptedException` catch 补 `WARN`。；行为一致依据：状态端点仍返回原 503/code/文案；中断仍恢复中断标记并继续既有流程；接口与响应不变。（IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiSessionPurgeController.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：`IllegalArgumentException` catch 补 `WARN`。；行为一致依据：仍返回原 400 code/文案，仅补异常日志。（IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/ClientRequestCancelRequest.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：record 两个组件显式加 `@JsonProperty(\"sessionId\")`、`@JsonProperty(\"clientRequestId\")`。；行为一致依据：字段名不变，仅显式声明 JSON 契约，满足 §3.4；反序列化行为与请求校验不变。（IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/common/BlankText.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：`StringUtils.isEmpty`/`length` 替换原生判空与长度；保留 `Character.isWhitespace || isSpaceChar` 的全角空白判定，语义一致。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/common/ConflictException.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：新增保留 cause 的 3 参构造器；原有 2 参构造、code 校验与字段不变，调用方错误码/状态不变。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/common/ErrorBodyFactory.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：`\"zh\".equalsIgnoreCase` 改 `Strings.CI.equals`；null/大小写语义一致。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/common/GlobalExceptionHandler.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：`toLowerCase(Locale.ROOT)`→`StringUtils.lowerCase`；`equals/contains/startsWith`→`Strings.CS`；保留 404/409/500 映射与日志级别不变。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/common/GraphemeText.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：`.length()`→`StringUtils.length`；方法先 `Objects.requireNonNull`，非空输入长度等价。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/common/ResourceNotFoundException.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：新增 3 参构造器与 `of(entity,id,cause)`；原 1/2 参构造与 `of` 消息格式不变。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/common/WebI18nConfig.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：`\"*\".equals`/`startsWith`/`equalsIgnoreCase` 改用 `Strings.CS`/`Strings.CI`；locale 解析及回退顺序不变。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/common/jackson/JsonValues.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：十进制文本校验引入 `DECIMAL_TEXT` 正则、`Longs.tryParse`、`BigDecimal/BigInteger` 精确整数判定，移除 `NumberFormatException` 控制流；`StringUtils.trim/substring/length`、`Strings.CS`；边界行为由 `JsonValuesTest` 等覆盖，`longValue` 越界/非法输入仍抛同类型异常。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/common/sse/SseWriteBudget.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：为拒绝执行、超时、执行失败、直写失败、异步写失败/Error 的 catch 补 `LogThrottler.warn`（异常最后参数，节流键区分场景）；结果枚举/计数/返回语义不变。`budgeted()` 因既有 `SseWriteBudgetTest` 直接引用保留原名（公开测试契约）。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/config/FlywayConnectionPin.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：反射方法名比较 `\"close\"/\"isClosed\"/\"unwrap\"` 改 `Strings.CS.equals`；相等语义一致。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/config/FlywayStartupLock.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：`StringUtils.lowerCase`、`Strings.CS.contains/equals/startsWith`；忽略“对象已存在”的 `catch` 补 `LogThrottler.warn`（保留原 SQLException 与续行语义）；方言判断、加锁/解锁流程不变。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/config/RedisClusterTopologyGuard.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：占位符检查 `node.contains(\"${\")` 改 `Strings.CS.contains`；trim/blank 改 `StringUtils.isBlank`/trim 语义一致。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/config/WebConfig.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：host 解析的 `indexOf/lastIndexOf/substring/contains/startsWith/endsWith` 改 `Strings.CS`/`StringUtils.substring`；`InternetDomainName` `catch IllegalArgumentException` 补 `log.warn`；K3 修正：该 WARN 不再输出完整 CORS origin/host/pattern 或原始 Throwable，仅记录异常简单类名（`IllegalArgumentException`），保留原返回 `true` 与既有 `IllegalStateException` 拒绝语义；CORS 判定与源顺序不变。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/data/controller/DataController.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：移除未使用 `ConfigDefinition` import；代码逻辑不变。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/data/service/ConditionEvaluator.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：引入日期/数字正则与 `YearMonth` 解析替换异常控制流；`extends/equals` 等字符串比较改 `Strings.CS`；集合判空改 `CollectionUtils`；`compareOutcome` 改 `isComparisonMatch`；保留公共 `matches(...)`（测试直接引用）与全部算子求值语义；`ConditionEvaluatorParityTest`/`TypedTest` 覆盖。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/data/service/ConditionOperators.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：`String.join`/`trim`/`toUpperCase` 改 `StringUtils`；枚举名比较改 `Strings.CS.equals`；布尔 `takesValue()` / `takesValue(String)` 改名 `hasValue`（无生产/测试外部引用），`ConditionEvaluator` 两处调用同步；注册表常量校验逻辑不变。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/data/service/ConfigDataService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：集合大小/判空改 `CollectionUtils`；`scopeKey.equals` 改 `Objects.equals`；`Collectors.joining(\"|\")` 改 `StringUtils.join(..., \"|\")`；`fieldTypes` 缺定义 `catch` 补 `LogThrottler.warn`；移除未使用 `Collectors` import；条件过滤/作用域语义不变。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/definition/controller/DefinitionController.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：`StringUtils.contains` 改 `Strings.CS.contains`（三处过滤）；移除未使用 `IOException` import；接口路由/返回不变。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/definition/service/DefinitionService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：`fields/options` 等大小与判空改 `CollectionUtils`；`Collectors.joining(\", \")` 改 `StringUtils.join(..., \", \")`；移除未使用 `Collectors` import；定义/字段校验、合并、审计日志内容不变。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/definition/service/DependencyResolver.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：集合判空/大小改 `CollectionUtils`；`code.equals(f.getRefDefCode())` 改 `Objects.equals`；依赖环检测语义不变。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/excel/ExcelReader.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：集合大小/判空改 `CollectionUtils`；`trim` 改 `StringUtils.trim`；`replace(\"*\",\"\")` 改 `Strings.CS.remove`；`equals`/`startsWith` 改 `Strings.CS`；表头识别、`def_code` 匹配与空表失败关闭语义不变。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/excel/ExcelTemplateBuilder.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：将 `parseEnumOptions` 的 null 列表结果替换为私有 `record EnumOptions(boolean present, List<Map<String,String>> values)`，避免空集合/null 与 `Optional` 包装容器；集合大小改 `CollectionUtils.size`；注释拼接改用列表 + `StringUtils.join(lines, \"\\n\")`；字段/枚举选项构建结果等价。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/excel/ExcelWriter.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：所有集合大小改 `CollectionUtils.size`；`if (val != null)` 补大括号；写出内容与资源关闭方式不变。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/export/filter/ExportFilterConditionValidator.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：集合判空/大小改 `CollectionUtils`，`conditions == null || isEmpty` 改 `MapUtils.isEmpty`；字段码比较改 `Strings.CS.equals`；保留 Jackson `ArrayNode.size()/get(0)` 契约；筛选校验/降级丢弃语义不变。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/export/filter/ExportFilterDraftStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：全限定 `@Autowired` 改 import；`escape` 的链式 `replace` 改单次 `StringUtils.replaceEach`（单遍替换等价）；Redis 读写/异常包装行为不变。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/export/filter/ExportFilterOptionService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：三处 `providerKey.equals(...)` 改 `Strings.CS.equals`；provider 路由与异常语义不变。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/export/filter/ExportFilterQueryMapper.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：`source.getFields().size()` 改 `CollectionUtils.size`；字段常量比较改 `Strings.CS.equals`；映射结果不变。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/export/filter/ExportFilterSchemaService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：`defCode.equals` 改 `Strings.CS.equals`；集合判空不变（`CollectionUtils`/contains）；schema/currentValues 合并逻辑不变。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/export/filter/ExportJobInput.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：`Array.getLength` 改 `ArrayUtils.getLength`；`source.size()` 改 `CollectionUtils.size`；冻结输入解析结果不变。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/export/filter/ExportJobInputStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：补 import 消除全限定名；`Boolean.TRUE.equals` 改 `BooleanUtils.isTrue`；fingerprint 比较改 `Objects.equals`；Redis 读写/序列化行为不变。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/export/filter/ExportLaunchService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：`submitted.items()` 判空/大小改 `CollectionUtils`；提交校验与去重逻辑不变。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/export/filter/StaticExportFilterOptionProvider.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：`values.size()` 改 `CollectionUtils.size`；选项转换结果不变。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/export/filter/TaxUnitCatalog.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：集合大小改 `CollectionUtils.size`；`line.split(\",\", -1)` 改 `StringUtils.splitPreserveAllTokens(line, ',')`（保留尾部空段/空串语义）；`columns.length` 改 `ArrayUtils.getLength`；表头及字段比较改 `Strings.CS.equals`；`disableDate().isEmpty()` 改 `StringUtils.isEmpty`；CSV 校验与异常语义不变；构造器 `catch` 包装 `IllegalStateException` 抛给启动路径。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/file/FileStorageMultiInstanceGuard.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：`trim/toLowerCase` 改 `StringUtils`；`startsWith/contains/equals` 改 `Strings.CS`；`String.join` 改 `StringUtils.join`；`reasons.isEmpty()` 改 `CollectionUtils.isEmpty`；`InvalidPathException` catch 保持 WARN 日志但只记录安全上下文与异常简单类名、不携带可能含路径的 Throwable（满足脱敏约束）；多实例路径校验规则不变。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/file/FileStorageService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：`\"..\".equals`/`lastIndexOf`/`substring`/`startsWith` 改 `Strings.CS`/`StringUtils`；`toLowerCase` 改 `StringUtils.lowerCase`；三个 `Path.startsWith` 保持 JDK `Path` 契约不改；文件键/路径逃逸校验、摘要、删除语义不变。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/health/HealthController.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：Tabs 统一为 4 空格；注释 `required()` 引用同步为 `isRequired()`；路由/响应结构不变。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/health/ProbeResult.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：Tabs 统一为 4 空格、参数对齐；record 静态工厂与 JSON 形状不变。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/health/ReadinessProbe.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：Tabs 统一；布尔默认方法改 `isRequired()`（符合布尔命名），并为既有测试匿名类仍覆写 `required()` 保留默认兼容委托 `required()`（默认 true，`isRequired()` 默认委派 `required()`）；既有生产实现语义不变。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/health/ReadinessProbeRunner.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：集合判空/大小改 `CollectionUtils`；javadoc/Outcome 引用 `isRequired()`；有界线程池、超时/取消/失败日志语义不变。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/health/ReadinessService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：`probe.required()` 改 `probe.isRequired()`，javadoc 同步；就绪判定/降级能力逻辑不变。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/health/RedisReadinessProbe.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：override `required()` 改 `isRequired()`；Redis 不可用降级语义不变。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/controller/JobController.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：字段/列表大小判空改 `CollectionUtils.isNotEmpty`；`taskId.equals` 改 `Objects.equals`；接口校验与响应不变。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/service/ExportJobRunner.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：`items.isEmpty()` 及各集合大小改 `CollectionUtils`； `processItem` catch 交 `handleItemFailure`（内部记录 `log.error` 并保留异常），无行为变化。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/service/ImportJobRunner.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：集合判空/大小改 `CollectionUtils`；`processItem` catch 交 `handleItemFailure`（记录 `log.error`）；导入流程不变。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/service/JobCancellationRegistry.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：`MapUtils.size`、`Objects.toString` 替换原生/遗漏；`isRedisFlagSet` catch 补 `log.warn`（保留返回 false 降级语义）；取消栅栏/监听器逻辑不变。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/service/JobHeartbeatRegistry.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：集合判空/大小改 `CollectionUtils`；`StringUtils.left`/`Strings.CS`/`Strings.CI.equals` 替换 substring/equals；`ArithmeticException`、共享心跳读取失败、hostName 解析失败的 catch 补 `log.warn`；提取 `shouldCleanDeadLocalRunner` 保持判定等价；Redis pipeline 调用统一 `connection.scriptingCommands().eval`；`beginRunner`/`cleanupDeadLocalRunner` 因既有测试直接引用保留公开原名。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/service/JobProgressService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：6 处 `Boolean.TRUE.equals(requiresNew.execute(...))` 改 `BooleanUtils.isTrue`；并发终态 CAS 与条目补偿逻辑不变；返回 boolean 的 `finish/updateItem/finishItem/compensateItemFailure/markItemFinal` 为既有测试直接引用的公开契约，保留原名。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/service/JobService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：按规范拆分 runner 启动失败收敛辅助方法（`cleanupRunnerRegistrations`/`compensateAfterRunnerStartFailure`/`readRunnerStartFailure`/`shouldCompensateRunnerStartFailure`/`compensateRunnerStartFailure` 与私有 record），保持原失败链 `addSuppressed` 与日志语义；`ArrayUtils.isNotEmpty`、`StringUtils.left` 替换原生；`JobStateUnavailableException`/`JobNotInFlightException`/`RunnerActiveStateUnavailableException` catch 补 `log.warn` 并在 `ConflictException` 保留 cause（原 409/503 状态与文案不变）；`markRunnerStartFailed` 等私有旧结构已合并。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/service/JobTerminalWriter.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：`Boolean.TRUE.equals` 改 `BooleanUtils.isTrue`；终态事务/任务联动/发布结果未知时抛错语义不变。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/service/JobWatchdog.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：`ObjectUtils.toString`→`Objects.toString`；集合大小/判空改 `CollectionUtils`；`InterruptedException` catch 补 `log.warn` 后再 `shutdownNow` 与恢复中断位；判死/超时/fail-closed 逻辑不变。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/service/PrecheckJobRunner.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：集合判空/大小改 `CollectionUtils`；`ObjectUtils.toString(v, null)` 改 `Objects.toString(v, null)`；`processItem` catch 交 `handleItemFailure`（已有 `log.error`）；预检内容/问题落库不变。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/service/PublishJobRunner.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：集合判空/大小改 `CollectionUtils`；`\"REPLACE\".equalsIgnoreCase` 改 `Strings.CI.equals`；版本比较改 `Objects.equals`；`resolveImportMode` 解析异常补 `log.warn` 并保留 `UNPARSEABLE` 业务结果；发布事务/冲突语义不变。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/service/StaleJobRecoveryRunner.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：集合判空改 `CollectionUtils.isEmpty`；`Boolean.TRUE.equals(recovered)` 改 `BooleanUtils.isTrue`；恢复判定语义不变。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/seed/DataSeedRunner.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：`missing.isEmpty()`/`scopeKeys.isEmpty()` 改 `CollectionUtils.isEmpty/isNotEmpty`；播种顺序/幂等/事务逻辑不变。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/seed/HtaxCatalog.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：`fields.length` 改 `ArrayUtils.getLength`；`taxSystemType/enableFlag` 比较与 `endsWith` 改 `Strings.CS`；HTAX 目录定义/字段顺序不变；`JsonProcessingException` 包装上抛保留 cause。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/seed/SeedLock.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：`rows.isEmpty()` 改 `CollectionUtils.isEmpty`；`holder()` catch 补 `log.warn` 并保留 fallback holder 语义。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/seed/SeedStatus.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：`StringUtils.defaultString(detail,\"unknown\")` 改 `Objects.toString`；`!failed.isEmpty()` 改 `MapUtils.isNotEmpty`；状态汇总内容不变。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/config/TaskSseSchedulerConfig.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：补 `@Slf4j`，`InterruptedException` catch 补 `log.warn` 后再强制关闭；调度器生命周期与 TTL 包装不变。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/controller/FileController.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：字符串判等/前后缀/包含改 `Strings.CS`；文件名正则替换改 `RegExUtils.replaceAll` + `StringUtils.upperCase`；集合判空/大小改 `CollectionUtils`；`String.join`/`defaultString`/`length` 改 `StringUtils`/`Objects`；所有并发/落库清理 catch 补 `log.warn`，`DataIntegrityViolationException`→`ResourceNotFoundException`/`OptimisticLocking`→`ConflictException` 保留 cause（响应状态与文案不变）；上传/ZIP 清理/匹配规则不变。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/controller/TaskController.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：移除 Spring `CollectionUtils` 统一 Apache；`toSummary` 改用 `jobs.isEmpty()?null:jobs.getFirst()` 与 `CollectionUtils.size`；`normalized.toUpperCase` 改 `StringUtils.upperCase`；将 `parseExpectedJobIds` 的 null Set 结果改为私有 `record ParsedExpectedJobIds(boolean isSpecified, Set<Long> jobIds)`（无 null 容器返回），删除调用方按 `isSpecified()` 区分“未提交/空列表”；类型/状态解析异常 cause 保留；接口行为不变。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/service/RedisTaskEventBus.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：`MapUtils.size`/`StringUtils.left` 替换 `size`/substring；`!\\\"memory\\\".equalsIgnoreCase` 与 instance 比较改 `Strings`；`hostName()` catch 补 `log.warn`；内存/Redis 双模式发布、订阅、拒绝/内联降级语义不变；`publish/subscribe` 为 `TaskEventBus` 接口与测试契约保留原名。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/service/TaskService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：`trim`/正则替换/数组长度/默认值/集合大小改用 `StringUtils`/`RegExUtils`/`ArrayUtils`/`Objects.toString`/`CollectionUtils`；多处对象比较改 `Objects.equals`/`Strings.CS.equals`；`resolveCreateConflict` 并发冲突路径保留信息/错误日志并保留原异常；索引/续接/摘要/创建幂等逻辑不变。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/service/TaskSseService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：集合判空改 `CollectionUtils`；`scheduleRemoteRetry` 拒绝 catch 补 `log.warn`；SSE 写出预算结果处理与订阅状态机不变。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/service/TaskSteps.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：集合判空改 `CollectionUtils.isEmpty`；`toUpperCase`/判空改 `StringUtils`；步骤常量比较改 `Strings.CS.equals`；步骤序列判定不变。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/resources/messages_en.properties",
+          "status": "checked",
+          "reason": "逐 hunk 复核：新增 `error.SESSION_EXPIRED=This conversation has expired; start a new conversation and try again`，补齐与 `ErrorCodes`/`messages_zh` 的 144 键一一对齐；其余键未改。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        },
+        {
+          "path": "backend/src/main/resources/messages_zh.properties",
+          "status": "checked",
+          "reason": "逐 hunk 复核：新增 `error.SESSION_EXPIRED=本次对话已过期，不能继续以同一 sessionId 发送；请新建对话后重试`（与现有调用方 fallback 逐字一致，zh 响应文本不变）；其余键未改。（依据 backend-non-ai.md；IDEA Reformat 后差异已审）"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "逐 hunk 复核全部 staged 生产 Java 与资源：未新增依赖、import 工具库或构建配置；统一复用既有 Apache Commons Lang/Collections4、Guava、Spring 与 Lombok，AiSessionPurgeService 安全投影为无依赖私有异常类，非 AI 整改仅替换公共工具调用，未引入手写重复能力。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "全部生产 Java 已执行 IDEA Reformat 并复核差异仅为格式整理；逐 hunk 检查字符串/集合/数组/Map/布尔三态写法、import、方法拆分与布尔命名（ConditionOperators.hasValue、ReadinessProbe.isRequired 及兼容委托），既有公开调用契约与行为保持一致。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "逐 hunk 复核日志异常安全：补齐 catch WARN 与有界日志、禁止敏感原文输出；AiSessionPurgeService 32 catch 闭环使用安全异常投影，WebConfig K3 WARN 仅记录异常简单类名不含 origin/host/Throwable，FileStorage/AiConnectionProbe/AiEndpointGuard 等日志不含内部地址/路径/凭据。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批仅提交后端生产 Java、消息资源与规范审查记录，不含 frontend 组件、视图、stores、api、utils 或 ToC 交互文件；后端响应结构、SSE 帧协议与用户可见文案未改变。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "逐 hunk 复核后端协议/Redis/并发边界：未修改 Redis 键形/Lua 脚本/TTL/租约/线程池上限/SSE 帧结构/JSON 响应字段；AiSessionPurgeService 仅新增 WARN 日志与安全投影，Job/task 等非 AI 文件仅工具方法与等价判空替换，事务与并发语义保持。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "逐 hunk 复核 Unicode 与流式解析相关点：GraphemeText、AiProviderRegistry grapheme 截断、GenerativeFormGuard 正则空白折叠、KbText/KbHashing、ConditionEvaluator 数字日期解析及 JsonValues 均保持既有边界；messages 两语言 SESSION_EXPIRED 键对齐，未改 SSE/JSON 解析协议。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "依据 FINAL APPROVED 及真实证据：config 58/58（backend-config-fix-green.log）、相关 115/115（backend-config-fix-relevant-tests.log）、purge 8 类 80/80（purge-log-tests.log）、WebConfig 10/10（webconfig-cors-test.log）、隔离 testCompile 通过（backend-config-fix-full-test-compile.log、purge-log-test-compile.log、webconfig-cors-test-compile.log）；非 AI 清单 138 Java + 25 资源逐文件核对；既有基线失败已按报告单列，未伪报全绿。"
+        }
+      }
     }
   ]
 }

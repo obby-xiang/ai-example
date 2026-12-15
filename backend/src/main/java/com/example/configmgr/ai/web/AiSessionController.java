@@ -6,6 +6,7 @@ import com.example.configmgr.common.AiStateUnavailableException;
 import com.example.configmgr.common.ApiResponse;
 import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.common.id.IdGenerator;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -53,6 +54,7 @@ import java.util.concurrent.ThreadLocalRandom;
  * <b>为什么必须由后端发号</b>：前端生成的 id 无法证明归属；归属仍以
  * {@code (tenantId,userId,sessionId)} 为准（唯一性不等于隔离）。
  */
+@Slf4j
 @RestController
 @RequestMapping("/api/ai")
 public class AiSessionController {
@@ -111,6 +113,7 @@ public class AiSessionController {
             data.put("state", state.name());
             return ResponseEntity.ok(ApiResponse.ok(data));
         } catch (AiStateUnavailableException ex) {
+            log.warn("session status unavailable sessionId={}", sessionId, ex);
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
                     .body(ApiResponse.error(ErrorCodes.AI_REDIS_UNAVAILABLE, "会话状态暂不可确认，请稍后重试"));
         }
@@ -160,6 +163,7 @@ public class AiSessionController {
             Thread.sleep(millis);
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
+            log.warn("session renumber jitter sleep interrupted millis={}", millis, ex);
         }
     }
 

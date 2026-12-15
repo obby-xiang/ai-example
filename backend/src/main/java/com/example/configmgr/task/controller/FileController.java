@@ -16,10 +16,13 @@ import com.example.configmgr.task.repo.TaskFileRepository;
 import com.example.configmgr.task.repo.TaskItemRepository;
 import com.example.configmgr.task.repo.TaskRepository;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.IterableUtils;
 import org.apache.commons.lang3.ObjectUtils;
+import org.apache.commons.lang3.RegExUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -46,11 +49,13 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
 
+@Slf4j
 @RestController
 @RequestMapping("/api/tasks/{taskId}/files")
 @RequiredArgsConstructor
@@ -80,13 +85,13 @@ public class FileController {
             throws Exception {
         List<String> matchCodes = requireMatchDefCodes(defCodes);
         lockTask(taskId);
-        String originalName = StringUtils.defaultString(file.getOriginalFilename(), "upload.xlsx");
+        String originalName = Objects.toString(file.getOriginalFilename(), "upload.xlsx");
 
-        if (originalName.toLowerCase(Locale.ROOT).endsWith(".zip")) {
+        if (Strings.CS.endsWith(StringUtils.lowerCase(originalName, Locale.ROOT), ".zip")) {
             return uploadZip(taskId, file, matchCodes);
         }
 
-        if (!originalName.toLowerCase(Locale.ROOT).endsWith(".xlsx")) {
+        if (!Strings.CS.endsWith(StringUtils.lowerCase(originalName, Locale.ROOT), ".xlsx")) {
             throw new CodedIllegalArgumentException(ErrorCodes.FILE_TYPE_UNSUPPORTED,
                     "Only .xlsx or .zip files are supported");
         }
@@ -104,10 +109,13 @@ public class FileController {
             saveUploadFile(taskId, defCode, originalName, stored.key());
         } catch (DataIntegrityViolationException e) {
             // 预检后任务被并发删除：FK 拒绝落行，清理刚写入的文件并返回 404 语义。
+            log.warn("Upload persistence failed because task is unavailable taskId={} defCode={}",
+                    taskId, defCode, e);
             fileStorage.delete(stored.key());
-            throw ResourceNotFoundException.of("Task", taskId);
+            throw ResourceNotFoundException.of("Task", taskId, e);
         } catch (RuntimeException e) {
             // 其它落库失败同样清理本次新文件（避免“库没写、盘上多一份”）。
+            log.warn("Upload persistence failed, cleaning stored file taskId={} defCode={}", taskId, defCode, e);
             fileStorage.delete(stored.key());
             throw e;
         }
@@ -128,7 +136,7 @@ public class FileController {
         try {
             for (ZipFileEntry entry : entries) {
                 String name = entry.name();
-                if (!name.toLowerCase(Locale.ROOT).endsWith(".xlsx")) {
+                if (!Strings.CS.endsWith(StringUtils.lowerCase(name, Locale.ROOT), ".xlsx")) {
                     unmatched.add(name + "（非 Excel 文件）");
                     continue;
                 }
@@ -141,10 +149,12 @@ public class FileController {
                 matched.add(Map.of("defCode", defCode, "fileName", name));
             }
         } catch (RuntimeException e) {
+            log.warn("ZIP upload failed, cleaning stored files taskId={} storedCount={}",
+                    taskId, CollectionUtils.size(storedPaths), e);
             storedPaths.forEach(fileStorage::delete);
             throw e;
         }
-        if (matched.isEmpty()) {
+        if (CollectionUtils.isEmpty(matched)) {
             throw new IllegalArgumentException(
                     "The ZIP archive contains no matchable files; include a configuration code in each file name "
                             + "(for example, CONFIG_CODE.xlsx). Unmatched: " + unmatched);
@@ -152,7 +162,7 @@ public class FileController {
         return ApiResponse.ok(Map.of(
                 "matchedFiles", matched,
                 "unmatchedFiles", unmatched,
-                "count", matched.size()));
+                "count", CollectionUtils.size(matched)));
     }
 
     private String storeUploadFile(Long taskId, String defCode, String fileName, byte[] content) throws IOException {
@@ -162,9 +172,13 @@ public class FileController {
         try {
             saveUploadFile(taskId, defCode, fileName, stored.key());
         } catch (DataIntegrityViolationException e) {
+            log.warn("ZIP upload entry persistence failed because task is unavailable taskId={} defCode={}",
+                    taskId, defCode, e);
             fileStorage.delete(stored.key());
-            throw ResourceNotFoundException.of("Task", taskId);
+            throw ResourceNotFoundException.of("Task", taskId, e);
         } catch (RuntimeException e) {
+            log.warn("ZIP upload entry persistence failed, cleaning stored file taskId={} defCode={}",
+                    taskId, defCode, e);
             fileStorage.delete(stored.key());
             throw e;
         }
@@ -195,7 +209,7 @@ public class FileController {
      */
     private List<ZipFileEntry> readZipEntries(byte[] zipBytes) throws IOException {
         List<ZipFileEntry> utf8 = extractZip(zipBytes, StandardCharsets.UTF_8);
-        if (IterableUtils.matchesAny(utf8, e -> e.name().contains("\uFFFD"))) {
+        if (IterableUtils.matchesAny(utf8, e -> Strings.CS.contains(e.name(), "\uFFFD"))) {
             return extractZip(zipBytes, Charset.forName("GBK"));
         }
         return utf8;
@@ -268,7 +282,7 @@ public class FileController {
         fileStorage.deleteAfterRollback(stored.key());
         fileStorage.write(stored.path(), data);
         tf.setStoragePath(stored.key());
-        if (previousKey != null && previousKey.equals(tf.getOriginalPath())) {
+        if (previousKey != null && Strings.CS.equals(previousKey, tf.getOriginalPath())) {
             // originalPath 原本指向即将被删的旧件：让它跟随存活件，别留悬空引用（M4）。
             tf.setOriginalPath(stored.key());
         }
@@ -278,13 +292,15 @@ public class FileController {
         } catch (ObjectOptimisticLockingFailureException e) {
             // 版本冲突 = 并发写同一行（典型：导出作业刚更新了该 EXPORT 行）。数据面无一行落库，
             // 新件随回滚回收、旧件与旧引用原样保留；给客户端可重试的 409。
+            log.warn("File save conflicted with concurrent update taskId={} defCode={}", taskId, defCode, e);
             throw new ConflictException(ErrorCodes.ILLEGAL_STATE,
                     "The file is being written concurrently, possibly by an export job for this definition; "
-                            + "please retry later");
+                            + "please retry later", e);
         } catch (DataIntegrityViolationException e) {
             // 预检后任务被并发删除：FK 拒绝落行。新件从未被引用，直接删；旧件未动。
+            log.warn("File save failed because task is unavailable taskId={} defCode={}", taskId, defCode, e);
             fileStorage.delete(stored.key());
-            throw ResourceNotFoundException.of("Task", taskId);
+            throw ResourceNotFoundException.of("Task", taskId, e);
         }
         if (previousKey != null && ObjectUtils.notEqual(previousKey, stored.key())) {
             fileStorage.deleteAfterCommit(previousKey);
@@ -295,7 +311,8 @@ public class FileController {
     @GetMapping("/download-all")
     public ResponseEntity<byte[]> downloadAll(@PathVariable Long taskId) throws Exception {
         List<TaskFile> files = taskFileRepository.findByTaskId(taskId).stream()
-                .filter(f -> "EXPORT".equals(f.getFileType()) || "UPLOAD".equals(f.getFileType()))
+                .filter(f -> Strings.CS.equals("EXPORT", f.getFileType())
+                        || Strings.CS.equals("UPLOAD", f.getFileType()))
                 .toList();
         byte[] zip = buildZip(taskId, files);
         return ResponseEntity.ok()
@@ -319,10 +336,10 @@ public class FileController {
     public ResponseEntity<byte[]> downloadSelected(@PathVariable Long taskId,
                                                    @RequestParam List<String> codes) throws Exception {
         List<TaskFile> selected = selectOnePerCode(taskFileRepository.findByTaskId(taskId), codes);
-        if (selected.isEmpty()) {
-            throw ResourceNotFoundException.of("Export file", String.join(",", codes));
+        if (CollectionUtils.isEmpty(selected)) {
+            throw ResourceNotFoundException.of("Export file", StringUtils.join(codes, ","));
         }
-        if (selected.size() == 1) {
+        if (CollectionUtils.size(selected) == 1) {
             TaskFile only = selected.getFirst();
             byte[] bytes = fileStorage.read(only.getStoragePath());
             String filename = ObjectUtils.getIfNull(only.getFileName(), () -> only.getDefCode() + ".xlsx");
@@ -348,14 +365,14 @@ public class FileController {
     private static List<TaskFile> selectOnePerCode(List<TaskFile> taskFiles, List<String> codes) {
         List<TaskFile> selected = new ArrayList<>();
         for (String code : codes) {
-            if (IterableUtils.matchesAny(selected, f -> f.getDefCode().equals(code))) {
+            if (IterableUtils.matchesAny(selected, f -> Strings.CS.equals(f.getDefCode(), code))) {
                 continue;
             }
             TaskFile pick = IterableUtils.find(taskFiles,
-                    f -> code.equals(f.getDefCode()) && "EXPORT".equals(f.getFileType()));
+                    f -> Strings.CS.equals(code, f.getDefCode()) && Strings.CS.equals("EXPORT", f.getFileType()));
             if (pick == null) {
                 pick = IterableUtils.find(taskFiles,
-                        f -> code.equals(f.getDefCode()) && "UPLOAD".equals(f.getFileType()));
+                        f -> Strings.CS.equals(code, f.getDefCode()) && Strings.CS.equals("UPLOAD", f.getFileType()));
             }
             if (pick != null) {
                 selected.add(pick);
@@ -387,7 +404,7 @@ public class FileController {
         List<String> targetCodes = CollectionUtils.isNotEmpty(codes) ? codes
                 : items.stream().map(TaskItem::getDefCode).toList();
 
-        if (targetCodes.size() == 1) {
+        if (CollectionUtils.size(targetCodes) == 1) {
             var def = definitionService.findByCode(targetCodes.getFirst());
             byte[] bytes = templateBuilder.build(def);
             String filename = URLEncoder.encode(def.getCode() + "_" + def.getName() + ".xlsx", StandardCharsets.UTF_8);
@@ -458,23 +475,25 @@ public class FileController {
         try {
             definitionService.findByCode(defCode);
         } catch (ResourceNotFoundException e) {
+            log.warn("Upload rejected for unknown configuration code defCode={}", defCode, e);
             throw new CodedIllegalArgumentException(ErrorCodes.BAD_REQUEST,
                     "defCodes contains an unknown configuration code: " + defCode
-                            + "; only files for currently selected definitions may be uploaded");
+                            + "; only files for currently selected definitions may be uploaded", e);
         }
     }
 
     private String matchDefCode(List<String> defCodes, String filename) {
-        String base = filename.replaceAll("(?i)\\.xlsx?$", "").toUpperCase(Locale.ROOT);
+        String base = StringUtils.upperCase(RegExUtils.replaceAll(filename, "(?i)\\.xlsx?$", ""), Locale.ROOT);
         // Match by code prefix in filename（取最长前缀匹配，避免 PROJECT_PRICE 被 PROJECT 抢先命中）
         String best = null;
         int bestLen = 0;
         for (String defCode : defCodes) {
-            String code = defCode.toUpperCase(Locale.ROOT);
-            if (base.equals(code) || base.startsWith(code + "_") || base.startsWith(code + "-")) {
-                if (code.length() > bestLen) {
+            String code = StringUtils.upperCase(defCode, Locale.ROOT);
+            if (Strings.CS.equals(base, code) || Strings.CS.startsWith(base, code + "_")
+                    || Strings.CS.startsWith(base, code + "-")) {
+                if (StringUtils.length(code) > bestLen) {
                     best = defCode;
-                    bestLen = code.length();
+                    bestLen = StringUtils.length(code);
                 }
             }
         }

@@ -180,6 +180,7 @@ public final class SseWriteBudget {
             // 硬上限 + SynchronousQueue + AbortPolicy ⇒ 池满即拒。这不是"客户端断开"，而是
             // "这条写挤不进来"：计数，交回调用方摘除触发本次写出的订阅者（可能健康/跨通道）。
             WRITE_SATURATIONS.incrementAndGet();
+            LogThrottler.warn(log, "SseWriteBudget.saturated", "SSE writer pool saturated, write rejected", ex);
             return Result.saturated();
         }
         try {
@@ -188,9 +189,12 @@ public final class SseWriteBudget {
         } catch (TimeoutException ex) {
             future.cancel(true);
             WRITE_TIMEOUTS.incrementAndGet();
+            LogThrottler.warn(log, "SseWriteBudget.timeout", "SSE write exceeded budget timeoutMillis={}",
+                    this.timeoutMillis, ex);
             return Result.timedOut();
         } catch (ExecutionException ex) {
             Throwable cause = ex.getCause();
+            LogThrottler.warn(log, "SseWriteBudget.writeFailed", "SSE write failed", ex);
             if (cause instanceof WriteFailure failure) {
                 return Result.failed(failure.failure);
             }
@@ -209,6 +213,7 @@ public final class SseWriteBudget {
             task.send();
             return Result.sent();
         } catch (Exception ex) {
+            LogThrottler.warn(log, "SseWriteBudget.directWriteFailed", "SSE direct write failed", ex);
             return Result.failed(ex);
         }
     }
@@ -236,6 +241,8 @@ public final class SseWriteBudget {
             future = this.executor.submit(() -> finishAsyncWrite(task, onDone, settled, timeout));
         } catch (RejectedExecutionException ex) {
             WRITE_SATURATIONS.incrementAndGet();
+            LogThrottler.warn(log, "SseWriteBudget.asyncSaturated",
+                    "SSE writer pool saturated, async write rejected", ex);
             if (settled.compareAndSet(false, true)) {
                 notifyDone(onDone, Result.saturated());
             }
@@ -250,9 +257,11 @@ public final class SseWriteBudget {
         try {
             task.send();
         } catch (Exception ex) {
+            LogThrottler.warn(log, "SseWriteBudget.asyncWriteFailed", "SSE async write failed", ex);
             failure = ex;
         } catch (Throwable error) {
             // Error 也必须回调（否则 drain 链永不继续）：折成可上报的异常。
+            LogThrottler.warn(log, "SseWriteBudget.asyncWriteError", "SSE async write failed with error", error);
             failure = new IllegalStateException("SSE write failed", error);
         }
         ScheduledFuture<?> timer = timeout.get();

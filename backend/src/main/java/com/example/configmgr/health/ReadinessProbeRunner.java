@@ -3,6 +3,7 @@ package com.example.configmgr.health;
 import com.example.configmgr.common.LogThrottler;
 import com.google.common.util.concurrent.MoreExecutors;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.springframework.scheduling.concurrent.CustomizableThreadFactory;
 
@@ -119,11 +120,11 @@ public final class ReadinessProbeRunner implements AutoCloseable {
      */
     public List<Outcome> probe(List<ReadinessProbe> probes) {
         Objects.requireNonNull(probes, "probes");
-        if (probes.isEmpty()) {
+        if (CollectionUtils.isEmpty(probes)) {
             return List.of();
         }
-        List<Future<ProbeResult>> futures = new ArrayList<>(probes.size());
-        List<ProbeResult> immediate = new ArrayList<>(probes.size());
+        List<Future<ProbeResult>> futures = new ArrayList<>(CollectionUtils.size(probes));
+        List<ProbeResult> immediate = new ArrayList<>(CollectionUtils.size(probes));
         boolean shutDown = this.executor.isShutdown();
         long deadlineNanos = System.nanoTime() + this.timeout.toNanos();
 
@@ -149,8 +150,8 @@ public final class ReadinessProbeRunner implements AutoCloseable {
             }
         }
 
-        List<Outcome> outcomes = new ArrayList<>(probes.size());
-        for (int i = 0; i < probes.size(); i++) {
+        List<Outcome> outcomes = new ArrayList<>(CollectionUtils.size(probes));
+        for (int i = 0; i < CollectionUtils.size(probes); i++) {
             ReadinessProbe probe = probes.get(i);
             ProbeResult result = immediate.get(i);
             if (result == null) {
@@ -235,7 +236,7 @@ public final class ReadinessProbeRunner implements AutoCloseable {
     /**
      * 单个维度的探测结果。
      *
-     * @param probe  该维度（required 判定在调用方，见 {@link ReadinessProbe#required()}）
+     * @param probe  该维度（required 判定在调用方，见 {@link ReadinessProbe#isRequired()}）
      * @param result 结果（超时/饱和/异常都收敛成 DOWN）
      */
     public record Outcome(ReadinessProbe probe, ProbeResult result) {

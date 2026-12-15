@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.ArrayUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.springframework.lang.NonNull;
 import org.springframework.stereotype.Component;
 
@@ -138,6 +139,7 @@ public class AiConnectionProbe {
         try {
             base = this.guard.checkForOutbound(baseUrl, trusted);
         } catch (AiEndpointGuard.GuardException ex) {
+            log.warn("model service endpoint rejected by guard code={}", ex.getCode(), ex);
             String message = AiEndpointGuard.CODE_BLOCKED_PRIVATE_ENDPOINT.equals(ex.getCode())
                     ? "模型服务地址不符合安全要求，请检查配置" : "模型服务地址不合法，请检查配置";
             return new ProbeResult(false, null, 0L, ex.getCode(), message, 0, List.of());
@@ -147,6 +149,8 @@ public class AiConnectionProbe {
         try {
             uri = URI.create(base + path);
         } catch (IllegalArgumentException ex) {
+            log.warn("model service URI is invalid; returning INVALID_BASE_URL (cause={})",
+                    ex.getClass().getSimpleName());
             return new ProbeResult(false, null, 0L, AiEndpointGuard.CODE_INVALID_BASE_URL,
                     "模型服务地址不合法，请检查配置", 0, List.of());
         }
@@ -176,17 +180,21 @@ public class AiConnectionProbe {
             String body = boundedBody(response.body());
             return interpret(response.statusCode(), body, latencyMs);
         } catch (TimeoutException ex) {
+            log.warn("model probe timed out after {}ms", timeout.toMillis(), ex);
             return new ProbeResult(false, null, elapsedMs(startedAt), CODE_UNREACHABLE, MESSAGE_UNREACHABLE, 0,
                     List.of());
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
+            log.warn("model probe interrupted", ex);
             return new ProbeResult(false, null, elapsedMs(startedAt), CODE_UNREACHABLE, MESSAGE_UNREACHABLE, 0,
                     List.of());
         } catch (ExecutionException ex) {
+            log.warn("model probe execution failed", ex);
             return new ProbeResult(false, null, elapsedMs(startedAt), CODE_UNREACHABLE, MESSAGE_UNREACHABLE, 0,
                     List.of());
         } catch (RuntimeException ex) {
             // URI/客户端装配期的 IllegalArgument 等：仍然只回稳定 code（绝不把上游异常文本漏给前端）
+            log.warn("model probe failed before receiving a response", ex);
             return new ProbeResult(false, null, elapsedMs(startedAt), CODE_UNREACHABLE, MESSAGE_UNREACHABLE, 0,
                     List.of());
         }
@@ -220,7 +228,7 @@ public class AiConnectionProbe {
 
     private static String normalisePath(String modelsPath) {
         String path = StringUtils.isNotBlank(modelsPath) ? modelsPath.trim() : "/models";
-        return path.startsWith("/") ? path : "/" + path;
+        return Strings.CS.startsWith(path, "/") ? path : "/" + path;
     }
 
     /**
@@ -266,6 +274,7 @@ public class AiConnectionProbe {
             }
             return Optional.of(ids);
         } catch (Exception ex) {
+            log.warn("models response could not be parsed as JSON; treating as an empty model list", ex);
             return Optional.empty();
         }
     }

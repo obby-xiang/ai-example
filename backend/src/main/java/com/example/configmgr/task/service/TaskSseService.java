@@ -7,6 +7,7 @@ import com.example.configmgr.config.AppProperties;
 import com.example.configmgr.ai.config.AiJsonUtils;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -367,7 +368,7 @@ public class TaskSseService {
         synchronized (list) {
             snapshot = new ArrayList<>(list);
         }
-        if (snapshot.isEmpty()) {
+        if (CollectionUtils.isEmpty(snapshot)) {
             return;
         }
 
@@ -386,7 +387,7 @@ public class TaskSseService {
             List<SseEmitter> deadList = dead;
             emitters.computeIfPresent(taskId, (key, current) -> {
                 current.removeAll(deadList);
-                return current.isEmpty() ? null : current;
+                return CollectionUtils.isEmpty(current) ? null : current;
             });
             // 订阅者可能因写超时/失败全部摘除 ⇒ 该任务的跨实例频道要跟着退订。
             reconcileRemoteSubscription(taskId);
@@ -552,6 +553,7 @@ public class TaskSseService {
             this.retryFutures.put(taskId, future);
         } catch (RuntimeException e) {
             // 调度器拒绝（关停中）：撤销排期标记，后续 publish 仍能重试
+            log.warn("Task SSE remote retry schedule rejected, falling back to publish retry taskId={}", taskId, e);
             this.retryPending.remove(taskId);
         }
     }
@@ -659,7 +661,7 @@ public class TaskSseService {
         // 空 list）。与 subscribe 的 compute 同键互斥，故不会摘掉"刚挂上新订阅者"的表。
         emitters.computeIfPresent(taskId, (key, list) -> {
             list.remove(emitter);
-            return list.isEmpty() ? null : list;
+            return CollectionUtils.isEmpty(list) ? null : list;
         });
         reconcileRemoteSubscription(taskId);
     }

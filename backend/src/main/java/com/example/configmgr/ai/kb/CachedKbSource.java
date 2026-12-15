@@ -4,6 +4,7 @@ import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.AiJsonUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.springframework.scheduling.concurrent.CustomizableThreadFactory;
 
 import java.nio.charset.StandardCharsets;
@@ -265,8 +266,9 @@ public class CachedKbSource implements KbSource, AutoCloseable {
         } catch (RuntimeException e) {
             try {
                 this.cache.unlock(token);
-            } catch (RuntimeException ignored) {
+            } catch (RuntimeException unlockError) {
                 // 锁按 TTL 过期。
+                log.warn("KB cache lease unlock failed after sync error; relying on lock TTL", unlockError);
             }
             throw e;
         }
@@ -466,6 +468,7 @@ public class CachedKbSource implements KbSource, AutoCloseable {
                 try {
                     lease.requireValid(budget);
                 } catch (Exception e) {
+                    log.warn("KB refresh lease became invalid while pruning retired docs; stopping this round", e);
                     return;
                 }
             }
@@ -505,7 +508,7 @@ public class CachedKbSource implements KbSource, AutoCloseable {
 
     private static KbDocMeta withComputedSha(KbDocMeta meta, String content) throws KbSourceException {
         String actualSha = KbHashing.sha256Text(content);
-        if (!isBlank(meta.sha()) && !meta.sha().equalsIgnoreCase(actualSha)) {
+        if (!isBlank(meta.sha()) && !Strings.CI.equals(meta.sha(), actualSha)) {
             throw new KbSourceException("KB content SHA-256 (BOM stripped, LF normalized) does not match manifest: " + meta.id());
         }
         return isBlank(meta.sha()) ? meta.withSha(actualSha) : meta;
@@ -515,11 +518,11 @@ public class CachedKbSource implements KbSource, AutoCloseable {
         if (isBlank(manifestSha)) {
             return !isBlank(cachedSha);
         }
-        return StringUtils.equalsIgnoreCase(cachedSha, manifestSha);
+        return Strings.CI.equals(cachedSha, manifestSha);
     }
 
     private boolean isHttp() {
-        return !"local".equalsIgnoreCase(this.delegate.kind());
+        return !Strings.CI.equals("local", this.delegate.kind());
     }
 
     private static boolean isBlank(String value) {
@@ -598,6 +601,7 @@ public class CachedKbSource implements KbSource, AutoCloseable {
                 }
             } catch (RuntimeException e) {
                 this.valid.set(false);
+                log.warn("KB cache lease renewal failed; marking lease invalid", e);
             }
         }
 
@@ -617,6 +621,7 @@ public class CachedKbSource implements KbSource, AutoCloseable {
                 CachedKbSource.this.cache.unlock(this.token);
             } catch (RuntimeException e) {
                 // 租约已失效，释放失败由服务端 TTL 收口。
+                log.warn("KB cache lease unlock failed during close; relying on lock TTL", e);
             }
         }
     }

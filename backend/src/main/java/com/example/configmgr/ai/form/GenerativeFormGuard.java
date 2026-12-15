@@ -7,8 +7,10 @@ import com.example.configmgr.ai.slot.TaskSlots;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.FrontendToolGuard;
 import com.example.configmgr.common.ErrorCodes;
+import com.example.configmgr.common.GraphemeText;
 import com.fasterxml.jackson.databind.JsonNode;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.RegExUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -166,7 +168,7 @@ public class GenerativeFormGuard implements FrontendToolGuard {
                     List.of("任务信息暂不可用，配置项是未知而不是缺失", "请稍后重试，不要据此生成新的选择动作"),
                     List.of());
         }
-        String known = slots.hasDefCodes() ? "已确定配置项：" + String.join(", ", slots.defCodes())
+        String known = slots.hasDefCodes() ? "已确定配置项：" + StringUtils.join(slots.defCodes(), ", ")
                 : "配置项选择由宿主选择卡完成";
         List<FormIssue> issues = List.of(FormIssue.form(FormIssueCodes.FORM_SLOT_ALREADY_KNOWN, known));
         List<String> reasons = List.of(known,
@@ -211,6 +213,7 @@ public class GenerativeFormGuard implements FrontendToolGuard {
         try {
             return AiJsonUtils.OBJECT_MAPPER.readTree(json);
         } catch (Exception ex) {
+            log.warn("generative_form JSON payload could not be parsed; treating as invalid", ex);
             return null;
         }
     }
@@ -222,8 +225,12 @@ public class GenerativeFormGuard implements FrontendToolGuard {
         if (text == null) {
             return "(空)";
         }
-        String flat = text.replaceAll("\\s+", " ").trim();
-        return flat.length() <= 200 ? flat : flat.substring(0, 200) + "…";
+        String flat = StringUtils.trim(RegExUtils.replaceAll(text, "\\s+", " "));
+        if (flat.length() <= 200) {
+            return flat;
+        }
+        int end = GraphemeText.precedingBoundary(flat, 200);
+        return StringUtils.left(flat, end) + "…";
     }
 
 }

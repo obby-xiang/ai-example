@@ -390,7 +390,8 @@ public class AiSessionPurgeService {
             registration = this.pendingStore.register(identity, sessionId, requestedPurgeId, actor,
                     System.currentTimeMillis());
         } catch (RuntimeException ex) {
-            log.warn("Session purge: pending registration failed, nothing deleted sessionId={}", sessionId, ex);
+            log.warn("Session purge: pending registration failed, nothing deleted sessionId={}",
+                    sessionId, safeLogThrowable(ex));
             return aborted(sessionId, requestedPurgeId, "pending", enumerationForFailure(sessionId, identity), ex);
         }
         String purgeId = registration.pending().purgeId();
@@ -421,7 +422,7 @@ public class AiSessionPurgeService {
         } catch (RuntimeException ex) {
             isRecordFailureQuietly(execution, "enumerate: " + safeFailure());
             log.warn("Session purge: enumeration failed, nothing deleted sessionId={} purgeId={}", sessionId,
-                    purgeId, ex);
+                    purgeId, safeLogThrowable(ex));
             return new DeletionPreparation(null,
                     aborted(sessionId, purgeId, "enumerate", enumerationForFailure(sessionId, identity), ex));
         }
@@ -432,7 +433,7 @@ public class AiSessionPurgeService {
         } catch (RuntimeException ex) {
             isRecordFailureQuietly(execution, "guard: " + safeFailure());
             log.warn("Session purge: guard arm failed, nothing deleted sessionId={} purgeId={}", sessionId,
-                    purgeId, ex);
+                    purgeId, safeLogThrowable(ex));
             return new DeletionPreparation(null, aborted(sessionId, purgeId, "guard", enumeration, ex));
         }
 
@@ -470,6 +471,8 @@ public class AiSessionPurgeService {
             enumeration = enumerate(sessionId);
         } catch (RuntimeException ex) {
             isRecordFailureQuietly(execution, "enumerate: " + safeFailure());
+            log.warn("Session purge: retry enumeration failed, nothing deleted sessionId={} purgeId={}",
+                    sessionId, purgeId, safeLogThrowable(ex));
             return aborted(sessionId, purgeId, "enumerate",
                     enumerationForFailure(sessionId, pending.identity()), ex);
         }
@@ -483,6 +486,8 @@ public class AiSessionPurgeService {
             return executeDeletionChecked(execution, purgeId, actor, enumeration);
         } catch (RuntimeException ex) {
             isRecordFailureQuietly(execution, "delete: " + safeFailure());
+            log.warn("Session purge: deletion aborted with unexpected failure sessionId={} purgeId={}",
+                    execution.sessionId(), purgeId, safeLogThrowable(ex));
             return aborted(execution.sessionId(), purgeId, "delete", enumeration, ex);
         }
     }
@@ -539,7 +544,7 @@ public class AiSessionPurgeService {
             return this.pendingStore.isFailureRecorded(execution.claim(), reason);
         } catch (RuntimeException ex) {
             log.warn("Session purge: failed to record failure on pending sessionId={} purgeId={} (pending kept, not disarmed)", execution.sessionId(),
-                    execution.purgeId(), ex);
+                    execution.purgeId(), safeLogThrowable(ex));
             return false;
         }
     }
@@ -578,12 +583,16 @@ public class AiSessionPurgeService {
         try {
             candidates.addAll(this.runStore.sessionRunIds(sessionId, MAX_ENUMERATED_RUNS));
         } catch (RuntimeException ex) {
+            log.warn("Session purge: failed to read session->run index, aborting enumeration sessionId={}",
+                    sessionId, safeLogThrowable(ex));
             throw new AiStateUnavailableException(
                     "Session purge enumeration: failed to read session->run index (fail-closed; aborted)", ex);
         }
         try {
             candidates.addAll(this.runStore.activeRunIdsStrict(sessionId, MAX_ENUMERATED_RUNS));
         } catch (RuntimeException ex) {
+            log.warn("Session purge: failed to read session active index, aborting enumeration sessionId={}",
+                    sessionId, safeLogThrowable(ex));
             throw new AiStateUnavailableException(
                     "Session purge enumeration: failed to read session active index (fail-closed; aborted)", ex);
         }
@@ -779,7 +788,8 @@ public class AiSessionPurgeService {
             }
             return out;
         } catch (RuntimeException ex) {
-            log.warn("Session purge existence pipeline failed; using ordered reads keyCount={}", keys.size(), ex);
+            log.warn("Session purge existence pipeline failed; using ordered reads keyCount={}", keys.size(),
+                    safeLogThrowable(ex));
             return null;
         }
     }
@@ -809,6 +819,8 @@ public class AiSessionPurgeService {
                     cancelled = true;
                 }
             } catch (RuntimeException ex) {
+                log.warn("Session purge: failed to cancel active run runId={}", run.runId(),
+                        safeLogThrowable(ex));
                 warnings.add("run[" + run.runId() + "]: 取消失败（" + safeFailure() + "）");
             }
             // 终帧读不可知时不能把"没读到"当成"没有终帧"，留给 deferred 重试。
@@ -859,6 +871,8 @@ public class AiSessionPurgeService {
             }
             return TerminalConvergence.CONVERGED;
         } catch (RuntimeException ex) {
+            log.warn("Session purge: terminal frame or snapshot convergence failed runId={}", runId,
+                    safeLogThrowable(ex));
             warnings.add("run[" + runId + "]: 终帧/快照收敛不可知（" + safeFailure() + "）");
             return TerminalConvergence.UNKNOWN;
         }
@@ -888,6 +902,7 @@ public class AiSessionPurgeService {
                         run.runId(), outcome);
             }
         } catch (RuntimeException ex) {
+            log.warn("Session purge: cancel finalize failed runId={}", run.runId(), safeLogThrowable(ex));
             warnings.add("run[" + run.runId() + "]: 取消收尾失败（" + safeFailure() + "）");
         }
     }
@@ -920,6 +935,8 @@ public class AiSessionPurgeService {
                     }
                 } catch (RuntimeException ex) {
                     anyActive = true;
+                    log.warn("Session purge: failed to read snapshot while awaiting terminal runId={}", run.runId(),
+                            safeLogThrowable(ex));
                     warnings.add("run[" + run.runId() + "]: 等待终态时读快照失败（" + safeFailure() + "）");
                 }
             }
@@ -960,6 +977,7 @@ public class AiSessionPurgeService {
                     }
                 }
             } catch (RuntimeException ex) {
+                log.warn("Session purge: failed to reload run status runId={}", run.runId(), safeLogThrowable(ex));
                 warnings.add("run[" + run.runId() + "]: 重读状态失败（保守按活跃处理）：" + safeFailure());
                 refreshed.add(run);
             }
@@ -999,6 +1017,7 @@ public class AiSessionPurgeService {
         try {
             this.chatMemoryRepository.deleteByConversationId(sessionId);
         } catch (RuntimeException ex) {
+            log.warn("Session purge: memory deletion failed sessionId={}", sessionId, safeLogThrowable(ex));
             errors.add("memory: " + safeFailure());
             deleted = false;
         }
@@ -1012,6 +1031,8 @@ public class AiSessionPurgeService {
                 }
             } catch (RuntimeException ex) {
                 // 判净这一步读不出来：不能当"已删净"（D3 的复核本身就是"不靠索引、看数据键"）。
+                log.warn("Session purge: memory residual verification failed sessionId={}", sessionId,
+                        safeLogThrowable(ex));
                 errors.add("memory: 删后残留复核失败（无法确认已删净，可重试）：" + safeFailure());
                 known = false;
             }
@@ -1076,6 +1097,8 @@ public class AiSessionPurgeService {
             armed = this.guard.isArmed(sessionId);
         } catch (RuntimeException ex) {
             isRecordFailureQuietly(execution, "verify guard: " + safeFailure());
+            log.warn("Session purge: guard verification failed sessionId={} purgeId={}", sessionId, purgeId,
+                    safeLogThrowable(ex));
             return new MemoryVerify(false, List.of("guard: 状态不可知（fail-closed，不删）：" + safeFailure()));
         }
         if (!armed) {
@@ -1096,6 +1119,8 @@ public class AiSessionPurgeService {
             }
         } catch (RuntimeException ex) {
             isRecordFailureQuietly(execution, "memory verify: " + safeFailure());
+            log.warn("Session purge: memory re-verify failed sessionId={} purgeId={}", sessionId, purgeId,
+                    safeLogThrowable(ex));
             return new MemoryVerify(false, List.of("pending: 复核失败（保留 pending 以便重试）：" + safeFailure()));
         }
         log.info("Session purge: memory re-verify completed (crash residue compensation) sessionId={} purgeId={}", sessionId, purgeId);
@@ -1124,6 +1149,7 @@ public class AiSessionPurgeService {
         try {
             targets = ObjectUtils.getIfNull(knownStaging, () -> stagingKeys(sessionId));
         } catch (RuntimeException ex) {
+            log.warn("Session purge: staging index read failed sessionId={}", sessionId, safeLogThrowable(ex));
             errors.add("memory: staging 索引读取失败（未删净，可重试）：" + safeFailure());
             return new StagingClear(false, List.of());
         }
@@ -1148,6 +1174,8 @@ public class AiSessionPurgeService {
             } catch (PurgeBudgetExceededException | IllegalStateException ex) {
                 throw ex;
             } catch (RuntimeException ex) {
+                log.warn("Session purge: staging key batch deletion failed sessionId={} batchCount={}",
+                        sessionId, batch.size(), safeLogThrowable(ex));
                 errors.add("memory: staging 批量删除失败（结果不可知，可重试）：" + safeFailure());
                 remaining.addAll(batch);
             }
@@ -1181,6 +1209,8 @@ public class AiSessionPurgeService {
                 latest = this.runStore.get(target.runId());
             } catch (RuntimeException ex) {
                 // 读不出来就保守地不删（13 键删一半比延后更糟）；重试时再判。
+                log.warn("Session purge: run status unreadable, deferring deletion runId={}", target.runId(),
+                        safeLogThrowable(ex));
                 deferred.add(new DeferredView(target.runId(), target.status(), "STATUS_UNREADABLE"));
                 runViews.add(new RunView(target.runId(), target.status(), true, false, true));
                 errors.add("run[" + target.runId() + "]: 读状态失败（" + safeFailure() + "）");
@@ -1217,6 +1247,7 @@ public class AiSessionPurgeService {
             this.runStore.deleteRun(target.runId());
             runViews.add(new RunView(target.runId(), status, false, true, false));
         } catch (RuntimeException ex) {
+            log.warn("Session purge: failed to delete run keys runId={}", target.runId(), safeLogThrowable(ex));
             errors.add("run[" + target.runId() + "]: 13 键删除失败（可重试）：" + safeFailure());
             runViews.add(new RunView(target.runId(), status, false, false, false));
         }
@@ -1234,6 +1265,8 @@ public class AiSessionPurgeService {
                 }
             }
         } catch (RuntimeException ex) {
+            log.warn("Session purge: export filter draft deletion failed sessionId={} runId={}",
+                    sessionId, runId, safeLogThrowable(ex));
             errors.add("run[" + runId + "]: export filter draft deletion failed (retryable): " + safeFailure());
         }
     }
@@ -1269,6 +1302,7 @@ public class AiSessionPurgeService {
                 errors.add("run[" + runId + "]: 观测/帧附加键删除回包不完整（可重试）");
             }
         } catch (RuntimeException ex) {
+            log.warn("Session purge: observability key deletion failed runId={}", runId, safeLogThrowable(ex));
             errors.add("run[" + runId + "]: 观测/帧附加键删除结果不可知（可重试）：" + safeFailure());
         }
     }
@@ -1306,6 +1340,8 @@ public class AiSessionPurgeService {
                     errors.add(key.label() + "[" + key.key() + "]: 删除后仍有 transcript 残留（可重试）");
                 }
             } catch (RuntimeException ex) {
+                log.warn("Session purge: transcript residue verification failed label={} sessionId={}",
+                        key.label(), sessionId, safeLogThrowable(ex));
                 errors.add(key.label() + "[" + key.key() + "]: transcript 删后复核失败（可重试）：" + safeFailure());
             }
         }
@@ -1348,6 +1384,8 @@ public class AiSessionPurgeService {
                     return null;
                 });
             } catch (RuntimeException ex) {
+                log.warn("Session purge: typed key deletion pipeline failed batchCount={}", batch.size(),
+                        safeLogThrowable(ex));
                 for (TypedKey target : batch) {
                     errors.add(target.label() + "[" + target.key() + "]: TYPE+DEL 结果不可知（可重试）："
                             + safeFailure());
@@ -1435,6 +1473,8 @@ public class AiSessionPurgeService {
             }
             recordDeleted = BooleanUtils.isTrue(this.redis.delete(recordKey));
         } catch (RuntimeException ex) {
+            log.warn("Session purge: session anchor deletion failed sessionId={}", execution.sessionId(),
+                    safeLogThrowable(ex));
             errors.add("session: " + safeFailure());
         }
         return new SessionView(session.currentDeleted(), recordDeleted);
@@ -1460,6 +1500,8 @@ public class AiSessionPurgeService {
                 currentDeleted = BooleanUtils.isTrue(this.redis.delete(currentKey));
             }
         } catch (RuntimeException ex) {
+            log.warn("Session purge: session current discovery key deletion failed sessionId={}", sessionId,
+                    safeLogThrowable(ex));
             errors.add("sessionCurrent: " + safeFailure());
         }
         deleteKeyIfType(execution, this.runStore.sessionRunsKey(sessionId), DataType.SET, errors, warnings,
@@ -1527,6 +1569,8 @@ public class AiSessionPurgeService {
             retained = this.guard.isRetainedOrArmedIfOwner(sessionId, purgeId, actor, guardTtl());
         } catch (RuntimeException ex) {
             retained = false;
+            log.warn("Session purge: guard ownership verification failed sessionId={} purgeId={}",
+                    sessionId, purgeId, safeLogThrowable(ex));
             errors.add("guard: 收尾失败（fail-closed，保留 pending）：" + safeFailure());
         }
         if (retained) {
@@ -1536,6 +1580,8 @@ public class AiSessionPurgeService {
                     errors.add("pending: 已被另一轮销毁接管，未排程记忆复核");
                 }
             } catch (RuntimeException ex) {
+                log.warn("Session purge: memory verification scheduling failed sessionId={} purgeId={}",
+                        sessionId, purgeId, safeLogThrowable(ex));
                 errors.add("pending: 记忆复核排程失败（保留 pending 以便重试）：" + safeFailure());
             }
         } else if (errors.isEmpty()) {
@@ -1565,6 +1611,37 @@ public class AiSessionPurgeService {
 
     private static String safeFailure() {
         return "操作失败";
+    }
+
+    /**
+     * 日志用安全异常投影：只保留异常链的简单类名与调用栈，不输出可能含内部地址/键名的原始消息。
+     */
+    private static Throwable safeLogThrowable(RuntimeException error) {
+        return new SanitizedPurgeFailure(error);
+    }
+
+    private static final class SanitizedPurgeFailure extends RuntimeException {
+
+        private SanitizedPurgeFailure(Throwable source) {
+            super(summaryOf(source));
+            setStackTrace(source.getStackTrace());
+        }
+
+        private static String summaryOf(Throwable source) {
+            StringBuilder chain = new StringBuilder();
+            Throwable current = source;
+            int depth = 0;
+            while (current != null && depth < 5 && chain.length() < 256) {
+                if (chain.length() > 0) {
+                    chain.append(" <- ");
+                }
+                String simpleName = current.getClass().getSimpleName();
+                chain.append(StringUtils.isBlank(simpleName) ? current.getClass().getName() : simpleName);
+                current = current.getCause();
+                depth++;
+            }
+            return chain.toString();
+        }
     }
 
     /**

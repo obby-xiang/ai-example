@@ -1,6 +1,7 @@
 package com.example.configmgr.data.service;
 
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 
 import java.util.List;
 import java.util.Locale;
@@ -30,7 +31,7 @@ import java.util.Set;
 public final class ConditionOperators {
 
     /**
-     * 算子枚举：{@code wire} = 线上大写名，{@code takesValue} = 是否必须带值，{@code zh/en} = 人读标签。
+     * 算子枚举：{@code wire} = 线上大写名，{@code hasValue} = 是否必须带值，{@code zh/en} = 人读标签。
      */
     public enum Operator {
         EQ(true, "等于", "equals"),
@@ -46,20 +47,20 @@ public final class ConditionOperators {
         LT(true, "小于", "less than"),
         LTE(true, "小于等于", "less than or equal");
 
-        private final boolean takesValue;
+        private final boolean hasValue;
 
         private final String zh;
 
         private final String en;
 
-        Operator(boolean takesValue, String zh, String en) {
-            this.takesValue = takesValue;
+        Operator(boolean hasValue, String zh, String en) {
+            this.hasValue = hasValue;
             this.zh = zh;
             this.en = en;
         }
 
-        public boolean takesValue() {
-            return this.takesValue;
+        public boolean hasValue() {
+            return this.hasValue;
         }
 
         public String label(boolean english) {
@@ -91,8 +92,8 @@ public final class ConditionOperators {
     public static final String JOINED_NAMES = "EQ/NE/CONTAINS/LIKE/STARTS_WITH/IN/EMPTY/NOT_EMPTY/GT/GTE/LT/LTE";
 
     static {
-        String joined = String.join("/", NAMES);
-        if (!JOINED_NAMES.equals(joined)) {
+        String joined = StringUtils.join(NAMES, "/");
+        if (!Strings.CS.equals(JOINED_NAMES, joined)) {
             throw new IllegalStateException("Operator registry differs from description constant: JOINED_NAMES="
                     + JOINED_NAMES + ", registry=" + joined);
         }
@@ -108,13 +109,13 @@ public final class ConditionOperators {
         if (StringUtils.isBlank(operator)) {
             return false;
         }
-        return NAME_SET.contains(operator.trim().toUpperCase(Locale.ROOT));
+        return NAME_SET.contains(StringUtils.upperCase(StringUtils.trim(operator), Locale.ROOT));
     }
 
     /**
      * 该算子是否必须带值（未知算子在调用方已拒绝，这里按"有值"处理不构成放宽面）。
      */
-    public static boolean takesValue(String operator) {
+    public static boolean hasValue(String operator) {
         return !VALUELESS.contains(normalize(operator));
     }
 
@@ -124,7 +125,7 @@ public final class ConditionOperators {
     public static String label(String operator, boolean english) {
         String normalized = normalize(operator);
         for (Operator registered : OPERATORS) {
-            if (registered.name().equals(normalized)) {
+            if (Strings.CS.equals(registered.name(), normalized)) {
                 return registered.label(english);
             }
         }

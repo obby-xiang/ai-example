@@ -1,7 +1,12 @@
 package com.example.configmgr.config;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.example.configmgr.ai.web.AiController;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
@@ -143,6 +148,40 @@ class CorsExposedHeadersTest {
 		assertThatThrownBy(() -> WebConfig.corsConfiguration("http://*.blogspot.com"))
 			.isInstanceOf(IllegalStateException.class)
 			.hasMessageContaining("credentials");
+	}
+
+	@Test
+	void unparsableHostSuffixWarningDoesNotLeakOriginButRejectionResultIsUnchanged() {
+		String internalOrigin = "https://*.tenant-secret-host!bad.example.com";
+		ListAppender<ILoggingEvent> appender = new ListAppender<>();
+		appender.start();
+		Logger logger = (Logger) LoggerFactory.getLogger(WebConfig.class);
+		logger.addAppender(appender);
+		try {
+			assertThatThrownBy(() -> WebConfig.corsConfiguration(internalOrigin))
+				.as("原拒绝行为不变：仍按 any-host pattern 拒绝并保留既有异常文案")
+				.isInstanceOf(IllegalStateException.class)
+				.hasMessageContaining("credentials")
+				.hasMessageContaining(internalOrigin);
+
+			assertThat(appender.list).as("不可解析 host suffix 必须记录 WARN").isNotEmpty();
+			ILoggingEvent warn = appender.list.getFirst();
+			assertThat(warn.getLevel()).isEqualTo(Level.WARN);
+			assertThat(warn.getFormattedMessage())
+				.as("日志不得输出完整 origin/host 或内部地址")
+				.doesNotContain(internalOrigin)
+				.doesNotContain("tenant-secret-host")
+				.doesNotContain("!bad")
+				.doesNotContain("https://");
+			assertThat(warn.getThrowableProxy()).as("不得记录原始 Throwable").isNull();
+
+			assertThat(WebConfig.corsConfiguration(WebConfig.DEFAULT_ALLOWED_ORIGINS).getAllowedOriginPatterns())
+				.as("有效 CORS 配置语义不变")
+				.containsExactly("http://localhost:*", "http://127.0.0.1:*");
+		} finally {
+			logger.detachAppender(appender);
+			appender.stop();
+		}
 	}
 
 }

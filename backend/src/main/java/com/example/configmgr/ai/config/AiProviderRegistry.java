@@ -2,6 +2,7 @@ package com.example.configmgr.ai.config;
 
 import com.example.configmgr.ai.config.db.AiSetting;
 import com.example.configmgr.ai.gate.SpToolCallingManager;
+import com.example.configmgr.common.GraphemeText;
 import io.micrometer.observation.ObservationRegistry;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -575,7 +576,7 @@ public class AiProviderRegistry {
 
     private void applyDouble(String settingKey, String raw, Consumer<Double> setter) {
         try {
-            double value = Double.parseDouble(raw.trim());
+            double value = Double.parseDouble(StringUtils.trim(raw));
             if (!Double.isFinite(value)) {
                 throw new NumberFormatException("non-finite value");
             }
@@ -588,7 +589,7 @@ public class AiProviderRegistry {
 
     private void applyMaxTokens(String settingKey, String raw, Consumer<Integer> setter) {
         try {
-            int value = Integer.parseInt(raw.trim());
+            int value = Integer.parseInt(StringUtils.trim(raw));
             if (value <= 0) {
                 throw new NumberFormatException("must be a positive integer");
             }
@@ -601,6 +602,10 @@ public class AiProviderRegistry {
 
     private static String abbreviate(String raw) {
         String text = StringUtils.trimToEmpty(raw);
-        return text.length() <= 32 ? text : text.substring(0, 32) + "…";
+        if (StringUtils.length(text) <= 32) {
+            return text;
+        }
+        int end = GraphemeText.precedingBoundary(text, 32);
+        return StringUtils.left(text, end) + "…";
     }
 }

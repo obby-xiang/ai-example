@@ -3,6 +3,7 @@ package com.example.configmgr.ai.kb;
 import com.example.configmgr.ai.tool.PromptDelimiters;
 import com.example.configmgr.common.GraphemeText;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 
 import java.text.Normalizer;
 import java.util.ArrayList;
@@ -106,7 +107,7 @@ public final class KbText {
      */
     public static String normalizeTerm(String raw) {
         String text = Normalizer.normalize(StringUtils.defaultString(raw), Normalizer.Form.NFKC);
-        return StringUtils.normalizeSpace(text).toLowerCase();
+        return StringUtils.lowerCase(StringUtils.normalizeSpace(text));
     }
 
     /**
@@ -120,13 +121,13 @@ public final class KbText {
         if (text.isEmpty()) {
             return "";
         }
-        String lower = text.toLowerCase();
+        String lower = StringUtils.lowerCase(text);
         int hit = -1;
         for (String term : terms) {
             if (StringUtils.isBlank(term)) {
                 continue;
             }
-            int idx = lower.indexOf(term.toLowerCase());
+            int idx = Strings.CS.indexOf(lower, StringUtils.lowerCase(term));
             if (idx >= 0 && (hit < 0 || idx < hit)) {
                 hit = idx;
             }
@@ -135,7 +136,7 @@ public final class KbText {
         int end = windowEnd(start, maxChars, text.length());
         start = GraphemeText.precedingBoundary(text, start);
         end = Math.max(start, GraphemeText.precedingBoundary(text, end));
-        String window = text.substring(start, end).strip();
+        String window = StringUtils.strip(StringUtils.substring(text, start, end));
         String prefix = start > 0 ? "…" : "";
         String suffix = end < text.length() ? "…" : "";
         return prefix + window + suffix;
@@ -160,7 +161,7 @@ public final class KbText {
             String original = cleaned;
             int end = GraphemeText.precedingBoundary(original, budget);
             String marker = TRUNCATION_MARKER + "原 " + original.length() + " 字符，仅前 " + end + " 字符]";
-            cleaned = original.substring(0, end) + marker;
+            cleaned = StringUtils.left(original, end) + marker;
         }
         return head + cleaned + tail;
     }
@@ -196,7 +197,7 @@ public final class KbText {
         if (cleaned.length() > MAX_RESULT_CHARS) {
             String original = cleaned;
             int end = GraphemeText.precedingBoundary(original, MAX_RESULT_CHARS - 48);
-            cleaned = original.substring(0, end)
+            cleaned = StringUtils.left(original, end)
                     + "\n…[知识结果已截断：原 " + original.length() + " 字符]";
         }
         return cleaned;
@@ -214,7 +215,7 @@ public final class KbText {
             if (StringUtils.isBlank(term)) {
                 continue;
             }
-            String trimmed = term.strip();
+            String trimmed = StringUtils.strip(term);
             if (!out.contains(trimmed)) {
                 out.add(trimmed);
             }

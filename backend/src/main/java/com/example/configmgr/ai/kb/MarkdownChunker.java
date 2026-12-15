@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.kb;
 
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -85,9 +86,10 @@ public final class MarkdownChunker {
                 if (lineEnd < 0) {
                     lineEnd = content.length();
                 }
-                String line = content.substring(pos, lineEnd);
-                String trimmed = line.stripLeading();
-                boolean fenceLine = trimmed.startsWith("```") || trimmed.startsWith("~~~");
+                String line = StringUtils.substring(content, pos, lineEnd);
+                String trimmed = StringUtils.stripStart(line, null);
+                boolean fenceLine = Strings.CS.startsWith(trimmed, "```")
+                        || Strings.CS.startsWith(trimmed, "~~~");
                 if (this.inFence) {
                     appendFenceLine(line, trimmed, fenceLine);
                 } else if (fenceLine) {
@@ -111,8 +113,8 @@ public final class MarkdownChunker {
 
         private void appendFenceLine(String line, String trimmed, boolean fenceLine) {
             this.fence.append(line).append('\n');
-            if (fenceLine && trimmed.startsWith(this.fenceMarker)
-                    && trimmed.substring(this.fenceMarker.length()).isBlank()) {
+            if (fenceLine && Strings.CS.startsWith(trimmed, this.fenceMarker)
+                    && StringUtils.isBlank(Strings.CS.removeStart(trimmed, this.fenceMarker))) {
                 this.blocks.add(new Block(this.fence.toString(), this.fenceStartLine));
                 this.fence.setLength(0);
                 this.inFence = false;
@@ -124,13 +126,13 @@ public final class MarkdownChunker {
             flushTable(this.blocks, this.table, this.tableStart);
             this.table = null;
             this.inFence = true;
-            this.fenceMarker = trimmed.startsWith("```") ? "```" : "~~~";
+            this.fenceMarker = Strings.CS.startsWith(trimmed, "```") ? "```" : "~~~";
             this.fenceStartLine = pos;
             this.fence.append(line).append('\n');
         }
 
         private void appendRegularLine(String line, String trimmed, int pos, int lineEnd) {
-            if (trimmed.startsWith("|")) {
+            if (Strings.CS.startsWith(trimmed, "|")) {
                 flushParagraph(this.blocks, this.paragraph, this.paragraphStart);
                 if (this.table == null) {
                     this.table = new StringBuilder();
@@ -196,7 +198,7 @@ public final class MarkdownChunker {
                                  int[] bufferStart, Block block, int maxChars) {
         if (block.text.length() > maxChars) {
             flush(out, docId, path, buffer, bufferStart);
-            List<String> pieces = block.text.stripLeading().startsWith("|")
+            List<String> pieces = Strings.CS.startsWith(StringUtils.stripStart(block.text, null), "|")
                     ? splitTable(block.text, maxChars)
                     : splitLong(block.text, maxChars);
             for (String piece : pieces) {
@@ -246,8 +248,8 @@ public final class MarkdownChunker {
                     cut = punctuation + 1;
                 }
             }
-            pieces.add(rest.substring(0, cut).stripTrailing());
-            rest = rest.substring(cut);
+            pieces.add(StringUtils.stripEnd(StringUtils.left(rest, cut), null));
+            rest = StringUtils.substring(rest, cut);
         }
         if (!rest.isBlank()) {
             pieces.add(rest);
@@ -367,8 +369,8 @@ public final class MarkdownChunker {
     }
 
     private static Heading parseHeadingOrNull(String line) {
-        String stripped = line.stripLeading();
-        if (!stripped.startsWith("#")) {
+        String stripped = StringUtils.stripStart(line, null);
+        if (!Strings.CS.startsWith(stripped, "#")) {
             return null;
         }
         int level = 0;
@@ -378,9 +380,9 @@ public final class MarkdownChunker {
         if (level > 6 || level >= stripped.length() || !Character.isWhitespace(stripped.charAt(level))) {
             return null;
         }
-        String title = stripped.substring(level).strip();
-        while (title.endsWith("#")) {
-            title = title.substring(0, title.length() - 1).strip();
+        String title = StringUtils.strip(Strings.CS.removeStart(stripped, StringUtils.repeat("#", level)));
+        while (Strings.CS.endsWith(title, "#")) {
+            title = StringUtils.strip(Strings.CS.removeEnd(title, "#"));
         }
         if (title.isEmpty()) {
             return null;
@@ -398,17 +400,18 @@ public final class MarkdownChunker {
             if (lineEnd < 0) {
                 lineEnd = content.length();
             }
-            String line = content.substring(pos, lineEnd);
-            String trimmed = line.stripLeading();
-            boolean fenceLine = trimmed.startsWith("```") || trimmed.startsWith("~~~");
+            String line = StringUtils.substring(content, pos, lineEnd);
+            String trimmed = StringUtils.stripStart(line, null);
+            boolean fenceLine = Strings.CS.startsWith(trimmed, "```")
+                    || Strings.CS.startsWith(trimmed, "~~~");
             if (inFence) {
-                if (fenceLine && trimmed.startsWith(marker)
-                        && trimmed.substring(marker.length()).isBlank()) {
+                if (fenceLine && Strings.CS.startsWith(trimmed, marker)
+                        && StringUtils.isBlank(Strings.CS.removeStart(trimmed, marker))) {
                     inFence = false;
                 }
             } else if (fenceLine) {
                 inFence = true;
-                marker = trimmed.startsWith("```") ? "```" : "~~~";
+                marker = Strings.CS.startsWith(trimmed, "```") ? "```" : "~~~";
             } else {
                 Heading heading = parseHeadingOrNull(line);
                 if (heading != null) {

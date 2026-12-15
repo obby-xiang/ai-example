@@ -26,7 +26,7 @@ import java.util.Set;
  * 就绪判定（{@code GET /health/ready} 的唯一取数点）。
  *
  * <h2>ready 查什么（硬依赖 vs 降级维度）</h2>
- * <b>硬依赖</b>（{@link ReadinessProbe#required()} 为 true，任一 DOWN ⇒ 503 / LB 摘流）：
+ * <b>硬依赖</b>（{@link ReadinessProbe#isRequired()} 为 true，任一 DOWN ⇒ 503 / LB 摘流）：
  * <ul>
  * <li>{@code db}：数据库（一库多实例形态下的唯一共享真源）；</li>
  * <li>{@code storage}：文件存储目录（上传/导出/知识库语料的落点）；</li>
@@ -38,7 +38,7 @@ import java.util.Set;
  * 但业务面（配置目录/数据/任务/导出）仍可服务；把 Redis 算进 ready 会在一次 Redis 抖动时
  * 让统一代理把所有实例一起摘掉（见 {@link RedisReadinessProbe} 类注）。</li>
  * </ul>
- * 分级由探针自己声明（{@link ReadinessProbe#required()}），本类<b>不按名字特判</b>。
+ * 分级由探针自己声明（{@link ReadinessProbe#isRequired()}），本类<b>不按名字特判</b>。
  *
  * <h2>有界执行</h2>
  * 所有探针经 {@link ReadinessProbeRunner} 在固定容量 daemon 线程池里并发执行，共享一个总时限；
@@ -161,10 +161,10 @@ public class ReadinessService {
                 if (result.detail() != null) {
                     entry.put("detail", result.detail());
                 }
-                entry.put("required", probe == null || probe.required());
+                entry.put("required", probe == null || probe.isRequired());
                 checks.put(name, entry);
                 if (!result.up()) {
-                    if (probe != null && !probe.required()) {
+                    if (probe != null && !probe.isRequired()) {
                         degraded.add(name);
                         // 能力面由探针自己声明（不是"任意降级维度都算 AI 降级"）
                         if (probe.capability() != null) {

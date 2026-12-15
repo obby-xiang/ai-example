@@ -27,8 +27,18 @@ public class ResourceNotFoundException extends RuntimeException {
         Objects.requireNonNull(message, "message must not be null");
     }
 
+    public ResourceNotFoundException(@NonNull String code, @NonNull String message, Throwable cause) {
+        super(message, cause);
+        this.code = Objects.requireNonNull(code, "code must not be null");
+        Objects.requireNonNull(message, "message must not be null");
+    }
+
     public static ResourceNotFoundException of(String entity, Object id) {
         return new ResourceNotFoundException(entity + " not found: " + id);
+    }
+
+    public static ResourceNotFoundException of(String entity, Object id, Throwable cause) {
+        return new ResourceNotFoundException(DEFAULT_CODE, entity + " not found: " + id, cause);
     }
 
     public String getCode() {

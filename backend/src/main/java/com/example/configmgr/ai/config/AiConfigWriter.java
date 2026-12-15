@@ -354,7 +354,7 @@ public class AiConfigWriter {
     }
 
     private KeyMaterial providerKey(ProviderCommand command, AiProvider existing) {
-        if (Boolean.TRUE.equals(command.clearKey())) {
+        if (BooleanUtils.isTrue(command.clearKey())) {
             return KeyMaterial.cleared();
         }
         if (trimToNull(command.apiKey()) != null) {
@@ -454,11 +454,11 @@ public class AiConfigWriter {
             model.setDisplayName(StringUtils.isNotBlank(command.displayName()) ? command.displayName().trim() : modelId);
             model.setMaxContext(command.maxContext() == null ? null : maxContext);
             model.setMaxOutput(command.maxOutput() == null ? null : maxOutput);
-            model.setSupportsToolCalling(Boolean.TRUE.equals(command.supportsToolCalling()));
-            model.setSupportsReasoning(Boolean.TRUE.equals(command.supportsReasoning()));
+            model.setSupportsToolCalling(BooleanUtils.isTrue(command.supportsToolCalling()));
+            model.setSupportsReasoning(BooleanUtils.isTrue(command.supportsReasoning()));
             model.setRequestExtraBody(requestExtraBodyJson(command.requestExtraBody()));
             model.setEnabled(BooleanUtils.isNotFalse(command.enabled()));
-            model.setDefault(Boolean.TRUE.equals(command.isDefault()));
+            model.setDefault(BooleanUtils.isTrue(command.isDefault()));
             model.setSortOrder(ObjectUtils.getIfNull(command.sortOrder(), 0));
             if (model.isDefault()) {
                 clearDefaultFlag(providerId, null);
@@ -502,7 +502,9 @@ public class AiConfigWriter {
         try {
             return ProtocolJson.WRITER.writeValueAsString(requestExtraBody);
         } catch (JsonProcessingException ex) {
-            throw invalidParam("requestExtraBody must be serializable as a JSON object");
+            AiConfigException error = invalidParam("requestExtraBody must be serializable as a JSON object");
+            error.initCause(ex);
+            throw error;
         }
     }
 
@@ -860,13 +862,13 @@ public class AiConfigWriter {
         }
         try {
             URI uri = new URI(baseUrl.trim());
-            String scheme = StringUtils.defaultString(uri.getScheme())
-                    .toLowerCase(Locale.ROOT);
-            String host = StringUtils.defaultString(uri.getHost())
-                    .toLowerCase(Locale.ROOT);
+            String scheme = StringUtils.lowerCase(StringUtils.defaultString(uri.getScheme()), Locale.ROOT);
+            String host = StringUtils.lowerCase(StringUtils.defaultString(uri.getHost()), Locale.ROOT);
             int port = uri.getPort() == -1 ? defaultPort(scheme) : uri.getPort();
             return scheme + "://" + host + ":" + port;
         } catch (URISyntaxException ex) {
+            log.warn("configured base URL is not a valid URI; using trimmed value for origin comparison (reason={} index={})",
+                    ex.getReason(), ex.getIndex());
             return baseUrl.trim();
         }
     }
