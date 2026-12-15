@@ -35,6 +35,8 @@ public class B1TestFactStore extends ConversationFactStore {
 
     private final List<PendingCardFact> appendedPending = new ArrayList<>();
 
+    private volatile boolean degraded;
+
     public B1TestFactStore() {
         super(null, new AiProperties(), Clock.systemUTC(),
                 org.mockito.Mockito.mock(com.example.configmgr.ai.session.SessionDueIndex.class));
@@ -48,6 +50,11 @@ public class B1TestFactStore extends ConversationFactStore {
         this.pending.clear();
         this.appendedTurns.clear();
         this.appendedPending.clear();
+        this.degraded = false;
+    }
+
+    public void setDegraded(boolean degraded) {
+        this.degraded = degraded;
     }
 
     @Override
@@ -59,7 +66,7 @@ public class B1TestFactStore extends ConversationFactStore {
         Instant now = Instant.now();
         long epoch = current.stream().mapToLong(TurnFact::epoch).max().orElse(0L) + 1L;
         return new ConversationSnapshot(conversationId, 1L, 101L, now, now, now,
-                "ACTIVE", 1, epoch, current, null, List.of());
+                "ACTIVE", 1, epoch, current, null, List.of(), this.degraded);
     }
 
     @Override

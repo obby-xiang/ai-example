@@ -2360,6 +2360,7 @@ public class AiController {
                 .mapToInt(turn -> turn.messages().size()).sum()));
         body.put("hasMore", limit > 0 && from > 0);
         body.put("revision", snapshot.epoch());
+        body.put("degraded", snapshot.degraded());
         if (limit > 0 && from > 0 && !pageTurns.isEmpty()) {
             body.put("nextCursor", pageTurns.getFirst().turnSeq());
         }

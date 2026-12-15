@@ -15,6 +15,7 @@ import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.data.redis.core.ZSetOperations;
 import org.springframework.data.redis.core.script.RedisScript;
 import org.mockito.ArgumentCaptor;
+import org.mockito.invocation.InvocationOnMock;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -86,10 +87,36 @@ class ConversationFactStoreActivityTest {
         when(this.valueOps.setIfAbsent(eq(ConversationFactStore.throttleKey(CID)), anyString(), any()))
                 .thenReturn(true);
         when(this.zsetOps.range(ConversationFactStore.turnsKey(CID), 0L, 63L)).thenReturn(Set.of());
-        doReturn(List.of(0L, EXPIRES_MS, 0L)).when(this.redis)
+        when(this.zsetOps.zCard(ConversationFactStore.turnsKey(CID))).thenReturn(0L);
+        doAnswer(invocation -> okResult(invocation, EXPIRES_MS, 0L)).when(this.redis)
                 .execute(any(RedisScript.class), anyList(), any(Object[].class));
         this.store = new ConversationFactStore(this.redis, new AiProperties(),
                 Clock.fixed(Instant.parse("2030-01-01T00:00:00Z"), ZoneOffset.UTC));
+    }
+
+    private static List<Long> okResult(InvocationOnMock invocation, long expiresAt, long advanced) {
+        List<?> keys = invocation.getArgument(1);
+        return okResult(0L, expiresAt, advanced, keys.size());
+    }
+
+    private static List<Long> okResult(long code, long expiresAt, long advanced, int keyCount) {
+        List<Long> result = new ArrayList<>(3 + keyCount);
+        result.add(code);
+        result.add(expiresAt);
+        result.add(advanced);
+        for (int i = 0; i < keyCount; i++) {
+            result.add(0L);
+        }
+        return result;
+    }
+
+    private static Object[] scriptArgs(org.mockito.invocation.InvocationOnMock invocation) {
+        Object[] all = invocation.getArguments();
+        Object[] tail = java.util.Arrays.copyOfRange(all, 2, all.length);
+        if (tail.length == 1 && tail[0] instanceof Object[] nested) {
+            return nested;
+        }
+        return tail;
     }
 
     @AfterEach
@@ -118,7 +145,7 @@ class ConversationFactStoreActivityTest {
     @Test
     void renewedTouchReportsAdvancedAndActualDeadline() {
         long actual = REDIS_NOW.plusSeconds(108000).toEpochMilli();
-        doReturn(List.of(0L, actual, 1L)).when(this.redis)
+        doAnswer(invocation -> okResult(invocation, actual, 1L)).when(this.redis)
                 .execute(any(RedisScript.class), anyList(), any(Object[].class));
 
         ConversationFactStore.TouchResult result = this.store.touchActivity(CID, REDIS_NOW, REDIS_NOW);
@@ -137,7 +164,7 @@ class ConversationFactStoreActivityTest {
 
     @Test
     void missingOrNakedOrPartialTtlCodesFailClosed() {
-        for (long code : new long[] { -1L, -2L, -4L, -5L, -6L }) {
+        for (long code : new long[] { -1L, -2L, -4L, -5L, -6L, -8L }) {
             doReturn(List.of(code, EXPIRES_MS, 0L)).when(this.redis)
                     .execute(any(RedisScript.class), anyList(), any(Object[].class));
             assertThatThrownBy(() -> this.store.touchActivity(CID, REDIS_NOW, REDIS_NOW))
@@ -157,7 +184,7 @@ class ConversationFactStoreActivityTest {
                     && touchCalls.incrementAndGet() == 1) {
                 throw new IllegalStateException("script boom");
             }
-            return List.of(0L, EXPIRES_MS, 1L);
+            return okResult(invocation, EXPIRES_MS, 1L);
         });
         SessionDueIndex due = mock(SessionDueIndex.class);
         when(due.rescheduleForward(eq(CID), any(Instant.class))).thenReturn(true);
@@ -177,7 +204,7 @@ class ConversationFactStoreActivityTest {
     void dueFailureReleasesThrottleAndImmediateRetryThroughService() {
         AtomicReference<String> lock = new AtomicReference<>();
         statefulThrottle(lock);
-        stubActivityAndRelease(lock, invocation -> List.of(0L, EXPIRES_MS, 1L));
+        stubActivityAndRelease(lock, invocation -> okResult(invocation, EXPIRES_MS, 1L));
         SessionDueIndex due = mock(SessionDueIndex.class);
         AtomicInteger dueCalls = new AtomicInteger();
         doAnswer(invocation -> {
@@ -260,41 +287,248 @@ class ConversationFactStoreActivityTest {
     }
 
     @Test
-    void renewedFirstBatchIsNotDowngradedByLaterBatchesWith65Turns() {
-        assertRenewedAcrossBatches(65);
+    void renewedWith65TurnsUsesTwoBatchedScriptsWithSixtyFourTurnKeysFirst() {
+        List<BatchCall> calls = captureBatchedRenewal(65);
+
+        assertThat(calls).hasSize(2);
+        assertThat(calls.get(0).keys()).hasSize(3 + 64 + 6);
+        assertThat(calls.get(1).keys()).hasSize(3 + 1);
+        assertThat(calls.get(0).keys()).contains(
+                ConversationFactStore.turnKey(CID, "turn-0"),
+                ConversationFactStore.turnKey(CID, "turn-63"));
+        assertThat(calls.get(0).keys()).doesNotContain(ConversationFactStore.turnKey(CID, "turn-64"));
+        assertThat(calls.get(1).keys()).containsExactly(
+                ConversationFactStore.metaKey(CID),
+                ConversationFactStore.turnsKey(CID),
+                ConversationFactStore.guardKey(CID),
+                ConversationFactStore.turnKey(CID, "turn-64"));
+        assertThat(calls.get(0).keys()).containsAll(optionalKeys());
+        assertThat(calls.get(1).keys()).doesNotContainAnyElementsOf(optionalKeys());
+        assertThat(calls.get(0).args()[5]).isEqualTo("64");
+        assertThat(calls.get(1).args()[5]).isEqualTo("1");
+        assertThat(calls.get(0).args()[6]).isEqualTo("65");
+        assertThat(calls.get(1).args()[6]).isEqualTo("65");
+        verify(this.zsetOps, times(1)).zCard(ConversationFactStore.turnsKey(CID));
     }
 
     @Test
-    void renewedFirstBatchIsNotDowngradedByLaterBatchesWith129Turns() {
-        assertRenewedAcrossBatches(129);
+    void renewedWith129TurnsUsesThreeBatchedScripts() {
+        List<BatchCall> calls = captureBatchedRenewal(129);
+
+        assertThat(calls).hasSize(3);
+        assertThat(calls.get(0).keys()).hasSize(3 + 64 + 6);
+        assertThat(calls.get(1).keys()).hasSize(3 + 64);
+        assertThat(calls.get(2).keys()).hasSize(3 + 1);
+        assertThat(calls.get(0).args()[6]).isEqualTo("129");
+        assertThat(calls.get(1).args()[6]).isEqualTo("129");
+        assertThat(calls.get(2).args()[6]).isEqualTo("129");
+        assertThat(calls.get(1).keys()).contains(
+                ConversationFactStore.turnKey(CID, "turn-64"),
+                ConversationFactStore.turnKey(CID, "turn-127"));
+        assertThat(calls.get(2).keys()).contains(ConversationFactStore.turnKey(CID, "turn-128"));
+        verify(this.zsetOps, times(1)).zCard(ConversationFactStore.turnsKey(CID));
     }
 
-    private void assertRenewedAcrossBatches(int turns) {
+    @Test
+    void touchRenewsOverThousandTurnsInBatchesWithoutRejecting() {
+        List<BatchCall> calls = captureBatchedRenewal(1001);
+
+        assertThat(calls).hasSize(16);
+        assertThat(calls.get(0).keys()).hasSize(3 + 64 + 6);
+        assertThat(calls.get(15).keys()).hasSize(3 + 41);
+        assertThat(calls.get(15).keys()).contains(ConversationFactStore.turnKey(CID, "turn-1000"));
+        assertThat(calls).allSatisfy(call -> assertThat(call.args()[6]).isEqualTo("1001"));
+        verify(this.zsetOps, times(1)).zCard(ConversationFactStore.turnsKey(CID));
+    }
+
+    @Test
+    void zeroTurnsFirstBatchIncludesAllSixOptionalKeysAndExpectedTotalZero() {
+        List<BatchCall> calls = captureBatchedRenewal(0);
+
+        assertThat(calls).hasSize(1);
+        assertThat(calls.get(0).keys()).hasSize(3 + 6);
+        assertThat(calls.get(0).keys().get(1)).isEqualTo(ConversationFactStore.turnsKey(CID));
+        assertThat(calls.get(0).keys()).containsAll(optionalKeys());
+        assertThat(calls.get(0).args()[5]).isEqualTo("0");
+        assertThat(calls.get(0).args()[6]).isEqualTo("0");
+    }
+
+    @Test
+    void invalidPerKeyResultStopsLaterBatchesAndFailsClosed() {
+        stubTurns(129);
+        long actual = REDIS_NOW.plusSeconds(108000).toEpochMilli();
+        AtomicInteger calls = new AtomicInteger();
+        doAnswer(invocation -> {
+            int index = calls.incrementAndGet();
+            List<String> keys = invocation.getArgument(1);
+            if (index == 1) {
+                return okResult(0L, actual, 1L, keys.size());
+            }
+            List<Long> bad = new ArrayList<>(okResult(0L, actual, 0L, keys.size()));
+            bad.set(4, 2L);
+            return bad;
+        }).when(this.redis).execute(any(RedisScript.class), anyList(), any(Object[].class));
+
+        assertThatThrownBy(() -> this.store.touchActivity(CID, REDIS_NOW, REDIS_NOW))
+                .isInstanceOf(AiStateUnavailableException.class)
+                .hasMessageContaining("per-key");
+        assertThat(calls.get()).as("第二批失败后不得推进后续页").isEqualTo(2);
+        verify(this.zsetOps, times(2)).range(eq(ConversationFactStore.turnsKey(CID)), anyLong(), anyLong());
+    }
+
+    @Test
+    void wrongPerKeyResultCountFailsClosedWithoutAdvancing() {
+        stubTurns(65);
+        long actual = REDIS_NOW.plusSeconds(108000).toEpochMilli();
+        AtomicInteger calls = new AtomicInteger();
+        doAnswer(invocation -> {
+            int index = calls.incrementAndGet();
+            List<String> keys = invocation.getArgument(1);
+            if (index == 1) {
+                return okResult(0L, actual, 1L, keys.size());
+            }
+            return List.of(0L, actual, 0L, 0L);
+        }).when(this.redis).execute(any(RedisScript.class), anyList(), any(Object[].class));
+
+        assertThatThrownBy(() -> this.store.touchActivity(CID, REDIS_NOW, REDIS_NOW))
+                .isInstanceOf(AiStateUnavailableException.class)
+                .hasMessageContaining("per-key");
+        assertThat(calls.get()).isEqualTo(2);
+        verify(this.zsetOps, times(2)).range(eq(ConversationFactStore.turnsKey(CID)), anyLong(), anyLong());
+    }
+
+    @Test
+    void laterBatchFailureCodeFailsClosedWithoutAdvancing() {
+        stubTurns(129);
+        long actual = REDIS_NOW.plusSeconds(108000).toEpochMilli();
+        AtomicInteger calls = new AtomicInteger();
+        doAnswer(invocation -> {
+            int index = calls.incrementAndGet();
+            List<String> keys = invocation.getArgument(1);
+            if (index == 1) {
+                return okResult(0L, actual, 1L, keys.size());
+            }
+            return List.of(-6L, actual, 0L);
+        }).when(this.redis).execute(any(RedisScript.class), anyList(), any(Object[].class));
+
+        assertThatThrownBy(() -> this.store.touchActivity(CID, REDIS_NOW, REDIS_NOW))
+                .isInstanceOf(AiStateUnavailableException.class);
+        assertThat(calls.get()).isEqualTo(2);
+        verify(this.zsetOps, times(2)).range(eq(ConversationFactStore.turnsKey(CID)), anyLong(), anyLong());
+    }
+
+    @Test
+    void concurrentTurnSetChangeCodeMinusEightFailsClosed() {
+        stubTurns(129);
+        long actual = REDIS_NOW.plusSeconds(108000).toEpochMilli();
+        AtomicInteger calls = new AtomicInteger();
+        doAnswer(invocation -> {
+            int index = calls.incrementAndGet();
+            List<String> keys = invocation.getArgument(1);
+            if (index == 1) {
+                return okResult(0L, actual, 1L, keys.size());
+            }
+            return List.of(-8L, 0L, 0L);
+        }).when(this.redis).execute(any(RedisScript.class), anyList(), any(Object[].class));
+
+        assertThatThrownBy(() -> this.store.touchActivity(CID, REDIS_NOW, REDIS_NOW))
+                .isInstanceOf(AiStateUnavailableException.class)
+                .hasMessageContaining("turn set changed");
+        assertThat(calls.get()).isEqualTo(2);
+        verify(this.zsetOps, times(2)).range(eq(ConversationFactStore.turnsKey(CID)), anyLong(), anyLong());
+    }
+
+    @Test
+    void emptyTurnPageBeforeExpectedTotalFailsClosed() {
+        when(this.zsetOps.zCard(ConversationFactStore.turnsKey(CID))).thenReturn(10L);
+        when(this.zsetOps.range(eq(ConversationFactStore.turnsKey(CID)), anyLong(), anyLong()))
+                .thenReturn(Set.of());
+
+        assertThatThrownBy(() -> this.store.touchActivity(CID, REDIS_NOW, REDIS_NOW))
+                .isInstanceOf(AiStateUnavailableException.class)
+                .hasMessageContaining("turn set changed");
+        verify(this.redis, never()).execute(any(RedisScript.class), anyList(), any(Object[].class));
+    }
+
+    @Test
+    void activityScriptUsesExpectedTotalGuardWithoutThousandTurnLimit() throws Exception {
+        java.lang.reflect.Field field = ConversationFactStore.class.getDeclaredField("ACTIVITY_TOUCH_SCRIPT");
+        field.setAccessible(true);
+        RedisScript<?> script = (RedisScript<?>) field.get(null);
+        String text = script.getScriptAsString();
+
+        assertThat(text).contains("ARGV[7]").contains("{-8");
+        assertThat(text).doesNotContain("1000").doesNotContain("{-7");
+    }
+
+    @Test
+    void activityScriptRetainsOptionalKeySemanticsAndFailureCodes() throws Exception {
+        java.lang.reflect.Field field = ConversationFactStore.class.getDeclaredField("ACTIVITY_TOUCH_SCRIPT");
+        field.setAccessible(true);
+        RedisScript<?> script = (RedisScript<?>) field.get(null);
+        String text = script.getScriptAsString();
+
+        assertThat(text)
+                .contains("local missingAllowed = (i == 2 and turnCount == 0) or i > 3 + turnCount")
+                .contains("local optionalContent = i > 3 + turnCount")
+                .contains("if optionalContent then target = contentTtl end")
+                .contains("if not missingAllowed then return {-4, effective, advanced} end")
+                .contains("if not missingAllowed then return {-5, effective, advanced} end")
+                .contains("if results[i] == 1 then")
+                .contains("if set ~= 1 then return {-6, effective, advanced} end")
+                .contains("if advanced == 1 then")
+                .doesNotContain("local optional = (i == 2 and turnCount == 0) or i > 3 + turnCount");
+    }
+
+    private List<BatchCall> captureBatchedRenewal(int turns) {
+        stubTurns(turns);
+        long actual = REDIS_NOW.plusSeconds(108000).toEpochMilli();
+        List<BatchCall> calls = new ArrayList<>();
+        AtomicInteger index = new AtomicInteger();
+        doAnswer(invocation -> {
+            List<String> keys = invocation.getArgument(1);
+            calls.add(new BatchCall(new ArrayList<>(keys), scriptArgs(invocation)));
+            long advanced = index.getAndIncrement() == 0 && turns > 0 ? 1L : 0L;
+            return okResult(0L, actual, advanced, keys.size());
+        }).when(this.redis).execute(any(RedisScript.class), anyList(), any(Object[].class));
+
+        ConversationFactStore.TouchResult result = this.store.touchActivity(CID, REDIS_NOW, REDIS_NOW);
+        if (turns > 0) {
+            assertThat(result.outcome()).isEqualTo(ConversationFactStore.TouchOutcome.RENEWED);
+            assertThat(result.advanced()).isTrue();
+        }
+        return calls;
+    }
+
+    private void stubTurns(int turns) {
         List<String> ids = new ArrayList<>();
         for (int i = 0; i < turns; i++) {
             ids.add("turn-" + i);
         }
+        when(this.zsetOps.zCard(ConversationFactStore.turnsKey(CID))).thenReturn((long) turns);
         when(this.zsetOps.range(eq(ConversationFactStore.turnsKey(CID)), anyLong(), anyLong()))
                 .thenAnswer(invocation -> {
-                    int from = Math.toIntExact(invocation.getArgument(1));
-                    int to = Math.min(Math.toIntExact(invocation.getArgument(2)), ids.size() - 1);
-                    if (from > to) {
+                    int from = Math.toIntExact(((Number) invocation.getArgument(1)).longValue());
+                    int to = Math.min(Math.toIntExact(((Number) invocation.getArgument(2)).longValue()),
+                            ids.size() - 1);
+                    if (from > to || from >= ids.size()) {
                         return Set.of();
                     }
                     return new LinkedHashSet<>(ids.subList(from, to + 1));
                 });
-        long actual = REDIS_NOW.plusSeconds(108000).toEpochMilli();
-        doReturn(List.of(0L, actual, 1L))
-                .doReturn(List.of(0L, actual, 0L))
-                .doReturn(List.of(0L, actual, 0L))
-                .doReturn(List.of(0L, actual, 0L))
-                .when(this.redis).execute(any(RedisScript.class), anyList(), any(Object[].class));
+    }
 
-        ConversationFactStore.TouchResult result = this.store.touchActivity(CID, REDIS_NOW, REDIS_NOW);
+    private static List<String> optionalKeys() {
+        return List.of(
+                ConversationFactStore.summaryKey(CID),
+                ConversationFactStore.feedbackKey(CID),
+                ConversationFactStore.pendingKey(CID),
+                ConversationFactStore.artifactRefsKey(CID),
+                com.example.configmgr.ai.run.RedisConversationEventStore.snapshotKey(CID),
+                com.example.configmgr.ai.run.RedisConversationEventStore.eventTrimKey(CID));
+    }
 
-        assertThat(result.outcome()).isEqualTo(ConversationFactStore.TouchOutcome.RENEWED);
-        assertThat(result.advanced()).isTrue();
-        assertThat(result.expiresAt()).isEqualTo(Instant.ofEpochMilli(actual));
+    private record BatchCall(List<String> keys, Object[] args) {
     }
 
     @Test
@@ -310,6 +544,23 @@ class ConversationFactStoreActivityTest {
         assertThat(pttl).isGreaterThanOrEqualTo(0);
         assertThat(guard).isGreaterThan(pttl);
         assertThat(expire).isGreaterThan(guard);
+    }
+
+    @Test
+    void activityScriptValidatesAllPreconditionsBeforeAnyWrite() throws Exception {
+        java.lang.reflect.Field field = ConversationFactStore.class.getDeclaredField("ACTIVITY_TOUCH_SCRIPT");
+        field.setAccessible(true);
+        RedisScript<?> script = (RedisScript<?>) field.get(null);
+        String text = script.getScriptAsString();
+
+        int zcard = text.indexOf("ZCARD");
+        int lastPttl = text.lastIndexOf("PTTL");
+        int firstHset = text.indexOf("HSET");
+        int lastPexpire = text.lastIndexOf("PEXPIRE");
+        assertThat(zcard).isGreaterThanOrEqualTo(0);
+        assertThat(lastPttl).isGreaterThan(zcard);
+        assertThat(firstHset).isGreaterThan(lastPttl);
+        assertThat(lastPexpire).isGreaterThan(firstHset);
     }
 
     @Test
@@ -350,7 +601,7 @@ class ConversationFactStoreActivityTest {
         when(this.valueOps.setIfAbsent(eq(ConversationFactStore.throttleKey(CID)), anyString(),
                 any(Duration.class)))
                 .thenAnswer(invocation -> lock.compareAndSet(null, invocation.getArgument(1)));
-        doReturn(List.of(0L, EXPIRES_MS, 1L)).when(this.redis)
+        doAnswer(invocation -> okResult(invocation, EXPIRES_MS, 1L)).when(this.redis)
                 .execute(any(RedisScript.class), anyList(), any(Object[].class));
 
         ConversationFactStore.TouchResult first = this.store.touchActivity(CID, REDIS_NOW, REDIS_NOW);

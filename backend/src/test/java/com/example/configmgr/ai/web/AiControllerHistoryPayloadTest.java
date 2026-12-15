@@ -785,6 +785,19 @@ class AiControllerHistoryPayloadTest {
 		return entry.withOrigin(origin);
 	}
 
+	@Test
+	void historyExposesDegradedFlagForPartialFactRead() throws Exception {
+		seedB1(List.of(new UserMessage("问题")));
+		this.facts.setDegraded(true);
+		this.mockMvc.perform(get("/api/ai/history/1001"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.data.degraded").value(true));
+		this.facts.setDegraded(false);
+		this.mockMvc.perform(get("/api/ai/history/1001"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.data.degraded").value(false));
+	}
+
 	/**
 	 * 把一组 Spring AI 消息按 B1 契约 seed：assistant(tool_call)+tool(result) 必须同轮相邻；
 	 * 只有 tool 结果的旧用例（transcript 原子条目形态）补一条同轮 assistant 调用，保证事实可投影。

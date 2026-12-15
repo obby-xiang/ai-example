@@ -90,7 +90,7 @@ class ResilientChatServiceProjectionWiringTest {
         when(factStore.load("conv-1"))
                 .thenReturn(new ConversationSnapshot("conv-1", 1L, 101L,
                 Instant.now(), Instant.now(), Instant.now(), "ACTIVE", 1, 2L,
-                List.of(turn), null, List.of()));
+                List.of(turn), null, List.of(), false));
         when(factStore.listPending("conv-1")).thenReturn(List.of(
                 new PendingCard("card-1", "CONFIRM", PendingStatus.PENDING, "turn-1")));
         ToolRegistry toolRegistry = mock(ToolRegistry.class);
@@ -219,7 +219,7 @@ class ResilientChatServiceProjectionWiringTest {
         when(factStore.load(org.mockito.ArgumentMatchers.anyString()))
                 .thenReturn(new ConversationSnapshot("conv-1", 1L, 101L,
                 Instant.now(), Instant.now(), Instant.now(), "ACTIVE", 1, 2L,
-                List.of(turn), null, List.of()));
+                List.of(turn), null, List.of(), false));
         when(factStore.listPending("conv-1")).thenReturn(List.of());
         ToolRegistry toolRegistry = mock(ToolRegistry.class);
         ToolCallback toolA = toolCallback("tool-a");

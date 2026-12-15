@@ -257,7 +257,7 @@ public class ConversationTerminalKernel {
         appendActiveMessages(messages, seen, b1MessageIds, finalMessageIds, current.messages());
         List<ConversationViewSnapshot.ViewPendingCard> cards = pendingCards(pendingFacts, settlements);
         return new ConversationViewSnapshot(cid, current.version(), current.coveredSeq(), null, "IDLE",
-                messages, cards);
+                messages, cards, current.degraded() || factSnapshot.degraded());
     }
 
     private void appendActiveMessages(List<ConversationViewSnapshot.ViewMessage> messages, Set<String> seen,

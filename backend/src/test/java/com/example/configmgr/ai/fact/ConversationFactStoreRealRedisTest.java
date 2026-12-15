@@ -6,6 +6,7 @@ import com.example.configmgr.ai.run.ClaimCoordinator;
 import com.example.configmgr.ai.run.ClaimToken;
 import com.example.configmgr.ai.run.RedisConversationEventStore;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
+import com.example.configmgr.common.AiStateUnavailableException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
@@ -17,6 +18,7 @@ import org.springframework.data.redis.core.script.RedisScript;
 
 import java.lang.reflect.Field;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -27,6 +29,7 @@ import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * 真实 Redis 上的 B1 事实写入 JSON 契约；仅允许连接一次性隔离实例（禁 6379），
@@ -228,6 +231,7 @@ class ConversationFactStoreRealRedisTest {
                 .contains("\"emptyObject\":{}").contains("\"sentinelParts\":{\"parts\":\""
                         + SENTINEL_PARTS + "\"}");
         ConversationSnapshot loaded = this.facts.load(this.cid);
+        assertThat(loaded.degraded()).isFalse();
         assertThat(loaded.turns()).hasSize(1);
         TurnFact stored = loaded.turns().getFirst();
         assertThat(stored.turnSeq()).isEqualTo(1L);
@@ -253,6 +257,7 @@ class ConversationFactStoreRealRedisTest {
         assertThat(raw).isEqualTo(expected);
         assertThat(raw).contains("\"messages\":[]");
         ConversationSnapshot loaded = this.facts.load(this.cid);
+        assertThat(loaded.degraded()).isFalse();
         assertThat(loaded.turns().getFirst().messages()).isEmpty();
     }
 
@@ -280,6 +285,7 @@ class ConversationFactStoreRealRedisTest {
                 withAssignedSeq(replacement, turnSeqBefore, nextEpoch));
         assertThat(raw).isEqualTo(expected);
         ConversationSnapshot loaded = this.facts.load(this.cid);
+        assertThat(loaded.degraded()).isFalse();
         TurnFact stored = loaded.turns().getFirst();
         assertThat(stored.turnSeq()).isEqualTo(turnSeqBefore);
         assertThat(stored.epoch()).isEqualTo(nextEpoch);
@@ -308,6 +314,7 @@ class ConversationFactStoreRealRedisTest {
         assertThat(raw).isEqualTo(expected);
         assertThat(raw).contains("\"messages\":[]");
         ConversationSnapshot loaded = this.facts.load(this.cid);
+        assertThat(loaded.degraded()).isFalse();
         assertThat(loaded.turns().getFirst().messages()).isEmpty();
     }
 
@@ -379,6 +386,299 @@ class ConversationFactStoreRealRedisTest {
                 ConversationFactStore.metaKey(this.cid), TimeUnit.MILLISECONDS);
         assertThat(ttlAfter).isNotNull().isPositive().isLessThanOrEqualTo(ttlBefore)
                 .isGreaterThan(ttlBefore - 5_000L);
+    }
+
+    @Test
+    void touchRenewsMetaWhenOnlyMetaAndTurnsExistAndAllOptionalKeysMissing() {
+        Instant later = NOW.plusSeconds(10);
+        trackTurn("turn-real-activity");
+        this.facts.append(this.cid, new TurnFact("turn-real-activity", 0L,
+                this.facts.currentEpoch(this.cid), "req-real-activity", NOW, "FINAL",
+                List.of(new MessageFact("m-real", 0L, "assistant", "FINAL", List.of(), Map.of()))));
+        List<String> optionalKeys = optionalKeys();
+        optionalKeys.forEach(key -> assertThat(this.redis.hasKey(key)).as("optional key absent: %s", key).isFalse());
+        this.redis.expire(ConversationFactStore.metaKey(this.cid), Duration.ofSeconds(60));
+        String beforeActivity = String.valueOf(this.redis.opsForHash()
+                .get(ConversationFactStore.metaKey(this.cid), "lastUserActivityAt"));
+        String beforeExpires = String.valueOf(this.redis.opsForHash()
+                .get(ConversationFactStore.metaKey(this.cid), "expiresAt"));
+
+        ConversationFactStore.TouchResult result = this.facts.touchActivity(this.cid, later, later);
+
+        assertThat(result.outcome()).isEqualTo(ConversationFactStore.TouchOutcome.RENEWED);
+        assertThat(result.advanced()).isTrue();
+        assertThat(this.redis.opsForHash().get(ConversationFactStore.metaKey(this.cid), "lastUserActivityAt"))
+                .isEqualTo(String.valueOf(later.toEpochMilli()))
+                .isNotEqualTo(beforeActivity);
+        assertThat(this.redis.opsForHash().get(ConversationFactStore.metaKey(this.cid), "expiresAt"))
+                .isEqualTo(String.valueOf(result.expiresAt().toEpochMilli()))
+                .isNotEqualTo(beforeExpires);
+        assertThat(this.redis.getExpire(ConversationFactStore.metaKey(this.cid), TimeUnit.MILLISECONDS))
+                .isGreaterThan(60_000L);
+        assertTtlAround(this.redis.getExpire(ConversationFactStore.metaKey(this.cid), TimeUnit.MILLISECONDS),
+                Duration.ofHours(24).plusMinutes(5));
+        assertThat(this.redis.getExpire(ConversationFactStore.turnsKey(this.cid), TimeUnit.MILLISECONDS))
+                .isGreaterThan(60_000L);
+        assertTtlAround(this.redis.getExpire(ConversationFactStore.turnsKey(this.cid), TimeUnit.MILLISECONDS),
+                Duration.ofHours(24).plusMinutes(5));
+        optionalKeys.forEach(key -> assertThat(this.redis.hasKey(key)).as("optional key still absent: %s", key).isFalse());
+    }
+
+    @Test
+    void touchWithZeroTurnsAndAllOptionalKeysMissingRenewsMeta() {
+        Instant later = NOW.plusSeconds(10);
+        List<String> optionalKeys = optionalKeys();
+        optionalKeys.forEach(key -> assertThat(this.redis.hasKey(key)).as("optional key absent: %s", key).isFalse());
+        this.redis.expire(ConversationFactStore.metaKey(this.cid), Duration.ofSeconds(60));
+
+        ConversationFactStore.TouchResult result = this.facts.touchActivity(this.cid, later, later);
+
+        assertThat(result.outcome()).isEqualTo(ConversationFactStore.TouchOutcome.RENEWED);
+        assertThat(this.redis.opsForHash().get(ConversationFactStore.metaKey(this.cid), "lastUserActivityAt"))
+                .isEqualTo(String.valueOf(later.toEpochMilli()));
+        assertThat(this.redis.opsForHash().get(ConversationFactStore.metaKey(this.cid), "expiresAt"))
+                .isEqualTo(String.valueOf(result.expiresAt().toEpochMilli()));
+        assertThat(this.redis.getExpire(ConversationFactStore.metaKey(this.cid), TimeUnit.MILLISECONDS))
+                .isGreaterThan(60_000L);
+        assertTtlAround(this.redis.getExpire(ConversationFactStore.metaKey(this.cid), TimeUnit.MILLISECONDS),
+                Duration.ofHours(24).plusMinutes(5));
+        assertThat(this.redis.hasKey(ConversationFactStore.turnsKey(this.cid))).isFalse();
+    }
+
+    @Test
+    void touchRenewsMetaAndExistingOptionalKeys() {
+        Instant later = NOW.plusSeconds(10);
+        List<String> optionalKeys = optionalKeys();
+        for (String key : optionalKeys) {
+            this.redis.opsForValue().set(key, "present", Duration.ofSeconds(60));
+        }
+        this.redis.expire(ConversationFactStore.metaKey(this.cid), Duration.ofSeconds(60));
+
+        ConversationFactStore.TouchResult result = this.facts.touchActivity(this.cid, later, later);
+
+        assertThat(result.outcome()).isEqualTo(ConversationFactStore.TouchOutcome.RENEWED);
+        assertThat(this.redis.opsForHash().get(ConversationFactStore.metaKey(this.cid), "lastUserActivityAt"))
+                .isEqualTo(String.valueOf(later.toEpochMilli()));
+        assertThat(this.redis.opsForHash().get(ConversationFactStore.metaKey(this.cid), "expiresAt"))
+                .isEqualTo(String.valueOf(result.expiresAt().toEpochMilli()));
+        assertThat(this.redis.getExpire(ConversationFactStore.metaKey(this.cid), TimeUnit.MILLISECONDS))
+                .isGreaterThan(60_000L);
+        assertTtlAround(this.redis.getExpire(ConversationFactStore.metaKey(this.cid), TimeUnit.MILLISECONDS),
+                Duration.ofHours(24).plusMinutes(5));
+        for (String key : optionalKeys) {
+            assertThat(this.redis.hasKey(key)).as("optional key exists: %s", key).isTrue();
+            assertThat(this.redis.opsForValue().get(key)).isEqualTo("present");
+            assertThat(this.redis.getExpire(key, TimeUnit.MILLISECONDS))
+                    .as("optional key TTL renewed: %s", key).isGreaterThan(60_000L);
+            assertTtlAround(this.redis.getExpire(key, TimeUnit.MILLISECONDS),
+                    Duration.ofHours(24).plusMinutes(30));
+        }
+    }
+
+    @Test
+    void touchRepairsNakedOptionalKeysWithContentGraceTier() {
+        Instant later = NOW.plusSeconds(10);
+        List<String> optionalKeys = optionalKeys();
+        for (String key : optionalKeys) {
+            this.redis.opsForValue().set(key, "present");
+        }
+        this.redis.expire(ConversationFactStore.metaKey(this.cid), Duration.ofSeconds(60));
+
+        ConversationFactStore.TouchResult result = this.facts.touchActivity(this.cid, later, later);
+
+        assertThat(result.outcome()).isEqualTo(ConversationFactStore.TouchOutcome.RENEWED);
+        assertTtlAround(this.redis.getExpire(ConversationFactStore.metaKey(this.cid), TimeUnit.MILLISECONDS),
+                Duration.ofHours(24).plusMinutes(5));
+        for (String key : optionalKeys) {
+            assertThat(this.redis.getExpire(key, TimeUnit.MILLISECONDS))
+                    .as("naked optional key repaired: %s", key).isGreaterThan(60_000L);
+            assertTtlAround(this.redis.getExpire(key, TimeUnit.MILLISECONDS),
+                    Duration.ofHours(24).plusMinutes(30));
+        }
+    }
+
+    @Test
+    void touchDoesNotShortenLongerTtls() {
+        Instant later = NOW.plusSeconds(10);
+        trackTurn("turn-long-ttl");
+        this.facts.append(this.cid, new TurnFact("turn-long-ttl", 0L,
+                this.facts.currentEpoch(this.cid), "req-long-ttl", NOW, "FINAL",
+                List.of(new MessageFact("m-long", 0L, "assistant", "FINAL", List.of(), Map.of()))));
+        this.redis.expire(ConversationFactStore.turnsKey(this.cid), Duration.ofHours(48));
+        this.redis.expire(ConversationFactStore.turnKey(this.cid, "turn-long-ttl"), Duration.ofHours(48));
+        String summaryKey = ConversationFactStore.summaryKey(this.cid);
+        this.redis.opsForValue().set(summaryKey, "present", Duration.ofHours(48));
+        this.redis.expire(ConversationFactStore.metaKey(this.cid), Duration.ofSeconds(60));
+
+        ConversationFactStore.TouchResult result = this.facts.touchActivity(this.cid, later, later);
+
+        assertThat(result.outcome()).isEqualTo(ConversationFactStore.TouchOutcome.RENEWED);
+        assertThat(this.redis.getExpire(ConversationFactStore.turnsKey(this.cid), TimeUnit.MILLISECONDS))
+                .isGreaterThan(Duration.ofHours(47).toMillis());
+        assertThat(this.redis.getExpire(ConversationFactStore.turnKey(this.cid, "turn-long-ttl"),
+                TimeUnit.MILLISECONDS)).isGreaterThan(Duration.ofHours(47).toMillis());
+        assertThat(this.redis.getExpire(summaryKey, TimeUnit.MILLISECONDS))
+                .isGreaterThan(Duration.ofHours(47).toMillis());
+        assertTtlAround(this.redis.getExpire(ConversationFactStore.metaKey(this.cid), TimeUnit.MILLISECONDS),
+                Duration.ofHours(24).plusMinutes(5));
+    }
+
+    @Test
+    void touchRenewsMoreThanSixtyFourTurnsInRealBatches() {
+        Instant later = NOW.plusSeconds(10);
+        for (int i = 0; i < 65; i++) {
+            String turnId = "turn-batch-" + i;
+            trackTurn(turnId);
+            this.facts.append(this.cid, new TurnFact(turnId, 0L, this.facts.currentEpoch(this.cid),
+                    "req-batch-" + i, NOW, "FINAL",
+                    List.of(new MessageFact("m-batch-" + i, 0L, "assistant", "FINAL", List.of(), Map.of()))));
+        }
+        this.redis.expire(ConversationFactStore.turnsKey(this.cid), Duration.ofSeconds(60));
+        this.redis.expire(ConversationFactStore.turnKey(this.cid, "turn-batch-0"), Duration.ofSeconds(60));
+        this.redis.expire(ConversationFactStore.turnKey(this.cid, "turn-batch-63"), Duration.ofSeconds(60));
+        this.redis.expire(ConversationFactStore.turnKey(this.cid, "turn-batch-64"), Duration.ofSeconds(60));
+        this.redis.expire(ConversationFactStore.metaKey(this.cid), Duration.ofSeconds(60));
+
+        ConversationFactStore.TouchResult result = this.facts.touchActivity(this.cid, later, later);
+
+        assertThat(result.outcome()).isEqualTo(ConversationFactStore.TouchOutcome.RENEWED);
+        assertTtlAround(this.redis.getExpire(ConversationFactStore.metaKey(this.cid), TimeUnit.MILLISECONDS),
+                Duration.ofHours(24).plusMinutes(5));
+        for (String turnId : List.of("turn-batch-0", "turn-batch-63", "turn-batch-64")) {
+            assertThat(this.redis.getExpire(ConversationFactStore.turnKey(this.cid, turnId),
+                    TimeUnit.MILLISECONDS)).isGreaterThan(60_000L);
+            assertTtlAround(this.redis.getExpire(ConversationFactStore.turnKey(this.cid, turnId),
+                    TimeUnit.MILLISECONDS), Duration.ofHours(24).plusMinutes(5));
+        }
+    }
+
+    @Test
+    void activityScriptZeroTurnExistingTurnsKeyUsesMetaGraceTier() throws Exception {
+        this.redis.opsForZSet().add(ConversationFactStore.turnsKey(this.cid), "sentinel", 1.0);
+        this.redis.expire(ConversationFactStore.turnsKey(this.cid), Duration.ofSeconds(60));
+
+        List<?> raw = runActivityScriptDirect(
+                List.of(ConversationFactStore.metaKey(this.cid),
+                        ConversationFactStore.turnsKey(this.cid),
+                        ConversationFactStore.guardKey(this.cid)),
+                0, 1);
+
+        assertThat(asLong(raw.get(0))).isEqualTo(0L);
+        assertTtlAround(this.redis.getExpire(ConversationFactStore.turnsKey(this.cid), TimeUnit.MILLISECONDS),
+                Duration.ofHours(24).plusMinutes(5));
+    }
+
+    @Test
+    void activityScriptZeroTurnNakedTurnsKeyRepairsWithMetaGraceTier() throws Exception {
+        this.redis.opsForZSet().add(ConversationFactStore.turnsKey(this.cid), "sentinel", 1.0);
+        this.redis.persist(ConversationFactStore.turnsKey(this.cid));
+
+        List<?> raw = runActivityScriptDirect(
+                List.of(ConversationFactStore.metaKey(this.cid),
+                        ConversationFactStore.turnsKey(this.cid),
+                        ConversationFactStore.guardKey(this.cid)),
+                0, 1);
+
+        assertThat(asLong(raw.get(0))).isEqualTo(0L);
+        assertTtlAround(this.redis.getExpire(ConversationFactStore.turnsKey(this.cid), TimeUnit.MILLISECONDS),
+                Duration.ofHours(24).plusMinutes(5));
+    }
+
+    @Test
+    void activityScriptRejectsMissingTurnsKeyWhenNonZeroTurnCount() throws Exception {
+        trackTurn("turn-missing");
+        List<?> raw = runActivityScriptDirect(
+                List.of(ConversationFactStore.metaKey(this.cid),
+                        ConversationFactStore.turnsKey(this.cid),
+                        ConversationFactStore.guardKey(this.cid),
+                        ConversationFactStore.turnKey(this.cid, "turn-missing")),
+                1, 0);
+
+        assertThat(asLong(raw.get(0))).isEqualTo(-4L);
+        assertThat(this.redis.hasKey(ConversationFactStore.turnsKey(this.cid))).isFalse();
+    }
+
+    @Test
+    void turnSetChangedAfterRangeReadReturnsMinusEightWithoutRenewalWrites() throws Exception {
+        Instant later = NOW.plusSeconds(10);
+        StringRedisTemplate racing = new StringRedisTemplate(this.factory) {
+            @Override
+            public <T> T execute(RedisScript<T> script, List<String> keys, Object... args) {
+                if (script.getScriptAsString().contains("FACT_ACTIVITY_TOUCH")) {
+                    Thread mutator = new Thread(() -> redis.opsForZSet()
+                            .add(ConversationFactStore.turnsKey(cid), "late-turn", 1L));
+                    mutator.start();
+                    try {
+                        mutator.join();
+                    } catch (InterruptedException ex) {
+                        Thread.currentThread().interrupt();
+                        throw new IllegalStateException("interrupted while mutating turn set", ex);
+                    }
+                }
+                return super.execute(script, keys, args);
+            }
+        };
+        racing.afterPropertiesSet();
+        ConversationFactStore racingFacts = new ConversationFactStore(racing, new AiProperties(), this.clock);
+        this.redis.expire(ConversationFactStore.metaKey(this.cid), Duration.ofSeconds(60));
+        String beforeActivity = String.valueOf(this.redis.opsForHash()
+                .get(ConversationFactStore.metaKey(this.cid), "lastUserActivityAt"));
+        String beforeExpires = String.valueOf(this.redis.opsForHash()
+                .get(ConversationFactStore.metaKey(this.cid), "expiresAt"));
+
+        assertThatThrownBy(() -> racingFacts.touchActivity(this.cid, later, later))
+                .isInstanceOf(AiStateUnavailableException.class)
+                .hasMessageContaining("turn set changed");
+        assertThat(this.redis.opsForHash().get(ConversationFactStore.metaKey(this.cid), "lastUserActivityAt"))
+                .isEqualTo(beforeActivity);
+        assertThat(this.redis.opsForHash().get(ConversationFactStore.metaKey(this.cid), "expiresAt"))
+                .isEqualTo(beforeExpires);
+        assertThat(this.redis.getExpire(ConversationFactStore.metaKey(this.cid), TimeUnit.MILLISECONDS))
+                .isLessThanOrEqualTo(60_000L);
+        assertThat(this.redis.opsForZSet().score(ConversationFactStore.turnsKey(this.cid), "late-turn"))
+                .isEqualTo(1.0d);
+    }
+
+    @SuppressWarnings("unchecked")
+    private RedisScript<List> activityTouchScript() throws Exception {
+        Field field = ConversationFactStore.class.getDeclaredField("ACTIVITY_TOUCH_SCRIPT");
+        field.setAccessible(true);
+        return (RedisScript<List>) field.get(null);
+    }
+
+    private List<?> runActivityScriptDirect(List<String> keys, int turnCount, int expectedTotal) throws Exception {
+        Instant later = NOW.plusSeconds(10);
+        List<String> allKeys = new ArrayList<>(keys);
+        return this.redis.execute(activityTouchScript(), allKeys,
+                String.valueOf(later.toEpochMilli()),
+                String.valueOf(later.toEpochMilli()),
+                String.valueOf(AiProperties.SESSION_ACTIVITY_TTL.toMillis()),
+                String.valueOf(ConversationFactStore.META_GRACE.toMillis()),
+                String.valueOf(ConversationFactStore.CONTENT_GRACE.toMillis()),
+                String.valueOf(turnCount), String.valueOf(expectedTotal));
+    }
+
+    private static long asLong(Object raw) {
+        if (raw instanceof Number number) {
+            return number.longValue();
+        }
+        return Long.parseLong(String.valueOf(raw));
+    }
+
+    private static void assertTtlAround(Long actual, Duration expected) {
+        assertThat(actual).isNotNull();
+        long expectedMillis = expected.toMillis();
+        assertThat(actual).isBetween(expectedMillis - 5_000L, expectedMillis + 5_000L);
+    }
+
+    private List<String> optionalKeys() {
+        return List.of(
+                ConversationFactStore.summaryKey(this.cid),
+                ConversationFactStore.feedbackKey(this.cid),
+                ConversationFactStore.pendingKey(this.cid),
+                ConversationFactStore.artifactRefsKey(this.cid),
+                RedisConversationEventStore.snapshotKey(this.cid),
+                RedisConversationEventStore.eventTrimKey(this.cid));
     }
 
     private void trackTurn(String turnId) {

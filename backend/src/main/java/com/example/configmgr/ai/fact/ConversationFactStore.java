@@ -609,8 +609,9 @@ public class ConversationFactStore {
             """, Long.class);
 
     /**
-     * 活动续期专用脚本：逐键校验 PTTL/PEXPIRE 结果，返回
-     * {@code {code, effectiveExpiresAt, advanced}}。
+     * 活动续期单批脚本：先完成本批全部只读校验，再写入 meta 及各键过期时间，
+     * 返回 {@code {code, effectiveExpiresAt, advanced, r1..rn}}；每个键的 r 为 0/1。
+     * ARGV: activity, now, sessionTtl, metaGrace, contentGrace, batchTurnCount, expectedTotalTurns。
      */
     private static final RedisScript<List> ACTIVITY_TOUCH_SCRIPT = new DefaultRedisScript<>("""
             -- FACT_ACTIVITY_TOUCH
@@ -625,37 +626,52 @@ public class ConversationFactStore {
             local effective = current
             local advanced = 0
             if proposed > current then
-              redis.call('HSET', KEYS[1], 'lastUserActivityAt', ARGV[1], 'expiresAt', proposed)
               effective = proposed
               advanced = 1
             end
             local metaTtl = effective + tonumber(ARGV[4]) - now
             local contentTtl = effective + tonumber(ARGV[5]) - now
             local turnCount = tonumber(ARGV[6])
+            local expectedTotal = tonumber(ARGV[7])
+            if redis.call('ZCARD', KEYS[2]) ~= expectedTotal then return {-8, 0, 0} end
+            local targets = {}
+            local results = {}
+            for i = 1, #KEYS do
+              results[i] = 0
+            end
             for i = 1, #KEYS do
               if i ~= 3 then
-                local optional = i > 3 + turnCount
+                local missingAllowed = (i == 2 and turnCount == 0) or i > 3 + turnCount
+                local optionalContent = i > 3 + turnCount
+                local target = metaTtl
+                if optionalContent then target = contentTtl end
                 local pttl = redis.call('PTTL', KEYS[i])
                 if pttl == -2 then
-                  if not optional then return {-4, effective, advanced} end
+                  if not missingAllowed then return {-4, effective, advanced} end
                 elseif pttl == -1 then
-                  if optional then
-                    local set = redis.call('PEXPIRE', KEYS[i], contentTtl)
-                    if set ~= 1 then return {-6, effective, advanced} end
-                  else
-                    return {-5, effective, advanced}
-                  end
-                else
-                  local target = metaTtl
-                  if optional then target = contentTtl end
-                  if target > pttl then
-                    local set = redis.call('PEXPIRE', KEYS[i], target)
-                    if set ~= 1 then return {-6, effective, advanced} end
-                  end
+                  if not missingAllowed then return {-5, effective, advanced} end
+                  targets[i] = target
+                  results[i] = 1
+                elseif target > pttl then
+                  targets[i] = target
+                  results[i] = 1
                 end
               end
             end
-            return {0, effective, advanced}
+            if advanced == 1 then
+              redis.call('HSET', KEYS[1], 'lastUserActivityAt', ARGV[1], 'expiresAt', effective)
+            end
+            for i = 1, #KEYS do
+              if results[i] == 1 then
+                local set = redis.call('PEXPIRE', KEYS[i], targets[i])
+                if set ~= 1 then return {-6, effective, advanced} end
+              end
+            end
+            local response = {0, effective, advanced}
+            for i = 1, #KEYS do
+              response[#response + 1] = results[i]
+            end
+            return response
             """, List.class);
 
     /**
@@ -982,15 +998,8 @@ public class ConversationFactStore {
 
     public ConversationSnapshot load(String conversationId) {
         TenantUser owner = RequestContextUtils.require();
-        checkGuard(conversationId);
-        Map<Object, Object> meta = this.redis.opsForHash().entries(metaKey(conversationId));
-        if (meta == null || meta.isEmpty()) {
-            if (BooleanUtils.isTrue(this.redis.hasKey(turnsKey(conversationId)))) {
-                throw FactAccessException.expired();
-            }
-            return ConversationSnapshot.empty(conversationId);
-        }
-        if (!owns(meta, owner)) {
+        Map<Object, Object> meta = requireOwnedMeta(conversationId, owner);
+        if (meta.isEmpty()) {
             return ConversationSnapshot.empty(conversationId);
         }
         int schemaVersion = requireSchema(meta);
@@ -1006,6 +1015,7 @@ public class ConversationFactStore {
         }
         long count = total;
         TurnRead turnRead = readTurnsPagewise(conversationId, turnsKey, count);
+        boolean degraded = turnRead.missing();
         List<TurnFact> turns = new ArrayList<>(turnRead.turns());
         checkGuard(conversationId);
         SummaryView summaryView = readSummaryView(conversationId);
@@ -1025,7 +1035,7 @@ public class ConversationFactStore {
                 Instant.ofEpochMilli(Long.parseLong(string(meta.get("createdAt")))),
                 Instant.ofEpochMilli(Long.parseLong(string(meta.get("lastUserActivityAt")))),
                 Instant.ofEpochMilli(Long.parseLong(string(meta.get("expiresAt")))),
-                string(meta.get("state")), schemaVersion, epoch, turns, summaryView, feedback);
+                string(meta.get("state")), schemaVersion, epoch, turns, summaryView, feedback, degraded);
     }
 
     /**
@@ -1045,21 +1055,15 @@ public class ConversationFactStore {
             return ConversationSnapshot.empty(conversationId);
         }
         TenantUser owner = RequestContextUtils.require();
-        checkGuard(conversationId);
-        Map<Object, Object> meta = this.redis.opsForHash().entries(metaKey(conversationId));
-        if (meta == null || meta.isEmpty()) {
-            if (BooleanUtils.isTrue(this.redis.hasKey(turnsKey(conversationId)))) {
-                throw FactAccessException.expired();
-            }
-            return ConversationSnapshot.empty(conversationId);
-        }
-        if (!owns(meta, owner)) {
+        Map<Object, Object> meta = requireOwnedMeta(conversationId, owner);
+        if (meta.isEmpty()) {
             return ConversationSnapshot.empty(conversationId);
         }
         int schemaVersion = requireSchema(meta);
         long epoch = Long.parseLong(string(meta.get("epoch")));
         long version = Long.parseLong(string(meta.get("version")));
         TurnRead turnRead = readTailTurns(conversationId, maxTurns, requiredTurnIds);
+        boolean degraded = turnRead.missing();
         List<TurnFact> turns = new ArrayList<>(turnRead.turns());
         checkGuard(conversationId);
         SummaryView summaryView = readSummaryView(conversationId);
@@ -1072,7 +1076,25 @@ public class ConversationFactStore {
                 Instant.ofEpochMilli(Long.parseLong(string(meta.get("lastUserActivityAt")))),
                 Instant.ofEpochMilli(Long.parseLong(string(meta.get("expiresAt")))),
                 string(meta.get("state")), schemaVersion, epoch, turns,
-                summaryView, readFeedback(conversationId));
+                summaryView, readFeedback(conversationId), degraded);
+    }
+
+    private Map<Object, Object> requireOwnedMeta(String conversationId, TenantUser owner) {
+        checkGuard(conversationId);
+        Map<Object, Object> meta = this.redis.opsForHash().entries(metaKey(conversationId));
+        if (meta == null) {
+            throw factReadFailure(conversationId, "meta entries returned null");
+        }
+        if (meta.isEmpty()) {
+            if (BooleanUtils.isTrue(this.redis.hasKey(turnsKey(conversationId)))) {
+                throw FactAccessException.expired();
+            }
+            return meta;
+        }
+        if (!owns(meta, owner)) {
+            return Map.of();
+        }
+        return meta;
     }
 
     private void verifyVersionAfter(String conversationId, long version, String conflictMessage) {
@@ -2030,7 +2052,7 @@ public class ConversationFactStore {
         }
         Instant effectiveActivity = activityAt.isAfter(now) ? now : activityAt;
         try {
-            return touchActivityBatches(conversationId, effectiveActivity, now, token);
+            return touchActivityBatched(conversationId, effectiveActivity, now, token);
         } catch (ActivityTouchException ex) {
             throw ex;
         } catch (RuntimeException ex) {
@@ -2064,55 +2086,71 @@ public class ConversationFactStore {
         }
     }
 
-    private TouchResult touchActivityBatches(String conversationId, Instant activity, Instant now,
+    private TouchResult touchActivityBatched(String conversationId, Instant activity, Instant now,
                                              String token) {
-        int offset = 0;
+        Long totalTurns = this.redis.opsForZSet().zCard(turnsKey(conversationId));
+        if (totalTurns == null) {
+            throw activityFailure(conversationId, "turn count returned null", token);
+        }
+        long expectedTotal = totalTurns;
+        long offset = 0L;
         boolean firstBatch = true;
         TouchResult first = null;
         TouchResult renewed = null;
-        while (true) {
-            Set<String> turnIds = this.redis.opsForZSet()
-                    .range(turnsKey(conversationId), offset, offset + BATCH_SIZE - 1);
-            if (turnIds == null) {
-                throw activityFailure(conversationId, "turns range returned null", token);
-            }
-            int turnCount = turnIds.size();
-            List<String> keys = new ArrayList<>(4 + turnCount + 4);
-            keys.add(metaKey(conversationId));
-            keys.add(turnsKey(conversationId));
-            keys.add(guardKey(conversationId));
-            for (String turnId : turnIds) {
-                keys.add(turnKey(conversationId, turnId));
-            }
-            if (firstBatch) {
-                keys.add(summaryKey(conversationId));
-                keys.add(feedbackKey(conversationId));
-                keys.add(pendingKey(conversationId));
-                keys.add(artifactRefsKey(conversationId));
-                keys.add(com.example.configmgr.ai.run.RedisConversationEventStore.snapshotKey(conversationId));
-                keys.add(com.example.configmgr.ai.run.RedisConversationEventStore.eventTrimKey(conversationId));
-            }
+        while (firstBatch || offset < expectedTotal) {
+            Set<String> turnIds = activityTurnPage(conversationId, offset, expectedTotal, token);
+            List<String> keys = activityKeys(conversationId, turnIds, firstBatch);
             List<?> raw = this.redis.execute(ACTIVITY_TOUCH_SCRIPT, keys,
                     String.valueOf(activity.toEpochMilli()),
                     String.valueOf(now.toEpochMilli()), String.valueOf(this.sessionTtl.toMillis()),
                     String.valueOf(META_GRACE.toMillis()), String.valueOf(CONTENT_GRACE.toMillis()),
-                    String.valueOf(turnCount));
-            TouchResult result = activityResult(conversationId, raw, token);
+                    String.valueOf(turnIds.size()), String.valueOf(expectedTotal));
+            TouchResult result = activityResult(conversationId, raw, token, keys.size());
             if (first == null) {
                 first = result;
             }
             if (result.outcome() == TouchOutcome.RENEWED && renewed == null) {
                 renewed = result;
             }
-            if (turnCount == 0) {
-                return renewed != null ? renewed : first;
-            }
-            offset += turnCount;
+            offset += turnIds.size();
             firstBatch = false;
         }
+        return renewed != null ? renewed : first;
     }
 
-    private TouchResult activityResult(String conversationId, List<?> raw, String token) {
+    private Set<String> activityTurnPage(String conversationId, long offset, long expectedTotal,
+                                         String token) {
+        Set<String> turnIds = this.redis.opsForZSet()
+                .range(turnsKey(conversationId), offset, offset + BATCH_SIZE - 1);
+        if (turnIds == null) {
+            throw activityFailure(conversationId, "turns range returned null", token);
+        }
+        if (turnIds.isEmpty() && offset < expectedTotal) {
+            throw activityFailure(conversationId, "activity touch turn set changed during renewal", token);
+        }
+        return turnIds;
+    }
+
+    private List<String> activityKeys(String conversationId, Set<String> turnIds, boolean firstBatch) {
+        List<String> keys = new ArrayList<>(3 + turnIds.size() + (firstBatch ? 6 : 0));
+        keys.add(metaKey(conversationId));
+        keys.add(turnsKey(conversationId));
+        keys.add(guardKey(conversationId));
+        for (String turnId : turnIds) {
+            keys.add(turnKey(conversationId, turnId));
+        }
+        if (firstBatch) {
+            keys.add(summaryKey(conversationId));
+            keys.add(feedbackKey(conversationId));
+            keys.add(pendingKey(conversationId));
+            keys.add(artifactRefsKey(conversationId));
+            keys.add(com.example.configmgr.ai.run.RedisConversationEventStore.snapshotKey(conversationId));
+            keys.add(com.example.configmgr.ai.run.RedisConversationEventStore.eventTrimKey(conversationId));
+        }
+        return keys;
+    }
+
+    private TouchResult activityResult(String conversationId, List<?> raw, String token, int keyCount) {
         if (raw == null || raw.size() < 3) {
             throw activityFailure(conversationId,
                     "activity touch script returned incomplete result", token);
@@ -2128,14 +2166,33 @@ public class ConversationFactStore {
         if (code == -3L) {
             throw activityFailure(conversationId, "activity touch unsupported schema", token);
         }
+        if (code == -8L) {
+            throw activityFailure(conversationId, "activity touch turn set changed during renewal", token);
+        }
         if (code != 0L) {
             throw activityFailure(conversationId, "activity touch failed code=" + code, token);
         }
+        validatePerKeyResults(conversationId, raw, token, keyCount);
         if (expiresAt <= 0L) {
             throw activityFailure(conversationId, "activity touch returned no expiresAt", token);
         }
         return new TouchResult(advanced ? TouchOutcome.RENEWED : TouchOutcome.THROTTLED,
                 Instant.ofEpochMilli(expiresAt), advanced, token, true);
+    }
+
+    private void validatePerKeyResults(String conversationId, List<?> raw, String token, int keyCount) {
+        if (raw.size() != 3 + keyCount) {
+            throw activityFailure(conversationId,
+                    "activity touch per-key result count mismatch expected=" + keyCount
+                            + " actual=" + (raw.size() - 3), token);
+        }
+        for (int i = 3; i < raw.size(); i++) {
+            long value = longValue(raw.get(i));
+            if (value != 0L && value != 1L) {
+                throw activityFailure(conversationId,
+                        "activity touch per-key result invalid index=" + (i - 2) + " value=" + value, token);
+            }
+        }
     }
 
     private static long longValue(Object value) {

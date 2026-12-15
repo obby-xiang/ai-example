@@ -21,7 +21,8 @@ public record ConversationViewSnapshot(
         @JsonProperty("activeRunId") @JsonInclude(JsonInclude.Include.ALWAYS) String activeRunId,
         @JsonProperty("runStatus") String runStatus,
         @JsonProperty("messages") List<ViewMessage> messages,
-        @JsonProperty("pendingCards") List<ViewPendingCard> pendingCards) {
+        @JsonProperty("pendingCards") List<ViewPendingCard> pendingCards,
+        @JsonProperty("degraded") boolean degraded) {
 
     public ConversationViewSnapshot {
         messages = List.copyOf(messages == null ? List.of() : messages);
@@ -39,7 +40,7 @@ public record ConversationViewSnapshot(
      */
     public ConversationViewSnapshot withPosition(long nextVersion, long nextCoveredSeq) {
         return new ConversationViewSnapshot(this.conversationId, nextVersion, nextCoveredSeq,
-                this.activeRunId, this.runStatus, this.messages, this.pendingCards);
+                this.activeRunId, this.runStatus, this.messages, this.pendingCards, this.degraded);
     }
 
     /**

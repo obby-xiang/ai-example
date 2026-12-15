@@ -220,7 +220,7 @@ final class ConversationRecoveryDecisionTerminalScenario implements ProductionSc
 				events.switchActiveRun(spec.conversationId(), spec.oldRunId(), oldRun.getRunEpoch(),
 						seedClaim.fence(), 0L, RunSnapshot.SUSPENDED,
 						new ConversationViewSnapshot(spec.conversationId(), 0L, 0L, spec.oldRunId(),
-								RunSnapshot.SUSPENDED, List.of(), List.of()));
+								RunSnapshot.SUSPENDED, List.of(), List.of(), false));
 				runs.putPending(spec.oldRunId(), legacyPending(spec.toolCallId(), nowMs));
 				ProductionDomainSupport.ownSessionIndexes(support, dataset, runs, spec.conversationId());
 			}
@@ -306,7 +306,7 @@ final class ConversationRecoveryDecisionTerminalScenario implements ProductionSc
 						"old run terminal snapshot is IDLE before switching to the approved new run");
 				ConversationViewSnapshot base = new ConversationViewSnapshot(spec.conversationId(),
 						head.version(), terminalSnapshot.coveredSeq(), spec.newRunId(), RunSnapshot.RUNNING,
-						terminalSnapshot.messages(), terminalSnapshot.pendingCards());
+						terminalSnapshot.messages(), terminalSnapshot.pendingCards(), terminalSnapshot.degraded());
 				runtime.events.switchActiveRun(spec.conversationId(), spec.newRunId(), newRun.getRunEpoch(),
 						claim.fence(), head.version(), RunSnapshot.RUNNING, base);
 				support.require(dataset, "recovery_approve_switch_active_run",

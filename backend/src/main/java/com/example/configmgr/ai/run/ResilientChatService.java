@@ -722,7 +722,8 @@ public class ResilientChatService {
             }
             ConversationViewSnapshot base = this.conversationSnapshotProjector.project(conversationId);
             ConversationViewSnapshot target = new ConversationViewSnapshot(conversationId, base.version(),
-                    base.coveredSeq(), runId, RunSnapshot.RUNNING, base.messages(), base.pendingCards());
+                    base.coveredSeq(), runId, RunSnapshot.RUNNING, base.messages(), base.pendingCards(),
+                    base.degraded());
             this.conversationEventStore.switchActiveRun(conversationId, runId,
                     this.store.heldRunEpoch(runId), claim.fence(), head.version(), RunSnapshot.RUNNING, target);
         } catch (RuntimeException ex) {

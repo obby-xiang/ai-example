@@ -199,7 +199,7 @@ class B6CoreReadSideRealRedisTest {
         String run2 = RunIds.newRunId(this.cid);
         seedActiveRun(this.cid, run2, 2L, CLAIM_FENCE, "RUNNING");
         ConversationViewSnapshot template = new ConversationViewSnapshot(this.cid, 1L, 1L,
-                run2, "RUNNING", List.of(), List.of());
+                run2, "RUNNING", List.of(), List.of(), false);
         assertThatThrownBy(() -> this.store.switchActiveRun(this.cid, run2, 2L, CLAIM_FENCE,
                 1L, "RUNNING", template)).isInstanceOf(FactAccessException.class);
         assertThat(this.redis.opsForHash().get(ConversationFactStore.metaKey(this.cid), "activeRunId"))
@@ -214,7 +214,7 @@ class B6CoreReadSideRealRedisTest {
                 RedisConversationEventStore.uiJson(this.store.snapshot(this.cid).withPosition(1L, 1L)),
                 Duration.ofHours(24));
         ConversationViewSnapshot switchedTemplate = new ConversationViewSnapshot(this.cid, 1L, 2L,
-                run2, "RUNNING", List.of(), List.of());
+                run2, "RUNNING", List.of(), List.of(), false);
         assertThatThrownBy(() -> this.store.switchActiveRun(this.cid, run2, 2L, CLAIM_FENCE,
                 1L, "RUNNING", switchedTemplate)).isInstanceOf(AiStateUnavailableException.class);
 
@@ -237,7 +237,7 @@ class B6CoreReadSideRealRedisTest {
         String run2 = RunIds.newRunId(this.cid);
         seedActiveRun(this.cid, run2, 2L, CLAIM_FENCE, "RUNNING");
         ConversationViewSnapshot template = new ConversationViewSnapshot(this.cid, 1L, 2L,
-                run2, "RUNNING", List.of(), List.of());
+                run2, "RUNNING", List.of(), List.of(), false);
         assertThatThrownBy(() -> this.store.switchActiveRun(this.cid, run2, 2L, CLAIM_FENCE,
                 1L, "RUNNING", template)).isInstanceOf(FactAccessException.class);
         assertThat(this.redis.opsForHash().get(ConversationFactStore.metaKey(this.cid), "activeRunId"))
@@ -253,7 +253,7 @@ class B6CoreReadSideRealRedisTest {
         String run2 = RunIds.newRunId(this.cid);
         seedActiveRun(this.cid, run2, 2L, CLAIM_FENCE, "RUNNING");
         ConversationViewSnapshot template = new ConversationViewSnapshot(this.cid, 1L, 2L,
-                run2, "RUNNING", List.of(), List.of());
+                run2, "RUNNING", List.of(), List.of(), false);
         ConversationViewSnapshot switched = this.store.switchActiveRun(this.cid, run2, 2L, CLAIM_FENCE,
                 1L, "RUNNING", template);
         assertThat(switched.version()).isEqualTo(2L);
@@ -269,7 +269,7 @@ class B6CoreReadSideRealRedisTest {
         String run2 = RunIds.newRunId(this.cid);
         seedActiveRun(this.cid, run2, 2L, CLAIM_FENCE, "RUNNING");
         ConversationViewSnapshot template = new ConversationViewSnapshot(this.cid, 1L, 2L,
-                run2, "RUNNING", List.of(), List.of());
+                run2, "RUNNING", List.of(), List.of(), false);
         assertThatThrownBy(() -> this.store.switchActiveRun(this.cid, run2, 2L, CLAIM_FENCE,
                 1L, "RUNNING", template)).isInstanceOf(FactAccessException.class);
         assertThat(this.redis.opsForHash().get(ConversationFactStore.metaKey(this.cid), "activeRunId"))
@@ -330,7 +330,7 @@ class B6CoreReadSideRealRedisTest {
         String run2 = RunIds.newRunId(this.cid);
         seedActiveRun(this.cid, run2, 2L, CLAIM_FENCE, "RUNNING");
         ConversationViewSnapshot template = new ConversationViewSnapshot(this.cid, 1L, 2L,
-                run2, "RUNNING", List.of(), List.of());
+                run2, "RUNNING", List.of(), List.of(), false);
         assertThatThrownBy(() -> this.store.switchActiveRun(this.cid, run2, 2L, CLAIM_FENCE,
                 1L, "RUNNING", template)).isInstanceOf(FactAccessException.class);
         assertThat(this.redis.opsForHash().get(ConversationFactStore.metaKey(this.cid), "activeRunId"))
@@ -341,7 +341,7 @@ class B6CoreReadSideRealRedisTest {
         String run2 = RunIds.newRunId(this.cid);
         seedActiveRun(this.cid, run2, 2L, CLAIM_FENCE, "RUNNING");
         ConversationViewSnapshot template = new ConversationViewSnapshot(this.cid, 1L, 2L,
-                run2, "RUNNING", List.of(), List.of());
+                run2, "RUNNING", List.of(), List.of(), false);
         ConversationViewSnapshot switched = this.store.switchActiveRun(this.cid, run2, 2L, CLAIM_FENCE,
                 1L, "RUNNING", template);
         assertThat(switched.version()).isEqualTo(2L);
@@ -526,12 +526,12 @@ class B6CoreReadSideRealRedisTest {
         ConversationViewSnapshot snapshot = new ConversationViewSnapshot(this.cid, 1L, 1L,
                 this.runId, "RUNNING", List.of(new ConversationViewSnapshot.ViewMessage("m1", "ASSISTANT",
                 "CLOSED", List.of(new ConversationViewSnapshot.ViewPart("p1", "text", "hello", false, true)),
-                metadata)), List.of());
+                metadata)), List.of(), false);
         String template = RedisConversationEventStore.snapshotTemplate(snapshot);
         ConversationViewSnapshot rendered = new ConversationViewSnapshot(this.cid,
                 RedisConversationEventStore.VERSION_SENTINEL,
                 RedisConversationEventStore.COVERED_SENTINEL, this.runId, "RUNNING",
-                snapshot.messages(), snapshot.pendingCards());
+                snapshot.messages(), snapshot.pendingCards(), snapshot.degraded());
         assertThat(template).isEqualTo(AiJsonUtils.OBJECT_MAPPER.writeValueAsString(rendered));
         assertThat(template).contains("\"version\":\"876543210987654321\"")
                 .contains("\"big\":\"9007199254740993\"")
@@ -540,7 +540,7 @@ class B6CoreReadSideRealRedisTest {
                 .doesNotContain("\"nullable\":null");
 
         ConversationViewSnapshot idle = new ConversationViewSnapshot(this.cid, 1L, 1L,
-                null, "IDLE", List.of(), List.of());
+                null, "IDLE", List.of(), List.of(), false);
         String idleTemplate = RedisConversationEventStore.snapshotTemplate(idle);
         assertThat(idleTemplate).contains("\"activeRunId\":null");
 
@@ -586,7 +586,7 @@ class B6CoreReadSideRealRedisTest {
         });
         ConversationViewSnapshot failureSnapshot = new ConversationViewSnapshot(this.cid, 1L, 1L,
                 this.runId, "RUNNING", List.of(new ConversationViewSnapshot.ViewMessage("m-bad",
-                "ASSISTANT", "CLOSED", List.of(), failureMetadata)), List.of());
+                "ASSISTANT", "CLOSED", List.of(), failureMetadata)), List.of(), false);
         assertThatThrownBy(() -> RedisConversationEventStore.snapshotTemplate(failureSnapshot))
                 .isInstanceOf(AiStateUnavailableException.class);
     }
@@ -698,7 +698,7 @@ class B6CoreReadSideRealRedisTest {
                 List.of(new ConversationViewSnapshot.ViewPart("m-final:text", "text", "final", false, true)),
                 Map.of()));
         ConversationViewSnapshot terminalSnapshot = new ConversationViewSnapshot(this.cid,
-                current.version(), current.coveredSeq(), null, "IDLE", messages, current.pendingCards());
+                current.version(), current.coveredSeq(), null, "IDLE", messages, current.pendingCards(), false);
         String eventId = "terminal:" + this.runId + ":DONE";
         TerminalCommitCommand command = new TerminalCommitCommand(this.cid, this.runId, RUN_EPOCH,
                 CLAIM_FENCE, "DONE", eventId, current.version(), factEpoch, factVersion,
@@ -721,7 +721,7 @@ class B6CoreReadSideRealRedisTest {
 
     private ConversationViewSnapshot emptySnapshot(long version, long coveredSeq) {
         return new ConversationViewSnapshot(this.cid, version, coveredSeq, this.runId, "RUNNING",
-                List.of(), List.of());
+                List.of(), List.of(), false);
     }
 
     private void addRawEvent(long seq, String eventRun, String messageId, String partId, String content)

@@ -280,7 +280,7 @@ class B7RuntimePrepareWiringTest {
                 SummaryView.ACTIVE, 10L, 5L, java.time.Instant.now(), "PLANNED", "旧摘要");
         ConversationSnapshot withActive = new ConversationSnapshot(SESSION, 1L, 101L,
                 java.time.Instant.now(), java.time.Instant.now(), java.time.Instant.now(),
-                "ACTIVE", 1, 5L, List.of(), active, List.of());
+                "ACTIVE", 1, 5L, List.of(), active, List.of(), false);
         when(this.factStore.loadTail(SESSION, 1)).thenReturn(withActive);
 
         Map<String, Object> context = resumedDoneContext("none", false);

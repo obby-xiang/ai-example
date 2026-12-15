@@ -306,7 +306,7 @@ class ConversationEventKernelRealRedisTest {
         ConversationViewSnapshot terminalBase = new ConversationViewSnapshot(this.cid, 1L, pre.eventSeq(),
                 null, "IDLE", List.of(new ConversationViewSnapshot.ViewMessage("m-final", "ASSISTANT", "CLOSED",
                 List.of(new ConversationViewSnapshot.ViewPart("m-final:text", "text", "done", false, true)),
-                Map.of())), List.of());
+                Map.of())), List.of(), false);
         String terminalEventId = "terminal-switch-" + this.runId;
         TerminalCommitCommand terminalCommand = new TerminalCommitCommand(this.cid, this.runId,
                 RUN_EPOCH, CLAIM_FENCE, "DONE", terminalEventId, 1L, factEpoch, factVersion,
@@ -318,7 +318,7 @@ class ConversationEventKernelRealRedisTest {
         String run2 = RunIds.newRunId(this.cid);
         seedActiveRun(this.cid, run2, 2L, CLAIM_FENCE, "RUNNING");
         ConversationViewSnapshot template = new ConversationViewSnapshot(this.cid, 1L, pre.eventSeq() + 1L,
-                run2, "RUNNING", List.of(), List.of());
+                run2, "RUNNING", List.of(), List.of(), false);
         ConversationViewSnapshot switched = this.store.switchActiveRun(this.cid, run2, 2L, CLAIM_FENCE,
                 1L, "RUNNING", template);
         assertThat(switched.version()).isEqualTo(2L);
@@ -331,13 +331,13 @@ class ConversationEventKernelRealRedisTest {
                 1L, CLAIM_FENCE, "old-run-event", 1L, "part_delta",
                 Map.of("content", "old", "role", "ASSISTANT", "partKind", "text"), "delta",
                 "m-old", "p-old", true, false, 2L,
-                new ConversationViewSnapshot(this.cid, 1L, 2L, this.runId, "RUNNING", List.of(), List.of()))))
+                new ConversationViewSnapshot(this.cid, 1L, 2L, this.runId, "RUNNING", List.of(), List.of(), false))))
                 .isInstanceOf(FactAccessException.class);
         AppendResult newRunEvent = this.store.append(new ConversationEventCandidate(this.cid, run2,
                 2L, CLAIM_FENCE, "new-run-event", 2L, "part_delta",
                 Map.of("content", "new", "role", "ASSISTANT", "partKind", "text"), "delta",
                 "m-new", "p-new", true, false, 2L,
-                new ConversationViewSnapshot(this.cid, 2L, 2L, run2, "RUNNING", List.of(), List.of())));
+                new ConversationViewSnapshot(this.cid, 2L, 2L, run2, "RUNNING", List.of(), List.of(), false)));
         assertThat(newRunEvent.eventSeq()).isEqualTo(3L);
         assertThat(newRunEvent.version()).isEqualTo(2L);
         this.store.trim(this.cid, 1);
@@ -352,7 +352,7 @@ class ConversationEventKernelRealRedisTest {
         String run2 = RunIds.newRunId(this.cid);
         seedActiveRun(this.cid, run2, 2L, CLAIM_FENCE, "RUNNING");
         ConversationViewSnapshot template = new ConversationViewSnapshot(this.cid, 1L, 0L,
-                run2, "RUNNING", List.of(), List.of());
+                run2, "RUNNING", List.of(), List.of(), false);
         assertThatThrownBy(() -> this.store.switchActiveRun(this.cid, run2, 2L, CLAIM_FENCE,
                 1L, "RUNNING", template)).isInstanceOf(FactAccessException.class);
     }
@@ -394,7 +394,7 @@ class ConversationEventKernelRealRedisTest {
                         List.of(new ConversationViewSnapshot.ViewPart("m-assistant:text", "text", "done",
                                 false, true)), Map.of())),
                 List.of(new ConversationViewSnapshot.ViewPendingCard("card-1", "select", this.runId, this.turnId,
-                        1, 1, "APPROVED", "APPROVED", "call-1", NOW.toEpochMilli())));
+                        1, 1, "APPROVED", "APPROVED", "call-1", NOW.toEpochMilli())), false);
         TerminalCommitCommand command = new TerminalCommitCommand(this.cid, this.runId, RUN_EPOCH, CLAIM_FENCE,
                 "DONE", "terminal-evt-1", 1L, factEpoch, factVersion, 1L, finalTurn,
                 List.of(new TerminalCommitCommand.CardSettlement("card-1", 1, "APPROVED", "APPROVED")),
@@ -506,7 +506,7 @@ class ConversationEventKernelRealRedisTest {
                         List.of(new ConversationViewSnapshot.ViewPart("m-assistant:text", "text", "changed",
                                 false, true)), Map.of())),
                 List.of(new ConversationViewSnapshot.ViewPendingCard("card-1", "select", this.runId, this.turnId,
-                        1, 1, "APPROVED", "APPROVED", "call-1", NOW.toEpochMilli())));
+                        1, 1, "APPROVED", "APPROVED", "call-1", NOW.toEpochMilli())), false);
         assertThatThrownBy(() -> this.terminalCommit.commit(new TerminalCommitCommand(this.cid, this.runId,
                 RUN_EPOCH, CLAIM_FENCE, "DONE", "terminal-evt-1", 1L, factEpoch, factVersion, 1L,
                 finalTurn, List.of(new TerminalCommitCommand.CardSettlement("card-1", 1, "APPROVED", "APPROVED")),
@@ -619,7 +619,7 @@ class ConversationEventKernelRealRedisTest {
 
     private ConversationViewSnapshot emptySnapshot(long version, long coveredSeq) {
         return new ConversationViewSnapshot(this.cid, version, coveredSeq, this.runId, "RUNNING",
-                List.of(), List.of());
+                List.of(), List.of(), false);
     }
 
     private void seedActiveRun(String conversationId, String runId, long runEpoch, long claimFence,

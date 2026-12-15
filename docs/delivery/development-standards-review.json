@@ -1640,6 +1640,142 @@
           "reason": "逐文件逐 hunk 核对暂存 D21 代码与批准 pure-d21-backend.diff/pure-d21-frontend.diff 一致，两包 reverse-check 与 cached diff check 通过；3 个后端生产文件 IDEA Reformat Code 无差异；实际主编译与测试编译 RC=0（actual-main-compile.log、actual-test-compile.log，含其他未提交工作树批次）；原 pure post-image 证据为 D21 8/8、直接 emitter 28/28（36/36）、前端 typecheck 与 4 files/104 tests；提交前完成完整 pre-commit，推送后独立 target 真实回归与 NOT_RUN 由主控登记接续文档；真实 Redis/Cluster、真实模型、浏览器 HAR、全量套件继续 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:c25c9f16792079301bd96d59d3e7940a6c44151969978d12b1b542ba348e5548",
+      "status": "reviewed",
+      "reason": "按 degraded 最终包固定基线 446df0a3 的 scoped K3 APPROVED（remediation-degraded-final-k3-review.md 末尾 SPEC/QUALITY/FINAL APPROVED）与独立 DS scoped 复审 APPROVED（remediation-degraded-final-ds-rereview2.md）执行 degraded 最终 36 文件包提交门禁：仅 git apply --cached review-packages/remediation-degraded-final.diff（36 文件，固定基线 1687+/200-，git apply --cached --check 与 reverse-check 通过，git diff --cached --check 通过），并暂存 7 个 degraded 文档，未整树暂存、未纳入 SCAN/Track B/KB/ArtifactRef/G5 或其他批次。逐 hunk 核对暂存代码仅含 degraded 读取 fail-closed、degraded 快照传播、history degraded、64 键分批续期 TTL/逐键结果/expectedTotal、机械构造迁移与新增/行为测试；两个越界 append/配对测试方法及 createdAtMs hunk 在暂存 diff 中 0 命中；ConversationViewSnapshot 同时保留 D21 tabId 与 degraded，ModelCallPreparerTest 同时保留 G4 与 degraded 构造参数；RecoveryCoordinatorDecisionConflictTest 仅两处末尾 false。8 个包内后端生产文件执行 IDEA Reformat Code 并审阅差异，格式化仅涉及工作树其他批次区域的缩进且未改变批准行为，未暂存其他批次改动，未使用 apply_patch、CU 或 replace_all。实际工作树主源码编译 423 文件与测试源码编译 794 文件均 BUILD SUCCESS（actual-main-compile.log、actual-test-compile.log，工作树含其他未提交批次，不替代 pure post-image 证据）。7 个文档用 Read+Write 复制到 closeout 同名文件，仅将本机绝对路径/用户名脱敏为占位符，保留结论、计数与证据边界。提交前执行完整 pre-commit；推送后独立 target 回归与 hash 由主控登记接续文档，提交后不再修改报告。",
+      "reviewedAt": "2026-12-15T18:51:03+08:00",
+      "reviewer": "agent-408 / DeepSeek/deepseek-flash（degraded 最终包提交与回归执行代理）",
+      "specChanges": [
+        {
+          "change": "ConversationFactStore.load/loadTail 通过 requireOwnedMeta 对 meta entries null 失败关闭；readTurns/readTailTurns/readTurnsPagewise 对整体 null、预期非空空页/短页、短/长 pipeline、畸形项、损坏 JSON/turnSeq、Redis 读取异常 fail-closed，仅确定 turn 的 HASH/fact 缺失返回已有内容加 degraded；ACTIVITY_TOUCH_SCRIPT 与 touchActivity 采用 64 键分页、expectedTotal、逐键结果校验、零 turn turns 与 optional TTL 分档及失败页不推进。",
+          "reason": "落实批准方案第 1/3/4 项及 K3 修订设计：读取故障与内容缺失分离、64 键有界续期与真实失败关闭。",
+          "impact": "完整历史、owner/guard/版本冲突与 60s throttle 正常路径保持；缺失 turn 返回 degraded=true 且幸存 turns 不变；读取异常不再伪装为空历史或 degraded 成功；零 turn turns 存在/裸键使用 +5min 而非 +30min；未扩展到 append CAS 或消息身份。"
+        },
+        {
+          "change": "ConversationSnapshot 与 ConversationViewSnapshot 新增末尾 boolean degraded 分量（13/8 参），项目投影器、终态内核、事件存储模板/快照、活动 run 切换、history API 与构造调用迁移全链传播 degraded；Snapshot GET 保持单个已物化 JSON 读取与既有同拍校验，history 响应新增 degraded 字段。",
+          "reason": "落实批准方案第 2/3 项及混合集成要求：degraded 在物化时同源并全链保留，GET 不重投影或逐 turn 探测。",
+          "impact": "JSON 新增 additive degraded 字段，完整内容为 false；既有消息、卡片、版本、coveredSeq、run 状态与 history 分页字段不变；ConversationViewSnapshot 同时保留 D21 tabId，withPosition 保留 degraded。"
+        },
+        {
+          "change": "机械迁移 26 个测试文件的 ConversationSnapshot/ConversationViewSnapshot 构造末参（RecoveryCoordinatorDecisionConflictTest 仅两处补 false），新增 ConversationSnapshotProjectorDegradedTest、AiControllerConversationSnapshotDegradedTest、ConversationSnapshotDegradedRealRedisTest，并更新 Activity/RealRedis/Degraded/B1TestFactStore 等 degraded 直接测试。",
+          "reason": "使测试源码与 13/8 参构造签名一致并覆盖 degraded/64 键/真实 Redis 641/6391 链路。",
+          "impact": "仅测试代码与夹具适配，不改变生产运行时行为；非 degraded 的 append 幂等/配对测试及 createdAtMs 迁移保持排除。"
+        },
+        {
+          "change": "将 degraded 方案、K3/DS 审查与最新施工报告按 Read+Write 复制/更新到 docs/delivery/ai-dialogue-closeout-2026-12-15 同名文件，仅脱敏本机绝对路径与用户名占位符。",
+          "reason": "固化批准依据、验证计数、三处剔除和 NOT_RUN 边界；满足 pre-commit 路径/用户扫描门禁。",
+          "impact": "仅文档归档与路径脱敏，不改变结论计数、证据边界或生产行为；提交后报告冻结，hash 与回归由主控登记。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/fact/ConversationFactStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对暂存 degraded 包：仅 meta-null fail-closed/requireOwnedMeta、load/loadTail degraded 传播、ACTIVITY_TOUCH_SCRIPT 64 键/TTL/逐键结果/expectedTotal 与分批 helper；排除了 SCAN runCountKey/runsKey/runIndex/purge 等 hunk；与批准包一致，reverse-check 通过。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/fact/ConversationSnapshot.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对仅新增末尾 boolean degraded 分量与 empty() 传递；无兼容重载或其他批次字段；与批准包一致。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ConversationSnapshotProjector.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对仅 5 处 ConversationViewSnapshot 构造末尾 false/base.degraded()/factSnapshot.degraded() 迁移与 degraded 透传；排除 Track B 消息身份等 hunk；与批准包一致。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ConversationTerminalKernel.java",
+          "status": "checked",
+          "reason": "仅终态快照构造末尾 current.degraded() || factSnapshot.degraded() 一行 hunk，排除其他批合并逻辑；与批准包一致。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ConversationViewSnapshot.java",
+          "status": "checked",
+          "reason": "仅新增 degraded 分量与 withPosition 保留 this.degraded；与 HEAD 既有 D21 tabId() 正常集成共存，未引入 D21 新 hunk 或 ViewPart 并行改动；与批准包内容一致。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RedisConversationEventStore.java",
+          "status": "checked",
+          "reason": "仅保留 3 处 Snapshot 构造 false/snapshot.degraded() 迁移 hunk；排除 SCAN/run-index/EXPIRED/purge 等 hunk；与批准包一致。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "仅活动 run 切换 ConversationViewSnapshot 构造保留 base.degraded() 一行 hunk；排除其他批 hunk；与批准包一致。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiController.java",
+          "status": "checked",
+          "reason": "仅 history 响应新增 body.put(\"degraded\", snapshot.degraded()) 一行 hunk；排除健康检查/异常/SCAN 等 hunk；与批准包一致。"
+        },
+        {
+          "path": "docs/delivery/ai-dialogue-closeout-2026-12-15/remediation-degraded-fix-plan.md",
+          "status": "checked",
+          "reason": "批准返修方案，用 Read+Write 从 .superpowers 最新版本复制到 closeout 同名文件，仅将本机绝对路径替换为占位符，保留四项方案与最终范围约束。"
+        },
+        {
+          "path": "docs/delivery/ai-dialogue-closeout-2026-12-15/remediation-degraded-fix-k3-review.md",
+          "status": "checked",
+          "reason": "独立 K3 方案审查及 scoped re-review/补充裁决文档，仅脱敏仓库路径占位符，保留 CHANGES_REQUIRED→DESIGN_APPROVED 演进与预算分账结论。"
+        },
+        {
+          "path": "docs/delivery/ai-dialogue-closeout-2026-12-15/remediation-degraded-final-ds-review.md",
+          "status": "checked",
+          "reason": "独立 DS 35 文件审查文档，仅脱敏原始输出用户路径占位符，保留 SPEC APPROVED、方法长度阻断与证据边界。"
+        },
+        {
+          "path": "docs/delivery/ai-dialogue-closeout-2026-12-15/remediation-degraded-final-ds-rereview.md",
+          "status": "checked",
+          "reason": "独立 DS 36 文件复审文档，仅脱敏原始输出用户路径占位符，保留三项 APPROVED、构造扫描 26/75 与历史 mixed 证据说明。"
+        },
+        {
+          "path": "docs/delivery/ai-dialogue-closeout-2026-12-15/remediation-degraded-final-ds-rereview2.md",
+          "status": "checked",
+          "reason": "三处剔除后新纯包独立 DS scoped 复审，仅脱敏原始输出用户路径占位符，保留 36 文件 1687+/200-、103/103 与 NOT_RUN 边界。"
+        },
+        {
+          "path": "docs/delivery/ai-dialogue-closeout-2026-12-15/remediation-degraded-final-k3-review.md",
+          "status": "checked",
+          "reason": "K3 终审与末尾 scoped 复审文档，仅脱敏仓库/工作目录路径占位符，保留 CHANGES_REQUIRED 历史、三处闭合核对及末尾 SPEC/QUALITY/FINAL APPROVED。"
+        },
+        {
+          "path": "docs/delivery/ai-dialogue-closeout-2026-12-15/remediation-degraded-renewal-report.md",
+          "status": "checked",
+          "reason": "最新 degraded 施工报告复制/更新，仅脱敏本机路径与用户名占位符；保留功能逻辑变化清单、历史与最终 1687+/200- 统计、三处剔除、103/103 证据与 NOT_RUN 边界，构造扫描数量为 26。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "degraded 最终包未新增或升级任何 Maven/前端依赖，未修改 pom/package 依赖或引入新的公共工具库；生产改动均为既有 Jackson/Redis/Spring 与项目自有方法，测试代码不纳入规范指纹。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "暂存生产代码逐 hunk 与批准包一致，13/8 参 record 添加末尾 degraded 无兼容重载；未新增废弃 API、未使用脚本/正则改码、replace_all 或 IDEA apply_patch；8 个生产文件执行 IDEA Reformat Code 并审阅差异，差异仅为工作树其他未暂存区域的缩进格式化，未改变暂存提交内容或批准行为。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "ConversationFactStore 对 meta entries null、读取畸形/损坏/空页/pipeline 失败使用 WARN/既有 factReadFailure 上下文与 AiStateUnavailableException 或保留 Redis 异常，失败关闭拒绝返回空历史；64 键逐批失败立即抛出且不推进后续批次，不吞异常、不伪造成功。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批仅 degraded 事实读取、快照/history 标记和 64 键续期；未修改前端组件、确认卡/表单、ToC 交互、用户可见技术话术或路由。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "Redis Lua 64 键/批、expectedTotal ZCARD、逐键结果、TTL 分档与失败页不推进保持批准实现；无新跨槽/KEYS/无界 SCAN，未扩展到 append CAS；Snapshot GET 保持单物化 JSON 与既有同拍校验；ConversationViewSnapshot 与 D21 tabId 共存且 degraded 在投影/终态/切换/模板全链保留；未修改数据库访问。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "未新增或改变字符串截断、grapheme 安全、Unicode/UTF-8/JSON 编码与 SSE 帧结构解析；degraded 为布尔 wire 字段 additive 输出，沿既有 Jackson/AiJsonUtils 路径，无新文本解析规则或模型措辞匹配。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐文件逐 hunk 核对暂存 36 文件与固定基线批准包一致，git apply --cached --check、reverse-check、git diff --cached --check 通过；三处剔除方法/createdAtMs 在暂存代码 diff 0 命中，RecoveryCoordinatorDecisionConflictTest 仅两处 false；ConversationViewSnapshot 同时有 tabId 与 degraded，ModelCallPreparerTest 保留 G4+degraded。实际工作树主源码 423 文件与测试 794 文件编译均 BUILD SUCCESS（actual-main-compile.log、actual-test-compile.log，含其他未提交批次）；pure post-image 证据 main 418、test 715 与 pure-direct-103.log 103/103 保持；提交前执行完整 pre-commit，推送后从最新提交干净归档重跑 103 项并由主控登记 hash；真实 Cluster/滚动/性能/真实模型/全量/前端 E2E 继续 NOT_RUN。"
+        }
+      }
     }
   ]
 }

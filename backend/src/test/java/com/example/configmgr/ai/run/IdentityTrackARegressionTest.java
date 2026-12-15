@@ -327,7 +327,7 @@ class IdentityTrackARegressionTest {
         snapshot.setAssistantContent("半截正文");
         ConversationFactStore facts = mock(ConversationFactStore.class);
         ConversationSnapshot empty = new ConversationSnapshot(sessionId, 1L, 101L, now, now, now,
-                "ACTIVE", 1, 1L, List.of(), null, List.of());
+                "ACTIVE", 1, 1L, List.of(), null, List.of(), false);
         when(facts.listPending(sessionId)).thenReturn(List.of());
         when(facts.load(sessionId)).thenReturn(empty);
         when(facts.loadTail(eq(sessionId), anyInt())).thenReturn(empty);
@@ -386,7 +386,7 @@ class IdentityTrackARegressionTest {
         snapshot.setRequestText("问题");
         ConversationFactStore facts = mock(ConversationFactStore.class);
         ConversationSnapshot empty = new ConversationSnapshot(sessionId, 1L, 101L, now, now, now,
-                "ACTIVE", 1, 1L, List.of(), null, List.of());
+                "ACTIVE", 1, 1L, List.of(), null, List.of(), false);
         when(facts.listPending(sessionId)).thenReturn(List.of());
         when(facts.load(sessionId)).thenReturn(empty);
         when(facts.loadTail(eq(sessionId), anyInt())).thenReturn(empty);

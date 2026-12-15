@@ -119,7 +119,7 @@ class RecoveryCoordinatorDecisionConflictTest {
 						Map.of(MessageTurnFactAdapter.TOOL_CALL_ID_KEY, "call-1"))));
 		when(this.facts.load(CID)).thenReturn(new com.example.configmgr.ai.fact.ConversationSnapshot(CID, 1L, 101L,
 				Instant.now(), Instant.now(), Instant.now().plusSeconds(60), "ACTIVE", 1, 1L, List.of(turn),
-				null, List.of()));
+				null, List.of(), false));
 		when(this.runs.pending(RUN_ID, "call-1")).thenReturn(pending(PendingToolCall.REJECTED));
 		when(this.chat.emitterFor(RUN_ID)).thenThrow(new IllegalStateException("emitter unavailable"));
 
@@ -178,7 +178,7 @@ class RecoveryCoordinatorDecisionConflictTest {
 								"{}")),
 						Map.of(MessageTurnFactAdapter.TOOL_CALL_ID_KEY, "call-1"))));
 		return new com.example.configmgr.ai.fact.ConversationSnapshot(CID, 1L, 101L, Instant.now(), Instant.now(),
-				Instant.now().plusSeconds(60), "ACTIVE", 1, 1L, List.of(turn), null, List.of());
+				Instant.now().plusSeconds(60), "ACTIVE", 1, 1L, List.of(turn), null, List.of(), false);
 	}
 
 	private void assertNoSideEffects() {

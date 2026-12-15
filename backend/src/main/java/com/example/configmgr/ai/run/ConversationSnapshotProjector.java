@@ -63,7 +63,7 @@ public class ConversationSnapshotProjector {
         RequestContextUtils.require();
         ConversationSnapshot factSnapshot = this.facts.load(conversationId);
         if (!factSnapshot.exists()) {
-            return new ConversationViewSnapshot(conversationId, 0L, 0L, null, "IDLE", List.of(), List.of());
+            return new ConversationViewSnapshot(conversationId, 0L, 0L, null, "IDLE", List.of(), List.of(), false);
         }
         ConversationEventStore.ConversationHead before = this.events.head(conversationId);
         for (int attempt = 0; attempt < 2; attempt++) {
@@ -74,7 +74,7 @@ public class ConversationSnapshotProjector {
             before = this.events.head(conversationId);
             factSnapshot = this.facts.load(conversationId);
             if (!factSnapshot.exists()) {
-                return new ConversationViewSnapshot(conversationId, 0L, 0L, null, "IDLE", List.of(), List.of());
+                return new ConversationViewSnapshot(conversationId, 0L, 0L, null, "IDLE", List.of(), List.of(), false);
             }
         }
         throw new AiStateUnavailableException(
@@ -111,14 +111,14 @@ public class ConversationSnapshotProjector {
             }
         }
         return new ConversationViewSnapshot(base.conversationId(), base.version(), base.coveredSeq(),
-                base.activeRunId(), base.runStatus(), messages, base.pendingCards());
+                base.activeRunId(), base.runStatus(), messages, base.pendingCards(), base.degraded());
     }
 
     private ConversationViewSnapshot projectOnce(String conversationId,
                                                  ConversationEventStore.ConversationHead before) {
         ConversationSnapshot factSnapshot = this.facts.load(conversationId);
         if (!factSnapshot.exists()) {
-            return new ConversationViewSnapshot(conversationId, 0L, 0L, null, "IDLE", List.of(), List.of());
+            return new ConversationViewSnapshot(conversationId, 0L, 0L, null, "IDLE", List.of(), List.of(), false);
         }
         if (factSnapshot.epoch() != before.factEpoch()) {
             return null;
@@ -134,7 +134,8 @@ public class ConversationSnapshotProjector {
                 new ArrayList<>(completedMessages(conversationId, factSnapshot.turns()));
         mergeActiveEvents(messages, active);
         return new ConversationViewSnapshot(conversationId, after.version(), after.coveredSeq(),
-                after.activeRunId(), after.runStatus(), messages, pendingCards(pendingFacts));
+                after.activeRunId(), after.runStatus(), messages, pendingCards(pendingFacts),
+                factSnapshot.degraded());
     }
 
     private boolean sameHead(ConversationEventStore.ConversationHead before,

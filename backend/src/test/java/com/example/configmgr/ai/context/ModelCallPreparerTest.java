@@ -138,7 +138,7 @@ class ModelCallPreparerTest {
 
     private ConversationSnapshot snapshot() {
         return new ConversationSnapshot(SESSION, 1L, 101L, T0, T0, T0.plusSeconds(86400), "ACTIVE", 1,
-                this.epoch.get(), List.copyOf(this.turns), this.activeSummary.get(), List.of());
+                this.epoch.get(), List.copyOf(this.turns), this.activeSummary.get(), List.of(), false);
     }
 
     private static TurnFact turn(long seq, String text, String reasoning) {
@@ -196,7 +196,7 @@ class ModelCallPreparerTest {
 
     private ConversationSnapshot snapshot(List<TurnFact> sourceTurns) {
         return new ConversationSnapshot(SESSION, 1L, 101L, T0, T0, T0.plusSeconds(86400), "ACTIVE", 1,
-                this.epoch.get(), List.copyOf(sourceTurns), this.activeSummary.get(), List.of());
+                this.epoch.get(), List.copyOf(sourceTurns), this.activeSummary.get(), List.of(), false);
     }
 
     @Test

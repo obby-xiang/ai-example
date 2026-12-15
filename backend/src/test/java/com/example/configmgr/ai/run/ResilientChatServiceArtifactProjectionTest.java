@@ -75,7 +75,7 @@ class ResilientChatServiceArtifactProjectionTest {
 
     private static ConversationSnapshot snapshot(TurnFact turn) {
         return new ConversationSnapshot("conv-1", 1L, 101L, Instant.now(), Instant.now(),
-                Instant.now(), "ACTIVE", 1, 2L, List.of(turn), null, List.of());
+                Instant.now(), "ACTIVE", 1, 2L, List.of(turn), null, List.of(), false);
     }
 
     @Test

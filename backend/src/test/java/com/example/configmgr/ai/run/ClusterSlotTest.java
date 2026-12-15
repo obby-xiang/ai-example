@@ -334,7 +334,7 @@ class ClusterSlotTest {
 		meta.put("eventSeq", "0");
 		meta.put("runStatus", "IDLE");
 		ConversationViewSnapshot initial = new ConversationViewSnapshot(CONVERSATION_ID, 0L, 0L, null, "IDLE",
-				List.of(), List.of());
+				List.of(), List.of(), false);
 		this.fake.strings.put(RedisConversationEventStore.snapshotKey(CONVERSATION_ID),
 				RedisConversationEventStore.uiJson(initial));
 

@@ -718,7 +718,7 @@ class RecoveryCoordinatorExecuteAuthorityTest {
             ConversationEventStore events = mock(ConversationEventStore.class);
             ConversationSnapshotProjector projector = mock(ConversationSnapshotProjector.class);
             ConversationViewSnapshot base = new ConversationViewSnapshot(SESSION, 1L, 0L, OLD_RUN,
-                    RunSnapshot.SUSPENDED, List.of(), List.of());
+                    RunSnapshot.SUSPENDED, List.of(), List.of(), false);
             when(projector.project(SESSION)).thenReturn(base);
             when(projector.applyCandidate(any(ConversationViewSnapshot.class), any(ConversationDelta.class)))
                     .thenAnswer(invocation -> invocation.getArgument(0));
@@ -758,7 +758,7 @@ class RecoveryCoordinatorExecuteAuthorityTest {
         private static ConversationSnapshot snapshot(TurnFact turn) {
             Instant now = Instant.now();
             return new ConversationSnapshot(SESSION, TENANT, USER, now, now, now, "ACTIVE", 1, 3L,
-                    List.of(turn), null, List.of());
+                    List.of(turn), null, List.of(), false);
         }
 
         private static TurnFact originalTurn() {

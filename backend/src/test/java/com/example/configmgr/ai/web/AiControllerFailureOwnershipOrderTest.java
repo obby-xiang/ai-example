@@ -126,7 +126,7 @@ class AiControllerFailureOwnershipOrderTest {
                 .failureHistory(any(RunSnapshot.class), any(), any(), any(), any());
 
         when(this.facts.loadTail(SESSION, 1)).thenReturn(new ConversationSnapshot(SESSION, 1L, 101L,
-                Instant.now(), Instant.now(), Instant.now(), "ACTIVE", 1, 4L, List.of(), null, List.of()));
+                Instant.now(), Instant.now(), Instant.now(), "ACTIVE", 1, 4L, List.of(), null, List.of(), false));
         when(this.facts.replaceTurn(eq(SESSION), any(TurnFact.class), eq(TOKEN))).thenAnswer(invocation -> {
             this.contextPresentAtFactWrite.set(this.store.contextFor(RUN_ID) != null);
             return 5L;

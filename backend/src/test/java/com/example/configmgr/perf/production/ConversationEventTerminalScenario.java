@@ -159,7 +159,7 @@ final class ConversationEventTerminalScenario implements ProductionScenario {
 		ConversationSnapshotProjector projector = new ConversationSnapshotProjector(facts, events);
 		support.stage(dataset, "b6_event_append_snapshot_replay_trim", () -> support.identity(() -> {
 			ConversationViewSnapshot current = new ConversationViewSnapshot(conversationId, 1L, 0L, runId,
-					"RUNNING", List.of(), List.of());
+					"RUNNING", List.of(), List.of(), false);
 			AppendResult first = null;
 			ConversationEventCandidate firstCandidate = null;
 			for (int index = 1; index <= 5; index++) {
@@ -257,7 +257,7 @@ final class ConversationEventTerminalScenario implements ProductionScenario {
 					List.of(new ConversationViewSnapshot.ViewPart("m-final:text", "text", "final", false, true)),
 					Map.of()));
 			ConversationViewSnapshot terminalSnapshot = new ConversationViewSnapshot(conversationId,
-					current.version(), current.coveredSeq(), null, "IDLE", messages, current.pendingCards());
+					current.version(), current.coveredSeq(), null, "IDLE", messages, current.pendingCards(), false);
 			TerminalCommitCommand command = new TerminalCommitCommand(conversationId, runId, RUN_EPOCH, CLAIM_FENCE,
 					"DONE", terminalEventId, current.version(), factEpoch, factVersion, current.coveredSeq(),
 					finalTurn, List.of(), terminalSnapshot, Map.of("outcome", "DONE"));
@@ -328,7 +328,7 @@ final class ConversationEventTerminalScenario implements ProductionScenario {
 			String messageId = "m-projection-status";
 			String partId = "p-projection-status";
 			ConversationViewSnapshot base = new ConversationViewSnapshot(cid, 1L, 0L, projectionRun, "RUNNING",
-					List.of(), List.of());
+					List.of(), List.of(), false);
 			ProjectionStep open = appendProjectionEvent(events, projection, base, cid, projectionRun,
 					"evt-projection-open", messageId, partId, "tool_start", toolPayload(null), true, false);
 			requireProjectionStatus(support, dataset, projection, cid, messageId, open, "STREAMING",
@@ -350,7 +350,7 @@ final class ConversationEventTerminalScenario implements ProductionScenario {
 			String cardsTurn = String.valueOf(dataset.attributes.get("cardsTurnId"));
 			ConversationSnapshotProjector cardProjector = new ConversationSnapshotProjector(facts, events);
 			ConversationViewSnapshot initial = new ConversationViewSnapshot(cid, 1L, 0L, cardsRun, "RUNNING",
-					List.of(), List.of());
+					List.of(), List.of(), false);
 			appendProjectionEvent(events, cardProjector, initial, cid, cardsRun, "evt-cards-init", "m-cards-live",
 					"p-cards-live", "part_delta", payload("cards-live"), true, false);
 			ConversationViewSnapshot base = events.snapshot(cid);
@@ -374,7 +374,8 @@ final class ConversationEventTerminalScenario implements ProductionScenario {
 					pendingPayload, "m-cards-live", "p-cards-live", true, false, "delta");
 			ConversationViewSnapshot applied = cardProjector.applyCandidate(base, pendingDelta);
 			ConversationViewSnapshot pendingSnapshot = new ConversationViewSnapshot(cid, applied.version(),
-					applied.coveredSeq(), cardsRun, "RUNNING", applied.messages(), pendingViews);
+					applied.coveredSeq(), cardsRun, "RUNNING", applied.messages(), pendingViews,
+					applied.degraded());
 			events.append(new ConversationEventCandidate(cid, cardsRun, RUN_EPOCH, CLAIM_FENCE, "evt-cards-pending",
 					base.version(), "part_delta", pendingPayload, "delta", "m-cards-live", "p-cards-live",
 					true, false, base.coveredSeq(), pendingSnapshot));
@@ -432,7 +433,7 @@ final class ConversationEventTerminalScenario implements ProductionScenario {
 			String turnId = String.valueOf(dataset.attributes.get("emptyPartsTurnId"));
 			ConversationSnapshotProjector stageProjector = new ConversationSnapshotProjector(facts, events);
 			ConversationViewSnapshot initial = new ConversationViewSnapshot(cid, 1L, 0L, emptyRun, "RUNNING",
-					List.of(), List.of());
+					List.of(), List.of(), false);
 			appendProjectionEvent(events, stageProjector, initial, cid, emptyRun, "evt-empty-parts-init",
 					"m-empty-parts-live", "p-empty-parts-live", "part_delta", payload("live"), true, false);
 			TurnFact finalTurn = new TurnFact(turnId, 0L, facts.currentEpoch(cid), "req-empty-parts", Instant.now(),
@@ -486,7 +487,7 @@ final class ConversationEventTerminalScenario implements ProductionScenario {
 			String turnId = String.valueOf(dataset.attributes.get("emptyMessagesTurnId"));
 			ConversationSnapshotProjector stageProjector = new ConversationSnapshotProjector(facts, events);
 			ConversationViewSnapshot initial = new ConversationViewSnapshot(cid, 1L, 0L, emptyRun, "RUNNING",
-					List.of(), List.of());
+					List.of(), List.of(), false);
 			appendProjectionEvent(events, stageProjector, initial, cid, emptyRun, "evt-empty-messages-init",
 					"m-empty-messages-live", "p-empty-messages-live", "part_delta", payload("live"), true, false);
 			TurnFact finalTurn = new TurnFact(turnId, 0L, facts.currentEpoch(cid), "req-empty-messages",

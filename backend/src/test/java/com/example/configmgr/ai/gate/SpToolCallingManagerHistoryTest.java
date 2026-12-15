@@ -139,7 +139,7 @@ class SpToolCallingManagerHistoryTest {
         when(facts.listPending(SESSION_ID)).thenReturn(List.of());
         when(facts.loadTail(SESSION_ID, 10, Set.of())).thenReturn(
                 new ConversationSnapshot(SESSION_ID, 1L, 101L, Instant.now(), Instant.now(), Instant.now(),
-                        "ACTIVE", 1, 2L, List.of(), null, List.of()));
+                        "ACTIVE", 1, 2L, List.of(), null, List.of(), false));
         SpToolCallingManager manager = manager(mock(RunStore.class), facts);
 
         List<Message> history = b1History(manager, run("新请求"));
@@ -160,7 +160,7 @@ class SpToolCallingManagerHistoryTest {
                 new PendingCard("tool:call-old", "TOOL", PendingStatus.PENDING, "turn-old")));
         when(facts.loadTail(eq(SESSION_ID), eq(11), eq(Set.of("turn-old")))).thenReturn(
                 new ConversationSnapshot(SESSION_ID, 1L, 101L, Instant.now(), Instant.now(), Instant.now(),
-                        "ACTIVE", 1, 2L, List.of(oldPending), null, List.of()));
+                        "ACTIVE", 1, 2L, List.of(oldPending), null, List.of(), false));
         SpToolCallingManager manager = new SpToolCallingManager(mock(RunStore.class), null, null, null,
                 null, null, null, null, List.of(), null, null, null, null, new AiProperties(),
                 mock(ExecutorService.class));

@@ -1049,7 +1049,7 @@ public class RedisConversationEventStore implements ConversationEventStore {
         }
         TenantUser owner = RequestContextUtils.require();
         ConversationViewSnapshot initial = new ConversationViewSnapshot(conversationId, 0L, 0L, null, "IDLE",
-                List.of(), List.of());
+                List.of(), List.of(), false);
         List<?> raw = this.redis.execute(MATERIALIZE_EMPTY_SNAPSHOT_SCRIPT,
                 List.of(ConversationFactStore.metaKey(conversationId),
                         ConversationFactStore.guardKey(conversationId),
@@ -1123,7 +1123,7 @@ public class RedisConversationEventStore implements ConversationEventStore {
         if (!BooleanUtils.isTrue(anchorExists)) {
             throw FactAccessException.notFound();
         }
-        return new ConversationViewSnapshot(conversationId, 0L, 0L, null, "IDLE", List.of(), List.of());
+        return new ConversationViewSnapshot(conversationId, 0L, 0L, null, "IDLE", List.of(), List.of(), false);
     }
 
     @Override
@@ -1380,7 +1380,7 @@ public class RedisConversationEventStore implements ConversationEventStore {
     static String snapshotTemplate(ConversationViewSnapshot snapshot) {
         ConversationViewSnapshot template = new ConversationViewSnapshot(snapshot.conversationId(),
                 VERSION_SENTINEL, COVERED_SENTINEL, snapshot.activeRunId(), snapshot.runStatus(),
-                snapshot.messages(), snapshot.pendingCards());
+                snapshot.messages(), snapshot.pendingCards(), snapshot.degraded());
         return uiJson(template);
     }
 

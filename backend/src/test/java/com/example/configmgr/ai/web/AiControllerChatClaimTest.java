@@ -348,7 +348,7 @@ class AiControllerChatClaimTest {
 		Instant now = Instant.now();
 		when(this.facts.loadTail(SESSION, 1))
 			.thenReturn(new ConversationSnapshot(SESSION, 1L, 101L, now, now, now, "ACTIVE", 1, 4L,
-				List.of(), null, List.of()));
+				List.of(), null, List.of(), false));
 		when(this.runStore.claimFor(runId)).thenReturn(this.token);
 		when(this.facts.replaceTurn(eq(SESSION), any(TurnFact.class), eq(this.token))).thenReturn(5L);
 

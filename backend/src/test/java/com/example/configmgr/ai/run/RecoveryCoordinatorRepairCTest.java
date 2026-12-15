@@ -404,13 +404,13 @@ class RecoveryCoordinatorRepairCTest {
     private static ConversationSnapshot snapshot(TurnFact turn) {
         Instant now = Instant.now();
         return new ConversationSnapshot(CID, 1L, 101L, now, now, now, "ACTIVE", 1, 3L,
-                List.of(turn), null, List.of());
+                List.of(turn), null, List.of(), false);
     }
 
     private static ConversationSnapshot snapshotWithoutTurns() {
         Instant now = Instant.now();
         return new ConversationSnapshot(CID, 1L, 101L, now, now, now, "ACTIVE", 1, 3L,
-                List.of(), null, List.of());
+                List.of(), null, List.of(), false);
     }
 
     private static TurnFact originalTurn() {

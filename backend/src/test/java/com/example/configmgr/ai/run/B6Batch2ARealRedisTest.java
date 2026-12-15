@@ -128,7 +128,7 @@ class B6Batch2ARealRedisTest {
         this.events.append(new ConversationEventCandidate(CID, RUN, RUN_EPOCH, CLAIM_FENCE, "evt-1", 1L,
                 "part_delta", Map.of("content", "hello", "role", "ASSISTANT", "partKind", "text"),
                 "delta", "m1", "p1", true, false, 0L,
-                new ConversationViewSnapshot(CID, 1L, 0L, RUN, "RUNNING", List.of(), List.of())));
+                new ConversationViewSnapshot(CID, 1L, 0L, RUN, "RUNNING", List.of(), List.of(), false)));
     }
 
     @AfterEach
@@ -528,7 +528,7 @@ class B6Batch2ARealRedisTest {
         ConversationViewSnapshot missingMessage = new ConversationViewSnapshot(CID, 1L, 1L, null, "IDLE",
                 List.of(new ConversationViewSnapshot.ViewMessage("m-assistant", "ASSISTANT", "CLOSED",
                         List.of(new ConversationViewSnapshot.ViewPart("p-assistant", "text", "done",
-                                false, true)), Map.of())), List.of());
+                                false, true)), Map.of())), List.of(), false);
         TerminalCommitCommand missingMessageCommand = new TerminalCommitCommand(CID, RUN, RUN_EPOCH, CLAIM_FENCE,
                 "DONE", "terminal-validate-1", 1L, factEpoch, factVersion, 1L, finalTurn, List.of(),
                 missingMessage, Map.of("outcome", "DONE"));
@@ -543,7 +543,7 @@ class B6Batch2ARealRedisTest {
                                 List.of(new ConversationViewSnapshot.ViewPart("p-assistant", "text", "done",
                                         false, true)), Map.of())),
                 List.of(new ConversationViewSnapshot.ViewPendingCard("card-v", "select", RUN, "turn-validate",
-                        1, 1, "PENDING", null, "call-v", NOW.toEpochMilli())));
+                        1, 1, "PENDING", null, "call-v", NOW.toEpochMilli())), false);
         TerminalCommitCommand cardCommand = new TerminalCommitCommand(CID, RUN, RUN_EPOCH, CLAIM_FENCE,
                 "DONE", "terminal-validate-2", 1L, factEpoch, factVersion, 1L, finalTurn,
                 List.of(new TerminalCommitCommand.CardSettlement("card-v", 1, "APPROVED", "APPROVED")),
@@ -558,7 +558,7 @@ class B6Batch2ARealRedisTest {
         ConversationViewSnapshot withOld = new ConversationViewSnapshot(CID, 1L, 1L, RUN, "RUNNING",
                 List.of(new ConversationViewSnapshot.ViewMessage("old-1", "ASSISTANT", "CLOSED",
                         List.of(new ConversationViewSnapshot.ViewPart("old-1:text", "text", "old", false, true)),
-                        Map.of())), List.of());
+                        Map.of())), List.of(), false);
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("content", "old");
         payload.put("role", "ASSISTANT");
@@ -575,7 +575,7 @@ class B6Batch2ARealRedisTest {
         ConversationViewSnapshot withoutOld = new ConversationViewSnapshot(CID, 1L, 2L, null, "IDLE",
                 List.of(new ConversationViewSnapshot.ViewMessage("m-final-drop", "ASSISTANT", "CLOSED",
                         List.of(new ConversationViewSnapshot.ViewPart("m-final-drop:text", "text", "fresh",
-                                false, true)), Map.of())), List.of());
+                                false, true)), Map.of())), List.of(), false);
         TerminalCommitCommand command = new TerminalCommitCommand(CID, RUN, RUN_EPOCH, CLAIM_FENCE,
                 "DONE", "terminal-drop", 1L, factEpoch, factVersion, 2L, finalTurn, List.of(),
                 withoutOld, Map.of("outcome", "DONE"));
@@ -775,7 +775,7 @@ class B6Batch2ARealRedisTest {
                 card.turnId(), card.schemaVersion(), card.version(), card.status().name(), card.decision(),
                 card.toolCallId(), NOW.toEpochMilli()));
         ConversationViewSnapshot snapshotBase = new ConversationViewSnapshot(CID, current.version(),
-                current.coveredSeq(), RUN, "RUNNING", current.messages(), cards);
+                current.coveredSeq(), RUN, "RUNNING", current.messages(), cards, current.degraded());
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("content", "pending-card-" + suffix);
         payload.put("role", "ASSISTANT");
@@ -804,7 +804,7 @@ class B6Batch2ARealRedisTest {
                 List.of(new ConversationViewSnapshot.ViewPart(partId, "tool", "", true, false)), Map.of());
         List<ConversationViewSnapshot.ViewMessage> openMessages = new ArrayList<>(List.of(m1, openAssistant));
         ConversationViewSnapshot openSnapshot = new ConversationViewSnapshot(CID, current.version(),
-                current.coveredSeq(), RUN, "RUNNING", openMessages, current.pendingCards());
+                current.coveredSeq(), RUN, "RUNNING", openMessages, current.pendingCards(), current.degraded());
         Map<String, Object> openPayload = new LinkedHashMap<>();
         openPayload.put("role", "ASSISTANT");
         openPayload.put("partKind", "tool");
@@ -824,7 +824,7 @@ class B6Batch2ARealRedisTest {
             closedMessages.add(activeMessageId.equals(message.messageId()) ? closedAssistant : message);
         }
         ConversationViewSnapshot closedSnapshot = new ConversationViewSnapshot(CID, opened.version(),
-                opened.coveredSeq(), RUN, "RUNNING", closedMessages, opened.pendingCards());
+                opened.coveredSeq(), RUN, "RUNNING", closedMessages, opened.pendingCards(), opened.degraded());
         Map<String, Object> closePayload = new LinkedHashMap<>();
         closePayload.put("role", "ASSISTANT");
         closePayload.put("partKind", "tool");
@@ -1065,7 +1065,7 @@ class B6Batch2ARealRedisTest {
             ConversationViewSnapshot snapshotBase = new ConversationViewSnapshot(CID, 1L, eventSeqBefore, null,
                     "IDLE", List.of(new ConversationViewSnapshot.ViewMessage("m-sentinel", "ASSISTANT", "CLOSED",
                             List.of(new ConversationViewSnapshot.ViewPart("m-sentinel:text", "text", "body",
-                                    false, true)), Map.of())), List.of());
+                                    false, true)), Map.of())), List.of(), false);
             TerminalCommitCommand command = new TerminalCommitCommand(CID, RUN, RUN_EPOCH, CLAIM_FENCE, "DONE",
                     eventId, 1L, factEpoch, factVersion, eventSeqBefore, finalTurn, List.of(), snapshotBase,
                     Map.of("outcome", "DONE"));
@@ -1245,7 +1245,7 @@ class B6Batch2ARealRedisTest {
                 "card-other", "select", "other-run", "turn-other", 1, 2, "PENDING", null, "call-other",
                 NOW.toEpochMilli());
         ConversationViewSnapshot withOld = new ConversationViewSnapshot(CID, 1L, 1L, RUN, "RUNNING",
-                List.of(oldMessage), List.of(otherCard));
+                List.of(oldMessage), List.of(otherCard), false);
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("content", "old");
         payload.put("role", "ASSISTANT");
@@ -1286,7 +1286,7 @@ class B6Batch2ARealRedisTest {
         assertThat(this.redis.opsForStream().size(RedisConversationEventStore.eventsKey(CID))).isEqualTo(2L);
 
         ConversationViewSnapshot canonical = new ConversationViewSnapshot(CID, 1L, 2L, null, "IDLE",
-                List.of(oldMessage, finalMessage), List.of(otherCard));
+                List.of(oldMessage, finalMessage), List.of(otherCard), false);
         TerminalCommitCommand command = new TerminalCommitCommand(CID, RUN, RUN_EPOCH, CLAIM_FENCE, "DONE",
                 "terminal-old-content", 1L, factEpoch, factVersion, 2L, finalTurn, List.of(), canonical,
                 Map.of("outcome", "DONE"));
@@ -1311,7 +1311,7 @@ class B6Batch2ARealRedisTest {
                 ? new ConversationViewSnapshot.ViewPendingCard("card-other", "select", "other-run",
                 "turn-other", 1, 2, "PENDING", null, "call-other", NOW.toEpochMilli()) : card;
         ConversationViewSnapshot tampered = new ConversationViewSnapshot(CID, 1L, 2L, null, "IDLE",
-                List.of(oldMessage, finalMessage), List.of(otherCard));
+                List.of(oldMessage, finalMessage), List.of(otherCard), false);
         TerminalCommitCommand command = new TerminalCommitCommand(CID, RUN, RUN_EPOCH, CLAIM_FENCE, "DONE",
                 "terminal-old-content", 1L, factEpoch, factVersion, 2L, finalTurn, List.of(), tampered,
                 Map.of("outcome", "DONE"));
@@ -1377,7 +1377,7 @@ class B6Batch2ARealRedisTest {
         this.redis.opsForValue().set(ClaimCoordinator.claimKey(CID), CLAIM_FENCE + "|claim-owner",
                 Duration.ofSeconds(60));
         ConversationViewSnapshot template = new ConversationViewSnapshot(CID, 1L, 2L, run2, "RUNNING",
-                List.of(), List.of());
+                List.of(), List.of(), false);
         ConversationViewSnapshot switched = this.events.switchActiveRun(CID, run2, RUN_EPOCH + 1L, CLAIM_FENCE,
                 1L, "RUNNING", template);
         assertThat(switched.version()).isEqualTo(2L);
@@ -1385,7 +1385,7 @@ class B6Batch2ARealRedisTest {
         ConversationViewSnapshot run2Next = new ConversationViewSnapshot(CID, 2L, run2Snapshot.coveredSeq(),
                 run2, "RUNNING", List.of(new ConversationViewSnapshot.ViewMessage("m-run2", "ASSISTANT",
                 "CLOSED", List.of(new ConversationViewSnapshot.ViewPart("m-run2:text", "text", "run2-new",
-                false, true)), Map.of())), List.of());
+                false, true)), Map.of())), List.of(), false);
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("content", "run2-new");
         payload.put("role", "ASSISTANT");
@@ -1446,21 +1446,21 @@ class B6Batch2ARealRedisTest {
         ConversationViewSnapshot extraMessage = new ConversationViewSnapshot(CID, 1L, 1L, null, "IDLE",
                 List.of(finalMessage, new ConversationViewSnapshot.ViewMessage("m-fake", "ASSISTANT", "CLOSED",
                         List.of(new ConversationViewSnapshot.ViewPart("m-fake:text", "text", "fake", false, true)),
-                        Map.of())), List.of());
+                        Map.of())), List.of(), false);
         assertThatThrownBy(() -> this.terminalCommit.commit(new TerminalCommitCommand(CID, RUN, RUN_EPOCH,
                 CLAIM_FENCE, "DONE", "terminal-extra", 1L, factEpoch, factVersion, 1L, finalTurn, List.of(),
                 extraMessage, Map.of("outcome", "DONE")))).isInstanceOf(IllegalArgumentException.class);
 
         ConversationViewSnapshot extraThisRunCard = new ConversationViewSnapshot(CID, 1L, 1L, null, "IDLE",
                 List.of(finalMessage), List.of(new ConversationViewSnapshot.ViewPendingCard("card-extra-run",
-                "select", RUN, "turn-extra", 1, 1, "APPROVED", "APPROVED", "call-extra", NOW.toEpochMilli())));
+                "select", RUN, "turn-extra", 1, 1, "APPROVED", "APPROVED", "call-extra", NOW.toEpochMilli())), false);
         assertThatThrownBy(() -> this.terminalCommit.commit(new TerminalCommitCommand(CID, RUN, RUN_EPOCH,
                 CLAIM_FENCE, "DONE", "terminal-extra", 1L, factEpoch, factVersion, 1L, finalTurn, List.of(),
                 extraThisRunCard, Map.of("outcome", "DONE")))).isInstanceOf(IllegalArgumentException.class);
 
         ConversationViewSnapshot extraOtherRunCard = new ConversationViewSnapshot(CID, 1L, 1L, null, "IDLE",
                 List.of(finalMessage), List.of(new ConversationViewSnapshot.ViewPendingCard("card-extra-other",
-                "select", "other-run", "turn-extra", 1, 1, "PENDING", null, "call-extra", NOW.toEpochMilli())));
+                "select", "other-run", "turn-extra", 1, 1, "PENDING", null, "call-extra", NOW.toEpochMilli())), false);
         assertThatThrownBy(() -> this.terminalCommit.commit(new TerminalCommitCommand(CID, RUN, RUN_EPOCH,
                 CLAIM_FENCE, "DONE", "terminal-extra", 1L, factEpoch, factVersion, 1L, finalTurn, List.of(),
                 extraOtherRunCard, Map.of("outcome", "DONE")))).isInstanceOf(IllegalArgumentException.class);
@@ -1473,7 +1473,7 @@ class B6Batch2ARealRedisTest {
         long versionAfterPut = this.facts.currentFactVersion(CID);
         ConversationViewSnapshot authorizedExtraCard = new ConversationViewSnapshot(CID, 1L, 1L, null, "IDLE",
                 List.of(finalMessage), List.of(new ConversationViewSnapshot.ViewPendingCard("card-real",
-                "select", "other-run", "turn-other", 1, 1, "PENDING", null, "call-real", NOW.toEpochMilli())));
+                "select", "other-run", "turn-other", 1, 1, "PENDING", null, "call-real", NOW.toEpochMilli())), false);
         TerminalCommitResult committed = this.terminalCommit.commit(new TerminalCommitCommand(CID, RUN,
                 RUN_EPOCH, CLAIM_FENCE, "DONE", "terminal-extra", 1L, epochAfterPut, versionAfterPut, 1L,
                 finalTurn, List.of(), authorizedExtraCard, Map.of("outcome", "DONE")));
@@ -1493,7 +1493,7 @@ class B6Batch2ARealRedisTest {
             TurnFact finalTurn = finalTurn("turn-b1-page", "m-final-b1-page", "final-b1-page", epoch);
             ConversationViewSnapshot terminal = new ConversationViewSnapshot(CID, 1L, 1L, null, "IDLE",
                     List.of(textView("m-final-b1-page", "final-b1-page"),
-                            textView("m-page-65", "page65")), List.of());
+                            textView("m-page-65", "page65")), List.of(), false);
             this.terminalCommit.beginFinalizing(CID, RUN, RUN_EPOCH, CLAIM_FENCE, "terminal-b1-page",
                     "DONE", 1L);
             TerminalCommitResult result = this.terminalCommit.commit(new TerminalCommitCommand(CID, RUN,
@@ -1517,7 +1517,7 @@ class B6Batch2ARealRedisTest {
             TurnFact finalTurn = finalTurn("turn-b1-cap", "m-final-b1-cap", "final-b1-cap", epoch);
             ConversationViewSnapshot terminal = new ConversationViewSnapshot(CID, 1L, 1L, null, "IDLE",
                     List.of(textView("m-final-b1-cap", "final-b1-cap"),
-                            textView("m-b1-cap-extra", "cap")), List.of());
+                            textView("m-b1-cap-extra", "cap")), List.of(), false);
             this.terminalCommit.beginFinalizing(CID, RUN, RUN_EPOCH, CLAIM_FENCE, "terminal-b1-cap",
                     "DONE", 1L);
             String snapshotBefore = this.redis.opsForValue().get(RedisConversationEventStore.snapshotKey(CID));
@@ -1542,7 +1542,7 @@ class B6Batch2ARealRedisTest {
         TurnFact finalTurn = finalTurn("turn-stream-page", "m-final-stream-page", "final-stream-page", epoch);
         ConversationViewSnapshot terminal = new ConversationViewSnapshot(CID, 1L, 501L, null, "IDLE",
                 List.of(textView("m-final-stream-page", "final-stream-page"),
-                        textView("m-stream-page", "stream-page")), List.of());
+                        textView("m-stream-page", "stream-page")), List.of(), false);
         this.terminalCommit.beginFinalizing(CID, RUN, RUN_EPOCH, CLAIM_FENCE, "terminal-stream-page",
                 "DONE", 1L);
         TerminalCommitResult result = this.terminalCommit.commit(new TerminalCommitCommand(CID, RUN, RUN_EPOCH,
@@ -1561,7 +1561,7 @@ class B6Batch2ARealRedisTest {
         TurnFact finalTurn = finalTurn("turn-stream-cap", "m-final-stream-cap", "final-stream-cap", epoch);
         ConversationViewSnapshot terminal = new ConversationViewSnapshot(CID, 1L, 10001L, null, "IDLE",
                 List.of(textView("m-final-stream-cap", "final-stream-cap"),
-                        textView("m-stream-cap-extra", "cap")), List.of());
+                        textView("m-stream-cap-extra", "cap")), List.of(), false);
         this.terminalCommit.beginFinalizing(CID, RUN, RUN_EPOCH, CLAIM_FENCE, "terminal-stream-cap",
                 "DONE", 1L);
         String snapshotBefore = this.redis.opsForValue().get(RedisConversationEventStore.snapshotKey(CID));
@@ -1591,7 +1591,7 @@ class B6Batch2ARealRedisTest {
         ConversationViewSnapshot.ViewPendingCard card = new ConversationViewSnapshot.ViewPendingCard(cardId,
                 "TOOL", RUN, finalTurn.turnId(), 1, 1, "APPROVED", "APPROVED", "call-legacy", ms);
         ConversationViewSnapshot terminal = new ConversationViewSnapshot(CID, 1L, 1L, null, "IDLE",
-                List.of(textView("m-legacy-created", "body")), List.of(card));
+                List.of(textView("m-legacy-created", "body")), List.of(card), false);
         String eventId = "terminal-legacy-created";
         this.terminalCommit.beginFinalizing(CID, RUN, RUN_EPOCH, CLAIM_FENCE, eventId, "DONE", 1L);
         List<String> badValues = List.of("\"1700000000000\"",
@@ -1623,7 +1623,7 @@ class B6Batch2ARealRedisTest {
         ConversationViewSnapshot terminal = new ConversationViewSnapshot(CID, 1L, 1L, null, "IDLE",
                 List.of(textView("m-small-created", "body")),
                 List.of(new ConversationViewSnapshot.ViewPendingCard(cardId, "TOOL", RUN, finalTurn.turnId(),
-                        1, 1, "APPROVED", "APPROVED", "call-small", ms)));
+                        1, 1, "APPROVED", "APPROVED", "call-small", ms)), false);
         String eventId = "terminal-small-created";
         this.terminalCommit.beginFinalizing(CID, RUN, RUN_EPOCH, CLAIM_FENCE, eventId, "DONE", 1L);
 
@@ -1715,7 +1715,7 @@ class B6Batch2ARealRedisTest {
         this.redis.opsForHash().put(ConversationFactStore.metaKey(CID), "eventSeq", String.valueOf(count));
         this.redis.opsForValue().set(RedisConversationEventStore.snapshotKey(CID),
                 RedisConversationEventStore.uiJson(new ConversationViewSnapshot(CID, 1L, count, RUN, "RUNNING",
-                        List.of(), List.of())), Duration.ofHours(1));
+                        List.of(), List.of(), false)), Duration.ofHours(1));
         this.redis.opsForValue().set(RedisConversationEventStore.eventTrimKey(CID), "1", Duration.ofHours(1));
     }
 
@@ -1774,7 +1774,7 @@ class B6Batch2ARealRedisTest {
             seedCustomRun(sid, run, RUN_EPOCH, CLAIM_FENCE, "RUNNING");
             ConversationViewSnapshot switched = this.events.switchActiveRun(sid, run, RUN_EPOCH, CLAIM_FENCE,
                     0L, "RUNNING", new ConversationViewSnapshot(sid, 0L, 0L, run, "RUNNING",
-                            List.of(), List.of()));
+                            List.of(), List.of(), false));
             assertThat(switched.version()).isEqualTo(1L);
             assertThat(switched.coveredSeq()).isZero();
             ConversationViewSnapshot active = this.events.snapshot(sid);
@@ -1934,7 +1934,7 @@ class B6Batch2ARealRedisTest {
             ConversationViewSnapshot terminalSnapshot = this.events.snapshot(CID);
             ConversationViewSnapshot template = new ConversationViewSnapshot(CID, terminalSnapshot.version(),
                     terminalSnapshot.coveredSeq(), run2, "RUNNING", terminalSnapshot.messages(),
-                    terminalSnapshot.pendingCards());
+                    terminalSnapshot.pendingCards(), terminalSnapshot.degraded());
             ConversationViewSnapshot switched = this.events.switchActiveRun(CID, run2, RUN_EPOCH + 1L,
                     CLAIM_FENCE, terminalSnapshot.version(), "RUNNING", template);
             assertThat(switched.version()).isEqualTo(2L);
@@ -1971,7 +1971,7 @@ class B6Batch2ARealRedisTest {
                     RUN_EPOCH + 1L, CLAIM_FENCE, "run2-evt-1", 2L, "part_delta", payload, "delta",
                     "m-run2", "p-run2", true, false, run2Snapshot.coveredSeq(),
                     new ConversationViewSnapshot(CID, 2L, run2Snapshot.coveredSeq(), run2, "RUNNING",
-                            messages, List.of())));
+                            messages, List.of(), false)));
             assertThat(appended.eventSeq()).isEqualTo(3L);
 
             awaitCondition(() -> rawFrames(result).size() >= 2);

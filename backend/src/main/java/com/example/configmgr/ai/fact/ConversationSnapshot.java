@@ -10,7 +10,7 @@ public record ConversationSnapshot(String conversationId, long tenantId, long us
                                    Instant createdAt, Instant lastUserActivityAt, Instant expiresAt,
                                    String state, int schemaVersion, long epoch,
                                    List<TurnFact> turns, SummaryView summaryView,
-                                   List<FeedbackFact> feedback) {
+                                   List<FeedbackFact> feedback, boolean degraded) {
 
     public ConversationSnapshot {
         turns = turns == null ? List.of() : List.copyOf(turns);
@@ -19,7 +19,7 @@ public record ConversationSnapshot(String conversationId, long tenantId, long us
 
     public static ConversationSnapshot empty(String conversationId) {
         return new ConversationSnapshot(conversationId, 0L, 0L, null, null, null,
-                null, 0, 0L, List.of(), null, List.of());
+                null, 0, 0L, List.of(), null, List.of(), false);
     }
 
     public boolean exists() {

@@ -94,7 +94,7 @@ class B7ContextEndpointTest {
                         List.of(new PartFact("p1", 1, "text", "hello")))));
         ConversationFactStore factStore = mock(ConversationFactStore.class);
         when(factStore.load("1001")).thenReturn(new ConversationSnapshot("1001", 1L, 101L, T0, T0,
-                T0.plusSeconds(86400), "ACTIVE", 1, 3L, List.of(turn), null, List.of()));
+                T0.plusSeconds(86400), "ACTIVE", 1, 3L, List.of(turn), null, List.of(), false));
         when(factStore.listPending("1001")).thenReturn(List.of());
         AiController controller = controller(factStore);
 
@@ -150,7 +150,7 @@ class B7ContextEndpointTest {
                                 Map.of(MessageTurnFactAdapter.TOOL_CALL_ID_KEY, "model-call-1"))));
         ConversationFactStore factStore = mock(ConversationFactStore.class);
         when(factStore.load("1001")).thenReturn(new ConversationSnapshot("1001", 1L, 101L, T0, T0,
-                T0.plusSeconds(86400), "ACTIVE", 1, 3L, List.of(userTurn, assistantTurn), null, List.of()));
+                T0.plusSeconds(86400), "ACTIVE", 1, 3L, List.of(userTurn, assistantTurn), null, List.of(), false));
         when(factStore.listPending("1001")).thenReturn(List.of());
         AiController controller = controller(factStore);
         ContextBuilder contextBuilder = mock(ContextBuilder.class);
