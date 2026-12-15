@@ -26,21 +26,7 @@ import java.util.Set;
  */
 public final class RedisClusterScanSupport {
 
-    private static final int DEFAULT_MAX_KEYS = 1024;
-
-    private static final int DEFAULT_MAX_CURSOR_ADVANCES = 4096;
-
-    private static final Duration DEFAULT_MAX_WORK = Duration.ofSeconds(2);
-
     private RedisClusterScanSupport() {
-    }
-
-    /**
-     * 兼容原 {@code maxKeys} 调用形：非正值不再表示无界，而是使用有界缺省。
-     */
-    public static List<String> scan(StringRedisTemplate template, ScanOptions options, int maxKeys) {
-        return scan(template, options, ScanBudget.of(maxKeys > 0 ? maxKeys : DEFAULT_MAX_KEYS,
-                DEFAULT_MAX_CURSOR_ADVANCES, DEFAULT_MAX_WORK));
     }
 
     /**

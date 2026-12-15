@@ -741,6 +741,67 @@
           "reason": "已逐文件逐 hunk 复核当前暂存 4 个生产文件与 K3 agent-1829 终审、DeepSeek agent-294 独立审查及实际 diff 一致；4 个生产文件经 IDEA MCP Reformat Code 返回 ok 且 diff 未变，git diff --check 通过；真实 IDEA Maven 编译 4 个修改源文件 BUILD SUCCESS，日志见 <local-log-dir>/compile-query-pushdown-commit.log；历史 RED <local-log-dir>/red.log 为缺少新方法编译失败，GREEN <local-log-dir>/green.log 为 26 项全绿；提交后 26 项回归、远端同步与全量套件/真实模型/H10 边界在记录时 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:f8b7f1cc67231be7ca7d06097429e8b7020a229a2e54fa7364b4f97c29ce7278",
+      "status": "reviewed",
+      "reason": "对当前暂存区 2 个生产文件逐文件逐 hunk 复核：AiModelConfig.chatMemory 新增 instanceof RunUpsertChatMemoryRepository 前置判定，非该实现或 null 抛 IllegalStateException，不再回退官方 MessageWindowChatMemory；默认 Redis 仓储 bean 未变且 chatMemory 仍返回 PerRunChatMemory。RedisClusterScanSupport 删除 scan(..., int maxKeys) 兼容重载及仅其使用的 DEFAULT_MAX_KEYS/DEFAULT_MAX_CURSOR_ADVANCES/DEFAULT_MAX_WORK，仅保留 ScanBudget 入口；生产调用方 RedisChatMemoryRepository 与 RedisConversationEventStore 原本即传 ScanBudget 未改。2 个生产文件经 IDEA MCP Reformat Code 返回 ok、diff 无格式噪声，git diff --check 通过；真实 Maven test-compile 编译 761 个测试源 BUILD SUCCESS。历史 RED red-final.log 13 项中 3 项失败（普通仓储未拒绝、真实启动未失败、旧重载与常量仍存在）；GREEN green-standard.log 标准 Maven 13/13 BUILD SUCCESS（AiModelConfigChatMemoryTest 4/4、RedisClusterScanSupportTest 9/9）。RedisClusterScanSupportTest 与 AiModelConfigChatMemoryTest 为测试代码-only，按规范排除于指纹。K3 agent-q4pd2iic 终审与 DeepSeek agent-6j5k813z 独立审查 APPROVED 且与实际 diff 一致；全量套件、真实 Redis、性能 harness 为 NOT_RUN。",
+      "reviewedAt": "2026-12-15T14:06:00+08:00",
+      "reviewer": "K3 agent-q4pd2iic 终审 APPROVED；DeepSeek agent-6j5k813z 独立审查 APPROVED；DeepSeek agent-385 按暂存区提交",
+      "specChanges": [
+        {
+          "change": "AiModelConfig.chatMemory 对非 RunUpsertChatMemoryRepository 实现从静默回退官方 MessageWindowChatMemory 改为抛 IllegalStateException 启动失败。",
+          "reason": "移除缺失按轮合并语义的隐性降级，强制仓储支持按轮 upsert。",
+          "impact": "仅普通/测试替身 ChatMemoryRepository 受影响；默认 RedisChatMemoryRepository 装配与 PerRunChatMemory 包装不变。"
+        },
+        {
+          "change": "RedisClusterScanSupport 删除 int maxKeys 兼容重载及仅其使用的 DEFAULT_MAX_KEYS/DEFAULT_MAX_CURSOR_ADVANCES/DEFAULT_MAX_WORK。",
+          "reason": "不再保留旧调用兼容形态，只允许显式 ScanBudget 表达三重预算。",
+          "impact": "生产调用原本即传 ScanBudget 不受影响；旧测试迁移为等价 1024/4096/2s ScanBudget，仅保留单一 scan 入口。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiModelConfig.java",
+          "status": "checked",
+          "reason": "chatMemory 仅新增前置 instanceof RunUpsertChatMemoryRepository 校验与 IllegalStateException 分支并删除官方窗口回退；默认 chatMemoryRepository 与其余 bean 未变，注释同步更新。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/RedisClusterScanSupport.java",
+          "status": "checked",
+          "reason": "删除旧 maxKeys 重载与三个仅其使用的默认常量；ScanBudget 扫描实现、预算判定与异常语义逐 hunk 未变。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增依赖；复用既有 RunUpsertChatMemoryRepository、PerRunChatMemory 与 RedisClusterScanSupport.ScanBudget，无新工具库或自写替代。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "使用 Java 21 模式匹配 instanceof 绑定 runRepository，异常信息明确；无废弃 API；2 个生产文件经 IDEA Reformat Code 返回 ok 且逐 hunk 复核无额外格式变化。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "普通仓储在 bean 创建时抛 IllegalStateException 并带实际类名，启动 fail-fast 而非静默降级；未新增吞错或日志采样。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未修改任务卡片、目录、文案或前端交互，仅收紧后端仓储契约与删除扫描兼容重载。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "删除的仅是 Java 重载与常量，未改 Redis 键/脚本/TTL/ScanBudget 预算判定；RedisChatMemoryRepository 与 RedisConversationEventStore 生产调用保持 ScanBudget 原值。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未修改 JSON/SSE/UTF-8 编码解码、文本截断或字素簇处理。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "RED red-final.log 13 项中 3 项失败命中普通仓储拒绝、真实启动失败与旧重载删除断言；GREEN green-standard.log 标准 Maven 13/13 BUILD SUCCESS，testCompile 761 源；IDEA Reformat 2 文件 ok；真实 Redis/全量套件/性能 harness NOT_RUN。"
+        }
+      }
     }
   ]
 }

@@ -83,17 +83,18 @@ public class AiModelConfig {
     @Bean
     @ConditionalOnMissingBean
     public ChatMemory chatMemory(ChatMemoryRepository chatMemoryRepository, AiProperties properties) {
+        if (!(chatMemoryRepository instanceof RunUpsertChatMemoryRepository runRepository)) {
+            String actual = chatMemoryRepository == null ? "null" : chatMemoryRepository.getClass().getName();
+            throw new IllegalStateException("chatMemory requires RunUpsertChatMemoryRepository, got " + actual);
+        }
         ChatMemory window = MessageWindowChatMemory.builder()
                 .chatMemoryRepository(chatMemoryRepository)
                 .maxMessages(properties.getMemory().getMaxMessages())
                 .build();
         // 按轮 upsert：advisor 的 before/after 是"只带本轮增量"的写，官方窗口的 add 会拿读到的整窗
-        // 再 saveAll 覆盖 —— 同一会话的另一条 run（挂起轮续跑 + 新开一轮）会被整轮删掉。仓储支持
-        // 按轮合并时把 add 换到那个写入口；其它实现（测试替身/非 Redis）保持官方语义。
-        if (chatMemoryRepository instanceof RunUpsertChatMemoryRepository runRepository) {
-            return new PerRunChatMemory(window, runRepository, properties.getMemory().getMaxMessages());
-        }
-        return window;
+        // 再 saveAll 覆盖 —— 同一会话的另一条 run（挂起轮续跑 + 新开一轮）会被整轮删掉。
+        // 非 RunUpsert 仓储无法保证按轮合并语义，启动即失败，不回退官方整窗覆盖。
+        return new PerRunChatMemory(window, runRepository, properties.getMemory().getMaxMessages());
     }
 
     /**
