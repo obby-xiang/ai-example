@@ -3841,6 +3841,51 @@
           "reason": "依据独立 K3 k3-frontend-standards-final.md 末尾 SPEC/QUALITY/FINAL PASS，不重复方案审查；逐 hunk 暂存并 reverse-check 确认仅 50 个 frontend/src 文件与 v4 记录暂存，diff 哈希一致且反向 apply 检查通过。真实证据：Unicode 三文件 6/6 通过（unicode-length-green-rerun.log），严格布尔 components 两文件 6/6（strict-boolean-components-green-focused.log），stores/api/utils 严格布尔定向 strict-boolean-green.log/strict-boolean-green2.log，npm run typecheck exit 0（unicode-length-typecheck-rerun.log、strict-boolean-components-typecheck.log）。其他既有失败单列：ai-panel-composer-limit 2 例既有 composerCounter 断言、ai-api-workspace-context 2 例既有 taskId 类型不匹配、ai-frontend-tool-abandon-writes R2 1 例、k31-store-sse-freeze 2 例与 r2-midstream-refresh 2 例 loadContext TypeError、ai-settings-* 既有 fixture/文案漂移。全量 Vitest、lint、build、E2E、真实浏览器联调与 IDEA 前端格式化为 NOT_RUN；本批未提交测试文件。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:35cd1a2af272fbf959ef27ae7ccc627686b18dc4e15349a7205f255a80cac33f",
+      "status": "reviewed",
+      "reason": "紧急编译集成修复：a9bb7d9a 将 ConditionOperators.takesValue 改名为 hasValue 后，干净归档中 ToolPreflightService.java:1039 仍调用旧方法导致主编译失败。本记录仅覆盖该文件的 1 行最小集成 hunk（ConditionOperators.takesValue(operator) 改为 ConditionOperators.hasValue(operator)）以及本 v4 记录本身，不夹带工作区 run/gate/memory/session 等未审查改动或任何其他文件。行为不变：方法调用与已提交的 ConditionOperators.hasValue(String) 契约一致，条件摘要分支和返回值保持原样；全生产已检索确认无其他旧名调用。已执行 IDEA Reformat（仅该文件，结果无差异）。证据边界：修复前在干净归档复跑 ToolPreflightServiceTest 复现主编译错误（emergency-before-toolpreflight.log）；修复后干净归档可编译且 ToolPreflightServiceTest 运行 72 项（7 failures/4 errors，均为既有断言/夹具差距，非本次单行改名引入，emergency-after-toolpreflight.log）；推送后在新 HEAD 干净归档执行完整 testCompile 与指定回归批次的证据另行记录，不以本记录冒充全部通过。",
+      "reviewedAt": "2026-12-15T22:45:30+08:00",
+      "reviewer": "agent-406 / DeepSeek/deepseek-flash（紧急编译集成修复执行者）",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolPreflightService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅 1 行：conditionSummaryClause 内 ConditionOperators.takesValue(operator) 迁移为已有 ConditionOperators.hasValue(operator)，参数 operator 不变，否定分支与返回文案完全一致；未改其他方法、import 或格式。IDEA Reformat 该文件返回无差异。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "仅更新既有 ConditionOperators 方法调用名，无新增依赖、工具库或公共能力替换。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "调用已提交的 ConditionOperators.hasValue(String) 布尔方法，与改名后的公共 API 契约一致；未改变参数、返回值或 Java 代码风格。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "本 hunk 不涉及日志、异常捕获、异常映射或敏感信息输出。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本 hunk 不涉及前端交互、提示文案、卡片或 UI 流程。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "本 hunk 不涉及协议帧、Redis 键或脚本、并发锁、事务或状态机。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本 hunk 不涉及 Unicode 处理、字符串截断或流式解析边界。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "独立只读复核后执行最小集成修复：修复前干净归档 ToolPreflightServiceTest 因 takesValue 不存在编译失败；修复后干净归档编译通过并复跑该测试 72 项（7 failures/4 errors，逐项记录在 emergency-after-toolpreflight.log）。推送后将在新 HEAD 干净归档执行完整 testCompile 及 ToolPreflightServiceTest、config 58、相关 115、purge 80、WebConfig 10 并如实报告失败与未执行项，不虚报全绿。"
+        }
+      }
     }
   ]
 }

@@ -1036,7 +1036,7 @@ public class ToolPreflightService {
             return null;
         }
         String operatorLabel = ConditionOperators.label(operator, english);
-        if (!ConditionOperators.takesValue(operator)) {
+        if (!ConditionOperators.hasValue(operator)) {
             return label + " " + operatorLabel;
         }
         List<String> values = conditionValues(entry.get("value"));
