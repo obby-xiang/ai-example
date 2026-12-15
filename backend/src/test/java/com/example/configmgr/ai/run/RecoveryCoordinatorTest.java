@@ -553,11 +553,12 @@ class RecoveryCoordinatorTest {
         }
 
         private void appendToolTurn(String conversationId, String toolCallId, String resultText) {
+            Map<String, Object> metadata = Map.of(MessageTurnFactAdapter.TOOL_CALL_ID_KEY, toolCallId);
             List<MessageFact> messages = List.of(
                     new MessageFact("m-assistant-" + toolCallId, 1L, "assistant", "FINAL",
-                            List.of(new PartFact(toolCallId, 1, "tool_call", "list_tasks\u0000{}"))),
+                            List.of(new PartFact(toolCallId, 1, "tool_call", "list_tasks\u0000{}")), metadata),
                     new MessageFact("m-tool-" + toolCallId, 2L, "tool", "FINAL",
-                            List.of(new PartFact(toolCallId, 1, "tool_result", resultText))));
+                            List.of(new PartFact(toolCallId, 1, "tool_result", resultText)), metadata));
             for (int attempt = 1; attempt <= 5; attempt++) {
                 long epoch = this.facts.currentEpoch(conversationId);
                 try {

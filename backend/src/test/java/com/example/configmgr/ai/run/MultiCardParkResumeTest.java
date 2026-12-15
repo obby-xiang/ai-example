@@ -315,16 +315,25 @@ class MultiCardParkResumeTest {
     private static TurnFact originalTurn() {
         Map<String, Object> metadata = new LinkedHashMap<>();
         metadata.put("reasoning", "reasoning-body");
+        metadata.put(MessageTurnFactAdapter.TOOL_CALL_ID_KEY, CALL_1);
+        Map<String, Object> secondMetadata = new LinkedHashMap<>();
+        secondMetadata.put(MessageTurnFactAdapter.TOOL_CALL_ID_KEY, CALL_2);
+        String firstPartId = TURN + ":m2:tool:1";
+        String secondPartId = TURN + ":m3:tool:1";
         return new TurnFact(TURN, 1L, 3L, "req-multi", Instant.now(), RunSnapshot.DONE, List.of(
                 new MessageFact("m-user", 1L, "user", "FINAL",
                         List.of(new PartFact("p-user", 1, "text", "启动两个导入"))),
-                new MessageFact("m-assistant", 2L, "assistant", "FINAL", List.of(
+                new MessageFact("m-assistant-1", 2L, "assistant", "FINAL", List.of(
                         new PartFact("p-reasoning", 1, "reasoning", "reasoning-body"),
-                        new PartFact(CALL_1, 2, "tool_call", CALL_1),
-                        new PartFact(CALL_2, 3, "tool_call", CALL_2)), metadata),
-                new MessageFact("m-tool", 3L, "tool", "FINAL", List.of(
-                        new PartFact(CALL_1, 1, "tool_result", "old-result-1"),
-                        new PartFact(CALL_2, 2, "tool_result", "old-result-2")))));
+                        new PartFact(firstPartId, 2, "tool_call", CALL_1)), metadata),
+                new MessageFact("m-tool-1", 2L, "tool", "FINAL",
+                        List.of(new PartFact(firstPartId, 1, "tool_result", "old-result-1")),
+                        Map.of(MessageTurnFactAdapter.TOOL_CALL_ID_KEY, CALL_1)),
+                new MessageFact("m-assistant-2", 3L, "assistant", "FINAL",
+                        List.of(new PartFact(secondPartId, 1, "tool_call", CALL_2)), secondMetadata),
+                new MessageFact("m-tool-2", 3L, "tool", "FINAL",
+                        List.of(new PartFact(secondPartId, 1, "tool_result", "old-result-2")),
+                        Map.of(MessageTurnFactAdapter.TOOL_CALL_ID_KEY, CALL_2))));
     }
 
     private static PendingCardFact card(String cardId, String callId, PendingStatus status, int version) {

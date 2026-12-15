@@ -1049,9 +1049,9 @@ class CreateEntryHitlProtectionTest {
         }
         List<PartFact> parts = turns.stream().flatMap(turn -> turn.messages().stream())
                 .flatMap(message -> message.parts().stream()).toList();
-        assertThat(parts).filteredOn(part -> "tool_call".equals(part.kind()) && CALL_ID.equals(part.partId()))
+        assertThat(parts).filteredOn(part -> "tool_call".equals(part.kind()))
                 .as("工具调用必须只保留一条").hasSize(1);
-        assertThat(parts).filteredOn(part -> "tool_result".equals(part.kind()) && CALL_ID.equals(part.partId()))
+        assertThat(parts).filteredOn(part -> "tool_result".equals(part.kind()))
                 .as("工具结果必须只保留一条").hasSize(1);
         assertThat(parts).filteredOn(part -> "text".equals(part.kind()))
                 .extracting(part -> String.valueOf(part.payload()))
@@ -1152,12 +1152,14 @@ class CreateEntryHitlProtectionTest {
                 .anyMatch(turn -> turn.turnId().equals(run.getTurnId()))) {
             return;
         }
+        String assistantMessageId = MessageTurnFactAdapter.messageId(run.getTurnId(), 2);
         TurnFact turn = new TurnFact(run.getTurnId(), 1L, this.facts.currentEpoch(SESSION_ID), "client",
                 Instant.now(), RunSnapshot.SUSPENDED, List.of(
                 new MessageFact("m-user", 1L, "user", "FINAL",
                         List.of(new PartFact("p-user", 1, "text", "请求"))),
-                new MessageFact("m-assistant", 2L, "assistant", "FINAL",
-                        assistantParts(runId, callId, run.getAssistantContent()))));
+                new MessageFact(assistantMessageId, 2L, "assistant", "FINAL",
+                        assistantParts(runId, callId, run.getAssistantContent(), assistantMessageId),
+                        Map.of(MessageTurnFactAdapter.TOOL_CALL_ID_KEY, callId))));
         this.facts.append(SESSION_ID, turn);
     }
 
@@ -1165,7 +1167,8 @@ class CreateEntryHitlProtectionTest {
      * 挂起 assistant 的正文与工具调用按生产事实形状同消息落库（text 在前、tool_call 在后，
      * payload 为 {@code name\u0000arguments}），供恢复结算与历史断言使用。
      */
-    private List<PartFact> assistantParts(String runId, String callId, String assistantContent) {
+    private List<PartFact> assistantParts(String runId, String callId, String assistantContent,
+                                          String assistantMessageId) {
         List<PartFact> parts = new java.util.ArrayList<>(2);
         if (assistantContent != null && !assistantContent.isBlank()) {
             parts.add(new PartFact("p-assistant", 1, "text", assistantContent));
@@ -1173,8 +1176,8 @@ class CreateEntryHitlProtectionTest {
         PendingToolCall pending = this.store.pending(runId, callId);
         String name = pending == null ? "tool" : pending.getName();
         String arguments = pending == null ? callId : pending.getArguments();
-        parts.add(new PartFact(callId, parts.size() + 1, "tool_call",
-                name + "\u0000" + arguments));
+        parts.add(new PartFact(MessageTurnFactAdapter.toolPartId(assistantMessageId, 1), parts.size() + 1,
+                "tool_call", name + "\u0000" + arguments));
         return parts;
     }
 

@@ -4,10 +4,12 @@ import com.example.configmgr.ai.fact.ArtifactRef;
 import com.example.configmgr.ai.fact.MessageFact;
 import com.example.configmgr.ai.fact.PartFact;
 import com.example.configmgr.ai.fact.TurnFact;
+import com.example.configmgr.ai.run.MessageTurnFactAdapter;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -26,10 +28,12 @@ class ProjectionBuilderArtifactRefTest {
     private static TurnFact turn() {
         return new TurnFact("turn-1", 1L, 2L, null, Instant.parse("2026-12-13T00:00:00Z"), "DONE",
                 List.of(new MessageFact("m1", 1L, "assistant", "FINAL",
-                                List.of(new PartFact("call-1", 1, "tool_call", "read_file\u0000{}"))),
+                                List.of(new PartFact("call-1", 1, "tool_call", "read_file\u0000{}")),
+                                Map.of(MessageTurnFactAdapter.TOOL_CALL_ID_KEY, "model-call-1")),
                         new MessageFact("m2", 2L, "tool", "FINAL",
                                 List.of(new PartFact("call-1", 1, "artifact_ref",
-                                        "{\"artifactId\":\"file-1\",\"version\":3}")))));
+                                        "{\"artifactId\":\"file-1\",\"version\":3}")),
+                                Map.of(MessageTurnFactAdapter.TOOL_CALL_ID_KEY, "model-call-1"))));
     }
 
     @Test
@@ -80,10 +84,10 @@ class ProjectionBuilderArtifactRefTest {
         assertThat(projection.messages()).filteredOn(message -> "assistant".equals(message.role()))
                 .flatExtracting(ProjectionMessage::toolCalls)
                 .extracting(ProjectionToolCall::id)
-                .contains("call-1");
+                .containsExactly("model-call-1");
         assertThat(projection.messages()).filteredOn(message -> "tool".equals(message.role()))
                 .extracting(ProjectionMessage::toolCallId)
-                .containsExactly("call-1");
+                .containsExactly("model-call-1");
     }
 
 }

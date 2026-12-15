@@ -56,7 +56,7 @@ class ResilientChatServiceTurnIdentityTest {
         assertThat(turn.turnId()).isEqualTo(TURN);
         assertThat(countRole(turn, "user")).as("user 事实不得因新 run 再写一份").isEqualTo(1);
         assertThat(countPart(turn, "tool_call")).as("tool_call 事实不得因新 run 再写一份").isEqualTo(1);
-        assertThat(partIds(turn, "tool_call")).containsExactly("call-b3d-b");
+        assertThat(partIds(turn, "tool_call")).containsExactly(TURN + ":m2:tool:1");
     }
 
     @Test

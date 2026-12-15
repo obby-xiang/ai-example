@@ -2331,7 +2331,10 @@ public class ResilientChatService {
         if (snapshot == null) {
             return new OutsideTurnResult(false, null, "NO_SNAPSHOT");
         }
-        TerminalCommitOutcome outcome = commitTerminal(snapshot, out, RunSnapshot.FAILED, code, message, false);
+        List<Message> history = failureHistory(snapshot, StringUtils.defaultIfBlank(snapshot.getFinalText(),
+                snapshot.getAssistantContent()), "", code, message);
+        TerminalCommitOutcome outcome = commitTerminal(snapshot,
+                new TerminalAttempt(RunSnapshot.FAILED, kernelFinalTurn(snapshot, RunSnapshot.FAILED, history)), out);
         return new OutsideTurnResult(outcome.committed(), outcome.historyComplete(), outcome.reason());
     }
 
@@ -2390,6 +2393,26 @@ public class ResilientChatService {
     }
 
     private TurnFact kernelFinalTurn(RunSnapshot snapshot, String status) {
+        List<Message> history = new ArrayList<>(b1History(snapshot, snapshot.getRequestText()));
+        String assistantText = StringUtils.defaultIfBlank(snapshot.getFinalText(), snapshot.getAssistantContent());
+        List<Message> currentTurn = MessageTurnFactAdapter.currentTurn(history, snapshot.getRequestText());
+        boolean hasAssistant = currentTurn.stream().anyMatch(AssistantMessage.class::isInstance);
+        if (StringUtils.isNotBlank(assistantText) && !hasAssistant) {
+            Map<String, Object> metadata = new LinkedHashMap<>();
+            if (RunSnapshot.FAILED.equals(status) && StringUtils.isNotBlank(snapshot.getError())) {
+                String error = snapshot.getError();
+                int separator = Strings.CS.indexOf(error, "：");
+                metadata.put(TranscriptEntries.ERROR_CODE_KEY,
+                        separator > 0 ? StringUtils.left(error, separator) : error);
+                metadata.put(TranscriptEntries.ERROR_MESSAGE_KEY,
+                        separator > 0 ? StringUtils.substringAfter(error, "：") : error);
+            }
+            history.add(AssistantMessage.builder().content(assistantText).properties(metadata).build());
+        }
+        return kernelFinalTurn(snapshot, status, history);
+    }
+
+    private TurnFact kernelFinalTurn(RunSnapshot snapshot, String status, List<Message> history) {
         String turnId = StringUtils.defaultIfBlank(snapshot.getTurnId(), snapshot.getRunId());
         long epoch = 1L;
         try {
@@ -2399,17 +2422,27 @@ public class ResilientChatService {
         } catch (RuntimeException ex) {
             log.warn("terminal kernel epoch read failed runId={}", snapshot.getRunId(), ex);
         }
+        List<Message> currentTurn = MessageTurnFactAdapter.currentTurn(history, snapshot.getRequestText());
+        if (CollectionUtils.isNotEmpty(currentTurn)) {
+            TurnFact adapted = new MessageTurnFactAdapter().adapt(turnId, epoch,
+                    StringUtils.defaultIfBlank(snapshot.getClientRequestId(), snapshot.getRunId()), status,
+                    java.time.Instant.ofEpochMilli(snapshot.getCreatedAtMs()), currentTurn).turn();
+            return new TurnFact(adapted.turnId(), adapted.turnSeq(), adapted.epoch(), adapted.clientRequestId(),
+                    adapted.startedAt(), status, adapted.messages());
+        }
         List<com.example.configmgr.ai.fact.MessageFact> messages = new ArrayList<>();
         if (StringUtils.isNotBlank(snapshot.getRequestText())) {
-            messages.add(new com.example.configmgr.ai.fact.MessageFact(snapshot.getRunId() + ":user", 0L,
+            String userMessageId = MessageTurnFactAdapter.messageId(turnId, 1);
+            messages.add(new com.example.configmgr.ai.fact.MessageFact(userMessageId, 0L,
                     "user", "FINAL", List.of(new com.example.configmgr.ai.fact.PartFact(
-                    snapshot.getRunId() + ":user-part", 1, "text", snapshot.getRequestText()))));
+                    MessageTurnFactAdapter.textPartId(userMessageId), 1, "text", snapshot.getRequestText()))));
         }
         String assistantText = StringUtils.defaultIfBlank(snapshot.getFinalText(), snapshot.getAssistantContent());
         if (StringUtils.isNotBlank(assistantText)) {
-            messages.add(new com.example.configmgr.ai.fact.MessageFact(snapshot.getRunId() + ":assistant", 0L,
+            String assistantMessageId = MessageTurnFactAdapter.messageId(turnId, 2);
+            messages.add(new com.example.configmgr.ai.fact.MessageFact(assistantMessageId, 0L,
                     "assistant", "FINAL", List.of(new com.example.configmgr.ai.fact.PartFact(
-                    snapshot.getRunId() + ":assistant-part", 1, "text", assistantText))));
+                    MessageTurnFactAdapter.textPartId(assistantMessageId), 1, "text", assistantText))));
         }
         return new TurnFact(turnId, 0L, epoch,
                 StringUtils.defaultIfBlank(snapshot.getClientRequestId(), snapshot.getRunId()),
@@ -2430,7 +2463,8 @@ public class ResilientChatService {
             emitUnconfirmedTerminal(runId, sessionId, null, accumulator, attempts, out, turn, snapshot, history);
             return new SuccessPersistence(null, history, true, null);
         }
-        TerminalCommitOutcome outcome = commitTerminal(snapshot, out, RunSnapshot.DONE, null, null, false);
+        TerminalAttempt attempt = new TerminalAttempt(RunSnapshot.DONE, kernelFinalTurn(snapshot, RunSnapshot.DONE, history));
+        TerminalCommitOutcome outcome = commitTerminal(snapshot, attempt, out);
         historyComplete = outcome.historyComplete();
         persisted = readSnapshotQuietly(runId);
         if (Objects.equals("ALREADY_TERMINAL", outcome.reason())) {
@@ -3197,22 +3231,25 @@ public class ResilientChatService {
     private TerminalCommitOutcome isFailRunUnlessCancelled(String runId, RunSnapshot snapshot, String code,
                                                            String message, int attempts,
                                                            java.util.function.Consumer<RunSnapshot> prepare,
-                                                           SseChatEmitter out) {
+                                                           List<Message> terminalHistory, SseChatEmitter out) {
         // N2：与 {@link #cancelTerminal} 共用同一把 per-run 监视器 —— "读取消事实 → 写 FAILED → 出失败终帧"
         // 必须对取消收尾是一个原子段，否则取消可以落在"判定未取消"与"写 FAILED"之间，两边各发一条终帧
         // （error + done{cancelled:true}）。轻装配/直接 new 的单测没有交棒器 ⇒ 维持单线程语义。
         Object monitor = this.cancelFinalizer == null ? null : this.cancelFinalizer.finalizeMonitor(runId);
         if (monitor == null) {
-            return isFailRunUnlessCancelledLocked(runId, snapshot, code, message, attempts, prepare, out);
+            return isFailRunUnlessCancelledLocked(runId, snapshot, code, message, attempts, prepare,
+                    terminalHistory, out);
         }
         synchronized (monitor) {
-            return isFailRunUnlessCancelledLocked(runId, snapshot, code, message, attempts, prepare, out);
+            return isFailRunUnlessCancelledLocked(runId, snapshot, code, message, attempts, prepare,
+                    terminalHistory, out);
         }
     }
 
     private TerminalCommitOutcome isFailRunUnlessCancelledLocked(String runId, RunSnapshot snapshot, String code,
                                                                  String message, int attempts,
                                                                  java.util.function.Consumer<RunSnapshot> prepare,
+                                                                 List<Message> terminalHistory,
                                                                  SseChatEmitter out) {
         // 读侧先行：取消态一票否决（不写 FAILED）。写侧还有同一判据的原子 CAS（见下），
         // 两者是"同一口径的两道门"，不是两次不同判定。
@@ -3239,7 +3276,10 @@ public class ResilientChatService {
         snapshot.setAttempts(attempts);
         snapshot.setError(code + "：" + message);
         clearExportCorrectionPrefix(snapshot);
-        return commitTerminal(snapshot, out, RunSnapshot.FAILED, code, message, false);
+        TurnFact finalTurn = terminalHistory == null
+                ? kernelFinalTurn(snapshot, RunSnapshot.FAILED)
+                : kernelFinalTurn(snapshot, RunSnapshot.FAILED, terminalHistory);
+        return commitTerminal(snapshot, new TerminalAttempt(RunSnapshot.FAILED, finalTurn), out);
     }
 
     /**
@@ -3323,7 +3363,7 @@ public class ResilientChatService {
                     target.setAssistantContent(null);
                     target.setFinalText(text);
                     target.setCancelled(false);
-                }, out);
+                }, history, out);
         if (!written.committed()) {
             if (Objects.equals("CANCELLED_PRIORITY", written.reason())) {
                 cancelTerminal(runId, sessionId, accumulator, attempts, null, out, turn);
@@ -3735,7 +3775,7 @@ public class ResilientChatService {
         // 把仍在跑的轮标成"已完成"。故改用 saveStatusUnlessCancelled：与 save 同一条写路径
         // （租约只读 / fence 陈旧 / 拒写判据逐字不变），但把这一笔到底有没有落库如实返回。
         TerminalAttempt attempt = new TerminalAttempt(RunSnapshot.CANCELLED,
-                kernelFinalTurn(snapshot, RunSnapshot.CANCELLED));
+                kernelFinalTurn(snapshot, RunSnapshot.CANCELLED, history));
         TerminalCommitOutcome outcome = commitTerminal(snapshot, attempt, out);
         if (!outcome.committed()) {
             return new CancelledPersistence(null, history, false, false);
@@ -4077,7 +4117,7 @@ public class ResilientChatService {
                 target.setInFlightToolCalls(new ArrayList<>());
                 target.setAssistantContent(null);
                 target.setFinalText(accumulator.unpersistedText());
-            }, out);
+            }, failureHistory, out);
             if (!written.committed()) {
                 if (Objects.equals("CANCELLED_PRIORITY", written.reason())) {
                     cancelTerminal(runId, sessionId, accumulator, attempts, null, out, turn);
@@ -4336,17 +4376,35 @@ public class ResilientChatService {
                                                  Predicate<String> executedInLedger) {
         Map<String, Object> states = new LinkedHashMap<>();
         Map<String, String> statuses = new LinkedHashMap<>();
+        boolean hasMetadataToolCallId = assistant.getMetadata() != null
+                && assistant.getMetadata().containsKey(MessageTurnFactAdapter.TOOL_CALL_ID_KEY);
+        String metadataToolCallId = null;
+        if (hasMetadataToolCallId) {
+            Object value = assistant.getMetadata().get(MessageTurnFactAdapter.TOOL_CALL_ID_KEY);
+            if (!(value instanceof String text) || StringUtils.isBlank(text)) {
+                throw new AiStateUnavailableException("canonical assistant toolCallId is blank or invalid");
+            }
+            if (assistant.getToolCalls().size() != 1) {
+                throw new AiStateUnavailableException(
+                        "canonical tool_call message must contain exactly one toolCallId");
+            }
+            metadataToolCallId = (String) value;
+        }
         for (AssistantMessage.ToolCall call : assistant.getToolCalls()) {
-            PendingToolCall pending = call.id() == null ? null : pendingsById.get(call.id());
-            Map<String, Object> state = resolveToolCallState(pending, snapshotStatus, call.id(), runId,
+            String toolCallId = hasMetadataToolCallId ? metadataToolCallId : call.id();
+            if (StringUtils.isBlank(toolCallId)) {
+                throw new AiStateUnavailableException("canonical tool_call missing model toolCallId");
+            }
+            PendingToolCall pending = pendingsById.get(toolCallId);
+            Map<String, Object> state = resolveToolCallState(pending, snapshotStatus, toolCallId, runId,
                     executedInLedger);
             if (MapUtils.isEmpty(state)) {
                 continue;
             }
-            states.put(call.id(), state);
+            states.put(toolCallId, state);
             Object status = state.get("status");
             if (status != null) {
-                statuses.put(call.id(), String.valueOf(status));
+                statuses.put(toolCallId, String.valueOf(status));
             }
         }
         return new ResolvedToolStates(states, statuses);

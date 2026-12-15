@@ -4,6 +4,7 @@ import com.example.configmgr.ai.fact.MessageFact;
 import com.example.configmgr.ai.fact.PartFact;
 import com.example.configmgr.ai.fact.TurnFact;
 import com.example.configmgr.ai.history.SyntheticMessages;
+import com.example.configmgr.common.AiStateUnavailableException;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
@@ -15,6 +16,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * Spring AI 消息历史到 B1 {@link TurnFact} 的唯一转换口。
@@ -29,6 +31,31 @@ import java.util.Map;
  * 不筛选、不改写、不做字符串化；一个 assistant 被拆成多个 tool_call 消息时，metadata 只随第一条落盘。
  */
 public class MessageTurnFactAdapter {
+
+    public static final String TOOL_CALL_ID_KEY = "toolCallId";
+
+    /**
+     * 服务端统一消息身份：live、B1 与终态回退共用同一分配规则。
+     */
+    public static String messageId(String turnId, int messageSeq) {
+        return StringUtils.join(turnId, ":m", messageSeq);
+    }
+
+    public static String resultMessageId(String assistantMessageId) {
+        return StringUtils.join(assistantMessageId, ":r");
+    }
+
+    public static String textPartId(String messageId) {
+        return StringUtils.join(messageId, ":text");
+    }
+
+    public static String reasoningPartId(String messageId) {
+        return StringUtils.join(messageId, ":reasoning");
+    }
+
+    public static String toolPartId(String messageId, int toolSeq) {
+        return StringUtils.join(messageId, ":tool:", toolSeq);
+    }
 
     /**
      * 从历史尾部截取当前轮：定位最后一个文本等于 requestText 的非 synthetic UserMessage，
@@ -67,10 +94,11 @@ public class MessageTurnFactAdapter {
             if (StringUtils.isNotBlank(message.getText())
                     || message instanceof AssistantMessage && hasStoredMetadata(message)) {
                 messageSeq++;
+                String currentMessageId = messageId(turnId, messageSeq);
                 List<PartFact> parts = StringUtils.isNotBlank(message.getText())
-                        ? List.of(new PartFact(turnId + ":p" + messageSeq, 1, "text", message.getText()))
+                        ? List.of(new PartFact(textPartId(currentMessageId), 1, "text", message.getText()))
                         : List.of();
-                facts.add(new MessageFact(turnId + ":m" + messageSeq, messageSeq,
+                facts.add(new MessageFact(currentMessageId, messageSeq,
                         roleOf(message), "FINAL", parts, assistantMetadata(message)));
             }
         }
@@ -85,7 +113,26 @@ public class MessageTurnFactAdapter {
      */
     private static boolean hasStoredMetadata(Message message) {
         return message.getMetadata().keySet().stream()
-                .anyMatch(key -> !org.springframework.ai.chat.messages.AbstractMessage.MESSAGE_TYPE.equals(key));
+                .anyMatch(key -> !org.springframework.ai.chat.messages.AbstractMessage.MESSAGE_TYPE.equals(key)
+                        && !TOOL_CALL_ID_KEY.equals(key));
+    }
+
+    private static String existingToolCallId(Map<String, Object> metadata) {
+        if (metadata == null || !metadata.containsKey(TOOL_CALL_ID_KEY)) {
+            return null;
+        }
+        Object value = metadata.get(TOOL_CALL_ID_KEY);
+        if (value instanceof String text && StringUtils.isNotBlank(text)) {
+            return text;
+        }
+        throw new AiStateUnavailableException("canonical tool_call model toolCallId is blank or invalid");
+    }
+
+    private static String requireModelToolCallId(String value, String context) {
+        if (StringUtils.isBlank(value)) {
+            throw new AiStateUnavailableException("canonical " + context + " missing model toolCallId");
+        }
+        return value;
     }
 
     private int adaptAssistant(String turnId, AssistantMessage assistant,
@@ -93,31 +140,86 @@ public class MessageTurnFactAdapter {
                                List<String> unresolved, List<MessageFact> facts, int messageSeq) {
         String text = assistant.getText();
         Map<String, Object> metadata = assistant.getMetadata();
+        String existingModelId = existingToolCallId(metadata);
+        requireSingleCallForExistingModelId(existingModelId, assistant);
         boolean metadataPlaced = false;
         boolean textPlaced = false;
         for (AssistantMessage.ToolCall call : assistant.getToolCalls()) {
             messageSeq++;
-            List<PartFact> parts = new ArrayList<>();
-            if (!textPlaced && StringUtils.isNotBlank(text)) {
-                parts.add(new PartFact(turnId + ":p" + messageSeq, 1, "text", text));
-                textPlaced = true;
-            }
-            parts.add(new PartFact(call.id(), parts.size() + 1, "tool_call",
-                    StringUtils.defaultString(call.name()) + "\u0000" + StringUtils.defaultString(call.arguments())));
-            facts.add(new MessageFact(turnId + ":m" + messageSeq, messageSeq, "assistant",
-                    "FINAL", parts, metadataPlaced ? Map.of() : metadata));
+            String currentMessageId = messageId(turnId, messageSeq);
+            String modelCallId = requireModelToolCallId(
+                    existingModelId != null ? existingModelId : call.id(), "tool_call");
+            String generatedToolPartId = toolPartId(currentMessageId, 1);
+            boolean includeText = !textPlaced && StringUtils.isNotBlank(text);
+            List<PartFact> parts = assistantCallParts(currentMessageId, call, text, includeText,
+                    generatedToolPartId);
+            textPlaced = textPlaced || includeText;
+            facts.add(new MessageFact(currentMessageId, messageSeq, "assistant", "FINAL", parts,
+                    assistantCallMetadata(metadata, metadataPlaced, modelCallId)));
             metadataPlaced = true;
-            ToolResponseMessage.ToolResponse response = responses.get(call.id());
+            ToolResponseMessage.ToolResponse response = findToolResponse(responses, call.id(), modelCallId);
             if (response == null) {
-                unresolved.add(call.id());
+                unresolved.add(modelCallId);
                 continue;
             }
-            facts.add(new MessageFact(turnId + ":m" + messageSeq + ":r", messageSeq,
-                    "tool", "FINAL",
-                    List.of(new PartFact(response.id(), 1, "tool_result",
-                            StringUtils.defaultString(response.responseData())))));
+            facts.add(adaptedToolResult(currentMessageId, messageSeq, generatedToolPartId, modelCallId,
+                    response));
         }
         return messageSeq;
+    }
+
+    private static void requireSingleCallForExistingModelId(String existingModelId, AssistantMessage assistant) {
+        if (existingModelId != null && assistant.getToolCalls().size() != 1) {
+            throw new AiStateUnavailableException(
+                    "canonical tool_call message must contain exactly one toolCallId");
+        }
+    }
+
+    private static List<PartFact> assistantCallParts(String currentMessageId, AssistantMessage.ToolCall call,
+                                                     String text, boolean includeText,
+                                                     String generatedToolPartId) {
+        List<PartFact> parts = new ArrayList<>();
+        if (includeText) {
+            parts.add(new PartFact(textPartId(currentMessageId), 1, "text", text));
+        }
+        parts.add(new PartFact(generatedToolPartId, parts.size() + 1, "tool_call",
+                StringUtils.join(StringUtils.defaultString(call.name()), '\u0000',
+                        StringUtils.defaultString(call.arguments()))));
+        return parts;
+    }
+
+    private static Map<String, Object> assistantCallMetadata(Map<String, Object> metadata,
+                                                             boolean metadataPlaced, String modelCallId) {
+        Map<String, Object> messageMetadata = metadataPlaced ? new LinkedHashMap<>() : new LinkedHashMap<>(metadata);
+        messageMetadata.put(TOOL_CALL_ID_KEY, modelCallId);
+        return messageMetadata;
+    }
+
+    private static ToolResponseMessage.ToolResponse findToolResponse(
+            Map<String, ToolResponseMessage.ToolResponse> responses, String callId, String modelCallId) {
+        ToolResponseMessage.ToolResponse response = responses.get(callId);
+        if (response == null && !Objects.equals(callId, modelCallId)) {
+            response = responses.get(modelCallId);
+        }
+        return response;
+    }
+
+    private static MessageFact adaptedToolResult(String currentMessageId, long messageSeq,
+                                                 String generatedToolPartId, String modelCallId,
+                                                 ToolResponseMessage.ToolResponse response) {
+        String resultModelId = requireModelToolCallId(response.id(), "tool_result");
+        if (!Objects.equals(resultModelId, modelCallId)) {
+            throw new AiStateUnavailableException(
+                    "canonical tool_call/tool_result toolCallId mismatch call=" + modelCallId
+                            + " result=" + resultModelId);
+        }
+        Map<String, Object> resultMetadata = new LinkedHashMap<>();
+        resultMetadata.put(TOOL_CALL_ID_KEY, resultModelId);
+        return new MessageFact(resultMessageId(currentMessageId), messageSeq,
+                "tool", "FINAL",
+                List.of(new PartFact(generatedToolPartId, 1, "tool_result",
+                        StringUtils.defaultString(response.responseData()))),
+                resultMetadata);
     }
 
     private static Map<String, Object> assistantMetadata(Message message) {

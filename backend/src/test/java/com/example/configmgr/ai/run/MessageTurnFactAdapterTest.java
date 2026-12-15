@@ -40,13 +40,14 @@ class MessageTurnFactAdapterTest {
                 .satisfies(parts -> {
                     assertThat(parts.get(1)).extracting(PartFact::kind)
                             .containsExactly("text", "tool_call");
-                    assertThat(parts.get(1).getLast().partId()).isEqualTo("call-a");
+                    assertThat(parts.get(1).getFirst().partId()).isEqualTo("turn-1:m2:text");
+                    assertThat(parts.get(1).getLast().partId()).isEqualTo("turn-1:m2:tool:1");
                     assertThat(parts.get(2).getFirst().kind()).isEqualTo("tool_result");
-                    assertThat(parts.get(2).getFirst().partId()).isEqualTo("call-a");
+                    assertThat(parts.get(2).getFirst().partId()).isEqualTo("turn-1:m2:tool:1");
                     assertThat(parts.get(3).getFirst().kind()).isEqualTo("tool_call");
-                    assertThat(parts.get(3).getFirst().partId()).isEqualTo("call-b");
+                    assertThat(parts.get(3).getFirst().partId()).isEqualTo("turn-1:m3:tool:1");
                     assertThat(parts.get(4).getFirst().kind()).isEqualTo("tool_result");
-                    assertThat(parts.get(4).getFirst().partId()).isEqualTo("call-b");
+                    assertThat(parts.get(4).getFirst().partId()).isEqualTo("turn-1:m3:tool:1");
                 });
         assertThat(adapted.unresolvedToolCallIds()).isEmpty();
         assertThat(adapted.turn().status()).isEqualTo("DONE");
@@ -67,6 +68,10 @@ class MessageTurnFactAdapterTest {
                 .containsExactly("user", "assistant");
         assertThat(adapted.turn().messages().getLast().parts()).extracting(PartFact::kind)
                 .containsExactly("tool_call");
+        assertThat(adapted.turn().messages().getLast().parts().getFirst().partId())
+                .isEqualTo("turn-1:m2:tool:1");
+        assertThat(adapted.turn().messages().getLast().metadata())
+                .containsEntry("toolCallId", "call-x");
         assertThat(adapted.turn().status()).isEqualTo("SUSPENDED");
         assertThat(adapted.unresolvedToolCallIds()).containsExactly("call-x");
     }

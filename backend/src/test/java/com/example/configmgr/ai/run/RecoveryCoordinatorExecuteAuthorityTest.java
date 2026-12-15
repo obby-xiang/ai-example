@@ -762,11 +762,12 @@ class RecoveryCoordinatorExecuteAuthorityTest {
         }
 
         private static TurnFact originalTurn() {
+            Map<String, Object> metadata = Map.of(MessageTurnFactAdapter.TOOL_CALL_ID_KEY, "call-1");
             return new TurnFact(TURN, 1L, 3L, "req-old", Instant.now(), RunSnapshot.DONE, List.of(
                     new MessageFact("m-user", 1L, "user", "FINAL",
                             List.of(new PartFact("p-user", 1, "text", "原始请求"))),
                     new MessageFact("m-assistant", 2L, "assistant", "FINAL",
-                            List.of(new PartFact("call-1", 1, "tool_call", "start_export\u0000{}")), Map.of())));
+                            List.of(new PartFact("call-1", 1, "tool_call", "start_export\u0000{}")), metadata)));
         }
 
         private static PendingCardFact card(PendingStatus status) {

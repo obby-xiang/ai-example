@@ -19,6 +19,7 @@ import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.projection.ProjectionBuilder;
 import com.example.configmgr.ai.projection.ProjectionInput;
 import com.example.configmgr.ai.run.CancellationRegistry;
+import com.example.configmgr.ai.run.MessageTurnFactAdapter;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.tool.AiContext;
@@ -136,12 +137,17 @@ class B7ContextEndpointTest {
         TurnFact userTurn = new TurnFact("turn-1", 1L, 2L, null, T0, "DONE",
                 List.of(new MessageFact("m-user", 1L, "user", "FINAL",
                         List.of(new PartFact("p1", 1, "text", "U".repeat(40))))));
+        Map<String, Object> assistantMetadata = new java.util.LinkedHashMap<>();
+        assistantMetadata.put(ContextEstimator.REASONING_CONTENT_KEY, "R".repeat(16));
+        assistantMetadata.put(MessageTurnFactAdapter.TOOL_CALL_ID_KEY, "model-call-1");
         TurnFact assistantTurn = new TurnFact("turn-2", 2L, 2L, null, T0, "DONE",
                 List.of(new MessageFact("m-assistant", 1L, "assistant", "FINAL",
-                        List.of(new PartFact("p2", 1, "text", "A".repeat(20)),
-                                new PartFact("call-1", 2, "tool_call", "tool\u0000{}"),
-                                new PartFact("call-1", 3, "tool_result", "T".repeat(8))),
-                        Map.of(ContextEstimator.REASONING_CONTENT_KEY, "R".repeat(16)))));
+                                List.of(new PartFact("p2", 1, "text", "A".repeat(20)),
+                                        new PartFact("call-1", 2, "tool_call", "tool\u0000{}")),
+                                assistantMetadata),
+                        new MessageFact("m-tool", 1L, "tool", "FINAL",
+                                List.of(new PartFact("call-1", 1, "tool_result", "T".repeat(8))),
+                                Map.of(MessageTurnFactAdapter.TOOL_CALL_ID_KEY, "model-call-1"))));
         ConversationFactStore factStore = mock(ConversationFactStore.class);
         when(factStore.load("1001")).thenReturn(new ConversationSnapshot("1001", 1L, 101L, T0, T0,
                 T0.plusSeconds(86400), "ACTIVE", 1, 3L, List.of(userTurn, assistantTurn), null, List.of()));

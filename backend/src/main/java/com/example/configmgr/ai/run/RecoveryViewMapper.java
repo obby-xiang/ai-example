@@ -9,6 +9,7 @@ import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.ai.tool.ToolResultEnvelope;
 import com.example.configmgr.ai.tool.ToolResultUserText;
 import com.example.configmgr.ai.tool.TruncationContract;
+import com.example.configmgr.common.AiStateUnavailableException;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import lombok.extern.slf4j.Slf4j;
@@ -20,10 +21,13 @@ import org.apache.commons.lang3.Strings;
 import org.springframework.ai.chat.messages.AbstractMessage;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 
 /**
  * B1 turn 事实 → 既有 UI history 载荷形状的唯一展示映射。
@@ -58,6 +62,7 @@ public class RecoveryViewMapper {
         List<Map<String, Object>> items = new ArrayList<>();
         for (TurnFact turn : turns) {
             Map<String, HistoryToolCall> calls = historyToolCalls(turn);
+            validateHistoryToolResults(turn, calls);
             for (MessageFact message : turn.messages()) {
                 Map<String, Object> item = historyItem(turn, message, calls, effective);
                 if (MapUtils.isNotEmpty(item)) {
@@ -75,24 +80,106 @@ public class RecoveryViewMapper {
     private static Map<String, HistoryToolCall> historyToolCalls(TurnFact turn) {
         Map<String, HistoryToolCall> calls = new LinkedHashMap<>();
         for (MessageFact message : turn.messages()) {
+            long callCount = message.parts().stream().filter(part -> "tool_call".equals(part.kind())).count();
+            if (callCount > 1L) {
+                throw new AiStateUnavailableException(
+                        "canonical tool_call message must contain exactly one toolCallId messageId="
+                                + message.messageId());
+            }
             for (PartFact part : message.parts()) {
                 if (!"tool_call".equals(part.kind())) {
                     continue;
                 }
+                if (!"assistant".equalsIgnoreCase(StringUtils.defaultString(message.role()))) {
+                    throw new AiStateUnavailableException(
+                            "canonical tool_call must be hosted by assistant messageId=" + message.messageId());
+                }
                 String payload = StringUtils.defaultString(part.payload());
+                String toolCallId = requireModelToolCallId(message, "tool_call");
+                if (calls.containsKey(part.partId())) {
+                    throw new AiStateUnavailableException("canonical duplicate tool_call partId="
+                            + part.partId());
+                }
                 if (Strings.CS.contains(payload, TOOL_CALL_SEPARATOR)) {
-                    calls.putIfAbsent(part.partId(), new HistoryToolCall(
+                    calls.put(part.partId(), new HistoryToolCall(toolCallId,
                             StringUtils.substringBefore(payload, TOOL_CALL_SEPARATOR),
                             StringUtils.substringAfter(payload, TOOL_CALL_SEPARATOR)));
                 } else {
-                    calls.putIfAbsent(part.partId(), new HistoryToolCall("tool", payload));
+                    calls.put(part.partId(), new HistoryToolCall(toolCallId, "tool", payload));
                 }
             }
         }
         return calls;
     }
 
-    private record HistoryToolCall(String name, String arguments) {
+    private static void validateHistoryToolResults(TurnFact turn, Map<String, HistoryToolCall> calls) {
+        Set<String> resultPartIds = new HashSet<>();
+        for (MessageFact message : turn.messages()) {
+            int resultCount = 0;
+            for (PartFact part : message.parts()) {
+                if (!"tool_result".equals(part.kind()) && !"artifact_ref".equals(part.kind())) {
+                    continue;
+                }
+                resultCount++;
+                if (!"tool".equalsIgnoreCase(StringUtils.defaultString(message.role()))) {
+                    throw new AiStateUnavailableException(
+                            "canonical tool_result must be an independent tool message messageId="
+                                    + message.messageId());
+                }
+                if (!resultPartIds.add(part.partId())) {
+                    throw new AiStateUnavailableException("canonical duplicate tool_result partId="
+                            + part.partId());
+                }
+                String toolCallId = requireModelToolCallId(message, "tool_result");
+                HistoryToolCall call = calls.get(part.partId());
+                if (call == null) {
+                    throw new AiStateUnavailableException(
+                            "canonical tool_result missing paired tool_call partId=" + part.partId());
+                }
+                if (!Objects.equals(call.id(), toolCallId)) {
+                    throw new AiStateUnavailableException("canonical tool_call/tool_result toolCallId mismatch call="
+                            + call.id() + " result=" + toolCallId);
+                }
+            }
+            if (resultCount > 1) {
+                throw new AiStateUnavailableException(
+                        "canonical tool message must contain exactly one tool_result messageId="
+                                + message.messageId());
+            }
+        }
+    }
+
+    private static String requireModelToolCallId(MessageFact message, String context) {
+        Object metadataValue = message == null || message.metadata() == null ? null
+                : message.metadata().get(MessageTurnFactAdapter.TOOL_CALL_ID_KEY);
+        if (metadataValue instanceof String value && StringUtils.isNotBlank(value)) {
+            return value;
+        }
+        throw new AiStateUnavailableException("canonical " + context
+                + " missing model toolCallId messageId=" + (message == null ? null : message.messageId()));
+    }
+
+    private static String toolResultCallId(MessageFact message, PartFact part,
+                                           Map<String, HistoryToolCall> calls) {
+        if (!"tool".equalsIgnoreCase(StringUtils.defaultString(message.role()))) {
+            throw new AiStateUnavailableException(
+                    "canonical tool_result must be an independent tool message messageId="
+                            + message.messageId());
+        }
+        String toolCallId = requireModelToolCallId(message, "tool_result");
+        HistoryToolCall call = calls.get(part.partId());
+        if (call == null) {
+            throw new AiStateUnavailableException(
+                    "canonical tool_result missing paired tool_call partId=" + part.partId());
+        }
+        if (!Objects.equals(call.id(), toolCallId)) {
+            throw new AiStateUnavailableException("canonical tool_call/tool_result toolCallId mismatch call="
+                    + call.id() + " result=" + toolCallId);
+        }
+        return toolCallId;
+    }
+
+    private record HistoryToolCall(String id, String name, String arguments) {
     }
 
     private Map<String, Object> historyItem(TurnFact turn, MessageFact message,
@@ -105,12 +192,14 @@ public class RecoveryViewMapper {
             if ("text".equals(part.kind())) {
                 text.append(StringUtils.defaultString(part.payload()));
             } else if ("tool_call".equals(part.kind())) {
+                String toolCallId = requireModelToolCallId(message, "tool_call");
                 HistoryToolCall call = calls.getOrDefault(part.partId(),
-                        new HistoryToolCall("tool", StringUtils.defaultString(part.payload())));
-                toolCalls.add(Map.of("id", part.partId(), "type", "function", "name", call.name(),
+                        new HistoryToolCall(toolCallId, "tool", StringUtils.defaultString(part.payload())));
+                toolCalls.add(Map.of("id", call.id(), "type", "function", "name", call.name(),
                         "arguments", call.arguments()));
             } else if ("tool_result".equals(part.kind())) {
-                toolResponses.add(historyToolResponse(part, calls.get(part.partId()), resolver));
+                toolResponses.add(historyToolResponse(part, toolResultCallId(message, part, calls),
+                        calls.get(part.partId()), resolver));
             }
         }
         String type = historyType(message.role());
@@ -194,14 +283,15 @@ public class RecoveryViewMapper {
 
     private static boolean hasHistoryMetadata(Map<String, Object> metadata) {
         return MapUtils.isNotEmpty(metadata) && metadata.keySet().stream()
-                .anyMatch(key -> !AbstractMessage.MESSAGE_TYPE.equals(key));
+                .anyMatch(key -> !AbstractMessage.MESSAGE_TYPE.equals(key)
+                        && !MessageTurnFactAdapter.TOOL_CALL_ID_KEY.equals(key));
     }
 
     /**
      * tool_result 按旧 /history 契约恢复用户面原文：先剥模型侧 {@code <tool_result>} 外壳，再解信封取
      * message/outcome/code/截断事实，最后走 {@link ToolResultUserText#forUser}；非信封结果回退剥壳后的原文。
      */
-    private Map<String, Object> historyToolResponse(PartFact part, HistoryToolCall call,
+    private Map<String, Object> historyToolResponse(PartFact part, String toolCallId, HistoryToolCall call,
                                                     ResultViewResolver resolver) {
         String raw = StringUtils.defaultString(part.payload());
         String modelStripped = ToolResultEnvelope.unwrapModelJson(raw);
@@ -211,7 +301,7 @@ public class RecoveryViewMapper {
         String code = envelope == null ? null : envelope.code();
         String messageText = envelope == null ? modelStripped : envelope.message();
         Map<String, Object> item = new LinkedHashMap<>();
-        item.put("id", part.partId());
+        item.put("id", toolCallId);
         item.put("name", name);
         item.put("responseData", ToolResultUserText.forUser(outcome, name, code, messageText, Map.of()));
         String userTextCode = ToolResultUserText.userTextCode(outcome, name, code, Map.of());
@@ -232,7 +322,7 @@ public class RecoveryViewMapper {
             }
         }
         if (outcome == null || outcome == ToolOutcome.OK) {
-            Map<String, Object> view = resolver.resolve(part.partId(), name, messageText);
+            Map<String, Object> view = resolver.resolve(toolCallId, name, messageText);
             if (MapUtils.isNotEmpty(view)) {
                 item.put("resultView", view);
             }

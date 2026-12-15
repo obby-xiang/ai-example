@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -107,9 +108,15 @@ class RecoveryCoordinatorDecisionConflictTest {
 				PendingStatus.REJECTED, null, "call-1", Instant.now());
 		when(this.facts.listPendingFacts(CID)).thenReturn(List.of(rejected));
 		com.example.configmgr.ai.fact.TurnFact turn = new com.example.configmgr.ai.fact.TurnFact("turn-1", 1L, 1L,
-				null, Instant.now(), "DONE", List.of(new com.example.configmgr.ai.fact.MessageFact("m-1", 1L,
-				"assistant", "DONE", List.of(new com.example.configmgr.ai.fact.PartFact("call-1", 1,
-				"tool_result", "{}")))));
+				null, Instant.now(), "DONE", List.of(
+				new com.example.configmgr.ai.fact.MessageFact("m-1", 1L, "assistant", "DONE",
+						List.of(new com.example.configmgr.ai.fact.PartFact("turn-1:m1:tool:1", 1, "tool_call",
+								"tool\u0000{}")),
+						Map.of(MessageTurnFactAdapter.TOOL_CALL_ID_KEY, "call-1")),
+				new com.example.configmgr.ai.fact.MessageFact("m-1:r", 1L, "tool", "DONE",
+						List.of(new com.example.configmgr.ai.fact.PartFact("turn-1:m1:tool:1", 1, "tool_result",
+								"{}")),
+						Map.of(MessageTurnFactAdapter.TOOL_CALL_ID_KEY, "call-1"))));
 		when(this.facts.load(CID)).thenReturn(new com.example.configmgr.ai.fact.ConversationSnapshot(CID, 1L, 101L,
 				Instant.now(), Instant.now(), Instant.now().plusSeconds(60), "ACTIVE", 1, 1L, List.of(turn),
 				null, List.of()));
@@ -161,9 +168,15 @@ class RecoveryCoordinatorDecisionConflictTest {
 
 	private static com.example.configmgr.ai.fact.ConversationSnapshot conversationWithToolResult() {
 		com.example.configmgr.ai.fact.TurnFact turn = new com.example.configmgr.ai.fact.TurnFact("turn-1", 1L, 1L,
-				null, Instant.now(), "DONE", List.of(new com.example.configmgr.ai.fact.MessageFact("m-1", 1L,
-				"assistant", "DONE", List.of(new com.example.configmgr.ai.fact.PartFact("call-1", 1,
-				"tool_result", "{}")))));
+				null, Instant.now(), "DONE", List.of(
+				new com.example.configmgr.ai.fact.MessageFact("m-1", 1L, "assistant", "DONE",
+						List.of(new com.example.configmgr.ai.fact.PartFact("turn-1:m1:tool:1", 1, "tool_call",
+								"tool\u0000{}")),
+						Map.of(MessageTurnFactAdapter.TOOL_CALL_ID_KEY, "call-1")),
+				new com.example.configmgr.ai.fact.MessageFact("m-1:r", 1L, "tool", "DONE",
+						List.of(new com.example.configmgr.ai.fact.PartFact("turn-1:m1:tool:1", 1, "tool_result",
+								"{}")),
+						Map.of(MessageTurnFactAdapter.TOOL_CALL_ID_KEY, "call-1"))));
 		return new com.example.configmgr.ai.fact.ConversationSnapshot(CID, 1L, 101L, Instant.now(), Instant.now(),
 				Instant.now().plusSeconds(60), "ACTIVE", 1, 1L, List.of(turn), null, List.of());
 	}

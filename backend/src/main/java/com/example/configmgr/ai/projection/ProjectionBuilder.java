@@ -7,6 +7,8 @@ import com.example.configmgr.ai.fact.MessageFact;
 import com.example.configmgr.ai.fact.PartFact;
 import com.example.configmgr.ai.fact.PendingCard;
 import com.example.configmgr.ai.fact.TurnFact;
+import com.example.configmgr.ai.run.MessageTurnFactAdapter;
+import com.example.configmgr.common.AiStateUnavailableException;
 import com.example.configmgr.common.GraphemeText;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import lombok.extern.slf4j.Slf4j;
@@ -18,6 +20,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -63,6 +66,7 @@ public class ProjectionBuilder {
             List<MessageFact> turnMessages = new ArrayList<>(turn.messages());
             turnMessages.sort(Comparator.comparingLong(MessageFact::messageSeq));
             Set<String> completedCalls = completedToolCallIds(turnMessages);
+            Map<String, String> toolCallModelIds = validateToolIdentity(turnMessages);
             for (MessageFact message : turnMessages) {
                 StringBuilder text = new StringBuilder();
                 StringBuilder reasoning = new StringBuilder();
@@ -70,8 +74,9 @@ public class ProjectionBuilder {
                 List<PartFact> parts = new ArrayList<>(message.parts());
                 parts.sort(Comparator.comparingInt(PartFact::partSeq));
                 for (PartFact part : parts) {
-                    metadataPlaced = appendPartMessage(input, turn, latestTurnId, protectedFrom,
-                            covered, completedCalls, messages, message, text, reasoning, metadataPlaced, part);
+                    metadataPlaced = isMetadataPlacedAfterPart(input, turn, latestTurnId, protectedFrom,
+                            covered, completedCalls, toolCallModelIds, messages, message, text, reasoning,
+                            metadataPlaced, part);
                 }
                 flushText(messages, message, text, reasoning, metadataPlaced);
             }
@@ -107,48 +112,161 @@ public class ProjectionBuilder {
      * 保留消息骨架、metadata/reasoning 与工具配对。显式 reasoning part 按原始 part 顺序保留到
      * assistant metadata（tool_call 前后的 reasoning 不因 metadataPlaced 或空 text 丢失）。
      */
-    private static boolean appendPartMessage(ProjectionInput input, TurnFact turn, String latestTurnId,
-                                             long protectedFrom, boolean covered, Set<String> completedCalls,
-                                             List<ProjectionMessage> messages, MessageFact message,
-                                             StringBuilder text, StringBuilder reasoning, boolean metadataPlaced,
-                                             PartFact part) {
+    private static boolean isMetadataPlacedAfterPart(ProjectionInput input, TurnFact turn, String latestTurnId,
+                                                      long protectedFrom, boolean covered, Set<String> completedCalls,
+                                                      Map<String, String> toolCallModelIds,
+                                                      List<ProjectionMessage> messages, MessageFact message,
+                                                      StringBuilder text, StringBuilder reasoning,
+                                                      boolean metadataPlaced, PartFact part) {
         if ("text".equals(part.kind()) && part.payload() != null) {
-            if (covered) {
-                if (text.length() == 0) {
-                    text.append(COVERED_PLACEHOLDER);
-                }
-            } else {
-                text.append(part.payload());
-            }
+            appendTextPart(covered, text, part);
         } else if ("reasoning".equals(part.kind()) && part.payload() != null) {
-            if (text.length() > 0) {
-                flushText(messages, message, text, reasoning, metadataPlaced);
-            }
-            reasoning.append(part.payload());
-        } else if ("tool_call".equals(part.kind())
-                && completedCalls.contains(part.partId())) {
-            messages.add(new ProjectionMessage("assistant", text.toString(), null,
-                    List.of(toolCall(part)), metadataWithReasoning(message.metadata(), reasoning)));
-            text.setLength(0);
-            reasoning.setLength(0);
+            appendReasoningPart(messages, message, text, reasoning, metadataPlaced, part);
+        } else if ("tool_call".equals(part.kind()) && completedCalls.contains(part.partId())) {
+            appendToolCallPart(messages, message, text, reasoning, part,
+                    toolCallModelIds.get(part.partId()));
             return true;
         } else if ("tool_result".equals(part.kind())) {
-            flushText(messages, message, text, reasoning, metadataPlaced);
-            String content = covered
-                    ? coveredToolResultContent(input, turn, part)
-                    : toolResultContent(input, turn, latestTurnId, protectedFrom, part);
-            messages.add(new ProjectionMessage("tool", content, part.partId()));
+            appendToolResultPart(input, turn, latestTurnId, protectedFrom, covered, messages, message,
+                    text, reasoning, metadataPlaced, part);
         } else if ("artifact_ref".equals(part.kind())) {
-            flushText(messages, message, text, reasoning, metadataPlaced);
-            ToolResultView view = findView(input, turn.turnId(), part.partId());
-            if (view == null || view.artifactRef() == null) {
-                throw new IllegalStateException(
-                        "artifact_ref projection input is missing the envelope: " + part.partId());
-            }
-            messages.add(new ProjectionMessage("tool",
-                    artifactRefContent(view.artifactRef()), part.partId()));
+            appendArtifactRefPart(input, turn, messages, message, text, reasoning, metadataPlaced, part);
         }
         return metadataPlaced;
+    }
+
+    private static Map<String, String> validateToolIdentity(List<MessageFact> messages) {
+        Map<String, String> callModelIds = collectAndValidateToolCalls(messages);
+        validateToolResults(messages, callModelIds);
+        return callModelIds;
+    }
+
+    private static Map<String, String> collectAndValidateToolCalls(List<MessageFact> messages) {
+        Map<String, String> callModelIds = new LinkedHashMap<>();
+        for (MessageFact message : messages) {
+            int callCount = 0;
+            for (PartFact part : message.parts()) {
+                if (!"tool_call".equals(part.kind())) {
+                    continue;
+                }
+                callCount++;
+                if (!"assistant".equalsIgnoreCase(StringUtils.defaultString(message.role()))) {
+                    throw new AiStateUnavailableException(
+                            "canonical tool_call must be hosted by assistant messageId=" + message.messageId());
+                }
+                String modelId = requireModelToolCallId(message, "tool_call");
+                if (callModelIds.putIfAbsent(part.partId(), modelId) != null) {
+                    throw new AiStateUnavailableException("canonical duplicate tool_call partId=" + part.partId());
+                }
+            }
+            if (callCount > 1) {
+                throw new AiStateUnavailableException(
+                        "canonical tool_call message must contain exactly one tool_call messageId="
+                                + message.messageId());
+            }
+        }
+        return callModelIds;
+    }
+
+    private static void validateToolResults(List<MessageFact> messages, Map<String, String> callModelIds) {
+        Set<String> resultPartIds = new HashSet<>();
+        for (MessageFact message : messages) {
+            int resultCount = 0;
+            for (PartFact part : message.parts()) {
+                if (!"tool_result".equals(part.kind()) && !"artifact_ref".equals(part.kind())) {
+                    continue;
+                }
+                resultCount++;
+                if (!"tool".equalsIgnoreCase(StringUtils.defaultString(message.role()))) {
+                    throw new AiStateUnavailableException(
+                            "canonical tool_result must be an independent tool message messageId="
+                                    + message.messageId());
+                }
+                if (!resultPartIds.add(part.partId())) {
+                    throw new AiStateUnavailableException("canonical duplicate tool_result partId="
+                            + part.partId());
+                }
+                String modelId = requireModelToolCallId(message, "tool_result");
+                String callModelId = callModelIds.get(part.partId());
+                if (callModelId == null) {
+                    throw new AiStateUnavailableException(
+                            "canonical tool_result missing paired tool_call partId=" + part.partId());
+                }
+                if (!Objects.equals(callModelId, modelId)) {
+                    throw new AiStateUnavailableException(
+                            "canonical tool_call/tool_result toolCallId mismatch call=" + callModelId
+                                    + " result=" + modelId);
+                }
+            }
+            if (resultCount > 1) {
+                throw new AiStateUnavailableException(
+                        "canonical tool message must contain exactly one tool_result messageId="
+                                + message.messageId());
+            }
+        }
+    }
+
+    private static String requireModelToolCallId(MessageFact message, String context) {
+        Object value = message.metadata() == null ? null
+                : message.metadata().get(MessageTurnFactAdapter.TOOL_CALL_ID_KEY);
+        if (value instanceof String text && StringUtils.isNotBlank(text)) {
+            return text;
+        }
+        throw new AiStateUnavailableException("canonical " + context
+                + " missing model toolCallId messageId=" + message.messageId());
+    }
+
+    private static void appendTextPart(boolean covered, StringBuilder text, PartFact part) {
+        if (!covered) {
+            text.append(part.payload());
+            return;
+        }
+        if (text.length() == 0) {
+            text.append(COVERED_PLACEHOLDER);
+        }
+    }
+
+    private static void appendReasoningPart(List<ProjectionMessage> messages, MessageFact message,
+                                            StringBuilder text, StringBuilder reasoning,
+                                            boolean metadataPlaced, PartFact part) {
+        if (text.length() > 0) {
+            flushText(messages, message, text, reasoning, metadataPlaced);
+        }
+        reasoning.append(part.payload());
+    }
+
+    private static void appendToolCallPart(List<ProjectionMessage> messages, MessageFact message,
+                                           StringBuilder text, StringBuilder reasoning, PartFact part,
+                                           String modelToolCallId) {
+        messages.add(new ProjectionMessage("assistant", text.toString(), null,
+                List.of(toolCall(part, modelToolCallId)), metadataWithReasoning(message.metadata(), reasoning)));
+        text.setLength(0);
+        reasoning.setLength(0);
+    }
+
+    private static void appendToolResultPart(ProjectionInput input, TurnFact turn, String latestTurnId,
+                                             long protectedFrom, boolean covered, List<ProjectionMessage> messages,
+                                             MessageFact message, StringBuilder text, StringBuilder reasoning,
+                                             boolean metadataPlaced, PartFact part) {
+        flushText(messages, message, text, reasoning, metadataPlaced);
+        String content = covered
+                ? coveredToolResultContent(input, turn, part)
+                : toolResultContent(input, turn, latestTurnId, protectedFrom, part);
+        messages.add(new ProjectionMessage("tool", content, requireModelToolCallId(message, "tool_result")));
+    }
+
+    private static void appendArtifactRefPart(ProjectionInput input, TurnFact turn,
+                                              List<ProjectionMessage> messages, MessageFact message,
+                                              StringBuilder text, StringBuilder reasoning,
+                                              boolean metadataPlaced, PartFact part) {
+        flushText(messages, message, text, reasoning, metadataPlaced);
+        ToolResultView view = findView(input, turn.turnId(), part.partId());
+        if (view == null || view.artifactRef() == null) {
+            throw new IllegalStateException(
+                    "artifact_ref projection input is missing the envelope: " + part.partId());
+        }
+        messages.add(new ProjectionMessage("tool",
+                artifactRefContent(view.artifactRef()), requireModelToolCallId(message, "tool_result")));
     }
 
     private static String coveredToolResultContent(ProjectionInput input, TurnFact turn, PartFact part) {
@@ -201,7 +319,8 @@ public class ProjectionBuilder {
      */
     private static boolean hasMeaningfulMetadata(Map<String, Object> metadata) {
         return metadata != null && metadata.keySet().stream()
-                .anyMatch(key -> !org.springframework.ai.chat.messages.AbstractMessage.MESSAGE_TYPE.equals(key));
+                .anyMatch(key -> !org.springframework.ai.chat.messages.AbstractMessage.MESSAGE_TYPE.equals(key)
+                        && !MessageTurnFactAdapter.TOOL_CALL_ID_KEY.equals(key));
     }
 
     private static Set<String> completedToolCallIds(List<MessageFact> messages) {
@@ -216,13 +335,13 @@ public class ProjectionBuilder {
         return results;
     }
 
-    private static ProjectionToolCall toolCall(PartFact part) {
+    private static ProjectionToolCall toolCall(PartFact part, String modelToolCallId) {
         String payload = StringUtils.defaultString(part.payload());
         int separator = payload.indexOf('\u0000');
         if (separator < 0) {
-            return new ProjectionToolCall(part.partId(), "tool", payload);
+            return new ProjectionToolCall(modelToolCallId, "tool", payload);
         }
-        return new ProjectionToolCall(part.partId(), payload.substring(0, separator),
+        return new ProjectionToolCall(modelToolCallId, payload.substring(0, separator),
                 payload.substring(separator + 1));
     }
 

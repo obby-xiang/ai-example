@@ -42,20 +42,22 @@ class ResilientChatServiceArtifactProjectionTest {
             "application/vnd.ms-excel", 4096L, "导出完成", "预览");
 
     private static TurnFact artifactTurn() {
+        Map<String, Object> metadata = Map.of(MessageTurnFactAdapter.TOOL_CALL_ID_KEY, "model-call-1");
         return new TurnFact("turn-1", 1L, 2L, null, Instant.parse("2026-12-13T00:00:00Z"), "DONE",
                 List.of(new MessageFact("m1", 1L, "assistant", "FINAL",
-                                List.of(new PartFact("call-1", 1, "tool_call", "read_file\u0000{}"))),
+                                List.of(new PartFact("call-1", 1, "tool_call", "read_file\u0000{}")), metadata),
                         new MessageFact("m2", 2L, "tool", "FINAL",
                                 List.of(new PartFact("call-1", 1, "artifact_ref",
-                                        "{\"artifactId\":\"file-1\",\"version\":3}")))));
+                                        "{\"artifactId\":\"file-1\",\"version\":3}")), metadata)));
     }
 
     private static TurnFact plainTurn() {
+        Map<String, Object> metadata = Map.of(MessageTurnFactAdapter.TOOL_CALL_ID_KEY, "model-call-1");
         return new TurnFact("turn-1", 1L, 2L, null, Instant.parse("2026-12-13T00:00:00Z"), "DONE",
                 List.of(new MessageFact("m1", 1L, "assistant", "FINAL",
-                                List.of(new PartFact("call-1", 1, "tool_call", "read_file\u0000{}"))),
+                                List.of(new PartFact("call-1", 1, "tool_call", "read_file\u0000{}")), metadata),
                         new MessageFact("m2", 2L, "tool", "FINAL",
-                                List.of(new PartFact("call-1", 1, "tool_result", "full-result")))));
+                                List.of(new PartFact("call-1", 1, "tool_result", "full-result")), metadata)));
     }
 
     private static ResilientChatService service(ConversationFactStore factStore) {

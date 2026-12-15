@@ -1686,37 +1686,179 @@ public class RecoveryCoordinator {
                 + conversationId + " turnId=" + turnId);
     }
 
-    private static List<MessageFact> updateToolResult(List<MessageFact> messages, String toolCallId,
+    private static List<MessageFact> updateToolResult(List<MessageFact> messages, String modelToolCallId,
                                                       String resultText) {
-        boolean resultExists = messages.stream().flatMap(message -> message.parts().stream())
-                .anyMatch(part -> Objects.equals("tool_result", part.kind())
-                        && Objects.equals(toolCallId, part.partId()));
-        boolean callExists = messages.stream().flatMap(message -> message.parts().stream())
-                .anyMatch(part -> Objects.equals("tool_call", part.kind())
-                        && Objects.equals(toolCallId, part.partId()));
-        if (!resultExists && !callExists) {
-            throw new AiStateUnavailableException("recovery target tool call not found toolCallId=" + toolCallId);
+        String targetModelId = requireModelToolCallId(modelToolCallId, "target toolCallId");
+        ToolPairing pairing = validateToolPairing(messages);
+        ToolCallRef call = pairing.calls().get(targetModelId);
+        if (call == null) {
+            throw new AiStateUnavailableException("recovery target tool call not found toolCallId=" + targetModelId);
         }
-        List<MessageFact> updated = new ArrayList<>(messages.size());
-        for (MessageFact message : messages) {
-            List<PartFact> parts = new ArrayList<>(message.parts().size() + 1);
-            int sequenceDelta = 0;
-            for (PartFact part : message.parts()) {
-                boolean targetResult = Objects.equals("tool_result", part.kind())
-                        && Objects.equals(toolCallId, part.partId());
-                parts.add(new PartFact(part.partId(), part.partSeq() + sequenceDelta, part.kind(),
-                        targetResult ? StringUtils.defaultString(resultText) : part.payload()));
-                if (!resultExists && Objects.equals("tool_call", part.kind())
-                        && Objects.equals(toolCallId, part.partId())) {
-                    sequenceDelta++;
-                    parts.add(new PartFact(toolCallId, part.partSeq() + sequenceDelta, "tool_result",
-                            StringUtils.defaultString(resultText)));
-                }
+        ToolResultRef existing = pairing.results().get(targetModelId);
+        if (existing != null) {
+            return replaceToolResult(messages, existing, call, resultText);
+        }
+        return insertToolResult(messages, call, targetModelId, resultText);
+    }
+
+    private static List<MessageFact> replaceToolResult(List<MessageFact> messages, ToolResultRef existing,
+                                                       ToolCallRef call, String resultText) {
+        MessageFact message = existing.message();
+        List<PartFact> parts = new ArrayList<>(message.parts());
+        for (int index = 0; index < parts.size(); index++) {
+            PartFact part = parts.get(index);
+            if (("tool_result".equals(part.kind()) || "artifact_ref".equals(part.kind()))
+                    && Objects.equals(part.partId(), call.part().partId())) {
+                parts.set(index, new PartFact(part.partId(), part.partSeq(), "tool_result",
+                        StringUtils.defaultString(resultText)));
             }
-            updated.add(new MessageFact(message.messageId(), message.messageSeq(), message.role(),
-                    message.status(), parts, message.metadata()));
         }
+        List<MessageFact> updated = new ArrayList<>(messages);
+        updated.set(existing.messageIndex(), new MessageFact(message.messageId(), message.messageSeq(),
+                message.role(), message.status(), parts, message.metadata()));
         return updated;
+    }
+
+    private static List<MessageFact> insertToolResult(List<MessageFact> messages, ToolCallRef call,
+                                                      String modelToolCallId, String resultText) {
+        String callMessageId = call.message().messageId();
+        if (StringUtils.isBlank(callMessageId)) {
+            throw new AiStateUnavailableException(
+                    "canonical tool_call message missing messageId toolCallId=" + modelToolCallId);
+        }
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        metadata.put(MessageTurnFactAdapter.TOOL_CALL_ID_KEY, modelToolCallId);
+        MessageFact toolMessage = new MessageFact(MessageTurnFactAdapter.resultMessageId(callMessageId),
+                call.message().messageSeq(), "tool", "FINAL",
+                List.of(new PartFact(call.part().partId(), 1, "tool_result",
+                        StringUtils.defaultString(resultText))), metadata);
+        List<MessageFact> updated = new ArrayList<>(messages.size() + 1);
+        updated.addAll(messages.subList(0, call.messageIndex() + 1));
+        updated.add(toolMessage);
+        updated.addAll(messages.subList(call.messageIndex() + 1, messages.size()));
+        return updated;
+    }
+
+    private static String requireModelToolCallId(String value, String context) {
+        if (StringUtils.isBlank(value)) {
+            throw new AiStateUnavailableException("canonical " + context + " missing model toolCallId");
+        }
+        return value;
+    }
+
+    private static String messageModelToolCallId(MessageFact message, String context) {
+        Object value = message.metadata() == null ? null
+                : message.metadata().get(MessageTurnFactAdapter.TOOL_CALL_ID_KEY);
+        if (value instanceof String text && StringUtils.isNotBlank(text)) {
+            return text;
+        }
+        throw new AiStateUnavailableException("canonical " + context + " missing model toolCallId messageId="
+                + message.messageId());
+    }
+
+    private static ToolPairing validateToolPairing(List<MessageFact> messages) {
+        Map<String, ToolCallRef> calls = new LinkedHashMap<>();
+        Map<String, ToolResultRef> results = new LinkedHashMap<>();
+        for (int index = 0; index < messages.size(); index++) {
+            MessageFact message = messages.get(index);
+            collectToolCalls(calls, index, message);
+            collectToolResults(results, calls, index, message);
+        }
+        for (Map.Entry<String, ToolResultRef> entry : results.entrySet()) {
+            ToolCallRef call = calls.get(entry.getKey());
+            ToolResultRef result = entry.getValue();
+            String resultModelId = messageModelToolCallId(result.message(), "tool_result");
+            if (!Objects.equals(callModelId(call), resultModelId)) {
+                throw new AiStateUnavailableException("canonical tool_call/tool_result toolCallId mismatch call="
+                        + callModelId(call) + " result=" + resultModelId);
+            }
+            if (!Objects.equals(call.part().partId(), result.part().partId())) {
+                throw new AiStateUnavailableException(
+                        "canonical tool_call/tool_result partId mismatch toolCallId=" + entry.getKey());
+            }
+        }
+        return new ToolPairing(calls, results);
+    }
+
+    private static void collectToolCalls(Map<String, ToolCallRef> calls, int index, MessageFact message) {
+        long callCount = message.parts().stream().filter(part -> "tool_call".equals(part.kind())).count();
+        if (callCount > 1L) {
+            throw new AiStateUnavailableException(
+                    "canonical tool_call message must contain exactly one tool_call messageId="
+                            + message.messageId());
+        }
+        for (PartFact part : message.parts()) {
+            if (!"tool_call".equals(part.kind())) {
+                continue;
+            }
+            if (!"assistant".equalsIgnoreCase(StringUtils.defaultString(message.role()))) {
+                throw new AiStateUnavailableException(
+                        "canonical tool_call must be on assistant message messageId=" + message.messageId());
+            }
+            String modelId = messageModelToolCallId(message, "tool_call");
+            if (calls.putIfAbsent(modelId, new ToolCallRef(index, message, part)) != null) {
+                throw new AiStateUnavailableException(
+                        "canonical duplicate toolCallId=" + modelId);
+            }
+        }
+    }
+
+    private static void collectToolResults(Map<String, ToolResultRef> results, Map<String, ToolCallRef> calls,
+                                           int index, MessageFact message) {
+        long resultCount = message.parts().stream()
+                .filter(part -> "tool_result".equals(part.kind()) || "artifact_ref".equals(part.kind())).count();
+        if (resultCount == 0L) {
+            return;
+        }
+        if (resultCount > 1L) {
+            throw new AiStateUnavailableException(
+                    "canonical tool message must contain exactly one tool_result messageId=" + message.messageId());
+        }
+        if (!"tool".equalsIgnoreCase(StringUtils.defaultString(message.role()))) {
+            throw new AiStateUnavailableException(
+                    "canonical tool_result must be an independent tool message messageId=" + message.messageId());
+        }
+        for (PartFact part : message.parts()) {
+            if (!"tool_result".equals(part.kind()) && !"artifact_ref".equals(part.kind())) {
+                continue;
+            }
+            String modelId = messageModelToolCallId(message, "tool_result");
+            ToolCallRef call = findCallByPartId(calls, part.partId());
+            if (call == null) {
+                throw new AiStateUnavailableException(
+                        "canonical tool_result missing paired tool_call partId=" + part.partId());
+            }
+            if (!Objects.equals(callModelId(call), modelId)) {
+                throw new AiStateUnavailableException("canonical tool_call/tool_result toolCallId mismatch call="
+                        + callModelId(call) + " result=" + modelId);
+            }
+            if (results.putIfAbsent(modelId, new ToolResultRef(index, message, part)) != null) {
+                throw new AiStateUnavailableException(
+                        "canonical duplicate tool_result toolCallId=" + modelId);
+            }
+        }
+    }
+
+    private static ToolCallRef findCallByPartId(Map<String, ToolCallRef> calls, String partId) {
+        for (ToolCallRef call : calls.values()) {
+            if (Objects.equals(call.part().partId(), partId)) {
+                return call;
+            }
+        }
+        return null;
+    }
+
+    private static String callModelId(ToolCallRef call) {
+        return messageModelToolCallId(call.message(), "tool_call");
+    }
+
+    private record ToolCallRef(int messageIndex, MessageFact message, PartFact part) {
+    }
+
+    private record ToolResultRef(int messageIndex, MessageFact message, PartFact part) {
+    }
+
+    private record ToolPairing(Map<String, ToolCallRef> calls, Map<String, ToolResultRef> results) {
     }
 
     private RunSnapshot createSameTurnRun(RunSnapshot old, String newRunId) {
@@ -1823,15 +1965,8 @@ public class RecoveryCoordinator {
         }
         try {
             TurnFact original = loadOriginalTurn(conversationId, turnId);
-            for (MessageFact message : original.messages()) {
-                for (PartFact part : message.parts()) {
-                    if (Objects.equals("tool_result", part.kind())
-                            && Objects.equals(toolCallId, part.partId())) {
-                        return true;
-                    }
-                }
-            }
-            return false;
+            ToolPairing pairing = validateToolPairing(original.messages());
+            return pairing.results().containsKey(toolCallId);
         } catch (RuntimeException ex) {
             log.warn("recovery target tool result check failed conversationId={} turnId={}", conversationId,
                     turnId, ex);

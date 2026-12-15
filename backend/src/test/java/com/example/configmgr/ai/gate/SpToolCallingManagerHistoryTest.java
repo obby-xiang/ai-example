@@ -105,7 +105,7 @@ class SpToolCallingManagerHistoryTest {
                 .flatMap(message -> message.parts().stream())
                 .map(PartFact::partId)
                 .toList();
-        assertThat(partIds).contains("call-now").doesNotContain("prior");
+        assertThat(partIds).contains(RUN_ID + ":m2:tool:1").doesNotContain("call-now", "prior");
         assertThat(appended.messages()).extracting(MessageFact::role)
                 .containsExactly("user", "assistant", "tool");
     }
@@ -188,6 +188,7 @@ class SpToolCallingManagerHistoryTest {
     private static RunSnapshot run(String requestText) {
         RunSnapshot snapshot = new RunSnapshot();
         snapshot.setRunId(RUN_ID);
+        snapshot.setTurnId(RUN_ID);
         snapshot.setSessionId(SESSION_ID);
         snapshot.setRequestText(requestText);
         return snapshot;

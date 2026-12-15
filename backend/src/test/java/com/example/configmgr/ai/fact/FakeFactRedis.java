@@ -619,7 +619,7 @@ public final class FakeFactRedis {
                     parts.add(part.withPartSeq(++partSeq));
                 }
                 messages.add(new MessageFact(message.messageId(), messageSeq,
-                        message.role(), message.status(), parts));
+                        message.role(), message.status(), parts, message.metadata()));
             }
             TurnFact stored = new TurnFact(fact.turnId(), seq, nextEpoch,
                     fact.clientRequestId(), fact.startedAt(), fact.status(), messages);

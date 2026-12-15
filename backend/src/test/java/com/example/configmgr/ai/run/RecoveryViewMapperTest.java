@@ -34,15 +34,14 @@ class RecoveryViewMapperTest {
         List<String> resolvedTexts = new ArrayList<>();
         try (WarnCapture warn = new WarnCapture(RecoveryViewMapper.class)) {
             List<Map<String, Object>> items = this.mapper.mapTurns(
-                    List.of(turn(message("m-tool", "tool",
-                            new PartFact("result-plain", 1, "tool_result", PLAIN_TEXT)))),
+                    List.of(toolTurn(new PartFact("result-plain", 1, "tool_result", PLAIN_TEXT))),
                     (id, name, text) -> {
                         resolvedTexts.add(text);
                         return Map.of();
                     });
 
-            assertThat(items).hasSize(1);
-            assertThat(toolResponses(items)).hasSize(1);
+            assertThat(items).hasSize(2);
+            assertThat(toolResponses(items, 1)).hasSize(1);
             assertThat(resolvedTexts).containsExactly(PLAIN_TEXT);
             assertThat(warn.events()).isEmpty();
         }
@@ -58,15 +57,14 @@ class RecoveryViewMapperTest {
         List<String> resolvedTexts = new ArrayList<>();
         try (WarnCapture warn = new WarnCapture(RecoveryViewMapper.class)) {
             List<Map<String, Object>> items = this.mapper.mapTurns(
-                    List.of(turn(message("m-tool", "tool",
-                            new PartFact("result-json", 1, "tool_result", json)))),
+                    List.of(toolTurn(new PartFact("result-json", 1, "tool_result", json))),
                     (id, name, text) -> {
                         resolvedTexts.add(text);
                         return Map.of();
                     });
 
-            assertThat(items).hasSize(1);
-            assertThat(toolResponses(items)).hasSize(1);
+            assertThat(items).hasSize(2);
+            assertThat(toolResponses(items, 1)).hasSize(1);
             assertThat(resolvedTexts).containsExactly(json);
             assertThat(warn.events()).isEmpty();
         }
@@ -83,15 +81,14 @@ class RecoveryViewMapperTest {
         List<String> resolvedTexts = new ArrayList<>();
         try (WarnCapture warn = new WarnCapture(RecoveryViewMapper.class)) {
             List<Map<String, Object>> items = this.mapper.mapTurns(
-                    List.of(turn(message("m-tool", "tool",
-                            new PartFact("result-malformed", 1, "tool_result", payload)))),
+                    List.of(toolTurn(new PartFact("result-malformed", 1, "tool_result", payload))),
                     (id, name, text) -> {
                         resolvedTexts.add(text);
                         return Map.of();
                     });
 
-            assertThat(items).hasSize(1);
-            assertThat(toolResponses(items)).hasSize(1);
+            assertThat(items).hasSize(2);
+            assertThat(toolResponses(items, 1)).hasSize(1);
             assertThat(warn.events()).isNotEmpty();
             assertThat(warn.events()).anySatisfy(event ->
                     assertThat(event.getThrowableProxy()).isNotNull());
@@ -109,15 +106,14 @@ class RecoveryViewMapperTest {
         List<String> resolvedTexts = new ArrayList<>();
         try (WarnCapture warn = new WarnCapture(RecoveryViewMapper.class)) {
             List<Map<String, Object>> items = this.mapper.mapTurns(
-                    List.of(turn(message("m-tool", "tool",
-                            new PartFact("result-malformed-plain", 1, "tool_result", json)))),
+                    List.of(toolTurn(new PartFact("result-malformed-plain", 1, "tool_result", json))),
                     (id, name, text) -> {
                         resolvedTexts.add(text);
                         return Map.of();
                     });
 
-            assertThat(items).hasSize(1);
-            assertThat(toolResponses(items)).hasSize(1);
+            assertThat(items).hasSize(2);
+            assertThat(toolResponses(items, 1)).hasSize(1);
             assertThat(resolvedTexts).containsExactly(json);
             assertThat(warn.events()).isEmpty();
         }
@@ -133,15 +129,14 @@ class RecoveryViewMapperTest {
         List<String> resolvedTexts = new ArrayList<>();
         try (WarnCapture warn = new WarnCapture(RecoveryViewMapper.class)) {
             List<Map<String, Object>> items = this.mapper.mapTurns(
-                    List.of(turn(message("m-tool", "tool",
-                            new PartFact("result-malformed-envelope", 1, "tool_result", json)))),
+                    List.of(toolTurn(new PartFact("result-malformed-envelope", 1, "tool_result", json))),
                     (id, name, text) -> {
                         resolvedTexts.add(text);
                         return Map.of();
                     });
 
-            assertThat(items).hasSize(1);
-            assertThat(toolResponses(items)).hasSize(1);
+            assertThat(items).hasSize(2);
+            assertThat(toolResponses(items, 1)).hasSize(1);
             assertThat(warn.events()).isNotEmpty();
             assertThat(warn.events()).anySatisfy(event ->
                     assertThat(event.getThrowableProxy()).isNotNull());
@@ -159,15 +154,14 @@ class RecoveryViewMapperTest {
         List<String> resolvedTexts = new ArrayList<>();
         try (WarnCapture warn = new WarnCapture(RecoveryViewMapper.class)) {
             List<Map<String, Object>> items = this.mapper.mapTurns(
-                    List.of(turn(message("m-tool", "tool",
-                            new PartFact("result-wrong-types", 1, "tool_result", json)))),
+                    List.of(toolTurn(new PartFact("result-wrong-types", 1, "tool_result", json))),
                     (id, name, text) -> {
                         resolvedTexts.add(text);
                         return Map.of();
                     });
 
-            assertThat(items).hasSize(1);
-            assertThat(toolResponses(items)).hasSize(1);
+            assertThat(items).hasSize(2);
+            assertThat(toolResponses(items, 1)).hasSize(1);
             assertThat(resolvedTexts).containsExactly(json);
             assertThat(warn.events()).isEmpty();
         }
@@ -179,15 +173,21 @@ class RecoveryViewMapperTest {
      */
     @Test
     void historyToolCallSplitsNullSeparatorWithSharedUtils() {
-        MessageFact assistant = message("m-call", "assistant",
-                new PartFact("call-list", 1, "tool_call", "list_tasks\u0000{\"page\":1}"),
-                new PartFact("call-plain", 2, "tool_call", "plain_payload"),
-                new PartFact("call-empty", 3, "tool_call", "submit\u0000"));
+        Map<String, Object> metadata = Map.of(MessageTurnFactAdapter.TOOL_CALL_ID_KEY, "model-call");
+        List<MessageFact> assistants = List.of(
+                message("m-call-1", "assistant", metadata,
+                        new PartFact("call-list", 1, "tool_call", "list_tasks\u0000{\"page\":1}")),
+                message("m-call-2", "assistant", metadata,
+                        new PartFact("call-plain", 1, "tool_call", "plain_payload")),
+                message("m-call-3", "assistant", metadata,
+                        new PartFact("call-empty", 1, "tool_call", "submit\u0000")));
 
-        List<Map<String, Object>> items = this.mapper.mapTurns(List.of(turn(assistant)));
+        List<Map<String, Object>> items = this.mapper.mapTurns(List.of(turn(assistants.toArray(MessageFact[]::new))));
 
-        assertThat(items).hasSize(1);
-        List<Map<String, Object>> calls = toolCalls(items);
+        assertThat(items).hasSize(3);
+        List<Map<String, Object>> calls = items.stream()
+                .flatMap(item -> ((List<Map<String, Object>>) item.get("toolCalls")).stream())
+                .toList();
         assertThat(calls).hasSize(3);
         assertThat(calls).extracting(call -> call.get("name"))
                 .containsExactly("list_tasks", "tool", "submit");
@@ -201,18 +201,29 @@ class RecoveryViewMapperTest {
         assertThat(this.mapper.mapTurns(List.of())).isEmpty();
     }
 
-    private static TurnFact turn(MessageFact message) {
+    private static TurnFact turn(MessageFact... messages) {
         return new TurnFact("turn-mapper", 1L, 1L, null,
-                Instant.parse("2026-12-13T00:00:00Z"), "DONE", List.of(message));
+                Instant.parse("2026-12-13T00:00:00Z"), "DONE", List.of(messages));
+    }
+
+    private static TurnFact toolTurn(PartFact resultPart) {
+        Map<String, Object> metadata = Map.of(MessageTurnFactAdapter.TOOL_CALL_ID_KEY, "model-tool");
+        PartFact callPart = new PartFact(resultPart.partId(), 1, "tool_call", "tool\u0000{}");
+        return turn(message("m-call", "assistant", metadata, callPart),
+                message("m-tool", "tool", metadata, resultPart));
     }
 
     private static MessageFact message(String id, String role, PartFact... parts) {
-        return new MessageFact(id, 1L, role, "FINAL", List.of(parts));
+        return message(id, role, Map.of(), parts);
+    }
+
+    private static MessageFact message(String id, String role, Map<String, Object> metadata, PartFact... parts) {
+        return new MessageFact(id, 1L, role, "FINAL", List.of(parts), metadata);
     }
 
     @SuppressWarnings("unchecked")
-    private static List<Map<String, Object>> toolResponses(List<Map<String, Object>> items) {
-        return (List<Map<String, Object>>) items.getFirst().get("toolResponses");
+    private static List<Map<String, Object>> toolResponses(List<Map<String, Object>> items, int index) {
+        return (List<Map<String, Object>>) items.get(index).get("toolResponses");
     }
 
     @SuppressWarnings("unchecked")

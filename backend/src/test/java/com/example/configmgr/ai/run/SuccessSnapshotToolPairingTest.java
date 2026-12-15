@@ -81,12 +81,14 @@ class SuccessSnapshotToolPairingTest {
 		List<Message> messages = history.stream()
 				.filter(message -> message.getMessageType() != MessageType.SYSTEM).toList();
 		assertThat(messages).hasSize(6);
-		assertThat(messages.stream().filter(AssistantMessage.class::isInstance).map(AssistantMessage.class::cast)
-				.flatMap(message -> message.getToolCalls().stream())).extracting(AssistantMessage.ToolCall::id)
-				.containsExactly("gf-1", "create-1");
-		assertThat(messages.stream().filter(ToolResponseMessage.class::isInstance).map(ToolResponseMessage.class::cast)
-				.flatMap(message -> message.getResponses().stream())).extracting(ToolResponseMessage.ToolResponse::id)
-				.containsExactly("gf-1", "create-1");
+		List<String> projectedCallIds = messages.stream().filter(AssistantMessage.class::isInstance)
+				.map(AssistantMessage.class::cast).flatMap(message -> message.getToolCalls().stream())
+				.map(AssistantMessage.ToolCall::id).toList();
+		List<String> projectedResponseIds = messages.stream().filter(ToolResponseMessage.class::isInstance)
+				.map(ToolResponseMessage.class::cast).flatMap(message -> message.getResponses().stream())
+				.map(ToolResponseMessage.ToolResponse::id).toList();
+		assertThat(projectedCallIds).containsExactly("gf-1", "create-1");
+		assertThat(projectedResponseIds).containsExactly("gf-1", "create-1");
 		assertThat(((AssistantMessage) messages.get(5)).getText()).isEqualTo("终");
 
 		List<TurnFact> turns = TestChatServices.factsOf(service).turns(SESSION_ID);
@@ -95,8 +97,8 @@ class SuccessSnapshotToolPairingTest {
 		assertThat(success.messages()).extracting(MessageFact::role)
 				.as("assistant(tool_call) 与对应 tool_result 必须相邻").containsExactly(
 						"user", "assistant", "tool", "assistant", "tool", "assistant");
-		assertThat(partIds(success, "tool_call")).containsExactly("gf-1", "create-1");
-		assertThat(partIds(success, "tool_result")).containsExactly("gf-1", "create-1");
+		assertThat(partIds(success, "tool_call")).containsExactly(RUN_ID + ":m2:tool:1", RUN_ID + ":m3:tool:1");
+		assertThat(partIds(success, "tool_result")).containsExactly(RUN_ID + ":m2:tool:1", RUN_ID + ":m3:tool:1");
 		assertThat(partTexts(success)).contains("创建导出任务", "前缀", "后缀", "终");
 	}
 

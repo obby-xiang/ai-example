@@ -5,6 +5,7 @@ import com.example.configmgr.ai.fact.PartFact;
 import com.example.configmgr.ai.fact.PendingCard;
 import com.example.configmgr.ai.fact.PendingStatus;
 import com.example.configmgr.ai.fact.TurnFact;
+import com.example.configmgr.ai.run.MessageTurnFactAdapter;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
@@ -25,7 +26,8 @@ class ProjectionBuilderTest {
                         new MessageFact("m2", 2L, "assistant", "FINAL",
                                 List.of(new PartFact("p2", 1, "text", "answer"),
                                         new PartFact("secret-call", 2, "tool_call",
-                                                "{\"secret\":1}")))));
+                                                "{\"secret\":1}")),
+                                java.util.Map.of(MessageTurnFactAdapter.TOOL_CALL_ID_KEY, "model-secret"))));
         ProjectionInput input = new ProjectionInput("system-rules", "task-view",
                 List.of(new PendingCard("card-1", "CONFIRM", PendingStatus.PENDING)),
                 List.of(turn));
@@ -37,17 +39,32 @@ class ProjectionBuilderTest {
         assertThat(projection.messages()).extracting(ProjectionMessage::content)
                 .noneMatch(content -> content.contains("secret-call")
                         || content.contains("{\"secret\":1}"));
+        assertThat(projection.messages()).filteredOn(message -> "assistant".equals(message.role()))
+                .allSatisfy(message -> assertThat(message.content()).isNotBlank());
+    }
+
+    private static MessageFact toolCallMessage(String messageId, long seq, String partId, String modelId) {
+        return new MessageFact(messageId, seq, "assistant", "FINAL",
+                List.of(new PartFact(partId, 1, "tool_call", "tool\u0000{}")),
+                java.util.Map.of(MessageTurnFactAdapter.TOOL_CALL_ID_KEY, modelId));
+    }
+
+    private static MessageFact toolResultMessage(String messageId, long seq, String partId, String modelId,
+                                                 String payload) {
+        return new MessageFact(messageId, seq, "tool", "FINAL",
+                List.of(new PartFact(partId, 1, "tool_result", payload)),
+                java.util.Map.of(MessageTurnFactAdapter.TOOL_CALL_ID_KEY, modelId));
     }
 
     @Test
     void toolResultsUseFullTextForLatestTurnAndSummaryForOlderTurns() {
         Instant t0 = Instant.parse("2026-12-13T00:00:00Z");
         TurnFact older = new TurnFact("turn-1", 1L, 2L, null, t0, "DONE",
-                List.of(new MessageFact("m1", 1L, "tool", "FINAL",
-                        List.of(new PartFact("call-1", 1, "tool_result", "full-old")))));
+                List.of(toolCallMessage("m1-call", 1L, "call-1", "model-old"),
+                        toolResultMessage("m1", 2L, "call-1", "model-old", "full-old")));
         TurnFact latest = new TurnFact("turn-2", 2L, 2L, null, t0, "DONE",
-                List.of(new MessageFact("m2", 1L, "tool", "FINAL",
-                        List.of(new PartFact("call-2", 1, "tool_result", "full-new")))));
+                List.of(toolCallMessage("m2-call", 1L, "call-2", "model-new"),
+                        toolResultMessage("m2", 2L, "call-2", "model-new", "full-new")));
         ProjectionInput input = new ProjectionInput("system-rules", "task-view",
                 List.of(new PendingCard("card-1", "CONFIRM", PendingStatus.PENDING)),
                 List.of(older, latest),
@@ -59,18 +76,22 @@ class ProjectionBuilderTest {
         assertThat(projection.messages()).filteredOn(message -> "tool".equals(message.role()))
                 .extracting(ProjectionMessage::content)
                 .containsExactly("summary-old", "full-new");
+        assertThat(projection.messages()).filteredOn(message -> "tool".equals(message.role()))
+                .extracting(ProjectionMessage::toolCallId)
+                .containsExactly("model-old", "model-new");
     }
 
     @Test
     void projectionProtectsPendingTurnToolsKeepsOrderAndTools() {
         Instant t0 = Instant.parse("2026-12-13T00:00:00Z");
         TurnFact older = new TurnFact("turn-1", 1L, 2L, null, t0, "DONE",
-                List.of(new MessageFact("m1", 1L, "tool", "FINAL",
-                        List.of(new PartFact("call-1", 1, "tool_result", "payload-old")))));
+                List.of(toolCallMessage("m1-call", 1L, "call-1", "model-old"),
+                        toolResultMessage("m1", 2L, "call-1", "model-old", "payload-old")));
         TurnFact latest = new TurnFact("turn-2", 2L, 2L, null, t0, "DONE",
                 List.of(new MessageFact("m2", 1L, "assistant", "FINAL",
-                        List.of(new PartFact("t", 1, "text", "answer"),
-                                new PartFact("call-2", 2, "tool_result", "payload-new")))));
+                                List.of(new PartFact("t", 1, "text", "answer"))),
+                        toolCallMessage("m2-call", 2L, "call-2", "model-new"),
+                        toolResultMessage("m2-tool", 3L, "call-2", "model-new", "payload-new")));
         ProjectionInput input = new ProjectionInput("system-rules", "task-view",
                 List.of(new PendingCard("card-1", "CONFIRM", PendingStatus.PENDING)),
                 List.of(older, latest),
@@ -93,8 +114,8 @@ class ProjectionBuilderTest {
         Instant t0 = Instant.parse("2026-12-13T00:00:00Z");
         String payload = "a".repeat(ProjectionBuilder.TOOL_PREVIEW_MAX_CHARS - 1) + "😀" + "b";
         TurnFact older = new TurnFact("turn-1", 1L, 2L, null, t0, "DONE",
-                List.of(new MessageFact("m1", 1L, "tool", "FINAL",
-                        List.of(new PartFact("call-1", 1, "tool_result", payload)))));
+                List.of(toolCallMessage("m1-call", 1L, "call-1", "model-old"),
+                        toolResultMessage("m1", 2L, "call-1", "model-old", payload)));
         TurnFact latest = new TurnFact("turn-2", 2L, 2L, null, t0, "DONE",
                 List.of(new MessageFact("m2", 1L, "user", "FINAL",
                         List.of(new PartFact("p2", 1, "text", "latest")))));

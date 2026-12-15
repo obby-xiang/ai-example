@@ -1327,6 +1327,97 @@
           "reason": "外部完整 HEAD archive 应用 pure-g2.diff 的纯 post-image 验证：pure-main-compile.log 真实 Maven compile EXIT=0；pure-g2-33.log 运行 G2 33 项（B7 15、Shared 6、Immutability 4、Wire 4、AiMdc 3、ModelCallPreparer 指定方法 1）全部 0 failure/0 error/0 skipped；pure-g2-related.log 直接相关测试 ModelCallPreparerTest 全类 14、AiExecutorConfigTest 2、B7RuntimePrepareWiringTest 14、B7ContextEndpointTest 3 全部通过（与 33 项重叠 1 个 ModelCallPreparer 方法）；git apply --cached 精确暂存 12 文件与 pure stat/内容一致，git diff --cached --check 通过；check-d6-sync --standards 校验本指纹。完整后端/前端全量、真实模型 HTTP、Redis/Cluster、多实例与 E2E 均 NOT_RUN，未以定向结果外推全量；推送后同 33 项与 HEAD=origin/main 核对结果追加至 remediation-g2-report.md。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:2533c94f992016f6fb209dab653bdd941e765d016cd0dcd832a5c103cd54d4fa",
+      "status": "reviewed",
+      "reason": "按独立 K3 pure Track A 终审 APPROVED（remediation-identity-a-k3-review.md 末尾 scoped re-review，P1/P2 已闭合）与 DS 批准（remediation-identity-a-ds-refactor-review.md）的纯包流程，外部完整 HEAD 源码归档应用 review-packages/pure-identity-a.diff（SHA-256 9782b46b579af7bea1986cbf8c97fe6ccd1516fa414374229eb49d12ef31827c，25 文件 1480 insertions/243 deletions）后验证：pure 基线 Maven 编译 418 个主源码文件及目标测试源码通过，IdentityTrackARegressionTest 16/16、SuccessSnapshotToolPairingTest 1/1 共 17/17 通过（final-pure-17.log，pure-test-targeted.log）；完整核心 321 项在纯 HEAD 基线上被既有 PendingCardFact 时间戳/缺失 LiveB1MessageIdentityTest 等基线漂移阻塞，已保存 pure-core-321.log 与 pure-core-317-compat.log，未伪装为通过。真实仓库先执行 git apply --cached 纯 patch，25 个暂存文件及变更体与 pure diff 一致（仅新 HEAD 偏移/索引缩写不同，git apply --cached --reverse --check 与 git diff --cached --check 均通过），无工作区其他批次 hunk。5 个生产文件执行 IDEA Reformat Code，返回仅 ProjectionBuilder 工作区一处缩进差异，未暂存，cached 保持 pure 内容。真实核心 321 项、推送与 HEAD=origin/main 核对结果追加至 remediation-identity-track-a-report.md；全量测试、真实模型、Redis/Cluster、多实例、前端/E2E 均 NOT_RUN。",
+      "reviewedAt": "2026-12-15T17:53:00+08:00",
+      "reviewer": "agent-297 / DeepSeek/deepseek-flash（消息身份 Track A 纯包提交与回归代理）",
+      "specChanges": [
+        {
+          "change": "MessageTurnFactAdapter 引入统一服务端消息/part 身份分配 API（messageId、resultMessageId、textPartId、reasoningPartId、toolPartId），tool_call/tool_result 使用 metadata.toolCallId 保存模型 ID，仅 metadata 缺失时用 call.id() 补建，空白/非法/不一致失败关闭；adaptAssistant 拆分私有 helper 且保持行为不变。",
+          "reason": "落实 Track A 模型身份与服务端身份分离、canonical 独立 tool 消息和结构拆分要求。",
+          "impact": "模型上下文与 history 外部 ID 使用原模型 toolCallId，内部配对使用服务端 partId；空 metadata/不一致抛 AiStateUnavailableException；正常路径与异常顺序/消息文本不变。"
+        },
+        {
+          "change": "ProjectionBuilder 输出 metadata.toolCallId 作为模型 call/response id，校验 canonical tool 宿主、单 call/result、重复 partId、配对模型 id；validateToolIdentity 拆分为 collectAndValidateToolCalls/validateToolResults；metadata-only 判定排除 toolCallId 协议键。",
+          "reason": "落实 D3/D6/D8 canonical 模型投影与边界失败关闭，避免内部 partId 泄漏到模型上下文。",
+          "impact": "未配对 tool_call 不再产生空 assistant，非法 canonical 形状失败关闭；正常文本/工具/artifact_ref 投影与内部配对保持兼容。"
+        },
+        {
+          "change": "RecoveryCoordinator 按 metadata.toolCallId 定位恢复目标，缺失结果补写独立 role=tool 消息（resultMessageId、紧跟 call、共享服务端 partId、自身 metadata），已有结果（含 artifact_ref）原位替换为 tool_result；validateToolPairing 统一校验宿主/重复/配对，hasTargetToolResult 复用该校验。",
+          "reason": "落实 D2 恢复结算 canonical 独立 tool 消息与 artifact_ref 更新。",
+          "impact": "恢复补写/更新保持角色、顺序、messageId、partId、metadata 形状；缺失/错配/非独立消息失败关闭；异常与正常恢复路径语义不变。"
+        },
+        {
+          "change": "RecoveryViewMapper 的 history toolCalls[].id、toolResponses[].id 与 resolver 入参使用 metadata 模型 toolCallId，并校验宿主/重复 partId/单消息单 result/模型 id 一致；metadata-only 判定排除 toolCallId。",
+          "reason": "落实 D1 Track A 侧 history 外部 ID 契约且不回退内部 partId。",
+          "impact": "history 外部载荷与 resultView 解析恢复原模型 ID，非法 canonical 形状失败关闭；name/arguments/outcome/truncated/resultView 结构不变。"
+        },
+        {
+          "change": "ResilientChatService 失败/空回复终态传入 failureHistory/terminalHistory 和错误 metadata，kernelFinalTurn 二参 fallback 与三参适配保留半截正文/既有工具事实，resolveToolStates 仅按 metadata 模型 id 并以空白/多 call 失败关闭。",
+          "reason": "落实 D5 失败正文保留与 resolveToolStates canonical 空白校验。",
+          "impact": "FAILED/空回复/取消终态保留已有正文、reasoning 与 errorCode/errorMessage；toolCallStates 使用模型 id；正常成功路径与终帧顺序不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/projection/ProjectionBuilder.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对暂存纯 patch：canonical 模型 id、tool identity 校验/拆分、宿主/重复/多 result 校验、metadata-only 排除及 artifact_ref 模型 id；未包含 artifact 投影结构重构等其他批次 hunk；cached 与 pure diff 变更体一致；IDEA Reformat 仅工作区一处缩进差异未暂存。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/MessageTurnFactAdapter.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对公共身份 API、canonical metadata 保真与空白失败关闭、独立 tool 消息及 adaptAssistant/helper 结构拆分；未含其他批次；cached 与 pure diff 一致；IDEA Reformat 无工作区差异。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RecoveryCoordinator.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对仅保留 updateToolResult/validateToolPairing/replaceToolResult/insertToolResult 与 hasTargetToolResult 的 canonical 恢复结算 hunk；未含 stop/expire、terminal owner/kernel、TTL/lease 等其他批次 hunk；cached 与 pure diff 一致；IDEA Reformat 未产生暂存变化。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RecoveryViewMapper.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对 history 外部 id、canonical 宿主/重复/配对校验、HistoryToolCall id 与 metadata-only 排除；未含其他批次；cached 与 pure diff 一致；IDEA Reformat 未产生暂存变化。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "逐 hunk 核对仅保留 failureHistory/terminalHistory 失败正文、kernelFinalTurn fallback/三参适配、成功/取消终态 history 与 resolveToolStates canonical 校验；未含启动顺序、degraded、heldRunEpoch、maxTokens、completion 重构、convergeMemory 富化、toolResultViews 重构等其他批次 hunk；cached 与 pure diff 变更体一致（新 HEAD 行偏移除外）；IDEA Reformat 未产生暂存变化。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增或升级依赖、import 或公共工具库；仅复用既有 commons-lang3 StringUtils、Spring AI 消息类型与项目既有异常/集合，测试沿用既有 Mockito/AssertJ/TestChatServices 等，未改 pom.xml。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "5 个生产文件均执行 IDEA Reformat Code，仅 ProjectionBuilder 工作区一处纯行缩进差异且未暂存，cached 保持 pure patch；拆分方法均 ≤50 行，命名与既有风格一致，无废弃 API、无 replace_all/脚本修改；git apply --cached --reverse --check 通过。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "canonical 缺失/空白/错配/宿主/重复/多 call 等均抛带上下文的 AiStateUnavailableException 失败关闭，无空 catch、静默降级或伪造成功；失败正文/错误 metadata 保留真实错误码与消息；未新增日志采样或掩盖错误。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批仅修改后端消息事实适配、模型投影、恢复结算与 history 载荷及测试，未修改前端组件、用户可见文案、确认卡交互、i18n 或 ToC 路径。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "未修改 Redis 键、Lua 脚本、TTL、数据库访问或限流配额；身份逻辑在既有内存模型/既有事实读取写入路径内完成，未新增跨实例共享假设或本地内存唯一事实源；未改变 SSE 帧协议字段名。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "模型/服务端身份拆分仅处理字符串 ID 与消息/part 结构，未改变 SSE/JSON 解析、文本截断或 grapheme 语义；测试覆盖中文正文与错误消息保留。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "外部完整 HEAD archive 应用 pure-identity-a.diff 后 pure 基线主代码 418 sources 与目标测试源码编译通过，IdentityTrackARegressionTest 16/16、SuccessSnapshotToolPairingTest 1/1 共 17/17 通过（final-pure-17.log）；完整核心 321 项在纯 HEAD 基线因既有测试编译漂移/缺失 LiveB1 未能全量运行，日志 pure-core-321.log、pure-core-317-compat.log 如实记录，未外推为通过。真实仓库 git apply --cached 纯 patch 后 25 个暂存文件与 pure diff 变更体一致，git diff --cached --check、git apply --cached --reverse --check 通过，check-d6-sync --standards 校验本指纹；IDEA Reformat 后未夹带其他 hunk；推送后核心 321、HEAD=origin/main 结果追加至 remediation-identity-track-a-report.md；全量测试、真实模型、Redis/Cluster、多实例、前端/E2E 均 NOT_RUN。"
+        }
+      }
     }
   ]
 }

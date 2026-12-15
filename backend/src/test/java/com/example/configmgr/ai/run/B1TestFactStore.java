@@ -195,7 +195,7 @@ public class B1TestFactStore extends ConversationFactStore {
                     } else if ("tool_call".equals(part.kind())) {
                         String payload = StringUtils.defaultString(part.payload());
                         int separator = payload.indexOf('\u0000');
-                        pendingCalls.add(new AssistantMessage.ToolCall(part.partId(), "function",
+                        pendingCalls.add(new AssistantMessage.ToolCall(toolCallIdOf(message, part), "function",
                                 separator < 0 ? "tool" : payload.substring(0, separator),
                                 separator < 0 ? payload : payload.substring(separator + 1)));
                     }
@@ -210,7 +210,8 @@ public class B1TestFactStore extends ConversationFactStore {
             if ("tool".equals(message.role())) {
                 List<ToolResponseMessage.ToolResponse> responses = message.parts().stream()
                         .filter(part -> "tool_result".equals(part.kind()))
-                        .map(part -> new ToolResponseMessage.ToolResponse(part.partId(), "tool", part.payload()))
+                        .map(part -> new ToolResponseMessage.ToolResponse(toolCallIdOf(message, part), "tool",
+                                part.payload()))
                         .toList();
                 out.add(ToolResponseMessage.builder().responses(responses).build());
             } else {
@@ -231,6 +232,12 @@ public class B1TestFactStore extends ConversationFactStore {
         }
         flushAssistant(out, pendingAssistant, pendingText, pendingCalls, pendingMetadata);
         return out;
+    }
+
+    private static String toolCallIdOf(MessageFact message, PartFact part) {
+        Object toolCallId = message == null || message.metadata() == null ? null
+                : message.metadata().get(MessageTurnFactAdapter.TOOL_CALL_ID_KEY);
+        return toolCallId instanceof String value && StringUtils.isNotBlank(value) ? value : part.partId();
     }
 
     private static void flushAssistant(List<Message> out, AssistantMessage.Builder builder, StringBuilder text,

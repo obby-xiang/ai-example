@@ -205,6 +205,34 @@ class ResilientUtilityBranchesTest {
 		assertThatThrownBy(() -> this.invokeMessageFor(null)).isInstanceOf(NullPointerException.class);
 	}
 
+	@Test
+	void terminalTurnPreservesTheExistingToolCallAndResultFacts() {
+		String runId = "run-terminal-tool-facts";
+		String sessionId = "s-terminal-tool-facts";
+		TestChatServices.seedHistory(this.service, sessionId, List.of(
+				new UserMessage("列出任务"),
+				AssistantMessage.builder().toolCalls(List.of(
+						new AssistantMessage.ToolCall("call-1", "function", "list_tasks", "{}"))).build(),
+				org.springframework.ai.chat.messages.ToolResponseMessage.builder().responses(List.of(
+						new org.springframework.ai.chat.messages.ToolResponseMessage.ToolResponse(
+								"call-1", "list_tasks", "[]"))).build()));
+		RunSnapshot snapshot = new RunSnapshot();
+		snapshot.setRunId(runId);
+		snapshot.setSessionId(sessionId);
+		snapshot.setTurnId(TestChatServices.factsOf(this.service).turns(sessionId).getLast().turnId());
+		snapshot.setRequestText("列出任务");
+		snapshot.setClientRequestId("request-terminal-tool-facts");
+		snapshot.setCreatedAtMs(System.currentTimeMillis());
+
+		com.example.configmgr.ai.fact.TurnFact finalTurn = ReflectionTestUtils.invokeMethod(this.service,
+				"kernelFinalTurn", snapshot, RunSnapshot.DONE);
+
+		assertThat(finalTurn).isNotNull();
+		assertThat(finalTurn.messages().stream().flatMap(message -> message.parts().stream())
+				.map(com.example.configmgr.ai.fact.PartFact::kind))
+			.contains("tool_call", "tool_result");
+	}
+
 	// ── 辅助 ─────────────────────────────────────────────────────────────────
 
 	private String invokeMessageFor(String code) {
