@@ -376,6 +376,57 @@
           "reason": "已逐 hunk 核对最终暂存生产 diff 与 K3 agent-1817 终审、DeepSeek agent-294 独立审查和施工报告一致；IDEA Reformat 返回 ok 且无 diff 变化，真实 IDEA Maven 编译 418 个源文件 BUILD SUCCESS，日志见 <local-log-dir>/compile-h10-closed-status-commit.log；B6 测试仅暂存本片 2 项测试及 helper（134 行），RED 2 项失败并确认 -9、GREEN 2/2、相邻 27 项全绿，日志见 <local-log-dir>/red-h10-closed-status.log、<local-log-dir>/green-h10-closed-status.log、<local-log-dir>/green-h10-closed-status-adjacent.log；提交后回归与 H10 另行记录，未运行真实模型服务。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:d8a57b9bd7ccb959022f65b709e71d6b447048409e699f5a830d31ca3fb35404",
+      "status": "reviewed",
+      "reason": "对当前暂存区唯一纳管生产文件 TerminalCommit.java（33 insertions / 0 deletions，2 个 hunk，均在 COMMIT_SCRIPT）逐 hunk 复核：脚本顶部定义两个不同专用 sentinel 并对原始 ARGV[17] 全文执行 plain string.find 预扫描，命中立即返回 {-9}；在 messageSeq/partSeq 补齐后检测顶层空 messages 与空 message.parts，分别置入不同 sentinel，cjson.encode(fact) 后仅在本次实际置入时按精确字段模式恢复为 [] 并校验 count（messages count==1，parts count 等于空 parts 消息数），不匹配返回 {-9}。非空数组、其他字段、其他 Lua 校验及写入逻辑未改，Jackson、ConversationFactStore、RecoveryCoordinator、ConversationSnapshotProjector 均未修改。K3 终审 agent-1817 APPROVED、DeepSeek 独立审查 agent-294 APPROVED 与报告一致。生产文件经 IDEA MCP Reformat Code 返回 ok 且 diff 不变；真实 IDEA Maven 编译 418 个源文件 BUILD SUCCESS，日志见 <local-log-dir>/compile-terminal-empty-arrays-commit.log。B6Batch2ARealRedisTest.java 仅暂存 ConversationSnapshot import 与本片 3 项测试（163 行），排除他人 RedisScript import 与活动测试 hunk，测试代码不计入指纹；RED 3 项失败证明存储出现 parts:{}、messages:{} 及读取失败且 sentinel 未拒绝，GREEN 3/3 与相邻 30 项全绿，日志见 <local-log-dir>/red-terminal-empty-arrays.log、<local-log-dir>/green-terminal-empty-arrays.log、<local-log-dir>/green-terminal-empty-arrays-adjacent.log，提交后回归与 H10 另行记录；H10 与真实模型服务在记录时 NOT_RUN。",
+      "reviewedAt": "2026-12-15T03:45:30.000Z",
+      "reviewer": "K3 agent-1817 终审 APPROVED；DeepSeek agent-294 独立审查 APPROVED；DeepSeek agent-301 按暂存区提交",
+      "specChanges": [
+        {
+          "change": "TerminalCommit.COMMIT_SCRIPT 对 finalTurn 原始 ARGV[17] 预扫描两个专用 sentinel，冲突时写前拒绝；编码空 messages/空 message.parts 时使用不同 sentinel 并在 cjson.encode 后仅恢复本次实际置入的字段为 []，恢复次数不匹配即返回 -9。",
+          "reason": "cjson.decode 后空 JSON 数组变成无键 Lua table，cjson.encode(fact) 将其写成 JSON Object {}，COMMIT_SCRIPT 覆盖 TurnFact 后导致 ConversationFactStore.load/readTurns 反序列化 ArrayList 失败；HEAD 的 ConversationFactStore encodeFact 仅覆盖 APPEND/REPLACE，未覆盖 TerminalCommit COMMIT_SCRIPT。",
+          "impact": "空 parts 与顶层空 messages 在原始 TurnFact JSON 中保持 []，facts.load 立即可读；非空数组、其他字段与其他 Lua 校验/写入路径不变；sentinel 冲突与恢复次数异常在所有 Redis 写入前 fail-closed 返回 -9。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/TerminalCommit.java",
+          "status": "checked",
+          "reason": "逐 hunk 查看两处改动：COMMIT_SCRIPT 顶部定义 SENTINEL_EMPTY_MESSAGES/SENTINEL_EMPTY_PARTS 并用 plain string.find 检查原始 ARGV[17] 全文，命中返回 {-9}；序号补齐后记录 emptyMessages 与 emptyPartsMessages，替换对应 sentinel，cjson.encode 后仅按精确模式恢复 messages/parts 为 [] 并校验恢复次数，失败返回 {-9}。其他行未改动；IDEA Reformat 返回 ok 后 diff 仍为 33+/0-。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本批未新增依赖、import、配置或工具库；仅使用 COMMIT_SCRIPT 已可用的 Lua cjson/string 能力，不引入新库或第二套编码实现。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "生产改动仅为 COMMIT_SCRIPT Lua 文本内逻辑，未修改 Java API、命名、record、空值处理或类型签名；TerminalCommit.java 经 IDEA MCP Reformat 后无 diff 变化。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "sentinel 冲突与恢复 count 不匹配均返回 {-9} 由现有 commitFailure 映射为失败关闭异常，且位于所有 Redis 写入前；未吞异常、未新增静默降级，其他日志和异常路径不变。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批仅修复 Redis TurnFact 终态写入 JSON 编码，不涉及前端组件、用户可见文案、确认卡片、i18n 或 ToC 交互。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "提交仍为单 COMMIT_SCRIPT 原子执行；sentinel 冲突检查位于脚本所有 Redis 操作之前，恢复 count 失败位于首次写入之前；未修改键、TTL、Lua 其他校验、并发或事务顺序，仅保证 TurnFact JSON 空数组类型正确。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批未修改 JSON/SSE 帧解析、Unicode 转换、文本截断或字素簇处理；仅在 TurnFact 编码阶段保护空数组，不解析用户文本。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "已逐 hunk 核对最终暂存 diff 与 K3 agent-1817 终审、DeepSeek agent-294 独立审查及施工报告一致；IDEA Reformat 返回 ok 且无 diff 变化，真实 IDEA Maven 编译 418 个源文件 BUILD SUCCESS，日志见 <local-log-dir>/compile-terminal-empty-arrays-commit.log；B6 仅暂存本片 import 与 3 项测试（163 行），RED 3 项失败显示 parts:{}、messages:{} 与 facts.load 读取失败且 sentinel 未拒绝，GREEN 3/3、相邻 30 项全绿，日志见 <local-log-dir>/red-terminal-empty-arrays.log、<local-log-dir>/green-terminal-empty-arrays.log、<local-log-dir>/green-terminal-empty-arrays-adjacent.log；提交后回归与 H10 另行记录，未运行真实模型服务。"
+        }
+      }
     }
   ]
 }

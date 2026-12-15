@@ -7,6 +7,7 @@ import com.example.configmgr.ai.config.ProtocolJson;
 import com.example.configmgr.ai.config.RedisAvailability;
 import com.example.configmgr.ai.fact.ArtifactRef;
 import com.example.configmgr.ai.fact.ConversationFactStore;
+import com.example.configmgr.ai.fact.ConversationSnapshot;
 import com.example.configmgr.ai.fact.ConversationPurgeGuard;
 import com.example.configmgr.ai.fact.FactAccessException;
 import com.example.configmgr.ai.fact.FeedbackFact;
@@ -922,6 +923,168 @@ class B6Batch2ARealRedisTest {
 
     private record ConversationSnapshotProjectionStep(ConversationViewSnapshot incremental,
                                                       ConversationViewSnapshot stored) {
+    }
+
+    @Test
+    void terminalCommitPreservesEmptyMessagePartsThroughLuaEncodingAndReplay() throws Exception {
+        String turnId = "turn-empty-parts";
+        TurnFact finalTurn = new TurnFact(turnId, 0L, this.facts.currentEpoch(CID), "req-empty-parts", NOW,
+                "FINAL", List.of(
+                new MessageFact(turnId + ":m1", 0L, "assistant", "FINAL", List.of(),
+                        Map.of("stopped", true)),
+                new MessageFact(turnId + ":m2", 0L, "assistant", "FINAL", List.of(
+                        new PartFact("call-empty-parts", 1, "tool_call", "start_export\u0000{}"),
+                        new PartFact("call-empty-parts", 2, "tool_result",
+                                "{\"ok\":true,\"outcome\":\"ok\",\"message\":\"done\"}")))));
+        RunSnapshot run = runSnapshot();
+        ClaimToken claim = new ClaimToken("claim-owner", CLAIM_FENCE, NOW.plusSeconds(60));
+        ConversationTerminalKernel kernel = kernel();
+
+        ConversationTerminalKernel.Result first = kernel.tryCommit(run, claim, RunSnapshot.DONE, finalTurn);
+
+        assertThat(first.attempted()).isTrue();
+        assertThat(first.committed()).isTrue();
+        assertThat(first.commitResult()).isNotNull();
+        assertThat(first.commitResult().duplicate()).isFalse();
+
+        String rawFact = this.redis.opsForHash().get(ConversationFactStore.turnKey(CID, turnId), "fact").toString();
+        RuntimeException loadFailure = null;
+        ConversationSnapshot loaded = null;
+        try {
+            loaded = this.facts.load(CID);
+        } catch (RuntimeException ex) {
+            loadFailure = ex;
+        }
+        String diagnostic = "raw stored fact=" + rawFact + "; facts.load failure=" + loadFailure;
+        JsonNode factJson = AiJsonUtils.OBJECT_MAPPER.readTree(rawFact);
+        assertThat(factJson.path("messages").isArray()).as("messages must stay array; %s", diagnostic).isTrue();
+        assertThat(factJson.path("messages").size()).isEqualTo(2);
+        assertThat(factJson.path("messages").get(0).path("parts").isArray())
+                .as("empty parts must stay array; %s", diagnostic).isTrue();
+        assertThat(factJson.path("messages").get(0).path("parts").size()).as("empty parts; %s", diagnostic).isZero();
+        assertThat(factJson.path("messages").get(1).path("parts").isArray())
+                .as("non-empty parts must stay array; %s", diagnostic).isTrue();
+        assertThat(factJson.path("messages").get(1).path("parts").size()).as("non-empty parts; %s", diagnostic)
+                .isEqualTo(2);
+        assertThat(rawFact).as("raw JSON empty parts; %s", diagnostic).contains("\"parts\":[]");
+        assertThat(loadFailure).as("facts.load must read stored turn; %s", diagnostic).isNull();
+        assertThat(loaded).isNotNull();
+        TurnFact storedTurn = loaded.turns().stream().filter(turn -> turnId.equals(turn.turnId()))
+                .findFirst().orElseThrow();
+        assertThat(storedTurn.messages()).hasSize(2);
+        assertThat(storedTurn.messages().get(0).parts()).isEmpty();
+        assertThat(storedTurn.messages().get(1).parts()).hasSize(2);
+
+        ConversationViewSnapshot committed = this.events.snapshot(CID);
+        assertThat(committed.activeRunId()).isNull();
+        assertThat(committed.runStatus()).isEqualTo("IDLE");
+        assertThat(this.redis.opsForValue().get(RedisConversationEventStore.runStateKey(CID, RUN)))
+                .isEqualTo(RunSnapshot.DONE);
+        long eventSeq = first.commitResult().eventSeq();
+        String streamKey = RedisConversationEventStore.eventsKey(CID);
+        Long streamSize = this.redis.opsForStream().size(streamKey);
+        String snapshotJson = this.redis.opsForValue().get(RedisConversationEventStore.snapshotKey(CID));
+        String runRaw = this.redis.opsForValue().get(RedisConversationEventStore.runKey(CID, RUN));
+
+        ConversationTerminalKernel.Result replay = kernel.tryCommit(run, claim, RunSnapshot.DONE, finalTurn);
+
+        assertThat(replay.attempted()).isTrue();
+        assertThat(replay.committed()).isTrue();
+        assertThat(replay.reason()).isEqualTo("COMMITTED");
+        assertThat(replay.commitResult()).isNotNull();
+        assertThat(replay.commitResult().duplicate()).isTrue();
+        assertThat(replay.commitResult().eventSeq()).isEqualTo(eventSeq);
+        assertThat(this.redis.opsForStream().size(streamKey)).isEqualTo(streamSize);
+        assertThat(this.redis.opsForValue().get(RedisConversationEventStore.snapshotKey(CID))).isEqualTo(snapshotJson);
+        assertThat(this.redis.opsForValue().get(RedisConversationEventStore.runKey(CID, RUN))).isEqualTo(runRaw);
+        assertThat(this.redis.opsForHash().get(ConversationFactStore.turnKey(CID, turnId), "fact"))
+                .isEqualTo(rawFact);
+    }
+
+    @Test
+    void terminalCommitPreservesEmptyMessagesThroughLuaEncoding() throws Exception {
+        String turnId = "turn-empty-messages";
+        TurnFact finalTurn = new TurnFact(turnId, 0L, this.facts.currentEpoch(CID), "req-empty-messages", NOW,
+                "FINAL", List.of());
+        RunSnapshot run = runSnapshot();
+        ClaimToken claim = new ClaimToken("claim-owner", CLAIM_FENCE, NOW.plusSeconds(60));
+
+        ConversationTerminalKernel.Result result = kernel().tryCommit(run, claim, RunSnapshot.DONE, finalTurn);
+
+        assertThat(result.attempted()).isTrue();
+        assertThat(result.committed()).isTrue();
+        String rawFact = this.redis.opsForHash().get(ConversationFactStore.turnKey(CID, turnId), "fact").toString();
+        RuntimeException loadFailure = null;
+        ConversationSnapshot loaded = null;
+        try {
+            loaded = this.facts.load(CID);
+        } catch (RuntimeException ex) {
+            loadFailure = ex;
+        }
+        String diagnostic = "raw stored fact=" + rawFact + "; facts.load failure=" + loadFailure;
+        JsonNode factJson = AiJsonUtils.OBJECT_MAPPER.readTree(rawFact);
+        assertThat(factJson.path("messages").isArray())
+                .as("empty messages must stay array; %s", diagnostic).isTrue();
+        assertThat(factJson.path("messages").size()).as("empty messages; %s", diagnostic).isZero();
+        assertThat(rawFact).as("raw JSON empty messages; %s", diagnostic).contains("\"messages\":[]");
+        assertThat(loadFailure).as("facts.load must read stored turn; %s", diagnostic).isNull();
+        assertThat(loaded).isNotNull();
+        TurnFact storedTurn = loaded.turns().stream().filter(turn -> turnId.equals(turn.turnId()))
+                .findFirst().orElseThrow();
+        assertThat(storedTurn.messages()).isEmpty();
+        ConversationViewSnapshot committed = this.events.snapshot(CID);
+        assertThat(committed.activeRunId()).isNull();
+        assertThat(committed.runStatus()).isEqualTo("IDLE");
+    }
+
+    @Test
+    void terminalCommitRejectsSentinelCollisionInFinalTurnBeforeWritingFact() throws Exception {
+        String turnId = "turn-sentinel-conflict";
+        String messagesSentinel = "__TERMINAL_FACT_EMPTY_MESSAGES_SENTINEL_8f3a7c__";
+        String partsSentinel = "__TERMINAL_FACT_EMPTY_PARTS_SENTINEL_8f3a7c__";
+        TurnFact originalTurn = new TurnFact(turnId, 1L, this.facts.currentEpoch(CID), "req-original", NOW,
+                "DONE", List.of(new MessageFact("m-original", 0L, "assistant", "FINAL",
+                        List.of(new PartFact("p-original", 1, "text", "original")))));
+        String originalFactJson = ProtocolJson.WRITER.writeValueAsString(originalTurn);
+        this.redis.opsForHash().put(ConversationFactStore.turnKey(CID, turnId), "fact", originalFactJson);
+        long eventSeqBefore = Long.parseLong(String.valueOf(
+                this.redis.opsForHash().get(ConversationFactStore.metaKey(CID), "eventSeq")));
+        Long streamSizeBefore = this.redis.opsForStream().size(RedisConversationEventStore.eventsKey(CID));
+        String snapshotBefore = this.redis.opsForValue().get(RedisConversationEventStore.snapshotKey(CID));
+        String runStateBefore = this.redis.opsForValue().get(RedisConversationEventStore.runStateKey(CID, RUN));
+        long factEpoch = this.facts.currentEpoch(CID);
+        long factVersion = this.facts.currentFactVersion(CID);
+        String eventId = "terminal-sentinel-conflict";
+        this.terminalCommit.beginFinalizing(CID, RUN, RUN_EPOCH, CLAIM_FENCE, eventId, "DONE", 1L);
+
+        for (String sentinel : List.of(messagesSentinel, partsSentinel)) {
+            TurnFact finalTurn = new TurnFact(turnId, 0L, factEpoch, "req-sentinel", NOW, "FINAL",
+                    List.of(new MessageFact("m-sentinel", 0L, "assistant", "FINAL",
+                            List.of(new PartFact("p-sentinel", 1, "text", "body")),
+                            Map.of("note", sentinel))));
+            ConversationViewSnapshot snapshotBase = new ConversationViewSnapshot(CID, 1L, eventSeqBefore, null,
+                    "IDLE", List.of(new ConversationViewSnapshot.ViewMessage("m-sentinel", "ASSISTANT", "CLOSED",
+                            List.of(new ConversationViewSnapshot.ViewPart("m-sentinel:text", "text", "body",
+                                    false, true)), Map.of())), List.of());
+            TerminalCommitCommand command = new TerminalCommitCommand(CID, RUN, RUN_EPOCH, CLAIM_FENCE, "DONE",
+                    eventId, 1L, factEpoch, factVersion, eventSeqBefore, finalTurn, List.of(), snapshotBase,
+                    Map.of("outcome", "DONE"));
+
+            assertThatThrownBy(() -> this.terminalCommit.commit(command))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("invalid terminal commit command");
+            assertThat(this.redis.opsForHash().get(ConversationFactStore.turnKey(CID, turnId), "fact"))
+                    .as("original turn fact must remain unchanged for sentinel=%s", sentinel)
+                    .isEqualTo(originalFactJson);
+            assertThat(this.redis.opsForHash().get(ConversationFactStore.metaKey(CID), "eventSeq"))
+                    .isEqualTo(String.valueOf(eventSeqBefore));
+            assertThat(this.redis.opsForStream().size(RedisConversationEventStore.eventsKey(CID)))
+                    .isEqualTo(streamSizeBefore);
+            assertThat(this.redis.opsForValue().get(RedisConversationEventStore.snapshotKey(CID)))
+                    .isEqualTo(snapshotBefore);
+            assertThat(this.redis.opsForValue().get(RedisConversationEventStore.runStateKey(CID, RUN)))
+                    .isEqualTo(runStateBefore);
+        }
     }
 
     @Test

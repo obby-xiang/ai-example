@@ -127,6 +127,12 @@ public class TerminalCommit {
 
     private static final RedisScript<List> COMMIT_SCRIPT = new DefaultRedisScript<>("""
             -- B6_TERMINAL_COMMIT
+            local SENTINEL_EMPTY_MESSAGES = '__TERMINAL_FACT_EMPTY_MESSAGES_SENTINEL_8f3a7c__'
+            local SENTINEL_EMPTY_PARTS = '__TERMINAL_FACT_EMPTY_PARTS_SENTINEL_8f3a7c__'
+            if string.find(ARGV[17], SENTINEL_EMPTY_MESSAGES, 1, true) ~= nil
+               or string.find(ARGV[17], SENTINEL_EMPTY_PARTS, 1, true) ~= nil then
+              return {-9}
+            end
             local function textOfParts(parts)
               local text = ''
               if type(parts) == 'table' then
@@ -666,7 +672,34 @@ public class TerminalCommit {
                 end
               end
             end
+            local emptyMessages = type(fact.messages) == 'table' and next(fact.messages) == nil
+            local emptyPartsMessages = {}
+            if type(fact.messages) == 'table' then
+              for _, message in ipairs(fact.messages) do
+                if type(message.parts) == 'table' and next(message.parts) == nil then
+                  message.parts = SENTINEL_EMPTY_PARTS
+                  emptyPartsMessages[#emptyPartsMessages + 1] = message
+                end
+              end
+            end
+            if emptyMessages then
+              fact.messages = SENTINEL_EMPTY_MESSAGES
+            end
             local encodedFact = cjson.encode(fact)
+            if emptyMessages then
+              fact.messages = {}
+              local restored, count = string.gsub(encodedFact,
+                '"messages":"' .. SENTINEL_EMPTY_MESSAGES .. '"', '"messages":[]', 1)
+              if count ~= 1 then return {-9} end
+              encodedFact = restored
+            end
+            if #emptyPartsMessages > 0 then
+              local restored, count = string.gsub(encodedFact,
+                '"parts":"' .. SENTINEL_EMPTY_PARTS .. '"', '"parts":[]')
+              if count ~= #emptyPartsMessages then return {-9} end
+              encodedFact = restored
+              for _, message in ipairs(emptyPartsMessages) do message.parts = {} end
+            end
             run.status = ARGV[10]
             if ARGV[10] == 'CANCELLED' then run.cancelled = true end
             run.updatedAtMs = now
