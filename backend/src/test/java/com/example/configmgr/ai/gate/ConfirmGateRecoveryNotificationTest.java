@@ -170,8 +170,17 @@ class ConfirmGateRecoveryNotificationTest {
         assertThat(this.retry.delays).containsExactly(Duration.ofSeconds(1), Duration.ofSeconds(2),
                 Duration.ofSeconds(4), Duration.ofSeconds(8), Duration.ofSeconds(16), Duration.ofSeconds(32));
         this.retry.runNext();
-        assertThat(this.retry.delays).hasSize(6);
+        assertThat(this.retry.delays).as("第六拍 HELD 后原子交接给 DISPATCH（同一周期统一指数退避）")
+            .containsExactly(Duration.ofSeconds(1), Duration.ofSeconds(2), Duration.ofSeconds(4),
+                    Duration.ofSeconds(8), Duration.ofSeconds(16), Duration.ofSeconds(32), Duration.ofSeconds(2));
         assertThat(acquisitionCalls.get()).isEqualTo(7);
+        assertThat(this.dispatched).isEmpty();
+
+        this.retry.runNext();
+        assertThat(this.retry.delays).containsExactly(Duration.ofSeconds(1), Duration.ofSeconds(2),
+                Duration.ofSeconds(4), Duration.ofSeconds(8), Duration.ofSeconds(16), Duration.ofSeconds(32),
+                Duration.ofSeconds(2), Duration.ofSeconds(4));
+        assertThat(acquisitionCalls.get()).isEqualTo(8);
         assertThat(this.dispatched).isEmpty();
     }
 

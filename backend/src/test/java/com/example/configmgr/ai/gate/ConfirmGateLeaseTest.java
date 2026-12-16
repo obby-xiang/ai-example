@@ -24,6 +24,8 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -1040,6 +1042,138 @@ class ConfirmGateLeaseTest {
 		waiter.join(5_000L);
 		assertThat(waiter.isAlive()).as("park 必须交还线程").isFalse();
 		return parked;
+	}
+
+	@Test
+	void firstSnapshotSkipKeepsEpochThenAutoTakesOverOnceSuspended() {
+		seedSuspended(PendingToolCall.PENDING);
+		RunSnapshot snapshot = this.store.get(RUN_ID);
+		snapshot.setStatus(RunSnapshot.RUNNING);
+		this.store.save(snapshot);
+
+		ConfirmGate.Submission submission = this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, "同意");
+
+		assertThat(submission.resumeTrigger().outcome()).isEqualTo("SNAPSHOT_NOT_SUSPENDED");
+		assertThat(submission.resumeTrigger().triggered()).isFalse();
+		assertThat(this.dispatched).isEmpty();
+		assertThat(this.retry.scheduled).isEqualTo(1);
+		assertThat(this.retry.delay).isEqualTo(Duration.ofSeconds(2));
+		assertThat(this.store.heldRunEpoch(RUN_ID)).as("首次 RUNNING 跳过不得抢租/改 epoch").isZero();
+		assertThat(this.fake.string(this.store.runLeaseKey(RUN_ID))).isNull();
+
+		snapshot.setStatus(RunSnapshot.SUSPENDED);
+		this.retry.runAll();
+		assertThat(this.dispatched).hasSize(1);
+		drainDispatch();
+		verify(this.resumeService).resume(eq(RUN_ID), eq(false), any());
+		assertThat(this.store.heldRunEpoch(RUN_ID)).as("RUNNING→SUSPENDED 后自动接管取得新 epoch").isPositive();
+		assertThat(this.retry.scheduled).as("同一周期紧凑复核，不重开 lease 六拍").isEqualTo(1);
+	}
+
+	@Test
+	void heldSixBeatsHandOffToBoundedDispatchAndLateReleaseTakesOver() {
+		seedSuspended(PendingToolCall.PENDING);
+		long heldByOther = this.otherLeases
+				.tryAcquireFenced(this.store.runLeaseKey(RUN_ID), this.store.fenceKey(RUN_ID),
+						this.properties.getLease().getTtl()).orElseThrow().epoch();
+
+		assertThat(this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, "同意").resumeTrigger().outcome())
+			.isEqualTo("LEASE_HELD_ELSEWHERE");
+		assertThat(this.retry.scheduled).isEqualTo(1);
+		assertThat(this.retry.delay).isEqualTo(Duration.ofSeconds(1));
+
+		long[] leaseDelays = {2L, 4L, 8L, 16L, 32L};
+		for (long seconds : leaseDelays) {
+			this.retry.runAll();
+			assertThat(this.retry.delay).isEqualTo(Duration.ofSeconds(seconds));
+		}
+		this.retry.runAll();
+		assertThat(this.retry.scheduled).as("第六拍仍 HELD 后原子交接给 DISPATCH 并排有界复核")
+			.isEqualTo(7);
+		assertThat(this.retry.delay).as("交接后的 dispatch 首拍走统一指数退避").isEqualTo(Duration.ofSeconds(2));
+		assertThat(this.dispatched).isEmpty();
+
+		this.fake.dropKey(this.store.runLeaseKey(RUN_ID));
+		this.retry.runAll();
+		assertThat(this.dispatched).as("迟释放后由同一周期 dispatch 拍自动接管").hasSize(1);
+		drainDispatch();
+		ArgumentCaptor<LeaseService.Lease> captured = ArgumentCaptor.forClass(LeaseService.Lease.class);
+		verify(this.resumeService).resume(eq(RUN_ID), eq(false), captured.capture());
+		assertThat(captured.getValue().epoch()).isGreaterThan(heldByOther);
+		assertThat(this.retry.scheduled).isEqualTo(7);
+
+		this.retry.runAll();
+		assertThat(this.retry.scheduled).as("旧 lease 拍不得重新开启六拍，不形成 ping-pong").isEqualTo(7);
+	}
+
+	@Test
+	void dispatchRecheckHeldUsesDispatchBudgetAndExternalTriggerInvalidatesOldCallback() {
+		seedSuspended(PendingToolCall.PENDING);
+		long heldByOther = this.otherLeases
+				.tryAcquireFenced(this.store.runLeaseKey(RUN_ID), this.store.fenceKey(RUN_ID),
+						this.properties.getLease().getTtl()).orElseThrow().epoch();
+		this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, "同意");
+		for (int i = 0; i < 6; i++) {
+			this.retry.runAll();
+		}
+		assertThat(this.retry.scheduled).isEqualTo(7);
+		assertThat(this.retry.delay).isEqualTo(Duration.ofSeconds(2));
+
+		this.retry.runAll();
+		assertThat(this.retry.scheduled).as("dispatch 复核 HELD 走同一份 dispatch 预算而非新六拍")
+			.isEqualTo(8);
+		assertThat(this.retry.delay).isEqualTo(Duration.ofSeconds(4));
+		assertThat(this.dispatched).isEmpty();
+
+		ConfirmGate.ResumeTrigger refreshed = this.gate.triggerResume(RUN_ID, false, true);
+		assertThat(refreshed.outcome()).isEqualTo("LEASE_HELD_ELSEWHERE");
+		assertThat(this.retry.scheduled).as("外部新触发在新 Cycle 重开 LEASE 六拍").isEqualTo(9);
+		assertThat(this.retry.delay).isEqualTo(Duration.ofSeconds(1));
+
+		this.retry.runAll();
+		assertThat(this.retry.scheduled).isEqualTo(10);
+		assertThat(this.retry.delay).isEqualTo(Duration.ofSeconds(2));
+		assertThat(this.dispatched).as("旧 Cycle dispatch 回调迟到不得派发").isEmpty();
+
+		this.fake.dropKey(this.store.runLeaseKey(RUN_ID));
+		this.retry.runAll();
+		assertThat(this.dispatched).as("新 Cycle lease 拍接管，旧回调不产生并行链").hasSize(1);
+		drainDispatch();
+		ArgumentCaptor<LeaseService.Lease> captured = ArgumentCaptor.forClass(LeaseService.Lease.class);
+		verify(this.resumeService, times(1)).resume(eq(RUN_ID), eq(false), captured.capture());
+		assertThat(captured.getValue().epoch()).isGreaterThan(heldByOther);
+	}
+
+	@Test
+	void poolRejectionReleasesLeaseAndUnifiedRetryAcquiresFreshEpoch() {
+		AtomicInteger executorCalls = new AtomicInteger();
+		List<Runnable> queue = Collections.synchronizedList(new ArrayList<>());
+		ConfirmGate rejectingOnce = new ConfirmGate(this.store, this.registry, this.properties, this.cancellations,
+				this.beacon, List.of(), this.provider, command -> {
+					if (executorCalls.incrementAndGet() == 1) {
+						throw new RejectedExecutionException("trigger pool full");
+					}
+					queue.add(command);
+				}, this.leases, this.retry);
+		seedSuspended(PendingToolCall.PENDING);
+
+		ConfirmGate.Submission submission = rejectingOnce.submitDecision(RUN_ID, TOOL_CALL_ID, true, "同意");
+
+		assertThat(submission.resumeTrigger().outcome()).isEqualTo("EXECUTOR_SATURATED");
+		assertThat(this.retry.scheduled).isEqualTo(1);
+		assertThat(this.retry.delay).isEqualTo(Duration.ofSeconds(2));
+		assertThat(queue).isEmpty();
+		assertThat(this.fake.string(this.store.runLeaseKey(RUN_ID))).as("饱和后先归还新建租约").isNull();
+
+		this.retry.runAll();
+		assertThat(queue).hasSize(1);
+		for (Runnable task : new ArrayList<>(queue)) {
+			task.run();
+		}
+		ArgumentCaptor<LeaseService.Lease> captured = ArgumentCaptor.forClass(LeaseService.Lease.class);
+		verify(this.resumeService).resume(eq(RUN_ID), eq(false), captured.capture());
+		assertThat(captured.getValue().epoch()).as("重试取得严格新 epoch").isPositive();
+		assertThat(this.store.heldRunEpoch(RUN_ID)).isEqualTo(captured.getValue().epoch());
 	}
 
 	private void seedSuspended(String status) {

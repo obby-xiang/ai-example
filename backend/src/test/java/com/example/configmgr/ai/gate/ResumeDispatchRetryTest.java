@@ -15,8 +15,10 @@ import com.example.configmgr.ai.run.ToolActivityBeacon;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.common.AiStateUnavailableException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 
@@ -24,6 +26,8 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -82,8 +86,11 @@ class ResumeDispatchRetryTest {
 
 	private ConfirmGate gate;
 
+	private RequestContextUtils.SafeCloseable identity;
+
 	@BeforeEach
 	void setUp() {
+		this.identity = RequestContextUtils.useContext(1L, 101L);
 		this.properties.getPark().setEnabled(true);
 		this.resumeService = mock(ResumeService.class);
 		// 同步触发池 + "立即执行"的重试调度器：把"排期"折叠成同步调用，断言次数即可。
@@ -98,6 +105,13 @@ class ResumeDispatchRetryTest {
 		snapshot.setStatus(RunSnapshot.SUSPENDED);
 		snapshot.setContext(AiContext.empty().toMap());
 		this.store.save(snapshot);
+	}
+
+	@AfterEach
+	void tearDown() {
+		if (this.identity != null) {
+			this.identity.close();
+		}
 	}
 
 	@SuppressWarnings("unchecked")
@@ -360,7 +374,7 @@ class ResumeDispatchRetryTest {
 				ResumeService.Outcome.ALREADY_RUNNING, ResumeService.Outcome.PENDING_UNRESOLVED,
 				ResumeService.Outcome.NOT_FOUND, ResumeService.Outcome.ALREADY_DONE,
 				ResumeService.Outcome.ALREADY_CANCELLED, ResumeService.Outcome.PROVIDER_GONE,
-				ResumeService.Outcome.LEASE_HELD_ELSEWHERE, ResumeService.Outcome.STATE_UNKNOWN);
+				ResumeService.Outcome.STATE_UNKNOWN);
 
 		for (ResumeService.Outcome outcome : deterministic) {
 			ConfirmGate fresh = gateWith((task, delay) -> {
@@ -431,10 +445,10 @@ class ResumeDispatchRetryTest {
 			assertThat(this.scheduled).as("持续故障下的重派发总数有界（不因 remove 再造预算而增生）")
 				.hasSize(expectedRetries);
 			assertThat(queue).as("排空后不得再有积压（耗尽即停，不无限重排）").isEmpty();
-			assertThat(this.resumeCalls.get()).as("%d 次首发 + 上述有界重试", triggers)
-				.isEqualTo(triggers + expectedRetries);
+			assertThat(this.resumeCalls.get()).as("每次外部触发首发 + 最终周期 max 次重试（旧周期回调失效）")
+				.isEqualTo(triggers + max);
 			long exhaustedLogs = logs.list.stream()
-				.filter(event -> event.getFormattedMessage().contains("次有界重试后仍未成功"))
+				.filter(event -> event.getFormattedMessage().contains("bounded retries in this trigger cycle"))
 				.count();
 			assertThat(exhaustedLogs).as("耗尽 ERROR 恰一条（它之后确实没有再排期，日志不再说谎）").isEqualTo(1);
 		}
@@ -583,6 +597,229 @@ class ResumeDispatchRetryTest {
 			.hasSize(this.properties.getPark().getMaxDispatchRetries());
 		assertThat(queue).as("耗尽即停").isEmpty();
 		assertThat(this.resumeCalls.get()).as("抖动期一拍都没有真正进到 resume").isEqualTo(1);
+	}
+
+	@Test
+	void ordinaryInProgressIsRetriedWithinTheSameCycleUntilAccepted() {
+		when(this.resumeService.resume(anyString())).thenAnswer(invocation -> {
+			int call = this.resumeCalls.incrementAndGet();
+			return call == 1
+					? this.result(ResumeService.Outcome.IN_PROGRESS)
+					: new ResumeService.ResumeResult(ResumeService.Outcome.ACCEPTED,
+							Map.of("runId", RUN_ID, "resumed", true));
+		});
+
+		this.gate.triggerResumeForParked(RUN_ID);
+
+		assertThat(this.resumeCalls.get()).as("普通 IN_PROGRESS 必须由统一重试周期复核并接管").isEqualTo(2);
+		assertThat(this.scheduled).containsExactly(Duration.ofSeconds(2));
+	}
+
+	@Test
+	void failedAndOtherTerminalSnapshotsStopWithoutRetry() {
+		RunSnapshot snapshot = this.store.get(RUN_ID);
+		for (String status : List.of(RunSnapshot.DONE, RunSnapshot.FAILED, RunSnapshot.CANCELLED)) {
+			snapshot.setStatus(status);
+			this.store.save(snapshot);
+			this.scheduled.clear();
+			this.resumeCalls.set(0);
+
+			ConfirmGate.ResumeTrigger trigger = this.gate.triggerResumeForParked(RUN_ID);
+
+			assertThat(trigger.triggered()).as("%s 终态不得派发", status).isFalse();
+			assertThat(trigger.outcome()).isEqualTo("SNAPSHOT_NOT_SUSPENDED");
+			assertThat(this.scheduled).as("%s 终态不得排期重试", status).isEmpty();
+			assertThat(this.resumeCalls.get()).as("%s 终态不得调用 resume", status).isZero();
+		}
+	}
+
+	@Test
+	void runningSnapshotIsRecheckedBoundedlyWithinSameCycleWithoutForcingResume() {
+		RunSnapshot snapshot = this.store.get(RUN_ID);
+		snapshot.setStatus(RunSnapshot.RUNNING);
+		this.store.save(snapshot);
+		List<Runnable> queue = new ArrayList<>();
+		ConfirmGate queueing = queueingGate(queue);
+
+		ConfirmGate.ResumeTrigger trigger = queueing.triggerResumeForParked(RUN_ID);
+
+		assertThat(trigger.triggered()).isFalse();
+		assertThat(trigger.outcome()).isEqualTo("SNAPSHOT_NOT_SUSPENDED");
+		assertThat(this.scheduled).containsExactly(Duration.ofSeconds(2));
+		assertThat(queue).hasSize(1);
+		drain(queue);
+		assertThat(this.scheduled).hasSize(this.properties.getPark().getMaxDispatchRetries());
+		assertThat(queue).as("RUNNING 只做有界复核，耗尽即停").isEmpty();
+		assertThat(this.resumeCalls.get()).as("RUNNING 期间不得由 ConfirmGate 强行驱动或重复 resume").isZero();
+	}
+
+	@Test
+	void runningTransitionToDoneStopsRecheckWithoutResurrection() {
+		RunSnapshot snapshot = this.store.get(RUN_ID);
+		snapshot.setStatus(RunSnapshot.RUNNING);
+		this.store.save(snapshot);
+		List<Runnable> queue = new ArrayList<>();
+		ConfirmGate queueing = queueingGate(queue);
+		queueing.triggerResumeForParked(RUN_ID);
+		queue.remove(0).run();
+		assertThat(this.scheduled).hasSize(2);
+
+		snapshot.setStatus(RunSnapshot.DONE);
+		this.store.save(snapshot);
+		drain(queue);
+
+		assertThat(queue).isEmpty();
+		assertThat(this.scheduled).hasSize(2);
+		assertThat(this.resumeCalls.get()).isZero();
+	}
+
+	@Test
+	void missingSnapshotIsRecheckedBoundedlyWithoutFabricatingSuspended() {
+		RunStore missingStore = mock(RunStore.class);
+		when(missingStore.get(RUN_ID)).thenReturn(null);
+		List<Runnable> queue = new ArrayList<>();
+		ConfirmGate queueing = gateWith(missingStore, (task, delay) -> {
+			this.scheduled.add(delay);
+			queue.add(task);
+			return () -> {
+			};
+		});
+
+		ConfirmGate.ResumeTrigger trigger = queueing.triggerResumeForParked(RUN_ID);
+
+		assertThat(trigger.triggered()).isFalse();
+		assertThat(trigger.outcome()).isEqualTo("SNAPSHOT_NOT_SUSPENDED");
+		assertThat(this.scheduled).containsExactly(Duration.ofSeconds(2));
+		drain(queue);
+		assertThat(this.scheduled).hasSize(this.properties.getPark().getMaxDispatchRetries());
+		assertThat(queue).as("缺失快照只做有界复核，耗尽即停").isEmpty();
+		assertThat(this.resumeCalls.get()).isZero();
+	}
+
+	@Test
+	void executorSaturationIsRetriedThroughUnifiedCycle() {
+		AtomicInteger attempts = new AtomicInteger();
+		ConfirmGate.ResumeTrigger[] holder = new ConfirmGate.ResumeTrigger[1];
+		ConfirmGate saturatedOnce = gateWithExecutor(command -> {
+			if (attempts.incrementAndGet() == 1) {
+				throw new RejectedExecutionException("full");
+			}
+			command.run();
+		}, (task, delay) -> {
+			this.scheduled.add(delay);
+			task.run();
+			return () -> {
+			};
+		});
+		when(this.resumeService.resume(anyString())).thenAnswer(invocation -> {
+			this.resumeCalls.incrementAndGet();
+			return new ResumeService.ResumeResult(
+					ResumeService.Outcome.ACCEPTED, Map.of("runId", RUN_ID, "resumed", true));
+		});
+
+		holder[0] = saturatedOnce.triggerResumeForParked(RUN_ID);
+
+		assertThat(holder[0].outcome()).isEqualTo("EXECUTOR_SATURATED");
+		assertThat(attempts.get()).as("首发饱和后由同一周期重试再派发").isEqualTo(2);
+		assertThat(this.scheduled).containsExactly(Duration.ofSeconds(2));
+		assertThat(this.resumeCalls.get()).isEqualTo(1);
+	}
+
+	@Test
+	void dispatchFailureIsRetriedThroughUnifiedCycle() {
+		AtomicInteger attempts = new AtomicInteger();
+		ConfirmGate dispatchOnceFails = gateWithExecutor(command -> {
+			if (attempts.incrementAndGet() == 1) {
+				throw new IllegalStateException("dispatch boom");
+			}
+			command.run();
+		}, (task, delay) -> {
+			this.scheduled.add(delay);
+			task.run();
+			return () -> {
+			};
+		});
+		when(this.resumeService.resume(anyString())).thenAnswer(invocation -> {
+			this.resumeCalls.incrementAndGet();
+			return new ResumeService.ResumeResult(
+					ResumeService.Outcome.ACCEPTED, Map.of("runId", RUN_ID, "resumed", true));
+		});
+
+		ConfirmGate.ResumeTrigger trigger = dispatchOnceFails.triggerResumeForParked(RUN_ID);
+
+		assertThat(trigger.outcome()).isEqualTo("DISPATCH_FAILED");
+		assertThat(attempts.get()).isEqualTo(2);
+		assertThat(this.scheduled).containsExactly(Duration.ofSeconds(2));
+		assertThat(this.resumeCalls.get()).isEqualTo(1);
+	}
+
+	@Test
+	void exceptionFromResumeIsRetriedWithinSameCycle() {
+		when(this.resumeService.resume(anyString())).thenAnswer(invocation -> {
+			int call = this.resumeCalls.incrementAndGet();
+			if (call == 1) {
+				throw new IllegalStateException("resume boom");
+			}
+			return new ResumeService.ResumeResult(ResumeService.Outcome.ACCEPTED,
+					Map.of("runId", RUN_ID, "resumed", true));
+		});
+
+		this.gate.triggerResumeForParked(RUN_ID);
+
+		assertThat(this.resumeCalls.get()).as("EXCEPTION 由统一周期接管并重试").isEqualTo(2);
+		assertThat(this.scheduled).containsExactly(Duration.ofSeconds(2));
+	}
+
+	@Test
+	void longRunningTurnCompletesDoneWithoutSecondModelOrTool() {
+		RunSnapshot snapshot = this.store.get(RUN_ID);
+		List<Runnable> queue = new ArrayList<>();
+		ConfirmGate queueing = queueingGate(queue);
+		when(this.resumeService.resume(anyString())).thenAnswer(invocation -> {
+			this.resumeCalls.incrementAndGet();
+			return this.result(ResumeService.Outcome.IN_PROGRESS);
+		});
+
+		queueing.triggerResumeForParked(RUN_ID);
+		snapshot.setStatus(RunSnapshot.RUNNING);
+		this.store.save(snapshot);
+		queue.remove(0).run();
+		snapshot.setStatus(RunSnapshot.DONE);
+		this.store.save(snapshot);
+		drain(queue);
+
+		assertThat(this.resumeCalls.get()).as("正常长续跑期间原驱动接管，复核拍不得产生第二份模型/工具")
+			.isEqualTo(1);
+		assertThat(this.scheduled).hasSize(2);
+		assertThat(queue).isEmpty();
+		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.DONE);
+	}
+
+	@Test
+	void persistentExceptionStaysSingleChainAndBounded() {
+		List<Runnable> queue = new ArrayList<>();
+		ConfirmGate queueing = queueingGate(queue);
+		when(this.resumeService.resume(anyString())).thenAnswer(invocation -> {
+			this.resumeCalls.incrementAndGet();
+			throw new IllegalStateException("persistent resume exception");
+		});
+
+		queueing.triggerResumeForParked(RUN_ID);
+		drain(queue);
+
+		assertThat(this.scheduled).as("持续 EXCEPTION 只有一份有界预算")
+			.hasSize(this.properties.getPark().getMaxDispatchRetries());
+		assertThat(queue).as("耗尽即停").isEmpty();
+		assertThat(this.resumeCalls.get()).isEqualTo(1 + this.properties.getPark().getMaxDispatchRetries());
+	}
+
+	@SuppressWarnings("unchecked")
+	private ConfirmGate gateWithExecutor(Executor executor, ConfirmGate.RetryScheduler scheduler) {
+		ObjectProvider<ResumeService> provider = mock(ObjectProvider.class);
+		when(provider.getIfAvailable()).thenReturn(this.resumeService);
+		return new ConfirmGate(this.store, this.registry, this.properties,
+				mock(CancellationRegistry.class), new ToolActivityBeacon(), List.of(), provider, executor, null,
+				scheduler);
 	}
 
 }

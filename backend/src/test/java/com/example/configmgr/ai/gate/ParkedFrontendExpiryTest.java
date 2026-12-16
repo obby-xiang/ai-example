@@ -5,6 +5,9 @@ import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.run.CancellationRegistry;
+import com.example.configmgr.ai.run.FakeLeaseRedis;
+import com.example.configmgr.ai.run.FakeRenewScheduler;
+import com.example.configmgr.ai.run.LeaseService;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.ResumeService;
 import com.example.configmgr.ai.run.RunParkedException;
@@ -28,16 +31,23 @@ import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import org.springframework.beans.factory.ObjectProvider;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.timeout;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -145,7 +155,180 @@ class ParkedFrontendExpiryTest {
 		verify(this.resumeService, timeout(3000)).resume(RUN_ID);
 	}
 
+	@Test
+	void frontendExpiryExecutorSaturationUsesSingleUnifiedChainAndBudget() {
+		String runId = RUN_ID + "-expiry-saturated";
+		seedExpiredFrontend(runId, CALL_ID);
+		AtomicInteger executorCalls = new AtomicInteger();
+		List<Duration> scheduledLocal = new ArrayList<>();
+		List<Runnable> queue = new ArrayList<>();
+		ResumeService localResume = mock(ResumeService.class);
+		when(localResume.resume(anyString())).thenReturn(new ResumeService.ResumeResult(
+				ResumeService.Outcome.ACCEPTED, Map.of("runId", runId, "resumed", true)));
+		Executor executor = command -> {
+			if (executorCalls.incrementAndGet() == 1) {
+				throw new RejectedExecutionException("pool full");
+			}
+			command.run();
+		};
+		ConfirmGate gate = expiryGate(executor, null,
+				(task, delay) -> {
+					scheduledLocal.add(delay);
+					queue.add(task);
+					return () -> {
+					};
+				},
+				localResume);
+
+		assertThat(gate.convergeExpiredParkedFrontend(runId)).isEqualTo(1);
+		assertThat(scheduledLocal).as("池拒绝只排一条统一 dispatch 重试链").containsExactly(Duration.ofSeconds(2));
+		assertThat(queue).hasSize(1);
+
+		queue.remove(0).run();
+		assertThat(executorCalls.get()).isEqualTo(2);
+		verify(localResume, times(1)).resume(runId);
+		assertThat(queue).isEmpty();
+	}
+
+	@Test
+	void frontendExpiryDispatchFailureUsesSingleUnifiedChainAndBudget() {
+		String runId = RUN_ID + "-expiry-dispatch-failed";
+		seedExpiredFrontend(runId, CALL_ID);
+		AtomicInteger executorCalls = new AtomicInteger();
+		List<Duration> scheduledLocal = new ArrayList<>();
+		List<Runnable> queue = new ArrayList<>();
+		ResumeService localResume = mock(ResumeService.class);
+		when(localResume.resume(anyString())).thenReturn(new ResumeService.ResumeResult(
+				ResumeService.Outcome.ACCEPTED, Map.of("runId", runId, "resumed", true)));
+		Executor executor = command -> {
+			if (executorCalls.incrementAndGet() == 1) {
+				throw new IllegalStateException("dispatch failed");
+			}
+			command.run();
+		};
+		ConfirmGate gate = expiryGate(executor, null,
+				(task, delay) -> {
+					scheduledLocal.add(delay);
+					queue.add(task);
+					return () -> {
+					};
+				},
+				localResume);
+
+		assertThat(gate.convergeExpiredParkedFrontend(runId)).isEqualTo(1);
+		assertThat(scheduledLocal).containsExactly(Duration.ofSeconds(2));
+		queue.remove(0).run();
+		verify(localResume, times(1)).resume(runId);
+		assertThat(queue).isEmpty();
+	}
+
+	@Test
+	void frontendExpiryExceptionUsesUnifiedCycleAndOldCallbackIsInvalidatedByExternalTrigger() {
+		String runId = RUN_ID + "-expiry-exception";
+		seedExpiredFrontend(runId, CALL_ID);
+		FakeLeaseRedis fake = new FakeLeaseRedis();
+		AtomicInteger acquireCalls = new AtomicInteger();
+		LeaseService lease = new LeaseService(fake.redis, this.properties, new FakeRenewScheduler(), "inst-a") {
+			@Override
+			public AcquireResult acquireFenced(String key, String fenceKey, Duration ttl, String owner) {
+				if (acquireCalls.incrementAndGet() == 1) {
+					throw new IllegalStateException("acquire boom");
+				}
+				return super.acquireFenced(key, fenceKey, ttl, owner);
+			}
+		};
+		List<Duration> scheduledLocal = new ArrayList<>();
+		List<Runnable> queue = new ArrayList<>();
+		ResumeService localResume = mock(ResumeService.class);
+		when(localResume.resume(anyString(), anyBoolean(), any())).thenReturn(new ResumeService.ResumeResult(
+				ResumeService.Outcome.ACCEPTED, Map.of("runId", runId, "resumed", true)));
+		ConfirmGate gate = expiryGate(Runnable::run, lease,
+				(task, delay) -> {
+					scheduledLocal.add(delay);
+					queue.add(task);
+					return () -> {
+					};
+				},
+				localResume);
+
+		assertThat(gate.convergeExpiredParkedFrontend(runId)).isEqualTo(1);
+		assertThat(scheduledLocal).as("首发 EXCEPTION 由统一 Cycle 排期一次").containsExactly(Duration.ofSeconds(2));
+		assertThat(queue).hasSize(1);
+
+		ConfirmGate.ResumeTrigger refreshed = gate.triggerResumeForParked(runId);
+		assertThat(refreshed.triggered()).isTrue();
+		verify(localResume, times(1)).resume(eq(runId), eq(false), any());
+
+		queue.remove(0).run();
+		verify(localResume, times(1)).resume(eq(runId), eq(false), any());
+		assertThat(queue).isEmpty();
+		assertThat(scheduledLocal).containsExactly(Duration.ofSeconds(2));
+	}
+
+	@Test
+	void frontendExpiryPersistentExceptionStaysSingleChainAndBounded() {
+		String runId = RUN_ID + "-expiry-exception-persistent";
+		seedExpiredFrontend(runId, CALL_ID);
+		FakeLeaseRedis fake = new FakeLeaseRedis();
+		LeaseService lease = new LeaseService(fake.redis, this.properties, new FakeRenewScheduler(), "inst-a") {
+			@Override
+			public AcquireResult acquireFenced(String key, String fenceKey, Duration ttl, String owner) {
+				throw new IllegalStateException("acquire always fails");
+			}
+		};
+		List<Duration> scheduledLocal = new ArrayList<>();
+		List<Runnable> queue = new ArrayList<>();
+		ResumeService localResume = mock(ResumeService.class);
+		ConfirmGate gate = expiryGate(Runnable::run, lease,
+				(task, delay) -> {
+					scheduledLocal.add(delay);
+					queue.add(task);
+					return () -> {
+					};
+				},
+				localResume);
+
+		gate.convergeExpiredParkedFrontend(runId);
+		int guard = 0;
+		while (!queue.isEmpty() && guard++ < 1_000) {
+			queue.remove(0).run();
+		}
+
+		assertThat(scheduledLocal).hasSize(this.properties.getPark().getMaxDispatchRetries());
+		assertThat(queue).isEmpty();
+		verify(localResume, times(0)).resume(anyString());
+	}
+
 	// ── 辅助 ────────────────────────────────────────────────────────────────
+
+	@SuppressWarnings("unchecked")
+	private ConfirmGate expiryGate(Executor executor, LeaseService lease, ConfirmGate.RetryScheduler scheduler,
+			ResumeService localResume) {
+		ObjectProvider<ResumeService> localProvider = mock(ObjectProvider.class);
+		when(localProvider.getIfAvailable()).thenReturn(localResume);
+		return new ConfirmGate(this.store, this.registry, this.properties, this.cancellations, this.beacon,
+				List.of(), localProvider, executor, lease, scheduler);
+	}
+
+	private void seedExpiredFrontend(String runId, String callId) {
+		RunSnapshot snapshot = this.store.seedRun(runId, "s-" + runId);
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
+		snapshot.setStatus(RunSnapshot.SUSPENDED);
+		this.store.save(snapshot);
+		long atMs = System.currentTimeMillis() - 60_000L;
+		PendingToolCall pending = new PendingToolCall();
+		pending.setToolCallId(callId);
+		pending.setName("navigate_to");
+		pending.setType("function");
+		pending.setArguments("{}");
+		pending.setKind(PendingToolCall.KIND_FRONTEND);
+		pending.setStatus(PendingToolCall.PENDING);
+		pending.setAtMs(atMs);
+		pending.setExpiresAt(atMs + 1_000L);
+		pending.setReq(Boolean.TRUE);
+		this.store.putPending(runId, pending);
+	}
 
 	private static Prompt prompt() {
 		ToolCallingChatOptions options = ToolCallingChatOptions.builder()

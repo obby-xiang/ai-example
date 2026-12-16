@@ -9,8 +9,10 @@ import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SseChatEmitter;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.common.ErrorBodyFactory;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.i18n.LocaleContextHolder;
@@ -105,12 +107,22 @@ class ConfirmGateDeadlockResumeTest {
     private final ConfirmGate gate = new ConfirmGate(this.store, this.registry, new AiProperties(),
             this.cancellations, this.beacon, List.of(), this.provider, this.captureExecutor);
 
+    private RequestContextUtils.SafeCloseable identity;
+
+    @BeforeEach
+    void bindIdentity() {
+        this.identity = RequestContextUtils.useContext(1L, 101L);
+    }
+
     @AfterEach
     void drainDispatch() {
         // 让被捕获的触发任务跑掉（避免线程/资源残留），并把"未派发"的用例显式记下来
         synchronized (this.dispatched) {
             this.dispatched.forEach(Runnable::run);
             this.dispatched.clear();
+        }
+        if (this.identity != null) {
+            this.identity.close();
         }
     }
 
@@ -444,6 +456,8 @@ class ConfirmGateDeadlockResumeTest {
         RunSnapshot snapshot = new RunSnapshot();
         snapshot.setRunId(RUN_ID);
         snapshot.setSessionId("s-deadlock");
+        snapshot.setTenantId(1L);
+        snapshot.setUserId(101L);
         snapshot.setStatus(status);
         return snapshot;
     }

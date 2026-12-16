@@ -114,6 +114,18 @@ class StartupResumeRuntimeRecoveryTest {
     }
 
     @Test
+    void staleRunningWithoutDriverIsForceTakenOverByZombieScan() {
+        seed("run-stale-running", RunSnapshot.RUNNING, Duration.ofMinutes(10), List.of());
+
+        Map<String, Object> report = this.runner.sweep();
+
+        assertThat(resumedRunIds(report)).containsExactly("run-stale-running");
+        assertThat(resumedOutcomes(report)).containsEntry("run-stale-running", "ACCEPTED");
+        assertThat(resumed(report).get(0)).as("僵尸 RUNNING 由既有扫描强制接管，不由 ConfirmGate 强行抢租")
+                .containsEntry("zombieTakeover", true);
+    }
+
+    @Test
     void runtimeSweepKeeps180sAndSafetyGatesForNonExemptCandidates() {
         seed("run-fresh-running", RunSnapshot.RUNNING, Duration.ofSeconds(5), List.of());
         seed("run-fresh-backend", RunSnapshot.SUSPENDED, Duration.ofSeconds(5),

@@ -944,6 +944,67 @@
           "reason": "DeepSeek 独立审查 agent-1667 APPROVE（POSITIVE_RULE_DEEPSEEK_REVIEW.md，静态只读文档复审；核对全量排查证据 POSITIVE_METHODS.md 的后端 122 行/124 处与前端 0 处）；K3.1 Pro 终审 agent-1886 APPROVE（POSITIVE_RULE_K31_REVIEW.md，静态只读文档终审；§2.2 回指与存量整改尚未执行为非阻断）。本次只改规范文档，未改生产/测试代码，无编译、单元/E2E、真实服务或格式化适用项；文档本身功能逻辑无变化。node scripts/ci/check-d6-sync.mjs --standards 指纹 sha256:9a557042cda25ed73152d1d99a7d26d0e0f07fbde260d0215350828021dc6512 匹配且门禁通过，pre-commit 未绕过；暂存仅 docs/delivery/development-standards.md 与本次追加的 ledger；未执行全量 124 处后端存量整改，后续另行施工验证。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:b1e45bc17b0ea55e1c9e20e7d737b4b62fbdec8be37ab72cb0f90da5865d5f4a",
+      "status": "reviewed",
+      "reason": "本次暂存生产代码仅 backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java（+668/-324，共 16 个 hunk，已按最终暂存 blob 逐 hunk 核对），7 个测试文件按 v4 规则排除于指纹与 files 外且未纳入 ledger 覆盖范围。功能逻辑变化：1) 删除旧的 dispatchRetries AtomicInteger 与 leaseRetryChains 两套独立状态，新增统一 RetryCycle 注册表（runId/key/identity/owner/dispatchAttempts/leaseAttempts/lastOutcome/lastStatus/exhausted/ending/endingHandled/endingDone），只有外部 triggerResume(..., allowRetry=true) 在 submitLockFor(runId) 内原子替换新 Cycle，内部 lease/dispatch/前端到期回调捕获 Cycle 并核对注册表对象与所有者，旧回调失效且不清零不续命；2) 普通 IN_PROGRESS、池饱和/会话占用/取消状态未知、STATE_UNKNOWN(LEASE_UNAVAILABLE)、EXECUTOR_SATURATED/DISPATCH_FAILED/EXCEPTION 统一进入同一 dispatch 有界指数退避预算（2s→4s→…→30s×15）；RUNNING/缺失快照在同一 Cycle 有界复核不抢租不伪造 SUSPENDED，DONE/FAILED/CANCELLED 终态立即停止不复活；HELD 六拍 1/2/4/8/16/32s 后在锁内原子 LEASE→DISPATCH 交接并继续同一 dispatch 预算；前端到期处理删除独立 retryAttempt/retryParkedFrontendResume/scheduleParkedFrontendResume 等补偿在途，统一调用外部 triggerResume(runId,false,true) 并由既有 resumeOutcome 诊断返回 EXCEPTION；3) 耗尽结局 endUnresolvedStream 携带捕获 Cycle 与最后真实 lastOutcome/lastStatus，CANCEL_STATE_UNKNOWN 保持 AI_REDIS_UNAVAILABLE+CANCEL_STATE_UNKNOWN，CANCEL_FINALIZE_IN_PROGRESS 保持 AI_RESUME_FAILED+原因，其余真实原因使用既有 AI_RESUME_FAILED+真实 reason，缺失 status 不写、RUNNING 不伪造 SUSPENDED，仍只发一次中性 unconfirmed 帧、不入归档、保持 SUSPENDED/条目可恢复；4) 旧收流线性化：在 submitLockFor(runId) 内核对注册表当前 Cycle 并置 ending/endingHandled/创建 endingDone 闩锁，锁外投递与收流，finally 锁内置 ending=false 再 countDown；外部替换遇到 ending=true 先在锁外等待其完成，若新 Cycle 先替换则旧收流锁内核对后跳过；awaitEnding 使用既有 app.ai.sse.write-timeout 定时等待，超时/InterruptedException 不替换注册表、不创建或派发新 Cycle、不伪造接受或终态，返回既有 ResumeTrigger 诊断 outcome=ENDING_IN_PROGRESS 且 detail 区分 timeout/interrupted，中断恢复 interrupt 标志并记录 WARN+runId，旧 Cycle/ending 保持到实际 finally 完成，后续触发可再替换继续；5) 诊断新取值 STALE_RETRY_CYCLE、EXCEPTION、ENDING_IN_PROGRESS 经既有 resumeOutcome 返回，无 API schema、错误码或用户文案变化；6) 正常成功路径、租约/fence/续租语义、成功 done 与归档终帧、工具恰好一次边界不变。验证证据：IDEA Reformat Code 对 ConfirmGate.java 返回 ok 且暂存 diff 无变化；最终源码经 mvn -o -B -s maven-settings.xml -DskipTests compile BUILD SUCCESS（fix2-green.log 实际编译 380 生产源文件），8 类 97 tests/0 failures/0 errors（logs/fix2-green.log），新增等待超时/中断 RED 2 failures 见 logs/fix2-red.log；Checkstyle 23 项既有违规/无新增（ConfirmGate 仅既有 doSubmitDecision 51 行，未写通过）；DeepSeek 独立审查 agent-1667 与 K3.1 Pro 终审 agent-1886 APPROVED。真实 12ms 触发、真实模型/Redis/多实例/滚动/E2E 与全量测试未执行，未写成通过；未提交前运行 node scripts/ci/check-d6-sync.mjs --standards 核对最终暂存指纹，pre-commit 未绕过。",
+      "reviewedAt": "2026-12-16T22:22:00+08:00",
+      "reviewer": "agent-370 / DeepSeek/deepseek-flash（提交执行者；经独立 DeepSeek 审查 agent-1667 与 K3.1 Pro 终审 agent-1886 APPROVED）",
+      "specChanges": [
+        {
+          "change": "ConfirmGate 续跑派发状态机统一：旧 dispatchRetries AtomicInteger 与 leaseRetryChains 替换为统一 RetryCycle 注册表；IN_PROGRESS、可重试失败（POOL_SATURATED/SESSION_BUSY/CANCEL_STATE_UNKNOWN/LEASE_UNAVAILABLE）、EXECUTOR_SATURATED/DISPATCH_FAILED/EXCEPTION 统一进入同一 dispatch 有界指数退避预算；RUNNING/缺失快照同 Cycle 有界复核，终态停止不复活；HELD 六拍后原子交接 dispatch；前端到期删除独立补偿链并统一外部 triggerResume 入口。",
+          "reason": "修复确认后 12ms 立即批准触发丢失与旧 lease/dispatch 双链交错，保证单链、单预算、旧 Cycle 回调按对象身份失效且正常成功路径保持不变。",
+          "impact": "状态机与重试/并发/所有权行为变化；无 Redis 键或 TTL 结构变化，无新错误码或用户文案变化；正常成功派发、租约 fencing、工具恰好一次边界不变。"
+        },
+        {
+          "change": "耗尽结局与旧收流线性化：endUnresolvedStream 携带捕获 Cycle 并输出真实 lastOutcome/lastStatus（CANCEL_STATE_UNKNOWN 保持旧码/原因，其他用 AI_RESUME_FAILED+真实 reason，缺失不写 status，RUNNING 保持 RUNNING，不伪造终态）；submitLockFor(runId) 内核对当前 Cycle 并置 ending/endingHandled/endingDone，锁外投递，finally 复位并 countDown；外部替换遇 ending 先等其完成，新 Cycle 先替换则旧收流跳过；awaitEnding 复用 app.ai.sse.write-timeout 定时等待并响应中断。",
+          "reason": "避免旧 Cycle 过期 unconfirmed 帧与 completeSubscriptions 误伤新周期连接，同时限定外部等待上界、失败关闭不替换/不派发并保持旧 Cycle/ending 到 finally 完成。",
+          "impact": "耗尽帧 reason/status、等待超时与中断行为、锁外等待及 WARN 日志变化；每 Cycle 仍至多一帧、不写归档终帧、可恢复语义不变；外部触发超时/中断返回 ENDING_IN_PROGRESS 可重试结局，不伪造 DONE/FAILED。"
+        },
+        {
+          "change": "ResumeTrigger 诊断 outcome 新取值：STALE_RETRY_CYCLE（旧回调失效/无活动 Cycle）、EXCEPTION（外部触发异常分类）、ENDING_IN_PROGRESS（等待旧耗尽收流超时或被中断，detail 区分 timeout/interrupted）经既有 resumeOutcome 返回。",
+          "reason": "让调用方与排障可区分旧回调被替换、外部触发异常和旧收流等待有界失败，且不改变既有响应结构与用户文案。",
+          "impact": "仅既有诊断字段取值增加，无 API schema、错误码、前端协议字段或用户文案变化；例如旧回调跳过不再执行旧副作用。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java",
+          "status": "checked",
+          "reason": "按最终暂存 blob 逐 hunk（共 16 个 hunk，+668/-324）核对：移除 AtomicInteger import；将 dispatchRetries 字段替换为 RetryCycle 注册表并新增 RetryOwner/RetryCycle（含 ending/endingHandled/endingDone），删除 leaseRetryChains；前端到期 dispatchParkedFrontendResume 去掉 retryAttempt 与独立补偿方法并只调用外部 triggerResume，续跑到期调用同步更新；triggerResume 拆分外部/内部路径并新增 EndingWait/ExternalCycleStart/startExternalCycle/awaitEnding（使用 properties.getSse().getWriteTimeout() 定时等待，超时/中断返回 ENDING_IN_PROGRESS 且不替换/不派发，中断恢复标志并 WARN+runId）、handleExternalTriggerFailure、evaluateTrigger、dispatchSuspendedSnapshot、acquireLeaseAndDispatch、handleLeaseUnavailable、transitionToDispatch、handleLeaseHeld、handleSnapshotRecheck、stopCycle/stopCycleWithStatus/isCycleOwner；dispatchResume 携带 cycle、拆出 runDispatchWorker 与 handleDispatchRejection，失败路径统一 failDispatch；retryDispatch 按 Cycle 计数并耗尽时携带 Cycle 调用 endUnresolvedStream，新增 runDispatchRetry；endUnresolvedStream 锁内核对 captured Cycle 并置 ending/endingHandled/endingDone，锁外拆出 deliverUnresolvedEnding 保留真实 reason/status 与一次投递，finally 复位并 countDown；clearRunState 同步清理统一注册表；scheduleLeaseAttempt/runLeaseAttempt 按 Cycle 六拍并在第六拍交接 dispatch；handleResumeOutcome 拆出 retryOutcomeOf 纳入普通 IN_PROGRESS/LEASE_HELD_ELSEWHERE、handleOutcomeLease、runResume 拆出 invokeResume/abandonResumeForActiveLatch/handleResumeFailure 并保持异常分类与租约归还语义。IDEA Reformat Code 结果为 ok 且暂存 diff 统计不变；最终源码编译通过（commit-compile.log / fix2-green.log 实际编译 380 生产源文件）；未改其他生产文件。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "逐 hunk 核对 ConfirmGate.java 未新增依赖或工具库，复用既有 JDK/项目能力（ConcurrentHashMap、CountDownLatch.await(timeout, TimeUnit)、Duration、ObjectUtils.notEqual、StringUtils.defaultIfBlank、RunSnapshot/LeaseService/SseChatEmitter/ErrorCodes 既有路径），保持 Apache Commons/Guava/Spring 优先原则与既有公共工具写法；Maven 依赖与 pom.xml 未改。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "逐 hunk 核对新增/调整方法使用项目既有命名（isCycleOwner、getWriteTimeout 等）、显式块与空格缩进、UTF-8 文件；IDEA Reformat Code 已在提交前对 ConfirmGate.java 执行且返回 ok、暂存 diff 无变化，未使用 IDEA apply_patch，未格式化前端；编译 mvn -DskipTests compile BUILD SUCCESS 覆盖最终生产代码；无新增公共 API 或废弃 API 调用。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "逐 hunk 核对日志与异常路径：新增 awaitEnding 超时 WARN 含 runId/timeoutMs，InterruptedException catch 恢复 interrupt 标志并 WARN 含 runId/timeoutMs/Throwable；handleResumeFailure 保留 WARN/ERROR 语义并保留异常栈，旧异常与失败日志未删除或静默；无敏感信息或 Prompt/响应体打印；错误/未知结局通过 ENDING_IN_PROGRESS/真实 reason 等可观测结果返回而非包装成功，未新增异常吞噬。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "ConfirmGate 前端到期收敛后的续跑触发统一为外部 triggerResume，删除服务端独立前端到期补偿链但未改前端代码、用户文案、确认卡/筛选卡交互或 SSE 协议字段；resumeOutcome 仅新增诊断取值并经既有字段返回；既有 frontend/tests dirty、strict-boolean 未跟踪文件、plan 文档与构建产物均未暂存。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "逐 hunk 核对并发与租约：全部 RetryCycle 状态读写位于既有 strip 化 submitLockFor(runId) 临界区或对象所有权校验下；endUnresolvedStream 锁内仅做注册表核对与 ending/endingHandled/endingDone 置位，不在锁内执行 emitter/Redis I/O 或无界等待；外部等待在锁外受既有 app.ai.sse.write-timeout 定时约束并可中断，超时/中断不替换不派发；旧 Cycle/ending 保持到 finally，旧回调按对象身份失效；未新增 Redis 键、TTL、Lua、拓扑分支、线程池或配置键，未引入跨槽/无界操作，拓扑中性保持。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "未改 SSE/JSON 帧解析、模型协议编解码或字符串截断实现；unconfirmed 降级帧字段、code/reason/status 及既有 message 文案保持，新增诊断 outcome/detail 仅在既有 ResumeTrigger JSON 字段中（无截断、无代理对/字素簇处理变化）；ConfirmGate.java 保持 UTF-8 与既有格式，未新增正则或文本匹配。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "按最终暂存逐文件逐 hunk 审查 ConfirmGate.java 并核对 7 个本批测试文件（ConfirmGateDeadlockResumeTest/ConfirmGateLeaseTest/ConfirmGateRecoveryNotificationTest/ParkedFrontendExpiryTest/ResumeDispatchExhaustionEndingTest/ResumeDispatchRetryTest/StartupResumeRuntimeRecoveryTest）新增与更新断言；DeepSeek 独立审查 agent-1667 APPROVE、K3.1 Pro 独立终审 agent-1886 APPROVE（K31_CODE_REVIEW_FIX2.md）；RED logs/fix2-red.log 保留 2 个等待超时/中断目标失败，GREEN logs/fix2-green.log 8 类 97 tests/0 failures/0 errors，新测试类 logs/fix2-green-newtest.log 10/10 且含 timeout/interrupted WARN；mvn -DskipTests compile BUILD SUCCESS 且 fix2-green.log 实际编译 380 生产源文件；Checkstyle 23 项既有违规/无新增违规（ConfirmGate 仅既有 doSubmitDecision 51 行，未写通过）；IDEA Reformat Code ConfirmGate 无 diff；真实 12ms 触发/真实模型/真实 Redis/多实例/滚动/E2E/全量测试未执行，未写成通过；暂存仅 ConfirmGate.java、7 个测试及本 ledger，frontend dirty、规范 plan、构建产物未纳入；提交前运行 node scripts/ci/check-d6-sync.mjs --standards 并走 pre-commit 不绕过。"
+        }
+      }
     }
   ]
 }
