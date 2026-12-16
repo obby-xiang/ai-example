@@ -61,7 +61,7 @@ class DefinitionFieldOptionSourceTest {
 	}
 
 	@Test
-	void unknownDefinitionReturnsRealEmptyWithoutWarning() {
+	void unknownDefinitionReturnsRealEmptyAndLogsWarnWithThrowable() {
 		when(this.definitions.findByCode("UNKNOWN")).thenThrow(
 				com.example.configmgr.common.ResourceNotFoundException.of("Configuration definition", "UNKNOWN"));
 		Logger logger = (Logger) LoggerFactory.getLogger(FormOptionSource.DefinitionFieldOptionSource.class);
@@ -70,7 +70,15 @@ class DefinitionFieldOptionSourceTest {
 		logger.addAppender(logs);
 		try {
 			assertThat(this.source.options("UNKNOWN")).isEmpty();
-			assertThat(logs.list).isEmpty();
+			assertThat(logs.list).hasSize(1);
+			ILoggingEvent event = logs.list.getFirst();
+			assertThat(event.getLevel()).isEqualTo(Level.WARN);
+			assertThat(event.getFormattedMessage()).contains("sourceId=definition_fields")
+				.contains("parentValueLength=" + "UNKNOWN".length())
+				.doesNotContain("UNKNOWN");
+			assertThat(event.getThrowableProxy()).isNotNull();
+			assertThat(event.getThrowableProxy().getClassName())
+				.isEqualTo(com.example.configmgr.common.ResourceNotFoundException.class.getName());
 		}
 		finally {
 			logger.detachAppender(logs);

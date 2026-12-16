@@ -78,6 +78,8 @@ public interface FormOptionSource {
             try {
                 definition = this.definitionService.findByCode(parentValue);
             } catch (ResourceNotFoundException ex) {
+                log.warn("form option source definition not found sourceId={} parentValueLength={}", ID,
+                        StringUtils.length(parentValue), ex);
                 return List.of();
             } catch (RuntimeException ex) {
                 LogThrottler.warn(log, "form-option-source:definition_fields",

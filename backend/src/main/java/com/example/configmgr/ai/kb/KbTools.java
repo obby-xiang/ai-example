@@ -107,8 +107,9 @@ public class KbTools {
         return new IllegalStateException(UNAVAILABLE_TEXT);
     }
 
-    private static IllegalStateException incomplete(String operation) {
-        log.error("{} failed", operation);
+    private IllegalStateException incomplete(String operation) {
+        KbStatus status = this.kbService.status();
+        log.error("{} failed (kb index ready={} lastError={})", operation, status.ready(), status.lastError());
         return new IllegalStateException(INCOMPLETE_TEXT);
     }
 

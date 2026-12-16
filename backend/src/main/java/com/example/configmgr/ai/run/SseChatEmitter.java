@@ -1182,7 +1182,8 @@ public class SseChatEmitter {
     private void forceWakeResubscribe(long now, long from, long head) {
         TenantUser identity = deliveryIdentity();
         if (identity == null) {
-            warnOnce(this.identityFailureWarned, "frame wake force skipped runId={} (identity unconfirmed)", this.runId);
+            warnOnce(this.identityFailureWarned, "frame wake force skipped runId={} (identity unconfirmed)",
+                    "frame wake force skipped runId={} (identity unconfirmed) (already warned)", this.runId);
             return;
         }
         this.lastForceResubscribeAtMs.set(now);
@@ -1192,7 +1193,8 @@ public class SseChatEmitter {
             installed = this.wakeListener != null
                     && this.wakeListener.resubscribe(this.runId, this.wakeTarget);
         } catch (Exception ex) {
-            warnOnce(this.wakeSubscriptionWarned, "frame wake force failed runId={}", this.runId, ex);
+            warnOnce(this.wakeSubscriptionWarned, "frame wake force failed runId={}",
+                    "frame wake force failed runId={} (already warned)", this.runId, ex);
             installed = false;
         }
         if (installed) {
@@ -1257,7 +1259,10 @@ public class SseChatEmitter {
     private void reconcileArchive() {
         TenantUser identity = deliveryIdentity();
         if (identity == null) {
-            warnOnce(this.identityFailureWarned, "archive reconcile skipped runId={} (identity unconfirmed, retry next window)", this.runId);
+            warnOnce(this.identityFailureWarned,
+                    "archive reconcile skipped runId={} (identity unconfirmed, retry next window)",
+                    "archive reconcile skipped runId={} (identity unconfirmed, retry next window) (already warned)",
+                    this.runId);
             return;
         }
         try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
@@ -1463,7 +1468,8 @@ public class SseChatEmitter {
                 listener.unregister(this.runId, this.wakeTarget);
             } catch (Exception ex) {
                 // 退订失败不改变语义（唤醒只是"补帧优化"，读侧仍按 ?lastSeq 重挂兜底），只留痕。
-                warnOnce(this.wakeSubscriptionWarned, "frame wake unsubscribe failed runId={}", this.runId, ex);
+                warnOnce(this.wakeSubscriptionWarned, "frame wake unsubscribe failed runId={}",
+                        "frame wake unsubscribe failed runId={} (already warned)", this.runId, ex);
             }
         }
     }
@@ -1495,14 +1501,18 @@ public class SseChatEmitter {
             // 身份不可确认 ⇒ 不登记（没有可判定的身份频道，调用方下一拍/重挂重试）。
             this.wakeRegistered.set(false);
             recordWakeSubscribeFailure();
-            warnOnce(this.identityFailureWarned, "frame wake subscribe skipped runId={} (identity unconfirmed, retry next tick)", this.runId);
+            warnOnce(this.identityFailureWarned,
+                    "frame wake subscribe skipped runId={} (identity unconfirmed, retry next tick)",
+                    "frame wake subscribe skipped runId={} (identity unconfirmed, retry next tick) (already warned)",
+                    this.runId);
             return;
         }
         boolean registered;
         try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
             registered = listener.isRegistered(this.runId, this.wakeTarget);
         } catch (Exception ex) {
-            warnOnce(this.wakeSubscriptionWarned, "frame wake subscribe failed runId={}", this.runId, ex);
+            warnOnce(this.wakeSubscriptionWarned, "frame wake subscribe failed runId={}",
+                    "frame wake subscribe failed runId={} (already warned)", this.runId, ex);
             registered = false;
         }
         if (!registered) {
@@ -1627,7 +1637,9 @@ public class SseChatEmitter {
                             plan.staged(), sub.isReplayActive());
                 }
                 if (plan.degraded()) {
-                    warnOnce(this.replayDegradedWarned, "replay degraded runId={} terminal={} lastSeq={} staged={} (typed error then close, not normal empty replay)",
+                    warnOnce(this.replayDegradedWarned,
+                            "replay degraded runId={} terminal={} lastSeq={} staged={} (typed error then close, not normal empty replay)",
+                            "replay degraded runId={} terminal={} lastSeq={} staged={} (typed error then close, not normal empty replay) (already warned)",
                             this.runId, sub.terminalExpected, lastSeq, plan.staged());
                     finishDegradedReplay(sub, plan);
                 } else {
@@ -1935,8 +1947,10 @@ public class SseChatEmitter {
             synchronized (this.emitLock) {
                 plan = applyReplayStartLocked(sub, start, startCursor);
                 if (plan.degraded()) {
-                    warnOnce(this.replayDegradedWarned, "replay degraded runId={} lastSeq={} staged={} (typed error then close, not normal empty replay)", this.runId,
-                            lastSeq, plan.staged());
+                    warnOnce(this.replayDegradedWarned,
+                            "replay degraded runId={} lastSeq={} staged={} (typed error then close, not normal empty replay)",
+                            "replay degraded runId={} lastSeq={} staged={} (typed error then close, not normal empty replay) (already warned)",
+                            this.runId, lastSeq, plan.staged());
                     finishDegradedReplay(sub, plan);
                     return plan;
                 }
@@ -2064,7 +2078,10 @@ public class SseChatEmitter {
         try {
             typed = this.frames.readFromWithStatus(this.runId, afterSeq, REPLAY_PAGE_FRAMES);
         } catch (RuntimeException ex) {
-            warnOnce(this.replayReadFailureWarned, "replay compat reader failed runId={} afterSeq={} (closing stream degraded)", this.runId, afterSeq, ex);
+            warnOnce(this.replayReadFailureWarned,
+                    "replay compat reader failed runId={} afterSeq={} (closing stream degraded)",
+                    "replay compat reader failed runId={} afterSeq={} (closing stream degraded) (already warned)",
+                    this.runId, afterSeq, ex);
             return new ReplayStart(List.of(), null, true, meta);
         }
         if (typed == null) {
@@ -2088,7 +2105,10 @@ public class SseChatEmitter {
         try {
             meta = this.frames.replayMeta(this.runId, afterSeq);
         } catch (RuntimeException ex) {
-            warnOnce(this.replayReadFailureWarned, "replay metadata probe failed runId={} afterSeq={} (treating as degraded)", this.runId, afterSeq, ex);
+            warnOnce(this.replayReadFailureWarned,
+                    "replay metadata probe failed runId={} afterSeq={} (treating as degraded)",
+                    "replay metadata probe failed runId={} afterSeq={} (treating as degraded) (already warned)",
+                    this.runId, afterSeq, ex);
             meta = new FrameStore.ReadResult(List.of(), true, false, 0L, 0L);
         }
         if (meta == null) {
@@ -2098,7 +2118,10 @@ public class SseChatEmitter {
         try {
             raw = this.frames.readRawFrom(this.runId, afterSeq, REPLAY_PAGE_FRAMES);
         } catch (RuntimeException ex) {
-            warnOnce(this.replayReadFailureWarned, "replay raw page read failed runId={} afterSeq={} (falling back to typed reader)", this.runId, afterSeq, ex);
+            warnOnce(this.replayReadFailureWarned,
+                    "replay raw page read failed runId={} afterSeq={} (falling back to typed reader)",
+                    "replay raw page read failed runId={} afterSeq={} (falling back to typed reader) (already warned)",
+                    this.runId, afterSeq, ex);
             raw = List.of();
         }
         if (raw == null) {
@@ -2310,11 +2333,11 @@ public class SseChatEmitter {
      * <p>被丢掉的回放帧会在 seq 序列上留下洞，客户端会看到"跳号"；首次必须留一条 WARN
      * （带 type/seq 与"seq hole possible"），后续同类丢弃按稳定类别限频，避免逐帧刷屏。
      */
-    private void warnOnce(AtomicBoolean flag, String message, Object... arguments) {
+    private void warnOnce(AtomicBoolean flag, String message, String repeatMessage, Object... arguments) {
         if (flag.compareAndSet(false, true)) {
             log.warn(message, arguments);
         } else if (LogSampling.canAcquire("sse-warn-once-repeat")) {
-            log.warn(message + " (already warned)", arguments);
+            log.warn(repeatMessage, arguments);
         }
     }
 
@@ -2486,7 +2509,10 @@ public class SseChatEmitter {
             }
         } catch (RuntimeException ex) {
             // I-minor：续读异常不得逃出 drain（那会静默停在半途）；按读降级收流。
-            warnOnce(this.replayReadFailureWarned, "replay continuation failed runId={} from={} (closing stream degraded)", this.runId, from, ex);
+            warnOnce(this.replayReadFailureWarned,
+                    "replay continuation failed runId={} from={} (closing stream degraded)",
+                    "replay continuation failed runId={} from={} (closing stream degraded) (already warned)",
+                    this.runId, from, ex);
             degraded = true;
         }
         return new ReplayPage(rawPage, typed, last, degraded, tailConfirmed, trimmed, trimFrom, trimTo);
@@ -3272,6 +3298,8 @@ public class SseChatEmitter {
         if (scan == ArchiveScan.UNKNOWN) {
             warnOnce(this.replayReadFailureWarned, "resume tool_start replay skipped: event log paging probe incomplete/degraded "
                             + "runId={} toolCallId={} (incomplete read != absent, not replaying)",
+                    "resume tool_start replay skipped: event log paging probe incomplete/degraded "
+                            + "runId={} toolCallId={} (incomplete read != absent, not replaying) (already warned)",
                     this.runId, toolCallId);
             return false;
         }
@@ -3296,6 +3324,8 @@ public class SseChatEmitter {
         if (scan == ArchiveScan.UNKNOWN) {
             warnOnce(this.replayToolResultReadFailureWarned, "resume tool_result probe incomplete/degraded "
                             + "runId={} toolCallId={} (incomplete read != absent, not replaying)",
+                    "resume tool_result probe incomplete/degraded "
+                            + "runId={} toolCallId={} (incomplete read != absent, not replaying) (already warned)",
                     this.runId, toolCallId);
         }
         return switch (scan) {
@@ -5872,7 +5902,10 @@ public class SseChatEmitter {
         }
         TenantUser identity = deliveryIdentity();
         if (identity == null) {
-            warnOnce(this.identityFailureWarned, "frame wake publish skipped runId={} seq={} (identity unconfirmed; no bare-run channel)", this.runId, seq);
+            warnOnce(this.identityFailureWarned,
+                    "frame wake publish skipped runId={} seq={} (identity unconfirmed; no bare-run channel)",
+                    "frame wake publish skipped runId={} seq={} (identity unconfirmed; no bare-run channel) (already warned)",
+                    this.runId, seq);
             return;
         }
         try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
@@ -5912,7 +5945,10 @@ public class SseChatEmitter {
         // 身份不可确认 ⇒ 本拍不读归档：下一次唤醒或客户端重挂会补上。
         TenantUser identity = deliveryIdentity();
         if (identity == null) {
-            warnOnce(this.identityFailureWarned, "frame wake padding skipped runId={} (identity unconfirmed, retry next tick)", this.runId);
+            warnOnce(this.identityFailureWarned,
+                    "frame wake padding skipped runId={} (identity unconfirmed, retry next tick)",
+                    "frame wake padding skipped runId={} (identity unconfirmed, retry next tick) (already warned)",
+                    this.runId);
             return;
         }
         try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
@@ -6057,7 +6093,10 @@ public class SseChatEmitter {
         try {
             raw = this.frames.readRawFrom(this.runId, from, limit);
         } catch (RuntimeException ex) {
-            warnOnce(this.wakeReadFailureWarned, "wake padding raw read failed runId={} from={} (not padded this tick; next wake/reattach covers)", this.runId, from, ex);
+            warnOnce(this.wakeReadFailureWarned,
+                    "wake padding raw read failed runId={} from={} (not padded this tick; next wake/reattach covers)",
+                    "wake padding raw read failed runId={} from={} (not padded this tick; next wake/reattach covers) (already warned)",
+                    this.runId, from, ex);
             raw = List.of();
         }
         if (CollectionUtils.isNotEmpty(raw)) {
@@ -6067,7 +6106,10 @@ public class SseChatEmitter {
         try {
             typed = this.frames.readFrom(this.runId, from, limit);
         } catch (RuntimeException ex) {
-            warnOnce(this.wakeReadFailureWarned, "wake padding delta read failed runId={} from={} (not padded this tick)", this.runId, from, ex);
+            warnOnce(this.wakeReadFailureWarned,
+                    "wake padding delta read failed runId={} from={} (not padded this tick)",
+                    "wake padding delta read failed runId={} from={} (not padded this tick) (already warned)",
+                    this.runId, from, ex);
             return new WakePage(List.of(), 0);
         }
         List<WakeFrame> out = new ArrayList<>(typed.size());
@@ -6238,7 +6280,10 @@ public class SseChatEmitter {
             return null;
         }
         if (this.store == null) {
-            warnOnce(this.identityFailureWarned, "SSE delivery identity unconfirmed runId={} (no run store; lightweight legacy is disabled)", this.runId);
+            warnOnce(this.identityFailureWarned,
+                    "SSE delivery identity unconfirmed runId={} (no run store; lightweight legacy is disabled)",
+                    "SSE delivery identity unconfirmed runId={} (no run store; lightweight legacy is disabled) (already warned)",
+                    this.runId);
             return null;
         }
         try {
@@ -6258,7 +6303,10 @@ public class SseChatEmitter {
             // 没有提示则由调用方按身份不可确认处理（不写任何身份键）。
             long backoffMs = recordIdentityReadFailure();
             warnOnce(this.identityFailureWarned, "SSE delivery identity read failed runId={} (no cache, retry in {}ms; "
-                    + "using explicit request identity this tick)", this.runId, backoffMs, ex);
+                            + "using explicit request identity this tick)",
+                    "SSE delivery identity read failed runId={} (no cache, retry in {}ms; "
+                            + "using explicit request identity this tick) (already warned)",
+                    this.runId, backoffMs, ex);
             return hint;
         }
     }
@@ -6330,7 +6378,10 @@ public class SseChatEmitter {
                 if (identity == null && !sub.hasIdentityDegradedFrame()) {
                     // 队列里若还有"无法归档的终结局"（帧级 identityDegraded），放行写出链，
                     // 让客户端至少拿到 typed error 而不是无说明的断连。
-                    warnOnce(this.identityFailureWarned, "identity unconfirmed before delivery runId={} (disconnect; client reattach replays)", this.runId);
+                    warnOnce(this.identityFailureWarned,
+                            "identity unconfirmed before delivery runId={} (disconnect; client reattach replays)",
+                            "identity unconfirmed before delivery runId={} (disconnect; client reattach replays) (already warned)",
+                            this.runId);
                     evict(sub, "identity unconfirmed before delivery");
                     return;
                 }
@@ -6479,7 +6530,8 @@ public class SseChatEmitter {
         } catch (RuntimeException ex) {
             // 提交阶段异常（非池拒绝）：本次写不会发生，必须复位写在飞标志并摘除，避免"永不 complete"。
             releaseWriteSlotIfNeverStarted(sub, started);
-            warnOnce(this.asyncWriteSubmitWarned, "async write submit failed runId={} (subscriber evicted)", this.runId, ex);
+            warnOnce(this.asyncWriteSubmitWarned, "async write submit failed runId={} (subscriber evicted)",
+                    "async write submit failed runId={} (subscriber evicted) (already warned)", this.runId, ex);
             evict(sub, "async write submit failed");
             finishDrain(sub);
         }
@@ -6496,7 +6548,10 @@ public class SseChatEmitter {
         }
         TenantUser writeIdentity = deliveryIdentity();
         if (writeIdentity == null && !frame.identityDegraded && !sub.hasIdentityDegradedFrame()) {
-            warnOnce(this.identityFailureWarned, "identity unconfirmed before write runId={} (disconnect; client reattach replays)", this.runId);
+            warnOnce(this.identityFailureWarned,
+                    "identity unconfirmed before write runId={} (disconnect; client reattach replays)",
+                    "identity unconfirmed before write runId={} (disconnect; client reattach replays) (already warned)",
+                    this.runId);
             evict(sub, "identity unconfirmed before write");
             finishDrain(sub);
             return;

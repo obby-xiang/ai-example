@@ -2,6 +2,7 @@ package com.example.configmgr.ai.tool;
 
 import com.example.configmgr.ai.config.AiJsonUtils;
 import com.fasterxml.jackson.databind.JsonNode;
+import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 
 import java.util.LinkedHashMap;
@@ -38,6 +39,7 @@ import java.util.Map;
  * {@code preview} 头部分片；{@code noticeCode} 只用于帧级展示，不进模型侧 marker），
  * 既不破坏解析、又让模型知道"还有更多"。
  */
+@Slf4j
 public final class TruncationContract {
 
     /**
@@ -123,6 +125,8 @@ public final class TruncationContract {
             JsonNode node = AiJsonUtils.OBJECT_MAPPER.readTree(text);
             return node != null && node.isContainerNode();
         } catch (Exception ex) {
+            log.warn("structured tool result detection failed; treating as plain text textLength={}",
+                    StringUtils.length(text), ex);
             return false;
         }
     }
@@ -164,6 +168,9 @@ public final class TruncationContract {
             return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(marker);
         } catch (Exception ex) {
             // 只有 String/Integer/Boolean，序列化不可能失败；兜底给一份最小合法 JSON
+            log.warn("truncation marker serialization failed; using minimal JSON marker originalChars={} "
+                            + "returnedChars={} previewLength={} noticeLength={}", originalChars, returnedChars,
+                    StringUtils.length(preview), StringUtils.length(notice), ex);
             return "{\"truncated\":true,\"strategy\":\"head\",\"originalChars\":" + originalChars
                     + ",\"returnedChars\":" + returnedChars + ",\"notice\":\"结果已截断\",\"preview\":\"\"}";
         }

@@ -368,8 +368,8 @@ function assertUnknownTerminalInvariant(part: ToolPart): void {
     return
   }
   console.error(
-    `[B3-3a X1] unknown tool part must not have requiresAction=true (toolCallId=${part.toolCallId}); `
-    + 'suspended projection skipped this part'
+    '[B3-3a X1] unknown tool part must not have requiresAction=true; suspended projection skipped this part',
+    { toolCallId: part.toolCallId }
   )
 }
 

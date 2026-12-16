@@ -452,7 +452,7 @@ export function warnAiRegionAudit(targets?: readonly AiRegionAuditTarget[]): AiR
                 continue
             }
             warnedAuditKeys.add(key)
-            console.warn(`[ai-region-audit] ${issue.code}: ${issue.detail}`)
+            console.warn('[ai-region-audit]', issue.code, issue.detail)
         }
     }
     return issues

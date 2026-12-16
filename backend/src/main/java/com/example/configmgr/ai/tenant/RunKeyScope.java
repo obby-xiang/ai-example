@@ -1,5 +1,6 @@
 package com.example.configmgr.ai.tenant;
 
+import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.Strings;
 
@@ -27,6 +28,7 @@ import org.apache.commons.lang3.Strings;
  * {@code <tenantId>:<userId>} 身份段的键都返回 {@code null}（"无归属"）—— 判据退化比猜一个身份安全。
  * 需要按记录恢复身份的路径一律先取复合索引成员（{@link #parseIndexMember(String)}）再 {@code useContext}。
  */
+@Slf4j
 public final class RunKeyScope {
 
     /**
@@ -142,6 +144,8 @@ public final class RunKeyScope {
             long userId = Long.parseLong(userText);
             return new IndexRef(tenantId, userId, runId);
         } catch (NumberFormatException ex) {
+            log.warn("run key index member has a non-numeric identity; treating as unowned memberLength={}",
+                    StringUtils.length(member), ex);
             return null;
         }
     }
@@ -181,6 +185,8 @@ public final class RunKeyScope {
             long userId = Long.parseLong(StringUtils.substringAfter(numbers, ":"));
             return new RunRef(tenantId, userId, runId);
         } catch (NumberFormatException ex) {
+            log.warn("run scoped key has a non-numeric identity tag; treating as unowned prefixLength={} "
+                    + "keyLength={}", StringUtils.length(prefix), StringUtils.length(key), ex);
             return null;
         }
     }

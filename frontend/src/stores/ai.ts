@@ -8724,7 +8724,7 @@ export const useAiStore = defineStore('ai', {
                     } else {
                         // 旧快照没有协议序号：保守落在尾部事件之前，并留下可观测的恢复缺口。
                         host.recoveryGap = true
-                        console.warn(`[ai] pending snapshot order unavailable: runId=${runId}, toolCallId=${entry.toolCallId}`)
+                        console.warn('[ai] pending snapshot order unavailable', { runId, toolCallId: entry.toolCallId })
                     }
                     host.parts.splice(insertAt, 0, created)
                     host.parts.forEach((part, seg) => {
@@ -12124,7 +12124,7 @@ export const useAiStore = defineStore('ai', {
                 // （parts.ts:199 投影含 reason）滞留旧值，违背「parts 唯一真值、投影由 deriveProjections 派生」契约。
                 deriveProjections(host)
             } else if (import.meta.env.DEV) {
-                console.warn(`[B4-4 A4'] cancel backfill failed: no tool part found for toolCallId=${toolCallId}; reason not persisted (no new part created)`)
+                console.warn("[B4-4 A4'] cancel backfill failed: no tool part found for toolCallId; reason not persisted (no new part created)", toolCallId)
             }
         },
 

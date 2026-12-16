@@ -329,6 +329,7 @@ public class ToolRegistry implements SmartInitializingSingleton {
         try {
             return ClassUtils.forName(className, ToolRegistry.class.getClassLoader());
         } catch (ClassNotFoundException | LinkageError e) {
+            log.warn("could not resolve class for declared bean type className={}", className, e);
             return null;
         }
     }

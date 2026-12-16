@@ -15,6 +15,8 @@ import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -59,6 +61,8 @@ public record ToolResultEnvelope(@JsonProperty("ok") boolean ok, @JsonProperty("
                                  @JsonProperty("returnedChars") int returnedChars,
                                  @JsonProperty("notice") String notice,
                                  @JsonProperty("targetStatus") TargetStatus targetStatus) {
+
+    private static final Logger log = LoggerFactory.getLogger(ToolResultEnvelope.class);
 
     public ToolResultEnvelope {
         targetStatus = targetStatus == null ? (target == null ? TargetStatus.MISSING : TargetStatus.PRESENT) : targetStatus;
@@ -223,6 +227,8 @@ public record ToolResultEnvelope(@JsonProperty("ok") boolean ok, @JsonProperty("
             }
             return new TargetRead(TargetStatus.PRESENT, target);
         } catch (Exception ex) {
+            log.warn("tool result target arguments parse failed; marking target invalid argumentsLength={}",
+                    StringUtils.length(argumentsJson), ex);
             return new TargetRead(TargetStatus.INVALID, Map.of());
         }
     }

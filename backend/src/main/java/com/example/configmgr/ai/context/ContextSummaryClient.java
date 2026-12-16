@@ -263,18 +263,18 @@ public final class ContextSummaryClient implements RollingSummarizer.Summarizer 
         this.executor.shutdown();
         try {
             if (!this.executor.awaitTermination(SHUTDOWN_WAIT_SECONDS, TimeUnit.SECONDS)) {
-                cancelUnfinished("timeout");
+                cancelUnfinished("timeout", null);
             }
         } catch (InterruptedException ex) {
             try {
-                cancelUnfinished("interrupted");
+                cancelUnfinished("interrupted", ex);
             } finally {
                 Thread.currentThread().interrupt();
             }
         }
     }
 
-    private void cancelUnfinished(String reason) {
+    private void cancelUnfinished(String reason, Throwable cause) {
         int active = this.executor.getActiveCount();
         List<Runnable> queued = this.executor.shutdownNow();
         for (Runnable task : queued) {
@@ -282,8 +282,13 @@ public final class ContextSummaryClient implements RollingSummarizer.Summarizer 
                 future.cancel(true);
             }
         }
-        log.warn("summary executor cancelled unfinished tasks (reason={} queued={} active={} terminated={})", reason,
-                queued.size(), active, this.executor.isTerminated());
+        if (cause == null) {
+            log.warn("summary executor cancelled unfinished tasks (reason={} queued={} active={} terminated={})", reason,
+                    queued.size(), active, this.executor.isTerminated());
+        } else {
+            log.warn("summary executor cancelled unfinished tasks (reason={} queued={} active={} terminated={})", reason,
+                    queued.size(), active, this.executor.isTerminated(), cause);
+        }
     }
 
     /**

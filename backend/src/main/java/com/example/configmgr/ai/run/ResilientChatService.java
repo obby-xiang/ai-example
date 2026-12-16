@@ -3871,7 +3871,7 @@ public class ResilientChatService {
         String message = messageFor(code);
         // 日志只记上游 HTTP 状态或异常类名；用户面（error 帧）与快照只拿白名单短句
         log.error("AI turn failed runId={} sessionId={} attempt={} code={}: {}", runId, sessionId, attempts, code,
-                describeForLog(violation));
+                describeForLog(violation), violation);
         RunSnapshot snapshot = this.store.get(runId);
         List<Message> failureHistory = snapshot == null ? null
                 : failureHistory(snapshot, accumulator.unpersistedText(), accumulator.unpersistedReasoning(), code, message);

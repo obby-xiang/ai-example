@@ -364,9 +364,11 @@ describe('ExportFilterFields', () => {
   it('选项加载连续失败时每次都产生安全诊断（不受同 key 去重影响）', async () => {
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
     try {
+      const offline1 = new Error('offline-1')
+      const offline2 = new Error('offline-2')
       optionApi.list
-          .mockRejectedValueOnce(new Error('offline-1'))
-          .mockRejectedValueOnce(new Error('offline-2'))
+          .mockRejectedValueOnce(offline1)
+          .mockRejectedValueOnce(offline2)
       const wrapper = mount(ExportFilterFields, {
         props: {
           schema: [{
@@ -387,13 +389,25 @@ describe('ExportFilterFields', () => {
       await flushPromises()
       expect(optionApi.list).toHaveBeenCalledTimes(2)
 
-      const diagnostics = errorSpy.mock.calls
-          .filter((call) => call[0] === '[ui] caught error')
-          .map((call) => call[1] as Record<string, unknown>)
+      const caughtCalls = errorSpy.mock.calls.filter((call) => call[0] === '[ui] caught error')
+      const diagnostics = caughtCalls.map((call) => call[1] as Record<string, unknown>)
+      expect(caughtCalls).toHaveLength(2)
       expect(diagnostics).toHaveLength(2)
+      expect(diagnostics[0]?.message).toBe('offline-1')
+      expect(diagnostics[1]?.message).toBe('offline-2')
+      expect(caughtCalls.every((call) => call[1] !== offline1 && call[1] !== offline2
+        && !(call[1] instanceof Error))).toBe(true)
+      expect(caughtCalls.some((call) => call.includes(offline1) || call.includes(offline2))).toBe(false)
       for (const projection of diagnostics) {
         expect(projection.name).toBe('Error')
-        expect(projection).not.toHaveProperty('message')
+        expect(projection).not.toBeInstanceOf(Error)
+        expect(typeof projection.message).toBe('string')
+        expect(projection.message).not.toMatch(/file:\/\/|https?:\/\/|[A-Za-z]:[\\/]/)
+        if (typeof projection.stack === 'string') {
+          expect(projection.stack).not.toContain('file://')
+          expect(projection.stack).not.toMatch(/[A-Za-z]:[\\/]/)
+          expect(projection.stack).not.toMatch(/(^|\s)\/(?:[^/\s)]+\/)+/)
+        }
       }
     } finally {
       errorSpy.mockRestore()

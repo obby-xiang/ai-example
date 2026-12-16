@@ -62,7 +62,7 @@ function readBodyField(body: unknown, key: 'code' | 'message'): string | null {
 
 /** 诊断面：技术细节只进 console，不进用户可见串（A10 R-06）。 */
 function logDiagnostic(stage: string, detail: Record<string, unknown>, error?: unknown): void {
-  console.warn(`[http] ${stage}`, detail)
+  console.warn('[http]', stage, detail)
   if (error !== undefined) {
     logCaughtError(error, `http:${stage}`)
   }

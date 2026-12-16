@@ -269,7 +269,8 @@ describe('B-06：运行期结构审计（root / 空区域 / ref 重复 / 缺可�
       aiSnapshot({})
       aiSnapshot({})
       expect(warn).toHaveBeenCalledTimes(1)
-      expect(String(warn.mock.calls[0]?.[0] ?? '')).toContain('missing-name')
+      expect(warn.mock.calls[0]?.[0]).toBe('[ai-region-audit]')
+      expect(String(warn.mock.calls[0]?.[1] ?? '')).toContain('missing-name')
     } finally {
       warn.mockRestore()
     }

@@ -139,7 +139,7 @@ public class ListTasksResultViewProvider implements ToolResultViewProvider {
             if (!trimmed.startsWith(AiTools.LIST_TASKS_ROW_PREFIX)) {
                 continue;
             }
-            Map<String, Object> row = parseRow(trimmed);
+            Map<String, Object> row = parseRow(toolCallId, trimmed);
             if (row.isEmpty()) {
                 if (log.isDebugEnabled()) {
                     log.debug("list_tasks history result row format is unparseable (no view this turn; card shows raw text) toolCallId={}",
@@ -165,7 +165,7 @@ public class ListTasksResultViewProvider implements ToolResultViewProvider {
     /**
      * 一行结果原文 → 视图行：{@code - #7 [EXPORT] 标题 步骤:SELECT_DEFS 状态:ACTIVE}。
      */
-    private static Map<String, Object> parseRow(String line) {
+    private static Map<String, Object> parseRow(String toolCallId, String line) {
         int prefixLength = AiTools.LIST_TASKS_ROW_PREFIX.length();
         int statusAt = line.lastIndexOf(AiTools.LIST_TASKS_STATUS_TOKEN);
         int stepAt = line.lastIndexOf(AiTools.LIST_TASKS_STEP_TOKEN);
@@ -191,6 +191,8 @@ public class ListTasksResultViewProvider implements ToolResultViewProvider {
         try {
             taskId = Long.parseLong(id);
         } catch (NumberFormatException ex) {
+            log.warn("list_tasks history result row has a non-numeric task id (row skipped) toolCallId={} "
+                    + "idLength={} lineLength={}", toolCallId, StringUtils.length(id), StringUtils.length(line), ex);
             return Map.of();
         }
         Map<String, Object> row = new LinkedHashMap<>();

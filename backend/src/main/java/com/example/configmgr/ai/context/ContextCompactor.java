@@ -365,13 +365,15 @@ public final class ContextCompactor {
                 default -> ActionResult.of(clear, ContextTrigger.Level.L1, REASON_L1, summaryState[0]);
             };
         } catch (HalfOpenReservationException ex) {
+            log.warn("context compaction skipped: half-open reservation unavailable sessionId={} runId={} "
+                    + "reason={}", request.sessionId(), request.runId(), REASON_CIRCUIT_OPEN, ex);
             return ActionResult.early(noopPlan(request, summaryState[0], before, decisionContext.decision(),
                     REASON_CIRCUIT_OPEN));
         } catch (RuntimeException ex) {
             ContextState state = summaryState[0];
             if (summaryAttempted[0]) {
                 return ActionResult.early(failurePlan(request, state, before, decisionContext.decision(),
-                        REASON_SUMMARY_FAILED));
+                        REASON_SUMMARY_FAILED, ex));
             }
             // L1/L3 本地动作抛错：没有摘要尝试 ⇒ 不碰熔断
             log.warn("context compaction planning failed sessionId={} runId={} (history unchanged)", request.sessionId(),
@@ -702,11 +704,12 @@ public final class ContextCompactor {
     }
 
     private void logCommit(Request request, Plan plan, String eventId) {
+        String ratio = String.format(Locale.ROOT, "%.3f", plan.decision().ratio());
         log.info("context compacted sessionId={} runId={} level={} eventId={} cause={} anchor={} before={} after={} "
                         + "turns={} lostTokens={} clearedPairs={} summaryChars={} reason={} ratio={}", request.sessionId(),
                 request.runId(), plan.action().wire(), eventId, request.cause(), request.anchorToolCallId(),
                 plan.before(), plan.after(), plan.turns(), plan.lostTokens(), plan.clear().cleared().size(),
-                plan.summaryChars(), plan.reason(), String.format(Locale.ROOT, "%.3f", plan.decision().ratio()));
+                plan.summaryChars(), plan.reason(), ratio);
         // 压缩是"这一轮为什么变了/省了多少"的唯一解释项（与上面那行同源，字段可聚合）
         AiTrace.eventOn(request.runId(), request.sessionId(), "compaction", "level", plan.action().wire(),
                 "reason", plan.reason(), "before", plan.before(), "after", plan.after(), "savedTokens",
@@ -816,9 +819,9 @@ public final class ContextCompactor {
     private Plan noopPlan(Request request, ContextState state, int before, ContextTrigger.Decision decision,
                           String reason) {
         if (log.isDebugEnabled()) {
+            String ratio = String.format(Locale.ROOT, "%.3f", decision.ratio());
             log.debug("context compaction skipped sessionId={} runId={} reason={} limit={} ratio={}", request.sessionId(),
-                    request.runId(), reason, decision.limitTokens(), String.format(Locale.ROOT, "%.3f",
-                            decision.ratio()));
+                    request.runId(), reason, decision.limitTokens(), ratio);
         }
         return new Plan(state, ContextTrigger.Level.NONE, ObjectUtils.getIfNull(request.messages(), List.of()), before, before, 0,
                 new ToolResultClearing.Plan(List.of(), List.of(), 0), 0, 0, 0, reason, System.currentTimeMillis(),
@@ -830,8 +833,18 @@ public final class ContextCompactor {
      */
     private Plan failurePlan(Request request, ContextState state, int before, ContextTrigger.Decision decision,
                              String reason) {
-        log.error("context summary failed sessionId={} runId={} reason={} (history unchanged, turn continues)", request.sessionId(),
-                request.runId(), reason);
+        return failurePlan(request, state, before, decision, reason, null);
+    }
+
+    private Plan failurePlan(Request request, ContextState state, int before, ContextTrigger.Decision decision,
+                             String reason, Throwable cause) {
+        if (cause == null) {
+            log.error("context summary failed sessionId={} runId={} reason={} (history unchanged, turn continues)",
+                    request.sessionId(), request.runId(), reason);
+        } else {
+            log.error("context summary failed sessionId={} runId={} reason={} (history unchanged, turn continues)",
+                    request.sessionId(), request.runId(), reason, cause);
+        }
         return new Plan(state, ContextTrigger.Level.NONE, ObjectUtils.getIfNull(request.messages(), List.of()), before, before, 0,
                 new ToolResultClearing.Plan(List.of(), List.of(), 0), 0, 0, 0, reason, System.currentTimeMillis(),
                 true, false, true, false, decision);

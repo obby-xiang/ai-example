@@ -14,6 +14,7 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectReader;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.ListUtils;
 import org.apache.commons.collections4.MapUtils;
@@ -42,6 +43,7 @@ import java.util.function.Predicate;
  * 才投影为 assistant，其他合成提示仍由 {@link SyntheticMessages#isSynthetic(Message)} 过滤。
  * 来源只存于转录条目，公开历史载荷不透出该来源或摘要的内部 reasoning。
  */
+@Slf4j
 public final class TranscriptEntries {
 
     private static final String REASONING_KEY = "reasoningContent";
@@ -404,7 +406,7 @@ public final class TranscriptEntries {
      * 校验必须覆盖整段原文：{@code readTree} 只认首个根节点，对象后附另一个 JSON 或说明文本
      * 都会被它漏过。故用 {@link AiJsonUtils#OBJECT_MAPPER} 派生、启用
      * {@link DeserializationFeature#FAIL_ON_TRAILING_TOKENS} 的 {@link ObjectReader} 做完整文档校验；
-     * 不可解析属正常输入而非错误，故不记录异常。
+     * 不可解析按非 JSON 对象处理，记录 WARN（仅长度，不记原文）。
      *
      * @param text 工具结果原文，可为空
      * @return 整段原文是 JSON 对象文档时为 {@code true}
@@ -417,6 +419,8 @@ public final class TranscriptEntries {
             JsonNode node = JSON_DOCUMENT_READER.readValue(text);
             return node != null && node.isObject();
         } catch (JsonProcessingException ex) {
+            log.warn("transcript tool result is not a complete JSON document; treating as plain text textLength={}",
+                    StringUtils.length(text), ex);
             return false;
         }
     }
@@ -468,6 +472,8 @@ public final class TranscriptEntries {
             projected.set("fingerprint", fingerprint);
             return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(projected);
         } catch (JsonProcessingException ex) {
+            log.warn("confirmed start_export values arguments are not parseable JSON; skipping projection "
+                    + "argumentsLength={}", StringUtils.length(argumentsJson), ex);
             return null;
         }
     }
@@ -728,6 +734,8 @@ public final class TranscriptEntries {
             return new EnvelopeFacts(envelopeCode, Boolean.TRUE, envelope.strategy(), envelope.originalChars(),
                     envelope.returnedChars());
         } catch (RuntimeException ex) {
+            log.warn("tool result envelope facts unreadable; projecting defaults toolCallId={} responseLength={}",
+                    pending == null ? null : pending.getToolCallId(), StringUtils.length(responseData), ex);
             return new EnvelopeFacts(code, null, null, null, null);
         }
     }

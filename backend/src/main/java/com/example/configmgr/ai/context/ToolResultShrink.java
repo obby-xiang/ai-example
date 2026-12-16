@@ -3,6 +3,7 @@ package com.example.configmgr.ai.context;
 import com.example.configmgr.ai.tool.ToolResultEnvelope;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.ObjectUtils;
@@ -41,6 +42,7 @@ import java.util.Set;
  * 不写存储、不发帧：只返回新的消息列表与"收窄了哪几条"。归档/台账由调用方决定（本轮不新写存储：
  * 工具结果的全文本来就在 {@code ai:ledger:<runId>} 里，收窄只改"模型看到的那一份"）。
  */
+@Slf4j
 public final class ToolResultShrink {
 
     /**
@@ -159,6 +161,8 @@ public final class ToolResultShrink {
             try {
                 envelope = ToolResultEnvelope.fromJson(data);
             } catch (RuntimeException ex) {
+                log.warn("tool result envelope parse failed during shrink; skipping slot toolCallId={} tool={} "
+                        + "attempt={} dataLength={}", slot.toolCallId(), slot.name(), attempt, StringUtils.length(data), ex);
                 break;
             }
             if (envelope == null) {
@@ -250,6 +254,9 @@ public final class ToolResultShrink {
                 try {
                     envelope = ToolResultEnvelope.fromJson(data);
                 } catch (RuntimeException ex) {
+                    log.warn("tool result envelope parse failed during candidate scan; skipping response "
+                                    + "toolCallId={} tool={} dataLength={}", response.id(), response.name(),
+                            StringUtils.length(data), ex);
                     continue;
                 }
                 if (envelope == null || StringUtils.isEmpty(envelope.message())) {

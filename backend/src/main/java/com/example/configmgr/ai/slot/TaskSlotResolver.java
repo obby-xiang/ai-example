@@ -105,6 +105,7 @@ public class TaskSlotResolver {
         try {
             task = task(ctx);
         } catch (ResourceNotFoundException ex) {
+            log.warn("task #{} not found; treating task slots as uninitialized", ctx.getTaskId(), ex);
             task = null;
         } catch (RuntimeException ex) {
             if (LogSampling.canAcquire("task-slot-read")) {

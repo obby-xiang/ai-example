@@ -7,7 +7,8 @@ import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.Strings;
-import org.apache.commons.lang3.math.NumberUtils;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -63,6 +64,8 @@ public record ContextState(@JsonProperty("usedTokens") int usedTokens,
      */
     public static final ContextState EMPTY = new ContextState(0, 0, 0, false, 0L, null, "none", 0, 0, null, "closed", 0,
             0, 0, 0, 0L, null, 0L);
+
+    private static final Logger log = LoggerFactory.getLogger(ContextState.class);
 
     @JsonIgnore
     public boolean isMeasured() {
@@ -171,11 +174,31 @@ public record ContextState(@JsonProperty("usedTokens") int usedTokens,
     }
 
     private static int intOf(Map<String, String> raw, String key, int fallback) {
-        return NumberUtils.toInt(StringUtils.trim(raw.get(key)), fallback);
+        String value = StringUtils.trim(raw.get(key));
+        if (StringUtils.isEmpty(value)) {
+            return fallback;
+        }
+        try {
+            return Integer.parseInt(value);
+        } catch (NumberFormatException ex) {
+            log.warn("context state field is not a valid int key={} valueLength={}", key,
+                    StringUtils.length(value), ex);
+            return fallback;
+        }
     }
 
     private static long longOf(Map<String, String> raw, String key, long fallback) {
-        return NumberUtils.toLong(StringUtils.trim(raw.get(key)), fallback);
+        String value = StringUtils.trim(raw.get(key));
+        if (StringUtils.isEmpty(value)) {
+            return fallback;
+        }
+        try {
+            return Long.parseLong(value);
+        } catch (NumberFormatException ex) {
+            log.warn("context state field is not a valid long key={} valueLength={}", key,
+                    StringUtils.length(value), ex);
+            return fallback;
+        }
     }
 
     /**
@@ -186,7 +209,14 @@ public record ContextState(@JsonProperty("usedTokens") int usedTokens,
         if (StringUtils.isBlank(value)) {
             return null;
         }
-        long parsed = NumberUtils.toLong(StringUtils.trim(value), 0L);
+        long parsed;
+        try {
+            parsed = Long.parseLong(StringUtils.trim(value));
+        } catch (NumberFormatException ex) {
+            log.warn("context state field is not a valid nullable long key={} valueLength={}", key,
+                    StringUtils.length(value), ex);
+            return null;
+        }
         return parsed > 0L ? parsed : null;
     }
 

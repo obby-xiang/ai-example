@@ -2005,14 +2005,15 @@ public class SpToolCallingManager implements ToolCallingManager {
                 && state.cleared == 0) && state.cleared == 0 && state.shrunkResults == 0 && state.trimmedTurns == 0) {
             return;
         }
+        String ratio = String.format(Locale.ROOT, "%.3f", state.decision.ratio());
         AiTrace.eventOn(runId, snapshot.getSessionId(), "turn_budget", "action", state.decision.action().name(),
-                "reason", state.decision.reason(), "ratio", String.format(Locale.ROOT, "%.3f", state.decision.ratio()),
+                "reason", state.decision.reason(), "ratio", ratio,
                 "nextEst", state.decision.nextEst(), "limit", state.decision.limitTokens(), "reserve",
                 state.decision.reserveTokens(), "before", before, "after", after, "clearedPairs", state.cleared,
                 "shrunkResults", state.shrunkResults, "trimmedTurns", state.trimmedTurns, "armed", state.armedNow,
                 "usage", meter.isMeasured());
         log.info("in-turn context budget runId={} action={} reason={} ratio={} nextEst={} limit={} clearedPairs={} shrunkResults={} trimmedTurns={} armed={}", runId, state.decision.action(), state.decision.reason(),
-                String.format(Locale.ROOT, "%.3f", state.decision.ratio()), state.decision.nextEst(), limit,
+                ratio, state.decision.nextEst(), limit,
                 state.cleared, state.shrunkResults, state.trimmedTurns, state.armedNow);
     }
 

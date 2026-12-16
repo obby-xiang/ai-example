@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.resultview;
 
 import com.example.configmgr.ai.config.AiJsonUtils;
+import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 
 import java.util.ArrayList;
@@ -29,6 +30,7 @@ import java.util.regex.Pattern;
  * 所以必须在构造期自查：调用方传入的 {@code maxBytes} 应为
  * {@code min(契约上限 256KB, 单帧预算 − 其余字段余量)}。超限时收缩行数，<b>不</b>放宽帧截断面。
  */
+@Slf4j
 public final class ResultViews {
 
     /**
@@ -195,6 +197,8 @@ public final class ResultViews {
         try {
             return AiJsonUtils.OBJECT_MAPPER.writeValueAsBytes(candidate.toMap()).length;
         } catch (Exception ex) {
+            log.warn("result view byte sizing failed; treating candidate as oversized viewId={} source={} "
+                    + "shown={} total={}", id, source, shown, total, ex);
             return Integer.MAX_VALUE;
         }
     }
