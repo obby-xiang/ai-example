@@ -7,6 +7,7 @@ import com.example.configmgr.ai.conformance.FrameWire;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.FakeLeaseRedis;
+import com.example.configmgr.ai.run.FrameStore;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunParkedException;
 import com.example.configmgr.ai.run.RunRegistry;
@@ -18,22 +19,32 @@ import com.example.configmgr.ai.tenant.RunIdentityScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolMeta;
+import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.ai.tool.ToolRegistry;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
+import org.springframework.ai.model.tool.ToolExecutionResult;
+import org.springframework.ai.tool.ToolCallback;
+import org.springframework.ai.tool.method.MethodToolCallbackProvider;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.OptionalLong;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
@@ -80,6 +91,8 @@ class SpToolCallingManagerRecordIdentityRecoveryTest {
 
 	private static final TenantUser RESIDUAL_IDENTITY = new TenantUser(9002L, 8L);
 
+	private static final String OLD_INSTANCE_ID = "instance-old-process";
+
 	private static final String USER_TEXT = "跳到编辑器";
 
 	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
@@ -90,8 +103,7 @@ class SpToolCallingManagerRecordIdentityRecoveryTest {
 
 	private final RunStore store = new RunStore(this.fake.redis, this.properties);
 
-	private final com.example.configmgr.ai.run.FrameStore frames =
-			new com.example.configmgr.ai.run.RedisFrameStore(this.fake.redis, this.properties);
+	private final ArchivingFrameStore frames = new ArchivingFrameStore();
 
 	private final RunRegistry registry = new RunRegistry(this.store, this.properties, this.frames,
 			null, null, null);
@@ -103,6 +115,9 @@ class SpToolCallingManagerRecordIdentityRecoveryTest {
 	private final ToolRegistry toolRegistry = mock(ToolRegistry.class);
 
 	private final MessageJsonCodec codec = new MessageJsonCodec();
+
+	/** 隔离同 JVM 其它测试遗留的身份上下文：本类用例的前提是请求线程无身份。 */
+	private final RunIdentityScope.Scope baselineNoIdentity = RunIdentityScope.denied();
 
 	private SpToolCallingManager manager;
 
@@ -116,13 +131,22 @@ class SpToolCallingManagerRecordIdentityRecoveryTest {
 		});
 		when(this.cancellations.cancelState(anyString())).thenReturn(CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.toolRegistry.matchesContext(anyString(), any(AiContext.class))).thenReturn(true);
+		when(this.toolRegistry.isContextMatched(anyString(), any(AiContext.class))).thenReturn(true);
 		when(this.toolRegistry.channelOf("navigate_to")).thenReturn(ToolMeta.Channel.FRONTEND);
 		when(this.toolRegistry.riskOf("navigate_to")).thenReturn(ToolMeta.RiskLevel.READ);
 		when(this.toolRegistry.categoryOf("navigate_to")).thenReturn(ToolMeta.Category.J);
+		when(this.toolRegistry.channelOf("start_import")).thenReturn(ToolMeta.Channel.BACKEND);
+		when(this.toolRegistry.riskOf("start_import")).thenReturn(ToolMeta.RiskLevel.DANGER);
+		when(this.toolRegistry.categoryOf("start_import")).thenReturn(ToolMeta.Category.J);
 		ConfirmGate gate = new ConfirmGate(this.store, this.registry, this.properties, this.cancellations, this.beacon,
 				List.of());
 		this.manager = SpToolCallingManagerTestFactory.create(this.store, this.registry, gate, this.toolRegistry, this.codec,
 				this.beacon, this.cancellations, new ToolResultLimiter(this.properties), List.of());
+	}
+
+	@AfterEach
+	void tearDown() {
+		this.baselineNoIdentity.close();
 	}
 
 	// ── ① 无身份线程 + 快照确实缺失：凭执行信封恢复到记录身份上，并挂起 navigate_to ──────
@@ -138,7 +162,8 @@ class SpToolCallingManagerRecordIdentityRecoveryTest {
 		// 快照键丢失（TTL/运维误删）：信封是唯一的运行事实来源。
 		this.store.deleteRun(RUN_ID, RECORD_IDENTITY.tenantId(), RECORD_IDENTITY.userId());
 		assertThatRequestThreadHasNoIdentity();
-		assertThat(this.store.get(RUN_ID)).as("前置：无身份线程读的是 legacy 键").isNull();
+		assertThat(catchThrowable(() -> this.store.get(RUN_ID))).as("前置：无身份线程拼键失败（fail-closed）")
+			.isInstanceOf(IllegalStateException.class);
 		assertThat(this.store.get(RUN_ID, RECORD_IDENTITY.tenantId(), RECORD_IDENTITY.userId())).as("前置：快照确实缺失")
 			.isNull();
 
@@ -212,7 +237,8 @@ class SpToolCallingManagerRecordIdentityRecoveryTest {
 		live.setToolSteps(9);
 		saveAs(RECORD_IDENTITY, live);
 		assertThatRequestThreadHasNoIdentity();
-		assertThat(this.store.get(RUN_ID)).as("前置：活快照在带身份键上，无身份线程看不到").isNull();
+		assertThat(catchThrowable(() -> this.store.get(RUN_ID))).as("前置：无身份线程拼键失败，看不到带身份键上的活快照")
+			.isInstanceOf(IllegalStateException.class);
 
 		Prompt prompt = prompt(stale);
 		Throwable signal = catchThrowable(() -> this.manager.executeToolCalls(prompt, navigateToResponse()));
@@ -263,7 +289,136 @@ class SpToolCallingManagerRecordIdentityRecoveryTest {
 		assertThat(signal).isInstanceOf(RunParkedException.class);
 	}
 
+	// ── ⑤ 跨实例（旧 createdBy）信封：活快照仍按记录身份读取并正常挂起 ─────────────
+
+	@Test
+	void oldInstanceEnvelopeReadsLiveSnapshotAndParksOnTheRecordIdentity() {
+		RunSnapshot live = oldInstanceRun(RECORD_IDENTITY, 2, 3);
+		ToolExecutionEnvelope envelope = ToolExecutionEnvelope.fromSnapshot(live, 0L);
+		assertThat(envelope.createdBy()).isEqualTo(OLD_INSTANCE_ID);
+		assertThat(envelope.isRestorableBy(RUN_ID, this.store.instanceId())).isFalse();
+		assertThatRequestThreadHasNoIdentity();
+
+		Throwable signal = catchThrowable(() -> this.manager.executeToolCalls(prompt(envelope), navigateToResponse()));
+
+		RunSnapshot after = snapshotAs(RECORD_IDENTITY);
+		assertThat(after).isNotNull();
+		assertThat(after.getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
+		assertThat(after.getRound()).as("读取活快照不得回退到信封里的旧轮次").isEqualTo(2);
+		assertThat(after.getToolSteps()).isEqualTo(3);
+		assertThat(after.getCreatedBy()).as("续跑读取不得改写原实例创建的 createdBy").isEqualTo(OLD_INSTANCE_ID);
+		PendingToolCall parked = pendingAs(RECORD_IDENTITY, CALL_ID);
+		assertThat(parked).as("前端工具挂起必须落在记录身份上").isNotNull();
+		assertThat(parked.getStatus()).isEqualTo(PendingToolCall.PENDING);
+		assertThat(FrameContract.types(framesAs(RECORD_IDENTITY))).contains("suspended", "frontend_tool_request");
+		assertThat(signal).as("前端工具按记录身份读取活快照后正常挂起").isInstanceOf(RunParkedException.class);
+		assertThat(RequestContextUtils.currentOrNull()).as("调用线程身份不得被记录身份作用域污染").isNull();
+	}
+
+	// ── ⑥ 跨实例信封 + 残留他人身份：仍按记录身份隔离，不串写到别的轮 ─────────────
+
+	@Test
+	void oldInstanceEnvelopeWithResidualIdentityDoesNotCrossRounds() {
+		RunSnapshot record = oldInstanceRun(RECORD_IDENTITY, 3, 4);
+		RunSnapshot other = seedRun(RESIDUAL_IDENTITY);
+		other.setRound(7);
+		other.setToolSteps(2);
+		saveAs(RESIDUAL_IDENTITY, other);
+		ToolExecutionEnvelope envelope = ToolExecutionEnvelope.fromSnapshot(record, 0L);
+
+		Throwable signal;
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(
+				RESIDUAL_IDENTITY.tenantId(), RESIDUAL_IDENTITY.userId())) {
+			signal = catchThrowable(() -> this.manager.executeToolCalls(prompt(envelope), navigateToResponse()));
+			assertThat(RequestContextUtils.currentOrNull()).as("记录身份作用域不得泄漏到调用线程")
+				.isEqualTo(RESIDUAL_IDENTITY);
+		}
+
+		RunSnapshot recordAfter = snapshotAs(RECORD_IDENTITY);
+		assertThat(recordAfter.getStatus()).as("这一轮必须按信封里的记录身份挂起").isEqualTo(RunSnapshot.SUSPENDED);
+		assertThat(recordAfter.getRound()).as("不得拿残留身份的快照轮次当本轮事实").isEqualTo(3);
+		PendingToolCall parked = pendingAs(RECORD_IDENTITY, CALL_ID);
+		assertThat(parked).isNotNull();
+		assertThat(parked.getStatus()).isEqualTo(PendingToolCall.PENDING);
+
+		RunSnapshot otherAfter = snapshotAs(RESIDUAL_IDENTITY);
+		assertThat(otherAfter.getStatus()).as("残留身份的那一轮不得被串写").isEqualTo(RunSnapshot.RUNNING);
+		assertThat(otherAfter.getRound()).isEqualTo(7);
+		assertThat(otherAfter.getToolSteps()).isEqualTo(2);
+		assertThat(pendingAs(RESIDUAL_IDENTITY, CALL_ID)).as("待决条目不得落到残留身份的轮上").isNull();
+		assertThat(FrameContract.types(framesAs(RESIDUAL_IDENTITY))).as("残留身份的那一轮不得出现本轮帧").isEmpty();
+		assertThat(signal).isInstanceOf(RunParkedException.class);
+	}
+
+	// ── ⑦ 跨实例信封 + 快照确实缺失：仍拒绝重建，前端工具零执行且结构化阻断 ──────────
+
+	@Test
+	void oldInstanceEnvelopeWithMissingSnapshotRefusesFrontendToolWithoutRecreation() {
+		RunSnapshot seeded = oldInstanceRun(RECORD_IDENTITY, 2, 3);
+		ToolExecutionEnvelope envelope = ToolExecutionEnvelope.fromSnapshot(seeded, 0L);
+		this.store.deleteRun(RUN_ID, RECORD_IDENTITY.tenantId(), RECORD_IDENTITY.userId());
+		assertThatRequestThreadHasNoIdentity();
+		assertThat(this.store.get(RUN_ID, RECORD_IDENTITY.tenantId(), RECORD_IDENTITY.userId()))
+			.as("前置：快照确实缺失").isNull();
+
+		ToolExecutionResult result = this.manager.executeToolCalls(prompt(envelope), navigateToResponse());
+
+		assertThat(this.store.get(RUN_ID, RECORD_IDENTITY.tenantId(), RECORD_IDENTITY.userId()))
+			.as("跨实例信封不得重建缺失快照").isNull();
+		assertThat(pendingAs(RECORD_IDENTITY, CALL_ID)).isNull();
+		assertThat(framesAs(RECORD_IDENTITY)).isEmpty();
+		List<ToolResponseMessage.ToolResponse> responses = toolResponses(result);
+		assertThat(responses).hasSize(1);
+		assertThat(responses.getFirst().responseData())
+			.contains(ToolOutcome.CODE_TOOL_KIND_MISMATCH)
+			.contains("未执行");
+	}
+
+	// ── ⑧ 跨实例信封 + 快照确实缺失：危险工具同样零执行并结构化阻断 ─────────────
+
+	@Test
+	void oldInstanceEnvelopeWithMissingSnapshotRejectsDangerToolWithoutRecovery() {
+		RunSnapshot seeded = oldInstanceRun(RECORD_IDENTITY, 2, 3);
+		ToolExecutionEnvelope envelope = ToolExecutionEnvelope.fromSnapshot(seeded, 0L);
+		this.store.deleteRun(RUN_ID, RECORD_IDENTITY.tenantId(), RECORD_IDENTITY.userId());
+		assertThatRequestThreadHasNoIdentity();
+		FakeStartImportTool danger = new FakeStartImportTool();
+
+		ToolExecutionResult result = this.manager.executeToolCalls(promptWithCallback(envelope, danger),
+				startImportResponse());
+
+		assertThat(danger.invocations.get()).as("跨实例信封不得恢复缺失快照，危险工具零执行").isZero();
+		assertThat(this.store.get(RUN_ID, RECORD_IDENTITY.tenantId(), RECORD_IDENTITY.userId()))
+			.as("跨实例信封不得重建缺失快照").isNull();
+		assertThat(pendingAs(RECORD_IDENTITY, "call-start-import")).isNull();
+		assertThat(framesAs(RECORD_IDENTITY)).isEmpty();
+		List<ToolResponseMessage.ToolResponse> responses = toolResponses(result);
+		assertThat(responses).hasSize(1);
+		assertThat(responses.getFirst().responseData())
+			.contains(ToolOutcome.CODE_TOOL_KIND_MISMATCH)
+			.contains("未执行");
+	}
+
 	// ── 辅助 ────────────────────────────────────────────────────────────────
+
+	private RunSnapshot oldInstanceRun(TenantUser identity, int round, int toolSteps) {
+		RunSnapshot snapshot = seedRun(identity);
+		snapshot.setCreatedBy(OLD_INSTANCE_ID);
+		snapshot.setRound(round);
+		snapshot.setToolSteps(toolSteps);
+		saveAs(identity, snapshot);
+		return snapshot;
+	}
+
+	private static List<ToolResponseMessage.ToolResponse> toolResponses(ToolExecutionResult result) {
+		List<ToolResponseMessage.ToolResponse> out = new ArrayList<>();
+		for (org.springframework.ai.chat.messages.Message message : result.conversationHistory()) {
+			if (message instanceof ToolResponseMessage toolMessage) {
+				out.addAll(toolMessage.getResponses());
+			}
+		}
+		return out;
+	}
 
 	private RunSnapshot seedRun(TenantUser identity) {
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(identity.tenantId(),
@@ -322,6 +477,124 @@ class SpToolCallingManagerRecordIdentityRecoveryTest {
 					"{\"page\":\"editor\"}")))
 			.build();
 		return new ChatResponse(List.of(new Generation(assistant)));
+	}
+
+	private static Prompt promptWithCallback(ToolExecutionEnvelope envelope, Object tool) {
+		List<ToolCallback> callbacks = List.of(MethodToolCallbackProvider.builder()
+			.toolObjects(tool)
+			.build()
+			.getToolCallbacks());
+		Map<String, Object> toolContext = new LinkedHashMap<>();
+		toolContext.put("runId", RUN_ID);
+		toolContext.put("sessionId", SESSION_ID);
+		toolContext.put(ToolExecutionEnvelope.TOOL_CONTEXT_KEY, envelope);
+		ToolCallingChatOptions options = ToolCallingChatOptions.builder()
+			.toolCallbacks(callbacks)
+			.toolContext(toolContext)
+			.build();
+		return new Prompt(List.of(new UserMessage(USER_TEXT)), options);
+	}
+
+	private static ChatResponse startImportResponse() {
+		AssistantMessage assistant = AssistantMessage.builder()
+			.toolCalls(List.of(new AssistantMessage.ToolCall("call-start-import", "function", "start_import",
+					"{\"taskId\":7}")))
+			.build();
+		return new ChatResponse(List.of(new Generation(assistant)));
+	}
+
+	/** 内存归档替身：让工具挂起的 suspended/frontend_tool_request/tool_result 帧真实可读。 */
+	private static final class ArchivingFrameStore implements FrameStore {
+
+		private final Map<String, List<Map<String, Object>>> byRun = new ConcurrentHashMap<>();
+
+		private final AtomicLong seq = new AtomicLong();
+
+		private static String key(String runId) {
+			TenantUser identity = RequestContextUtils.currentOrNull();
+			return (identity == null ? "none" : identity.tenantId() + ":" + identity.userId()) + "|" + runId;
+		}
+
+		@Override
+		public long nextSeq(String runId) {
+			return this.seq.incrementAndGet();
+		}
+
+		@Override
+		public void append(String runId, Map<String, Object> frame) {
+			if ("heartbeat".equals(frame.get("type"))) {
+				return;
+			}
+			this.byRun.computeIfAbsent(key(runId), ignored -> new ArrayList<>()).add(new LinkedHashMap<>(frame));
+		}
+
+		@Override
+		public AppendResult appendAndAllocateSeq(String runId, Map<String, Object> frame,
+				PayloadFactory payloadFactory, long expectedEpoch) {
+			long next = nextSeq(runId);
+			frame.put("seq", next);
+			byte[] payload = payloadFactory == null ? null : payloadFactory.payload(frame);
+			if (payloadFactory != null && payload == null) {
+				return AppendResult.skipped();
+			}
+			append(runId, frame);
+			return new AppendResult(next, payload);
+		}
+
+		@Override
+		public List<Map<String, Object>> readFrom(String runId, long afterSeq, int limit) {
+			List<Map<String, Object>> out = new ArrayList<>();
+			for (Map<String, Object> frame : this.byRun.getOrDefault(key(runId), List.of())) {
+				Object raw = frame.get("seq");
+				long seqNo = raw instanceof Number number ? number.longValue() : 0L;
+				if (seqNo > afterSeq && (limit <= 0 || out.size() < limit)) {
+					out.add(frame);
+				}
+			}
+			return out;
+		}
+
+		@Override
+		public ReadResult readFromWithStatus(String runId, long afterSeq, int limit) {
+			return new ReadResult(readFrom(runId, afterSeq, limit), false, false, 0L, 0L);
+		}
+
+		@Override
+		public ReadResult replayMeta(String runId, long afterSeq) {
+			return new ReadResult(List.of(), false, false, 0L, 0L);
+		}
+
+		@Override
+		public OptionalLong lastSeqIfKnown(String runId) {
+			return OptionalLong.of(lastSeq(runId));
+		}
+
+		@Override
+		public List<RawFrame> readRawFrom(String runId, long afterSeq, int limit) {
+			return List.of();
+		}
+
+		@Override
+		public RawEntryPage readRawAfterEntry(String runId, String afterEntryId, int limit) {
+			return null;
+		}
+
+		@Override
+		public long lastSeq(String runId) {
+			long max = 0L;
+			for (Map<String, Object> frame : this.byRun.getOrDefault(key(runId), List.of())) {
+				Object raw = frame.get("seq");
+				if (raw instanceof Number number) {
+					max = Math.max(max, number.longValue());
+				}
+			}
+			return max;
+		}
+
+		@Override
+		public void forget(String runId) {
+			this.byRun.remove(key(runId));
+		}
 	}
 
 }

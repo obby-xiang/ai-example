@@ -23,14 +23,16 @@ import java.util.Objects;
  * <h2>它解决什么</h2>
  * 工具执行点（{@link SpToolCallingManager#executeToolCalls}）只认 {@code ai:run:<runId>} 里
  * 那份外置快照。快照读不到（键被清/TTL 边界/运维误删）而 runId 仍在时，若"回落官方默认执行"——
- * 于是 <b>DANGER 工具会绕过确认门直接执行</b>。本类让执行点在本轮请求里带上一份<b>本实例创建</b>的
- * 权威事实，可以据此把快照原地恢复，继续走正常预检 → 挂起 → 确认卡 → 批准续跑；
- * 恢复不了才按失败关闭处理（见 {@link SpToolCallingManager}）。
+ * 于是 <b>DANGER 工具会绕过确认门直接执行</b>。本类让执行点在本轮请求里带上一份<b>权威执行信封</b>：
+ * 跨实例可按它定位本轮记录身份读取活快照；只有本实例创建的信封才可在快照缺失时据此原地恢复，
+ * 继续走正常预检 → 挂起 → 确认卡 → 批准续跑；恢复不了才按失败关闭处理（见 {@link SpToolCallingManager}）。
  *
  * <h2>信任边界（三条硬口径）</h2>
  * <ol>
- * <li><b>只由本实例创建者消费</b>：{@link #createdBy()} 必须等于 {@code RunStore#instanceId()}。
- * 别的实例写的信封一律不认（它的续跑权、租约与 seq 空间都不在本实例手上）；</li>
+ * <li><b>记录身份读取只认 runId 归属，缺失快照重建只认本实例创建</b>：{@link #isForRun(String)}
+ * 只要求信封 runId 与本轮一致，跨实例可据此按信封的 tenantId/userId 读取活快照；
+ * {@link #isRestorableBy(String, String)} 还要求 {@link #createdBy()} 等于 {@code RunStore#instanceId()}，
+ * 只有本实例创建者才能凭信封重建缺失快照（它的续跑权、租约与 seq 空间不在别的实例手上）；</li>
  * <li><b>只恢复"运行事实"，不伪造审批/台账/认领</b>：信封里没有、也不承载
  * {@code PendingToolCall} 的任何决策态；恢复出的快照不会产生已批准、已执行或已认领的条目；</li>
  * <li><b>不重置序号 / 预算 / 步数</b>：{@link #toolSteps()}、{@link #round()}、
@@ -205,7 +207,15 @@ public record ToolExecutionEnvelope(@JsonProperty("runId") String runId,
     }
 
     /**
-     * 该信封是否可用于恢复指定轮次：runId 对得上，且由本实例创建。
+     * 该信封是否属于指定轮次：只按 runId 匹配，不限制创建实例。
+     */
+    @JsonIgnore
+    public boolean isForRun(String expectedRunId) {
+        return this.runId != null && this.runId.equals(expectedRunId);
+    }
+
+    /**
+     * 该信封是否可用于重建缺失快照：runId 对得上，且由本实例创建。
      */
     @JsonIgnore
     public boolean isRestorableBy(String expectedRunId, String instanceId) {

@@ -827,6 +827,72 @@
           "reason": "独立 DeepSeek 审查 agent-ua0s38v1（SPEC/QUALITY PASS，Minor Fix Round1 已收口）与 K3.1 Pro 终审 agent-c73h3ghk APPROVED；task3b-compile-before-format.log BUILD SUCCESS；IDEA Reformat Code 对 15 个生产 Java 文件执行且仅 3 个文件空白变化；task3b-compile-after-format.log Compiling 3 source files BUILD SUCCESS；task3b-tests.log 298 tests/0 failures/0 errors/BUILD SUCCESS，含 CapabilityRemovalContractTest 全新 H2 V1->V7 迁移列校验、CapabilityRemovalToolDisclosureTest 与 ReasoningReplayContractTest；task3b-frontend-build.log npm run build EXIT_CODE=0（built in 25.33s），frontend-typecheck.log/frontend-lint.log EXIT_CODE=0；边界：真实 PostgreSQL 执行、存量 DB 重建、真实模型/Redis/多实例拓扑、E2E、全量后端与前端测试 NOT_RUN；21 个后端基线失败类（35 failures/31 errors）与前端旧夹具/旧文案失败按 task-2-report.md 保留，未计为 GREEN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:21c864ec2e07c58af5427158b3b6e3aaada3d4849aeaf5778487a4b90daf9634",
+      "status": "reviewed",
+      "reason": "本批修复跨实例续跑工具记录身份读取：ToolExecutionEnvelope 新增 @JsonIgnore isForRun(String) 仅按 runId 归属判断，SpToolCallingManager.recordIdentityScope 准入由 isRestorableBy(runId, store.instanceId()) 改为 isForRun(runId)，命中仍按信封 tenantId/userId 打开 RunIdentityScope 读取活快照；recoverSnapshot 保持严格 isRestorableBy，缺失快照仍拒绝跨实例重建并对危险/前端工具结构化阻断零执行；resolveToolDefinitions 与 executeToolCallsInLocale 两个调用点覆盖，未改确认门/租约/fence/Redis 键/快照结构。经独立 DeepSeek 审查 agent-1667 APPROVE 与 K3.1 Pro 终审 agent-1886 APPROVE（仅局部静态终审，非全量回归结论）；提交前仅更正仓外 IMPLEMENTATION.md 的证据口径与 GREEN 日志指针，未改产品/测试代码。IDEA Reformat Code 对 2 个生产 Java 文件执行返回 ok 无格式变化；publish-compile.log BUILD SUCCESS；目标 RED red-behavior-tests.log 13 tests/3 failures/2 errors/BUILD FAILURE（5 个新增行为用例），GREEN green-targeted-tests-before-isolation.log 14 tests/0 failures/0 errors 与 green-targeted-tests.log 19 tests/0 failures/0 errors BUILD SUCCESS（含 ThreeArgAssemblyConformanceTest）。未通过边界如实保留：related-tests.log 179 tests/15 failures/60 errors、full-backend-tests-final.log 4859 tests/461 failures/203 errors/1 skipped/760 类（245 失败类）、标准全量 full-backend-tests.log 在 ToolFrameSequenceConformanceTest 挂起终止；未做改动前基线对照，仅按失败特征静态判断与本次改动无关，不宣称均为既有或已证明未破坏既有通过面；真实服务/模型/Redis/多实例/滚动恢复与恰好一次端到端未执行。",
+      "reviewedAt": "2026-12-16T20:07:11+08:00",
+      "reviewer": "agent-370 / DeepSeek/deepseek-flash（提交执行者；经独立 DeepSeek 审查 agent-1667 与 K3.1 Pro 终审 agent-1886 APPROVED）",
+      "specChanges": [
+        {
+          "change": "ToolExecutionEnvelope 新增 @JsonIgnore public boolean isForRun(String expectedRunId)：只判断 this.runId != null && this.runId.equals(expectedRunId)，不比较 createdBy；isRestorableBy 方法体保持 runId 匹配加 createdBy == instanceId。",
+          "reason": "跨实例续跑时信封 createdBy 仍属旧实例，需要按 runId 归属确认信封属于本轮以读取记录身份；重建缺失快照仍需限制为本实例创建者。",
+          "impact": "isRestorableBy 与快照 JSON 字段不变，@JsonIgnore 避免 isForRun 被序列化为派生字段；isForRun(null) 返回 false，runId 缺失的既有路径在 resolveToolDefinitions 提前返回、工具执行跳过首次 store.get 后由 recoverSnapshot 自行按信封身份开作用域，当前无行为差异；未改租户/用户来源。"
+        },
+        {
+          "change": "SpToolCallingManager.recordIdentityScope 准入由 envelope == null || !envelope.isRestorableBy(runId, this.store.instanceId()) 改为 envelope == null || !envelope.isForRun(runId)，同步 :869 注释与 recordIdentityScope Javadoc；命中仍返回 RunIdentityScope.open(envelope.tenantId(), envelope.userId())，否则 NO_RECORD_SCOPE；resolveToolDefinitions 与 executeToolCallsInLocale 两调用点生效。",
+          "reason": "动态披露与工具执行首次读必须在旧实例记录身份作用域内进行，否则跨实例续跑无法按记录身份读取活快照而回退缺身份。",
+          "impact": "跨实例活快照可按信封记录身份读取并继续挂起/确认流程；读取后仍按快照身份重开执行作用域并在关闭后还原残留身份；租户/用户隔离仍由信封来源与 RunStore.readSnapshot 记录身份复核保证；未改确认门、租约/fence、序号、台账或 Redis 键格式。"
+        },
+        {
+          "change": "缺失快照恢复权限无变化：recoverSnapshot 继续使用 isRestorableBy(runId, store.instanceId())，executeWithoutSnapshot 对非 READ+BACKEND 工具继续结构化 blocked/TOOL_KIND_MISMATCH 阻断。",
+          "reason": "旧实例信封不得在跨实例场景重建缺失快照，避免越权恢复或绕过确认门。",
+          "impact": "跨实例缺失快照时返回空快照并按既有失败关闭路径阻断危险/前端工具，目标单测断言零调用、快照未重建、pending/帧为空；确认门与恰好一次机制未改但未做真实端到端恢复验证。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "逐 hunk：:869 注释改为跨实例按记录身份读取活快照、本实例创建者可在快照缺失时恢复；recordIdentityScope Javadoc 改述 runId 归属与 isForRun 并注明 recoverSnapshot 仍用严格 isRestorableBy；准入条件改为 envelope == null || !envelope.isForRun(runId)，命中体 RunIdentityScope.open 未改；recoverSnapshot 与确认门/租约/fence/Redis/快照结构无 diff。IDEA Reformat Code 返回 ok 无格式变化，publish-compile.log BUILD SUCCESS。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolExecutionEnvelope.java",
+          "status": "checked",
+          "reason": "逐 hunk：类 Javadoc 信任边界同步为记录身份读取只认 runId 归属、缺失快照重建仍只认本实例创建；新增 @JsonIgnore isForRun 仅做 this.runId != null && this.runId.equals(expectedRunId)；isRestorableBy 方法体无 diff（仍要求 createdBy 等于 instanceId），仅 Javadoc 改为用于重建缺失快照；无字段或 JSON 结构变化。IDEA Reformat Code 返回 ok 无格式变化，publish-compile.log BUILD SUCCESS。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增或升级任何依赖与公共工具库；isForRun 的 non-null 守卫加 equals 与相邻 isRestorableBy 既有判等写法一致，未引入 Apache Commons/Guava 以外手写替代成熟工具逻辑；@JsonIgnore 沿用当前文件既有 Jackson 注解。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "新增布尔方法 isForRun 以 is 开头；无新增废弃 API 或非 Spring 空性注解；Javadoc 保持多行块注释并同步刷新，UTF-8/空格缩进；两个生产 Java 文件经 IDEA Reformat Code 返回 ok 无格式变化，git diff --check rc=0；publish-compile.log BUILD SUCCESS，target/classes 对应 class 时间 19:27:53/54 晚于源文件 19:27:37（IDE 格式化未改源文件）。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "未新增、删除或改动日志语句、级别、异常类型、catch、栈打印或敏感信息路径，仅替换记录身份准入条件与注释；既有失败关闭路径与 WARN 保留，目标测试日志可观测旧实例缺失快照时 execution envelope unusable for recovery WARN；无敏感 Prompt/响应体新增打印。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "本批仅后端记录身份作用域准入修复，无前端文件、用户文案、页面交互或 ToC 呈现改动；未触碰 frontend/，既有 frontend/tests dirty 未纳入暂存；确认卡挂起流程由后端作用域修复恢复，前端无需变更。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "未修改 Redis 键格式、TTL、Lua、同槽约束、线程池、拓扑分支、租约/fence 或重试策略；作用域仍用信封 tenantId/userId 打开并在关闭后还原，读取后按快照身份重开执行作用域；RunStore.readSnapshot 记录身份复核未改保证租户隔离；recoverSnapshot 仍严格要求本实例 createdBy；单测覆盖跨实例活快照挂起与残留身份不串轮，但真实 Redis/Cluster/多实例/滚动部署未验证。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "未修改 SSE/JSON 编解码、帧格式、流解析、Unicode/grapheme 截断或字符串拼接；@JsonIgnore 防止 isForRun 被 Jackson 序列化为额外字段，ToolExecutionEnvelope 既有 JSON 字段不变；测试侧 ArchivingFrameStore 仅记录帧，不改变生产流协议。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "独立 DeepSeek 审查 agent-1667 APPROVE（仓外审查报告 DEEPSEEK_REVIEW.md）与 K3.1 Pro 终审 agent-1886 APPROVE（仅局部静态终审，仓外审查报告 K31_REVIEW.md）；提交前仅按审查更正仓外 IMPLEMENTATION.md 证据口径与 GREEN 日志指针，未改产品/测试代码。IDEA Reformat Code 两生产文件返回 ok；publish-compile.log BUILD SUCCESS；目标 RED red-behavior-tests.log 13 tests/3 failures/2 errors/BUILD FAILURE（5 个新增行为用例），GREEN green-targeted-tests-before-isolation.log 14 tests/0 failures/0 errors 与 green-targeted-tests.log 19 tests/0 failures/0 errors BUILD SUCCESS（含 ThreeArgAssemblyConformanceTest，三类 8/2/4）。未通过边界：related-tests.log 179 tests/15 failures/60 errors、full-backend-tests-final.log 4859 tests/461 failures/203 errors/1 skipped/760 类（245 失败类）；标准全量 full-backend-tests.log 在 ToolFrameSequenceConformanceTest 挂起终止；均未通过且未做改动前基线对照，仅按失败特征静态判断与本次改动无关，不宣称均为既有或已证明未破坏既有通过面；ArchivingFrameStore 测试替身未完整建模 Redis epoch/fence；真实服务/模型/Redis/多实例与恰好一次端到端回归未执行。"
+        }
+      }
     }
   ]
 }

@@ -9,6 +9,7 @@ import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
+import com.example.configmgr.ai.tenant.RunIdentityScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolCategory;
@@ -62,6 +63,8 @@ class SpToolCallingManagerDisclosureIdentityTest {
 
 	private static final TenantUser RESIDUAL_IDENTITY = new TenantUser(9002L, 8L);
 
+	private static final String OLD_INSTANCE_ID = "instance-old-process";
+
 	/** 请求边界那一份上下文：不是向导页，只有 {@code *} 级工具。 */
 	private static final AiContext BOUNDARY_CONTEXT = AiContext.of("definitions", null, null, null, null);
 
@@ -76,6 +79,9 @@ class SpToolCallingManagerDisclosureIdentityTest {
 	private final RunRegistry registry = mock(RunRegistry.class);
 
 	private final MessageJsonCodec codec = new MessageJsonCodec();
+
+	/** 隔离同 JVM 其它测试遗留的身份上下文：本类用例的前提是上游线程无身份。 */
+	private final RunIdentityScope.Scope baselineNoIdentity = RunIdentityScope.denied();
 
 	private AnnotationConfigApplicationContext toolContext;
 
@@ -97,8 +103,12 @@ class SpToolCallingManagerDisclosureIdentityTest {
 
 	@AfterEach
 	void tearDown() {
-		if (this.toolContext != null) {
-			this.toolContext.close();
+		try {
+			if (this.toolContext != null) {
+				this.toolContext.close();
+			}
+		} finally {
+			this.baselineNoIdentity.close();
 		}
 	}
 
@@ -113,6 +123,31 @@ class SpToolCallingManagerDisclosureIdentityTest {
 		assertThat(RequestContextUtils.currentOrNull()).as("前置：官方上游线程没有请求身份").isNull();
 		assertThat(definitionNames(this.manager.resolveToolDefinitions(options)))
 			.as("第二跳披露必须按记录身份快照重算，否则 navigate_to 之后新披露的工具永远不出现")
+			.contains("start_export");
+
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(
+				RESIDUAL_IDENTITY.tenantId(), RESIDUAL_IDENTITY.userId())) {
+			assertThat(definitionNames(this.manager.resolveToolDefinitions(options)))
+				.as("残留身份不得决定本轮披露面")
+				.contains("start_export");
+		}
+	}
+
+	@Test
+	void oldInstanceEnvelopeRecomputesNextHopDisclosureFromTheRecordIdentitySnapshot() {
+		RunSnapshot record = seedRun(RECORD_IDENTITY, AiContext.of("export", "EXPORT", "EXPORT", 7L, null));
+		record.setCreatedBy(OLD_INSTANCE_ID);
+		try (RunIdentityScope.Scope ignored = RunIdentityScope.open(RECORD_IDENTITY)) {
+			this.store.save(record);
+		}
+		ToolExecutionEnvelope envelope = ToolExecutionEnvelope.fromSnapshot(record, 0L);
+		assertThat(envelope.isRestorableBy(RUN_ID, this.store.instanceId())).isFalse();
+		seedRun(RESIDUAL_IDENTITY, BOUNDARY_CONTEXT);
+		ToolCallingChatOptions options = options(envelope);
+
+		assertThat(RequestContextUtils.currentOrNull()).as("前置：官方上游线程没有请求身份").isNull();
+		assertThat(definitionNames(this.manager.resolveToolDefinitions(options)))
+			.as("跨实例信封必须按记录身份读取活快照，否则动态披露回落冻结集合")
 			.contains("start_export");
 
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(

@@ -34,6 +34,25 @@ class ToolExecutionEnvelopeIdentityTest {
 	}
 
 	@Test
+	void isForRunMatchesOnlyRunIdAcrossInstances() {
+		RunSnapshot snapshot = new RunSnapshot();
+		snapshot.setRunId("run-envelope-for-run");
+		snapshot.setSessionId("s-envelope-for-run");
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
+		snapshot.setCreatedBy("instance-a");
+		snapshot.setCreatedAtMs(1L);
+		ToolExecutionEnvelope envelope = ToolExecutionEnvelope.fromSnapshot(snapshot, 1L);
+
+		assertThat(envelope.isForRun("run-envelope-for-run")).isTrue();
+		assertThat(envelope.isForRun("other-run")).isFalse();
+		assertThat(envelope.isForRun(null)).isFalse();
+		assertThat(envelope.isRestorableBy("run-envelope-for-run", "instance-a")).isTrue();
+		assertThat(envelope.isRestorableBy("run-envelope-for-run", "instance-b"))
+			.as("缺失快照重建仍只认本实例创建").isFalse();
+	}
+
+	@Test
 	void snapshotAndMapRoundTripPreserveTenantIdentity() {
 		RunSnapshot snapshot = new RunSnapshot();
 		snapshot.setRunId("run-envelope-identity");

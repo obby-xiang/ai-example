@@ -866,7 +866,7 @@ public class SpToolCallingManager implements ToolCallingManager {
                 turnReasoning, suppressReasoning);
 
         String runId = runIdOf(prompt);
-        // 本轮权威执行信封：既用于快照恢复，也是租户/用户身份的第二来源（快照读不到时仍能恢复）。
+        // 本轮权威执行信封：跨实例按记录身份读取活快照，本实例创建者可在快照缺失时据此恢复。
         ToolExecutionEnvelope envelope = ToolExecutionEnvelope.fromToolContext(toolContextOf(prompt));
         // ===== 记录身份必须先于首次读 =====
         // 官方工具线程（Reactor 上游线程）没有请求身份，而快照/待决/帧的键都由<b>记录身份</b>拼出。
@@ -5079,14 +5079,17 @@ public class SpToolCallingManager implements ToolCallingManager {
     }
 
     /**
-     * 本轮<b>记录身份</b>的作用域（首次读与恢复都必须在它里面）。
+     * 本轮<b>记录身份</b>的作用域（读取活快照前建立）。
      *
-     * <p>身份只认本实例创建、且 runId 对得上的执行信封（与 {@link #recoverSnapshot} 同一信任边界）。
-     * 没有可用信封 ⇒ 不建立作用域（{@link #NO_RECORD_SCOPE}）：沿用调用线程身份 —— 正常请求路径
-     * 就发生在带身份的请求线程上，行为不变。
+     * <p>身份按信封的 runId 归属建立：跨实例恢复时快照的 {@code createdBy} 仍是旧实例，但信封只用于
+     * 按本轮记录身份读取活快照（{@link ToolExecutionEnvelope#isForRun(String)}），不要求本实例创建。
+     * 快照确实缺失时的重建仍是本实例创建者的权限，{@link #recoverSnapshot} 继续使用严格
+     * {@link ToolExecutionEnvelope#isRestorableBy(String, String)}。
+     * 信封缺失或 runId 不匹配 ⇒ 不建立作用域（{@link #NO_RECORD_SCOPE}）：沿用调用线程身份 ——
+     * 正常请求路径就发生在带身份的请求线程上，行为不变。
      */
     private RunIdentityScope.Scope recordIdentityScope(ToolExecutionEnvelope envelope, String runId) {
-        if (envelope == null || !envelope.isRestorableBy(runId, this.store.instanceId())) {
+        if (envelope == null || !envelope.isForRun(runId)) {
             return NO_RECORD_SCOPE;
         }
         return RunIdentityScope.open(envelope.tenantId(), envelope.userId());
