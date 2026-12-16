@@ -537,14 +537,12 @@ public class AiConfigService {
     }
 
     /**
-     * 种子模型（与合成行配套；能力缺省关闭，上下文窗口未知时不写占位值）。
+     * 种子模型（与合成行配套；上下文窗口未知时不写占位值）。
      */
     public AiProviderModel envSeedModel() {
         AiProviderModel model = new AiProviderModel();
         model.setModelId(resolveEnvModelId());
         model.setDisplayName(resolveEnvModelId());
-        model.setSupportsToolCalling(false);
-        model.setSupportsReasoning(false);
         model.setRequestExtraBody(this.properties.getConfig().getSeedRequestExtraBody());
         model.setEnabled(true);
         model.setDefault(true);
@@ -652,17 +650,15 @@ public class AiConfigService {
     }
 
     /**
-     * 一次 {@code /chat} 的运行目标（批③）：运行目标 + <b>能力位</b>。
+     * 一次 {@code /chat} 的运行目标（批③）：运行目标 + 模型名。
      *
      * <p>
      * 为什么单列一个 record 而不是给 {@link ResolvedProvider} 加字段：后者是批① 的对外形状
-     * （{@code /health}、注册表、测试都在用），加字段会牵动 4 处测试构造与两个解析方法；
-     * 能力位是"本轮要不要下发工具"的判据，只属于请求级解析。
+     * （{@code /health}、注册表、测试都在用），加字段会牵动 4 处测试构造与两个解析方法。
      *
-     * @param modelId             本轮模型名（= 请求显式值或解析链结果）
-     * @param supportsToolCalling {@code false} ⇒ 本轮不下发 toolCallbacks（纯问答降级）
+     * @param modelId 本轮模型名（= 请求显式值或解析链结果）
      */
-    public record ChatTarget(ResolvedProvider provider, String modelId, boolean supportsToolCalling) {
+    public record ChatTarget(ResolvedProvider provider, String modelId) {
     }
 
     /**
@@ -673,8 +669,6 @@ public class AiConfigService {
             @JsonProperty("providerId") @JsonFormat(shape = JsonFormat.Shape.STRING) Long providerId,
             @JsonProperty("providerCode") String providerCode, @JsonProperty("providerName") String providerName,
             @JsonProperty("modelId") String modelId, @JsonProperty("displayName") String displayName,
-            @JsonProperty("supportsToolCalling") boolean supportsToolCalling,
-            @JsonProperty("supportsReasoning") boolean supportsReasoning,
             @JsonProperty("maxContext") Integer maxContext, @JsonProperty("maxOutput") Integer maxOutput,
             @JsonProperty("isDefault") boolean isDefault) {
     }
@@ -685,8 +679,7 @@ public class AiConfigService {
      */
     public Optional<ChatTarget> resolveChatTarget(String requestedModelId) {
         if (StringUtils.isBlank(requestedModelId)) {
-            return resolveDefault().map(resolved -> new ChatTarget(resolved, resolved.modelId(),
-                    supportsToolCalling(resolved.providerId(), resolved.modelId())));
+            return resolveDefault().map(resolved -> new ChatTarget(resolved, resolved.modelId()));
         }
         return Optional.empty();
     }
@@ -726,8 +719,7 @@ public class AiConfigService {
         }
         String preferred = StringUtils.isBlank(requestedModelId) ? null : StringUtils.trim(requestedModelId);
         return targetFor(snap, bound, preferred)
-                .map(resolved -> new ChatTarget(resolved, resolved.modelId(),
-                        supportsToolCalling(resolved.providerId(), resolved.modelId())));
+                .map(resolved -> new ChatTarget(resolved, resolved.modelId()));
     }
 
     /**
@@ -813,48 +805,8 @@ public class AiConfigService {
                 .orElse(null);
     }
 
-    /**
-     * 模型的能力位（{@code supports_tool_calling}）。
-     *
-     * <p>
-     * 未显式声明能力的模型一律不下发 tools；找不到模型行或模型名时按普通文本处理。
-     */
-    public boolean supportsToolCalling(Long providerId, String modelId) {
-        return isToolCallingSupported(providerId, modelId);
-    }
-
     public boolean allowUserParams() {
         return isUserParamsAllowed();
-    }
-
-    public boolean isToolCallingSupported(Long providerId, String modelId) {
-        if (modelId == null || providerId == null) {
-            return false;
-        }
-        ConfigSnapshot snap = current();
-        return snap.models()
-                .stream()
-                .filter(model -> providerId.equals(model.getProviderId()))
-                .filter(model -> modelId.equals(model.getModelId()))
-                .map(AiProviderModel::isSupportsToolCalling)
-                .findFirst()
-                .orElse(false);
-    }
-
-    /**
-     * reasoning_content 回放能力：只有当前 provider + model 显式声明时才为 true。
-     */
-    public boolean supportsReasoning(Long providerId, String modelId) {
-        if (StringUtils.isBlank(modelId)) {
-            return false;
-        }
-        if (providerId == null) {
-            AiProviderModel seed = envSeedModel();
-            return modelId.equals(seed.getModelId()) && BooleanUtils.isTrue(seed.getSupportsReasoning());
-        }
-        return model(providerId, modelId)
-                .map(model -> BooleanUtils.isTrue(model.getSupportsReasoning()))
-                .orElse(false);
     }
 
     /**
@@ -899,7 +851,6 @@ public class AiConfigService {
             for (AiProviderModel row : rows) {
                 out.add(new AvailableModel(provider.getId(), provider.getCode(), provider.getDisplayName(),
                         row.getModelId(), ObjectUtils.getIfNull(row.getDisplayName(), row::getModelId),
-                        row.isSupportsToolCalling(), BooleanUtils.isTrue(row.getSupportsReasoning()),
                         row.getMaxContext(), row.getMaxOutput(), row.isDefault()));
             }
         }

@@ -145,10 +145,10 @@ class ResilientChatServiceMemoryWriteTest {
 		AiConfigService.ChatTarget target = new AiConfigService.ChatTarget(
 				new AiConfigService.ResolvedProvider(1L, "test-provider", "http://localhost",
 						"/chat/completions", "test-model", "k", "fp", false),
-				"test-model", true);
+				"test-model");
 		when(this.providerRegistry.target(any(), anyString())).thenReturn(java.util.Optional.of(target));
 		when(this.providerRegistry.forFrozenRequest(any(), anyString(), any(), any(),
-				org.mockito.ArgumentMatchers.anyBoolean(), any(), any())).thenReturn(this.runtime);
+				org.mockito.ArgumentMatchers.anyBoolean(), any())).thenReturn(this.runtime);
 		this.watchdogExecutor = Executors.newSingleThreadScheduledExecutor(runnable -> {
 			Thread thread = new Thread(runnable, "memory-write-watchdog");
 			thread.setDaemon(true);

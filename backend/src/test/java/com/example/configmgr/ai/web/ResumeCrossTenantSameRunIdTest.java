@@ -132,8 +132,7 @@ class ResumeCrossTenantSameRunIdTest {
 		when(this.registry.of(RUN_ID)).thenReturn(this.emitter);
 		when(this.chatService.buildResumedPrompt(eq(RUN_ID), anyString(), any(AiContext.class), any()))
 			.thenReturn(new Prompt(List.of()));
-		when(this.chatService.systemPromptText(any(AiContext.class),
-				org.mockito.ArgumentMatchers.anyBoolean())).thenReturn("SYSTEM");
+		when(this.chatService.systemPromptText(any(AiContext.class))).thenReturn("SYSTEM");
 		// 续跑/重跑的交棒同步执行（断言的是"被驱动"，不是线程时序）
 		doAnswer(invocation -> {
 			invocation.getArgument(0, Runnable.class).run();

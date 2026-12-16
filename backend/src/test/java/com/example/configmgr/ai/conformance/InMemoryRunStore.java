@@ -283,15 +283,15 @@ public class InMemoryRunStore extends RunStore {
 			List<Message> history, MessageJsonCodec codec, Long providerId, String modelId,
 			RunSnapshot.FrozenParams frozen, Map<String, Object> requestExtraBody, String clientRequestId,
 			String requestText, long turnStartedAtMs) {
-		return createWithReasoningPolicy(runId, sessionId, context, history, codec, providerId, modelId, frozen,
-				requestExtraBody, clientRequestId, requestText, turnStartedAtMs, null, false);
+		return createWithReasoningEffort(runId, sessionId, context, history, codec, providerId, modelId, frozen,
+				requestExtraBody, clientRequestId, requestText, turnStartedAtMs, null);
 	}
 
 	@Override
-	public RunSnapshot createWithReasoningPolicy(String runId, String sessionId, AiContext context,
+	public RunSnapshot createWithReasoningEffort(String runId, String sessionId, AiContext context,
 			List<Message> history, MessageJsonCodec codec, Long providerId, String modelId,
 			RunSnapshot.FrozenParams frozen, Map<String, Object> requestExtraBody, String clientRequestId,
-			String requestText, long turnStartedAtMs, String reasoningEffort, boolean reasoningReplayEnabled) {
+			String requestText, long turnStartedAtMs, String reasoningEffort) {
 		validateInitialSnapshot(runId, sessionId, modelId, requestText, turnStartedAtMs, frozen);
 		com.example.configmgr.ai.tenant.TenantUser identity =
 				com.example.configmgr.ai.tenant.RequestContextUtils.currentOrNull();
@@ -302,7 +302,7 @@ public class InMemoryRunStore extends RunStore {
 		snapshot.setRequestText(requestText);
 		snapshot.setTurnStartedAtMs(turnStartedAtMs);
 		snapshot.freezeRequestExtraBody(requestExtraBody);
-		snapshot.freezeReasoningPolicies(reasoningEffort, reasoningReplayEnabled);
+		snapshot.freezeReasoningEffort(reasoningEffort);
 		save(snapshot);
 		if (identity != null) {
 			this.sessionCurrent.put(sessionId, runId);

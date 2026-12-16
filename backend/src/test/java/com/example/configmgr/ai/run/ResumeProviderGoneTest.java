@@ -99,7 +99,7 @@ class ResumeProviderGoneTest {
 		when(this.configService.bindingState(any(Long.class), anyString()))
 			.thenReturn(AiConfigService.BindingState.ABSENT);
 		// 续跑会重建权威 SYSTEM：轻装配替身给出非空文本（否则 fail-closed 成 503）。
-		when(this.chatService.systemPromptText(any(AiContext.class), anyBoolean())).thenReturn("SYSTEM");
+		when(this.chatService.systemPromptText(any(AiContext.class))).thenReturn("SYSTEM");
 	}
 
 	@Test
@@ -192,7 +192,7 @@ class ResumeProviderGoneTest {
 		assertThat(this.store.pending(RUN_ID, "call-user-decision").getStatus()).isEqualTo(status);
 		verify(this.chatService).cancelParked(RUN_ID);
 		verify(this.chatService, never()).driveResumed(anyString(), anyString(), any(), any(), any());
-		verify(this.chatService, never()).systemPromptText(any(AiContext.class), anyBoolean());
+		verify(this.chatService, never()).systemPromptText(any(AiContext.class));
 		verify(this.configService, never()).resolveChatTarget(any(Long.class), anyString());
 	}
 
@@ -241,7 +241,7 @@ class ResumeProviderGoneTest {
 		provider.setId(providerId);
 		AiConfigService.ResolvedProvider resolved = new AiConfigService.ResolvedProvider(providerId, "deepseek",
 				"http://placeholder", "/chat/completions", modelId, "sk-test-0123456789", "fp", false);
-		return new AiConfigService.ChatTarget(resolved, modelId, true);
+		return new AiConfigService.ChatTarget(resolved, modelId);
 	}
 
 }

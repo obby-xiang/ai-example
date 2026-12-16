@@ -80,7 +80,6 @@ test('@stub E2E-C02 分母未知不显百分比：圆环不确定态（无 value
     displayName: 'KQC 无上限模型',
     maxContext: null,
     maxOutput: null,
-    supportsToolCalling: true,
     enabled: true,
     isDefault: true,
     sortOrder: 0

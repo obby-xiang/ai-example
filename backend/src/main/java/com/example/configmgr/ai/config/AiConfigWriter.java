@@ -243,18 +243,14 @@ public class AiConfigWriter {
                                @JsonProperty("displayName") String displayName,
                                @JsonProperty("maxContext") Integer maxContext,
                                @JsonProperty("maxOutput") Integer maxOutput,
-                               @JsonProperty("supportsToolCalling") Boolean supportsToolCalling,
-                               @JsonProperty("supportsReasoning") Boolean supportsReasoning,
                                @JsonProperty("enabled") Boolean enabled,
                                @JsonProperty("isDefault") Boolean isDefault,
                                @JsonProperty("sortOrder") Integer sortOrder,
                                @JsonProperty("requestExtraBody") Map<String, Object> requestExtraBody) {
 
         public ModelCommand(String modelId, String displayName, Integer maxContext, Integer maxOutput,
-                            Boolean supportsToolCalling, Boolean supportsReasoning,
                             Boolean enabled, Boolean isDefault, Integer sortOrder) {
-            this(modelId, displayName, maxContext, maxOutput, supportsToolCalling, supportsReasoning,
-                    enabled, isDefault, sortOrder, null);
+            this(modelId, displayName, maxContext, maxOutput, enabled, isDefault, sortOrder, null);
         }
     }
 
@@ -454,8 +450,6 @@ public class AiConfigWriter {
             model.setDisplayName(StringUtils.isNotBlank(command.displayName()) ? command.displayName().trim() : modelId);
             model.setMaxContext(command.maxContext() == null ? null : maxContext);
             model.setMaxOutput(command.maxOutput() == null ? null : maxOutput);
-            model.setSupportsToolCalling(BooleanUtils.isTrue(command.supportsToolCalling()));
-            model.setSupportsReasoning(BooleanUtils.isTrue(command.supportsReasoning()));
             model.setRequestExtraBody(requestExtraBodyJson(command.requestExtraBody()));
             model.setEnabled(BooleanUtils.isNotFalse(command.enabled()));
             model.setDefault(BooleanUtils.isTrue(command.isDefault()));
@@ -519,12 +513,6 @@ public class AiConfigWriter {
         if (command.maxOutput() != null) {
             existing.setMaxOutput(command.maxOutput());
         }
-        if (command.supportsToolCalling() != null) {
-            existing.setSupportsToolCalling(command.supportsToolCalling());
-        }
-        if (command.supportsReasoning() != null) {
-            existing.setSupportsReasoning(command.supportsReasoning());
-        }
         if (command.requestExtraBody() != null) {
             existing.setRequestExtraBody(requestExtraBodyJson(command.requestExtraBody()));
         }
@@ -542,8 +530,7 @@ public class AiConfigWriter {
         }
         this.modelRepository.saveAndFlush(existing);
         audit(ACTION_MODEL_UPDATE, "model", providerId + ":" + existing.getModelId(),
-                diffOf("providerId", providerId, "modelId", existing.getModelId(), "enabled", existing.isEnabled(),
-                        "supportsToolCalling", existing.isSupportsToolCalling()));
+                diffOf("providerId", providerId, "modelId", existing.getModelId(), "enabled", existing.isEnabled()));
         return existing;
     }
 

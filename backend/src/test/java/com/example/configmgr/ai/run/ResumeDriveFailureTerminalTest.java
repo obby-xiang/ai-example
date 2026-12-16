@@ -90,7 +90,7 @@ class ResumeDriveFailureTerminalTest {
 	@BeforeEach
 	void setUp() {
 		this.identity = RequestContextUtils.useContext(1L, 101L);
-		when(this.chatService.systemPromptText(any(AiContext.class), org.mockito.ArgumentMatchers.anyBoolean()))
+		when(this.chatService.systemPromptText(any(AiContext.class)))
 			.thenReturn("SYSTEM");
 		when(this.registry.of(RUN_ID)).thenReturn(this.emitter);
 		doAnswer(invocation -> {

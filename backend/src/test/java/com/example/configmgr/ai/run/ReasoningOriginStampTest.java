@@ -113,7 +113,7 @@ class ReasoningOriginStampTest {
 			}
 			AiConfigService.ResolvedProvider resolved = new AiConfigService.ResolvedProvider(PROVIDER_ID, "prov-a",
 					"http://localhost", "/chat/completions", requested, "key", "fp", true);
-			return Optional.of(new AiConfigService.ChatTarget(resolved, requested, true));
+			return Optional.of(new AiConfigService.ChatTarget(resolved, requested));
 		});
 		// I3：带 providerId 的快照走精确绑定
 		when(this.providerRegistry.target(any(), any())).thenAnswer(invocation -> {
@@ -121,10 +121,10 @@ class ReasoningOriginStampTest {
 			String requested = invocation.getArgument(1);
 			AiConfigService.ResolvedProvider resolved = new AiConfigService.ResolvedProvider(providerId, "prov-a",
 					"http://localhost", "/chat/completions", requested, "key", "fp", true);
-			return Optional.of(new AiConfigService.ChatTarget(resolved, requested, true));
+			return Optional.of(new AiConfigService.ChatTarget(resolved, requested));
 		});
 		when(this.providerRegistry.forFrozenRequest(any(), any(), any(), any(),
-				org.mockito.ArgumentMatchers.anyBoolean(), any(), any()))
+				org.mockito.ArgumentMatchers.anyBoolean(), any()))
 			.thenReturn(this.runtime);
 		when(this.providerRegistry.forRequest(any(), any(), any())).thenReturn(this.runtime);
 		this.watchdogExecutor = Executors.newSingleThreadScheduledExecutor(runnable -> {

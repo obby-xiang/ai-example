@@ -606,6 +606,227 @@
           "reason": "独立 DeepSeek 审查 agent-l3oqvacq（SPEC/QUALITY PASS，3 项 Minor 已收口）与 K3.1 Pro agent-7dzx70m4 APPROVED；实际编译 compile-task3a.log BUILD SUCCESS；IDEA Reformat Code 对两个生产 Java 文件返回 ok；最终 task3a-tests.log 为 78 tests/0 failures/0 errors/BUILD SUCCESS（7 个受影响测试类）；RED red.log 捕获旧响应体/完整 Prompt/DefaultRestClient DEBUG 请求体泄漏，GREEN direct-print 契约断言全部敏感串不落格式化日志且状态码/run 元数据保留；4xx/5xx 断言已收紧为 WebClientResponseException 状态码、toolContext 空断言与 RED 脚手架说明齐备。边界：全量 mvn test/package、真实模型/Redis/集群/E2E NOT_RUN；ChatTurnFrameSequenceConformanceTest 因既有身份 setUp 失败未纳入；基线 4 个旧中文消息断言同步为英文实际消息。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:ffe2412a100b63ae343bd01b71650c3c33aaeb5a890c2519045cc67c2adfc714",
+      "status": "reviewed",
+      "reason": "本批执行 Task 2 能力配置清理并经独立 DeepSeek 审查 agent-ua0s38v1（SPEC/QUALITY PASS，Minor 已收口）与 K3.1 Pro 终审 agent-c73h3ghk APPROVED。逐 hunk 核对最终暂存：删除 ai_model 的 supports_tool_calling/supports_reasoning/supports_vision 实体与两方言 V1 列并更新 H2 V1 SHA-256；AI 配置实体、ChatTarget、AvailableModel、ModelView/AvailableModelView、AiConfigWriter.ModelCommand 与审计、env 种子、控制器、前端 API 类型/设置页/locale 同步移除能力字段；首轮、续跑、恢复无条件生成系统规则并披露工具 Schema/KB/工具规则，删除纯问答降级日志与能力位查询（含 ResumeService SYSTEM 重写/重建和 buildResumedPrompt）；ReasoningAwareOpenAiChatModel 删除 supportsReasoning/thinkingEnabled/requiresReasoningReplay/缺失守卫，仅按 ReasoningOrigin.replayAllowed 与非空白实际 reasoningContent 回放，空白/缺失/跨源省略且不失败，requestExtraBody 原样透传不读取 thinking；RunSnapshot 删除 reasoningReplayEnabled 与 freezeReasoningPolicies 改为 freezeReasoningEffort，RunStore/Registry 同步；删除 ReasoningReplayMissingException、classifier 映射、ErrorCodes 常量、双语消息、服务白名单与前端错误码类型；AGENTS 与 06 指南同步当前能力/日志规格。实际编译 task3b-compile-before-format.log BUILD SUCCESS，IDEA Reformat Code 对 15 个生产 Java 文件执行（3 个文件仅空白格式变化：AiProviderModel/AvailableModelView/ModelView），格式化后 task3b-compile-after-format.log Compiling 3 source files BUILD SUCCESS；task3b-tests.log 298 tests/0 failures/0 errors/BUILD SUCCESS（含新增 3 个契约测试与 V1 全新 H2 迁移到 V7 列校验）；task3b-frontend-build.log npm run build EXIT_CODE=0 built in 25.33s，frontend-typecheck.log/frontend-lint.log 均 EXIT_CODE=0。边界如实保留：真实 PostgreSQL 执行、存量 DB 重建、真实模型/Redis/多实例拓扑与 E2E、全量后端/前端测试 NOT_RUN；基线既有失败类与前端旧夹具失败详见 task-2-report.md，未计入本次 GREEN。",
+      "reviewedAt": "2026-12-16T16:28:24+08:00",
+      "reviewer": "agent-370 / DeepSeek/deepseek-flash（提交执行者；经独立 DeepSeek 审查 agent-ua0s38v1 与 K3.1 Pro 终审 agent-c73h3ghk APPROVED）",
+      "specChanges": [
+        {
+          "change": "删除 ai_model 三能力列与能力位配置：H2/PostgreSQL 两套 V1 schema 删除 supports_tool_calling/supports_reasoning/supports_vision，AiProviderModel 删除 supportsToolCalling/supportsReasoning 字段，MigrationSetGuardTest 更新 H2 V1 归一化 SHA-256 为 c2d27b7f891ea4f8d287a232b881ef97ffa5b065fec4ae0db6f0e9fb93975a5a；不新增兼容迁移。",
+          "reason": "能力配置不再由用户/数据库声明，按新规格删除持久化列与实体字段并同步 V1 基线指纹。",
+          "impact": "全新 H2 迁移到 V7 的 ai_model 不再含三列且保留 max_context/max_output/request_extra_body 等正常列；存量旧 V1 checksum DB 不提供兼容，需另行重建；真实 PostgreSQL 执行未验证。"
+        },
+        {
+          "change": "工具始终披露、无纯问答降级：删除 supportsToolCalling/能力位查询与纯问答降级日志，首轮 systemPromptText/tools、续跑 buildResumedPrompt toolCallbacks/toolContext、ResumeService rewriteAuthoritativeSystem/rebuildSystemMessage 均无条件使用当前披露工具 Schema、KB 段与 capability_rules；replaceDynamicSections 不再接受缺工具规则段的旧格式。",
+          "reason": "用户确认模型支持工具，不增加能力探测/校验/功能开关/回退；所有轮次都必须披露当前工具与规则。",
+          "impact": "首轮/续跑/恢复的工具披露不再依赖能力字段或快照能力位；正常工具子集仍由 AiContext 页面披露表决定，工具执行、确认门、重试与终态语义不变。"
+        },
+        {
+          "change": "reasoning 改为按真实非空与同源回放：删除 supportsReasoning/thinkingEnabled/requiresReasoningReplay/缺失守卫与 7 参构造器；replayEligible 只看 ReasoningOrigin.replayAllowed，replayableReasoning 只接受非空白 String；空白/缺失/跨源省略且不本地失败；requestExtraBody 保持不透明且不读取 thinking。",
+          "reason": "推理回放只由模型实际产生的非空白 metadata 与消息来源决定，避免因空白载体或缺能力误失败或跨源投毒。",
+          "impact": "同源非空白历史 reasoning 仍按 assistant 顺序回放，跨源/来源未知仍 fail-closed 不回放，媒体/工具/extraBody 请求与父类保持等价；不再产生 AI_REASONING_REPLAY_MISSING 本地确定性失败。"
+        },
+        {
+          "change": "RunSnapshot 删除 reasoningReplayEnabled 字段/JSON/asMap 输出，freezeReasoningPolicies 改为 freezeReasoningEffort，RunStore createWithReasoningPolicy 改为 createWithReasoningEffort，AiProviderRegistry.forFrozenRequest 删除 reasoningReplayEnabled 参数。",
+          "reason": "回放能力开关已删除，快照不再冻结该已废弃字段；reasoningEffort、temperature/topP/maxTokens/paramsLocked/requestExtraBodyPresent 等冻结参数继续保留。",
+          "impact": "新快照不再序列化 reasoningReplayEnabled；快照恢复/续跑使用剩余冻结值，旧字段数据无兼容迁移。"
+        },
+        {
+          "change": "完整删除 AI_REASONING_REPLAY_MISSING 错误链：删除 ReasoningReplayMissingException.java、UpstreamErrorClassifier 映射、ErrorCodes 常量、messages_zh/en 文案、ResilientChatService 白名单映射与前端 types/api.ts 枚举；同步移除前端废弃 MODEL_TOOLCALL_UNSUPPORTED 能力文案映射与 locale 文案。",
+          "reason": "缺失守卫与能力提示已无生产产生点，确认废弃后整链删除，不保留兼容或死文案。",
+          "impact": "其他上游错误分类、重试策略、错误码与用户文案不变；异常对象/堆栈打印语义未改。"
+        },
+        {
+          "change": "更新 V1 迁移基线指纹：MigrationSetGuardTest 的 H2 V1 指纹改为删除三能力列后的归一化 SHA-256，并由 CapabilityRemovalContractTest 对全新 H2 从 V1 迁移至 V7 验证 ai_model 列集合。",
+          "reason": "V1 schema 改动必须同步现有字节稳定守卫和全新库列契约，确保空库基线与实体映射一致。",
+          "impact": "全新 H2 V7 迁移已验证无三能力列；两方言 V1 静态一致性守卫保留；真实 PostgreSQL 与存量 DB 未执行。"
+        },
+        {
+          "change": "同步文档：AGENTS.md 新增工具与推理能力不配置/无条件披露/真实非空同源回放/extraBody 不透明当前规格；docs/delivery/06-新项目复用与落地指南.md 更新工具无条件披露、能力不可配置、reasoning 回放、extraBody 不透明及 ExcerptGuard 已删除且无替代脱敏器。",
+          "reason": "让规范与新项目复用指南只描述当前有效行为，移除 supportsToolCalling/能力位/ExcerptGuard 旧指导。",
+          "impact": "仅规范与指南文档变更，不影响运行时接口；AGENTS 未重复 Task 3A 日志条款以外的日志改动。"
+        }
+      ],
+      "files": [
+        {
+          "path": "AGENTS.md",
+          "status": "checked",
+          "reason": "仅 Core 施工红线新增一个 bullet：工具与推理能力不配置（无 supportsToolCalling/supportsReasoning/supports_vision、能力探测、纯问答降级；所有轮次无条件披露当前工具 Schema/规则含 KB；reasoning 回放仅真实非空+ReasoningOrigin 同源；requestExtraBody 不透明不读 thinking）；未重复 Task 3A 日志条款，无其他条款改动。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiConfigService.java",
+          "status": "checked",
+          "reason": "逐 hunk：envSeedModel 删除两能力 setter 并更新注释；ChatTarget 删除 supportsToolCalling 组件；AvailableModel 删除两能力组件；resolveChatTarget 两处构造同步收缩；删除 supportsToolCalling/isToolCallingSupported/supportsReasoning 方法；availableModels 构造去掉两能力参数；allowUserParams 等其余逻辑保留。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiConfigWriter.java",
+          "status": "checked",
+          "reason": "逐 hunk：ModelCommand 删除 supportsToolCalling/supportsReasoning 组件并收缩便捷构造器；addModel 删除两能力写入；applyModelUpdate 删除两能力更新分支；模型更新审计 diffOf 删除 supportsToolCalling；其余模型字段校验与 requestExtraBody 写入不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiProviderRegistry.java",
+          "status": "checked",
+          "reason": "逐 hunk：删除 supportsToolCalling 委托方法；forFrozenRequest 删除 reasoningReplayEnabled 参数；newModel 合并为单构造路径只传 providerId，删除能力/回放开关决定；Javadoc 同步来源约束。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/db/AiProviderModel.java",
+          "status": "checked",
+          "reason": "逐 hunk：Javadoc 去掉能力位描述并说明工具无条件披露；删除 supports_tool_calling/supportsToolCalling 与 supports_reasoning/supportsReasoning 字段及映射；IDEA Reformat Code 仅调整 @Table columnNames 花括号空格，无逻辑变化；其余字段与唯一约束保留。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/memory/ReasoningOrigin.java",
+          "status": "checked",
+          "reason": "仅 Javadoc 范围一段：由“请求层必须显式声明 supportsReasoning=true”改为“必须实际带有非空白 reasoningContent”；replayAllowed/fromMetadata/stamp 逻辑未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/memory/ReasoningReplayMissingException.java",
+          "status": "checked",
+          "reason": "整文件删除：废弃的本地 reasoning replay 缺失异常类无剩余调用方/引用，不保留兼容替代；错误链其余点同步删除。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "逐 hunk：首轮 systemPromptText 单参并始终 toolRegistry.forContext，删除纯问答降级日志/分支与 isToolsAllowed；resolveFirstTurnRuntime 不再查 supportsToolCalling，FirstTurnRuntime/Setup 收缩；prepareFirstTurnExecution 改调用 createWithReasoningEffort 并删除 ReasoningAware 能力位检测；runtimeForSnapshot 改 6 参 forFrozenRequest；buildResumedPrompt 无条件 setToolCallbacks；systemPromptText/capabilityRulesText 删除 boolean 与空能力早退，删除 isToolCallingAllowed/toolCallingAllowed；SAFE_FAILURE_MESSAGES 删除 AI_REASONING_REPLAY_MISSING；Javadoc 同步。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeService.java",
+          "status": "checked",
+          "reason": "逐 hunk：rewriteAuthoritativeSystem 删除 isToolCallingAllowed 能力位查询并改用单参 capabilityRulesText/systemPromptText 与 3 参 replaceDynamicSections；replaceDynamicSections/findDynamicSections/isCapabilityStructureValid 移除 toolsAllowed 参数并始终要求工具规则段（缺失返回 null 完整重建）；rebuildSystemMessage 单参 systemPromptText；相关 Javadoc 同步，续跑历史/租约/插槽逻辑未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunSnapshot.java",
+          "status": "checked",
+          "reason": "逐 hunk：Javadoc 冻结参数列表删除 reasoningReplayEnabled；删除 reasoningReplayEnabled 字段与 @JsonProperty；freezeReasoningPolicies(..., boolean) 改为 freezeReasoningEffort(String)；asMap 删除 reasoningReplayEnabled 输出；其余 frozen 参数与快照协议保留。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java",
+          "status": "checked",
+          "reason": "逐 hunk：createWithReasoningPolicy(..., reasoningReplayEnabled) 重命名/收缩为 createWithReasoningEffort(..., reasoningEffort)；createWithRequestExtraBody 与首轮创建调用同步改调 freezeReasoningEffort；其余创建校验/索引/持久化逻辑未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/UpstreamErrorClassifier.java",
+          "status": "checked",
+          "reason": "逐 hunk：删除 ReasoningReplayMissingException import 与 classify 中映射 AI_REASONING_REPLAY_MISSING 的分支；其他 HTTP 状态/上下文越窗/网络/瞬时/非瞬时/流违规分类与重试判定不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiConfigController.java",
+          "status": "checked",
+          "reason": "逐 hunk：GET /api/ai/models 构造 AvailableModelView 去掉两能力参数；toModelView 构造 ModelView 去掉两能力参数并删除 BooleanUtils import；路由与错误信封逻辑未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/dto/AvailableModelView.java",
+          "status": "checked",
+          "reason": "逐 hunk：Javadoc 改为与 ModelView 同口径且能力不配置；record 删除 supportsToolCalling/supportsReasoning 组件；其余 provider/model/窗口/默认标记保留。IDEA Reformat Code 对 @param 对齐做空白格式化。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/dto/ModelView.java",
+          "status": "checked",
+          "reason": "逐 hunk：Javadoc 删除能力位降级描述；record 删除 supportsToolCalling/supportsReasoning 组件；其余 id/modelId/displayName/窗口/启停/默认/排序字段保留。IDEA Reformat Code 对记录组件续行对齐做空白格式化。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/common/ErrorCodes.java",
+          "status": "checked",
+          "reason": "逐 hunk：删除 AI_REASONING_REPLAY_MISSING 常量及其 Javadoc 注释；其余错误码与 ALL 构建逻辑不变（ALL 自然不再包含该码）。"
+        },
+        {
+          "path": "backend/src/main/java/org/springframework/ai/openai/ReasoningAwareOpenAiChatModel.java",
+          "status": "checked",
+          "reason": "逐 hunk：删除 import Map/ReasoningReplayMissingException/CollectionUtils/MapUtils/UserMessage；Javadoc 改为来源+非空白实际内容驱动；删除 supportsReasoning 字段、7 参构造器与 isReasoningReplayEnabled；删除 requiresReasoningReplay/thinkingEnabled/requireReasoningForMarkedReplayableAssistant/originSource/reasoningLength；replayEligible 只保留 ReasoningOrigin.replayAllowed，replayableReasoning 只接受同源非空白 String；createRequest 保持父类请求合并与 extraBody 原样透传，无 thinking 读取。"
+        },
+        {
+          "path": "backend/src/main/resources/db/migration/V1__schema.sql",
+          "status": "checked",
+          "reason": "逐 hunk：ai_model 表注释删除能力位表述；删除 supports_tool_calling/supports_vision/supports_reasoning 三列定义；其余表和列/约束/V1 基线保留；H2 指纹由 MigrationSetGuardTest 更新。"
+        },
+        {
+          "path": "backend/src/main/resources/db/postgresql/V1__schema.sql",
+          "status": "checked",
+          "reason": "逐 hunk：与 H2 方言同步删除 ai_model 三能力列并更新注释；其余 PG 结构与 H2 保持一致；未新增兼容迁移。"
+        },
+        {
+          "path": "backend/src/main/resources/messages_en.properties",
+          "status": "checked",
+          "reason": "逐 hunk：删除 error.AI_REASONING_REPLAY_MISSING 一行；其余错误码文案保留。"
+        },
+        {
+          "path": "backend/src/main/resources/messages_zh.properties",
+          "status": "checked",
+          "reason": "逐 hunk：删除 error.AI_REASONING_REPLAY_MISSING 一行；其余错误码文案保留。"
+        },
+        {
+          "path": "docs/delivery/06-新项目复用与落地指南.md",
+          "status": "checked",
+          "reason": "逐 hunk：§3.2 ai/run 资产行把日志正文脱敏（ExcerptGuard）改为日志状态/元数据记录并说明 ExcerptGuard 已删除且无替代脱敏器；§6 渐进式披露补充工具所有轮次无条件披露/能力不可配置/推理按真实非空同源回放/extraBody 不透明；§7 步骤 4 表 ai_model 的 max_context/能力位改为 max_context/max_output 并注明无能力位字段。"
+        },
+        {
+          "path": "frontend/src/api/aiConfig.ts",
+          "status": "checked",
+          "reason": "逐 hunk：AiModelRow 与 AiModelWriteBody 删除 supportsToolCalling/supportsReasoning 字段；其余字段与 API 调用签名不变。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/AiPanel.vue",
+          "status": "checked",
+          "reason": "仅注释同步：过期能力位降级黄条说明改为能力位降级黄条已退场、工具披露无条件执行、模型能力由真实响应决定；无模板/脚本/样式逻辑改动。"
+        },
+        {
+          "path": "frontend/src/constants/ai-settings-copy.ts",
+          "status": "checked",
+          "reason": "逐 hunk：COPY_KEYS 删除 toolCalling/reasoning 键；ERROR_KEYS 删除 MODEL_TOOLCALL_UNSUPPORTED 废弃能力映射；其余文案键与错误映射不变。"
+        },
+        {
+          "path": "frontend/src/locales/en-US.json",
+          "status": "checked",
+          "reason": "逐 hunk：ai.settings.copy 删除 toolCalling/reasoning 两键；errors 删除 MODEL_TOOLCALL_UNSUPPORTED；envFallbackBody 删除“Tool calling and reasoning stay off unless explicitly enabled”旧句；JSON 结构保持合法。"
+        },
+        {
+          "path": "frontend/src/locales/zh-CN.json",
+          "status": "checked",
+          "reason": "逐 hunk：ai.settings.copy 删除 toolCalling/reasoning 两键；errors 删除 MODEL_TOOLCALL_UNSUPPORTED；envFallbackBody 删除“工具调用与推理默认关闭，只有显式启用后才会使用”旧句；JSON 结构保持合法。"
+        },
+        {
+          "path": "frontend/src/types/api.ts",
+          "status": "checked",
+          "reason": "逐 hunk：ErrorCode 枚举删除 AI_REASONING_REPLAY_MISSING 成员；其余错误码类型与注释不变。"
+        },
+        {
+          "path": "frontend/src/views/AiSettingsView.vue",
+          "status": "checked",
+          "reason": "逐 hunk：头部注释模型清单去掉能力位；saveModelRow 提交体删除 supportsToolCalling/supportsReasoning；模型表头删除工具调用/推理两列且行内删除两复选框；其余 provider 卡/密钥/默认参数/模型窗口交互不变。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增或升级任何依赖；仅删除未使用 CollectionUtils import 与能力字段/方法，保留现有 Spring AI、Jackson、Lombok 与 JDK 类型用法，无新公共工具库。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "全部生产 Java 文件经 IDEA Reformat Code 处理，仅 AiProviderModel/AvailableModelView/ModelView 产生空白格式差异；task3b-compile-before-format.log BUILD SUCCESS，格式化后 task3b-compile-after-format.log Compiling 3 source files BUILD SUCCESS；保持 Spring @NonNull/@Nullable、record/Lombok、参数化日志与 UTF-8/空格缩进，未新增废弃 API 或手写字符串处理。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "删除纯问答降级日志与 ReasoningReplayMissingException 异常/错误码/文案链，不新增敏感日志；异常对象、cause、传播与堆栈打印语义未改；SensitiveLogDirectPrintContractTest 4 tests 与 UpstreamErrorRetryPolicyTest 22 tests 在 task3b-tests.log 中全部通过。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "设置页模型表移除工具调用/推理列与复选框，saveModelRow 不再提交能力字段，env 兜底提示移除“工具调用与推理默认关闭”旧文案；其余用户交互不变。前端新增能力字段移除用例通过（frontend-green-1.log），typecheck/lint/build 均 EXIT_CODE=0（task3b-frontend-build.log built in 25.33s）；既有旧夹具失败为基线问题。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "未新增 Redis 键/TTL/线程池/拓扑分支、确认门或重试策略；RunSnapshot 删除 reasoningReplayEnabled 快照字段并同步 RunStore/Registry 冻结参数签名，其余 temperature/topP/maxTokens/paramsLocked/requestExtraBody/reasoningEffort 冻结、租约/fence 与多实例语义不变；requestExtraBody 原样不透明透传，不解析 thinking。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "未修改 SSE/JSON 编解码、帧字段或 Unicode 字符串处理；reasoningContent 只回放同源非空白实际字符串，空白/缺失省略不失败；前端 locale JSON 删除键后保持合法，前端 typecheck/lint/build 通过；文档与消息属性保持 UTF-8。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "独立 DeepSeek 审查 agent-ua0s38v1（SPEC/QUALITY PASS，Minor Fix Round1 已收口）与 K3.1 Pro 终审 agent-c73h3ghk APPROVED；task3b-compile-before-format.log BUILD SUCCESS；IDEA Reformat Code 对 15 个生产 Java 文件执行且仅 3 个文件空白变化；task3b-compile-after-format.log Compiling 3 source files BUILD SUCCESS；task3b-tests.log 298 tests/0 failures/0 errors/BUILD SUCCESS，含 CapabilityRemovalContractTest 全新 H2 V1->V7 迁移列校验、CapabilityRemovalToolDisclosureTest 与 ReasoningReplayContractTest；task3b-frontend-build.log npm run build EXIT_CODE=0（built in 25.33s），frontend-typecheck.log/frontend-lint.log EXIT_CODE=0；边界：真实 PostgreSQL 执行、存量 DB 重建、真实模型/Redis/多实例拓扑、E2E、全量后端与前端测试 NOT_RUN；21 个后端基线失败类（35 failures/31 errors）与前端旧夹具/旧文案失败按 task-2-report.md 保留，未计为 GREEN。"
+        }
+      }
     }
   ]
 }

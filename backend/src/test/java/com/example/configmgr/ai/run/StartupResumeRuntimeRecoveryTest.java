@@ -89,7 +89,7 @@ class StartupResumeRuntimeRecoveryTest {
     void setUp() {
         when(this.availability.isAvailable()).thenReturn(true);
         when(this.sessionGate.acquire(anyString(), anyString(), anyString())).thenReturn(null);
-        when(this.chatService.systemPromptText(any(AiContext.class), anyBoolean())).thenReturn("SYSTEM");
+        when(this.chatService.systemPromptText(any(AiContext.class))).thenReturn("SYSTEM");
         when(this.chatService.buildResumedPrompt(anyString(), anyString(), any(), any()))
                 .thenReturn(new Prompt(List.of(new SystemMessage("SYSTEM"))));
         ReflectionTestUtils.setField(this.service, "sessionGate", this.sessionGate);

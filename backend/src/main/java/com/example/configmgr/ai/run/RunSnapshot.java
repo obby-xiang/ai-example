@@ -38,8 +38,8 @@ import java.util.Map;
  * <li>{@link #assistantMetadata}：挂起中那条 assistant 的<b>完整 metadata</b>（不透明；
  * 推理相关键与厂商私有未知键一并保真，续跑原样挂回）；</li>
  * <li>{@link #temperature}/{@link #topP}/{@link #maxTokens}/{@link #paramsLocked}/{@link #requestExtraBody}/
- * {@link #reasoningEffort}/{@link #reasoningReplayEnabled}：
- * <b>生效参数与同模型协议回放策略冻结</b>
+ * {@link #reasoningEffort}：
+ * <b>生效参数冻结</b>
  * （首笔快照写死；同一 run 续跑不移志，新 run 才读新配置）；</li>
  * <li>{@link #status}：RUNNING / SUSPENDED / DONE / FAILED / CANCELLED —— 供重启后的发现与幂等判定。
  *     <b>取消是吸收态</b>：快照写入路径的原子守卫保证任何非取消状态都不得从 CANCELLED 转出
@@ -261,9 +261,6 @@ public class RunSnapshot {
     @JsonProperty("reasoningEffort")
     private String reasoningEffort;
 
-    @JsonProperty("reasoningReplayEnabled")
-    private boolean reasoningReplayEnabled;
-
     /**
      * 冻结的"参数被策略锁住"标记（续跑轮的 {@code done.paramsLocked} 不许改口）。
      */
@@ -383,9 +380,8 @@ public class RunSnapshot {
                 BooleanUtils.isTrue(this.paramsLocked));
     }
 
-    public void freezeReasoningPolicies(String initialReasoningEffort, boolean initialReasoningReplayEnabled) {
+    public void freezeReasoningEffort(String initialReasoningEffort) {
         this.reasoningEffort = initialReasoningEffort;
-        this.reasoningReplayEnabled = initialReasoningReplayEnabled;
     }
 
     /**
@@ -549,7 +545,6 @@ public class RunSnapshot {
         out.put("topP", this.topP);
         out.put("maxTokens", this.maxTokens);
         out.put("reasoningEffort", this.reasoningEffort);
-        out.put("reasoningReplayEnabled", this.reasoningReplayEnabled);
         out.put("paramsLocked", this.paramsLocked);
         // AR-10 第 3 条：armed 跨 park 持久化的两个事实；0 = 未武装
         out.put("budgetArmedAtMs", Long.toString(this.budgetArmedAtMs));

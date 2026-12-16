@@ -44,12 +44,12 @@ class AiConfigViewNullnessTest {
                 .isInstanceOf(NullPointerException.class);
         assertThatThrownBy(() -> new ProviderView(1L, "p", "P", "OPENAI_COMPAT",
                 "https://api.deepseek.com", "/chat/completions", "/models", true, null, "DB", "OK", "DB",
-                true, java.util.Arrays.asList(new ModelView(1L, "m", "m", true, false, null, null, true, false, 0), null)))
+                true, java.util.Arrays.asList(new ModelView(1L, "m", "m", null, null, true, false, 0), null)))
                 .isInstanceOf(NullPointerException.class);
 
         ProviderView view = new ProviderView(1L, "p", "P", "OPENAI_COMPAT",
                 "https://api.deepseek.com", "/chat/completions", "/models", true, "ab12", "DB", "OK", "DB",
-                true, List.of(new ModelView(1L, "m", "m", true, false, null, null, true, false, 0)));
+                true, List.of(new ModelView(1L, "m", "m", null, null, true, false, 0)));
         JsonNode json = AiJsonUtils.OBJECT_MAPPER.readTree(AiJsonUtils.OBJECT_MAPPER.writeValueAsString(view));
         assertThat(json.get("models").isArray()).isTrue();
         assertThat(json.get("models")).hasSize(1);

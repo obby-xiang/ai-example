@@ -18,7 +18,6 @@ import com.example.configmgr.ai.web.dto.ProviderView;
 import com.example.configmgr.common.ApiResponse;
 import com.example.configmgr.common.ErrorBodyFactory;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
@@ -105,8 +104,7 @@ public class AiConfigController {
         List<AvailableModelView> out = new ArrayList<>();
         for (AiConfigService.AvailableModel row : this.configService.availableModels()) {
             out.add(new AvailableModelView(row.providerId(), row.providerCode(), row.providerName(), row.modelId(),
-                    row.displayName(), row.supportsToolCalling(), row.supportsReasoning(),
-                    row.maxContext(), row.maxOutput(), row.isDefault()));
+                    row.displayName(), row.maxContext(), row.maxOutput(), row.isDefault()));
         }
         return ApiResponse.ok(out.isEmpty() ? List.of() : out);
     }
@@ -292,7 +290,6 @@ public class AiConfigController {
     private static ModelView toModelView(AiProviderModel model) {
         return new ModelView(model.getId(), model.getModelId(),
                 ObjectUtils.getIfNull(model.getDisplayName(), model::getModelId),
-                model.isSupportsToolCalling(), BooleanUtils.isTrue(model.getSupportsReasoning()),
                 model.getMaxContext(), model.getMaxOutput(),
                 model.isEnabled(), model.isDefault(), model.getSortOrder());
     }

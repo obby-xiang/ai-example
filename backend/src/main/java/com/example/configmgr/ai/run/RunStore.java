@@ -1468,19 +1468,19 @@ public class RunStore {
                                                   MessageJsonCodec codec, Long providerId, String modelId, RunSnapshot.FrozenParams frozen,
                                                   Map<String, Object> requestExtraBody, String clientRequestId, String requestText,
                                                   long turnStartedAtMs) {
-        return createWithReasoningPolicy(runId, sessionId, context, history, codec, providerId, modelId, frozen,
-                requestExtraBody, clientRequestId, requestText, turnStartedAtMs, null, false);
+        return createWithReasoningEffort(runId, sessionId, context, history, codec, providerId, modelId, frozen,
+                requestExtraBody, clientRequestId, requestText, turnStartedAtMs, null);
     }
 
-    public RunSnapshot createWithReasoningPolicy(String runId, String sessionId, AiContext context, List<Message> history,
+    public RunSnapshot createWithReasoningEffort(String runId, String sessionId, AiContext context, List<Message> history,
                                                  MessageJsonCodec codec, Long providerId, String modelId, RunSnapshot.FrozenParams frozen,
                                                  Map<String, Object> requestExtraBody, String clientRequestId, String requestText, long turnStartedAtMs,
-                                                 String reasoningEffort, boolean reasoningReplayEnabled) {
+                                                 String reasoningEffort) {
         validateInitialSnapshot(runId, modelId, requestText, turnStartedAtMs, frozen);
         TenantUser identity = RequestContextUtils.require();
         RunSnapshot snapshot = newInitialSnapshot(runId, sessionId, context, history, codec, providerId, modelId,
                 frozen, requestExtraBody, clientRequestId, requestText, turnStartedAtMs, identity);
-        snapshot.freezeReasoningPolicies(reasoningEffort, reasoningReplayEnabled);
+        snapshot.freezeReasoningEffort(reasoningEffort);
         registerSessionRun(runId, sessionId, identity);
         primeRunIndexRepair(snapshot, runId);
         if (!isPersist(snapshot)) {

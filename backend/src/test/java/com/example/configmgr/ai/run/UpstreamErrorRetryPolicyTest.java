@@ -129,8 +129,8 @@ class UpstreamErrorRetryPolicyTest {
 				new com.example.configmgr.ai.config.AiConfigService.ChatTarget(
 						new com.example.configmgr.ai.config.AiConfigService.ResolvedProvider(null, "test-provider",
 								"http://localhost", "/chat/completions", "test-model", "", "fp", false),
-						"test-model", false)));
-		when(this.providerRegistry.forFrozenRequest(any(), eq("test-model"), any(), any(), anyBoolean(), any(), any()))
+						"test-model")));
+		when(this.providerRegistry.forFrozenRequest(any(), eq("test-model"), any(), any(), anyBoolean(), any()))
 			.thenReturn(this.runtime);
 		this.watchdogExecutor = Executors.newSingleThreadScheduledExecutor(runnable -> {
 			Thread thread = new Thread(runnable, "upstream-policy-watchdog");

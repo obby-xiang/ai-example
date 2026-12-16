@@ -112,8 +112,7 @@ class AiConfigAssignedIdPersistenceTest {
     }
 
     private static AiConfigWriter.ModelCommand modelCommand(String modelId, boolean isDefault) {
-        return new AiConfigWriter.ModelCommand(modelId, modelId, 8000, 2048, true, null, true,
-                isDefault, 0);
+        return new AiConfigWriter.ModelCommand(modelId, modelId, 8000, 2048, true, isDefault, 0);
     }
 
     private static AiProvider provider(Long id, String code, String displayName) {

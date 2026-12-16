@@ -193,7 +193,7 @@ CREATE TABLE ai_provider (
     CONSTRAINT uq_ai_provider_code UNIQUE (code)
 );
 
--- 模型 allowlist：能力位 + 上下文窗口（上下文分母的唯一来源）。
+-- 模型 allowlist：上下文窗口（上下文分母的唯一来源）。
 CREATE TABLE ai_model (
     id                    BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     provider_id           BIGINT       NOT NULL,
@@ -201,9 +201,6 @@ CREATE TABLE ai_model (
     display_name          VARCHAR(128),
     max_context           INT,
     max_output            INT,
-    supports_tool_calling BOOLEAN      NOT NULL DEFAULT FALSE,
-    supports_vision       BOOLEAN      DEFAULT FALSE,
-    supports_reasoning    BOOLEAN      DEFAULT FALSE,
     enabled               BOOLEAN      NOT NULL DEFAULT TRUE,
     is_default            BOOLEAN      NOT NULL DEFAULT FALSE,
     sort_order            INT          NOT NULL DEFAULT 0,

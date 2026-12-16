@@ -68,8 +68,6 @@ const providersFixture = () => [
         id: 9,
         modelId: 'deepseek-flash',
         displayName: 'deepseek-flash',
-        supportsToolCalling: true,
-        supportsReasoning: false,
         maxContext: 128000,
         maxOutput: 4096,
         enabled: true,
@@ -123,6 +121,35 @@ describe('F1 三段式渲染与三态', () => {
     expect(wrapper.find('[data-testid="defaults-section"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="default-temperature"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="save-defaults"]').exists()).toBe(true)
+  })
+
+  it('模型表不再展示能力位列，保存模型提交体不携带能力字段', async () => {
+    const fixture = providersFixture()[0]
+    const stringIdProviders = [
+      { ...fixture, id: '7', models: fixture.models.map((model) => ({ ...model, id: '9' })) }
+    ]
+    api.listProviders.mockResolvedValue(stringIdProviders)
+    api.getDefaults.mockResolvedValue({ ...defaultsFixture(), providerId: '7' })
+    api.updateModel.mockResolvedValue({ ...stringIdProviders[0].models[0] })
+    const wrapper = await mountView()
+
+    const headers = wrapper
+      .findAll('[data-testid="model-table"] thead th')
+      .map((th) => th.text())
+    expect(headers).not.toContain('工具调用')
+    expect(headers).not.toContain('推理')
+    expect(wrapper.findAll('[data-testid="model-row"] input[type="checkbox"]')).toHaveLength(2)
+
+    await wrapper.find('[data-testid="save-model-row"]').trigger('click')
+    await flushPromises()
+
+    expect(api.updateModel).toHaveBeenCalledTimes(1)
+    const payload = api.updateModel.mock.calls[0][2]
+    expect(payload).not.toHaveProperty('supportsToolCalling')
+    expect(payload).not.toHaveProperty('supportsReasoning')
+    expect(payload).toEqual(
+      expect.objectContaining({ maxContext: 128000, maxOutput: 4096, enabled: true, isDefault: true })
+    )
   })
 
   it('空态：没有任何 provider 时给空提示而不是空白页', async () => {

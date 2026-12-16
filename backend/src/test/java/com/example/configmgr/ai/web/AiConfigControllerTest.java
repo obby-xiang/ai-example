@@ -115,7 +115,9 @@ class AiConfigControllerTest {
 			.andExpect(jsonPath("$.data[0].source").value("DB"))
 			.andExpect(jsonPath("$.data[0].models[0].modelId").value("deepseek-flash"))
 			.andExpect(jsonPath("$.data[0].models[0].maxContext").value(128000))
-			.andExpect(jsonPath("$.data[0].models[0].supportsToolCalling").value(true))
+			.andExpect(jsonPath("$.data[0].models[0].supportsToolCalling").doesNotExist())
+			.andExpect(jsonPath("$.data[0].models[0].supportsReasoning").doesNotExist())
+			.andExpect(jsonPath("$.data[0].models[0].supportsVision").doesNotExist())
 			.andReturn();
 
 		String body = result.getResponse().getContentAsString();
@@ -135,9 +137,9 @@ class AiConfigControllerTest {
 		assertThat(fieldNames(providerNode)).as("顶层键集精确相等")
 			.containsExactlyInAnyOrder("id", "code", "displayName", "protocol", "baseUrl", "completionsPath",
 					"modelsPath", "keyConfigured", "keyLast4", "keyRef", "keyStatus", "source", "enabled", "models");
-		assertThat(fieldNames(providerNode.path("models").get(0))).as("models[] 键集精确相等")
-			.containsExactlyInAnyOrder("id", "modelId", "displayName", "supportsToolCalling",
-					"supportsReasoning", "maxContext", "maxOutput", "enabled", "isDefault", "sortOrder");
+		assertThat(fieldNames(providerNode.path("models").get(0))).as("models[] 键集精确相等且不含能力字段")
+			.containsExactlyInAnyOrder("id", "modelId", "displayName", "maxContext", "maxOutput", "enabled",
+					"isDefault", "sortOrder");
 	}
 
 	@Test
@@ -257,7 +259,6 @@ class AiConfigControllerTest {
 		model.setDisplayName("deepseek-flash");
 		model.setMaxContext(128000);
 		model.setMaxOutput(4096);
-		model.setSupportsToolCalling(true);
 		model.setEnabled(true);
 		model.setDefault(true);
 		return model;

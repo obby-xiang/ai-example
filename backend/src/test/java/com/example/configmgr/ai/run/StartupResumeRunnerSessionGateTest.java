@@ -86,8 +86,7 @@ class StartupResumeRunnerSessionGateTest {
 		ReflectionTestUtils.setField(this.service, "sessionGate", this.gate);
 		when(this.availability.isAvailable()).thenReturn(true);
 		this.properties.getResume().setOnStartup(true);
-		when(this.chatService.systemPromptText(any(AiContext.class),
-				org.mockito.ArgumentMatchers.anyBoolean())).thenReturn("SYSTEM");
+		when(this.chatService.systemPromptText(any(AiContext.class))).thenReturn("SYSTEM");
 	}
 
 	@org.junit.jupiter.api.AfterEach

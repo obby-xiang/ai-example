@@ -145,7 +145,7 @@ class StartupResumeRunnerRuntimeSweepTest {
 	void setUp() {
 		when(this.availability.isAvailable()).thenReturn(true);
 		when(this.sessionGate.acquire(anyString(), anyString(), anyString())).thenReturn(null);
-		when(this.chatService.systemPromptText(any(AiContext.class), anyBoolean())).thenReturn("SYSTEM");
+		when(this.chatService.systemPromptText(any(AiContext.class))).thenReturn("SYSTEM");
 		ReflectionTestUtils.setField(this.service, "sessionGate", this.sessionGate);
 	}
 

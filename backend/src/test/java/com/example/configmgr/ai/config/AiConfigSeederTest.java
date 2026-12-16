@@ -139,8 +139,6 @@ class AiConfigSeederTest {
 		assertThat(model.getModelId()).isEqualTo("seed-model");
 		assertThat(model.isDefault()).isTrue();
 		assertThat(model.isEnabled()).isTrue();
-		assertThat(model.isSupportsToolCalling()).isFalse();
-		assertThat(model.getSupportsReasoning()).isFalse();
 		assertThat(model.getMaxContext()).isNull();
 
 		// 种子写路径必须发布版本（run 40182796512 的根因 A）：迁移常量是 1，种完必须是 2。

@@ -95,8 +95,7 @@ class ResumeSessionGateTest {
 		this.identity = com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L);
 		ReflectionTestUtils.setField(this.service, "sessionGate", this.gate);
 		when(this.registry.of(RUN_ID)).thenReturn(this.emitter);
-		when(this.chatService.systemPromptText(any(AiContext.class),
-				org.mockito.ArgumentMatchers.anyBoolean())).thenReturn("SYSTEM");
+		when(this.chatService.systemPromptText(any(AiContext.class))).thenReturn("SYSTEM");
 	}
 
 	@org.junit.jupiter.api.AfterEach

@@ -121,7 +121,7 @@ class ResumeContextCompactionTest {
 		this.emitter.start(SESSION_ID);
 		when(this.chatService.replaceMemoryWindow(any(), any(), any(), any())).thenReturn(true);
 		// 续跑会重建权威 SYSTEM：轻装配替身必须给出非空文本（否则 fail-closed 成 503）。
-		when(this.chatService.systemPromptText(any(AiContext.class), org.mockito.ArgumentMatchers.anyBoolean()))
+		when(this.chatService.systemPromptText(any(AiContext.class)))
 			.thenReturn("SYSTEM");
 	}
 

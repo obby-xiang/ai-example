@@ -122,23 +122,7 @@ class AiChatTargetResolutionTest {
 		assertThat(target.get().modelId()).isEqualTo("deepseek-flash");
 	}
 
-	// ── 能力位 / 参数开关 ────────────────────────────────────────────────────
-
-	@Test
-	void toolCallingCapabilityIsCarriedByTheTarget() {
-		AiProvider provider = this.fixture.addEnvProvider("deepseek", "http://placeholder");
-		AiProviderModel plain = this.fixture.addModel(provider.getId(), "plain-model", false);
-		plain.setSupportsToolCalling(false);
-		this.fixture.addModel(provider.getId(), "tool-model", true);
-		AiConfigService service = this.fixture.service();
-
-		assertThat(service.resolveChatTarget("plain-model")).get()
-			.extracting(AiConfigService.ChatTarget::supportsToolCalling)
-			.isEqualTo(false);
-		assertThat(service.resolveChatTarget("tool-model")).get()
-			.extracting(AiConfigService.ChatTarget::supportsToolCalling)
-			.isEqualTo(true);
-	}
+	// ── 参数开关 ────────────────────────────────────────────────────────────
 
 	@Test
 	void allowUserParamsDefaultsToTrueAndRespectsExplicitFalse() {

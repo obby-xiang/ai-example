@@ -1,6 +1,5 @@
 package com.example.configmgr.ai.config;
 
-import com.example.configmgr.ai.config.db.AiProvider;
 import com.example.configmgr.ai.config.db.AiProviderModel;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
@@ -14,41 +13,35 @@ class AiModelDefaultsContractTest {
     private final AiConfigTestFixture fixture = new AiConfigTestFixture();
 
     @Test
-    void v1ToolCallingDefaultsFalseForBothDialects() throws Exception {
+    void h2V1SchemaOmitsCapabilityColumns() throws Exception {
         String sql = new ClassPathResource("db/migration/V1__schema.sql")
                 .getContentAsString(StandardCharsets.UTF_8)
                 .replaceAll("\\s+", " ");
 
-        assertThat(sql).contains("supports_tool_calling BOOLEAN NOT NULL DEFAULT FALSE");
+        assertThat(sql).doesNotContain("supports_tool_calling", "supports_reasoning", "supports_vision");
     }
 
     @Test
-    void postgresqlV1ToolCallingDefaultsFalse() throws Exception {
+    void postgresqlV1SchemaOmitsCapabilityColumns() throws Exception {
         String sql = new ClassPathResource("db/postgresql/V1__schema.sql")
                 .getContentAsString(StandardCharsets.UTF_8)
                 .replaceAll("\\s+", " ");
 
-        assertThat(sql).contains("supports_tool_calling BOOLEAN NOT NULL DEFAULT FALSE");
+        assertThat(sql).doesNotContain("supports_tool_calling", "supports_reasoning", "supports_vision");
     }
 
     @Test
-    void entityToolCallingDefaultsFalse() {
-        assertThat(new AiProviderModel().isSupportsToolCalling()).isFalse();
+    void entityHasNoCapabilityFields() {
+        assertThat(java.util.Arrays.stream(AiProviderModel.class.getDeclaredFields())
+                .map(java.lang.reflect.Field::getName))
+                .doesNotContain("supportsToolCalling", "supportsReasoning", "supportsVision");
     }
 
     @Test
-    void envSeedLeavesWindowUnknownAndCapabilitiesDisabled() {
+    void envSeedLeavesWindowUnknownWithoutCapabilityFlags() {
         AiProviderModel model = this.fixture.service().envSeedModel();
 
-        assertThat(model.isSupportsToolCalling()).isFalse();
-        assertThat(model.getSupportsReasoning()).isFalse();
         assertThat(model.getMaxContext()).isNull();
-    }
-
-    @Test
-    void missingModelRowDisablesToolCalling() {
-        AiProvider provider = this.fixture.addEnvProvider("custom", "http://placeholder");
-
-        assertThat(this.fixture.service().isToolCallingSupported(provider.getId(), "missing-model")).isFalse();
+        assertThat(model.getModelId()).isNotBlank();
     }
 }

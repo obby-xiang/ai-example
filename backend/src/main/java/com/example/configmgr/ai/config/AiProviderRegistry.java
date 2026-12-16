@@ -284,13 +284,6 @@ public class AiProviderRegistry {
     }
 
     /**
-     * 模型能力位（{@code supports_tool_calling}；无行可查时按支持处理，避免误拦）。
-     */
-    public boolean supportsToolCalling(Long providerId, String modelId) {
-        return this.configService.supportsToolCalling(providerId, modelId);
-    }
-
-    /**
      * 请求级运行态：按 {@code modelId} + 参数覆盖派生<b>一次性</b>实例。
      *
      * <h2>为什么不改缓存（批③ 的核心修复）</h2>
@@ -347,7 +340,7 @@ public class AiProviderRegistry {
      */
     public ProviderRuntime forFrozenRequest(AiConfigService.ResolvedProvider resolved, String modelId,
                                             Overrides frozen, Map<String, Object> requestExtraBody, boolean requestExtraBodyPresent,
-                                            String reasoningEffort, Boolean reasoningReplayEnabled) {
+                                            String reasoningEffort) {
         if (!requestExtraBodyPresent) {
             throw new IllegalStateException("Frozen request-extension presence is required for resume (run resume must not "
                     + "inherit the current global/target extension); modelId=" + modelId);
@@ -362,7 +355,7 @@ public class AiProviderRegistry {
         options.setTopP(frozen == null ? null : frozen.topP());
         options.setMaxTokens(frozen == null ? null : frozen.maxTokens());
         options.setReasoningEffort(reasoningEffort);
-        ChatModel model = newModel(api, options, resolved.providerId(), reasoningReplayEnabled);
+        ChatModel model = newModel(api, options, resolved.providerId());
         ChatClient client = ChatClient.builder(model).defaultAdvisors(this.memoryAdvisor).build();
         return new ProviderRuntime(resolved.providerId(), resolved.providerCode(), effectiveModel, resolved.baseUrl(),
                 resolved.completionsPath(), resolved.runtimeKey(), options, api, model, client);
@@ -457,23 +450,17 @@ public class AiProviderRegistry {
     /**
      * 模型实例的唯一构造点。
      *
-     * <p>{@code providerId} 与当前生效模型的显式能力共同约束 reasoningContent 回放；
+     * <p>{@code providerId} 与消息来源标记共同约束 reasoningContent 回放；
      * provider/model 身份不是密钥，也不进请求体。
      */
     private ChatModel newModel(OpenAiApi api, OpenAiChatOptions options, Long providerId) {
-        return newModel(api, options, providerId, null);
-    }
-
-    private ChatModel newModel(OpenAiApi api, OpenAiChatOptions options, Long providerId, Boolean reasoningReplay) {
-        boolean replayEnabled = reasoningReplay == null
-                ? this.configService.supportsReasoning(providerId, options.getModel()) : reasoningReplay;
         return new ReasoningAwareOpenAiChatModel(api, options, this.toolCallingManager,
                 // 超时面治理批① 第 2 项：默认策略显式化为「仅瞬时故障 + 0.5s×2 上限 5s + 抖动」
                 //（见 AiRetryDefaults；自有的 retryTemplate bean 由 AiRetryConfig 提供，
                 // 这里的回落只为"非 Spring 装配/单测"与 bean 缺失两种场景兜底）
                 this.retryTemplate.getIfAvailable(AiRetryDefaults::retryTemplate),
                 this.observationRegistry.getIfAvailable(() -> ObservationRegistry.NOOP),
-                providerId, replayEnabled);
+                providerId);
     }
 
     /**

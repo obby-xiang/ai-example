@@ -132,7 +132,7 @@ class AiControllerChatModelTest {
 	private AiConfigService.ChatTarget target(String modelId) {
 		AiConfigService.ResolvedProvider resolved = new AiConfigService.ResolvedProvider(7L, "deepseek",
 				"http://placeholder", "/chat/completions", modelId, "sk-test-0123456789", "fp", false);
-		return new AiConfigService.ChatTarget(resolved, modelId, true);
+		return new AiConfigService.ChatTarget(resolved, modelId);
 	}
 
 	@SuppressWarnings("unchecked")

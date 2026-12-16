@@ -104,10 +104,9 @@ class ResumeSystemRestoreTest {
 		AiConfigService.ResolvedProvider resolved = new AiConfigService.ResolvedProvider(7L, "deepseek",
 				"http://placeholder", "/chat/completions", "test-model", "sk-test", "fp", false);
 		when(this.configService.resolveChatTarget(7L, "test-model"))
-			.thenReturn(Optional.of(new AiConfigService.ChatTarget(resolved, "test-model", true)));
+			.thenReturn(Optional.of(new AiConfigService.ChatTarget(resolved, "test-model")));
 		when(this.registry.of(RUN_ID)).thenReturn(this.emitter);
-		when(this.chatService.systemPromptText(any(AiContext.class),
-				org.mockito.ArgumentMatchers.anyBoolean())).thenReturn("SYSTEM-RESTORED");
+		when(this.chatService.systemPromptText(any(AiContext.class))).thenReturn("SYSTEM-RESTORED");
 		when(this.chatService.buildResumedPrompt(eq(RUN_ID), eq(SESSION_ID), any(AiContext.class), any()))
 			.thenReturn(new Prompt(List.of()));
 		doAnswer(invocation -> {
@@ -178,8 +177,7 @@ class ResumeSystemRestoreTest {
 			.isEqualTo("SYSTEM-RESTORED");
 		assertThat(driven).as("SYSTEM 之外的对话事实保持原样")
 			.anySatisfy(message -> assertThat(message.getText()).isEqualTo("继续"));
-		verify(this.chatService, org.mockito.Mockito.atLeastOnce()).systemPromptText(any(AiContext.class),
-				org.mockito.ArgumentMatchers.anyBoolean());
+		verify(this.chatService, org.mockito.Mockito.atLeastOnce()).systemPromptText(any(AiContext.class));
 	}
 
 	/**
@@ -189,8 +187,7 @@ class ResumeSystemRestoreTest {
 	@Test
 	void nullRebuiltSystemFailsWithStateUnavailable() {
 		seedSuspendedWithoutSystem(List.of(new SystemMessage("ORIGINAL-SYSTEM"), new UserMessage("继续")));
-		when(this.chatService.systemPromptText(any(AiContext.class),
-				org.mockito.ArgumentMatchers.anyBoolean())).thenReturn(null);
+		when(this.chatService.systemPromptText(any(AiContext.class))).thenReturn(null);
 
 		assertThatThrownBy(() -> this.service.resume(RUN_ID))
 			.isInstanceOf(AiStateUnavailableException.class)
@@ -203,8 +200,7 @@ class ResumeSystemRestoreTest {
 	@Test
 	void blankRebuiltSystemFailsWithStateUnavailable() {
 		seedSuspendedWithoutSystem(List.of(new SystemMessage("ORIGINAL-SYSTEM"), new UserMessage("继续")));
-		when(this.chatService.systemPromptText(any(AiContext.class),
-				org.mockito.ArgumentMatchers.anyBoolean())).thenReturn("   ");
+		when(this.chatService.systemPromptText(any(AiContext.class))).thenReturn("   ");
 
 		assertThatThrownBy(() -> this.service.resume(RUN_ID))
 			.isInstanceOf(AiStateUnavailableException.class)
@@ -217,16 +213,21 @@ class ResumeSystemRestoreTest {
 	 */
 	@Test
 	void replaceDynamicSectionsRejectsBlankWorkspaceAndReplacesNonBlank() {
-		assertThat(ResumeService.replaceDynamicSections("SYSTEM", "rules", null, false)).isNull();
-		assertThat(ResumeService.replaceDynamicSections("SYSTEM", "rules", "", false)).isNull();
-		assertThat(ResumeService.replaceDynamicSections("SYSTEM", "rules", "   ", false)).isNull();
+		assertThat(ResumeService.replaceDynamicSections("SYSTEM", "rules", null)).isNull();
+		assertThat(ResumeService.replaceDynamicSections("SYSTEM", "rules", "")).isNull();
+		assertThat(ResumeService.replaceDynamicSections("SYSTEM", "rules", "   ")).isNull();
+		assertThat(ResumeService.replaceDynamicSections(ContextBuilder.WORKSPACE_SECTION_HEADING
+				+ ContextBuilder.WORKSPACE_STATE_OPEN + "\n页面：旧\n" + ContextBuilder.WORKSPACE_STATE_CLOSE + "\n",
+				"rules", "workspace"))
+			.as("缺工具规则段的旧格式 SYSTEM 必须完整重建").isNull();
 
-		String system = ContextBuilder.WORKSPACE_SECTION_HEADING + "notice\n"
+		String system = "<capability_rules>OLD</capability_rules>\n"
+				+ ContextBuilder.WORKSPACE_SECTION_HEADING + "notice\n"
 				+ ContextBuilder.WORKSPACE_STATE_OPEN + "\n页面：旧\n" + ContextBuilder.WORKSPACE_STATE_CLOSE + "\n尾部";
 		String workspace = ContextBuilder.WORKSPACE_SECTION_HEADING + "页面：新\n";
 
-		assertThat(ResumeService.replaceDynamicSections(system, "rules", workspace, false))
-			.isEqualTo(workspace + "尾部");
+		assertThat(ResumeService.replaceDynamicSections(system, "<capability_rules>NEW</capability_rules>", workspace))
+			.isEqualTo("<capability_rules>NEW</capability_rules>\n" + workspace + "尾部");
 	}
 
 	private RunSnapshot seedSuspendedWithoutSystem(List<Message> history) {

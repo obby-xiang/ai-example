@@ -252,8 +252,7 @@ class ResumeToolStartBackfillConformanceTest {
 			invocation.getArgument(0, Runnable.class).run();
 			return null;
 		}).when(this.taskExecutor).execute(any(Runnable.class));
-		when(this.chatService.systemPromptText(any(AiContext.class),
-				org.mockito.ArgumentMatchers.anyBoolean())).thenReturn("SYSTEM");
+		when(this.chatService.systemPromptText(any(AiContext.class))).thenReturn("SYSTEM");
 		when(this.chatService.buildResumedPrompt(eq(RUN_ID), eq(SESSION_ID), any(AiContext.class), any()))
 			.thenReturn(prompt());
 	}

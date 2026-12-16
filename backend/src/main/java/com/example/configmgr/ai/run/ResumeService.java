@@ -2352,19 +2352,18 @@ public class ResumeService {
      * 刷新交棒历史的唯一权威 SYSTEM，稳定核心与全部非 SYSTEM 对话事实保持原样。
      *
      * <p>当前协议结构有效时，只按最新披露替换 {@code capability_rules} 与 workspace 动态段。
-     * 当前协议结构无效时，才按最新上下文和快照模型的真实能力完整重建；不提供旧格式回退。
+     * 当前协议结构无效时，才按最新上下文与完整工具披露规则完整重建；不提供旧格式回退。
      * 重建异常或空文本直接失败，不得把无权威 SYSTEM 的历史交给模型。
      */
     private List<Message> rewriteAuthoritativeSystem(List<Message> history, AiContext context, String runId) {
         if (SystemMessages.leadingCount(history) == 0) {
             throw new AiStateUnavailableException("Authoritative SYSTEM is still missing after resume recovery runId=" + runId);
         }
-        boolean toolsAllowed = this.chatService.isToolCallingAllowed(runId);
-        String capabilityRules = this.chatService.capabilityRulesText(context, toolsAllowed);
+        String capabilityRules = this.chatService.capabilityRulesText(context);
         String workspace = this.chatService.workspaceStateText(context);
-        String rewritten = replaceDynamicSections(history.getFirst().getText(), capabilityRules, workspace, toolsAllowed);
+        String rewritten = replaceDynamicSections(history.getFirst().getText(), capabilityRules, workspace);
         if (rewritten == null) {
-            rewritten = this.chatService.systemPromptText(context, toolsAllowed);
+            rewritten = this.chatService.systemPromptText(context);
         }
         if (StringUtils.isBlank(rewritten)) {
             throw new AiStateUnavailableException("Rebuilt authoritative SYSTEM is empty runId=" + runId);
@@ -2381,14 +2380,13 @@ public class ResumeService {
 
     /**
      * 只识别当前定界协议并替换动态段；返回 {@code null} 表示结构无效，调用方必须完整重建。
-     * 不支持无工作区段、段不闭合、重复段或顺序错误的旧格式。
+     * 不支持无工作区段、缺工具规则段、段不闭合、重复段或顺序错误的旧格式。
      */
-    static String replaceDynamicSections(String systemText, String capabilityRules, String workspace,
-                                         boolean toolsAllowed) {
+    static String replaceDynamicSections(String systemText, String capabilityRules, String workspace) {
         if (systemText == null || capabilityRules == null || StringUtils.isBlank(workspace)) {
             return null;
         }
-        DynamicSectionPositions positions = findDynamicSections(systemText, toolsAllowed);
+        DynamicSectionPositions positions = findDynamicSections(systemText);
         if (positions == null) {
             return null;
         }
@@ -2399,15 +2397,13 @@ public class ResumeService {
         String workspaceSection = workspace.endsWith("\n") ? workspace : workspace + "\n";
         String rewritten = systemText.substring(0, positions.workspaceStart()) + workspaceSection
                 + systemText.substring(workspaceEnd);
-        if (positions.capabilityStart() >= 0) {
-            int capabilityEnd = positions.capabilityClose() + PromptRulePacks.SECTION_CLOSE.length();
-            rewritten = rewritten.substring(0, positions.capabilityStart()) + capabilityRules
-                    + rewritten.substring(capabilityEnd);
-        }
+        int capabilityEnd = positions.capabilityClose() + PromptRulePacks.SECTION_CLOSE.length();
+        rewritten = rewritten.substring(0, positions.capabilityStart()) + capabilityRules
+                + rewritten.substring(capabilityEnd);
         return rewritten;
     }
 
-    private static DynamicSectionPositions findDynamicSections(String systemText, boolean toolsAllowed) {
+    private static DynamicSectionPositions findDynamicSections(String systemText) {
         int workspaceStart = systemText.indexOf(ContextBuilder.WORKSPACE_SECTION_HEADING);
         int workspaceOpen = workspaceStart < 0 ? -1
                 : systemText.indexOf(ContextBuilder.WORKSPACE_STATE_OPEN, workspaceStart);
@@ -2419,7 +2415,7 @@ public class ResumeService {
         int capabilityStart = systemText.indexOf(PromptRulePacks.SECTION_OPEN);
         int capabilityClose = capabilityStart < 0 ? -1
                 : systemText.indexOf(PromptRulePacks.SECTION_CLOSE, capabilityStart);
-        if (!isCapabilityStructureValid(systemText, toolsAllowed, workspaceStart, capabilityStart, capabilityClose)) {
+        if (!isCapabilityStructureValid(systemText, workspaceStart, capabilityStart, capabilityClose)) {
             return null;
         }
         return new DynamicSectionPositions(workspaceStart, workspaceClose, capabilityStart, capabilityClose);
@@ -2432,12 +2428,9 @@ public class ResumeService {
                 && close == systemText.lastIndexOf(ContextBuilder.WORKSPACE_STATE_CLOSE);
     }
 
-    private static boolean isCapabilityStructureValid(String systemText, boolean toolsAllowed, int workspaceStart,
-                                                      int start, int close) {
-        if (toolsAllowed && start < 0 || start < 0 && systemText.contains(PromptRulePacks.SECTION_CLOSE)) {
-            return false;
-        }
-        return start < 0 || close >= start && start == systemText.lastIndexOf(PromptRulePacks.SECTION_OPEN)
+    private static boolean isCapabilityStructureValid(String systemText, int workspaceStart, int start, int close) {
+        return start >= 0 && close >= start
+                && start == systemText.lastIndexOf(PromptRulePacks.SECTION_OPEN)
                 && close == systemText.lastIndexOf(PromptRulePacks.SECTION_CLOSE)
                 && close + PromptRulePacks.SECTION_CLOSE.length() <= workspaceStart;
     }
@@ -2562,8 +2555,8 @@ public class ResumeService {
      * <ol>
      * <li>历史里已有 SYSTEM ⇒ <b>首条是唯一权威 SYSTEM</b>，完整保留其核心指令；其余 SYSTEM 不再挂回；</li>
      * <li>权威 SYSTEM 不在最前（例如被夹在历史中间）⇒ 移到最前，其余非 SYSTEM 历史顺序不变；</li>
-     * <li>历史里完全没有 ⇒ 用 {@link ResilientChatService#systemPromptText(AiContext, boolean)} 按快照模型能力重建
-     *     （与首轮同一个构造点）；重建异常或空文本直接抛出 {@link AiStateUnavailableException}，
+     * <li>历史里完全没有 ⇒ 用 {@link ResilientChatService#systemPromptText(AiContext)} 按当前上下文与完整工具
+     *     披露规则重建（与首轮同一个构造点）；重建异常或空文本直接抛出 {@link AiStateUnavailableException}，
      *     不得返回无权威 SYSTEM 的历史或继续模型调用。</li>
      * </ol>
      *
@@ -2579,8 +2572,7 @@ public class ResumeService {
             LocaleContextHolder.setLocale(replyLocale);
         }
         try {
-            rebuiltText = this.chatService == null ? null : this.chatService.systemPromptText(context,
-                    this.chatService.isToolCallingAllowed(runId));
+            rebuiltText = this.chatService == null ? null : this.chatService.systemPromptText(context);
         } catch (RuntimeException ex) {
             throw new AiStateUnavailableException(
                     "Authoritative SYSTEM is missing and reconstruction failed runId=" + runId + " sessionId=" + sessionId, ex);

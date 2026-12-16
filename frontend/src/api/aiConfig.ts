@@ -36,8 +36,6 @@ export interface AiModelRow {
   id: string
   modelId: string
   displayName: string
-  supportsToolCalling: boolean
-  supportsReasoning: boolean
   maxContext: number | null
   maxOutput: number | null
   enabled: boolean
@@ -97,8 +95,6 @@ export interface AiModelWriteBody {
   displayName?: string
   maxContext?: number | null
   maxOutput?: number | null
-  supportsToolCalling?: boolean
-  supportsReasoning?: boolean
   enabled?: boolean
   isDefault?: boolean
   sortOrder?: number

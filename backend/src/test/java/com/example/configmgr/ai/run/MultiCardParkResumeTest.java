@@ -91,8 +91,7 @@ class MultiCardParkResumeTest {
 	@org.junit.jupiter.api.BeforeEach
 	void bindIdentity() {
 		this.properties.getPark().setEnabled(true);
-		doReturn("SYSTEM").when(this.chatService).systemPromptText(org.mockito.ArgumentMatchers.any(),
-				org.mockito.ArgumentMatchers.anyBoolean());
+		doReturn("SYSTEM").when(this.chatService).systemPromptText(org.mockito.ArgumentMatchers.any());
 		doNothing().when(this.chatService).driveResumed(any(), any(), any(), any(), any());
 	}
 

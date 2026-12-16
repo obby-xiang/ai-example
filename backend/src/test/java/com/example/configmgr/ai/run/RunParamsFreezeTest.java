@@ -134,10 +134,10 @@ class RunParamsFreezeTest {
 			}
 			AiConfigService.ResolvedProvider resolved = new AiConfigService.ResolvedProvider(7L, "test-provider",
 					"http://localhost", "/chat/completions", requested, "key", "fp", true);
-			return Optional.of(new AiConfigService.ChatTarget(resolved, requested, true));
+			return Optional.of(new AiConfigService.ChatTarget(resolved, requested));
 		});
 		when(this.providerRegistry.forFrozenRequest(any(), any(), any(), any(),
-				org.mockito.ArgumentMatchers.anyBoolean(), any(), any()))
+				org.mockito.ArgumentMatchers.anyBoolean(), any()))
 			.thenReturn(this.runtime);
 		when(this.providerRegistry.forRequest(any(), any(), any())).thenReturn(this.runtime);
 		// I3：带 providerId 的精确绑定（续跑不再按模型名猜第一家）
@@ -146,7 +146,7 @@ class RunParamsFreezeTest {
 			String requested = invocation.getArgument(1);
 			AiConfigService.ResolvedProvider resolved = new AiConfigService.ResolvedProvider(providerId,
 					"test-provider", "http://localhost", "/chat/completions", requested, "key", "fp", true);
-			return Optional.of(new AiConfigService.ChatTarget(resolved, requested, true));
+			return Optional.of(new AiConfigService.ChatTarget(resolved, requested));
 		});
 		this.watchdogExecutor = Executors.newSingleThreadScheduledExecutor(runnable -> {
 			Thread thread = new Thread(runnable, "l26-watchdog");
@@ -430,7 +430,7 @@ class RunParamsFreezeTest {
 		ArgumentCaptor<AiProviderRegistry.Overrides> overrides = ArgumentCaptor
 			.forClass(AiProviderRegistry.Overrides.class);
 		verify(this.providerRegistry).forFrozenRequest(any(), eq(modelId), overrides.capture(), any(), anyBoolean(),
-				any(), any());
+				any());
 		return overrides.getValue();
 	}
 

@@ -42,8 +42,8 @@ class MigrationSetGuardTest {
 
 	static {
 		PINNED_H2_FINGERPRINTS.put("V1__schema.sql",
-				// 删除 ai_feedback 表并同步头部注释后的当前 H2 V1 指纹。
-				"65eea0d1c6be437e3555c45cfd1ba860a081800a9c12bfd281736f41d007903c");
+				// 删除 ai_feedback 表与 ai_model 三列能力位后的当前 H2 V1 指纹。
+				"c2d27b7f891ea4f8d287a232b881ef97ffa5b065fec4ae0db6f0e9fb93975a5a");
 		PINNED_H2_FINGERPRINTS.put("V2__ai_model_request_extra_body.sql",
 				"0f471934069c4f900d971706846062f99e51e0ff8acd56a0ddfff2bc8b23aa18");
 	}

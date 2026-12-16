@@ -314,7 +314,7 @@ class CreateEntryHitlProtectionTest {
         ReflectionTestUtils.setField(manager, "transcript", this.transcript);
         this.model = new ReasoningAwareOpenAiChatModel(this.api,
                 OpenAiChatOptions.builder().model("test-model").build(), manager, RetryTemplate.defaultInstance(),
-                ObservationRegistry.NOOP, 7L, true);
+                ObservationRegistry.NOOP, 7L);
         this.service = new ResilientChatService(this.providerRegistry, this.chatMemory, this.codec, this.store,
                 this.registry, toolRegistry, mock(ContextBuilder.class), this.sessionService, this.properties,
                 this.cancellations, this.beacon, this.watchdogExecutor);
@@ -346,9 +346,8 @@ class CreateEntryHitlProtectionTest {
                 .thenReturn(Optional.of(new AiConfigService.ChatTarget(
                         new AiConfigService.ResolvedProvider(7L, "openai", "http://placeholder",
                                 "/chat/completions", "test-model", "sk-test-0123456789", "fp", false),
-                        "test-model", true)));
+                        "test-model")));
         when(this.providerRegistry.allowUserParams()).thenReturn(true);
-        when(this.providerRegistry.supportsToolCalling(any(), any())).thenReturn(true);
         ProviderRuntime runtime = new ProviderRuntime(7L, "openai", "test-model", "http://placeholder",
                 "/chat/completions", "7|fp|u|p", OpenAiChatOptions.builder().model("test-model").build(),
                 this.api, model, this.chatClient);
@@ -357,9 +356,9 @@ class CreateEntryHitlProtectionTest {
         when(this.providerRegistry.forRequest(any(), any(), any())).thenReturn(runtime);
         when(this.providerRegistry.target(any(), anyString())).thenReturn(Optional.of(new AiConfigService.ChatTarget(
                 new AiConfigService.ResolvedProvider(7L, "openai", "http://placeholder", "/chat/completions",
-                        "test-model", "sk-test-0123456789", "fp", false), "test-model", true)));
+                        "test-model", "sk-test-0123456789", "fp", false), "test-model")));
         when(this.providerRegistry.forFrozenRequest(any(), any(), any(), any(),
-                org.mockito.ArgumentMatchers.anyBoolean(), any(), any())).thenReturn(runtime);
+                org.mockito.ArgumentMatchers.anyBoolean(), any())).thenReturn(runtime);
         when(this.streamSpec.chatResponse()).thenAnswer(invocation -> Flux.just(response("请先告诉我要导出的配置")));
         when(this.api.chatCompletionStream(any(ChatCompletionRequest.class), any()))
                 .thenReturn(Flux.just(toolCallChunkWithText(CALL_ID, AiToolNames.CREATE_TASK, ARGUMENTS,
@@ -1129,7 +1128,7 @@ class CreateEntryHitlProtectionTest {
         when(this.providerRegistry.tryCurrent()).thenReturn(Optional.of(runtime));
         when(this.providerRegistry.forRequest(any(), any(), any())).thenReturn(runtime);
         when(this.providerRegistry.forFrozenRequest(any(), any(), any(), any(),
-                org.mockito.ArgumentMatchers.anyBoolean(), any(), any())).thenReturn(runtime);
+                org.mockito.ArgumentMatchers.anyBoolean(), any())).thenReturn(runtime);
     }
 
     private void chat() {

@@ -160,7 +160,7 @@ class KnownInfoHandoffResumeTest {
 		when(this.cancellations.cancelState(anyString())).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.cancellations.onCancel(anyString(), any())).thenAnswer(invocation -> (AutoCloseable) () -> {
 		});
-		when(this.chatService.systemPromptText(any(), org.mockito.ArgumentMatchers.anyBoolean()))
+		when(this.chatService.systemPromptText(any()))
 			.thenReturn(SYSTEM_TEXT);
 		when(this.chatService.workspaceStateText(any())).thenReturn("## 当前工作区状态\n<workspace_state>\n"
 				+ "当前步骤: SELECT_DEFS\n</workspace_state>\n");

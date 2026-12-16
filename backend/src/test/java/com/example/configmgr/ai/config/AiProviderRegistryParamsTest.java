@@ -135,7 +135,7 @@ class AiProviderRegistryParamsTest {
 		this.fixture.settings.put("default.maxTokens", "8192");
 
 		ProviderRuntime runtime = registry.forFrozenRequest(resolved, "deepseek-flash",
-				new AiProviderRegistry.Overrides(0.1d, 0.3d, 256), Map.of(), true, null, null);
+				new AiProviderRegistry.Overrides(0.1d, 0.3d, 256), Map.of(), true, null);
 
 		assertThat(runtime.options().getTemperature()).isEqualTo(0.1d);
 		assertThat(runtime.options().getTopP()).isEqualTo(0.3d);
@@ -159,7 +159,7 @@ class AiProviderRegistryParamsTest {
 			.provider();
 
 		ProviderRuntime runtime = registry.forFrozenRequest(resolved, "deepseek-flash",
-				new AiProviderRegistry.Overrides(null, null, null), Map.of(), true, null, null);
+				new AiProviderRegistry.Overrides(null, null, null), Map.of(), true, null);
 
 		assertThat(runtime.options().getTemperature()).as("冻结 null ⇒ 就是没有该项").isNull();
 		assertThat(runtime.options().getTopP()).isNull();
@@ -186,7 +186,7 @@ class AiProviderRegistryParamsTest {
 
 		ProviderRuntime cached = registry.current();
 		ProviderRuntime frozen = registry.forFrozenRequest(resolved, "deepseek-flash",
-				new AiProviderRegistry.Overrides(0.1d, null, null), Map.of(), true, null, null);
+				new AiProviderRegistry.Overrides(0.1d, null, null), Map.of(), true, null);
 
 		assertThat(cached.chatModel()).isInstanceOf(ReasoningAwareOpenAiChatModel.class);
 		assertThat(((ReasoningAwareOpenAiChatModel) cached.chatModel()).currentProviderId())
@@ -196,10 +196,9 @@ class AiProviderRegistryParamsTest {
 	}
 
 	@Test
-	void cachedRequestAndFrozenRuntimesCarryDeclaredReasoningCapability() {
+	void cachedRequestAndFrozenRuntimesAlwaysUseReasoningAwareModel() {
 		AiProvider provider = this.fixture.addEnvProvider("deepseek", "http://placeholder");
-		this.fixture.addModel(provider.getId(), "deepseek-flash", true)
-			.setSupportsReasoning(true);
+		this.fixture.addModel(provider.getId(), "deepseek-flash", true);
 		this.fixture.addModel(provider.getId(), "deepseek-pro", false);
 		AiConfigService service = this.fixture.service();
 		AiProviderRegistry registry = this.fixture.registry(service);
@@ -210,11 +209,11 @@ class AiProviderRegistryParamsTest {
 		ProviderRuntime cached = registry.current();
 		ProviderRuntime requested = registry.forRequest(resolved, "deepseek-pro", AiProviderRegistry.Overrides.NONE);
 		ProviderRuntime frozen = registry.forFrozenRequest(resolved, "deepseek-flash",
-				AiProviderRegistry.Overrides.NONE, Map.of(), true, null, null);
+				AiProviderRegistry.Overrides.NONE, Map.of(), true, null);
 
-		assertThat(((ReasoningAwareOpenAiChatModel) cached.chatModel()).isReasoningReplayEnabled()).isTrue();
-		assertThat(((ReasoningAwareOpenAiChatModel) requested.chatModel()).isReasoningReplayEnabled()).isFalse();
-		assertThat(((ReasoningAwareOpenAiChatModel) frozen.chatModel()).isReasoningReplayEnabled()).isTrue();
+		assertThat(cached.chatModel()).isInstanceOf(ReasoningAwareOpenAiChatModel.class);
+		assertThat(requested.chatModel()).isInstanceOf(ReasoningAwareOpenAiChatModel.class);
+		assertThat(frozen.chatModel()).isInstanceOf(ReasoningAwareOpenAiChatModel.class);
 	}
 
 	/** 冻结派生是<b>一次性</b>运行态：不写缓存、不污染默认路径的模型名。 */
@@ -230,7 +229,7 @@ class AiProviderRegistryParamsTest {
 			.provider();
 
 		ProviderRuntime resumed = registry.forFrozenRequest(resolved, "deepseek-pro",
-				new AiProviderRegistry.Overrides(0.1d, null, null), Map.of(), true, null, null);
+				new AiProviderRegistry.Overrides(0.1d, null, null), Map.of(), true, null);
 
 		assertThat(resumed.modelId()).isEqualTo("deepseek-pro");
 		assertThat(registry.current().modelId()).as("默认路径不被续跑轮的模型污染").isEqualTo("deepseek-flash");
@@ -240,7 +239,7 @@ class AiProviderRegistryParamsTest {
 	}
 
 	@Test
-	void sevenArgumentFrozenRequestTreatsNullEffortAsExplicitlyFrozen() {
+	void sixArgumentFrozenRequestTreatsNullEffortAsExplicitlyFrozen() {
 		AiProvider provider = this.fixture.addEnvProvider("custom", "http://custom");
 		this.fixture.addModel(provider.getId(), "model-a", true);
 		this.fixture.chatProperties.getOptions().setReasoningEffort("high");
@@ -250,7 +249,7 @@ class AiProviderRegistryParamsTest {
 			.orElseThrow().provider();
 
 		ProviderRuntime runtime = registry.forFrozenRequest(resolved, "model-a", AiProviderRegistry.Overrides.NONE,
-				Map.of(), true, null, null);
+				Map.of(), true, null);
 
 		assertThat(runtime.options().getReasoningEffort()).isNull();
 	}
@@ -260,7 +259,6 @@ class AiProviderRegistryParamsTest {
 		AiProvider provider = this.fixture.addEnvProvider("custom", "http://custom");
 		AiProviderModel model = this.fixture.addModel(provider.getId(), "model-a", true);
 		model.setRequestExtraBody("{\"thinking\":{\"type\":\"enabled\"}}");
-		model.setSupportsReasoning(true);
 		AiConfigService service = this.fixture.service();
 		AiProviderRegistry registry = this.fixture.registry(service);
 		AiConfigService.ResolvedProvider resolved = service.resolveChatTarget(provider.getId(), "model-a")
@@ -272,11 +270,9 @@ class AiProviderRegistryParamsTest {
 		snapshot.setModelId("model-a");
 		snapshot.freezeParams(new com.example.configmgr.ai.run.RunSnapshot.FrozenParams(null, null, 8192, false));
 		snapshot.freezeRequestExtraBody(Map.of("thinking", Map.of("type", "enabled")));
-		snapshot.freezeReasoningPolicies(first.options().getReasoningEffort(),
-				((ReasoningAwareOpenAiChatModel) first.chatModel()).isReasoningReplayEnabled());
+		snapshot.freezeReasoningEffort(first.options().getReasoningEffort());
 
 		model.setRequestExtraBody("{\"thinking\":{\"type\":\"disabled\"}}");
-		model.setSupportsReasoning(false);
 		this.fixture.chatProperties.getOptions().setReasoningEffort("high");
 		this.fixture.bumpVersion();
 		com.example.configmgr.ai.run.ResilientChatService resumed = new com.example.configmgr.ai.run.ResilientChatService(
@@ -287,7 +283,6 @@ class AiProviderRegistryParamsTest {
 		assertThat(initial.options().getReasoningEffort()).as("首发 null 也是冻结值").isNull();
 		assertThat(initial.options().getExtraBody().get("thinking")).isEqualTo(Map.of("type", "enabled"));
 		assertThat(initial.options().getMaxTokens()).isEqualTo(8192);
-		assertThat(((ReasoningAwareOpenAiChatModel) initial.chatModel()).isReasoningReplayEnabled()).isTrue();
 	}
 
 }

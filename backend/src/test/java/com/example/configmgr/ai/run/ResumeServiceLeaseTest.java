@@ -152,7 +152,7 @@ class ResumeServiceLeaseTest {
 		};
 		blockingStore.useLeaseFacility(this.leases);
 		seedResumableRun(blockingStore);
-		when(this.chatService.systemPromptText(any(AiContext.class), org.mockito.ArgumentMatchers.anyBoolean()))
+		when(this.chatService.systemPromptText(any(AiContext.class)))
 			.thenReturn("SYSTEM");
 		block.set(true);
 		ResumeService blockingService = new ResumeService(blockingStore, this.registry, this.codec, this.chatService,
@@ -317,7 +317,7 @@ class ResumeServiceLeaseTest {
 		interleaved.useLeaseFacility(recording);
 		seedResumableRun(interleaved);
 		armed.set(true);
-		when(this.chatService.systemPromptText(any(AiContext.class), org.mockito.ArgumentMatchers.anyBoolean()))
+		when(this.chatService.systemPromptText(any(AiContext.class)))
 			.thenReturn("SYSTEM");
 		when(this.chatService.buildResumedPrompt(eq(RUN_ID), eq(SESSION_ID), any(AiContext.class), any()))
 			.thenThrow(new IllegalStateException("preparation failed"));
@@ -349,7 +349,7 @@ class ResumeServiceLeaseTest {
 		InMemoryRunStore handoffStore = new InMemoryRunStore();
 		handoffStore.useLeaseFacility(handoffLeases);
 		seedResumableRun(handoffStore);
-		when(this.chatService.systemPromptText(any(AiContext.class), org.mockito.ArgumentMatchers.anyBoolean()))
+		when(this.chatService.systemPromptText(any(AiContext.class)))
 			.thenReturn("SYSTEM");
 		when(this.chatService.buildResumedPrompt(eq(RUN_ID), eq(SESSION_ID), any(AiContext.class), any()))
 			.thenAnswer(invocation -> {
@@ -473,7 +473,7 @@ class ResumeServiceLeaseTest {
 		};
 		this.store.useLeaseFacility(emptyLease);
 		seedResumableRun();
-		when(this.chatService.systemPromptText(any(AiContext.class), org.mockito.ArgumentMatchers.anyBoolean()))
+		when(this.chatService.systemPromptText(any(AiContext.class)))
 			.thenReturn("SYSTEM");
 
 		ResumeService.ResumeResult result = this.service.resume(RUN_ID);

@@ -34,8 +34,8 @@ import java.util.Objects;
  * <li><b>只加不改</b>：已有来源的消息不会被后来者覆盖（provenance 是事实，不是当前值）。</li>
  * </ul>
  *
- * <p><b>范围</b>：本类只判断消息来源；请求层还必须独立确认当前 provider + model 显式声明
- * {@code supportsReasoning=true}，两个条件缺一不可。
+ * <p><b>范围</b>：本类只判断消息来源；请求层还必须独立确认当前消息实际带有非空白
+ * {@code reasoningContent}，两个条件缺一不可。
  *
  * @param providerId 产出该消息的供应方主键（{@code null} = env 合成行，部署内唯一）
  * @param modelId    产出该消息的模型名（回放时必须与当前生效模型一致）

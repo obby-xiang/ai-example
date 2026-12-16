@@ -74,8 +74,7 @@
       </div>
     </div>
 
-    <!-- 批 E · E1：能力位降级黄条随模型选择一起退场 —— 没有选择就没有"选了不支持工具的模型"
-         这一状态；默认模型的工具能力由后端 `/health` 与真实调用结果说话。 -->
+    <!-- 能力位降级黄条已退场：工具披露无条件执行，模型能力由真实响应决定。 -->
 
     <div v-if="shouldBlockSendByHealth" :class="alertBox('primary')" data-testid="alert-degraded">
       <span :class="alertIcon('primary')" aria-hidden="true">↓</span>

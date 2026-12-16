@@ -142,7 +142,7 @@ class ResumeContextRefreshTest {
 		when(this.cancellations.cancelState(anyString())).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.cancellations.onCancel(anyString(), any())).thenAnswer(invocation -> (AutoCloseable) () -> {
 		});
-		when(this.chatService.systemPromptText(any(), org.mockito.ArgumentMatchers.anyBoolean()))
+		when(this.chatService.systemPromptText(any()))
 			.thenAnswer(invocation -> {
 				AiContext refreshed = invocation.getArgument(0);
 				return "PERSONA 行\n\n## 当前工作区状态\n<workspace_state>\n页面：" + refreshed.getPage()

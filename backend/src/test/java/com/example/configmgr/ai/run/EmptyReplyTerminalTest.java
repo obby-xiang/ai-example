@@ -176,8 +176,8 @@ class EmptyReplyTerminalTest {
 				new com.example.configmgr.ai.config.AiConfigService.ChatTarget(
 						new com.example.configmgr.ai.config.AiConfigService.ResolvedProvider(null, "test-provider",
 								"http://localhost", "/chat/completions", "test-model", "", "fp", false),
-						"test-model", false)));
-		when(this.providerRegistry.forFrozenRequest(any(), eq("test-model"), any(), any(), anyBoolean(), any(), any()))
+						"test-model")));
+		when(this.providerRegistry.forFrozenRequest(any(), eq("test-model"), any(), any(), anyBoolean(), any()))
 			.thenReturn(this.runtime);
 		this.watchdogExecutor = Executors.newSingleThreadScheduledExecutor(runnable -> {
 			Thread thread = new Thread(runnable, "t3b-empty-reply-watchdog");
@@ -309,7 +309,7 @@ class EmptyReplyTerminalTest {
 				null, this.chatModel, mock(ChatClient.class));
 		when(this.providerRegistry.current()).thenReturn(exhausted);
 		when(this.providerRegistry.tryCurrent()).thenReturn(java.util.Optional.of(exhausted));
-		when(this.providerRegistry.forFrozenRequest(any(), eq("test-model"), any(), any(), anyBoolean(), any(), any()))
+		when(this.providerRegistry.forFrozenRequest(any(), eq("test-model"), any(), any(), anyBoolean(), any()))
 			.thenReturn(exhausted);
 		when(this.chatModel.stream(any(Prompt.class)))
 			.thenReturn(Flux.just(terminal("length", 100, 8192, 8192)));
@@ -423,7 +423,7 @@ class EmptyReplyTerminalTest {
 		when(this.chatModel.getDefaultOptions()).thenReturn(initialOptions);
 		ProviderRuntime initialRuntime = new ProviderRuntime(null, "test-provider", "test-model", "http://localhost",
 				"/chat/completions", "test|runtime", initialOptions, null, this.chatModel, mock(ChatClient.class));
-		when(this.providerRegistry.forFrozenRequest(any(), eq("test-model"), any(), any(), anyBoolean(), any(), any()))
+		when(this.providerRegistry.forFrozenRequest(any(), eq("test-model"), any(), any(), anyBoolean(), any()))
 			.thenReturn(initialRuntime);
 		RunSnapshot seeded = this.store.get(RUN_ID);
 		seeded.freezeParams(new RunSnapshot.FrozenParams(null, null, 8192, false));

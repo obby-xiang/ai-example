@@ -21,12 +21,11 @@ import org.springframework.data.domain.Persistable;
 import java.time.LocalDateTime;
 
 /**
- * 模型 allowlist（{@code ai_model}）：一行 = 某 provider 下一个可选模型 + 能力位 + 窗口。
+ * 模型 allowlist（{@code ai_model}）：一行 = 某 provider 下一个可选模型 + 窗口。
  *
  * <p>
- * {@link #maxContext} 是上下文统计专项"占用条分母"的落点；{@link #supportsToolCalling} 是
- * <b>硬约束</b>的落点（false ⇒ 本轮不下发 tools，见设计稿 §3.4）。唯一约束
- * {@code (provider_id, model_id)} 与 V1 空库基线同口径。
+ * {@link #maxContext} 是上下文统计专项"占用条分母"的落点；工具披露无条件执行，模型不再配置能力位。
+ * 唯一约束 {@code (provider_id, model_id)} 与 V1 空库基线同口径。
  */
 @Getter
 @Setter
@@ -34,7 +33,7 @@ import java.time.LocalDateTime;
 @Entity
 @Table(name = "ai_model",
         uniqueConstraints = @UniqueConstraint(name = "uq_ai_model_provider_model",
-                columnNames = { "provider_id", "model_id" }))
+                columnNames = {"provider_id", "model_id"}))
 public class AiProviderModel implements Persistable<Long> {
 
     @Id
@@ -82,14 +81,6 @@ public class AiProviderModel implements Persistable<Long> {
     @Column(name = "max_output")
     @JsonProperty("maxOutput")
     private Integer maxOutput;
-
-    @Column(name = "supports_tool_calling", nullable = false)
-    @JsonProperty("supportsToolCalling")
-    private boolean supportsToolCalling;
-
-    @Column(name = "supports_reasoning")
-    @JsonProperty("supportsReasoning")
-    private Boolean supportsReasoning = Boolean.FALSE;
 
     /**
      * 目标级 OpenAI 兼容请求扩展（JSON 对象；null = 不追加扩展）。

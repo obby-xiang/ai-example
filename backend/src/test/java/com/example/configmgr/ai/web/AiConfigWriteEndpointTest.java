@@ -410,8 +410,7 @@ class AiConfigWriteEndpointTest {
 	/** M7 第二层：{@code models[]} 每行的键集同样精确相等。 */
 	private static void assertExactModelKeySet(JsonNode model) {
 		assertThat(fieldNames(model)).containsExactlyInAnyOrder("id", "modelId", "displayName",
-				"supportsToolCalling", "supportsReasoning", "maxContext", "maxOutput", "enabled",
-				"isDefault", "sortOrder");
+				"maxContext", "maxOutput", "enabled", "isDefault", "sortOrder");
 	}
 
 	private static Set<String> fieldNames(JsonNode node) {
@@ -462,8 +461,6 @@ class AiConfigWriteEndpointTest {
 		model.setDisplayName("deepseek-flash");
 		model.setMaxContext(128000);
 		model.setMaxOutput(4096);
-		model.setSupportsToolCalling(true);
-		model.setSupportsReasoning(Boolean.FALSE);
 		model.setEnabled(true);
 		model.setDefault(true);
 		return model;

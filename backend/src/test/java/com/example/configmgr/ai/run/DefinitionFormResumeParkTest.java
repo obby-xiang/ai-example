@@ -203,7 +203,7 @@ class DefinitionFormResumeParkTest {
 		when(this.cancellations.cancelState(anyString())).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.cancellations.onCancel(anyString(), any())).thenAnswer(invocation -> (AutoCloseable) () -> {
 		});
-		when(this.chatService.systemPromptText(any(), org.mockito.ArgumentMatchers.anyBoolean())).thenReturn(SYSTEM_TEXT);
+		when(this.chatService.systemPromptText(any())).thenReturn(SYSTEM_TEXT);
 		when(this.chatService.workspaceStateText(any())).thenAnswer(invocation -> {
 			AiContext context = invocation.getArgument(0);
 			return "## 当前工作区状态\n<workspace_state>\n任务: #" + context.getTaskId()

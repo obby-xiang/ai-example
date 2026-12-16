@@ -34,6 +34,8 @@ import java.util.concurrent.ScheduledExecutorService;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -45,15 +47,15 @@ import static org.mockito.Mockito.when;
  * <ol>
  * <li><b>paramsLocked</b>：{@code allowUserParams=false} ⇒ 参数不生效，且 {@code done.extra.paramsLocked=true}
  *     （载体取 {@code done.extra} 的 additive 键 —— 帧型不变，故本用例同时是"没有第 17 种帧"的旁证）；</li>
- * <li><b>能力位降级</b>：模型 {@code supportsToolCalling=false} ⇒ 本轮<b>不把工具交给模型</b>、不发
- *     {@code tool_start}（判据取 {@code ChatClient} 的工具面，不禁止内部的披露面读取）；</li>
+ * <li><b>无条件工具披露</b>：不存在能力位，首轮<b>始终把工具交给模型</b>；无工具调用时自然不发
+ *     {@code tool_start}（判据取 {@code ChatClient} 的工具面）；</li>
  * <li><b>done.model 口径</b>：上游回显优先、回落本轮解析值。</li>
  * </ol>
  *
  * <h2>证红方式</h2>
  * <ul>
  * <li>去掉 {@code putParamsLocked} ⇒ 第 1 条红；</li>
- * <li>把 {@code tools} 无条件交给模型（不判能力位）⇒ 第 2 条的 {@code toolCallbacks} 断言红；</li>
+ * <li>给工具披露重新加回能力位判据 / 空列表 ⇒ 第 2 条 {@code toolCallbacks} 断言红；</li>
  * <li>把 {@code doneModel} 换成 {@code accumulator.model()} ⇒ 第 3 条"无回显时回落解析值"红。</li>
  * </ul>
  */
@@ -95,12 +97,18 @@ class ChatModelContractTest {
 
 	private final ToolActivityBeacon beacon = mock(ToolActivityBeacon.class);
 
+	private final com.example.configmgr.ai.history.ConversationTranscriptStore transcript = mock(
+			com.example.configmgr.ai.history.ConversationTranscriptStore.class);
+
 	private ScheduledExecutorService watchdogExecutor;
+
+	private com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable identity;
 
 	private ResilientChatService service;
 
 	@BeforeEach
 	void setUp() {
+		this.identity = com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L);
 		this.watchdogExecutor = Executors.newSingleThreadScheduledExecutor(runnable -> {
 			Thread thread = new Thread(runnable, "model-contract-watchdog");
 			thread.setDaemon(true);
@@ -109,6 +117,14 @@ class ChatModelContractTest {
 		this.service = new ResilientChatService(this.providerRegistry, this.chatMemory, this.codec, this.store,
 				this.registry, this.toolRegistry, this.contextBuilder, this.sessionService, this.properties,
 				this.cancellations, this.beacon, this.watchdogExecutor);
+		org.springframework.test.util.ReflectionTestUtils.setField(this.service, "transcript", this.transcript);
+		when(this.transcript.append(anyString(), org.mockito.ArgumentMatchers.anyLong(),
+				org.mockito.ArgumentMatchers.anyLong(), anyList(), org.mockito.ArgumentMatchers.anyLong()))
+				.thenReturn(true);
+		when(this.transcript.readPage(anyString(), org.mockito.ArgumentMatchers.anyLong(),
+				org.mockito.ArgumentMatchers.anyLong(), any(), org.mockito.ArgumentMatchers.anyInt()))
+				.thenReturn(com.example.configmgr.ai.history.ConversationTranscriptStore.ReadPage.EMPTY);
+		when(this.toolRegistry.forContext(any())).thenReturn(List.of());
 		when(this.cancellations.cancelState(RUN_ID)).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.cancellations.onCancel(any(), any())).thenReturn(() -> {
 		});
@@ -123,6 +139,9 @@ class ChatModelContractTest {
 	@AfterEach
 	void tearDown() {
 		this.watchdogExecutor.shutdownNow();
+		if (this.identity != null) {
+			this.identity.close();
+		}
 	}
 
 	// ── ① paramsLocked ──────────────────────────────────────────────────────
@@ -139,8 +158,9 @@ class ChatModelContractTest {
 				terminal()));
 
 		List<Map<String, Object>> frames = runChat(new AiChatRequest(SESSION_ID, "你好", null, "deepseek-flash",
-				null, new AiChatRequest.Params(0.1d, 0.2d, 512), null, null, null));
+				7L, new AiChatRequest.Params(0.1d, 0.2d, 512), null, null, null));
 
+		assertThat(FrameContract.ofType(frames, "error")).as("意外错误帧：%s", frames).isEmpty();
 		assertThat(FrameContract.oneOfType(frames, "done")).containsEntry("paramsLocked", true);
 	}
 
@@ -156,35 +176,51 @@ class ChatModelContractTest {
 				terminal()));
 
 		List<Map<String, Object>> frames = runChat(new AiChatRequest(SESSION_ID, "你好", null, "deepseek-flash",
-				null, new AiChatRequest.Params(0.1d, 0.2d, 512), null, null, null));
+				7L, new AiChatRequest.Params(0.1d, 0.2d, 512), null, null, null));
 
+		assertThat(FrameContract.ofType(frames, "error")).as("意外错误帧：%s", frames).isEmpty();
 		assertThat(FrameContract.oneOfType(frames, "done")).doesNotContainKey("paramsLocked");
 	}
 
-	// ── ② 能力位降级 ────────────────────────────────────────────────────────
+	// ── ② 无条件工具披露 ────────────────────────────────────────────────────
 
 	@Test
-	void modelWithoutToolCallingGetsNoToolsAndNoToolFrames() {
+	void modelAlwaysReceivesDisclosedToolsWithoutCapabilityGate() {
 		stubFluentChain();
-		when(this.providerRegistry.target("plain-model"))
+		when(this.toolRegistry.forContext(any())).thenReturn(List.of(toolCallback("create_task")));
+		when(this.providerRegistry.target(7L, "plain-model"))
 			.thenReturn(Optional.of(new AiConfigService.ChatTarget(
 					new AiConfigService.ResolvedProvider(7L, "deepseek", "http://placeholder",
 							"/chat/completions", "plain-model", "sk-test-0123456789", "fp", false),
-					"plain-model", false)));
+					"plain-model")));
 		when(this.providerRegistry.forRequest(any(), eq("plain-model"), any()))
 			.thenReturn(runtime("plain-model"));
 		when(this.providerRegistry.allowUserParams()).thenReturn(true);
 		when(this.streamSpec.chatResponse()).thenAnswer(invocation -> reactor.core.publisher.Flux.just(chunk("纯问答"),
 				terminal()));
 
-		List<Map<String, Object>> frames = runChat(new AiChatRequest(SESSION_ID, "你好", null, "plain-model", null, null, null, null, null));
+		List<Map<String, Object>> frames = runChat(new AiChatRequest(SESSION_ID, "你好", null, "plain-model", 7L, null, null, null, null));
 
-		// 断言的是"交给模型的工具面"而不是内部读取：导出收尾的披露探测（disclosedStartExport）
-		// 会读一次 registry 的披露面，那不是把工具交给模型。
-		verify(this.requestSpec, never()).toolCallbacks(org.mockito.ArgumentMatchers
+		verify(this.requestSpec).toolCallbacks(org.mockito.ArgumentMatchers
 			.<List<org.springframework.ai.tool.ToolCallback>>argThat(list -> list != null && !list.isEmpty()));
-		assertThat(FrameContract.ofType(frames, "tool_start")).as("不支持工具调用的模型不该有任何工具帧").isEmpty();
-		assertThat(FrameContract.oneOfType(frames, "done")).as("降级不是错误：正常 done 收尾").isNotNull();
+		assertThat(FrameContract.ofType(frames, "tool_start")).as("模型未调用工具时没有工具帧").isEmpty();
+		assertThat(FrameContract.ofType(frames, "error")).as("意外错误帧：%s", frames).isEmpty();
+		assertThat(FrameContract.oneOfType(frames, "done")).as("正常 done 收尾").isNotNull();
+	}
+
+	private static org.springframework.ai.tool.ToolCallback toolCallback(String name) {
+		return new org.springframework.ai.tool.ToolCallback() {
+			@Override
+			public org.springframework.ai.tool.definition.ToolDefinition getToolDefinition() {
+				return org.springframework.ai.tool.definition.ToolDefinition.builder().name(name).description("d")
+					.inputSchema("{\"type\":\"object\"}").build();
+			}
+
+			@Override
+			public String call(String toolInput) {
+				return "ok";
+			}
+		};
 	}
 
 	// ── ③ done.model ────────────────────────────────────────────────────────
@@ -198,8 +234,9 @@ class ChatModelContractTest {
 		when(this.streamSpec.chatResponse()).thenAnswer(invocation -> reactor.core.publisher.Flux.just(
 				chunkWithModel("好了", "deepseek-pro-0715"), terminalWithModel("deepseek-pro-0715")));
 
-		List<Map<String, Object>> frames = runChat(new AiChatRequest(SESSION_ID, "你好", null, "deepseek-pro", null, null, null, null, null));
+		List<Map<String, Object>> frames = runChat(new AiChatRequest(SESSION_ID, "你好", null, "deepseek-pro", 7L, null, null, null, null));
 
+		assertThat(FrameContract.ofType(frames, "error")).as("意外错误帧：%s", frames).isEmpty();
 		assertThat(FrameContract.oneOfType(frames, "done")).containsEntry("model", "deepseek-pro-0715");
 	}
 
@@ -212,8 +249,9 @@ class ChatModelContractTest {
 		when(this.streamSpec.chatResponse()).thenAnswer(invocation -> reactor.core.publisher.Flux.just(chunk("好了"),
 				terminal()));
 
-		List<Map<String, Object>> frames = runChat(new AiChatRequest(SESSION_ID, "你好", null, "deepseek-pro", null, null, null, null, null));
+		List<Map<String, Object>> frames = runChat(new AiChatRequest(SESSION_ID, "你好", null, "deepseek-pro", 7L, null, null, null, null));
 
+		assertThat(FrameContract.ofType(frames, "error")).as("意外错误帧：%s", frames).isEmpty();
 		assertThat(FrameContract.oneOfType(frames, "done")).as("上游不回显时必须以本轮解析值兜底").containsEntry("model",
 				"deepseek-pro");
 	}
@@ -232,15 +270,16 @@ class ChatModelContractTest {
 	}
 
 	private void runtimeFor(String modelId) {
-		when(this.providerRegistry.target(modelId)).thenReturn(Optional.of(new AiConfigService.ChatTarget(
+		when(this.providerRegistry.target(7L, modelId)).thenReturn(Optional.of(new AiConfigService.ChatTarget(
 				new AiConfigService.ResolvedProvider(7L, "deepseek", "http://placeholder", "/chat/completions",
 						modelId, "sk-test-0123456789", "fp", false),
-				modelId, true)));
+				modelId)));
 	}
 
 	private ProviderRuntime runtime(String modelId) {
 		return new ProviderRuntime(7L, "deepseek", modelId, "http://placeholder", "/chat/completions", "7|fp|u|p",
-				null, null, this.chatModel, this.chatClient);
+				org.springframework.ai.openai.OpenAiChatOptions.builder().model(modelId).build(), null,
+				this.chatModel, this.chatClient);
 	}
 
 	private List<Map<String, Object>> runChat(AiChatRequest request) {

@@ -495,7 +495,7 @@ class ConfirmGateLeaseTest {
 		when(chatService.buildResumedPrompt(eq(RUN_ID), eq(SESSION_ID), any(), any()))
 			.thenReturn(new org.springframework.ai.chat.prompt.Prompt(
 					List.of(new org.springframework.ai.chat.messages.SystemMessage("system"))));
-		when(chatService.systemPromptText(any(), anyBoolean())).thenReturn("system");
+		when(chatService.systemPromptText(any())).thenReturn("system");
 		org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor executor =
 				mock(org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor.class);
 		org.mockito.Mockito.doAnswer(invocation -> {

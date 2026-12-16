@@ -113,8 +113,8 @@ class ResumeZombieTakeoverRecheckTest {
 		AiConfigService.ResolvedProvider resolved = new AiConfigService.ResolvedProvider(7L, "deepseek",
 				"http://placeholder", "/chat/completions", "model-x", "sk-test", "fp", false);
 		when(this.configService.resolveChatTarget(7L, "model-x"))
-			.thenReturn(java.util.Optional.of(new AiConfigService.ChatTarget(resolved, "model-x", true)));
-		when(this.chatService.systemPromptText(any(AiContext.class), org.mockito.ArgumentMatchers.anyBoolean()))
+			.thenReturn(java.util.Optional.of(new AiConfigService.ChatTarget(resolved, "model-x")));
+		when(this.chatService.systemPromptText(any(AiContext.class)))
 			.thenReturn("SYSTEM");
 		when(this.cancellations.cancelState(any())).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.cancellations.cancelState(any())).thenReturn(CancellationRegistry.CancelState.NOT_CANCELLED);

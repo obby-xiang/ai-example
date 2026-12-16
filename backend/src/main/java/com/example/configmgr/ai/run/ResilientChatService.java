@@ -549,16 +549,12 @@ public class ResilientChatService {
     private FirstTurnSetup prepareFirstTurn(String runId, AiChatRequest request) {
         FirstTurnMemory memory = prepareFirstTurnMemory(runId, request);
         FirstTurnRuntime selected = resolveFirstTurnRuntime(runId, request);
-        String systemText = systemPromptText(memory.context(), selected.isToolsAllowed());
+        String systemText = systemPromptText(memory.context());
         List<Message> instructions = List.of(new SystemMessage(systemText), new UserMessage(request.message()));
-        List<ToolCallback> tools = selected.isToolsAllowed() ? this.toolRegistry.forContext(memory.context()) : List.of();
-        if (!selected.isToolsAllowed()) {
-            log.info("model does not support tool calls runId={} provider={} model={}: degrading to plain QA (no tools)",
-                    runId, selected.runtime().providerCode(), selected.runtime().modelId());
-        }
+        List<ToolCallback> tools = this.toolRegistry.forContext(memory.context());
         return new FirstTurnSetup(request, memory.context(), memory.isExistingSession(), memory.turnStartedAtMs(),
-                memory.windowSnapshot(), memory.memory(), selected.runtime(), selected.isToolsAllowed(),
-                selected.isParamsLocked(), systemText, instructions, tools, ContextEstimator.estimate(systemText),
+                memory.windowSnapshot(), memory.memory(), selected.runtime(), selected.isParamsLocked(), systemText,
+                instructions, tools, ContextEstimator.estimate(systemText),
                 ContextEstimator.estimateToolSchemas(tools), ContextEstimator.estimate(request.message()),
                 ObjectUtils.getIfNull(request.displayText(), request::message));
     }
@@ -606,8 +602,7 @@ public class ResilientChatService {
         boolean paramsLocked = !paramsAllowed && request.params() != null && !overridesOf(request.params()).isEmpty();
         ProviderRuntime runtime = target == null ? this.providerRegistry.current()
                 : this.providerRegistry.forRequest(target.provider(), target.modelId(), overrides);
-        boolean toolsAllowed = this.providerRegistry.supportsToolCalling(runtime.providerId(), runtime.modelId());
-        return new FirstTurnRuntime(runtime, toolsAllowed, paramsLocked);
+        return new FirstTurnRuntime(runtime, paramsLocked);
     }
 
     private boolean isCancelledBeforeSnapshot(String runId, SseChatEmitter out, FirstTurnSetup setup) {
@@ -639,12 +634,10 @@ public class ResilientChatService {
         if (isCancelledDuringCompaction(runId, out, setup, compaction, memory, full)) {
             return new FirstTurnExecution(true, null, null, null);
         }
-        RunSnapshot snapshot = this.store.createWithReasoningPolicy(runId, setup.sessionId(), setup.context(), full, this.codec,
+        RunSnapshot snapshot = this.store.createWithReasoningEffort(runId, setup.sessionId(), setup.context(), full, this.codec,
                 setup.runtime().providerId(), setup.runtime().modelId(), frozenParams(setup.runtime(), setup.isParamsLocked()),
                 setup.runtime().options().getExtraBody(), setup.request().clientRequestId(), setup.transcriptText(),
-                setup.turnStartedAtMs(), setup.runtime().options().getReasoningEffort(),
-                setup.runtime().chatModel() instanceof org.springframework.ai.openai.ReasoningAwareOpenAiChatModel reasoningModel
-                        && reasoningModel.isReasoningReplayEnabled());
+                setup.turnStartedAtMs(), setup.runtime().options().getReasoningEffort());
         recordTranscriptUser(runId, setup.sessionId(), setup.transcriptText(), setup.turnStartedAtMs());
         return new FirstTurnExecution(false, compaction, snapshot, full);
     }
@@ -750,13 +743,12 @@ public class ResilientChatService {
                                    MemoryWindowSnapshot windowSnapshot, List<Message> memory) {
     }
 
-    private record FirstTurnRuntime(ProviderRuntime runtime, boolean isToolsAllowed, boolean isParamsLocked) {
+    private record FirstTurnRuntime(ProviderRuntime runtime, boolean isParamsLocked) {
     }
 
     private record FirstTurnSetup(AiChatRequest request, AiContext context, boolean isExistingSession,
                                   long turnStartedAtMs, MemoryWindowSnapshot windowSnapshot, List<Message> memory,
-                                  ProviderRuntime runtime,
-                                  boolean isToolsAllowed, boolean isParamsLocked, String systemText,
+                                  ProviderRuntime runtime, boolean isParamsLocked, String systemText,
                                   List<Message> instructions,
                                   List<ToolCallback> tools, int systemTokens, int toolsTokens, int inputTokens,
                                   String transcriptText) {
@@ -1186,8 +1178,7 @@ public class ResilientChatService {
         AiProviderRegistry.Overrides frozen = new AiProviderRegistry.Overrides(snapshot.getTemperature(),
                 snapshot.getTopP(), snapshot.getMaxTokens());
         return this.providerRegistry.forFrozenRequest(target.provider(), modelId, frozen,
-                snapshot.getRequestExtraBody(), snapshot.isRequestExtraBodyPresent(), snapshot.getReasoningEffort(),
-                snapshot.isReasoningReplayEnabled());
+                snapshot.getRequestExtraBody(), snapshot.isRequestExtraBodyPresent(), snapshot.getReasoningEffort());
     }
 
     /**
@@ -1239,10 +1230,7 @@ public class ResilientChatService {
         ChatOptions base = runtime == null ? null : runtime.chatModel().getDefaultOptions();
         OpenAiChatOptions options = base instanceof OpenAiChatOptions openAiOptions
                 ? OpenAiChatOptions.fromOptions(openAiOptions) : OpenAiChatOptions.builder().build();
-        // 能力位同口径（批③）：续跑也不许给"不支持工具调用"的模型下发 tools
-        boolean toolsAllowed = runtime == null
-                || this.providerRegistry.supportsToolCalling(runtime.providerId(), runtime.modelId());
-        options.setToolCallbacks(toolsAllowed ? this.toolRegistry.forContext(context) : List.of());
+        options.setToolCallbacks(this.toolRegistry.forContext(context));
         options.setInternalToolExecutionEnabled(true);
         // A：续跑与首轮同构 —— runId/sessionId 原样保留，另带本轮权威执行信封。
         options.setToolContext(toolContext(runId, sessionId, snapshot, seqFloor, turnTextBody));
@@ -6223,9 +6211,8 @@ public class ResilientChatService {
      * <p>locale 由调用线程的 {@link ReplyLanguage#current()} 决定；续跑侧在调用前已把请求 locale
      * 放到线程上（与 {@code driveResumed} 同一口径）。
      */
-    public String systemPromptText(AiContext context, boolean toolsAllowed) {
-        // 不支持工具调用的模型只接收通用问答提示，不生成工具规则或 KB 检索指令。
-        String kbSection = toolsAllowed && this.kbPromptSection != null ? this.kbPromptSection.render() : "";
+    public String systemPromptText(AiContext context) {
+        String kbSection = this.kbPromptSection != null ? this.kbPromptSection.render() : "";
         // 本轮回答语言：主提示与 KB 段只引用这一段，五级优先级集中在 ReplyLanguage。
         // 语言段放在**工作区数据段之前** —— 指令必须先于不可信数据，
         // 与既有分段（SYSTEM → KB → 语言 → 工作区）一致；它不是"消息末尾"（后面还有 <workspace_state>）。
@@ -6233,32 +6220,17 @@ public class ResilientChatService {
         // 续跑/回灌因此沿用同一语言规则。
         String languageSection = ReplyLanguage.current().directive();
         AiContext effective = ObjectUtils.getIfNull(context, AiContext::empty);
-        String capabilityRules = capabilityRulesText(effective, toolsAllowed);
+        String capabilityRules = capabilityRulesText(effective);
         return SYSTEM_PROMPT + (capabilityRules.isEmpty() ? "" : "\n\n" + capabilityRules) + "\n\n"
                 + (kbSection.isEmpty() ? "" : kbSection + "\n\n")
                 + languageSection + "\n"
                 + this.contextBuilder.buildContextMessage(effective);
     }
 
-    public boolean toolCallingAllowed(String runId) {
-        return isToolCallingAllowed(runId);
-    }
-
     /**
-     * 续跑按快照冻结的模型身份读取能力位，不能改用当前默认模型。
+     * 当前页面披露对应的定界规则段；工具披露无条件执行。
      */
-    public boolean isToolCallingAllowed(String runId) {
-        RunSnapshot snapshot = resumeSnapshot(runId);
-        return this.providerRegistry.supportsToolCalling(snapshot.getProviderId(), snapshot.getModelId());
-    }
-
-    /**
-     * 当前页面披露对应的定界规则段；无工具能力时不读取披露表。
-     */
-    public String capabilityRulesText(AiContext context, boolean toolsAllowed) {
-        if (!toolsAllowed) {
-            return "";
-        }
+    public String capabilityRulesText(AiContext context) {
         AiContext effective = ObjectUtils.getIfNull(context, AiContext::empty);
         Set<String> disclosedTools = this.toolRegistry.forContext(effective).stream()
                 .map(callback -> callback.getToolDefinition().name())
@@ -6267,7 +6239,7 @@ public class ResilientChatService {
     }
 
     /**
-     * 工作区状态段的唯一渲染口，与 {@link #systemPromptText(AiContext, boolean)} 使用同一
+     * 工作区状态段的唯一渲染口，与 {@link #systemPromptText(AiContext)} 使用同一
      * {@code ContextBuilder}，避免不同调用路径的工作区描述分叉。
      */
     public String workspaceStateText(AiContext context) {
@@ -6564,7 +6536,6 @@ public class ResilientChatService {
             Map.entry(ErrorCodes.AI_TRANSCRIPT_WRITE_FAILED, "对话已完成，但部分历史记录未能保存"),
             Map.entry(ErrorCodes.EMPTY_REPLY, "本轮未返回内容，请重试。"),
             Map.entry(ErrorCodes.AI_RESUME_FAILED, "续跑失败，请重试。"),
-            Map.entry(ErrorCodes.AI_REASONING_REPLAY_MISSING, "本轮上下文无法安全续跑，请重新发送"),
             Map.entry(ErrorCodes.AI_RUN_FAILED, "AI 服务暂时不可用，请稍后重试。"));
 
     /**

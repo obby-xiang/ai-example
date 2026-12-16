@@ -3,7 +3,7 @@ import { useCopy } from '@/composables/useCopy'
 /**
  * 「AI 设置」页（模型配置专项 §3.7，批②）——三段式：
  * ① provider 卡片（名称/协议/Base URL/路径/密钥/启停/测试连接/来源标签）
- * ② 模型清单（拉取或手填 + 能力位 + 窗口）
+ * ② 模型清单（拉取或手填 + 窗口）
  * ③ 全局默认参数（temperature / top_p / max_tokens / 允许用户调整）
  *
  * <h2>交互口径</h2>
@@ -772,8 +772,6 @@ async function saveModelRow(model: AiModelRow): Promise<void> {
       await aiConfigApi.updateModel(provider.id, model.modelId, {
         maxContext: model.maxContext,
         maxOutput: model.maxOutput,
-        supportsToolCalling: model.supportsToolCalling,
-        supportsReasoning: model.supportsReasoning,
         enabled: model.enabled,
         isDefault: model.isDefault
       })
@@ -1065,8 +1063,6 @@ async function canConfirm(message: string, confirmText: string): Promise<boolean
           <thead>
             <tr class="text-left text-[#909399]">
               <th class="py-1 pr-2 font-normal">{{ T.modelId }}</th>
-              <th class="py-1 pr-2 font-normal">{{ T.toolCalling }}</th>
-              <th class="py-1 pr-2 font-normal">{{ T.reasoning }}</th>
               <th class="py-1 pr-2 font-normal">{{ T.maxContext }}</th>
               <th class="py-1 pr-2 font-normal">{{ T.maxOutput }}</th>
               <th class="py-1 pr-2 font-normal">{{ T.enabled }}</th>
@@ -1077,8 +1073,6 @@ async function canConfirm(message: string, confirmText: string): Promise<boolean
           <tbody>
             <tr v-for="model in selectedProvider.models" :key="model.id" class="border-t border-solid border-[#ebeef5]" data-testid="model-row">
               <td class="py-1 pr-2">{{ model.modelId }}</td>
-              <td class="py-1 pr-2"><input v-model="model.supportsToolCalling" type="checkbox" /></td>
-              <td class="py-1 pr-2"><input v-model="model.supportsReasoning" type="checkbox" /></td>
               <td class="py-1 pr-2"><input v-model.number="model.maxContext" type="number" class="w-20 border border-solid border-[#dcdfe6] rounded px-1" /></td>
               <td class="py-1 pr-2"><input v-model.number="model.maxOutput" type="number" class="w-20 border border-solid border-[#dcdfe6] rounded px-1" /></td>
               <td class="py-1 pr-2"><input v-model="model.enabled" type="checkbox" /></td>

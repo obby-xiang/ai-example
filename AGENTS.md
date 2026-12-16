@@ -60,6 +60,8 @@ AI 对话数据库边界是重点审查项：AI 对话当前不提供赞/踩反�
 
 JSON 序列化按数据用途分界：模型接口出入参、模型记忆、工具调用、思考内容、options 及 Redis 中会重新用于模型调用或恢复的数据，必须以 Spring AI `ModelOptionsUtils.OBJECT_MAPPER` 为基准，只读使用其派生 reader/writer，禁止项目定制转换改变协议值；用户展示、REST/SSE、页面 Transcript 及非模型状态统一使用 `AiJsonUtils.OBJECT_MAPPER`。模型 HTTP 交给 Spring AI 原生 `OpenAiApi` 链路，不强塞 converter。禁止任何 `ObjectMapper` Bean、新实例、`copy()`、`configure()` 或自动配置创建的 mapper；混合快照按字段划界，不双写第二份事实。详细规则见 `docs/delivery/development-standards.md` §3.4。
 
+- **工具与推理能力不配置**：不存在 `supportsToolCalling`、`supportsReasoning`、`supports_vision` 能力位、能力探测或纯问答降级；首轮、续跑、恢复的所有轮次都无条件向模型提供当前披露工具 Schema 与规则（含 KB 规则）。推理/思考回放仅由真实响应驱动：仅当历史 assistant 实际带有非空白 `reasoningContent` 且 `ReasoningOrigin.replayAllowed` 确认同源 provider+model 时才回放，空白、缺失、来源未知或跨源一律省略且不本地失败。`requestExtraBody` 保持不透明 JSON，不读取或解释 `thinking` 等供应方私有键。
+
 ## 子智能体协同流程（权威顺序）
 
 1. K3.1 Pro 指挥官仅在用户明确规格内组织并裁决技术方案，规格冲突必须停止询问；大量取证交 DeepSeek，少量取证可由 K3.1 Pro 承担；DeepSeek 仅提供事实证据，不得形成方案或裁决。所有方案必须由另一名独立 K3.1 Pro 审查通过，审查者不得为方案指挥官或方案作者，并遵守新建短上下文实例的要求。

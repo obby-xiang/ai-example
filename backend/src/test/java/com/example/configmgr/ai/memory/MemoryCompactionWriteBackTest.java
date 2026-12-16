@@ -579,10 +579,10 @@ class MemoryCompactionWriteBackTest {
 				new com.example.configmgr.ai.config.AiConfigService.ChatTarget(
 						new com.example.configmgr.ai.config.AiConfigService.ResolvedProvider(7L, "deepseek",
 								"http://placeholder", "/chat/completions", "test-model", "sk-test-0123456789", "fp", true),
-						"test-model", true)));
+						"test-model")));
 		when(this.providerRegistry.forRequest(any(), any(), any())).thenReturn(realRuntime);
 		when(this.providerRegistry.forFrozenRequest(any(), anyString(), any(), any(),
-				anyBoolean(), any(), any())).thenReturn(realRuntime);
+				anyBoolean(), any())).thenReturn(realRuntime);
 	}
 
 	private void stubFluentChain() {

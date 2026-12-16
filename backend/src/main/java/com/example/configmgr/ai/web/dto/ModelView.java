@@ -8,14 +8,11 @@ import com.fasterxml.jackson.annotation.JsonProperty;
  * 复用同一字段口径）。
  *
  * <p>
- * {@code maxContext} 是上下文统计专项占用条的分母；{@code supportsToolCalling=false} 时本轮
- * 不下发 tools（能力位硬约束）。
+ * {@code maxContext} 是上下文统计专项占用条的分母；工具与推理行为由真实响应决定，不配置能力位。
  */
 public record ModelView(@JsonProperty("id") @JsonFormat(shape = JsonFormat.Shape.STRING) Long id,
-        @JsonProperty("modelId") String modelId, @JsonProperty("displayName") String displayName,
-        @JsonProperty("supportsToolCalling") boolean supportsToolCalling,
-        @JsonProperty("supportsReasoning") boolean supportsReasoning,
-        @JsonProperty("maxContext") Integer maxContext, @JsonProperty("maxOutput") Integer maxOutput,
-        @JsonProperty("enabled") boolean enabled, @JsonProperty("isDefault") boolean isDefault,
-        @JsonProperty("sortOrder") int sortOrder) {
+                        @JsonProperty("modelId") String modelId, @JsonProperty("displayName") String displayName,
+                        @JsonProperty("maxContext") Integer maxContext, @JsonProperty("maxOutput") Integer maxOutput,
+                        @JsonProperty("enabled") boolean enabled, @JsonProperty("isDefault") boolean isDefault,
+                        @JsonProperty("sortOrder") int sortOrder) {
 }

@@ -175,10 +175,9 @@ class AiConfigWriterTest {
 		AiProvider created = writer.createProvider(provider("custom-1", "https://api.deepseek.com", null));
 
 		AiProviderModel model = writer.addModel(created.getId(), new AiConfigWriter.ModelCommand(
-				"plain-model", null, null, null, null, null, null, null, null));
+				"plain-model", null, null, null, null, null, null));
 
-		assertThat(model.isSupportsToolCalling()).isFalse();
-		assertThat(model.getSupportsReasoning()).isFalse();
+		assertThat(model.getModelId()).isEqualTo("plain-model");
 	}
 
 	// ── 写时拒脏值（URL 闸 / 参数范围） ───────────────────────────────────────
@@ -299,7 +298,7 @@ class AiConfigWriterTest {
 		AiProvider created = writer.createProvider(provider("custom-2", "https://api.deepseek.com",
 				"probe-key-1234abcd"));
 		assertThatThrownBy(() -> writer.addModel(created.getId(),
-				new AiConfigWriter.ModelCommand("   ", "m", null, null, null, null, null, null, null)))
+				new AiConfigWriter.ModelCommand("   ", "m", null, null, null, null, null)))
 				.isInstanceOfSatisfying(AiConfigException.class,
 						ex -> assertThat(ex.getCode()).isEqualTo(AiConfigWriter.CODE_INVALID_MODEL));
 	}
@@ -436,7 +435,7 @@ class AiConfigWriterTest {
 		AiConfigWriter writer = writer(AiConfigTestFixture.KEK_A);
 		AiProvider created = writer.createProvider(provider("custom-1", "https://api.deepseek.com", null));
 		writer.addModel(created.getId(), new AiConfigWriter.ModelCommand("m-1", null, null, null, null, null,
-				null, null, null));
+				null));
 
 		assertThatThrownBy(() -> writer.deleteProvider(created.getId(), true))
 			.isInstanceOf(AiConfigException.class)
@@ -466,19 +465,19 @@ class AiConfigWriterTest {
 
 		// max_output > max_context
 		assertThatThrownBy(() -> writer.addModel(id, new AiConfigWriter.ModelCommand("m-1", null, 1000, 2000, null,
-				null, null, null, null)))
+				null, null)))
 			.isInstanceOf(AiConfigException.class)
 			.extracting(ex -> ((AiConfigException) ex).getCode())
 			.isEqualTo(AiConfigWriter.CODE_INVALID_PARAM);
 		// 非正窗口
 		assertThatThrownBy(() -> writer.addModel(id,
-				new AiConfigWriter.ModelCommand("m-1", null, 0, null, null, null, null, null, null)))
+				new AiConfigWriter.ModelCommand("m-1", null, 0, null, null, null, null)))
 			.isInstanceOf(AiConfigException.class)
 			.extracting(ex -> ((AiConfigException) ex).getCode())
 			.isEqualTo(AiConfigWriter.CODE_INVALID_PARAM);
 		// 空白 model_id
 		assertThatThrownBy(() -> writer.addModel(id,
-				new AiConfigWriter.ModelCommand("m 1", null, null, null, null, null, null, null, null)))
+				new AiConfigWriter.ModelCommand("m 1", null, null, null, null, null, null)))
 			.isInstanceOf(AiConfigException.class)
 			.extracting(ex -> ((AiConfigException) ex).getCode())
 			.isEqualTo(AiConfigWriter.CODE_INVALID_MODEL);
@@ -490,9 +489,9 @@ class AiConfigWriterTest {
 		AiConfigWriter writer = writer(AiConfigTestFixture.KEK_A);
 		AiProvider created = writer.createProvider(provider("custom-1", "https://api.deepseek.com", null));
 		writer.addModel(created.getId(), new AiConfigWriter.ModelCommand("m-1", null, null, null, null, null,
-				null, null, null));
+				null));
 		assertThatThrownBy(() -> writer.addModel(created.getId(), new AiConfigWriter.ModelCommand("m-1", null,
-				null, null, null, null, null, null, null)))
+				null, null, null, null, null)))
 			.isInstanceOf(AiConfigException.class)
 			.extracting(ex -> ((AiConfigException) ex).getCode())
 			.isEqualTo(AiConfigWriter.CODE_MODEL_EXISTS);
@@ -506,21 +505,19 @@ class AiConfigWriterTest {
 				.doesNotContain("protocol");
 		assertThat(java.util.Arrays.stream(AiConfigWriter.ModelCommand.class.getRecordComponents())
 				.map(java.lang.reflect.RecordComponent::getName))
-				.as("视觉能力从未生效，已从写入面完整移除")
-				.doesNotContain("supportsVision");
+				.as("能力字段已从写入面完整移除")
+				.doesNotContain("supportsVision", "supportsToolCalling", "supportsReasoning");
 	}
 
 	@Test
-	void modelUpdateTogglesCapabilityBitsAndDeleteRemovesTheRow() {
+	void modelUpdateChangesDisplayNameAndDeleteRemovesTheRow() {
 		AiConfigWriter writer = writer(AiConfigTestFixture.KEK_A);
 		AiProvider created = writer.createProvider(provider("custom-1", "https://api.deepseek.com", null));
 		writer.addModel(created.getId(), new AiConfigWriter.ModelCommand("m-1", null, 8000, 2048, null, null,
-				null, null, null));
+				null));
 
 		AiProviderModel updated = writer.updateModel(created.getId(), "m-1",
-				new AiConfigWriter.ModelCommand(null, "显示名", null, null, Boolean.FALSE, null, null, null,
-						null));
-		assertThat(updated.isSupportsToolCalling()).isFalse();
+				new AiConfigWriter.ModelCommand(null, "显示名", null, null, null, null, null));
 		assertThat(updated.getDisplayName()).isEqualTo("显示名");
 		assertThat(updated.getMaxContext()).isEqualTo(8000);
 
@@ -538,7 +535,7 @@ class AiConfigWriterTest {
 		AiConfigWriter writer = writer(AiConfigTestFixture.KEK_A);
 		AiProvider created = writer.createProvider(provider("custom-1", "https://api.deepseek.com", null));
 		writer.addModel(created.getId(), new AiConfigWriter.ModelCommand("m-1", null, 8000, 2048, null, null,
-				null, null, null));
+				null));
 
 		assertThatThrownBy(() -> writer.updateDefaults(new AiConfigWriter.DefaultsCommand(null, 2.5d, null, null,
 				null, null)))
@@ -571,7 +568,7 @@ class AiConfigWriterTest {
 		AiConfigWriter writer = writer(AiConfigTestFixture.KEK_A);
 		AiProvider created = writer.createProvider(provider("custom-1", "https://api.deepseek.com", null));
 		writer.addModel(created.getId(), new AiConfigWriter.ModelCommand("m-1", null, 8000, 2048, null, null,
-				null, null, null));
+				null));
 
 		assertThatThrownBy(
 				() -> writer.updateDefaults(new AiConfigWriter.DefaultsCommand("m-1", null, null, 4096, null, null)))
@@ -630,7 +627,7 @@ class AiConfigWriterTest {
 		AiConfigWriter writer = writer(AiConfigTestFixture.KEK_A);
 		AiProvider created = writer.createProvider(provider("custom-1", "https://api.deepseek.com", null));
 		writer.addModel(created.getId(), new AiConfigWriter.ModelCommand("m-1", null, null, null, null, null,
-				null, null, null));
+				null));
 		writer.updateDefaults(new AiConfigWriter.DefaultsCommand(null, 0.1d, null, null, null, null));
 		writer.deleteProvider(created.getId(), false);
 
@@ -706,7 +703,7 @@ class AiConfigWriterTest {
 		extra.put("ratio", 1.20d);
 		extra.put("nil", null);
 		writer.addModel(provider.getId(), new AiConfigWriter.ModelCommand("protocol-model", null, 8000, 2048,
-				true, false, true, true, 0, extra));
+				true, true, 0, extra));
 
 		Map<String, Object> body = this.fixture.service(AiConfigTestFixture.KEK_A)
 			.requestExtraBody(provider.getId(), "protocol-model");

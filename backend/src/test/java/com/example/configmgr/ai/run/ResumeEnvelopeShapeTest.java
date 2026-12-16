@@ -103,7 +103,7 @@ class ResumeEnvelopeShapeTest {
 		when(this.toolCallingManager.resolvePending(eq(RUN_ID), any(Prompt.class), any(PendingToolCall.class)))
 			.thenReturn(MESSAGE);
 		when(this.registry.of(RUN_ID)).thenReturn(this.emitter);
-		when(this.chatService.systemPromptText(any(AiContext.class), org.mockito.ArgumentMatchers.anyBoolean()))
+		when(this.chatService.systemPromptText(any(AiContext.class)))
 			.thenReturn("SYSTEM");
 		// 执行器就地执行：让 driveResumed 的入参可被断言（生产上它是异步的，内容不变）
 		doAnswer(invocation -> {

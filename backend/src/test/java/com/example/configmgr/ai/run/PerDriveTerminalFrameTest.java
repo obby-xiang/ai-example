@@ -120,9 +120,9 @@ class PerDriveTerminalFrameTest {
 		AiConfigService.ChatTarget target = new AiConfigService.ChatTarget(
 				new AiConfigService.ResolvedProvider(1L, "prov", "http://localhost", "/chat/completions",
 						"test-model", "k", "fp", false),
-				"test-model", true);
+				"test-model");
 		when(this.providerRegistry.target(any(), anyString())).thenReturn(Optional.of(target));
-		when(this.providerRegistry.forFrozenRequest(any(), anyString(), any(), any(), anyBoolean(), any(), any()))
+		when(this.providerRegistry.forFrozenRequest(any(), anyString(), any(), any(), anyBoolean(), any()))
 			.thenReturn(runtime);
 		when(this.cancellations.cancelState(anyString())).thenReturn(CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.cancellations.cancelState(anyString())).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);

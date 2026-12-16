@@ -118,7 +118,7 @@ class ResilientUtilityBranchesTest {
 		snapshot.setProviderId(null);
 		when(this.providerRegistry.target(isNull(), eq("test-model")))
 			.thenReturn(Optional.of(target(9L, "test-model")));
-		when(this.providerRegistry.forFrozenRequest(any(), eq("test-model"), any(), any(), anyBoolean(), any(), any()))
+		when(this.providerRegistry.forFrozenRequest(any(), eq("test-model"), any(), any(), anyBoolean(), any()))
 			.thenReturn(this.runtime);
 		assertThat(ReflectionTestUtils.<ProviderRuntime>invokeMethod(this.service, "runtimeForSnapshot",
 				"run-g3-provider", snapshot)).as("providerId 为空 ⇒ 不做不匹配判定").isSameAs(this.runtime);
@@ -239,7 +239,7 @@ class ResilientUtilityBranchesTest {
 	private static AiConfigService.ChatTarget target(Long providerId, String modelId) {
 		AiConfigService.ResolvedProvider resolved = new AiConfigService.ResolvedProvider(providerId,
 				"test-provider", "http://localhost", "/chat/completions", modelId, "key", "fp", false);
-		return new AiConfigService.ChatTarget(resolved, modelId, false);
+		return new AiConfigService.ChatTarget(resolved, modelId);
 	}
 
 }
