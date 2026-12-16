@@ -529,7 +529,7 @@ public class JobHeartbeatRegistry {
             }
             batch.add(jobId);
             if (CollectionUtils.size(batch) >= HEARTBEAT_PIPELINE_BATCH) {
-                if (!isHeartbeatBatchWritten(batch)) {
+                if (!writeHeartbeatBatch(batch)) {
                     batch.clear();
                     break;
                 }
@@ -537,7 +537,7 @@ public class JobHeartbeatRegistry {
             }
         }
         if (CollectionUtils.isNotEmpty(batch) && System.nanoTime() < deadline) {
-            isHeartbeatBatchWritten(batch);
+            writeHeartbeatBatch(batch);
         }
         this.tickCursor.set(start + examined);
         if (examined < jobCount) {
@@ -852,7 +852,7 @@ public class JobHeartbeatRegistry {
     private static boolean shouldCleanDeadLocalRunner(String ownerValue) {
         String instance = instanceOf(ownerValue);
         Matcher matcher = instance == null ? null : INSTANCE_ID_PATTERN.matcher(instance);
-        if (matcher == null || !matcher.matches() || !Strings.CS.equals(LOCAL_HOST, matcher.group(1))) {
+        if (matcher == null || !matcher.matches() || ObjectUtils.notEqual(LOCAL_HOST, matcher.group(1))) {
             return false;
         }
         long pid = Long.parseLong(matcher.group(2));
@@ -1008,7 +1008,7 @@ public class JobHeartbeatRegistry {
             return;
         }
         String value = generationValue(jobId, this.clock.millis());
-        if (isGenerationWritten(key(jobId), jobId, runnerActiveTtl, value)) {
+        if (writeGeneration(key(jobId), jobId, runnerActiveTtl, value)) {
             writeRunnerIndex(jobId, value);
         }
     }
@@ -1018,14 +1018,14 @@ public class JobHeartbeatRegistry {
                 || revokedJobIds.contains(jobId)) {
             return;
         }
-        isGenerationWritten(beatKey(jobId), jobId, beatTtl);
+        writeGeneration(beatKey(jobId), jobId, beatTtl);
     }
 
-    private boolean isGenerationWritten(String redisKey, Long jobId, Duration ttl) {
-        return isGenerationWritten(redisKey, jobId, ttl, generationValue(jobId, this.clock.millis()));
+    private boolean writeGeneration(String redisKey, Long jobId, Duration ttl) {
+        return writeGeneration(redisKey, jobId, ttl, generationValue(jobId, this.clock.millis()));
     }
 
-    private boolean isGenerationWritten(String redisKey, Long jobId, Duration ttl, String value) {
+    private boolean writeGeneration(String redisKey, Long jobId, Duration ttl, String value) {
         String prefix = generationPrefix(jobId);
         if (prefix == null) {
             return false;
@@ -1043,7 +1043,7 @@ public class JobHeartbeatRegistry {
         }
     }
 
-    private boolean isHeartbeatBatchWritten(List<Long> jobIds) {
+    private boolean writeHeartbeatBatch(List<Long> jobIds) {
         if (CollectionUtils.isEmpty(jobIds)) {
             return true;
         }
@@ -1078,7 +1078,7 @@ public class JobHeartbeatRegistry {
             if (CollectionUtils.isEmpty(indexJobIds)) {
                 return true;
             }
-            return isRunnerIndexBatchWritten(indexJobIds, indexValues);
+            return writeRunnerIndexBatch(indexJobIds, indexValues);
         } catch (RuntimeException ex) {
             log.warn("Generation-fenced heartbeat or host index pipeline failed, remainder of tick skipped",
                     ex);
@@ -1142,7 +1142,7 @@ public class JobHeartbeatRegistry {
     private record HeartbeatCandidate(Long jobId, String generation, String value) {
     }
 
-    private boolean isRunnerIndexBatchWritten(List<Long> indexJobIds, List<String> indexValues) {
+    private boolean writeRunnerIndexBatch(List<Long> indexJobIds, List<String> indexValues) {
         List<Object> indexResults = redis.executePipelined((RedisCallback<Object>) connection -> {
             byte[] hostIndex = bytes(hostIndexKey());
             for (int i = 0; i < CollectionUtils.size(indexJobIds); i++) {
@@ -1263,7 +1263,7 @@ public class JobHeartbeatRegistry {
                 log.warn("Grace heartbeat end marker not removed (value changed or missing) jobId={}", jobId);
                 return;
             }
-            if (!isGenerationWritten(beatKey(jobId), jobId, beatTtl)) {
+            if (!writeGeneration(beatKey(jobId), jobId, beatTtl)) {
                 log.warn("Grace heartbeat restore failed after removing end marker jobId={}", jobId);
                 return;
             }

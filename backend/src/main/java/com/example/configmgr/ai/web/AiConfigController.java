@@ -37,7 +37,7 @@ import java.util.List;
 import java.util.function.Supplier;
 
 /**
- * 模型配置端点（模型配置专项 §3.5）：批① 的只读面 + 批② 的写路径、{@code /test}、{@code /models/fetch}、
+ * 模型配置端点（模型配置专项 §3.5）：只读面 + 写路径、{@code /test}、{@code /models/fetch}、
  * 模型 allowlist、全局默认参数。
  *
  * <p>

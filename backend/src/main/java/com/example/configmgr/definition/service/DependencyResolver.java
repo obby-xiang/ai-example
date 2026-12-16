@@ -6,6 +6,7 @@ import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.repo.ConfigDefinitionRepository;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.lang3.ObjectUtils;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -15,7 +16,6 @@ import java.util.HashSet;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Queue;
 import java.util.Set;
 
@@ -58,7 +58,7 @@ public class DependencyResolver {
             }
             CollectionUtils.emptyIfNull(def.getFields()).forEach(f -> {
                 // 定义级自引用不提供跨定义先后信息；自身边忽略，多节点环仍由拓扑排序失败。
-                if (f.getRefDefCode() != null && !Objects.equals(code, f.getRefDefCode())
+                if (f.getRefDefCode() != null && ObjectUtils.notEqual(code, f.getRefDefCode())
                         && defCodes.contains(f.getRefDefCode())) {
                     deps.get(code).add(f.getRefDefCode());
                 }

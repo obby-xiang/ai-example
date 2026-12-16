@@ -4,7 +4,7 @@ import com.example.configmgr.data.service.QueryCondition;
 import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.entity.ConfigField;
 import org.apache.commons.collections4.CollectionUtils;
-import org.apache.commons.lang3.Strings;
+import org.apache.commons.lang3.ObjectUtils;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -19,7 +19,7 @@ public final class ExportFilterQueryMapper {
     }
 
     public static String queryKey(Collection<String> rowFields, String fieldCode) {
-        if (!Strings.CS.equals(TaxUnitCatalog.COMMON_FIELD_CODE, fieldCode)) {
+        if (ObjectUtils.notEqual(TaxUnitCatalog.COMMON_FIELD_CODE, fieldCode)) {
             return fieldCode;
         }
         if (rowFields == null) {

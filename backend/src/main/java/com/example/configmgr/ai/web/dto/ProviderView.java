@@ -8,7 +8,7 @@ import org.springframework.lang.NonNull;
 import java.util.List;
 
 /**
- * {@code GET /api/ai/providers} 与批② 写端点的单行视图（模型配置专项 §3.5）。
+ * {@code GET /api/ai/providers} 与写端点的单行视图（模型配置专项 §3.5）。
  *
  * <h2>拒绝面（硬约束）</h2>
  * 这里<b>只有</b> {@code keyConfigured}/{@code keyLast4}/{@code keyRef}/{@code keyStatus} 四件套：

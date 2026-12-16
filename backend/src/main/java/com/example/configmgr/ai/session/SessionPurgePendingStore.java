@@ -400,7 +400,7 @@ public class SessionPurgePendingStore {
                 pending.createdAtMs(), error, pending.verifyAtMs(), pending.tenantId(), pending.userId(), null,
                 pending.executionEpoch(), null, "FAILED_RETRYABLE");
         long now = System.currentTimeMillis();
-        if (!isWriteExecution(execution, next, now, true)) {
+        if (!writeExecution(execution, next, now, true)) {
             return false;
         }
         schedule(pending.key(), nextAt, "record execution failure backoff");
@@ -416,7 +416,7 @@ public class SessionPurgePendingStore {
                 pending.createdAtMs(), pending.lastError(), verifyAtMs, pending.tenantId(), pending.userId(), null,
                 pending.executionEpoch(), null, "VERIFYING");
         long now = System.currentTimeMillis();
-        if (!isWriteExecution(execution, next, now, true)) {
+        if (!writeExecution(execution, next, now, true)) {
             return false;
         }
         schedule(pending.key(), verifyAtMs, "schedule memory verification");
@@ -449,7 +449,7 @@ public class SessionPurgePendingStore {
         return pending;
     }
 
-    private boolean isWriteExecution(Execution execution, Pending next, long nowMs, boolean requireLive) {
+    private boolean writeExecution(Execution execution, Pending next, long nowMs, boolean requireLive) {
         Long updated = this.redis.execute(EXECUTION_SET, List.of(next.key()), execution.owner(),
                 Long.toString(execution.epoch()), execution.purgeId(), Long.toString(nowMs), requireLive ? "1" : "0",
                 json(next), Long.toString(retentionTtl().toMillis()));

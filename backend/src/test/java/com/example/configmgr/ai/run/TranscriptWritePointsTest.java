@@ -113,7 +113,7 @@ class TranscriptWritePointsTest {
 		when(this.store.get(RUN_ID)).thenReturn(snapshot);
 		List<Message> history = List.of(new UserMessage("原话"), new AssistantMessage("答"));
 
-		ReflectionTestUtils.invokeMethod(this.service, "isRecordTranscript", RUN_ID, SESSION_ID, history, true);
+		ReflectionTestUtils.invokeMethod(this.service, "recordTranscript", RUN_ID, SESSION_ID, history, true);
 
 		@SuppressWarnings("unchecked")
 		ArgumentCaptor<List<TranscriptEntry>> entries = ArgumentCaptor.forClass(List.class);
@@ -134,7 +134,7 @@ class TranscriptWritePointsTest {
 		AssistantMessage stopped = AssistantMessage.builder().content("半截").build();
 		List<Message> history = List.of(new UserMessage("原话"), stopped);
 
-		ReflectionTestUtils.invokeMethod(this.service, "isRecordTranscript", RUN_ID, SESSION_ID, history, true);
+		ReflectionTestUtils.invokeMethod(this.service, "recordTranscript", RUN_ID, SESSION_ID, history, true);
 
 		@SuppressWarnings("unchecked")
 		ArgumentCaptor<List<TranscriptEntry>> entries = ArgumentCaptor.forClass(List.class);
@@ -351,7 +351,7 @@ class TranscriptWritePointsTest {
 		RunSnapshot snapshot = snapshot();
 		when(this.store.get(RUN_ID)).thenReturn(snapshot);
 
-		ReflectionTestUtils.invokeMethod(this.service, "isRecordTranscript", RUN_ID, SESSION_ID,
+		ReflectionTestUtils.invokeMethod(this.service, "recordTranscript", RUN_ID, SESSION_ID,
 				List.of(new UserMessage("原话"), new AssistantMessage("上一轮终稿")), false);
 
 		@SuppressWarnings("unchecked")

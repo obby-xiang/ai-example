@@ -455,7 +455,7 @@ public class ConversationTranscriptStore {
             }
         }
         if (this.activityRenewal != null) {
-            this.activityRenewal.isActivityRenewed(tenantId, userId, sessionId, null, dataKey(sessionId, tenantId, userId));
+            this.activityRenewal.tryRenewActivity(tenantId, userId, sessionId, null, dataKey(sessionId, tenantId, userId));
         }
         return new ReadPage(List.copyOf(entries), longValue(raw.get(1)), longValue(raw.getFirst()),
                 StringUtils.isBlank(String.valueOf(raw.get(3))) ? null : String.valueOf(raw.get(3)), longValue(raw.get(2)) == 1L,

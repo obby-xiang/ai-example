@@ -56,7 +56,7 @@ import java.util.function.Consumer;
  * （10/20/40/60s 退避，最多 5 次；只对仍有本机 emitter 的任务；publish 路径同样可提前成功），
  * 不再只依赖 publish。容器自身带重连，Redis 恢复后订阅自动重建。
  *
- * <h2>已知不可用：零命令快速降级（复审边界 3）</h2>
+ * <h2>已知不可用：零命令快速降级</h2>
  * 复用 {@link RedisAvailability} 的缓存可用性结论：已知 DOWN 时 {@code publish}/{@code subscribe}
  * <b>直接失败降级</b>（计入 {@code publishFailures}/{@code subscribeFailures}，连
  * {@code convertAndSend} 与订阅容器启动都不做），作业事务线程不再按帧等命令超时；

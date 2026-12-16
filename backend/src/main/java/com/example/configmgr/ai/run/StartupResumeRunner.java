@@ -315,8 +315,8 @@ public class StartupResumeRunner {
             return;
         }
         if (!this.availability.isAvailable()) {
-            // 模型配置专项批①（设计稿 §3.4）：本类改为无条件装配，所以"没有可用 provider"必须
-            // 在这里自检并跳过 —— 绝不能因"无 key"在启动扫描里报错（旧行为 = bean 压根不存在）。
+            // 本类无条件装配（设计稿 §3.4），所以"没有可用 provider"必须在这里自检并跳过 ——
+            // 绝不能因"无 key"在启动扫描里报错。
             this.lastScan = unavailableScan();
             log.info("startup auto-resume skipped: AI unavailable ({})", this.availability.code());
             return;
@@ -1796,7 +1796,7 @@ public class StartupResumeRunner {
 
     /**
      * "AI 不可用所以不续跑"的扫描事实（与 {@code GET /api/ai/startup-resume} 的 {
-     * {@code scanned=false, reason=AI_UNAVAILABLE}} 同形；批① 起 runner 恒存在，故该分支只能由本类给出）。
+     * {@code scanned=false, reason=AI_UNAVAILABLE}} 同形；runner 恒存在，故该分支只能由本类给出）。
      */
     private Map<String, Object> unavailableScan() {
         Map<String, Object> report = new LinkedHashMap<>();

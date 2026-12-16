@@ -1956,7 +1956,7 @@ class TerminalTranscriptRecoveryTest {
     }
 
     private Object recordTerminal(List<Message> history) {
-        return ReflectionTestUtils.invokeMethod(this.chatService, "isRecordTerminalTranscript", RUN_ID,
+        return ReflectionTestUtils.invokeMethod(this.chatService, "recordTerminalTranscript", RUN_ID,
                 "s-transcript-recovery", history);
     }
 

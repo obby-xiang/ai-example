@@ -19,7 +19,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 目标资源的<b>互斥锁</b>（B23L1 批③ 的 L1 面，设计稿 §2.3）——{@link LeaseService} 之上的一层薄包装。
+ * 目标资源的<b>互斥锁</b>（L1 面，设计稿 §2.3）——{@link LeaseService} 之上的一层薄包装。
  *
  * <h2>锁什么</h2>
  * 两个键、固定顺序、同一 owner：
@@ -46,7 +46,7 @@ import java.util.List;
  * <h2>释放口径：谁创建谁释放</h2>
  * 只有 {@link AcquireResult#created()} 为真的那一把才进 {@link LockHandle#created()}，关闭时才 release：
  * 同 owner 重入拿到的"我也持有"没有释放权（放掉会把创建者的锁删了，对方的互斥随之静默失效）。
- * <b>本层不续租</b>（B23L1 批③b 复审 I-1）：{@code resource-ttl}（默认 60s）是<b>临界区上界</b>，
+ * <b>本层不续租</b>：{@code resource-ttl}（默认 60s）是<b>临界区上界</b>，
  * 不是"可以一直续下去"的软约束 —— 动作若真超过上界，宁可让锁按 TTL 自动放开（别的实例可以接手），
  * 也不让一把没有旁观者的锁被持有者无限续租成"事实永锁"。
  */

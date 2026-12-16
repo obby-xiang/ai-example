@@ -355,7 +355,7 @@ public class KbService {
         if (version == null || Objects.equals(version, this.lastObservedVersion)) {
             return;
         }
-        if (!Objects.equals(version, this.retryVersion)) {
+        if (ObjectUtils.notEqual(version, this.retryVersion)) {
             this.retryVersion = version;
             this.retryAttempts = 0;
             this.retryNotBeforeNanos = 0L;

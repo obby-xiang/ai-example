@@ -13,7 +13,7 @@ import org.springframework.stereotype.Component;
 import java.util.Map;
 
 /**
- * 历史结局为 {@code unknown} 的条目的<b>最小对账器</b>（B23L1 批③ 的 UNKNOWN 首跳，设计稿 §2.4）。
+ * 历史结局为 {@code unknown} 的条目的<b>最小对账器</b>（UNKNOWN 首跳，设计稿 §2.4）。
  *
  * <h2>为什么需要它</h2>
  * 工具执行是"先认领、再执行、最后落台账"的三段式。进程若死在第二段与第三段之间，重启后的续跑

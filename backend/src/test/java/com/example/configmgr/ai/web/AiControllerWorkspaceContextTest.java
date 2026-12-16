@@ -73,7 +73,7 @@ class AiControllerWorkspaceContextTest {
 
 	@BeforeEach
 	void contextWriteSucceeds() {
-		when(this.runStore.isContextUpdatedIfSuspended(any(RunSnapshot.class), any()))
+		when(this.runStore.updateContextIfSuspended(any(RunSnapshot.class), any()))
 			.thenAnswer(invocation -> {
 				RunSnapshot target = invocation.getArgument(0);
 				target.setContext(invocation.getArgument(1));
@@ -103,7 +103,7 @@ class AiControllerWorkspaceContextTest {
 		assertThat(stored.getExtra().get("selectionSynced")).as("保持布尔原值").isEqualTo(true);
 		assertThat(stored.getExtra()).as("未知键（旧 taskSlots）被闸门丢弃，不得覆盖页面事实")
 			.doesNotContainKey("taskSlots");
-		verify(this.runStore).isContextUpdatedIfSuspended(eq(snapshot), any());
+		verify(this.runStore).updateContextIfSuspended(eq(snapshot), any());
 	}
 
 	@Test
@@ -125,7 +125,7 @@ class AiControllerWorkspaceContextTest {
 		AiContext stored = AiContext.fromMap(snapshot.getContext());
 		assertThat(stored.getStep()).isEqualTo("EXPORT");
 		assertThat(stored.getExtra().get("selectedDefs")).isEqualTo(List.of());
-		verify(this.runStore).isContextUpdatedIfSuspended(eq(snapshot), any());
+		verify(this.runStore).updateContextIfSuspended(eq(snapshot), any());
 	}
 
 	@Test
@@ -313,7 +313,7 @@ class AiControllerWorkspaceContextTest {
 			.andExpect(status().isOk());
 
 		assertThat(AiContext.fromMap(snapshot.getContext()).getTaskId()).isEqualTo(42L);
-		verify(this.runStore).isContextUpdatedIfSuspended(eq(snapshot), any());
+		verify(this.runStore).updateContextIfSuspended(eq(snapshot), any());
 	}
 
 	@Test
@@ -526,7 +526,7 @@ class AiControllerWorkspaceContextTest {
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.accepted").value(true));
 
-		verify(this.runStore).isContextUpdatedIfSuspended(eq(snapshot), any());
+		verify(this.runStore).updateContextIfSuspended(eq(snapshot), any());
 		verify(this.gate).submitDecision(RUN, CALL, true, null);
 	}
 
@@ -538,7 +538,7 @@ class AiControllerWorkspaceContextTest {
 		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
 		when(this.gate.submitDecision(RUN, CALL, true, null)).thenReturn(accepted(pending));
 		org.mockito.Mockito.doThrow(new IllegalStateException("snapshot save failed"))
-			.when(this.runStore).isContextUpdatedIfSuspended(eq(snapshot), any());
+			.when(this.runStore).updateContextIfSuspended(eq(snapshot), any());
 
 		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
 			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, context(), null))))
@@ -566,7 +566,7 @@ class AiControllerWorkspaceContextTest {
 
 		assertThat(AiContext.fromMap(snapshot.getContext()).getTaskId()).isEqualTo(43L);
 		assertThat(AiContext.fromMap(snapshot.getContext()).getExtra().get("selectedDefs")).isEqualTo(List.of());
-		verify(this.runStore).isContextUpdatedIfSuspended(eq(snapshot), any());
+		verify(this.runStore).updateContextIfSuspended(eq(snapshot), any());
 		verify(this.gate).submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any());
 	}
 
@@ -703,7 +703,7 @@ class AiControllerWorkspaceContextTest {
 		assertThat(first.getArguments()).isEqualTo("{\"page\":\"export\",\"taskId\":43}");
 		assertThat(second.getArguments()).isEqualTo("{\"page\":\"export\",\"taskId\":44}");
 		assertThat(second.getStatus()).isEqualTo(PendingToolCall.PENDING);
-		verify(this.runStore, times(2)).isContextUpdatedIfSuspended(eq(snapshot), any());
+		verify(this.runStore, times(2)).updateContextIfSuspended(eq(snapshot), any());
 		verify(this.gate, times(1)).submitFrontendResult(eq(RUN), eq(firstCall), eq("ok"), any(), eq(false), any(), any());
 		verify(this.gate, times(1)).submitFrontendResult(eq(RUN), eq(secondCall), eq("ok"), any(), eq(false), any(), any());
 	}
@@ -744,7 +744,7 @@ class AiControllerWorkspaceContextTest {
 			.content(this.mapper.writeValueAsString(frontendResult(CALL, taskContext(43L)))))
 			.andExpect(status().isOk());
 
-		verify(this.runStore, times(1)).isContextUpdatedIfSuspended(eq(snapshot), any());
+		verify(this.runStore, times(1)).updateContextIfSuspended(eq(snapshot), any());
 	}
 
 	/**

@@ -276,7 +276,7 @@ public class SessionActivityRenewal {
         this.purgeGuard = purgeGuard;
     }
 
-    public boolean isActivityRenewed(long tenantId, long userId, String sessionId, String runId, String dataKey) {
+    public boolean tryRenewActivity(long tenantId, long userId, String sessionId, String runId, String dataKey) {
         return renewActivity(tenantId, userId, sessionId, runId, dataKey) == Result.RENEWED;
     }
 

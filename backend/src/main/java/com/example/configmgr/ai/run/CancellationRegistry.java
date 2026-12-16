@@ -51,13 +51,13 @@ import java.util.concurrent.atomic.AtomicLong;
  * 降级事实（WARN / {@code degraded} / 统一降级计数）照旧保留，不静默。
  * <p>退避只由<b>设施级</b>失败<b>新开</b>：本线程被取消/中断引起的读失败（因果链里有 {@code InterruptedException}）
  * 只让那一拍是 {@code UNKNOWN}，不会把 {@code degraded} 从 false 翻成 true —— 否则一个被取消的轮次能把整实例的
- * 取消判定锁进 5s UNKNOWN，让紧接着的另一个轮在工具边界误判为"基础设施不可用"（W-30 · run 40232440965）。
+ * 取消判定锁进 5s UNKNOWN，让紧接着的另一个轮在工具边界误判为"基础设施不可用"。
  * 若此前已有真实故障在退避，这一拍仍按既有节流等待（节流实现不变）。
  *
  * <h2>键的清理</h2>
  * 取消标志<b>故意不随轮终态删除</b>：它要在 TTL 内继续可见（取证），并且"取消后立刻重启"
  * 时仍然拦得住续跑。TTL = <b>会话内容 TTL</b>（{@code app.ai.session-ttl} 有效值 + 固定 2h 宽限，
- * 默认 26h；超时面治理批①第 11 项改述 —— 原为 {@code total-budget × 2 = 600s}，见 {@link #cancelFlagTtl()}）。
+ * 默认 26h，见 {@link #cancelFlagTtl()}）。
  */
 @Slf4j
 @Component
@@ -151,7 +151,7 @@ public class CancellationRegistry {
         this.listeners.putIfAbsent(slot, ConcurrentHashMap.newKeySet());
         // 取消早于本进程 register、且当时 Redis 写失败：把降级事实补置位到本地取消位上
         // （一次性取走；TTL 内未登记则自然遗忘，不会变成 sticky）。
-        if (isConsumeDegradedCancel(slot) && isMarkLocal(runId)) {
+        if (isConsumeDegradedCancel(slot) && markLocal(runId)) {
             this.localSignals.incrementAndGet();
         }
     }
@@ -188,7 +188,7 @@ public class CancellationRegistry {
         if (read.value() != null) {
             if (flag != null) {
                 this.redisConfirmations.incrementAndGet();
-                isMarkLocal(runId);
+                markLocal(runId);
             }
             return CancelState.CANCELLED;
         }
@@ -208,8 +208,8 @@ public class CancellationRegistry {
      * @return 本次调用产生的取消事实（供端点返回体取证）
      */
     public CancelResult cancel(String runId, String requestedBy) {
-        boolean woke = isMarkLocal(runId);
-        boolean redisWritten = isWriteRedisFlag(runId, requestedBy);
+        boolean woke = markLocal(runId);
+        boolean redisWritten = writeRedisFlag(runId, requestedBy);
         if (!redisWritten) {
             // 权威面没写成：把"已取消"记进有 TTL、有上限的降级表。
             // 若 register 稍后才到（取消早于登记的窄窗），register 会把它补置位到本地取消位。
@@ -313,7 +313,7 @@ public class CancellationRegistry {
      * {@link #cancel(String, String)} 的注）。监听者容器若存在（{@link #onCancel} 先于
      * {@code register} 登记的极窄路径），仍照常唤起 —— 唤醒是"通知"，不该被"没有加速位"挡住。
      */
-    private boolean isMarkLocal(String runId) {
+    private boolean markLocal(String runId) {
         String slot = keyFor(runId);
         AtomicBoolean flag = this.flags.get(slot);
         boolean newly = flag != null && flag.compareAndSet(false, true);
@@ -409,8 +409,8 @@ public class CancellationRegistry {
             // 本线程被取消/中断引起的读失败是<b>局部信号</b>（取消一轮会 dispose 上游，boundedElastic
             // 上的阻塞 GET 真的会被 interrupt）：这一拍仍是 UNKNOWN，但<b>不把 degraded 从 false 翻成
             // true</b>，因此不会因它新开一个 5s <b>全实例</b>退避。否则紧接着的另一个轮会在工具边界读到
-            // UNKNOWN（W-30 · run 40232440965：上一轮取消 320ms 后，816aa484… 的第 1 次尝试就撞在
-            // 上一轮失败点亮的退避上）⇒ 可重试失败 ⇒ 重试把轮次跑成 DONE。
+            // UNKNOWN（上一轮取消后，新一轮的第 1 次尝试可能撞在上一轮失败点亮的退避上）
+            // ⇒ 可重试失败 ⇒ 重试把轮次跑成 DONE。
             // 判据与 {@link LeaseService#isLocalThreadInterrupt(Throwable)} 同源（因果链里有 InterruptedException）：
             // 真正的设施故障（连接失败 / 查询超时 / CROSSSLOT）链上没有它，照旧降级。
             // <b>已知窄残留（只记录，不改变行为）</b>：若此前已因真实故障处于退避（degraded 已为 true），
@@ -445,7 +445,7 @@ public class CancellationRegistry {
 
     }
 
-    private boolean isWriteRedisFlag(String runId, String requestedBy) {
+    private boolean writeRedisFlag(String runId, String requestedBy) {
         Duration ttl = cancelFlagTtl();
         try {
             this.redis.opsForValue().set(keyFor(runId), ObjectUtils.getIfNull(requestedBy, "unknown"), ttl);

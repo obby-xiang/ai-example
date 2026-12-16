@@ -31,7 +31,7 @@ import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
 /**
- * 配置<b>写路径</b>（模型配置专项 §3.4 / §3.5 的批②）：新建/更新/删除 provider、模型 allowlist、
+ * 配置<b>写路径</b>（模型配置专项 §3.4 / §3.5）：新建/更新/删除 provider、模型 allowlist、
  * 全局默认参数。
  *
  * <h2>一次写 = 四件事，顺序固定</h2>
@@ -137,7 +137,7 @@ public class AiConfigWriter {
     private static final int MAX_KEY_LENGTH = 512;
 
     /**
-     * key 的最短长度（N1：批① 的 {@code last4} 对长度 ≤4 的串会返回<b>整串</b>）。
+     * key 的最短长度（{@code last4} 对长度 ≤4 的串会返回<b>整串</b>）。
      *
      * <p>
      * 写路径引入用户输入后这是真实泄露面：4 位以内的 key 会在设置页原样展示。取 8 是下限而非
@@ -195,7 +195,7 @@ public class AiConfigWriter {
         this.auditRepository = auditRepository;
         this.cipher = cipher;
         this.guard = guard;
-        // N-6（复审）：事务边界是写路径的正确性前提，装配期就 fail-fast —— 不要在运行时才 NPE
+        // 事务边界是写路径的正确性前提，装配期就 fail-fast —— 不要在运行时才 NPE
         this.transactionTemplate = new TransactionTemplate(
                 Objects.requireNonNull(transactionManager, "AiConfigWriter requires PlatformTransactionManager: "
                         + "data rows, the config version, and audit rows must share one commit point"));

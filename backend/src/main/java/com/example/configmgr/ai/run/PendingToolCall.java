@@ -258,7 +258,7 @@ public class PendingToolCall {
     private long executedAtMs;
 
     /**
-     * 认领所用的租约 epoch（B23L1 批②a，additive）：{@code ai:claim:} 的值现在是
+     * 认领所用的租约 epoch：{@code ai:claim:} 的值现在是
      * {@code <epoch>|<instanceId>}，本字段是它读回后的结构化副本（0 = 无租约/旧数据）。
      *
      * <p>用途：换主之后的"旧认领"要能跟当前 fence 对账（旧 epoch 的执行权已失效），
@@ -304,9 +304,9 @@ public class PendingToolCall {
      * {@code null} = 从未发射。刷新恢复只认 {@code true}
      * （{@code GET /api/ai/runs/current} 的 {@code req} 字段）。
      *
-     * <p>B23L1 批②a 起<b>存储位置</b>变了：位不再回写进条目 JSON，而是落在独立 HASH
+     * <p><b>存储位置</b>：位不回写进条目 JSON，而是落在独立 HASH
      * {@code ai:req:<runId>}（{@code HSETNX}，首写者胜），{@code RunStore} 读出条目后合并；
-     * 本字段仍是它的读侧视图（回写会与并发决策互相覆盖，见 M-2）。
+     * 本字段仍是它的读侧视图（回写会与并发决策互相覆盖）。
      */
     @JsonProperty("req")
     private Boolean req;

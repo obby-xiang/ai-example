@@ -288,7 +288,7 @@ public class TaskSseService {
      * 本机直投与跨实例发布共用这一份帧原文。
      *
      * <p>
-     * <b>本机没有订阅者也必须发到总线</b>（多实例接管批）：作业在本实例、浏览器连在别的实例是
+     * <b>本机没有订阅者也必须发到总线</b>：作业在本实例、浏览器连在别的实例是
      * 常态，早退会让跨实例进度永远到不了。
      */
     public void publish(Long taskId, String type, Object data) {
@@ -316,7 +316,7 @@ public class TaskSseService {
      * 订阅时补发首帧（HEARTBEAT）：{@link #subscribe} 在挂表之后立即调一次。
      *
      * <p>
-     * <b>消费 {@link #isFrameSent} 的返回值</b>：该方法的契约是
+     * <b>消费 {@link #sendFrame} 的返回值</b>：该方法的契约是
      * "false = 该 emitter 已不可用，应从推送表摘除"，{@link #publish} 照着做；若本方法丢掉返回值，
      * 首帧写超时/失败不摘除时，该 emitter 会滞留推送表，其后每次 {@code publish} 都要
      * 陪跑它一份写预算等待，最长活到下一次重试摘除或 emitter 生命周期超时。这里按同一口径摘除
@@ -341,7 +341,7 @@ public class TaskSseService {
     void sendEvent(Long taskId, SseEmitter emitter, String type, Object data) {
         try {
             String json = AiJsonUtils.OBJECT_MAPPER.writeValueAsString(Map.of("type", type, "data", data));
-            if (!isFrameSent(emitter, json, "initial HEARTBEAT frame taskId=" + taskId)) {
+            if (!sendFrame(emitter, json, "initial HEARTBEAT frame taskId=" + taskId)) {
                 remove(taskId, emitter);
             }
         } catch (Exception e) {
@@ -374,7 +374,7 @@ public class TaskSseService {
 
         List<SseEmitter> dead = null;
         for (SseEmitter emitter : snapshot) {
-            if (!isFrameSent(emitter, json, context)) {
+            if (!sendFrame(emitter, json, context)) {
                 if (dead == null) {
                     dead = new ArrayList<>();
                 }
@@ -623,7 +623,7 @@ public class TaskSseService {
      * 中断（{@link SseWriteBudget.Outcome#INTERRUPTED}）不算不可用：那是<b>调用方</b>（作业线程被取消）
      * 的状态，与这条连接无关，保留订阅者。
      */
-    private boolean isFrameSent(SseEmitter emitter, String json, String context) {
+    private boolean sendFrame(SseEmitter emitter, String json, String context) {
         SseWriteBudget.Result result = this.writeBudget.write(() -> emitter.send(SseEmitter.event().data(json)));
         return switch (result.outcome()) {
             case SENT -> true;

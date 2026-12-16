@@ -47,15 +47,15 @@ import java.util.concurrent.atomic.AtomicLong;
  *     {@code InvisibilityTimeout} 官方缺省）⇒ 判超时。</li>
  * </ol>
  *
- * <h2>fail-closed（多实例接管批，防误杀）</h2>
+ * <h2>fail-closed（防误杀）</h2>
  * <ul>
  * <li>共享心跳<b>读失败</b>（{@link JobHeartbeatRegistry.SharedBeatState#UNAVAILABLE}）⇒
  *     本轮不判死，只记 {@code skippedUnavailableTotal} 与一次 WARN —— 绝不把"读不到"当成"死"；</li>
  * <li><b>本实例 runner 仍登记</b>（{@code isRunnerActive}）⇒ 不判死（可能只是长段无节拍，
  *     由绝对上限兜底）；</li>
  * <li><b>held</b>（长临界段豁免）⇒ <b>仅本实例</b>不判死。跨实例不再有 held 豁免：
- *     存活由进程级 ticker 续期，hold 不延长共享 TTL（复审 C1：持锁方死亡后不得等 65m）；</li>
- * <li>判活只看共享键是否存在（Redis TTL 权威）⇒ 快/慢时钟不影响判死（复审 I2）；</li>
+ *     存活由进程级 ticker 续期，hold 不延长共享 TTL；</li>
+ * <li>判活只看共享键是否存在（Redis TTL 权威）⇒ 快/慢时钟不影响判死；</li>
  * <li>判死<b>单飞</b>：{@code SET job:deadjudge:<jobId> NX PX} 只有一个实例能落判定，
  *     其余实例记 {@code skippedNotLeaderTotal} 跳过 —— 重复扫描/多实例并发不重复写 issue；
  *     单飞键<b>不可用</b>时心跳判死 fail-closed，而<b>超时判据 fail-open</b>：只收敛<b>条件终态</b>
@@ -387,7 +387,7 @@ public class JobWatchdog {
     /**
      * 判死/判超时落地：单飞 →（issue）→ 终态 FAILED → 取消标志（固定顺序，见类注释）。
      *
-     * <p><b>issue 是单飞资源</b>（复审 I3）：只有拿到单飞租约（{@code ACQUIRED}）的实例才写 issue。
+     * <p><b>issue 是单飞资源</b>：只有拿到单飞租约（{@code ACQUIRED}）的实例才写 issue。
      * 单飞键不可用时，超时判据仍 fail-open 收敛<b>条件终态</b>（先到者胜），但<b>不写 issue</b> ——
      * 否则 Redis 抖动期间 N 个实例会各写一条重复 issue。心跳判死对不可用仍整体 fail-closed。
      */

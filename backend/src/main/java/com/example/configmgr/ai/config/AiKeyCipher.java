@@ -33,13 +33,13 @@ import java.util.regex.Pattern;
  * 环境变量 {@code AI_SECRET_KEK}（base64 的 32 字节；可选 {@code AI_SECRET_KEK_KID} 标识版本，
  * 缺省 {@value #DEFAULT_KID}）。<b>KEK 缺失/格式不对 ⇒ 不降级</b>：加密/指纹直接抛
  * {@code AI_SECRET_KEK_MISSING}，解密抛 {@code KEY_UNREADABLE} —— 没有明文降级、没有默认 KEK、
- * 没有"自动生成后落盘"。进程启动<b>不</b>因缺 KEK 失败（批① 的 env 种子根本不需要 KEK）。
+ * 没有"自动生成后落盘"。进程启动<b>不</b>因缺 KEK 失败（env 种子根本不需要 KEK）。
  *
  * <h2>指纹为什么是 HMAC 而不是 SHA-256</h2>
  * 指纹是运行时缓存键的一部分；裸 {@code SHA-256(key)} 在低熵 key 上等于把"无 KEK 也能做离线
  * 字典"的口子打开（设计稿 §10-8）。故用 KEK 作 HMAC 密钥、取前 16 hex。
  *
- * <h2>已知限制（复审 N2 的其余半条，登记不改）</h2>
+ * <h2>已知限制</h2>
  * KEK/明文的 {@code byte[]} 在方法返回后<b>不主动清零</b>：JDK 无法阻止 JVM 内部（GC、JIT、
  * 拷贝构造）把同一份字节复制到别处，{@code Arrays.fill} 只会制造"已擦除"的错觉；真正的
  * 内存擦除需要 {@code ByteBuffer}/{@code Destroyable} 级别的全程约定，超出本专项范围。
@@ -75,7 +75,7 @@ public class AiKeyCipher {
     public static final String CODE_KEK_MISSING = ErrorCodes.AI_SECRET_KEK_MISSING;
 
     /**
-     * 待加密的 key 为空/空白（批① 复审登记 M6，批② 与 KEK 缺失分离）。
+     * 待加密的 key 为空/空白（与 KEK 缺失分离）。
      *
      * <p>
      * {@code encrypt(null)} 若报成 {@link #CODE_KEK_MISSING}：调用方传了个空值，却让运维
@@ -131,7 +131,7 @@ public class AiKeyCipher {
     }
 
     /**
-     * kid 归一化（复审 N2 半条）：只接受 {@code [A-Za-z0-9_-]{1,16}}。
+     * kid 归一化：只接受 {@code [A-Za-z0-9_-]{1,16}}。
      *
      * <p>
      * 为什么必须校验：信封是 {@code v1.<kid>.<iv>.<ct>} 的<b>点分段</b>格式 —— kid 里混进

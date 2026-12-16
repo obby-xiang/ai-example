@@ -302,7 +302,7 @@ public class PublishJobRunner {
      */
     private boolean hasConflict(ConfigStagingRow sr, Optional<ConfigDataRow> existing) {
         if (sr.getBaseVersion() != null) {
-            return existing.isEmpty() || !Objects.equals(existing.get().getVersion(), sr.getBaseVersion());
+            return existing.isEmpty() || ObjectUtils.notEqual(existing.get().getVersion(), sr.getBaseVersion());
         }
         return existing.isPresent();
     }

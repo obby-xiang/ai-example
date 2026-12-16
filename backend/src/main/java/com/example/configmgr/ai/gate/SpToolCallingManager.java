@@ -1470,7 +1470,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         TurnBudgetOutcome budget = applyTurnBudget(state.runId, state.snapshot, state.prompt, chatResponse,
                 state.assistant, modelHistory, persistedHistory, state.budgetArmed, stepWrapped);
         persistToolSteps(state.runId, state.stepsUsed);
-        boolean settled = isSettle(state.runId, budget.persistedHistory());
+        boolean settled = settleToolHop(state.runId, budget.persistedHistory());
         if (settled) {
             commitTurnText(state.prompt);
         }
@@ -1652,17 +1652,17 @@ public class SpToolCallingManager implements ToolCallingManager {
     public ToolResponseMessage.ToolResponse skipAsCreateTaskLimit(String runId, PendingToolCall pending,
                                                                   CreateTaskInRun prior) {
         String message = markCreateTaskLimit(runId, pending, prior);
-        isCreateTaskLimitResultArchived(runId, pending, prior, message);
+        archiveCreateTaskLimitResult(runId, pending, prior, message);
         return new ToolResponseMessage.ToolResponse(pending.getToolCallId(), pending.getName(),
                 modelData(pending, message));
     }
 
-    private boolean isCreateTaskLimitResultArchived(String runId, PendingToolCall pending, CreateTaskInRun prior, String message) {
+    private boolean archiveCreateTaskLimitResult(String runId, PendingToolCall pending, CreateTaskInRun prior, String message) {
         // 前端插值契约（additive）：单轮上限命中时把"本轮已创建的任务号"以结构化形式带上，
         // 与 userTextCode 同一帧；没有 taskId（idUnknown/同批未结算）时不发该键。
         Map<String, Object> userTextArgs = prior.taskId() == null ? null
                 : Map.of("taskId", String.valueOf(prior.taskId()));
-        return this.registry.of(runId).isToolResultArchivedInternal(pending, false, message, null, userTextArgs);
+        return this.registry.of(runId).archiveToolResultInternal(pending, false, message, null, userTextArgs);
     }
 
     /**
@@ -1882,7 +1882,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         if (plan.isChanged()) {
             state.clearAttempted = true;
         }
-        if (!plan.isChanged() || commit && !isRecordTurnClear(runId, state.snapshot, beforeClear, plan, state.systemTokens,
+        if (!plan.isChanged() || commit && !recordTurnClear(runId, state.snapshot, beforeClear, plan, state.systemTokens,
                 state.toolsTokens)) {
             return false;
         }
@@ -1924,7 +1924,7 @@ public class SpToolCallingManager implements ToolCallingManager {
                 + ContextTrigger.effectiveReserve(limit, state.config.getReserveTokens(), state.maxOutput) > limit) {
             return false;
         }
-        if (!trim.isChanged() || commit && !isRecordTurnTrim(runId, state.snapshot, state.current, trim, state.systemTokens,
+        if (!trim.isChanged() || commit && !recordTurnTrim(runId, state.snapshot, state.current, trim, state.systemTokens,
                 state.toolsTokens)) {
             return false;
         }
@@ -2168,18 +2168,18 @@ public class SpToolCallingManager implements ToolCallingManager {
      *
      * @return 是否允许把清除结果落到历史（{@code false} = 记账失败，本批不清）
      */
-    private boolean isRecordTurnClear(String runId, RunSnapshot snapshot, List<Message> beforeClear,
-                                      ToolResultClearing.Plan plan, int systemTokens, int toolsTokens) {
+    private boolean recordTurnClear(String runId, RunSnapshot snapshot, List<Message> beforeClear,
+                                    ToolResultClearing.Plan plan, int systemTokens, int toolsTokens) {
         for (int attempt = 0; attempt < 3; attempt++) {
-            if (isRecordTurnClearAttempt(runId, snapshot, beforeClear, plan, systemTokens, toolsTokens)) {
+            if (recordTurnClearAttempt(runId, snapshot, beforeClear, plan, systemTokens, toolsTokens)) {
                 return true;
             }
         }
         return false;
     }
 
-    private boolean isRecordTurnClearAttempt(String runId, RunSnapshot snapshot, List<Message> beforeClear,
-                                             ToolResultClearing.Plan plan, int systemTokens, int toolsTokens) {
+    private boolean recordTurnClearAttempt(String runId, RunSnapshot snapshot, List<Message> beforeClear,
+                                           ToolResultClearing.Plan plan, int systemTokens, int toolsTokens) {
         ContextStateStore store = this.contextStateStore;
         if (store == null || snapshot == null || snapshot.getSessionId() == null) {
             // 轻装配面（单测直接 new）：保持"只清结果"的旧口径；生产由容器注入 RunStore
@@ -2249,18 +2249,18 @@ public class SpToolCallingManager implements ToolCallingManager {
      *
      * @return 是否允许把截断结果落到历史（{@code false} = 记账失败，历史原样）
      */
-    private boolean isRecordTurnTrim(String runId, RunSnapshot snapshot, List<Message> beforeTrim, HardTrim.Plan plan,
-                                     int systemTokens, int toolsTokens) {
+    private boolean recordTurnTrim(String runId, RunSnapshot snapshot, List<Message> beforeTrim, HardTrim.Plan plan,
+                                   int systemTokens, int toolsTokens) {
         for (int attempt = 0; attempt < 3; attempt++) {
-            if (isRecordTurnTrimAttempt(runId, snapshot, beforeTrim, plan, systemTokens, toolsTokens)) {
+            if (recordTurnTrimAttempt(runId, snapshot, beforeTrim, plan, systemTokens, toolsTokens)) {
                 return true;
             }
         }
         return false;
     }
 
-    private boolean isRecordTurnTrimAttempt(String runId, RunSnapshot snapshot, List<Message> beforeTrim,
-                                            HardTrim.Plan plan, int systemTokens, int toolsTokens) {
+    private boolean recordTurnTrimAttempt(String runId, RunSnapshot snapshot, List<Message> beforeTrim,
+                                          HardTrim.Plan plan, int systemTokens, int toolsTokens) {
         ContextStateStore store = this.contextStateStore;
         if (store == null || snapshot == null || snapshot.getSessionId() == null) {
             // 轻装配面（单测直接 new）：保持"只丢轮"的旧口径；生产由容器注入 RunStore
@@ -2487,7 +2487,7 @@ public class SpToolCallingManager implements ToolCallingManager {
     /**
      * 把累计步数写回外置快照（唯一真值）。
      *
-     * <p>为什么单独写一次而不是只改 {@code isSettle()}：挂起路径（{@code saveSuspended}）自己会
+     * <p>为什么单独写一次而不是只改 {@code settleToolHop()}：挂起路径（{@code saveSuspended}）自己会
      * {@code get} 一份新快照再保存 —— 只在内存对象上自增，跨进程续跑读到的仍是旧值。
      */
     private void persistToolSteps(String runId, int steps) {
@@ -4342,7 +4342,7 @@ public class SpToolCallingManager implements ToolCallingManager {
      */
     private void ensureToolStartBeforeSettlement(String runId, PendingToolCall pending) {
         try {
-            if (this.registry.of(runId).isToolStartEmitted(pending)) {
+            if (this.registry.of(runId).emitToolStartIfMissing(pending)) {
                 log.info("resume re-sent missing tool_start runId={} toolCallId={} name={}", runId,
                         pending.getToolCallId(), pending.getName());
             }
@@ -4365,7 +4365,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         }
         CreateTaskInRun prior = createTaskAlreadyInRun(runId);
         String message = markCreateTaskLimit(runId, pending, prior);
-        if (!isCreateTaskLimitResultArchived(runId, pending, prior, message)) {
+        if (!archiveCreateTaskLimitResult(runId, pending, prior, message)) {
             throw new AiStateUnavailableException("Failed to archive the create_task limit tool_result: "
                     + pending.getToolCallId());
         }
@@ -4732,7 +4732,7 @@ public class SpToolCallingManager implements ToolCallingManager {
      * 落定本跳聚合消息。写口抛错时不提交正文段；不做 messageJson 读回对账，
      * 持久化身份由本跳 assistant(tool_calls) 自身承担。
      */
-    private boolean isSettle(String runId, List<Message> history) {
+    private boolean settleToolHop(String runId, List<Message> history) {
         history = SyntheticMessages.withoutCorrectionInstruction(history);
         RunSnapshot snapshot = this.store.get(runId);
         if (snapshot == null) {

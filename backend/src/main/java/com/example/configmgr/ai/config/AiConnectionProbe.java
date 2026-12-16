@@ -77,7 +77,7 @@ public class AiConnectionProbe {
     public static final String MESSAGE_MODELS_INVALID = "上游 /models 返回的不是模型数组";
 
     /**
-     * 解析前的响应体字节上限（N-1）：1 MiB ≈ 数万个模型 id，远超任何真实 /models。
+     * 解析前的响应体字节上限：1 MiB ≈ 数万个模型 id，远超任何真实 /models。
      */
     public static final int MAX_BODY_BYTES = 1024 * 1024;
 
@@ -89,9 +89,8 @@ public class AiConnectionProbe {
      * 复用一个 JDK HttpClient：每次 {@code /test} 新建一个会让"点十次测试连接"留下十个 selector 线程
      * 等着被 GC。连接超时取自配置（{@code app.ai.config.probe-timeout}）。
      *
-     * <p><b>超时面治理批① 第 10 项</b>：此前 {@code HttpClient} 在<b>首次构造时固化</b>了当时的
-     * {@code probe-timeout}，之后改配置（或测试把它调到 150ms 触发超时档）仍跑旧值 —— 连接超时与
-     * 请求超时来自两个不同时刻的配置，是"配置面与运行面说两套话"的典型形态。现在每次调用都读当前值，
+     * <p>连接超时与请求超时必须取同一时刻的配置：此前若在首次构造时固化 {@code probe-timeout}，
+     * 之后改配置（或测试把它调到 150ms 触发超时档）仍会跑旧值。现在每次调用都读当前值，
      * 值与缓存实例不一致就重建（单实例进程里这是一次启动期抖动，不是热路径）。
      */
     private volatile HttpClient client;
@@ -171,7 +170,7 @@ public class AiConnectionProbe {
             HttpClient client = client(timeout);
             // 同步等一个 future：HttpClient 的 send() 在超时上跨越"连接"与"读取"两段，
             // 但部分平台（代理/慢 DNS）仍会把 connectTimeout 拉长 ⇒ 再用 get(timeout) 兜一道硬闸。
-            // N-1（复审）：按字节收（ofByteArray）而不是 ofString —— 解析前先按上限截断，
+            // 按字节收（ofByteArray）而不是 ofString —— 解析前先按上限截断，
             // 避免"上游回一个上百 MB 的 /models"把 JSON 解析器与内存拖死。
             CompletableFuture<HttpResponse<byte[]>> future = client.sendAsync(builder.build(),
                     HttpResponse.BodyHandlers.ofByteArray());
@@ -205,7 +204,7 @@ public class AiConnectionProbe {
     }
 
     /**
-     * 响应体截断（N-1）：最多解析 {@value #MAX_BODY_BYTES} 字节。
+     * 响应体截断：最多解析 {@value #MAX_BODY_BYTES} 字节。
      *
      * <p>
      * 截断的后果是<b>可判定</b>的：一段被切断的 JSON 解析失败 ⇒ {@code MODELS_INVALID}（前端文案

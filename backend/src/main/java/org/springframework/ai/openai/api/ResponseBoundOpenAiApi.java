@@ -20,6 +20,7 @@ import org.springframework.ai.model.ApiKey;
 import org.springframework.ai.model.ModelOptionsUtils;
 import org.springframework.ai.model.NoopApiKey;
 import org.springframework.ai.openai.api.OpenAiApi.ChatCompletionChunk.ChunkChoice;
+import org.apache.commons.lang3.ObjectUtils;
 import org.springframework.ai.openai.api.OpenAiApi.ChatCompletionMessage.ToolCall;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -37,7 +38,6 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.function.Consumer;
 
@@ -266,7 +266,7 @@ public final class ResponseBoundOpenAiApi extends OpenAiApi {
             if (scan.validChoices() > 1) {
                 throw new IllegalStateException("Multiple choices after a tool call are not supported");
             }
-            if (scan.validChoices() == 1 && !Objects.equals(this.toolChoiceIndex, scan.choice().index())) {
+            if (scan.validChoices() == 1 && ObjectUtils.notEqual(this.toolChoiceIndex, scan.choice().index())) {
                 throw new IllegalStateException("A different choice after a tool call is not supported");
             }
         }

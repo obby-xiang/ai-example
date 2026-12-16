@@ -15,7 +15,7 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * {@code context} 字段形状闸（防护批③ B2-5）：<b>白名单化 + 降级不回显</b>，不拒绝请求。
+ * {@code context} 字段形状闸：<b>白名单化 + 降级不回显</b>，不拒绝请求。
  *
  * <h2>为什么"降级"而不是 400</h2>
  * 未知 page / 未知字段一律降级（白名单化 + WARN 计数），

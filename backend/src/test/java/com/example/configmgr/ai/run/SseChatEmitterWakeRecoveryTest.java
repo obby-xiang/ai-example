@@ -214,7 +214,7 @@ class SseChatEmitterWakeRecoveryTest {
 		await(() -> this.bus.subscribed(RUN_ID), "60s 后重试应安装唯一替换句柄");
 		assertThat(this.listener.subscribedRuns()).isEqualTo(1);
 		assertThat(this.bus.subscribes).as("重订失败仍走 resubscribe，不重新首订").isEqualTo(3);
-		verify(this.listener, times(1)).isRegistered(eq(RUN_ID), any());
+		verify(this.listener, times(1)).register(eq(RUN_ID), any());
 	}
 
 	@Test

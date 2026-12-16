@@ -60,7 +60,7 @@ public class AiModelCatalog {
                 .orElseThrow(() -> new AiConfigException(AiConfigWriter.CODE_PROVIDER_NOT_FOUND,
                         "Provider not found: " + providerId));
         AiConfigService.KeyResolution key = this.configService.resolveKey(provider);
-        // M-1（复审）：key 解不开就没有"拉取"可言 —— 直接回 KEY_UNREADABLE（与 /test 同口径），
+        // key 解不开就没有"拉取"可言 —— 直接回 KEY_UNREADABLE（与 /test 同口径），
         // 而不是拿 null key 打上游换一个 AUTH_FAILED（用户会去改 key，但真正要修的是 KEK）。
         // 位置在缓存读<b>之前</b>：缓存命中也不该掩盖"这行 key 已经解不开"这个更重要的事实。
         if (key.status() == AiConfigService.KeyStatus.UNREADABLE) {

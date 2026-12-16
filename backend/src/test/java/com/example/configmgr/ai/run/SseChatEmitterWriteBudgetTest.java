@@ -209,7 +209,7 @@ class SseChatEmitterWriteBudgetTest {
 
 	/**
 	 * 异步写路径的中断契约（迁移说明）：中断<b>不</b>由在飞写的 {@code future.get} 消费
-	 * （异步写没有阻塞 get），而是在 drain 的<b>帧边界</b>由 {@code isConsumeInterruptAndEvict}
+	 * （异步写没有阻塞 get），而是在 drain 的<b>帧边界</b>由 {@code consumeInterruptAndEvict}
 	 * 消费 —— 命中即与写超时同出口：摘除订阅者 + complete（前端带 lastSeq 重挂），
 	 * 该帧只落档、不写连接，因此不是"静默丢帧且不断连"。
 	 */

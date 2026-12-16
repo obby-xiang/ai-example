@@ -20,6 +20,7 @@ import com.example.configmgr.task.repo.TaskItemRepository;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.lang3.ObjectUtils;
 import org.springframework.data.domain.Page;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -34,7 +35,6 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 
 @RestController
 @RequestMapping("/api")
@@ -63,7 +63,7 @@ public class JobController {
             if (body.input() == null) {
                 throw new IllegalArgumentException("A complete export input is required");
             }
-            if (!Objects.equals(taskId, body.input().taskId())) {
+            if (ObjectUtils.notEqual(taskId, body.input().taskId())) {
                 throw new IllegalArgumentException("Export input task does not match the request path");
             }
             Job launched = this.exportLaunchService.launch(body.input());

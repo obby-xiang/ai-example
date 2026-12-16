@@ -32,7 +32,7 @@ import static org.mockito.Mockito.mock;
  * <ul>
  * <li>{@code ACQUIRE} 跨槽会被 {@code LeaseService#acquire} 的 catch 折成 {@code UNAVAILABLE}
  * ⇒ <b>静默退化</b>（租约、fencing、资源锁三族一起失效，日志只有 WARN）；</li>
- * <li>{@code FENCED_SET} 跨槽是<b>硬抛</b>（{@code RunStore#fencedSet} 包成
+ * <li>{@code FENCED_SET} 跨槽是<b>硬抛</b>（{@code RunStore#writeFencedSnapshot} 包成
  * {@code IllegalStateException} ⇒ 500）：只修 ACQUIRE 会第一次让 {@code epoch>0} 成立，
  * 于是"每次快照写都 500"，比现状（静默无 fencing）更糟 —— 两者<b>必须同批</b>；</li>
  * <li>{@code IDEM_PUSH} 跨槽炸在<b>不可撤销的副作用已经发生之后</b>（台账与索引都没写 ⇒ 续跑再执行一遍）；</li>

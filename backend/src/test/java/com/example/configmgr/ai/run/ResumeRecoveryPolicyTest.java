@@ -262,8 +262,8 @@ class ResumeRecoveryPolicyTest {
         boolean[] injected = {false};
         RunStore racingStore = new RunStore(this.fake.redis, this.properties) {
             @Override
-            public boolean isRecoveryCandidateDeferred(String runIdArg, long tenantId, long userId,
-                                                       long expectedDueAtMs, long nextDueAtMs) {
+            public boolean deferRecoveryCandidate(String runIdArg, long tenantId, long userId,
+                                                   long expectedDueAtMs, long nextDueAtMs) {
                 if (!injected[0]) {
                     injected[0] = true;
                     try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT, USER)) {
@@ -273,7 +273,7 @@ class ResumeRecoveryPolicyTest {
                                 List.of(new UserMessage("hi")), ResumeRecoveryPolicyTest.this.codec);
                     }
                 }
-                return super.isRecoveryCandidateDeferred(runIdArg, tenantId, userId, expectedDueAtMs, nextDueAtMs);
+                return super.deferRecoveryCandidate(runIdArg, tenantId, userId, expectedDueAtMs, nextDueAtMs);
             }
         };
         CancellationRegistry cancellations = new CancellationRegistry(this.fake.redis, this.properties);

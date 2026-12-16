@@ -94,13 +94,13 @@ public class ReasoningAwareOpenAiChatModel extends OpenAiChatModel {
                 target.toolCalls(), target.refusal(), target.audioOutput(), target.annotations(), reasoningContent);
     }
 
-    private boolean replayEligible(AssistantMessage source, Prompt prompt) {
+    private boolean isReplayEligible(AssistantMessage source, Prompt prompt) {
         return ReasoningOrigin.isReplayAllowed(source.getMetadata(), this.currentProviderId, currentModelId(prompt));
     }
 
     private String replayableReasoning(AssistantMessage source, Prompt prompt) {
         Object reasoning = source.getMetadata().get("reasoningContent");
-        boolean replay = replayEligible(source, prompt);
+        boolean replay = isReplayEligible(source, prompt);
         if (logger.isDebugEnabled() && !replay && reasoning instanceof String) {
             logger.debug("Skipped reasoning content replay because origin does not allow it (currentProviderId={})",
                     this.currentProviderId);

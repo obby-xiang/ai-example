@@ -1,5 +1,6 @@
 package com.example.configmgr.data.service;
 
+import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.Strings;
 
@@ -93,7 +94,7 @@ public final class ConditionOperators {
 
     static {
         String joined = StringUtils.join(NAMES, "/");
-        if (!Strings.CS.equals(JOINED_NAMES, joined)) {
+        if (ObjectUtils.notEqual(JOINED_NAMES, joined)) {
             throw new IllegalStateException("Operator registry differs from description constant: JOINED_NAMES="
                     + JOINED_NAMES + ", registry=" + joined);
         }

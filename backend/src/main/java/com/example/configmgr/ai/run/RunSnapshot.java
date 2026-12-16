@@ -139,7 +139,7 @@ public class RunSnapshot {
     private int attempts;
 
     /**
-     * 本轮已消耗的工具调用步数（超时面治理批② 第 2 项；决策看板 {@code :14}）。
+     * 本轮已消耗的工具调用步数（决策看板 {@code :14}）。
      *
      * <p><b>累计、跨挂起不重置</b>（LangGraph 口径）：上限 = {@code app.ai.resilience.max-tool-steps}
      * （25），到顶后降级「部分完成收尾」。正因为"不重置"，这个计数必须<b>外置</b>在这里 ——

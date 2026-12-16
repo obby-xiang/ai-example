@@ -12,6 +12,7 @@ import org.apache.commons.lang3.Strings;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
 /**
  * 前端通道工具的"下发前 / 回灌前"复核扩展点（安全闸）。
@@ -218,7 +219,7 @@ public interface FrontendToolGuard {
          */
         public String render() {
             StringBuilder sb = new StringBuilder();
-            sb.append(StringUtils.defaultString(this.code, "FRONTEND_TOOL_REJECTED"));
+            sb.append(Objects.toString(this.code, "FRONTEND_TOOL_REJECTED"));
             if (StringUtils.isNotBlank(this.message)) {
                 sb.append('：').append(this.message);
             }

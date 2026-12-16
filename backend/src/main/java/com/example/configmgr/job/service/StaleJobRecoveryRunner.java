@@ -116,7 +116,7 @@ public class StaleJobRecoveryRunner implements ApplicationRunner {
                 // 逐作业隔离：单个作业的锁/判活/写库失败不得中断整轮恢复。生产环境每个作业
                 // 是独立短事务，异常只回滚该作业；记录后继续下一页/下一个作业。
                 try {
-                    if (isRecoveryWritten(ref)) {
+                    if (writeRecovery(ref)) {
                         recovered++;
                     }
                 } catch (RuntimeException e) {
@@ -144,7 +144,7 @@ public class StaleJobRecoveryRunner implements ApplicationRunner {
      * <p>本方法抛出的 {@link RuntimeException} 由 {@link #run(ApplicationArguments)} 逐作业捕获：
      * 事务已随异常回滚，不影响其它作业的恢复。
      */
-    private boolean isRecoveryWritten(JobRepository.InFlightJobRef ref) {
+    private boolean writeRecovery(JobRepository.InFlightJobRef ref) {
         Long jobId = ref.getId();
         Long taskId = ref.getTaskId();
         Boolean recovered = this.perJob.execute(status -> {

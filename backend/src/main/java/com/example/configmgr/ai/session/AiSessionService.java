@@ -154,7 +154,7 @@ public class AiSessionService {
      * @return true = 该 sessionId 此前已存在（续期）；false = 首次登记
      */
     public boolean ensure(String sessionId) {
-        return isEnsureInternal(sessionId, RequestContextUtils.require());
+        return ensureRegisteredInternal(sessionId, RequestContextUtils.require());
     }
 
     /**
@@ -166,7 +166,7 @@ public class AiSessionService {
      * @return true = 该 sessionId 此前已存在（续期）；false = 首次登记
      */
     public boolean ensure(String sessionId, long tenantId, long userId) {
-        return isEnsureInternal(sessionId, new TenantUser(tenantId, userId));
+        return ensureRegisteredInternal(sessionId, new TenantUser(tenantId, userId));
     }
 
     /**
@@ -228,7 +228,7 @@ public class AiSessionService {
         }
     }
 
-    private boolean isEnsureInternal(String sessionId, TenantUser identity) {
+    private boolean ensureRegisteredInternal(String sessionId, TenantUser identity) {
         // 布尔口径保持原语义：只有"已存在"才是 true；登记失败仍按"首次登记"处理（只影响日志取证）。
         return registerInternal(sessionId, identity) == Registration.EXISTED;
     }
@@ -255,7 +255,7 @@ public class AiSessionService {
         return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(value);
     }
 
-    public boolean exists(String sessionId) {
+    public boolean hasSession(String sessionId) {
         requireValidSessionId(sessionId);
         try {
             TenantUser identity = RequestContextUtils.require();
@@ -360,7 +360,7 @@ public class AiSessionService {
             return;
         }
         if (this.activityRenewal != null) {
-            this.activityRenewal.isActivityRenewed(identity.tenantId(), identity.userId(), sessionId, null,
+            this.activityRenewal.tryRenewActivity(identity.tenantId(), identity.userId(), sessionId, null,
                     keyFor(sessionId, identity));
             return;
         }

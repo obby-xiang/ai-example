@@ -6,6 +6,7 @@ import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.entity.ConfigField;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
+import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.Strings;
 import org.apache.poi.ss.usermodel.Cell;
@@ -122,7 +123,7 @@ public class ExcelReader {
         if (StringUtils.isBlank(metaDefCode)) {
             return;
         }
-        if (!Strings.CS.equals(metaDefCode, def.getCode())) {
+        if (ObjectUtils.notEqual(metaDefCode, def.getCode())) {
             throw new CodedIllegalArgumentException(ErrorCodes.EXCEL_COLUMN_MAPPING_INVALID,
                     "Configuration definition mismatch: file = " + metaDefCode + ", target = " + def.getCode()
                             + "; upload a file that matches the selected configuration");

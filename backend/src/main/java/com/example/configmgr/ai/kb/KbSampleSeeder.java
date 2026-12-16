@@ -118,7 +118,7 @@ public final class KbSampleSeeder {
             if (!isSeedNeeded()) {
                 return false;
             }
-            return isSeedWritten(parent);
+            return writeSeedSamples(parent);
         } catch (IOException e) {
             log.warn("KB sample seed lock unavailable (startup unaffected; loading as-is)", e);
             return false;
@@ -137,7 +137,7 @@ public final class KbSampleSeeder {
         }
     }
 
-    private boolean isSeedWritten(Path parent) {
+    private boolean writeSeedSamples(Path parent) {
         Path staging = null;
         try {
             String manifestText = MarkdownChunker.normalize(readText(MANIFEST));

@@ -4,7 +4,7 @@ import java.util.concurrent.ThreadLocalRandom;
 import java.util.random.RandomGenerator;
 
 /**
- * 流式重试的退避计算（超时面治理批① 第 1 项）。
+ * 流式重试的退避计算。
  *
  * <h2>为什么重试要睡</h2>
  * 断流重试若立刻重发，等来的通常是同一条已经劣化的链路（上游刚 reset 的 DNS / 连接池里的死连接），

@@ -4,7 +4,6 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
@@ -856,10 +855,10 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
         if (left == null || right == null || left.getMessageType() != right.getMessageType()) {
             return false;
         }
-        if (!Objects.equals(left.getText(), right.getText())) {
+        if (ObjectUtils.notEqual(left.getText(), right.getText())) {
             return false;
         }
-        if (!Objects.equals(left.getMetadata(), right.getMetadata())) {
+        if (ObjectUtils.notEqual(left.getMetadata(), right.getMetadata())) {
             return false;
         }
         List<AssistantMessage.ToolCall> leftCalls = left instanceof AssistantMessage assistant

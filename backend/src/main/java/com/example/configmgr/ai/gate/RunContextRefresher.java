@@ -527,7 +527,7 @@ public class RunContextRefresher {
         base.setTaskType(task.getType() == null ? null : task.getType().name());
         base.setStep(task.getCurrentStep());
         base.setTaskStatus(task.getStatus() == null ? null : task.getStatus().name());
-        if (!Objects.equals(previous, task.getId())) {
+        if (ObjectUtils.notEqual(previous, task.getId())) {
             clearTaskScopedState(runId, base);
         }
     }

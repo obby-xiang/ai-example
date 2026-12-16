@@ -28,6 +28,7 @@ import org.apache.commons.codec.binary.Hex;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.IterableUtils;
 import org.apache.commons.lang3.ArrayUtils;
+import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.RegExUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.Strings;
@@ -204,7 +205,7 @@ public class TaskService {
         if (runToken != null) {
             Optional<Task> inRun = this.taskRepository.findFirstByAiCreateRunOrderByIdAsc(runToken);
             if (inRun.isPresent()) {
-                if (continuationTaskId != null && !Objects.equals(inRun.get().getId(), continuationTaskId)) {
+                if (continuationTaskId != null && ObjectUtils.notEqual(inRun.get().getId(), continuationTaskId)) {
                     throw new ConflictException(ErrorCodes.CREATE_TASK_CONFLICT,
                             "Task #" + inRun.get().getId() + " was already created in this turn; "
                                     + "the explicit continuation target #" + continuationTaskId
@@ -670,7 +671,7 @@ public class TaskService {
      */
     @Transactional
     public Task setImportMode(Long taskId, String mode) {
-        if (!Strings.CS.equals("MERGE", mode) && !Strings.CS.equals("REPLACE", mode)) {
+        if (ObjectUtils.notEqual("MERGE", mode) && ObjectUtils.notEqual("REPLACE", mode)) {
             throw new CodedIllegalArgumentException(ErrorCodes.IMPORT_MODE_INVALID,
                     "Import mode must be MERGE or REPLACE");
         }

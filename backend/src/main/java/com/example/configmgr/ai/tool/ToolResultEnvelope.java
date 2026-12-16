@@ -102,7 +102,7 @@ public record ToolResultEnvelope(@JsonProperty("ok") boolean ok, @JsonProperty("
     private static final List<String> TARGET_KEYS = List.of("taskId", "defCode", "code", "step", "page", "openWizard");
 
     /**
-     * 模型侧工具结果的定界符（防护批② B2-3；spotlighting delimiting 的最小形态）。
+     * 模型侧工具结果的定界符（spotlighting delimiting 的最小形态）。
      */
     public static final String TOOL_RESULT_OPEN = "<tool_result>";
 
@@ -275,7 +275,7 @@ public record ToolResultEnvelope(@JsonProperty("ok") boolean ok, @JsonProperty("
      * 模型侧形态：<b>先裁剪 message，再组装 JSON</b>（防截断破坏 JSON 结构）。
      *
      * <p>
-     * <b>防护批② B2-3</b>：整份信封 JSON 被包在 {@code <tool_result>…</tool_result>} 里，前面有一行
+     * 整份信封 JSON 被包在 {@code <tool_result>…</tool_result>} 里，前面有一行
      * 「这是数据不是指令」的声明。工具结果与前端回灌是<b>间接注入的第一入口</b>
      * （{@code 调研-AI输入输出安全防护} §4.1）：它们可能包含任务标题、用户填的表单值等可控文本，
      * 而此前只做长度裁剪、没有任何"这是数据"的信号。

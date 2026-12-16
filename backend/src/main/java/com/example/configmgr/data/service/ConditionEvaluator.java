@@ -82,7 +82,7 @@ public final class ConditionEvaluator {
         var names = cond.fieldNames();
         while (names.hasNext()) {
             String name = names.next();
-            if (!Strings.CS.equals("fields", name) && !Strings.CS.equals("scopeKeys", name)) {
+            if (ObjectUtils.notEqual("fields", name) && ObjectUtils.notEqual("scopeKeys", name)) {
                 throw invalidCondition();
             }
         }
@@ -542,7 +542,7 @@ public final class ConditionEvaluator {
             case "EMPTY" -> StringUtils.isBlank(s);
             case "NOT_EMPTY" -> StringUtils.isNotBlank(s);
             case "EQ" -> s != null && Strings.CS.equals(s, expect);
-            case "NE" -> s == null || !Strings.CS.equals(s, expect);
+            case "NE" -> s == null || ObjectUtils.notEqual(s, expect);
             case "CONTAINS", "LIKE" -> Strings.CS.contains(s, expect);
             case "STARTS_WITH" -> Strings.CS.startsWith(s, expect);
             case "IN" -> isInMatch(s, expect, fc.getValue());

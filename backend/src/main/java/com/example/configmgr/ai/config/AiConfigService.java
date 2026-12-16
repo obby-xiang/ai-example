@@ -394,8 +394,8 @@ public class AiConfigService {
      * 全局默认参数（{@code ai_setting}）的视图（{@code GET/PUT /api/ai/settings/defaults}）。
      *
      * <p>
-     * <b>读时容错</b>（批① M3 的口径）：脏值（{@code "hot"} / {@code NaN} / 负数）不抛，按"未设置"
-     * 返回（{@code null}）—— 一个手填的设置项不能关掉整页；写路径（批②）负责让脏值进不来。
+     * <b>读时容错</b>：脏值（{@code "hot"} / {@code NaN} / 负数）不抛，按"未设置"
+     * 返回（{@code null}）—— 一个手填的设置项不能关掉整页；写路径负责让脏值进不来。
      *
      * @param version    {@code config.version}（诊断用：改完能确认版本真的动了）
      * @param providerId {@code default.providerId}（与 {@code modelId} 成对；两者同为 {@code null} = 未设置默认目标）
@@ -640,7 +640,7 @@ public class AiConfigService {
     }
 
     /**
-     * 指定 provider 的运行目标（批③ 的"按请求选 provider"会复用；批① 供 /health 逐条状态用）。
+     * 指定 provider 的运行目标（按请求选 provider 与 /health 逐条状态查询共用）。
      */
     public Optional<ResolvedProvider> resolveProvider(AiProvider provider) {
         if (provider == null) {
@@ -651,10 +651,10 @@ public class AiConfigService {
     }
 
     /**
-     * 一次 {@code /chat} 的运行目标（批③）：运行目标 + 模型名。
+     * 一次 {@code /chat} 的运行目标：运行目标 + 模型名。
      *
      * <p>
-     * 为什么单列一个 record 而不是给 {@link ResolvedProvider} 加字段：后者是批① 的对外形状
+     * 为什么单列一个 record 而不是给 {@link ResolvedProvider} 加字段：后者是对外形状
      * （{@code /health}、注册表、测试都在用），加字段会牵动 4 处测试构造与两个解析方法。
      *
      * @param modelId 本轮模型名（= 请求显式值或解析链结果）
@@ -1169,7 +1169,7 @@ public class AiConfigService {
     /**
      * 诊断视图（不含 key）：provider 行 + key 状态。
      *
-     * <h2>合成行（批① 复审登记 M5 的消费面，批② 收口）</h2>
+     * <h2>合成行</h2>
      * 表为空且 env key 非空时，这里会多出一行"<b>还没落库的 env 兜底行</b>"：{@code id=null}、
      * {@code source=ENV_SEED}、{@code synthetic=true}。设置页据此提示"当前配置来自环境变量兜底，
      * 尚未写入配置库"——否则用户会看到"库是空的"却仍然能用 AI，无从判断自己在改哪一层。

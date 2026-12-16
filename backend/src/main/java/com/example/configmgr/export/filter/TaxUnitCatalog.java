@@ -2,6 +2,7 @@ package com.example.configmgr.export.filter;
 
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.ArrayUtils;
+import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.Strings;
 import org.springframework.core.io.ClassPathResource;
@@ -56,7 +57,7 @@ public class TaxUnitCatalog {
         ClassPathResource resource = new ClassPathResource("seed/htax-tax-units.csv");
         try (BufferedReader reader = new BufferedReader(
                 new InputStreamReader(resource.getInputStream(), StandardCharsets.UTF_8))) {
-            if (!Strings.CS.equals(HEADER, reader.readLine())) {
+            if (ObjectUtils.notEqual(HEADER, reader.readLine())) {
                 throw new IllegalStateException("Tax unit seed header is invalid");
             }
             List<TaxUnitOption> units = new ArrayList<>(500);

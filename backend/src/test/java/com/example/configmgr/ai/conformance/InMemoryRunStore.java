@@ -373,7 +373,7 @@ public class InMemoryRunStore extends RunStore {
 	 * 挂起 context 条件写的进程内复刻：仍 SUSPENDED 且 runEpoch/updatedAtMs 与读取值一致才替换 context。
 	 */
 	@Override
-	public boolean isContextUpdatedIfSuspended(RunSnapshot snapshot, Map<String, Object> context) {
+	public boolean updateContextIfSuspended(RunSnapshot snapshot, Map<String, Object> context) {
 		if (snapshot == null || context == null) {
 			return false;
 		}

@@ -219,7 +219,7 @@ public class AiController {
     private AiSessionService aiSessionService;
 
     /**
-     * B23L1 批①：事件日志（{@code archiveMaxSeq} 的真值源）。字段注入保持构造器签名不变；
+     * 事件日志（{@code archiveMaxSeq} 的真值源）。字段注入保持构造器签名不变；
      * 生产装配恒为 {@link com.example.configmgr.ai.run.RedisFrameStore}。本类所有读取都已按
      * "必有"使用（无空判），故这里是<b>必需注入</b>：缺失时启动失败，而不是把轻装配伪装成
      * 404 / NPE 的语义漂移。
@@ -228,7 +228,7 @@ public class AiController {
     private FrameStore frameStore;
 
     /**
-     * 安全防护专项批①：输入归一化（{@code /chat} 入口闸门 1）。**字段注入** —— 构造器签名不变 ⇒
+     * 输入归一化（{@code /chat} 入口闸门 1）。**字段注入** —— 构造器签名不变 ⇒
      * 既有 {@code new AiController(...)} 的全部测试零触碰；Spring 装配来自
      * {@link InputSanitizer}（同一 {@code ai.gate} 包，组件扫描覆盖）。
      */
@@ -236,19 +236,19 @@ public class AiController {
     private InputSanitizer inputSanitizer;
 
     /**
-     * 防护批③ B2-5：{@code context} 形状闸（白名单化 + 降级不回显）。未注入时退化为"不闸"。
+     * {@code context} 形状闸（白名单化 + 降级不回显）。未注入时退化为"不闸"。
      */
     @Autowired(required = false)
     private ContextFieldGate contextFieldGate;
 
     /**
-     * 防护批③ B3-5：安全事件计数（{@code /health.security}）。未注入时 {@code /health} 少这一段。
+     * 安全事件计数（{@code /health.security}）。未注入时 {@code /health} 少这一段。
      */
     @Autowired(required = false)
     private SecurityEvents securityEvents;
 
     /**
-     * 会话销毁守卫（销毁专项复审）：{@code /chat} 在创建新 run 前查一次。
+     * 会话销毁守卫：{@code /chat} 在创建新 run 前查一次。
      *
      * <p>字段注入的理由同本类其余可选组件：构造器签名不变 ⇒ 既有 {@code new AiController(...)}
      * 单测零触碰。未注入（局部的 standalone 单测）时跳过本闸；生产装配必有该 bean。
@@ -275,7 +275,7 @@ public class AiController {
     private SessionActivityRenewal sessionActivityRenewal;
 
     /**
-     * 模型配置专项批①：配置快照（{@code /health} 的 additive 扩展面）。同为**字段注入**：
+     * 配置快照（{@code /health} 的 additive 扩展面）。同为**字段注入**：
      * 构造器签名不变 ⇒ 既有 {@code new AiController(...)} 的用例零触碰；未注入时
      * {@code /health} 的旧键照旧、新键缺省（"无 provider"口径）。
      */
@@ -283,7 +283,7 @@ public class AiController {
     private AiConfigService aiConfigService;
 
     /**
-     * 上下文统计与压缩专项批①：分母取数点 + 端点装配。同为**字段注入**（构造器签名不变 ⇒
+     * 上下文统计与压缩的分母取数点 + 端点装配。同为**字段注入**（构造器签名不变 ⇒
      * 既有 {@code new AiController(...)} 的用例零触碰）；未注入时端点回 503（"未装配"如实失败），
      * {@code /health} 的 {@code compactionOn} 为 false。
      */
@@ -301,7 +301,7 @@ public class AiController {
     private ConversationTranscriptStore transcript;
 
     /**
-     * L-78（真机 E2E 批② NFEZUI 域 Z-06）：历史面的**结果视图投影器**（与帧面同一批 Bean）。
+     * L-78：历史面的**结果视图投影器**（与帧面同一批 Bean）。
      *
      * <p>`resultView` 分两种通道：实时帧仍由结构化数据源确定性构造；归档历史保留当时的结果原文，
      * 可解析时才重建视图，解析失败则保留原文，绝不改用当前数据库重算历史。这样不必往
@@ -869,7 +869,7 @@ public class AiController {
     }
 
     /**
-     * 本轮参数的取值校验（批③）：越界即 400 {@code INVALID_PARAM}（稳定码在 {@code AiConfigWriter}
+     * 本轮参数的取值校验：越界即 400 {@code INVALID_PARAM}（稳定码在 {@code AiConfigWriter}
      * 也用于设置页，前端按 code 查同一份文案）。
      *
      * <p>
@@ -969,7 +969,7 @@ public class AiController {
             AiContext merged = mergeWorkspaceFacts(runId, server, effective);
             Map<String, Object> mergedContext = merged.toMap();
             if (ObjectUtils.notEqual(mergedContext, snapshot.getContext())) {
-                if (this.runStore.isContextUpdatedIfSuspended(snapshot, mergedContext)) {
+                if (this.runStore.updateContextIfSuspended(snapshot, mergedContext)) {
                     log.info("workspace context written back to snapshot during suspension runId={} page={} taskId={} step={}",
                             runId, merged.getPage(), merged.getTaskId(), merged.getStep());
                 } else if (log.isDebugEnabled() || LogSampling.canAcquire("workspace-context-cas-miss")) {
@@ -1423,7 +1423,7 @@ public class AiController {
      * 消掉"回放快照读完、订阅还没挂上"之间丢帧的交接窗口。
      *
      * <p>
-     * <b>B23L1 批①</b>：回放源是 {@link FrameStore}（生产 = Redis Stream {@code ai:xevents:}），
+     * <b>回放源</b>：{@link FrameStore}（生产 = Redis Stream {@code ai:xevents:}），
      * 差量/孤儿过滤口径不变；连接层因此无状态 —— 任何实例都能 serve 任意 run 的 reattach。
      *
      * <p>
@@ -2494,7 +2494,7 @@ public class AiController {
      * 只收增量、禁全量回放）。
      *
      * <p>
-     * B23L1 批①：事件日志真值在 Stream（{@code ai:xevents:}）—— 末号必须问事件日志
+     * 事件日志真值在 Stream（{@code ai:xevents:}）—— 末号必须问事件日志
      * （{@link FrameStore#lastSeqIfKnown}；读失败返回 empty 而不是 0），不能另读第二套归档
      * （前端会把 0 当全量回放锚点）。
      */
@@ -2549,10 +2549,10 @@ public class AiController {
             case NOT_FOUND -> json(HttpStatus.NOT_FOUND, result.body());
             case POOL_SATURATED, CANCEL_STATE_UNKNOWN, STATE_UNKNOWN ->
                     json(HttpStatus.SERVICE_UNAVAILABLE, result.body());
-            // 409 家族（B23L1 批②b 显式列出）：续跑权在别的实例手里 = 这一轮已经有主，
+            // 409 家族：续跑权在别的实例手里 = 这一轮已经有主，
             // 不是"服务不可用"（不该 503 让运维误以为要扩容），也不是"没找到"。
             case LEASE_HELD_ELSEWHERE, IN_PROGRESS, ALREADY_RUNNING -> json(HttpStatus.CONFLICT, result.body());
-            // 批③：快照的 provider 已删/停用/密钥不可解 —— 不静默换模型续跑（历史与 done.model 不许说谎），
+            // 快照的 provider 已删/停用/密钥不可解 —— 不静默换模型续跑（历史与 done.model 不许说谎），
             // 也不 404（轮次存在）：409 + 稳定码 PROVIDER_GONE，前端据此引导"重新发一轮"。
             case PROVIDER_GONE -> json(HttpStatus.CONFLICT, result.body());
             default -> json(HttpStatus.CONFLICT, result.body());
@@ -2583,7 +2583,7 @@ public class AiController {
     }
 
     /**
-     * 410：已销毁会话继续以同 id 开新轮（复审 #3）。明确提示换新 sessionId，不静默改 id。
+     * 410：已销毁会话继续以同 id 开新轮。明确提示换新 sessionId，不静默改 id。
      */
     private Map<String, Object> sessionPurged(String sessionId) {
         Map<String, Object> body = new LinkedHashMap<>();
@@ -2621,7 +2621,7 @@ public class AiController {
     }
 
     /**
-     * 400 {@code MESSAGE_TOO_LONG}（批① 闸门 2）。稳定码 + 两枚数字 ——
+     * 400 {@code MESSAGE_TOO_LONG}。稳定码 + 两枚数字 ——
      * <b>不回显原文</b>（它可能本身就是敏感数据，且长度已足够定位问题）。
      *
      * <p>A3-Y7 / I-1：message 走 {@code localize()} —— 中文（默认）逐字不变，非中文取
@@ -2639,7 +2639,7 @@ public class AiController {
     }
 
     /**
-     * 400 {@code REASON_TOO_LONG}（防护批③ B2-6）。稳定码 + 两枚数字，<b>不回显原因原文</b>。
+     * 400 {@code REASON_TOO_LONG}。稳定码 + 两枚数字，<b>不回显原因原文</b>。
      *
      * <p>I-1：该码已登记进 {@link ErrorCodes}（A10 R-10），故与其他拒绝出口共用同一本地化机制。
      */
@@ -3149,7 +3149,7 @@ public class AiController {
     }
 
     /**
-     * 会话上下文占用（上下文统计与压缩专项批①；设计稿 §3.4(b)）。
+     * 会话上下文占用（设计稿 §3.4(b)）。
      *
      * <h2>为什么必须是一个端点（而不是把七项都塞进 done 帧）</h2>
      * <ul>
@@ -3555,7 +3555,7 @@ public class AiController {
     private static final long NO_TRANSPORT_DEADLINE = -1L;
 
     /**
-     * 确认门 {@code reason} 的字符上限（防护批③ B2-6）。
+     * 确认门 {@code reason} 的字符上限。
      */
     public static final int REASON_MAX_CHARS = 1024;
 

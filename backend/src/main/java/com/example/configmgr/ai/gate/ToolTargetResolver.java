@@ -21,7 +21,7 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * 目标资源<b>执行前硬校验</b>（B23L1 批③ 的 F2 面；设计稿 §2.3）。
+ * 目标资源<b>执行前硬校验</b>（F2 面；设计稿 §2.3）。
  *
  * <h2>它补的是哪一段</h2>
  * 防线③（{@code ToolRegistry#isContextMatched}）管"这个工具在<b>当前页面/步骤</b>该不该被披露"，

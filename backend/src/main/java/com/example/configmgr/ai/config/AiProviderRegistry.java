@@ -120,7 +120,7 @@ public class AiProviderRegistry {
     private final AtomicLong lastEvictedConfigVersion = new AtomicLong(Long.MIN_VALUE);
 
     /**
-     * 上游流式连接的<b>读空闲</b>兜底（超时面治理批② 第 6 项；决策看板 {@code :16} = 300s）。
+     * 上游流式连接的<b>读空闲</b>兜底（决策看板 {@code :16} = 300s）。
      *
      * <p>角色是"半开连接回收"：既不是首包/事件间判据（那两档 30s/90s 归看门狗），
      * 也不是段预算（300s 归看门狗，看板 {@code :14}）。三者到点行为的关系是
@@ -244,7 +244,7 @@ public class AiProviderRegistry {
         }
     }
 
-    // ── 请求级解析与逐请求 options（批③） ────────────────────────────────────
+    // ── 请求级解析与逐请求 options ──────────────────────────────────────────
 
     /**
      * 请求级覆盖（{@code AiChatRequest.Params} 在 config 层的样子；三值全空 = 没有覆盖）。
@@ -286,8 +286,8 @@ public class AiProviderRegistry {
     /**
      * 请求级运行态：按 {@code modelId} + 参数覆盖派生<b>一次性</b>实例。
      *
-     * <h2>为什么不改缓存（批③ 的核心修复）</h2>
-     * 批① 的 {@code runtimeFor} 用"同 key 换模型就轻量重绑"来表达默认模型变更；把它用到逐请求模型上
+     * <h2>为什么不改缓存</h2>
+     * {@code runtimeFor} 用"同 key 换模型就轻量重绑"来表达默认模型变更；把它用到逐请求模型上
      * 会带来两个真实故障：
      * <ol>
      * <li><b>互相踩踏</b>：用户在两轮里交替选 A/B，缓存条目被反复重绑；</li>
@@ -455,7 +455,7 @@ public class AiProviderRegistry {
      */
     private ChatModel newModel(OpenAiApi api, OpenAiChatOptions options, Long providerId) {
         return new ReasoningAwareOpenAiChatModel(api, options, this.toolCallingManager,
-                // 超时面治理批① 第 2 项：默认策略显式化为「仅瞬时故障 + 0.5s×2 上限 5s + 抖动」
+                // 默认策略显式为「仅瞬时故障 + 0.5s×2 上限 5s + 抖动」
                 //（见 AiRetryDefaults；自有的 retryTemplate bean 由 AiRetryConfig 提供，
                 // 这里的回落只为"非 Spring 装配/单测"与 bean 缺失两种场景兜底）
                 this.retryTemplate.getIfAvailable(AiRetryDefaults::retryTemplate),

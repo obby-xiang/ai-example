@@ -2040,7 +2040,7 @@ public class ConfirmGate {
             boolean blockedContextWritten = false;
             if (snapshot != null) {
                 try {
-                    blockedContextWritten = this.store.isContextUpdatedIfSuspended(snapshot, failure.context().toMap());
+                    blockedContextWritten = this.store.updateContextIfSuspended(snapshot, failure.context().toMap());
                 } catch (RuntimeException casFailure) {
                     failure.addSuppressed(casFailure);
                     if (LogSampling.canAcquire("confirm-blocked-context-cas")) {
@@ -2347,7 +2347,7 @@ public class ConfirmGate {
             // 决策幂等不受影响：原子决策已决出唯一写者，重复回灌在上面就返回。
             SseChatEmitter out = this.registry.of(runId);
             try {
-                if (out.isToolStartEmitted(pending)) {
+                if (out.emitToolStartIfMissing(pending)) {
                     log.info("decision side re-sent missing tool_start runId={} toolCallId={} name={}", runId, toolCallId,
                             pending.getName());
                 }

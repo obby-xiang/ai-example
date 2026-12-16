@@ -2,6 +2,7 @@ package com.example.configmgr.config;
 
 import com.example.configmgr.common.LogThrottler;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.Strings;
 import org.flywaydb.core.Flyway;
@@ -201,7 +202,7 @@ public class FlywayStartupLock {
                 "SELECT holder FROM " + H2_LOCK_TABLE + " WHERE lock_name = ?")) {
             statement.setString(1, H2_LOCK_ROW);
             try (ResultSet rs = statement.executeQuery()) {
-                if (!rs.next() || !Strings.CS.equals(token, rs.getString(1))) {
+                if (!rs.next() || ObjectUtils.notEqual(token, rs.getString(1))) {
                     throw new SQLException("H2 Flyway startup lock was lost or taken over (holder mismatch)");
                 }
             }

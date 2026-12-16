@@ -118,7 +118,7 @@ public class AiConfigSeeder implements ApplicationRunner {
         try {
             this.configService.requestExtraBody(null, this.configService.resolveEnvModelId());
             boolean[] wrote = new boolean[1];
-            this.transactionTemplate.executeWithoutResult(status -> wrote[0] = isSeedWritten(force));
+            this.transactionTemplate.executeWithoutResult(status -> wrote[0] = writeSeedRows(force));
             if (!wrote[0]) {
                 // 没写数据就不发版本：no-op 种子（表非空 / seed-force 只撞到用户改过的行）不得让版本抖动，
                 // 否则每个实例都会为一次"什么都没改"白重载一次全表。
@@ -151,7 +151,7 @@ public class AiConfigSeeder implements ApplicationRunner {
      *
      * @return true = 本次真的写了数据行（调用方据此决定要不要发布版本）
      */
-    private boolean isSeedWritten(boolean force) {
+    private boolean writeSeedRows(boolean force) {
         // 与人工写路径同一锁顺序；no-op 种子只锁定、不递增版本。
         this.versions.lockInTransaction();
         AiProvider provider = saveSeedProvider(force);

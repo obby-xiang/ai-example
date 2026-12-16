@@ -7,7 +7,7 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * 安全事件计数（防护批③ B3-5；{@code 调研-AI输入输出安全防护业界惯例} §4.9）。
+ * 安全事件计数（{@code 调研-AI输入输出安全防护业界惯例} §4.9）。
  *
  * <p>
  * 复用 {@code jobWatchdog.metrics()} / {@code cancellations} 的既有范式：

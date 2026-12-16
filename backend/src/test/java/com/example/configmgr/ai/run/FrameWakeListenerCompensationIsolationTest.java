@@ -39,7 +39,7 @@ class FrameWakeListenerCompensationIsolationTest {
 	void theSuccessorSubscribesImmediatelyAndTheOldCompensationCannotUnsubscribeIt() throws Exception {
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
 			RecordingTarget leaving = new RecordingTarget();
-			assertThat(this.listener.isRegistered(RUN_ID, leaving)).as("旧连接先建立订阅（gen 1）").isTrue();
+			assertThat(this.listener.register(RUN_ID, leaving)).as("旧连接先建立订阅（gen 1）").isTrue();
 			long oldGeneration = this.bus.generationOf(RUN_ID);
 
 			// 旧连接断连：最后一个目标注销 ⇒ 立刻摘桶并发出补偿退订（这里让退订"晚到"）
@@ -53,7 +53,7 @@ class FrameWakeListenerCompensationIsolationTest {
 			AtomicBoolean successorResult = new AtomicBoolean();
 			Thread rejoin = new Thread(() -> {
 				try (RequestContextUtils.SafeCloseable scoped = RequestContextUtils.useContext(1L, 101L)) {
-					successorResult.set(this.listener.isRegistered(RUN_ID, successor));
+					successorResult.set(this.listener.register(RUN_ID, successor));
 				}
 			}, "subscribe-successor");
 		long startedAt = System.nanoTime();

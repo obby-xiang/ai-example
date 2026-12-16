@@ -44,11 +44,11 @@ class AiSessionTenantIsolationTest {
 			assertThat(this.sessions.ensure(SESSION)).as("A 首次登记").isFalse();
 		}
 		try (RequestContextUtils.SafeCloseable scope = RequestContextUtils.useContext(TENANT_B, USER_B)) {
-			assertThat(this.sessions.exists(SESSION)).as("B 不得看到 A 的会话记录（同 sessionId）").isFalse();
+			assertThat(this.sessions.hasSession(SESSION)).as("B 不得看到 A 的会话记录（同 sessionId）").isFalse();
 			assertThat(this.sessions.ensure(SESSION)).as("B 是首次登记").isFalse();
 		}
 		try (RequestContextUtils.SafeCloseable scope = RequestContextUtils.useContext(TENANT_A, USER_A)) {
-			assertThat(this.sessions.exists(SESSION)).as("A 的记录不得被 B 的登记覆盖").isTrue();
+			assertThat(this.sessions.hasSession(SESSION)).as("A 的记录不得被 B 的登记覆盖").isTrue();
 		}
 	}
 

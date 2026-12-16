@@ -193,7 +193,7 @@ class RunStoreFencedWriteTest {
 		seedSnapshot(RunSnapshot.DONE, epoch + 1L, updatedAt + 1L, 9, "owner-done",
 				Map.of("page", "owner"), List.of("owner-message"), "s-1");
 
-		boolean written = this.storeA.isContextUpdatedIfSuspended(caller,
+		boolean written = this.storeA.updateContextIfSuspended(caller,
 				Map.of("page", "stale", "step", "EXPORT"));
 
 		assertThat(written).as("owner 已写 DONE ⇒ 旧 context 写必须被拒").isFalse();
@@ -210,7 +210,7 @@ class RunStoreFencedWriteTest {
 		seedSnapshot(RunSnapshot.DONE, epoch, updatedAt, 8, "same-ms-done",
 				Map.of("page", "owner-same-ms"), List.of("same-ms-message"), "s-1");
 
-		boolean sameMsWritten = this.storeA.isContextUpdatedIfSuspended(sameMsCaller,
+		boolean sameMsWritten = this.storeA.updateContextIfSuspended(sameMsCaller,
 				Map.of("page", "stale-same-ms"));
 
 		assertThat(sameMsWritten).as("同毫秒 DONE 必须由状态校验拒绝，不能只看 updatedAtMs").isFalse();
@@ -231,7 +231,7 @@ class RunStoreFencedWriteTest {
 		RunSnapshot caller = load();
 		this.fake.scriptBodies.clear();
 
-		boolean written = this.storeA.isContextUpdatedIfSuspended(caller,
+		boolean written = this.storeA.updateContextIfSuspended(caller,
 				Map.of("page", "export", "step", "EXPORT", "taskId", 42L));
 
 		assertThat(written).isTrue();

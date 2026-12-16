@@ -10,7 +10,7 @@ import java.util.List;
 import java.util.function.Function;
 
 /**
- * 会话级键族的<b>唯一登记表</b>（超时面治理批① 第 11 项）。
+ * 会话级键族的<b>唯一登记表</b>。
  *
  * <h2>为什么要有这张表</h2>
  * "哪些 Redis 键活多久、由谁续期"涉及三处：{@link RunStore#renewSuspensionTtl}
@@ -50,7 +50,7 @@ import java.util.function.Function;
  * 两套数字不同不是笔误 —— 一个是"续期面"，一个是"同生同死面"。</li>
  * </ul>
  *
- * <h2>hash tag 口径（B23L1 批① Cluster 硬阻断）</h2>
+ * <h2>hash tag 口径（Cluster 同槽要求）</h2>
  * 判定标准 = <b>"它是不是 {@code deleteRun} 手里那一轮 13 键中的一员"</b>（这一族全部同 tag ⇒ 同槽）：
  * <ul>
  * <li><b>带 {@code {<tenantId>:<userId>:run:<runId>}} tag</b>（13 键，全在 {@link RunStore} 的键方法里；
