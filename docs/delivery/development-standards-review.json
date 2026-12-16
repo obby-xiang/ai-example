@@ -893,6 +893,57 @@
           "reason": "独立 DeepSeek 审查 agent-1667 APPROVE（仓外审查报告 DEEPSEEK_REVIEW.md）与 K3.1 Pro 终审 agent-1886 APPROVE（仅局部静态终审，仓外审查报告 K31_REVIEW.md）；提交前仅按审查更正仓外 IMPLEMENTATION.md 证据口径与 GREEN 日志指针，未改产品/测试代码。IDEA Reformat Code 两生产文件返回 ok；publish-compile.log BUILD SUCCESS；目标 RED red-behavior-tests.log 13 tests/3 failures/2 errors/BUILD FAILURE（5 个新增行为用例），GREEN green-targeted-tests-before-isolation.log 14 tests/0 failures/0 errors 与 green-targeted-tests.log 19 tests/0 failures/0 errors BUILD SUCCESS（含 ThreeArgAssemblyConformanceTest，三类 8/2/4）。未通过边界：related-tests.log 179 tests/15 failures/60 errors、full-backend-tests-final.log 4859 tests/461 failures/203 errors/1 skipped/760 类（245 失败类）；标准全量 full-backend-tests.log 在 ToolFrameSequenceConformanceTest 挂起终止；均未通过且未做改动前基线对照，仅按失败特征静态判断与本次改动无关，不宣称均为既有或已证明未破坏既有通过面；ArchivingFrameStore 测试替身未完整建模 Redis epoch/fence；真实服务/模型/Redis/多实例与恰好一次端到端回归未执行。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:9a557042cda25ed73152d1d99a7d26d0e0f07fbde260d0215350828021dc6512",
+      "status": "reviewed",
+      "reason": "本批仅新增开发规范“正向方法优先”一条（docs/delivery/development-standards.md §2.1 第 46 行，位于默认映射说明之后、框架/库标准 API 豁免之前），明确前后端生产代码中凡通用库或项目公共工具已提供覆盖目标语义的正向方法，须先按官方契约核对重载、null、空值、类型语义一致后直接调用正向方法，不得用 ! 包裹反向方法或为套规则新增同义正向方法；示例 !CollectionUtils.isEmpty(x) 写 CollectionUtils.isNotEmpty(x)、!StringUtils.isBlank(x) 写 StringUtils.isNotBlank(x)、!StringUtils.isEmpty(x) 写 StringUtils.isNotEmpty(x)，Map/Array 同理；ObjectUtils.notEqual 即不等语义正向方法，!Objects.equals 同样禁止；仅当库无等价正向方法或 ! 作用于整个复合表达式（如 !(A && B)）且改写会改变短路或副作用语义时才保留 !，复合表达式中的单一操作数仍须使用正向方法；保留框架/库标准 API 与重写契约豁免，已有正确正向写法不得返工；既有生产代码中的此类否定写法纳入全量规范排查与整改，整改前后实现逻辑必须一致。全量只读排查证据 POSITIVE_METHODS.md 覆盖 backend/src/main 403 文件与 frontend/src 102 文件，确认后端 122 行/124 处、前端 0 处（lodash 无等价正向方法），整改尚未执行。纯文档新增，无功能逻辑变化；未改生产/测试代码，无编译、测试、IDEA 格式化适用项。DeepSeek 独立审查 agent-1667 APPROVE（POSITIVE_RULE_DEEPSEEK_REVIEW.md），K3.1 Pro 终审 agent-1886 APPROVE（POSITIVE_RULE_K31_REVIEW.md，仅静态只读文档审查）；两者仅保留 §2.2 回指与存量整改尚未执行为非阻断事项。暂存仅 docs/delivery/development-standards.md；既有 frontend/tests dirty、plan 文档、构建产物未纳入。node scripts/ci/check-d6-sync.mjs --standards 指纹匹配通过；pre-commit 未绕过，commit/push 结果见仓外 POSITIVE_RULE_COMMIT.md。",
+      "reviewedAt": "2026-12-16T20:52:24+08:00",
+      "reviewer": "agent-370 / DeepSeek/deepseek-flash（提交执行者；经独立 DeepSeek 审查 agent-1667 与 K3.1 Pro 终审 agent-1886 APPROVED）",
+      "specChanges": [
+        {
+          "change": "docs/delivery/development-standards.md §2.1 新增“正向方法优先”规范条目：前后端生产代码优先调用库/项目已有语义等价正向方法，禁止 ! 包裹反向方法与 !Objects.equals，明确整体复合表达式 !(A && B) 的保留条件、框架 API 豁免不变、已有正确正向写法不返工、既有否定写法纳入全量排查整改且整改前后实现逻辑一致。",
+          "reason": "统一公共能力复用与可读性，落实已确认的全量排查与整改要求，并避免机械改写改变 null、空值、短路或副作用语义。",
+          "impact": "仅文档规范变化，不改变运行时行为；全量只读排查 POSITIVE_METHODS.md 记录后端 122 行/124 处确认违规与前端 0 处，后续 124 处后端存量整改需另行施工并验证；本次仅提交规范文档，不包含代码整改。"
+        }
+      ],
+      "files": [
+        {
+          "path": "docs/delivery/development-standards.md",
+          "status": "checked",
+          "reason": "逐 hunk：仅在第 45 行默认映射说明之后、原第 46 行框架/库标准 API 豁免之前新增 1 个同级列表项“正向方法优先”，Markdown 反引号保留、UTF-8 与空格缩进保持；git diff --numstat 为 1 行新增 0 删除，无其他文档内容改动；未做整文档格式化。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "新条约束复用 Apache Commons/Guava/Spring 与项目公共工具已有正向方法（CollectionUtils.isNotEmpty、MapUtils.isNotEmpty、StringUtils.isNotBlank/isNotEmpty、ObjectUtils.notEqual 等），禁止为套规则新增同义正向方法；未新增依赖、未引入新工具库或手写替代；本次为纯文档新增，无代码编译。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "规范层补充正向方法优先与 !Objects.equals 禁令，要求按官方契约核对重载、null、空值、类型语义一致；本次未改任何 Java/TS 源码，无 IDEA Reformat Code 与编译适用对象；文档保持 UTF-8 与 Markdown 结构，diff 仅 1 行插入。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "本条仅约束判空/判等表达式的调用方式，不新增日志、异常、catch、栈打印或敏感信息处理；纯文档修改，未改任何日志配置或运行时异常路径；未运行测试或编译，既有行为不变。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "纯开发规范文档新增，未改任何前端生产代码、文案 key、页面交互或 ToC 呈现；既有 frontend/tests dirty 未暂存，且未跟踪的 docs/superpowers/plans/2026-12-16-production-standards-remediation.md 未纳入提交。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "本条不改变 Redis 键、TTL、Lua、租约/fence、线程池或拓扑分支；条文明确仅当改写会改变短路或副作用语义时才可保留整体否定 !(A && B)，且整改前后实现逻辑必须一致；本次仅改规范文本，未改任何并发或协议实现。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "本条未改 SSE/JSON 编解码、帧字段、流解析、Unicode/grapheme 截断或字符串截断实现；示例仅涉及判空/判等方法名，文档 UTF-8 编码与反引号保持；未触碰任何生产解析代码。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "DeepSeek 独立审查 agent-1667 APPROVE（POSITIVE_RULE_DEEPSEEK_REVIEW.md，静态只读文档复审；核对全量排查证据 POSITIVE_METHODS.md 的后端 122 行/124 处与前端 0 处）；K3.1 Pro 终审 agent-1886 APPROVE（POSITIVE_RULE_K31_REVIEW.md，静态只读文档终审；§2.2 回指与存量整改尚未执行为非阻断）。本次只改规范文档，未改生产/测试代码，无编译、单元/E2E、真实服务或格式化适用项；文档本身功能逻辑无变化。node scripts/ci/check-d6-sync.mjs --standards 指纹 sha256:9a557042cda25ed73152d1d99a7d26d0e0f07fbde260d0215350828021dc6512 匹配且门禁通过，pre-commit 未绕过；暂存仅 docs/delivery/development-standards.md 与本次追加的 ledger；未执行全量 124 处后端存量整改，后续另行施工验证。"
+        }
+      }
     }
   ]
 }
