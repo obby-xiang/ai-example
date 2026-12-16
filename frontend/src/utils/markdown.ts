@@ -154,9 +154,13 @@ export const ALLOWED_URI_REGEXP =
 
 /** 图片 src 的额外约束（比 URI 白名单更严）：只放行 data:image/*（非 svg）与同源地址。 */
 export function isAllowedImageSrc(src: string): boolean {
-  if (!src) return false
+  if (!src) {
+    return false
+  }
   const value = trim(src)
-  if (/^data:image\/(?!svg)/i.test(value)) return true
+  if (/^data:image\/(?!svg)/i.test(value)) {
+    return true
+  }
   if (/^[a-z][a-z0-9+.\-]*:/i.test(value) || value.startsWith('//')) {
     // 绝对地址 / 协议相对地址：只有同源才放行（图片是"无需点击即出网"的外泄通道）
     return isSameOrigin(value)
@@ -178,7 +182,9 @@ export function isSameOrigin(url: string): boolean {
 
 /** 是否站外 http(s) 链接（决定加 rel / 新窗口 / 外链标记）。 */
 export function isExternalHref(href: string): boolean {
-  if (!href) return false
+  if (!href) {
+    return false
+  }
   return /^https?:/i.test(trim(href)) && !isSameOrigin(href)
 }
 
@@ -284,7 +290,7 @@ const MD_LIST_CLASS = 'mt-0 mb-[12px] pl-[19px]'
 /** `li::marker` 的 --ink3 走 Tailwind 内置 `marker:` 变体（原 `.md-body li::marker`）。 */
 const MD_LI_CLASS = 'my-[3px] marker:text-[#8b949e]'
 /** `m-0` 先归零再 `mb-[12px]`（Tailwind 产出顺序 mb 恒在 m 之后）—— 原规则是 `margin: 0 0 12px`，
- *  漏掉横向归零会让 UA 的 `blockquote { margin: 1em 40px }` 露出 40px 左右内缩（实测抓到）。 */
+ *  漏掉横向归零会让 UA 的 `blockquote { margin: 1em 40px }` 露出 40px 左右内缩。 */
 const MD_BLOCKQUOTE_CLASS =
   'm-0 mb-[12px] py-[2px] pl-[11px] border-0 border-l-2 border-solid border-[#cddcff] text-[#8b949e] text-[12.6px] leading-[1.65]'
 /** 行内 code chip（原 `code:not(pre code)`）——`md-code` 为 hook 放行标记（见 RENDER_MARKER_CLASSES）。

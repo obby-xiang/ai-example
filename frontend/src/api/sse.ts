@@ -121,7 +121,7 @@ export const SSE_PATHS = {
    * 不建 SseEmitter、不回放、不 `touchActiveRun`。
    *
    * 为什么不能复用 `events`：正式端点被探测一次就产生一次真实订阅（订阅 + 回放 + 续期），
-   * 真机 trace 里因此是"5 条 EventSource + 5 条 probe fetch"。
+   * 因此探测统一走轻量 JSON 端点，不产生真实订阅。
    */
   eventsProbe: (runId: string): string => `/api/ai/events/${encodeURIComponent(runId)}?probe=1`
 } as const
@@ -710,10 +710,9 @@ async function readStream(
  * 返回 **202 + JSON**（`{preparing:true, elapsedMs, retryAfterMs, ...}`），而 EventSource 只能
  * 把非 200 当 `onerror`，读不到响应体。因此这里用裸 `fetch` 探一次状态。
  *
- * <p><b>M08：探测走 `?probe=1` 并声明 `Accept: application/json`</b>（{@link SSE_PATHS#eventsProbe}）。
- * 修复前这里打的是正式端点、声明 `text/event-stream`，服务端于是照常建订阅、回放归档、
- * `touchActiveRun` 续期 —— "只想看看状态"的探测产生了一次真实订阅（真机 trace 的 10 个请求里
- * 一半是它）。探测端点只读状态，因此这条路径不再占用任何真实连接。
+ * <p><b>探测走 `?probe=1` 并声明 `Accept: application/json`</b>（{@link SSE_PATHS#eventsProbe}）：
+ * 不能打正式端点并声明 `text/event-stream`，否则服务端会建立订阅、回放归档并 `touchActiveRun` 续期；
+ * 探测端点只读状态，不占用真实连接。
  *
  * <ul>
  * <li>202 + `preparing=true` ⇒ 返回准备中事实（供内部恢复计时与对账，由有界自动恢复接管，耗尽后进入统一恢复条）；</li>
@@ -949,12 +948,12 @@ function openLiveStream(
  * <h2>为什么这条通道要自己带 `Accept-Language`</h2>
  *
  * axios 的请求拦截器给所有 REST 调用加了该头，但本通道是裸 `fetch`（EventSource 只支持 GET，
- * 且不能设请求头）—— 修复前这里只有 `Content-Type`/`Accept`，后端因此恒按 `zh-CN` 处理：
+ * 且不能设请求头），必须显式带 `Accept-Language`，否则后端恒按 `zh-CN` 处理：
  * ① 开流前错误（`SESSION_BUSY`/`MESSAGE_TOO_LONG`/429/503）在英文界面上仍是中文；
- * ② 后端拿不到本轮 locale，A3-Y1（4B：默认中文、随用户语言）的"回答语言"没有来源。
- * 取值与 REST 通道同一函数（`acceptLanguage()`），两条通道的语言口径因此不会再分叉。
+ * ② 后端拿不到本轮 locale，"回答语言"没有来源。
+ * 取值与 REST 通道同一函数（`acceptLanguage()`），两条通道的语言口径保持一致。
  *
- * <p>覆盖范围（I-1 修完之后）：走 `errorBody()/localize()` 的码**与**5 个专门 helper
+ * <p>覆盖范围：走 `errorBody()/localize()` 的码**与**5 个专门 helper
  * （超长 / 限流 / 池饱和 / AI 不可用 / Redis 不可用）以及 `/context` 的 503 都由后端按同一
  * locale 出文案 —— 前端拿到的 `error.message` 已是目标语言，不再需要在模板里二次拼接。
  * 未覆盖项：reattach 通道不读取错误响应体，其 `reason` 文案仍是本地前端字符串。

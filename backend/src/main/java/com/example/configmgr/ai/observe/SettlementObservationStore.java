@@ -22,7 +22,7 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * <b>结算观测位</b>：跨实例仲裁"同一条工具调用的结算行（{@code tool_call_end} + 审计计数）发过没有"。
  *
- * <h2>为什么需要一个独立的面（独立复审 I-1 / I-2）</h2>
+ * <h2>为什么需要一个独立的面</h2>
  * park 之后"谁结算一条调用"是<b>跨实例</b>事实：决策/放弃写胜者、内联批循环、续跑认领胜者都可能在
  * 不同实例上走到同一条调用的结算处。进程内的"本进程有没有等待方"（{@code woke}）既可能让两个执行体
  * 各发一条（跨实例回灌），也可能让"已唤醒、尚无人 await 的预登记闸门"把一行彻底丢掉（多卡乱序）。
@@ -31,12 +31,12 @@ import java.util.concurrent.ConcurrentHashMap;
  * <p>它<b>不参与任何判定</b>：不读决策、不读认领、不改变执行语义，只回答"这一行发过没有"。
  * 与 {@code RunStore} 的 {@code ai:decided:}（决策 WAL）分键存放，正是为了不让观测位被误读成决策。
  *
- * <h2>键生命周期（复审 C-1 后的口径）</h2>
+ * <h2>键生命周期</h2>
  * <ul>
  * <li><b>键形</b>：{@code ai:observed:<tenantId>:<userId>:<runId>}（HASH；field = {@code toolCallId}，
  * value = {@code <atMs>|<instanceId>|<randomOwnerToken>}）。身份段来自 {@code TenantKeyScope#scoped}（与
  * {@code ai:beat:} / {@code ai:activity:} 同族）；<b>裸前缀、不带
- * {@code {run:<runId>}} tag</b> —— 只进单键命令/单键脚本（{@code EVAL} 只有一把 KEYS，
+ * {@code {<tenantId>:<userId>:run:<runId>}} tag</b> —— 只进单键命令/单键脚本（{@code EVAL} 只有一把 KEYS，
  * Cluster 下天然同槽）。<b>无身份上下文时不拼键</b>：{@link TenantKeyScope#scoped} 直接抛
  * {@link IllegalStateException}（fail-closed），不存在无身份键形或 legacy 命名空间；
  * <b>跨租户同 runId 不共享观测位</b>（身份段进键，进程内退化表也按整键分槽）；</li>
@@ -53,7 +53,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * {@link RedisDegradation#O1_OBSERVATION_CLAIM}（否则"仲裁整体失效"在现网零信号）；</li>
  * <li><b>ARGV 类型</b>：脚本参数一律传<b>字符串</b>。{@code StringRedisTemplate} 用
  * {@code StringRedisSerializer} 序列化 ARGV，传 {@code Long} 会在发命令前
- * {@code ClassCastException} 并被 {@link #claim} 的 catch 吞成 fail-open（复审 R-C-1）。</li>
+ * {@code ClassCastException} 并被 {@link #claim} 的 catch 吞成 fail-open。</li>
  * </ul>
  *
  * <h2>装配</h2>
@@ -72,10 +72,10 @@ public class SettlementObservationStore {
     /**
      * 单键"抢位 + 置 TTL"脚本：{@code HSETNX} 决定首写者，随后无条件 {@code EXPIRE}。
      *
-     * <p>为什么必须原子：两条独立命令时"写成功、过期失败"会留下<b>永不过期</b>的键
-     * （复审 C-1 的探针实测）。脚本在 Redis 内一次执行，二者要么都生效、要么都没发生；
+     * <p>为什么必须原子：两条独立命令时"写成功、过期失败"会留下<b>永不过期</b>的键。
+     * 脚本在 Redis 内一次执行，二者要么都生效、要么都没发生；
      * 且"已存在但没 TTL"的旧墓碑也会在这一步被补上。
-     * 只有一把 KEYS ⇒ 不是多键脚本、不需要 {@code {run:<runId>}} tag。
+     * 只有一把 KEYS ⇒ 不是多键脚本、不需要 {@code {<tenantId>:<userId>:run:<runId>}} tag。
      */
     private static final RedisScript<Long> OBSERVE_SCRIPT = new DefaultRedisScript<>(
             "local claimed = redis.call('HSETNX', KEYS[1], ARGV[1], ARGV[2])\n" //

@@ -533,7 +533,7 @@ function createHiddenWorkbook(gs: SpreadSheets): HiddenWorkbook {
 /**
  * 行数据 → xlsx Blob（**自写 OOXML + JSZip**，不经 SpreadJS ExcelIO 保存）。
  *
- * 为什么不用 ExcelIO 保存（S4.4b 实测缺陷，见证据文档 V3 差异）：评估版 ExcelIO 在
+ * 为什么不用 ExcelIO 保存：评估版 ExcelIO 在
  * `save()` 时会往工作簿**首位插入一张可见的 “Evaluation Version” 水印表**；后端
  * `ExcelReader#findDataSheet` 取"第一个非 `_` 前缀且未隐藏的表" —— 于是它读的是水印表，
  * 列映射（来自 `_meta`）虽对，数据却变成水印文本三行，导入/预检查结果全是垃圾行。

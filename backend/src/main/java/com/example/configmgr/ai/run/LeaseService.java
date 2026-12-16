@@ -33,12 +33,12 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
 /**
- * 带 epoch 的 Redis 租约（B23L1 批②a / 设计稿 §2.2）——B3 续跑权 fencing 与 L1 资源互斥的<b>共同原语</b>。
+ * 带 epoch 的 Redis 租约（设计稿 §2.2）——B3 续跑权 fencing 与 L1 资源互斥的<b>共同原语</b>。
  *
  * <h2>语义</h2>
  * <ul>
  * <li><b>值 = {@code <epoch>|<owner>}</b>：号来自<b>与租约键同槽</b>的计数器
- * （{@code ai:lease:epoch:{run:<runId>}}，见 {@link #EPOCH_PREFIX} / {@link #epochKeyFor}），
+ * （{@code ai:lease:epoch:{<tenantId>:<userId>:run:<runId>}}，见 {@link #EPOCH_PREFIX} / {@link #epochKeyFor}），
  * {@code INCR} 与 {@code SET} 在<b>同一条 Lua</b> 里完成 —— 号与占用必然同序
  * （取号若在脚本外，迟到者可能用比 fence 更小的号占住租约 ⇒ 这一轮永久 500、无自愈）。
  * 号跨进程单调由 Redis 的 {@code INCR} 保证，不依赖墙钟，也不依赖任何"每族一个号"的假设
@@ -93,7 +93,7 @@ import java.util.function.BooleanSupplier;
  * owner（L1 资源互斥按<b>任务/作业</b>记主，同一实例内两个不同的业务持有者必须能区分）。
  * 进程内视图与续租表按 {@code key + "\0" + owner} 记账 —— 同一个 Redis 键上，<b>不同 owner 是不同租约</b>
  * （后者 OCCUPIED / {@link AcquireOutcome#HELD_ELSEWHERE}），同一个 owner 才是重入。
- * owner 缺省的旧方法全部等价于 {@code owner = instanceId}，批②的语义与用例<b>零变化</b>。
+ * owner 缺省的旧方法全部等价于 {@code owner = instanceId}，语义不变。
  */
 @Slf4j
 @Component
@@ -107,14 +107,14 @@ public class LeaseService {
      * 所以"取号在脚本外"留下的乱序窗口对它们无害。
      * 带 tag 的租约（run 租约）改用 {@link #EPOCH_PREFIX} 下与租约键<b>同槽</b>的计数器。
      *
-     * <p>留着它是为了运维可观测（一眼看到"总发放量"）与兼容既有诊断；它<b>不许</b>再被当作
+     * <p>它用于运维可观测（一眼看到"总发放量"）；<b>不许</b>再被当作
      * fencing 的号源 —— 号一旦与 fence 不同槽/不同源，就会出现"晚到者号更小"的卡死。
      */
     public static final String EPOCH_KEY = "ai:lease:epoch";
 
     /**
      * <b>per-slot</b> 取号键前缀：{@code ai:lease:epoch:{<t>:<u>:run:<runId>}}
-     * （键名由租约键的 hash tag 推导 ⇒ 身份自动进键；legacy 形 {@code {run:<runId>}} 同样适用）。
+     * （键名由租约键的 hash tag 推导 ⇒ 身份自动进键）。
      *
      * <p>键名 = 本前缀 + 租约键里的 hash tag ⇒ 与租约键<b>同槽</b>（Cluster 下才能放进同一条
      * {@code EVAL}），于是 {@code INCR} 与 {@code SET} 回到<b>同一个原子步</b>：号与占用必然同序，
@@ -166,7 +166,7 @@ public class LeaseService {
      *
      * @param KEYS[1] 租约键
      * @param KEYS[2] 与 KEYS[1] 同槽的计数器键
-     * @param KEYS[3] 与 KEYS[1] 同槽的 fence 键（{@code ai:fence:run:{run:<runId>}}）
+     * @param KEYS[3] 与 KEYS[1] 同槽的 fence 键（{@code ai:fence:run:{<tenantId>:<userId>:run:<runId>}}）
      * @param ARGV[1] owner
      * @param ARGV[2] 租约 TTL（毫秒）
      * @param ARGV[3] 计数器 TTL（毫秒；与 fence 同寿，见 {@code RunStore} 的续期面）
@@ -734,7 +734,7 @@ public class LeaseService {
     /**
      * 抢租，<b>带上该租约的 fence 键</b>（run 租约的唯一生产入口）：三键同槽原子自愈。
      *
-     * <p>fence 键必须与租约键<b>同槽</b>（同一 {@code {run:<runId>}} tag），否则脚本本身就是 CROSSSLOT。
+     * <p>fence 键必须与租约键<b>同槽</b>（同一 {@code {<tenantId>:<userId>:run:<runId>}} tag），否则脚本本身就是 CROSSSLOT。
      * <b>fence 必填</b>：run 租约没有"无 fence"形态；资源锁（无 fence）走
      * {@link #acquire(String, Duration, String)} 的全局 token 口径。
      */
@@ -1401,8 +1401,8 @@ public class LeaseService {
     /**
      * 停掉该 key 上的续租任务（未在续租则无操作）。
      *
-     * <p>批③a 起续租任务按 {@code (key, owner)} 登记，本方法按<b>裸键</b>停掉该键上的<b>全部</b>
-     * owner（对外语义与批②一致：调用方只认键）；只停某一个 owner 用 {@link #stopDriving(String, String)}。
+     * <p>续租任务按 {@code (key, owner)} 登记，本方法按<b>裸键</b>停掉该键上的<b>全部</b>
+     * owner（调用方只认键）；只停某一个 owner 用 {@link #stopDriving(String, String)}。
      */
     public void stopDriving(String key) {
         if (key == null) {
@@ -1523,8 +1523,8 @@ public class LeaseService {
     /**
      * 只读探针：该键上此刻是否有租约（不判 owner、不取号、不取租约）。
      *
-     * <p>给"这个业务对象上还有没有动作在进行"这类<b>对账</b>问题用（B23L1 批③b 的
-     * {@code ToolUnknownReconciler} 第三跳）：对账只关心"有没有锁"，不关心是谁的 ——
+     * <p>给"这个业务对象上还有没有动作在进行"这类<b>对账</b>问题用
+     * （{@code ToolUnknownReconciler} 第三跳）：对账只关心"有没有锁"，不关心是谁的 ——
      * 判 owner 需要知道"期望的主人是谁"，而 UNKNOWN 场景里恰恰连主人都不可知。
      *
      * <p>设施不可用时返回 false（与"没有锁"同形）：对账的结论本来就是 UNKNOWN，
@@ -1644,7 +1644,7 @@ public class LeaseService {
      * 与租约键<b>同槽</b>的取号键（{@link #EPOCH_PREFIX} + 租约键的 hash tag）；键上没有 tag 时返回 null。
      *
      * <p>hash tag 规则按 Redis 规范：第一个 {@code {} 与其后的第一个 {@code }} 之间非空才算 tag。
-     * 例：{@code ai:lease:run:{run:abc}} ⇒ {@code ai:lease:epoch:{run:abc}}（同槽）；
+     * 例：{@code ai:lease:run:{1:101:run:abc}} ⇒ {@code ai:lease:epoch:{1:101:run:abc}}（同槽）；
      * {@code ai:lock:task:7} ⇒ null（无 tag ⇒ 走全局计数器）。
      *
      * <p>共享同一 tag 的一族键共用一台计数器：run 的 12 个键同 tag，于是"这一轮发过哪些号"
@@ -1656,7 +1656,7 @@ public class LeaseService {
     }
 
     /**
-     * 键的 hash tag（<b>含花括号</b>，如 {@code {run:abc}}）；无 tag 返回 null。
+     * 键的 hash tag（<b>含花括号</b>，如 {@code {1:101:run:abc}}）；无 tag 返回 null。
      *
      * <p>规则按 Redis 规范：第一个 {@code {} 与其后的第一个 {@code }} 之间非空才算 tag。
      * 本类只用它做两件事：推导同槽的计数器键（{@link #epochKeyFor}）、以及校验 fence 与租约键

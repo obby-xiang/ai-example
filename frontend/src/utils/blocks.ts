@@ -1,15 +1,14 @@
 /**
- * 对话时序包 批4④（A5'）→ R-154 #13+14（用户直裁「彻底拆除」组壳）：消息段的**块分派**纯函数 —— `groupParts`。
+ * 消息段的**块分派**纯函数 —— `groupParts`。
  *
- * R-154 改判后口径（裁决依据 = 用户直裁，非调研建议）：
- * - **组壳彻底拆除**：每个 reasoning / tool 段独立成一个 Block（恒 1 段，不再相邻合并成组）；
- *   原「相邻连续 activity 合成组」「requiresAction 独立成组」特判随之退役（每段天然独立）；
+ * 口径：
+ * - 每个 reasoning / tool 段独立成一个 Block（恒 1 段，不相邻合并成组）；
  * - 相邻 `text` 段合并为同一份 Markdown 源（跨段围栏完整解析）；空正文段不渲染、不成块；
- * - `blockId` 取成员业务稳定 id（toolCallId / `reasoning-${seg}`），禁数组下标（D5），
- *   并加消息命名空间前缀 `${messageId}:`（F1：seg 逐消息自 0 起，跨消息会撞 id 致 expandedBlocks 串味）。
+ * - `blockId` 取成员业务稳定 id（toolCallId / `reasoning-${seg}`），禁数组下标，
+ *   并加消息命名空间前缀 `${messageId}:`（seg 逐消息自 0 起，跨消息会撞 id 致 expandedBlocks 串味）。
  *
  * 本文件**不依赖 store**（纯函数层，循 utils/parts.ts 分层自述）；展开态三态判定在
- * {@link isBlockExpanded}，用户触碰记录存 store 的 `expandedBlocks`（D4：会话内内存态）。
+ * {@link isBlockExpanded}，用户触碰记录存 store 的 `expandedBlocks`（会话内内存态）。
  */
 import {isEmpty, isFinite, isNil, isObjectLike, last, trim} from 'lodash'
 import {GENERATIVE_FORM_TOOL, type MessagePart, type ReasoningPart, type ToolPart, type ToolRunStatus} from '@/types/ai'
@@ -816,9 +815,15 @@ function formReadOnlyState(part: ToolPart): ReadOnlyState {
 }
 
 function decisionReadOnlyState(part: ToolPart): ReadOnlyState | null {
-    if (part.decision === 'approved') return 'approved'
-    if (part.decision === 'rejected') return 'rejected'
-    if (part.decision === 'cancel') return 'cancelled'
+    if (part.decision === 'approved') {
+        return 'approved'
+    }
+    if (part.decision === 'rejected') {
+        return 'rejected'
+    }
+    if (part.decision === 'cancel') {
+        return 'cancelled'
+    }
     return null
 }
 
@@ -921,9 +926,15 @@ const READ_ONLY_LABEL_KEY: Record<ReadOnlyState, string> = {
 function readOnlyLabelKeyOf(part: ToolPart, state: ReadOnlyState): string {
     if (cardTypeOf(part) === 'form') {
         // 导出筛选卡没有独立"提交审核"步骤：用户点取消/拒绝即一次撤销，按取消呈现而非"提交未通过"。
-        if (exportFilterPendingOf(part) !== null && state === 'rejected') return 'ai.card.status.cancelled'
-        if (state === 'failed') return 'ai.card.readonly.formFailed'
-        if (state === 'rejected') return 'ai.card.status.submissionRejected'
+        if (exportFilterPendingOf(part) !== null && state === 'rejected') {
+            return 'ai.card.status.cancelled'
+        }
+        if (state === 'failed') {
+            return 'ai.card.readonly.formFailed'
+        }
+        if (state === 'rejected') {
+            return 'ai.card.status.submissionRejected'
+        }
     }
     return READ_ONLY_LABEL_KEY[state]
 }

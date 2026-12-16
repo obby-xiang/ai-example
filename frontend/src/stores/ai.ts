@@ -1172,13 +1172,12 @@ function waitForStopSettlement(): Promise<void> {
 }
 
 /**
- * M08-R2（真机 40793937300）：同一 runId 的**续流驱动**预算 —— 一次 SSE 生命周期
- * （一次 `aiApi.reattachRun` 调用，其内部已自带 4 次退避重连，即原预算）。
+ * 同一 runId 的**续流驱动**预算 —— 一次 SSE 生命周期
+ * （一次 `aiApi.reattachRun` 调用，其内部已自带 4 次退避重连）。
  *
- * <p>为什么按"生命周期"而不是按"连接"计：连接一断就清登记（上一版的做法）会让另一个恢复
- * 入口下一拍再建一条，两条驱动各烧一份内部重试预算 —— 真机上同一 runId 出现 `?lastSeq=0`
- * 与无 query 各 5 次交替（5 = 1 次建连 + 4 次重连，两份预算 = 10）。现在所有权与预算都按
- * runId 固化到"驱动"上：连接存活、退避、重连都是同一个驱动；只有终态 / 停止 / 换会话 /
+ * <p>为什么按"生命周期"而不是按"连接"计：连接一断就清登记会让另一个恢复入口下一拍
+ * 再建一条，两条驱动各烧一份内部重试预算。所有权与预算都按 runId 固化到"驱动"上：
+ * 连接存活、退避、重连都是同一个驱动；只有终态 / 停止 / 换会话 /
  * 显式动作（决策、用户重试）才释放或重置，连接结束本身不算放弃这一轮。
  */
 export const RUN_STREAM_DRIVE_BUDGET = 1
@@ -1483,15 +1482,13 @@ function isUnknownOutcomeError(error: ApiError): boolean {
 }
 
 /**
- * ── RC-4：复制页签会话隔离（三层握手，**替换** R-166 口径⑤的 navigation type 判据）─────────
+ * ── RC-4：复制页签会话隔离（三层握手）─────────
  *
- * <h3>为什么换判据</h3>
- * R-166 用 `performance.getEntriesByType('navigation')[0].type` 判页签旅程：`navigate` 判
- * "新页签 / 复制页签 / 手输地址"、`reload` 与 `back_forward` 判"同一页签"。真机实测
- * **复制页签 = `back_forward`**（浏览器按历史恢复复制）⇒ 判据整个作废：复制页签会连
- * `sessionStorage` 一起继承，两页签共写同一后端会话，正是本项要修的场景。
+ * <h3>为什么不用 navigation type 判据</h3>
+ * `performance.getEntriesByType('navigation')[0].type` 不能区分复制页签：浏览器按历史恢复复制页签时
+ * 类型为 `back_forward`，且复制页签会连 `sessionStorage` 一起继承，两页签共写同一后端会话。
  *
- * <h3>三层握手（业界口径）</h3>
+ * <h3>三层握手</h3>
  * ① **pageId**：每页签一个 `crypto.randomUUID()` 存 `sessionStorage`（`ai-tab-page-id`）——
  *    本页签身份，随刷新保持；复制页签会继承原值，故**判为复制品时轮换**。
  * ② **Web Locks 探活**（决定性判据）：`navigator.locks.request('ai-session-<sessionId>',
@@ -1520,8 +1517,7 @@ function isUnknownOutcomeError(error: ApiError): boolean {
  * 恢复后做一次**有界重认领**：锁仍归我 ⇒ 重播 `claim`；锁已归别人 ⇒ 角色降级为 'duplicate'，
  * 但不清会话（清屏在 bfcache 恢复时是灾难），也不再自认 owner（不双广播）。
  *
- * 环境不支持 Web Locks（旧浏览器 / jsdom）⇒ 判 'unsupported'，按**恢复**处理（保守：不丢现场，
- * 与 R-166 时代"读不到导航条目按恢复"同一兜底方向）。
+ * 环境不支持 Web Locks（旧浏览器 / jsdom）⇒ 判 'unsupported'，按**恢复**处理（保守：不丢现场）。
  */
 
 /** 本页签 pageId 的 sessionStorage 键（RC-4 ①）。 */
@@ -2047,7 +2043,7 @@ function bindOwnershipLifecycle(): void {
             return
         }
         ownershipHidden = true
-        if ((event as PageTransitionEvent).persisted === true) {
+        if (Object.is((event as PageTransitionEvent).persisted, true)) {
             return
         }
         const sid = ownedSessionId
@@ -2122,8 +2118,8 @@ function clearDuplicatedTabStorage(identity: AiIdentity | null): void {
  * <p>**选定身份后**只读该身份的会话键，缺失即返回 ''（等 `ensureSession()` 向后端发号）。
  * 前端不存在任何"本地造会话号"的分支 —— 无身份时也返回 ''；「空 id 不发请求」是引导门的第一条。
  *
- * RC-4：**不再**用导航类型判"新页签 / 复制页签"（真机复制页签 = `back_forward`，判据作废）——
- * 存量 id 一律先按**恢复**取用，是否复制品由 {@link resolveTabOwnership} 在面板挂载后用
+ * RC-4：**不用**导航类型判"新页签 / 复制页签"（复制页签会继承 `sessionStorage`，且导航类型为
+ * `back_forward`）—— 存量 id 一律先按**恢复**取用，是否复制品由 {@link resolveTabOwnership} 在面板挂载后用
  * Web Locks 判定，判为复制品再就地换新 id（见 store 的 `ensureTabOwnership`）。
  */
 function initSessionId(): string {
@@ -3185,7 +3181,7 @@ function mergeMessageOutcomeFacts(target: ChatMessage, member: ChatMessage, pref
         target.recoveryGap = true
         target.recoveryGapReason = 'archive-window'
     }
-    if (memberIsAuthority && member.done === true) {
+    if (memberIsAuthority && Object.is(member.done, true)) {
         if (member.interrupted === true) {
             target.interrupted = true
             if (member.interruptedReason !== undefined) {
@@ -3353,7 +3349,7 @@ function seedReasoningLocalAnchors(messages: ChatMessage[], savedAtMs: unknown):
  * <p>
  * 历史侧的用户消息是后端 `InputSanitizer` 的产物 —— NFKC 折叠（全角标点/兼容字符 → 规范形态）
  * 后再落 ChatMemory；镜像侧是用户原文。逐字比原文时两边永远不等（`，` vs `,`），同一句提问就会
- * 在刷新后被补成两条气泡（真机 R2：4 气泡变 5、两条 head 只差标点）。
+ * 在刷新后被补成两条气泡（两条 head 只差标点）。
  *
  * <p>
  * 这里复刻后端的同一把尺：NFKC + 剥离不可见/控制字符（保留换行与制表，同 `stripInvisible`
@@ -3775,10 +3771,10 @@ function copyMirrorOutcomeMarkers(target: ChatMessage, tail: ChatMessage): void 
         target.transcriptDegraded = true
         target.unconfirmed = false
         clearTranscriptErrorPresentation(target)
-        if (target.errorCard == null && tail.errorCard != null && !isTranscriptErrorCode(tail.errorCard.baseCode)) {
+        if (isNil(target.errorCard) && tail.errorCard != null && !isTranscriptErrorCode(tail.errorCard.baseCode)) {
             target.errorCard = tail.errorCard
         }
-        if (target.code == null && tail.code != null && !isTranscriptErrorCode(tail.code)) {
+        if (isNil(target.code) && tail.code != null && !isTranscriptErrorCode(tail.code)) {
             target.code = tail.code
         }
         if (tail.recoveryGap === true) {
@@ -4100,7 +4096,7 @@ function hasMirrorPartLocalFacts(mirrorPart: ToolPart, targetPart: ToolPart | un
  * 抹掉（#6）。已决段上的残留草稿同样按本地事实处理：合并按状态序 target-wins，不会覆盖权威值。
  */
 function hasHistoryCoveredMirrorRound(target: ChatMessage, mirror: ChatMessage): boolean {
-    if (target.done !== true || target.streaming) {
+    if (!Object.is(target.done, true) || target.streaming) {
         return false
     }
     const toolParts = new Map<string, ToolPart>()
@@ -4741,8 +4737,8 @@ function issueSelectionSyncFence(
     selectionSyncFences.set(key, generation)
     if (selectionSyncFences.size > SELECTION_SYNC_FENCE_LIMIT) {
         const oldest = selectionSyncFences.keys().next()
-        if (oldest.done !== true) {
-            selectionSyncFences.delete(oldest.value)
+        if (!Object.is(oldest.done, true)) {
+            selectionSyncFences.delete(oldest.value!)
         }
     }
     return {key, generation}
@@ -5576,7 +5572,7 @@ export const useAiStore = defineStore('ai', {
                     // R4：**挂起态也是在途** —— B1「挂起即断」把挂起轮写成
                     // `loading=false && suspended=true`（收流了，但这一轮还在等人决策）。只看 loading 会把
                     // "还在等决策的一轮"标成不在途，刷新后 `mergeMirrorInFlightRound` 首行直接返回，
-                    // 只存在于镜像里的同段正文与已执行卡全丢（真机：5 张卡只剩一张重建的确认卡）。
+                    // 只存在于镜像里的同段正文与已执行卡全丢。
                     // 已停止的轮**不算在途**：停止是终态决定，镜像不得把宿主标成"还要续收"（问题3/8）。
                     // 断流是"这一轮还没有终态"的消息级事实：`send` 的收尾会先把 loading 复位、再落
                     // interrupted，若只看 loading，镜像会把断流轮的半截回答标成"不在途"，刷新后被历史
@@ -6157,15 +6153,15 @@ export const useAiStore = defineStore('ai', {
                 && mirrorUser !== null && historyUser !== null
                 && normalizeUserText(messageText(mirrorUser)) === normalizeUserText(messageText(historyUser))
                 && messageText(mirrorTail) === messageText(tail)
-            const completedNormally = tail.done === true
+            const completedNormally = Object.is(tail.done, true)
                 && typeof mirrorLastRunId === 'string'
                 && (tail.runId === mirrorLastRunId || sameRoundWithoutRunId)
                 && tail.stopped !== true
                 && tail.interrupted !== true
                 && tail.unconfirmed !== true
                 && tail.recoveryGap !== true
-                && tail.errorCard == null
-                && tail.code == null
+                && isNil(tail.errorCard)
+                && isNil(tail.code)
             this.followupReady = completedNormally
                 && !this.stopped
                 && !this.loading
@@ -6510,7 +6506,7 @@ export const useAiStore = defineStore('ai', {
                 const blankReasoning = typeof item.reasoningContent !== 'string'
                     || isBlankText(item.reasoningContent)
                 if (calls.length === 0 && isBlankText(item.text) && blankReasoning
-                    && message.errorCard == null && message.code == null && message.transcriptDegraded !== true) {
+                    && isNil(message.errorCard) && isNil(message.code) && message.transcriptDegraded !== true) {
                     continue // 空白条目仅丢弃，不额外断开同 run 合并窗
                 }
                 const previous = last(group)
@@ -7528,7 +7524,7 @@ export const useAiStore = defineStore('ai', {
                 ? this.messages.find((item) => item.id === hostMessageId) ?? null
                 : this.findInFlightHost()
             return host !== null && host.parts.some(
-                (part) => part.kind === 'tool' && part.requiresAction === true
+                (part) => part.kind === 'tool' && Object.is(part.requiresAction, true)
             )
         },
 
@@ -8407,7 +8403,7 @@ export const useAiStore = defineStore('ai', {
         /**
          * M08-R2：占用该 run 的续流驱动权（返回驱动令牌；null = 已有驱动在跑或预算已用尽）。
          *
-         * <p>预算**跨连接**累计并共用：两个恢复入口不再各烧一份（真机交替重开就是两份预算）。
+         * <p>预算**跨连接**累计并共用：两个恢复入口不再各烧一份。
          * 被拒绝的入口什么都不做 —— 现场由持有者负责，旁观者不得改写 `loading` / `suspended`。
          */
         acquireRunStreamDrive(runId: string): number | null {
@@ -8608,7 +8604,7 @@ export const useAiStore = defineStore('ai', {
             requestGeneration: number
         ): void {
             const current = preloaded.current
-            if (!current?.found || current.awaitingExternal !== true) {
+            if (!current?.found || !Object.is(current.awaitingExternal, true)) {
                 return
             }
             if (this.stopped || this.clientRequestStopped || this.loading
@@ -8740,7 +8736,7 @@ export const useAiStore = defineStore('ai', {
                 const validated = validateUploadArgs(args)
                 if (validated.ok) {
                     const target = resolveUploadRegion(validated.value.ref)
-                    const status: ActiveUploadHandoff['status'] = target && target.region.root.isConnected === true
+                    const status: ActiveUploadHandoff['status'] = target && Object.is(target.region.root.isConnected, true)
                         ? 'waiting'
                         : 'missing'
                     this.activeUploadHandoff = {
@@ -9665,13 +9661,12 @@ export const useAiStore = defineStore('ai', {
          * 静默接管一个既有轮：复用宿主消息，只续收差量，不清空后全量回放。
          *
          * <p>
-         * 旧形态是「一键重挂」：新建一条助手消息 + 永久占位文案「（正在重挂进行中的轮次…）」+
-         * 顶部横幅 + 带 runId 的提示。批G 起这条路只剩一个调用方 —— 刷新恢复（G2），
-         * 用户看不到"重挂"这个概念：宿主是镜像里那条还没收尾的助手消息，首帧直接续写它。
+         * 这条路只有刷新恢复一个调用方：用户看不到"重挂"这个概念，宿主是镜像里那条还没收尾的
+         * 助手消息，首帧直接续写它。
          *
          * <p>
          * `runId` 参数做**类型防御**：UI 侧若把点击事件当参数传进来（形如 `[object PointerEvent]`），
-         * 会把 reattach 打到 404 上（S4.4c E6 实测发现的缺陷），故非字符串一律忽略。
+         * 会把 reattach 打到 404 上，故非字符串一律忽略。
          *
          * DC-14 T6：带上该 runId 已收到的最大帧序号（`options.lastSeq` 优先），服务端只补发
          * `seq > lastSeq` 的增量；缺锚点的旧镜像保留现状并显式标记完整性未知。
@@ -9979,7 +9974,7 @@ export const useAiStore = defineStore('ai', {
             if (!part || part.name !== 'start_export' || !Array.isArray(part.exportFilterDraft)) {
                 return
             }
-            if (part.decision !== 'approved' || part.status !== 'running' || part.requiresAction !== false) {
+            if (part.decision !== 'approved' || part.status !== 'running' || !Object.is(part.requiresAction, false)) {
                 return
             }
             const args = parseToolArgs(part.args)
@@ -10231,7 +10226,7 @@ export const useAiStore = defineStore('ai', {
             const hasPendingPart = this.messages.some((message) => message.parts.some(
                 (part): boolean => part.kind === 'tool'
                     && part.toolCallId !== toolCallId
-                    && part.requiresAction === true
+                    && Object.is(part.requiresAction, true)
                     && part.status === 'pending'
                     && (part.kind2 === 'CONFIRM' || part.kind2 === 'FRONTEND')
             ))
@@ -11332,7 +11327,7 @@ export const useAiStore = defineStore('ai', {
             // A09：ref 缺省的交接同样要按区域声明的 uploadEntry 回落 —— 否则卡面刚转 waiting，
             // 用户点下去却在这里被判成"没有入口"（同一缺陷的第二道否决）。
             const region = resolveUploadRegion(receivingHandoff.ref)?.region ?? null
-            if (region === null || region.root.isConnected !== true) {
+            if (region === null || !Object.is(region.root.isConnected, true)) {
                 await this.finishUploadHandoff(receivingHandoff, 'failed', UPLOAD_NO_REGION_TEXT(), false)
                 return
             }
@@ -11419,7 +11414,7 @@ export const useAiStore = defineStore('ai', {
                 return 'unsupported'
             }
             const target = resolveUploadRegion(handoff.ref)
-            if (!target || target.region.root.isConnected !== true) {
+            if (!target || !Object.is(target.region.root.isConnected, true)) {
                 return 'missing'
             }
             return target.region.readOnly?.() === true ? 'missing' : 'waiting'
@@ -11435,7 +11430,7 @@ export const useAiStore = defineStore('ai', {
                 return
             }
             const target = resolveUploadRegion(validated.value.ref)
-            const status: ActiveUploadHandoff['status'] = target && target.region.root.isConnected === true
+            const status: ActiveUploadHandoff['status'] = target && Object.is(target.region.root.isConnected, true)
                 ? 'waiting'
                 : 'missing'
             this.activeUploadHandoff = {
@@ -14007,8 +14002,8 @@ export const useAiStore = defineStore('ai', {
              *
              * <p>为什么必须拦：`stop()` 已把本轮助手消息 `done=true` 封口并就地收敛（工具段 → cancelled），
              * 但宿主的唯一解析口 `currentAssistantMessage()` 是"找最后一条 `!done` 的助手消息，
-             * 找不到就 **append 一条新的**" —— 于是停止后迟到的 `delta` 会写进一条**全新的空气泡**
-             * （实测 messages 2 → 3 条），迟到的 `tool_start` 会新建工具卡，并继续写镜像。
+             * 找不到就 **append 一条新的**" —— 于是停止后迟到的 `delta` 会写进一条**全新的空气泡**，
+             * 迟到的 `tool_start` 会新建工具卡，并继续写镜像。
              *
              * <p>闸门必须放在**宿主解析之前**：一旦先解析，空气泡已经被 append 出来，再丢帧也回不去了。
              * 终态帧仍放行（abort 竞态下 `done(cancelled)` 可能已经到达，轮次级收口需要它）。
@@ -14035,7 +14030,7 @@ export const useAiStore = defineStore('ai', {
             /**
              * P-11 宿主解析（停止轮）：放行的终态帧同样**不得新建空气泡** —— `stop()` 已把本轮宿主
              * 封口（`done=true`），若仍走 `currentAssistantMessage()` 的"找不到 `!done` 就 append"
-             * 分支，`done(cancelled)` 一到屏上就凭空多一条空消息（实测 messages 2 → 3）。停止轮只认
+             * 分支，`done(cancelled)` 一到屏上就凭空多一条空消息。停止轮只认
              * 已存在的助手消息（优先本轮宿主），一条都没有就整帧丢弃 —— 轮次级收口 `stop()` 早已做完。
              */
             const sealedRoundHost = (): ChatMessage | null =>

@@ -11,7 +11,7 @@
  * 与规格书 §3 的差异（核对结论）：规格书按简写列了 `tool_call`，
  * 后端实际是 **两帧**：`tool_start`（工具开始执行）与 `tool_result`（执行结束），
  * 另有 `confirm_decision` / `frontend_tool_request` / `frontend_tool_result` / `retry`。
- * 本文件按后端实测帧集定义。
+ * 本文件按后端帧集定义。
  */
 
 import { isNil, isObjectLike } from 'lodash'

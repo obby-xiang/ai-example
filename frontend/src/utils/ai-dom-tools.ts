@@ -206,7 +206,7 @@ function shouldReduceMotion(): boolean {
         return false
     }
     try {
-        return media.call(window, '(prefers-reduced-motion: reduce)').matches === true
+        return Object.is(media.call(window, '(prefers-reduced-motion: reduce)').matches, true)
     } catch (error) {
         logCaughtError(error, 'utils/ai-dom-tools.ts:281')
         return false
@@ -320,14 +320,14 @@ function roleOf(el: HTMLElement): UiRole | null {
 }
 
 function stateOf(el: HTMLElement, role: UiRole): string {
-    const disabled = (el as HTMLButtonElement).disabled === true
+    const disabled = Object.is((el as HTMLButtonElement).disabled, true)
         || el.getAttribute('aria-disabled') === 'true'
         || el.hasAttribute('disabled')
     if (disabled) {
         return 'disabled'
     }
     if (role === 'toggle') {
-        const checked = (el as HTMLInputElement).checked === true
+        const checked = Object.is((el as HTMLInputElement).checked, true)
             || el.getAttribute('aria-checked') === 'true'
             || el.getAttribute('aria-pressed') === 'true'
         return checked ? 'checked' : 'unchecked'
@@ -409,7 +409,7 @@ function parentAcrossShadow(node: HTMLElement): HTMLElement | null {
  * 只用几何判据会在单测里把所有控件判成隐藏。
  */
 export function isElementVisibleForAi(el: HTMLElement): boolean {
-    if (el.isConnected !== true) {
+    if (!Object.is(el.isConnected, true)) {
         return false
     }
     let node: HTMLElement | null = el
@@ -441,7 +441,7 @@ export function isElementVisibleForAi(el: HTMLElement): boolean {
     const check = (el as unknown as { checkVisibility?: () => boolean }).checkVisibility
     if (typeof check === 'function') {
         try {
-            if (check.call(el) === false) {
+            if (Object.is(check.call(el), false)) {
                 return false
             }
         } catch (error) {
@@ -552,21 +552,35 @@ function parseSnapshotKinds(raw: unknown): SnapshotParse<readonly UiRole[]> {
 }
 
 function parseSnapshotText(raw: unknown): SnapshotParse<boolean> {
-    if (isNil(raw)) return {ok: true, value: false}
-    if (typeof raw === 'boolean') return {ok: true, value: raw}
-    if (raw === 'true' || raw === 'false') return {ok: true, value: raw === 'true'}
+    if (isNil(raw)) {
+        return {ok: true, value: false}
+    }
+    if (typeof raw === 'boolean') {
+        return {ok: true, value: raw}
+    }
+    if (raw === 'true' || raw === 'false') {
+        return {ok: true, value: raw === 'true'}
+    }
     return {ok: false, reason: `text 必须是布尔值（收到 ${String(raw)}）。`}
 }
 
 function parseSnapshotArgs(args: Record<string, unknown>): SnapshotParse<SnapshotArgs> {
     const limit = parseSnapshotLimit(args.limit)
-    if (!limit.ok) return limit
+    if (!limit.ok) {
+        return limit
+    }
     const regions = parseSnapshotRegions(args.regions)
-    if (!regions.ok) return regions
+    if (!regions.ok) {
+        return regions
+    }
     const kinds = parseSnapshotKinds(args.kinds)
-    if (!kinds.ok) return kinds
+    if (!kinds.ok) {
+        return kinds
+    }
     const text = parseSnapshotText(args.text)
-    if (!text.ok) return text
+    if (!text.ok) {
+        return text
+    }
     return {
         ok: true,
         value: {
@@ -617,7 +631,7 @@ export function aiSnapshot(args: Record<string, unknown> = {}): UiToolOutcome {
             // 不能因为"没展示"就把 deny 误报成"未快照"）。
             seenRefs.add(ref)
             rememberAiRef(ref, el, region.id)
-            if (isBuiltinDenied(el) || el.isConnected !== true) {
+            if (isBuiltinDenied(el) || !Object.is(el.isConnected, true)) {
                 continue
             }
             const role = roleOf(el)
@@ -724,7 +738,7 @@ export function collectRegionText(regionList: readonly AiRegion[]): UiTextSectio
     }
 
     for (const region of regionList) {
-        if (region.root.isConnected !== true) {
+        if (!Object.is(region.root.isConnected, true)) {
             continue
         }
         walkRegionText(region.root, push)
@@ -1014,7 +1028,7 @@ function checkFences(
     if (hit.region.needsTask && ctx.taskId === null) {
         return {ok: false, outcome: fail('当前没有进行中的任务，该控件需要绑定任务后使用。')}
     }
-    if (hit.region.root.isConnected !== true
+    if (!Object.is(hit.region.root.isConnected, true)
         || (typeof document !== 'undefined' && hit.region.root.ownerDocument !== document)) {
         return {ok: false, outcome: fail(`控件所在区域已卸载，${verb} 未执行。ref=${ref}`)}
     }
@@ -1029,7 +1043,7 @@ function checkFences(
             outcome: fail(`界面已变化（epoch 不匹配：当前 ${currentAiEpoch()}，调用时 ${epoch}），请核对后再操作。`)
         }
     }
-    if (hit.el.isConnected !== true) {
+    if (!Object.is(hit.el.isConnected, true)) {
         return {ok: false, outcome: fail(`元素已不在页面上（可能已被卸载）。ref=${ref}`)}
     }
     if (hit.el.getAttribute('data-ai-ref') !== ref || !isWithinRegion(hit.el, hit.region.root)) {

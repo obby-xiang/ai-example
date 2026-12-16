@@ -55,7 +55,7 @@ export function createPollingController(options: PollingControllerOptions): Poll
   let dirty = false
   let listening = false
 
-  const isHidden = (): boolean => typeof document !== 'undefined' && document.hidden === true
+  const isHidden = (): boolean => typeof document !== 'undefined' && Object.is(document.hidden, true)
 
   function clearTimer(): void {
     if (timer !== null) {

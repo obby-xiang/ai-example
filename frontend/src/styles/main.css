@@ -1,8 +1,5 @@
-/* R-165 S5c：AI 面板样式已全量 Tailwind 化 —— 原 `@import './ai-chat.css'`（362 行手写，
-   含 .md-body 排版族 / 三个 keyframes / EP 覆写块）随文件一并拆除：
-   - v-html 正文族改由渲染层逐标签注入工具类（utils/markdown.ts，写在 .ts 源码即被 content 扫描），
-     故「v-html 节点不带 scope ⇒ 必须全局样式表」这条 R-163B G1 根因不再成立；
-   - 光标 / 呼吸 / 淡出 / chevron 改模板类串，三个 keyframes 落 tailwind.config.js。 */
+/* AI 面板样式使用 Tailwind 工具类与 tailwind.config.js 中的 keyframes/animation；
+   v-html 正文族由 utils/markdown.ts 逐标签注入工具类（写在 .ts 源码中，可被 content 扫描）。 */
 
 @tailwind base;
 @tailwind components;
@@ -18,8 +15,7 @@ body,
   padding: 0;
 }
 
-/* R-163C H1：preflight 关闭后全局无 box-sizing 兜底（CU 复测实测 content-box，
-   w-full + 左右 padding 外溢 20px）。补 border-box 全局兜底（demo v6 :18 同款）。 */
+/* preflight 关闭后全局无 box-sizing 兜底，w-full + 左右 padding 会外溢；统一补 border-box。 */
 *,
 *::before,
 *::after {

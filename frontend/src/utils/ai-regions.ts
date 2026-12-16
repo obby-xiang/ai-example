@@ -162,7 +162,7 @@ function assertRegionOptions(options: AiRegionOptions): void {
     if (!root || typeof root.nodeType !== 'number') {
         throw new Error(`registerAiRegion(${options.id}): root must be a DOM element`)
     }
-    if (root.isConnected !== true) {
+    if (!Object.is(root.isConnected, true)) {
         throw new Error(`registerAiRegion(${options.id}): root must be connected to the current document`)
     }
     if (typeof document !== 'undefined' && root.ownerDocument !== document) {
@@ -404,7 +404,7 @@ function auditRegionScope(
     issues: AiRegionAuditIssue[]
 ): void {
     const {region, elements} = target
-    if (region.root.isConnected !== true) {
+    if (!Object.is(region.root.isConnected, true)) {
         issues.push({
             code: 'root-detached',
             regionId: region.id,
@@ -430,7 +430,7 @@ export function auditAiRegions(targets?: readonly AiRegionAuditTarget[]): AiRegi
     const reportedDuplicate = new Set<string>()
     const scopes: readonly AiRegionAuditTarget[] = targets ?? [...regions.values()].map((region) => ({
         region,
-        elements: region.root.isConnected === true ? queryRegistered(region.root, '[data-ai-ref]') : []
+        elements: Object.is(region.root.isConnected, true) ? queryRegistered(region.root, '[data-ai-ref]') : []
     }))
     for (const target of scopes) {
         auditRegionScope(target, refOwners, reportedDuplicate, issues)

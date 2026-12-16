@@ -62,13 +62,13 @@ import java.util.concurrent.locks.LockSupport;
  * <li><b>多订阅者扇出</b>：一帧发给本轮全部订阅者 —— 首轮客户端断开重连后，
  * {@code GET /api/ai/events/{runId}} 可以挂到同一个写出器上继续收流
  * （ADR-5 补记：409 携 runId + reattach 重挂进行中轮的流）；</li>
- * <li><b>每帧同时外置</b>：帧原文进事件日志（B23L1 批① 起 = {@link FrameStore}，生产实现是
+ * <li><b>每帧同时外置</b>：帧原文进事件日志（{@link FrameStore}，生产实现是
  * Redis Stream {@code ai:xevents:<runId>}），
  * 于是"进程在挂起期死亡"不再连 SSE 时序一起丢，重挂时先回放外置帧再续接实时帧。</li>
  * </ol>
  *
  * <p>
- * <b>B23L1 批①（2026-10-21）多实例</b>：出帧 = 原子落档（{@link FrameStore#appendAndAllocateSeq}：
+ * <b>多实例</b>：出帧 = 原子落档（{@link FrameStore#appendAndAllocateSeq}：
  * 定最终号 + 追加 Stream 记录同一次 Redis 脚本，截断在号占位下完成）→
  * 本地扇出（同实例快路径）→ 锁外 {@code PUBLISH ai:wake:<runId>（仅上界 seq）}。
  * 其它实例的连接由 {@link FrameWakeListener} 收到唤醒后从事件日志补差量，
@@ -98,7 +98,7 @@ import java.util.concurrent.locks.LockSupport;
  * <p>
  * 帧类型：{@code start}（首包）→ 若干 {@code delta}/{@code tool_*}/
  * {@code retry}/{@code confirm_*}/{@code frontend_tool_*}/{@code heartbeat}/{@code suspended}/
- * {@code context}（上下文专项批①：压缩事件，仅在真发生压缩时出现）→
+ * {@code context}（压缩事件，仅在真发生压缩时出现）→
  * 恰好一个 {@code done}（正常完成或取消：{@code cancelled=true}/{@code false}）或 {@code error} 终帧。帧体是 JSON 对象且带 {@code type} 字段
  * （无名 SSE 事件 + 帧内 type），与基座 SSE 形态一致，前端不必改用 addEventListener。
  *
@@ -346,19 +346,19 @@ public class SseChatEmitter {
     private final RunStore store;
 
     /**
-     * B23L1 批①：事件日志（取号 + 落档 + 按号回读）。
+     * 事件日志（取号 + 落档 + 按号回读）。
      *
      * <p>生产装配恒为 {@link RedisFrameStore}（单/多实例同一实现）；写出器没有第二套事件日志实现。
      */
     private final FrameStore frames;
 
     /**
-     * B23L1 批①：唤醒发布面（null = 不跨实例广播：单实例/单测路径）。
+     * 唤醒发布面（null = 不跨实例广播：单实例/单测路径）。
      */
     private final FrameWakeBus wakeBus;
 
     /**
-     * B23L1 批①：唤醒订阅面（null = 不订阅；重挂仍可由事件日志回放补帧）。
+     * 唤醒订阅面（null = 不订阅；重挂仍可由事件日志回放补帧）。
      */
     private final FrameWakeListener wakeListener;
 
@@ -475,7 +475,7 @@ public class SseChatEmitter {
     private final List<Subscription> subscribers = new CopyOnWriteArrayList<>();
 
     /**
-     * B23L1 批①：<b>本实例这条写出器已处置到的最大 seq</b>（出帧在落档之后登记，回放批、唤醒补帧也会推进）。
+     * <b>本实例这条写出器已处置到的最大 seq</b>（出帧在落档之后登记，回放批、唤醒补帧也会推进）。
      *
      * <p>
      * <b>它只是 emitter 级的高水位（诊断/观测），没有任何判据读它</b> —— 重复帧的去重与唤醒补帧的
@@ -822,7 +822,7 @@ public class SseChatEmitter {
         // 全项目唯一实例：SSE 写出固定走 AiJsonUtils.OBJECT_MAPPER，不接收也不保存外部 mapper。
         this.deliveryExecutor = deliveryExecutor;
         this.queueCapacity = queueCapacity;
-        // 复审 I2：运行期 fail-fast 必须<b>独立于 AiProperties 的启动校验</b>成立 ——
+        // 运行期 fail-fast 必须<b>独立于 AiProperties 的启动校验</b>成立 ——
         // 装配方（Spring 或测试/非 Spring 路径）只要把上限配到下限以下，这里立刻失败，
         // 而不是等到某一轮正文超限时才发现"无法安全分片"（那时只能截断/空串，两者都被禁止）。
         if (maxFrameBytes < FrameSizeLimiter.MIN_FRAME_BYTES) {
@@ -927,7 +927,7 @@ public class SseChatEmitter {
         sub.emitter.onCompletion(() -> closeSubscription(sub, "lifecycle onCompletion"));
         sub.emitter.onTimeout(() -> closeSubscription(sub, "lifecycle onTimeout"));
         sub.emitter.onError(ex -> closeSubscription(sub, "lifecycle onError"));
-        // B23L1：本实例的第一个订阅者出现 ⇒ 建立该 run 的唤醒订阅（按连接，不是按实例全量）。
+        // 本实例的第一个订阅者出现 ⇒ 建立该 run 的唤醒订阅（按连接，不是按实例全量）。
         syncWakeSubscription();
         // F1：本实例不是驱动方时，这条 attach 连接在驱动侧静默阶段收不到任何帧 —— 起本地保活。
         syncAttachKeepalive();
@@ -1364,7 +1364,7 @@ public class SseChatEmitter {
         sub.liveQueued.set(0);
         sub.identityDegradedQueued.set(0);
         sub.draining.set(false);
-        // B23L1：本实例最后一个订阅者消失 ⇒ 释放该 run 的唤醒订阅（断连即 unsubscribe）。
+        // 本实例最后一个订阅者消失 ⇒ 释放该 run 的唤醒订阅（断连即 unsubscribe）。
         syncWakeSubscription();
         // F1：最后一个订阅者离开 ⇒ 停掉本地保活（否则定时器随断开的连接一直空转）。
         if (this.subscribers.isEmpty()) {
@@ -1418,7 +1418,7 @@ public class SseChatEmitter {
     }
 
     /**
-     * B23L1：唤醒订阅的生命周期 —— 有本地订阅者才订阅，最后一个断开即退订。
+     * 唤醒订阅的生命周期 —— 有本地订阅者才订阅，最后一个断开即退订。
      *
      * <p>
      * 幂等开关（{@link #wakeRegistered}）保证重复调用不重复 subscribe；
@@ -3029,7 +3029,7 @@ public class SseChatEmitter {
      * 就不再等于原文）。{@link #emit} 对本锁可重入。
      *
      * <p>
-     * <b>失败语义（复审 C1/I1）</b>：拆分器在"上限放不下骨架/单码点"时抛
+     * <b>失败语义</b>：拆分器在"上限放不下骨架/单码点"时抛
      * {@link IllegalStateException}（带 type/key/limit/originalChars），本方法<b>不吞</b>它 ——
      * 异常沿本轮既有失败面（error 帧/失败快照）收尾。装配期已由
      * {@link FrameSizeLimiter#MIN_FRAME_BYTES} 拦住坏配置，所以这是"永不静默丢字"的最后一道守卫。
@@ -3111,7 +3111,7 @@ public class SseChatEmitter {
      * （本轮收尾 / 纯思考轮）都会先收口思考段，因此<b>不存在</b>"正文段开了、思考段还开着"的形态。
      *
      * <p>
-     * <b>复审 I4</b>：CAS 关段、{@code chars} 的读取清零、{@code message_end} 的落档/扇出
+     * <b>CAS 关段</b>：{@code chars} 的读取清零、{@code message_end} 的落档/扇出
      * <b>必须同处 {@code emitLock}</b>。否则并发的 {@link #reasoningDelta} 可以落在"关段之后、
      * message_end 之前"（前端看到 end 后还有 delta）或"chars 已读、delta 还没算进 chars"
      * （{@code message_end.chars} 小于实际拼接长度）。锁与 {@link #emit} 可重入。
@@ -3159,7 +3159,7 @@ public class SseChatEmitter {
      */
     public boolean textStart() {
         // L-91：段互斥 —— 正文开始前思考段必须先闭合（前端按段分流 delta，两段不得交叠）。
-        // 复审 I4：关思考段与开正文段必须同锁，否则并发的 reasoningDelta 可以插在
+        // 关思考段与开正文段必须同锁，否则并发的 reasoningDelta 可以插在
         // message_end(reasoning) 与 message_start(text) 之间（前端看到"两段交叠"）。
         try {
             synchronized (this.emitLock) {
@@ -3181,7 +3181,7 @@ public class SseChatEmitter {
     public boolean textEnd(int chars) {
         // L-91：收尾同样先闭合思考段 —— 纯思考轮（一个字正文都没出）若只靠 textEnd 收尾，
         // 思考段会永远停在"开着"的状态（前端会看到一段永不封口的段）。
-        // 复审 I4：与 reasoningEnd 同锁，避免并发的思考 delta 落在正文收尾之后。
+        // 与 reasoningEnd 同锁，避免并发的思考 delta 落在正文收尾之后。
         try {
             synchronized (this.emitLock) {
                 reasoningEnd();
@@ -3569,7 +3569,7 @@ public class SseChatEmitter {
      * 终帧：{@code done}（带上下文计量子对象）。
      *
      * <p>
-     * <b>上下文专项批①（帧增量）</b>：{@code context} 子对象是 {@code done} 帧的<b>可选</b>键
+     * <b>帧增量</b>：{@code context} 子对象是 {@code done} 帧的<b>可选</b>键
      * {@code {usedTokens, limitTokens, percent, level, est, circuit}}，每轮都会带（帧类型集不变）。
      * 未知键由消费方按协议忽略。为 null/空时<b>不写</b>该键（"无计量设施"与"计量为 0" 必须可区分）。
      *
@@ -3594,7 +3594,7 @@ public class SseChatEmitter {
     }
 
     /**
-     * 压缩事件帧（上下文专项批①；帧类型集 15 → 16 的<b>唯一</b>新增）。
+     * 压缩事件帧（帧类型集新增的唯一帧型）。
      *
      * <p>
      * 与 {@code done.context} 的分工：{@code done.context} 是"本轮结束时的占用"（每轮一次、轻量），
@@ -5265,7 +5265,7 @@ public class SseChatEmitter {
     }
 
     /**
-     * B23L1 批①：出帧路径 —— <b>取号（FrameStore）→ 截断 → 落档（FrameStore）→ 本地扇出 → 唤醒发布</b>。
+     * 出帧路径 —— <b>取号（FrameStore）→ 截断 → 落档（FrameStore）→ 本地扇出 → 唤醒发布</b>。
      *
      * <p>
      * <b>唤醒发布的位置</b>：唤醒发布（{@code PUBLISH}）在 {@code emitLock} <b>之外</b>，
@@ -5918,14 +5918,14 @@ public class SseChatEmitter {
     }
 
     /**
-     * B23L1：收到跨实例唤醒 —— 从事件日志补差量，推给本实例该 run 的连接。
+     * 收到跨实例唤醒 —— 从事件日志补差量，推给本实例该 run 的连接。
      *
      * <p>
      * 去重口径（设计稿 §2.1 第 3 条 + F3 收口）：每个订阅者各记一个<b>已投递游标</b>
      * （{@link Subscription#wakeFloor}：回放、本地实时扇出、唤醒补帧三条路径共同推进）。
      * 读取下界取<b>所有活订阅者的最小游标</b>，而不是 emitter 级的 {@link #lastFanoutSeq} ——
      * 后者会被"另一个订阅者的回放"推进，一旦本次唤醒丢失，落后订阅者就会永久缺那一帧
-     * （独立复审 F3：无游标订阅者缺 seq=4）。取最小游标后：慢订阅者能补齐，快订阅者按自己的
+     * （无游标订阅者缺 seq=4）。取最小游标后：慢订阅者能补齐，快订阅者按自己的
      * 游标跳过已见帧，互不影响。
      *
      * <p>
@@ -7085,7 +7085,7 @@ public class SseChatEmitter {
          * <p>作用有两个：① 客户端带 {@code ?lastSeq=N} 重挂、而归档此刻没有新帧时，回放暂存 0 帧
          * ⇒ 游标仍须是 N（否则下一次唤醒把 1..N 重发一遍）；② 唤醒补帧的<b>读取下界</b>取所有活订阅者
          * 游标的<b>最小值</b>（{@link SseChatEmitter#minDeliveredSeq()}）—— 别的订阅者回放推进共享上界
-         * 不会让落后的订阅者永久缺帧（独立复审 F3）。
+         * 不会让落后的订阅者永久缺帧。
          */
         volatile long wakeFloor;
 

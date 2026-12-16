@@ -269,7 +269,7 @@ import {useI18n} from 'vue-i18n'
 /**
  * 导入配置向导（四步：上传配置 → 检查配置 → 导入配置 → 发布配置）。
  *
- * 与蓝本的关键差别（功能差异，理由见证据文档 V6）：
+ * 与蓝本的关键差别：
  * 1. **文件即接口**：后端预检查/导入/发布读取的是任务下已落盘的 UPLOAD 文件
  *    （ImportJobRunner/PrecheckJobRunner 经 ExcelReader 读盘），不是请求体里的行数组，
  *    因此在线编辑的结果必须先 `PUT /tasks/{id}/files/{defCode}` 写回（本页在离开第 1 步前自动 flush）；
@@ -488,8 +488,7 @@ const stepStatuses = computed<('' | 'error' | 'wait')[]>(() => [
  *
  * 因此"已结束"取「该类型的**最终作业**已成功」为收口判据：导入流程走完 = 最新 PUBLISH 作业 COMPLETED。
  * `publishJob` 为 null（作业未恢复 / 绑定的是导出任务）时 `=== 'COMPLETED'` 天然为 false ⇒ 仍视为进行中。
- * `currentStep` 不能当判据：`TaskService.complete()`（唯一写 `DONE` 的方法）在仓内无调用点，
- * `currentStep` 实测永不为 `DONE`。
+ * `currentStep` 不能当判据：`TaskService.complete()`（唯一写 `DONE` 的方法）在仓内无调用点。
  */
 const isReadOnly = computed(
     () =>
@@ -668,7 +667,7 @@ async function canAwaitDefinitionsReady(timeoutMs = DEFINITIONS_READY_TIMEOUT_MS
   })
   try {
     const ok = await Promise.race([defsInFlight, expired])
-    return ok === true && !isEmpty(defs.value)
+    return Object.is(ok, true) && !isEmpty(defs.value)
   } finally {
     if (timer !== null) {
       clearTimeout(timer)

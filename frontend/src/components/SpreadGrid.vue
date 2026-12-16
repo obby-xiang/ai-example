@@ -30,7 +30,7 @@ import { useI18n } from 'vue-i18n'
  * 职责边界（与后端 ExcelReader 对齐）：
  * - 视口第 0 行写表头、数据从第 1 行开始（`utils/excel.ts` 口径）——ExcelIO **不**导出
  *   colHeader 区域，后端又按表头认列，故表头必须是真实单元格（此处与 kimi 蓝本把表头
- *   写进列头区的做法不同，见证据文档 V6 差异表：功能差异，理由=后端 ExcelIO/ExcelReader 往返）；
+ *   写进列头区的做法不同，以适配后端 ExcelIO/ExcelReader 往返）；
  * - 动态校验器（ENUM 下拉/数值/日期/布尔）由 `applyColumnsToSheet` 挂到整列；
  * - 上传的 xlsx 用 ExcelIO 打开后按表头映射回字段行，读回用 `readRows`。
  *
@@ -507,7 +507,7 @@ function toWorkbookJson(): string | null {
  * xlsx 字节（PUT /tasks/{id}/files/{defCode} 的载荷）。
  *
  * 用 `buildRowsXlsxBlob` 自产 OOXML：ExcelIO 保存会插入评估版水印表，
- * 后端会把它当数据表读（见 utils/excel.ts 的说明与证据文档 V3）。
+ * 后端会把它当数据表读（见 utils/excel.ts 的说明）。
  */
 async function toXlsxBlob(): Promise<Blob> {
   if (!spreadNs) {

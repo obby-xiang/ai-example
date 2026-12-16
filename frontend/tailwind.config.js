@@ -11,9 +11,8 @@ export default {
         workspace: '#f5f7fa',
         aiPanel: '#fafbfc'
       },
-      // R-165 S5c：三个 AI 面板动画迁出 ai-chat.css（无内置工具类可组合出等价律动，
-      // animate-pulse 会丢掉 scale 段、animate-ping 会丢掉透明度停驻段 ⇒ 走 keyframes/animation）。
-      // 值逐字取自原 ai-chat.css 的 aiBlink / aiBreathe / aiFadeOut。
+      // 三个 AI 面板动画走 keyframes/animation：无内置工具类可组合出等价律动，
+      // animate-pulse 会丢掉 scale 段、animate-ping 会丢掉透明度停驻段。
       // aiBreatheText：文字专用，仅透明度呼吸（不缩放），圆点仍走 aiBreathe。
       keyframes: {
         aiBlink: {

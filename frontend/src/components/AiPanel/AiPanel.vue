@@ -852,12 +852,11 @@
                     }}</span>
                 </div>
 
-                <!-- R-165 S4 → S5a 项 6：用户长消息「展开/收起」—— 真溢出（正文高 > 184px = 8 行）才出；
+                <!-- 用户长消息「展开/收起」—— 真溢出（正文高 > 184px = 8 行）才出；
                      折叠态 = 限高 + overflow:hidden + 底部渐隐（mask 任意值类），展开态为该消息本地态；
                      真溢出才渲染（单一 measure 读 scrollHeight 口径）。
-                     问题1 偏差修正批 aj11（demo 该点改后样张）：钮形态由被裁决废掉的 v7.3 现状形态
-                     （12.2px 蓝字 / 贴内容 6px / 「展开」）改终裁形态 —— 11.5px #57606a（hover 转蓝）·
-                     底部左对齐（block text-left）· 距内容 8px · 文案「展开 ▾ / 收起 ▴」+ aria-expanded。 -->
+                     钮形态：11.5px #57606a（hover 转蓝）· 底部左对齐（block text-left）·
+                     距内容 8px · 文案「展开 ▾ / 收起 ▴」+ aria-expanded。 -->
                 <button
                     v-if="m.role === 'user' && userMsgOverflowed.has(m.id)"
                     type="button"
@@ -1471,7 +1470,7 @@ watch(() => ai.activeUploadHandoff, (handoff) => {
 const isLogBusy = computed(() => !ai.historyLoaded
     || ai.restoringRecovery
     || ai.loading
-    || ai.messages.some((message) => message.streaming === true))
+    || ai.messages.some((message) => Object.is(message.streaming, true)))
 
 /**
  * B4：消息级压缩秒表 —— 只在本轮真实处于压缩中时每秒推进，组件卸载/压缩结束即停。
@@ -1488,7 +1487,7 @@ function stopCompactingTicker(): void {
 }
 
 watch(
-    () => ai.messages.some((message) => message.compactingStartedAtMs !== undefined && message.done !== true),
+    () => ai.messages.some((message) => message.compactingStartedAtMs !== undefined && !Object.is(message.done, true)),
     (active) => {
       stopCompactingTicker()
       compactingNow.value = Date.now()
@@ -2131,7 +2130,7 @@ function isMsgCopied(id: string): boolean {
  *     （AI_KEY_MISSING / NO_MODEL_CONFIGURED 等）。</li>
  * </ul>
  */
-const shouldBlockSendByHealth = computed(() => ai.health !== null && ai.available === false)
+const shouldBlockSendByHealth = computed(() => ai.health !== null && Object.is(ai.available, false))
 /**
  * 身份未就绪时**发送禁用**（不是静默失败）。
  * - 目录不可用（端点缺失/失败/空目录）⇒ 明确不可用态，面板给横幅 + 重试；
@@ -2373,7 +2372,7 @@ function isTerminalMessage(message: ChatMessage): boolean {
   if (message.role === 'user') {
     return true
   }
-  return (message.done === true && message.streaming !== true)
+  return (Object.is(message.done, true) && !Object.is(message.streaming, true))
       || message.stopped === true
       || message.interrupted === true
       || message.truncated === true
@@ -2416,7 +2415,7 @@ function isCompacting(message: ChatMessage): boolean {
 }
 
 function isBreathing(message: ChatMessage): boolean {
-  const active = message.streaming === true || (isLastAssistantMessage(message) && ai.loading && message.done !== true)
+  const active = Object.is(message.streaming, true) || (isLastAssistantMessage(message) && ai.loading && !Object.is(message.done, true))
   return message.role === 'assistant'
       && active
       && !isTerminalMessage(message)
@@ -2494,9 +2493,8 @@ function canShowMetaRow(message: ChatMessage): boolean {
 }
 
 /**
- * 问题1 偏差修正批（aj10 同发送者间距，demo v7.4 十点锁定项）：消息容器下外边距由「全站一刀切
- * 18px」改为**按上一条发送者判定** —— 同角色相邻（同人分次补话 / AI 分段输出）10px、换人 18px。
- * 同类相邻自动成组，换人才留呼吸位；主面板消息严格交替时本判据恒取 18px（视觉量值不变）。
+ * 消息容器下外边距**按上一条发送者判定** —— 同角色相邻（同人分次补话 / AI 分段输出）10px、
+ * 换人 18px；同类相邻自动成组，换人才留呼吸位；主面板消息严格交替时本判据恒取 18px。
  * 类名走常量字面量（JIT 扫字面类名，禁运行期拼类名）。
  */
 const MSG_GAP_SAME_SENDER = 'mb-[10px]'
@@ -3477,7 +3475,7 @@ async function renderMermaidSlot(bubble: Element, code: Element, source: string)
       if (size(candidates) !== 1) {
         return
       }
-      target = candidates[0]!
+      target = head(candidates)!
     }
     if (!bubble.contains(target)) {
       return
@@ -3545,7 +3543,7 @@ function hydrateMermaid(messageId: string, blocks: Array<{ index: number; key: s
       registered = slots.map((code, index) => ({index, key: '', source: code.textContent ?? ''}))
     }
   }
-  // 问题1 偏差修正批 aj14d ③：按稳定 key（`data-fence-key`）绑槽位 —— 位置下标只作兜底
+  // 按稳定 key（`data-fence-key`）绑槽位 —— 位置下标只作兜底
   // （渲染与 hydrate 之间若又来一帧，位置会漂移，key 不会）。
   const byKey = new Map<string, Element>()
   for (const slot of slots) {
@@ -3573,7 +3571,7 @@ function onTableScrollCapture(event: Event): void {
   if (!(el instanceof HTMLElement) || !el.classList.contains('md-table-bd')) {
     return
   }
-  // 问题1 偏差修正批 aj04：表头行改「flex 行 = 表头区 + gutter 格」⇒ 可程序化 scrollLeft 的
+  // 表头行采用「flex 行 = 表头区 + gutter 格」⇒ 可程序化 scrollLeft 的
   // 容器是表头区（.md-table-hdscroll），不再是表头行自身。
   const head = el.parentElement?.querySelector('.md-table-hdscroll')
   if (head instanceof HTMLElement) {
@@ -3832,7 +3830,7 @@ onUpdated(syncReasoningScrolls)
 function toggleBlock(block: Block): void {
   const expanded = !isBlockExpanded(block)
   ai.setBlockExpanded(block.id, expanded)
-  const part = block.parts[0]
+  const part = head(block.parts)
   if (part?.kind !== 'reasoning') {
     return
   }
@@ -4792,8 +4790,8 @@ function isFailedLastAssistant(message: ChatMessage): boolean {
   return message.role === 'assistant'
       && lastMessage === message
       // 只对**已收尾**的消息出恢复入口：流式/接管中的消息不是"失败的末条"
-      && message.done === true
-      && message.streaming !== true
+      && Object.is(message.done, true)
+      && !Object.is(message.streaming, true)
       && message.stopped !== true
       && message.unconfirmed !== true
       && ai.lastRoundOutcome !== 'unconfirmed'
@@ -5588,7 +5586,7 @@ onBeforeUnmount(() => {
     clearTimeout(mmdViewerCopyTimer)
     mmdViewerCopyTimer = null
   }
-  // 问题1 偏差修正批 aj14d ②：注销流式防抖 flush 回调（面板卸载后不再重入渲染）
+  // 注销流式防抖 flush 回调（面板卸载后不再重入渲染）
   setStreamFlushHandler(null)
   // 组件销毁时释放两张 Markdown 缓存（收起/展开不销毁，缓存保留以复用）。
   clearHistoryMdCache()

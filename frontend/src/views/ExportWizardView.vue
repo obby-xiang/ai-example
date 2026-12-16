@@ -992,7 +992,7 @@ async function canAwaitDefinitionsReady(timeoutMs = DEFINITIONS_READY_TIMEOUT_MS
   })
   try {
     const ok = await Promise.race([defsInFlight, expired])
-    return ok === true && !isEmpty(defs.value)
+    return Object.is(ok, true) && !isEmpty(defs.value)
   } finally {
     if (timer !== null) {
       clearTimeout(timer)
@@ -1456,7 +1456,7 @@ function stopJobWatchForTaskSwitch(): void {
  * （只认 `workspace.taskId`），它在**同步绑定的那一刻**就放行；而本页的 `loadTask` /
  * `canLoadExistingResults` 还在路上。此窗口内同任务的 `open`/`download` 若因
  * `target === taskId.value` 直接放行，读到的就是刚被清空的 `exportResults=[]` ——
- * 报出"该任务现有导出结果：（无）"这种**带着任务号、更具误导性的假阴性**（探针实测）。
+ * 报出"该任务现有导出结果：（无）"这种**带着任务号、更具误导性的假阴性**。
  */
 let inFlightBinding: { taskId: string; promise: Promise<TaskLoadOutcome> } | null = null
 
@@ -2057,8 +2057,8 @@ function downloadErrorText(error: unknown, fallback: string): string {
 /**
  * 取某配置项的下载用 xlsx：**先确保表格已载入**，载入不了才回落服务端字节。
  *
- * 修复面：只要表格组件在就直接 `toXlsxBlob()` 时，未载入的标签返回的是**空工作簿**，
- * 于是"下载"静默产出空文件（用户以为拿到了导出结果）。现在：
+ * 若只要表格组件在就直接 `toXlsxBlob()`，未载入的标签返回的是**空工作簿**，
+ * 于是"下载"静默产出空文件（用户以为拿到了导出结果）。因此：
  * 1. 表格已载入 ⇒ 用表格当前内容（在线编辑不丢）；
  * 2. 表格未载入/载入失败 ⇒ 回落 `GET /tasks/{id}/files/{code}` 的服务端字节；
  * 3. 回落也失败 ⇒ 抛错点名"未载入原因 + 回落失败原因"，批量调用方整批不下载。
@@ -2717,8 +2717,8 @@ type GatedPreflight =
 /**
  * L-82：给 {@link preflightDownload} 加**显式等待上限**。
  *
- * <p>为什么要这一层：前置里的任务绑定 / 结果清单是串行 HTTP，编辑器未预热时可能长时间不落地
- * （真机 VL 域实测 >90s 无结局）。外层统一预算（`FRONTEND_TOOL_TIMEOUT_BUDGET_MS`）虽是最终兜底，
+ * <p>为什么要这一层：前置里的任务绑定 / 结果清单是串行 HTTP，编辑器未预热时可能长时间不落地。
+ * 外层统一预算（`FRONTEND_TOOL_TIMEOUT_BUDGET_MS`）虽是最终兜底，
  * 但它按"服务端上限 − 回灌余量"折算（默认 60s），且下载类到点只给"**结局未知**"（副作用可能已发生）；
  * 而前置卡住时其实**一次下载都没发起**，可以、也应该给确定性 `timeout` 结局。
  *
@@ -2869,8 +2869,8 @@ function registerHandlers(): void {
   registerFrontendToolExecutor('download_export_files', async (call) => {
     const gated = await preflightWithDeadline(call.args)
     if (gated.kind === 'timeout') {
-      // L-82：前置校验在显式上限内没落地 ⇒ 确定性 timeout 结局（8 态回执 + 三段式人话），
-      // 不再把"卡住"留给外层预算（真机实测 >90s 回执悬空）。此时**未发起任何下载**，
+      // 前置校验在显式上限内没落地 ⇒ 确定性 timeout 结局（8 态回执 + 三段式人话），
+      // 不再把"卡住"留给外层预算。此时**未发起任何下载**，
       // 文案必须如实这么说 —— 不暗示"已下载"、也不诱导"重复触发"。
       return makeExecution({
         outcome: 'timeout',

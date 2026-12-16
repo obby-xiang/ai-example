@@ -97,8 +97,8 @@ import java.util.stream.Collectors;
  * <li>状态 {@code RUNNING} → 409（无进程在跑却停在 RUNNING = 僵尸轮，见已知边界）；</li>
  * <li>仍有 {@code PENDING} 的<b>外部</b>挂起项（确认门/前端工具）→ 409 {@code PENDING_UNRESOLVED}，
  * 不改任何状态、不发模型请求；</li>
- * <li><b>续跑权租约</b>（B23L1 批②b，取代 {@code ai:resume:lock:}）：{@code ai:lease:run:<runId>}
- * 的持有者才是本轮的续跑主人。自抢重载由本类取租（抢不到 ⇒ {@code LEASE_HELD_ELSEWHERE}）；带租约重载
+ * <li><b>续跑权租约</b>：{@code ai:lease:run:{<tenantId>:<userId>:run:<runId>}} 的持有者
+ * 才是本轮的续跑主人。自抢重载由本类取租（抢不到 ⇒ {@code LEASE_HELD_ELSEWHERE}）；带租约重载
  * 只校验归属（调用方就是持有者）—— 见 {@link #resume(String, boolean, LeaseService.Lease)}。
  * 进程内 {@code resuming} 表保留：同进程并发续跑仍然只有一个能进（{@code IN_PROGRESS}）。</li>
  * <li><b>写权限权威判定</b>（续租 fencing 收口批）：入口先问
@@ -194,7 +194,7 @@ public class ResumeService {
     private final ToolResultLimiter limiter;
 
     /**
-     * 上下文压缩统一入口（上下文统计与压缩专项批①）。
+     * 上下文压缩统一入口。
      *
      * <p><b>字段注入</b>：压缩器是可选旁路能力，不进入生产构造器。
      * 未注入时续跑不压缩（"未装配"而不是"永远压不动"）。
@@ -213,7 +213,7 @@ public class ResumeService {
     private SessionPurgeGuard sessionPurgeGuard;
 
     /**
-     * 模型配置快照（批③ 的 {@code PROVIDER_GONE} 判据）。
+     * 模型配置快照（{@code PROVIDER_GONE} 判据）。
      *
      * <p>同为<b>字段注入</b>：配置快照是可选依赖，不进入生产构造器。
      * 未注入时不做 provider 存在性判定（"没有配置设施"→ 走默认口径）。
@@ -341,7 +341,7 @@ public class ResumeService {
         STATE_UNKNOWN,
 
         /**
-         * B23L1 批②b：本轮的续跑权租约在<b>别的实例</b>手里（或调用方给的租约已过期）。
+         * 本轮的续跑权租约在<b>别的实例</b>手里（或调用方给的租约已过期）。
          *
          * <p>它不是错误：说明那一轮已经有主（在等卡 / 在驱动 / 正在收尾），本实例什么都不该做。
          * 对外统一 409（{@code AiController#resume} 的 switch）。
@@ -349,7 +349,7 @@ public class ResumeService {
         LEASE_HELD_ELSEWHERE,
 
         /**
-         * 批③：快照里的 provider 已不可用（删除/停用/密钥不可解/模型已不在 allowlist）。
+         * 快照里的 provider 已不可用（删除/停用/密钥不可解/模型已不在 allowlist）。
          *
          * <p>它不是"没找到"（轮次还在），也不是 503：这一轮<b>没法按原样</b>继续 —— 换模型续跑会让
          * 历史与 {@code done.model} 说谎，故对外 409 + 稳定码 {@code PROVIDER_GONE}。
@@ -376,7 +376,7 @@ public class ResumeService {
          *
          * <ul>
          * <li>{@link #IN_PROGRESS}：<b>本进程已有胜方在跑</b>，它用的是<b>同一 token</b> ——
-         *     还租就是删它的续跑权（L-19：创建者输掉互斥时，"创建者"身份不等于"可以删"）⇒ <b>不还</b>；</li>
+         *     还租就是删它的续跑权（创建者输掉互斥时，"创建者"身份不等于"可以删"）⇒ <b>不还</b>；</li>
          * <li>{@link #LEASE_HELD_ELSEWHERE}：租约在别人手里（本方法只可能是 verifyHeld 判丢后返回它）⇒ 更不该碰；</li>
          * <li>{@link #NOT_FOUND} / {@link #ALREADY_DONE} / {@link #ALREADY_CANCELLED}：轮不存在或已收尾，
          *     没有任何执行者 ⇒ 还；</li>
@@ -642,7 +642,7 @@ public class ResumeService {
      * <b>恢复扫描的轻量投影</b>：只保留"该不该接管"的判据字段。
      *
      * <h2>省掉的是什么、为什么能省</h2>
-     * API 列表面（{@link #listRun}）要展示明细，因此带 {@code ledgerCounts}（C65 后只读
+     * API 列表面（{@link #listRun}）要展示明细，因此带 {@code ledgerCounts}（只读
      * {@code ai:idem} 里的小型元数据投影，不再 {@code LRANGE 0 -1} 整份台账）、{@code messageCount}、
      * 心跳时刻与逐条 {@code pending} 载荷；
      * 恢复扫描只问"取消 / 终态 / 未决外部输入 / 僵尸 / 活动锚点"，这些字段一个也不读：
@@ -854,7 +854,7 @@ public class ResumeService {
     /**
      * 运维面键表（同一个入口拼键，不另拼字符串）。
      *
-     * <p>批③a 增 {@code lockTask} / {@code lockJob}：资源互斥锁（{@link LeaseKeys}）按 taskId 记，
+     * <p>包含 {@code lockTask} / {@code lockJob}：资源互斥锁（{@link LeaseKeys}）按 taskId 记，
      * 与 runId 记的 {@code lease}/{@code fence} <b>不是同一族键</b>。上下文里没有 taskId（页面轮）时
      * 两个值都是 null（键仍在，便于前端/运维面按固定键面取值）；有 taskId 但无 step/taskType 时
      * 只有 {@code lockJob} 为 null。
@@ -866,10 +866,10 @@ public class ResumeService {
         keys.put("ledger", this.store.ledgerKey(runId));
         keys.put("xevents", this.store.xeventsKey(runId));
         keys.put("claim", this.store.claimKey(runId));
-        // B23L1 批②b：fencing 的两个契约键也要能在运维面上直接对上
+        // fencing 的两个契约键也要能在运维面上直接对上
         keys.put("lease", this.store.runLeaseKey(runId));
         keys.put("fence", this.store.fenceKey(runId));
-        // B23L1 批③a：L1 资源互斥的两把锁（按 taskId 记，随 TTL 自清，轮次回收不清）
+        // L1 资源互斥的两把锁（按 taskId 记，随 TTL 自清，轮次回收不清）
         Long taskId = contextTaskId(snapshot);
         String jobType = contextJobType(snapshot);
         keys.put("lockTask", taskId == null || taskId <= 0L ? null : LeaseKeys.task(taskId));
@@ -956,7 +956,7 @@ public class ResumeService {
      * <ul>
      * <li><b>只还自己创建的</b>（{@code AcquireResult#created()}）—— 可重入命中的租约属于等待方
      * 或另一个并发调用方；</li>
-     * <li><b>只在无人接管的结局下还</b>（L-19）—— 创建者也可能输掉 {@code resuming} 互斥
+     * <li><b>只在无人接管的结局下还</b>—— 创建者也可能输掉 {@code resuming} 互斥
      * （{@code IN_PROGRESS}），此时它手里的租约正被胜方使用，"创建者"身份并不等于"可以删"。</li>
      * <li><b>重挂给旧驱动时不还</b>（{@code LEASE_REARMED}）—— 这一任已被本进程仍在跑的旧驱动接手，
      * 还租等于把它围栏在外且无人驱动；后续续租登记失败的异常分支同样按此判定，不按"创建者"归还。</li>
@@ -1073,7 +1073,7 @@ public class ResumeService {
                                 + "runId={} epoch={} (no new driver, lease not released)", runId,
                         lease.epoch());
             } else if (result.outcome().isLeaseReleasable()) {
-                // L-19：只有"确认无人会接手"的结局才还租。IN_PROGRESS = 本进程已有胜方在跑 ——
+                // 只有"确认无人会接手"的结局才还租。IN_PROGRESS = 本进程已有胜方在跑 ——
                 // 创建者输掉 resuming 互斥时，它手里这份租约仍是胜者落库前用的那一任，
                 // 还了就把胜方的 fencing 写打回 plain SET（fence 键不再推进）。
                 // 按本调用创建的那一任精确释放，不能删 current held 上可能已换代的新租约。
@@ -1182,7 +1182,7 @@ public class ResumeService {
     }
 
     /**
-     * 续跑（<b>带租约重载</b>，B23L1 批②b）：调用方已经是续跑权的主人，本方法<b>不再自抢</b>，
+     * 续跑（<b>带租约重载</b>）：调用方已经是续跑权的主人，本方法<b>不再自抢</b>，
      * 只校验归属 —— {@code LeaseService#verifyHeld(key, epoch)}（<b>对着 Redis 真值</b>，一次往返）。
      *
      * <p>为什么不用"抢"来校验：确认门在等待期就持租（交棒后继续持有），自抢会走可重入短路
@@ -1196,7 +1196,7 @@ public class ResumeService {
      * （确认门在 {@code runResume} 里做；自抢重载在自己那一层做）。
      *
      * @param lease 调用方持有的租约；{@code null} = 无租约降级（单测/无 Redis 装配），
-     *              此时只由进程内互斥排他 —— 与批②b 之前的语义一致
+     *              此时只由进程内互斥排他 —— 与单实例语义一致
      */
     public ResumeResult resume(String runId, boolean forceTakeover, LeaseService.Lease lease) {
         // 决策回灌/挂起重挂等入口：未显式标注原因时按 reattach 记（"其余续跑入口"的兜底口径）。

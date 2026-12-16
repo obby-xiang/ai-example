@@ -242,7 +242,7 @@ public class ResilientChatService {
             """;
 
     /**
-     * provider 实例注册表（模型配置专项批①，设计稿 §3.4）。
+     * provider 实例注册表（设计稿 §3.4）。
      *
      * <p>
      * 取代此前注入的 {@code (ChatClient, ChatModel)} 双单例：模型侧不再有"启动期一次成型"的
@@ -374,7 +374,7 @@ public class ResilientChatService {
      * conformance/run 用例直接 {@code new}，改签名等于要求它们跟改；轻装配面没有交棒器时行为与
      * 引入之前逐字同形（拒写即退出），不会因为"没装配"而改变取消语义。
      *
-     * <p><b>为什么必须存在</b>：主 CI run 40211303032 的 W-30 —— 取消事实已成立，但驱动线程的写门
+     * <p><b>为什么必须存在</b>：取消事实已成立，但驱动线程的写门
      * 这一拍不可确认 ⇒ 拒写 + 丢弃终帧 ⇒ 快照停在 SUSPENDED、无人再试。交棒把它变成"有界重试的
      * 重新取租"，写权限一恢复就落 CANCELLED（fencing 不绕过）。
      */
@@ -1695,7 +1695,7 @@ public class ResilientChatService {
     }
 
     /**
-     * 两次尝试之间的退避（超时面治理批① 第 1 项；算式见 {@link RetryBackoff}）。
+     * 两次尝试之间的退避（算式见 {@link RetryBackoff}）。
      *
      * <p>三条口径：
      * <ul>
@@ -1703,7 +1703,7 @@ public class ResilientChatService {
      * 尝试本身 —— 退避把预算花完 = 下一次尝试刚发出去就撞 {@code TOTAL_BUDGET}，不如不睡；</li>
      * <li><b>取消优先</b>：切片轮询取消标志（250ms 一片），命中即停止退避并<b>返回 {@code true}</b> ——
      * 调用方必须立刻走取消收尾，<b>不得再发一次尝试</b>：退避之后的尝试可能在上游一拍内跑完
-     * （W-30 的桩文本轮 3ms），新看门狗还没来得及打第一拍，工具事件边界也不存在，取消就被吞了；</li>
+     * 新看门狗还没来得及打第一拍，工具事件边界也不存在，取消就被吞了；</li>
      * <li><b>中断即返回</b>：线程被中断时不吞标志，交给上层路径收尾。</li>
      * </ul>
      *
@@ -1864,7 +1864,7 @@ public class ResilientChatService {
     /**
      * 成功终局：补最终 assistant 消息 → 快照 DONE → 记忆收敛 → {@code done} 终帧。
      *
-     * <p><b>W-30 · 复审 I-1</b>：这条路径与取消收尾共用 per-run 监视器，锁内重读快照与取消事实再写
+     * <p>这条路径与取消收尾共用 per-run 监视器，锁内重读快照与取消事实再写
      * 历史/快照/终帧（见 {@link #finishSuccess}）—— 取消落在"判定"与"落库"之间时不会出现
      * "DONE 覆盖 CANCELLED + 两条 done"。
      *
@@ -1920,7 +1920,7 @@ public class ResilientChatService {
             return true;
         }
         // LENGTH 已在上方按可恢复/真实失败收口；到达成功临界区的响应不得再标 truncated。
-        // ===== 成功终局临界区（W-30 · 复审 I-1）=====
+        // ===== 成功终局临界区 =====
         // "重读快照/取消事实 → 写快照 DONE → 发终帧"必须与取消收尾（cancelTerminal）
         // 共用同一把 per-run 监视器：否则取消可以落在"判定未取消"与"save(DONE)"之间的 Redis 往返里
         // —— 取消侧写 CANCELLED + done{cancelled:true}，本线程随后把快照盖成 DONE 并补
@@ -1931,7 +1931,6 @@ public class ResilientChatService {
         // 成功先到 ⇒ 取消侧 cancelTerminalLocked 的终态保护拒绝改写。
         // 边界：monitor 只覆盖<b>本进程</b>；跨实例由 {@code RunStore#save} 的 DONE 状态 CAS（Lua 里
         // cjson 检查当前快照）兜住"取消态不得被 DONE 覆盖"；不把两者说成分布式事务。
-        // （历史说明：数据库完整历史写入机在 2026-10-30 整条移除，临界区内不再有 DB 往返。）
         finishSuccessGuarded(runId, sessionId, accumulator, attempts, watchdog, out, turn, correctionPrefix,
                 false);
         return true;
@@ -2061,7 +2060,7 @@ public class ResilientChatService {
         // RunStore#save 对 DONE 有"当前快照是取消态 ⇒ 拒写"的原子守卫（plain / fenced 两路，见 RunStore），
         // 但本进程内的取消收尾（驱动线程 / 交棒执行体 / 死卡兜底续跑）与本线程共用同一把 monitor，
         // 必须先在锁内重读并转入取消收尾，才能保证"不写 DONE、不补 done{cancelled:false}"。
-        // W-30（run 40232440965 · runId 816aa484…）的 20s 轮询正是读到被覆盖后的 DONE。
+        // 不在锁内重读时，轮询可能读到被覆盖后的 DONE。
         // 口径与 cancelTerminalLocked 的"取消收尾绝不改写 DONE/FAILED"对称：终态先到者赢；
         // 重复收尾交给 cancelTerminal 自己的归档幂等（已有终帧就什么都不做）。
         if (isCancelledBeforeSuccess(runId, snapshot)) {
@@ -2098,7 +2097,7 @@ public class ResilientChatService {
         putParamsLocked(extra, turn);
         // T5：正文段收尾（未开过段则不发 —— 纯工具轮没有正文）
         out.textEnd(text.length());
-        // 上下文专项批①：先记账（真值回填 ai:ctx:），再发终帧（done.context 与端点必须同源）
+        // 先记账（真值回填 ai:ctx:），再发终帧（done.context 与端点必须同源）
         Map<String, Object> context = contextTelemetry(sessionId, turn, accumulator);
         out.done(accumulator.usage(turn.promptEstimate()), doneModel(accumulator, turn), extra, context);
         emitTurnEnd(runId, sessionId, "done", null, attempts, accumulator, turn, watchdog, text.length());
@@ -2132,7 +2131,7 @@ public class ResilientChatService {
      * 跑在无身份/另一身份的线程（交棒执行体、定时链、环外异常线程）上 —— 复读会因"归属不符"返回
      * {@code null}，完成态写不进去，{@code RUN:<runId>} 绑定留到会话 TTL：同一 {@code clientRequestId}
      * 的重发在保留期内被当成"已绑定"而拒绝。{@code terminalSnapshot == null} 时仍走复读兜底
-     * （兼容没有快照可交的调用方）。
+     * （调用方未交快照时）。
      *
      * <p>约定：调用方交出的快照必须是<b>本次终态出口已经落库（或内存中已改成终态）</b>的那一份；
      * 未落库的本地对象不得交出（否则会把仍在跑的轮标成已完成）。调用方交快照时不再复读、也不按
@@ -2195,7 +2194,7 @@ public class ResilientChatService {
             RunSnapshot snapshot = terminalSnapshot;
             boolean fallbackRead = snapshot == null;
             if (fallbackRead) {
-                // 兼容兜底：调用方交不出快照时才复读（键按当前线程身份拼，可能需要身份的收尾线程）。
+                // 兜底：调用方未交快照时才复读（键按当前线程身份拼，可能需要身份的收尾线程）。
                 snapshot = readSnapshotQuietly(runId);
                 if (snapshot != null && !RunSnapshot.isTerminal(snapshot.getStatus())) {
                     if (log.isDebugEnabled()) {
@@ -2239,7 +2238,7 @@ public class ResilientChatService {
     }
 
     /**
-     * 成功终局前问一次"这一轮是不是已经被取消了"（W-30 · run 40232440965）。<b>调用方必须已持有
+     * 成功终局前问一次"这一轮是不是已经被取消了"。<b>调用方必须已持有
      * per-run 监视器</b>（见 {@link #finishSuccess}）—— 本方法的结论与随后的历史/快照写必须在同一临界区。
      *
      * <p>两个信号都算：<b>快照终态</b>（取消收尾已经落库，含交棒/死卡兜底那一路）与
@@ -2425,7 +2424,7 @@ public class ResilientChatService {
 
     /**
      * 成功终局落库后<b>无法确认</b>权威快照（复读失败 / 轮不存在 / 其它非 DONE 状态）时的收尾
-     * （W-30 复审 I-1）。
+     * （同 per-run 监视器约束）。
      *
      * <p>三条底线：
      * <ul>
@@ -2934,7 +2933,7 @@ public class ResilientChatService {
     }
 
     /**
-     * L-75（真机 E2E 批② SRP 域 P-12）：**取消收尾的那一轮要留下可重建的消息**。
+     * **取消收尾的那一轮要留下可重建的消息**。
      *
      * <p>旧口径只看"有没有半截正文"：纯卡轮（本轮只有一张待决门卡、零正文、零工具执行结果）
      * 停止后什么都不写 ⇒ `/history` 只剩 USER，刷新后整条卡凭空消失。
@@ -3548,7 +3547,7 @@ public class ResilientChatService {
     private boolean isCancelTerminalArchived(String runId, SseChatEmitter out) {
         // ===== 幂等判据：归档里有没有终帧（不是快照状态）=====
         // save(CANCELLED) 与 out.done 是两个存储、两次写：save 成功而终帧被写门/投递丢弃时，
-        // 快照终态并不能证明"终帧已发"（W-30 的 boot.log:6740/6741 就是同一判据同时拒绝了两者）。
+        // 快照终态并不能证明"终帧已发"。
         // 故判据只认归档；读不出来（null）时按"未归档"继续收尾 —— 写门会再拦一次，且这条路径
         // 必须保持"快照已 CANCELLED 但 done 缺失时能被补上"，不能把不可恢复性做大。
         Boolean archived = out.terminalFrameArchived();
@@ -3592,7 +3591,7 @@ public class ResilientChatService {
                     snapshot.getStatus());
             return;
         }
-        // L-75：**先**把未决条目收敛成 CANCELLED，再写记忆 —— 否则记忆里的段级状态可能是
+        // **先**把未决条目收敛成 CANCELLED，再写记忆 —— 否则记忆里的段级状态可能是
         // 「条目仍 PENDING + 轮次已 CANCELLED」的混合态：状态会经快照终态兜底成 cancelled，
         // 但 `decision` 取自**条目态**（只认 CANCELLED）⇒ 刷新后卡面读成「已超时」而不是「已取消」。
         // C2：取消收尾必须先把条目收敛掉；guard 读失败不能让它停在 PENDING（用户可见"卡在取消中"）。
@@ -3609,7 +3608,7 @@ public class ResilientChatService {
         } else if (this.cancelFinalizer != null) {
             // 这一笔没落库（写权限不可确认：一次在飞的 Redis 命令被打断 ⇒ 全局健康位 + 1s 节流；
             // 或被接管后推进的 fence / 取消优先守卫拒写）：不能把"取消已确认"留成 SUSPENDED/RUNNING
-            // 且无人管（主 CI run 40211303032 · W-30）。交棒给非驱动执行器：它重新取租
+            // 且无人管。交棒给非驱动执行器：它重新取租
             // （fencing 不绕过）后只做取消收尾，不发起模型/工具。
             // 本线程随即退出：不落快照、不出帧（此刻出帧也会被同一判据丢弃），终帧由交棒侧恰发一次。
             logCancelledPersistenceHandoff(runId);
@@ -3619,7 +3618,7 @@ public class ResilientChatService {
         // 结算/轮末照发，行为不变。
         try {
             emitCancelOutcomes(runId, out, cancelledPendings);
-            // park 结算（独立复审 M-2′）：取消是这些卡的终局 —— 批循环早在 park 处穿出，这条
+            // park 结算：取消是这些卡的终局 —— 批循环早在 park 处穿出，这条
             // tool_call_end 再没有别的发点。放在补发裁决帧之后、终帧之前，与决策路径同序
             // （落库 → 帧 → 结算行 → 续跑/终帧）；只 park-on 的 CANCELLED CONFIRM/FRONTEND 会被结算，
             // 判定与幂等都在闸门侧（见 ConfirmGate#settleCancelledToolCalls），本类只决定时机。
@@ -3635,7 +3634,7 @@ public class ResilientChatService {
             putParamsLocked(extra, turn);
             // T5：取消也收尾正文段（半截正文不写进历史，但"这一段到此为止"必须显式告知前端）
             out.textEnd(partialChars);
-            // 上下文专项批①：取消轮同样如实报占用（半轮的真值仍是真值，est 标注照旧）
+            // 取消轮同样如实报占用（半轮的真值仍是真值，est 标注照旧）
             Map<String, Object> context = contextTelemetry(sessionId, turn, accumulator);
             out.done(accumulator == null ? Map.of() : accumulator.usage(turn.promptEstimate()),
                     doneModel(accumulator, turn), extra, context);
@@ -3721,7 +3720,7 @@ public class ResilientChatService {
      * <p>
      * 上游可能回显一个别名（厂商侧的 model 字段）或干脆不回显：前者是"这一轮真的跑了谁"的最强证据，
      * 后者必须有值 —— 面板与 E2E 都靠它确认切换生效。故两路都空时返回 null（帧里不写该键，
-     * 与批③ 之前"无 model 就不写"逐字相同）。
+     * 与"无 model 就不写"逐字相同）。
      */
     private static String doneModel(Accumulator accumulator, TurnContext turn) {
         String echoed = accumulator == null ? null : accumulator.model();
@@ -5498,7 +5497,7 @@ public class ResilientChatService {
         private Optional<RetryHistory> retryHistory = Optional.empty();
 
         /**
-         * 计量器（上下文专项批①）：R1–R6 的规则本体在 {@link ContextMeter}，本类只负责喂它。
+         * 计量器：R1–R6 的规则本体在 {@link ContextMeter}，本类只负责喂它。
          * 每次 attempt 新建 ⇒ 重试天然不串值（R6）。
          */
         private final ContextMeter meter = new ContextMeter();
@@ -5823,10 +5822,10 @@ public class ResilientChatService {
 
     }
 
-    // ── 上下文专项批①：压缩 / 计量 / 记账 ────────────────────────────────────
+    // ── 上下文压缩 / 计量 / 记账 ──────────────────────────────────────────────
 
     /**
-     * 一轮的上下文装配锚点（批① 新增）。
+     * 一轮的上下文装配锚点。
      *
      * @param systemTokens    人设 + 工作区快照的估算（端点重建不从历史算）
      * @param toolsTokens     本轮披露 schema 的估算
@@ -5841,7 +5840,7 @@ public class ResilientChatService {
      * @param turnStartedAtMs 轮起点（预算/超时口径用）
      * @param paramsLocked    本轮请求带了 params 但被策略锁住（{@code allow.userParams=false}）：
      *                        参数<b>未生效</b>，终帧 {@code done.extra.paramsLocked=true} 如实告知
-     *                        （批③；载体取 {@code done.extra} 的 additive 键，帧型不变）
+     *                        （载体取 {@code done.extra} 的 additive 键，帧型不变）
      * @param queueMs         排队耗时
      * @param providerId      本轮 provider id（B1：记账与端点解析分母成对使用；null = 无身份）
      * @param maxOutputTokens 本轮生效 {@code max_tokens}（B1：与压缩/轮内预算同一预留来源；0 = 未声明）
@@ -5885,7 +5884,7 @@ public class ResilientChatService {
     }
 
     /**
-     * 请求前：<b>记忆窗口</b>（记忆窗口批）→ 压缩（上下文专项批①）。
+     * 请求前：<b>记忆窗口</b> → 压缩。
      *
      * <p>
      * 两步的顺序是刻意的：窗口先按<b>绝对历史预算</b>收口（清旧工具结果 → 按 turn 整轮淘汰最旧），
@@ -6286,7 +6285,7 @@ public class ResilientChatService {
     }
 
     /**
-     * 本轮披露 schema 的估算（上下文专项批①）。
+     * 本轮披露 schema 的估算。
      *
      * <p>暴露给 {@code ResumeService}：续跑侧没有 {@code ToolRegistry}，但它必须与首轮用<b>同一个</b>
      * {@code tools} 口径 —— 否则两条路径的 {@code done.context} 分项会在同一会话里跳变。

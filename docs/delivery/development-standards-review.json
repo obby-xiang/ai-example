@@ -419,6 +419,62 @@
         "unicode-stream-parsing": { "status": "checked", "reason": "逐 hunk 复核未修改字素/代理对处理、UTF-8 编码、流解析、字符串截断或帧结构；5 个方法仅移动原有语句块，无字符处理语义变化。" },
         "verification-review": { "status": "checked", "reason": "已逐文件逐 hunk 复核当前暂存 5 个生产文件（files 全部覆盖）；IDEA Reformat 5 文件无 diff；最终源码实际编译 380 源文件 BUILD SUCCESS，commit-compile 复核 up to date；40 个测试类 305 tests 基线 11F/24E 与修改后 11F/24E 的 35 条失败/错误条目逐项一致；Checkstyle 基线 5 条 MethodLength 修改后 0 violations、BUILD SUCCESS；git diff --check 为 0；DeepSeek agent-1667 与 K3.1 Pro agent-1886 均 APPROVE；未运行完整后端全量 surefire、真实服务/Redis/E2E、PMD、IDEA Inspect Code，既有失败未写成通过。" }
       }
+    },
+    {
+      "fingerprint": "sha256:bf035fc66eb55fccd0d8e5130a3631b5932d8877f9e8d8b58e1b2dbd3c34b5fb",
+      "status": "reviewed",
+      "reason": "Task 7 前端形式规则与历史注释提交门禁：当前暂存 37 个生产/配置文件（13 个后端注释文件、22 个前端 src 生产文件、2 个前端配置）与同批规范记录；不夹带 12 个既有 frontend dirty 测试、未跟踪 strict-boolean-protocol.spec.ts、计划文档、backend/build、javac.*.args 或 node_modules。前端逐文件逐 hunk 复核：FRONTEND_CALIBRATION.md §1.2 A 类 45 行/48 表达式全部改为 Object.is(x, true/false) / !Object.is(...)，右操作数为 boolean 字面量，SameValue 在真实 boolean 与非布尔运行时值上与原严格比较一致，B/C 类三态与 !== null 等判断保持；stores/ai.ts 的 oldest.value! 仅类型断言无运行期效果；16 处单行 if 补大括号；5 行/6 表达式 == null 改 lodash isNil（含同规则补齐 2 行）；2 处首元素改 lodash head；按校准确认范围清理前端配置/源码的批次、实测、真机、修复过程与证据文档历史叙述，保留当前设计依据与非显然约束。后端 13 个文件逐 hunk 复核仅注释/Javadoc 行变化（非注释代码行差异为 0）：清除历史批次/复审/事故标签与过时 {run:<runId>} 键形，统一为 {<tenantId>:<userId>:run:<runId>} 并保留锁顺序、同槽、原子性、异常语义与设计约束；全部 13 个后端生产文件执行 IDEA Reformat Code 返回 ok 且与格式化前 diff 逐字节一致（reformat-diff.patch 为 0 行）。功能逻辑变化清单为无功能逻辑变化。验证证据：格式化后后端实际编译 380 源文件 in after-backend-compile2.log BUILD SUCCESS，本次 commit-backend-compile.log 复核 Nothing to compile/BUILD SUCCESS；Checkstyle 0 violations（commit-backend-checkstyle.log）；后端 8 类 70 tests 全通过（after-backend-tests2.log）；前端 npm run build 通过（commit-frontend-build.log）；前端最终全量 after-object-is-full.log 为 415 failed/1884 passed（2299 tests）/39 errors，与 baseline-frontend-full.log 失败集合双向差集为空，strict-boolean-protocol 6/6、gf-renderer 13/13、polling-controller 10/10 及严格协议 2 用例通过；git diff --check 为 0。独立 DeepSeek agent-1667 与 K3.1 Pro agent-1886 均 APPROVE。未运行真实服务/Redis/E2E/模型、完整后端全量 surefire、PMD 或 IDEA Inspect Code；既有 415 条前端失败未写成通过。",
+      "reviewedAt": "2026-12-17T03:53:56+08:00",
+      "reviewer": "agent-370 / DeepSeek/deepseek-flash（提交门禁执行者；独立 DeepSeek 审查 agent-1667 APPROVE，独立 K3.1 Pro 终审 agent-1886 APPROVE）",
+      "specChanges": [],
+      "files": [
+        { "path": "backend/src/main/java/com/example/configmgr/ai/config/AiProperties.java", "status": "checked", "reason": "逐 hunk 复核仅注释键形更新：lease epoch 计数键说明由旧 {run:<runId>} 改为 {<tenantId>:<userId>:run:<runId>}，未改配置字段、默认值或校验。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java", "status": "checked", "reason": "逐 hunk 复核仅注释变化：删除 B23L1/W-30/复审 M-2′/I-1/I-2/L-19 等批次与复审标签，lease/run 键形说明统一为 {<tenantId>:<userId>:run:<runId>} 并移除旧键兼容描述；未改方法、条件或调用。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java", "status": "checked", "reason": "逐 hunk 复核仅注释变化：删除超时面治理批②、B23L1 批③b、M-2′ 等标签，保留收尾指令、超时线程池、资源互斥、对账器与步数配置说明；未改逻辑。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/observe/RedisDegradation.java", "status": "checked", "reason": "逐 hunk 复核仅注释变化：fence 键说明改为带身份 tag 的 {<tenantId>:<userId>:run:<runId>}，删除独立复审 task-2-rereview1 R-C-1/R-I-4 标签并保留降级计数与返回语义。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/observe/SettlementObservationStore.java", "status": "checked", "reason": "逐 hunk 复核仅注释变化：删除复审 I-1/I-2、C-1、R-C-1 标签，run tag 说明统一为 {<tenantId>:<userId>:run:<runId>}，保留原子写/过期与单键脚本约束。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/run/LeaseKeys.java", "status": "checked", "reason": "逐 hunk 复核仅注释键形更新：续跑权租约键说明改为 {<tenantId>:<userId>:run:<runId>}，未改键常量或方法。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/run/LeaseService.java", "status": "checked", "reason": "逐 hunk 复核仅注释变化：删除 B23L1 批②a/③a/③b 与批②/批③ 标签及旧键兼容描述，epoch/fence/租约/hash tag 示例统一为带身份 tag 形式并修正一处悬挂括号；未改脚本、锁或任何代码行。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/run/RedisFrameStore.java", "status": "checked", "reason": "逐 hunk 复核仅注释变化：删除 B23L1 批① 标签，seq/xevents/xtrim 键形说明统一为 {<tenantId>:<userId>:run:<runId>}，保留同槽与裁剪约束；未改 Stream 代码。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java", "status": "checked", "reason": "逐 hunk 复核仅注释变化：删除模型配置专项批①、超时面治理批①/批③、W-30、复审 I-1、M-2′、L-75、上下文专项批①及历史 DB 说明，保留取消收尾、per-run 监视器、终局锁与上下文记账约束；未改代码。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeService.java", "status": "checked", "reason": "逐 hunk 复核仅注释变化：删除 B23L1 批②b/③a、上下文/模型配置批次、L-19、C65、批③ 等标签，租约键说明统一为带身份 tag 形式并保留创建者、还租与监听约束；未改逻辑。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/run/RunRegistry.java", "status": "checked", "reason": "逐 hunk 复核仅注释变化：删除 B23L1 批①（2026-10-21）及字段前批次标签，保留事件日志与唤醒发布/订阅字段说明；未改字段或装配。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java", "status": "checked", "reason": "逐 hunk 复核仅注释变化：删除 B23L1 批①②③、超时面治理批①、上下文专项批①、防护批③ B3-7、C65、复审 M-1/M-2/M-4、R1-02·03·05 等标签，run 级键/epoch/runstate/idem/seq/req/decided/lease/fence/xevents 键形说明统一为 {<tenantId>:<userId>:run:<runId>}；保留同槽、TTL、原子删除与续期约束，未改脚本/常量/方法。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java", "status": "checked", "reason": "逐 hunk 复核仅注释变化：删除 B23L1 批①、上下文专项批①、复审 I2/I4/C1/I1/F3 等标签与帧类型历史说明，保留出帧路径、订阅生命周期、拆分失败语义与关闭同锁约束；未改代码。" },
+        { "path": "frontend/src/api/http.ts", "status": "checked", "reason": "逐 hunk 复核仅注释首行删除 glm-5.3 重写来源；axios 拦截与错误归一化逻辑未改。" },
+        { "path": "frontend/src/api/sse.ts", "status": "checked", "reason": "逐 hunk 复核仅注释清理：删除真机 trace 请求数、修复前端点/请求头历史与 I-1 标签，保留探测端点、Accept-Language 与覆盖范围说明；SSE 解析/连接逻辑未改。" },
+        { "path": "frontend/src/components/AiPanel/AiPanel.vue", "status": "checked", "reason": "逐 hunk 复核：9 个原始 boolean 严格比较（streaming/done/available）改 Object.is，2 处首元素索引访问改 head；注释清理 aj11/aj10/aj14d/aj04 等批次样张过程；模板与组件逻辑未改。" },
+        { "path": "frontend/src/components/AiPanel/FormRenderer.vue", "status": "checked", "reason": "逐 hunk 复核：4 个原始 boolean 严格比较（props.disabled 一处、readonlyOptions 一处、businessWriteBlocked 两处）改 Object.is；同行可选 props.readonly === true/!== true 保留 B 类三态；表单行为未改。" },
+        { "path": "frontend/src/components/AiPanel/UploadHandoffCard.vue", "status": "checked", "reason": "逐 hunk 复核 2 处 props.disabled === true 改 Object.is(props.disabled, true)；选择/取消与展示条件未改。" },
+        { "path": "frontend/src/components/SpreadGrid.vue", "status": "checked", "reason": "逐 hunk 复核仅注释删除证据文档 V6/V3 引用，保留表头真实单元格与 OOXML 水印约束；组件逻辑未改。" },
+        { "path": "frontend/src/components/export/ExportFilterLaunchDialog.vue", "status": "checked", "reason": "逐 hunk 复核 1 处 props.readonly === true 改 Object.is(props.readonly, true)；水合与草稿逻辑未改。" },
+        { "path": "frontend/src/stores/ai.ts", "status": "checked", "reason": "逐 hunk 复核：13 个原始 boolean 严格比较改 Object.is（含 !Object.is 形式），5 行/6 表达式 == null 改 lodash isNil（含同类补齐 2 行），oldest.value! 仅 TypeScript 非空断言；清理 RC-4 旧判据、旧重挂形态、实测消息数与真机过程注释；store 状态逻辑未改。" },
+        { "path": "frontend/src/styles/main.css", "status": "checked", "reason": "逐 hunk 复核仅注释清理迁移/复测历史，保留 Tailwind 注入与 border-box 约束说明；CSS 规则未改。" },
+        { "path": "frontend/src/types/sse.ts", "status": "checked", "reason": "逐 hunk 复核仅注释“后端实测帧集”改为“后端帧集”；类型定义未改。" },
+        { "path": "frontend/src/utils/ai-dom-tools.ts", "status": "checked", "reason": "逐 hunk 复核：9 个原始 boolean 严格比较改 Object.is；parseSnapshotText/parseSnapshotArgs 共 7 处单行 if 补显式大括号；可见性与快照解析逻辑未改。" },
+        { "path": "frontend/src/utils/ai-panel-readonly-values.ts", "status": "checked", "reason": "逐 hunk 复核 2 处 part.requiresAction === false/true 改 Object.is；返回条件与原逻辑一致。" },
+        { "path": "frontend/src/utils/ai-regions.ts", "status": "checked", "reason": "逐 hunk 复核 3 处 isConnected 严格比较改 Object.is；区域注册与审计逻辑未改。" },
+        { "path": "frontend/src/utils/blocks.ts", "status": "checked", "reason": "逐 hunk 复核：6 处单行 if 补显式大括号；头注释清理批4④/R-154 施工裁决过程并保留当前块分派口径；逻辑未改。" },
+        { "path": "frontend/src/utils/error-card.ts", "status": "checked", "reason": "逐 hunk 复核仅头注释清理 demo/施工报告/实测历史，错误卡铁律、映射与导出类型未改。" },
+        { "path": "frontend/src/utils/excel.ts", "status": "checked", "reason": "逐 hunk 复核仅注释删除 S4.4b/证据文档引用，保留不用 ExcelIO 保存原因；代码未改。" },
+        { "path": "frontend/src/utils/frontend-tools.ts", "status": "checked", "reason": "逐 hunk 复核仅注释清理实测/issue 复现经过，保留预算、超时与等待依据；前端工具逻辑未改。" },
+        { "path": "frontend/src/utils/markdown.ts", "status": "checked", "reason": "逐 hunk 复核：3 处单行 if 补显式大括号；注释删除实测/批次过程并保留 Markdown 样式与渲染约束；逻辑未改。" },
+        { "path": "frontend/src/utils/parts.ts", "status": "checked", "reason": "逐 hunk 复核：2 个表达式（streaming !== true 与 done !== false）改 !Object.is；注释删除实测与 evidence-b2fix 引用；段处理逻辑未改。" },
+        { "path": "frontend/src/utils/polling.ts", "status": "checked", "reason": "逐 hunk 复核 1 处 document.hidden === true 改 Object.is；轮询控制器节奏与可见性逻辑未改。" },
+        { "path": "frontend/src/views/ExportWizardView.vue", "status": "checked", "reason": "逐 hunk 复核 1 处 ok === true 改 Object.is；注释清理探针实测、修复面与真机 >90s 叙述；下载与等待逻辑未改。" },
+        { "path": "frontend/src/views/ImportWizardView.vue", "status": "checked", "reason": "逐 hunk 复核 1 处 ok === true 改 Object.is；注释清理实测永不为 DONE 与证据文档 V6 引用；导入/发布逻辑未改。" },
+        { "path": "frontend/tailwind.config.js", "status": "checked", "reason": "逐 hunk 复核仅注释删除 R-165 S5c 迁移来源与取值历史；keyframes/animation 配置未改。" },
+        { "path": "frontend/vite.config.ts", "status": "checked", "reason": "逐 hunk 复核仅注释删除 G5 实测裁定与 L-115 E2E 串跑经过，保留 VITE_API_BASE 与 HMR 隔离设计理由；Vite 配置未改。" }
+      ],
+      "domains": {
+        "dependency-reuse": { "status": "checked", "reason": "逐 hunk 复核未新增或升级依赖；前端使用原生 Object.is 与既有 lodash isNil/head，未引入公共库或手写替代工具；后端仅注释修改。" },
+        "java-api-style": { "status": "checked", "reason": "逐 hunk 复核后端 13 个文件仅注释/Javadoc 行变化，无 Java API/集合/布尔/格式代码改动，且全部执行 IDEA Reformat Code 无 diff；前端仅按校准将 A 类 45 行/48 表达式改 Object.is、补 16 处大括号、isNil/head 等义整理，B/C 三态与可选布尔比较保持。" },
+        "logging-exception-safety": { "status": "checked", "reason": "逐 hunk 复核未修改日志级别、日志文案、catch 分支、Throwable/cause 或异常出口；注释清理不改变异常语义与可观测性，前端未改 console 与错误卡输出。" },
+        "toc-interaction": { "status": "checked", "reason": "逐 hunk 复核未改用户可见文案、错误码、页面交互或组件事件；Object.is 在 boolean 与非布尔运行时值上与原严格比较等价，大括号/isNil/head 不改变界面行为。" },
+        "protocol-redis-concurrency": { "status": "checked", "reason": "逐 hunk 复核未改 REST/SSE 帧字段、工具 schema、错误码、Redis 键常量/TTL/Lua、租约/fence、状态机或并发逻辑；后端仅把注释中的旧 {run:<runId>} 键形纠正为与实现一致的 {<tenantId>:<userId>:run:<runId>}，未改实际键名或 Redis 操作。" },
+        "unicode-stream-parsing": { "status": "checked", "reason": "逐 hunk 复核未修改字素/代理对截断、UTF-8 编码、流解析或帧结构；前端改动仅为比较形式、大括号、IsNil/head 与注释清理，不涉及字符处理语义。" },
+        "verification-review": { "status": "checked", "reason": "已逐文件逐 hunk 复核当前暂存 37 个生产/配置文件（files 全部覆盖，files 数量 37）；IDEA Reformat 13 个后端文件 ok 且无 diff；后端 after-backend-compile2.log 实际编译 380 源文件 BUILD SUCCESS，commit-backend-compile.log 复核 up to date/BUILD SUCCESS；commit-backend-checkstyle.log 0 violations；after-backend-tests2.log 8 类 70 tests 全通过；前端 commit-frontend-build.log 构建成功；after-object-is-full.log 415 failed/1884 passed（2299 tests）/39 errors 与基线 415 条失败集合双向差集为空，严格协议用例全绿；git diff --check 为 0；独立 DeepSeek agent-1667 与 K3.1 Pro agent-1886 均 APPROVE；未运行真实服务/Redis/E2E/模型、完整后端全量 surefire、PMD 或 IDEA Inspect Code，既有 415 失败不写成通过。" }
+      }
     }
   ]
 }

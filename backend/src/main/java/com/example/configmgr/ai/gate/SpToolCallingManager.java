@@ -224,7 +224,7 @@ public class SpToolCallingManager implements ToolCallingManager {
     public static final String RECONCILIATION_NOTE = "该操作可能已产生部分副作用，需人工对账。";
 
     /**
-     * 步数到顶时的收尾指令（超时面治理批② 第 2 项；决策看板 {@code :14}）。
+     * 步数到顶时的收尾指令（决策看板 {@code :14}）。
      *
      * <p>到顶<b>不判整轮失败</b>：把指令追加到历史末尾，让模型用已有信息收尾（部分完成也要说清缺什么）。
      */
@@ -243,7 +243,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             + "请不要再次调用工具，直接用已经获得的信息给出结论；如有未完成的部分，如实说明哪些未完成以及原因。";
 
     /**
-     * 工具执行超时监视线程池（超时面治理批② 第 3 项）。
+     * 工具执行超时监视线程池。
      *
      * <p>为什么需要一条独立线程：{@code Future#get(timeout)} 要在<b>调用线程</b>上等到点，
      * 而桩体必须跑在<b>另一条线程</b>上才能被 {@code cancel(true)} 打断。容量取挂起池配置
@@ -355,23 +355,23 @@ public class SpToolCallingManager implements ToolCallingManager {
     }
 
     /**
-     * L1 资源互斥（B23L1 批③b）：执行前的任务级/作业级锁。null = 不取锁 —— 只有单元测试的
+     * L1 资源互斥：执行前的任务级/作业级锁。null = 不取锁 —— 只有单元测试的
      * 轻装配面会传 null（生产由容器注入唯一实例）。
      */
     private final ToolResourceLocks resourceLocks;
 
     /**
-     * F2 目标资源硬校验（B23L1 批③b）。null = 不校验（轻装配面）。
+     * F2 目标资源硬校验。null = 不校验（轻装配面）。
      */
     private final ToolTargetResolver targetResolver;
 
     /**
-     * UNKNOWN 对账器（B23L1 批③b）：续跑结算前把"未知"尽量收敛成台账里的确定结局。
+     * UNKNOWN 对账器：续跑结算前把"未知"尽量收敛成台账里的确定结局。
      */
     private final ToolUnknownReconciler unknownReconciler;
 
     /**
-     * 配置面（超时面治理批②）：{@code app.ai.resilience.max-tool-steps}（步数笼）与
+     * 配置面：{@code app.ai.resilience.max-tool-steps}（步数笼）与
      * {@code app.ai.tool.exec-timeout}（工具独立超时）。
      */
     private final AiProperties properties;
@@ -2553,7 +2553,7 @@ public class SpToolCallingManager implements ToolCallingManager {
      * <p>此前这两条路径只抛异常、不写 end 行 ⇒ 日志里留下一条<b>只有 start 的孤儿调用</b>，
      * 排查时无从判断"是卡住了还是被取消了"。
      *
-     * <p><b>条目已终态时它也是结算发点，故必须参与同一套仲裁</b>（M-2′ 残余）：取消若是在
+     * <p><b>条目已终态时它也是结算发点，故必须参与同一套仲裁</b>：取消若是在
      * {@code await} 里被看到的，条目此刻已经是 {@code CANCELLED}，取消收尾
      * （{@code ConfirmGate#settleCancelledToolCalls}）还会再结同一条 —— 两侧各发一行就成了
      * "同一 toolCallId 两条 end"。判据复用 {@code ToolCallEndTrace#emitCustomOnce}
@@ -3777,7 +3777,7 @@ public class SpToolCallingManager implements ToolCallingManager {
     }
 
     /**
-     * 带独立超时执行一次工具（超时面治理批② 第 3 项；{@code app.ai.tool.exec-timeout}）。
+     * 带独立超时执行一次工具（{@code app.ai.tool.exec-timeout}）。
      *
      * <p>形态 = 提交到独立平台线程 + {@code Future#get(timeout)}；到点 {@code cancel(true)} 并抛
      * {@link ToolExecutionTimeoutException}（由调用方结算成 {@code timeout/TOOL_TIMEOUT}）。
@@ -4307,7 +4307,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             ensureToolStartBeforeSettlement(runId, pending);
             return executeOnce(runId, prompt, pending, contextOf(runId), true);
         }
-        // B23L1 批③b：已终态但结局是 unknown 的条目，先经三跳对账（台账 → 认领 → 资源锁）再回填 ——
+        // 已终态但结局是 unknown 的条目，先经三跳对账（台账 → 认领 → 资源锁）再回填 ——
         // 台账里有确定结局就采用它（含原文与执行者），否则如实保持 UNKNOWN 并给出"为什么"。
         if (this.unknownReconciler != null && pending.isResolved()
                 && pending.effectiveOutcome() == ToolOutcome.UNKNOWN

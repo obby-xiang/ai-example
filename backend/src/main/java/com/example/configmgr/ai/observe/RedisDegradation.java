@@ -26,7 +26,7 @@ import java.util.concurrent.atomic.AtomicLong;
 public final class RedisDegradation {
 
     /**
-     * A1：{@code ai:fence:run:<runId>} 读取失败（认领侧 fail-closed）。
+     * A1：{@code ai:fence:run:{<tenantId>:<userId>:run:<runId>}} 读取失败（认领侧 fail-closed）。
      */
     public static final String A1_FENCE_READ = "a1.fence.read";
 
@@ -117,8 +117,8 @@ public final class RedisDegradation {
      * O1：结算观测位（{@code ai:observed:<tenantId>:<userId>:<runId>}）抢位失败 ⇒ fail-open（本条结算不仲裁、照发）。
      *
      * <p>为什么必须可观测：fail-open 是"宁可极小概率双记"的取舍，静默发生时跨实例"恰好一条
-     * {@code tool_call_end}"整体失效而日志/健康面全无信号（独立复审 task-2-rereview1 R-C-1/R-I-4
-     * 的现场就是"每次抢位都抛、每次都被吞"）。一次失败的抢位计一次；不改变返回语义。
+     * {@code tool_call_end}"整体失效而日志/健康面全无信号（"每次抢位都抛、每次都被吞"）。
+     * 一次失败的抢位计一次；不改变返回语义。
      */
     public static final String O1_OBSERVATION_CLAIM = "o1.observationClaim";
 

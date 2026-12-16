@@ -451,7 +451,7 @@ watch(
     {deep: true, immediate: true}
 )
 
-const isFormDisabled = computed(() => props.readonly === true || props.submitting || props.disabled === true)
+const isFormDisabled = computed(() => props.readonly === true || props.submitting || Object.is(props.disabled, true))
 
 function isSectionStart(field: FormFieldSpec): boolean {
   if (!field.sectionTitle) {
@@ -846,7 +846,7 @@ async function refreshSourceOptions(field: FormFieldSpec): Promise<void> {
 }
 
 onMounted(() => {
-  if (props.readonly !== true || props.readonlyOptions === true) {
+  if (props.readonly !== true || Object.is(props.readonlyOptions, true)) {
     for (const field of props.schema.fields) {
       if (field.optionsFrom?.sourceId) {
         void refreshSourceOptions(field)
@@ -926,14 +926,14 @@ async function focusFirstIssue(issues: FormValueIssue[]): Promise<void> {
 }
 
 function onCancel(): void {
-  if (isFormDisabled.value || props.businessWriteBlocked === true) {
+  if (isFormDisabled.value || Object.is(props.businessWriteBlocked, true)) {
     return
   }
   emit('cancel')
 }
 
 function onSubmit(): void {
-  if (isFormDisabled.value || props.businessWriteBlocked === true || isSelectionSubmitBlocked.value) {
+  if (isFormDisabled.value || Object.is(props.businessWriteBlocked, true) || isSelectionSubmitBlocked.value) {
     return
   }
   const issues = checkFormIssues(validationSchema.value, model.value, externalOptions.value)

@@ -1,16 +1,16 @@
 /**
- * R-165 S5c：错误卡族（demo v7.7 裁决区 08 改后 v7.4 定稿口径）。
+ * 错误卡族。
  *
- * 铁律（demo 原文）：错误卡**内联于对话流、按错误发生的位置插入，绝不做顶部固定**
+ * 铁律：错误卡**内联于对话流、按错误发生的位置插入，绝不做顶部固定**
  * —— 顶部固定会让「错误 ↔ 触发它的那一步」失去位置关联。落点因此是**出错那一轮的助手消息**
  * （`ChatMessage.errorCard`），面板在该消息元信息行之后原样渲染，不参与任何 sticky/fixed 定位。
  *
- * 判据（demo 原文）：**按错误码分派** —— 429 → 红族；content_filter → 灰族；
+ * 判据：**按错误码分派** —— 429 → 红族；content_filter → 灰族；
  * context_length_exceeded → 蓝族；其余未分类故障沿用红卡。
  *
- * 现实化（本仓 store 实际错误产生点，见施工报告 §错误卡映射表）：
+ * 本仓 store 错误产生点：
  * - SSE `error` 帧：`frame.code` + `frame.message`（后端 16 类帧里唯一的错误终帧，
- *   实测上游 503 走 `UPSTREAM_STREAM_ERROR`）—— 三变体分派在此路生效；
+ *   上游 503 走 `UPSTREAM_STREAM_ERROR`）—— 三变体分派在此路生效；
  * - 开流前失败（`handleChatError`）：ApiError 的 `code` = 响应体 `code`，缺省为 HTTP 状态码字符串
  *   （429 配额即走这一形态）；
  * - 断流（ADR-6，缺终帧）/ 超时 / 取消：非错误卡族；断流在最终恢复收尾后走统一错误条，
@@ -29,7 +29,7 @@
 import {ErrorCode} from '@/types/api'
 import {translate} from '@/composables/useCopy'
 
-/** 三变体 + 通用红卡（demo 判据里的「其余 = 未分类」）。 */
+/** 三变体 + 通用红卡（「其余 = 未分类」）。 */
 export type ErrorCardVariant = 'quota' | 'filter' | 'context' | 'generic'
 
 /** 终局失败派生后缀的现场语义（缺省 = 无派生后缀）。 */

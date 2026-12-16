@@ -75,7 +75,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * <b>无绝对上限</b>：每次写键/心跳都把该键重新养满一个 TTL，
  * 挂起等待期间的心跳按<b>约 60s 的资源档</b>续期（2s 那一拍只管心跳帧/取消发现/租约）——
  * 会话活着，卡的后台数据就活着。
- * <p><b>hash tag（B23L1 批① Cluster 硬阻断；租户任务2 起 tag 含身份）</b>：run 级键的"一轮 13 键"<b>全部</b>带
+ * <p><b>hash tag（含租户与用户身份）</b>：run 级键的"一轮 13 键"<b>全部</b>带
  * {@code {<tenantId>:<userId>:run:<runId>}} tag（如 {@code ai:run:{1:101:run:<runId>}}），
  * 见 {@link #runTag(String)} —— 没有身份上下文时拼键直接失败，不存在无身份 run 键；
  * 既是 {@code FENCED_SET} / {@code IDEM_PUSH} 两条多键脚本的同槽前提，也让 {@link #deleteRun}
@@ -101,7 +101,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * <li>{@code ai:claim:<runId>} HASH（field=toolCallId，value=<b>{@code <epoch>|<instanceId>}</b>）——
  * <b>执行认领</b>：SP-02 §6 遗留的"executed 标记在执行返回后才写 ⇒ 最坏情况重复执行"窗口，
  * 本实现把 fence、状态、标记和完整条目收敛到一条同槽 Lua，执行动作只能由认领成功的实例发起；
- * B23L1 批②a 起值前置了租约 epoch（认领能与续跑权对账），读口 {@link #claimedBy} 剥前缀，
+ * 值前置了租约 epoch（认领能与续跑权对账），读口 {@link #claimedBy} 剥前缀，
  * 对外返回值形态不变；</li>
  * <li>{@code ai:req:<runId>} HASH（field=toolCallId，value=置位时刻毫秒）—— <b>请求帧已发</b>位
  * （L0 的 {@code req}）：{@code HSETNX} 首写者胜，<b>不再回写条目本身</b>（回写会把并发落库的
@@ -110,7 +110,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * <b>决策 guard / WAL</b>：新决策与完整 pending 由 {@code DECIDE_PENDING} 同槽原子写入；
  * 另一实例已落 guard、本实例条目仍为 PENDING 的半状态由同值条件修补收敛（WAL 补齐）；</li>
  * <li>{@code ai:lease:run:<runId>} STRING（value={@code <epoch>|<instanceId>}，TTL 30s；带含身份的 run tag）——
- * <b>续跑权租约</b>（B23L1 批②a；{@link LeaseService}）：持租者才是本轮的续跑主人，
+ * <b>续跑权租约</b>（{@link LeaseService}）：持租者才是本轮的续跑主人，
  * 续租失败即被别的实例接管；</li>
  * <li>{@code ai:fence:run:<runId>} STRING —— <b>fence</b>：已落库的最大 epoch。
  * {@link #save} 在持租时走 Lua fence 写（{@code fence ≤ epoch} 才写，并把 fence 推到该 epoch）；
@@ -118,7 +118,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * <li>{@code ai:ledger:<runId>} LIST（JSON）—— 工具执行台账：每次<b>真实执行完成</b>一条，
  * 含 {@code executedBy} 实例标识，是跨进程"不重放"的判据。<b>只追加、永不 {@code LTRIM}</b>：
  * 台账下标是 {@code ai:idem} 索引的指针，裁掉旧条目会让索引指向错记录；</li>
- * <li>{@code ai:idem:<runId>} HASH（B23L1 批③a）—— 工具执行的<b>幂等索引</b>：
+ * <li>{@code ai:idem:<runId>} HASH —— 工具执行的<b>幂等索引</b>：
  * field={@code <runId>:<toolCallId>}，value={@code <listIndex>|<outcome>|<code>|<executedBy>|<atMs>}，
  * 与台账记录在<b>同一条 Lua</b> 里写入（{@code RPUSH} + {@code HSETNX}）；读口 {@link #idemFor}
  * 命中即 {@code LINDEX} 取回原记录（O(N)，N 为到达该索引需遍历的元素数，即索引位置），
@@ -127,10 +127,10 @@ import java.util.concurrent.atomic.AtomicLong;
  * （{@code name/atMs/toolCallId}，不含 {@code resultText}），供 {@link #ledgerCounts}/{@link #ledgerCountSince}
  * 免读正文；它与索引同槽、同 TTL、同一次 {@code DEL}，不改变索引 field/value 任何一位；</li>
  * <li>{@code ai:lock:task:<taskId>} / {@code ai:lock:job:<taskId>:<JOBTYPE>} STRING
- * （B23L1 批③a；{@code com.example.configmgr.ai.run.LeaseKeys}）—— <b>L1 资源互斥</b>：
+ * （{@code com.example.configmgr.ai.run.LeaseKeys}）—— <b>L1 资源互斥</b>：
  * 按 taskId 记（不是 runId），值 = {@code <epoch>|<owner>}，TTL = {@code app.ai.lease.resource-ttl}；
  * 轮次回收（{@link #deleteRun}）<b>不</b>清这两键（见该方法注）；</li>
- * <li>{@code ai:xevents:<runId>} Stream —— <b>事件日志真值</b>（B23L1 批①）：{@code XADD ... MAXLEN ~ 6000}，
+ * <li>{@code ai:xevents:<runId>} Stream —— <b>事件日志真值</b>：{@code XADD ... MAXLEN ~ 6000}，
  * 字段 {@code seq} + 帧 JSON（崩溃前的帧不随进程消失，供 {@code GET /api/ai/events/{runId}} 重挂时回放）；
  * 每帧带单调 {@code seq}（T6 的差量补发判据），<b>心跳帧不入本归档</b>（T7，改记 {@code ai:beat:<runId>}）。
  * 单/多实例同一实现，回放 = 按 {@code seq} 读 Stream（见 {@link FrameStore}）；</li>
@@ -143,7 +143,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * <li>{@code ai:seq:<runId>} STRING —— <b>已发放的最大业务 seq</b>（T3-2）：每个业务帧发放
  * 序号时 {@code SET} 一次并随帧刷新 TTL=session-ttl（与归档同寿）。delta 帧跳过归档后
  * "归档末帧"不再是可靠的续号锚点，跨进程续号改由本键接管（候选 = max(归档末帧, ai:seq) + 1）。
- * <b>B23L1 批① 起本键是取号口</b>（{@code INCR}，跨实例原子），不再是"发放后登记"；</li>
+ * <b>本键是取号口</b>（{@code INCR}，跨实例原子），不再是"发放后登记"；</li>
  * <li>{@code ai:session:current:<sessionId>} STRING（value=runId，T2b-D#1）——
  * session → 当前挂起轮的索引：挂起写入、轮终态清除、TTL 对齐 session-ttl（与会话/快照同寿）；
  * 仅供 {@code GET /api/ai/runs/current} 重建挂起态，<b>不承诺同 session 多页签共享</b>。</li>
@@ -283,7 +283,7 @@ public class RunStore {
     public static final String PENDING_PREFIX = "ai:pending:";
 
     /**
-     * 上下文真值 HASH 前缀（上下文统计与压缩专项批①；{@code ai:ctx:<sessionId>}）。
+     * 上下文真值 HASH 前缀（{@code ai:ctx:<sessionId>}）。
      */
     public static final String CONTEXT_PREFIX = "ai:ctx:";
 
@@ -298,7 +298,7 @@ public class RunStore {
     public static final String CONTEXT_EVENTS_PREFIX = "ai:ctx:events:";
 
     /**
-     * 安全事件台账前缀（防护批③ B3-7；{@code ai:safety:<sessionId>}）。
+     * 安全事件台账前缀（{@code ai:safety:<sessionId>}）。
      *
      * <p>
      * 与 {@code ai:ctx:ledger:} 同一形态（LIST、新→旧、TTL 同会话），但<b>键族与写入方法相互独立</b>。
@@ -370,7 +370,7 @@ public class RunStore {
      * <p>与 {@link #BEAT_PREFIX} 的分工：心跳只写 {@code ai:beat}，业务帧只写 {@code ai:activity}
      * （读取侧再看事件日志尾部）—— 于是"进程还在发心跳、业务已卡死"不会被当成活轮。
      *
-     * <p>键形是<b>裸前缀</b>（不带 {@code {run:<runId>}} tag），与 {@code ai:beat} 同类：只进单键
+     * <p>键形是<b>裸前缀</b>（不带 {@code {<tenantId>:<userId>:run:<runId>}} tag），与 {@code ai:beat} 同类：只进单键
      * 命令、不进 {@link #deleteRun} 的原子 {@code DEL} 族，按 session-ttl 自清。
      */
     public static final String ACTIVITY_PREFIX = "ai:activity:";
@@ -385,7 +385,7 @@ public class RunStore {
     static final int ACTIVITY_TAIL_PROBE = 16;
 
     /**
-     * 事件日志的 Stream 键前缀（B23L1 批①）：{@code ai:xevents:<runId>}。
+     * 事件日志的 Stream 键前缀：{@code ai:xevents:<runId>}。
      *
      * <p>写入/读取都在 {@link RedisFrameStore}；本类只持有键名，用于"删除轮次"与
      * "挂起期 TTL 续期"两处 —— 事件日志的寿命必须与会话同规格（否则一次长时间挂起会让
@@ -494,7 +494,7 @@ public class RunStore {
 
     /**
      * {@code ai:runs} 的<b>有界节流自愈</b>状态：run 索引成员（{@code tenantId/userId/runId}）→
-     * 上次补写尝试的毫秒（复审修复）。
+     * 上次补写尝试的毫秒。
      *
      * <h2>为什么需要它</h2>
      * 首笔 {@code create} 的 {@code SADD} 失败只 WARN；若该轮此后一直是 {@code RUNNING}（长流式回答）
@@ -870,7 +870,7 @@ public class RunStore {
      * <p>{@code HSETNX} 而非 {@code HSET}：同一条 {@code (runId, toolCallId)} 首次执行即建索引，
      * 之后的重放/重试不得改写"第一次是哪条记录"。
      *
-     * <p><b>元数据投影</b>（C65）：同一条脚本再 {@code HSET} 一个保留字段
+     * <p><b>元数据投影</b>：同一条脚本再 {@code HSET} 一个保留字段
      * {@code ~meta:<index>}（{@code name/atMs/toolCallId}，无 {@code resultText}）—— 计数类读取只需
      * 这一份小投影，不必把整份台账（含大正文）拉过网络再逐条解析。投影与索引同键同寿，<b>不写索引
      * 的 field/value</b>，因此"台账有、索引没有"的索引不完整回落口径不受影响。
@@ -927,11 +927,11 @@ public class RunStore {
      * （流式热路径每个 delta 都走这里，2 次 RTT 会翻倍 emitLock 的持锁时间）。
      *
      * <p>
-     * <b>坏值覆盖</b>（复审 M-4）：{@code tonumber} 失败按 0 处理，本次 {@code atMs} 正常写入 ——
+     * <b>坏值覆盖</b>：{@code tonumber} 失败按 0 处理，本次 {@code atMs} 正常写入 ——
      * 否则一个坏值会让该 run 的活动锚点失效到 TTL 到期。
      *
      * <p>
-     * <b>时钟域</b>（复审 M-2）：{@code atMs} 是出帧节点的墙钟，判死用的是本节点 {@code now}。
+     * <b>时钟域</b>：{@code atMs} 是出帧节点的墙钟，判死用的是本节点 {@code now}。
      * 跨节点负偏会让活轮提前超龄，部署必须保证 NTP 同步；偏差应远小于 {@code zombie-margin}。
      *
      * @param KEYS[1] {@code ai:activity:<runId>}
@@ -1212,8 +1212,7 @@ public class RunStore {
     }
 
     /**
-     * run 级键族的 <b>hash tag</b>（B23L1 批① Cluster 硬阻断 / R1-02·R1-03·R1-05）：
-     * {@code {run:<runId>}}。
+     * run 级键族的 <b>hash tag</b>：{@code {<tenantId>:<userId>:run:<runId>}}（含租户与用户身份）。
      *
      * <h2>为什么同一轮的键必须同槽</h2>
      * 原生 Redis Cluster 下一条 {@code EVAL} 的 KEYS 必须落在同一槽，否则整条命令回
@@ -1226,7 +1225,7 @@ public class RunStore {
      * tag 落回一个槽（同槽 ⇒ 一条命令原子生效）。
      *
      * <h2>同槽的第三个用处：取号</h2>
-     * run 租约的计数器（{@code ai:lease:epoch:{run:<runId>}}，见 {@link #runLeaseEpochKey(String)}）
+     * run 租约的计数器（{@code ai:lease:epoch:{<tenantId>:<userId>:run:<runId>}}，见 {@link #runLeaseEpochKey(String)}）
      * 也带这个 tag ⇒ {@code INCR} 与 {@code SET} 能回到同一条 Lua（号与占用必须同序，
      * 否则迟到者会用比 fence 更小的号占住租约，让这一轮永久写不进去）。
      *
@@ -1273,7 +1272,7 @@ public class RunStore {
     }
 
     /**
-     * 轻量状态键名（{@code ai:runstate:{run:<runId>}}；与快照同 tag ⇒ 同槽）。
+     * 轻量状态键名（{@code ai:runstate:{<tenantId>:<userId>:run:<runId>}}；与快照同 tag ⇒ 同槽）。
      *
      * <p>只装一个状态串，供判活/取消优先守卫读取：不必反序列化整份快照。读取一律走
      * {@link #runStatus(String)}（状态键缺失时回退快照），不要在别处直接 {@code GET}。
@@ -1313,7 +1312,7 @@ public class RunStore {
     }
 
     /**
-     * 幂等索引的 HASH 键名（{@code ai:idem:{run:<runId>}}；与台账同槽）。
+     * 幂等索引的 HASH 键名（{@code ai:idem:{<tenantId>:<userId>:run:<runId>}}；与台账同槽）。
      */
     public String idemKey(String runId) {
         return runScopedKey(IDEM_PREFIX, runId);
@@ -1330,28 +1329,28 @@ public class RunStore {
     }
 
     /**
-     * 已发放最大业务序号的键名（{@code ai:seq:{run:<runId>}}；诊断/取证可直读）。
+     * 已发放最大业务序号的键名（{@code ai:seq:{<tenantId>:<userId>:run:<runId>}}；诊断/取证可直读）。
      */
     public String seqKey(String runId) {
         return runScopedKey(SEQ_PREFIX, runId);
     }
 
     /**
-     * 请求帧已发位的 HASH 键名（{@code ai:req:{run:<runId>}}）。
+     * 请求帧已发位的 HASH 键名（{@code ai:req:{<tenantId>:<userId>:run:<runId>}}）。
      */
     public String reqKey(String runId) {
         return runScopedKey(REQ_PREFIX, runId);
     }
 
     /**
-     * 决策 guard / WAL 的 HASH 键名（{@code ai:decided:{run:<runId>}}）。
+     * 决策 guard / WAL 的 HASH 键名（{@code ai:decided:{<tenantId>:<userId>:run:<runId>}}）。
      */
     public String decidedKey(String runId) {
         return runScopedKey(DECIDED_PREFIX, runId);
     }
 
     /**
-     * 续跑权租约键名（{@code ai:lease:run:{run:<runId>}}；批②b 的 ResumeService 接线用同一个入口）。
+     * 续跑权租约键名（{@code ai:lease:run:{<tenantId>:<userId>:run:<runId>}}；ResumeService 接线用同一个入口）。
      *
      * <p>租约只进<b>单键</b>脚本（ACQUIRE/RENEW/VERIFY/RELEASE），本不需要同槽；带 tag 是因为它属于
      * {@link #deleteRun} 的"一轮 13 键"—— 同 tag 才能把轮次回收收成<b>一条</b>原子的 {@code DEL}。
@@ -1363,7 +1362,7 @@ public class RunStore {
     }
 
     /**
-     * 本轮<b>取号计数器</b>键名：{@code ai:lease:epoch:{run:<runId>}}（与租约键同槽）。
+     * 本轮<b>取号计数器</b>键名：{@code ai:lease:epoch:{<tenantId>:<userId>:run:<runId>}}（与租约键同槽）。
      *
      * <p>为什么需要它：fencing 比较的是"这一轮的 epoch 与这一轮的 fence"，
      * 只有<b>与租约键同槽</b>的计数器才能被塞进抢租脚本的同一个原子步里；号与占用一旦分开，
@@ -1410,7 +1409,7 @@ public class RunStore {
     }
 
     /**
-     * fence 键名（{@code ai:fence:run:{run:<runId>}}；与快照同槽 = FENCED_SET 的前提）。
+     * fence 键名（{@code ai:fence:run:{<tenantId>:<userId>:run:<runId>}}；与快照同槽 = FENCED_SET 的前提）。
      */
     public String fenceKey(String runId) {
         return runScopedKey(FENCE_RUN_PREFIX, runId);
@@ -3126,7 +3125,7 @@ public class RunStore {
     }
 
     /**
-     * 读一轮快照（{@code ai:run:{run:<runId>}}）。
+     * 读一轮快照（{@code ai:run:{<tenantId>:<userId>:run:<runId>}}）。
      *
      * <h2>异常分类（P1-1）</h2>
      * <ul>
@@ -3516,7 +3515,7 @@ public class RunStore {
      * —— 前两者是观测/判据面（裸前缀、单键命令）、后者要活到驱动线程看见它，各自按 TTL 走；
      * {@code ai:lock:* }（taskId 维度）更不在，资源锁的寿命与 run 的生死无关。
      *
-     * <p><b>删后语义 = 原子性恢复</b>：13 键全部带 {@code {run:<runId>}} tag ⇒ 同槽 ⇒
+     * <p><b>删后语义 = 原子性恢复</b>：13 键全部带 {@code {<tenantId>:<userId>:run:<runId>}} tag ⇒ 同槽 ⇒
      * 这一条 {@code DEL} 在真集群里是"一条命令、原子生效"。注意这不是"不加 tag 就会 CROSSSLOT"——
      * 真实 Lettuce 的 {@code del(Iterable)} 会按槽分区、<b>静默拆成 N 条</b>，故障形态是
      * <b>原子性丢失</b>（删到一半崩 = 半截状态），不是报错；测试替身对多键跨槽抛异常比真客户端更严，
@@ -3608,14 +3607,14 @@ public class RunStore {
                 : (snapshot == null ? 0L : snapshot.getTenantId());
         long repairUserId = identity != null ? identity.userId() : (snapshot == null ? 0L : snapshot.getUserId());
         forgetRunIndexRepair(repairTenantId, repairUserId, runId);
-        // B23L1 批②a：租约 / fence / req 位 / decided guard 同属"本轮的全部键"——
+        // 租约 / fence / req 位 / decided guard 同属"本轮的全部键"——
         // 留着它们会让下一轮同 id 的运行继承前任的 fence 与决策（且 fence 只增不减 ⇒ 新租约写不进去）。
-        // 批③a：幂等索引随台账一起删（索引是台账的指针，台账没了它只会指向空气）。
-        // C65：台账的计数用元数据投影（~meta:<index>）就在这个索引 HASH 里 —— 随同一把键删净，
+        // 幂等索引随台账一起删（索引是台账的指针，台账没了它只会指向空气）。
+        // 台账的计数用元数据投影（~meta:<index>）就在这个索引 HASH 里 —— 随同一把键删净，
         // 不需要第 14 个键，也不会破坏 deleteRun 的"一条 DEL、同槽、原子"契约。
         // 注意：ai:lock:*（LeaseKeys，按 taskId 记）**不在这里** —— 资源锁的寿命与 run 的生死无关，
         // 由 app.ai.lease.resource-ttl 自清；在轮次回收里删锁会把别人的业务互斥一起放掉。
-        // 13 键全部带 {run:<runId>} tag ⇒ 同槽 ⇒ 这一条 DEL 在 Cluster 下
+        // 13 键全部带 {<tenantId>:<userId>:run:<runId>} tag ⇒ 同槽 ⇒ 这一条 DEL 在 Cluster 下
         // 仍是"一条命令、原子生效"（跨槽的 DEL 会被客户端拆成 N 条，原子性随之消失）。
         // 取号计数器与 fence 必须一起删：留下计数器而删掉 fence 只是浪费一个键；反过来（删计数器留 fence）
         // 才会让下一任租约从 1 起算、被残留的 fence 拒死 —— 所以两者在同一条命令里。
@@ -3703,13 +3702,13 @@ public class RunStore {
     private record IndexRemoval(String key, String member) {
     }
 
-    // ── 续跑权租约（B23L1 批②a；ResumeService 接线归批②b） ──────────────────
+    // ── 续跑权租约 ───────────────────────────────────────────────────────────
 
     /**
-     * 抢本轮的续跑权租约（{@code ai:lease:run:{run:<runId>}}，TTL = {@code app.ai.lease.ttl}）。
+     * 抢本轮的续跑权租约（{@code ai:lease:run:{<tenantId>:<userId>:run:<runId>}}，TTL = {@code app.ai.lease.ttl}）。
      *
-     * <p>批②a 只建设施：先由 {@link RunStore#save} 的 fence 写与 {@link #claimExecution} 的 epoch 消费；
-     * 批②b 把 {@code ConfirmGate.maybeTriggerResume} / {@code ResumeService} 的进程内锁与
+     * <p>由 {@link RunStore#save} 的 fence 写与 {@link #claimExecution} 的 epoch 消费；
+     * {@code ConfirmGate.maybeTriggerResume} / {@code ResumeService} 的进程内锁与
      * {@code ai:resume:lock:} 归并到这里（同一个键、同一套续租）。
      *
      * @return 拿到（含可重入）返回租约；被占用 / 无租约设施 / Redis 降级返回 empty
@@ -3869,14 +3868,14 @@ public class RunStore {
     }
 
     /**
-     * 租约设施（可观测/批②b 接线用；无租约设施时为 null）。
+     * 租约设施（可观测与续跑接线用；无租约设施时为 null）。
      */
     public LeaseService leaseService() {
         return this.leaseService;
     }
 
     /**
-     * 事件日志 Stream 键名（B23L1 批①；{@code ai:xevents:{run:<runId>}}）。
+     * 事件日志 Stream 键名（{@code ai:xevents:{<tenantId>:<userId>:run:<runId>}}）。
      *
      * <p>写入/读取在 {@link RedisFrameStore}，它调的是同一个拼接口
      * （{@link #runScopedKey}({@code STREAM_PREFIX}, runId)）—— "写方（XADD/XRANGE）"与
@@ -4620,7 +4619,7 @@ public class RunStore {
     }
 
     /**
-     * 把独立 HASH 里的 req 位合到读出的条目上（B23L1 批②a / 方案第 5 条）。
+     * 把独立 HASH 里的 req 位合到读出的条目上（方案第 5 条）。
      *
      * <p>只<b>授予</b>不<b>清除</b>：HASH 里没有该 field 时保持条目 JSON 自带的 {@code req}
      * （该位随条目一起落库的形态），有则以 HASH 为准（首写者的时刻）。
@@ -4707,16 +4706,16 @@ public class RunStore {
      * {@code executedAtMs} = 执行完成时刻（由调用方在执行返回后写），两者不再互相覆写。
      *
      * <p>
-     * <b>B23L1 批②a</b>：值形为 {@code <epoch>|<instanceId>}（认领能与续跑权对账），
+     * <b>认领值</b>：值形为 {@code <epoch>|<instanceId>}（认领能与续跑权对账），
      * 原子排他语义不变；读口 {@link #claimedBy} 剥前缀，对调用方返回的仍是实例标识。
      * 认领所用 epoch 同时写进条目的 {@link PendingToolCall#getClaimedEpoch()}。
      *
      * @return true = 本次由当前实例认领（可以执行）；false = 已被他实例认领或本实例已失去续跑权
-     * （<b>不得</b>执行）。批③a 起两者可用 {@link #tryClaimExecution} 区分（{@code LOST} /
+     * （<b>不得</b>执行）。两者可用 {@link #tryClaimExecution} 区分（{@code LOST} /
      * {@code STALE_FENCE}）
      */
     public boolean claimExecution(String runId, String toolCallId, String executedBy) {
-        // 批③a：布尔口保留（既有调用与用例零改动），三态由 tryClaimExecution 给出；
+        // 布尔口保留（既有调用与用例零改动），三态由 tryClaimExecution 给出；
         // LOST 与 STALE_FENCE 在布尔面上都是 false（"不得执行"这一点相同）。
         return tryClaimExecution(runId, toolCallId, executedBy).isWon();
     }
@@ -4835,7 +4834,7 @@ public class RunStore {
      * {@code RPUSH} 与 {@code HSETNX}（含两个键的 {@code PEXPIRE}）在一条 Lua 里
      * （{@link #IDEM_PUSH_SCRIPT}）：两步之间崩溃留下的洞正好是"台账有、索引没有 ⇒ 续跑再执行一遍"
      * 这种不可撤销的重复副作用。脚本之后的那次 {@code EXPIRE} 只重复续期台账键
-     * （批②滑动 TTL 的可观测面，幂等、不参与"记录与索引"的原子性）。
+     * （滑动 TTL 的可观测面，幂等、不参与"记录与索引"的原子性）。
      *
      * <h2>索引不完整对账</h2>
      * 索引是"台账 + 索引同一条 Lua"的产物；脚本失败/键被淘汰时会出现"台账有、索引没有"。
@@ -4859,7 +4858,7 @@ public class RunStore {
             this.redis.execute(IDEM_PUSH_SCRIPT, List.of(ledgerKey(runId), idemKey(runId)), write.json(),
                     write.idemField(), write.indexTail(), String.valueOf(ttlFor(runId).toMillis()),
                     IDEM_META_FIELD_PREFIX, write.metaJson());
-            // 台账键的"整额续期"仍是可观测的一次 EXPIRE（批②的滑动 TTL 契约；脚本内已有 PEXPIRE，
+            // 台账键的"整额续期"仍是可观测的一次 EXPIRE（滑动 TTL 契约；脚本内已有 PEXPIRE，
             // 这里只是把同一事实再落到模板面上，幂等、不在判据路径上）。
             this.redis.expire(ledgerKey(runId), ttlFor(runId));
         } catch (Exception ex) {
@@ -5014,7 +5013,7 @@ public class RunStore {
      * <li>索引未命中（索引写入失败 / 键被淘汰）→ {@link #ledgerFor} 扫描（结果与索引路径同形）；</li>
      * <li>索引命中但取不回（下标越界/记录被删/JSON 坏）→ 同样回落扫描：索引只是加速面，
      * <b>台账才是判据</b>，索引坏掉不能把"已执行"报成"没执行"（那会导致重复副作用）；</li>
-     * <li>索引命中但<b>指向别人的记录</b>（下标错位/索引被污染）→ 仍回落扫描（B23L1 批③b 复审 M-1）：
+     * <li>索引命中但<b>指向别人的记录</b>（下标错位/索引被污染）→ 仍回落扫描：
      * 重放必须"谁的结果回给谁"，把别人的执行结论当成本调用结果，比"没查到"更危险。</li>
      * </ol>
      */
@@ -5359,7 +5358,7 @@ public class RunStore {
     /**
      * 工具名 → 执行次数（"恰好一次"的对账口径）。
      *
-     * <p><b>读投影而不是读正文</b>（C65）：正常路径只读 {@code ai:idem} 里的
+     * <p><b>读投影而不是读正文</b>：正常路径只读 {@code ai:idem} 里的
      * {@link #IDEM_META_FIELD_PREFIX 元数据投影}（{@code name/atMs/toolCallId}）与台账长度，
      * <b>不把整份 {@code ai:ledger}（含 resultText 正文）拉过网络、也不重复解析</b>。
      *
@@ -5851,7 +5850,7 @@ public class RunStore {
     }
 
     /**
-     * 按登记表续期一个续期面（超时面治理批① 第 11 项）：键清单来自
+     * 按登记表续期一个续期面：键清单来自
      * {@link SessionKeyRegistry#renewalKeys(SessionKeyRegistry.Renewal)}，本方法只负责发到期时间。
      *
      * <p>Redis {@code EXPIRE} 对不存在的键是无操作（不报错），故"该键还没写出"不构成错误。
@@ -6009,13 +6008,13 @@ public class RunStore {
         }
     }
 
-    // ── 挂起态的读侧续期唯一入口（B23L1 批②a / 方案第 10 条） ────────────────
+    // ── 挂起态的读侧续期唯一入口（方案第 10 条） ────────────────────────────────
 
     /**
      * 明确用户读/决策入口的续期方法（设计稿 §2.2 "挂起态 TTL 续期改由读侧触发"）。
      * 后台恢复扫描、压缩与心跳不得调用本方法冒充用户活动。
      *
-     * <p>批②b 起挂起线程不再被假设一定活着（挂起在 A、读取/决策落在 B），因此"谁养着卡的后台数据"
+     * <p>挂起线程不再被假设一定活着（挂起在 A、读取/决策落在 B），因此"谁养着卡的后台数据"
      * 从"挂起线程的心跳"改为"任何实例的用户读/决策都 touch 一次"。本方法自带<b>终态判据</b>：
      * 快照不存在或已终态 ⇒ <b>不续期</b>（读侧不得把已收尾/已删除的轮重新养出孤儿键），返回 false。
      *
@@ -6113,7 +6112,7 @@ public class RunStore {
                 }
             }
         }
-        // 契约位 / 决策 guard / fence / 取消信号（超时面治理批① 第 11 项：取键走登记表）。
+        // 契约位 / 决策 guard / fence / 取消信号（取键走登记表）。
         // I-3 起单键失败已在 renew 内隔离，这里不再需要整面 try/catch。
         renew(runId, ttl, SessionKeyRegistry.Renewal.READ);
         // 读侧 touch 也是"还有人管这一轮"的证据（人工等待 park 批）：会话门判死（RunLiveness）
@@ -6126,7 +6125,7 @@ public class RunStore {
         return true;
     }
 
-    // ── 决策 guard / WAL（B23L1 批②a 建设施；ConfirmGate 接入归批②b） ────────
+    // ── 决策 guard / WAL ─────────────────────────────────────────────────────
 
     /**
      * 一次判定的结论：{@code won} = 本条由本次调用抢到；{@code recorded} = guard 里现在的值。
@@ -6241,7 +6240,7 @@ public class RunStore {
      * <li>{@code ai:activity:<runId>} —— 出帧点（{@code SseChatEmitter#emit}）直接写入的活动锚点。
      * 即使事件日志落档失败（Redis 部分可用），只要帧发出去了，这里仍有证据；</li>
      * <li>事件日志 Stream {@code ai:xevents:<runId>} 尾部 {@value #ACTIVITY_TAIL_PROBE} 帧的
-     * {@code atMs} —— B23L1 批① 起的生产写口，于是<b>重连/唤醒/跨实例</b>都能看到新业务帧。</li>
+     * {@code atMs} —— 生产写口，于是<b>重连/唤醒/跨实例</b>都能看到新业务帧。</li>
      * </ol>
      *
      * <p>
@@ -6417,7 +6416,7 @@ public class RunStore {
         return this.properties.getEffectiveSessionContentTtl();
     }
 
-    // ── 上下文计量与压缩的三个键族（上下文统计与压缩专项批①） ──────────────────────
+    // ── 上下文计量与压缩的三个键族 ────────────────────────────────────────────────
 
     /**
      * {@code ai:ctx:<tenantId>:<userId>:<sessionId>} —— 会话上下文真值（HASH，字段见 {@code ContextState#toFields}）。
@@ -6434,7 +6433,7 @@ public class RunStore {
     }
 
     /**
-     * 追加安全事件台账（防护批③ B3-7；{@code ai:safety:<sessionId>}，LPUSH + LTRIM 20 + 同会话 TTL）。
+     * 追加安全事件台账（{@code ai:safety:<sessionId>}，LPUSH + LTRIM 20 + 同会话 TTL）。
      *
      * <p>
      * 与上下文台账的写入口径一致（新→旧、截断到 {@value #SAFETY_LEDGER_MAX} 条），

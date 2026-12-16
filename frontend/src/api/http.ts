@@ -1,5 +1,5 @@
 /**
- * axios 实例与统一错误拦截（形态参照 glm-5.3 `api/index.js:9-16`，TS 化重写）。
+ * axios 实例与统一错误拦截。
  *
  * 两个后端响应族必须都容得下：
  * 1. 业务端点：`{ success, message?, code?, data? }`（common/ApiResponse）→ 拦截器拆信封取 data；

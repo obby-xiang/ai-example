@@ -31,7 +31,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * 这正是 M3 与 ADR-5 reattach 的咬合点。
  *
  * <p>
- * <b>B23L1 批①（2026-10-21）</b>：Spring 装配路径（{@code @Autowired} 构造）给写出器注入
+ * Spring 装配路径（{@code @Autowired} 构造）给写出器注入
  * 事件日志 + 唤醒发布 + 唤醒订阅三件套 ⇒ 单/多实例同一套代码；写出器的事件日志恒为
  * {@link RedisFrameStore}。
  *
@@ -116,17 +116,17 @@ public class RunRegistry {
     private final ToolResultLimiter resultLimiter;
 
     /**
-     * B23L1 批①：事件日志（Spring 装配路径恒为 {@link RedisFrameStore}）。
+     * 事件日志（Spring 装配路径恒为 {@link RedisFrameStore}）。
      */
     private final FrameStore frames;
 
     /**
-     * B23L1 批①：唤醒发布面。
+     * 唤醒发布面。
      */
     private final FrameWakeBus wakeBus;
 
     /**
-     * B23L1 批①：唤醒订阅面（按连接 subscribe/unsubscribe）。
+     * 唤醒订阅面（按连接 subscribe/unsubscribe）。
      */
     private final FrameWakeListener wakeListener;
 

@@ -186,7 +186,7 @@ export function sealTrailingStreamPart(message: ChatMessage): void {
  * 只改 streaming，保留段身份、计时锚和文本；已结束或跨工具边界时不重开。
  */
 export function reopenRecoveredStreamPart(message: ChatMessage): void {
-  if (message.streaming !== true || message.done !== false) {
+  if (!Object.is(message.streaming, true) || !Object.is(message.done, false)) {
     return
   }
   const last = lastElement(message.parts)
@@ -544,15 +544,14 @@ export function insertCompactionEvent(message: ChatMessage, event: CompactionEve
  * `frontend_tool_result` 帧的 `status` → 段终态。
  *
  * 后端 `SseChatEmitter#frontendToolResult` 把 `pending.getStatus()` 原样入帧，故取值域 =
- * `PendingToolCall` 的状态常量。实测**该帧型**的发口与实发值（只读对账见
- * evidence-b2fix/backend-status-enum.txt）：
+ * `PendingToolCall` 的状态常量。该帧型的发口与实发值：
  * - `FRONTEND_RESULT`（`ConfirmGate#submitFrontendResult`，ok=true，成功）；
  * - `FRONTEND_CANCELLED`（`ConfirmGate#dismiss`，用户放弃表单）/ `CANCELLED`
  *   （`ConfirmGate#cancel`，整轮取消）；
  * - `TIMEOUT`（`ConfirmGate#expire`，前端回执超时）；
  * - `REJECTED_ARGUMENTS`（`SpToolCallingManager#rejectFrontendArguments`，入参被闸门拒）。
  *
- * `REJECTED` / `BLOCKED` 该帧型实测不发（分别走 confirm_decision/tool_result、tool_result），
+ * `REJECTED` / `BLOCKED` 该帧型不发（分别走 confirm_decision/tool_result、tool_result），
  * 此处一并同形映射：既与 store 侧 `frameStatusToPendingStatus`（stores/ai.ts）的穷举口径对齐，
  * 也覆盖 `ConfirmGate#cancel` "发帧不受 PENDING 守卫"的竞态（条目已被他端落定时会带出已决状态）。
  *

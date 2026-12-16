@@ -36,7 +36,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.LongSupplier;
 
 /**
- * 事件日志的 Redis Stream 实现（B23L1 批① / 设计稿 §2.1）——<b>生产唯一实现</b>，
+ * 事件日志的 Redis Stream 实现（设计稿 §2.1）——<b>生产唯一实现</b>，
  * 单实例与多实例同一份代码。
  *
  * <h2>键族</h2>
@@ -156,7 +156,7 @@ public class RedisFrameStore implements FrameStore {
     /**
      * 取号脚本正文（{@code EVAL}，{@code KEYS} 两键同槽）。
      *
-     * <p>两键：{@code [ai:seq, ai:xevents]}（全部带 {@code {run:<runId>}} hash tag ⇒ 同一槽，
+     * <p>两键：{@code [ai:seq, ai:xevents]}（全部带 {@code {<tenantId>:<userId>:run:<runId>}} hash tag ⇒ 同一槽，
      * Cluster 下多键脚本因此合法）。{@code ARGV}：{@code [session-ttl 秒, 本进程降级号, 末号探测条数, forceRepair]}。
      * 返回 {@code {seq, degraded}}：{@code degraded=1} = 键刚重建/号落后但归档末号读不出
      * （脚本不抬号，调用方 WARN 一次）。
@@ -257,7 +257,7 @@ public class RedisFrameStore implements FrameStore {
 
     /**
      * <b>原子落档脚本</b>（{@code EVAL}；{@code KEYS} <b>七键</b>同槽 —— seq / xevents / ack / xtrim /
-     * fence / runstate / run，全部带同一 {@code {run:<runId>}} hash tag，Cluster 合法）。
+     * fence / runstate / run，全部带同一 {@code {<tenantId>:<userId>:run:<runId>}} hash tag，Cluster 合法）。
      *
      * <p>{@code ARGV}：{@code [session-ttl, 本进程降级号, 末号探测条数, 窗口, forceRepair, 幂等标记 TTL,
      * token, 负载前半段, 负载后半段, expectedEpoch, terminalIdentity, exactSeq]}。返回
@@ -714,7 +714,7 @@ public class RedisFrameStore implements FrameStore {
     }
 
     // ── 键名 ────────────────────────────────────────────────────────────────
-    // B23L1 批①（收口版）：两族键名一律走 {@link RunStore#runScopedKey}（{@code <prefix>{run:<runId>}}），
+    // 两族键名一律走 {@link RunStore#runScopedKey}（{@code <prefix>{<tenantId>:<userId>:run:<runId>}}），
     // 与 RunStore 的续期/删除口**逐字同键**。这里加 tag 的目的不是本类需要同槽（本类的读都是单键命令），
     // 而是"一轮的全部键同槽"—— 写方在旧键名、删方在新键名，就等于事件日志永不回收、也永不续期。
 
@@ -727,7 +727,7 @@ public class RedisFrameStore implements FrameStore {
     }
 
     /**
-     * 裁剪低水位键（{@code ai:xtrim:{run:<runId>}}；不存在 = 从未裁剪过）。
+     * 裁剪低水位键（{@code ai:xtrim:{<tenantId>:<userId>:run:<runId>}}；不存在 = 从未裁剪过）。
      */
     public String trimKey(String runId) {
         return RunStore.runScopedKey(XTRIM_PREFIX, runId);

@@ -124,11 +124,11 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * </ul>
  * 两道闸门都<b>按工具名自认领</b>（{@code supports}），本类对具体工具名零知识。
  *
- * <h2>续跑权 fencing（B23L1 批②b）</h2>
+ * <h2>续跑权 fencing</h2>
  * 多实例下"谁在等这张卡 / 谁能推进这一轮"必须有<b>跨进程</b>的答案，进程内的 {@code latches}
  * 与提交锁（{@link #submitLockFor(String)} 的 run 条带）都只是实例内事实。两条接线的落点：
  * <ul>
- * <li><b>等待方持租</b>（{@link #await}）：进入挂起等待即抢 {@code ai:lease:run:<runId>}，
+ * <li><b>等待方持租</b>（{@link #await}）：进入挂起等待即抢 {@code ai:lease:run:{<tenantId>:<userId>:run:<runId>}}，
  * 心跳按 {@code lease.renew-interval} 续租；决策到达时<b>交棒不释放</b>（原循环接手驱动），
  * 取消/中断/前端超时等"本轮不驱动"的出口才释放（epoch scoped，错 epoch 不删别人的租约）；</li>
  * <li><b>触发方抢租</b>（{@link #maybeTriggerResume}）：死卡兜底派发前先抢同一把租约，
@@ -324,7 +324,7 @@ public class ConfirmGate {
     /**
      * 续跑权租约设施。<b>可为 null</b>：轻装配/单测构造器不注入它 —— 此时走"无租约降级"：
      * 派发不带租约、由 {@code ResumeService} 的进程内互斥兜底
-     * （单实例仍然正确；跨实例由批②a 的 {@code RunStore} fence 写与认领兜底）。
+     * （单实例仍然正确；跨实例由 {@code RunStore} fence 写与认领兜底）。
      *
      * <p>与 {@code RunStore} 注入的是<b>同一个 bean</b>：fence 写（{@code RunStore#save}）读
      * {@code heldRunEpoch} 与本类抢/续/放操作的是同一份进程内视图。
@@ -511,7 +511,7 @@ public class ConfirmGate {
      * <p>{@code null} = 未注入（轻装配/单测）：行为与引入之前逐字同形 —— 只把本卡落 CANCELLED，
      * 整轮快照的终态仍由驱动线程随后的 {@code cancelTerminal} 负责。生产装配必有它
      * （{@link CancelledRunFinalizer} 是 {@code @Component}），于是"写权限不可确认"不再等于
-     * "这一轮没人管"（主 CI run 40211303032 · W-30）。
+     * "这一轮没人管"。
      */
     private CancelledRunFinalizer cancelFinalizer;
 
@@ -1254,12 +1254,11 @@ public class ConfirmGate {
     }
 
     /**
-     * 租约键 → runId（键形 {@code ai:lease:run:{run:<runId>}}，迁移期也认旧的
-     * {@code ai:lease:run:<runId>}；不匹配返回 null = 判据退化为恒真）。
+     * 租约键 → runId（键形 {@code ai:lease:run:{<tenantId>:<userId>:run:<runId>}}；不匹配返回 null = 判据退化为恒真）。
      *
      * <p>反解一律交给 {@link RunStore#runIdFromLeaseKey(String)} —— 键形知识只留在 RunStore 一处。
-     * 这里若自己 {@code substring(前缀长度)}，在租约键加上 {@code {run:<runId>}} tag 之后，
-     * 那个写法会把 runId 反解成 {@code {run:<runId>}} ⇒ 存活判据读不到快照 ⇒ 每拍"判据转假"并释放
+     * 这里若自己 {@code substring(前缀长度)}，在租约键带 {@code {<tenantId>:<userId>:run:<runId>}} tag 之后，
+     * 那个写法会把 runId 反解成 tag ⇒ 存活判据读不到快照 ⇒ 每拍"判据转假"并释放
      * 租约（续跑权静默丢失）。键形一变就要跟着改的反解点，只应存在于拼键的那个类里。
      */
     private static String runIdOf(LeaseService.Lease lease) {
@@ -1948,7 +1947,7 @@ public class ConfirmGate {
      *
      * <p><b>{@code claim == null} 的处理</b>：真实 {@link RunStore} 永远返回结论或抛异常；
      * 只有<b>未实现该口的替身</b>（既有 {@code mock(RunStore.class)} 用例）会返回 null。
-     * 此时按"本次抢到"继续 —— 语义回落到批②b 之前的"实例内互斥"口径，而不是把一次合法提交
+     * 此时按"本次抢到"继续 —— 语义回落到"实例内互斥"口径，而不是把一次合法提交
      * 打成 NPE。这是刻意的降级分支，不是给生产路径留的后门。
      */
     private Submission doSubmitDecision(String runId, String toolCallId, boolean approved, String reason,
@@ -1985,7 +1984,7 @@ public class ConfirmGate {
             woke = signal(runId, toolCallId);
         }
         afterDecisionReceipt(runId);
-        // ===== park 结算：拒绝也是"这张卡的结论"（独立复审 M-2′）=====
+        // ===== park 结算：拒绝也是"这张卡的结论" =====
         // park 开启时整批 tool_start 已前移公布，而首张确认卡在 await 处直接穿出批循环
         // （RunParkedException）—— 循环末尾的 emitOnce 永远不会执行。用户拒绝落在另一个请求/实例上，
         // 若这里不结算，这条调用就永久停在"有 start、没有 end"，与"进程死在 start 与 end 之间"
@@ -2509,7 +2508,7 @@ public class ConfirmGate {
      * 胜者若死在"落库 → 结算"之间，该条仍是 0 行；②非 park 且全集群都没有等待方（进程死在等待中、
      * 尚未续跑），那一行仍缺席，与 park 缺陷之前的存量口径一致。
      *
-     * <h2>为什么<b>不</b>用 {@code woke} 判发不发（独立复审 I-1 / I-2）</h2>
+     * <h2>为什么<b>不</b>用 {@code woke} 判发不发</h2>
      * {@code woke} 是<b>本进程</b>有没有等待方，而"这条调用会不会被别处结算"是<b>跨实例</b>事实：
      * <ul>
      * <li>I-1：源实例把整批请求帧前移公布后仍在跑前序后端工具；回灌落到另一个实例
@@ -2622,7 +2621,7 @@ public class ConfirmGate {
      *     {@code woke=false}）—— 触发会双驱动同一轮（{@code ACTIVE_LATCH_IN_PROCESS}）；</li>
      * <li>快照存在且状态为 {@code SUSPENDED}（{@code SNAPSHOT_NOT_SUSPENDED}）；</li>
      * <li>{@link ResumeService} 可用（无 key 的降级装配下 provider 返回 null，{@code NO_RESUME_SERVICE}）；</li>
-     * <li><b>抢到续跑权租约</b>（B23L1 批②b）：等价于"全集群没有别的实例在等/在驱动这一轮"。
+     * <li><b>抢到续跑权租约</b>：等价于"全集群没有别的实例在等/在驱动这一轮"。
      *     抢不到 ⇒ 不派发（{@code LEASE_HELD_ELSEWHERE}）+ 排一次延迟重试；
      *     无租约设施（兼容构造/降级装配）⇒ 走原逻辑，不带租约派发。</li>
      * </ol>
@@ -3388,7 +3387,7 @@ public class ConfirmGate {
      *
      * <p><b>租约职责</b>：{@code fresh=true}（本次抢到的）才由这里收尾 —— 结局 {@code ACCEPTED}
      * 交续租调度器（终态由 {@code RunStore.save} 释放）；其余结局按 {@link ResumeService.Outcome#isLeaseReleasable()}
-     * 的<b>归还白名单</b>决定（L-19：{@code IN_PROGRESS} / {@code LEASE_HELD_ELSEWHERE} 有人正在用这一任 ⇒
+     * 的<b>归还白名单</b>决定（{@code IN_PROGRESS} / {@code LEASE_HELD_ELSEWHERE} 有人正在用这一任 ⇒
      * 不还，其余"确认无人接管"的结局当场还）。{@code fresh=false} 表示租约本来就在本进程手里
      * （等待方/上一次派发），本次不动它。
      */

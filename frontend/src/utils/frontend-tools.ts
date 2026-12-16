@@ -287,18 +287,15 @@ export function parseToolArgs(raw: string | undefined | null): Readonly<Record<s
  * 执行器一旦迟迟不返回（宿主浏览器的下载链路把页面拖住、或 `ensureTaskBoundForTool`
  * 串行 HTTP 叠加吃满 axios 60s 上限），回灌 POST 就发不出去，后端在 120s 判前端超时，
  * 模型与用户拿到的是"本次调用未获得数据"这种既非成功也非失败的空结局。
- * 实测：回灌 POST 可能 **>120s 未发出**，而同一链路在自动化浏览器上仅数十毫秒。
  *
  * **为什么是"服务端上限 − 60s"**：
  * - **硬约束来自回灌 POST 自身**：预算到期后必须先发 `POST /api/ai/frontend-tool-result`
  *   （走 `api/http.ts` 的 axios 实例，**单请求上限 60s** —— `http.ts:85` `timeout: 60000`），
  *   后端再受理与判定。故"回灌必在服务端判超时前到达"的数学保证是
  *   `预算 + 60000 ≤ 服务端上限`，即 `预算 ≤ 服务端上限 − 60000`；默认 120s 上限即 **60s**。
- *   旧的 30s 余量只在"POST 耗时 <30s"时成立（POST 拖到 31~60s 就会迟到、被幂等 409 拒），
- *   现在按 POST 的最坏耗时取值，不再依赖"实测正常 <1s"的外推。
- * - **下界**：不能太小 —— 本预算不得把"慢但会成功"的执行掐掉。实测最慢的一次**成功**
- *   回灌发生在 **30.6s**（issue#6 run3：下载被宿主浏览器拖住 30.1s 后才解析），
- *   60s 覆盖这类慢成功，同时把 issue 那两轮失败从 120s 提前到 60s 收口。
+ *   按 POST 的最坏耗时（60s）取值，不依赖"正常 <1s"的外推。
+ * - **下界**：不能太小 —— 本预算不得把"慢但会成功"的执行掐掉。成功回灌可能耗时数十秒
+ *   （如下载被宿主浏览器拖住），60s 覆盖这类慢成功，同时早于服务端 120s 收口。
  * - **与服务端同源**：帧带 `timeoutSeconds`/`expiresAt`，调用方经
  *   {@link deriveFrontendToolBudgetMs} 由服务端值折算；本常量即"上限缺失"时的回落值
  *   （折算结果本身不再是常量，而是随服务端上限平移，见 {@link deriveFrontendToolBudgetMs}）。
@@ -365,10 +362,7 @@ export function deriveFrontendToolBudgetMs(
  * 2147483647 ms, or roughly 24.8 days. Delays of more than this value will cause an integer
  * overflow*，并给出 `2 ** 32 - 5000` **立即执行**（溢出为负数）、`2 ** 32 + 5000` 约 5 秒后
  * 执行的例子；同页另注 *In Node.js, any timeout larger than 2,147,483,647 ms results in
- * immediate execution*。本机实测（Node v22，与浏览器同属 V8 计时器实现）：
- * `setTimeout(fn, 2 ** 31)` 与 `setTimeout(fn, 1e10)` 均报
- * `TimeoutOverflowWarning ... Timeout duration was set to 1`，回调 **3ms 内**即触发 ——
- * 即"越界 delay 退化成秒级假超时"。
+ * immediate execution*。越界 delay 会退化为约 1ms 的立即执行（"假超时"）。
  *
  * **为什么本预算会越过它**：预算随服务端上限平移（{@link deriveFrontendToolBudgetMs}：
  * 150s → 90s、300s → 240s，不再被默认常量封顶），而服务端上限来自 `app.ai.hitl.frontend-tool-timeout`
@@ -495,9 +489,8 @@ export function abandonInFlightFrontendTools(): void {
  * 相对兼容预算保留既有口径：执行器先于过期计时器给出确定结局时按真实结局回灌；帧带
  * expiresAt 时则在任务结算处再次比较绝对截止时刻，隐藏页计时器晚触发也不能把晚到结局
  * 包装成期限内成功。执行器仍未给出结局时，过期计时器会立刻补触发，不丢结局、不悬挂。
- * 若阻塞本身超过后端 120s 上限（issue#6 两轮实测即此形态），则当次回灌必然迟到 ——
- * 页面内任何计时器都做不到更早（该限制与证据见施工报告"遗留风险"）。此时
- * `timeout.elapsedMs` 会明显大于预算，正是"执行器内主线程被长时间阻塞"的信号，
+ * 若阻塞本身超过后端 120s 上限，则当次回灌必然迟到 —— 页面内任何计时器都做不到更早。
+ * 此时 `timeout.elapsedMs` 会明显大于预算，正是"执行器内主线程被长时间阻塞"的信号，
  * 也被如实写进超时文案的"已等待 N 秒"。
  *
  * 主动超时收口不依赖执行器 settle，也不依赖它 reject。这条性质在批 A
@@ -582,9 +575,9 @@ const DOWNLOAD_TOOL_NAMES: readonly string[] = ['download_export_files', 'downlo
 /**
  * 下载类前端工具的**显式前置等待上限**（毫秒）。
  *
- * <p>L-82（真机 E2E 批② VL 域）：`download_export_files` 在**编辑器未预热**时"前置校验"里的
- * 串行 HTTP（`ensureTaskBoundForTool` 的任务加载 / 结果清单）可能长时间不落地 —— 真机实测
- * >90s 既无失败也无成功，回执悬空（模型与用户都拿不到结局，卡面一直"执行中"）。
+ * <p>`download_export_files` 在**编辑器未预热**时"前置校验"里的
+ * 串行 HTTP（`ensureTaskBoundForTool` 的任务加载 / 结果清单）可能长时间不落地 ——
+ * 既无失败也无成功，回执悬空（模型与用户都拿不到结局，卡面一直"执行中"）。
  *
  * <p>与外层统一预算（{@link FRONTEND_TOOL_TIMEOUT_BUDGET_MS}，默认 60s）的分工：
  * 外层是**兜底**（任何前端工具都受它保护）；本常量是下载工具**自己**的收口点 ——
@@ -861,8 +854,7 @@ const READY_POLL_INTERVAL_MS = 50
  * 在上界内轮询现场，返回**最后一拍**的现场（成败都由调用方按它判）。
  *
  * 终点口径：判"到点仍未就绪"必须建立在**到点之后读到**的现场上，不能用到点那一刻（或更早）
- * 读到的那一拍 —— 实测 8.000s 读到 false、页面约 8.0–8.13s 就绪、8.126s 才回
- * `UI_PAGE_NOT_READY`：判定用的现场比回执早了一百多毫秒，页面正好落在空档里。所以到点后
+ * 读到的那一拍 —— 否则页面可能在读完到回执之间刚好就绪，判定落在空档里。所以到点后
  * 先结算一拍已排队的更新（`delay(0)`，一个宏任务，不占等待预算），再同步读最后一拍并直接
  * 返回；读与返回之间不再有 sleep，也就不会把"刚就绪"漏在 deadline 与结果回执之间。
  *
@@ -888,9 +880,9 @@ async function pollUntilReady<T>(
 }
 
 /**
- * 等待目标页面就绪（F3，参照 kimi-k3 蓝本"导航后等页面可用再动作"的实践）。
+ * 等待目标页面就绪。
  *
- * 竞态现场（S4.4d/f 实测）：同一轮里模型先 `navigate_to(export, taskId)` 再执行依赖该页面的
+ * 竞态：同一轮里模型先 `navigate_to(export, taskId)` 再执行依赖该页面的
  * 动作 —— 前者只是 `router.push`，目标组件要等异步路由解析 + onMounted 才注册 handler；
  * 后者若在那之前执行，会落到"页面不支持该动作"的 degraded 分支，模型据此误判
  * "这条路走不通"（而界面上明明可以）。
@@ -975,13 +967,13 @@ export interface TaskBindWaitResult {
 }
 
 /**
- * 等待"目标页面就绪 **且** 任务已绑定 **且** 任务详情已应用"（issue #1，S4.4 实测复现）。
+ * 等待"目标页面就绪 **且** 任务已绑定 **且** 任务详情已应用"。
  *
  * 为什么 `waitForPageReady` 不够：它的判据只有"页面 id + 能力 handler"，
  * 而 `navigate_to(page, taskId)` 经 `restore_task` **只改路由 query**。目标向导页
  * 已挂载时（同一路由记录下组件不重建、onMounted 不再执行），handler 早就注册着，
  * 于是 waitForPageReady 立刻返回 true，`workspace.taskId` 却仍是 null ——
- * 紧随其后的任务作用域动作被 needsTask 判成"当前没有进行中的任务"（实测 100% 复现）。
+ * 紧随其后的任务作用域动作被 needsTask 判成"当前没有进行中的任务"。
  *
  * 为什么"任务已绑定"还不够：绑定是**同步**写 `workspace.taskId` 的，详情仍在路上 ——
  * 此时放行即让后续动作打在"空选中集 / 未恢复的条件"上（见 {@link TASK_DETAIL_READY_PROBES}）。
