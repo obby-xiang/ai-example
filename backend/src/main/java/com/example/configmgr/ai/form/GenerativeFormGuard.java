@@ -10,6 +10,7 @@ import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.common.GraphemeText;
 import com.fasterxml.jackson.databind.JsonNode;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.RegExUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -68,7 +69,7 @@ public class GenerativeFormGuard implements FrontendToolGuard {
                     "表单 schema 不是合法 JSON，工具未执行（未向前端下发表单）", issues);
         }
         List<FormIssue> issues = GenerativeFormRules.argumentIssues(arguments);
-        if (!issues.isEmpty()) {
+        if (CollectionUtils.isNotEmpty(issues)) {
             log.warn("generative_form schema failed whitelist validation (not parked, not sent to frontend) codes={}",
                     issues.stream().map(FormIssue::code).toList());
             return Verdict.rejectIssues(GenerativeFormRules.SCHEMA_REJECTED,
@@ -197,7 +198,7 @@ public class GenerativeFormGuard implements FrontendToolGuard {
                     "回灌的表单结果不是合法 JSON 对象，本次回灌被拒（挂起仍在等待）", issues);
         }
         List<FormIssue> issues = new ArrayList<>(GenerativeFormRules.resultIssues(form, values));
-        if (!issues.isEmpty()) {
+        if (CollectionUtils.isNotEmpty(issues)) {
             log.warn("generative_form submission failed validation (rejected; park stays pending) codes={}",
                     issues.stream().map(FormIssue::code).toList());
             return Verdict.rejectIssues(GenerativeFormRules.RESULT_REJECTED,

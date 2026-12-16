@@ -21,31 +21,31 @@ import java.util.Map;
  * @param hidden  保留列定义但不参与渲染（可空 = false）
  */
 public record ResultViewColumn(String key, ResultViewColumnType type, String label,
-		Integer width, String align, List<Map<String, Object>> options, Boolean hidden) {
+                               Integer width, String align, List<Map<String, Object>> options, Boolean hidden) {
 
-	public static ResultViewColumn of(String key, ResultViewColumnType type, String label, Integer width) {
-		return new ResultViewColumn(key, type, label, width, null, null, null);
-	}
+    public static ResultViewColumn of(String key, ResultViewColumnType type, String label, Integer width) {
+        return new ResultViewColumn(key, type, label, width, null, null, null);
+    }
 
-	Map<String, Object> toMap() {
-		Map<String, Object> map = new LinkedHashMap<>();
-		map.put("key", this.key);
-		map.put("type", this.type == null ? null : this.type.wire());
-		if (this.label != null) {
-			map.put("label", this.label);
-		}
-		if (this.width != null) {
-			map.put("width", this.width);
-		}
-		if (this.align != null) {
-			map.put("align", this.align);
-		}
-		if (CollectionUtils.isNotEmpty(this.options)) {
-			map.put("options", List.copyOf(this.options));
-		}
-		if (this.hidden != null) {
-			map.put("hidden", this.hidden);
-		}
-		return map;
-	}
+    Map<String, Object> toMap() {
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("key", this.key);
+        map.put("type", this.type == null ? null : this.type.wire());
+        if (this.label != null) {
+            map.put("label", this.label);
+        }
+        if (this.width != null) {
+            map.put("width", this.width);
+        }
+        if (this.align != null) {
+            map.put("align", this.align);
+        }
+        if (CollectionUtils.isNotEmpty(this.options)) {
+            map.put("options", List.copyOf(this.options));
+        }
+        if (this.hidden != null) {
+            map.put("hidden", this.hidden);
+        }
+        return map;
+    }
 }

@@ -2,6 +2,7 @@ package com.example.configmgr.ai.kb;
 
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.StringUtils;
 
 import java.time.Duration;
@@ -198,7 +199,7 @@ public class KbCache {
                 fields.put(id, String.valueOf(Math.max(0L, generation)));
             }
         }
-        if (!fields.isEmpty()) {
+        if (MapUtils.isNotEmpty(fields)) {
             this.store.hashPutFieldsIfValueAtMost(DOC_IDS_KEY, fields);
         }
     }

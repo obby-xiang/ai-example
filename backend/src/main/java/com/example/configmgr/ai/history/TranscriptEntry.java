@@ -5,6 +5,9 @@ import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.collections4.MapUtils;
+import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
 
 import java.util.ArrayList;
@@ -76,13 +79,13 @@ public record TranscriptEntry(@JsonProperty("entryId") String entryId, @JsonProp
         this(entryId, kind, runId, turnStartedAtMs, atMs, text, reasoning, stopped, truncated, toolCalls,
                 toolCallStates, toolCallId, name, kind2, status, result, code, toolTruncated, toolStrategy,
                 toolOriginalChars, toolReturnedChars, errorCode, errorMessage, outcome, errorCardKey, unconfirmed,
-                segments, isPresent(toolCallsPresent, toolCalls != null && !toolCalls.isEmpty()),
-                isPresent(toolCallStatesPresent, toolCallStates != null && !toolCallStates.isEmpty()),
-                isPresent(segmentsPresent, segments != null && !segments.isEmpty()), origin);
+                segments, isPresent(toolCallsPresent, toolCalls != null && CollectionUtils.isNotEmpty(toolCalls)),
+                isPresent(toolCallStatesPresent, toolCallStates != null && MapUtils.isNotEmpty(toolCallStates)),
+                isPresent(segmentsPresent, segments != null && CollectionUtils.isNotEmpty(segments)), origin);
     }
 
     private static boolean isPresent(Boolean explicit, boolean nonEmpty) {
-        return Boolean.TRUE.equals(explicit) || (explicit == null && nonEmpty);
+        return BooleanUtils.isTrue(explicit) || (explicit == null && nonEmpty);
     }
 
     public TranscriptEntry(String entryId, String kind, String runId, long turnStartedAtMs, long atMs,

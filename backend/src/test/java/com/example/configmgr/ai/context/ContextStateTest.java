@@ -31,6 +31,22 @@ class ContextStateTest {
 	}
 
 	@Test
+	void fromFieldsEstKeepsBooleanParseSemanticsForNullAndDirtyValues() {
+		for (String truthy : java.util.List.of("true", "TRUE", "tRuE")) {
+			Map<String, String> raw = new LinkedHashMap<>();
+			raw.put("est", truthy);
+			assertThat(ContextState.fromFields(raw).est()).as("est=%s", truthy).isTrue();
+		}
+		for (String falsy : java.util.Arrays.asList(null, "false", "FALSE", "yes", "on", "y", "t", "1", "", " true ")) {
+			Map<String, String> raw = new LinkedHashMap<>();
+			raw.put("est", falsy);
+			assertThat(ContextState.fromFields(raw).est()).as("est=%s 保持宽松解析 false", falsy).isFalse();
+		}
+		Map<String, String> missing = new LinkedHashMap<>();
+		assertThat(ContextState.fromFields(missing).est()).isFalse();
+	}
+
+	@Test
 	void fromFieldsCoversNullBlankInvalidOverflowAndTrimmedNumbers() {
 		Map<String, String> raw = new LinkedHashMap<>();
 		raw.put("used", null);

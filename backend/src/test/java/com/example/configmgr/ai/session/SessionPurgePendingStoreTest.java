@@ -228,6 +228,23 @@ class SessionPurgePendingStoreTest {
 		assertThat(reset.path("nextAtMs").asText()).matches("\\d+");
 	}
 
+	@Test
+	void pendingJsonFieldNamesRemainStable() throws Exception {
+		SessionPurgePendingStore.Pending pending = new SessionPurgePendingStore.Pending(
+				"s-1", "purge-1", "tester", 2, 10L, 20L, "err", 30L, 1L, 101L, "owner-1", 5L, 40L, "EXECUTING");
+		String json = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER.writeValueAsString(pending);
+		JsonNode node = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER.readTree(json);
+		java.util.List<String> names = new java.util.ArrayList<>();
+		node.fieldNames().forEachRemaining(names::add);
+		assertThat(names).as("Pending JSON 字段名固定不变")
+			.containsExactly("sessionId", "purgeId", "requestedBy", "attempts", "nextAtMs", "createdAtMs",
+					"lastError", "verifyAtMs", "tenantId", "userId", "executionOwner", "executionEpoch",
+					"leaseExpiresAtMs", "phase");
+		SessionPurgePendingStore.Pending parsed = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER
+			.readValue(json, SessionPurgePendingStore.Pending.class);
+		assertThat(parsed).isEqualTo(pending);
+	}
+
 	private JsonNode readLedger(String key) throws Exception {
 		return com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER.readTree(this.fake.strings.get(key));
 	}

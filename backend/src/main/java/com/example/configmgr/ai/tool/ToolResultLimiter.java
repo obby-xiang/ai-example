@@ -4,6 +4,7 @@ import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.context.ContextEstimator;
 import com.example.configmgr.common.GraphemeText;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -249,7 +250,7 @@ public class ToolResultLimiter {
      * 是否被裁剪过（判据只认标记，避免"恰好等长"的误判）。
      */
     public boolean isTruncated(String text) {
-        return StringUtils.contains(text, TRUNCATION_MARKER);
+        return Strings.CS.contains(text, TRUNCATION_MARKER);
     }
 
     private int maxCharsFor(String toolName, AiProperties.ResultBudget.Model model) {
@@ -348,7 +349,7 @@ public class ToolResultLimiter {
     }
 
     private static String marker(String notice) {
-        String body = StringUtils.removeStart(notice, NOTICE_PREFIX);
+        String body = Strings.CS.removeStart(notice, NOTICE_PREFIX);
         return TRUNCATION_MARKER + body + "]";
     }
 

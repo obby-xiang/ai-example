@@ -3,6 +3,7 @@ package com.example.configmgr.ai.tool;
 import com.example.configmgr.common.ErrorCodes;
 import org.junit.jupiter.api.Test;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -127,6 +128,29 @@ class ToolResultUserTextTest {
         assertThat(ToolResultUserText.forUser(ToolOutcome.BLOCKED, "create_task", code, raw, null))
                 .isEqualTo("本次未创建任务，请稍后重试。")
                 .doesNotContain("CREATE_TASK_REFERENCE_RESOLUTION_FAILED", "预检", "确认门");
+    }
+
+    @Test
+    void createOnlyRequiresExplicitBooleanFalseAndPreflightChecksBooleanFalseStrictly() {
+        assertThat(ToolResultUserText.userTextCode(ToolOutcome.OK, "create_task", null,
+                Map.of("taskId", 7, "openWizard", false))).isEqualTo(ToolResultUserText.CREATE_TASK_CREATE_ONLY);
+        assertThat(ToolResultUserText.userTextCode(ToolOutcome.OK, "create_task", null,
+                Map.of("taskId", 7, "openWizard", true))).isEqualTo(ToolResultUserText.CREATE_TASK_SUCCESS);
+        assertThat(ToolResultUserText.userTextCode(ToolOutcome.OK, "create_task", null,
+                Map.of("taskId", 7))).isEqualTo(ToolResultUserText.CREATE_TASK_SUCCESS);
+        assertThat(ToolResultUserText.userTextCode(ToolOutcome.OK, "create_task", null,
+                Map.of("taskId", 7, "openWizard", "false"))).isEqualTo(ToolResultUserText.CREATE_TASK_SUCCESS);
+
+        Map<String, Object> nullPass = new LinkedHashMap<>();
+        nullPass.put("code", "HAS_UPLOAD");
+        nullPass.put("pass", null);
+        Map<String, Object> preflight = new LinkedHashMap<>();
+        preflight.put("checks", List.of(
+                Map.of("code", "HAS_ITEMS", "pass", false),
+                nullPass,
+                Map.of("code", "NO_JOB_IN_FLIGHT", "pass", "false")));
+        assertThat(ToolResultUserText.preflightUserTextArgs(preflight))
+                .containsEntry("reasons", List.of("MISSING_ITEMS"));
     }
 
     @Test

@@ -2589,7 +2589,7 @@ public class RunStore {
             // ACTIVE / UNKNOWN：判不出来就按活跃（保守方向 = 多留一份历史，不少 pin 活轮）
             active.add(runId);
         }
-        if (fromActiveIndex && !stale.isEmpty()) {
+        if (fromActiveIndex && CollectionUtils.isNotEmpty(stale)) {
             forgetActiveRuns(sessionId, stale);
         }
         return active;

@@ -184,7 +184,7 @@ public class ResumeNotifyListener {
     }
 
     private void onNotification(RegistrationKey key, String payload) {
-        if (!payload.isEmpty() && !payload.equals(key.runId())) {
+        if (StringUtils.isNotEmpty(payload) && !payload.equals(key.runId())) {
             log.warn("resume notify ignored unexpected payload runId={}", key.runId());
             return;
         }

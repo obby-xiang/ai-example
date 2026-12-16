@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.tool;
 
 import com.example.configmgr.common.ErrorCodes;
+import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.math.NumberUtils;
@@ -188,13 +189,15 @@ public final class ToolResultUserText {
         Set<String> reasons = new LinkedHashSet<>();
         boolean taskMissing = false;
         for (Object rawCheck : checks) {
-            if (rawCheck instanceof Map<?, ?> check && Boolean.FALSE.equals(check.get("pass"))
+            if (rawCheck instanceof Map<?, ?> check && check.get("pass") instanceof Boolean pass
+                    && BooleanUtils.isFalse(pass)
                     && "TASK_EXISTS".equals(String.valueOf(check.get("code")))) {
                 taskMissing = true;
             }
         }
         for (Object rawCheck : checks) {
-            if (rawCheck instanceof Map<?, ?> check && Boolean.FALSE.equals(check.get("pass"))) {
+            if (rawCheck instanceof Map<?, ?> check && check.get("pass") instanceof Boolean pass
+                    && BooleanUtils.isFalse(pass)) {
                 String code = String.valueOf(check.get("code"));
                 reasons.add(taskMissing && "NO_JOB_IN_FLIGHT".equals(code)
                         ? "PREPARATION_REQUIRED" : preflightReasonCode(code));
@@ -224,7 +227,7 @@ public final class ToolResultUserText {
         if (items.isEmpty()) {
             items.add(preflightReasonText("PREPARATION_REQUIRED"));
         }
-        return "本次操作未执行，请先完成以下准备：\n- " + String.join("\n- ", items);
+        return "本次操作未执行，请先完成以下准备：\n- " + StringUtils.join(items, "\n- ");
     }
 
     private static String preflightReasonText(String reason) {
@@ -238,7 +241,8 @@ public final class ToolResultUserText {
     }
 
     private static boolean isCreateOnly(Map<String, Object> structuredArgs) {
-        return structuredArgs != null && Boolean.FALSE.equals(structuredArgs.get(OPEN_WIZARD));
+        return structuredArgs != null && structuredArgs.get(OPEN_WIZARD) instanceof Boolean openWizard
+                && BooleanUtils.isFalse(openWizard);
     }
 
     private static Long positiveTaskId(Map<String, Object> structuredArgs) {

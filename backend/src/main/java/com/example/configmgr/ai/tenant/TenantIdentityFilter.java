@@ -10,6 +10,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
@@ -109,7 +110,7 @@ public class TenantIdentityFilter extends OncePerRequestFilter {
         if (!path.equals(AI_ROOT) && !path.startsWith(AI_PREFIX)) {
             return true;
         }
-        String normalized = path.length() > 1 ? StringUtils.removeEnd(path, "/") : path;
+        String normalized = path.length() > 1 ? Strings.CS.removeEnd(path, "/") : path;
         if (EXCLUDED_EXACT.contains(normalized)) {
             return true;
         }

@@ -7,6 +7,7 @@ import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.common.AiStateUnavailableException;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.example.configmgr.ai.config.AiJsonUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
@@ -316,9 +317,15 @@ public class SessionPurgePendingStore {
      * 普通台账不经过这条路径，其 10 次上限不变。
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    public record Pending(String sessionId, String purgeId, String requestedBy, int attempts, long nextAtMs,
-                          long createdAtMs, String lastError, Long verifyAtMs, Long tenantId, Long userId,
-                          String executionOwner, Long executionEpoch, Long leaseExpiresAtMs, String phase) {
+    public record Pending(@JsonProperty("sessionId") String sessionId, @JsonProperty("purgeId") String purgeId,
+                          @JsonProperty("requestedBy") String requestedBy, @JsonProperty("attempts") int attempts,
+                          @JsonProperty("nextAtMs") long nextAtMs, @JsonProperty("createdAtMs") long createdAtMs,
+                          @JsonProperty("lastError") String lastError, @JsonProperty("verifyAtMs") Long verifyAtMs,
+                          @JsonProperty("tenantId") Long tenantId, @JsonProperty("userId") Long userId,
+                          @JsonProperty("executionOwner") String executionOwner,
+                          @JsonProperty("executionEpoch") Long executionEpoch,
+                          @JsonProperty("leaseExpiresAtMs") Long leaseExpiresAtMs,
+                          @JsonProperty("phase") String phase) {
 
         /**
          * 记录里的身份（任一 id 为 {@code null} 即失败；任意 long 值有效）。

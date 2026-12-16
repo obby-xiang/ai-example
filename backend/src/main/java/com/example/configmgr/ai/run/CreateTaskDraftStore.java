@@ -4,6 +4,7 @@ import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.observe.LogSampling;
 import com.example.configmgr.ai.tenant.TenantKeyScope;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectReader;
 import lombok.extern.slf4j.Slf4j;
@@ -268,7 +269,7 @@ public class CreateTaskDraftStore {
     /**
      * 某个任务的配置项候选。
      */
-    public record Draft(List<String> defCodes, long atMs) {
+    public record Draft(@JsonProperty("defCodes") List<String> defCodes, @JsonProperty("atMs") long atMs) {
 
         public Draft {
             defCodes = List.copyOf(CollectionUtils.emptyIfNull(defCodes));

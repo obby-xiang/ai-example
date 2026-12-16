@@ -20,6 +20,7 @@ import com.example.configmgr.task.entity.TaskItem;
 import com.example.configmgr.task.service.TaskService;
 import com.fasterxml.jackson.databind.JsonNode;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -297,7 +298,7 @@ public class RunContextRefresher {
         Map<String, Object> extra = ObjectUtils.getIfNull(base.getExtra(), LinkedHashMap::new);
         extra.put(EXTRA_CREATE_TASK_DEF_CODES, defCodes);
         boolean selectionUpdate = isContinuation(settled, task.getId())
-                && (clear || (requested != null && !requested.isEmpty()
+                && (clear || (requested != null && CollectionUtils.isNotEmpty(requested)
                 && !defCodes.equals(TaskSlotResolver.savedDefCodes(task))));
         if (selectionUpdate) {
             // 续接的明确修改/清空是用户期望的最终集合：选择卡精确预填，提交后写回任务。

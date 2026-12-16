@@ -1124,7 +1124,7 @@ public class SpToolCallingManager implements ToolCallingManager {
                 pending.setExpiresAt(suspendedAtMs + waitSeconds * 1000L);
             }
         }
-        if (!state.suspended.isEmpty()) {
+        if (CollectionUtils.isNotEmpty(state.suspended)) {
             persistSuspendedBatch(state, pendings);
         }
     }
@@ -3549,7 +3549,7 @@ public class SpToolCallingManager implements ToolCallingManager {
                     runId, taskId, queryError);
             return;
         }
-        if (!candidates.isEmpty()) {
+        if (CollectionUtils.isNotEmpty(candidates)) {
             log.warn("host start_export timeout has {} fresh EXPORT job(s) without proven ownership; "
                             + "staying unknown runId={} taskId={} jobIds={}",
                     candidates.size(), runId, taskId, candidates.stream().map(Job::getId).toList());
@@ -4870,7 +4870,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             }
             List<String> expected = assistant.getToolCalls().stream().map(AssistantMessage.ToolCall::id).toList();
             List<String> persisted = latest.getInFlightToolCalls().stream().map(PendingToolCall::getToolCallId).toList();
-            return !expected.isEmpty() && expected.equals(persisted);
+            return CollectionUtils.isNotEmpty(expected) && expected.equals(persisted);
         } catch (RuntimeException ex) {
             log.warn("Failed to verify persisted suspended tool hop runId={}", runId, ex);
             return false;

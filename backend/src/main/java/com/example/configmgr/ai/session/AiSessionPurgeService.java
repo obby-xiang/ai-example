@@ -561,7 +561,8 @@ public class AiSessionPurgeService {
                     com.example.configmgr.ai.history.ConversationTranscriptStore.orderKey(sessionId));
             transcriptEntries = ObjectUtils.getIfNull(size, 0L);
         }
-        boolean found = memory.hasMemory() || existence.hasTranscript() || !runEnumeration.runs().isEmpty()
+        boolean found = memory.hasMemory() || existence.hasTranscript()
+                || CollectionUtils.isNotEmpty(runEnumeration.runs())
                 || existence.context().any()
                 || existence.hasSessionCurrent() || existence.hasSessionRecord() || existence.hasDraft();
         ClientCleanup cleanup = clientCleanup(sessionId, runEnumeration.toolCallIds(), RequestContextUtils.require());
@@ -650,7 +651,7 @@ public class AiSessionPurgeService {
 
     private MemoryEnumeration enumerateMemory(String sessionId) {
         List<String> staging = stagingKeys(sessionId);
-        boolean staged = !staging.isEmpty();
+        boolean staged = CollectionUtils.isNotEmpty(staging);
         if (this.chatMemoryRepository instanceof RedisChatMemoryRepository redisRepository) {
             return new MemoryEnumeration(redisRepository.hasLiveMemory(sessionId) || staged, 0, staging);
         }
@@ -1032,10 +1033,10 @@ public class AiSessionPurgeService {
                 known = false;
             }
         }
-        if (!residue.isEmpty()) {
+        if (CollectionUtils.isNotEmpty(residue)) {
             errors.add("memory: 删除后仍有残留 " + residue + "（销毁与写回交错/中间态未清净，重试补删）");
         }
-        if (!known || !residue.isEmpty()) {
+        if (!known || CollectionUtils.isNotEmpty(residue)) {
             // 复核不可知 ≠ 已删净：deleted 只能表示"确认删净"（否则 API 字段自相矛盾）。
             deleted = false;
         }
@@ -1104,7 +1105,7 @@ public class AiSessionPurgeService {
         try {
             execution.checkpoint("VERIFY_MEMORY");
             MemoryCleanup cleanup = deleteMemoryKeys(execution, null, errors);
-            if (!cleanup.deleted() || !errors.isEmpty()) {
+            if (!cleanup.deleted() || CollectionUtils.isNotEmpty(errors)) {
                 isRecordFailureQuietly(execution, "memory verify: " + StringUtils.join(errors, "; "));
                 return new MemoryVerify(false, List.copyOf(errors));
             }
@@ -1175,7 +1176,7 @@ public class AiSessionPurgeService {
                 remaining.addAll(batch);
             }
         }
-        if (!remaining.isEmpty()) {
+        if (CollectionUtils.isNotEmpty(remaining)) {
             errors.add("memory: staging 删除回包不可知 " + remaining + "（可重试）");
         }
         return new StagingClear(remaining.isEmpty(), List.copyOf(remaining));
@@ -1513,7 +1514,7 @@ public class AiSessionPurgeService {
         List<DeferredView> deferred = views.deferred();
         ContextView context = views.context();
         SessionView session = completeDiscoveryIfReady(execution, views.session(), deferred, errors, warnings);
-        if (!errors.isEmpty() || !deferred.isEmpty()) {
+        if (CollectionUtils.isNotEmpty(errors) || CollectionUtils.isNotEmpty(deferred)) {
             recordIncompleteDeletion(execution, deferred, errors);
         } else {
             scheduleDeletionVerification(execution, purgeId, actor, errors);
@@ -1521,7 +1522,7 @@ public class AiSessionPurgeService {
         boolean complete = errors.isEmpty() && deferred.isEmpty();
         if (complete) {
             session = deleteSessionAnchor(execution, session, errors);
-            if (!errors.isEmpty()) {
+            if (CollectionUtils.isNotEmpty(errors)) {
                 recordIncompleteDeletion(execution, deferred, errors);
             }
         }
@@ -1537,7 +1538,7 @@ public class AiSessionPurgeService {
 
     private SessionView completeDiscoveryIfReady(PurgeExecution execution, SessionView session,
                                                  List<DeferredView> deferred, List<String> errors, List<String> warnings) {
-        if (!errors.isEmpty() || !deferred.isEmpty()) {
+        if (CollectionUtils.isNotEmpty(errors) || CollectionUtils.isNotEmpty(deferred)) {
             return session;
         }
         execution.checkpoint("DELETE_DISCOVERY");
@@ -1546,7 +1547,7 @@ public class AiSessionPurgeService {
     }
 
     private void recordIncompleteDeletion(PurgeExecution execution, List<DeferredView> deferred, List<String> errors) {
-        String reason = !errors.isEmpty() ? errors.getFirst()
+        String reason = CollectionUtils.isNotEmpty(errors) ? errors.getFirst()
                 : "deferred runs: " + deferred.stream().map(DeferredView::runId).toList();
         if (!isRecordFailureQuietly(execution, reason)) {
             errors.add("pending: 已被另一轮销毁接管或无法更新（旧重试停止）");

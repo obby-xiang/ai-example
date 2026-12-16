@@ -14,6 +14,7 @@ import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -1709,7 +1710,7 @@ public class StartupResumeRunner {
             return Discovery.PENDING_UNKNOWN;
         }
         Object unresolved = run.get("unresolvedExternal");
-        if (unresolved instanceof List<?> list && !list.isEmpty()) {
+        if (unresolved instanceof List<?> list && CollectionUtils.isNotEmpty(list)) {
             return Discovery.PENDING_UNRESOLVED;
         }
         Object rawStatus = run.get("status");

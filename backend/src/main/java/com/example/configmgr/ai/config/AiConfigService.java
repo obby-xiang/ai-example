@@ -13,6 +13,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectReader;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -513,7 +514,7 @@ public class AiConfigService {
     }
 
     private List<AiProvider> effectiveProviders(ConfigSnapshot snap) {
-        if (!snap.providers().isEmpty()) {
+        if (CollectionUtils.isNotEmpty(snap.providers())) {
             return snap.providers();
         }
         return StringUtils.isNotBlank(envApiKey()) ? List.of(envSeedProvider()) : List.of();

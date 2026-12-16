@@ -21,6 +21,7 @@ import io.lettuce.core.ValueScanCursor;
 import io.lettuce.core.cluster.api.async.RedisClusterAsyncCommands;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.BooleanUtils;
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.connection.RedisConnection;
@@ -604,7 +605,7 @@ public class SessionActivityRenewal {
         PageState page = readPageState(fixed, RUNS_PAGES, sessionId);
         long offset = longValue(fixed.get(RUNS_OFFSET_FIELD));
         List<String> slice = List.of();
-        if (!page.pending().isEmpty()) {
+        if (CollectionUtils.isNotEmpty(page.pending())) {
             plan.updates.put(RUNS_OFFSET_FIELD, "");
             slice = planRunPageSlice(sessionId, cursorKey, page, plan);
         } else {
@@ -710,7 +711,7 @@ public class SessionActivityRenewal {
     private boolean planFormPage(String sessionId, String runId, Map<String, String> formState, RenewalPlan plan) {
         PageFields fields = formFields(runId);
         PageState page = readPageState(formState, fields, sessionId);
-        if (!page.pending().isEmpty() && !fitsPending(page.pending())) {
+        if (CollectionUtils.isNotEmpty(page.pending()) && !fitsPending(page.pending())) {
             addFormKeys(plan, runId, page.pending());
             boolean finished = INITIAL_CURSOR.equals(page.next());
             countFormPage(plan, page.next(), finished);
@@ -837,7 +838,7 @@ public class SessionActivityRenewal {
     private void planSetFamily(Map<String, String> fixed, String key, PageFields fields, int perPass,
                                String sessionId, RenewalPlan plan, Consumer<String> keyAdder) {
         PageState page = readPageState(fixed, fields, sessionId);
-        if (!page.pending().isEmpty() && !fitsPending(page.pending())) {
+        if (CollectionUtils.isNotEmpty(page.pending()) && !fitsPending(page.pending())) {
             for (String member : page.pending()) {
                 keyAdder.accept(member);
             }
@@ -1051,7 +1052,7 @@ public class SessionActivityRenewal {
                 return ids;
             }
             for (String id : decoded) {
-                if (!StringUtils.isBlank(id)) {
+                if (StringUtils.isNotBlank(id)) {
                     ids.add(id);
                 }
             }

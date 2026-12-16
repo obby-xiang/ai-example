@@ -93,7 +93,7 @@ public class RedisResumeNotifyBus implements ResumeNotifyBus {
     }
 
     private void dispatchPayload(String runId, Consumer<String> onNotify, String payload) {
-        if (!payload.isEmpty() && !payload.equals(runId)) {
+        if (StringUtils.isNotEmpty(payload) && !payload.equals(runId)) {
             log.warn("resume notify ignored unexpected payload runId={}", runId);
             return;
         }

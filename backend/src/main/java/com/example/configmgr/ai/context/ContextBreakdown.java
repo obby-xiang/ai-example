@@ -2,6 +2,7 @@ package com.example.configmgr.ai.context;
 
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
+import org.apache.commons.lang3.BooleanUtils;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.MessageType;
 import org.springframework.ai.chat.messages.UserMessage;
@@ -186,7 +187,8 @@ public final class ContextBreakdown {
             return false;
         }
         Object flag = message.getMetadata().get(ContextEstimator.COMPACTED_KEY);
-        return Boolean.TRUE.equals(flag) || "true".equalsIgnoreCase(String.valueOf(flag));
+        return (flag instanceof Boolean bool && BooleanUtils.isTrue(bool))
+                || "true".equalsIgnoreCase(String.valueOf(flag));
     }
 
     /**

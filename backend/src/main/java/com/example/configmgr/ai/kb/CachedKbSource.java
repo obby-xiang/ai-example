@@ -3,6 +3,7 @@ package com.example.configmgr.ai.kb;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.AiJsonUtils;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.Strings;
 import org.springframework.scheduling.concurrent.CustomizableThreadFactory;
@@ -311,7 +312,7 @@ public class CachedKbSource implements KbSource, AutoCloseable {
                 sinceLeaseCheck = 0;
             }
             Optional<KbCache.DocEntry> existing = this.cache.doc(declared.id());
-            if (existing.isPresent() && !isBlank(declared.sha())
+            if (existing.isPresent() && StringUtils.isNotBlank(declared.sha())
                     && isShaMatch(existing.get().sha(), declared.sha())) {
                 String content = existing.get().content();
                 effectiveDocs.add(withComputedSha(declared, content));
@@ -393,7 +394,7 @@ public class CachedKbSource implements KbSource, AutoCloseable {
                 batch.clear();
             }
         }
-        if (!batch.isEmpty()) {
+        if (CollectionUtils.isNotEmpty(batch)) {
             lease.requireValid(budget);
             this.cache.putDocIds(batch, generation);
         }
@@ -508,7 +509,7 @@ public class CachedKbSource implements KbSource, AutoCloseable {
 
     private static KbDocMeta withComputedSha(KbDocMeta meta, String content) throws KbSourceException {
         String actualSha = KbHashing.sha256Text(content);
-        if (!isBlank(meta.sha()) && !Strings.CI.equals(meta.sha(), actualSha)) {
+        if (StringUtils.isNotBlank(meta.sha()) && !Strings.CI.equals(meta.sha(), actualSha)) {
             throw new KbSourceException("KB content SHA-256 (BOM stripped, LF normalized) does not match manifest: " + meta.id());
         }
         return isBlank(meta.sha()) ? meta.withSha(actualSha) : meta;
@@ -516,7 +517,7 @@ public class CachedKbSource implements KbSource, AutoCloseable {
 
     private static boolean isShaMatch(String cachedSha, String manifestSha) {
         if (isBlank(manifestSha)) {
-            return !isBlank(cachedSha);
+            return StringUtils.isNotBlank(cachedSha);
         }
         return Strings.CI.equals(cachedSha, manifestSha);
     }

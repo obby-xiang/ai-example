@@ -8,36 +8,36 @@ import java.util.Map;
  */
 public interface ContextStateStore {
 
-	ContextState read(String sessionId);
+    ContextState read(String sessionId);
 
-	void write(String sessionId, ContextState state);
+    void write(String sessionId, ContextState state);
 
-	void appendLedger(String sessionId, Map<String, Object> event);
+    void appendLedger(String sessionId, Map<String, Object> event);
 
-	List<Map<String, Object>> contextLedger(String sessionId);
+    List<Map<String, Object>> contextLedger(String sessionId);
 
-	void appendEvent(String sessionId, Map<String, Object> event);
+    void appendEvent(String sessionId, Map<String, Object> event);
 
-	List<Map<String, Object>> events(String sessionId);
+    List<Map<String, Object>> events(String sessionId);
 
-	ContextState readStrict(String sessionId);
+    ContextState readStrict(String sessionId);
 
-	ContextState compareAndSet(String sessionId, ContextState replacement);
+    ContextState compareAndSet(String sessionId, ContextState replacement);
 
-	void recordTurn(String sessionId, Long providerId, String model, int usedTokens, int completionTokens,
-			int turnNo, boolean estimated, long atMs, int systemTokens, int toolsTokens, int inputTokens);
+    void recordTurn(String sessionId, Long providerId, String model, int usedTokens, int completionTokens,
+                    int turnNo, boolean estimated, long atMs, int systemTokens, int toolsTokens, int inputTokens);
 
-	ContextState recordFuseFailure(String sessionId, ContextState failed, int threshold, long cooldownMs, long atMs);
+    ContextState recordFuseFailure(String sessionId, ContextState failed, int threshold, long cooldownMs, long atMs);
 
-	enum CompactionCommitStatus {
-		APPLIED,
-		ALREADY_APPLIED,
-		CONFLICT
-	}
+    enum CompactionCommitStatus {
+        APPLIED,
+        ALREADY_APPLIED,
+        CONFLICT
+    }
 
-	CompactionCommitStatus commitCompaction(String sessionId, String compactionId, ContextState compacted,
-			List<Map<String, Object>> ledgerEvents, Map<String, Object> event);
+    CompactionCommitStatus commitCompaction(String sessionId, String compactionId, ContextState compacted,
+                                            List<Map<String, Object>> ledgerEvents, Map<String, Object> event);
 
-	boolean reconcileCompaction(String sessionId);
+    boolean reconcileCompaction(String sessionId);
 
 }

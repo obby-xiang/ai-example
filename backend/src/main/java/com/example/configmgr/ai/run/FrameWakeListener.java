@@ -4,6 +4,7 @@ import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.RunIdentityScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.CollectionUtils;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -402,7 +403,7 @@ public class FrameWakeListener {
         synchronized (this) {
             keep = this.buckets.get(key) == bucket && bucket.generation == generation
                     && bucket.state == State.RESUBSCRIBING && bucket.resubscribing
-                    && !bucket.targets.isEmpty();
+                    && CollectionUtils.isNotEmpty(bucket.targets);
             if (keep) {
                 bucket.subscription = subscription;
                 bucket.state = State.SUBSCRIBED;

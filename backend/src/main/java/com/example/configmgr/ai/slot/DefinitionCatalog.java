@@ -10,5 +10,5 @@ import java.util.List;
  */
 public interface DefinitionCatalog {
 
-	List<SlotDefinition> list();
+    List<SlotDefinition> list();
 }

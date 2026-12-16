@@ -130,7 +130,7 @@ public final class CorrectionPrefixes {
                 if (!prefixRetained) {
                     sanitized.add(copyAssistantWithText(assistant, withSingleCorrectionPrefix(text, prefix)));
                     prefixRetained = true;
-                } else if (assistant.hasToolCalls() || !suffix.isEmpty()) {
+                } else if (assistant.hasToolCalls() || StringUtils.isNotEmpty(suffix)) {
                     sanitized.add(copyAssistantWithText(assistant, suffix));
                 }
             }

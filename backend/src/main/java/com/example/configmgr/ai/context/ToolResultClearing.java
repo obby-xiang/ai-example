@@ -70,7 +70,7 @@ public final class ToolResultClearing {
     public record Plan(List<Message> messages, List<Cleared> cleared, int savedTokens) {
 
         public boolean changed() {
-            return !this.cleared.isEmpty();
+            return CollectionUtils.isNotEmpty(this.cleared);
         }
 
         public List<String> clearedIds() {
@@ -151,7 +151,7 @@ public final class ToolResultClearing {
             if (slot.toolCallId() != null && protectedIds.contains(slot.toolCallId())) {
                 continue;
             }
-            if (!protectedRuns.isEmpty() && isInProtectedRun(messages.get(slot.messageIndex()), protectedRuns)) {
+            if (CollectionUtils.isNotEmpty(protectedRuns) && isInProtectedRun(messages.get(slot.messageIndex()), protectedRuns)) {
                 continue;
             }
             if (isAlreadyCleared(slot.data())) {

@@ -102,7 +102,7 @@ abstract class HostForm {
             return Optional.empty();
         }
         List<FormIssue> issues = GenerativeFormRules.argumentIssues(parseJson(json));
-        if (!issues.isEmpty()) {
+        if (CollectionUtils.isNotEmpty(issues)) {
             // 宿主自己写坏的表单：宁可不下发，也不能让用户看到一张"点了也没用"的卡
             log.warn("host form failed whitelist validation; not sent codes={}", issues.stream().map(i -> i.code()).toList());
             return Optional.empty();

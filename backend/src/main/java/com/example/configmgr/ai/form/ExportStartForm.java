@@ -25,6 +25,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.ai.chat.messages.Message;
@@ -164,7 +165,7 @@ public class ExportStartForm extends HostForm {
     private Optional<PendingToolCall> prepareLaunch(String runId, long taskId, String toolCallId, AiContext context,
                                                     boolean definitionSelectionCompleted, boolean strict) {
         if (hasIssued(runId, toolCallId)
-                || !ObjectUtils.getIfNull(this.store.ledgerFor(runId, toolCallId), Map.<String, Object>of()).isEmpty()
+                || MapUtils.isNotEmpty(ObjectUtils.getIfNull(this.store.ledgerFor(runId, toolCallId), Map.<String, Object>of()))
                 || hasJobConflict(taskId)) {
             return Optional.empty();
         }

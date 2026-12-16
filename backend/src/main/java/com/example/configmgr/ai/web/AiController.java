@@ -68,7 +68,6 @@ import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.memory.ChatMemoryRepository;
-import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.beans.factory.ObjectProvider;
@@ -1627,7 +1626,7 @@ public class AiController {
             body.put("cancelled", snapshot.isCancelled());
         }
         Map<String, Object> terminal = this.terminalArchiveEnd(frames, runId, last.getAsLong());
-        if (!terminal.isEmpty()) {
+        if (MapUtils.isNotEmpty(terminal)) {
             String terminalStatus = terminalRunStatus(terminal);
             body.put("status", terminalStatus);
             body.put("runStatus", terminalStatus);
@@ -1639,7 +1638,7 @@ public class AiController {
 
     private static String terminalRunStatus(Map<String, Object> frame) {
         Object explicit = frame.get("runStatus");
-        if (explicit instanceof String status && !status.isBlank()) {
+        if (explicit instanceof String status && StringUtils.isNotBlank(status)) {
             return status;
         }
         String code = stringField(frame, "code");
@@ -1651,7 +1650,7 @@ public class AiController {
 
     private static String stringField(Map<String, Object> frame, String key) {
         Object value = frame.get(key);
-        return value instanceof String text && !text.isBlank() ? text : null;
+        return value instanceof String text && StringUtils.isNotBlank(text) ? text : null;
     }
 
     private static boolean isTrueObject(Object value) {
@@ -1807,7 +1806,7 @@ public class AiController {
      * 业务帧是帧序不变量，所以"末帧不是终帧"就等于"没有终帧"。
      */
     private boolean hasTerminalArchiveEnd(FrameStore frames, String runId, long lastSeq) {
-        return !this.terminalArchiveEnd(frames, runId, lastSeq).isEmpty();
+        return MapUtils.isNotEmpty(this.terminalArchiveEnd(frames, runId, lastSeq));
     }
 
     private Map<String, Object> terminalArchiveEnd(FrameStore frames, String runId, long lastSeq) {
@@ -2414,7 +2413,7 @@ public class AiController {
         body.put("pendingEntries", projection.entries());
         body.put("unresolvedExternal", projection.unresolvedExternal());
         body.put("awaitingExternal",
-                RunSnapshot.SUSPENDED.equals(snapshot.getStatus()) && !projection.unresolvedExternal().isEmpty());
+                RunSnapshot.SUSPENDED.equals(snapshot.getStatus()) && CollectionUtils.isNotEmpty(projection.unresolvedExternal()));
         return currentRunArchiveResponse(runId, body);
     }
 
@@ -3112,9 +3111,9 @@ public class AiController {
      * 历史工具结果的<b>用户面原文</b>（L-70 收口）：先剥模型侧定界外壳，再解信封取 {@code message}。
      *
      * <p>生产记忆里的 {@code responseData} 是 {@code toModelJson} 的产物
-     * （{@code （声明）<tool_result>{…}</tool_result>}）。只做 {@link #unwrapEnvelope} 会因"整串不是以
-     * {@code {} 开头"而原样返回 ⇒ 卡面出现声明与内部信封 JSON。两步固定顺序：外壳 → 信封。</p>
-    */
+     * （声明文本包裹的 tool_result 标签与结构化对象）。只做 {@link #unwrapEnvelope} 会因"整串不是以
+     * 空对象开头"而原样返回 ⇒ 卡面出现声明与内部信封 JSON。两步固定顺序：外壳 → 信封。</p>
+     */
     private String historyMessageText(String responseData) {
         return unwrapEnvelope(ToolResultEnvelope.unwrapModelJson(responseData));
     }
@@ -3282,7 +3281,7 @@ public class AiController {
         }
         body.put("message", localize(availabilityCode, StringUtils.defaultString(this.availability.reason())));
         Map<String, Object> diagnostics = keyDiagnostics(availabilityCode);
-        if (!diagnostics.isEmpty()) {
+        if (MapUtils.isNotEmpty(diagnostics)) {
             body.put("keyDiagnostics", diagnostics);
         }
         return json(HttpStatus.SERVICE_UNAVAILABLE, body);

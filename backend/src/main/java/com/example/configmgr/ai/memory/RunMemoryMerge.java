@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import lombok.extern.slf4j.Slf4j;
@@ -236,8 +237,8 @@ public final class RunMemoryMerge {
         // 摘要：本轮带来新的 ⇒ 用它整体替换；没带 ⇒ 保留窗口里那份（迟到的旧轮历史可能没有摘要，
         // 丢了等于把已折叠的旧轮凭空抹掉）。
         List<Message> unowned = new ArrayList<>(selectDigests(partition.prefix(), currentDigests,
-                !partition.prefix().isEmpty()));
-        if (!unowned.isEmpty()) {
+                CollectionUtils.isNotEmpty(partition.prefix())));
+        if (CollectionUtils.isNotEmpty(unowned)) {
             kept.put(UNOWNED, new Block(null, 0L, unowned));
         }
         return new BlockState(kept, existingOwn);
@@ -255,7 +256,7 @@ public final class RunMemoryMerge {
             }
             own.add(stamp(message, owner));
         }
-        if (!own.isEmpty()) {
+        if (CollectionUtils.isNotEmpty(own)) {
             // 起点：块已存在 ⇒ 沿用（续跑不漂移）；块是新建的 ⇒ 用本轮起点。
             long startedAt = state.existingOwn() != null && state.existingOwn().turnStartedAtMs > 0L
                     ? state.existingOwn().turnStartedAtMs : owner.turnStartedAtMs();

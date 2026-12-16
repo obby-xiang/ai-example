@@ -1,5 +1,6 @@
 package com.example.configmgr.ai.kb;
 
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.Strings;
 
@@ -170,7 +171,7 @@ public final class MarkdownChunker {
                     stack.clear();
                     path[0] = docTitle;
                 } else {
-                    while (!stack.isEmpty() && stack.getLast().level >= h.level) {
+                    while (CollectionUtils.isNotEmpty(stack) && stack.getLast().level >= h.level) {
                         stack.removeLast();
                     }
                     stack.add(h);
@@ -251,7 +252,7 @@ public final class MarkdownChunker {
             pieces.add(StringUtils.stripEnd(StringUtils.left(rest, cut), null));
             rest = StringUtils.substring(rest, cut);
         }
-        if (!rest.isBlank()) {
+        if (StringUtils.isNotBlank(rest)) {
             pieces.add(rest);
         }
         return pieces.isEmpty() ? List.of() : pieces;
@@ -303,7 +304,7 @@ public final class MarkdownChunker {
         }
         String text = paragraph.toString().stripTrailing();
         paragraph.setLength(0);
-        if (!text.isBlank()) {
+        if (StringUtils.isNotBlank(text)) {
             blocks.add(new Block(text, start));
         }
     }
@@ -314,7 +315,7 @@ public final class MarkdownChunker {
         }
         String text = table.toString().stripTrailing();
         table.setLength(0);
-        if (!text.isBlank()) {
+        if (StringUtils.isNotBlank(text)) {
             blocks.add(new Block(text, start));
         }
     }
@@ -435,7 +436,7 @@ public final class MarkdownChunker {
             if (h.level < 2) {
                 continue;
             }
-            while (!stack.isEmpty() && stack.getLast().level >= h.level) {
+            while (CollectionUtils.isNotEmpty(stack) && stack.getLast().level >= h.level) {
                 stack.removeLast();
             }
             stack.add(h);

@@ -34,6 +34,18 @@ class TranscriptEntriesTest {
 		assertThat(TranscriptEntries.visibleReasoning(assistant,
 			List.of(new TranscriptEntry.ToolCallView("c-1", "function", "list_tasks", "{}")), null))
 			.isEqualTo("模型思考");
+		List<TranscriptEntry.ToolCallView> calls = List.of(
+			new TranscriptEntry.ToolCallView("c-1", "function", "list_tasks", "{}"));
+		assertThat(TranscriptEntries.visibleReasoning(assistant, calls, Map.of("c-1", Map.of("transcriptReasoningVisible", false))))
+			.as("显式 Boolean.FALSE 隐藏思考").isNull();
+		assertThat(TranscriptEntries.visibleReasoning(assistant, calls, Map.of("c-1", Map.of("transcriptReasoningVisible", true))))
+			.as("显式 true 保留思考").isEqualTo("模型思考");
+		assertThat(TranscriptEntries.visibleReasoning(assistant, calls, Map.of("c-1", Map.of("transcriptReasoningVisible", "false"))))
+			.as("非 Boolean.FALSE 不隐藏思考").isEqualTo("模型思考");
+		Map<String, Object> nullVisible = new java.util.LinkedHashMap<>();
+		nullVisible.put("transcriptReasoningVisible", null);
+		assertThat(TranscriptEntries.visibleReasoning(assistant, calls, Map.of("c-1", nullVisible)))
+			.as("null 不按 Boolean.FALSE 处理").isEqualTo("模型思考");
 	}
 
 	/** null statuses 与缺失 id 同口径：不产状态，返回空 Map（不抛）。 */

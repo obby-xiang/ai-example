@@ -110,7 +110,7 @@ public class CreateTaskReferenceResolver {
             return new ConditionPrefill(original,
                     List.of(new DiscardedCondition(-1, "CONDITIONS", "INVALID_STRUCTURE", original)), audits);
         }
-        if (!invalid.isEmpty()) {
+        if (CollectionUtils.isNotEmpty(invalid)) {
             discarded.addAll(discardInvalidFields(root, invalid));
         }
         discarded.addAll(discardOutsideFixedSchema(root));
@@ -579,7 +579,7 @@ public class CreateTaskReferenceResolver {
         if (exact.size() == 1) {
             return new TaxUnitMatch(exact, exact, null);
         }
-        if (!exact.isEmpty()) {
+        if (CollectionUtils.isNotEmpty(exact)) {
             return new TaxUnitMatch(exact, exact, Reason.AMBIGUOUS);
         }
         String lower = StringUtils.lowerCase(reference, Locale.ROOT);
@@ -619,7 +619,7 @@ public class CreateTaskReferenceResolver {
 
     private void resolveValue(ObjectNode field, SlotDefinition owner, SlotField fieldDefinition,
                               ObjectNode conditions, int fieldIndex, List<UnresolvedReference> unresolved) {
-        if (!fieldDefinition.optionValues().isEmpty()) {
+        if (CollectionUtils.isNotEmpty(fieldDefinition.optionValues())) {
             resolveEnumValue(field, fieldDefinition, fieldIndex, unresolved);
             return;
         }
@@ -747,7 +747,7 @@ public class CreateTaskReferenceResolver {
                 .filter(option -> Strings.CS.equals(reference, option.value())
                         || Strings.CS.equals(reference, option.label()))
                 .map(SlotOption::value).distinct().toList();
-        if (!exact.isEmpty()) {
+        if (CollectionUtils.isNotEmpty(exact)) {
             return exact;
         }
         return options.stream()

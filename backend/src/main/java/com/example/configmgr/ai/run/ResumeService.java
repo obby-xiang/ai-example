@@ -1674,7 +1674,7 @@ public class ResumeService {
                 .map(AssistantMessage.ToolCall::id)
                 .collect(Collectors.toSet());
         for (Message message : history) {
-            if (message instanceof AssistantMessage assistant && !assistant.getToolCalls().isEmpty()
+            if (message instanceof AssistantMessage assistant && CollectionUtils.isNotEmpty(assistant.getToolCalls())
                     && assistant.getToolCalls().stream().map(AssistantMessage.ToolCall::id)
                     .collect(Collectors.toSet()).equals(candidateIds)) {
                 return true;
@@ -3147,7 +3147,7 @@ public class ResumeService {
 
     private List<Message> providerGoneFailureHistory(RunSnapshot target, String failureMessage) {
         List<Message> history = new ArrayList<>(this.codec.deserializeAll(target.getMessageJson()));
-        if (!target.getInFlightToolCalls().isEmpty()) {
+        if (CollectionUtils.isNotEmpty(target.getInFlightToolCalls())) {
             history.add(rebuildAssistant(target));
             List<ToolResponseMessage.ToolResponse> responses = new ArrayList<>();
             for (PendingToolCall item : target.getInFlightToolCalls()) {

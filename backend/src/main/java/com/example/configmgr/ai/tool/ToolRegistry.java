@@ -79,9 +79,9 @@ public class ToolRegistry implements SmartInitializingSingleton {
             }
             scanBean(bean, beanName);
         }
-        if (!failedToolBeans.isEmpty()) {
+        if (CollectionUtils.isNotEmpty(failedToolBeans)) {
             throw new IllegalStateException("Failed to create " + failedToolBeans.size() + " tool beans: "
-                    + String.join(", ", failedToolBeans)
+                    + StringUtils.join(failedToolBeans, ", ")
                     + "; startup aborted because missing tools are harder to diagnose than a startup failure",
                     failures.getFirst());
         }
@@ -172,7 +172,7 @@ public class ToolRegistry implements SmartInitializingSingleton {
                 .filter(name -> !metaMap.containsKey(name))
                 .sorted()
                 .toList();
-        if (!missingMeta.isEmpty()) {
+        if (CollectionUtils.isNotEmpty(missingMeta)) {
             throw new IllegalStateException("Tool callbacks are missing metadata (callbacks must be a subset of metadata): "
                     + missingMeta + "; startup aborted because missing metadata exposes and executes the tool in every context");
         }
@@ -181,7 +181,7 @@ public class ToolRegistry implements SmartInitializingSingleton {
                 .map(ToolMeta::getName)
                 .sorted()
                 .toList();
-        if (!emptyScope.isEmpty()) {
+        if (CollectionUtils.isNotEmpty(emptyScope)) {
             throw new IllegalStateException("Tool scope is empty (@ToolScope requires at least one tag): " + emptyScope
                     + "; startup aborted because disclosure and execution would reach opposite conclusions");
         }
@@ -261,11 +261,11 @@ public class ToolRegistry implements SmartInitializingSingleton {
             return;
         }
         StringBuilder message = new StringBuilder("Tool risk/channel invariant violated (DANGER => BACKEND; BACKEND => READ/DANGER)");
-        if (!dangerousFrontend.isEmpty()) {
+        if (CollectionUtils.isNotEmpty(dangerousFrontend)) {
             message.append(": DANGER+FRONTEND tools would deadlock ")
                     .append(dangerousFrontend.stream().sorted().toList());
         }
-        if (!backendWrite.isEmpty()) {
+        if (CollectionUtils.isNotEmpty(backendWrite)) {
             message.append(": backend write tools would bypass confirmation ")
                     .append(backendWrite.stream().sorted().toList());
         }
@@ -524,13 +524,19 @@ public class ToolRegistry implements SmartInitializingSingleton {
     private Set<String> buildTags(AiContext ctx) {
         Set<String> tags = new HashSet<>();
         tags.add("*");
-        if (StringUtils.isNotBlank(ctx.getPage())) tags.add("page:" + ctx.getPage());
+        if (StringUtils.isNotBlank(ctx.getPage())) {
+            tags.add("page:" + ctx.getPage());
+        }
         if (ctx.getTaskType() != null) {
             tags.add("task:*");
             tags.add("task:" + ctx.getTaskType());
-            if (ctx.getStep() != null) tags.add("task:" + ctx.getTaskType() + "/" + ctx.getStep());
+            if (ctx.getStep() != null) {
+                tags.add("task:" + ctx.getTaskType() + "/" + ctx.getStep());
+            }
         }
-        if (hasUiRegions(ctx)) tags.add("ui:on");
+        if (hasUiRegions(ctx)) {
+            tags.add("ui:on");
+        }
         return tags;
     }
 

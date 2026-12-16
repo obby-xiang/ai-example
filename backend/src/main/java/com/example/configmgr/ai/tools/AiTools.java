@@ -1,6 +1,5 @@
 package com.example.configmgr.ai.tools;
 
-import com.example.configmgr.common.BlankText;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.example.configmgr.common.CodedIllegalStateException;
 import com.example.configmgr.common.ErrorCodes;
@@ -11,7 +10,6 @@ import com.example.configmgr.ai.tool.PlainTextToolResultConverter;
 import com.example.configmgr.ai.tool.ToolCategory;
 import com.example.configmgr.ai.tool.ToolChannel;
 import com.example.configmgr.ai.tool.ToolMeta;
-import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.ai.tool.ToolRisk;
 import com.example.configmgr.ai.tool.ToolScope;
 import com.example.configmgr.ai.run.PendingToolCall;
@@ -384,8 +382,8 @@ public class AiTools {
         boolean initialized = TaskSlotResolver.hasPersistedSelection(task);
         List<String> savedCodes = TaskSlotResolver.savedDefCodes(task);
         sb.append("已初始化选择: ").append(initialized).append("\n");
-        if (!savedCodes.isEmpty()) {
-            sb.append("已保存配置项: ").append(String.join(", ", savedCodes)).append("\n");
+        if (CollectionUtils.isNotEmpty(savedCodes)) {
+            sb.append("已保存配置项: ").append(StringUtils.join(savedCodes, ", ")).append("\n");
         } else if (initialized) {
             sb.append("已保存配置项: （空，已明确清空）\n");
         } else {

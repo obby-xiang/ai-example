@@ -5,6 +5,7 @@ import com.example.configmgr.ai.run.SessionActivityRenewal;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.TenantKeyScope;
 import com.example.configmgr.ai.tenant.TenantUser;
+import org.apache.commons.lang3.StringUtils;
 import com.example.configmgr.common.AiStateUnavailableException;
 import com.example.configmgr.common.CodedIllegalArgumentException;
 import com.example.configmgr.common.ErrorCodes;
@@ -375,7 +376,7 @@ public class AiSessionService {
         String uri = event.getRequestUrl();
         if (uri != null && event.getSource() instanceof HttpServletRequest request) {
             String contextPath = request.getContextPath();
-            if (contextPath != null && !contextPath.isEmpty() && uri.startsWith(contextPath)) {
+            if (contextPath != null && StringUtils.isNotEmpty(contextPath) && uri.startsWith(contextPath)) {
                 uri = uri.substring(contextPath.length());
             }
         }

@@ -131,6 +131,23 @@ class CreateTaskDraftStoreTest {
     }
 
     @Test
+    void draftJsonFieldNamesRemainStable() throws Exception {
+        String json = this.mapper.writeValueAsString(new CreateTaskDraftStore.Draft(List.of("CURRENCY"), 1234L));
+        com.fasterxml.jackson.databind.JsonNode node = this.mapper.readTree(json);
+        java.util.List<String> names = new java.util.ArrayList<>();
+        node.fieldNames().forEachRemaining(names::add);
+        assertThat(names).as("Draft JSON 字段名固定为 defCodes/atMs").containsExactly("defCodes", "atMs");
+        assertThat(node.path("defCodes").isArray()).isTrue();
+        assertThat(node.path("defCodes").get(0).asText()).isEqualTo("CURRENCY");
+        assertThat(node.path("atMs").asLong()).isEqualTo(1234L);
+
+        CreateTaskDraftStore.Draft parsed = this.mapper.readValue(
+                "{\"defCodes\":[\"FX_RATE\"],\"atMs\":99}", CreateTaskDraftStore.Draft.class);
+        assertThat(parsed.defCodes()).containsExactly("FX_RATE");
+        assertThat(parsed.atMs()).isEqualTo(99L);
+    }
+
+    @Test
     void constructorRejectsMissingPropertiesAndSessionTtl() {
         ObjectProvider<StringRedisTemplate> redisProvider = mock(ObjectProvider.class);
         ObjectProvider<RunStore> runStoreProvider = mock(ObjectProvider.class);

@@ -12,6 +12,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.example.configmgr.ai.config.AiJsonUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -339,7 +340,7 @@ public class RedisContextStateStore implements ContextStateStore {
                     }));
                 }
             }
-            if (touch && !out.isEmpty() && this.activityRenewal != null) {
+            if (touch && CollectionUtils.isNotEmpty(out) && this.activityRenewal != null) {
                 TenantUser identity = RequestContextUtils.currentOrNull();
                 if (identity != null) {
                     this.activityRenewal.isActivityRenewed(identity.tenantId(), identity.userId(), sessionId, null, key);

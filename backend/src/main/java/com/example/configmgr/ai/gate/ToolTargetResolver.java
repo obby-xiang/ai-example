@@ -157,7 +157,7 @@ public class ToolTargetResolver {
         // defCode 分支（私有预留）：现有四个 start_* 不带 defCode，本支不触发；
         // 带 defCode 的作业类工具一旦出现，同样按"属于该任务"硬校验（设计稿 §2.3）。
         JsonNode defNode = node.get("defCode");
-        if (defNode != null && !defNode.isNull() && !defNode.asText().isBlank()) {
+        if (defNode != null && !defNode.isNull() && StringUtils.isNotBlank(defNode.asText())) {
             Verdict defVerdict = checkDefCode(StringUtils.trim(defNode.asText()), task);
             if (!defVerdict.valid()) {
                 return defVerdict;

@@ -135,7 +135,7 @@ public final class UsageDetails {
         if (value instanceof Number number) {
             return number.intValue();
         }
-        if (value instanceof String text && !text.isBlank()) {
+        if (value instanceof String text && StringUtils.isNotBlank(text)) {
             try {
                 return Integer.valueOf(StringUtils.trim(text));
             } catch (NumberFormatException ex) {

@@ -1959,7 +1959,7 @@ public class ResilientChatService {
         removeAssistantWithText(history, correctionPrefix(snapshot));
         // 全部正文都已作为工具卡持久化（工具调用后模型没再产出）时不再追加空气泡；
         // 工具卡本身已承载那段正文。
-        if (!finalSegment.isEmpty()) {
+        if (StringUtils.isNotEmpty(finalSegment)) {
             AssistantMessage finalAssistant = ReasoningOrigin.stamp(
                     assistantMessage(finalSegment, storedReasoning(reasoning), lengthTruncated),
                     snapshot.getProviderId(), snapshot.getModelId());
@@ -2960,7 +2960,7 @@ public class ResilientChatService {
             responses.add(terminalToolResponse(missing, userStopped));
         }
         List<Message> out = new ArrayList<>(3);
-        if (!linkedResponses.isEmpty()) {
+        if (CollectionUtils.isNotEmpty(linkedResponses)) {
             out.add(ToolResponseMessage.builder().responses(linkedResponses).build());
         }
         boolean hasSegment = StringUtils.isNotBlank(partial) || StringUtils.isNotBlank(reasoning);
@@ -2975,12 +2975,12 @@ public class ResilientChatService {
         AssistantMessage.Builder builder = AssistantMessage.builder()
                 .content(partial)
                 .properties(metadata);
-        if (!calls.isEmpty()) {
+        if (CollectionUtils.isNotEmpty(calls)) {
             builder.toolCalls(calls);
         }
         // 跨供应方隔离：取消半截同样是"某供应方产生的推理"，必须带来源标记
         out.add(ReasoningOrigin.stamp(builder.build(), snapshot.getProviderId(), snapshot.getModelId()));
-        if (!responses.isEmpty()) {
+        if (CollectionUtils.isNotEmpty(responses)) {
             out.add(ToolResponseMessage.builder().responses(responses).build());
         }
         return out;
@@ -3787,7 +3787,7 @@ public class ResilientChatService {
         for (TerminalToolCall linked : terminalToolPairing(history, snapshot).linked()) {
             responses.add(terminalToolResponse(linked, false));
         }
-        if (!responses.isEmpty()) {
+        if (CollectionUtils.isNotEmpty(responses)) {
             history.add(ToolResponseMessage.builder().responses(responses).build());
         }
     }
@@ -4079,7 +4079,7 @@ public class ResilientChatService {
         if ("tool".equals(entry.kind())) {
             return !optionalCallIds.contains(entry.toolCallId());
         }
-        return "assistant".equals(entry.kind()) && !requiredTranscriptCalls(entry).isEmpty();
+        return "assistant".equals(entry.kind()) && CollectionUtils.isNotEmpty(requiredTranscriptCalls(entry));
     }
 
     private static List<TranscriptEntry.ToolCallView> requiredTranscriptCalls(TranscriptEntry entry) {
@@ -4136,7 +4136,7 @@ public class ResilientChatService {
                 unresolvedPlainEntries.clear();
             }
         }
-        if (!unresolvedPlainEntries.isEmpty()) {
+        if (CollectionUtils.isNotEmpty(unresolvedPlainEntries)) {
             if (recoveryAttempt) {
                 TranscriptEntry entry = entries.get(unresolvedPlainEntries.getFirst());
                 logTerminalRecoveryFailure(entry.runId(), "entry_unresolved", entry.entryId(),
@@ -4658,7 +4658,7 @@ public class ResilientChatService {
             }
             persistedIndex++;
         }
-        return !expected.isEmpty();
+        return CollectionUtils.isNotEmpty(expected);
     }
 
     private static boolean isSameRecoveredEntry(TranscriptEntry expected, TranscriptEntry actual) {
@@ -4694,7 +4694,7 @@ public class ResilientChatService {
         if (entries.isEmpty()) {
             return isNonRetryableTranscriptFailure(terminalAttempt, ErrorCodes.AI_TRANSCRIPT_WRITE_FAILED);
         }
-        if (!reconciliation.supersededEntryIds().isEmpty()
+        if (CollectionUtils.isNotEmpty(reconciliation.supersededEntryIds())
                 && !this.transcript.remove(sessionId, snapshot.getTenantId(), snapshot.getUserId(),
                 reconciliation.supersededEntryIds(), snapshot.getRunEpoch())) {
             return isNonRetryableTranscriptFailure(terminalAttempt, ErrorCodes.AI_TRANSCRIPT_WRITE_FAILED);
@@ -4839,7 +4839,7 @@ public class ResilientChatService {
 
     private static boolean isPlainFullyOwnedByTool(TranscriptEntry entry, Set<TextSegmentKey> toolContentSegments) {
         Set<TextSegmentKey> plainSegments = contentSegmentKeys(entry);
-        return !plainSegments.isEmpty() && plainSegments.size() == entry.segments().size()
+        return CollectionUtils.isNotEmpty(plainSegments) && plainSegments.size() == entry.segments().size()
                 && toolContentSegments.containsAll(plainSegments);
     }
 
@@ -5030,7 +5030,7 @@ public class ResilientChatService {
                 return;
             }
             this.chatMemory.clear(sessionId);
-            if (!messages.isEmpty()) {
+            if (CollectionUtils.isNotEmpty(messages)) {
                 this.chatMemory.add(sessionId, messages);
             }
         } catch (RuntimeException ex) {
@@ -5583,7 +5583,7 @@ public class ResilientChatService {
             } catch (RuntimeException ex) {
                 throw CorrectionPrefixes.normalizationFailure(ex);
             }
-            if (!pending.isEmpty()) {
+            if (StringUtils.isNotEmpty(pending)) {
                 this.text.append(pending);
             }
             return pending;

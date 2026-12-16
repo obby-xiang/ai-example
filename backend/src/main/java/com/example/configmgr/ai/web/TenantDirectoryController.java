@@ -19,9 +19,9 @@ import java.util.List;
 @RequestMapping("/api/ai")
 public class TenantDirectoryController {
 
-	@GetMapping("/tenants")
-	public ApiResponse<List<TenantUserDirectory.TenantView>> tenants() {
-		return ApiResponse.ok(TenantUserDirectory.tenants());
-	}
+    @GetMapping("/tenants")
+    public ApiResponse<List<TenantUserDirectory.TenantView>> tenants() {
+        return ApiResponse.ok(TenantUserDirectory.tenants());
+    }
 
 }

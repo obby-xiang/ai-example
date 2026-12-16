@@ -156,6 +156,25 @@ class ContextBreakdownTest {
 		assertThat(parts.get(parts.size() - 1).get("tokens")).isEqualTo(128000 - 600);
 	}
 
+	/** compacted 标记仅 Boolean.TRUE 或文本 "true"（忽略大小写）为真，null/其它值保持 false。 */
+	@Test
+	void isCompactedKeepsExactBooleanAndStringTrueSemantics() {
+		assertThat(ContextBreakdown.isCompacted(withCompacted(Boolean.TRUE))).isTrue();
+		assertThat(ContextBreakdown.isCompacted(withCompacted("true"))).isTrue();
+		assertThat(ContextBreakdown.isCompacted(withCompacted("TRUE"))).isTrue();
+		assertThat(ContextBreakdown.isCompacted(withCompacted(Boolean.FALSE))).isFalse();
+		assertThat(ContextBreakdown.isCompacted(withCompacted("false"))).isFalse();
+		assertThat(ContextBreakdown.isCompacted(withCompacted(null))).isFalse();
+		assertThat(ContextBreakdown.isCompacted(null)).isFalse();
+		assertThat(ContextBreakdown.isCompacted(new UserMessage("无元数据"))).isFalse();
+	}
+
+	private static UserMessage withCompacted(Object flag) {
+		Map<String, Object> metadata = new LinkedHashMap<>();
+		metadata.put(ContextEstimator.COMPACTED_KEY, flag);
+		return UserMessage.builder().text("x").metadata(metadata).build();
+	}
+
 	/** 上限未知（0）时不产 free 项 —— "剩余多少"无从计算，不瞎填 0。 */
 	@Test
 	void freeIsOmittedWhenLimitIsUnknown() {

@@ -1005,6 +1005,411 @@
           "reason": "按最终暂存逐文件逐 hunk 审查 ConfirmGate.java 并核对 7 个本批测试文件（ConfirmGateDeadlockResumeTest/ConfirmGateLeaseTest/ConfirmGateRecoveryNotificationTest/ParkedFrontendExpiryTest/ResumeDispatchExhaustionEndingTest/ResumeDispatchRetryTest/StartupResumeRuntimeRecoveryTest）新增与更新断言；DeepSeek 独立审查 agent-1667 APPROVE、K3.1 Pro 独立终审 agent-1886 APPROVE（K31_CODE_REVIEW_FIX2.md）；RED logs/fix2-red.log 保留 2 个等待超时/中断目标失败，GREEN logs/fix2-green.log 8 类 97 tests/0 failures/0 errors，新测试类 logs/fix2-green-newtest.log 10/10 且含 timeout/interrupted WARN；mvn -DskipTests compile BUILD SUCCESS 且 fix2-green.log 实际编译 380 生产源文件；Checkstyle 23 项既有违规/无新增违规（ConfirmGate 仅既有 doSubmitDecision 51 行，未写通过）；IDEA Reformat Code ConfirmGate 无 diff；真实 12ms 触发/真实模型/真实 Redis/多实例/滚动/E2E/全量测试未执行，未写成通过；暂存仅 ConfirmGate.java、7 个测试及本 ledger，frontend dirty、规范 plan、构建产物未纳入；提交前运行 node scripts/ci/check-d6-sync.mjs --standards 并走 pre-commit 不绕过。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:92757c9396a84e317597aab8d6ac3633dc416f0ffd146aecbd6d6a2a9fbb0717",
+      "status": "reviewed",
+      "reason": "Task 1 后端非逻辑规范整改提交门禁：当前暂存仅 73 个后端生产 Java 文件（基础整改 +577/-534，另 IDEA Reformat 对 KbSearchHit.java 与 AiController.java 增加 3 行纯空白差异，合计 +580/-537）和 6 个后端测试文件（+105 断言），已逐文件逐 hunk 复核全部 202 个 hunk：1) 清单 124 处及复核补漏 2 处负向判空/判白谓词改为 CollectionUtils/MapUtils/StringUtils.isNotEmpty/isNotBlank，接收者均为非 null 字段、已守卫值或归一化返回，短路顺序与求值次数不变；2) 7 处 String.join→StringUtils.join（列表与元素均非 null），7 行/8 处废弃 StringUtils 调用迁移为 Strings.CS 等义大小写敏感调用；3) 9 处 Boolean.TRUE/FALSE.equals 改为 BooleanUtils 等义写法并先以 instanceof Boolean 保持 null/非 Boolean 原结果，ContextState.fromFields 的 est 改用 Strings.CI.equals(\"true\", ...) 保持 Boolean.parseBoolean 对 null、空串、空格、yes/on/y/t/1 等脏值的 false 回退；4) CreateTaskDraftStore.Draft 与 SessionPurgePendingStore.Pending 补与组件同名的 @JsonProperty，JSON 字段名与顺序不变；5) 删除 11 个无用 import，ToolRegistry.buildTags 补 3 处 NeedBraces 大括号，修正 ContextTrigger 与 AiController 2 处 Javadoc 结构；6) 14 个原 Tab 文件经 IDEA Reformat Code 转为空格缩进（13 个仅空白差异；RedisContextStateStore 另含等义 CollectionUtils.isNotEmpty，Lua 文本块字节与字面量内 Tab 原样保留）。功能逻辑变化清单：无功能逻辑变化。验证：IDEA Reformat Code 覆盖全部 73 个暂存生产文件，仅 KbSearchHit.java record 组件缩进与 AiController.java Javadoc 结束符缩进产生纯空白 diff；最终生产代码经 IDEA 自带 Maven -o -B -s maven-settings.xml -DskipTests compile 实际编译 380 个源文件 BUILD SUCCESS（logs/compile-final.log，23:23:45）；保留修改前/修改后同一 896 项测试各 65 failures/20 errors 且失败名清单 diff 为空，11 类 96 项聚焦 GREEN（logs/focused-green-after.log）；Checkstyle 仅既有 5 个 MethodLength（GenerativeFormRules 436、ConfirmGate 1954、TranscriptEntries 346、ResumeService 655、AiSessionPurgeService 1197），未写成通过；6 个测试文件仅补行为对照断言、不纳入指纹，已逐 hunk 核对；全量测试、真实服务/模型/Redis/E2E、PMD、IDEA Inspect Code 未执行；提交前运行 node scripts/ci/check-d6-sync.mjs --standards 核对指纹并走 pre-commit 不绕过；未夹带 frontend dirty、计划文档、构建产物或其他文件。",
+      "reviewedAt": "2026-12-16T23:25:00+08:00",
+      "reviewer": "agent-370 / DeepSeek/deepseek-flash（提交门禁执行者；独立 DeepSeek 审查 agent-1667 APPROVE，独立 K3.1 Pro 终审 agent-1886 APPROVE）",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiConfigService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增 CollectionUtils import 及 effectiveProviders 的 !snap.providers().isEmpty()→CollectionUtils.isNotEmpty(snap.providers())；providers() 为非 null 列表，返回分支与顺序不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiModelConfig.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅删除未使用的 org.springframework.beans.factory.annotation.Autowired import，无代码变化。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ContextBreakdown.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增 BooleanUtils import 及 isCompacted 将 Boolean.TRUE.equals(flag) 改为 flag instanceof Boolean bool && BooleanUtils.isTrue(bool)，并保留 || \"true\".equalsIgnoreCase(String.valueOf(flag)) 分支；Boolean/null/字符串行为不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ContextCompactor.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 !currentRunMessages(request).isEmpty()→CollectionUtils.isNotEmpty(currentRunMessages(request))；原短路条件右侧判定等价，方法返回值非 null，分支与求值次数不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ContextConfig.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅 IDEA Reformat Code 将 Tab 缩进与参数续行改为空格，Bean 方法、注解、lambda 与字符串内容未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ContextState.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增 Strings import 及 fromFields 的 est 由 Boolean.parseBoolean(raw.getOrDefault(\"est\", \"false\")) 改为 Strings.CI.equals(\"true\", 同参)；仅大小写不敏感 true 为 true，null/空串/空格/yes/on/y/t/1 等脏值与缺键默认 false 语义不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ContextStateStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅 IDEA Reformat Code 将接口方法、参数与枚举缩进由 Tab 改为空格，方法签名与返回类型未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ContextTrigger.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅 Javadoc 列表项修正：移除多余 </b> 并把跨行 {@code nextEst...} 拆为两个完整 {@code} 标记，说明文字语义不变，无代码变化。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/RedisContextStateStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增 CollectionUtils import 及 !out.isEmpty()→CollectionUtils.isNotEmpty(out)（out 为本地非 null 列表）；Lua 文本块逐字未改，字面量内既有 Tab 保持原样。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/RollingSummarizer.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 !rendered.isBlank()→StringUtils.isNotBlank(rendered)，!current.isEmpty() 两处→CollectionUtils.isNotEmpty(current)，以及 String.join(\"\\n\", blocks)/String.join(\"\\n\\n\", partials)→StringUtils.join(blocks, \"\\n\")/StringUtils.join(partials, \"\\n\\n\")；列表与元素非 null，输出逐字符一致。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ToolResultClearing.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 changed() 的 !this.cleared.isEmpty()→CollectionUtils.isNotEmpty(this.cleared) 及 !protectedRuns.isEmpty()→CollectionUtils.isNotEmpty(protectedRuns)；record 组件与局部集合非 null，结果与短路顺序不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ToolResultShrink.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 changed() 的 !this.shrunk.isEmpty()→CollectionUtils.isNotEmpty(this.shrunk)；shrunk 为不可变非 null 列表，返回布尔语义不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/ExportStartForm.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增 MapUtils import 及 prepareLaunch 中 !ObjectUtils.getIfNull(this.store.ledgerFor(...), Map.of()).isEmpty()→MapUtils.isNotEmpty(ObjectUtils.getIfNull(同参))；参数求值次数与 hasIssued→ledgerFor→hasJobConflict 顺序不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/FormOptionSourceUnavailableException.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅 IDEA Reformat Code 将构造器缩进由 Tab 改为空格，异常码、消息拼接与 cause 透传未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/GenerativeFormGuard.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增 CollectionUtils import 及参数校验与回灌校验两处 !issues.isEmpty()→CollectionUtils.isNotEmpty(issues)；issues 为新建非 null 列表，拒绝码与日志不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/HostForm.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 !issues.isEmpty()→CollectionUtils.isNotEmpty(issues)；issues 来自 argumentIssues 的列表，空值判定、日志与 Optional.empty 返回语义不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ContextFieldGate.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增 CollectionUtils import 及 !reasons.isEmpty()→CollectionUtils.isNotEmpty(reasons)；reasons 为本地 ArrayList，告警字段/数量与 Result 构造不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/CreateTaskReferenceResolver.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 invalid/exact/fieldDefinition.optionValues()/exact 四处 !isEmpty()→CollectionUtils.isNotEmpty(...)；均为非 null 列表或 record 组件，Jackson JsonNode.isEmpty() 未改，解析分支不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/RunContextRefresher.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增 CollectionUtils import 及 (requested != null && !requested.isEmpty())→(requested != null && CollectionUtils.isNotEmpty(requested))；保留显式 null 守卫与 selectionUpdate 计算顺序不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 state.suspended、candidates、expected 三处 !isEmpty()→CollectionUtils.isNotEmpty(...)；集合均已在上下文中构造为非 null，持久化、告警与比较结果不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolPreflightService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 requested.codes() 两处 !isEmpty()→CollectionUtils.isNotEmpty(requested.codes())，以及 item.conditions() 的 !isEmpty()→MapUtils.isNotEmpty(item.conditions())；list/map 非 null，预检文案与 target 写入条件不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolTargetResolver.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 !defNode.asText().isBlank()→StringUtils.isNotBlank(defNode.asText())；asText() 返回非 null 字符串，defNode 既有 null/isNull 守卫保留，校验分支不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/history/TranscriptEntries.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 visibleReasoning 的 Boolean.FALSE.equals(...)→values.get(...) instanceof Boolean visible && BooleanUtils.isFalse(visible)，新增私有 isTrueFlag(Object) 替代 metadata 两处 Boolean.TRUE.equals，ledger 判断改 BooleanUtils.isTrue；对 null/非 Boolean/字符串保持原结果，无 CCE。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/history/TranscriptEntry.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增 CollectionUtils/MapUtils/BooleanUtils import，紧凑构造器三处 !isEmpty()→CollectionUtils/MapUtils.isNotEmpty(...) 且保留 != null 守卫，isPresent 的 Boolean.TRUE.equals(explicit)→BooleanUtils.isTrue(explicit)；显式 Boolean 语义不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/CachedKbSource.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增 CollectionUtils import，!isBlank(declared.sha())/!isBlank(meta.sha())/!isBlank(cachedSha) 三处改 StringUtils.isNotBlank（本地 isBlank 委托 StringUtils），!batch.isEmpty()→CollectionUtils.isNotEmpty(batch)；batch 为本地非 null 列表，SHA 校验与批次写回不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/HttpKbSource.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅删除未使用的 com.example.configmgr.ai.config.AiJsonUtils import，无代码变化。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbCache.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增 MapUtils import 及 !fields.isEmpty()→MapUtils.isNotEmpty(fields)；fields 为本地非 null Map，hashPutFieldsIfValueAtMost 调用条件不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbSampleSeeder.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅删除未使用的 com.example.configmgr.ai.config.AiJsonUtils import，无代码变化。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbSearchHit.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核删除未使用的 java.util.List import，以及 IDEA Reformat Code 将 record 参数续行缩进从 8 空格对齐到 26 空格；纯空白变化，record 组件、@JsonProperty 与常量均未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核删除未使用的 AiJsonUtils 与 java.util.Collection import，以及 !value.isEmpty()→StringUtils.isNotEmpty(value)；value 来自 term.toString().strip() 非 null，词项收集与 10 项上限不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbTools.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增 CollectionUtils import，suggestions/toc 三处 !isEmpty()→CollectionUtils.isNotEmpty(...)，error 的 !isEmpty()→StringUtils.isNotEmpty(result.error())；结果 record 字段归一为非 null，输出文案与顺序不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/LocalDirKbSource.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅删除未使用的 com.example.configmgr.ai.config.AiJsonUtils import，无代码变化。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/MarkdownChunker.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增 CollectionUtils import，stack 两处 !isEmpty()→CollectionUtils.isNotEmpty(stack)，rest/text/table 三处 !isBlank()→StringUtils.isNotBlank(...)；stack 与局部字符串非 null，分块逻辑与输出不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/memory/RunMemoryMerge.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增 CollectionUtils import 及 partition.prefix()/unowned/own 三处 !isEmpty()→CollectionUtils.isNotEmpty(...)；列表均非 null，摘要替换与自有块构造条件不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/observe/AiMdcTaskDecorator.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅 IDEA Reformat Code 将 @Override 与方法缩进由 Tab 改为空格，装饰器返回值未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/observe/RedisDegradation.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅 IDEA Reformat Code 将常量注释、数组初始化、静态块、record 相关方法与内部类缩进由 Tab 改为空格；事件名常量、计数逻辑与 Javadoc 文本未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/resultview/ResultViewColumn.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅 IDEA Reformat Code 将 record 参数、方法体缩进由 Tab 改为空格；字段映射键与 List.copyOf 条件未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/resultview/ResultViewColumnType.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅 IDEA Reformat Code 将枚举常量与方法缩进由 Tab 改为空格，wire 值与 fromWire 查找逻辑未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/resultview/ResultViewStatus.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅 IDEA Reformat Code 将枚举常量与方法缩进由 Tab 改为空格，wire 值与返回值未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/resultview/ToolResultViewProvider.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅 IDEA Reformat Code 将接口方法、Javadoc 与默认方法缩进由 Tab 改为空格；方法签名、默认回落与注释文字未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/CorrectionPrefixes.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 !suffix.isEmpty()→StringUtils.isNotEmpty(suffix)；suffix 为本地非 null 字符串，前缀保留分支与 assistant 复制逻辑不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/CreateTaskDraftStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增 JsonProperty import 及 Draft record 组件补 @JsonProperty(\"defCodes\")/@JsonProperty(\"atMs\")；字段名与原隐式名一致，JSON 序列化/反序列化契约不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/FrameWakeListener.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增 CollectionUtils import 及 !bucket.targets.isEmpty()→CollectionUtils.isNotEmpty(bucket.targets)；targets 为 bucket 内非 null 集合，重订阅同步块判定与状态迁移不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/PendingToolCall.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 !getPreflight().isEmpty()→MapUtils.isNotEmpty(getPreflight())；getPreflight() 返回非 null Map（缺省 Map.of()），out 字段写入条件不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RedisResumeNotifyBus.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 !payload.isEmpty()→StringUtils.isNotEmpty(payload)；payload 为 String 参数，载荷过滤与日志文案不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 10 处列表/字符串 !isEmpty()→CollectionUtils/StringUtils.isNotEmpty(...)（finalSegment/requiredTranscriptCalls/linkedResponses/calls/responses/expected/pending 等），Overrides.isEmpty() 未改；各地变量均非 null，消息组装、恢复与文本追加顺序不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeNotifyListener.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 !payload.isEmpty()→StringUtils.isNotEmpty(payload)；payload 为 String 参数，通知过滤与日志文案不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 assistant.getToolCalls() 与 target.getInFlightToolCalls() 两处 !isEmpty()→CollectionUtils.isNotEmpty(...)；list 非 null，候选匹配与 providerGoneFailureHistory 构造分支不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 !stale.isEmpty()→CollectionUtils.isNotEmpty(stale)；stale 为本地非 null 列表，fromActiveIndex 分支与 forgetActiveRuns 调用条件不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SessionActivityRenewal.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增 CollectionUtils import，page.pending() 三处 !isEmpty()→CollectionUtils.isNotEmpty(page.pending())，!StringUtils.isBlank(id)→StringUtils.isNotBlank(id)；分页规划、计数与 key 收集结果不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 21 处集合字段/局部集合 !isEmpty()→CollectionUtils.isNotEmpty(...)（subscribers/raw/replayPending/queue/timeline/existing/candidate/expectedCalls 等）；均为非 null 集合或字段，SSE 回放/订阅/收尾与广播条件、短路顺序不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/StartupResumeRunner.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增 CollectionUtils import 及 unresolved instanceof List<?> list && !list.isEmpty()→CollectionUtils.isNotEmpty(list)；list 已由 instanceof 保证非 null，Discovery 判定不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/UsageDetails.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 value instanceof String text && !text.isBlank()→StringUtils.isNotBlank(text)；text 已由 instanceof 保证非 null，数字解析与异常分支不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/AiSessionPurgeService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 12 处集合 !isEmpty()→CollectionUtils.isNotEmpty(...)（runEnumeration.runs/staging/residue/errors/deferred/remaining 等）；集合均非 null，发现、校验、清理与延迟记录的控制流及错误文案不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/AiSessionService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增 StringUtils import 及 contextPath != null && !contextPath.isEmpty()→StringUtils.isNotEmpty(contextPath)；显式 null 守卫保留，URI 前缀裁剪逻辑不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/SessionPurgePendingStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增 JsonProperty import 及 Pending record 全部 14 个组件补同名 @JsonProperty；字段名、顺序、类型与 @JsonInclude(NON_NULL) 均不变，JSON 契约不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/slot/DefinitionCatalog.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅 IDEA Reformat Code 将接口方法缩进由 Tab 改为空格，方法签名未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/slot/TaskSlotResolver.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增 CollectionUtils import 及 !taskDefCodes(task).isEmpty()→CollectionUtils.isNotEmpty(taskDefCodes(task))；taskDefCodes 返回非 null 列表，hasPersistedSelection 结果不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/slot/TaskSlots.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增 CollectionUtils import，hasDefCodes 与 toMap 中 !defCodes.isEmpty()→CollectionUtils.isNotEmpty(defCodes)；DefCodes 归一为非 null 列表，输出 map 键与值不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tenant/LocalRunKey.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅 IDEA Reformat Code 将构造器与静态工厂方法缩进由 Tab 改为空格；异常文案、身份校验与 RunKeyScope.tag 调用未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tenant/RequestContextTaskDecorator.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅 IDEA Reformat Code 将 @Override 与方法缩进由 Tab 改为空格，TtlRunnable.get 包装返回值未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tenant/RunKeyScope.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增 Strings import，StringUtils.containsAny→Strings.CS.containsAny，StringUtils.startsWith/endsWith 三处→Strings.CS.startsWith/endsWith；大小写敏感语义与参数不变，键拼接解析逻辑未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tenant/TenantIdentityFilter.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增 Strings import 及 StringUtils.removeEnd(path, \"/\")→Strings.CS.removeEnd(path, \"/\")；大小写敏感删除尾斜杠语义一致，过滤路径分支不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ContextBuilder.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增 CollectionUtils import，!taskDefs.isEmpty()→CollectionUtils.isNotEmpty(taskDefs)、!kept.isEmpty()→MapUtils.isNotEmpty(kept)、!extra.isEmpty()→StringUtils.isNotEmpty(extra)，String.join(\", \", ...) 两处→StringUtils.join(..., \", \")；集合元素非 null，上下文文案与顺序不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/FrontendToolGuard.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增 Strings import 及 StringUtils.endsWith(this.code, \"_RESULT_REJECTED\")→Strings.CS.endsWith(this.code, \"_RESULT_REJECTED\")；大小写敏感语义一致，重试判定不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolOutcome.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅删除未使用的 com.example.configmgr.ai.run.PendingToolCall import，无代码变化。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolRegistry.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 failedToolBeans 的 String.join 改 StringUtils.join（bean 名非 null），多处集合 !isEmpty()→CollectionUtils.isNotEmpty(...)，以及 buildTags 内三处单行 if/嵌套 if 补花括号；条件、语句与执行顺序逐字不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolResultEnvelope.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增 CollectionUtils import 及 !batchDefCodes.isEmpty()→CollectionUtils.isNotEmpty(batchDefCodes)；列表非 null，target.put 条件与返回对象不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolResultLimiter.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增 Strings import，StringUtils.contains(text, TRUNCATION_MARKER)→Strings.CS.contains(...)，StringUtils.removeStart(notice, NOTICE_PREFIX)→Strings.CS.removeStart(...)；大小写敏感语义与输出标记格式不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolResultUserText.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增 BooleanUtils import，preflight pass 两处与 isCreateOnly 的 Boolean.FALSE.equals(...) 改为先 instanceof Boolean 再 BooleanUtils.isFalse，仅 Boolean.FALSE 命中；String.join(\"\\n- \", items)→StringUtils.join(items, \"\\n- \")（元素非 null，输出一致）；对象/字符串/null 原结果保持。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核删除未使用的 BlankText、ToolOutcome import，新增 CollectionUtils import，!savedCodes.isEmpty()→CollectionUtils.isNotEmpty(savedCodes)，String.join(\", \", savedCodes)→StringUtils.join(savedCodes, \", \")；savedCodes 过滤 isNotBlank 非 null 元素，输出逐字一致。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiController.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核删除未使用 AssistantMessage import；terminal/terminalArchiveEnd/hasTerminalArchiveEnd/diagnostics 等 Map 的 !isEmpty()→MapUtils.isNotEmpty，String 的 !isBlank()→StringUtils.isNotBlank，projection.unresolvedExternal() 的 !isEmpty()→CollectionUtils.isNotEmpty；Javadoc 3111-3117 行改为等义纯文本并由 IDEA Reformat 修正结束符缩进；响应字段、状态码与文案未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/TenantDirectoryController.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅 IDEA Reformat Code 将注解与方法缩进由 Tab 改为空格；路由、返回 ApiResponse.ok(TenantUserDirectory.tenants()) 未变。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "逐 hunk 复核全部替换均使用项目既有 Apache Commons（Collections4 CollectionUtils/MapUtils、lang3 StringUtils/BooleanUtils/Strings.CS）与 JDK 11+ String 能力，未新增依赖或公共库；String.join→StringUtils.join 与废弃 StringUtils→Strings.CS 严格按 commons-lang3 3.18 迁移口径；未涉及前端 lodash/Tailwind。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "逐 hunk 复核判空/判白统一为 CollectionUtils/MapUtils/StringUtils 正向方法，Boolean 三态改用 BooleanUtils 并保留 instanceof 保护，ContextState est 用 Strings.CI.equals 等义；Draft/Pending 显式同名 @JsonProperty；删除 11 个无用 import、补 3 处大括号、修 2 处 Javadoc 并完成全量 73 个暂存文件的 IDEA Reformat Code；既有 5 个 MethodLength 方法未触碰且未写成 Checkstyle 通过。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "逐 hunk 复核未新增、删除或改写任何 catch 块、日志语句、日志级别、Throwable 透传、异常类型或错误码/用户文案；FormOptionSourceUnavailableException 仅缩进变化；所有日志参数与异常原因链保持原样，不存在借规范改写掩盖错误或降级。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批仅后端 Java 表达式等义替换、@JsonProperty 显式化、Javadoc/导包/大括号与 IDEA 格式调整，未改任何前端页面、卡片渲染、交互流程或用户可见文案；StringUtils.join 与 ToolResultUserText 输出逐字符一致，无 ToC 交互变化。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "逐 hunk 复核未改 Redis 键名、TTL、Hash 字段、Lua 脚本文本块字节（RedisContextStateStore 字面量内 Tab 未改）、锁/fence/租约或状态机；Draft/Pending @JsonProperty 字段名与原隐式名一致，序列化结构与 SSE/API 字段保持；未新增并发或存储行为变化。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "逐 hunk 复核未修改任何字符串截断、大小写/编码转换、JSON/SSE 帧解析、grapheme 处理逻辑或用户可见截断路径；StringUtils.isNotBlank/StringUtils.isNotBlank 与 StringUtils.join 调用处字符序列和分隔符不变；所有文件保持 UTF-8，无代理对/字素簇语义变化。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "已对最终暂存区 79 个文件逐文件逐 hunk 复核（生产 73 含 IDEA Reformat 后 KbSearchHit/AiController 纯空白 3 行，测试 6 仅断言新增）；实际运行 IDEA Reformat Code 覆盖全部 73 个生产文件，最终生产代码经 mvn -o -B -s maven-settings.xml -DskipTests compile 编译 380 源文件 BUILD SUCCESS（logs/compile-final.log）；基线/修改后 896 项均 65F/20E 且失败清单 diff 为空，96 项聚焦 GREEN；Checkstyle 仅 5 个既有 MethodLength（logs/checkstyle-final.log，未写成通过）；独立 DeepSeek agent-1667 与 K3.1 Pro agent-1886 均 APPROVE；全量测试、真实服务/模型/Redis/E2E、PMD、IDEA Inspect Code 未执行；node scripts/ci/check-d6-sync.mjs --standards 通过后走 pre-commit，不绕过。"
+        }
+      }
     }
   ]
 }

@@ -437,7 +437,7 @@ public class PendingToolCall {
         out.put("atMs", this.atMs == null ? null : String.valueOf(this.atMs));
         out.put("req", BooleanUtils.isTrue(this.req));
         out.put("reqAtMs", Long.toString(this.reqAtMs));
-        if (!getPreflight().isEmpty()) {
+        if (MapUtils.isNotEmpty(getPreflight())) {
             out.put("preflight", getPreflight());
         }
         out.put("irreversible", this.irreversible);

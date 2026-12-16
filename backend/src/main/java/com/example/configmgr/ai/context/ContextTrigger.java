@@ -9,8 +9,8 @@ import org.apache.commons.lang3.ObjectUtils;
  * <h2>两套口径分开（本设计的核心）</h2>
  * <ul>
  * <li><b>展示用真值</b>：{@code usedNow = 最后一次成功请求的 usage.promptTokens}；</li>
- * <li><b>触发用预估</b>：{@code nextEst = usedNow + lastCompletion + estimate(本轮新输入)
- * + Σ(上次真值之后新增的工具结果)}</b> —— 判的是"下一次请求会有多大"，而不是"上一次有多大"。
+ * <li><b>触发用预估</b>：{@code nextEst = usedNow + lastCompletion + estimate(本轮新输入)}
+ * {@code + Σ(上次真值之后新增的工具结果)} —— 判的是"下一次请求会有多大"，而不是"上一次有多大"。
  * 若拿上一次的 {@code used} 判，轮内工具回环会一路撞到上游 400 才发现（晚一轮）。</li>
  * </ul>
  * 两者的偏差被"<b>触发看估算、展示看真值</b>"隔离；滞回只看真值，故不会因估算抖动反复触发。

@@ -2,7 +2,6 @@ package com.example.configmgr.ai.kb;
 
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.tenant.RunIdentityScope;
-import com.example.configmgr.ai.config.AiJsonUtils;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import lombok.Getter;
@@ -47,7 +46,6 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -861,7 +859,7 @@ public class KbService {
             stream.reset();
             while (stream.incrementToken()) {
                 String value = term.toString().strip();
-                if (!value.isEmpty()) {
+                if (StringUtils.isNotEmpty(value)) {
                     terms.add(value);
                 }
                 if (terms.size() >= 10) {

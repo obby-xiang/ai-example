@@ -7,6 +7,7 @@ import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.service.TaskService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -236,7 +237,7 @@ public class ContextBuilder {
                     sb.append("已选配置项: ")
                             .append(pageDefs.isEmpty() ? "（空）" : renderDefCodes(pageDefs))
                             .append("（来源：页面实时勾选）\n");
-                } else if (!taskDefs.isEmpty()) {
+                } else if (CollectionUtils.isNotEmpty(taskDefs)) {
                     // 页面从未同步（不在拥有选中集的向导页上 / 客户端未上报）：退回任务已存条目。
                     sb.append("已选配置项: ").append(renderDefCodes(taskDefs)).append("（来源：任务条目）\n");
                 }
@@ -249,7 +250,7 @@ public class ContextBuilder {
         }
 
         String extra = renderExtra(ctx.getExtra());
-        if (!extra.isEmpty()) {
+        if (StringUtils.isNotEmpty(extra)) {
             sb.append("额外上下文: ").append(extra).append("\n");
         }
         sb.append(renderTaskSlots(TaskSlots.fromExtra(ctx.getExtra())));
@@ -281,7 +282,7 @@ public class ContextBuilder {
         if (!slots.hasDefCodes()) {
             lines.add("- 缺失（需要时收集，不要猜测）: 配置项");
         } else {
-            lines.add("- 已确定配置项: " + String.join(", ", safeSortedCodes(slots.defCodes())));
+            lines.add("- 已确定配置项: " + StringUtils.join(safeSortedCodes(slots.defCodes()), ", "));
         }
         return appendSlotLines(lines);
     }
@@ -432,7 +433,7 @@ public class ContextBuilder {
         int omitted = 0;
         for (Map.Entry<String, String> entry : allowed.entrySet()) {
             int cost = entry.getKey().length() + entry.getValue().length() + 3;
-            if (used + cost > EXTRA_TOTAL_MAX_CHARS && !kept.isEmpty()) {
+            if (used + cost > EXTRA_TOTAL_MAX_CHARS && MapUtils.isNotEmpty(kept)) {
                 omitted++;
                 continue;
             }
@@ -480,7 +481,7 @@ public class ContextBuilder {
         for (String def : defs) {
             safe.add(renderDefCode(def));
         }
-        String joined = String.join(", ", safe);
+        String joined = StringUtils.join(safe, ", ");
         if (joined.length() <= SELECTED_DEFS_MAX_CHARS) {
             return joined;
         }

@@ -1,6 +1,5 @@
 package com.example.configmgr.ai.tool;
 
-import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.common.ErrorCodes;
 import org.apache.commons.lang3.StringUtils;
 

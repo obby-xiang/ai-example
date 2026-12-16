@@ -17,6 +17,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.ListUtils;
 import org.apache.commons.collections4.MapUtils;
+import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
@@ -209,11 +210,16 @@ public final class TranscriptEntries {
         for (TranscriptEntry.ToolCallView call : effectiveCalls) {
             Object state = call == null ? null : effectiveStates.get(call.id());
             if (!(state instanceof Map<?, ?> values)
-                    || !Boolean.FALSE.equals(values.get("transcriptReasoningVisible"))) {
+                    || !(values.get("transcriptReasoningVisible") instanceof Boolean visible
+                    && BooleanUtils.isFalse(visible))) {
                 return reasoning;
             }
         }
         return null;
+    }
+
+    private static boolean isTrueFlag(Object value) {
+        return value instanceof Boolean bool && BooleanUtils.isTrue(bool);
     }
 
     private static TranscriptEntry assistantEntry(AssistantMessage assistant, int index, int currentRunStart,
@@ -237,8 +243,8 @@ public final class TranscriptEntries {
         String entryId = calls.isEmpty() ? textEntryId(runId, assistant, index) : assistantEntryId(runId, calls);
         return new TranscriptEntry(entryId, "assistant", runId, turnStartedAtMs, atMs, assistant.getText(),
                 visibleReasoning(assistant, calls, states),
-                metadata != null && Boolean.TRUE.equals(metadata.get(STOPPED_KEY)) ? Boolean.TRUE : null,
-                metadata != null && Boolean.TRUE.equals(metadata.get(TRUNCATED_KEY)) ? Boolean.TRUE : null,
+                metadata != null && isTrueFlag(metadata.get(STOPPED_KEY)) ? Boolean.TRUE : null,
+                metadata != null && isTrueFlag(metadata.get(TRUNCATED_KEY)) ? Boolean.TRUE : null,
                 calls.isEmpty() ? null : calls, states, null, null, null, null, null, null, null, null, null, null,
                 stringOf(metadata, ERROR_CODE_KEY), stringOf(metadata, ERROR_MESSAGE_KEY), null, null, null, null);
     }
@@ -611,7 +617,7 @@ public final class TranscriptEntries {
         }
         String toolCallId = pending.getToolCallId();
         boolean ledgerHit = executedInLedger != null && toolCallId != null
-                && Boolean.TRUE.equals(executedInLedger.test(toolCallId));
+                && BooleanUtils.isTrue(executedInLedger.test(toolCallId));
         return ledgerHit ? PendingToolCall.EXECUTED : status;
     }
 

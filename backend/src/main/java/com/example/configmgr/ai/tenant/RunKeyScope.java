@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.tenant;
 
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 
 /**
  * run 级 Redis 键的<b>身份段 / hash tag</b>唯一拼接口（租户任务 2 核心组）。
@@ -63,7 +64,7 @@ public final class RunKeyScope {
         if (StringUtils.isBlank(runId)) {
             throw new IllegalArgumentException("runId must not be blank; a run key hash tag consists of identity and runId");
         }
-        if (StringUtils.containsAny(runId, "{", "}")) {
+        if (Strings.CS.containsAny(runId, "{", "}")) {
             throw new IllegalArgumentException("runId must not contain braces because they break hash tag boundaries: " + runId);
         }
         return "{" + identitySegment + RUN_MARK + runId + "}";
@@ -148,11 +149,11 @@ public final class RunKeyScope {
      * 没有可恢复的身份，返回 {@code null}。
      */
     public static RunRef parseScopedKey(String prefix, String key) {
-        if (!StringUtils.startsWith(key, prefix)) {
+        if (!Strings.CS.startsWith(key, prefix)) {
             return null;
         }
         String tail = key.substring(prefix.length());
-        if (!StringUtils.startsWith(tail, "{") || !StringUtils.endsWith(tail, "}")) {
+        if (!Strings.CS.startsWith(tail, "{") || !Strings.CS.endsWith(tail, "}")) {
             return null;
         }
         String inner = tail.substring(1, tail.length() - 1);

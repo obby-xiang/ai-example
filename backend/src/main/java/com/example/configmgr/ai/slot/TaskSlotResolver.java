@@ -11,6 +11,7 @@ import com.example.configmgr.task.entity.TaskItem;
 import com.example.configmgr.task.service.TaskService;
 import com.fasterxml.jackson.core.type.TypeReference;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
@@ -223,7 +224,7 @@ public class TaskSlotResolver {
      * 任务是否已持久化过选择：显式标记为 true，或已有非空条目。
      */
     public static boolean hasPersistedSelection(Task task) {
-        return task != null && (isSelectionInitialized(task) || !taskDefCodes(task).isEmpty());
+        return task != null && (isSelectionInitialized(task) || CollectionUtils.isNotEmpty(taskDefCodes(task)));
     }
 
     /**

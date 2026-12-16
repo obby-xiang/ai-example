@@ -8,21 +8,21 @@ package com.example.configmgr.ai.resultview;
  */
 public enum ResultViewStatus {
 
-	OK("ok"),
+    OK("ok"),
 
-	EMPTY("empty"),
+    EMPTY("empty"),
 
-	PARTIAL("partial"),
+    PARTIAL("partial"),
 
-	ERROR("error");
+    ERROR("error");
 
-	private final String wire;
+    private final String wire;
 
-	ResultViewStatus(String wire) {
-		this.wire = wire;
-	}
+    ResultViewStatus(String wire) {
+        this.wire = wire;
+    }
 
-	public String wire() {
-		return this.wire;
-	}
+    public String wire() {
+        return this.wire;
+    }
 }

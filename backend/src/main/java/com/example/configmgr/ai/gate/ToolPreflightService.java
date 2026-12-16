@@ -682,7 +682,7 @@ public class ToolPreflightService {
         PreflightReport.Check defCodeCheck = checkCreateDefCodes(requested,
                 create.continuationRequest().present(), create.english());
         if (defCodeCheck != null) {
-            if (!requested.codes().isEmpty() || requested.invalid()) {
+            if (CollectionUtils.isNotEmpty(requested.codes()) || requested.invalid()) {
                 create.target().put("defCodes", requested.codes());
             }
             checks.add(defCodeCheck);
@@ -718,7 +718,7 @@ public class ToolPreflightService {
             return english ? "clearDefinitions is only allowed when continuing an existing task"
                     : "clearDefinitions 只允许在续接当前任务时使用";
         }
-        if (requested.present() && !requested.codes().isEmpty()) {
+        if (requested.present() && CollectionUtils.isNotEmpty(requested.codes())) {
             return english ? "clearDefinitions=true conflicts with non-empty defCodes"
                     : "clearDefinitions=true 与非空 defCodes 冲突";
         }
@@ -1487,7 +1487,7 @@ public class ToolPreflightService {
     private static ConditionView exportConditionView(String argumentsJson, boolean english) {
         try {
             ExportJobInput input = readExportInput(argumentsJson);
-            boolean filtered = input.items().stream().anyMatch(item -> !item.conditions().isEmpty());
+            boolean filtered = input.items().stream().anyMatch(item -> MapUtils.isNotEmpty(item.conditions()));
             String summary = filtered ? english ? "Filter conditions set" : "已设置筛选条件"
                     : english ? "No filters (all data)" : "不筛选（全部数据）";
             return new ConditionView(summary, "export-filter:" + exportFingerprint(input.taskId(), input.items()));

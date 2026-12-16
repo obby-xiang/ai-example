@@ -3,6 +3,7 @@ package com.example.configmgr.ai.gate;
 import com.example.configmgr.ai.tool.ContextBuilder;
 import com.example.configmgr.ai.web.AiChatRequest;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Component;
@@ -83,7 +84,7 @@ public class ContextFieldGate {
         String taskStatus = taskStatus(raw.taskStatus(), reasons);
         Map<String, Object> extra = extra(raw.extra(), reasons);
         AiChatRequest.Context context = new AiChatRequest.Context(page, taskType, step, taskId, taskStatus, extra);
-        if (!reasons.isEmpty()) {
+        if (CollectionUtils.isNotEmpty(reasons)) {
             log.warn("context field degraded (original value not echoed) fields={} count={}", reasons, reasons.size());
         }
         return new Result(context, reasons.size(), List.copyOf(reasons));

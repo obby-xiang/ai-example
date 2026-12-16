@@ -11,6 +11,7 @@ import com.example.configmgr.ai.tool.ToolRisk;
 import com.example.configmgr.ai.tool.ToolScope;
 import com.example.configmgr.common.ConflictException;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
@@ -145,7 +146,7 @@ public class KbTools {
         sb.append("查询词: ").append(StringUtils.join(result.searchedTerms(), ", ")).append('\n');
         if (result.state() == KbSearchResult.State.NO_MATCH) {
             sb.append("未检索到相关知识。\n");
-            if (!result.suggestions().isEmpty()) {
+            if (CollectionUtils.isNotEmpty(result.suggestions())) {
                 sb.append("可参考的标题: ").append(StringUtils.join(result.suggestions(), "；")).append('\n');
                 // 候选只用于换词重查：不带 doc_id（真机 K-10 的泄漏面），且必须说清它不是命中
                 sb.append("提示: 以上仅为近似标题，不是命中；只用于换用同义词/正式名称重查，"
@@ -280,7 +281,7 @@ public class KbTools {
             sb.append(" | section=").append(result.section());
         }
         sb.append('\n');
-        if (!result.toc().isEmpty()) {
+        if (CollectionUtils.isNotEmpty(result.toc())) {
             sb.append("--- 目录 ---\n");
             for (String line : result.toc()) {
                 sb.append(line).append('\n');
@@ -323,7 +324,7 @@ public class KbTools {
         if (result.disabled()) {
             throw disabled();
         }
-        if (!result.error().isEmpty()) {
+        if (StringUtils.isNotEmpty(result.error())) {
             throw incomplete("KB term lookup");
         }
         if (!result.found()) {
@@ -331,7 +332,7 @@ public class KbTools {
             sb.append("found=false | term=").append(result.term())
                     .append(" | normalized=").append(result.normalized()).append('\n');
             sb.append("未找到该术语的预制解释。\n");
-            if (!result.suggestions().isEmpty()) {
+            if (CollectionUtils.isNotEmpty(result.suggestions())) {
                 sb.append("相近的预制术语: ").append(StringUtils.join(result.suggestions(), "；")).append('\n');
             }
             sb.append("next=use kb_search：请用 kb_search 检索该术语（原词 + 同义词并行），"

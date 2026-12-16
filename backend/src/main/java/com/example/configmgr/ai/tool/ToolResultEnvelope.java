@@ -11,6 +11,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectReader;
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -217,7 +218,7 @@ public record ToolResultEnvelope(@JsonProperty("ok") boolean ok, @JsonProperty("
                 }
             }
             List<String> batchDefCodes = batchDefCodes(node);
-            if (!batchDefCodes.isEmpty()) {
+            if (CollectionUtils.isNotEmpty(batchDefCodes)) {
                 target.put("defCodes", batchDefCodes);
             }
             return new TargetRead(TargetStatus.PRESENT, target);

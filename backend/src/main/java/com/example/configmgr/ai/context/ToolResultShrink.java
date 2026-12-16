@@ -76,7 +76,7 @@ public final class ToolResultShrink {
     public record Plan(List<Message> messages, List<Shrunk> shrunk, int savedTokens) {
 
         public boolean changed() {
-            return !this.shrunk.isEmpty();
+            return CollectionUtils.isNotEmpty(this.shrunk);
         }
 
         public List<String> shrunkIds() {

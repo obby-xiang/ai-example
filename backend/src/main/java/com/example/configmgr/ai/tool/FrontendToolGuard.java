@@ -8,6 +8,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.ListUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -206,7 +207,7 @@ public interface FrontendToolGuard {
          */
         @JsonIgnore
         public boolean isRetryable() {
-            return this.accepted || StringUtils.endsWith(this.code, "_RESULT_REJECTED");
+            return this.accepted || Strings.CS.endsWith(this.code, "_RESULT_REJECTED");
         }
 
         /**

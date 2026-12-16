@@ -460,7 +460,7 @@ public final class ContextCompactor {
         ContextTrigger.Decision decision = trigger.decide(limit, usedPrompt, lastCompletion,
                 0, request.toolResultsSinceMeasure(), wholeRequest, armed, maxOutput);
         if (!decision.triggered()) {
-            if (!request.l1Due() || !currentRunMessages(request).isEmpty()) {
+            if (!request.l1Due() || CollectionUtils.isNotEmpty(currentRunMessages(request))) {
                 return new DecisionContext(null, noopPlan(request, state, frameBefore, decision,
                         armed ? REASON_UNDER_THRESHOLD : REASON_HYSTERESIS_LOCKED), false, null);
             }

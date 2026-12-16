@@ -990,7 +990,7 @@ public class SseChatEmitter {
                 && !this.drivingHere.get()
                 && !this.terminating.get()
                 && !this.terminalFrameSeen.get()
-                && !this.subscribers.isEmpty();
+                && CollectionUtils.isNotEmpty(this.subscribers);
     }
 
     /**
@@ -1391,7 +1391,7 @@ public class SseChatEmitter {
      */
     private void fireRecycleIfTerminal() {
         Runnable hook = this.recycleHook;
-        if (hook == null || !this.terminating.get() || !this.subscribers.isEmpty()) {
+        if (hook == null || !this.terminating.get() || CollectionUtils.isNotEmpty(this.subscribers)) {
             return;
         }
         if (!this.recycled.compareAndSet(false, true)) {
@@ -1438,7 +1438,7 @@ public class SseChatEmitter {
         if (listener == null) {
             return;
         }
-        if (!this.subscribers.isEmpty()) {
+        if (CollectionUtils.isNotEmpty(this.subscribers)) {
             ensureWakeSubscribed();
         } else {
             // <b>无条件退订</b>：不能只看 {@code wakeRegistered} 的 CAS ——
@@ -2098,7 +2098,7 @@ public class SseChatEmitter {
         if (raw == null) {
             raw = List.of();
         }
-        if (!raw.isEmpty()) {
+        if (CollectionUtils.isNotEmpty(raw)) {
             return new ReplayStart(raw, null, meta.degraded(), meta);
         }
         if (meta.degraded()) {
@@ -2123,7 +2123,7 @@ public class SseChatEmitter {
             return new ReplayResult(0, false, false, false, 0L, 0L);
         }
         boolean progressed;
-        if (!start.raw().isEmpty()) {
+        if (CollectionUtils.isNotEmpty(start.raw())) {
             progressed = isStageRawReplayPageLocked(sub, start.raw());
             sub.replayMorePages = progressed;
         } else if (start.typedPage() != null) {
@@ -2252,7 +2252,7 @@ public class SseChatEmitter {
     private int enqueueReplayPendingLocked(Subscription sub) {
         int staged = 0;
         long bytes = 0L;
-        while (!sub.replayPending.isEmpty() && staged < REPLAY_ENQUEUE_FRAMES) {
+        while (CollectionUtils.isNotEmpty(sub.replayPending) && staged < REPLAY_ENQUEUE_FRAMES) {
             ReplayFrame next = sub.replayPending.peekFirst();
             String payload;
             try {
@@ -2283,7 +2283,7 @@ public class SseChatEmitter {
      * 把暂存帧全部入队（只用于降级收口：一页之内，不再受批预算约束）。
      */
     private void flushReplayPendingLocked(Subscription sub) {
-        while (!sub.replayPending.isEmpty()) {
+        while (CollectionUtils.isNotEmpty(sub.replayPending)) {
             ReplayFrame next = sub.replayPending.removeFirst();
             try {
                 sub.queue.add(new QueuedFrame(replayPayload(next), false));
@@ -2337,7 +2337,7 @@ public class SseChatEmitter {
      * {@code emitLock} 内补发 replay 实时缓冲，之后才恢复实时直投。
      */
     private void refreshReplayActive(Subscription sub) {
-        sub.replayActive = sub.replayMorePages || !sub.replayPending.isEmpty();
+        sub.replayActive = sub.replayMorePages || CollectionUtils.isNotEmpty(sub.replayPending);
         if (!sub.replayActive) {
             flushReplayLiveLocked(sub);
         }
@@ -2494,7 +2494,7 @@ public class SseChatEmitter {
         boolean progressed = false;
         int readCount = 0;
         boolean degraded = page.degraded();
-        if (!page.rawPage().isEmpty()) {
+        if (CollectionUtils.isNotEmpty(page.rawPage())) {
             readCount = page.rawPage().size();
             progressed = isStageRawReplayPageLocked(sub, page.rawPage());
         } else if (typedPage != null) {
@@ -2522,7 +2522,7 @@ public class SseChatEmitter {
                 abortReplayLocked(sub);
                 return false;
             }
-            if (!sub.replayPending.isEmpty()) {
+            if (CollectionUtils.isNotEmpty(sub.replayPending)) {
                 return enqueueReplayPendingLocked(sub) > 0;
             }
             if (!sub.replayMorePages) {
@@ -2549,7 +2549,7 @@ public class SseChatEmitter {
                         this.runId, from, page.trimFrom(), page.trimTo());
                 finishDegradedReplay(sub, new ReplayResult(0, true, sub.replayTerminalSeen, true,
                         page.trimFrom(), page.trimTo()));
-                return !sub.queue.isEmpty();
+                return CollectionUtils.isNotEmpty(sub.queue);
             }
             if (page.tailConfirmed()) {
                 sub.replayMorePages = false;
@@ -2566,12 +2566,12 @@ public class SseChatEmitter {
             if (progress.degraded()) {
                 // 读降级：已读到的帧照常交付，随后按 N-2 补 typed error 并收尾（不再猜剩余页）。
                 finishDegradedReplay(sub, new ReplayResult(0, true, sub.replayTerminalSeen));
-                return !sub.queue.isEmpty();
+                return CollectionUtils.isNotEmpty(sub.queue);
             }
             // 原文口非空 ⇒ 可能还有下一页（记录数可能 ≠ 可解析帧数，坏帧时不能按 size 判尾），
             // 多读一次"空页 + 末号确认"才收敛；类型化口按"读满一页"判可能还有下一页。
             sub.replayMorePages = progress.progressed()
-                    && (!page.rawPage().isEmpty() || progress.readCount() >= REPLAY_PAGE_FRAMES);
+                    && (CollectionUtils.isNotEmpty(page.rawPage()) || progress.readCount() >= REPLAY_PAGE_FRAMES);
             refreshReplayActive(sub);
             if (!sub.replayMorePages && sub.replayTerminalSeen) {
                 // 回放读到了终帧且没有更多页 ⇒ 队列排空后收尾（与终态回放同一口径）。
@@ -3749,7 +3749,7 @@ public class SseChatEmitter {
             if (local != null) {
                 return local;
             }
-            if (!expectedCalls.isEmpty() && log.isDebugEnabled()) {
+            if (CollectionUtils.isNotEmpty(expectedCalls) && log.isDebugEnabled()) {
                 logLocalTranscriptMismatch(entryId, text, reasoning);
             }
         }
@@ -3959,7 +3959,7 @@ public class SseChatEmitter {
             if (local != null) {
                 return local;
             }
-            if (!this.transcriptTimeline.isEmpty() && this.transcriptTimeline.getLast().entryId != null
+            if (CollectionUtils.isNotEmpty(this.transcriptTimeline) && this.transcriptTimeline.getLast().entryId != null
                     && !"tool".equals(this.transcriptTimeline.getLast().kind)) {
                 return null;
             }
@@ -4589,7 +4589,7 @@ public class SseChatEmitter {
                                                                         String text, String reasoning, CorrectionEvidence correctionEvidence) {
         List<TranscriptSegment> existing = timeline.stream()
                 .filter(segment -> entryId.equals(segment.entryId)).toList();
-        if (!existing.isEmpty()) {
+        if (CollectionUtils.isNotEmpty(existing)) {
             return isCompleteTranscriptSegments(existing, expectedCalls, text, reasoning, entryId)
                     ? transcriptSegmentViews(existing) : null;
         }
@@ -4615,7 +4615,7 @@ public class SseChatEmitter {
                 }
                 candidate.clear();
             } else {
-                if (!candidate.isEmpty() && candidate.getLast().messageBoundary) {
+                if (CollectionUtils.isNotEmpty(candidate) && candidate.getLast().messageBoundary) {
                     if (isCompleteTranscriptSegments(candidate, calls, text, reasoning, null)) {
                         return candidate;
                     }
@@ -4908,7 +4908,7 @@ public class SseChatEmitter {
 
     private static void recordTranscriptMessageBoundary(List<TranscriptSegment> timeline, String type, String kind,
                                                         Long atMs) {
-        if (!timeline.isEmpty()) {
+        if (CollectionUtils.isNotEmpty(timeline)) {
             TranscriptSegment last = timeline.getLast();
             last.messageBoundary = true;
             if ("message_end".equals(type) && kind.equals(last.kind)) {
@@ -5695,7 +5695,7 @@ public class SseChatEmitter {
         }
         int limit = Math.max(1, Math.min(this.queueCapacity, FrameStore.WAKE_BATCH_LIMIT));
         List<FrameStore.RawFrame> raw = this.frames.readRawFrom(this.runId, from, limit);
-        if (!raw.isEmpty()) {
+        if (CollectionUtils.isNotEmpty(raw)) {
             return raw;
         }
         List<Map<String, Object>> fallback = this.frames.readFrom(this.runId, from, limit);
@@ -6619,7 +6619,7 @@ public class SseChatEmitter {
      * {@code draining=true} 的残影（残影会让该订阅者永远不再被投递）。
      */
     private boolean canTakeOverDrain(Subscription sub) {
-        return !sub.closed && (!sub.queue.isEmpty() || sub.replayActive)
+        return !sub.closed && (CollectionUtils.isNotEmpty(sub.queue) || sub.replayActive)
                 && (sub.terminal || sub.terminating || this.subscribers.contains(sub));
     }
 
@@ -6840,7 +6840,7 @@ public class SseChatEmitter {
             if (ready) {
                 return;
             }
-            if (!sub.queue.isEmpty() || sub.replayActive) {
+            if (CollectionUtils.isNotEmpty(sub.queue) || sub.replayActive) {
                 // 还有帧/还有页：交给 drain（它排空回放后按队空分支收尾）。
                 submitDrain(sub);
                 return;
