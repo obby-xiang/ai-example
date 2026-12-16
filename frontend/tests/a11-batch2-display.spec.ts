@@ -28,7 +28,6 @@ const api = vi.hoisted(() => ({
   frontendToolResult: vi.fn(),
   reattachRun: vi.fn(),
   chat: vi.fn(),
-  feedbackSubmit: vi.fn(),
   confirm: vi.fn(),
   cancel: vi.fn(),
   deleteHistory: vi.fn()
@@ -103,7 +102,6 @@ beforeEach(() => {
   api.runsCurrent.mockReset()
   api.reattachRun.mockReset()
   api.chat.mockReset()
-  api.feedbackSubmit.mockReset()
   api.confirm.mockReset()
   api.health.mockResolvedValue({
     available: true,

@@ -208,6 +208,222 @@
           "reason": "依据两级独立审查 APPROVED（DeepSeek agent-0zthi46d、K3.1 Pro agent-ca4h6xyq）及真实日志：red.log 预期失败 1 failed | 35 skipped（liveIcon 含 animate-breathe）、green.log 1 passed | 35 skipped、file.log 目标通过且全文件 35 passed | 1 failed（既有滚动用例 reasoning part missing 已单列不写成通过）、build.log npm run build 退出码 0（vue-tsc + Vite built in 1m 59s）；最终回归 NOT_RUN（另行派发），未执行服务停启。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:cb288dbacbfbc1c768813bd8aed8f43531fe050626c2dcbe5b93bcc73ea038e1",
+      "status": "reviewed",
+      "reason": "本批按用户明确指令“赞/踩的功能去掉，相关代码都要删掉”完整移除对话赞踩反馈切片，并经 DeepSeek 整批独立审查与 K3.1 Pro agent-g3korwtc 整批独立审查 APPROVED（此前 K3.1 Pro agent-abkqk4oc 的 4 项终审返修已全部关闭）。逐 hunk 核对最终暂存：后端删除 GET/POST /api/ai/feedback、history.feedbacks、RedisFeedbackStore 及 ai:fb 续期/登记/purge 分支，ExcerptGuard 仅移至 ai.run 且规则/签名未变，双方言 V1 去掉 ai_feedback 表并删除 V8 迁移；前端删除赞踩按钮/缓存/API/store/types/locale 与反馈测试/mocks/E2E，保留 copy/edit/continue 共享按钮、身份头、N04 销毁与恢复操作断言；现行规范、验证、性能与恢复资产同步移除反馈契约，core-coverage 对齐 23/20 并修正证据行号。真实证据：后端聚焦 96/96、迁移守卫与移除契约 8/8、mvn package BUILD SUCCESS；前端聚焦 24/24、6/6、7/7，typecheck/lint/build 退出码 0；全量 Vitest 416 failed / 1879 passed / 39 errors 不宣称通过，全量后端/真实 PG/真实 Redis/Cluster/E2E/浏览器动态回归为 NOT_RUN。",
+      "reviewedAt": "2026-12-16T10:38:28+08:00",
+      "reviewer": "agent-398 / DeepSeek/deepseek-flash（提交执行者；经 DeepSeek 整批独立审查与 K3.1 Pro agent-g3korwtc 两级独立审查 APPROVED）",
+      "specChanges": [
+        {
+          "change": "用户明确批准彻底删除对话赞/踩反馈功能及全部相关代码、存储与迁移：移除前后端反馈入口、Redis ai:fb 生命周期、V1 ai_feedback 表及双方言 V8 删除迁移。",
+          "reason": "用户于 2026-12-16 明确要求“赞/踩的功能去掉，相关代码都要删掉，开始施工”；项目尚未发布且规范禁止保留旧实现兼容分支或替代存储。",
+          "impact": "GET/POST /api/ai/feedback 不再存在；history 不再返回 feedbacks 成员；前端不再渲染赞踩按钮或调用 feedbackSubmit；SessionActivityRenewal、SessionKeyRegistry、AiSessionPurgeService 移除反馈键生命周期；双方言 V1 不创建 ai_feedback，版本基线止于 V1–V7。"
+        },
+        {
+          "change": "ExcerptGuard 从 ai.feedback 包移至 ai.run 包，保持 isSensitive(String) 规则、签名与日志脱敏行为不变。",
+          "reason": "反馈包删除后仍需保留 ResilientChatService 日志正文敏感信息脱敏的唯一生产消费者能力，不允许改变既有安全规则。",
+          "impact": "ExcerptGuard 仅 package、Javadoc 与消费方 import 调整；ai:run 中 Reflect/正则敏感判定和整段隐去行为保持，其他日志与异常路径未改。"
+        },
+        {
+          "change": "删除反馈功能的同时保留复制、编辑、继续入口、共享按钮样式、会话销毁/续期、身份头与租户隔离等非反馈行为，并将验证断言改用 copy-msg/edit-msg 与其他现存锚点。",
+          "reason": "用户仅要求移除赞踩反馈，不得借删除削弱其他消息操作、会话销毁安全边界或租户身份保护。",
+          "impact": "AiPanel 保留 copy-msg/edit-msg/continue-round 与共享样式；recovery/N04/身份头测试改用 copy/edit 和现有 history/runs 请求保留原保护断言；purge、续期与 key registry 仅删除反馈键分支，其余键与流程不变。"
+        },
+        {
+          "change": "测试与迁移守卫同步更新：删除反馈专用测试、mock 与 E2E 场景，新增反馈移除契约测试，并更新 H2 V1 指纹及 V1–V7 版本断言。",
+          "reason": "删除反馈功能后不能保留依赖已删除 API/UI/表/Redis 键的旧测试或旧基线指纹，同时必须用负向契约守卫防止旧端点、字段或迁移复活。",
+          "impact": "删除 RedisFeedbackStoreTest、AiControllerFeedbackTest、AiFeedbackDropMigrationTest 及前端反馈行为断言；新增 AiControllerFeedbackRemovalTest 与 AiFeedbackSchemaRemovalTest，重命名 TenantCancelIsolationTest；90 个前端测试文件的 feedbackSubmit mock/feedbacks 夹具与 E2E F01/F02/F03/F02b/F10 移除，非反馈断言保留；MigrationSetGuardTest 更新 H2 V1 SHA-256 与 V1–V7 版本集合。"
+        },
+        {
+          "change": "现行规范、验收手册、性能资产、恢复验证脚本同步移除活跃反馈契约，明确当前不提供赞/踩反馈且不引入替代存储或兼容机制；core-coverage README/证据元数据对齐实际 23 项覆盖与 20 项负载结构。",
+          "reason": "现行文档和验证资产必须描述删除后的真实行为，避免继续指导复用旧反馈切片、错误场景行号或错误路由数量。",
+          "impact": "AGENTS、development-standards、02/03/AI 日志/06 指南、E2E 全集、两份 docs/verification 文档、scripts/perf 与 scripts/verification 移除反馈契约/负载/清理/点击/计数；E2E 保留 F-05…F-09 历史编号及空洞不重编号；core-coverage deleteEvidenceDependencies 指向 scenarios.py:214-221、verify.py:212-373、ai-current-protocol-api.mjs:267-294，README 矩阵与 coverage 23 键一致且无 form/attachments/option-sources 虚构行。"
+        }
+      ],
+      "files": [
+        {
+          "path": "AGENTS.md",
+          "status": "checked",
+          "reason": "仅第 26 行数据库边界 hunk：删除“用户赞同/反对反馈已改存每会话 Redis HASH”，改为 AI 对话不提供赞/踩反馈且不引入替代存储或兼容机制；其他项目开发约定未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/feedback/ExcerptGuard.java",
+          "status": "checked",
+          "reason": "旧路径删除 hunk：随 ai.feedback 包移除旧位置 ExcerptGuard.java，内容已移至 ai.run 且敏感规则不变，无兼容转发或旧包引用保留。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/feedback/RedisFeedbackStore.java",
+          "status": "checked",
+          "reason": "整文件删除 hunk：删除 286 行 RedisFeedbackStore 及 ai:fb HASH 读写、删除和评分映射实现，不保留空实现、兼容委托或替代存储。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ExcerptGuard.java",
+          "status": "checked",
+          "reason": "新增路径 hunk：ExcerptGuard 迁入 ai.run，仅 package 与 Javadoc 当前消费者说明变化，isSensitive(String) 方法签名、敏感规则字面量与实现逻辑逐字保留。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "仅 import/Javadoc 两处 hunk：移除旧 ai.feedback.ExcerptGuard 导入并同步 @link 到同包 ai.run.ExcerptGuard；日志正文敏感脱敏调用链与行为未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SessionActivityRenewal.java",
+          "status": "checked",
+          "reason": "续期键列表删除 feedback 前缀单一 hunk：不再将会话反馈 HASH 纳入 24h 活动续期；其余 session/run/transcript/memory 键的续期顺序与 TTL 逻辑未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SessionKeyRegistry.java",
+          "status": "checked",
+          "reason": "登记清单删除 ai:fb 条目 hunk：session 级键 7→6、总登记 24→23，仅移除反馈 HASH 前缀及描述；其他 run/session 登记键与 Javadoc 计数保持一致。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/AiSessionPurgeService.java",
+          "status": "checked",
+          "reason": "purge 反馈分支删除 hunk：移除 existence.hasFeedback、反馈 HASH 存在性探测与 deleteKeyIfType feedback 删除分支，pipeline 索引 8/9/10 与 11 键记录参数对齐；其他 run/上下文/会话/草稿删除与 pending/guard 语义未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/AiSessionService.java",
+          "status": "checked",
+          "reason": "删除死方法 anchorExists 及反馈 Javadoc 的 hunk：该方法无调用方且仅服务旧反馈防孤儿；exists/status 等会话服务逻辑与异常类型保持不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tenant/TenantIdentityFilter.java",
+          "status": "checked",
+          "reason": "单行注释 hunk：对话入口列表 context/pending/feedback/cancel/表单 移除 feedback；租户/用户身份头校验、目录查询与过滤逻辑未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiController.java",
+          "status": "checked",
+          "reason": "反馈端点与字段删除 hunk：删除 @PostMapping('/feedback')、FeedbackInput/rating helpers、feedbackStore 注入、historyFeedbacks 方法与 data.feedbacks 投影；其他 AI 对话/事件/取消/历史端点与异常状态契约保留，GET/POST /api/ai/feedback 统一无映射。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiSessionPurgeController.java",
+          "status": "checked",
+          "reason": "仅 Javadoc/注释 hunk：从销毁响应说明移除反馈 HASH 措辞；DELETE /api/ai/session 路由、身份快照与响应结构未改。"
+        },
+        {
+          "path": "backend/src/main/resources/db/migration/V1__schema.sql",
+          "status": "checked",
+          "reason": "H2 V1 schema hunk：删除 ai_feedback 表、两个相关索引及头部反馈说明；其他模型配置/任务/作业表定义不变，当前基线迁移版本集合为 V1–V7。"
+        },
+        {
+          "path": "backend/src/main/resources/db/migration/V8__drop_ai_feedback.sql",
+          "status": "checked",
+          "reason": "H2 V8 迁移整文件删除 hunk：不再保留仅为删除已移除反馈表的兼容迁移，V1 已直接不创建该表。"
+        },
+        {
+          "path": "backend/src/main/resources/db/postgresql/V1__schema.sql",
+          "status": "checked",
+          "reason": "PostgreSQL V1 schema hunk：同步删除 ai_feedback 表、索引与反馈说明，保持与 H2 迁移版本集合和结构守卫一致；其他 PostgreSQL 表/索引/CLOB 适配不变。"
+        },
+        {
+          "path": "backend/src/main/resources/db/postgresql/V8__drop_ai_feedback.sql",
+          "status": "checked",
+          "reason": "PostgreSQL V8 迁移整文件删除 hunk：与 H2 同步删除旧反馈删表迁移，双方言版本集合均为 V1–V7，无替代迁移。"
+        },
+        {
+          "path": "docs/02-需求设计文档-v2.2-冻结版.md",
+          "status": "checked",
+          "reason": "现行需求规范 hunk：C-1 保留期表与 R2 说明移除 Redis 反馈 HASH/V8 删除口径，改为当前不提供赞/踩且无替代存储兼容；其他数据面保留期与需求约束未改。"
+        },
+        {
+          "path": "docs/03-技术方案文档-v2.1.md",
+          "status": "checked",
+          "reason": "现行技术方案 hunk：14.1 与 R2 节移除反馈 Redis-only 及 V8 删表设计，同步当前无反馈存储/兼容说明；与反馈无关的历史聊天迁移注记保留不动。"
+        },
+        {
+          "path": "docs/AI对话日志链路追踪手册.md",
+          "status": "checked",
+          "reason": "日志追踪手册 hunk：安全边界将脱敏归属改为 ai.run.ExcerptGuard 与 ResilientChatService 共享，8.4 保留期表移除反馈 HASH/V8 删除描述；其他日志链路与脱敏规则说明未改。"
+        },
+        {
+          "path": "docs/delivery/06-新项目复用与落地指南.md",
+          "status": "checked",
+          "reason": "复用落地指南 hunk：更新包数/Java 文件数、删除 feedback 包与 ai_feedback/V8 资产，补充 ai/run ExcerptGuard 脱敏说明，并同步数据面/purge/检查单；其他复用资产与流程保留。"
+        },
+        {
+          "path": "docs/delivery/development-standards.md",
+          "status": "checked",
+          "reason": "开发规范 hunk：3.4 JSON mapper 列表移除“反馈”，6.10 数据库边界删除反馈 Redis HASH 说明并明确 AI 对话当前不提供赞/踩且不得新增反馈表、Redis 键或替代存储/兼容分支；其他规范条款未改。"
+        },
+        {
+          "path": "docs/research/设计-真机E2E用例全集-2026-10-23.md",
+          "status": "checked",
+          "reason": "E2E 用例全集 hunk：代码盘点包数 15→14，域 F 改为 MSG 消息操作并保留 F-05…F-09，删除反馈场景/锚点并同步总数 301→296、端点/锚点数量；编号规则明确允许历史编号及空洞、不重编号，所有 F-05…F-09 引用保留。"
+        },
+        {
+          "path": "docs/superpowers/plans/2026-12-16-remove-ai-feedback.md",
+          "status": "checked",
+          "reason": "新增批准方案文件 137 行：记录反馈移除目标、架构、全局约束、Review Focus、Task 1–5 施工与审查步骤，与已批准的完整删除范围一致，未夹带额外实现；两处本机临时绝对路径改为 <external-temp> 占位符以通过 pre-commit 路径扫描，不改变批准方案语义。"
+        },
+        {
+          "path": "frontend/src/api/ai.ts",
+          "status": "checked",
+          "reason": "前端 API hunk：删除 AiFeedbackRequest、feedbackSubmit 成员及 POST /ai/feedback 调用实现；其他 API 导出、身份头与 SSE/请求封装保留。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/AiPanel.vue",
+          "status": "checked",
+          "reason": "AiPanel hunk：删除助手赞/踩按钮、SVG/选中态、feedback state/操作序列/缓存监听/handlers 与反馈专用样式；保留 copy-msg/edit-msg/continue-round、setCopyFeedback 复制反馈及共享按钮样式与非反馈渲染。"
+        },
+        {
+          "path": "frontend/src/locales/en-US.json",
+          "status": "checked",
+          "reason": "英文 locale hunk：仅删除 ai.panel.like/unlike/dislike/undislike 四个反馈文案键，其他同名字段与语言键未改。"
+        },
+        {
+          "path": "frontend/src/locales/zh-CN.json",
+          "status": "checked",
+          "reason": "中文 locale hunk：仅删除 ai.panel.like/unlike/dislike/undislike 四个反馈文案键，其他同名字段与语言键未改。"
+        },
+        {
+          "path": "frontend/src/stores/ai.ts",
+          "status": "checked",
+          "reason": "Pinia store hunk：删除 @/utils/feedback 导入、submitFeedback action、buildHistoryMessages 的 feedbacks 参数及 feedback 字段回填；首屏/分页调用同步去掉反馈实参，其余历史字段、工具对账与状态机未改。"
+        },
+        {
+          "path": "frontend/src/types/ai.ts",
+          "status": "checked",
+          "reason": "前端类型 hunk：删除 AiHistory.feedbacks 与 ChatMessage.feedback 字段及注释，其他历史/消息/工具类型未改。"
+        },
+        {
+          "path": "frontend/src/utils/feedback.ts",
+          "status": "checked",
+          "reason": "前端反馈工具整文件删除 hunk：删除 FeedbackRating、feedbackSiteKey、feedbackMessageId 及 sessionStorage 缓存读写/回滚等 168 行反馈专用逻辑，不保留兼容委托。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本批未新增或升级依赖，package.json/锁文件未改；删除 frontend/src/utils/feedback.ts 与反馈按钮/样式常量后继续复用既有 Vue、lodash、Tailwind 与项目组件，无自写通用工具或新库。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "后端逐 hunk 核对：AiController 删除反馈端点与私有 feedback helpers，history 分页/其他端点签名保留；AiSessionPurgeService 清理反馈分支并保持 11 键 pipeline 索引一致，SessionKeyRegistry/SessionActivityRenewal 仅删反馈键，ExcerptGuard 仅改 package/Javadoc 且 isSensitive 签名/逻辑不变，TenantCancelIsolationTest 仅改名与去反馈断言。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "ExcerptGuard 移至 ai.run 后 isSensitive 敏感规则与异常安全行为逐字保留，ResilientChatService 仅改 import/Javadoc，日志脱敏调用链未变；本批未删除或降级任何 catch/logging/fail-closed 路径，后端移除的是不再存在的反馈功能而非错误掩盖。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "前端移除赞踩按钮、缓存、locale 键与提交逻辑，不再提供对话赞踩反馈；copy-msg/edit-msg/continue-round 与复制成功绿勾/共享操作行样式保留。恢复验证资产移除 feedback 点击/计数，改用 copy/edit 锚点保留终态操作区、manual failure 与恢复断言，未增加技术话术或替代交互。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "协议与存储逐链路移除：GET/POST /api/ai/feedback 无映射，history 无 feedbacks；Redis ai:fb 从 SessionActivityRenewal、SessionKeyRegistry、AiSessionPurgeService 及 cleanup 性能资产删除，无替代键/TTL；双方言 V1 移除 ai_feedback 表、双方言 V8 删除且无新兼容迁移；其他 session/run/pending/guard/lease 与并发锁语义未改。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批未改 SSE 帧解析、JSON 编解码、UTF-8 读写或 grapheme/代理对切分逻辑；ExcerptGuard 字符串匹配规则原样保留，删除的是反馈摘要/文案与前端反馈状态，不是流式或 Unicode 处理。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "两级独立审查 APPROVED：DeepSeek 整批独立审查通过，K3.1 Pro agent-g3korwtc 整批审查通过（前一轮 agent-abkqk4oc 4 项返修已关闭）。真实证据：后端聚焦测试 96/96、MigrationSetGuardTest 与 AiFeedbackSchemaRemovalTest 8/8、mvn -DskipTests package BUILD SUCCESS；前端 ai-approved-fixes/ai-form-unsubmitted-draft/recovery-terminal-panel/ai-tenant-identity-headers 24/24、parts-render 聚焦 6/6、edit-copy-only 7/7，typecheck/lint/build 通过。边界：全量 Vitest 416 failed / 1879 passed / 39 errors 不宣称通过，全量后端测试、Playwright/E2E、真实 PostgreSQL、真实 Redis/Cluster、多实例及浏览器动态恢复/最终回归均 NOT_RUN。"
+        }
+      }
     }
   ]
 }

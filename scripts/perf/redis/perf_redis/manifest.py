@@ -109,10 +109,6 @@ def tool_call_id(run_id: str, index: int) -> str:
     return "%s-tc%d" % (run_id, index)
 
 
-def feedback_message_id(session_id: str, index: int) -> str:
-    return "perf-msg-%s-%d" % (session_id, index)
-
-
 def staging_token(index: int) -> str:
     return "perfstage-%05d" % index
 

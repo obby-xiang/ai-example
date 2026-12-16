@@ -28,7 +28,6 @@ const api = vi.hoisted(() => ({
   deleteHistory: vi.fn(),
   frontendToolResult: vi.fn(),
   confirm: vi.fn(),
-  feedbackSubmit: vi.fn()
 }))
 
 vi.mock('@/api/ai', () => ({ aiApi: api }))
@@ -70,7 +69,6 @@ beforeEach(() => {
   })
   api.deleteHistory.mockResolvedValue({})
   api.cancel.mockResolvedValue({ cancelled: true })
-  api.feedbackSubmit.mockResolvedValue({ saved: true })
   fakeChat = createFakeChat()
   api.chat.mockImplementation(fakeChat.impl)
   vi.stubGlobal('BroadcastChannel', FakeBroadcastChannel)

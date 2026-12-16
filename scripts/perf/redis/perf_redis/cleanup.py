@@ -9,12 +9,11 @@ from __future__ import annotations
 
 import json
 import os
-from typing import Dict, List, Tuple
+from typing import Dict, List
 
 from . import derive as D
 from . import keys as K
 from . import manifest as M
-from .api import ApiClient
 from .envcfg import Config
 from .redisops import RedisOps, RedisUnavailable
 
@@ -54,7 +53,6 @@ def _build_targets(cfg: Config, manifest: Dict[str, object], ops: RedisOps) -> D
     index_members: List[Dict[str, str]] = []
     runs: List[str] = []
     sessions: List[str] = []
-    feedback: List[Tuple[str, str]] = []
     background_map: Dict[str, Dict[str, object]] = {}
     unknown_background: List[str] = []
 
@@ -89,9 +87,6 @@ def _build_targets(cfg: Config, manifest: Dict[str, object], ops: RedisOps) -> D
                 exact.append(K.run_scoped(K.XTRIM_PREFIX, run_id, cfg.tenant_id, cfg.user_id))
                 exact.append(K.run_scoped(K.XACK_PREFIX, run_id, cfg.tenant_id, cfg.user_id))
             sessions.append(str(derived["session_id"]))
-            for item in filled.get("feedback") or []:
-                if isinstance(item, dict) and item.get("message_id"):
-                    feedback.append((str(item.get("message_id")), str(derived["session_id"])))
         bucket = plan.get("background")
         if bucket:
             bucket_name = str(bucket)
@@ -149,7 +144,6 @@ def _build_targets(cfg: Config, manifest: Dict[str, object], ops: RedisOps) -> D
         "index_members": _dedupe_index_members(index_members),
         "runs": K.dedupe(runs),
         "sessions": K.dedupe(sessions),
-        "feedback": feedback,
         "background": list(background_map.values()),
         "unknown_background": unknown_background,
     }
@@ -229,7 +223,6 @@ def cleanup(cfg: Config, manifest: Dict[str, object], execute: bool) -> Dict[str
     if execute:
         cfg.require_write_safety()
     ops = RedisOps(cfg)
-    api = ApiClient(cfg)
     summary: Dict[str, object] = {
         "executed": bool(execute),
         "started_at": started_at,
@@ -268,10 +261,6 @@ def cleanup(cfg: Config, manifest: Dict[str, object], execute: bool) -> Dict[str
             "runs": targets["runs"],
             "sessions": targets["sessions"],
             "background": background_plan,
-            "feedback": [
-                {"message_id": message_id, "session_id": session_id}
-                for message_id, session_id in targets["feedback"]
-            ],
             "unknown_background": targets["unknown_background"],
         }
 
@@ -279,7 +268,6 @@ def cleanup(cfg: Config, manifest: Dict[str, object], execute: bool) -> Dict[str
             summary["complete"] = None
             summary["remaining"] = {"exact": present_exact, "exact_unknown": unknown_exact,
                                      "scanned": [], "background": background_plan}
-            summary["feedback"] = summary["plan"]["feedback"]
             summary["finished_at"] = M.utc_now_iso()
             return summary
 
@@ -316,20 +304,7 @@ def cleanup(cfg: Config, manifest: Dict[str, object], execute: bool) -> Dict[str
         # 4) archive/staging/run leftovers are already in the exact manifest plan.
         summary["scans"] = []
 
-        # 5) feedback rows through the real API (identity-scoped, rating=0)
-        feedback_result: List[Dict[str, object]] = []
-        for message_id, session_id in targets["feedback"]:
-            result = api.feedback_cancel(message_id, session_id)
-            feedback_result.append({
-                "message_id": message_id,
-                "session_id": session_id,
-                "status": result.get("status"),
-                "ok": bool(result.get("ok")),
-                "error": result.get("transport_error", ""),
-            })
-        summary["feedback"] = feedback_result
-
-        # 7) final residue check
+        # 5) final residue check
         presence = ops.exists_many(exact) if exact else {}
         remaining_exact = [key for key in exact if presence.get(key) is True]
         unknown_exact = [key for key in exact if presence.get(key) is None]
@@ -361,7 +336,6 @@ def cleanup(cfg: Config, manifest: Dict[str, object], execute: bool) -> Dict[str
             "background": remaining_background,
             "unknown_background": targets["unknown_background"],
         }
-        feedback_failed = [item for item in feedback_result if not item.get("ok")]
         summary["complete"] = (
             not remaining_exact
             and not unknown_exact
@@ -371,10 +345,8 @@ def cleanup(cfg: Config, manifest: Dict[str, object], execute: bool) -> Dict[str
             and not unknown_index
             and not remaining_background
             and not targets["unknown_background"]
-            and not feedback_failed
         )
     finally:
-        api.close()
         ops.close()
     summary["finished_at"] = M.utc_now_iso()
     summary["rows"] = rows

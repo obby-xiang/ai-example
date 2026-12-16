@@ -25,7 +25,6 @@ const api = vi.hoisted(() => ({
   deleteHistory: vi.fn(),
   frontendToolResult: vi.fn(),
   confirm: vi.fn(),
-  feedbackSubmit: vi.fn(),
   sessionStatus: vi.fn()
 }))
 
@@ -108,35 +107,6 @@ function armGenerativeForm(store: AiStore, toolCallId: string): void {
   }] as ChatMessage[]
   store.presentGenerativeForm(toolCallId, 'run-9', gfSchema)
 }
-
-describe('R11 · 过期后点赞不得进入提交链', () => {
-  it('会话过期后点赞：不调用提交、不显示反馈失败，只提示会话过期', async () => {
-    const { useAiStore } = await import('@/stores/ai')
-    const store = useAiStore()
-    store.historyLoaded = true
-    store.messages = store.buildHistoryMessages(
-      [{ type: 'ASSISTANT', text: '回答', segments: [{ kind: 'text', text: '回答', seq: '1' }] }],
-      0, [], {})
-    store.sessionExpiryState = 'expired'
-    const submit = vi.spyOn(store, 'submitFeedback')
-    const wrapper = await mountPanel()
-    // 挂载时的 history/health 取数可能重置过期态：点击前重新落过期事实
-    store.sessionExpiryState = 'expired'
-    const up = wrapper.find('[data-testid="feedback-up-history-0"]')
-    expect(up.exists()).toBe(true)
-
-    await up.trigger('click')
-    await flushPromises()
-
-    expect(submit).not.toHaveBeenCalled()
-    expect(up.attributes('aria-pressed')).toBe('false')
-    const notice = wrapper.find('[data-testid="notice-bar"]')
-    expect(notice.exists()).toBe(true)
-    expect(notice.text()).toContain('本次对话已过期')
-    expect(notice.text()).not.toContain('反馈没有提交成功')
-    wrapper.unmount()
-  })
-})
 
 describe('R01 · 确认门收到 410 过期丢包', () => {
   it('confirm 收到 SESSION_EXPIRED：落过期态与只读卡，不复活待决、不报决策失败', async () => {

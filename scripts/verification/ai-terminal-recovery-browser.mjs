@@ -174,7 +174,7 @@ const observationSource = String.raw`(() => {
           recovering: count('[data-testid="recovery-loading"],[data-testid="collapsed-recovery-loading"]'),
           timestamps: count('[data-testid="msg-timestamp"]'),
           copyActions: count('[data-testid^="copy-msg-"]'),
-          feedbackActions: count('[data-testid^="feedback-up-"]'),
+          editActions: count('[data-testid^="edit-msg-"]'),
           retryHistory: count('[data-testid="retry-history"]'),
           historyAlert: count('[data-testid="alert-history-error"]'),
           noticeBar: count('[data-testid="notice-bar"]')
@@ -594,9 +594,9 @@ function domRegressions(samples) {
   const violations = []
   for (const sample of samples) {
     const dom = sample.dom
-    const terminal = dom.timestamps > 0 && dom.copyActions > 0 && dom.feedbackActions > 0 && dom.working === 0 && dom.recovering === 0
+    const terminal = dom.timestamps > 0 && dom.copyActions > 0 && dom.editActions > 0 && dom.working === 0 && dom.recovering === 0
     if (terminal) terminalSeen = true
-    if (terminalSeen && (dom.working > 0 || dom.recovering > 0 || dom.timestamps === 0 || dom.copyActions === 0 || dom.feedbackActions === 0)) {
+    if (terminalSeen && (dom.working > 0 || dom.recovering > 0 || dom.timestamps === 0 || dom.copyActions === 0 || dom.editActions === 0)) {
       violations.push({atMs: sample.atMs, dom})
     }
   }
@@ -747,8 +747,8 @@ async function main() {
     })
     checks.add('refresh1.terminal-dom-actions-remain', refresh1.current?.dom?.working === 0
       && refresh1.current?.dom?.recovering === 0 && refresh1.current?.dom?.timestamps > 0
-      && refresh1.current?.dom?.copyActions > 0 && refresh1.current?.dom?.feedbackActions > 0,
-    'no recovery/working; timestamp/copy/feedback visible', refresh1.current?.dom)
+      && refresh1.current?.dom?.copyActions > 0 && refresh1.current?.dom?.editActions > 0,
+    'no recovery/working; timestamp/copy/edit visible', refresh1.current?.dom)
     checks.add('refresh1.no-new-side-effects', refresh1Requests.chat === 0 && refresh1Requests.confirms === 0
       && refresh1Requests.toolResults === 0 && refresh1Requests.businessWrites === 0,
     'zero chat/confirm/tool-result/business writes during refresh', refresh1Requests)
@@ -786,8 +786,8 @@ async function main() {
     })
     checks.add('refresh2.terminal-dom-actions-remain', refresh2.current?.dom?.working === 0
       && refresh2.current?.dom?.recovering === 0 && refresh2.current?.dom?.timestamps > 0
-      && refresh2.current?.dom?.copyActions > 0 && refresh2.current?.dom?.feedbackActions > 0,
-    'no recovery/working; timestamp/copy/feedback visible', refresh2.current?.dom)
+      && refresh2.current?.dom?.copyActions > 0 && refresh2.current?.dom?.editActions > 0,
+    'no recovery/working; timestamp/copy/edit visible', refresh2.current?.dom)
     checks.add('refresh2.no-new-side-effects', refresh2Requests.chat === 0 && refresh2Requests.confirms === 0
       && refresh2Requests.toolResults === 0 && refresh2Requests.businessWrites === 0,
     'zero chat/confirm/tool-result/business writes during refresh', refresh2Requests)

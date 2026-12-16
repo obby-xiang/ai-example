@@ -234,7 +234,7 @@
 - 禁止使用 Lombok 自动生成 `equals` / `hashCode`：不得使用 `@EqualsAndHashCode`，也不得使用 `@Data`、`@Value` 等会隐式生成这两个方法的组合注解。业务确实涉及相等性判断时，必须手动覆写 `equals` 和 `hashCode` 并保持二者契约一致；不涉及相等性判断时不得覆写，也不得通过 Lombok 或 IDE 模板额外生成。
 - JSON 序列化和 `toString`（包括 Lombok、record 或其他框架自动生成）不得泄露明文密钥、密码、令牌、私钥、证书、连接串、会话凭据、个人信息或其他敏感信息。敏感字段必须从 JSON 输出中排除，可使用 `@JsonIgnore`；`toString` 默认按白名单输出安全字段，Lombok 使用 `@ToString(onlyExplicitlyIncluded = true)` 配合 `@ToString.Include`，或使用 `@ToString.Exclude` 排除敏感字段。record 自动 `toString` 会包含全部组件，存在敏感组件时必须手动提供安全的 `toString`。
 - 不得仅依赖字段命名、全局 Jackson 配置或“不会记录日志”的假设防止泄露；新增或修改实体时必须检查序列化、继承、派生属性和 `toString` 的实际输出面。确需持久化敏感配置时必须经过既有加密边界，不得把明文序列化结果用于 API、日志、异常或排障输出。
-- 项目业务数据、用户展示数据及非模型状态的 JSON 序列化统一使用 `com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER` 静态常量。REST 自动响应、SSE、页面 Transcript、反馈、会话口子及普通业务状态必须共用该实例；`AiJsonUtils` 是普通工具类，不是 Spring Bean。
+- 项目业务数据、用户展示数据及非模型状态的 JSON 序列化统一使用 `com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER` 静态常量。REST 自动响应、SSE、页面 Transcript、会话口子及普通业务状态必须共用该实例；`AiJsonUtils` 是普通工具类，不是 Spring Bean。
 - 模型协议数据必须使用 Spring AI 的无损协议口径，以 `ModelOptionsUtils.OBJECT_MAPPER` 为基准，只读使用其派生的 `ObjectReader` / `ObjectWriter`。范围包括模型接口出入参、模型记忆、工具调用参数与结果中的模型协议部分、`reasoningContent`、模型 options / `extraBody`、工具 schema，以及 Redis 中会重新用于模型调用或恢复模型上下文的消息和快照字段。禁止让 `AiJsonUtils` 的 trim、空白转 `null`、数字字符串化、日期格式化或非空省略策略改变模型协议数据。
 - 模型 HTTP 请求与响应必须交给 Spring AI 原生 `OpenAiApi` 链路处理，不得由项目手工序列化请求体，也不得把 `ModelOptionsUtils.OBJECT_MAPPER` 强行注册为 Spring Web converter；需要显式处理 `extraBody`、工具 schema 或其他 wire 前 payload 时，才使用上述 Spring AI 只读 reader/writer。
 - Redis 使用哪种序列化口径由数据用途决定，不由“是否写入 Redis”决定。模型记忆和恢复数据必须协议无损；用户展示及非模型状态继续使用 `AiJsonUtils`。混合快照按字段划界，不得为换 mapper 重构整个快照；同一份协议数据同时供模型和用户使用时，保存协议无损的 canonical 数据，只在用户出口投影为展示 DTO，禁止双写第二份事实。
@@ -403,10 +403,10 @@
 
 ### 6.10 AI 对话数据库边界
 
-- AI 对话功能只有**模型配置**允许访问数据库（反馈已改存每会话 Redis HASH，不再落库）。业务任务、作业、配置定义和配置数据仍按各自业务边界处理，但不得被借用来存储 AI 会话或运行数据。
+- AI 对话功能只有**模型配置**允许访问数据库。业务任务、作业、配置定义和配置数据仍按各自业务边界处理，但不得被借用来存储 AI 会话或运行数据。
 - 除上述明确允许项外，AI 会话及其全部运行数据不得读取、写入、更新、删除或复用任何数据库表，也不得通过 JPA、JdbcTemplate、SQL、仓储、事务、视图或存储过程间接访问数据库。
 - 禁止落库的数据包括但不限于：对话正文与历史、思考过程、提示词与上下文摘要、session/run/SSE 帧与序号、工具调用及结果、HITL/表单状态、上下文压缩状态、记忆窗口、租约/fence/取消状态、pending/purge/guard/重试状态、附件索引及恢复台账。即使只保存 ID、哈希、purgeId、状态标记或元数据也同样禁止。
-- `ai_setting`、业务任务表、作业表及其他既有表不得被借作 AI 会话状态存储。模型配置只能按既有专用边界访问，不得夹带其他会话状态；用户反馈已不在数据库，不得新增反馈表或反馈索引。
+- `ai_setting`、业务任务表、作业表及其他既有表不得被借作 AI 会话状态存储。模型配置只能按既有专用边界访问，不得夹带其他会话状态；AI 对话当前不提供赞/踩反馈，不得新增反馈表、反馈 Redis 键或替代存储/兼容分支。
 - 该边界是提交前的**重点审查项**：必须沿实际调用链检查直接和间接数据库访问，尤其警惕以销毁、恢复、去重、审计、故障处理或只写少量元数据为名的隐蔽数据库交互。Redis 数据仍须遵守既有 TTL、容量、多实例和真实活动续期规则，不得借数据库禁令制造永久 Redis 数据或失效后 fail-open。
 
 ### 6.11 资源释放与异常保序

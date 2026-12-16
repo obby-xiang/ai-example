@@ -44,8 +44,7 @@ import java.util.Map;
  * 服务端不伪造"已删"。
  *
  * <p><b>身份</b>：本端点自己不解析身份头 —— 身份由 {@code TenantIdentityFilter} 建立的上下文提供，
- * {@link AiSessionPurgeService} 在入口固定它并贯穿全部键族（跨租户同 sessionId 互不可见），
- * <b>包括反馈 HASH</b>：{@code ai:fb:<tenantId>:<userId>:<sessionId>} 按同一身份精确删除（R2）。
+ * {@link AiSessionPurgeService} 在入口固定它并贯穿全部键族（跨租户同 sessionId 互不可见）。
  * 响应里的 {@code identity} 是这次身份的快照。
  */
 @RestController
@@ -78,7 +77,7 @@ public class AiSessionPurgeController {
         if (!this.redisAvailability.isAvailable()) {
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(redisUnavailable());
         }
-        // 无身份 fail-closed：销毁是身份内的操作（键族带身份段、反馈行按三元组删）。
+        // 无身份 fail-closed：销毁是身份内的操作（键族带身份段）。
         // 没有身份上下文时"删谁的会话"没有答案 ⇒ 拒绝，不回落"默认租户"、更不按 sessionId 全量删。
         // 生产入口由 TenantIdentityFilter 保证有身份；这里兜住任何绕过过滤器的直达调用。
         if (RequestContextUtils.currentOrNull() == null) {
@@ -94,8 +93,7 @@ public class AiSessionPurgeController {
                     .body(errorBody("BAD_REQUEST", "会话销毁请求无效，请检查请求后重试"));
         }
         Map<String, Object> body = new LinkedHashMap<>(result.toBody());
-        // 身份快照（纯 additive）：反馈行的删除面 = sessionId + tenantId + userId（V11），
-        // 调用方据此可核对"这次销毁动的是哪个身份的会话数据"。
+        // 身份快照（纯 additive）：调用方据此可核对"这次销毁动的是哪个身份的会话数据"。
         TenantUser identity = RequestContextUtils.currentOrNull();
         body.put("identity", identity == null ? null
                 : Map.of("tenantId", identity.tenantId(), "userId", identity.userId()));

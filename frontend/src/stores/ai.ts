@@ -163,7 +163,6 @@ import {
 import {translate} from '@/composables/useCopy'
 import {userFacingErrorText} from '@/utils/ui-error'
 import {logCaughtError} from '@/utils/log-caught-error'
-import {feedbackMessageId} from '@/utils/feedback'
 
 /** sessionStorage 键：会话 id 与镜像前缀（Task 4 起带身份时追加 `tenantId:userId` 指纹）。 */
 export const SESSION_ID_KEY = AI_SESSION_ID_KEY
@@ -6091,7 +6090,7 @@ export const useAiStore = defineStore('ai', {
                     }
                     return
                 }
-                const mergedMessages = this.buildHistoryMessages(pageEntries, pageOffset, [], history.feedbacks)
+                const mergedMessages = this.buildHistoryMessages(pageEntries, pageOffset, [])
                 this.messages = this.mergeMirrorInFlightRound(mergedMessages, mirrorMessages, mirrorInFlight,
                     this.shouldPreserveStoppedRound(pageEntries, mirrorMessages)
                     || this.shouldPreserveUnconfirmedRound(pageEntries, mirrorMessages)
@@ -6188,8 +6187,7 @@ export const useAiStore = defineStore('ai', {
         buildHistoryMessages(
             entries: AiHistoryMessage[],
             idBase = 0,
-            pairingEntries: AiHistoryMessage[] = [],
-            feedbacks: AiHistory['feedbacks'] = {}
+            pairingEntries: AiHistoryMessage[] = []
         ): ChatMessage[] {
             // 批3③b D7(B)（R-141②）注记 **R-144 改判 (A)**（依据 = docs/evidence/补档-CHATTIMELINE-批3③b-决策卡-K3.md:180
             // 「R-144 落地 ⇒ 本项必须改判 (A)（读真实状态）」）：后端历史载荷按 toolCallId 携载
@@ -6449,10 +6447,6 @@ export const useAiStore = defineStore('ai', {
                     // R-154 #17：历史路时间戳 = 后端条目 metadata.timestamp（原样透传，仅展示用途）
                     timestamp: item.timestamp,
                     ...(logicalMessageId !== null ? {messageId: logicalMessageId} : {}),
-                    // 历史反馈按稳定 messageId（assistant-{runId}）回填；缺省 = 未评价/读取不可用。
-                    ...(logicalMessageId !== null && feedbacks[logicalMessageId] !== undefined
-                        ? {feedback: feedbacks[logicalMessageId]}
-                        : {}),
                     ...(hasHistoryError ? {
                         code: !isBlankText(historyErrorCode) ? historyErrorCode : null,
                         errorCard: buildErrorCard(historyErrorCode, historyErrorMessage)
@@ -6599,7 +6593,7 @@ export const useAiStore = defineStore('ai', {
                 const pageMessages = [...(page.messages ?? [])]
                 const start = Math.max(0, this.historyOffset - pageMessages.length)
                 const older = pageMessages.length > 0
-                    ? this.buildHistoryMessages(pageMessages, start, this.historyWindowEntries, page.feedbacks)
+                    ? this.buildHistoryMessages(pageMessages, start, this.historyWindowEntries)
                     : []
                 this.prependHistoryMessages(older)
                 if (pageMessages.length > 0) {
@@ -12908,40 +12902,6 @@ export const useAiStore = defineStore('ai', {
             // 停止是终态决定：上一段断流事实作废（「继续」入口由 stopped 统一排除）
             delete last.interrupted
             delete last.interruptedReason
-        },
-
-        /**
-         * 赞踩上报（本地态在面板）。携正文快照 excerpt。
-         *
-         * <p>返回值 = **是否真的记上了** —— 若 `catch {}` 吞错，面板的选中态
-         * 停在"已赞"，用户以为服务端收到了。失败如实返回 `false`，由面板静默回退本地态
-         * 并同步页签缓存（评价不是对话主链，不向用户展示失败提示）。不在这里写 notice：store
-         * 的 notice 是**单槽**且与轮次结局同面，反馈失败不该覆盖对话主链的通知。
-         */
-        async submitFeedback(messageId: string, rating: 1 | -1 | 0, excerpt?: string): Promise<boolean> {
-            if (rating !== 1 && rating !== -1 && rating !== 0) {
-                return false
-            }
-            if (this.sessionExpiryState === 'expired' || this.sessionExpiryState === 'purged') {
-                // 过期后不再写反馈（避免孤儿反馈），只提示；本地赞踩态由面板回滚。
-                this.noteSessionExpiredOnce()
-                return false
-            }
-            // Task 4 引导门：反馈属于对话域（带身份头 + 会话号），未就绪不发空 id。
-            const sessionId = await this.ensureSession()
-            if (sessionId === '') {
-                return false
-            }
-            const target = this.messages.find((message) => message.id === messageId)
-            const feedbackTargetId = target !== undefined ? feedbackMessageId(target) : messageId
-            try {
-                await aiApi.feedbackSubmit({messageId: feedbackTargetId, sessionId, rating, excerpt})
-                return true
-            } catch (error) {
-                logCaughtError(error, 'ai:feedback')
-                // 不打断对话（人工复盘数据，非关键链路）——但必须让调用方知道"没记上"
-                return false
-            }
         },
 
         // ── 身份目录 / 会话发号引导门 / 身份切换 ──────────────────────────

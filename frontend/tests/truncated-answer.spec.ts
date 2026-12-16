@@ -22,7 +22,6 @@ const api = vi.hoisted(() => ({
   frontendToolResult: vi.fn(),
   reattachRun: vi.fn(),
   chat: vi.fn(),
-  feedbackSubmit: vi.fn(),
   confirm: vi.fn(),
   cancel: vi.fn(),
   deleteHistory: vi.fn()
@@ -108,7 +107,6 @@ beforeEach(() => {
   })
   api.reattachRun.mockImplementation(() => new Promise(() => {}))
   api.cancel.mockResolvedValue({ cancelled: true, alreadyCancelled: false })
-  api.feedbackSubmit.mockResolvedValue({ saved: true })
   api.deleteHistory.mockResolvedValue({})
   installIdentityFixture()
 })

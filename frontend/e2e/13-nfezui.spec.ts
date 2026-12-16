@@ -1,8 +1,8 @@
 /**
- * 真机 E2E 批② · 13a —— N 域（会话管理与页签所有权）+ F 域（反馈与消息操作）
+ * 真机 E2E 批② · 13a —— N 域（会话管理与页签所有权）+ F 域（消息操作）
  *
  * 蓝本：docs/research/设计-真机E2E用例全集-2026-10-23.md §2.14 / §2.15
- * 批①已完成 N-01、F-05（见 08-session.spec.ts），本文件补齐其余 19 条。
+ * 批①已完成 N-01、F-05（见 08-session.spec.ts），本文件补齐其余 N 域与 F 域消息操作场景。
  *
  * 运行（独占端口段 19130/19131/19198/19199/19201/19202，Redis DB 13/14）：
  *   cd frontend && npx playwright test --config e2e/playwright.nfezui.config.ts e2e/13-nfezui.spec.ts
@@ -17,10 +17,7 @@ import {
   apiGet,
   apiRaw,
   assistantBubbles,
-  cjkHits,
   computed,
-  feedbackHashKey,
-  feedbackOf,
   fulfillTruncatedStream,
   historyOf,
   openPanel,
@@ -104,13 +101,6 @@ test.describe('@stub 13a · N 会话管理与页签所有权', () => {
       `/api/ai/context/${encodeURIComponent(sid)}`
     )
     expect(Number(ctxBefore.usedTokens ?? 0)).toBeGreaterThan(0)
-    // 反馈：真点一次赞（与 F-01 同一入口），让"反馈也随会话销毁"有可验证的销毁前状态
-    const messageId = ((await assistantBubbles(page).last().getAttribute('data-testid')) ?? '')
-      .replace('msg-bubble-', '')
-    await page.locator(`[data-testid="feedback-up-${messageId}"]`).click()
-    await expect.poll(async () => (await feedbackOf(sid, messageId))?.r ?? 0, {
-      timeout: 15_000
-    }).toBe(1)
     // 会话面/记忆面/上下文面的真键确实在位（Redis DB 13，本域独占）
     // 键形带身份段：`ai:session:1:101:<sid>` / `chat:mem:1:101:{<sid>}` / `ai:ctx:1:101:<sid>`
     // （后端 `TenantKeyScope`；裸键是 legacy 命名空间，带身份的读写永不触及）。
@@ -124,9 +114,8 @@ test.describe('@stub 13a · N 会话管理与页签所有权', () => {
     expect(first.status()).toBe(200)
     // DELETE 回的是裸对象（与 /cancel、/context 同姿态，不套 ApiResponse）
     // 契约来源：`AiController` 的 DELETE 已统一委托 `AiSessionPurgeService`（完整会话销毁）——
-    // 删该会话全部 AI 数据（记忆 / run 13 键 / 上下文 / 反馈 / 会话索引），
+    // 删该会话全部 AI 数据（记忆 / run 13 键 / 上下文 / 会话索引），
     // 业务数据不碰；旧 `/history` 只是兼容路径，**没有第二套"只清记忆窗口"的语义**。
-    // 反馈是每会话 Redis HASH（`ai:fb:<t>:<u>:<sid>`），随会话销毁精确删除；不再有 DB 面。
     const removed = (await first.json()) as {
       complete?: boolean
       found?: boolean
@@ -153,10 +142,8 @@ test.describe('@stub 13a · N 会话管理与页签所有权', () => {
     expect(removed.memory?.deleted).toBe(true)
     expect(removed.runs?.every((run) => run.deleted && !run.deferred)).toBe(true)
     expect(removed.context?.deletedKeys ?? 0).toBeGreaterThan(0)
-    expect(await redisInt(NFEZUI_REDIS_DB, ['EXISTS', feedbackHashKey(sid)]))
-      .as('反馈 HASH 随会话销毁').toBe(0)
 
-    // ② 销毁后：记忆窗口、反馈、上下文计量、会话/记忆/上下文键全部归零/不可读
+    // ② 销毁后：记忆窗口、上下文计量、会话/记忆/上下文键全部归零/不可读
     expect((await historyOf(request, sid)).count).toBe(0)
     const ctxAfter = await apiGet<{ usedTokens?: number; source?: string }>(
       request,
@@ -166,7 +153,6 @@ test.describe('@stub 13a · N 会话管理与页签所有权', () => {
     // 而不是把旧值留着假装"这轮还很满"。
     expect(ctxAfter.usedTokens).toBe(0)
     expect(ctxAfter.source).toBe('none')
-    expect(await feedbackOf(sid, messageId)).as('销毁后反馈 field 不存在').toBeNull()
     // 四个键一律按身份段取（裸键是 legacy 命名空间，本就不该有 —— 查裸键会"因为不存在而永远通过"）。
     for (const key of [
       sessionRecordKey(sid),
@@ -382,75 +368,7 @@ test.describe('@stub 13a · N 会话管理与页签所有权', () => {
   })
 })
 
-test.describe('@stub 13a · F 反馈与消息操作', () => {
-  test('E2E-F01 赞全链：按钮选中 + POST 200 + Redis HASH rating=1', async ({ page }) => {
-    await openPanel(page)
-    await seedRound(page, 'F01')
-    const sid = await sessionIdOf(page)
-    const bubbleId = (await assistantBubbles(page).last().getAttribute('data-testid')) ?? ''
-    const messageId = bubbleId.replace('msg-bubble-', '')
-    const up = page.locator(`[data-testid="feedback-up-${messageId}"]`)
-    await expect(up).toBeVisible()
-
-    const post = page.waitForResponse((response) =>
-      response.url().includes('/api/ai/feedback') && response.request().method() === 'POST')
-    await up.click()
-    expect((await post).status()).toBe(200)
-
-    await expect(up).toHaveAttribute('aria-pressed', 'true')
-    await expect.poll(async () => (await feedbackOf(sid, messageId))?.r ?? 0, { timeout: 15_000 }).toBe(1)
-  })
-
-  test('E2E-F02 踩 + 正文快照：rating=-1、excerpt 为正文前 200 字（非 ID 片段）', async ({ page }) => {
-    await openPanel(page)
-    await seedRound(page, 'F02')
-    const sid = await sessionIdOf(page)
-    const content = (await assistantBubbles(page).last().innerText()).trim()
-    const messageId = ((await assistantBubbles(page).last().getAttribute('data-testid')) ?? '')
-      .replace('msg-bubble-', '')
-
-    const down = page.locator(`[data-testid="feedback-down-${messageId}"]`)
-    await down.click()
-    await expect(down).toHaveAttribute('aria-pressed', 'true')
-
-    await expect.poll(async () => (await feedbackOf(sid, messageId))?.r, { timeout: 15_000 }).toBe(-1)
-    const saved = await feedbackOf(sid, messageId)
-    expect(saved?.x ?? '').toBe(content.slice(0, 200))
-    expect(saved?.x ?? '').not.toBe(messageId.slice(0, 8))
-    // 面板尚未提供原因入口：未携 q 即不保存（每次 POST 是该 field 的完整新值）
-    expect(saved?.q ?? null).toBeNull()
-  })
-
-  test('E2E-F03 反馈幂等/重复提交：同一 messageId 只有一条记录，重复点不双发', async ({ page }) => {
-    await openPanel(page)
-    await seedRound(page, 'F03')
-    const sid = await sessionIdOf(page)
-    const messageId = ((await assistantBubbles(page).last().getAttribute('data-testid')) ?? '')
-      .replace('msg-bubble-', '')
-    const up = page.locator(`[data-testid="feedback-up-${messageId}"]`)
-    const down = page.locator(`[data-testid="feedback-down-${messageId}"]`)
-
-    let posts = 0
-    page.on('request', (req) => {
-      if (req.url().includes('/api/ai/feedback') && req.method() === 'POST') posts += 1
-    })
-
-    await up.click()
-    await expect(up).toHaveAttribute('aria-pressed', 'true')
-    // 再点一次 = 取消（rating=0 ⇒ 删 field）；随后改踩
-    await up.click()
-    await expect(up).toHaveAttribute('aria-pressed', 'false')
-    await down.click()
-    await expect(down).toHaveAttribute('aria-pressed', 'true')
-
-    expect(posts).toBe(3)
-    await expect.poll(async () => (await feedbackOf(sid, messageId))?.r, { timeout: 15_000 }).toBe(-1)
-    const saved = await feedbackOf(sid, messageId)
-    expect(saved?.r).toBe(-1)
-    // 本地态互斥：赞不同时选中
-    await expect(up).toHaveAttribute('aria-pressed', 'false')
-  })
-
+test.describe('@stub 13a · F 消息操作', () => {
   test('E2E-F06 编辑用户消息（2026-10-30 直裁：只回填）：非空草稿先确认、全空白草稿不弹确认、不删其后消息；随后发送是普通新消息', async ({ page }) => {
     await openPanel(page)
     await seedRound(page, 'F06-一')
@@ -577,57 +495,5 @@ test.describe('@stub 13a · F 反馈与消息操作', () => {
     // 折叠不改变会话数据（后端条数与正文一致）
     const historyAfter = await historyOf(request, sid)
     expect(historyAfter.count).toBe(historyBefore.count)
-  })
-
-  test('E2E-F10 反馈提交失败不假成功：不写服务端记录、刷新后不残留选中态', async ({ page }) => {
-    await openPanel(page)
-    await seedRound(page, 'F10')
-    const sid = await sessionIdOf(page)
-    const messageId = ((await assistantBubbles(page).last().getAttribute('data-testid')) ?? '')
-      .replace('msg-bubble-', '')
-
-    await page.route('**/api/ai/feedback', async (route) => {
-      if (route.request().method() === 'POST') {
-        await route.fulfill({
-          status: 500,
-          contentType: 'application/json',
-          body: JSON.stringify({ success: false, code: 'INTERNAL_ERROR', message: 'feedback submit failed' })
-        })
-        return
-      }
-      await route.continue()
-    })
-
-    const up = page.locator(`[data-testid="feedback-up-${messageId}"]`)
-    await up.click()
-    await page.waitForTimeout(800)
-    // 服务端没有这条记录（失败不落库；反馈 HASH 无该 field）
-    expect(await feedbackOf(sid, messageId)).toBeNull()
-
-    // 刷新后不残留「已反馈」选中态（本地态不持久化）
-    await page.unroute('**/api/ai/feedback')
-    await page.reload({ waitUntil: 'domcontentloaded' })
-    await expect(assistantBubbles(page).last()).toBeVisible({ timeout: 30_000 })
-    const reloadedId = ((await assistantBubbles(page).last().getAttribute('data-testid')) ?? '')
-      .replace('msg-bubble-', '')
-    await expect(page.locator(`[data-testid="feedback-up-${reloadedId}"]`)).toHaveAttribute('aria-pressed', 'false')
-  })
-
-  test('E2E-F02b 踩的 aria 语义（真实鼠标）：aria-pressed 与 aria-label 同步切到「取消」', async ({ page }) => {
-    await openPanel(page)
-    await seedRound(page, 'F02b')
-    const messageId = ((await assistantBubbles(page).last().getAttribute('data-testid')) ?? '')
-      .replace('msg-bubble-', '')
-    const down = page.locator(`[data-testid="feedback-down-${messageId}"]`)
-    const box = await down.boundingBox()
-    expect(box).not.toBeNull()
-    // 真鼠标坐标点击（不走 element.click 的语义替代）
-    await page.mouse.move((box?.x ?? 0) + (box?.width ?? 0) / 2, (box?.y ?? 0) + (box?.height ?? 0) / 2, { steps: 6 })
-    await page.mouse.down()
-    await page.mouse.up()
-    await expect(down).toHaveAttribute('aria-pressed', 'true')
-    const label = await down.getAttribute('aria-label')
-    expect(cjkHits(label ?? '')).not.toHaveLength(0)
-    expect(label).toContain('取消')
   })
 })

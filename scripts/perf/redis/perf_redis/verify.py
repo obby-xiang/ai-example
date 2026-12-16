@@ -174,31 +174,6 @@ def _check_background(cfg: Config, ops: RedisOps, checks: List[Dict[str, object]
                % (bucket, len(probes)))
 
 
-def _check_feedback(api: ApiClient, checks: List[Dict[str, object]], scenario: str, copy_name: str,
-                    copy: Dict[str, object]) -> None:
-    rows = [item for item in copy.get("feedback") or [] if isinstance(item, dict)]
-    if not rows:
-        return
-    result = api.feedback_list()
-    if not result.get("ok"):
-        _check(checks, scenario, copy_name, "feedback_rows_deleted", "unknown",
-               "failed to read /api/ai/feedback; DB rows cannot be confirmed: status=%s" % result.get("status"))
-        return
-    business = result.get("business") or {}
-    message_ids = [str(item) for item in (business.get("messageIds") or [])]
-    expected = [str(item.get("message_id")) for item in rows]
-    remaining = [item for item in expected if item in message_ids]
-    if remaining:
-        _check(checks, scenario, copy_name, "feedback_rows_deleted", "fail",
-               "feedback rows are still visible (within the list cap of 100): %s" % _sample(remaining))
-    elif len(message_ids) >= 100:
-        _check(checks, scenario, copy_name, "feedback_rows_deleted", "info",
-               "feedback list reached the 100-row cap; absence for this session is unproven, check messageId manually")
-    else:
-        _check(checks, scenario, copy_name, "feedback_rows_deleted", "pass",
-               "this session's feedback rows are absent from /api/ai/feedback (list cap 100; checked by messageId)")
-
-
 def _check_slots(cfg: Config, checks: List[Dict[str, object]], scenario: str, copy_name: str,
                  copy: Dict[str, object]) -> None:
     if not cfg.is_cluster():
@@ -234,7 +209,7 @@ def _check_bounded_existing(ops: RedisOps, checks: List[Dict[str, object]], scen
                "%d existing keys have TTL in (0,%d]" % (len(existing), maximum))
 
 
-def _check_clean(cfg: Config, ops: RedisOps, api: ApiClient, checks: List[Dict[str, object]],
+def _check_clean(cfg: Config, ops: RedisOps, checks: List[Dict[str, object]],
                  scenario: str, copy_name: str, plan: Dict[str, object], copy: Dict[str, object],
                  merged: Dict[str, object], background_counts: Dict[str, int]) -> None:
     keys = D.copy_keys(cfg, scenario, plan, copy)
@@ -395,7 +370,6 @@ def _check_clean(cfg: Config, ops: RedisOps, api: ApiClient, checks: List[Dict[s
                    "complete=true but transcript.existed=true/deleted=%s"
                    % transcript_business.get("deleted"))
 
-    _check_feedback(api, checks, scenario, copy_name, copy)
     _check_background(cfg, ops, checks, scenario, copy_name, plan, background_counts)
 
 
@@ -470,7 +444,7 @@ def _all_generated_runs_absent(ops: RedisOps, keys: Dict[str, object]) -> bool:
     return all(existence.get(key) is False for key in expected)
 
 
-def _check_retained(cfg: Config, ops: RedisOps, api: ApiClient, checks: List[Dict[str, object]], scenario: str,
+def _check_retained(cfg: Config, ops: RedisOps, checks: List[Dict[str, object]], scenario: str,
                     copy_name: str, plan: Dict[str, object], copy: Dict[str, object],
                     merged: Dict[str, object], background_counts: Dict[str, int]) -> None:
     keys = D.copy_keys(cfg, scenario, plan, copy)
@@ -549,8 +523,6 @@ def _check_retained(cfg: Config, ops: RedisOps, api: ApiClient, checks: List[Dic
     _check_bounded_existing(ops, checks, scenario, copy_name, "deferred_short_lease_ttls", lease_keys, maximum=30)
     _check_bounded_existing(ops, checks, scenario, copy_name, "shared_index_ttls",
                             [str(ref["key"]) for ref in keys["run_index_refs"]] + [K.PURGE_DUE_KEY])
-
-    _check_feedback(api, checks, scenario, copy_name, copy)
 
     discovery = [K.session_current_key(keys["session_id"], cfg.tenant_id, cfg.user_id),
                  K.session_runs_key(keys["session_id"], cfg.tenant_id, cfg.user_id),
@@ -1023,7 +995,7 @@ def verify(cfg: Config, manifest: Dict[str, object], results: Dict[str, object],
                         _check(checks, scenario, copy_name, "memory_verify_wait", "unknown",
                                "memory review incomplete (%s); an in-flight write-back is not misclassified as a deletion failure" % verify_status)
                     else:
-                        _check_clean(cfg, ops, api, checks, scenario, copy_name, plan, copy, merged,
+                        _check_clean(cfg, ops, checks, scenario, copy_name, plan, copy, merged,
                                      background_counts)
                 else:
                     outcome, reconcile_merged, evidence = _reconcile_delete(api, checks, scenario, copy_name, copy)
@@ -1035,10 +1007,10 @@ def verify(cfg: Config, manifest: Dict[str, object], results: Dict[str, object],
                             _check(checks, scenario, copy_name, "memory_verify_wait", "unknown",
                                    "memory review incomplete (%s); an in-flight write-back is not misclassified as a deletion failure" % verify_status)
                         else:
-                            _check_clean(cfg, ops, api, checks, scenario, copy_name, plan, copy,
+                            _check_clean(cfg, ops, checks, scenario, copy_name, plan, copy,
                                          reconcile_merged, background_counts)
                     elif outcome == "incomplete":
-                        _check_retained(cfg, ops, api, checks, scenario, copy_name, plan, copy,
+                        _check_retained(cfg, ops, checks, scenario, copy_name, plan, copy,
                                         reconcile_merged, background_counts)
 
                 if scenario == "repeat_delete":

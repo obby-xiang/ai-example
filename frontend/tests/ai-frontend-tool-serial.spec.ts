@@ -83,7 +83,6 @@ vi.mock('@/api/ai', () => ({
     chat: vi.fn(),
     frontendToolResult: vi.fn(async () => ({})),
     reattachRun: vi.fn(),
-    feedbackSubmit: vi.fn(),
     confirm: vi.fn(),
     cancel: vi.fn(async () => ({}))
   }

@@ -21,7 +21,6 @@ const api = vi.hoisted(() => ({
   frontendToolResult: vi.fn(),
   reattachRun: vi.fn(),
   chat: vi.fn(),
-  feedbackSubmit: vi.fn(),
   confirm: vi.fn(),
   cancel: vi.fn(),
   deleteHistory: vi.fn()
@@ -82,7 +81,6 @@ beforeEach(() => {
     found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [],
     awaitingExternal: false, archiveMaxSeq: '0'
   })
-  api.feedbackSubmit.mockResolvedValue({ saved: true })
   api.cancel.mockResolvedValue({ cancelled: true, alreadyCancelled: false })
   api.deleteHistory.mockResolvedValue({})
   api.chat.mockResolvedValue(undefined)

@@ -245,16 +245,6 @@ class ApiClient:
                 out["doc_count"] = data.get("doc_count")
                 out["rebuilt"] = data.get("rebuilt")
             return out
-        if operation in ("feedback_create", "feedback_cancel"):
-            if isinstance(data, dict):
-                out["saved"] = data.get("saved")
-                out["cancelled"] = data.get("cancelled")
-            return out
-        if operation == "feedback_list":
-            if isinstance(data, list):
-                out["entries"] = len(data)
-                out["messageIds"] = [item.get("messageId") for item in data if isinstance(item, dict)]
-            return out
         if operation == "tenants":
             if isinstance(data, list):
                 out["tenants"] = [
@@ -327,14 +317,3 @@ class ApiClient:
 
     def kb_reload(self, timeout: Optional[float] = None) -> Dict[str, object]:
         return self._request("kb_reload", "POST", "/api/ai/kb/reload", timeout=timeout)
-
-    def feedback_create(self, message_id: str, session_id: str, rating: int = 1) -> Dict[str, object]:
-        return self._request("feedback_create", "POST", "/api/ai/feedback",
-                             json_body={"messageId": message_id, "sessionId": session_id, "rating": rating})
-
-    def feedback_cancel(self, message_id: str, session_id: str) -> Dict[str, object]:
-        return self._request("feedback_cancel", "POST", "/api/ai/feedback",
-                             json_body={"messageId": message_id, "sessionId": session_id, "rating": 0})
-
-    def feedback_list(self) -> Dict[str, object]:
-        return self._request("feedback_list", "GET", "/api/ai/feedback")

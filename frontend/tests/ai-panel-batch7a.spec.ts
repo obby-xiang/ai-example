@@ -18,7 +18,6 @@ const api = vi.hoisted(() => ({
   frontendToolResult: vi.fn(),
   reattachRun: vi.fn(),
   chat: vi.fn(),
-  feedbackSubmit: vi.fn(),
   confirm: vi.fn()
 }))
 
@@ -153,7 +152,6 @@ beforeEach(() => {
   api.history.mockReset()
   api.runsCurrent.mockReset()
   api.reattachRun.mockReset()
-  api.feedbackSubmit.mockReset()
   api.confirm.mockReset()
   api.chat.mockReset()
   api.health.mockResolvedValue({
@@ -172,7 +170,6 @@ beforeEach(() => {
     instanceId: 'i',
     checkedAt: '2026-01-01T00:00:00Z'
   })
-  api.feedbackSubmit.mockResolvedValue({ saved: true, cancelled: false })
   api.confirm.mockResolvedValue(undefined)
   installIdentityFixture()
 })

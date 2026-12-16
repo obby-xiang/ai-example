@@ -290,7 +290,7 @@ def _write_run(ops: RedisOps, cfg: Config, run_id: str, session_id: str, spec: D
     }
 
 
-def generate_copy(cfg: Config, ops: RedisOps, api: Optional[ApiClient], scenario: str,
+def generate_copy(cfg: Config, ops: RedisOps, scenario: str,
                   plan: Dict[str, object], copy_name: str) -> Dict[str, object]:
     ttl = int(plan.get("initial_ttl_seconds") or cfg.key_ttl_seconds)
     t = cfg.tenant_id
@@ -309,7 +309,6 @@ def generate_copy(cfg: Config, ops: RedisOps, api: Optional[ApiClient], scenario
         "ctx_turn_no": plan.get("ctx_turn_no"),
         "transcript_entries": int(plan.get("transcript_entries", 0)),
         "memory_messages": int(plan.get("memory_messages", 0)),
-        "feedback": [],
         "errors": [],
     }
 
@@ -453,26 +452,6 @@ def generate_copy(cfg: Config, ops: RedisOps, api: Optional[ApiClient], scenario
         ops.hset_mapping(K.creq_key(session_id, t, u),
                          {"perf-client-request": run_ids[0] if run_ids else "none"}, ttl)
 
-    # HTTP-backed face: real feedback endpoint only.
-    feedback = int(plan.get("feedback", 0))
-    if feedback > 0:
-        if api is None:
-            copy["errors"].append("feedback requested but HTTP client unavailable")
-        else:
-            rows: List[Dict[str, str]] = []
-            for index in range(feedback):
-                message_id = M.feedback_message_id(session_id, index)
-                result = api.feedback_create(message_id, session_id, 1)
-                rows.append({
-                    "message_id": message_id,
-                    "status": str(result.get("status")),
-                    "ok": str(bool(result.get("ok"))).lower(),
-                })
-                if not result.get("ok"):
-                    copy["errors"].append("feedback create failed status=%s transport_error=%s" % (
-                        result.get("status"), result.get("transport_error", "")))
-            copy["feedback"] = rows
-
     return copy
 
 
@@ -486,9 +465,8 @@ def generate(cfg: Config, manifest: Dict[str, object], selected: List[str]) -> D
         api = ApiClient(cfg)
         # Reachability is reported, not fatal: scenarios without HTTP faces can still be generated.
         reach = api.tenants()
-        http_ready = bool(reach.get("ok"))
-        summary["app_reachable"] = http_ready
-        if not http_ready:
+        summary["app_reachable"] = bool(reach.get("ok"))
+        if not summary["app_reachable"]:
             summary["app_error"] = reach.get("transport_error") or (
                 "HTTP %s" % reach.get("status") if reach.get("status") is not None else "request failed")
 
@@ -560,14 +538,6 @@ def generate(cfg: Config, manifest: Dict[str, object], selected: List[str]) -> D
             if entry.get("status") == "generated":
                 summary["scenarios"][scenario] = {"status": "already_generated"}
                 continue
-            needs_http = bool(plan.get("feedback"))
-            if needs_http and not http_ready:
-                entry["status"] = "unsupported"
-                entry["reason"] = "real HTTP API required for feedback, but the application is unreachable: %s" % (
-                    summary.get("app_error") or "unknown")
-                summary["scenarios"][scenario] = {"status": "unsupported", "reason": entry["reason"]}
-                M.save_manifest(cfg, manifest)
-                continue
             entry["copies"] = []
             entry["plan"] = plan
             destructive = bool(plan.get("verify_mode") == "delete")
@@ -582,7 +552,7 @@ def generate(cfg: Config, manifest: Dict[str, object], selected: List[str]) -> D
                 }
                 entry["copies"].append(placeholder)
                 M.save_manifest(cfg, manifest)
-                copy = generate_copy(cfg, ops, api, scenario, plan, copy_name)
+                copy = generate_copy(cfg, ops, scenario, plan, copy_name)
                 entry["copies"][-1] = copy
                 if copy.get("errors"):
                     failed = True

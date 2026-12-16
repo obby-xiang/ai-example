@@ -54,7 +54,7 @@ def _runs(count: int, status: str = "DONE") -> List[Dict[str, object]]:
 def _plan(session_record: bool = True, memory: int = 0, staging: int = 0,
           transcript: int = 0, runs: Optional[List[Dict[str, object]]] = None,
           archives: int = 0, ctx_turn_no: Optional[int] = None,
-          feedback: int = 0, background: Optional[str] = None,
+          background: Optional[str] = None,
           ops: Optional[List[str]] = None, verify_mode: str = "delete",
           gate_holder_index: Optional[int] = None, initial_ttl_seconds: Optional[int] = None,
           guard_prefilled: bool = False, activity_sentinel: bool = False,
@@ -67,7 +67,6 @@ def _plan(session_record: bool = True, memory: int = 0, staging: int = 0,
         "runs": list(runs or []),
         "archive_count": int(archives),
         "ctx_turn_no": ctx_turn_no,
-        "feedback": int(feedback),
         "background": background,
         "ops": list(ops or ["delete"]),
         "verify_mode": verify_mode,
@@ -80,13 +79,12 @@ def _plan(session_record: bool = True, memory: int = 0, staging: int = 0,
 
 
 def _scenario(description: str, profiles: Tuple[str, ...], plan: Dict[str, object],
-              destructive: bool, needs_http: bool = False, scale: str = "small") -> Dict[str, object]:
+              destructive: bool, scale: str = "small") -> Dict[str, object]:
     return {
         "description": description,
         "profiles": list(profiles),
         "plan": plan,
         "destructive": bool(destructive),
-        "needs_http": bool(needs_http),
         "scale": scale,
     }
 
@@ -213,10 +211,6 @@ def build_matrix(cfg: Config) -> Dict[str, Dict[str, object]]:
                            memory=int(s["memory_small"]), transcript=int(s["transcript_small"]),
                            ctx_turn_no=2), True)
 
-    matrix["feedback_rows"] = _scenario(
-        "H2 ai_feedback 行（经真实 POST /api/ai/feedback），验证 DB 删除",
-        ("full",), _plan(runs=_runs(1), feedback=int(s["feedback_rows"])), True, needs_http=True)
-
     matrix["repeat_delete"] = _scenario(
         "同一会话连续两次 DELETE（第二次应 found=false 且仍 complete=true）",
         ("smoke",), _plan(runs=_runs(2), ops=["delete", "delete"], notes="同一 copy 上串行两次"), True)
@@ -251,7 +245,7 @@ def build_matrix(cfg: Config) -> Dict[str, Dict[str, object]]:
                   transcript=int(s["transcript_small"]), ctx_turn_no=2,
                   background="bg_activity", activity_sentinel=True, initial_ttl_seconds=3600,
                   ops=["history", "history_secondary", "history_after_window", "startup_resume"],
-                  verify_mode="reads"), False, needs_http=True)
+                  verify_mode="reads"), False)
 
     matrix["session_activity_guard"] = _scenario(
         "显式：完成后的 purge guard 跳过 history 续期且不创建用户活动节流键",

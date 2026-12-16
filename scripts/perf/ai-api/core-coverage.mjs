@@ -110,7 +110,6 @@ const createdSessions = new Set()
 const loadCreatedSessions = new Set()
 const loadCreatedTasks = new Set()
 const loadActiveRuns = new Set()
-const loadFeedbackMessageIds = new Set()
 const loadSessionIds = []
 const loadBaselines = {captured: false, tasks: new Set(), runs: new Set()}
 const activeRuns = new Set()
@@ -187,12 +186,6 @@ const API_LOAD_PLAN = [
         note: 'after cancellation pending entries may be CANCELLED; shape is asserted, not PENDING'
     },
     {
-        key: 'GET /api/ai/feedback',
-        route: 'GET /api/ai/feedback',
-        variant: 'shared-readonly',
-        scenario: 'shared-readonly'
-    },
-    {
         key: 'GET /api/ai/cancel/{runId}',
         route: 'GET /api/ai/cancel/{runId}',
         variant: 'shared-readonly',
@@ -240,13 +233,6 @@ const API_LOAD_PLAN = [
         variant: 'independent-session-tombstone',
         scenario: 'independent-resource',
         note: 'each request uses a unique session and clientRequestId; tombstone session purged in finally'
-    },
-    {
-        key: 'POST /api/ai/feedback',
-        route: 'POST /api/ai/feedback',
-        variant: 'independent-message-id',
-        scenario: 'independent-resource',
-        note: 'each request uses a unique messageId and is removed with rating=0 in finally'
     },
     {
         key: 'POST /api/ai/session',
@@ -424,8 +410,6 @@ const coverage = Object.fromEntries([
     ['GET /api/ai/context/{sessionId}', true],
     ['GET /api/ai/health', true],
     ['GET /api/ai/pending/{runId}', true],
-    ['POST /api/ai/feedback', true],
-    ['GET /api/ai/feedback', true],
     ['GET /api/ai/kb/status', true],
     ['GET /api/ai/kb/docs', true],
     ['POST /api/ai/session', true],
@@ -1805,10 +1789,6 @@ function buildLoadUnits({sessionId, runId, historyExpectation}) {
         const data = dataArray(response)
         assert(data.every((pending) => typeof pending.toolCallId === 'string'), 'pending entry shape invalid')
     }))
-    units.set('GET /api/ai/feedback', httpUnit('/api/ai/feedback', {}, (response) => {
-        ok(response)
-        dataArray(response)
-    }))
     units.set('GET /api/ai/cancel/{runId}', httpUnit(`/api/ai/cancel/${runId}`, {}, (response) => {
         ok(response)
         const data = dataObject(response)
@@ -1868,22 +1848,6 @@ function buildLoadUnits({sessionId, runId, historyExpectation}) {
             const data = dataObject(response)
             assert(data.cancelled === true && data.pendingRun === true, 'clientRequestId pre-cancel tombstone missing')
             assert(data.clientRequestId === clientRequestId, 'clientRequestId echo mismatch')
-        } catch (error) {
-            throw attachHttpStatus(error, response.status)
-        }
-        return {status: response.status, latencyMs: response.latencyMs}
-    })
-    units.set('POST /api/ai/feedback', async (index) => {
-        const messageId = boundedId(`${runPrefix}-load-feedback-${index}-${randomUUID()}`, 64)
-        const response = await request('/api/ai/feedback', {
-            method: 'POST',
-            json: true,
-            body: JSON.stringify({messageId, sessionId, rating: 1, reason: 'api load'})
-        })
-        try {
-            ok(response)
-            assert(dataObject(response).saved === true, 'feedback was not saved')
-            loadFeedbackMessageIds.add(messageId)
         } catch (error) {
             throw attachHttpStatus(error, response.status)
         }
@@ -2004,7 +1968,6 @@ async function runIndependentModelScenarios() {
 }
 
 const mainSession = `${runPrefix}-main-${randomUUID()}`
-const feedbackMessageId = boundedId(`${runPrefix}-feedback-${randomUUID()}`, 64)
 const cancelEvidence = {
     runId: null,
     httpStatus: null,
@@ -2030,7 +1993,6 @@ const cancelEvidence = {
     terminalFrames: [],
     cancelFlag: null
 }
-let feedbackCreated = false
 let redisExpectation = null
 
 async function main() {
@@ -2267,22 +2229,6 @@ async function main() {
         return `manual startup scanned=${data.scanned ?? data.reason}`
     }))
 
-    await call('POST /api/ai/feedback', '/api/ai/feedback', {
-        method: 'POST',
-        json: true,
-        body: JSON.stringify({messageId: feedbackMessageId, sessionId: mainSession, rating: 1, reason: 'core coverage'})
-    }, async (response) => {
-        ok(response)
-        assert(dataObject(response).saved === true, 'feedback was not saved')
-        feedbackCreated = true
-        return `feedback saved ${feedbackMessageId}`
-    })
-    await call('GET /api/ai/feedback', '/api/ai/feedback', {}, async (response) => {
-        ok(response)
-        const data = dataArray(response)
-        assert(data.some((entry) => entry.messageId === feedbackMessageId), 'feedback list lacks created entry')
-        return `feedback listed ${feedbackMessageId}`
-    })
     const lifecycle = await call('POST /api/ai/session', '/api/ai/session', {
         method: 'POST',
         json: true
@@ -2338,28 +2284,6 @@ try {
         for (const runId of activeRuns) {
             if (!loadBaselines.runs.has(runId)) loadActiveRuns.add(runId)
         }
-    }
-    if (feedbackCreated) {
-        await cleanupOne('feedback-rating-zero', feedbackMessageId, async () => {
-            const response = await request('/api/ai/feedback', {
-                method: 'POST', json: true,
-                body: JSON.stringify({messageId: feedbackMessageId, sessionId: mainSession, rating: 0})
-            })
-            assert(response.status >= 200 && response.status < 300, `feedback cleanup ${response.status}`)
-            assert(dataObject(response).cancelled === true, `feedback cleanup not cancelled: HTTP ${response.status}`)
-        })
-    }
-    for (const messageId of loadFeedbackMessageIds) {
-        await cleanupOne('load-feedback-rating-zero', messageId, async () => {
-            const response = await request('/api/ai/feedback', {
-                method: 'POST', json: true,
-                body: JSON.stringify({messageId, sessionId: mainSession, rating: 0})
-            })
-            assert(response.status >= 200 && response.status < 300, `load feedback cleanup ${response.status}`)
-            const data = dataObject(response)
-            assert(data.saved === false, `load feedback cleanup unexpectedly saved: HTTP ${response.status}`)
-            assert(data.cancelled === true, `load feedback cleanup not cancelled: HTTP ${response.status}`)
-        }, apiLoad.cleanupErrors)
     }
     for (const runId of activeRuns) {
         await cleanupOne(`cancel-run:${runId}`, runId, async () => {
@@ -2484,13 +2408,13 @@ try {
         businessDatabaseVerification: {
             status: 'NOT_RUN',
             directlyVerifiedByCoreCoverage: false,
-            reason: '本脚本没有可行的仓外业务数据库只读连接契约；公开任务/反馈 API 证据不冒充数据库直验。',
-            aiDataBoundary: '未新增数据库访问；AI 会话及运行数据未读取或写入任何数据库表，既有反馈仅走允许的用户反馈 API。'
+            reason: '本脚本没有可行的仓外业务数据库只读连接契约；公开任务 API 证据不冒充数据库直验。',
+            aiDataBoundary: '未新增数据库访问；AI 会话及运行数据未读取或写入任何数据库表。'
         },
         deleteEvidenceDependencies: [
-            'scripts/perf/redis/perf_redis/scenarios.py:226-233 (repeat_delete and concurrent_delete)',
-            'scripts/perf/redis/perf_redis/verify.py:248-337 (owned keys, guard/pending and gen/ver final state)',
-            'scripts/verification/ai-current-protocol-api.mjs:67-87 (repeat delete and empty history)'
+            'scripts/perf/redis/perf_redis/scenarios.py:214-221 (repeat_delete and concurrent_delete)',
+            'scripts/perf/redis/perf_redis/verify.py:212-373 (owned keys, guard/pending and gen/ver final state)',
+            'scripts/verification/ai-current-protocol-api.mjs:267-294 (repeat delete and empty history)'
         ]
     }
     await mkdir(outDir, {recursive: true})

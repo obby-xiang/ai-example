@@ -973,46 +973,6 @@
                     <span :class="TIP_CLASS">{{ t('ai.panel.resumeChat') }}<span :class="TIP_ARROW_CLASS"
                                                                                  aria-hidden="true"></span></span>
                   </button>
-                  <!-- R-163 T3：赞踩（仅助手行）——28×28 热区、本地态、选中互斥可取消；
-                       R-165 S1：全 Tailwind 图标按钮（demo v7 `.icon-btn` 配方），SVG 照搬 v7（描边 1.6/15×15）；
-                       色板按态整体换（选中态不挂 hover:*，免与 hover 工具类争顺序），赞蓝族、踩红族
-                       （R-163 T3 语义保留）；`is-on` 只驱动 SVG 填充。
-                       R-165 S2：原生 title 换 demo v7 `.tip` 黑底气泡（见 TIP_CLASS）；无障碍名改由 aria-label 承载。 -->
-                  <button
-                      v-if="m.role === 'assistant'"
-                      type="button"
-                      :data-testid="'feedback-up-' + m.id"
-                      :aria-label="feedbackOf(m) === 1 ? t('ai.panel.unlike') : t('ai.panel.like')"
-                      :aria-pressed="feedbackOf(m) === 1"
-                      :class="[ICON_BTN_CLASS, feedbackOf(m) === 1 ? ICON_BTN_ON_BLUE : ICON_BTN_IDLE]"
-                      @click="rateMessage(m, 1)"
-                  >
-                    <svg viewBox="0 0 24 24" aria-hidden="true">
-                      <path d="M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3H14z"></path>
-                      <path d="M7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3"></path>
-                    </svg>
-                    <span
-                        :class="TIP_CLASS">{{ feedbackOf(m) === 1 ? t('ai.panel.unlike') : t('ai.panel.like') }}<span
-                        :class="TIP_ARROW_CLASS" aria-hidden="true"></span></span>
-                  </button>
-                  <button
-                      v-if="m.role === 'assistant'"
-                      type="button"
-                      :data-testid="'feedback-down-' + m.id"
-                      :aria-label="feedbackOf(m) === -1 ? t('ai.panel.undislike') : t('ai.panel.dislike')"
-                      :aria-pressed="feedbackOf(m) === -1"
-                      :class="[ICON_BTN_CLASS, feedbackOf(m) === -1 ? ICON_BTN_ON_RED : ICON_BTN_IDLE]"
-                      @click="rateMessage(m, -1)"
-                  >
-                    <svg viewBox="0 0 24 24" aria-hidden="true">
-                      <path d="M10 15v4a3 3 0 0 0 3 3l4-9V2H5.72a2 2 0 0 0-2 1.7l-1.38 9a2 2 0 0 0 2 2.3H10z"></path>
-                      <path d="M17 2h2.67A2.31 2.31 0 0 1 22 4v7a2.31 2.31 0 0 1-2.33 2H17"></path>
-                    </svg>
-                    <span :class="TIP_CLASS">{{
-                        feedbackOf(m) === -1 ? t('ai.panel.undislike') : t('ai.panel.dislike')
-                      }}<span
-                          :class="TIP_ARROW_CLASS" aria-hidden="true"></span></span>
-                  </button>
                   <button
                       v-if="m.role === 'user'"
                       type="button"
@@ -1453,7 +1413,6 @@ import {
 import type {ActiveUploadHandoff} from '@/types/ui-handoff'
 import {UI_HANDOFF_TOOLS} from '@/types/tools'
 import {resolveAiRef} from '@/utils/ai-regions'
-import type {AiIdentity} from '@/utils/ai-identity'
 import {identityFingerprint} from '@/utils/ai-identity'
 import {parseToolArgs} from '@/utils/frontend-tools'
 import {
@@ -1464,8 +1423,6 @@ import type {FormSpec} from '@/types/form-schema'
 import type {ExportFilterItemInput, ExportJobInput} from '@/types/export-filter'
 import type {ErrorCardVariant} from '@/utils/error-card'
 import {logCaughtError} from '@/utils/log-caught-error'
-import {takeGraphemePrefix} from '@/utils/graphemes'
-import {feedbackMessageId, feedbackSiteKey, readFeedbackCache, rollbackFeedbackCache, writeFeedbackCache, type FeedbackRating} from '@/utils/feedback'
 
 const {t, locale} = useI18n()
 const ai = useAiStore()
@@ -2738,49 +2695,15 @@ function clearHistoryMdCache(): void {
 }
 
 /**
- * 赞踩本地覆盖层（选中互斥、可取消；0 = 取消）。
- *
- * <p>键 = `feedbackMessageId(m)`（messageId → 有 runId 时 assistant-{runId} → 展示 id，与 POST/历史
- * 同一身份）；历史恢复的评分挂在 `ChatMessage.feedback`，本 Map 只作**当前页签**的交互覆盖层 ——
- * 覆盖值 0（取消）同样保留，压住旧 history 评分回跳。现场按租户/用户/会话写入 sessionStorage，
- * 刷新时由下方 watch 立即恢复；Redis 历史仍是评价事实源，缓存读写失败只保留内存态。
- *
- * 上报失败 ⇒ 回退点击前的本地态并同步缓存，不提示（评价不是对话主链）。
- */
-const feedbackState = ref<Map<string, FeedbackRating>>(new Map())
-
-/**
- * 每消息的点击代次：失败回包只处理仍是本次点击产出的值。
- *
- * <p>键 = `归一现场(tenantId:userId:sessionId)` + 消息 key —— 代次必须按现场隔离：
- * 同一消息在别的会话/身份里点击不得顶掉本现场的代次；同一现场的迟到失败也不得回滚
- * 后来的点击（1→0→1）。Map 回滚与旧缓存回滚共用这份代次门控。
- */
-const feedbackOpSeq = new Map<string, number>()
-let feedbackOpCounter = 0
-
-/** 点击现场（身份/会话）是否仍是当前现场；与缓存键用同一 {@link feedbackSiteKey} 归一。 */
-function isSameFeedbackSite(identity: Pick<AiIdentity, 'tenantId' | 'userId'> | null, sessionId: string): boolean {
-  if (identity === null || ai.identity === null) {
-    return false
-  }
-  const current = feedbackSiteKey(ai.identity, ai.sessionId)
-  return !isNil(current) && current === feedbackSiteKey(identity, sessionId)
-}
-
-/**
  * 会话/身份切换：两张 Markdown 缓存与降级提示都不跨会话 —— 缓存键含消息 id 与净化后的
  * HTML，上一身份的内容驻留到组件卸载没有复用价值，只会白占 8MB 预算。
  * （身份与 sessionId 通常一起变；任一侧先落地都清一次，重复清是幂等的。）
- * 赞踩覆盖层按“目标身份的当前会话”重新加载：缓存按 tenantId+userId+sessionId 隔离，
- * 切换后既不会继承上一现场，也能在本会话刷新时立即恢复自己的选中态。
  */
 watch(
     () => `${ai.sessionId ?? ''}\u0000${ai.identity?.tenantId ?? ''}\u0000${ai.identity?.userId ?? ''}`,
     () => {
       clearStreamMdCache()
       clearHistoryMdCache()
-      feedbackState.value = readFeedbackCache(ai.identity, ai.sessionId)
     },
     {immediate: true}
 )
@@ -4079,7 +4002,6 @@ function messageBaseDeps(message: ChatMessage, index: number): unknown[] {
     isRecoveryErrorVisible.value,
     canShowContinue(message),
     isErrorCardContinueVisible(message),
-    feedbackOf(message),
     isMsgCopied(message.id),
     copyState.value?.id === message.id ? copyState.value?.ok ?? null : null,
     copyState.value?.id === message.id ? copyState.value?.empty === true : null,
@@ -4895,78 +4817,11 @@ function canShowContinue(message: ChatMessage): boolean {
 
 /** R-165 S1：操作行图标按钮配方 —— demo v7 `.icon-btn` 工具类逐条照搬（含 preflight 关闭下的
  *  UA 复位 border-0 bg-transparent p-0；尺寸取等值别名 w-7 h-7 = 28×28，承既有热区断言锚）。
- *  色板**按态整体换**（不靠 `[&.is-on]` 压 hover）：实测 hover 与任意变体同特异度时胜负由
- *  Tailwind 产出顺序决定（该顺序随全仓候选集漂移，本地单文件构建与 dev server 已不一致），
- *  故选中态直接不挂 `hover:*` —— 与 v7 `.is-on:hover` 同色表现，且零顺序依赖。
- *  `is-on` 仅留给 SVG 填充（`[&.is-on_svg]:fill-current` 特异性 0,2,1 恒压 `[&_svg]` 0,1,1）。
  *  R-165 S2：追加具名组 `group/tip` —— tip 气泡的显隐锚（`group-hover/tip`），
  *  与消息行的匿名 `group`（hover 操作行浮出）互不串味。 */
-const ICON_BTN_CLASS = 'group/tip relative inline-flex items-center justify-center w-7 h-7 rounded-[8px] border-0 bg-transparent p-0 transition [&_svg]:w-[15px] [&_svg]:h-[15px] [&_svg]:fill-none [&_svg]:stroke-current [&_svg]:[stroke-width:1.6] [&_svg]:[stroke-linecap:round] [&_svg]:[stroke-linejoin:round] [&.is-on_svg]:fill-current'
-/** 常态（未选中）：灰字 + 悬停灰底深字（v7 `hover:text-[#1f2328] hover:bg-[#eaecf0]`）。 */
+const ICON_BTN_CLASS = 'group/tip relative inline-flex items-center justify-center w-7 h-7 rounded-[8px] border-0 bg-transparent p-0 transition [&_svg]:w-[15px] [&_svg]:h-[15px] [&_svg]:fill-none [&_svg]:stroke-current [&_svg]:[stroke-width:1.6] [&_svg]:[stroke-linecap:round] [&_svg]:[stroke-linejoin:round]'
+/** 常态：灰字 + 悬停灰底深字（v7 `hover:text-[#1f2328] hover:bg-[#eaecf0]`）。 */
 const ICON_BTN_IDLE = 'text-[#8b949e] hover:text-[#1f2328] hover:bg-[#eaecf0]'
-/** 赞选中（蓝族；悬停保持蓝族 —— v7 `.is-on:hover` 口径）。 */
-const ICON_BTN_ON_BLUE = 'is-on text-[#2563eb] bg-[#eff4ff]'
-/** 踩选中（红族 —— R-163 T3 赞蓝/踩红语义保留，不随 v7 统一蓝）。 */
-const ICON_BTN_ON_RED = 'is-on text-[#c0392b] bg-[#fdf1ef]'
-
-/** 优先当前交互覆盖，其次历史恢复的评分，最后未选。 */
-function feedbackOf(m: ChatMessage): FeedbackRating {
-  const key = feedbackMessageId(m)
-  return feedbackState.value.has(key) ? feedbackState.value.get(key)! : m.feedback ?? 0
-}
-
-/**
- * 赞踩上报（rating=0=取消，幂等 upsert 在后端）。
- *
- * <p>点击即写本地覆盖与页签缓存；失败回退**点击前**的本地态（可能是"没选"或反向选中），
- * 不是简单置 0，缓存同步写回，不提示。
- */
-async function rateMessage(m: ChatMessage, rating: 1 | -1): Promise<void> {
-  if (ai.sessionExpiryState === 'expired' || ai.sessionExpiryState === 'purged') {
-    // 过期后赞踩不进入提交链：不写本地选中态、不上报，只提示会话过期。
-    ai.noteSessionExpiredOnce()
-    return
-  }
-  const key = feedbackMessageId(m)
-  const before = new Map(feedbackState.value)
-  const beforeRating = before.get(key) ?? null
-  const next = new Map(feedbackState.value)
-  const current = feedbackOf(m)
-  const finalRating = current === rating ? 0 : rating // 选中互斥 + 再点取消
-  // 点击所在的现场（身份/会话切换前）是缓存的归属；迟到回滚也只作用于这个现场。
-  const cacheIdentity = ai.identity === null ? null : {tenantId: ai.identity.tenantId, userId: ai.identity.userId}
-  const cacheSessionId = ai.sessionId
-  // 每消息点击代次（现场 + 消息 key）：迟到失败只回滚仍属于本次点击的值。
-  const opKey = `${feedbackSiteKey(cacheIdentity, cacheSessionId) ?? ''}\u0000${key}`
-  const opSeq = feedbackOpCounter + 1
-  feedbackOpCounter = opSeq
-  feedbackOpSeq.set(opKey, opSeq)
-  // 取消也写 0（而不是删键）：否则同组件内 history 再次恢复旧评分会回跳。
-  next.set(key, finalRating)
-  feedbackState.value = next
-  writeFeedbackCache(cacheIdentity, cacheSessionId, next)
-  // 上报携被评价消息正文前 200 字符快照（人工复盘可读摘要）
-  const saved = await ai.submitFeedback(m.id, finalRating, takeGraphemePrefix(m.content, 200).text)
-  if (!saved) {
-    // 本次点击仍是该现场该消息的最新操作，才允许回滚（旧迟到失败不得覆盖后续操作）。
-    const opLatest = feedbackOpSeq.get(opKey) === opSeq
-    // Map 回滚：现场已切走时不动当前 Map，只回滚该 key 且当前值仍是本次乐观值。
-    if (opLatest && isSameFeedbackSite(cacheIdentity, cacheSessionId)
-      && feedbackState.value.get(key) === finalRating) {
-      const rolledBack = new Map(feedbackState.value)
-      if (isNil(beforeRating)) {
-        rolledBack.delete(key)
-      } else {
-        rolledBack.set(key, beforeRating)
-      }
-      feedbackState.value = rolledBack
-    }
-    // 旧缓存条件读改写同样先过代次门控，再按键值条件写回点击前状态，不覆盖后续操作。
-    if (opLatest) {
-      rollbackFeedbackCache(cacheIdentity, cacheSessionId, key, finalRating, beforeRating)
-    }
-  }
-}
 
 /** 卡片表单 schema（待填写 / 已决 GF 共用）：按段缓存。 */
 const formSpecCache = new WeakMap<ToolPart, FormSpec | null>()

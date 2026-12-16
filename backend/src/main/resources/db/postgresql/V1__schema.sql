@@ -1,6 +1,6 @@
 -- V1__schema.sql（PostgreSQL 方言）—— 应用当前结构的唯一空库基线。
 -- 与 H2 基线的表、列、约束、索引和外键一致，仅 CLOB 映射为 TEXT。
--- 包含身份化 AI 反馈、完整模型配置、任务创建幂等、作业 cancel_version 及全部子表外键。
+-- 包含完整模型配置、任务创建幂等、作业 cancel_version 及全部子表外键。
 
 -- 地区主数据
 CREATE TABLE regions (
@@ -170,24 +170,6 @@ CREATE TABLE validation_issues (
     row_index  INT
 );
 CREATE INDEX idx_issue_job_def ON validation_issues(job_id, def_code);
-
--- AI 回复赞踩反馈：身份内幂等（tenant_id + user_id + message_id）。
--- tenant_id/user_id 必须由写入方给出，身份字段不允许缺省。
-CREATE TABLE ai_feedback (
-    id              BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    tenant_id       BIGINT       NOT NULL,
-    user_id         BIGINT       NOT NULL,
-    message_id      VARCHAR(64)  NOT NULL,
-    session_id      VARCHAR(64)  NOT NULL,
-    rating          INT          NOT NULL,
-    reason          VARCHAR(1024),
-    message_excerpt VARCHAR(400),
-    created_by      VARCHAR(64),
-    created_at      TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at      TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    CONSTRAINT uq_ai_feedback_message UNIQUE (tenant_id, user_id, message_id)
-);
-CREATE INDEX idx_ai_feedback_scope ON ai_feedback (tenant_id, user_id, updated_at);
 
 -- AI provider 主档：一行 = 一个 OpenAI 兼容端点。
 CREATE TABLE ai_provider (

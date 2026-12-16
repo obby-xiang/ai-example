@@ -35,7 +35,6 @@ const api = vi.hoisted(() => ({
   frontendToolResult: vi.fn(),
   reattachRun: vi.fn(),
   chat: vi.fn(),
-  feedbackSubmit: vi.fn(),
   confirm: vi.fn()
 }))
 
@@ -66,10 +65,8 @@ beforeEach(() => {
   api.history.mockReset()
   api.runsCurrent.mockReset()
   api.reattachRun.mockReset()
-  api.feedbackSubmit.mockReset()
   api.confirm.mockReset()
   api.health.mockResolvedValue({ available: true, code: 'OK', model: 'm', baseUrl: 'b', memoryBackend: 'redis', sessionTtl: '1h', frontendToolTimeoutSeconds: 120, suspendPoolSize: 4, activeSuspendGates: 0, heldSessions: 0, sessionLockRenewals: 0, resumeOnStartup: false, instanceId: 'i', checkedAt: '2026-01-01T00:00:00Z' })
-  api.feedbackSubmit.mockResolvedValue({ saved: true, cancelled: false })
   api.history.mockResolvedValue({ sessionId: 'x', count: 0, messages: [] })
   api.reattachRun.mockImplementation(() => new Promise(() => {}))
   api.runsCurrent.mockResolvedValue({ found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [], awaitingExternal: false, archiveMaxSeq: '0' })

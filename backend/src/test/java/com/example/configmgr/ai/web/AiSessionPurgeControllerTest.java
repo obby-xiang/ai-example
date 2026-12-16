@@ -121,8 +121,8 @@ class AiSessionPurgeControllerTest {
 	}
 
 	/**
-	 * <b>purge 响应与身份同步</b>（租户任务 2 收尾组）：响应回报这次销毁的身份快照 ——
-	 * H2 面的反馈行就是按 {@code sessionId + tenantId + userId} 删的（跨租户同 sessionId 不误删）。
+	 * <b>purge 响应与身份同步</b>（租户任务 2 收尾组）：响应回报这次销毁的身份快照，
+	 * 作为本次身份内销毁操作的取证面。
 	 */
 	@Test
 	void purgeResponseEchoesTheCurrentIdentity() throws Exception {

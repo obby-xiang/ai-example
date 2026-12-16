@@ -73,7 +73,7 @@ class AiSessionPurgeMemoryResidueTest {
 
 	private AiSessionPurgeService service;
 
-	/** 销毁是身份内的操作：键族与反馈行都按身份段/三元组处理。 */
+	/** 销毁是身份内的操作：键族按身份段处理。 */
 	private RequestContextUtils.SafeCloseable identity;
 
 	@BeforeEach

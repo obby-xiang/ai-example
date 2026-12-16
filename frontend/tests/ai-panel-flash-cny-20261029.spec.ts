@@ -29,7 +29,6 @@ const api = vi.hoisted(() => ({
   frontendToolResult: vi.fn(),
   deleteHistory: vi.fn(),
   getContext: vi.fn(),
-  feedbackSubmit: vi.fn()
 }))
 
 vi.mock('@/api/ai', () => ({ aiApi: api }))
@@ -73,7 +72,6 @@ beforeEach(() => {
   api.runsCurrent.mockResolvedValue({ found: false, runId: null, awaitingExternal: false, pendingEntries: [] })
   api.chat.mockResolvedValue(undefined)
   api.confirm.mockResolvedValue(undefined)
-  api.feedbackSubmit.mockResolvedValue({ saved: true, cancelled: false })
   installIdentityFixture()
 })
 

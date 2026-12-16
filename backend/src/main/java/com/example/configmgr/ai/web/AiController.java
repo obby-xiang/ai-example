@@ -27,8 +27,6 @@ import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.gate.ContextFieldGate;
 import com.example.configmgr.ai.gate.InputSanitizer;
 import com.example.configmgr.ai.gate.RunContextRefresher;
-import com.example.configmgr.ai.feedback.ExcerptGuard;
-import com.example.configmgr.ai.feedback.RedisFeedbackStore;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.observe.AiTrace;
 import com.example.configmgr.ai.observe.LogSampling;
@@ -100,7 +98,6 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
-import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -138,7 +135,7 @@ import java.util.concurrent.RejectedExecutionException;
  * <tr><td>{@code GET /api/ai/history/{sessionId}}</td><td>用户展示历史（transcript，唯一读源）</td></tr>
  * <tr><td>{@code DELETE /api/ai/session/{sessionId}}</td>
  * <td><b>完整会话销毁</b>：删除该会话全部 AI 数据（记忆/run 13 键/
- * 上下文/反馈/会话索引），业务数据不碰；幂等 200，Redis 不可用 503，
+ * 上下文/会话索引），业务数据不碰；幂等 200，Redis 不可用 503，
  * 有活跃 run 时先取消、其 13 键延后（{@code complete=false} + {@code deferred}），不 409</td></tr>
  * <tr><td>{@code GET /api/ai/health}</td><td>AI 可用性/模型名/记忆后端（供前端降级提示）</td></tr>
  * </table>
@@ -217,14 +214,7 @@ public class AiController {
     private final JobWatchdog jobWatchdog;
 
     /**
-     * 赞踩反馈存储（R2：每会话 Redis HASH）。**字段注入**（非构造器）——只有赞踩端点需要该存储，
-     * 构造器签名不变 ⇒ 既有 AiController 全部测试零触碰。
-     */
-    @Autowired(required = false)
-    private RedisFeedbackStore feedbackStore;
-
-    /**
-     * 严格会话锚点读（R2 反馈防孤儿）：字段注入保持构造器签名不变；未注入时反馈端点按 503 失败关闭。
+     * 严格会话状态/锚点服务：字段注入保持构造器签名不变。
      */
     @Autowired(required = false)
     private AiSessionService aiSessionService;
@@ -2708,33 +2698,7 @@ public class AiController {
         }
         // B3：已提交压缩事实（有效 atMs 升序、非法/缺失 atMs 排最后；同时间按 eventId）；读失败只降级为空事件，不拖垮历史正文。
         body.put("events", historyCompactionEvents(sessionId));
-        body.put("feedbacks", historyFeedbacks(sessionId));
         return ResponseEntity.ok(ApiResponse.ok(body));
-    }
-
-    /**
-     * 当前请求身份下的会话反馈映射（{@code messageId -> 1/-1}，有界 HSCAN）。
-     *
-     * <p>读取/解析失败按用户口径降级为 {@code {}}，history 继续 200；但必须留 WARN，
-     * 不得静默吞异常。其他 history 读失败（如 transcript）不受此影响，仍按各自出口处理。
-     */
-    private Map<String, Integer> historyFeedbacks(String sessionId) {
-        RedisFeedbackStore store = this.feedbackStore;
-        if (store == null) {
-            return Map.of();
-        }
-        TenantUser identity = RequestContextUtils.currentOrNull();
-        if (identity == null) {
-            return Map.of();
-        }
-        try {
-            return store.ratingsByMessage(sessionId, identity.tenantId(), identity.userId());
-        } catch (RuntimeException ex) {
-            if (log.isDebugEnabled() || LogSampling.canAcquire("history-feedback-read")) {
-                log.warn("history feedback read failed sessionId={} (returning empty feedbacks)", sessionId, ex);
-            }
-            return Map.of();
-        }
     }
 
     private List<Map<String, Object>> historyCompactionEvents(String sessionId) {
@@ -3592,7 +3556,7 @@ public class AiController {
     private static final long NO_TRANSPORT_DEADLINE = -1L;
 
     /**
-     * 确认门 {@code reason} 的字符上限（防护批③ B2-6；与反馈 {@code reason} 同尺）。
+     * 确认门 {@code reason} 的字符上限（防护批③ B2-6）。
      */
     public static final int REASON_MAX_CHARS = 1024;
 
@@ -3610,155 +3574,6 @@ public class AiController {
             items.add(pending.asMap());
         }
         return ApiResponse.ok(items.isEmpty() ? List.of() : items);
-    }
-
-    // ── 对话内赞踩反馈（R2：每会话 Redis HASH；无列表/GET） ──
-
-    private static final int FEEDBACK_ID_MAX_CHARS = 64;
-
-    /**
-     * POST /api/ai/feedback —— 对话内赞踩（每会话 HASH，field=messageId；rating=0 = 取消该 field）。
-     * 请求体 {@code {messageId, sessionId, rating∈1/-1/0, reason?, excerpt?}}；校验失败 400。
-     *
-     * <p><b>防孤儿顺序</b>：身份/入参校验 → 销毁 guard（410/503）→ 严格锚点（400/503）→ 单键写/取消
-     * → 写后复检（销毁开始或锚点消失则精确删除本会话反馈键并返回 410/400；检查/清理不可知 503）
-     * → 统一活动续期（只影响 TTL，不改变已成功的 200）。
-     *
-     * <p>反馈是会话数据：键含 {@code tenantId/userId}，跨身份同 messageId 不互相覆盖；
-     * 每次 POST 是该 field 的完整新值（未携 reason/excerpt 即不保存旧值）。无身份 fail-closed。
-     */
-    @PostMapping("/feedback")
-    public ResponseEntity<?> feedback(@RequestBody Map<String, Object> body) {
-        TenantUser identity = RequestContextUtils.currentOrNull();
-        if (identity == null) {
-            return json(HttpStatus.BAD_REQUEST,
-                    errorBody(ErrorCodes.TENANT_IDENTITY_REQUIRED, "缺少租户/用户身份上下文，反馈不可跨身份读写"));
-        }
-        FeedbackInput input = feedbackInput(body);
-        if (input.messageId() == null || input.sessionId() == null || input.rating() == null
-                || (input.rating() != 1 && input.rating() != -1 && input.rating() != 0)) {
-            return json(HttpStatus.BAD_REQUEST,
-                    errorBody(ErrorCodes.BAD_REQUEST, "messageId/sessionId 必填，rating ∈ 1/-1/0"));
-        }
-        if (!AiSessionService.isValidSessionId(input.sessionId())) {
-            return json(HttpStatus.BAD_REQUEST,
-                    errorBody(ErrorCodes.BAD_REQUEST, "sessionId 必须是正十进制 Long 字符串"));
-        }
-        if (input.messageId().length() > FEEDBACK_ID_MAX_CHARS
-                || input.sessionId().length() > FEEDBACK_ID_MAX_CHARS) {
-            return json(HttpStatus.BAD_REQUEST, errorBody(ErrorCodes.BAD_REQUEST,
-                    "messageId 和 sessionId 长度均不得超过 " + FEEDBACK_ID_MAX_CHARS + " 个字符"));
-        }
-        RedisFeedbackStore store = this.feedbackStore;
-        AiSessionService sessions = this.aiSessionService;
-        if (store == null || sessions == null) {
-            return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
-        }
-        ResponseEntity<?> purgeRejection = sessionPurgeRejection(input.sessionId());
-        if (purgeRejection != null) {
-            return purgeRejection;
-        }
-        try {
-            if (!sessions.anchorExists(input.sessionId(), identity.tenantId(), identity.userId())) {
-                return feedbackMissingSession();
-            }
-            boolean saved = false;
-            boolean cancelled = false;
-            if (input.rating() == 0) {
-                cancelled = store.cancel(input.sessionId(), input.messageId(), identity.tenantId(), identity.userId());
-            } else {
-                saved = store.upsert(input.sessionId(), input.messageId(), input.rating(),
-                        StringUtils.left(input.reason(), 1024), safeFeedbackExcerpt(input.excerpt()),
-                        identity.tenantId(), identity.userId());
-            }
-            ResponseEntity<?> postWriteRejection = feedbackPostWriteRejection(input.sessionId(), identity);
-            if (postWriteRejection != null) {
-                return postWriteRejection;
-            }
-            renewSessionActivity(input.sessionId(), null);
-            return ResponseEntity.ok(ApiResponse.ok(Map.of("saved", saved, "cancelled", cancelled)));
-        } catch (AiStateUnavailableException ex) {
-            log.warn("feedback session state unavailable sessionId={}", input.sessionId(), ex);
-            return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
-        }
-    }
-
-    /**
-     * 写后复检：销毁已开始或锚点已消失 ⇒ 精确删除本会话反馈键，并按 410/400 返回；
-     * 检查或清理不可知 ⇒ 503（不得假成功）。
-     */
-    private ResponseEntity<?> feedbackPostWriteRejection(String sessionId, TenantUser identity) {
-        boolean armed;
-        try {
-            armed = this.sessionPurgeGuard != null
-                    && this.sessionPurgeGuard.isArmed(sessionId, identity.tenantId(), identity.userId());
-        } catch (AiStateUnavailableException ex) {
-            log.warn("feedback purge guard unavailable after write sessionId={}", sessionId, ex);
-            return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
-        }
-        boolean anchored;
-        try {
-            anchored = this.aiSessionService.anchorExists(sessionId, identity.tenantId(), identity.userId());
-        } catch (AiStateUnavailableException ex) {
-            log.warn("feedback session anchor check unavailable after write sessionId={}", sessionId, ex);
-            return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
-        }
-        if (!armed && anchored) {
-            return null;
-        }
-        try {
-            this.feedbackStore.deleteSession(sessionId, identity.tenantId(), identity.userId());
-        } catch (AiStateUnavailableException ex) {
-            log.warn("feedback cleanup after session purge unavailable sessionId={}", sessionId, ex);
-            return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
-        }
-        return armed ? json(HttpStatus.GONE, sessionPurged(sessionId)) : feedbackMissingSession();
-    }
-
-    private ResponseEntity<?> feedbackMissingSession() {
-        return json(HttpStatus.BAD_REQUEST,
-                errorBody(ErrorCodes.BAD_REQUEST, "会话不存在或已过期，反馈未保存"));
-    }
-
-    private static String safeFeedbackExcerpt(String excerpt) {
-        if (excerpt == null) {
-            return null;
-        }
-        String safe = ExcerptGuard.isSensitive(excerpt) ? "[已隐去]" : excerpt;
-        return StringUtils.left(safe, 200);
-    }
-
-    private static FeedbackInput feedbackInput(Map<String, Object> body) {
-        Object ratingRaw = body.get("rating");
-        Integer rating = ratingOf(ratingRaw);
-        return new FeedbackInput(stringOf(body.get("messageId")), stringOf(body.get("sessionId")), rating,
-                stringOf(body.get("reason")), stringOf(body.get("excerpt")));
-    }
-
-    /**
-     * rating 的严格整数解析：只接受数学精确整数（{@code 1.0} 视为 {@code 1}）。
-     *
-     * <p>小数（{@code 1.9} / {@code -0.9}）、布尔、超出 int 范围一律返回 {@code null}，由调用方
-     * 以 400 拒绝；禁止先 {@code intValue()} 截断再校验 —— 那会把 {@code 1.9} 当成赞、
-     * 把 {@code -0.9} 当成"取消"而误删已有反馈。
-     */
-    private static Integer ratingOf(Object raw) {
-        if (!(raw instanceof Number number)) {
-            return null;
-        }
-        try {
-            return new BigDecimal(number.toString()).intValueExact();
-        } catch (NumberFormatException | ArithmeticException ex) {
-            log.warn("feedback rating is not an exact integer; rejecting value", ex);
-            return null;
-        }
-    }
-
-    private record FeedbackInput(String messageId, String sessionId, Integer rating, String reason, String excerpt) {
-    }
-
-    private static String stringOf(Object value) {
-        return StringUtils.trimToNull(Objects.toString(value, null));
     }
 
 }

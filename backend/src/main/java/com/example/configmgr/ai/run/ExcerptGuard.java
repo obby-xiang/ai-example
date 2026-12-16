@@ -1,4 +1,4 @@
-package com.example.configmgr.ai.feedback;
+package com.example.configmgr.ai.run;
 
 import org.apache.commons.lang3.StringUtils;
 
@@ -8,9 +8,8 @@ import java.util.regex.Pattern;
 /**
  * 高置信凭据判定：命中时由调用方决定整条替换文本，本类只回答"是否敏感"。
  *
- * <p>当前消费者：{@code AiController} 的反馈归档（{@code excerpt} 命中后存 {@code [已隐去]}）
- * 与 {@code ResilientChatService} 的日志正文脱敏（命中后整段隐去、只留原文字符数）。本类不产出
- * 掩码文本、不记规则 id、不写台账。
+ * <p>当前消费者：{@code ResilientChatService} 的日志正文脱敏（命中后整段隐去、只留原文字符数）。
+ * 本类不产出掩码文本、不记规则 id、不写台账。
  *
  * <p>规则字面量按 {@code scripts/githooks/scan-lib.sh} 的"扫描器不自报"纪律拼接构造。
  */

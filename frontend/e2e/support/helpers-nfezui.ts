@@ -1,12 +1,12 @@
 /**
- * NFEZUI 域（N 会话 / F 反馈与消息操作 / E 空态与错误卡 / Z 结果视图 / U 撤销 / I i18n）专用助手。
+ * NFEZUI 域（N 会话 / F 消息操作 / E 空态与错误卡 / Z 结果视图 / U 撤销 / I i18n）专用助手。
  *
  * 只读复用 `support/helpers.ts` 的通用面（API 基址、发消息、等收敛），在它之上补本域需要的能力：
  * 独立端口基下的降级面、会话/镜像键读取、语言切换、通知与错误卡取值。
  * **不改 support/helpers.ts**（同族并行写别的 spec，共享文件只读）。
  */
 import { expect, type APIRequestContext, type Page } from '@playwright/test'
-import { aiRequestOptions, identityFingerprint, pageSessionId } from './ai-identity'
+import { aiRequestOptions, pageSessionId } from './ai-identity'
 
 export const NFEZUI_API = process.env.E2E_API_BASE ?? `http://127.0.0.1:${process.env.E2E_BACKEND_PORT ?? '19130'}`
 export const NFEZUI_DEGRADED_API = process.env.E2E_DEGRADED_API_BASE
@@ -123,29 +123,6 @@ export interface AiHistory {
 
 export async function historyOf(request: APIRequestContext, sid: string): Promise<AiHistory> {
   return apiGet<AiHistory>(request, `/api/ai/history/${encodeURIComponent(sid)}`)
-}
-
-/**
- * 对话内反馈 HASH 键（R2：{@code ai:fb:<tenant>:<user>:<sessionId>}，身份段与页面一致）。
- * 只保留对话内 POST；没有列表/GET 面，E2E 直接读该精确键。
- */
-export function feedbackHashKey(sessionId: string): string {
-  return `ai:fb:${identityFingerprint()}:${sessionId}`
-}
-
-export interface FeedbackHashValue {
-  r?: number
-  q?: string | null
-  x?: string | null
-}
-
-/** 读该会话反馈 HASH 的一个 field（不存在返回 null；RESP bulk 原文解析）。 */
-export async function feedbackOf(sessionId: string, messageId: string): Promise<FeedbackHashValue | null> {
-  const reply = (await redisEval(NFEZUI_REDIS_DB, ['HGET', feedbackHashKey(sessionId), messageId])).trim()
-  if (reply === '' || reply === '$-1') return null
-  const sep = reply.indexOf('\r\n')
-  const raw = sep >= 0 ? reply.slice(sep + 2).replace(/\r\n$/, '') : reply
-  return JSON.parse(raw) as FeedbackHashValue
 }
 
 /** 切到英文（真点 `data-test="locale-toggle"`；钮上写的是**目标语言**：未切时显示 EN）。 */

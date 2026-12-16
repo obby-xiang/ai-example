@@ -988,7 +988,6 @@ const browserObservationSource = String.raw`
       actionGroupVisible: visible(meta?.querySelector(':scope > div')),
       actions: {
         copy: copyButtons,
-        feedback: operation('[data-testid^="feedback-up-"],[data-testid^="feedback-down-"]', meta ?? document.createElement('div')),
         edit: operation('[data-testid^="edit-msg-"]', meta ?? document.createElement('div')),
         continueRound: operation('[data-testid="continue-round"]', meta ?? document.createElement('div'))
       }
@@ -1084,7 +1083,6 @@ const browserObservationSource = String.raw`
           stop: operation('[data-testid="stop-btn"]'),
           continueRound: operation('[data-testid="continue-round"]'),
           newChat: operation('[data-testid="new-chat"]'),
-          feedback: operation('[data-testid^="feedback-up-"],[data-testid^="feedback-down-"]'),
           edit: operation('[data-testid^="edit-msg-"]'),
           copy: operation('[data-testid^="copy-msg-"]'),
           gate: operation('[data-testid="gate-actions"] button'),
@@ -2046,7 +2044,6 @@ class CdpPage {
       chat: count('POST', '/api/ai/chat'),
       frontendToolResult: count('POST', '/api/ai/frontend-tool-result'),
       confirm: count('POST', '/api/ai/confirm'),
-      feedback: count('POST', '/api/ai/feedback'),
       events: countPrefix('GET', '/api/ai/events/'),
       resume: this.networkRequests.filter((request) => request.method === 'POST' && request.path.endsWith('/resume')).length
     }
@@ -2248,7 +2245,6 @@ async function recoveryView(browser) {
         actionGroupVisible: visible(meta?.querySelector(':scope > div')),
         actions: {
           copy,
-          feedback: operation('[data-testid^="feedback-up-"],[data-testid^="feedback-down-"]', meta ?? empty),
           edit: operation('[data-testid^="edit-msg-"]', meta ?? empty),
           continueRound: operation('[data-testid="continue-round"]', meta ?? empty)
         }
@@ -2259,7 +2255,6 @@ async function recoveryView(browser) {
       stop: operation('[data-testid="stop-btn"]'),
       continueRound: operation('[data-testid="continue-round"]'),
       newChat: operation('[data-testid="new-chat"]'),
-      feedback: operation('[data-testid^="feedback-up-"],[data-testid^="feedback-down-"]'),
       edit: operation('[data-testid^="edit-msg-"]'),
       copy: operation('[data-testid^="copy-msg-"]'),
       gate: operation('[data-testid="gate-actions"] button'),
@@ -2565,7 +2560,7 @@ async function copyMessageAndAssert(context, phase, messageId, {requiredTitle = 
     if (!clicked) throw error
   }
   await browser.waitFor(`(window.__toolCardRecoveryVerification?.copyCalls ?? []).length > ${before}
-    && document.querySelector('[data-testid="copy-msg-${messageId}"]')?.classList.contains('is-copied')`, 'CLIPBOARD_WRITE_OR_FEEDBACK_MISSING')
+    && document.querySelector('[data-testid="copy-msg-${messageId}"]')?.classList.contains('is-copied')`, 'CLIPBOARD_WRITE_MISSING')
   const copy = await browser.evaluate(`(() => {
     const calls = window.__toolCardRecoveryVerification.copyCalls
     return calls[calls.length - 1]
@@ -3113,13 +3108,13 @@ function assertWriteOperationsDisabled(context, phase, operations, messages = nu
   const enabled = Object.entries(actual).flatMap(([name, entries]) => entries.filter((entry) => !entry.disabled)
     .map((entry) => ({name, testId: entry.testId, visible: entry.visible})))
   context.checks.require(`${phase}.write-operations-disabled`, enabled.length === 0,
-    'new-round and pending business writes are disabled without disabling terminal message copy/feedback', {actual, enabled})
+    'new-round and pending business writes are disabled without disabling terminal message copy/edit', {actual, enabled})
   context.checks.require(`${phase}.send-control-present`, operations.send.length + operations.stop.length > 0,
     'a real send or stop control exists to prove the disabled state', {
       send: operations.send,
       stop: operations.stop
     })
-  // 终态历史消息的“编辑回填”与复制/赞踩同属消息级只读操作（C-146 规格已确认允许）；
+  // 终态历史消息的“编辑回填”与复制同属消息级只读操作（C-146 规格已确认允许）；
   // 只禁止编辑当前未决/未终态消息。
   const pendingIds = new Set((messages ?? []).filter((message) => messagePending(message) || message.done !== true)
     .map((message) => message.id))
@@ -3137,7 +3132,7 @@ function assertWriteOperationsDisabled(context, phase, operations, messages = nu
 }
 
 /**
- * 手动恢复失败态的门禁：只禁"发送/继续/未决业务写"，允许新对话、编辑回填、复制赞踩与只读预览。
+ * 手动恢复失败态的门禁：只禁"发送/继续/未决业务写"，允许新对话、编辑回填、复制与只读预览。
  * 与普通恢复（assertWriteOperationsDisabled）分开，避免把两类规格混成一个断言。
  */
 function assertManualFailureOperations(context, phase, operations) {
@@ -3159,11 +3154,10 @@ function assertManualFailureOperations(context, phase, operations) {
   context.checks.require(`${phase}.manual-edit-enabled`, edit.length > 0 && edit.every((entry) => !entry.disabled),
     'terminal message edit/refill stays enabled during manual failure', edit)
   const copy = operations.copy.filter((entry) => entry.visible)
-  const feedback = operations.feedback.filter((entry) => entry.visible)
-  if (copy.length > 0 || feedback.length > 0) {
-    context.checks.require(`${phase}.manual-copy-feedback-enabled`,
-      [...copy, ...feedback].every((entry) => !entry.disabled),
-      'copy and feedback stay enabled during manual failure', {copy, feedback})
+  if (copy.length > 0) {
+    context.checks.require(`${phase}.manual-copy-enabled`,
+      copy.every((entry) => !entry.disabled),
+      'copy stays enabled during manual failure', {copy})
   }
   const levels = operations.previewLevel.filter((entry) => entry.visible)
   context.checks.require(`${phase}.readonly-preview-level-unrestricted`, levels.every((entry) => !entry.disabled),
@@ -3216,8 +3210,9 @@ function assertMessagePresentation(context, phase, view, mode) {
       context.checks.require(`${id}.user-always-terminal`, message.done === true && !message.streaming
         && dom.waitingCount === 0 && dom.compactingCount === 0 && dom.pulseDotTotal === 0 && !dom.activityTextPresent,
       'user messages never acquire assistant activity state', {message: {done: message.done, streaming: message.streaming}, dom})
-      context.checks.require(`${id}.user-terminal-copy`, dom.timestampCount === 1 && visibleEnabled(dom.actions.copy).length === 1,
-        'terminal user timestamp and copy remain available', dom)
+      context.checks.require(`${id}.user-terminal-copy`, dom.timestampCount === 1 && visibleEnabled(dom.actions.copy).length === 1
+        && visibleEnabled(dom.actions.edit).length === 1,
+        'terminal user timestamp, copy and edit remain available', dom)
       continue
     }
     const pending = messagePending(message)
@@ -3230,18 +3225,18 @@ function assertMessagePresentation(context, phase, view, mode) {
         && dom.copyHintCount === 0 && !dom.copySuccess,
       expectedActivity,
       {mode, pending, done: message.done, activity, dom})
-      const actions = [...dom.actions.copy, ...dom.actions.feedback, ...dom.actions.edit, ...dom.actions.continueRound]
+      const actions = [...dom.actions.copy, ...dom.actions.edit, ...dom.actions.continueRound]
       context.checks.require(`${id}.nonterminal-message-actions-hidden`, !dom.actionGroupVisible
         && actions.every((entry) => !entry.visible),
-      'the entire message action group is hidden; no copy or feedback click is attempted', {actionGroupVisible: dom.actionGroupVisible, actions})
+      'the entire message action group is hidden; no copy/edit/continue click is attempted', {actionGroupVisible: dom.actionGroupVisible, actions})
       continue
     }
     context.checks.require(`${id}.terminal-no-activity`, dom.waitingCount === 0 && dom.compactingCount === 0
       && dom.pulseDotTotal === 0 && !dom.activityTextPresent,
     'terminal assistant has no working/waiting/compacting indicator', dom)
     context.checks.require(`${id}.terminal-actions-normal`, dom.timestampCount === 1 && dom.actionGroupVisible
-      && visibleEnabled(dom.actions.copy).length === 1 && visibleEnabled(dom.actions.feedback).length === 2,
-    'terminal assistant timestamp, copy and both feedback actions remain enabled during unrelated recovery', dom)
+      && visibleEnabled(dom.actions.copy).length === 1,
+    'terminal assistant timestamp and copy remain enabled during unrelated recovery', dom)
   }
 }
 
@@ -3719,15 +3714,14 @@ async function runHitlRecoveryGate(context) {
   checks.require('refresh-1.decided-receipts-unchanged', messageContentSignatureDroppingEmptyText(await browser.snapshot()) === initialSignature,
     initialSignature, canonicalJson(messageContentSignature(await browser.snapshot())))
   const hitlSettled = browser.requestCounts()
-  // 恢复重载 + refresh-1 各重挂一次活流（GET /events/）是必需动作；chat/confirm/feedback/resume 与工具回灌严格不变。
+  // 恢复重载 + refresh-1 各重挂一次活流（GET /events/）是必需动作；chat/confirm/resume 与工具回灌严格不变。
   checks.require('refresh.no-repeat-side-effect-requests',
     hitlSettled.chat === requestBaseline.chat
       && hitlSettled.frontendToolResult === requestBaseline.frontendToolResult
       && hitlSettled.confirm === requestBaseline.confirm
-      && hitlSettled.feedback === requestBaseline.feedback
       && hitlSettled.resume === requestBaseline.resume
       && hitlSettled.events <= requestBaseline.events + 2,
-  'two recovery reloads add no chat/confirm/feedback/resume or tool re-submit; each may reattach the live stream once', {
+  'two recovery reloads add no chat/confirm/resume or tool re-submit; each may reattach the live stream once', {
     baseline: requestBaseline,
     after: hitlSettled
   })
@@ -3766,7 +3760,7 @@ async function runStreamRecoveryRefresh(context) {
   const recovered = await recoveryPhaseEvidence(context)
   await assertTerminalRecoveryComplete(context, 'recovered-terminal', recovered.historyEvidence, recovered.business)
   // 恢复中重连活流（GET /api/ai/events/<runId>）是恢复本身的前置动作，不属于刷新副作用；
-  // 副作用基线取“恢复已终态”之后，仍要求 refresh-1 不新增任何 chat/confirm/feedback/events/resume。
+  // 副作用基线取“恢复已终态”之后，仍要求 refresh-1 不新增任何 chat/confirm/events/resume。
   const settledBaseline = browser.requestCounts()
 
   browser.setPhase('refresh-1')
@@ -3782,26 +3776,6 @@ async function runStreamRecoveryRefresh(context) {
     settledBaseline, browser.requestCounts())
   checks.require('refresh.business-stable', refreshed.business.fingerprint === context.businessAfterFixture.fingerprint,
     context.businessAfterFixture.fingerprint, refreshed.business.fingerprint)
-}
-
-async function exerciseTerminalFeedback(context, phase, messageId) {
-  const {browser, checks} = context
-  const before = browser.requestCounts().feedback
-  await browser.click(`[data-testid="feedback-up-${messageId}"]`)
-  await browser.waitFor(`document.querySelector('[data-testid="feedback-up-${messageId}"]')?.getAttribute('aria-pressed') === 'true'`,
-    'TERMINAL_FEEDBACK_UP_NOT_ACCEPTED')
-  await browser.click(`[data-testid="feedback-down-${messageId}"]`)
-  await browser.waitFor(`document.querySelector('[data-testid="feedback-down-${messageId}"]')?.getAttribute('aria-pressed') === 'true'
-    && document.querySelector('[data-testid="feedback-up-${messageId}"]')?.getAttribute('aria-pressed') === 'false'`,
-  'TERMINAL_FEEDBACK_DOWN_NOT_ACCEPTED')
-  await browser.click(`[data-testid="feedback-down-${messageId}"]`)
-  await browser.waitFor(`document.querySelector('[data-testid="feedback-down-${messageId}"]')?.getAttribute('aria-pressed') === 'false'`,
-    'TERMINAL_FEEDBACK_CLEAR_NOT_ACCEPTED')
-  checks.require(`${phase}.terminal-feedback-real-requests`, browser.requestCounts().feedback === before + 3,
-    'up/down/clear feedback each issues one real request while another round is recovering', {
-      before,
-      after: browser.requestCounts().feedback
-    })
 }
 
 async function runMixedMessagesRecovery(context) {
@@ -3852,7 +3826,6 @@ async function runMixedMessagesRecovery(context) {
   await browser.reload({waitForHistory: false})
   const restoring = await recoveryPhaseEvidence(context)
   await assertRestoringGate(context, 'restore-mixed', restoring.historyEvidence, restoring.business)
-  await exerciseTerminalFeedback(context, 'restore-mixed', historical.id)
   await browser.setHistoryFault('off')
   const network = await browser.waitForHistoryPhase('restore-mixed', {minimumFaultCount: 1, minimumSuccessCount: 1})
   await context.evidence.json('history-network-restore-mixed.json', network)
@@ -3864,17 +3837,16 @@ async function runMixedMessagesRecovery(context) {
   await assertPendingRecoveryComplete(context, 'recovered-mixed', recovered.historyEvidence, recovered.business)
   checks.require('recovered-mixed.per-message-content-and-receipts-stable', messageContentSignatureDroppingEmptyText(await browser.snapshot()) === initialSignature,
     initialSignature, canonicalJson(messageContentSignature(await browser.snapshot())))
-  const expectedRequests = {...requestBaseline, feedback: requestBaseline.feedback + 3}
+  const expectedRequests = {...requestBaseline}
   const mixedSettled = browser.requestCounts()
-  // 恢复重载会重挂一次活流；除 events 外，只允许终态助手的 3 次反馈请求增加。
-  checks.require('recovered-mixed.only-terminal-feedback-added',
+  // 恢复重载只允许一次活流重挂；chat/confirm/resume 与工具回灌严格不变。
+  checks.require('recovered-mixed.only-live-stream-reattach-added',
     mixedSettled.chat === expectedRequests.chat
       && mixedSettled.frontendToolResult === expectedRequests.frontendToolResult
       && mixedSettled.confirm === expectedRequests.confirm
-      && mixedSettled.feedback === expectedRequests.feedback
       && mixedSettled.resume === expectedRequests.resume
       && mixedSettled.events <= expectedRequests.events + 1,
-  'recovery adds only the three terminal-feedback requests plus one live-stream reattach', {
+  'recovery adds only one live-stream reattach', {
     expected: expectedRequests,
     after: mixedSettled
   })
@@ -3890,10 +3862,9 @@ async function runMixedMessagesRecovery(context) {
     mixedRefreshCounts.chat === expectedRequests.chat
       && mixedRefreshCounts.frontendToolResult === expectedRequests.frontendToolResult
       && mixedRefreshCounts.confirm === expectedRequests.confirm
-      && mixedRefreshCounts.feedback === expectedRequests.feedback
       && mixedRefreshCounts.resume === expectedRequests.resume
       && mixedRefreshCounts.events <= expectedRequests.events + 2,
-  'two recovery reloads add no chat/confirm/feedback/resume or tool re-submit; each may reattach the live stream once', {
+  'two recovery reloads add no chat/confirm/resume or tool re-submit; each may reattach the live stream once', {
     expected: expectedRequests,
     after: mixedRefreshCounts
   })
@@ -4318,7 +4289,7 @@ async function runStreamHistoryRace(context) {
   })
   await context.evidence.json('stream-history-race.json', {variant: config.variant, mirror, held, historyNetwork, runCurrentNetwork})
   // 连续两刷按“内容/顺序/状态/卡片”幂等核对；parts.seq 是恢复重投影元数据，仅留证不比断言。
-  // 副作用基线取“本轮流程（含必需的表单提交）完成后”，仍要求两刷不新增 chat/confirm/feedback/events/resume。
+  // 副作用基线取“本轮流程（含必需的表单提交）完成后”，仍要求两刷不新增 chat/confirm/events/resume。
   const refreshBaseline = browser.requestCounts()
   const finalSignature = recoveryFactsSignatureWithoutSeq(recovered)
   const finalSeq = canonicalJson(recovered.messages.map((message) => message.parts.map((part) => part.seq ?? null)))
@@ -4585,15 +4556,14 @@ async function runFormQueueRecovery(context) {
   }
   const settledCounts = browser.requestCounts()
   // 挂起轮在每次刷新时必须重挂活流（GET /events/）—— 每次刷新至多一次，不算重复副作用；
-  // chat/confirm/feedback/resume 与前端工具回灌必须完全不变。
+  // chat/confirm/resume 与前端工具回灌必须完全不变。
   checks.require('form-queue.no-repeat-side-effects',
     settledCounts.chat === requestBaseline.chat
       && settledCounts.frontendToolResult === requestBaseline.frontendToolResult
       && settledCounts.confirm === requestBaseline.confirm
-      && settledCounts.feedback === requestBaseline.feedback
       && settledCounts.resume === requestBaseline.resume
       && settledCounts.events <= requestBaseline.events + 2,
-  'two refreshes add no chat/confirm/feedback/resume or tool re-submit; each refresh may reattach the live stream once', {
+  'two refreshes add no chat/confirm/resume or tool re-submit; each refresh may reattach the live stream once', {
     baseline: requestBaseline,
     after: settledCounts
   })

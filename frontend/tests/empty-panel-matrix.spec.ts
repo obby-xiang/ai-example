@@ -28,7 +28,6 @@ const api = vi.hoisted(() => ({
   cancel: vi.fn(),
   deleteHistory: vi.fn(),
   confirm: vi.fn(),
-  feedbackSubmit: vi.fn()
 }))
 
 vi.mock('@/api/ai', () => ({ aiApi: api }))
@@ -105,7 +104,6 @@ beforeEach(() => {
   api.cancel.mockResolvedValue({ cancelled: true })
   api.deleteHistory.mockResolvedValue({})
   api.confirm.mockResolvedValue(undefined)
-  api.feedbackSubmit.mockResolvedValue({ saved: true })
   const workspace = useWorkspaceStore()
   workspace.page = 'tasks'
   workspace.pageId = 'tasks'

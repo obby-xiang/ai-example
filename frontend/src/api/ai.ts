@@ -266,7 +266,6 @@ export const aiApi = {
     health,
     runsCurrent,
     resumeRun,
-    feedbackSubmit,
     sessionStatus
 }
 
@@ -290,19 +289,4 @@ export function sessionStatus(sessionId: string): Promise<SessionStatus | 'UNKNO
         }
         return 'UNKNOWN'
     })
-}
-
-/** R-163 T5：赞踩上报（rating ∈ 1/-1/0，0=取消；后端幂等 upsert）。 */
-export interface AiFeedbackRequest {
-    messageId: string
-    sessionId: string
-    rating: 1 | -1 | 0
-    reason?: string
-    /** 被评价消息正文前 200 字符快照（人工复盘可读摘要）。 */
-    excerpt?: string
-}
-
-/** POST /api/ai/feedback（幂等 upsert；message_id 唯一）。 */
-export function feedbackSubmit(request: AiFeedbackRequest): Promise<{ saved: boolean; cancelled: boolean }> {
-    return post<{ saved: boolean; cancelled: boolean }>('/ai/feedback', request)
 }

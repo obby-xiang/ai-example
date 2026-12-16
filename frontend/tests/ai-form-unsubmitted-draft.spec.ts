@@ -15,7 +15,6 @@ vi.mock('@/api/ai', () => ({
     chat: vi.fn(),
     frontendToolResult: vi.fn(),
     confirm: vi.fn(),
-    feedbackSubmit: vi.fn(),
     cancel: vi.fn()
   }
 }))
@@ -152,20 +151,15 @@ describe('2026-12-08 · 过期后继续会话操作拦截', () => {
   })
 })
 
-describe('2026-12-08 · 过期后确认/赞踩拦截', () => {
-  it('过期后确认门与赞踩入口被统一拦截', async () => {
+describe('2026-12-08 · 过期后确认拦截', () => {
+  it('过期后确认门被统一拦截', async () => {
     const { useAiStore } = await import('@/stores/ai')
-    const { aiApi } = await import('@/api/ai')
     const store = useAiStore()
     store.sessionId = '7001'
     store.sessionExpiryState = 'expired'
 
     await store.confirm(true)
     expect(store.noticeCode).toBe('ai.notice.sessionExpired')
-
-    const result = await store.submitFeedback('m-1', 1)
-    expect(result).toBe(false)
-    expect(aiApi.feedbackSubmit).not.toHaveBeenCalled()
   })
 })
 

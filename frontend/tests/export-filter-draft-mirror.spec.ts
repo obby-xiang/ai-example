@@ -17,7 +17,6 @@ const api = vi.hoisted(() => ({
   reattachRun: vi.fn(),
   frontendToolResult: vi.fn(),
   chat: vi.fn(),
-  feedbackSubmit: vi.fn(),
   confirm: vi.fn(),
   cancel: vi.fn(),
   deleteHistory: vi.fn()

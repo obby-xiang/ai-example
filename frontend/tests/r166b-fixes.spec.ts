@@ -46,7 +46,6 @@ const api = vi.hoisted(() => ({
   cancel: vi.fn(),
   deleteHistory: vi.fn(),
   frontendToolResult: vi.fn(),
-  feedbackSubmit: vi.fn(),
   confirm: vi.fn()
 }))
 
@@ -114,7 +113,6 @@ beforeEach(() => {
   api.cancel.mockReset()
   api.deleteHistory.mockReset()
   api.frontendToolResult.mockReset()
-  api.feedbackSubmit.mockReset()
   api.confirm.mockReset()
   api.history.mockResolvedValue({ sessionId: 'x', count: 0, messages: [] })
   api.runsCurrent.mockResolvedValue({

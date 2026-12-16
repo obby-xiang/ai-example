@@ -10,7 +10,6 @@ import com.example.configmgr.ai.context.ContextEstimator;
 import com.example.configmgr.ai.context.ContextMeter;
 import com.example.configmgr.ai.context.ContextState;
 import com.example.configmgr.ai.context.MemoryWindow;
-import com.example.configmgr.ai.feedback.ExcerptGuard;
 import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.gate.SpToolCallingManager;
 import com.example.configmgr.ai.history.ConversationTranscriptStore;
@@ -6570,7 +6569,7 @@ public class ResilientChatService {
      * 只有这里能看清（400 的 body 才是证据）。
      *
      * <p><b>N2 日志正文收敛</b>：body 只经 {@link #loggableBody(String)} 一个点落地，HTTP 状态
-     * 始终保留；命中 {@link ExcerptGuard#sensitive(String)} 时整段隐去（只留字符数），否则折成
+     * 始终保留；命中 {@link ExcerptGuard#isSensitive(String)} 时整段隐去（只留字符数），否则折成
      * 单行并限长 {@value #LOG_BODY_MAX_CHARS} 字符。失败日志与重试日志共用本方法的产物。
      */
     private String describeForLog(Throwable error) {

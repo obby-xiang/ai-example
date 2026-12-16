@@ -267,21 +267,6 @@ public class AiSessionService {
     }
 
     /**
-     * 严格会话锚点存在判断（R2 反馈防孤儿）：<b>只读、不续期</b>，Redis 异常向外抛，不吞成 false。
-     *
-     * <p>与 {@link #exists(String)} 的区别：后者会先续期并把任何异常归为 false，无法区分"不存在"
-     * 与"Redis 不可知"；需要 fail-closed 的写入口（反馈 POST）只能用本方法。
-     */
-    public boolean anchorExists(String sessionId, long tenantId, long userId) {
-        requireValidSessionId(sessionId);
-        try {
-            return BooleanUtils.isTrue(this.redis.hasKey(keyFor(sessionId, tenantId, userId)));
-        } catch (RuntimeException ex) {
-            throw new AiStateUnavailableException("Failed to read session anchor", ex);
-        }
-    }
-
-    /**
      * 只读会话状态投影（{@code GET /api/ai/session/{sessionId}/status} 的唯一实现点）。
      *
      * <p>

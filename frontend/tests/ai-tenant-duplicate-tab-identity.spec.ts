@@ -29,7 +29,6 @@ const api = vi.hoisted(() => ({
   deleteHistory: vi.fn(),
   frontendToolResult: vi.fn(),
   confirm: vi.fn(),
-  feedbackSubmit: vi.fn()
 }))
 
 vi.mock('@/api/ai', () => ({ aiApi: api }))
@@ -81,7 +80,6 @@ beforeEach(() => {
   })
   api.deleteHistory.mockResolvedValue({})
   api.cancel.mockResolvedValue({})
-  api.feedbackSubmit.mockResolvedValue({ saved: true, cancelled: false })
 })
 
 afterEach(() => {

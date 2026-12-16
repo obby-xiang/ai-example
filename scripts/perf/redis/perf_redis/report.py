@@ -126,20 +126,6 @@ def cleanup_rows(result: Dict[str, object]) -> List[Dict[str, object]]:
                       % (item.get("planned"), item.get("deleted"), item.get("checked"),
                          item.get("remaining"), item.get("unknown")),
         })
-    for item in result.get("feedback", []) or []:
-        if "ok" in item:
-            status = "pass" if item.get("ok") else "fail"
-            detail = "http=%s %s" % (item.get("status"), item.get("error") or "")
-        else:
-            status = "info"
-            detail = "dry-run: only feedback rows pending cancellation are listed"
-        rows.append({
-            "kind": "feedback",
-            "key": item.get("message_id"),
-            "action": "cancel",
-            "status": status,
-            "detail": detail,
-        })
     if result.get("executed"):
         for item in result.get("remaining", {}).get("exact", []) or []:
             rows.append({

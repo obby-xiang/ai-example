@@ -368,7 +368,6 @@ def load(env: Optional[Dict[str, str]] = None) -> Config:
         "transcript_large": _int(source, "PERF_TRANSCRIPT_LARGE", 5000, errors, 0),
         "memory_small": _int(source, "PERF_MEMORY_SMALL", 24, errors, 0),
         "memory_large": _int(source, "PERF_MEMORY_LARGE", 400, errors, 0),
-        "feedback_rows": _int(source, "PERF_FEEDBACK_ROWS", 2, errors, 0),
     }
     for name, value in cfg.sizes.items():
         if name.startswith("bg_") and value > 5000000:

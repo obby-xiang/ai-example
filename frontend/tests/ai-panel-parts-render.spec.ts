@@ -12,7 +12,7 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import type { ActiveGenerativeForm, AiHistoryMessage, ChatMessage, MessagePart, PendingToolCall, ToolPart } from '@/types/ai'
+import type { ActiveGenerativeForm, ChatMessage, MessagePart, PendingToolCall, ToolPart } from '@/types/ai'
 import type { FormSpec } from '@/types/form-schema'
 import { useAiStore } from '@/stores/ai'
 import { installIdentityFixture } from './ai-identity-fixture'
@@ -26,7 +26,6 @@ const api = vi.hoisted(() => ({
   frontendToolResult: vi.fn(),
   reattachRun: vi.fn(),
   chat: vi.fn(),
-  feedbackSubmit: vi.fn(),
   confirm: vi.fn()
 }))
 
@@ -82,10 +81,8 @@ beforeEach(() => {
   api.history.mockReset()
   api.runsCurrent.mockReset()
   api.reattachRun.mockReset()
-  api.feedbackSubmit.mockReset()
   api.confirm.mockReset()
   api.confirm.mockResolvedValue(undefined)
-  api.feedbackSubmit.mockResolvedValue({ saved: true, cancelled: false })
   api.health.mockResolvedValue({ available: true, code: 'OK', model: 'm', baseUrl: 'b', memoryBackend: 'redis', sessionTtl: '1h', frontendToolTimeoutSeconds: 120, suspendPoolSize: 4, activeSuspendGates: 0, heldSessions: 0, sessionLockRenewals: 0, resumeOnStartup: false, instanceId: 'i', checkedAt: '2026-01-01T00:00:00Z' })
   installIdentityFixture()
 })
@@ -3194,9 +3191,9 @@ describe('R-162：元信息行紧邻布局 + 渐进时间格式', () => {
 
 /**
  * R-163（AI 对话体验专项，K2.8 施工）：T1 Markdown 唯一链路 + XSS 白名单 + 流式围栏降级 +
- * mermaid 占位 / T0+T2 工具摘要映射 / T3 赞踩本地态 / T4 编辑确认 + 继续按钮。
+ * mermaid 占位 / T0+T2 工具摘要映射 / T3 操作行共享按钮样式 / T4 编辑确认 + 继续按钮。
  */
-describe('R-163：Markdown 正文链路 / 白名单 / 工具摘要 / 赞踩 / 编辑确认 / 继续', () => {
+describe('R-163：Markdown 正文链路 / 白名单 / 工具摘要 / 编辑确认 / 继续', () => {
   /** el-input 桩保留（R-165 S3a 后 AiPanel 内已零命中，仅防回退）。 */
   const stubsWithInput = {
     ...stubs,
@@ -3356,310 +3353,12 @@ describe('R-163：Markdown 正文链路 / 白名单 / 工具摘要 / 赞踩 / �
     wrapper.unmount()
   })
 
-  it('T3：赞踩本地态 —— 选中互斥、再点取消、上报 rating 序列（1 → -1 → 0）', async () => {
-    const msg = buildMessage([{ kind: 'text', seg: 0, text: '回答', streaming: false }])
-    msg.id = 'a-fb'
-    const wrapper = await mountPanel([msg])
-    const up = wrapper.find('[data-testid="feedback-up-a-fb"]')
-    const down = wrapper.find('[data-testid="feedback-down-a-fb"]')
-    expect(up.exists()).toBe(true)
-    expect(down.exists()).toBe(true)
-    await up.trigger('click')
-    expect(up.attributes('aria-pressed')).toBe('true')
-    // R-165 S1：选中态 = 赞蓝族（text #2563eb + bg #eff4ff），且不挂 hover:* —— 悬停不回退成灰字灰底
-    expect(up.classes()).toEqual(expect.arrayContaining(['is-on', 'text-[#2563eb]', 'bg-[#eff4ff]']))
-    expect(up.classes()).not.toContain('hover:bg-[#eaecf0]')
-    expect(api.feedbackSubmit).toHaveBeenLastCalledWith(expect.objectContaining({ messageId: 'a-fb', rating: 1 }))
-    // 互斥：赞后点踩 ⇒ 踩选中、赞取消（rating -1）
-    await down.trigger('click')
-    expect(down.attributes('aria-pressed')).toBe('true')
-    expect(down.classes()).toEqual(expect.arrayContaining(['is-on', 'text-[#c0392b]', 'bg-[#fdf1ef]'])) // 踩红族保留
-    expect(up.attributes('aria-pressed')).toBe('false')
-    expect(api.feedbackSubmit).toHaveBeenLastCalledWith(expect.objectContaining({ rating: -1 }))
-    // 再点踩 ⇒ 取消（rating 0）
-    await down.trigger('click')
-    expect(down.attributes('aria-pressed')).toBe('false')
-    expect(api.feedbackSubmit).toHaveBeenLastCalledWith(expect.objectContaining({ rating: 0 }))
-    wrapper.unmount()
-  })
-
-  it('T3（L-80）：上报失败 ⇒ 回退本地选中态、缓存不残留且没有评价失败提示', async () => {
-    api.feedbackSubmit.mockRejectedValueOnce(new Error('network down'))
-    const msg = buildMessage([{ kind: 'text', seg: 0, text: '回答', streaming: false }])
-    msg.id = 'a-fb-fail'
-    const wrapper = await mountPanel([msg])
-    const up = wrapper.find('[data-testid="feedback-up-a-fb-fail"]')
-    await up.trigger('click')
-    await flushPromises()
-    // ① 回退：服务端没有记录，按钮不能停在"已选中"（否则用户以为赞过了）
-    expect(up.attributes('aria-pressed')).toBe('false')
-    // ② 缓存不残留：失败后点击生成的选中值不得留在本会话的页签缓存里
-    const cachedIds = Object.keys(sessionStorage)
-      .filter((key) => key.startsWith('ai-feedback:'))
-      .flatMap((key) => Object.keys(JSON.parse(sessionStorage.getItem(key) ?? '{}') as Record<string, unknown>))
-    expect(cachedIds).not.toContain('a-fb-fail')
-    // ③ 不提示：评价失败静默回退，不打断对话主链
-    expect(wrapper.find('[data-testid="notice-bar"]').exists()).toBe(false)
-    wrapper.unmount()
-  })
-
-  it('刷新缓存恢复：同身份同会话立即恢复赞与取消 0，切换会话/身份不继承', async () => {
-    const store = useAiStore()
-    const originalSession = store.sessionId
-    const originalIdentity = store.identity === null ? null : { ...store.identity }
-    const first = buildMessage([{ kind: 'text', seg: 0, text: '缓存回答', streaming: false }])
-    first.id = 'a-fb-cache'
-    const wrapper = await mountPanel([first])
-    const upOf = (target: Awaited<ReturnType<typeof mountPanel>>) => target.find('[data-testid="feedback-up-a-fb-cache"]')
-    await upOf(wrapper).trigger('click')
-    await flushPromises()
-    expect(upOf(wrapper).attributes('aria-pressed')).toBe('true')
-    wrapper.unmount()
-
-    // 历史尚未返回：重挂的消息没有 feedback 基线，赞仍要立即恢复
-    const reloaded = buildMessage([{ kind: 'text', seg: 0, text: '缓存回答', streaming: false }])
-    reloaded.id = 'a-fb-cache'
-    const remounted = await mountPanel([reloaded])
-    expect(upOf(remounted).attributes('aria-pressed')).toBe('true')
-
-    // 切换会话：另一个会话不得继承本会话的选中态
-    store.sessionId = '7002'
-    await flushPromises()
-    expect(upOf(remounted).attributes('aria-pressed')).toBe('false')
-
-    // 回到原会话：该会话自己的缓存仍在
-    store.sessionId = originalSession
-    await flushPromises()
-    expect(upOf(remounted).attributes('aria-pressed')).toBe('true')
-
-    // 切换字符串身份：同会话号也不得继承另一身份自己的缓存
-    store.identity = { tenantId: '8', userId: '72' }
-    await flushPromises()
-    expect(upOf(remounted).attributes('aria-pressed')).toBe('false')
-    store.identity = originalIdentity
-    await flushPromises()
-    expect(upOf(remounted).attributes('aria-pressed')).toBe('true')
-
-    // 取消（0）同样落缓存：重挂消息带 feedback=1 历史基线，0 仍要压住旧赞
-    await upOf(remounted).trigger('click')
-    await flushPromises()
-    expect(upOf(remounted).attributes('aria-pressed')).toBe('false')
-    remounted.unmount()
-    const afterCancel = buildMessage([{ kind: 'text', seg: 0, text: '缓存回答', streaming: false }])
-    afterCancel.id = 'a-fb-cache'
-    afterCancel.feedback = 1
-    const third = await mountPanel([afterCancel])
-    expect(upOf(third).attributes('aria-pressed')).toBe('false')
-  })
-
-  it('失败回滚只撤销本次操作：同消息连点、跨消息并发、切会话后失败都不覆盖现场', async () => {
-    const store = useAiStore()
-    const originalSession = store.sessionId
-    const originalIdentity = store.identity === null ? null : { ...store.identity }
-    const deferred = () => {
-      let resolve!: (value: { saved: boolean; cancelled: boolean }) => void
-      let reject!: (reason: unknown) => void
-      const promise = new Promise<{ saved: boolean; cancelled: boolean }>((res, rej) => {
-        resolve = res
-        reject = rej
-      })
-      return { promise, resolve, reject }
-    }
-    const cacheOf = (sessionId: string): Record<string, unknown> => {
-      if (originalIdentity === null) {
-        return {}
-      }
-      const raw = sessionStorage.getItem(
-        `ai-feedback:${String(originalIdentity.tenantId)}:${String(originalIdentity.userId)}:${sessionId}`
-      )
-      return raw === null ? {} : JSON.parse(raw) as Record<string, unknown>
-    }
-    const msgA = buildMessage([{ kind: 'text', seg: 0, text: '并发回答 A', streaming: false }])
-    msgA.id = 'a-fb-race-a'
-    const msgB = buildMessage([{ kind: 'text', seg: 0, text: '并发回答 B', streaming: false }])
-    msgB.id = 'a-fb-race-b'
-    const wrapper = await mountPanel([msgA, msgB])
-    const upA = () => wrapper.find('[data-testid="feedback-up-a-fb-race-a"]')
-    const downA = () => wrapper.find('[data-testid="feedback-down-a-fb-race-a"]')
-    const upB = () => wrapper.find('[data-testid="feedback-up-a-fb-race-b"]')
-
-    // ① 同一消息连续点击：先发的请求失败不得撤销后来的点击结果
-    const firstA = deferred()
-    api.feedbackSubmit.mockReturnValueOnce(firstA.promise)
-    await upA().trigger('click')
-    const secondA = deferred()
-    api.feedbackSubmit.mockReturnValueOnce(secondA.promise)
-    await downA().trigger('click')
-    expect(downA().attributes('aria-pressed')).toBe('true')
-    firstA.reject(new Error('first down'))
-    await flushPromises()
-    expect(downA().attributes('aria-pressed')).toBe('true')
-    expect(upA().attributes('aria-pressed')).toBe('false')
-    expect(cacheOf(originalSession)['a-fb-race-a']).toBe(-1)
-    secondA.resolve({ saved: true, cancelled: false })
-    await flushPromises()
-
-    // ② 不同消息并发：B 失败只回滚 B，A 的选中与缓存保持
-    const pendingB = deferred()
-    api.feedbackSubmit.mockReturnValueOnce(pendingB.promise)
-    await upB().trigger('click')
-    const pendingA = deferred()
-    api.feedbackSubmit.mockReturnValueOnce(pendingA.promise)
-    await upA().trigger('click')
-    expect(upA().attributes('aria-pressed')).toBe('true')
-    pendingB.reject(new Error('b down'))
-    await flushPromises()
-    expect(upB().attributes('aria-pressed')).toBe('false')
-    expect(upA().attributes('aria-pressed')).toBe('true')
-    expect(cacheOf(originalSession)['a-fb-race-b']).toBeUndefined()
-    expect(cacheOf(originalSession)['a-fb-race-a']).toBe(1)
-    pendingA.resolve({ saved: true, cancelled: false })
-    await flushPromises()
-
-    // ③ 同消息 1→0→1：第一次迟到失败不得把第三次的新值回滚掉
-    const tri1 = deferred()
-    api.feedbackSubmit.mockReturnValueOnce(tri1.promise)
-    await upB().trigger('click')
-    const tri2 = deferred()
-    api.feedbackSubmit.mockReturnValueOnce(tri2.promise)
-    await upB().trigger('click')
-    const tri3 = deferred()
-    api.feedbackSubmit.mockReturnValueOnce(tri3.promise)
-    await upB().trigger('click')
-    expect(upB().attributes('aria-pressed')).toBe('true')
-    tri1.reject(new Error('tri 1 down'))
-    await flushPromises()
-    expect(upB().attributes('aria-pressed')).toBe('true')
-    expect(cacheOf(originalSession)['a-fb-race-b']).toBe(1)
-    tri2.reject(new Error('tri 2 down'))
-    await flushPromises()
-    expect(upB().attributes('aria-pressed')).toBe('true')
-    expect(cacheOf(originalSession)['a-fb-race-b']).toBe(1)
-    tri3.reject(new Error('tri 3 down'))
-    await flushPromises()
-    expect(upB().attributes('aria-pressed')).toBe('false')
-    expect(cacheOf(originalSession)['a-fb-race-b']).toBe(0)
-
-    // ④ 回包期间切到 T 并对同键点击，再切回 S：S 的失败仍要回滚 S 现场，T 的同键点击不干扰
-    const pendingS = deferred()
-    api.feedbackSubmit.mockReturnValueOnce(pendingS.promise)
-    await downA().trigger('click')
-    expect(cacheOf(originalSession)['a-fb-race-a']).toBe(-1)
-    store.sessionId = '7002'
-    await flushPromises()
-    expect(upA().attributes('aria-pressed')).toBe('false')
-    const pendingT = deferred()
-    api.feedbackSubmit.mockReturnValueOnce(pendingT.promise)
-    await upA().trigger('click')
-    expect(store.sessionId).toBe('7002')
-    expect(upA().attributes('aria-pressed')).toBe('true')
-    expect(cacheOf('7002')['a-fb-race-a']).toBe(1)
-    store.sessionId = originalSession
-    await flushPromises()
-    expect(upA().attributes('aria-pressed')).toBe('false')
-    pendingS.reject(new Error('s down'))
-    await flushPromises()
-    // S 的失败只按 S 自己的代次回滚到点击前的 1（T 的同键点击不得让它被跳过）
-    expect(upA().attributes('aria-pressed')).toBe('true')
-    expect(cacheOf(originalSession)['a-fb-race-a']).toBe(1)
-    // T 现场的同键缓存不被 S 的回滚触碰
-    expect(cacheOf('7002')['a-fb-race-a']).toBe(1)
-    pendingT.resolve({ saved: true, cancelled: false })
-    await flushPromises()
-  })
-
-  it('刷新恢复：history.feedbacks 按稳定 messageId 恢复赞踩，取消覆盖不被历史回跳', async () => {
-    const store = useAiStore()
-    const entries: AiHistoryMessage[] = [
-      { type: 'ASSISTANT', text: '赞过的回答', runId: 'run-9', segments: [{ kind: 'text', text: '赞过的回答', seq: '1' }] },
-      { type: 'ASSISTANT', text: '踩过的回答', runId: 'run-10', segments: [{ kind: 'text', text: '踩过的回答', seq: '1' }] }
-    ]
-    const feedbacks = { 'assistant-run-9': 1, 'assistant-run-10': -1 } as const
-    const built = store.buildHistoryMessages(entries, 0, [], feedbacks)
-    expect(built[0]!.messageId).toBe('assistant-run-9')
-    expect(built[0]!.feedback).toBe(1)
-    expect(built[1]!.feedback).toBe(-1)
-    // 实时气泡的临时 id 与稳定 messageId 不同：恢复态必须按稳定 id 认，而不是按 m.id
-    built[0]!.id = 'a-temp-9'
-    built[1]!.id = 'a-temp-10'
-    const wrapper = await mountPanel(built)
-    const up = wrapper.find('[data-testid="feedback-up-a-temp-9"]')
-    const down = wrapper.find('[data-testid="feedback-down-a-temp-10"]')
-    expect(up.attributes('aria-pressed')).toBe('true')
-    expect(down.attributes('aria-pressed')).toBe('true')
-    // 取消：历史基线 1 也要变成 0，并按稳定 messageId 上报
-    await up.trigger('click')
-    await flushPromises()
-    expect(up.attributes('aria-pressed')).toBe('false')
-    expect(api.feedbackSubmit).toHaveBeenLastCalledWith(
-      expect.objectContaining({ messageId: 'assistant-run-9', rating: 0 }))
-    // 同组件内 history 再次恢复旧评分（消息对象被重建）—— 本地取消覆盖必须压住，不得回跳
-    store.messages = store.buildHistoryMessages(entries, 0, [], feedbacks)
-    await flushPromises()
-    expect(wrapper.find('[data-testid="feedback-up-assistant-run-9"]').attributes('aria-pressed')).toBe('false')
-    expect(wrapper.find('[data-testid="feedback-down-assistant-run-10"]').attributes('aria-pressed')).toBe('true')
-    wrapper.unmount()
-  })
-
-  it('跨会话/身份：history-N 的选中态不跨会话或身份继承', async () => {
-    const store = useAiStore()
-    const historyWithoutRun = (text: string): ChatMessage => store.buildHistoryMessages(
-      [{ type: 'ASSISTANT', text, segments: [{ kind: 'text', text, seq: '1' }] }], 0, [], {})[0]!
-    const upOf = () => wrapper.find('[data-testid="feedback-up-history-0"]')
-    const first = historyWithoutRun('旧会话的回答')
-    first.feedback = 1
-    expect(first.id).toBe('history-0')
-    const wrapper = await mountPanel([first])
-    expect(upOf().attributes('aria-pressed')).toBe('true')
-    // 再点一次踩回赞，让组件 Map 里留下 history-0 的本地覆盖
-    await upOf().trigger('click') // 历史 1 → 取消 0
-    await flushPromises()
-    await upOf().trigger('click') // 0 → 赞 1
-    await flushPromises()
-    expect(upOf().attributes('aria-pressed')).toBe('true')
-
-    // 切身份（sessionId 不变）：新身份的无 runId 历史同样落到 history-0，但不得继承旧选中
-    store.identity = { tenantId: 7, userId: 72 }
-    await flushPromises()
-    store.messages = [historyWithoutRun('新身份的回答')]
-    await flushPromises()
-    expect(upOf().attributes('aria-pressed')).toBe('false')
-
-    // 切会话：同样不得继承上一个会话的 history-0 选中
-    await upOf().trigger('click')
-    await flushPromises()
-    expect(upOf().attributes('aria-pressed')).toBe('true')
-    store.sessionId = '7002'
-    await flushPromises()
-    store.messages = [historyWithoutRun('新会话的回答')]
-    await flushPromises()
-    expect(upOf().attributes('aria-pressed')).toBe('false')
-    wrapper.unmount()
-  })
-
-  it('实时无 messageId 但有 runId：点击与后续稳定化使用同一 assistant-runId 键', async () => {
-    const msg = buildMessage([{ kind: 'text', seg: 0, text: '实时回答', streaming: false }])
-    msg.id = 'a-live'
-    msg.runId = 'run-7'
-    const wrapper = await mountPanel([msg])
-    const upOf = (id: string) => wrapper.find(`[data-testid="feedback-up-${id}"]`)
-    await upOf('a-live').trigger('click')
-    await flushPromises()
-    expect(upOf('a-live').attributes('aria-pressed')).toBe('true')
-    expect(api.feedbackSubmit).toHaveBeenLastCalledWith(
-      expect.objectContaining({ messageId: 'assistant-run-7', rating: 1 }))
-    // start 帧落定 messageId：键保持 assistant-run-7，选中态不丢
-    msg.messageId = 'assistant-run-7'
-    await flushPromises()
-    expect(upOf('a-live').attributes('aria-pressed')).toBe('true')
-    wrapper.unmount()
-  })
-
   it('T3：操作行 28×28 热区 + gap≥8（w-7 h-7 / gap-2）', async () => {
     const msg = buildMessage([{ kind: 'text', seg: 0, text: '回答', streaming: false }])
     msg.id = 'a-hit'
+    msg.role = 'user'
     const wrapper = await mountPanel([msg])
-    const btn = wrapper.find('[data-testid="feedback-up-a-hit"]')
+    const btn = wrapper.find('[data-testid="edit-msg-a-hit"]')
     expect(btn.classes()).toContain('w-7')
     expect(btn.classes()).toContain('h-7')
     // R-165 S1：图标按钮 = 原生 button + demo v7 `.icon-btn` 配方（UA 复位 + 28×28/圆角 8 + 15×15 描边 1.6 SVG）
@@ -3678,14 +3377,14 @@ describe('R-163：Markdown 正文链路 / 白名单 / 工具摘要 / 赞踩 / �
     // R-165 S2：原生 title 退场 → demo v7 `.tip` 黑底气泡（具名组 group/tip 驱动显隐，无 JS / 无伪元素）
     expect(btn.classes()).toContain('group/tip')
     expect(btn.attributes('title')).toBeUndefined()
-    expect(btn.attributes('aria-label')).toBe('赞') // 无障碍名改由 aria-label 承载
+    expect(btn.attributes('aria-label')).toBe('编辑该条消息（回填到输入框）') // 无障碍名改由 aria-label 承载
     const tip = btn.find('span')
     expect(tip.classes()).toEqual(expect.arrayContaining([
       'absolute', 'bottom-[calc(100%+7px)]', 'left-1/2', '-translate-x-1/2',
       'bg-[#1f2328]', 'text-white', 'text-[11px]', 'rounded-[6px]', 'px-[8px]', 'py-[3px]',
       'pointer-events-none', 'opacity-0', 'group-hover/tip:opacity-100'
     ]))
-    expect(tip.text()).toBe('赞')
+    expect(tip.text()).toBe('编辑该条消息（回填到输入框）')
     // 小三角 = 旋转方块（::after 属手写 CSS，铁律禁；改用 8×8 rotate-45 方块贴气泡下沿）
     const arrow = tip.find('span')
     expect(arrow.classes()).toEqual(expect.arrayContaining(['absolute', 'top-full', 'left-1/2', '-translate-y-1/2', 'rotate-45', 'h-[8px]', 'w-[8px]', 'bg-[#1f2328]']))
@@ -6693,19 +6392,6 @@ describe('批次6A：诊断分层、空态口径与无障碍（只写不跑，�
     plain.unmount()
   })
 
-  it('反馈摘要按完整字素截取前 200 个 UTF-16 码元', async () => {
-    const family = '👨‍👩‍👧‍👦'
-    const content = `${'a'.repeat(199)}${family}`
-    const wrapper = await mountPanel([buildMessage([{ kind: 'text', seg: 0, text: content, streaming: false }])])
-
-    await wrapper.find('[data-testid="feedback-up-a-1"]').trigger('click')
-    await flushPromises()
-
-    expect(api.feedbackSubmit).toHaveBeenCalledWith(expect.objectContaining({
-      excerpt: 'a'.repeat(199)
-    }))
-    wrapper.unmount()
-  })
 })
 
 
@@ -7187,6 +6873,18 @@ describe('2026-12-08 · 停止后的未提交选择卡', () => {
     ])
     expect(JSON.parse(selector.attributes('data-value') ?? '[]')).toEqual(['HB'])
     expect(selector.attributes('data-disabled')).toBe('true')
+    wrapper.unmount()
+  })
+})
+
+describe('2026-12-16 · 反馈功能移除契约（生产链）', () => {
+  it('反馈功能移除契约：助手操作区无赞踩按钮且真实 API 无 feedbackSubmit', async () => {
+    const wrapper = await mountPanel([buildMessage([{ kind: 'text', seg: 0, text: '回答', streaming: false }])])
+    expect(wrapper.find('[data-testid^="feedback-up-"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid^="feedback-down-"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid^="copy-msg-"]').exists()).toBe(true)
+    const realApi = await vi.importActual<Record<string, unknown>>('@/api/ai')
+    expect('feedbackSubmit' in realApi).toBe(false)
     wrapper.unmount()
   })
 })

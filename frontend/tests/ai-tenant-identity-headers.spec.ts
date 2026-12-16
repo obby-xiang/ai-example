@@ -61,7 +61,6 @@ describe('Task 4 返修 C2/I3：身份头与长号发号', () => {
 
     await aiApi.history('1001')
     await aiApi.runsCurrent('1001')
-    await aiApi.feedbackSubmit({ messageId: 'm-1', sessionId: '1001', rating: 1 })
     await aiApi.health()
     await aiApi.tenantUsers()
 
@@ -77,7 +76,7 @@ describe('Task 4 返修 C2/I3：身份头与长号发号', () => {
     const userHeader = (config: InternalAxiosRequestConfig): string | null =>
       (config.headers as { get?: (name: string) => string | null }).get?.('X-User-Id') ?? null
 
-    for (const url of ['/ai/history/', '/ai/runs/current', '/ai/feedback']) {
+    for (const url of ['/ai/history/1001', '/ai/runs/current']) {
       const config = byUrl(url)
       expect(tenantHeader(config)).toBe('7')
       expect(userHeader(config)).toBe('71')

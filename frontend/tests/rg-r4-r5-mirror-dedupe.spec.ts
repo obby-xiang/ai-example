@@ -27,7 +27,6 @@ const api = vi.hoisted(() => ({
   frontendToolResult: vi.fn(),
   reattachRun: vi.fn(),
   chat: vi.fn(),
-  feedbackSubmit: vi.fn(),
   confirm: vi.fn(),
   cancel: vi.fn(),
   deleteHistory: vi.fn()
@@ -136,7 +135,6 @@ beforeEach(() => {
   }
   api.health.mockResolvedValue({ available: true, code: 'OK', model: 'm', baseUrl: 'b' })
   api.history.mockResolvedValue({ sessionId: 'x', count: 0, messages: [] })
-  api.feedbackSubmit.mockResolvedValue({ saved: true })
   api.cancel.mockResolvedValue({ cancelled: true, alreadyCancelled: false })
   api.deleteHistory.mockResolvedValue({})
   api.reattachRun.mockImplementation(() => new Promise(() => {}))

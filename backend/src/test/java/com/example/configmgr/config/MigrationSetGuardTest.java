@@ -17,7 +17,7 @@ import java.util.stream.Stream;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * 迁移集的<b>静态</b>守卫（当前基线 = V1/V2）。
+ * 迁移集的<b>静态</b>守卫（当前基线 = V1–V7）。
  *
  * <h2>守什么</h2>
  * <ol>
@@ -26,7 +26,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 指纹按行尾归一后的字节钉死（Windows CRLF / Linux LF 不至于假红）。</li>
  * <li><b>两目录版本完整对齐且无同号冲突</b>：{@code db/migration} 与 {@code db/postgresql}
  * 的版本集合必须逐一对齐、每个版本号只出现一次；文件必须都是 {@code V<number>__*.sql}。
- * 不再为不存在的 V3~V11 写特判 —— 用通用版本/命名守卫覆盖。</li>
+ * 当前版本集合固定为 V1–V7，用通用版本/命名守卫覆盖。</li>
  * <li><b>方言差异只允许 V1 的 CLOB→TEXT</b>：V1 除该类型替换与注释/空白外必须与 H2 一致；
  * 其余迁移（当前 V2）两侧<b>逐字节相同</b>。</li>
  * <li><b>V2 extra body 结构与表保留</b>：V2 只对 {@code ai_model} 追加
@@ -42,8 +42,8 @@ class MigrationSetGuardTest {
 
 	static {
 		PINNED_H2_FINGERPRINTS.put("V1__schema.sql",
-				// cd05376f 修改模型能力缺省值后未同步本表；0c58... 属于其父提交。
-				"6b801d62bb3cf18651519036ee2d3efbe09eaf0fe4288cfcfc0b49c7e068e705");
+				// 删除 ai_feedback 表并同步头部注释后的当前 H2 V1 指纹。
+				"65eea0d1c6be437e3555c45cfd1ba860a081800a9c12bfd281736f41d007903c");
 		PINNED_H2_FINGERPRINTS.put("V2__ai_model_request_extra_body.sql",
 				"0f471934069c4f900d971706846062f99e51e0ff8acd56a0ddfff2bc8b23aa18");
 	}
@@ -85,7 +85,7 @@ class MigrationSetGuardTest {
 		assertThat(h2Versions).as("H2 版本号不得重复（同号冲突会让 Flyway 启动失败）")
 				.doesNotHaveDuplicates();
 		assertThat(pgVersions).as("PG 版本号不得重复").doesNotHaveDuplicates();
-		assertThat(h2Versions).as("当前 H2 基线").containsExactly("1", "2");
+		assertThat(h2Versions).as("当前 H2 基线").containsExactly("1", "2", "3", "4", "5", "6", "7");
 		assertThat(pgVersions).as("两目录版本完整对齐：PG 不得缺号/多号")
 				.containsExactlyElementsOf(h2Versions);
 	}

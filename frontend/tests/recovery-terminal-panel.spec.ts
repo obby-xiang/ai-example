@@ -12,7 +12,6 @@ const api = vi.hoisted(() => ({
   frontendToolResult: vi.fn(),
   reattachRun: vi.fn(),
   chat: vi.fn(),
-  feedbackSubmit: vi.fn(),
   confirm: vi.fn()
 }))
 
@@ -91,7 +90,7 @@ describe('AiPanel 恢复错误活动态', () => {
     const historicalOps = wrapper.find('[data-testid="msg-ops-a-history"]')
     expect(historicalOps.find('[data-testid="msg-timestamp"]').exists()).toBe(true)
     expect(historicalOps.find('[data-testid="copy-msg-a-history"]').exists()).toBe(true)
-    expect(historicalOps.find('[data-testid="feedback-up-a-history"]').exists()).toBe(true)
+    expect(historicalOps.find('[data-testid="copy-msg-a-history"]').element.tagName).toBe('BUTTON')
     const currentOps = wrapper.find('[data-testid="msg-ops-a-recovery"]')
     const recovery = currentOps.find('[data-testid="recovery-loading"]')
     expect(recovery.exists()).toBe(true)
@@ -104,8 +103,7 @@ describe('AiPanel 恢复错误活动态', () => {
     expect(currentOps.text()).not.toContain('压缩')
     expect(currentOps.find('[data-testid="msg-timestamp"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="copy-msg-a-recovery"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="feedback-up-a-recovery"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="feedback-down-a-recovery"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="edit-msg-a-recovery"]').exists()).toBe(false)
 
     host.done = true
     store.currentError = null
@@ -115,7 +113,6 @@ describe('AiPanel 恢复错误活动态', () => {
     expect(wrapper.find('[data-testid="msg-ops-a-recovery"] [data-testid="recovery-loading"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="msg-ops-a-recovery"] [data-testid="msg-timestamp"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="copy-msg-a-recovery"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="feedback-up-a-recovery"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="feedback-down-a-recovery"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="copy-msg-a-recovery"]').element.tagName).toBe('BUTTON')
   })
 })

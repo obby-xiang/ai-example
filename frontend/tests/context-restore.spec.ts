@@ -26,7 +26,6 @@ const api = vi.hoisted(() => ({
   confirm: vi.fn(),
   frontendToolResult: vi.fn(),
   reattachRun: vi.fn(),
-  feedbackSubmit: vi.fn()
 }))
 
 vi.mock('@/api/ai', () => ({ aiApi: api }))

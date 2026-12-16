@@ -50,11 +50,11 @@
 
 ### 1.2 源码已证实的删除顺序（用于判读结果）
 
-`枚举 → 登记 pending → 装 guard → 删 H2 反馈 → 取消活跃 run → 等终态 → 删记忆/transcript/run 13 键/上下文/会话/附件 →（仅无 errors/deferred）删发现键 → guard 收尾 + 排 60s 记忆复核`
+`枚举 → 登记 pending → 装 guard → 取消活跃 run → 等终态 → 删记忆/transcript/run 13 键/上下文/会话/附件 →（仅无 errors/deferred）删发现键 → guard 收尾 + 排 60s 记忆复核`
 
 因此：
 
-- **枚举/guard/DB 中止**：Redis 一个键都没删（`aborted=true` + `phase`）。
+- **枚举/guard 中止**：Redis 一个键都没删（`aborted=true` + `phase`）。
 - **活跃 run 未在窗口内终态**：`deferred`，该 run **实际生成的键全部保留**（有 pending 的 run 为 13 键；`pending=0` 的活跃 run 只有 7 个基础键），发现键/pending/guard 保留。
 - **主体有 errors**：`complete=false`，pending/guard 保留，发现键不删。
 - **complete=true**：本会话业务键已删；guard/pending/gen/ver 仍会有意存在。
@@ -164,7 +164,7 @@ export APP_FILE_STORAGE_PATH=/mnt/shared/config-mgr/files
 | `PERF_ALLOW_LARGE_SCALE` | `false` | 大规模场景开关 |
 | `PERF_ALLOW_BACKGROUND_MILLION` | `false` | 100 万背景键开关（还需 large） |
 
-尺寸变量：`PERF_BG_KEYS_ACTIVITY`、`PERF_BG_KEYS_{10K,100K,1M}`、`PERF_RUNS_{SMALL,MED,LARGE}`、`PERF_STAGING_{SMALL,LARGE}`、`PERF_ARCHIVE_{SMALL,LARGE}`、`PERF_FRAMES_{SMALL,LARGE}`、`PERF_TRANSCRIPT_{SMALL,LARGE}`、`PERF_MEMORY_{SMALL,LARGE}`、`PERF_ATTACHMENT_MAX`、`PERF_FEEDBACK_ROWS`。
+尺寸变量：`PERF_BG_KEYS_ACTIVITY`、`PERF_BG_KEYS_{10K,100K,1M}`、`PERF_RUNS_{SMALL,MED,LARGE}`、`PERF_STAGING_{SMALL,LARGE}`、`PERF_ARCHIVE_{SMALL,LARGE}`、`PERF_FRAMES_{SMALL,LARGE}`、`PERF_TRANSCRIPT_{SMALL,LARGE}`、`PERF_MEMORY_{SMALL,LARGE}`、`PERF_ATTACHMENT_MAX`。
 
 ---
 
@@ -180,7 +180,7 @@ java -jar target/config-mgr.jar
 
 - 默认端口 `8081`；`/api/ai/health` 无模型时可能 `503 AI_UNAVAILABLE`，本工具不需要模型。
 - Redis 不可用时 AI 端点返回 `503 AI_REDIS_UNAVAILABLE`；先 `doctor` 确认。
-- H2 文件库默认 `./data/config_mgr_db`；本工具只通过真实反馈接口写/删自己会话的行，不直接改库。
+- H2 文件库默认 `./data/config_mgr_db`；本工具不直接改库。
 
 ---
 
@@ -203,7 +203,7 @@ python -m perf_redis generate
 #    默认每场景 60s / 整次 300s；耗尽会保留部分结果并返回 1
 python -m perf_redis measure
 
-# 5) 按源码语义核对最终键面/DB/文件/有意保留
+# 5) 按源码语义核对最终键面/文件/有意保留
 python -m perf_redis verify
 
 # 6) 先看清单（默认 dry-run），确认后执行
@@ -262,7 +262,7 @@ python -m perf_redis all
 
 ## 6. 场景矩阵
 
-`PERF_PROFILE=smoke`（默认）只跑小规模；`full` 增加 10 万背景、50 run、大 staging/transcript/frames、附件、反馈等；`stress` 再增加 100 万背景。大规模/百万均需显式开关。
+`PERF_PROFILE=smoke`（默认）只跑小规模；`full` 增加 10 万背景、50 run、大 staging/transcript/frames、附件等；`stress` 再增加 100 万背景。大规模/百万均需显式开关。
 
 | 场景 | 证明什么 | smoke | full | stress |
 | --- | --- | --- | --- | --- |
@@ -290,7 +290,6 @@ python -m perf_redis all
 | `frames_gap_large` | 9000 帧 + 大 seq 跳号 + 终帧在首；源码 6256 预算按 seq 差可能漏帧 |  | ✓ | ✓ |
 | `suspended_pending` | 挂起 run + 待决条目 | ✓ | ✓ | ✓ |
 | `attachments_1` / `attachments_3` | 真实上传附件、文件/登记/索引清理 |  | ✓ | ✓ |
-| `feedback_rows` | H2 `ai_feedback` 行经真实接口写入/删除 |  | ✓ | ✓ |
 | `repeat_delete` | 同会话连续两次 DELETE 的幂等 | ✓ | ✓ | ✓ |
 | `concurrent_delete` | 同会话并发 DELETE（源码无记录级单飞） | ✓ | ✓ | ✓ |
 | `reads_suspended` | history latest+before/context/runs-current/runs 列表/runs/{id}/events-probe/cancel/pending/startup-resume | ✓ | ✓ | ✓ |
@@ -322,7 +321,6 @@ python -m perf_redis all
 - staging：`chat:mem:staging:<t>:<u>:{<sid>}:<token>` 与 `chat:mem:staging:idx:<t>:<u>:{<sid>}` 同时生成；索引 SET 成员为 token，索引与数据键使用相同 TTL，不能用全库 SCAN 代替索引。
 - Stream：`ai:xevents:{...}`，`XADD <seq>-0 seq <n> frame <json>`；终帧 `{"type":"done"|"error","seq":n,...}`。
 - 附件：**只通过真实上传口** `POST /api/ai/form/attachments` 生成（需要先有 SUSPENDED run + `generative_form` PENDING）。工具随后从登记键读取 `storagePath` 存档。
-- 反馈：**只通过真实** `POST /api/ai/feedback` 生成。
 - 其它：`ai:ctx:*`、`chat:mem:*`、`ai:ctdraft:*`、`ai:creq:*`、`ai:session:*`、`ai:beat/activity/observed`。
 
 ---
@@ -333,12 +331,12 @@ python -m perf_redis all
 
 | 文件 | 内容 |
 | --- | --- |
-| `manifest.json` | 命名空间、配置摘要、尺寸、每个场景/copy 的 id、run 列表（含实际生成的 `generated_keys`）、附件/反馈、槽位检查、生成错误 |
+| `manifest.json` | 命名空间、配置摘要、尺寸、每个场景/copy 的 id、run 列表（含实际生成的 `generated_keys`）、附件、槽位检查、生成错误 |
 | `results.json` | 环境（Redis 版本/模式/拓扑、应用 health）、git 只读摘要、脱敏配置、全部请求、统计、verify、cleanup、验收字段 |
 | `requests.csv` | 每次请求：场景/copy/轮次/是否预热/操作/HTTP 状态/`accepted`/`failure_kind`/耗时/complete/found/aborted/phase/deferred/error/传输错误 |
 | `summary.csv` | 每场景×操作：count、mean、P50、P95、P99、min、max、HTTP 状态分布 |
 | `verify.csv/json` | 每条核对：pass/fail/unknown/info/skip + 说明 |
-| `cleanup.csv/json` | 清理清单、执行结果、剩余键、文件、反馈行 |
+| `cleanup.csv/json` | 清理清单、执行结果、剩余键、文件 |
 | `doctor.json` / `preflight.json` | 环境体检与预检 |
 
 `results.json` 不含密码；只记录 `username_present/password_present` 与 `config_digest`。
@@ -347,8 +345,8 @@ python -m perf_redis all
 
 - `complete=true`：本次删除主体完成；**不**表示 guard/pending/gen/ver 立刻消失，也不表示 60s 记忆复核已执行。
 - `complete=false + deferred=[...]`：活跃 run 未终态；该 run 实际生成的键与发现面保留，可重试。
-- `complete=false + errors=[...]`：有键/DB/文件失败；pending/guard 保留。
-- `aborted=true + phase`：`pending`/`enumerate`/`guard`/`database` 阶段中止；Redis 未删或只删了 H2（`database` 阶段 H2 删除失败时 Redis 未动）。verify 按 round 保留结局：先 aborted 后 complete 按成功删除验收；只有从未成功删除时才执行 aborted 完整性检查。
+- `complete=false + errors=[...]`：有键/文件失败；pending/guard 保留。
+- `aborted=true + phase`：`pending`/`enumerate`/`guard` 阶段中止；Redis 未删。verify 按 round 保留结局：先 aborted 后 complete 按成功删除验收；只有从未成功删除时才执行 aborted 完整性检查。
 - `503`：Redis 不可用；不等于删除完成。唯一例外是 `GET /api/ai/health` 的 503：它是“AI 不可用”的正常表达，记为 `allowed_http`/`accepted`，不计入失败。
 
 complete 后 verify 以最多 65 秒的有界条件轮询等待 pending/记忆复核完成；超时或 pending 不可读记 `unknown`，不把在飞写回直接判为删除失败。
@@ -399,8 +397,7 @@ pending 在记忆复核完成后允许且应该被移除。若首次响应为 de
    - `gen/ver` 必须存在且 TTL ∈ (0,86400]（有意 tombstone）；
    - `xack` 若存在 TTL ∈ (0,130]；`xtrim` TTL ∈ (0,86400]；`session lock` 保持 (0,600] 短 TTL；
    - 全局/身份恢复及身份列表 ZSET 中本 run 的 member 必须已 `ZREM`；`ZSCORE` 读取失败记 `unknown`，不得当成不存在；仍存在的共享索引键 TTL 也必须在 (0,86400]；
-   - 附件登记/索引/文件按响应 `attachments.registrationsDeleted` 与磁盘核对；
-   - 反馈行通过 `GET /api/ai/feedback` 按 messageId 核对（列表上限 100；达到上限记 `info`，不伪报 pass）。
+   - 附件登记/索引/文件按响应 `attachments.registrationsDeleted` 与磁盘核对。
 2. `complete=false`
    - 每个 `deferred` run 只核对 **manifest 记录的 `generated_keys`**：`pending=0` 的 run 只生成 7 个基础键（run/runstate/seq/fence/lease_epoch/ledger，有帧时加 `xevents`），不存在 pending/claim/idem/req/decided/lease；缺失其中任何一个已生成键仍为 fail；
    - 旧 manifest 没有 `generated_keys` 时按记录的形状推导（`pending` / `frames.count` / `lease_held`）；`lease_held` 缺失等不可知项记 `unknown`，不伪报 pass；
@@ -441,8 +438,7 @@ pending 在记忆复核完成后允许且应该被移除。若首次响应为 de
   - archive/staging/run 附加键全部使用 manifest 已登记的确定 token、索引 member 或固定 run 键公式精确删除并复核；cleanup 不做全键空间 SCAN，也不设置扫描预算；
   - 附件文件仅在 `PERF_ALLOW_FILE_DELETE=true` 且路径**严格位于** `PERF_APP_FILE_STORAGE_PATH` 下的普通文件时删除；存储根目录本身、越界路径、目录/符号链接一律拒绝，不进入删除。
   - 附件归属未证实即不删除：严格 GET 失败、缺 sessionId、session 不匹配或非法 JSON 都登记 `unknown_file_ids`，在本 copy 的 live/manifest 信息合并后统一排除该 fileId 的 registration、consumed、相关 form index 和 manifest 文件项；已证实归属的其他 fileId 仍按原路径清理，`complete=false`。
-  - 反馈行通过真实 `POST /api/ai/feedback`（rating=0）删除。
-- `cleanup` 默认 dry-run，输出精确键数、样本、背景 planned/written 清单、文件、反馈清单；`--execute` 才删除。没有 manifest 时无法确认历史背景键，会明确 `complete=false`（不再用通配 SCAN 冒充清理）。
+- `cleanup` 默认 dry-run，输出精确键数、样本、背景 planned/written 清单、文件；`--execute` 才删除。没有 manifest 时无法确认历史背景键，会明确 `complete=false`（不再用通配 SCAN 冒充清理）。
 - 附件场景若未配置 `PERF_APP_FILE_STORAGE_PATH` / `PERF_ALLOW_FILE_DELETE=true`，`verify` 会把文件存在性记为 `unknown`，`cleanup` 会因“文件不可确认/仍存在”报 `complete=false`；这是有意为之，不伪报干净。
 - 不会删除：`ai:recovery:due*` / `ai:runs:*` / `ai:purge:retry:due` 索引键本身、其他 member、其他会话、业务作业/任务/配置、KB 缓存、`ai:lock:task:*`。共享索引写入会设置或续期有界 TTL，但 cleanup 不 `DEL` 索引键、不 `PERSIST`，也不误删其他 member。
 
@@ -457,13 +453,13 @@ pending 在记忆复核完成后允许且应该被移除。若首次响应为 de
 | `app_identity_registered` fail | 身份不在 `/api/ai/tenants`；改用 `1/101` 等目录内组合 |
 | `app_identity_headers` 400 | 请求头名/值被代理改写；检查 `APP_TENANT_HEADER`/`APP_USER_HEADER` |
 | DELETE 503 | 应用 Redis 不可用；看 `/api/ai/health`、应用日志 |
-| `unsupported`（附件/反馈） | 应用不可达或上传被拒；先 `doctor`，再用 `PERF_SCENARIOS` 只选该场景单独排查 |
+| `unsupported`（附件） | 应用不可达或上传被拒；先 `doctor`，再用 `PERF_SCENARIOS` 只选该场景单独排查 |
 | 附件上传 400 | 需要 SUSPENDED run + `generative_form` PENDING + 表单含 attachment 字段；工具已按此生成，若仍拒绝看应用日志 |
 | 删除耗时远超预期 | 先看 `bg_*` 与 `staging_*` 的精确键数量、单键命令回包和外部大键空间背景；cleanup 不做全库 SCAN |
-| `complete=false` | 看 `deferred`/`errors`：活跃 run、Redis/DB/文件失败；修好后再次 DELETE 或等 retry runner |
+| `complete=false` | 看 `deferred`/`errors`：活跃 run、Redis/文件失败；修好后再次 DELETE 或等 retry runner |
 | verify `unknown` | Redis/HTTP 读失败；先恢复依赖再重跑 verify，不能当通过 |
 | cleanup 仍有 exact 残留 | 读写竞争（retry runner/真实写者）；加 `PERF_VERIFY_SETTLE_SECONDS` 或停写后重跑；必要时 `PERF_KEEP_GUARD` 先保留 guard |
-| cleanup `complete=false` | 展开 `remaining` 的 exact/index/background/file/feedback 分类；精确存在性不可判或仍有残留时不伪报干净，不用 SCAN 或调大预算绕过 |
+| cleanup `complete=false` | 展开 `remaining` 的 exact/index/background/file 分类；精确存在性不可判或仍有残留时不伪报干净，不用 SCAN 或调大预算绕过 |
 | Windows 终端中文乱码 | 用 UTF-8 终端（`chcp 65001`）或重定向到文件；输出文件本身是 UTF-8 |
 | CROSSSLOT 类错误 | 工具所有多键脚本/DEL 都按同 tag；若出现，检查 runId 是否被改成含 `{`/`}` |
 
@@ -480,7 +476,6 @@ pending 在记忆复核完成后允许且应该被移除。若首次响应为 de
 | `POST /api/ai/cancel/{runId}` | 不作为测量项 | 会改写 run 取消事实；只测 `GET /cancel/{runId}` 状态 |
 | KB reload | 可选 | 本地 Lucene 重建，不涉及模型；需 `PERF_ENABLE_KB_RELOAD=true`；不测 Redis 会话面 |
 | KB 缓存键 | 不在删除面 | 全局共享，不属于会话销毁 |
-| H2 反馈行 | 仅经真实接口 | 不直连数据库；列表上限 100 时无法证明“不存在”，verify 记 info |
 | 附件 | 需要真实上传 | 依赖 SUSPENDED + generative_form；文件路径核对需要 `PERF_APP_FILE_STORAGE_PATH` |
 | 100 万背景键 | 显式开启 | 会显著改变 keyspace，必须专用实例；清理按 manifest planned 精确分批删除（不做背景 SCAN），耗时与键数线性 |
 | Cluster 节点发现 | 依赖 `CLUSTER NODES` 通告地址 | NAT/容器/证书主机名不匹配时需 `REDIS_TLS_INSECURE` 或修正通告 |

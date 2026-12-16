@@ -1,7 +1,6 @@
 package com.example.configmgr.ai.session;
 
 import com.example.configmgr.ai.config.AiProperties;
-import com.example.configmgr.ai.feedback.RedisFeedbackStore;
 import com.example.configmgr.ai.memory.RedisChatMemoryRepository;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.ClientRequestRegistry;
@@ -80,8 +79,6 @@ import java.util.concurrent.CompletableFuture;
  * {@code sessionId} 与租户身份；任一索引读失败 ⇒ 枚举整次中止（一个数据键都还没删）；</li>
  * <li>{@code ai:ctx:<sid>} / {@code ai:ctx:ledger:<sid>} / {@code ai:ctx:events:<sid>} /
  * {@code ai:safety:<sid>}；</li>
- * <li>{@code ai:fb:<sid>} 会话反馈 HASH（按 {@code sessionId + tenantId + userId} 精确键删除，
- * 跨租户同 sessionId 不误删；失败进 {@code errors} ⇒ {@code complete=false}）；</li>
  * <li>{@code ai:session:<sid>} 会话记录；<b>会话级 {@code create_task} 候选草案</b>
  * （{@code ai:ctdraft:{<t>:<u>:session:<sid>}}，单键 HASH，字段 = taskId）：按同一份键拼接口精确
  * {@code DEL}，<b>不扫描</b>；失败进 {@code errors} ⇒ {@code complete=false} + pending 保留；</li>
@@ -105,7 +102,7 @@ import java.util.concurrent.CompletableFuture;
  *
  * <h2>顺序</h2>
  * <b>先枚举 → 登记 durable pending → 装守卫 → 取消活跃 run → Redis 按 run 删 →
- * 上下文/会话记录（含反馈 HASH）/草稿 →（仅主体无 errors/deferred 时）发现键 → 守卫保留期 + 移除 pending</b>。
+ * 上下文/会话记录/草稿 →（仅主体无 errors/deferred 时）发现键 → 守卫保留期 + 移除 pending</b>。
  * 枚举失败<b>一个键都不删</b>。
  * 重复 DELETE <b>复用已有 pending</b>（同一 purgeId/owner，不重置 attempts）；中止回滚只撤销
  * "本次新建"的台账，不会抹掉上一轮留下的 deferred 义务。
@@ -565,7 +562,7 @@ public class AiSessionPurgeService {
             transcriptEntries = ObjectUtils.getIfNull(size, 0L);
         }
         boolean found = memory.hasMemory() || existence.hasTranscript() || !runEnumeration.runs().isEmpty()
-                || existence.context().any() || existence.hasFeedback()
+                || existence.context().any()
                 || existence.hasSessionCurrent() || existence.hasSessionRecord() || existence.hasDraft();
         ClientCleanup cleanup = clientCleanup(sessionId, runEnumeration.toolCallIds(), RequestContextUtils.require());
         return new Enumeration(runEnumeration.runs(), Map.of(), existence.context(), memory.hasMemory(),
@@ -676,8 +673,7 @@ public class AiSessionPurgeService {
                 this.runStore.contextKey(sessionId), this.runStore.contextLedgerKey(sessionId),
                 TenantKeyScope.scoped(RunStore.SAFETY_PREFIX, sessionId), this.runStore.contextEventsKey(sessionId),
                 this.runStore.sessionCurrentKey(sessionId), AiSessionService.keyFor(sessionId),
-                CreateTaskDraftStore.sessionKey(sessionId),
-                TenantKeyScope.scoped(RedisFeedbackStore.KEY_PREFIX, sessionId));
+                CreateTaskDraftStore.sessionKey(sessionId));
     }
 
     private ExistenceEnumeration readExistencePipeline(List<Boolean> existence) {
@@ -686,7 +682,7 @@ public class AiSessionPurgeService {
         ContextTargets context = new ContextTargets(existence.get(4), existence.get(5), existence.get(6),
                 existence.get(7));
         return new ExistenceEnumeration(context, transcriptData, transcript, existence.get(8), existence.get(9),
-                existence.get(10), existence.get(11));
+                existence.get(10));
     }
 
     private ExistenceEnumeration readExistenceIndividually(String sessionId) {
@@ -706,8 +702,7 @@ public class AiSessionPurgeService {
         return new ExistenceEnumeration(context, transcriptData, transcript,
                 BooleanUtils.isTrue(this.redis.hasKey(this.runStore.sessionCurrentKey(sessionId))),
                 BooleanUtils.isTrue(this.redis.hasKey(AiSessionService.keyFor(sessionId))),
-                BooleanUtils.isTrue(this.redis.hasKey(CreateTaskDraftStore.sessionKey(sessionId))),
-                BooleanUtils.isTrue(this.redis.hasKey(TenantKeyScope.scoped(RedisFeedbackStore.KEY_PREFIX, sessionId))));
+                BooleanUtils.isTrue(this.redis.hasKey(CreateTaskDraftStore.sessionKey(sessionId))));
     }
 
     private record RunEnumeration(List<RunTarget> runs, List<String> toolCallIds, List<String> warnings) {
@@ -718,7 +713,7 @@ public class AiSessionPurgeService {
 
     private record ExistenceEnumeration(ContextTargets context, boolean hasTranscriptData,
                                         boolean hasTranscript, boolean hasSessionCurrent, boolean hasSessionRecord,
-                                        boolean hasDraft, boolean hasFeedback) {
+                                        boolean hasDraft) {
     }
 
     /**
@@ -1455,8 +1450,6 @@ public class AiSessionPurgeService {
         deleteKeyIfType(execution,
                 TenantKeyScope.scoped(SessionActivityRenewal.SHARD_CURSOR_PREFIX, sessionId), DataType.HASH,
                 errors, warnings, "activityShardCursor");
-        deleteKeyIfType(execution, TenantKeyScope.scoped(RedisFeedbackStore.KEY_PREFIX, sessionId), DataType.HASH,
-                errors, warnings, "feedback");
         return new SessionView(false, false);
     }
 
