@@ -4,6 +4,7 @@ import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.ProviderRuntime;
 import com.example.configmgr.ai.memory.RunMemoryMerge;
 import com.example.configmgr.ai.observe.AiTrace;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.codec.binary.Hex;
@@ -51,7 +52,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * </ul>
  * 升级一格而不是一步到 L3：每级都会改写前缀、让上游缓存整段 miss（调研 Q3），
  * 而"升一级后够不够"只有下一轮的真值才能回答。滞回<b>只锁同级重复</b>
- * （{@link ContextTrigger#upgradeAllowed} / {@link ContextTrigger#hardOverflow} 可逃逸）。
+ * （{@link ContextTrigger#isUpgradeAllowed} / {@link ContextTrigger#isHardOverflow} 可逃逸）。
  *
  * <h2>L2 读未清除的工具结果</h2>
  * 若先做 L1（把工具结果换成占位符）再摘要 —— 摘要模型看到的是"已清除"的空壳，资源 ID /
@@ -203,7 +204,8 @@ public final class ContextCompactor {
                           boolean committed, String eventId, String runId, String cause, String anchorToolCallId,
                           long atMs) {
 
-        public boolean changed() {
+        @JsonIgnore
+        public boolean isChanged() {
             return this.level != ContextTrigger.Level.NONE;
         }
 
@@ -216,7 +218,7 @@ public final class ContextCompactor {
     /**
      * 一次压缩规划（{@link #plan} 的产物；<b>不含任何已落库事实</b>）。
      *
-     * <p>字段全部是"如果提交会写什么"的预备值。{@link #changed()} 为 false 时表示这次不压缩
+     * <p>字段全部是"如果提交会写什么"的预备值。{@link #isChanged()} 为 false 时表示这次不压缩
      * （no-op / 摘要失败 / 未达线），{@code countFuseFailure} 标记"这次摘要尝试失败、提交时只推进熔断"。
      */
     public record Plan(ContextState state, ContextTrigger.Level action, List<Message> messages, int before,
@@ -225,7 +227,8 @@ public final class ContextCompactor {
                        String reason, long atMs, boolean summaryAttempted, boolean summarised, boolean countFuseFailure,
                        boolean prefixDominated, ContextTrigger.Decision decision) {
 
-        public boolean changed() {
+        @JsonIgnore
+        public boolean isChanged() {
             return this.action != ContextTrigger.Level.NONE;
         }
 
@@ -379,7 +382,7 @@ public final class ContextCompactor {
 
     private Plan buildActionPlan(Request request, ContextState state, int before, DecisionContext decisionContext,
                                  ActionResult action, boolean summaryAttempted, long now) {
-        if (!action.clear().changed() && action.turns() == 0) {
+        if (!action.clear().isChanged() && action.turns() == 0) {
             return noopPlan(request, state, before, decisionContext.decision(),
                     decisionContext.isPrefixDominated() ? REASON_PREFIX_DOMINATED : REASON_NOTHING_TO_CLEAR);
         }
@@ -443,7 +446,7 @@ public final class ContextCompactor {
         ContextTrigger.Level lineage = ContextTrigger.Level.fromWire(state.level());
         // 滞回判"可压缩历史"，先扣掉本轮不可压缩的 system + tools（否则大前缀永久锁死 L2/L3）
         int fixedPrefix = Math.max(0, request.systemTokens()) + Math.max(0, request.toolsTokens());
-        boolean unlocked = trigger.hysteresisUnlocked(state.usedTokens(), fixedPrefix, limit,
+        boolean unlocked = trigger.isHysteresisUnlocked(state.usedTokens(), fixedPrefix, limit,
                 state.hasEverCompacted(), maxOutput);
         // 阈值、升级与硬越窗只看可压缩的旧历史、固定前缀和续跑重建的旧工具结果；当前 run 只进入帧的 before/after。
         int wholeRequest = previousTokens + fixedPrefix + Math.max(0, request.toolResultsSinceMeasure());
@@ -454,12 +457,12 @@ public final class ContextCompactor {
         // 滞回只抑制同级重复：rawLevel 更高 ⇒ 照常升级；nextEst >= limit ⇒ 硬越窗必须逃逸。
         ContextTrigger.Decision raw = trigger.decide(limit, usedPrompt, lastCompletion,
                 0, request.toolResultsSinceMeasure(), wholeRequest, true, maxOutput);
-        boolean escape = ContextTrigger.upgradeAllowed(raw.level(), lineage)
-                || ContextTrigger.hardOverflow(raw.nextEst(), limit);
+        boolean escape = ContextTrigger.isUpgradeAllowed(raw.level(), lineage)
+                || ContextTrigger.isHardOverflow(raw.nextEst(), limit);
         boolean armed = unlocked || escape;
         ContextTrigger.Decision decision = trigger.decide(limit, usedPrompt, lastCompletion,
                 0, request.toolResultsSinceMeasure(), wholeRequest, armed, maxOutput);
-        if (!decision.triggered()) {
+        if (!decision.isTriggered()) {
             if (!request.l1Due() || CollectionUtils.isNotEmpty(currentRunMessages(request))) {
                 return new DecisionContext(null, noopPlan(request, state, frameBefore, decision,
                         armed ? REASON_UNDER_THRESHOLD : REASON_HYSTERESIS_LOCKED), false, null);
@@ -484,7 +487,7 @@ public final class ContextCompactor {
             target = ContextTrigger.Level.L1;
         }
         CompactionFuse fuse = new CompactionFuse(this.properties.getContext());
-        if (target.ordinal() >= ContextTrigger.Level.L2.ordinal() && !fuse.allowsSummary(state, now)) {
+        if (target.ordinal() >= ContextTrigger.Level.L2.ordinal() && !fuse.canSummarize(state, now)) {
             target = ContextTrigger.Level.L1;
         }
         boolean prefixDominated = isPrefixDominated(request, decision, target, maxOutput);
@@ -533,7 +536,7 @@ public final class ContextCompactor {
         // 摘要输入 = 未清除的工具结果（L1 不能先污染摘要的输入）
         RollingSummarizer.Plan summary = RollingSummarizer.plan(original, config.getKeepRecentTurns(),
                 config.getChunkTokens(), request.protectedToolCallIds(), request.runtime(), summarizer, now);
-        if (!summary.changed()) {
+        if (!summary.isChanged()) {
             if (!RollingSummarizer.REASON_NOTHING_TO_SUMMARIZE.equals(summary.reason())) {
                 return ActionResult.early(failurePlan(request, summaryState[0], before, decision,
                         REASON_SUMMARY_FAILED));
@@ -560,17 +563,17 @@ public final class ContextCompactor {
         int afterClear = decision.nextEst() - clear.savedTokens();
         int completionReserve = ContextTrigger.effectiveReserve(decision.limitTokens(), config.getReserveTokens(),
                 Math.max(0, request.maxOutputTokens()));
-        boolean clearAloneFits = clear.changed() && afterClear + completionReserve <= decision.limitTokens();
+        boolean clearAloneFits = clear.isChanged() && afterClear + completionReserve <= decision.limitTokens();
         if (clearAloneFits) {
             // 清除本身已经够了 ⇒ 只做 L1、不丢轮次（硬裁换不回额外空间）
             return ActionResult.of(clear, ContextTrigger.Level.L1, REASON_L1, state);
         }
-        if (trim.changed()) {
+        if (trim.isChanged()) {
             // 按<b>清 + 裁后</b>估算判 —— 清 + 裁都放不下时，这一刀只丢历史、
             // 换不回可用请求（下一发照样 400），不做。
             int afterTrim = afterClear - trim.lostTokens();
             if (afterTrim + completionReserve > decision.limitTokens()) {
-                if (clear.changed()) {
+                if (clear.isChanged()) {
                     // 至少把这次零代价的 L1 清除落地（不丢轮、不写硬裁台账）
                     return ActionResult.of(clear, ContextTrigger.Level.L1, REASON_L1, state);
                 }
@@ -618,7 +621,7 @@ public final class ContextCompactor {
         if (plan == null) {
             return noopOutcome(request, null, REASON_FAILED);
         }
-        if (!plan.changed()) {
+        if (!plan.isChanged()) {
             if (plan.countFuseFailure()) {
                 return commitFuseFailure(request, plan);
             }
@@ -877,7 +880,7 @@ public final class ContextCompactor {
 
     private Outcome outcome(Plan plan, Request request, ContextState stateAfter, boolean committed, String eventId,
                             long atMs) {
-        if (!plan.changed()) {
+        if (!plan.isChanged()) {
             return new Outcome(ContextTrigger.Level.NONE, request.messages(), plan.before(), plan.before(), 0, 0,
                     List.of(), plan.reason(), plan.decision().limitTokens(), request.usedTokens(), false,
                     ObjectUtils.getIfNull(stateAfter, ContextState.EMPTY).circuit(), plan.decision().ratio(),

@@ -668,7 +668,7 @@ class AiSessionPurgeServiceTest {
 		this.fixture.pendingStore.register(new TenantUser(TENANT_A, USER_A), SESSION_A, "purge-exhausted",
 				"test", now);
 		for (int attempt = 0; attempt < SessionPurgeRetryRunner.MAX_ATTEMPTS; attempt++) {
-			assertThat(this.fixture.pendingStore.isFailureRecorded(SESSION_A, "purge-exhausted", "boom")).isTrue();
+			assertThat(this.fixture.pendingStore.recordFailure(SESSION_A, "purge-exhausted", "boom")).isTrue();
 		}
 		SessionPurgeRetryRunner runner = new SessionPurgeRetryRunner(this.fixture.pendingStore,
 				this.fixture.service, grantedLease());
@@ -1127,7 +1127,7 @@ class AiSessionPurgeServiceTest {
 		long now = System.currentTimeMillis();
 		this.fixture.pendingStore.register(new TenantUser(TENANT_A, USER_A), SESSION_A, purgeId, "test", now);
 		for (int attempt = 0; attempt < SessionPurgeRetryRunner.MAX_ATTEMPTS; attempt++) {
-			assertThat(this.fixture.pendingStore.isFailureRecorded(SESSION_A, purgeId, "boom")).isTrue();
+			assertThat(this.fixture.pendingStore.recordFailure(SESSION_A, purgeId, "boom")).isTrue();
 		}
 		assertThat(this.fixture.pendingStore.current(SESSION_A).attempts())
 			.as("前置：台账已耗尽历史自动尝试")
@@ -1135,7 +1135,7 @@ class AiSessionPurgeServiceTest {
 		this.fixture.guard.arm(SESSION_A, purgeId + "|test", Duration.ofHours(1));
 		long verifyAt = now + 60_000L;
 
-		assertThat(this.fixture.pendingStore.isVerifyScheduled(SESSION_A, purgeId, verifyAt))
+		assertThat(this.fixture.pendingStore.scheduleVerify(SESSION_A, purgeId, verifyAt))
 			.as("复核排程必须成功（不然 runner 根本看不到）").isTrue();
 		SessionPurgePendingStore.Pending scheduled = this.fixture.pendingStore.current(SESSION_A);
 		assertThat(scheduled).as("complete 后仍留一条待复核台账").isNotNull();
@@ -1171,7 +1171,7 @@ class AiSessionPurgeServiceTest {
 		long now = System.currentTimeMillis();
 		this.fixture.pendingStore.register(new TenantUser(TENANT_A, USER_A), SESSION_A, purgeId, "test", now);
 		for (int attempt = 0; attempt < SessionPurgeRetryRunner.MAX_ATTEMPTS; attempt++) {
-			assertThat(this.fixture.pendingStore.isFailureRecorded(SESSION_A, purgeId, "boom")).isTrue();
+			assertThat(this.fixture.pendingStore.recordFailure(SESSION_A, purgeId, "boom")).isTrue();
 		}
 		SessionPurgeRetryRunner runner = new SessionPurgeRetryRunner(this.fixture.pendingStore,
 				this.fixture.service, grantedLease());

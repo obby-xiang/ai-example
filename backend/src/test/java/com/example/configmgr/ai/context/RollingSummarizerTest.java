@@ -147,7 +147,7 @@ class RollingSummarizerTest {
 
 		RollingSummarizer.Plan plan = plan(messages, 6, 8000, Set.of(), summarizer);
 
-		assertThat(plan.changed()).isTrue();
+		assertThat(plan.isChanged()).isTrue();
 		assertThat(plan.summarizedTurns()).isEqualTo(3);
 		assertThat(plan.reason()).isEqualTo(RollingSummarizer.REASON_SUMMARY);
 		assertThat(plan.messages()).as("一条摘要 + 保留的 6 轮").hasSize(1 + 6 * 2);
@@ -237,7 +237,7 @@ class RollingSummarizerTest {
 
 		RollingSummarizer.Plan plan = plan(messages, 6, 8000, Set.of(), summarizer);
 
-		assertThat(plan.changed()).isTrue();
+		assertThat(plan.isChanged()).isTrue();
 		assertThat(plan.requests()).isEqualTo(summarizer.users.size());
 		assertThat(plan.requests()).as("30K 历史不可能一块摘要完").isGreaterThanOrEqualTo(4);
 		for (String prompt : summarizer.users) {
@@ -264,7 +264,7 @@ class RollingSummarizerTest {
 
 		RollingSummarizer.Plan plan = plan(messages, 6, 8000, Set.of(), summarizer);
 
-		assertThat(plan.changed()).isTrue();
+		assertThat(plan.isChanged()).isTrue();
 		String transcript = summarizer.users.get(0);
 		assertThat(occurrences(transcript, RollingSummarizer.TRANSCRIPT_CLOSE)).as("transcript 只能由框架闭合一次")
 			.isEqualTo(1);
@@ -287,7 +287,7 @@ class RollingSummarizerTest {
 
 		RollingSummarizer.Plan plan = plan(messages, 6, 8000, Set.of(), broken);
 
-		assertThat(plan.changed()).isFalse();
+		assertThat(plan.isChanged()).isFalse();
 		assertThat(plan.reason()).isEqualTo(RollingSummarizer.REASON_SUMMARY_FAILED);
 		assertThat(plan.messages()).isSameAs(messages);
 	}
@@ -299,7 +299,7 @@ class RollingSummarizerTest {
 
 		RollingSummarizer.Plan plan = plan(messages, 6, 8000, Set.of(), (system, user, runtime) -> "   ");
 
-		assertThat(plan.changed()).isFalse();
+		assertThat(plan.isChanged()).isFalse();
 		assertThat(plan.reason()).isEqualTo(RollingSummarizer.REASON_SUMMARY_FAILED);
 		assertThat(plan.messages()).isSameAs(messages);
 	}
@@ -325,7 +325,7 @@ class RollingSummarizerTest {
 
 		RollingSummarizer.Plan plan = plan(messages, 6, 8000, Set.of("pending-1"), new Capturing(SUMMARY));
 
-		assertThat(plan.changed()).isTrue();
+		assertThat(plan.isChanged()).isTrue();
 		assertThat(plan.summarizedTurns()).as("摘要只能覆盖受保护轮之前的前缀").isEqualTo(1);
 		assertThat(plan.messages().get(1).getText()).isEqualTo("第 2 轮问题（挂起待审批）");
 	}
@@ -337,7 +337,7 @@ class RollingSummarizerTest {
 
 		assertThat(plan.messages()).isEmpty();
 		assertThat(plan.summarizedTurns()).isZero();
-		assertThat(plan.changed()).isFalse();
+		assertThat(plan.isChanged()).isFalse();
 		assertThat(plan.reason()).isEqualTo(RollingSummarizer.REASON_NOTHING_TO_SUMMARIZE);
 	}
 
@@ -349,7 +349,7 @@ class RollingSummarizerTest {
 
 		RollingSummarizer.Plan plan = plan(messages, 6, 8000, Set.of(), summarizer);
 
-		assertThat(plan.changed()).isFalse();
+		assertThat(plan.isChanged()).isFalse();
 		assertThat(plan.reason()).isEqualTo(RollingSummarizer.REASON_NOTHING_TO_SUMMARIZE);
 		assertThat(summarizer.systems).isEmpty();
 	}
@@ -366,7 +366,7 @@ class RollingSummarizerTest {
 
 		RollingSummarizer.Plan plan = plan(alphaBetaPrefix(), 1, TINY_CHUNK, Set.of(), summarizer);
 
-		assertThat(plan.changed()).isTrue();
+		assertThat(plan.isChanged()).isTrue();
 		assertThat(plan.requests()).as("两个分块各一次请求；超预算段不再重发合并请求").isEqualTo(2);
 		assertThat(users).as("无法缩小段数时不得发合并请求")
 			.noneMatch(user -> user.contains(RollingSummarizer.MERGE_MARKER));
@@ -384,7 +384,7 @@ class RollingSummarizerTest {
 		RollingSummarizer.Plan plan = plan(markedPrefix("alpha", "beta", "gamma"), 1, TINY_CHUNK, Set.of(),
 				summarizer);
 
-		assertThat(plan.changed()).isTrue();
+		assertThat(plan.isChanged()).isTrue();
 		assertThat(plan.summarizedTurns()).isEqualTo(3);
 		assertThat(plan.summary()).contains("SEG-ALPHA").contains("SEG-BETA").contains("SEG-GAMMA");
 		assertThat(plan.summary().indexOf("SEG-ALPHA")).isLessThan(plan.summary().indexOf("SEG-BETA"));
@@ -449,7 +449,7 @@ class RollingSummarizerTest {
 		RollingSummarizer.Plan plan = plan(markedPrefix("alpha", "beta", "gamma"), 1, TINY_CHUNK, Set.of(),
 				summarizer);
 
-		assertThat(plan.changed()).isTrue();
+		assertThat(plan.isChanged()).isTrue();
 		assertThat(users).as("3 次分块 + 1 次合并（单段超预算的 alpha 不重发）").hasSize(4);
 		String mergeRequest = users.stream().filter(user -> user.contains(RollingSummarizer.MERGE_MARKER))
 			.findFirst()
@@ -468,7 +468,7 @@ class RollingSummarizerTest {
 
 		RollingSummarizer.Plan plan = plan(messages, 1, TINY_CHUNK, Set.of(), partiallyBlank);
 
-		assertThat(plan.changed()).isFalse();
+		assertThat(plan.isChanged()).isFalse();
 		assertThat(plan.reason()).isEqualTo(RollingSummarizer.REASON_SUMMARY_FAILED);
 		assertThat(plan.messages()).isSameAs(messages);
 	}
@@ -493,7 +493,7 @@ class RollingSummarizerTest {
 			RollingSummarizer.Plan plan = RollingSummarizer.plan(alphaBetaPrefix(), 1, TINY_CHUNK, Set.of(),
 					TestProviderRuntime.runtime(), client, 1_700_000_000_000L);
 
-			assertThat(plan.changed()).isTrue();
+			assertThat(plan.isChanged()).isTrue();
 			assertThat(plan.summary()).contains("SEG-ALPHA").contains("SEG-BETA");
 			assertThat(plan.messages().get(0).getText()).contains("SEG-ALPHA").contains("SEG-BETA");
 		}

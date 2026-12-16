@@ -195,7 +195,7 @@ public class ToolResultLimiter {
             maxChars = maxChars <= 0 ? remainingChars : Math.min(maxChars, remainingChars);
         }
         int originalChars = text.length();
-        if (TruncationContract.looksStructured(text)) {
+        if (TruncationContract.isStructured(text)) {
             if (maxChars <= 0 || originalChars <= maxChars) {
                 return Truncation.untouched(text);
             }

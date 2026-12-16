@@ -127,12 +127,12 @@ class AiChatTargetResolutionTest {
 	@Test
 	void allowUserParamsDefaultsToTrueAndRespectsExplicitFalse() {
 		AiConfigService service = this.fixture.service();
-		assertThat(service.allowUserParams()).as("未设置 = 允许（与设置页 allowUserParams !== false 同口径）").isTrue();
+		assertThat(service.isUserParamsAllowed()).as("未设置 = 允许（与设置页 allowUserParams !== false 同口径）").isTrue();
 
 		this.fixture.settings.put("allow.userParams", "false");
 		this.fixture.bumpVersion();
 
-		assertThat(this.fixture.service().allowUserParams()).isFalse();
+		assertThat(this.fixture.service().isUserParamsAllowed()).isFalse();
 	}
 
 	// ── 面板可选模型清单（GET /api/ai/models 的底层） ─────────────────────────

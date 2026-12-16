@@ -32,7 +32,7 @@ class CompactionFuseTest {
 			state = this.fuse.onFailure(state, T0);
 			assertThat(state.circuit()).isEqualTo(CompactionFuse.CLOSED);
 			assertThat(state.fuseFails()).isEqualTo(i);
-			assertThat(this.fuse.allowsSummary(state, T0)).isTrue();
+			assertThat(this.fuse.canSummarize(state, T0)).isTrue();
 		}
 
 		ContextState opened = this.fuse.onFailure(state, T0);
@@ -40,7 +40,7 @@ class CompactionFuseTest {
 		assertThat(opened.circuit()).isEqualTo(CompactionFuse.OPEN);
 		assertThat(opened.fuseFails()).isEqualTo(3);
 		assertThat(opened.openUntilMs()).isEqualTo(T0 + COOLDOWN_MS);
-		assertThat(this.fuse.allowsSummary(opened, T0 + 1)).isFalse();
+		assertThat(this.fuse.canSummarize(opened, T0 + 1)).isFalse();
 	}
 
 	/** C-28：失败 2 → 成功 → 失败 2 仍不熔断（成功必须清零）。 */
@@ -57,7 +57,7 @@ class CompactionFuseTest {
 		ContextState after = this.fuse.onFailure(this.fuse.onFailure(closed, T0), T0);
 		assertThat(after.circuit()).isEqualTo(CompactionFuse.CLOSED);
 		assertThat(after.fuseFails()).isEqualTo(2);
-		assertThat(this.fuse.allowsSummary(after, T0)).isTrue();
+		assertThat(this.fuse.canSummarize(after, T0)).isTrue();
 	}
 
 	/** C-29：冷却到点放一次（半开）；再失败 ⇒ 重新开一个新冷却窗。 */
@@ -70,7 +70,7 @@ class CompactionFuseTest {
 		assertThat(opened.circuit()).isEqualTo(CompactionFuse.OPEN);
 
 		long afterCooldown = T0 + COOLDOWN_MS;
-		assertThat(this.fuse.allowsSummary(opened, afterCooldown)).as("到点半开：放一次").isTrue();
+		assertThat(this.fuse.canSummarize(opened, afterCooldown)).as("到点半开：放一次").isTrue();
 
 		ContextState halfOpen = this.fuse.halfOpen(opened, afterCooldown);
 		assertThat(halfOpen.circuit()).isEqualTo(CompactionFuse.HALF_OPEN);
@@ -78,7 +78,7 @@ class CompactionFuseTest {
 		ContextState reopened = this.fuse.onFailure(halfOpen, afterCooldown);
 		assertThat(reopened.circuit()).isEqualTo(CompactionFuse.OPEN);
 		assertThat(reopened.openUntilMs()).isEqualTo(afterCooldown + COOLDOWN_MS);
-		assertThat(this.fuse.allowsSummary(reopened, afterCooldown + 1)).isFalse();
+		assertThat(this.fuse.canSummarize(reopened, afterCooldown + 1)).isFalse();
 	}
 
 	/** 半开成功 ⇒ 闭合清零（与闭合态成功同一效果）。 */
@@ -112,8 +112,8 @@ class CompactionFuseTest {
 		CompactionFuse instanceA = new CompactionFuse(this.properties.getContext());
 		CompactionFuse instanceB = new CompactionFuse(this.properties.getContext());
 
-		assertThat(instanceA.allowsSummary(opened, afterCooldown)).isTrue();
-		assertThat(instanceB.allowsSummary(opened, afterCooldown)).as("双实例各读一次同一份快照").isTrue();
+		assertThat(instanceA.canSummarize(opened, afterCooldown)).isTrue();
+		assertThat(instanceB.canSummarize(opened, afterCooldown)).as("双实例各读一次同一份快照").isTrue();
 
 		ContextState halfOpenA = instanceA.halfOpen(opened, afterCooldown);
 		ContextState reopened = instanceA.onFailure(halfOpenA, afterCooldown);

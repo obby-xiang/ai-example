@@ -329,13 +329,13 @@ class SpToolCallingManagerPendingArgumentsTest {
     @Test
     void openWizardDefaultsToTrue() {
         PendingToolCall pending = bind("{\"type\":\"EXPORT\",\"defCodes\":[],\"conditions\":{}}", "普通问答");
-        assertThat(RunContextRefresher.openWizard(pending.getArguments())).isTrue();
+        assertThat(RunContextRefresher.isOpenWizard(pending.getArguments())).isTrue();
     }
 
     @Test
     void openWizardTrueStaysTrue() {
         PendingToolCall pending = bind("{\"type\":\"EXPORT\",\"defCodes\":[],\"openWizard\":true,\"conditions\":{}}", "普通问答");
-        assertThat(RunContextRefresher.openWizard(pending.getArguments())).isTrue();
+        assertThat(RunContextRefresher.isOpenWizard(pending.getArguments())).isTrue();
     }
 
     @Test
@@ -343,13 +343,13 @@ class SpToolCallingManagerPendingArgumentsTest {
         String original = "{\"type\":\"EXPORT\",\"defCodes\":[],\"openWizard\":false,\"conditions\":{}}";
         PendingToolCall pending = bind(original, "普通问答");
         assertThat(pending.getArguments()).isEqualTo(original);
-        assertThat(RunContextRefresher.openWizard(pending.getArguments())).isFalse();
+        assertThat(RunContextRefresher.isOpenWizard(pending.getArguments())).isFalse();
     }
 
     @Test
     void openWizardNonBooleanStaysFalse() {
         PendingToolCall pending = bind("{\"type\":\"EXPORT\",\"defCodes\":[],\"openWizard\":\"yes\",\"conditions\":{}}", "普通问答");
-        assertThat(RunContextRefresher.openWizard(pending.getArguments())).isFalse();
+        assertThat(RunContextRefresher.isOpenWizard(pending.getArguments())).isFalse();
     }
 
     private PendingToolCall bind(String arguments, String userText) {

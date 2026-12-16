@@ -261,7 +261,7 @@ public class CachedKbSource implements KbSource, AutoCloseable {
     private Lease acquireLease() {
         String token = UUID.randomUUID().toString();
         Duration ttl = this.kb.getCache().getLockTtl();
-        if (!this.cache.tryLock(token, ttl)) {
+        if (!this.cache.lock(token, ttl)) {
             return null;
         }
         try {
@@ -464,7 +464,7 @@ public class CachedKbSource implements KbSource, AutoCloseable {
             if (current.contains(docId)) {
                 continue;
             }
-            if (budget.expired() || !lease.valid.get()) {
+            if (budget.isExpired() || !lease.valid.get()) {
                 return;
             }
             if (++visited % CACHE_BATCH_SIZE == 0) {
@@ -624,7 +624,7 @@ public class CachedKbSource implements KbSource, AutoCloseable {
 
         private void requireValid(KbSource.RefreshBudget budget) throws KbSourceException {
             budget.check();
-            if (!this.valid.get() || !CachedKbSource.this.cache.ownsLock(this.token)) {
+            if (!this.valid.get() || !CachedKbSource.this.cache.isLockOwned(this.token)) {
                 this.valid.set(false);
                 throw new KbSourceException("KB refresh lease expired; further publication is forbidden");
             }

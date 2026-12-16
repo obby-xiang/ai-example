@@ -236,7 +236,7 @@ public class ExportStartForm extends HostForm {
         Long taskId = context.getTaskId();
         Task current = this.taskService.findById(taskId);
         boolean alreadySaved = current != null && TaskSlotResolver.hasPersistedSelection(current)
-                && sameCodes(current, defCodes);
+                && isSameCodes(current, defCodes);
         Task selected;
         try {
             selected = alreadySaved ? current : this.taskService.selectDefs(taskId, defCodes);
@@ -278,7 +278,7 @@ public class ExportStartForm extends HostForm {
         return ParkResult.PARKED;
     }
 
-    private static boolean sameCodes(Task task, List<String> submitted) {
+    private static boolean isSameCodes(Task task, List<String> submitted) {
         Set<String> current = new LinkedHashSet<>();
         task.getItems().forEach(item -> current.add(item.getDefCode()));
         return current.equals(new LinkedHashSet<>(submitted));
@@ -349,14 +349,14 @@ public class ExportStartForm extends HostForm {
                 continue;
             }
             PendingToolCall stored = hostLaunchEntry(this.store, runId, pending);
-            if (stored != null && acceptableHostLaunchState(pending) && acceptableHostLaunchState(stored)) {
+            if (stored != null && isAcceptableHostLaunchState(pending) && isAcceptableHostLaunchState(stored)) {
                 return stored;
             }
         }
         return null;
     }
 
-    private static boolean acceptableHostLaunchState(PendingToolCall pending) {
+    private static boolean isAcceptableHostLaunchState(PendingToolCall pending) {
         if (pending.isExecuted()
                 || !(PendingToolCall.PENDING.equals(pending.getStatus())
                 || PendingToolCall.APPROVED.equals(pending.getStatus()))) {
@@ -399,7 +399,7 @@ public class ExportStartForm extends HostForm {
     public static boolean hasContinuationIntent(List<PendingToolCall> pendings, Long taskId) {
         PendingToolCall created = DefinitionSelectionForm.settledCreateTask(pendings);
         return created != null && taskId != null && taskId.equals(created.getCreatedTaskId())
-                && RunContextRefresher.openWizard(created.getArguments());
+                && RunContextRefresher.isOpenWizard(created.getArguments());
     }
 
     private static boolean hasStartExport(List<PendingToolCall> pendings, Long taskId, String toolCallId) {

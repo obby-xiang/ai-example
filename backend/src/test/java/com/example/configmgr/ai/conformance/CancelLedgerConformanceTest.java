@@ -722,7 +722,7 @@ class CancelLedgerConformanceTest {
 	private void stubConfirmTool() {
 		when(this.toolRegistry.channelOf("start_import")).thenReturn(ToolMeta.Channel.BACKEND);
 		when(this.toolRegistry.riskOf("start_import")).thenReturn(ToolMeta.RiskLevel.DANGER);
-		when(this.toolRegistry.matchesContext(anyString(), any(AiContext.class))).thenReturn(true);
+		when(this.toolRegistry.isContextMatched(anyString(), any(AiContext.class))).thenReturn(true);
 	}
 
 	/** park 结算面已接线的闸门（仲裁位为进程内替身）。 */

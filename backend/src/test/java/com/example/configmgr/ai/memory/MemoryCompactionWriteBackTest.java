@@ -193,7 +193,7 @@ class MemoryCompactionWriteBackTest {
 		when(this.sessionService.ensure(SESSION_ID)).thenReturn(true);
 		when(this.providerRegistry.current()).thenReturn(this.runtime);
 		when(this.providerRegistry.forRequest(any(), any(), any())).thenReturn(this.runtime);
-		when(this.providerRegistry.allowUserParams()).thenReturn(false);
+		when(this.providerRegistry.isUserParamsAllowed()).thenReturn(false);
 		when(this.toolRegistry.forContext(any(AiContext.class))).thenReturn(List.of());
 		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
 		// 当前轮的 run 归属需要非零起点（MemoryTurn.of 对 createdAt<=0 返回 null，合并会拒绝“无主消息”）。
@@ -344,7 +344,7 @@ class MemoryCompactionWriteBackTest {
 		ResumeService.ResumeResult result = runResume();
 
 		assertThat(result.outcome()).isEqualTo(ResumeService.Outcome.ACCEPTED);
-		assertThat(this.store.permittedToWrite(RUN_ID, "测试写门")).as("续跑终局写门必须放行").isTrue();
+		assertThat(this.store.isWritePermitted(RUN_ID, "测试写门")).as("续跑终局写门必须放行").isTrue();
 		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.DONE);
 		assertThat(this.codec.deserializeAll(this.store.get(RUN_ID).getMessageJson()))
 			.extracting(Message::getText)

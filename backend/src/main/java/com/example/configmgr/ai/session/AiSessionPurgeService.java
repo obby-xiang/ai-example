@@ -538,7 +538,7 @@ public class AiSessionPurgeService {
 
     private boolean isRecordFailureQuietly(PurgeExecution execution, String reason) {
         try {
-            return this.pendingStore.isFailureRecorded(execution.claim(), reason);
+            return this.pendingStore.recordFailure(execution.claim(), reason);
         } catch (RuntimeException ex) {
             log.warn("Session purge: failed to record failure on pending sessionId={} purgeId={} (pending kept, not disarmed)", execution.sessionId(),
                     execution.purgeId(), safeLogThrowable(ex));
@@ -563,7 +563,7 @@ public class AiSessionPurgeService {
         }
         boolean found = memory.hasMemory() || existence.hasTranscript()
                 || CollectionUtils.isNotEmpty(runEnumeration.runs())
-                || existence.context().any()
+                || existence.context().hasAny()
                 || existence.hasSessionCurrent() || existence.hasSessionRecord() || existence.hasDraft();
         ClientCleanup cleanup = clientCleanup(sessionId, runEnumeration.toolCallIds(), RequestContextUtils.require());
         return new Enumeration(runEnumeration.runs(), Map.of(), existence.context(), memory.hasMemory(),
@@ -1110,7 +1110,7 @@ public class AiSessionPurgeService {
                 return new MemoryVerify(false, List.copyOf(errors));
             }
             execution.checkpoint("VERIFY_COMPLETE");
-            if (!this.pendingStore.isCompleted(execution.claim())) {
+            if (!this.pendingStore.complete(execution.claim())) {
                 return new MemoryVerify(false, List.of("pending: 已被另一轮销毁接管，未移除旧台账"));
             }
         } catch (RuntimeException ex) {
@@ -1560,7 +1560,7 @@ public class AiSessionPurgeService {
         execution.checkpoint("FINALIZE");
         boolean retained;
         try {
-            retained = this.guard.isRetainedOrArmedIfOwner(sessionId, purgeId, actor, guardTtl());
+            retained = this.guard.retainOrArmIfOwner(sessionId, purgeId, actor, guardTtl());
         } catch (RuntimeException ex) {
             retained = false;
             log.warn("Session purge: guard ownership verification failed sessionId={} purgeId={}",
@@ -1569,7 +1569,7 @@ public class AiSessionPurgeService {
         }
         if (retained) {
             try {
-                if (!this.pendingStore.isVerifyScheduled(execution.claim(),
+                if (!this.pendingStore.scheduleVerify(execution.claim(),
                         System.currentTimeMillis() + MEMORY_VERIFY_DELAY_MS)) {
                     errors.add("pending: 已被另一轮销毁接管，未排程记忆复核");
                 }
@@ -1696,7 +1696,7 @@ public class AiSessionPurgeService {
 
         private void checkpoint(String phase) {
             checkDeadline();
-            if (!AiSessionPurgeService.this.pendingStore.isRenewed(this.claim, phase, System.currentTimeMillis(),
+            if (!AiSessionPurgeService.this.pendingStore.renew(this.claim, phase, System.currentTimeMillis(),
                     EXECUTION_LEASE.toMillis())) {
                 throw new IllegalStateException("purge execution lease lost at phase " + phase);
             }
@@ -1714,7 +1714,7 @@ public class AiSessionPurgeService {
 
     private record ContextTargets(boolean context, boolean ledger, boolean safety, boolean events) {
 
-        boolean any() {
+        boolean hasAny() {
             return this.context || this.ledger || this.safety || this.events;
         }
 

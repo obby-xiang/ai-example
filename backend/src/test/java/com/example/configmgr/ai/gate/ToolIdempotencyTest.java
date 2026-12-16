@@ -92,7 +92,7 @@ class ToolIdempotencyTest {
 	@BeforeEach
 	void setUp() {
 		when(this.cancellations.cancelState(anyString())).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);
-		when(this.toolRegistry.matchesContext(anyString(), any(AiContext.class))).thenReturn(true);
+		when(this.toolRegistry.isContextMatched(anyString(), any(AiContext.class))).thenReturn(true);
 		when(this.toolRegistry.channelOf(anyString())).thenReturn(ToolMeta.Channel.BACKEND);
 		when(this.toolRegistry.riskOf(anyString())).thenReturn(ToolMeta.RiskLevel.READ);
 		wire(new InMemoryRunStore());
@@ -264,7 +264,7 @@ class ToolIdempotencyTest {
 		assertThat(pending.getResultText()).contains("本轮写回权已转移，本次未执行").doesNotContain("实例 null");
 
 		// ⑤ 丢帧的<b>理由</b>是写门（fence 越过本进程 epoch），不是读口故障
-		assertThat(this.store.permittedToWrite(RUN_ID, "事件帧")).as("写门：fence 已越过本进程 epoch")
+		assertThat(this.store.isWritePermitted(RUN_ID, "事件帧")).as("写门：fence 已越过本进程 epoch")
 			.isFalse();
 	}
 

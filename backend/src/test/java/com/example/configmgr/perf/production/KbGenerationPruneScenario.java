@@ -162,7 +162,7 @@ final class KbGenerationPruneScenario implements ProductionScenario {
 
 		support.stage(dataset, "kb_manifest_lease_and_recovery", () -> {
 			String token = String.valueOf(dataset.attributes.get("lockToken"));
-			support.require(dataset, "refresh_lock_acquired", cache.tryLock(token, Duration.ofSeconds(30)),
+			support.require(dataset, "refresh_lock_acquired", cache.lock(token, Duration.ofSeconds(30)),
 					"real KB refresh lock");
 			long generation = cache.nextGeneration();
 			noteGeneration(dataset, generation);

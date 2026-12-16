@@ -205,7 +205,7 @@ final class RunHitlDecisionScenario implements ProductionScenario {
 			support.require(dataset, runId + "_new_epoch_acquired",
 					newer.isAcquired() && newer.lease().epoch() > oldEpoch, "new owner advances the epoch");
 			support.require(dataset, runId + "_old_owner_marked_lost",
-					!old.lease.isRenewed(old.acquisition.lease(), Duration.ofSeconds(30)),
+					!old.lease.renew(old.acquisition.lease(), Duration.ofSeconds(30)),
 					"the old owner observes LOST before the stale claim");
 			RunStore.ClaimResult stale = old.store.tryClaimExecution(runId, "call-" + runId,
 					old.lease.instanceId());

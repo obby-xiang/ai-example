@@ -4,6 +4,7 @@ import com.example.configmgr.ai.config.ProviderRuntime;
 import com.example.configmgr.ai.history.SyntheticMessages;
 import com.example.configmgr.ai.observe.LogSampling;
 import com.example.configmgr.ai.tool.PromptDelimiters;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -194,7 +195,8 @@ public final class RollingSummarizer {
     public record Plan(List<Message> messages, int summarizedTurns, int lostTokens, int summaryChars, int requests,
                        String summary, String reason) {
 
-        public boolean changed() {
+        @JsonIgnore
+        public boolean isChanged() {
             return this.summarizedTurns > 0;
         }
 

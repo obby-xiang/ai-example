@@ -152,7 +152,7 @@ class MemoryWindowWiringTest {
 		when(this.sessionService.ensure(SESSION_ID)).thenReturn(true);
 		when(this.providerRegistry.current()).thenReturn(this.runtime);
 		when(this.providerRegistry.forRequest(any(), any(), any())).thenReturn(this.runtime);
-		when(this.providerRegistry.allowUserParams()).thenReturn(false);
+		when(this.providerRegistry.isUserParamsAllowed()).thenReturn(false);
 		when(this.toolRegistry.forContext(any(AiContext.class))).thenReturn(List.of());
 		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
 		snapshot.setContext(AiContext.empty().toMap());

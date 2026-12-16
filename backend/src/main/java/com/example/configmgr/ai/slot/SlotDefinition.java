@@ -1,6 +1,5 @@
 package com.example.configmgr.ai.slot;
 
-import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import org.apache.commons.collections4.ListUtils;
 
@@ -61,11 +60,6 @@ public record SlotDefinition(@JsonProperty("code") String code, @JsonProperty("n
         public SlotField {
             optionValues = List.copyOf(ListUtils.emptyIfNull(optionValues));
             options = List.copyOf(ListUtils.emptyIfNull(options));
-        }
-
-        @JsonIgnore
-        public boolean key() {
-            return isKey();
         }
     }
 

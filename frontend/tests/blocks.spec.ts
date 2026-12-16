@@ -4,7 +4,7 @@
  * R-154 后口径（裁决依据 = 用户直裁，非调研建议）：
  * - groupParts 每段恒成一个 Block（恒 1 段），不再相邻合并成组；`bare` 概念与 blockHeader 随壳退役；
  * - defaultExpanded 重定义：唯 requiresAction 强制展开，其余（reason 非空 / pending / running / reasoning）一律默认折叠；
- * - resolveBlockExpanded 三态不变：requiresAction 强制展开 > manual 显式值 > defaultExpanded。
+ * - isBlockExpanded 三态不变：requiresAction 强制展开 > manual 显式值 > defaultExpanded。
  */
 import { describe, expect, it } from 'vitest'
 import type { MessagePart, ReasoningPart, ToolPart, ToolRunStatus } from '@/types/ai'
@@ -26,7 +26,7 @@ import {
   readableValue,
   readOnlyStateOf,
   reasonHeadline,
-  resolveBlockExpanded,
+  isBlockExpanded,
   submitRows,
   type CardTone
 } from '@/utils/blocks'
@@ -142,19 +142,19 @@ describe("R-154 #13+14 groupParts：每段一卡（组壳拆除）", () => {
 })
 
 describe('R-154 defaultExpanded 重定义（唯 requiresAction 强制展开，其余默认折叠）', () => {
-  it('TS-1⑦ requiresAction 卡强制展开：defaultExpanded=true，且 resolveBlockExpanded 手动收起不生效', () => {
+  it('TS-1⑦ requiresAction 卡强制展开：defaultExpanded=true，且 isBlockExpanded 手动收起不生效', () => {
     const blocks = groupParts([makeTool({ toolCallId: 'hitl', requiresAction: true, status: 'pending' })], 'msg-1')
     expect(blocks[0].defaultExpanded).toBe(true)
-    expect(resolveBlockExpanded(blocks[0], undefined)).toBe(true)
-    expect(resolveBlockExpanded(blocks[0], false)).toBe(true)
-    expect(resolveBlockExpanded(blocks[0], true)).toBe(true)
+    expect(isBlockExpanded(blocks[0], undefined)).toBe(true)
+    expect(isBlockExpanded(blocks[0], false)).toBe(true)
+    expect(isBlockExpanded(blocks[0], true)).toBe(true)
   })
 
   it('R-154：成员段 reason 非空 ⇒ 仍默认折叠（原 D-C1 档随四档判定序退役）；手动展开可达', () => {
     const reasoned = groupParts([makeTool({ toolCallId: 'r', reason: '取消回灌未送达（网络异常）' })], 'msg-1')
     expect(reasoned[0].defaultExpanded).toBe(false)
-    expect(resolveBlockExpanded(reasoned[0], undefined)).toBe(false)
-    expect(resolveBlockExpanded(reasoned[0], true)).toBe(true)
+    expect(isBlockExpanded(reasoned[0], undefined)).toBe(false)
+    expect(isBlockExpanded(reasoned[0], true)).toBe(true)
   })
 
   it('R-154：进行中工具段（pending/running）⇒ 默认折叠（状态 tag 在折叠单行即可辨识）', () => {
@@ -165,14 +165,14 @@ describe('R-154 defaultExpanded 重定义（唯 requiresAction 强制展开，�
   it('TS-1⑨ 手动展开后不得被自动折叠：defaultExpanded=false 的卡，manual=true ⇒ 展开', () => {
     const blocks = groupParts([makeTool({ toolCallId: 'done', status: 'succeeded' })], 'msg-1')
     expect(blocks[0].defaultExpanded).toBe(false)
-    expect(resolveBlockExpanded(blocks[0], true)).toBe(true)
+    expect(isBlockExpanded(blocks[0], true)).toBe(true)
   })
 
   it('TS-1⑩ 手动收起后不得被自动打开：requiresAction 卡手动收起不生效；普通卡 manual=false ⇒ 收起', () => {
     const hitl = groupParts([makeTool({ toolCallId: 'hitl', requiresAction: true, status: 'pending' })], 'msg-1')[0]
-    expect(resolveBlockExpanded(hitl, false)).toBe(true)
+    expect(isBlockExpanded(hitl, false)).toBe(true)
     const run = groupParts([makeTool({ toolCallId: 'run', status: 'running' })], 'msg-1')[0]
-    expect(resolveBlockExpanded(run, false)).toBe(false)
+    expect(isBlockExpanded(run, false)).toBe(false)
   })
 
   it('判定序：requiresAction 卡与相邻终态卡各自独立成卡、各自判定（不再合并取最高档）', () => {
@@ -211,8 +211,8 @@ describe('R-154 收口修 F1/F2 兼容面：跨消息 blockId 命名空间 + 单
     // 串味复现面：消息 A 的展开写入 expandedBlocks 后，消息 B 同 seg 卡不得被联动展开
     const expandedBlocks: Record<string, boolean> = {}
     expandedBlocks[blocksA[0].id] = true
-    expect(resolveBlockExpanded(blocksA[0], expandedBlocks[blocksA[0].id])).toBe(true)
-    expect(resolveBlockExpanded(blocksB[0], expandedBlocks[blocksB[0].id])).toBe(false)
+    expect(isBlockExpanded(blocksA[0], expandedBlocks[blocksA[0].id])).toBe(true)
+    expect(isBlockExpanded(blocksB[0], expandedBlocks[blocksB[0].id])).toBe(false)
   })
 
   it('F2② 改判（R-154 单卡化）：requiresAction 翻转前后均为独立单卡，blockId 稳定（不再重并换代）', () => {
@@ -228,9 +228,9 @@ describe('R-154 收口修 F1/F2 兼容面：跨消息 blockId 命名空间 + 单
     expect(after.map((b) => b.id)).toEqual(['msg-1:call_X', 'msg-1:call_A', 'msg-1:call_Y'])
     const decidedBlock = after.find((b) => b.id === 'msg-1:call_A')!
     expect(decidedBlock.defaultExpanded).toBe(false)
-    expect(resolveBlockExpanded(decidedBlock, undefined)).toBe(false)
+    expect(isBlockExpanded(decidedBlock, undefined)).toBe(false)
     // 手动展开记录随稳定 id 存续：决议前用户对 call_A 卡的展开，决议后仍生效（与旧组壳键换代语义不同，单卡化后的确定性口径）
-    expect(resolveBlockExpanded(decidedBlock, true)).toBe(true)
+    expect(isBlockExpanded(decidedBlock, true)).toBe(true)
   })
 })
 
@@ -421,9 +421,9 @@ describe('S6 批1：回执独立块退役（groupParts 不再派生第二块）+
       expect(isReadOnlyCard(part)).toBe(true)
       const block = groupParts([part], 'm')[0]!
       expect(block.defaultExpanded).toBe(false)
-      expect(resolveBlockExpanded(block, undefined)).toBe(false)
-      expect(resolveBlockExpanded(block, true)).toBe(true)
-      expect(resolveBlockExpanded(block, false)).toBe(false)
+      expect(isBlockExpanded(block, undefined)).toBe(false)
+      expect(isBlockExpanded(block, true)).toBe(true)
+      expect(isBlockExpanded(block, false)).toBe(false)
     }
   })
 
@@ -437,7 +437,7 @@ describe('S6 批1：回执独立块退役（groupParts 不再派生第二块）+
     expect(isReadOnlyCard(gate)).toBe(false)
     expect(groupParts([gate], 'm')[0]!.defaultExpanded).toBe(true)
     // 待决门卡强制展开：手动收起不生效（与已决终态的「用户优先」划清）
-    expect(resolveBlockExpanded(groupParts([gate], 'm')[0]!, false)).toBe(true)
+    expect(isBlockExpanded(groupParts([gate], 'm')[0]!, false)).toBe(true)
   })
 
   it('r15：groupParts 的 defaultExpanded 六态一律折叠 / 待决强制展开', () => {

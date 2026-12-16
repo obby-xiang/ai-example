@@ -611,7 +611,7 @@ public class SessionActivityRenewal {
         } else {
             ScanPage fetched = scanSetPage(runsIndexKey(tenantId, userId, sessionId), page.cursor(),
                     SCAN_HINT_COUNT);
-            if (fitsPending(fetched.members())) {
+            if (canFitPending(fetched.members())) {
                 plan.updates.put(RUNS_OFFSET_FIELD, "");
                 slice = planRunPageSlice(sessionId, cursorKey,
                         new PageState(page.cursor(), valueOrZero(fetched.nextCursor()), fetched.members()), plan);
@@ -711,7 +711,7 @@ public class SessionActivityRenewal {
     private boolean planFormPage(String sessionId, String runId, Map<String, String> formState, RenewalPlan plan) {
         PageFields fields = formFields(runId);
         PageState page = readPageState(formState, fields, sessionId);
-        if (CollectionUtils.isNotEmpty(page.pending()) && !fitsPending(page.pending())) {
+        if (CollectionUtils.isNotEmpty(page.pending()) && !canFitPending(page.pending())) {
             addFormKeys(plan, runId, page.pending());
             boolean finished = INITIAL_CURSOR.equals(page.next());
             countFormPage(plan, page.next(), finished);
@@ -722,7 +722,7 @@ public class SessionActivityRenewal {
         if (page.pending().isEmpty()) {
             FormPage fetched = scanHashPage(RunStore.runScopedKey(RunStore.PENDING_PREFIX, runId),
                     page.cursor(), SCAN_HINT_COUNT);
-            if (!fitsPending(fetched.toolCallIds())) {
+            if (!canFitPending(fetched.toolCallIds())) {
                 addFormKeys(plan, runId, fetched.toolCallIds());
                 boolean finished = INITIAL_CURSOR.equals(fetched.nextCursor());
                 countFormPage(plan, fetched.nextCursor(), finished);
@@ -838,7 +838,7 @@ public class SessionActivityRenewal {
     private void planSetFamily(Map<String, String> fixed, String key, PageFields fields, int perPass,
                                String sessionId, RenewalPlan plan, Consumer<String> keyAdder) {
         PageState page = readPageState(fixed, fields, sessionId);
-        if (CollectionUtils.isNotEmpty(page.pending()) && !fitsPending(page.pending())) {
+        if (CollectionUtils.isNotEmpty(page.pending()) && !canFitPending(page.pending())) {
             for (String member : page.pending()) {
                 keyAdder.accept(member);
             }
@@ -848,7 +848,7 @@ public class SessionActivityRenewal {
         }
         if (page.pending().isEmpty()) {
             ScanPage fetched = scanSetPage(key, page.cursor(), SCAN_HINT_COUNT);
-            if (!fitsPending(fetched.members())) {
+            if (!canFitPending(fetched.members())) {
                 for (String member : fetched.members()) {
                     keyAdder.accept(member);
                 }
@@ -990,7 +990,7 @@ public class SessionActivityRenewal {
     /**
      * 页成员是否放得进一个 pending 字段（成员数与序列化字节双重上限）。
      */
-    private static boolean fitsPending(List<String> members) {
+    private static boolean canFitPending(List<String> members) {
         if (members.size() > PENDING_MEMBER_CAP) {
             return false;
         }

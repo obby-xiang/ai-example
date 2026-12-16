@@ -1483,7 +1483,7 @@ public class RunStore {
         snapshot.freezeReasoningEffort(reasoningEffort);
         registerSessionRun(runId, sessionId, identity);
         primeRunIndexRepair(snapshot, runId);
-        if (!isPersist(snapshot)) {
+        if (!persist(snapshot)) {
             throw new AiStateUnavailableException("Failed to write run snapshot " + runId
                     + " (initial snapshot write refused: current snapshot is cancelled or this instance lacks resume authority)");
         }
@@ -1592,7 +1592,7 @@ public class RunStore {
      * 记忆窗口的整窗写回不在这一个原子步内（见 {@code ResilientChatService#finishSuccess} 的落库后复读）。
      */
     public void save(RunSnapshot snapshot) {
-        isPersist(snapshot);
+        persist(snapshot);
     }
 
     /**
@@ -1614,17 +1614,13 @@ public class RunStore {
      *
      * @return {@code true} = 本次创建并落库；{@code false} = 已有快照（不覆盖）或无写权限
      */
-    public boolean isCreatedIfAbsent(RunSnapshot snapshot) {
+    public boolean createIfAbsent(RunSnapshot snapshot) {
         try (RunIdentityScope.Scope ignored = openSnapshotWriteScope(snapshot)) {
-            return isCreateIfAbsentInScope(snapshot);
+            return createIfAbsentInScope(snapshot);
         }
     }
 
-    public boolean createIfAbsent(RunSnapshot snapshot) {
-        return isCreatedIfAbsent(snapshot);
-    }
-
-    private boolean isCreateIfAbsentInScope(RunSnapshot snapshot) {
+    private boolean createIfAbsentInScope(RunSnapshot snapshot) {
         snapshot.setUpdatedAtMs(System.currentTimeMillis());
         String runId = snapshot.getRunId();
         LeaseService.LeaseAuthority authority = runLeaseAuthority(runId);
@@ -1692,7 +1688,7 @@ public class RunStore {
      * （当前快照是取消态，或本实例已无续跑权；也不改会话索引 / 租约）
      */
     public boolean saveTerminalUnlessCancelled(RunSnapshot snapshot) {
-        return isStatusSavedUnlessCancelled(snapshot);
+        return saveStatusUnlessCancelled(snapshot);
     }
 
     /**
@@ -1713,8 +1709,8 @@ public class RunStore {
      * 本实例已无续跑权 / fence 已推进到更高 epoch）。调用方必须复核后再决定取消语义
      * 还是续跑权语义，不能一律当成"已取消"。
      */
-    public boolean isStatusSavedUnlessCancelled(RunSnapshot snapshot) {
-        return isPersist(snapshot);
+    public boolean saveStatusUnlessCancelled(RunSnapshot snapshot) {
+        return persist(snapshot);
     }
 
     /**
@@ -1854,13 +1850,13 @@ public class RunStore {
         return RunIdentityScope.open(owner);
     }
 
-    private boolean isPersist(RunSnapshot snapshot) {
+    private boolean persist(RunSnapshot snapshot) {
         try (RunIdentityScope.Scope ignored = openSnapshotWriteScope(snapshot)) {
-            return isPersistInScope(snapshot);
+            return persistInScope(snapshot);
         }
     }
 
-    private boolean isPersistInScope(RunSnapshot snapshot) {
+    private boolean persistInScope(RunSnapshot snapshot) {
         snapshot.setUpdatedAtMs(System.currentTimeMillis());
         String runId = snapshot.getRunId();
         // 续租 fencing 收口批：写权限由 authority 判定，不再用 epoch==0 当"可写"。
@@ -3744,7 +3740,7 @@ public class RunStore {
             return;
         }
         try {
-            this.leaseService.isReleasedIfHeld(runLeaseKey(runId));
+            this.leaseService.releaseIfHeld(runLeaseKey(runId));
         } catch (Exception ex) {
             if (LogSampling.canAcquire("resume-lease-release")) {
                 log.warn("resume lease release failed runId={}", runId, ex);
@@ -3840,10 +3836,6 @@ public class RunStore {
             return false;
         }
         return true;
-    }
-
-    public boolean permittedToWrite(String runId, String action) {
-        return isWritePermitted(runId, action);
     }
 
     /**
@@ -4597,10 +4589,6 @@ public class RunStore {
                 || PendingToolCall.CANCELLED.equals(status);
     }
 
-    public static boolean mergeableDecisionStatus(String status) {
-        return isDecisionStatusMergeable(status);
-    }
-
     /**
      * 单个条目的 req 位（{@code ai:req:} 的 field；null = 未置位/未发射）。
      */
@@ -4663,7 +4651,7 @@ public class RunStore {
      * ⇒ 决策永不丢、取消不会被复活。
      *
      * <p>写后重读一次再返回：调用方（{@code ConfirmGate#reserveRequestSlot} 的 M-1 复判）要据
-     * 返回值的 {@code resolved()} 判断"读与写之间是否已被决"，返回陈旧副本就复判不出来。
+     * 返回值的 {@code isResolved()} 判断"读与写之间是否已被决"，返回陈旧副本就复判不出来。
      *
      * <p><b>代价 = 3 次往返</b>（读条目 → {@code HSETNX} + {@code EXPIRE} → 读回），换的是"置位永不
      * 覆盖并发决策"的一致性：这条路径每张卡只走一次（请求帧发射前），不是热路径；用一次
@@ -4727,14 +4715,10 @@ public class RunStore {
      * （<b>不得</b>执行）。批③a 起两者可用 {@link #tryClaimExecution} 区分（{@code LOST} /
      * {@code STALE_FENCE}）
      */
-    public boolean isExecutionClaimed(String runId, String toolCallId, String executedBy) {
+    public boolean claimExecution(String runId, String toolCallId, String executedBy) {
         // 批③a：布尔口保留（既有调用与用例零改动），三态由 tryClaimExecution 给出；
         // LOST 与 STALE_FENCE 在布尔面上都是 false（"不得执行"这一点相同）。
         return tryClaimExecution(runId, toolCallId, executedBy).isWon();
-    }
-
-    public boolean claimExecution(String runId, String toolCallId, String executedBy) {
-        return isExecutionClaimed(runId, toolCallId, executedBy);
     }
 
     /**
@@ -4887,8 +4871,8 @@ public class RunStore {
      * 成功结果的原子落账：取消条件、pending 完成态、台账与幂等索引在同一条 Lua 中推进。
      * 返回 false 仅表示只读工具在落账前已见取消；其它条件冲突按状态不可知抛出。
      */
-    public boolean isExecutionCompletedWithLedger(String runId, PendingToolCall pending, String resultText,
-                                                  long claimedEpoch, String claimedBy, boolean respectCancel) {
+    public boolean completeExecutionWithLedger(String runId, PendingToolCall pending, String resultText,
+                                               long claimedEpoch, String claimedBy, boolean respectCancel) {
         if (!isWritePermitted(runId, "tool execution completion with ledger")) {
             throw new AiStateUnavailableException("Cannot confirm resume authority; refusing to settle execution result " + pending.getToolCallId());
         }
@@ -4915,11 +4899,6 @@ public class RunStore {
         } catch (Exception ex) {
             throw new AiStateUnavailableException("Failed to atomically write execution result " + pending.getToolCallId(), ex);
         }
-    }
-
-    public boolean completeExecutionWithLedger(String runId, PendingToolCall pending, String resultText,
-                                               long claimedEpoch, String claimedBy, boolean respectCancel) {
-        return isExecutionCompletedWithLedger(runId, pending, resultText, claimedEpoch, claimedBy, respectCancel);
     }
 
     private record LedgerWrite(String json, String idemField, String indexTail, String metaJson) {
@@ -5157,7 +5136,7 @@ public class RunStore {
                     record.get("resultText") instanceof String value ? value : null);
         }
         PendingToolCall pending = pending(runId, toolCallId);
-        if (pending == null || !pending.resolved()) {
+        if (pending == null || !pending.isResolved()) {
             throw new ResourceNotFoundException("No settled tool result exists in the current run");
         }
         return new ToolResultSource(StringUtils.defaultString(pending.getName()), pending.getResultText());
@@ -5600,7 +5579,7 @@ public class RunStore {
      * <b>R1：{@code APPROVED} 且未认领未执行也要收敛</b>。批准（{@code ConfirmGate}）只写决策、
      * 不执行；执行由续跑的认领（{@link #tryClaimExecution}）负责。两步之间用户按停止时，条目
      * 既不是 {@code PENDING}（取消扫描的常规判据不碰），也不该继续挂着一个"随时可被执行"的批准 ——
-     * 那正是"取消后仍执行不可逆工具"的一半来源。判据见 {@link #cancellableBeforeExecution}。
+     * 那正是"取消后仍执行不可逆工具"的一半来源。判据见 {@link #isCancellableBeforeExecution}。
      *
      * @return 被改写的条目数
      */
@@ -5679,7 +5658,7 @@ public class RunStore {
      *
      * <p>认领表读失败同样不碰（证明不了"未认领"就不收敛）；本判据不抛，失败只留 WARN。
      */
-    public boolean cancellableBeforeExecution(String runId, PendingToolCall pending) {
+    public boolean isCancellableBeforeExecution(String runId, PendingToolCall pending) {
         if (pending == null) {
             return false;
         }
@@ -5841,7 +5820,7 @@ public class RunStore {
             }
             snapshot.setBudgetArmedAtMs(nextArmed);
             snapshot.setBudgetSkippedBatches(nextSkipped);
-            isPersist(snapshot);
+            persist(snapshot);
         } catch (RuntimeException ex) {
             log.warn("in-turn budget armed snapshot write failed runId={} "
                             + "armedAtMs={} skippedBatches={} (tool loop not interrupted)", runId,

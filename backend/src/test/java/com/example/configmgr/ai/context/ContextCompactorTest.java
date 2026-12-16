@@ -102,7 +102,7 @@ class ContextCompactorTest {
 
 		ContextCompactor.Outcome outcome = run(this.compactor, request(messages, 81000, List.of("{}")));
 
-		assertThat(outcome.changed()).isFalse();
+		assertThat(outcome.isChanged()).isFalse();
 		assertThat(outcome.messages()).isSameAs(messages);
 		assertThat(this.store.ledgerCount()).isZero();
 	}
@@ -114,7 +114,7 @@ class ContextCompactorTest {
 
 		ContextCompactor.Plan plan = this.compactor.plan(request, null, null);
 
-		assertThat(plan.changed()).isFalse();
+		assertThat(plan.isChanged()).isFalse();
 		assertThat(plan.messages()).isEmpty();
 	}
 
@@ -134,7 +134,7 @@ class ContextCompactorTest {
 
 		ContextCompactor.Outcome outcome = run(this.compactor, request(messages, 0, List.of("{}")));
 
-		assertThat(outcome.changed()).isFalse();
+		assertThat(outcome.isChanged()).isFalse();
 		assertThat(outcome.reason()).isEqualTo(ContextCompactor.REASON_UNDER_THRESHOLD);
 		assertThat(outcome.messages()).isSameAs(messages);
 		assertThat(outcome.before()).isEqualTo(ContextEstimator.estimateMessages(messages));
@@ -161,7 +161,7 @@ class ContextCompactorTest {
 
 		ContextCompactor.Outcome outcome = run(this.compactor, due);
 
-		assertThat(outcome.changed()).isFalse();
+		assertThat(outcome.isChanged()).isFalse();
 		assertThat(outcome.reason()).isEqualTo(ContextCompactor.REASON_UNDER_THRESHOLD);
 		assertThat(outcome.messages()).isSameAs(messages);
 		assertThat(this.store.ledgerCount()).isZero();
@@ -175,7 +175,7 @@ class ContextCompactorTest {
 
 		ContextCompactor.Outcome outcome = run(this.compactor, due);
 
-		assertThat(outcome.changed()).isTrue();
+		assertThat(outcome.isChanged()).isTrue();
 		assertThat(outcome.level()).isEqualTo(ContextTrigger.Level.L1);
 		assertThat(outcome.reason()).isEqualTo(ContextCompactor.REASON_L1);
 		assertThat(outcome.clearedToolCallIds()).containsExactly("c-1");
@@ -197,7 +197,7 @@ class ContextCompactorTest {
 
 		ContextCompactor.Outcome outcome = run(this.compactor, request(messages, 120_000, List.of("{}")));
 
-		assertThat(outcome.changed()).isFalse();
+		assertThat(outcome.isChanged()).isFalse();
 		assertThat(outcome.reason()).isEqualTo(ContextCompactor.REASON_UNDER_THRESHOLD);
 		assertThat(outcome.messages()).isSameAs(messages);
 		assertThat(this.store.ledgerCount()).isZero();
@@ -221,7 +221,7 @@ class ContextCompactorTest {
 
 		ContextCompactor.Outcome outcome = run(this.compactor, request(messages, 81000, List.of("{}")));
 
-		assertThat(outcome.changed()).isTrue();
+		assertThat(outcome.isChanged()).isTrue();
 		assertThat(outcome.clearedToolCallIds()).containsExactly("c-1");
 		assertThat(outcome.messages().get(1)).isSameAs(currentAssistant);
 		assertThat(outcome.messages().get(2)).isSameAs(currentResponse);
@@ -235,7 +235,7 @@ class ContextCompactorTest {
 		List<Message> messages = turns(6);
 		ContextCompactor.Outcome outcome = run(this.compactor, request(messages, 81000, List.of("{\"m\":1}")));
 
-		assertThat(outcome.changed()).isTrue();
+		assertThat(outcome.isChanged()).isTrue();
 		assertThat(outcome.level()).isEqualTo(ContextTrigger.Level.L1);
 		assertThat(outcome.clearedPairs()).isEqualTo(1);
 		assertThat(outcome.clearedToolCallIds()).containsExactly("c-1");
@@ -263,7 +263,7 @@ class ContextCompactorTest {
 	void c13CompactionBaselineIncludesSystemAndTools() {
 		ContextCompactor.Outcome outcome = run(this.compactor, request(turns(6), 81000, List.of("{\"m\":1}")));
 
-		assertThat(outcome.changed()).isTrue();
+		assertThat(outcome.isChanged()).isTrue();
 		assertThat(outcome.usedTokens()).isEqualTo(outcome.after() + 3000 + 4000);
 		assertThat(this.store.read(SESSION_ID).usedTokens()).isEqualTo(outcome.after() + 3000 + 4000);
 	}
@@ -298,7 +298,7 @@ class ContextCompactorTest {
 		List<Message> messages = turns(6);
 		ContextCompactor.Outcome outcome = run(this.compactor, request(messages, 1000, List.of("{}")));
 
-		assertThat(outcome.changed()).isFalse();
+		assertThat(outcome.isChanged()).isFalse();
 		assertThat(outcome.reason()).isEqualTo(ContextCompactor.REASON_UNDER_THRESHOLD);
 		assertThat(outcome.messages()).isSameAs(messages);
 		assertThat(this.store.ledgerCount()).isZero();
@@ -321,7 +321,7 @@ class ContextCompactorTest {
 		ContextCompactor.Outcome outcome = run(service, request(turns(6), 1000, List.of("{}")));
 
 		assertThat(outcome.limitTokens()).as("压缩结局里的分母 = DB 值").isEqualTo(128000);
-		assertThat(outcome.changed()).as("1000/115000 远未到 L1，不该压").isFalse();
+		assertThat(outcome.isChanged()).as("1000/115000 远未到 L1，不该压").isFalse();
 		assertThat(outcome.reason()).isEqualTo(ContextCompactor.REASON_UNDER_THRESHOLD);
 		assertThat(outcome.ratio()).isCloseTo(1000d / 115000d, org.assertj.core.data.Offset.offset(1e-9));
 		// 展示面同一分母（/context 的 limitTokens 走同一个 resolver）。端点重建分母需要模型身份 ⇒ 先记账一次
@@ -341,7 +341,7 @@ class ContextCompactorTest {
 
 		ContextCompactor.Outcome outcome = run(service, request(turns(6), 500_000, List.of("{}")));
 
-		assertThat(outcome.changed()).isFalse();
+		assertThat(outcome.isChanged()).isFalse();
 		assertThat(outcome.reason()).isEqualTo(ContextCompactor.REASON_LIMIT_UNKNOWN);
 	}
 
@@ -355,7 +355,7 @@ class ContextCompactorTest {
 
 		ContextCompactor.Outcome outcome = run(this.compactor, request(turns(6), 79360, List.of("{}")));
 
-		assertThat(outcome.changed()).isFalse();
+		assertThat(outcome.isChanged()).isFalse();
 		assertThat(outcome.reason()).isEqualTo(ContextCompactor.REASON_HYSTERESIS_LOCKED);
 	}
 
@@ -364,7 +364,7 @@ class ContextCompactorTest {
 	void nothingToClearIsReportedAndNotArchived() {
 		ContextCompactor.Outcome outcome = run(this.compactor, request(turns(2), 90000, List.of("{}")));
 
-		assertThat(outcome.changed()).isFalse();
+		assertThat(outcome.isChanged()).isFalse();
 		assertThat(outcome.reason()).isEqualTo(ContextCompactor.REASON_NOTHING_TO_CLEAR);
 	}
 
@@ -383,7 +383,7 @@ class ContextCompactorTest {
 
 		ContextCompactor.Outcome outcome = run(service, request(messages, 81000, List.of("{}")));
 
-		assertThat(outcome.changed()).isFalse();
+		assertThat(outcome.isChanged()).isFalse();
 		assertThat(outcome.reason()).isEqualTo(ContextCompactor.REASON_FAILED);
 		assertThat(outcome.messages()).isSameAs(messages);
 		assertThat(broken.ledgerCount()).isZero();
@@ -394,7 +394,7 @@ class ContextCompactorTest {
 	void batchOneNeverReportsAboveL1() {
 		ContextCompactor.Outcome outcome = run(this.compactor, request(turns(6), 120000, List.of("{}")));
 
-		assertThat(outcome.changed()).isTrue();
+		assertThat(outcome.isChanged()).isTrue();
 		assertThat(outcome.level()).isEqualTo(ContextTrigger.Level.L1);
 	}
 
@@ -573,7 +573,7 @@ class ContextCompactorTest {
 
 		ContextCompactor.Outcome outcome = run(service, overflow);
 
-		assertThat(outcome.changed()).as("真越窗必须真的压一次，不能 noop 就发出去").isTrue();
+		assertThat(outcome.isChanged()).as("真越窗必须真的压一次，不能 noop 就发出去").isTrue();
 		assertThat(outcome.level()).as("prefix 主导 + 真越窗 ⇒ 仍做 L3 硬截断").isEqualTo(ContextTrigger.Level.L3);
 		assertThat(outcome.turns()).isEqualTo(3);
 		assertThat(outcome.reason()).isEqualTo(HardTrim.REASON_HARD_TRIM);
@@ -626,7 +626,7 @@ class ContextCompactorTest {
 
 		ContextCompactor.Outcome outcome = run(service, impossible);
 
-		assertThat(outcome.changed()).as("裁完仍装不下 ⇒ 不许丢历史").isFalse();
+		assertThat(outcome.isChanged()).as("裁完仍装不下 ⇒ 不许丢历史").isFalse();
 		assertThat(outcome.level()).isEqualTo(ContextTrigger.Level.NONE);
 		assertThat(outcome.reason()).isEqualTo(ContextCompactor.REASON_TRIM_CANNOT_FIT);
 		assertThat(outcome.turns()).isZero();
@@ -685,7 +685,7 @@ class ContextCompactorTest {
 
 		ContextCompactor.Outcome outcome = run(service, request);
 
-		assertThat(outcome.changed()).as("清 + 裁能救 ⇒ 必须真的压").isTrue();
+		assertThat(outcome.isChanged()).as("清 + 裁能救 ⇒ 必须真的压").isTrue();
 		assertThat(outcome.level()).isEqualTo(ContextTrigger.Level.L3);
 		assertThat(outcome.clearedPairs()).as("旧结果必须被清掉（不是只丢轮）").isEqualTo(1);
 		assertThat(outcome.turns()).as("丢最旧 3 轮").isEqualTo(3);
@@ -811,7 +811,7 @@ class ContextCompactorTest {
 			throw new IllegalStateException("不该被调用");
 		}).compact(requestWith(turns(6), 70000, 25000, Set.of()));
 
-		assertThat(outcome.changed()).isTrue();
+		assertThat(outcome.isChanged()).isTrue();
 		assertThat(outcome.level()).isEqualTo(ContextTrigger.Level.L1);
 		assertThat(outcome.clearedPairs()).isPositive();
 	}
@@ -839,7 +839,7 @@ class ContextCompactorTest {
 			throw new IllegalStateException("摘要失败");
 		}).compact(requestWith(longTurns(), 70000, 25000, Set.of()), progress::incrementAndGet);
 
-		assertThat(outcome.changed()).isFalse();
+		assertThat(outcome.isChanged()).isFalse();
 		assertThat(progress.get()).as("失败路径也必须回调（每次尝试结束都算活动）").isPositive();
 	}
 
@@ -851,7 +851,7 @@ class ContextCompactorTest {
 		ContextCompactor.Outcome outcome = compactorWith((system, user, runtime) -> "摘要正文")
 			.compact(requestWith(turns(6), 70000, 25000, Set.of("pending-x")));
 
-		assertThat(outcome.changed()).isTrue();
+		assertThat(outcome.isChanged()).isTrue();
 		assertThat(outcome.level()).isEqualTo(ContextTrigger.Level.L1);
 	}
 
@@ -865,7 +865,7 @@ class ContextCompactorTest {
 
 		ContextCompactor.Outcome outcome = compactorWith((system, user, runtime) -> "摘要正文").compact(request);
 
-		assertThat(outcome.changed()).isTrue();
+		assertThat(outcome.isChanged()).isTrue();
 		assertThat(outcome.level()).isEqualTo(ContextTrigger.Level.L2);
 	}
 
@@ -909,7 +909,7 @@ class ContextCompactorTest {
 			throw new IllegalStateException("上游 500");
 		}).compact(requestWith(messages, 70000, 25000, Set.of()));
 
-		assertThat(outcome.changed()).isFalse();
+		assertThat(outcome.isChanged()).isFalse();
 		assertThat(outcome.reason()).isEqualTo(ContextCompactor.REASON_SUMMARY_FAILED);
 		assertThat(outcome.messages()).isSameAs(messages);
 		assertThat(this.store.read(SESSION_ID).fuseFails()).isEqualTo(1);
@@ -929,7 +929,7 @@ class ContextCompactorTest {
 
 		ContextCompactor.Outcome outcome = compactorWith((system, user, runtime) -> "不该被调用").compact(request);
 
-		assertThat(outcome.changed()).isFalse();
+		assertThat(outcome.isChanged()).isFalse();
 		assertThat(outcome.reason()).isEqualTo(ContextCompactor.REASON_SUMMARY_UNAVAILABLE);
 		assertThat(outcome.messages()).isSameAs(messages);
 		// B1：没有发生摘要尝试（摘要器/runtime 缺失是配置问题），不计入熔断失败
@@ -973,7 +973,7 @@ class ContextCompactorTest {
 		// 85000 / 115000 = 73.9% ⇒ 原始判定 L1；谱系 none ⇒ 最多执行 L1
 		ContextCompactor.Outcome outcome = service.compact(request(longTurns(), 85000, List.of("{}")));
 
-		assertThat(outcome.changed()).isFalse();
+		assertThat(outcome.isChanged()).isFalse();
 		assertThat(outcome.level()).isEqualTo(ContextTrigger.Level.NONE);
 		assertThat(outcome.reason()).isEqualTo(ContextCompactor.REASON_NOTHING_TO_CLEAR);
 		assertThat(summaryCalls.get()).as("L1 空操作不得升级为 L2 摘要").isZero();
@@ -1021,7 +1021,7 @@ class ContextCompactorTest {
 
 		ContextCompactor.Outcome outcome = run(withSummary, requestWith(longTurns(), 5500, 0, Set.of()));
 
-		assertThat(outcome.changed()).isFalse();
+		assertThat(outcome.isChanged()).isFalse();
 		assertThat(outcome.reason()).isEqualTo(ContextCompactor.REASON_PREFIX_DOMINATED);
 		assertThat(summaryCalls.get()).as("lineage=L2 不得在 L1 占比下重复摘要").isZero();
 		assertThat(this.store.read(SESSION_ID).level()).as("谱系只升不降").isEqualTo("L2");
@@ -1094,7 +1094,7 @@ class ContextCompactorTest {
 
 		ContextCompactor.Plan plan = service.plan(request, null, null);
 
-		assertThat(plan.changed()).isTrue();
+		assertThat(plan.isChanged()).isTrue();
 		assertThat(writes.get()).as("CAS 之前不得归档/写状态/写台账").isZero();
 
 		ContextCompactor.Outcome outcome = service.commit(request, plan);
@@ -1147,7 +1147,7 @@ class ContextCompactorTest {
 			throw new IllegalStateException("摘要失败");
 		}).compact(requestWith(longTurns(), 70000, 25000, Set.of()));
 
-		assertThat(failed.changed()).isFalse();
+		assertThat(failed.isChanged()).isFalse();
 		assertThat(failed.eventId()).isNull();
 		assertThat(this.store.events(SESSION_ID)).isEmpty();
 	}

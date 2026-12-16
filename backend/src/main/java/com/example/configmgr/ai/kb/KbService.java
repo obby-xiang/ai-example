@@ -228,7 +228,7 @@ public class KbService {
 
     @PostConstruct
     public void start() {
-        if (!enabled()) {
+        if (!isEnabled()) {
             log.info("Business knowledge base disabled (app.ai.kb.enabled=false)");
             return;
         }
@@ -399,18 +399,10 @@ public class KbService {
      * @return true = 本次真的重建了索引；false = 未变化、已有刷新在飞、超时或失败
      */
     public boolean refreshNow() {
-        return isRefreshNowPerformed();
+        return refreshNow(false);
     }
 
     public boolean refreshNow(boolean force) {
-        return isRefreshNowPerformed(force);
-    }
-
-    public boolean isRefreshNowPerformed() {
-        return isRefreshNowPerformed(false);
-    }
-
-    public boolean isRefreshNowPerformed(boolean force) {
         Duration refreshWaitBudget = this.properties.getKb().getRefreshWaitBudget();
         KbSource.RefreshBudget budget = KbSource.RefreshBudget.within(refreshWaitBudget);
         if (this.scheduler == null || BooleanUtils.isTrue(this.refreshWorker.get())) {
@@ -419,7 +411,7 @@ public class KbService {
                     return false;
                 }
             }
-            return isRefreshPerformed(force, budget);
+            return performRefresh(force, budget);
         }
 
         RefreshSubmission submission;
@@ -432,11 +424,11 @@ public class KbService {
         if (submission == null) {
             return false;
         }
-        return isRefreshAwaited(submission, refreshWaitBudget, budget);
+        return awaitRefresh(submission, refreshWaitBudget, budget);
     }
 
     private boolean isRefreshAdmissionAllowed() {
-        return enabled() && !this.stopped && this.reloadRunning.compareAndSet(false, true);
+        return isEnabled() && !this.stopped && this.reloadRunning.compareAndSet(false, true);
     }
 
     private RefreshSubmission submitRefresh(boolean force, KbSource.RefreshBudget budget) {
@@ -450,7 +442,7 @@ public class KbService {
                     }
                     started.set(true);
                 }
-                return isRefreshPerformed(force, budget);
+                return performRefresh(force, budget);
             });
             RefreshSubmission submission = new RefreshSubmission(task, started, cancelled);
             this.submittedRefresh = submission;
@@ -463,8 +455,8 @@ public class KbService {
         }
     }
 
-    private boolean isRefreshAwaited(RefreshSubmission submission, Duration refreshWaitBudget,
-                                     KbSource.RefreshBudget budget) {
+    private boolean awaitRefresh(RefreshSubmission submission, Duration refreshWaitBudget,
+                                 KbSource.RefreshBudget budget) {
         try {
             return submission.task.get(budget.remaining().toNanos(), TimeUnit.NANOSECONDS);
         } catch (TimeoutException e) {
@@ -511,7 +503,7 @@ public class KbService {
         }
     }
 
-    private boolean isRefreshPerformed(boolean force, KbSource.RefreshBudget budget) {
+    private boolean performRefresh(boolean force, KbSource.RefreshBudget budget) {
         this.refreshWorker.set(true);
         this.lastRefreshAt = Instant.now();
         Path buildDir = null;
@@ -544,7 +536,7 @@ public class KbService {
             }
             budget.check();
             buildDir = newBuildDir(budget);
-            return isSnapshotPublished(manifest, nextDocs, buildDir, fetched, budget);
+            return publishSnapshot(manifest, nextDocs, buildDir, fetched, budget);
         } catch (Exception e) {
             handleRefreshFailure(e, buildDir, budget);
             return false;
@@ -583,8 +575,8 @@ public class KbService {
         return nextDocs;
     }
 
-    private boolean isSnapshotPublished(KbManifest manifest, Map<String, KbDoc> nextDocs, Path buildDir,
-                                        KbSource.ManifestFetch fetched, KbSource.RefreshBudget budget) throws Exception {
+    private boolean publishSnapshot(KbManifest manifest, Map<String, KbDoc> nextDocs, Path buildDir,
+                                    KbSource.ManifestFetch fetched, KbSource.RefreshBudget budget) throws Exception {
         Snapshot built = buildSnapshot(manifest, nextDocs, buildDir, budget);
         if (this.stopped) {
             built.retire();
@@ -758,7 +750,7 @@ public class KbService {
     // ---------------------------------------------------------------- search
 
     public KbSearchResult search(String query, Integer topK) {
-        if (!enabled()) {
+        if (!isEnabled()) {
             return KbSearchResult.disabled();
         }
         String trimmed = StringUtils.stripToEmpty(query);
@@ -945,7 +937,7 @@ public class KbService {
      * 先按字符切、再按行切，两者谁先到就按谁切；空页不会发生（至少前进 1 字符）。
      */
     public KbReadResult readDoc(String docId, String section, Integer offset, Integer maxChars, int maxRows) {
-        if (!enabled()) {
+        if (!isEnabled()) {
             return KbReadResult.disabled();
         }
         if (StringUtils.isBlank(docId)) {
@@ -1069,7 +1061,7 @@ public class KbService {
 
     public KbLookupResult lookup(String term) {
         String normalized = KbText.normalizeTerm(term);
-        if (!enabled()) {
+        if (!isEnabled()) {
             return KbLookupResult.disabled(nullSafe(term), normalized);
         }
         if (normalized.isEmpty()) {
@@ -1099,12 +1091,8 @@ public class KbService {
 
     // ---------------------------------------------------------------- accessors
 
-    public boolean enabled() {
+    public boolean isEnabled() {
         return this.properties.getKb().isEnabled();
-    }
-
-    public boolean ready() {
-        return isReady();
     }
 
     public boolean isReady() {
@@ -1113,7 +1101,7 @@ public class KbService {
 
     public KbStatus status() {
         Snapshot current = this.snapshot;
-        if (!enabled()) {
+        if (!isEnabled()) {
             return new KbStatus(false, false, source.kind(), "", 0, 0, null, this.lastRefreshAt, "");
         }
         if (current == null) {

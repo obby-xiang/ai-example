@@ -64,14 +64,14 @@ final class PurgeScenarios {
 			long now = System.currentTimeMillis();
 			SessionPurgePendingStore.AcquireResult first = support.identity(() -> fixture.pending.acquire(
 					dataset.sessionId, purgeId, "old-executor", now, 10L));
-			support.require(dataset, "owner_epoch_acquired", first.acquired()
+			support.require(dataset, "owner_epoch_acquired", first.isAcquired()
 					&& first.execution().epoch() == 1L, "first execution owner and epoch");
 			SessionPurgePendingStore.AcquireResult busy = support.identity(() -> fixture.pending.acquire(
 					dataset.sessionId, purgeId, "new-executor", now + 1L, 10L));
-			support.require(dataset, "live_owner_blocks_competitor", !busy.acquired(), "live owner cannot be taken over");
+			support.require(dataset, "live_owner_blocks_competitor", !busy.isAcquired(), "live owner cannot be taken over");
 			SessionPurgePendingStore.AcquireResult takeover = support.identity(() -> fixture.pending.acquire(
 					dataset.sessionId, purgeId, "new-executor", now + 20L, 10L));
-			support.require(dataset, "expired_owner_takeover", takeover.acquired()
+			support.require(dataset, "expired_owner_takeover", takeover.isAcquired()
 					&& takeover.execution().epoch() == 2L, "expired lease advances epoch");
 			support.require(dataset, "old_executor_cannot_schedule_verify",
 					!support.identity(() -> fixture.pending.scheduleVerify(first.execution(), 1_000L)),

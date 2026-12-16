@@ -3,6 +3,7 @@ package com.example.configmgr.ai.context;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.memory.RunMemoryMerge;
 import com.example.configmgr.ai.observe.AiTrace;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import org.apache.commons.lang3.ObjectUtils;
 import org.springframework.ai.chat.messages.Message;
 
@@ -105,7 +106,7 @@ public final class MemoryWindow {
     /**
      * 一次窗口规划。
      *
-     * @param messages        规划后的历史（{@link #changed()} 为 false 时与入参同引用）
+     * @param messages        规划后的历史（{@link #isChanged()} 为 false 时与入参同引用）
      * @param beforeTokens    规划前历史估算
      * @param afterTokens     规划后历史估算
      * @param beforeCount     规划前消息条数
@@ -118,7 +119,8 @@ public final class MemoryWindow {
     public record Plan(List<Message> messages, int beforeTokens, int afterTokens, int beforeCount, int afterCount,
                        int droppedTurns, boolean stillOverBudget, String reason) {
 
-        public boolean changed() {
+        @JsonIgnore
+        public boolean isChanged() {
             return this.droppedTurns > 0;
         }
 
@@ -213,7 +215,7 @@ public final class MemoryWindow {
      * "压缩把历史吃掉了"。字段全是元数据（计数/原因/预算），不含任何正文。
      */
     public static void emit(String runId, String sessionId, Plan plan, Budget budget) {
-        if (plan == null || !plan.changed()) {
+        if (plan == null || !plan.isChanged()) {
             return;
         }
         int tokensBudget = budget == null ? 0 : budget.tokenBudget();

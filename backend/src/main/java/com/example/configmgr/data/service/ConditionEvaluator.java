@@ -330,8 +330,8 @@ public final class ConditionEvaluator {
     /**
      * 带字段类型上下文的求值：NUMBER 走 BigDecimal、DATE 走 LocalDate；其余字段类型沿用既有口径。
      */
-    public static boolean matches(Map<String, Object> row, QueryCondition cond,
-                                  Map<String, ConfigField.FieldType> fieldTypes) {
+    public static boolean isMatched(Map<String, Object> row, QueryCondition cond,
+                                    Map<String, ConfigField.FieldType> fieldTypes) {
         if (cond == null) {
             return true;
         }

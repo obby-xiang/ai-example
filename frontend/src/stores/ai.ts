@@ -76,7 +76,7 @@ import {
 } from '@/utils/ai-regions'
 import {aiHighlight, clearUiHighlights} from '@/utils/ai-dom-tools'
 import {
-    alreadyApplied,
+    isAlreadyApplied,
     applyFrameToParts,
     compareCompactionEvents,
     deriveProjections,
@@ -4081,7 +4081,7 @@ function hasProgressMessage(message: ChatMessage): boolean {
  * <p>历史载荷只在 FRONTEND 条目投影 `submittedValues`，且结算前仍是旧 args —— 这些事实
  * 若因"历史已有同 toolCallId"就被判成已覆盖，刷新后筛选卡会丢提交值/草稿、确认卡会重新开放。
  */
-function mirrorPartAddsLocalFacts(mirrorPart: ToolPart, targetPart: ToolPart | undefined): boolean {
+function hasMirrorPartLocalFacts(mirrorPart: ToolPart, targetPart: ToolPart | undefined): boolean {
     if (!targetPart) {
         return true
     }
@@ -4117,7 +4117,7 @@ function hasHistoryCoveredMirrorRound(target: ChatMessage, mirror: ChatMessage):
             return true
         }
         if (part.kind === 'tool') {
-            return !mirrorPartAddsLocalFacts(part, toolParts.get(part.toolCallId))
+            return !hasMirrorPartLocalFacts(part, toolParts.get(part.toolCallId))
         }
         if (partSeq(part) === null) {
             return legacyTextCovered
@@ -4969,7 +4969,7 @@ export const useAiStore = defineStore('ai', {
         /**
          * 批4④ A5'/D4：折叠块展开态（**会话内内存态**：不进镜像、不做 sessionStorage）。
          * 三态（D-C6）：true = 显式展开 / false = 显式收起 / 键缺省（undefined）= 未触碰 ——
-         * 自动逻辑（isDefaultExpanded）只作用于未触碰组；requiresAction 组强制展开（resolveBlockExpanded，
+         * 自动逻辑（isDefaultExpanded）只作用于未触碰组；requiresAction 组强制展开（isBlockExpanded，
          * 手动收起不生效）。resetSession / 新建会话须清空（防跨会话串味）。
          */
         expandedBlocks: {} as Record<string, boolean>,
@@ -14068,7 +14068,7 @@ export const useAiStore = defineStore('ai', {
 
             if (backendStopOutcome && frame.type === 'tool_result') {
                 if (findToolPart(message, frame.toolCallId)?.kind2 !== 'BACKEND'
-                    || (seq !== null && alreadyApplied(message, seq))) {
+                    || (seq !== null && isAlreadyApplied(message, seq))) {
                     return
                 }
                 applyFrameToPartsAndClearPlaceholder(message, frame)
@@ -14090,7 +14090,7 @@ export const useAiStore = defineStore('ai', {
              * 它的真实结局"，其余轮次级/动作级副作用一律不发生。
              */
             if (stoppedFrame && this.isSubmittedStopOutcomeFrame(frame)) {
-                if (seq !== null && alreadyApplied(message, seq)) {
+                if (seq !== null && isAlreadyApplied(message, seq)) {
                     return
                 }
                 applyFrameToPartsAndClearPlaceholder(message, frame)
@@ -14149,7 +14149,7 @@ export const useAiStore = defineStore('ai', {
             // R2-1（批2）：seq 幂等 —— 同一帧被重复投递（reattach 全量回放 / 双连接竞态）时整帧跳过：
             // 不重复累加文本、不重建段、不重放工具卡。只做"同序号去重"，**不做连续性判定** ——
             // 心跳不占业务 seq、归档续收本就会跳号，序号断层是正常现象（R2-3）。
-            if (seq !== null && alreadyApplied(message, seq)) {
+            if (seq !== null && isAlreadyApplied(message, seq)) {
                 return
             }
 
@@ -14766,7 +14766,7 @@ export const useAiStore = defineStore('ai', {
         /**
          * 批4④ A5'/D4：折叠块展开态写动作。blockId = groupParts 产出的稳定组 id
          * （`${messageId}:${toolCallId}` / `${messageId}:reasoning-${seg}` 命名空间）；expanded 为显式三态值（D-C6），
-         * 由 AiPanel 经 resolveBlockExpanded 与 isDefaultExpanded 合成最终展开态。
+         * 由 AiPanel 经 isBlockExpanded 与 isDefaultExpanded 合成最终展开态。
          */
         setBlockExpanded(blockId: string, expanded: boolean): void {
             this.expandedBlocks[blockId] = expanded

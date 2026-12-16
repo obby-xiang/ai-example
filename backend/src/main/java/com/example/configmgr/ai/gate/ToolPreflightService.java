@@ -168,53 +168,6 @@ public class ToolPreflightService {
     }
 
     /**
-     * 检查项名称常量（<b>既有调用点兼容别名</b>，值由 {@link CheckCode} 渲染，不再抄一份字面量）。
-     * 协议面用 {@link CheckCode#code()}；人读面随 {@link ReplyLanguage} 变。
-     */
-    public static final String CHECK_TASK_EXISTS = CheckCode.TASK_EXISTS.label(false);
-
-    public static final String CHECK_TYPE_MATCH = CheckCode.TYPE_MATCH.label(false);
-
-    public static final String CHECK_NO_JOB_IN_FLIGHT = CheckCode.NO_JOB_IN_FLIGHT.label(false);
-
-    public static final String CHECK_FRESH_PRECHECK = CheckCode.FRESH_PRECHECK.label(false);
-
-    /**
-     * 任务有可执行的配置项（导出/导入都为必需；空任务会在 runner 里跑成 0 条目失败）。
-     */
-    public static final String CHECK_HAS_ITEMS = CheckCode.HAS_ITEMS.label(false);
-
-    /**
-     * 导入类任务有上传文件（预检查/导入/发布的前置；缺文件会在作业里直接失败）。
-     */
-    public static final String CHECK_HAS_UPLOAD = CheckCode.HAS_UPLOAD.label(false);
-
-    /**
-     * 目标任务与当前工作区绑定的任务一致（把执行前的 ToolTargetResolver 判据前移一份）。
-     */
-    public static final String CHECK_TARGET_CONSISTENT = CheckCode.TARGET_CONSISTENT.label(false);
-
-    /**
-     * 导出必须先走到 EXPORT 步（直接 start_export 不得绕过选择保存与筛选启动卡）。
-     */
-    public static final String CHECK_STEP_READY = CheckCode.STEP_READY.label(false);
-
-    /**
-     * 每个配置项的条件都已有答案（已设置或明确不设）；未决定/无法解析不得按全量发起。
-     */
-    public static final String CHECK_CONDITIONS_DECIDED = CheckCode.CONDITIONS_DECIDED.label(false);
-
-    /**
-     * {@code create_task} 的类型判据。
-     */
-    public static final String CHECK_CREATE_TYPE = CheckCode.CREATE_TYPE.label(false);
-
-    /**
-     * {@code create_task} 的配置项候选判据（编码必须全部存在）。
-     */
-    public static final String CHECK_CREATE_DEF_CODES = CheckCode.CREATE_DEF_CODES.label(false);
-
-    /**
      * 未进确认门 / 未执行的显式前缀（与"已批准·未执行"必须可区分）。
      */
     public static final String NOT_APPROVED_NOT_EXECUTED = "未批准·未执行";
@@ -645,7 +598,7 @@ public class ToolPreflightService {
                 ? Task.TaskType.valueOf(StringUtils.upperCase(StringUtils.trim(type), Locale.ROOT)) : null;
         target.put("type", typeValid ? StringUtils.upperCase(StringUtils.trim(type), Locale.ROOT) : null);
         target.put("title", title);
-        target.put("openWizard", RunContextRefresher.openWizard(argumentsJson));
+        target.put("openWizard", RunContextRefresher.isOpenWizard(argumentsJson));
         ContinuationRequest continuationRequest = continuationRequest(argumentsJson);
         ContinuationTarget continuation = continuationTarget(continuationRequest, context, requestedType, english);
         Task continuationTask = continuation.task();
@@ -886,7 +839,7 @@ public class ToolPreflightService {
         CreateImpact impact = continuationTask != null
                 ? renderContinuationImpact(continuationTask, continued, english)
                 : renderNewImpact(type, title, defCodes, requestedConditions, english);
-        if (RunContextRefresher.openWizard(argumentsJson)) {
+        if (RunContextRefresher.isOpenWizard(argumentsJson)) {
             return impact;
         }
         return new CreateImpact(impact.text() + (english ? " (the wizard will not open automatically)"
@@ -1971,7 +1924,7 @@ public class ToolPreflightService {
      * 本轮回答语言（与系统提示、错误体同一个取值点；缺失/异常一律中文）。
      */
     private static boolean isEnglish() {
-        return ReplyLanguage.current().english();
+        return ReplyLanguage.current().isEnglish();
     }
 
     // ── 报告 ────────────────────────────────────────────────────────────────

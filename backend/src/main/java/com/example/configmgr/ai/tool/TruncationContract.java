@@ -1,7 +1,6 @@
 package com.example.configmgr.ai.tool;
 
 import com.example.configmgr.ai.config.AiJsonUtils;
-
 import com.fasterxml.jackson.databind.JsonNode;
 import org.apache.commons.lang3.StringUtils;
 
@@ -108,7 +107,7 @@ public final class TruncationContract {
      * 判定口径故意宽松（只看首字符 + 能解析）：后端工具大量返回 JSON 字符串，
      * 而"看起来像 JSON 但解析不了"的文本按普通文本处理 —— 截断它不会让任何下游更坏。
      */
-    public static boolean looksStructured(String text) {
+    public static boolean isStructured(String text) {
         if (text == null) {
             return false;
         }

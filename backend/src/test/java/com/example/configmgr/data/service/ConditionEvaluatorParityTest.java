@@ -66,7 +66,7 @@ class ConditionEvaluatorParityTest {
     private static List<String> hits(QueryCondition condition) {
         List<String> names = new ArrayList<>();
         for (Map<String, Object> row : rows()) {
-            if (ConditionEvaluator.matches(row, condition, TYPES)) {
+            if (ConditionEvaluator.isMatched(row, condition, TYPES)) {
                 names.add(String.valueOf(row.get("name")));
             }
         }
@@ -111,7 +111,7 @@ class ConditionEvaluatorParityTest {
 
     @Test
     void unknownOperatorThrowsInsteadOfSilentlyWidening() {
-        assertThatThrownBy(() -> ConditionEvaluator.matches(rows().get(0), condition("code", "BETWEEN", "1"), TYPES))
+        assertThatThrownBy(() -> ConditionEvaluator.isMatched(rows().get(0), condition("code", "BETWEEN", "1"), TYPES))
                 .isInstanceOf(CodedIllegalArgumentException.class)
                 .hasMessageContaining("BETWEEN")
                 .extracting(ex -> ((CodedIllegalArgumentException) ex).getCode())
@@ -123,7 +123,7 @@ class ConditionEvaluatorParityTest {
         QueryCondition condition = new QueryCondition();
         condition.setFields(Collections.singletonList(null));
 
-        assertThatThrownBy(() -> ConditionEvaluator.matches(rows().get(0), condition, TYPES))
+        assertThatThrownBy(() -> ConditionEvaluator.isMatched(rows().get(0), condition, TYPES))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Invalid query condition structure");
     }
@@ -142,8 +142,8 @@ class ConditionEvaluatorParityTest {
 
     @Test
     void emptyConditionMatchesEveryRow() {
-        assertThat(ConditionEvaluator.matches(new LinkedHashMap<>(), null, Map.of())).isTrue();
-        assertThat(ConditionEvaluator.matches(row("X", "x", "XN", "1", null, null), new QueryCondition(), TYPES))
+        assertThat(ConditionEvaluator.isMatched(new LinkedHashMap<>(), null, Map.of())).isTrue();
+        assertThat(ConditionEvaluator.isMatched(row("X", "x", "XN", "1", null, null), new QueryCondition(), TYPES))
                 .isTrue();
     }
 

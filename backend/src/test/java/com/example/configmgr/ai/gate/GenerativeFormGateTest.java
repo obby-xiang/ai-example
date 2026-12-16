@@ -137,7 +137,7 @@ class GenerativeFormGateTest {
 		when(this.store.runKey(RUN_ID)).thenReturn("ai:run:" + RUN_ID);
 		when(this.store.pendingKey(RUN_ID)).thenReturn("ai:pending:" + RUN_ID);
 		when(this.store.instanceId()).thenReturn("test-instance");
-		when(this.toolRegistry.matchesContext(anyString(), any(AiContext.class))).thenReturn(true);
+		when(this.toolRegistry.isContextMatched(anyString(), any(AiContext.class))).thenReturn(true);
 		when(this.toolRegistry.isContextMatched(anyString(), any(AiContext.class))).thenReturn(true);
 		when(this.toolRegistry.channelOf("generative_form")).thenReturn(ToolMeta.Channel.FRONTEND);
 		when(this.toolRegistry.channelOf("navigate_to")).thenReturn(ToolMeta.Channel.FRONTEND);

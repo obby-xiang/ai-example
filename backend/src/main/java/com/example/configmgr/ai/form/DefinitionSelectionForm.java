@@ -247,7 +247,7 @@ public class DefinitionSelectionForm extends HostForm {
             String page = EXPORT_PAGE;
             if (settledBatch.stream()
                     .filter(settled -> settled != null && AiToolNames.NAVIGATE_TO.equals(settled.getName()))
-                    .anyMatch(settled -> !settled.resolved() || settled.effectiveOutcome() == ToolOutcome.OK)) {
+                    .anyMatch(settled -> !settled.isResolved() || settled.effectiveOutcome() == ToolOutcome.OK)) {
                 // 成功或仍在等待的导航不重复；非 OK 终态由宿主在创建成功后接管一次
                 return null;
             }
@@ -307,7 +307,7 @@ public class DefinitionSelectionForm extends HostForm {
 
     private static Optional<SubmittedDefinitionCodes> submittedDefinitionCodes(List<PendingToolCall> settledBatch) {
         for (PendingToolCall pending : ObjectUtils.getIfNull(settledBatch, List.<PendingToolCall>of())) {
-            if (pending == null || !GenerativeFormRules.TOOL_NAME.equals(pending.getName()) || !pending.resolved()
+            if (pending == null || !GenerativeFormRules.TOOL_NAME.equals(pending.getName()) || !pending.isResolved()
                     || !PendingToolCall.KIND_FRONTEND.equals(pending.getKind())
                     || !PendingToolCall.FRONTEND_RESULT.equals(pending.getStatus())
                     || pending.effectiveOutcome() != ToolOutcome.OK) {
@@ -378,7 +378,7 @@ public class DefinitionSelectionForm extends HostForm {
         }
         for (PendingToolCall settled : settledBatch) {
             if (settled == null || !AiToolNames.CREATE_TASK.equals(settled.getName())
-                    || !settled.resolved() || settled.effectiveOutcome() != ToolOutcome.OK) {
+                    || !settled.isResolved() || settled.effectiveOutcome() != ToolOutcome.OK) {
                 continue;
             }
             if (settled.getCreatedTaskId() != null) {
@@ -392,7 +392,7 @@ public class DefinitionSelectionForm extends HostForm {
      * 本批里"第一次宿主导航"（{@code host-nav-<runId>-<taskId>}）以<b>非 OK 终态</b>结算的那一条；
      * 没有 = {@code null}。
      *
-     * <p>只认确定性的首发 id（后缀必须是纯数字）：{@code PENDING} 不算（{@code resolved()} 为假），
+     * <p>只认确定性的首发 id（后缀必须是纯数字）：{@code PENDING} 不算（{@code isResolved()} 为假），
      * {@code -r2} 重试条目不算，模型自发的 {@code navigate_to}（别的 toolCallId）也不算 ——
      * 因此第二次失败不会再触发，模型/其它导航失败也不会被宿主误判为"该重试"。
      */
@@ -404,7 +404,7 @@ public class DefinitionSelectionForm extends HostForm {
         for (PendingToolCall settled : settledBatch) {
             if (settled == null || !AiToolNames.NAVIGATE_TO.equals(settled.getName())
                     || !PendingToolCall.KIND_FRONTEND.equals(settled.getKind())
-                    || !settled.resolved() || settled.effectiveOutcome() == ToolOutcome.OK) {
+                    || !settled.isResolved() || settled.effectiveOutcome() == ToolOutcome.OK) {
                 continue;
             }
             Long idTask = firstHostNavigationTaskId(runId, settled.getToolCallId());
@@ -517,10 +517,10 @@ public class DefinitionSelectionForm extends HostForm {
             // 读取不可用 ≠ 配置缺失：不得据此生成新的收集动作
             return Optional.empty();
         }
-        if (hostSelectionFormHandled(runId, settledBatch, taskId)) {
+        if (isHostSelectionFormHandled(runId, settledBatch, taskId)) {
             return Optional.empty();
         }
-        if (slots.selectionInitialized() && selectionFormSettled(settledBatch)) {
+        if (slots.selectionInitialized() && isSelectionFormSettled(settledBatch)) {
             // 模型已用选择 GF 承接本次增量（OK/取消/拒绝）：宿主不再自动补第二张卡
             return Optional.empty();
         }
@@ -534,11 +534,11 @@ public class DefinitionSelectionForm extends HostForm {
      * 本批是否已经处理过<b>当前任务真实宿主选择卡</b>：只认确定性 toolCallId 且已成功结算。
      * 模型自发的选择表/通用澄清/失败或取消的表单都不算。
      */
-    private static boolean hostSelectionFormHandled(String runId, List<PendingToolCall> settledBatch, long taskId) {
+    private static boolean isHostSelectionFormHandled(String runId, List<PendingToolCall> settledBatch, long taskId) {
         String expected = toolCallId(runId, taskId);
         for (PendingToolCall pending : ObjectUtils.getIfNull(settledBatch, List.<PendingToolCall>of())) {
             if (pending != null && pending.isHostIssued() && GenerativeFormRules.TOOL_NAME.equals(pending.getName())
-                    && expected.equals(pending.getToolCallId()) && pending.resolved()
+                    && expected.equals(pending.getToolCallId()) && pending.isResolved()
                     && pending.effectiveOutcome() == ToolOutcome.OK) {
                 return true;
             }
@@ -549,9 +549,9 @@ public class DefinitionSelectionForm extends HostForm {
     /**
      * 本批是否已有模型选择 GF 的结算记录（OK/取消/拒绝均可）；只认 SELECT_DEFINITIONS 用途。
      */
-    private static boolean selectionFormSettled(List<PendingToolCall> settledBatch) {
+    private static boolean isSelectionFormSettled(List<PendingToolCall> settledBatch) {
         for (PendingToolCall pending : ObjectUtils.getIfNull(settledBatch, List.<PendingToolCall>of())) {
-            if (pending == null || !GenerativeFormRules.TOOL_NAME.equals(pending.getName()) || !pending.resolved()) {
+            if (pending == null || !GenerativeFormRules.TOOL_NAME.equals(pending.getName()) || !pending.isResolved()) {
                 continue;
             }
             JsonNode arguments = parseJson(pending.getArguments());

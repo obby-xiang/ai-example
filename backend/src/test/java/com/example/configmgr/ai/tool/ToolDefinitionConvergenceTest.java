@@ -69,7 +69,7 @@ class ToolDefinitionConvergenceTest {
             RunStore runStore = mock(RunStore.class);
             DefinitionSlotCatalog slotCatalog = mock(DefinitionSlotCatalog.class);
             KbService kbService = mock(KbService.class);
-            when(kbService.enabled()).thenReturn(true);
+            when(kbService.isEnabled()).thenReturn(true);
 
             context.registerBean(AiTools.class,
                     () -> new AiTools(definitionService, taskService, jobService, runStore, slotCatalog));

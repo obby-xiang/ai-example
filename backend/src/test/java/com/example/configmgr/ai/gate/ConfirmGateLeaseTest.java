@@ -258,7 +258,7 @@ class ConfirmGateLeaseTest {
 		java.util.concurrent.atomic.AtomicBoolean releaseTried = new java.util.concurrent.atomic.AtomicBoolean();
 		LeaseService failingRelease = new LeaseService(this.fake.redis, this.properties, this.renewScheduler, "inst-a") {
 			@Override
-			public boolean isReleased(Lease lease) {
+			public boolean release(Lease lease) {
 				releaseTried.set(true);
 				throw new IllegalStateException("release unavailable");
 			}
@@ -939,7 +939,7 @@ class ConfirmGateLeaseTest {
 		java.util.concurrent.atomic.AtomicBoolean released = new java.util.concurrent.atomic.AtomicBoolean();
 		when(this.cancellations.onCancel(eq(RUN_ID), any())).thenAnswer(invocation -> {
 			if (released.compareAndSet(false, true)) {
-				assertThat(this.leases.isReleased(creator)).as("首轮收尾在 park 窗口内归还 epoch=1").isTrue();
+				assertThat(this.leases.release(creator)).as("首轮收尾在 park 窗口内归还 epoch=1").isTrue();
 			}
 			return (AutoCloseable) () -> {
 			};
@@ -963,7 +963,7 @@ class ConfirmGateLeaseTest {
 		this.properties.getPark().setEnabled(true);
 		LeaseService refusing = new LeaseService(this.fake.redis, this.properties, this.renewScheduler, "inst-a") {
 			@Override
-			public boolean isReleased(LeaseService.Lease lease) {
+			public boolean release(LeaseService.Lease lease) {
 				return false;
 			}
 		};

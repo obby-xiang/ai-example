@@ -139,7 +139,7 @@ public final class SseWriteBudget {
     /**
      * 本预算是否真的约束写出（false = 直执）。
      */
-    public boolean budgeted() {
+    public boolean isBudgeted() {
         return this.executor != null;
     }
 

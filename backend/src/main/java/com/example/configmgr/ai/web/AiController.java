@@ -1761,7 +1761,7 @@ public class AiController {
      * "准备中"的用户面短句（双语各一份；不进 messages 键表 —— 它不是错误码）。
      */
     private static String preparingMessage() {
-        return ReplyLanguage.current().english()
+        return ReplyLanguage.current().isEnglish()
                 ? "The reply is being prepared. Retry shortly."
                 : "这一轮正在准备中（压缩上下文），请稍后重试。";
     }
@@ -2095,7 +2095,7 @@ public class AiController {
         body.put("redisFlagWritten", result.redisWritten());
         body.put("wokeInProcess", result.wokeInProcess());
         body.put("cancelKey", this.cancellations.keyFor(runId));
-        body.put("degraded", this.cancellations.degraded());
+        body.put("degraded", this.cancellations.isDegraded());
         body.put("runExists", snapshot != null);
         body.put("statusBeforeCancel", snapshot == null ? null : snapshot.getStatus());
         body.put("storedBy", this.runStore.instanceId());
@@ -3265,9 +3265,9 @@ public class AiController {
         this.redisAvailability.isAvailable();
         body.put("redis", this.redisAvailability.describe());
         body.put("cancellations", Map.of("registeredRuns", this.cancellations.registeredRuns(),
-                "redisPolls", this.cancellations.polls(), "degraded", this.cancellations.degraded()));
+                "redisPolls", this.cancellations.polls(), "degraded", this.cancellations.isDegraded()));
         body.put("instanceId", this.runStore.instanceId());
-        body.put("leaseOk", this.runStore.leaseService() != null && this.runStore.leaseService().leaseOk());
+        body.put("leaseOk", this.runStore.leaseService() != null && this.runStore.leaseService().isLeaseOk());
         body.put("checkedAt", Instant.now().toString());
         body.put("jobWatchdog", this.jobWatchdog.metrics());
         if (this.securityEvents != null) {

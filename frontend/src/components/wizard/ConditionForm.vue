@@ -169,7 +169,7 @@ import {compact, head, isArray, isEmpty, join, split, trim} from 'lodash'
 import {Delete, Plus} from '@element-plus/icons-vue'
 import {
   buildFieldConditions,
-  draftContentEqual,
+  isDraftContentEqual,
   emptyDraftModel,
   hasOperatorValueRequirement,
   operatorsForFieldType,
@@ -246,7 +246,7 @@ watch(
         model.fields[row.field] = {operator: row.operator, value: row.value, value2: row.value2}
       }
       // 与外部模型内容等价时不再回写，避免“父级回填 → 子级再 emit”形成循环。
-      if (draftContentEqual(model, props.modelValue)) {
+      if (isDraftContentEqual(model, props.modelValue)) {
         return
       }
       emit('update:modelValue', model)

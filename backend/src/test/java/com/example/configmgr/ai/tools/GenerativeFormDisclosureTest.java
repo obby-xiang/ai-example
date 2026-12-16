@@ -34,7 +34,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * （与 DC-14 渐进披露的"最小必要工具集"同向），空上下文同样不披露。</li>
  * </ul>
  *
- * <p>三道防线同源：这里同时断言"披露集"（防线①）与 {@code matchesContext}（防线③执行兜底）
+ * <p>三道防线同源：这里同时断言"披露集"（防线①）与 {@code isContextMatched}（防线③执行兜底）
  * 对同一工具给出<b>一致</b>的判定 —— 与 {@code ToolRegistryDisclosureTest#scopeGuardMatchesDisclosedSet}
  * 同一方法论。
  */
@@ -107,7 +107,7 @@ class GenerativeFormDisclosureTest {
                 AiContext.of("import", "IMPORT", "PUBLISH", 1L, null));
         for (AiContext context : contexts) {
             boolean disclosed = namesFor(context).contains(GenerativeFormRules.TOOL_NAME);
-            assertThat(toolRegistry.matchesContext(GenerativeFormRules.TOOL_NAME, context))
+            assertThat(toolRegistry.isContextMatched(GenerativeFormRules.TOOL_NAME, context))
                     .as("上下文 %s：防线③判定必须与防线①披露集一致", context.getContextKey())
                     .isEqualTo(disclosed);
         }

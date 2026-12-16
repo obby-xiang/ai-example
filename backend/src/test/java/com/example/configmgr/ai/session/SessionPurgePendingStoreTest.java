@@ -129,7 +129,7 @@ class SessionPurgePendingStoreTest {
 		assertThat(takeover.epoch()).isGreaterThan(first.epoch());
 
 		assertThat(this.store.complete(first)).as("旧 epoch 不得删除新一任的台账").isFalse();
-		assertThat(this.store.isFailureRecorded(first, "stale")).isFalse();
+		assertThat(this.store.recordFailure(first, "stale")).isFalse();
 		assertThat(this.fake.strings).containsKey(SessionPurgePendingStore.pendingKey("s-1", 1L, 101L));
 
 		assertThat(this.store.complete(takeover)).isTrue();
@@ -142,7 +142,7 @@ class SessionPurgePendingStoreTest {
 		this.store.register(ALICE, "s-1", "purge-1", "tester", now);
 		// 普通失败路径不需要执行租约（记录失败会释放 owner/lease），按 purgeId 条件推进 attempts。
 		for (int attempt = 0; attempt < SessionPurgePendingStore.MAX_AUTO_ATTEMPTS; attempt++) {
-			assertThat(this.store.isFailureRecorded("s-1", "purge-1", "boom")).isTrue();
+			assertThat(this.store.recordFailure("s-1", "purge-1", "boom")).isTrue();
 		}
 		String key = SessionPurgePendingStore.pendingKey("s-1", 1L, 101L);
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
@@ -182,7 +182,7 @@ class SessionPurgePendingStoreTest {
 			.execution();
 		long before = System.currentTimeMillis();
 
-		assertThat(this.store.isFailureRecorded(execution, "boom")).isTrue();
+		assertThat(this.store.recordFailure(execution, "boom")).isTrue();
 
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
 			SessionPurgePendingStore.Pending pending = this.store.current("s-1");

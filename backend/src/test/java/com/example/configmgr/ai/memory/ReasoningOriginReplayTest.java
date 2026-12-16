@@ -17,16 +17,16 @@ class ReasoningOriginReplayTest {
 		Map<String, Object> metadata = Map.of(ReasoningOrigin.KEY_PROVIDER_ID, "7",
 				ReasoningOrigin.KEY_MODEL_ID, originModel);
 
-		assertThat(ReasoningOrigin.replayAllowed(metadata, 7L, new String("deepseek-flash")))
+		assertThat(ReasoningOrigin.isReplayAllowed(metadata, 7L, new String("deepseek-flash")))
 			.as("内容相同但引用不同的 model String 必须命中")
 			.isTrue();
-		assertThat(ReasoningOrigin.replayAllowed(metadata, 8L, "deepseek-flash"))
+		assertThat(ReasoningOrigin.isReplayAllowed(metadata, 8L, "deepseek-flash"))
 			.as("provider 不同不得回放")
 			.isFalse();
-		assertThat(ReasoningOrigin.replayAllowed(metadata, 7L, "deepseek-pro"))
+		assertThat(ReasoningOrigin.isReplayAllowed(metadata, 7L, "deepseek-pro"))
 			.as("model 不同不得回放")
 			.isFalse();
-		assertThat(ReasoningOrigin.replayAllowed(metadata, 7L, null))
+		assertThat(ReasoningOrigin.isReplayAllowed(metadata, 7L, null))
 			.as("当前 model 未知不得回放")
 			.isFalse();
 	}
@@ -36,8 +36,8 @@ class ReasoningOriginReplayTest {
 		Map<String, Object> metadata = Map.of(ReasoningOrigin.KEY_PROVIDER_ID, "7");
 
 		assertThat(ReasoningOrigin.fromMetadata(metadata).modelId()).isNull();
-		assertThat(ReasoningOrigin.replayAllowed(metadata, 7L, "deepseek-flash")).isFalse();
-		assertThat(ReasoningOrigin.replayAllowed(Map.of(), 7L, "deepseek-flash"))
+		assertThat(ReasoningOrigin.isReplayAllowed(metadata, 7L, "deepseek-flash")).isFalse();
+		assertThat(ReasoningOrigin.isReplayAllowed(Map.of(), 7L, "deepseek-flash"))
 			.as("来源未知不得回放")
 			.isFalse();
 	}

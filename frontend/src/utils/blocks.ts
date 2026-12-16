@@ -9,7 +9,7 @@
  *   并加消息命名空间前缀 `${messageId}:`（F1：seg 逐消息自 0 起，跨消息会撞 id 致 expandedBlocks 串味）。
  *
  * 本文件**不依赖 store**（纯函数层，循 utils/parts.ts 分层自述）；展开态三态判定在
- * {@link resolveBlockExpanded}，用户触碰记录存 store 的 `expandedBlocks`（D4：会话内内存态）。
+ * {@link isBlockExpanded}，用户触碰记录存 store 的 `expandedBlocks`（D4：会话内内存态）。
  */
 import {isEmpty, isFinite, isNil, isObjectLike, last, trim} from 'lodash'
 import {GENERATIVE_FORM_TOOL, type MessagePart, type ReasoningPart, type ToolPart, type ToolRunStatus} from '@/types/ai'
@@ -68,7 +68,7 @@ export function isDefaultExpanded(parts: ActivityPart[]): boolean {
  * true = 显式展开 / false = 显式收起 / undefined（键缺省）= 未触碰 —— 自动逻辑只作用于未触碰卡。
  * 例外：requiresAction 卡强制展开优先级最高（用户手动收起不生效）。
  */
-export function resolveBlockExpanded(block: Block, manual: boolean | undefined): boolean {
+export function isBlockExpanded(block: Block, manual: boolean | undefined): boolean {
     if (block.parts.some((part) => part.kind === 'tool' && part.requiresAction)) {
         return true
     }

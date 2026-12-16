@@ -30,7 +30,7 @@ class KbCacheTest {
         this.cache.putDoc("a", new KbCache.DocEntry("# A\\n正文", "etag-a", "sha-a", "2026-10-01"));
         long generation = this.cache.nextGeneration();
         this.cache.putDocIds(List.of("a"), generation);
-        assertThat(this.cache.tryLock("token-m", Duration.ofSeconds(30))).isTrue();
+        assertThat(this.cache.lock("token-m", Duration.ofSeconds(30))).isTrue();
         assertThat(this.cache.publishManifest(new KbCache.ManifestEntry("etag-m", "1", "{\"docs\":[]}"),
                 generation, "token-m")).isTrue();
 
@@ -49,7 +49,7 @@ class KbCacheTest {
         assertThat(this.cache.nextGeneration()).isEqualTo(2L);
         assertThat(this.cache.generation()).isEqualTo(2L);
 
-        assertThat(this.cache.tryLock("token-v", Duration.ofSeconds(30))).isTrue();
+        assertThat(this.cache.lock("token-v", Duration.ofSeconds(30))).isTrue();
         assertThat(this.cache.publishManifest(new KbCache.ManifestEntry("etag", "2",
                 "{\"version\":\"v2\",\"docs\":[]}"), 2L, "token-v")).isTrue();
         KbCache.ManifestEntry entry = this.cache.manifest().orElseThrow();
@@ -60,7 +60,7 @@ class KbCacheTest {
 
     @Test
     void unlockOnlyDeletesOwnToken() {
-        this.cache.tryLock("mine", Duration.ofSeconds(30));
+        this.cache.lock("mine", Duration.ofSeconds(30));
 
         assertThat(this.cache.unlock("theirs")).isFalse();
         assertThat(this.cache.ttl(KbCache.LOCK_KEY)).isEqualTo(Duration.ofSeconds(30));
@@ -70,9 +70,9 @@ class KbCacheTest {
 
     @Test
     void lockExpiresAfterTtl() {
-        this.cache.tryLock("token", Duration.ofSeconds(30));
+        this.cache.lock("token", Duration.ofSeconds(30));
         this.store.advance(Duration.ofSeconds(31));
 
-        assertThat(this.cache.tryLock("next", Duration.ofSeconds(30))).isTrue();
+        assertThat(this.cache.lock("next", Duration.ofSeconds(30))).isTrue();
     }
 }

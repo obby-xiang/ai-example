@@ -114,7 +114,7 @@ class ResumeProviderGoneTest {
 			.containsEntry("providerId", 7L)
 			.containsEntry("modelId", "deepseek-flash");
 		verify(this.chatService, never()).driveResumed(anyString(), anyString(), any(), any(), any());
-		assertThat(result.outcome().releasesLease()).as("没有人会接手 ⇒ 归还续跑权").isTrue();
+		assertThat(result.outcome().isLeaseReleasable()).as("没有人会接手 ⇒ 归还续跑权").isTrue();
 	}
 
 	@Test

@@ -26,7 +26,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * {@link InMemoryRunStore#isExecutionCompletedWithLedger} 的契约锚定：对齐生产
+ * {@link InMemoryRunStore#completeExecutionWithLedger} 的契约锚定：对齐生产
  * {@code COMPLETE_EXECUTION_WITH_LEDGER} Lua 的取消分支与原子落账。
  *
  * <p>为什么需要：续跑接管执行（Read 工具）会以 {@code respectCancel=true} 调结算。若替身不建模取消，
@@ -77,7 +77,7 @@ class InMemoryRunStoreContractTest {
 		settlement.setStatus(PendingToolCall.EXECUTED);
 		settlement.setResultText("已执行");
 
-		boolean written = this.store.isExecutionCompletedWithLedger(RUN_ID, settlement, "已执行",
+		boolean written = this.store.completeExecutionWithLedger(RUN_ID, settlement, "已执行",
 				claim.epoch(), INSTANCE, true);
 
 		assertThat(written).as("取消键存在 ⇒ 只读结果不得结算").isFalse();
@@ -96,7 +96,7 @@ class InMemoryRunStoreContractTest {
 		settlement.setStatus(PendingToolCall.EXECUTED);
 		settlement.setResultText("已执行");
 
-		boolean written = this.store.isExecutionCompletedWithLedger(RUN_ID, settlement, "已执行",
+		boolean written = this.store.completeExecutionWithLedger(RUN_ID, settlement, "已执行",
 				claim.epoch(), INSTANCE, true);
 
 		assertThat(written).as("未取消且 claim 合法 ⇒ 原子落账成功").isTrue();
@@ -114,7 +114,7 @@ class InMemoryRunStoreContractTest {
 		settlement.setStatus(PendingToolCall.EXECUTED);
 		settlement.setResultText("已执行");
 
-		assertThatThrownBy(() -> this.store.isExecutionCompletedWithLedger(RUN_ID, settlement, "已执行",
+		assertThatThrownBy(() -> this.store.completeExecutionWithLedger(RUN_ID, settlement, "已执行",
 				0L, INSTANCE, false))
 			.isInstanceOf(AiStateUnavailableException.class)
 			.hasMessageContaining("CONFLICT_CLAIMED");
@@ -176,7 +176,7 @@ class InMemoryRunStoreContractTest {
 			Object settleLock = this.store.runLockForTest(RUN_ID);
 			Future<Boolean> settle;
 			synchronized (settleLock) {
-				settle = executor.submit(() -> this.store.isExecutionCompletedWithLedger(RUN_ID, settlement,
+				settle = executor.submit(() -> this.store.completeExecutionWithLedger(RUN_ID, settlement,
 						"已执行", claim.epoch(), INSTANCE, false));
 				assertThatThrownBy(() -> settle.get(150, TimeUnit.MILLISECONDS))
 					.as("结算必须在 per-run 锁内，锁被持有时不得先行写入")

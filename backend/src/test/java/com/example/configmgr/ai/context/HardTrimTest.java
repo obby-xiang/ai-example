@@ -40,7 +40,7 @@ class HardTrimTest {
 
 		assertThat(plan.messages()).isEmpty();
 		assertThat(plan.droppedTurns()).isZero();
-		assertThat(plan.changed()).isFalse();
+		assertThat(plan.isChanged()).isFalse();
 		assertThat(plan.reason()).isEqualTo(HardTrim.REASON_NOTHING_TO_TRIM);
 	}
 
@@ -51,7 +51,7 @@ class HardTrimTest {
 
 		HardTrim.Plan plan = HardTrim.plan(messages, 6, Set.of());
 
-		assertThat(plan.changed()).isTrue();
+		assertThat(plan.isChanged()).isTrue();
 		assertThat(plan.droppedTurns()).isEqualTo(3);
 		assertThat(plan.reason()).isEqualTo(HardTrim.REASON_HARD_TRIM);
 		assertThat(plan.messages()).hasSize(12);
@@ -67,7 +67,7 @@ class HardTrimTest {
 
 		HardTrim.Plan plan = HardTrim.plan(messages, 9, Set.of());
 
-		assertThat(plan.changed()).isFalse();
+		assertThat(plan.isChanged()).isFalse();
 		assertThat(plan.reason()).isEqualTo(HardTrim.REASON_NOTHING_TO_TRIM);
 		assertThat(plan.messages()).isSameAs(messages);
 		assertThat(plan.droppedTurns()).isZero();
@@ -94,7 +94,7 @@ class HardTrimTest {
 
 		HardTrim.Plan plan = HardTrim.plan(messages, 2, Set.of("pending-1"));
 
-		assertThat(plan.changed()).isTrue();
+		assertThat(plan.isChanged()).isTrue();
 		assertThat(plan.droppedTurns()).isEqualTo(1);
 		assertThat(plan.messages().get(0).getText()).isEqualTo("第 2 轮问题（挂起）");
 	}
@@ -121,7 +121,7 @@ class HardTrimTest {
 
 		HardTrim.Plan plan = HardTrim.plan(messages, 2, Set.of());
 
-		assertThat(plan.changed()).isTrue();
+		assertThat(plan.isChanged()).isTrue();
 		assertThat(plan.droppedTurns()).isEqualTo(2);
 		assertThat(plan.messages()).hasSize(5);
 		assertThat(plan.messages().getFirst()).isSameAs(digest);

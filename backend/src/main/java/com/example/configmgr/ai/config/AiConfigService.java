@@ -806,10 +806,6 @@ public class AiConfigService {
                 .orElse(null);
     }
 
-    public boolean allowUserParams() {
-        return isUserParamsAllowed();
-    }
-
     /**
      * 普通用户是否允许调整参数（{@code ai_setting['allow.userParams']}）。
      *

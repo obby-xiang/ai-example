@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.context;
 
 import com.example.configmgr.ai.config.AiProperties;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 
@@ -106,14 +107,16 @@ public final class ContextTrigger {
      */
     public record Decision(Level level, double ratio, int nextEst, int limitTokens, int reserveTokens) {
 
-        public boolean triggered() {
+        @JsonIgnore
+        public boolean isTriggered() {
             return this.level != Level.NONE;
         }
 
         /**
          * 含 {@code limit <= 0} 的降级态（调用方据此不发百分比、不做比例判定）。
          */
-        public boolean degraded() {
+        @JsonIgnore
+        public boolean isDegraded() {
             return this.limitTokens <= 0;
         }
     }
@@ -183,23 +186,6 @@ public final class ContextTrigger {
         return limitTokens > 0 && nextEst >= limitTokens;
     }
 
-    public static boolean upgradeAllowed(Level raw, Level lineage) {
-        return isUpgradeAllowed(raw, lineage);
-    }
-
-    public static boolean hardOverflow(int nextEst, int limitTokens) {
-        return isHardOverflow(nextEst, limitTokens);
-    }
-
-    public boolean hysteresisUnlocked(int usedNow, int fixedPrefixTokens, int limitTokens, boolean everCompacted) {
-        return isHysteresisUnlocked(usedNow, fixedPrefixTokens, limitTokens, everCompacted);
-    }
-
-    public boolean hysteresisUnlocked(int usedNow, int fixedPrefixTokens, int limitTokens, boolean everCompacted,
-                                      int maxOutputTokens) {
-        return isHysteresisUnlocked(usedNow, fixedPrefixTokens, limitTokens, everCompacted, maxOutputTokens);
-    }
-
     /**
      * 触发判定。
      *
@@ -209,7 +195,7 @@ public final class ContextTrigger {
      * @param newInputTokens          本轮新输入的估算
      * @param toolResultsSinceMeasure 上次真值之后新增的工具结果估算（轮起点通常为 0：
      *                                窗口里的工具结果已经计在上次真值里；续跑重建的工具响应才是真增量）
-     * @param thresholdsArmed         是否允许按阈值触发（滞回锁，见 {@link #hysteresisUnlocked}）
+     * @param thresholdsArmed         是否允许按阈值触发（滞回锁，见 {@link #isHysteresisUnlocked}）
      */
     public Decision decide(int limitTokens, int usedPrompt, int lastCompletion, int newInputTokens,
                            int toolResultsSinceMeasure, boolean thresholdsArmed) {

@@ -365,10 +365,6 @@ public class SessionPurgePendingStore {
         public boolean isAcquired() {
             return this.execution != null;
         }
-
-        public boolean acquired() {
-            return isAcquired();
-        }
     }
 
     public AcquireResult acquire(String sessionId, String purgeId, String owner, long nowMs, long leaseTtlMs) {
@@ -387,10 +383,6 @@ public class SessionPurgePendingStore {
     }
 
     public boolean renew(Execution execution, String phase, long nowMs, long leaseTtlMs) {
-        return isRenewed(execution, phase, nowMs, leaseTtlMs);
-    }
-
-    public boolean isRenewed(Execution execution, String phase, long nowMs, long leaseTtlMs) {
         Long renewed = this.redis.execute(EXECUTION_RENEW, List.of(pendingKey(execution.sessionId())), execution.owner(),
                 Long.toString(execution.epoch()), execution.purgeId(), Long.toString(nowMs), Long.toString(leaseTtlMs),
                 phase == null ? "0" : "1", StringUtils.defaultString(phase), Long.toString(retentionTtl().toMillis()));
@@ -398,10 +390,6 @@ public class SessionPurgePendingStore {
     }
 
     public boolean recordFailure(Execution execution, String error) {
-        return isFailureRecorded(execution, error);
-    }
-
-    public boolean isFailureRecorded(Execution execution, String error) {
         Pending pending = ownedPending(execution);
         if (pending == null) {
             return false;
@@ -420,10 +408,6 @@ public class SessionPurgePendingStore {
     }
 
     public boolean scheduleVerify(Execution execution, long verifyAtMs) {
-        return isVerifyScheduled(execution, verifyAtMs);
-    }
-
-    public boolean isVerifyScheduled(Execution execution, long verifyAtMs) {
         Pending pending = ownedPending(execution);
         if (pending == null) {
             return false;
@@ -440,10 +424,6 @@ public class SessionPurgePendingStore {
     }
 
     public boolean complete(Execution execution) {
-        return isCompleted(execution);
-    }
-
-    public boolean isCompleted(Execution execution) {
         Pending pending = ownedPending(execution);
         if (pending == null) {
             return false;
@@ -737,10 +717,6 @@ public class SessionPurgePendingStore {
      * @return true = 仍归该 purgeId 且已排程；false = 台账已换主/不存在（旧调用点不得改写新一轮）
      */
     public boolean scheduleVerify(String sessionId, String purgeId, long verifyAtMs) {
-        return isVerifyScheduled(sessionId, purgeId, verifyAtMs);
-    }
-
-    public boolean isVerifyScheduled(String sessionId, String purgeId, long verifyAtMs) {
         Pending pending = current(sessionId);
         if (pending == null || !purgeId.equals(pending.purgeId())) {
             return false;
@@ -771,10 +747,6 @@ public class SessionPurgePendingStore {
      * @return true = 本条 pending 仍归该 purgeId 且已更新
      */
     public boolean recordFailure(String sessionId, String purgeId, String error) {
-        return isFailureRecorded(sessionId, purgeId, error);
-    }
-
-    public boolean isFailureRecorded(String sessionId, String purgeId, String error) {
         Pending pending = current(sessionId);
         if (pending == null || !purgeId.equals(pending.purgeId())) {
             return false;
@@ -807,10 +779,6 @@ public class SessionPurgePendingStore {
      * @return true = 仍归该 purgeId 且已重排
      */
     public boolean defer(String sessionId, String purgeId, long nextAtMs) {
-        return isDeferred(sessionId, purgeId, nextAtMs);
-    }
-
-    public boolean isDeferred(String sessionId, String purgeId, long nextAtMs) {
         Pending pending = current(sessionId);
         if (pending == null) {
             // 台账已不存在：到期成员是幽灵，交给 listDue 清理；这里不按 sessionId 盲删，
@@ -873,10 +841,6 @@ public class SessionPurgePendingStore {
      * @return true = 仍归该 purgeId 且已退役；false = 台账不存在、已换主、已非耗尽或 CAS 输给并发
      */
     public boolean retireExhausted(String sessionId, String purgeId, long nextAtMs) {
-        return isRetireExhausted(sessionId, purgeId, nextAtMs);
-    }
-
-    public boolean isRetireExhausted(String sessionId, String purgeId, long nextAtMs) {
         Pending pending = current(sessionId);
         if (pending == null) {
             return false;
@@ -999,10 +963,6 @@ public class SessionPurgePendingStore {
      * @return true = 已删除（或已不存在）；false = pending 已换主，旧重试不得动它
      */
     public boolean complete(String sessionId, String purgeId) {
-        return isCompleted(sessionId, purgeId);
-    }
-
-    public boolean isCompleted(String sessionId, String purgeId) {
         Pending pending = current(sessionId);
         if (pending == null) {
             // 不在这里按 sessionId 删到期项：读与删之间可能有并发 register 刚建的新台账，

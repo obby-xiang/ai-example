@@ -142,7 +142,7 @@ class SpToolCallingManagerTurnBudgetTest {
 		this.store.seedRun(RUN_ID, SESSION_ID);
 		when(this.cancellations.cancelState(RUN_ID)).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.registry.of(RUN_ID)).thenReturn(this.emitter);
-		when(this.toolRegistry.matchesContext(anyString(), any(AiContext.class))).thenReturn(true);
+		when(this.toolRegistry.isContextMatched(anyString(), any(AiContext.class))).thenReturn(true);
 		when(this.toolRegistry.channelOf(TOOL)).thenReturn(ToolMeta.Channel.BACKEND);
 		when(this.toolRegistry.riskOf(TOOL)).thenReturn(ToolMeta.RiskLevel.READ);
 		when(this.toolRegistry.categoryOf(TOOL)).thenReturn(ToolMeta.Category.R);
@@ -569,7 +569,7 @@ class SpToolCallingManagerTurnBudgetTest {
 	/**
 	 * C13 / R2：L1 记账失败后<b>每批只尝试一次</b> —— 不许在同一批的后续 pass 里反复写归档/状态。
 	 *
-	 * <p>缺陷现场：记账失败后 {@code plan.changed()} 仍为 true（清除没落地），循环再判到 L1 时又会
+	 * <p>缺陷现场：记账失败后 {@code plan.isChanged()} 仍为 true（清除没落地），循环再判到 L1 时又会
 	 * 走一遍 {@code recordTurnClear}：每多一个 pass 就多一次 Redis 归档写（本批实测 2 次），
 	 * 而结果注定一样。失败要认一次，把机会让给后面的收窄/截断。
 	 */

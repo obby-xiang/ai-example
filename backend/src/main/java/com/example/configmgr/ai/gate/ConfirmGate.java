@@ -836,7 +836,7 @@ public class ConfirmGate {
     private PendingToolCall decidedRequestSlot(String runId, PendingToolCall pending) {
         synchronized (submitLockFor(runId)) {
             PendingToolCall fresh = this.store.pendingLenient(runId, pending.getToolCallId());
-            return fresh != null && fresh.resolved() ? consumeDecided(runId, pending.getToolCallId(), fresh) : null;
+            return fresh != null && fresh.isResolved() ? consumeDecided(runId, pending.getToolCallId(), fresh) : null;
         }
     }
 
@@ -953,7 +953,7 @@ public class ConfirmGate {
         synchronized (submitLockFor(state.runId)) {
             fresh = this.store.pendingLenient(state.runId, state.pending.getToolCallId());
         }
-        if (fresh != null && fresh.resolved()) {
+        if (fresh != null && fresh.isResolved()) {
             state.handedOff = true;
             handOffLease(state.lease, state.runId);
             return WaitStep.finished(fresh);
@@ -1094,7 +1094,7 @@ public class ConfirmGate {
         synchronized (submitLockFor(runId)) {
             // C2：非抛读口 —— 读失败不得把"还租 + 摘闸门 + park"整条路变成异常出口。
             PendingToolCall fresh = this.store.pendingLenient(runId, pending.getToolCallId());
-            if (fresh != null && fresh.resolved()) {
+            if (fresh != null && fresh.isResolved()) {
                 return fresh;
             }
             releaseCreatorLease(lease, runId);
@@ -1129,13 +1129,13 @@ public class ConfirmGate {
                 releaseWaitingLease(lease, runId);
                 return;
             }
-            if (!leases.isReleased(lease)) {
+            if (!leases.release(lease)) {
                 throw new AiStateUnavailableException("Cannot release the resume lease created for the parked run runId="
                         + runId + " epoch=" + lease.epoch());
             }
             return;
         }
-        if (!leases.isReleased(creator)) {
+        if (!leases.release(creator)) {
             throw new AiStateUnavailableException("Cannot release the resume lease created for the parked run runId="
                     + runId + " epoch=" + creator.epoch());
         }
@@ -1283,7 +1283,7 @@ public class ConfirmGate {
         if (leases == null) {
             return;
         }
-        if (!leases.isRenewed(lease, this.properties.getLease().getTtl())) {
+        if (!leases.renew(lease, this.properties.getLease().getTtl())) {
             log.warn("lease renewal failed while waiting (another instance may have taken over: the decision still converges, but this process no longer owns resume) runId={} epoch={}", runId, lease.epoch());
         }
     }
@@ -1296,7 +1296,7 @@ public class ConfirmGate {
         if (leases == null) {
             return;
         }
-        if (!leases.isReleased(lease)) {
+        if (!leases.release(lease)) {
             if (log.isDebugEnabled()) {
                 log.debug("waiter's resume lease release had no effect (current holder is no longer this epoch) runId={} epoch={}", runId, lease.epoch());
             }
@@ -1331,12 +1331,12 @@ public class ConfirmGate {
         synchronized (submitLockFor(runId)) {
             // C2：guard 读失败不得让"请求帧发射"路径整体失败；非抛读口仍能拿到原始条目。
             PendingToolCall fresh = this.store.pendingLenient(runId, pending.getToolCallId());
-            if (fresh != null && fresh.resolved()) {
+            if (fresh != null && fresh.isResolved()) {
                 return consumeDecided(runId, pending.getToolCallId(), fresh);
             }
             long atMs = System.currentTimeMillis();
             PendingToolCall marked = this.store.markRequestEmitted(runId, pending.getToolCallId(), atMs);
-            if (marked != null && marked.resolved()) {
+            if (marked != null && marked.isResolved()) {
                 // 读后写前被决（跨进程；单实例由本锁串行化，不可达）：置位作废，按已决消费
                 return consumeDecided(runId, pending.getToolCallId(), marked);
             }
@@ -1367,7 +1367,7 @@ public class ConfirmGate {
      * park 退出时的取消收尾交棒：<b>只有</b>本进程这一拍已无法写（租约不可确认 / 确定丢租 /
      * fence 越过本进程）才交棒。
      *
-     * <p>判据复用唯一写门 {@link RunStore#permittedToWrite(String, String)}（与快照、帧、台账
+     * <p>判据复用唯一写门 {@link RunStore#isWritePermitted(String, String)}（与快照、帧、台账
      * 同一套）：写权限正常的 park 取消<b>不</b>交棒 —— 本线程随后的 {@code cancelTerminal} 会落
      * CANCELLED 并补终帧，再交棒就是第二条终帧。
      */
@@ -2067,7 +2067,7 @@ public class ConfirmGate {
         validateExportSubmission(runId, pending, input);
         ExportFilterDraftStore.Draft written = this.exportFilterDraftStore.write(sessionId, runId, input.items());
         if (written == null || written.revision() != current.revision() + 1L
-                || !sameDefinitions(current.items(), written.items())) {
+                || !hasSameDefinitions(current.items(), written.items())) {
             throw new IllegalStateException("Export filter draft revision changed during confirmation");
         }
         return new ExportSubmission(taskId, sessionId, written);
@@ -2116,8 +2116,8 @@ public class ConfirmGate {
         if (taskId == null || current == null || input == null || pendingInput.taskId() != taskId
                 || input.taskId() != taskId || input.revision() != current.revision()
                 || pendingInput.revision() != current.revision()
-                || !sameDefinitions(current.items(), input.items())
-                || !sameDefinitions(current.items(), pendingInput.items())
+                || !hasSameDefinitions(current.items(), input.items())
+                || !hasSameDefinitions(current.items(), pendingInput.items())
                 || !ToolPreflightService.exportFingerprint(taskId, current.items())
                 .equals(pendingInput.fingerprint())
                 || !ToolPreflightService.exportFingerprint(taskId, current.items())
@@ -2135,7 +2135,7 @@ public class ConfirmGate {
         }
     }
 
-    private static boolean sameDefinitions(List<ExportJobInput.Item> expected, List<ExportJobInput.Item> actual) {
+    private static boolean hasSameDefinitions(List<ExportJobInput.Item> expected, List<ExportJobInput.Item> actual) {
         if (CollectionUtils.isEmpty(expected) || CollectionUtils.isEmpty(actual)
                 || expected.size() != actual.size()) {
             return false;
@@ -3235,7 +3235,7 @@ public class ConfirmGate {
      * 预算耗尽时用户面的中性短句（双语各一份；不声称成功/失败/取消，也不新增错误码）。
      */
     private static String resumeUnresolvedMessage() {
-        return ReplyLanguage.current().english()
+        return ReplyLanguage.current().isEnglish()
                 ? "Your decision was recorded, but this turn could not be resumed just now. The outcome is not "
                 + "confirmed yet and the turn can still be recovered."
                 : "决定已记录，但这一轮此刻未能继续执行；结果尚未确认，本轮仍可恢复。";
@@ -3383,7 +3383,7 @@ public class ConfirmGate {
      * INFO 日志留痕（A9 的"饱和/结局可见"）。
      *
      * <p><b>租约职责</b>：{@code fresh=true}（本次抢到的）才由这里收尾 —— 结局 {@code ACCEPTED}
-     * 交续租调度器（终态由 {@code RunStore.save} 释放）；其余结局按 {@link ResumeService.Outcome#releasesLease()}
+     * 交续租调度器（终态由 {@code RunStore.save} 释放）；其余结局按 {@link ResumeService.Outcome#isLeaseReleasable()}
      * 的<b>归还白名单</b>决定（L-19：{@code IN_PROGRESS} / {@code LEASE_HELD_ELSEWHERE} 有人正在用这一任 ⇒
      * 不还，其余"确认无人接管"的结局当场还）。{@code fresh=false} 表示租约本来就在本进程手里
      * （等待方/上一次派发），本次不动它。
@@ -3567,7 +3567,7 @@ public class ConfirmGate {
         boolean released = false;
         RuntimeException failure = null;
         try {
-            released = leases.isReleased(lease);
+            released = leases.release(lease);
         } catch (RuntimeException ex) {
             failure = ex;
         }

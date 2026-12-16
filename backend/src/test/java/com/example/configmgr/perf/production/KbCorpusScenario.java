@@ -95,7 +95,7 @@ final class KbCorpusScenario implements ProductionScenario {
             support.stage(dataset, "kb_lease_token_renewal_and_atomic_reject", () -> {
                 String token = "perf-lease-" + support.cfg.namespace;
                 KbProductionScenarioSupport.registerLockToken(dataset, token);
-                support.require(dataset, "lease_acquired", cache.tryLock(token, Duration.ofMillis(150)),
+                support.require(dataset, "lease_acquired", cache.lock(token, Duration.ofMillis(150)),
                         "real SET NX PX lease");
                 support.require(dataset, "lease_token_renewed", cache.renewLock(token, Duration.ofSeconds(2)),
                         "owner token PEXPIRE renewal");

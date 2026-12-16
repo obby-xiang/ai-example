@@ -108,14 +108,14 @@ public final class UpstreamErrorClassifier {
         /**
          * 是否可作为"本轮完整结束"的终帧。
          */
-        public boolean terminal() {
+        public boolean isTerminal() {
             return this != TOOL_CALLS;
         }
 
         /**
          * 是否应给已有正文打 truncated 标记。
          */
-        public boolean truncated() {
+        public boolean isTruncated() {
             return this == LENGTH;
         }
 

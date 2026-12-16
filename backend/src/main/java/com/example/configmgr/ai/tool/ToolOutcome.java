@@ -13,7 +13,7 @@ import java.util.Set;
  * 而是 {@code outcome == ok} 的派生值 —— 这样"ok=true 但文案写失败"的自相矛盾在结构上不可表达。
  *
  * <p>
- * {@code retryable} 同样由结局与错误码推导（见 {@link #retryable(String)}）：
+ * {@code retryable} 同样由结局与错误码推导（见 {@link #isRetryable(String)}）：
  * <ul>
  * <li>{@link #REJECTED}/{@link #TIMEOUT}/{@link #CANCELLED}：重试不会改变结论；</li>
  * <li>{@link #BLOCKED}：只有 {@link #CODE_RESOURCE_LOCKED}（资源正被同类动作占用）为 true ——
@@ -124,7 +124,7 @@ public enum ToolOutcome {
      *
      * <p>为什么是 {@code blocked} 而不是 {@code failed}：这不是"执行出错"，而是"现在不能执行"——
      * 与前一个动作的成败无关，等对方收尾即可。因此它<b>可重试</b>
-     * （见 {@link #retryable(String)}）：锁的寿命由 TTL/续租界定，等一会儿再来是正确策略。
+     * （见 {@link #isRetryable(String)}）：锁的寿命由 TTL/续租界定，等一会儿再来是正确策略。
      * 用 {@code failed} 表达会让"改数据后可重试"的表（预检类码）与"等锁"混在一起，
      * 模型也就分不清"该改参数"还是"该等"。
      */
@@ -133,7 +133,7 @@ public enum ToolOutcome {
     /**
      * 工具参数里的目标资源不成立（设计稿 F2 {@code ToolTargetResolver}）：
      * 如 taskId 不存在/已删除，<b>尚未</b>进入确认门、<b>未</b>执行，结局 {@link #BLOCKED}，
-     * <b>不可重试</b>（{@link #retryable(String)} 恒 false）—— 参数本身就是错的，重试同一个调用
+     * <b>不可重试</b>（{@link #isRetryable(String)} 恒 false）—— 参数本身就是错的，重试同一个调用
      * 只会得到同一个结论；换目标重发是模型/用户的动作。
      *
      * <p>与 {@link #CODE_RESOURCE_LOCKED} 的分工：两者都挂在 {@code blocked} 下、都不抛异常不断流，
@@ -182,7 +182,7 @@ public enum ToolOutcome {
     /**
      * 契约里的 {@code ok} 判据：只有 {@link #OK} 为真。
      */
-    public boolean ok() {
+    public boolean isOk() {
         return this == OK;
     }
 
@@ -196,7 +196,7 @@ public enum ToolOutcome {
      *
      * @param code 失败码（仅 {@link #FAILED} / {@link #BLOCKED} 分支使用；可为 null）
      */
-    public boolean retryable(String code) {
+    public boolean isRetryable(String code) {
         if (this == BLOCKED) {
             return CODE_RESOURCE_LOCKED.equals(code);
         }

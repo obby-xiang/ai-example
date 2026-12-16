@@ -401,7 +401,7 @@ public final class FrameSizeLimiter {
         if (StringUtils.isEmpty(value) || byteBudget <= 0) {
             return "";
         }
-        if (!TruncationContract.looksStructured(value)) {
+        if (!TruncationContract.isStructured(value)) {
             return takeChars(value, byteBudget);
         }
         // 该 marker 会原样进入帧 result（用户可见）：语言中立英文、不承诺不可达的“台账/记录”路径。

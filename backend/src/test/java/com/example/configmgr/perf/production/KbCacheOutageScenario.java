@@ -98,7 +98,7 @@ final class KbCacheOutageScenario implements ProductionScenario {
 
                     String other = "perf-other-owner-" + support.cfg.namespace;
                     KbProductionScenarioSupport.registerLockToken(dataset, other);
-                    support.require(dataset, "other_owner_holds_lease", cache.tryLock(other, Duration.ofSeconds(10)),
+                    support.require(dataset, "other_owner_holds_lease", cache.lock(other, Duration.ofSeconds(10)),
                             "hold the lease to prove reconcile cannot short-circuit to V1");
                     boolean rejected = false;
                     try {

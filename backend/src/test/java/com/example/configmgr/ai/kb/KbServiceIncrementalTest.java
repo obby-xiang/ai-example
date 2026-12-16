@@ -163,6 +163,6 @@ class KbServiceIncrementalTest {
         }
 
         assertThat(failures.get()).isZero();
-        assertThat(service.ready()).isTrue();
+        assertThat(service.isReady()).isTrue();
     }
 }

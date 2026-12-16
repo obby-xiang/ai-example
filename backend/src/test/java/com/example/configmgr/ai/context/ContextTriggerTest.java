@@ -89,10 +89,10 @@ class ContextTriggerTest {
 	void c10HysteresisBlocksReTriggerUntilBelowSixtyPercent() {
 		ContextTrigger trigger = trigger();
 
-		assertThat(trigger.hysteresisUnlocked(71300, 0, 128000, true)).as("62% 未解锁").isFalse();
-		assertThat(trigger.hysteresisUnlocked(67850, 0, 128000, true)).as("59% 已解锁").isTrue();
-		assertThat(trigger.hysteresisUnlocked(71300, 0, 128000, false)).as("从未压缩过 ⇒ 直接解锁").isTrue();
-		assertThat(trigger.hysteresisUnlocked(120000, 0, 0, true)).as("上限未知 ⇒ 解锁").isTrue();
+		assertThat(trigger.isHysteresisUnlocked(71300, 0, 128000, true)).as("62% 未解锁").isFalse();
+		assertThat(trigger.isHysteresisUnlocked(67850, 0, 128000, true)).as("59% 已解锁").isTrue();
+		assertThat(trigger.isHysteresisUnlocked(71300, 0, 128000, false)).as("从未压缩过 ⇒ 直接解锁").isTrue();
+		assertThat(trigger.isHysteresisUnlocked(120000, 0, 0, true)).as("上限未知 ⇒ 解锁").isTrue();
 	}
 
 	/**
@@ -107,10 +107,10 @@ class ContextTriggerTest {
 		ContextTrigger trigger = trigger();
 
 		// 15000 窗口 ⇒ 有效预留 7500 ⇒ 与触发一致的分母 7500；基线 9000 里 8000 是不可压缩前缀
-		assertThat(trigger.hysteresisUnlocked(9000, 8000, 15000, true))
+		assertThat(trigger.isHysteresisUnlocked(9000, 8000, 15000, true))
 			.as("可压缩历史 1000 / 7500 = 13% ⇒ 必须解锁（旧口径 9000/15000 = 60% ⇒ 永久锁死）").isTrue();
 		// 反证：可压缩历史真的很大时仍然锁住（滞回本身不能失效）
-		assertThat(trigger.hysteresisUnlocked(14000, 8000, 15000, true))
+		assertThat(trigger.isHysteresisUnlocked(14000, 8000, 15000, true))
 			.as("可压缩历史 6000 / 7500 = 80% ⇒ 仍应锁住").isFalse();
 	}
 
@@ -120,7 +120,7 @@ class ContextTriggerTest {
 		ContextTrigger.Decision decision = trigger().decide(128000, 100000, 0, 0, 0, false);
 
 		assertThat(decision.level()).isEqualTo(ContextTrigger.Level.NONE);
-		assertThat(decision.triggered()).isFalse();
+		assertThat(decision.isTriggered()).isFalse();
 		assertThat(decision.ratio()).isGreaterThan(0.8d);
 	}
 
@@ -162,16 +162,16 @@ class ContextTriggerTest {
 	 * B1 / I1：滞回只锁<b>同级重复</b>，不阻止升级。
 	 *
 	 * <p>判据是原始目标级 vs 谱系位置：{@code rawLevel > lineage} ⇒ 允许触发；
-	 * 同级重复仍由 {@code hysteresisUnlocked} 抑制（调用方据此组合 armed）。
+	 * 同级重复仍由 {@code isHysteresisUnlocked} 抑制（调用方据此组合 armed）。
 	 */
 	@Test
 	void hysteresisLocksSameLevelButAllowsUpgrade() {
-		assertThat(ContextTrigger.upgradeAllowed(ContextTrigger.Level.L2, ContextTrigger.Level.L1))
+		assertThat(ContextTrigger.isUpgradeAllowed(ContextTrigger.Level.L2, ContextTrigger.Level.L1))
 			.as("raw=L2 > lineage=L1 ⇒ 允许升级").isTrue();
-		assertThat(ContextTrigger.upgradeAllowed(ContextTrigger.Level.L3, ContextTrigger.Level.L2)).isTrue();
-		assertThat(ContextTrigger.upgradeAllowed(ContextTrigger.Level.L1, ContextTrigger.Level.L1))
+		assertThat(ContextTrigger.isUpgradeAllowed(ContextTrigger.Level.L3, ContextTrigger.Level.L2)).isTrue();
+		assertThat(ContextTrigger.isUpgradeAllowed(ContextTrigger.Level.L1, ContextTrigger.Level.L1))
 			.as("同级重复不允许借升级逃逸").isFalse();
-		assertThat(ContextTrigger.upgradeAllowed(ContextTrigger.Level.NONE, ContextTrigger.Level.L1)).isFalse();
+		assertThat(ContextTrigger.isUpgradeAllowed(ContextTrigger.Level.NONE, ContextTrigger.Level.L1)).isFalse();
 	}
 
 	/**
@@ -184,11 +184,11 @@ class ContextTriggerTest {
 	void hardOverflowBypassesHysteresis() {
 		ContextTrigger trigger = trigger();
 
-		assertThat(trigger.hysteresisUnlocked(79360, 0, 128000, true)).as("62% ⇒ 滞回锁住").isFalse();
-		assertThat(ContextTrigger.hardOverflow(128000, 128000)).as("nextEst == limit ⇒ 硬越窗").isTrue();
-		assertThat(ContextTrigger.hardOverflow(130000, 128000)).isTrue();
-		assertThat(ContextTrigger.hardOverflow(127999, 128000)).isFalse();
-		assertThat(ContextTrigger.hardOverflow(100, 0)).as("上限未知不构成硬越窗").isFalse();
+		assertThat(trigger.isHysteresisUnlocked(79360, 0, 128000, true)).as("62% ⇒ 滞回锁住").isFalse();
+		assertThat(ContextTrigger.isHardOverflow(128000, 128000)).as("nextEst == limit ⇒ 硬越窗").isTrue();
+		assertThat(ContextTrigger.isHardOverflow(130000, 128000)).isTrue();
+		assertThat(ContextTrigger.isHardOverflow(127999, 128000)).isFalse();
+		assertThat(ContextTrigger.isHardOverflow(100, 0)).as("上限未知不构成硬越窗").isFalse();
 	}
 
 	/** B1：预留必须取"配置预留 / 本轮真实 max_tokens"的较大值，再按窗口一半收口。 */
@@ -210,7 +210,7 @@ class ContextTriggerTest {
 	void degradedWhenLimitUnknown() {
 		ContextTrigger.Decision decision = trigger().decide(0, 100000, 0, 0, 0, true);
 
-		assertThat(decision.degraded()).isTrue();
+		assertThat(decision.isDegraded()).isTrue();
 		assertThat(decision.ratio()).isZero();
 		assertThat(decision.level()).isEqualTo(ContextTrigger.Level.NONE);
 	}

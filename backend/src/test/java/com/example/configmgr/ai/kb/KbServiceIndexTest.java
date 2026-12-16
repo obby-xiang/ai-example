@@ -15,7 +15,7 @@ class KbServiceIndexTest {
     void sampleCorpusIsIndexedAndReady() throws Exception {
         KbService service = KbTestSupport.samplesService();
 
-        assertThat(service.ready()).isTrue();
+        assertThat(service.isReady()).isTrue();
         KbStatus status = service.status();
         assertThat(status.enabled()).isTrue();
         assertThat(status.ready()).isTrue();
@@ -145,7 +145,7 @@ class KbServiceIndexTest {
     void searchBeforeIndexIsReadyReturnsNotReady() throws Exception {
         KbService service = KbTestSupport.notReadyService();
 
-        assertThat(service.ready()).isFalse();
+        assertThat(service.isReady()).isFalse();
         assertThat(service.search("费率", 5).state()).isEqualTo(KbSearchResult.State.NOT_READY);
         assertThat(service.readDoc("region-tariff", null, null, null).state())
                 .isEqualTo(KbReadResult.State.NOT_READY);

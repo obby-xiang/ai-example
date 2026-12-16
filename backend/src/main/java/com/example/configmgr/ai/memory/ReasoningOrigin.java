@@ -29,7 +29,7 @@ import java.util.Objects;
  * 隔离只发生在请求构造层（{@code ReasoningAwareOpenAiChatModel#createRequest}）；</li>
  * <li><b>供应方与模型双重判定</b>：同时比较 {@code providerId} 与 {@code modelId}。
  * 同一 provider 切换 model 也属于不同来源，不把旧模型的 reasoningContent 回放到新模型；</li>
- * <li><b>不假装知道来源</b>：没有标记的消息就是"未知" —— {@link #replayAllowed} 对未知来源
+ * <li><b>不假装知道来源</b>：没有标记的消息就是"未知" —— {@link #isReplayAllowed} 对未知来源
  * <b>不回放</b>（fail-closed），并且 {@link #stamp} 在身份未知时<b>不写任何键</b>；</li>
  * <li><b>只加不改</b>：已有来源的消息不会被后来者覆盖（provenance 是事实，不是当前值）。</li>
  * </ul>
@@ -64,7 +64,7 @@ public record ReasoningOrigin(
      * @param currentProviderId 当前目标的供应方主键（null = 未知/未接线）
      * @param currentModelId    当前请求的生效模型名（null = 未接线）
      */
-    public static boolean replayAllowed(Map<String, Object> metadata, Long currentProviderId, String currentModelId) {
+    public static boolean isReplayAllowed(Map<String, Object> metadata, Long currentProviderId, String currentModelId) {
         ReasoningOrigin origin = fromMetadata(metadata);
         if (origin == null || currentModelId == null) {
             return false;

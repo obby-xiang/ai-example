@@ -390,7 +390,8 @@ class ToolPreflightServiceTest {
 		ToolPreflightService.PreflightReport unknownDef = validated.inspect("create_task",
 				"{\"type\":\"EXPORT\",\"defCodes\":[\"NOT_REAL\"],\"conditions\":{}}", AiContext.empty());
 		assertThat(unknownDef.pass()).isFalse();
-		assertThat(failure(unknownDef, ToolPreflightService.CHECK_CREATE_DEF_CODES)).contains("NOT_REAL");
+		assertThat(failure(unknownDef, ToolPreflightService.CheckCode.CREATE_DEF_CODES.label(false)))
+				.contains("NOT_REAL");
 		assertThat(unknownDef.checks()).extracting(ToolPreflightService.PreflightReport.Check::code)
 				.containsExactly("CREATE_TYPE", "CREATE_DEF_CODES");
 

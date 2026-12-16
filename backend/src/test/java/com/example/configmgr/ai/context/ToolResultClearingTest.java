@@ -64,7 +64,7 @@ class ToolResultClearingTest {
 		assertThat(plan.messages()).isEmpty();
 		assertThat(plan.cleared()).isEmpty();
 		assertThat(plan.savedTokens()).isZero();
-		assertThat(plan.changed()).isFalse();
+		assertThat(plan.isChanged()).isFalse();
 	}
 
 	/** C-15：6 对、keep=5 ⇒ 只清最旧 1 对；<b>消息条数不变</b>。kill：实现成删消息 ⇒ 条数断言红。 */
@@ -73,7 +73,7 @@ class ToolResultClearingTest {
 		List<Message> messages = turns(6);
 		ToolResultClearing.Plan plan = ToolResultClearing.plan(messages, 5, Set.of());
 
-		assertThat(plan.changed()).isTrue();
+		assertThat(plan.isChanged()).isTrue();
 		assertThat(plan.clearedIds()).containsExactly("c-1");
 		assertThat(plan.messages()).as("消息条数必须不变（删消息 = 孤儿对）").hasSameSizeAs(messages);
 		assertThat(plan.messages()).extracting(Message::getMessageType)
@@ -142,14 +142,14 @@ class ToolResultClearingTest {
 		ToolResultClearing.Plan first = ToolResultClearing.plan(turns(6), 5, Set.of());
 		ToolResultClearing.Plan second = ToolResultClearing.plan(first.messages(), 5, Set.of());
 
-		assertThat(second.changed()).isFalse();
+		assertThat(second.isChanged()).isFalse();
 		assertThat(second.cleared()).isEmpty();
 	}
 
 	/** C-19：keep-tool-pairs 生效 —— 6 对只清 1 对；keep=0 时全清。kill：keepPairs 失效 ⇒ 多清。 */
 	@Test
 	void c19KeepPairsBoundsTheClearing() {
-		assertThat(ToolResultClearing.plan(turns(3), 5, Set.of()).changed())
+		assertThat(ToolResultClearing.plan(turns(3), 5, Set.of()).isChanged())
 			.as("3 对 <= keep 5 ⇒ 一对都不清").isFalse();
 
 		ToolResultClearing.Plan all = ToolResultClearing.plan(turns(6), 0, Set.of());
@@ -198,16 +198,16 @@ class ToolResultClearingTest {
 
 		ToolResultClearing.Plan plan = ToolResultClearing.plan(messages, 1, Set.of());
 
-		assertThat(plan.changed()).isTrue();
+		assertThat(plan.isChanged()).isTrue();
 		assertThat(plan.savedTokens()).as("占位符更长 ⇒ 0，不得为负").isZero();
 	}
 
 	/** 空历史/无工具结果 ⇒ 不动（不得返回 null 列表）。 */
 	@Test
 	void noOpOnEmptyOrToolFreeHistory() {
-		assertThat(ToolResultClearing.plan(List.of(), 5, Set.of()).changed()).isFalse();
-		assertThat(ToolResultClearing.plan(List.of(new UserMessage("你好")), 5, Set.of()).changed()).isFalse();
-		assertThat(ToolResultClearing.plan(null, 5, Set.of()).changed()).isFalse();
+		assertThat(ToolResultClearing.plan(List.of(), 5, Set.of()).isChanged()).isFalse();
+		assertThat(ToolResultClearing.plan(List.of(new UserMessage("你好")), 5, Set.of()).isChanged()).isFalse();
+		assertThat(ToolResultClearing.plan(null, 5, Set.of()).isChanged()).isFalse();
 	}
 
 	/**

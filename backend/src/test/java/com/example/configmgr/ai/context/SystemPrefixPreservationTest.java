@@ -50,7 +50,7 @@ class SystemPrefixPreservationTest {
 
 		MemoryWindow.Plan plan = MemoryWindow.plan(history(8), budget, null);
 
-		assertThat(plan.changed()).isTrue();
+		assertThat(plan.isChanged()).isTrue();
 		assertThat(plan.messages().get(0).getMessageType()).isEqualTo(MessageType.SYSTEM);
 		assertThat(plan.messages().get(0).getText()).isEqualTo(SYSTEM_TEXT);
 		assertThat(plan.messages().stream().filter(message -> message.getMessageType() == MessageType.SYSTEM))
@@ -68,7 +68,7 @@ class SystemPrefixPreservationTest {
 					return "SUMMARY";
 				}, System.currentTimeMillis());
 
-		assertThat(plan.changed()).isTrue();
+		assertThat(plan.isChanged()).isTrue();
 		assertThat(plan.messages().get(0).getMessageType()).isEqualTo(MessageType.SYSTEM);
 		assertThat(plan.messages().get(0).getText()).isEqualTo(SYSTEM_TEXT);
 		assertThat(prompts).isNotEmpty();
@@ -80,7 +80,7 @@ class SystemPrefixPreservationTest {
 	void hardTrimKeepsSystemAtTheFront() {
 		HardTrim.Plan plan = HardTrim.plan(history(6), 1, null);
 
-		assertThat(plan.changed()).isTrue();
+		assertThat(plan.isChanged()).isTrue();
 		assertThat(plan.messages().get(0).getMessageType()).isEqualTo(MessageType.SYSTEM);
 		assertThat(plan.messages().get(0).getText()).isEqualTo(SYSTEM_TEXT);
 	}
@@ -95,7 +95,7 @@ class SystemPrefixPreservationTest {
 
 		MemoryWindow.Plan plan = MemoryWindow.plan(messages, new MemoryWindow.Budget(900, 1, 0, 5), null);
 
-		assertThat(plan.changed()).isTrue();
+		assertThat(plan.isChanged()).isTrue();
 		assertThat(plan.messages()).noneMatch(message -> message.getMessageType() == MessageType.SYSTEM);
 	}
 

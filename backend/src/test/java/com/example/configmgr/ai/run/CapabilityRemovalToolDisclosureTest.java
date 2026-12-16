@@ -146,7 +146,7 @@ class CapabilityRemovalToolDisclosureTest {
 		});
 		when(this.chatMemory.get(SESSION_ID)).thenReturn(List.of());
 		when(this.sessionService.ensure(SESSION_ID)).thenReturn(true);
-		when(this.providerRegistry.allowUserParams()).thenReturn(true);
+		when(this.providerRegistry.isUserParamsAllowed()).thenReturn(true);
 		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
 		snapshot.setContext(AiContext.empty().toMap());
 		snapshot.setProviderId(7L);

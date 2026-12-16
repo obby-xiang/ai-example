@@ -94,10 +94,6 @@ public interface KbSource {
             return java.time.Duration.ofNanos(remaining);
         }
 
-        public boolean expired() {
-            return isExpired();
-        }
-
         public boolean isExpired() {
             return this.deadlineNanos - System.nanoTime() <= 0L;
         }

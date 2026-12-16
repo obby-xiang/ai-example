@@ -73,7 +73,7 @@ class CompactionPairingTest {
 
 		ToolResultClearing.Plan plan = ToolResultClearing.plan(messages, 2, Set.of());
 
-		assertThat(plan.changed()).isTrue();
+		assertThat(plan.isChanged()).isTrue();
 		assertThat(plan.messages()).hasSameSizeAs(messages);
 		assertPaired(plan.messages());
 	}
@@ -85,7 +85,7 @@ class CompactionPairingTest {
 		RollingSummarizer.Plan plan = RollingSummarizer.plan(messages, 3, 8000, Set.of(),
 				TestProviderRuntime.runtime(), (system, user, runtime) -> "摘要", 1_700_000_000_000L);
 
-		assertThat(plan.changed()).isTrue();
+		assertThat(plan.isChanged()).isTrue();
 		assertPaired(plan.messages());
 	}
 
@@ -95,7 +95,7 @@ class CompactionPairingTest {
 
 		HardTrim.Plan plan = HardTrim.plan(messages, 3, Set.of());
 
-		assertThat(plan.changed()).isTrue();
+		assertThat(plan.isChanged()).isTrue();
 		assertPaired(plan.messages());
 	}
 

@@ -162,7 +162,7 @@ public class ToolRegistry implements SmartInitializingSingleton {
      * 披露不变量（启动期 fail-fast）：<b>回调表 ⊆ 元数据表</b>，且每个已注册工具都有非空 scope。
      *
      * <p>为什么必须启动失败而不是运行期兜底：没有元数据的回调会被
-     * {@link #forContext} 当成"unscoped: always include"、被 {@link #matchesContext} 直接放行 ——
+     * {@link #forContext} 当成"unscoped: always include"、被 {@link #isContextMatched} 直接放行 ——
      * 于是"漏写 {@code @ToolScope}"变成"该工具在所有页面都披露且都能执行"，是静默扩大授权面。
      * 空 scope 数组同理：披露面按"不匹配任何标签"不披露，执行面若按 unscoped 放行，两处就分叉。
      * 本断言把两种分叉在启动期一次性钉死；运行期仍保留同一判据（见两处方法）。
@@ -392,7 +392,7 @@ public class ToolRegistry implements SmartInitializingSingleton {
     /**
      * Returns the list of ToolCallbacks visible in the given context.
      *
-     * <p>披露与执行前的 {@link #matchesContext} 共用 scope、任务绑定、条件交棒和 KB 开关判据；
+     * <p>披露与执行前的 {@link #isContextMatched} 共用 scope、任务绑定、条件交棒和 KB 开关判据；
      * 任务状态通常不在这里特判，能否启动作业由既有预检与作业事实裁决。KB 关闭时三个 KB 工具不披露，
      * 直接伪造调用也会被拒绝。
      *
@@ -418,7 +418,7 @@ public class ToolRegistry implements SmartInitializingSingleton {
     }
 
     private boolean isKbAllowed(String name) {
-        return !AiToolNames.KB_TOOLS.contains(name) || this.kbService == null || this.kbService.enabled();
+        return !AiToolNames.KB_TOOLS.contains(name) || this.kbService == null || this.kbService.isEnabled();
     }
 
     public ToolCallback getCallback(String name) {
@@ -472,12 +472,8 @@ public class ToolRegistry implements SmartInitializingSingleton {
         return scopeOk && isKbAllowed(name);
     }
 
-    public boolean matchesContext(String name, AiContext ctx) {
-        return isContextMatched(name, ctx);
-    }
-
     /**
-     * scope 披露判据（披露面 {@link #forContext} 与执行面 {@link #matchesContext} 共用）。
+     * scope 披露判据（披露面 {@link #forContext} 与执行面 {@link #isContextMatched} 共用）。
      *
      * <p>空数组 = <b>谁都不匹配</b>（与 {@code containsAnyPattern([], tags)} 同结论）：两侧同判、
      * 不存在"披露不出去却在执行时放行"的分叉；启动期另有 {@link #assertDisclosureConsistency}
@@ -549,7 +545,7 @@ public class ToolRegistry implements SmartInitializingSingleton {
      *
      * <p>
      * 该标签只用于<b>收窄</b>披露面，永远不能用于授权：伪造 {@code uiRegionCount} 最多让工具
-     * 消失，换不来任何未披露的工具（执行兜底 {@link #matchesContext} 用同一份判定）。
+     * 消失，换不来任何未披露的工具（执行兜底 {@link #isContextMatched} 用同一份判定）。
      */
     private static boolean hasUiRegions(AiContext ctx) {
         if (ctx == null || ctx.getExtra() == null) {

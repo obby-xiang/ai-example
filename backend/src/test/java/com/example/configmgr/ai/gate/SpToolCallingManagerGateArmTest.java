@@ -94,7 +94,6 @@ class SpToolCallingManagerGateArmTest {
     void saveSuspendedFailureDisarmsPreRegisteredGate() {        stubRun();
         when(this.toolRegistry.channelOf("start_import")).thenReturn(ToolMeta.Channel.BACKEND);
         when(this.toolRegistry.riskOf("start_import")).thenReturn(ToolMeta.RiskLevel.DANGER);
-        when(this.toolRegistry.matchesContext(eq("start_import"), any(AiContext.class))).thenReturn(true);
         doThrow(new IllegalStateException("redis down"))
             .when(this.store)
             .saveSuspended(anyString(), any(), anyList(), anyList(), any(), any());
@@ -119,7 +118,6 @@ class SpToolCallingManagerGateArmTest {
         stubRun();
         when(this.toolRegistry.channelOf("start_import")).thenReturn(ToolMeta.Channel.BACKEND);
         when(this.toolRegistry.riskOf("start_import")).thenReturn(ToolMeta.RiskLevel.DANGER);
-        when(this.toolRegistry.matchesContext(eq("start_import"), any(AiContext.class))).thenReturn(true);
         AtomicReference<Map<String, Object>> metadata = new AtomicReference<>();
         doAnswer(invocation -> {
             metadata.set(invocation.getArgument(5));
@@ -139,7 +137,6 @@ class SpToolCallingManagerGateArmTest {
         stubRun();
         when(this.toolRegistry.channelOf("start_import")).thenReturn(ToolMeta.Channel.BACKEND);
         when(this.toolRegistry.riskOf("start_import")).thenReturn(ToolMeta.RiskLevel.DANGER);
-        when(this.toolRegistry.matchesContext(eq("start_import"), any(AiContext.class))).thenReturn(false);
 
         this.manager.executeToolCalls(prompt("start_import"), response("start_import"));
 
@@ -152,7 +149,6 @@ class SpToolCallingManagerGateArmTest {
         when(this.cancellations.cancelState(RUN_ID)).thenReturn(CancellationRegistry.CancelState.UNKNOWN);
         when(this.toolRegistry.channelOf("start_import")).thenReturn(ToolMeta.Channel.BACKEND);
         when(this.toolRegistry.riskOf("start_import")).thenReturn(ToolMeta.RiskLevel.DANGER);
-        when(this.toolRegistry.matchesContext(eq("start_import"), any(AiContext.class))).thenReturn(true);
 
         assertThatThrownBy(() -> this.manager.executeToolCalls(prompt("start_import"), response("start_import")))
             .as("执行副作用前的最后闸：UNKNOWN 必须拒绝，但不得记成用户取消")
@@ -172,7 +168,6 @@ class SpToolCallingManagerGateArmTest {
         when(this.cancellations.cancelState(RUN_ID)).thenReturn(CancellationRegistry.CancelState.CANCELLED);
         when(this.toolRegistry.channelOf("start_import")).thenReturn(ToolMeta.Channel.BACKEND);
         when(this.toolRegistry.riskOf("start_import")).thenReturn(ToolMeta.RiskLevel.DANGER);
-        when(this.toolRegistry.matchesContext(eq("start_import"), any(AiContext.class))).thenReturn(true);
 
         assertThatThrownBy(() -> this.manager.executeToolCalls(prompt("start_import"), response("start_import")))
             .isInstanceOf(StreamViolationException.class);
@@ -193,7 +188,6 @@ class SpToolCallingManagerGateArmTest {
         when(this.toolRegistry.channelOf("start_publish")).thenReturn(ToolMeta.Channel.BACKEND);
         when(this.toolRegistry.riskOf("start_publish")).thenReturn(ToolMeta.RiskLevel.DANGER);
         when(this.toolRegistry.categoryOf("start_publish")).thenReturn(ToolMeta.Category.P);
-        when(this.toolRegistry.matchesContext(eq("start_publish"), any(AiContext.class))).thenReturn(true);
         AtomicReference<List<PendingToolCall>> captured =
             new AtomicReference<>();
         doAnswer(invocation -> {
@@ -216,7 +210,6 @@ class SpToolCallingManagerGateArmTest {
         when(this.toolRegistry.channelOf("start_import")).thenReturn(ToolMeta.Channel.BACKEND);
         when(this.toolRegistry.riskOf("start_import")).thenReturn(ToolMeta.RiskLevel.DANGER);
         when(this.toolRegistry.categoryOf("start_import")).thenReturn(ToolMeta.Category.J);
-        when(this.toolRegistry.matchesContext(eq("start_import"), any(AiContext.class))).thenReturn(true);
         AtomicReference<List<PendingToolCall>> captured =
             new AtomicReference<>();
         doAnswer(invocation -> {

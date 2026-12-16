@@ -138,7 +138,7 @@ class SpToolCallingManagerDynamicDisclosureTest {
         when(this.cancellations.cancelState(RUN_ID)).thenReturn(CancellationRegistry.CancelState.NOT_CANCELLED);
         when(this.store.tryClaimExecution(eq(RUN_ID), anyString(), anyString()))
             .thenReturn(new RunStore.ClaimResult(RunStore.ClaimOutcome.WON, 0L, 0L));
-        when(this.store.isExecutionCompletedWithLedger(eq(RUN_ID), any(PendingToolCall.class), anyString(),
+        when(this.store.completeExecutionWithLedger(eq(RUN_ID), any(PendingToolCall.class), anyString(),
                 org.mockito.ArgumentMatchers.anyLong(), anyString(), org.mockito.ArgumentMatchers.anyBoolean()))
             .thenReturn(true);
         when(this.taskService.findByIdRaw(any())).thenAnswer(invocation -> Optional.ofNullable(this.taskState.get())

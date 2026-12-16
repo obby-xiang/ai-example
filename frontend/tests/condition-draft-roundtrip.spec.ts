@@ -7,7 +7,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildConditionOutcome,
-  draftContentEqual,
+  isDraftContentEqual,
   emptyDraftModel,
   isConditionEmpty
 } from '@/types/condition'
@@ -69,8 +69,8 @@ describe('条件结局：ok / cleared / invalid', () => {
     const right = emptyDraftModel(['XN'])
     right.fields.code = { operator: 'EQ', value: 'CNY', value2: '' }
 
-    expect(draftContentEqual(left, right)).toBe(true)
+    expect(isDraftContentEqual(left, right)).toBe(true)
     right.fields.code = { operator: 'EQ', value: 'USD', value2: '' }
-    expect(draftContentEqual(left, right)).toBe(false)
+    expect(isDraftContentEqual(left, right)).toBe(false)
   })
 })

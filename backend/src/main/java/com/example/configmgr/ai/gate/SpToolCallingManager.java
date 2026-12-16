@@ -127,7 +127,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * {@code returnDirect=false} 时<b>不把中间工具轮放进客户端流</b>（S4.2-P1 §4.4-3 实测：5 轮 10 次上游
  * 请求，客户端 0 个工具事件），因此工具卡片只能由这里提供；</li>
  * <li><b>防线③执行兜底</b>（FR-5.2 三重防线的第三道，DC-14 T1）：
- * 执行前用 {@link ToolRegistry#matchesContext} 复查"该工具在当前上下文里是否本就被披露"，
+ * 执行前用 {@link ToolRegistry#isContextMatched} 复查"该工具在当前上下文里是否本就被披露"，
  * 越 scope 一律<b>不执行副作用</b>并把结构化错误结果回填模型（{@link #SCOPE_VIOLATION_CODE}）；</li>
  * <li><b>确认门</b>：风险等级 {@code DANGER} 的工具（读基座 {@link ToolRegistry} 的
  * {@code @ToolRisk} 分级）执行前挂起等人工决策（{@link ConfirmGate}）——<b>F5 起先预检再进门</b>：
@@ -627,7 +627,7 @@ public class SpToolCallingManager implements ToolCallingManager {
      *
      * <p><b>真实语义</b>：这里为当前这次调用合并出一份"可解析回调"副本（与
      * {@link #mergeDisclosed} 同一口径 —— 随当前披露面变化，旧集合里已不在披露面的回调会被裁掉、
-     * 新披露的会追加），集合本身<b>不是授权</b>：能否执行仍由防线③（{@code matchesContext} 按快照
+     * 新披露的会追加），集合本身<b>不是授权</b>：能否执行仍由防线③（{@code isContextMatched} 按快照
      * 上下文复查）与各工具的确认门/HITL 决定。拿不到上下文/异常一律按原 options 执行。
      */
     private Prompt executionPrompt(Prompt prompt, String toolName) {
@@ -1584,11 +1584,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         }
         ToolOutcome outcome = pending.effectiveOutcome();
         return PendingToolCall.REJECTED.equals(pending.getStatus()) && outcome == ToolOutcome.REJECTED
-                || outcome == ToolOutcome.FAILED && !outcome.retryable(pending.effectiveCode());
-    }
-
-    public boolean haltsBatch(PendingToolCall pending) {
-        return isBatchHalted(pending);
+                || outcome == ToolOutcome.FAILED && !outcome.isRetryable(pending.effectiveCode());
     }
 
     /**
@@ -1626,7 +1622,7 @@ public class SpToolCallingManager implements ToolCallingManager {
      * 帧照发（前端能看到"这步为什么没跑"），回填模型的是统一信封 + 收尾提示。
      *
      * <p>为什么是 {@link ToolOutcome#SKIPPED} 而不是 {@code FAILED}：这不是"执行出错"，
-     * 而是"预算用完了"—— 用 failed 会触发批次首错即停（{@link #haltsBatch}），
+     * 而是"预算用完了"—— 用 failed 会触发批次首错即停（{@link #isBatchHalted}），
      * 把"部分完成"变成"整批作废"，与"降级收尾"的裁决相反。
      */
     public ToolResponseMessage.ToolResponse skipAsStepLimit(String runId, PendingToolCall pending, int maxSteps) {
@@ -1883,10 +1879,10 @@ public class SpToolCallingManager implements ToolCallingManager {
         ToolResultClearing.Plan persistedPlan = ToolResultClearing.plan(state.persistedCurrent,
                 state.config.getKeepToolPairs(), protectedIds, state.otherActiveRuns);
         requireMatchingBudgetIds(plan.clearedIds(), persistedPlan.clearedIds(), "L1 clearing");
-        if (plan.changed()) {
+        if (plan.isChanged()) {
             state.clearAttempted = true;
         }
-        if (!plan.changed() || commit && !isRecordTurnClear(runId, state.snapshot, beforeClear, plan, state.systemTokens,
+        if (!plan.isChanged() || commit && !isRecordTurnClear(runId, state.snapshot, beforeClear, plan, state.systemTokens,
                 state.toolsTokens)) {
             return false;
         }
@@ -1905,7 +1901,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         ToolResultShrink.Plan persistedShrink = ToolResultShrink.plan(state.persistedCurrent, state.nextEst, limit,
                 protectedIds, this.limiter);
         requireMatchingBudgetIds(shrink.shrunkIds(), persistedShrink.shrunkIds(), "overflow shrink");
-        if (!shrink.changed()) {
+        if (!shrink.isChanged()) {
             return false;
         }
         state.current = shrink.messages();
@@ -1924,11 +1920,11 @@ public class SpToolCallingManager implements ToolCallingManager {
         HardTrim.Plan persistedTrim = HardTrim.plan(state.persistedCurrent, state.config.getKeepRecentTurns(),
                 protectedIds, state.activeRunIds);
         requireMatchingTrim(trim, persistedTrim);
-        if (trim.changed() && state.nextEst - trim.lostTokens()
+        if (trim.isChanged() && state.nextEst - trim.lostTokens()
                 + ContextTrigger.effectiveReserve(limit, state.config.getReserveTokens(), state.maxOutput) > limit) {
             return false;
         }
-        if (!trim.changed() || commit && !isRecordTurnTrim(runId, state.snapshot, state.current, trim, state.systemTokens,
+        if (!trim.isChanged() || commit && !isRecordTurnTrim(runId, state.snapshot, state.current, trim, state.systemTokens,
                 state.toolsTokens)) {
             return false;
         }
@@ -1948,11 +1944,11 @@ public class SpToolCallingManager implements ToolCallingManager {
     }
 
     private static void requireMatchingTrim(HardTrim.Plan modelTrim, HardTrim.Plan persistedTrim) {
-        if (modelTrim.changed() != persistedTrim.changed()) {
+        if (modelTrim.isChanged() != persistedTrim.isChanged()) {
             throw new StreamViolationException(StreamViolationException.STATE_UNAVAILABLE,
                     "In-turn budget hard trim could not be mapped to the persisted history");
         }
-        if (modelTrim.changed() && (modelTrim.droppedTurns() != persistedTrim.droppedTurns()
+        if (modelTrim.isChanged() && (modelTrim.droppedTurns() != persistedTrim.droppedTurns()
                 || !budgetTurnStructure(modelTrim.messages()).equals(budgetTurnStructure(persistedTrim.messages())))) {
             throw new StreamViolationException(StreamViolationException.STATE_UNAVAILABLE,
                     "In-turn budget hard trim could not be mapped to the persisted history");
@@ -2005,7 +2001,7 @@ public class SpToolCallingManager implements ToolCallingManager {
     private void traceTurnBudget(String runId, RunSnapshot snapshot, Prompt prompt, int limit, ContextMeter meter,
                                  int before, TurnBudgetState state) {
         int after = estimateRequestTokens(prompt, state.current);
-        if ((!state.decision.triggered() || state.decision.action() == TurnBudgetPlan.Action.CLEAR_TOOL_RESULTS
+        if ((!state.decision.isTriggered() || state.decision.action() == TurnBudgetPlan.Action.CLEAR_TOOL_RESULTS
                 && state.cleared == 0) && state.cleared == 0 && state.shrunkResults == 0 && state.trimmedTurns == 0) {
             return;
         }
@@ -2014,7 +2010,7 @@ public class SpToolCallingManager implements ToolCallingManager {
                 "nextEst", state.decision.nextEst(), "limit", state.decision.limitTokens(), "reserve",
                 state.decision.reserveTokens(), "before", before, "after", after, "clearedPairs", state.cleared,
                 "shrunkResults", state.shrunkResults, "trimmedTurns", state.trimmedTurns, "armed", state.armedNow,
-                "usage", meter.measured());
+                "usage", meter.isMeasured());
         log.info("in-turn context budget runId={} action={} reason={} ratio={} nextEst={} limit={} clearedPairs={} shrunkResults={} trimmedTurns={} armed={}", runId, state.decision.action(), state.decision.reason(),
                 String.format(Locale.ROOT, "%.3f", state.decision.ratio()), state.decision.nextEst(), limit,
                 state.cleared, state.shrunkResults, state.trimmedTurns, state.armedNow);
@@ -2373,7 +2369,7 @@ public class SpToolCallingManager implements ToolCallingManager {
     private TurnBudgetPlan.Request turnBudgetRequest(int limit, AiProperties.Context config, ContextMeter meter,
                                                      Prompt prompt, List<Message> history, int delta, boolean armed, String runId, int maxOutputTokens) {
         return new TurnBudgetPlan.Request(limit, config.getReserveTokens(), config.getL1Percent(),
-                config.getL3Percent(), meter.measured(), meter.promptTokens(), meter.completionTokens(),
+                config.getL3Percent(), meter.isMeasured(), meter.promptTokens(), meter.completionTokens(),
                 estimateRequestTokens(prompt, history), delta, armed, this.beacon.budgetSkippedBatches(runId),
                 maxOutputTokens);
     }
@@ -3156,7 +3152,7 @@ public class SpToolCallingManager implements ToolCallingManager {
      * {@code cancelStateOutcome}）与真正的 {@code HSETNX} 之间还隔着台账重放、目标校验、资源锁。
      * 只修上游检查会留下这个窗口 —— 用户在"已批准、还没跑"时按停止，不可逆工具照样执行。
      *
-     * <p><b>不碰已认领/已执行</b>：判据交 {@link RunStore#cancellableBeforeExecution}（含跨实例的
+     * <p><b>不碰已认领/已执行</b>：判据交 {@link RunStore#isCancellableBeforeExecution}（含跨实例的
      * 认领表），有认领证据时返回 {@code null} 走既有 claim 失败口径 —— 绝不把真实发生的副作用
      * 说成"没执行"。
      *
@@ -3262,7 +3258,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         // 保证作业启动后的非 READ 结算不会被取消丢弃（respectCancel=false）。
         boolean respectCancel = !AiToolNames.START_EXPORT.equals(pending.getName())
                 && this.toolRegistry.riskOf(pending.getName()) == ToolMeta.RiskLevel.READ;
-        if (!this.store.isExecutionCompletedWithLedger(runId, fresh, execution.text(), claimedEpoch, claimedBy,
+        if (!this.store.completeExecutionWithLedger(runId, fresh, execution.text(), claimedEpoch, claimedBy,
                 respectCancel)) {
             checkCancelled(runId);
             throw new StreamViolationException(StreamViolationException.CANCELLED,
@@ -4050,7 +4046,7 @@ public class SpToolCallingManager implements ToolCallingManager {
     /**
      * 阻断的<b>统一出口</b>（资源锁冲突 / 目标不成立 / 写回权转移）：常规入口落库为终态、回填模型，然后
      * 正常返回 —— <b>不 appendLedger、不占认领、不抛异常、不动 suspended</b>，同批后续调用照常
-     * （{@code haltsBatch} 只认 REJECTED 与不可重试 FAILED）。认领失败入口不回写调用方旧副本，避免覆盖并发认领或执行结果。
+     * （{@code isBatchHalted} 只认 REJECTED 与不可重试 FAILED）。认领失败入口不回写调用方旧副本，避免覆盖并发认领或执行结果。
      *
      * <p><b>帧面不保证</b>：这里只<b>请求</b>一条 {@code outcome} 非 ok 的结局帧，是否真的
      * 落档/扇出由 {@link com.example.configmgr.ai.run.SseChatEmitter} 的写门判定。写回权已转移的
@@ -4312,7 +4308,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         }
         // B23L1 批③b：已终态但结局是 unknown 的条目，先经三跳对账（台账 → 认领 → 资源锁）再回填 ——
         // 台账里有确定结局就采用它（含原文与执行者），否则如实保持 UNKNOWN 并给出"为什么"。
-        if (this.unknownReconciler != null && pending.resolved()
+        if (this.unknownReconciler != null && pending.isResolved()
                 && pending.effectiveOutcome() == ToolOutcome.UNKNOWN
                 && !PendingToolCall.KIND_FRONTEND.equals(pending.getKind())) {
             return applyReconciliation(runId, pending);
@@ -5009,7 +5005,7 @@ public class SpToolCallingManager implements ToolCallingManager {
                     runId);
             return null;
         }
-        if (!RunIdentityScope.usable(envelope.tenantId(), envelope.userId())) {
+        if (!RunIdentityScope.isUsable(envelope.tenantId(), envelope.userId())) {
             log.warn("execution envelope has no usable record identity (tenantId={} userId={}): not recovering, failing closed runId={}",
                     envelope.tenantId(), envelope.userId(), runId);
             return null;
@@ -5048,7 +5044,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             }
             // 条件创建（原子）：读与写之间若有并发创建者，这里<b>不会</b>覆盖它 —— 返回 false 后改读
             // 并发那一份。之前的无条件 save 会把对方刚写下的 messageJson/round/toolSteps 抹成信封旧值。
-            if (!this.store.isCreatedIfAbsent(restored)) {
+            if (!this.store.createIfAbsent(restored)) {
                 RunSnapshot winner = readRecordSnapshot(restored);
                 if (winner == null) {
                     log.warn("recovery from execution envelope was not persisted (no write access / lost lease / conditional create rejected): failing closed, dangerous/frontend tools must not run directly runId={}", restored.getRunId());
@@ -5085,7 +5081,7 @@ public class SpToolCallingManager implements ToolCallingManager {
     private RunSnapshot readRecordSnapshot(RunSnapshot record) {
         long tenantId = record.getTenantId();
         long userId = record.getUserId();
-        if (!RunIdentityScope.usable(tenantId, userId)) {
+        if (!RunIdentityScope.isUsable(tenantId, userId)) {
             log.warn("record snapshot read rejected: unusable record identity (tenantId={} userId={}) runId={}",
                     tenantId, userId, record.getRunId());
             return null;

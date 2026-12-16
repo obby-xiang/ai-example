@@ -161,7 +161,7 @@ class ParkSettlementOwnershipTest {
 		when(this.cancellations.cancelState(anyString())).thenReturn(CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.cancellations.onCancel(anyString(), any(Runnable.class))).thenReturn(() -> {
 		});
-		when(this.toolRegistry.matchesContext(anyString(), any(AiContext.class))).thenReturn(true);
+		when(this.toolRegistry.isContextMatched(anyString(), any(AiContext.class))).thenReturn(true);
 		when(this.toolRegistry.isContextMatched(anyString(), any(AiContext.class))).thenReturn(true);
 		when(this.toolRegistry.channelOf("blocking_tool")).thenReturn(ToolMeta.Channel.BACKEND);
 		when(this.toolRegistry.riskOf("blocking_tool")).thenReturn(ToolMeta.RiskLevel.READ);

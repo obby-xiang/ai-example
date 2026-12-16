@@ -95,7 +95,7 @@ class ConfirmGateWiringTest {
      */
     @org.junit.jupiter.api.BeforeEach
     void defaultScopeGuardAllows() {
-        when(this.toolRegistry.matchesContext(anyString(), any(com.example.configmgr.ai.tool.AiContext.class)))
+        when(this.toolRegistry.isContextMatched(anyString(), any(com.example.configmgr.ai.tool.AiContext.class)))
             .thenReturn(true);
         when(this.toolRegistry.isContextMatched(anyString(), any(com.example.configmgr.ai.tool.AiContext.class)))
             .thenReturn(true);
@@ -182,7 +182,7 @@ class ConfirmGateWiringTest {
         when(this.store.idemFor(eq(RUN_ID), anyString())).thenReturn(null);
         when(this.store.tryClaimExecution(eq(RUN_ID), anyString(), anyString()))
             .thenReturn(new RunStore.ClaimResult(RunStore.ClaimOutcome.WON, 0L, 0L));
-        when(this.store.isExecutionCompletedWithLedger(eq(RUN_ID), any(PendingToolCall.class), anyString(),
+        when(this.store.completeExecutionWithLedger(eq(RUN_ID), any(PendingToolCall.class), anyString(),
                 org.mockito.ArgumentMatchers.anyLong(), anyString(), org.mockito.ArgumentMatchers.anyBoolean()))
             .thenReturn(true);
         // 确认门：放行（状态 APPROVED，未执行 —— 执行由循环内的认领负责）
@@ -198,7 +198,7 @@ class ConfirmGateWiringTest {
 
         assertThat(this.fakeStartImport.invocations.get()).as("放行后工具被真实执行").isEqualTo(1);
         verify(this.store).tryClaimExecution(eq(RUN_ID), anyString(), anyString());
-        verify(this.store).isExecutionCompletedWithLedger(eq(RUN_ID), any(PendingToolCall.class), anyString(),
+        verify(this.store).completeExecutionWithLedger(eq(RUN_ID), any(PendingToolCall.class), anyString(),
                 org.mockito.ArgumentMatchers.anyLong(), anyString(), org.mockito.ArgumentMatchers.anyBoolean());
         ToolResultEnvelope envelope = ToolResultEnvelope.fromJson(toolText(result));
         assertThat(envelope.outcome()).isEqualTo(ToolOutcome.OK.wire());

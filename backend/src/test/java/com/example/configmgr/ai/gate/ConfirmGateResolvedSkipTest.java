@@ -213,7 +213,7 @@ class ConfirmGateResolvedSkipTest {
 
 	private SpToolCallingManager manager() {
 		ToolRegistry tools = mock(ToolRegistry.class);
-		when(tools.matchesContext(anyString(), any(AiContext.class))).thenReturn(true);
+		when(tools.isContextMatched(anyString(), any(AiContext.class))).thenReturn(true);
 		when(tools.isContextMatched(anyString(), any(AiContext.class))).thenReturn(true);
 		when(tools.channelOf("start_export")).thenReturn(ToolMeta.Channel.BACKEND);
 		when(tools.riskOf("start_export")).thenReturn(ToolMeta.RiskLevel.DANGER);

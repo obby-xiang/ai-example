@@ -34,7 +34,7 @@ import java.util.regex.Pattern;
  * <li>{@code ok}：{@code outcome == ok} 的派生值；</li>
  * <li>{@code code}：机器可读错误码（成功为 null）；</li>
  * <li>{@code outcome}：{@link ToolOutcome} 的线上字面量；</li>
- * <li>{@code retryable}：由 outcome + code 推导（见 {@link ToolOutcome#retryable(String)}）；</li>
+ * <li>{@code retryable}：由 outcome + code 推导（见 {@link ToolOutcome#isRetryable(String)}）；</li>
  * <li>{@code target}：工具参数目标与真实执行产生的可选 {@code taskId}/{@code jobId}；不从 message 反解标识符；</li>
  * <li>{@code evidence}：一期恒为 null（证据面后续单独施工）；</li>
  * <li>{@code message}：原有的人读文本（越 scope/拒绝/超时文案一字不改）；</li>
@@ -164,7 +164,7 @@ public record ToolResultEnvelope(@JsonProperty("ok") boolean ok, @JsonProperty("
         Map<String, Object> effectiveTarget = withCreatedIds(target.value(), createdTaskId, createdJobId);
         ToolResultEnvelope.TargetStatus effectiveStatus = MapUtils.isNotEmpty(effectiveTarget)
                 ? ToolResultEnvelope.TargetStatus.PRESENT : target.status();
-        return new ToolResultEnvelope(effective.ok(), code, effective.wire(), effective.retryable(code),
+        return new ToolResultEnvelope(effective.isOk(), code, effective.wire(), effective.isRetryable(code),
                 effectiveTarget, null, text, false, null, text.length(), text.length(), null, effectiveStatus);
     }
 

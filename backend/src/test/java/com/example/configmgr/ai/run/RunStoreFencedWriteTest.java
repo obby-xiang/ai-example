@@ -358,7 +358,7 @@ class RunStoreFencedWriteTest {
 		RunSnapshot attempt = load();
 		attempt.setStatus(RunSnapshot.SUSPENDED);
 		attempt.setFinalText("must-not-land");
-		boolean written = assertDoesNotThrow(() -> this.storeA.isStatusSavedUnlessCancelled(attempt));
+		boolean written = assertDoesNotThrow(() -> this.storeA.saveStatusUnlessCancelled(attempt));
 
 		assertThat(written).as("fence 读不出来不得把拒写翻成落库").isFalse();
 		assertThat(fenceReads.get()).as("拒写后的 fence 复核确实执行过（失败被吞掉，未改变结论）").isEqualTo(1);

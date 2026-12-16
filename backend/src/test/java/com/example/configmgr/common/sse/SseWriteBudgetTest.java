@@ -148,7 +148,7 @@ class SseWriteBudgetTest {
             throw new IllegalStateException("ResponseBodyEmitter has already completed");
         });
 
-        assertThat(budget.budgeted()).as("直执模式不受预算约束").isFalse();
+        assertThat(budget.isBudgeted()).as("直执模式不受预算约束").isFalse();
         assertThat(sent.outcome()).isEqualTo(SseWriteBudget.Outcome.SENT);
         assertThat(thread.get()).as("直执 = 调用线程内写出（帧序用例的确定性依赖它）")
                 .isEqualTo(Thread.currentThread().getName());

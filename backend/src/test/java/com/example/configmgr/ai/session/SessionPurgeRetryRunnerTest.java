@@ -58,7 +58,7 @@ class SessionPurgeRetryRunnerTest {
 				String zombie = zombie(i);
 				this.store.register(OWNER, zombie, "purge-zombie-" + i, "tester", now);
 				for (int attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-					assertThat(this.store.isFailureRecorded(zombie, "purge-zombie-" + i, "boom")).isTrue();
+					assertThat(this.store.recordFailure(zombie, "purge-zombie-" + i, "boom")).isTrue();
 				}
 			}
 			// 第 11 条是正常待重试。

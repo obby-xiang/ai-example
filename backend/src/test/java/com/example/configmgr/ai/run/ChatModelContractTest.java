@@ -150,7 +150,7 @@ class ChatModelContractTest {
 	void paramsLockedIsReportedInDoneExtra() {
 		runtimeFor("deepseek-flash");
 		stubFluentChain();
-		when(this.providerRegistry.allowUserParams()).thenReturn(false);
+		when(this.providerRegistry.isUserParamsAllowed()).thenReturn(false);
 		// 锁住时参数必须被<b>丢弃</b>：派生运行态的 overrides 应是 NONE
 		when(this.providerRegistry.forRequest(any(), eq("deepseek-flash"), eq(AiProviderRegistry.Overrides.NONE)))
 			.thenReturn(runtime("deepseek-flash"));
@@ -168,7 +168,7 @@ class ChatModelContractTest {
 	void allowedParamsAreAppliedAndNotReportedAsLocked() {
 		runtimeFor("deepseek-flash");
 		stubFluentChain();
-		when(this.providerRegistry.allowUserParams()).thenReturn(true);
+		when(this.providerRegistry.isUserParamsAllowed()).thenReturn(true);
 		when(this.providerRegistry.forRequest(any(), eq("deepseek-flash"),
 				eq(new AiProviderRegistry.Overrides(0.1d, 0.2d, 512))))
 			.thenReturn(runtime("deepseek-flash"));
@@ -195,7 +195,7 @@ class ChatModelContractTest {
 					"plain-model")));
 		when(this.providerRegistry.forRequest(any(), eq("plain-model"), any()))
 			.thenReturn(runtime("plain-model"));
-		when(this.providerRegistry.allowUserParams()).thenReturn(true);
+		when(this.providerRegistry.isUserParamsAllowed()).thenReturn(true);
 		when(this.streamSpec.chatResponse()).thenAnswer(invocation -> reactor.core.publisher.Flux.just(chunk("纯问答"),
 				terminal()));
 
@@ -229,7 +229,7 @@ class ChatModelContractTest {
 	void upstreamEchoWinsOverParsedModel() {
 		runtimeFor("deepseek-pro");
 		stubFluentChain();
-		when(this.providerRegistry.allowUserParams()).thenReturn(true);
+		when(this.providerRegistry.isUserParamsAllowed()).thenReturn(true);
 		when(this.providerRegistry.forRequest(any(), eq("deepseek-pro"), any())).thenReturn(runtime("deepseek-pro"));
 		when(this.streamSpec.chatResponse()).thenAnswer(invocation -> reactor.core.publisher.Flux.just(
 				chunkWithModel("好了", "deepseek-pro-0715"), terminalWithModel("deepseek-pro-0715")));
@@ -244,7 +244,7 @@ class ChatModelContractTest {
 	void parsedModelIsTheFallbackWhenUpstreamOmitsIt() {
 		runtimeFor("deepseek-pro");
 		stubFluentChain();
-		when(this.providerRegistry.allowUserParams()).thenReturn(true);
+		when(this.providerRegistry.isUserParamsAllowed()).thenReturn(true);
 		when(this.providerRegistry.forRequest(any(), eq("deepseek-pro"), any())).thenReturn(runtime("deepseek-pro"));
 		when(this.streamSpec.chatResponse()).thenAnswer(invocation -> reactor.core.publisher.Flux.just(chunk("好了"),
 				terminal()));

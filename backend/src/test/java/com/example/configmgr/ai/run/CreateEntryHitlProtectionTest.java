@@ -347,7 +347,7 @@ class CreateEntryHitlProtectionTest {
                         new AiConfigService.ResolvedProvider(7L, "openai", "http://placeholder",
                                 "/chat/completions", "test-model", "sk-test-0123456789", "fp", false),
                         "test-model")));
-        when(this.providerRegistry.allowUserParams()).thenReturn(true);
+        when(this.providerRegistry.isUserParamsAllowed()).thenReturn(true);
         ProviderRuntime runtime = new ProviderRuntime(7L, "openai", "test-model", "http://placeholder",
                 "/chat/completions", "7|fp|u|p", OpenAiChatOptions.builder().model("test-model").build(),
                 this.api, model, this.chatClient);

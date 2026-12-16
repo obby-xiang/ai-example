@@ -67,7 +67,7 @@ class KbDisclosurePromptTest {
                         .map(ToolCallback::getToolDefinition).map(d -> d.name()).toList();
                 assertThat(disclosed).containsAll(TOOL_NAMES);
                 for (String name : TOOL_NAMES) {
-                    assertThat(registry.matchesContext(name, ctx)).as(name).isTrue();
+                    assertThat(registry.isContextMatched(name, ctx)).as(name).isTrue();
                     assertThat(registry.riskOf(name)).isEqualTo(ToolMeta.RiskLevel.READ);
                     assertThat(registry.channelOf(name)).isEqualTo(ToolMeta.Channel.BACKEND);
                 }

@@ -40,13 +40,6 @@ public interface ReadinessProbe {
      * 降级后的行为与用户可见影响。
      */
     default boolean isRequired() {
-        return required();
-    }
-
-    /**
-     * 兼容既有探针实现/测试覆写的旧名；新实现应覆写 {@link #isRequired()}。
-     */
-    default boolean required() {
         return true;
     }
 

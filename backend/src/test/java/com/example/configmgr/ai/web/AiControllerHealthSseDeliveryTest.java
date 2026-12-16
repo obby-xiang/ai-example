@@ -95,14 +95,14 @@ class AiControllerHealthSseDeliveryTest {
 	/**
 	 * B23L1 批②b：租约设施观测面（{@code leaseOk}，additive 字段）。
 	 *
-	 * <p>值必须<b>现算</b>（{@link com.example.configmgr.ai.run.LeaseService#leaseOk()} 每次真打一次
+	 * <p>值必须<b>现算</b>（{@link com.example.configmgr.ai.run.LeaseService#isLeaseOk()} 每次真打一次
 	 * PING）—— 运维要看的是"现在能不能抢租"，不是"上一次抢的时候行不行"。无租约设施的装配
 	 * （降级/单测）报 {@code false}：键始终存在，调用方不必判空。
 	 */
 	@Test
 	void healthExposesLeaseOkFromTheLeaseFacility() throws Exception {
 		com.example.configmgr.ai.run.LeaseService leases = mock(com.example.configmgr.ai.run.LeaseService.class);
-		when(leases.leaseOk()).thenReturn(true);
+		when(leases.isLeaseOk()).thenReturn(true);
 		MockMvc withLease = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller(leases)).build();
 
 		withLease.perform(get("/api/ai/health"))

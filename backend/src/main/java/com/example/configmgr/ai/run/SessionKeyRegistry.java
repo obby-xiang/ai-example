@@ -127,7 +127,7 @@ public final class SessionKeyRegistry {
      */
     public record Entry(String prefix, String sample, Scope scope, List<Renewal> renewals, String note) {
 
-        boolean renews(Renewal renewal) {
+        boolean hasRenewal(Renewal renewal) {
             return this.renewals.contains(renewal);
         }
 
@@ -265,7 +265,7 @@ public final class SessionKeyRegistry {
     public static List<String> renewalPrefixes(Renewal renewal) {
         List<String> prefixes = new ArrayList<>();
         for (Entry entry : ENTRIES) {
-            if (entry.scope() == Scope.RUN && entry.renews(renewal)) {
+            if (entry.scope() == Scope.RUN && entry.hasRenewal(renewal)) {
                 prefixes.add(entry.prefix());
             }
         }

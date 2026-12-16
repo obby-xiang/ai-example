@@ -29,7 +29,7 @@ public class KbPromptSection {
      * 渲染精简后缀；未启用时不占系统消息，目录不再进入提示词。
      */
     public String render() {
-        if (!this.kbService.enabled()) {
+        if (!this.kbService.isEnabled()) {
             return "";
         }
         StringBuilder sb = new StringBuilder();

@@ -1212,7 +1212,7 @@ export function deriveCopyText(message: ChatMessage): string {
 }
 
 /** 该帧是否已应用过（消息级幂等记账，R2-1：只去重、不做连续性判定）。 */
-export function alreadyApplied(message: ChatMessage, seq: string): boolean {
+export function isAlreadyApplied(message: ChatMessage, seq: string): boolean {
   return Array.isArray(message.appliedSeqs) && message.appliedSeqs.includes(seq)
 }
 

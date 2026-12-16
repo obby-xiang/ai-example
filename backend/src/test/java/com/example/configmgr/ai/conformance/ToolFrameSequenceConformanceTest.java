@@ -133,7 +133,6 @@ class ToolFrameSequenceConformanceTest {
 		when(this.cancellations.cancelState(RUN_ID)).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.cancellations.onCancel(anyString(), any(Runnable.class))).thenReturn(() -> {
 		});
-		when(this.toolRegistry.matchesContext(anyString(), any(AiContext.class))).thenReturn(true);
 		when(this.toolRegistry.isContextMatched(anyString(), any(AiContext.class))).thenReturn(true);
 		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
 		snapshot.setTenantId(1L);
@@ -308,7 +307,7 @@ class ToolFrameSequenceConformanceTest {
 	@Test
 	void outOfScopeToolIsPairedWithASingleResultFrameWithoutAnySideEffect() {
 		stubConfirmTool("start_import");
-		when(this.toolRegistry.matchesContext(anyString(), any(AiContext.class))).thenReturn(false);
+		when(this.toolRegistry.isContextMatched(anyString(), any(AiContext.class))).thenReturn(false);
 		SseChatEmitter out = this.registry.of(RUN_ID);
 		FrameWire wire = FrameWire.attachTo(out);
 		out.start(SESSION_ID);

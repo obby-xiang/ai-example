@@ -143,7 +143,7 @@ public class KbCache {
     /**
      * 内容未变但清单仍引用该文档时，只提升 fencing 代次；false = 正文已回收或属于更高代次。
      */
-    public boolean isDocGenerationMarked(String docId, long generation) {
+    public boolean markDocGeneration(String docId, long generation) {
         return this.store.hashPutFieldIfPresentAndValueAtMost(docKey(docId), F_GENERATION,
                 Math.max(0L, generation));
     }
@@ -160,7 +160,7 @@ public class KbCache {
     /**
      * 旧刷新不能删除更高代次重新写入的正文；false = 本键由新刷新所有，保留索引待其对账。
      */
-    public boolean isDocDeleted(String docId, long generation) {
+    public boolean deleteDoc(String docId, long generation) {
         return this.store.deleteDocIfGenerationAtMost(docKey(docId), F_GENERATION, Math.max(0L, generation));
     }
 
@@ -234,7 +234,7 @@ public class KbCache {
     /**
      * 与正文同一道代次闸：旧回收不能摘掉新刷新刚重建的回收线索。
      */
-    public boolean isDocIdRemoved(String docId, long generation) {
+    public boolean removeDocId(String docId, long generation) {
         if (StringUtils.isBlank(docId)) {
             return true;
         }
@@ -252,7 +252,7 @@ public class KbCache {
     /**
      * manifest JSON 与通知 version 在同一个 HASH、同一条 Lua 中发布，lease token 失效时拒绝。
      */
-    public boolean isManifestPublished(ManifestEntry entry, long generation, String leaseToken) {
+    public boolean publishManifest(ManifestEntry entry, long generation, String leaseToken) {
         long fencedGeneration = Math.max(0L, generation);
         Map<String, String> hash = new LinkedHashMap<>();
         hash.put(F_ETAG, nullSafe(entry.etag()));
@@ -299,47 +299,15 @@ public class KbCache {
         return token.equals(this.store.get(LOCK_KEY));
     }
 
-    public boolean isLockRenewed(String token, Duration ttl) {
+    public boolean renewLock(String token, Duration ttl) {
         return this.store.compareAndExpire(LOCK_KEY, token, ttl);
     }
 
     /**
      * 放刷新权（Lua 比对 token 才删；不会删掉别人的锁）。
      */
-    public boolean isUnlocked(String token) {
-        return this.store.compareAndDelete(LOCK_KEY, token);
-    }
-
-    public boolean markDocGeneration(String docId, long generation) {
-        return isDocGenerationMarked(docId, generation);
-    }
-
-    public boolean deleteDoc(String docId, long generation) {
-        return isDocDeleted(docId, generation);
-    }
-
-    public boolean removeDocId(String docId, long generation) {
-        return isDocIdRemoved(docId, generation);
-    }
-
-    public boolean publishManifest(ManifestEntry entry, long generation, String leaseToken) {
-        return isManifestPublished(entry, generation, leaseToken);
-    }
-
-    public boolean tryLock(String token, Duration ttl) {
-        return lock(token, ttl);
-    }
-
-    public boolean ownsLock(String token) {
-        return isLockOwned(token);
-    }
-
-    public boolean renewLock(String token, Duration ttl) {
-        return isLockRenewed(token, ttl);
-    }
-
     public boolean unlock(String token) {
-        return isUnlocked(token);
+        return this.store.compareAndDelete(LOCK_KEY, token);
     }
 
     /**

@@ -30,7 +30,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * （含心跳、含其它订阅者的帧）一起顶在锁后面。修复口径：<b>锁内只置位，I/O 让到锁外</b>，
  * 目标状态按"当前订阅表"收敛（`有连接 ⇒ 已登记；无连接 ⇒ 已退订`），因此事件顺序不变。
  *
- * <p>判据（本类的全部断言）都用一个可观测事实表达：{@link SseChatEmitter#insideEmitLock()}
+ * <p>判据（本类的全部断言）都用一个可观测事实表达：{@link SseChatEmitter#isInsideEmitLock()}
  * 在订阅/退订/发布的回调瞬间必须为 {@code false}。替身总线把每次回调连同该标志一起记账，
  * 于是"锁内 I/O"是可断言的，不靠注释承诺。
  *
@@ -171,7 +171,7 @@ class SseChatEmitterLockIoTest {
 
 		private void record(String action) {
 			SseChatEmitter current = this.emitter.get();
-			this.callbacks.add(action + ":insideLock=" + (current != null && current.insideEmitLock()));
+			this.callbacks.add(action + ":insideLock=" + (current != null && current.isInsideEmitLock()));
 		}
 
 	}

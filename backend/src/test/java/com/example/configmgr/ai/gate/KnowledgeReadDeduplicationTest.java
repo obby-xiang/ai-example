@@ -95,7 +95,7 @@ class KnowledgeReadDeduplicationTest {
         this.store.save(snapshot);
         when(this.cancellations.cancelState(RUN_ID)).thenReturn(CancellationRegistry.CancelState.NOT_CANCELLED);
         when(this.registry.of(RUN_ID)).thenReturn(this.emitter);
-        when(this.toolRegistry.matchesContext(anyString(), any(AiContext.class))).thenReturn(true);
+        when(this.toolRegistry.isContextMatched(anyString(), any(AiContext.class))).thenReturn(true);
         when(this.toolRegistry.isContextMatched(anyString(), any(AiContext.class))).thenReturn(true);
         backend(KB_TOOL, ToolMeta.Category.R, ToolMeta.RiskLevel.READ);
         backend("fake_w_tool", ToolMeta.Category.W, ToolMeta.RiskLevel.WRITE);

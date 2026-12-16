@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.run;
 
 import com.example.configmgr.common.ErrorBodyFactory;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import org.apache.commons.lang3.Strings;
 
 import java.util.Locale;
@@ -55,7 +56,8 @@ public record ReplyLanguage(String tag) {
         return of(ErrorBodyFactory.requestLocale());
     }
 
-    public boolean english() {
+    @JsonIgnore
+    public boolean isEnglish() {
         return EN_US.equals(this.tag);
     }
 

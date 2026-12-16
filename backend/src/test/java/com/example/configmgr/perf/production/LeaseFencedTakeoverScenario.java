@@ -97,7 +97,7 @@ final class LeaseFencedTakeoverScenario implements ProductionScenario {
 			LeaseService.AcquireResult second = secondService.acquireFenced(leaseKey, fenceKey, ttl, "second-owner");
 			support.require(dataset, "takeover_epoch_monotonic", second.isAcquired() && second.lease().epoch() > firstEpoch,
 					"first=" + firstEpoch + " second=" + second.lease().epoch());
-			support.require(dataset, "old_owner_cannot_renew", !winner.isRenewed(first.lease(), ttl),
+			support.require(dataset, "old_owner_cannot_renew", !winner.renew(first.lease(), ttl),
 					"stale owner renew must fail");
 			support.require(dataset, "old_owner_cannot_release", !winner.release(first.lease())
 					&& support.redis.hasKey(leaseKey), "stale owner release must preserve the new lease");
@@ -151,7 +151,7 @@ final class LeaseFencedTakeoverScenario implements ProductionScenario {
 			LeaseService.AcquireResult finalLease = finalService.acquireFenced(leaseKey, fenceKey, ttl, "final-owner");
 			support.require(dataset, "expired_lease_takeover", finalLease.isAcquired()
 					&& finalLease.lease().epoch() > shortLease.lease().epoch(), "expired owner was replaced");
-			support.require(dataset, "expired_owner_fenced", !shortService.isRenewed(shortLease.lease(), ttl)
+			support.require(dataset, "expired_owner_fenced", !shortService.renew(shortLease.lease(), ttl)
 					&& !shortService.release(shortLease.lease()), "expired owner can neither renew nor release");
 			finalService.release(finalLease.lease());
 			dataset.attributes.put("finalFence", support.redis.opsForValue().get(fenceKey));

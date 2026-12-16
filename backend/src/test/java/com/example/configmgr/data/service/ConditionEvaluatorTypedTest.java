@@ -125,6 +125,6 @@ class ConditionEvaluatorTypedTest {
 
     private static boolean matches(Map<String, Object> row, QueryCondition cond,
                                    Map<String, ConfigField.FieldType> types) {
-        return ConditionEvaluator.matches(row, cond, types);
+        return ConditionEvaluator.isMatched(row, cond, types);
     }
 }

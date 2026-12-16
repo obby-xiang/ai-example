@@ -64,11 +64,11 @@ class RunIdentityScopeTest {
 				.as("负 userId（-1）同样是合法身份").isEqualTo(new TenantUser(5L, -1L));
 		}
 		assertThat(RequestContextUtils.currentOrNull()).as("作用域结束不得残留").isNull();
-		assertThat(RunIdentityScope.usable(5L, -1L)).isTrue();
-		assertThat(RunIdentityScope.usable(0L, 7L)).as("tenantId=0 有效").isTrue();
-		assertThat(RunIdentityScope.usable(9L, 0L)).as("userId=0 有效").isTrue();
-		assertThat(RunIdentityScope.usable(9L, -2L)).as("负 userId 有效").isTrue();
-		assertThat(RunIdentityScope.usable(9L, 201L)).as("正常正数有效").isTrue();
+		assertThat(RunIdentityScope.isUsable(5L, -1L)).isTrue();
+		assertThat(RunIdentityScope.isUsable(0L, 7L)).as("tenantId=0 有效").isTrue();
+		assertThat(RunIdentityScope.isUsable(9L, 0L)).as("userId=0 有效").isTrue();
+		assertThat(RunIdentityScope.isUsable(9L, -2L)).as("负 userId 有效").isTrue();
+		assertThat(RunIdentityScope.isUsable(9L, 201L)).as("正常正数有效").isTrue();
 	}
 
 }

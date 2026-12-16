@@ -460,7 +460,7 @@ class FirstTurnDriveOwnershipTest {
 			LeaseService.Lease creator = this.leases
 				.heldLease(this.store.runLeaseKey(RUN_ID), "inst-a")
 				.orElseThrow();
-			assertThat(this.leases.isReleased(creator)).isTrue();
+			assertThat(this.leases.release(creator)).isTrue();
 			// A：决策侧取得新 epoch 并接管续租
 			LeaseService.Lease fresh = this.store.tryAcquireRunLease(RUN_ID).orElseThrow();
 			assertThat(fresh.epoch()).isGreaterThan(firstEpoch);

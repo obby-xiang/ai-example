@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.context;
 
 import com.example.configmgr.ai.memory.RunMemoryMerge;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.ObjectUtils;
@@ -63,13 +64,14 @@ public final class ToolResultClearing {
     /**
      * 清除方案。
      *
-     * @param messages    清后的消息列表（{@link #changed()} 为 false 时与原列表同引用）
+     * @param messages    清后的消息列表（{@link #isChanged()} 为 false 时与原列表同引用）
      * @param cleared     被清除的条目（按"最旧优先"）
      * @param savedTokens 省下的估算 token（原文本 − 占位符）
      */
     public record Plan(List<Message> messages, List<Cleared> cleared, int savedTokens) {
 
-        public boolean changed() {
+        @JsonIgnore
+        public boolean isChanged() {
             return CollectionUtils.isNotEmpty(this.cleared);
         }
 

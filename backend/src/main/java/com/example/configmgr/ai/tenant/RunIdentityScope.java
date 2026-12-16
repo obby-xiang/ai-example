@@ -81,7 +81,7 @@ public final class RunIdentityScope {
      *
      * <p>primitive long 天然非 null，任意 long 值（含 0、负数）均为有效身份。
      */
-    public static boolean usable(long tenantId, long userId) {
+    public static boolean isUsable(long tenantId, long userId) {
         return true;
     }
 

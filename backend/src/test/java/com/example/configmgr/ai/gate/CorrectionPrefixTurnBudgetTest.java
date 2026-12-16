@@ -107,7 +107,7 @@ class CorrectionPrefixTurnBudgetTest {
         when(this.registry.of(RUN_ID)).thenReturn(this.emitter);
         when(this.cancellations.cancelState(RUN_ID)).thenReturn(CancellationRegistry.CancelState.NOT_CANCELLED);
         when(this.toolRegistry.isContextMatched(anyString(), any(AiContext.class))).thenReturn(true);
-        when(this.toolRegistry.matchesContext(anyString(), any(AiContext.class))).thenReturn(true);
+        when(this.toolRegistry.isContextMatched(anyString(), any(AiContext.class))).thenReturn(true);
         when(this.toolRegistry.channelOf(TOOL)).thenReturn(ToolMeta.Channel.BACKEND);
         when(this.toolRegistry.riskOf(TOOL)).thenReturn(ToolMeta.RiskLevel.READ);
         when(this.toolRegistry.categoryOf(TOOL)).thenReturn(ToolMeta.Category.R);
@@ -220,7 +220,7 @@ class CorrectionPrefixTurnBudgetTest {
         int nextEst = ContextEstimator.estimateMessages(modelWithCurrent);
         HardTrim.Plan trim = HardTrim.plan(modelWithCurrent, 0, Set.of(), Set.of(RUN_ID));
         HardTrim.Plan persistedTrim = HardTrim.plan(withCurrentTool(original, current), 0, Set.of(), Set.of(RUN_ID));
-        assertThat(trim.changed()).isTrue();
+        assertThat(trim.isChanged()).isTrue();
         assertThat(persistedTrim.droppedTurns()).isEqualTo(trim.droppedTurns());
         assertThat(turnStructure(persistedTrim.messages())).isEqualTo(turnStructure(trim.messages()));
         int afterTrim = nextEst - trim.lostTokens();
@@ -268,7 +268,7 @@ class CorrectionPrefixTurnBudgetTest {
         ToolResultClearing.Plan clearing = ToolResultClearing.plan(modelWithCurrent, 1, protectedIds, Set.of());
         ToolResultClearing.Plan persistedClearing = ToolResultClearing.plan(originalWithCurrent, 1, protectedIds,
                 Set.of());
-        assertThat(clearing.changed()).isTrue();
+        assertThat(clearing.isChanged()).isTrue();
         assertThat(persistedClearing.clearedIds()).isEqualTo(clearing.clearedIds());
         HardTrim.Plan modelTrim = HardTrim.plan(clearing.messages(), 0, protectedIds, Set.of(RUN_ID));
         HardTrim.Plan persistedTrim = HardTrim.plan(persistedClearing.messages(), 0, protectedIds, Set.of(RUN_ID));
@@ -316,7 +316,7 @@ class CorrectionPrefixTurnBudgetTest {
         when(this.store.isWritePermitted(anyString(), anyString())).thenReturn(true);
         when(this.store.tryClaimExecution(anyString(), anyString(), anyString()))
                 .thenReturn(new RunStore.ClaimResult(RunStore.ClaimOutcome.WON, 0L, 0L));
-        when(this.store.isExecutionCompletedWithLedger(anyString(), any(PendingToolCall.class), anyString(), anyLong(),
+        when(this.store.completeExecutionWithLedger(anyString(), any(PendingToolCall.class), anyString(), anyLong(),
                 anyString(), anyBoolean())).thenAnswer(invocation -> {
                     PendingToolCall pending = invocation.getArgument(1);
                     this.pendings.put(pending.getToolCallId(), pending);

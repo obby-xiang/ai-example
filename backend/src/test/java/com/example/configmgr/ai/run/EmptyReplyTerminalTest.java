@@ -1248,7 +1248,7 @@ class EmptyReplyTerminalTest {
 		pending.setResultText("{\"ok\":true}");
 		pending.setExecutedAtMs(now);
 		pending.setResolvedAtMs(now);
-		this.store.isExecutionCompletedWithLedger(RUN_ID, pending, pending.getResultText(), 0L,
+		this.store.completeExecutionWithLedger(RUN_ID, pending, pending.getResultText(), 0L,
 				"test-instance", false);
 		RunSnapshot snapshot = this.store.get(RUN_ID);
 		List<Message> history = new ArrayList<>(this.codec.deserializeAll(snapshot.getMessageJson()));

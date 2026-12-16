@@ -78,7 +78,7 @@ class ReadinessServiceTest {
 			}
 
 			@Override
-			public boolean required() {
+			public boolean isRequired() {
 				return false;
 			}
 

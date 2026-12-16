@@ -85,7 +85,7 @@ class ConditionOperatorGuardTest {
 
     @Test
     void evaluatorThrowsOnUnknownOperator() {
-        assertThatThrownBy(() -> ConditionEvaluator.matches(Map.of("code", "CNY"), cond("BETWEEN", "CNY"), TYPES))
+        assertThatThrownBy(() -> ConditionEvaluator.isMatched(Map.of("code", "CNY"), cond("BETWEEN", "CNY"), TYPES))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("BETWEEN");
     }
@@ -93,7 +93,7 @@ class ConditionOperatorGuardTest {
     @Test
     void evaluatorAcceptsEveryRegisteredOperator() {
         for (String op : REGISTERED) {
-            assertThatCode(() -> ConditionEvaluator.matches(Map.of("code", "CNY"), cond(op, "CNY"), TYPES))
+            assertThatCode(() -> ConditionEvaluator.isMatched(Map.of("code", "CNY"), cond(op, "CNY"), TYPES))
                     .as("已登记算子 %s 不得被守卫误伤", op)
                     .doesNotThrowAnyException();
             assertThatCode(() -> ConditionEvaluator.validate(cond(op, "CNY"))).doesNotThrowAnyException();

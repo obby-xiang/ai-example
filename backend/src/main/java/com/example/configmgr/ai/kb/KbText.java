@@ -181,10 +181,6 @@ public final class KbText {
     /**
      * 正文是否在 8000 闸内（{@link #wrap} 不会截断它）。
      */
-    public static boolean fits(String body) {
-        return canFit(body);
-    }
-
     public static boolean canFit(String body) {
         return sanitize(body).length() <= bodyBudget();
     }

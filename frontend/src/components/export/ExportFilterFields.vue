@@ -350,7 +350,7 @@ function fieldError(defCode: string, key: string): string {
   return fieldErrors[`${defCode}:${key}`] ?? ''
 }
 
-function validate(): boolean {
+function isValid(): boolean {
   // 按当前 schema 重建客户端校验错误表：已移除字段的旧键不得残留，当前字段错误随本轮重新计算。
   for (const key of Object.keys(fieldErrors)) {
     delete fieldErrors[key]
@@ -403,5 +403,5 @@ function updateValue(defCode: string, key: string, value: string | string[]): vo
   emit('update:modelValue', items)
 }
 
-defineExpose({validate})
+defineExpose({validate: isValid})
 </script>

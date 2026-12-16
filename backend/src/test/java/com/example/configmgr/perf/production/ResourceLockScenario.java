@@ -134,7 +134,7 @@ final class ResourceLockTwoPhaseReleaseScenario implements ProductionScenario {
 				long capturedEpoch = held.lease().epoch();
 				long globalAfter = support.redis.opsForValue().increment(LeaseService.EPOCH_KEY);
 				support.require(dataset, "resource_renew_ignores_later_global_epoch", globalAfter > capturedEpoch
-						&& leasesA.isRenewed(held.lease(), Duration.ofSeconds(1L)),
+						&& leasesA.renew(held.lease(), Duration.ofSeconds(1L)),
 						"resource renewal compares only the captured epoch|owner token");
 				support.require(dataset, "resource_release_ignores_later_global_epoch", leasesA.release(held.lease()),
 						"the same captured token still releases after ai:lease:epoch advances");

@@ -61,7 +61,7 @@ class KbLifecycleRobustnessTest {
                 new LocalDirKbSource(dir));
 
         assertThat(service.refreshNow()).isFalse();
-        assertThat(service.ready()).isFalse();
+        assertThat(service.isReady()).isFalse();
         assertThat(service.status().ready()).isFalse();
         assertThat(service.status().lastError()).isNotBlank();
         assertThat(service.search("费率", 5).state()).isEqualTo(KbSearchResult.State.NOT_READY);
@@ -98,14 +98,14 @@ class KbLifecycleRobustnessTest {
         try {
             service.start();
             awaitAtLeast(() -> source.attempts(), 1, 5000);
-            assertThat(service.ready()).isFalse();
+            assertThat(service.isReady()).isFalse();
 
             int afterFirstFailure = source.attempts();
             source.fail(false);
             // 失败后同一版本号必须还能再触发一次重建（RED：版本已被记为"已见"，轮询直接 return）
             awaitAtLeast(() -> source.attempts(), afterFirstFailure + 1, 3000);
 
-            await(() -> service.ready(), 5000);
+            await(() -> service.isReady(), 5000);
             assertThat(service.status().lastError()).isEmpty();
             assertThat(service.status().docCount()).isEqualTo(20);
 
@@ -113,7 +113,7 @@ class KbLifecycleRobustnessTest {
             int attemptsAtReady = source.attempts();
             Thread.sleep(240L);   // ≈12 个轮询周期
             assertThat(source.attempts()).isEqualTo(attemptsAtReady);
-            assertThat(service.ready()).isTrue();
+            assertThat(service.isReady()).isTrue();
         }
         finally {
             service.stop();
@@ -139,7 +139,7 @@ class KbLifecycleRobustnessTest {
             // 首刷 1 次 + 自动重试预算 MAX 次 = 4 次之后就该彻底安静
             awaitAtLeast(() -> source.attempts(), VERSION_RETRY_BUDGET + 1, 5000);
             int afterBudgetExhausted = source.attempts();
-            assertThat(service.ready()).isFalse();
+            assertThat(service.isReady()).isFalse();
             assertThat(service.status().lastError()).isNotBlank();
 
             Thread.sleep(300L);   // ≈15 个轮询周期：预算用完 ⇒ 一拍都不再回源/重建
@@ -173,7 +173,7 @@ class KbLifecycleRobustnessTest {
             awaitAtLeast(() -> source.attempts(), exhausted + 1, 3000);
 
             source.fail(false);
-            await(() -> service.ready(), 5000);
+            await(() -> service.isReady(), 5000);
             assertThat(service.status().docCount()).isEqualTo(20);
         }
         finally {
@@ -186,7 +186,7 @@ class KbLifecycleRobustnessTest {
     @Test
     void searchAfterStopReturnsNotReadyInsteadOfSpinning() throws Exception {
         KbService service = KbTestSupport.samplesService();
-        assertThat(service.ready()).isTrue();
+        assertThat(service.isReady()).isTrue();
 
         service.stop();
 

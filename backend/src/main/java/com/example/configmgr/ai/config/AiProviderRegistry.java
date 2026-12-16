@@ -279,8 +279,8 @@ public class AiProviderRegistry {
     /**
      * 普通用户参数开关（{@code ai_setting['allow.userParams']}；缺省 = 允许）。
      */
-    public boolean allowUserParams() {
-        return this.configService.allowUserParams();
+    public boolean isUserParamsAllowed() {
+        return this.configService.isUserParamsAllowed();
     }
 
     /**

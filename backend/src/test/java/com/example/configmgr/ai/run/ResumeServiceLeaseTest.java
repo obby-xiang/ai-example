@@ -286,9 +286,9 @@ class ResumeServiceLeaseTest {
 		java.util.concurrent.atomic.AtomicBoolean broadRelease = new java.util.concurrent.atomic.AtomicBoolean();
 		LeaseService recording = new LeaseService(this.fake.redis, this.properties, this.renewScheduler, "inst-a") {
 			@Override
-			public boolean isReleased(Lease lease) {
+			public boolean release(Lease lease) {
 				releasedEpoch.set(lease.epoch());
-				return super.isReleased(lease);
+				return super.release(lease);
 			}
 		};
 		InMemoryRunStore interleaved = new InMemoryRunStore() {
@@ -460,7 +460,7 @@ class ResumeServiceLeaseTest {
 		assertThat(this.store.get(RUN_ID).getStatus()).as("不得先写 RUNNING 再失败")
 			.isEqualTo(RunSnapshot.SUSPENDED);
 		verify(this.executor, never()).execute(any(Runnable.class));
-		assertThat(brokenLeases.leaseOk()).as("降级必须可观测").isFalse();
+		assertThat(brokenLeases.isLeaseOk()).as("降级必须可观测").isFalse();
 	}
 
 	@Test

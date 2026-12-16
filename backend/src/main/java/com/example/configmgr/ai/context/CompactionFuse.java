@@ -48,10 +48,6 @@ public final class CompactionFuse {
     /**
      * 本次是否允许摘要（L2/L3）。{@code open} 且未到冷却点 ⇒ false。
      */
-    public boolean allowsSummary(ContextState state, long nowMs) {
-        return canSummarize(state, nowMs);
-    }
-
     public boolean canSummarize(ContextState state, long nowMs) {
         if (state == null) {
             return true;

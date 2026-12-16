@@ -281,7 +281,7 @@ public class CancellationRegistry {
         return out;
     }
 
-    public boolean degraded() {
+    public boolean isDegraded() {
         return this.degraded;
     }
 

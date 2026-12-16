@@ -640,7 +640,7 @@ class TranscriptWritePointsTest {
 		snapshot.setMessageJson(this.codec.serializeAll(history));
 		snapshot.setInFlightToolCalls(List.of());
 		when(this.store.get(RUN_ID)).thenReturn(snapshot);
-		when(this.store.isStatusSavedUnlessCancelled(snapshot)).thenReturn(true);
+		when(this.store.saveStatusUnlessCancelled(snapshot)).thenReturn(true);
 		return snapshot;
 	}
 

@@ -47,7 +47,7 @@ import static org.mockito.Mockito.when;
  * <li>{@code opsForList().rightPush/range/index/trim/size} —— 台账 LIST（B23L1 批③a；
  * {@code scriptPushes} 与 {@code templatePushes} 分开计数，"台账与索引同一条 Lua"由此可断言）；</li>
  * <li>{@code EXPIRE}（记录时长 + 截止时刻）、{@code DEL}（记录次数，L7 用它证明"释放不走裸 DEL"）、
- * {@code PING}（{@code leaseOk()} 探针）。</li>
+ * {@code PING}（{@code isLeaseOk()} 探针）。</li>
  * </ul>
  *
  * <h2>TTL 到期模拟（批③a）</h2>

@@ -371,7 +371,7 @@ class RunParamsFreezeTest {
 		ProviderRuntime withOptions = new ProviderRuntime(7L, "test-provider", "model-x", "http://localhost",
 				"/chat/completions", "test|runtime", options, null, this.chatModel, this.chatClient);
 		when(this.providerRegistry.current()).thenReturn(withOptions);
-		when(this.providerRegistry.allowUserParams()).thenReturn(false);
+		when(this.providerRegistry.isUserParamsAllowed()).thenReturn(false);
 		when(this.contextBuilder.buildContextMessage(any())).thenReturn("");
 		stubFluentChain();
 		this.store.seedRun("run-chat-freeze", SESSION_ID);

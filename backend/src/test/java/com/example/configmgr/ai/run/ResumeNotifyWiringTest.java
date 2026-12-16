@@ -55,7 +55,7 @@ class ResumeNotifyWiringTest {
                         + lease.epoch());
 
         assertThat(leases.verifyHeld(leaseKey, lease.epoch(), OWNER)).isEqualTo(LeaseService.Hold.HELD);
-        assertThat(leases.isReleased(lease)).isTrue();
+        assertThat(leases.release(lease)).isTrue();
         assertThat(listener.released).containsExactly(IDENTITY.tenantId() + ":" + IDENTITY.userId() + ":"
                 + RUN_ID + ":" + OWNER + ":" + lease.epoch());
 

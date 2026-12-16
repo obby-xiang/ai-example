@@ -364,7 +364,7 @@ public final class RunMemoryMerge {
         if (pinned >= 0 && cut > pinned) {
             cut = pinned;
         }
-        if (cut <= 0 || cut >= body.size() || !pairsKeptFrom(body, cut)) {
+        if (cut <= 0 || cut >= body.size() || !hasKeptToolPairs(body, cut)) {
             return messages;
         }
         List<Message> trimmed = new ArrayList<>(digests.size() + body.size() - cut);
@@ -399,7 +399,7 @@ public final class RunMemoryMerge {
     /**
      * 切口之后的窗口是否保持 tool 配对：每个保留的 tool 结果都必须有保留的 tool_call。
      */
-    private static boolean pairsKeptFrom(List<Message> messages, int from) {
+    private static boolean hasKeptToolPairs(List<Message> messages, int from) {
         Set<String> calls = new HashSet<>();
         for (int index = from; index < messages.size(); index++) {
             if (messages.get(index) instanceof AssistantMessage assistant) {

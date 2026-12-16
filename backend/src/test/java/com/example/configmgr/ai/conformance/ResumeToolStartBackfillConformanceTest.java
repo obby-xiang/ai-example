@@ -227,7 +227,7 @@ class ResumeToolStartBackfillConformanceTest {
 		when(this.cancellations.cancelState(anyString())).thenReturn(CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.cancellations.onCancel(anyString(), any(Runnable.class))).thenReturn(() -> {
 		});
-		when(this.toolRegistry.matchesContext(anyString(), any(AiContext.class))).thenReturn(true);
+		when(this.toolRegistry.isContextMatched(anyString(), any(AiContext.class))).thenReturn(true);
 		when(this.toolRegistry.isContextMatched(org.mockito.ArgumentMatchers.eq("start_import"),
 				any(AiContext.class))).thenReturn(true);
 		// 确认卡：后端可执行 + 高风险 ⇒ 首轮进确认门、放行后由后端委托执行

@@ -543,7 +543,7 @@ export function displayFieldValue(field: ConfigField, value: unknown): string {
 }
 
 /** 两份草案的**内容**是否相同（scopeKeys + 逐字段草案）。 */
-export function draftContentEqual(a: ConditionDraftModel, b: ConditionDraftModel): boolean {
+export function isDraftContentEqual(a: ConditionDraftModel, b: ConditionDraftModel): boolean {
     return JSON.stringify({scopeKeys: a.scopeKeys, fields: a.fields})
         === JSON.stringify({scopeKeys: b.scopeKeys, fields: b.fields})
 }

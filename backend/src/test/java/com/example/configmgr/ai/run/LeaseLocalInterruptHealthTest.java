@@ -118,7 +118,7 @@ class LeaseLocalInterruptHealthTest {
 			.isEqualTo(LeaseService.LeaseAuthority.NEVER_HELD);
 
 		// ④ 设施其实一直可用：一次 PING 就回绿 —— 上面那条只读不是"真宕机"换来的。
-		assertThat(this.lease.leaseOk()).as("fake 的 PING 实际可用").isTrue();
+		assertThat(this.lease.isLeaseOk()).as("fake 的 PING 实际可用").isTrue();
 	}
 
 	/**
@@ -217,7 +217,7 @@ class LeaseLocalInterruptHealthTest {
 	/** 铺"设施刚自证成功"（{@code lastProbeOk=true} + 节流锚点 = 现在）。 */
 	private LeaseService.LeaseAuthority seedRecentlyVerifiedFacility() {
 		this.fake.goDown();
-		assertThat(this.lease.leaseOk()).as("先让设施位变假，节流分支才可能被走到").isFalse();
+		assertThat(this.lease.isLeaseOk()).as("先让设施位变假，节流分支才可能被走到").isFalse();
 		this.fake.heal();
 		return this.lease.authority(LEASE_PROBE);
 	}

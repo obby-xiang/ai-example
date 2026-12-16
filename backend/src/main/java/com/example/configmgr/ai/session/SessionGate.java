@@ -655,7 +655,7 @@ public class SessionGate {
      */
     boolean renewLockOnce(String sessionId, String expectedValue) {
         String gateKey = gateKey(sessionId);
-        return isRenewLockAt(gateKey, sessionId, expectedValue, this.inProcess.get(gateKey));
+        return renewLockAt(gateKey, sessionId, expectedValue, this.inProcess.get(gateKey));
     }
 
     /**
@@ -665,7 +665,7 @@ public class SessionGate {
      * <p>续期成功即"这一条持有记录还活着"的证据：刷新 {@code lastConfirmedAtMs}，
      * 过期清扫因此不会碰仍在续期的活跃门（见 {@link #sweepExpiredHolders(long)}）。
      */
-    private boolean isRenewLockAt(String gateKey, String sessionId, String expectedValue, Holder holder) {
+    private boolean renewLockAt(String gateKey, String sessionId, String expectedValue, Holder holder) {
         Long renewed = this.redis.execute(RENEW_SCRIPT, List.of(gateKey), expectedValue, ttlMs());
         if (renewed == null || renewed != 1L) {
             return false;
@@ -844,7 +844,7 @@ public class SessionGate {
             long generation = ++holder.watchdogGeneration;
             holder.watchdog = this.watchdog.scheduleAtFixedRate(() -> {
                 try (RequestContextUtils.SafeCloseable scope = holder.useIdentity()) {
-                    if (!isRenewLockAt(gateKey, sessionId, expectedValue, holder)) {
+                    if (!renewLockAt(gateKey, sessionId, expectedValue, holder)) {
                         // 续期返回 0 是"锁已失效/换主"的确定结论 —— 必须与异常同口径记降级，
                         // 否则只在日志里说一句就没了，调用方看到的仍是"一切正常"。
                         // 先停 watchdog 再置 degraded：degraded 一旦可观测，"watchdog 已停"就必然成立，

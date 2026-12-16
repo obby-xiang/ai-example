@@ -93,10 +93,6 @@ public class AiConfigSeeder implements ApplicationRunner {
      * @return true = 本次写入了种子行
      */
     public boolean seed() {
-        return isSeedApplied();
-    }
-
-    public boolean isSeedApplied() {
         String envKey = this.configService.envApiKey();
         boolean force = this.properties.getConfig().isSeedForce();
         long existing = this.providerRepository.count();
@@ -146,7 +142,7 @@ public class AiConfigSeeder implements ApplicationRunner {
      * 写种子行（与 {@code config.version}+1 同一事务）。
      *
      * <h2>并发交错下也必须"恰好一次"</h2>
-     * {@link #isSeedApplied()} 的 {@code count()==0} 判据在事务<b>外</b>：实例 C 可能读到 0，随后实例 A 完整种好并提交，
+     * {@link #seed()} 的 {@code count()==0} 判据在事务<b>外</b>：实例 C 可能读到 0，随后实例 A 完整种好并提交，
      * 然后 C 才进事务并<b>看得见</b> A 写的行（READ_COMMITTED）。此时不得重灌数据并重复推进版本。
      *
      * <p>行已存在且<b>本次不是 seed-force</b> ⇒ 先判"这一版种子是否已经完整落地"

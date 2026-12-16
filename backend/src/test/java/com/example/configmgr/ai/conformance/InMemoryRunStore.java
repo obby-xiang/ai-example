@@ -397,7 +397,7 @@ public class InMemoryRunStore extends RunStore {
 	 * {@code respectCancel} 的取消键面本替身未建模（其它守卫同口径），Read 工具用例不应依赖它。
 	 */
 	@Override
-	public boolean isExecutionCompletedWithLedger(String runId, PendingToolCall pending, String resultText,
+	public boolean completeExecutionWithLedger(String runId, PendingToolCall pending, String resultText,
 			long claimedEpoch, String claimedBy, boolean respectCancel) {
 		if (runLeaseAuthority(runId).isReadOnly()) {
 			throw new com.example.configmgr.common.AiStateUnavailableException(
@@ -452,27 +452,12 @@ public class InMemoryRunStore extends RunStore {
 	}
 
 	/**
-	 * 任意状态写入的取消优先守卫（进程内复刻）：已经写过取消态的轮，其后任何非取消状态写一律被拒。
-	 *
-	 * <p>与真实 {@link RunStore#saveStatusUnlessCancelled} 同一可判定契约：被拒 ⇒ {@code false}。
-	 * 重跑/续跑的状态转换靠它判断"取消已先到 ⇒ 不得驱动"。
-	 */
-	public boolean saveStatusUnlessCancelled(RunSnapshot snapshot) {
-		boolean incomingCancelled = RunSnapshot.CANCELLED.equals(snapshot.getStatus()) || snapshot.isCancelled();
-		if (!incomingCancelled && this.cancelledMarks.contains(snapshot.getRunId())) {
-			return false;
-		}
-		save(snapshot);
-		return true;
-	}
-
-	/**
-	 * 与真实 {@link RunStore#isStatusSavedUnlessCancelled} 同一可判定契约（续跑/重跑的状态转换靠它
+	 * 与真实 {@link RunStore#saveStatusUnlessCancelled} 同一可判定契约（续跑/重跑的状态转换靠它
 	 * 判断"取消已先到 / 无续跑权 ⇒ 不得驱动"）。不覆写会落到生产实现的 Lua 路径，
 	 * 替身的 {@code redis} 为 null ⇒ 被包装成"写快照失败"，掩盖真实语义。
 	 */
 	@Override
-	public boolean isStatusSavedUnlessCancelled(RunSnapshot snapshot) {
+	public boolean saveStatusUnlessCancelled(RunSnapshot snapshot) {
 		boolean incomingCancelled = RunSnapshot.CANCELLED.equals(snapshot.getStatus()) || snapshot.isCancelled();
 		if (!incomingCancelled && this.cancelledMarks.contains(snapshot.getRunId())) {
 			return false;
@@ -724,7 +709,7 @@ public class InMemoryRunStore extends RunStore {
 	public List<com.example.configmgr.ai.tenant.RunKeyScope.IndexRef> allRunRecords() {
 		List<com.example.configmgr.ai.tenant.RunKeyScope.IndexRef> out = new ArrayList<>();
 		for (RunSnapshot snapshot : this.runs.values()) {
-			if (com.example.configmgr.ai.tenant.RunIdentityScope.usable(snapshot.getTenantId(),
+			if (com.example.configmgr.ai.tenant.RunIdentityScope.isUsable(snapshot.getTenantId(),
 					snapshot.getUserId())) {
 				out.add(new com.example.configmgr.ai.tenant.RunKeyScope.IndexRef(snapshot.getTenantId(),
 						snapshot.getUserId(), snapshot.getRunId()));
@@ -782,7 +767,7 @@ public class InMemoryRunStore extends RunStore {
 				new com.example.configmgr.ai.tenant.TenantUser(tenantId, userId);
 		List<RunSnapshot> visible = new ArrayList<>();
 		for (RunSnapshot snapshot : this.runs.values()) {
-			if (com.example.configmgr.ai.tenant.RunIdentityScope.usable(snapshot.getTenantId(),
+			if (com.example.configmgr.ai.tenant.RunIdentityScope.isUsable(snapshot.getTenantId(),
 					snapshot.getUserId())
 					&& snapshot.getTenantId() == owner.tenantId() && snapshot.getUserId() == owner.userId()) {
 				visible.add(snapshot);
@@ -960,7 +945,7 @@ public class InMemoryRunStore extends RunStore {
 		}
 		int sep = guard.indexOf('|');
 		String status = sep < 0 ? guard : guard.substring(0, sep);
-		if (!RunStore.mergeableDecisionStatus(status)) {
+		if (!RunStore.isDecisionStatusMergeable(status)) {
 			return;
 		}
 		pending.setStatus(status);
@@ -1176,7 +1161,7 @@ public class InMemoryRunStore extends RunStore {
 		int changed = 0;
 		for (PendingToolCall pending : pendings(runId)) {
 			// 与生产同判据（R1）：PENDING，或 APPROVED 且可证明未认领未执行。
-			if (!cancellableBeforeExecution(runId, pending)) {
+			if (!isCancellableBeforeExecution(runId, pending)) {
 				continue;
 			}
 			pending.setStatus(PendingToolCall.CANCELLED);
@@ -1195,7 +1180,7 @@ public class InMemoryRunStore extends RunStore {
 	@Override
 	public boolean cancelPending(String runId, PendingToolCall pending) {
 		PendingToolCall stored = pendingLenient(runId, pending.getToolCallId());
-		if (!cancellableBeforeExecution(runId, stored)) {
+		if (!isCancellableBeforeExecution(runId, stored)) {
 			return false;
 		}
 		putPending(runId, pending);

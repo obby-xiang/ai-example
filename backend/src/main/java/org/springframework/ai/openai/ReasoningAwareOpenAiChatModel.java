@@ -27,7 +27,7 @@ import org.springframework.util.StringUtils;
  * 再仅合并满足来源与内容条件的 reasoningContent 增量。
  *
  * <p>{@code reasoning_content} 不是 OpenAI 标准字段。回放只由实际内容与来源决定：仅当
- * {@link ReasoningOrigin#replayAllowed} 确认同源且 metadata 中的 reasoningContent 为非空白字符串时
+ * {@link ReasoningOrigin#isReplayAllowed} 确认同源且 metadata 中的 reasoningContent 为非空白字符串时
  * 才回放；缺失、空白、来源未知或跨 provider/model 都省略该字段，不做本地失败或能力校验。
  * {@code requestExtraBody} 保持不透明，不读取 thinking 等供应方私有键。其它 metadata 仍由快照和记忆
  * 原样保存，不因此进入请求。升级 Spring AI 版本后应评审官方是否已覆盖该扩展点并移除本适配。
@@ -95,7 +95,7 @@ public class ReasoningAwareOpenAiChatModel extends OpenAiChatModel {
     }
 
     private boolean replayEligible(AssistantMessage source, Prompt prompt) {
-        return ReasoningOrigin.replayAllowed(source.getMetadata(), this.currentProviderId, currentModelId(prompt));
+        return ReasoningOrigin.isReplayAllowed(source.getMetadata(), this.currentProviderId, currentModelId(prompt));
     }
 
     private String replayableReasoning(AssistantMessage source, Prompt prompt) {

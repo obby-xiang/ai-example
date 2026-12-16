@@ -282,7 +282,7 @@ public class ExportJobRunner {
             item.rowsSeen++;
             Map<String, Object> data = AiJsonUtils.OBJECT_MAPPER.readValue(r.getDataJson(), new TypeReference<>() {
             });
-            if (!ConditionEvaluator.matches(data, cond, fieldTypes)) {
+            if (!ConditionEvaluator.isMatched(data, cond, fieldTypes)) {
                 continue;
             }
             filtered.add(data);

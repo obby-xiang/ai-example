@@ -452,7 +452,7 @@ public class SessionPurgeRetryRunner {
     private boolean isRetireExhausted(SessionPurgePendingStore.Pending pending, long nextAtMs) {
         // 改期写的是该台账自己的键（purgeId 条件 CAS）：必须按记录恢复身份。
         try (RequestContextUtils.SafeCloseable ignored = scopeOf(pending)) {
-            return this.pendingStore.isRetireExhausted(pending.sessionId(), pending.purgeId(), nextAtMs);
+            return this.pendingStore.retireExhausted(pending.sessionId(), pending.purgeId(), nextAtMs);
         }
     }
 

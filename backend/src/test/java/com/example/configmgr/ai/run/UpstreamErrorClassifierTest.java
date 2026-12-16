@@ -312,8 +312,8 @@ class UpstreamErrorClassifierTest {
 		UpstreamErrorClassifier.Finish finish = UpstreamErrorClassifier.finishOf(raw);
 
 		assertThat(finish).isEqualTo(expected);
-		assertThat(finish.terminal()).isEqualTo(terminal);
-		assertThat(finish.truncated()).isEqualTo(truncated);
+		assertThat(finish.isTerminal()).isEqualTo(terminal);
+		assertThat(finish.isTruncated()).isEqualTo(truncated);
 	}
 
 	@Test

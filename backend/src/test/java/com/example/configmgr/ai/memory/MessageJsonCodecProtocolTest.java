@@ -61,7 +61,7 @@ class MessageJsonCodecProtocolTest {
                 this.codec.serialize(stamped));
         assertThat(ReasoningOrigin.fromMetadata(restoredStamped.getMetadata()))
                 .isEqualTo(new ReasoningOrigin(9007199254740993L, "protocol-model"));
-        assertThat(ReasoningOrigin.replayAllowed(restoredStamped.getMetadata(),
+        assertThat(ReasoningOrigin.isReplayAllowed(restoredStamped.getMetadata(),
                 9007199254740993L, "protocol-model")).isTrue();
     }
 

@@ -99,7 +99,7 @@ class SpToolCallingManagerBatchStopTest {
         this.store.seedRun(RUN_ID, SESSION_ID);
         when(this.cancellations.cancelState(RUN_ID)).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);
         when(this.registry.of(RUN_ID)).thenReturn(this.emitter);
-        when(this.toolRegistry.matchesContext(anyString(), any(AiContext.class))).thenReturn(true);
+        when(this.toolRegistry.isContextMatched(anyString(), any(AiContext.class))).thenReturn(true);
         when(this.gate.awaitDecision(eq(RUN_ID), any(PendingToolCall.class))).thenAnswer(invocation -> {
             PendingToolCall pending = invocation.getArgument(1);
             pending.setStatus(PendingToolCall.APPROVED);

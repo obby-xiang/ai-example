@@ -810,7 +810,7 @@ public class LeaseService {
                 // 记成整个实例的设施故障：那会让同实例另一个正常轮次在 1s 节流窗口里被连坐判成
                 // UNAVAILABLE，终态/终帧被写门跳过。
                 //
-                // 墓碑只给 run 租约（有 fence）：写门（RunStore#permittedToWrite）读 authority 的正是这条路径。
+                // 墓碑只给 run 租约（有 fence）：写门（RunStore#isWritePermitted）读 authority 的正是这条路径。
                 // 资源锁（fenceKey == null）的调用方不读 authority，失败的 acquire 也没有 release/verify
                 // 去清墓碑 —— 在这里落墓碑等于往无 TTL 的 ended 里留一条永久垃圾；资源锁的失败语义
                 // 本来由调用方按"没拿到锁"降级（同一个 UNAVAILABLE 结论）。
@@ -937,7 +937,7 @@ public class LeaseService {
      * <p>本重载只回答 true/false。需要区分"确定丢租"与"设施不可用"的调用方用
      * {@link #renewState} —— 两者在布尔面上都是 false，但可写性/恢复路径不同。
      */
-    public boolean isRenewed(Lease lease, Duration ttl) {
+    public boolean renew(Lease lease, Duration ttl) {
         return renewState(lease, ttl) == RenewOutcome.RENEWED;
     }
 
@@ -989,7 +989,7 @@ public class LeaseService {
     /**
      * 释放：句柄必须有创建权，且现值仍是自己那一任才删（错 epoch / 错 owner 不删别人的租约）。
      */
-    public boolean isReleased(Lease lease) {
+    public boolean release(Lease lease) {
         if (lease == null || !lease.created()) {
             return false;
         }
@@ -1041,31 +1041,19 @@ public class LeaseService {
         }
     }
 
-    public boolean release(Lease lease) {
-        return isReleased(lease);
-    }
-
     /**
      * 释放"本进程持有的"租约（未持有返回 false，不触 Redis）。
      */
-    public boolean isReleasedIfHeld(String key) {
-        return isReleasedIfHeld(key, this.instanceId);
+    public boolean releaseIfHeld(String key) {
+        return releaseIfHeld(key, this.instanceId);
     }
 
     /**
-     * 带 owner 的 {@link #isReleasedIfHeld(String)}（只放这个 owner 那一任）。
+     * 带 owner 的 {@link #releaseIfHeld(String)}（只放这个 owner 那一任）。
      */
-    public boolean isReleasedIfHeld(String key, String owner) {
-        Lease lease = key == null ? null : this.held.get(viewKey(key, owner(owner)));
-        return lease != null && isReleased(lease);
-    }
-
-    public boolean releaseIfHeld(String key) {
-        return isReleasedIfHeld(key);
-    }
-
     public boolean releaseIfHeld(String key, String owner) {
-        return isReleasedIfHeld(key, owner);
+        Lease lease = key == null ? null : this.held.get(viewKey(key, owner(owner)));
+        return lease != null && release(lease);
     }
 
     /**
@@ -1584,7 +1572,7 @@ public class LeaseService {
      * <p>每次调用都真的打一次 {@code PING}：报告的是"现在能不能用"，而不是"上一次用的时候行不行"
      * （Redis 恢复后需要能自己回绿）。中断线程上的失败同样只回答"这次探不出来"，不宣布设施坏。
      */
-    public boolean leaseOk() {
+    public boolean isLeaseOk() {
         return BooleanUtils.isTrue(probeFacility());
     }
 

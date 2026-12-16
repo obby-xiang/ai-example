@@ -262,7 +262,7 @@ public class KbTools {
      * 因此"模型看到的这页"与"工具算出的 next_offset"说的是同一段文字。
      */
     private boolean canFitModelSide(String rendered, String body, ToolResultLimiter.ModelBudget budget) {
-        if (!KbText.fits(body)) {
+        if (!KbText.canFit(body)) {
             return false;
         }
         if (budget.maxRows() > 0 && ToolResultLimiter.rowsOf(rendered) > budget.maxRows()) {

@@ -122,7 +122,7 @@ class CachedKbSourceTest {
         CachedKbSource source = cached(new FakeKbSource());
         try {
             long generation = this.cache.nextGeneration();
-            assertThat(this.cache.tryLock("bad-token", Duration.ofSeconds(30))).isTrue();
+            assertThat(this.cache.lock("bad-token", Duration.ofSeconds(30))).isTrue();
             assertThat(this.cache.publishManifest(new KbCache.ManifestEntry("etag", "cv-bad", "{not-json"),
                     generation, "bad-token")).isTrue();
 
@@ -137,14 +137,14 @@ class CachedKbSourceTest {
         FakeKbSource first = new FakeKbSource().put("doc-a", "文档A", "# 文档A\n## 定义\n缓存冷启动内容。\n");
         KbService warm = service(cached(first));
         assertThat(warm.refreshNow()).isTrue();
-        assertThat(warm.ready()).isTrue();
+        assertThat(warm.isReady()).isTrue();
 
         FakeKbSource dead = new FakeKbSource();
         dead.failManifest = true;
         KbService cold = service(cached(dead));
 
         assertThat(cold.refreshNow()).isTrue();
-        assertThat(cold.ready()).isTrue();
+        assertThat(cold.isReady()).isTrue();
         assertThat(cold.status().docCount()).isEqualTo(1);
         assertThat(cold.search("缓存冷启动内容", 5).hits()).extracting(KbSearchHit::docId).contains("doc-a");
         assertThat(dead.manifestCalls.get()).isZero();
@@ -232,7 +232,7 @@ class CachedKbSourceTest {
         assertThat(fetched.manifest().docs()).hasSize(1);
         assertThat(this.cache.doc("doc-a")).isPresent();
         assertThat(service.refreshNow()).isFalse();
-        assertThat(service.ready()).isTrue();
+        assertThat(service.isReady()).isTrue();
         assertThat(service.search("旧料内容", 5).hits()).extracting(KbSearchHit::docId).contains("doc-a");
     }
 

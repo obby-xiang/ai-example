@@ -598,7 +598,7 @@ public class ResilientChatService {
             target = this.providerRegistry.target(request.providerId(), request.modelId())
                     .orElseThrow(() -> new ProviderGoneException(runId, request.providerId(), request.modelId()));
         }
-        boolean paramsAllowed = this.providerRegistry.allowUserParams();
+        boolean paramsAllowed = this.providerRegistry.isUserParamsAllowed();
         AiProviderRegistry.Overrides overrides = paramsAllowed ? overridesOf(request.params())
                 : AiProviderRegistry.Overrides.NONE;
         boolean paramsLocked = !paramsAllowed && request.params() != null && !overridesOf(request.params()).isEmpty();
@@ -608,7 +608,7 @@ public class ResilientChatService {
     }
 
     private boolean isCancelledBeforeSnapshot(String runId, SseChatEmitter out, FirstTurnSetup setup) {
-        if (!cancellationRequested(runId) && !isClientRequestCancelled(setup.sessionId(), setup.request().clientRequestId())) {
+        if (!isCancellationRequested(runId) && !isClientRequestCancelled(setup.sessionId(), setup.request().clientRequestId())) {
             return false;
         }
         log.info("cancel received before first-turn snapshot/compaction/model call runId={} sessionId={}", runId,
@@ -646,7 +646,7 @@ public class ResilientChatService {
 
     private boolean isCancelledDuringCompaction(String runId, SseChatEmitter out, FirstTurnSetup setup,
                                                 Compaction compaction, List<Message> memory, List<Message> full) {
-        if (!cancellationRequested(runId) && !isClientRequestCancelled(setup.sessionId(), setup.request().clientRequestId())) {
+        if (!isCancellationRequested(runId) && !isClientRequestCancelled(setup.sessionId(), setup.request().clientRequestId())) {
             return false;
         }
         log.info("cancel during first-turn compaction runId={} (minimal CANCELLED snapshot saved, no model call)", runId);
@@ -706,7 +706,7 @@ public class ResilientChatService {
     }
 
     private boolean isCancelledBeforeHandoff(String runId, SseChatEmitter out, FirstTurnSetup setup, TurnContext turn) {
-        if (!cancellationRequested(runId) && !isClientRequestCancelled(setup.sessionId(), setup.request().clientRequestId())) {
+        if (!isCancellationRequested(runId) && !isClientRequestCancelled(setup.sessionId(), setup.request().clientRequestId())) {
             return false;
         }
         log.info("cancel received before first-turn handoff runId={} (no model call)", runId);
@@ -1019,7 +1019,7 @@ public class ResilientChatService {
                 // （created=false）不还，那一任属于别的驱动方。
                 this.drivingRuns.remove(drivingKey, drivingToken);
                 if (acquired.created()) {
-                    boolean released = leases.isReleased(lease);
+                    boolean released = leases.release(lease);
                     log.warn("first-turn renew registration failed, returning the lease created here runId={} epoch={} released={}",
                             runId, lease.epoch(), released, ex);
                 } else {
@@ -1384,7 +1384,7 @@ public class ResilientChatService {
             throw parked;
         }
         emitFirstByte(state.attempt, round.startedAtMs, round.accumulator);
-        if (!round.accumulator.sawTerminal()) {
+        if (!round.accumulator.hasTerminal()) {
             throw new StreamViolationException(StreamViolationException.INCOMPLETE,
                     "upstream stream ended without finishReason terminal frame; treating as broken; upstream events "
                             + round.watchdog.upstreamEvents());
@@ -1459,7 +1459,7 @@ public class ResilientChatService {
 
     private AttemptFailure evaluateAttemptFailure(AttemptLoopState state, AttemptRound round,
                                                   UpstreamErrorClassifier.Outcome outcome, StreamViolationException violation, boolean parkedToolRound) {
-        boolean emitted = round.accumulator.emittedVisible();
+        boolean emitted = round.accumulator.hasEmittedVisible();
         boolean sideEffect = this.beacon.startedCount(state.runId) > round.beaconBefore
                 || this.store.ledgerCountSince(state.runId, round.startedAtMs) > 0;
         boolean overBudget = segmentElapsedMs(state.runId, state.turnStartedAtMs) >= state.config.getTotalBudget().toMillis();
@@ -1944,7 +1944,7 @@ public class ResilientChatService {
                 "upstream ended with finishReason=length; the requested action remains incomplete");
         boolean sideEffect = this.beacon.startedCount(runId) > beaconBefore
                 || this.store.ledgerCountSince(runId, attemptStartedAtMs) > 0;
-        fail(runId, sessionId, violation, attempts, accumulator.emittedVisible(), sideEffect, accumulator, out, turn);
+        fail(runId, sessionId, violation, attempts, accumulator.hasEmittedVisible(), sideEffect, accumulator, out, turn);
     }
 
     /**
@@ -2064,7 +2064,7 @@ public class ResilientChatService {
         // W-30（run 40232440965 · runId 816aa484…）的 20s 轮询正是读到被覆盖后的 DONE。
         // 口径与 cancelTerminalLocked 的"取消收尾绝不改写 DONE/FAILED"对称：终态先到者赢；
         // 重复收尾交给 cancelTerminal 自己的归档幂等（已有终帧就什么都不做）。
-        if (cancelledBeforeSuccess(runId, snapshot)) {
+        if (isCancelledBeforeSuccess(runId, snapshot)) {
             log.info("cancel detected before success terminal, handing to cancel finalize runId={} (no DONE, no done{cancelled:false})", runId);
             cancelTerminal(runId, sessionId, isCancelledSnapshot(snapshot) ? null : accumulator, attempts, watchdog, out,
                     turn);
@@ -2097,7 +2097,7 @@ public class ResilientChatService {
         }
         putParamsLocked(extra, turn);
         // T5：正文段收尾（未开过段则不发 —— 纯工具轮没有正文）
-        out.isTextEnded(text.length());
+        out.textEnd(text.length());
         // 上下文专项批①：先记账（真值回填 ai:ctx:），再发终帧（done.context 与端点必须同源）
         Map<String, Object> context = contextTelemetry(sessionId, turn, accumulator);
         out.done(accumulator.usage(turn.promptEstimate()), doneModel(accumulator, turn), extra, context);
@@ -2251,7 +2251,7 @@ public class ResilientChatService {
      * DONE 覆盖"由 {@code RunStore#save} 的 DONE 状态 CAS 兜住（Lua 里 {@code cjson} 检查当前快照），
      * 本方法只回答"这一拍读到的取消事实"，不单独声称跨实例已闭合。
      */
-    private boolean cancelledBeforeSuccess(String runId, RunSnapshot snapshot) {
+    private boolean isCancelledBeforeSuccess(String runId, RunSnapshot snapshot) {
         if (isCancelledSnapshot(snapshot)) {
             return true;
         }
@@ -2278,7 +2278,7 @@ public class ResilientChatService {
      * <p>读不出来（{@code UNKNOWN} / 异常）按未取消继续：这两个位置都还没有不可逆动作
      * （没建快照 / 还没发起上游调用），不能被一次读抖动改判成硬失败（与 C2 的退避口径同源）。
      */
-    private boolean cancellationRequested(String runId) {
+    private boolean isCancellationRequested(String runId) {
         try {
             return this.cancellations.cancelState(runId) == CancellationRegistry.CancelState.CANCELLED;
         } catch (RuntimeException ex) {
@@ -2498,7 +2498,7 @@ public class ResilientChatService {
         if (archived == null) {
             log.warn("terminal frame archive state unreadable runId={} (lower bound unknown => continuing close as not archived)", runId);
         }
-        out.isTextEnded(closeTextLength);
+        out.textEnd(closeTextLength);
         // 无 additive 键时走两参重载（两参重载：既有调用方/用例观察的是同一个方法）
         if (MapUtils.isEmpty(extra)) {
             out.error(code, message);
@@ -2619,7 +2619,7 @@ public class ResilientChatService {
      */
     private static boolean isReasoningExhaustedOutput(Accumulator accumulator, TurnContext turn,
                                                       UpstreamErrorClassifier.Finish finish) {
-        if (accumulator == null || turn == null || finish == null || !finish.truncated()) {
+        if (accumulator == null || turn == null || finish == null || !finish.isTruncated()) {
             return false;
         }
         int maxOutputTokens = turn.maxOutputTokens();
@@ -2803,10 +2803,10 @@ public class ResilientChatService {
                                                    int attempts, java.util.function.Consumer<RunSnapshot> prepare) {
         // 读侧先行：取消态一票否决（不写 FAILED）。写侧还有同一判据的原子 CAS（见下），
         // 两者是"同一口径的两道门"，不是两次不同判定。
-        // 快照为 null（请求前压缩窗口）也查一次取消事实：{@link #cancelledBeforeSuccess} 对 null 快照
+        // 快照为 null（请求前压缩窗口）也查一次取消事实：{@link #isCancelledBeforeSuccess} 对 null 快照
         // 只返回取消登记表那一侧，正是"没有快照可写时唯一还读得到的取消信号"。
         if (snapshot == null) {
-            if (cancelledBeforeSuccess(runId, null)) {
+            if (isCancelledBeforeSuccess(runId, null)) {
                 log.info("cancel detected before failure terminal runId={} (snapshot not "
                                 + "built: no error frame; cancel finalize owns terminal state/frame)",
                         runId);
@@ -2814,7 +2814,7 @@ public class ResilientChatService {
             }
             return true;
         }
-        if (cancelledBeforeSuccess(runId, snapshot)) {
+        if (isCancelledBeforeSuccess(runId, snapshot)) {
             log.info("cancel detected before failure terminal runId={} (no FAILED, "
                     + "no error frame; cancel finalize owns terminal state/frame)", runId);
             return false;
@@ -2872,7 +2872,7 @@ public class ResilientChatService {
         RunSnapshot snapshot = this.store.get(runId);
         if (snapshot == null) {
             // 快照尚未建立（请求前压缩窗口）也先查取消：取消已成立 ⇒ 终态与终帧归取消收尾，不发 error。
-            if (cancelledBeforeSuccess(runId, null)) {
+            if (isCancelledBeforeSuccess(runId, null)) {
                 log.info("cancel detected before empty-reply terminal runId={} (snapshot not "
                                 + "built: no error frame; cancel finalize owns terminal state/frame)",
                         runId);
@@ -2926,7 +2926,7 @@ public class ResilientChatService {
         String text = accumulator.text();
         StreamViolationException violation = new StreamViolationException(ErrorCodes.CONTENT_FILTERED,
                 "upstream ended with finishReason=content_filter (" + text.length() + " chars emitted); closing as failure");
-        boolean emitted = accumulator.emittedVisible();
+        boolean emitted = accumulator.hasEmittedVisible();
         boolean sideEffect = this.beacon.startedCount(runId) > 0;
         log.error("AI turn blocked by content filter runId={} sessionId={} attempts={} rawChars={} lastFrames=[{}]", runId, sessionId,
                 attempts, text.length(), accumulator.tailSummary());
@@ -3275,7 +3275,7 @@ public class ResilientChatService {
         // （租约只读 / fence 陈旧 / 拒写判据逐字不变），但把这一笔到底有没有落库如实返回。
         boolean persisted = false;
         try {
-            persisted = this.store.isStatusSavedUnlessCancelled(snapshot);
+            persisted = this.store.saveStatusUnlessCancelled(snapshot);
         } catch (RuntimeException ex) {
             // 写入抛异常 = 落库与否不可判定（可能快照已写、也可能只写了轻量状态键）：
             // 按未落库处理，不交出快照；交棒侧重新取租后幂等补写 CANCELLED + 终帧。
@@ -3407,10 +3407,10 @@ public class ResilientChatService {
             if (pending == null) {
                 continue;
             }
-            if (!sameReasoningVisibility(entry, candidate, requiredIds)) {
+            if (!hasSameReasoningVisibility(entry, candidate, requiredIds)) {
                 return PersistedCancelMatch.NONE;
             }
-            if (!sameCancelContent(entry, candidate)) {
+            if (!hasSameCancelContent(entry, candidate)) {
                 continue;
             }
             if (pending) {
@@ -3465,8 +3465,8 @@ public class ResilientChatService {
         return pending;
     }
 
-    private static boolean sameReasoningVisibility(TranscriptEntry entry, TranscriptEntry candidate,
-                                                   List<String> requiredIds) {
+    private static boolean hasSameReasoningVisibility(TranscriptEntry entry, TranscriptEntry candidate,
+                                                      List<String> requiredIds) {
         for (String id : requiredIds) {
             if (!(entry.toolCallStates().get(id) instanceof Map<?, ?> current)
                     || !(candidate.toolCallStates().get(id) instanceof Map<?, ?> previous)) {
@@ -3480,7 +3480,7 @@ public class ResilientChatService {
         return true;
     }
 
-    private static boolean sameCancelContent(TranscriptEntry entry, TranscriptEntry candidate) {
+    private static boolean hasSameCancelContent(TranscriptEntry entry, TranscriptEntry candidate) {
         return Strings.CS.equals(StringUtils.defaultString(entry.text()), StringUtils.defaultString(candidate.text()))
                 && Strings.CS.equals(StringUtils.defaultString(entry.reasoning()),
                 StringUtils.defaultString(candidate.reasoning()));
@@ -3634,7 +3634,7 @@ public class ResilientChatService {
             extra.put("partialChars", partialChars);
             putParamsLocked(extra, turn);
             // T5：取消也收尾正文段（半截正文不写进历史，但"这一段到此为止"必须显式告知前端）
-            out.isTextEnded(partialChars);
+            out.textEnd(partialChars);
             // 上下文专项批①：取消轮同样如实报占用（半轮的真值仍是真值，est 标注照旧）
             Map<String, Object> context = contextTelemetry(sessionId, turn, accumulator);
             out.done(accumulator == null ? Map.of() : accumulator.usage(turn.promptEstimate()),
@@ -4468,7 +4468,7 @@ public class ResilientChatService {
         if (CollectionUtils.isEmpty(history)) {
             return terminalRecoveryFailure(snapshot, "history_empty", null, 0);
         }
-        if (!ResumeService.toolPairsComplete(history)) {
+        if (!ResumeService.hasCompleteToolPairs(history)) {
             return terminalRecoveryFailure(snapshot, "tool_pairs_incomplete", null, history.size());
         }
         if (this.transcript == null || !isPersistAllowed(snapshot.getRunId(), "transcript recovery")) {
@@ -5096,7 +5096,7 @@ public class ResilientChatService {
             return true;
         }
         try {
-            // 与帧/台账/序号共用同一道写门（RunStore#permittedToWrite）：它同时回答
+            // 与帧/台账/序号共用同一道写门（RunStore#isWritePermitted）：它同时回答
             // ① 租约视图是否仍属于本实例（LOST/UNAVAILABLE ⇒ 否）与
             // ② fence 是否已被推进到本实例 epoch 之上（HELD-but-fence-ahead ⇒ 否）。
             return this.store.isWritePermitted(runId, stage);
@@ -5335,7 +5335,7 @@ public class ResilientChatService {
         // Accumulator、工具执行点和 delta 共用同一文本，空白也按真实正文保留。
         turnTextBody.append(text);
         observeReplacementCharacters(out.runId(), text);
-        out.isTextStarted();
+        out.textStart();
         out.delta(text);
     }
 
@@ -5414,7 +5414,7 @@ public class ResilientChatService {
      * 本次尝试的累计状态。
      *
      * <p>
-     * {@link #sawTerminal()} 是完成帧校验的唯一判据：<b>{@link #terminalFinish} 已锁存首个可完成终态，
+     * {@link #hasTerminal()} 是完成帧校验的唯一判据：<b>{@link #terminalFinish} 已锁存首个可完成终态，
      * 且此后没有再出现真实工具调用分片</b>（裸 finishReason 标记不算）。
      * {@link #lastFinish} 不参与完成判定，只用于 {@code length}/{@code content_filter} 的最终安全分类。
      * 实测（SM-02 第一轮）证明不能拿"usage 非空"当终帧：
@@ -5537,7 +5537,7 @@ public class ResilientChatService {
 
         /**
          * 终态锁存<b>之后</b>又收到真实工具调用分片（{@code hasToolCalls=true}，无论是否带
-         * finishReason）：真实的新工具轮不能被终态吞掉 ⇒ {@link #sawTerminal()} 必须为 false。
+         * finishReason）：真实的新工具轮不能被终态吞掉 ⇒ {@link #hasTerminal()} 必须为 false。
          * 裸 {@code tool_calls} 标记（不带 toolCalls）不会置位。
          */
         private final java.util.concurrent.atomic.AtomicBoolean realToolCallAfterTerminal = new java.util.concurrent.atomic.AtomicBoolean();
@@ -5633,7 +5633,7 @@ public class ResilientChatService {
          * 被后续裸 {@code tool_calls} 标记改写成 {@code finishReason=tool_calls}）。
          */
         private void latchTerminal(String finishReason, UpstreamErrorClassifier.Finish finish) {
-            if (finish == null || !finish.terminal() || !this.terminalFinish.compareAndSet(null, finish)) {
+            if (finish == null || !finish.isTerminal() || !this.terminalFinish.compareAndSet(null, finish)) {
                 return;
             }
             this.terminalSignal = "finishReason=" + finishReason;
@@ -5647,7 +5647,7 @@ public class ResilientChatService {
          */
         private void warnFinishAfterTerminal(String finishReason, boolean hasToolCalls, int shardIndex,
                                              long sinceFirstShardMs) {
-            if (this.lastFinish == null || !this.lastFinish.terminal()
+            if (this.lastFinish == null || !this.lastFinish.isTerminal()
                     || !this.terminalOverwriteWarned.compareAndSet(false, true)) {
                 return;
             }
@@ -5659,7 +5659,7 @@ public class ResilientChatService {
          * <b>L-91/L-98</b>：记下本片思考的全文（<b>不进</b> {@link #text} —— 思考不是正文）。
          *
          * <p>
-         * 三个用途：① {@link #emittedVisible()} —— 只有<b>发过帧</b>的思考才是"用户已经看到的内容"，
+         * 三个用途：① {@link #hasEmittedVisible()} —— 只有<b>发过帧</b>的思考才是"用户已经看到的内容"，
          * 普通断流重试仍因此关闭，避免重发思考；空正文且工具事实可安全续跑的完成响应
          * 则走单独的一次恢复，保留首段但不重发；
          * 展示关闭的隐藏思考不上屏，因此不阻断重试、也不该让失败码冒充 {@code _AFTER_PARTIAL}；
@@ -5749,7 +5749,7 @@ public class ResilientChatService {
             return this.firstByteLogged.compareAndSet(false, true);
         }
 
-        boolean sawTerminal() {
+        boolean hasTerminal() {
             // 首个可完成终态已锁存（后续裸 tool_calls 标记不翻案），且之后没有再出现真实工具调用分片
             return this.terminalFinish.get() != null && !this.realToolCallAfterTerminal.get();
         }
@@ -5769,14 +5769,14 @@ public class ResilientChatService {
          * 本尝试是否已有<b>用户可见</b>的产出（正文任一字符，或已上屏的思考）。
          *
          * <p>这是重试三条件里的"未产出内容"与失败派生码 {@code _AFTER_PARTIAL} 的<b>唯一判据</b>：
-         * 默认隐藏思考时思考只进记忆、不上屏，用户端仍是零正文；展示开启时 emittedVisible 用于真实失败分类。
+         * 默认隐藏思考时思考只进记忆、不上屏，用户端仍是零正文；展示开启时 hasEmittedVisible 用于真实失败分类。
          * 空回复恢复另看 hasVisibleBody/hasToolCalls，不再把 reasoning 单独作为阻断条件。
          */
         boolean hasVisibleBody() {
             return this.text.length() > this.seededBodyChars;
         }
 
-        boolean emittedVisible() {
+        boolean hasEmittedVisible() {
             // seed 前缀只用于计数/最终记忆：本段没有新正文、思考也没上屏时仍是"零可见产出"，
             // 不能因为前缀恒真而抑制正常重试。
             return hasVisibleBody() || this.reasoningShown;
@@ -5858,15 +5858,15 @@ public class ResilientChatService {
      */
     private record Compaction(List<Message> memory, int limitTokens, ContextCompactor.Outcome outcome) {
 
-        boolean changed() {
-            return this.outcome != null && this.outcome.changed();
+        boolean isChanged() {
+            return this.outcome != null && this.outcome.isChanged();
         }
 
         /**
          * 本轮级别（未装配压缩设施 / 未压缩 ⇒ {@code none}）。
          */
         String levelWire() {
-            return changed() ? this.outcome.levelWire() : "none";
+            return isChanged() ? this.outcome.levelWire() : "none";
         }
 
         /**
@@ -5876,7 +5876,7 @@ public class ResilientChatService {
          * 归档/状态写失败时 {@code committed=false}，宁可这一轮不可见，也不广播假事实。
          */
         void emitIfChanged(SseChatEmitter out) {
-            if (!changed() || !this.outcome.committed()) {
+            if (!isChanged() || !this.outcome.committed()) {
                 return;
             }
             out.context(ContextCompactor.framePayload(this.outcome));
@@ -5937,9 +5937,9 @@ public class ResilientChatService {
                     protectedIds, runtime, activeRunIds, maxOutput, window.stillOverBudget(), "first_turn",
                     ContextCompactor.lastToolCallId(windowed));
             plan = this.contextCompactor.plan(compactionRequest, null, onSummaryStart);
-            finalMessages = plan.changed() ? plan.messages() : windowed;
+            finalMessages = plan.isChanged() ? plan.messages() : windowed;
         }
-        boolean changed = window.changed() || plan != null && plan.changed();
+        boolean changed = window.isChanged() || plan != null && plan.isChanged();
         String stage = this.contextCompactor == null ? "memory window" : "memory window/compaction";
         if (!isWriteBackMemory(runId, sessionId, finalMessages, changed, stage, baseline)) {
             return null;
@@ -6433,7 +6433,7 @@ public class ResilientChatService {
             return Map.of();
         }
         ContextMeter meter = accumulator == null ? new ContextMeter() : accumulator.meter();
-        boolean est = !meter.measured();
+        boolean est = !meter.isMeasured();
         int used = est ? Math.max(0, turn.promptEstimate()) : meter.promptTokens();
         int completion = est ? 0 : meter.completionTokens();
         ContextState before = this.contextCompactor.readState(sessionId);
@@ -6510,7 +6510,7 @@ public class ResilientChatService {
         if (this.messageSource == null) {
             return zhFallback;
         }
-        boolean english = ReplyLanguage.current().english();
+        boolean english = ReplyLanguage.current().isEnglish();
         boolean derived = !Strings.CS.equals(baseCode(code), code);
         if (!english && !derived) {
             // 中文 + 基础码：白名单短句（既有文案逐字不变）

@@ -123,7 +123,7 @@ class MemoryWindowTest {
 
 		MemoryWindow.Plan plan = MemoryWindow.plan(messages, DEFAULTS, Set.of());
 
-		assertThat(plan.changed()).isFalse();
+		assertThat(plan.isChanged()).isFalse();
 		assertThat(plan.messages()).as("未越预算 ⇒ 必须同引用（不能实现成「复制一份但相等」）")
 			.isSameAs(messages);
 		assertThat(plan.reason()).isEqualTo(MemoryWindow.REASON_UNDER_BUDGET);
@@ -141,7 +141,7 @@ class MemoryWindowTest {
 
 		MemoryWindow.Plan plan = MemoryWindow.plan(messages, budget(6_000, 2, 40, 5), Set.of());
 
-		assertThat(plan.changed()).isTrue();
+		assertThat(plan.isChanged()).isTrue();
 		assertThat(plan.droppedTurns()).as("20000 → 6000 恰好淘汰 7 轮").isEqualTo(7);
 		assertThat(plan.afterTokens()).isEqualTo(6_000);
 		assertThat(plan.afterCount()).isEqualTo(6);
@@ -198,7 +198,7 @@ class MemoryWindowTest {
 
 		assertThat(plan.reason()).as("SYSTEM 不可裁剪，不得计入窗口预算（否则永久 over-budget）")
 			.isEqualTo(MemoryWindow.REASON_UNDER_BUDGET);
-		assertThat(plan.changed()).isFalse();
+		assertThat(plan.isChanged()).isFalse();
 		assertThat(plan.messages()).isSameAs(messages);
 	}
 
@@ -318,7 +318,7 @@ class MemoryWindowTest {
 
 		assertThat(plan.messages()).hasSize(3);
 		assertThat(plan.messages().getFirst()).isSameAs(digest);
-		assertThat(plan.changed()).isFalse();
+		assertThat(plan.isChanged()).isFalse();
 		assertThat(plan.stillOverBudget()).isTrue();
 		assertThat(plan.afterTokens()).isGreaterThan(1_000);
 		assertThat(plan.reason()).isEqualTo(MemoryWindow.REASON_NOTHING_TO_TRIM);
@@ -351,7 +351,7 @@ class MemoryWindowTest {
 
 		assertThat(plan.reason()).isEqualTo(MemoryWindow.REASON_UNDER_BUDGET);
 		assertThat(plan.droppedTurns()).isZero();
-		assertThat(plan.changed()).isFalse();
+		assertThat(plan.isChanged()).isFalse();
 		assertThat(plan.messages()).isSameAs(messages);
 	}
 

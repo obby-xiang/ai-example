@@ -16,7 +16,7 @@ import type { ChatMessage } from '@/types/ai'
 import type { SseFrame } from '@/types/sse'
 import type { ActiveUploadHandoff } from '@/types/ui-handoff'
 import { useAiStore } from '@/stores/ai'
-import { APPLIED_SEQ_WINDOW, alreadyApplied, markApplied } from '@/utils/parts'
+import { APPLIED_SEQ_WINDOW, isAlreadyApplied, markApplied } from '@/utils/parts'
 import { resetAiTestState } from './ai-fixtures'
 
 const api = vi.hoisted(() => ({
@@ -175,10 +175,10 @@ describe('B2-05 序号台账有界', () => {
       markApplied(message, String(seq))
     }
     expect(message.appliedSeqs).toHaveLength(APPLIED_SEQ_WINDOW)
-    expect(alreadyApplied(message, String(APPLIED_SEQ_WINDOW + 8))).toBe(true)
-    expect(alreadyApplied(message, String(APPLIED_SEQ_WINDOW))).toBe(true)
+    expect(isAlreadyApplied(message, String(APPLIED_SEQ_WINDOW + 8))).toBe(true)
+    expect(isAlreadyApplied(message, String(APPLIED_SEQ_WINDOW))).toBe(true)
     // 最旧的已滑出窗口
-    expect(alreadyApplied(message, '1')).toBe(false)
+    expect(isAlreadyApplied(message, '1')).toBe(false)
     // 重复记账不挤掉别的位置
     markApplied(message, String(APPLIED_SEQ_WINDOW + 8))
     expect(message.appliedSeqs).toHaveLength(APPLIED_SEQ_WINDOW)

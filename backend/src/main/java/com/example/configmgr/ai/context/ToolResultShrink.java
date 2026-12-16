@@ -2,6 +2,7 @@ package com.example.configmgr.ai.context;
 
 import com.example.configmgr.ai.tool.ToolResultEnvelope;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.ObjectUtils;
@@ -69,13 +70,14 @@ public final class ToolResultShrink {
     /**
      * 收窄方案。
      *
-     * @param messages    收窄后的消息列表（{@link #changed()} 为 false 时与原列表同引用）
+     * @param messages    收窄后的消息列表（{@link #isChanged()} 为 false 时与原列表同引用）
      * @param shrunk      被收窄的条目（按"最新优先"）
      * @param savedTokens 省下的估算 token
      */
     public record Plan(List<Message> messages, List<Shrunk> shrunk, int savedTokens) {
 
-        public boolean changed() {
+        @JsonIgnore
+        public boolean isChanged() {
             return CollectionUtils.isNotEmpty(this.shrunk);
         }
 

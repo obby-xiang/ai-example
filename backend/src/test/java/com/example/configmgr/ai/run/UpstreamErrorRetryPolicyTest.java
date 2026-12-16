@@ -395,14 +395,14 @@ class UpstreamErrorRetryPolicyTest {
 	/**
 	 * <b>【终态锁存回归】</b>真实上游的 6 片形态里，{@code stop} 之后还会补一个<b>裸</b>
 	 * {@code finish_reason=tool_calls} 分片（该分片<b>没有</b>任何 toolCalls）。旧口径"最后一个非空
-	 * finishReason 说了算"把它当成工具轮中间态 ⇒ {@code sawTerminal=false} ⇒ 一轮已经完整落地的
+	 * finishReason 说了算"把它当成工具轮中间态 ⇒ {@code hasTerminal=false} ⇒ 一轮已经完整落地的
 	 * 对话被误判成 {@code UPSTREAM_STREAM_INCOMPLETE}（DONE 变成 error）。
 	 *
 	 * <p>锁存口径下：首个可完成终态（{@code stop}）一次锁存，裸标记不翻案 ⇒ DONE、无 error、
 	 * {@code terminalSignal} 仍是 {@code stop}；但锁存之后若真的来了带 toolCalls 的分片（真实的新
 	 * 工具轮），仍按断流处理 —— 终态不得吞掉真实工具轮。
 	 *
-	 * <p>kill：{@code sawTerminal()} 改回读 {@code lastFinish} ⇒ 第一段变红；去掉真实工具分片守卫 ⇒
+	 * <p>kill：{@code hasTerminal()} 改回读 {@code lastFinish} ⇒ 第一段变红；去掉真实工具分片守卫 ⇒
 	 * 第二段变红。
 	 */
 	@Test

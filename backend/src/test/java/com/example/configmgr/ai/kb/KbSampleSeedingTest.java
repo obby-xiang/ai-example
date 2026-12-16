@@ -61,7 +61,7 @@ class KbSampleSeedingTest {
         try {
             service.start();
             Thread.sleep(300);
-            assertThat(service.ready()).isFalse();
+            assertThat(service.isReady()).isFalse();
             try (var files = Files.list(dir)) {
                 assertThat(files.map(path -> path.getFileName().toString()).toList()).containsExactly("own.md");
             }
@@ -137,7 +137,7 @@ class KbSampleSeedingTest {
     private static void awaitReady(KbService service) throws InterruptedException {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
         while (System.nanoTime() < deadline) {
-            if (service.ready()) {
+            if (service.isReady()) {
                 return;
             }
             Thread.sleep(50);

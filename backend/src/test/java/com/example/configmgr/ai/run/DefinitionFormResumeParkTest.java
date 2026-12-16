@@ -359,7 +359,7 @@ class DefinitionFormResumeParkTest {
 		when(transcript.append(anyString(), anyLong(), anyLong(), anyList(), anyLong())).thenReturn(true);
 		RunStore cancelStore = mock(RunStore.class);
 		when(cancelStore.get(RUN_ID)).thenReturn(parked);
-		when(cancelStore.isStatusSavedUnlessCancelled(parked)).thenReturn(true);
+		when(cancelStore.saveStatusUnlessCancelled(parked)).thenReturn(true);
 		when(cancelStore.pendingsLenient(RUN_ID)).thenReturn(List.of(form));
 		ResilientChatService chat = new ResilientChatService(mock(AiProviderRegistry.class), mock(ChatMemory.class),
 			this.codec, cancelStore, this.registry, mock(ToolRegistry.class), mock(ContextBuilder.class),
@@ -370,7 +370,7 @@ class DefinitionFormResumeParkTest {
 		ReflectionTestUtils.invokeMethod(chat, "persistCancelledSnapshot", RUN_ID, SESSION_ID, null, 1, parked,
 			"", false);
 
-		verify(cancelStore).isStatusSavedUnlessCancelled(parked);
+		verify(cancelStore).saveStatusUnlessCancelled(parked);
 		@SuppressWarnings("unchecked")
 		ArgumentCaptor<List<TranscriptEntry>> entries = ArgumentCaptor.forClass(List.class);
 		verify(transcript).append(eq(SESSION_ID), eq(1L), eq(101L), entries.capture(), anyLong());

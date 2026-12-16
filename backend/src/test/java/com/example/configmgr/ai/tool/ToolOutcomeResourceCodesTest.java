@@ -41,31 +41,31 @@ class ToolOutcomeResourceCodesTest {
 
 	@Test
 	void blockedIsRetryableOnlyForResourceLocked() {
-		assertThat(ToolOutcome.BLOCKED.retryable(ToolOutcome.CODE_RESOURCE_LOCKED))
+		assertThat(ToolOutcome.BLOCKED.isRetryable(ToolOutcome.CODE_RESOURCE_LOCKED))
 			.as("裁决 4：等锁 ⇒ 可重试").isTrue();
-		assertThat(ToolOutcome.BLOCKED.retryable(ToolOutcome.CODE_SCOPE_NOT_DISCLOSED))
+		assertThat(ToolOutcome.BLOCKED.isRetryable(ToolOutcome.CODE_SCOPE_NOT_DISCLOSED))
 			.as("越 scope 仍是 blocked 且不可重试（不放宽）").isFalse();
-		assertThat(ToolOutcome.BLOCKED.retryable(null)).isFalse();
-		assertThat(ToolOutcome.BLOCKED.retryable("SOMETHING_NEW")).isFalse();
+		assertThat(ToolOutcome.BLOCKED.isRetryable(null)).isFalse();
+		assertThat(ToolOutcome.BLOCKED.isRetryable("SOMETHING_NEW")).isFalse();
 	}
 
 	@Test
 	void blockedTargetInvalidIsNotRetryable() {
-		assertThat(ToolOutcome.BLOCKED.retryable(ToolOutcome.CODE_TARGET_INVALID))
+		assertThat(ToolOutcome.BLOCKED.isRetryable(ToolOutcome.CODE_TARGET_INVALID))
 			.as("裁决 5：目标不成立 ⇒ 重试无意义（与 RESOURCE_LOCKED 同结局、不同结论）").isFalse();
-		assertThat(ToolOutcome.FAILED.retryable(ToolOutcome.CODE_TARGET_INVALID))
+		assertThat(ToolOutcome.FAILED.isRetryable(ToolOutcome.CODE_TARGET_INVALID))
 			.as("码与结局绑定：挂 failed 也不会变成可重试").isFalse();
-		assertThat(ToolOutcome.FAILED.retryable(ToolOutcome.CODE_PRECHECK_FAILED))
+		assertThat(ToolOutcome.FAILED.isRetryable(ToolOutcome.CODE_PRECHECK_FAILED))
 			.as("既有可重试码不变").isTrue();
 	}
 
 	@Test
 	void theCodeAloneDoesNotMakeAnythingRetryable() {
 		// 同一个码挂在不同结局下：只有 BLOCKED 认 RESOURCE_LOCKED、只有 FAILED 认预检类码
-		assertThat(ToolOutcome.FAILED.retryable(ToolOutcome.CODE_RESOURCE_LOCKED)).isFalse();
-		assertThat(ToolOutcome.OK.retryable(ToolOutcome.CODE_RESOURCE_LOCKED)).isFalse();
-		assertThat(ToolOutcome.CANCELLED.retryable(ToolOutcome.CODE_RESOURCE_LOCKED)).isFalse();
-		assertThat(ToolOutcome.BLOCKED.retryable(ToolOutcome.CODE_PRECHECK_FAILED))
+		assertThat(ToolOutcome.FAILED.isRetryable(ToolOutcome.CODE_RESOURCE_LOCKED)).isFalse();
+		assertThat(ToolOutcome.OK.isRetryable(ToolOutcome.CODE_RESOURCE_LOCKED)).isFalse();
+		assertThat(ToolOutcome.CANCELLED.isRetryable(ToolOutcome.CODE_RESOURCE_LOCKED)).isFalse();
+		assertThat(ToolOutcome.BLOCKED.isRetryable(ToolOutcome.CODE_PRECHECK_FAILED))
 			.as("预检码挂着 blocked 也不是'等锁'").isFalse();
 	}
 
@@ -81,7 +81,7 @@ class ToolOutcomeResourceCodesTest {
 						&& (ToolOutcome.CODE_PRECHECK_FAILED.equals(code)
 								|| ToolOutcome.CODE_PRECHECK_UNAVAILABLE.equals(code)
 								|| "PRECHECK_NOT_PASSED".equals(code) || "PRECHECK_STALE".equals(code));
-				assertThat(outcome.retryable(code)).as("结局 %s + 码 %s 的重试结论不变", outcome, code)
+				assertThat(outcome.isRetryable(code)).as("结局 %s + 码 %s 的重试结论不变", outcome, code)
 					.isEqualTo(expected);
 			}
 		}

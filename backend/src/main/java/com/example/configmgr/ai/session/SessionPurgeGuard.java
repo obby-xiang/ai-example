@@ -259,10 +259,6 @@ public class SessionPurgeGuard {
      * @throws AiStateUnavailableException Redis 不可用（不得 blind 继续）
      */
     public boolean retainOrArmIfOwner(String sessionId, String purgeId, String actor, Duration ttl) {
-        return isRetainedOrArmedIfOwner(sessionId, purgeId, actor, ttl);
-    }
-
-    public boolean isRetainedOrArmedIfOwner(String sessionId, String purgeId, String actor, Duration ttl) {
         if (StringUtils.isBlank(sessionId)) {
             return false;
         }
@@ -290,10 +286,6 @@ public class SessionPurgeGuard {
      * @return true = guard 与同 owner 锚点均已回滚；false = 非 owner、守卫不存在或锚点 CAS 失败
      */
     public boolean disarmQuietly(String sessionId, String purgeId) {
-        return isDisarmedQuietly(sessionId, purgeId);
-    }
-
-    public boolean isDisarmedQuietly(String sessionId, String purgeId) {
         if (StringUtils.isBlank(sessionId) || StringUtils.isBlank(purgeId)) {
             return false;
         }

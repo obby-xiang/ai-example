@@ -86,10 +86,6 @@ public final class KbSampleSeeder {
      * @return true = 本次真的播种了；false = 跳过/失败（失败已 WARN）
      */
     public boolean seedIfAbsent() {
-        return isSeedApplied();
-    }
-
-    public boolean isSeedApplied() {
         if (this.loader.getResource(CLASSPATH_ROOT + "/" + MANIFEST) == null) {
             // 非打包构建（IDE 直接跑测试等）：没有随包样例可播，静默跳过
             if (log.isDebugEnabled()) {

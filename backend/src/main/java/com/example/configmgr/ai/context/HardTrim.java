@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.context;
 
 import com.example.configmgr.ai.memory.RunMemoryMerge;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.springframework.ai.chat.messages.Message;
@@ -43,7 +44,8 @@ public final class HardTrim {
      */
     public record Plan(List<Message> messages, int droppedTurns, int lostTokens, String reason) {
 
-        public boolean changed() {
+        @JsonIgnore
+        public boolean isChanged() {
             return this.droppedTurns > 0;
         }
 

@@ -176,7 +176,7 @@ public class RunContextRefresher {
             return Optional.empty();
         }
         // 已结算 + 成功，二者缺一不可：只有"前端真的做了/后端真的建了"才是页面事实
-        if (!settled.resolved() || settled.effectiveOutcome() != ToolOutcome.OK) {
+        if (!settled.isResolved() || settled.effectiveOutcome() != ToolOutcome.OK) {
             return Optional.empty();
         }
         AiContext before = ObjectUtils.getIfNull(current, AiContext::empty);
@@ -262,7 +262,7 @@ public class RunContextRefresher {
             throw markExportFilterDraftWriteFailure(runId, base, ex);
         }
         persistCreateTaskDraft(runId, task, settled);
-        if (openWizard(settled.getArguments()) && (StringUtils.isBlank(base.getPage()))) {
+        if (isOpenWizard(settled.getArguments()) && (StringUtils.isBlank(base.getPage()))) {
             applyPage(base, pageOf(task.getType()));
         }
     }
@@ -290,7 +290,7 @@ public class RunContextRefresher {
     private static void applyCreateTaskDefCodes(AiContext base, PendingToolCall settled, Task task) {
         JsonNode args = parse(settled.getArguments());
         Optional<RequestedDefCodes> requested = requestedDefCodes(args);
-        boolean clear = clearDefinitions(args);
+        boolean clear = isClearDefinitions(args);
         List<String> defCodes = TaskService.effectiveDefinitionCodes(task,
                 requested.map(RequestedDefCodes::codes).orElse(List.of()), clear);
         if (defCodes.isEmpty() && requested.isEmpty() && !clear) {
@@ -350,7 +350,7 @@ public class RunContextRefresher {
      */
     private void persistExportFilterDraft(String runId, PendingToolCall settled, Task task) {
         JsonNode args = parse(settled.getArguments());
-        if (clearDefinitions(args)) {
+        if (isClearDefinitions(args)) {
             // 明确清空配置：不保留任何旧筛选草案，避免重新勾选同一配置后旧字段/公共计税单元复活。
             writeExportFilterDraft(runId, List.of());
             return;
@@ -502,7 +502,7 @@ public class RunContextRefresher {
         JsonNode args = parse(settled.getArguments());
         List<String> defCodes = TaskService.effectiveDefinitionCodes(task,
                 requestedDefCodes(args).map(RequestedDefCodes::codes).orElse(List.of()),
-                clearDefinitions(args));
+                isClearDefinitions(args));
         if (defCodes.isEmpty()) {
             return;
         }
@@ -650,7 +650,7 @@ public class RunContextRefresher {
      * 是否续接打开向导：省略 = true；只有模型按原始意图明确传 false 才关闭。
      * 非布尔值一律 false，避免把未知值误当成允许自动续接。
      */
-    public static boolean openWizard(String argumentsJson) {
+    public static boolean isOpenWizard(String argumentsJson) {
         JsonNode args = parse(argumentsJson);
         JsonNode raw = args == null ? null : args.get("openWizard");
         if (raw == null || raw.isNull()) {
@@ -662,7 +662,7 @@ public class RunContextRefresher {
     /**
      * {@code clearDefinitions}：缺省或非布尔 = false；{@code true} 才表示明确清空（预检负责拒绝非布尔）。
      */
-    private static boolean clearDefinitions(JsonNode args) {
+    private static boolean isClearDefinitions(JsonNode args) {
         return args != null && args.has("clearDefinitions") && args.get("clearDefinitions").isBoolean()
                 && args.get("clearDefinitions").asBoolean();
     }

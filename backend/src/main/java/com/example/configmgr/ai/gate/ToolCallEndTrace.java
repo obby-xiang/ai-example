@@ -179,7 +179,7 @@ final class ToolCallEndTrace {
         pairs.add("skipped");
         pairs.add(false);
         pairs.add("ok");
-        pairs.add(settled.effectiveOutcome().ok());
+        pairs.add(settled.effectiveOutcome().isOk());
         pairs.add("outcome");
         pairs.add(settled.effectiveOutcome().wire());
         pairs.add("code");

@@ -1399,7 +1399,7 @@ public class StartupResumeRunner {
                     }
                 }
                 try {
-                    this.leases.isReleased(this.lease);
+                    this.leases.release(this.lease);
                 } catch (RuntimeException ex) {
                     if (LogSampling.canAcquire("startup-resume-runtime-catch")) {
                         log.warn("scan single-flight lease release failed (waiting TTL expiry)", ex);

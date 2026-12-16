@@ -90,7 +90,7 @@ class RunStoreTerminalGuardTest {
 	void statusTransitionReportsRefusalWhenCancelled() {
 		this.store.save(snapshot(PLAIN, RunSnapshot.CANCELLED, true, "AI_RUN_CANCELLED：本轮由用户取消"));
 
-		boolean written = this.store.isStatusSavedUnlessCancelled(snapshot(PLAIN, RunSnapshot.RUNNING, false, null));
+		boolean written = this.store.saveStatusUnlessCancelled(snapshot(PLAIN, RunSnapshot.RUNNING, false, null));
 
 		assertThat(written).as("取消态拒写 ⇒ false（调用方必须返回取消语义、不得驱动）").isFalse();
 		assertThat(this.store.get(PLAIN).getStatus()).isEqualTo(RunSnapshot.CANCELLED);

@@ -45,7 +45,7 @@ class ToolResultShrinkTest {
 		assertThat(plan.messages()).isEmpty();
 		assertThat(plan.shrunkIds()).isEmpty();
 		assertThat(plan.savedTokens()).isZero();
-		assertThat(plan.changed()).isFalse();
+		assertThat(plan.isChanged()).isFalse();
 	}
 
 	@Test
@@ -54,7 +54,7 @@ class ToolResultShrinkTest {
 
 		ToolResultShrink.Plan plan = ToolResultShrink.plan(history, 20_000, 10_000, Set.of(), this.limiter);
 
-		assertThat(plan.changed()).isTrue();
+		assertThat(plan.isChanged()).isTrue();
 		assertThat(plan.shrunkIds()).as("最新的一对最先收窄").containsExactly("c-3");
 		assertThat(plan.savedTokens()).isPositive();
 		ToolResultEnvelope newest = envelopeOf(plan.messages(), "c-3");
@@ -90,7 +90,7 @@ class ToolResultShrinkTest {
 
 		ToolResultShrink.Plan plan = ToolResultShrink.plan(history, 20_000, 10_000, Set.of(), this.limiter);
 
-		assertThat(plan.changed()).as("占位符不在收窄范围内").isFalse();
+		assertThat(plan.isChanged()).as("占位符不在收窄范围内").isFalse();
 		assertThat(plan.messages()).isSameAs(history);
 	}
 
@@ -107,7 +107,7 @@ class ToolResultShrinkTest {
 
 		ToolResultShrink.Plan plan = ToolResultShrink.plan(history, 12_000, 10_000, Set.of(), this.limiter);
 
-		assertThat(plan.changed()).isTrue();
+		assertThat(plan.isChanged()).isTrue();
 		assertThat(12_000 - plan.savedTokens()).as("收缩后必须严格落在硬窗口以内（limit − 1）")
 			.isLessThanOrEqualTo(9_999);
 	}
@@ -125,7 +125,7 @@ class ToolResultShrinkTest {
 
 		ToolResultShrink.Plan plan = ToolResultShrink.plan(history, 12_000, 10_000, Set.of(), this.limiter);
 
-		assertThat(plan.changed()).isTrue();
+		assertThat(plan.isChanged()).isTrue();
 		ToolResultEnvelope after = envelopeOf(plan.messages(), "c-1");
 		assertThat(after.truncated()).isTrue();
 		assertThat(after.originalChars()).as("首见的原文长度不得被改写").isEqualTo(20_000);
@@ -151,7 +151,7 @@ class ToolResultShrinkTest {
 
 		ToolResultShrink.Plan plan = ToolResultShrink.plan(history, 12_000, 10_000, Set.of(), this.limiter);
 
-		assertThat(plan.changed()).as("只收窄信封形态的那一条").isTrue();
+		assertThat(plan.isChanged()).as("只收窄信封形态的那一条").isTrue();
 		assertThat(plan.shrunkIds()).containsExactly("c-1");
 		assertThat(plan.messages()).hasSameSizeAs(history);
 	}
@@ -162,7 +162,7 @@ class ToolResultShrinkTest {
 
 		ToolResultShrink.Plan plan = ToolResultShrink.plan(history, 5_000, 100_000, Set.of(), this.limiter);
 
-		assertThat(plan.changed()).isFalse();
+		assertThat(plan.isChanged()).isFalse();
 		assertThat(plan.messages()).isSameAs(history);
 	}
 

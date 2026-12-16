@@ -400,11 +400,6 @@ public class ResumeService {
                     || this == SESSION_BUSY;
         }
 
-        @JsonIgnore
-        public boolean releasesLease() {
-            return isLeaseReleasable();
-        }
-
     }
 
     public record ResumeResult(Outcome outcome, Map<String, Object> body) {
@@ -846,7 +841,7 @@ public class ResumeService {
         scene.put("toolCallsSettled", pendings.stream()
                 .noneMatch(pending -> PendingToolCall.PENDING.equals(pending.getStatus())
                         && !PendingToolCall.KIND_BACKEND.equals(pending.getKind())));
-        scene.put("toolPairsComplete", toolPairsComplete(history));
+        scene.put("toolPairsComplete", hasCompleteToolPairs(history));
         scene.put("attempts", snapshot.getAttempts());
         return scene;
     }
@@ -949,7 +944,7 @@ public class ResumeService {
      * <li>抢 {@code ai:lease:run:<runId>}；抢不到（且本仓有租约设施）⇒ {@code LEASE_HELD_ELSEWHERE}，
      * 什么都不动；无租约设施（单测/降级装配）⇒ 走原路径，由进程内互斥兜底；</li>
      * <li>走带租约重载 {@link #resume(String, boolean, LeaseService.Lease)}；</li>
-     * <li>非 {@code ACCEPTED} 且结局在<b>归还白名单</b>内（{@link Outcome#releasesLease()}，
+     * <li>非 {@code ACCEPTED} 且结局在<b>归还白名单</b>内（{@link Outcome#isLeaseReleasable()}，
      * {@code IN_PROGRESS} 与 {@code LEASE_HELD_ELSEWHERE} 不在其中 = 有人正在用这一任）
      * ⇒ 当场还租；{@code ACCEPTED} ⇒ 交续租调度器（终态由 {@code RunStore.save} 释放）。
      * <b>三个条件都必要</b>：
@@ -1030,7 +1025,7 @@ public class ResumeService {
                 result = resumeInternal(runId, resumeKey, forceTakeover, lease, fresh, resumeReason, replyLocale);
             } catch (RuntimeException ex) {
                 if (fresh && leases != null) {
-                    leases.isReleased(lease);
+                    leases.release(lease);
                 }
                 throw ex;
             }
@@ -1077,14 +1072,14 @@ public class ResumeService {
                 // 创建者输掉 resuming 互斥时，它手里这份租约仍是胜者落库前用的那一任，
                 // 还了就把胜方的 fencing 写打回 plain SET（fence 键不再推进）。
                 // 按本调用创建的那一任精确释放，不能删 current held 上可能已换代的新租约。
-                leases.isReleased(lease);
+                leases.release(lease);
             }
         } catch (RuntimeException ex) {
             if (!rearmed) {
                 // 本次创建（fresh=true）且未重挂的租约没交成续租任务：按<b>本调用这一任</b>精确归还后再抛
                 // （token 条件删除，不碰 current held 上可能已换代的新租约）。留着等 TTL
                 // 会多出一段"无人续租、也没人知道它已无主"的窗口。
-                leases.isReleased(lease);
+                leases.release(lease);
                 log.warn("resume renew registration failed, returning created lease runId={} epoch={}", runId,
                         lease == null ? -1L : lease.epoch(), ex);
             } else {
@@ -1228,7 +1223,7 @@ public class ResumeService {
     /**
      * 历史里的 {@code tool_calls} 与 {@code tool} 响应 id 集合必须相等（配对完整）。
      */
-    static boolean toolPairsComplete(List<Message> history) {
+    static boolean hasCompleteToolPairs(List<Message> history) {
         Set<String> calls = new LinkedHashSet<>();
         Set<String> responses = new LinkedHashSet<>();
         for (Message message : ObjectUtils.getIfNull(history, List.<Message>of())) {
@@ -1255,7 +1250,7 @@ public class ResumeService {
      * MessageSource 时走 en 常量，绝不回落到异常原文。
      */
     String resumeFailedMessage() {
-        if (!ReplyLanguage.current().english()) {
+        if (!ReplyLanguage.current().isEnglish()) {
             return AI_RESUME_FAILED_MESSAGE;
         }
         if (this.messageSource != null) {
@@ -1761,7 +1756,7 @@ public class ResumeService {
         state.snapshot.setAssistantContent(null);
         state.snapshot.setStatus(RunSnapshot.RUNNING);
         markResumedByCurrentInstance(state);
-        if (!this.store.isStatusSavedUnlessCancelled(state.snapshot)) {
+        if (!this.store.saveStatusUnlessCancelled(state.snapshot)) {
             log.info("post-rebuild RUNNING transition refused by write gate runId={} (cancel/authority recheck then close, no drive)",
                     state.runId);
             return resumeStatusWriteRefused(state.runId, state.body);
@@ -1785,7 +1780,7 @@ public class ResumeService {
         }
         markResumedByCurrentInstance(state);
         state.snapshot.setStatus(RunSnapshot.RUNNING);
-        if (!this.store.isStatusSavedUnlessCancelled(state.snapshot)) {
+        if (!this.store.saveStatusUnlessCancelled(state.snapshot)) {
             log.info("resume RUNNING transition refused by write gate runId={} (cancel/authority recheck then close, no drive)",
                     state.runId);
             return resumeStatusWriteRefused(state.runId, state.body);
@@ -1904,7 +1899,7 @@ public class ResumeService {
             return new CompactionAttempt(null, false, null);
         }
         CompactionPlanContext planned = planResumeCompaction(state, window);
-        if (planned.plan() != null && planned.plan().changed()) {
+        if (planned.plan() != null && planned.plan().isChanged()) {
             state.history = com.example.configmgr.ai.history.SyntheticMessages
                     .withoutCorrectionInstruction(planned.plan().messages());
             List<Message> memoryWindow = state.history.stream()
@@ -1918,14 +1913,14 @@ public class ResumeService {
                 return new CompactionAttempt(null, true, null);
             }
             state.snapshot.setMessageJson(this.codec.serializeAll(state.history));
-            if (!this.store.isStatusSavedUnlessCancelled(state.snapshot)) {
+            if (!this.store.saveStatusUnlessCancelled(state.snapshot)) {
                 log.info("compacted snapshot write refused by write gate runId={} (cancel/authority recheck then close, no drive)",
                         state.runId);
                 return new CompactionAttempt(resumeStatusWriteRefused(state.runId, state.body), false, null);
             }
         }
         ContextCompactor.Outcome outcome = this.contextCompactor.commit(planned.request(), planned.plan());
-        if (outcome.changed()) {
+        if (outcome.isChanged()) {
             state.body.put("contextCompaction", outcome.levelWire());
         } else {
             state.body.put("contextCompaction", "none");
@@ -1997,7 +1992,7 @@ public class ResumeService {
             state.body.put("reason", "SUSPEND_POOL_SATURATED");
             this.chatService.clearCompaction(state.runId);
             state.snapshot.setStatus(RunSnapshot.SUSPENDED);
-            if (!this.store.isStatusSavedUnlessCancelled(state.snapshot)) {
+            if (!this.store.saveStatusUnlessCancelled(state.snapshot)) {
                 return resumeStatusWriteRefused(state.runId, state.body);
             }
             return new ResumeResult(Outcome.POOL_SATURATED, state.body);
@@ -2029,7 +2024,7 @@ public class ResumeService {
     }
 
     private void emitResumeCompaction(ResumeState state, SseChatEmitter out) {
-        if (state.compaction == null || !state.compaction.changed() || !state.compaction.committed()) {
+        if (state.compaction == null || !state.compaction.isChanged() || !state.compaction.committed()) {
             return;
         }
         try {
@@ -2844,7 +2839,7 @@ public class ResumeService {
 
     private static void releaseQuietly(LeaseService leases, LeaseService.Lease lease) {
         try {
-            leases.isReleased(lease);
+            leases.release(lease);
         } catch (RuntimeException ex) {
             if (LogSampling.canAcquire("resume-runtime-catch")) {
                 log.warn("cancel finalize lease release failed key={} epoch={}", lease.key(), lease.epoch(), ex);
@@ -3185,7 +3180,7 @@ public class ResumeService {
      * 用户面文案：与 409 同一句；en 走 {@code messages_en}，绝不回落到内部信息。
      */
     String providerGoneMessage() {
-        if (!ReplyLanguage.current().english()) {
+        if (!ReplyLanguage.current().isEnglish()) {
             return PROVIDER_GONE_MESSAGE;
         }
         if (this.messageSource != null) {

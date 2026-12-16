@@ -146,7 +146,8 @@ public final class ContextMeter {
         this.nativeUsage = usage.getNativeUsage();
     }
 
-    public boolean measured() {
+    @JsonIgnore
+    public boolean isMeasured() {
         return this.measured;
     }
 
@@ -163,10 +164,6 @@ public final class ContextMeter {
     /**
      * 是否至少见过一个非空 usage 帧（含被 R4 判脏的帧）。
      */
-    public boolean lastMeasured() {
-        return isLastMeasured();
-    }
-
     @JsonIgnore
     public boolean isLastMeasured() {
         return this.lastMeasured;

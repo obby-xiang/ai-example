@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.context;
 
 import com.example.configmgr.common.ErrorCodes;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 
 /**
  * 轮内（工具回环）上下文预算判定。
@@ -173,7 +174,8 @@ public final class TurnBudgetPlan {
     public record Decision(Action action, double ratio, int nextEst, int limitTokens, int reserveTokens,
                            boolean degraded, String reason) {
 
-        public boolean triggered() {
+        @JsonIgnore
+        public boolean isTriggered() {
             return this.action != Action.PROCEED;
         }
 

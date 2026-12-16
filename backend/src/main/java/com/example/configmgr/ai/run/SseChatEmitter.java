@@ -1552,7 +1552,7 @@ public class SseChatEmitter {
     /**
      * 当前线程是否正持有 {@code emitLock}（单测锚点：锁内不得有 Redis 退订 / 发布）。
      */
-    boolean insideEmitLock() {
+    boolean isInsideEmitLock() {
         return Thread.holdsLock(this.emitLock);
     }
 
@@ -1624,7 +1624,7 @@ public class SseChatEmitter {
                 // 日志口径（minor）：staged 是<b>首批</b>入队帧数，不是整轮回放总数（分页续读在 drain 里）。
                 if (log.isDebugEnabled()) {
                     log.debug("reattach replay first page enqueued runId={} lastSeq={} staged={} morePages={}", this.runId, lastSeq,
-                            plan.staged(), sub.replayActive());
+                            plan.staged(), sub.isReplayActive());
                 }
                 if (plan.degraded()) {
                     warnOnce(this.replayDegradedWarned, "replay degraded runId={} terminal={} lastSeq={} staged={} (typed error then close, not normal empty replay)",
@@ -1632,11 +1632,11 @@ public class SseChatEmitter {
                     finishDegradedReplay(sub, plan);
                 } else {
                     boolean archivedTerminal = plan.terminalFrame()
-                            || (!sub.replayActive() && plan.staged() == 0 && tailTerminal);
+                            || (!sub.isReplayActive() && plan.staged() == 0 && tailTerminal);
                     // 归档没有终帧且本轮还没收尾 ⇒ 后面还有（或即将有）实时帧，订阅必须留着。
                     boolean waitForLiveTerminalFrame = !archivedTerminal && !this.terminating.get();
                     if (waitForLiveTerminalFrame) {
-                        if (plan.staged() > 0 || sub.replayActive()) {
+                        if (plan.staged() > 0 || sub.isReplayActive()) {
                             // P1-06：回放已按页读入 —— 即使第一页全部被过滤（staged=0），也要让 drain
                             // 继续把剩余页面读完；"队空才收尾"的判据里已经带上 replayActive。
                             kickDrain(sub);
@@ -1644,9 +1644,9 @@ public class SseChatEmitter {
                     } else {
                         // 回放已含终帧（或本轮已 complete，不会再有新帧）：排空回放后收尾，不悬挂。
                         // P1-06：只有"回放读到底且队列排空"才允许 complete —— drain 的 ready 判据含
-                        // {@code !replayActive()}，因此这里只置收尾意图 + 起 drain。
+                        // {@code !isReplayActive()}，因此这里只置收尾意图 + 起 drain。
                         sub.terminating = true;
-                        if (!sub.replayActive() && sub.queue.isEmpty() && this.emitting.get() == 0) {
+                        if (!sub.isReplayActive() && sub.queue.isEmpty() && this.emitting.get() == 0) {
                             completeOne(sub);
                         } else {
                             // 8D/L-143：在飞 emit 尚未落档/入队时不能据"空回放"关闭；kickDrain 排空后由
@@ -1705,7 +1705,7 @@ public class SseChatEmitter {
         if (!sub.closed && !sub.terminating) {
             onWake(this.runId, Long.MAX_VALUE);
         }
-        if (!sub.closed && !sub.terminating && !sub.replayActive()) {
+        if (!sub.closed && !sub.terminating && !sub.isReplayActive()) {
             // M6：首屏与尾部复查都读完（空/短回放）且没有终帧时，离线重挂进入终帧宽限。
             scheduleUnarchivedTerminalGraceIfNeeded(sub);
         }
@@ -1940,7 +1940,7 @@ public class SseChatEmitter {
                     finishDegradedReplay(sub, plan);
                     return plan;
                 }
-                if (plan.staged() > 0 || sub.replayActive()) {
+                if (plan.staged() > 0 || sub.isReplayActive()) {
                     // P1-06：还有页未读（replayActive）时也起 drain —— 一次性回放同样"读到底才收尾"。
                     kickDrain(sub);
                 }
@@ -1951,7 +1951,7 @@ public class SseChatEmitter {
         }
         // 锁外尾部复查：首屏读之后新增的帧（含终帧）在这里补一次"是否还有页"的判定。
         recheckReplayTailAfterAttach(sub);
-        if (!sub.replayActive() && sub.queue.isEmpty()) {
+        if (!sub.isReplayActive() && sub.queue.isEmpty()) {
             completeOne(sub);
         } else {
             kickDrain(sub);
@@ -3077,23 +3077,11 @@ public class SseChatEmitter {
         }
     }
 
-    public boolean reasoningEnd() {
-        return isReasoningEnded();
-    }
-
-    public boolean textStart() {
-        return isTextStarted();
-    }
-
-    public boolean textEnd(int chars) {
-        return isTextEnded(chars);
-    }
-
     /**
      * <b>L-91</b>：闭合思考段（{@code message_end(kind=reasoning, chars)}）；未开过段则是幂等空操作。
      *
      * <p>
-     * 调用点由"段互斥"隐式保证：{@link #isTextStarted()}（正文段开始前）与 {@link #isTextEnded(int)}
+     * 调用点由"段互斥"隐式保证：{@link #textStart()}（正文段开始前）与 {@link #textEnd(int)}
      * （本轮收尾 / 纯思考轮）都会先收口思考段，因此<b>不存在</b>"正文段开了、思考段还开着"的形态。
      *
      * <p>
@@ -3102,7 +3090,7 @@ public class SseChatEmitter {
      * message_end 之前"（前端看到 end 后还有 delta）或"chars 已读、delta 还没算进 chars"
      * （{@code message_end.chars} 小于实际拼接长度）。锁与 {@link #emit} 可重入。
      */
-    public boolean isReasoningEnded() {
+    public boolean reasoningEnd() {
         try {
             synchronized (this.emitLock) {
                 if (!this.reasoningSegmentOpen.compareAndSet(true, false)) {
@@ -3143,13 +3131,13 @@ public class SseChatEmitter {
     /**
      * 正文段 start（同一条消息只开一次；重复调用无副作用）。
      */
-    public boolean isTextStarted() {
+    public boolean textStart() {
         // L-91：段互斥 —— 正文开始前思考段必须先闭合（前端按段分流 delta，两段不得交叠）。
         // 复审 I4：关思考段与开正文段必须同锁，否则并发的 reasoningDelta 可以插在
         // message_end(reasoning) 与 message_start(text) 之间（前端看到"两段交叠"）。
         try {
             synchronized (this.emitLock) {
-                isReasoningEnded();
+                reasoningEnd();
                 if (!this.textSegmentOpen.compareAndSet(false, true)) {
                     return false;
                 }
@@ -3164,13 +3152,13 @@ public class SseChatEmitter {
     /**
      * 正文段 end（带本段字符数，便于前端与 done 帧对账）；未开过段则不发（幂等）。
      */
-    public boolean isTextEnded(int chars) {
+    public boolean textEnd(int chars) {
         // L-91：收尾同样先闭合思考段 —— 纯思考轮（一个字正文都没出）若只靠 textEnd 收尾，
         // 思考段会永远停在"开着"的状态（前端会看到一段永不封口的段）。
         // 复审 I4：与 reasoningEnd 同锁，避免并发的思考 delta 落在正文收尾之后。
         try {
             synchronized (this.emitLock) {
-                isReasoningEnded();
+                reasoningEnd();
                 if (!this.textSegmentOpen.compareAndSet(true, false)) {
                     return false;
                 }
@@ -3372,7 +3360,7 @@ public class SseChatEmitter {
         frame.put("status", pending.getStatus());
         frame.put("outcome", outcome.wire());
         frame.put("code", code);
-        frame.put("retryable", outcome.retryable(code));
+        frame.put("retryable", outcome.isRetryable(code));
         Map<String, Object> target = ToolResultEnvelope.targetOf(pending.getArguments(), pending.getCreatedTaskId(),
                 pending.getCreatedJobId());
         if (MapUtils.isNotEmpty(target)) {
@@ -3479,7 +3467,7 @@ public class SseChatEmitter {
         frame.put("status", pending.getStatus());
         frame.put("outcome", outcome.wire());
         frame.put("code", code);
-        frame.put("retryable", outcome.retryable(code));
+        frame.put("retryable", outcome.isRetryable(code));
         Map<String, Object> target = ToolResultEnvelope.targetOf(pending.getArguments(), pending.getCreatedTaskId(),
                 pending.getCreatedJobId());
         if (MapUtils.isNotEmpty(target)) {
@@ -6389,7 +6377,7 @@ public class SseChatEmitter {
             if (sub.closed) {
                 break;
             }
-            if (this.writeBudget.budgeted() && isConsumeInterruptAndEvict(sub)) {
+            if (this.writeBudget.isBudgeted() && isConsumeInterruptAndEvict(sub)) {
                 // 中断只在<b>帧边界</b>处理（drain 拍首、尚未取帧/提交写）：摘除 + 收尾。
                 return true;
             }
@@ -6418,7 +6406,7 @@ public class SseChatEmitter {
             }
             // 注意：identityDegradedQueued <b>不在此递减</b> —— 该帧可能正在异步写（writeInFlight），
             // 期间其他身份闸（resume/submitDrain）仍须看到"降级终帧许可"；订阅者收尾时统一归零。
-            if (this.writeBudget.budgeted()) {
+            if (this.writeBudget.isBudgeted()) {
                 // I3：异步写出 —— 本线程立即交还（不 future.get 等 15s），
                 // 由写出完成回调继续下一帧；drain 独占权保持（suspended 时不走 finishDrain）。
                 beginBudgetedWrite(sub, frame);
@@ -7084,7 +7072,7 @@ public class SseChatEmitter {
         /**
          * 跨锁只读视图（语义见 {@code replayActive}）；写入恒在 {@code emitLock} 内。
          */
-        boolean replayActive() {
+        boolean isReplayActive() {
             return this.replayActive;
         }
 

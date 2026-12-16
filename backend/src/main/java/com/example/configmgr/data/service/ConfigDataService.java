@@ -116,7 +116,7 @@ public class ConfigDataService {
                         return false;
                     }
                     // 求值异常（如未登记的操作符）必须冒泡 → 400，不能被"行级兜底"吞成 0 行
-                    return ConditionEvaluator.matches(data, cond, fieldTypes);
+                    return ConditionEvaluator.isMatched(data, cond, fieldTypes);
                 })
                 .toList();
     }

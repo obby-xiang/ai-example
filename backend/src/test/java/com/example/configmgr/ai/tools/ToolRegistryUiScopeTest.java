@@ -109,8 +109,8 @@ class ToolRegistryUiScopeTest {
             assertThat(namesFor(withoutUi)).doesNotContain(probeName);
             assertThat(toolRegistry.forContext(withUi)).contains(callback);
             assertThat(toolRegistry.forContext(withoutUi)).doesNotContain(callback);
-            assertThat(toolRegistry.matchesContext(probeName, withUi)).isTrue();
-            assertThat(toolRegistry.matchesContext(probeName, withoutUi)).isFalse();
+            assertThat(toolRegistry.isContextMatched(probeName, withUi)).isTrue();
+            assertThat(toolRegistry.isContextMatched(probeName, withoutUi)).isFalse();
         } finally {
             callbacks.remove(probeName);
             metas.remove(probeName);

@@ -41,7 +41,7 @@ class ContextMeterTest {
 		ContextMeter meter = new ContextMeter();
 		meter.accept(usage(100, 20, 120));
 
-		assertThat(meter.measured()).isTrue();
+		assertThat(meter.isMeasured()).isTrue();
 		assertThat(meter.promptTokens()).isEqualTo(100);
 		assertThat(meter.completionTokens()).isEqualTo(20);
 		assertThat(meter.frames()).isEqualTo(1);
@@ -75,7 +75,7 @@ class ContextMeterTest {
 		meter.accept(usage(0, 0, 0));
 
 		assertThat(meter.promptTokens()).isEqualTo(100);
-		assertThat(meter.measured()).isTrue();
+		assertThat(meter.isMeasured()).isTrue();
 		assertThat(meter.frames()).as("空帧不参与采集计数").isEqualTo(1);
 		assertThat(meter.usage(0)).containsEntry("est", false).containsEntry("source", ContextMeter.SOURCE_STREAM);
 	}
@@ -87,7 +87,7 @@ class ContextMeterTest {
 		meter.accept(plain());
 		meter.accept(plain());
 
-		assertThat(meter.measured()).isFalse();
+		assertThat(meter.isMeasured()).isFalse();
 		var map = meter.usage(777);
 		assertThat(map).containsEntry("est", true).containsEntry("source", ContextMeter.SOURCE_ESTIMATE)
 			.containsEntry("promptTokens", 777).containsEntry("completionTokens", 0)
@@ -122,7 +122,7 @@ class ContextMeterTest {
 
 		assertThat(meter.promptTokens()).as("压缩后的合法下降必须被采纳").isEqualTo(300);
 		assertThat(meter.lastPromptTokens()).isEqualTo(300);
-		assertThat(meter.lastMeasured()).isTrue();
+		assertThat(meter.isLastMeasured()).isTrue();
 		assertThat(meter.dirty()).as("合法下降不计脏帧").isZero();
 	}
 
@@ -135,7 +135,7 @@ class ContextMeterTest {
 		ContextMeter successfulAttempt = new ContextMeter();
 		successfulAttempt.accept(plain());
 
-		assertThat(successfulAttempt.measured()).as("第二次尝试没有 usage ⇒ 必须是估算态，不能继承上一次的 500")
+		assertThat(successfulAttempt.isMeasured()).as("第二次尝试没有 usage ⇒ 必须是估算态，不能继承上一次的 500")
 			.isFalse();
 		assertThat(successfulAttempt.usage(300)).containsEntry("promptTokens", 300).containsEntry("est", true);
 		assertThat(failedAttempt.promptTokens()).isEqualTo(500);

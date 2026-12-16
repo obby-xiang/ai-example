@@ -403,7 +403,7 @@ class CancelTranscriptRecoveryTest {
 	                                     PendingToolCall single) {
 		RunStore store = mock(RunStore.class);
 		when(store.get(RUN_ID)).thenReturn(snapshot);
-		when(store.isStatusSavedUnlessCancelled(snapshot)).thenReturn(true);
+		when(store.saveStatusUnlessCancelled(snapshot)).thenReturn(true);
 		when(store.pendingsLenient(RUN_ID)).thenReturn(batch);
 		when(store.pendingLenient(eq(RUN_ID), anyString())).thenAnswer(invocation ->
 			single != null && single.getToolCallId().equals(invocation.getArgument(1)) ? single : null);

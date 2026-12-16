@@ -227,11 +227,11 @@ class ToolRegistryDisclosureTest {
 
         assertThat(namesFor(completed)).as("任务 COMPLETED 不等于已有成功 EXPORT 作业，披露面不做状态特判")
                 .contains("start_export");
-        assertThat(toolRegistry.matchesContext("start_export", completed))
+        assertThat(toolRegistry.isContextMatched("start_export", completed))
             .as("披露面与执行面同判据；是否有成功作业由预检和 JobService 裁决").isTrue();
         assertThat(namesFor(completed)).as("下载/查看已有结果的入口必须保留").contains("download_export_files");
         assertThat(namesFor(active)).as("ACTIVE 任务照旧披露").contains("start_export");
-        assertThat(toolRegistry.matchesContext("start_export", active)).isTrue();
+        assertThat(toolRegistry.isContextMatched("start_export", active)).isTrue();
         // 导入任务的任何状态都不披露 AI 启动工具（人工导入不受影响）
         AiContext completedImport = AiContext.of("import", "IMPORT", "IMPORT", 2L, "COMPLETED", Map.of());
         assertThat(namesFor(completedImport)).doesNotContain("start_precheck", "start_import", "start_publish");
@@ -262,7 +262,7 @@ class ToolRegistryDisclosureTest {
     // ── DC-14 T1：防线①（披露）与防线③（执行兜底）必须同源 ─────────────────────
 
     /**
-     * 防线③复查用的 {@code matchesContext} 与防线①的披露集必须<b>完全一致</b> ——
+     * 防线③复查用的 {@code isContextMatched} 与防线①的披露集必须<b>完全一致</b> ——
      * 否则会出现"披露了却被拦"（功能缺失）或"没披露却放行"（防线③形同虚设）两种漂移。
      * 这里对全部注册工具 × 全部代表性上下文做一次全量对账。
      */
@@ -287,7 +287,7 @@ class ToolRegistryDisclosureTest {
         for (AiContext context : contexts) {
             List<String> disclosed = namesFor(context);
             for (String tool : allTools) {
-                assertThat(toolRegistry.matchesContext(tool, context))
+                assertThat(toolRegistry.isContextMatched(tool, context))
                         .as("上下文 %s 下 %s 的执行兜底判定应与披露集一致", context.getContextKey(), tool)
                         .isEqualTo(disclosed.contains(tool));
             }

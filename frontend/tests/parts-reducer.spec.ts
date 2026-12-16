@@ -16,7 +16,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import type { ChatMessage, MessagePart, ReasoningPart, TextPart, ToolPart } from '@/types/ai'
 import { GENERATIVE_FORM_TOOL } from '@/types/ai'
 import {
-  alreadyApplied,
+  isAlreadyApplied,
   applyFrameToParts,
   deriveCopyText,
   deriveProjections,
@@ -341,15 +341,15 @@ describe('⑧ deriveProjections：唯一派生写口（全量映射）', () => {
 })
 
 describe('②⑦ seq 记账与 o-R1 封口（纯函数层）', () => {
-  it('alreadyApplied/markApplied：记账幂等、未记账为 false、seq 缺失（null）路径不做记账判据', () => {
+  it('isAlreadyApplied/markApplied：记账幂等、未记账为 false、seq 缺失（null）路径不做记账判据', () => {
     const message = makeMessage()
-    expect(alreadyApplied(message, '5')).toBe(false)
+    expect(isAlreadyApplied(message, '5')).toBe(false)
     markApplied(message, '5')
     markApplied(message, '5')
     expect(message.appliedSeqs).toEqual(['5'])
-    expect(alreadyApplied(message, '5')).toBe(true)
-    expect(alreadyApplied(message, '6')).toBe(false)
-    expect(alreadyApplied(message, null as unknown as string)).toBe(false)
+    expect(isAlreadyApplied(message, '5')).toBe(true)
+    expect(isAlreadyApplied(message, '6')).toBe(false)
+    expect(isAlreadyApplied(message, null as unknown as string)).toBe(false)
   })
 
   it('o-R1：reasoning/text 交错时先封口被中断的上一段（与工具段封口对称）', () => {
