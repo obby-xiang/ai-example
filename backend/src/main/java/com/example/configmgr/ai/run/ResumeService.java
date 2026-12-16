@@ -684,21 +684,7 @@ public class ResumeService {
             }
         }
         long activeAtMs = activeAtMs(snapshot);
-        if (RunSnapshot.isTerminal(snapshot.getStatus())) {
-            this.store.isRecoveryCandidateRemoved(runId, tenantId, userId, expectedDueAtMs);
-        } else {
-            boolean noDefer = !pendingUnknown
-                    && RunSnapshot.SUSPENDED.equals(snapshot.getStatus())
-                    && ResumeRecoveryPolicy.hasNonBackendExternalItem(pendings);
-            if (!noDefer && !pendingUnknown) {
-                this.store.isRecoveryCandidateDeferred(runId, tenantId, userId, expectedDueAtMs,
-                        System.currentTimeMillis() + this.properties.getResume().getZombieAge().toMillis());
-                if (isSuspendedExternalAfterDefer(runId)) {
-                    this.store.advanceSuspendedRecoveryDueBestEffort(runId, tenantId, userId);
-                }
-            }
-            this.store.ensureIdentityRecoveryDueBestEffort(runId, tenantId, userId, expectedDueAtMs);
-        }
+        reconcileRecoveryDue(runId, tenantId, userId, expectedDueAtMs, snapshot, pendings, pendingUnknown);
         Map<String, Object> item = new LinkedHashMap<>();
         item.put("runId", runId);
         item.put("tenantId", snapshot.getTenantId());
@@ -714,6 +700,25 @@ public class ResumeService {
         item.put("pendingUnresolved", pendingIds(pendings, false));
         item.put("unresolvedExternal", pendingIds(pendings, true));
         return Optional.of(new RunListItem(item));
+    }
+
+    private void reconcileRecoveryDue(String runId, long tenantId, long userId, long expectedDueAtMs,
+                                      RunSnapshot snapshot, List<PendingToolCall> pendings, boolean pendingUnknown) {
+        if (RunSnapshot.isTerminal(snapshot.getStatus())) {
+            this.store.isRecoveryCandidateRemoved(runId, tenantId, userId, expectedDueAtMs);
+        } else {
+            boolean noDefer = !pendingUnknown
+                    && RunSnapshot.SUSPENDED.equals(snapshot.getStatus())
+                    && ResumeRecoveryPolicy.hasNonBackendExternalItem(pendings);
+            if (!noDefer && !pendingUnknown) {
+                this.store.isRecoveryCandidateDeferred(runId, tenantId, userId, expectedDueAtMs,
+                        System.currentTimeMillis() + this.properties.getResume().getZombieAge().toMillis());
+                if (isSuspendedExternalAfterDefer(runId)) {
+                    this.store.advanceSuspendedRecoveryDueBestEffort(runId, tenantId, userId);
+                }
+            }
+            this.store.ensureIdentityRecoveryDueBestEffort(runId, tenantId, userId, expectedDueAtMs);
+        }
     }
 
     /**

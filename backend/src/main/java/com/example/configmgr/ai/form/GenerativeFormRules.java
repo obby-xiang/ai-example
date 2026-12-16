@@ -439,15 +439,7 @@ public final class GenerativeFormRules {
             issues.add(snapshotInvalid(DISPLAY_SNAPSHOT_KEY + " 必须是数组"));
             return issues;
         }
-        if (snapshot.size() > MAX_SNAPSHOT_ROWS) {
-            issues.add(snapshotInvalid(DISPLAY_SNAPSHOT_KEY + " 行数过多：" + snapshot.size()
-                    + " 行（上限 " + MAX_SNAPSHOT_ROWS + "）"));
-        }
-        int chars = snapshot.toString().length();
-        if (chars > MAX_SNAPSHOT_CHARS) {
-            issues.add(snapshotInvalid(DISPLAY_SNAPSHOT_KEY + " 过大：" + chars
-                    + " 字符（上限 " + MAX_SNAPSHOT_CHARS + "）"));
-        }
+        addSnapshotLimitIssues(snapshot, issues);
         Set<String> seenCodes = new LinkedHashSet<>();
         Set<String> selectedCodes = new LinkedHashSet<>();
         for (int index = 0; index < snapshot.size(); index++) {
@@ -485,6 +477,18 @@ public final class GenerativeFormRules {
             issues.add(snapshotInvalid(DISPLAY_SNAPSHOT_KEY + " 的 selected=true 项必须与 defCodes 精确一致"));
         }
         return issues;
+    }
+
+    private static void addSnapshotLimitIssues(JsonNode snapshot, List<FormIssue> issues) {
+        if (snapshot.size() > MAX_SNAPSHOT_ROWS) {
+            issues.add(snapshotInvalid(DISPLAY_SNAPSHOT_KEY + " 行数过多：" + snapshot.size()
+                    + " 行（上限 " + MAX_SNAPSHOT_ROWS + "）"));
+        }
+        int chars = snapshot.toString().length();
+        if (chars > MAX_SNAPSHOT_CHARS) {
+            issues.add(snapshotInvalid(DISPLAY_SNAPSHOT_KEY + " 过大：" + chars
+                    + " 字符（上限 " + MAX_SNAPSHOT_CHARS + "）"));
+        }
     }
 
     private static String snapshotItemIssues(JsonNode item, int index, List<FormIssue> issues,

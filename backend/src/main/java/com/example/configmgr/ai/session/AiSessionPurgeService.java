@@ -1239,6 +1239,11 @@ public class AiSessionPurgeService {
             runViews.add(new RunView(target.runId(), status, false, false, false));
             return;
         }
+        deleteRunOrRecordFailure(target, status, errors, runViews);
+    }
+
+    private void deleteRunOrRecordFailure(RunTarget target, String status, List<String> errors,
+                                          List<RunView> runViews) {
         try {
             this.runStore.deleteRun(target.runId());
             runViews.add(new RunView(target.runId(), status, false, true, false));

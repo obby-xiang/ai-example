@@ -395,6 +395,30 @@
         "unicode-stream-parsing": { "status": "checked", "reason": "逐 hunk 复核未改字素/代理对截断、UTF-8 编码、流解析或帧截断结构；前端脱敏正则仅用于日志投影文本，不改变业务解析或用户内容。" },
         "verification-review": { "status": "checked", "reason": "已逐文件逐 hunk 复核当前暂存 35 文件（22 个纳管生产文件全部列入本记录，13 个测试文件按 v4 排除）；17 个后端生产文件 IDEA Reformat 后仅 3 处空白变化已复核；实际编译 380 源文件 BUILD SUCCESS；后端 398 tests/41F/9E 与基线 355 tests 的 50 条失败/错误逐项一致，17 个新增用例与 26 个异常契约用例通过；前端定向 16/16 与最终全量 415F/1884P（2299）对比 Task4 基线 415F/1881P（2296）失败集合差集为空且构建成功；Checkstyle 仅 5 个既有 MethodLength 不写成通过；DeepSeek agent-1667 与 K3.1 Pro agent-1886 均 APPROVE；前端测试 Windows 路径字面量改为运行时拼接仅为消除预提交 PATH 误报且断言未变；未验证真实服务/Redis/E2E、完整后端全量 surefire、PMD/IDEA Inspect。" }
       }
+    },
+    {
+      "fingerprint": "sha256:16003550352fdc6b55d23068c004622baebab2f1e241ccfd63353efffedb12c4",
+      "status": "reviewed",
+      "reason": "Task 6 方法规模结构整理提交门禁：当前仅暂存 5 个后端生产 Java 文件与同批规范记录；不夹带任何测试、计划文档、12 个既有 frontend dirty、构建产物或未跟踪文件。5 个方法逐文件逐 hunk 复核仅做原位置等价块抽取：displaySnapshotIssues→addSnapshotLimitIssues、doSubmitDecision→applyPendingDecision、toolCallState→putUserTextAndPreflight、recoveryRun→reconcileRecoveryDue、deleteOrDefer→deleteRunOrRecordFailure；语句顺序、局部变量、求值时机、条件分支、异常传播、LinkedHashMap 键序、pending 字段与 Redis/存储写入顺序、锁与恢复/删除分支均保持不变，功能逻辑变化清单为无功能逻辑变化。5 个后端生产文件全部执行 IDEA Reformat Code，返回 ok 且无 diff 变化；实际编译 380 源文件在最终源码测试阶段 BUILD SUCCESS（compile-final/commit-compile 复核 classes up to date、BUILD SUCCESS）；305 项相关测试基线 11 failures/24 errors 与修改后 11 failures/24 errors 的 35 条失败/错误条目逐项一致（0 差异，无新增失败、无转绿掩盖）；Checkstyle 基线 5 个 MethodLength 清理后为 0 violations、BUILD SUCCESS；git diff --check 为 0。独立 DeepSeek agent-1667 与 K3.1 Pro agent-1886 均 APPROVE。未运行完整后端全量 surefire、真实服务/Redis/E2E、PMD、IDEA Inspect Code；既有 11 failures/24 errors 未修复且不写成通过。",
+      "reviewedAt": "2026-12-17T03:19:43+08:00",
+      "reviewer": "agent-370 / DeepSeek/deepseek-flash（提交门禁执行者；独立 DeepSeek 审查 agent-1667 APPROVE，独立 K3.1 Pro 终审 agent-1886 APPROVE）",
+      "specChanges": [],
+      "files": [
+        { "path": "backend/src/main/java/com/example/configmgr/ai/form/GenerativeFormRules.java", "status": "checked", "reason": "逐 hunk 复核 displaySnapshotIssues 仅将行数超限与 snapshot.toString 字符超限检查原样抽取为 addSnapshotLimitIssues；仍在非数组 return 之后、seenCodes/selectedCodes 之前调用，size/toString 求值时机、issues 追加顺序、上限常量与异常传播不变；IDEA Reformat 无 diff。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java", "status": "checked", "reason": "逐 hunk 复核 doSubmitDecision 仅将 decidedStatus 计算、pending 各 setter 与 markDecisionRecoveryDue 原样抽取为 applyPendingDecision；调用仍在 prepareExportConfirmation 之后、tryApplyDecision 之前，时间戳求值、拒绝文案、锁内 putPending/confirmDecision/signal、收据、park 结算与 maybeTriggerResume 顺序均未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/history/TranscriptEntries.java", "status": "checked", "reason": "逐 hunk 复核 toolCallState 仅将 userTextArgs/userTextCode/preflight 构造与写入原样抽取为 putUserTextAndPreflight；调用在 target 写入后、return state 前，pending getter 调用次数与顺序、LinkedHashMap 键序及无异常捕获边界保持不变。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeService.java", "status": "checked", "reason": "逐 hunk 复核 recoveryRun 仅将终态/非终态恢复候选到期处理块原样抽取为 reconcileRecoveryDue；调用在 activeAtMs 后、结果 map 构造前，终态 isRecoveryCandidateRemoved、非终态 noDefer/defer/isSuspendedExternalAfterDefer/advance 与 ensureIdentity 顺序及 System.currentTimeMillis 分支求值不变，结果键序与异常传播不变。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/session/AiSessionPurgeService.java", "status": "checked", "reason": "逐 hunk 复核 deleteOrDefer 仅将最终 deleteRun 成功/失败处理原样抽取为 deleteRunOrRecordFailure；调用在 deleteObservabilityKeys 与 deleteExportFilterState 错误计数检查之后，try/catch 范围、runViews/errors 写入顺序、WARN 文案与 safeLogThrowable/safeFailure 求值不变。" }
+      ],
+      "domains": {
+        "dependency-reuse": { "status": "checked", "reason": "逐 hunk 复核未新增或升级依赖，也未改写公共工具调用；拆分仅复用原方法内现有存储/服务调用与 StringUtils、MapUtils 等已有逻辑，抽取后的私有方法不引入新工具库。" },
+        "java-api-style": { "status": "checked", "reason": "逐 hunk 复核 5 个原超长方法拆分后均降为 50 行以内且新私有方法 11-20 行，未改字段、签名、import、布尔命名或集合访问；5 个后端生产文件已执行 IDEA Reformat Code 且无 diff。" },
+        "logging-exception-safety": { "status": "checked", "reason": "逐 hunk 复核未新增/删除/修改日志级别、日志文案、Throwable/cause 或异常捕获范围；ConfirmGate 的 markDecisionRecoveryDue 与原字段赋值顺序不变，ResumeService 的 pending 读取 WARN/catch 保留，AiSessionPurgeService 的 deleteRun catch 范围与 WARN 参数原样保留。" },
+        "toc-interaction": { "status": "checked", "reason": "逐 hunk 复核未改任何用户可见文案、错误码、页面交互或事件输出；ConfirmGate 拒绝文案与原决策结果、TranscriptEntries 展示投影字段均保持原样。" },
+        "protocol-redis-concurrency": { "status": "checked", "reason": "逐 hunk 复核未改 REST/SSE 帧、工具 schema、Redis 键/TTL/Lua、租约/fence、状态机、重试/超时或锁边界；ConfirmGate 的 submitLock 范围与 tryApplyDecision/putPending/confirmDecision/signal 顺序、ResumeService 的恢复候选写入顺序、AiSessionPurgeService 的删除顺序保持不变。" },
+        "unicode-stream-parsing": { "status": "checked", "reason": "逐 hunk 复核未修改字素/代理对处理、UTF-8 编码、流解析、字符串截断或帧结构；5 个方法仅移动原有语句块，无字符处理语义变化。" },
+        "verification-review": { "status": "checked", "reason": "已逐文件逐 hunk 复核当前暂存 5 个生产文件（files 全部覆盖）；IDEA Reformat 5 文件无 diff；最终源码实际编译 380 源文件 BUILD SUCCESS，commit-compile 复核 up to date；40 个测试类 305 tests 基线 11F/24E 与修改后 11F/24E 的 35 条失败/错误条目逐项一致；Checkstyle 基线 5 条 MethodLength 修改后 0 violations、BUILD SUCCESS；git diff --check 为 0；DeepSeek agent-1667 与 K3.1 Pro agent-1886 均 APPROVE；未运行完整后端全量 surefire、真实服务/Redis/E2E、PMD、IDEA Inspect Code，既有失败未写成通过。" }
+      }
     }
   ]
 }

@@ -1969,22 +1969,7 @@ public class ConfirmGate {
                 return rejected;
             }
         }
-        String decidedStatus = approved ? PendingToolCall.APPROVED : PendingToolCall.REJECTED;
-        pending.setStatus(decidedStatus);
-        pending.setReason(StringUtils.isBlank(reason)
-                ? (approved ? "用户在确认门中批准" : "用户在确认门中拒绝") : reason);
-        pending.setExecuted(false);
-        pending.setExecutedBy(null);
-        pending.setResolvedAtMs(System.currentTimeMillis());
-        if (!approved) {
-            pending.setOutcome(ToolOutcome.REJECTED.wire());
-            pending.setCode(ToolOutcome.CODE_REJECTED);
-            pending.setResultText("用户拒绝了该操作，工具未执行。拒绝原因：" + pending.getReason());
-        } else {
-            pending.setOutcome(null);
-            pending.setCode(null);
-        }
-        markDecisionRecoveryDue(runId);
+        applyPendingDecision(runId, pending, approved, reason);
         RunStore.DecisionClaim claim = this.store.tryApplyDecision(runId, pending);
         if (claim != null && !claim.won()) {
             return convergeOnDecided(runId, toolCallId, claim.recorded());
@@ -2014,6 +1999,25 @@ public class ConfirmGate {
             settleParkedToolCall(runId, pending, pending.getResultText());
         }
         return new Submission(Outcome.ACCEPTED, pending, woke, null, maybeTriggerResume(runId, woke));
+    }
+
+    private void applyPendingDecision(String runId, PendingToolCall pending, boolean approved, String reason) {
+        String decidedStatus = approved ? PendingToolCall.APPROVED : PendingToolCall.REJECTED;
+        pending.setStatus(decidedStatus);
+        pending.setReason(StringUtils.isBlank(reason)
+                ? (approved ? "用户在确认门中批准" : "用户在确认门中拒绝") : reason);
+        pending.setExecuted(false);
+        pending.setExecutedBy(null);
+        pending.setResolvedAtMs(System.currentTimeMillis());
+        if (!approved) {
+            pending.setOutcome(ToolOutcome.REJECTED.wire());
+            pending.setCode(ToolOutcome.CODE_REJECTED);
+            pending.setResultText("用户拒绝了该操作，工具未执行。拒绝原因：" + pending.getReason());
+        } else {
+            pending.setOutcome(null);
+            pending.setCode(null);
+        }
+        markDecisionRecoveryDue(runId);
     }
 
     private Submission prepareExportConfirmation(String runId, PendingToolCall pending, ExportJobInput input) {

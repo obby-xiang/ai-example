@@ -379,6 +379,12 @@ public final class TranscriptEntries {
         if (MapUtils.isNotEmpty(target)) {
             state.put("target", target);
         }
+        putUserTextAndPreflight(state, pending, code, target);
+        return state;
+    }
+
+    private static void putUserTextAndPreflight(Map<String, Object> state, PendingToolCall pending, String code,
+                                                Map<String, Object> target) {
         Map<String, Object> userTextArgs = new LinkedHashMap<>();
         if (ErrorCodes.PRECHECK_FAILED.equals(code)) {
             userTextArgs.putAll(ToolResultUserText.preflightUserTextArgs(pending.getPreflight()));
@@ -396,7 +402,6 @@ public final class TranscriptEntries {
         if (preflight != null) {
             state.put("preflight", preflight);
         }
-        return state;
     }
 
     /**
