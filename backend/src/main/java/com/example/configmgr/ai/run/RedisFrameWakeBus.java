@@ -60,10 +60,19 @@ public class RedisFrameWakeBus implements FrameWakeBus {
 
     private static final long PUBLISH_COALESCE_MILLIS = 10L;
 
+    private static final int PUBLISH_MAX_ATTEMPTS = 3;
+
+    private static final long PUBLISH_RETRY_FIRST_DELAY_MILLIS = 50L;
+
+    private static final long PUBLISH_RETRY_SECOND_DELAY_MILLIS = 150L;
+
     private static final class PublishState {
         private long pendingSeq;
         private boolean terminal;
         private boolean running;
+        private int attempts;
+        private long retryAtMs;
+        private long attemptedSeq;
     }
 
     private volatile RedisMessageListenerContainer container;
@@ -209,21 +218,17 @@ public class RedisFrameWakeBus implements FrameWakeBus {
     private void drainPublish(String channel, PublishState state) {
         try {
             while (true) {
-                long seq;
-                synchronized (state) {
-                    if (state.pendingSeq <= 0L) {
-                        state.running = false;
-                        this.publishStates.remove(channel, state);
-                        return;
-                    }
-                    if (!this.closed && !state.terminal) {
-                        state.wait(PUBLISH_COALESCE_MILLIS);
-                    }
-                    seq = state.pendingSeq;
-                    state.pendingSeq = 0L;
-                    state.terminal = false;
+                long seq = nextPublishSeq(channel, state);
+                if (seq <= 0L) {
+                    return;
                 }
-                publishNow(channel, seq);
+                if (publishNow(channel, seq)) {
+                    onPublishSuccess(state);
+                    continue;
+                }
+                if (!canContinueAfterPublishFailure(channel, state, seq)) {
+                    return;
+                }
             }
         } catch (InterruptedException ex) {
             log.warn("frame wake publish drain interrupted", ex);
@@ -238,14 +243,101 @@ public class RedisFrameWakeBus implements FrameWakeBus {
         }
     }
 
-    private void publishNow(String channel, long upperBoundSeq) {
+    private long nextPublishSeq(String channel, PublishState state) throws InterruptedException {
+        synchronized (state) {
+            while (true) {
+                if (state.pendingSeq <= 0L) {
+                    state.running = false;
+                    this.publishStates.remove(channel, state);
+                    return 0L;
+                }
+                if (!this.closed && !state.terminal) {
+                    long waitMs = state.attempts == 0
+                            ? PUBLISH_COALESCE_MILLIS
+                            : state.retryAtMs - System.currentTimeMillis();
+                    if (waitMs > 0L) {
+                        state.wait(waitMs);
+                    }
+                }
+                if (this.closed) {
+                    state.pendingSeq = 0L;
+                    resetAttemptState(state);
+                    state.running = false;
+                    this.publishStates.remove(channel, state);
+                    return 0L;
+                }
+                long seq = state.pendingSeq;
+                if (seq <= 0L) {
+                    continue;
+                }
+                state.pendingSeq = 0L;
+                state.terminal = false;
+                if (state.attemptedSeq != seq) {
+                    state.attemptedSeq = seq;
+                    state.attempts = 0;
+                    state.retryAtMs = 0L;
+                }
+                return seq;
+            }
+        }
+    }
+
+    private static void onPublishSuccess(PublishState state) {
+        synchronized (state) {
+            state.attempts = 0;
+            state.retryAtMs = 0L;
+            state.attemptedSeq = 0L;
+        }
+    }
+
+    private boolean canContinueAfterPublishFailure(String channel, PublishState state, long seq) {
+        synchronized (state) {
+            state.attempts++;
+            if (state.attempts >= PUBLISH_MAX_ATTEMPTS) {
+                if (state.pendingSeq > seq) {
+                    resetAttemptState(state);
+                    return true;
+                }
+                if (LogSampling.canAcquire("frame-wake-publish-exhausted")) {
+                    log.warn("frame wake publish abandoned channel={} seq={} attempts={} "
+                                    + "(wake is best-effort; archive reconcile is authoritative)",
+                            channel, seq, state.attempts);
+                }
+                state.pendingSeq = 0L;
+                resetAttemptState(state);
+                state.running = false;
+                this.publishStates.remove(channel, state);
+                return false;
+            }
+            if (state.pendingSeq > seq) {
+                resetAttemptState(state);
+                return true;
+            }
+            state.pendingSeq = seq;
+            long delayMs = state.attempts == 1
+                    ? PUBLISH_RETRY_FIRST_DELAY_MILLIS
+                    : PUBLISH_RETRY_SECOND_DELAY_MILLIS;
+            state.retryAtMs = System.currentTimeMillis() + delayMs;
+            return true;
+        }
+    }
+
+    private static void resetAttemptState(PublishState state) {
+        state.attempts = 0;
+        state.retryAtMs = 0L;
+        state.attemptedSeq = 0L;
+    }
+
+    boolean publishNow(String channel, long upperBoundSeq) {
         try {
             this.redis.convertAndSend(channel, Long.toString(upperBoundSeq));
+            return true;
         } catch (Exception ex) {
             if (LogSampling.canAcquire("frame-wake-publish")) {
                 log.warn("frame wake publish failed channel={} seq={} (wake is best-effort; archive reconcile is authoritative)",
                         channel, upperBoundSeq, ex);
             }
+            return false;
         }
     }
 

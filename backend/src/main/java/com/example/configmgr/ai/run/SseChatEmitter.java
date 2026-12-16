@@ -29,6 +29,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -201,8 +202,8 @@ import java.util.concurrent.locks.LockSupport;
  * <h2>F1：非驱动方 attach 连接的本地保活（2026-10-31）</h2>
  * 驱动在 A、客户端重挂到 B（非粘滞代理下任意实例都可 serve reattach）时，心跳<b>不落档、不发布唤醒</b>
  * ⇒ A 处于请求前压缩（L2 摘要单次最长 60s）、慢工具或上游静默时，B 的 attach 连接一帧都收不到，
- * 前端 40s 首帧 / 45s 帧间看门狗于是把正常轮次判死。<b>本实例不是该 run 驱动方</b>（{@link #beginDrive()}
- * 从未在本写出器上调用）时，本类为该写出器起<b>一个</b>本地保活节拍（共享单线程调度器，见
+ * 前端 40s 首帧 / 45s 帧间看门狗于是把正常轮次判死。<b>本实例不在该 run 的驱动区间内</b>（未 {@link #beginDrive()}
+ * 或已由同代次 {@link #endDrive(long)} 退出）时，本类为该写出器起<b>一个</b>本地保活节拍（共享单线程调度器，见
  * {@link AiSseDeliveryResource#attachKeepaliveScheduler()}），发无业务 {@code seq} 的 {@code heartbeat}：
  * 不入档、不取业务号、不写 {@code ai:beat}/{@code ai:activity}、不发唤醒 —— 归档、序号、有序交付
  * 与真实驱动路径全部不变。终帧投出（含回放/唤醒补到的终帧）、{@link #complete()}、最后一个订阅者
@@ -537,7 +538,52 @@ public class SseChatEmitter {
      */
     static final long ARCHIVE_RECONCILE_INTERVAL_MILLIS = 30_000L;
 
+    /**
+     * 订阅静默/首订失败/从未收到 wake 时使用的快速对账间隔；真实 wake 后恢复
+     * {@link #ARCHIVE_RECONCILE_INTERVAL_MILLIS}。
+     */
+    static final long FAST_WAKE_RECONCILE_INTERVAL_MILLIS = 5_000L;
+
+    /**
+     * 曾收到真实 wake 后的静默判定阈值。
+     */
+    static final long WAKE_SILENCE_THRESHOLD_MILLIS = 10_000L;
+
+    /**
+     * 强制重订的最小间隔；失败同样占用该窗口。
+     */
+    static final long WAKE_FORCE_RESUBSCRIBE_INTERVAL_MILLIS = 60_000L;
+
+    private static final long WAKE_SUBSCRIBE_RETRY_BASE_MILLIS = 5_000L;
+
+    private static final long WAKE_SUBSCRIBE_RETRY_MAX_MILLIS = 60_000L;
+
     private final AtomicLong nextArchiveReconcileAtMs = new AtomicLong(0L);
+
+    /**
+     * 首订失败后的连续失败次数与下一次允许重试时刻（5/10/20/40/60s 封顶；只在节拍重试里生效，
+     * 显式 attach/replay 的 ensure 不受此闸限制）。
+     */
+    private final AtomicInteger wakeSubscribeFailures = new AtomicInteger(0);
+
+    private final AtomicLong nextWakeSubscribeRetryAtMs = new AtomicLong(0L);
+
+    /**
+     * 最近一次真实 wake 回调到达时刻（只在 {@link #onWake} 更新）；0 = 从未收到 wake。
+     */
+    private final AtomicLong lastWakeReceivedAtMs = new AtomicLong(0L);
+
+    /**
+     * 上一次强制重订进入时刻（含失败）；0 = 从未强制重订。
+     */
+    private final AtomicLong lastForceResubscribeAtMs = new AtomicLong(0L);
+
+    private final AtomicBoolean wakeLivenessCheckInFlight = new AtomicBoolean(false);
+
+    /**
+     * 是否处于快速对账模式（5s）；由真实 wake 恢复为 30s。
+     */
+    private volatile boolean fastReconcile;
 
     /**
      * 对账在既有有界投递池中单飞，避免慢 Redis 读叠加。
@@ -545,7 +591,8 @@ public class SseChatEmitter {
     private final AtomicBoolean archiveReconcileInFlight = new AtomicBoolean(false);
 
     /**
-     * F1：<b>本实例驱动过这一轮</b>（{@link #beginDrive()} 在驱动入口置位）。
+     * F1：<b>本实例驱动过这一轮</b>（{@link #beginDrive()} 在驱动入口置位，同代次
+     * {@link #endDrive(long)} 在驱动退出复位；旧代次退出不得清新驱动）。
      *
      * <p>这是"本实例不是该 run 驱动方"的本地判据：只有驱动入口会调 {@code beginDrive}，
      * 纯 attach/重挂（跨实例落在非驱动方）不会。为真 ⇒ 不启动本地保活（真实驱动路径的
@@ -835,6 +882,19 @@ public class SseChatEmitter {
     }
 
     /**
+     * 当前各订阅者 replay 实时缓冲中的帧数合计（诊断/用例锚点）。
+     */
+    int replayLiveBufferedCount() {
+        synchronized (this.emitLock) {
+            int count = 0;
+            for (Subscription sub : this.subscribers) {
+                count += sub.replayLivePending.size();
+            }
+            return count;
+        }
+    }
+
+    /**
      * 挂一个订阅者（首轮响应 / reattach 重挂共用）。
      */
     public void attach(SseEmitter emitter) {
@@ -882,8 +942,8 @@ public class SseChatEmitter {
      * {@code ai:activity}、不发唤醒 —— 归档、序号、有序交付、真实驱动路径全部不变；</li>
      * <li><b>无 seq</b>：走既有 {@code heartbeat} 帧形态（独立 {@code heartbeatSeq}，帧类型集不变 16）；
      * 入队与业务帧共用 {@code emitLock}，因此"到达顺序 = 入队顺序"不变；</li>
-     * <li><b>仅非驱动方</b>：{@link #beginDrive()} 置 {@link #drivingHere}；驱动侧由
-     * {@code TurnKeepalive} 发真实心跳，不再叠加本地保活；</li>
+     * <li><b>仅非驱动方</b>：{@link #beginDrive()} 置 {@link #drivingHere}、同代次
+     * {@link #endDrive(long)} 复位；驱动侧由 {@code TurnKeepalive} 发真实心跳，不再叠加本地保活；</li>
      * <li><b>终态/退订即停</b>：终帧投出（{@link #terminalFrameSeen}）、{@link #complete()}、
      * 最后一个订阅者离开、或本实例转为驱动方，都取消唯一那个定时任务；</li>
      * <li><b>不泄漏</b>：共享调度器（Spring 管理的单线程）由所有写出器复用；每写出器最多<b>一个</b>
@@ -989,15 +1049,163 @@ public class SseChatEmitter {
                     return;
                 }
                 // liveSeq = 0 ⇒ 既有心跳扇出分支：不补齐、不推进游标、不发布唤醒。
-                fanOutToSubscribers(payload, 0L);
+                fanOutToSubscribers(payload, 0L, RunStore.HEARTBEAT_TYPE);
             }
         } finally {
             flushWakeSyncIfUnlocked();
         }
+        retryWakeSubscriptionIfDue();
+        checkWakeLivenessIfDue();
         reconcileArchiveIfDue();
         if (!isAttachKeepaliveNeeded()) {
             stopAttachKeepalive();
         }
+    }
+
+    /**
+     * 首订失败后按 5/10/20/40/60s 有界退避重试 {@link #ensureWakeSubscribed()}；显式 attach/replay
+     * 直接调用不受退避限制。首订失败永不进入强制重订。
+     */
+    private void retryWakeSubscriptionIfDue() {
+        if (this.wakeListener == null || this.wakeRegistered.get()) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        long next = this.nextWakeSubscribeRetryAtMs.get();
+        if (next > 0L && now < next) {
+            return;
+        }
+        ensureWakeSubscribed();
+    }
+
+    /**
+     * 节拍线程只取当前最小游标；归档末号、身份、快照与强制重订全部交给既有有界投递池单飞执行。
+     */
+    private void checkWakeLivenessIfDue() {
+        if (!isAttachKeepaliveNeeded()) {
+            return;
+        }
+        final long from;
+        synchronized (this.emitLock) {
+            from = minDeliveredSeq();
+        }
+        if (from < 0L) {
+            return;
+        }
+        final TenantUser identity = deliveryIdentity();
+        if (!this.wakeLivenessCheckInFlight.compareAndSet(false, true)) {
+            return;
+        }
+        try {
+            this.deliveryExecutor.execute(AiTrace.wrap(() -> {
+                AiTrace.bind(this.runId, null);
+                try {
+                    if (identity == null) {
+                        enterFastReconcile(System.currentTimeMillis());
+                        return;
+                    }
+                    try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
+                        checkWakeLiveness(from);
+                    }
+                } finally {
+                    this.wakeLivenessCheckInFlight.set(false);
+                }
+            }));
+        } catch (RejectedExecutionException ex) {
+            this.wakeLivenessCheckInFlight.set(false);
+            if (LogSampling.canAcquire("sse-wake-liveness-schedule")) {
+                log.warn("frame wake liveness check not scheduled runId={}", this.runId, ex);
+            }
+        }
+    }
+
+    /**
+     * 订阅静默/从未收到 wake/首订失败的识别：只有"已建立订阅 + 曾收到真实 wake + 有未读帧 +
+     * 10s 无 wake + 非 SUSPENDED/终态 + 60s 间隔"同时成立才触发一次 Task 1
+     * {@link FrameWakeListener#resubscribe(String, FrameWakeListener.WakeTarget)}。
+     */
+    private void checkWakeLiveness(long from) {
+        if (!isAttachKeepaliveNeeded() || from < 0L) {
+            return;
+        }
+        OptionalLong head = lastSeqIfKnownQuietly();
+        if (head == null || head.isEmpty() || head.getAsLong() <= from) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (!this.wakeRegistered.get()) {
+            enterFastReconcile(now);
+            return;
+        }
+        long lastWake = this.lastWakeReceivedAtMs.get();
+        if (lastWake <= 0L) {
+            enterFastReconcile(now);
+            return;
+        }
+        if (now - lastWake < WAKE_SILENCE_THRESHOLD_MILLIS) {
+            return;
+        }
+        enterFastReconcile(now);
+        TenantUser identity = deliveryIdentity();
+        if (identity == null || this.store == null) {
+            return;
+        }
+        RunSnapshot snapshot;
+        try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
+            snapshot = this.store.get(this.runId, identity.tenantId(), identity.userId());
+        } catch (RuntimeException ex) {
+            if (LogSampling.canAcquire("sse-wake-liveness-snapshot")) {
+                log.warn("frame wake liveness snapshot read failed runId={} (not forcing resubscribe)", this.runId, ex);
+            }
+            return;
+        }
+        if (snapshot == null) {
+            return;
+        }
+        String status = snapshot.getStatus();
+        if (RunSnapshot.SUSPENDED.equals(status) || RunSnapshot.isTerminal(status)) {
+            return;
+        }
+        long lastForce = this.lastForceResubscribeAtMs.get();
+        if (lastForce > 0L && now - lastForce < WAKE_FORCE_RESUBSCRIBE_INTERVAL_MILLIS) {
+            return;
+        }
+        forceWakeResubscribe(now, from, head.getAsLong());
+    }
+
+    private void forceWakeResubscribe(long now, long from, long head) {
+        TenantUser identity = deliveryIdentity();
+        if (identity == null) {
+            warnOnce(this.identityFailureWarned, "frame wake force skipped runId={} (identity unconfirmed)", this.runId);
+            return;
+        }
+        this.lastForceResubscribeAtMs.set(now);
+        enterFastReconcile(now);
+        boolean installed;
+        try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
+            installed = this.wakeListener != null
+                    && this.wakeListener.resubscribe(this.runId, this.wakeTarget);
+        } catch (Exception ex) {
+            warnOnce(this.wakeSubscriptionWarned, "frame wake force failed runId={}", this.runId, ex);
+            installed = false;
+        }
+        if (installed) {
+            log.warn("frame wake resubscribed after silence runId={} from={} head={} silentMs={}",
+                    this.runId, from, head, now - this.lastWakeReceivedAtMs.get());
+            return;
+        }
+        log.warn("frame wake force not installed runId={} from={} head={} "
+                + "(wakeRegistered kept true; 60s force gate + fast reconcile)", this.runId, from, head);
+    }
+
+    private void enterFastReconcile(long now) {
+        this.fastReconcile = true;
+        this.nextArchiveReconcileAtMs.accumulateAndGet(now + FAST_WAKE_RECONCILE_INTERVAL_MILLIS, Math::min);
+    }
+
+    private void leaveFastReconcile(long now) {
+        this.fastReconcile = false;
+        this.nextArchiveReconcileAtMs.set(now + ARCHIVE_RECONCILE_INTERVAL_MILLIS);
     }
 
     /**
@@ -1009,9 +1217,11 @@ public class SseChatEmitter {
             return;
         }
         long now = System.currentTimeMillis();
+        long interval = this.fastReconcile
+                ? FAST_WAKE_RECONCILE_INTERVAL_MILLIS
+                : ARCHIVE_RECONCILE_INTERVAL_MILLIS;
         long next = this.nextArchiveReconcileAtMs.get();
-        if (now < next || !this.nextArchiveReconcileAtMs.compareAndSet(next,
-                now + ARCHIVE_RECONCILE_INTERVAL_MILLIS)) {
+        if (now < next || !this.nextArchiveReconcileAtMs.compareAndSet(next, now + interval)) {
             return;
         }
         if (!this.archiveReconcileInFlight.compareAndSet(false, true)) {
@@ -1070,7 +1280,10 @@ public class SseChatEmitter {
                             continue;
                         }
                         if (sub.replayActive) {
-                            kickDrain(sub);
+                            bufferReplayLiveLocked(sub, seq, next.payload(), isTerminalFrameType(next.type()));
+                            if (!sub.closed) {
+                                kickDrain(sub);
+                            }
                             continue;
                         }
                         if (seq <= sub.wakeFloor) {
@@ -1234,6 +1447,12 @@ public class SseChatEmitter {
             // 会永久留在监听器里（桶不空 ⇒ 订阅永不释放，写出器也被 map 引用）。
             // 监听器按 target 精确匹配，<b>没登记过时是 no-op</b>（幂等），因此这里不需要 CAS。
             this.wakeRegistered.set(false);
+            this.wakeSubscribeFailures.set(0);
+            this.nextWakeSubscribeRetryAtMs.set(0L);
+            this.lastWakeReceivedAtMs.set(0L);
+            this.lastForceResubscribeAtMs.set(0L);
+            this.fastReconcile = false;
+            this.nextArchiveReconcileAtMs.set(0L);
             try {
                 listener.unregister(this.runId, this.wakeTarget);
             } catch (Exception ex) {
@@ -1269,6 +1488,7 @@ public class SseChatEmitter {
         if (identity == null) {
             // 身份不可确认 ⇒ 不登记（没有可判定的身份频道，调用方下一拍/重挂重试）。
             this.wakeRegistered.set(false);
+            recordWakeSubscribeFailure();
             warnOnce(this.identityFailureWarned, "frame wake subscribe skipped runId={} (identity unconfirmed, retry next tick)", this.runId);
             return;
         }
@@ -1283,7 +1503,26 @@ public class SseChatEmitter {
             // I-3：订阅没建立就把登记位回退 —— 否则该写出器在订阅者归零前永不再试，
             // 跨实例唤醒会整段静默缺席且没有任何观测面。
             this.wakeRegistered.set(false);
+            recordWakeSubscribeFailure();
+            return;
         }
+        this.wakeSubscribeFailures.set(0);
+        this.nextWakeSubscribeRetryAtMs.set(0L);
+    }
+
+    private void recordWakeSubscribeFailure() {
+        int failures = this.wakeSubscribeFailures.incrementAndGet();
+        long delay = wakeSubscribeRetryDelayMs(failures);
+        this.nextWakeSubscribeRetryAtMs.set(System.currentTimeMillis() + delay);
+        if (LogSampling.canAcquire("sse-wake-retry")) {
+            log.warn("frame wake subscribe failed runId={} failures={} retryDelayMs={} (bounded backoff)",
+                    this.runId, failures, delay);
+        }
+    }
+
+    static long wakeSubscribeRetryDelayMs(int failures) {
+        int shift = Math.min(Math.max(0, failures - 1), 4);
+        return Math.min(WAKE_SUBSCRIBE_RETRY_MAX_MILLIS, WAKE_SUBSCRIBE_RETRY_BASE_MILLIS << shift);
     }
 
     /**
@@ -1566,14 +1805,15 @@ public class SseChatEmitter {
      * {@link RedisFrameStore#appendAndAllocateSeq} 的同一条 Lua 在 fence 校验后原子判定归档末帧，
      * 同终帧幂等回执、异终帧冲突、终后普通帧拒写；RUNNING/SUSPENDED 或更大 epoch 均不得越过。
      */
-    public void beginDrive() {
+    public long beginDrive() {
         // F1：本实例成为这一轮的驱动方 ⇒ 真实心跳由 TurnKeepalive 发；停掉（并禁止再起）本地保活。
         // 同时复位终帧标记：同一 runId 会被续跑/重挂驱动多次，上一次驱动的 done/error 不代表本次。
         // 与离线终帧宽限的"复查+合成"同锁：driveGeneration 的变化对宽限任务是原子的。
+        final long token;
         synchronized (this.emitLock) {
             this.drivingHere.set(true);
             // 驱动代次自增：已排程的"离线终帧宽限"到点看到代次变化即放弃（重驱动进行中）。
-            this.driveGeneration.incrementAndGet();
+            token = this.driveGeneration.incrementAndGet();
             this.terminalFrameSeen.set(false);
         }
         stopAttachKeepalive();
@@ -1598,6 +1838,21 @@ public class SseChatEmitter {
         if (log.isDebugEnabled()) {
             log.debug("driver start runId={} archive floor={}", this.runId, floor);
         }
+        return token;
+    }
+
+    /**
+     * 驱动退出：仅当 {@code generation} 仍是当前驱动代次且本实例仍处于驱动态时复位驱动态并恢复
+     * 本地 attach 保活；旧代次的迟到退出不得清新驱动。不递增代次、不改终帧宽限相关状态。
+     */
+    public void endDrive(long generation) {
+        synchronized (this.emitLock) {
+            if (this.driveGeneration.get() != generation || !this.drivingHere.get()) {
+                return;
+            }
+            this.drivingHere.set(false);
+        }
+        syncAttachKeepalive();
     }
 
     /**
@@ -1747,7 +2002,10 @@ public class SseChatEmitter {
     private void finishDegradedReplay(Subscription sub, ReplayResult plan) {
         flushReplayPendingLocked(sub);
         sub.replayMorePages = false;
-        sub.replayActive = false;
+        refreshReplayActive(sub);
+        if (sub.closed) {
+            return;
+        }
         if (!plan.terminalFrame() && !sub.replayTerminalSeen) {
             Map<String, Object> error = frame("error");
             error.put("runId", this.runId);
@@ -2075,20 +2333,103 @@ public class SseChatEmitter {
     }
 
     /**
-     * 分页态的统一收敛：还有页可读、或暂存未入队完 ⇒ 回放仍在进行。
+     * 分页态的统一收敛：还有页可读、或暂存未入队完 ⇒ 回放仍在进行。回放刚结束（false）的同一把
+     * {@code emitLock} 内补发 replay 实时缓冲，之后才恢复实时直投。
      */
-    private static void refreshReplayActive(Subscription sub) {
+    private void refreshReplayActive(Subscription sub) {
         sub.replayActive = sub.replayMorePages || !sub.replayPending.isEmpty();
+        if (!sub.replayActive) {
+            flushReplayLiveLocked(sub);
+        }
     }
 
     /**
-     * 放弃分页回放（关闭/摘除/降级收口）：暂存与游标不再推进。
+     * 放弃分页回放（关闭/摘除/取消/降级收口）：暂存、实时缓冲与游标不再推进。
      */
     private static void abortReplayLocked(Subscription sub) {
+        int droppedLive = sub.replayLivePending.size();
+        if (droppedLive > 0) {
+            sub.replayLivePending.clear();
+            sub.liveQueued.updateAndGet(current -> Math.max(0, current - droppedLive));
+        }
         sub.replayPending.clear();
         sub.replayMorePages = false;
         sub.replayActive = false;
         sub.replayTerminalSeen = false;
+    }
+
+    private static boolean isTerminalFrameType(String frameType) {
+        return "done".equals(frameType) || "error".equals(frameType);
+    }
+
+    private static boolean isReplayLiveBufferedLocked(Subscription sub, long seq) {
+        for (ReplayLiveFrame buffered : sub.replayLivePending) {
+            if (buffered.seq() == seq) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * replay 期间业务帧的独立有界缓冲（调用方持 {@code emitLock}）。先按 {@code wakeFloor} 与
+     * 已缓冲 seq 去重，再做容量检查：重复帧不占容量、不重复计数；唯一帧计入既有 {@code liveQueued}
+     * 实时总量（只 +1），补发移入队列时不再重复计数。
+     */
+    private void bufferReplayLiveLocked(Subscription sub, long seq, String payload, boolean terminal) {
+        if (sub.closed || seq <= 0L) {
+            return;
+        }
+        if (seq <= sub.wakeFloor || isReplayLiveBufferedLocked(sub, seq)) {
+            return;
+        }
+        if (sub.liveQueued.get() >= this.queueCapacity) {
+            evict(sub, "replay live buffer overflow (capacity " + this.queueCapacity + ")");
+            return;
+        }
+        sub.liveQueued.incrementAndGet();
+        sub.replayLivePending.addLast(new ReplayLiveFrame(seq, payload, terminal));
+    }
+
+    /**
+     * 回放结束后的有序补发（调用方持 {@code emitLock}）：按 seq 升序、再次按 {@code wakeFloor} 去重，
+     * 移入既有 FIFO 队列（liveQueued 已在缓冲时计数，不再递增）；终帧补发后置终态收尾位，
+     * 缓冲溢出或已关闭时显式摘除。
+     */
+    private void flushReplayLiveLocked(Subscription sub) {
+        if (sub.replayLivePending.isEmpty()) {
+            return;
+        }
+        List<ReplayLiveFrame> frames = new ArrayList<>(sub.replayLivePending);
+        sub.replayLivePending.clear();
+        frames.sort(Comparator.comparingLong(ReplayLiveFrame::seq));
+        long lastSeq = -1L;
+        boolean enqueued = false;
+        for (ReplayLiveFrame frame : frames) {
+            if (sub.closed) {
+                return;
+            }
+            if (frame.seq() <= sub.wakeFloor || frame.seq() == lastSeq) {
+                liveDequeued(sub);
+                continue;
+            }
+            if (sub.liveQueued.get() > this.queueCapacity) {
+                evict(sub, "replay live flush overflow (capacity " + this.queueCapacity + ")");
+                return;
+            }
+            sub.queue.add(new QueuedFrame(frame.payload(), true));
+            sub.wakeFloor = Math.max(sub.wakeFloor, frame.seq());
+            lastSeq = frame.seq();
+            enqueued = true;
+            if (frame.terminal()) {
+                sub.replayTerminalSeen = true;
+                sub.terminating = true;
+                this.terminalFrameSeen.set(true);
+            }
+        }
+        if (enqueued) {
+            kickDrain(sub);
+        }
     }
 
     /**
@@ -4971,7 +5312,7 @@ public class SseChatEmitter {
         } else if (this.subscribers.isEmpty() || this.terminating.get()) {
             wakeSeq = archived.liveSeq();
         } else {
-            wakeSeq = fanOutToSubscribers(archived.payloadBytes(), archived.liveSeq());
+            wakeSeq = fanOutToSubscribers(archived.payloadBytes(), archived.liveSeq(), frameType);
         }
         if (archived.terminalSettled()) {
             completeSubscribersDeliveredThrough(archived.liveSeq());
@@ -5255,7 +5596,7 @@ public class SseChatEmitter {
      * <p>从 {@link #isFrameArchivedInternal} 拆出来只为让"锁内"与"锁外发布"的边界在源码上可见：
      * 入队必须与取号/落档同锁（FIFO 与 seq 同序），PUBLISH 不必。
      */
-    private long fanOutToSubscribers(byte[] payloadBytes, long liveSeq) {
+    private long fanOutToSubscribers(byte[] payloadBytes, long liveSeq, String frameType) {
         final String payload = org.apache.commons.codec.binary.StringUtils.newStringUtf8(payloadBytes);
         // <b>交付前补齐更低号</b>：原子分配保证"归档序 == 分配序"，
         // 但<b>不</b>保证唤醒先到 —— 实例 A 归档 1、实例 B 归档 2；若 B 直接把 2 投给订阅者，
@@ -5282,10 +5623,12 @@ public class SseChatEmitter {
                 continue;
             }
             if (sub.replayActive) {
-                // P1-06：该订阅者还在分页回放 —— 本帧已在归档里，回放通道会按序补到；
-                // 此刻直接入队会让更大的号排到尚未入队的回放帧之前（seq 乱序）。
-                // 只保证回放继续推进（kickDrain 幂等，已持权时 no-op）。
-                kickDrain(sub);
+                // 回放中的实时业务帧进入订阅私有有界缓冲，回放读到底后按 seq 升序补发；
+                // 直接入队会让更大的号排到尚未入队的回放帧之前（seq 乱序）。
+                bufferReplayLiveLocked(sub, liveSeq, payload, isTerminalFrameType(frameType));
+                if (!sub.closed) {
+                    kickDrain(sub);
+                }
                 continue;
             }
             if (liveSeq <= sub.wakeFloor) {
@@ -5502,6 +5845,9 @@ public class SseChatEmitter {
         if (!this.runId.equals(runId)) {
             return;
         }
+        long now = System.currentTimeMillis();
+        this.lastWakeReceivedAtMs.set(now);
+        leaveFastReconcile(now);
         // 唤醒回调跑在 Redis 订阅线程上，没有请求身份：按本写出器的本轮身份建立作用域
         // （补帧读归档/入队与出帧同一身份口径）。
         // 身份不可确认 ⇒ 本拍不读归档：下一次唤醒或客户端重挂会补上。
@@ -5546,7 +5892,10 @@ public class SseChatEmitter {
                     continue;
                 }
                 if (sub.replayActive) {
-                    kickDrain(sub);
+                    bufferReplayLiveLocked(sub, seq, next.payload(), isTerminalFrameType(next.type()));
+                    if (!sub.closed) {
+                        kickDrain(sub);
+                    }
                     continue;
                 }
                 if (seq <= sub.wakeFloor) {
@@ -6512,6 +6861,9 @@ public class SseChatEmitter {
     private record ReplayFrame(Map<String, Object> frame, String rawJson) {
     }
 
+    private record ReplayLiveFrame(long seq, String payload, boolean terminal) {
+    }
+
     /**
      * T3-1：一个订阅者的投递上下文 —— emitter + 帧队列 + CAS drain 独占标志。
      *
@@ -6622,6 +6974,12 @@ public class SseChatEmitter {
         long replayCursor;
 
         final ArrayDeque<ReplayFrame> replayPending = new ArrayDeque<>();
+
+        /**
+         * 回放期间的实时业务帧缓冲（guarded by emitLock）：按 seq 升序补发、按 wakeFloor 与缓冲内
+         * seq 去重；容量复用 queueCapacity，唯一帧计入 liveQueued 实时总量。
+         */
+        final ArrayDeque<ReplayLiveFrame> replayLivePending = new ArrayDeque<>();
 
         /**
          * {@code ?lastSeq}（孤儿过滤口径），随订阅固定；null = 全量回放。

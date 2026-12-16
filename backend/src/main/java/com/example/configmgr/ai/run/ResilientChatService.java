@@ -512,7 +512,7 @@ public class ResilientChatService {
     // ── 首轮：ChatClient + 记忆 Advisor 路径 ────────────────────────────────
 
     public void chat(String runId, AiChatRequest request, SseChatEmitter out) {
-        out.beginDrive();
+        long driveToken = out.beginDrive();
         AiTrace.bind(runId, request.sessionId());
         TurnKeepalive keepalive = null;
         DriveOwnership ownership = DriveOwnership.none();
@@ -538,7 +538,11 @@ public class ResilientChatService {
             }
             driveFirstTurn(runId, out, setup, execution, keepalive);
         } finally {
-            finishTurn(runId, keepalive, ownership, registered);
+            try {
+                finishTurn(runId, keepalive, ownership, registered);
+            } finally {
+                out.endDrive(driveToken);
+            }
         }
     }
 
@@ -787,9 +791,7 @@ public class ResilientChatService {
                              SseChatEmitter out) {
         // 驱动入口：记一次归档下界。同一 runId 会被续跑/重挂驱动多次，
         // 上一次驱动留下的 error 不属于本次 —— 失败出口只认 seq 大于下界的终帧。
-        if (out != null) {
-            out.beginDrive();
-        }
+        long driveToken = out != null ? out.beginDrive() : -1L;
         long turnStartedAtMs = System.currentTimeMillis();
         // 日志链路：续跑落在挂起池线程上（ResumeService 提交），入口重绑锚点
         AiTrace.bind(runId, sessionId);
@@ -803,10 +805,16 @@ public class ResilientChatService {
             }
         } finally {
             try {
-                AiTrace.clear();
-            } catch (RuntimeException ex) {
-                if (LogSampling.canAcquire("resume-outer-trace-clear")) {
-                    log.warn("resumed turn trace cleanup failed runId={}", runId, ex);
+                try {
+                    AiTrace.clear();
+                } catch (RuntimeException ex) {
+                    if (LogSampling.canAcquire("resume-outer-trace-clear")) {
+                        log.warn("resumed turn trace cleanup failed runId={}", runId, ex);
+                    }
+                }
+            } finally {
+                if (out != null) {
+                    out.endDrive(driveToken);
                 }
             }
         }

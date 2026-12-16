@@ -11,6 +11,7 @@ import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -112,7 +113,13 @@ public class FrameWakeListener {
         /**
          * 订阅已建立：后来者直接加入。
          */
-        SUBSCRIBED
+        SUBSCRIBED,
+
+        /**
+         * 强制重建订阅进行中：旧句柄已摘下并在锁外关闭，替换句柄尚未安装完成。
+         * 期间 ensure/resubscribe 返回 false，且 isRegistered 不确认已订阅。
+         */
+        RESUBSCRIBING
 
     }
 
@@ -129,17 +136,27 @@ public class FrameWakeListener {
         private final String runId;
 
         /**
-         * 本次订阅的代次（本实例内单调递增，仅用于日志/诊断）。
+         * 本次订阅的代次（本实例内单调递增；强制重建时递增以判定迟到回调）。
          */
-        private final long generation;
+        private long generation;
 
         /**
          * 本次订阅的精确句柄（guarded by 外层监听器的锁）。
          *
-         * <p>{@code SUBSCRIBING} 期间为 null；订阅成功后与 {@link #state} 一起置位。
+         * <p>{@code SUBSCRIBING}/{@code RESUBSCRIBING} 期间为 null；订阅成功后与 {@link #state} 一起置位。
          * 桶被摘掉时由最后一个离开者取出并在锁外 close —— 只摘这一条监听器。
          */
         private FrameWakeBus.Subscription subscription;
+
+        /**
+         * 强制重建标记（与 {@code RESUBSCRIBING} 状态同步；guarded by 外层监听器的锁）。
+         */
+        private boolean resubscribing;
+
+        /**
+         * 安装操作在途标记（guarded by 外层监听器的锁）：区分首次订阅在途与失败后可重试的既有桶。
+         */
+        private boolean installing;
 
         /**
          * 桶内目标（guarded by 外层监听器的锁）。
@@ -179,7 +196,7 @@ public class FrameWakeListener {
      * 分桶键：恒为 {@code <tenantId>:<userId>:<runId>}。
      *
      * <p>身份缺失不是"旧命名空间"而是配置/调用错误：没有身份就拼不出可判定的归属，
-     * 不得退回裸 {@code runId}（那会与身份桶形成两套唤醒面）。{@link #register} 在调用本方法前
+     * 不得退回裸 {@code runId}（那会与身份桶形成两套唤醒面）。{@link #isRegistered} 在调用本方法前
      * 已拒绝 null 身份。
      */
     static String keyOf(TenantUser identity, String runId) {
@@ -197,13 +214,14 @@ public class FrameWakeListener {
      *
      * <p><b>本方法绝不阻塞调用方</b>（调用方可能是 Redis 订阅连接的分发线程：唤醒回调 →
      * {@code SseChatEmitter.applyWakeSync} → 这里；在那条线程上等待会把<b>所有频道</b>的投递一起拖住）。
-     * 三种结局：
+     * 结局：
      * <ul>
      * <li>桶已订阅 ⇒ 加入桶并返回 true；</li>
-     * <li>桶正在建订阅 ⇒ 目标<b>照样加入桶</b>（订阅成功后它与发起方一样收到唤醒），
-     *     但此刻不能宣称"已订阅"，返回 <b>false（未确认）</b>；调用方下一次 attach/出帧时会再登记，
-     *     那时若已订阅就得到 true；</li>
-     * <li>订阅失败 ⇒ <b>按桶完整回滚</b>（含在途期间加入的目标），失败方留在表里会让后来者
+     * <li>桶正在建订阅/重建或安装在途 ⇒ 目标<b>照样加入桶</b>（订阅成功后它与发起方一样收到唤醒），
+     *     但此刻不能宣称"已订阅"且不安装第二句柄，返回 <b>false（未确认）</b>；</li>
+     * <li>既有非 live 桶且无安装在途（失败清理后的 SUBSCRIBING 或句柄丢失）⇒ 进入单飞安装路径，
+     *     安装成功返回 true；失败清理并保留目标/待补投上界后返回 false；</li>
+     * <li>首次订阅失败 ⇒ <b>按桶完整回滚</b>（含在途期间加入的目标），失败方留在表里会让后来者
      *     被当成"已有订阅"。</li>
      * </ul>
      *
@@ -212,7 +230,8 @@ public class FrameWakeListener {
      * 没有身份 ⇒ <b>不登记</b>（没有可判定的桶/频道，调用方下一拍重试），绝不退回裸 runId。
      *
      * @return true = 订阅已生效且本目标已在桶里（<b>已确认</b>）；false = <b>未确认</b>（目标已保留、
-     * 订阅尚未建立）、订阅失败（整桶已回滚）或身份缺失（未登记）。三种情形调用方都可安全重试
+     * 订阅尚未建立或安装/重建在途）、安装失败（既有桶保留待重试或首次桶已回滚）或身份缺失（未登记）。
+     * 各情形调用方都可安全重试
      */
     public boolean isRegistered(String runId, WakeTarget target) {
         TenantUser identity = RequestContextUtils.currentOrNull();
@@ -222,83 +241,266 @@ public class FrameWakeListener {
         }
         String key = keyOf(identity, runId);
         Bucket bucket;
+        long generation;
+        FrameWakeBus.Subscription oldSubscription = null;
+        boolean initial;
         synchronized (this) {
             Bucket current = this.buckets.get(key);
             if (current != null) {
                 if (current.targets.add(target)) {
                     this.registrations.put(target, new Registration(identity, runId, key));
                 }
-                if (current.state == State.SUBSCRIBED) {
+                if (isLiveSubscribed(current)) {
                     current.confirmed.add(target);
                     return true;
                 }
-                // SUBSCRIBING：目标已保留（订阅成功后照样收到唤醒），但订阅尚未确认 ⇒ 如实回 false
-                return false;
+                if (current.state == State.RESUBSCRIBING || current.resubscribing || current.installing) {
+                    // 重建中或安装仍在途：目标已保留，但不得安装第二句柄
+                    return false;
+                }
+                bucket = current;
+                oldSubscription = bucket.subscription;
+                bucket.subscription = null;
+                bucket.state = State.RESUBSCRIBING;
+                bucket.resubscribing = true;
+                bucket.installing = true;
+                bucket.generation = ++this.generationSeq;
+                generation = bucket.generation;
+                initial = false;
+            } else {
+                generation = ++this.generationSeq;
+                bucket = new Bucket(identity, runId, generation, State.SUBSCRIBING);
+                bucket.installing = true;
+                this.buckets.put(key, bucket);
+                bucket.targets.add(target);
+                this.registrations.put(target, new Registration(identity, runId, key));
+                initial = true;
             }
-            bucket = new Bucket(identity, runId, ++this.generationSeq, State.SUBSCRIBING);
-            this.buckets.put(key, bucket);
-            bucket.targets.add(target);
-            this.registrations.put(target, new Registration(identity, runId, key));
         }
-        return installSubscription(key, bucket, target, runId, identity);
+        if (initial) {
+            return isInitialInstalled(key, bucket, target, runId, identity, generation);
+        }
+        return isReplacementInstalled(key, bucket, runId, bucket.identity, generation, oldSubscription, target);
     }
 
-    private boolean installSubscription(String key, Bucket bucket, WakeTarget target, String runId, TenantUser identity) {
+    /**
+     * 强制重建订阅：仅在目标已登记时生效，旧句柄先在锁外关闭，再安装唯一替换句柄。
+     *
+     * <p>并发 {@code ensure}/{@code resubscribe} 看到 {@code RESUBSCRIBING} 时返回 false 且不安装第二句柄；
+     * 失败时保留目标与待补投上界，清理句柄与重建标记，等待调用方按既有有界退避再次重试。
+     */
+    public boolean resubscribe(String runId, WakeTarget target) {
+        Registration registration;
+        Bucket bucket;
+        FrameWakeBus.Subscription oldSubscription;
+        long generation;
+        synchronized (this) {
+            registration = this.registrations.get(target);
+            if (registration == null || !Objects.equals(registration.runId(), runId)) {
+                return false;
+            }
+            bucket = this.buckets.get(registration.key());
+            if (bucket == null || !bucket.targets.contains(target)
+                    || bucket.state == State.RESUBSCRIBING || bucket.resubscribing) {
+                return false;
+            }
+            oldSubscription = bucket.subscription;
+            bucket.subscription = null;
+            bucket.state = State.RESUBSCRIBING;
+            bucket.resubscribing = true;
+            bucket.installing = true;
+            bucket.generation = ++this.generationSeq;
+            generation = bucket.generation;
+        }
+        return isReplacementInstalled(registration.key(), bucket, runId, registration.identity(), generation,
+                oldSubscription, target);
+    }
+
+    private boolean isInitialInstalled(String key, Bucket bucket, WakeTarget target, String runId, TenantUser identity,
+                                       long generation) {
         FrameWakeBus.Subscription subscription;
         try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
-            // 订阅在<b>该桶身份</b>下执行：RedisFrameWakeBus 用线程身份拼频道名。
-            // 句柄捕获本次安装的监听器：退订按对象摘，迟到的 close 碰不到继任订阅。
-            subscription = this.bus.subscribeHandle(runId, bucket.generation,
-                    upper -> dispatch(key, runId, upper));
+            subscription = this.bus.subscribeHandle(runId, generation,
+                    upper -> onSubscriptionWake(key, runId, identity, generation, upper));
         } catch (Exception ex) {
             log.warn("frame wake subscribe failed runId={} identity={}", runId, identity, ex);
             subscription = null;
         } catch (Throwable error) {
-            // Error（如容器级 OOM/断言）也必须先把桶撤掉再抛出：否则该 key 永远停在"订阅在途"，
-            // 后续登记只能拿到"未确认"、这条 run 的唤醒再也建不起来。
-            rollback(key, bucket, runId, identity);
+            rollbackInitial(key, bucket, runId, identity, generation);
             throw error;
         }
         if (subscription == null) {
-            // 订阅没建立 ⇒ 整桶回滚（含在途期间加入的目标），下一次 attach/close 会重新走一遍
-            rollback(key, bucket, runId, identity);
+            rollbackInitial(key, bucket, runId, identity, generation);
             return false;
         }
         boolean keep;
+        boolean flushPending;
         synchronized (this) {
-            // 发起方在订阅在途期间可能已注销：那就没有任何"已确认"的持有者，这次订阅必须撤掉，
-            // 不能靠"未确认的客人"把订阅养着（客人拿到的是 false，会自行重试）。
-            keep = bucket.targets.contains(target);
-            if (keep) {
+            boolean sameWave = this.buckets.get(key) == bucket && bucket.generation == generation
+                    && bucket.state == State.SUBSCRIBING && !bucket.resubscribing;
+            if (sameWave && bucket.targets.contains(target)) {
                 bucket.state = State.SUBSCRIBED;
+                bucket.resubscribing = false;
+                bucket.installing = false;
                 bucket.subscription = subscription;
                 bucket.confirmed.add(target);
+                keep = true;
+                flushPending = bucket.pendingWakeUpper > 0L;
             } else {
-                dropBucket(key, bucket);
+                keep = false;
+                flushPending = false;
+                if (sameWave) {
+                    dropBucket(key, bucket);
+                }
             }
         }
         if (!keep) {
-            // 补偿退订按句柄：只摘本次安装的监听器，继任桶（另一句柄）不受影响
             closeSubscription(subscription, runId, identity);
             return false;
         }
         if (log.isDebugEnabled()) {
-            log.debug("frame wake subscription established runId={} identity={} generation={}", runId, identity, bucket.generation);
+            log.debug("frame wake subscription established runId={} identity={} generation={}", runId, identity, generation);
+        }
+        if (flushPending) {
+            dispatch(key, runId, 0L);
         }
         return true;
     }
 
-    /**
-     * 订阅失败后的<b>按桶完整回滚</b>：桶内所有目标一起撤（目标集、登记句柄、桶）。
-     *
-     * <p>为什么不是"只撤发起方"：这次订阅没建立，桶里任何目标都不算已订阅；把它们留在表里
-     * 既永远等不到退订，又会让后来的登记看到"桶非空 ⇒ 已有订阅"而误记已订阅。
-     */
-    private void rollback(String key, Bucket bucket, String runId, TenantUser identity) {
-        synchronized (this) {
-            dropBucket(key, bucket);
+    private boolean isReplacementInstalled(String key, Bucket bucket, String runId, TenantUser identity,
+                                           long generation, FrameWakeBus.Subscription oldSubscription,
+                                           WakeTarget confirmedTarget) {
+        boolean installed = false;
+        try {
+            if (oldSubscription != null) {
+                closeSubscription(oldSubscription, runId, identity);
+            }
+            installed = isReplacementHandleInstalled(key, bucket, runId, identity, generation, confirmedTarget);
+            return installed;
+        } finally {
+            if (!installed) {
+                failReplacement(key, bucket, runId, identity, generation);
+            }
         }
-        log.warn("frame wake subscription setup failed runId={} identity={} (bucket rolled back; next attach retries)", runId, identity);
+    }
+
+    private boolean isReplacementHandleInstalled(String key, Bucket bucket, String runId, TenantUser identity,
+                                                 long generation, WakeTarget confirmedTarget) {
+        FrameWakeBus.Subscription subscription;
+        try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
+            subscription = this.bus.subscribeHandle(runId, generation,
+                    upper -> onSubscriptionWake(key, runId, identity, generation, upper));
+        } catch (Exception ex) {
+            log.warn("frame wake resubscribe failed runId={} identity={}", runId, identity, ex);
+            return false;
+        }
+        if (subscription == null) {
+            return false;
+        }
+        boolean keep;
+        boolean flushPending;
+        synchronized (this) {
+            keep = this.buckets.get(key) == bucket && bucket.generation == generation
+                    && bucket.state == State.RESUBSCRIBING && bucket.resubscribing
+                    && !bucket.targets.isEmpty();
+            if (keep) {
+                bucket.subscription = subscription;
+                bucket.state = State.SUBSCRIBED;
+                bucket.resubscribing = false;
+                bucket.installing = false;
+                if (confirmedTarget != null && bucket.targets.contains(confirmedTarget)) {
+                    bucket.confirmed.add(confirmedTarget);
+                }
+                if (bucket.confirmed.isEmpty()) {
+                    bucket.confirmed.add(bucket.targets.iterator().next());
+                }
+                flushPending = bucket.pendingWakeUpper > 0L;
+            } else {
+                flushPending = false;
+                if (this.buckets.get(key) == bucket && bucket.generation == generation
+                        && bucket.state == State.RESUBSCRIBING && bucket.targets.isEmpty()) {
+                    bucket.installing = false;
+                    dropBucket(key, bucket);
+                }
+            }
+        }
+        if (!keep) {
+            closeSubscription(subscription, runId, identity);
+            return false;
+        }
+        logResubscriptionEstablished(runId, identity, generation);
+        if (flushPending) {
+            dispatch(key, runId, 0L);
+        }
+        return true;
+    }
+
+    private void logResubscriptionEstablished(String runId, TenantUser identity, long generation) {
+        if (log.isDebugEnabled()) {
+            log.debug("frame wake resubscription established runId={} identity={} generation={}",
+                    runId, identity, generation);
+        }
+    }
+
+    private void rollbackInitial(String key, Bucket bucket, String runId, TenantUser identity, long generation) {
+        boolean dropped = false;
+        synchronized (this) {
+            if (this.buckets.get(key) == bucket && bucket.generation == generation
+                    && bucket.state == State.SUBSCRIBING && !bucket.resubscribing) {
+                dropBucket(key, bucket);
+                dropped = true;
+            }
+        }
+        if (dropped) {
+            log.warn("frame wake subscription setup failed runId={} identity={} (bucket rolled back; next attach retries)",
+                    runId, identity);
+        }
+    }
+
+    private void failReplacement(String key, Bucket bucket, String runId, TenantUser identity, long generation) {
+        boolean retained = false;
+        synchronized (this) {
+            if (this.buckets.get(key) == bucket && bucket.generation == generation
+                    && bucket.state == State.RESUBSCRIBING) {
+                bucket.subscription = null;
+                bucket.resubscribing = false;
+                bucket.installing = false;
+                bucket.state = State.SUBSCRIBING;
+                if (bucket.targets.isEmpty()) {
+                    dropBucket(key, bucket);
+                } else {
+                    retained = true;
+                }
+            }
+        }
+        if (retained) {
+            log.warn("frame wake resubscription failed runId={} identity={} (targets retained for caller retry)",
+                    runId, identity);
+        }
+    }
+
+    private static boolean isLiveSubscribed(Bucket bucket) {
+        return bucket.state == State.SUBSCRIBED && !bucket.resubscribing && bucket.subscription != null;
+    }
+
+    /**
+     * 回调先合并上界，再按身份 + 代次判定是否允许直接投递；迟到回调不直接投递但上界保留供后续补查。
+     */
+    private void onSubscriptionWake(String key, String runId, TenantUser identity, long generation, long upperBoundSeq) {
+        Bucket bucket;
+        synchronized (this) {
+            bucket = this.buckets.get(key);
+            if (bucket == null) {
+                return;
+            }
+            bucket.pendingWakeUpper = Math.max(bucket.pendingWakeUpper, upperBoundSeq);
+            if (!identity.equals(bucket.identity) || bucket.generation != generation
+                    || !isLiveSubscribed(bucket) || bucket.targets.isEmpty() || bucket.wakeDispatching) {
+                return;
+            }
+            bucket.wakeDispatching = true;
+        }
+        drainWake(key, runId, bucket);
     }
 
     /**
@@ -341,7 +543,7 @@ public class FrameWakeListener {
                 return;
             }
             bucket.confirmed.remove(target);
-            boolean subscribed = bucket.state == State.SUBSCRIBED;
+            boolean subscribed = isLiveSubscribed(bucket);
             if (bucket.targets.isEmpty()) {
                 // 立刻摘桶 ⇒ 继任者可以马上建新桶订阅（不等旧退订完成）；
                 // 旧退订只摘自己的句柄，晚到也碰不到继任的监听器。
@@ -391,7 +593,7 @@ public class FrameWakeListener {
     public synchronized int subscribedRuns() {
         int subscribed = 0;
         for (Bucket bucket : this.buckets.values()) {
-            if (bucket.state == State.SUBSCRIBED) {
+            if (isLiveSubscribed(bucket)) {
                 subscribed++;
             }
         }
@@ -425,6 +627,10 @@ public class FrameWakeListener {
             }
             bucket.wakeDispatching = true;
         }
+        drainWake(key, runId, bucket);
+    }
+
+    private void drainWake(String key, String runId, Bucket bucket) {
         while (true) {
             List<WakeTarget> snapshot;
             long upper;

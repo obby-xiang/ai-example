@@ -424,6 +424,97 @@
           "reason": "两级独立审查 APPROVED：DeepSeek 整批独立审查通过，K3.1 Pro agent-g3korwtc 整批审查通过（前一轮 agent-abkqk4oc 4 项返修已关闭）。真实证据：后端聚焦测试 96/96、MigrationSetGuardTest 与 AiFeedbackSchemaRemovalTest 8/8、mvn -DskipTests package BUILD SUCCESS；前端 ai-approved-fixes/ai-form-unsubmitted-draft/recovery-terminal-panel/ai-tenant-identity-headers 24/24、parts-render 聚焦 6/6、edit-copy-only 7/7，typecheck/lint/build 通过。边界：全量 Vitest 416 failed / 1879 passed / 39 errors 不宣称通过，全量后端测试、Playwright/E2E、真实 PostgreSQL、真实 Redis/Cluster、多实例及浏览器动态恢复/最终回归均 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:07a71ee72275a7c45d3fa0e085e5ac658c02f3854c5c5285b89e9f46b7ef35df",
+      "status": "reviewed",
+      "reason": "本批按批准方案 docs/superpowers/plans/2026-12-16-sse-delivery-reliability.md 完成 SSE 唤醒订阅与回放投递可靠性修复，并经独立 DeepSeek 审查和 K3.1 Pro（agent-0cijrfqa、agent-4uhhetl3 scoped 修复批准）审查。逐 hunk 核对最终暂存：RedisFrameWakeBus 新增每频道每波最多 3 次（50/150ms）发布重试并只保留最新上界；FrameWakeListener 新增 RESUBSCRIBING/installing 单飞替换生命周期、resubscribe 与迟到回调上界合并补投；SseChatEmitter 新增同代次 beginDrive/endDrive 退出、首订 5/10/20/40/60s 有界退避、10s 静默/60s 强制重订闸门、fast reconcile、后台 checkWakeLiveness 身份作用域修复及 replay 实时帧独立有界缓冲与锁内升序 flush；ResilientChatService 两处驱动入口 finally 调用 endDrive。未改 fix2/ResumeNotify/恢复事实源/SSE 帧协议，未新增 Redis 键/TTL/线程池/拓扑分支。IDEA Reformat Code 仅应用于后端 4 个生产 Java 文件，结果仅 RedisFrameWakeBus.java:303 续行缩进归一；最终暂存状态 mvn -DskipTests compile BUILD SUCCESS。真实证据：新增/修改测试覆盖 Task1+Task2 及门禁身份修复用例，16 类批量 green-wake-identity-16class.log 为 69 tests、0 failures、0 errors、BUILD SUCCESS；修复后 package BUILD SUCCESS，jar sha256=705e606d16d126603340adff26290c65d00c990e5cff4c568024e9ad0a54582e；真实拓扑门禁 <WORKSPACE>/_sse-delivery-cluster-final/REPORT.md 全部强制场景 PASS（首订失败自动恢复、publish 失败重试、非驱动静默强订且 B2 identity/tail-probe WARN=0、双实例 live/replay 替换、终帧在飞替换、浏览器刷新与终态不复活、suspend/cancel、可控无效 key 真实 error 终态、wake 上界与 final-audit 独立审计）。边界如实保留：真实集群为 Memurai 8.2.0 三主 Redis 兼容实现，非官方 Redis 且无副本故障切换覆盖；256 帧队列容量下的长积压主动断连由客户端 lastSeq 重连恢复；浏览器刷新双 HTTP reattach 为既有前端观察，未用于放宽后端 wake 订阅 maxActive=1 断言；终帧在飞窗口用测试代理 hold-done 1500ms 构造；全量后端/前端套件、官方 Redis 7/副本、E2E 未运行（NOT_RUN），既有 209 tests/6 failures/1 error 与 Resilient 47 tests/7 failures/8 errors 基线失败未隐瞒。",
+      "reviewedAt": "2026-12-16T14:29:34+08:00",
+      "reviewer": "agent-398 / DeepSeek/deepseek-flash（提交执行者；经独立 DeepSeek 审查与 K3.1 Pro agent-0cijrfqa/agent-4uhhetl3 审查 APPROVED）",
+      "specChanges": [
+        {
+          "change": "wake 发布重试与强制订阅恢复：RedisFrameWakeBus 每频道每波最多 3 次发布，失败后按 50ms/150ms 有界等待且仅当失败 seq 仍是最新时重试；FrameWakeListener 新增 RESUBSCRIBING/installing 状态、resubscribe API、唯一替换句柄安装及迟到回调上界先合并后按身份+代次决定直投，失败保留目标与 pendingWakeUpper 可重试。",
+          "reason": "单次 Redis 发布抖动、订阅句柄丢失或强制重建竞态会导致唤醒整段静默或有丢上界/双句柄风险；通知仍需有界、幂等且不改变归档为最终事实源。",
+          "impact": "唤醒仅是提示，PUBLISH 频道名/载荷上界文本/10ms 合并语义不变；新增仅内存重试状态与单飞订阅状态机，不新增 Redis 键、TTL、执行器或 SSE 帧类型；失败/并发期间至多一个有效订阅句柄。"
+        },
+        {
+          "change": "驱动同代次退出：beginDrive() 返回当前 driveGeneration 令牌，endDrive(long generation) 仅在代次与驱动态匹配时复位 drivingHere 并恢复非驱动本地保活；ResilientChatService.chat 与 driveResumed 用 finally 配对调用 endDrive。",
+          "reason": "驱动正常/异常退出后 drivingHere 永久为 true 会抑制曾驱动实例的保活与对账，且迟到旧代次退出不得清除新驱动。",
+          "impact": "终态宽限仍按 driveGeneration 变化放弃，endDrive 不递增代次、不改 terminalFrameSeen；驱动期间心跳仍由 TurnKeepalive 发送，旧代次退出不清新驱动；无协议/存储变化。"
+        },
+        {
+          "change": "静默强制重订与后台身份作用域：SseChatEmitter 首订失败按 5/10/20/40/60s 封顶退避自动重试；仅已建立订阅且曾真实收 wake、有未读帧、10s 静默、60s 间隔、非 SUSPENDED/终态时调用 resubscribe；未收到 wake/首订失败只切 5s 快速对账；checkWakeLivenessIfDue 在提交 deliveryExecutor 前捕获身份，后台任务在 RunIdentityScope 内执行归档尾探测、快照读取与强订，身份缺失 fail-closed 仅快速对账。",
+          "reason": "首订失败需无需新 attach 自动恢复，订阅静默丢失需有界强制重订；旧实现后台无线程身份导致真实 RedisFrameStore 尾探测抛 IllegalStateException、liveness 提前退出并刷 WARN。",
+          "impact": "SUSPENDED/终态不强制重订，真实 wake 恢复 30s 对账；不新增线程/执行器/Redis 键；强订调用 Task 1 resubscribe，失败保持 wakeRegistered 并按 60s 闸门重试；真实拓扑 B2 identity/tail-probe WARN=0。"
+        },
+        {
+          "change": "replay 实时帧独立有界缓冲：Subscription 新增 replayLivePending(seq,payload,terminal)，三条 replayActive 路径先按 wakeFloor 与已缓冲 seq 去重再按 queueCapacity 计 liveQueued；回放结束或降级收口在 emitLock 内按 seq 升序去重补发后才恢复直投，close/abort 清空缓冲并归还计数。",
+          "reason": "回放分页结束前到达的实时业务帧原先被静默丢弃，直接入队又会造成 seq 乱序或重复计数；需要在不改单 FIFO 语义下保证升序、精确容量和显式溢出。",
+          "impact": "回放实时缓冲按 seq 升序、重复不占容量、溢出显式 evict/close、终帧缓冲只收尾一次；分页/孤儿过滤/心跳/终态宽限/降级 typed error/SSE 协议帧类型与字段保持不变。"
+        },
+        {
+          "change": "新增批准实施方案文档 docs/superpowers/plans/2026-12-16-sse-delivery-reliability.md，固化 Task1→2→3 顺序、文件边界、接口语义与真实拓扑门禁要求。",
+          "reason": "方案须随本批变更同批入库，明确不改变 fix2/ResumeNotify/恢复事实源/SSE 协议以及真实 Redis Cluster 多实例提交前门禁。",
+          "impact": "仅新增计划文档，不改变运行时契约；实施与验证以该计划为范围基线，实际实现与测试/门禁报告对应。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/FrameWakeListener.java",
+          "status": "checked",
+          "reason": "逐 hunk 审查：新增 Objects 导入；State.RESUBSCRIBING、可递增 generation、resubscribing/installing 字段；isRegistered 对 live 订阅确认、对在途桶返回 false 不双装、对既有非 live 桶走单飞替换安装；新增 resubscribe 与 isInitialInstalled/isReplacementInstalled/isReplacementHandleInstalled，旧句柄锁外关闭、成功后补投 pendingWakeUpper、失败由 finally failReplacement 清理并保留目标/上界、空目标摘桶关闭替换句柄；onSubscriptionWake 先合并上界再按身份+代次+live 判定直投；unregister/subscribedRuns 改用 isLiveSubscribed；drainWake 拆分保持单飞/max 合流/异常隔离；logResubscriptionEstablished 以 isDebugEnabled 包裹。未改频道命名/身份作用域/事实源。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RedisFrameWakeBus.java",
+          "status": "checked",
+          "reason": "逐 hunk 审查：PublishState 仅新增内存字段 attempts/retryAtMs/attemptedSeq；常量最大 3 次、50ms/150ms 退避；drainPublish 改调 nextPublishSeq/publishNow(boolean)/canContinueAfterPublishFailure，等待后复查 closed 并及时清理状态；最新 pendingSeq 胜出、成功/失败/新波次重置逻辑完整；publishNow 返回 boolean 并保留采样 WARN 与频道载荷文本。新增状态不持久化、不新增 key/executor。IDEA Reformat 仅 303 行续行缩进归一，语义未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "逐 hunk 审查：chat 捕获 out.beginDrive() token 并在 finally 的内层 finally 调用 out.endDrive(driveToken)，保留 finishTurn 异常传播；driveResumed 空安全获取 token，在既有 finally 内嵌 finally 中即使 AiTrace.clear() 抛异常也调用 endDrive，保持原异常日志与采样。未触碰其他恢复/通知/工具/转录逻辑。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java",
+          "status": "checked",
+          "reason": "逐 hunk 审查：新增快/慢对账间隔、静默/强订间隔、首订退避常量与对应原子字段/诊断口 replayLiveBufferedCount；attach beat 顺序接入 retryWakeSubscriptionIfDue/checkWakeLivenessIfDue/reconcile；checkWakeLivenessIfDue 提交前捕获 identity，后台任务若 null 仅 enterFastReconcile，否则包裹 RunIdentityScope 执行完整 checkWakeLiveness；首订失败记录 5/10/20/40/60s 退避，lastWake/force 时间与闸门完整，SUSPENDED/终态/从未 wake/未注册均不 force；onWake 更新 lastWake 并恢复 30s 对账，unregister 清理新字段；beginDrive 返回锁内代次 token，endDrive 同代次复位并 syncAttachKeepalive；三条 replayActive 分支统一 bufferReplayLiveLocked（去重先于容量，唯一帧计 liveQueued），refreshReplayActive/finishDegradedReplay 在锁内 flush 并保留 typed error 顺序，abort/close 清缓冲归还计数；fanOutToSubscribers 增 frameType 参数；新增 ReplayLiveFrame 与 replayLivePending。SSE 帧形态/序号/replay 分页/终态宽限/心跳语义未改。"
+        },
+        {
+          "path": "docs/superpowers/plans/2026-12-16-sse-delivery-reliability.md",
+          "status": "checked",
+          "reason": "逐 hunk 审查（新增 99 行）：仅新增批准的 SSE Delivery Reliability 计划文档，记录任务分片、接口语义、全局约束（BASE/main、不得改 fix2/ResumeNotify/恢复事实源/协议）、审查重点与真实 Redis Cluster 多实例门禁步骤；无代码逻辑、无运行时配置或密钥/路径泄漏。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "未新增或升级任何依赖；仅使用 JDK 既有 ArrayDeque/ArrayList/Comparator/Objects 与项目既有的 Redis/执行器/日志/身份作用域组件，不引入公共工具库或替代组件。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "新增/重命名布尔方法均采用 is/can 前缀（isInitialInstalled/isReplacementInstalled/isReplacementHandleInstalled/isLiveSubscribed/canContinueAfterPublishFailure）；使用 JDK 21 既有 API 与显式花括号；无 Tab，UTF-8；四个后端生产文件经 IDEA Reformat Code 格式化，仅 RedisFrameWakeBus.java:303 续行缩进归一，最终 staged compile 通过。测试代码不套用本域格式门禁。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "失败/异常均在 WARN 及以上带 runId/channel/seq/generation/attempts 等上下文记录并保留 Throwable；resubscribe 关闭旧句柄/安装的 Error 由 finally failReplacement 清理后原样上抛；发布等待后复查 closed；resubscription debug 日志以 isDebugEnabled 包裹；未吞异常、未用限流掩盖持续失败或未知结局；原有采样与 fail-closed 口径保留。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批为后端 SSE 唤醒/驱动/回放可靠性修复及实施计划文档，不改变任何用户可见文案、按钮、卡片、表单或 ToC 交互；唤醒与重订对用户静默，不新增技术话术或确认步骤。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "保持唤醒仅作提示、归档/reconcile/lastSeq 为最终事实源；沿用现有 ai:wake 身份频道与上界文本载荷，不新增 Redis 键/TTL/线程池/帧类型/拓扑判断；每频道重试有界且最新上界胜出；每桶单飞替换至多一个有效句柄，pendingWakeUpper 合并先于代次直投判定；driveGeneration 同代次 gate 防迟到退出清状态；replay 实时缓冲与 tailConfirmed 合并/flush 同处 emitLock 有序去重、容量复用 queueCapacity、溢出显式摘除并可由客户端 lastSeq 重连补齐；真实 Memurai 三主集群与双实例滚动门禁验证无丢重乱序、终态不复活、B2 identity WARN=0。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "未修改 SSE 帧 JSON 编解码、UTF-8 解码、切片/截断或 grapheme 处理；replay 缓冲保存原始 payload 字符串并按 seq 排序后原样入队，未改动帧字节内容或协议字段；新增 Comparator 仅比较 long seq。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "独立 DeepSeek 审查与 K3.1 Pro（agent-0cijrfqa、agent-4uhhetl3）审查 APPROVED；新增/修改测试覆盖 publish 重试 5 项、FrameWakeListener 18 项、WakeRecovery 6 项、Drive 3 项、ReplayLiveBuffer 7 项，16 类批量 green-wake-identity-16class.log 为 69 tests/0 failures/0 errors/BUILD SUCCESS；修复后 package BUILD SUCCESS（jar sha256=705e...），IDEA 格式化后 compile BUILD SUCCESS。真实门禁报告 <WORKSPACE>/_sse-delivery-cluster-final/REPORT.md 经 final-audit.json 独立审计全部 9 项强制场景 PASS（首订/publish/非驱动静默强订+B2 WARN=0/双实例 rolling/终帧在飞替换/刷新不复活/suspend-cancel/无效 key error/wake 上界）。边界未隐瞒：真实集群为 Memurai 8.2.0 Redis 兼容三主无副本，非官方 Redis 且未覆盖副本故障切换；256 帧队列背压主动断连后客户端 lastSeq 重连恢复（原始裸连接尝试亦记录）；HTTP 刷新双 reattach 为既有前端行为且未放宽后端 wake 订阅断言；Run3 用代理 hold-done 1500ms 构造终帧在飞窗口；全量后端/前端套件、Playwright/E2E、官方 Redis/副本 NOT_RUN；既有 209 tests/6 failures/1 error 与 Resilient 47 tests/7 failures/8 errors 基线失败如实保留。"
+        }
+      }
     }
   ]
 }
