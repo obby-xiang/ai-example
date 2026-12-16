@@ -509,7 +509,7 @@ export function compareCompactionEvents(
  * <li>插入后重排 `seg`（渲染 key 稳定）；不调用投影（事件不参与正文/工具派生）。</li>
  * </ul>
  */
-export function insertCompactionEvent(message: ChatMessage, event: CompactionEventPlacement): boolean {
+export function isCompactionEventInserted(message: ChatMessage, event: CompactionEventPlacement): boolean {
   if (message.parts.some((part) => part.kind === 'event' && part.eventId === event.eventId)) {
     return false
   }

@@ -8,8 +8,8 @@
  *   blockquote/em/strong/del/a/hr/br/img；span 仅 class="hljs-*"（tip 气泡/箭头按标记类整条放行）、
  *   code 仅 class="language-*"（+hljs）；
  *   figure/figcaption/button（代码块图容器，button 仅 type="button"）、div 仅表格双区 wrapper
- *   （R-165 S5a：md-table-wrap / md-table-hd / md-table-bd 三区 + 问题1 偏差修正批 aj04：
- *   md-table-hdscroll / md-table-gutter 两格，见 RENDER_MARKER_CLASSES）；
+ *   （R-165 S5a：md-table-wrap / md-table-hd / md-table-bd 三区 + md-table-hdscroll /
+ *   md-table-gutter 两格，见 RENDER_MARKER_CLASSES）；
  *   svg/path/rect/polyline 仅复制图标钮的自绘图标（R-165 S5a，属性收窄为几何集合）；
  *   mermaid 输出 SVG 走独立 SVG profile 净化。属性仅 a.href
  *   （DOMPurify 默认协议过滤）/class/src/alt 与图标几何集合；禁 style / on* 事件 / iframe / script / 表单控件。
@@ -21,7 +21,7 @@
  *   每帧只重新净化新增块（DOMPurify 是瓶颈，md.parse ≈ 1.2ms/4k）；前缀 / 新增块各自独立过同一套白名单；
  *   `data-fence-key` 按前缀围栏数续号保证全局唯一；原生 HTML 跨块 / 引用式链接定义 / 结构变化退回全文渲染；
  *   流式结束整篇重渲一次。
- * - **流式代码块防抖口径（问题1 偏差修正批 aj14d 落地：立即渲染 + 75ms 防抖 + 块级稳定 key）**：
+ * - **流式代码块防抖口径（立即渲染 + 75ms 防抖 + 块级稳定 key）**：
  *   ① **未闭合 fence 立即渲染**（纯文本、不高亮、不折叠）—— 防抖目标是「高亮闪烁」而非「结构出现」，
  *      让未闭合块延后出现只会让流式观感变空；
  *   ② **75ms 防抖**：同一正文块（`blockKey`）在窗口内的连续增量合并为一次重绘（`renderMarkdown`
@@ -191,9 +191,8 @@ export function isExternalHref(href: string): boolean {
 
 /** 表格双区三区标记类（R-165 S5a，渲染层 wrapTables 生成）——hook 只认这三个标记类，
  *  div 上随行的 Tailwind 工具类同 div 保留（表格版式全在工具类里，不能被净化剥掉）。
- *  问题1 偏差修正批（aj04）：表头行由「单容器 + pr-[6px] 补偿条」改为
- *  「flex 行 = 可横滚表头区（md-table-hdscroll）+ 6px gutter 占位格（md-table-gutter）」
- *  ⇒ 两个新格同样必须是标记类，否则其工具类会被 hook 剥掉（版式塌）。 */
+ *  表头行采用「flex 行 = 可横滚表头区（md-table-hdscroll）+ 6px gutter 占位格（md-table-gutter）」
+ *  ⇒ 两格同样必须是标记类，否则其工具类会被 hook 剥掉（版式塌）。 */
 const TABLE_DIV_CLASSES = new Set([
   'md-table-wrap',
   'md-table-hd',
@@ -539,7 +538,7 @@ export interface MarkdownRender {
   degradeNotice: string | null
 }
 
-/* ---------- 问题1 偏差修正批 aj14d ②：流式块重绘防抖（75ms 合并一次） ---------- */
+/* ---------- 流式块重绘防抖（75ms 合并一次） ---------- */
 
 /** 防抖窗口（ms）：同一正文块的连续增量在窗口内合并为一次重绘（≈14 次/秒上限）。 */
 export const STREAM_DEBOUNCE_MS = 75
@@ -605,13 +604,13 @@ export const COPY_ICON_SVGS =
  *  v7 走 config plugin 的 addBase，本仓禁改 tailwind.config.js ⇒ 改任意变体类写在模板/渲染层类串里。 */
 export const SCROLLBAR_CLASS = '[&::-webkit-scrollbar]:w-[6px] [&::-webkit-scrollbar]:h-[6px] [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-[#1f2328]/30 [&::-webkit-scrollbar-thumb:hover]:bg-[#1f2328]/50 [&::-webkit-scrollbar-track]:bg-transparent'
 
-/** 表格双区（R-165 S5a 双区骨架 → 问题1 偏差修正批 aj04 改 v7.8 终裁右栏）：表头区不滚
+/** 表格双区（R-165 S5a 双区骨架）：表头区不滚
  *  （programmatic scrollLeft 由 JS 同步）+ 表体区**长表格族**限高内滚（6px 圆角滚动条只贴表体右缘）。
  *  表体限高用双约束 `min(480px,60vh)` —— 长表格族给高一档，矮窗口按视口收紧。
  *  两表同 `w-full table-fixed`（等分列宽 ⇒ 两表逐列对齐，`table-fixed` 的适用边界见 v7.6 口径登记：
  *  宽表/内容驱动列宽需 JS 列宽同步，本场景不做）。
  *
- *  aj04 改后（v7.8 终裁）：表头行 = `flex` 行 = [可横滚表头区 `md-table-hdscroll`] + [6px gutter 占位格]。
+ *  表头行 = `flex` 行 = [可横滚表头区 `md-table-hdscroll`] + [6px gutter 占位格]。
  *  原 v7.6 口径用 `pr-[6px]` 让表头内容给滚动条让位 —— 那 6px 是**内边距**：没有单元格边界、
  *  不参与表头行边框绘制 ⇒ 窄表档下表头底边止步于内容盒右缘，右端 6px 只剩底色（实机 =「一截断了头的
  *  竖条挂在表头右端」）。改成**真实占位格**后，表头下边框由这一格补齐（背景与表头同色、下边框对齐），
@@ -622,7 +621,7 @@ const TABLE_WRAP_CLASS = 'md-table-wrap mb-3.5 w-full overflow-hidden rounded-[8
 const TABLE_HD_CLASS = 'md-table-hd flex bg-[#f6f7f9]'
 /** 表头区（可程序化 scrollLeft 的容器，仍 `overflow-hidden`）：`flex-1 min-w-0` 吃掉除 gutter 外的全宽。 */
 const TABLE_HD_SCROLL_CLASS = 'md-table-hdscroll flex-1 min-w-0 overflow-hidden'
-/** gutter 占位格（demo aj04 改后样张类名逐字 + 本仓 preflight 关闭所需的两条复位：
+/** gutter 占位格（本仓 preflight 关闭所需的两条复位：
  *  `border-0` 归零其余三边、`border-solid` 给 `border-b` 补边框样式 —— demo 靠 preflight 的
  *  全局 `border-style: solid`，本仓 `corePlugins.preflight=false`，缺它则下边框恒 none/不可见）。 */
 const TABLE_GUTTER_CLASS = 'md-table-gutter flex-none w-[6px] bg-[#f6f7f9] border-0 border-b border-solid border-[#e3e6ea]'
@@ -692,8 +691,8 @@ function wrapFenceFigures(html: string): string {
  * 边界（终裁给定）：行数在渲染期不可知 ⇒ 一律套双区结构；表体不超 320px 时无滚动条、
  *  gutter 格与 `[scrollbar-gutter:stable]` 同步抵消 ⇒ 与单区形态视觉一致（列宽不跳动）。
  *
- *  问题1 偏差修正批 aj04：表头行改「flex 行 = 表头区 + gutter 占位格」（v7.8 终裁右栏），
- *  不再是「单容器 + `pr-[6px]` 补偿条」。
+ *  表头行采用「flex 行 = 表头区 + gutter 占位格」，
+ *  而非「单容器 + `pr-[6px]` 补偿条」。
  */
 function wrapTables(html: string): string {
   return html.replace(/<table>([\s\S]*?)<\/table>/g, (_m, inner: string) => {
@@ -714,7 +713,7 @@ function wrapTables(html: string): string {
 }
 
 /**
- * 问题1 偏差修正批 aj14d ③：围栏块稳定身份 —— 每个围栏按「**块序号（出现序）+ 语言**」生成
+ * 围栏块稳定身份 —— 每个围栏按「**块序号（出现序）+ 语言**」生成
  * `data-fence-key="f{n}-{lang}"`，序号在一次渲染内由 fence 规则自增（= 围栏 token 的出现序，
  * 与产物文档序恒等；缩进/引用块里的围栏同样计入，不靠源码行扫描猜）。
  * 流式未闭合阶段与闭合之后同一块的序号/语言都不变（语言取 token 的 info 首词 —— 尾块被剥

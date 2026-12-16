@@ -2752,7 +2752,7 @@ function hydrateMermaidIfNeeded(messageId: string, mermaid: MermaidSlotRef[]): v
 }
 
 /**
- * 问题1 偏差修正批 aj14d ②：流式块防抖的「落地」信号 —— 75ms 窗口内被合并掉的增量由
+ * 流式块防抖的「落地」信号 —— 75ms 窗口内被合并掉的增量由
  * `setStreamFlushHandler` 回调（静默满窗后触发）bump 本计数，令 markdownHtml 重入一次真渲染。
  * 只有流式块把本计数并进「最后一帧」槽的命中判据（历史块不受本计数搅动）。
  */

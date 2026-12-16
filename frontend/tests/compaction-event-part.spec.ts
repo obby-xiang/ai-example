@@ -3,7 +3,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import type { ChatMessage, ToolPart } from '@/types/ai'
-import { deriveCopyText, deriveProjections, insertCompactionEvent } from '@/utils/parts'
+import { deriveCopyText, deriveProjections, isCompactionEventInserted } from '@/utils/parts'
 import { groupParts } from '@/utils/blocks'
 
 function makeMessage(): ChatMessage {
@@ -33,11 +33,11 @@ function makeMessage(): ChatMessage {
   }
 }
 
-describe('B3 insertCompactionEvent', () => {
+describe('B3 isCompactionEventInserted', () => {
   it('插到锚点工具卡之后，且不参与正文/工具投影/复制', () => {
     const message = makeMessage()
 
-    expect(insertCompactionEvent(message, { eventId: 'run-a:c1', anchorToolCallId: 'c-1', atMs: 10 })).toBe(true)
+    expect(isCompactionEventInserted(message, { eventId: 'run-a:c1', anchorToolCallId: 'c-1', atMs: 10 })).toBe(true)
     expect(message.parts.map((part) => part.kind)).toEqual(['text', 'tool', 'event', 'text'])
     expect(message.parts[2]).toMatchObject({ kind: 'event', eventType: 'compaction', eventId: 'run-a:c1' })
 
@@ -50,8 +50,8 @@ describe('B3 insertCompactionEvent', () => {
   it('无锚点插到 assistant 开头，同轮多事件保持顺序', () => {
     const message = makeMessage()
 
-    insertCompactionEvent(message, { eventId: 'run-a:c1', atMs: 10 })
-    insertCompactionEvent(message, { eventId: 'run-a:c2', atMs: 20 })
+    isCompactionEventInserted(message, { eventId: 'run-a:c1', atMs: 10 })
+    isCompactionEventInserted(message, { eventId: 'run-a:c2', atMs: 20 })
 
     expect(message.parts.map((part) => part.kind)).toEqual(['event', 'event', 'text', 'tool', 'text'])
     expect(message.parts.slice(0, 2).map((part) => part.kind === 'event' ? part.eventId : null))
@@ -60,16 +60,16 @@ describe('B3 insertCompactionEvent', () => {
 
   it('同一 eventId 不重复插入（实时/重挂/镜像/历史共用）', () => {
     const message = makeMessage()
-    insertCompactionEvent(message, { eventId: 'run-a:c1', anchorToolCallId: 'c-1' })
+    isCompactionEventInserted(message, { eventId: 'run-a:c1', anchorToolCallId: 'c-1' })
     const before = message.parts.length
 
-    expect(insertCompactionEvent(message, { eventId: 'run-a:c1', anchorToolCallId: 'c-1' })).toBe(false)
+    expect(isCompactionEventInserted(message, { eventId: 'run-a:c1', anchorToolCallId: 'c-1' })).toBe(false)
     expect(message.parts).toHaveLength(before)
   })
 
   it('groupParts 产出独立 event 块（不并入 activity/text）', () => {
     const message = makeMessage()
-    insertCompactionEvent(message, { eventId: 'run-a:c1', anchorToolCallId: 'c-1' })
+    isCompactionEventInserted(message, { eventId: 'run-a:c1', anchorToolCallId: 'c-1' })
 
     const blocks = groupParts(message.parts, message.id)
 

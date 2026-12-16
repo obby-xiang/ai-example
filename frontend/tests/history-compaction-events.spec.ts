@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import type { ChatMessage, ToolPart } from '@/types/ai'
 import { useAiStore } from '@/stores/ai'
-import { insertCompactionEvent } from '@/utils/parts'
+import { isCompactionEventInserted } from '@/utils/parts'
 import { mirrorStorageKey } from '@/utils/ai-identity'
 import { installIdentityFixture } from './ai-identity-fixture'
 
@@ -84,8 +84,8 @@ describe('B3 压缩事件恢复', () => {
     const live = assistant()
     live.id = 'a-2'
     store.messages.push(live)
-    insertCompactionEvent(live, { eventId: 'run-a:c10', atMs: 20 })
-    insertCompactionEvent(live, { eventId: 'run-a:c2', atMs: 20 })
+    isCompactionEventInserted(live, { eventId: 'run-a:c10', atMs: 20 })
+    isCompactionEventInserted(live, { eventId: 'run-a:c2', atMs: 20 })
     expect(eventParts(live)).toEqual(['run-a:c2', 'run-a:c10'])
   })
 

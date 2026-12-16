@@ -475,6 +475,31 @@
         "unicode-stream-parsing": { "status": "checked", "reason": "逐 hunk 复核未修改字素/代理对截断、UTF-8 编码、流解析或帧结构；前端改动仅为比较形式、大括号、IsNil/head 与注释清理，不涉及字符处理语义。" },
         "verification-review": { "status": "checked", "reason": "已逐文件逐 hunk 复核当前暂存 37 个生产/配置文件（files 全部覆盖，files 数量 37）；IDEA Reformat 13 个后端文件 ok 且无 diff；后端 after-backend-compile2.log 实际编译 380 源文件 BUILD SUCCESS，commit-backend-compile.log 复核 up to date/BUILD SUCCESS；commit-backend-checkstyle.log 0 violations；after-backend-tests2.log 8 类 70 tests 全通过；前端 commit-frontend-build.log 构建成功；after-object-is-full.log 415 failed/1884 passed（2299 tests）/39 errors 与基线 415 条失败集合双向差集为空，严格协议用例全绿；git diff --check 为 0；独立 DeepSeek agent-1667 与 K3.1 Pro agent-1886 均 APPROVE；未运行真实服务/Redis/E2E/模型、完整后端全量 surefire、PMD 或 IDEA Inspect Code，既有 415 失败不写成通过。" }
       }
+    },
+    {
+      "fingerprint": "sha256:7ae90ca8c90ff3532bf60a88eea3f94f5353f0ac77c9bcfc6591de0def1a159a",
+      "status": "reviewed",
+      "reason": "Task 7 前端最终收尾提交门禁：当前仅暂存 6 个前端 src 生产文件、2 个必要同步测试文件（按 v4 排除出指纹与 files）与同批规范记录；不夹带 12 个既有 frontend dirty 测试、未跟踪 strict-boolean-protocol.spec.ts、计划文档、构建产物，也不纳入另一批未提交后端修改。逐文件逐 hunk 复核：SpreadGrid.vue、markdown.ts、tool-summaries.ts、AiPanel.vue 仅清理测试过程与偏差修正批/改后样张/终裁等历史注释，保留当前设计约束；stores/ai.ts 与 utils/parts.ts 仅将 clearRecoveryGapSource/mergeMirrorTextPart/insertCompactionEvent 改名为 isRecoveryGapSourceCleared/isMirrorTextPartMerged/isCompactionEventInserted，并同步 import、注释引用、调用与 2 个测试文件的导入/调用/describe 标题；三函数函数体、副作用顺序、返回值结果语义、调用分支与组件/JSON/API 契约未变，测试断言未放宽；允许保留的 != null 15 行与可选三态/Record 缺键严格比较未动。功能逻辑变化清单为无功能逻辑变化。按约定未对前端执行 IDEA Reformat，未改后端代码。验证证据：final-cleanup-commit-targeted.log 6 文件/33 项全部通过；final-cleanup-commit-build.log 实际 vue-tsc --noEmit 与 vite build 成功（BUILD:0，built in 32.18s）；final-cleanup-full.log 415 failed/1884 passed（2299 tests）/39 errors 与 baseline-frontend-full.log 415 条失败集合双向差集为空；git diff --check 为 0。独立 DeepSeek agent-1664 与 K3.1 Pro agent-1886 均 APPROVE。未运行真实服务/浏览器/E2E/Redis/模型、后端测试/编译/Checkstyle、PMD 或 IDEA Inspect；既有 415 条前端失败未写成通过。",
+      "reviewedAt": "2026-12-17T04:19:40+08:00",
+      "reviewer": "agent-370 / DeepSeek/deepseek-flash（提交门禁执行者；独立 DeepSeek 审查 agent-1664 APPROVE，独立 K3.1 Pro 终审 agent-1886 APPROVE）",
+      "specChanges": [],
+      "files": [
+        { "path": "frontend/src/components/AiPanel/AiPanel.vue", "status": "checked", "reason": "逐 hunk 复核仅删除注释“问题1 偏差修正批 aj14d ②：”前缀，保留流式块防抖落地信号与 75ms 计数说明；无代码逻辑改动。" },
+        { "path": "frontend/src/components/SpreadGrid.vue", "status": "checked", "reason": "逐 hunk 复核仅注释删除“11b 的 E2E-T02/T03 就是这样红的”测试过程句，保留 getValue/getArray 读回 null 与旧实例 getRowCount 抛错的当前约束；无代码改动。" },
+        { "path": "frontend/src/stores/ai.ts", "status": "checked", "reason": "逐 hunk 复核仅将 clearRecoveryGapSource 改名为 isRecoveryGapSourceCleared、mergeMirrorTextPart 改名为 isMirrorTextPartMerged，并同步函数定义、注释与两处/三处调用；函数体、副作用顺序、条件与返回语义未改。" },
+        { "path": "frontend/src/utils/markdown.ts", "status": "checked", "reason": "逐 hunk 复核仅注释清理 aj04/aj14d/改后样张/终裁等施工前缀，保留表格三区两格标记类、RENDER_MARKER_CLASSES、preflight 复位理由、75ms 防抖、块级稳定 key 与围栏稳定身份等当前依据；无代码改动。" },
+        { "path": "frontend/src/utils/parts.ts", "status": "checked", "reason": "逐 hunk 复核仅将导出函数 insertCompactionEvent 改名为 isCompactionEventInserted 并同步签名行；去重、锚点定位、排序、splice 与 seg 重排及返回值未改。" },
+        { "path": "frontend/src/utils/tool-summaries.ts", "status": "checked", "reason": "逐 hunk 复核仅将注释“问题1 偏差修正批项 3（工具卡头重名）”改为“工具卡头重名约束”，保留中文名与摘要前缀剥离规则；无代码逻辑改动。" }
+      ],
+      "domains": {
+        "dependency-reuse": { "status": "checked", "reason": "逐 hunk 复核未新增或升级依赖，未引入新公共库；仅清理注释与改名既有内部函数并同步调用，未改变 lodash/工具调用写法。" },
+        "java-api-style": { "status": "checked", "reason": "逐 hunk 复核三个返回 boolean 的写函数改用 is 前缀并准确描述本次结果（isRecoveryGapSourceCleared/isMirrorTextPartMerged/isCompactionEventInserted），同步导入、调用与测试；!= null 15 行、可选三态与 Record 缺键比较均保持原样；前端按约定未使用 IDEA Reformat。" },
+        "logging-exception-safety": { "status": "checked", "reason": "逐 hunk 复核未修改日志级别、console 调用、catch 分支、Throwable 或异常出口；仅注释与标识符改名，不影响错误可观测性或异常语义。" },
+        "toc-interaction": { "status": "checked", "reason": "逐 hunk 复核未改用户可见文案、页面交互、组件事件或错误卡输出；注释清理与内部标识符改名不改变界面行为。" },
+        "protocol-redis-concurrency": { "status": "checked", "reason": "逐 hunk 复核未改 REST/SSE 协议、JSON 字段、工具 schema、错误码、Redis/状态机或并发逻辑；isCompactionEventInserted 仅在 utils/parts.ts 导出并被 store 与测试导入，无外部协议或序列化契约影响。" },
+        "unicode-stream-parsing": { "status": "checked", "reason": "逐 hunk 复核未修改字素/代理对截断、UTF-8 编码、流解析或帧结构；仅注释文本与内部函数名变化，不改变字符处理语义。" },
+        "verification-review": { "status": "checked", "reason": "已逐文件逐 hunk 复核当前暂存 6 个生产文件（files 全部覆盖；2 个测试文件按 v4 排除）；前端定向 final-cleanup-commit-targeted.log 6 文件 33 项通过；实际构建 final-cleanup-commit-build.log BUILD:0（vue-tsc + vite built in 32.18s）；最终全量 final-cleanup-full.log 415 failed/1884 passed（2299 tests）/39 errors 与基线 415 条失败集合双向差集为空；git diff --check 为 0；DeepSeek agent-1664 与 K3.1 Pro agent-1886 均 APPROVE；未运行真实服务/浏览器/E2E/Redis/模型、后端测试/编译/Checkstyle、PMD 或 IDEA Inspect，既有 415 失败不写成通过。" }
+      }
     }
   ]
 }

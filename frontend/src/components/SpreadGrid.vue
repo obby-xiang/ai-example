@@ -603,7 +603,7 @@ function getSheetAdapter(): SheetAdapter {
  *
  * <p>`fromJSON()`（载入 xlsx / 模板 JSON）会**重建工作表集**：旧实例被引擎丢弃，内部引用置空。
  * 此后对旧实例的 `getRowCount()` 抛 `TypeError: Cannot read properties of null`，
- * `getValue/getArray` 读回 `null` —— 11b 的 E2E-T02/T03 就是这样红的。
+ * `getValue/getArray` 读回 `null`。
  */
 function isLiveSheet(sheet: SpreadWorksheet): boolean {
   const instance = workbook.value

@@ -82,7 +82,7 @@ import {
     deriveProjections,
     findToolPart,
     historyToolCallStatus,
-    insertCompactionEvent,
+    isCompactionEventInserted,
     isSystemRejectPhantom,
     jobIdOfToolResult,
     markApplied,
@@ -369,7 +369,7 @@ function applyExistingCompactionEvent(
         }
     }
     canRemoveCompactionEventPart(existing, event.eventId)
-    insertCompactionEvent(anchored, {
+    isCompactionEventInserted(anchored, {
         eventId: event.eventId,
         anchorToolCallId: event.anchorToolCallId,
         atMs: toSafeEpochMs(event.atMs) ?? undefined
@@ -3281,7 +3281,7 @@ function copyRecoveryGapSources(source: ChatMessage, target: ChatMessage): void 
     }
 }
 
-function clearRecoveryGapSource(message: ChatMessage, reason: AiRecoveryGapReason): boolean {
+function isRecoveryGapSourceCleared(message: ChatMessage, reason: AiRecoveryGapReason): boolean {
     const sources = recoveryGapSources.get(message)
     if (!sources?.delete(reason)) {
         return false
@@ -3832,7 +3832,7 @@ function mirrorTextCandidates(pool: MirrorTextPart[], source: MirrorTextPart): M
     return mirrorTextFrameCandidates(pool, source).filter((part) => isCompatiblePersistentEntry(part, source))
 }
 
-function mergeMirrorTextPart(target: MirrorTextPart, source: MirrorTextPart): boolean {
+function isMirrorTextPartMerged(target: MirrorTextPart, source: MirrorTextPart): boolean {
     const sourceExtendsTarget = source.text.startsWith(target.text)
     if (!sourceExtendsTarget && !target.text.startsWith(source.text)) {
         return false
@@ -3947,7 +3947,7 @@ function canMergeMirrorRoundParts(target: ChatMessage, source: ChatMessage, hist
             const legacyTargets = textPool.filter((part) => part.kind === sourcePart.kind && partSeq(part) === null)
             if (legacyTargets.length === 1 && sourceLegacyCounts[sourcePart.kind] === 1) {
                 const existing = head(legacyTargets) as MirrorTextPart
-                const merged = mergeMirrorTextPart(existing, sourcePart)
+                const merged = isMirrorTextPartMerged(existing, sourcePart)
                 if (!merged) {
                     target.recoveryGap = true
                 }
@@ -3975,7 +3975,7 @@ function canMergeMirrorRoundParts(target: ChatMessage, source: ChatMessage, hist
             && partSeq(part) === seq && isCompatiblePersistentEntry(part, sourcePart)).length
         if (legacyCandidates.length === 1 && duplicateMirrorCandidates === 1) {
             const existing = head(legacyCandidates) as MirrorTextPart
-            if (mergeMirrorTextPart(existing, sourcePart)) {
+            if (isMirrorTextPartMerged(existing, sourcePart)) {
                 existing.seq = seq
                 previousAnchor = existing
                 latestTargetSeq = maxSeq(latestTargetSeq, seq)
@@ -3989,7 +3989,7 @@ function canMergeMirrorRoundParts(target: ChatMessage, source: ChatMessage, hist
         const candidates = mirrorTextCandidates(textPool, sourcePart)
         if (candidates.length === 1) {
             const existing = head(candidates) as MirrorTextPart
-            const merged = mergeMirrorTextPart(existing, sourcePart)
+            const merged = isMirrorTextPartMerged(existing, sourcePart)
             if (!merged) {
                 target.recoveryGap = true
             }
@@ -6523,7 +6523,7 @@ export const useAiStore = defineStore('ai', {
          * B3：把 `/history.events` 的已提交压缩事实插回消息 parts。
          *
          * <p>定位：优先同 run 且包含 anchor 工具段的消息；否则同 run 最后一条 assistant；
-         * 未知 run 不补节点（I13）。重复调用/与实时帧重叠由 `insertCompactionEvent` 的 eventId 去重兜住。
+         * 未知 run 不补节点（I13）。重复调用/与实时帧重叠由 `isCompactionEventInserted` 的 eventId 去重兜住。
          */
         applyHistoryCompactionEvents(events?: AiHistory['events']): void {
             if (isNil(events) || isEmpty(events)) {
@@ -6555,7 +6555,7 @@ export const useAiStore = defineStore('ai', {
                     applyExistingCompactionEvent(anchored, existing, event)
                     continue
                 }
-                insertCompactionEvent(target, {
+                isCompactionEventInserted(target, {
                     eventId: event.eventId,
                     anchorToolCallId: event.anchorToolCallId,
                     atMs: toSafeEpochMs(event.atMs) ?? undefined
@@ -7609,7 +7609,7 @@ export const useAiStore = defineStore('ai', {
             }
             let changed = false
             for (const message of this.messages) {
-                if (clearRecoveryGapSource(message, 'snapshot-unavailable')) {
+                if (isRecoveryGapSourceCleared(message, 'snapshot-unavailable')) {
                     changed = true
                 } else if (clearGlobal && !recoveryGapSources.has(message)
                     && message.recoveryGap === true && message.recoveryGapReason !== 'archive-window') {
@@ -7630,7 +7630,7 @@ export const useAiStore = defineStore('ai', {
             }
             let changed = false
             for (const message of this.messages) {
-                if (clearRecoveryGapSource(message, 'history-unavailable')) {
+                if (isRecoveryGapSourceCleared(message, 'history-unavailable')) {
                     changed = true
                 } else if (clearGlobal && !recoveryGapSources.has(message)
                     && message.recoveryGap === true && message.recoveryGapReason !== 'archive-window') {
@@ -14402,7 +14402,7 @@ export const useAiStore = defineStore('ai', {
                         const target = anchored ?? last(hosts)
                             ?? ((!message.runId || !runId || message.runId === runId) ? message : undefined)
                         if (target) {
-                            insertCompactionEvent(target, {
+                            isCompactionEventInserted(target, {
                                 eventId: frame.eventId,
                                 anchorToolCallId: frame.anchorToolCallId,
                                 atMs: toSafeEpochMs(frame.atMs) ?? undefined
