@@ -17,7 +17,6 @@ import com.example.configmgr.ai.history.SyntheticMessages;
 import com.example.configmgr.ai.history.TranscriptEntries;
 import com.example.configmgr.ai.history.TranscriptEntry;
 import com.example.configmgr.ai.gate.ToolExecutionEnvelope;
-import com.example.configmgr.common.GraphemeText;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.TenantKeyScope;
 import com.example.configmgr.ai.tenant.TenantUser;
@@ -73,6 +72,7 @@ import org.springframework.context.MessageSource;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.dao.QueryTimeoutException;
 import org.springframework.stereotype.Service;
+import org.springframework.web.client.RestClientResponseException;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
 import reactor.core.Disposable;
 import reactor.core.publisher.Flux;
@@ -331,7 +331,7 @@ public class ResilientChatService {
      * 用户面错误文案的 en 来源（R-08 / 4B）。生产由 Spring Boot 的 {@code MessageSource} 注入；
      * 直接构造服务的单测为 null ⇒ 回落中文白名单短句（与 zh 原文一致）。
      *
-     * <p>只取 {@code error.<CODE>}；原始 body/异常<b>永不</b>从这里出去（见 {@link #describeForLog}）。
+     * <p>只取 {@code error.<CODE>}；上游响应体/异常 message <b>永不</b>从这里出去（见 {@link #describeForLog}）。
      */
     @Autowired(required = false)
     private MessageSource messageSource;
@@ -3865,7 +3865,7 @@ public class ResilientChatService {
         int partialChars = accumulator == null ? 0 : accumulator.text().length();
         String code = failureCode(violation.getCode(), sideEffect, emitted);
         String message = messageFor(code);
-        // 原始上游 body / 异常只进日志台账：用户面（error 帧）与快照只拿白名单短句
+        // 日志只记上游 HTTP 状态或异常类名；用户面（error 帧）与快照只拿白名单短句
         log.error("AI turn failed runId={} sessionId={} attempt={} code={}: {}", runId, sessionId, attempts, code,
                 describeForLog(violation));
         RunSnapshot snapshot = this.store.get(runId);
@@ -6459,7 +6459,7 @@ public class ResilientChatService {
      * 用户面错误短句（R-08 白名单化）：只按码取预置人话，<b>不</b>拼接上游 body / 异常消息。
      *
      * <p>en 走 {@code messages_en}（4B locale：与错误体同一取值点），zh 用本文件的白名单原文。
-     * 原始诊断在 {@link #describeForLog}，只进日志/台账。
+     * 日志诊断在 {@link #describeForLog}，只含 HTTP 状态或异常类简单名。
      */
     private String describe(Throwable error) {
         String code = error instanceof StreamViolationException violation ? violation.getCode()
@@ -6568,55 +6568,27 @@ public class ResilientChatService {
             Map.entry(ErrorCodes.AI_RUN_FAILED, "AI 服务暂时不可用，请稍后重试。"));
 
     /**
-     * 诊断正文（单行化后）的最大长度；超出部分丢弃并带截断标记。
-     */
-    private static final int LOG_BODY_MAX_CHARS = 1024;
-
-    /**
-     * 原始诊断（<b>只进日志/台账</b>）：上游错误要留住原始响应体 —— reasoning 回填缺失等协议错误
-     * 只有这里能看清（400 的 body 才是证据）。
+     * 日志诊断摘要（不直接打印响应体/异常 message）：只返回上游 HTTP 状态或异常类简单名。
      *
-     * <p><b>N2 日志正文收敛</b>：body 只经 {@link #loggableBody(String)} 一个点落地，HTTP 状态
-     * 始终保留；命中 {@link ExcerptGuard#isSensitive(String)} 时整段隐去（只留字符数），否则折成
-     * 单行并限长 {@value #LOG_BODY_MAX_CHARS} 字符。失败日志与重试日志共用本方法的产物。
+     * <p>上游响应体与完整 Prompt 不得直接进入日志；本方法不读取、不打印响应体或异常 message。
      */
     private String describeForLog(Throwable error) {
         Throwable cause = error;
-        while (cause != null && !(cause instanceof WebClientResponseException)) {
-            cause = cause.getCause();
+        while (cause != null) {
+            if (cause instanceof WebClientResponseException upstream) {
+                return "upstream returned HTTP " + upstream.getStatusCode().value();
+            }
+            if (cause instanceof RestClientResponseException upstream) {
+                return "upstream returned HTTP " + upstream.getStatusCode().value();
+            }
+            Throwable next = cause.getCause();
+            cause = next == cause ? null : next;
         }
-        if (cause instanceof WebClientResponseException upstream) {
-            return "upstream returned HTTP " + upstream.getStatusCode().value() + ": "
-                    + loggableBody(upstream.getResponseBodyAsString());
+        Throwable root = error;
+        while (root.getCause() != null && root.getCause() != root) {
+            root = root.getCause();
         }
-        if (error instanceof IllegalStateException && error.getMessage() != null
-                && error.getMessage().startsWith("Timeout on blocking read")) {
-            return "AI call exceeded segment budget " + this.properties.getResilience().getTotalBudget()
-                    + " (segment-level; dual-timeout thresholds pending load test)";
-        }
-        return ObjectUtils.getIfNull(error.getMessage(), () -> error.getClass().getSimpleName());
-    }
-
-    /**
-     * 日志诊断正文的唯一收敛点（见 {@link #describeForLog}）：命中凭据整段隐去，否则单行 + 限长。
-     *
-     * <p>敏感判定在<b>折行/截断之前</b>对整段原文做 —— 先截断再判会让落在尾部的凭据漏网；
-     * 隐去只保留字符数，正文一个片段都不留。
-     */
-    private static String loggableBody(String body) {
-        if (StringUtils.isEmpty(body)) {
-            return "";
-        }
-        if (ExcerptGuard.isSensitive(body)) {
-            return "[sensitive body redacted, original length " + body.length() + " chars]";
-        }
-        String singleLine = body.replaceAll("\\R", " ");
-        if (singleLine.length() <= LOG_BODY_MAX_CHARS) {
-            return singleLine;
-        }
-        int boundary = GraphemeText.precedingBoundary(singleLine, LOG_BODY_MAX_CHARS);
-        return StringUtils.left(singleLine, boundary)
-                + "…(truncated, original body " + body.length() + " chars)";
+        return root.getClass().getSimpleName();
     }
 
     /**

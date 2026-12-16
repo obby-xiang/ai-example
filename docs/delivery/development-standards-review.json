@@ -515,6 +515,97 @@
           "reason": "独立 DeepSeek 审查与 K3.1 Pro（agent-0cijrfqa、agent-4uhhetl3）审查 APPROVED；新增/修改测试覆盖 publish 重试 5 项、FrameWakeListener 18 项、WakeRecovery 6 项、Drive 3 项、ReplayLiveBuffer 7 项，16 类批量 green-wake-identity-16class.log 为 69 tests/0 failures/0 errors/BUILD SUCCESS；修复后 package BUILD SUCCESS（jar sha256=705e...），IDEA 格式化后 compile BUILD SUCCESS。真实门禁报告 <WORKSPACE>/_sse-delivery-cluster-final/REPORT.md 经 final-audit.json 独立审计全部 9 项强制场景 PASS（首订/publish/非驱动静默强订+B2 WARN=0/双实例 rolling/终帧在飞替换/刷新不复活/suspend-cancel/无效 key error/wake 上界）。边界未隐瞒：真实集群为 Memurai 8.2.0 Redis 兼容三主无副本，非官方 Redis 且未覆盖副本故障切换；256 帧队列背压主动断连后客户端 lastSeq 重连恢复（原始裸连接尝试亦记录）；HTTP 刷新双 reattach 为既有前端行为且未放宽后端 wake 订阅断言；Run3 用代理 hold-done 1500ms 构造终帧在飞窗口；全量后端/前端套件、Playwright/E2E、官方 Redis/副本 NOT_RUN；既有 209 tests/6 failures/1 error 与 Resilient 47 tests/7 failures/8 errors 基线失败如实保留。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:e679214a4925ee3e9250374ec3a32ab1e525411f535a47e6a3d2596e637499f5",
+      "status": "reviewed",
+      "reason": "本批按批准方案 docs/superpowers/plans/2026-12-16-sensitive-log-and-capability-cleanup.md 执行 Task 1（敏感日志源与 ExcerptGuard 清理），并经独立 DeepSeek 审查（agent-l3oqvacq，SPEC/QUALITY PASS，Minor 已收口）与 K3.1 Pro 终审（agent-7dzx70m4 APPROVED）。逐 hunk 核对最终暂存：ResilientChatService 删除 LOG_BODY_MAX_CHARS/loggableBody 与 GraphemeText import，describeForLog 只沿 cause 链返回 upstream returned HTTP <status>（WebClientResponseException/RestClientResponseException）或根异常类简单名，不再读取响应体/异常 message；ExcerptGuard.java 整文件删除且无替代脱敏器；ContextSummaryClient 摘要模型调用由非流式 ChatModel.call 改为无 Advisor 的 runtime.chatModel().stream(prompt) + AtomicReference<ChatResponse> + MessageAggregator.aggregate(...).blockLast()，保留 options/模型、工具空设置、闭合/blank/length/空流/超时/池与身份作用域，未使用 ChatClient/.content()/记忆 Advisor；AGENTS.md 与 AI 对话日志链路追踪手册同步直接打印禁令、ExcerptGuard 删除及异常对象/栈语义不变；新增批准计划文档。异常对象、cause、堆栈打印与用户白名单错误文案未改，未改 GlobalExceptionHandler/AiController/AiConfigWriter/AiConnectionProbe 或能力配置。实际编译 compile-task3a.log BUILD SUCCESS；两个生产 Java 文件经 IDEA Reformat Code 返回 ok 无格式变化；最终 78 tests/0 failures/0 errors/BUILD SUCCESS（SensitiveLogDirectPrintContractTest 4、ContextSummaryClientTest 21、UpstreamErrorRetryPolicyTest 22、ContextSummaryClientIdentityTest 1、RollingSummarizerTest 18、AiMdcPropagationTest 3、FirstTurnDriveOwnershipTest 9）；日志捕获验证敏感 API key/私钥/用户 prompt/工具结果不出现在 WARN/ERROR/INFO/DEBUG 格式化消息。边界如实保留：全量 mvn test/package、真实模型/Redis/集群拓扑与 E2E NOT_RUN；ChatTurnFrameSequenceConformanceTest 因既有身份上下文 setUp 错误未纳入；ContextSummaryClientTest 4 个旧中文消息断言基线失败已同步为实际英文消息。",
+      "reviewedAt": "2026-12-16T15:40:53+08:00",
+      "reviewer": "agent-369 / DeepSeek/deepseek-flash（提交执行者；经独立 DeepSeek 审查 agent-l3oqvacq 与 K3.1 Pro 终审 agent-7dzx70m4 APPROVED）",
+      "specChanges": [
+        {
+          "change": "上游响应体/完整 Prompt 不再直接打印到日志：ResilientChatService.describeForLog 沿 cause 链命中 WebClientResponseException/RestClientResponseException 时只返回 upstream returned HTTP <status>，否则返回根异常类简单名；删除 loggableBody/LOG_BODY_MAX_CHARS 与响应体读取路径，attempt failed/AI turn failed/turn_retry.reason 仅使用该状态或类名。",
+          "reason": "旧实现把上游响应体经 ExcerptGuard 条件隐去或截断后直接写入日志，且在未命中凭据规则时把用户 prompt/工具结果原文和异常 message 直接打印；按要求必须在源头停止直接打印而非继续脱敏。",
+          "impact": "HTTP 状态分类/重试/越窗判定与用户面白名单短句/快照错误码保持不变；异常对象、cause 与堆栈打印语义不变；运行日志不再含响应体或完整 Prompt。"
+        },
+        {
+          "change": "删除 ExcerptGuard.java 及生产代码/Javadoc 中的全部引用，不引入任何替代脱敏器或兼容委托。",
+          "reason": "停止直接打印后 ExcerptGuard 没有生产调用方，按要求直接删除旧脱敏器。",
+          "impact": "仅移除日志脱敏辅助类及相关链接/注释；其他日志、异常、Redis/协议/能力配置不变。"
+        },
+        {
+          "change": "摘要模型调用改为无 Advisor 的 runtime.chatModel().stream(prompt) + AtomicReference<ChatResponse> + MessageAggregator.aggregate(stream, aggregated::set).blockLast()，读取完整聚合回调结果；保留 blank/length/closed/空流检查、工具禁用 options、summary-timeout 硬上限与有界平台池，不使用 ChatClient/.content()/记忆 Advisor。",
+          "reason": "旧 ChatModel.call 走 RestClient，在 DEBUG 下由 DefaultRestClient 直接打印完整 Prompt 请求体，空 choices 时 OpenAiChatModel.call WARN 打印完整 Prompt；改为流式聚合可避开这两个直接打印源并保留 finish 元数据。",
+          "impact": "摘要业务结果、闭合/空白/截断/空流不可用语义、工具禁用、超时取消、身份作用域与异常传播语义保持；不读写主会话记忆，不新增线程/Redis 键/协议字段。"
+        },
+        {
+          "change": "同步文档规则：AGENTS.md 日志红线与 docs/AI对话日志链路追踪手册.md §6 明确上游响应体/完整 Prompt 不得直接打印（含 DEBUG），只记状态/元数据；ExcerptGuard 已删除且无替代脱敏器；异常对象/栈打印语义不变。",
+          "reason": "将代码现行行为与规范/运维手册同步，避免继续描述旧 ExcerptGuard 脱敏器或要求保留正文打印。",
+          "impact": "仅同步日志安全边界与措辞；不改变其他规范域、运行时行为或对外接口。"
+        }
+      ],
+      "files": [
+        {
+          "path": "AGENTS.md",
+          "status": "checked",
+          "reason": "仅日志红线 bullet 一个 hunk：在既有日志参数化/敏感信息约束后补充上游响应体与完整 Prompt 不得直接打印（含 DEBUG）、只记状态/元数据、ExcerptGuard 已删除且不提供替代脱敏器、异常对象与堆栈语义不变；无其他规范条款改动。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ContextSummaryClient.java",
+          "status": "checked",
+          "reason": "逐 hunk 审查：移除旧线程说明中的非流式 ChatModel.call/RestClient 表述并改为无 Advisor stream + MessageAggregator 说明；新增 MessageAggregator/Flux/AtomicReference import；production 中将 ChatModel.call(new Prompt(...)) 改为 stream 判空 + AtomicReference 接收 MessageAggregator.aggregate(...).blockLast() 后读取 aggregated.get()，保留 options 复制、工具空设置、闭合/blank/length/空流/超时/池/身份逻辑，未用 ChatClient/.content()/Advisor。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ExcerptGuard.java",
+          "status": "checked",
+          "reason": "整文件删除：仅移除无活跃调用方的凭据正则判定辅助类及旧 Javadoc；未新增替代脱敏器、兼容层或配置开关。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "逐 hunk 审查：移除 GraphemeText import、LOG_BODY_MAX_CHARS 与 loggableBody 方法；重写 describeForLog 为 cause 链 WebClientResponseException/RestClientResponseException 只返回 HTTP 状态，否则返回根异常类简单名并带 cause 自环保护；更新相关 Javadoc/注释，未改用户面 messageFor、分类器、异常包装/cause/堆栈打印或其他日志路径。"
+        },
+        {
+          "path": "docs/AI对话日志链路追踪手册.md",
+          "status": "checked",
+          "reason": "仅 §6 安全边界一行替换：删除 ai.run.ExcerptGuard 共享脱敏描述，明确日志不得直接打印上游响应体或完整 Prompt（含 DEBUG 请求体/提示词）、只记录 HTTP 状态/异常类简单名等元数据、ExcerptGuard 已删除且无替代脱敏器、异常对象与堆栈打印语义不变；保留不记正文与反馈存储说明。"
+        },
+        {
+          "path": "docs/superpowers/plans/2026-12-16-sensitive-log-and-capability-cleanup.md",
+          "status": "checked",
+          "reason": "新增批准的实施计划文件：只记录 Task 1 敏感日志清理与后续 Task 2 能力配置分离提交的范围、文件边界、接口语义、审查与真实拓扑/回归门禁；文档陈述与本次直接打印清理及异常堆栈不变边界一致。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增或升级依赖；摘要聚合复用现有 Spring AI MessageAggregator、ChatModel.stream 与 JDK AtomicReference/Flux，日志清理仅删除 GraphemeText/StringUtils 的旧 loggableBody 调用，不引入替代脱敏器或公共工具库。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "两个生产 Java 文件已实际执行 IDEA Reformat Code 返回 ok 且无格式差异；移除过期 import、增加 MessageAggregator/Flux/AtomicReference 与 RestClientResponseException import，方法保持参数化日志与显式花括号/UTF-8/空格缩进，未新增 boolean helper 或超长方法。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "describeForLog 不再读取响应体或异常 message，只输出 HTTP 状态或根异常类简单名；删除 ExcerptGuard/loggableBody 且无替代脱敏器；摘要不再走 RestClient DEBUG 请求体打印与 OpenAiChatModel.call 完整 prompt WARN；直接打印契约捕获 INFO/DEBUG/WARN/ERROR 验证 API key/私钥/用户 prompt/工具结果均不出现；异常对象/cause/堆栈打印语义保持未改，用户白名单错误文案与快照不变。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批仅修改后端上游日志摘要、摘要模型内部调用与日志规范文档，不改变任何用户可见文案、卡片、按钮、表单或 ToC 交互，也不新增确认步骤或技术话术。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "摘要仍仅使用本轮 ProviderRuntime.chatModel，不新增 Redis 键/TTL/线程池/拓扑分支或 SSE 协议字段；既有有界平台池、summary-timeout Future.cancel 与身份作用域保持不变；HTTP 状态分类/重试/错误码路径由未改动的 UpstreamErrorClassifier 与 ResilientChatService 分类逻辑继续承担。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "未修改 SSE/JSON 编解码或帧字段；摘要使用 MessageAggregator 聚合分片正文并按完整字符串做闭合/blank/length 校验，不进行日志截断；删除的 loggableBody 原本仅服务日志正文折行/截断，不再存在，不影响任何协议/用户输出编码。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "独立 DeepSeek 审查 agent-l3oqvacq（SPEC/QUALITY PASS，3 项 Minor 已收口）与 K3.1 Pro agent-7dzx70m4 APPROVED；实际编译 compile-task3a.log BUILD SUCCESS；IDEA Reformat Code 对两个生产 Java 文件返回 ok；最终 task3a-tests.log 为 78 tests/0 failures/0 errors/BUILD SUCCESS（7 个受影响测试类）；RED red.log 捕获旧响应体/完整 Prompt/DefaultRestClient DEBUG 请求体泄漏，GREEN direct-print 契约断言全部敏感串不落格式化日志且状态码/run 元数据保留；4xx/5xx 断言已收紧为 WebClientResponseException 状态码、toolContext 空断言与 RED 脚手架说明齐备。边界：全量 mvn test/package、真实模型/Redis/集群/E2E NOT_RUN；ChatTurnFrameSequenceConformanceTest 因既有身份 setUp 失败未纳入；基线 4 个旧中文消息断言同步为英文实际消息。"
+        }
+      }
     }
   ]
 }

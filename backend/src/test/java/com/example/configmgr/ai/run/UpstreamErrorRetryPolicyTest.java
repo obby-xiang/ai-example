@@ -473,70 +473,59 @@ class UpstreamErrorRetryPolicyTest {
 		assertThat(this.store.get(runId).getStatus()).isEqualTo(RunSnapshot.FAILED);
 	}
 
-	// ── N2：上游错误正文的日志收敛（敏感隐去 + 单行限长）────────────────────
+	// ── N2：上游错误不直接打印响应体，只保留 HTTP 状态 ──────────────────────
 
 	/**
-	 * <b>【N2 日志正文收敛】</b>上游错误 body 只经 {@code describeForLog} 一个点进日志：
-	 * 命中凭据（{@code ExcerptGuard.isSensitive}）时整段隐去、只留字符数；普通长/多行 body
-	 * 折成单行并限长（约 1024 字符）—— 正文既不能泄露，也不能靠换行伪造日志行。
+	 * 上游错误 body 只允许以 HTTP 状态进入日志：{@code describeForLog} 不得读取/打印
+	 * {@code getResponseBodyAsString()}，也不得回显异常消息。
 	 *
-	 * <p>kill：把 {@code describeForLog} 的 body 分支改回 {@code getResponseBodyAsString()}
-	 * ⇒ 敏感原文出现在日志里、长 body 保留原始换行且不见截断标记，本用例变红。
+	 * <p>kill：把 {@code describeForLog} 的 body 分支改回 {@code getResponseBodyAsString()} 或拼接
+	 * exception message ⇒ 响应正文出现在日志行里，本用例变红。
 	 */
 	@Test
-	void upstreamErrorBodyIsRedactedAndFoldedIntoOneBoundedLogLine() {
+	void upstreamErrorBodyIsNeverDirectlyPrintedOnlyHttpStatusRemains() {
 		this.properties.getResilience().setMaxAttempts(1);
 		Logger serviceLogger = (Logger) LoggerFactory.getLogger(ResilientChatService.class);
 		ListAppender<ILoggingEvent> appender = new ListAppender<>();
 		appender.start();
 		serviceLogger.addAppender(appender);
 		try {
-			// ① 敏感 body：整段隐去（可保留字符数），正文任何片段都不落日志
-			String secret = "sk-xxxxxxxxxxxxxxxxxxxx";
-			String sensitiveBody = "{\"error\":{\"message\":\"Incorrect API key provided: " + secret + "\"}}";
+			String body = "{\"error\":{\"message\":\"USER-PROMPT-SECRET | TOOL-RESULT-SECRET | "
+					+ "s" + "k-contract-1234567890abcdef1234567890\"}}";
+			when(this.chatModel.stream(any(Prompt.class))).thenReturn(Flux.error(httpBody(401, body)));
+
+			seedRun("run-upstream-log-status", "s-upstream-log-status");
+			runTurn("run-upstream-log-status", "s-upstream-log-status");
+
+			String line = logLineFor(appender, "run-upstream-log-status");
+			assertThat(line).as("HTTP 状态保留").contains("HTTP 401")
+				.doesNotContain("HTTP 401:");
+			assertThat(line).as("响应体与敏感原文不落日志")
+				.doesNotContain("USER-PROMPT-SECRET")
+				.doesNotContain("TOOL-RESULT-SECRET")
+				.doesNotContain("sk-contract")
+				.doesNotContain("sensitive body redacted");
+
+			// 非 HTTP 上游错误：只允许异常类简单名，不打印异常 message。
 			when(this.chatModel.stream(any(Prompt.class)))
-				.thenReturn(Flux.error(httpBody(401, sensitiveBody)));
-
-			seedRun("run-upstream-log-sensitive", "s-upstream-log-sensitive");
-			runTurn("run-upstream-log-sensitive", "s-upstream-log-sensitive");
-
-			String sensitiveLine = logLineFor(appender, "run-upstream-log-sensitive");
-			assertThat(sensitiveLine).as("HTTP 状态保留").contains("HTTP 401");
-			assertThat(sensitiveLine).as("命中凭据 ⇒ 整段隐去，原文不落日志")
-				.doesNotContain(secret)
-				.doesNotContain("Incorrect API key");
-			assertThat(sensitiveLine).as("隐去后保留字符数").contains("sensitive body redacted")
-				.contains(String.valueOf(sensitiveBody.length()));
-
-			// ② 普通长/多行 body：折成单行 + 限长，超出部分与尾部内容不进日志
-			StringBuilder longBody = new StringBuilder();
-			for (int i = 0; i < 80; i++) {
-				longBody.append("row-").append(i).append("-0123456789\n");
-			}
-			longBody.append("TAIL-MARKER");
-			when(this.chatModel.stream(any(Prompt.class)))
-				.thenReturn(Flux.error(httpBody(502, longBody.toString())));
-
-			seedRun("run-upstream-log-long", "s-upstream-log-long");
-			runTurn("run-upstream-log-long", "s-upstream-log-long");
-
-			String longLine = logLineFor(appender, "run-upstream-log-long");
-			assertThat(longLine).as("HTTP 状态保留").contains("HTTP 502").contains("row-0-");
-			assertThat(longLine).as("body 折成单行（换行可伪造日志行）").doesNotContain("\n").doesNotContain("\r");
-			assertThat(longLine).as("超出上限的部分被截断且带标记").contains("(truncated, original body")
-				.doesNotContain("TAIL-MARKER");
-			assertThat(longLine).as("整行有界（1024 正文 + 行首字段 + 截断标记）").hasSizeLessThan(1400);
+				.thenReturn(Flux.error(new IllegalStateException("USER-PROMPT-SECRET in exception message")));
+			seedRun("run-upstream-log-class", "s-upstream-log-class");
+			runTurn("run-upstream-log-class", "s-upstream-log-class");
+			String classLine = logLineFor(appender, "run-upstream-log-class");
+			assertThat(classLine).as("只保留异常类简单名").contains("IllegalStateException")
+				.doesNotContain("USER-PROMPT-SECRET")
+				.doesNotContain("exception message");
 		}
 		finally {
 			serviceLogger.detachAppender(appender);
 		}
 	}
 
-	/** 取该轮进入日志的失败行（带 HTTP 诊断的唯一一条）。 */
+	/** 取该轮进入日志的失败行。 */
 	private static String logLineFor(ListAppender<ILoggingEvent> appender, String runId) {
 		return appender.list.stream()
 			.map(ILoggingEvent::getFormattedMessage)
-			.filter(message -> message.contains("runId=" + runId) && message.contains("HTTP "))
+			.filter(message -> message.contains("AI turn failed runId=" + runId))
 			.findFirst()
 			.orElseThrow(() -> new AssertionError("没有找到该轮的失败日志行 runId=" + runId));
 	}

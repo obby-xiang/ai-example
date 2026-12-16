@@ -11,6 +11,7 @@ import com.example.configmgr.common.CodedIllegalStateException;
 import com.example.configmgr.common.ErrorCodes;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
+import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.UserMessage;
@@ -50,6 +51,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 /**
  * 摘要模型客户端（上下文专项批③；摘要链最小统一批）。
@@ -577,6 +582,7 @@ class ContextSummaryClientTest {
 		assertThat(sent.getToolCallbacks()).as("摘要请求不得携带工具").isEmpty();
 		assertThat(sent.getToolNames()).isEmpty();
 		assertThat(sent.getInternalToolExecutionEnabled()).isFalse();
+		assertThat(sent.getToolContext()).as("摘要请求不得携带工具上下文").isEmpty();
 		assertThat(prompt.getInstructions()).hasSize(2);
 		assertThat(prompt.getInstructions().get(0)).isInstanceOf(SystemMessage.class);
 		assertThat(prompt.getInstructions().get(0).getText()).isEqualTo("摘要规则");
@@ -591,7 +597,7 @@ class ContextSummaryClientTest {
 		try {
 			assertThatThrownBy(() -> client.summarize("系统", "用户", null))
 				.isInstanceOf(IllegalStateException.class)
-				.hasMessageContaining("本轮");
+				.hasMessageContaining("current turn's model");
 		}
 		finally {
 			client.close();
@@ -620,7 +626,7 @@ class ContextSummaryClientTest {
 		try {
 			assertThatThrownBy(() -> client.summarize("系统", "用户", TestProviderRuntime.runtime()))
 				.isInstanceOf(IllegalStateException.class)
-				.hasMessageContaining("定界");
+				.hasMessageContaining("closed exactly once");
 		}
 		finally {
 			client.close();
@@ -636,7 +642,7 @@ class ContextSummaryClientTest {
 			assertThatThrownBy(() -> client.summarize("系统", "用户",
 					TestProviderRuntime.runtime("turn-model", model)))
 				.isInstanceOf(IllegalStateException.class)
-				.hasMessageContaining("截断");
+				.hasMessageContaining("truncated");
 		}
 		finally {
 			client.close();
@@ -652,11 +658,142 @@ class ContextSummaryClientTest {
 			assertThatThrownBy(() -> client.summarize("系统", "用户",
 					TestProviderRuntime.runtime("turn-model", model)))
 				.isInstanceOf(IllegalStateException.class)
-				.hasMessageContaining("空");
+				.hasMessageContaining("blank");
 		}
 		finally {
 			client.close();
 		}
+	}
+
+	/** 多分片正文必须完整聚合，finishReason 来自最后分片元数据。 */
+	@Test
+	void streamedSummaryAggregatesAllChunksAndPreservesFinishReason() throws Exception {
+		ChatModel model = new ChatModel() {
+			@Override
+			public ChatResponse call(Prompt prompt) {
+				throw new AssertionError("摘要不得使用 ChatModel.call");
+			}
+
+			@Override
+			public Flux<ChatResponse> stream(Prompt prompt) {
+				return Flux.just(chunk("<conversation_summary>", null), chunk("多片", null),
+						chunk("拼接</conversation_summary>", "stop"));
+			}
+		};
+		ContextSummaryClient client = ContextSummaryClient.production(this.properties);
+		try {
+			assertThat(client.summarize("系统", "用户", TestProviderRuntime.runtime("turn-model", model)))
+				.isEqualTo("多片拼接");
+		}
+		finally {
+			client.close();
+		}
+	}
+
+	/** 多分片聚合后 finishReason=length 仍必须判失败（闭合标签不能洗白截断）。 */
+	@Test
+	void streamedSummaryRejectsLengthFinishReasonFromFinalChunk() {
+		ChatModel model = new ChatModel() {
+			@Override
+			public ChatResponse call(Prompt prompt) {
+				throw new AssertionError("摘要不得使用 ChatModel.call");
+			}
+
+			@Override
+			public Flux<ChatResponse> stream(Prompt prompt) {
+				return Flux.just(chunk("<conversation_summary>只写", null),
+						chunk("了一半</conversation_summary>", "length"));
+			}
+		};
+		ContextSummaryClient client = ContextSummaryClient.production(this.properties);
+		try {
+			assertThatThrownBy(() -> client.summarize("系统", "用户",
+					TestProviderRuntime.runtime("turn-model", model)))
+				.isInstanceOf(CodedIllegalStateException.class)
+				.hasMessageContaining("truncated")
+				.satisfies(ex -> assertThat(((CodedIllegalStateException) ex).getCode())
+					.isEqualTo(ErrorCodes.AI_SUMMARY_UNAVAILABLE));
+		}
+		finally {
+			client.close();
+		}
+	}
+
+	/** 空流没有任何模型产物 ⇒ 摘要不可用，不伪装成功。 */
+	@Test
+	void emptyStreamFailsAsUnavailable() {
+		ChatModel model = new ChatModel() {
+			@Override
+			public ChatResponse call(Prompt prompt) {
+				throw new AssertionError("摘要不得使用 ChatModel.call");
+			}
+
+			@Override
+			public Flux<ChatResponse> stream(Prompt prompt) {
+				return Flux.empty();
+			}
+		};
+		ContextSummaryClient client = ContextSummaryClient.production(this.properties);
+		try {
+			assertThatThrownBy(() -> client.summarize("系统", "用户",
+					TestProviderRuntime.runtime("turn-model", model)))
+				.isInstanceOf(CodedIllegalStateException.class)
+				.satisfies(ex -> assertThat(((CodedIllegalStateException) ex).getCode())
+					.isEqualTo(ErrorCodes.AI_SUMMARY_UNAVAILABLE));
+		}
+		finally {
+			client.close();
+		}
+	}
+
+	/** 生产流式聚合路径同样受 summary-timeout 硬上限约束：超时取消阻塞流并按不可用收口。 */
+	@Test
+	void streamedSummaryTimeoutCancelsBlockingStreamAndFailsUnavailable() {
+		this.properties.getContext().setSummaryTimeout(Duration.ofMillis(80));
+		ChatModel model = new ChatModel() {
+			@Override
+			public ChatResponse call(Prompt prompt) {
+				throw new AssertionError("摘要不得使用 ChatModel.call");
+			}
+
+			@Override
+			public Flux<ChatResponse> stream(Prompt prompt) {
+				return Flux.never();
+			}
+		};
+		ContextSummaryClient client = ContextSummaryClient.production(this.properties);
+		try {
+			assertThatThrownBy(() -> client.summarize("系统", "用户",
+					TestProviderRuntime.runtime("turn-model", model)))
+				.isInstanceOf(CodedIllegalStateException.class)
+				.hasMessageContaining("timed out")
+				.satisfies(ex -> assertThat(((CodedIllegalStateException) ex).getCode())
+					.isEqualTo(ErrorCodes.AI_SUMMARY_UNAVAILABLE));
+		}
+		finally {
+			client.close();
+		}
+	}
+
+	/** 摘要只走无 Advisor 的 chatModel.stream：不碰 ChatClient、不调用 call、不读写主记忆。 */
+	@Test
+	void summaryUsesModelStreamWithoutChatClientOrMemoryAdvisor() throws Exception {
+		ChatModel model = mock(ChatModel.class);
+		ChatClient chatClient = mock(ChatClient.class);
+		when(model.stream(any(Prompt.class))).thenReturn(Flux.just(
+				chunk("<conversation_summary>流式", null), chunk("摘要</conversation_summary>", "stop")));
+		ProviderRuntime runtime = new ProviderRuntime(7L, "turn-provider", "turn-model", "http://localhost:0",
+				"/v1/chat/completions", "turn|key", OpenAiChatOptions.builder().model("turn-model").build(), null,
+				model, chatClient);
+		ContextSummaryClient client = ContextSummaryClient.production(this.properties);
+		try {
+			assertThat(client.summarize("系统", "用户", runtime)).isEqualTo("流式摘要");
+		}
+		finally {
+			client.close();
+		}
+		verify(model, never()).call(any(Prompt.class));
+		verifyNoInteractions(chatClient);
 	}
 
 	/** JVM 级错误不是"摘要不可用"：必须原样抛出，不能被包装成可重试的业务失败。 */
@@ -673,6 +810,12 @@ class ContextSummaryClientTest {
 		finally {
 			client.close();
 		}
+	}
+
+	private static ChatResponse chunk(String text, String finishReason) {
+		ChatGenerationMetadata metadata = finishReason == null ? ChatGenerationMetadata.NULL
+				: ChatGenerationMetadata.builder().finishReason(finishReason).build();
+		return new ChatResponse(List.of(new Generation(AssistantMessage.builder().content(text).build(), metadata)));
 	}
 
 	private static final ThreadMXBean THREADS = ManagementFactory.getThreadMXBean();
@@ -762,7 +905,7 @@ class ContextSummaryClientTest {
 		return false;
 	}
 
-	/** 一次模型补全（测试用）：记录收到的 Prompt 并回放固定的正文/finishReason。 */
+	/** 一次模型补全（测试用）：记录收到的 Prompt 并回放固定的正文/finishReason（流式分片）。 */
 	private static final class StubChatModel implements ChatModel {
 
 		private final AtomicReference<Prompt> prompt = new AtomicReference<>();
@@ -778,14 +921,15 @@ class ContextSummaryClientTest {
 
 		@Override
 		public ChatResponse call(Prompt prompt) {
-			this.prompt.set(prompt);
-			return new ChatResponse(List.of(new Generation(AssistantMessage.builder().content(this.text).build(),
-					ChatGenerationMetadata.builder().finishReason(this.finishReason).build())));
+			throw new AssertionError("摘要必须使用 chatModel.stream + MessageAggregator，不得调用 call");
 		}
 
 		@Override
 		public Flux<ChatResponse> stream(Prompt prompt) {
-			return Flux.empty();
+			this.prompt.set(prompt);
+			int split = Math.max(0, this.text.length() / 2);
+			return Flux.just(chunk(this.text.substring(0, split), null),
+					chunk(this.text.substring(split), this.finishReason));
 		}
 
 	}

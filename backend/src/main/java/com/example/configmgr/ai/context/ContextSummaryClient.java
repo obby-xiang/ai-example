@@ -14,8 +14,10 @@ import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.MessageAggregator;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.openai.OpenAiChatOptions;
+import reactor.core.publisher.Flux;
 
 import java.time.Duration;
 import java.util.List;
@@ -31,6 +33,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * 摘要模型客户端（设计稿 §3.5）。
@@ -58,10 +61,11 @@ import java.util.concurrent.atomic.AtomicInteger;
  *
  * <h2>线程形态</h2>
  * 摘要跑在<b>有界平台线程池</b>上，不是 {@code newVirtualThreadPerTaskExecutor()}。理由是超时收口
- * 依赖 {@code Future#cancel(true)}：中断在平台线程上能穿透到阻塞 socket 读（JDK HttpClient 会因此
- * 中止请求），而对停在 native 阻塞读上的虚拟线程并不可靠（取消可能只标记了 future，请求继续跑）。
- * 摘要调用本身是非流式 {@code ChatModel#call}（Spring AI 内部走 RestClient，不经 WebClient），
- * 因此 HTTP 层的 {@code responseTimeout} 对这条路径没有收口作用；层次分工是
+ * 依赖 {@code Future#cancel(true)}：中断在平台线程上能穿透到阻塞调用，而对停在 native 阻塞读上的
+ * 虚拟线程并不可靠（取消可能只标记了 future，请求继续跑）。
+ * 摘要调用走无 Advisor 的 {@code chatModel.stream} + {@link MessageAggregator}，{@code blockLast()}
+ * 只负责驱动流完成，完整正文与 finish 元数据从聚合回调结果读取；不经过带默认记忆 Advisor 的客户端便捷调用，
+ * 也不触发非流式 RestClient 请求体日志。层次分工是
  * <b>父预算（{@code summary-timeout}）给"一次摘要"的硬上限，HTTP 层上限管连接/读的细粒度切片</b>。
  *
  * <p>
@@ -150,8 +154,14 @@ public final class ContextSummaryClient implements RollingSummarizer.Summarizer 
             options.setToolNames(Set.of());
             options.setInternalToolExecutionEnabled(false);
             options.setToolContext(Map.of());
-            ChatResponse response = runtime.chatModel()
-                    .call(new Prompt(List.of(new SystemMessage(systemPrompt), new UserMessage(userPrompt)), options));
+            Prompt prompt = new Prompt(List.of(new SystemMessage(systemPrompt), new UserMessage(userPrompt)), options);
+            Flux<ChatResponse> stream = runtime.chatModel().stream(prompt);
+            if (stream == null) {
+                throw unavailable("summary model returned an empty response");
+            }
+            AtomicReference<ChatResponse> aggregated = new AtomicReference<>();
+            new MessageAggregator().aggregate(stream, aggregated::set).blockLast();
+            ChatResponse response = aggregated.get();
             if (response == null || response.getResult() == null || response.getResult().getOutput() == null) {
                 throw unavailable("summary model returned an empty response");
             }

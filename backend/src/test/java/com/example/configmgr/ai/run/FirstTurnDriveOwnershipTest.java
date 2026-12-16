@@ -262,11 +262,11 @@ class FirstTurnDriveOwnershipTest {
 	void l2SummaryBeforeSnapshotCreationDoesNotReleaseTheNewLease() {
 		com.example.configmgr.ai.context.InMemoryContextStateStore contextStore = installL2Compactor();
 		AtomicInteger renewalsAtSummary = new AtomicInteger(-1);
-		when(this.chatModel.call(any(org.springframework.ai.chat.prompt.Prompt.class))).thenAnswer(invocation -> {
+		when(this.chatModel.stream(any(org.springframework.ai.chat.prompt.Prompt.class))).thenAnswer(invocation -> {
 			this.renewScheduler.tick();
 			renewalsAtSummary.set((int) this.renewScheduler.activeCount());
-			return new ChatResponse(List.of(new Generation(AssistantMessage.builder()
-					.content("<conversation_summary>旧对话摘要</conversation_summary>").build())));
+			return Flux.just(new ChatResponse(List.of(new Generation(AssistantMessage.builder()
+					.content("<conversation_summary>旧对话摘要</conversation_summary>").build()))));
 		});
 		SseChatEmitter out = this.registry.of(RUN_ID);
 
