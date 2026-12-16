@@ -41,7 +41,7 @@ public final class AiModelResolver {
     public static String resolve(String explicitModelId, Collection<AiProviderModel> providerModels,
                                  String settingDefaultModelId, String envDefaultModelId) {
         if (StringUtils.isNotBlank(explicitModelId)) {
-            return explicitModelId.trim();
+            return StringUtils.trim(explicitModelId);
         }
         Collection<AiProviderModel> models = ObjectUtils.getIfNull(providerModels, List.of());
         Optional<AiProviderModel> flagged = models.stream()
@@ -56,7 +56,7 @@ public final class AiModelResolver {
             return firstEnabled.get().getModelId();
         }
         if (StringUtils.isNotBlank(settingDefaultModelId)) {
-            return settingDefaultModelId.trim();
+            return StringUtils.trim(settingDefaultModelId);
         }
         return StringUtils.isBlank(envDefaultModelId) ? null : StringUtils.trim(envDefaultModelId);
     }

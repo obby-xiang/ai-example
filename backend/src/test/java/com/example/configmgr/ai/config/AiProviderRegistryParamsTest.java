@@ -285,4 +285,26 @@ class AiProviderRegistryParamsTest {
 		assertThat(initial.options().getMaxTokens()).isEqualTo(8192);
 	}
 
+	@Test
+	void requestAndFrozenModelIdsAreTrimmedWithJavaWhitespaceSemantics() {
+		AiProvider provider = this.fixture.addEnvProvider("deepseek", "http://placeholder");
+		this.fixture.addModel(provider.getId(), "deepseek-flash", true);
+		this.fixture.addModel(provider.getId(), "deepseek-pro", false);
+		AiConfigService service = this.fixture.service();
+		AiProviderRegistry registry = this.fixture.registry(service);
+		AiConfigService.ResolvedProvider resolved = service.resolveChatTarget(provider.getId(), "deepseek-flash")
+			.orElseThrow()
+			.provider();
+
+		assertThat(registry.forRequest(resolved, "  deepseek-pro  ", AiProviderRegistry.Overrides.NONE).modelId())
+			.isEqualTo("deepseek-pro");
+		assertThat(registry.forRequest(resolved, "\u2003deepseek-pro\u2003", AiProviderRegistry.Overrides.NONE)
+			.modelId()).as("em space is not removed by Java trim / StringUtils.trim")
+			.isEqualTo("\u2003deepseek-pro\u2003");
+		assertThat(registry.forFrozenRequest(resolved, "  deepseek-pro  ", AiProviderRegistry.Overrides.NONE,
+				Map.of(), true, null).modelId()).isEqualTo("deepseek-pro");
+		assertThat(registry.forFrozenRequest(resolved, "\u2003deepseek-pro\u2003", AiProviderRegistry.Overrides.NONE,
+				Map.of(), true, null).modelId()).isEqualTo("\u2003deepseek-pro\u2003");
+	}
+
 }

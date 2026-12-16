@@ -162,7 +162,7 @@ public class AiEndpointGuard {
         String literal = host;
         // URI#getHost 对 IPv6 字面量保留方括号（"[::1]"），InetAddress 不认
         if (Strings.CS.startsWith(literal, "[") && Strings.CS.endsWith(literal, "]")) {
-            literal = StringUtils.substring(literal, 1, literal.length() - 1);
+            literal = Strings.CS.removeStart(Strings.CS.removeEnd(literal, "]"), "[");
         }
         try {
             return InetAddress.getAllByName(literal);

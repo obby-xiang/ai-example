@@ -227,7 +227,7 @@ public class AiConnectionProbe {
     }
 
     private static String normalisePath(String modelsPath) {
-        String path = StringUtils.isNotBlank(modelsPath) ? modelsPath.trim() : "/models";
+        String path = StringUtils.isNotBlank(modelsPath) ? StringUtils.trim(modelsPath) : "/models";
         return Strings.CS.startsWith(path, "/") ? path : "/" + path;
     }
 

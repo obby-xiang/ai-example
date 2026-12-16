@@ -350,7 +350,7 @@ public class AiConfigService {
             return 0L;
         }
         try {
-            return Long.parseLong(raw.trim());
+            return Long.parseLong(StringUtils.trim(raw));
         } catch (NumberFormatException ex) {
             log.warn("config.version is not a numeric value; treating as 0", ex);
             return 0L;
@@ -425,7 +425,7 @@ public class AiConfigService {
             return null;
         }
         try {
-            return Long.parseLong(raw.trim());
+            return Long.parseLong(StringUtils.trim(raw));
         } catch (NumberFormatException ex) {
             log.warn("ignoring invalid ai_setting long value", ex);
             return null;
@@ -441,7 +441,7 @@ public class AiConfigService {
             return null;
         }
         try {
-            double value = Double.parseDouble(raw.trim());
+            double value = Double.parseDouble(StringUtils.trim(raw));
             if (Double.isNaN(value) || Double.isInfinite(value)) {
                 if (log.isDebugEnabled()) {
                     log.debug("ignoring invalid ai_setting decimal value={}", raw);
@@ -460,7 +460,7 @@ public class AiConfigService {
             return null;
         }
         try {
-            int value = Integer.parseInt(raw.trim());
+            int value = Integer.parseInt(StringUtils.trim(raw));
             if (value < 1) {
                 if (log.isDebugEnabled()) {
                     log.debug("ignoring invalid ai_setting integer value={}", raw);
@@ -478,7 +478,7 @@ public class AiConfigService {
         if (StringUtils.isBlank(raw)) {
             return null;
         }
-        String trimmed = raw.trim();
+        String trimmed = StringUtils.trim(raw);
         if ("true".equalsIgnoreCase(trimmed)) {
             return Boolean.TRUE;
         }
@@ -869,7 +869,7 @@ public class AiConfigService {
      */
     private String ownModelId(ConfigSnapshot snap, AiProvider provider, String preferredModelId) {
         if (StringUtils.isNotBlank(preferredModelId)) {
-            String wanted = preferredModelId.trim();
+            String wanted = StringUtils.trim(preferredModelId);
             return selectableModel(snap, provider, wanted) != null ? wanted : null;
         }
         List<AiProviderModel> models;
@@ -1089,7 +1089,7 @@ public class AiConfigService {
             return null;
         }
         try {
-            URI uri = new URI(raw.trim());
+            URI uri = new URI(StringUtils.trim(raw));
             if (uri.getScheme() == null || uri.getHost() == null) {
                 return null;
             }
@@ -1109,7 +1109,7 @@ public class AiConfigService {
     public String resolveEnvModelId() {
         if (this.chatProperties.getOptions() != null
                 && StringUtils.isNotBlank(this.chatProperties.getOptions().getModel())) {
-            return this.chatProperties.getOptions().getModel().trim();
+            return StringUtils.trim(this.chatProperties.getOptions().getModel());
         }
         return null;
     }

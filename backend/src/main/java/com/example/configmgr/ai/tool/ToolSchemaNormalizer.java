@@ -5,6 +5,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.math.NumberUtils;
 
 import java.util.ArrayList;
 import java.util.Iterator;
@@ -148,7 +149,7 @@ public final class ToolSchemaNormalizer {
             JsonNode value = entry.getValue();
             if ("$ref".equals(key) && value.isTextual()) {
                 String ref = value.asText();
-                if (ref.startsWith("#/") && resolvePointer(root, ref.substring(1)) == null) {
+                if (ref.startsWith("#/") && resolvePointer(root, StringUtils.substring(ref, 1)) == null) {
                     throw new IllegalStateException("Tool " + toolName + " inputSchema still has an unresolved ref after normalization: "
                             + ref + " (" + DEFS_KEY + " hoisting did not cover it)");
                 }
@@ -166,18 +167,16 @@ public final class ToolSchemaNormalizer {
             return null;
         }
         JsonNode current = document;
-        for (String rawToken : pointer.substring(1).split("/", -1)) {
+        String[] rawTokens = pointer.length() == 1
+                ? new String[]{""}
+                : StringUtils.splitPreserveAllTokens(StringUtils.substring(pointer, 1), "/");
+        for (String rawToken : rawTokens) {
             String token = rawToken.replace("~1", "/").replace("~0", "~");
             if (current == null || current.isMissingNode()) {
                 return null;
             }
             if (current.isArray()) {
-                int index;
-                try {
-                    index = Integer.parseInt(token);
-                } catch (NumberFormatException e) {
-                    return null;
-                }
+                int index = NumberUtils.toInt(token, -1);
                 current = index >= 0 && index < current.size() ? current.get(index) : null;
             } else {
                 current = current.get(token);

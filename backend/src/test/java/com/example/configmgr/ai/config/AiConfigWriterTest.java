@@ -717,6 +717,29 @@ class AiConfigWriterTest {
 		assertThat(body.get("nil")).isNull();
 	}
 
+	@Test
+	void providerAndModelFieldsKeepTrimSemanticsBeforeValidationAndStorage() {
+		AiConfigWriter writer = writer(AiConfigTestFixture.KEK_A);
+		AiProvider created = writer.createProvider(new AiConfigWriter.ProviderCommand(" custom-9 ", "  端点九  ",
+				"  https://api.deepseek.com  ", "  /v1  ", "  /models  ", "probe-key-1234abcd", null, null, null));
+
+		assertThat(created.getCode()).isEqualTo("custom-9");
+		assertThat(created.getDisplayName()).isEqualTo("端点九");
+		assertThat(created.getBaseUrl()).isEqualTo("https://api.deepseek.com");
+		assertThat(created.getCompletionsPath()).isEqualTo("/v1");
+		assertThat(created.getModelsPath()).isEqualTo("/models");
+
+		AiProviderModel model = writer.addModel(created.getId(), new AiConfigWriter.ModelCommand("  m-1  ", "  模型一  ",
+				8000, 2048, null, null, null, null));
+		assertThat(model.getModelId()).isEqualTo("m-1");
+		assertThat(model.getDisplayName()).isEqualTo("模型一");
+
+		AiProvider kept = writer.createProvider(new AiConfigWriter.ProviderCommand("custom-10",
+				"\u2003保留空格\u2003", "https://api.deepseek.com", null, null, null, null, null, null));
+		assertThat(kept.getDisplayName()).as("em space is not stripped by Java trim / StringUtils.trim")
+			.isEqualTo("\u2003保留空格\u2003");
+	}
+
 	private AiConfigSeeder seeder(AiConfigService service) {
 		return new AiConfigSeeder(this.fixture.providerRepository, this.fixture.modelRepository, service,
 				this.fixture.properties, this.transactionManager,

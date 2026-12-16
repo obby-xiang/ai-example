@@ -81,7 +81,7 @@ public class AiConfigVersionPublisher {
             return 0L;
         }
         try {
-            return Long.parseLong(raw.trim());
+            return Long.parseLong(StringUtils.trim(raw));
         } catch (NumberFormatException ex) {
             log.warn("config.version is not a numeric value; resetting to 0", ex);
             return 0L;

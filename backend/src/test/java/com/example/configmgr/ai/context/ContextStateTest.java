@@ -70,4 +70,29 @@ class ContextStateTest {
 		assertThat(state.version()).as("version 走同一 long 解析").isEqualTo(7L);
 	}
 
+	@Test
+	void longOrNullProviderIdKeepsBlankInvalidOverflowNonPositiveAndBoundarySemantics() {
+		for (String blank : java.util.Arrays.asList(null, "", "   ", "\t", "\u2003")) {
+			Map<String, String> raw = new LinkedHashMap<>();
+			raw.put("providerId", blank);
+			assertThat(ContextState.fromFields(raw).providerId()).as("blank=%s", blank).isNull();
+		}
+		for (String invalid : java.util.Arrays.asList("abc", "1.5", "0x10", "9223372036854775808",
+				"-9223372036854775809", "0", "-1", "-7", "\u00A05", "7 8")) {
+			Map<String, String> raw = new LinkedHashMap<>();
+			raw.put("providerId", invalid);
+			assertThat(ContextState.fromFields(raw).providerId()).as("invalid=%s", invalid).isNull();
+		}
+		for (String valid : java.util.Arrays.asList("1", " 7 ", "\t7\n", "+5", "１２",
+				"9223372036854775807")) {
+			Map<String, String> raw = new LinkedHashMap<>();
+			raw.put("providerId", valid);
+			Long expected = Long.parseLong(valid.trim());
+			assertThat(ContextState.fromFields(raw).providerId()).as("valid=%s", valid).isEqualTo(expected);
+		}
+		Map<String, String> min = new LinkedHashMap<>();
+		min.put("providerId", "-9223372036854775808");
+		assertThat(ContextState.fromFields(min).providerId()).as("negative boundary stays null").isNull();
+	}
+
 }

@@ -37,4 +37,27 @@ class ToolSchemaNormalizerProtocolTest {
         assertThat(root.path("properties").path("form").path("properties").path("x").path("description").asText())
                 .isEqualTo("  保留 空格  ");
     }
+
+    @Test
+    void jsonPointerParsingKeepsArrayIndexBoundsTokensAndOverflowFallback() throws Exception {
+        String valid = """
+                {"allOf":[{"type":"object"}],"":{"type":"string"},"properties":{"form":{"type":"object","$defs":{"Node":{"type":"object"}},"properties":{"x":{"$ref":"#/allOf/0"},"root":{"$ref":"#/"}}}}}
+                """;
+        String normalized = ToolSchemaNormalizer.normalize("pointer-tool", valid);
+        JsonNode root = ModelOptionsUtils.OBJECT_MAPPER.readTree(normalized);
+        assertThat(root.path("properties").path("form").path("properties").path("x").path("$ref").asText())
+                .isEqualTo("#/allOf/0");
+
+        for (String badRef : java.util.List.of("#/allOf/1", "#/allOf/-1", "#/allOf/not-a-number",
+                "#/allOf/99999999999999999999", "#/allOf/0/extra")) {
+            String schema = "{\"allOf\":[{\"type\":\"object\"}],\"properties\":{\"form\":{\"type\":\"object\","
+                    + "\"$defs\":{\"Node\":{\"type\":\"object\"}},\"properties\":{\"x\":{\"$ref\":\"" + badRef
+                    + "\"}}}}}";
+            org.assertj.core.api.Assertions.assertThatThrownBy(
+                            () -> ToolSchemaNormalizer.normalize("pointer-tool", schema))
+                    .as("bad ref %s", badRef)
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("unresolved ref");
+        }
+    }
 }

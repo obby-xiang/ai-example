@@ -161,4 +161,24 @@ class MarkdownChunkerTest {
         KbSection second = sections.get(1);
         assertThat(second.path()).isEqualTo("标题 > 第一章 > 子节");
     }
+
+    @Test
+    void sectionOffsetsClampAndNullContentStillFailsWithNpe() {
+        KbSection inner = new KbSection(2, "t", "p", 1, 2, 999);
+        assertThat(inner.body("abc")).isEqualTo("c");
+        assertThat(inner.fullText("abc")).isEqualTo("bc");
+
+        KbSection negative = new KbSection(2, "t", "p", -5, -2, 1);
+        assertThat(negative.body("abc")).isEqualTo("a");
+        assertThat(negative.fullText("abc")).isEqualTo("a");
+
+        KbSection inverted = new KbSection(2, "t", "p", 2, 5, 1);
+        assertThat(inverted.body("abc")).isEmpty();
+        assertThat(inverted.fullText("abc")).isEmpty();
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> inner.body(null))
+                .isInstanceOf(NullPointerException.class);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> inner.fullText(null))
+                .isInstanceOf(NullPointerException.class);
+    }
 }

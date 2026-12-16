@@ -55,6 +55,56 @@ class TenantIdValidityTest {
 	}
 
 	@Test
+	void scopedKeyAndIndexMemberParsingKeepBoundaryAndOverflowSemantics() {
+		RunKeyScope.RunRef colonRun = RunKeyScope.parseScopedKey("ai:run:", "ai:run:{1:2:run:abc:run:def}");
+		assertThat(colonRun).isNotNull();
+		assertThat(colonRun.runId()).isEqualTo("abc:run:def");
+
+		RunKeyScope.RunRef max = RunKeyScope.parseScopedKey("ai:run:",
+				"ai:run:{9223372036854775807:-9223372036854775808:run:r}");
+		assertThat(max).isNotNull();
+		assertThat(max.tenantId()).isEqualTo(Long.MAX_VALUE);
+		assertThat(max.userId()).isEqualTo(Long.MIN_VALUE);
+
+		assertThat(RunKeyScope.parseScopedKey(null, "ai:run:{1:2:run:x}")).isNull();
+		assertThat(RunKeyScope.parseScopedKey("ai:run:", null)).isNull();
+		assertThatThrownBy(() -> RunKeyScope.parseScopedKey(null, null)).isInstanceOf(NullPointerException.class);
+		assertThat(RunKeyScope.parseScopedKey("ai:run:", "ai:run:{1:2:run:x")).isNull();
+		assertThat(RunKeyScope.parseScopedKey("ai:run:", "ai:run:{1:2:run:x}}"))
+			.as("parser strips one outer brace pair; inner brace stays in runId")
+			.isNotNull()
+			.extracting(RunKeyScope.RunRef::runId).isEqualTo("x}");
+		assertThat(RunKeyScope.parseScopedKey("ai:run:", "ai:run:{}")).isNull();
+		assertThat(RunKeyScope.parseScopedKey("ai:run:", "ai:run:{run:x}")).isNull();
+		assertThat(RunKeyScope.parseScopedKey("ai:run:", "ai:run:{1:2:run:}")).isNull();
+		assertThat(RunKeyScope.parseScopedKey("ai:run:", "ai:run:{1:2:3:run:x}")).isNull();
+		assertThat(RunKeyScope.parseScopedKey("ai:run:", "ai:run:{:2:run:x}")).isNull();
+		assertThat(RunKeyScope.parseScopedKey("ai:run:", "ai:run:{1::run:x}")).isNull();
+		assertThat(RunKeyScope.parseScopedKey("ai:run:", "ai:run:{1:2run:x}")).isNull();
+		assertThat(RunKeyScope.parseScopedKey("ai:run:", "ai:run:{ 1:2:run:x}")).isNull();
+		assertThat(RunKeyScope.parseScopedKey("ai:run:", "ai:run:{1:9223372036854775808:run:x}")).isNull();
+
+		RunKeyScope.IndexRef maxIndex = RunKeyScope.parseIndexMember(
+				"9223372036854775807/-9223372036854775808/run:with:colons");
+		assertThat(maxIndex).isNotNull();
+		assertThat(maxIndex.tenantId()).isEqualTo(Long.MAX_VALUE);
+		assertThat(maxIndex.userId()).isEqualTo(Long.MIN_VALUE);
+		assertThat(maxIndex.runId()).isEqualTo("run:with:colons");
+
+		assertThat(RunKeyScope.parseIndexMember(null)).isNull();
+		assertThat(RunKeyScope.parseIndexMember("")).isNull();
+		assertThat(RunKeyScope.parseIndexMember("1")).isNull();
+		assertThat(RunKeyScope.parseIndexMember("/1/run")).isNull();
+		assertThat(RunKeyScope.parseIndexMember("1//run")).isNull();
+		assertThat(RunKeyScope.parseIndexMember("1/")).isNull();
+		assertThat(RunKeyScope.parseIndexMember("1/2/ ")).isNull();
+		assertThat(RunKeyScope.parseIndexMember(" 1/2/run")).isNull();
+		assertThat(RunKeyScope.parseIndexMember("1/2/run/extra")).isNotNull()
+			.extracting(RunKeyScope.IndexRef::runId).isEqualTo("run/extra");
+		assertThat(RunKeyScope.parseIndexMember("1/9223372036854775808/run")).isNull();
+	}
+
+	@Test
 	void nullIdentityObjectStillFailsClosed() {
 		assertThatThrownBy(() -> TenantKeyScope.segmentOf((TenantUser) null))
 			.isInstanceOf(IllegalArgumentException.class);

@@ -90,6 +90,47 @@ class SessionContentTtlTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    void clientRequestBindingParsesRunDoneAndMalformedValuesWithStrictTimestampFallback() {
+        StringRedisTemplate redis = mock(StringRedisTemplate.class);
+        org.springframework.data.redis.core.HashOperations<String, Object, Object> hash =
+                mock(org.springframework.data.redis.core.HashOperations.class);
+        when(redis.opsForHash()).thenReturn(hash);
+        java.util.concurrent.atomic.AtomicReference<Object> raw = new java.util.concurrent.atomic.AtomicReference<>();
+        when(hash.get(any(), any())).thenAnswer(invocation -> raw.get());
+        ClientRequestRegistry registry = new ClientRequestRegistry(redis, this.properties);
+        long now = System.currentTimeMillis();
+        long retentionMs = ClientRequestRegistry.COMPLETED_RETENTION.toMillis();
+
+        raw.set(null);
+        assertThat(registry.boundRunId("s-1", "req-1")).isNull();
+        raw.set("RUN:run-1");
+        assertThat(registry.boundRunId("s-1", "req-1")).isEqualTo("run-1");
+        raw.set("RUN:");
+        assertThat(registry.boundRunId("s-1", "req-1")).isNull();
+        raw.set("RUN:   ");
+        assertThat(registry.boundRunId("s-1", "req-1")).isNull();
+        raw.set("DONE:run-1:" + now);
+        assertThat(registry.boundRunId("s-1", "req-1")).isEqualTo("run-1");
+        raw.set("DONE:run:with:colons:" + now);
+        assertThat(registry.boundRunId("s-1", "req-1")).isEqualTo("run:with:colons");
+        raw.set("DONE:run-1:" + (now - retentionMs - 1_000L));
+        assertThat(registry.boundRunId("s-1", "req-1")).as("expired DONE binding").isNull();
+        raw.set("DONE:run-1:not-a-number");
+        assertThat(registry.boundRunId("s-1", "req-1")).isNull();
+        raw.set("DONE:run-1:9223372036854775808");
+        assertThat(registry.boundRunId("s-1", "req-1")).isNull();
+        raw.set("DONE:run-1");
+        assertThat(registry.boundRunId("s-1", "req-1")).isNull();
+        raw.set("DONE::" + now);
+        assertThat(registry.boundRunId("s-1", "req-1")).isNull();
+        raw.set("OTHER:run-1");
+        assertThat(registry.boundRunId("s-1", "req-1")).isNull();
+        raw.set("done:run-1:" + now);
+        assertThat(registry.boundRunId("s-1", "req-1")).isNull();
+    }
+
+    @Test
     void settlementObservationClaimUsesContentTtlForScriptAndSelfHeal() {
         StringRedisTemplate redis = mock(StringRedisTemplate.class);
         when(redis.execute(any(RedisScript.class), anyList(), any(), any(), any())).thenReturn(1L);

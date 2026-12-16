@@ -38,6 +38,7 @@ import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.MessageType;
@@ -2394,7 +2395,7 @@ public class ResumeService {
         if (workspaceEnd < systemText.length() && systemText.charAt(workspaceEnd) == '\n') {
             workspaceEnd++;
         }
-        String workspaceSection = workspace.endsWith("\n") ? workspace : workspace + "\n";
+        String workspaceSection = Strings.CS.appendIfMissing(workspace, "\n");
         String rewritten = systemText.substring(0, positions.workspaceStart()) + workspaceSection
                 + systemText.substring(workspaceEnd);
         int capabilityEnd = positions.capabilityClose() + PromptRulePacks.SECTION_CLOSE.length();

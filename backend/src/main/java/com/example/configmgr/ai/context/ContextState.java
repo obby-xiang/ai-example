@@ -186,12 +186,8 @@ public record ContextState(@JsonProperty("usedTokens") int usedTokens,
         if (StringUtils.isBlank(value)) {
             return null;
         }
-        try {
-            long parsed = Long.parseLong(value.trim());
-            return parsed > 0L ? parsed : null;
-        } catch (NumberFormatException ex) {
-            return null;
-        }
+        long parsed = NumberUtils.toLong(StringUtils.trim(value), 0L);
+        return parsed > 0L ? parsed : null;
     }
 
 }

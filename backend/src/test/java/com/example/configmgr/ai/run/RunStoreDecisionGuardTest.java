@@ -22,6 +22,14 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class RunStoreDecisionGuardTest {
 
+	private static final com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable IDENTITY =
+			com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L);
+
+	@org.junit.jupiter.api.AfterAll
+	static void clearIdentity() {
+		IDENTITY.close();
+	}
+
 	private static final String RUN_ID = "run-decided";
 
 	private static final String CALL_ID = "call-1";
@@ -134,6 +142,37 @@ class RunStoreDecisionGuardTest {
 
 		assertThat(nonNumeric.getStatus()).as("非数字时间戳：状态照常合并").isEqualTo(PendingToolCall.CANCELLED);
 		assertThat(nonNumeric.getResolvedAtMs()).as("非数字时间戳：时间缺省（且读取未抛错）").isZero();
+	}
+
+	/** 时间戳边界：仅正十进制 long 才恢复；空白/溢出/零/负值/非数字都只保留结论。 */
+	@Test
+	void timestampBoundariesKeepMergedStatusAndLeaveTimeUnsetOrParsedExactly() {
+		int index = 0;
+		for (String atMs : new String[] { "0", "-1", " 123", "123 ", "9223372036854775808",
+				"not-a-number", "" }) {
+			String callId = "call-bad-" + index++;
+			PendingToolCall entry = new PendingToolCall();
+			entry.setToolCallId(callId);
+			entry.setName("start_import");
+			entry.setKind(PendingToolCall.KIND_CONFIRM);
+			this.store.putPending(RUN_ID, entry);
+			this.fake.table(DECIDED_KEY).put(callId, PendingToolCall.REJECTED + "|" + atMs + "|inst-b");
+
+			PendingToolCall merged = this.store.pending(RUN_ID, callId);
+
+			assertThat(merged.getStatus()).as("atMs=%s", atMs).isEqualTo(PendingToolCall.REJECTED);
+			assertThat(merged.getResolvedAtMs()).as("atMs=%s", atMs).isZero();
+		}
+
+		String plusCallId = "call-plus";
+		PendingToolCall plusEntry = new PendingToolCall();
+		plusEntry.setToolCallId(plusCallId);
+		plusEntry.setName("start_import");
+		plusEntry.setKind(PendingToolCall.KIND_CONFIRM);
+		this.store.putPending(RUN_ID, plusEntry);
+		this.fake.table(DECIDED_KEY).put(plusCallId, PendingToolCall.REJECTED + "|+12|inst-b");
+		assertThat(this.store.pending(RUN_ID, plusCallId).getResolvedAtMs())
+			.as("Long.parseLong/NumberUtils accept leading plus").isEqualTo(12L);
 	}
 
 	/** D5：WAL —— guard 已写、条目仍 PENDING 时，读侧可据 guard 收敛出结论。 */

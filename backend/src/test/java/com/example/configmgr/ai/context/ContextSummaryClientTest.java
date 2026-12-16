@@ -633,6 +633,20 @@ class ContextSummaryClientTest {
 		}
 	}
 
+	@Test
+	void requireClosedSummaryKeepsDelimiterSubstringAndJavaTrimSemantics() {
+		assertThat(ContextSummaryClient.requireClosedSummary(
+				"  <conversation_summary>\t摘要正文\n</conversation_summary>  ")).isEqualTo("摘要正文");
+		assertThat(ContextSummaryClient.requireClosedSummary(
+				"<conversation_summary>\u2003摘要\u2003</conversation_summary>"))
+			.as("em space is not stripped by Java trim / StringUtils.trim")
+			.isEqualTo("\u2003摘要\u2003");
+		assertThat(ContextSummaryClient.requireClosedSummary(
+				"<conversation_summary>\u2003</conversation_summary>"))
+			.as("inner em space is non-empty and stays verbatim")
+			.isEqualTo("\u2003");
+	}
+
 	/** 上游 finishReason=length（被截断）⇒ 失败；闭合标签也不能把截断洗成成功。 */
 	@Test
 	void truncatedSummaryFails() {

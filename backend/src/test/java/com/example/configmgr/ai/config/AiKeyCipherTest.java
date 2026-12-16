@@ -196,6 +196,18 @@ class AiKeyCipherTest {
 			});
 	}
 
+	@Test
+	void kidAndKekTrimAsciiWhitespaceBeforeValidationButKeepUnicodeSpaces() {
+		AiKeyCipher padded = new AiKeyCipher(" \t" + AiConfigTestFixture.KEK_A + " \n", "  k2  ");
+		assertThat(padded.kid()).isEqualTo("k2");
+		String envelope = padded.encrypt(SECRET, PROVIDER_CODE, KEY_REF);
+		assertThat(padded.decrypt(envelope, PROVIDER_CODE, KEY_REF)).isEqualTo(SECRET);
+
+		assertThat(new AiKeyCipher(AiConfigTestFixture.KEK_A, "\u2003k2\u2003").kid())
+			.as("em space is not stripped by Java trim / StringUtils.trim, so kid validation falls back")
+			.isEqualTo(AiKeyCipher.DEFAULT_KID);
+	}
+
 	private static void assertCipherException(Runnable action, String expectedCode) {
 		assertThatThrownBy(action::run).isInstanceOfSatisfying(AiKeyCipher.KeyCipherException.class,
 				ex -> assertThat(ex.getCode()).isEqualTo(expectedCode));

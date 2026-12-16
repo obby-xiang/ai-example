@@ -115,4 +115,14 @@ class KbReadDocTest {
         assertThat(result.truncated()).isFalse();
         assertThat(result.nextOffset()).isEqualTo(-1);
     }
+
+    @Test
+    void docIdOuterWhitespaceIsStrippedBeforeLookup() throws Exception {
+        KbService service = KbTestSupport.samplesService();
+
+        KbReadResult result = service.readDoc(" \tregion-tariff\n ", null, null, null);
+
+        assertThat(result.state()).isEqualTo(KbReadResult.State.OK);
+        assertThat(result.text()).contains("区域费率（REGION_TARIFF）");
+    }
 }

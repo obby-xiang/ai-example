@@ -324,7 +324,8 @@ public class AiConfigWriter {
 
     private ProviderUpdate prepareProviderUpdate(Long providerId, ProviderCommand command) {
         AiProvider existing = requireProvider(providerId);
-        if (StringUtils.isNotBlank(command.code()) && ObjectUtils.notEqual(command.code().trim(), existing.getCode())) {
+        if (StringUtils.isNotBlank(command.code())
+                && ObjectUtils.notEqual(StringUtils.trim(command.code()), existing.getCode())) {
             throw new AiConfigException(CODE_CODE_IMMUTABLE,
                     "Provider code is immutable because it is part of the key ciphertext AAD; changing it would make the existing ciphertext undecryptable");
         }
@@ -447,7 +448,8 @@ public class AiConfigWriter {
             model.setId(this.idGenerator.nextModelId());
             model.setProviderId(provider.getId());
             model.setModelId(modelId);
-            model.setDisplayName(StringUtils.isNotBlank(command.displayName()) ? command.displayName().trim() : modelId);
+            model.setDisplayName(StringUtils.isNotBlank(command.displayName())
+                    ? StringUtils.trim(command.displayName()) : modelId);
             model.setMaxContext(command.maxContext() == null ? null : maxContext);
             model.setMaxOutput(command.maxOutput() == null ? null : maxOutput);
             model.setRequestExtraBody(requestExtraBodyJson(command.requestExtraBody()));
@@ -475,7 +477,8 @@ public class AiConfigWriter {
             AiProviderModel existing = this.modelRepository.findByProviderIdAndModelId(providerId, modelId)
                     .orElseThrow(() -> new AiConfigException(CODE_MODEL_NOT_FOUND,
                             "Model not found: " + providerId + "/" + modelId));
-            if (StringUtils.isNotBlank(command.modelId()) && ObjectUtils.notEqual(command.modelId().trim(), modelId)) {
+            if (StringUtils.isNotBlank(command.modelId())
+                    && ObjectUtils.notEqual(StringUtils.trim(command.modelId()), modelId)) {
                 throw new AiConfigException(CODE_INVALID_MODEL,
                         "modelId is immutable because provider_id + model_id is the unique key; delete it and create a new entry");
             }
@@ -504,7 +507,8 @@ public class AiConfigWriter {
 
     private AiProviderModel applyModelUpdate(AiProviderModel existing, ModelCommand command, Long providerId) {
         if (command.displayName() != null) {
-            existing.setDisplayName(StringUtils.isNotBlank(command.displayName()) ? command.displayName().trim()
+            existing.setDisplayName(StringUtils.isNotBlank(command.displayName())
+                    ? StringUtils.trim(command.displayName())
                     : existing.getModelId());
         }
         if (command.maxContext() != null) {
@@ -740,7 +744,7 @@ public class AiConfigWriter {
         if (StringUtils.isBlank(code)) {
             throw invalidParam("code is required; use a stable machine-readable identifier such as custom-1");
         }
-        String trimmed = code.trim();
+        String trimmed = StringUtils.trim(code);
         if (!CODE_PATTERN.matcher(trimmed).matches()) {
             throw invalidParam("code may contain only lowercase letters, digits, underscores, and hyphens, with length 1-64 (current = " + trimmed + ")");
         }
@@ -751,7 +755,7 @@ public class AiConfigWriter {
         if (StringUtils.isBlank(value)) {
             throw invalidParam(field + " is required");
         }
-        String trimmed = value.trim();
+        String trimmed = StringUtils.trim(value);
         if (trimmed.length() > maxLength) {
             throw invalidParam(field + " exceeds the maximum length of " + maxLength + " characters");
         }
@@ -762,7 +766,7 @@ public class AiConfigWriter {
         if (StringUtils.isBlank(path)) {
             return fallback;
         }
-        String trimmed = path.trim();
+        String trimmed = StringUtils.trim(path);
         if (!trimmed.startsWith("/")) {
             throw invalidParam(field + " must start with / (current = " + trimmed + ")");
         }
@@ -776,7 +780,7 @@ public class AiConfigWriter {
         if (StringUtils.isBlank(modelId)) {
             throw new AiConfigException(CODE_INVALID_MODEL, "modelId is required");
         }
-        String trimmed = modelId.trim();
+        String trimmed = StringUtils.trim(modelId);
         if (trimmed.length() > 128) {
             throw new AiConfigException(CODE_INVALID_MODEL, "modelId exceeds the maximum length of 128 characters");
         }
@@ -848,7 +852,7 @@ public class AiConfigWriter {
             return "";
         }
         try {
-            URI uri = new URI(baseUrl.trim());
+            URI uri = new URI(StringUtils.trim(baseUrl));
             String scheme = StringUtils.lowerCase(StringUtils.defaultString(uri.getScheme()), Locale.ROOT);
             String host = StringUtils.lowerCase(StringUtils.defaultString(uri.getHost()), Locale.ROOT);
             int port = uri.getPort() == -1 ? defaultPort(scheme) : uri.getPort();
@@ -856,7 +860,7 @@ public class AiConfigWriter {
         } catch (URISyntaxException ex) {
             log.warn("configured base URL is not a valid URI; using trimmed value for origin comparison (reason={} index={})",
                     ex.getReason(), ex.getIndex());
-            return baseUrl.trim();
+            return StringUtils.trim(baseUrl);
         }
     }
 

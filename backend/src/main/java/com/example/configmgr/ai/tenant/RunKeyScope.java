@@ -124,18 +124,22 @@ public final class RunKeyScope {
         if (StringUtils.isBlank(member)) {
             return null;
         }
-        int first = member.indexOf(INDEX_SEPARATOR);
-        int second = first < 0 ? -1 : member.indexOf(INDEX_SEPARATOR, first + 1);
-        if (first <= 0 || second <= first + 1) {
+        String tenantText = StringUtils.substringBefore(member, INDEX_SEPARATOR);
+        String remainder = StringUtils.substringAfter(member, INDEX_SEPARATOR);
+        if (StringUtils.isEmpty(tenantText) || !Strings.CS.contains(remainder, INDEX_SEPARATOR)) {
             return null;
         }
-        String runId = member.substring(second + 1);
+        String userText = StringUtils.substringBefore(remainder, INDEX_SEPARATOR);
+        if (StringUtils.isEmpty(userText)) {
+            return null;
+        }
+        String runId = StringUtils.substringAfter(remainder, INDEX_SEPARATOR);
         if (StringUtils.isBlank(runId)) {
             return null;
         }
         try {
-            long tenantId = Long.parseLong(member.substring(0, first));
-            long userId = Long.parseLong(member.substring(first + 1, second));
+            long tenantId = Long.parseLong(tenantText);
+            long userId = Long.parseLong(userText);
             return new IndexRef(tenantId, userId, runId);
         } catch (NumberFormatException ex) {
             return null;
@@ -152,30 +156,29 @@ public final class RunKeyScope {
         if (!Strings.CS.startsWith(key, prefix)) {
             return null;
         }
-        String tail = key.substring(prefix.length());
+        String tail = StringUtils.substring(key, prefix.length());
         if (!Strings.CS.startsWith(tail, "{") || !Strings.CS.endsWith(tail, "}")) {
             return null;
         }
-        String inner = tail.substring(1, tail.length() - 1);
-        int runMark = inner.indexOf(RUN_MARK);
-        if (runMark <= 0) {
+        String inner = Strings.CS.removeEnd(Strings.CS.removeStart(tail, "{"), "}");
+        if (!Strings.CS.contains(inner, RUN_MARK)) {
             return null;
         }
-        String identity = inner.substring(0, runMark);
-        if (!identity.endsWith(":")) {
+        String identity = StringUtils.substringBefore(inner, RUN_MARK);
+        if (identity.isEmpty() || !identity.endsWith(":")) {
             return null;
         }
-        String runId = inner.substring(runMark + RUN_MARK.length());
+        String runId = StringUtils.substringAfter(inner, RUN_MARK);
         if (StringUtils.isEmpty(runId)) {
             return null;
         }
-        String[] parts = identity.substring(0, identity.length() - 1).split(":", 2);
-        if (parts.length != 2) {
+        String numbers = Strings.CS.removeEnd(identity, ":");
+        if (!Strings.CS.contains(numbers, ":")) {
             return null;
         }
         try {
-            long tenantId = Long.parseLong(parts[0]);
-            long userId = Long.parseLong(parts[1]);
+            long tenantId = Long.parseLong(StringUtils.substringBefore(numbers, ":"));
+            long userId = Long.parseLong(StringUtils.substringAfter(numbers, ":"));
             return new RunRef(tenantId, userId, runId);
         } catch (NumberFormatException ex) {
             return null;

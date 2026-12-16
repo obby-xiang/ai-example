@@ -447,20 +447,20 @@ public class ClientRequestRegistry {
         if (value == null) {
             return null;
         }
-        if (value.startsWith(RUN_PREFIX)) {
-            String runId = value.substring(RUN_PREFIX.length());
+        if (Strings.CS.startsWith(value, RUN_PREFIX)) {
+            String runId = Strings.CS.removeStart(value, RUN_PREFIX);
             return StringUtils.defaultIfBlank(runId, null);
         }
-        if (!value.startsWith(DONE_PREFIX)) {
+        if (!Strings.CS.startsWith(value, DONE_PREFIX)) {
             return null;
         }
-        int separator = value.lastIndexOf(':');
+        int separator = Strings.CS.lastIndexOf(value, ":");
         if (separator <= DONE_PREFIX.length() - 1) {
             return null;
         }
         long completedAt;
         try {
-            completedAt = Long.parseLong(value.substring(separator + 1));
+            completedAt = Long.parseLong(StringUtils.substring(value, separator + 1));
         } catch (NumberFormatException ex) {
             log.warn("Ignoring malformed completed-request timestamp", ex);
             return null;
@@ -468,7 +468,7 @@ public class ClientRequestRegistry {
         if (now - completedAt >= retentionMs) {
             return null;
         }
-        String runId = value.substring(DONE_PREFIX.length(), separator);
+        String runId = StringUtils.substring(value, DONE_PREFIX.length(), separator);
         return StringUtils.defaultIfBlank(runId, null);
     }
 

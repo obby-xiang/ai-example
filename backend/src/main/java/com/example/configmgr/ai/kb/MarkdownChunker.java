@@ -206,8 +206,8 @@ public final class MarkdownChunker {
                 if (piece.isBlank()) {
                     continue;
                 }
-                out.add(new KbChunk(docId, path, out.size(), piece.strip(), block.start, block.start + piece.length(),
-                        path + "\n" + piece.strip()));
+                out.add(new KbChunk(docId, path, out.size(), StringUtils.strip(piece), block.start,
+                        block.start + piece.length(), path + "\n" + StringUtils.strip(piece)));
             }
             return;
         }
@@ -220,12 +220,12 @@ public final class MarkdownChunker {
         } else {
             buffer.append('\n');
         }
-        buffer.append(block.text.strip());
+        buffer.append(StringUtils.strip(block.text));
     }
 
     private static void flush(List<KbChunk> out, String docId, String path, StringBuilder buffer,
                               int[] bufferStart) {
-        String body = buffer.toString().strip();
+        String body = StringUtils.strip(buffer.toString());
         buffer.setLength(0);
         if (body.isEmpty()) {
             return;
@@ -302,7 +302,7 @@ public final class MarkdownChunker {
         if (paragraph.length() == 0) {
             return;
         }
-        String text = paragraph.toString().stripTrailing();
+        String text = StringUtils.stripEnd(paragraph.toString(), null);
         paragraph.setLength(0);
         if (StringUtils.isNotBlank(text)) {
             blocks.add(new Block(text, start));
@@ -313,7 +313,7 @@ public final class MarkdownChunker {
         if (StringUtils.isEmpty(table)) {
             return;
         }
-        String text = table.toString().stripTrailing();
+        String text = StringUtils.stripEnd(table.toString(), null);
         table.setLength(0);
         if (StringUtils.isNotBlank(text)) {
             blocks.add(new Block(text, start));

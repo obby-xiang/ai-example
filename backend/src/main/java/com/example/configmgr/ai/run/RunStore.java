@@ -4579,7 +4579,7 @@ public class RunStore {
             try {
                 int end = raw.indexOf('|', sep + 1);
                 String atMsText = end < 0 ? raw.substring(sep + 1) : raw.substring(sep + 1, end);
-                long atMs = Long.parseLong(atMsText);
+                long atMs = NumberUtils.toLong(atMsText, 0L);
                 if (atMs > 0L) {
                     pending.setResolvedAtMs(atMs);
                 }
@@ -4642,13 +4642,9 @@ public class RunStore {
             return;
         }
         pending.setReq(Boolean.TRUE);
-        try {
-            long atMs = Long.parseLong(String.valueOf(marker));
-            if (atMs > 0L) {
-                pending.setReqAtMs(atMs);
-            }
-        } catch (NumberFormatException ex) {
-            // 坏值：位仍然成立，只是时刻缺席
+        long atMs = NumberUtils.toLong(String.valueOf(marker), 0L);
+        if (atMs > 0L) {
+            pending.setReqAtMs(atMs);
         }
     }
 

@@ -215,4 +215,19 @@ class ContextTriggerTest {
 		assertThat(decision.level()).isEqualTo(ContextTrigger.Level.NONE);
 	}
 
+	@Test
+	void fromWireKeepsNullCaseAndJavaTrimSemantics() {
+		assertThat(ContextTrigger.Level.fromWire(null)).isEqualTo(ContextTrigger.Level.NONE);
+		assertThat(ContextTrigger.Level.fromWire("")).isEqualTo(ContextTrigger.Level.NONE);
+		assertThat(ContextTrigger.Level.fromWire("   ")).isEqualTo(ContextTrigger.Level.NONE);
+		assertThat(ContextTrigger.Level.fromWire(" L2 ")).isEqualTo(ContextTrigger.Level.L2);
+		assertThat(ContextTrigger.Level.fromWire("\tL3\n")).isEqualTo(ContextTrigger.Level.L3);
+		assertThat(ContextTrigger.Level.fromWire("l1")).isEqualTo(ContextTrigger.Level.L1);
+		assertThat(ContextTrigger.Level.fromWire(" L4 ")).isEqualTo(ContextTrigger.Level.NONE);
+		assertThat(ContextTrigger.Level.fromWire("L2\u00A0")).as("NBSP is not Java trim whitespace")
+			.isEqualTo(ContextTrigger.Level.NONE);
+		assertThat(ContextTrigger.Level.fromWire("L2\u2003")).as("em space is not Java trim whitespace")
+			.isEqualTo(ContextTrigger.Level.NONE);
+	}
+
 }

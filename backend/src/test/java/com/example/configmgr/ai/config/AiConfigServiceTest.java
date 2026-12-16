@@ -316,4 +316,54 @@ class AiConfigServiceTest {
 		assertThat(((java.math.BigDecimal) list.get(1)).scale()).isEqualTo(4);
 	}
 
+	@Test
+	void numericDefaultsKeepStrictParsingAndJavaTrimFallbacks() {
+		AiConfigTestFixture fixture = new AiConfigTestFixture();
+		fixture.settings.put(AiSetting.DEFAULT_TEMPERATURE, " 0.25 ");
+		fixture.settings.put(AiSetting.DEFAULT_TOP_P, "NaN");
+		fixture.settings.put(AiSetting.DEFAULT_MAX_TOKENS, " 4096 ");
+		fixture.settings.put(AiSetting.DEFAULT_PROVIDER_ID, " 42 ");
+		AiConfigService service = fixture.service();
+
+		AiConfigService.Defaults valid = service.defaults();
+		assertThat(valid.temperature()).isEqualTo(0.25d);
+		assertThat(valid.topP()).as("NaN is rejected after parsing").isNull();
+		assertThat(valid.maxTokens()).isEqualTo(4096);
+		assertThat(valid.providerId()).isEqualTo(42L);
+
+		fixture.settings.put(AiSetting.DEFAULT_TEMPERATURE, "1e999");
+		fixture.settings.put(AiSetting.DEFAULT_TOP_P, "0.9");
+		fixture.settings.put(AiSetting.DEFAULT_MAX_TOKENS, "2147483648");
+		fixture.settings.put(AiSetting.DEFAULT_PROVIDER_ID, "9223372036854775808");
+		fixture.bumpVersion();
+		AiConfigService.Defaults invalid = service.defaults();
+		assertThat(invalid.temperature()).as("infinite double is rejected after parsing").isNull();
+		assertThat(invalid.topP()).isEqualTo(0.9d);
+		assertThat(invalid.maxTokens()).as("int overflow falls back to null").isNull();
+		assertThat(invalid.providerId()).as("long overflow falls back to null").isNull();
+
+		fixture.settings.put(AiSetting.DEFAULT_TEMPERATURE, "0.0");
+		fixture.settings.put(AiSetting.DEFAULT_TOP_P, "-1");
+		fixture.settings.put(AiSetting.DEFAULT_MAX_TOKENS, "0");
+		fixture.settings.put(AiSetting.DEFAULT_PROVIDER_ID, "-1");
+		fixture.bumpVersion();
+		AiConfigService.Defaults boundary = service.defaults();
+		assertThat(boundary.temperature()).isEqualTo(0.0d);
+		assertThat(boundary.topP()).isEqualTo(-1.0d);
+		assertThat(boundary.maxTokens()).as("non-positive maxTokens is rejected").isNull();
+		assertThat(boundary.providerId()).isEqualTo(-1L);
+	}
+
+	@Test
+	void sanitizeBaseUrlAndEnvModelIdKeepJavaTrimSemantics() {
+		assertThat(AiConfigService.sanitizeBaseUrl("  https://api.example.com/v1  "))
+			.isEqualTo("https://api.example.com/v1");
+		assertThat(AiConfigService.sanitizeBaseUrl("\u2003https://api.example.com"))
+			.as("em space is not stripped by Java trim / StringUtils.trim")
+			.isNull();
+
+		this.fixture.chatProperties.getOptions().setModel("  deepseek-flash  ");
+		assertThat(this.fixture.service().resolveEnvModelId()).isEqualTo("deepseek-flash");
+	}
+
 }

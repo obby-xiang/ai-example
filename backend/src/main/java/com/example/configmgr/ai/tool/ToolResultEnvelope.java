@@ -237,7 +237,7 @@ public record ToolResultEnvelope(@JsonProperty("ok") boolean ok, @JsonProperty("
                     || !item.path("conditions").isObject()) {
                 return List.of();
             }
-            String defCode = item.path("defCode").asText().trim();
+            String defCode = StringUtils.trim(item.path("defCode").asText());
             if (defCode.isEmpty() || defCodes.contains(defCode)) {
                 return List.of();
             }
@@ -422,7 +422,7 @@ public record ToolResultEnvelope(@JsonProperty("ok") boolean ok, @JsonProperty("
         if (start < 0 || end <= start) {
             return modelJson;
         }
-        return modelJson.substring(start + TOOL_RESULT_OPEN.length(), end).trim();
+        return StringUtils.trim(StringUtils.substring(modelJson, start + TOOL_RESULT_OPEN.length(), end));
     }
 
     /**

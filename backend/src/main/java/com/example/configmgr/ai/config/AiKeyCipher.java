@@ -144,7 +144,7 @@ public class AiKeyCipher {
         if (StringUtils.isBlank(kid)) {
             return DEFAULT_KID;
         }
-        String trimmed = kid.trim();
+        String trimmed = StringUtils.trim(kid);
         return isKidValid(trimmed) ? trimmed : DEFAULT_KID;
     }
 
@@ -275,7 +275,7 @@ public class AiKeyCipher {
             return new byte[0];
         }
         try {
-            byte[] decoded = Base64.getDecoder().decode(this.kekBase64.trim());
+            byte[] decoded = Base64.getDecoder().decode(StringUtils.trim(this.kekBase64));
             return decoded.length == KEK_BYTES ? decoded : new byte[0];
         } catch (IllegalArgumentException ex) {
             log.warn("AI_SECRET_KEK is not valid base64; treating the key as not configured", ex);

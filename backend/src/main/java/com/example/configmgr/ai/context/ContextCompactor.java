@@ -734,7 +734,7 @@ public final class ContextCompactor {
                 + plan.clear().clearedIds();
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256").digest(material.getBytes(StandardCharsets.UTF_8));
-            return runId + ":c:" + plan.atMs() + ":" + Hex.encodeHexString(digest).substring(0, 16);
+            return runId + ":c:" + plan.atMs() + ":" + StringUtils.left(Hex.encodeHexString(digest), 16);
         } catch (NoSuchAlgorithmException ex) {
             throw new IllegalStateException("SHA-256 unavailable", ex);
         }

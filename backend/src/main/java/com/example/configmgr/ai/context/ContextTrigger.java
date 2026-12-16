@@ -2,6 +2,7 @@ package com.example.configmgr.ai.context;
 
 import com.example.configmgr.ai.config.AiProperties;
 import org.apache.commons.lang3.ObjectUtils;
+import org.apache.commons.lang3.StringUtils;
 
 /**
  * 触发判定（设计稿 §3.2）。
@@ -76,7 +77,7 @@ public final class ContextTrigger {
                 return NONE;
             }
             for (Level level : values()) {
-                if (level.wire().equalsIgnoreCase(raw.trim())) {
+                if (level.wire().equalsIgnoreCase(StringUtils.trim(raw))) {
                     return level;
                 }
             }

@@ -193,4 +193,17 @@ class ToolResultEnvelopeTest {
 		assertThat(withoutJob.isTargetPresent()).isFalse();
 	}
 
+	@Test
+	void unwrapModelJsonTrimsShellContentWithJavaTrimSemantics() {
+		assertThat(ToolResultEnvelope.unwrapModelJson(null)).isNull();
+		assertThat(ToolResultEnvelope.unwrapModelJson("plain")).isEqualTo("plain");
+		assertThat(ToolResultEnvelope.unwrapModelJson("<tool_result>unclosed")).isEqualTo("<tool_result>unclosed");
+		assertThat(ToolResultEnvelope.unwrapModelJson(
+				"prefix <tool_result>\n  {}\t </tool_result> suffix")).isEqualTo("{}");
+		assertThat(ToolResultEnvelope.unwrapModelJson("<tool_result>\u2003{} </tool_result>"))
+			.as("em space is not stripped by Java trim / StringUtils.trim")
+			.isEqualTo("\u2003{}");
+		assertThat(ToolResultEnvelope.unwrapModelJson("<tool_result></tool_result>")).isEmpty();
+	}
+
 }

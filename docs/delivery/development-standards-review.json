@@ -1410,6 +1410,171 @@
           "reason": "已对最终暂存区 79 个文件逐文件逐 hunk 复核（生产 73 含 IDEA Reformat 后 KbSearchHit/AiController 纯空白 3 行，测试 6 仅断言新增）；实际运行 IDEA Reformat Code 覆盖全部 73 个生产文件，最终生产代码经 mvn -o -B -s maven-settings.xml -DskipTests compile 编译 380 源文件 BUILD SUCCESS（logs/compile-final.log）；基线/修改后 896 项均 65F/20E 且失败清单 diff 为空，96 项聚焦 GREEN；Checkstyle 仅 5 个既有 MethodLength（logs/checkstyle-final.log，未写成通过）；独立 DeepSeek agent-1667 与 K3.1 Pro agent-1886 均 APPROVE；全量测试、真实服务/模型/Redis/E2E、PMD、IDEA Inspect Code 未执行；node scripts/ci/check-d6-sync.mjs --standards 通过后走 pre-commit，不绕过。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:3abb83d949c5a700df03bed1bd582dc4b23e610dc52b0b84add70abd9b3e5424",
+      "status": "reviewed",
+      "reason": "Task 2 数字解析与字符串等义替换提交门禁：当前暂存仅 25 个后端生产 Java 文件（+115/-109）和 20 个既有后端测试文件（+511/-0），已逐文件逐 hunk 复核全部 87 个 hunk。生产改动：1) 13 个文件 35 行原生 trim()→StringUtils.trim（调用点均有 isBlank/isNotBlank 守卫、null 提前返回或非 null 子串/对象，保持 Java trim 仅裁剪 ASCII ≤U+0020、不裁剪 em space/NBSP 的语义）；2) 3 个文件 15 行原生 strip()/stripTrailing()→StringUtils.strip/stripEnd(..., null)（非 null 字符串，Character.isWhitespace 语义一致）；3) 6 组已证明等价的严格解析改 NumberUtils：ContextState.longOrNull 用 NumberUtils.toLong(trim,0L) 再 >0 过滤、RunStore.applyDecisionMarker/applyRequestMarker 静默坏值时间戳用 NumberUtils.toLong(...,0L) 仅 >0 生效、ToolSchemaNormalizer.resolvePointer 数组下标用 NumberUtils.toInt(token,-1)+既有边界检查、ConditionEvaluator 日期正则约束下 6 处 Integer.parseInt 改 NumberUtils.toInt、DOUBLE_LITERAL 正则约束下 Double.parseDouble 改 NumberUtils.toDouble；4) 手工字符串操作：ResumeService replaceDynamicSections 用 Strings.CS.appendIfMissing(workspace,\"\\n\")、TenantIdentityFilter 保留 isNotBlank 守卫用 Strings.CS.removeStart 剥离 contextPath、AiEndpointGuard 用 Strings.CS.removeStart/removeEnd 去 IPv6 方括号、ContextCompactor 用 StringUtils.left 取 16 位 hex、KbSection 用 StringUtils.substring、ContextSummaryClient 用 StringUtils.substring+trim、ToolResultEnvelope 用 StringUtils.substring+trim、ListTasksResultViewProvider 用 StringUtils.strip/substring、RunKeyScope parseIndexMember/parseScopedKey 用 StringUtils.substringBefore/After 与 Strings.CS.removeStart/removeEnd/contains 保持键形与 NPE/null 语义、ClientRequestRegistry.boundRunIdOf 用 Strings.CS.startsWith/removeStart/lastIndexOf 与 StringUtils.substring 保持 RUN:/DONE: 绑定与严格时间戳 WARN 路径、ToolSchemaNormalizer 用 StringUtils.substring 与 splitPreserveAllTokens（pointer 为 / 时单独特判空 token）保持 JSON Pointer 解析；5) 45 处严格 Long.parseLong/Integer.parseInt/Double.parseDouble 因依赖精确 NFE、WARN+Throwable、异常 cause、fail-closed 拒绝或任意 long 身份语义，无法用 NumberUtils 默认值等义替换，全部保留未改并列入 IMPLEMENTATION.md 待审逻辑清单。功能逻辑变化清单：无功能逻辑变化，未改 API/JSON/Redis 键/TTL/状态机/异常类型/日志级别与文案。验证证据：IDEA Reformat Code 覆盖全部 25 个暂存生产文件，仅 ToolSchemaNormalizer.java 数组字面量空格变化（new String[] { \\\"\\\" }→new String[]{\\\"\\\"}，纯空白），已重新暂存并核对；最终生产代码经 mvn -o -B -s maven-settings.xml -DskipTests compile 实际编译 380 个源文件 BUILD SUCCESS（logs/compile-final.log，23:55:34）；保留修改前/修改后同一 20 类 214 项测试均 5 failures/5 errors 且失败名清单 diff 为空（10 项均为所选类既有失败，非本批新增），25 类 228 项聚焦 GREEN（logs/focused-green-after.log）；Checkstyle 仅 5 个既有 MethodLength（GenerativeFormRules:436、ConfirmGate:1954、TranscriptEntries:346、ResumeService:656、AiSessionPurgeService:1197），本批无新增违规，未写成通过；独立 DeepSeek 审查 agent-1667 APPROVE、K3.1 Pro 终审 agent-1886 APPROVE；20 个测试文件仅新增/扩展行为对照断言并补齐 2 个既有测试夹具身份作用域清理，不纳入指纹且已逐 hunk 核对；全量测试、真实服务/模型/Redis/E2E、PMD、IDEA Inspect Code 未执行；提交前运行 node scripts/ci/check-d6-sync.mjs --standards 核对指纹并走 pre-commit，不绕过；未夹带计划文档、frontend dirty、构建产物或其他文件。",
+      "reviewedAt": "2026-12-16T23:56:00+08:00",
+      "reviewer": "agent-370 / DeepSeek/deepseek-flash（提交门禁执行者；独立 DeepSeek 审查 agent-1667 APPROVE，独立 K3.1 Pro 终审 agent-1886 APPROVE）",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiConfigService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 8 处以 StringUtils.trim 替换 raw/preferredModelId/options.getModel().trim()，均在 isBlank/isNotBlank 守卫后非 null；严格 Long.parseLong/Double.parseDouble/Integer.parseInt 保留原 catch WARN 与回退，未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiConfigVersionPublisher.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 parseVersion 在 isBlank 守卫后仅将 raw.trim() 换为 StringUtils.trim(raw)；Long.parseLong 与 catch NFE WARN 回退 0 保留。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiConfigWriter.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 provider/model 校验、requireCode/requireText/requirePath/requireModelId 与 originOf 共 10 处 trim 换为 StringUtils.trim，均先 isNotBlank 或 isBlank 抛错/回退；换行仅为排版，异常码、校验顺序与存储值不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiConnectionProbe.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 normalisePath 中 isNotBlank(modelsPath) 三元分支的 modelsPath.trim() 换为 StringUtils.trim(modelsPath)，默认路径与 / 前缀补全不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiEndpointGuard.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 resolve 中保留 startsWith([)/endsWith(]) 守卫后将 StringUtils.substring(literal,1,len-1) 换为 Strings.CS.removeStart(Strings.CS.removeEnd(literal,\"]\"),\"[\")，逐字符等价且 IPv6 地址解析行为不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiKeyCipher.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 normalizeKid 与 resolveKek 在 isBlank 守卫后将 kid.trim()/kekBase64.trim() 换为 StringUtils.trim，kid 校验与 base64 解码字节不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiModelResolver.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 resolve 的 explicitModelId/settingDefaultModelId 在 isNotBlank 守卫后将 trim 换为 StringUtils.trim，解析优先级与 Unicode 空白保留语义不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiProviderRegistry.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 forRequest/forFrozenRequest 在 isNotBlank(modelId) 守卫后将 modelId.trim() 换为 StringUtils.trim(modelId)；applyDouble/applyMaxTokens 的严格 parse 与 catch WARN 保留未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ContextCompactor.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 compactionId 将 64 位 SHA-256 hex 的 substring(0,16) 换为 StringUtils.left(hex,16)，eventId 键形 runId:c:atMs:16hex 与 hash 不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ContextState.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 longOrNull 在 isBlank 守卫后将 parseLong trim + catch 静默 null 改为 NumberUtils.toLong(StringUtils.trim(value),0L) 再 >0 过滤；非法/溢出/非正值均仍为 null，正值、+5、边界与 Unicode 数字结果不变，原实现无日志、异常不外抛。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ContextSummaryClient.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 requireClosedSummary 在 start/close 校验后将 text.substring(...) 换为 StringUtils.substring(...)、inner.trim() 换为 StringUtils.trim(inner)，摘要边界错误文案与返回值不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ContextTrigger.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增 StringUtils import 及 Level.fromWire 在 raw==null 提前返回后将 raw.trim() 换为 StringUtils.trim(raw)，级别识别与未知回退 NONE 不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/RollingSummarizer.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 buildSummaryPlan 的 work.summary().trim() 与 joinPartials 的 partial.trim() 换为 StringUtils.trim，均经 isBlank 检查非 null，摘要文本与分段拼接不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbSection.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增 StringUtils import 及 body/fullText 将 content.substring(from,to) 换为 StringUtils.substring(content,from,to)；from/to 已由 content.length() clamp，非 null 时等价，null 仍在 content.length() 抛 NPE，测试覆盖。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 analyzeTerms 的 term.toString().strip() 与 readDoc 的 docId.strip()（isBlank 守卫后）换为 StringUtils.strip，词项与文档查找结果不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/MarkdownChunker.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 addBlock/flush 的 piece/block.text/buffer.toString() strip 与 flushParagraph/flushTable 的 stripTrailing 换为 StringUtils.strip/stripEnd(...,null)；对象均非 null，切块边界、内容与索引不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/resultview/ListTasksResultViewProvider.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 fromPersistedText 行 strip、parseRow 五字段 substring 边界内取段并 strip、totalRowsOf 的 substring+strip 换为 StringUtils.strip/substring；索引校验保证区间合法，Long.parseLong(id) 严格拒绝坏行与 NumberUtils.toInt 均保留，归档解析结果不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ClientRequestRegistry.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 boundRunIdOf 将 startsWith/substring/lastIndexOf(:) 换为 Strings.CS.startsWith/removeStart/lastIndexOf 与 StringUtils.substring，RUN:/DONE: 前缀、空白 runId、过期判断、坏时间戳 WARN+null 与严格 parseLong 路径均保留。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增 Strings import 及 replaceDynamicSections 将 workspace.endsWith(\\\"\\\\n\\\") ? workspace : workspace + \\\"\\\\n\\\" 换为 Strings.CS.appendIfMissing(workspace,\\\"\\\\n\\\")；workspace 经 isBlank 检查非 null，已有单/多换行与缺失追加语义不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 applyDecisionMarker 的 atMs 静默 catch 改为 NumberUtils.toLong(atMsText,0L) 后仅 >0 写 resolvedAtMs，applyRequestMarker 同步改 toLong(String.valueOf(marker),0L) 仅 >0 写 reqAtMs；req 位先置、坏值不写时刻、无日志语义保持，其他 fail-closed/WARN parse 未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tenant/RunKeyScope.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 parseIndexMember/parseScopedKey 以 StringUtils.substringBefore/After 与 Strings.CS.removeStart/removeEnd/contains 替代手写 indexOf/substring/split，保留首尾分隔符/空段/空白/溢出/runId 含冒号斜杠/额外括号及 parseScopedKey(null,null) NPE 语义；Long.parseLong 严格解析与 null 回退保留。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tenant/TenantIdentityFilter.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 shouldNotFilter 保留 isNotBlank(contextPath) 守卫改用 Strings.CS.removeStart 剥离一次前缀，身份头 tenant/user 在 isBlank 守卫后仅 trim 改 StringUtils.trim；Long.parseLong 严格拒绝 400 行为保留。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolResultEnvelope.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 batchDefCodes 的 defCode trim 与 unwrapModelJson 的 substring(...).trim() 换为 StringUtils.trim(StringUtils.substring(...))；start/end 条件保证区间合法，null/无闭合返回原串行为与信封字段不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolSchemaNormalizer.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增 NumberUtils import、ref.substring(1) 换 StringUtils.substring、pointer.substring(1).split(\"/\",-1) 换单独特判 pointer 为 / 的 splitPreserveAllTokens 空 token 保留、Integer.parseInt catch null 换 NumberUtils.toInt(token,-1)+既有越界判断；IDEA Reformat 仅将数组字面量空格改为 new String[]{\\\"\\\"}，纯空白，Pointer 解析与自检异常不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/data/service/ConditionEvaluator.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增 NumberUtils import，ISO/EXCEL 日期正则约束下年/月/日 6 处 Integer.parseInt 换 NumberUtils.toInt，DOUBLE_LITERAL 正则校验后 Double.parseDouble 换 NumberUtils.toDouble；正则已保证可解析与不溢出，比较/日期回退边界测试通过。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "逐 hunk 复核全部替换使用项目既有 Apache Commons lang3 3.18 的 StringUtils/Strings.CS/NumberUtils 与 JDK 能力，未新增依赖或公共库；NumberUtils 内部仍委托原生 parse，仅静默回退处使用；未涉及前端 lodash/Tailwind 或构建配置。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "逐 hunk 复核 trim/strip 统一用 StringUtils 且保持 Java/Character.isWhitespace 语义；仅 6 组能证明值域/异常等价的解析改 NumberUtils，45 处依赖异常/日志/fail-closed/原因的严格解析保留；未改 API/JSON 字段、集合、Optional、布尔、返回值或方法签名；所有 25 个暂存生产文件经 IDEA Reformat Code，仅 ToolSchemaNormalizer 数组空格纯空白变化。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "逐 hunk 复核未修改任何日志语句、日志级别、catch 内容、异常类型、错误码或用户文案；原依赖 catch NFE 的 WARN+Throwable、异常 cause、fail-closed 的 45 处解析保持原样；仅原本静默 ignore 且无日志的时间戳解析改 NumberUtils.toLong 回退 0，可观察行为一致。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批仅后端字符串工具方法、等价数字解析与手工字符串切片替换，未修改前端页面、组件、用户可见文案或交互流程；输出文本测试证明 StringUtils/NumberUtils 结果逐字符一致。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "逐 hunk 复核 RunKeyScope 键形 {tenantId:userId:run:runId}/索引成员、ClientRequestRegistry RUN:/DONE: 绑定、ResumeService 动态 SYSTEM 段换行、ToolSchemaNormalizer JSON Pointer 及 ContextState/Redis 读侧解析均保持原结果；未改 Redis 键名、TTL、Lua、锁/fence、租约、状态机或并发语义。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "逐 hunk 复核未修改字素/代理对截断、编码转换、SSE/JSON 帧解析；trim/strip 替换保持 em space/NBSP 不被 Java trim 修剪以及 Character.isWhitespace 的 strip 口径（测试覆盖 \\\\u2003/\\\\u00A0）；JSON Pointer splitPreserveAllTokens 保留空 token；未触碰 Task 3+ 字素项。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "已按最终暂存 45 个文件（生产 25、测试 20）逐文件逐 hunk 复核 87 个 hunk；写前基线 214 项 5 failures/5 errors 与写后同集合失败名清单 diff 为空，新增断言在基线与修改后均执行通过；聚焦 25 类 228 项 GREEN；最终生产代码 mvn -o -B -s maven-settings.xml -DskipTests compile 实际编译 380 源文件 BUILD SUCCESS（logs/compile-final.log）；Checkstyle 仅 5 个既有 MethodLength（logs/checkstyle.log，未写成通过）；独立 DeepSeek agent-1667 与 K3.1 Pro agent-1886 均 APPROVE；全量测试、真实服务/模型/Redis/E2E、PMD/Inspect、Task 3+ 均未执行；提交前运行 node scripts/ci/check-d6-sync.mjs --standards 核对指纹并走 pre-commit，不绕过。"
+        }
+      }
     }
   ]
 }

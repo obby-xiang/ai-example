@@ -67,4 +67,16 @@ class AiModelResolverTest {
 			.isEqualTo("flagged");
 	}
 
+	@Test
+	void modelSelectionTrimsWithJavaWhitespaceSemantics() {
+		assertThat(AiModelResolver.resolve("  explicit-model  ", List.of(), null, "env-model"))
+			.isEqualTo("explicit-model");
+		assertThat(AiModelResolver.resolve(null, List.of(), "  setting-model  ", "env-model"))
+			.isEqualTo("setting-model");
+		assertThat(AiModelResolver.resolve(null, List.of(), null, "  env-model  ")).isEqualTo("env-model");
+		assertThat(AiModelResolver.resolve("\u2003model\u2003", List.of(), null, "env-model"))
+			.as("em space is not removed by Java trim / StringUtils.trim")
+			.isEqualTo("\u2003model\u2003");
+	}
+
 }

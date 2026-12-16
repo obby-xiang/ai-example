@@ -11,6 +11,7 @@ import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.Strings;
+import org.apache.commons.lang3.math.NumberUtils;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -507,9 +508,9 @@ public final class ConditionEvaluator {
         if (!matcher.matches()) {
             return null;
         }
-        int year = Integer.parseInt(matcher.group(1));
-        int month = Integer.parseInt(matcher.group(2));
-        int day = Integer.parseInt(matcher.group(3));
+        int year = NumberUtils.toInt(matcher.group(1));
+        int month = NumberUtils.toInt(matcher.group(2));
+        int day = NumberUtils.toInt(matcher.group(3));
         if (month < 1 || month > 12 || day < 1) {
             return null;
         }
@@ -522,9 +523,9 @@ public final class ConditionEvaluator {
         if (!matcher.matches()) {
             return null;
         }
-        int year = Integer.parseInt(matcher.group(1));
-        int month = Integer.parseInt(matcher.group(2));
-        int day = Integer.parseInt(matcher.group(3));
+        int year = NumberUtils.toInt(matcher.group(1));
+        int month = NumberUtils.toInt(matcher.group(2));
+        int day = NumberUtils.toInt(matcher.group(3));
         if (month < 1 || month > 12) {
             return null;
         }
@@ -599,6 +600,6 @@ public final class ConditionEvaluator {
         if (trimmed == null || !DOUBLE_LITERAL.matcher(trimmed).matches()) {
             return null;
         }
-        return Double.parseDouble(trimmed);
+        return NumberUtils.toDouble(trimmed);
     }
 }

@@ -234,11 +234,11 @@ public final class ContextSummaryClient implements RollingSummarizer.Summarizer 
             throw unavailable("summary output must be closed exactly once inside " + SUMMARY_OPEN + "..." + SUMMARY_CLOSE
                     + " delimiters");
         }
-        String inner = text.substring(SUMMARY_OPEN.length(), close);
+        String inner = StringUtils.substring(text, SUMMARY_OPEN.length(), close);
         if (inner.contains(SUMMARY_OPEN) || inner.contains(SUMMARY_CLOSE)) {
             throw unavailable("summary output contains a nested delimiter (injected close rejected)");
         }
-        inner = inner.trim();
+        inner = StringUtils.trim(inner);
         if (inner.isEmpty()) {
             throw unavailable("summary output is empty");
         }

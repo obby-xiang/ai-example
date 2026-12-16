@@ -230,6 +230,22 @@ class ResumeSystemRestoreTest {
 			.isEqualTo("<capability_rules>NEW</capability_rules>\n" + workspace + "尾部");
 	}
 
+	@Test
+	void replaceDynamicSectionsAppendsSingleNewlineOnlyWhenWorkspaceLacksOne() {
+		String system = "<capability_rules>OLD</capability_rules>\n"
+				+ ContextBuilder.WORKSPACE_SECTION_HEADING + "notice\n"
+				+ ContextBuilder.WORKSPACE_STATE_OPEN + "\n页面：旧\n" + ContextBuilder.WORKSPACE_STATE_CLOSE + "\n尾部";
+		String rules = "<capability_rules>NEW</capability_rules>";
+
+		assertThat(ResumeService.replaceDynamicSections(system, rules, "workspace-no-newline"))
+			.isEqualTo("<capability_rules>NEW</capability_rules>\nworkspace-no-newline\n尾部");
+		assertThat(ResumeService.replaceDynamicSections(system, rules, "workspace-one-newline\n"))
+			.isEqualTo("<capability_rules>NEW</capability_rules>\nworkspace-one-newline\n尾部");
+		assertThat(ResumeService.replaceDynamicSections(system, rules, "workspace-two-newlines\n\n"))
+			.as("existing trailing newlines are preserved, no extra newline appended")
+			.isEqualTo("<capability_rules>NEW</capability_rules>\nworkspace-two-newlines\n\n尾部");
+	}
+
 	private RunSnapshot seedSuspendedWithoutSystem(List<Message> history) {
 		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
 		snapshot.setContext(AiContext.empty().toMap());

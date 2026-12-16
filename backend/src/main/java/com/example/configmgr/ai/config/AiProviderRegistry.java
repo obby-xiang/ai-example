@@ -304,7 +304,7 @@ public class AiProviderRegistry {
                                       Overrides overrides) {
         ensureConfigVersion();
         ProviderRuntime base = runtimeFor(resolved);
-        String effectiveModel = StringUtils.isNotBlank(modelId) ? modelId.trim() : base.modelId();
+        String effectiveModel = StringUtils.isNotBlank(modelId) ? StringUtils.trim(modelId) : base.modelId();
         Overrides effectiveOverrides = ObjectUtils.getIfNull(overrides, Overrides.NONE);
         if (effectiveModel.equals(base.modelId()) && effectiveOverrides.isEmpty()) {
             return base;
@@ -347,7 +347,7 @@ public class AiProviderRegistry {
         }
         ensureConfigVersion();
         OpenAiApi api = apiForFrozenRequest(resolved);
-        String effectiveModel = StringUtils.isNotBlank(modelId) ? modelId.trim() : resolved.modelId();
+        String effectiveModel = StringUtils.isNotBlank(modelId) ? StringUtils.trim(modelId) : resolved.modelId();
         OpenAiChatOptions options = buildOptions(effectiveModel, Overrides.NONE);
         options.setExtraBody(null);
         mergeRequestExtraBody(options, requestExtraBody);

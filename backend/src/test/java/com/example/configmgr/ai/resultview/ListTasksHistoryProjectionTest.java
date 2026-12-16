@@ -163,6 +163,31 @@ class ListTasksHistoryProjectionTest {
 				.startsWith("- #0 [EXPORT] 任务 0 步骤:EXPORT 状态:ACTIVE");
 	}
 
+	@Test
+	void archivedRowsTrimFieldsAndKeepStrictIdParseFallbacks() {
+		when(this.taskService.findAll()).thenReturn(List.of());
+		ResultView view = provider().build("call-8", "list_tasks",
+				"- #7 [ EXPORT ] 标题 步骤: EXPORT 状态: ACTIVE \n- #8 [IMPORT]  标题二  步骤:IMPORT  状态:COMPLETED  ",
+				true);
+
+		assertThat(view).isNotNull();
+		List<Map<String, Object>> rows = ResultViewTest.rowsOf(view.toMap());
+		assertThat(rows).hasSize(2);
+		assertThat(rows.getFirst()).containsEntry("id", 7L).containsEntry("type", "EXPORT")
+				.containsEntry("title", "标题").containsEntry("step", "EXPORT")
+				.containsEntry("status", "ACTIVE");
+		assertThat(rows.get(1)).containsEntry("id", 8L).containsEntry("type", "IMPORT")
+				.containsEntry("title", "标题二").containsEntry("step", "IMPORT")
+				.containsEntry("status", "COMPLETED");
+
+		assertThat(provider().build("call-9", "list_tasks",
+				"- #99999999999999999999 [EXPORT] 标题 步骤:EXPORT 状态:ACTIVE", true))
+			.as("long overflow rejects the row").isNull();
+		assertThat(provider().build("call-10", "list_tasks",
+				"- #x [EXPORT] 标题 步骤:EXPORT 状态:ACTIVE", true))
+			.as("non-numeric id rejects the row").isNull();
+	}
+
 	// ── 辅助 ────────────────────────────────────────────────────────────────
 
 	private ToolResultViewProvider provider() {

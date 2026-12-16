@@ -221,6 +221,57 @@ class TenantIdentityFilterTest {
 		assertThat(RequestContextUtils.currentOrNull()).isNull();
 	}
 
+	@Test
+	void identityHeadersTrimAsciiWhitespaceAndKeepStrictParseFallbacks() throws Exception {
+		MockHttpServletRequest padded = request("GET", "/api/ai/runs", " 2 ", " 202 ");
+		AtomicReference<Long> tenant = new AtomicReference<>();
+		AtomicReference<Long> user = new AtomicReference<>();
+		new TenantIdentityFilter().doFilter(padded, new MockHttpServletResponse(), (req, res) -> {
+			tenant.set(RequestContextUtils.getTenantId());
+			user.set(RequestContextUtils.getUserId());
+		});
+		assertThat(tenant.get()).isEqualTo(2L);
+		assertThat(user.get()).isEqualTo(202L);
+
+		for (String[] bad : new String[][] {
+				{ "2 0", "202" }, { "2", "202 0" }, { "9223372036854775808", "202" },
+				{ "2", "9223372036854775808" }, { "\u2003" + "2", "202" }, { "2", "202\n205" } }) {
+			AtomicBoolean called = new AtomicBoolean(false);
+			MockHttpServletResponse response = new MockHttpServletResponse();
+			new TenantIdentityFilter().doFilter(request("GET", "/api/ai/runs", bad[0], bad[1]), response,
+					(req, res) -> called.set(true));
+			assertThat(called).as("invalid header pair tenant=%s user=%s", bad[0], bad[1]).isFalse();
+			assertThat(response.getStatus()).isEqualTo(400);
+			JsonNode body = this.mapper.readTree(response.getContentAsByteArray());
+			assertThat(body.path("code").asText()).isEqualTo(ErrorCodes.TENANT_IDENTITY_REQUIRED);
+		}
+	}
+
+	@Test
+	void contextPathIsRemovedOnceBeforeBoundaryClassification() throws Exception {
+		MockHttpServletRequest prefixed = new MockHttpServletRequest("GET", "/app/api/ai/runs");
+		prefixed.setContextPath("/app");
+		MockHttpServletResponse prefixedResponse = new MockHttpServletResponse();
+		AtomicBoolean prefixedChain = new AtomicBoolean(false);
+		new TenantIdentityFilter().doFilter(prefixed, prefixedResponse, (req, res) -> prefixedChain.set(true));
+		assertThat(prefixedChain).as("stripped path is /api/ai/runs → identity required").isFalse();
+		assertThat(prefixedResponse.getStatus()).isEqualTo(400);
+
+		MockHttpServletRequest repeated = new MockHttpServletRequest("GET", "/app/app/api/ai/runs");
+		repeated.setContextPath("/app");
+		AtomicBoolean repeatedChain = new AtomicBoolean(false);
+		new TenantIdentityFilter().doFilter(repeated, new MockHttpServletResponse(),
+				(req, res) -> repeatedChain.set(true));
+		assertThat(repeatedChain).as("contextPath removed only once; /app/api/ai/runs is outside boundary").isTrue();
+
+		MockHttpServletRequest blankContext = new MockHttpServletRequest("GET", "/api/ai/runs");
+		blankContext.setContextPath("   ");
+		MockHttpServletResponse blankResponse = new MockHttpServletResponse();
+		new TenantIdentityFilter().doFilter(blankContext, blankResponse,
+				(req, res) -> new AssertionError("blank contextPath must not alter path classification"));
+		assertThat(blankResponse.getStatus()).isEqualTo(400);
+	}
+
 	private static MockHttpServletRequest request(String method, String path, String tenantId, String userId) {
 		MockHttpServletRequest request = new MockHttpServletRequest(method, path);
 		request.addHeader(TENANT_HEADER, tenantId);

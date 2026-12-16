@@ -135,7 +135,7 @@ public class ListTasksResultViewProvider implements ToolResultViewProvider {
         }
         List<Map<String, Object>> rows = new ArrayList<>();
         for (String line : text.split("\n")) {
-            String trimmed = line.strip();
+            String trimmed = StringUtils.strip(line);
             if (!trimmed.startsWith(AiTools.LIST_TASKS_ROW_PREFIX)) {
                 continue;
             }
@@ -177,11 +177,13 @@ public class ListTasksResultViewProvider implements ToolResultViewProvider {
                 || stepAt <= typeEnd) {
             return Map.of();
         }
-        String id = line.substring(prefixLength, idEnd).strip();
-        String type = line.substring(typeStart + 1, typeEnd).strip();
-        String title = line.substring(typeEnd + 1, stepAt).strip();
-        String step = line.substring(stepAt + AiTools.LIST_TASKS_STEP_TOKEN.length(), statusAt).strip();
-        String status = line.substring(statusAt + AiTools.LIST_TASKS_STATUS_TOKEN.length()).strip();
+        String id = StringUtils.strip(StringUtils.substring(line, prefixLength, idEnd));
+        String type = StringUtils.strip(StringUtils.substring(line, typeStart + 1, typeEnd));
+        String title = StringUtils.strip(StringUtils.substring(line, typeEnd + 1, stepAt));
+        String step = StringUtils.strip(StringUtils.substring(line,
+                stepAt + AiTools.LIST_TASKS_STEP_TOKEN.length(), statusAt));
+        String status = StringUtils.strip(StringUtils.substring(line,
+                statusAt + AiTools.LIST_TASKS_STATUS_TOKEN.length()));
         if (StringUtils.isAnyEmpty(type, step, status)) {
             return Map.of();
         }
@@ -213,7 +215,8 @@ public class ListTasksResultViewProvider implements ToolResultViewProvider {
         if (to < 0) {
             return fallback;
         }
-        return Math.max(fallback, NumberUtils.toInt(text.substring(from, to).strip(), fallback));
+        return Math.max(fallback,
+                NumberUtils.toInt(StringUtils.strip(StringUtils.substring(text, from, to)), fallback));
     }
 
     /**

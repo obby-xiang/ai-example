@@ -858,7 +858,7 @@ public class KbService {
             CharTermAttribute term = stream.addAttribute(CharTermAttribute.class);
             stream.reset();
             while (stream.incrementToken()) {
-                String value = term.toString().strip();
+                String value = StringUtils.strip(term.toString());
                 if (StringUtils.isNotEmpty(value)) {
                     terms.add(value);
                 }
@@ -956,7 +956,7 @@ public class KbService {
             return KbReadResult.notReady();
         }
         try {
-            KbDoc doc = acquired.docs.get(docId.strip());
+            KbDoc doc = acquired.docs.get(StringUtils.strip(docId));
             if (doc == null) {
                 return KbReadResult.docNotFound(docId, docCandidates(acquired, docId));
             }

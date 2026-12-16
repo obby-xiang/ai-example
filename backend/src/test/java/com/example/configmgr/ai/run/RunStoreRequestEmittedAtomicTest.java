@@ -27,6 +27,14 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class RunStoreRequestEmittedAtomicTest {
 
+	private static final com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable IDENTITY =
+			com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L);
+
+	@org.junit.jupiter.api.AfterAll
+	static void clearIdentity() {
+		IDENTITY.close();
+	}
+
 	private static final String RUN_ID = "run-req-atomic";
 
 	private static final String CALL_ID = "call-1";
@@ -119,6 +127,23 @@ class RunStoreRequestEmittedAtomicTest {
 		this.fake.afterPendingGet = null;
 		this.store.markRequestEmitted(RUN_ID, CALL_ID, 2_000L);
 		assertThat(this.store.pending(RUN_ID, CALL_ID).getReq()).isTrue();
+	}
+
+	/** req 时刻是坏值：req 位仍成立，时刻保持缺省（不抛错）。 */
+	@Test
+	void malformedRequestMarkerTimeKeepsReqBitAndLeavesTimeUnset() {
+		PendingToolCall storedPending = this.store.pending(RUN_ID, CALL_ID);
+		assertThat(storedPending).isNotNull();
+		for (String bad : new String[] { "not-a-number", "9223372036854775808", " 123", "", "-5" }) {
+			this.fake.table(REQ_KEY).put(CALL_ID, bad);
+
+			PendingToolCall read = this.store.pending(RUN_ID, CALL_ID);
+
+			assertThat(read.getReq()).as("marker=%s", bad).isTrue();
+			assertThat(read.getReqAtMs()).as("marker=%s", bad).isZero();
+		}
+		this.fake.table(REQ_KEY).put(CALL_ID, "123");
+		assertThat(this.store.pending(RUN_ID, CALL_ID).getReqAtMs()).isEqualTo(123L);
 	}
 
 	// ── 语料 ────────────────────────────────────────────────────────────────

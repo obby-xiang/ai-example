@@ -100,8 +100,8 @@ public class TenantIdentityFilter extends OncePerRequestFilter {
             return true;
         }
         String contextPath = request.getContextPath();
-        if (StringUtils.isNotBlank(contextPath) && path.startsWith(contextPath)) {
-            path = path.substring(contextPath.length());
+        if (StringUtils.isNotBlank(contextPath)) {
+            path = Strings.CS.removeStart(path, contextPath);
         }
         if (path.equals(TASK_ROOT) || path.startsWith(TASK_PREFIX)) {
             return false;
@@ -134,8 +134,8 @@ public class TenantIdentityFilter extends OncePerRequestFilter {
         long tenantId;
         long userId;
         try {
-            tenantId = Long.parseLong(rawTenant.trim());
-            userId = Long.parseLong(rawUser.trim());
+            tenantId = Long.parseLong(StringUtils.trim(rawTenant));
+            userId = Long.parseLong(StringUtils.trim(rawUser));
         } catch (NumberFormatException ex) {
             reject(response, ErrorCodes.TENANT_IDENTITY_REQUIRED, IDENTITY_REQUIRED_MESSAGE);
             return;

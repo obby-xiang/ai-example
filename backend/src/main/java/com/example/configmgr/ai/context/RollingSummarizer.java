@@ -313,7 +313,7 @@ public final class RollingSummarizer {
         if (StringUtils.isBlank(work.summary())) {
             return unchanged(messages, work.requests(), REASON_SUMMARY_FAILED);
         }
-        String summary = work.summary().trim();
+        String summary = StringUtils.trim(work.summary());
         String digestText = SUMMARY_PREFIX + "\n" + SUMMARY_OPEN + "\n"
                 + neutralizeAll(summary, SUMMARY_TAGS) + "\n" + SUMMARY_CLOSE;
         int prefixTokens = ContextEstimator.estimateMessages(prefix);
@@ -381,7 +381,7 @@ public final class RollingSummarizer {
             if (summary.length() > 0) {
                 summary.append("\n\n");
             }
-            summary.append(partial.trim());
+            summary.append(StringUtils.trim(partial));
         }
         return summary.toString();
     }

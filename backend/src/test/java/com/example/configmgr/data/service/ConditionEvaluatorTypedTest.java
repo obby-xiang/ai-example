@@ -80,6 +80,31 @@ class ConditionEvaluatorTypedTest {
                 .isInstanceOf(CodedIllegalArgumentException.class);
     }
 
+    @Test
+    void stringComparisonKeepsNumericDateAndFallbackParsingBoundaries() {
+        Map<String, ConfigField.FieldType> types = types("v", ConfigField.FieldType.STRING);
+
+        assertThat(matches(row("v", " 11 "), cond("v", "GT", "9"), types))
+                .as("trimmed numeric comparison beats lexical order").isTrue();
+        assertThat(matches(row("v", "not-a-number"), cond("v", "GT", "1"), types))
+                .as("invalid number falls back to lexical order").isTrue();
+        assertThat(matches(row("v", "   "), cond("v", "GT", "1"), types))
+                .as("blank does not parse as a number").isFalse();
+        assertThat(matches(row("v", "NaN"), cond("v", "GT", "1"), types))
+                .as("NaN keeps Double.compare semantics").isTrue();
+        assertThat(matches(row("v", "Infinity"), cond("v", "GT", "1e308"), types)).isTrue();
+        assertThat(matches(row("v", "0x1.0p2"), cond("v", "GT", "3"), types))
+                .as("hex float grammar stays accepted").isTrue();
+        assertThat(matches(row("v", "1e999999"), cond("v", "GT", "1"), types))
+                .as("overflowing exponent becomes Infinity, not an exception").isTrue();
+        assertThat(matches(row("v", "9999-12-31"), cond("v", "GT", "0000-01-01"), types))
+                .as("bounded ISO date groups parse without overflow").isTrue();
+        assertThat(matches(row("v", "2026-13-01"), cond("v", "GT", "2026-01-01"), types))
+                .as("invalid date falls through date parsing").isTrue();
+        assertThat(matches(row("v", "2026/2/30"), cond("v", "LT", "2026/3/1"), types))
+                .as("invalid Excel date falls through date parsing").isTrue();
+    }
+
     private static Map<String, ConfigField.FieldType> types(String code, ConfigField.FieldType type) {
         return Map.of(code, type);
     }
