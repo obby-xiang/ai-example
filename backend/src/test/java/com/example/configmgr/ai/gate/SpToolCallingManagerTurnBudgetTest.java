@@ -21,6 +21,7 @@ import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.SseChatEmitter;
 import com.example.configmgr.ai.run.StreamViolationException;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolMeta;
 import com.example.configmgr.ai.tool.ToolOutcome;
@@ -28,9 +29,11 @@ import com.example.configmgr.ai.tool.ToolRegistry;
 import com.example.configmgr.ai.tool.ToolResultEnvelope;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.SystemMessage;
@@ -49,6 +52,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -111,6 +115,8 @@ class SpToolCallingManagerTurnBudgetTest {
 	/** 执行替身调用次数（断言「armed 之后真的没执行」）。 */
 	private final List<String> executed = new ArrayList<>();
 
+	private RequestContextUtils.SafeCloseable identity;
+
 	private final SpToolCallingManager manager = new SpToolCallingManager(this.store, this.registry, this.gate,
 			this.toolRegistry, this.codec, this.beacon, this.cancellations, this.limiter, List.of(), null, null, null,
 			null, this.properties, null) {
@@ -124,6 +130,7 @@ class SpToolCallingManagerTurnBudgetTest {
 
 	@BeforeEach
 	void setUp() {
+		this.identity = RequestContextUtils.useContext(1L, 101L);
 		this.properties.getContext().setReserveTokens(0);
 		this.properties.getContext().setL1Percent(70);
 		this.properties.getContext().setL3Percent(95);
@@ -144,6 +151,13 @@ class SpToolCallingManagerTurnBudgetTest {
 			pending.setStatus(PendingToolCall.APPROVED);
 			return pending;
 		});
+	}
+
+	@AfterEach
+	void tearDown() {
+		if (this.identity != null) {
+			this.identity.close();
+		}
 	}
 
 	// ── 70 档：只清旧工具结果 ────────────────────────────────────────────────
@@ -1234,6 +1248,64 @@ class SpToolCallingManagerTurnBudgetTest {
 	/** 台账事件里的 clearedToolCallIds（JSON 反序列化形态不固定，统一成字符串列表再断言）。 */
 	private static List<String> idsOf(Map<String, Object> event) {
 		return ((List<?>) event.get("clearedToolCallIds")).stream().map(String::valueOf).toList();
+	}
+
+	/** 未决 HITL 工具结果保护集：读失败（empty）与“确无未决”（present 空集）及非空集必须区分。 */
+	@Test
+	void pendingToolCallIdsDistinguishesFailureFromEmptyAndNonEmptySets() {
+		Optional<Set<String>> none = pendingIds(this.manager);
+		assertThat(none).isPresent();
+		assertThat(none.get()).isEmpty();
+
+		PendingToolCall unresolved = new PendingToolCall();
+		unresolved.setToolCallId("hitl-1");
+		unresolved.setName(TOOL);
+		unresolved.setStatus(PendingToolCall.PENDING);
+		this.store.putPending(RUN_ID, unresolved);
+		PendingToolCall approvedUnexecuted = new PendingToolCall();
+		approvedUnexecuted.setToolCallId("hitl-2");
+		approvedUnexecuted.setName(TOOL);
+		approvedUnexecuted.setStatus(PendingToolCall.APPROVED);
+		this.store.putPending(RUN_ID, approvedUnexecuted);
+		PendingToolCall approvedExecuted = new PendingToolCall();
+		approvedExecuted.setToolCallId("hitl-done");
+		approvedExecuted.setName(TOOL);
+		approvedExecuted.setStatus(PendingToolCall.APPROVED);
+		approvedExecuted.setExecuted(true);
+		this.store.putPending(RUN_ID, approvedExecuted);
+
+		Optional<Set<String>> present = pendingIds(this.manager);
+		assertThat(present).isPresent();
+		assertThat(present.get()).containsExactlyInAnyOrder("hitl-1", "hitl-2");
+
+		SpToolCallingManager failing = new SpToolCallingManager(new FailingPendingStore(), this.registry, this.gate,
+				this.toolRegistry, this.codec, this.beacon, this.cancellations, this.limiter, List.of(), null, null, null,
+				null, this.properties, null);
+		assertThat(pendingIds(failing)).as("读失败 = empty Optional（本轮跳过清理/收缩）").isEmpty();
+	}
+
+	@SuppressWarnings("unchecked")
+	private static Optional<Set<String>> pendingIds(SpToolCallingManager manager) {
+		Object result = ReflectionTestUtils.invokeMethod(manager, "pendingToolCallIds", RUN_ID);
+		assertThat(result).isInstanceOf(Optional.class);
+		Optional<?> optional = (Optional<?>) result;
+		if (optional.isEmpty()) {
+			return Optional.empty();
+		}
+		Object value = optional.get();
+		if (value instanceof Set<?> set) {
+			return Optional.of((Set<String>) set);
+		}
+		Object ids = ReflectionTestUtils.invokeMethod(value, "ids");
+		return Optional.of((Set<String>) ids);
+	}
+
+	private static final class FailingPendingStore extends InMemoryRunStore {
+
+		@Override
+		public List<PendingToolCall> pendingsLenient(String runId) {
+			throw new IllegalStateException("pending store unavailable");
+		}
 	}
 
 	/** 配对完整性：每个 assistant toolCall 恰有一个 tool 响应，反之亦然（上游 400 的经典成因）。 */

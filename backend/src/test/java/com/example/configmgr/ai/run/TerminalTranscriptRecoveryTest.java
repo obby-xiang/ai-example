@@ -1743,7 +1743,8 @@ class TerminalTranscriptRecoveryTest {
             }
         }
         ReflectionTestUtils.setField(out, "transcriptTimeline", withoutReasoning);
-        ReflectionTestUtils.setField(out, "archivedTranscriptTimeline", null);
+        ReflectionTestUtils.setField(out, "archivedTranscriptTimeline", List.of());
+        ReflectionTestUtils.setField(out, "archivedTranscriptGeneration", -1L);
         dedupeAppends();
 
         Object result = recordTerminal(history);
@@ -1803,7 +1804,8 @@ class TerminalTranscriptRecoveryTest {
         emitText(out, "最终尾段");
         out.error(ErrorCodes.AI_TRANSCRIPT_INCOMPLETE, "incomplete");
         ReflectionTestUtils.setField(out, "frames", archiveWithoutTail());
-        ReflectionTestUtils.setField(out, "archivedTranscriptTimeline", null);
+        ReflectionTestUtils.setField(out, "archivedTranscriptTimeline", List.of());
+        ReflectionTestUtils.setField(out, "archivedTranscriptGeneration", -1L);
         dedupeAppends();
 
         Object result = recover(snapshot);
@@ -1842,7 +1844,8 @@ class TerminalTranscriptRecoveryTest {
         emitText(out, "最终尾段");
         out.error(ErrorCodes.AI_TRANSCRIPT_INCOMPLETE, "incomplete");
         ReflectionTestUtils.setField(out, "frames", archiveWithoutTail());
-        ReflectionTestUtils.setField(out, "archivedTranscriptTimeline", null);
+        ReflectionTestUtils.setField(out, "archivedTranscriptTimeline", List.of());
+        ReflectionTestUtils.setField(out, "archivedTranscriptGeneration", -1L);
 
         Object result = recover(snapshot);
 
@@ -2185,7 +2188,8 @@ class TerminalTranscriptRecoveryTest {
         List<TranscriptEntry> fresh = ReflectionTestUtils.invokeMethod(this.chatService, "buildTerminalEntries",
                 RUN_ID, snapshot, history, true);
         ReflectionTestUtils.setField(out, "transcriptTimeline", new ArrayList<>());
-        ReflectionTestUtils.setField(out, "archivedTranscriptTimeline", null);
+        ReflectionTestUtils.setField(out, "archivedTranscriptTimeline", List.of());
+        ReflectionTestUtils.setField(out, "archivedTranscriptGeneration", -1L);
         FrameStore truncated = mock(FrameStore.class);
         when(truncated.readFromWithStatus(anyString(), any(Long.class), any(Integer.class)))
                 .thenReturn(new FrameStore.ReadResult(List.of(), false, true, 0L, 0L));

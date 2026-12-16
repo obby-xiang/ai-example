@@ -33,6 +33,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 
@@ -283,7 +284,7 @@ public class DefinitionSelectionForm extends HostForm {
                     || !SELECT_DEFS_STEP.equals(context.getStep())) {
                 return false;
             }
-            Optional<List<String>> submitted = submittedDefinitionCodes(settledBatch);
+            Optional<SubmittedDefinitionCodes> submitted = submittedDefinitionCodes(settledBatch);
             if (submitted.isEmpty()) {
                 return false;
             }
@@ -291,9 +292,9 @@ public class DefinitionSelectionForm extends HostForm {
                 throw new IllegalStateException("ExportStartForm is required after a submitted definition selection");
             }
             log.info("user submitted definitions; host saves them and parks export launch runId={} taskId={} codes={}",
-                    runId, context.getTaskId(), submitted.get());
+                    runId, context.getTaskId(), submitted.get().codes());
             ExportStartForm.ParkResult result = this.exportStartForm.parkAfterSubmittedSelection(runId, context,
-                    submitted.get(), history);
+                    submitted.get().codes(), history);
             if (result == ExportStartForm.ParkResult.PARK_FAILED) {
                 throw new IllegalStateException("Export launch confirmation could not be parked after definition save");
             }
@@ -304,7 +305,7 @@ public class DefinitionSelectionForm extends HostForm {
         }
     }
 
-    private static Optional<List<String>> submittedDefinitionCodes(List<PendingToolCall> settledBatch) {
+    private static Optional<SubmittedDefinitionCodes> submittedDefinitionCodes(List<PendingToolCall> settledBatch) {
         for (PendingToolCall pending : ObjectUtils.getIfNull(settledBatch, List.<PendingToolCall>of())) {
             if (pending == null || !GenerativeFormRules.TOOL_NAME.equals(pending.getName()) || !pending.resolved()
                     || !PendingToolCall.KIND_FRONTEND.equals(pending.getKind())
@@ -328,9 +329,19 @@ public class DefinitionSelectionForm extends HostForm {
                     return Optional.empty();
                 }
             }
-            return Optional.of(List.copyOf(codes));
+            return Optional.of(new SubmittedDefinitionCodes(List.copyOf(codes)));
         }
         return Optional.empty();
+    }
+
+    /**
+     * 用户提交的配置编码（必非空；不存在/非法由外层 {@link Optional} 承载）。
+     */
+    private record SubmittedDefinitionCodes(List<String> codes) {
+
+        private SubmittedDefinitionCodes {
+            codes = List.copyOf(Objects.requireNonNull(codes, "codes must not be null"));
+        }
     }
 
     /**

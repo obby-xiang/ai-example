@@ -1,5 +1,6 @@
 package com.example.configmgr.ai.kb;
 
+import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.ai.config.AiProperties;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -76,6 +77,44 @@ class CachedKbSourceTest {
         assertThat(this.cache.ttl(KbCache.docKey("region-tariff"))).isEqualTo(Duration.ofMinutes(30));
         assertThat(this.cache.ttl(KbCache.DOC_IDS_KEY)).isEqualTo(Duration.ofMinutes(30));
         assertThat(this.cache.ttl(KbCache.MANIFEST_KEY)).isEqualTo(Duration.ofMinutes(30));
+    }
+
+    @Test
+    void rawDocDistinguishesMissingDocFromPresentDoc() throws Exception {
+        CachedKbSource source = cached(new FakeKbSource()
+                .put("doc-a", "文档A", "# 文档A\n## 定义\n原始正文。\n"));
+        try {
+            assertThat(service(source).refreshNow()).isTrue();
+
+            Object missing = ReflectionTestUtils.invokeMethod(source, "rawDoc", "doc-missing");
+            Object present = ReflectionTestUtils.invokeMethod(source, "rawDoc", "doc-a");
+
+            assertThat(optionalIsPresent(missing)).as("缺失文档 = 未命中").isFalse();
+            assertThat(optionalIsPresent(present)).isTrue();
+            Object raw = unwrapOptional(present);
+            assertThat(rawField(raw, "content")).isEqualTo("# 文档A\n## 定义\n原始正文。\n");
+            assertThat((String) rawField(raw, "sha")).isNotBlank();
+            assertThat(rawField(raw, "updatedAt")).isEqualTo("2026-10-01");
+            assertThat(AiJsonUtils.OBJECT_MAPPER.writeValueAsString(raw))
+                    .contains("\"content\":", "\"sha\":", "\"updatedAt\":");
+        } finally {
+            source.close();
+        }
+    }
+
+    private static boolean optionalIsPresent(Object value) {
+        return value instanceof java.util.Optional<?> optional && optional.isPresent();
+    }
+
+    private static Object unwrapOptional(Object value) {
+        return ((java.util.Optional<?>) value).orElseThrow();
+    }
+
+    private static Object rawField(Object raw, String name) {
+        if (raw instanceof Map<?, ?> map) {
+            return map.get(name);
+        }
+        return ReflectionTestUtils.invokeMethod(raw, name);
     }
 
     @Test

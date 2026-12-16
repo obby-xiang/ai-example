@@ -81,12 +81,14 @@ import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -722,7 +724,8 @@ public class ResilientChatService {
                     }
                     return Flux.defer(() -> {
                         if (attempt > 1) {
-                            List<Message> requestHistory = retryHistory == null ? execution.fullHistory() : retryHistory;
+                            List<Message> requestHistory = retryHistory.map(RetryHistory::messages)
+                                    .orElseGet(execution::fullHistory);
                             Prompt prompt = buildResumedPrompt(setup.runtime(), runId, setup.sessionId(), setup.context(),
                                     requestHistory, execution.snapshot(), out.lastIssuedSeq(), turnTextBody);
                             return setup.runtime().chatModel().stream(prompt);
@@ -848,7 +851,7 @@ public class ResilientChatService {
             SpToolCallingManager.TurnTextCapture turnTextBody = new SpToolCallingManager.TurnTextCapture();
             runAttempts(runId, sessionId, turnStartedAtMs, out, turn, keepalive, context, lastUserText,
                     resumeFullText, correctionResume.pendingSegment(), turnTextBody, (attempt, retryHistory) -> {
-                        List<Message> requestHistory = retryHistory == null ? modelHistory : retryHistory;
+                        List<Message> requestHistory = retryHistory.map(RetryHistory::messages).orElse(modelHistory);
                         if (log.isDebugEnabled()) {
                             log.debug("rebuilding full history for attempt {} runId={} sessionId={} historyEntries={}", attempt, runId,
                                     sessionId, requestHistory.size());
@@ -1268,8 +1271,18 @@ public class ResilientChatService {
     @FunctionalInterface
     private interface AttemptStreamFactory {
 
-        Flux<ChatResponse> apply(int attempt, List<Message> retryHistory);
+        Flux<ChatResponse> apply(int attempt, Optional<RetryHistory> retryHistory);
 
+    }
+
+    /**
+     * 空回复重试时携带的历史（存在性由外层 {@link Optional} 承载：empty = 尚未产生重试历史）。
+     */
+    private record RetryHistory(List<Message> messages) {
+
+        private RetryHistory {
+            messages = List.copyOf(Objects.requireNonNull(messages, "messages must not be null"));
+        }
     }
 
     private void runAttempts(String runId, String sessionId, long turnStartedAtMs, SseChatEmitter out,
@@ -1568,7 +1581,7 @@ public class ResilientChatService {
         private final TenantUser upstreamIdentity = RequestContextUtils.currentOrNull();
         private final int maxAttempts = Math.max(1, this.config.getMaxAttempts());
         private Long retryAfterMs;
-        private List<Message> retryHistory;
+        private Optional<RetryHistory> retryHistory = Optional.empty();
         private boolean emptyReplyRetried;
         private String prefixText;
         private String prefixSegment;
@@ -2588,7 +2601,7 @@ public class ResilientChatService {
         if (!hasOnlyCompletedReadTools(runId, attemptStartedAtMs, beaconBefore, accumulator)) {
             return false;
         }
-        if (accumulator.hasVisibleBody() && accumulator.retryHistory() == null) {
+        if (accumulator.hasVisibleBody() && accumulator.retryHistory().isEmpty()) {
             return false;
         }
         if (isPersistedParkedToolRound(runId)) {
@@ -2634,11 +2647,11 @@ public class ResilientChatService {
                     || !current.stream().allMatch(this::isCompletedReadTool)) {
                 return false;
             }
-            List<Message> latestHistory = latestReadToolHistory(runId, current);
-            if (latestHistory == null) {
+            Optional<RetryHistory> latestHistory = latestReadToolHistory(runId, current);
+            if (latestHistory.isEmpty()) {
                 return false;
             }
-            accumulator.retryHistory(latestHistory);
+            accumulator.retryHistory(latestHistory.get());
             return true;
         } catch (RuntimeException ex) {
             if (LogSampling.canAcquire("empty-reply-read-evidence")) {
@@ -2648,19 +2661,19 @@ public class ResilientChatService {
         }
     }
 
-    private List<Message> latestReadToolHistory(String runId, List<PendingToolCall> current) {
+    private Optional<RetryHistory> latestReadToolHistory(String runId, List<PendingToolCall> current) {
         RunSnapshot snapshot = this.store.get(runId);
         if (snapshot == null) {
-            return null;
+            return Optional.empty();
         }
         List<Message> history = this.codec.deserializeAll(snapshot.getMessageJson());
         for (PendingToolCall pending : current) {
             if (!isHistoryHasToolCall(history, pending.getToolCallId())
                     || !isHistoryHasToolResponse(history, pending)) {
-                return null;
+                return Optional.empty();
             }
         }
-        return history;
+        return Optional.of(new RetryHistory(history));
     }
 
     private static boolean isHistoryHasToolResponse(List<Message> history, PendingToolCall pending) {
@@ -3292,11 +3305,14 @@ public class ResilientChatService {
         }
         try {
             List<TranscriptEntry> entries = buildTerminalEntries(runId, snapshot, history, includeLastAssistant);
-            List<TranscriptEntry> persisted = readPersistedEntries(sessionId, snapshot);
-            if (persisted == null) {
+            Optional<PersistedEntries> persistedOpt = readPersistedEntries(sessionId, snapshot);
+            List<TranscriptEntry> persisted;
+            if (persistedOpt.isEmpty()) {
                 // 展示历史读降级时仍可用归档唯一完整段；是否写成功由后续恢复结果决定。
                 log.warn("cancel transcript persisted page unreadable runId={} (archive-only recovery)", runId);
                 persisted = List.of();
+            } else {
+                persisted = persistedOpt.get().entries();
             }
             SseChatEmitter out = findCancelEmitter(snapshot);
             List<TranscriptEntry> recovered = new ArrayList<>(entries.size());
@@ -3349,15 +3365,15 @@ public class ResilientChatService {
                     entry.entryId());
             return null;
         }
-        List<TranscriptEntry.SegmentView> segments = out.archivedCancelSegments(entry.entryId(), requiredCalls,
-                entry.text(), entry.reasoning());
-        if (CollectionUtils.isEmpty(segments)) {
+        Optional<SseChatEmitter.ArchivedCancelSegments> segments = out.archivedCancelSegments(entry.entryId(),
+                requiredCalls, entry.text(), entry.reasoning());
+        if (segments.isEmpty() || CollectionUtils.isEmpty(segments.get().segments())) {
             log.warn("cancel transcript not written runId={} entryId={} reason=segments_unresolved", runId,
                     entry.entryId());
             return null;
         }
-        collectToolSegments(segments, toolSegments);
-        return entry.withSegments(segments);
+        collectToolSegments(segments.get().segments(), toolSegments);
+        return entry.withSegments(segments.get().segments());
     }
 
     /**
@@ -4059,12 +4075,12 @@ public class ResilientChatService {
         SseChatEmitter.CorrectionEvidence correctionEvidence = correctionActive
                 ? new SseChatEmitter.CorrectionEvidence(correctionPrefix(snapshot), CorrectionPrefixes.parkedFullText(snapshot))
                 : null;
-        Map<String, TranscriptEntry.SegmentView> toolSegments = populateAssistantSegments(out, entries, correctionActive,
+        Optional<AssistantToolSegments> toolSegments = populateAssistantSegments(out, entries, correctionActive,
                 correctionEvidence, forceEmitter, new PersistedEntryLookup(snapshot));
-        if (toolSegments == null) {
+        if (toolSegments.isEmpty()) {
             return null;
         }
-        if (!isLinkToolSegments(entries, toolSegments)) {
+        if (!isLinkToolSegments(entries, toolSegments.get().segments())) {
             if (forceEmitter) {
                 String entryId = entries.stream().filter(entry -> "tool".equals(entry.kind()))
                         .map(TranscriptEntry::entryId).findFirst().orElse(null);
@@ -4106,12 +4122,12 @@ public class ResilientChatService {
                 && BooleanUtils.isFalse(required));
     }
 
-    private Map<String, TranscriptEntry.SegmentView> populateAssistantSegments(SseChatEmitter out,
-                                                                               List<TranscriptEntry> entries,
-                                                                               boolean correctionActive,
-                                                                               SseChatEmitter.CorrectionEvidence correctionEvidence,
-                                                                               boolean recoveryAttempt,
-                                                                               PersistedEntryLookup persistedEntries) {
+    private Optional<AssistantToolSegments> populateAssistantSegments(SseChatEmitter out,
+                                                                      List<TranscriptEntry> entries,
+                                                                      boolean correctionActive,
+                                                                      SseChatEmitter.CorrectionEvidence correctionEvidence,
+                                                                      boolean recoveryAttempt,
+                                                                      PersistedEntryLookup persistedEntries) {
         Map<String, TranscriptEntry.SegmentView> toolSegments = new LinkedHashMap<>();
         for (int i = 0; i < entries.size(); i++) {
             TranscriptEntry entry = entries.get(i);
@@ -4120,7 +4136,7 @@ public class ResilientChatService {
                 if (recoveryAttempt) {
                     logTerminalRecoveryFailure(entry.runId(), "entry_unresolved", entry.entryId(), 1);
                 }
-                return null;
+                return Optional.empty();
             }
         }
         List<Integer> claimedPlainEntries = new ArrayList<>();
@@ -4142,12 +4158,23 @@ public class ResilientChatService {
                 logTerminalRecoveryFailure(entry.runId(), "entry_unresolved", entry.entryId(),
                         unresolvedPlainEntries.size());
             }
-            return null;
+            return Optional.empty();
         }
         for (int i = claimedPlainEntries.size() - 1; i >= 0; i--) {
             entries.remove((int) claimedPlainEntries.get(i));
         }
-        return toolSegments;
+        return Optional.of(new AssistantToolSegments(toolSegments));
+    }
+
+    /**
+     * 终态 transcript 工具 assistant 的段映射（存在性由外层 {@link Optional} 承载：empty = 条目未解决）。
+     */
+    private record AssistantToolSegments(Map<String, TranscriptEntry.SegmentView> segments) {
+
+        private AssistantToolSegments {
+            segments = Collections.unmodifiableMap(new LinkedHashMap<>(
+                    Objects.requireNonNull(segments, "segments must not be null")));
+        }
     }
 
     private boolean isToolAssistantPopulated(SseChatEmitter out, List<TranscriptEntry> entries, int index,
@@ -4420,9 +4447,9 @@ public class ResilientChatService {
             boolean trailingCompletes = StringUtils.isNotEmpty(trailingText) && trailingEq && joinedEq;
             String persistedText = null;
             if (!trailingCompletes) {
-                List<TranscriptEntry> persisted = readPersistedEntries(snapshot.getSessionId(), snapshot);
-                persistedText = persisted == null ? null : joinedAssistantText(persisted.stream()
-                        .filter(entry -> Strings.CS.equals(snapshot.getRunId(), entry.runId())).toList());
+                Optional<PersistedEntries> persisted = readPersistedEntries(snapshot.getSessionId(), snapshot);
+                persistedText = persisted.map(lookup -> joinedAssistantText(lookup.entries().stream()
+                        .filter(entry -> Strings.CS.equals(snapshot.getRunId(), entry.runId())).toList())).orElse(null);
             }
             boolean persistedEq = Strings.CS.equals(finalText, persistedText);
             if (log.isDebugEnabled()) {
@@ -4486,16 +4513,16 @@ public class ResilientChatService {
             return terminalRecoveryFailure(snapshot, "reconcile_failed", null, entries.size());
         }
         List<TranscriptEntry> expected = terminalEntriesForPersistence(runId, snapshot, reconciliation.entries(), null, false);
-        List<TranscriptEntry> persisted = readPersistedEntries(snapshot.getSessionId(), snapshot);
-        if (persisted == null) {
+        Optional<PersistedEntries> persisted = readPersistedEntries(snapshot.getSessionId(), snapshot);
+        if (persisted.isEmpty()) {
             return terminalRecoveryFailure(snapshot, "reread_failed", null, expected.size());
         }
-        if (!isRecoveredTranscriptCurrent(expected, persisted)
+        if (!isRecoveredTranscriptCurrent(expected, persisted.get().entries())
                 && !appendTerminalEntries(runId, snapshot.getSessionId(), snapshot, entries, null, false, false, true)) {
             return terminalRecoveryFailure(snapshot, "append_failed", null, entries.size());
         }
         persisted = readPersistedEntries(snapshot.getSessionId(), snapshot);
-        if (persisted == null || !isRecoveredTranscriptCurrent(expected, persisted)) {
+        if (persisted.isEmpty() || !isRecoveredTranscriptCurrent(expected, persisted.get().entries())) {
             return terminalRecoveryFailure(snapshot, "reread_failed", null, expected.size());
         }
         return new TerminalTranscriptRecovery(true, true);
@@ -4733,10 +4760,11 @@ public class ResilientChatService {
 
     private EntryReconciliation reconcileTerminalEntries(String sessionId, RunSnapshot snapshot,
                                                          List<TranscriptEntry> entries, boolean clearRecoveredErrors) {
-        List<TranscriptEntry> persistedEntries = readPersistedEntries(sessionId, snapshot);
-        if (persistedEntries == null) {
+        Optional<PersistedEntries> persistedOpt = readPersistedEntries(sessionId, snapshot);
+        if (persistedOpt.isEmpty()) {
             return null;
         }
+        List<TranscriptEntry> persistedEntries = persistedOpt.get().entries();
         Set<TextSegmentKey> toolContentSegments = new LinkedHashSet<>();
         Set<String> toolEntryIds = new LinkedHashSet<>();
         for (TranscriptEntry entry : entries) {
@@ -4788,43 +4816,54 @@ public class ResilientChatService {
         }
 
         private Map<TranscriptEntryIdentity, TranscriptEntry> loadEntries() {
-            List<TranscriptEntry> persisted = readPersistedEntries(this.snapshot.getSessionId(), this.snapshot);
-            if (persisted == null) {
+            Optional<PersistedEntries> persisted = readPersistedEntries(this.snapshot.getSessionId(), this.snapshot);
+            if (persisted.isEmpty()) {
                 return Map.of();
             }
             Map<TranscriptEntryIdentity, TranscriptEntry> loaded = new LinkedHashMap<>();
-            for (TranscriptEntry entry : persisted) {
+            for (TranscriptEntry entry : persisted.get().entries()) {
                 loaded.put(new TranscriptEntryIdentity(entry.runId(), entry.entryId()), entry);
             }
             return loaded;
         }
     }
 
-    private List<TranscriptEntry> readPersistedEntries(String sessionId, RunSnapshot snapshot) {
+    /**
+     * 已持久化的展示历史条目（存在性由外层 {@link Optional} 承载：empty = 读降级/游标异常）。
+     */
+    private record PersistedEntries(List<TranscriptEntry> entries) {
+
+        private PersistedEntries {
+            entries = Collections.unmodifiableList(new ArrayList<>(
+                    Objects.requireNonNull(entries, "entries must not be null")));
+        }
+    }
+
+    private Optional<PersistedEntries> readPersistedEntries(String sessionId, RunSnapshot snapshot) {
         List<TranscriptEntry> entries = new ArrayList<>();
         Long before = null;
         for (int page = 0; page < ConversationTranscriptStore.MAX_ENTRIES / 500; page++) {
             ConversationTranscriptStore.ReadPage persisted = this.transcript.readPage(sessionId, snapshot.getTenantId(),
                     snapshot.getUserId(), before, 500);
             if (persisted == null || persisted.entries() == null || persisted.truncated()) {
-                return null;
+                return Optional.empty();
             }
             entries.addAll(persisted.entries());
             if (!persisted.hasMore()) {
-                return entries;
+                return Optional.of(new PersistedEntries(entries));
             }
             if (StringUtils.isBlank(persisted.nextCursor())) {
-                return null;
+                return Optional.empty();
             }
             try {
                 before = Long.valueOf(persisted.nextCursor());
             } catch (NumberFormatException ex) {
                 log.warn("Ignoring malformed persisted transcript cursor runId={} sessionId={}",
                         snapshot.getRunId(), sessionId, ex);
-                return null;
+                return Optional.empty();
             }
         }
-        return null;
+        return Optional.empty();
     }
 
     private static Set<TextSegmentKey> contentSegmentKeys(TranscriptEntry entry) {
@@ -5456,7 +5495,7 @@ public class ResilientChatService {
 
         private boolean sawToolCalls;
 
-        private List<Message> retryHistory;
+        private Optional<RetryHistory> retryHistory = Optional.empty();
 
         /**
          * 计量器（上下文专项批①）：R1–R6 的规则本体在 {@link ContextMeter}，本类只负责喂它。
@@ -5655,11 +5694,11 @@ public class ResilientChatService {
             return pending;
         }
 
-        synchronized void retryHistory(List<Message> history) {
-            this.retryHistory = history == null ? null : List.copyOf(history);
+        synchronized void retryHistory(RetryHistory history) {
+            this.retryHistory = history == null ? Optional.empty() : Optional.of(history);
         }
 
-        synchronized List<Message> retryHistory() {
+        synchronized Optional<RetryHistory> retryHistory() {
             return this.retryHistory;
         }
 

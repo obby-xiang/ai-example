@@ -623,6 +623,31 @@ class DefinitionSelectionFormTest {
 	}
 
 	@Test
+	void absentSubmittedFormLeavesSelectionUntouched() {
+		ExportStartForm exportStartForm = mock(ExportStartForm.class);
+		this.form.setExportStartForm(exportStartForm);
+
+		boolean parked = this.form.parkSelectDefinitionsIfDue(RUN_ID,
+				selectionStepContext(knownConfig()), List.of(), history());
+
+		assertThat(parked).isFalse();
+		verifyNoInteractions(exportStartForm);
+	}
+
+	@Test
+	void malformedSubmittedValuesAreNotSaved() {
+		ExportStartForm exportStartForm = mock(ExportStartForm.class);
+		this.form.setExportStartForm(exportStartForm);
+
+		for (List<String> codes : List.of(List.of("FX_RATE", "FX_RATE"), List.of("FX_RATE", " "))) {
+			boolean parked = this.form.parkSelectDefinitionsIfDue(RUN_ID,
+					selectionStepContext(knownConfig()), List.of(submittedForm(codes)), history());
+			assertThat(parked).as("非法提交值不得保存: %s", codes).isFalse();
+		}
+		verifyNoInteractions(exportStartForm);
+	}
+
+	@Test
 	void saveFailurePropagatesFromSubmittedSelection() {
 		ExportStartForm exportStartForm = mock(ExportStartForm.class);
 		when(exportStartForm.parkAfterSubmittedSelection(anyString(), any(AiContext.class), any(), any()))

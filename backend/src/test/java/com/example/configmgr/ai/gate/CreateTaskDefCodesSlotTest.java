@@ -119,6 +119,19 @@ class CreateTaskDefCodesSlotTest {
 				.as("the candidate is still recorded as a server-side fact").isEqualTo(List.of("ROLE_DICT"));
 	}
 
+	@Test
+	void nonArrayDefCodesStillCountAsPresentEmptyRequest() {
+		when(this.taskService.findByIdRaw(TASK_ID)).thenReturn(Optional.of(
+				task(TASK_ID, Task.TaskType.EXPORT, "SELECT_DEFS", Task.TaskStatus.ACTIVE)));
+
+		AiContext absent = this.refresher.next(null, AiContext.empty(), settledCreateTask("{}")).orElseThrow();
+		AiContext nonArray = this.refresher.next(null, AiContext.empty(),
+				settledCreateTask("{\"defCodes\":\"CURRENCY\"}")).orElseThrow();
+
+		assertThat(absent.getExtra()).doesNotContainKey(RunContextRefresher.EXTRA_CREATE_TASK_DEF_CODES);
+		assertThat(nonArray.getExtra()).containsEntry(RunContextRefresher.EXTRA_CREATE_TASK_DEF_CODES, List.of());
+	}
+
 	private static PendingToolCall settledCreateTask(String arguments) {
 		PendingToolCall pending = new PendingToolCall();
 		pending.setToolCallId("call-create-1");

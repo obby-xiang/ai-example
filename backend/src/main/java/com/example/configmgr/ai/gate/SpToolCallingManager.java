@@ -98,6 +98,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.Callable;
@@ -1817,7 +1818,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         int delta = Math.max(0, ContextEstimator.estimateMessages(modelHistory)
                 - ContextEstimator.estimateMessages(prompt.getInstructions())
                 - ContextEstimator.estimateMessage(assistant));
-        Set<String> protectedIds = pendingToolCallIds(runId).orElse(null);
+        Optional<PendingToolCallIds> protectedIds = pendingToolCallIds(runId);
         Set<String> activeRunIds = activeRunIds(runId, snapshot);
         Set<String> otherActiveRuns = new HashSet<>(activeRunIds);
         otherActiveRuns.remove(runId);
@@ -1850,7 +1851,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             boolean overflow = state.decision.action() == TurnBudgetPlan.Action.OVERFLOW
                     && TurnBudgetPlan.REASON_OVERFLOW.equals(state.decision.reason());
             if ((state.decision.action() == TurnBudgetPlan.Action.CLEAR_TOOL_RESULTS || overflow)
-                    && state.cleared == 0 && !state.clearAttempted && state.protectedIds != null
+                    && state.cleared == 0 && !state.clearAttempted && state.protectedIds.isPresent()
                     && applyTurnClear(runId, state, commit)) {
                 continue;
             }
@@ -1858,7 +1859,7 @@ public class SpToolCallingManager implements ToolCallingManager {
                 break;
             }
             if (overflow) {
-                if (state.shrinkRounds < 2 && state.protectedIds != null && applyTurnShrink(limit, state)) {
+                if (state.shrinkRounds < 2 && state.protectedIds.isPresent() && applyTurnShrink(limit, state)) {
                     continue;
                 }
                 if (state.trimmedTurns == 0 && applyTurnTrim(runId, limit, state, commit)) {
@@ -1876,10 +1877,11 @@ public class SpToolCallingManager implements ToolCallingManager {
 
     private boolean applyTurnClear(String runId, TurnBudgetState state, boolean commit) {
         List<Message> beforeClear = state.current;
+        Set<String> protectedIds = state.protectedIds.map(PendingToolCallIds::ids).orElse(Set.of());
         ToolResultClearing.Plan plan = ToolResultClearing.plan(state.current, state.config.getKeepToolPairs(),
-                state.protectedIds, state.otherActiveRuns);
+                protectedIds, state.otherActiveRuns);
         ToolResultClearing.Plan persistedPlan = ToolResultClearing.plan(state.persistedCurrent,
-                state.config.getKeepToolPairs(), state.protectedIds, state.otherActiveRuns);
+                state.config.getKeepToolPairs(), protectedIds, state.otherActiveRuns);
         requireMatchingBudgetIds(plan.clearedIds(), persistedPlan.clearedIds(), "L1 clearing");
         if (plan.changed()) {
             state.clearAttempted = true;
@@ -1897,10 +1899,11 @@ public class SpToolCallingManager implements ToolCallingManager {
     }
 
     private boolean applyTurnShrink(int limit, TurnBudgetState state) {
-        ToolResultShrink.Plan shrink = ToolResultShrink.plan(state.current, state.nextEst, limit, state.protectedIds,
+        Set<String> protectedIds = state.protectedIds.map(PendingToolCallIds::ids).orElse(Set.of());
+        ToolResultShrink.Plan shrink = ToolResultShrink.plan(state.current, state.nextEst, limit, protectedIds,
                 this.limiter);
         ToolResultShrink.Plan persistedShrink = ToolResultShrink.plan(state.persistedCurrent, state.nextEst, limit,
-                state.protectedIds, this.limiter);
+                protectedIds, this.limiter);
         requireMatchingBudgetIds(shrink.shrunkIds(), persistedShrink.shrunkIds(), "overflow shrink");
         if (!shrink.changed()) {
             return false;
@@ -1915,10 +1918,11 @@ public class SpToolCallingManager implements ToolCallingManager {
     }
 
     private boolean applyTurnTrim(String runId, int limit, TurnBudgetState state, boolean commit) {
-        HardTrim.Plan trim = HardTrim.plan(state.current, state.config.getKeepRecentTurns(), state.protectedIds,
+        Set<String> protectedIds = state.protectedIds.map(PendingToolCallIds::ids).orElse(Set.of());
+        HardTrim.Plan trim = HardTrim.plan(state.current, state.config.getKeepRecentTurns(), protectedIds,
                 state.activeRunIds);
         HardTrim.Plan persistedTrim = HardTrim.plan(state.persistedCurrent, state.config.getKeepRecentTurns(),
-                state.protectedIds, state.activeRunIds);
+                protectedIds, state.activeRunIds);
         requireMatchingTrim(trim, persistedTrim);
         if (trim.changed() && state.nextEst - trim.lostTokens()
                 + ContextTrigger.effectiveReserve(limit, state.config.getReserveTokens(), state.maxOutput) > limit) {
@@ -2020,7 +2024,7 @@ public class SpToolCallingManager implements ToolCallingManager {
 
         private final RunSnapshot snapshot;
         private final AiProperties.Context config;
-        private final Set<String> protectedIds;
+        private final Optional<PendingToolCallIds> protectedIds;
         private final Set<String> activeRunIds;
         private final Set<String> otherActiveRuns;
         private final int systemTokens;
@@ -2039,7 +2043,8 @@ public class SpToolCallingManager implements ToolCallingManager {
         private int trimmedTurns;
 
         private TurnBudgetState(RunSnapshot snapshot, AiProperties.Context config,
-                                List<Message> current, List<Message> persistedCurrent, Set<String> protectedIds,
+                                List<Message> current, List<Message> persistedCurrent,
+                                Optional<PendingToolCallIds> protectedIds,
                                 Set<String> activeRunIds, Set<String> otherActiveRuns, int systemTokens, int toolsTokens,
                                 boolean armed) {
             this.snapshot = snapshot;
@@ -2444,7 +2449,7 @@ public class SpToolCallingManager implements ToolCallingManager {
     /**
      * 未决 HITL 条目的 toolCallId（工具结果永不清除：用户还要在卡片上复核"批的是什么"）。
      */
-    private Optional<Set<String>> pendingToolCallIds(String runId) {
+    private Optional<PendingToolCallIds> pendingToolCallIds(String runId) {
         try {
             Set<String> ids = new HashSet<>();
             for (PendingToolCall pending : this.store.pendingsLenient(runId)) {
@@ -2455,13 +2460,23 @@ public class SpToolCallingManager implements ToolCallingManager {
                     ids.add(pending.getToolCallId());
                 }
             }
-            return Optional.of(ids);
+            return Optional.of(new PendingToolCallIds(ids));
         } catch (RuntimeException ex) {
             // 读不出来 ⇒ 本次不清（宁可不省 token，也不清掉用户可能正在复核的那一条）
             if (LogSampling.canAcquire("pending-tool-call-ids-read")) {
                 log.warn("could not read pending entries (skipping L1 clearing this time) runId={}", runId, ex);
             }
             return Optional.empty();
+        }
+    }
+
+    /**
+     * 未决 HITL 条目的 toolCallId 集合；存在性由外层 {@link Optional} 承载（读失败 = empty）。
+     */
+    private record PendingToolCallIds(Set<String> ids) {
+
+        private PendingToolCallIds {
+            ids = Set.copyOf(Objects.requireNonNull(ids, "ids must not be null"));
         }
     }
 

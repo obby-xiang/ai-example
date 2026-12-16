@@ -1,11 +1,14 @@
 package com.example.configmgr.ai.memory;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 
 import org.apache.commons.collections4.CollectionUtils;
@@ -183,19 +186,41 @@ public final class RunMemoryMerge {
      */
     public static List<Message> merge(List<Message> current, List<Message> incoming, MemoryTurn turn,
                                       boolean replaceRunBlock, int maxMessages) {
-        return merge(current, incoming, turn, replaceRunBlock, maxMessages, Set.of());
+        return merge(current, incoming, turn, replaceRunBlock, maxMessages,
+                Optional.of(new PinnedRunIds(Set.of())));
     }
 
     public static List<Message> merge(List<Message> current, List<Message> incoming, MemoryTurn turn,
                                       boolean replaceRunBlock, int maxMessages, Set<String> pinnedRunIds) {
+        return merge(current, incoming, turn, replaceRunBlock, maxMessages, pinnedRunIds == null
+                ? Optional.empty() : Optional.of(new PinnedRunIds(pinnedRunIds)));
+    }
+
+    public static List<Message> merge(List<Message> current, List<Message> incoming, MemoryTurn turn,
+                                      boolean replaceRunBlock, int maxMessages, Optional<PinnedRunIds> pinnedRunIds) {
         if (turn == null) {
             throw new IllegalArgumentException("Memory merge requires the current runId; unowned messages must not be adopted");
         }
+        Objects.requireNonNull(pinnedRunIds, "pinnedRunIds must not be null");
         MemoryTurn owner = turn;
         Partition partition = partitionIncoming(incoming);
         BlockState state = collectBlocks(current, partition, owner);
         appendOwnBlock(state, partition.body(), owner, replaceRunBlock);
         return mergeOrderedBlocks(state.kept(), current, partition.body(), maxMessages, pinnedRunIds);
+    }
+
+    /**
+     * 活跃 run 集合（用于窗口裁剪时钉住这些 run 的消息）。
+     *
+     * <p>存在性由外层 {@link Optional} 承载：{@code empty} = 活跃 run 查询失败（本次跳过裁剪）；
+     * {@code present} 内的集合永远非 null，空集表示“确认没有活跃 run，正常裁剪”。
+     */
+    public record PinnedRunIds(Set<String> runIds) {
+
+        public PinnedRunIds {
+            runIds = Collections.unmodifiableSet(new HashSet<>(
+                    Objects.requireNonNull(runIds, "runIds must not be null")));
+        }
     }
 
     private static Partition partitionIncoming(List<Message> incoming) {
@@ -265,7 +290,7 @@ public final class RunMemoryMerge {
     }
 
     private static List<Message> mergeOrderedBlocks(Map<String, Block> kept, List<Message> current, List<Message> body,
-                                                    int maxMessages, Set<String> pinnedRunIds) {
+                                                    int maxMessages, Optional<PinnedRunIds> pinnedRunIds) {
         List<Block> ordered = new ArrayList<>(kept.values());
         ordered.sort(Comparator.comparingLong((Block block) -> block.turnStartedAtMs)
                 .thenComparing(block -> StringUtils.defaultString(block.runId)));
@@ -279,7 +304,10 @@ public final class RunMemoryMerge {
                 merged.add(clearedCopy(message, clearedById));
             }
         }
-        return trimKeepingToolPairs(merged, maxMessages, pinnedRunIds);
+        if (pinnedRunIds.isEmpty()) {
+            return merged;
+        }
+        return trimKeepingToolPairs(merged, maxMessages, pinnedRunIds.get().runIds());
     }
 
     private record Partition(List<Message> prefix, List<Message> body) {

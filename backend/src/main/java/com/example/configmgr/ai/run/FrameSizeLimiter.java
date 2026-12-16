@@ -4,7 +4,6 @@ import com.example.configmgr.ai.tool.TruncationContract;
 import com.example.configmgr.common.GraphemeText;
 import com.example.configmgr.ai.config.AiJsonUtils;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.commons.lang3.ArrayUtils;
 import org.apache.commons.lang3.StringUtils;
 
 import java.util.ArrayList;
@@ -12,6 +11,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
@@ -104,18 +104,19 @@ public final class FrameSizeLimiter {
      *
      * @param frame    帧（含 {@code type}/业务字段与 {@code seq}）
      * @param maxBytes 单帧上限（UTF-8 字节；{@code <= 0} 表示不限制）
-     * @return 帧的 UTF-8 负载字节；序列化失败返回 {@code null}（调用方记日志并跳过本帧）
+     * @return 帧的 UTF-8 负载；序列化失败返回 {@code empty}（调用方记日志并跳过本帧）；null 帧是合法空负载
      */
-    public static byte[] apply(Map<String, Object> frame, int maxBytes) {
+    public static Optional<FramePayload> apply(Map<String, Object> frame, int maxBytes) {
         if (frame == null) {
-            return new byte[0];
+            return Optional.of(new FramePayload(new byte[0]));
         }
-        byte[] full = serialize(frame);
-        if (full == null) {
-            return null;
+        Optional<FramePayload> fullPayload = serialize(frame);
+        if (fullPayload.isEmpty()) {
+            return Optional.empty();
         }
+        byte[] full = fullPayload.get().bytes();
         if (maxBytes <= 0 || full.length <= maxBytes) {
-            return full;   // 未超限：一字不改，直接复用本次序列化结果
+            return Optional.of(fullPayload.get());   // 未超限：一字不改，直接复用本次序列化结果
         }
 
         List<String> fields = new ArrayList<>();
@@ -134,13 +135,14 @@ public final class FrameSizeLimiter {
             distribute(frame, fields, budget);
             int[] chars = markTruncated(frame, fields, originalChars,
                     TruncationContract.NOTICE_CODE_FRAME_TRUNCATED);
-            byte[] retry = serialize(frame);
-            if (retry == null) {
-                return null;
+            Optional<FramePayload> retryPayload = serialize(frame);
+            if (retryPayload.isEmpty()) {
+                return Optional.empty();
             }
+            byte[] retry = retryPayload.get().bytes();
             if (retry.length <= maxBytes) {
                 logDownsampled(frame, full.length, retry.length, maxBytes, StringUtils.join(fields, ","), chars[0], chars[1]);
-                return retry;
+                return Optional.of(retryPayload.get());
             }
             // 复测仍超：按超出量收缩预算再算一轮
             budget = Math.max(0, budget - (retry.length - maxBytes) - STRUCTURE_MARGIN_BYTES);
@@ -151,6 +153,16 @@ public final class FrameSizeLimiter {
                         + "original={} limit={} fields={} (marked but still above limit)",
                 frame.get("type"), full.length, maxBytes, StringUtils.join(fields, ","));
         return serialize(frame);
+    }
+
+    /**
+     * 帧的最终负载字节（存在性由外层 {@link Optional} 承载：{@code empty} = 序列化失败，无负载）。
+     */
+    public record FramePayload(byte[] bytes) {
+
+        public FramePayload {
+            bytes = Objects.requireNonNull(bytes, "bytes must not be null");
+        }
     }
 
     /**
@@ -219,11 +231,12 @@ public final class FrameSizeLimiter {
         }
         Map<String, Object> probe = new LinkedHashMap<>(frame);
         probe.put(field, "");
-        byte[] empty = serialize(probe);
-        if (empty == null) {
+        Optional<FramePayload> emptyPayload = serialize(probe);
+        if (emptyPayload.isEmpty()) {
             throw new IllegalStateException("Failed to serialize frame skeleton: type=" + frame.get("type") + " key=" + field
                     + " limit=" + maxBytes + " originalChars=" + value.length());
         }
+        byte[] empty = emptyPayload.get().bytes();
         int budget = maxBytes - empty.length;
         if (budget <= 0) {
             throw tooSmall(frame, field, maxBytes, empty.length, value.length(), null, "Frame skeleton already fills the frame limit");
@@ -264,12 +277,12 @@ public final class FrameSizeLimiter {
             }
             Map<String, Object> candidate = new LinkedHashMap<>(probe);
             candidate.put(field, chunk);
-            byte[] bytes = serialize(candidate);
-            if (bytes == null) {
+            Optional<FramePayload> payload = serialize(candidate);
+            if (payload.isEmpty()) {
                 throw new IllegalStateException("Failed to serialize chunk skeleton: type=" + frame.get("type") + " key=" + field
                         + " limit=" + maxBytes + " originalChars=" + originalChars);
             }
-            int over = bytes.length - maxBytes;
+            int over = payload.get().bytes().length - maxBytes;
             if (over <= 0) {
                 return chunk;
             }
@@ -337,8 +350,8 @@ public final class FrameSizeLimiter {
         probe.put(TruncationContract.STRATEGY_FIELD, TruncationContract.STRATEGY_HEAD);
         probe.put(TruncationContract.ORIGINAL_CHARS_FIELD, 0);
         probe.put(TruncationContract.RETURNED_CHARS_FIELD, 0);
-        byte[] bytes = serialize(probe);
-        return ArrayUtils.getLength(bytes);
+        Optional<FramePayload> payload = serialize(probe);
+        return payload.map(framePayload -> framePayload.bytes().length).orElse(0);
     }
 
     /**
@@ -451,12 +464,12 @@ public final class FrameSizeLimiter {
         return value.substring(0, GraphemeText.precedingBoundary(value, lo));
     }
 
-    private static byte[] serialize(Map<String, Object> frame) {
+    private static Optional<FramePayload> serialize(Map<String, Object> frame) {
         try {
-            return AiJsonUtils.OBJECT_MAPPER.writeValueAsBytes(frame);
+            return Optional.of(new FramePayload(AiJsonUtils.OBJECT_MAPPER.writeValueAsBytes(frame)));
         } catch (Exception ex) {
             log.warn("Failed to serialize SSE frame payload", ex);
-            return null;
+            return Optional.empty();
         }
     }
 }

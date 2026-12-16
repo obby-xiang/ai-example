@@ -72,15 +72,17 @@ public interface FrameStore {
 
     /**
      * 落档负载工厂：为一帧产出<b>最终负载字节</b>（{@link #appendAndAllocateSeq(String, Map, PayloadFactory, long)}
-     * 的回调，在最终落档号确定之后调用）。
+     * 的回调，在落档流程中执行）。生产实现 {@link RedisFrameStore#appendAndAllocateSeq} 先向帧写入 18 位数字
+     * 占位 {@code seq} 并调用本工厂生成保守负载，再由原子落档脚本分配最终 {@code seq} 并替换负载中的占位后归档，
+     * 归档成功后才把最终 {@code seq} 写回帧。
      */
     @FunctionalInterface
     interface PayloadFactory {
 
         /**
-         * @param frame 已把<b>最终号</b>写入 {@code seq} 的帧（实现可就地截断它，如
-         *              {@link FrameSizeLimiter#apply(Map, com.fasterxml.jackson.databind.ObjectMapper, int)}）
-         * @return 负载字节；{@code null} = 无法生成（该帧不落档）
+         * @param frame 已写入 {@code seq} 的帧（生产实现为 18 位数字占位号，最终号由落档脚本替换；实现可就地截断它，如
+         *              {@link FrameSizeLimiter#apply(Map, int)}）
+         * @return 负载字节；{@code null} = 无法生成（该帧不落档）；{@code byte[0]} = 合法空负载
          */
         byte[] payload(Map<String, Object> frame);
     }

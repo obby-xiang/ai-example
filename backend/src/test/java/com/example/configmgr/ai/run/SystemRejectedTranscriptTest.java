@@ -23,6 +23,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
@@ -106,7 +107,7 @@ class SystemRejectedTranscriptTest {
 		Object populated = ReflectionTestUtils.invokeMethod(service(), "populateAssistantSegments", out, entries, false, null, false,
 				emptyPersistedEntries());
 
-		assertThat(populated).isNotNull();
+		assertThat(presentValue(populated)).isPresent();
 		TranscriptEntry projected = entries.stream()
 			.filter(entry -> "COMPACTION_SUMMARY".equals(entry.origin())).findFirst().orElseThrow();
 		assertThat(projected.text()).isEqualTo("内部压缩摘要正文");
@@ -116,7 +117,7 @@ class SystemRejectedTranscriptTest {
 				List.of(assistant("没有公开帧的普通正文", "", "ordinary-missing-entry")), List.of());
 		Object ordinaryPopulated = ReflectionTestUtils.invokeMethod(service(), "populateAssistantSegments", out,
 				unresolved, false, null, false, emptyPersistedEntries());
-		assertThat(ordinaryPopulated).isNull();
+		assertThat(ordinaryPopulated).as("未解决条目 = 无结果").isEqualTo(Optional.empty());
 	}
 
 	@Test
@@ -137,7 +138,7 @@ class SystemRejectedTranscriptTest {
 		Object populated = ReflectionTestUtils.invokeMethod(service(), "populateAssistantSegments", out, entries, false, null, false,
 				emptyPersistedEntries());
 
-		assertThat(populated).isNull();
+		assertThat(populated).isEqualTo(Optional.empty());
 	}
 
 	@Test
@@ -159,7 +160,7 @@ class SystemRejectedTranscriptTest {
 		Object populated = ReflectionTestUtils.invokeMethod(service(), "populateAssistantSegments", out, entries, true,
 				new SseChatEmitter.CorrectionEvidence("", ""), false, emptyPersistedEntries());
 
-		assertThat(populated).isNull();
+		assertThat(populated).isEqualTo(Optional.empty());
 	}
 
 	@Test
@@ -178,7 +179,7 @@ class SystemRejectedTranscriptTest {
 		Object populated = ReflectionTestUtils.invokeMethod(service(), "populateAssistantSegments", out, entries, false, null, false,
 				emptyPersistedEntries());
 
-		assertThat(populated).isNotNull();
+		assertThat(presentValue(populated)).isPresent();
 		assertThat(entries.stream().filter(entry -> "assistant".equals(entry.kind()) && entry.toolCalls().isEmpty()))
 				.singleElement().satisfies(entry -> assertThat(entry.segments()).isNotEmpty());
 	}
@@ -341,6 +342,10 @@ class SystemRejectedTranscriptTest {
 		pending.setCode(code);
 		pending.setStatus(code == null ? PendingToolCall.PENDING : PendingToolCall.REJECTED_ARGUMENTS);
 		return pending;
+	}
+
+	private static Optional<?> presentValue(Object value) {
+		return value instanceof Optional<?> optional ? optional : Optional.ofNullable(value);
 	}
 
 	private static void emitText(SseChatEmitter out, String text) {

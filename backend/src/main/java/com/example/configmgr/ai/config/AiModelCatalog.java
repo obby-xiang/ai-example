@@ -13,6 +13,7 @@ import org.springframework.stereotype.Service;
 
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -67,9 +68,9 @@ public class AiModelCatalog {
                     "库里的密钥无法解密：请到「设置 → AI」重新录入密钥，或让管理员恢复加密配置");
         }
         if (!refresh) {
-            Optional<List<String>> cached = readCache(providerId);
+            Optional<CachedModels> cached = readCache(providerId);
             if (cached.isPresent()) {
-                return new CatalogResult(true, cached.get(), true, null, null);
+                return new CatalogResult(true, cached.get().ids(), true, null, null);
             }
         }
         // env 种子行是受信来源（私网闸对它是例外；否则 CI 的 127.0.0.1 桩会被拦）
@@ -83,7 +84,7 @@ public class AiModelCatalog {
         return new CatalogResult(true, result.models(), false, null, null);
     }
 
-    private Optional<List<String>> readCache(Long providerId) {
+    private Optional<CachedModels> readCache(Long providerId) {
         if (this.redis == null) {
             return Optional.empty();
         }
@@ -97,13 +98,24 @@ public class AiModelCatalog {
                 this.redis.delete(key);
                 return Optional.empty();
             }
-            return Optional.of(AiJsonUtils.OBJECT_MAPPER.readValue(raw, new TypeReference<List<String>>() {
-            }));
+            List<String> ids = AiJsonUtils.OBJECT_MAPPER.readValue(raw, new TypeReference<List<String>>() {
+            });
+            return Optional.of(new CachedModels(ids));
         } catch (Exception ex) {
             if (log.isDebugEnabled() || LogSampling.canAcquire("model-catalog-cache-read")) {
                 log.warn("model catalog cache read failed providerId={} (treating as cache miss)", providerId, ex);
             }
             return Optional.empty();
+        }
+    }
+
+    /**
+     * 缓存中的模型 id 列表（存在性由外层 {@link Optional} 承载：empty = 未命中/读失败）。
+     */
+    private record CachedModels(List<String> ids) {
+
+        private CachedModels {
+            ids = Collections.unmodifiableList(new ArrayList<>(Objects.requireNonNull(ids, "ids must not be null")));
         }
     }
 

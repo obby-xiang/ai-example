@@ -289,16 +289,17 @@ public class RunContextRefresher {
      */
     private static void applyCreateTaskDefCodes(AiContext base, PendingToolCall settled, Task task) {
         JsonNode args = parse(settled.getArguments());
-        List<String> requested = defCodesOrNull(args);
+        Optional<RequestedDefCodes> requested = requestedDefCodes(args);
         boolean clear = clearDefinitions(args);
-        List<String> defCodes = TaskService.effectiveDefinitionCodes(task, requested, clear);
-        if (defCodes.isEmpty() && requested == null && !clear) {
+        List<String> defCodes = TaskService.effectiveDefinitionCodes(task,
+                requested.map(RequestedDefCodes::codes).orElse(List.of()), clear);
+        if (defCodes.isEmpty() && requested.isEmpty() && !clear) {
             return;
         }
         Map<String, Object> extra = ObjectUtils.getIfNull(base.getExtra(), LinkedHashMap::new);
         extra.put(EXTRA_CREATE_TASK_DEF_CODES, defCodes);
         boolean selectionUpdate = isContinuation(settled, task.getId())
-                && (clear || (requested != null && CollectionUtils.isNotEmpty(requested)
+                && (clear || (requested.isPresent() && CollectionUtils.isNotEmpty(requested.get().codes())
                 && !defCodes.equals(TaskSlotResolver.savedDefCodes(task))));
         if (selectionUpdate) {
             // 续接的明确修改/清空是用户期望的最终集合：选择卡精确预填，提交后写回任务。
@@ -358,7 +359,8 @@ public class RunContextRefresher {
         if (conditions == null || conditions.isNull()) {
             return;
         }
-        List<String> defCodes = TaskService.effectiveDefinitionCodes(task, defCodesOrNull(args), false);
+        List<String> defCodes = TaskService.effectiveDefinitionCodes(task,
+                requestedDefCodes(args).map(RequestedDefCodes::codes).orElse(List.of()), false);
         if (defCodes.isEmpty()) {
             // 归一后的有效最终集合为空（任务本身没有配置项）：没有条目可承载条件，清掉当前 run 草案，
             // 避免重新勾选同一配置后旧字段/公共计税单元复活；明确清空已在上方单独处理。
@@ -498,7 +500,8 @@ public class RunContextRefresher {
             return;
         }
         JsonNode args = parse(settled.getArguments());
-        List<String> defCodes = TaskService.effectiveDefinitionCodes(task, defCodesOrNull(args),
+        List<String> defCodes = TaskService.effectiveDefinitionCodes(task,
+                requestedDefCodes(args).map(RequestedDefCodes::codes).orElse(List.of()),
                 clearDefinitions(args));
         if (defCodes.isEmpty()) {
             return;
@@ -665,20 +668,30 @@ public class RunContextRefresher {
     }
 
     /**
-     * {@code defCodes}：缺失/null/空数组 = 未修改（配合 {@code clearDefinitions} 区分清空）；非空数组 = 最终集合。
+     * {@code defCodes}：缺失/null = 未修改（{@code empty}）；存在（含空数组/非数组）= 明确提交的集合。
      */
-    private static List<String> defCodesOrNull(JsonNode args) {
+    private static Optional<RequestedDefCodes> requestedDefCodes(JsonNode args) {
         if (args == null || !args.has("defCodes")) {
-            return null;
+            return Optional.empty();
         }
         JsonNode raw = args.get("defCodes");
         if (raw == null || raw.isNull()) {
-            return null;
+            return Optional.empty();
         }
         if (!raw.isArray()) {
-            return List.of();
+            return Optional.of(new RequestedDefCodes(List.of()));
         }
-        return defCodesOf(args);
+        return Optional.of(new RequestedDefCodes(defCodesOf(args)));
+    }
+
+    /**
+     * create_task 请求中明确给出的配置项集合（存在但为空与非空由内容区分；未提供由外层 {@link Optional} 承载）。
+     */
+    private record RequestedDefCodes(List<String> codes) {
+
+        private RequestedDefCodes {
+            codes = List.copyOf(Objects.requireNonNull(codes, "codes must not be null"));
+        }
     }
 
     private static List<String> defCodesOf(JsonNode args) {

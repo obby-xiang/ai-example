@@ -29,10 +29,13 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
 import java.util.TreeMap;
@@ -441,8 +444,11 @@ public class SseChatEmitter {
      * T3-10：单帧 JSON 的 UTF-8 字节上限
      * （{@code app.ai.result-budget.ui.max-frame-bytes}，缺省 64KB）。
      *
-     * <p>出帧路径在"取号 → 落档 → 入队"之前调用 {@link FrameSizeLimiter#apply}：
-     * 超限帧按<b>字段级</b>降采样并挂统一截断字段（{@code truncated/noticeCode/strategy/
+     * <p>出帧路径经 {@link FrameStore#appendAndAllocateSeq} 的 {@link FrameStore.PayloadFactory}
+     * 回调调用 {@link FrameSizeLimiter#apply(Map, int)}：回调在落档流程中执行；生产
+     * {@link RedisFrameStore} 先向帧写入 18 位数字占位 {@code seq} 并调用回调生成保守负载
+     * （截断按占位宽度计算），随后由原子落档脚本分配最终 {@code seq} 并替换负载中的占位号归档，
+     * 归档成功后才把最终 {@code seq} 写回帧；超限帧按<b>字段级</b>降采样并挂统一截断字段（{@code truncated/noticeCode/strategy/
      * originalChars/returnedChars}），归档与投递拿到的是同一份截断后帧
      * （重挂回放与实时流不会分叉）。
      *
@@ -640,7 +646,7 @@ public class SseChatEmitter {
      */
     private long transcriptFrameGeneration;
     private long archivedTranscriptGeneration = -1L;
-    private List<TranscriptSegment> archivedTranscriptTimeline;
+    private List<TranscriptSegment> archivedTranscriptTimeline = List.of();
 
     /**
      * <b>锁内被让位</b>的唤醒同步（资源修复批）：{@code emitLock} 内只置位，
@@ -1739,11 +1745,11 @@ public class SseChatEmitter {
         if (CollectionUtils.isEmpty(tail)) {
             return false;
         }
-        Map<String, Object> parsed = parseRawFrame(tail.getFirst());
-        if (parsed == null) {
+        Optional<ParsedFrame> parsed = parseRawFrame(tail.getFirst());
+        if (parsed.isEmpty()) {
             return false;
         }
-        String type = String.valueOf(parsed.get("type"));
+        String type = String.valueOf(parsed.get().fields().get("type"));
         return "done".equals(type) || "error".equals(type);
     }
 
@@ -2653,8 +2659,8 @@ public class SseChatEmitter {
             if (item.seq() > next) {
                 next = item.seq();
             }
-            Map<String, Object> parsed = parseRawFrame(item);
-            if (parsed != null && match.test(parsed)) {
+            Optional<ParsedFrame> parsed = parseRawFrame(item);
+            if (parsed.isPresent() && match.test(parsed.get().fields())) {
                 return new ArchivePage(ArchiveScan.FOUND, next, raw.size());
             }
         }
@@ -2802,8 +2808,8 @@ public class SseChatEmitter {
             }
             String previous = cursor;
             for (FrameStore.RawEntryFrame item : entries) {
-                Map<String, Object> parsed = parseRawFrame(new FrameStore.RawFrame(item.seq(), item.json()));
-                if (parsed != null && match.test(parsed)) {
+                Optional<ParsedFrame> parsed = parseRawFrame(new FrameStore.RawFrame(item.seq(), item.json()));
+                if (parsed.isPresent() && match.test(parsed.get().fields())) {
                     return ArchiveScan.FOUND;
                 }
             }
@@ -3766,15 +3772,17 @@ public class SseChatEmitter {
 
     /**
      * 取消终态专用的归档段读取：归档里同一 {@code entryId} 可能只有部分段带归属（local 只见过 tool），
-     * 允许这些段与相邻未归属段组成完整段组，但只接受唯一解；降级、截断或内容对不上仍返回 null。
+     * 允许这些段与相邻未归属段组成完整段组，但只接受唯一解；降级、截断或内容对不上仍返回
+     * {@code Optional.empty()}。
      */
-    public List<TranscriptEntry.SegmentView> archivedCancelSegments(String entryId,
-                                                                    List<TranscriptEntry.ToolCallView> calls,
-                                                                    String text, String reasoning) {
-        List<TranscriptSegment> timeline = archivedTranscriptTimeline();
-        if (timeline == null) {
-            return null;
+    public Optional<ArchivedCancelSegments> archivedCancelSegments(String entryId,
+                                                                   List<TranscriptEntry.ToolCallView> calls,
+                                                                   String text, String reasoning) {
+        Optional<ArchivedTimeline> timelineOpt = archivedTranscriptTimeline();
+        if (timelineOpt.isEmpty()) {
+            return Optional.empty();
         }
+        List<TranscriptSegment> timeline = timelineOpt.get().segments();
         List<List<TranscriptSegment>> matches = new ArrayList<>();
         for (int start = 0; start < timeline.size(); start++) {
             TranscriptSegment first = timeline.get(start);
@@ -3801,9 +3809,19 @@ public class SseChatEmitter {
             }
         }
         if (!isUniqueTranscriptSegmentGroup(matches)) {
-            return null;
+            return Optional.empty();
         }
-        return transcriptSegmentViews(matches.getFirst());
+        return Optional.of(new ArchivedCancelSegments(transcriptSegmentViews(matches.getFirst())));
+    }
+
+    /**
+     * 取消终态唯一归档段的视图列表（空 Optional = 归档不可用/无唯一解）。
+     */
+    public record ArchivedCancelSegments(List<TranscriptEntry.SegmentView> segments) {
+
+        public ArchivedCancelSegments {
+            segments = List.copyOf(Objects.requireNonNull(segments, "segments must not be null"));
+        }
     }
 
     private static boolean hasTranscriptCall(List<TranscriptEntry.ToolCallView> calls, String toolCallId) {
@@ -3863,8 +3881,8 @@ public class SseChatEmitter {
                 return local;
             }
         }
-        List<TranscriptSegment> archived = archivedTranscriptTimeline();
-        return archived == null ? null : claimedToolTextSegments(archived, text, reasoning);
+        Optional<ArchivedTimeline> archived = archivedTranscriptTimeline();
+        return archived.isEmpty() ? null : claimedToolTextSegments(archived.get().segments(), text, reasoning);
     }
 
     public TranscriptContent transcriptToolContent(List<TranscriptEntry.ToolCallView> calls, String text,
@@ -3877,11 +3895,13 @@ public class SseChatEmitter {
         if (CollectionUtils.isEmpty(calls)) {
             return null;
         }
-        List<TranscriptSegment> archived = archivedTranscriptTimeline();
-        TranscriptContent content = archived == null ? null
-                : transcriptToolContent(archived, calls, text, reasoning, correctionEvidence);
+        Optional<ArchivedTimeline> archived = archivedTranscriptTimeline();
+        TranscriptContent content = archived
+                .map(timeline -> transcriptToolContent(timeline.segments(), calls, text, reasoning, correctionEvidence))
+                .orElse(null);
         synchronized (this.emitLock) {
-            if (content != null && hasConflictingTranscriptToolOwners(archived, this.transcriptTimeline, calls)) {
+            if (content != null && archived.isPresent()
+                    && hasConflictingTranscriptToolOwners(archived.get().segments(), this.transcriptTimeline, calls)) {
                 return null;
             }
             return content != null ? content
@@ -3896,9 +3916,9 @@ public class SseChatEmitter {
     }
 
     public String transcriptFullText() {
-        List<TranscriptSegment> archived = archivedTranscriptTimeline();
-        if (archived != null) {
-            return transcriptFullText(archived);
+        Optional<ArchivedTimeline> archived = archivedTranscriptTimeline();
+        if (archived.isPresent()) {
+            return transcriptFullText(archived.get().segments());
         }
         synchronized (this.emitLock) {
             return transcriptFullText(this.transcriptTimeline);
@@ -3933,11 +3953,11 @@ public class SseChatEmitter {
 
     public String archivedTranscriptFullText() {
         synchronized (this.emitLock) {
-            this.archivedTranscriptTimeline = null;
+            this.archivedTranscriptTimeline = List.of();
             this.archivedTranscriptGeneration = -1L;
         }
-        List<TranscriptSegment> archived = archivedTranscriptTimeline();
-        return archived == null ? null : transcriptFullText(archived);
+        Optional<ArchivedTimeline> archived = archivedTranscriptTimeline();
+        return archived.map(timeline -> transcriptFullText(timeline.segments())).orElse(null);
     }
 
     public record ArchivedTranscriptTerminal(boolean isReadable, String errorCode) {
@@ -3964,8 +3984,8 @@ public class SseChatEmitter {
                 return null;
             }
         }
-        List<TranscriptSegment> archived = archivedTranscriptTimeline();
-        return archived == null ? null : transcriptTrailingContent(archived);
+        Optional<ArchivedTimeline> archived = archivedTranscriptTimeline();
+        return archived.isEmpty() ? null : transcriptTrailingContent(archived.get().segments());
     }
 
     private static TranscriptContent transcriptTrailingContent(List<TranscriptSegment> timeline) {
@@ -3998,8 +4018,8 @@ public class SseChatEmitter {
                 return true;
             }
         }
-        List<TranscriptSegment> timeline = archivedTranscriptTimeline();
-        return timeline != null && isTranscriptContentClaimed(timeline, text, reasoning);
+        Optional<ArchivedTimeline> timeline = archivedTranscriptTimeline();
+        return timeline.isPresent() && isTranscriptContentClaimed(timeline.get().segments(), text, reasoning);
     }
 
     private static boolean isTranscriptContentClaimed(List<TranscriptSegment> timeline, String text, String reasoning) {
@@ -4105,12 +4125,12 @@ public class SseChatEmitter {
         return false;
     }
 
-    private List<TranscriptSegment> archivedTranscriptTimeline() {
+    private Optional<ArchivedTimeline> archivedTranscriptTimeline() {
         long lastGeneration = -1L;
         int lastFrameCount = 0;
         for (int attempt = 0; attempt < TRANSCRIPT_ARCHIVE_ATTEMPTS; attempt++) {
             ArchiveAttempt result = archivedTranscriptAttempt(attempt);
-            if (result.timeline() != null || result.terminal()) {
+            if (result.timeline().isPresent() || result.terminal()) {
                 return result.timeline();
             }
             lastGeneration = result.generation();
@@ -4122,31 +4142,32 @@ public class SseChatEmitter {
         log.warn("transcript archive timeline unavailable after {} attempts runId={} lastGeneration={} "
                         + "lastFrames={} reason=generation_changed",
                 TRANSCRIPT_ARCHIVE_ATTEMPTS, this.runId, lastGeneration, lastFrameCount);
-        return null;
+        return Optional.empty();
     }
 
     private ArchiveAttempt archivedTranscriptAttempt(int attempt) {
         long generation;
         synchronized (this.emitLock) {
             generation = this.transcriptFrameGeneration;
-            if (this.archivedTranscriptTimeline != null && this.archivedTranscriptGeneration == generation) {
+            if (this.archivedTranscriptGeneration == generation) {
                 if (log.isDebugEnabled()) {
                     log.debug("transcript archive timeline cache hit runId={} attempt={} generation={}",
                             this.runId, attempt + 1, generation);
                 }
-                return ArchiveAttempt.completed(withTranscriptEntryIds(this.archivedTranscriptTimeline));
+                return ArchiveAttempt.completed(Optional.of(
+                        new ArchivedTimeline(withTranscriptEntryIds(this.archivedTranscriptTimeline))));
             }
         }
         TranscriptArchiveRead read = readTranscriptArchive(attempt, generation);
         if (read == null) {
-            return ArchiveAttempt.completed(null);
+            return ArchiveAttempt.completed(Optional.empty());
         }
-        List<TranscriptSegment> timeline = archivedTimelineFrames(read.frames(), attempt, read.frameCount());
-        if (timeline == null) {
-            return ArchiveAttempt.completed(null);
+        Optional<ArchivedTimeline> timeline = archivedTimelineFrames(read.frames(), attempt, read.frameCount());
+        if (timeline.isEmpty()) {
+            return ArchiveAttempt.completed(Optional.empty());
         }
-        diagnoseArchiveTimeline(timeline, read.frameCount(), read.degraded(), read.truncated());
-        return settleArchivedTranscriptAttempt(generation, timeline, read.frameCount(), attempt);
+        diagnoseArchiveTimeline(timeline.get().segments(), read.frameCount(), read.degraded(), read.truncated());
+        return settleArchivedTranscriptAttempt(generation, timeline.get(), read.frameCount(), attempt);
     }
 
     private record TranscriptArchiveRead(List<Map<String, Object>> frames, int frameCount,
@@ -4163,8 +4184,12 @@ public class SseChatEmitter {
             return null;
         }
         long lastSeq = tail.getAsLong();
-        List<FrameStore.RawFrame> raw = readTranscriptArchiveRaw();
-        if (raw == null || !isTranscriptArchiveComplete(attempt, raw, lastSeq)) {
+        Optional<RawFrames> rawOpt = readTranscriptArchiveRaw();
+        if (rawOpt.isEmpty()) {
+            return null;
+        }
+        List<FrameStore.RawFrame> raw = rawOpt.get().frames();
+        if (!isTranscriptArchiveComplete(attempt, raw, lastSeq)) {
             return null;
         }
         List<Map<String, Object>> parsed = new ArrayList<>(raw.size());
@@ -4176,15 +4201,15 @@ public class SseChatEmitter {
                 }
                 return null;
             }
-            Map<String, Object> frame = transcriptFrameFromRaw(item);
-            if (frame == null) {
+            Optional<TranscriptFrame> frame = transcriptFrameFromRaw(item);
+            if (frame.isEmpty()) {
                 if (log.isDebugEnabled()) {
                     log.debug("transcript timeline archive invalid raw frame runId={} attempt={} seq={}",
                             this.runId, attempt + 1, item.seq());
                 }
                 return null;
             }
-            parsed.add(frame);
+            parsed.add(frame.get().fields());
         }
         logTranscriptArchiveRead(attempt, generation, parsed.size(), raw.size(), lastSeq);
         return new TranscriptArchiveRead(parsed, parsed.size(), false, false);
@@ -4222,15 +4247,27 @@ public class SseChatEmitter {
         }
     }
 
-    private List<FrameStore.RawFrame> readTranscriptArchiveRaw() {
+    private Optional<RawFrames> readTranscriptArchiveRaw() {
         try {
-            return this.frames.readRawFrom(this.runId, 0L, ARCHIVE_SCAN_BUDGET);
+            List<FrameStore.RawFrame> raw = this.frames.readRawFrom(this.runId, 0L, ARCHIVE_SCAN_BUDGET);
+            return raw == null ? Optional.empty() : Optional.of(new RawFrames(raw));
         } catch (RuntimeException ex) {
             if (LogSampling.canAcquire("sse-chat-runtime-catch")) {
                 log.warn("transcript timeline archive raw read failed runId={} stage=timeline_raw entryId=- count=0",
                         this.runId, ex);
             }
-            return null;
+            return Optional.empty();
+        }
+    }
+
+    /**
+     * 归档原文帧列表（存在性由外层 {@link Optional} 承载：empty = 读取失败/无结果）。
+     */
+    private record RawFrames(List<FrameStore.RawFrame> frames) {
+
+        private RawFrames {
+            frames = Collections.unmodifiableList(new ArrayList<>(
+                    Objects.requireNonNull(frames, "frames must not be null")));
         }
     }
 
@@ -4284,9 +4321,9 @@ public class SseChatEmitter {
      * 归档原文到时间线帧的显式投影。<b>只</b>用 tree 读取（不触发 String 值反序列化），
      * {@code text} 原样保留；未知/非法结构按坏帧失败关闭。
      */
-    private Map<String, Object> transcriptFrameFromRaw(FrameStore.RawFrame raw) {
+    private Optional<TranscriptFrame> transcriptFrameFromRaw(FrameStore.RawFrame raw) {
         if (raw == null) {
-            return null;
+            return Optional.empty();
         }
         long rawSeq = raw.seq();
         JsonNode root;
@@ -4294,23 +4331,23 @@ public class SseChatEmitter {
             root = AiJsonUtils.OBJECT_MAPPER.readTree(raw.json());
         } catch (Exception ex) {
             log.error("transcript archive frame parse failed runId={} seq={}", this.runId, rawSeq, ex);
-            return null;
+            return Optional.empty();
         }
         if (root == null || !root.isObject()) {
-            return null;
+            return Optional.empty();
         }
         JsonNode type = root.get("type");
         JsonNode kind = root.get("kind");
         JsonNode toolCallId = root.get("toolCallId");
         if (type == null || !type.isTextual() || StringUtils.isEmpty(type.textValue())) {
-            return null;
+            return Optional.empty();
         }
         if (!isNullableTextual(kind) || !isNullableTextual(toolCallId)) {
-            return null;
+            return Optional.empty();
         }
         Long seq = transcriptRawSeq(root.get("seq"), rawSeq);
         if (seq == null || seq <= 0L) {
-            return null;
+            return Optional.empty();
         }
         Map<String, Object> frame = new LinkedHashMap<>();
         frame.put("type", type.textValue());
@@ -4321,7 +4358,18 @@ public class SseChatEmitter {
         if (toolCallId != null && toolCallId.isTextual()) {
             frame.put("toolCallId", toolCallId.textValue());
         }
-        return putTranscriptFramePayload(root, frame) ? frame : null;
+        return putTranscriptFramePayload(root, frame) ? Optional.of(new TranscriptFrame(frame)) : Optional.empty();
+    }
+
+    /**
+     * 归档原文投影出的时间线帧（存在性由外层 {@link Optional} 承载：empty = 坏帧/非法结构）。
+     */
+    private record TranscriptFrame(Map<String, Object> fields) {
+
+        private TranscriptFrame {
+            fields = Collections.unmodifiableMap(new LinkedHashMap<>(
+                    Objects.requireNonNull(fields, "fields must not be null")));
+        }
     }
 
     private static boolean isNullableTextual(JsonNode node) {
@@ -4349,11 +4397,11 @@ public class SseChatEmitter {
         }
         JsonNode toolCalls = root.get("toolCalls");
         if (toolCalls != null && !toolCalls.isNull()) {
-            List<Map<String, Object>> calls = transcriptRawToolCalls(toolCalls);
-            if (calls == null) {
+            Optional<RawToolCalls> calls = transcriptRawToolCalls(toolCalls);
+            if (calls.isEmpty()) {
                 return false;
             }
-            frame.put("toolCalls", calls);
+            frame.put("toolCalls", calls.get().calls());
         }
         return true;
     }
@@ -4369,24 +4417,34 @@ public class SseChatEmitter {
         return value;
     }
 
-    private static List<Map<String, Object>> transcriptRawToolCalls(JsonNode node) {
+    private static Optional<RawToolCalls> transcriptRawToolCalls(JsonNode node) {
         if (!node.isArray()) {
-            return null;
+            return Optional.empty();
         }
         List<Map<String, Object>> calls = new ArrayList<>(node.size());
         for (JsonNode item : node) {
             if (item == null || !item.isObject()) {
-                return null;
+                return Optional.empty();
             }
             JsonNode id = item.get("toolCallId");
             if (id == null || !id.isTextual()) {
-                return null;
+                return Optional.empty();
             }
             Map<String, Object> call = new LinkedHashMap<>();
             call.put("toolCallId", id.textValue());
             calls.add(call);
         }
-        return calls;
+        return Optional.of(new RawToolCalls(calls));
+    }
+
+    /**
+     * 归档时间线帧的 toolCalls 投影（存在性由外层 {@link Optional} 承载：empty = 坏结构）。
+     */
+    private record RawToolCalls(List<Map<String, Object>> calls) {
+
+        private RawToolCalls {
+            calls = List.copyOf(Objects.requireNonNull(calls, "calls must not be null"));
+        }
     }
 
     /**
@@ -4496,8 +4554,8 @@ public class SseChatEmitter {
         return first + ".." + last;
     }
 
-    private List<TranscriptSegment> archivedTimelineFrames(List<Map<String, Object>> frames, int attempt,
-                                                           int frameCount) {
+    private Optional<ArchivedTimeline> archivedTimelineFrames(List<Map<String, Object>> frames, int attempt,
+                                                              int frameCount) {
         List<TranscriptSegment> timeline = new ArrayList<>();
         for (Map<String, Object> frame : frames) {
             Long seq = frame == null ? null : JsonValues.longValue(frame.get("seq"));
@@ -4506,34 +4564,35 @@ public class SseChatEmitter {
                     log.debug("transcript timeline archive invalid seq runId={} attempt={} frames={}",
                             this.runId, attempt + 1, frameCount);
                 }
-                return null;
+                return Optional.empty();
             }
             recordTranscriptFrame(timeline, frame, seq);
         }
-        return timeline;
+        return Optional.of(new ArchivedTimeline(timeline));
     }
 
-    private ArchiveAttempt settleArchivedTranscriptAttempt(long generation, List<TranscriptSegment> timeline,
+    private ArchiveAttempt settleArchivedTranscriptAttempt(long generation, ArchivedTimeline timeline,
                                                            int frameCount, int attempt) {
         synchronized (this.emitLock) {
             long generationNow = this.transcriptFrameGeneration;
             if (generation == generationNow) {
-                this.archivedTranscriptTimeline = timeline;
+                this.archivedTranscriptTimeline = timeline.segments();
                 this.archivedTranscriptGeneration = generation;
                 if (log.isDebugEnabled()) {
                     log.debug("transcript archive timeline accepted runId={} attempt={} generation={} frames={}",
                             this.runId, attempt + 1, generation, frameCount);
                 }
-                return ArchiveAttempt.completed(withTranscriptEntryIds(timeline));
+                return ArchiveAttempt.completed(Optional.of(
+                        new ArchivedTimeline(withTranscriptEntryIds(timeline.segments()))));
             }
-            if (this.archivedTranscriptTimeline != null
-                    && this.archivedTranscriptGeneration == generationNow) {
+            if (this.archivedTranscriptGeneration == generationNow) {
                 if (log.isDebugEnabled()) {
                     log.debug("transcript archive timeline concurrent cache hit runId={} attempt={} generation={} "
                                     + "frames={}",
                             this.runId, attempt + 1, generationNow, frameCount);
                 }
-                return ArchiveAttempt.completed(withTranscriptEntryIds(this.archivedTranscriptTimeline));
+                return ArchiveAttempt.completed(Optional.of(
+                        new ArchivedTimeline(withTranscriptEntryIds(this.archivedTranscriptTimeline))));
             }
             if (log.isDebugEnabled()) {
                 log.debug("transcript archive timeline generation changed runId={} attempt={}/{} "
@@ -4544,15 +4603,25 @@ public class SseChatEmitter {
         }
     }
 
-    private record ArchiveAttempt(List<TranscriptSegment> timeline, long generation, int frameCount,
+    /**
+     * 归档重建的时间线段（存在性由外层 {@link Optional} 承载：empty = 归档不可用/重试耗尽）。
+     */
+    private record ArchivedTimeline(List<TranscriptSegment> segments) {
+
+        private ArchivedTimeline {
+            segments = List.copyOf(Objects.requireNonNull(segments, "segments must not be null"));
+        }
+    }
+
+    private record ArchiveAttempt(Optional<ArchivedTimeline> timeline, long generation, int frameCount,
                                   boolean terminal) {
 
-        static ArchiveAttempt completed(List<TranscriptSegment> timeline) {
+        static ArchiveAttempt completed(Optional<ArchivedTimeline> timeline) {
             return new ArchiveAttempt(timeline, -1L, 0, true);
         }
 
         static ArchiveAttempt retry(long generation, int frameCount) {
-            return new ArchiveAttempt(null, generation, frameCount, false);
+            return new ArchiveAttempt(Optional.empty(), generation, frameCount, false);
         }
     }
 
@@ -4580,8 +4649,9 @@ public class SseChatEmitter {
     private List<TranscriptEntry.SegmentView> archivedTranscriptSegments(String entryId,
                                                                          List<TranscriptEntry.ToolCallView> calls, String text,
                                                                          String reasoning, CorrectionEvidence correctionEvidence) {
-        List<TranscriptSegment> timeline = archivedTranscriptTimeline();
-        return timeline == null ? null : transcriptSegments(timeline, entryId, calls, text, reasoning, correctionEvidence);
+        Optional<ArchivedTimeline> timeline = archivedTranscriptTimeline();
+        return timeline.isEmpty() ? null : transcriptSegments(timeline.get().segments(), entryId, calls, text, reasoning,
+                correctionEvidence);
     }
 
     private static List<TranscriptEntry.SegmentView> transcriptSegments(List<TranscriptSegment> timeline,
@@ -4876,7 +4946,7 @@ public class SseChatEmitter {
 
     private void recordTranscriptFrame(Map<String, Object> frame, long seq) {
         this.transcriptFrameGeneration++;
-        this.archivedTranscriptTimeline = null;
+        this.archivedTranscriptTimeline = List.of();
         recordTranscriptFrame(this.transcriptTimeline, frame, seq);
     }
 
@@ -5255,7 +5325,8 @@ public class SseChatEmitter {
 
     private ArchiveOutcome archiveBusinessFrame(Map<String, Object> frame, String frameType) {
         FrameStore.PayloadFactory payloadFactory = f ->
-                FrameSizeLimiter.apply(f, this.maxFrameBytes);
+                FrameSizeLimiter.apply(f, this.maxFrameBytes)
+                        .map(FrameSizeLimiter.FramePayload::bytes).orElse(null);
         FrameStore.AppendResult archived = this.frames.appendAndAllocateSeq(this.runId, frame,
                 payloadFactory, this.store.heldRunEpoch(this.runId));
         if (archived.outcome() == FrameStore.AppendOutcome.TERMINAL_CONFLICT
@@ -5978,11 +6049,11 @@ public class SseChatEmitter {
     private WakePage loadRawWakeFrames(List<FrameStore.RawFrame> raw) {
         List<WakeFrame> out = new ArrayList<>(raw.size());
         for (FrameStore.RawFrame item : raw) {
-            Map<String, Object> parsed = parseRawFrame(item);
-            if (parsed == null) {
+            Optional<ParsedFrame> parsed = parseRawFrame(item);
+            if (parsed.isEmpty()) {
                 continue;
             }
-            String type = String.valueOf(parsed.get("type"));
+            String type = String.valueOf(parsed.get().fields().get("type"));
             if (RunStore.HEARTBEAT_TYPE.equals(type)) {
                 continue;
             }
@@ -6031,12 +6102,24 @@ public class SseChatEmitter {
     }
 
     @SuppressWarnings("unchecked")
-    private Map<String, Object> parseRawFrame(FrameStore.RawFrame raw) {
+    private Optional<ParsedFrame> parseRawFrame(FrameStore.RawFrame raw) {
         try {
-            return AiJsonUtils.OBJECT_MAPPER.readValue(raw.json(), Map.class);
+            Map<String, Object> parsed = AiJsonUtils.OBJECT_MAPPER.readValue(raw.json(), Map.class);
+            return parsed == null ? Optional.empty() : Optional.of(new ParsedFrame(parsed));
         } catch (Exception ex) {
             log.error("wake padding parse failed runId={} seq={}", this.runId, raw.seq(), ex);
-            return null;
+            return Optional.empty();
+        }
+    }
+
+    /**
+     * 原始归档帧解析结果（存在性由外层 {@link Optional} 承载：empty = 解析失败/空 JSON）。
+     */
+    private record ParsedFrame(Map<String, Object> fields) {
+
+        private ParsedFrame {
+            fields = Collections.unmodifiableMap(new LinkedHashMap<>(
+                    Objects.requireNonNull(fields, "fields must not be null")));
         }
     }
 

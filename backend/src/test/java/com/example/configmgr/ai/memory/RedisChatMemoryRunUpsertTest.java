@@ -3,6 +3,8 @@ package com.example.configmgr.ai.memory;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -12,6 +14,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.MessageType;
@@ -388,6 +391,69 @@ class RedisChatMemoryRunUpsertTest {
 					.findByConversationId(CID))).as("另一身份读到自己的窗口，不串到 1/101")
 				.containsExactly("别人的问", "别人的答");
 		}
+	}
+
+	/**
+	 * 活跃 run 查询四态：未装配/返回 null = 明确空集（正常裁剪）；返回集合 = 钉住这些 run；
+	 * 抛异常 = 本轮跳过错剪（保留全部消息，不得把失败折叠成空集）。
+	 */
+	@Test
+	void pinnedRunIdsLookupFailureSkipsTrimWhileMissingOrEmptyLookupStillTrims() {
+		RedisChatMemoryRepository unconfigured = new RedisChatMemoryRepository(this.fake.redis, this.codec,
+				Duration.ofHours(6));
+		Optional<Set<String>> absentLookup = pinnedIds(unconfigured, CID);
+		assertThat(absentLookup).isPresent();
+		assertThat(absentLookup.get()).isEmpty();
+
+		unconfigured.setActiveRunLookup(id -> null);
+		Optional<Set<String>> nullResult = pinnedIds(unconfigured, CID);
+		assertThat(nullResult).isPresent();
+		assertThat(nullResult.get()).isEmpty();
+
+		unconfigured.setActiveRunLookup(id -> Set.of("run-active"));
+		Optional<Set<String>> present = pinnedIds(unconfigured, CID);
+		assertThat(present).isPresent();
+		assertThat(present.get()).containsExactly("run-active");
+
+		unconfigured.setActiveRunLookup(id -> {
+			throw new IllegalStateException("lookup down");
+		});
+		assertThat(pinnedIds(unconfigured, CID)).as("查询失败 = empty Optional").isEmpty();
+
+		List<Message> longHistory = List.of(new UserMessage("Q1"), AssistantMessage.builder().content("A1").build(),
+				new UserMessage("Q2"), AssistantMessage.builder().content("A2").build(),
+				new UserMessage("Q3"), AssistantMessage.builder().content("A3").build());
+		String skipCid = CID + "-lookup-failure";
+		this.repository.setActiveRunLookup(id -> {
+			throw new IllegalStateException("lookup down");
+		});
+		this.repository.upsertRun(skipCid, A, longHistory, 2, true);
+		assertThat(texts(this.repository.findByConversationId(skipCid)))
+			.as("活跃 run 查询失败 = 本轮跳过裁剪（保留全部消息）")
+			.containsExactly("Q1", "A1", "Q2", "A2", "Q3", "A3");
+
+		String trimCid = CID + "-lookup-empty";
+		this.repository.setActiveRunLookup(id -> Set.of());
+		this.repository.upsertRun(trimCid, A, longHistory, 2, true);
+		assertThat(texts(this.repository.findByConversationId(trimCid)))
+			.as("明确空活跃集 = 正常裁剪")
+			.containsExactly("Q3", "A3");
+	}
+
+	@SuppressWarnings("unchecked")
+	private static Optional<Set<String>> pinnedIds(RedisChatMemoryRepository repository, String conversationId) {
+		Object result = ReflectionTestUtils.invokeMethod(repository, "pinnedRunIds", conversationId);
+		assertThat(result).isInstanceOf(Optional.class);
+		Optional<?> optional = (Optional<?>) result;
+		if (optional.isEmpty()) {
+			return Optional.empty();
+		}
+		Object value = optional.get();
+		if (value instanceof Set<?> set) {
+			return Optional.of((Set<String>) set);
+		}
+		Object ids = ReflectionTestUtils.invokeMethod(value, "runIds");
+		return Optional.of((Set<String>) ids);
 	}
 
 	// ───────────────────────── 辅助 ─────────────────────────

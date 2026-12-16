@@ -55,11 +55,13 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -568,10 +570,10 @@ public class ResumeService {
             return;
         }
         try (RunIdentityScope.Scope ignored = RunIdentityScope.open(tenantId, userId)) {
-            Map<String, Object> item = recovery ? recoveryRun(runId, tenantId, userId, expectedDueAtMs)
+            Optional<RunListItem> item = recovery ? recoveryRun(runId, tenantId, userId, expectedDueAtMs)
                     : listRun(runId, tenantId, userId);
-            if (item != null) {
-                out.add(item);
+            if (item.isPresent()) {
+                out.add(item.get().fields());
             } else if (recovery) {
                 this.store.isRecoveryCandidateRemoved(runId, tenantId, userId, expectedDueAtMs);
             }
@@ -581,10 +583,10 @@ public class ResumeService {
     /**
      * 单条列表项（在<b>该条记录身份</b>的作用域内构造；API 详情投影）。
      */
-    private Map<String, Object> listRun(String runId, long tenantId, long userId) {
+    private Optional<RunListItem> listRun(String runId, long tenantId, long userId) {
         RunSnapshot snapshot = this.store.get(runId, tenantId, userId);
         if (snapshot == null) {
-            return null;
+            return Optional.empty();
         }
         // C2：续跑入口的清单用非抛读口；guard 读失败时仍能拿到原始条目并按 PENDING 保守处理。
         List<PendingToolCall> pendings = this.store.pendingsLenient(runId);
@@ -627,7 +629,18 @@ public class ResumeService {
         item.put("cancelled", cancelled);
         item.put("zombieRunning", isZombieRunning(snapshot, activeAtMs));
         item.put("unresolvedExternal", pendingIds(pendings, true));
-        return item;
+        return Optional.of(new RunListItem(item));
+    }
+
+    /**
+     * 单条轮次投影；存在性由外层 {@link Optional} 承载（快照缺失 = empty）。
+     */
+    private record RunListItem(Map<String, Object> fields) {
+
+        private RunListItem {
+            fields = Collections.unmodifiableMap(new LinkedHashMap<>(
+                    Objects.requireNonNull(fields, "fields must not be null")));
+        }
     }
 
     /**
@@ -653,10 +666,10 @@ public class ResumeService {
      * {@code pendingUnresolved}/{@code unresolvedExternal}（未决外部项）、
      * {@code activeAtMs}（业务活动锚点）与 {@code zombieRunning}（超龄 RUNNING）都在。
      */
-    private Map<String, Object> recoveryRun(String runId, long tenantId, long userId, long expectedDueAtMs) {
+    private Optional<RunListItem> recoveryRun(String runId, long tenantId, long userId, long expectedDueAtMs) {
         RunSnapshot snapshot = this.store.get(runId, tenantId, userId);
         if (snapshot == null) {
-            return null;
+            return Optional.empty();
         }
         List<PendingToolCall> pendings;
         boolean pendingUnknown = false;
@@ -705,7 +718,7 @@ public class ResumeService {
         item.put("hasExternalItem", !pendingUnknown && ResumeRecoveryPolicy.hasNonBackendExternalItem(pendings));
         item.put("pendingUnresolved", pendingIds(pendings, false));
         item.put("unresolvedExternal", pendingIds(pendings, true));
-        return item;
+        return Optional.of(new RunListItem(item));
     }
 
     /**

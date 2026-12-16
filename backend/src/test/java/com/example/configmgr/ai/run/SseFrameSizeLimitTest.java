@@ -16,6 +16,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -149,7 +150,7 @@ class SseFrameSizeLimitTest {
 		frame.put("type", "tool_result");
 		frame.put("payload", "z".repeat(9_000));
 
-		byte[] bytes = FrameSizeLimiter.apply(frame, LIMIT);
+		byte[] bytes = FrameSizeLimiter.apply(frame, LIMIT).map(FrameSizeLimiter.FramePayload::bytes).orElse(null);
 
 		assertThat(bytes).isNotNull();
 		assertThat(bytes.length).as("不可截字段占主导时无法压到上限内").isGreaterThan(LIMIT);
@@ -160,6 +161,47 @@ class SseFrameSizeLimitTest {
 		assertThat(frame).doesNotContainKey(TruncationContract.STRATEGY_FIELD)
 				.doesNotContainKey("truncatedReason")
 				.doesNotContainKey(TruncationContract.NOTICE_FIELD);
+	}
+
+	/** 序列化失败 = 无负载（null/empty）；null 帧 = 合法空负载；普通帧 = 正常字节。 */
+	@Test
+	void frameSerializationFailureIsDistinctFromLegalEmptyPayload() {
+		Map<String, Object> cyclic = new LinkedHashMap<>();
+		cyclic.put("type", "delta");
+		cyclic.put("self", cyclic);
+
+		Object failed = FrameSizeLimiter.apply(cyclic, LIMIT);
+		Object nullFrame = FrameSizeLimiter.apply(null, LIMIT);
+		Object normal = FrameSizeLimiter.apply(new LinkedHashMap<>(Map.of("type", "delta", "text", "hi")), LIMIT);
+
+		assertThat(payloadPresent(failed)).as("序列化失败 = 不产出负载（不是空字节）").isFalse();
+		assertThat(payloadPresent(nullFrame)).as("null 帧 = 合法空负载").isTrue();
+		assertThat(payloadBytes(nullFrame)).isEmpty();
+		assertThat(payloadPresent(normal)).isTrue();
+		assertThat(payloadBytes(normal)).isNotEmpty();
+	}
+
+	private static boolean payloadPresent(Object payload) {
+		if (payload == null) {
+			return false;
+		}
+		if (payload instanceof java.util.Optional<?> optional) {
+			if (optional.isEmpty()) {
+				return false;
+			}
+			payload = optional.get();
+		}
+		return payload instanceof byte[] || payloadBytes(payload) != null;
+	}
+
+	private static byte[] payloadBytes(Object payload) {
+		if (payload instanceof java.util.Optional<?> optional) {
+			payload = optional.orElseThrow();
+		}
+		if (payload instanceof byte[] bytes) {
+			return bytes;
+		}
+		return (byte[]) ReflectionTestUtils.invokeMethod(payload, "bytes");
 	}
 
 	/** I-3 / Minor 6：模型侧先裁、帧字节再裁时，帧码必须覆盖模型码（不能留下“此处仍为全文”的假话）。 */

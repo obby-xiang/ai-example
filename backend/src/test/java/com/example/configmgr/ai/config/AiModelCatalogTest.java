@@ -108,6 +108,40 @@ class AiModelCatalogTest {
 	}
 
 	@Test
+	void cachedEmptyModelArrayIsAHitWithoutProbingUpstream() {
+		this.redisStore.put(AiModelCatalog.CACHE_KEY_PREFIX + PROVIDER_ID, "[]");
+
+		AiModelCatalog.CatalogResult result = this.catalog.fetch(PROVIDER_ID, false);
+
+		assertThat(result.ok()).isTrue();
+		assertThat(result.cached()).as("明确空模型数组是有效缓存命中").isTrue();
+		assertThat(result.models()).isEmpty();
+		verify(this.probe, never()).fetchModels(any(), any(), any(), anyBoolean());
+	}
+
+	@Test
+	void malformedOrNullCacheFallsBackToUpstreamProbe() {
+		String key = AiModelCatalog.CACHE_KEY_PREFIX + PROVIDER_ID;
+		this.redisStore.put(key, "{not-json");
+		when(this.probe.fetchModels(any(), any(), any(), anyBoolean()))
+			.thenReturn(new AiConnectionProbe.ProbeResult(true, 200, 3L, null, null, 1, List.of("fresh-1")));
+
+		AiModelCatalog.CatalogResult malformed = this.catalog.fetch(PROVIDER_ID, false);
+
+		assertThat(malformed.cached()).as("坏缓存按未命中处理").isFalse();
+		assertThat(malformed.models()).containsExactly("fresh-1");
+
+		this.redisStore.put(key, "null");
+		when(this.probe.fetchModels(any(), any(), any(), anyBoolean()))
+			.thenReturn(new AiConnectionProbe.ProbeResult(true, 200, 3L, null, null, 1, List.of("fresh-2")));
+
+		AiModelCatalog.CatalogResult nullJson = this.catalog.fetch(PROVIDER_ID, false);
+
+		assertThat(nullJson.cached()).as("JSON null 缓存同样按未命中处理").isFalse();
+		assertThat(nullJson.models()).containsExactly("fresh-2");
+	}
+
+	@Test
 	void refreshTrueIgnoresTheCache() {
 		this.redisStore.put(AiModelCatalog.CACHE_KEY_PREFIX + PROVIDER_ID, "[\"cached-1\"]");
 		when(this.probe.fetchModels(any(), any(), any(), anyBoolean()))

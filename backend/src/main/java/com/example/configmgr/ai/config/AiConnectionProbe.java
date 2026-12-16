@@ -242,12 +242,13 @@ public class AiConnectionProbe {
             return new ProbeResult(false, status, latencyMs, CODE_MODELS_UNSUPPORTED, MESSAGE_MODELS_UNSUPPORTED, 0,
                     List.of());
         }
-        Optional<List<String>> ids = parseModelIds(body);
+        Optional<ModelIds> ids = parseModelIds(body);
         if (ids.isEmpty()) {
             return new ProbeResult(false, status, latencyMs, CODE_MODELS_INVALID, MESSAGE_MODELS_INVALID, 0,
                     List.of());
         }
-        return new ProbeResult(true, status, latencyMs, null, null, ids.get().size(), ids.get());
+        List<String> models = ids.get().ids();
+        return new ProbeResult(true, status, latencyMs, null, null, models.size(), models);
     }
 
     /**
@@ -255,7 +256,7 @@ public class AiConnectionProbe {
      *
      * @return {@code empty} = 200 但不是模型数组（MODELS_INVALID）
      */
-    private Optional<List<String>> parseModelIds(String body) {
+    private Optional<ModelIds> parseModelIds(String body) {
         if (StringUtils.isBlank(body)) {
             return Optional.empty();
         }
@@ -272,10 +273,20 @@ public class AiConnectionProbe {
                     ids.add(id);
                 }
             }
-            return Optional.of(ids);
+            return Optional.of(new ModelIds(ids));
         } catch (Exception ex) {
             log.warn("models response could not be parsed as JSON; treating as an empty model list", ex);
             return Optional.empty();
+        }
+    }
+
+    /**
+     * 解析出的模型 id 列表（明确空数组也是合法结果；存在性由外层 {@link Optional} 承载）。
+     */
+    private record ModelIds(List<String> ids) {
+
+        private ModelIds {
+            ids = List.copyOf(Objects.requireNonNull(ids, "ids must not be null"));
         }
     }
 

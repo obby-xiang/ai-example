@@ -2,6 +2,7 @@ package com.example.configmgr.ai.kb;
 
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.AiJsonUtils;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -15,6 +16,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -564,9 +566,23 @@ public class CachedKbSource implements KbSource, AutoCloseable {
         }).orElse(Set.of());
     }
 
-    public Optional<Map<String, String>> rawDoc(String docId) {
-        return this.cache.doc(docId).map(doc -> Map.of(
-                "content", doc.content(), "sha", nullSafe(doc.sha()), "updatedAt", nullSafe(doc.updatedAt())));
+    public Optional<RawDoc> rawDoc(String docId) {
+        return this.cache.doc(docId).map(doc -> new RawDoc(doc.content(), nullSafe(doc.sha()),
+                nullSafe(doc.updatedAt())));
+    }
+
+    /**
+     * 缓存中的原始文档投影（缺失由外层 {@link Optional} 承载）。
+     */
+    public record RawDoc(@JsonProperty("content") String content,
+                         @JsonProperty("sha") String sha,
+                         @JsonProperty("updatedAt") String updatedAt) {
+
+        public RawDoc {
+            Objects.requireNonNull(content, "content must not be null");
+            Objects.requireNonNull(sha, "sha must not be null");
+            Objects.requireNonNull(updatedAt, "updatedAt must not be null");
+        }
     }
 
     private static String nullSafe(String value) {

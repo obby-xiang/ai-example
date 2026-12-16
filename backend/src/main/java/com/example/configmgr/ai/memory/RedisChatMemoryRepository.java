@@ -580,13 +580,13 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
         String versionKey = versionKey(finalKey);
         String generationKey = generationKey(finalKey);
         List<Message> incoming = ObjectUtils.getIfNull(messages, List.of());
-        Optional<Set<String>> pinnedRunIds = pinnedRunIds(conversationId);
+        Optional<RunMemoryMerge.PinnedRunIds> pinnedRunIds = pinnedRunIds(conversationId);
         // 代次只读一次：本次写回启动之后发生的任何清空，都会让下面每一次 CAS（含重试）作废。
         String expectedGeneration = readCounter(generationKey);
         for (int attempt = 1; attempt <= MERGE_ATTEMPTS; attempt++) {
             String expectedVersion = readCounter(versionKey);
             MergeAttempt merge = prepareMerge(conversationId, finalKey, turn, incoming, replaceRunBlock, maxMessages,
-                    pinnedRunIds.orElse(null));
+                    pinnedRunIds);
             if (isUnchangedWindow(merge, finalKey)) {
                 return true;
             }
@@ -626,7 +626,8 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
     }
 
     private MergeAttempt prepareMerge(String conversationId, String finalKey, MemoryTurn turn, List<Message> incoming,
-                                      boolean replaceRunBlock, int maxMessages, Set<String> pinnedRunIds) {
+                                      boolean replaceRunBlock, int maxMessages,
+                                      Optional<RunMemoryMerge.PinnedRunIds> pinnedRunIds) {
         List<String> currentRaw = rawWindow(finalKey);
         List<Message> current = currentRaw.isEmpty() ? List.of() : this.codec.deserializeAll(currentRaw);
         List<Message> merged = RunMemoryMerge.merge(current, incoming, turn, replaceRunBlock, maxMessages, pinnedRunIds);
@@ -677,14 +678,14 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
         }
     }
 
-    private Optional<Set<String>> pinnedRunIds(String conversationId) {
+    private Optional<RunMemoryMerge.PinnedRunIds> pinnedRunIds(String conversationId) {
         Function<String, Set<String>> lookup = this.activeRunLookup;
         if (lookup == null) {
-            return Optional.of(Set.of());
+            return Optional.of(new RunMemoryMerge.PinnedRunIds(Set.of()));
         }
         try {
             Set<String> active = lookup.apply(conversationId);
-            return Optional.of(ObjectUtils.getIfNull(active, Set.of()));
+            return Optional.of(new RunMemoryMerge.PinnedRunIds(ObjectUtils.getIfNull(active, Set.of())));
         } catch (RuntimeException ex) {
             log.warn("active run lookup failed, skipping message trim in this merge conversationId={}", conversationId, ex);
             return Optional.empty();

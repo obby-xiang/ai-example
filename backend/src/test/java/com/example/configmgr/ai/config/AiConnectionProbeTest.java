@@ -219,6 +219,28 @@ class AiConnectionProbeTest {
 	}
 
 	@Test
+	void interpretSeparatesInvalidShapeFromEmptyAndNonEmptyLists() {
+		AiConnectionProbe probe = probe(false, Duration.ofSeconds(2));
+
+		AiConnectionProbe.ProbeResult nonArray = probe.interpret(200, "{\"data\":\"nope\"}", 1L);
+		AiConnectionProbe.ProbeResult notJson = probe.interpret(200, "{not-json", 1L);
+		AiConnectionProbe.ProbeResult empty = probe.interpret(200, "{\"data\":[]}", 1L);
+		AiConnectionProbe.ProbeResult filtered = probe.interpret(200,
+				"{\"data\":[{\"id\":\" \"},{\"id\":\"m-1\"},{\"id\":\"m-2\"}]}", 1L);
+
+		assertThat(nonArray.ok()).isFalse();
+		assertThat(nonArray.code()).isEqualTo(AiConnectionProbe.CODE_MODELS_INVALID);
+		assertThat(notJson.ok()).isFalse();
+		assertThat(notJson.code()).isEqualTo(AiConnectionProbe.CODE_MODELS_INVALID);
+		assertThat(empty.ok()).isTrue();
+		assertThat(empty.modelCount()).isZero();
+		assertThat(empty.models()).isEmpty();
+		assertThat(filtered.ok()).isTrue();
+		assertThat(filtered.modelCount()).isEqualTo(2);
+		assertThat(filtered.models()).containsExactly("m-1", "m-2");
+	}
+
+	@Test
 	void emptyModelListIsStillOkWithZeroCount() {
 		AiConnectionProbe.ProbeResult result = probe(true, Duration.ofSeconds(2)).fetchModels(this.baseUrl,
 				"/models-empty/models", "probe-key", false);
