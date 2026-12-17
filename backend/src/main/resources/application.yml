@@ -4,14 +4,6 @@ server:
     context-path: /
   tomcat:
     connection-timeout: 120000
-    threads:
-      # 生产线程池最大线程数 <= 50（Tomcat 框架默认 max=200）。max 是按需扩展上限、不是预建线程；
-      # min-spare 保持当前默认 10；等待队列由 JDK/Tomcat 默认无界（2147483647）收敛为 100，
-      # 避免慢请求无限堆积；队列满后由 Tomcat 连接器按拒绝/超时语义处理，不静默扩线程。
-      # 完整容量依据见 docs/delivery/thread-pool-capacity.md。
-      max: 50
-      min-spare: 10
-      max-queue-capacity: 100
 
 spring:
   application:

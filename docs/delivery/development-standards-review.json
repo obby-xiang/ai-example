@@ -1471,6 +1471,56 @@
         "unicode-stream-parsing": { "status": "not-affected", "reason": "逐 hunk 复核未修改 UTF-8 编解码、流分帧、字符串截断、代理对/字素簇或 JSON 转义；ToolResultEnvelope 定界外壳与 unwrapModelJson 的 JSON 解析保持不变，测试字符串均为常量断言。" },
         "verification-review": { "status": "checked", "reason": "逐 hunk 复核最终暂存 6 路径（2 covered：ToolResultEnvelope.java、display-text.ts；4 测试路径按 v4 排除），git diff HEAD 与 C4-DIFF.patch 经 cmp 字节一致、git diff --cached --check 通过，C4-logs/05-test-after-reformat.log 为 93 tests/6 failures/0 errors 且 6 个失败 ID 在 logs/fix3/base-current-fail-comparison.tsv 均为 SAME_NORMALIZED，前端 118 failed 与 baseline A/B 失败集合一致（95 项另有 BASE 95/95 对照），typecheck/build EXIT 0；未执行项记为 NOT_RUN，独立 DeepSeek agent-1730 与 K3.1 Pro agent-1916 均批准。" }
       }
+    },
+    {
+      "fingerprint": "sha256:65a51470869af4dba3411c16bd9bfc8335507467786d6bf38710404620ba2ba8",
+      "status": "reviewed",
+      "reason": "移除框架线程上限配置提交门禁：暂存仅本项 5 个路径（ConfigMgrApplication.java、application.yml、docs/delivery/thread-pool-capacity.md 共 3 个进入 v4 covered；ProfileConfigContractTest.java 与删除的 ConfigMgrApplicationThreadCapTest.java 两个测试路径按 v4 排除），暂存 diff 与 IMPLEMENTATION-DIFF.patch 经 cmp 字节一致（5 files changed, +19/-142），git diff --cached --check 通过。逐文件逐 hunk 复核 Reactor 常量/configureThreadCaps 删除、Tomcat threads 段删除、旧测试清理与容量文档框架默认口径同步。按任务要求复用本项真实证据未在门禁重跑 Maven：logs/00-red-obsolete-test-compile.log 实际编译 374 个生产源文件后因旧 Reactor 测试引用已删方法失败，01-red-tests.log 为 24 tests/2 failures（旧 Tomcat 用例 + BASE 失败），最终 logs/05-test-after-reformat.log 为 23 tests/1 failure/0 errors（22 个目标测试通过，唯一失败为 BASE 既有 defaultWebTrustBoundaryIsEmpty，未写成 PASS），03/06-compile 为 BUILD SUCCESS，04/07-checkstyle 为 0 violations，ConfigMgrApplication.java IDEA Reformat 返回 ok；独立 DeepSeek agent-1730 SPEC_PASS/QUALITY_PASS 与独立 K3.1 Pro agent-1913 APPROVED；C4 已提交内容、12 个 frontend/tests dirty 及其他未跟踪文件未暂存未修改。",
+      "reviewedAt": "2026-12-17T19:52:00+08:00",
+      "reviewer": "agent-1667 / DeepSeek/deepseek-flash（提交门禁执行者；独立 DeepSeek 审查 agent-1730 SPEC_PASS/QUALITY_PASS，独立 K3.1 Pro 终审 agent-1913 APPROVED）",
+      "specChanges": [
+        {
+          "change": "ConfigMgrApplication 删除 configureThreadCaps()、main 中调用及全部 4 个 Reactor 常量（REACTOR_BOUNDED_ELASTIC_SIZE_PROPERTY、REACTOR_BOUNDED_ELASTIC_QUEUE_SIZE_PROPERTY、REACTOR_BOUNDED_ELASTIC_SIZE、REACTOR_BOUNDED_ELASTIC_QUEUE_SIZE）；main 仅保留 SpringApplication.run，不再设置 reactor.schedulers.* 系统属性，Reactor 全局 boundedElastic 恢复框架默认（线程上限 10×availableProcessors、每线程队列 100000）。",
+          "reason": "按用户最新裁决：最大线程数 50 上限只针对项目自己创建和配置的线程池，不对 Tomcat/Reactor 等框架默认资源设限。",
+          "impact": "影响全局 Reactor boundedElastic 线程与排队策略，恢复框架默认行为；应用启动方式、@SpringBootApplication/@EnableAsync、业务/API/JSON/模型/SSE 协议均不变，项目自建池容量与校验不变。"
+        },
+        {
+          "change": "application.yml 删除 server.tomcat.threads.max=50、min-spare=10、max-queue-capacity=100 及对应容量注释，恢复 Tomcat/Spring Boot 框架默认（max=200、min-spare=10、等待队列 2147483647、acceptCount=100、maxConnections=8192）；保留 server.port=8081、server.servlet.context-path、server.tomcat.connection-timeout=120000 及其他全部配置。",
+          "reason": "撤销对框架 Tomcat 线程池的自设上限，框架默认资源不适用项目自建池 50 上限。",
+          "impact": "Tomcat HTTP 工作线程与排队恢复框架默认行为；connection-timeout=120000、Tomcat graceful shutdown、SSE emitter lifetime、spring.threads.virtual.enabled=false 与其余配置不变，无业务协议变化。"
+        },
+        {
+          "change": "删除仅验证 Reactor 系统属性的 ConfigMgrApplicationThreadCapTest.java（78 行）；ProfileConfigContractTest 仅删除新增的 defaultTomcatThreadsAreCappedAtFiftyWithBoundedQueue 用例，保留 BASE 断言（含既有失败 defaultWebTrustBoundaryIsEmpty）；同步 docs/delivery/thread-pool-capacity.md 顶部及 §1/§4/§5/§6/§7：Tomcat/Reactor 恢复并描述为框架默认资源、不适用项目自建池 50 上限，删除旧 50/100 配置及已收敛/拒绝压测表述，保留 28 个自建池清单、AI/Readiness 1..50 与 0..50 校验（51 fail-fast 不 clamp）、SSE writer=32 与项目池拒绝语义。",
+          "reason": "旧框架上限测试与容量文档必须与撤销后的实际配置及用户裁决一致；项目自建池 50 上限与既有失败边界保持真实。",
+          "impact": "仅影响废弃测试清理与容量文档表述；项目自建池上限校验、SSE writer=32、项目池拒绝/摘除语义不变；BASE 既有失败 defaultWebTrustBoundaryIsEmpty 保持失败未写成 PASS；全量后端/前端、真实启动/线程观测/框架满载压测 NOT_RUN。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ConfigMgrApplication.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核暂存 diff（-19）：删除 4 个 Reactor 常量、configureThreadCaps() 方法/Javadoc 与 main 中调用；main 仅保留 SpringApplication.run(ConfigMgrApplication.class, args)；@SpringBootApplication/@EnableAsync/import 保持；无 50/100 无调用常量或系统属性副作用残留；IDEA Reformat 返回 ok，Checkstyle 日志 04/07 为 0 violations。"
+        },
+        {
+          "path": "backend/src/main/resources/application.yml",
+          "status": "checked",
+          "reason": "逐 hunk 复核暂存 diff（-8）：仅删除 server.tomcat.threads 下 4 行注释、max:50、min-spare:10、max-queue-capacity:100 及空行；server.port:8081、server.servlet.context-path、server.tomcat.connection-timeout:120000 与 spring.threads.virtual 等其余配置逐字未改。"
+        },
+        {
+          "path": "docs/delivery/thread-pool-capacity.md",
+          "status": "checked",
+          "reason": "逐 hunk 复核暂存 diff（+19/-19）：顶部与 §1 明确 50 上限仅针对项目自建/可配置池、Tomcat/Reactor 为框架默认资源并恢复默认；§4.1/§4.2 改为框架默认（Tomcat max=200/min-spare=10/队列 2147483647/acceptCount=100/maxConnections=8192；Reactor 10×availableProcessors/每线程 100000、不设置 reactor.schedulers.*）；§5/§6/§7 移除旧 50/100 收敛与对应拒绝/压测承诺；28 个自建池、AI/Readiness 配置校验、SSE writer=32 与项目池拒绝语义保持。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": { "status": "checked", "reason": "逐 hunk 核对未新增或升级任何依赖；仅删除 Reactor 系统属性设置与 Tomcat yml 配置，恢复到 Spring Boot/Reactor 框架默认，无新库、工具或替代实现。" },
+        "java-api-style": { "status": "checked", "reason": "ConfigMgrApplication 恢复最小类体（仅 main），无无用常量/import/方法；IDEA Reformat 返回 ok，git diff --cached --check 通过；复用本项 Checkstyle 日志 04/07 均为 You have 0 Checkstyle violations.、BUILD SUCCESS。" },
+        "logging-exception-safety": { "status": "not-affected", "reason": "仅删除线程上限配置与旧测试，未修改任何 catch、日志、异常出口或错误处理逻辑；框架默认配置变更不引入新的异常静默或包装。" },
+        "toc-interaction": { "status": "not-affected", "reason": "本项仅涉及后端启动配置、框架线程默认恢复与容量文档，不修改页面文案、卡片、滚动、i18n、确认流程或任何前端交互。" },
+        "protocol-redis-concurrency": { "status": "checked", "reason": "逐 hunk 复核 Reactor boundedElastic 恢复框架默认且 main 无系统属性设置，Tomcat 恢复框架默认配置；项目自建/可配置池 1..50 与 0..50 校验、SSE writer=32、项目池队列/拒绝语义不变；未修改 Redis 键/TTL/租约、API/JSON/模型/SSE 帧协议，未新增线程池或调度器。" },
+        "unicode-stream-parsing": { "status": "not-affected", "reason": "未修改 UTF-8 编解码、SSE 分帧、字符串截断、代理对/字素簇或 JSON 转义逻辑；仅线程配置回退、旧测试删除与容量文档同步。" },
+        "verification-review": { "status": "checked", "reason": "逐 hunk 复核最终暂存 5 路径（3 covered + 2 测试路径按 v4 排除），暂存 diff 与 IMPLEMENTATION-DIFF.patch 经 cmp 字节一致，git diff --cached --check 通过；复用本项真实日志：00-red-obsolete-test-compile.log 实际编译 374 生产源文件后旧 Reactor 测试引用已删方法失败（RED），01-red-tests.log 为 24 tests/2 failures（旧 Tomcat 用例 + BASE 失败），最终 05-test-after-reformat.log 为 23 tests/1 failure/0 errors（AiPropertiesThreadCapTest 6/0/0、ReadinessProbeRunnerTest 8/0/0、ProfileConfigContractTest 9 tests 中唯一失败为 BASE 既有 defaultWebTrustBoundaryIsEmpty:97，22 个目标测试通过，未写成 PASS），03/06-compile BUILD SUCCESS，04/07-checkstyle 0 violations，ConfigMgrApplication.java IDEA Reformat 返回 ok；独立 DeepSeek agent-1730 与 K3.1 Pro agent-1913 均批准；按任务要求门禁未重复运行无关测试/Maven；未运行全量后端测试、前端测试、真实应用启动/线程转储、框架默认资源满载压测或 IDEA Inspect Code；C4 已提交内容、12 个 frontend/tests dirty 与未跟踪文件未暂存未修改。" }
+      }
     }
     ]
 }

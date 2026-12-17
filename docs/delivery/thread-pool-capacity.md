@@ -2,16 +2,16 @@
 
 - 日期：2026-12-17
 - 范围：主应用 `backend/src/main/java`、`backend/src/main/resources`（不含测试、spike 原型、压测脚本）
-- 事实盘点依据：`POOL-FACTS.md`（生产线程池/调度池 28 项逐项盘点，当前 C1 基线）；本文件记录在“最大线程数 ≤ 50、按需创建、不得静默 clamp”约束下的裁决与容量依据。
+- 事实盘点依据：`POOL-FACTS.md`（生产线程池/调度池 28 项逐项盘点，当前 C1 基线）；本文件记录项目自建线程池的容量裁决：项目自建/可配置池最大线程数 ≤ 50、按需创建、不得静默 clamp。Tomcat 与 Reactor `boundedElastic` 属于框架默认资源，不适用该 50 上限，保持框架默认。
 - 通常在线量假设：同时在线 AI 用户通常不超过 10；这些数字仅用于容量设计，不是限流或配额。
 
 ## 1. 本次变更与保持不变
 
 | 资源 | 变更前 | 变更后 | 位置 |
 | --- | --- | --- | --- |
-| Tomcat HTTP 工作线程 | 框架默认 `max=200`、`min-spare=10`，线程等待队列默认无界 `2147483647` | `max=50`（按需扩展上限，不是预建 50 线程）、`min-spare=10`、`max-queue-capacity=100` | `backend/src/main/resources/application.yml` `server.tomcat.threads.*` |
-| Reactor 全局 `boundedElastic` | 默认线程上限 `10 × availableProcessors`，每线程队列 `100000` | 固定线程上限 `50`、每线程队列 `100`，应用入口在 `SpringApplication.run` 之前通过官方系统属性 `reactor.schedulers.defaultBoundedElasticSize=50`、`reactor.schedulers.defaultBoundedElasticQueueSize=100` 设置 | `backend/src/main/java/com/example/configmgr/ConfigMgrApplication.java`（`configureThreadCaps()`） |
-| AI SSE 单通道共享写池 `SseWriteResource.writerPool` | 64（已由 Task 2 提交 `e682ff63` 收敛） | **32**（本次不再改值；`SynchronousQueue`、15s AI 写预算、饱和/超时摘除恢复语义不变） | `common/sse/SseWriteBudget.DEFAULT_MAX_WRITER_THREADS`、`SseWriteResource` |
+| Tomcat HTTP 工作线程 | 框架默认资源，不适用项目自建池 50 上限 | 恢复 Tomcat/Spring Boot 框架默认配置；`application.yml` 删除 `server.tomcat.threads.*` 自定义项，仅保留 `server.port` 与 `server.tomcat.connection-timeout=120000` | `backend/src/main/resources/application.yml`（详见 §4.1） |
+| Reactor 全局 `boundedElastic` | 框架默认资源，不适用项目自建池 50 上限 | 恢复 Reactor 框架默认；删除 `ConfigMgrApplication.configureThreadCaps()` 与全部 4 个 Reactor 常量，`main` 仅保留 `SpringApplication.run`，不设置 `reactor.schedulers.*` 系统属性 | `backend/src/main/java/com/example/configmgr/ConfigMgrApplication.java`（详见 §4.2） |
+| AI SSE 单通道共享写池 `SseWriteResource.writerPool` | 64（已由 Task 2 提交 `e682ff63` 设为 32） | **32**（本次不再改值；`SynchronousQueue`、15s AI 写预算、饱和/超时摘除恢复语义不变） | `common/sse/SseWriteBudget.DEFAULT_MAX_WRITER_THREADS`、`SseWriteResource` |
 | 可配置线程池 | 仅正数/0 语义检查，无上限 | 启动期校验 1..50 / 0..50（见 §2），51 启动失败并点名键和当前值，不静默截断 | `AiProperties`、`ReadinessProperties` |
 | 其余项目池 | 1/2/4/8/20 等既有取值 | **保持现状**，不因缺少压测报告盲改 | 见 §3 28 项清单 |
 
@@ -76,17 +76,17 @@
 
 ### 4.1 Tomcat（内嵌 HTTP 工作线程）
 
-- 配置：`server.tomcat.threads.max=50`、`min-spare=10`、`max-queue-capacity=100`，由 Spring Boot 绑定到 `ServerProperties.Tomcat.Threads` 并应用到 `AbstractProtocol`（`setMaxThreads` / `setMinSpareThreads` / `setMaxQueueSize`）。
-- 变更：`max` 200 → 50（框架默认 200）；线程等待队列 `2147483647`（JDK 无界）→ 100；`min-spare=10` 保持；`acceptCount=100`、`maxConnections=8192` 保持框架默认；`connection-timeout=120000` 与优雅停机配置不变。
-- 容量依据：50 为全局硬上限，覆盖通常 ≤10 个在线 AI 用户、健康探测与普通配置/任务 API 并发；`max` 是按需扩展上限而非预建 50 线程，`min-spare=10` 维持常态并发不反复建线程；队列 100 与默认 `acceptCount=100` 构成有界等待层：当 50 工作线程全部占用且等待队列 100 已满时，新请求由 Tomcat 连接器按自身拒绝/超时行为处理（不再无限排队），不会超过 50 线程扩池；connection-timeout 仍为 SSE 容器写兜底（约 116s）且不改变 15s 业务写预算。
-- 依据分类：定性/结构推导（工作线程与队列有界；未做真实 50 线程满载压测）。
+- 资源归属：Spring Boot/Tomcat 框架默认资源，不是项目自建或可配置线程池，不适用项目自建池 50 上限。
+- 配置现状：`application.yml` 不配置 `server.tomcat.threads.*`；仅保留 `server.port: 8081` 与 `server.tomcat.connection-timeout: 120000`。
+- 框架默认：`max=200`、`min-spare=10`、线程等待队列 `max-queue-capacity=2147483647`（JDK 无界）、`acceptCount=100`、`maxConnections=8192`；`spring.threads.virtual.enabled=false`，使用平台 HTTP 工作线程。
+- 边界：并发扩缩、排队与拒绝行为沿用 Tomcat 框架默认策略；`connection-timeout=120000` 同时是 SSE 容器写兜底（约 116s），不改变 15s 业务写预算；未做框架满载压测（见 §7）。
 
 ### 4.2 Reactor `boundedElastic`（全局共享调度器）
 
-- 变更前：仓库未配置 `reactor.schedulers.*`，Reactor 默认线程上限 `10 × availableProcessors`（可用 CPU ≥6 即 >50），每 backing thread 队列 `100000`。
-- 变更后：`ConfigMgrApplication.configureThreadCaps()` 在 `SpringApplication.run` 前调用，设置官方系统属性 `reactor.schedulers.defaultBoundedElasticSize=50`、`reactor.schedulers.defaultBoundedElasticQueueSize=100`（固定值，先于任何 Spring/Reactor 调度器初始化）；不新增依赖、不创建新调度器。
-- 容量依据：Reactor 官方 scheduler 为全局共享（Spring AI 记忆 advisor 读等在此执行）；固定 50 与全局 50 上限一致；每线程队列 100（共 50×100 有界等待容量）替代原 100000 无界堆积；队列满时由 Reactor boundedElastic 自身拒绝新任务（不再无界积压），不新增项目自带队列。
-- 依据分类：定性/官方默认值收敛；未执行 Reactor 满队列压力测试。
+- 资源归属：Reactor 框架默认全局共享调度器（Spring AI 记忆 advisor 读等在此执行），不是项目自建池，不适用项目自建池 50 上限。
+- 配置现状：仓库不配置 `reactor.schedulers.*`；`ConfigMgrApplication` 不设置任何 Reactor 系统属性，`main` 仅调用 `SpringApplication.run`。
+- 框架默认：线程上限 `10 × availableProcessors`，每 backing thread 队列 `100000`；`reactor.schedulers.defaultBoundedElasticOnVirtualThreads` 默认 false。
+- 边界：线程数、排队与拒绝行为沿用 Reactor 官方默认；未执行框架默认资源满载/满队列压测（见 §7）。
 
 ### 4.3 JDK `HttpClient` / Spring 调度默认能力
 
@@ -96,20 +96,20 @@
 
 ## 5. 容量依据分类汇总
 
-- **量化/压测引用**：#7 `aiCancelPoll`（2 线程覆盖 20 并发轮 1Hz 的推导）、#12 `AiSseDeliveryResource.deliveryPool`（T3-5 压测定值 8）、#22 `ReadinessProbeRunner`（4 探针维度/2s 共享时限/LB 1–5s）；另 #19 `writerPool=32` 为 Task 2 的设计推导（delivery pool 8 的 4 倍、通常 ≤10 在线 AI 用户）并已实现，但 Task 2 未做 32 满载压测。以上均未在 Task 3 重新压测。
-- **定性说明**：#1、#4、#5、#6、#9、#14、#15、#16、#21 及 Tomcat/Reactor 框架资源；有源码注释的用途/饱和语义说明，但缺少独立压测或精确规模公式。
+- **量化/压测引用**：#7 `aiCancelPoll`（2 线程覆盖 20 并发轮 1Hz 的推导）、#12 `AiSseDeliveryResource.deliveryPool`（T3-5 压测定值 8）、#22 `ReadinessProbeRunner`（4 探针维度/2s 共享时限/LB 1–5s）；另 #19 `writerPool=32` 为 Task 2 的设计推导（delivery pool 8 的 4 倍、通常 ≤10 在线 AI 用户）并已实现，但 Task 2 未做 32 满载压测。以上为既有设计/压测依据，未在本项重新压测。
+- **定性说明**：#1、#4、#5、#6、#9、#14、#15、#16、#21；有源码注释的用途/饱和语义说明，但缺少独立压测或精确规模公式。
 - **未量化（固定常量/结构推导）**：#2、#3、#8、#10、#11、#13、#17、#18、#20、#26、#27、#28、#29、#30、#31；保持既有 1/2/4/8/20 取值，不因缺少压测报告盲改。
-- **归入框架/非线程池**：Tomcat 与 Reactor boundedElastic（框架隐式资源，已收敛上限）、JDK HttpClient（无固定 max）、HikariCP 连接 10（连接数非线程数）、Lettuce/Redis 连接。
+- **归入框架/非线程池**：Tomcat 与 Reactor boundedElastic（框架默认资源，不适用项目自建池 50 上限）、JDK HttpClient（无固定 max）、HikariCP 连接 10（连接数非线程数）、Lettuce/Redis 连接。
 
 ## 6. 拒绝/背压与边界
 
-- Tomcat：工作线程 50 + 线程等待队列 100（另有框架默认 acceptCount 100/连接上限 8192 保持）；满时由连接器拒绝/超时，不扩线程；connection-timeout 120s 未改。
-- Reactor boundedElastic：全局 50 线程 + 每线程队列 100；提交超过队列容量由 Reactor 调度器拒绝，不静默丢弃为成功、不无界堆积（具体调用方异常路径沿用现有处理）。
+- Tomcat（框架默认，不适用项目自建池 50 上限）：`max=200`、`min-spare=10`、无界线程等待队列 `2147483647`、`acceptCount=100`、`maxConnections=8192`；排队与拒绝沿用 Tomcat 框架默认；`connection-timeout=120000` 未改。
+- Reactor boundedElastic（框架默认，不适用项目自建池 50 上限）：线程上限 `10 × availableProcessors`、每线程队列 `100000`；排队与拒绝沿用 Reactor 官方默认。
 - 项目池拒绝/摘除语义保持：`aiRunExecutor` 队列 0 饱和 503；`aiResumeTrigger` 队列 16 满 AbortPolicy→`EXECUTOR_SATURATED`；`deliveryPool` 队列 512 满摘除触发订阅者；`writerPool` SynchronousQueue 饱和 `SATURATED` 摘除触发订阅者（AI SSE 单通道）；就绪池线程 4 + 队列 8 饱和记 DOWN；摘要池队列 8 满 `AI_SUMMARY_UNAVAILABLE`；其余池保持既定队列/拒绝策略。
-- 依据：通常同时在线 AI 用户 ≤10；50/32/20/8 等上限按需创建而非预建，避免空闲线程与无界队列堆积。
+- 依据：通常同时在线 AI 用户 ≤10；项目自建池 32/20/8 等上限与可配置 1..50 校验按需创建而非预建，避免空闲线程与无界队列堆积。
 
 ## 7. 范围外与未实测边界
 
 - **Spike 原型**：`spike/sp01ab`、`sp01c`、`sp01d`、`sp02` 为独立 PoC（独立端口/配置），其中 `spikeExecutor`、`@Scheduled` 默认调度器、Tomcat max=40 或默认 200 均不属于主应用 28 个生产池/本文件整改范围。
 - **压测/性能脚本与测试池**：`scripts/perf` 下 Python `ThreadPoolExecutor`、`scripts/perf/ai-api` 并发控制、`frontend/e2e` 的 `--app.ai.suspend.pool-size=3` 测试参数及测试专用池不属于主应用生产整改范围；前端无 Web Worker 线程池。
-- **未实测（NOT_RUN）**：未启动主应用/未采集 JVM 线程转储；未执行真实 20/50/100 实例资源压测、Tomcat 50 线程/队列 100 满载与慢客户端故障注入、Reactor boundedElastic 满队列压测、Redis Cluster/多实例滚动验收；未重新运行 T3-5 压测或 32 写池满载压测。本文件数值来自源码、Spring Boot/Reactor 官方默认值与既有盘点和设计依据，不主张已完成上述压测。
+- **未实测（NOT_RUN）**：未启动主应用/未采集 JVM 线程转储；未执行真实 20/50/100 实例资源压测、Tomcat/Reactor 框架默认资源满载与慢客户端故障注入、Redis Cluster/多实例滚动验收；未重新运行 T3-5 压测或 32 写池满载压测。本文件数值来自源码、Spring Boot/Reactor 官方默认值与既有盘点和设计依据，不主张已完成上述压测。
