@@ -4,6 +4,7 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import com.example.configmgr.common.sse.SseWriteBudget;
 import com.example.configmgr.common.sse.SseWriteResource;
 import com.example.configmgr.config.AppProperties;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -21,6 +22,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.SynchronousQueue;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -225,6 +230,55 @@ class TaskSseServiceTest {
         } finally {
             logger.setLevel(previous);
             logger.detachAppender(appender);
+        }
+    }
+
+    // ── 写池饱和：只摘除触发本次写出的任务订阅者 ──────────────────────────────
+
+    @Test
+    void saturatedWriterPoolRemovesTheTaskSubscriberAndPrunesTheEmptyEntry() throws Exception {
+        ThreadPoolExecutor singleWriter = new ThreadPoolExecutor(0, 1, 60L, TimeUnit.SECONDS,
+                new SynchronousQueue<>(), runnable -> {
+                    Thread thread = new Thread(runnable, "task-saturated-writer");
+                    thread.setDaemon(true);
+                    return thread;
+                }, new ThreadPoolExecutor.AbortPolicy());
+        ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(runnable -> {
+            Thread thread = new Thread(runnable, "task-saturated-writer-timeout");
+            thread.setDaemon(true);
+            return thread;
+        });
+        CountDownLatch occupied = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        try {
+            singleWriter.execute(() -> {
+                occupied.countDown();
+                try {
+                    release.await(5, TimeUnit.SECONDS);
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+            assertThat(occupied.await(5, TimeUnit.SECONDS)).as("写线程已被占满（前置条件）").isTrue();
+
+            TaskSseService service = new TaskSseService(propertiesWithWriteTimeout(2_000L),
+                    TaskEventBus.inProcess(), System::nanoTime, null,
+                    SseWriteBudget.on(singleWriter, scheduler, 2_000L));
+            RecordingEmitter subscriber = new RecordingEmitter();
+            List<SseEmitter> list = subscribersOf(service, TASK_ID);
+            list.add(subscriber);
+            long saturationsBefore = SseWriteBudget.saturations();
+
+            service.publish(TASK_ID, "JOB_PROGRESS", Map.of("pct", 1));
+
+            assertThat(SseWriteBudget.saturations()).as("写池饱和计数 +1").isGreaterThan(saturationsBefore);
+            assertThat(awaitListSize(list, 0, 3L)).as("饱和只摘除触发本次写出的任务订阅者").isTrue();
+            assertThat(emittersOf(service)).as("最后订阅者摘除后空表条目一并清理").doesNotContainKey(TASK_ID);
+            assertThat(subscriber.payloads()).as("饱和时本次写出未发生").isEmpty();
+        } finally {
+            release.countDown();
+            singleWriter.shutdownNow();
+            scheduler.shutdownNow();
         }
     }
 

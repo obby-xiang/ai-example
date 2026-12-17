@@ -15,7 +15,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * SSE 共享写资源的生命周期单测（{@link SseWriteResource}）。
  *
- * <p>契约：Spring 管理的单个资源持有<b>有界弹性写池</b>（max 64、{@code SynchronousQueue}、60s 回收、
+ * <p>契约：Spring 管理的单个资源持有<b>有界弹性写池</b>（max 32、{@code SynchronousQueue}、60s 回收、
  * 守护线程）与<b>有界超时调度器</b>；两个预算共享同一对执行器/调度器；关闭时两个执行器各自优雅停止，
  * 第一项释放失败不得阻断第二项。
  */
@@ -26,7 +26,7 @@ class SseWriteResourceTest {
         try (SseWriteResource resource = new SseWriteResource()) {
             ThreadPoolExecutor pool = resource.writerPool();
             assertThat(pool.getCorePoolSize()).as("空闲即回收（core = 0）").isZero();
-            assertThat(pool.getMaximumPoolSize()).as("写线程硬上限").isEqualTo(SseWriteBudget.DEFAULT_MAX_WRITER_THREADS);
+            assertThat(pool.getMaximumPoolSize()).as("写线程硬上限").isEqualTo(32);
             assertThat(pool.getQueue()).as("不排队：饱和即拒绝").isInstanceOf(SynchronousQueue.class);
             assertThat(pool.getKeepAliveTime(TimeUnit.SECONDS)).as("60s 回收").isEqualTo(60L);
             assertThat(pool.getRejectedExecutionHandler()).isInstanceOf(ThreadPoolExecutor.AbortPolicy.class);

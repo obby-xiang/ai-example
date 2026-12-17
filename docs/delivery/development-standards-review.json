@@ -1118,6 +1118,38 @@
           "unicode-stream-parsing": { "status": "not-affected", "reason": "未涉及 UTF-8 编解码、SSE 分帧、字符串截断、代理对/字素簇或 JSON 转义逻辑；只变更就绪快照缓存、single-flight 协调与内存可用性计算。" },
           "verification-review": { "status": "checked", "reason": "逐 hunk 复核最终暂存 5 路径（2 covered 生产文件 + 3 测试文件按 v4 排除），git diff --cached 与该 5 路径的 TASK1-DIFF.patch 经 cmp 字节一致，git diff --cached --check 通过；Fix1 真实日志 logs/task1/fix1/01-test.log 与 04-test-after-reformat.log 均为 Tests run: 52, Failures: 3, Errors: 1, Skipped: 0（48 通过），失败仍为 BASE 既有 4 项：AiConfigServiceTest.failedFirstLoadIsRetriedWithoutAnyVersionChange、AiConfigServiceTest.envFallbackRowIsMarkedSyntheticUntilItIsPersisted、HealthEndpointTest.redisDownIs200WithDegradedMarker、ReadinessServiceTest.probeExceptionIsReportedAsDownInsteadOfFailingEndpoint，未写成 PASS；新增精确键断言与 coordinationFailureHasExactSyntheticAiCapabilityKeys 均已实际执行并通过；施工前 RED 为 NOT_RUN；因并行 UsageDetails Maven 任务，本轮未并发运行 Maven/clean，复用上述 Fix1 真实通过的编译 BUILD SUCCESS 与 Checkstyle 0 violations 证据；未运行全量后端测试、真实服务/LB/Redis Cluster/多实例滚动或 IDEA Inspect Code（暂缓）；独立 DeepSeek agent-1730 与 K3.1 Pro agent-1908 Fix1 已批准。" }
         }
+      },
+    {
+      "fingerprint": "sha256:37f4f82dfd9987234377c1a9ca4d237b2290e55550d95a548950d24e592b2f29",
+      "status": "reviewed",
+      "reason": "SSE Task2 写池容量收敛提交门禁：暂存仅本项 4 个路径（2 个 covered：SseWriteBudget.java、application.yml；2 个测试按 v4 排除：SseWriteResourceTest.java、TaskSseServiceTest.java），暂存 diff 与 TASK2-DIFF.patch 经 cmp 字节一致（4 files changed, 73+/9-），git diff --cached --check 通过。逐文件逐 hunk 复核：SseWriteBudget.java 仅将 DEFAULT_MAX_WRITER_THREADS 从 64 改为 32，类 Javadoc 上界文案同步 32，并补充容量依据（32 = 默认投递池 8 的 4 倍；AI 与任务通道共用写池；通常在线 AI 用户不超过 10 个 + 少量任务浏览器订阅；线程按需创建而非预建；任务通道在调用线程同步等待最多 15s 写预算，AI 通道每订阅者 FIFO 异步写出；池满不扩容直接按 SATURATED 拒绝并由调用方摘除触发订阅者，写超时同理由调用方摘除，保持 core=0、60s 回收、守护线程、AbortPolicy，不扩大队列）；application.yml 仅在 app.ai.sse 新增 6 行容量注释，无配置键/值变化；SseWriteResourceTest 将池形状断言改为字面量 32 并保留 core=0、SynchronousQueue、60s、AbortPolicy、daemon 与共享预算断言；TaskSseServiceTest 新增 saturatedWriterPoolRemovesTheTaskSubscriberAndPrunesTheEmptyEntry 覆盖任务通道同步写出饱和摘除与空表清理，既有同步等待/写超时/首帧失败用例保留。生产文件 SseWriteBudget.java 已在施工阶段执行 IDEA Reformat Code 返回 ok 并复跑。因另有 Readiness Maven 回归任务，本次提交门禁未并发运行 Maven/clean，复用施工阶段真实通过证据并如实注明：logs/task2/backend-compile.log 为 379 个生产源文件 BUILD SUCCESS（exit 0），logs/task2/backend-checkstyle.log 为 0 violations BUILD SUCCESS（exit 0）；Task2 完整 5 类最终 rerun 日志 logs/task2/green-final-rerun.log 为 50 tests/1 failure/1 error（exit 1），其中 SseWriteResourceTest 4/0/0、SseWriteBudgetTest 10/0/0、SseChatEmitterWriteBudgetTest 10/0/0，2 个失败为 BASE 既有同名项（SseChatEmitterDeliveryTest.liveFramesDoNotEvictAReattachingSubscriberWhileTheReplayBacklogIsDraining 与 TaskSseServiceTest.taskFrameFormatIsUnchanged，BASE 摘要对照 logs/task2/base-failure-evidence.txt 一致），未写成 PASS；另一次 logs/task2/green-final.log 中 SseChatEmitterWriteBudgetTest.saturatedWriteStillCompletesTheEmitterSoTheFrontendCanReattach 的 1/2 帧等待瞬时失败已保留并披露，在 baseline、green-after、green-final-rerun 均 10/0/0 通过（该测试使用自有单线程 writer 与 300ms 预算，不读取默认 32 上限）；独立 DeepSeek 审查 agent-1730 SPEC_PASS/QUALITY_PASS，独立 K3.1 Pro 终审 agent-1910 APPROVED。并行 UsageDetails 反射任务修改、其他反射/前端测试 dirty 及未跟踪文件均未暂存、未修改、未删除；提交前运行 node scripts/ci/check-d6-sync.mjs --standards 与 pre-commit 核对本记录与指纹，不绕过。",
+      "reviewedAt": "2026-12-17T17:56:15+08:00",
+      "reviewer": "agent-370 / DeepSeek/deepseek-flash（提交门禁执行者；独立 DeepSeek 审查 agent-1730 SPEC_PASS/QUALITY_PASS，独立 K3.1 Pro 终审 agent-1910 APPROVED）",
+      "specChanges": [
+        {
+          "change": "SSE 共享写池硬上限 DEFAULT_MAX_WRITER_THREADS 从 64 收敛为 32（SseWriteResource 使用同一常量，实际生效池最大线程数随之为 32）。",
+          "reason": "按批准的 Readiness/SSE Task2 容量方案：32 = 默认 delivery pool 8 的 4 倍，覆盖通常不超过 10 个在线 AI 用户加少量任务浏览器订阅与故障余量，按需创建上限而非预建线程，满足线程池 <=50 约束。",
+          "impact": "影响同时占住写池的慢写并发阈值：超过 32 个同时写/阻塞写会更早进入既有 SATURATED 拒绝；饱和/超时后的摘除与恢复语义不变（write/ writeAsync 返回 SATURATED/TIMED_OUT 后由调用方摘除触发订阅者，空表清理与前端重挂回放保持），15 秒单帧预算、core=0、SynchronousQueue、60s 回收、daemon、AbortPolicy、AI 每订阅者 FIFO、任务同步等待、SSE 帧协议与 API/JSON 均不变，无兼容分支/双读。"
+        },
+        {
+          "change": "Task2 验收与容量说明口径：SseWriteResourceTest 用字面量 32 锁定写池上限及原有池形状；TaskSseServiceTest 新增任务通道写池饱和摘除与空表清理回归；SseWriteBudget 与 application.yml 注释写明 AI+任务共用、在线量与按需创建依据、任务同步等待、饱和/超时摘除与不扩大队列。",
+          "reason": "让 64→32 容量变化和既有慢客户端隔离语义可审计，避免常量与测试同步漂移造成假绿，并明确容量依据是方案启发式而非压测证明。",
+          "impact": "仅影响测试断言/新增测试与注释说明；测试边界须如实记录：完整 5 类最终 rerun 为 50 tests/1 failure/1 error，失败为 BASE 既有 2 项且未写成 PASS，一次瞬时等待失败已保留披露；真实 32 线程满载/Tomcat 慢客户端故障注入与全量回归未执行，不作为已验证结论。"
+        }
+      ],
+      "files": [
+        { "path": "backend/src/main/java/com/example/configmgr/common/sse/SseWriteBudget.java", "status": "checked", "reason": "逐 hunk 复核仅修改 DEFAULT_MAX_WRITER_THREADS 64→32、类 Javadoc 上界 32 与常量 Javadoc 容量依据/饱和超时说明；write/writeAsync、15s 预算、SATURATED/TIMED_OUT 计数与日志、异常包装代码未改；IDEA Reformat 返回 ok。" },
+        { "path": "backend/src/main/resources/application.yml", "status": "checked", "reason": "逐 hunk 复核仅在 app.ai.sse 注释块新增 6 行写池容量说明（AI+任务共用、硬上限 32、投递池 8 的 4 倍、core/queue/回收/daemon/AbortPolicy、按需创建、同步等待、饱和与超时摘除），无配置键或值变化。" }
+      ],
+      "domains": {
+        "dependency-reuse": { "status": "not-affected", "reason": "未新增或升级依赖；仅修改既有常量、注释与测试断言，测试使用既有 JUnit/AssertJ/Mockito/Logback 与 JDK ThreadPoolExecutor/SynchronousQueue，无新库或手写替代组件。" },
+        "java-api-style": { "status": "checked", "reason": "SseWriteBudget.java 经 IDEA Reformat Code 返回 ok，常量与注释变更无新增 API/废弃写法；测试断言由常量改为字面量 32 增强锁定且保留原有显式断言；Checkstyle 0 violations（logs/task2/backend-checkstyle.log）。" },
+        "logging-exception-safety": { "status": "checked", "reason": "逐 hunk 复核日志与异常处理代码未改；写池饱和仍记录既有有界 WARN 并计数，超时/失败/中断语义与 Throwable 保留不变；新增测试以饱和计数与订阅者摘除/空表清理验证可观测行为，未吞异常或掩盖失败。" },
+        "toc-interaction": { "status": "not-affected", "reason": "仅调整后端 SSE 共享写池常量、application.yml 注释与对应单测，无 ToC 页面文案、卡片、滚动、确认流程、i18n 或前端交互改动。" },
+        "protocol-redis-concurrency": { "status": "checked", "reason": "逐 hunk 复核仅共享写池并发上限 64→32；SseWriteResource 池结构 core=0/SynchronousQueue/60s/daemon/AbortPolicy 未改，SseWriteBudget 15s 预算与饱和/超时摘除恢复未改，TaskSseService 同步等待/AI FIFO/回放/空表清理未改；无 Redis 键/脚本/TTL、HTTP/SSE 帧协议或数据库访问变化。" },
+        "unicode-stream-parsing": { "status": "not-affected", "reason": "未修改 UTF-8 编解码、SSE 分帧、字符串截断、字素安全或 JSON 解析/序列化逻辑；仅变更线程池上限常量、注释与测试断言。" },
+        "verification-review": { "status": "checked", "reason": "逐 hunk 复核最终暂存 4 路径（2 covered + 2 测试排除），暂存 diff 与 TASK2-DIFF.patch 字节一致且 git diff --cached --check 通过；因并行 Readiness Maven 回归未并发运行 Maven，复用施工阶段真实日志 logs/task2/backend-compile.log（379 源文件 BUILD SUCCESS，exit 0）与 logs/task2/backend-checkstyle.log（0 violations，exit 0）；RED logs/task2/red-sse-write-resource.log 显示旧 64 实现 expected 32 but was 64（4 tests/1 failure）；最终完整 5 类 logs/task2/green-final-rerun.log 为 50 tests/1 failure/1 error（SseWriteResourceTest 4/0/0、SseWriteBudgetTest 10/0/0、SseChatEmitterWriteBudgetTest 10/0/0、SseChatEmitterDeliveryTest 18/0F/1E、TaskSseServiceTest 8/1F），2 个失败与 baseline 同名且 BASE 摘要对照 logs/task2/base-failure-evidence.txt 为既有失败，未写成 PASS；green-final.log 中一次瞬时失败已保留并在 baseline/green-after/green-final-rerun 通过，不隐瞒；独立 DeepSeek agent-1730 与 K3.1 Pro agent-1910 均批准；UsageDetails/其他反射/前端 dirty 与未跟踪文件未暂存未修改；未运行真实 32 线程满载/Tomcat 慢客户端故障注入、全量测试、真实服务/Redis/模型/前端回归或 PMD/IDEA Inspect Code。" }
       }
+    }
     ]
 }

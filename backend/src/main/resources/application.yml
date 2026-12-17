@@ -409,6 +409,12 @@ app:
       # 包②：SSE 写侧超时预算（ai/run/SseChatEmitter + common/sse/SseWriteBudget）。
       #   delivery-pool-size / delivery-queue-capacity：T3-1 的投递池与每订阅者实时队列
       #     （值取代码缺省 8 / 256，不显式写出）。
+      #   写池容量（writer pool）：AI 通道与任务通道共用 SseWriteResource 写池，硬上限 32
+      #     （投递池缺省 8 的 4 倍；core=0、60s 回收、SynchronousQueue、守护线程、AbortPolicy，
+      #     按需创建而非预建 32 条）：覆盖通常不超过 10 个在线 AI 用户加少量任务浏览器订阅与
+      #     故障余量。AI 通道按每订阅者 FIFO 异步写出；任务通道在调用线程同步等待写结果
+      #     （最多 15s 预算）；池满不扩容、直接拒绝并按饱和摘除触发本次写出的订阅者，
+      #     写超时同理由调用方摘除（沿用既有摘除与恢复语义，不通过扩大队列堆积慢写）。
       #   write-timeout：**单帧写出**的超时预算 —— 写出挪到弹性写出池（sse-write-*），
       #     投递池线程最多等本值；超预算即摘除该订阅者（主动断连，前端 onerror/onclose
       #     带 lastSeq 重挂差量补发，不静默丢帧）。整条流的寿命**不设传输层死线**

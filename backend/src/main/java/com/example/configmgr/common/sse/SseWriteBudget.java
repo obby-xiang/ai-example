@@ -35,7 +35,7 @@ import java.util.function.Consumer;
  * （{@code new SseEmitter(-1L)}，确认门/表单等人工输入没有上限）。
  *
  * <h2>线程占用与饱和</h2>
- * 每次写出占用共享写池的一条线程（上界 {@link #DEFAULT_MAX_WRITER_THREADS} = 64，见
+ * 每次写出占用共享写池的一条线程（上界 {@link #DEFAULT_MAX_WRITER_THREADS} = 32，见
  * {@link SseWriteResource}），而不是调用线程所在的池。池满（{@code SynchronousQueue} 无处排队）
  * 时提交被拒 ⇒ {@link Outcome#SATURATED}，调用方摘除<b>触发本次写出的</b>订阅者（前端重挂、
  * 帧仍在归档/台账中，不是丢帧）。写超时（{@link Outcome#TIMED_OUT}）同理由调用方摘除；
@@ -60,14 +60,18 @@ public final class SseWriteBudget {
     public static final long DEFAULT_TIMEOUT_MILLIS = 15_000L;
 
     /**
-     * 写出线程的<b>硬上限</b>（线程治理批由 256 收敛到 64）。
+     * 写出线程的<b>硬上限</b>（线程治理批由 256 收敛到 64，本批进一步收敛到 32）。
      *
-     * <p>取值 64 = 投递池缺省（8）的 8 倍：正常负载下"同时在写的订阅者"远小于它（写是毫秒级）；
-     * 真正占住线程的是"停读客户端"，其数量由并发订阅者上界兜底。旧池的
-     * {@code maximumPoolSize = Integer.MAX_VALUE} 会让线程数被外部拉高（每线程默认 1MB 栈）。
-     * 饱和时<b>不扩容</b>，直接拒绝并由调用方摘除触发本次写出的订阅者。
+     * <p>取值 32 = 投递池缺省（8）的 4 倍：AI 通道与任务通道共用同一写池，通常同时在线
+     * AI 用户不超过 10 个、再加少量任务浏览器订阅；线程按需创建而非预建 32 条。真正占住
+     * 线程的是停读客户端，其数量由并发订阅者上界兜底。任务通道在调用线程同步等待写结果
+     * （最多 15s 写预算），AI 通道按每订阅者 FIFO 异步写出；池满（{@code SynchronousQueue}
+     * 无处排队）时<b>不扩容</b>，直接按 {@link Outcome#SATURATED} 拒绝并由调用方摘除触发
+     * 本次写出的订阅者，写超时同理由调用方摘除（沿用既有恢复语义）。旧池的
+     * {@code maximumPoolSize = Integer.MAX_VALUE} 会让线程数被外部拉高（每线程默认 1MB 栈）；
+     * 本批保持 core=0、60s 回收、守护线程与 AbortPolicy，不通过扩大队列堆积慢写。
      */
-    public static final int DEFAULT_MAX_WRITER_THREADS = 64;
+    public static final int DEFAULT_MAX_WRITER_THREADS = 32;
 
     /**
      * 累计写超时次数（进程级，供 {@code GET /api/ai/health} 的 sseDelivery 段）。
