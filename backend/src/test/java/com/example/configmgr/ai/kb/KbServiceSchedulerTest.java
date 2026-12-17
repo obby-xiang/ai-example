@@ -5,7 +5,7 @@ import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.TenantUser;
 import org.junit.jupiter.api.Test;
-import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
+import org.springframework.scheduling.concurrent.ConcurrentTaskScheduler;
 
 import java.nio.file.Path;
 import java.time.Duration;
@@ -18,6 +18,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
@@ -31,6 +32,7 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -46,13 +48,14 @@ class KbServiceSchedulerTest {
 
     @Test
     void startUsesConfiguredPeriodsAndStopCancelsOnlyServiceTasks() {
-        ThreadPoolTaskScheduler scheduler = mock(ThreadPoolTaskScheduler.class);
+        ScheduledExecutorService nativeScheduler = mock(ScheduledExecutorService.class);
+        ConcurrentTaskScheduler scheduler = new ConcurrentTaskScheduler(nativeScheduler);
         ScheduledFuture<?> initial = mock(ScheduledFuture.class);
         ScheduledFuture<?> refresh = mock(ScheduledFuture.class);
         ScheduledFuture<?> poll = mock(ScheduledFuture.class);
-        doReturn(initial).when(scheduler).submit(any(Runnable.class));
-        doReturn(refresh, poll).when(scheduler)
-                .scheduleWithFixedDelay(any(Runnable.class), any(Duration.class));
+        doReturn(initial).when(nativeScheduler).submit(any(Runnable.class));
+        doReturn(refresh, poll).when(nativeScheduler).scheduleWithFixedDelay(any(Runnable.class), anyLong(), anyLong(),
+                any(TimeUnit.class));
         AiProperties properties = properties();
         properties.getKb().setRefreshInterval(Duration.ofSeconds(17));
         properties.getKb().getCache().setVersionPollInterval(Duration.ofMillis(23));
@@ -61,13 +64,17 @@ class KbServiceSchedulerTest {
         service.start();
         service.stop();
 
-        verify(scheduler).submit(any(Runnable.class));
-        verify(scheduler).scheduleWithFixedDelay(any(Runnable.class), eq(Duration.ofSeconds(17)));
-        verify(scheduler).scheduleWithFixedDelay(any(Runnable.class), eq(Duration.ofMillis(23)));
+        verify(nativeScheduler).submit(any(Runnable.class));
+        org.mockito.ArgumentCaptor<Long> delays = org.mockito.ArgumentCaptor.forClass(Long.class);
+        verify(nativeScheduler, times(2)).scheduleWithFixedDelay(any(Runnable.class), eq(0L),
+                delays.capture(), eq(TimeUnit.NANOSECONDS));
+        assertThat(delays.getAllValues()).containsExactly(Duration.ofSeconds(17).toNanos(),
+                Duration.ofMillis(23).toNanos());
         verify(initial).cancel(false);
         verify(refresh).cancel(false);
         verify(poll).cancel(false);
-        verify(scheduler, never()).shutdown();
+        verify(nativeScheduler, never()).shutdown();
+        verify(nativeScheduler, never()).shutdownNow();
     }
 
     @Test
@@ -79,7 +86,7 @@ class KbServiceSchedulerTest {
 
         fixture.initial.get().run();
 
-        verify(fixture.scheduler, never()).submit(any(Callable.class));
+        verify(fixture.nativeScheduler, never()).submit(any(Callable.class));
         service.stop();
     }
 
@@ -91,7 +98,7 @@ class KbServiceSchedulerTest {
 
         fixture.periodic.getFirst().run();
 
-        verify(fixture.scheduler, never()).submit(any(Callable.class));
+        verify(fixture.nativeScheduler, never()).submit(any(Callable.class));
         service.stop();
     }
 
@@ -110,7 +117,7 @@ class KbServiceSchedulerTest {
 
         fixture.periodic.get(1).run();
 
-        verify(fixture.scheduler, never()).submit(any(Callable.class));
+        verify(fixture.nativeScheduler, never()).submit(any(Callable.class));
         service.stop();
     }
 
@@ -121,10 +128,8 @@ class KbServiceSchedulerTest {
         AiProperties properties = KbTestSupport.props(corpus, KbTestSupport.tempDir("kb-scheduler-start-index-"));
         properties.getKb().setRefreshWaitBudget(Duration.ofSeconds(5));
         properties.getKb().setRefreshInterval(Duration.ofMinutes(1));
-        ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();
-        scheduler.setPoolSize(1);
-        scheduler.setThreadNamePrefix("kb-refresh-test-");
-        scheduler.initialize();
+        ScheduledThreadPoolExecutor nativeScheduler = newNativeScheduler();
+        ConcurrentTaskScheduler scheduler = new ConcurrentTaskScheduler(nativeScheduler);
         LocalDirKbSource delegate = new LocalDirKbSource(corpus);
         CountDownLatch firstFetch = new CountDownLatch(1);
         KbSource source = new KbSource() {
@@ -154,7 +159,7 @@ class KbServiceSchedulerTest {
             assertThat(service.search("首刷", 5).hits()).isNotEmpty();
         } finally {
             service.stop();
-            scheduler.shutdown();
+            nativeScheduler.shutdownNow();
         }
     }
 
@@ -166,7 +171,7 @@ class KbServiceSchedulerTest {
 
         assertThat(service.refreshNow()).isTrue();
 
-        verify(fixture.scheduler).submit(any(Callable.class));
+        verify(fixture.nativeScheduler).submit(any(Callable.class));
         verify(fixture.management).get(anyLong(), eq(TimeUnit.NANOSECONDS));
         service.stop();
     }
@@ -195,10 +200,8 @@ class KbServiceSchedulerTest {
 
     @Test
     void runningRefreshTimeoutLogsSafeWarnWithoutInterruptingIo() throws Exception {
-        ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();
-        scheduler.setPoolSize(1);
-        scheduler.setThreadNamePrefix("kb-refresh-test-");
-        scheduler.initialize();
+        ScheduledThreadPoolExecutor nativeScheduler = newNativeScheduler();
+        ConcurrentTaskScheduler scheduler = new ConcurrentTaskScheduler(nativeScheduler);
         AiProperties properties = properties();
         properties.getKb().setRefreshWaitBudget(Duration.ofMillis(200));
         KbSource source = mock(KbSource.class);
@@ -221,17 +224,15 @@ class KbServiceSchedulerTest {
         } finally {
             allowSourceExit.countDown();
             service.stop();
-            scheduler.shutdown();
+            nativeScheduler.shutdownNow();
             logs.detach();
         }
     }
 
     @Test
     void stopWaitsForManagementRefreshBeforeClosingSourceAndKeepsSharedSchedulerAlive() throws Exception {
-        ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();
-        scheduler.setPoolSize(1);
-        scheduler.setThreadNamePrefix("kb-refresh-test-");
-        scheduler.initialize();
+        ScheduledThreadPoolExecutor nativeScheduler = newNativeScheduler();
+        ConcurrentTaskScheduler scheduler = new ConcurrentTaskScheduler(nativeScheduler);
         CountDownLatch refreshEntered = new CountDownLatch(1);
         CountDownLatch allowRefreshExit = new CountDownLatch(1);
         List<String> events = java.util.Collections.synchronizedList(new ArrayList<>());
@@ -268,16 +269,14 @@ class KbServiceSchedulerTest {
         } finally {
             allowRefreshExit.countDown();
             callers.shutdownNow();
-            scheduler.shutdown();
+            nativeScheduler.shutdownNow();
         }
     }
 
     @Test
     void stopTimeoutIsObservableBeforeResourcesClose() throws Exception {
-        ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();
-        scheduler.setPoolSize(1);
-        scheduler.setThreadNamePrefix("kb-refresh-test-");
-        scheduler.initialize();
+        ScheduledThreadPoolExecutor nativeScheduler = newNativeScheduler();
+        ConcurrentTaskScheduler scheduler = new ConcurrentTaskScheduler(nativeScheduler);
         AiProperties properties = properties();
         properties.getKb().setRefreshWaitBudget(Duration.ofMillis(40));
         CountDownLatch refreshEntered = new CountDownLatch(1);
@@ -304,24 +303,27 @@ class KbServiceSchedulerTest {
         } finally {
             allowRefreshExit.countDown();
             callers.shutdownNow();
-            scheduler.shutdown();
+            nativeScheduler.shutdownNow();
             logs.detach();
         }
     }
 
     @Test
     void kbSpringSchedulerUsesDedicatedDaemonThreadAndRetainsPolicies() throws Exception {
-        ThreadPoolTaskScheduler scheduler = new KbSchedulerConfig().kbRefreshScheduler(runnable -> runnable);
-        scheduler.initialize();
+        KbSchedulerConfig config = new KbSchedulerConfig();
+        ScheduledThreadPoolExecutor raw = config.kbRefreshExecutor();
+        ConcurrentTaskScheduler scheduler = config.kbRefreshScheduler(raw, runnable -> runnable);
         try {
-            java.util.concurrent.ScheduledThreadPoolExecutor raw =
-                    (java.util.concurrent.ScheduledThreadPoolExecutor) scheduler.getScheduledExecutor();
             assertThat(raw.getRemoveOnCancelPolicy()).isTrue();
+            assertThat(raw.getKeepAliveTime(TimeUnit.SECONDS)).isEqualTo(60L);
+            assertThat(raw.allowsCoreThreadTimeOut()).isTrue();
+            assertThat(raw.getExecuteExistingDelayedTasksAfterShutdownPolicy()).isFalse();
+            assertThat(raw.getContinueExistingPeriodicTasksAfterShutdownPolicy()).isFalse();
             Thread thread = scheduler.submit(Thread::currentThread).get(1L, TimeUnit.SECONDS);
             assertThat(thread.getName()).startsWith("kb-refresh-");
             assertThat(thread.isDaemon()).isTrue();
         } finally {
-            scheduler.shutdown();
+            raw.shutdownNow();
         }
     }
 
@@ -370,13 +372,16 @@ class KbServiceSchedulerTest {
 
     @Test
     void periodicPollDoesNotInheritCallerIdentity() {
-        ThreadPoolTaskScheduler scheduler = mock(ThreadPoolTaskScheduler.class);
+        ScheduledExecutorService nativeScheduler = mock(ScheduledExecutorService.class);
+        ConcurrentTaskScheduler scheduler = new ConcurrentTaskScheduler(nativeScheduler);
         AtomicReference<Runnable> poll = new AtomicReference<>();
-        when(scheduler.scheduleWithFixedDelay(any(Runnable.class), any(Duration.class)))
+        when(nativeScheduler.scheduleWithFixedDelay(any(Runnable.class), anyLong(), anyLong(),
+                any(TimeUnit.class)))
                 .thenAnswer(invocation -> {
                     poll.set(invocation.getArgument(0));
                     return mock(ScheduledFuture.class);
                 });
+        doReturn(mock(ScheduledFuture.class)).when(nativeScheduler).submit(any(Runnable.class));
         CachedKbSource source = mock(CachedKbSource.class);
         AtomicReference<TenantUser> observed = new AtomicReference<>();
         when(source.cachedCorpusVersion()).thenAnswer(invocation -> {
@@ -392,14 +397,14 @@ class KbServiceSchedulerTest {
 
         assertThat(observed.get()).isNull();
         service.stop();
+        verify(nativeScheduler, never()).shutdown();
+        verify(nativeScheduler, never()).shutdownNow();
     }
 
     @Test
     void refreshNowKeepsTheWaitBudget() {
-        ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();
-        scheduler.setPoolSize(1);
-        scheduler.setThreadNamePrefix("kb-refresh-test-");
-        scheduler.initialize();
+        ScheduledThreadPoolExecutor nativeScheduler = newNativeScheduler();
+        ConcurrentTaskScheduler scheduler = new ConcurrentTaskScheduler(nativeScheduler);
         AiProperties properties = properties();
         properties.getKb().setRefreshWaitBudget(Duration.ofMillis(30));
         KbSource blockedSource = new KbSource() {
@@ -433,7 +438,19 @@ class KbServiceSchedulerTest {
         assertThat(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)).isLessThan(250L);
         assertThat(service.status().lastError()).contains("exceeded budget");
         service.stop();
-        scheduler.shutdown();
+        nativeScheduler.shutdownNow();
+    }
+
+    private static ScheduledThreadPoolExecutor newNativeScheduler() {
+        ScheduledThreadPoolExecutor executor = new ScheduledThreadPoolExecutor(1, runnable -> {
+            Thread thread = new Thread(runnable, "kb-refresh-test-");
+            thread.setDaemon(true);
+            return thread;
+        });
+        executor.setRemoveOnCancelPolicy(true);
+        executor.setExecuteExistingDelayedTasksAfterShutdownPolicy(false);
+        executor.setContinueExistingPeriodicTasksAfterShutdownPolicy(false);
+        return executor;
     }
 
     private static KbSource notModifiedSource() throws KbSourceException {
@@ -458,7 +475,8 @@ class KbServiceSchedulerTest {
     }
 
     private static final class SchedulerFixture {
-        private final ThreadPoolTaskScheduler scheduler = mock(ThreadPoolTaskScheduler.class);
+        private final ScheduledExecutorService nativeScheduler = mock(ScheduledExecutorService.class);
+        private final ConcurrentTaskScheduler scheduler = new ConcurrentTaskScheduler(this.nativeScheduler);
         private final AtomicReference<Runnable> initial = new AtomicReference<>();
         private final List<Runnable> periodic = new ArrayList<>();
         private final Future<Boolean> management = mock(Future.class);
@@ -469,8 +487,9 @@ class KbServiceSchedulerTest {
             doAnswer(invocation -> {
                 this.initial.set(invocation.getArgument(0));
                 return initialTask;
-            }).when(this.scheduler).submit(any(Runnable.class));
-            when(this.scheduler.scheduleWithFixedDelay(any(Runnable.class), any(Duration.class)))
+            }).when(this.nativeScheduler).submit(any(Runnable.class));
+            when(this.nativeScheduler.scheduleWithFixedDelay(any(Runnable.class), anyLong(), anyLong(),
+                    any(TimeUnit.class)))
                     .thenAnswer(invocation -> {
                         this.periodic.add(invocation.getArgument(0));
                         return mock(ScheduledFuture.class);
@@ -478,7 +497,7 @@ class KbServiceSchedulerTest {
             doAnswer(invocation -> {
                 this.managementCall.set(invocation.getArgument(0));
                 return this.management;
-            }).when(this.scheduler).submit(any(Callable.class));
+            }).when(this.nativeScheduler).submit(any(Callable.class));
             when(this.management.get(anyLong(), any(TimeUnit.class))).thenReturn(false);
         }
     }

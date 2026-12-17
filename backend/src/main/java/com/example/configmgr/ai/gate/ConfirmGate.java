@@ -34,6 +34,7 @@ import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.export.filter.ExportFilterDraftStore;
 import com.example.configmgr.export.filter.ExportJobInput;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.google.common.util.concurrent.MoreExecutors;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
@@ -43,6 +44,7 @@ import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.context.annotation.DependsOn;
 import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.stereotype.Component;
 
@@ -141,6 +143,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 @Slf4j
 @Component
+@DependsOn("aiModelExecutorShutdownLifecycle")
 public class ConfirmGate {
 
     /**
@@ -465,15 +468,12 @@ public class ConfirmGate {
         if (!this.ownsRetryExecutor) {
             return;
         }
-        this.retryExecutor.shutdown();
-        try {
-            if (!this.retryExecutor.awaitTermination(RETRY_SHUTDOWN_WAIT_MS, TimeUnit.MILLISECONDS)) {
-                this.retryExecutor.shutdownNow();
-            }
-        } catch (InterruptedException ex) {
-            log.warn("confirm gate retry executor shutdown interrupted; forcing shutdownNow", ex);
-            this.retryExecutor.shutdownNow();
-            Thread.currentThread().interrupt();
+        boolean terminated = MoreExecutors.shutdownAndAwaitTermination(this.retryExecutor,
+                RETRY_SHUTDOWN_WAIT_MS, TimeUnit.MILLISECONDS);
+        if (!terminated) {
+            log.warn("Confirm gate retry executor did not terminate within shutdown budget "
+                            + "pool={} role={} budgetMs={}",
+                    "confirm-gate-retry", "retryExecutor", RETRY_SHUTDOWN_WAIT_MS);
         }
     }
 

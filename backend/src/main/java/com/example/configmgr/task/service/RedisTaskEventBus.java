@@ -14,6 +14,7 @@ import org.apache.commons.lang3.Strings;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.DependsOn;
 import org.springframework.data.redis.connection.Message;
 import org.springframework.data.redis.connection.MessageListener;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
@@ -69,6 +70,7 @@ import java.util.function.Consumer;
  */
 @Slf4j
 @Component
+@DependsOn("taskEventExecutorShutdownLifecycle")
 public class RedisTaskEventBus implements TaskEventBus {
 
     private static final String ORIGIN_FIELD = "origin";

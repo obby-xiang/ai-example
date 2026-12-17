@@ -10,6 +10,7 @@ import com.example.configmgr.ai.tenant.RunIdentityScope;
 import com.example.configmgr.ai.tenant.RunKeyScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.common.ErrorCodes;
+import com.google.common.util.concurrent.MoreExecutors;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.BooleanUtils;
@@ -20,6 +21,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
+import org.springframework.context.annotation.DependsOn;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
@@ -114,6 +116,7 @@ import java.util.concurrent.locks.ReentrantLock;
  */
 @Slf4j
 @Component
+@DependsOn("aiModelExecutorShutdownLifecycle")
 public class StartupResumeRunner {
 
     /**
@@ -219,6 +222,11 @@ public class StartupResumeRunner {
      * 租约让位后续链的最大并发数（有界）。
      */
     private static final int MAX_FOLLOW_UP_CHAINS = 1024;
+
+    /**
+     * 自有运行期扫描执行器关闭时等待在飞扫描收尾的上界（毫秒）。
+     */
+    private static final long SWEEP_EXECUTOR_SHUTDOWN_MILLIS = 2_000L;
 
     /**
      * 租约让位后续探测的总拍数（与确认门租约重试同一退避序列）。
@@ -1505,7 +1513,8 @@ public class StartupResumeRunner {
     }
 
     /**
-     * 应用停机：先停止当前定时任务，再完整销毁本类自管执行器。
+     * 应用停机：先停止当前定时任务，再完整销毁本类自管执行器（2 秒有界关闭、未终止 WARN）；
+     * 注入的 followUpScheduler 仍只取消自身任务，不关闭。
      */
     @PreDestroy
     public void destroyRuntimeSweep() {
@@ -1514,9 +1523,15 @@ public class StartupResumeRunner {
         stopRuntimeSweep();
         try {
             if (this.sweepExecutor != null) {
-                this.sweepExecutor.shutdownNow();
+                boolean terminated = MoreExecutors.shutdownAndAwaitTermination(this.sweepExecutor,
+                        SWEEP_EXECUTOR_SHUTDOWN_MILLIS, TimeUnit.MILLISECONDS);
+                if (!terminated) {
+                    log.warn("Runtime sweep executor did not terminate within shutdown budget "
+                                    + "pool={} role={} budgetMs={}",
+                            "startup-resume-sweep", "sweepExecutor", SWEEP_EXECUTOR_SHUTDOWN_MILLIS);
+                }
             }
-        } catch (RuntimeException ex) {
+        } catch (Throwable ex) {
             LogThrottler.warn(log, "startup-sweep-executor-close", "runtime sweep executor close failed", ex);
         }
     }

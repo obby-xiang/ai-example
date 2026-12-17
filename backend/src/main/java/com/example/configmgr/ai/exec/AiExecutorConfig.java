@@ -5,12 +5,16 @@ import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.observe.AiMdcTaskDecorator;
 import com.example.configmgr.ai.run.StreamWatchdog;
 import com.example.configmgr.ai.tenant.RequestContextTaskDecorator;
+import com.example.configmgr.common.ExecutorShutdownLifecycle;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.task.TaskDecorator;
 import org.springframework.scheduling.concurrent.CustomizableThreadFactory;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 
+import java.util.List;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -47,26 +51,29 @@ import java.util.concurrent.TimeUnit;
  * 等待上限内收尾的轮次照常落真实终态；超限后 Spring 只记 WARN、不补中断（在飞线程继续跑到自身预算），
  * 进程退出由容器宽限期兜底。空闲核心线程同时允许回收（见 {@link #aiRunExecutor(AiProperties)}）。
  *
- * <p><b>停机时间预算（三项按关闭顺序相加，必须整体读）</b>：
+ * <p><b>停机时间预算（分生产装配口径与全部自管/回退保守口径，二者独立记录、不可混用）</b>：
  * <pre>
- *   SIGTERM
- *     ├─ ① ContextClosedEvent → {@code ShutdownDrainGate} 的 draining 窗口
- *     │     app.health.readiness.drain-window：多实例 profile 5s / 单实例缺省 0s
- *     ├─ ② lifecycle onClose（{@code server.shutdown=graceful}）→ 等在途 HTTP 请求收尾
- *     │     spring.lifecycle.timeout-per-shutdown-phase：postgresql profile 20s
- *     │     （非 graceful profile 不产生这段等待）
- *     └─ ③ bean destroy（本类两个池各一次）→ shutdown() + awaitTerminationSeconds
- *           aiRunExecutor ≤ 10s，随后 aiResumeTrigger ≤ 10s
- *
- *   drain + phase + runAwait + triggerAwait + 余量 ≤ terminationGracePeriodSeconds
+ *   现有模型/Spring 等待 45s
+ *     = SIGTERM 后 drain 窗口（多实例 5s）+ graceful HTTP 收尾（postgresql profile 20s）
+ *       + aiRunExecutor 10s + aiResumeTrigger 10s
+ *   AsyncConfig.applicationTaskExecutor 30s
+ *   四个新增 ExecutorShutdownLifecycle（每个共享总预算 2s，串行上界）8s
+ *   生产自管/自有池（30s）
+ *   TaskSseSchedulerLifecycle 2s
  * </pre>
- * 按 postgresql profile 实算：5 + 20 + 10 + 10 = 45s ⇒ 宽限期至少要 ≥ 45s 且留出余量
- * （建议 60s；K8s 缺省 30s <b>不够</b>，会在第 ③ 段等待中被 SIGKILL）。
- * 两个池的 destroy 是<b>串行</b>的，所以上界里两个 await 相加，不能只算运行池那一个。
- * 式中的"余量"还要容纳同一 destroy 阶段的其他 bean（如 {@code sse-write} / 唤醒订阅池各自的
- * 2s 有界收尾）与编排器自身的信号处理开销，所以不能把 45s 直接当宽限期用。
- * 这也是运行池 await 取 10s 而非 30s 的原因：它把第 ③ 段从 40s 压到 20s，
- * 让 60s 宽限期仍留有 15s 余量；再长不改善结果（超限本来就不中断任务），只挤占 drain/phase 的预算。
+ * <ul>
+ * <li><b>生产 Spring 装配口径</b>：45 + 30 + 8 + 30 + 2 = <b>115 秒</b>，建议部署宽限期
+ * <b>120 秒</b>（仅剩 5 秒余量）。生产自管 30 秒已排除生产注入模式下不启用的
+ * {@code RedisTaskEventBus} 两个 owned 回退池，以及 {@code ConfirmGate} /
+ * {@code CancelledRunFinalizer} / {@code SpToolCallingManager} 的自有回退池（这些生产由注入池承担）。</li>
+ * <li><b>全部自管/回退路径保守口径</b>：45 + Async 30 + 新 lifecycle 8 + 全部自管/回退 43 + TaskSse 2
+ * = <b>128 秒</b>，建议 <b>150 秒</b>（22 秒余量）。其中 43 秒包含
+ * {@code RedisTaskEventBus} 两个 owned 池各 2+2 秒及其余回退路径，与生产 120 秒口径分开记录。</li>
+ * </ul>
+ * 四个新 lifecycle 各自在共享 2 秒总预算内逐项关闭所管理的池（不是每池 2 秒）；首池耗尽预算后，
+ * 后续池仍以 0 剩余预算执行 shutdown/必要 shutdownNow/终止检查。以上数字是关闭阶段的最坏等待上界
+ * 计算，不是实测终止时间，也不是对任意部署都充足的通用上限；仍需结合编排器信号处理开销与余量核对。
+ * 现有模型/恢复触发池保持等待完成、不强中断，避免把在飞模型调用映射成用户取消。
  */
 @Configuration
 public class AiExecutorConfig {
@@ -128,8 +135,11 @@ public class AiExecutorConfig {
      * <b>身份传播</b>：与两个 {@code ThreadPoolTaskExecutor} 同一纪律 —— 提交时刻抓 TTL 快照
      * （含租户/用户身份），每次节拍执行时回放。看门狗与保活自身还会按<b>建立时的本轮身份</b>
      * 再开一次作用域（{@code RunIdentityScope}），两层都成立时才落到同一个身份上。
+     *
+     * <p><b>关闭</b>：本 Bean 禁用推断销毁（{@code destroyMethod = ""}），由
+     * {@link #aiScheduledExecutorShutdownLifecycle} 在共享 2 秒预算内统一有界关闭并记录未终止 WARN。
      */
-    @Bean(name = "aiStreamWatchdog", destroyMethod = "shutdownNow")
+    @Bean(name = "aiStreamWatchdog", destroyMethod = "")
     public ScheduledExecutorService aiStreamWatchdog() {
         ScheduledThreadPoolExecutor raw = new ScheduledThreadPoolExecutor(2, daemonThreadFactory("ai-stream-watchdog-"));
         configureScheduler(raw);
@@ -159,10 +169,11 @@ public class AiExecutorConfig {
      * <p><b>身份</b>：轮询任务在 {@code StreamWatchdog} 里按<b>建立时的本轮身份</b>开
      * {@code RunIdentityScope}（与看门狗节拍同一份身份），调度器本身仍做 TTL 提交时刻捕获。
      *
-     * <p><b>关闭</b>：{@code shutdownNow}（守护线程 + 幂等 GET，没有业务终态要落）；
+     * <p><b>关闭</b>：由 {@link #aiScheduledExecutorShutdownLifecycle} 在共享 2 秒预算内有界关闭并记录
+     * 未终止 WARN；本 Bean 禁用推断销毁（{@code destroyMethod = ""}），避免重复关闭。
      * 每个看门狗 {@code close()} 会先取消自己的轮询任务，停机时不会有轮次残留轮询。
      */
-    @Bean(name = "aiCancelPoll", destroyMethod = "shutdownNow")
+    @Bean(name = "aiCancelPoll", destroyMethod = "")
     public ScheduledExecutorService aiCancelPoll() {
         ScheduledThreadPoolExecutor raw = new ScheduledThreadPoolExecutor(2, daemonThreadFactory("ai-cancel-poll-"));
         configureScheduler(raw);
@@ -175,13 +186,32 @@ public class AiExecutorConfig {
      * <p>任务按持久化台账逐条恢复租户/用户身份（{@code SessionPurgeRetryRunner}），不依赖提交
      * 线程的 ThreadLocal 上下文，因此不需要 TtlExecutors 包装。队列由调度器内部的
      * DelayedWorkQueue 承载，生产者只有这一个周期任务。
+     *
+     * <p>本 Bean 禁用推断销毁（{@code destroyMethod = ""}），由
+     * {@link #aiScheduledExecutorShutdownLifecycle} 在共享 2 秒预算内统一关闭。
      */
-    @Bean(name = "aiSessionPurgeRetryScheduler", destroyMethod = "shutdownNow")
+    @Bean(name = "aiSessionPurgeRetryScheduler", destroyMethod = "")
     public ScheduledExecutorService aiSessionPurgeRetryScheduler() {
         ScheduledThreadPoolExecutor raw = new ScheduledThreadPoolExecutor(1,
                 daemonThreadFactory("ai-session-purge-retry-"));
         configureScheduler(raw);
         return raw;
+    }
+
+    /**
+     * 三个 AI 定期调度池的统一生命周期 owner：共享 2 秒总预算、按顺序有界关闭并记录未终止 WARN。
+     *
+     * <p>消费这些池的 Bean 通过 {@code @DependsOn("aiScheduledExecutorShutdownLifecycle")} 保证先完成
+     * 自身停止，再由本 owner 关闭池；池 Bean 使用 {@code destroyMethod = ""} 避免重复销毁。
+     */
+    @Bean(name = "aiScheduledExecutorShutdownLifecycle", destroyMethod = "close")
+    public ExecutorShutdownLifecycle aiScheduledExecutorShutdownLifecycle(
+            @Qualifier("aiStreamWatchdog") ScheduledExecutorService aiStreamWatchdog,
+            @Qualifier("aiCancelPoll") ScheduledExecutorService aiCancelPoll,
+            @Qualifier("aiSessionPurgeRetryScheduler") ScheduledExecutorService aiSessionPurgeRetryScheduler) {
+        return new ExecutorShutdownLifecycle(
+                List.<ExecutorService>of(aiStreamWatchdog, aiCancelPoll, aiSessionPurgeRetryScheduler),
+                ExecutorShutdownLifecycle.DEFAULT_SHUTDOWN_BUDGET);
     }
 
     private static CustomizableThreadFactory daemonThreadFactory(String threadNamePrefix) {

@@ -1,12 +1,15 @@
 package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.common.ExecutorShutdownLifecycle;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.redis.core.StringRedisTemplate;
 
+import java.time.Duration;
+import java.util.List;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ScheduledExecutorService;
 
@@ -24,6 +27,8 @@ class ResumeNotifyAssemblyContextTest {
             .withBean("aiResumeTrigger", Executor.class, () -> (Executor) Runnable::run)
             .withBean("aiResumeLeaseRetryScheduler", ScheduledExecutorService.class,
                     () -> mock(ScheduledExecutorService.class))
+            .withBean("aiModelExecutorShutdownLifecycle", ExecutorShutdownLifecycle.class,
+                    () -> new ExecutorShutdownLifecycle(List.of(), Duration.ofSeconds(2)))
             .withUserConfiguration(AssemblyConfig.class);
 
     @Test

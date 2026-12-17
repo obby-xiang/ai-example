@@ -1,6 +1,7 @@
 package com.example.configmgr.task.config;
 
 import com.alibaba.ttl.threadpool.TtlExecutors;
+import com.google.common.util.concurrent.MoreExecutors;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Bean;
@@ -79,8 +80,9 @@ public class TaskSseSchedulerConfig {
     /**
      * 组合式生命周期 owner：持有原生调度器与 TTL 包装，由 Spring 在销毁时关闭一次。
      *
-     * <p>不继承任何线程池；调度器只在构造器创建。关闭时先 {@code shutdown()}（停机策略会取消
-     * 已排期的延迟/周期任务），固定有限等待，超时或中断才 {@code shutdownNow()} 并恢复 interrupt。
+     * <p>不继承任何线程池；调度器只在构造器创建。关闭时由 Guava 在 2 秒总预算内先 {@code shutdown()}
+     * （停机策略会取消已排期的延迟/周期任务），半预算未收尾才 {@code shutdownNow()} 并恢复 interrupt；
+     * 未终止记录未终止 WARN。
      */
     public static final class TaskEventSchedulerLifecycle implements AutoCloseable {
 
@@ -105,15 +107,12 @@ public class TaskSseSchedulerConfig {
 
         @Override
         public void close() {
-            this.scheduler.shutdown();
-            try {
-                if (!this.scheduler.awaitTermination(SHUTDOWN_WAIT_SECONDS, TimeUnit.SECONDS)) {
-                    this.scheduler.shutdownNow();
-                }
-            } catch (InterruptedException e) {
-                log.warn("Task SSE scheduler shutdown interrupted; forcing shutdownNow", e);
-                this.scheduler.shutdownNow();
-                Thread.currentThread().interrupt();
+            boolean terminated = MoreExecutors.shutdownAndAwaitTermination(this.scheduler,
+                    SHUTDOWN_WAIT_SECONDS, TimeUnit.SECONDS);
+            if (!terminated) {
+                log.warn("Task SSE scheduler did not terminate within shutdown budget "
+                                + "pool={} role={} budgetMs={}",
+                        "task-sse-event", "scheduler", TimeUnit.SECONDS.toMillis(SHUTDOWN_WAIT_SECONDS));
             }
         }
     }

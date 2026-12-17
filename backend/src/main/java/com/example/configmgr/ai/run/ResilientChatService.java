@@ -69,6 +69,7 @@ import org.springframework.ai.tool.ToolCallback;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.MessageSource;
+import org.springframework.context.annotation.DependsOn;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.dao.QueryTimeoutException;
 import org.springframework.stereotype.Service;
@@ -141,6 +142,7 @@ import java.util.function.Predicate;
  */
 @Slf4j
 @Service
+@DependsOn("aiScheduledExecutorShutdownLifecycle")
 public class ResilientChatService {
 
     /**

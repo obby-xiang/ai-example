@@ -62,6 +62,7 @@ import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.service.JobService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.google.common.util.concurrent.MoreExecutors;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
@@ -82,6 +83,7 @@ import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import org.springframework.ai.model.tool.ToolCallingManager;
 import org.springframework.ai.model.tool.ToolExecutionResult;
 import org.springframework.ai.tool.ToolCallback;
+import org.springframework.context.annotation.DependsOn;
 import org.springframework.context.i18n.LocaleContext;
 import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.ai.tool.definition.ToolDefinition;
@@ -203,6 +205,7 @@ import java.util.concurrent.atomic.AtomicReference;
  */
 @Slf4j
 @Component
+@DependsOn("aiModelExecutorShutdownLifecycle")
 public class SpToolCallingManager implements ToolCallingManager {
 
     /**
@@ -256,6 +259,11 @@ public class SpToolCallingManager implements ToolCallingManager {
      */
     private static final int TOOL_TIMEOUT_THREADS_DEFAULT = 20;
 
+    /**
+     * 回退工具超时执行器关闭时等待在飞调用收尾的上界（毫秒）。
+     */
+    private static final long TOOL_TIMEOUT_SHUTDOWN_MILLIS = 2_000L;
+
     private static final RunIdentityScope.Scope NO_RECORD_SCOPE = () -> {
     };
 
@@ -276,15 +284,12 @@ public class SpToolCallingManager implements ToolCallingManager {
         if (!this.ownsToolTimeout) {
             return;
         }
-        this.toolTimeoutExecutor.shutdown();
-        try {
-            if (!this.toolTimeoutExecutor.awaitTermination(2L, TimeUnit.SECONDS)) {
-                this.toolTimeoutExecutor.shutdownNow();
-            }
-        } catch (InterruptedException ex) {
-            log.warn("tool timeout executor shutdown interrupted; forcing shutdownNow", ex);
-            this.toolTimeoutExecutor.shutdownNow();
-            Thread.currentThread().interrupt();
+        boolean terminated = MoreExecutors.shutdownAndAwaitTermination(this.toolTimeoutExecutor,
+                TOOL_TIMEOUT_SHUTDOWN_MILLIS, TimeUnit.MILLISECONDS);
+        if (!terminated) {
+            log.warn("Tool timeout executor did not terminate within shutdown budget "
+                            + "pool={} role={} budgetMs={}",
+                    "aiToolTimeoutExecutor", "toolTimeoutExecutor", TOOL_TIMEOUT_SHUTDOWN_MILLIS);
         }
     }
 

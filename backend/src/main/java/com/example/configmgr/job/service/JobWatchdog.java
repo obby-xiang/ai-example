@@ -5,6 +5,7 @@ import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.entity.ValidationIssue;
 import com.example.configmgr.job.repo.JobRepository;
 import com.example.configmgr.job.repo.ValidationIssueRepository;
+import com.google.common.util.concurrent.MoreExecutors;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
@@ -198,13 +199,13 @@ public class JobWatchdog {
         if (task != null) {
             try {
                 task.cancel(false);
-            } catch (RuntimeException ex) {
+            } catch (Throwable ex) {
                 log.warn("Job watchdog scan task cancellation failed; scheduler shutdown continues", ex);
             }
         }
         try {
             shutdownScheduler();
-        } catch (RuntimeException ex) {
+        } catch (Throwable ex) {
             log.warn("Job watchdog scheduler shutdown failed", ex);
         } finally {
             // 停机后不再有扫描消费者：判重/防刷屏记忆整体失去意义（作业 id 不复用，重启也不会重扫已判作业）。
@@ -214,18 +215,15 @@ public class JobWatchdog {
     }
 
     /**
-     * 优雅关闭调度器：先 shutdown，有限等待，超时强制关闭；中断标记恢复。
+     * 优雅关闭调度器：Guava 2 秒总预算内先 shutdown、必要时强制关闭并恢复中断标记；未终止记 WARN。
      */
     private void shutdownScheduler() {
-        this.scheduler.shutdown();
-        try {
-            if (!this.scheduler.awaitTermination(WATCHDOG_SHUTDOWN_WAIT_MILLIS, TimeUnit.MILLISECONDS)) {
-                this.scheduler.shutdownNow();
-            }
-        } catch (InterruptedException ex) {
-            log.warn("Job watchdog scheduler shutdown interrupted; forcing shutdownNow", ex);
-            this.scheduler.shutdownNow();
-            Thread.currentThread().interrupt();
+        boolean terminated = MoreExecutors.shutdownAndAwaitTermination(this.scheduler,
+                WATCHDOG_SHUTDOWN_WAIT_MILLIS, TimeUnit.MILLISECONDS);
+        if (!terminated) {
+            log.warn("Job watchdog scheduler did not terminate within shutdown budget "
+                            + "pool={} role={} budgetMs={}",
+                    "job-watchdog", "scheduler", WATCHDOG_SHUTDOWN_WAIT_MILLIS);
         }
     }
 

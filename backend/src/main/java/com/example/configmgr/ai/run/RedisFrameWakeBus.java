@@ -4,6 +4,7 @@ import com.example.configmgr.common.LogThrottler;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.RunIdentityScope;
 import com.example.configmgr.ai.tenant.TenantUser;
+import com.google.common.util.concurrent.MoreExecutors;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.codec.binary.StringUtils;
@@ -475,42 +476,42 @@ public class RedisFrameWakeBus implements FrameWakeBus {
                 state.notifyAll();
             }
         }
-        if (current != null) {
-            try {
-                current.destroy();
-            } catch (Exception ex) {
-                LogThrottler.warn(log, "frame-wake-container-close", "frame wake container close failed", ex);
+        try {
+            if (current != null) {
+                try {
+                    current.destroy();
+                } catch (Throwable ex) {
+                    LogThrottler.warn(log, "frame-wake-container-close", "frame wake container close failed", ex);
+                }
             }
+            try {
+                shutdownBounded(this.subscriptionExecutor, "subscription");
+            } catch (Throwable ex) {
+                LogThrottler.warn(log, "frame-wake-subscription-close", "frame wake subscription close failed", ex);
+            }
+            try {
+                shutdownBounded(this.dispatchExecutor, "dispatch");
+            } catch (Throwable ex) {
+                LogThrottler.warn(log, "frame-wake-dispatch-close", "frame wake dispatch close failed", ex);
+            }
+        } finally {
+            this.publishStates.clear();
         }
-        try {
-            shutdownBounded(this.subscriptionExecutor);
-        } catch (RuntimeException ex) {
-            LogThrottler.warn(log, "frame-wake-subscription-close", "frame wake subscription close failed", ex);
-        }
-        try {
-            shutdownBounded(this.dispatchExecutor);
-        } catch (RuntimeException ex) {
-            LogThrottler.warn(log, "frame-wake-dispatch-close", "frame wake dispatch close failed", ex);
-        }
-        this.publishStates.clear();
     }
 
     /**
-     * 有界停机：先 {@code shutdown()}（不中断在飞任务），2s 内未收尾才 {@code shutdownNow()}。
+     * 有界停机：Guava 在 2 秒总预算内先 {@code shutdown()}（不中断在飞任务），半预算未收尾才
+     * {@code shutdownNow()} 并恢复中断标记；未终止记 WARN。
      */
-    private static void shutdownBounded(ThreadPoolExecutor executor) {
+    private static void shutdownBounded(ThreadPoolExecutor executor, String role) {
         if (executor == null) {
             return;
         }
-        executor.shutdown();
-        try {
-            if (!executor.awaitTermination(2L, TimeUnit.SECONDS)) {
-                executor.shutdownNow();
-            }
-        } catch (InterruptedException ex) {
-            log.warn("frame wake executor shutdown interrupted; forcing shutdownNow", ex);
-            executor.shutdownNow();
-            Thread.currentThread().interrupt();
+        boolean terminated = MoreExecutors.shutdownAndAwaitTermination(executor, 2L, TimeUnit.SECONDS);
+        if (!terminated) {
+            log.warn("Frame wake executor did not terminate within shutdown budget "
+                            + "pool={} role={} budgetMs={}",
+                    "frame-wake-" + role, role, TimeUnit.SECONDS.toMillis(2L));
         }
     }
 

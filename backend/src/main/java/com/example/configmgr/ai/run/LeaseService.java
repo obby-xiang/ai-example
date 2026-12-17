@@ -7,6 +7,7 @@ import com.example.configmgr.ai.tenant.RunIdentityScope;
 import com.example.configmgr.ai.tenant.RunKeyScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.google.common.util.concurrent.MoreExecutors;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.BooleanUtils;
@@ -446,6 +447,11 @@ public class LeaseService {
     private final AiProperties properties;
 
     private final RenewScheduler scheduler;
+
+    /**
+     * 自有续租执行器关闭时等待在飞续租收尾的上界（毫秒）。
+     */
+    private static final long RENEW_EXECUTOR_SHUTDOWN_MILLIS = 2_000L;
 
     private final ScheduledExecutorService ownExecutor;
 
@@ -1602,7 +1608,13 @@ public class LeaseService {
         this.ended.clear();
         this.endedOverflow = false;
         if (this.ownExecutor != null) {
-            this.ownExecutor.shutdownNow();
+            boolean terminated = MoreExecutors.shutdownAndAwaitTermination(this.ownExecutor,
+                    RENEW_EXECUTOR_SHUTDOWN_MILLIS, TimeUnit.MILLISECONDS);
+            if (!terminated) {
+                log.warn("Lease renew executor did not terminate within shutdown budget "
+                                + "pool={} role={} budgetMs={}",
+                        "lease-renew", "ownExecutor", RENEW_EXECUTOR_SHUTDOWN_MILLIS);
+            }
         }
     }
 

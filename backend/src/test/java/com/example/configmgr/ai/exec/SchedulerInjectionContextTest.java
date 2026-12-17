@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.scheduling.concurrent.ConcurrentTaskScheduler;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.concurrent.ScheduledExecutorService;
@@ -31,11 +32,18 @@ class SchedulerInjectionContextTest {
 
             ScheduledExecutorService purge = (ScheduledExecutorService) ReflectionTestUtils.getField(
                     context.getBean(SessionPurgeRetryRunner.class), "scheduler");
-            Object kb = ReflectionTestUtils.getField(context.getBean(KbService.class), "scheduler");
+            KbService kbService = context.getBean(KbService.class);
+            Object taskExecutor = ReflectionTestUtils.getField(kbService, "taskExecutor");
+            Object taskScheduler = ReflectionTestUtils.getField(kbService, "taskScheduler");
+            Object kbAdapter = context.getBean("kbRefreshScheduler");
             assertThat(purge).isSameAs(context.getBean("aiSessionPurgeRetryScheduler"));
             assertThat(purge).isNotSameAs(context.getBean("aiStreamWatchdog"));
             assertThat(purge).isNotSameAs(context.getBean("aiCancelPoll"));
-            assertThat(kb).isSameAs(context.getBean("kbRefreshScheduler"));
+            assertThat(kbAdapter).isInstanceOf(ConcurrentTaskScheduler.class);
+            assertThat(taskExecutor).isSameAs(taskScheduler).isSameAs(kbAdapter);
+            assertThat(((ConcurrentTaskScheduler) kbAdapter).getConcurrentExecutor())
+                    .isSameAs(context.getBean("kbRefreshExecutor"));
+            assertThat(ReflectionTestUtils.getField(kbService, "ownedExecutor")).isNull();
         }
     }
 

@@ -5,6 +5,7 @@ import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.TenantKeyScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.common.AiStateUnavailableException;
+import com.google.common.util.concurrent.MoreExecutors;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.BooleanUtils;
@@ -271,18 +272,18 @@ public class SessionGate {
      * 继续对 Redis 续期（引用旧锁键/旧 holder）——停机后它没有任何归属者可取消。这里只停调度，
      * <b>不主动释放 Redis 锁</b>：锁按 TTL 自然到期，进程死亡/停机都不改变跨实例互斥语义。
      *
-     * <p>每个 holder 的取消失败独立记录 WARN，不阻断其他 holder；调度器关闭放在保证执行的
-     * {@code finally} 中，先 {@code shutdown()} 并在固定上限内等待，超时或中断才 {@code shutdownNow()}。
-     * 聚合异常以首个为主、后续 {@code addSuppressed}，全部释放完成后才抛出。
+     * <p>每个 holder 的取消 RuntimeException/Error 独立记录 WARN，不阻断其他 holder；调度器关闭放在
+     * 保证执行的 {@code finally} 中，由 Guava 在固定总预算内优雅停止、必要时强停并恢复中断标记，
+     * 未终止记 WARN。聚合异常以首个为主、后续 {@code addSuppressed}，全部释放完成后按原类型抛出。
      */
     @PreDestroy
     void shutdown() {
-        RuntimeException failure = null;
+        Throwable failure = null;
         try {
             for (Holder holder : List.copyOf(this.inProcess.values())) {
                 try {
                     cancelWatchdog(holder);
-                } catch (RuntimeException e) {
+                } catch (Throwable e) {
                     log.warn("Session gate watchdog cancel failed sessionId={} runId={}", holder.sessionId,
                             holder.runId, e);
                     failure = accumulate(failure, e);
@@ -291,37 +292,48 @@ public class SessionGate {
         } finally {
             try {
                 shutdownWatchdog();
-            } catch (RuntimeException e) {
+            } catch (Throwable e) {
                 log.warn("Session gate watchdog scheduler shutdown failed", e);
                 failure = accumulate(failure, e);
             }
         }
-        if (failure != null) {
-            throw failure;
-        }
+        rethrow(failure);
     }
 
-    private static RuntimeException accumulate(RuntimeException primary, RuntimeException next) {
+    private static Throwable accumulate(Throwable primary, Throwable next) {
         if (primary == null) {
             return next;
         }
-        primary.addSuppressed(next);
+        if (primary != next) {
+            primary.addSuppressed(next);
+        }
         return primary;
     }
 
+    private static void rethrow(Throwable failure) {
+        if (failure == null) {
+            return;
+        }
+        if (failure instanceof RuntimeException runtime) {
+            throw runtime;
+        }
+        if (failure instanceof Error error) {
+            throw error;
+        }
+        throw new IllegalStateException("Session gate shutdown failed", failure);
+    }
+
     /**
-     * 优雅停止看门狗调度器：固定有限等待，超时或中断时强制关闭并恢复 interrupt。
+     * 优雅停止看门狗调度器：Guava 在 2 秒总预算内先 shutdown、必要时强停并恢复中断标记；未终止记 WARN。
      */
     private void shutdownWatchdog() {
-        this.watchdog.shutdown();
-        try {
-            if (!this.watchdog.awaitTermination(WATCHDOG_SHUTDOWN_WAIT_SECONDS, TimeUnit.SECONDS)) {
-                this.watchdog.shutdownNow();
-            }
-        } catch (InterruptedException ex) {
-            log.warn("session gate watchdog shutdown interrupted; forcing shutdownNow", ex);
-            this.watchdog.shutdownNow();
-            Thread.currentThread().interrupt();
+        boolean terminated = MoreExecutors.shutdownAndAwaitTermination(this.watchdog,
+                WATCHDOG_SHUTDOWN_WAIT_SECONDS, TimeUnit.SECONDS);
+        if (!terminated) {
+            log.warn("Session gate watchdog scheduler did not terminate within shutdown budget "
+                            + "pool={} role={} budgetMs={}",
+                    "ai-session-lock-watchdog", "watchdog",
+                    TimeUnit.SECONDS.toMillis(WATCHDOG_SHUTDOWN_WAIT_SECONDS));
         }
     }
 

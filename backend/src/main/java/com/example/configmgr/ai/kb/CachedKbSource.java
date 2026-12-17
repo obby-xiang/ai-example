@@ -3,6 +3,7 @@ package com.example.configmgr.ai.kb;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.AiJsonUtils;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.google.common.util.concurrent.MoreExecutors;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -35,6 +36,8 @@ import java.util.stream.Collectors;
 public class CachedKbSource implements KbSource, AutoCloseable {
 
     private static final int CACHE_BATCH_SIZE = 64;
+
+    private static final long LEASE_SCHEDULER_SHUTDOWN_MILLIS = 2_000L;
 
     private final KbSource delegate;
 
@@ -583,7 +586,13 @@ public class CachedKbSource implements KbSource, AutoCloseable {
 
     @Override
     public void close() {
-        this.leaseScheduler.shutdownNow();
+        boolean terminated = MoreExecutors.shutdownAndAwaitTermination(this.leaseScheduler,
+                LEASE_SCHEDULER_SHUTDOWN_MILLIS, TimeUnit.MILLISECONDS);
+        if (!terminated) {
+            log.warn("KB cache lease scheduler did not terminate within shutdown budget "
+                            + "pool={} role={} budgetMs={}",
+                    "kb-cache-lease", "leaseScheduler", LEASE_SCHEDULER_SHUTDOWN_MILLIS);
+        }
     }
 
     private final class Lease implements AutoCloseable {

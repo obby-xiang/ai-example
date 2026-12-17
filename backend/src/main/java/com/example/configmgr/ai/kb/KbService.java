@@ -3,6 +3,7 @@ package com.example.configmgr.ai.kb;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.tenant.RunIdentityScope;
 import com.example.configmgr.common.GraphemeText;
+import com.google.common.util.concurrent.MoreExecutors;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import lombok.Getter;
@@ -38,6 +39,10 @@ import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.Strings;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.context.annotation.DependsOn;
+import org.springframework.core.task.AsyncTaskExecutor;
+import org.springframework.scheduling.TaskScheduler;
+import org.springframework.scheduling.concurrent.ConcurrentTaskScheduler;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import org.springframework.stereotype.Service;
 
@@ -59,6 +64,7 @@ import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -86,9 +92,15 @@ import java.util.stream.Stream;
  */
 @Slf4j
 @Service
+@DependsOn("kbRefreshExecutorShutdownLifecycle")
 public class KbService {
 
     private static final String F_DOC_ID = "doc_id";
+
+    /**
+     * 两参构造器自管刷新调度器关闭时等待在飞刷新收尾的上界（毫秒）。
+     */
+    private static final long OWNED_SCHEDULER_SHUTDOWN_MILLIS = 2_000L;
 
     private static final String F_TITLE = "title";
 
@@ -180,7 +192,11 @@ public class KbService {
      */
     private volatile int consecutiveFailures;
 
-    private final ThreadPoolTaskScheduler scheduler;
+    private final AsyncTaskExecutor taskExecutor;
+
+    private final TaskScheduler taskScheduler;
+
+    private final ScheduledExecutorService ownedExecutor;
 
     private final boolean ownsScheduler;
 
@@ -202,21 +218,26 @@ public class KbService {
     public KbService(AiProperties properties, KbSource source) {
         this.properties = properties;
         this.source = source;
-        this.scheduler = new ThreadPoolTaskScheduler();
-        this.scheduler.setPoolSize(1);
-        this.scheduler.setThreadNamePrefix("kb-refresh-");
-        this.scheduler.setDaemon(true);
-        this.scheduler.setRemoveOnCancelPolicy(true);
-        this.scheduler.initialize();
+        ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();
+        scheduler.setPoolSize(1);
+        scheduler.setThreadNamePrefix("kb-refresh-");
+        scheduler.setDaemon(true);
+        scheduler.setRemoveOnCancelPolicy(true);
+        scheduler.initialize();
+        this.taskExecutor = scheduler;
+        this.taskScheduler = scheduler;
+        this.ownedExecutor = scheduler.getScheduledExecutor();
         this.ownsScheduler = true;
     }
 
     @Autowired
     public KbService(AiProperties properties, KbSource source,
-                     @Qualifier("kbRefreshScheduler") ThreadPoolTaskScheduler scheduler) {
+                     @Qualifier("kbRefreshScheduler") ConcurrentTaskScheduler scheduler) {
         this.properties = properties;
         this.source = source;
-        this.scheduler = scheduler;
+        this.taskExecutor = scheduler;
+        this.taskScheduler = scheduler;
+        this.ownedExecutor = null;
         this.ownsScheduler = false;
     }
 
@@ -236,14 +257,14 @@ public class KbService {
         // 首启自播种（local 源且目录为空时复制随包样例；http 源无操作）必须在第一次回源前完成
         this.source.prepare();
         // 首版索引由 refreshNow 的成功路径自己记 lastObservedVersion；失败时**不**记（下一拍重试同一版本）
-        this.initialRefreshTask = this.scheduler.submit(this::refreshQuietly);
+        this.initialRefreshTask = this.taskExecutor.submit(this::refreshQuietly);
         long interval = Math.max(1, this.properties.getKb().getRefreshInterval().toMillis());
-        this.refreshTask = this.scheduler.scheduleWithFixedDelay(withClearedIdentity(this::refreshQuietly),
+        this.refreshTask = this.taskScheduler.scheduleWithFixedDelay(withClearedIdentity(this::refreshQuietly),
                 Duration.ofMillis(interval));
         if (this.source instanceof CachedKbSource) {
             long poll = Math.max(1, this.properties.getKb().getCache().getVersionPollInterval().toMillis());
-            this.versionPollTask = this.scheduler.scheduleWithFixedDelay(withClearedIdentity(this::pollVersionQuietly),
-                    Duration.ofMillis(poll));
+            this.versionPollTask = this.taskScheduler.scheduleWithFixedDelay(
+                    withClearedIdentity(this::pollVersionQuietly), Duration.ofMillis(poll));
         }
         log.info("Business KB started: source={} dir={} index={} refresh={}", source.kind(),
                 this.properties.getKb().getDir(), this.properties.getKb().getIndexDir(),
@@ -252,22 +273,47 @@ public class KbService {
 
     @PreDestroy
     public void stop() {
+        Throwable failure = null;
         RefreshSubmission submission;
         synchronized (this.refreshMonitor) {
             this.stopped = true;
             submission = this.submittedRefresh;
         }
+        failure = runStopStep("KB stop task cancellation failed; continuing resource shutdown",
+                () -> cancelStopTasks(submission), failure);
+        failure = runStopStep("KB stop refresh wait failed; continuing resource shutdown",
+                this::awaitRefreshCompletion, failure);
+        failure = runStopStep("KB stop scheduler shutdown failed; continuing resource cleanup",
+                () -> {
+                    if (this.ownsScheduler) {
+                        shutdownOwnedScheduler();
+                    }
+                }, failure);
+        failure = runStopStep("KB stop cached source close failed; continuing resource cleanup",
+                this::closeCachedSourceForStop, failure);
+        failure = runStopStep("KB stop snapshot retire failed; continuing resource cleanup",
+                this::retireSnapshotForStop, failure);
+        failure = runStopStep("KB analyzer close failed during shutdown; continuing resource cleanup",
+                this::closeAnalyzerForStop, failure);
+        if (failure != null) {
+            log.warn("KB stop failed; all remaining resources were released", failure);
+        }
+    }
+
+    private void cancelStopTasks(RefreshSubmission submission) {
         cancelTask(this.initialRefreshTask);
         cancelTask(this.refreshTask);
         cancelTask(this.versionPollTask);
         cancelSubmittedRefresh(submission);
-        awaitRefreshCompletion();
-        if (this.ownsScheduler) {
-            this.scheduler.shutdown();
-        }
+    }
+
+    private void closeCachedSourceForStop() {
         if (this.source instanceof CachedKbSource cached) {
             cached.close();
         }
+    }
+
+    private void retireSnapshotForStop() {
         // 先摘引用再退休：acquire() 的循环读的就是这个字段，留着已退休的快照 ⇒ tryAcquire 恒 false
         // 且快照引用不变 ⇒ 循环永不退出（停机期间的检索/读取请求 100% CPU 自旋）。
         Snapshot current = this.snapshot;
@@ -275,12 +321,40 @@ public class KbService {
         if (current != null) {
             current.retire();
         }
+    }
+
+    private void closeAnalyzerForStop() {
+        this.analyzer.close();
+    }
+
+    private Throwable runStopStep(String failureMessage, Runnable step, Throwable failure) {
         try {
-            this.analyzer.close();
-        } catch (Exception e) {
-            // 停机阶段继续释放其余资源。
-            log.warn("KB analyzer close failed during shutdown; continuing resource cleanup", e);
+            step.run();
+        } catch (Throwable e) {
+            log.warn(failureMessage, e);
+            return accumulateShutdownFailure(failure, e);
         }
+        return failure;
+    }
+
+    private void shutdownOwnedScheduler() {
+        boolean terminated = MoreExecutors.shutdownAndAwaitTermination(this.ownedExecutor,
+                OWNED_SCHEDULER_SHUTDOWN_MILLIS, TimeUnit.MILLISECONDS);
+        if (!terminated) {
+            log.warn("KB refresh scheduler did not terminate within shutdown budget "
+                            + "pool={} role={} budgetMs={}",
+                    "kb-refresh", "scheduler", OWNED_SCHEDULER_SHUTDOWN_MILLIS);
+        }
+    }
+
+    private static Throwable accumulateShutdownFailure(Throwable primary, Throwable next) {
+        if (primary == null) {
+            return next;
+        }
+        if (primary != next) {
+            primary.addSuppressed(next);
+        }
+        return primary;
     }
 
     private void awaitRefreshCompletion() {
@@ -406,7 +480,8 @@ public class KbService {
     public boolean refreshNow(boolean force) {
         Duration refreshWaitBudget = this.properties.getKb().getRefreshWaitBudget();
         KbSource.RefreshBudget budget = KbSource.RefreshBudget.within(refreshWaitBudget);
-        if (this.scheduler == null || BooleanUtils.isTrue(this.refreshWorker.get())) {
+        if (this.taskExecutor == null || this.taskScheduler == null
+                || BooleanUtils.isTrue(this.refreshWorker.get())) {
             synchronized (this.refreshMonitor) {
                 if (!isRefreshAdmissionAllowed()) {
                     return false;
@@ -436,7 +511,7 @@ public class KbService {
         AtomicBoolean started = new AtomicBoolean();
         AtomicBoolean cancelled = new AtomicBoolean();
         try {
-            Future<Boolean> task = this.scheduler.submit(() -> {
+            Future<Boolean> task = this.taskExecutor.submit(() -> {
                 synchronized (this.refreshMonitor) {
                     if (cancelled.get()) {
                         return false;

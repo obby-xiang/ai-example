@@ -5,6 +5,7 @@ import com.example.configmgr.ai.tenant.LocalRunKey;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.RunIdentityScope;
 import com.example.configmgr.ai.tenant.TenantUser;
+import com.google.common.util.concurrent.MoreExecutors;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.ObjectUtils;
@@ -12,6 +13,7 @@ import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.context.annotation.DependsOn;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
@@ -60,6 +62,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 @Slf4j
 @Component
+@DependsOn("aiModelExecutorShutdownLifecycle")
 public class CancelledRunFinalizer {
 
     /**
@@ -96,6 +99,11 @@ public class CancelledRunFinalizer {
      * ⇒ 两条终帧。条带化（而不是 Map）避免"每 run 一个监视器"的常驻增长。
      */
     private static final int MONITOR_STRIPES = 64;
+
+    /**
+     * 回退重试调度器关闭时等待在飞重试收尾的上界（毫秒）。
+     */
+    private static final long RETRY_EXECUTOR_SHUTDOWN_MILLIS = 2_000L;
 
     private final Object[] finalizeMonitors = new Object[MONITOR_STRIPES];
 
@@ -181,8 +189,14 @@ public class CancelledRunFinalizer {
         this.closed = true;
         if (this.ownsRetryExecutor) {
             try {
-                this.retryExecutor.shutdownNow();
-            } catch (RuntimeException ex) {
+                boolean terminated = MoreExecutors.shutdownAndAwaitTermination(this.retryExecutor,
+                        RETRY_EXECUTOR_SHUTDOWN_MILLIS, TimeUnit.MILLISECONDS);
+                if (!terminated) {
+                    log.warn("Cancel finalize retry executor did not terminate within shutdown budget "
+                                    + "pool={} role={} budgetMs={}",
+                            "cancel-finalize-retry", "retryExecutor", RETRY_EXECUTOR_SHUTDOWN_MILLIS);
+                }
+            } catch (Throwable ex) {
                 log.warn("cancel finalize retry executor shutdown failed", ex);
             }
         }

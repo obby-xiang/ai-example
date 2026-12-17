@@ -35,7 +35,7 @@ import java.util.concurrent.TimeUnit;
  *
  * <h2>生命周期</h2>
  * 由 Spring 容器负责关闭（{@link DisposableBean}）：写池与调度器<b>逐项独立</b>优雅停止、有限等待，
- * 超时才强制关闭；中断标记恢复，释放异常只记有界 WARN 且不阻断下一项释放。
+ * 超时才强制关闭并记录未终止 WARN；中断标记恢复，释放异常（含 Error）只记有界 WARN 且不阻断下一项释放。
  */
 @Slf4j
 @Component
@@ -102,23 +102,23 @@ public class SseWriteResource implements DisposableBean, AutoCloseable {
     /**
      * 优雅关闭：写池与调度器各自 shutdown → 有限等待 → 必要时 shutdownNow。
      *
-     * <p>两项释放相互独立：前一项失败不得阻断后一项；释放异常只记 WARN（异常对象为最后参数），
-     * 不向容器抛出以免阻断其他 Bean 的销毁。
+     * <p>两项释放相互独立：前一项 RuntimeException/Error 不得阻断后一项；释放异常只记 WARN
+     * （首个异常保留原类型并聚合后续 suppressed，异常对象为最后参数），不向容器抛出以免阻断其他 Bean 的销毁。
      */
     @Override
     public void close() {
-        RuntimeException failure = null;
+        Throwable failure = null;
         try {
             shutdownWriterPool();
-        } catch (RuntimeException ex) {
+        } catch (Throwable ex) {
             failure = ex;
         }
         try {
             shutdownTimeoutScheduler();
-        } catch (RuntimeException ex) {
+        } catch (Throwable ex) {
             if (failure == null) {
                 failure = ex;
-            } else {
+            } else if (failure != ex) {
                 failure.addSuppressed(ex);
             }
         }
@@ -128,16 +128,20 @@ public class SseWriteResource implements DisposableBean, AutoCloseable {
     }
 
     void shutdownWriterPool() {
-        shutdown(this.writerPool, WRITER_AWAIT_MILLIS);
+        shutdown(this.writerPool, WRITER_AWAIT_MILLIS, "writerPool");
     }
 
     void shutdownTimeoutScheduler() {
-        shutdown(this.timeoutScheduler, SCHEDULER_AWAIT_MILLIS);
+        shutdown(this.timeoutScheduler, SCHEDULER_AWAIT_MILLIS, "timeoutScheduler");
     }
 
-    private static void shutdown(ExecutorService executor, long awaitMillis) {
+    private static void shutdown(ExecutorService executor, long awaitMillis, String role) {
         boolean interruptedBefore = Thread.currentThread().isInterrupted();
-        MoreExecutors.shutdownAndAwaitTermination(executor, awaitMillis, TimeUnit.MILLISECONDS);
+        boolean terminated = MoreExecutors.shutdownAndAwaitTermination(executor, awaitMillis, TimeUnit.MILLISECONDS);
+        if (!terminated) {
+            log.warn("SSE write resource pool did not terminate within shutdown budget pool={} role={} budgetMs={}",
+                    role, role, awaitMillis);
+        }
         if (!interruptedBefore && Thread.currentThread().isInterrupted()) {
             LogThrottler.warn(log, "SseWriteResource.interrupted", "SSE write resource shutdown interrupted");
         }
