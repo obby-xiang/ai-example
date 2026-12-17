@@ -1004,7 +1004,21 @@ public class AiConfigService {
      * 静默换到别家会让设置页与运行时再次分叉。
      */
     public Availability availability() {
-        ConfigSnapshot snap = current();
+        return availabilityOf(current());
+    }
+
+    /**
+     * 只读当前内存快照的可用性：不触发 {@link #current()} 的版本检查/数据库刷新。
+     */
+    public Availability cachedAvailability() {
+        ConfigSnapshot snap = this.snapshot;
+        if (snap == null) {
+            return new Availability(false, CODE_UNAVAILABLE, "not-loaded");
+        }
+        return availabilityOf(snap);
+    }
+
+    private Availability availabilityOf(ConfigSnapshot snap) {
         List<AiProvider> providers = effectiveProviders(snap);
         Long boundProviderId = parseLong(snap.settings().get(AiSetting.DEFAULT_PROVIDER_ID));
         if (boundProviderId != null) {

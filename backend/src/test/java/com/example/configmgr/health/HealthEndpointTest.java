@@ -1,10 +1,16 @@
 package com.example.configmgr.health;
 
+import com.example.configmgr.ai.config.AiJsonUtils;
+import com.fasterxml.jackson.core.type.TypeReference;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
 
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -100,10 +106,90 @@ class HealthEndpointTest {
 		service.markDraining();
 		MockMvc mvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(new HealthController(service)).build();
 
-		mvc.perform(get("/health/ready"))
+		MvcResult result = mvc.perform(get("/health/ready"))
 				.andExpect(status().isServiceUnavailable())
 				.andExpect(jsonPath("$.draining").value(true))
-				.andExpect(jsonPath("$.ready").value(false));
+				.andExpect(jsonPath("$.ready").value(false))
+				.andReturn();
+		assertSyntheticAiCapability(result);
+	}
+
+	@Test
+	void coordinationFailureHasExactSyntheticAiCapabilityKeys() throws Exception {
+		ReadinessProbe failing = new ReadinessProbe() {
+			@Override
+			public String name() {
+				return "db";
+			}
+
+			@Override
+			public boolean isRequired() {
+				throw new IllegalStateException("probe metadata broken");
+			}
+
+			@Override
+			public ProbeResult check() {
+				return ProbeResult.up("ok");
+			}
+		};
+		MockMvc mvc = com.example.configmgr.testutil.AiJsonMockMvc
+				.standaloneSetup(new HealthController(new ReadinessService(List.of(failing)))).build();
+
+		MvcResult result = mvc.perform(get("/health/ready"))
+				.andExpect(status().isServiceUnavailable())
+				.andExpect(jsonPath("$.ready").value(false))
+				.andExpect(jsonPath("$.checks").isEmpty())
+				.andReturn();
+		assertSyntheticAiCapability(result);
+	}
+
+	@Test
+	void readyCacheHitStillReturnsNoStoreWithoutProbingAgain() throws Exception {
+		AtomicInteger probeCalls = new AtomicInteger();
+		ReadinessProbe counting = new ReadinessProbe() {
+			@Override
+			public String name() {
+				return "db";
+			}
+
+			@Override
+			public ProbeResult check() {
+				probeCalls.incrementAndGet();
+				return ProbeResult.up("ok");
+			}
+		};
+		ReadinessProbeRunner runner = ReadinessProbeRunner.defaults();
+		try {
+			ReadinessService service = new ReadinessService(List.of(counting), null, runner, () -> 0L);
+			MockMvc mvc = com.example.configmgr.testutil.AiJsonMockMvc
+					.standaloneSetup(new HealthController(service)).build();
+
+			mvc.perform(get("/health/ready"))
+					.andExpect(status().isOk())
+					.andExpect(header().string("Cache-Control", "no-store"))
+					.andExpect(jsonPath("$.ready").value(true));
+			mvc.perform(get("/health/ready"))
+					.andExpect(status().isOk())
+					.andExpect(header().string("Cache-Control", "no-store"))
+					.andExpect(jsonPath("$.ready").value(true));
+
+			assertThat(probeCalls).hasValue(1);
+		}
+		finally {
+			runner.close();
+		}
+	}
+
+	@SuppressWarnings("unchecked")
+	private static void assertSyntheticAiCapability(MvcResult result) throws Exception {
+		Map<String, Object> body = AiJsonUtils.OBJECT_MAPPER.readValue(result.getResponse().getContentAsString(),
+				new TypeReference<Map<String, Object>>() {
+				});
+		Map<String, Object> ai = (Map<String, Object>) ((Map<String, Object>) body.get("capabilities")).get("ai");
+		assertThat(ai).containsOnlyKeys("configured", "code", "degraded")
+				.containsEntry("configured", false)
+				.containsEntry("code", "AI_UNAVAILABLE")
+				.containsEntry("degraded", false);
 	}
 
 	private static MockMvc mvc(ReadinessProbe... probes) {

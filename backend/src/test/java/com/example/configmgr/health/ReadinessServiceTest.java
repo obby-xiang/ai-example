@@ -4,12 +4,25 @@ import com.example.configmgr.ai.config.AiConfigService;
 import com.example.configmgr.ai.config.RedisAvailability;
 import org.junit.jupiter.api.Test;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -200,7 +213,7 @@ class ReadinessServiceTest {
 	@Test
 	void aiAvailabilityIsCapabilityOnly() {
 		AiConfigService configService = mock(AiConfigService.class);
-		when(configService.availability())
+		when(configService.cachedAvailability())
 				.thenReturn(new AiConfigService.Availability(false, "AI_KEY_MISSING", "缺少 key"));
 
 		ReadinessService service = new ReadinessService(
@@ -212,12 +225,14 @@ class ReadinessServiceTest {
 		assertThat(snapshot.ready()).as("AI 未配置不影响 ready").isTrue();
 		assertThat(aiCapability(snapshot)).containsEntry("configured", false)
 				.containsEntry("code", "AI_KEY_MISSING");
+		verify(configService, times(1)).cachedAvailability();
+		verify(configService, never()).availability();
 	}
 
 	@Test
 	void aiFailureInsideCapabilityProbeDoesNotBreakReady() {
 		AiConfigService configService = mock(AiConfigService.class);
-		when(configService.availability()).thenThrow(new IllegalStateException("snapshot broken"));
+		when(configService.cachedAvailability()).thenThrow(new IllegalStateException("snapshot broken"));
 
 		ReadinessService service = new ReadinessService(List.of(probe("db", ProbeResult.up("ok"))),
 				singleProvider(configService), ReadinessProbeRunner.defaults());
@@ -226,6 +241,8 @@ class ReadinessServiceTest {
 
 		assertThat(snapshot.ready()).isTrue();
 		assertThat(aiCapability(snapshot)).containsEntry("configured", false);
+		verify(configService, times(1)).cachedAvailability();
+		verify(configService, never()).availability();
 	}
 
 	@Test
@@ -240,6 +257,7 @@ class ReadinessServiceTest {
 		assertThat(snapshot.body()).containsEntry("status", "DOWN").containsEntry("draining", true);
 		assertThat(snapshot.body()).containsKey("drainingSince");
 		assertThat(down(snapshot)).as("依赖仍 UP，只有 draining 让 ready=false").isEmpty();
+		assertSyntheticAiCapability(snapshot);
 	}
 
 	@Test
@@ -259,6 +277,601 @@ class ReadinessServiceTest {
 
 		assertThat(aiCapability(service.check())).containsEntry("configured", false)
 				.containsEntry("reason", "not-wired");
+	}
+
+	@Test
+	void checkCachesOneProbeRoundAndAiCapabilityForOneSecond() {
+		AtomicInteger probeCalls = new AtomicInteger();
+		AtomicInteger aiCalls = new AtomicInteger();
+		ReadinessProbe db = new ReadinessProbe() {
+			@Override
+			public String name() {
+				return "db";
+			}
+
+			@Override
+			public ProbeResult check() {
+				probeCalls.incrementAndGet();
+				return ProbeResult.up("ok");
+			}
+		};
+		AiConfigService configService = mock(AiConfigService.class);
+		when(configService.cachedAvailability()).thenAnswer(invocation -> {
+			aiCalls.incrementAndGet();
+			return new AiConfigService.Availability(true, "AI_AVAILABLE", null);
+		});
+		AtomicLong clock = new AtomicLong(0L);
+		ReadinessProbeRunner runner = ReadinessProbeRunner.defaults();
+		try {
+			ReadinessService service = serviceWithClock(List.of(db), configService, runner, clock);
+			ReadinessService.Snapshot first = service.check();
+			ReadinessService.Snapshot second = service.check();
+			clock.set(999_999_999L);
+			ReadinessService.Snapshot withinTtl = service.check();
+
+			assertThat(first.ready()).isTrue();
+			assertThat(second.ready()).isTrue();
+			assertThat(withinTtl.ready()).isTrue();
+			assertThat(withinTtl.body().get("checkedAt"))
+					.as("缓存命中复用真实探测时间").isEqualTo(first.body().get("checkedAt"));
+			assertThat(probeCalls).hasValue(1);
+			assertThat(aiCalls).hasValue(1);
+			verify(configService, times(1)).cachedAvailability();
+			verify(configService, never()).availability();
+
+			clock.set(1_000_000_000L);
+			ReadinessService.Snapshot refreshed = service.check();
+
+			assertThat(refreshed.ready()).isTrue();
+			assertThat(probeCalls).hasValue(2);
+			assertThat(aiCalls).hasValue(2);
+			verify(configService, times(2)).cachedAvailability();
+			verify(configService, never()).availability();
+		}
+		finally {
+			runner.close();
+		}
+	}
+
+	@Test
+	void twentyConcurrentChecksShareSingleFlightWithoutPoolSaturation() throws Exception {
+		AtomicInteger probeCalls = new AtomicInteger();
+		AtomicInteger aiCalls = new AtomicInteger();
+		CountDownLatch probeStarted = new CountDownLatch(1);
+		CountDownLatch releaseProbe = new CountDownLatch(1);
+		ReadinessProbe db = new ReadinessProbe() {
+			@Override
+			public String name() {
+				return "db";
+			}
+
+			@Override
+			public ProbeResult check() {
+				probeCalls.incrementAndGet();
+				probeStarted.countDown();
+				try {
+					if (releaseProbe.await(5, TimeUnit.SECONDS)) {
+						return ProbeResult.up("ok");
+					}
+					return ProbeResult.down("latch timeout");
+				}
+				catch (InterruptedException ex) {
+					Thread.currentThread().interrupt();
+					return ProbeResult.down("interrupted");
+				}
+			}
+		};
+		AiConfigService configService = mock(AiConfigService.class);
+		when(configService.cachedAvailability()).thenAnswer(invocation -> {
+			aiCalls.incrementAndGet();
+			return new AiConfigService.Availability(true, "AI_AVAILABLE", null);
+		});
+		ReadinessProbeRunner runner = new ReadinessProbeRunner(4, 8, Duration.ofSeconds(5));
+		ExecutorService pool = Executors.newFixedThreadPool(20);
+		CountDownLatch start = new CountDownLatch(1);
+		CountDownLatch tasksReady = new CountDownLatch(20);
+		try {
+			ReadinessService service = new ReadinessService(List.of(db), singleProvider(configService), runner);
+			List<Future<ReadinessService.Snapshot>> futures = new ArrayList<>();
+			for (int i = 0; i < 20; i++) {
+				futures.add(pool.submit(() -> {
+					tasksReady.countDown();
+					start.await();
+					return service.check();
+				}));
+			}
+			assertThat(tasksReady.await(2, TimeUnit.SECONDS)).isTrue();
+			start.countDown();
+			assertThat(probeStarted.await(2, TimeUnit.SECONDS)).isTrue();
+			Thread.sleep(100L);
+			releaseProbe.countDown();
+			for (Future<ReadinessService.Snapshot> future : futures) {
+				ReadinessService.Snapshot snapshot = future.get(5, TimeUnit.SECONDS);
+				assertThat(snapshot.ready()).isTrue();
+				assertThat(down(snapshot)).isEmpty();
+				assertThat(check(snapshot, "db")).containsEntry("status", "UP");
+			}
+			assertThat(probeCalls).hasValue(1);
+			assertThat(aiCalls).hasValue(1);
+			verify(configService, times(1)).cachedAvailability();
+			verify(configService, never()).availability();
+		}
+		finally {
+			releaseProbe.countDown();
+			start.countDown();
+			pool.shutdownNow();
+			runner.close();
+		}
+	}
+
+	@Test
+	void drainingOnCacheHitShortCircuitsWithoutProbeOrAiAccess() {
+		AtomicInteger probeCalls = new AtomicInteger();
+		AtomicInteger aiCalls = new AtomicInteger();
+		ReadinessProbe db = new ReadinessProbe() {
+			@Override
+			public String name() {
+				return "db";
+			}
+
+			@Override
+			public ProbeResult check() {
+				probeCalls.incrementAndGet();
+				return ProbeResult.up("ok");
+			}
+		};
+		AiConfigService configService = mock(AiConfigService.class);
+		when(configService.cachedAvailability()).thenAnswer(invocation -> {
+			aiCalls.incrementAndGet();
+			return new AiConfigService.Availability(true, "AI_AVAILABLE", null);
+		});
+		AtomicLong clock = new AtomicLong(0L);
+		ReadinessProbeRunner runner = ReadinessProbeRunner.defaults();
+		try {
+			ReadinessService service = serviceWithClock(List.of(db), configService, runner, clock);
+			assertThat(service.check().ready()).isTrue();
+			assertThat(probeCalls).hasValue(1);
+			assertThat(aiCalls).hasValue(1);
+
+			service.markDraining();
+			ReadinessService.Snapshot draining = service.check();
+
+			assertThat(draining.ready()).isFalse();
+			assertThat(draining.body()).containsEntry("status", "DOWN")
+					.containsEntry("draining", true)
+					.containsEntry("ready", false);
+			assertThat(draining.body().get("checks")).isEqualTo(Map.of());
+			assertSyntheticAiCapability(draining);
+			assertThat(probeCalls).hasValue(1);
+			assertThat(aiCalls).hasValue(1);
+			verify(configService, times(1)).cachedAvailability();
+			verify(configService, never()).availability();
+		}
+		finally {
+			runner.close();
+		}
+	}
+
+	@Test
+	void drainingWhileOwnerProbesReturnsImmediatelyWithoutAiAccess() throws Exception {
+		CountDownLatch probeStarted = new CountDownLatch(1);
+		CountDownLatch releaseProbe = new CountDownLatch(1);
+		AtomicInteger aiCalls = new AtomicInteger();
+		AiConfigService configService = mock(AiConfigService.class);
+		when(configService.cachedAvailability()).thenAnswer(invocation -> {
+			aiCalls.incrementAndGet();
+			return new AiConfigService.Availability(true, "AI_AVAILABLE", null);
+		});
+		ReadinessProbeRunner runner = new ReadinessProbeRunner(1, 1, Duration.ofSeconds(5));
+		ExecutorService pool = Executors.newSingleThreadExecutor();
+		try {
+			ReadinessService service = new ReadinessService(
+					List.of(blockingUpProbe("db", probeStarted, releaseProbe)),
+					singleProvider(configService), runner);
+			Future<ReadinessService.Snapshot> owner = pool.submit(service::check);
+			assertThat(probeStarted.await(2, TimeUnit.SECONDS)).isTrue();
+
+			service.markDraining();
+			long startedAt = System.nanoTime();
+			ReadinessService.Snapshot immediate = service.check();
+			long elapsedMs = (System.nanoTime() - startedAt) / 1_000_000L;
+
+			assertThat(elapsedMs).isLessThan(500L);
+			assertThat(immediate.ready()).isFalse();
+			assertThat(immediate.body()).containsEntry("draining", true).containsEntry("ready", false);
+			assertThat(immediate.body().get("checks")).isEqualTo(Map.of());
+			assertSyntheticAiCapability(immediate);
+			assertThat(aiCalls).hasValue(0);
+
+			releaseProbe.countDown();
+			ReadinessService.Snapshot ownerResult = owner.get(5, TimeUnit.SECONDS);
+			assertThat(ownerResult.ready()).isFalse();
+			assertThat(ownerResult.body()).containsEntry("draining", true);
+			assertSyntheticAiCapability(ownerResult);
+			assertThat(aiCalls).hasValue(0);
+			verify(configService, never()).cachedAvailability();
+			verify(configService, never()).availability();
+		}
+		finally {
+			releaseProbe.countDown();
+			pool.shutdownNow();
+			runner.close();
+		}
+	}
+
+	@Test
+	void drainingWhileFollowerWaitsReturnsImmediately() throws Exception {
+		CountDownLatch probeStarted = new CountDownLatch(1);
+		CountDownLatch releaseProbe = new CountDownLatch(1);
+		AtomicInteger aiCalls = new AtomicInteger();
+		AiConfigService configService = mock(AiConfigService.class);
+		when(configService.cachedAvailability()).thenAnswer(invocation -> {
+			aiCalls.incrementAndGet();
+			return new AiConfigService.Availability(true, "AI_AVAILABLE", null);
+		});
+		ReadinessProbeRunner runner = new ReadinessProbeRunner(2, 2, Duration.ofSeconds(5));
+		ExecutorService pool = Executors.newFixedThreadPool(2);
+		CountDownLatch followerStarted = new CountDownLatch(1);
+		try {
+			ReadinessService service = new ReadinessService(
+					List.of(blockingUpProbe("db", probeStarted, releaseProbe)),
+					singleProvider(configService), runner);
+			Future<ReadinessService.Snapshot> owner = pool.submit(service::check);
+			assertThat(probeStarted.await(2, TimeUnit.SECONDS)).isTrue();
+			Future<ReadinessService.Snapshot> follower = pool.submit(() -> {
+				followerStarted.countDown();
+				return service.check();
+			});
+			assertThat(followerStarted.await(1, TimeUnit.SECONDS)).isTrue();
+			Thread.sleep(100L);
+
+			service.markDraining();
+			ReadinessService.Snapshot followerResult = follower.get(1, TimeUnit.SECONDS);
+
+			assertThat(followerResult.ready()).isFalse();
+			assertThat(followerResult.body()).containsEntry("draining", true).containsEntry("ready", false);
+			assertThat(followerResult.body().get("checks")).isEqualTo(Map.of());
+			assertSyntheticAiCapability(followerResult);
+			assertThat(aiCalls).hasValue(0);
+			assertThat(owner.isDone()).as("owner 仍在真实探测中").isFalse();
+
+			releaseProbe.countDown();
+			ReadinessService.Snapshot ownerResult = owner.get(5, TimeUnit.SECONDS);
+			assertThat(ownerResult.ready()).isFalse();
+			assertThat(ownerResult.body()).containsEntry("draining", true);
+			assertSyntheticAiCapability(ownerResult);
+			assertThat(aiCalls).hasValue(0);
+			verify(configService, never()).cachedAvailability();
+		}
+		finally {
+			releaseProbe.countDown();
+			pool.shutdownNow();
+			runner.close();
+		}
+	}
+
+	@Test
+	void expiredReadyCacheWithFollowerWaitTimeoutReturnsNotReady() throws Exception {
+		AtomicInteger aiCalls = new AtomicInteger();
+		CountDownLatch secondAiStarted = new CountDownLatch(1);
+		CountDownLatch releaseSecondAi = new CountDownLatch(1);
+		AiConfigService configService = mock(AiConfigService.class);
+		when(configService.cachedAvailability()).thenAnswer(invocation -> {
+			if (aiCalls.incrementAndGet() == 1) {
+				return new AiConfigService.Availability(true, "AI_AVAILABLE", null);
+			}
+			secondAiStarted.countDown();
+			releaseSecondAi.await(5, TimeUnit.SECONDS);
+			return new AiConfigService.Availability(true, "AI_AVAILABLE", null);
+		});
+		AtomicLong clock = new AtomicLong(0L);
+		ReadinessProbeRunner runner = new ReadinessProbeRunner(1, 1, Duration.ofMillis(100));
+		ExecutorService pool = Executors.newFixedThreadPool(2);
+		try {
+			ReadinessService service = serviceWithClock(List.of(probe("db", ProbeResult.up("ok"))),
+					configService, runner, clock);
+			assertThat(service.check().ready()).isTrue();
+			clock.set(1_000_000_001L);
+
+			Future<ReadinessService.Snapshot> owner = pool.submit(service::check);
+			assertThat(secondAiStarted.await(2, TimeUnit.SECONDS)).isTrue();
+			long startedAt = System.nanoTime();
+			Future<ReadinessService.Snapshot> follower = pool.submit(service::check);
+			ReadinessService.Snapshot followerResult = follower.get(3, TimeUnit.SECONDS);
+			long elapsedMs = (System.nanoTime() - startedAt) / 1_000_000L;
+
+			assertThat(elapsedMs).isLessThan(3_000L);
+			assertThat(followerResult.ready()).isFalse();
+			assertThat(followerResult.body()).containsEntry("status", "DOWN").containsEntry("ready", false);
+			assertThat(followerResult.body().get("checks")).isEqualTo(Map.of());
+			assertSyntheticAiCapability(followerResult);
+			assertThat(aiCalls).hasValue(2);
+			verify(configService, never()).availability();
+
+			releaseSecondAi.countDown();
+			assertThat(owner.get(3, TimeUnit.SECONDS).ready()).isTrue();
+		}
+		finally {
+			releaseSecondAi.countDown();
+			pool.shutdownNow();
+			runner.close();
+		}
+	}
+
+	@Test
+	void expiredReadyCacheWithFollowerExecutionFailureReturnsNotReadyAndNextCallReprobes() throws Exception {
+		AtomicInteger probeCalls = new AtomicInteger();
+		AtomicInteger aiCalls = new AtomicInteger();
+		AtomicBoolean failRequired = new AtomicBoolean(false);
+		CountDownLatch secondProbeStarted = new CountDownLatch(1);
+		CountDownLatch releaseSecondProbe = new CountDownLatch(1);
+		ReadinessProbe db = new ReadinessProbe() {
+			@Override
+			public String name() {
+				return "db";
+			}
+
+			@Override
+			public boolean isRequired() {
+				if (failRequired.get()) {
+					throw new IllegalStateException("probe metadata broken");
+				}
+				return true;
+			}
+
+			@Override
+			public ProbeResult check() {
+				int call = probeCalls.incrementAndGet();
+				if (call == 1) {
+					return ProbeResult.up("ok");
+				}
+				if (call == 2) {
+					secondProbeStarted.countDown();
+					try {
+						releaseSecondProbe.await(5, TimeUnit.SECONDS);
+					}
+					catch (InterruptedException ex) {
+						Thread.currentThread().interrupt();
+						return ProbeResult.down("interrupted");
+					}
+				}
+				return ProbeResult.up("ok");
+			}
+		};
+		AiConfigService configService = mock(AiConfigService.class);
+		when(configService.cachedAvailability()).thenAnswer(invocation -> {
+			aiCalls.incrementAndGet();
+			return new AiConfigService.Availability(true, "AI_AVAILABLE", null);
+		});
+		AtomicLong clock = new AtomicLong(0L);
+		ReadinessProbeRunner runner = ReadinessProbeRunner.defaults();
+		ExecutorService pool = Executors.newFixedThreadPool(2);
+		CountDownLatch followerStarted = new CountDownLatch(1);
+		try {
+			ReadinessService service = serviceWithClock(List.of(db), configService, runner, clock);
+			assertThat(service.check().ready()).isTrue();
+			clock.set(1_000_000_001L);
+			failRequired.set(true);
+
+			Future<ReadinessService.Snapshot> owner = pool.submit(service::check);
+			assertThat(secondProbeStarted.await(2, TimeUnit.SECONDS)).isTrue();
+			Future<ReadinessService.Snapshot> follower = pool.submit(() -> {
+				followerStarted.countDown();
+				return service.check();
+			});
+			assertThat(followerStarted.await(1, TimeUnit.SECONDS)).isTrue();
+			Thread.sleep(100L);
+			releaseSecondProbe.countDown();
+
+			ReadinessService.Snapshot ownerResult = owner.get(3, TimeUnit.SECONDS);
+			ReadinessService.Snapshot followerResult = follower.get(3, TimeUnit.SECONDS);
+
+			assertThat(ownerResult.ready()).isFalse();
+			assertThat(followerResult.ready()).isFalse();
+			assertThat(followerResult.body()).containsEntry("status", "DOWN").containsEntry("ready", false);
+			assertThat(followerResult.body().get("checks")).isEqualTo(Map.of());
+			assertSyntheticAiCapability(ownerResult);
+			assertSyntheticAiCapability(followerResult);
+			assertThat(aiCalls).hasValue(1);
+			verify(configService, times(1)).cachedAvailability();
+			verify(configService, never()).availability();
+
+			int probesBeforeRecovery = probeCalls.get();
+			failRequired.set(false);
+			ReadinessService.Snapshot recovered = service.check();
+			assertThat(recovered.ready()).isTrue();
+			assertThat(probeCalls.get()).isGreaterThan(probesBeforeRecovery);
+			assertThat(aiCalls).hasValue(2);
+		}
+		finally {
+			releaseSecondProbe.countDown();
+			pool.shutdownNow();
+			runner.close();
+		}
+	}
+
+	@Test
+	void followerFailureReusesOnlyFreshCacheWithinTtl() throws Exception {
+		AtomicInteger probeCalls = new AtomicInteger();
+		AtomicInteger aiCalls = new AtomicInteger();
+		AtomicBoolean failRequired = new AtomicBoolean(false);
+		CountDownLatch secondProbeStarted = new CountDownLatch(1);
+		CountDownLatch releaseSecondProbe = new CountDownLatch(1);
+		ReadinessProbe db = new ReadinessProbe() {
+			@Override
+			public String name() {
+				return "db";
+			}
+
+			@Override
+			public boolean isRequired() {
+				if (failRequired.get()) {
+					throw new IllegalStateException("probe metadata broken");
+				}
+				return true;
+			}
+
+			@Override
+			public ProbeResult check() {
+				int call = probeCalls.incrementAndGet();
+				if (call == 2) {
+					secondProbeStarted.countDown();
+					try {
+						releaseSecondProbe.await(5, TimeUnit.SECONDS);
+					}
+					catch (InterruptedException ex) {
+						Thread.currentThread().interrupt();
+						return ProbeResult.down("interrupted");
+					}
+				}
+				return ProbeResult.up("ok");
+			}
+		};
+		AiConfigService configService = mock(AiConfigService.class);
+		when(configService.cachedAvailability()).thenAnswer(invocation -> {
+			aiCalls.incrementAndGet();
+			return new AiConfigService.Availability(true, "AI_AVAILABLE", null);
+		});
+		AtomicLong clock = new AtomicLong(0L);
+		ReadinessProbeRunner runner = ReadinessProbeRunner.defaults();
+		ExecutorService pool = Executors.newFixedThreadPool(2);
+		CountDownLatch followerStarted = new CountDownLatch(1);
+		try {
+			ReadinessService service = serviceWithClock(List.of(db), configService, runner, clock);
+			assertThat(service.check().ready()).isTrue();
+			clock.set(1_000_000_001L);
+			failRequired.set(true);
+
+			Future<ReadinessService.Snapshot> owner = pool.submit(service::check);
+			assertThat(secondProbeStarted.await(2, TimeUnit.SECONDS)).isTrue();
+			Future<ReadinessService.Snapshot> follower = pool.submit(() -> {
+				followerStarted.countDown();
+				return service.check();
+			});
+			assertThat(followerStarted.await(1, TimeUnit.SECONDS)).isTrue();
+			Thread.sleep(100L);
+			clock.set(500_000_000L);
+			releaseSecondProbe.countDown();
+
+			ReadinessService.Snapshot ownerResult = owner.get(3, TimeUnit.SECONDS);
+			ReadinessService.Snapshot followerResult = follower.get(3, TimeUnit.SECONDS);
+
+			assertThat(ownerResult.ready()).isFalse();
+			assertSyntheticAiCapability(ownerResult);
+			assertThat(followerResult.ready()).as("异常后重读仍处 TTL 内的完整缓存").isTrue();
+			assertThat(probeCalls).hasValue(2);
+			assertThat(aiCalls).hasValue(1);
+			verify(configService, times(1)).cachedAvailability();
+			verify(configService, never()).availability();
+		}
+		finally {
+			releaseSecondProbe.countDown();
+			pool.shutdownNow();
+			runner.close();
+		}
+	}
+
+	@Test
+	void interruptedFollowerRestoresInterruptAndReturnsNotReadyWithoutFreshCache() throws Exception {
+		CountDownLatch probeStarted = new CountDownLatch(1);
+		CountDownLatch releaseProbe = new CountDownLatch(1);
+		AtomicInteger aiCalls = new AtomicInteger();
+		AiConfigService configService = mock(AiConfigService.class);
+		when(configService.cachedAvailability()).thenAnswer(invocation -> {
+			aiCalls.incrementAndGet();
+			return new AiConfigService.Availability(true, "AI_AVAILABLE", null);
+		});
+		ReadinessProbeRunner runner = new ReadinessProbeRunner(1, 1, Duration.ofSeconds(5));
+		ExecutorService pool = Executors.newSingleThreadExecutor();
+		AtomicReference<ReadinessService.Snapshot> followerResult = new AtomicReference<>();
+		AtomicBoolean interruptRestored = new AtomicBoolean(false);
+		try {
+			ReadinessService service = new ReadinessService(
+					List.of(blockingUpProbe("db", probeStarted, releaseProbe)),
+					singleProvider(configService), runner);
+			Future<ReadinessService.Snapshot> owner = pool.submit(service::check);
+			assertThat(probeStarted.await(2, TimeUnit.SECONDS)).isTrue();
+
+			Thread followerThread = new Thread(() -> {
+				followerResult.set(service.check());
+				interruptRestored.set(Thread.currentThread().isInterrupted());
+			}, "readiness-follower-interrupt-test");
+			followerThread.start();
+			Thread.sleep(100L);
+			followerThread.interrupt();
+			followerThread.join(3_000L);
+
+			assertThat(followerThread.isAlive()).isFalse();
+			assertThat(interruptRestored.get()).isTrue();
+			assertThat(followerResult.get()).isNotNull();
+			assertThat(followerResult.get().ready()).isFalse();
+			assertThat(followerResult.get().body()).containsEntry("status", "DOWN").containsEntry("ready", false);
+			assertSyntheticAiCapability(followerResult.get());
+			assertThat(aiCalls).hasValue(0);
+
+			releaseProbe.countDown();
+			assertThat(owner.get(5, TimeUnit.SECONDS).ready()).isTrue();
+			assertThat(aiCalls).hasValue(1);
+		}
+		finally {
+			releaseProbe.countDown();
+			pool.shutdownNow();
+			runner.close();
+		}
+	}
+
+	@Test
+	void ownerFailureClearsFlightAndNextCallReprobes() {
+		AtomicInteger probeCalls = new AtomicInteger();
+		AtomicInteger aiCalls = new AtomicInteger();
+		AtomicBoolean failRequired = new AtomicBoolean(true);
+		ReadinessProbe db = new ReadinessProbe() {
+			@Override
+			public String name() {
+				return "db";
+			}
+
+			@Override
+			public boolean isRequired() {
+				if (failRequired.get()) {
+					throw new IllegalStateException("probe metadata broken");
+				}
+				return true;
+			}
+
+			@Override
+			public ProbeResult check() {
+				probeCalls.incrementAndGet();
+				return ProbeResult.up("ok");
+			}
+		};
+		AiConfigService configService = mock(AiConfigService.class);
+		when(configService.cachedAvailability()).thenAnswer(invocation -> {
+			aiCalls.incrementAndGet();
+			return new AiConfigService.Availability(true, "AI_AVAILABLE", null);
+		});
+		ReadinessProbeRunner runner = ReadinessProbeRunner.defaults();
+		try {
+			ReadinessService service = new ReadinessService(List.of(db), singleProvider(configService), runner);
+			ReadinessService.Snapshot failed = service.check();
+
+			assertThat(failed.ready()).isFalse();
+			assertThat(failed.body()).containsEntry("status", "DOWN").containsEntry("ready", false);
+			assertThat(failed.body().get("checks")).isEqualTo(Map.of());
+			assertSyntheticAiCapability(failed);
+			assertThat(probeCalls).hasValue(1);
+			assertThat(aiCalls).hasValue(0);
+
+			failRequired.set(false);
+			ReadinessService.Snapshot recovered = service.check();
+
+			assertThat(recovered.ready()).isTrue();
+			assertThat(probeCalls).hasValue(2);
+			assertThat(aiCalls).hasValue(1);
+		}
+		finally {
+			runner.close();
+		}
 	}
 
 	// ---------- helpers ----------
@@ -303,6 +916,45 @@ class ReadinessServiceTest {
 	@SuppressWarnings("unchecked")
 	private static List<String> degraded(ReadinessService.Snapshot snapshot) {
 		return new ArrayList<>((List<String>) snapshot.body().get("degraded"));
+	}
+
+	private static void assertSyntheticAiCapability(ReadinessService.Snapshot snapshot) {
+		assertThat(aiCapability(snapshot))
+				.containsOnlyKeys("configured", "code", "degraded")
+				.containsEntry("configured", false)
+				.containsEntry("code", "AI_UNAVAILABLE")
+				.containsEntry("degraded", false);
+	}
+
+	private static ReadinessService serviceWithClock(List<ReadinessProbe> probes, AiConfigService service,
+			ReadinessProbeRunner runner, AtomicLong clock) {
+		org.springframework.beans.factory.ObjectProvider<AiConfigService> provider =
+				service == null ? null : singleProvider(service);
+		return new ReadinessService(probes, provider, runner, clock::get);
+	}
+
+	private static ReadinessProbe blockingUpProbe(String name, CountDownLatch started, CountDownLatch release) {
+		return new ReadinessProbe() {
+			@Override
+			public String name() {
+				return name;
+			}
+
+			@Override
+			public ProbeResult check() {
+				started.countDown();
+				try {
+					if (release.await(5, TimeUnit.SECONDS)) {
+						return ProbeResult.up("ok");
+					}
+					return ProbeResult.down("latch timeout");
+				}
+				catch (InterruptedException ex) {
+					Thread.currentThread().interrupt();
+					return ProbeResult.down("interrupted");
+				}
+			}
+		};
 	}
 
 	private static org.springframework.beans.factory.ObjectProvider<AiConfigService> singleProvider(

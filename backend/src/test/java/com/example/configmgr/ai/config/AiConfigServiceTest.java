@@ -9,6 +9,8 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 /**
  * B6（KEK 错误/变更 ⇒ {@code KEY_UNREADABLE}，<b>不</b>回落 env）＋ 读路径的解析与"空表 + env"等价性。
@@ -26,6 +28,31 @@ import static org.assertj.core.api.Assertions.assertThat;
 class AiConfigServiceTest {
 
 	private final AiConfigTestFixture fixture = new AiConfigTestFixture();
+
+	@Test
+	void cachedAvailabilityReadsOnlyInMemorySnapshotWithoutRepositories() {
+		AiConfigService service = this.fixture.service();
+		clearInvocations(this.fixture.providerRepository, this.fixture.modelRepository,
+				this.fixture.settingRepository);
+
+		AiConfigService.Availability beforeLoad = service.cachedAvailability();
+
+		assertThat(beforeLoad.available()).isFalse();
+		assertThat(beforeLoad.code()).isEqualTo("AI_UNAVAILABLE");
+		assertThat(beforeLoad.reason()).contains("not-loaded");
+		verifyNoInteractions(this.fixture.providerRepository, this.fixture.modelRepository,
+				this.fixture.settingRepository);
+
+		assertThat(service.availability().available()).isTrue();
+		clearInvocations(this.fixture.providerRepository, this.fixture.modelRepository,
+				this.fixture.settingRepository);
+		AiConfigService.Availability cached = service.cachedAvailability();
+
+		assertThat(cached.available()).isTrue();
+		assertThat(cached.code()).isEqualTo("AI_AVAILABLE");
+		verifyNoInteractions(this.fixture.providerRepository, this.fixture.modelRepository,
+				this.fixture.settingRepository);
+	}
 
 	// ── B6：KEK 错误/变更 ────────────────────────────────────────────────────
 

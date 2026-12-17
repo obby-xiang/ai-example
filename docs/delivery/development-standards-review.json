@@ -1063,6 +1063,61 @@
         "unicode-stream-parsing": { "status": "not-affected", "reason": "未修改 UTF-8 编解码、SSE 分帧、字符串截断、字素安全或 JSON 转义逻辑；仅变更三个 ObjectReader 的未知字段策略及 Javadoc 文案。" },
         "verification-review": { "status": "checked", "reason": "逐文件逐 hunk 复核最终暂存 6 路径（4 covered + 2 测试相关路径，暂存 diff 与 IMPLEMENTATION-DIFF.patch 字节一致，git diff --check 0）；RED logs/red-new-assertions.log 为 31 tests/4 failures+3 errors（AiPersistenceJsonTest 3 个未知字段用例失败，证明旧严格行为），GREEN logs/green-final.log 为 31 tests/4 failures/0 errors（AiPersistenceJsonTest 3/0/0、AiChatRequestCompatTest 5/0/0、PendingToolCallTest 5/0/0），4 个失败均为改动前基线同名（CreateTaskDraftStoreTest 2、ToolResultEnvelopeTest 2），未写成 PASS；IDEA Reformat 覆盖 4 生产文件返回 ok；因并行 Readiness Maven 任务未并发重跑编译/Checkstyle，复用施工阶段 logs/backend-compile.log（379 源文件 BUILD SUCCESS）与 logs/backend-checkstyle.log（0 violations）真实通过证据；独立 DeepSeek 审查 agent-1730 与 K3.1 Pro 终审 agent-1907 均批准；并行 Readiness/AiConfigService 修改、12 个前端测试 dirty 与其他未跟踪文件未暂存未修改；未运行全量后端测试、真实服务/Redis/模型回归、PMD/IDEA Inspect Code。" }
       }
-    }
-  ]
+    },
+    {
+      "fingerprint": "sha256:2b4feb4e23bf402b8a3e60ad126bf587dc36b3f6dfb3bc02321e9dd312f05948",
+        "status": "reviewed",
+        "reason": "Readiness Task 1 提交门禁：暂存仅本项 5 个路径（ReadinessService.java、AiConfigService.java 两个生产文件进入 v4 covered；ReadinessServiceTest.java、HealthEndpointTest.java、AiConfigServiceTest.java 三个测试文件按 v4 排除），暂存 diff 与 TASK1-DIFF.patch 字节一致（5 files changed, 992+/36-），git diff --cached --check 通过。逐文件逐 hunk 复核 ReadinessService 的快照缓存/single-flight/draining 唤醒/失败清理与 synthetic 三键、AiConfigService 的 cachedAvailability 与 availabilityOf 拆分；IDEA Reformat 已对生产文件执行返回 ok，复用 Fix1 真实通过的编译 BUILD SUCCESS、Checkstyle 0 violations 与测试 52/3 failures/1 error/0 skipped 证据（因并行 UsageDetails Maven 任务未并发重跑）；4 个 BASE 既有失败如实保留；独立 DeepSeek agent-1730 与独立 K3.1 Pro agent-1908 Fix1 均批准；UsageDetails/SseWriteBudget/application.yml/前端测试等 dirty 与未跟踪文件未暂存未修改。",
+        "reviewedAt": "2026-12-17T17:53:00+08:00",
+        "reviewer": "agent-1667 / DeepSeek/deepseek-flash（提交门禁执行者；独立 DeepSeek 审查 agent-1730 SPEC_PASS/QUALITY_PASS 及 Fix1 I1 ADDRESSED，独立 K3.1 Pro 终审 agent-1908 Fix1 APPROVED）",
+        "specChanges": [
+          {
+            "change": "ReadinessService.check() 由每次请求现算一轮探测改为实例级 1 秒 TTL 完整快照缓存（CACHE_TTL_NANOS=1s，CacheEntry(snapshot, checkedAtNanos)）：TTL 内复用同一 Snapshot（含 checkedAt 与 capabilities），跨过 1 秒重新探测；draining 检查先于缓存命中，缓存读取后再复查 draining。",
+            "reason": "消除 LB/编排器高频 /health/ready 探测造成的重复依赖访问与探针池饱和。",
+            "impact": "影响 /health/ready 的依赖探测频率与快照复用；HTTP 响应键、200/503 语义、Cache-Control: no-store、down/degraded/checks/capabilities 维度不变。"
+          },
+          {
+            "change": "ReadinessService 新增 AtomicReference<CompletableFuture<Snapshot>> probeInFlight single-flight：并发 check() 由 owner 执行一轮 runner.probe 并共享结果，follower 等待预算为 runner.timeout()+250ms；owner 先发布 CacheEntry 再 complete，RuntimeException 时 completeExceptionally 并 WARN 带 Throwable 返回协调失败快照，Error 完成异常后重抛，finally 以同一 flight 做 compareAndSet 清理；follower 超时/ExecutionException/RuntimeException 仅重读一次 TTL 内缓存，否则返回 ready=false/status=DOWN/checks={} 协调失败（不回退过期 READY），InterruptedException 恢复中断标记。",
+            "reason": "合并并发探针并避免固定探针池饱和产生的伪 DOWN，同时保证失败可重试、等待有界和过期快照不误报 READY。",
+            "impact": "影响并发 /health/ready 请求的等待与失败出口、异常日志与中断状态；单请求正常探测结果、既有响应结构与探针超时配置不变，未新增线程池。"
+          },
+          {
+            "change": "draining 语义扩展：markDraining() 置位后以 draining 快照完成在飞 future 唤醒 follower；owner 在 runner.probe 返回后、读取 AI capability/发布缓存前复查 draining，并在返回前复查；follower 在等待返回、异常回退及缓存命中读取后复查；draining 与协调失败快照不访问 AI 配置、不写入可复用 READY 缓存。",
+            "reason": "保证已开始的 owner/follower 在进入 draining 后立即返回 503，不使用刚完成的非 draining 快照，也不触发 AI 配置读取。",
+            "impact": "影响 draining 在飞请求的返回时机与返回快照；drainingSince 稳定、checks 为空、/health/live 仍 200、HTTP 响应键集合保持。"
+          },
+          {
+            "change": "AiConfigService 新增 cachedAvailability()：只读 volatile ConfigSnapshot snapshot，空快照返回 Availability(false, AI_UNAVAILABLE, \"not-loaded\")，非空调用私有 availabilityOf(snap)，不调用 current()/repository；availability() 改为 availabilityOf(current())，原四档可用性计算逻辑原样迁移；ReadinessService.aiCapability() 改调 cachedAvailability()。",
+            "reason": "封堵 readiness 请求线程触发版本检查/数据库刷新而阻塞的超时漏口。",
+            "impact": "影响 /health/ready 的 capabilities.ai 取数路径与 AiConfigService 新方法；/api/ai/health 等既有 availability() 调用语义与非空快照四档输出不变。"
+          },
+          {
+            "change": "draining 与协调失败 synthetic capabilities.ai 仅保留 configured/code/degraded 三字段（configured=false、code=AI_UNAVAILABLE、degraded=false）：删除初版添加的 reason 及 \"draining\"、\"probe-coordination-failed\" 两个取值；常规 aiCapability() 的 not-wired reason=\"not-wired\" 与异常 reason=异常 simpleName 行为保留。",
+            "reason": "保持 PLAN 要求的 HTTP 返回结构与常规路径一致，防止 synthetic 路径多出 reason 键。",
+            "impact": "影响 draining/协调失败响应的 capabilities.ai 键集合，改为严格三键；常规已配置路径、not-wired/异常路径、其他响应字段与 503 语义不变。"
+          }
+        ],
+        "files": [
+          {
+            "path": "backend/src/main/java/com/example/configmgr/health/ReadinessService.java",
+            "status": "checked",
+            "reason": "逐 hunk 复核当前暂存 diff（+208/-31）：新增 Duration/CompletableFuture/ExecutionException/TimeUnit/TimeoutException/AtomicReference/LongSupplier import、CACHE_TTL_NANOS=1s、FOLLOWER_WAIT_GRACE_MILLIS=250、nanoClock/probeInFlight/volatile cache 字段；@Autowired 构造器委托 System::nanoTime，新增包级 LongSupplier 构造器且既有公开构造器保留；markDraining 置位后以 drainingSnapshot 完成在飞 flight；check() 改为 draining 快路径+TTL 缓存+checkWithSingleFlight 循环 CAS；runOwnerFlight 先发布 CacheEntry 再 complete、RuntimeException 记录 WARN 并返回协调失败、Error 重抛、finally CAS 清理同一 flight；awaitInFlight/followerWaitMillis/fallbackAfterWaitFailure/recheckDraining/failureSnapshotAfterDrainingCheck 处理超时/执行失败/中断恢复与 TTL 内缓存重读、不回退过期 READY；probeSnapshot 在 runner.probe 返回后复查 draining 且不再重复 probe；drainingSnapshotIfNeeded()/coordinationFailureSnapshot() 共用无参 unavailableCapability() 仅写 configured/code/degraded 三键；buildSnapshot 保持顶层键顺序与 drainingSince 条件；aiCapability 改调 cachedAvailability() 并同步 Javadoc。未发现未申报功能变化。"
+          },
+          {
+            "path": "backend/src/main/java/com/example/configmgr/ai/config/AiConfigService.java",
+            "status": "checked",
+            "reason": "逐 hunk 复核当前暂存 diff（+15/-1）：availability() 由直接 current() 改为 availabilityOf(current())，新增 public cachedAvailability() 只读 volatile this.snapshot、null 返回 Availability(false, CODE_UNAVAILABLE, \"not-loaded\")、非空调用 availabilityOf(snap)，新增 private availabilityOf(ConfigSnapshot) 承接原 providers/default/provider/key 可用性计算与既有返回码；未改变 repository 调用、可用性四档顺序、其他方法或公开签名。"
+          }
+        ],
+        "domains": {
+          "dependency-reuse": { "status": "not-affected", "reason": "未新增或升级依赖；CompletableFuture、AtomicReference、TimeUnit、LongSupplier、Duration 均为 JDK 既有能力，集合与判空继续使用既有 CollectionUtils/Map/List 写法，无新库、脚本工具或第三方组件引入。" },
+          "java-api-style": { "status": "checked", "reason": "逐 hunk 复核 ReadinessService 新增方法均含显式大括号、方法长度静态核对不超过 50 行、缓存使用 record CacheEntry 与 volatile 字段、返回集合使用 List.of/Map.of 非 null、布尔方法命名 isExpired 符合 is 前缀，未新增 Null 注解或 Lombok；IDEA Reformat 覆盖 ReadinessService.java（Fix1 返回 ok）与 AiConfigService.java（前轮返回 ok），git diff --cached --check 与工作区 diff --check 通过；复用 Fix1 真实日志 logs/task1/fix1/03-checkstyle.log 与 06-checkstyle-after-reformat.log 均为 You have 0 Checkstyle violations.、BUILD SUCCESS，编译 logs/task1/fix1/02-compile.log 与 05-compile-after-reformat.log 均 BUILD SUCCESS。" },
+          "logging-exception-safety": { "status": "checked", "reason": "逐 hunk 复核所有新增 catch：InterruptedException 恢复 Thread.currentThread().interrupt() 后 WARN 带 throwable；TimeoutException/ExecutionException/RuntimeException 与 owner RuntimeException 均 log.warn 传异常对象且日志参数化不输出敏感信息；owner Error 先 completeExceptionally 再原样重抛不吞异常；协调失败与 draining 返回真实 ready=false/status=DOWN 未包装成功；复用 Fix1 编译与 Checkstyle 真实通过证据。" },
+          "toc-interaction": { "status": "not-affected", "reason": "改动仅涉及 /health/ready 运维就绪快照的缓存/并发协调与 /api/ai/health 背后的 availability 内存快照读取，不修改任何 ToC 页面文案、卡片、滚动、i18n、确认交互或前端协议。" },
+          "protocol-redis-concurrency": { "status": "checked", "reason": "逐 hunk 复核 HTTP 响应键集合与顺序（status/draining/drainingSince/ready/down/degraded/checks/capabilities/checkedAt）、Cache-Control: no-store 与 200/503 映射未改；synthetic 与常规 capabilities.ai 结构保持；single-flight 仅用已有 runner 与 CompletableFuture，不新增线程池、不访问 Redis/数据库，follower 等待预算有界为 runner.timeout()+250ms，过期快照不回退 READY，中断标记恢复；ReadinessServiceTest 23 用例中 20 并发共享、缓存 TTL、draining 三路径及 owner/follower 失败/超时/中断与精确三键断言均实际通过。" },
+          "unicode-stream-parsing": { "status": "not-affected", "reason": "未涉及 UTF-8 编解码、SSE 分帧、字符串截断、代理对/字素簇或 JSON 转义逻辑；只变更就绪快照缓存、single-flight 协调与内存可用性计算。" },
+          "verification-review": { "status": "checked", "reason": "逐 hunk 复核最终暂存 5 路径（2 covered 生产文件 + 3 测试文件按 v4 排除），git diff --cached 与该 5 路径的 TASK1-DIFF.patch 经 cmp 字节一致，git diff --cached --check 通过；Fix1 真实日志 logs/task1/fix1/01-test.log 与 04-test-after-reformat.log 均为 Tests run: 52, Failures: 3, Errors: 1, Skipped: 0（48 通过），失败仍为 BASE 既有 4 项：AiConfigServiceTest.failedFirstLoadIsRetriedWithoutAnyVersionChange、AiConfigServiceTest.envFallbackRowIsMarkedSyntheticUntilItIsPersisted、HealthEndpointTest.redisDownIs200WithDegradedMarker、ReadinessServiceTest.probeExceptionIsReportedAsDownInsteadOfFailingEndpoint，未写成 PASS；新增精确键断言与 coordinationFailureHasExactSyntheticAiCapabilityKeys 均已实际执行并通过；施工前 RED 为 NOT_RUN；因并行 UsageDetails Maven 任务，本轮未并发运行 Maven/clean，复用上述 Fix1 真实通过的编译 BUILD SUCCESS 与 Checkstyle 0 violations 证据；未运行全量后端测试、真实服务/LB/Redis Cluster/多实例滚动或 IDEA Inspect Code（暂缓）；独立 DeepSeek agent-1730 与 K3.1 Pro agent-1908 Fix1 已批准。" }
+        }
+      }
+    ]
 }

@@ -14,6 +14,7 @@ import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -21,6 +22,12 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.LongSupplier;
 
 /**
  * 就绪判定（{@code GET /health/ready} 的唯一取数点）。
@@ -74,11 +81,21 @@ import java.util.Set;
 @Component
 public class ReadinessService {
 
+    private static final long CACHE_TTL_NANOS = TimeUnit.SECONDS.toNanos(1);
+
+    private static final long FOLLOWER_WAIT_GRACE_MILLIS = 250L;
+
     private final List<ReadinessProbe> probes;
 
     private final ReadinessProbeRunner runner;
 
     private final AiConfigService aiConfigService;
+
+    private final LongSupplier nanoClock;
+
+    private final AtomicReference<CompletableFuture<Snapshot>> probeInFlight = new AtomicReference<>();
+
+    private volatile CacheEntry cache;
 
     /**
      * draining 起始时刻 = "是否 draining"的唯一真源（null = 未进入 draining；置位后永不清除）。
@@ -88,9 +105,15 @@ public class ReadinessService {
     @Autowired
     public ReadinessService(List<ReadinessProbe> probes, ObjectProvider<AiConfigService> aiConfigService,
                             ReadinessProbeRunner runner) {
+        this(probes, aiConfigService, runner, System::nanoTime);
+    }
+
+    ReadinessService(List<ReadinessProbe> probes, ObjectProvider<AiConfigService> aiConfigService,
+                     ReadinessProbeRunner runner, LongSupplier nanoClock) {
         this.probes = List.copyOf(probes);
         this.aiConfigService = aiConfigService == null ? null : aiConfigService.getIfAvailable();
         this.runner = runner;
+        this.nanoClock = nanoClock;
     }
 
     /**
@@ -122,6 +145,11 @@ public class ReadinessService {
         }
         log.info("Instance entering draining, /health/ready returns 503 while LB drains drainingSince={}",
                 this.drainingSince);
+        CompletableFuture<Snapshot> flight = this.probeInFlight.get();
+        Snapshot drainingSnapshot = drainingSnapshotIfNeeded();
+        if (flight != null && drainingSnapshot != null) {
+            flight.complete(drainingSnapshot);
+        }
     }
 
     /**
@@ -139,48 +167,191 @@ public class ReadinessService {
     }
 
     /**
-     * 现算一次就绪快照（不缓存：LB 需要的正是"此刻能不能接流量"）。
+     * 返回就绪快照：最多每秒复用一轮完整探测，并发请求共享同一轮 single-flight。
      *
      * @return 快照；{@link Snapshot#ready()} 为 false 时端点回 503
      */
     public Snapshot check() {
-        Instant since = this.drainingSince;
-        boolean isDraining = since != null;
+        Snapshot draining = drainingSnapshotIfNeeded();
+        if (draining != null) {
+            return draining;
+        }
+        CacheEntry cached = this.cache;
+        if (cached != null && !cached.isExpired(this.nanoClock.getAsLong())) {
+            Snapshot afterRead = drainingSnapshotIfNeeded();
+            return afterRead != null ? afterRead : cached.snapshot();
+        }
+        return checkWithSingleFlight();
+    }
+
+    private Snapshot checkWithSingleFlight() {
+        while (true) {
+            Snapshot draining = drainingSnapshotIfNeeded();
+            if (draining != null) {
+                return draining;
+            }
+            CompletableFuture<Snapshot> existing = this.probeInFlight.get();
+            if (existing != null) {
+                return awaitInFlight(existing);
+            }
+            CompletableFuture<Snapshot> candidate = new CompletableFuture<>();
+            if (!this.probeInFlight.compareAndSet(null, candidate)) {
+                continue;
+            }
+            return runOwnerFlight(candidate);
+        }
+    }
+
+    private Snapshot runOwnerFlight(CompletableFuture<Snapshot> flight) {
+        try {
+            Snapshot draining = drainingSnapshotIfNeeded();
+            if (draining != null) {
+                flight.complete(draining);
+                return draining;
+            }
+            CacheEntry cached = this.cache;
+            if (cached != null && !cached.isExpired(this.nanoClock.getAsLong())) {
+                Snapshot afterCache = drainingSnapshotIfNeeded();
+                Snapshot result = afterCache != null ? afterCache : cached.snapshot();
+                flight.complete(result);
+                return recheckDraining(result);
+            }
+            Snapshot snapshot = probeSnapshot();
+            Snapshot afterProbe = drainingSnapshotIfNeeded();
+            if (afterProbe != null) {
+                flight.complete(afterProbe);
+                return afterProbe;
+            }
+            this.cache = new CacheEntry(snapshot, this.nanoClock.getAsLong());
+            flight.complete(snapshot);
+            return recheckDraining(snapshot);
+        } catch (RuntimeException ex) {
+            flight.completeExceptionally(ex);
+            log.warn("readiness probe round failed", ex);
+            return failureSnapshotAfterDrainingCheck();
+        } catch (Error ex) {
+            flight.completeExceptionally(ex);
+            throw ex;
+        } finally {
+            this.probeInFlight.compareAndSet(flight, null);
+        }
+    }
+
+    private Snapshot awaitInFlight(CompletableFuture<Snapshot> flight) {
+        long waitMillis = followerWaitMillis();
+        try {
+            Snapshot snapshot = flight.get(waitMillis, TimeUnit.MILLISECONDS);
+            return recheckDraining(snapshot);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            log.warn("readiness probe wait interrupted after {}ms", waitMillis, ex);
+            return fallbackAfterWaitFailure();
+        } catch (TimeoutException ex) {
+            log.warn("readiness probe wait timed out after {}ms", waitMillis, ex);
+            return fallbackAfterWaitFailure();
+        } catch (ExecutionException ex) {
+            log.warn("readiness probe owner failed while follower waited", ex);
+            return fallbackAfterWaitFailure();
+        } catch (RuntimeException ex) {
+            log.warn("readiness probe wait failed", ex);
+            return fallbackAfterWaitFailure();
+        }
+    }
+
+    private long followerWaitMillis() {
+        Duration timeout = this.runner == null ? null : this.runner.timeout();
+        long probeBudget = timeout == null ? 0L : Math.max(0L, timeout.toMillis());
+        return probeBudget + FOLLOWER_WAIT_GRACE_MILLIS;
+    }
+
+    private Snapshot fallbackAfterWaitFailure() {
+        Snapshot draining = drainingSnapshotIfNeeded();
+        if (draining != null) {
+            return draining;
+        }
+        CacheEntry cached = this.cache;
+        if (cached != null && !cached.isExpired(this.nanoClock.getAsLong())) {
+            return recheckDraining(cached.snapshot());
+        }
+        return failureSnapshotAfterDrainingCheck();
+    }
+
+    private Snapshot recheckDraining(Snapshot snapshot) {
+        Snapshot draining = drainingSnapshotIfNeeded();
+        return draining != null ? draining : snapshot;
+    }
+
+    private Snapshot failureSnapshotAfterDrainingCheck() {
+        Snapshot draining = drainingSnapshotIfNeeded();
+        return draining != null ? draining : coordinationFailureSnapshot();
+    }
+
+    private Snapshot probeSnapshot() {
+        List<ReadinessProbeRunner.Outcome> outcomes = this.runner.probe(this.probes);
+        Snapshot draining = drainingSnapshotIfNeeded();
+        if (draining != null) {
+            return draining;
+        }
         Map<String, Object> checks = new LinkedHashMap<>();
         List<String> down = new ArrayList<>();
         List<String> degraded = new ArrayList<>();
         Set<String> degradedCapabilities = new HashSet<>();
-
-        if (!isDraining) {
-            for (ReadinessProbeRunner.Outcome outcome : this.runner.probe(this.probes)) {
-                ReadinessProbe probe = outcome.probe();
-                ProbeResult result = outcome.result();
-                String name = nameOf(probe);
-                Map<String, Object> entry = new LinkedHashMap<>();
-                entry.put("status", result.up() ? "UP" : "DOWN");
-                if (result.detail() != null) {
-                    entry.put("detail", result.detail());
-                }
-                entry.put("required", probe == null || probe.isRequired());
-                checks.put(name, entry);
-                if (!result.up()) {
-                    if (probe != null && !probe.isRequired()) {
-                        degraded.add(name);
-                        // 能力面由探针自己声明（不是"任意降级维度都算 AI 降级"）
-                        if (probe.capability() != null) {
-                            degradedCapabilities.add(probe.capability());
-                        }
-                    } else {
-                        down.add(name);
+        for (ReadinessProbeRunner.Outcome outcome : outcomes) {
+            ReadinessProbe probe = outcome.probe();
+            ProbeResult result = outcome.result();
+            String name = nameOf(probe);
+            Map<String, Object> entry = new LinkedHashMap<>();
+            entry.put("status", result.up() ? "UP" : "DOWN");
+            if (result.detail() != null) {
+                entry.put("detail", result.detail());
+            }
+            entry.put("required", probe == null || probe.isRequired());
+            checks.put(name, entry);
+            if (!result.up()) {
+                if (probe != null && !probe.isRequired()) {
+                    degraded.add(name);
+                    if (probe.capability() != null) {
+                        degradedCapabilities.add(probe.capability());
                     }
+                } else {
+                    down.add(name);
                 }
             }
         }
-        boolean ready = !isDraining && CollectionUtils.isEmpty(down);
+        boolean ready = CollectionUtils.isEmpty(down);
+        Map<String, Object> capabilities = Map.of("ai",
+                aiCapability(degradedCapabilities.contains(ReadinessProbe.CAPABILITY_AI)));
+        return buildSnapshot(false, null, ready, down, degraded, checks, capabilities);
+    }
 
+    private Snapshot drainingSnapshotIfNeeded() {
+        Instant since = this.drainingSince;
+        if (since == null) {
+            return null;
+        }
+        Map<String, Object> capabilities = Map.of("ai", unavailableCapability());
+        return buildSnapshot(true, since, false, List.of(), List.of(), Map.of(), capabilities);
+    }
+
+    private Snapshot coordinationFailureSnapshot() {
+        Map<String, Object> capabilities = Map.of("ai", unavailableCapability());
+        return buildSnapshot(false, null, false, List.of(), List.of(), Map.of(), capabilities);
+    }
+
+    private static Map<String, Object> unavailableCapability() {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("configured", false);
+        out.put("code", ErrorCodes.AI_UNAVAILABLE);
+        out.put("degraded", false);
+        return out;
+    }
+
+    private static Snapshot buildSnapshot(boolean draining, Instant since, boolean ready, List<String> down,
+                                          List<String> degraded, Map<String, Object> checks,
+                                          Map<String, Object> capabilities) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("status", ready ? "UP" : "DOWN");
-        body.put("draining", isDraining);
+        body.put("draining", draining);
         if (since != null) {
             body.put("drainingSince", since.toString());
         }
@@ -188,10 +359,16 @@ public class ReadinessService {
         body.put("down", down);
         body.put("degraded", degraded);
         body.put("checks", checks);
-        body.put("capabilities", Map.of("ai",
-                aiCapability(degradedCapabilities.contains(ReadinessProbe.CAPABILITY_AI))));
+        body.put("capabilities", capabilities);
         body.put("checkedAt", Instant.now().toString());
         return new Snapshot(ready, body);
+    }
+
+    private record CacheEntry(Snapshot snapshot, long checkedAtNanos) {
+
+        private boolean isExpired(long nowNanos) {
+            return nowNanos - checkedAtNanos >= CACHE_TTL_NANOS;
+        }
     }
 
     /**
@@ -208,7 +385,7 @@ public class ReadinessService {
     /**
      * AI 能力段（**只作 capability**，不参与 ready）。
      *
-     * <p>值来自内存快照（{@link AiConfigService#availability()}），不打上游、不读密钥；
+     * <p>值来自内存快照（{@link AiConfigService#cachedAvailability()}），不打上游、不读密钥、不触发 DB 刷新；
      * 只回 {@code configured/code/degraded}，永不回 key 本身或 key 片段。
      *
      * @param transportDegraded 承载 AI 能力面的探针（Redis，声明 {@code capability()="ai"}）已 DOWN
@@ -226,7 +403,7 @@ public class ReadinessService {
             return out;
         }
         try {
-            AiConfigService.Availability availability = this.aiConfigService.availability();
+            AiConfigService.Availability availability = this.aiConfigService.cachedAvailability();
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("configured", availability.available());
             out.put("code", availability.code());
