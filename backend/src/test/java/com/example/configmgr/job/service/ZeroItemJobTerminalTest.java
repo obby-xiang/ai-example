@@ -42,7 +42,6 @@ import static org.assertj.core.api.Assertions.assertThat;
         // CI 无 Redis：钉到不可达端口（同 JobWatchdogItemConvergenceTest 口径）
         "spring.data.redis.port=1",
         "app.job.runner-active-store=memory",
-        "app.task.sse.cross-instance-store=memory",
         // 看门狗不参与本类判据（终态必须由执行器自己写，不得靠 30min 兜底）
         "app.job.watchdog.scan-period=1h",
         "app.job.demo-batch-delay-ms=0",

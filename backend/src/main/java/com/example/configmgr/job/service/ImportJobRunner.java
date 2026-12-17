@@ -20,7 +20,6 @@ import com.example.configmgr.task.entity.TaskFile;
 import com.example.configmgr.task.repo.TaskFileRepository;
 import com.example.configmgr.task.repo.TaskItemRepository;
 import com.example.configmgr.task.service.TaskService;
-import com.example.configmgr.task.service.TaskSseService;
 import com.example.configmgr.ai.config.AiJsonUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -58,7 +57,6 @@ public class ImportJobRunner {
     private final ValidationIssueRepository issueRepository;
     private final ExcelReader excelReader;
     private final FileStorageService fileStorage;
-    private final TaskSseService taskSseService;
     private final AppProperties appProperties;
     private final JobCancellationRegistry cancellationRegistry;
     private final TaskService taskService;
@@ -74,8 +72,7 @@ public class ImportJobRunner {
         var items = taskItemRepository.findByTaskIdOrderBySortOrder(taskId);
         if (CollectionUtils.isEmpty(items)) {
             issueRepository.save(jobLevelIssue(jobId, taskId));
-            terminalWriter.complete(job, Job.JobStatus.FAILED, 1, 0, 0, 0,
-                    doneEvent(job, Job.JobStatus.FAILED, 1));
+            terminalWriter.complete(job, Job.JobStatus.FAILED, 1, 0, 0, 0);
             return;
         }
         List<String> defCodes = items.stream().map(i -> i.getDefCode()).toList();
@@ -88,14 +85,13 @@ public class ImportJobRunner {
             log.error("Import job failed", e);
             state.errorCount++;
             terminalWriter.complete(job, Job.JobStatus.FAILED, state.errorCount, 0,
-                    state.processedRows, state.totalRows, doneEvent(job, Job.JobStatus.FAILED, state.errorCount));
+                    state.processedRows, state.totalRows);
             return;
         }
         Job.JobStatus status = state.cancelled ? Job.JobStatus.CANCELLED
                 : (state.errorCount > 0 ? Job.JobStatus.FAILED : Job.JobStatus.COMPLETED);
         state.totalRows = JobProgressTotals.denominator(0, state.discoveredRows, 0);
-        terminalWriter.complete(job, status, state.errorCount, 0, state.processedRows, state.totalRows,
-                doneEvent(job, status, state.errorCount));
+        terminalWriter.complete(job, status, state.errorCount, 0, state.processedRows, state.totalRows);
     }
 
     private void processItems(Job job, List<String> sorted, RunState state) {
@@ -162,7 +158,7 @@ public class ImportJobRunner {
         for (Map<String, Object> row : rows) {
             stagingBatch.add(stagingRow(job, def, defCode, scopeType, keyFields, row));
             if (CollectionUtils.size(stagingBatch) >= appProperties.getJob().getBatchSize()) {
-                saveStagingBatch(job, def, itemId, state, item, stagingBatch);
+                saveStagingBatch(job, itemId, state, item, stagingBatch);
                 if (state.cancelled) {
                     break;
                 }
@@ -197,7 +193,7 @@ public class ImportJobRunner {
         return sr;
     }
 
-    private void saveStagingBatch(Job job, ConfigDefinition def, Long itemId, RunState state,
+    private void saveStagingBatch(Job job, Long itemId, RunState state,
                                   ItemState item, List<ConfigStagingRow> stagingBatch) throws InterruptedException {
         stagingRowRepository.saveAll(stagingBatch);
         item.defProcessed += CollectionUtils.size(stagingBatch);
@@ -206,7 +202,6 @@ public class ImportJobRunner {
         Thread.sleep(appProperties.getJob().getDemoBatchDelayMs());
         progressService.updateItem(itemId, item.defProcessed, item.defTotal);
         progressService.snapshot(job.getId(), state.processedRows, state.totalRows);
-        publishProgress(job, def, state.processedRows, state.totalRows);
         if (cancellationRegistry.isCancelled(job.getId())) {
             state.cancelled = true;
             progressService.finishItem(itemId, "CANCELLED", item.defProcessed, item.defTotal);
@@ -239,11 +234,6 @@ public class ImportJobRunner {
     private static final class ItemState {
         private int defTotal;
         private int defProcessed;
-    }
-
-    private Map<String, Object> doneEvent(Job job, Job.JobStatus status, int errorCount) {
-        return Map.of("jobId", job.getId(), "jobType", "IMPORT",
-                "status", status, "errors", errorCount);
     }
 
     /**
@@ -280,8 +270,7 @@ public class ImportJobRunner {
                 }
                 log.warn("Import job data transaction rolled back or commit failed, terminal FAILED written jobId={}",
                         job.getId());
-                terminalWriter.completeNow(job, Job.JobStatus.FAILED, 1, 0, 0, 0,
-                        doneEvent(job, Job.JobStatus.FAILED, 1));
+                terminalWriter.completeNow(job, Job.JobStatus.FAILED, 1, 0, 0, 0);
             }
         });
     }
@@ -296,16 +285,5 @@ public class ImportJobRunner {
             sb.append(Objects.toString(v, ""));
         }
         return sb.toString();
-    }
-
-    /**
-     * 行级进度事件：与 {@link JobProgressService#snapshot} 同一对数字，并携当前处理项（④ 纯增量字段）。
-     */
-    private void publishProgress(Job job, ConfigDefinition def, int processed, int total) {
-        int pct = total > 0 ? (processed * 100 / total) : 0;
-        taskSseService.publish(job.getTaskId(), "JOB_PROGRESS", Map.of(
-                "jobId", job.getId(), "jobType", job.getJobType(), "defCode", def.getCode(),
-                "currentItem", def.getCode(), "currentItemName", def.getName(),
-                "processed", processed, "total", total, "pct", pct));
     }
 }

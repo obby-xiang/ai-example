@@ -59,7 +59,6 @@ import static org.assertj.core.api.Assertions.assertThat;
         "app.job.watchdog.dead-multiplier=1",
         "app.job.watchdog.scan-period=1h",
         "app.job.max-execution-time=10s",
-        "app.task.sse.cross-instance-store=memory",
         "app.ai.kb.enabled=false",
         "app.job.demo-batch-delay-ms=0"
 })

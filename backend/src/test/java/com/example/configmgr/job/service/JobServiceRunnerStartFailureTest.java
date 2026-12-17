@@ -13,7 +13,6 @@ import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.repo.TaskFileRepository;
 import com.example.configmgr.task.repo.TaskItemRepository;
 import com.example.configmgr.task.service.TaskService;
-import com.example.configmgr.task.service.TaskSseService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -36,7 +35,6 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
-import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -56,8 +54,6 @@ class JobServiceRunnerStartFailureTest {
     private JobRepository jobRepository;
     @Mock
     private ValidationIssueRepository issueRepository;
-    @Mock
-    private TaskSseService taskSseService;
     @Mock
     private JobCancellationRegistry cancellationRegistry;
     @Mock
@@ -114,7 +110,7 @@ class JobServiceRunnerStartFailureTest {
         verify(heartbeatRegistry).clear(JOB_ID);
         verify(cancellationRegistry).unregister(JOB_ID);
         verify(issueRepository).save(any(ValidationIssue.class));
-        verify(terminalWriter).completeNow(eq(job), eq(Job.JobStatus.FAILED), eq(1), eq(0), eq(0), eq(0), anyMap());
+        verify(terminalWriter).completeNow(eq(job), eq(Job.JobStatus.FAILED), eq(1), eq(0), eq(0), eq(0));
         assertThat(job.getStatus()).as("只同步真实持久化状态").isEqualTo(Job.JobStatus.FAILED);
         assertThat(executorFailure.getSuppressed()).anySatisfy(suppressed ->
                 assertThat(suppressed).isSameAs(preReadFailure));
@@ -135,11 +131,11 @@ class JobServiceRunnerStartFailureTest {
         when(jobRepository.findById(JOB_ID)).thenReturn(Optional.of(persisted));
         when(transactionManager.getTransaction(any())).thenReturn(mock(TransactionStatus.class));
         doThrow(terminalFailure).when(terminalWriter)
-                .completeNow(any(), any(), anyInt(), anyInt(), anyInt(), anyInt(), anyMap());
+                .completeNow(any(), any(), anyInt(), anyInt(), anyInt(), anyInt());
 
         assertThatCode(this::runAfterCommit).doesNotThrowAnyException();
 
-        verify(terminalWriter).completeNow(eq(job), eq(Job.JobStatus.FAILED), eq(1), eq(0), eq(0), eq(0), anyMap());
+        verify(terminalWriter).completeNow(eq(job), eq(Job.JobStatus.FAILED), eq(1), eq(0), eq(0), eq(0));
         assertThat(job.getStatus()).as("completeNow 失败不得把返回对象伪写成 FAILED").isEqualTo(Job.JobStatus.PENDING);
         assertThat(executorFailure.getSuppressed()).anySatisfy(suppressed ->
                 assertThat(suppressed).isSameAs(terminalFailure));

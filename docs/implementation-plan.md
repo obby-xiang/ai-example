@@ -113,7 +113,6 @@ backend/
 | POST | `/api/tasks/{id}/select-defs` | 设置选中的配置定义 |
 | PUT | `/api/tasks/{id}/items/{defCode}/condition` | 设置查询条件 |
 | PUT | `/api/tasks/{id}/import-mode` | 设置导入模式 |
-| GET | `/api/tasks/{id}/events` | SSE：任务事件流 |
 
 ### 2.5 文件
 
@@ -170,9 +169,6 @@ backend/
 {"type": "UI_COMMAND", "command": "open_editor", "payload": {"taskId": 1, "defCode": "CURRENCY"}}
 {"type": "UI_COMMAND", "command": "download", "payload": {"url": "/api/tasks/1/files/CURRENCY"}}
 
-// 作业进度
-{"type": "JOB_PROGRESS", "jobId": 5, "defCode": "CURRENCY", "processed": 50, "total": 200, "pct": 25}
-
 // 运行控制
 {"type": "RUN_STARTED", "runId": "r1"}
 {"type": "RUN_COMPLETED", "runId": "r1", "usage": {"promptTokens": 1200, "completionTokens": 340}}
@@ -180,8 +176,8 @@ backend/
 {"type": "HEARTBEAT"}
 ```
 
-> 作业进度（JOB_PROGRESS / JOB_DONE）走任务流 `GET /api/tasks/{id}/events`；
-> 前端作业进度当前用 1.5s 轮询 `GET /api/jobs/{id}`（与 SSE 并存）。
+> 作业进度/终态经 `GET /api/jobs/{jobId}` REST 快照轮询获取（前端 job-watch 3s 快照）；
+> 任务 SSE 通道（`GET /api/tasks/{id}/events`、TaskSseService/RedisTaskEventBus、`JOB_PROGRESS`/`JOB_DONE` 推送）已删除。
 
 ---
 

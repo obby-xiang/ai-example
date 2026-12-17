@@ -460,7 +460,6 @@ class CdpPage {
     this.cdpErrorCount = 0
     this.phase = 'scenario'
     this.terminalRunIds = new Set()
-    this.completedExportTaskIds = new Set()
   }
 
   recordCdpError(code) {
@@ -478,14 +477,9 @@ class CdpPage {
     if (typeof runId === 'string' && terminalRuns.has(status)) this.terminalRunIds.add(runId)
   }
 
-  noteExportComplete(taskId) {
-    if (Number.isSafeInteger(taskId) && taskId > 0) this.completedExportTaskIds.add(taskId)
-  }
-
   expectedAbort(record) {
     if (record.sse !== true || record.failed !== true || record.errorName !== 'net::ERR_ABORTED') return null
     if (record.runId !== null) return this.terminalRunIds.has(record.runId) ? 'RUN_TERMINAL' : null
-    if (record.taskId !== null) return this.completedExportTaskIds.has(record.taskId) ? 'EXPORT_COMPLETE' : null
     if (record.failurePhase === 'cleanup') return 'CLEANUP_CLOSE'
     return null
   }
@@ -579,11 +573,10 @@ class CdpPage {
       const url = new URL(params.request.url)
       if (!url.pathname.startsWith('/api/')) return
       const runMatch = /^\/api\/ai\/events\/([^/]+)$/.exec(url.pathname)
-      const taskMatch = /^\/api\/tasks\/(\d+)\/events$/.exec(url.pathname)
       const record = {requestId: params.requestId, method: params.request.method, path: url.pathname,
         postData: params.request.postData ?? null, responseStatus: null, finished: false, failed: false, errorName: null,
-        runId: runMatch ? decodeURIComponent(runMatch[1]) : null, taskId: taskMatch ? Number(taskMatch[1]) : null,
-        sse: url.pathname === '/api/ai/chat' || runMatch !== null || taskMatch !== null, phase: this.phase, failurePhase: null}
+        runId: runMatch ? decodeURIComponent(runMatch[1]) : null,
+        sse: url.pathname === '/api/ai/chat' || runMatch !== null, phase: this.phase, failurePhase: null}
       if (this.requests.length < 4096) this.requests.push(record)
       else this.recordCdpError('NETWORK_LIMIT_EXCEEDED')
     } catch {
@@ -1187,7 +1180,6 @@ async function waitForExport(context) {
     const exportJobs = jobs.filter((job) => job.jobType === 'EXPORT')
     const exportFiles = files.filter((file) => file.fileType === 'EXPORT' && file.defCode === 'CURRENCY')
     if (exportJobs.length === 1 && exportJobs[0].status === 'COMPLETED' && exportFiles.length === 1) {
-      context.browser.noteExportComplete(context.taskId)
       return {jobs, files}
     }
     if (exportJobs.some((job) => ['FAILED', 'CANCELLED'].includes(job.status))) throw new VerificationFailure('EXPORT_JOB_FAILED')
@@ -1416,17 +1408,6 @@ for (let round = 1; round <= 3; round += 1) {
         context.browser.noteRunStatus(runId, run.snapshot?.status)
       } catch {
         record.networkRunStateCapture = 'UNAVAILABLE'
-      }
-    }
-    if (context.taskId) {
-      try {
-        const [jobs, files] = await Promise.all([context.api.jobs(context.taskId), context.api.files(context.taskId)])
-        if (jobs.filter((job) => job.jobType === 'EXPORT' && job.status === 'COMPLETED').length === 1
-          && files.filter((file) => file.fileType === 'EXPORT' && file.defCode === 'CURRENCY').length === 1) {
-          context.browser.noteExportComplete(context.taskId)
-        }
-      } catch {
-        record.networkTaskStateCapture = 'UNAVAILABLE'
       }
     }
     record.cdpErrors = {

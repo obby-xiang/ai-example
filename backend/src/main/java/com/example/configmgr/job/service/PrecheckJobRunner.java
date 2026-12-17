@@ -19,7 +19,6 @@ import com.example.configmgr.task.entity.TaskFile;
 import com.example.configmgr.task.repo.TaskFileRepository;
 import com.example.configmgr.task.repo.TaskItemRepository;
 import com.example.configmgr.task.service.TaskService;
-import com.example.configmgr.task.service.TaskSseService;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.example.configmgr.ai.config.AiJsonUtils;
 import lombok.RequiredArgsConstructor;
@@ -66,7 +65,6 @@ public class PrecheckJobRunner {
     private final ValidationIssueRepository issueRepository;
     private final ExcelReader excelReader;
     private final FileStorageService fileStorage;
-    private final TaskSseService taskSseService;
     private final AppProperties appProperties;
     private final JobCancellationRegistry cancellationRegistry;
     private final TaskService taskService;
@@ -85,8 +83,7 @@ public class PrecheckJobRunner {
         var items = taskItemRepository.findByTaskIdOrderBySortOrder(taskId);
         if (CollectionUtils.isEmpty(items)) {
             issueRepository.save(jobLevelIssue(jobId, taskId));
-            terminalWriter.complete(job, Job.JobStatus.FAILED, 1, 0, 0, 0,
-                    doneEvent(job, Job.JobStatus.FAILED, 1));
+            terminalWriter.complete(job, Job.JobStatus.FAILED, 1, 0, 0, 0);
             return;
         }
         List<String> defCodes = items.stream().map(i -> i.getDefCode()).toList();
@@ -99,7 +96,7 @@ public class PrecheckJobRunner {
             log.error("Precheck job failed", e);
             state.totalErrors++;
             terminalWriter.complete(job, Job.JobStatus.FAILED, state.totalErrors, state.totalWarnings,
-                    state.processedRows, state.totalRows, doneEvent(job, Job.JobStatus.FAILED, state.totalErrors));
+                    state.processedRows, state.totalRows);
             return;
         }
         Job.JobStatus status = state.cancelled ? Job.JobStatus.CANCELLED
@@ -107,7 +104,7 @@ public class PrecheckJobRunner {
         writeFingerprintSummary(jobId, fingerprintSummary);
         state.totalRows = JobProgressTotals.denominator(0, state.discoveredRows, 0);
         terminalWriter.complete(job, status, state.totalErrors, state.totalWarnings,
-                state.processedRows, state.totalRows, doneEvent(job, status, state.totalErrors));
+                state.processedRows, state.totalRows);
     }
 
     private void processItems(Job job, List<String> sorted,
@@ -211,7 +208,6 @@ public class PrecheckJobRunner {
                 state.processedRows = state.finishedDefRows + item.rowsSeen;
                 progressService.updateItem(itemId, item.rowsSeen, item.defTotal);
                 progressService.snapshot(job.getId(), state.processedRows, state.totalRows);
-                publishProgress(job, def, state.processedRows, state.totalRows);
                 if (cancellationRegistry.isCancelled(job.getId())) {
                     state.cancelled = true;
                     progressService.finishItem(itemId, "CANCELLED", item.rowsSeen, item.defTotal);
@@ -370,11 +366,6 @@ public class PrecheckJobRunner {
         }
     }
 
-    private Map<String, Object> doneEvent(Job job, Job.JobStatus status, int errors) {
-        return Map.of("jobId", job.getId(), "jobType", "PRECHECK",
-                "status", status, "errors", errors);
-    }
-
     /**
      * 作业级 issue 的 {@code def_code} 哨兵（{@code validation_issues.def_code} 为 NOT NULL；同 ExportJobRunner 口径）。
      */
@@ -407,8 +398,7 @@ public class PrecheckJobRunner {
                 }
                 log.warn("Precheck job data transaction rolled back or commit failed, terminal FAILED written jobId={}",
                         job.getId());
-                terminalWriter.completeNow(job, Job.JobStatus.FAILED, 1, 0, 0, 0,
-                        doneEvent(job, Job.JobStatus.FAILED, 1));
+                terminalWriter.completeNow(job, Job.JobStatus.FAILED, 1, 0, 0, 0);
             }
         });
     }
@@ -451,16 +441,5 @@ public class PrecheckJobRunner {
             log.warn("Failed to load reference value set refDef={}", refDefCode, e);
         }
         return values;
-    }
-
-    /**
-     * 行级进度事件：与 {@link JobProgressService#snapshot} 同一对数字，并携当前处理项（④ 纯增量字段）。
-     */
-    private void publishProgress(Job job, ConfigDefinition def, int processed, int total) {
-        int pct = total > 0 ? (processed * 100 / total) : 0;
-        taskSseService.publish(job.getTaskId(), "JOB_PROGRESS", Map.of(
-                "jobId", job.getId(), "jobType", job.getJobType(), "defCode", def.getCode(),
-                "currentItem", def.getCode(), "currentItemName", def.getName(),
-                "processed", processed, "total", total, "pct", pct));
     }
 }

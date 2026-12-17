@@ -45,7 +45,7 @@ import static org.mockito.Mockito.verify;
  * <ul>
  * <li>重复完成 —— 终态条件 UPDATE 只允许第一个写者落写，伴随字段整体不被覆盖；</li>
  * <li>完成与取消竞态 —— 条件 UPDATE 的影响行数决定唯一胜者；</li>
- * <li>取消的 Redis / SSE 旁路必须在 DB 提交之后才执行（旧实现事务内做网络 I/O）；</li>
+ * <li>取消的 Redis 旁路必须在 DB 提交之后才执行（旧实现事务内做网络 I/O）；</li>
  * <li>提交后失败归因 —— Redis 失败不回滚已提交的取消，只体现为 {@code redisWritten=false}；</li>
  * <li>finishItem 同步核父作业终态与进度 —— 作业已终态时条目终态写必须被丢弃；</li>
  * <li>snapshot 不得把终态之后的进度写回旧值。</li>
@@ -76,8 +76,6 @@ class JobTerminalStateCasTest {
 
     @MockitoBean
     private StringRedisTemplate redis;
-    @MockitoBean
-    private com.example.configmgr.task.service.TaskSseService taskSseService;
 
     @SuppressWarnings("unchecked")
     private final ValueOperations<String, String> valueOps =
@@ -238,7 +236,7 @@ class JobTerminalStateCasTest {
         }
     }
 
-    // ── 取消：DB 提交后才做 Redis / SSE，提交后失败归因 ─────────────────────
+    // ── 取消：DB 提交后才做 Redis，提交后失败归因 ─────────────────────────
 
     @Test
     void redisIsWrittenOnlyAfterCancelIsCommitted() {
@@ -257,25 +255,6 @@ class JobTerminalStateCasTest {
         assertThat(statusSeenFromAnotherConnection.get())
                 .as("Redis 写必须发生在 DB 提交之后（另一连接应已看到 CANCELLED）")
                 .isEqualTo("CANCELLED");
-    }
-
-    @Test
-    void sseIsPublishedOnlyAfterCancelIsCommitted() {
-        Task task = taskService.create(Task.TaskType.EXPORT, "R1-12-提交后SSE");
-        Job job = jobRepository.saveAndFlush(jobRow(task.getId(), Job.JobStatus.RUNNING));
-
-        AtomicReference<String> statusSeenFromAnotherConnection = new AtomicReference<>();
-        doAnswer(invocation -> {
-            statusSeenFromAnotherConnection.set(scalar(
-                    "SELECT STATUS FROM JOBS WHERE ID = " + job.getId()));
-            return null;
-        }).when(this.taskSseService).publish(anyLong(), anyString(), any());
-
-        jobService.cancel(job.getId(), "api");
-
-        verify(this.taskSseService).publish(anyLong(), anyString(), any());
-        assertThat(statusSeenFromAnotherConnection.get())
-                .as("SSE 推送必须发生在 DB 提交之后").isEqualTo("CANCELLED");
     }
 
     @Test

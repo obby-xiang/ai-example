@@ -41,12 +41,19 @@ class SseWriteResourceTest {
                     .isSameAs(resource.timeoutScheduler());
 
             AtomicReference<Thread> writer = new AtomicReference<>();
+            AtomicReference<SseWriteBudget.Result> result = new AtomicReference<>();
             CountDownLatch done = new CountDownLatch(1);
-            assertThat(first.write(() -> {
+            CountDownLatch callback = new CountDownLatch(1);
+            first.writeAsync(() -> {
                 writer.set(Thread.currentThread());
                 done.countDown();
-            }).outcome()).isEqualTo(SseWriteBudget.Outcome.SENT);
+            }, outcome -> {
+                result.set(outcome);
+                callback.countDown();
+            });
+            assertThat(callback.await(5L, TimeUnit.SECONDS)).as("异步写回调到达").isTrue();
             assertThat(done.await(5L, TimeUnit.SECONDS)).isTrue();
+            assertThat(result.get().outcome()).isEqualTo(SseWriteBudget.Outcome.SENT);
             assertThat(writer.get().getName()).as("线程名保留 sse-write- 前缀").startsWith("sse-write-");
             assertThat(writer.get().isDaemon()).as("守护线程（不阻止进程退出）").isTrue();
         }

@@ -134,7 +134,7 @@ import {useI18n} from 'vue-i18n'
  * 不恢复旧任务条件，也不经过旧条件 PUT 或无输入 createJob。
  * 2. 导出结果来自后端已落盘的 EXPORT 文件（`GET /tasks/{id}/files/{code}`）而不是内存行数组，
  *    与后端 ExportJobRunner/发布链路同源；
- * 3. 进度通道为 SSE（`JOB_PROGRESS`/`JOB_DONE`）+ 轮询兜底，蓝本是纯轮询。
+ * 3. 进度通道为 REST 快照轮询（`GET /api/jobs/{jobId}`，由 job-watch 驱动）。
  */
 import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue'
 import {useRoute, useRouter} from 'vue-router'

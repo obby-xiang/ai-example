@@ -19,7 +19,6 @@ import com.example.configmgr.task.entity.TaskItem;
 import com.example.configmgr.task.repo.TaskItemRepository;
 import com.example.configmgr.task.repo.TaskRepository;
 import com.example.configmgr.task.service.TaskService;
-import com.example.configmgr.task.service.TaskSseService;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.example.configmgr.ai.config.AiJsonUtils;
 import lombok.RequiredArgsConstructor;
@@ -76,7 +75,6 @@ public class PublishJobRunner {
     private final TaskItemRepository taskItemRepository;
     private final TaskRepository taskRepository;
     private final ValidationIssueRepository issueRepository;
-    private final TaskSseService taskSseService;
     private final AppProperties appProperties;
     private final JobCancellationRegistry cancellationRegistry;
     private final TaskService taskService;
@@ -101,9 +99,7 @@ public class PublishJobRunner {
         if (CollectionUtils.isEmpty(taskItemRepository.findByTaskIdOrderBySortOrder(job.getTaskId()))) {
             saveConflictIssue(job, JOB_LEVEL_DEF_CODE, null,
                     "任务 #" + job.getTaskId() + " 没有任何配置项（0 条目），发布作业没有可发布的数据，作业未成功");
-            terminalWriter.complete(job, Job.JobStatus.FAILED, 1, 0, 0, 0,
-                    Map.of("jobId", job.getId(), "jobType", "PUBLISH",
-                            "status", Job.JobStatus.FAILED, "errors", 1));
+            terminalWriter.complete(job, Job.JobStatus.FAILED, 1, 0, 0, 0);
             return;
         }
         progressService.markRunning(job.getId(), 0);
@@ -131,8 +127,6 @@ public class PublishJobRunner {
         // 任务 COMPLETED/步骤联动收编进 terminalWriter 落写成功分支（孪生翻写点同 Export）。
         terminalWriter.complete(job, status, finalOutcome.totalErrors(), 0,
                 finalOutcome.processedRows(), finalOutcome.totalRows(),
-                Map.of("jobId", job.getId(), "jobType", "PUBLISH",
-                        "status", status, "errors", finalOutcome.totalErrors()),
                 TaskSteps.PUBLISH);
     }
 
@@ -229,7 +223,6 @@ public class PublishJobRunner {
                 state.processedRows = state.finishedDefRows + processed;
                 progressService.updateItem(itemId, processed, CollectionUtils.size(stagingRows));
                 progressService.snapshot(job.getId(), state.processedRows, state.totalRows);
-                publishProgress(job, def, state.processedRows, state.totalRows);
                 if (cancellationRegistry.isCancelled(job.getId())) {
                     state.cancelled = true;
                     progressService.finishItem(itemId, "CANCELLED", processed, CollectionUtils.size(stagingRows));
@@ -341,9 +334,7 @@ public class PublishJobRunner {
             log.error("Publish job failure bookkeeping failed jobId={}", job.getId(), e);
         }
         terminalWriter.complete(job, Job.JobStatus.FAILED, errors, 0, 0,
-                (int) stagingRowRepository.countByTaskId(job.getTaskId()),
-                Map.of("jobId", job.getId(), "jobType", "PUBLISH",
-                        "status", Job.JobStatus.FAILED, "errors", errors));
+                (int) stagingRowRepository.countByTaskId(job.getTaskId()));
     }
 
     /**
@@ -384,17 +375,6 @@ public class PublishJobRunner {
                     }
                 })
                 .orElse(ImportMode.MERGE);
-    }
-
-    /**
-     * 行级进度事件：与 {@link JobProgressService#snapshot} 同一对数字，并携当前处理项（④ 纯增量字段）。
-     */
-    private void publishProgress(Job job, ConfigDefinition def, int processed, int total) {
-        int pct = total > 0 ? (processed * 100 / total) : 0;
-        taskSseService.publish(job.getTaskId(), "JOB_PROGRESS", Map.of(
-                "jobId", job.getId(), "jobType", job.getJobType(), "defCode", def.getCode(),
-                "currentItem", def.getCode(), "currentItemName", def.getName(),
-                "processed", processed, "total", total, "pct", pct));
     }
 
     /**

@@ -23,7 +23,6 @@ import com.example.configmgr.task.service.TaskSteps;
 import com.example.configmgr.task.entity.TaskFile;
 import com.example.configmgr.task.repo.TaskFileRepository;
 import com.example.configmgr.task.service.TaskService;
-import com.example.configmgr.task.service.TaskSseService;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.example.configmgr.ai.config.AiJsonUtils;
 import lombok.RequiredArgsConstructor;
@@ -60,7 +59,6 @@ public class ExportJobRunner {
     private final TaskFileRepository taskFileRepository;
     private final ExcelWriter excelWriter;
     private final FileStorageService fileStorage;
-    private final TaskSseService taskSseService;
     private final AppProperties appProperties;
     private final JobCancellationRegistry cancellationRegistry;
     private final JobProgressService progressService;
@@ -104,8 +102,7 @@ public class ExportJobRunner {
         if (CollectionUtils.isEmpty(items)) {
             saveIssue(jobId, JOB_LEVEL_DEF_CODE,
                     "任务 #" + taskId + " 没有任何配置项（0 条目），导出作业没有可处理的数据，作业未成功");
-            terminalWriter.complete(job, Job.JobStatus.FAILED, 1, 0, 0, 0,
-                    doneEvent(job, Job.JobStatus.FAILED));
+            terminalWriter.complete(job, Job.JobStatus.FAILED, 1, 0, 0, 0);
             return;
         }
         int estimatedRows = items.stream()
@@ -124,7 +121,7 @@ public class ExportJobRunner {
             if (!isRollbackOnly()) {
                 saveIssue(jobId, JOB_LEVEL_DEF_CODE, "导出作业失败: " + issueMessage());
                 terminalWriter.complete(job, Job.JobStatus.FAILED, state.errorCount, 0,
-                        state.processedRows, state.totalRows, doneEvent(job, Job.JobStatus.FAILED));
+                        state.processedRows, state.totalRows);
             }
             return;
         }
@@ -135,7 +132,7 @@ public class ExportJobRunner {
         snapshot.total = state.totalRows;
         snapshot.errors = state.errorCount;
         terminalWriter.complete(job, status, state.errorCount, 0, state.processedRows, state.totalRows,
-                doneEvent(job, status), TaskSteps.EXPORT);
+                TaskSteps.EXPORT);
     }
 
     private ExportJobInput readInput(Job job, RunSnapshot snapshot, RunState state) {
@@ -169,8 +166,7 @@ public class ExportJobRunner {
         snapshot.errors = 1;
         issueRepository.deleteByJobId(job.getId());
         saveIssue(job.getId(), JOB_LEVEL_DEF_CODE, "导出作业失败: " + issueMessage());
-        terminalWriter.complete(job, Job.JobStatus.FAILED, 1, 0, 0, 0,
-                doneEvent(job, Job.JobStatus.FAILED));
+        terminalWriter.complete(job, Job.JobStatus.FAILED, 1, 0, 0, 0);
     }
 
     private void registerRollbackConvergence(Job job, RunSnapshot snapshot) {
@@ -184,7 +180,7 @@ public class ExportJobRunner {
                     log.warn("Export job data transaction rolled back, terminal FAILED written to avoid stuck RUNNING jobId={}",
                             job.getId());
                     terminalWriter.completeNow(job, Job.JobStatus.FAILED, snapshot.errors, 0,
-                            snapshot.processed, snapshot.total, doneEvent(job, Job.JobStatus.FAILED));
+                            snapshot.processed, snapshot.total);
                 }
             });
         }
@@ -287,7 +283,7 @@ public class ExportJobRunner {
             }
             filtered.add(data);
             if (CollectionUtils.size(filtered) % appProperties.getJob().getBatchSize() == 0) {
-                processFilterBatch(job, def, itemId, state, item);
+                processFilterBatch(job, itemId, state, item);
                 if (state.cancelled) {
                     break;
                 }
@@ -296,13 +292,12 @@ public class ExportJobRunner {
         return filtered;
     }
 
-    private void processFilterBatch(Job job, ConfigDefinition def, Long itemId,
+    private void processFilterBatch(Job job, Long itemId,
                                     RunState state, ItemState item) throws InterruptedException {
         Thread.sleep(appProperties.getJob().getDemoBatchDelayMs());
         state.processedRows = state.finishedDefRows + item.rowsSeen;
         progressService.updateItem(itemId, item.rowsSeen, item.defTotal);
         progressService.snapshot(job.getId(), state.processedRows, state.totalRows);
-        publishProgress(job, def, state.processedRows, state.totalRows);
         if (cancellationRegistry.isCancelled(job.getId())) {
             state.cancelled = true;
             progressService.finishItem(itemId, "CANCELLED", item.rowsSeen, item.defTotal);
@@ -398,10 +393,6 @@ public class ExportJobRunner {
 
     }
 
-    private Map<String, Object> doneEvent(Job job, Job.JobStatus status) {
-        return Map.of("jobId", job.getId(), "jobType", "EXPORT", "status", status);
-    }
-
     /**
      * 写一条 ERROR 级 {@link ValidationIssue}（T3-3）。
      *
@@ -424,16 +415,5 @@ public class ExportJobRunner {
      */
     private static String issueMessage() {
         return "导出失败，请查看服务日志或稍后重试";
-    }
-
-    /**
-     * 行级进度事件：与 {@link JobProgressService#snapshot} 同一对数字，并携当前处理项（④ 纯增量字段）。
-     */
-    private void publishProgress(Job job, ConfigDefinition def, int processed, int total) {
-        int pct = total > 0 ? (processed * 100 / total) : 0;
-        taskSseService.publish(job.getTaskId(), "JOB_PROGRESS", Map.of(
-                "jobId", job.getId(), "jobType", job.getJobType(), "defCode", def.getCode(),
-                "currentItem", def.getCode(), "currentItemName", def.getName(),
-                "processed", processed, "total", total, "pct", pct));
     }
 }

@@ -18,7 +18,7 @@ final class ProductionScenarioCatalog {
 		register(new PurgeScenarios.FullLifecycle());
 		register(new LeaseFencedTakeoverScenario());
 
-		// P1：高放大接口、跨实例一致性与持续资源治理（29）。
+		// P1：高放大接口、跨实例一致性与持续资源治理（25）。
 		register(new PurgeScenarios.RetryFairness());
 		register(new PurgeScenarios.ActiveDeferred());
 		register(new StartupResumeCandidateStormScenario());
@@ -27,8 +27,6 @@ final class ProductionScenarioCatalog {
 		register(new JobCancelVersionAndDbFallbackScenario());
 		register(new JobWatchdogSingleflightScenario());
 		register(new TaskDeleteSlowRedisLockHoldScenario());
-		register(new TaskEventScenario.PubsubFanout());
-		register(new TaskEventScenario.SlowEmitterSaturation());
 		register(new FrameWakeScenario.AppendHotLarge());
 		register(new FrameWakeScenario.ReplayGapAndTrim());
 		register(new FrameWakeScenario.WakeCoalesceAndReconnect());
@@ -47,8 +45,7 @@ final class ProductionScenarioCatalog {
 		register(new KbCorpusScenario());
 		register(new RedisAvailabilityScenario());
 
-		// P2：固定配置、健康、缓存与降级（8）。
-		register(new TaskEventScenario.RedisDownLazyStart());
+		// P2：固定配置、健康、缓存与降级（7）。
 		register(new CancelObservationScenario());
 		register(new MemoryPurgeScenario.FindIdsScan());
 		register(new KbCacheOutageScenario());

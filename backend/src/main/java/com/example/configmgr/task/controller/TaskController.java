@@ -9,13 +9,11 @@ import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.entity.TaskFile;
 import com.example.configmgr.task.repo.TaskFileRepository;
 import com.example.configmgr.task.service.TaskService;
-import com.example.configmgr.task.service.TaskSseService;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
-import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -26,7 +24,6 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -41,7 +38,6 @@ import java.util.Set;
 public class TaskController {
 
     private final TaskService taskService;
-    private final TaskSseService taskSseService;
     private final JobRepository jobRepository;
     private final TaskFileRepository taskFileRepository;
 
@@ -209,11 +205,6 @@ public class TaskController {
     @PutMapping("/{id}/import-mode")
     public ApiResponse<Task> setImportMode(@PathVariable Long id, @RequestBody Map<String, String> body) {
         return ApiResponse.ok(taskService.setImportMode(id, body.get("mode")));
-    }
-
-    @GetMapping(value = "/{id}/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    public SseEmitter taskEvents(@PathVariable Long id) {
-        return taskSseService.subscribe(id);
     }
 
     @GetMapping("/{id}/files")

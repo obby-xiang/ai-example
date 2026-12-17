@@ -49,8 +49,8 @@ import static org.mockito.Mockito.verifyNoInteractions;
  *
  * <p>覆盖：
  * <ul>
- * <li>I-1：取消的 Redis/SSE 旁路在事务模板返回后执行 —— 事务同步已清理、另一连接已见 CANCELLED；</li>
- * <li>I-1 兼容：重复取消仍为 409，且 409 不写 Redis/不推 SSE；SSE 失败归因不回滚；</li>
+ * <li>I-1：取消的 Redis 旁路在事务模板返回后执行 —— 事务同步已清理、另一连接已见 CANCELLED；</li>
+ * <li>I-1 兼容：重复取消仍为 409，且 409 不写 Redis；</li>
  * <li>I-1 列保留：取消不整行回写 progress/total/startedAt；</li>
  * <li>I-2：取消后写指纹摘要不复活作业；并发“先读 RUNNING、后取消、再写摘要”同样不复活；</li>
  * <li>I-3：updateItem / markItemFinal 在父作业终态或条目终态后的迟到写 0 行，
@@ -86,8 +86,6 @@ class JobSideWriteGuardTest {
 
     @MockitoBean
     private StringRedisTemplate redis;
-    @MockitoBean
-    private com.example.configmgr.task.service.TaskSseService taskSseService;
 
     @SuppressWarnings("unchecked")
     private final ValueOperations<String, String> valueOps =
@@ -130,25 +128,6 @@ class JobSideWriteGuardTest {
     }
 
     @Test
-    void sseFailureAfterCommitIsAttributedAndDoesNotRollbackCancel() {
-        Task task = taskService.create(Task.TaskType.EXPORT, "I1-SSE失败归因");
-        Job job = jobRepository.saveAndFlush(jobRow(task.getId(), Job.JobStatus.RUNNING));
-
-        doThrow(new IllegalStateException("sse down in test"))
-                .when(this.taskSseService).publish(anyLong(), anyString(), any());
-
-        JobCancellationRegistry.CancelResult result = jobService.cancel(job.getId(), "api");
-
-        verify(this.taskSseService).publish(anyLong(), anyString(), any());
-        assertThat(result.redisWritten()).isTrue();
-        assertThat(reload(job.getId()).getStatus())
-                .as("SSE 失败只归因到提交后旁路，不回滚已提交的取消")
-                .isEqualTo(Job.JobStatus.CANCELLED);
-        assertThat(taskRepository.findById(task.getId()).orElseThrow().getStatus())
-                .isEqualTo(Task.TaskStatus.CANCELLED);
-    }
-
-    @Test
     void cancelDoesNotFullRowOverwriteProgressTotalAndStartedAt() {
         Task task = taskService.create(Task.TaskType.EXPORT, "I1-列保留");
         Job job = jobRow(task.getId(), Job.JobStatus.RUNNING);
@@ -177,23 +156,23 @@ class JobSideWriteGuardTest {
     // ── I-1 兼容：重复取消 / 409 旁路零副作用 ─────────────────────────────
 
     @Test
-    void secondCancelIsConflictAndWritesNoRedisOrSse() {
+    void secondCancelIsConflictAndWritesNoRedis() {
         Task task = taskService.create(Task.TaskType.EXPORT, "I1-重复取消");
         Job job = jobRepository.saveAndFlush(jobRow(task.getId(), Job.JobStatus.RUNNING));
 
         jobService.cancel(job.getId(), "api");
-        clearInvocations(this.valueOps, this.taskSseService);
+        clearInvocations(this.valueOps);
 
         assertThatThrownBy(() -> jobService.cancel(job.getId(), "api"))
                 .isInstanceOfSatisfying(ConflictException.class,
                         conflict -> assertThat(conflict.getCode()).isEqualTo("JOB_ALREADY_FINAL"));
 
-        verifyNoInteractions(this.valueOps, this.taskSseService);
+        verifyNoInteractions(this.valueOps);
         assertThat(reload(job.getId()).getStatus()).isEqualTo(Job.JobStatus.CANCELLED);
     }
 
     @Test
-    void cancelOnTerminalJobIsConflictWithNoRedisOrSseSideEffects() {
+    void cancelOnTerminalJobIsConflictWithNoRedisSideEffects() {
         Task task = taskService.create(Task.TaskType.EXPORT, "I1-终态取消");
         Job job = jobRepository.saveAndFlush(jobRow(task.getId(), Job.JobStatus.COMPLETED));
 
@@ -201,7 +180,7 @@ class JobSideWriteGuardTest {
                 .isInstanceOfSatisfying(ConflictException.class,
                         conflict -> assertThat(conflict.getCode()).isEqualTo("JOB_ALREADY_FINAL"));
 
-        verifyNoInteractions(this.valueOps, this.taskSseService);
+        verifyNoInteractions(this.valueOps);
         assertThat(reload(job.getId()).getStatus()).isEqualTo(Job.JobStatus.COMPLETED);
     }
 

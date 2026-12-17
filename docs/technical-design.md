@@ -181,11 +181,10 @@ UPLOAD → PRECHECK → IMPORT → PUBLISH
   ├── POST /api/ai/sessions/{sid}/interactions/{iid}  (批准/拒绝 HITL)
   └── DELETE /api/ai/sessions/{sid}/runs/current      (取消本轮)
 
-任务/作业进度走另一条流：
-  GET /api/tasks/{id}/events → JOB_PROGRESS / JOB_DONE / HEARTBEAT
-  （手动刷新批 S5 起 TASK_CHANGED 发布链已摘除：TaskChangedEvent/TaskService.publishTaskChanged/
-    TaskSseService.onTaskChanged 均删除，本通道只剩作业进度/终态帧 + 订阅首帧心跳；
-    通道当前唯一消费方是前端 job-watch 作业跟踪，任务中心不自刷不订阅）
+任务/作业进度走 REST 快照轮询：
+  GET /api/jobs/{jobId} → 作业状态/进度/终态快照（前端 job-watch 按固定节奏轮询）
+  （任务 SSE 通道 GET /api/tasks/{id}/events 及 TaskSseService/RedisTaskEventBus/TaskEventBus
+    与 JOB_PROGRESS/JOB_DONE 推送已删除；任务中心不自刷不订阅）
 ```
 
 #### AgentRuntime 主循环（虚拟线程）
@@ -294,7 +293,7 @@ void runAgentLoop(RunInput input, SseRunEmitter emitter) {
 
 - 前端路由变化 → `PUT /api/ai/sessions/{sid}/context`
 - AI 工具修改业务数据 → 后端落库 + 结构化操作流水（手动刷新批 S5 起 `TaskChangedEvent` 事件链已摘除，
-  该流不再产生 TASK_CHANGED 帧；作业进度/终态仍经 `GET /api/tasks/{id}/events` SSE 推送，消费方为前端 job-watch）
+  任务 SSE 通道已删除；作业进度/终态改为前端 job-watch 轮询 `GET /api/jobs/{jobId}` REST 快照）
 - AI 下发的导航/编辑器指令 → UI_COMMAND（见上）
 
 #### 上下文计量与压缩（上下文统计与压缩专项批①）
@@ -374,19 +373,19 @@ R5 全轮无有效候选 ⇒ 回退 `ContextEstimator` 估算并置 `est=true`�
 #### 联动而不耦合（关键架构原则）
 
 **单一事实来源**：任务/作业/配置的全部状态只存在后端。用户在工作区的操作与
-AI 的工具调用**走同一套 REST 接口修改后端状态**，并通过**同一条任务 SSE 事件流**
-广播变更。前端只订阅事件流、按事件刷新本地快照——事件来源（用户 or AI）对消费方透明：
+AI 的工具调用**走同一套 REST 接口修改后端状态**；前端通过现有 REST 快照轮询
+（如 `GET /api/jobs/{jobId}`、任务/文件查询）刷新本地快照——变更来源（用户 or AI）对消费方透明：
 
 ```
 用户操作 ──► REST(同一接口) ──┐
-                              ├──► 后端状态 ──► TaskSseService ──► SSE ──► 工作区订阅刷新
+                              ├──► 后端状态 ──► REST 快照轮询 ──► 工作区刷新
 AI 工具调用 ─► 同一服务(直接) ─┘
 ```
 
 由此保证解耦与可拆卸性：
 - **去掉 AI 面板**：工作区操作零依赖 AI 模块，功能完全不受影响
-- **去掉工作区**：AI 工具直接操作后端服务，任务/作业照常流转，事件无人订阅也不报错
-- 工作区步骤组件"认领"事件流中对应类型的作业（AI 启动的作业自动接管展示进度），
+- **去掉工作区**：AI 工具直接操作后端服务，任务/作业照常流转，无订阅者也不影响状态
+- 工作区步骤组件通过 REST 快照认领并展示 AI 启动的作业进度，
   外部变更同步本地表单状态（选配置勾选、查询条件等），本地未保存编辑受快照守卫保护
 
 **会话与页签**：sid 存于 sessionStorage（跟随浏览器页签）；新页签 = 新会话（无历史）；
@@ -429,7 +428,7 @@ App.vue（Tailwind flex 双栏：flex-1 工作区 + w-[380px] AI 栏）
 | Store | 职责 |
 |-------|------|
 | `useWorkspaceStore` | 当前页面上下文（page, taskId, step），上报给后端 |
-| `useTaskStore` | 任务数据、任务项、文件、作业状态；**订阅任务 SSE 事件流**（connectTaskStream），维护 liveJobs 片段供步骤组件认领 AI 启动的作业 |
+| `useTaskStore` | 任务数据、任务项、文件、作业状态；通过 REST 快照轮询（`GET /api/jobs/{jobId}` 等）维护 liveJobs 片段供步骤组件认领 AI 启动的作业，不建立任务 SSE 订阅 |
 | `useAiStore` | 会话管理、消息列表（含刷新恢复）、当前 run 状态、HITL 交互 |
 | `useDefinitionsStore` | 配置定义缓存 |
 
@@ -448,9 +447,10 @@ const reader = response.body.getReader()
 - `TOOL_START / TOOL_DONE`：工具执行状态
 - `INTERACTION_REQUEST`：HITL 卡片
 - `UI_COMMAND`：前端动作（navigate, open_editor, download）
-- `JOB_PROGRESS`：作业进度
 - `ERROR`：错误
 - `HEARTBEAT`：保活
+
+任务/作业进度不在 SSE 协议中：不存在任务事件流，前端以 `GET /api/jobs/{jobId}` REST 快照轮询跟踪作业进度与终态。
 
 ### 3.5 SpreadJS 集成
 

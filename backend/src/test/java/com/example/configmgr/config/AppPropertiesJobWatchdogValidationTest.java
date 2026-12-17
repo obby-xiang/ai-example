@@ -124,19 +124,6 @@ class AppPropertiesJobWatchdogValidationTest {
     }
 
     @Test
-    void nullTaskSseFailsFast() {
-        AppProperties properties = new AppProperties();
-        properties.getTask().setSse(null);
-
-        assertThatThrownBy(properties::verifyTaskSseEmitterTimeout)
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("app.task.sse");
-        assertThatThrownBy(properties::verifyTaskSseWriteTimeout)
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("app.task.sse");
-    }
-
-    @Test
     void nullJobWatchdogFailsFast() {
         AppProperties properties = new AppProperties();
         properties.getJob().setWatchdog(null);

@@ -211,10 +211,8 @@ public class AiProperties {
      * 展开的，静默变值等于让配置面说谎。
      *
      * <p>
-     * 读的是<b>绑定后</b>的值（绑定先于 {@code @PostConstruct}），与任务通道
-     * {@code app.task.sse.write-timeout} 的守卫（{@code com.example.configmgr.config.AppProperties}）
-     * 对称：两条通道都是"非正即启动失败"。这里 <b>fail-fast</b>：
-     * 本项配错没有"性能降级"这种解释空间，它只会让配置面与运行面说两套话。
+     * 读的是<b>绑定后</b>的值（绑定先于 {@code @PostConstruct}）：{@code app.ai.sse.write-timeout}
+     * 非正即启动失败，本项配错没有"性能降级"这种解释空间，它只会让配置面与运行面说两套话。
      */
     @PostConstruct
     void verifySseWriteTimeout() {
@@ -1152,8 +1150,7 @@ public class AiProperties {
          *
          * <p>
          * <b>必须 &gt; 0</b>：非正值会被 {@code SseWriteBudget.on} 静默回落成缺省 15s，
-         * 故改由启动期 {@link AiProperties#verifySseWriteTimeout()} 拦下（与任务通道
-         * {@code app.task.sse.write-timeout} 同一 fail-fast 姿态）。
+         * 故由启动期 {@link AiProperties#verifySseWriteTimeout()} 拦下。
          */
         private Duration writeTimeout = Duration.ofMillis(SseWriteBudget.DEFAULT_TIMEOUT_MILLIS);
     }

@@ -57,21 +57,21 @@ import java.util.concurrent.TimeUnit;
  *     = SIGTERM 后 drain 窗口（多实例 5s）+ graceful HTTP 收尾（postgresql profile 20s）
  *       + aiRunExecutor 10s + aiResumeTrigger 10s
  *   AsyncConfig.applicationTaskExecutor 30s
- *   四个新增 ExecutorShutdownLifecycle（每个共享总预算 2s，串行上界）8s
+ *   新增 ExecutorShutdownLifecycle（每个共享总预算 2s，串行上界；保守取 8s）8s
  *   生产自管/自有池（30s）
- *   TaskSseSchedulerLifecycle 2s
  * </pre>
  * <ul>
- * <li><b>生产 Spring 装配口径</b>：45 + 30 + 8 + 30 + 2 = <b>115 秒</b>，建议部署宽限期
- * <b>120 秒</b>（仅剩 5 秒余量）。生产自管 30 秒已排除生产注入模式下不启用的
- * {@code RedisTaskEventBus} 两个 owned 回退池，以及 {@code ConfirmGate} /
+ * <li><b>生产 Spring 装配口径</b>：45 + 30 + 8 + 30 = <b>113 秒</b>，建议部署宽限期
+ * <b>120 秒</b>（7 秒余量）。生产自管 30 秒已排除生产注入模式下不启用的任务事件总线回退池
+ * （已随任务 SSE 整域删除），以及 {@code ConfirmGate} /
  * {@code CancelledRunFinalizer} / {@code SpToolCallingManager} 的自有回退池（这些生产由注入池承担）。</li>
- * <li><b>全部自管/回退路径保守口径</b>：45 + Async 30 + 新 lifecycle 8 + 全部自管/回退 43 + TaskSse 2
- * = <b>128 秒</b>，建议 <b>150 秒</b>（22 秒余量）。其中 43 秒包含
- * {@code RedisTaskEventBus} 两个 owned 池各 2+2 秒及其余回退路径，与生产 120 秒口径分开记录。</li>
+ * <li><b>全部自管/回退路径保守口径</b>：45 + Async 30 + 新 lifecycle 8 + 全部自管/回退 39
+ * = <b>122 秒</b>，建议 <b>150 秒</b>（28 秒余量）。其中 39 秒已排除随任务 SSE 删除的任务事件总线
+ * 两个 owned 池各 2+2 秒，其余回退路径保持不变，与生产 120 秒口径分开记录。</li>
  * </ul>
- * 四个新 lifecycle 各自在共享 2 秒总预算内逐项关闭所管理的池（不是每池 2 秒）；首池耗尽预算后，
- * 后续池仍以 0 剩余预算执行 shutdown/必要 shutdownNow/终止检查。以上数字是关闭阶段的最坏等待上界
+ * 原任务事件分发生命周期随任务 SSE 整域删除；保留的 ExecutorShutdownLifecycle 各自在共享 2 秒总预算内
+ * 逐项关闭所管理的池（不是每池 2 秒），首池耗尽预算后后续池仍以 0 剩余预算执行 shutdown/必要 shutdownNow/终止检查；
+ * 上面仍保留 8 秒作为原串行上界的保守余量。以上数字是关闭阶段的最坏等待上界
  * 计算，不是实测终止时间，也不是对任意部署都充足的通用上限；仍需结合编排器信号处理开销与余量核对。
  * 现有模型/恢复触发池保持等待完成、不强中断，避免把在飞模型调用映射成用户取消。
  */

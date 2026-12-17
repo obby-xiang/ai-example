@@ -14,7 +14,6 @@ import com.example.configmgr.task.entity.TaskItem;
 import com.example.configmgr.task.repo.TaskFileRepository;
 import com.example.configmgr.task.repo.TaskItemRepository;
 import com.example.configmgr.task.service.TaskService;
-import com.example.configmgr.task.service.TaskSseService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -26,7 +25,6 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
-import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -58,8 +56,6 @@ class PrecheckJobRunnerTest {
     @Mock
     private FileStorageService fileStorage;
     @Mock
-    private TaskSseService taskSseService;
-    @Mock
     private AppProperties appProperties;
     @Mock
     private JobCancellationRegistry cancellationRegistry;
@@ -90,7 +86,7 @@ class PrecheckJobRunnerTest {
 
         assertThatCode(() -> runner.run(job)).doesNotThrowAnyException();
 
-        verify(terminalWriter).complete(eq(job), eq(Job.JobStatus.FAILED), eq(1), eq(0), eq(0), eq(0), anyMap());
+        verify(terminalWriter).complete(eq(job), eq(Job.JobStatus.FAILED), eq(1), eq(0), eq(0), eq(0));
         verify(progressService, never()).markRunning(anyLong(), anyInt());
     }
 }

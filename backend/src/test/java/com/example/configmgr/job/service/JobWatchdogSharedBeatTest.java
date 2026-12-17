@@ -156,7 +156,7 @@ class JobWatchdogSharedBeatTest {
 
         assertThat(this.watchdogB.metrics().get("judgedDeadTotal")).isEqualTo(0L);
         verify(this.terminalWriter, never())
-                .complete(any(), any(), anyInt(), anyInt(), anyInt(), anyInt(), any());
+                .complete(any(), any(), anyInt(), anyInt(), anyInt(), anyInt());
     }
 
     // ── C1：hold 不是无限豁免（持有者死亡 ⇒ ≤ 判死窗内接管）────────────────────
@@ -252,7 +252,7 @@ class JobWatchdogSharedBeatTest {
         this.watchdogB.scan();
 
         verify(this.terminalWriter, never())
-                .complete(any(), any(), anyInt(), anyInt(), anyInt(), anyInt(), any());
+                .complete(any(), any(), anyInt(), anyInt(), anyInt(), anyInt());
         verify(this.issueRepository, never()).save(any());
         assertThat(this.watchdogB.metrics().get("skippedUnavailableTotal"))
                 .as("Redis 不可读 = 无法确认，必须记降级计数（可观测）").isEqualTo(1L);
@@ -266,7 +266,7 @@ class JobWatchdogSharedBeatTest {
         this.watchdogB.scan();
 
         verify(this.terminalWriter, never())
-                .complete(any(), any(), anyInt(), anyInt(), anyInt(), anyInt(), any());
+                .complete(any(), any(), anyInt(), anyInt(), anyInt(), anyInt());
         assertThat(this.instanceB.isRunnerAlive(JOB_ID)).isTrue();
     }
 
@@ -340,7 +340,7 @@ class JobWatchdogSharedBeatTest {
         assertThat(this.watchdogB.metrics().get("judgedTimeoutTotal")).isEqualTo(1L);
         assertThat(this.watchdogC.metrics().get("judgedTimeoutTotal")).isEqualTo(1L);
         verify(this.terminalWriter, times(2)).complete(any(), eq(Job.JobStatus.FAILED),
-                anyInt(), anyInt(), anyInt(), anyInt(), any());
+                anyInt(), anyInt(), anyInt(), anyInt());
         verify(this.issueRepository, never()).save(any());
         assertThat(this.watchdogB.metrics().get("issueSuppressedTotal"))
                 .as("复审 I3：issue 必须单飞；租约不可用时宁可少写一条，也不能 N 实例各写一条")
@@ -361,7 +361,7 @@ class JobWatchdogSharedBeatTest {
 
         ArgumentCaptor<Job> judged = ArgumentCaptor.forClass(Job.class);
         verify(this.terminalWriter, times(1)).complete(judged.capture(), eq(Job.JobStatus.FAILED),
-                anyInt(), anyInt(), anyInt(), anyInt(), any());
+                anyInt(), anyInt(), anyInt(), anyInt());
         assertThat(judged.getValue().getId()).isEqualTo(JOB_ID);
         verify(this.cancellationRegistry, times(1)).cancel(JOB_ID, "job-watchdog");
     }

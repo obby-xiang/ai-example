@@ -37,7 +37,8 @@
 #   - AI key 经环境变量注入（AI_API_KEY，兼容 DEEPSEEK_API_KEY）；缺 key 时 AI 用例判 FAIL
 #   - Redis 可用（127.0.0.1:6379）：AI 会话记忆 / 确认门 / 会话锁
 #   - 建议启动参数：--app.job.batch-size=10 --app.job.demo-batch-delay-ms=150
-#     （TC11 断言 JOB_PROGRESS 事件流；batch-size 为默认 100 时小配置项不会跨分片边界）
+#     （TC11 通过 GET /api/jobs/{jobId} REST 快照轮询断言进度单调与终态 progress==total；
+#      batch-size=10 使小配置项跨分片边界产生可观测进度，demo-batch-delay-ms=150 拉开每批间隔）
 #   - 安全防护批①（裁决 I3，2026-10-21）：**限流不在 E2E 覆盖面，由单测覆盖**
 #     （AiRateLimiterTest 锁滑动窗口语义与降级；AiControllerChatGateTest 锁 20/21、429 形状、
 #     归一化与长度闸）。本脚本的 /chat 才 26 次、每 sessionId ≤ 22 次（TC18 取消后重试循环），
@@ -370,7 +371,7 @@ function Upload-File($taskId, $filePath, $fileName) {
 # ---------- SSE ----------
 
 # 读取 SSE 流；$stopOn 命中即断开；$sink 收集帧；$onOpen 在收到响应头之后、开始读流之前执行
-# （TC11 需要"先订阅、后启动作业"，故必须有这个时点）。
+# （供 AI 对话"响应头已到、尚未读流"的可控时序窗口使用，如 D-13；任务 TC11 已改 REST 快照轮询，不再订阅任务 SSE）。
 # 返回 {status, ok, text}：**非 2xx 不在这里抛错**，由调用方决定 —— Read-Sse 照旧抛错（既有 60+ 调用点
 # 的语义不变）；AR-04 要求的"先把历史三面断完、再判状态码"用 Ai-ChatSse 取状态码（见该函数）。
 function Read-SseCore($path, $bodyObj, [string[]]$stopOn, $sink, $onOpen) {
@@ -1180,35 +1181,43 @@ try {
 } catch { No 'TC10' $_.Exception.Message }
 
 # ============================================================
-# TC11 SSE 进度事件流（任务级事件通道）
+# TC11 REST 快照进度与终态（GET /api/jobs/{jobId}）
 #   源断言：订阅导出任务事件流收到 progress/done
-#   main 适配：GET /api/tasks/{id}/events（无名事件的 data 帧，type 在帧内），
-#   帧类型为 JOB_PROGRESS / JOB_DONE / HEARTBEAT（TASK_CHANGED 发布链已随手动刷新批 S5 摘除）；
-#   后端需以 --app.job.batch-size=10 启动（默认 100 时小配置项不跨分片边界，无进度帧）
+#   main 适配：任务 SSE 通道已删除；启动导出作业后轮询 GET /api/jobs/{jobId} REST 快照，
+#   断言进度单调不回退、终态 COMPLETED 且 progress == total；
+#   后端需以 --app.job.batch-size=10 --app.job.demo-batch-delay-ms=150 启动，
+#   使小配置项跨分片边界并产生可观测的多批次进度快照
 # ============================================================
-Say '--- TC11 SSE 进度事件流 ---'
+Say '--- TC11 REST 快照进度与终态 ---'
 try {
-    $script:t11 = New-ExportTask 'S5B-TC11-SSE进度' @('ALARM_THRESHOLD')
-    $frames11 = New-Object System.Collections.ArrayList
-    $script:tc11Job = $null
-    $onOpen11 = { $script:tc11Job = Start-JobOf $script:t11 'EXPORT' }
-    Read-Sse "/api/tasks/$($script:t11)/events" $null @('JOB_DONE') $frames11 $onOpen11
-    $prog = @($frames11 | Where-Object { $_.type -eq 'JOB_PROGRESS' })
-    $done = @($frames11 | Where-Object { $_.type -eq 'JOB_DONE' })
-    if ($prog.Count -lt 2) {
-        throw "收到 JOB_PROGRESS 帧 $($prog.Count) 条（后端需以 --app.job.batch-size=10 启动）"
+    $script:t11 = New-ExportTask 'S5B-TC11-REST进度' @('ALARM_THRESHOLD')
+    $job11 = Start-JobOf $script:t11 'EXPORT'
+    $script:tc11Job = $job11
+    if (-not $job11 -or -not $job11.id) { throw '未创建导出作业' }
+    $deadline11 = (Get-Date).AddMilliseconds($script:JobWaitTimeoutMs)
+    $progress11 = New-Object System.Collections.ArrayList
+    $last11 = $null
+    while ((Get-Date) -lt $deadline11) {
+        $snap11 = GetJson "/api/jobs/$($job11.id)"
+        $last11 = $snap11
+        if ($null -ne $snap11.progress) { [void]$progress11.Add([int]$snap11.progress) }
+        if (@('COMPLETED', 'FAILED', 'CANCELLED') -contains $snap11.status) { break }
+        Start-Sleep -Milliseconds 200
     }
-    $processed = @($prog | ForEach-Object { [int]$_.data.processed })
-    for ($i = 1; $i -lt $processed.Count; $i++) {
-        if ($processed[$i] -lt $processed[$i - 1]) { throw "进度倒退: $($processed -join ',')" }
+    if ($null -eq $last11) { throw '未读取到作业快照' }
+    if (@('COMPLETED', 'FAILED', 'CANCELLED') -notcontains $last11.status) {
+        throw "作业超时未结束: /api/jobs/$($job11.id)"
     }
-    if ($done.Count -lt 1) { throw '未收到 JOB_DONE' }
-    if ($done[$done.Count - 1].data.status -ne 'COMPLETED') { throw "JOB_DONE 状态 $($done[$done.Count - 1].data.status)" }
-    if ($processed[$processed.Count - 1] -ne 120) { throw "末条进度 processed=$($processed[$processed.Count - 1])，期望 120" }
-    if (-not $script:tc11Job) { throw '未创建导出作业' }
-    $s11 = Wait-Job $script:tc11Job.id
-    if ($s11.status -ne 'COMPLETED' -or $s11.progress -ne $s11.total) { throw "作业终态 $($s11.status) $($s11.progress)/$($s11.total)" }
-    Ok ("TC11 收到进度事件流 {0} 条（末条 {1}/120）+ JOB_DONE(COMPLETED)" -f $prog.Count, $processed[$processed.Count - 1])
+    if ($progress11.Count -lt 2) {
+        throw "进度快照仅 $($progress11.Count) 条（后端需以 --app.job.batch-size=10 --app.job.demo-batch-delay-ms=150 启动）"
+    }
+    for ($i = 1; $i -lt $progress11.Count; $i++) {
+        if ($progress11[$i] -lt $progress11[$i - 1]) { throw "进度倒退: $($progress11 -join ',')" }
+    }
+    if ($last11.status -ne 'COMPLETED') { throw "作业终态 $($last11.status)" }
+    if ($last11.progress -ne $last11.total) { throw "终态进度 progress=$($last11.progress) != total=$($last11.total)" }
+    if ($last11.total -ne 120) { throw "作业 total=$($last11.total)，期望 120" }
+    Ok ("TC11 REST 快照轮询 {0} 次（进度单调，末次 {1}/{2}）+ 终态 COMPLETED" -f $progress11.Count, $last11.progress, $last11.total)
 } catch { No 'TC11' $_.Exception.Message }
 
 # ============================================================

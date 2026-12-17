@@ -43,7 +43,6 @@ import static org.assertj.core.api.Assertions.assertThat;
         "spring.datasource.url=jdbc:h2:mem:job-rollback-terminal;DB_CLOSE_DELAY=-1",
         "spring.data.redis.port=1",
         "app.job.runner-active-store=memory",
-        "app.task.sse.cross-instance-store=memory",
         "app.job.watchdog.scan-period=1h",
         "app.job.demo-batch-delay-ms=0",
         "app.file.storage-path=./target/job-rollback-files"

@@ -18,7 +18,6 @@ import com.example.configmgr.task.entity.TaskItem;
 import com.example.configmgr.task.repo.TaskFileRepository;
 import com.example.configmgr.task.repo.TaskItemRepository;
 import com.example.configmgr.task.service.TaskService;
-import com.example.configmgr.task.service.TaskSseService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -240,7 +239,7 @@ class ExportLaunchServiceTest {
                     this.created == null ? List.of() : List.of(this.created));
             when(this.heartbeatRegistry.beginRunner(501L)).thenReturn(true);
             this.jobService = new JobService(this.jobRepository, mock(ValidationIssueRepository.class),
-                    mock(TaskSseService.class), mock(JobCancellationRegistry.class), this.heartbeatRegistry,
+                    mock(JobCancellationRegistry.class), this.heartbeatRegistry,
                     mock(JobTerminalWriter.class), this.asyncJobExecutor, this.taskService, this.taskItemRepository,
                     mock(JobItemRepository.class), mock(TaskFileRepository.class), mock(FileStorageService.class),
                     mock(PlatformTransactionManager.class));

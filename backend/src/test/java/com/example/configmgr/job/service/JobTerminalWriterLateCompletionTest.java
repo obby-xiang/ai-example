@@ -10,8 +10,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.TestPropertySource;
 
-import java.util.Map;
-
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
@@ -43,7 +41,7 @@ class JobTerminalWriterLateCompletionTest {
 
         // 执行器迟到提交 COMPLETED：finish 识别作业已 CANCELLED → 丢弃，任务态不得被翻回 COMPLETED
         Job cancelledJob = jobRepository.findByTaskId(taskId).get(0);
-        terminalWriter.complete(cancelledJob, Job.JobStatus.COMPLETED, 0, 0, 0, 0, Map.of());
+        terminalWriter.complete(cancelledJob, Job.JobStatus.COMPLETED, 0, 0, 0, 0);
 
         Task after = taskRepository.findById(taskId).orElseThrow();
         assertThat(after.getStatus()).as("迟到 COMPLETED 不得把已 CANCELLED 任务翻回")

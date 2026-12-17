@@ -174,7 +174,7 @@ class JobHeartbeatCleanupOrderTest {
         this.peerWatchdog.scan();
 
         verify(this.terminalWriter, never())
-                .complete(any(), any(), anyInt(), anyInt(), anyInt(), anyInt(), any());
+                .complete(any(), any(), anyInt(), anyInt(), anyInt(), anyInt());
         verify(this.issueRepository, never()).save(any());
         assertThat(this.peerWatchdog.metrics().get("judgedDeadTotal")).isEqualTo(0L);
     }

@@ -48,7 +48,6 @@ import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
-import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
@@ -193,8 +192,7 @@ final class StartupResumeCandidateStormScenario implements ProductionScenario {
 				}
 			}
 			return null;
-		}).when(terminal).complete(any(Job.class), eq(Job.JobStatus.FAILED), anyInt(), anyInt(), anyInt(), anyInt(),
-				anyMap());
+		}).when(terminal).complete(any(Job.class), eq(Job.JobStatus.FAILED), anyInt(), anyInt(), anyInt(), anyInt());
 		ExecutorService pool = Executors.newFixedThreadPool(2);
 		try {
 			for (Long jobId : jobIds) {
@@ -220,7 +218,7 @@ final class StartupResumeCandidateStormScenario implements ProductionScenario {
 			dataset.attributes.put("jobCandidatePeerSkippedNotLeader", peerSkipped);
 			verify(issues, times(2)).save(any());
 			verify(terminal, times(2)).complete(any(Job.class), eq(Job.JobStatus.FAILED), anyInt(), anyInt(), anyInt(),
-					anyInt(), anyMap());
+					anyInt());
 			dataset.attributes.put("jobCandidateJudgements", judged);
 		}
 		finally {

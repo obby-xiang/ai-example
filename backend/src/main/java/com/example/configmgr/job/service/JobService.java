@@ -15,7 +15,6 @@ import com.example.configmgr.task.entity.TaskItem;
 import com.example.configmgr.task.repo.TaskFileRepository;
 import com.example.configmgr.task.repo.TaskItemRepository;
 import com.example.configmgr.task.service.TaskService;
-import com.example.configmgr.task.service.TaskSseService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.example.configmgr.ai.config.AiJsonUtils;
 import com.fasterxml.jackson.databind.node.MissingNode;
@@ -38,7 +37,6 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.io.IOException;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.LongConsumer;
@@ -128,7 +126,6 @@ public class JobService {
 
     private final JobRepository jobRepository;
     private final ValidationIssueRepository issueRepository;
-    private final TaskSseService taskSseService;
     private final JobCancellationRegistry cancellationRegistry;
     private final JobHeartbeatRegistry heartbeatRegistry;
     private final JobTerminalWriter terminalWriter;
@@ -379,9 +376,7 @@ public class JobService {
             log.error("Runner-start failure issue write failed jobId={}", jobId, e);
         }
         try {
-            terminalWriter.completeNow(job, Job.JobStatus.FAILED, 1, 0, 0, 0,
-                    Map.of("jobId", jobId, "jobType", job.getJobType(),
-                            "status", Job.JobStatus.FAILED, "errors", 1));
+            terminalWriter.completeNow(job, Job.JobStatus.FAILED, 1, 0, 0, 0);
         } catch (RuntimeException e) {
             if (e != failure) {
                 failure.addSuppressed(e);
@@ -606,7 +601,7 @@ public class JobService {
      * </ul>
      *
      * <p><b>R1-12 / I-1 事务边界</b>：事务里只做状态 CAS（条件 UPDATE，影响行数判胜负）与任务态联动；
-     * Redis 写与 SSE 推送放在<b>事务模板返回之后</b>执行 —— 此时提交、事务资源解绑与
+     * Redis 写与心跳 fence 放在<b>事务模板返回之后</b>执行 —— 此时提交、事务资源解绑与
      * EntityManager/连接清理都已完成，不再占着 Hikari 连接等网络。仍是调用线程同步执行
      * （不是 fire-and-forget）；旁路失败只记日志/降级，不回滚已提交的取消，
      * 响应字段（{@code redisWritten}/{@code wokeInProcess}）语义不变。
@@ -618,10 +613,10 @@ public class JobService {
      * @return 取消落地形态（供端点/验证取证）
      */
     public JobCancellationRegistry.CancelResult cancel(Long jobId, String requestedBy) {
-        // 显式 REQUIRES_NEW：模板返回 = 已提交且已完成事务清理；之后才做 Redis/SSE。
+        // 显式 REQUIRES_NEW：模板返回 = 已提交且已完成事务清理；之后才做 Redis/心跳 fence 旁路。
         TransactionTemplate tx = new TransactionTemplate(this.transactionManager);
         tx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
-        Long taskId = tx.execute(status -> {
+        tx.executeWithoutResult(status -> {
             Job job = findById(jobId);
             if (!IN_FLIGHT.contains(job.getStatus())) {
                 throw finalConflict(jobId, job.getStatus());
@@ -647,9 +642,8 @@ public class JobService {
                 log.info("Job cancelled, open items converged to CANCELLED jobId={} items={}",
                         jobId, convergedItems);
             }
-            return job.getTaskId();
         });
-        return publishCancellationSideEffects(jobId, requestedBy, taskId);
+        return publishCancellationSideEffects(jobId, requestedBy);
     }
 
     private ConflictException finalConflict(Long jobId, Job.JobStatus status) {
@@ -658,14 +652,14 @@ public class JobService {
     }
 
     /**
-     * 取消提交后的同步旁路：先写 Redis 加速镜像与心跳 fence，再推 JOB_DONE。
+     * 取消提交后的同步旁路：写 Redis 加速镜像与心跳 fence。
      *
      * <p>I-1：调用点已保证事务模板返回（提交 + 连接/EntityManager 清理完成），
      * 因此这里不再使用 {@code afterCommit}/{@code isSynchronizationActive} 判断；
      * 两段失败只归因到旁路本身，不回滚取消、不改变端点响应形态。
      */
     private JobCancellationRegistry.CancelResult publishCancellationSideEffects(
-            Long jobId, String requestedBy, Long taskId) {
+            Long jobId, String requestedBy) {
         JobCancellationRegistry.CancelResult result;
         try {
             result = cancellationRegistry.cancel(jobId, requestedBy);
@@ -678,12 +672,6 @@ public class JobService {
             log.warn("Cancel acceleration mirror not written; runner boundaries will recheck DB jobId={}", jobId);
         }
         heartbeatRegistry.fenceCancelledRunner(jobId);
-        try {
-            taskSseService.publish(taskId, "JOB_DONE", Map.of(
-                    "jobId", jobId, "status", "CANCELLED"));
-        } catch (Exception e) {
-            log.error("Cancel committed but JOB_DONE publish failed jobId={}", jobId, e);
-        }
         return result;
     }
 }

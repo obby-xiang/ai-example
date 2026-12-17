@@ -478,9 +478,7 @@ public class JobWatchdog {
 
     private void applyJudgement(Job job, boolean timeout) {
         this.terminalWriter.complete(job, Job.JobStatus.FAILED, 1, 0,
-                job.getProgress(), job.getTotal(),
-                Map.of("jobId", job.getId(), "jobType", job.getJobType(),
-                        "status", Job.JobStatus.FAILED));
+                job.getProgress(), job.getTotal());
         try {
             JobCancellationRegistry.CancelResult cancelResult =
                     this.cancellationRegistry.cancel(job.getId(), "job-watchdog");

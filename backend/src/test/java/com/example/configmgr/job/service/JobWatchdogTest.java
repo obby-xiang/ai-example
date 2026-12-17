@@ -172,7 +172,7 @@ class JobWatchdogTest {
         this.watchdog.scan();
 
         assertThat(this.watchdog.metrics().get("tracked")).isEqualTo(0);
-        verify(this.terminalWriter, never()).complete(any(), any(), anyInt(), anyInt(), anyInt(), anyInt(), any());
+        verify(this.terminalWriter, never()).complete(any(), any(), anyInt(), anyInt(), anyInt(), anyInt());
         verify(this.cancellationRegistry, never()).cancel(anyLong(), any());
         verify(this.issueRepository, never()).save(any());
     }
@@ -225,7 +225,7 @@ class JobWatchdogTest {
 
         assertThat(this.watchdog.metrics().get("judgedTimeoutTotal")).isEqualTo(1L);
         verify(this.issueRepository, times(1)).save(any());
-        verify(this.terminalWriter, times(1)).complete(any(), any(), anyInt(), anyInt(), anyInt(), anyInt(), any());
+        verify(this.terminalWriter, times(1)).complete(any(), any(), anyInt(), anyInt(), anyInt(), anyInt());
         verify(this.cancellationRegistry, times(1)).cancel(anyLong(), any());
     }
 
@@ -247,7 +247,7 @@ class JobWatchdogTest {
     // ───────────────────────── helpers ─────────────────────────
 
     private void assertNoJudgement() {
-        verify(this.terminalWriter, never()).complete(any(), any(), anyInt(), anyInt(), anyInt(), anyInt(), any());
+        verify(this.terminalWriter, never()).complete(any(), any(), anyInt(), anyInt(), anyInt(), anyInt());
         verify(this.cancellationRegistry, never()).cancel(anyLong(), any());
     }
 
@@ -262,7 +262,7 @@ class JobWatchdogTest {
         assertThat(issue.getMessage()).contains("作业看门狗").contains(reasonKeyword);
 
         verify(this.terminalWriter).complete(eq(job), eq(Job.JobStatus.FAILED),
-                anyInt(), anyInt(), anyInt(), anyInt(), any());
+                anyInt(), anyInt(), anyInt(), anyInt());
         verify(this.cancellationRegistry).cancel(job.getId(), "job-watchdog");
     }
 

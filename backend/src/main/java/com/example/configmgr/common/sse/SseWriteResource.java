@@ -16,10 +16,9 @@ import java.util.concurrent.TimeUnit;
 /**
  * Spring 上下文内<b>唯一</b>的 SSE 共享写资源（单例）：有界弹性写池 + 有界写超时调度器。
  *
- * <p>AI 通道（{@code ai/run/RunRegistry} → {@code SseChatEmitter}）与任务通道
- * （{@code task/service/TaskSseService}）注入<b>同一个</b> Bean，各自用
- * {@link #budget(long)} 得到只差超时预算的 {@link SseWriteBudget} —— 执行器与调度器不按通道拆分、
- * 也不按预算复制。
+ * <p>AI 通道（{@code ai/run/RunRegistry} → {@code SseChatEmitter}）使用本 Bean，
+ * 通过 {@link #budget(long)} 得到对应超时预算的 {@link SseWriteBudget} —— 执行器与调度器为 AI SSE
+ * 单通道共享资源，不按订阅者或预算复制。
  *
  * <h2>形状（沿用原共享池语义）</h2>
  * <ul>
@@ -35,6 +34,7 @@ import java.util.concurrent.TimeUnit;
  * <h2>生命周期</h2>
  * 由 Spring 容器负责关闭（{@link DisposableBean}）：写池与调度器<b>逐项独立</b>优雅停止、有限等待，
  * 超时才强制关闭并记录未终止 WARN；中断标记恢复，释放异常（含 Error）只记有界 WARN 且不阻断下一项释放。
+ * 写池硬上限、单线程超时调度器与关闭生命周期保持不变。
  */
 @Slf4j
 @Component

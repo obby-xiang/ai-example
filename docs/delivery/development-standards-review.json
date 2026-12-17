@@ -1336,6 +1336,91 @@
         "unicode-stream-parsing": { "status": "not-affected", "reason": "未修改 UTF-8 编解码、SSE 分帧、字符串截断、代理对/字素簇或 JSON 转义逻辑；仅线程池容量配置、启动校验与容量文档。" },
         "verification-review": { "status": "checked", "reason": "逐 hunk 复核最终暂存 9 路径（5 covered + 4 测试文件按 v4 排除），暂存 diff 与 TASK3-DIFF.patch 经 cmp 字节一致，git diff --cached --check 通过；复用 Task3 真实日志 logs/task3/01-red-tests.log 为旧实现 26 tests/10 failures/1 error（新断言红灯），06-test-after-reformat.log 为 26 tests/1 failure/0 errors（25 个目标测试通过：AiPropertiesThreadCapTest 6/0/0、ConfigMgrApplicationThreadCapTest 2/0/0、ReadinessProbeRunnerTest 8/0/0、ProfileConfigContractTest 10 tests 中唯一失败为 BASE 既有 defaultWebTrustBoundaryIsEmpty:97，未写成 PASS），06 日志显示实际编译 379 生产源文件/891 测试源文件，07-compile-after-reformat.log 为 BUILD SUCCESS，08-checkstyle-after-reformat.log 为 0 violations，生产 Java 文件 IDEA Reformat 返回 ok；按任务要求门禁未重复运行性能/无关测试/Maven；未运行全量后端测试、真实服务启动/线程转储、20/50/100 实例压测、Tomcat/Reactor 满载或慢客户端注压、前端/E2E 或 IDEA Inspect Code；独立 DeepSeek agent-1730 SPEC_PASS/QUALITY_PASS 与 K3.1 Pro agent-1913 APPROVED。" }
       }
+    },
+    {
+      "fingerprint": "sha256:223d84e3ade35aad21af25ac66f436e00be43b0c27c38d9175f9758a409c3033",
+      "status": "reviewed",
+      "reason": "C1（整域删除任务 SSE / Redis 事件总线并统一作业进度轮询）提交门禁：暂存恰为 C1-DIFF.patch 的 64 个路径（15 删除 + 49 修改；其中 25 个非测试代码/文档进入 v4 covered，39 个测试代码/脚本被 v4 排除）另加本 ledger，git diff --cached 与 C1-DIFF.patch 经 cmp 字节一致，git diff --cached --check 通过；C4 的 6 个并行修改与 12 个既有前端测试 dirty、未跟踪文件均未暂存。逐 hunk 复核：任务 SSE 公开端点/TaskSseService/RedisTaskEventBus/TaskEventBus/两个任务事件配置与 app.task.sse 配置、JobRunner/JobService/JobTerminalWriter/JobWatchdog 的 publish/doneEvent 路径完整删除；保留 JobTerminalWriter afterCommit/REQUIRES_NEW/first-writer-wins/syncTaskOutcome/一次补偿/完成步骤联动、JobService 取消镜像与 heartbeat fence、JobRunner 进度落库/回滚/终态；SseWriteBudget 删除同步 write(SendTask)/ExecutionException/WriteFailure/Result.interrupted/Outcome.INTERRUPTED，保留 direct/writeDirect/writeAsync/15s/32 与 SseWriteResource 关闭生命周期；PerformanceScenarioCatalog 删除 3 个任务场景并按实际 HEAD 41→38（P0=6/P1=25/P2=7）同步 README/.env（方案文本 43→40 系陈旧 README 基数误算已如实披露）；AiExecutorConfig 停机预算 113/122；thread-pool-capacity.md 同步为 28 池（24 默认+4 回退）且 #19 为 AI SSE 单通道；TC11 改为 GET /api/jobs/{jobId} REST 快照，文档/脚本同步 REST 轮询。复用 C1 真实日志（门禁未重跑 Maven）：backend-compile.log EXIT 0（374 生产源文件 BUILD SUCCESS）、backend-checkstyle.log EXIT 0（0 violations）、IDEA Reformat 13 个生产 Java 文件返回 ok；baseline-relevant.log 为 394 tests/41 failures/23 errors/64 失败错误 ID，tests-final.log 为 361 tests/39 failures/23 errors/62 失败错误 ID，base-vs-after-change-failures.log 仅少已删除 SSE 专属用例 TaskSseServiceTest.taskFrameFormatIsUnchanged 与 JobSideWriteGuardTest.sseFailureAfterCommitIsAttributedAndDoesNotRollbackCancel、无新增失败，目标测试 SseWriteBudgetTest 8/0/0、SseWriteResourceTest 4/0/0、SseChatEmitterWriteBudgetTest 10/0/0、JobTerminalWriterTest 7/0/0 等通过；前端 typecheck/build EXIT 0，3 个 Vitest 文件 21/23 通过、2 个 task-center-view 既有失败未写成 PASS；真实启动/TC11 E2E/Redis 性能矩阵/完整套件/PMD/Inspect NOT_RUN；独立 DeepSeek agent-1730 SPEC_PASS/QUALITY_PASS（Fix1 I1 ADDRESSED）与独立 K3.1 Pro agent-1915 APPROVED。",
+      "reviewedAt": "2026-12-17T19:40:34+08:00",
+      "reviewer": "agent-370 / DeepSeek/deepseek-flash（提交门禁执行者；独立 DeepSeek 审查 agent-1730 SPEC_PASS/QUALITY_PASS，Fix1 I1 ADDRESSED；独立 K3.1 Pro 终审 agent-1915 APPROVED）",
+      "specChanges": [
+        {
+          "change": "整域删除任务 SSE 与 Redis 事件总线：删除公开 GET /api/tasks/{id}/events、TaskSseService/RedisTaskEventBus/TaskEventBus/TaskEventDispatchConfig/TaskSseSchedulerConfig 及专属测试与 TaskEventScenario；删除 AppProperties.task/Task.Sse/两段启动校验、application.yml app.task.sse 与测试属性 app.task.sse.cross-instance-store；TaskController 删除 TaskSseService/MediaType/SseEmitter 注入与端点；任务事件配置与端点不再存在。",
+          "reason": "按批准方案删除无消费方的任务 SSE/Redis pub/sub 通道与同步写等待，作业进度统一走现有 GET /api/jobs/{jobId} REST 快照轮询。",
+          "impact": "影响任务事件公开端点（现 404）、Redis 任务事件发布/订阅与任务 SSE 配置；任务 CRUD/overview/select-defs/step/import-mode/files、JobController、TenantIdentityFilter 与 AI SSE 通道保持；无旧新双链或兼容层。"
+        },
+        {
+          "change": "收敛四个 JobRunner、JobService、JobTerminalWriter、JobWatchdog 的 SSE 发布调用：删除 TaskSseService 字段/import、doneEvent Map 参数与 publishProgress/JOB_DONE 发布及失败分支；JobService.cancel 改 executeWithoutResult 仅保留取消 CAS/任务态联动/Redis 取消镜像/heartbeat fence；JobWatchdog 仅同步 complete 签名。",
+          "reason": "任务 SSE 删除后业务侧不再产生 JOB_PROGRESS/JOB_DONE，同时保留作业终态与取消的既有事务和补偿边界。",
+          "impact": "作业进度/终态不再对外发布任务帧，仅落库供 REST 快照读取；JobTerminalWriter 的 afterCommit/REQUIRES_NEW/first-writer-wins/terminalWritten/syncTaskOutcome/一次补偿/写完成步骤、JobService 取消事务与 HTTP 响应、JobWatchdog 判死/超时/取消语义保持不变。"
+        },
+        {
+          "change": "SseWriteBudget 删除同步 write(SendTask) 及其独占的 ExecutionException/TimeoutException import、WriteFailure、Result.interrupted()、Outcome.INTERRUPTED 与任务同步等待注释；保留 direct/writeDirect/writeAsync、超时调度、写超时/饱和计数、DEFAULT_TIMEOUT_MILLIS=15000、DEFAULT_MAX_WRITER_THREADS=32 及 SseWriteResource 共享写池/单线程超时/关闭生命周期；SseWriteBudgetTest 覆盖迁移到 writeAsync，SseWriteResourceTest 线程断言改用 writeAsync。",
+          "reason": "任务删除后同步写无生产消费者，按批准方案删除死路径与中断出口，保持 AI SSE 现有异步写与资源边界。",
+          "impact": "AI SseChatEmitter 的 writeAsync/direct/writeDirect、15 秒预算、32 线程写池、饱和/超时计数与关闭语义不变；不再存在任务同步写结果或 Outcome.INTERRUPTED；JobSideWriteGuardTest/JobTerminalStateCasTest 仅删除 SSE 发布专属用例。"
+        },
+        {
+          "change": "性能矩阵删除 TaskEventScenario.PubsubFanout/SlowEmitterSaturation/RedisDownLazyStart 三项注册及 ProductionProvenance 的 TaskSseService/RedisTaskEventBus 引用；性能 README 与 .env.example 删除 PERF_TASK_EVENT_SATURATION_FRAMES 并保留 PERF_TASK_REDIS_DELAY_MS；按仓库实际 catalog 由 41 项（P0=6/P1=27/P2=8）收敛为 38 项（P0=6/P1=25/P2=7），同步 README/.env 并清理两条 BASE 已不存在的 attachment 条目。",
+          "reason": "任务 SSE 删除后三项任务事件压测场景及其 provenance 失去对象；实际 HEAD catalog 为 41 而非方案/README 误算的 43，删除指定三项后目标为 38，未伪造 40 项口径。",
+          "impact": "纯测试场景注册与性能文档/README 口径同步，其余 38 个场景、故障注入与 Redis 指标保持；删除的仅为任务事件三场景与不存在 attachment 的陈旧文档计数，未改变产品协议或运行时行为。"
+        },
+        {
+          "change": "scripts/verify-e2e.ps1 TC11 从订阅任务 SSE 读 JOB_PROGRESS/JOB_DONE 改为启动 EXPORT 后每 200ms 轮询 GET /api/jobs/{jobId}，断言至少 2 条 progress 快照、进度单调不回退、终态 COMPLETED、progress==total 且 total==120；同步脚本头启动参数注释、Read-Sse $onOpen 说明、scripts/README.md 计数 156/AIE2E 121 与 TC11 参数说明；ai-visibility-action-browser.mjs 删除 taskMatch/任务 SSE 判定/completedExportTaskIds/expectedAbort EXPORT_COMPLETE/noteExportComplete 观察链。",
+          "reason": "任务 SSE 已删除，改用现有 REST 作业快照保持 TC11 端到端作业覆盖并清除脚本中对已删通道的依赖。",
+          "impact": "TC11 验证路径从任务事件流变为 REST 快照轮询，导出作业/120 行/终态/progress==total 覆盖保留；AI SSE 的 runMatch、终态 abort 与其他 REST 记录不变；scripts README 与脚本实际用例口径一致。"
+        },
+        {
+          "change": "docs/implementation-plan.md、docs/technical-design.md、frontend/src/utils/job-watch.ts、frontend/src/views/ExportWizardView.vue 改为 REST 快照轮询描述并明确任务 SSE 已删除；docs/delivery/thread-pool-capacity.md 同步为 28 池（24 默认+4 回退），删除已删任务 SSE 5 池 #23/#24/#25/#32/#33 及相关 TtlExecutors/未量化/任务事件队列说明，#19 writerPool 改为 AI SSE 单通道共享写出池并保留 32 线程/15 秒预算。",
+          "reason": "现行文档与保留注释必须与删除后的真实生产代码一致，避免继续引用已删任务 SSE 池、33 项旧基线或双通道描述。",
+          "impact": "纯文档/注释变更无运行时行为；普通任务/作业 API 进度改由现有 REST 快照轮询说明；AI SSE writer=32、15s 预算与 Tomcat/Reactor 配置未被本项修改，其他生产池容量说明保持。"
+        },
+        {
+          "change": "AiExecutorConfig 停机预算注释更新：移除任务 SSE/RedisTaskEventBus 停机预算项，生产 Spring 装配口径 45+30+8+30=113 秒（建议 120 秒，余 7 秒），全部自管/回退保守口径 45+30+8+39=122 秒（建议 150 秒，余 28 秒）；保留原 8 秒串行上界为保守余量并删除旧 115/128 与任务 SSE 生命周期说明。",
+          "reason": "任务 SSE 调度器与事件分发生命周期删除后需按剩余自管/回退池重算停机预算并保持保守上界说明。",
+          "impact": "仅更新 AiExecutorConfig 类 Javadoc 的停机时间预算计算，未修改线程池/调度器 Bean、队列、拒绝策略或关闭实现；生产/回退停机最坏等待上界与余量说明和实际删除对象一致。"
+        },
+        {
+          "change": "测试适配与证据边界：迁移/保留 Job 终态、取消、补偿、JobWatchdog、SseWrite/SSE AI 回归用例并删除仅服务已删任务 SSE 发布/帧路径的用例；复用 374 生产源文件编译成功、0 Checkstyle violations、IDEA Reformat ok、后端 target 测试与前端 typecheck/build 证据；真实服务启动/TC11 E2E/Redis 性能矩阵/完整套件/PMD/Inspect 为 NOT_RUN。",
+          "reason": "任务 SSE 与同步写删除后测试契约同步收敛，并如实区分既有失败与新增行为。",
+          "impact": "测试边界：后端 BASE 394 tests/41F/23E（64 个失败/错误 ID）与最终 361 tests/39F/23E（62 个 ID）相比仅少已删除 SSE 专属 2 个 ID、无新增失败，既有失败未写成 PASS；前端 3 个 Vitest 文件 21/23 通过、2 个 task-center-view 失败为 BASE 既有（目标文件无 diff）未写成 PASS；目标 SseWriteBudgetTest 8/0、SseWriteResourceTest 4/0、SseChatEmitterWriteBudgetTest 10/0、JobTerminalWriterTest 7/0 等通过。"
+        }
+      ],
+      "files": [
+        { "path": "backend/src/main/java/com/example/configmgr/ai/config/AiProperties.java", "status": "checked", "reason": "逐 hunk 复核 javadoc 注释：删除 app.task.sse.write-timeout/任务通道同步校验描述，改为 app.ai.sse.write-timeout 单通道 fail-fast；Sse.writeTimeout 注释仅保留 AI 15s 预算与 AIProperties 守卫说明；未改字段、校验方法、默认值或线程池配置。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/exec/AiExecutorConfig.java", "status": "checked", "reason": "逐 hunk 复核类 Javadoc 停机预算：移除 TaskSseSchedulerLifecycle 2s 与 RedisTaskEventBus 回退池描述，生产口径重算 45+30+8+30=113 秒（建议 120 秒余 7 秒）、自管/回退 45+30+8+39=122 秒（建议 150 秒余 28 秒），保留 8 秒保守上界并说明任务事件分发生命周期已删；未改任何 Bean/线程池/调度器/关闭代码。" },
+        { "path": "backend/src/main/java/com/example/configmgr/common/sse/SseWriteBudget.java", "status": "checked", "reason": "逐 hunk 复核：删除 ExecutionException/TimeoutException import、public Result write(SendTask)、WriteFailure、Result.interrupted、Outcome.INTERRUPTED 及任务同步等待注释；保留 direct()、writeDirect()、writeAsync()、超时定时调度、写超时/饱和计数、DEFAULT_TIMEOUT_MILLIS=15000、DEFAULT_MAX_WRITER_THREADS=32 与 Outcome{SENT,FAILED,TIMED_OUT,SATURATED}，注释改为 AI 单通道异步写。" },
+        { "path": "backend/src/main/java/com/example/configmgr/common/sse/SseWriteResource.java", "status": "checked", "reason": "逐 hunk 复核仅类/方法注释：删除 TaskSseService 共用写池与双通道描述，改为 AI SSE 通道通过 budget(long) 使用共享资源；写池 core=0/max=32、SynchronousQueue、单线程超时调度器、守护线程与关闭生命周期代码未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/config/AppProperties.java", "status": "checked", "reason": "逐 hunk 复核：删除 SseWriteBudget import、Task task 字段、verifyTaskSseEmitterTimeout/verifyTaskSseWriteTimeout 与空 AppProperties.Task/Task.Sse 嵌套类；保留 Job/FileStorage 及 verifyJobWatchdogKeys/verifyJobBatchKeys、Duration/ChronoUnit 导入与既有默认值校验。" },
+        { "path": "backend/src/main/java/com/example/configmgr/job/service/ExportJobRunner.java", "status": "checked", "reason": "逐 hunk 复核：删除 TaskSseService import/字段、doneEvent 方法、publishProgress 调用与私有方法，并删除 processFilterBatch 不再使用的 ConfigDefinition 形参；保留进度 updateItem/snapshot、文件落盘、回滚收敛、终态 complete 与 TaskSteps.EXPORT 联动。" },
+        { "path": "backend/src/main/java/com/example/configmgr/job/service/ImportJobRunner.java", "status": "checked", "reason": "逐 hunk 复核：删除 TaskSseService import/字段、doneEvent 方法/调用、publishProgress 调用/方法及 saveStagingBatch 不再使用的 ConfigDefinition 形参；保留依赖排序、暂存批次、错误 issue、回滚终态与任务条目状态联动。" },
+        { "path": "backend/src/main/java/com/example/configmgr/job/service/JobService.java", "status": "checked", "reason": "逐 hunk 复核：删除 TaskSseService import/字段、Map import、取消旁路 JOB_DONE publish 与失败日志，将事务 execute 改为 executeWithoutResult 并移除 publishCancellationSideEffects 的 taskId 实参；保留取消 REQUIRES_NEW/CAS/任务态联动/条目收敛、Redis 取消镜像、heartbeat fence 与 HTTP 返回语义。" },
+        { "path": "backend/src/main/java/com/example/configmgr/job/service/JobTerminalWriter.java", "status": "checked", "reason": "逐 hunk 复核：删除 TaskSseService 注入与 Map doneEvent 参数、publishAttempted/JOB_DONE 发布及发布未知异常分支；保留 afterCommit/无同步直接执行、REQUIRES_NEW、terminalWritten/first-writer-wins、syncTaskOutcome、tryLockForUpdate 跳过、writeCompletionStep 及一次任务联动补偿，异常文案改为任务联动失败两次。" },
+        { "path": "backend/src/main/java/com/example/configmgr/job/service/JobWatchdog.java", "status": "checked", "reason": "逐 hunk 复核 applyJudgement 仅删除 terminalWriter.complete 的 Map 实参，其余判死/超时/取消、heartbeat fence、issue 写入与指标逻辑未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/job/service/PrecheckJobRunner.java", "status": "checked", "reason": "逐 hunk 复核：删除 TaskSseService import/字段、doneEvent 方法/调用、publishProgress 调用/方法；保留校验行循环、指纹摘要定向写、回滚收敛、补偿与终态 complete。" },
+        { "path": "backend/src/main/java/com/example/configmgr/job/service/PublishJobRunner.java", "status": "checked", "reason": "逐 hunk 复核：删除 TaskSseService import/字段、publishProgress 调用/方法、zero-item 与结果/失败补记中的 doneEvent Map 实参；保留数据面事务、REPLACE 差集删除、冲突 issue、失败补记与 TaskSteps.PUBLISH 联动。" },
+        { "path": "backend/src/main/java/com/example/configmgr/task/config/TaskEventDispatchConfig.java", "status": "checked", "reason": "整文件删除：任务 SSE 跨实例派发/订阅执行器与 taskEventExecutorShutdownLifecycle 配置随任务事件总线整域移除，无残留引用。" },
+        { "path": "backend/src/main/java/com/example/configmgr/task/config/TaskSseSchedulerConfig.java", "status": "checked", "reason": "整文件删除：任务 SSE 事件调度器及 TaskEventSchedulerLifecycle 随任务 SSE 整域移除，原 2 秒停机预算从 AiExecutorConfig 说明中移除。" },
+        { "path": "backend/src/main/java/com/example/configmgr/task/controller/TaskController.java", "status": "checked", "reason": "逐 hunk 复核：删除 TaskSseService import/字段、重定向传递的构造器字段、MediaType/SseEmitter import 与 GET /{id}/events 方法；任务列表/创建/详情/删除/overview/select-defs/step/import-mode/files 端点逻辑未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/task/service/RedisTaskEventBus.java", "status": "checked", "reason": "整文件删除：含 Redis pub/sub 监听容器、既有派发/订阅执行器与 owned 回退池的任务事件总线随任务 SSE 删除，无调用方残留。" },
+        { "path": "backend/src/main/java/com/example/configmgr/task/service/TaskEventBus.java", "status": "checked", "reason": "整文件删除：任务事件总线接口/inProcess 实现仅服务已删除 TaskSseService 与 TaskEventScenario，无残留生产引用。" },
+        { "path": "backend/src/main/java/com/example/configmgr/task/service/TaskSseService.java", "status": "checked", "reason": "整文件删除：任务 SSE 订阅者管理、同步 write(SendTask) 调用、远端重试与帧发送全部移除；SseWriteBudget 同步路径随之成为死代码并已删除。" },
+        { "path": "backend/src/main/resources/application.yml", "status": "checked", "reason": "逐 hunk 复核：删除 app.task.sse 整段配置；app.ai.sse 注释改为 AI SSE 单通道写出池、保留 32 线程与 15s 写预算说明并删除任务通道/任务同步等待/对称守卫描述；server/spring/job 等其余配置未改。" },
+        { "path": "docs/delivery/thread-pool-capacity.md", "status": "checked", "reason": "Fix Round1 逐 hunk 复核：33→28 项（24 默认+4 回退），删除 #23/#24/#25/#32/#33 行及 TtlExecutors #25、未量化 #32/#33、任务事件派发/订阅队列与拒绝语义；#19 writerPool 改为 AI SSE 单通道共享写出池并保留 32/15s；同步 §1/§3/§4/§5/§6/§7 计数、RedisMessageListenerContainer 3→2 与 Tomcat/Reactor 既有描述，未改框架配置。静态检查表行 28、回退 4、旧引用 0。" },
+        { "path": "docs/implementation-plan.md", "status": "checked", "reason": "逐 hunk 复核：删除 /api/tasks/{id}/events 路由行与 JOB_PROGRESS SSE 示例，将进度说明改为 GET /api/jobs/{jobId} REST 快照轮询并声明任务 SSE/TaskSseService/RedisTaskEventBus/JOB_PROGRESS/JOB_DONE 已删除；AI SSE 协议等其他内容未改。" },
+        { "path": "docs/technical-design.md", "status": "checked", "reason": "逐 hunk 复核：任务/作业进度流段改为 REST 快照轮询并删除 TASK_CHANGED/TaskSseService 说明；状态同步、联动架构图/要点、useTaskStore 与 SSE 事件类型移除任务 SSE/JOB_PROGRESS 并说明 REST 轮询；AI SSE 与其余设计说明保持。" },
+        { "path": "frontend/src/utils/job-watch.ts", "status": "checked", "reason": "逐 hunk 复核仅文件头注释：删除原 GET /api/tasks/{id}/events EventSource 通道历史描述，明确任务 SSE 已删除且本入口仅 REST 快照轮询；watchJob 3s 轮询、hidden 停表、in-flight 守卫、终态 dispose 等代码未改。" },
+        { "path": "frontend/src/views/ExportWizardView.vue", "status": "checked", "reason": "逐 hunk 复核仅 script 顶部注释：将进度通道描述由 SSE JOB_PROGRESS/JOB_DONE+轮询兜底改为 REST 快照轮询（GET /api/jobs/{jobId}，由 job-watch 驱动）；页面模板/脚本逻辑未改。" },
+        { "path": "scripts/README.md", "status": "checked", "reason": "逐 hunk 复核文档：verify-e2e 用例计数更新为 156（35+91+24+4+2），TC11 启动参数说明改为 GET /api/jobs/{jobId} REST 快照进度/终态验证且不再要求 JOB_PROGRESS，AIE2E 清单计数同步为 121（88+2+24+4+2+1）；其余脚本说明未改。" }
+      ],
+      "domains": {
+        "dependency-reuse": { "status": "checked", "reason": "逐 hunk 检查未新增或升级依赖；删除 TaskSseService/RedisTaskEventBus/TaskSseSchedulerConfig 等自建通道，SseWriteBudget 继续复用现有 ExecutorService/ScheduledExecutorService 与 Guava/JDK 并发能力，脚本/文档使用现有 REST API 与 SseWriteBudget.writeAsync，无新库或手写替代。" },
+        "java-api-style": { "status": "checked", "reason": "逐 hunk 复核 13 个修改生产 Java 文件经 IDEA Reformat Code 返回 ok，删除无用的 TaskSseService/ExecutionException/TimeoutException/Map import 与过期 Javadoc，保留参数化日志、显式大括号与既有方法结构；Checkstyle 真实日志 C1-logs/backend-checkstyle.log 为 0 Checkstyle violations、BUILD SUCCESS，生产编译 374 源文件 BUILD SUCCESS；测试文件仅同步构造器/mock/签名。" },
+        "logging-exception-safety": { "status": "checked", "reason": "逐 hunk 复核删除的日志/异常仅为随任务 SSE 删除的 JOB_DONE 发布失败日志与 SseWriteBudget 同步调用方中断 WARN/Outcome.INTERRUPTED；保留 JobTerminalWriter 任务联动失败一次补偿与两次失败异常、JobService 取消 Redis 失败 WARN/降级结果、JobRunner 错误 issue/回滚日志及 AI writeAsync 失败/饱和/超时 WARN；未新增吞异常、降级或静默失败，日志参数化且不含敏感内容。" },
+        "toc-interaction": { "status": "not-affected", "reason": "前端仅修改 job-watch.ts 与 ExportWizardView.vue 两处注释，不改变轮询 3s 节奏、hidden 停表、在途去重、终态 dispose、EventSource 零连接或任何页面文案/卡片/滚动/确认流程；任务中心既有测试行为未改。" },
+        "protocol-redis-concurrency": { "status": "checked", "reason": "逐 hunk 复核：删除任务 SSE/Redis PUBLISH/事件总线及任务事件专用线程池，保留作业终态/CAS/取消 Redis 镜像/heartbeat fence 事务边界与 GET /api/jobs/{jobId} REST 快照；AI SSE writeAsync、15s 预算、32 线程写池、SseWriteResource 关闭生命周期与 RunRegistry 指标不变；TC11 改为 REST 轮询，未改其他 Redis 键/TTL/并发协议。" },
+        "unicode-stream-parsing": { "status": "not-affected", "reason": "未修改 UTF-8 编解码、AI SSE 分帧/解析、字符串截断、代理对/字素簇或 JSON 转义逻辑；仅删除任务 SSE 发送路径、调整作业 REST 快照脚本与文档，application.yml 解析已通过 YAML_OK 验证。" },
+        "verification-review": { "status": "checked", "reason": "逐 hunk 复核最终暂存 64 路径（25 covered + 39 测试/脚本按 v4 排除），git diff --cached 与 C1-DIFF.patch 经 cmp 字节一致、git diff --cached --check 通过；复用 C1 真实证据 C1-logs/backend-compile.log EXIT 0（374 生产源文件 BUILD SUCCESS）、backend-checkstyle.log EXIT 0（0 violations）、IDEA Reformat 13 文件返回 ok；目标测试 SseWriteBudgetTest 8/0/0、SseWriteResourceTest 4/0/0、SseChatEmitterWriteBudgetTest 10/0/0、JobTerminalWriterTest 7/0/0 等通过；BASE 394 tests/41F/23E（64 ID）对最终 361 tests/39F/23E（62 ID）仅少已删除两个 SSE 专属 ID、无新增失败，既有失败未写成 PASS；前端 3 个 Vitest 文件 21/23 通过、2 个 task-center-view 既有失败未写成 PASS，typecheck/build EXIT 0；node --check/PowerShell 解析/YAML 解析及 fix1 文档静态检查通过；真实服务启动/TC11 E2E/Redis 性能矩阵/完整套件/PMD/IDEA Inspect Code 为 NOT_RUN；独立 DeepSeek agent-1730 与 K3.1 Pro agent-1915 均批准。" }
+      }
     }
     ]
 }

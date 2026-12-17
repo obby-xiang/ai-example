@@ -19,7 +19,6 @@ import javax.sql.DataSource;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.Statement;
-import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowableOfType;
@@ -184,7 +183,7 @@ class JobGovernanceTest {
         outer.executeWithoutResult(status -> {
             job.setStatus(Job.JobStatus.RUNNING);
             jobRepository.save(job); // 执行器事务内的作业行写入
-            terminalWriter.complete(job, Job.JobStatus.FAILED, 2, 0, 3, 9, Map.of("jobId", job.getId()));
+            terminalWriter.complete(job, Job.JobStatus.FAILED, 2, 0, 3, 9);
         });
 
         assertThat(jobRepository.findById(job.getId()).orElseThrow().getStatus())

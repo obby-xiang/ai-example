@@ -39,7 +39,6 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
-import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
@@ -87,8 +86,7 @@ final class JobWatchdogSingleflightScenario implements ProductionScenario {
 				throw new IllegalStateException("watchdog test barrier timed out");
 			}
 			return null;
-		}).when(terminal).complete(any(Job.class), eq(Job.JobStatus.FAILED), anyInt(), anyInt(), anyInt(), anyInt(),
-				anyMap());
+		}).when(terminal).complete(any(Job.class), eq(Job.JobStatus.FAILED), anyInt(), anyInt(), anyInt(), anyInt());
 		JobWatchdog watchdogB = new JobWatchdog(repository, judge, terminal, cancellations, issues, properties);
 		JobWatchdog watchdogC = new JobWatchdog(repository, peer, terminal, cancellations, issues, properties);
 		ExecutorService pool = Executors.newFixedThreadPool(2);
@@ -119,7 +117,7 @@ final class JobWatchdogSingleflightScenario implements ProductionScenario {
 					"B judges once while C observes HELD and performs no terminal action");
 			verify(issues, times(1)).save(any());
 			verify(terminal, times(1)).complete(any(Job.class), eq(Job.JobStatus.FAILED), anyInt(), anyInt(), anyInt(),
-					anyInt(), anyMap());
+					anyInt());
 			String revoked = support.redis.opsForValue().get(JobHeartbeatRegistry.RUNNER_ACTIVE_PREFIX + jobId);
 			support.require(dataset, "revocation_is_shared_tombstone", revoked != null && revoked.startsWith("REVOKED|0|"),
 					"the late owner sees a versioned shared fence, active=" + revoked);
@@ -180,7 +178,7 @@ final class JobWatchdogSingleflightScenario implements ProductionScenario {
 							&& ((Number) watchdog.metrics().get("skippedUnavailableTotal")).longValue() >= 1L,
 					"the second heartbeat read fails closed after the lease was acquired");
 			verify(issues, times(0)).save(any());
-			verify(terminal, times(0)).complete(any(Job.class), any(), anyInt(), anyInt(), anyInt(), anyInt(), anyMap());
+			verify(terminal, times(0)).complete(any(Job.class), any(), anyInt(), anyInt(), anyInt(), anyInt());
 		}
 		finally {
 			support.faults.clear();

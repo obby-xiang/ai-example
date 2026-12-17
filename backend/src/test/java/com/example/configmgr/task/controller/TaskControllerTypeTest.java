@@ -7,7 +7,6 @@ import com.example.configmgr.job.repo.JobRepository;
 import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.repo.TaskFileRepository;
 import com.example.configmgr.task.service.TaskService;
-import com.example.configmgr.task.service.TaskSseService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.domain.Page;
@@ -34,7 +33,7 @@ class TaskControllerTypeTest {
     @BeforeEach
     void setUp() {
         this.taskService = mock(TaskService.class);
-        this.controller = new TaskController(this.taskService, mock(TaskSseService.class),
+        this.controller = new TaskController(this.taskService,
                 mock(JobRepository.class), mock(TaskFileRepository.class));
     }
 

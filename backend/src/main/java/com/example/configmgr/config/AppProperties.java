@@ -1,6 +1,5 @@
 package com.example.configmgr.config;
 
-import com.example.configmgr.common.sse.SseWriteBudget;
 import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -28,49 +27,6 @@ public class AppProperties {
 
     private Job job = new Job();
     private FileStorage file = new FileStorage();
-    private Task task = new Task();
-
-    /**
-     * 启动期校验 {@code app.task.sse.emitter-timeout} 必须为正。
-     *
-     * <p>读的是绑定后的值（绑定先于 {@code @PostConstruct}）。{@code 0} 表示订阅者没有生命周期
-     * 超时，卡住的写只能等容器连接超时兜底，释放时刻随连接配置漂移，因此非正值直接 fail-fast。
-     */
-    @PostConstruct
-    void verifyTaskSseEmitterTimeout() {
-        Task.Sse sse = this.task.getSse();
-        if (sse == null) {
-            throw new IllegalStateException("app.task.sse must be configured; set app.task.sse.emitter-timeout");
-        }
-        Duration emitterTimeout = sse.getEmitterTimeout();
-        if (emitterTimeout == null || emitterTimeout.isZero() || emitterTimeout.isNegative()) {
-            throw new IllegalStateException("app.task.sse.emitter-timeout must be > 0 (current = " + emitterTimeout
-                    + "); zero or a negative value disables the subscriber lifetime timeout, leaving blocked writes"
-                    + " after the 15s write budget with only the container connection-timeout as a fallback"
-                    + " (default 120s, varying with configuration)");
-        }
-    }
-
-    /**
-     * 启动期校验 {@code app.task.sse.write-timeout} 必须为正。
-     *
-     * <p>非正值会被 {@code SseWriteBudget.on} 静默回落成缺省 15s，使配置面与运行面不一致，
-     * 因此与 {@code emitter-timeout} 一样 fail-fast。
-     */
-    @PostConstruct
-    void verifyTaskSseWriteTimeout() {
-        Task.Sse sse = this.task.getSse();
-        if (sse == null) {
-            throw new IllegalStateException("app.task.sse must be configured; set app.task.sse.write-timeout");
-        }
-        Duration writeTimeout = sse.getWriteTimeout();
-        if (writeTimeout == null || writeTimeout.isZero() || writeTimeout.isNegative()) {
-            throw new IllegalStateException("app.task.sse.write-timeout must be > 0 (current = " + writeTimeout
-                    + "); zero or a negative value silently falls back to SseWriteBudget's default of 15s,"
-                    + " making runtime behavior differ from the configuration; use a smaller positive value"
-                    + " to release blocked writes sooner");
-        }
-    }
 
     /**
      * 启动期校验作业看门狗四键均为正，且 {@code heartbeat-interval × dead-multiplier < max-execution-time}。
@@ -211,43 +167,4 @@ public class AppProperties {
         private boolean multiInstance = false;
     }
 
-    /**
-     * 任务域配置（{@code app.task.*}）。
-     */
-    @Getter
-    @Setter
-    public static class Task {
-
-        private Sse sse = new Sse();
-
-        /**
-         * 任务级 SSE 通道（{@code GET /api/tasks/{id}/events}）的写侧预算。
-         *
-         * <p>写侧是阻塞式 servlet 写，与 AI 通道取同一缺省 15s
-         * （见 {@link com.example.configmgr.common.sse.SseWriteBudget}）。
-         */
-        @Getter
-        @Setter
-        public static class Sse {
-
-            /**
-             * 单帧写出的超时预算（缺省 15s）。超预算即摘除该订阅者并记 WARN，调用线程按预算脱身。
-             *
-             * <p>必须 &gt; 0：非正值会被 {@code SseWriteBudget.on} 静默回落成缺省 15s，
-             * 故由启动期 {@link AppProperties#verifyTaskSseWriteTimeout()} 拦下。
-             */
-            private Duration writeTimeout = Duration.ofMillis(SseWriteBudget.DEFAULT_TIMEOUT_MILLIS);
-
-            /**
-             * 订阅者（{@code SseEmitter}）的生命周期超时，必须 &gt; 0（{@code 0L} = 永不过期；
-             * 启动期由 {@link AppProperties#verifyTaskSseEmitterTimeout()} 强制）。
-             *
-             * <p>作用不是限制一帧写多久（那是 write-timeout），而是给这条流一个终期：到点容器关闭连接，
-             * 阻塞写抛 IOException 后线程退出。它不是写侧唯一的释放手段：卡住的写通常更早被容器连接
-             * 写超时收场；{@code 0L} 只是少这一层，释放时刻随连接配置漂移。缺省 5 分钟；
-             * 前端 EventSource 断线会自动重连，快照轮询兜底。
-             */
-            private Duration emitterTimeout = Duration.ofMinutes(5);
-        }
-    }
 }

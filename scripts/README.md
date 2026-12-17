@@ -5,7 +5,7 @@
 
 | 路径 | 作用 |
 | --- | --- |
-| `scripts/verify-e2e.ps1` | 端到端验证脚本（123 用例 = 既有 35 + 批① 桩模式 88，PowerShell）。断言对象是**已启动的后端**，脚本自身不启动任何服务。AI 对话请求统一带 `X-Tenant-Id`/`X-User-Id`（默认 tenant=1 / user=101），会话号一律取自后端 `POST /api/ai/session` 的字符串字段 `data.sessionId` |
+| `scripts/verify-e2e.ps1` | 端到端验证脚本（156 用例 = 既有 35 + 批① 91 + V1 24 + V2 4 + V5 2，PowerShell）。断言对象是**已启动的后端**，脚本自身不启动任何服务。AI 对话请求统一带 `X-Tenant-Id`/`X-User-Id`（默认 tenant=1 / user=101），会话号一律取自后端 `POST /api/ai/session` 的字符串字段 `data.sessionId` |
 | `scripts/b23l1-dual-instance.ps1` | **双实例 harness**（B23L1 批①）：8081/8082 共享同一 Redis + 桩上游，脚本自己起/等/收（也可 `-NoStart` 接已就绪实例）。AI 请求统一带身份头。只交付、施工期不运行 |
 | `scripts/redis5-cluster-smoke.sh` | **Redis 5.0.14 真集群冒烟网**（3 主 3 从、Docker）。`--static` 只做静态检查（**不连 Redis，不得当"5.0.14 已验证"**）；真集群模式才产出环境级证据，且**不替代**产品链路断言 |
 | `scripts/ci/forbid-redis-cluster-unsafe.mjs` | **Cluster / 5.0 兼容面 grep 守卫**：禁多库、禁 `KEYS`/`FLUSHDB`/跨键 `SCAN`、禁 6.2+ 的排他流 ID。`--self-check` 自证规则（命中/不命中/命中数），CI 两步均跑 |
@@ -26,11 +26,11 @@
 - **后端已在跑**，且满足：
   - AI key 经环境变量注入（`AI_API_KEY`，兼容 `DEEPSEEK_API_KEY` 兜底）；缺 key 时 AI 类用例判 FAIL；
   - **Redis 可用**（默认 `127.0.0.1:6379`）—— AI 会话记忆 / 确认门 / 会话锁都走它；
-  - 建议启动参数 `--app.job.batch-size=10 --app.job.demo-batch-delay-ms=150`（TC11 断言 `JOB_PROGRESS` 事件流；`batch-size` 为默认 100 时小配置项不会跨分片边界）；
+  - 建议启动参数 `--app.job.batch-size=10 --app.job.demo-batch-delay-ms=150`（TC11 通过 `GET /api/jobs/{jobId}` REST 快照轮询断言进度单调、终态 COMPLETED 与 `progress==total`；`batch-size=10` 使小配置项跨分片边界产生可观测进度，`demo-batch-delay-ms=150` 拉开每批间隔；不再需要任务 SSE）；
   - 日志级别 `com.example.configmgr=DEBUG`（TC10 与 Q8 的日志类断言依赖它）。
 - **数据面安全**：脚本只创建/删除自己的 `S5B-*` / `AIE2E-*` 任务与 `E2E_TEMP` 定义；`CURRENCY` 演示数据在 TC13 被替换为 3 行，TC19 用全量导出件恢复为 5 行。
 - **租户/用户身份**：AI 对话数据面（`/api/ai` 下除 `health` / `tools` / `tenants` / `startup-resume` 与 `providers` / `models` / `settings` 子树）的每个请求都要带 `X-Tenant-Id` / `X-User-Id`，后端缺头即 400。脚本统一在 HTTP/SSE 帮助函数里附加（默认 tenant=1 / user=101），业务数据与模型配置**不**加；会话号只取后端 `POST /api/ai/session` 的字符串字段 `data.sessionId`（十进制正整数、不超过 long 上限，**不按位数**：当前发号器是 13 位毫秒时间戳）。
-- **批① 88 条（AIE2E-*）**：接口级、桩模式下**零 SKIP**（本节不调用 `Gf-Skip`），末尾 `AIE2E-MANIFEST` 自校验「条数 88 / 逐域分布 / P0-P1-P2=12-50-26」；P0/P1 红 ⇒ `exit 1`，**P2 红只计数不阻塞**（设计稿 §4.2 第 5 项）。用例名单推导链见脚本第 3 节的注释（154 = 88 + 10 nightly + 41 UI + 7 多实例 + 8 收编）。
+- **批① AIE2E 121 条（AIE2E-*）**：接口级、桩模式下**零 SKIP**（本节不调用 `Gf-Skip`），末尾 `AIE2E-MANIFEST` 自校验「条数 121 / 逐域分布 / P0-P1-P2」；P0/P1 红 ⇒ `exit 1`，**P2 红只计数不阻塞**（设计稿 §4.2 第 5 项）。用例名单构成见脚本第 3 节注释（121 = 设计稿 88 + L-21 表格主用例 2 + V1 24 + V2 4 + V5 2 + AR-04 可控时序 409 1）。
 
 ### 1.2 参数表
 

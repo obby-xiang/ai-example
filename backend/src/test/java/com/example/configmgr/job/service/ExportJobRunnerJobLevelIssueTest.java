@@ -13,7 +13,6 @@ import com.example.configmgr.job.entity.ValidationIssue;
 import com.example.configmgr.job.repo.ValidationIssueRepository;
 import com.example.configmgr.task.repo.TaskFileRepository;
 import com.example.configmgr.task.service.TaskService;
-import com.example.configmgr.task.service.TaskSseService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -59,8 +58,6 @@ class ExportJobRunnerJobLevelIssueTest {
 
     private final FileStorageService fileStorage = mock(FileStorageService.class);
 
-    private final TaskSseService taskSseService = mock(TaskSseService.class);
-
     private final AppProperties appProperties = new AppProperties();
 
     private final ObjectMapper objectMapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
@@ -75,7 +72,7 @@ class ExportJobRunnerJobLevelIssueTest {
 
     private final ExportJobRunner runner = new ExportJobRunner(this.definitionService, this.dataRowRepository,
             this.taskService, this.taskFileRepository, this.excelWriter, this.fileStorage,
-            this.taskSseService, this.appProperties, this.cancellationRegistry,
+            this.appProperties, this.cancellationRegistry,
             this.progressService, this.terminalWriter, this.issueRepository,
             mock(com.example.configmgr.data.service.ConfigDataService.class),
             new JobHeartbeatRegistry(org.mockito.Mockito.mock(org.springframework.data.redis.core.StringRedisTemplate.class), "memory", this.appProperties, org.mockito.Mockito.mock(com.example.configmgr.job.repo.JobRepository.class), this.cancellationRegistry),
@@ -120,6 +117,6 @@ class ExportJobRunnerJobLevelIssueTest {
         // 终态仍以 FAILED 收尾（外层 catch 的既有语义不变）
         verify(this.terminalWriter).complete(any(Job.class), org.mockito.ArgumentMatchers.eq(Job.JobStatus.FAILED),
                 org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyInt(),
-                org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyInt(), any());
+                org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyInt());
     }
 }
