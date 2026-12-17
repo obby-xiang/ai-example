@@ -48,9 +48,10 @@ class AiToolsControllerTest {
     @Test
     @SuppressWarnings("unchecked")
     void apiResponseDropsTitleAndPinsAnnotationsVersion() {
+        ListTasksSample sample = new ListTasksSample();
         try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
-            context.registerBean(ListTasksSample.class);
-            context.registerBean(ToolRegistry.class);
+            context.registerBean(ListTasksSample.class, () -> sample);
+            context.registerBean(ToolRegistry.class, () -> new ToolRegistry(sample));
             context.refresh();
 
             ToolRegistry registry = context.getBean(ToolRegistry.class);

@@ -121,8 +121,7 @@ class SpToolCallingManagerDynamicDisclosureTest {
     @BeforeEach
     void setUp() {
         this.registryContext = new AnnotationConfigApplicationContext();
-        this.registryContext.registerBean(WizardTools.class);
-        this.registryContext.registerBean(ToolRegistry.class);
+        this.registryContext.registerBean(ToolRegistry.class, () -> new ToolRegistry(new WizardTools()));
         this.registryContext.refresh();
         this.toolRegistry = this.registryContext.getBean(ToolRegistry.class);
 

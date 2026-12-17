@@ -131,8 +131,7 @@ class ResumeContextRefreshTest {
 		// 本用例精确模拟 park 开启后的**续跑**（首轮已在挂起处结束，刷新点从未走到）：
 		// 因此不需要 park 开关本身（ResumeService 不读它）；开关行为由 FormSlotSilenceTest 覆盖。
 		this.registryContext = new AnnotationConfigApplicationContext();
-		this.registryContext.registerBean(WizardTools.class);
-		this.registryContext.registerBean(ToolRegistry.class);
+		this.registryContext.registerBean(ToolRegistry.class, () -> new ToolRegistry(new WizardTools()));
 		this.registryContext.refresh();
 		this.toolRegistry = this.registryContext.getBean(ToolRegistry.class);
 

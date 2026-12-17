@@ -13,13 +13,11 @@ import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.definition.DefaultToolDefinition;
 import org.springframework.ai.tool.definition.ToolDefinition;
 import org.springframework.ai.tool.method.MethodToolCallbackProvider;
+import org.springframework.aop.support.AopUtils;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.SmartInitializingSingleton;
-import org.springframework.beans.factory.config.BeanDefinition;
-import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
-import org.springframework.context.ApplicationContext;
 import org.springframework.stereotype.Component;
-import org.springframework.util.ClassUtils;
 
 import java.lang.reflect.Method;
 import java.util.ArrayList;
@@ -28,25 +26,22 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
- * Registry of all AI tools. Scans @Tool methods across all beans,
+ * Registry of all AI tools. Scans @Tool methods on explicitly registered tool objects,
  * enriches with @ToolScope for progressive disclosure.
  *
  * <p>
- * <b>启动失败 vs. 少工具</b>：扫描期<b>工具 bean 创建失败必须启动失败</b>（收集全部失败
- * bean 名后一次性抛出，消息点名到 bean）。理由 = 本类自述的"少工具比启动失败更难查"：构造期依赖环
- * 让整批工具静默消失时，应用看起来"正常启动"，症状只剩模型少了一组工具。非工具 bean 的创建失败
- * 仍按扫描噪音跳过（Spring 在真正用到它时照旧失败）。
+ * <b>启动失败 vs. 少工具</b>：生产工具由 Spring 构造注入 {@link ObjectProvider#getIfAvailable()}
+ * 直接取用，创建失败会使本 bean 构造失败并中止启动，不再扫描全部 Bean 或聚合推断失败 Bean 类型；
+ * 无关 Bean 不会因注册表初始化而被创建。
  */
 @Slf4j
 @Component
 public class ToolRegistry implements SmartInitializingSingleton {
-
-    @Autowired
-    private ApplicationContext applicationContext;
 
     /**
      * 工具定义唯一来源是注解，诊断面 / 日志使用固定版本标识。
@@ -56,9 +51,37 @@ public class ToolRegistry implements SmartInitializingSingleton {
     @Autowired(required = false)
     private KbService kbService;
 
+    private final List<Object> toolObjects;
+    private final boolean hasAiTools;
+    private final boolean hasKbTools;
+
     // name -> (meta, callback)
     private final Map<String, ToolMeta> metaMap = new LinkedHashMap<>();
     private final Map<String, ToolCallback> callbackMap = new LinkedHashMap<>();
+
+    @Autowired
+    public ToolRegistry(ObjectProvider<AiTools> aiToolsProvider, ObjectProvider<KbTools> kbToolsProvider) {
+        AiTools aiTools = aiToolsProvider.getIfAvailable();
+        KbTools kbTools = kbToolsProvider.getIfAvailable();
+        List<Object> present = new ArrayList<>(2);
+        if (aiTools != null) {
+            present.add(aiTools);
+        }
+        if (kbTools != null) {
+            present.add(kbTools);
+        }
+        this.toolObjects = List.copyOf(present);
+        this.hasAiTools = aiTools != null;
+        this.hasKbTools = kbTools != null;
+    }
+
+    public ToolRegistry(Object... toolObjects) {
+        this.toolObjects = Arrays.stream(toolObjects)
+                .map(toolObject -> Objects.requireNonNull(toolObject, "toolObjects must not contain null"))
+                .toList();
+        this.hasAiTools = Arrays.stream(toolObjects).anyMatch(AiTools.class::isInstance);
+        this.hasKbTools = Arrays.stream(toolObjects).anyMatch(KbTools.class::isInstance);
+    }
 
     @Override
     public void afterSingletonsInstantiated() {
@@ -66,50 +89,17 @@ public class ToolRegistry implements SmartInitializingSingleton {
     }
 
     public void init() {
-        List<String> failedToolBeans = new ArrayList<>();
-        List<RuntimeException> failures = new ArrayList<>();
-        for (String beanName : applicationContext.getBeanDefinitionNames()) {
-            Object bean;
-            try {
-                bean = applicationContext.getBean(beanName);
-            } catch (RuntimeException e) {
-                handleBeanFailure(beanName, e, failedToolBeans, failures);
-                continue;
-            }
-            scanBean(bean, beanName);
-        }
-        if (CollectionUtils.isNotEmpty(failedToolBeans)) {
-            throw new IllegalStateException("Failed to create " + failedToolBeans.size() + " tool beans: "
-                    + StringUtils.join(failedToolBeans, ", ")
-                    + "; startup aborted because missing tools are harder to diagnose than a startup failure",
-                    failures.getFirst());
+        for (Object toolObject : toolObjects) {
+            scanBean(toolObject);
         }
         assertDisclosureConsistency();
         assertNameRegistryConsistency();
         log.info("ToolRegistry: registered {} tools (definitions={})", callbackMap.size(), DEFINITIONS_VERSION);
     }
 
-    private void handleBeanFailure(String beanName, RuntimeException error, List<String> failedToolBeans,
-                                   List<RuntimeException> failures) {
-        if (isDeclaredToolBean(beanName)) {
-            failedToolBeans.add(beanName);
-            failures.add(error);
-            log.error("tool bean creation failed (startup aborts after scanning) bean={}", beanName, error);
-        } else {
-            log.warn("skipped bean that failed to create during scan (not a tool bean) bean={}", beanName, error);
-        }
-    }
-
-    private void scanBean(Object bean, String beanName) {
-        Class<?> cls = bean.getClass();
-        while (cls.isSynthetic() || cls.getName().contains("$$")) {
-            cls = cls.getSuperclass();
-            if (cls == null || cls == Object.class) {
-                cls = bean.getClass();
-                break;
-            }
-        }
-        boolean hasToolAnnotation = scanToolMethods(cls);
+    private void scanBean(Object bean) {
+        Class<?> targetClass = AopUtils.getTargetClass(bean);
+        boolean hasToolAnnotation = scanToolMethods(targetClass);
         try {
             var provider = MethodToolCallbackProvider.builder().toolObjects(bean).build();
             for (ToolCallback tc : provider.getToolCallbacks()) {
@@ -119,7 +109,7 @@ public class ToolRegistry implements SmartInitializingSingleton {
             if (!hasToolAnnotation) {
                 return;
             }
-            throw new IllegalStateException("Failed to register callbacks for tool bean " + beanName, e);
+            throw new IllegalStateException("Failed to register callbacks for tool bean " + targetClass.getName(), e);
         }
     }
 
@@ -192,15 +182,15 @@ public class ToolRegistry implements SmartInitializingSingleton {
      * 完全一致 —— 不允许表里有、注册没有（守卫会拦住一个永远不存在的工具），也不允许注册有、表里没有
      * （守卫/预检/披露按名字查表时把它当成未知或漏掉 KB 开关）。
      *
-     * <p>只在 {@code AiTools} 与 {@code KbTools} 两个生产工具 bean 都在容器里时校验：
-     * 轻装配用例（只注册少量受控替身工具）没有这两个 bean，此时"全集"不成立，校验跳过；
-     * 生产装配两者都是无条件 {@code @Component}，因此启动必然执行校验。
+     * <p>只在 {@code AiTools} 与 {@code KbTools} 两个生产工具对象都存在时校验：
+     * 轻装配用例（只传入少量受控替身工具，或只有 {@code AiTools}、无 {@code KbTools}）此时"全集"不成立，
+     * 校验跳过；生产装配两者都是无条件 {@code @Component}，因此启动必然执行校验。
      *
      * <p>为什么必须启动失败：副本漂移的运行时表现只是"某些调用静默不生效"或"KB 开关漏过滤"，
      * 启动期点名到具体工具名才能被及时发现。
      */
-    private void assertNameRegistryConsistency() {
-        if (!hasBeanType(AiTools.class) || !hasBeanType(KbTools.class)) {
+    void assertNameRegistryConsistency() {
+        if (!hasAiTools || !hasKbTools) {
             return;
         }
         Set<String> declared = new HashSet<>(AiToolNames.ALL);
@@ -219,13 +209,6 @@ public class ToolRegistry implements SmartInitializingSingleton {
                 + "(AiToolNames.ALL must list every @Tool exactly once): missing=" + missing
                 + " undeclared=" + undeclared
                 + "; startup aborted because guards, disclosure and KB filtering would drift from the actual tools");
-    }
-
-    /**
-     * 容器里是否声明了该类型的 bean（不触发 eager 初始化）。
-     */
-    private boolean hasBeanType(Class<?> type) {
-        return ArrayUtils.isNotEmpty(this.applicationContext.getBeanNamesForType(type, false, false));
     }
 
     /**
@@ -269,84 +252,6 @@ public class ToolRegistry implements SmartInitializingSingleton {
                     .append(backendWrite.stream().sorted().toList());
         }
         throw new IllegalStateException(message + "; startup aborted because runtime behavior would deadlock or bypass confirmation");
-    }
-
-    /**
-     * 该 bean 的<b>声明</b>类型里有没有 {@code @Tool} 方法 —— 只看 BeanDefinition，
-     * 绝不实例化（要判定的恰恰是"创建不出来"的那些 bean）。
-     *
-     * <p>
-     * 类型来源两条：{@code beanClassName}（{@code @Component} 等）或 {@code @Bean} 工厂方法的
-     * <b>返回类型</b>（工厂方法本身此刻不能调用 —— 它就是要失败的那一个）。两者都解析不出来时
-     * 返回 false：无法证明它是工具 bean 就不改变既有语义（宁可漏判，不可误伤）。
-     */
-    private boolean isDeclaredToolBean(String beanName) {
-        try {
-            ConfigurableListableBeanFactory beanFactory =
-                    (ConfigurableListableBeanFactory) applicationContext.getAutowireCapableBeanFactory();
-            return hasToolMethod(declaredType(beanFactory.getBeanDefinition(beanName), beanFactory));
-        } catch (RuntimeException e) {
-            // 手工注册的单例没有 BeanDefinition 等：无法判定 ⇒ 按非工具 bean 处理
-            log.warn("could not resolve bean declared type bean={}", beanName, e);
-            return false;
-        }
-    }
-
-    /**
-     * BeanDefinition → 声明类型（{@code null} = 解析不出，调用方按"非工具 bean"处理）。
-     */
-    private static Class<?> declaredType(BeanDefinition definition, ConfigurableListableBeanFactory beanFactory) {
-        if (definition.getBeanClassName() != null) {
-            return resolveClass(definition.getBeanClassName());
-        }
-        String factoryBeanName = definition.getFactoryBeanName();
-        String factoryMethodName = definition.getFactoryMethodName();
-        if (factoryBeanName == null || factoryMethodName == null) {
-            return null;
-        }
-        BeanDefinition factoryDefinition = beanFactory.getBeanDefinition(factoryBeanName);
-        Class<?> factoryType = factoryDefinition.getBeanClassName() == null
-                ? null : resolveClass(factoryDefinition.getBeanClassName());
-        if (factoryType == null) {
-            return null;
-        }
-        // 工厂方法可能是包级私有（测试替身常见），故走 getDeclaredMethods 并沿继承链找
-        for (Class<?> current = ClassUtils.getUserClass(factoryType); current != null && current != Object.class;
-             current = current.getSuperclass()) {
-            for (Method method : current.getDeclaredMethods()) {
-                if (method.getName().equals(factoryMethodName)) {
-                    return method.getReturnType();
-                }
-            }
-        }
-        return null;
-    }
-
-    private static Class<?> resolveClass(String className) {
-        try {
-            return ClassUtils.forName(className, ToolRegistry.class.getClassLoader());
-        } catch (ClassNotFoundException | LinkageError e) {
-            log.warn("could not resolve class for declared bean type className={}", className, e);
-            return null;
-        }
-    }
-
-    /**
-     * 沿继承链找 {@code @Tool}（{@link ClassUtils#getUserClass} 先剥掉 CGLIB 代理子类）。
-     */
-    private static boolean hasToolMethod(Class<?> type) {
-        if (type == null) {
-            return false;
-        }
-        for (Class<?> current = ClassUtils.getUserClass(type); current != null && current != Object.class;
-             current = current.getSuperclass()) {
-            for (Method method : current.getDeclaredMethods()) {
-                if (method.getAnnotation(Tool.class) != null) {
-                    return true;
-                }
-            }
-        }
-        return false;
     }
 
     /**

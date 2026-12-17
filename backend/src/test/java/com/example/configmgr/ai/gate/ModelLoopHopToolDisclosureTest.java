@@ -123,8 +123,8 @@ class ModelLoopHopToolDisclosureTest {
     @BeforeEach
     void setUp() {
         this.registryContext = new AnnotationConfigApplicationContext();
-        this.registryContext.registerBean(SpToolCallingManagerDynamicDisclosureTest.WizardTools.class);
-        this.registryContext.registerBean(ToolRegistry.class);
+        this.registryContext.registerBean(ToolRegistry.class,
+                () -> new ToolRegistry(new SpToolCallingManagerDynamicDisclosureTest.WizardTools()));
         this.registryContext.refresh();
         this.toolRegistry = this.registryContext.getBean(ToolRegistry.class);
 

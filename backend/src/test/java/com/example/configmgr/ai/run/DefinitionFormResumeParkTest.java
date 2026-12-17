@@ -186,8 +186,7 @@ class DefinitionFormResumeParkTest {
 		// 本类要的是**生产装配**（park=true）：宿主表单只在 park 下生效（见 DefinitionSelectionForm 类注）
 		this.properties.getPark().setEnabled(true);
 		this.registryContext = new AnnotationConfigApplicationContext();
-		this.registryContext.registerBean(WizardTools.class);
-		this.registryContext.registerBean(ToolRegistry.class);
+		this.registryContext.registerBean(ToolRegistry.class, () -> new ToolRegistry(new WizardTools()));
 		this.registryContext.refresh();
 		this.toolRegistry = this.registryContext.getBean(ToolRegistry.class);
 

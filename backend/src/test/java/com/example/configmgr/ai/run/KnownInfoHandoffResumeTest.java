@@ -144,8 +144,7 @@ class KnownInfoHandoffResumeTest {
 		this.identity = com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L);
 		this.properties.getPark().setEnabled(true);
 		this.registryContext = new AnnotationConfigApplicationContext();
-		this.registryContext.registerBean(WizardTools.class);
-		this.registryContext.registerBean(ToolRegistry.class);
+		this.registryContext.registerBean(ToolRegistry.class, () -> new ToolRegistry(new WizardTools()));
 		this.registryContext.refresh();
 		this.toolRegistry = this.registryContext.getBean(ToolRegistry.class);
 

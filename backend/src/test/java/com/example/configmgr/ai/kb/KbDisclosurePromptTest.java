@@ -8,8 +8,6 @@ import com.example.configmgr.ai.tool.ToolRisk;
 import com.example.configmgr.ai.tool.ToolScope;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.tool.ToolCallback;
-import org.springframework.context.annotation.AnnotationConfigApplicationContext;
-import org.springframework.test.util.ReflectionTestUtils;
 
 import java.lang.reflect.Method;
 import java.nio.file.Files;
@@ -53,24 +51,19 @@ class KbDisclosurePromptTest {
     @Test
     void registryDisclosesKbToolsInEveryContextAndPassesThirdDefense() throws Exception {
         KbTools tools = new KbTools(KbTestSupport.samplesService());
-        try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
-            context.registerBean(KbTools.class, () -> tools);
-            context.refresh();
-            ToolRegistry registry = new ToolRegistry();
-            ReflectionTestUtils.setField(registry, "applicationContext", context);
-            registry.init();
+        ToolRegistry registry = new ToolRegistry(tools);
+        registry.init();
 
-            for (AiContext ctx : List.of(AiContext.of("data", null, null, null, null),
-                    AiContext.of("tasks", null, null, null, null),
-                    AiContext.of(null, "EXPORT", "EXPORT", 1L, null))) {
-                List<String> disclosed = registry.forContext(ctx).stream()
-                        .map(ToolCallback::getToolDefinition).map(d -> d.name()).toList();
-                assertThat(disclosed).containsAll(TOOL_NAMES);
-                for (String name : TOOL_NAMES) {
-                    assertThat(registry.isContextMatched(name, ctx)).as(name).isTrue();
-                    assertThat(registry.riskOf(name)).isEqualTo(ToolMeta.RiskLevel.READ);
-                    assertThat(registry.channelOf(name)).isEqualTo(ToolMeta.Channel.BACKEND);
-                }
+        for (AiContext ctx : List.of(AiContext.of("data", null, null, null, null),
+                AiContext.of("tasks", null, null, null, null),
+                AiContext.of(null, "EXPORT", "EXPORT", 1L, null))) {
+            List<String> disclosed = registry.forContext(ctx).stream()
+                    .map(ToolCallback::getToolDefinition).map(d -> d.name()).toList();
+            assertThat(disclosed).containsAll(TOOL_NAMES);
+            for (String name : TOOL_NAMES) {
+                assertThat(registry.isContextMatched(name, ctx)).as(name).isTrue();
+                assertThat(registry.riskOf(name)).isEqualTo(ToolMeta.RiskLevel.READ);
+                assertThat(registry.channelOf(name)).isEqualTo(ToolMeta.Channel.BACKEND);
             }
         }
     }

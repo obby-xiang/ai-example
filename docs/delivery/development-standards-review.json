@@ -1226,6 +1226,51 @@
         "unicode-stream-parsing": { "status": "not-affected", "reason": "未修改 UTF-8 编解码、SSE 分帧、字符串截断、代理对/字素簇或 JSON 转义逻辑；仅异常类型引用与重试白名单类型化。" },
         "verification-review": { "status": "checked", "reason": "逐 hunk 复核最终暂存 4 路径（2 covered 生产文件 + 2 测试文件按 v4 排除），git diff --cached 与 TASK2-DIFF.patch 经 cmp 字节一致，git diff --cached --check 通过；复用 Task2 真实日志 logs/task2/02-test.log、05-test-after-reformat.log、08-test-final.log 均为 Tests run: 78, Failures: 0, Errors: 0, Skipped: 0（AiRetryDefaultsTest 11、UpstreamErrorClassifierTest 45、UpstreamErrorRetryPolicyTest 22），02-test.log 真实编译 379 个生产源文件，03/06-compile.log 均 BUILD SUCCESS，04/07-checkstyle.log 均 0 violations；施工前新直接类型断言在旧实现的 logs/task2/01-red-new-assertions.log 为 57/0/0 通过，报告如实记录未变红、未伪造 RED；因并行 UsageDetails Maven 回归未在门禁并发运行 Maven/clean，已注明复用证据；未运行全量后端测试、真实服务/Redis/模型流式回归、前端测试或 IDEA Inspect Code；独立 DeepSeek agent-1730 与 K3.1 Pro agent-1911 均批准。" }
       }
+    },
+    {
+      "fingerprint": "sha256:1c68e6fcbe400cbc0a9db47e6dc87654bf1b0b0b1ab15256475a710d209ef70e",
+      "status": "reviewed",
+      "reason": "反射简化 Task 3（ToolRegistry 只处理明确工具对象）提交门禁：暂存 13 个本项路径（1 个生产文件 ToolRegistry.java 进入 v4 covered；11 个修改测试 + 1 个新增 ToolRegistryWiringTest.java 按 v4 排除），另同批暂存本 ledger；13 个文件逐 section 与 TASK3-DIFF.patch 内容逐字节一致（git diff --cached 仅因 git 按路径排序使新增 ToolRegistryWiringTest 位于 ToolRegistryStartupFailureTest 与 AiToolsControllerTest 之间，整体文件顺序不同，13 个 diff section 均相同），git diff --cached --check 通过。逐 hunk 复核生产文件：删除 applicationContext 字段及 ApplicationContext/BeanDefinition/ConfigurableListableBeanFactory/ClassUtils imports 与全 Bean 扫描、handleBeanFailure、isDeclaredToolBean、declaredType、resolveClass、hasToolMethod、hasBeanType；生产 @Autowired 构造器仅接收 ObjectProvider<AiTools>/ObjectProvider<KbTools> 各调用一次 getIfAvailable() 并以实际结果记录 hasAiTools/hasKbTools，init() 仅遍历 toolObjects；显式 varargs 构造器拒绝 null 元素并以 AiTools/KbTools.class::isInstance 推导 flags（PLAN 称包级，但方案要求 8 个跨包测试直接 new ToolRegistry(toolObject)，Java 访问控制下无法跨包编译，故为 public 的最小必要偏离，已在实现报告/K3.1 终审披露并认可）；scanBean 元数据改用 AopUtils.getTargetClass(bean)，删除 isSynthetic/$$/父类循环；assertNameRegistryConsistency 包内可见并只依据两个 flags，名称一致性测试保留手工 Map 直接调用而不先 init。复用 Task3 真实证据（门禁不重跑 Maven）：backend-compile.log 379 源文件 BUILD SUCCESS exit0、backend-checkstyle.log 0 violations exit0、IDEA Reformat 返回 ok、red-tests.log 测试先改编译失败 exit1；green-all-final.log 151 tests/27 failures/5 errors exit1，其中 32 个失败/错误 ID 与 BASE baseline-all-affected.log 的 33 个 ID 相比仅删除已废弃用例 toolBeanCreationFailureAbortsStartup、其余逐项相同，无新增失败；ToolRegistryWiringTest 4/4（provider 失败传播 2、无关 Lazy 不初始化、AOP 代理元数据与回调一致）、ToolRegistryNameRegistryConsistencyTest 4/4、Task5ToolLogEvidenceTest 2/2、ToolDefinitionConvergenceTest 1/1、CreateEntryHitlProtectionTest 28/28 通过；StartupFailureTest 保留的 2 个用例仍为 BASE 同 ID 的中文期望消息与生产英文消息漂移失败，未写成 PASS；tool-count-check.log 核对 AiTools 10 + KbTools 3 = 13 且与 AiToolNames.ALL 13 项一致；独立 DeepSeek 审查 agent-1730 SPEC_PASS/QUALITY_PASS，独立 K3.1 Pro 终审 agent-1912 APPROVED；线程池/Readiness/SSE/前端 dirty 与未跟踪文件均未暂存、未修改、未删除。",
+      "reviewedAt": "2026-12-17T18:38:30+08:00",
+      "reviewer": "agent-370 / DeepSeek/deepseek-flash（提交门禁执行者；独立 DeepSeek 审查 agent-1730 SPEC_PASS/QUALITY_PASS，独立 K3.1 Pro 终审 agent-1912 APPROVED）",
+      "specChanges": [
+        {
+          "change": "生产工具收集由 ApplicationContext 全 Bean 扫描（getBeanDefinitionNames()/getBean()）与失败 Bean 类型推断（handleBeanFailure/isDeclaredToolBean/declaredType/resolveClass/hasToolMethod/hasBeanType 及聚合抛错）改为 @Autowired 构造器注入 ObjectProvider<AiTools>/ObjectProvider<KbTools>，各调用一次 getIfAvailable() 仅收集实际存在的两个生产工具 Bean 并以实际结果记录 hasAiTools/hasKbTools；init() 仅遍历 toolObjects，生产工具创建异常从构造器直接向外传播。",
+          "reason": "按批准方案删除 P07/P09/P10/P13/P14 手写反射、容器全 Bean 扫描与失败 Bean 类型猜测，避免初始化无关 Bean 并保持生产工具创建失败 fail-fast。",
+          "impact": "影响工具注册启动路径：不再自动发现未来未显式接入的第三个工具 Bean，不再初始化无关 Bean（含 @Lazy），生产 AiTools/KbTools 创建失败直接中止启动；当前 13 个生产工具（AiTools 10 + KbTools 3）名称、schema、scope/risk/channel/category、披露、执行、快照版本与 AiToolNames.ALL 全集校验、AiTools-only 无 KbTools 跳过语义保持不变。"
+        },
+        {
+          "change": "新增 public ToolRegistry(Object... toolObjects) 显式构造器：逐项 Objects.requireNonNull 禁止 null，hasAiTools/hasKbTools 通过 Arrays.stream(toolObjects).anyMatch(AiTools.class::isInstance / KbTools.class::isInstance) 推导；assertNameRegistryConsistency 改为包内可调用且仅在 hasAiTools && hasKbTools 时校验；名称一致性测试保留手工 metaMap/callbackMap 夹具并直接调用该一致性校验，不经 init() 扫描补全。8 个跨包自定义工具测试改为显式 new ToolRegistry(toolObject) / registerBean(ToolRegistry.class, () -> new ToolRegistry(toolObject))。",
+          "reason": "让受控测试工具与生产工具装配解耦并避免 init 扫描掩盖缺名/未声明名夹具；PLAN 写“包级 varargs”与第 10 步跨包测试直接调用冲突，Java 包级构造器无法跨包编译，日志 green-focused-1.log 记录 8 处编译失败，故改为 public 最小偏离并在报告/审查披露，零参 new ToolRegistry() 兼容保留。",
+          "impact": "影响测试工具构造入口与名称一致性校验触发条件：仅双生产工具对象存在时校验 AiToolNames.ALL，仅 AiTools 或轻装配跳过；错误消息文本与 missing/undeclared 计算、生产 @Autowired 双 provider 注入不受影响。"
+        },
+        {
+          "change": "scanBean 元数据目标类解析由手写 cls.isSynthetic() || cls.getName().contains(\"$$\") 沿 getSuperclass() 剥壳循环改为 Spring 标准 AopUtils.getTargetClass(bean)；MethodToolCallbackProvider 仍负责工具回调与代理识别；同步类 Javadoc 与 assertNameRegistryConsistency Javadoc 为显式工具对象/ObjectProvider 口径并删除旧全 Bean 扫描/容器类型查询说明。",
+          "reason": "复用 Spring AOP 标准目标类识别替代手写代理类名/父类反射循环，使元数据与 provider 回调同源并清理过期注释。",
+          "impact": "影响 AOP 代理工具元数据解析实现；CGLIB/JDK AOP 代理仍可注册且 ToolMeta scope/risk/channel 与回调名称集合保持一致，非代理 13 工具元数据、披露、执行与风险/通道不变量保持；ToolRegistryWiringTest.aopProxyToolKeepsMetadataAndCallbacksInSync 通过。"
+        },
+        {
+          "change": "测试侧删除 ToolRegistryStartupFailureTest 中 3 个旧全 Bean 扫描失败聚合/非工具噪音用例（空 scope 与 DANGER+FRONTEND/WRITE+BACKEND 改用显式工具对象执行 init() 并保留原断言）、Task5ToolLogEvidenceTest 仅删除 resolveClass 反射用例，新增 ToolRegistryWiringTest 覆盖 provider 创建异常传播、无关 Lazy Bean 不初始化、AOP 代理元数据/回调一致性；其余披露/控制器/恢复测试仅改显式工具对象注册接线。",
+          "reason": "按批准方案移除仅服务已删除全 Bean 扫描/反射路径的测试，并补充新注册入口的失败与代理边界回归，不降低既有正常路径断言。",
+          "impact": "测试契约变化仅围绕显式工具构造与代理边界；13 工具定义/元数据/披露/执行断言保持。验证边界：最终组合 151 tests/27 failures/5 errors（exit 1），32 个失败/错误 ID 与 BASE 33 个 ID 相比仅少已删除旧用例 toolBeanCreationFailureAbortsStartup、无新增失败；StartupFailureTest 保留 2 个中文消息期望与生产英文消息漂移为 BASE 既有失败，未写成 PASS；生产编译 379 源文件成功、Checkstyle 0 violations、IDEA Reformat ok；真实 Spring Boot 启动登记数验证、全量测试、前端、PMD、Inspect Code 为 NOT_RUN。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolRegistry.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核暂存 diff（约 +57/-145）：删除 ApplicationContext 字段/注入与 BeanDefinition/ConfigurableListableBeanFactory/ApplicationContext/ClassUtils imports；新增 AopUtils/ObjectProvider/Objects imports 及 toolObjects/hasAiTools/hasKbTools final 字段；@Autowired 双 ObjectProvider 构造器各一次 getIfAvailable 收集非 null 的 AiTools/KbTools 并记录 flags；public ToolRegistry(Object...) 逐项 requireNonNull 并以 isInstance 推导 flags；init() 仅遍历 toolObjects 调用 scanBean(toolObject)；scanBean(Object) 以 AopUtils.getTargetClass 取 targetClass 扫描 @Tool 元数据，provider 异常按 hasToolAnnotation 返回或包装抛 IllegalStateException；assertNameRegistryConsistency 改包内可见且用 !hasAiTools || !hasKbTools 跳过；删除 hasBeanType、handleBeanFailure、isDeclaredToolBean、declaredType、resolveClass、hasToolMethod 与旧日志/Javadoc；类 Javadoc 与名称校验 Javadoc 同步新行为。IDEA Reformat 对该文件返回 ok；生产编译 BUILD SUCCESS（379 源文件，exit 0）、Checkstyle 0 violations（exit 0）；ToolDefinitionConvergenceTest 1/1、CreateEntryHitlProtectionTest 28/28、ToolRegistryWiringTest 4/4、ToolRegistryNameRegistryConsistencyTest 4/4 通过。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": { "status": "checked", "reason": "未新增或升级依赖；复用现有 Spring AopUtils.getTargetClass、ObjectProvider、MethodToolCallbackProvider 与 JDK Objects.requireNonNull/List.copyOf/Arrays.stream 替代手写反射与代理类名循环，无新库或自定义工具替代。" },
+        "java-api-style": { "status": "checked", "reason": "ToolRegistry.java 经 IDEA Reformat Code 返回 ok；删除无用反射导入/死代码/旧注释，保留显式大括号、参数化日志、不可变 List.copyOf 与既有方法结构，Javadoc 多行块；Checkstyle 真实日志 logs/task3/backend-checkstyle.log 为 You have 0 Checkstyle violations.、BUILD SUCCESS，生产编译 logs/task3/backend-compile.log 为 Compiling 379 source files BUILD SUCCESS；门禁复用未重跑 Maven。" },
+        "logging-exception-safety": { "status": "checked", "reason": "删除的 handleBeanFailure ERROR/WARN 聚合跳过、resolveClass WARN 等日志随全 Bean 扫描/类型推断移除；生产 ObjectProvider 创建失败不再被捕获而从构造器向外传播实现 fail-fast；scanBean 保留原有 catch 语义（无 @Tool 返回、有 @Tool 以 targetClass 名包装 IllegalStateException 并保留 Throwable），未新增吞异常、降级或敏感日志；正常注册 INFO 日志保持不变。" },
+        "toc-interaction": { "status": "not-affected", "reason": "仅修改后端工具注册启动装配与对应测试，不修改 ToC 页面文案、卡片、滚动、确认流程、i18n 或前端交互。" },
+        "protocol-redis-concurrency": { "status": "not-affected", "reason": "未修改 Redis 键/TTL/脚本/租约/并发状态机、HTTP/SSE 帧协议或数据库访问；工具元数据、披露与执行判定逻辑未改，仅将工具对象来源收敛为两个生产 Bean 与显式测试对象。" },
+        "unicode-stream-parsing": { "status": "not-affected", "reason": "未修改 UTF-8 编解码、SSE 分帧、字符串截断或字素安全逻辑；仅涉及 Java 反射移除、Spring AOP 目标类解析与构造器注入装配。" },
+        "verification-review": { "status": "checked", "reason": "逐文件逐 hunk 核对最终暂存 13 个 Task3 路径（1 covered 生产文件 + 12 排除测试）：各文件 diff section 与 TASK3-DIFF.patch 完全一致（整文件顺序仅因 git 排序新增 ToolRegistryWiringTest 位于 tool 组与 web 组之间而不同），git diff --cached --check exit 0；复用施工真实证据 logs/task3/red-tests.log exit1 编译失败 RED、backend-compile.log exit0（379 源文件 BUILD SUCCESS）、backend-checkstyle.log exit0（0 violations BUILD SUCCESS）、green-all-final.log（151 tests/27 failures/5 errors exit1；ToolRegistryWiringTest 4/0、NameRegistry 4/0、Task5 2/0、ToolDefinitionConvergence 1/0、CreateEntryHitlProtection 28/0 等目标用例通过；32 个失败/错误 ID 与 BASE baseline-all-affected.log 33 个 ID 相比仅少删除的旧用例 toolBeanCreationFailureAbortsStartup，无新增失败；StartupFailureTest 2 个保留用例为 BASE 既有中英文消息漂移失败，未写成 PASS）、tool-count-check.log（AiTools 10+KbTools 3=13 与 AiToolNames.ALL 13 项一致）；独立 DeepSeek agent-1730 SPEC_PASS/QUALITY_PASS 与独立 K3.1 Pro agent-1912 APPROVED；未运行真实 Spring Boot 启动登记数验证（NOT_RUN）、全量后端套件、前端测试、PMD/IDEA Inspect Code；线程池/Readiness/SSE/前端 dirty 与未跟踪文件未暂存未修改。" }
+      }
     }
     ]
 }

@@ -92,8 +92,7 @@ class SpToolCallingManagerDisclosureIdentityTest {
 	@BeforeEach
 	void setUp() {
 		this.toolContext = new AnnotationConfigApplicationContext();
-		this.toolContext.registerBean(DisclosureTools.class);
-		this.toolContext.registerBean(ToolRegistry.class);
+		this.toolContext.registerBean(ToolRegistry.class, () -> new ToolRegistry(new DisclosureTools()));
 		this.toolContext.refresh();
 		this.toolRegistry = this.toolContext.getBean(ToolRegistry.class);
 		this.manager = SpToolCallingManagerTestFactory.create(this.store, this.registry, mock(ConfirmGate.class), this.toolRegistry,

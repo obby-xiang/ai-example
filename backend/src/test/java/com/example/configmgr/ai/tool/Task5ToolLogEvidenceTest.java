@@ -7,7 +7,6 @@ import ch.qos.logback.core.read.ListAppender;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
 
-import java.lang.reflect.Method;
 import java.util.Map;
 import java.util.stream.Collectors;
 
@@ -42,27 +41,6 @@ class Task5ToolLogEvidenceTest {
 			ILoggingEvent event = singleWarn(appender);
 			assertThat(event.getFormattedMessage()).contains("argumentsLength=9").doesNotContain("bad-json");
 			assertThat(event.getThrowableProxy()).isNotNull();
-		}
-		finally {
-			release(logger, appender);
-		}
-	}
-
-	@Test
-	void resolveClassStillReturnsNullAndLogsWarnWithThrowable() throws Exception {
-		Logger logger = (Logger) LoggerFactory.getLogger(ToolRegistry.class);
-		ListAppender<ILoggingEvent> appender = capture(logger);
-		try {
-			Method resolveClass = ToolRegistry.class.getDeclaredMethod("resolveClass", String.class);
-			resolveClass.setAccessible(true);
-
-			Object resolved = resolveClass.invoke(null, "com.example.configmgr.no.SuchType");
-
-			assertThat(resolved).isNull();
-			ILoggingEvent event = singleWarn(appender);
-			assertThat(event.getFormattedMessage()).contains("className=com.example.configmgr.no.SuchType");
-			assertThat(event.getThrowableProxy()).isNotNull();
-			assertThat(event.getThrowableProxy().getClassName()).isEqualTo(ClassNotFoundException.class.getName());
 		}
 		finally {
 			release(logger, appender);
