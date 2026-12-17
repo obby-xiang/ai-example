@@ -122,6 +122,14 @@ class UpstreamErrorClassifierTest {
 		assertThat(UpstreamErrorClassifier.parseRetryAfter(" 0 ", now)).isZero();
 		assertThat(UpstreamErrorClassifier.parseRetryAfter("", now)).isNull();
 		assertThat(UpstreamErrorClassifier.parseRetryAfter(null, now)).isNull();
+		assertThat(UpstreamErrorClassifier.parseRetryAfter(" +2 ", now))
+			.as("JDK parseLong accepts leading plus")
+			.isEqualTo(2_000L);
+		assertThat(UpstreamErrorClassifier.parseRetryAfter("１２３", now))
+			.as("JDK parseLong accepts Unicode digits")
+			.isEqualTo(123_000L);
+		assertThat(UpstreamErrorClassifier.parseRetryAfter("-1", now)).isNull();
+		assertThat(UpstreamErrorClassifier.parseRetryAfter("9223372036854775808", now)).isNull();
 	}
 
 	// ── 异常类型矩阵（不靠消息子串） ─────────────────────────────────────────

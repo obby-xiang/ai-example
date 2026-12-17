@@ -1,5 +1,6 @@
 package com.example.configmgr.common.jackson;
 
+import com.example.configmgr.common.StrictNumberParser;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.google.common.primitives.Longs;
 import org.apache.commons.lang3.StringUtils;
@@ -50,7 +51,7 @@ public final class JsonValues {
             throw new IllegalArgumentException("JSON long must not be blank");
         }
         try {
-            return Long.parseLong(text);
+            return StrictNumberParser.parseLong(text);
         } catch (NumberFormatException ex) {
             throw new IllegalArgumentException("JSON long is not a decimal long: " + text, ex);
         }

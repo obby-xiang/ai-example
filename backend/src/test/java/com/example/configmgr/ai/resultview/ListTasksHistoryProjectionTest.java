@@ -186,6 +186,14 @@ class ListTasksHistoryProjectionTest {
 		assertThat(provider().build("call-10", "list_tasks",
 				"- #x [EXPORT] 标题 步骤:EXPORT 状态:ACTIVE", true))
 			.as("non-numeric id rejects the row").isNull();
+		ResultView plusView = provider().build("call-11", "list_tasks",
+				"- #+7 [EXPORT] 标题 步骤:EXPORT 状态:ACTIVE", true);
+		assertThat(plusView).as("JDK parseLong accepts leading plus").isNotNull();
+		assertThat(ResultViewTest.rowsOf(plusView.toMap()).getFirst()).containsEntry("id", 7L);
+		ResultView unicodeView = provider().build("call-12", "list_tasks",
+				"- #７ [EXPORT] 标题 步骤:EXPORT 状态:ACTIVE", true);
+		assertThat(unicodeView).as("JDK parseLong accepts Unicode digits").isNotNull();
+		assertThat(ResultViewTest.rowsOf(unicodeView.toMap()).getFirst()).containsEntry("id", 7L);
 	}
 
 	// ── 辅助 ────────────────────────────────────────────────────────────────

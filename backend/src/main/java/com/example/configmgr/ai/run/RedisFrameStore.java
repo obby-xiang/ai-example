@@ -4,6 +4,7 @@ import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.observe.LogSampling;
 import com.example.configmgr.ai.observe.RedisDegradation;
 import com.example.configmgr.ai.tenant.TenantKeyScope;
+import com.example.configmgr.common.StrictNumberParser;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.example.configmgr.ai.config.AiJsonUtils;
 import lombok.extern.slf4j.Slf4j;
@@ -850,7 +851,7 @@ public class RedisFrameStore implements FrameStore {
 
     private static long parseSeq(String text) {
         try {
-            return Long.parseLong(StringUtils.trim(text));
+            return StrictNumberParser.parseLong(StringUtils.trim(text));
         } catch (RuntimeException ex) {
             log.warn("Ignoring malformed event sequence value", ex);
             return 0L;
@@ -1511,7 +1512,7 @@ public class RedisFrameStore implements FrameStore {
             if (StringUtils.isBlank(raw)) {
                 return new TrimWatermark(null, true);
             }
-            long value = Long.parseLong(StringUtils.trim(raw));
+            long value = StrictNumberParser.parseLong(StringUtils.trim(raw));
             return new TrimWatermark(value > 0L ? value : null, true);
         } catch (Exception ex) {
             if (LogSampling.canAcquire("frame-archive-trim-read")) {
@@ -1718,7 +1719,7 @@ public class RedisFrameStore implements FrameStore {
         for (Map.Entry<byte[], byte[]> entry : record.getValue().entrySet()) {
             if (FIELD_SEQ.equals(org.apache.commons.codec.binary.StringUtils.newStringUtf8(entry.getKey()))) {
                 try {
-                    return Long.parseLong(org.apache.commons.codec.binary.StringUtils.newStringUtf8(entry.getValue()));
+                    return StrictNumberParser.parseLong(org.apache.commons.codec.binary.StringUtils.newStringUtf8(entry.getValue()));
                 } catch (NumberFormatException ex) {
                     log.warn("Ignoring malformed stream seq field", ex);
                     return 0L;
@@ -1749,7 +1750,7 @@ public class RedisFrameStore implements FrameStore {
             Map<String, Object> frame = AiJsonUtils.OBJECT_MAPPER.readValue(raw, new TypeReference<Map<String, Object>>() {
             });
             if (seq != null) {
-                frame.putIfAbsent("seq", Long.parseLong(org.apache.commons.codec.binary.StringUtils.newStringUtf8(seq)));
+                frame.putIfAbsent("seq", StrictNumberParser.parseLong(org.apache.commons.codec.binary.StringUtils.newStringUtf8(seq)));
             }
             return frame;
         } catch (Exception ex) {
@@ -1963,7 +1964,7 @@ public class RedisFrameStore implements FrameStore {
     private long issuedSeqOf(String runId) {
         try {
             String raw = this.redis.opsForValue().get(seqKey(runId));
-            return Math.max(0L, Long.parseLong(ObjectUtils.getIfNull(raw, "0")));
+            return Math.max(0L, StrictNumberParser.parseLong(ObjectUtils.getIfNull(raw, "0")));
         } catch (Exception ex) {
             log.warn("Failed to read issued sequence runId={}", runId, ex);
             return 0L;

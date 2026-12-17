@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyList;
@@ -481,6 +482,27 @@ class ConversationTranscriptStoreTest {
 		assertThat(this.store.readPage("s-1",  TENANT,  USER, null, null).entries())
 			.extracting(TranscriptEntry::entryId)
 			.containsExactlyInAnyOrder("run-a:user", "run-a:assistant");
+	}
+
+	@Test
+	@SuppressWarnings("unchecked")
+	void readPageKeepsJdkParseFailureTypeAndMessageForMalformedMetadata() {
+		StringRedisTemplate mockRedis = mock(StringRedisTemplate.class);
+		when(mockRedis.execute(any(RedisScript.class), anyList(), any(Object[].class)))
+			.thenReturn(List.of("not-a-number", 0L, 0L, "", 0L));
+		ConversationTranscriptStore malformed = new ConversationTranscriptStore(mockRedis, TTL);
+
+		assertThatThrownBy(() -> malformed.readPage("s-meta", TENANT, USER, null, 10))
+			.isInstanceOf(NumberFormatException.class)
+			.hasMessage("For input string: \"not-a-number\"")
+			.hasNoCause();
+
+		when(mockRedis.execute(any(RedisScript.class), anyList(), any(Object[].class)))
+			.thenReturn(java.util.Arrays.asList(null, 0L, 0L, "", 0L));
+		assertThatThrownBy(() -> malformed.readPage("s-meta", TENANT, USER, null, 10))
+			.isInstanceOf(NumberFormatException.class)
+			.hasMessage("For input string: \"null\"")
+			.hasNoCause();
 	}
 
 }

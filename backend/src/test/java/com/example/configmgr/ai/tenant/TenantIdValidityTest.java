@@ -52,6 +52,15 @@ class TenantIdValidityTest {
 		assertThat(RunKeyScope.parseIndexMember("1/not-a-number/run-x")).isNull();
 		assertThat(RunKeyScope.parseScopedKey("ai:run:", "ai:run:{1:abc:run:run-x}")).isNull();
 		assertThat(RunKeyScope.parseIndexMember("1/-5/")).isNull();
+
+		RunKeyScope.IndexRef plusIndex = RunKeyScope.parseIndexMember("+1/+2/run-plus");
+		assertThat(plusIndex).as("JDK parseLong accepts leading plus").isNotNull();
+		assertThat(plusIndex.tenantId()).isEqualTo(1L);
+		assertThat(plusIndex.userId()).isEqualTo(2L);
+		RunKeyScope.RunRef unicodeKey = RunKeyScope.parseScopedKey("ai:run:", "ai:run:{１:２:run:run-unicode}");
+		assertThat(unicodeKey).as("JDK parseLong accepts Unicode digits").isNotNull();
+		assertThat(unicodeKey.tenantId()).isEqualTo(1L);
+		assertThat(unicodeKey.userId()).isEqualTo(2L);
 	}
 
 	@Test

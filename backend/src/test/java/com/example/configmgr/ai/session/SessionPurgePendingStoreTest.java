@@ -8,11 +8,16 @@ import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * durable pending 台账：身份键、到期 ZSET 发现面、owner/epoch 执行租约、耗尽退役、完成清理。
@@ -274,6 +279,34 @@ class SessionPurgePendingStoreTest {
 		RedisScript<?> script = (RedisScript<?>) ReflectionTestUtils.getField(SessionPurgePendingStore.class, field);
 		assertThat(script).as(field).isNotNull();
 		return script.getScriptAsString();
+	}
+
+	@Test
+	@SuppressWarnings("unchecked")
+	void acquireAndNumberKeepJdkParseFailureTypeAndMessageForMalformedScriptResults() {
+		StringRedisTemplate redis = mock(StringRedisTemplate.class);
+		SessionPurgePendingStore malformed = new SessionPurgePendingStore(redis, new AiProperties());
+
+		when(redis.execute(any(RedisScript.class), anyList(), any(Object[].class)))
+			.thenReturn(java.util.List.of(1L, "not-a-number", "{}"));
+		assertThatThrownBy(() -> malformed.acquire("s-1", "purge-1", "owner-1", NOW, 10L))
+			.isInstanceOf(NumberFormatException.class)
+			.hasMessage("For input string: \"not-a-number\"")
+			.hasNoCause();
+
+		when(redis.execute(any(RedisScript.class), anyList(), any(Object[].class)))
+			.thenReturn(java.util.Arrays.asList(1L, null, "{}"));
+		assertThatThrownBy(() -> malformed.acquire("s-1", "purge-1", "owner-1", NOW, 10L))
+			.isInstanceOf(NumberFormatException.class)
+			.hasMessage("Cannot parse null string")
+			.hasNoCause();
+
+		when(redis.execute(any(RedisScript.class), anyList(), any(Object[].class)))
+			.thenReturn(java.util.List.of("bad-first", "BUSY"));
+		assertThatThrownBy(() -> malformed.acquire("s-1", "purge-1", "owner-1", NOW, 10L))
+			.isInstanceOf(NumberFormatException.class)
+			.hasMessage("For input string: \"bad-first\"")
+			.hasNoCause();
 	}
 
 }

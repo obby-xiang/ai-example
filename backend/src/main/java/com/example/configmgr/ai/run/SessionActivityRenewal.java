@@ -11,6 +11,7 @@ import com.example.configmgr.ai.session.SessionPurgeGuard;
 import com.example.configmgr.ai.tenant.RunIdentityScope;
 import com.example.configmgr.ai.tenant.TenantKeyScope;
 import com.example.configmgr.export.filter.ExportFilterDraftStore;
+import com.example.configmgr.common.StrictNumberParser;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import io.lettuce.core.MapScanCursor;
@@ -1018,7 +1019,7 @@ public class SessionActivityRenewal {
             return 0L;
         }
         try {
-            return Long.parseLong(value);
+            return StrictNumberParser.parseLong(value);
         } catch (NumberFormatException ex) {
             log.warn("Ignoring malformed numeric value in session activity renewal", ex);
             return 0L;

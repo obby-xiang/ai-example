@@ -12,6 +12,7 @@ import java.util.concurrent.TimeoutException;
 
 import com.example.configmgr.ai.context.ContextOverflow;
 import com.example.configmgr.common.ErrorCodes;
+import com.example.configmgr.common.StrictNumberParser;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.Strings;
 import org.springframework.ai.retry.NonTransientAiException;
@@ -225,7 +226,7 @@ public final class UpstreamErrorClassifier {
         }
         String value = StringUtils.trim(raw);
         try {
-            long seconds = Long.parseLong(value);
+            long seconds = StrictNumberParser.parseLong(value);
             return seconds < 0 ? null : Math.multiplyExact(seconds, 1_000L);
         } catch (NumberFormatException | ArithmeticException ex) {
             // 不是秒数：再试 HTTP-date

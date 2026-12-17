@@ -270,4 +270,30 @@ class RunStoreReadFailureFailClosedTest {
 		assertThat(raw.getStatus()).isEqualTo(PendingToolCall.PENDING);
 	}
 
+	@Test
+	void fenceEpochKeepsJdkParseFailureAsFailClosedCause() {
+		this.fake.strings.put(this.store.fenceKey(RUN_ID), "not-a-number");
+		assertThatThrownBy(() -> this.store.fenceEpoch(RUN_ID))
+			.as("坏 fence 值仍以原 NFE 作为 fail-closed 异常 cause")
+			.isInstanceOf(AiStateUnavailableException.class)
+			.hasMessage("Failed to read fence " + RUN_ID + ": claim side fails closed")
+			.satisfies(ex -> assertThat(ex.getCause())
+				.isInstanceOf(NumberFormatException.class)
+				.hasMessage("For input string: \"not-a-number\"")
+				.hasNoCause());
+
+		this.fake.strings.put(this.store.fenceKey(RUN_ID), "9223372036854775808");
+		assertThatThrownBy(() -> this.store.fenceEpoch(RUN_ID))
+			.isInstanceOf(AiStateUnavailableException.class)
+			.satisfies(ex -> assertThat(ex.getCause())
+				.isInstanceOf(NumberFormatException.class)
+				.hasMessage("For input string: \"9223372036854775808\"")
+				.hasNoCause());
+
+		this.fake.strings.put(this.store.fenceKey(RUN_ID), "+7");
+		assertThat(this.store.fenceEpoch(RUN_ID)).as("JDK parseLong accepts leading plus").isEqualTo(7L);
+		this.fake.strings.put(this.store.fenceKey(RUN_ID), "１２");
+		assertThat(this.store.fenceEpoch(RUN_ID)).as("JDK parseLong accepts Unicode digits").isEqualTo(12L);
+	}
+
 }

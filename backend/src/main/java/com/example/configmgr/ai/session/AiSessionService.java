@@ -10,6 +10,7 @@ import com.example.configmgr.common.AiStateUnavailableException;
 import com.example.configmgr.common.CodedIllegalArgumentException;
 import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.common.SessionPurgedException;
+import com.example.configmgr.common.StrictNumberParser;
 import com.example.configmgr.ai.config.AiJsonUtils;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
@@ -91,7 +92,7 @@ public class AiSessionService {
             return false;
         }
         try {
-            Long.parseLong(sessionId);
+            StrictNumberParser.parseLong(sessionId);
             return true;
         } catch (NumberFormatException ex) {
             log.warn("Session id is not a valid long value", ex);

@@ -14,6 +14,7 @@ import java.util.Set;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
+import com.example.configmgr.common.StrictNumberParser;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.Strings;
@@ -148,7 +149,7 @@ public final class RunMemoryMerge {
         }
         if (value instanceof String text) {
             try {
-                return Long.parseLong(text);
+                return StrictNumberParser.parseLong(text);
             } catch (NumberFormatException ex) {
                 log.warn("Ignoring non-numeric memory turn timestamp", ex);
                 return 0L;

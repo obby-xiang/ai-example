@@ -7,8 +7,14 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.core.HashOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.RedisScript;
+
+import java.util.Arrays;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -53,6 +59,38 @@ class RedisContextStateStorePendingCompactionTest {
 				"{\"compactionId\":\"c-1\",\"ledgerEvents\":[],\"event\":{\"eventId\":\"e-1\"}}");
 
 		assertThat(this.store.reconcileCompaction("s-pending")).isTrue();
+	}
+
+	@Test
+	@SuppressWarnings("unchecked")
+	void recordFuseFailureKeepsJdkParseFailureTypeAndMessageForMalformedScriptResults() {
+		when(this.redis.execute(any(RedisScript.class), anyList(), any(Object[].class)))
+				.thenReturn(Arrays.asList("closed", "abc", 2L, 3L));
+		assertThatThrownBy(() -> this.store.recordFuseFailure("s-1", ContextState.EMPTY, 3, 10_000L, 1_000L))
+				.isInstanceOf(NumberFormatException.class)
+				.hasMessage("For input string: \"abc\"")
+				.hasNoCause();
+
+		when(this.redis.execute(any(RedisScript.class), anyList(), any(Object[].class)))
+				.thenReturn(Arrays.asList("closed", null, 2L, 3L));
+		assertThatThrownBy(() -> this.store.recordFuseFailure("s-1", ContextState.EMPTY, 3, 10_000L, 1_000L))
+				.isInstanceOf(NumberFormatException.class)
+				.hasMessage("For input string: \"null\"")
+				.hasNoCause();
+
+		when(this.redis.execute(any(RedisScript.class), anyList(), any(Object[].class)))
+				.thenReturn(Arrays.asList("closed", 0, "bad-long", 3L));
+		assertThatThrownBy(() -> this.store.recordFuseFailure("s-1", ContextState.EMPTY, 3, 10_000L, 1_000L))
+				.isInstanceOf(NumberFormatException.class)
+				.hasMessage("For input string: \"bad-long\"")
+				.hasNoCause();
+
+		when(this.redis.execute(any(RedisScript.class), anyList(), any(Object[].class)))
+				.thenReturn(Arrays.asList("closed", 0, 2L, "bad-version"));
+		assertThatThrownBy(() -> this.store.recordFuseFailure("s-1", ContextState.EMPTY, 3, 10_000L, 1_000L))
+				.isInstanceOf(NumberFormatException.class)
+				.hasMessage("For input string: \"bad-version\"")
+				.hasNoCause();
 	}
 
 }

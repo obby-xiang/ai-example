@@ -6,6 +6,7 @@ import com.example.configmgr.ai.run.SessionActivityRenewal;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.ai.tenant.TenantKeyScope;
+import com.example.configmgr.common.StrictNumberParser;
 import org.springframework.beans.factory.annotation.Autowired;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -384,11 +385,11 @@ public class RedisContextStateStore implements ContextStateStore {
     }
 
     private static int parseInt(Object raw) {
-        return Integer.parseInt(String.valueOf(raw));
+        return StrictNumberParser.parseInt(String.valueOf(raw));
     }
 
     private static long parseLong(Object raw) {
-        return Long.parseLong(String.valueOf(raw));
+        return StrictNumberParser.parseLong(String.valueOf(raw));
     }
 
 }

@@ -31,6 +31,7 @@ import com.example.configmgr.ai.session.RedisClusterScanSupport;
 import com.example.configmgr.ai.session.SessionPurgeGuard;
 import com.example.configmgr.ai.tenant.TenantKeyScope;
 import com.example.configmgr.common.AiStateUnavailableException;
+import com.example.configmgr.common.StrictNumberParser;
 
 /**
  * 基于 Spring Data Redis 普通数据结构实现的官方 {@link ChatMemoryRepository} SPI 扩展。
@@ -774,7 +775,7 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
 
     private static long counterValue(String raw) {
         try {
-            return Long.parseLong(raw);
+            return StrictNumberParser.parseLong(raw);
         } catch (NumberFormatException ex) {
             log.warn("Ignoring non-numeric memory counter value", ex);
             return 0L;

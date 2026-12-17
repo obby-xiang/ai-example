@@ -5,6 +5,7 @@ import com.example.configmgr.ai.observe.LogSampling;
 import com.example.configmgr.ai.tools.AiTools;
 import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.service.TaskService;
+import com.example.configmgr.common.StrictNumberParser;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.math.NumberUtils;
 import org.apache.commons.lang3.ObjectUtils;
@@ -189,7 +190,7 @@ public class ListTasksResultViewProvider implements ToolResultViewProvider {
         }
         long taskId;
         try {
-            taskId = Long.parseLong(id);
+            taskId = StrictNumberParser.parseLong(id);
         } catch (NumberFormatException ex) {
             log.warn("list_tasks history result row has a non-numeric task id (row skipped) toolCallId={} "
                     + "idLength={} lineLength={}", toolCallId, StringUtils.length(id), StringUtils.length(line), ex);

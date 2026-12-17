@@ -3,6 +3,7 @@ package com.example.configmgr.ai.config;
 import com.example.configmgr.ai.config.db.AiSetting;
 import com.example.configmgr.ai.gate.SpToolCallingManager;
 import com.example.configmgr.common.GraphemeText;
+import com.example.configmgr.common.StrictNumberParser;
 import io.micrometer.observation.ObservationRegistry;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -563,7 +564,7 @@ public class AiProviderRegistry {
 
     private void applyDouble(String settingKey, String raw, Consumer<Double> setter) {
         try {
-            double value = Double.parseDouble(StringUtils.trim(raw));
+            double value = StrictNumberParser.parseDouble(StringUtils.trim(raw));
             if (!Double.isFinite(value)) {
                 throw new NumberFormatException("non-finite value");
             }
@@ -576,7 +577,7 @@ public class AiProviderRegistry {
 
     private void applyMaxTokens(String settingKey, String raw, Consumer<Integer> setter) {
         try {
-            int value = Integer.parseInt(StringUtils.trim(raw));
+            int value = StrictNumberParser.parseInt(StringUtils.trim(raw));
             if (value <= 0) {
                 throw new NumberFormatException("must be a positive integer");
             }

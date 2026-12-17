@@ -5,6 +5,7 @@ import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.TenantKeyScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.common.AiStateUnavailableException;
+import com.example.configmgr.common.StrictNumberParser;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -377,7 +378,7 @@ public class SessionPurgePendingStore {
             Pending pending = StringUtils.isBlank(raw) ? null : parse(sessionId, raw);
             return new AcquireResult(null, pending, ObjectUtils.getIfNull(status, "BUSY"));
         }
-        long epoch = Long.parseLong(status);
+        long epoch = StrictNumberParser.parseLong(status);
         Pending pending = parse(sessionId, text(result.get(2)));
         return new AcquireResult(new Execution(sessionId, purgeId, owner, epoch), pending, "ACQUIRED");
     }
@@ -460,7 +461,7 @@ public class SessionPurgePendingStore {
         if (value instanceof Number number) {
             return number.longValue();
         }
-        return Long.parseLong(ObjectUtils.getIfNull(text(value), "0"));
+        return StrictNumberParser.parseLong(ObjectUtils.getIfNull(text(value), "0"));
     }
 
     private static String text(List<?> values, int index) {

@@ -31,6 +31,7 @@ import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.common.AiStateUnavailableException;
 import com.example.configmgr.common.ErrorBodyFactory;
 import com.example.configmgr.common.ErrorCodes;
+import com.example.configmgr.common.StrictNumberParser;
 import com.example.configmgr.export.filter.ExportFilterDraftStore;
 import com.example.configmgr.export.filter.ExportJobInput;
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -1504,7 +1505,7 @@ public class ConfirmGate {
             return false;
         }
         try {
-            long atMs = Long.parseLong(parts[1]);
+            long atMs = StrictNumberParser.parseLong(parts[1]);
             return atMs > 0L && System.currentTimeMillis() - atMs > EXPIRY_CLAIM_STALE_MS;
         } catch (NumberFormatException ex) {
             log.warn("Ignoring malformed expiry claim timestamp", ex);

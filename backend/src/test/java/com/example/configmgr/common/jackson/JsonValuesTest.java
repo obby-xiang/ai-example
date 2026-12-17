@@ -19,6 +19,8 @@ class JsonValuesTest {
         assertThat(JsonValues.longValue("1700000000123")).isEqualTo(1700000000123L);
         assertThat(JsonValues.longValue("9007199254740993")).isEqualTo(9007199254740993L);
         assertThat(JsonValues.longValue("-1")).isEqualTo(-1L);
+        assertThat(JsonValues.longValue("+5")).as("JDK parseLong accepts leading plus").isEqualTo(5L);
+        assertThat(JsonValues.longValue("１２３")).as("JDK parseLong accepts Unicode digits").isEqualTo(123L);
     }
 
     @Test
@@ -40,7 +42,12 @@ class JsonValuesTest {
         assertThatThrownBy(() -> JsonValues.longValue("1.5"))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> JsonValues.longValue("12a"))
-                .isInstanceOf(IllegalArgumentException.class);
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("JSON long is not a decimal long: 12a")
+                .satisfies(ex -> assertThat(ex.getCause())
+                        .isInstanceOf(NumberFormatException.class)
+                        .hasMessage("For input string: \"12a\"")
+                        .hasNoCause());
         assertThatThrownBy(() -> JsonValues.longValue("9223372036854775808"))
                 .isInstanceOf(IllegalArgumentException.class);
     }

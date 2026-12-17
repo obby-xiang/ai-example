@@ -1,5 +1,6 @@
 package com.example.configmgr.ai.kb;
 
+import com.example.configmgr.common.StrictNumberParser;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
@@ -274,7 +275,7 @@ public class KbCache {
             return 0L;
         }
         try {
-            return Long.parseLong(StringUtils.strip(raw));
+            return StrictNumberParser.parseLong(StringUtils.strip(raw));
         } catch (NumberFormatException e) {
             log.warn("KB cache generation value is not a valid number; treating as 0", e);
             return 0L;

@@ -1,5 +1,6 @@
 package com.example.configmgr.ai.context;
 
+import com.example.configmgr.common.StrictNumberParser;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -179,7 +180,7 @@ public record ContextState(@JsonProperty("usedTokens") int usedTokens,
             return fallback;
         }
         try {
-            return Integer.parseInt(value);
+            return StrictNumberParser.parseInt(value);
         } catch (NumberFormatException ex) {
             log.warn("context state field is not a valid int key={} valueLength={}", key,
                     StringUtils.length(value), ex);
@@ -193,7 +194,7 @@ public record ContextState(@JsonProperty("usedTokens") int usedTokens,
             return fallback;
         }
         try {
-            return Long.parseLong(value);
+            return StrictNumberParser.parseLong(value);
         } catch (NumberFormatException ex) {
             log.warn("context state field is not a valid long key={} valueLength={}", key,
                     StringUtils.length(value), ex);
@@ -211,7 +212,7 @@ public record ContextState(@JsonProperty("usedTokens") int usedTokens,
         }
         long parsed;
         try {
-            parsed = Long.parseLong(StringUtils.trim(value));
+            parsed = StrictNumberParser.parseLong(StringUtils.trim(value));
         } catch (NumberFormatException ex) {
             log.warn("context state field is not a valid nullable long key={} valueLength={}", key,
                     StringUtils.length(value), ex);

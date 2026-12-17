@@ -4,6 +4,7 @@ import com.example.configmgr.ai.observe.LogSampling;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.RunIdentityScope;
 import com.example.configmgr.ai.tenant.TenantUser;
+import com.example.configmgr.common.StrictNumberParser;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.codec.binary.StringUtils;
@@ -530,7 +531,7 @@ public class RedisFrameWakeBus implements FrameWakeBus {
             return 0L;
         }
         try {
-            return Long.parseLong(org.apache.commons.lang3.StringUtils.trim(StringUtils.newStringUtf8(body)));
+            return StrictNumberParser.parseLong(org.apache.commons.lang3.StringUtils.trim(StringUtils.newStringUtf8(body)));
         } catch (NumberFormatException ex) {
             log.warn("Ignoring malformed wake upper bound", ex);
             return 0L;

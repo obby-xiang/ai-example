@@ -4,6 +4,7 @@ import com.example.configmgr.ai.tenant.RunIdentityScope;
 import com.example.configmgr.config.AppProperties;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.repo.JobRepository;
+import com.example.configmgr.common.StrictNumberParser;
 import com.google.common.util.concurrent.MoreExecutors;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
@@ -855,7 +856,7 @@ public class JobHeartbeatRegistry {
         if (matcher == null || !matcher.matches() || ObjectUtils.notEqual(LOCAL_HOST, matcher.group(1))) {
             return false;
         }
-        long pid = Long.parseLong(matcher.group(2));
+        long pid = StrictNumberParser.parseLong(matcher.group(2));
         return ProcessHandle.of(pid).isEmpty();
     }
 

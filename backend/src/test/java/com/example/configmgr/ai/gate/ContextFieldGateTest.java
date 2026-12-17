@@ -176,4 +176,31 @@ class ContextFieldGateTest {
 		assertThat(message).doesNotContain("页面：" + ContextFieldGate.UNKNOWN_PAGE_ID);
 	}
 
+	@Test
+	void uiRegionCountKeepsDoubleParsingAndNonFiniteSemantics() {
+		for (String raw : new String[] { "   ", "", "1.2.3", "NaN", "Infinity", "-Infinity", "1e999", "nan", "0x1p" }) {
+			Map<String, Object> extra = new LinkedHashMap<>();
+			extra.put("uiRegionCount", raw);
+			ContextFieldGate.Result result = gate.sanitize(new AiChatRequest.Context("tasks", null, null, null, extra));
+
+			assertThat(result.context().extra()).as("raw=%s is rejected as non-finite/non-numeric", raw)
+				.doesNotContainKey("uiRegionCount");
+			assertThat(result.reasons()).as("raw=%s counts as degraded", raw)
+				.anyMatch(reason -> reason.startsWith("extra:"));
+		}
+
+		Map<String, Object> plus = new LinkedHashMap<>();
+		plus.put("uiRegionCount", " +2 ");
+		assertThat(gate.sanitize(new AiChatRequest.Context("tasks", null, null, null, plus)).context().extra())
+			.containsEntry("uiRegionCount", "+2");
+		Map<String, Object> hex = new LinkedHashMap<>();
+		hex.put("uiRegionCount", "0x1.0p3");
+		assertThat(gate.sanitize(new AiChatRequest.Context("tasks", null, null, null, hex)).context().extra())
+			.containsEntry("uiRegionCount", "0x1.0p3");
+		Map<String, Object> suffix = new LinkedHashMap<>();
+		suffix.put("uiRegionCount", "1.5f");
+		assertThat(gate.sanitize(new AiChatRequest.Context("tasks", null, null, null, suffix)).context().extra())
+			.containsEntry("uiRegionCount", "1.5f");
+	}
+
 }

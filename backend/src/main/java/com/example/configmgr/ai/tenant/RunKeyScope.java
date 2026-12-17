@@ -1,5 +1,6 @@
 package com.example.configmgr.ai.tenant;
 
+import com.example.configmgr.common.StrictNumberParser;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.Strings;
@@ -140,8 +141,8 @@ public final class RunKeyScope {
             return null;
         }
         try {
-            long tenantId = Long.parseLong(tenantText);
-            long userId = Long.parseLong(userText);
+            long tenantId = StrictNumberParser.parseLong(tenantText);
+            long userId = StrictNumberParser.parseLong(userText);
             return new IndexRef(tenantId, userId, runId);
         } catch (NumberFormatException ex) {
             log.warn("run key index member has a non-numeric identity; treating as unowned memberLength={}",
@@ -181,8 +182,8 @@ public final class RunKeyScope {
             return null;
         }
         try {
-            long tenantId = Long.parseLong(StringUtils.substringBefore(numbers, ":"));
-            long userId = Long.parseLong(StringUtils.substringAfter(numbers, ":"));
+            long tenantId = StrictNumberParser.parseLong(StringUtils.substringBefore(numbers, ":"));
+            long userId = StrictNumberParser.parseLong(StringUtils.substringAfter(numbers, ":"));
             return new RunRef(tenantId, userId, runId);
         } catch (NumberFormatException ex) {
             log.warn("run scoped key has a non-numeric identity tag; treating as unowned prefixLength={} "
