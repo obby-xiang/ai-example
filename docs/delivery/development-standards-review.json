@@ -1642,6 +1642,36 @@
         "unicode-stream-parsing": { "status": "not-affected", "reason": "逐 hunk 复核 16 个生产文件：未改 UTF-8 编解码、字素截断、分页游标或流式帧解析；SseChatEmitter 仅减少 confirm_request 的 irreversible JSON 键，帧边界、序号与重放缓冲逻辑不变，ToolResultClearing 占位符常量文本未变。" },
         "verification-review": { "status": "checked", "reason": "逐文件逐 hunk 复核最终暂存 92 section（16 生产 + 73 测试修改 + 1 测试删除 + 3 新测试，917+/1334-），git diff --cached 与 BACKEND-DIFF.patch 字节一致且全部 backend/src/**；生产编译 374 源文件 EXIT 0、Checkstyle 0 violation EXIT 0、契约+锁门 22/0/0、目标门 5/0/0、返修定向失败 12 ID 全属 BASE；AI 树+TaskFinalizedGuard 最终 4090/360/177 EXIT 1，方法级 NEW=1 ContextCompactorTest.eventIdAllocatedOnlyOnCommit 为既有同毫秒事件身份碰撞（单方法 3/3、整类 5F/4F/4F、BASE 同源码），GONE=11，构造器摘要 4 行已归一说明；完整后端全量、PMD、IDEA Inspect、真实服务、E2E、Redis、浏览器与前端验证均 NOT_RUN，未写成 PASS；独立 DeepSeek agent-1730 与 K3.1 Pro agent-1920 均 APPROVED。" }
       }
+    },
+    {
+      "fingerprint": "sha256:1f40f46ac920a1307470f2a261d148e6516318fc8a723834b950a3facf1b6fa7",
+      "status": "reviewed",
+      "reason": "判空双重否定规范补强（纯文档单行）：当前暂存仅 docs/delivery/development-standards.md（1 insertion/1 deletion，仅在“正向方法优先”一行的原示例后补充反向双重否定示例）与本条 v4 记录；暂存文档 diff 与 DIFF.patch 字节一致，git diff --check 与 git apply --reverse --check 均 EXIT 0；逐 hunk 复核第 46 行保留原 !CollectionUtils.isEmpty→isNotEmpty、!StringUtils.isBlank→isNotBlank、!StringUtils.isEmpty→isNotEmpty 示例、官方契约/null/空值/类型语义、复合表达式与短路/副作用例外、框架重写契约豁免，新增 !CollectionUtils.isNotEmpty→CollectionUtils.isEmpty、!StringUtils.isNotBlank→StringUtils.isBlank、!StringUtils.isNotEmpty→StringUtils.isEmpty 与 Map/Array 同理；重新 Grep 目标代码模式在 backend/src、frontend/src 及全仓（除本规范示例文本）均 0 命中，无代码改动。功能逻辑变化：无（仅规范表述补强）。验证边界：文档-only，生产编译、测试、IDEA Reformat/Inspect、PMD、真实服务/E2E/Redis/浏览器与前端验证均 NOT_RUN/不适用，未写成 PASS；未暂存 A9 前端 dirty、scripts、构建产物、日志、plans 或其他 dirty。独立 DeepSeek 审查 agent-1730 APPROVED、独立 K3.1 Pro 终审 agent-1922 APPROVED。",
+      "reviewedAt": "2026-12-17T22:24:00+08:00",
+      "reviewer": "agent-370 / DeepSeek/deepseek-flash（提交门禁执行者；独立 DeepSeek 审查 agent-1730 APPROVED，独立 K3.1 Pro 终审 agent-1922 APPROVED）",
+      "specChanges": [
+        {
+          "change": "开发规范第46行“正向方法优先”补充反向双重否定示例，属于规范表述补强，无产品规格变化：在保留 !CollectionUtils.isEmpty(x)→CollectionUtils.isNotEmpty(x)、!StringUtils.isBlank(x)→StringUtils.isNotBlank(x)、!StringUtils.isEmpty(x)→StringUtils.isNotEmpty(x) 及 Map/Array 同理示例的同时，补充 !CollectionUtils.isNotEmpty(x) 写 CollectionUtils.isEmpty(x)、!StringUtils.isNotBlank(x) 写 StringUtils.isBlank(x)、!StringUtils.isNotEmpty(x) 写 StringUtils.isEmpty(x) 及 Map/Array 同理。",
+          "reason": "原“正向方法优先”规则概念上已禁止用 ! 包裹反向方法，但示例缺少反向双重否定写法；补强开发规范表述以消除歧义，与 Apache commons-collections4 4.5.0 / commons-lang3 3.18.0 的 isEmpty/isNotBlank 与对应正向方法互补契约一致，且不改变既有规范语义与豁免边界。",
+          "impact": "无产品规格变化：仅修改 docs/delivery/development-standards.md 第46行规范示例表述，不改变 API/JSON/SSE/Redis/数据库/前端交互/模型工具/生产或测试代码；既有示例、官方契约/null/空值/类型语义一致要求、复合表达式及短路/副作用例外、框架重写契约豁免与“既有正确写法不得返工”条款均保持不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "docs/delivery/development-standards.md",
+          "status": "checked",
+          "reason": "逐 hunk 复核第 46 行“正向方法优先”：单行单处替换（1+/1-），仅在原示例句末插入反向双重否定示例 !CollectionUtils.isNotEmpty(x)→CollectionUtils.isEmpty(x)、!StringUtils.isNotBlank(x)→StringUtils.isBlank(x)、!StringUtils.isNotEmpty(x)→StringUtils.isEmpty(x) 与 Map/Array 同理；原文其余文字逐字符保留，未改变规则语义、官方契约核对要求、复合表达式短路/副作用例外或框架豁免；文档为 UTF-8 无 Tab，临时 diff 与 DIFF.patch 一致且 git diff --check EXIT 0。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": { "status": "checked", "reason": "复核 docs/delivery/development-standards.md 第46行新增示例仅引用既有 commons-collections4 CollectionUtils/MapUtils 与 commons-lang3 StringUtils/ArrayUtils 的现成互补方法及“Map/Array 同理”表述，未新增依赖、工具类、库选择或复用顺序条款，规则仍要求按官方契约核对重载与语义一致。" },
+        "java-api-style": { "status": "checked", "reason": "逐字符复核第46行规范示例：新增 !CollectionUtils.isNotEmpty(x)→CollectionUtils.isEmpty(x)、!StringUtils.isNotBlank(x)→StringUtils.isBlank(x)、!StringUtils.isNotEmpty(x)→StringUtils.isEmpty(x) 属于既有“正向方法优先”规则的 Java API 用法表述补强；原 !isEmpty→isNotEmpty 等示例、ObjectUtils.notEqual 规则与各类例外均逐字符保留，无生产 Java 代码改动。" },
+        "logging-exception-safety": { "status": "not-affected", "reason": "本项仅修改 docs/delivery/development-standards.md 第46行规范示例文本，未触及任何 catch/异常处理、日志、限流、敏感信息或前端错误逻辑条款，生产与测试代码零改动。" },
+        "toc-interaction": { "status": "not-affected", "reason": "本项 diff 仅包含 docs/delivery/development-standards.md 第46行示例文字，不涉及 ToC 文案、静默恢复、动态字段、i18n、卡片、滚动或渲染交互，前端文件与 i18n 资源均未暂存修改。" },
+        "protocol-redis-concurrency": { "status": "not-affected", "reason": "本项仅补充开发规范中 CollectionUtils/StringUtils/Map/Array 判空正向方法示例，不修改 API/SSE 协议、Redis、数据库、模型调用资源、并发、锁或跨实例行为，specChanges 已声明无产品规格变化。" },
+        "unicode-stream-parsing": { "status": "not-affected", "reason": "复核 docs/delivery/development-standards.md 第46行 diff 仅新增判空方法映射示例，不改 UTF-8 编解码、代理对/字素簇截断、分页游标、完整帧解析或流式降级规范与实现。" },
+        "verification-review": { "status": "checked", "reason": "文档-only 逐 hunk 复核最终暂存 docs/delivery/development-standards.md 第46行（1+/1-）与 DIFF.patch 字节一致、git diff --check EXIT 0、git apply --reverse --check EXIT 0；目标双重否定代码模式重新 Grep 0 命中；功能逻辑变化为无，仅规范表述补强；生产编译/测试/IDEA Reformat/Inspect/PMD/真实服务/E2E/Redis/浏览器/前端验证均 NOT_RUN/不适用，未写成 PASS；未夹带 A9 前端 dirty 或其他文件；独立 DeepSeek agent-1730 与 K3.1 Pro agent-1922 均 APPROVED。" }
+      }
     }
     ]
 }
