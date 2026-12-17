@@ -41,7 +41,7 @@ const gfSchema: FormSpec = {
   fields: [{ key: 'note', label: '备注', type: 'text', required: false }]
 }
 
-function hitlMessage(irreversible = true): ChatMessage {
+function hitlMessage(): ChatMessage {
   return {
     id: 'a-hitl',
     role: 'assistant',
@@ -49,7 +49,7 @@ function hitlMessage(irreversible = true): ChatMessage {
     parts: [{
       kind: 'tool', seg: 0, toolCallId: 'hitl-1',
       name: 'create_task', kind2: 'CONFIRM',
-      status: 'pending', requiresAction: true, irreversible,
+      status: 'pending', requiresAction: true,
       args: '{"taskName":"N03"}'
     }],
     reasoning: '', toolRuns: [], pendingCall: null, streaming: false, done: true
@@ -96,7 +96,7 @@ beforeEach(() => {
 })
 
 describe('N03 · 过期会话恢复卡只读', () => {
-  it('EXPIRED（镜像恢复 HITL）：勾选/拒绝/批准禁用，点击零请求，草稿不变', async () => {
+  it('EXPIRED（镜像恢复 HITL）：拒绝/批准禁用，点击零请求，草稿不变', async () => {
     const { useAiStore } = await import('@/stores/ai')
     const store = useAiStore()
     const wrapper = await mountPanel()
@@ -110,7 +110,6 @@ describe('N03 · 过期会话恢复卡只读', () => {
     for (const button of buttons) {
       expect(button.attributes('disabled')).toBeDefined()
     }
-    expect(wrapper.get('[data-testid="gate-ack-box"]').attributes('disabled')).toBeDefined()
 
     await buttons[1]!.trigger('click')
     expect(api.confirm).not.toHaveBeenCalled()
@@ -169,7 +168,7 @@ describe('N03 · 过期会话恢复卡只读', () => {
     const { useAiStore } = await import('@/stores/ai')
     const store = useAiStore()
     const wrapper = await mountPanel()
-    store.messages = [hitlMessage(false), gfMessage('gf-1'), gfMessage('q-1')]
+    store.messages = [hitlMessage(), gfMessage('gf-1'), gfMessage('q-1')]
     store.activeForm = {
       toolCallId: 'gf-1', runId: 'run-1', form: gfSchema,
       status: 'filling', error: null, values: {}, fieldErrors: []
@@ -193,7 +192,7 @@ describe('N03 · 过期会话恢复卡只读', () => {
     const { useAiStore } = await import('@/stores/ai')
     const store = useAiStore()
     const wrapper = await mountPanel()
-    store.messages = [hitlMessage(false), gfMessage('gf-1'), gfMessage('q-1')]
+    store.messages = [hitlMessage(), gfMessage('gf-1'), gfMessage('q-1')]
     store.activeForm = {
       toolCallId: 'gf-1', runId: 'run-1', form: gfSchema,
       status: 'filling', error: null, values: {}, fieldErrors: []

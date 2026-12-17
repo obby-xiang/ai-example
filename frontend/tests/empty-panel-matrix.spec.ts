@@ -15,8 +15,7 @@ import type { ChatMessage, MessagePart } from '@/types/ai'
 import { useAiStore } from '@/stores/ai'
 import { installIdentityFixture, queueNextSessionId } from './ai-identity-fixture'
 import { useWorkspaceStore } from '@/stores/workspace'
-import { aiSnapshot } from '@/utils/ai-dom-tools'
-import { enterImportPage, resetAiTestState } from './ai-fixtures'
+
 
 const api = vi.hoisted(() => ({
   health: vi.fn(),
@@ -152,26 +151,6 @@ describe('C5-01 无会话：新建对话后回到空态（不留在旧会话的�
   }, 20_000)
 })
 
-describe('C5-03 无建议：不该出建议的轮次一条都不出', () => {
-  it('本轮以取消收尾（followupReady 仍为真）⇒ 建议区零渲染；换成正常收官才重建', async () => {
-    const store = useAiStore()
-    store.messages = [buildMessage([{ kind: 'text', seg: 0, text: '半截答案', streaming: false }])]
-    store.historyLoaded = true
-    store.followupReady = true
-    store.lastRoundOutcome = 'cancelled'
-    const wrapper = await mountPanel()
-
-    expect(wrapper.find('[data-testid="followup-suggestions"]').exists()).toBe(false)
-    expect(wrapper.findAll('[data-testid="followup-suggestion"]')).toHaveLength(0)
-
-    store.lastRoundOutcome = 'ok'
-    await wrapper.vm.$nextTick()
-    expect(wrapper.find('[data-testid="followup-suggestions"]').exists()).toBe(true)
-    expect(wrapper.findAll('[data-testid="followup-suggestion"]').length).toBeGreaterThanOrEqual(2)
-    wrapper.unmount()
-  }, 20_000)
-})
-
 describe('C5-04 无工具：纯文本轮的卡面零残留', () => {
   it('一轮只有正文 ⇒ 零工具卡 / 零输出盒 / 零参数区，正文与元信息照常', async () => {
     const store = useAiStore()
@@ -190,34 +169,6 @@ describe('C5-04 无工具：纯文本轮的卡面零残留', () => {
     expect(wrapper.findAll('[data-testid="truncated-badge"]')).toHaveLength(0)
     wrapper.unmount()
   }, 20_000)
-})
-
-describe('C5-05 无区域：零注册区域时快照如实说「区域 0 个（无）」', () => {
-  it('不抛错、不回退全文档遍历，头行与尾行都报 0', () => {
-    resetAiTestState()
-    enterImportPage()
-    // 页面已声明，但**没有任何区域注册**（v-if 页面 / 空表单 / 只读壳的形态）
-    document.body.innerHTML = '<button data-ai-ref="import.upload.ghost">游离按钮</button>'
-
-    const out = aiSnapshot({})
-
-    expect(out.outcome).toBe('ok')
-    expect(out.result).toContain('区域 0 个（无）')
-    expect(out.result).toContain('共 0 个元素（本次回 0 个')
-    expect(out.result).not.toContain('import.upload.ghost') // 零区域 ≠ 全文档兜底
-  })
-
-  it('text=true 同样零文本段（没有区域就没有"区域文本"可采）', () => {
-    resetAiTestState()
-    enterImportPage()
-    document.body.innerHTML = '<p>游离文案</p>'
-
-    const out = aiSnapshot({ text: true })
-
-    expect(out.outcome).toBe('ok')
-    expect(out.result).not.toContain('区域文本（只读')
-    expect(out.result).not.toContain('游离文案')
-  })
 })
 
 describe('C5-06 无 KB：知识库空结果原样呈现，不升级成错误', () => {

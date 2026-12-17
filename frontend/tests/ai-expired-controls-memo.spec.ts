@@ -50,7 +50,7 @@ function hitlMessage(): ChatMessage {
     parts: [{
       kind: 'tool', seg: 0, toolCallId: 'hitl-1',
       name: 'create_task', kind2: 'CONFIRM',
-      status: 'pending', requiresAction: true, irreversible: true,
+      status: 'pending', requiresAction: true,
       args: '{"taskName":"N03"}'
     }],
     reasoning: '', toolRuns: [], pendingCall: null, streaming: false, done: true
@@ -97,21 +97,19 @@ beforeEach(() => {
 })
 
 describe('N03 返修 · 仅切换过期状态时同一行即时失效', () => {
-  it('HITL：ALIVE 渲染后切 expired，勾选/拒绝/批准同一行立即 disabled，零请求草稿不变', async () => {
+  it('HITL：ALIVE 渲染后切 expired，拒绝/批准同一行立即 disabled，零请求草稿不变', async () => {
     const { useAiStore } = await import('@/stores/ai')
     const store = useAiStore()
     const wrapper = await mountPanel()
     store.messages = [hitlMessage()]
     store.sessionExpiryState = 'alive'
     store.composerDraft = 'N03时序草稿-保留'
-    store.ackGate('hitl-1')
     await flushPromises()
     const enabled = [...wrapper.findAll('[data-testid="gate-actions"] button')]
     expect(enabled).toHaveLength(2)
     for (const button of enabled) {
       expect(button.attributes('disabled')).toBeUndefined()
     }
-    expect(wrapper.get('[data-testid="gate-ack-box"]').attributes('disabled')).toBeUndefined()
 
     store.sessionExpiryState = 'expired'
     await flushPromises()
@@ -120,7 +118,6 @@ describe('N03 返修 · 仅切换过期状态时同一行即时失效', () => {
     for (const button of wrapper.findAll('[data-testid="gate-actions"] button')) {
       expect(button.attributes('disabled')).toBeDefined()
     }
-    expect(wrapper.get('[data-testid="gate-ack-box"]').attributes('disabled')).toBeDefined()
 
     await wrapper.findAll('[data-testid="gate-actions"] button')[1]!.trigger('click')
     expect(api.confirm).not.toHaveBeenCalled()
@@ -165,7 +162,6 @@ describe('N03 返修 · 仅切换过期状态时同一行即时失效', () => {
     }
     store.queuedForms = [{ toolCallId: 'q-1', runId: 'run-1', form: gfSchema }]
     store.sessionExpiryState = 'alive'
-    store.ackGate('hitl-1')
     await flushPromises()
     for (const button of wrapper.findAll('[data-testid="gate-actions"] button')) {
       expect(button.attributes('disabled')).toBeUndefined()
@@ -190,7 +186,6 @@ describe('N03 返修 · 仅切换过期状态时同一行即时失效', () => {
     const wrapper = await mountPanel()
     store.messages = [hitlMessage()]
     store.sessionExpiryState = 'expired'
-    store.ackGate('hitl-1')
     await flushPromises()
     expect(wrapper.findAll('[data-testid="gate-actions"] button')[1]!.attributes('disabled')).toBeDefined()
 

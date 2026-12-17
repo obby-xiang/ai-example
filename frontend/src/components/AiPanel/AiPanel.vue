@@ -654,9 +654,9 @@
                                 <template v-if="part.kind2 === 'CONFIRM' && part.status === 'pending'">
                                   <!-- 确认卡保持单层：标题直接表达动作，字段表只保留必要业务参数，
                                        状态仅由卡头 chip 表达；不重复操作行或后端开发向说明。
-                                       待决与只读卡均保留必要后果；不可逆操作另有勾选批准门。 -->
+                                       待决与只读卡均保留必要后果。 -->
                                   <div v-if="!exportFilterPending(part)" data-testid="hitl-gate">
-                                    <!-- 字段表在内滚动；后果说明、复选框与操作按钮在外。 -->
+                                    <!-- 字段表在内滚动；后果说明与操作按钮在外。 -->
                                     <div
                                         v-if="!isEmpty(gateRows(part))"
                                         class="max-h-[min(280px,35vh)] overflow-y-auto rounded-[8px] border border-solid border-[#eef0f3] bg-white px-[10px] py-[2px]"
@@ -680,32 +680,11 @@
                                         data-testid="gate-consequence"
                                     >{{ gateConsequenceText(part) }}
                                     </div>
-                                    <div v-if="part.irreversible === true" class="flex pt-[10px]" data-testid="gate-ack-row">
-                                      <label
-                                          class="flex cursor-pointer items-start gap-[6px] text-[12.2px] leading-[1.5] text-[#1f2328]"
-                                          data-testid="gate-ack"
-                                      >
-                                        <input
-                                            type="checkbox"
-                                            class="mt-[2px] flex-none cursor-pointer accent-[#2563eb]"
-                                            data-testid="gate-ack-box"
-                                            :checked="ai.gateAckOf(part.toolCallId)"
-                                            :disabled="ai.businessWriteBlocked || isGateSubmitting(part.toolCallId) || isSessionExpiredReadOnly"
-                                            @change="onGateAckChange(part.toolCallId, $event)"
-                                        />
-                                        <span class="min-w-0 break-words">{{ gateAckText(part) }}</span>
-                                      </label>
-                                    </div>
                                     <div
                                         class="flex flex-wrap items-center gap-[8px] pt-[10px]"
                                         data-testid="gate-actions"
                                         :aria-busy="isGateSubmitting(part.toolCallId)"
                                     >
-                              <span
-                                  v-if="hasGateAckRequirement(part)"
-                                  class="text-[12.2px] text-[#b45309]"
-                                  data-testid="gate-ack-hint"
-                              >{{ t('ai.hitl.ackHint') }}</span>
                                       <span class="ml-auto flex flex-none items-center gap-[8px] whitespace-nowrap">
                                 <button
                                     type="button"
@@ -716,7 +695,7 @@
                                 <button
                                     type="button"
                                     class="flex-none whitespace-nowrap min-w-[72px] rounded-[8px] px-[13px] py-[5px] text-[12.6px] border border-solid border-transparent transition-all duration-[150ms] bg-[#2563eb] text-white font-semibold hover:brightness-[1.08] disabled:opacity-50 disabled:cursor-default disabled:bg-[#8b949e] disabled:font-normal"
-                                    :disabled="ai.businessWriteBlocked || isGateSubmitting(part.toolCallId) || hasGateAckRequirement(part) || isSessionExpiredReadOnly"
+                                    :disabled="ai.businessWriteBlocked || isGateSubmitting(part.toolCallId) || isSessionExpiredReadOnly"
                                     @click="decide(true, part.toolCallId)"
                                 >
                                   <span
@@ -3914,7 +3893,6 @@ function partMemo(part: MessagePart, block: Block): unknown[] {
       part.decision,
       part.decidedAt,
       part.outcome,
-      part.irreversible,
       part.truncated,
       part.noticeCode,
       part.originalChars,
@@ -3922,7 +3900,6 @@ function partMemo(part: MessagePart, block: Block): unknown[] {
       isReadOnlyLike(part),
       cardTypeOf(part),
       ai.gateSubmissionOf(part.toolCallId),
-      ai.gateAckOf(part.toolCallId),
       ai.sessionId,
       ai.businessWriteBlocked,
       // 过期/销毁由异步 status 探测置位：本行已渲染时只有并入 memo，控件才会随横幅一起失效/恢复。
@@ -5077,42 +5054,6 @@ function isGateSubmitting(toolCallId: string): boolean {
 /** R-166 口径③：该门卡是否处于 409 之后的「已提交，同步中…」瞬态。 */
 function isGateSyncing(toolCallId: string): boolean {
   return ai.gateSubmissionOf(toolCallId)?.syncing === true
-}
-
-// ── 不可撤销确认卡的复选框 ──────────────────────────────────────────────────────
-
-/** 不可撤销卡还差这一步：`批准` 置灰 + 提示行出现的唯一判据。 */
-function hasGateAckRequirement(part: ToolPart): boolean {
-  return part.irreversible === true && !ai.gateAckOf(part.toolCallId)
-}
-
-/**
- * 勾选文案：「确认{动作}，执行后无法恢复」（中文）/ 英文动名词组（`ai.hitl.action.<tool>`）。
- *
- * <p>`irreversible` 是后端 `ToolMeta.Category.P` 透出的通用标记；当前注册工具中没有 P 类，
- * 卡片机制保留供未来登记不可撤销工具时复用。
- *
- * 动作名两段回落，保证"永远有字"：
- * ① `ai.hitl.action.<name>`（工具专属动名词；缺省按工具展示名）；
- * ② 缺键 ⇒ `tool.<name>.title`（工具展示名，与门卡「操作」行同源）；再缺 ⇒ 业务化通用名称。
- */
-function gateAckText(part: ToolPart): string {
-  const key = `ai.hitl.action.${part.name}`
-  const action = t(key)
-  return t('ai.hitl.irreversible', {action: action === key ? toolLabel(part.name) : action})
-}
-
-/** 复选框变更即写回 store（用户取消勾选同样要落库 —— 勾选不是单向开关）。 */
-function onGateAckChange(toolCallId: string, event: Event): void {
-  if (ai.businessWriteBlocked) {
-    return
-  }
-  const checked = (event.target as HTMLInputElement | null)?.checked === true
-  if (checked) {
-    ai.ackGate(toolCallId)
-    return
-  }
-  ai.clearGateAckFromUser(toolCallId)
 }
 
 /**

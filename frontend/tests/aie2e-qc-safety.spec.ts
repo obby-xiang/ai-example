@@ -1,9 +1,6 @@
 /**
  * E2E 用例全集（第 53 件）· QC 快捷操作 + SAF 草稿/台账：剩余单测缺口
- * （Q-04 / Q-07 / Q-08 / X-13）。
- *
- * <p>Q-01 / Q-05 与 G-18 在 `aie2e-panel.spec.ts`；Q-02 / Q-03 / Q-06 已由
- * `ai-followup-suggestions.spec.ts` 锁死（蓝本标 ✅），此处不重复。
+ * （Q-08 / X-13）。
  */
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
@@ -95,63 +92,6 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks()
-})
-
-describe('Q-04（P2）：建议不被历史整替抹掉（也不留半旧半新）', () => {
-  /**
-   * 判据：触发一次 `loadHistory` 后，建议区不出现"半旧半新"错配 —— 属于旧轮的建议被清、
-   * 新轮建议重建。落地形态：`followups` 是**派生 computed**（读 `messages` 末条 + 当前页面），
-   * 历史整替成在途轮（末条流式中）时建议必须当场消失；整替成新的已完成轮时重建 2–3 条。
-   */
-  it('整替为在途轮 ⇒ 建议立即消失；整替为新的已完成轮 ⇒ 重建且 id 不重复', async () => {
-    const store = useAiStore()
-    store.messages = [assistant('上一轮答案')]
-    store.historyLoaded = true
-    store.followupReady = true
-    store.lastRoundOutcome = 'ok'
-    const wrapper = await mountPanel()
-
-    expect(wrapper.find('[data-testid="followup-suggestions"]').exists()).toBe(true)
-    const before = wrapper.findAll('[data-testid="followup-suggestion"]')
-      .map((button) => button.attributes('data-suggestion-id'))
-
-    // 历史整替：新会话正在生成（末条流式中）⇒ 旧建议必须清掉（不许"半旧半新"）
-    store.messages = [assistant('新一轮的半截', { streaming: true, done: false })]
-    await wrapper.vm.$nextTick()
-    expect(wrapper.find('[data-testid="followup-suggestions"]').exists()).toBe(false)
-
-    // 整替为新的已完成轮 ⇒ 建议重建，且与旧轮的 id 集合各自内部无重复
-    store.messages = [assistant('新的完整答案')]
-    store.followupReady = true
-    await wrapper.vm.$nextTick()
-    const after = wrapper.findAll('[data-testid="followup-suggestion"]')
-      .map((button) => button.attributes('data-suggestion-id'))
-    expect(after.length).toBeGreaterThanOrEqual(2)
-    expect(new Set(after).size).toBe(after.length)
-    expect(new Set(before).size).toBe(before.length)
-    wrapper.unmount()
-  }, 20_000)
-})
-
-describe('Q-07（P2）：换会话清空建议（不跨会话串味）', () => {
-  it('新建对话后：建议区清空、sessionId 换新', async () => {
-    const store = useAiStore()
-    store.messages = [assistant('上一会话的答案')]
-    store.historyLoaded = true
-    store.followupReady = true
-    store.lastRoundOutcome = 'ok'
-    const wrapper = await mountPanel()
-    expect(wrapper.find('[data-testid="followup-suggestions"]').exists()).toBe(true)
-    const oldId = store.sessionId
-
-    await store.resetSession()
-    await wrapper.vm.$nextTick()
-
-    expect(store.sessionId).not.toBe(oldId)
-    expect(store.followupReady).toBe(false)
-    expect(wrapper.find('[data-testid="followup-suggestions"]').exists()).toBe(false)
-    wrapper.unmount()
-  }, 20_000)
 })
 
 describe('Q-08（P1）：点即发与 409 的交互 —— 与 R-04 同判', () => {

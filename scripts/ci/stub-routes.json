@@ -7,23 +7,14 @@
     "list_tasks",
     "get_workspace_state",
     "check_job_status",
-    "get_row_count",
+    "read_tool_result",
     "create_task",
-    "start_export",
-    "start_precheck",
-    "start_import",
-    "start_publish",
-    "open_export_file_editor",
     "download_export_files",
     "navigate_to",
-    "select_definitions",
-    "set_condition",
-    "confirm_step",
     "generative_form",
-    "aggregate_sheet",
-    "update_rows",
-    "undo_last_sheet_edit",
-    "ui_request_upload"
+    "kb_search",
+    "kb_read_doc",
+    "kb_lookup_term"
   ],
   "convergence": {
     "maxCallsPerTurn": 6
@@ -340,15 +331,6 @@
           "T-01"
         ]
       },
-      "preflight-fail": {
-        "layer": "product",
-        "value": "none",
-        "default": 0,
-        "note": "产品预检失败语义（桩只负责触发 start_export）",
-        "cases": [
-          "H-06"
-        ]
-      },
       "usage-grow": {
         "layer": "stub",
         "value": "tokens",
@@ -459,38 +441,6 @@
             }
           ]
         }
-      }
-    },
-    {
-      "id": "TC17-PUBLISH",
-      "note": "TC17/TC18：DANGER 工具，产品会挂起确认门；拒绝/同意两条结局都由脚本决策，桩每轮独立、无状态依赖。",
-      "match": {
-        "messageAny": [
-          "start_publish"
-        ],
-        "requiresTools": [
-          "start_publish"
-        ]
-      },
-      "tool": "start_publish",
-      "arguments": {
-        "taskId": "${taskId}"
-      }
-    },
-    {
-      "id": "TC16-EXPORT",
-      "note": "TC16a：DANGER 工具，放行后由后端服务层真实创建导出作业。",
-      "match": {
-        "messageAny": [
-          "start_export"
-        ],
-        "requiresTools": [
-          "start_export"
-        ]
-      },
-      "tool": "start_export",
-      "arguments": {
-        "taskId": "${taskId}"
       }
     },
     {
@@ -783,148 +733,6 @@
             }
           ]
         }
-      }
-    },
-    {
-      "id": "SHEET-AGG",
-      "note": "L-21 聚合卡主用例（T-13）：aggregate_sheet 纯读聚合。requiresTools 硬闸保证只有读闸开 + 表格上下文（task:EXPORT/EXPORT）才发得出来；arguments 只有结构（定义编码 / 分组列 / 度量），零业务值 —— 业务数据留在浏览器。桩不造表格数据（switches.sheet-big 的 script 层口径）。",
-      "match": {
-        "messageAny": [
-          "scenario=SHEET-AGG"
-        ],
-        "requiresTools": [
-          "aggregate_sheet"
-        ]
-      },
-      "tool": "aggregate_sheet",
-      "arguments": {
-        "defCode": "CURRENCY",
-        "scope": "sheet",
-        "groupBy": "decimalPlaces",
-        "metrics": [
-          "count"
-        ]
-      }
-    },
-    {
-      "id": "SHEET-UPDATE",
-      "note": "L-21 条件更新卡主用例（T-14）：update_rows 条件写入（谓词 + 单条 set）。写闸关（缺省）时该工具**不披露** ⇒ 桩按披露清单退化为文本轮；写闸开时下发工具调用，由用例扮演浏览器回灌预览结论。arguments 只含模型给出的条件与目标值，不含表内其它业务行。",
-      "match": {
-        "messageAny": [
-          "scenario=SHEET-UPDATE"
-        ],
-        "requiresTools": [
-          "update_rows"
-        ]
-      },
-      "tool": "update_rows",
-      "arguments": {
-        "defCode": "CURRENCY",
-        "scope": "predicate",
-        "predicate": {
-          "scopeKeys": [],
-          "fields": [
-            {
-              "fieldCode": "code",
-              "operator": "EQ",
-              "value": "USD"
-            }
-          ]
-        },
-        "set": [
-          {
-            "columnCode": "decimalPlaces",
-            "mode": "literal",
-            "value": 3
-          }
-        ],
-        "preview": "count"
-      }
-    },
-    {
-      "id": "SHEET-UPDATE-MULTI",
-      "note": "C-159 多页预览：同一 update_rows 能力，谓词命中导入/导出结果全量行（decimalPlaces >= 0），preview=full-diff；用具独特标记避免与 T-14 子串冲突，不改 T-14 语义。",
-      "match": {
-        "messageAny": [
-          "scenario=SHEET-MULTI"
-        ],
-        "requiresTools": [
-          "update_rows"
-        ]
-      },
-      "tool": "update_rows",
-      "arguments": {
-        "defCode": "CURRENCY",
-        "scope": "predicate",
-        "predicate": {
-          "scopeKeys": [],
-          "fields": [
-            {
-              "fieldCode": "decimalPlaces",
-              "operator": "GTE",
-              "value": 0
-            }
-          ]
-        },
-        "set": [
-          {
-            "columnCode": "decimalPlaces",
-            "mode": "literal",
-            "value": 3
-          }
-        ],
-        "preview": "full-diff"
-      }
-    },
-    {
-      "id": "SHEET-UNDO",
-      "note": "V5 B13/D7：预览→应用→撤销链的协议半段（W-40）。上一轮已由 SHEET-UPDATE 走完「挂起→应用回灌→frontend_tool_result ok」，本轮让模型调 undo_last_sheet_edit —— 它同样是 WRITE 面工具，写闸关时不披露（桩按披露清单退化为文本轮）。arguments 只有 defCode，不含任何单元格值。",
-      "match": {
-        "messageAny": [
-          "scenario=SHEET-UNDO"
-        ],
-        "requiresTools": [
-          "undo_last_sheet_edit"
-        ]
-      },
-      "tool": "undo_last_sheet_edit",
-      "arguments": {
-        "defCode": "CURRENCY"
-      }
-    },
-    {
-      "id": "UI-UPLOAD",
-      "note": "V1 B14：ui_request_upload 交接卡底座（唯一的「等人」工具）。ref 取产品真实上传入口（ImportWizardView 的 uploadEntry = import.upload.choose，L-77 修）；accept 只能收窄页面允许的扩展名；入参永不接受 path/filePath/selector。",
-      "match": {
-        "messageAny": [
-          "scenario=UI-UPLOAD"
-        ],
-        "requiresTools": [
-          "ui_request_upload"
-        ]
-      },
-      "tool": "ui_request_upload",
-      "arguments": {
-        "ref": "import.upload.choose",
-        "accept": [
-          "xlsx"
-        ]
-      }
-    },
-    {
-      "id": "IRREV-PUBLISH",
-      "note": "V1 B9：不可逆动作（@ToolCategory(P)，当前唯一 = start_publish）的确认门底座。与 TC17-PUBLISH 的区别 = 提示词标记独立（scenario=IRREV-PUBLISH），使「不可撤销位三通道同源」用例不必与 TC17 的拒绝/确认语义纠缠；requiresTools 硬闸保证只有 PUBLISH 步上下文才发得出来。",
-      "match": {
-        "messageAny": [
-          "scenario=IRREV-PUBLISH"
-        ],
-        "requiresTools": [
-          "start_publish"
-        ]
-      },
-      "tool": "start_publish",
-      "arguments": {
-        "taskId": "${taskId}"
       }
     }
   ]

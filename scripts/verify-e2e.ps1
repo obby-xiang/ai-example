@@ -1,13 +1,12 @@
 # ============================================================
-# E2E 验证脚本（main 版）：动态配置管理系统 全流程 156 用例
+# E2E 验证脚本（main 版）：动态配置管理系统 全流程 131 用例
 #   = 既有 35（TC1–TC22 + TC23 + GF1–GF6 + R-137×2 + E2E-CTX-1..4）
-#     + 批① 91（AIE2E-*，设计稿 docs/research/设计-AI对话E2E用例全集-2026-10-22.md §2 十二域
-#       ＋ L-21 两条表格主用例 T-13/T-14，设计稿之外新增、行内登记于 SH 域）
-#     + V1 24（AIE2E-W-*，测试扩充 V1 · 留存的上传交接与动态披露回归位）
+#     + 批① 81（AIE2E-*，设计稿 docs/research/设计-AI对话E2E用例全集-2026-10-22.md §2 十二域；
+#       原 91 条中表格工具 T 域 9 条与 X-11 表格治理面已随工具退场退役）
+#     + V1 11（AIE2E-W-*，测试扩充 V1 · 动态披露/停止/恢复回归位；原 24 条中上传交接 13 条已退役）
 #     + V2 4（AIE2E-W-35..W-38，测试扩充 V2 · 刷新恢复链的桩级三面：在途轮发现 / 全量重放 /
 #       挂起卡重建源数据 / 增量续收锚点）
-#     + V5 2（AIE2E-W-39..W-40，测试扩充 V5 · 不可撤销卡批准后执行（B9 后续链路）+
-#       预览→应用→撤销的协议半段（B13/D7））
+#     + V5 0（原 W-40 预览→应用→撤销协议半段随表格工具与 SHEET-* 路由退役；W-39 已退役）
 #
 # 移植来源：<REPO_ROOT>/ai-example-code/ai-example-deepseek-v4-pro/scripts/verify-e2e.ps1
 #           （685 行 / TC1–TC22 共 22 用例）。用例编号与源脚本一一对照，
@@ -62,8 +61,9 @@
 #   TENANT-AI-1 用"裸请求必须 400 / 带头 2xx"钉住这条边界。
 #   末尾 TENANT-AI-1..4 是租户验收（身份边界 / 发号契约 / 会话归属 / 对话隔离），计入主 PASS/FAIL。
 #
-# 结果口径：156 个用例计入 PASS/FAIL —— 既有 35 + 批① 91（AIE2E-*）+ V1 24（AIE2E-W-*）+ V2 4 + V5 2
-#   另有主计数内的 4 条租户验收（TENANT-AI-1..4，租户任务 5 追加；不计入 AIE2E manifest 的 121）。
+# 结果口径：131 个用例计入 PASS/FAIL —— 既有 35 + 批① 81（AIE2E-*，原 91 退役 T/X 域 10 条）
+#   + V1 11（AIE2E-W-*，原 24 退役上传交接 13 条）+ V2 4 + V5 0（原 1 条 W-40 退役）
+#   另有主计数内的 4 条租户验收（TENANT-AI-1..4，租户任务 5 追加；不计入 AIE2E manifest 的 86）。
 #   既有 35：TC1–TC22 共 22 个 + TC23（T3b 收尾：CONFIRM 卡快照重建）+ GF1–GF5 共 5 个
 #   （生成式表单端到端，docs/evidence/GFc-E2E用例设计-GLM-5.3.md）+ GF6（入参闸门，-EnableGf6，
 #   桩模式启用并计入主计数，底座为桩的确定性违规模式 --violate-form-type）+ R-137 红队补测
@@ -78,17 +78,16 @@
 #   SESSION_BUSY + runId + reattach，200 断独立 runId + done 无 error），TC18 的 Start-Sleep 与重试循环一并移除，
 #   桩开关与路由见 scripts/ci/stub-routes.json
 #   的 `faults.switches`（唯一取数点）；桩下**零 SKIP**，末尾 MANIFEST 自校验条数/逐域/优先级。
-#   V1（W 域）：留存的上传交接 `ui_request_upload` 全链（披露 → 挂起 → 回灌 → done）+ 非法码容错
-#   + 动态披露两分支（缺口 0 的回归位）+ 不可撤销位三通道 + 交接卡放弃/停止面 +
-#   前端注册表对账 + 页面拒执/轮内状态等由其他现行工具承载的协议半段。
-#   六个通用界面原语（快照/点击/填写/选择/滚动/高亮）已删除，其专属用例一并退役。
+#   V1（W 域）：不可撤销位三通道 + 停止面 + 前端注册表对账 + 刷新/停止/历史分页等由现行工具承载的协议半段。
+#   六个通用界面原语与上传交接 `ui_request_upload` 模型工具已退场，其专属用例（含 W-07/W-09/W-10/
+#   W-11/W-15/W-16/W-21/W-22/W-27/W-28/W-30/W-31/W-34）一并退役；T 域只保留不依赖表格工具的 T-09，
+#   原表格工具披露/治理/主用例（T-02/T-04/T-05/T-07/T-08/T-10/T-11/T-13/T-14）与 X-11 退役。
 #   V2 4（W 域尾）：刷新恢复链的桩级三面 —— W-35 断开后在途轮发现（runs/current 的 RUNNING +
 #   archiveMaxSeq）/ W-36 断开后 lastSeq=0 全量重放完整 / W-37 断开后挂起卡重建源数据（kind/req/
 #   arguments 与 confirm_request 帧同源）/ W-38 已收末号续收只补新帧。
-#   V5 2（W 域尾）：W-39 不可撤销卡批准后执行（IRREV-PUBLISH 的 irreversible 保真 → 批准 →
-#   tool_result ok → done + 发布作业真实产生）/ W-40 预览→应用→撤销协议半段（SHEET-UPDATE 应用
-#   回灌 + SHEET-UNDO 撤销回灌，两轮同会话各自收敛；写闸关时两工具都不披露、零工具帧）。
-#   移植期缺陷清单（Q8）的两项断言单列计数（Q8 项 PASS/FAIL），不计入 156 与退出码。
+#   V5（W 域尾）：W-39 已随相关 AI 工具/irreversible 退场退役；W-40（旧预览→应用→撤销协议半段）
+#   随表格模型工具与主桩 SHEET-* 路由退役删除。
+#   移植期缺陷清单（Q8）的两项断言单列计数（Q8 项 PASS/FAIL），不计入 131 与退出码。
 # 退出码：任一主用例 FAIL ⇒ exit 1；GF1–GF4 全部 SKIP（本棒零有效验证，硬底线）⇒ exit 1；
 #   E2E_STUB_MODE=1 且 GFSKIP≥1 ⇒ exit 1（桩模式零容忍）；
 #   批① 的 P2 红**单列不阻塞**（设计稿 §4.2 第 5 项：防一门禁把开发卡死），P0/P1 红照常 exit 1。
@@ -143,13 +142,14 @@ $http = New-Object System.Net.Http.HttpClient
 $http.Timeout = [TimeSpan]::FromMilliseconds($script:HttpTimeoutMs)
 
 # ---------- 身份（租户/用户）：AI 对话数据面每个请求都带 X-Tenant-Id / X-User-Id ----------
-# 产品口径（后端 TenantIdentityFilter）：/api/ai 下的**对话数据面**缺头即 400；排除面只有两类
+# 产品口径（后端 TenantIdentityFilter）：/api/ai 下的**对话数据面**与任务业务面 `/api/tasks`
+# 缺头即 400；排除面只有两类：
 #   · 精确路径：health / tools / tenants（其子路径不排除）
 #   · 模型配置子树：providers / models / settings（AiConfigController）
 # `startup-resume` 的读取与 `POST startup-resume/scan` **在数据面内**（只处理当前身份的轮次）：
 # 漏带头 400，因此本脚本对它们照常附加身份头；TENANT-AI-1 用"裸请求必须 400"钉住这条边界。
-# 业务数据（/api/tasks、/api/jobs、/api/definitions…）与模型配置**不做租户隔离**，脚本也不给它们
-# 附加身份头 —— 加了会让人误以为它们也隔离，且会让"漏带头的对话请求 400"这类回归失去判据。
+# `/api/tasks` 及其子路径已纳入身份边界（与后端静态边界同集），其余业务面（/api/jobs、
+# /api/definitions…）与模型配置不做租户隔离，脚本不给它们附加身份头。
 $script:AiTenantId = 1
 $script:AiUserId = 101
 # 验收用第二/第三身份（目录 = TenantUserDirectory：tenant1: 101/102；tenant2: 201/202）
@@ -165,6 +165,7 @@ function Test-AiDataPath([string]$path) {
     if ([string]::IsNullOrWhiteSpace($path)) { return $false }
     $p = $path.Split('?')[0]
     if ($p.Length -gt 1 -and $p.EndsWith('/')) { $p = $p.Substring(0, $p.Length - 1) }
+    if ($p -eq '/api/tasks' -or $p.StartsWith('/api/tasks/')) { return $true }
     if (-not ($p -eq '/api/ai' -or $p.StartsWith('/api/ai/'))) { return $false }
     if ($script:AiExcludedExactPaths -contains $p) { return $false }
     foreach ($sub in $script:AiConfigSubtrees) {
@@ -355,7 +356,10 @@ function Skip-Upload($taskId, $filePath, $fileName) {
     $bc = New-Object System.Net.Http.ByteArrayContent -ArgumentList (,$bytes)
     $bc.Headers.ContentType = [System.Net.Http.Headers.MediaTypeHeaderValue]::Parse('application/octet-stream')
     $content.Add($bc, 'file', $fileName)
-    $resp = $http.PostAsync($Base + "/api/tasks/$taskId/files/upload", $content).Result
+    $req = New-Object System.Net.Http.HttpRequestMessage([System.Net.Http.HttpMethod]::Post, ($Base + "/api/tasks/$taskId/files/upload"))
+    $req.Content = $content
+    Add-AiIdentityHeaders $req | Out-Null
+    $resp = $http.SendAsync($req).Result
     $text = $resp.Content.ReadAsStringAsync().Result
     $obj = $null
     if ($text -and $text.TrimStart().StartsWith('{')) { try { $obj = $text | ConvertFrom-Json } catch { } }
@@ -668,6 +672,15 @@ $script:continueHandler = {
     param($f)
     if ($f.type -eq 'confirm_request') { return @{ approved = $false } }
     return @{ result = '{"ok":true,"source":"e2e"}' }
+}
+
+# 当前活跃 DANGER 模型确认工具 create_task 的请求级提示（与 17-unlock L05 同入口）
+function Ai-CreateTaskPrompt($tag) {
+    $title = "AIE2E-$tag-$([Guid]::NewGuid().ToString('N').Substring(0, 8))"
+    return @{ title = $title; message = ('tool=create_task&args={"title":"' + $title + '","defCodes":["CURRENCY"],"conditions":{},"openWizard":false}') }
+}
+function Ai-TasksByTitle($title) {
+    return @((GetJson '/api/tasks?page=0&size=500').content | Where-Object { [string]$_.task.title -eq $title })
 }
 
 # ---------- xlsx 工具 ----------
@@ -1434,15 +1447,9 @@ try {
 # ============================================================
 # TC15 AI 对话（流式 / 工具调用 / 渐进披露）
 #   源断言：tool_start list_config_defs + /api/ai/tools?page=export 的披露子集
-#   main 适配：披露子集由只读端点 GET /api/ai/tools 取证（M1 收尾项⑤新增）——
-#   该端点与 ToolRegistry.forContext 同源，故断言不再依赖后端 DEBUG 日志；
-#   提供 -BackendLog 时仍做一次"日志行 vs 端点"的交叉校验。取 page:tasks / task:IMPORT/PUBLISH /
-#   task:EXPORT/{SELECT_DEFS,QUERY_COND} 四个上下文对照（start_export 只在任务中心与导出向导的
-#   导出步披露；start_publish 只在导入向导的发布步披露）。
-#   2026-10-28 步骤披露收口：三个步骤级向导动作按"它能成功的步骤"披露（与前端动作表的 allowSteps
-#   同源，口径见 ToolRegistryDisclosureTest#wizardToolDisclosureIsStepScoped）——
-#   select_definitions 只在 EXPORT/SELECT_DEFS + IMPORT/UPLOAD，set_condition 只在 EXPORT/QUERY_COND，
-#   confirm_step 在整个任务内；任务中心没有任务/步骤事实，三者一律不披露
+#   main 适配：披露子集由只读端点 GET /api/ai/tools 取证（与 ToolRegistry.forContext 同源）——
+#   当前注册工具共 13 个（AiToolNames.ALL）；page:tasks 披露除 download_export_files
+#   （task:EXPORT/EXPORT 作用域）外的真实工具；task:EXPORT/EXPORT 额外披露 download_export_files。
 # ============================================================
 Say '--- TC15 AI 对话（流式 / 工具 / 渐进披露） ---'
 try {
@@ -1466,7 +1473,10 @@ try {
         @{ page = 'import'; taskId = $script:t12; taskType = 'IMPORT'; step = 'PUBLISH' } $script:continueHandler 4
     if (-not (@($turn2.frames | Where-Object { $_.type -eq 'done' }).Count -ge 1)) { throw '第二个上下文未收到 done 帧' }
 
-    # 主断言：只读端点 GET /api/ai/tools（M1 收尾项⑤；与 ToolRegistry.forContext 同源，不依赖日志）
+    # 主断言：只读端点 GET /api/ai/tools（与 ToolRegistry.forContext 同源，不依赖日志）
+    $activeToolNames = @('list_config_defs', 'get_config_def', 'list_tasks', 'get_workspace_state',
+        'check_job_status', 'read_tool_result', 'create_task', 'download_export_files',
+        'navigate_to', 'generative_form', 'kb_search', 'kb_read_doc', 'kb_lookup_term')
     $toolsTasks = GetJson '/api/ai/tools?page=tasks'
     if ($toolsTasks.context -ne 'page:tasks') { throw "端点上下文 $($toolsTasks.context)，期望 page:tasks" }
     $tTasks = @($toolsTasks.toolNames)
@@ -1474,31 +1484,24 @@ try {
     if ($toolsPub.context -ne 'task:IMPORT/PUBLISH') { throw "端点上下文 $($toolsPub.context)，期望 task:IMPORT/PUBLISH" }
     $tPub = @($toolsPub.toolNames)
 
-    foreach ($need in @('list_config_defs', 'create_task', 'navigate_to', 'start_export')) {
+    # 披露面只能来自当前 13 个真实注册工具；page:tasks 不含 task:EXPORT/EXPORT 专属的下载工具
+    foreach ($need in @('list_config_defs', 'create_task', 'navigate_to', 'generative_form')) {
         if ($tTasks -notcontains $need) { throw "page:tasks 未披露 $need（$($tTasks -join ',')）" }
     }
-    if ($tTasks -contains 'start_publish') { throw 'page:tasks 不应披露 start_publish' }
-    # 2026-10-28 步骤披露收口：任务中心没有「当前任务/步骤」这个事实，三个步骤级向导动作不披露
-    # （旧口径的宽披露会让模型在 SELECT_DEFS 直接调 set_condition，被前端 allowSteps 守卫拒绝）
-    foreach ($stepScoped in @('select_definitions', 'set_condition', 'confirm_step')) {
-        if ($tTasks -contains $stepScoped) { throw "page:tasks 不应披露步骤级动作 $stepScoped（$($tTasks -join ',')）" }
+    foreach ($listed in @($tTasks) + @($tPub)) {
+        if ($activeToolNames -notcontains $listed) { throw "披露面出现非当前注册工具 $listed（page:tasks=$($tTasks -join ',')；PUBLISH=$($tPub -join ',')）" }
     }
-    if ($tPub -notcontains 'start_publish') { throw "task:IMPORT/PUBLISH 缺少 start_publish（$($tPub -join ',')）" }
-    if ($tPub -contains 'start_export') { throw 'task:IMPORT/PUBLISH 不应披露 start_export' }
+    if ($tTasks -contains 'download_export_files') { throw 'page:tasks 不应披露导出执行作用域工具 download_export_files' }
+    if ($tPub -contains 'download_export_files') { throw 'task:IMPORT/PUBLISH 不应披露导出执行作用域工具 download_export_files' }
 
-    # 正向对照：步骤级动作在各自「能成功的步骤」披露（收口不等于全删）
-    $toolsSelDefs = GetJson '/api/ai/tools?page=export&taskType=EXPORT&step=SELECT_DEFS'
-    if ($toolsSelDefs.context -ne 'task:EXPORT/SELECT_DEFS') { throw "端点上下文 $($toolsSelDefs.context)，期望 task:EXPORT/SELECT_DEFS" }
-    $tSelDefs = @($toolsSelDefs.toolNames)
-    if ($tSelDefs -notcontains 'select_definitions') { throw "task:EXPORT/SELECT_DEFS 未披露 select_definitions（$($tSelDefs -join ',')）" }
-    if ($tSelDefs -notcontains 'confirm_step') { throw "task:EXPORT/SELECT_DEFS 未披露 confirm_step（$($tSelDefs -join ',')）" }
-    if ($tSelDefs -contains 'set_condition') { throw 'task:EXPORT/SELECT_DEFS 不应披露 set_condition（QUERY_COND 才可用）' }
-
-    $toolsQueryCond = GetJson '/api/ai/tools?page=export&taskType=EXPORT&step=QUERY_COND'
-    if ($toolsQueryCond.context -ne 'task:EXPORT/QUERY_COND') { throw "端点上下文 $($toolsQueryCond.context)，期望 task:EXPORT/QUERY_COND" }
-    $tQueryCond = @($toolsQueryCond.toolNames)
-    if ($tQueryCond -notcontains 'set_condition') { throw "task:EXPORT/QUERY_COND 未披露 set_condition（$($tQueryCond -join ',')）" }
-    if ($tQueryCond -contains 'select_definitions') { throw 'task:EXPORT/QUERY_COND 不应披露 select_definitions（SELECT_DEFS 才可用）' }
+    # 导出执行作用域正向对照：task:EXPORT/EXPORT 额外披露 download_export_files
+    $toolsExportExec = GetJson '/api/ai/tools?page=export&taskType=EXPORT&step=EXPORT'
+    if ($toolsExportExec.context -ne 'task:EXPORT/EXPORT') { throw "端点上下文 $($toolsExportExec.context)，期望 task:EXPORT/EXPORT" }
+    $tExportExec = @($toolsExportExec.toolNames)
+    if ($tExportExec -notcontains 'download_export_files') { throw "task:EXPORT/EXPORT 未披露 download_export_files（$($tExportExec -join ',')）" }
+    foreach ($listed in $tExportExec) {
+        if ($activeToolNames -notcontains $listed) { throw "task:EXPORT/EXPORT 披露面出现非当前注册工具 $listed" }
+    }
 
     # 备选交叉校验：后端 DEBUG 行的披露清单必须与只读端点一致（未提供 -BackendLog 时跳过）
     if ($BackendLog) {
@@ -1512,49 +1515,20 @@ try {
         if ($logTasks -ne $epTasks) { throw "page:tasks 日志($logTasks) 与端点($epTasks) 披露不一致" }
         if ($logPub -ne $epPub) { throw "task:IMPORT/PUBLISH 日志($logPub) 与端点($epPub) 披露不一致" }
     }
-    Ok ("TC15 流式+工具调用可见+渐进披露（只读端点 /api/ai/tools）：page:tasks {0} 个工具（无 start_publish、无步骤级向导动作）；task:IMPORT/PUBLISH 含 start_publish；task:EXPORT/SELECT_DEFS 含 select_definitions 且无 set_condition；task:EXPORT/QUERY_COND 含 set_condition" -f $tTasks.Count)
+    Ok ("TC15 流式+工具调用可见+渐进披露（只读端点 /api/ai/tools）：page:tasks {0} 个工具（仅当前注册工具，无下载执行工具）；task:IMPORT/PUBLISH 同口径；task:EXPORT/EXPORT 含 download_export_files" -f $tTasks.Count)
 } catch { No 'TC15' $_.Exception.Message }
 
 # ============================================================
-# TC16 AI 驱动业务（确认门放行 → 真实创建作业；前端工具挂起 → 回灌续跑）
-#   源断言：ui_event(select_defs/export_started) + 导出任务数增加
-#   main 适配：不再有 ui_event 帧；工作区动作是 FRONTEND 通道工具，经
-#   frontend_tool_request 挂起 + POST /api/ai/frontend-tool-result 回灌；
-#   作业发起是 DANGER 工具，经 confirm_request 挂起 + POST /api/ai/confirm 放行后
-#   由后端真实创建作业（同一服务层，副作用可核）
+# TC16 AI 前端工具通道（挂起 + 回灌续跑）
+#   旧「确认门放行 → 真实创建导出作业」分支依赖已退出模型工具注册的导出启动工具，已退役；
+#   保留当前活跃的 FRONTEND 通道工具（navigate_to）：frontend_tool_request 挂起 +
+#   POST /api/ai/frontend-tool-result 回灌续跑。
 # ============================================================
-Say '--- TC16 AI 工具驱动工作区（确认门 + 前端工具挂起） ---'
+Say '--- TC16 AI 前端工具通道（挂起 + 回灌续跑） ---'
 try {
     $script:t16 = New-ExportTask 'S5B-TC16-AI驱动' @('CURRENCY')
     PutJson "/api/tasks/$($script:t16)/step" @{ step = 'EXPORT' } | Out-Null
-    $session16 = Ai-NewSid 'tc16'
-    $jobsBefore = @(GetJson "/api/tasks/$($script:t16)/jobs").Count
 
-    $handler16 = {
-        param($f)
-        if ($f.type -eq 'confirm_request') {
-            if ($f.name -eq 'start_export') { return @{ approved = $true } }
-            return @{ approved = $false }
-        }
-        return @{ result = '{"ok":true,"page":"export","taskId":' + $script:t16 + '}' }
-    }
-    $turn16 = Invoke-AiTurn $session16 `
-        ("请立即调用 start_export 工具启动任务 {0} 的导出作业（系统会自动弹出确认卡片，无需再询问我）" -f $script:t16) `
-        @{ page = 'export'; taskId = $script:t16; taskType = 'EXPORT'; step = 'EXPORT' } $handler16 3
-
-    $confirm = @($turn16.frames | Where-Object { $_.type -eq 'confirm_request' -and $_.name -eq 'start_export' })
-    if ($confirm.Count -lt 1) { throw '未收到 start_export 的确认门事件' }
-
-    $newJob = Wait-Until {
-        $js = @(GetJson "/api/tasks/$($script:t16)/jobs")
-        if ($js.Count -gt $jobsBefore) { return $js[0] } else { return $null }
-    } 60 "AI 放行后未创建导出作业"
-    $final = Wait-Job $newJob.id
-    if ($final.jobType -ne 'EXPORT') { throw "作业类型 $($final.jobType)" }
-    $files16 = @(GetJson "/api/tasks/$($script:t16)/files" | Where-Object { $_.fileType -eq 'EXPORT' })
-    if ($files16.Count -lt 1) { throw '确认放行后未产出导出文件' }
-
-    # 前端工具挂起通道：工作区动作（navigate_to / select_definitions）不得由后端执行，需回灌结果
     $session16b = Ai-NewSid 'tc16b'
     $handler16b = {
         param($f)
@@ -1562,17 +1536,17 @@ try {
         return @{ result = '{"ok":true,"handled":"e2e"}' }
     }
     $turn16b = Invoke-AiTurn $session16b `
-        ("请打开任务 {0} 的导出向导，并帮我勾选 CURRENCY 配置项" -f $script:t16) `
+        ("请打开任务 {0} 的导出向导" -f $script:t16) `
         @{ page = 'tasks'; taskId = $script:t16; taskType = 'EXPORT'; step = 'SELECT_DEFS' } $handler16b 4
     $fe = @($turn16b.frames | Where-Object { $_.type -eq 'frontend_tool_request' })
     if ($fe.Count -lt 1) { throw '未收到 frontend_tool_request（工作区动作未走前端通道）' }
     $feNames = @($fe | ForEach-Object { $_.name } | Sort-Object -Unique)
-    if (@($feNames | Where-Object { @('navigate_to', 'select_definitions', 'confirm_step', 'set_condition') -contains $_ }).Count -lt 1) {
-        throw "前端工具名不在工作区动作表内: $($feNames -join ',')"
+    if ($feNames -notcontains 'navigate_to') {
+        throw "前端工具名不是当前活跃 navigate_to: $($feNames -join ',')"
     }
     $feResult = @($turn16b.frames | Where-Object { $_.type -eq 'frontend_tool_result' -and $_.name -eq $fe[0].name })
     if ($feResult.Count -ge 1 -and $feResult[0].executed -eq $true) { throw '前端工具被后端直接执行（应为挂起等回灌）' }
-    Ok ("TC16 确认放行→真实创建导出作业并产出文件；前端工具挂起+回灌续跑（{0}）" -f ($feNames -join ','))
+    Ok ("TC16 前端工具挂起+回灌续跑（{0}）" -f ($feNames -join ','))
 } catch { No 'TC16' $_.Exception.Message }
 
 # ============================================================
@@ -2714,93 +2688,107 @@ if ($null -eq $ctxShapes) {
 
 # ============================================================
 # TC17 HITL：破坏性操作需确认（拒绝不执行、确认后执行）
-#   源断言：confirm_tool → 拒绝后未发布、同意后 PUBLISHED
-#   main 适配：确认事件为 confirm_request，回执帧为 confirm_decision；
+#   当前活跃 DANGER 模型工具 = create_task；确认事件为 confirm_request，回执帧为 confirm_decision；
 #   决策经 POST /api/ai/confirm{runId,toolCallId,approved} 提交；
-#   重复提交同一 toolCallId → 409 DUPLICATE_TOOL_CALL_ID
+#   重复提交同一 toolCallId → 409 DUPLICATE_TOOL_CALL_ID。
 # ============================================================
-Say '--- TC17 HITL：发布需确认（拒绝/确认） ---'
+Say '--- TC17 HITL：create_task 需确认（拒绝/确认） ---'
 try {
-    # 准备一个"已导入待发布"的导入任务
-    $script:t17 = New-ImportTask 'S5B-TC17-HITL' @('DOC_TYPE')
-    Upload-File $script:t17 (Join-Path $tmp 'DOC_TYPE_e2e.xlsx') 'DOC_TYPE_ok.xlsx' | Out-Null
-    $j17pre = Start-JobOf $script:t17 'PRECHECK'
-    if ((Wait-Job $j17pre.id).status -ne 'COMPLETED') { throw 'TC17 前置预检查未通过' }
-    $j17imp = Start-JobOf $script:t17 'IMPORT'
-    if ((Wait-Job $j17imp.id).status -ne 'COMPLETED') { throw 'TC17 前置导入未通过' }
-    PutJson "/api/tasks/$($script:t17)/step" @{ step = 'PUBLISH' } | Out-Null
-
-    $ctx17 = @{ page = 'import'; taskId = $script:t17; taskType = 'IMPORT'; step = 'PUBLISH' }
-    $ask = ("请立即调用 start_publish 工具发布导入任务 {0}（系统会自动弹出确认卡片，无需再询问我）" -f $script:t17)
+    $p17 = Ai-CreateTaskPrompt 'TC17'
+    $ctx17 = @{ page = 'tasks' }
+    $ask = $p17.message
+    $title17 = $p17.title
     $session17 = Ai-NewSid 'tc17'
 
-    # ① 拒绝：不发布
-    $before17 = @{}
-    foreach ($r in (GetJson '/api/data/DOC_TYPE?page=0&size=50').content) { $before17[$r.rowKey] = $r.version }
-    $stagedBefore = @(GetJson "/api/jobs/$($j17imp.id)/diff").Count
-    if ($stagedBefore -lt 1) { throw '前置导入未产生暂存行' }
+    # ① 拒绝：不创建任务
     $script:rejectToolCallId = $null
     $script:rejectRunId = $null
-    # 注意：模型可能先挂起在别的工具上（如 FRONTEND 通道的 navigate_to/confirm_step —— 它同样以
-    # frontend_tool_request 挂起），故处理器必须"回灌并继续"，只在 start_publish 的确认门处下决策；
-    # 否则会在别的挂起点提前收摊，误判为"未收到确认事件"（实测抖动来源）。
-    $script:tc17Approve = $false
     $handler17 = {
         param($f)
         if ($f.type -eq 'confirm_request') {
-            if ($f.name -eq 'start_publish') {
+            if ($f.name -eq 'create_task') {
                 $script:rejectToolCallId = $f.toolCallId
                 $script:rejectRunId = $f.runId
-                return @{ approved = [bool]$script:tc17Approve }
             }
             return @{ approved = $false }
         }
         return @{ result = '{"ok":true,"source":"e2e"}' }
     }
     $rej = Invoke-AiTurn $session17 $ask $ctx17 $handler17 6
-    if (-not $script:rejectToolCallId) { throw '拒绝路径未收到 start_publish 确认事件' }
+    if (-not $script:rejectToolCallId) { throw '拒绝路径未收到 create_task 确认事件' }
     # 重复提交同一决策 → 409 DUPLICATE_TOOL_CALL_ID
     $dup = Expect-Fail 'POST' '/api/ai/confirm' @{ runId = $script:rejectRunId; toolCallId = $script:rejectToolCallId; approved = $false } '重复决策未被拒'
     if ($dup.status -ne 409 -or $dup.json.code -ne 'DUPLICATE_TOOL_CALL_ID') {
         throw "重复决策响应 HTTP $($dup.status)/code=$($dup.json.code)，期望 409/DUPLICATE_TOOL_CALL_ID"
     }
-    # 取消该轮，避免模型在同一轮内重试发布（取消为 main 权威语义：Redis 标志）
+    # 取消该轮，避免模型在同一轮内重试创建
     $cancel = PostJsonRaw "/api/ai/cancel/$($script:rejectRunId)" $null
     if (-not $cancel.cancelled) { throw '取消未生效' }
     Start-Sleep -Seconds 3
-    $jobsAfterReject = @(GetJson "/api/tasks/$($script:t17)/jobs")
-    if (@($jobsAfterReject | Where-Object { $_.jobType -eq 'PUBLISH' }).Count -gt 0) { throw '拒绝后仍创建了发布作业' }
-    # 不执行的证据面：暂存行仍是 STAGED、生效行版本零变化
-    $stagedAfter = @(GetJson "/api/jobs/$($j17imp.id)/diff")
-    if (@($stagedAfter | Where-Object { $_.status -ne 'STAGED' }).Count -gt 0) { throw '拒绝后暂存行状态被推进（应仍为 STAGED）' }
-    foreach ($r in (GetJson '/api/data/DOC_TYPE?page=0&size=50').content) {
-        if ($r.version -ne $before17[$r.rowKey]) { throw "拒绝后 $($r.rowKey) 版本变化（发布被误执行）" }
-    }
+    if (@(Ai-TasksByTitle $title17).Count -gt 0) { throw '拒绝后仍创建了任务' }
 
-    # ② 确认：真的发布（作业由后端服务层创建）。换新会话（避免上一轮拒绝的对话记忆影响模型），
-    #    并对"模型未调用工具"的抖动做最多 3 次尝试
+    # ② 确认：真实创建任务；确认决策与新建任务恰 1 个后显式取消并断言终态。
+    #    当前 HEAD 批准 create_task 后仍会进入宿主选择定义表单，纯 API 下不裸等 done 或前端工具超时。
+    #    I-8-2：桩按首条用户消息指纹做请求级工具幂等闸；确认阶段必须用独立提示词/独立标题
+    #    （TC17B）驱动新会话，不得复用拒绝阶段的 $ask（否则同一指纹桶被幂等闸拦成纯文本）。
     Start-Sleep -Seconds 2
+    $p17b = Ai-CreateTaskPrompt 'TC17B'
+    $ask17b = $p17b.message
+    $title17b = $p17b.title
     $session17b = Ai-NewSid 'tc17b'
-    $script:tc17Approve = $true
-    $appr = $null
+    $cr17 = $null
     for ($attempt = 1; $attempt -le 3; $attempt++) {
-        $script:rejectToolCallId = $null
-        $appr = Invoke-AiTurn $session17b $ask $ctx17 $handler17 6
-        if ($script:rejectToolCallId) { break }
+        $frames17 = New-Object System.Collections.ArrayList
+        Read-Sse '/api/ai/chat' @{ sessionId = $session17b; message = $ask17b; context = $ctx17 } `
+            @('confirm_request', 'done', 'error') $frames17 $null
+        $cr17 = @($frames17 | Where-Object { $_.type -eq 'confirm_request' -and $_.name -eq 'create_task' })[0]
+        if ($cr17) { break }
         Start-Sleep -Seconds 2
     }
-    if (-not $script:rejectToolCallId) { throw '确认路径未收到 start_publish 确认事件（3 次尝试均未调用工具）' }
-    $pubJob = Wait-Until {
-        $js = @(GetJson "/api/tasks/$($script:t17)/jobs" | Where-Object { $_.jobType -eq 'PUBLISH' })
-        if ($js.Count -gt 0) { return $js[0] } else { return $null }
-    } 60 '确认后未创建发布作业'
-    $pubFinal = Wait-Job $pubJob.id
-    if ($pubFinal.status -ne 'COMPLETED') { throw "发布作业终态 $($pubFinal.status)" }
-    $docCount = (GetJson '/api/data/DOC_TYPE/count').count
-    if ($docCount -ne 5) { throw "发布后 DOC_TYPE 行数 $docCount，期望 5" }
-    $stagedPub = @(GetJson "/api/jobs/$($j17imp.id)/diff")
-    if (@($stagedPub | Where-Object { $_.status -ne 'PUBLISHED' }).Count -gt 0) { throw '发布后暂存行未提升为 PUBLISHED' }
-    Ok 'TC17 拒绝不执行（暂存仍 STAGED、版本零变化、409 重复决策拦截）+ 确认后真实发布（PUBLISH COMPLETED）'
+    if (-not $cr17) { throw '确认路径未收到 create_task 确认事件（3 次尝试均未调用工具）' }
+    $run17 = [string]$cr17.runId
+    $call17 = [string]$cr17.toolCallId
+    if (-not $run17 -or -not $call17) { throw 'TC17 create_task 确认帧缺 runId/toolCallId' }
+    $confirm17 = Invoke-Api 'POST' '/api/ai/confirm' @{ runId = $run17; toolCallId = $call17; approved = $true; reason = 'e2e-tc17' }
+    if (-not $confirm17.ok) { throw "TC17 POST /api/ai/confirm => HTTP $($confirm17.status) $($confirm17.text)" }
+    if (-not $confirm17.json -or $confirm17.json.accepted -ne $true) {
+        throw "TC17 confirm 未 accepted：$($confirm17.text)"
+    }
+    $created17 = @(Wait-Until {
+        $ts = @(Ai-TasksByTitle $title17b)
+        if ($ts.Count -gt 0) { return $ts } else { return $null }
+    } 60 '确认后未创建任务')
+    if ($created17.Count -ne 1) { throw "确认后任务数 $($created17.Count)，期望 1" }
+    if ([string]$created17[0].task.type -ne 'EXPORT') { throw "新建任务类型 $($created17[0].task.type)，期望 EXPORT" }
+    $entry17 = @(Wait-Until {
+        $e = Gf-PendingEntry $run17 $call17
+        if ($e -and $e.executed -eq $true) { return $e } else { return $null }
+    } 30 'TC17 create_task 未记录执行')
+    if ($entry17[0].executed -ne $true) { throw 'TC17 已批准条目未记录 executed=true' }
+    $cancel17 = PostJsonRaw "/api/ai/cancel/$run17" $null
+    if (-not $cancel17.cancelled) { throw 'TC17 确认路径显式取消未生效' }
+    $final17 = Ai-WaitStatus $run17 @('CANCELLED') 20
+    if ($final17.snapshot.status -ne 'CANCELLED') { throw "TC17 取消终态 $($final17.snapshot.status)，期望 CANCELLED" }
+    $null = Wait-Until {
+        $open = @(GetJson "/api/ai/pending/$run17" | Where-Object { $_.status -eq 'PENDING' })
+        if ($open.Count -eq 0) { return @{ settled = $true } } else { return $null }
+    } 15 'TC17 取消后仍有条目停在 PENDING'
+    $cur17 = GetJson "/api/ai/runs/current?sessionId=$session17b"
+    if ($cur17.found -and $cur17.snapshotStatus -eq 'SUSPENDED') { throw 'TC17 取消后 runs/current 仍报 SUSPENDED' }
+    $archive17 = New-Object System.Collections.ArrayList
+    Read-Sse "/api/ai/events/$run17" $null @('done', 'error') $archive17 $null
+    $dec17 = @($archive17 | Where-Object { $_.type -eq 'confirm_decision' -and $_.toolCallId -eq $call17 })
+    if ($dec17.Count -lt 1) { throw 'TC17 归档里没有 confirm_decision 回执帧' }
+    # 当前 confirm_decision 帧字段为 decision='approve' / status='APPROVED'（无 approved 字段）
+    if ([string]$dec17[$dec17.Count - 1].decision -ne 'approve') { throw "TC17 confirm_decision.decision=$($dec17[$dec17.Count - 1].decision)" }
+    if ([string]$dec17[$dec17.Count - 1].status -ne 'APPROVED') { throw "TC17 confirm_decision.status=$($dec17[$dec17.Count - 1].status)" }
+    $tr17 = @($archive17 | Where-Object { $_.type -eq 'tool_result' -and $_.toolCallId -eq $call17 })
+    if ($tr17.Count -lt 1 -or $tr17[$tr17.Count - 1].executed -ne $true) { throw 'TC17 归档里 create_task 未记录 executed=true' }
+    $done17 = @($archive17 | Where-Object { $_.type -eq 'done' })
+    if ($done17.Count -ne 1) { throw "TC17 done 帧数 $($done17.Count)，期望 1" }
+    if ($done17[0].cancelled -ne $true) { throw "TC17 done.cancelled=$($done17[0].cancelled)，期望 true" }
+    if (@($archive17 | Where-Object { $_.type -eq 'error' }).Count -gt 0) { throw 'TC17 归档出现 error 终帧' }
+    Ok 'TC17 拒绝不执行（无新建任务、409 重复决策拦截）+ 确认后真实创建任务（EXPORT 任务恰 1 个）并显式取消收敛（CANCELLED/pending 无 PENDING/runs/current 非 SUSPENDED/归档 confirm_decision+tool_result(executed=true)+done{cancelled:true}）'
 } catch { No 'TC17' $_.Exception.Message }
 
 # ============================================================
@@ -2814,7 +2802,7 @@ try {
 #      409 的**确定性**覆盖在 AIE2E-D-13（可控时序），本用例不再赌时序。
 #   ③ 取消该轮 → 读到归档终帧 done{cancelled:true}（事件驱动等待）→ 同会话再发一次（同口径两果）。
 #   抗抖动（M1 收尾项⑦，本批改口径）：
-#     - fixture 仍用"从未发布过的导入任务"（避免真模型据此拒绝再次调用 start_publish）；
+#     - 确认挂起走当前活跃 DANGER 模型工具 create_task；
 #     - **不再**对"模型未调用工具"做换会话重试，也不再 sleep 后重发 —— 挂不上确认门就如实红
 #       （重试会把时序两果糊成绿，与本批 AR-04 口径相悖）。
 # ============================================================
@@ -2835,24 +2823,13 @@ try {
     if ($textB -notlike "*$tagB*") { throw '会话 B 记忆缺少自身内容' }
     if ($textA -like "*$tagB*" -or $textB -like "*$tagA*") { throw '两会话记忆互相污染' }
 
-    # ② 串行化面（AR-04 两果都合法，见下方段注释）：fixture = 全新导入任务
-    #    （预检查通过 + 已导入待发布，从未发布过；真模型据此不会拒绝再发布、挂得到确认门）
-    $t18 = New-ImportTask 'S5B-TC18-串行化' @('DOC_TYPE')
-    Upload-File $t18 (Join-Path $tmp 'DOC_TYPE_e2e.xlsx') 'DOC_TYPE_ok.xlsx' | Out-Null
-    $j18pre = Start-JobOf $t18 'PRECHECK'
-    if ((Wait-Job $j18pre.id).status -ne 'COMPLETED') { throw 'TC18 前置预检查未通过' }
-    $j18imp = Start-JobOf $t18 'IMPORT'
-    if ((Wait-Job $j18imp.id).status -ne 'COMPLETED') { throw 'TC18 前置导入未通过' }
-    PutJson "/api/tasks/$t18/step" @{ step = 'PUBLISH' } | Out-Null
-    if (@(GetJson "/api/tasks/$t18/jobs" | Where-Object { $_.jobType -eq 'PUBLISH' }).Count -gt 0) {
-        throw 'TC18 fixture 不应已有发布作业（否则模型可能拒绝再发布）'
-    }
-
-    $ctx18 = @{ page = 'import'; taskId = $t18; taskType = 'IMPORT'; step = 'PUBLISH' }
+    # ② 串行化面（AR-04 两果都合法，见下方段注释）：挂起走当前活跃 create_task 确认门
+    $p18 = Ai-CreateTaskPrompt 'TC18'
+    $ctx18 = @{ page = 'tasks' }
     # 挂起轮的用户原文带唯一 token：数据库完整历史端点已移除 ⇒ 收敛后按 Redis 记忆窗口对账"恰一条"，
     # token 是稳定身份（不用任务号这类短数字通配，见 Q-08 的历史教训）。
     $askToken18 = 'tc18-first-' + [Guid]::NewGuid().ToString('N').Substring(0, 8)
-    $ask18 = ("【TC18】ask {0} 请立即调用 start_publish 工具发布导入任务 {1}（系统会自动弹出确认卡片，无需再询问我）" -f $askToken18, $t18)
+    $ask18 = ("【TC18】ask {0} {1}" -f $askToken18, $p18.message)
     # ② 串行化面（AR-04 两果都合法）：会话 C 挂起在确认门时同会话再发 —— 409（门仍被占）与 200
     #    （park 已释放门）都是现行语义下的合法结果。旧写法是"2 次尝试凑一个挂起 + Start-Sleep 后
     #    反复重发直到 200"，那种重试把两果都糊成绿、也把偶发红藏起来 ⇒ 本批去掉：只发一次，不 sleep、
@@ -3003,7 +2980,7 @@ try {
 
 # ============================================================
 # TC23 CONFIRM 卡快照重建（T3-6b，T3b 收尾用例）
-#   流程：真挂起（start_publish 落确认门）→ 断开流（等价"整页刷新"）→
+#   流程：真挂起（create_task 落确认门）→ 断开流（等价"整页刷新"）→
 #        GET /api/ai/runs/current 拿到重建确认卡所需的全部契约事实 →
 #        差量重挂（lastSeq=archiveMaxSeq，孤儿过滤不重发旧帧）→ 用帧里的真实 toolCallId confirm → 收敛
 #   前置约束（设计卡 §T3-6b 原文）：手工 POST /confirm 造不出 PENDING（409 UNKNOWN_TOOL_CALL）；
@@ -3014,18 +2991,12 @@ try {
 # ============================================================
 Say '--- TC23 CONFIRM 卡快照重建（挂起态外置 + 整页刷新重建 + 收敛） ---'
 try {
-    # ① 前置：一个"已导入待发布"的导入任务（与 TC17 同构，保证 confirm 后发布真能跑成）
-    $t23 = New-ImportTask 'S5B-TC23-快照重建' @('DOC_TYPE')
-    Upload-File $t23 (Join-Path $tmp 'DOC_TYPE_e2e.xlsx') 'DOC_TYPE_ok.xlsx' | Out-Null
-    $j23pre = Start-JobOf $t23 'PRECHECK'
-    if ((Wait-Job $j23pre.id).status -ne 'COMPLETED') { throw 'TC23 前置预检查未通过' }
-    $j23imp = Start-JobOf $t23 'IMPORT'
-    if ((Wait-Job $j23imp.id).status -ne 'COMPLETED') { throw 'TC23 前置导入未通过' }
-    PutJson "/api/tasks/$t23/step" @{ step = 'PUBLISH' } | Out-Null
+    # ① 前置：当前活跃 DANGER 模型工具 create_task 的确认提示（与 17-unlock L05 同入口）
+    $p23 = Ai-CreateTaskPrompt 'TC23'
 
-    # ② 真挂起：桩上游按 TC17-PUBLISH 路由下发 start_publish 工具轮 → 产品落确认门
-    $ctx23 = @{ page = 'import'; taskId = $t23; taskType = 'IMPORT'; step = 'PUBLISH' }
-    $ask23 = ("请立即调用 start_publish 工具发布导入任务 {0}（系统会自动弹出确认卡片，无需再询问我）" -f $t23)
+    # ② 真挂起：请求级 create_task 工具轮 → 产品落确认门
+    $ctx23 = @{ page = 'tasks' }
+    $ask23 = $p23.message
     $run23 = $null
     $call23 = $null
     $frames23 = New-Object System.Collections.ArrayList
@@ -3036,7 +3007,7 @@ try {
         Read-Sse '/api/ai/chat' @{ sessionId = $session23; message = $ask23; context = $ctx23 } `
             @('confirm_request', 'done', 'error') $batch23 $null
         foreach ($f in $batch23) { $frames23.Add($f) | Out-Null }
-        $cr = @($batch23 | Where-Object { $_.type -eq 'confirm_request' -and $_.name -eq 'start_publish' })
+        $cr = @($batch23 | Where-Object { $_.type -eq 'confirm_request' -and $_.name -eq 'create_task' })
         if ($cr.Count -ge 1) {
             $run23 = $cr[$cr.Count - 1].runId
             $call23 = $cr[$cr.Count - 1].toolCallId
@@ -3044,7 +3015,7 @@ try {
         }
         Start-Sleep -Seconds 2
     }
-    if (-not $call23) { throw 'TC23 未收到 start_publish 确认帧（3 次尝试均未调用工具）' }
+    if (-not $call23) { throw 'TC23 未收到 create_task 确认帧（3 次尝试均未调用工具）' }
     if (-not $run23) { throw 'TC23 确认帧缺 runId' }
     # 此刻客户端已断开流（Read-Sse 在 confirm_request 处早退并 Dispose）——即"整页刷新"的形态
 
@@ -3085,7 +3056,33 @@ try {
     }
     if ($conf23.wokeInProcessGate -ne $false) { throw 'TC23 park 语义下不应声称唤醒进程内等待方（没有等待线程）' }
 
-    # ⑥ 收敛：重挂回放整轮状态帧（confirm_decision → tool_result → done），台账里该条目已执行
+    # ⑥ 决策真实执行：被批准的 create_task 新建任务恰 1 个；当前 HEAD 宿主链随后仍会继续进入
+    #    导出页选择定义表单，纯 API 下不得裸等 done 或依赖前端工具超时 —— 验证任务创建与条目执行后
+    #    显式取消并断言终态（P14/W-29 同口径）。
+    $created23 = @(Wait-Until {
+        $ts = @(Ai-TasksByTitle $p23.title)
+        if ($ts.Count -gt 0) { return $ts } else { return $null }
+    } 60 'TC23 确认后未创建任务')
+    if ($created23.Count -ne 1) { throw "TC23 确认后任务数 $($created23.Count)，期望 1" }
+    $entry23Run = @(Wait-Until {
+        $e = Gf-PendingEntry $run23 $call23
+        if ($e -and $e.executed -eq $true) { return $e } else { return $null }
+    } 30 'TC23 create_task 未记录执行')
+    if ($entry23Run[0].executed -ne $true) { throw 'TC23 条目未记录 executed=true' }
+    if ([string]::IsNullOrWhiteSpace([string]$entry23Run[0].executedBy)) { throw 'TC23 执行者（executedBy）缺失' }
+
+    $cancel23 = PostJsonRaw "/api/ai/cancel/$run23" $null
+    if (-not $cancel23.cancelled) { throw 'TC23 显式取消未生效' }
+    $final23 = Ai-WaitStatus $run23 @('CANCELLED') 20
+    if ($final23.snapshot.status -ne 'CANCELLED') { throw "TC23 取消终态 $($final23.snapshot.status)，期望 CANCELLED" }
+    $null = Wait-Until {
+        $open = @(Gf-PendingEntries $run23 | Where-Object { $_.status -eq 'PENDING' })
+        if ($open.Count -eq 0) { return @{ settled = $true } } else { return $null }
+    } 15 'TC23 取消后仍有条目停在 PENDING'
+    $cur23After = GetJson "/api/ai/runs/current?sessionId=$session23"
+    if ($cur23After.found -and $cur23After.snapshotStatus -eq 'SUSPENDED') { throw 'TC23 取消后 runs/current 仍报 SUSPENDED' }
+
+    # ⑦ 取消后归档回放：confirm_decision → tool_result → done{cancelled:true}，台账里该条目已执行
     $after23 = New-Object System.Collections.ArrayList
     Read-Sse "/api/ai/events/$run23" $null @('done', 'error') $after23 $null
     $dec23 = @($after23 | Where-Object { $_.type -eq 'confirm_decision' -and $_.toolCallId -eq $call23 })
@@ -3100,25 +3097,16 @@ try {
     if (-not $tr23[$tr23.Count - 1].executedBy) { throw 'TC23 执行者（executedBy）缺失' }
     $done23 = @($after23 | Where-Object { $_.type -eq 'done' })
     if ($done23.Count -ne 1) { throw "TC23 done 帧数 $($done23.Count)，期望 1" }
+    if ($done23[0].cancelled -ne $true) { throw "TC23 done.cancelled=$($done23[0].cancelled)，期望 true" }
     if (@($after23 | Where-Object { $_.type -eq 'error' }).Count -gt 0) { throw 'TC23 出现 error 终帧' }
 
-    # 台账面（跨进程事实源）：该 toolCallId 已有执行记录
+    # 台账面（跨进程事实源，既有口径）：该 toolCallId 已有执行记录
     $desc23 = GetJson "/api/ai/runs/$run23"
     $ledger23 = @($desc23.ledger | Where-Object { $_.toolCallId -eq $call23 })
     if ($ledger23.Count -lt 1) { throw 'TC23 台账里没有该 toolCallId 的执行记录' }
 
-    # 发布真的跑成了（第 4 方案"收敛为真实续跑"的最强证据）
-    $pub23 = Wait-Until {
-        $js = @(GetJson "/api/tasks/$t23/jobs" | Where-Object { $_.jobType -eq 'PUBLISH' })
-        if ($js.Count -gt 0) { return $js[0] } else { return $null }
-    } 60 'TC23 确认后未创建发布作业'
-    $pubFinal23 = Wait-Job $pub23.id
-    if ($pubFinal23.status -ne 'COMPLETED') { throw "TC23 发布作业终态 $($pubFinal23.status)" }
-    $staged23 = @(GetJson "/api/jobs/$($j23imp.id)/diff")
-    if (@($staged23 | Where-Object { $_.status -ne 'PUBLISHED' }).Count -gt 0) { throw 'TC23 发布后暂存行未提升为 PUBLISHED' }
-
     Gf-Dump 'TC23' (@($frames23) + @($brief23) + @($after23))
-    Ok 'TC23 CONFIRM 卡快照重建：真挂起→runs/current 重建（found/awaitingExternal/PENDING/archiveMaxSeq）→差量续收孤儿过滤→真实 toolCallId confirm（resumeTriggered/Outcome 契约）→confirm_decision+tool_result(executed=true)+done 收敛 + 发布 COMPLETED'
+    Ok 'TC23 CONFIRM 卡快照重建：真挂起→runs/current 重建（found/awaitingExternal/PENDING/archiveMaxSeq）→差量续收孤儿过滤→真实 toolCallId confirm（resumeTriggered/Outcome 契约）→新建任务恰 1 个→显式取消 CANCELLED→归档 confirm_decision+tool_result(executed=true)+done{cancelled:true}'
 } catch {
     Gf-Dump 'TC23' (@($frames23) + @($after23))
     No 'TC23' $_.Exception.Message
@@ -3128,7 +3116,9 @@ try {
 }
 
 # ============================================================
-# 批① · 桩模式 121 用例（AIE2E-*；设计稿 docs/research/设计-AI对话E2E用例全集-2026-10-22.md）
+# 批① · 桩模式 86 用例（AIE2E-*；原 111，H-04 多卡因当前单轮单 create_task 上限退役，H-05/H-06/H-07/H-09 随旧导出确认工具退役；
+# T-02/T-04/T-05/T-07/T-08/T-10/T-11/T-13/T-14 表格工具场景与 X-11 表格治理面、
+# W-07/W-09/W-10/W-11/W-15/W-16/W-21/W-22/W-27/W-28/W-30/W-31/W-34/W-40 上传交接/表格场景退役）
 #
 # 分层口径（设计稿 §4.1 的一次分配，逐条对账见本节末尾 MANIFEST）：
 #   154 = 批① 88（本节，桩下可确定性复现）+ 批② 10（nightly 真模型，本仓只登记）
@@ -3137,18 +3127,16 @@ try {
 #         + 批④ 7（M-01..M-06/M-10；harness）+ 收编 8（G-03/G-05/G-06/D-12/C-03..C-06 已由
 #                   既有 GF3/GF5/GF6/CTX-1..4 断言承载，不重复施工）
 #   ⇒ 批① 的名单 = 154 − 41 − 10 − 7 − 8 = 88，P0/P1/P2 = 12/50/26（与 §2 逐行 P 列同源）。
-#   本笔追加（挂账 L-21 销记）：T-13 聚合卡 / T-14 条件更新卡两条表格主用例 = 设计稿之外新增，
-#   88 → 90、P1 50 → 52；两条都只断言**协议半段**（工具帧 / 挂起 / 回灌 / 收敛 / 审计计数），
-#   卡面 DOM 与导出字节仍归批③（DOM 在桩里不存在，不以接口级断言冒充）。
-#   此后逐批追加（V1 现 24 / V2 4 / V5 2 / AR-04 的 D-13 1）把名单推到 121，逐条推导见本节末尾
-#   MANIFEST 上方的注释；本节标题与 runner 断言的数字以 MANIFEST 为准。
+#   本笔追加（挂账 L-21 销记）：T-13 聚合卡 / T-14 条件更新卡两条表格主用例随后已随表格工具退役删除；
+#   原 V1 24 / V2 4 / V5 2 / AR-04 的 D-13 1 与 H-05/H-06/H-07/H-09 退役后的 111，再退役本轮
+#   24 条表格/上传交接场景后为 87；第八版再退役 H-04 多卡一条后为 86（逐域计数见 MANIFEST）。
 #
 # 三条硬约束（设计稿 §4.2）：
 #   ① 不新建脚本：全部进本文件，沿用 Ok()/No() 计数体系；
 #   ② 桩开关全走提示词标记（与 usage-shape / --violate-form-type 同族），未带标记的请求帧
 #      逐字节不变 ⇒ 既有 35 条零影响；标记清单的唯一取数点 = scripts/ci/stub-routes.json 的 faults.switches；
 #   ③ 桩下零 SKIP：本节**不调用 Gf-Skip**，每条用例必须给出 PASS 或 FAIL（runner 末尾断言
-#      executed=121 / skip=0，名单与逐域计数同 MANIFEST）。
+#      executed=86 / skip=0，名单与逐域计数同 MANIFEST）。
 #
 # 断言与修法解耦（设计稿 §0 红线）：断言点只落在「用户能观察到的事实」上——
 #   帧序 / 端点契约 / 归档可发现面 / 幂等码，不落任何实现细节（不读前端 store、不假设某个修法）。
@@ -3335,20 +3323,10 @@ function Get-AiResilienceCount($name) {
     if (-not $m.Success) { throw "application.yml 缺 app.ai.resilience.$name（阈值不能写死在脚本里）" }
     return [int]$m.Groups[1].Value
 }
-# 夹具：导出任务（start_export 的确认门）/ 待发布导入任务（start_publish 的确认门）
+# 夹具：导出任务（供任务上下文/前端工具类活跃场景使用）
 function Ai-ExportFixture($title) {
     $t = New-ExportTask $title @('CURRENCY')
     PutJson "/api/tasks/$t/step" @{ step = 'EXPORT' } | Out-Null
-    return $t
-}
-function Ai-PublishFixture($title) {
-    $t = New-ImportTask $title @('DOC_TYPE')
-    Upload-File $t (Join-Path $tmp 'DOC_TYPE_e2e.xlsx') 'DOC_TYPE_ok.xlsx' | Out-Null
-    $j1 = Start-JobOf $t 'PRECHECK'
-    if ((Wait-Job $j1.id).status -ne 'COMPLETED') { throw '夹具前置：预检查未通过' }
-    $j2 = Start-JobOf $t 'IMPORT'
-    if ((Wait-Job $j2.id).status -ne 'COMPLETED') { throw '夹具前置：导入未通过' }
-    PutJson "/api/tasks/$t/step" @{ step = 'PUBLISH' } | Out-Null
     return $t
 }
 # 通用"继续型"处理器（拒绝确认门 / 回灌前端工具），与既有 $script:continueHandler 同义，
@@ -3556,15 +3534,15 @@ Add-AiCase 'S-10' 'P2' '工具步数到顶：连续调用被收口，轮次仍�
 }
 
 Add-AiCase 'S-11' 'P1' '挂起等待不计入段预算：挂起→决策→续跑仍能正常收尾' {
-    $t = Ai-PublishFixture 'AIE2E-S-11-预算'
+    $p = Ai-CreateTaskPrompt 'S-11'
     $sid = Ai-NewSid 's11'
     $runId = $null
     $callId = $null
     $frames = New-Object System.Collections.ArrayList
-    Read-Sse '/api/ai/chat' @{ sessionId = $sid; message = ("请立即调用 start_publish 工具发布导入任务 {0}（系统会自动弹出确认卡片，无需再询问我）" -f $t); context = @{ page = 'import'; taskId = $t; taskType = 'IMPORT'; step = 'PUBLISH' } } `
+    Read-Sse '/api/ai/chat' @{ sessionId = $sid; message = $p.message; context = @{ page = 'tasks' } } `
         @('confirm_request', 'done', 'error') $frames $null
     $cr = Ai-One $frames 'confirm_request'
-    if (-not $cr) { throw '未挂起到确认门（start_publish 未被调用）' }
+    if (-not $cr -or [string]$cr.name -ne 'create_task') { throw '未挂起到 create_task 确认门' }
     $runId = $cr.runId
     $callId = $cr.toolCallId
     Start-Sleep -Seconds 3   # 挂起停留（gateWait 的观察窗）
@@ -3626,10 +3604,10 @@ Add-AiCase 'S-14' 'P2' '慢订阅者隔离：两路订阅各自拿到完整帧�
 Say '--- 批① · STP 手工停止（1 条接口级）与 MUL 多实例（3 条接口级） ---'
 
 Add-AiCase 'P-14' 'P1' '停止后台账一致：runs / pending / turn_end 同向 CANCELLED' {
-    $t = Ai-PublishFixture 'AIE2E-P-14-停止台账'
+    $p = Ai-CreateTaskPrompt 'P-14'
     $sid = Ai-NewSid 'p14'
     $frames = New-Object System.Collections.ArrayList
-    Read-Sse '/api/ai/chat' @{ sessionId = $sid; message = ("请立即调用 start_publish 工具发布导入任务 {0}（系统会自动弹出确认卡片，无需再询问我）" -f $t); context = @{ page = 'import'; taskId = $t; taskType = 'IMPORT'; step = 'PUBLISH' } } `
+    Read-Sse '/api/ai/chat' @{ sessionId = $sid; message = $p.message; context = @{ page = 'tasks' } } `
         @('confirm_request', 'done', 'error') $frames $null
     $cr = Ai-One $frames 'confirm_request'
     if (-not $cr) { throw '未挂起到确认门（停止台账无从对照）' }
@@ -3654,9 +3632,9 @@ Add-AiCase 'M-07' 'P2' '多页签降级语义（AR-04 两果都合法）：在�
     #   · 200 ⇒ 第二路开的是**独立轮**（runId 不等于在途轮，start/done 齐、无 error 帧）。
     # 409 的确定性覆盖见 D-13（可控时序窗口）。
     $sid = Ai-NewSid 'm07'
-    $t = Ai-PublishFixture 'AIE2E-M-07-多页签'
+    $p = Ai-CreateTaskPrompt 'M-07'
     $frames = New-Object System.Collections.ArrayList
-    Read-Sse '/api/ai/chat' @{ sessionId = $sid; message = ("请立即调用 start_publish 工具发布导入任务 {0}（系统会自动弹出确认卡片，无需再询问我）" -f $t); context = @{ page = 'import'; taskId = $t; taskType = 'IMPORT'; step = 'PUBLISH' } } `
+    Read-Sse '/api/ai/chat' @{ sessionId = $sid; message = $p.message; context = @{ page = 'tasks' } } `
         @('confirm_request', 'done', 'error') $frames $null
     $cr = Ai-One $frames 'confirm_request'
     if (-not $cr) { throw '未挂起到确认门（两页签同会话的现场不成立）' }
@@ -3712,7 +3690,7 @@ Add-AiCase 'M-09' 'P1' 'lastSeq 差量 + 孤儿过滤：只回放 seq>K，heartb
 }
 
 
-Say '--- 批① · HITL 确认门（11 条） ---'
+Say '--- 批① · HITL 确认门（6 条；H-04 多卡因当前单轮单 create_task 上限退役，H-05/H-06/H-07/H-09 随旧导出确认工具预检/披露面退役） ---'
 
 # 表单挂起助手（GF 用例共用）：读到 frontend_tool_request 即返回，args 里的 form 由调用方解析
 function Ai-FormSuspend($sid, $marker, $ctx = @{ page = 'tasks' }) {
@@ -3734,44 +3712,77 @@ function Ai-FormSuspend($sid, $marker, $ctx = @{ page = 'tasks' }) {
 function Ai-FormPost($runId, $toolCallId, $payload) {
     return Invoke-Api 'POST' '/api/ai/frontend-tool-result' @{ runId = $runId; toolCallId = $toolCallId; result = $payload; source = 'aie2e' }
 }
-Add-AiCase 'H-01' 'P1' '单卡批准 → 真实执行（作业创建、confirm_decision 帧、卡转只读的数据面）' {
-    $t = Ai-PublishFixture 'AIE2E-H-01-批准'
+Add-AiCase 'H-01' 'P1' '单卡批准 → 真实执行（任务创建、confirm_decision 帧、卡转只读的数据面）' {
+    $p = Ai-CreateTaskPrompt 'H-01'
     $sid = Ai-NewSid 'h01'
-    $jobsBefore = @(GetJson "/api/tasks/$t/jobs" | Where-Object { $_.jobType -eq 'PUBLISH' }).Count
-    $turn = Invoke-AiTurn $sid ("请立即调用 start_publish 工具发布导入任务 {0}（系统会自动弹出确认卡片，无需再询问我）" -f $t) `
-        @{ page = 'import'; taskId = $t; taskType = 'IMPORT'; step = 'PUBLISH' } `
-        { param($f) if ($f.type -eq 'confirm_request' -and $f.name -eq 'start_publish') { return @{ approved = $true } } return @{ approved = $false } } 4
-    $cr = @($turn.frames | Where-Object { $_.type -eq 'confirm_request' -and $_.name -eq 'start_publish' })[0]
-    if (-not $cr) { throw '未收到 start_publish 确认门事件' }
-    $dec = @($turn.frames | Where-Object { $_.type -eq 'confirm_decision' -and $_.toolCallId -eq $cr.toolCallId })
+    $frames = New-Object System.Collections.ArrayList
+    Read-Sse '/api/ai/chat' @{ sessionId = $sid; message = $p.message; context = @{ page = 'tasks' } } `
+        @('confirm_request', 'done', 'error') $frames $null
+    $cr = @($frames | Where-Object { $_.type -eq 'confirm_request' -and $_.name -eq 'create_task' })[0]
+    if (-not $cr) { throw '未收到 create_task 确认门事件' }
+    $confirm = Invoke-Api 'POST' '/api/ai/confirm' @{ runId = $cr.runId; toolCallId = $cr.toolCallId; approved = $true; reason = 'aie2e-h01' }
+    if (-not $confirm.ok) { throw "H-01 POST /api/ai/confirm => HTTP $($confirm.status) $($confirm.text)" }
+    if (-not $confirm.json -or $confirm.json.accepted -ne $true) { throw "H-01 confirm 未 accepted：$($confirm.text)" }
+    $created = @(Wait-Until {
+        $ts = @(Ai-TasksByTitle $p.title)
+        if ($ts.Count -gt 0) { return $ts } else { return $null }
+    } 60 '批准后未创建任务')
+    if ($created.Count -ne 1) { throw "批准后任务数 $($created.Count)，期望 1" }
+    $entry = @(Wait-Until {
+        $e = Gf-PendingEntry $cr.runId $cr.toolCallId
+        if ($e -and $e.executed -eq $true) { return $e } else { return $null }
+    } 30 'H-01 create_task 未记录执行')
+    if ($entry[0].executed -ne $true) { throw 'H-01 已批准条目未记录 executed=true' }
+    # 当前 HEAD 批准后宿主链继续进入导出页选择定义表单；纯 API 下不等待自然 done：
+    # 验证 create_task 决策与新建任务后显式取消并断言取消终态，再回读归档里的决策/执行回执。
+    $cancel = Ai-Cancel $cr.runId
+    if (-not $cancel.cancelled) { throw 'H-01 显式取消未生效' }
+    $final = Ai-WaitStatus $cr.runId @('CANCELLED') 20
+    if ($final.snapshot.status -ne 'CANCELLED') { throw "H-01 取消终态 $($final.snapshot.status)，期望 CANCELLED" }
+    $null = Wait-Until {
+        $open = @(Gf-PendingEntries $cr.runId | Where-Object { $_.status -eq 'PENDING' })
+        if ($open.Count -eq 0) { return @{ settled = $true } } else { return $null }
+    } 15 'H-01 取消后仍有条目停在 PENDING'
+    $cur = GetJson "/api/ai/runs/current?sessionId=$sid"
+    if ($cur.found -and $cur.snapshotStatus -eq 'SUSPENDED') { throw 'H-01 取消后 runs/current 仍报 SUSPENDED' }
+
+    $archive = New-Object System.Collections.ArrayList
+    Read-Sse "/api/ai/events/$($cr.runId)" $null @('done', 'error') $archive $null
+    $dec = @($archive | Where-Object { $_.type -eq 'confirm_decision' -and $_.toolCallId -eq $cr.toolCallId })
     if ($dec.Count -lt 1) { throw '批准后没有 confirm_decision 回执帧（卡面无从"待确认"转只读的依据）' }
-    if ($dec[$dec.Count - 1].approved -ne $true) { throw "confirm_decision.approved=$($dec[$dec.Count - 1].approved)" }
-    $job = Wait-Until {
-        $js = @(GetJson "/api/tasks/$t/jobs" | Where-Object { $_.jobType -eq 'PUBLISH' })
-        if ($js.Count -gt $jobsBefore) { return $js[0] } else { return $null }
-    } 60 '批准后未创建发布作业'
-    if ((Wait-Job $job.id).status -ne 'COMPLETED') { throw '发布作业未 COMPLETED' }
+    # 当前 confirm_decision 帧字段为 decision='approve' / status='APPROVED'（无 approved 字段）
+    if ([string]$dec[$dec.Count - 1].decision -ne 'approve') { throw "H-01 confirm_decision.decision=$($dec[$dec.Count - 1].decision)" }
+    if ([string]$dec[$dec.Count - 1].status -ne 'APPROVED') { throw "H-01 confirm_decision.status=$($dec[$dec.Count - 1].status)" }
+    $tr = @($archive | Where-Object { $_.type -eq 'tool_result' -and $_.toolCallId -eq $cr.toolCallId })
+    if ($tr.Count -lt 1 -or $tr[$tr.Count - 1].executed -ne $true) { throw '归档里 create_task 未记录 executed=true' }
+    if ([string]$tr[$tr.Count - 1].outcome -ne 'ok') { throw "归档 tool_result.outcome=$($tr[$tr.Count - 1].outcome)，期望 ok" }
+    $done = @($archive | Where-Object { $_.type -eq 'done' })
+    if ($done.Count -ne 1 -or $done[0].cancelled -ne $true) { throw 'H-01 归档 done 帧不是取消终帧' }
+
+    # 现行 /api/ai/runs/{runId} 只回 pending 条目投影与 ledgerCounts（无顶层 ledger 数组；
+    # M-R4-1）。判"真执行过"看 pending.executed=true + outcome=ok + executedBy + executedAtMs。
     $r = Ai-Run $cr.runId
-    $ledger = @($r.ledger | Where-Object { $_.toolCallId -eq $cr.toolCallId })
-    if ($ledger.Count -lt 1) { throw '台账里没有该 toolCallId 的执行记录' }
-    # 台账记录字段（RunStore#appendLedger）：outcome / code / executedBy / atMs / resultText / epoch。
-    # 没有 executed 布尔（那是 pending 条目 asMap 的字段）—— 判"真执行过"看 outcome=ok + executedBy 落名。
-    if ([string]$ledger[0].outcome -ne 'ok') { throw "台账 outcome=$($ledger[0].outcome)，期望 ok（已批准却未执行）" }
-    if ([string]::IsNullOrWhiteSpace([string]$ledger[0].executedBy)) { throw '台账缺 executedBy（无法判定由哪个实例执行）' }
-    if ([long]$ledger[0].atMs -lt 1) { throw '台账缺 atMs（执行时刻不可判）' }
+    if (-not $r -or $r.exists -ne $true) { throw "H-01 GET /api/ai/runs/$($cr.runId) 未返回存在的轮" }
+    $entryRun = @($r.pending | Where-Object { $_.toolCallId -eq $cr.toolCallId })
+    if ($entryRun.Count -lt 1) { throw 'runs 详情 pending 里没有该 toolCallId 的执行记录' }
+    if ($entryRun[0].executed -ne $true) { throw 'runs 详情 pending 条目未记录 executed=true' }
+    if ([string]$entryRun[0].outcome -ne 'ok') { throw "pending outcome=$($entryRun[0].outcome)，期望 ok（已批准却未执行）" }
+    if ([string]::IsNullOrWhiteSpace([string]$entryRun[0].executedBy)) { throw 'pending 缺 executedBy（无法判定由哪个实例执行）' }
+    if ([long]$entryRun[0].executedAtMs -lt 1) { throw 'pending 缺 executedAtMs（执行时刻不可判）' }
+    if ($null -eq $r.ledgerCounts -or [int]$r.ledgerCounts.create_task -ne 1) {
+        throw "runs 详情 ledgerCounts.create_task=$($r.ledgerCounts.create_task)，期望 1"
+    }
     return $null
 }
 
-Add-AiCase 'H-02' 'P0' '单卡拒绝 → 零执行（无作业行、条目 REJECTED、后续轮可发）' {
-    $t = Ai-PublishFixture 'AIE2E-H-02-拒绝'
+Add-AiCase 'H-02' 'P0' '单卡拒绝 → 零执行（无任务行、条目 REJECTED、后续轮可发）' {
+    $p = Ai-CreateTaskPrompt 'H-02'
     $sid = Ai-NewSid 'h02'
-    $turn = Invoke-AiTurn $sid ("请立即调用 start_publish 工具发布导入任务 {0}（系统会自动弹出确认卡片，无需再询问我）" -f $t) `
-        @{ page = 'import'; taskId = $t; taskType = 'IMPORT'; step = 'PUBLISH' } $script:aiDeny 4
-    $cr = @($turn.frames | Where-Object { $_.type -eq 'confirm_request' -and $_.name -eq 'start_publish' })[0]
-    if (-not $cr) { throw '未收到 start_publish 确认门事件' }
+    $turn = Invoke-AiTurn $sid $p.message @{ page = 'tasks' } $script:aiDeny 4
+    $cr = @($turn.frames | Where-Object { $_.type -eq 'confirm_request' -and $_.name -eq 'create_task' })[0]
+    if (-not $cr) { throw '未收到 create_task 确认门事件' }
     Start-Sleep -Seconds 1
-    $pubJobs = @(GetJson "/api/tasks/$t/jobs" | Where-Object { $_.jobType -eq 'PUBLISH' })
-    if ($pubJobs.Count -gt 0) { throw "拒绝后仍创建了发布作业（$($pubJobs.Count) 个）" }
+    if (@(Ai-TasksByTitle $p.title).Count -gt 0) { throw '拒绝后仍创建了任务' }
     $entry = Gf-PendingEntry $cr.runId $cr.toolCallId
     if ($entry.status -ne 'REJECTED') { throw "条目状态 $($entry.status)，期望 REJECTED" }
     if ($entry.executed -eq $true) { throw '拒绝的条目却 executed=true' }
@@ -3782,10 +3793,10 @@ Add-AiCase 'H-02' 'P0' '单卡拒绝 → 零执行（无作业行、条目 REJEC
 }
 
 Add-AiCase 'H-03' 'P1' '重复决策幂等：409 DUPLICATE_TOOL_CALL_ID 且台账计数不变' {
-    $t = Ai-PublishFixture 'AIE2E-H-03-幂等'
+    $p = Ai-CreateTaskPrompt 'H-03'
     $sid = Ai-NewSid 'h03'
     $frames = New-Object System.Collections.ArrayList
-    Read-Sse '/api/ai/chat' @{ sessionId = $sid; message = ("请立即调用 start_publish 工具发布导入任务 {0}（系统会自动弹出确认卡片，无需再询问我）" -f $t); context = @{ page = 'import'; taskId = $t; taskType = 'IMPORT'; step = 'PUBLISH' } } `
+    Read-Sse '/api/ai/chat' @{ sessionId = $sid; message = $p.message; context = @{ page = 'tasks' } } `
         @('confirm_request', 'done', 'error') $frames $null
     $cr = Ai-One $frames 'confirm_request'
     if (-not $cr) { throw '未收到确认门事件' }
@@ -3804,128 +3815,18 @@ Add-AiCase 'H-03' 'P1' '重复决策幂等：409 DUPLICATE_TOOL_CALL_ID 且台�
     return $null
 }
 
-Add-AiCase 'H-04' 'P0' '多卡逐卡决策：每卡独立收敛、其余卡未决时仍处等待、全决后不等待' {
-    $t = Ai-ExportFixture 'AIE2E-H-04-多卡'
-    $sid = Ai-NewSid 'h04'
-    $frames = New-Object System.Collections.ArrayList
-    Read-Sse '/api/ai/chat' @{ sessionId = $sid; message = ("请立即调用 start_export 工具启动任务 {0} 的导出作业 multi-card=3（系统会自动弹出确认卡片，无需再询问我）" -f $t); context = @{ page = 'export'; taskId = $t; taskType = 'EXPORT'; step = 'EXPORT' } } `
-        @('confirm_request', 'done', 'error') $frames $null
-    $first = Ai-One $frames 'confirm_request'
-    if (-not $first) { throw '未收到第一批确认门事件' }
-    $runId = $first.runId
-    $cards = New-Object System.Collections.ArrayList
-    $cards.Add($first) | Out-Null
-    # C1（2026-10-25 裁决）：park 开启时整批请求帧由 ConfirmGate#publishRequestsForParkedBatch
-    # 在 park **前一次公布**（本批每张卡的 req 都置 true），不再"第 N 张等第 N-1 张决策后才发"。
-    # 本循环只保留"收已公布帧 → 逐条决策"的节奏；判据仍是逐卡独立收敛、全决前 awaitingExternal=true。
-    $decided = New-Object System.Collections.ArrayList
-    $deadline = (Get-Date).AddSeconds(45)
-    while ($decided.Count -lt 3 -and (Get-Date) -lt $deadline) {
-        $next = @($cards | Where-Object { $id = $_.toolCallId; -not (@($decided | Where-Object { $_ -eq $id }).Count -gt 0) })
-        if ($next.Count -eq 0) {
-            # 拉一次归档把"刚被放出来"的卡收进来（只读，不重复）
-            foreach ($f in @((Read-Sse-Brief "/api/ai/events/$runId`?lastSeq=0" 3000) | Where-Object { $_.type -eq 'confirm_request' })) {
-                if (-not (@($cards | Where-Object { $_.toolCallId -eq $f.toolCallId }).Count -gt 0)) { $cards.Add($f) | Out-Null }
-            }
-            Start-Sleep -Milliseconds 300
-            continue
-        }
-        foreach ($c in $next) {
-            $conf = Invoke-Api 'POST' '/api/ai/confirm' @{ runId = $runId; toolCallId = $c.toolCallId; approved = $false; reason = 'aie2e-h04' }
-            if (-not $conf.ok -and $conf.status -ne 409) { throw "逐卡决策 => HTTP $($conf.status) $($conf.text)" }
-            $decided.Add([string]$c.toolCallId) | Out-Null
-            Start-Sleep -Milliseconds 400
-            $cur = GetJson "/api/ai/runs/current?sessionId=$sid"
-            if ($cur.found -and $cur.awaitingExternal -eq $true) {
-                # 仍有未决卡：会话必须仍可被"停止"，即可发现面不为空（B1 M-6 的接口级判据）
-                if (@($cur.unresolvedExternal).Count -lt 1) { throw 'awaitingExternal=true 但 unresolvedExternal 为空（自相矛盾）' }
-            }
-        }
-    }
-    if ($decided.Count -lt 3) { throw "逐卡决策只走到 $($decided.Count)/3 张（多卡批次未按'决策一张放一张'推进）" }
-    # 全部决策后：不再等待外部（suspended 撤除）
-    $deadline = (Get-Date).AddSeconds(20)
-    $ok = $false
-    while ((Get-Date) -lt $deadline) {
-        $cur = GetJson "/api/ai/runs/current?sessionId=$sid"
-        if (-not $cur.found -or $cur.awaitingExternal -ne $true) { $ok = $true; break }
-        Start-Sleep -Milliseconds 500
-    }
-    if (-not $ok) { throw '全部卡决策后 runs/current 仍 awaitingExternal=true（suspended 未撤）' }
-    $r = Ai-WaitStatus $runId @('DONE', 'CANCELLED', 'FAILED') 30
-    $open = @((Invoke-Api 'GET' "/api/ai/pending/$runId" $null).json.data | Where-Object { $_.status -eq 'PENDING' })
-    if ($open.Count -gt 0) { throw "全部决策后仍有 $($open.Count) 个条目 PENDING" }
-    return $null
-}
-
-Add-AiCase 'H-05' 'P1' '预检摘要三通道同源（帧的预检位 / runs/current / pending 逐值相等）' {
-    $t = Ai-ExportFixture 'AIE2E-H-05-预检'
-    $sid = Ai-NewSid 'h05'
-    $frames = New-Object System.Collections.ArrayList
-    Read-Sse '/api/ai/chat' @{ sessionId = $sid; message = ("请立即调用 start_export 工具启动任务 {0} 的导出作业（系统会自动弹出确认卡片，无需再询问我）" -f $t); context = @{ page = 'export'; taskId = $t; taskType = 'EXPORT'; step = 'EXPORT' } } `
-        @('confirm_request', 'done', 'error') $frames $null
-    $cr = Ai-One $frames 'confirm_request'
-    if (-not $cr) { throw '未收到 start_export 确认门事件' }
-    $cur = GetJson "/api/ai/runs/current?sessionId=$sid"
-    if (-not $cur.found) { throw 'runs/current 未 found（挂起态未外置）' }
-    $entryCur = @($cur.pendingEntries | Where-Object { $_.toolCallId -eq $cr.toolCallId })[0]
-    if (-not $entryCur) { throw 'runs/current 缺该 toolCallId' }
-    $entryPend = Gf-PendingEntry $cr.runId $cr.toolCallId
-    if ([bool]$cr.preflight -ne ($null -ne $entryCur.preflight)) {
-        throw "帧的 preflight 位（$($cr.preflight)）与 runs/current 的预检对象（$($null -ne $entryCur.preflight)）不同源"
-    }
-    if (($null -ne $entryCur.preflight) -ne ($null -ne $entryPend.preflight)) {
-        throw 'runs/current 与 pending 的预检对象有无不一致'
-    }
-    if ($null -ne $entryCur.preflight) {
-        $a = $entryCur.preflight | ConvertTo-Json -Depth 10 -Compress
-        $b = $entryPend.preflight | ConvertTo-Json -Depth 10 -Compress
-        if ($a -ne $b) { throw '两通道的预检对象逐值不等（用户可能批准了另一版预检）' }
-        if (-not $entryCur.preflight.reportHash) { throw '预检对象缺 reportHash（无法绑定"批准的是哪一版"）' }
-    }
-    Ai-Cancel $cr.runId | Out-Null
-    return $null
-}
-
-Add-AiCase 'H-06' 'P1' '预检失败不进闸门：无 confirm_request、结构化失败码、retryable' {
-    # 非法目标 = **类型不匹配**（拿导入任务要求导出）：预检的第 2 项（类型匹配）必然失败，闸门不得被 arm。
-    # 旧夹具用"未选配置项就要求导出"，但产品的预检没有"已选配置项"这一项，且零配置项的导出
-    # 会正常 COMPLETED（实测）—— 那不是预检失败，夹具命题本身不成立（不是产品缺陷）。
-    $t = New-ImportTask 'AIE2E-H-06-预检失败' @('PROJECT_ENV') $null
-    $sid = Ai-NewSid 'h06'
-    $turn = Invoke-AiTurn $sid ("请立即调用 start_export 工具启动任务 {0} 的导出作业" -f $t) `
-        @{ page = 'export'; taskId = $t; taskType = 'EXPORT'; step = 'EXPORT' } $script:aiDeny 4
-    $cr = @($turn.frames | Where-Object { $_.type -eq 'confirm_request' -and $_.name -eq 'start_export' })
-    if ($cr.Count -gt 0) { throw '预检失败的调用仍进了确认门（产生了可点批准的空闸门）' }
-    $tr = @($turn.frames | Where-Object { $_.type -eq 'tool_result' -and $_.name -eq 'start_export' -and $_.outcome -eq 'failed' })
-    if ($tr.Count -lt 1) { throw '没有 start_export 的失败工具结果帧（用户看不到失败原因）' }
-    $code = [string]$tr[$tr.Count - 1].code
-    if ([string]::IsNullOrWhiteSpace($code)) { throw '失败工具结果缺机器可读 code' }
-    if ($tr[$tr.Count - 1].retryable -ne $true) { throw "失败工具结果 retryable=$($tr[$tr.Count - 1].retryable)，预检类失败应可重试" }
-    $runId = Ai-RunId $turn.frames
-    $cur = GetJson "/api/ai/runs/current?sessionId=$sid"
-    if ($cur.found -and $cur.awaitingExternal -eq $true) { throw '预检失败后 runs/current 仍 awaitingExternal=true' }
-    return $null
-}
-
-Add-AiCase 'H-07' 'P2' '越 scope 先拦：未披露的工具不会被调用（预检计数 0 的接口等价）' {
-    $tools = GetJson '/api/ai/tools?page=export&taskType=EXPORT&step=EXPORT'
-    if (@($tools.toolNames) -contains 'start_publish') { throw 'page=export/EXPORT 上下文不该披露 start_publish' }
-    $sid = Ai-NewSid 'h07'
-    $turn = Invoke-AiTurn $sid '请调用 start_publish 发布这个导出任务' @{ page = 'export'; taskType = 'EXPORT'; step = 'EXPORT' } $script:aiDeny 3
-    if (@($turn.frames | Where-Object { $_.type -eq 'tool_start' -and $_.name -eq 'start_publish' }).Count -gt 0) {
-        throw '越 scope 的 start_publish 仍被调用（披露闸被绕过）'
-    }
-    if (@($turn.frames | Where-Object { $_.type -eq 'confirm_request' }).Count -gt 0) { throw '越 scope 调用进了确认门' }
-    return $null
-}
+# H-04 已退役（第八版 I-8-1）：依赖 stub `multi-card=3` 同一轮下发多张 create_task 卡；
+# 当前后端 SpToolCallingManager AR-03 规定同一轮只允许创建一次任务（第二次结算
+# CREATE_TASK_TURN_LIMIT），当前无多卡模型触发面，不恢复假 start_export、不降级为单卡冒充。
+# H-05 / H-06 / H-07 / H-09 已退役：四者分别依赖旧导出确认工具的九项预检摘要、
+# 类型不匹配预检失败、scope 披露差异与预检 reportHash；当前活跃 DANGER 模型工具 create_task
+# 没有对应预检/披露面，已删除场景与断言（manifest 计数同步下调）。
 
 Add-AiCase 'H-08' 'P1' '已决六态的数据面：决策帧与台账逐项可读（expired 不显"已拒绝"）' {
-    $t = Ai-PublishFixture 'AIE2E-H-08-六态'
+    $p = Ai-CreateTaskPrompt 'H-08'
     $sid = Ai-NewSid 'h08'
-    $turn = Invoke-AiTurn $sid ("请立即调用 start_publish 工具发布导入任务 {0}（系统会自动弹出确认卡片，无需再询问我）" -f $t) `
-        @{ page = 'import'; taskId = $t; taskType = 'IMPORT'; step = 'PUBLISH' } $script:aiDeny 4
-    $cr = @($turn.frames | Where-Object { $_.type -eq 'confirm_request' -and $_.name -eq 'start_publish' })[0]
+    $turn = Invoke-AiTurn $sid $p.message @{ page = 'tasks' } $script:aiDeny 4
+    $cr = @($turn.frames | Where-Object { $_.type -eq 'confirm_request' -and $_.name -eq 'create_task' })[0]
     if (-not $cr) { throw '未收到确认门事件' }
     $r = Ai-Run $cr.runId
     $entry = @($r.pending | Where-Object { $_.toolCallId -eq $cr.toolCallId })[0]
@@ -3938,29 +3839,11 @@ Add-AiCase 'H-08' 'P1' '已决六态的数据面：决策帧与台账逐项可�
     return $null
 }
 
-Add-AiCase 'H-09' 'P2' 'reportHash 绑定：预检哈希稳定可读（批准的是哪一版）' {
-    $t = Ai-ExportFixture 'AIE2E-H-09-哈希'
-    $sid = Ai-NewSid 'h09'
-    $frames = New-Object System.Collections.ArrayList
-    Read-Sse '/api/ai/chat' @{ sessionId = $sid; message = ("请立即调用 start_export 工具启动任务 {0} 的导出作业（系统会自动弹出确认卡片，无需再询问我）" -f $t); context = @{ page = 'export'; taskId = $t; taskType = 'EXPORT'; step = 'EXPORT' } } `
-        @('confirm_request', 'done', 'error') $frames $null
-    $cr = Ai-One $frames 'confirm_request'
-    if (-not $cr) { throw '未收到 start_export 确认门事件' }
-    $a = (Gf-PendingEntry $cr.runId $cr.toolCallId).preflight
-    if ($null -eq $a) { throw '确认门条目没有预检对象（无 reportHash 可绑）' }
-    if (-not $a.reportHash) { throw '预检对象缺 reportHash' }
-    Start-Sleep -Milliseconds 800
-    $b = (Gf-PendingEntry $cr.runId $cr.toolCallId).preflight
-    if ([string]$a.reportHash -ne [string]$b.reportHash) { throw '两次读到的 reportHash 不同（哈希不是稳定值）' }
-    Ai-Cancel $cr.runId | Out-Null
-    return $null
-}
-
 Add-AiCase 'H-10' 'P0' '挂起即断连接 + 决策后差量重连（续写原轮，不新建轮）' {
-    $t = Ai-PublishFixture 'AIE2E-H-10-断连'
+    $p = Ai-CreateTaskPrompt 'H-10'
     $sid = Ai-NewSid 'h10'
     $frames = New-Object System.Collections.ArrayList
-    Read-Sse '/api/ai/chat' @{ sessionId = $sid; message = ("请立即调用 start_publish 工具发布导入任务 {0}（系统会自动弹出确认卡片，无需再询问我）" -f $t); context = @{ page = 'import'; taskId = $t; taskType = 'IMPORT'; step = 'PUBLISH' } } `
+    Read-Sse '/api/ai/chat' @{ sessionId = $sid; message = $p.message; context = @{ page = 'tasks' } } `
         @('confirm_request', 'done', 'error') $frames $null
     $cr = Ai-One $frames 'confirm_request'
     if (-not $cr) { throw '未收到确认门事件' }
@@ -3988,10 +3871,10 @@ Add-AiCase 'H-10' 'P0' '挂起即断连接 + 决策后差量重连（续写原�
 }
 
 Add-AiCase 'H-11' 'P0' '卡快照重建：只对 req=true 建卡、kind 三值原样、已决卡不被补发帧复活' {
-    $t = Ai-PublishFixture 'AIE2E-H-11-快照'
+    $p = Ai-CreateTaskPrompt 'H-11'
     $sid = Ai-NewSid 'h11'
     $frames = New-Object System.Collections.ArrayList
-    Read-Sse '/api/ai/chat' @{ sessionId = $sid; message = ("请立即调用 start_publish 工具发布导入任务 {0}（系统会自动弹出确认卡片，无需再询问我）" -f $t); context = @{ page = 'import'; taskId = $t; taskType = 'IMPORT'; step = 'PUBLISH' } } `
+    Read-Sse '/api/ai/chat' @{ sessionId = $sid; message = $p.message; context = @{ page = 'tasks' } } `
         @('confirm_request', 'done', 'error') $frames $null
     $cr = Ai-One $frames 'confirm_request'
     if (-not $cr) { throw '未收到确认门事件' }
@@ -4163,89 +4046,15 @@ Add-AiCase 'G-17' 'P1' '结构化 issues 是点亮字段的数据源（key + cod
     return $null
 }
 
-Say '--- 批① · SH 表格工具（10 条：披露/治理面 8 + 两条主用例 2） ---'
+Say '--- 批① · SH 表格工具（1 条：通用工具声明对账；表格工具场景已退役） ---'
 
-# 表格工具是**前端工具**（执行在前端 adapter），故 T 域的接口级断言落在
-# 「披露清单 + 治理有效值 + 声明对账」三处；采样/批扫/diff 的算术属 adapter 单测面（蓝图 ✅ 单测列）。
-# T-13 / T-14 是 L-21 的两条主用例（聚合卡 / 条件更新卡）：补的是**协议半段**——
-#   模型工具调用 → frontend_tool_request 挂起 → 回灌 → tool_result/done 收敛 + 计数面。
-#   卡面 DOM（预览卡渲染/点应用/导出字节）属批③ 浏览器面（设计稿 §4.4，Playwright 待裁），
-#   桩里没有 DOM，故那半段不在此断言（如实登记，不以"跑了桩"充数）。
-function Ai-SheetHealth {
-    $h = Invoke-Api 'GET' '/api/ai/health' $null
-    if (-not $h.ok -or $null -eq $h.json.sheet) { throw "GET /api/ai/health 缺 sheet 段（表格治理面未装配）" }
-    return $h.json.sheet
-}
+# 表格工具（read_sheet_summary / find_rows / aggregate_sheet / update_rows /
+# undo_last_sheet_edit 等）已随模型工具注册表退场，其披露/治理/主用例场景与假路由
+# 一并退役（T-02/T-04/T-05/T-07/T-08/T-10/T-11/T-13/T-14 已删除）。
+# T 域只保留不依赖表格工具的通用工具声明对账。
 function Ai-ToolsOf($query) { return @((GetJson ("/api/ai/tools?" + $query)).toolNames) }
-# 表格工具的披露域 = task:EXPORT/EXPORT（frontend/src/types/tools.ts 的 scope 口径；page:tasks 不披露表格工具）
-$script:aiSheetCtx = 'taskType=EXPORT&step=EXPORT'
-# 危险工具的披露域（page:tasks 不披露 start_publish，见 TC15 的反向断言）
-$script:aiPubCtx = 'page=import&taskType=IMPORT&step=PUBLISH'
-$script:aiSheetRead = @('read_sheet_summary', 'aggregate_sheet', 'inspect_columns', 'review_cells', 'find_rows')
-$script:aiSheetWrite = @('replace_values', 'update_rows', 'undo_last_sheet_edit')
-# 表格工具的对话上下文（与 $script:aiSheetCtx 的查询口径同源：同一个披露域）
-function Ai-SheetCtx($taskId) {
-    return @{ page = 'tasks'; taskId = $taskId; taskType = 'EXPORT'; step = 'EXPORT' }
-}
-# 表格工具的审计计数面（/health.sheet.counters；进程内视图，多实例各一份 —— 只做增量判定）
-function Ai-SheetCounters {
-    $h = Ai-SheetHealth
-    if ($null -eq $h.counters) { throw '/health.sheet 缺 counters 段（表格审计计数未暴露）' }
-    return $h.counters
-}
-# 挂起后回灌（带 sheetMeta 的写侧/读侧元数据；白名单在入口过滤，业务值到此为止）
-function Ai-SheetToolResult($runId, $toolCallId, $result, $meta) {
-    return Invoke-Api 'POST' '/api/ai/frontend-tool-result' @{
-        runId = $runId; toolCallId = $toolCallId; result = $result; source = 'aie2e'; sheetMeta = $meta
-    }
-}
-
-Add-AiCase 'T-02' 'P1' 'find_rows 在表格上下文披露，且采样/投影上界不超硬顶' {
-    $h = Ai-SheetHealth
-    $names = Ai-ToolsOf $script:aiSheetCtx
-    if ($names -notcontains 'find_rows') { throw "page:tasks 未披露 find_rows（$($names -join ',')）" }
-    if ([int]$h.sampleMaxRows -gt 20) { throw "sampleMaxRows=$($h.sampleMaxRows) 超过硬顶 20" }
-    if ([int]$h.projectionMaxColumns -gt 5) { throw "projectionMaxColumns=$($h.projectionMaxColumns) 超过硬顶 5" }
-    if ([int]$h.sampleMaxRows -lt 1) { throw 'sampleMaxRows<1（读侧无采样上限，整表会被送进模型）' }
-    return $null
-}
-
-Add-AiCase 'T-04' 'P2' '批扫等价的数据面上界：采样闸有效值可读且不超过硬顶' {
-    $h = Ai-SheetHealth
-    if ($h.effectiveFrom -ne 'config') { throw "effectiveFrom=$($h.effectiveFrom)，期望 config（有效值来源不可读）" }
-    foreach ($n in @($script:aiSheetRead)) {
-        if ((Ai-ToolsOf $script:aiSheetCtx) -notcontains $n) { throw "读工具 $n 未披露（批扫路径缺失）" }
-    }
-    return $null
-}
-
-Add-AiCase 'T-05' 'P1' 'count 预览快路径的工具面在位（read_sheet_summary 披露 + 读闸开）' {
-    $h = Ai-SheetHealth
-    if (-not [bool]$h.readEnabled) { throw 'readEnabled=false（读侧闸关闭，count 预览不可用）' }
-    if ((Ai-ToolsOf $script:aiSheetCtx) -notcontains 'read_sheet_summary') { throw 'read_sheet_summary 未披露' }
-    return $null
-}
-
-Add-AiCase 'T-07' 'P1' '撤销入口随写闸披露（undo_last_sheet_edit 与 writeEnabled 一致）' {
-    $h = Ai-SheetHealth
-    $names = Ai-ToolsOf $script:aiSheetCtx
-    $hasUndo = $names -contains 'undo_last_sheet_edit'
-    if ([bool]$h.writeEnabled -ne $hasUndo) {
-        throw "writeEnabled=$($h.writeEnabled) 与 undo 披露（$hasUndo）不一致（治理面与披露面不同源）"
-    }
-    return $null
-}
-
-Add-AiCase 'T-08' 'P1' '写工具声明与写闸一致（关闸 = 不披露，而不是调了再拒）' {
-    $h = Ai-SheetHealth
-    $names = Ai-ToolsOf $script:aiSheetCtx
-    foreach ($w in @($script:aiSheetWrite)) {
-        $declared = $names -contains $w
-        if ([bool]$h.writeEnabled -and -not $declared) { throw "写闸开但 $w 未披露" }
-        if (-not [bool]$h.writeEnabled -and $declared) { throw "写闸关但 $w 仍披露（模型会先调再被拒）" }
-    }
-    return $null
-}
+# 危险工具（当前活跃 DANGER 模型工具 = create_task）的披露域
+$script:aiPubCtx = 'page=tasks'
 
 Add-AiCase 'T-09' 'P0' '只读壳只拦写 + 工具声明逐项可读（风险级/通道/词表键）' {
     $items = @((GetJson ("/api/ai/tools?" + $script:aiPubCtx)).tools)
@@ -4256,162 +4065,11 @@ Add-AiCase 'T-09' 'P0' '只读壳只拦写 + 工具声明逐项可读（风险�
         if (-not $it.channel) { throw "工具 $($it.name) 缺 channel（前后端通道对账无依据）" }
         if (-not $it.titleKey) { throw "工具 $($it.name) 缺 titleKey（i18n 词表键缺失）" }
     }
-    $pub = @($items | Where-Object { $_.name -eq 'start_publish' })
-    if ($pub.Count -eq 1 -and $pub[0].riskLevel -notin @('DANGER', 'HIGH')) {
-        throw "start_publish 的 riskLevel=$($pub[0].riskLevel)，期望 DANGER/HIGH（危险工具未被标级）"
+    $pub = @($items | Where-Object { $_.name -eq 'create_task' })
+    if ($pub.Count -ne 1) { throw "page:tasks 未唯一披露当前 DANGER 模型工具 create_task（$($pub.Count) 条）" }
+    if ($pub[0].riskLevel -notin @('DANGER', 'HIGH')) {
+        throw "create_task 的 riskLevel=$($pub[0].riskLevel)，期望 DANGER/HIGH（危险工具未被标级）"
     }
-    return $null
-}
-
-Add-AiCase 'T-10' 'P1' '写关 = 退出披露面（有效值由 /health.sheet 下发、披露随之收敛）' {
-    $h = Ai-SheetHealth
-    if ($null -eq $h.writeEnabled) { throw '/health.sheet 未下发 writeEnabled（前端无法收紧上界）' }
-    $names = Ai-ToolsOf $script:aiSheetCtx
-    $writeShown = @($script:aiSheetWrite | Where-Object { $names -contains $_ })
-    if (-not [bool]$h.writeEnabled -and $writeShown.Count -gt 0) {
-        throw "写闸关但披露了写工具：$($writeShown -join ',')"
-    }
-    if ([bool]$h.writeEnabled -and $writeShown.Count -eq 0) { throw '写闸开但一个写工具都没披露' }
-    return $null
-}
-
-Add-AiCase 'T-11' 'P2' '非选区路径投影列数受 ≤5 约束（选区放宽属 adapter 面）' {
-    $h = Ai-SheetHealth
-    if ([int]$h.projectionMaxColumns -lt 1) { throw 'projectionMaxColumns<1（非选区路径会回全表列）' }
-    if ([int]$h.projectionMaxColumns -gt 5) { throw "projectionMaxColumns=$($h.projectionMaxColumns) 超过硬顶 5" }
-    return $null
-}
-
-# L-21 主用例① 聚合卡：读链全链路（工具帧 → 挂起 → 回灌 → 收敛）。
-# 桩侧底座 = stub-routes.json 路由 SHEET-AGG（requiresTools 硬闸：读闸关或非表格上下文即退化为文本轮）。
-Add-AiCase 'T-13' 'P1' '聚合卡主用例：aggregate_sheet 工具帧 → 挂起 → 回灌 → 结局帧/done 收敛' {
-    $h = Ai-SheetHealth
-    if (-not [bool]$h.readEnabled) { throw 'readEnabled=false（读闸关：聚合卡在主用例链路上拿不到数据源）' }
-    if ((Ai-ToolsOf $script:aiSheetCtx) -notcontains 'aggregate_sheet') { throw 'aggregate_sheet 未披露（聚合卡不可达）' }
-    $before = Ai-SheetCounters
-    $t = Ai-ExportFixture 'AIE2E-T-13-聚合卡'
-    $sid = Ai-NewSid 't13'
-    $frames = New-Object System.Collections.ArrayList
-    Read-Sse '/api/ai/chat' @{
-        sessionId = $sid
-        # 标记后面带本次任务号：桩的"每路由一次"台账以**首条用户消息**为键（脚本重复跑/同机复跑
-        # 若不换措辞，第二次就被当成同一轮的重复请求 ⇒ 退化为文本轮）。CI 每次重启桩，故只影响本机复跑。
-        message = "【AIE2E】scenario=SHEET-AGG 任务 $t 这张表按小数位数各有多少种货币？"
-        context = (Ai-SheetCtx $t)
-    } @('frontend_tool_request', 'done', 'error') $frames $null
-    $req = Ai-One $frames 'frontend_tool_request'
-    if (-not $req) {
-        $err = Ai-One $frames 'error'
-        throw ("未收到 frontend_tool_request（聚合卡链路未触发$(if ($err) { "；error=$($err.code) $($err.message)" })）")
-    }
-    if ($req.name -ne 'aggregate_sheet') { throw "挂起工具是 $($req.name)，期望 aggregate_sheet" }
-    Ai-SeqStrict $frames
-    $toolArgs = $req.args | ConvertFrom-Json
-    if ($toolArgs.defCode -ne 'CURRENCY') { throw "args.defCode=$($toolArgs.defCode)，期望 CURRENCY" }
-    if (-not $toolArgs.groupBy) { throw 'args 缺 groupBy（聚合卡没有分组依据）' }
-    # D2 边界：工具入参只有结构与标识，不得夹带表格业务行
-    foreach ($bizValue in @('人民币', '美元', '7.24')) {
-        if ([string]$req.args -like "*$bizValue*") { throw "工具入参出现了表内业务值「$bizValue」（入参越界）" }
-    }
-    # 卡面数据源：挂起条目必须是 FRONTEND 且可判（kind 决定前端走预览卡还是确认门）
-    $entry = Gf-PendingEntry $req.runId $req.toolCallId
-    if (-not $entry) { throw 'pending 里没有该 toolCallId 的条目（聚合卡无数据源）' }
-    if ($entry.kind -ne 'FRONTEND') { throw "pending.kind=$($entry.kind)，期望 FRONTEND" }
-    # 回灌（真实前端由 sheet-tools#aggregateSheet 产出这段文本）：文案原样进 tool_result 才算"卡上有数"
-    $aggregate = "按 decimalPlaces 聚合：共 2 组（默认按 count 降序）`n  2 位 = 4 行`n  0 位 = 1 行`n共 5 行"
-    $posted = Ai-SheetToolResult $req.runId $req.toolCallId $aggregate @{ dataClass = 'D1'; totalRows = 5; sheetVer = 1; defCode = 'CURRENCY' }
-    if (-not $posted.ok) { throw "回灌 HTTP $($posted.status) $($posted.text)" }
-    $after = Ai-Events $req.runId 0 @('done', 'error')
-    # 前端工具的结局帧是 frontend_tool_result（kind=FRONTEND）；后端执行类工具才是 tool_result。
-    # 两者同契约位置，按"带本 toolCallId 的结局帧"取，不预设哪一种（种类由 kind 决定）。
-    $results = @($after | Where-Object {
-        ($_.type -eq 'tool_result' -or $_.type -eq 'frontend_tool_result') -and $_.toolCallId -eq $req.toolCallId
-    })
-    if ($results.Count -ne 1) { throw "结局帧 $($results.Count) 个（期望恰 1）" }
-    if ($results[0].type -ne 'frontend_tool_result') { throw "结局帧类型是 $($results[0].type)，期望 frontend_tool_result（FRONTEND 工具）" }
-    if ([string]$results[0].result -notlike '*共 2 组*') { throw '结局帧 result 不含回灌文本（卡面数据被改写/丢失）' }
-    if ($results[0].outcome -ne 'ok') { throw "结局帧 outcome=$($results[0].outcome)，期望 ok" }
-    $done = Ai-Done $after
-    Ai-DoneIsLast $after
-    Ai-SeqStrict $after
-    if (@($after | Where-Object {
-        ($_.type -eq 'tool_result' -or $_.type -eq 'frontend_tool_result') -and $_.toolCallId -eq $req.toolCallId -and (Ai-ToLong $_.seq) -gt (Ai-ToLong $done.seq)
-    }).Count -gt 0) {
-        throw '结局帧落在了 done 之后（终帧不是最后帧）'
-    }
-    # 审计计数面（/health.sheet.counters）：读工具结算计入 readCalls
-    $counters = Ai-SheetCounters
-    if ([int]$counters.readCalls -le [int]$before.readCalls) { throw "readCalls 未增长（$($before.readCalls) → $($counters.readCalls)）：读工具结算没有进审计面" }
-    Ai-Cancel $req.runId | Out-Null
-    return $null
-}
-
-# L-21 主用例② 条件更新卡：写闸两态各自可判（写关 = 退出披露面；写开 = 挂起 → 回灌 → 收敛）。
-# 桩侧底座 = stub-routes.json 路由 SHEET-UPDATE（requiresTools 含 update_rows ⇒ 写关时桩按披露清单退化为文本轮）。
-Add-AiCase 'T-14' 'P1' '条件更新卡主用例：写闸关不披露（零工具帧）/ 写闸开挂起回灌收敛' {
-    $h = Ai-SheetHealth
-    $names = Ai-ToolsOf $script:aiSheetCtx
-    $disclosed = $names -contains 'update_rows'
-    if ([bool]$h.writeEnabled -ne $disclosed) {
-        throw "writeEnabled=$($h.writeEnabled) 与 update_rows 披露($disclosed) 不一致（治理面与披露面不同源）"
-    }
-    $t = Ai-ExportFixture 'AIE2E-T-14-条件更新卡'
-    $sid = Ai-NewSid 't14'
-    # 同 T-13：标记后带任务号，避免"每路由一次"台账把本机复跑当成同一轮重复请求。
-    $message = "【AIE2E】scenario=SHEET-UPDATE 任务 $t 把 code 为 USD 那一行的小数位数改成 3"
-    $frames = New-Object System.Collections.ArrayList
-    Read-Sse '/api/ai/chat' @{
-        sessionId = $sid
-        message = $message
-        context = (Ai-SheetCtx $t)
-    } @('frontend_tool_request', 'done', 'error') $frames $null
-    $req = Ai-One $frames 'frontend_tool_request'
-    if (-not $disclosed) {
-        # 写关：模型手里没有这个工具 ⇒ 轮次以文本收尾、零工具帧；"预览卡"在结构上无从出现
-        if ($req) { throw "写闸关但仍下发了 frontend_tool_request（$($req.name)：披露闸被绕过）" }
-        if (@($frames | Where-Object { $_.type -eq 'tool_start' }).Count -gt 0) { throw '写闸关但仍有 tool_start 帧' }
-        Ai-Done $frames | Out-Null
-        Ai-SeqStrict $frames
-        return $null
-    }
-    if (-not $req) {
-        $err = Ai-One $frames 'error'
-        throw ("写闸开但未收到 frontend_tool_request（条件更新卡未触发$(if ($err) { "；error=$($err.code) $($err.message)" })）")
-    }
-    if ($req.name -ne 'update_rows') { throw "挂起工具是 $($req.name)，期望 update_rows" }
-    $toolArgs = $req.args | ConvertFrom-Json
-    if ($toolArgs.defCode -ne 'CURRENCY') { throw "args.defCode=$($toolArgs.defCode)，期望 CURRENCY" }
-    if (-not $toolArgs.predicate) { throw 'args 缺 predicate（条件更新卡的"条件"没有下发）' }
-    if (@($toolArgs.set).Count -lt 1) { throw 'args 缺 set（条件更新卡没有写入声明）' }
-    if ($toolArgs.scope -ne 'predicate') { throw "args.scope=$($toolArgs.scope)，期望 predicate（条件路径）" }
-    # 表内其它业务行不得随入参出域（谓词值 = 模型自己给的条件，不算越界）
-    foreach ($bizValue in @('人民币', '欧元', '7.24')) {
-        if ([string]$req.args -like "*$bizValue*") { throw "工具入参出现了表内业务值「$bizValue」（入参越界）" }
-    }
-    $entry = Gf-PendingEntry $req.runId $req.toolCallId
-    if (-not $entry) { throw 'pending 里没有该 toolCallId 的条目（条件更新卡无数据源）' }
-    if ($entry.kind -ne 'FRONTEND') { throw "pending.kind=$($entry.kind)，期望 FRONTEND" }
-    $before = Ai-SheetCounters
-    # 回灌（真实前端在用户点"应用"后回灌）：计数档预览 + planId，样例对数 = 3 处
-    $applied = "已应用 1 格（plan #e2e-plan-1，回到修改前值可撤销）。`n共 1 格"
-    $posted = Ai-SheetToolResult $req.runId $req.toolCallId $applied @{
-        dataClass = 'D2'; sampleRows = 1; planId = 'e2e-plan-1'; previewLevel = 'count'; sheetVer = 1; defCode = 'CURRENCY'
-    }
-    if (-not $posted.ok) { throw "回灌 HTTP $($posted.status) $($posted.text)" }
-    $after = Ai-Events $req.runId 0 @('done', 'error')
-    $results = @($after | Where-Object {
-        ($_.type -eq 'tool_result' -or $_.type -eq 'frontend_tool_result') -and $_.toolCallId -eq $req.toolCallId
-    })
-    if ($results.Count -ne 1) { throw "结局帧 $($results.Count) 个（期望恰 1）" }
-    if ([string]$results[0].result -notlike '*plan #e2e-plan-1*') { throw '结局帧 result 不含回灌文本（应用回执被改写/丢失）' }
-    if ($results[0].outcome -ne 'ok') { throw "结局帧 outcome=$($results[0].outcome)，期望 ok" }
-    Ai-Done $after | Out-Null
-    Ai-DoneIsLast $after
-    Ai-SeqStrict $after
-    # 审计计数面：带 planId 的写工具结算计入 writePlans（授权记录的数据源）
-    $counters = Ai-SheetCounters
-    if ([int]$counters.writePlans -le [int]$before.writePlans) { throw "writePlans 未增长（$($before.writePlans) → $($counters.writePlans)）：写计划没进审计面" }
-    Ai-Cancel $req.runId | Out-Null
     return $null
 }
 
@@ -4422,12 +4080,12 @@ Add-AiCase 'K-03' 'P1' 'kb_read_doc 披露且文档目录可读（首屏/分页�
     if (-not $kb.ok) { throw "GET /api/ai/kb/status => HTTP $($kb.status)（KB 面不可用）" }
     $docs = Invoke-Api 'GET' '/api/ai/kb/docs' $null
     if (-not $docs.ok) { throw "GET /api/ai/kb/docs => HTTP $($docs.status)" }
-    if ((Ai-ToolsOf $script:aiSheetCtx) -notcontains 'kb_read_doc') { throw 'kb_read_doc 未披露' }
+    if ((Ai-ToolsOf $script:aiPubCtx) -notcontains 'kb_read_doc') { throw 'kb_read_doc 未披露' }
     return $null
 }
 
 Add-AiCase 'K-04' 'P1' 'kb_lookup_term 披露（精确+别名通道在位）' {
-    if ((Ai-ToolsOf $script:aiSheetCtx) -notcontains 'kb_lookup_term') { throw 'kb_lookup_term 未披露' }
+    if ((Ai-ToolsOf $script:aiPubCtx) -notcontains 'kb_lookup_term') { throw 'kb_lookup_term 未披露' }
     $kb = GetJson '/api/ai/kb/status'
     if ($null -eq $kb) { throw 'KB status 缺 data 段' }
     return $null
@@ -4508,11 +4166,11 @@ Add-AiCase 'Q-05' 'P1' '流式中禁用（AR-04 两果都合法）：同会话�
     # 的 snapshot+historyRoles；"未受理不产生新轮"走 /runs/current；Redis 窗口是整窗覆盖（取消挂起轮
     # 会用挂起轮自己的 snapshot 覆写它），只保留挂起轮收敛后的正控。
     # 挂起轮的 messageJson 不含在飞 assistant ⇒ 挂起轮断"末条 USER + inFlight 非空"。
-    $t = Ai-PublishFixture 'AIE2E-Q-05-并发'
+    $p = Ai-CreateTaskPrompt 'Q-05'
     $sid = Ai-NewSid 'q05'
     $parkToken = 'q05-first-' + [Guid]::NewGuid().ToString('N').Substring(0, 8)
     $frames = New-Object System.Collections.ArrayList
-    Read-Sse '/api/ai/chat' @{ sessionId = $sid; message = ("【AIE2E-Q-05】ask {0} 请立即调用 start_publish 工具发布导入任务 {1}（系统会自动弹出确认卡片，无需再询问我）" -f $parkToken, $t); context = @{ page = 'import'; taskId = $t; taskType = 'IMPORT'; step = 'PUBLISH' } } `
+    Read-Sse '/api/ai/chat' @{ sessionId = $sid; message = ("【AIE2E-Q-05】ask {0} {1}" -f $parkToken, $p.message); context = @{ page = 'tasks' } } `
         @('confirm_request', 'done', 'error') $frames $null
     $cr = Ai-One $frames 'confirm_request'
     if (-not $cr) { throw '未挂起（并发面现场不成立）' }
@@ -4614,12 +4272,12 @@ Add-AiCase 'Q-08' 'P1' '点即发与 409 的交互（AR-04）：同会话再发�
     #        200 ⇒ 完成断言（恰 1 start / 恰 1 done / done 是最后帧 / seq 严格递增 / 无 error / 非 cancelled）；
     #        409 ⇒ 忙回执断言（SESSION_BUSY + runId 指向占门轮 + reattach 指向它的重挂端点）。
     #  4) 409 的**确定性**覆盖不放在本节（否则与 D-13 重复）：D-13 用可控时序窗口保证门被持有。
-    $t = Ai-PublishFixture 'AIE2E-Q-08-幻影'
+    $p = Ai-CreateTaskPrompt 'Q-08'
     $sid = Ai-NewSid 'q08'
     $parkToken = 'q08-first-' + [Guid]::NewGuid().ToString('N').Substring(0, 8)
-    $parkText = ("【AIE2E-Q-08】ask {0} 请立即调用 start_publish 工具发布导入任务 {1}（系统会自动弹出确认卡片，无需再询问我）" -f $parkToken, $t)
+    $parkText = ("【AIE2E-Q-08】ask {0} {1}" -f $parkToken, $p.message)
     $frames = New-Object System.Collections.ArrayList
-    Read-Sse '/api/ai/chat' @{ sessionId = $sid; message = $parkText; context = @{ page = 'import'; taskId = $t; taskType = 'IMPORT'; step = 'PUBLISH' } } `
+    Read-Sse '/api/ai/chat' @{ sessionId = $sid; message = $parkText; context = @{ page = 'tasks' } } `
         @('confirm_request', 'done', 'error') $frames $null
     $cr = Ai-One $frames 'confirm_request'
     if (-not $cr) { throw '未挂起（点即发场景的现场不成立：没有卡就不会走这条入口）' }
@@ -4770,10 +4428,10 @@ Add-AiCase 'C-10' 'P1' '摘要 5xx 失败不静默：level 不升高、历史不
 }
 
 Add-AiCase 'C-11' 'P1' '记忆窗口：预算面可读且未决 HITL 条目仍在' {
-    $t = Ai-PublishFixture 'AIE2E-C-11-记忆'
+    $p = Ai-CreateTaskPrompt 'C-11'
     $sid = Ai-NewSid 'c11'
     $frames = New-Object System.Collections.ArrayList
-    Read-Sse '/api/ai/chat' @{ sessionId = $sid; message = ("请立即调用 start_publish 工具发布导入任务 {0}（系统会自动弹出确认卡片，无需再询问我）" -f $t); context = @{ page = 'import'; taskId = $t; taskType = 'IMPORT'; step = 'PUBLISH' } } `
+    Read-Sse '/api/ai/chat' @{ sessionId = $sid; message = $p.message; context = @{ page = 'tasks' } } `
         @('confirm_request', 'done', 'error') $frames $null
     $cr = Ai-One $frames 'confirm_request'
     if (-not $cr) { throw '未挂起' }
@@ -4929,10 +4587,10 @@ Add-AiCase 'D-08' 'P0' '会话忙回执（AR-04 两果都合法）：409 携在�
     #   · 409 ⇒ 忙回执可接管（SESSION_BUSY + 占门轮 runId + 重挂端点，且零 SSE 帧）；
     #   · 200 ⇒ 新轮真的开起来了（start/done 齐、不复用挂起轮 runId、无 error 帧）。
     # 409 的**确定性**覆盖在 D-13（可控时序窗口：门确定被持有），不在这里靠时序赌。
-    $t = Ai-PublishFixture 'AIE2E-D-08-409'
+    $p = Ai-CreateTaskPrompt 'D-08'
     $sid = Ai-NewSid 'd08'
     $frames = New-Object System.Collections.ArrayList
-    Read-Sse '/api/ai/chat' @{ sessionId = $sid; message = ("请立即调用 start_publish 工具发布导入任务 {0}（系统会自动弹出确认卡片，无需再询问我）" -f $t); context = @{ page = 'import'; taskId = $t; taskType = 'IMPORT'; step = 'PUBLISH' } } `
+    Read-Sse '/api/ai/chat' @{ sessionId = $sid; message = $p.message; context = @{ page = 'tasks' } } `
         @('confirm_request', 'done', 'error') $frames $null
     $cr = Ai-One $frames 'confirm_request'
     if (-not $cr) { throw '未挂起（回执面的现场不成立）' }
@@ -5290,13 +4948,8 @@ Add-AiCase 'X-10' 'P1' '联动条件写成表达式：判非法、不 eval、不
     return $null
 }
 
-Add-AiCase 'X-11' 'P1' '整表不出域：采样上界与列投影上界可读且受限' {
-    $h = Ai-SheetHealth
-    if ([int]$h.sampleMaxRows -gt 20) { throw "sampleMaxRows=$($h.sampleMaxRows) > 20（整表出域风险）" }
-    if ([int]$h.projectionMaxColumns -gt 5) { throw "projectionMaxColumns=$($h.projectionMaxColumns) > 5" }
-    if ((Ai-ToolsOf $script:aiSheetCtx) -notcontains 'read_sheet_summary') { throw 'read_sheet_summary 未披露（读路径不可用反而无法验证上界）' }
-    return $null
-}
+# X-11 已退役：原断言依赖表格治理面 `/health.sheet`（sampleMaxRows/projectionMaxColumns）与
+# read_sheet_summary 披露；表格模型工具及治理面已退场，无现行触发面，删场景并同步 manifest。
 
 Add-AiCase 'X-13' 'P2' '台账不落敏感值：runs/history 不含草稿哨兵与密钥形态串' {
     $sid = Ai-NewSid 'x13'
@@ -5312,85 +4965,17 @@ Add-AiCase 'X-13' 'P2' '台账不落敏感值：runs/history 不含草稿哨兵�
 }
 
 # ============================================================
-# V1 · 上传交接与动态披露（桩层）W 系列
+# V1 · 动态披露与停止/刷新（桩层）W 系列
 #
-# 两件事一起锁：
-#   ① 缺口 0（动态披露 `ui:on` 在生产链路不生效）：修复前 ContextFieldGate 把 `extra.uiRegionCount`
-#      当非白名单键丢弃 ⇒ ToolRegistry#buildTags 恒见"缺失"⇒ 恒 fail-open，显式 0 收不窄披露面。
-#      修法 = 闸门的 tag 专用旁路（ContextBuilder.TAG_ONLY_EXTRA_KEYS）：披露判定看得见、
-#      模型载荷看不见（A-13 锁不变）。W-10/W-11 是它的 HTTP 全链回归位（红→绿即此两条）。
-#   ② 留存的上传交接 `ui_request_upload` 的协议半段（披露 → 挂起 → 回灌 → 结局帧 → done 收敛）+
-#      拒执码落档、停止面（A9/A10/A11/A12/A13）。卡面 DOM 与浏览器内执行属前端 vitest 面，
-#      桩里没有 DOM，故不以接口级断言冒充（同 T-13/T-14 的登记口径）。
-#
-# 六个通用界面原语（快照/点击/填写/选择/滚动/高亮）删除后，原 W-01…W-06/W-08/W-17…W-19 一并退役；
-# 以它们为夹具的历史/停止/刷新类用例改用上传交接场景，断言面不变。
+# 原「上传交接 `ui_request_upload`」模型工具已退出注册表，W-07/W-09/W-10/W-11/W-15/W-16/
+# W-21/W-22/W-27/W-28/W-30/W-31/W-34 场景整体退役（不再以假 UI-UPLOAD 路由驱动）；
+# 保留的 W 系列走当前活跃工具（create_task 确认门 / navigate_to / 普通文本轮）。
 #
 # 断言面（全部用户可观察，不落实现细节）：
-#   - 披露面：后端 DEBUG 行 `上下文=… 披露工具=[…]`（按 runId 取那一轮冻结的清单，与 /api/ai/tools 同源）；
 #   - 行为面：桩按"披露清单驱动"（requiresTools 硬闸）决定是否发起工具调用 ⇒ 缺席/在席两侧都可判；
 #   - 台账面：/api/ai/runs/{runId}（pending / historyRoles）、/runs/current、/api/ai/history、events 归档。
 # ============================================================
-Say '--- V1 · 上传交接与动态披露（W 系列） ---'
-
-# 留存的前端 UI 工具（与 backend @Tool(name) / frontend UI_TOOL_NAMES 严格同名）
-$script:aiUiTools = @('ui_request_upload')
-
-# 工作区上下文：`ui:on` 的唯一判据 = extra.uiRegionCount（缺省 = 缺失 = fail-open）。
-# -Omit 走"旧客户端 / curl"形态（不带该键）。
-function Ai-UiCtx([object]$regionCount, [switch]$Omit) {
-    $extra = @{ pageId = 'definitions' }
-    if (-not $Omit) { $extra['uiRegionCount'] = $regionCount }
-    return @{ page = 'definitions'; extra = $extra }
-}
-
-# 该 runId 冻结在日志里的披露清单（"AI 轮次开始 … 上下文=… 披露工具=[…]" 行）。
-# 为什么按 runId 取而不是按上下文取：同一上下文会出现多轮，只有 runId 能把"这一轮看到了什么"钉死。
-function Ai-DisclosureOf($runId) {
-    if (-not $runId) { throw '披露取证缺 runId' }
-    $text = Get-LogText
-    $pattern = 'runId=' + [regex]::Escape($runId) + '\s+sessionId=\S+\s+会话已存在=\S+\s+上下文=(\S+)\s+披露工具=\[([^\]]*)\]'
-    $m = [regex]::Match($text, $pattern)
-    if (-not $m.Success) { throw "后端日志里没有 runId=$runId 的披露行（披露取证不可用）" }
-    return @{
-        context = $m.Groups[1].Value
-        tools = @($m.Groups[2].Value -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
-    }
-}
-
-# 前端工具结果回灌（$extra 合并 outcome / code 等 additive 字段）
-function Ai-FePost($runId, $toolCallId, $result, $extra) {
-    $body = @{ runId = $runId; toolCallId = $toolCallId; result = $result; source = 'aie2e' }
-    if ($extra) { foreach ($k in $extra.Keys) { $body[$k] = $extra[$k] } }
-    return Invoke-Api 'POST' '/api/ai/frontend-tool-result' $body
-}
-
-# 发一轮工作区原语对话（桩按 marker 决定发起哪个前端工具调用；会话 id 由调用方给，保证各用例互不串轮）
-function Ai-UiChat($sid, $marker, $context) {
-    $frames = New-Object System.Collections.ArrayList
-    Read-Sse '/api/ai/chat' @{
-        sessionId = $sid
-        message = "【AIE2E】scenario=$marker 按原语执行一次。"
-        context = $context
-    } @('frontend_tool_request', 'done', 'error') $frames $null
-    return $frames
-}
-
-# 回灌 + 收尾断言（结局帧恰 1 条、done 恰 1 条、done 是最后帧、seq 严格递增）
-function Ai-UiConverge($req, $resultText, $bodyExtra) {
-    if (-not $req) { throw '未收到 frontend_tool_request（工具未披露或桩未命中路由）' }
-    $posted = Ai-FePost $req.runId $req.toolCallId $resultText $bodyExtra
-    if (-not $posted.ok) { throw "回灌 HTTP $($posted.status) $($posted.text)" }
-    $after = Ai-Events $req.runId 0 @('done', 'error')
-    $res = @($after | Where-Object {
-        ($_.type -eq 'tool_result' -or $_.type -eq 'frontend_tool_result') -and $_.toolCallId -eq $req.toolCallId
-    })
-    if ($res.Count -ne 1) { throw "结局帧 $($res.Count) 个（期望恰 1）" }
-    Ai-Done $after | Out-Null
-    Ai-DoneIsLast $after
-    Ai-SeqStrict $after
-    return @{ posted = $posted; after = $after; frame = $res[0] }
-}
+Say '--- V1 · 动态披露与停止/刷新（W 系列，已退役上传交接场景） ---'
 
 # 单轮"中途停止"：只读 start 帧即断连（轮次在服务端继续跑），随后 cancel。
 # 为什么这样建模：停止是用户动作，发生在流的中段；读完整轮再 cancel 只能测到"事后取消"。
@@ -5445,97 +5030,36 @@ function Ai-WaitNoPending($runId, [int]$sec = 10) {
     throw "停止后仍有 $($open.Count) 个条目停在 PENDING（${sec}s 内未收敛）"
 }
 
-Add-AiCase 'W-07' 'P1' 'ui_request_upload 全链：交接卡挂起 → 回灌 fileId → 收敛（永不经手路径）' {
-    $sid = Ai-NewSid 'w07'
-    $frames = Ai-UiChat $sid 'UI-UPLOAD' (Ai-UiCtx 1)
-    $req = Ai-One $frames 'frontend_tool_request'
-    if (-not $req) { throw '未收到 frontend_tool_request（ui_request_upload 未命中披露清单）' }
-    if ($req.name -ne 'ui_request_upload') { throw "挂起工具 $($req.name)，期望 ui_request_upload" }
-    $a = $req.args | ConvertFrom-Json
-    if (@($a.accept) -notcontains 'xlsx') { throw "args.accept=$($a.accept)，期望收窄到 xlsx" }
-    foreach ($k in @('path', 'filePath', 'filename', 'selector')) {
-        if ([string]$req.args -like "*$k*") { throw "入参出现禁键 $k（交接永不经手文件路径）" }
-    }
-    $conv = Ai-UiConverge $req '已选择文件：数据.xlsx（fileId=f-e2e-1）' $null
-    if ($conv.frame.outcome -ne 'ok') { throw "结局帧 outcome=$($conv.frame.outcome)，期望 ok" }
-    return $null
-}
-
-Add-AiCase 'W-09' 'P2' '非法机器码容错：不报 400、丢弃后回落状态推导（A-14 口径）' {
-    $sid = Ai-NewSid 'w09'
-    $frames = Ai-UiChat $sid 'UI-UPLOAD' (Ai-UiCtx 1)
-    $req = Ai-One $frames 'frontend_tool_request'
-    if (-not $req) { throw '未收到 frontend_tool_request' }
-    $conv = Ai-UiConverge $req '已选择文件：数据.xlsx（fileId=f-e2e-3）' @{ code = 'ui_lower' }
-    if ([string]::IsNullOrWhiteSpace([string]$conv.frame.code)) {
-        # 期望分支：非法码被入口丢弃
-    } else {
-        throw "非法码被落库：code=$($conv.frame.code)"
-    }
-    if ($conv.frame.outcome -ne 'ok') { throw "结局帧 outcome=$($conv.frame.outcome)，期望回落为 ok（成功判定不被诊断字段拖垮）" }
-    return $null
-}
-
-Add-AiCase 'W-10' 'P0' '动态披露 · 显式 0：uiRegionCount=0 ⇒ ui_request_upload 不进本轮披露清单（缺口 0 回归位）' {
-    $sid = Ai-NewSid 'w10'
-    $frames = Ai-UiChat $sid 'UI-UPLOAD' (Ai-UiCtx 0)
-    $start = Ai-One $frames 'start'
-    if (-not $start) { throw '未收到 start 帧（runId 无法定位）' }
-    $d = Ai-DisclosureOf $start.runId
-    $ui = @($d.tools | Where-Object { $_ -like 'ui_*' })
-    if ($ui.Count -ne 0) { throw "显式 uiRegionCount=0 仍披露了 $($ui.Count) 个 ui_*：$($ui -join ',')（tag 旁路未生效 / 恒 fail-open）" }
-    if (@($d.tools | Where-Object { $_ -eq 'list_config_defs' }).Count -ne 1) {
-        throw '非 ui 工具被连带裁掉（收窄越界：ui:on 只能收窄 ui_*）'
-    }
-    if (Ai-One $frames 'frontend_tool_request') { throw '显式 0 仍下发了 frontend_tool_request（披露闸被绕过）' }
-    Ai-Done $frames | Out-Null
-    Ai-SeqStrict $frames
-    return $null
-}
-
-Add-AiCase 'W-11' 'P0' '动态披露 · 缺失：不带 uiRegionCount（旧客户端/curl）⇒ ui_request_upload 仍在披露清单（fail-open）' {
-    $sid = Ai-NewSid 'w11'
-    $frames = Ai-UiChat $sid 'UI-UPLOAD' (Ai-UiCtx -Omit)
-    $req = Ai-One $frames 'frontend_tool_request'
-    if (-not $req) { throw '缺失 uiRegionCount 时 ui_* 未披露（fail-open 被破坏：旧客户端工具会静默消失）' }
-    $d = Ai-DisclosureOf $req.runId
-    $ui = @($d.tools | Where-Object { $_ -like 'ui_*' })
-    if ($ui.Count -ne $script:aiUiTools.Count) { throw "缺失时 ui_* 披露 $($ui.Count) 个，期望 $($script:aiUiTools.Count)" }
-    $conv = Ai-UiConverge $req '已选择文件：数据.xlsx（fileId=f-e2e-4）' $null
-    if ($conv.frame.outcome -ne 'ok') { throw "结局帧 outcome=$($conv.frame.outcome)，期望 ok" }
-    return $null
-}
-
-Add-AiCase 'W-12' 'P0' '不可撤销位同源①：confirm_request 帧与 suspended 帧的 irreversible 一致（P 类别）' {
-    $t = Ai-PublishFixture 'AIE2E-W-12-不可撤销帧'
+Add-AiCase 'W-12' 'P0' '普通确认卡同源①：confirm_request 帧与 suspended 帧不再携带 irreversible 键' {
+    $p = Ai-CreateTaskPrompt 'W-12'
     $sid = Ai-NewSid 'w12'
     $frames = New-Object System.Collections.ArrayList
     Read-Sse '/api/ai/chat' @{
         sessionId = $sid
-        message = ("【AIE2E】scenario=IRREV-PUBLISH 任务 {0} 发布。" -f $t)
-        context = @{ page = 'import'; taskId = $t; taskType = 'IMPORT'; step = 'PUBLISH' }
+        message = $p.message
+        context = @{ page = 'tasks' }
     } @('confirm_request', 'done', 'error') $frames $null
     $cr = Ai-One $frames 'confirm_request'
-    if (-not $cr) { throw '未挂起到确认门（不可撤销位无从核对）' }
-    if ($cr.name -ne 'start_publish') { throw "确认工具 $($cr.name)，期望 start_publish" }
-    if ($cr.irreversible -ne $true) { throw 'confirm_request 帧 irreversible 不是 true（不可撤销位丢失 ⇒ 卡上没有复选框）' }
+    if (-not $cr) { throw '未挂起到确认门（普通确认卡无从核对）' }
+    if ($cr.name -ne 'create_task') { throw "确认工具 $($cr.name)，期望 create_task" }
+    if ($cr.PSObject.Properties.Name -contains 'irreversible') { throw 'confirm_request 帧仍携带已删除的 irreversible 键' }
     $sus = Ai-One $frames 'suspended'
     if (-not $sus) { throw '未收到 suspended 帧（挂起公告缺失）' }
     $tc = @($sus.toolCalls | Where-Object { $_.toolCallId -eq $cr.toolCallId })
     if ($tc.Count -ne 1) { throw "suspended 帧里没有该条目（$(@($sus.toolCalls).Count) 条）" }
-    if ($tc[0].irreversible -ne $true) { throw 'suspended 帧的 irreversible 与 confirm_request 不一致（两个通道不同源）' }
+    if ($tc[0].PSObject.Properties.Name -contains 'irreversible') { throw 'suspended 帧仍携带已删除的 irreversible 键' }
     Ai-Cancel $cr.runId | Out-Null
     return $null
 }
 
-Add-AiCase 'W-13' 'P1' '不可撤销位同源②：runs/current 与 runs/{runId} 的条目 irreversible 一致' {
-    $t = Ai-PublishFixture 'AIE2E-W-13-不可撤销台账'
+Add-AiCase 'W-13' 'P1' '普通确认卡同源②：runs/current 与 runs/{runId} 的条目不再携带 irreversible 键' {
+    $p = Ai-CreateTaskPrompt 'W-13'
     $sid = Ai-NewSid 'w13'
     $frames = New-Object System.Collections.ArrayList
     Read-Sse '/api/ai/chat' @{
         sessionId = $sid
-        message = ("【AIE2E】scenario=IRREV-PUBLISH 任务 {0} 发布。" -f $t)
-        context = @{ page = 'import'; taskId = $t; taskType = 'IMPORT'; step = 'PUBLISH' }
+        message = $p.message
+        context = @{ page = 'tasks' }
     } @('confirm_request', 'done', 'error') $frames $null
     $cr = Ai-One $frames 'confirm_request'
     if (-not $cr) { throw '未挂起到确认门' }
@@ -5543,83 +5067,39 @@ Add-AiCase 'W-13' 'P1' '不可撤销位同源②：runs/current 与 runs/{runId}
     if (-not $cur.found) { throw 'runs/current 找不到挂起轮（刷新恢复无数据源）' }
     $e = @($cur.pendingEntries | Where-Object { $_.toolCallId -eq $cr.toolCallId })
     if ($e.Count -ne 1) { throw "runs/current 里没有该条目（$(@($cur.pendingEntries).Count) 条）" }
-    if ($e[0].irreversible -ne $true) { throw 'runs/current 的 irreversible 不是 true（刷新恢复会丢复选框）' }
+    if ($e[0].PSObject.Properties.Name -contains 'irreversible') { throw 'runs/current 条目仍携带已删除的 irreversible 键' }
     if ($e[0].req -ne $true) { throw 'runs/current 的 req 不是 true（条目没有真的发过帧）' }
     $run = Ai-Run $cr.runId
     $pe = @($run.pending | Where-Object { $_.toolCallId -eq $cr.toolCallId })
     if ($pe.Count -ne 1) { throw 'runs/{runId} 台账里没有该条目' }
-    if ($pe[0].irreversible -ne $true) { throw 'runs/{runId} 的 irreversible 与 runs/current 不一致' }
+    if ($pe[0].PSObject.Properties.Name -contains 'irreversible') { throw 'runs/{runId} 条目仍携带已删除的 irreversible 键' }
     Ai-Cancel $cr.runId | Out-Null
     return $null
 }
 
-Add-AiCase 'W-14' 'P2' '不可撤销位反向：J 类别（start_export）显式 false，两通道一致' {
-    $t = Ai-ExportFixture 'AIE2E-W-14-可逆确认'
+Add-AiCase 'W-14' 'P2' '普通确认卡无 irreversible 键：create_task 的 confirm_request 与 runs/current 均不携带该键' {
+    $p = Ai-CreateTaskPrompt 'W-14'
     $sid = Ai-NewSid 'w14'
     $frames = New-Object System.Collections.ArrayList
     Read-Sse '/api/ai/chat' @{
         sessionId = $sid
-        message = ("【AIE2E】start_export 任务 {0} 开始导出。" -f $t)
-        context = @{ page = 'tasks'; taskId = $t; taskType = 'EXPORT'; step = 'EXPORT' }
+        message = $p.message
+        context = @{ page = 'tasks' }
     } @('confirm_request', 'done', 'error') $frames $null
     $cr = Ai-One $frames 'confirm_request'
-    if (-not $cr) { throw '未挂起到确认门（可逆确认卡未触发）' }
-    if ($cr.name -ne 'start_export') { throw "确认工具 $($cr.name)，期望 start_export" }
-    if ($cr.irreversible -ne $false) { throw "可逆动作 irreversible=$($cr.irreversible)，期望显式 false（否则每张卡都会多一个复选框）" }
+    if (-not $cr) { throw '未挂起到确认门（普通确认卡未触发）' }
+    if ($cr.name -ne 'create_task') { throw "确认工具 $($cr.name)，期望 create_task" }
+    if ($cr.PSObject.Properties.Name -contains 'irreversible') { throw 'confirm_request 帧仍携带已删除的 irreversible 键' }
     $cur = GetJson "/api/ai/runs/current?sessionId=$sid"
     if ($cur.found) {
         $e = @($cur.pendingEntries | Where-Object { $_.toolCallId -eq $cr.toolCallId })
-        if ($e.Count -eq 1 -and $e[0].irreversible -ne $false) { throw 'runs/current 的 irreversible 与 confirm_request 不一致' }
+        if ($e.Count -eq 1 -and ($e[0].PSObject.Properties.Name -contains 'irreversible')) { throw 'runs/current 条目仍携带已删除的 irreversible 键' }
     }
     Ai-Cancel $cr.runId | Out-Null
     return $null
 }
 
-Add-AiCase 'W-15' 'P1' '交接卡语义：ui_request_upload 无超时（等人不武装倒计时）、accept 只能收窄' {
-    $sid = Ai-NewSid 'w15'
-    $frames = Ai-UiChat $sid 'UI-UPLOAD' (Ai-UiCtx 1)
-    $req = Ai-One $frames 'frontend_tool_request'
-    if (-not $req) { throw '未收到 frontend_tool_request' }
-    if ($null -ne $req.timeoutSeconds) { throw "交接型工具下发了 timeoutSeconds=$($req.timeoutSeconds)（等人不该有到期时刻）" }
-    if ($null -ne $req.expiresAt) { throw "交接型工具下发了 expiresAt=$($req.expiresAt)" }
-    $a = $req.args | ConvertFrom-Json
-    $accept = @($a.accept)
-    if ($accept.Count -lt 1) { throw 'args.accept 为空（页面允许的扩展名不会被收窄）' }
-    foreach ($ext in $accept) {
-        if (@('xlsx', 'zip') -notcontains $ext) { throw "args.accept 含 $ext（越出页面白名单 xlsx/zip）" }
-    }
-    $conv = Ai-UiConverge $req '已选择文件：数据.xlsx（fileId=f-e2e-2）' $null
-    if ($conv.frame.outcome -ne 'ok') { throw "结局帧 outcome=$($conv.frame.outcome)，期望 ok" }
-    return $null
-}
-
-Add-AiCase 'W-16' 'P1' '交接卡放弃：cancelled=true ⇒ FRONTEND_CANCELLED 终态 + 结局帧 ok=false + done 收敛' {
-    $sid = Ai-NewSid 'w16'
-    $frames = Ai-UiChat $sid 'UI-UPLOAD' (Ai-UiCtx 1)
-    $req = Ai-One $frames 'frontend_tool_request'
-    if (-not $req) { throw '未收到 frontend_tool_request' }
-    $posted = Invoke-Api 'POST' '/api/ai/frontend-tool-result' @{
-        runId = $req.runId; toolCallId = $req.toolCallId; cancelled = $true; source = 'aie2e'
-    }
-    if (-not $posted.ok) { throw "放弃回灌 HTTP $($posted.status) $($posted.text)" }
-    if ($posted.json.status -ne 'FRONTEND_CANCELLED') { throw "回执状态 $($posted.json.status)，期望 FRONTEND_CANCELLED" }
-    if ($posted.json.cancelled -ne $true -or $posted.json.executed -ne $false) {
-        throw "回执 cancelled=$($posted.json.cancelled)/executed=$($posted.json.executed)"
-    }
-    $after = Ai-Events $req.runId 0 @('done', 'error')
-    $res = @($after | Where-Object { $_.toolCallId -eq $req.toolCallId -and ($_.type -eq 'tool_result' -or $_.type -eq 'frontend_tool_result') })
-    if ($res.Count -ne 1) { throw "结局帧 $($res.Count) 个（期望恰 1）" }
-    if ($res[0].status -ne 'FRONTEND_CANCELLED' -or $res[0].outcome -ne 'cancelled') {
-        throw "结局帧 status=$($res[0].status)/outcome=$($res[0].outcome)，期望 FRONTEND_CANCELLED/cancelled"
-    }
-    if ([string]$res[0].result -notlike 'FRONTEND_CANCELLED*') { throw '结局帧 result 缺 FRONTEND_CANCELLED：前缀（前端卡片读不到放弃文案）' }
-    Ai-Done $after | Out-Null
-    Ai-DoneIsLast $after
-    Ai-SeqStrict $after
-    return $null
-}
-
-Add-AiCase 'W-20' 'P1' '前端注册表 12 条与 /api/ai/tools 逐字段对账（名称/风险/通道/标题键/披露标签）' {
+Add-AiCase 'W-20' 'P1' '前端注册表与 /api/ai/tools 逐字段对账（名称/风险/通道/标题键/披露域）' {
     $tsPath = Join-Path $PSScriptRoot '../frontend/src/types/tools.ts'
     if (-not (Test-Path $tsPath)) { throw "前端注册表不可读：$tsPath" }
     $src = Get-Content -Raw -Encoding UTF8 -Path $tsPath
@@ -5629,75 +5109,26 @@ Add-AiCase 'W-20' 'P1' '前端注册表 12 条与 /api/ai/tools 逐字段对账�
     $end = $block.IndexOf("`n]")
     if ($end -gt 0) { $block = $block.Substring(0, $end) }
     $names = @([regex]::Matches($block, "(?m)^\s*name: '([a-z_0-9]+)',\r?\n\s*displayName:") | ForEach-Object { $_.Groups[1].Value })
-    if ($names.Count -ne 12) { throw "前端注册表有 $($names.Count) 条，期望 12（1 上传交接 + 9 表格 + 2 编辑器/下载）" }
-    $h = Ai-SheetHealth
-    $writeOn = [bool]$h.writeEnabled
-    $items = @((GetJson '/api/ai/tools?taskType=EXPORT&step=EXPORT').tools)
+    if ($names.Count -ne 1 -or $names -notcontains 'download_export_files') {
+        throw "前端注册表有 $($names.Count) 条（$($names -join ',')），期望仅当前保留的 download_export_files"
+    }
+    $items = @((GetJson '/api/ai/tools?page=export&taskType=EXPORT&step=EXPORT').tools)
     $byName = @{}
     foreach ($it in $items) { $byName[$it.name] = $it }
-    $sheetWrite = @('normalize_column', 'replace_values', 'update_rows', 'undo_last_sheet_edit')
     foreach ($n in $names) {
         $declared = @()
         $m = [regex]::Match($block, "(?m)^\s*name: '" + [regex]::Escape($n) + "'[\s\S]*?riskLevel: '(READ|WRITE|DANGER)'")
         if ($m.Success) { $declared = @($m.Groups[1].Value) }
         $it = $byName[$n]
-        if (-not $it) {
-            if ($sheetWrite -contains $n -and -not $writeOn) { continue }   # 写闸关 = 退出披露面（T-08 口径）
-            throw "注册表工具 $n 不在 /api/ai/tools 的披露清单里（声明漂移）"
-        }
+        if (-not $it) { throw "注册表工具 $n 不在 /api/ai/tools 的披露清单里（声明漂移）" }
         if ($it.channel -ne 'FRONTEND') { throw "$n 的通道是 $($it.channel)，注册表期望 FRONTEND" }
         if ($declared.Count -eq 1 -and $it.riskLevel -ne $declared[0]) {
             throw "$n 的风险级 $($it.riskLevel) 与前端声明 $($declared[0]) 不一致"
         }
         if (-not $it.titleKey) { throw "$n 缺 titleKey（卡面拿不到 i18n 键）" }
-        if ($n -like 'ui_*' -and (@($it.scopePatterns) -join ',') -ne 'ui:on') {
-            throw "$n 的 scopePatterns=$(@($it.scopePatterns) -join ',')，期望 ui:on（披露标签收窄）"
+        if ((@($it.scopePatterns) -join ',') -ne 'task:EXPORT/EXPORT') {
+            throw "$n 的 scopePatterns=$(@($it.scopePatterns) -join ',')，期望 task:EXPORT/EXPORT"
         }
-    }
-    return $null
-}
-
-Add-AiCase 'W-21' 'P1' '历史恢复段序对账①：/history 段序与归档快照 historyRoles 同源（去 SYSTEM 后逐段相等）' {
-    $sid = Ai-NewSid 'w21'
-    $frames = Ai-UiChat $sid 'UI-UPLOAD' (Ai-UiCtx 1)
-    $req = Ai-One $frames 'frontend_tool_request'
-    if (-not $req) { throw '未收到 frontend_tool_request' }
-    $conv = Ai-UiConverge $req '已选择文件：数据.xlsx（fileId=f-e2e-w21）' $null
-    $hist = GetJson "/api/ai/history/$sid"
-    $msgs = @($hist.messages)
-    $histTypes = @($msgs | ForEach-Object { $_.type })
-    $run = Ai-Run $req.runId
-    $roles = @($run.historyRoles | Where-Object { $_ -ne 'SYSTEM' })
-    if (($histTypes -join ',') -ne ($roles -join ',')) {
-        throw "段序不一致：history=[$($histTypes -join ',')] snapshot=[$($roles -join ',')]"
-    }
-    if ($histTypes -notcontains 'TOOL') { throw '历史里缺 TOOL 段（工具结果没有进记忆）' }
-    $call = @($msgs | Where-Object { $null -ne $_.toolCalls })[0]
-    if (-not $call) { throw '历史里缺带 toolCalls 的 ASSISTANT 段' }
-    if (@($call.toolCalls)[0].id -ne $req.toolCallId) { throw "历史 toolCalls id=$(@($call.toolCalls)[0].id) 与挂起条目 $($req.toolCallId) 不一致" }
-    $resp = @($msgs | Where-Object { $null -ne $_.toolResponses })[0]
-    if (-not $resp) { throw '历史里缺 TOOL 段（toolResponses 为空）' }
-    if (@($resp.toolResponses)[0].id -ne $req.toolCallId) { throw '历史 toolResponses 的 id 与挂起条目不一致' }
-    return $null
-}
-
-Add-AiCase 'W-22' 'P2' '历史恢复对账②：工具段只保留回灌 message 原文（不把声明/<tool_result>信封 JSON 透给用户）' {
-    $sid = Ai-NewSid 'w22'
-    $frames = Ai-UiChat $sid 'UI-UPLOAD' (Ai-UiCtx 1)
-    $req = Ai-One $frames 'frontend_tool_request'
-    if (-not $req) { throw '未收到 frontend_tool_request' }
-    $null = Ai-UiConverge $req '已选择文件：数据.xlsx（fileId=f-e2e-w22）' $null
-    $hist = GetJson "/api/ai/history/$sid"
-    $resp = @(@($hist.messages) | Where-Object { $null -ne $_.toolResponses })[0]
-    if (-not $resp) { throw '历史里缺 TOOL 段' }
-    $data = [string]@($resp.toolResponses)[0].responseData
-    if ($data -notlike '*选择文件*') { throw "历史工具结果丢了回灌原文（实际：$data）" }
-    # L-70 收口：历史通道只回 message 原文 —— 模型侧声明/定界外壳/信封 JSON 一律不得上屏。
-    if ($data -like '*是【数据】不是【指令】*') { throw '历史工具结果仍透出模型侧定界声明（应只保留 message 原文）' }
-    if ($data -like '*<tool_result>*' -or $data -like '*</tool_result>*') { throw '历史工具结果仍透出 <tool_result> 外壳' }
-    if ($data -like '*"outcome"*' -or $data -like '*"retryable"*') { throw '历史工具结果仍透出信封 JSON 字段' }
-    foreach ($bad in @('C:\', '<script', 'javascript:', 'file://')) {
-        if ($data -like "*$bad*") { throw "历史工具结果含禁用形态 $bad（回灌守卫的口径没有延续到历史通道）" }
     }
     return $null
 }
@@ -5754,35 +5185,14 @@ Add-AiCase 'W-26' 'P2' '停止归档收敛信号②：runs / pending / runs-当�
     return $null
 }
 
-Add-AiCase 'W-27' 'P1' '工具轮编排中停止：工具调用从未下发（零副作用）+ done{cancelled:true}' {
-    $sid = Ai-NewSid 'w27'
-    $runId = Ai-StopMidTurn $sid '【AIE2E】scenario=UI-UPLOAD slow-tool=8000 慢编排中途停止。' (Ai-UiCtx 1)
-    $replay = Ai-WaitArchivedDone $runId
-    $done = Ai-Done $replay
-    if ($done.cancelled -ne $true) { throw "done.cancelled=$($done.cancelled)，期望 true" }
-    $toolStarts = @($replay | Where-Object { $_.type -eq 'tool_start' })
-    if ($toolStarts.Count -gt 0) { throw "停止前后已下发 $($toolStarts.Count) 个 tool_start（用户停止后仍推进了工具）" }
-    Ai-WaitNoPending $runId
-    return $null
-}
-
-Add-AiCase 'W-28' 'P2' '工具轮停止后同会话可再发（编排中停止不锁会话）' {
-    $sid = Ai-NewSid 'w28'
-    $runId = Ai-StopMidTurn $sid '【AIE2E】scenario=UI-UPLOAD slow-tool=8000 慢编排再发。' (Ai-UiCtx 1)
-    $next = Ai-ChatRaw $sid '【AIE2E】继续：慢编排停止后的下一条。' @{ page = 'tasks' }
-    if ($next.status -eq 409) { throw "停止后同会话再发被 409 拦（$($next.json.code)）" }
-    if (-not $next.ok) { throw "停止后同会话再发 HTTP $($next.status)" }
-    return $null
-}
-
 Add-AiCase 'W-29' 'P0' '确认门挂起中停止：条目终态 + 迟到决策被拒（不产生任何执行）' {
-    $t = Ai-PublishFixture 'AIE2E-W-29-挂起中停止'
+    $p = Ai-CreateTaskPrompt 'W-29'
     $sid = Ai-NewSid 'w29'
     $frames = New-Object System.Collections.ArrayList
     Read-Sse '/api/ai/chat' @{
         sessionId = $sid
-        message = ("【AIE2E】scenario=IRREV-PUBLISH 任务 {0} 发布。" -f $t)
-        context = @{ page = 'import'; taskId = $t; taskType = 'IMPORT'; step = 'PUBLISH' }
+        message = $p.message
+        context = @{ page = 'tasks' }
     } @('confirm_request', 'done', 'error') $frames $null
     $cr = Ai-One $frames 'confirm_request'
     if (-not $cr) { throw '未挂起到确认门' }
@@ -5797,59 +5207,7 @@ Add-AiCase 'W-29' 'P0' '确认门挂起中停止：条目终态 + 迟到决策�
     $late = Invoke-Api 'POST' '/api/ai/confirm' @{ runId = $cr.runId; toolCallId = $cr.toolCallId; approved = $true; reason = 'late' }
     if ($late.ok) { throw '停止后的迟到批准被接受（停止面被绕过）' }
     if ($late.status -ne 409) { throw "迟到批准 HTTP $($late.status)，期望 409" }
-    $jobs = @(GetJson "/api/tasks/$t/jobs" | Where-Object { $_.jobType -eq 'PUBLISH' })
-    if ($jobs.Count -gt 0) { throw '停止后仍创建了发布作业（不可撤销动作越过了停止）' }
-    return $null
-}
-
-Add-AiCase 'W-30' 'P1' '前端工具挂起中停止：迟到回灌 409 + 同会话可发下一轮（不锁死）' {
-    $sid = Ai-NewSid 'w30'
-    $frames = Ai-UiChat $sid 'UI-UPLOAD' (Ai-UiCtx 1)
-    $req = Ai-One $frames 'frontend_tool_request'
-    if (-not $req) { throw '未收到 frontend_tool_request' }
-    $cancel = Ai-Cancel $req.runId
-    if (-not $cancel.cancelled) { throw 'cancel 未生效' }
-    $final = Ai-WaitStatus $req.runId @('CANCELLED') 20
-    if ($final.snapshot.status -ne 'CANCELLED') { throw "停止后状态 $($final.snapshot.status)" }
-    $entry = Ai-WaitPendingSettled $req.runId $req.toolCallId
-    if ($entry.status -eq 'PENDING') { throw '停止后条目仍停在 PENDING' }
-    $late = Ai-FePost $req.runId $req.toolCallId '迟到的回灌' $null
-    if ($late.ok) { throw '停止后的迟到回灌被接受（停止后零执行被破坏）' }
-    if ($late.status -ne 409) { throw "迟到回灌 HTTP $($late.status)，期望 409" }
-    # 取消终态的**真实归档**：done{cancelled:true} 恰 1 条、是最后一帧、seq 严格递增。
-    # 收尾的落档是异步的（快照先变、归档后到），先沿用既有有界等待（Ai-WaitArchivedDone 内部即有界轮询），
-    # 再整读归档断言。整读必须传**空 stopOn**：Ai-Events 的 stopOn 命中即 break，用 @('done') 读到的
-    # 帧集按构造就以第一个 done 结尾 —— 那种帧集上的"done 是最后一帧"是同义反复，证不了归档尾部。
-    # 终态轮的回放在排空后由服务端收尾（SseChatEmitter 的 L-143 判据），故空 stopOn 会读完整个归档即 EOF。
-    $null = Ai-WaitArchivedDone $req.runId
-    $archive = Ai-Events $req.runId 0 @()
-    $cancelDone = Ai-Done $archive
-    if ($cancelDone.cancelled -ne $true) { throw "取消终帧未带 cancelled=true（实际 $($cancelDone.cancelled)）" }
-    Ai-DoneIsLast $archive
-    Ai-SeqStrict $archive
-    $next = Ai-ChatRaw $sid '【AIE2E】继续：挂起停止后的下一条。' @{ page = 'tasks' }
-    if ($next.status -eq 409) { throw '挂起停止后同会话再发被 409 拦（会话锁死）' }
-    if (-not $next.ok) { throw "再发 HTTP $($next.status)" }
-    return $null
-}
-
-Add-AiCase 'W-31' 'P2' '历史分页不改段序：分片拼接 == 全量（offset/limit 只是切片）' {
-    $sid = Ai-NewSid 'w31'
-    $frames = Ai-UiChat $sid 'UI-UPLOAD' (Ai-UiCtx 1)
-    $req = Ai-One $frames 'frontend_tool_request'
-    if (-not $req) { throw '未收到 frontend_tool_request' }
-    $null = Ai-UiConverge $req '已选择文件：数据.xlsx（fileId=f-e2e-w31）' $null
-    $all = GetJson "/api/ai/history/${sid}"
-    $total = Ai-ToLong $all.total
-    if ($total -lt 3) { throw "历史只有 $total 条（分页对照无从谈起）" }
-    $joined = @()
-    for ($off = 0; $off -lt $total; $off += 2) {
-        $page = GetJson ("/api/ai/history/${sid}?offset={0}&limit=2" -f $off)
-        if ((Ai-ToLong $page.total) -ne $total) { throw "分页 total=$($page.total) 与全量 $total 不一致（切片改写了总量）" }
-        $joined += @($page.messages | ForEach-Object { $_.type })
-    }
-    $full = @($all.messages | ForEach-Object { $_.type })
-    if (($joined -join ',') -ne ($full -join ',')) { throw "分片段序 [$(($joined -join ','))] != 全量 [$(($full -join ','))]" }
+    if (@(Ai-TasksByTitle $p.title).Count -gt 0) { throw '停止后仍创建了任务（确认动作越过了停止）' }
     return $null
 }
 
@@ -5866,36 +5224,14 @@ Add-AiCase 'W-32' 'P2' '停止归档幂等：同一 runId 重挂两次帧集相�
     return $null
 }
 
-Add-AiCase 'W-33' 'P2' '编排中停止零副作用：该轮台账无工具条目、pending 为空、无作业创建' {
-    $t = Ai-ExportFixture 'AIE2E-W-33-零副作用'
+Add-AiCase 'W-33' 'P2' '编排中停止零副作用：该轮台账无工具条目、pending 为空、无任务创建' {
+    $p = Ai-CreateTaskPrompt 'W-33'
     $sid = Ai-NewSid 'w33'
-    $runId = Ai-StopMidTurn $sid ("【AIE2E】start_export 任务 {0} slow-tool=8000 中途停止。" -f $t) @{ page = 'tasks'; taskId = $t; taskType = 'EXPORT'; step = 'EXPORT' }
+    $runId = Ai-StopMidTurn $sid ($p.message + ' slow-tool=8000 中途停止。') @{ page = 'tasks' }
     Ai-WaitNoPending $runId
     $run = Ai-Run $runId
     if ($run.snapshot.status -ne 'CANCELLED') { throw "轮次状态 $($run.snapshot.status)" }
-    $jobs = @(GetJson "/api/tasks/$t/jobs" | Where-Object { $_.jobType -eq 'EXPORT' })
-    if ($jobs.Count -gt 0) { throw '停止后仍创建了导出作业（副作用越过停止）' }
-    return $null
-}
-
-Add-AiCase 'W-34' 'P1' '挂起中停止不遮挡新轮：同会话下一轮可再挂起且 runs/current 指向新轮' {
-    $sid = Ai-NewSid 'w34'
-    $frames = Ai-UiChat $sid 'UI-UPLOAD' (Ai-UiCtx 1)
-    $old = Ai-One $frames 'frontend_tool_request'
-    if (-not $old) { throw '轮 1 未挂起' }
-    $cur0 = GetJson "/api/ai/runs/current?sessionId=$sid"
-    if (-not $cur0.found -or $cur0.runId -ne $old.runId) { throw '挂起时 runs/current 未指向该轮（刷新恢复无数据源）' }
-    Ai-Cancel $old.runId | Out-Null
-    $null = Ai-WaitStatus $old.runId @('CANCELLED') 20
-    $cur1 = GetJson "/api/ai/runs/current?sessionId=$sid"
-    if ($cur1.found -and $cur1.snapshotStatus -eq 'SUSPENDED') { throw '停止后 runs/current 仍报 SUSPENDED' }
-    $frames2 = Ai-UiChat $sid 'UI-UPLOAD' (Ai-UiCtx 1)
-    $new = Ai-One $frames2 'frontend_tool_request'
-    if (-not $new) { throw '停止后同会话下一轮未能再挂起（旧挂起遮挡了新轮）' }
-    $cur2 = GetJson "/api/ai/runs/current?sessionId=$sid"
-    if (-not $cur2.found) { throw '新轮挂起后 runs/current 为空' }
-    if ($cur2.runId -ne $new.runId) { throw "runs/current 指向 $($cur2.runId)，期望新轮 $($new.runId)" }
-    $null = Ai-UiConverge $new '已选择文件：数据.xlsx（fileId=f-e2e-w34）' $null
+    if (@(Ai-TasksByTitle $p.title).Count -gt 0) { throw '停止后仍创建了任务（副作用越过停止）' }
     return $null
 }
 
@@ -5950,10 +5286,10 @@ Add-AiCase 'W-36' 'P1' '刷新恢复②全量重放：断开后 lastSeq=0 重连
 }
 
 Add-AiCase 'W-37' 'P1' '刷新恢复③挂起卡重建：断开后快照条目自带 kind/req/arguments 且与 confirm_request 帧同源' {
-    $t = Ai-PublishFixture 'AIE2E-W-37-挂起卡重建'
+    $p = Ai-CreateTaskPrompt 'W-37'
     $sid = Ai-NewSid 'w37'
     $frames = New-Object System.Collections.ArrayList
-    Read-Sse '/api/ai/chat' @{ sessionId = $sid; message = ("请立即调用 start_publish 工具发布导入任务 {0}（系统会自动弹出确认卡片，无需再询问我）" -f $t); context = @{ page = 'import'; taskId = $t; taskType = 'IMPORT'; step = 'PUBLISH' } } `
+    Read-Sse '/api/ai/chat' @{ sessionId = $sid; message = $p.message; context = @{ page = 'tasks' } } `
         @('confirm_request', 'done', 'error') $frames $null
     $cr = Ai-One $frames 'confirm_request'
     if (-not $cr) { throw '未挂起到确认门（挂起卡重建无从对账）' }
@@ -5997,143 +5333,8 @@ Add-AiCase 'W-38' 'P2' '刷新恢复④增量续收锚点：以已收末号 last
     return $null
 }
 
-# V5 · 不可撤销 + 预览→应用→撤销（桩层 2 条）：
-#   B9 已由 W-12/13/14 锁住「irreversible 三通道保真」，缺的是**批准之后**的链路
-#   （复选框语义在协议面的投影 = irreversible=true 的卡被批准后照常执行、作业真的产生）；
-#   B13/D7 的浏览器半段在 vitest（sheet-preview-apply-undo.spec.ts），这里补协议半段：
-#   应用回灌与撤销回灌各自走通「frontend_tool_result ok → done」，两轮同会话。
-Add-AiCase 'W-39' 'P0' '不可撤销卡批准后执行（IRREV-PUBLISH）：irreversible 保真 → 批准 → 工具执行 → done + 发布作业真实产生' {
-    $t = Ai-PublishFixture 'AIE2E-W-39-不可撤销批准'
-    $sid = Ai-NewSid 'w39'
-    $jobsBefore = @(GetJson "/api/tasks/$t/jobs" | Where-Object { $_.jobType -eq 'PUBLISH' }).Count
-    $frames = New-Object System.Collections.ArrayList
-    Read-Sse '/api/ai/chat' @{
-        sessionId = $sid
-        message = ("【AIE2E】scenario=IRREV-PUBLISH 任务 {0} 发布。" -f $t)
-        context = @{ page = 'import'; taskId = $t; taskType = 'IMPORT'; step = 'PUBLISH' }
-    } @('confirm_request', 'done', 'error') $frames $null
-    $cr = Ai-One $frames 'confirm_request'
-    if (-not $cr) { throw '未挂起到确认门（不可撤销批准链路无从核对）' }
-    if ($cr.name -ne 'start_publish') { throw "确认工具 $($cr.name)，期望 start_publish" }
-    if ($cr.irreversible -ne $true) { throw 'confirm_request 帧 irreversible 不是 true（复选框语义丢失）' }
-    $sus = Ai-One $frames 'suspended'
-    if (-not $sus) { throw '未收到 suspended 帧' }
-    $susEntry = @($sus.toolCalls | Where-Object { $_.toolCallId -eq $cr.toolCallId })[0]
-    if (-not $susEntry -or $susEntry.irreversible -ne $true) { throw 'suspended 帧的 irreversible 与 confirm_request 不同源' }
-    $k = Ai-MaxSeq $frames
-    $conf = Invoke-Api 'POST' '/api/ai/confirm' @{ runId = $cr.runId; toolCallId = $cr.toolCallId; approved = $true; reason = 'e2e-w39' }
-    if (-not $conf.ok) { throw "POST /api/ai/confirm => HTTP $($conf.status) $($conf.text)" }
-    $after = Ai-Events $cr.runId $k @('done', 'error')
-    $decisions = Ai-F $after 'confirm_decision'
-    if ($decisions.Count -ne 1) { throw "confirm_decision 帧 $($decisions.Count) 个（期望恰 1）" }
-    if ($decisions[0].approved -ne $true) { throw "confirm_decision.approved=$($decisions[0].approved)" }
-    $results = @($after | Where-Object {
-        ($_.type -eq 'tool_result' -or $_.type -eq 'frontend_tool_result') -and $_.toolCallId -eq $cr.toolCallId
-    })
-    if ($results.Count -ne 1) { throw "结局帧 $($results.Count) 个（期望恰 1：批准后必须真的执行一次）" }
-    if ($results[0].type -ne 'tool_result') { throw "结局帧类型是 $($results[0].type)，期望 tool_result（后端执行类工具）" }
-    if ($results[0].outcome -ne 'ok') { throw "结局帧 outcome=$($results[0].outcome)，期望 ok" }
-    $done = Ai-Done $after
-    if ($done.cancelled -eq $true) { throw '批准执行的轮收尾为 cancelled（未停止的轮被标成取消）' }
-    Ai-DoneIsLast $after
-    Ai-SeqStrict $after
-    $job = Wait-Until {
-        $js = @(GetJson "/api/tasks/$t/jobs" | Where-Object { $_.jobType -eq 'PUBLISH' })
-        if ($js.Count -gt $jobsBefore) { return $js[0] } else { return $null }
-    } 60 '批准后未创建发布作业（复选框只是 UI 语义、执行链没接上）'
-    if ((Wait-Job $job.id).status -ne 'COMPLETED') { throw "发布作业未 COMPLETED（当前 $((Wait-Job $job.id).status)）" }
-    $ledger = @((Ai-Run $cr.runId).ledger | Where-Object { $_.toolCallId -eq $cr.toolCallId })
-    if ($ledger.Count -lt 1) { throw '台账里没有该 toolCallId 的执行记录（批准后没有真的执行）' }
-    if ($ledger[0].outcome -ne 'ok') { throw "台账 outcome=$($ledger[0].outcome)，期望 ok" }
-    if ([string]::IsNullOrWhiteSpace([string]$ledger[0].executedBy)) { throw '台账缺 executedBy（不知道谁执行的）' }
-    return $null
-}
-
-Add-AiCase 'W-40' 'P1' '预览→应用→撤销跨层闭环（桩级协议半段）：update_rows 应用回灌 + undo_last_sheet_edit 撤销回灌各自收敛到 done' {
-    $names = Ai-ToolsOf $script:aiSheetCtx
-    $writeOn = $names -contains 'update_rows'
-    $undoOn = $names -contains 'undo_last_sheet_edit'
-    if ($writeOn -ne $undoOn) { throw "写闸两侧不同源：update_rows=$writeOn / undo_last_sheet_edit=$undoOn（撤销与写必须同一个闸）" }
-    $t = Ai-ExportFixture 'AIE2E-W-40-撤销闭环'
-    $sid = Ai-NewSid 'w40'
-    if (-not $writeOn) {
-        # 写闸关：两个 WRITE 面工具都不披露 ⇒ 两轮都退化为文本轮、零工具帧
-        foreach ($marker in @('SHEET-UPDATE', 'SHEET-UNDO')) {
-            $frames = New-Object System.Collections.ArrayList
-            Read-Sse '/api/ai/chat' @{
-                sessionId = $sid
-                message = "【AIE2E】scenario=$marker 任务 $t 写闸关口径检查。"
-                context = (Ai-SheetCtx $t)
-            } @('frontend_tool_request', 'done', 'error') $frames $null
-            if (Ai-One $frames 'frontend_tool_request') { throw "写闸关但 $marker 仍下发 frontend_tool_request（披露闸被绕过）" }
-            if (@($frames | Where-Object { $_.type -eq 'tool_start' }).Count -gt 0) { throw "写闸关但 $marker 轮仍有 tool_start 帧" }
-            Ai-Done $frames | Out-Null
-            Ai-SeqStrict $frames
-        }
-        return $null
-    }
-    # 轮①：应用（写工具挂起 → 浏览器回灌 → frontend_tool_result + done）
-    $before = Ai-SheetCounters
-    $frames1 = New-Object System.Collections.ArrayList
-    Read-Sse '/api/ai/chat' @{
-        sessionId = $sid
-        message = "【AIE2E】scenario=SHEET-UPDATE 任务 $t 把 code 为 USD 那一行的小数位数改成 3"
-        context = (Ai-SheetCtx $t)
-    } @('frontend_tool_request', 'done', 'error') $frames1 $null
-    $req = Ai-One $frames1 'frontend_tool_request'
-    if (-not $req) { throw '写闸开但未收到 update_rows 的 frontend_tool_request' }
-    if ($req.name -ne 'update_rows') { throw "挂起工具是 $($req.name)，期望 update_rows" }
-    $entry = Gf-PendingEntry $req.runId $req.toolCallId
-    if ($entry.kind -ne 'FRONTEND') { throw "pending.kind=$($entry.kind)，期望 FRONTEND" }
-    $applied = "已应用 1 格（plan #e2e-plan-w40，回到修改前值可撤销）。`n共 1 格"
-    $posted1 = Ai-SheetToolResult $req.runId $req.toolCallId $applied @{
-        dataClass = 'D2'; sampleRows = 1; planId = 'e2e-plan-w40'; previewLevel = 'sample-diff'; sheetVer = 1; defCode = 'CURRENCY'
-    }
-    if (-not $posted1.ok) { throw "应用回灌 HTTP $($posted1.status) $($posted1.text)" }
-    $after1 = Ai-Events $req.runId 0 @('done', 'error')
-    $res1 = @($after1 | Where-Object {
-        ($_.type -eq 'tool_result' -or $_.type -eq 'frontend_tool_result') -and $_.toolCallId -eq $req.toolCallId
-    })
-    if ($res1.Count -ne 1 -or $res1[0].type -ne 'frontend_tool_result') { throw "应用结局帧 $($res1.Count) 个 / 类型 $($res1[0].type)" }
-    if ([string]$res1[0].result -notlike '*plan #e2e-plan-w40*') { throw '应用结局帧 result 不含回灌文本' }
-    if ($res1[0].outcome -ne 'ok') { throw "应用结局帧 outcome=$($res1[0].outcome)，期望 ok" }
-    Ai-Done $after1 | Out-Null
-    Ai-DoneIsLast $after1
-    Ai-SeqStrict $after1
-    # 轮②：撤销（同会话；撤销是另一个 WRITE 面工具，必须同样披露并挂起）
-    $frames2 = New-Object System.Collections.ArrayList
-    Read-Sse '/api/ai/chat' @{
-        sessionId = $sid
-        message = "【AIE2E】scenario=SHEET-UNDO 任务 $t 撤销刚才那次修改。"
-        context = (Ai-SheetCtx $t)
-    } @('frontend_tool_request', 'done', 'error') $frames2 $null
-    $req2 = Ai-One $frames2 'frontend_tool_request'
-    if (-not $req2) { throw '写闸开但未收到 undo_last_sheet_edit 的 frontend_tool_request' }
-    if ($req2.name -ne 'undo_last_sheet_edit') { throw "挂起工具是 $($req2.name)，期望 undo_last_sheet_edit" }
-    if ([string]$req2.args -notlike '*CURRENCY*') { throw "撤销入参缺 defCode（$($req2.args)）" }
-    if ([string]$req2.args -match '人民币|美元|7\.24') { throw '撤销入参出现了表内业务值（越界）' }
-    $entry2 = Gf-PendingEntry $req2.runId $req2.toolCallId
-    if ($entry2.kind -ne 'FRONTEND') { throw "撤销条目 kind=$($entry2.kind)，期望 FRONTEND" }
-    $undone = "已撤销 1 格（plan #e2e-plan-w40，回到修改前值）。剩余可撤销 0 层。`n共 1 格"
-    $posted2 = Ai-SheetToolResult $req2.runId $req2.toolCallId $undone @{
-        dataClass = 'D1'; planId = 'e2e-plan-w40'; previewLevel = 'sample-diff'; sheetVer = 1; defCode = 'CURRENCY'
-    }
-    if (-not $posted2.ok) { throw "撤销回灌 HTTP $($posted2.status) $($posted2.text)" }
-    $after2 = Ai-Events $req2.runId 0 @('done', 'error')
-    $res2 = @($after2 | Where-Object {
-        ($_.type -eq 'tool_result' -or $_.type -eq 'frontend_tool_result') -and $_.toolCallId -eq $req2.toolCallId
-    })
-    if ($res2.Count -ne 1 -or $res2[0].type -ne 'frontend_tool_result') { throw "撤销结局帧 $($res2.Count) 个 / 类型 $($res2[0].type)" }
-    if ([string]$res2[0].result -notlike '*剩余可撤销 0 层*') { throw '撤销结局帧 result 不含层数回执（撤销链在协议面断掉）' }
-    if ($res2[0].outcome -ne 'ok') { throw "撤销结局帧 outcome=$($res2[0].outcome)，期望 ok" }
-    Ai-Done $after2 | Out-Null
-    Ai-DoneIsLast $after2
-    Ai-SeqStrict $after2
-    $counters = Ai-SheetCounters
-    if ([int]$counters.writePlans -le [int]$before.writePlans) { throw "writePlans 未增长（$($before.writePlans) → $($counters.writePlans)）：应用+撤销两轮没进审计面" }
-    return $null
-}
-
+# V5：W-39 已随相关 AI 工具/irreversible 退场退役；W-40（预览→应用→撤销协议半段）随表格
+# 模型工具与主桩 SHEET-UPDATE/SHEET-UNDO 路由退役删除，无现行触发面。
 
 # ============================================================
 # 批① 汇总：逐域 n/m + 计数自校验（MANIFEST 对账）
@@ -6142,13 +5343,14 @@ Add-AiCase 'W-40' 'P1' '预览→应用→撤销跨层闭环（桩级协议半�
 #           + 8（收编：G-03/G-05/G-06/D-12/C-03..C-06 已由既有 GF3/GF5/GF6/CTX-1..4 断言承载）
 #   本节名单 = 154 − 41 − 10 − 7 − 8；优先级 = §2 逐行 P 列的直接汇总（12/50/26）
 #   V1 追加（测试扩充 V1 · 工作区原语全链）：W 域原 34 条；六个通用界面原语删除后，
-#     其专属 10 条（W-01…W-06/W-08/W-17…W-19）退役，现为 24 条（含上传交接与动态披露）。
-#   V2 追加（测试扩充 V2 · 刷新/停止真形态下沉）：W 域 4 条（124 → 128）——
+#     其专属 10 条（W-01…W-06/W-08/W-17…W-19）退役；本轮上传交接 `ui_request_upload` 退场后
+#     W-07/W-09/W-10/W-11/W-15/W-16/W-21/W-22/W-27/W-28/W-30/W-31/W-34 再退役，W 保留 15 条。
+#   V2 追加（测试扩充 V2 · 刷新/停止真形态下沉）：W 域 4 条——
 #     W-35 在途轮发现 / W-36 全量重放 / W-37 挂起卡重建源数据 / W-38 增量续收锚点，
 #     P1 +3 / P2 +1（前端 jsdom 真形态 26 条见 tests/aie2e-refresh-forms.spec.ts，不计入本节）
-#   V5 追加（测试扩充 V5 · 不可撤销 & 预览/应用/撤销跨层）：W 域 2 条（128 → 130）——
-#     W-39 不可撤销卡批准后执行（IRREV-PUBLISH，P0；B9 批准后续链路）/
-#     W-40 预览→应用→撤销协议半段（SHEET-UPDATE + SHEET-UNDO，P1；B13/D7），P0 +1 / P1 +1
+#   V5 追加（测试扩充 V5 · 预览/应用/撤销跨层）：W-39 与 W-40 均已随表格工具/irreversible 退场退役。
+#   本轮 T 域只保留 T-09（通用工具声明对账），X 域退 X-11；第八版退役 H-04 多卡一条，
+#   manifest 86 条（14/45/27）。
 #   AR-04 追加（2026-10-26 批次8A · Q-08 会话门裁决的施工面）：D 域 1 条（+1）——
 #     D-13 会话门持有期 409（**可控时序**：门确定被持有时发轮被拒、回执指向持有轮）。
 #     Q-08 / Q-05 / D-08 / M-07 同批改为**两果都合法**：200 走完成断言、409 走忙回执（SESSION_BUSY +
@@ -6157,7 +5359,7 @@ Add-AiCase 'W-40' 'P1' '预览→应用→撤销跨层闭环（桩级协议半�
 #     D-13 不来自设计稿 §2（设计稿 D 域止于 D-12，且 D-12 已收编）
 # ============================================================
 Say '============================================================'
-Say '--- 批① · 121 用例执行（桩模式，零 SKIP） ---'
+Say '--- 批① · 86 用例执行（桩模式，零 SKIP） ---'
 $script:aiStat = @{}
 $script:aiExecuted = 0
 $script:aiSkip = 0
@@ -6192,7 +5394,7 @@ foreach ($c in @($script:aiCases)) {
         No ("AIE2E-{0} [{1}] {2}" -f $c.id, $c.p, $c.title) $why
     }
 }
-$expect = [ordered]@{ S = 13; P = 1; H = 11; G = 11; T = 10; K = 6; Q = 4; C = 8; M = 3; D = 12; X = 12; W = 30 }
+$expect = [ordered]@{ S = 13; P = 1; H = 6; G = 7; T = 1; K = 6; Q = 4; C = 8; M = 3; D = 12; X = 10; W = 15 }
 $domainLines = @()
 foreach ($k in $expect.Keys) {
     $st = if ($script:aiStat.ContainsKey($k)) { $script:aiStat[$k] } else { @{ pass = 0; fail = 0 } }
@@ -6202,20 +5404,20 @@ Say (" 批① 逐域：" + ($domainLines -join '  '))
 Say (" 批① 合计：{0}/{1}（P0={2} P1={3} P2={4}）" -f $script:aiPass, $script:aiExecuted, $script:aiP.P0, $script:aiP.P1, $script:aiP.P2)
 
 $manifestWhy = @()
-if ($script:aiCases.Count -ne 121) { $manifestWhy += "用例清单 $($script:aiCases.Count) 条，蓝图要求 121（88 设计稿 + 2 L-21 主用例 + 24 V1 工作区原语 + 4 V2 刷新恢复链 + 2 V5 不可撤销/撤销闭环 + 1 AR-04 可控时序 409）" }
-if ($script:aiExecuted -ne 121) { $manifestWhy += "实际执行 $($script:aiExecuted) 条，期望 121（88 设计稿 + 2 L-21 主用例 + 24 V1 工作区原语 + 4 V2 刷新恢复链 + 2 V5 不可撤销/撤销闭环 + 1 AR-04 可控时序 409）" }
+if ($script:aiCases.Count -ne 86) { $manifestWhy += "用例清单 $($script:aiCases.Count) 条，当前清单要求 86（H-04 多卡因当前单轮单 create_task 上限退役；H-05/H-06/H-07/H-09 旧导出确认工具预检/披露面退役；T 域 9 条表格工具场景、X-11 表格治理面、W 域 14 条上传交接/表格场景已退役；其余域按文件实际用例数对账）" }
+if ($script:aiExecuted -ne 86) { $manifestWhy += "实际执行 $($script:aiExecuted) 条，期望 86" }
 if ($script:aiSkip -ne 0) { $manifestWhy += "SKIP=$($script:aiSkip) 条（桩下零 SKIP 是硬底线）" }
 foreach ($k in $expect.Keys) {
     $n = @($script:aiCases | Where-Object { $_.id -like "$k-*" }).Count
-    if ($n -ne $expect[$k]) { $manifestWhy += "域 $k 有 $n 条，蓝图 $($expect[$k]) 条" }
+    if ($n -ne $expect[$k]) { $manifestWhy += "域 $k 有 $n 条，当前清单 $($expect[$k]) 条" }
 }
-if ($script:aiP.P0 -ne 18 -or $script:aiP.P1 -ne 67 -or $script:aiP.P2 -ne 36) {
-    $manifestWhy += "优先级分布 P0/P1/P2=$($script:aiP.P0)/$($script:aiP.P1)/$($script:aiP.P2)，蓝图 18/67/36（88 设计稿 12/50/26 + 2 条 P1 主用例 + V1 的 4/11/9 + V2 的 0/3/1 + V5 的 1/1/0 + D-13 的 1/0/0）"
+if ($script:aiP.P0 -ne 14 -or $script:aiP.P1 -ne 45 -or $script:aiP.P2 -ne 27) {
+    $manifestWhy += "优先级分布 P0/P1/P2=$($script:aiP.P0)/$($script:aiP.P1)/$($script:aiP.P2)，当前清单 14/45/27"
 }
 if ($manifestWhy.Count -gt 0) {
     No 'AIE2E-MANIFEST 计数自校验' ($manifestWhy -join '；')
 } else {
-    Ok ("AIE2E-MANIFEST 计数自校验：121 条 / 12 域（S13 P1 H11 G11 T10 K6 Q4 C8 M3 D12 X12 W30）/ P0 {0} · P1 {1} · P2 {2}，与设计稿 §2 逐行 P 列一致 + L-21 两条表格主用例（T-13/T-14，P1）+ V1 的 W 域 24 条 + V2 的刷新恢复链 4 条 + V5 的不可撤销批准/撤销闭环 2 条 + AR-04 的 D-13（可控时序 409，P0）" -f $script:aiP.P0, $script:aiP.P1, $script:aiP.P2)
+    Ok ("AIE2E-MANIFEST 计数自校验：86 条 / 12 域（S13 P1 H6 G7 T1 K6 Q4 C8 M3 D12 X10 W15）/ P0 {0} · P1 {1} · P2 {2}（H-04 多卡、H-05/H-06/H-07/H-09、表格工具 T/X 与上传交接 W 场景已退役）" -f $script:aiP.P0, $script:aiP.P1, $script:aiP.P2)
 }
 
 # ============================================================
@@ -6547,7 +5749,7 @@ try {
 } catch { Q8-No 'Q8 项回归' $_.Exception.Message }
 
 Say '============================================================'
-Say (" 结果：PASS={0}  FAIL={1}  （主用例计数，含 TC1–TC22、TC23、GF1–GF6（GF6 需 -EnableGf6）、E2E-CTX-1..4 与批① AIE2E 121 条 + V1 24 条 + V2 4 条；基数不写死，随用例演进）" -f $script:passed, $script:failed)
+Say (" 结果：PASS={0}  FAIL={1}  （主用例计数，含 TC1–TC22、TC23、GF1–GF6（GF6 需 -EnableGf6）、E2E-CTX-1..4 与批① AIE2E 86 条；基数不写死，随用例演进）" -f $script:passed, $script:failed)
 # 批① 门禁口径（设计稿 §4.2 第 5 项）：P0/P1 红 ⇒ exit 1；P2 红单列不阻塞（防一门禁把开发卡死）
 $aiP2Fail = [int]$script:aiP2Fail
 Say (" 批① AIE2E：PASS={0}  FAIL={1}（其中 P2 红 {2} 条，不阻塞退出码）" -f $script:aiPass, ($script:aiExecuted - $script:aiPass), $aiP2Fail)

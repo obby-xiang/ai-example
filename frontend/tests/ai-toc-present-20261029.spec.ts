@@ -390,29 +390,34 @@ describe('4 · 失效确认卡禁用批准与拒绝', () => {
     wrapper2.unmount()
   })
 
-  it('失效门卡不留下照做不了的「请先勾选确认项」死指令', async () => {
+  it('失效门卡保持过期只读：失效说明与刷新出口在位，未失效时按钮照常可用', async () => {
     const store = useAiStore()
-    store.activeRunId = 'run-irr'
-    store.runExpiry = { runId: 'run-irr', remainingMs: 1_000, expiresAt: null, receivedAtMs: Date.now() - 5_000 }
+    store.activeRunId = 'run-expired'
+    store.runExpiry = { runId: 'run-expired', remainingMs: 1_000, expiresAt: null, receivedAtMs: Date.now() - 5_000 }
     const msg = buildMessage(
-      [{ kind: 'tool', seg: 0, toolCallId: 'c9', name: 'start_publish', kind2: 'CONFIRM', status: 'pending', args: '{"taskId":3}', requiresAction: true, irreversible: true }],
-      { toolCallId: 'c9', name: 'start_publish', kind: 'CONFIRM', args: { taskId: 3 }, rawArgs: '{"taskId":3}', status: 'pending' }
+      [{ kind: 'tool', seg: 0, toolCallId: 'c9', name: 'start_export', kind2: 'CONFIRM', status: 'pending', args: '{"taskId":3}', requiresAction: true }],
+      { toolCallId: 'c9', name: 'start_export', kind: 'CONFIRM', args: { taskId: 3 }, rawArgs: '{"taskId":3}', status: 'pending' }
     )
     const wrapper = await mountPanel([msg])
-    // 勾选框已禁用 ⇒ 提示行必须一起退场（否则是指着禁用控件的死指令）
-    expect(wrapper.find('[data-testid="gate-ack-box"]').attributes('disabled')).toBeDefined()
-    expect(wrapper.find('[data-testid="gate-ack-hint"]').exists()).toBe(false)
     // 必要出口仍在：失效说明 + 刷新状态 / 新建会话
     expect(wrapper.find('[data-testid="run-expiry-expired"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="run-expiry-reload"]').exists()).toBe(true)
     wrapper.unmount()
 
-    // 负例：未失效的不可撤销卡照旧给提示行
+    // 负例：未失效的确认卡两钮照常可用
     const store2 = useAiStore()
-    store2.activeRunId = 'run-irr2'
-    store2.runExpiry = { runId: 'run-irr2', remainingMs: 600_000, expiresAt: null, receivedAtMs: Date.now() }
-    const wrapper2 = await mountPanel([msg])
-    expect(wrapper2.find('[data-testid="gate-ack-hint"]').exists()).toBe(true)
+    store2.activeRunId = 'run-live'
+    store2.runExpiry = { runId: 'run-live', remainingMs: 600_000, expiresAt: null, receivedAtMs: Date.now() }
+    const msg2 = buildMessage(
+      [{ kind: 'tool', seg: 0, toolCallId: 'c10', name: 'start_export', kind2: 'CONFIRM', status: 'pending', args: '{"taskId":3}', requiresAction: true }],
+      { toolCallId: 'c10', name: 'start_export', kind: 'CONFIRM', args: { taskId: 3 }, rawArgs: '{"taskId":3}', status: 'pending' }
+    )
+    const wrapper2 = await mountPanel([msg2])
+    const live = wrapper2.find('[data-testid="gate-actions"]').findAll('button')
+    expect(live).toHaveLength(2)
+    for (const button of live) {
+      expect(button.attributes('disabled')).toBeUndefined()
+    }
     wrapper2.unmount()
   })
 })
@@ -458,7 +463,7 @@ describe('5 · 确认卡展开按本轮未终态', () => {
     const store = useAiStore()
     // 镜像落屏：末条消息里的已决只读卡（刷新/重新载入后的常态）
     const msg = buildMessage([
-      { kind: 'tool', seg: 0, toolCallId: 'p9', name: 'start_publish', kind2: 'CONFIRM', status: 'succeeded', args: '{"taskId":3}', requiresAction: false, decision: 'approved', decidedAt: 1_700_000_000_000 }
+      { kind: 'tool', seg: 0, toolCallId: 'p9', name: 'start_export', kind2: 'CONFIRM', status: 'succeeded', args: '{"taskId":3}', requiresAction: false, decision: 'approved', decidedAt: 1_700_000_000_000 }
     ])
     msg.id = 'a-hist'
     // 恢复在途：restoringRecovery=true，但既没有收流也没有挂起

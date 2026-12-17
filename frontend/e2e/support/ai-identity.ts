@@ -77,8 +77,8 @@ export function isAiConversationPath(urlOrPath: string): boolean {
   if (queryAt >= 0) {
     path = path.slice(0, queryAt)
   }
-  if (!path.startsWith('/api/ai')) {
-    return false
+  if (path === '/api/tasks' || path.startsWith('/api/tasks/')) {
+    return true
   }
   if (path !== '/api/ai' && !path.startsWith('/api/ai/')) {
     return false
@@ -254,10 +254,22 @@ export async function pageIdentity(page: Page): Promise<AiIdentity | null> {
     if (!raw) return null
     try {
       const value = JSON.parse(raw) as { tenantId?: unknown; userId?: unknown }
-      if (typeof value.tenantId === 'number' && typeof value.userId === 'number') {
-        return { tenantId: value.tenantId, userId: value.userId }
+      const parse = (input: unknown): number | null => {
+        if (typeof input === 'number') {
+          return Number.isSafeInteger(input) && input > 0 ? input : null
+        }
+        if (typeof input === 'string' && /^[1-9]\d*$/.test(input)) {
+          const parsed = Number(input)
+          return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null
+        }
+        return null
       }
-      return null
+      const tenantId = parse(value.tenantId)
+      const userId = parse(value.userId)
+      if (tenantId === null || userId === null) {
+        return null
+      }
+      return { tenantId, userId }
     } catch {
       return null
     }

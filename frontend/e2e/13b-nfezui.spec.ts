@@ -362,14 +362,13 @@ test.describe('@stub 13b · E 空态与错误卡族', () => {
       texts.settings = ((await settingsEmpty.innerText()) ?? '').trim()
     }
 
-    // ③ 建议区缺省：出错轮不出建议（"没有建议"这一态的可见面 = 区域不渲染）
+    // ③ 出错轮只呈现错误卡
     await openPanel(page)
     await failChatWith(page, MARK.generic, 500, { success: false, code: 'NFEZUI_UNKNOWN', message: 'e13-generic' })
     await send(page, `${MARK.generic} 用例-E13`)
     // 同 E09：卡片根节点必须带 `[data-variant]`（裸前缀会选到折叠区里的隐藏子节点）。
     await expect(page.locator('[data-testid^="error-card-"][data-variant]').last()).toBeVisible({ timeout: 40_000 })
     await waitSettled(page, 30_000)
-    await expect(page.locator('[data-testid="followup-suggestions"]')).toHaveCount(0)
 
     const distinct = new Set(Object.values(texts))
     expect(distinct.size).toBe(Object.keys(texts).length)

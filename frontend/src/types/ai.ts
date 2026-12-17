@@ -753,19 +753,11 @@ export interface ToolPart extends MessagePartBase {
   /**
    * H1 确认门预检摘要（可选契约增量；来自 confirm_request / suspended 帧，随段持久化）。
    * 缺省 = 旧帧 / 无预检的工具。预检只用于既有业务标题等展示，不渲染固定三字段摘要；
-   * 不可逆操作的后果说明与勾选批准门由 `irreversible` 独立控制。
    *
    * 历史恢复（`/history` 的 toolCallStates）只带展示摘要 {@link ToolPreflightSummary}
    * （无 `checks` / `reportHash`）；卡面据 `target` 与 `impact` 生成标题和必要后果说明。
    */
   preflight?: ToolPreflight | ToolPreflightSummary | null
-  /**
-   * 该确认**不可撤销**（后端 `ToolMeta.Category.P`；当前注册工具中没有 P 类，
-   * 机制保留为通用确认卡能力）。true ⇒ 门卡在字段区与按钮行之间叠加复选框，未勾选只禁用「批准」。
-   *
-   * 缺省 = 普通确认卡按真实参数与预检展示必要业务字段和后果，不叠加复选框。
-   */
-  irreversible?: boolean
 }
 
 /**
@@ -834,8 +826,6 @@ export interface ToolPartPatch {
   atMs?: number
   /** 见 {@link ToolPart.preflight}（H1 确认门预检摘要，可选增量；历史恢复可只带展示摘要） */
   preflight?: ToolPreflight | ToolPreflightSummary | null
-  /** 见 {@link ToolPart.irreversible}（批4-D 不可撤销位：confirm_request / suspended 帧落段） */
-  irreversible?: boolean
 }
 
 /** 展示态的挂起调用（由 SSE 帧聚合而来）。 */
@@ -1140,11 +1130,6 @@ export interface AiRunCurrentEntry {
    * 挂起卡 —— 与 `suspended` / `confirm_request` 帧同一形状（后端 `PendingToolCall.preflight`）。
    */
   preflight?: ToolPreflight | null
-  /**
-   * 条目不可撤销（`Category.P`）。刷新恢复据此重建门卡上的
-   * 复选框 —— 缺键 = 普通确认卡（不加复选框）。
-   */
-  irreversible?: boolean
 }
 
 export interface AiRunCurrentContext extends Omit<AiChatContext, 'taskId'> {

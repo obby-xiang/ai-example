@@ -14,11 +14,12 @@
  *   cd frontend && E2E_MDO_GROUP=degraded npx playwright test --config playwright.mdo.config.ts
  */
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
-import { createPublishableImportTask, openApp, until, waitRoundSettled, sessionId as pageSessionId, type JobView } from './support/helpers'
+import { api, openApp, until, waitRoundSettled, sessionId as pageSessionId } from './support/helpers'
 import { aiRequestOptions, newAiSession, pageMirrorKeyOf, pageSessionKeyOf } from './support/ai-identity'
 import {
   API,
   API_B,
+  cancelOn,
   chatError,
   confirmOn,
   countType,
@@ -31,24 +32,30 @@ import {
   seqs,
   tag,
   userBubbles,
-  waitDecisionSettled,
   waitFor,
   waitFrame,
   waitPending,
   waitTerminal
 } from './support/mdo'
 
-const PUBLISH_CONTEXT = (taskId: number) => ({ page: 'import', taskType: 'IMPORT', step: 'PUBLISH', taskId })
-
-async function jobsOf(request: APIRequestContext, taskId: number): Promise<JobView[]> {
-  const res = await request.get(`${API}/api/tasks/${taskId}/jobs`)
-  const json = (await res.json()) as { data?: JobView[] }
-  return json.data ?? []
+interface TaskRow {
+  id: number
+  title?: string
+  type?: string
 }
 
-/** 只看发布作业（任务自身的 PRECHECK 作业不算 —— 它由夹具的预检产生）。 */
-async function publishJobs(request: APIRequestContext, taskId: number): Promise<JobView[]> {
-  return (await jobsOf(request, taskId)).filter((job) => job.jobType === 'PUBLISH')
+function createTaskPrompt(title: string): string {
+  return `tool=create_task&args=${JSON.stringify({
+    title,
+    defCodes: ['CURRENCY'],
+    conditions: {},
+    openWizard: false
+  })}`
+}
+
+async function tasksWithTitle(request: APIRequestContext, title: string): Promise<TaskRow[]> {
+  const page = await api.get<{ content?: Array<{ task?: TaskRow }> }>(request, '/api/tasks?page=0&size=200')
+  return (page.content ?? []).map((row) => row.task).filter((task): task is TaskRow => !!task && task.title === title)
 }
 
 /** 同一 tick 内派发两次真 DOM 点击（"同 tick 竞态"类用例的唯一严谨手法）。 */
@@ -96,17 +103,18 @@ async function waitStableOutcome<T>(
   throw new Error(`等待超时：${label}`)
 }
 
-/** 起一轮会挂起在确认门上的发布调用，返回 runId 与 toolCallId。 */
-async function suspendOnPublish(
-  taskId: number,
+/** 起一轮会挂起在 create_task 确认门上的调用，返回 runId、toolCallId 与创建标题。 */
+async function suspendOnCreateTask(
+  title: string,
   sessionId: string
 ): Promise<{ runId: string; toolCallId: string }> {
-  const result = await postChat(sessionId, `请立即调用 start_publish 发布任务 ${taskId}`, {
-    context: PUBLISH_CONTEXT(taskId)
+  const result = await postChat(sessionId, createTaskPrompt(title), {
+    context: { page: 'tasks' }
   })
   const request = result.frames.find((frame) => frame.type === 'confirm_request')
   expect(request, `未挂起确认门（HTTP ${result.status}，帧：${result.frames.map((f) => f.type).join(',')}）`)
     .toBeTruthy()
+  expect(String(request?.name)).toBe('create_task')
   return { runId: String(request!.runId), toolCallId: String(request!.toolCallId) }
 }
 
@@ -154,9 +162,9 @@ test.describe('@stub M 多实例与跨实例重连', () => {
   })
 
   test('E2E-M02 挂起决策打在另一实例：决策落 B、A 侧在轮询窗口内收敛', async ({ request }) => {
-    const taskId = await createPublishableImportTask(request)
+    const title = `E2E-M02-${Date.now()}-${Math.floor(Math.random() * 1e6)}`
     const sessionId = await newAiSession(API)
-    const { runId, toolCallId } = await suspendOnPublish(taskId, sessionId)
+    const { runId, toolCallId } = await suspendOnCreateTask(title, sessionId)
 
     // 挂起态在 B 上同样可见（跨实例读同一个挂起条目）
     const onB = await waitPending(runId, toolCallId, (entry) => entry.status === 'PENDING', 20_000,
@@ -179,7 +187,15 @@ test.describe('@stub M 多实例与跨实例重连', () => {
     const settled = await waitPending(runId, toolCallId, (entry) => entry.status !== 'PENDING', 20_000,
       '条目离开 PENDING')
     expect(['APPROVED', 'EXECUTED', 'BLOCKED']).toContain(String(settled.status))
-    const done = await waitTerminal(runId, 90_000, API)
+    // 共享模型配置的实例真实执行：恰好一个 create_task 新建任务，不是只落库或重复执行
+    await until(async () => (await tasksWithTitle(request, title)).length === 1, 30_000, 'create_task 新建任务恰一次')
+    expect((await tasksWithTitle(request, title)).length).toBe(1)
+    // create_task 创建任务后 HEAD 宿主链仍会继续进入导出页选择定义（纯 API 下会等待前端工具），
+    // 不等待自然 DONE：显式取消并断言取消终态。
+    const cancelled = await cancelOn(API, runId)
+    expect(cancelled.status).toBe(200)
+    expect(cancelled.body.cancelled).toBe(true)
+    const done = await waitTerminal(runId, 60_000, API)
     // 诊断（非断言、不改判据）：跨实例决策的结局要能从一次失败里直接读出，不靠猜。
     //  - confirm.resumeOutcome 是"谁派发了续跑"的唯一凭据（生产 token：SCHEDULED /
     //    LEASE_HELD_ELSEWHERE / NO_RESUME_SERVICE / SNAPSHOT_NOT_SUSPENDED / EXECUTOR_SATURATED）；
@@ -189,7 +205,7 @@ test.describe('@stub M 多实例与跨实例重连', () => {
       const frames = await eventsFrames(runId)
       const diagnostic = {
         runId,
-        taskId,
+        title,
         sessionId,
         apiA: API,
         apiB: API_B,
@@ -213,20 +229,18 @@ test.describe('@stub M 多实例与跨实例重连', () => {
         contentType: 'application/json'
       })
     }
-    expect(done.snapshot?.status).toBe('DONE')
+    expect(done.snapshot?.status).toBe('CANCELLED')
     const ledger = done.ledger ?? []
     expect(ledger.length).toBe(1)
     const executingInstance = String(ledger[0].executedBy ?? '')
     expect([aInstance, bInstance]).toContain(executingInstance)
     expect(done.snapshot?.resumedBy ?? []).toContain(executingInstance)
-    // 共享模型配置的实例真实执行：恰好一个发布作业，不是只落库或重复执行
-    await until(async () => (await publishJobs(request, taskId)).length === 1, 30_000, '发布作业恰创建一次')
   })
 
   test('E2E-M05 业务幂等键：同一 toolCallId 二次决策 409，台账只 1 条', async ({ request }) => {
-    const taskId = await createPublishableImportTask(request)
+    const title = `E2E-M05-${Date.now()}-${Math.floor(Math.random() * 1e6)}`
     const sessionId = await newAiSession(API)
-    const { runId, toolCallId } = await suspendOnPublish(taskId, sessionId)
+    const { runId, toolCallId } = await suspendOnCreateTask(title, sessionId)
 
     const first = await confirmOn(API, runId, toolCallId, true)
     expect(first.status).toBe(200)
@@ -240,67 +254,23 @@ test.describe('@stub M 多实例与跨实例重连', () => {
     expect(other.status).toBe(409)
     expect(other.body.code).toBe('UNKNOWN_TOOL_CALL')
 
-    const done = await waitTerminal(runId, 90_000)
-    expect(done.snapshot?.status).toBe('DONE')
+    await until(async () => (await tasksWithTitle(request, title)).length === 1, 30_000, 'create_task 新建任务')
+    // 只执行一次：重复决策不得产生第二个任务
+    expect((await tasksWithTitle(request, title)).length).toBe(1)
+    // 任务创建后显式取消并断言取消终态（不等待宿主链自然收尾）
+    const cancelled = await cancelOn(API, runId)
+    expect(cancelled.status).toBe(200)
+    expect(cancelled.body.cancelled).toBe(true)
+    const done = await waitTerminal(runId, 60_000)
+    expect(done.snapshot?.status).toBe('CANCELLED')
     const ledger = (done.ledger ?? []).filter((record) => record.toolCallId === toolCallId)
     expect(ledger.length).toBe(1)
-    await until(async () => (await publishJobs(request, taskId)).length > 0, 30_000, '发布作业创建')
-    // 只执行一次：重复决策不得产生第二个作业
-    const jobs = await publishJobs(request, taskId)
-    expect(jobs.length).toBe(1)
   })
 
-  test('E2E-M06 目标不一致预检即拦：TARGET_CONSISTENT 未通过、不进入确认门、零作业零台账', async ({ request }) => {
-    // 目标校验（ToolTargetResolver 的「是否同一任务」）现已并入**开卡前预检**（TARGET_CONSISTENT）：
-    // 上下文任务与入参任务不一致时预检直接失败，根本不会挂起/发确认请求，更不会执行 ——
-    // 这比"批准后再拦"更早一道，安全判据（零作业零台账）不变。
-    // 批准后那一段的 TARGET_INVALID（目标在执行前消失）不在这里构造：E2E 里它会被预检重放
-    // 先拦成 PRECHECK_STALE，该路径的确定性覆盖见 ToolTargetResolverGateTest#approvedCardWithVanishedTarget*。
-    const contextTaskId = await createPublishableImportTask(request)
-    const targetTaskId = await createPublishableImportTask(request)
-    expect(targetTaskId).not.toBe(contextTaskId)
-    const sessionId = await newAiSession(API)
-    const result = await postChat(sessionId, `请立即调用 start_publish 发布任务 ${targetTaskId}`, {
-      context: PUBLISH_CONTEXT(contextTaskId)
-    })
-    const start = result.frames.find((frame) => frame.type === 'start')
-    expect(start, `未收到 start 帧（HTTP ${result.status}）`).toBeTruthy()
-    const runId = String(start!.runId)
-    const requestFrame = result.frames.find((frame) => frame.type === 'confirm_request')
-    expect(requestFrame, `预检未通过时不得进入确认门（帧：${result.frames.map((f) => f.type).join(',')}）`)
-      .toBeUndefined()
+  // E2E-M06 已退役：TARGET_CONSISTENT 预检属于已退出模型工具注册的旧导出确认工具专属预检，
+  // create_task 创建新任务没有「上下文任务 vs 入参任务」目标核对，不以假场景替代。
 
-    const toolResult = result.frames.find((frame) => frame.type === 'tool_result')
-    expect(String(toolResult?.code)).toBe('PRECHECK_FAILED')
-    expect(toolResult?.executed).toBe(false)
-
-    const done = await waitTerminal(runId, 60_000)
-    expect(done.snapshot?.status).toBe('DONE')
-    expect((done.ledger ?? []).length).toBe(0)
-    expect((await publishJobs(request, targetTaskId)).length).toBe(0)
-
-    // 预检项必须**点名 TARGET_CONSISTENT**（「目标一致」）。只断 PRECHECK_FAILED 会被任何别的预检失败
-    // 顶成假绿（在途作业 / 未上传 / 步骤不符都给同一个码），而本用例要钉的正是"任务号对不上"这一项。
-    // 载体 = 待决条目上的预检报告（`PRECHECK_FAILED` 的 `tool_result` 帧不带 preflight，条目面才有）。
-    const entry = (done.pending ?? []).find((item) => item.name === 'start_publish')
-    expect(entry, '未落 start_publish 的待决条目（预检项判据无对象）').toBeTruthy()
-    const report = entry?.preflight as { checks?: Array<Record<string, unknown>> } | null | undefined
-    const checks = Array.isArray(report?.checks) ? report!.checks! : []
-    const failedCodes = checks.filter((check) => check.pass === false).map((check) => String(check.code))
-    const target = checks.find((check) => String(check.code) === 'TARGET_CONSISTENT')
-    expect(target, `预检报告里没有 TARGET_CONSISTENT（实收检查项：${checks.map((check) => String(check.code)).join(',') || '空'}；失败项：${failedCodes.join(',') || '空'}）`)
-      .toBeTruthy()
-    expect(target?.pass, 'TARGET_CONSISTENT 必须落在未通过项上（否则拦下这次调用的不是目标核对）').toBe(false)
-    // 具体原因也要对得上：入参任务 vs 工作区任务（只断"有个 TARGET_CONSISTENT 红了"仍可能张冠李戴）
-    const detail = String(target?.detail ?? '')
-    expect(detail).toContain(`任务 #${targetTaskId}`)
-    expect(detail).toContain(`当前工作区任务 #${contextTaskId}`)
-    const args = target?.args as { taskId?: number; workspaceTaskId?: number } | undefined
-    expect(args?.taskId).toBe(targetTaskId)
-    expect(args?.workspaceTaskId).toBe(contextTaskId)
-  })
-
-  test('E2E-M09 lastSeq 差量 + 孤儿过滤：只补 seq>K、心跳零回放、DOM 无重复卡', async ({ request }) => {
+  test('E2E-M09 lastSeq 差量 + 孤儿过滤：只补 seq>K、心跳零回放、DOM 无重复卡', async () => {
     const sessionId = await newAiSession(API)
     const result = await postChat(sessionId, 'turn-text m09')
     const start = result.frames.find((frame) => frame.type === 'start')
@@ -533,7 +503,7 @@ test.describe('@stub D 降级与错误码', () => {
     await producer.done
   })
 
-  test('E2E-D09 上游断流重试边界：attempts 打满 maxAttempts 后终态失败，不无限重试', async ({ request }) => {
+  test('E2E-D09 上游断流重试边界：attempts 打满 maxAttempts 后终态失败，不无限重试', async () => {
     const maxAttempts = Number((await health(API)).body.resilience?.maxAttempts ?? 0)
     expect(maxAttempts).toBeGreaterThanOrEqual(2)
     const sessionId = await newAiSession(API)
@@ -562,7 +532,7 @@ test.describe('@stub D 降级与错误码', () => {
     expect(String(error?.code ?? '').length).toBeGreaterThan(0)
   })
 
-  test('E2E-D11 前端工具超时结局：卡收敛为超时终态、轮仍跑完、executed=false', async ({ request }) => {
+  test('E2E-D11 前端工具超时结局：卡收敛为超时终态、轮仍跑完、executed=false', async () => {
     const budget = Number((await health(API)).body.frontendToolTimeoutSeconds ?? 0)
     expect(budget).toBeGreaterThan(0)
     const sessionId = await newAiSession(API)
@@ -587,7 +557,7 @@ test.describe('@stub D 降级与错误码', () => {
     expect(detail.snapshot?.status).toBe('DONE')
   })
 
-  test('E2E-D12 重复回灌幂等：同 toolCallId 二次回灌 409，不二次推进', async ({ request }) => {
+  test('E2E-D12 重复回灌幂等：同 toolCallId 二次回灌 409，不二次推进', async () => {
     const sessionId = await newAiSession(API)
     const result = await postChat(sessionId, `导出向导 ${tag('d12')}`, { context: { page: 'export' } })
     const start = result.frames.find((frame) => frame.type === 'start')
@@ -832,23 +802,23 @@ test.describe('@stub O 并发与同 tick 竞态', () => {
   })
 
   test('E2E-O06 双击批准：只发 1 次 POST /confirm，无重复执行', async ({ page, request }) => {
-    const taskId = await createPublishableImportTask(request)
+    const title = `E2E-O06-${Date.now()}-${Math.floor(Math.random() * 1e6)}`
     const confirms: number[] = []
     page.on('request', (req) => {
       if (req.url().includes('/api/ai/confirm') && req.method() === 'POST') confirms.push(Date.now())
     })
-    await page.goto(`/import?taskId=${taskId}`, { waitUntil: 'domcontentloaded' })
-    await expect(page.locator('footer')).toContainText('task:IMPORT/PUBLISH', { timeout: 30_000 })
-    await page.locator('[data-testid="composer-input"]').fill(`请立即调用 start_publish 发布任务 ${taskId}`)
+    await page.goto('/tasks', { waitUntil: 'domcontentloaded' })
+    await page.locator('[data-testid="composer-input"]').fill(createTaskPrompt(title))
     await page.locator('[data-testid="send-btn"]').click()
     await expect(page.locator('[data-testid="hitl-gate"]')).toBeVisible({ timeout: 40_000 })
-    // 不可撤销卡要先勾确认项（否则「批准」置灰，双击不产生任何请求）
-    const ack = page.locator('[data-testid="gate-ack-box"]')
-    if (await ack.count() > 0) {
-      await ack.click()
-      await expect(ack).toBeChecked()
-    }
-
+    const sessionId = await pageSessionId(page)
+    const beforeRes = await request.get(
+      `${API}/api/ai/runs/current?sessionId=${encodeURIComponent(sessionId)}`,
+      aiRequestOptions('/api/ai/runs/current')
+    )
+    const beforeBody = (await beforeRes.json()) as { data?: { runId?: string } }
+    const runId = String(beforeBody.data?.runId ?? '')
+    expect(runId.length).toBeGreaterThan(0)
     await page.evaluate(() => {
       const gate = document.querySelector('[data-testid="hitl-gate"]') as HTMLElement | null
       const approve = Array.from(gate?.querySelectorAll('button') ?? []).find(
@@ -857,11 +827,31 @@ test.describe('@stub O 并发与同 tick 竞态', () => {
       approve?.click()
       approve?.click()
     })
-    await waitRoundSettled(page, 90_000)
-    await expect(page.locator('[data-testid="hitl-gate"]')).toHaveCount(0)
+    await expect(page.locator('[data-testid="hitl-gate"]')).toHaveCount(0, { timeout: 20_000 })
+    await until(async () => (await tasksWithTitle(request, title)).length === 1, 30_000, 'create_task 新建任务')
+    expect((await tasksWithTitle(request, title)).length).toBe(1)
     expect(confirms.length).toBe(1)
-    await until(async () => (await publishJobs(request, taskId)).length > 0, 30_000, '发布作业创建')
-    expect((await publishJobs(request, taskId)).length).toBe(1)
+    // 批准后不等待自然 DONE：验证任务创建后真实点击页面停止按钮（前端本地清挂起并自行 POST cancel），
+    // 再用 API 断言取消收敛，最后等 UI 收敛（P14 口径）。
+    const stop = page.locator('[data-testid="stop-btn"]')
+    await expect(stop).toBeVisible({ timeout: 20_000 })
+    await stop.click()
+    const terminal = await waitTerminal(runId, 30_000)
+    expect(terminal.snapshot?.status).toBe('CANCELLED')
+    await until(async () => {
+      const pending = await api.get<Array<{ status?: string }>>(
+        request,
+        `/api/ai/pending/${encodeURIComponent(runId)}`
+      )
+      return pending.every((entry) => String(entry.status) !== 'PENDING')
+    }, 20_000, 'pending 无 PENDING')
+    const current = await api.get<{ found?: boolean; snapshotStatus?: string }>(
+      request,
+      `/api/ai/runs/current?sessionId=${encodeURIComponent(sessionId)}`
+    )
+    expect(current.found ? String(current.snapshotStatus) : 'NOT_FOUND').not.toBe('SUSPENDED')
+    await waitRoundSettled(page, 30_000)
+    await expect(page.locator('[data-testid="hitl-gate"]')).toHaveCount(0)
   })
 
   test('E2E-O07 流式中切换会话：旧轮被取消收敛、新会话零残留、迟到帧不写入', async ({ page, request }) => {

@@ -22,12 +22,7 @@ const api = vi.hoisted(() => ({
   frontendToolResult: vi.fn(),
   reattachRun: vi.fn()
 }))
-const watchPublishOutcome = vi.hoisted(() => vi.fn(() => (): void => {}))
-
 vi.mock('@/api/ai', () => ({ aiApi: api }))
-vi.mock('@/stores/task', () => ({
-  useTaskStore: () => ({ watchPublishOutcome })
-}))
 
 import { useAiStore } from '@/stores/ai'
 
@@ -81,7 +76,6 @@ beforeEach(() => {
   api.runsCurrent.mockReset()
   api.frontendToolResult.mockReset()
   api.reattachRun.mockReset()
-  watchPublishOutcome.mockClear()
   installIdentityFixture()
 })
 

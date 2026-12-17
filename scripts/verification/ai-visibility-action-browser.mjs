@@ -2,30 +2,18 @@
 
 import {execFileSync} from 'node:child_process'
 import {createHash, randomUUID} from 'node:crypto'
-import {lstat, mkdir, open, readFile, readdir, realpath, rm, stat, writeFile} from 'node:fs/promises'
-import {createRequire} from 'node:module'
+import {lstat, mkdir, open, realpath, stat, writeFile} from 'node:fs/promises'
 import path from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {setTimeout as sleep} from 'node:timers/promises'
 
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url))
-const frontendRequire = createRequire(new URL('../../frontend/package.json', import.meta.url))
-const scenarios = new Set(['C-147', 'C-151', 'C-152'])
+const scenarios = new Set(['C-147', 'C-151'])
 const localHosts = new Set(['localhost', '127.0.0.1', '::1', '[::1]'])
 const terminalParts = new Set(['succeeded', 'failed', 'rejected', 'blocked', 'expired', 'unknown', 'cancelled', 'skipped', 'timeout'])
 const terminalRuns = new Set(['DONE', 'FAILED', 'CANCELLED'])
 const duplicateCode = 'DUPLICATE_TOOL_CALL_ID'
 const maxLogBytes = 1024 * 1024
-const maxXlsxBytes = 16 * 1024 * 1024
-const maxZipEntries = 256
-const maxXlsxEntryChars = 8 * 1024 * 1024
-const maxXlsxTotalChars = 32 * 1024 * 1024
-const maxSharedStrings = 10_000
-const maxXlsxSheets = 32
-const maxRowsPerSheet = 10_000
-const maxTotalRows = 50_000
-const maxCellsPerRow = 256
-const maxTotalCells = 250_000
 
 class ScenarioNotRun extends Error {
   constructor(code) {
@@ -340,19 +328,6 @@ class ApiClient {
     return data
   }
 
-  async download(taskId) {
-    const response = await fetch(`${this.config.baseUrl}/api/tasks/${taskId}/files/download?codes=CURRENCY`, {
-      headers: {'X-Tenant-Id': this.config.tenantId, 'X-User-Id': this.config.userId},
-      redirect: 'error',
-      signal: AbortSignal.timeout(45_000)
-    })
-    if (!response.ok) throw new VerificationFailure('task.download', response.status)
-    const declaredBytes = Number(response.headers.get('content-length') ?? 0)
-    if (declaredBytes > maxXlsxBytes) throw new VerificationFailure('XLSX_BYTES_LIMIT_EXCEEDED')
-    const bytes = Buffer.from(await response.arrayBuffer())
-    if (bytes.length > maxXlsxBytes) throw new VerificationFailure('XLSX_BYTES_LIMIT_EXCEEDED')
-    return bytes
-  }
 }
 
 function taskSummary(task, jobs, files = []) {
@@ -797,13 +772,6 @@ class CdpPage {
   async close() {
     this.phase = 'cleanup'
     const result = {status: 'COMPLETE', errors: []}
-    if (this.config.scenario === 'C-152' && this.ws && this.ws.readyState === WebSocket.OPEN) {
-      try {
-        await this.send('Browser.setDownloadBehavior', {behavior: 'default'})
-      } catch (error) {
-        result.errors.push(safeError(error, 'DOWNLOAD_BEHAVIOR_RESTORE_FAILED'))
-      }
-    }
     for (const id of [this.occluderId, this.targetId]) {
       if (!id) continue
       try {
@@ -933,12 +901,12 @@ async function finishTool(context, begun, name, expectSuccess = true) {
   const occurrences = historyOccurrences(history, begun.toolCallId)
   const run = await api.run(runId)
   browser.noteRunStatus(runId, run.snapshot?.status)
-  const cards = snapshot.cards.filter((card) => card.toolCallId === begun.toolCallId && (name === 'start_export'
-    ? card.testId === 'hitl-receipt' : card.testId === `tool-card-${begun.toolCallId}` || card.testId === `pending-card-${begun.toolCallId}`))
-  const expectedHistoryStatus = name === 'start_export' ? 'EXECUTED' : 'FRONTEND_RESULT'
+  const cards = snapshot.cards.filter((card) => card.toolCallId === begun.toolCallId
+    && (card.testId === `tool-card-${begun.toolCallId}` || card.testId === `pending-card-${begun.toolCallId}`))
+  const expectedHistoryStatus = 'FRONTEND_RESULT'
   checks.require(`${name}.history.once`, occurrences.states.length === 1 && occurrences.responses.length === 1,
     'one history state and one response', occurrences)
-  checks.require(`${name}.dom.once`, cards.length === 1, name === 'start_export' ? 'one real DOM HITL receipt' : 'one real DOM tool card', cards)
+  checks.require(`${name}.dom.once`, cards.length === 1, 'one real DOM tool card', cards)
   checks.require(`${name}.run.terminal`, terminalRuns.has(run.snapshot?.status), [...terminalRuns], run.snapshot?.status ?? null)
   if (expectSuccess) {
     checks.require(`${name}.store.succeeded`, target.part.status === 'succeeded', 'succeeded', target.part.status)
@@ -949,11 +917,9 @@ async function finishTool(context, begun, name, expectSuccess = true) {
       ['failed', 'rejected', 'blocked'], target.part.status)
     checks.require(`${name}.history.settled`, occurrences.states[0]?.status === expectedHistoryStatus, expectedHistoryStatus, occurrences.states[0])
   }
-  if (name !== 'start_export') {
-    const receipts = browser.receiptRecords(begun.toolCallId)
-    checks.require(`${name}.receipt.once`, receipts.length === 1 && receipts[0].status === 200 && receipts[0].finished,
-      'one completed frontend-tool-result HTTP 200', receipts.map((entry) => ({status: entry.status, finished: entry.finished})))
-  }
+  const receipts = browser.receiptRecords(begun.toolCallId)
+  checks.require(`${name}.receipt.once`, receipts.length === 1 && receipts[0].status === 200 && receipts[0].finished,
+    'one completed frontend-tool-result HTTP 200', receipts.map((entry) => ({status: entry.status, finished: entry.finished})))
   context.toolRuns.push({name, runId, toolCallId: begun.toolCallId})
   return {toolCallId: begun.toolCallId, runId, snapshot, history, run, target, resultText: target.part.result}
 }
@@ -970,11 +936,6 @@ async function prepareTask(context, mode) {
   if (!Number.isSafeInteger(taskId) || taskId <= 0) throw new VerificationFailure('FIXTURE_TASK_ID_INVALID')
   context.taskId = taskId
   if (mode !== 'empty') await context.api.selectDefs(taskId)
-  if (mode === 'export') {
-    await context.api.setCondition(taskId)
-    await context.api.goToStep(taskId, 'QUERY_COND')
-    await context.api.goToStep(taskId, 'EXPORT')
-  }
   return taskId
 }
 
@@ -1082,184 +1043,6 @@ async function runC151(context) {
   }
 }
 
-function xmlDecode(value) {
-  return value.replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos);/gi, (whole, entity) => {
-    const lower = entity.toLowerCase()
-    if (lower.startsWith('#x')) return String.fromCodePoint(Number.parseInt(lower.slice(2), 16))
-    if (lower.startsWith('#')) return String.fromCodePoint(Number.parseInt(lower, 10))
-    return {amp: '&', lt: '<', gt: '>', quot: '"', apos: "'"}[lower] ?? whole
-  })
-}
-
-async function xlsxEvidence(bytes) {
-  if (!Buffer.isBuffer(bytes) || bytes.length > maxXlsxBytes) throw new VerificationFailure('XLSX_BYTES_LIMIT_EXCEEDED')
-  let JSZip
-  try {
-    JSZip = frontendRequire('jszip')
-  } catch {
-    throw new ScenarioNotRun('EXISTING_JSZIP_UNAVAILABLE')
-  }
-  const zip = await JSZip.loadAsync(bytes)
-  if (Object.keys(zip.files).length > maxZipEntries) throw new VerificationFailure('XLSX_ZIP_ENTRY_LIMIT_EXCEEDED')
-  let parsedChars = 0
-  const read = async (name) => {
-    const entry = zip.file(name)
-    if (!entry) return ''
-    const declaredChars = entry._data?.uncompressedSize
-    if (Number.isSafeInteger(declaredChars) && declaredChars > maxXlsxEntryChars) {
-      throw new VerificationFailure('XLSX_ENTRY_CONTENT_LIMIT_EXCEEDED')
-    }
-    if (Number.isSafeInteger(declaredChars) && parsedChars + declaredChars > maxXlsxTotalChars) {
-      throw new VerificationFailure('XLSX_TOTAL_CONTENT_LIMIT_EXCEEDED')
-    }
-    const text = await entry.async('string')
-    if (text.length > maxXlsxEntryChars) throw new VerificationFailure('XLSX_ENTRY_CONTENT_LIMIT_EXCEEDED')
-    parsedChars += text.length
-    if (parsedChars > maxXlsxTotalChars) throw new VerificationFailure('XLSX_TOTAL_CONTENT_LIMIT_EXCEEDED')
-    return text
-  }
-  const sharedXml = await read('xl/sharedStrings.xml')
-  const sharedMatches = [...sharedXml.matchAll(/<si\b[^>]*>([\s\S]*?)<\/si>/g)]
-  if (sharedMatches.length > maxSharedStrings) throw new VerificationFailure('XLSX_SHARED_STRING_LIMIT_EXCEEDED')
-  const shared = sharedMatches.map((match) =>
-    [...match[1].matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/g)].map((text) => xmlDecode(text[1])).join(''))
-  const sheetNames = Object.keys(zip.files).filter((entry) => /^xl\/worksheets\/sheet\d+\.xml$/.test(entry)).sort()
-  if (sheetNames.length > maxXlsxSheets) throw new VerificationFailure('XLSX_SHEET_LIMIT_EXCEEDED')
-  const sheets = []
-  let rowCount = 0
-  let cellCount = 0
-  for (const name of sheetNames) {
-    const xml = await read(name)
-    const rows = []
-    for (const row of xml.matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/g)) {
-      if (rows.length >= maxRowsPerSheet || rowCount >= maxTotalRows) throw new VerificationFailure('XLSX_ROW_LIMIT_EXCEEDED')
-      const cellMatches = [...row[1].matchAll(/<c\b([^>]*)>([\s\S]*?)<\/c>|<c\b([^>]*)\/>/g)]
-      if (cellMatches.length > maxCellsPerRow) throw new VerificationFailure('XLSX_ROW_CELL_LIMIT_EXCEEDED')
-      cellCount += cellMatches.length
-      if (cellCount > maxTotalCells) throw new VerificationFailure('XLSX_TOTAL_CELL_LIMIT_EXCEEDED')
-      const values = []
-      for (const cell of cellMatches) {
-        const attrs = cell[1] ?? cell[3] ?? ''
-        const body = cell[2] ?? ''
-        const type = /\bt="([^"]+)"/.exec(attrs)?.[1] ?? 'n'
-        const raw = /<v[^>]*>([\s\S]*?)<\/v>/.exec(body)?.[1] ?? ''
-        const inline = [...body.matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/g)].map((text) => xmlDecode(text[1])).join('')
-        const value = type === 'inlineStr' || type === 'str' ? inline || xmlDecode(raw)
-          : type === 's' ? shared[Number.parseInt(raw, 10)] ?? '' : xmlDecode(raw)
-        values.push(value)
-      }
-      rows.push(values)
-      rowCount += 1
-    }
-    sheets.push(rows)
-  }
-  return {bytes: bytes.length, sha256: sha256(bytes), pk: bytes[0] === 0x50 && bytes[1] === 0x4b,
-    sheetCount: sheets.length, rowCount, cellCount, parsedChars, cellDigest: sha256(sheets)}
-}
-
-async function waitForDownload(directory, timeoutMs, pollMs) {
-  const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline) {
-    const names = (await readdir(directory)).filter((name) => !name.endsWith('.crdownload') && !name.endsWith('.tmp'))
-    if (names.length === 1) {
-      const file = path.join(directory, names[0])
-      const info = await stat(file)
-      if (info.isFile() && info.size > 500) return {file, name: names[0], size: info.size}
-    }
-    if (names.length > 1) throw new VerificationFailure('DOWNLOAD_COUNT_NOT_ONE')
-    await sleep(pollMs)
-  }
-  throw new VerificationFailure('DOWNLOAD_NOT_COMPLETED')
-}
-
-async function waitForExport(context) {
-  const deadline = Date.now() + context.config.timeoutMs
-  while (Date.now() < deadline) {
-    const jobs = await context.api.jobs(context.taskId)
-    const files = await context.api.files(context.taskId)
-    const exportJobs = jobs.filter((job) => job.jobType === 'EXPORT')
-    const exportFiles = files.filter((file) => file.fileType === 'EXPORT' && file.defCode === 'CURRENCY')
-    if (exportJobs.length === 1 && exportJobs[0].status === 'COMPLETED' && exportFiles.length === 1) {
-      return {jobs, files}
-    }
-    if (exportJobs.some((job) => ['FAILED', 'CANCELLED'].includes(job.status))) throw new VerificationFailure('EXPORT_JOB_FAILED')
-    await sleep(context.config.pollMs)
-  }
-  throw new VerificationFailure('EXPORT_JOB_NOT_COMPLETED')
-}
-
-async function runC152(context) {
-  await prepareTask(context, 'export')
-  await openFixture(context)
-  const baseline = await businessSnapshot(context.api, context.taskId)
-  const downloadDir = path.join(context.evidence.directory, `download-${context.round}`)
-  await mkdir(downloadDir, {recursive: true})
-  context.downloadDir = downloadDir
-  await context.browser.send('Browser.setDownloadBehavior', {behavior: 'allow', downloadPath: downloadDir})
-  const begun = await beginTool(context, 'start_export', {taskId: context.taskId})
-  context.checks.require('C-152.hitl.required', begun.pending === true, 'human approval required before background execution', begun)
-  await context.browser.click(`[data-testid="pending-card-${begun.toolCallId}"] [data-testid="gate-actions"] button:last-child`)
-  await context.browser.hide()
-  const started = await finishTool(context, begun, 'start_export', true)
-  const confirms = context.browser.receiptRecords(begun.toolCallId, '/api/ai/confirm')
-  context.checks.require('C-152.confirm.once', confirms.length === 1 && confirms[0].status === 200,
-    'one real human confirmation', confirms.map((entry) => ({status: entry.status})))
-  const exported = await waitForExport(context)
-  const exportReadySnapshot = await context.browser.snapshot()
-  context.checks.require('C-152.export.hidden', exportReadySnapshot.hidden === true && exportReadySnapshot.visibilityState === 'hidden',
-    'job and file became ready while document remained hidden',
-    {hidden: exportReadySnapshot.hidden, visibilityState: exportReadySnapshot.visibilityState})
-  const download = await sendTool(context, 'download_export_files', {taskId: context.taskId, defCodes: ['CURRENCY']})
-  const downloaded = await waitForDownload(downloadDir, context.config.timeoutMs, context.config.pollMs)
-  const downloadCompletedSnapshot = await context.browser.snapshot()
-  context.checks.require('C-152.download.completed-hidden', downloadCompletedSnapshot.hidden === true
-    && downloadCompletedSnapshot.visibilityState === 'hidden', 'download completed while document remained hidden',
-  {hidden: downloadCompletedSnapshot.hidden, visibilityState: downloadCompletedSnapshot.visibilityState})
-  const browserBytes = await readFile(downloaded.file)
-  const publicBytes = await context.api.download(context.taskId)
-  const browserXlsx = await xlsxEvidence(browserBytes)
-  const publicXlsx = await xlsxEvidence(publicBytes)
-  context.checks.require('C-152.download.complete', browserXlsx.pk && browserXlsx.sheetCount > 0 && browserXlsx.rowCount > 0
-    && browserXlsx.cellDigest === publicXlsx.cellDigest, 'browser download and public export have identical workbook cell content',
-  {browser: browserXlsx, public: publicXlsx})
-  const historyBefore = canonicalJson(historySummary(download.history))
-  const businessBefore = await businessSnapshot(context.api, context.taskId)
-  assertBusinessStable(context, baseline, businessBefore, 'C-152')
-  context.checks.require('C-152.business.one-job-one-file', businessBefore.relevant?.jobs.filter((job) => job.jobType === 'EXPORT' && job.status === 'COMPLETED').length === 1
-    && businessBefore.relevant.files.filter((file) => file.fileType === 'EXPORT' && file.defCode === 'CURRENCY').length === 1,
-  'one completed EXPORT job and one CURRENCY file', businessBefore.relevant)
-  const countsBefore = context.browser.requestCounts()
-  await context.browser.show()
-  for (let index = 1; index <= 2; index += 1) {
-    await context.browser.reload()
-    const recovered = await context.browser.snapshot()
-    context.checks.require(`C-152.recovery.${index}.dom`, ['start_export', 'download_export_files'].every((name) => {
-      const id = name === 'start_export' ? started.toolCallId : download.toolCallId
-      const target = context.browser.findPart(recovered, id)
-      const expectedTestId = name === 'start_export' ? 'hitl-receipt' : `tool-card-${id}`
-      return target?.part.status === 'succeeded'
-        && recovered.cards.filter((card) => card.toolCallId === id && card.testId === expectedTestId).length === 1
-    }), 'both succeeded cards restored exactly once', recovered.cards)
-    const historyAfter = await context.api.history(recovered.sessionId)
-    context.checks.require(`C-152.recovery.${index}.history`, canonicalJson(historySummary(historyAfter)) === historyBefore,
-      'history stable across two recoveries', canonicalJson(historySummary(historyAfter)))
-    const businessAfter = await businessSnapshot(context.api, context.taskId)
-    context.checks.require(`C-152.recovery.${index}.business`, businessAfter.fingerprint === businessBefore.fingerprint,
-      businessBefore.fingerprint, businessAfter.fingerprint)
-    context.checks.require(`C-152.recovery.${index}.no-repeat`, canonicalJson(context.browser.requestCounts()) === canonicalJson(countsBefore),
-      countsBefore, context.browser.requestCounts())
-  }
-  context.evidenceExtra.export = {
-    startRunId: started.runId,
-    downloadRunId: download.runId,
-    jobCount: exported.jobs.length,
-    fileCount: exported.files.length,
-    browserWorkbook: browserXlsx,
-    publicWorkbook: publicXlsx,
-    recoveryCount: 2
-  }
-}
-
 async function cleanupTask(context) {
   if (!context.taskId) return {status: 'NOT_REQUIRED'}
   const result = {taskId: context.taskId, status: 'INCOMPLETE', postStatus: null}
@@ -1313,15 +1096,6 @@ async function cleanupRound(context) {
   if (!['COMPLETE', 'NOT_REQUIRED'].includes(result.task.status)) result.status = 'INCOMPLETE'
   result.browser = await context.browser.close()
   if (result.browser.status !== 'COMPLETE') result.status = 'INCOMPLETE'
-  if (context.downloadDir) {
-    try {
-      await rm(context.downloadDir, {recursive: true, force: true})
-      result.download = {status: 'COMPLETE', rawBytesRetained: false}
-    } catch (error) {
-      result.download = {status: 'INCOMPLETE', error: safeError(error, 'DOWNLOAD_CLEANUP_FAILED')}
-      result.status = 'INCOMPLETE'
-    }
-  }
   return result
 }
 
@@ -1333,7 +1107,7 @@ const rounds = []
 const seenSessions = new Set()
 const seenRunIds = new Set()
 const seenToolCallIds = new Set()
-const expectedRunCounts = {'C-147': 4, 'C-151': 1, 'C-152': 2}
+const expectedRunCounts = {'C-147': 4, 'C-151': 1}
 let fatal = null
 
 for (let round = 1; round <= 3; round += 1) {
@@ -1349,7 +1123,6 @@ for (let round = 1; round <= 3; round += 1) {
     trackedSessions: new Set(),
     runIds: new Set(),
     toolRuns: [],
-    downloadDir: null,
     evidenceExtra: {}
   }
   await mkdir(context.evidence.directory, {recursive: true})
@@ -1364,7 +1137,6 @@ for (let round = 1; round <= 3; round += 1) {
     seenSessions.add(sessionId)
     if (config.scenario === 'C-147') await runC147(context)
     if (config.scenario === 'C-151') await runC151(context)
-    if (config.scenario === 'C-152') await runC152(context)
     const expectedRunCount = expectedRunCounts[config.scenario]
     const runIds = context.toolRuns.map((entry) => entry.runId)
     const toolCallIds = context.toolRuns.map((entry) => entry.toolCallId)

@@ -3,14 +3,15 @@
  *
  * 只读复用 `support/helpers.ts` 的公共面（api / 页面驱动 / 夹具构造），不改动任何既有文件。
  *
- * 本域解锁的新桩面（见 `scripts/README.md` §2.3c）：
- *   - `tool=<name>&args=<json>` 请求级工具路由（L-02…L-08 / 上传交接）。
+ * 本域使用的桩面（见 `scripts/README.md` §2.3c）：
+ *   - `tool=<name>&args=<json>` 请求级工具路由（L-02…L-08）。
  * 它是**提示词标记**：同一提示词只发一次工具调用（桩的幂等闸），且续轮只发文本
  * （收敛契约 ③），因此「一轮一条请求级工具」是本域用例的固定形态。
+ * 上传交接卡场景（A-07/A-08/A-09/A-10/R-17）随 `ui_request_upload` 退出模型工具注册已退役。
  */
 import { expect, type APIRequestContext, type Page } from '@playwright/test'
-import { api, apiUrl, openPath, waitJob, type JobView } from './helpers'
-import { aiFetch } from './ai-identity'
+import { api, apiUrl, waitJob, type JobView } from './helpers'
+import { aiFetch, aiRequestOptions, newAiSession } from './ai-identity'
 
 export const API_BASE = process.env.E2E_API_BASE
   ?? `http://127.0.0.1:${process.env.E2E_BACKEND_PORT ?? '18330'}`
@@ -76,10 +77,11 @@ export async function chatStream(
   context?: ChatContext,
   timeoutMs = 180_000
 ): Promise<{ frames: SseFrame[]; raw: string; status: number }> {
+  const resolvedSessionId = /^[1-9]\d*$/.test(sessionId) ? sessionId : await newAiSession(API_BASE)
   const res = await aiFetch(`${API_BASE}/api/ai/chat`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(context === undefined ? { sessionId, message } : { sessionId, message, context }),
+    body: JSON.stringify(context === undefined ? { sessionId: resolvedSessionId, message } : { sessionId: resolvedSessionId, message, context }),
     signal: AbortSignal.timeout(timeoutMs)
   })
   const raw = await res.text()
@@ -93,14 +95,6 @@ export function framesOf(frames: SseFrame[], type: string): SseFrame[] {
 export function toolResults(frames: SseFrame[]): SseFrame[] {
   return framesOf(frames, 'tool_result')
 }
-
-/** 指定工具名的最后一个 tool_result（本轮只有一条时等于唯一一条）。 */
-export function toolResultOf(frames: SseFrame[], name: string): SseFrame {
-  const hits = toolResults(frames).filter((frame) => frame.name === name)
-  expect(hits.length, `本轮应恰有 ≥1 个 ${name} 的 tool_result`).toBeGreaterThan(0)
-  return hits[hits.length - 1] as SseFrame
-}
-
 export function doneFrame(frames: SseFrame[]): SseFrame {
   const done = framesOf(frames, 'done')
   expect(done.length, '本轮应恰有 1 个 done').toBe(1)
@@ -109,40 +103,9 @@ export function doneFrame(frames: SseFrame[]): SseFrame {
 
 // ── 页面驱动 ─────────────────────────────────────────────────────────────────
 
-/** 导入向导的「上传配置」步（区域齐全 + 上传入口可点）。 */
-export async function openImportUpload(page: Page, taskId: number): Promise<void> {
-  await openPath(page, `/import?taskId=${taskId}`)
-  await expect(page.locator('footer')).toContainText('task:IMPORT/UPLOAD', { timeout: 30_000 })
-  await expect(page.locator('[data-ai-ref="import.upload.choose"]')).toHaveCount(1, { timeout: 20_000 })
-}
-
-/** 导入向导的指定步（披露面随之切换）。 */
-export async function openImportStep(page: Page, taskId: number, step: string): Promise<void> {
-  await openPath(page, `/import?taskId=${taskId}`)
-  await expect(page.locator('footer')).toContainText(`task:IMPORT/${step}`, { timeout: 30_000 })
-}
-
-export function handoffCard(page: Page) {
-  return page.locator('[data-testid="upload-handoff"]')
-}
-
-/**
- * 建立一张真实的上传交接卡。
- *
- * 缺省：不带 ref ⇒ 产品取区域声明的 `uploadEntry`，一轮即可。
- * `ref` 变体：显式指定入口（当前上传逻辑只要求 ref 能反查到已注册区域，不再依赖界面快照），
- * 同样一轮发出，不额外制造快照轮。
- */
-export async function startUploadHandoff(page: Page, options: { ref?: string } = {}): Promise<void> {
-  const args: Record<string, unknown> = { accept: ['xlsx'] }
-  if (options.ref !== undefined) args.ref = options.ref
-  await sendPromptUnsettled(page, `tool=ui_request_upload&args=${JSON.stringify(args)} ${uniq('handoff')}`)
-  await expect(handoffCard(page)).toBeVisible({ timeout: 40_000 })
-}
-
 /**
  * 发一句并等本轮收敛（停止钮消失 = 非 loading / 非 suspended）。
- * 挂起类（确认卡 / 交接卡 / 表单）**不能**等收敛 —— 它们本来就要停下来等人，
+ * 挂起类（确认卡 / 表单）**不能**等收敛 —— 它们本来就要停下来等人，
  * 这类用 `sendPromptUnsettled` 或 `sendAndWaitGate`。
  */
 export async function sendPrompt(page: Page, text: string, timeout = 90_000): Promise<void> {
@@ -201,10 +164,13 @@ export async function createImportTaskAtStep(
   })
   const id = task.id
   await api.post(request, `/api/tasks/${id}/select-defs`, { defCodes: [defCode] })
-  const template = await request.get(apiUrl(`/api/tasks/${id}/files/templates?codes=${defCode}`))
+  const templateUrl = apiUrl(`/api/tasks/${id}/files/templates?codes=${defCode}`)
+  const template = await request.get(templateUrl, aiRequestOptions(templateUrl))
   if (!template.ok()) throw new Error(`模板下载失败：HTTP ${template.status()}`)
   const bytes = await template.body()
-  const upload = await request.post(apiUrl(`/api/tasks/${id}/files/upload`), {
+  const uploadUrl = apiUrl(`/api/tasks/${id}/files/upload`)
+  const upload = await request.post(uploadUrl, {
+    ...aiRequestOptions(uploadUrl),
     multipart: {
       file: {
         name: `${defCode}_unlock.xlsx`,
@@ -220,7 +186,7 @@ export async function createImportTaskAtStep(
     if (final.status !== 'COMPLETED') throw new Error(`PRECHECK 终态 ${final.status}`)
     await api.put(request, `/api/tasks/${id}/step`, { step: 'IMPORT' })
   } else if (step === 'PRECHECK') {
-    // 停在「检查配置」步（start_precheck 的披露面 = task:IMPORT/PRECHECK）
+    // 停在「检查配置」步
     await api.put(request, `/api/tasks/${id}/step`, { step: 'PRECHECK' })
   }
   return id
@@ -247,42 +213,3 @@ export async function taskJobs(request: APIRequestContext, taskId: number, jobTy
   return jobType === undefined ? jobs : jobs.filter((job) => job.jobType === jobType)
 }
 
-// ── 页面内模块（真页面里的真模块实例）────────────────────────────────────────
-
-/**
- * 在真页面里 import 应用**真实加载过**的模块实例。
- *
- * 为什么不能 `import('/src/utils/ai-regions.ts')`：dev server 的 HMR 会给改动过的模块加 `?t=`，
- * 裸路径拿到的是另一份实例（epoch / 区域表都是模块级状态）。按 `performance` 的
- * 真实资源名取同一份 —— 与 `helpers-vl.ts` 同源做法（本文件自带一份，避免跨域助手耦合）。
- */
-export async function installImporter(page: Page): Promise<void> {
-  const install = (): void => {
-    const host = window as unknown as { __unlockImport?: (path: string) => Promise<unknown> }
-    host.__unlockImport = async (path: string) => {
-      const loaded = performance.getEntriesByType('resource').map((entry) => entry.name)
-      const exact = loaded.find((name) => name.includes(path))
-      return import(exact ?? path)
-    }
-  }
-  await page.addInitScript(install)
-  await page.evaluate(install).catch(() => undefined)
-}
-
-/** 读 store 里的活动交接态（断言"卡是否还活着"的离散量）。 */
-export async function activeHandoff(page: Page): Promise<{ toolCallId: string; status: string; ref: string | null } | null> {
-  await installImporter(page)
-  return page.evaluate(async () => {
-    const host = window as unknown as { __unlockImport?: (path: string) => Promise<unknown> }
-    const load = async (path: string) => (host.__unlockImport ? host.__unlockImport(path) : import(path))
-    const mod = await load('/src/stores/ai.ts') as { useAiStore: () => { activeUploadHandoff: unknown } }
-    const store = mod.useAiStore()
-    const handoff = store.activeUploadHandoff as { toolCallId: string; status: string; ref: string | null } | null
-    return handoff === null ? null : { toolCallId: handoff.toolCallId, status: handoff.status, ref: handoff.ref }
-  })
-}
-
-/** 卡片右状态标签（`data-state` 是离散量，比文案稳定）。 */
-export function cardState(page: Page, toolCallId: string) {
-  return page.locator(`[data-testid="card-status-${toolCallId}"], [data-testid="ro-badge-${toolCallId}"]`)
-}

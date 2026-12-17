@@ -5,7 +5,7 @@ name: 真机 E2E（手工触发 · Playwright + 真 key）
 #   - 只跑 Chromium，不做浏览器兼容矩阵；
 #   - 两套模式：
 #       ① stub：桩上游（scripts/ci/stub-upstream.mjs，零密钥、确定性）
-#          —— L-107 后按**域分步**跑：主栈切片 + VL/NFEZUI/GF2/MDXY/MDO/KQC×3/解锁缩阈值，
+#          —— L-107 后按**域分步**跑：主栈切片 + VL/NFEZUI/GF2/MDXY/MDO/KQC×3/解锁工具超时档 + 解锁缩阈值档，
 #             每步用自己的 config（端口段 / Redis DB / 桩 / 后端参数全隔离），产物目录互不覆盖（L-108）；
 #       ② real：真模型（secret/vars 从 GitHub Environment `e2e-real` 注入）
 #   - 真模型用例默认采样 10（C 级概率口径，§0.3），由 E2E_REAL_SAMPLING 传入；
@@ -31,7 +31,7 @@ jobs:
     name: UI 层 E2E（桩上游 · Chromium）
     if: ${{ inputs.suite == 'stub' || inputs.suite == 'both' }}
     runs-on: ubuntu-latest
-    # 11 步 = 主栈切片 + 10 个域专用档（MDO 两组、KQC 三档；每步各起一套 JVM/vite）；
+    # 12 步 = 主栈切片 + 11 个域专用档（MDO 两组、KQC 三档、解锁工具超时/缩阈值两档；每步各起一套 JVM/vite）；
     # 35 分钟不够全量
     timeout-minutes: 60
     services:
@@ -95,7 +95,7 @@ jobs:
         run: npx vitest run --reporter=dot
 
       # 主栈切片（00–10、11a/11b、17-unlock）：主 config 已用 testIgnore 排除域专用 spec
-      # （L-107），所以这里不会再撞 12 系 / 13 系 / 14 系 / 15 / 16-kqc 系 / 17b / 11c-gf2。
+      # （L-107），所以这里不会再撞 12 系 / 13 系 / 14 系 / 15 / 16-kqc 系 / 17b / 17c / 11c-gf2。
       # 各域步一律 `if: !cancelled()`：某一域红不遮其它域的证据（GitHub 默认 success() 链会整串跳过）。
       - name: 真机 E2E（桩模式 · 主栈切片）
         if: ${{ !cancelled() }}
@@ -164,7 +164,13 @@ jobs:
         working-directory: frontend
         run: npx playwright test --config playwright.kqc-compact.config.ts
 
-      # 解锁域缩阈值档（17b）：整棒缩小工具超时/总预算，与主栈切片里的 17-unlock 拆开。
+      # 解锁域工具执行超时独立档（17c）：仅 S-09 使用 exec-timeout=1ms，避免 1ms 杀死 17b 里 S-11 的 create_task 真实执行。
+      - name: 真机 E2E（桩模式 · 解锁域 · 工具执行超时档 S-09）
+        if: ${{ !cancelled() }}
+        working-directory: frontend
+        run: npx playwright test --config playwright.unlock-timeout.config.ts
+
+      # 解锁域缩阈值档（17b）：total-budget=8s/frontend-tool-timeout=4s（不含 1ms），与主栈切片里的 17-unlock 拆开。
       - name: 真机 E2E（桩模式 · 解锁域 · 缩阈值档）
         if: ${{ !cancelled() }}
         working-directory: frontend

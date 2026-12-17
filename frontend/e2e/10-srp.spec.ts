@@ -7,13 +7,12 @@
  * 私有端口基（本批分配）：桩 18599 / 后端 18530+18531 / 前端 18601+18602（Redis DB 10），
  *       由 E2E_*_PORT / E2E_*_BASE 环境变量注入（默认 183xx 段跑法同样成立）。
  */
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
 import {
   TURN_TEXT,
   api,
   assistantBubble,
   assistantText,
-  createPublishableImportTask,
   openApp,
   openPath,
   runCurrent,
@@ -50,6 +49,28 @@ let promptSeq = 0
 function P(prompt: string): string {
   promptSeq += 1
   return `${prompt} ${Date.now().toString(36)}${promptSeq}${Math.random().toString(36).slice(2, 6)}`
+}
+
+function createTaskPromptForTitle(title: string): string {
+  return `tool=create_task&args=${JSON.stringify({
+    title,
+    defCodes: ['CURRENCY'],
+    conditions: {},
+    openWizard: false
+  })}`
+}
+
+function createTaskPrompt(label: string): string {
+  return createTaskPromptForTitle(`E2E-SRP-${label}-${Date.now()}-${Math.floor(Math.random() * 1e6)}`)
+}
+
+async function tasksWithTitle(request: APIRequestContext, title: string): Promise<Array<{ id: number; title?: string }>> {
+  const page = await api.get<{ content?: Array<{ task?: { id: number; title?: string } }> }>(
+    request,
+    '/api/tasks?page=0&size=200'
+  )
+  return (page.content ?? []).map((row) => row.task).filter((task): task is { id: number; title?: string } =>
+    !!task && task.title === title)
 }
 
 /**
@@ -749,13 +770,12 @@ test.describe('@stub R 刷新恢复', () => {
 
   /**
    * R-06 HITL 挂起中刷新：同一条 assistant 消息里的说明文字 + 待决卡被重建，卡可批准，
-   * 批准后本轮跑完；刷新后无 heartbeat 常驻（不出现"永远转圈"）。
+   * 批准后新建任务恰 1 个并显式取消收敛；刷新后无 heartbeat 常驻（不出现"永远转圈"）。
    */
-  test('E2E-R06 确认门挂起中刷新：卡与说明重建可批准，批准后本轮跑完', async ({ page, request }) => {
-    const taskId = await createPublishableImportTask(request)
-    await openPath(page, `/import?taskId=${taskId}`)
-    await expect(page.locator('footer')).toContainText('task:IMPORT/PUBLISH', { timeout: 30_000 })
-    await sendMessage(page, P(`scenario=IRREV-PUBLISH 任务 ${taskId} 发布 R06`))
+  test('E2E-R06 确认门挂起中刷新：卡与说明重建可批准，批准后创建任务并取消收敛', async ({ page, request }) => {
+    const title = `E2E-SRP-R06-${Date.now()}-${Math.floor(Math.random() * 1e6)}`
+    await openPath(page, '/tasks')
+    await sendMessage(page, P(createTaskPromptForTitle(title)))
 
     const gate = page.locator('[data-testid="hitl-gate"]')
     await expect(gate).toBeVisible({ timeout: 30_000 })
@@ -763,7 +783,9 @@ test.describe('@stub R 刷新恢复', () => {
     const bubblesBefore = await page.locator('[data-testid^="msg-bubble-"]').count()
     const reconnects: string[] = []
     page.on('request', (request_) => {
-      if (request_.url().includes('/api/ai/events/')) reconnects.push(request_.url())
+      if (request_.url().includes('/api/ai/events/') && !request_.url().includes('probe=1')) {
+        reconnects.push(request_.url())
+      }
     })
 
     await page.reload({ waitUntil: 'domcontentloaded' })
@@ -772,13 +794,14 @@ test.describe('@stub R 刷新恢复', () => {
     // ① 同轮三部分保全：气泡数不变，待决卡回来且可交互
     await expect(page.locator('[data-testid^="msg-bubble-"]')).toHaveCount(bubblesBefore, { timeout: 30_000 })
     await expect(gate).toBeVisible({ timeout: 30_000 })
-    await expect(gate).toContainText('确认启动发布作业')
     await expect(gate.getByRole('button', { name: '拒绝', exact: true })).toBeEnabled()
 
     // ② 后端仍认这一轮为挂起（不是"刷新即失忆"）
     const current = await runCurrent(request, sid)
     expect(current.found).toBe(true)
     expect(String(current.snapshotStatus)).toBe('SUSPENDED')
+    const runId = String(current.runId ?? '')
+    expect(runId.length).toBeGreaterThan(0)
 
     // ③ 监听必须早于刷新，才能包含第一条恢复连接。22s 覆盖四次重试的最大退避总长，
     //    期间只允许一次增量恢复；正常挂起收流不得弹重试或"结果可能不完整"假警报。
@@ -787,30 +810,42 @@ test.describe('@stub R 刷新恢复', () => {
     expect(reconnects[0]).toContain(`lastSeq=${current.archiveMaxSeq}`)
     await expect(page.locator('[data-testid="notice-bar"]')).toHaveCount(0)
 
-    // ④ 批准后本轮真跑完（拒绝路径已在批① H-02 覆盖，这里走批准）
-    await page.locator('[data-testid="gate-ack-box"]').click()
+    // ④ 批准后 create_task 真实建任务；HEAD 宿主链会继续进入导出页选择定义表单。
+    //    不等待整轮自然收尾：验证新建任务恰 1 个后由真实用户点击页面停止按钮（前端本地清挂起并自行 POST cancel），
+    //    随后用 API 断言取消收敛，再等 UI 收敛（P14 口径）。
     await gate.getByRole('button', { name: '批准', exact: true }).click()
     await expect(gate).toHaveCount(0, { timeout: 20_000 })
-    await waitRoundSettled(page, 90_000)
+    await until(async () => (await tasksWithTitle(request, title)).length === 1, 30_000, 'create_task 新建任务恰一次')
+    expect(await tasksWithTitle(request, title)).toHaveLength(1)
+    await expect(stopButton(page)).toBeVisible({ timeout: 20_000 })
+    await stopButton(page).click()
+    await until(async () => (await runStatus(request, runId)) === 'CANCELLED', 20_000, 'run CANCELLED')
+    const pending = await api.get<Array<{ status?: string }>>(request, `/api/ai/pending/${encodeURIComponent(runId)}`)
+    for (const entry of pending) expect(String(entry.status)).not.toBe('PENDING')
+    const afterCancel = await runCurrent(request, sid)
+    expect(['CANCELLED', 'NOT_FOUND']).toContain(afterCancel.found ? String(afterCancel.snapshotStatus) : 'NOT_FOUND')
+    await waitRoundSettled(page, 30_000)
 
-    // ⑤ 终态与 /history 一致：本轮助手消息不再挂 necessitatesAction
+    // ⑤ 历史仍留档且与气泡同向
     const history = await api.get<{ messages: Array<Record<string, unknown>> }>(request, `/api/ai/history/${sid}`)
-    expect(history.messages.length).toBeGreaterThan(0)
+    expect(history.messages.filter((message) => String(message.type ?? '') === 'USER')).toHaveLength(1)
   })
 
   /**
-   * R-07 批准后工具执行中刷新：不许"什么都不恢复 + 输入框谎报空闲"；12s 内状态有变化，
-   * 后端跑完后 UI 与 `/history` 一致。
+   * R-07 批准后工具执行中刷新：不许"什么都不恢复 + 输入框谎报空闲"；12s 内按真实宿主等待态续收，
+   * 刷新后宿主等待表单可被取消收敛，UI 与 `/history` 一致。
    */
-  test('E2E-R07 批准后执行中刷新：12s 内续收，终态与 /history 一致', async ({ page, request }) => {
-    const taskId = await createPublishableImportTask(request)
-    await openPath(page, `/import?taskId=${taskId}`)
-    await expect(page.locator('footer')).toContainText('task:IMPORT/PUBLISH', { timeout: 30_000 })
-    await sendMessage(page, P(`scenario=IRREV-PUBLISH 任务 ${taskId} 发布 R07`))
+  test('E2E-R07 批准后执行中刷新：12s 内按宿主等待态续收，取消收敛后与 /history 一致', async ({ page, request }) => {
+    const title = `E2E-SRP-R07-${Date.now()}-${Math.floor(Math.random() * 1e6)}`
+    await openPath(page, '/tasks')
+    await sendMessage(page, P(createTaskPromptForTitle(title)))
 
     const gate = page.locator('[data-testid="hitl-gate"]')
     await expect(gate).toBeVisible({ timeout: 30_000 })
-    await page.locator('[data-testid="gate-ack-box"]').click()
+    const sidBefore = await sessionId(page)
+    const beforeApprove = await runCurrent(request, sidBefore)
+    const runId = String(beforeApprove.runId ?? '')
+    expect(runId.length).toBeGreaterThan(0)
     await gate.getByRole('button', { name: '批准', exact: true }).click()
 
     // 批准后立刻刷新（400ms 内）
@@ -818,16 +853,26 @@ test.describe('@stub R 刷新恢复', () => {
     await page.reload({ waitUntil: 'domcontentloaded' })
     await expect(page.locator('[data-testid="composer-input"]')).toBeVisible({ timeout: 30_000 })
 
-    // ① 12s 内状态确实在变（续收或终态），不是"刷新后死寂"
+    // ① 12s 内确实进入真实宿主等待态（create_task 创建后宿主 navigate_to → 选择定义表单挂起），
+    //    不是"刷新后死寂"；验证任务创建后由真实用户点击页面停止按钮（先断言 stop 可见），
+    //    再用 API 断言取消收敛，最后等 UI 收敛，不等待自然 DONE。
     const sid = await sessionId(page)
     await until(async () => {
       const current = await runCurrent(request, sid)
-      const status = String(current.snapshotStatus ?? '')
-      return !current.found || ['DONE', 'CANCELLED', 'FAILED', 'SUSPENDED'].includes(status)
-    }, 12_000, '刷新后 12s 内有状态变化')
-    await waitRoundSettled(page, 90_000)
+      return current.found && String(current.snapshotStatus) === 'SUSPENDED'
+    }, 12_000, '刷新后 12s 内进入宿主等待态')
+    await until(async () => (await tasksWithTitle(request, title)).length === 1, 30_000, 'create_task 新建任务恰一次')
+    expect(await tasksWithTitle(request, title)).toHaveLength(1)
+    await expect(stopButton(page)).toBeVisible({ timeout: 10_000 })
+    await stopButton(page).click()
+    await until(async () => (await runStatus(request, runId)) === 'CANCELLED', 20_000, 'run CANCELLED')
+    const pending = await api.get<Array<{ status?: string }>>(request, `/api/ai/pending/${encodeURIComponent(runId)}`)
+    for (const entry of pending) expect(String(entry.status)).not.toBe('PENDING')
+    const afterCancel = await runCurrent(request, sid)
+    expect(afterCancel.found ? String(afterCancel.snapshotStatus) : 'NOT_FOUND').not.toBe('SUSPENDED')
+    await waitRoundSettled(page, 30_000)
 
-    // ② 终态 UI 与 /history 同向：气泡数 == 历史里 USER/ASSISTANT(+工具) 的可见轮数口径
+    // ② 取消收敛 UI 与 /history 同向：气泡数 == 历史里 USER/ASSISTANT(+工具) 的可见轮数口径
     const history = await api.get<{ messages: Array<Record<string, unknown>> }>(request, `/api/ai/history/${sid}`)
     const userTurns = history.messages.filter((message) => String(message.type ?? '') === 'USER').length
     await expect(page.locator('[data-testid^="msg-bubble-"]')).toHaveCount(userTurns * 1 + userTurns, { timeout: 30_000 })
@@ -1285,11 +1330,9 @@ test.describe('@stub P 手工停止', () => {
    * 待决门卡）停止后，取消终局按快照的 in-flight 条目重建 `assistant(tool_calls)` + 配对
    * `role:tool`，并带 `stopped` 标记 ⇒ `/history` 不再只剩 USER。
    */
-  test('E2E-P12 停止后刷新：被停卡仍在且为「已取消」，不回退待决', async ({ page, request }) => {
-    const taskId = await createPublishableImportTask(request)
-    await openPath(page, `/import?taskId=${taskId}`)
-    await expect(page.locator('footer')).toContainText('task:IMPORT/PUBLISH', { timeout: 30_000 })
-    await sendMessage(page, P(`scenario=IRREV-PUBLISH 任务 ${taskId} 发布 P12`))
+  test('E2E-P12 停止后刷新：被停卡仍在且为「已取消」，不回退待决', async ({ page }) => {
+    await openPath(page, '/tasks')
+    await sendMessage(page, P(createTaskPrompt('P12')))
 
     const gate = page.locator('[data-testid="hitl-gate"]')
     await expect(gate).toBeVisible({ timeout: 30_000 })
@@ -1304,7 +1347,7 @@ test.describe('@stub P 手工停止', () => {
 
     // ① 卡不消失：只读回执仍在
     await expect(page.locator('[data-testid="hitl-receipt"]')).toHaveCount(1, { timeout: 30_000 })
-    // ② 仍为「已取消」：不得回到「确认启动发布作业」的待决门形态
+    // ② 仍为「已取消」：不得回到待决确认门形态
     await expect(page.locator('[data-testid="hitl-gate"]')).toHaveCount(0, { timeout: 15_000 })
     await expect(page.locator('[data-testid^="ro-badge-"]').last()).toContainText('已取消')
   })
@@ -1350,10 +1393,8 @@ test.describe('@stub P 手工停止', () => {
    * P-14 停止后台账一致：`/runs/{runId}`、`/pending/{runId}`、`/runs/current`、`/history` 四者同向。
    */
   test('E2E-P14 停止后台账四者同向：run/pending/current/history 都是取消终态', async ({ page, request }) => {
-    const taskId = await createPublishableImportTask(request)
-    await openPath(page, `/import?taskId=${taskId}`)
-    await expect(page.locator('footer')).toContainText('task:IMPORT/PUBLISH', { timeout: 30_000 })
-    await sendMessage(page, P(`scenario=IRREV-PUBLISH 任务 ${taskId} 发布 P14`))
+    await openPath(page, '/tasks')
+    await sendMessage(page, P(createTaskPrompt('P14')))
     await expect(page.locator('[data-testid="hitl-gate"]')).toBeVisible({ timeout: 30_000 })
 
     const sid = await sessionId(page)

@@ -1,9 +1,7 @@
 /**
  * 任务中心 store：列表/分页/筛选 + 手动刷新通道。
  *
- * 形态来源：deepseek-v4-pro `views/TasksView.vue:154`（TS 化；原 Q4 发布冲突异步形态
- * `publishConflict/issues` 一族死字段随 R-94 清除，冲突明细改走双通道落点，见
- * {@link applyPublishOutcome}）。
+ * 形态来源：deepseek-v4-pro `views/TasksView.vue:154`（TS 化）。
  *
  * 刷新口径（手动刷新批，M1 + F2）：任务中心**不再有任何周期自刷**（步1/步2 的
  * 4s 条件 + 30s 兜底两张表、步3 的任务级 SSE 订阅池整体摘除 —— 页面静止时对后端零请求）。
@@ -27,18 +25,14 @@
  */
 
 import { defineStore } from 'pinia'
-import { find, isEmpty, isSafeInteger, isString, size, take, trim } from 'lodash'
-import { ElMessage } from 'element-plus'
+import { find, isSafeInteger, isString, trim } from 'lodash'
 import { ApiError } from '@/api/http'
 import { jobsApi } from '@/api/jobs'
 import { tasksApi } from '@/api/tasks'
 import { ROUTE_NAMES } from '@/router'
 import { ErrorCode, type PageResult } from '@/types/api'
-import { isJobFinal } from '@/types/job'
 import { TaskSteps, type Task, type TaskStatus, type TaskSummary, type TaskType } from '@/types/task'
-import type { Job, ValidationIssue } from '@/types/job'
 import { translate } from '@/composables/useCopy'
-import { watchJob } from '@/utils/job-watch'
 import { userFacingErrorText } from '@/utils/ui-error'
 import { logCaughtError } from '@/utils/log-caught-error'
 import type { RouteLocationRaw } from 'vue-router'
@@ -98,11 +92,6 @@ let loadSeq = 0
 let inFlightLoads = 0
 
 /**
- * 发布跟踪的 360s 墙钟（M4）：独立定时器，**终态到达即清**。非终态到达 ⇒ 提示恰好 1 次 + 收摊。
- */
-export const PUBLISH_WATCH_WALL_CLOCK_MS = 360_000
-
-/**
  * 列表里是否存在**非终态作业**（AR-08 条件②，也是 AR-16「只探测 PENDING/RUNNING」的同族判据）。
  *
  * 只认 `PENDING` / `RUNNING`：终态作业不构成"还有东西要等"的理由 —— 把它也算作在途，
@@ -145,60 +134,7 @@ function isDocumentVisible(): boolean {
   return typeof document === 'undefined' || document.visibilityState === 'visible'
 }
 
-/**
- * 发布跟踪注册表（F4）：key = `taskId:jobId`。AI dispatch（workspace run_job）与向导页发起
- * 的 publish watcher 同键不得双开 —— 第二次调用直接返回在册 dispose。
- */
-const publishWatchers = new Map<string, () => void>()
 const taskDeleteFlights = new Map<string, Promise<boolean>>()
-
-interface PublishWatchHandlers {
-  onConflict?: (summary: string, issues?: ValidationIssue[]) => void
-  onDisposed?: () => void
-  /** 预检失败：注册已清理，调用方可在后续 history 重试。 */
-  onPreflightError?: () => void
-  /** 恢复入口：先读权威快照，只有非终态作业才建立监听。 */
-  requireActive?: boolean
-}
-
-/**
- * 作业跟踪的提示出口。
- *
- * 仓内既有的用户提示机制是 ElMessage（views 层各页均在用）；stores 层只有列表加载失败用的
- * `error` 字段（绑在任务中心的 Alert 渲染位上，文案口径不符），故沿用 ElMessage 而不新建渲染位。
- * 每个出口都只调一次 —— 提示次数必须与跟踪期间的快照次数解耦。
- */
-function notifyJobWatch(message: string): void {
-  ElMessage.warning(message)
-}
-
-/**
- * R-94 范围 B → S6 批1（v7.10 N8）：冲突明细摘要组装。
- *
- * 形态：**首行 = 人话摘要**（`发布作业 #N 校验冲突明细（共 M 处）`），其后逐条编号明细
- * （`N. defCode#rowKey：message`，截断前 5 条）。首行即卡面 reason 红底行的**唯一**文案
- * （「原因：<首行>」）—— 两种形态不同屏重复报同一份明细（N8 判据）。
- * 文本同时是 Ai 保证通道的 message 载荷（回灌模型），故明细本身保留在字符串里。
- *
- * S6 批 2：卡面明细表已改由 `resultView`（结构化 issues → kind=table）承载，
- * 本串只服务**模型侧**与旧段回退；字符串形态**刻意不动**（「reason 是否只留一句」是独立的模型侧决策）。
- */
-function formatPublishConflictSummary(jobId: number | string, issues: ValidationIssue[]): string {
-  const lines = take(issues, 5).map((issue, index) =>
-    `${index + 1}. ${issue.defCode}#${issue.rowKey ?? '-'}：${issue.message}`)
-  const head = size(issues) > 5
-    ? `发布作业 #${jobId} 校验冲突明细（共 ${issues.length} 处，仅列前 5 条）`
-    : `发布作业 #${jobId} 校验冲突明细（共 ${issues.length} 处）`
-  return [head, ...lines].join('\n')
-}
-
-/**
- * 发布跟踪的 jobId 闸：`watchPublishOutcome` 的结局只在 jobId 匹配**当前跟踪**时
- * 生效。并发两条跟踪时后发起者占据闸位 —— 旧作业晚到的结局不得覆盖/清空新作业已落位的冲突态。
- */
-let watchingJobId: string | null = null
-let publishWatchGeneration = 0
-let startedPublishWatchGeneration = 0
 
 /**
  * `ensureTaskType` 的读取失败分类：只有**瞬时**失败值得退避重试。
@@ -215,35 +151,6 @@ function isTransientTaskReadFailure(error: unknown): boolean {
     return true
   }
   return error.status >= 500
-}
-
-function publishWatchCallbacks(
-  jobId: number | string,
-  clearWallClock: () => void,
-  dispose: () => void,
-  applyOutcome: (job: Job) => void
-): { onSnapshot: () => void; onFinal: (job: Job) => void; onError: (error: unknown) => void } {
-  let watchErrorNotified = false
-  return {
-    onSnapshot: () => {
-      watchErrorNotified = false
-    },
-    onFinal: (job) => {
-      clearWallClock()
-      dispose()
-      applyOutcome(job)
-    },
-    onError: (error) => {
-      if (watchErrorNotified) {
-        return
-      }
-      watchErrorNotified = true
-      notifyJobWatch(translate('views.tasks.msg.watchInterrupted', {
-        jobId,
-        message: userFacingErrorText(error, translate('views.tasks.msg.unknownError'))
-      }))
-    }
-  }
 }
 
 export const useTaskStore = defineStore('task', {
@@ -503,147 +410,6 @@ export const useTaskStore = defineStore('task', {
         }
         return { handled: false, message: userFacingErrorText(error, translate('views.tasks.msg.cancelFailed')) }
       }
-    },
-
-    /**
-     * 一键恢复向导：按任务类型与当前步骤跳到对应向导页。
-     *
-     * 前端**禁止**把发布当成同步请求判错：POST /api/tasks/{id}/jobs 恒 201，
-     * 冲突只能从作业终态 + issues 文案读出。
-     *
-     * 出口语义（调用点是 stores/workspace.ts 的 `void` 调用，不接 rejection）：
-     * - **取消链路 = dispose 形态（唯一机制）**：调用方持有返回的 dispose，
-     *   轮次收尾/新一轮发起时调用即静默收摊（不弹提示）；不上抛（上抛即 unhandled rejection）；
-     * - 360s 墙钟（独立定时器，终态到达即清）→ 非终态到达：提示恰好 1 次 + 收摊；
-     * - 失败/成功终态 → onFinal 内收口（R-94 范围 B 双通道：ElMessage 瞬时提示 +
-     *   onConflict 明细摘要回灌，见 {@link applyPublishOutcome}）。
-     *
-     * @param handlers.onConflict 冲突明细摘要的出口回调（AI 保证通道缝点，run_job 分支注入）。
-     *   第二个参数是**结构化 issues**（S6 批 2）：调用方据此构造 `resultView` 表格，
-     *   不必再回头反解摘要字符串（设计稿 §5.3「拆的是消费者，不是字符串」）。
-     * @returns dispose —— 调用方持有；组件卸载/轮次收尾调用。
-     */
-    watchPublishOutcome(
-      taskId: number | string,
-      jobId: number | string,
-      handlers: PublishWatchHandlers = {}
-    ): () => void {
-      if (!jobId) {
-        return () => {}
-      }
-      const key = `${taskId}:${jobId}`
-      const existing = publishWatchers.get(key)
-      if (existing) {
-        return existing // F4 注册表归属单一：同 taskId+jobId 不得双开
-      }
-      const generation = ++publishWatchGeneration
-      let wallClockTimer: ReturnType<typeof setTimeout> | null = null
-      const clearWallClock = (): void => {
-        if (wallClockTimer !== null) {
-          clearTimeout(wallClockTimer)
-          wallClockTimer = null
-        }
-      }
-      let disposeWatched: (() => void) | null = null
-      let disposed = false
-      const dispose = (): void => {
-        if (disposed) {
-          return
-        }
-        disposed = true
-        clearWallClock()
-        if (publishWatchers.get(key) === dispose) {
-          publishWatchers.delete(key)
-        }
-        disposeWatched?.()
-        disposeWatched = null
-        handlers.onDisposed?.()
-      }
-      const start = (): void => {
-        if (disposed) {
-          return
-        }
-        if (generation < startedPublishWatchGeneration) {
-          dispose()
-          return
-        }
-        startedPublishWatchGeneration = generation
-        watchingJobId = String(jobId) // F4：占据闸位 —— 只认最后发起的跟踪
-        disposeWatched = watchJob({
-          taskId,
-          jobId,
-          ...publishWatchCallbacks(jobId, clearWallClock, dispose, (job) => {
-            void this.applyPublishOutcome(jobId, job, handlers)
-          })
-        })
-        // 360s 墙钟：与 watchJob 内部定时器独立；非终态到达 ⇒ 单次提示 + 收摊
-        wallClockTimer = setTimeout(() => {
-          wallClockTimer = null
-          notifyJobWatch(translate('views.tasks.msg.watchTimeout', { jobId }))
-          dispose()
-        }, PUBLISH_WATCH_WALL_CLOCK_MS)
-      }
-      publishWatchers.set(key, dispose)
-      if (handlers.requireActive === true) {
-        void jobsApi.getJob(jobId).then((job) => {
-          if (isJobFinal(job.status)) {
-            dispose()
-            return
-          }
-          start()
-        }).catch((error: unknown) => {
-          if (disposed) {
-            return
-          }
-          dispose()
-          handlers.onPreflightError?.()
-          notifyJobWatch(translate('views.tasks.msg.watchInterrupted', {
-            jobId,
-            message: userFacingErrorText(error, translate('views.tasks.msg.unknownError'))
-          }))
-        })
-      } else {
-        start()
-      }
-      return dispose
-    },
-
-    /**
-     * 发布终态收口（onFinal 内调用，R-94 范围 B）：F4 jobId 闸 → 非 FAILED 直接收；
-     * FAILED 时拉 issues 组明细摘要，双通道落点（不复活 store 字段、不建视图渲染位）：
-     * ① `handlers.onConflict`（AI 保证通道 —— run_job 分支注入，明细摘要经 UiEventResult
-     *   同形通道回灌模型 + 面板回执位）；② `notifyJobWatch` ElMessage 瞬时提示。提示只做一次。
-     */
-    async applyPublishOutcome(
-      jobId: number | string,
-      job: Job,
-      handlers: PublishWatchHandlers = {}
-    ): Promise<void> {
-      if (watchingJobId !== String(jobId)) {
-        // F4：旧作业晚到终态 —— 闸位已被更新的跟踪占据，不覆盖/清空新冲突
-        return
-      }
-      if (job.status !== 'FAILED') {
-        return
-      }
-      let issues: ValidationIssue[] | null = null
-      try {
-        const result = await jobsApi.getIssues(jobId, 0, 50)
-        issues = result.content ?? []
-      } catch (error) {
-          logCaughtError(error, 'stores/task.ts:571')
-        issues = null // 明细拉取失败：提示纪律不变（F5），明细通道降级为无清单形态
-      }
-      if (issues === null) {
-        notifyJobWatch(translate('views.tasks.msg.issuesLoadFailed', { jobId }))
-        handlers.onConflict?.(`发布作业 #${jobId} 失败（发布冲突），校验问题明细拉取失败`)
-        return
-      }
-      // 冲突项 = ERROR 级（沿袭原 publishConflict.issueKeys 口径）；无 ERROR 条目时降级用全量清单
-      const conflictIssues = issues.filter((issue) => issue.severity === 'ERROR')
-      const counted = !isEmpty(conflictIssues) ? conflictIssues : issues
-      notifyJobWatch(translate('views.tasks.msg.conflictSummary', { count: counted.length }))
-      handlers.onConflict?.(formatPublishConflictSummary(jobId, counted), counted)
     },
 
     /**

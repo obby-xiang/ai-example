@@ -71,7 +71,6 @@ import {formatUiReceipt, sanitizeUiCode} from '@/utils/ui-receipt'
 import {logCaughtError} from '@/utils/log-caught-error'
 import {toTaskIdText} from '@/utils/task-id'
 import type {TaskType} from '@/types/task'
-import type {WorkspaceSnapshot} from '@/types/workspace'
 
 /** 前端工具执行上下文（args 已解析为对象）。 */
 export interface FrontendToolCall {
@@ -783,9 +782,8 @@ async function dispatchFrontendToolInner(
         return await runRestoreTask(call.args, lifetime)
     }
     // 路由 2：工作区动作表（补丁②：导航 + 蓝本别名）
-    const action = findWorkspaceAction(call.name)
-    if (action) {
-        return await runWorkspaceAction(action, call.args, lifetime)
+    if (findWorkspaceAction(call.name)) {
+        return await runNavigateTo(call.args, lifetime)
     }
     // 路由 3：ui_event 同名动作（AI 经契约层驱动工作区：导航/刷新/触发下载）
     if (isUiEventType(call.name)) {
@@ -805,27 +803,12 @@ async function dispatchFrontendToolInner(
 
 // ── 路由 2：工作区动作表（补丁②） ────────────────────────────────────────────────
 
-/**
- * 一个工作区动作的描述。
- *
- * `allowPages` / `allowSteps` 是**第三道防线**（三级兜底的 unavailable 分支）：
- * 当前上下文不在允许集合内时，返回明确说明而不是硬做。
- */
+/** 工作区动作描述（当前唯一动作 navigate_to，执行体为 {@link runNavigateTo}）。 */
 interface WorkspaceAction {
     /** 工具名（帧里来的名字，与蓝本 / 后端口径对齐） */
     name: string
     /** 中文动作名（回灌文案用） */
     displayName: string
-    /** 允许的页面 id（workspace.pageId） */
-    allowPages: readonly WorkspacePageId[]
-    /** 允许的步骤 key（空数组=不限；与后端 @ToolScope 的 step 口径一致） */
-    allowSteps: readonly string[]
-    /** 需要绑定任务（导出/导入向导） */
-    needsTask?: boolean
-    /** 页面能力 handler 名（按优先级；页面挂载时才存在） */
-    handlerNames: readonly string[]
-    /** 无 handler 时的契约层后备动作（与用户点击同一套 action） */
-    toUiEvent?: (args: Record<string, unknown>) => UiEvent | null
 }
 
 /**
@@ -1207,17 +1190,13 @@ async function runNavigateTo(args: Record<string, unknown>, lifetime: UiEventLif
  * 选择经 GF 卡提交，人工 `nextStep`/`goStep`/`selectDefs` 保留。
  * 这些动作经「前端工具帧」或「契约层」触发；导出筛选值只在统一启动弹窗中编辑。
  *
- * `navigate_to` 只保留展示名与页面白名单（回灌文案、`toolDisplayName` 用）：
- * 它的执行体是 {@link runNavigateTo}（要先查权威任务类型再等页面就绪，
- * 与"本页动作"不是同一条链）。
+ * `navigate_to` 只保留名称与展示名（路由命中与 `toolDisplayName` 用）：
+ * 它的执行体是 {@link runNavigateTo}（要先查权威任务类型再等页面就绪）。
  */
 export const WORKSPACE_ACTIONS: readonly WorkspaceAction[] = [
     {
         name: 'navigate_to',
-        displayName: '页面导航',
-        allowPages: ['tasks', 'export', 'import', 'definitions', 'data', 'settings_ai'],
-        allowSteps: [],
-        handlerNames: []
+        displayName: '页面导航'
     }
 ] as const
 
@@ -1270,86 +1249,6 @@ const UI_EVENT_REQUIRED_ARGS: Readonly<Record<string, string>> = {
 /** 缺参提示（RC-3）：命中表即指名道姓，未登记的动作给一句可行动的兜底（无 JSON）。 */
 function missingArgsHint(name: string, table: Readonly<Record<string, string>>): string {
     return table[name] ?? '缺少必要字段，请核对工具参数后重试'
-}
-
-/** 步骤不符提示。 */
-function stepMismatchHint(_name: string): string {
-    return '请先推进到可用步骤。'
-}
-
-/** 动作执行：可用性（unavailable）→ 页面 handler（available）→ 契约层（available/degraded）。 */
-function workspaceActionGate(action: WorkspaceAction, context: WorkspaceSnapshot): FrontendToolExecution | null {
-    if (!action.allowPages.includes(context.pageId)) {
-        return makeExecution({
-            outcome: 'failed',
-            availability: 'unavailable',
-            result: `当前页面为${context.pageId}，${action.displayName}只支持：${action.allowPages.join('、')}。请先导航到目标页面再执行。`
-        })
-    }
-    if (!isEmpty(action.allowSteps) && !action.allowSteps.includes(context.step ?? '')) {
-        return makeExecution({
-            outcome: 'failed',
-            availability: 'unavailable',
-            result: `当前步骤为${context.step ?? '未进入向导'}，${action.displayName}只支持：${action.allowSteps.join('、')}。${stepMismatchHint(action.name)}`
-        })
-    }
-    if (action.needsTask && context.taskId === null) {
-        return makeExecution({
-            outcome: 'failed',
-            availability: 'unavailable',
-            result: `${action.displayName}需要绑定任务：当前没有进行中的任务，请先在任务中心创建或打开一条任务。`
-        })
-    }
-    return null
-}
-
-async function runWorkspaceAction(
-    action: WorkspaceAction,
-    args: Record<string, unknown>,
-    lifetime: UiEventLifetime
-): Promise<FrontendToolExecution> {
-    // 工作区动作表当前仅 navigate_to：直接走导航执行体（类型/就绪判据都在那里）。
-    if (action.name === 'navigate_to') {
-        return await runNavigateTo(args, lifetime)
-    }
-    const workspace = useWorkspaceStore()
-    const gate = workspaceActionGate(action, workspace.snapshot())
-    if (gate) {
-        return gate
-    }
-    for (const handlerName of action.handlerNames) {
-        const handler = getPageHandler(handlerName)
-        if (handler) {
-            const execution = await runPageHandler(
-                handlerName,
-                handler,
-                args,
-                action.displayName,
-                lifetime
-            )
-            return execution
-        }
-    }
-
-    const event = action.toUiEvent?.(args) ?? null
-    if (!event) {
-        return makeExecution({
-            outcome: 'failed',
-            availability: 'unavailable',
-            result: `${action.displayName}的参数不完整：${missingArgsHint(action.name, WORKSPACE_ACTION_REQUIRED_ARGS)}`
-        })
-    }
-    const outcome = await dispatchUiEvent(event, lifetime)
-    if (outcome.handled) {
-        return makeExecution({outcome: 'ok', availability: 'available', result: outcome.message})
-    }
-    // 契约层拒绝（缺任务/缺 handler）→ degraded：给出可行动说明，不静默
-    return makeExecution({
-        outcome: 'failed',
-        availability: 'degraded',
-        result: `${action.displayName}未完成（${outcome.message}）。请提示用户在界面上手动完成该动作。`,
-        userTextCode: outcome.userTextCode ?? 'MANUAL_ACTION'
-    })
 }
 
 /** 路由 1：登记在册的前端工具（参数校验 + scope 校验 + 执行器）。 */

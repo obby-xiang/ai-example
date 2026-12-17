@@ -21,8 +21,6 @@ import { installIdentityFixture } from './ai-identity-fixture'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { SseChunkParser, parseSseFrame } from '@/api/sse'
 import { applyFrameToParts } from '@/utils/parts'
-import { aiSnapshot } from '@/utils/ai-dom-tools'
-import { enterImportPage, makeRoot, registerRegion, resetAiTestState } from './ai-fixtures'
 
 const api = vi.hoisted(() => ({
   health: vi.fn(),
@@ -97,39 +95,6 @@ describe('C6-03 草稿长度：按住 Enter 也发不出去，草稿一字不丢
     expect(wrapper.find('[data-testid="composer-count"]').classes()).toContain('text-[#c0392b]')
     wrapper.unmount()
   }, 20_000)
-})
-
-describe('C6-04 快照 2000 字符闸：字符裁行时尾行恒在（模型据此知道"没看全"）', () => {
-  it('40 行超长控件行 + text=true ⇒ 整段 ≤2000、按「行」标记字符裁、尾行逐字可读且不被裁掉', () => {
-    resetAiTestState()
-    enterImportPage()
-    const rows = Array.from({ length: 40 }, (_, i) => {
-      const ref = `import.upload.${'x'.repeat(60)}${i}`
-      return `<button data-ai-ref="${ref}">很长的按钮标题第${i}个用于撑爆预算</button>`
-    }).join('')
-    const root = makeRoot(rows)
-    registerRegion(root)
-    // 区域内的补充文案：控件行优先，文本段只能吃剩下的余量（预算不足时整段让位/省略）
-    root.appendChild(document.createElement('p')).textContent = '区域内的补充说明文案'
-
-    const out = aiSnapshot({ text: true, limit: 40 })
-
-    expect(out.outcome).toBe('ok')
-    expect(out.result.length).toBeLessThanOrEqual(2000)
-    const lines = out.result.split('\n')
-    // 尾行是硬要求：未截断也要回「共 N（本次回 M；上限…）」；字符裁不得把它裁掉
-    const footer = lines.find((line) => line.startsWith('共 40 个元素'))
-    expect(footer).toMatch(/^共 40 个元素（本次回 \d+ 个；上限 40 行 \/ 2000 字符）$/)
-    // 字符裁的行数与标记口径（rows 标记说「个」，chars 标记说「行」）
-    expect(out.result).toContain('…[已截断：原 40 行')
-    const elementLines = lines.filter((line) => line.startsWith('['))
-    expect(elementLines.length).toBeLessThan(40)
-    expect(elementLines.every((line) => line.length <= 120)).toBe(true)
-    // 文本段若在场，只能追加在尾行之后（控件行优先），且整段仍在同一 2000 预算内
-    if (out.result.includes('区域文本（只读')) {
-      expect(out.result.indexOf('区域文本（只读')).toBeGreaterThan(out.result.indexOf(footer!))
-    }
-  })
 })
 
 describe('C6-05 单帧 64KB：贴边帧整帧到达，多字节字符不被切碎', () => {

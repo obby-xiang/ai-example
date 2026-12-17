@@ -14,27 +14,12 @@ const toolCases = new Map([
     tool: 'navigate_to',
     fixture: 'none',
     prompt: 'tool=navigate_to&args={"page":"tasks"}'
-  }],
-  ['tool-select-definitions', {
-    tool: 'select_definitions',
-    fixture: 'select-defs',
-    prompt: 'tool=select_definitions&args={"defCodes":["CURRENCY"]}'
-  }],
-  ['tool-confirm-step', {
-    tool: 'confirm_step',
-    fixture: 'confirm-step',
-    prompt: 'tool=confirm_step&args={"step":"QUERY_COND"}'
-  }],
-  ['tool-set-condition', {
-    tool: 'set_condition',
-    fixture: 'set-condition',
-    prompt: 'tool=set_condition&args={"defCode":"CURRENCY","conditions":{"fields":[{"fieldCode":"code","operator":"EQ","value":"CNY"}]}}'
   }]
 ])
-const scenarios = new Set([...toolCases.keys(), 'tool-skipped', 'ordinary-skipped', 'form-mixed-copy', 'recovery-success', 'recovery-final-failure',
+const scenarios = new Set([...toolCases.keys(), 'tool-skipped', 'form-mixed-copy', 'recovery-success', 'recovery-final-failure',
   'recovery-hitl-gate', 'recovery-stream-refresh', 'recovery-mixed-messages', 'recovery-context-usage',
   'recovery-stream-history-race', 'recovery-pending-integrity', 'recovery-cross-run-order', 'recovery-form-queue',
-  'correction-prefix', 'correction-prefix-preflight', 'recovery-history-generation', 'recovery-stopped', 'content-matrix', 'recovery-timing-proxy', 'sheet-preview'])
+  'correction-prefix', 'correction-prefix-preflight', 'recovery-history-generation', 'recovery-stopped', 'content-matrix', 'recovery-timing-proxy'])
 const recoverySurfaceSelector = [
   '[data-testid="alert-history-error"]',
   '[data-testid="alert-recovery-gap"]',
@@ -56,13 +41,9 @@ const HISTORY_REQUEST_LIMIT = 512
 const CDP_ERROR_LIMIT = 64
 const NETWORK_REQUEST_LIMIT = 4096
 const EVIDENCE_TAIL_LIMIT = 16
-const FRONTEND_TOOL_NAMES = new Set(['navigate_to', 'select_definitions', 'confirm_step', 'set_condition', 'generative_form'])
-const HOST_FORM_SCENARIOS = new Set(['tool-select-definitions', 'tool-confirm-step'])
+const FRONTEND_TOOL_NAMES = new Set(['download_export_files', 'navigate_to', 'generative_form'])
 const EXPECTED_FRONTEND_RESULT_COUNTS = new Map([
-  ['tool-navigate', 1],
-  ['tool-select-definitions', 4],
-  ['tool-confirm-step', 3],
-  ['tool-set-condition', 1]
+  ['tool-navigate', 1]
 ])
 
 class ScenarioNotRun extends Error {
@@ -1088,9 +1069,6 @@ const browserObservationSource = String.raw`
           gate: operation('[data-testid="gate-actions"] button'),
           form: operation('[data-testid="gf-submit"],[data-testid="gf-cancel"],[data-testid="gf-queue-cancel"]'),
           upload: operation('[data-testid="upload-handoff-choose"],[data-testid="upload-handoff-cancel"]'),
-          sheetWrite: operation('[data-testid="sheet-preview-apply"],[data-testid="sheet-preview-cancel"],[data-testid="sheet-preview-abandon"],[data-testid="sheet-preview-ack-box"]'),
-          previewLevel: operation('[data-testid^="sheet-preview-level-"]'),
-          previewPagination: operation('[data-testid="sheet-preview-full"] button'),
           composer: operation('[data-testid="composer-input"]'),
           waitingCount: [...document.querySelectorAll('[data-testid="park-waiting"]')].filter(visible).length,
           workingCount: [...document.querySelectorAll('[data-testid="loading-breath"]')].filter(visible).length,
@@ -2260,9 +2238,6 @@ async function recoveryView(browser) {
       gate: operation('[data-testid="gate-actions"] button'),
       form: operation('[data-testid="gf-submit"],[data-testid="gf-cancel"],[data-testid="gf-queue-cancel"]'),
       upload: operation('[data-testid="upload-handoff-choose"],[data-testid="upload-handoff-cancel"]'),
-      sheetWrite: operation('[data-testid="sheet-preview-apply"],[data-testid="sheet-preview-cancel"],[data-testid="sheet-preview-abandon"],[data-testid="sheet-preview-ack-box"]'),
-      previewLevel: operation('[data-testid^="sheet-preview-level-"]'),
-      previewPagination: operation('[data-testid="sheet-preview-full"] button'),
       composer: operation('[data-testid="composer-input"]'),
       waitingCount: [...document.querySelectorAll('[data-testid="park-waiting"]')].filter(visible).length,
       workingCount: [...document.querySelectorAll('[data-testid="loading-breath"]')].filter(visible).length,
@@ -2318,18 +2293,8 @@ function visibleToolSummary(snapshot, toolCallId, locale) {
     case 'navigate_to':
       if (args?.page !== 'tasks') throw new AssertionFailure('VISIBLE_TOOL_SUMMARY_UNAVAILABLE')
       return zh ? '跳转页面（任务中心）' : 'Navigate (Task Center)'
-    case 'select_definitions': {
-      const codes = args?.codes ?? args?.defCodes
-      if (!Array.isArray(codes) || codes.length === 0) throw new AssertionFailure('VISIBLE_TOOL_SUMMARY_UNAVAILABLE')
-      return zh ? `选择配置项（${codes.length} 项）` : `Select definitions (${codes.length})`
-    }
-    case 'confirm_step':
-      if (args?.step !== 'QUERY_COND') throw new AssertionFailure('VISIBLE_TOOL_SUMMARY_UNAVAILABLE')
-      return zh ? '确认步骤 查询配置' : 'Confirm step Query conditions'
-    case 'set_condition':
-      return zh ? '设置查询条件' : 'Set query conditions'
     case 'create_task':
-      if (args?.type !== 'EXPORT' || (typeof args.title === 'string' && args.title.trim() !== '')) {
+      if (!args || args.type !== undefined || !Array.isArray(args.defCodes) || !isRecord(args.conditions)) {
         throw new AssertionFailure('VISIBLE_TOOL_SUMMARY_UNAVAILABLE')
       }
       return zh ? '创建导出配置任务' : 'Create Export task'
@@ -2347,47 +2312,16 @@ function visibleToolSummary(snapshot, toolCallId, locale) {
   }
 }
 
-async function prepareFixture(context) {
-  const {config, api} = context
-  const selected = toolCases.get(config.scenario)
-  if (!selected || selected.fixture === 'none') return
-  const task = await api.createTask(`verification-${config.scenario}-${randomUUID()}`)
-  context.fixtureTaskId = Number(task.id)
-  if (!Number.isSafeInteger(context.fixtureTaskId) || context.fixtureTaskId <= 0) throw new Error('fixture task id invalid')
-  if (selected.fixture === 'confirm-step' || selected.fixture === 'set-condition') {
-    await api.selectDefs(context.fixtureTaskId)
-  }
-  if (selected.fixture === 'set-condition') await api.goToStep(context.fixtureTaskId, 'QUERY_COND')
-  const url = new URL(config.appUrl)
-  url.pathname = '/export'
-  url.search = `?taskId=${context.fixtureTaskId}`
-  await context.browser.send('Page.navigate', {url: url.toString()})
-  const expectedStep = selected.fixture === 'set-condition' ? 'QUERY_COND' : 'SELECT_DEFS'
-  await context.browser.waitFor(`(() => {
-    const pinia = document.getElementById('app').__vue_app__.config.globalProperties.$pinia
-    const workspace = pinia._s.get('workspace')
-    const ai = pinia._s.get('ai')
-    return workspace.taskId === ${context.fixtureTaskId} && workspace.step === '${expectedStep}' && ai.historyLoaded
-  })()`, 'public export fixture page readiness')
-  await context.browser.waitFor(`(async () => {
-    const {getPageHandler} = await import('/src/stores/workspace.ts')
-    return getPageHandler('export.taskDetailReady')?.({}) === true
-  })()`, 'EXPORT_TASK_DETAIL_NOT_READY', context.config.timeoutMs, true)
-}
-
 function promptFor(context) {
   const nonce = randomUUID()
   if (toolCases.has(context.config.scenario)) return `${toolCases.get(context.config.scenario).prompt} verification=${nonce}`
   if (context.config.scenario === 'tool-skipped') {
     // C-144 的专门契约依赖 multi-card=2（第二笔 SKIPPED/CREATE_TASK_TURN_LIMIT）。
-    return `tool=create_task&args={"type":"EXPORT","conditions":{},"openWizard":false} multi-card=2 host-def-select verification=${nonce}`
+    return `tool=create_task&args={"title":"verification-tool-skipped","defCodes":["CURRENCY"],"conditions":{},"openWizard":false} multi-card=2 verification=${nonce}`
   }
   if (context.config.scenario === 'recovery-hitl-gate') {
     // C-154 要求单笔 create_task 真实批准 + 宿主续接，不使用 multi-card。
-    return `tool=create_task&args={"type":"EXPORT","conditions":{},"openWizard":false} host-def-select verification=${nonce}`
-  }
-  if (context.config.scenario === 'ordinary-skipped') {
-    return `tool-seq=start_export,list_tasks&seq-args={"taskId":${context.fixtureTaskId}} verification=${nonce}`
+    return `tool=create_task&args={"title":"verification-recovery-hitl-gate","defCodes":["CURRENCY"],"conditions":{},"openWizard":false} verification=${nonce}`
   }
   if (context.config.scenario === 'form-mixed-copy') return `timeline-nonprefix verification=${nonce}`
   if (context.config.scenario === 'recovery-stream-refresh') return `turn-text stall-frames=250 verification=${nonce}`
@@ -2409,53 +2343,6 @@ async function waitForSucceededTool(context, toolName) {
   return snapshot.toolCallId
 }
 
-async function driveHostFormsToTerminal(context, toolCallId) {
-  const {browser, config, checks} = context
-  const submitted = []
-  for (let attempt = 0; attempt < 4; attempt += 1) {
-    const state = await browser.waitFor(`(() => {
-      const ai = document.getElementById('app').__vue_app__.config.globalProperties.$pinia._s.get('ai')
-      const host = ai.messages.find((message) => message.parts.some((part) => part.toolCallId === '${toolCallId}'))
-      const active = ai.activeForm
-      if (active?.toolCallId && ai.messages.some((message) => message.parts.some((part) => part.toolCallId === active.toolCallId
-        && part.name === 'generative_form' && part.requiresAction === true))) {
-        const fields = Array.isArray(active.form?.fields) ? active.form.fields.map((field) => ({
-          key: field.key, type: field.type, required: field.required === true
-        })) : []
-        return {form: {toolCallId: active.toolCallId, fields}}
-      }
-      if (ai.loading === false && !active && ai.queuedForms.length === 0 && host?.done === true) return {terminal: true}
-      return null
-    })()`, 'HOST_CONTINUATION_TERMINAL_NOT_REACHED')
-    if (state.terminal) {
-      // 这三个场景的宿主续接都要求先选配置项、再提交空白条件，二者各恰一次。
-      const hostChainScenarios = new Set(['tool-select-definitions', 'tool-confirm-step', 'tool-skipped', 'recovery-hitl-gate', 'recovery-mixed-messages'])
-      const expectedForms = hostChainScenarios.has(config.scenario) ? 1 : 0
-      const definitions = submitted.filter((entry) => entry.purpose === 'SELECT_DEFINITIONS').length
-      const conditions = submitted.filter((entry) => entry.purpose === 'SET_CONDITIONS').length
-      checks.require('live.host-form.terminal-count', definitions === expectedForms && conditions === expectedForms,
-        `exactly ${expectedForms} host definition form(s) and ${expectedForms} host condition form(s) submitted before terminal`, submitted)
-      return
-    }
-    const form = state.form
-    const expectedFormId = `host-cond-form-${context.runId}-${context.fixtureTaskId}`
-    checks.require('live.host-form.expected-purpose', HOST_FORM_SCENARIOS.has(config.scenario)
-      && form.toolCallId === expectedFormId && form.fields.length === 1
-      && form.fields[0].key === 'conditions' && form.fields[0].type === 'text' && form.fields[0].required === false,
-    'only the deterministic blank host condition form is driven for select_definitions/confirm_step', {expectedFormId, form})
-    await browser.waitFor(`document.querySelector('[data-testid="gf-field-${form.toolCallId}-conditions"]')?.value === ''`,
-      'HOST_CONDITION_BLANK_FIELD_NOT_READY')
-    await browser.click(`[data-testid="gf-form-${form.toolCallId}"] [data-testid="gf-submit"]`)
-    submitted.push(form.toolCallId)
-    await browser.waitFor(`(() => {
-      const ai = document.getElementById('app').__vue_app__.config.globalProperties.$pinia._s.get('ai')
-      const part = ai.messages.flatMap((message) => message.parts).find((candidate) => candidate.toolCallId === '${form.toolCallId}')
-      return part?.requiresAction === false && ai.activeForm?.toolCallId !== '${form.toolCallId}'
-    })()`, 'HOST_CONDITION_SUBMISSION_NOT_ACCEPTED')
-  }
-  throw new AssertionFailure('HOST_FORM_DRIVE_LIMIT_EXCEEDED')
-}
-
 async function driveSkippedHostContinuation(context) {
   const {browser, checks} = context
   const submitted = []
@@ -2464,26 +2351,23 @@ async function driveSkippedHostContinuation(context) {
       const pinia = document.getElementById('app').__vue_app__.config.globalProperties.$pinia
       const ai = pinia._s.get('ai')
       const workspace = pinia._s.get('workspace')
+      const currentRunId = '${context.runId ?? ''}' || ai.activeRunId || null
       const active = ai.activeForm
       if (active?.toolCallId && ai.messages.some((message) => message.parts.some((part) => part.toolCallId === active.toolCallId
         && part.name === 'generative_form' && part.requiresAction === true))) {
         const fields = Array.isArray(active.form?.fields) ? active.form.fields.map((field) => ({
           key: field.key, type: field.type, required: field.required === true
         })) : []
-        return {form: {toolCallId: active.toolCallId, taskId: workspace.taskId, fields}}
+        return {form: {toolCallId: active.toolCallId, taskId: workspace.taskId, fields}, runId: currentRunId}
       }
       const startPending = ai.messages.flatMap((message) => message.parts).some((part) => part.kind === 'tool'
         && part.name === 'start_export' && part.status === 'pending' && part.requiresAction === true)
       if (startPending) return {startPending: true}
       const createParts = ai.messages.flatMap((message) => message.parts).filter((part) => part.kind === 'tool' && part.name === 'create_task')
       const terminal = ['succeeded', 'rejected', 'blocked', 'expired', 'cancelled', 'unknown', 'failed', 'skipped']
-      const currentRunId = '${context.runId ?? ''}' || ai.activeRunId || null
-      const lastSubmitted = '${context.lastSubmittedFormToolCallId ?? ''}'
       const host = ai.messages.find((message) => message.role === 'assistant'
         && message.parts.some((part) => part.kind === 'tool' && part.name === 'create_task'))
       const hostRunMatches = !currentRunId || (host && host.runId === currentRunId)
-      const assistants = ai.messages.filter((message) => message.role === 'assistant')
-      const latest = assistants[assistants.length - 1] ?? null
       if (ai.loading === false && !active && ai.queuedForms.length === 0 && createParts.length > 0
         && createParts.every((part) => terminal.includes(part.status) && part.requiresAction === false)
         && host && host.done === true && hostRunMatches) return {terminal: true}
@@ -2491,50 +2375,42 @@ async function driveSkippedHostContinuation(context) {
     })()`, 'SKIPPED_HOST_CONTINUATION_NOT_READY')
     if (state.terminal || state.startPending) {
       if (state.startPending) {
-        checks.require('live.host-forms.before-start-confirmation', submitted.filter((form) => form.purpose === 'SELECT_DEFINITIONS').length === 1
-          && submitted.filter((form) => form.purpose === 'SET_CONDITIONS').length === 1,
-        'the full host chain submits one CURRENCY selection and one blank condition before start_export waits unapproved', submitted)
+        checks.require('live.host-forms.before-start-confirmation',
+          submitted.length === 1 && submitted[0].purpose === 'SELECT_DEFINITIONS',
+          'exactly one host definition selection is submitted before ExportStartForm produces start_export confirmation', submitted)
       }
       await context.evidence.json('host-form-submissions.json', {startPending: state.startPending === true, submitted})
       return
     }
     const form = state.form
-    // 条件表单 id 形如 host-cond-form-<runId(UUID)>-<taskId>；本轮 runId 在宿主续接前尚未采集，
-    // 故按 id 形状 + 任务号判定，不依赖 context.runId（其值由驱动后的 activeRunId 回填）。
-    const conditionFormId = new RegExp(`^host-cond-form-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-${form.taskId}$`)
-    const purpose = form.toolCallId === `host-def-form-${form.taskId}` ? 'SELECT_DEFINITIONS'
-      : conditionFormId.test(form.toolCallId) ? 'SET_CONDITIONS' : null
-    checks.require('live.host-form.supported-purpose', purpose !== null, 'only deterministic host definition/condition forms are driven', form)
-    if (purpose === 'SELECT_DEFINITIONS') {
-      checks.require('live.host-form.definition-field', form.fields.length === 1 && form.fields[0].key === 'defCodes'
-        && form.fields[0].type === 'multi_select' && form.fields[0].required === true, 'required flat defCodes multi_select', form)
-      const option = `[data-testid="gf-field-${form.toolCallId}-defCodes-CURRENCY"]`
-      await browser.waitFor(`document.querySelector('${option}')?.disabled === false`, 'HOST_DEFINITION_CURRENCY_NOT_READY')
-      if (await browser.evaluate(`document.querySelector('${option}').checked === false`, false)) await browser.click(option)
-      await browser.waitFor(`document.querySelector('${option}')?.checked === true`, 'HOST_DEFINITION_CURRENCY_NOT_SELECTED')
-    } else {
-      checks.require('live.host-form.condition-field', form.fields.length === 1 && form.fields[0].key === 'conditions'
-        && form.fields[0].type === 'text' && form.fields[0].required === false, 'optional blank conditions text field', form)
-      await browser.waitFor(`document.querySelector('[data-testid="gf-field-${form.toolCallId}-conditions"]')?.value === ''`,
-        'HOST_CONDITION_BLANK_FIELD_NOT_READY')
-    }
+    const definitionFormId = new RegExp(`^host-def-form-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})-${form.taskId}$`)
+    const matched = definitionFormId.exec(form.toolCallId)
+    const formRunId = matched ? matched[1] : null
+    checks.require('live.host-form.supported-purpose',
+      formRunId !== null && (state.runId === null || formRunId === state.runId),
+      'only host-def-form-<runId>-<taskId> for the active run is driven', {runId: state.runId, form})
+    checks.require('live.host-form.definition-field', form.fields.length === 1 && form.fields[0].key === 'defCodes'
+      && form.fields[0].type === 'multi_select' && form.fields[0].required === true, 'required flat defCodes multi_select', form)
+    const option = `[data-testid="gf-field-${form.toolCallId}-defCodes-CURRENCY"]`
+    await browser.waitFor(`document.querySelector('${option}')?.disabled === false`, 'HOST_DEFINITION_CURRENCY_NOT_READY')
+    if (await browser.evaluate(`document.querySelector('${option}').checked === false`, false)) await browser.click(option)
+    await browser.waitFor(`document.querySelector('${option}')?.checked === true`, 'HOST_DEFINITION_CURRENCY_NOT_SELECTED')
     await browser.click(`[data-testid="gf-form-${form.toolCallId}"] [data-testid="gf-submit"]`)
-    submitted.push({toolCallId: form.toolCallId, purpose})
+    submitted.push({toolCallId: form.toolCallId, purpose: 'SELECT_DEFINITIONS'})
     context.lastSubmittedFormToolCallId = form.toolCallId
     await browser.waitFor(`(() => {
       const ai = document.getElementById('app').__vue_app__.config.globalProperties.$pinia._s.get('ai')
       const part = ai.messages.flatMap((message) => message.parts).find((candidate) => candidate.toolCallId === '${form.toolCallId}')
       return part?.requiresAction === false && ai.activeForm?.toolCallId !== '${form.toolCallId}'
     })()`, 'SKIPPED_HOST_FORM_SUBMISSION_NOT_ACCEPTED')
-    // 提交后必须观察到续接轮真的开始（loading=true、新的宿主表单或 start_export 待决），
-    // 否则两段宿主表单之间的空档会被 terminal 分支误判为整轮结束。
+    // 提交后必须观察到续接轮真的开始（loading=true 或 ExportStartForm 的 start_export 待决），
+    // 否则提交与确认之间的空档会被 terminal 分支误判为整轮结束。
     try {
       await browser.waitFor(`(() => {
         const ai = document.getElementById('app').__vue_app__.config.globalProperties.$pinia._s.get('ai')
         const startPending = ai.messages.flatMap((message) => message.parts).some((part) => part.kind === 'tool'
           && part.name === 'start_export' && part.status === 'pending' && part.requiresAction === true)
-        const nextForm = ai.activeForm?.toolCallId && ai.activeForm.toolCallId !== '${form.toolCallId}'
-        return ai.loading === true || startPending || !!nextForm || ai.queuedForms.length > 0
+        return ai.loading === true || startPending
       })()`, 'HOST_CONTINUATION_NOT_STARTED', 10_000)
     } catch (error) {
       if (!(error instanceof AssertionFailure)) throw error
@@ -2616,87 +2492,12 @@ async function savePhase(context, phase, snapshot, historyEvidence, business) {
   await context.evidence.screenshot(`dom-${phase}.png`, screenshot.data)
 }
 
-function unrelatedBusinessFingerprint(snapshot, fixtureTaskId) {
-  return sha256(snapshot.allTasks.filter((task) => task.id !== fixtureTaskId))
-}
-
-function assertFixtureBaseline(context) {
-  const selected = toolCases.get(context.config.scenario)
-  if (!selected || selected.fixture === 'none') return
-  const task = context.businessAfterFixture.allTasks.find((entry) => entry.id === context.fixtureTaskId)
-  context.checks.require('fixture.task.present', !!task, context.fixtureTaskId, task ?? null)
-  context.checks.require('fixture.zero-jobs', task.jobs.length === 0, 0, task.jobs)
-  if (selected.fixture === 'select-defs') {
-    context.checks.require('fixture.select-defs-ready', task.currentStep === 'SELECT_DEFS', 'SELECT_DEFS', task.currentStep)
-  }
-  if (selected.fixture === 'confirm-step') {
-    context.checks.require('fixture.confirm-preselected-currency', task.currentStep === 'SELECT_DEFS'
-      && task.items.filter((item) => item.defCode === 'CURRENCY').length === 1,
-    'SELECT_DEFS fixture already selected CURRENCY through the public API', task)
-  }
-  if (selected.fixture === 'set-condition') {
-    context.checks.require('fixture.condition-preselected-currency', task.currentStep === 'QUERY_COND'
-      && task.items.filter((item) => item.defCode === 'CURRENCY').length === 1,
-    'QUERY_COND fixture already selected CURRENCY through the public API', task)
-  }
-}
-
-function assertBusinessForTool(context, phase, business, snapshot) {
-  const {config, checks} = context
-  const selected = toolCases.get(config.scenario)
+function assertBusinessForTool(context, phase, business) {
+  const {checks} = context
   const baseline = context.businessAfterFixture
-  if (selected.fixture === 'none') {
-    checks.require(`${phase}.business.no-new-task-or-job`, business.fingerprint === baseline.fingerprint,
-      'business fingerprint identical before send, live, and after each refresh',
-      {before: baseline.fingerprint, actual: business.fingerprint})
-    return
-  }
-  checks.require(`${phase}.business.no-unrelated-changes`, unrelatedBusinessFingerprint(business, context.fixtureTaskId)
-    === unrelatedBusinessFingerprint(baseline, context.fixtureTaskId),
-  'no unrelated task/job changes', {
-    before: unrelatedBusinessFingerprint(baseline, context.fixtureTaskId),
-    actual: unrelatedBusinessFingerprint(business, context.fixtureTaskId)
-  })
-  const task = business.allTasks.find((entry) => entry.id === context.fixtureTaskId)
-  const before = baseline.allTasks.find((entry) => entry.id === context.fixtureTaskId)
-  const liveWorkspace = phase === 'live-succeeded' && context.targetLiveWorkspace
-    ? context.targetLiveWorkspace : snapshot.workspace
-  checks.require(`${phase}.fixture-task.present`, !!task && !!before, context.fixtureTaskId, task ?? null)
-  checks.require(`${phase}.fixture.zero-jobs`, task.jobs.length === 0, 0, task.jobs)
-  if (selected.tool === 'select_definitions') {
-    const item = task.items.find((entry) => entry.defCode === 'CURRENCY')
-    checks.require(`${phase}.business.host-selection-and-blank-condition-complete`, task.currentStep === 'EXPORT'
-      && before.currentStep === 'SELECT_DEFS' && before.items.length === 0 && task.items.length === 1
-      && canonicalJson(item?.condition) === canonicalJson(textEvidence('{}')),
-    'host continuation persists CURRENCY and the submitted blank condition, then advances the fixture to EXPORT', {before, task})
-    if (phase === 'live-succeeded') {
-      checks.require(`${phase}.workspace.selection-draft-only-live`, liveWorkspace.selectedDefs.length === 1
-        && liveWorkspace.selectedDefs[0] === 'CURRENCY',
-      'target select_definitions succeeds with exactly CURRENCY in the live workspace', liveWorkspace.selectedDefs)
-    }
-  }
-  if (selected.tool === 'confirm_step') {
-    const item = task.items.find((entry) => entry.defCode === 'CURRENCY')
-    checks.require(`${phase}.business.host-blank-condition-and-export-complete`, task.currentStep === 'EXPORT'
-      && before.currentStep === 'SELECT_DEFS'
-      && before.items.filter((entry) => entry.defCode === 'CURRENCY').length === 1
-      && task.items.filter((entry) => entry.defCode === 'CURRENCY').length === 1
-      && canonicalJson(item?.condition) === canonicalJson(textEvidence('{}')),
-    'confirm_step reaches QUERY_COND, then the real blank host form is submitted and the fixture advances to EXPORT', {before, task})
-  }
-  if (selected.tool === 'set_condition') {
-    checks.require(`${phase}.business.public-condition-unchanged`, canonicalJson(task) === canonicalJson(before),
-      'public task unchanged by draft-only set_condition', {before, task})
-    if (phase === 'live-succeeded') {
-      const drafts = liveWorkspace.queryConditions
-      const condition = drafts.CURRENCY
-      const fields = Array.isArray(condition?.fields) ? condition.fields : []
-      checks.require(`${phase}.workspace.exact-cny-condition-only-live`, Object.keys(drafts).length === 1
-        && fields.length === 1 && fields[0]?.fieldCode === 'code' && fields[0]?.operator === 'EQ' && fields[0]?.value === 'CNY'
-        && (condition?.scopeKeys === undefined || (Array.isArray(condition.scopeKeys) && condition.scopeKeys.length === 0)),
-      'target set_condition succeeds with only CURRENCY code EQ CNY in the live workspace', drafts)
-    }
-  }
+  checks.require(`${phase}.business.no-new-task-or-job`, business.fingerprint === baseline.fingerprint,
+    'business fingerprint identical before send, live, and after each refresh',
+    {before: baseline.fingerprint, actual: business.fingerprint})
 }
 
 async function assertToolPhase(context, phase, toolName, toolCallId) {
@@ -2722,7 +2523,7 @@ async function assertToolPhase(context, phase, toolName, toolCallId) {
     && occurrences.responses.length === 1 && occurrences.responses[0] === toolName,
   {states: [expectedStatus], responses: [toolName]}, occurrences)
   checks.require(`${phase}.locale`, snapshot.locale === context.config.locale, context.config.locale, snapshot.locale)
-  assertBusinessForTool(context, phase, business, snapshot)
+  assertBusinessForTool(context, phase, business)
   const requiredTexts = assertMixedBodyInHistory(context, phase, target.message, history)
   const requiredTitle = visibleToolSummary(snapshot, toolCallId, context.config.locale)
   await copyMessageAndAssert(context, phase, target.message.id, {requiredTitle, requiredTexts})
@@ -2734,7 +2535,6 @@ async function runToolScenario(context) {
   const {config, browser, checks} = context
   const selected = toolCases.get(config.scenario)
   context.businessAfterFixture = await businessSnapshot(context.api, relevantTaskIds(context))
-  assertFixtureBaseline(context)
   browser.setPhase('live-succeeded')
   await browser.sendPrompt(promptFor(context))
   const toolCallId = await waitForSucceededTool(context, selected.tool)
@@ -2763,7 +2563,6 @@ async function runToolScenario(context) {
     'a real observation sample contains the running/succeeded target and its live workspace', targetLiveWorkspaceSamples)
   context.targetLiveWorkspace = targetLiveWorkspace
   await context.evidence.json('workspace-live.json', targetLiveWorkspaceSamples)
-  await driveHostFormsToTerminal(context, toolCallId)
   const phases = []
   phases.push(await assertToolPhase(context, 'live-succeeded', selected.tool, toolCallId))
   const requestBaseline = browser.requestCounts()
@@ -2912,79 +2711,6 @@ async function runSkippedScenario(context) {
     live.business.fingerprint, phases.map((phase) => phase.business.fingerprint))
 }
 
-async function runOrdinarySkippedScenario(context) {
-  const {browser, api, checks, config} = context
-  const task = await api.createTask(`verification-ordinary-skipped-${randomUUID()}`)
-  context.fixtureTaskId = Number(task.id)
-  if (!Number.isSafeInteger(context.fixtureTaskId) || context.fixtureTaskId <= 0) {
-    throw new Error('ordinary-skipped fixture task id invalid')
-  }
-  await api.selectDefs(context.fixtureTaskId)
-  await api.goToStep(context.fixtureTaskId, 'EXPORT')
-  const fixtureUrl = new URL(config.appUrl)
-  fixtureUrl.pathname = '/export'
-  fixtureUrl.search = `?taskId=${context.fixtureTaskId}`
-  await browser.send('Page.navigate', {url: fixtureUrl.toString()})
-  await browser.waitFor(`(() => {
-    const pinia = document.getElementById('app').__vue_app__.config.globalProperties.$pinia
-    const workspace = pinia._s.get('workspace')
-    return workspace.taskId === ${context.fixtureTaskId} && workspace.step === 'EXPORT'
-  })()`, 'ORDINARY_SKIPPED_FIXTURE_NOT_READY')
-  context.businessAfterFixture = await businessSnapshot(context.api, relevantTaskIds(context))
-  browser.setPhase('live')
-  await browser.sendPrompt(promptFor(context))
-  const pending = await browser.waitFor(`(() => {
-    const ai = document.getElementById('app').__vue_app__.config.globalProperties.$pinia._s.get('ai')
-    const part = ai.messages.flatMap((message) => message.parts).find((part) => part.kind === 'tool'
-      && part.name === 'start_export' && part.requiresAction === true)
-    return part ? {toolCallId: part.toolCallId} : null
-  })()`, 'ORDINARY_SKIPPED_FIRST_CONFIRM_NOT_FORMED')
-  await browser.click(`[data-testid="pending-card-${pending.toolCallId}"] [data-testid="gate-actions"] button:first-child`)
-  await browser.waitFor(`(() => {
-    const ai = document.getElementById('app').__vue_app__.config.globalProperties.$pinia._s.get('ai')
-    const parts = ai.messages.flatMap((message) => message.parts).filter((part) => part.kind === 'tool'
-      && (part.name === 'start_export' || part.name === 'list_tasks'))
-    const terminal = ['succeeded', 'rejected', 'blocked', 'expired', 'cancelled', 'unknown', 'failed', 'skipped']
-    return parts.length === 2 && parts.every((part) => terminal.includes(part.status) && part.requiresAction === false)
-  })()`, 'ORDINARY_SKIPPED_TERMINAL_NOT_REACHED')
-  await browser.waitFor(`(() => {
-    const ai = document.getElementById('app').__vue_app__.config.globalProperties.$pinia._s.get('ai')
-    const host = ai.messages.find((message) => message.parts.some((part) => ['start_export', 'list_tasks'].includes(part.name)))
-    return ai.loading === false && host?.done === true
-  })()`, 'ORDINARY_SKIPPED_TURN_NOT_DONE')
-  const snapshot = await browser.snapshot()
-  const parts = snapshot.messages.flatMap((message) => message.parts)
-    .filter((part) => part.name === 'start_export' || part.name === 'list_tasks')
-  const first = parts.find((part) => part.name === 'start_export')
-  const skipped = parts.find((part) => part.name === 'list_tasks')
-  if (!first || !skipped) throw new ScenarioNotRun('ORDINARY_SKIPPED_TWO_CALLS_NOT_FORMED')
-  if (!(skipped.status === 'skipped' && skipped.userTextCode === 'UPSTREAM_FAILED'
-    && skipped.decision === null && skipped.requiresAction === false)) {
-    throw new ScenarioNotRun('ORDINARY_SKIPPED_FIXTURE_NOT_FORMED')
-  }
-  checks.require('live.first-halts-batch', ['rejected', 'failed', 'blocked'].includes(first.status),
-    'the first W/J/P call halts the batch through a real decision', first)
-  context.toolCallId = skipped.toolCallId
-  context.runId = snapshot.activeRunId
-  const phases = [await assertSkippedPhase(context, 'live', skipped.toolCallId, first.toolCallId,
-    {expectedCode: 'UPSTREAM_FAILED', expectedNewTasks: 0, requireOtherVisible: null})]
-  const requestBaseline = browser.requestCounts()
-  checks.require('live.single-reject-confirm', requestBaseline.confirm === 1, 1, requestBaseline)
-  checks.require('live.single-chat', requestBaseline.chat === 1, 1, requestBaseline)
-  for (const phase of ['history', 'refresh-1', 'refresh-2']) {
-    browser.setPhase(phase)
-    await browser.reload()
-    phases.push(await assertSkippedPhase(context, phase, skipped.toolCallId, first.toolCallId,
-      {expectedCode: 'UPSTREAM_FAILED', expectedNewTasks: 0, requireOtherVisible: null}))
-    checks.require(`${phase}.no-repeat-decision-or-side-effect`, canonicalJson(browser.requestCounts()) === canonicalJson(requestBaseline),
-      requestBaseline, browser.requestCounts())
-  }
-  checks.require('refresh.skipped-history-stable', phases.every((phase) => phase.historySignature === phases[0].historySignature),
-    phases[0].historySignature, phases.map((phase) => phase.historySignature))
-  checks.require('refresh.skipped-business-stable', phases.every((phase) => phase.business.fingerprint === phases[0].business.fingerprint),
-    phases[0].business.fingerprint, phases.map((phase) => phase.business.fingerprint))
-}
-
 const FORM_BODY_PARTS = ['甲段独立内容', '乙段不是甲段前缀', '丙段收尾且不同于前两段']
 
 function hasCompleteFormBody(message) {
@@ -3103,7 +2829,7 @@ function operationEvidence(operations, names) {
 }
 
 function assertWriteOperationsDisabled(context, phase, operations, messages = null) {
-  const names = ['send', 'stop', 'continueRound', 'newChat', 'gate', 'form', 'upload', 'sheetWrite']
+  const names = ['send', 'stop', 'continueRound', 'newChat', 'gate', 'form', 'upload']
   const actual = operationEvidence(operations, names)
   const enabled = Object.entries(actual).flatMap(([name, entries]) => entries.filter((entry) => !entry.disabled)
     .map((entry) => ({name, testId: entry.testId, visible: entry.visible})))
@@ -3123,12 +2849,6 @@ function assertWriteOperationsDisabled(context, phase, operations, messages = nu
   context.checks.require(`${phase}.edit-only-terminal-messages`, forbiddenEdits.length === 0,
     'edit/refill is allowed only on terminal messages, never on the unresolved current message',
     {enabledEdits, forbiddenEdits, pendingIds: [...pendingIds]})
-  const levels = operations.previewLevel.filter((entry) => entry.visible)
-  context.checks.require(`${phase}.readonly-preview-level-unrestricted`, levels.every((entry) => !entry.disabled),
-    'read-only preview level controls are not disabled by recovery', levels)
-  const pages = operations.previewPagination.filter((entry) => entry.visible)
-  context.checks.require(`${phase}.readonly-preview-pagination-unrestricted`, pages.length === 0 || pages.some((entry) => !entry.disabled),
-    'multi-page read-only preview keeps pagination available during recovery', pages)
 }
 
 /**
@@ -3136,7 +2856,7 @@ function assertWriteOperationsDisabled(context, phase, operations, messages = nu
  * 与普通恢复（assertWriteOperationsDisabled）分开，避免把两类规格混成一个断言。
  */
 function assertManualFailureOperations(context, phase, operations) {
-  const disabledNames = ['send', 'stop', 'continueRound', 'gate', 'form', 'upload', 'sheetWrite']
+  const disabledNames = ['send', 'stop', 'continueRound', 'gate', 'form', 'upload']
   const actual = operationEvidence(operations, disabledNames)
   const enabled = Object.entries(actual).flatMap(([name, entries]) => entries.filter((entry) => !entry.disabled)
     .map((entry) => ({name, testId: entry.testId, visible: entry.visible})))
@@ -3159,9 +2879,6 @@ function assertManualFailureOperations(context, phase, operations) {
       copy.every((entry) => !entry.disabled),
       'copy stays enabled during manual failure', {copy})
   }
-  const levels = operations.previewLevel.filter((entry) => entry.visible)
-  context.checks.require(`${phase}.readonly-preview-level-unrestricted`, levels.every((entry) => !entry.disabled),
-    'read-only preview level controls are not disabled by manual failure', levels)
 }
 
 /** 先输入非空草稿，再断言发送仍禁用（避免"空输入禁用"假通过）。 */
@@ -3794,7 +3511,7 @@ async function runMixedMessagesRecovery(context) {
   context.runId = first.activeRunId
 
   browser.setPhase('mixed-pending')
-  await browser.sendPrompt(`tool=create_task&args={"type":"EXPORT","conditions":{},"openWizard":false} host-def-select verification=${randomUUID()}`)
+  await browser.sendPrompt(`tool=create_task&args={"title":"verification-mixed-messages","defCodes":["CURRENCY"],"conditions":{},"openWizard":false} verification=${randomUUID()}`)
   await approveCreateTasks(context)
   context.runId = (await browser.snapshot()).activeRunId ?? context.runId
   await driveSkippedHostContinuation(context)
@@ -4323,7 +4040,7 @@ async function runPendingIntegrity(context) {
   context.businessAfterFixture = await businessSnapshot(context.api, relevantTaskIds(context))
   browser.setPhase('initial-pending')
   const prompt = config.variant === 'hitl'
-    ? `tool=create_task&args={"type":"EXPORT","conditions":{},"openWizard":false} verification=${randomUUID()}`
+    ? `tool=create_task&args={"title":"verification-content-matrix","defCodes":["CURRENCY"],"conditions":{},"openWizard":false} verification=${randomUUID()}`
     : `timeline-nonprefix verification=${randomUUID()}`
   await browser.sendPrompt(prompt)
   const pending = await browser.waitFor(`(() => {
@@ -4806,246 +4523,6 @@ async function runStoppedRecovery(context) {
   if (config.variant === 'current-failure') await browser.setRunCurrentFault('off')
 }
 
-async function runSheetPreviewScenario(context) {
-  const {browser, checks, config, api, evidence} = context
-  if (!config.xlsxFixture) throw new VerificationFailure('XLSX_FIXTURE_REQUIRED')
-  const bytes = await readFile(config.xlsxFixture)
-  const task = await api.createTaskTyped(`c159-${randomUUID()}`, 'IMPORT')
-  const taskId = Number(task.id)
-  if (!Number.isSafeInteger(taskId) || taskId <= 0) throw new VerificationFailure('SHEET_FIXTURE_TASK_INVALID')
-  context.fixtureTaskId = taskId
-  await api.selectDefs(taskId)
-  await api.setImportMode(taskId, 'MERGE')
-  await api.uploadTaskFile(taskId, bytes, 'CURRENCY_c159.xlsx', ['CURRENCY'])
-  const precheck = await api.startJobAndWait(taskId, 'PRECHECK')
-  checks.require('fixture.precheck-completed', precheck.status === 'COMPLETED',
-    'public upload passes the real precheck job', {jobId: precheck.id, status: precheck.status})
-  const imported = await api.startJobAndWait(taskId, 'IMPORT')
-  checks.require('fixture.import-completed', imported.status === 'COMPLETED',
-    'the real IMPORT job completes and leaves staged rows', {jobId: imported.id, status: imported.status})
-  // 导入暂存区：IMPORT 后任务仍为 ACTIVE/可编辑，写预览应发生在暂存表；
-  // EXPORT 变体才需要 PUBLISH 落库并确认 >50 行。
-  let published = null
-  let rowCount = null
-  if (config.variant === 'export') {
-    published = await api.startJobAndWait(taskId, 'PUBLISH')
-    checks.require('fixture.publish-completed', published.status === 'COMPLETED',
-      'the real PUBLISH job applies the staged rows to the data table', {jobId: published.id, status: published.status})
-    rowCount = await api.dataCount('CURRENCY')
-    checks.require('fixture.data-rows-over-page', Number.isSafeInteger(rowCount) && rowCount > 50,
-      'the imported data table holds more than one preview page (>50 rows)', {rowCount})
-  }
-  const overview = await api.request('task.overview', `/api/tasks/${taskId}/overview`)
-  const overviewData = overview.body?.data ?? overview.body
-  await evidence.json('sheet-fixture.json', {
-    taskId,
-    precheck: {id: precheck.id, status: precheck.status},
-    import: {id: imported.id, status: imported.status},
-    publish: published ? {id: published.id, status: published.status} : null,
-    rowCount,
-    overview: {status: overview.status, keys: Object.keys(overviewData ?? {}), sha256: sha256(canonicalJson(overviewData ?? null))}
-  })
-
-  let targetTaskId = taskId
-  let targetPage = 'import'
-  let targetStep = null
-  if (config.variant === 'export') {
-    // 导入数据用于形成多页结果行；预览改在 EXPORT/EXPORT 结果编辑区进行。
-    const exportTask = await api.createTaskTyped(`c159-export-${randomUUID()}`, 'EXPORT')
-    targetTaskId = Number(exportTask.id)
-    context.fixtureTaskId = targetTaskId
-    await api.selectDefs(targetTaskId)
-    await api.setCondition(targetTaskId)
-    await api.goToStep(targetTaskId, 'QUERY_COND')
-    await api.goToStep(targetTaskId, 'EXPORT')
-    const exportJob = await api.startJobAndWait(targetTaskId, 'EXPORT')
-    checks.require('fixture.export-completed', exportJob.status === 'COMPLETED',
-      'the real EXPORT job completes over the imported rows', {jobId: exportJob.id, status: exportJob.status})
-    targetPage = 'export'
-    targetStep = 'EXPORT'
-  }
-  const url = new URL(config.appUrl)
-  url.pathname = `/${targetPage}`
-  url.search = `?taskId=${targetTaskId}`
-  await browser.send('Page.navigate', {url: url.toString()})
-  await browser.waitFor(`(() => {
-    const pinia = document.getElementById('app').__vue_app__.config.globalProperties.$pinia
-    const workspace = pinia._s.get('workspace')
-    const ai = pinia._s.get('ai')
-    return workspace.taskId === ${targetTaskId} && ai.historyLoaded === true && ai.restoringRecovery === false
-      ${targetStep ? `&& workspace.step === '${targetStep}'` : ''}
-  })()`, 'SHEET_PREVIEW_PAGE_NOT_READY')
-  if (targetPage === 'export') {
-    await browser.waitFor(`(async () => {
-      const {getPageHandler} = await import('/src/stores/workspace.ts')
-      return getPageHandler('export.taskDetailReady')?.({}) === true
-    })()`, 'EXPORT_RESULT_EDITOR_NOT_READY', context.config.timeoutMs, true)
-  }
-
-  // 导入页只有“编辑标签页 + SpreadGrid 已挂载”时才交出 sheet.current；
-  // 自动化前必须先打开 CURRENCY 标签页，否则预览计划会是 0 处变更。
-  let tabReady = true
-  try {
-    await browser.waitFor(`document.querySelector('[data-ai-ref="import.grid.tab.CURRENCY"]') !== null`,
-      'IMPORT_EDITOR_TAB_WAIT', 15_000)
-  } catch {
-    tabReady = false
-  }
-  if (targetPage === 'export') {
-    await browser.waitFor(`(() => {
-      const ai = document.getElementById('app').__vue_app__.config.globalProperties.$pinia._s.get('ai')
-      return ai.historyLoaded === true
-    })()`, 'EXPORT_EDITOR_READY', context.config.timeoutMs)
-  } else if (tabReady) {
-    await browser.evaluate(`(() => {
-      const tab = document.querySelector('[data-ai-ref="import.grid.tab.CURRENCY"]')
-      if (tab && tab.getAttribute('aria-selected') !== 'true') tab.click()
-      return true
-    })()`, false)
-    await browser.waitFor(`(() => {
-      const tab = document.querySelector('[data-ai-ref="import.grid.tab.CURRENCY"]')
-      return tab !== null && tab.getAttribute('aria-selected') === 'true'
-    })()`, 'SHEET_EDITOR_TAB_NOT_ACTIVE', 10_000)
-  } else {
-    throw new ScenarioNotRun('SHEET_EDITOR_TAB_NOT_FORMED')
-  }
-  await browser.sendPrompt(`scenario=SHEET-MULTI verification=${randomUUID()}`)
-  try {
-    await browser.waitFor(`(() => {
-      const card = document.querySelector('[data-testid="sheet-preview-card"]')
-      return card !== null && document.querySelector('[data-testid^="sheet-preview-level-"]') !== null
-    })()`, 'SHEET_PREVIEW_CARD_NOT_FORMED')
-  } catch (error) {
-    const failure = await browser.evaluate(`(() => {
-      const ai = document.getElementById('app').__vue_app__.config.globalProperties.$pinia._s.get('ai')
-      const part = ai.messages.flatMap((message) => message.parts).filter((candidate) => candidate.name === 'update_rows').pop()
-      return part ? {status: part.status ?? null, result: String(part.result ?? '').slice(0, 600), reason: String(part.reason ?? '').slice(0, 600)} : null
-    })()`, false)
-    await evidence.json('sheet-preview-failure.json', failure)
-    throw error
-  }
-  // 默认是 sample 档；切到 full-diff 才会渲染分页（>50 条变更时多页）。
-  await browser.click('[data-testid="sheet-preview-level-full-diff"]')
-  const readPreview = `(() => {
-    const card = document.querySelector('[data-testid="sheet-preview-card"]')
-    const levels = [...document.querySelectorAll('[data-testid^="sheet-preview-level-"]')]
-    const pager = document.querySelector('[data-testid="sheet-preview-full"]')
-    const apply = document.querySelector('[data-testid="sheet-preview-apply"]')
-    if (!card || levels.length === 0 || !pager) return null
-    const buttons = [...pager.querySelectorAll('button')]
-    const text = card.textContent ?? ''
-    let hash = 2166136261
-    for (let index = 0; index < text.length; index += 1) {
-      hash ^= text.charCodeAt(index)
-      hash = Math.imul(hash, 16777619)
-    }
-    return {
-      levelCount: levels.length,
-      levelsDisabled: levels.some((level) => level.disabled === true),
-      pagerButtons: buttons.length,
-      pageLabel: (pager.querySelector(':scope > div:last-child > span')?.textContent ?? '').trim(),
-      prevDisabled: buttons[0]?.disabled === true,
-      nextDisabled: buttons[1]?.disabled === true,
-      applyPresent: apply !== null,
-      applyDisabled: apply === null ? null : apply.disabled === true,
-      contentHash: hash >>> 0,
-      textLength: text.length
-    }
-  })()`
-  let preview
-  try {
-    preview = await browser.waitFor(readPreview, 'SHEET_PREVIEW_NOT_FORMED')
-  } catch (error) {
-    const failure = await browser.evaluate(`(() => {
-      const ai = document.getElementById('app').__vue_app__.config.globalProperties.$pinia._s.get('ai')
-      const part = ai.messages.flatMap((message) => message.parts).filter((candidate) => candidate.name === 'update_rows').pop()
-      return part ? {status: part.status ?? null, result: String(part.result ?? '').slice(0, 600), reason: String(part.reason ?? '').slice(0, 600)} : null
-    })()`, false)
-    await evidence.json('sheet-preview-failure.json', failure)
-    throw error
-  }
-  const pageMatch = /(\d+)\s*\/\s*(\d+)/.exec(preview.pageLabel)
-  const pageTotal = pageMatch ? Number(pageMatch[2]) : 0
-  checks.require('preview.multi-page', preview.levelCount > 0 && preview.pagerButtons === 2 && pageTotal >= 2,
-  'a real multi-page preview renders levels and prev/next pagination', {...preview, pageTotal})
-  checks.require('preview.write-requires-approval', preview.applyPresent && preview.applyDisabled === false,
-    'preview exposes a clickable apply only after approval is allowed', preview)
-  const pagedClick = await browser.evaluate(`(() => {
-    const pager = document.querySelector('[data-testid="sheet-preview-full"]')
-    const buttons = pager ? [...pager.querySelectorAll('button')] : []
-    const next = buttons[buttons.length - 1]
-    const before = (pager?.querySelector(':scope > div:last-child > span')?.textContent ?? '').trim()
-    const clicked = !!(next && !next.disabled)
-    if (clicked) next.click()
-    const after = (pager?.querySelector(':scope > div:last-child > span')?.textContent ?? '').trim()
-    return {clicked, before, after}
-  })()`, false)
-  checks.require('preview.pagination-readonly-works', preview.pageLabel !== ''
-    && preview.nextDisabled === false && preview.prevDisabled === true,
-  'multi-page preview exposes usable prev/next (page 1: prev disabled, next enabled) without submitting writes',
-  {pageLabel: preview.pageLabel, prevDisabled: preview.prevDisabled, nextDisabled: preview.nextDisabled, click: pagedClick})
-
-  const baseline = browser.requestCounts()
-  browser.setPhase('sheet-restore')
-  await browser.setHistoryFault('always')
-  await browser.reload({waitForHistory: false})
-  await browser.waitFor(`(() => {
-    const ai = document.getElementById('app').__vue_app__.config.globalProperties.$pinia._s.get('ai')
-    return ai.restoringRecovery === true
-  })()`, 'SHEET_RESTORE_NOT_ACTIVE')
-  const fullLevel = await browser.evaluate(`(() => {
-    const level = document.querySelector('[data-testid="sheet-preview-level-full-diff"]')
-    if (!level || level.disabled) return false
-    if (level.getAttribute('aria-pressed') !== 'true') level.click()
-    return true
-  })()`, false)
-  const during = await browser.waitFor(`(() => {
-    const card = document.querySelector('[data-testid="sheet-preview-card"]')
-    const levels = [...document.querySelectorAll('[data-testid^="sheet-preview-level-"]')]
-    const pager = document.querySelector('[data-testid="sheet-preview-full"]')
-    const apply = document.querySelector('[data-testid="sheet-preview-apply"]')
-    if (!card || levels.length === 0) return null
-    const text = card.textContent ?? ''
-    let hash = 2166136261
-    for (let index = 0; index < text.length; index += 1) {
-      hash ^= text.charCodeAt(index)
-      hash = Math.imul(hash, 16777619)
-    }
-    return {
-      levelCount: levels.length,
-      levelsDisabled: levels.some((level) => level.disabled === true),
-      pagerButtons: pager ? [...pager.querySelectorAll('button')].length : 0,
-      applyPresent: apply !== null,
-      applyDisabled: apply === null ? null : apply.disabled === true,
-      contentHash: hash >>> 0
-    }
-  })()`, 'SHEET_PREVIEW_DURING_RECOVERY_NOT_READABLE')
-  checks.require('restore.level-toggle-enabled', fullLevel === true,
-    'the read-only preview level switch stays clickable during recovery', {fullLevel})
-  checks.require('restore.levels-and-pagination-usable', during.levelCount === preview.levelCount
-    && during.levelsDisabled === false && during.pagerButtons === 2,
-  'read-only level/pagination controls stay usable during history-503 recovery', during)
-  checks.require('restore.write-blocked', during.applyPresent === false || during.applyDisabled === true,
-    'write/apply stays blocked while recovery has not committed', during)
-  checks.require('restore.content-unchanged', during.contentHash === preview.contentHash,
-    'card content hash is unchanged during recovery', {before: preview.contentHash, during: during.contentHash})
-
-  await browser.setHistoryFault('off')
-  await browser.waitFor(`(() => {
-    const ai = document.getElementById('app').__vue_app__.config.globalProperties.$pinia._s.get('ai')
-    return ai.restoringRecovery === false
-  })()`, 'SHEET_RESTORE_NOT_COMPLETED')
-  const after = await browser.waitFor(readPreview, 'SHEET_PREVIEW_NOT_RESTORED')
-  checks.require('restore.preview-stable', after.contentHash === preview.contentHash
-    && after.levelCount === preview.levelCount && after.applyPresent === true,
-  'preview content/summary is reproduced exactly after recovery', {before: preview, after})
-  const finalCounts = browser.requestCounts()
-  checks.require('restore.zero-duplicate-submits', finalCounts.frontendToolResult === baseline.frontendToolResult
-    && finalCounts.confirm === baseline.confirm && finalCounts.chat === baseline.chat,
-  'recovery/refresh never re-submits a preview write or re-opens a chat', {baseline, after: finalCounts})
-  await evidence.json('sheet-preview.json', {taskId, preview, during, after, requests: finalCounts})
-}
-
 async function runTimingProxyScenario(context) {
   const {browser, checks, config, api, evidence} = context
   const variants = new Set(['full', 'incremental'])
@@ -5246,8 +4723,8 @@ async function runTimingProxyScenario(context) {
 }
 
 async function runContentMatrix(context) {
-  const {browser, checks, config, api} = context
-  const variants = new Set(['interleave', 'gf-seven', 'timeline', 'boundary', 'repeat-refresh', 'form-draft', 'composer-draft', 'copy-scan', 'tool-chain', 'tool-chain-known'])
+  const {browser, checks, config} = context
+  const variants = new Set(['interleave', 'gf-seven', 'timeline', 'boundary', 'repeat-refresh', 'form-draft', 'composer-draft', 'copy-scan', 'tool-chain'])
   if (!variants.has(config.variant)) throw new ScenarioNotRun('CONTENT_MATRIX_VARIANT_REQUIRED')
   const nonce = randomUUID()
 
@@ -5313,55 +4790,10 @@ async function runContentMatrix(context) {
   const factsOf = (snapshot) => contentFacts(snapshot, {dropEmptyTextParts: config.variant === 'interleave'})
   const seqFacts = (snapshot) => canonicalJson(snapshot.messages.map((message) => message.parts.map((part) => part.seq ?? null)))
 
-  if (config.variant === 'tool-chain-known') {
-    // C-137 已知/非空条件变体：真实 set_condition 调用必须保留自己的工具卡（不强制空调用）。
-    const task = await api.createTask(`c137-known-${randomUUID()}`)
-    const taskId = Number(task.id)
-    context.fixtureTaskId = taskId
-    await api.selectDefs(taskId)
-    await api.goToStep(taskId, 'QUERY_COND')
-    const fixtureUrl = new URL(config.appUrl)
-    fixtureUrl.pathname = '/export'
-    fixtureUrl.search = `?taskId=${taskId}`
-    await browser.send('Page.navigate', {url: fixtureUrl.toString()})
-    await browser.waitFor(`(() => {
-      const pinia = document.getElementById('app').__vue_app__.config.globalProperties.$pinia
-      const workspace = pinia._s.get('workspace')
-      const ai = pinia._s.get('ai')
-      return workspace.taskId === ${taskId} && workspace.step === 'QUERY_COND' && ai.historyLoaded === true
-    })()`, 'CONDITION_FIXTURE_NOT_READY')
-    await browser.sendPrompt(`tool=set_condition&args={"defCode":"CURRENCY","conditions":{"fields":[{"fieldCode":"code","operator":"EQ","value":"CNY"}]}} verification=${randomUUID()}`)
-    await browser.waitFor(`(() => {
-      const ai = document.getElementById('app').__vue_app__.config.globalProperties.$pinia._s.get('ai')
-      return ai.loading === false && ai.messages.flatMap((message) => message.parts)
-        .some((part) => part.name === 'set_condition' && part.status === 'succeeded')
-    })()`, 'SET_CONDITION_NOT_SUCCEEDED')
-    const snapshot = await browser.snapshot()
-    const conditionParts = snapshot.messages.flatMap((message) => message.parts).filter((part) => part.name === 'set_condition')
-    checks.require('tool-chain-known.real-call-card', conditionParts.length === 1
-      && conditionParts[0].status === 'succeeded'
-      && targetCard(snapshot, conditionParts[0].toolCallId).length === 1,
-    'a non-empty condition request keeps exactly one real set_condition card', conditionParts.map((part) => ({
-      toolCallId: part.toolCallId,
-      status: part.status,
-      cards: targetCard(snapshot, part.toolCallId).map((card) => card.testId)
-    })))
-    checks.require('tool-chain-known.args-recorded', conditionParts[0].args !== null && conditionParts[0].args !== undefined,
-      'the real call carries its own arguments (bounded hash in evidence)', {
-        args: conditionParts[0].args === null ? null : sha256(canonicalJson(conditionParts[0].args))
-      })
-    await context.evidence.json('tool-chain-known.json', {
-      taskId,
-      parts: conditionParts.map((part) => ({toolCallId: part.toolCallId, status: part.status})),
-      queryConditions: canonicalJson(snapshot.workspace?.queryConditions ?? {}) === '{}' ? 'empty' : 'non-empty'
-    })
-    return
-  }
-
   if (config.variant === 'tool-chain') {
     // C-137：完整创建导出链，逐工具一张真实卡，启动确认停在 HITL，业务只 1 个任务 0 作业。
     context.businessAfterFixture = await businessSnapshot(context.api, relevantTaskIds(context))
-    await browser.sendPrompt(`tool=create_task&args={"type":"EXPORT","conditions":{},"openWizard":false} host-def-select verification=${nonce}`)
+    await browser.sendPrompt(`tool=create_task&args={"title":"verification-tool-chain","defCodes":["CURRENCY"],"conditions":{},"openWizard":false} verification=${nonce}`)
     await approveCreateTasks(context)
     await driveSkippedHostContinuation(context)
     const snapshot = await browser.snapshot()
@@ -5370,7 +4802,7 @@ async function runContentMatrix(context) {
     const parts = snapshot.messages.flatMap((message) => message.parts).filter((part) => part.kind === 'tool')
     const byName = {}
     for (const part of parts) (byName[part.name] ??= []).push({toolCallId: part.toolCallId, status: part.status, requiresAction: part.requiresAction})
-    const required = ['create_task', 'navigate_to', 'select_definitions', 'confirm_step', 'start_export']
+    const required = ['create_task', 'navigate_to', 'generative_form', 'start_export']
     checks.require('tool-chain.required-tools', required.every((name) => (byName[name] ?? []).length >= 1),
       required, Object.keys(byName))
     checks.require('tool-chain.start-export-pending', (byName.start_export ?? []).some((part) => part.requiresAction === true),
@@ -5382,13 +4814,10 @@ async function runContentMatrix(context) {
       toolCallId: part.toolCallId,
       cards: targetCard(snapshot, part.toolCallId).map((card) => card.testId)
     })))
-    // 已确认口径：留空条件链不应出现 set_condition 卡，条件由宿主表单 + confirm_step 落地且 queryConditions 为空。
-    checks.require('tool-chain.empty-conditions-no-set-condition', (byName.set_condition ?? []).length === 0,
-      'an empty-condition chain must not fabricate a set_condition call', Object.keys(byName))
-    checks.require('tool-chain.empty-conditions-state', (byName.confirm_step ?? []).length >= 1
+    checks.require('tool-chain.host-forms-state', (byName.generative_form ?? []).length >= 1
       && canonicalJson(snapshot.workspace?.queryConditions ?? {}) === '{}',
-    'the host condition receipt + confirm_step apply an empty query condition', {
-      confirmStep: byName.confirm_step ?? [],
+    'the host definition/condition forms apply an empty query condition', {
+      generativeForms: byName.generative_form ?? [],
       queryConditions: snapshot.workspace?.queryConditions ?? null
     })
     const business = await businessSnapshot(context.api, relevantTaskIds(context))
@@ -5985,11 +5414,8 @@ try {
         : 'real UI prompt through the configured upstream; public history and business APIs; no application SSE injection'
   })
   await context.browser.open()
-  await prepareFixture(context)
-  if (config.scenario === 'tool-skipped') context.createdTaskIds.add(context.fixtureTaskId)
   if (toolCases.has(config.scenario)) await runToolScenario(context)
   else if (config.scenario === 'tool-skipped') await runSkippedScenario(context)
-  else if (config.scenario === 'ordinary-skipped') await runOrdinarySkippedScenario(context)
   else if (config.scenario === 'form-mixed-copy') await runFormScenario(context)
   else if (config.scenario === 'recovery-hitl-gate') await runHitlRecoveryGate(context)
   else if (config.scenario === 'recovery-stream-refresh') await runStreamRecoveryRefresh(context)
@@ -6002,7 +5428,6 @@ try {
   else if (config.scenario === 'correction-prefix') await runCorrectionPrefixScenario(context)
   else if (config.scenario === 'content-matrix') await runContentMatrix(context)
   else if (config.scenario === 'recovery-timing-proxy') await runTimingProxyScenario(context)
-  else if (config.scenario === 'sheet-preview') await runSheetPreviewScenario(context)
   else if (config.scenario === 'correction-prefix-preflight') await runCorrectionPrefixPreflight(context)
   else if (config.scenario === 'recovery-history-generation') await runHistoryGenerationRace(context)
   else if (config.scenario === 'recovery-stopped') await runStoppedRecovery(context)
@@ -6080,7 +5505,7 @@ const summary = {
   historyOrder: config.historyOrder || null,
   pendingFixture: config.pendingFixture,
   status,
-  statusScope: toolCases.has(config.scenario) || ['tool-skipped', 'ordinary-skipped', 'form-mixed-copy', 'recovery-hitl-gate', 'recovery-stream-refresh', 'recovery-mixed-messages', 'recovery-context-usage', 'recovery-stream-history-race', 'recovery-pending-integrity', 'recovery-cross-run-order', 'recovery-form-queue', 'correction-prefix', 'correction-prefix-preflight', 'recovery-history-generation', 'recovery-stopped', 'content-matrix', 'recovery-timing-proxy', 'sheet-preview'].includes(config.scenario)
+  statusScope: toolCases.has(config.scenario) || ['tool-skipped', 'form-mixed-copy', 'recovery-hitl-gate', 'recovery-stream-refresh', 'recovery-mixed-messages', 'recovery-context-usage', 'recovery-stream-history-race', 'recovery-pending-integrity', 'recovery-cross-run-order', 'recovery-form-queue', 'correction-prefix', 'correction-prefix-preflight', 'recovery-history-generation', 'recovery-stopped', 'content-matrix', 'recovery-timing-proxy'].includes(config.scenario)
     ? 'REAL_BROWSER_DOM_STORE_PUBLIC_HISTORY_CONTEXT_CLIPBOARD_AND_PUBLIC_BUSINESS_API; configured upstream evidence only; REAL_PROVIDER_VERDICT=NOT_RUN; DIRECT_REDIS_VERDICT=NOT_RUN; DIRECT_DATABASE_VERDICT=NOT_RUN'
     : 'REAL_BROWSER_DOM_AND_PUBLIC_API_WITH_CDP_HISTORY_HTTP_FAULT; no application SSE fabrication; BACKEND_INTERNAL_FAILURE_VERDICT=NOT_RUN; DIRECT_REDIS_VERDICT=NOT_RUN; DIRECT_DATABASE_VERDICT=NOT_RUN',
   startedAt,

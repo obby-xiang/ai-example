@@ -10,7 +10,7 @@ import { defineConfig, devices } from '@playwright/test'
  *   默认 18399 / 18330 / 18401，不占用后端 8081、Vite 默认前端 5200 或本机真实回归脚本显式指定的 5202；
  * - 真模型模式由 E2E_MODE=real + AI_API_KEY/AI_BASE_URL/AI_MODEL 注入，用例按 @real 标记筛选。
  * - 本配置只收**主栈可跑切片**（00–10、11a/11b、17-unlock）；域专用 spec 由各自 config 承载
- *   （L-107：主 config 曾跨域收集 13 系 / 14 系 / 15 / 16-kqc 系 / 17b，CI 的 `--grep @stub` 会在缺域环境时必红）。
+ *   （L-107：主 config 曾跨域收集 13 系 / 14 系 / 15 / 16-kqc 系 / 17b / 17c，CI 的 `--grep @stub` 会在缺域环境时必红）。
  *   注：12a/12b（VL 域）自带三件套且强制本域基址，故也走独立 config（`playwright.vl.config.ts`）。
  * - 产物目录可参数化：`E2E_OUTPUT_DIR` / `E2E_REPORT_DIR`（L-108：多域串行/并行时 trace 不再互相覆盖）。
  *
@@ -25,7 +25,7 @@ const isCI = !!process.env.CI
  * 域专用 spec（各自有独立栈 / 桩 / 后端参数，主栈上必红或必 skip）：
  *   12 系 vl = 自带 189xx 栈（`playwright.vl.config.ts`）；13 系 nfezui = 191xx + 本域桩；
  *   14 系 mdxy = mdxy 桩 + KEK；15-mdo = 双 JVM 同 DB；16-kqc 系 = kqc 桩（b/c 还有专用后端参数）；
- *   17b = 缩小超时/预算；11c-gf2 = gf2 桩。
+ *   17b = 缩小超时/预算；17c = 工具执行超时 1ms；11c-gf2 = gf2 桩。
  * 桩模式全部排除；real 模式保留 14b / 16-kqc 的 @real 条（它们不依赖域桩，跑主栈）。
  */
 const STUB_MODE_IGNORE = [
@@ -35,6 +35,7 @@ const STUB_MODE_IGNORE = [
   /15-mdo\.spec\.ts/,
   /16-kqc(-[bc])?\.spec\.ts/,
   /17b-unlock-budget\.spec\.ts/,
+  /17c-unlock-timeout\.spec\.ts/,
   /11c-gf2\.spec\.ts/
 ]
 const REAL_MODE_IGNORE = [
@@ -45,6 +46,7 @@ const REAL_MODE_IGNORE = [
   /15-mdo\.spec\.ts/,
   /16-kqc-[bc]\.spec\.ts/, // 16-kqc.spec.ts 的 @real K-10/C-13 跑主栈
   /17b-unlock-budget\.spec\.ts/,
+  /17c-unlock-timeout\.spec\.ts/,
   /11c-gf2\.spec\.ts/
 ]
 

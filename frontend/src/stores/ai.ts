@@ -3666,7 +3666,6 @@ function mergeToolPartFields(target: ToolPart, source: ToolPart, mirrorWins: boo
     target.returnedChars = preferMergedValue(target.returnedChars, source.returnedChars, mirrorWins)
     target.strategy = preferMergedValue(target.strategy, source.strategy, mirrorWins)
     target.preflight = preferMergedValue(target.preflight, source.preflight, mirrorWins)
-    target.irreversible = preferMergedValue(target.irreversible, source.irreversible, mirrorWins)
     target.timeoutSeconds = preferMergedValue(target.timeoutSeconds, source.timeoutSeconds, mirrorWins)
     target.expiresAt = preferMergedValue(target.expiresAt, source.expiresAt, mirrorWins)
     target.atMs = preferMergedValue(target.atMs, source.atMs, mirrorWins)
@@ -4462,8 +4461,7 @@ const UPLOAD_READONLY_TEXT = (): string => translate('ai.notice.uploadReadonly')
 /** 高亮上传入口（失败不影响交接主流程：高亮是"引导"，不是前提）。 */
 function highlightUploadEntry(ref: string): void {
     try {
-        // 落点来自已注册区域（`resolveUploadRegion`），不是模型凭快照猜的 ref：
-        // 通用快照删除后按内部受信调用执行，跳过"必须先快照"的闸，其余区域/元素围栏照旧。
+        // 落点来自已注册区域（`resolveUploadRegion`），按内部受信调用执行，区域/元素围栏照旧。
         aiHighlight({ref, epoch: currentAiEpoch()}, true)
     } catch (error) {
         logCaughtError(error, 'stores/ai.ts:3400')
@@ -4510,7 +4508,6 @@ const NOTICE_SEVERITY: Readonly<Record<string, NoticeSeverity>> = {
     'ai.notice.runExpired': 'warning',
     'ai.notice.decisionSubmitting': 'warning',
     'ai.notice.decisionIdempotent': 'warning',
-    'ai.notice.ackRequired': 'warning',
     'ai.notice.staleConfirmCard': 'warning',
     'ai.notice.formSubmittedElsewhere': 'warning',
     'ai.notice.formResultTooLarge': 'warning',
@@ -4893,15 +4890,6 @@ export const useAiStore = defineStore('ai', {
          * 用于抑制继续入口，耗尽后才发布手动恢复。
          */
         lastRoundOutcome: 'ok' as 'ok' | 'error' | 'interrupted' | 'cancelled' | 'unconfirmed',
-        /**
-         * 批 E · E2：上一轮是否以 **done 正常终态** 收尾（"回复下方出建议"的轮次级判据）。
-         *
-         * 为什么不用 `lastRoundOutcome === 'ok'` 单独判定：`lastRoundOutcome` 的初值就是 'ok'，
-         * 历史的最后一轮也可能是"上一页签的完成"——那会在刷新后凭空冒出一组建议。本标志只在
-         * **本页签收到非取消的 done 帧**时置真，`send()` 起新轮 / error 帧 / 停止 / 换会话即复位。
-         * 挂起、待确认卡、表单、出错等其余闸门由面板按实时状态再判（这里只管"这一轮是不是正常完成"）。
-         */
-        followupReady: false,
         /** 最近一次 ui_event 分发结果（AI 驱动工作区的回执展示） */
         lastUiEventResult: null as { event: string; handled: boolean; message: string } | null,
         /**
@@ -4966,14 +4954,6 @@ export const useAiStore = defineStore('ai', {
          * 进表 = 点击批准/拒绝的同一刻；出表 = 结局帧 / 权威校正 / 提交失败回退。
          */
         gateSubmissions: {} as Record<string, GateSubmission>,
-        /**
-         * **不可撤销确认卡的勾选态**（`toolCallId → true`）。
-         *
-         * 只对 `part.irreversible === true` 的门卡有意义（普通后果确认卡不读本表）。键缺省 = 未勾选；
-         * **变更即复位**：新的 `confirm_request` 帧 / 结局帧（`confirm_decision`）/ 提交成功 /
-         * 会话或轮次收口都清 —— 不让"上一张卡的勾选"变成下一张卡的默认同意。
-         */
-        gateAcks: {} as Record<string, boolean>,
         /**
          * 上下文占用（上下文专项批①）：`done.context` 的逐轮快照 + 端点重建的摘要。
          *
@@ -5209,13 +5189,6 @@ export const useAiStore = defineStore('ai', {
          */
         gateSubmissionOf(state) {
             return (toolCallId: string): GateSubmission | null => state.gateSubmissions[toolCallId] ?? null
-        },
-        /**
-         * 批4-D：不可撤销门卡的勾选态（false = 未勾选 / 普通确认卡恒 false）。
-         * 面板据此禁用「批准」并显示提示行 —— 拒绝永远可用。
-         */
-        gateAckOf(state) {
-            return (toolCallId: string): boolean => state.gateAcks[toolCallId] === true
         }
     },
 
@@ -5860,15 +5833,6 @@ export const useAiStore = defineStore('ai', {
             // G4：镜像里的在途标记与帧序号在**归一之前**取出 —— 归一会把消息一律标成 done
             const mirrorInFlight = !inFlightAtEntry && mirror?.inFlight === true
             const mirrorRunSeq = mirror?.runSeq ?? {}
-            /**
-             * ⑦ 快捷动作的"镜像证据"：本页签镜像**被本次恢复采用**，且写它时**没有在途轮**
-             * （`inFlight` 为真 = 正在流式 / 挂起 / 断流）。镜像的读取侧会把消息一律归一成 `done`，
-             * 所以"done"本身不是完成证据 —— 只有"镜像口径非在途"才说明最后一轮是正常收尾。
-             * 镜像缺失/不采用（旧版本、隐私模式、读失败）⇒ 不出证据：宁可不出建议，也不误报
-             * （错误轮在无镜像时与正常轮在载荷上无法区分）。
-             */
-            const mirrorProvesCompleted = !inFlightAtEntry && mirror !== null
-                && isCurrentMirror(mirror) && mirror.messages.length > 0 && mirror.inFlight === false
             /** 归一后的镜像消息快照（G3 合并要用 —— this.messages 随后会被历史整体替换） */
             let mirrorMessages: ChatMessage[] = []
             // 当前协议且结构完整才用镜像；旧版本 / 损坏镜像直接丢弃（服务端 history 会重建）。
@@ -6100,69 +6064,6 @@ export const useAiStore = defineStore('ai', {
                 this.historyLoaded = true
             }
             this.restoreManualRecovery()
-            this.restoreFollowupFromHistory(mirrorProvesCompleted, mirror?.lastRunId ?? null, mirrorMessages)
-        },
-
-        /**
-         * ④⑦ 刷新后恢复"快捷动作可用"（{@link followupReady}）—— 该标记只活在内存，不落镜像。
-         *
-         * <p>判据（宁可不出，也不误导）：
-         * <ol>
-         * <li><b>证据</b>：`mirrorProvesCompleted` —— 本页签镜像被本次恢复采用且写盘时没有在途轮。
-         *   镜像读取侧会把消息一律归一成 `done`，所以"末条 done"不能当证据：`sealLeftoverInFlight`
-         *   封口的半截回答同样是 done。无镜像（隐私模式 / 旧版本 / 读失败 / 错误轮）一律不出建议。</li>
-         * <li><b>终态</b>：末条非 system 消息是 assistant 且 `done`，并排除停止（`stopped`）、
-         *   断流（`interrupted`）、状态未确认（`unconfirmed`）、缺口（`recoveryGap`）、错误
-         *   （`errorCard` / `code`）—— `sealLeftoverInFlight` 封的半截会带 `interrupted`，第二次刷新
-         *   也不会被当成正常完成。</li>
-         * <li><b>轮次现场干净</b>：不在运行（`loading`）、不在挂起等人（`suspended`）、没有接管/续收
-         *   在途（`pendingAttachRunId`）、未停止（`stopped`）、没有恢复失败现场（`currentError` /
-         *   `recoveryGap`）。</li>
-         * </ol>
-         *
-         * <p>调用点固定在 `restoreSnapshotGuarded()` **之后**：快照恢复会把挂起/在途事实写回这些位。
-         * 快捷动作的**内容**不在这里决定（面板的静态表），本方法只恢复"能不能出"。
-         */
-        restoreFollowupFromHistory(
-            mirrorProvesCompleted: boolean,
-            mirrorLastRunId: string | null = null,
-            mirrorMessages: ChatMessage[] = []
-        ): void {
-            if (!mirrorProvesCompleted) {
-                this.followupReady = false
-                return
-            }
-            const tail = findLast(this.messages, (item) => item.role !== 'system')
-            if (!tail || tail.role !== 'assistant') {
-                // 末条不是助手（本轮还没答复 / 只有提问）⇒ 没有可承接的完成轮
-                this.followupReady = false
-                return
-            }
-            const mirrorTail = findLast(mirrorMessages, (item) => item.role === 'assistant') ?? null
-            const mirrorUser = findLast(mirrorMessages, (item) => item.role === 'user') ?? null
-            const historyUser = findLast(this.messages, (item) => item.role === 'user') ?? null
-            const sameRoundWithoutRunId = tail.runId === undefined && mirrorTail?.runId === mirrorLastRunId
-                && mirrorUser !== null && historyUser !== null
-                && normalizeUserText(messageText(mirrorUser)) === normalizeUserText(messageText(historyUser))
-                && messageText(mirrorTail) === messageText(tail)
-            const completedNormally = Object.is(tail.done, true)
-                && typeof mirrorLastRunId === 'string'
-                && (tail.runId === mirrorLastRunId || sameRoundWithoutRunId)
-                && tail.stopped !== true
-                && tail.interrupted !== true
-                && tail.unconfirmed !== true
-                && tail.recoveryGap !== true
-                && isNil(tail.errorCard)
-                && isNil(tail.code)
-            this.followupReady = completedNormally
-                && !this.stopped
-                && !this.loading
-                && !this.suspended
-                // 接管/续收已在建连路上（`resumeSnapshotStream` 同步登记）：这一轮还没收口，不出建议
-                && pendingAttachRunId === null
-                // 恢复失败现场（快照/历史不可用）不是"正常结束"，不出建议
-                && this.currentError === null
-                && this.recoveryGap === null
         },
 
         /**
@@ -7383,17 +7284,13 @@ export const useAiStore = defineStore('ai', {
             if (cancelled) {
                 this.cancelRoundParts(runId)
                 this.lastRoundOutcome = 'cancelled'
-                this.followupReady = false
             } else if (hasUnconfirmed) {
                 this.lastRoundOutcome = 'unconfirmed'
-                this.followupReady = false
             } else if (failed) {
                 this.lastRoundOutcome = 'error'
-                this.followupReady = false
             } else if (normalized === 'DONE' || hasTranscriptDegraded) {
                 const otherFailure = hosts.some((host) => hasOtherFailurePresentation(host))
                 this.lastRoundOutcome = otherFailure ? 'error' : 'ok'
-                this.followupReady = !otherFailure && !hosts.some((host) => host.recoveryGap === true)
             }
             this.cleanupTerminalInteractionState()
             this.clearGateSubmissions()
@@ -7862,7 +7759,6 @@ export const useAiStore = defineStore('ai', {
             if (!this.hasRunDone(this.sessionId, runId, afterGeneration)) {
                 current.unconfirmed = true
                 this.lastRoundOutcome = 'unconfirmed'
-                this.followupReady = false
                 if (publish) {
                     this.publishManualRecovery({
                         scope: 'history',
@@ -7921,9 +7817,6 @@ export const useAiStore = defineStore('ai', {
             if (!this.hasRunDone(this.sessionId, runId, afterGeneration)) {
                 current.transcriptDegraded = true
                 current.unconfirmed = false
-                if (hasOtherFailurePresentation(current)) {
-                    this.followupReady = false
-                }
                 return this.keepTranscriptDegradedRecovery(publish)
             }
             for (const item of this.messages) {
@@ -7937,9 +7830,6 @@ export const useAiStore = defineStore('ai', {
                 clearUnconfirmedHistoryMarkers(this.sessionId, runId)
             }
             this.lastRoundOutcome = hasOtherFailurePresentation(current) ? 'error' : 'ok'
-            if (hasOtherFailurePresentation(current)) {
-                this.followupReady = false
-            }
             this.clearManualRecovery('transcript-degraded')
             if (this.noticeCode === 'ai.notice.transcriptDegraded') {
                 clearNotice(this)
@@ -8044,7 +7934,6 @@ export const useAiStore = defineStore('ai', {
 
         keepUnconfirmedRecovery(publish: boolean): boolean {
             this.lastRoundOutcome = 'unconfirmed'
-            this.followupReady = false
             if (publish) {
                 this.publishManualRecovery({
                     scope: 'history',
@@ -8215,7 +8104,6 @@ export const useAiStore = defineStore('ai', {
             recordUnconfirmedHistoryFloor(sessionId, followup.runId)
             message.unconfirmed = true
             this.lastRoundOutcome = 'unconfirmed'
-            this.followupReady = false
             if (hasTerminalFollowupRecovery(this, followup.runId)) {
                 return
             }
@@ -8225,7 +8113,6 @@ export const useAiStore = defineStore('ai', {
         recoverTranscriptDegradedTerminal(message: ChatMessage): void {
             message.transcriptDegraded = true
             message.unconfirmed = false
-            this.followupReady = !hasOtherFailurePresentation(message) && message.recoveryGap !== true
             this.publishTranscriptDegradedRecovery()
             const followup: TerminalHistoryFollowup = {
                 sessionId: this.sessionId,
@@ -8670,10 +8557,7 @@ export const useAiStore = defineStore('ai', {
                     : {}),
                 // H1 预检摘要：快照载荷带则原样落段（与 suspended/confirm_request 帧同口径），
                 // 缺省不产生该键 —— 旧载荷重建出的门卡与既有形态一字不差。
-                ...(entry.preflight ? {preflight: entry.preflight} : {}),
-                // 批4-D：不可撤销位同口径落段 —— 刷新恢复要能把复选框重建出来（且勾选态从零开始：
-                // 恢复动作本身不得代替用户勾选，否则"刷新"就等于"已同意"）。
-                ...(entry.irreversible === true ? {irreversible: true} : {})
+                ...(entry.preflight ? {preflight: entry.preflight} : {})
             })
             if (existing === null) {
                 const created = findToolPart(host, entry.toolCallId)
@@ -9144,8 +9028,6 @@ export const useAiStore = defineStore('ai', {
             // 回执位是**轮次现场**：上一轮的 ui_event 回执不带到新轮（成功类导航本就不写，
             // 失败类也属于上一轮的事实 —— 见 SILENT_SUCCESS_UI_EVENTS 的边界）
             this.lastUiEventResult = null
-            // 批 E · E2：新轮触发即收起上一轮的建议条（点 chip / 点建议 / 手打发都是这个入口）
-            this.followupReady = false
             this.poolSaturated = null
             // 新一轮即作废上一轮的"回到进行中的回答"入口（它指的那一轮可能已经结束）
             this.busyRun = null
@@ -10000,8 +9882,6 @@ export const useAiStore = defineStore('ai', {
         /** 撤全部提交态（轮终态 / 会话重置；计时器随之中和）。 */
         clearGateSubmissions(): void {
             disarmAllGateSync()
-            // 批4-D：勾选态与提交态同寿 —— 轮/会话收口时一并清（勾选不得跨轮沿用）
-            this.clearGateAcks()
             if (isEmpty(this.gateSubmissions)) {
                 return
             }
@@ -10019,7 +9899,6 @@ export const useAiStore = defineStore('ai', {
         settleGateSubmissionsOnStop(): void {
             // 停止后不再发起权威校正请求（不新增任何动作），但已提交的事实保留。
             disarmAllGateSync()
-            this.clearGateAcks()
             const next = {...this.gateSubmissions}
             for (const toolCallId of Object.keys(next)) {
                 const part = this.messages
@@ -10030,45 +9909,6 @@ export const useAiStore = defineStore('ai', {
                 }
             }
             this.gateSubmissions = next
-        },
-
-        // ── 批4-D：不可撤销确认卡的勾选态（toolCallId 粒度） ──────────────────────
-
-        /** 勾选（面板 checkbox 的 checked=true）。 */
-        ackGate(toolCallId: string): void {
-            if (this.businessWriteBlocked) {
-                return
-            }
-            if (this.gateAcks[toolCallId] === true) {
-                return
-            }
-            this.gateAcks = {...this.gateAcks, [toolCallId]: true}
-        },
-
-        /** 用户取消勾选；内部成功、失败与帧收尾仍走不受业务写门禁约束的清理入口。 */
-        clearGateAckFromUser(toolCallId: string): void {
-            if (this.businessWriteBlocked) {
-                return
-            }
-            this.clearGateAck(toolCallId)
-        },
-
-        /** 撤某张卡的勾选（决策与帧变更的内部清理）。 */
-        clearGateAck(toolCallId: string): void {
-            if (this.gateAcks[toolCallId] === undefined) {
-                return
-            }
-            const next = {...this.gateAcks}
-            delete next[toolCallId]
-            this.gateAcks = next
-        },
-
-        /** 撤全部勾选态（会话/轮次收口）。 */
-        clearGateAcks(): void {
-            if (isEmpty(this.gateAcks)) {
-                return
-            }
-            this.gateAcks = {}
         },
 
         /**
@@ -10388,7 +10228,6 @@ export const useAiStore = defineStore('ai', {
                 status: receipt.status,
                 ...(typeof entry.arguments === 'string' ? {args: entry.arguments} : {}),
                 ...(entry.preflight ? {preflight: entry.preflight} : {}),
-                ...(entry.irreversible === true ? {irreversible: true} : {}),
                 ...(receipt.decision !== undefined ? {decision: receipt.decision} : {}),
                 decidedAt: Date.now(),
                 requiresAction: false
@@ -10453,14 +10292,6 @@ export const useAiStore = defineStore('ai', {
             if (this.gateSubmissions[toolCallId]) {
                 return
             }
-            // 批4-D（纵深两道）：不可撤销卡必须**已勾选**才放行「批准」—— 面板已把按钮置灰，
-            // 这里拦住程序化/键盘/竞态路径（拒绝不受限：不勾选也能否掉）。
-            // 勾选态只认段上的 irreversible（旧段无该键 ⇒ 与可逆卡同路，行为一字不动）。
-            const targetPart = host ? findToolPart(host, toolCallId) : null
-            if (approved && targetPart?.irreversible === true && this.gateAcks[toolCallId] !== true) {
-                setNotice(this, 'ai.notice.ackRequired')
-                return
-            }
             this.gateSubmissions = {
                 ...this.gateSubmissions,
                 [toolCallId]: {decision: approved ? 'approved' : 'rejected', submittedAt: Date.now(), syncing: false}
@@ -10495,6 +10326,7 @@ export const useAiStore = defineStore('ai', {
             const isStillLive = (): boolean =>
                 isStillSameRound(roundAtDecision, this.sessionId, runId)
                 && isSameIdentity(identityAtDecision, this.sessionIdentity)
+            const targetPart = host ? findToolPart(host, toolCallId) : null
             const recovery = recoveryEntriesByRun.get(runId)
             const ownerEvidence = workspaceOwnerEvidence(recovery?.context, recovery?.byToolCallId.get(toolCallId), targetPart)
             try {
@@ -10515,8 +10347,6 @@ export const useAiStore = defineStore('ai', {
                         fingerprint: input.fingerprint
                     })
                 }
-                // 决策送达 ⇒ 勾选态复位（该卡已收尾，不留"已同意"的残影）
-                this.clearGateAck(toolCallId)
                 // 决策送达 ⇒ 带 lastSeq 重连收流（挂起期连接已被服务端收掉）。
                 // 顺序先于 clearSuspendedIfNoOtherConfirms：后者在多卡批次里可能把 suspended 置 false，
                 // 而重连的触发判据正是"这轮仍在挂起语义里"。帧先到时 `suspended` 已被清掉，
@@ -10542,7 +10372,6 @@ export const useAiStore = defineStore('ai', {
                     this.sessionExpiryState = expiry
                     this.noteSessionExpiredOnce()
                     this.clearGateSubmission(toolCallId)
-                    this.clearGateAck(toolCallId)
                     if (host) {
                         this.upsertToolPart(host, {
                             toolCallId,
@@ -10578,7 +10407,6 @@ export const useAiStore = defineStore('ai', {
                 const staleKey = error instanceof ApiError ? staleGateNoticeKey(error.code) : null
                 if (staleKey !== null) {
                     this.clearGateSubmission(toolCallId)
-                    this.clearGateAck(toolCallId)
                     if (host) {
                         this.upsertToolPart(host, {
                             toolCallId,
@@ -12713,7 +12541,6 @@ export const useAiStore = defineStore('ai', {
             this.activeUploadHandoff = null
             this.stopped = true
             this.lastRoundOutcome = 'cancelled'
-            this.followupReady = false
             // 只有"知道 runId"或"本来就没有可等的连接"时才 abort。
             // runId 未知且 /chat 还开着 = 正处在 pre-start 窗口：**必须留着这条传输**，否则 start 帧
             // 永远到不了，"拿到 runId 再补 cancel"就成了不可达的假绿。本地展示（停止态/输入解禁）已在
@@ -13494,8 +13321,6 @@ export const useAiStore = defineStore('ai', {
             // 轮次级标志一并复位：新会话不该继承上一轮的停止/断流事实（骨架屏见 historyLoaded）
             this.stopped = false
             this.streamInterrupted = false
-            // 批 E · E2：新会话不继承上一会话的建议条
-            this.followupReady = false
             // 上下文专项批①：占用摘要随会话清空（跨会话串味 = 拿上一会话的 84k 配新会话）
             this.contextUsage = null
             // 分页：窗口/事件/在途标记随会话清空（新会话的首屏由它自己的 /history 建立）
@@ -14086,7 +13911,6 @@ export const useAiStore = defineStore('ai', {
                     this.reconcileEarlyFilterSubmission(frame, message)
                 }
                 this.clearGateSubmission(frame.toolCallId)
-                this.clearGateAck(frame.toolCallId)
                 deriveProjections(message)
                 if (seq !== null) {
                     if (seqRunId) {
@@ -14246,9 +14070,6 @@ export const useAiStore = defineStore('ai', {
                         break
                     }
                     this.suspended = true
-                    // 批4-D：同 toolCallId 的勾选态**变更即复位** —— 新请求帧到达即视为一张新卡，
-                    // 上一轮勾选绝不继承（否则"已同意"会变成默认值）。
-                    this.clearGateAck(frame.toolCallId)
                     // 工具卡四态之"待确认"：确认门未决期间该工具卡显示为待确认（段 status=pending +
                     // requiresAction=true ⇒ 派生出挂起卡）；原始帧口径随段持久化（对账用，见 ToolPart 注）
                     applyFrameToPartsAndClearPlaceholder(message, frame)
@@ -14262,8 +14083,6 @@ export const useAiStore = defineStore('ai', {
                     this.reconcileEarlyFilterSubmission(frame, message)
                     // R-166 口径③：结局帧到达即撤提交在途态（409 瞬态的就地收敛口）
                     this.clearGateSubmission(frame.toolCallId)
-                    // 批4-D：结局落定 ⇒ 勾选态复位（变更即复位：这一版卡的同意不外溢）
-                    this.clearGateAck(frame.toolCallId)
                     if (seqRunId) {
                         this.advanceRestoredDecision(seqRunId, frame.toolCallId)
                     }
@@ -14511,9 +14330,6 @@ export const useAiStore = defineStore('ai', {
                     if (!frame.cancelled && frame.truncated === true) {
                         message.truncated = true
                     }
-                    // 批 E · E2：取消的轮次不算"正常完成"—— 建议条只在非取消的 done 后出现
-                    this.followupReady = !frame.cancelled && message.unconfirmed !== true && message.recoveryGap !== true
-                        && !hasOtherFailure
                     // 上下文专项批①：轮末占用（唯一刷新点 —— 流式中不跳动，C-36）
                     if (frame.context) {
                         this.contextUsage = frame.context
@@ -14542,7 +14358,6 @@ export const useAiStore = defineStore('ai', {
                         message.errorCard = null
                         sealTrailingStreamPart(message)
                         this.suspended = false
-                        this.followupReady = false
                         break
                     }
                     message.streaming = false
@@ -14577,7 +14392,6 @@ export const useAiStore = defineStore('ai', {
                         this.streamInterrupted = false
                         clearNotice(this)
                         this.lastRoundOutcome = 'cancelled'
-                        this.followupReady = false
                         this.clearGateSubmissions()
                         break
                     }
@@ -14602,7 +14416,6 @@ export const useAiStore = defineStore('ai', {
                     // 机器码入消息（随镜像持久化）—— 刷新后仍能区分"哪种失败"。
                     if (isUnconfirmedTerminal(frame)) {
                         message.errorCard = null
-                        this.followupReady = false
                         this.recoverUnconfirmedTerminal(message)
                         this.clearGateSubmissions()
                         break
@@ -14619,8 +14432,6 @@ export const useAiStore = defineStore('ai', {
                         setNotice(this, 'ai.notice.chatRequestFailed', undefined, 'error')
                     }
                     this.lastRoundOutcome = 'error'
-                    // 批 E · E2：出错轮不出建议（用户下一步是"继续"，不是换话题）
-                    this.followupReady = false
                     if (frame.code === ErrorCode.SESSION_EXPIRED) {
                         // SSE error 帧的 SESSION_EXPIRED：与 `/chat` 的 410 路径同口径 —— 先走通用错误收口，
                         // 再落过期状态与提示（顺序保证过期提示不被通用文案覆盖）。不 adoptFreshSession、
@@ -14944,7 +14755,6 @@ export const useAiStore = defineStore('ai', {
             message.recoveryGap = true
             this.markRecoveryGap('snapshot-unavailable')
             deriveProjections(message)
-            this.followupReady = false
             this.clearSuspendedIfNoOtherConfirms(frame.toolCallId)
             if (!submitted.ok) {
                 setNotice(this, 'ai.panel.toolResult.UNCERTAIN_RECOVERY', undefined, 'warning')

@@ -64,7 +64,6 @@ export type PendingStatus =
  * 预检数据随帧与恢复载荷保留，用于业务标题与必要后果说明；创建任务不直接展示后端
  * 面向开发流程的 `impact` 原文，其他确认卡只保留真实业务影响。
  * 预检不通过 → 后端**不弹卡**（不进确认门，无卡形态），故前端不存在「未通过」的门卡分支。
- * 高危操作的后果说明与复选框由 `irreversible` 独立控制，不依赖预检摘要。
  *
  * <p><b>`ToolPreflightTarget` 的字段形状有两族</b>（后端 `ToolPreflightService` 的两个分支，
  * 前端不得假设同形）：
@@ -173,11 +172,6 @@ export interface PendingToolCallSnapshot {
   code?: string | null
   /** H1 确认门预检摘要（可选增量；缺省 = 旧载荷，门卡无预检区） */
   preflight?: ToolPreflight | null
-  /**
-   * 批4-D：本条目不可撤销（{@code Category.P}）—— 与 `confirm_request` 帧同口径的
-   * additive 字段（`suspended` 帧先到，复选框不该等到请求帧才出现）。
-   */
-  irreversible?: boolean
 }
 
 /** 全部帧类型常量（顺序即后端产出顺序语义）。 */
@@ -381,14 +375,6 @@ export interface SseConfirmRequestFrame extends SseFrameBase {
   summary?: string
   /** H1 确认门预检摘要（可选增量；缺省 = 旧帧，门卡不渲染预检区） */
   preflight?: ToolPreflight | null
-  /**
-   * 本次确认**不可撤销**（后端 `ToolMeta.Category.P`；当前注册工具中没有 P 类）——
-   * 前端据此在门卡上叠加复选框（勾选才放行「批准」）。
-   *
-   * 可选增量：缺省/`false` = 普通确认卡按真实参数与预检展示必要业务字段和后果，
-   * 不叠加复选框。
-   */
-  irreversible?: boolean
 }
 
 /** HITL 确认决策回执（放行/拒绝双路径都走这里）。 */

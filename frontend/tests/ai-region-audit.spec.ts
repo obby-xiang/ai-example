@@ -1,26 +1,17 @@
 /**
  * visop 批 B · 标注治理审计（设计稿 §2.2 批 B：D1 注册面扩面 + D7 标注治理）。
  *
- * 两条互相独立的审计线：
- * 1. **源码级**：扫 `src/**` 里的 `registerAiRegion({...})` 与 `data-ai-ref="..."`，
- *    对账「每个 ref 有归属区域 / 每个注册区域有 ref / risk 必须显式」（B-03/B-04/B-05）；
- * 2. **运行期**：`auditAiRegions()` 对已注册区域做结构审计（root 未挂载 / 空区域 /
- *    ref 重复 / 缺可访问名 / 元素风险低于区域），DEV 期 `warnAiRegionAudit()` 只 console.warn
- *    且同一条只报一次（B-06）。
- *
- * 为什么源码级也要留一份：运行期审计只能看见「已挂载并且已注册」的面，
- * **漏标（压根没写 data-ai-ref）在运行期永远看不见** —— 那正是标注治理要防的主要缺陷。
+ * 源码级审计：扫 `src/**` 里的 `registerAiRegion({...})` 与 `data-ai-ref="..."`，
+ * 对账「每个 ref 有归属区域 / 每个注册区域有 ref / risk 必须显式」（B-03/B-04/B-05）。
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import {
-  auditAiRegions,
   registerAiRegion,
-  verbsOfElement,
-  warnAiRegionAudit
+  verbsOfElement
 } from '@/utils/ai-regions'
-import { aiSnapshot, validateUploadArgs } from '@/utils/ai-dom-tools'
+import { validateUploadArgs } from '@/utils/ai-dom-tools'
 import { enterImportPage, makeRoot, registerRegion, resetAiTestState } from './ai-fixtures'
 
 const SRC_ROOT = join(process.cwd(), 'src')
@@ -216,83 +207,8 @@ describe('B-05：每个注册区域都有 ref（空注册即红）', () => {
   })
 })
 
-describe('B-06：运行期结构审计（root / 空区域 / ref 重复 / 缺可访问名 / 风险降级）', () => {
-  it('健康区域零告警', () => {
-    enterImportPage()
-    registerRegion(makeRoot('<button data-ai-ref="import.upload.choose" data-ai-label="上传">上传</button>'))
-    expect(auditAiRegions()).toEqual([])
-  })
-
-  it('空区域报 region-empty', () => {
-    enterImportPage()
-    registerRegion(makeRoot('<div>没有标注</div>'), { id: 'import.selectDefs', risk: 'mutate-local' })
-    const issues = auditAiRegions()
-    expect(issues.map((issue) => issue.code)).toContain('region-empty')
-    expect(issues.find((issue) => issue.code === 'region-empty')?.regionId).toBe('import.selectDefs')
-  })
-
-  it('同一 ref 出现在两个区域报 ref-duplicate（只报一次）', () => {
-    enterImportPage()
-    registerRegion(makeRoot('<button data-ai-ref="import.selectDefs.CURRENCY">币种</button>'), { id: 'import.selectDefs', risk: 'mutate-local' })
-    registerRegion(makeRoot('<button data-ai-ref="import.selectDefs.CURRENCY">币种</button>'), { id: 'import.mode', risk: 'mutate-local' })
-    const dupes = auditAiRegions().filter((issue) => issue.code === 'ref-duplicate')
-    expect(dupes).toHaveLength(1)
-    expect(dupes[0]?.ref).toBe('import.selectDefs.CURRENCY')
-  })
-
-  it('缺可访问名（无 label / aria-label / title / 文案）报 missing-name', () => {
-    enterImportPage()
-    registerRegion(makeRoot('<button data-ai-ref="import.upload.empty"></button>'))
-    expect(auditAiRegions().map((issue) => issue.code)).toContain('missing-name')
-  })
-
-  it('元素显式声明低于区域风险时报 risk-below-region（降级必须是有意为之）', () => {
-    enterImportPage()
-    registerRegion(makeRoot('<button data-ai-ref="import.upload.x" data-ai-risk="read">只读</button>'), { risk: 'consequential' })
-    const issue = auditAiRegions().find((item) => item.code === 'risk-below-region')
-    expect(issue?.ref).toBe('import.upload.x')
-  })
-
-  it('root 被摘除后报 root-detached（区域残留 = 脏 ref 的源头）', () => {
-    enterImportPage()
-    const root = makeRoot('<button data-ai-ref="import.upload.choose">上传</button>')
-    registerRegion(root)
-    root.remove()
-    expect(auditAiRegions().map((issue) => issue.code)).toContain('root-detached')
-  })
-
-  it('DEV 告警同一条只报一次（快照连调两次不刷屏）', () => {
-    enterImportPage()
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
-    try {
-      registerRegion(makeRoot('<button data-ai-ref="import.upload.empty"></button>'))
-      aiSnapshot({})
-      aiSnapshot({})
-      expect(warn).toHaveBeenCalledTimes(1)
-      expect(warn.mock.calls[0]?.[0]).toBe('[ai-region-audit]')
-      expect(String(warn.mock.calls[0]?.[1] ?? '')).toContain('missing-name')
-    } finally {
-      warn.mockRestore()
-    }
-  })
-
-  it('告警只走 console.warn，不改回执语义（快照仍 ok）', () => {
-    enterImportPage()
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
-    try {
-      registerRegion(makeRoot('<button data-ai-ref="import.upload.empty"></button>'))
-      const out = aiSnapshot({})
-      expect(out.outcome).toBe('ok')
-      expect(out.result).toContain('import.upload.empty')
-      expect(warnAiRegionAudit().length).toBeGreaterThan(0)
-    } finally {
-      warn.mockRestore()
-    }
-  })
-})
-
 describe('P10 区域判据值域', () => {
-  it('options 非对象抛错；verbs 空白/缺省为 null；空白 label 回落 aria-label；空区域报 region-empty', () => {
+  it('options 非对象抛错；verbs 空白/缺省为 null；空白 label 回落 aria-label', () => {
     expect(() => registerAiRegion(null as never)).toThrow(/options are required/)
     expect(() => registerAiRegion('x' as never)).toThrow(/options are required/)
 
@@ -307,27 +223,11 @@ describe('P10 区域判据值域', () => {
     expect(verbsOfElement(button)).toEqual([])
     button.setAttribute('data-ai-verbs', 'click,fill')
     expect(verbsOfElement(button)).toEqual(['click', 'fill'])
-    expect(auditAiRegions().map((issue) => issue.code)).not.toContain('missing-name')
-
-    registerAiRegion({id: 'import.empty', root: makeRoot(''), risk: 'read', page: 'import'})
-    expect(auditAiRegions().map((issue) => issue.code)).toContain('region-empty')
   })
 })
 
-describe('P10 快照/上传参数值域（D-1…D-3）', () => {
-  it('limit 缺省与字符串数字、非法类型；regions 数组/nil；accept nil/数组/标量', () => {
-    enterImportPage()
-    registerRegion(makeRoot('<button data-ai-ref="import.upload.choose" aria-label="上传">上传</button>'))
-
-    expect(aiSnapshot({}).outcome).toBe('ok')
-    expect(aiSnapshot({limit: '2'}).outcome).toBe('ok')
-    expect(aiSnapshot({limit: 0}).outcome).toBe('failed')
-    expect(aiSnapshot({limit: 'abc'}).outcome).toBe('failed')
-    expect(aiSnapshot({regions: []}).outcome).toBe('ok')
-    expect(aiSnapshot({regions: 'x'}).outcome).toBe('failed')
-    expect(aiSnapshot({kinds: ['all']}).outcome).toBe('ok')
-    expect(aiSnapshot({text: 'true'}).outcome).toBe('ok')
-
+describe('P10 上传参数值域（D-3）', () => {
+  it('accept nil/数组/标量；路径类键拒收', () => {
     expect(validateUploadArgs({}).ok).toBe(true)
     expect(validateUploadArgs({accept: null}).ok).toBe(true)
     expect(validateUploadArgs({accept: ['xlsx']})).toEqual({ok: true, value: {ref: null, accept: ['xlsx']}})

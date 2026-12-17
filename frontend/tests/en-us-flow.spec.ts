@@ -115,8 +115,8 @@ async function mountPanel(): Promise<ReturnType<typeof mount>> {
   return wrapper
 }
 
-describe('C11-01 en-US 对话主链：空态 → 发送 → 正文 → 建议全走 en', () => {
-  it('空态问候与 chips 是英文；发送后正文与后续建议仍是英文，无 key 原文泄漏', async () => {
+describe('C11-01 en-US 对话主链：空态 → 发送 → 正文全走 en', () => {
+  it('空态问候与 chips 是英文；发送后正文仍是英文，无 key 原文泄漏', async () => {
     applyLocale('en-US')
     completeRound('Here is the summary you asked for.')
     const wrapper = await mountPanel()
@@ -138,15 +138,6 @@ describe('C11-01 en-US 对话主链：空态 → 发送 → 正文 → 建议全
     expect((api.chat.mock.calls[0]?.[0] as { message: string }).message).toBe('List all definitions')
     expect(store.historyLoaded).toBe(true)
     expect(wrapper.text()).toContain('Here is the summary you asked for.')
-
-    const suggestions = wrapper.find('[data-testid="followup-suggestions"]')
-    expect(suggestions.exists()).toBe(true)
-    const labels = wrapper.findAll('[data-testid="followup-suggestion"]').map((button) => button.text())
-    expect(labels.length).toBeGreaterThanOrEqual(2)
-    for (const label of labels) {
-      expect(label).not.toContain('ai.suggestions.')
-      expect(label).toMatch(/[A-Za-z]/)
-    }
     wrapper.unmount()
   }, 20_000)
 })

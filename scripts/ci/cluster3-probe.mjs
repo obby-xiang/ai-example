@@ -119,6 +119,9 @@ const PORTS = Object.freeze({
   stub: 23199
 })
 
+/** 当前种子目录里真实存在的配置定义编码（夹具任务与模板/上传/下载共用）。 */
+const CLUSTER3_DEF_CODE = 'MERP_HTAX_SS_010'
+
 const INSTANCES = Object.freeze([
   { key: 'a', node: 'node-a', port: PORTS.a },
   { key: 'b', node: 'node-b', port: PORTS.b },
@@ -161,6 +164,7 @@ function aiDataPath(pathname) {
   if (!pathname) return false
   let p = pathname.split('?')[0]
   if (p.length > 1 && p.endsWith('/')) p = p.slice(0, -1)
+  if (p === '/api/tasks' || p.startsWith('/api/tasks/')) return true
   if (p !== '/api/ai' && !p.startsWith('/api/ai/')) return false
   if (AI_PUBLIC_EXACT_PATHS.includes(p)) return false
   for (const sub of AI_CONFIG_SUBTREES) {
@@ -2106,19 +2110,14 @@ async function selectDefs(key, taskId, defCodes) {
 }
 
 /**
- * 把任务推进到 EXPORT 步（`PUT /api/tasks/{id}/step`）。
- *
- * 产品自「统一导出条件状态与单轮闭环」起，导出预检是 fail-closed：任务不在 EXPORT 步就拒绝
- * `start_export`（STEP_READY），任一配置项条件未决定也拒绝（CONDITIONS_DECIDED，除非已在 EXPORT 步
- * 且条件留空 = 用户明确全量）。本网的挂起/接管用例要的是一个"用户已走到导出步、条件留空"的就绪任务，
- * 否则 start_export 只回预检失败文本，连确认卡都到不了 —— 那不是本网要验的语义。
+ * 校验 fixture 任务已就绪：当前产品 EV2 禁止经通用 `PUT /api/tasks/{id}/step` 直写 EXPORT
+ * （EXPORT 只能由真实导出作业写），本网的挂起/接管用例以 create_task（当前活跃 DANGER 模型工具）
+ * 进入确认门，fixture 保持 SELECT_DEFS 即可提供真实任务上下文。
  */
 async function readyToExport(key, taskId) {
-  const { record, body } = await putJson(key, `/api/tasks/${taskId}/step`, { step: 'EXPORT' })
-  checkEq(record.status, 200, `PUT step=EXPORT（${key}）HTTP`)
-  check(body && body.success === true && body.data, `推进到 EXPORT 失败：${record.text.slice(0, 400)}`)
-  checkEq(body.data.currentStep, 'EXPORT', `任务 ${taskId} 的权威步骤`)
-  return body.data
+  const task = await getTask(key, taskId)
+  checkEq(task.currentStep, 'SELECT_DEFS', `任务 ${taskId} 的权威步骤`)
+  return task
 }
 
 async function getTask(key, taskId) {
@@ -2292,12 +2291,12 @@ async function fullReplayToTerminal(key, runId, timeoutMs = 90000, evidenceName 
   throw new Error(`全量回放 4 次仍未收到终帧（runId=${runId}）：${lastError ? lastError.message : '未知'}`)
 }
 
-async function waitRunStatus(key, runId, expected, timeoutMs = 60000) {
+async function waitRunStatus(key, runId, expected, timeoutMs = 60000, { identity = null } = {}) {
   const deadline = Date.now() + timeoutMs
   let last = null
   while (Date.now() < deadline) {
     try {
-      last = await runDetail(key, runId)
+      last = await runDetail(key, runId, { identity })
       const status = last.snapshot ? last.snapshot.status : null
       if (status === expected) return last
     } catch {
@@ -2310,6 +2309,24 @@ async function waitRunStatus(key, runId, expected, timeoutMs = 60000) {
 
 function ledgerFor(detail, toolCallId) {
   return (detail.ledger || []).filter((entry) => entry.toolCallId === toolCallId)
+}
+
+/**
+ * `create_task` 的执行证据（现行 run 详情只暴露 `ledgerCounts` 与 pending 条目投影，
+ * 不再回传整份 ledger 正文）：以 pending 条目的 executed/outcome/executedBy/resultText 为证据面。
+ */
+function executedCreateTaskEvidence(detail, toolCallId) {
+  const entry = pendingEntryIn(detail, toolCallId)
+  if (!entry || entry.executed !== true) return []
+  return [{
+    toolCallId,
+    name: entry.name,
+    status: entry.status,
+    outcome: entry.outcome,
+    executed: entry.executed,
+    executedBy: entry.executedBy,
+    resultText: entry.resultText
+  }]
 }
 
 /**
@@ -2351,8 +2368,9 @@ async function createSuspendedRun(
   { prefix, taskId, messageSuffix = '', waitForPark = true, evidenceName = null, identity = null }
 ) {
   const sessionId = await newSession(key, prefix, { identity })
-  const context = { page: 'tasks', taskType: 'EXPORT', step: 'EXPORT', taskId }
-  const message = `start_export 帮我导出 taskId=${taskId}${messageSuffix}`
+  const context = { page: 'tasks', taskType: 'EXPORT', step: 'SELECT_DEFS', taskId }
+  const title = `cluster3-${prefix}-${uniqueId('task')}`
+  const message = `tool=create_task&args=${JSON.stringify({ title, defCodes: [CLUSTER3_DEF_CODE], conditions: {}, openWizard: false })}${messageSuffix}`
   const evidence = evidenceName || (waitForPark ? 'A-parked.jsonl' : 'A-park-transition.jsonl')
   const stream = await chatOn(key, { sessionId, message, context }, { identity })
   let runId = null
@@ -3173,7 +3191,7 @@ async function caseSuspendCrossInstance() {
   await ensureUp()
   const suffix = uniqueId('cross')
   const task = await createTask('c', 'EXPORT', `cluster3-suspend-${suffix}`)
-  await selectDefs('c', task.id, ['CURRENCY'])
+  await selectDefs('c', task.id, [CLUSTER3_DEF_CODE])
   await readyToExport('c', task.id)
   const run = await createSuspendedRun('a', { prefix: 'cluster3-suspend', taskId: task.id, messageSuffix: ` ${suffix}` })
   caseLog(`挂起在 A（已 park 收流）runId=${run.runId} toolCallId=${run.toolCallId} taskId=${task.id} lastSeq=${run.lastSeq} 帧=${run.frames.map((f) => f.type).join(',')}（证据 ${run.evidence}）`)
@@ -3240,71 +3258,97 @@ async function caseSuspendCrossInstance() {
     }
   )
 
-  // ④ 决策后的重挂（产品自述标准时序）：B 差量 + C 全量都必须收到终帧。
-  //    B 差量：seq 连续 + **帧型/载荷**（复审 I1(b)(c)：只验 seq 时 outcome 错误仍能过）。
+  // ④ 决策后 create_task 真实执行；现行宿主链继续下发 navigate_to 并在前端挂起（不再自然 DONE）。
+  //    先等 create_task executed/ledger outcome=ok 与宿主挂起条目落定，再显式调用 cancel。
+  const executed = await waitCreateTaskExecutedAndHostParked('c', run.runId, run.toolCallId)
+  const cancel = await cancelOn('c', run.runId)
+  evidenceFirst(
+    (body) => saveEvidence('cancel.json', body),
+    () => cancel.body || { status: cancel.record.status, text: cancel.record.text },
+    () => {
+      checkEq(cancel.record.status, 200, 'C 侧取消 HTTP')
+      checkEq(cancel.body && cancel.body.cancelled, true, 'C 侧取消回执 cancelled')
+    }
+  )
+  await waitRunStatus('c', run.runId, 'CANCELLED', 60000)
+  await awaitCancelledCreateTask('c', run.runId, run.toolCallId, executed.hostNavId)
+
+  // ⑤ 取消终态后的两条重挂：B 差量（park lastSeq+1 起）与 C 全量都必须收到取消终帧；
+  //    两条连接逐帧一致（B 差量是 C 全量 park 后后缀）。
   const streamB = await reattachOn('b', run.runId, run.lastSeq, { timeoutMs: RUN.killTakeoverTimeoutMs })
   let terminalB = null
   let bDeltaSeqs = null
-  let bDeltaSummary = null
   try {
     terminalB = await streamB.waitTerminal(RUN.killTakeoverTimeoutMs)
     saveFrames('B-reattach.jsonl', streamB.frames)
-    checkEq(terminalB.type, 'done', 'B 侧决策后重挂终帧')
+    checkEq(terminalB.type, 'done', 'B 侧取消后重挂终帧')
+    checkEq(terminalB.cancelled, true, 'B 侧取消后重挂 done.cancelled')
     bDeltaSeqs = assertDeltaContiguous(streamB.frames, seqAdd(run.lastSeq, 1), 'B 侧补帧 seq（必须从 lastSeq+1 逐号连续）')
-    bDeltaSummary = assertDeltaFrames(streamB.frames, {
-      toolCallId: run.toolCallId,
-      expectedName: run.toolName,
-      label: 'B 侧决策后差量',
-      allowToolStart: false
-    })
     checkEqNumber(bDeltaSeqs[bDeltaSeqs.length - 1], terminalB.seq, 'B 侧补帧末号 = 终帧 seq')
   } finally {
     saveFrames('B-reattach.jsonl', streamB.frames)
     streamB.close()
   }
 
-  //    C 连接是从 0 全量重挂 ⇒ 整本帧册都要满足（不再只验 seq）。
   const streamC = await reattachOn('c', run.runId, 0, { timeoutMs: RUN.killTakeoverTimeoutMs })
   let terminalC = null
   let cSeqs = null
-  let cLedger = null
+  let cBusiness = null
   try {
     terminalC = await streamC.waitTerminal(RUN.killTakeoverTimeoutMs)
     saveFrames('C-reattach.jsonl', streamC.frames)
-    checkEq(terminalC.type, 'done', 'C 侧决策后重挂终帧')
-    cLedger = assertFrameLedger(streamC.frames, { toolCallId: run.toolCallId, label: 'C 侧决策后重挂帧册' })
-    cSeqs = seqsOf(streamC.frames, 'C 侧决策后重挂')
+    checkEq(terminalC.type, 'done', 'C 侧取消后重挂终帧')
+    checkEq(terminalC.cancelled, true, 'C 侧取消后重挂 done.cancelled')
+    cSeqs = seqsOf(streamC.frames, 'C 侧取消后重挂')
+    cBusiness = businessFrames(streamC.frames)
   } finally {
     saveFrames('C-reattach.jsonl', streamC.frames)
     streamC.close()
   }
 
-  // ⑤ 全量回放帧册（关键帧各恰一次 + 顺序 + seq 逐号连续 + 帧型白名单 + 关键载荷）。
+  // ⑥ 全量回放帧册：create_task 已批准执行 + 宿主 navigate_to 挂起帧 + 取消结局帧 + done{cancelled:true}。
   const full = await fullReplayToTerminal('a', run.runId, 90000, 'A-full.jsonl')
-  const ledgerSummary = assertFrameLedger(full, { toolCallId: run.toolCallId })
+  const ledgerSummary = assertCancelledCreateTaskFrames(full, {
+    toolCallId: run.toolCallId,
+    hostNavId: executed.hostNavId,
+    label: 'A 取消后全量回放'
+  })
+  assertCancelledCreateTaskFrames(streamC.frames, {
+    toolCallId: run.toolCallId,
+    hostNavId: executed.hostNavId,
+    label: 'C 取消后全量重挂'
+  })
   checkEq(
     JSON.stringify(seqsOf(full, 'A 全量回放')),
     JSON.stringify(cSeqs),
-    'A 全量回放 seq 与 C 决策后重挂 seq（两条独立连接必须同号同序）'
+    'A 全量回放 seq 与 C 取消后重挂 seq（两条独立连接必须同号同序）'
+  )
+  const bExpected = cBusiness.filter((frame) => seqBig(frame.seq) !== null && seqBig(frame.seq) > seqBig(run.lastSeq))
+  checkEq(
+    JSON.stringify(seqsOf(streamB.frames, 'B 取消后差量')),
+    JSON.stringify(seqsOf(bExpected, 'C 全量 park 后后缀')),
+    'B 差量 seq 必须是 C 全量的连续后缀（不重不漏）'
   )
   checkEq(
-    JSON.stringify(bDeltaSeqs),
-    JSON.stringify(cSeqs.filter((seq) => seqBig(seq) > seqBig(run.lastSeq))),
-    'B 差量必须是 C 全量的连续后缀（不重不漏）'
+    stableStringify(businessFrames(streamB.frames).map(serverFields)),
+    stableStringify(bExpected.map(serverFields)),
+    'B 差量帧必须与 C 全量 park 后后缀逐帧全字段一致'
   )
 
   // 证据优先（复审 N1）：run-detail / jobs / history 各自先落盘再断言，且增量补齐。
   const detail = await runDetail('b', run.runId)
-  const ledger = ledgerFor(detail, run.toolCallId)
+  const ledger = executedCreateTaskEvidence(detail, run.toolCallId)
   const detailEvidence = {
     runId: run.runId,
     status: detail.snapshot ? detail.snapshot.status : null,
     ledgerCounts: detail.ledgerCounts,
     ledger,
     frameLedger: ledgerSummary.types,
-    lastSeqScope: ledgerSummary.lastSeqScope,
+    lastSeqScope: FULL_REPLAY_TIP_SCOPE,
     parkedSeq: run.lastSeq,
     preDecisionReplayFrames: preCReplay.frames,
+    hostNavId: executed.hostNavId,
+    cancel: cancel.body,
     bDeltaSeqs,
     cSeqs
   }
@@ -3312,33 +3356,38 @@ async function caseSuspendCrossInstance() {
     (snapshot) => saveEvidence('run-detail.json', snapshot),
     () => detailEvidence,
     () => {
-      checkEq(detail.snapshot.status, 'DONE', 'run 终态')
-      checkEq(Number(detail.ledgerCounts.start_export), 1, '台账 start_export 恰一次')
+      checkEq(detail.snapshot.status, 'CANCELLED', 'run 取消终态')
+      checkEq(Number(detail.ledgerCounts.create_task), 1, '台账 create_task 恰一次')
       checkEq(ledger.length, 1, '该 toolCallId 台账条目数')
       checkIn(ledger[0].executedBy, [STATE.instanceIds.a, STATE.instanceIds.c], '台账执行实例（A 的等待方或 C 的接管者）')
       checkEq(ledger[0].outcome, 'ok', '跨实例台账 outcome 必须是 ok')
       checkNonEmptyString(ledger[0].resultText, '跨实例台账 resultText')
+      const createdEntry = pendingEntryIn(detail, run.toolCallId)
+      checkEq(createdEntry && createdEntry.status, 'APPROVED', '取消后 create_task 条目仍为 APPROVED')
+      checkEq(createdEntry && createdEntry.executed, true, '取消后 create_task 条目仍记录 executed')
+      const navEntry = pendingEntryIn(detail, executed.hostNavId)
+      checkEq(navEntry && navEntry.status, 'CANCELLED', '取消后宿主 navigate_to 条目 CANCELLED')
     }
   )
 
   const jobs = await jobsOf('c', task.id)
   detailEvidence.jobs = jobs.length
   saveEvidence('run-detail.json', detailEvidence)
-  checkEq(jobs.length, 1, '跨实例决策后作业数恰 1')
+  checkEq(jobs.length, 0, 'create_task 执行不创建导出作业')
   const historyB = await historyStable('b', run.sessionId, suffix)
   const historyC = await historyStable('c', run.sessionId, suffix)
   detailEvidence.history = { b: historyB.total, c: historyC.total }
   saveEvidence('run-detail.json', detailEvidence)
   checkEq(historyC.total, historyB.total, 'B/C history total')
 
-  caseLog(`决策落 C（storedBy=C，outcome=${confirm.body.resumeOutcome}）；决策前重挂回放后即收流（B 差量=0 帧 / C 全量=${preCReplay.frames} 帧，逐帧全字段一致），收流后仍 SUSPENDED；决策后 B 差量 ${bDeltaSeqs[0]}..${bDeltaSeqs[bDeltaSeqs.length - 1]}（${bDeltaSummary.deltas} delta，含 decision/result 载荷校验）、C 全量帧册=${cLedger.types} 都收到 done；A 全量帧册=${ledgerSummary.types}；台账 executedBy=${ledger[0].executedBy} outcome=ok`)
+  caseLog(`决策落 C（storedBy=C，outcome=${confirm.body.resumeOutcome}）；决策前重挂回放后即收流（B 差量=0 帧 / C 全量=${preCReplay.frames} 帧，逐帧全字段一致），收流后仍 SUSPENDED；create_task 已执行（ledger ok）后宿主挂起 ${executed.hostNavId}，显式 cancel 后 run=CANCELLED；B 差量 ${bDeltaSeqs[0]}..${bDeltaSeqs[bDeltaSeqs.length - 1]} 与 C/A 全量帧册=${ledgerSummary.types} 均收到 done{cancelled:true}；台账 executedBy=${ledger[0].executedBy} outcome=ok`)
 }
 
 // ── 用例 7：跨实例幂等 ─────────────────────────────────────────────────────
 
 async function newSuspendedTask(prefix) {
   const task = await createTask('a', 'EXPORT', `${prefix}-${uniqueId('t')}`)
-  await selectDefs('a', task.id, ['CURRENCY'])
+  await selectDefs('a', task.id, [CLUSTER3_DEF_CODE])
   await readyToExport('a', task.id)
   return task
 }
@@ -3347,28 +3396,49 @@ async function caseIdempotencyCrossInstance() {
   await ensureUp()
 
   // ① 首次决策成功后，同一 runId+toolCallId 在另一实例重复决策 → 409 DUPLICATE。
+  //    当前宿主链批准后继续发 navigate_to 挂起；先等 create_task executed/ledger ok，
+  //    在挂起态核对重复决策 409 与唯一副作用，再显式取消并断言 CANCELLED/done{cancelled:true}。
   const task1 = await newSuspendedTask('cluster3-idem')
   const run1 = await createSuspendedRun('a', { prefix: 'cluster3-idem', taskId: task1.id, messageSuffix: ` ${uniqueId('i1')}` })
   const first = await confirmOn('a', { runId: run1.runId, toolCallId: run1.toolCallId, reason: 'first decision' })
   checkEq(first.record.status, 200, '首次决策 HTTP')
   check(first.body && first.body.accepted === true, `首次决策未被接受：${first.record.text.slice(0, 400)}`)
-  const full1 = await fullReplayToTerminal('a', run1.runId, 120000)
-  checkEq(terminalType(full1), 'done', '首次决策后的终帧类型')
+  const exec1 = await waitCreateTaskExecutedAndHostParked('a', run1.runId, run1.toolCallId)
 
   const dup = await confirmOn('b', { runId: run1.runId, toolCallId: run1.toolCallId, reason: 'duplicate decision' })
   checkEq(dup.record.status, 409, '重复决策 HTTP')
   check(dup.body && dup.body.code === 'DUPLICATE_TOOL_CALL_ID', `重复决策 code：${dup.record.text.slice(0, 400)}`)
   const detail1 = await runDetail('b', run1.runId)
-  checkEq(Number(detail1.ledgerCounts.start_export), 1, '重复决策后台账 start_export 仍为 1')
+  checkEq(Number(detail1.ledgerCounts.create_task), 1, '重复决策后台账 create_task 仍为 1')
   const jobs1 = await jobsOf('c', task1.id)
-  checkEq(jobs1.length, 1, '重复决策后作业数仍为 1')
+  checkEq(jobs1.length, 0, '重复决策后仍无导出作业')
   // 幂等索引键：`RunStore#runScopedKey(IDEM_PREFIX, runId)`，tag = `{<tenant>:<user>:run:<runId>}`
   // （租户任务 2：身份进 tag，否则同 runId 跨身份会落到同一个哈希上）。
   const idemKey = `ai:idem:{${AI_TENANT_ID}:${AI_USER_ID}:run:${run1.runId}}`
   const idemField = `${run1.runId}:${run1.toolCallId}`
   const idemValue = redisHget(idemKey, idemField)
   check(idemValue && idemValue.length > 0, `幂等索引缺失：HGET ${idemKey} ${idemField}`)
-  saveEvidence('duplicate-decision.json', { status: dup.record.status, body: dup.body, idemKey, idemField, idemValue })
+  const cancel1 = await cancelOn('c', run1.runId)
+  checkEq(cancel1.record.status, 200, `幂等首轮取消 HTTP（体=${cancel1.record.text.slice(0, 400)}）`)
+  checkEq(cancel1.body && cancel1.body.cancelled, true, '幂等首轮取消回执 cancelled')
+  await waitRunStatus('b', run1.runId, 'CANCELLED', 60000)
+  await awaitCancelledCreateTask('b', run1.runId, run1.toolCallId, exec1.hostNavId)
+  const full1 = await fullReplayToTerminal('a', run1.runId, 90000, 'idem-run1-full.jsonl')
+  const ledgerSummary1 = assertCancelledCreateTaskFrames(full1, {
+    toolCallId: run1.toolCallId,
+    hostNavId: exec1.hostNavId,
+    label: '幂等首轮取消后全量回放'
+  })
+  saveEvidence('duplicate-decision.json', {
+    status: dup.record.status,
+    body: dup.body,
+    idemKey,
+    idemField,
+    idemValue,
+    hostNavId: exec1.hostNavId,
+    cancel: { status: cancel1.record.status, body: cancel1.body },
+    frameLedger: ledgerSummary1.types
+  })
 
   // ② 并发双决策（B/C 同时发同一 runId+toolCallId）→ 恰一个 200、一个 409，副作用恰一次。
   const task2 = await newSuspendedTask('cluster3-idem-concurrent')
@@ -3380,26 +3450,41 @@ async function caseIdempotencyCrossInstance() {
   const statuses = [rB.record.status, rC.record.status].sort((x, y) => x - y)
   checkDeepEq(statuses, [200, 409], `并发双决策状态码（B=${rB.record.status} C=${rC.record.status}）`)
   const winner = rB.record.status === 200 ? rB : rC
+  const winnerKey = rB.record.status === 200 ? 'b' : 'c'
   const loser = rB.record.status === 409 ? rB : rC
   check(winner.body && winner.body.accepted === true, `并发胜方未返回 accepted=true：${winner.record.text.slice(0, 400)}`)
   check(loser.body && loser.body.code === 'DUPLICATE_TOOL_CALL_ID', `并发败方 code：${loser.record.text.slice(0, 400)}`)
 
-  const full2 = await fullReplayToTerminal('a', run2.runId, 120000)
-  checkEq(terminalType(full2), 'done', '并发决策后的终帧类型')
+  const exec2 = await waitCreateTaskExecutedAndHostParked('a', run2.runId, run2.toolCallId)
+  const cancel2 = await cancelOn(winnerKey, run2.runId)
+  checkEq(cancel2.record.status, 200, `并发决策取消 HTTP（体=${cancel2.record.text.slice(0, 400)}）`)
+  checkEq(cancel2.body && cancel2.body.cancelled, true, '并发决策取消回执 cancelled')
+  await waitRunStatus('a', run2.runId, 'CANCELLED', 60000)
+  await awaitCancelledCreateTask('a', run2.runId, run2.toolCallId, exec2.hostNavId)
+  const full2 = await fullReplayToTerminal('c', run2.runId, 90000, 'idem-run2-full.jsonl')
+  const ledgerSummary2 = assertCancelledCreateTaskFrames(full2, {
+    toolCallId: run2.toolCallId,
+    hostNavId: exec2.hostNavId,
+    label: '幂等并发取消后全量回放'
+  })
   checkEq(countOf(full2, 'confirm_decision', run2.toolCallId), 1, '并发决策 confirm_decision 恰一次')
   checkEq(countOf(full2, 'tool_start', run2.toolCallId), 1, '并发决策 tool_start 恰一次')
   const detail2 = await runDetail('c', run2.runId)
-  checkEq(Number(detail2.ledgerCounts.start_export), 1, '并发决策后台账 start_export 恰一次')
+  checkEq(detail2.snapshot ? detail2.snapshot.status : null, 'CANCELLED', '并发决策取消后 run 终态')
+  checkEq(Number(detail2.ledgerCounts.create_task), 1, '并发决策后台账 create_task 恰一次')
   const jobs2 = await jobsOf('c', task2.id)
-  checkEq(jobs2.length, 1, '并发决策后作业数恰 1')
+  checkEq(jobs2.length, 0, '并发决策后仍无导出作业')
 
   saveEvidence('concurrent-decision.json', {
     B: { status: rB.record.status, body: rB.body },
     C: { status: rC.record.status, body: rC.body },
+    hostNavId: exec2.hostNavId,
+    cancel: { status: cancel2.record.status, body: cancel2.body },
+    frameLedger: ledgerSummary2.types,
     ledgerCounts: detail2.ledgerCounts,
     jobs: jobs2.length
   })
-  caseLog(`重复决策 409（${dup.body.code}）；并发双决策 [${statuses.join(',')}]；两轮副作用均恰一次`)
+  caseLog(`重复决策 409（${dup.body.code}）；并发双决策 [${statuses.join(',')}]；两轮均先执行 create_task（ledger ok）后宿主挂起 navigate_to、显式取消到 CANCELLED/done{cancelled:true}，副作用均恰一次`)
 }
 
 // ── 用例 7b：跨实例会话销毁（完整清理 + 在途 deferred）─────────────────────
@@ -3407,7 +3492,7 @@ async function caseIdempotencyCrossInstance() {
 async function caseSessionPurgeCrossInstance() {
   await ensureUp()
   const task = await createTask('a', 'EXPORT', `cluster3-purge-${uniqueId('t')}`)
-  await selectDefs('a', task.id, ['CURRENCY'])
+  await selectDefs('a', task.id, [CLUSTER3_DEF_CODE])
   const keep = await runPlainChat('a', 'cluster3-purge-keep')
   const target = await runPlainChat('a', 'cluster3-purge-target')
   // 数据库完整历史端点（/history/{sid}/messages）已随 ai_chat_message 移除 ⇒ 销毁前后的"存在/无残留"
@@ -3720,15 +3805,20 @@ async function caseConfigHotReload() {
 
 // ── 用例 9：共享文件下载 ───────────────────────────────────────────────────
 
-function multipartBody(fieldName, filename, contentType, bytes) {
+function multipartBody(fieldName, filename, contentType, bytes, fields = {}) {
   const boundary = `----cluster3-${crypto.randomBytes(8).toString('hex')}`
   const head = Buffer.from(
     `--${boundary}\r\nContent-Disposition: form-data; name="${fieldName}"; filename="${filename}"\r\n` +
     `Content-Type: ${contentType}\r\n\r\n`,
     'utf8'
   )
+  // 上传契约要求随 multipart 携带草案选择集 `defCodes`（缺失即 400）；与前端 uploadFile 同形。
+  const extra = Object.entries(fields).map(([name, value]) => Buffer.from(
+    `\r\n--${boundary}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}`,
+    'utf8'
+  ))
   const tail = Buffer.from(`\r\n--${boundary}--\r\n`, 'utf8')
-  return { boundary, body: Buffer.concat([head, bytes, tail]) }
+  return { boundary, body: Buffer.concat([head, bytes, ...extra, tail]) }
 }
 
 async function downloadFile(key, taskId, codes, options = {}) {
@@ -3745,15 +3835,21 @@ async function downloadFile(key, taskId, codes, options = {}) {
 async function caseSharedFileDownload() {
   await ensureUp()
   const task = await createTask('a', 'EXPORT', `cluster3-files-${uniqueId('t')}`)
-  await selectDefs('a', task.id, ['CURRENCY'])
-  const template = await httpRequest(directUrl('a', `/api/tasks/${task.id}/files/templates?codes=CURRENCY`), {
+  await selectDefs('a', task.id, [CLUSTER3_DEF_CODE])
+  const template = await httpRequest(directUrl('a', `/api/tasks/${task.id}/files/templates?codes=${CLUSTER3_DEF_CODE}`), {
     timeoutMs: 30000,
     routeKind: 'template',
     directNode: directNode('a')
   })
   checkEq(template.status, 200, '下载模板 HTTP')
   checkGe(template.body.length, 1, '模板字节数')
-  const upload = multipartBody('file', 'CURRENCY.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', template.body)
+  const upload = multipartBody(
+    'file',
+    `${CLUSTER3_DEF_CODE}.xlsx`,
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    template.body,
+    { defCodes: CLUSTER3_DEF_CODE }
+  )
   const uploaded = await httpRequest(directUrl('a', `/api/tasks/${task.id}/files/upload`), {
     method: 'POST',
     headers: {
@@ -3773,9 +3869,9 @@ async function caseSharedFileDownload() {
   const uploadedSha = sha256(template.body)
   const results = {}
   for (const [label, fetch] of [
-    ['B', () => downloadFile('b', task.id, 'CURRENCY')],
-    ['C', () => downloadFile('c', task.id, 'CURRENCY')],
-    ['proxy', () => downloadFile(null, task.id, 'CURRENCY', { viaProxy: true })]
+    ['B', () => downloadFile('b', task.id, CLUSTER3_DEF_CODE)],
+    ['C', () => downloadFile('c', task.id, CLUSTER3_DEF_CODE)],
+    ['proxy', () => downloadFile(null, task.id, CLUSTER3_DEF_CODE, { viaProxy: true })]
   ]) {
     const record = await fetch()
     checkEq(record.status, 200, `共享文件下载（${label}）HTTP`)
@@ -3806,15 +3902,21 @@ async function caseSharedFileDownload() {
  */
 async function createUploadedFixture(prefix) {
   const task = await createTask('a', 'EXPORT', `${prefix}-${uniqueId('t')}`)
-  await selectDefs('a', task.id, ['CURRENCY'])
-  const template = await httpRequest(directUrl('a', `/api/tasks/${task.id}/files/templates?codes=CURRENCY`), {
+  await selectDefs('a', task.id, [CLUSTER3_DEF_CODE])
+  const template = await httpRequest(directUrl('a', `/api/tasks/${task.id}/files/templates?codes=${CLUSTER3_DEF_CODE}`), {
     timeoutMs: 30000,
     routeKind: 'template',
     directNode: directNode('a')
   })
   checkEq(template.status, 200, `fixture 模板下载 HTTP（${prefix}）`)
   checkGe(template.body.length, 1, `fixture 模板字节数（${prefix}）`)
-  const upload = multipartBody('file', 'CURRENCY.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', template.body)
+  const upload = multipartBody(
+    'file',
+    `${CLUSTER3_DEF_CODE}.xlsx`,
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    template.body,
+    { defCodes: CLUSTER3_DEF_CODE }
+  )
   const uploaded = await httpRequest(directUrl('a', `/api/tasks/${task.id}/files/upload`), {
     method: 'POST',
     headers: {
@@ -3835,7 +3937,7 @@ async function createUploadedFixture(prefix) {
 }
 
 async function redownloadAfterKill(label, fixture) {
-  const record = await downloadFile(label, fixture.taskId, 'CURRENCY')
+  const record = await downloadFile(label, fixture.taskId, CLUSTER3_DEF_CODE)
   checkEq(record.status, 200, `A 死亡后共享文件下载（${label}）HTTP`)
   checkEq(sha256(record.body), fixture.sha256, `A 死亡后共享文件下载（${label}）sha256`)
 }
@@ -3926,28 +4028,36 @@ async function caseSuspendKillA() {
   Object.assign(takeover, { resumeOutcome: confirm.body.resumeOutcome })
   saveEvidence('takeover.json', takeover)
 
+  // 现行宿主链：B 接管执行 create_task 后继续发 navigate_to 挂起（不再自然 DONE）。
+  // 先等 create_task executed/ledger outcome=ok 与宿主挂起条目落定，再在 B 上显式取消。
+  const executed = await waitCreateTaskExecutedAndHostParked('b', run.runId, run.toolCallId)
+  const cancel = await cancelOn('b', run.runId)
+  evidenceFirst(
+    (body) => saveEvidence('cancel.json', body),
+    () => cancel.body || { status: cancel.record.status, text: cancel.record.text },
+    () => {
+      checkEq(cancel.record.status, 200, `B 侧取消 HTTP：${cancel.record.text.slice(0, 400)}`)
+      checkEq(cancel.body && cancel.body.cancelled, true, 'B 侧取消回执 cancelled')
+    }
+  )
+  await waitRunStatus('b', run.runId, 'CANCELLED', 60000)
+  await awaitCancelledCreateTask('b', run.runId, run.toolCallId, executed.hostNavId)
+  Object.assign(takeover, { hostNavId: executed.hostNavId, cancel: cancel.body })
+  saveEvidence('takeover.json', takeover)
+
   const streamB = await reattachOn('b', run.runId, run.lastSeq, { timeoutMs: RUN.killTakeoverTimeoutMs })
   let terminal = null
   let bDeltaSeqs = null
-  let bDeltaSummary = null
   try {
     terminal = await streamB.waitTerminal(RUN.killTakeoverTimeoutMs)
     // 证据优先：终帧到手先落盘，再断言（下面的 finally 保证失败/超时也有帧）。
     saveFrames('B-takeover.jsonl', streamB.frames)
-    checkEq(terminal.type, 'done', 'B 侧接管终帧')
+    checkEq(terminal.type, 'done', 'B 侧取消后重挂终帧')
+    checkEq(terminal.cancelled, true, 'B 侧取消后重挂 done.cancelled')
     bDeltaSeqs = assertDeltaContiguous(streamB.frames, seqAdd(run.lastSeq, 1), 'B 侧接管补帧 seq（必须从 lastSeq+1 逐号连续）')
-    // 差量的帧型/载荷（复审 I1(c)）：此处允许 tool_start（窗口里原实例可能落档、或续跑补发）。
-    bDeltaSummary = assertDeltaFrames(streamB.frames, {
-      toolCallId: run.toolCallId,
-      expectedName: run.toolName,
-      label: 'B 侧接管差量',
-      allowToolStart: true
-    })
     Object.assign(takeover, {
       takeoverMs: Date.now() - killedAt,
-      bDeltaSeqs,
-      bDeltaToolStartFrames: bDeltaSummary.toolStarts,
-      bDeltaDeltas: bDeltaSummary.deltas
+      bDeltaSeqs
     })
     saveEvidence('takeover.json', takeover)
   } finally {
@@ -3956,17 +4066,28 @@ async function caseSuspendKillA() {
   }
 
   const full = await fullReplayToTerminal('c', run.runId, 90000, 'C-full.jsonl')
-  const ledgerSummary = assertFrameLedger(full, { toolCallId: run.toolCallId })
+  const ledgerSummary = assertCancelledCreateTaskFrames(full, {
+    toolCallId: run.toolCallId,
+    hostNavId: executed.hostNavId,
+    label: 'C 取消后全量回放'
+  })
   checkEq(
     JSON.stringify(bDeltaSeqs),
     JSON.stringify(seqsOf(full, 'C 全量回放').filter((seq) => seqBig(seq) > seqBig(run.lastSeq))),
     'B 差量必须是 C 全量的连续后缀（不重不漏）'
   )
+  const fullTail = businessFrames(full).filter((frame) => seqBig(frame.seq) !== null
+    && seqBig(frame.seq) > seqBig(run.lastSeq))
+  checkEq(
+    stableStringify(businessFrames(streamB.frames).map(serverFields)),
+    stableStringify(fullTail.map(serverFields)),
+    'B 差量帧必须与 C 全量 park 后后缀逐帧全字段一致'
+  )
   // 帧册收口（复审 N3）：只记录观测 —— "SIGKILL 前客户端有没有看到 tool_start"；
   // 不推断这一帧是谁发的（A 落档 vs 续跑补发，在客户端证据上不可区分）。
   Object.assign(takeover, {
     frameLedger: ledgerSummary.types,
-    frameLedgerTipScope: ledgerSummary.lastSeqScope,
+    frameLedgerTipScope: FULL_REPLAY_TIP_SCOPE,
     ...observation
   })
   saveEvidence('takeover.json', takeover)
@@ -3977,26 +4098,31 @@ async function caseSuspendKillA() {
 
   // 证据优先（复审 N1）：run-detail / ledger 先落盘，再断言（takeover.json 增量补齐）。
   const detail = await runDetail('c', run.runId)
-  const ledger = ledgerFor(detail, run.toolCallId)
+  const ledger = executedCreateTaskEvidence(detail, run.toolCallId)
   Object.assign(takeover, {
     snapshotStatus: detail.snapshot ? detail.snapshot.status : null,
     ledgerCounts: detail.ledgerCounts,
     ledger,
-    lastSeqScope: ledgerSummary.lastSeqScope
+    lastSeqScope: FULL_REPLAY_TIP_SCOPE
   })
   saveEvidence('run-detail.json', { runId: run.runId, snapshot: detail.snapshot, ledgerCounts: detail.ledgerCounts, ledger })
   saveEvidence('takeover.json', takeover)
-  checkEq(detail.snapshot.status, 'DONE', 'run 终态')
-  checkEq(Number(detail.ledgerCounts.start_export), 1, '共享库台账 start_export 恰一次')
+  checkEq(detail.snapshot.status, 'CANCELLED', 'run 取消终态')
+  checkEq(Number(detail.ledgerCounts.create_task), 1, '共享库台账 create_task 恰一次')
   checkEq(ledger.length, 1, '台账条目数')
   checkEq(ledger[0].executedBy, STATE.instanceIds.b, '台账 executedBy 必须是接管实例 B（共享库形态）')
   checkEq(ledger[0].outcome, 'ok', '台账 outcome 必须是成功（ok）')
+  const createdEntry = pendingEntryIn(detail, run.toolCallId)
+  checkEq(createdEntry && createdEntry.status, 'APPROVED', '取消后 create_task 条目仍为 APPROVED')
+  checkEq(createdEntry && createdEntry.executed, true, '取消后 create_task 条目仍记录 executed')
+  const navEntry = pendingEntryIn(detail, executed.hostNavId)
+  checkEq(navEntry && navEntry.status, 'CANCELLED', '取消后宿主 navigate_to 条目 CANCELLED')
 
   const jobs = await jobsOf('c', taskId)
   takeover.jobs = jobs.length
   saveEvidence('takeover.json', takeover)
-  checkEq(jobs.length, 1, '接管执行后作业数恰 1')
-  const history = await historyStable('c', run.sessionId, 'start_export')
+  checkEq(jobs.length, 0, 'create_task 接管执行不创建导出作业')
+  const history = await historyStable('c', run.sessionId, 'tool=create_task')
   takeover.historyTotal = history.total
   saveEvidence('takeover.json', takeover)
   checkGe(history.total, 2, 'A 死亡后 C 侧 history 至少 user + assistant')
@@ -4006,7 +4132,7 @@ async function caseSuspendKillA() {
 
   Object.assign(takeover, { fixture })
   saveEvidence('takeover.json', takeover)
-  caseLog(`kill A → B 接管：outcome=${confirm.body.resumeOutcome}，${takeover.takeoverMs}ms 收到 done；帧册=${ledgerSummary.types}；kill 前已见 tool_start=${observation.toolStartSeenBeforeKill}（观测值，不推断来源）；台账 executedBy=B outcome=ok；A 死后 B/C 仍能下载共享文件`)
+  caseLog(`kill A → B 接管：outcome=${confirm.body.resumeOutcome}，${takeover.takeoverMs}ms 收到 done{cancelled:true}；create_task 已执行（ledger ok）后宿主挂起 ${executed.hostNavId} 再显式 cancel；帧册=${ledgerSummary.types}；kill 前已见 tool_start=${observation.toolStartSeenBeforeKill}（观测值，不推断来源）；台账 executedBy=B outcome=ok；A 死后 B/C 仍能下载共享文件`)
 }
 
 // ── 用例 11：流式中 kill A → 僵尸扫描接管 ─────────────────────────────────
@@ -4134,7 +4260,7 @@ async function waitJobStatus(key, jobId, expected, timeoutMs) {
 async function caseJobKillA() {
   await ensureUp()
   const task = await createTask('a', 'EXPORT', `cluster3-job-kill-${uniqueId('t')}`)
-  await selectDefs('a', task.id, ['CURRENCY', 'DOC_TYPE', 'APPROVE_ROLE'])
+  await selectDefs('a', task.id, [CLUSTER3_DEF_CODE, 'DOC_TYPE', 'APPROVE_ROLE'])
   const created = await postJson('a', `/api/tasks/${task.id}/jobs`, { jobType: 'EXPORT' })
   checkEq(created.record.status, 201, `创建导出作业 HTTP：${created.record.text.slice(0, 400)}`)
   const jobId = created.body && created.body.data ? created.body.data.id : null
@@ -4629,7 +4755,7 @@ async function caseRedisOutageRecovery() {
  * <li><b>R-1 `UNKNOWN` 不得执行</b>：取消状态读不出来 ≠ "未取消"。注入方式 = 把权威键
  *     `ai:cancel:<runId>` 改成 LIST（产品 `GET` 得 WRONGTYPE ⇒ 三态里的 `UNKNOWN`）。
  *     此时 `/runs/{runId}/resume` 必须给出 typed 拒绝（`CANCEL_STATE_UNKNOWN`），用户在别的
- *     实例上"批准"也不得把 `start_export` 跑起来；条目状态与终帧一概不动（未知不是已取消）。</li>
+ *     实例上"批准"也不得把已批准工具跑起来；条目状态与终帧一概不动（未知不是已取消）。</li>
  * <li><b>R-2 已 `CANCELLED` 不得误认领</b>：取消收敛后，再从另一个实例批准 / 直接续跑都必须
  *     被取消语义拒绝（`DUPLICATE_TOOL_CALL_ID` / `ALREADY_CANCELLED`）：认领表不得出现该条目、
  *     台账不得有执行记录、作业数不变。</li>
@@ -4700,8 +4826,164 @@ function executionClaimValue(runId, toolCallId) {
   return executionClaimPresent(runId, toolCallId) ? redisCli('HGET', executionClaimKey(runId), toolCallId) : ''
 }
 
-async function cancelOn(key, runId) {
-  return postJson(key, `/api/ai/cancel/${encodeURIComponent(runId)}`, {})
+async function cancelOn(key, runId, { identity = null } = {}) {
+  return postJson(key, `/api/ai/cancel/${encodeURIComponent(runId)}`, {}, { identity })
+}
+
+/** 等 `create_task` 落账为已执行（条目 APPROVED+executed 且台账恰一条 outcome=ok）。 */
+async function waitCreateTaskExecuted(key, runId, toolCallId, { identity = null, timeoutMs = 30000 } = {}) {
+  const deadline = Date.now() + timeoutMs
+  let last = null
+  while (Date.now() < deadline) {
+    try {
+      const detail = await runDetail(key, runId, { identity })
+      const entry = pendingEntryIn(detail, toolCallId)
+      const countOk = Number(detail.ledgerCounts?.create_task ?? 0) === 1
+      last = {
+        runStatus: detail.snapshot ? detail.snapshot.status : null,
+        entry: entry ? {status: entry.status, executed: entry.executed, outcome: entry.outcome, executedBy: entry.executedBy} : null,
+        ledgerCounts: detail.ledgerCounts
+      }
+      if (entry && entry.status === 'APPROVED' && entry.executed === true && entry.outcome === 'ok'
+          && countOk) {
+        return {detail, entry, ledger: executedCreateTaskEvidence(detail, toolCallId)[0]}
+      }
+    } catch (e) {
+      last = {error: e.message}
+    }
+    await sleep(300)
+  }
+  throw new Error(`create_task ${toolCallId} 未在 ${timeoutMs}ms 内确认 executed/ledger outcome=ok：${JSON.stringify(last)}`)
+}
+
+/**
+ * 等 `create_task` 执行后的宿主挂起帧落定：`openWizard=false` 仍会由宿主发
+ * `host-nav-<runId>-<taskId>` 的 navigate_to 并 park（现行产品链，不是自然 DONE）。
+ * 返回宿主导航条目的确定性 toolCallId，后续取消/帧册按它核对挂起与取消帧。
+ */
+async function waitCreateTaskExecutedAndHostParked(key, runId, toolCallId, { identity = null, timeoutMs = 30000 } = {}) {
+  const deadline = Date.now() + timeoutMs
+  let last = null
+  while (Date.now() < deadline) {
+    try {
+      const detail = await runDetail(key, runId, { identity })
+      const entries = detail.pending || []
+      const created = pendingEntryIn(detail, toolCallId)
+      const hostPrefix = `host-nav-${runId}-`
+      const nav = entries.find((entry) => entry && entry.name === 'navigate_to'
+        && entry.kind === 'FRONTEND' && typeof entry.toolCallId === 'string'
+        && entry.toolCallId.startsWith(hostPrefix))
+      const countOk = Number(detail.ledgerCounts?.create_task ?? 0) === 1
+      last = {
+        runStatus: detail.snapshot ? detail.snapshot.status : null,
+        created: created ? {status: created.status, executed: created.executed, outcome: created.outcome} : null,
+        hostNav: nav ? {toolCallId: nav.toolCallId, status: nav.status, kind: nav.kind} : null,
+        ledgerCounts: detail.ledgerCounts
+      }
+      if (created && created.status === 'APPROVED' && created.executed === true && created.outcome === 'ok'
+          && countOk
+          && nav && nav.status === 'PENDING' && nav.kind === 'FRONTEND') {
+        return {detail, hostNavId: nav.toolCallId, createEntry: created, ledger: executedCreateTaskEvidence(detail, toolCallId)[0]}
+      }
+    } catch (e) {
+      last = {error: e.message}
+    }
+    await sleep(300)
+  }
+  throw new Error(`create_task ${toolCallId} 未在 ${timeoutMs}ms 内执行并挂起宿主 navigate_to：${JSON.stringify(last)}`)
+}
+
+/** 取消后收敛：快照 CANCELLED、create_task 保持已执行、宿主 navigate_to 落 CANCELLED、无 PENDING 残留。 */
+async function awaitCancelledCreateTask(key, runId, toolCallId, hostNavId, { identity = null, timeoutMs = 30000 } = {}) {
+  const deadline = Date.now() + timeoutMs
+  let last = null
+  while (Date.now() < deadline) {
+    try {
+      const detail = await runDetail(key, runId, { identity })
+      const created = pendingEntryIn(detail, toolCallId)
+      const nav = pendingEntryIn(detail, hostNavId)
+      const open = (detail.pending || []).filter((entry) => entry && entry.status === 'PENDING')
+      last = {
+        runStatus: detail.snapshot ? detail.snapshot.status : null,
+        created: created ? {status: created.status, executed: created.executed} : null,
+        hostNav: nav ? {status: nav.status} : null,
+        pendingOpen: open.length
+      }
+      if (detail.snapshot && detail.snapshot.status === 'CANCELLED'
+          && created && created.status === 'APPROVED' && created.executed === true && created.outcome === 'ok'
+          && Number(detail.ledgerCounts?.create_task ?? 0) === 1
+          && nav && nav.status === 'CANCELLED' && open.length === 0) {
+        return detail
+      }
+    } catch (e) {
+      last = {error: e.message}
+    }
+    await sleep(300)
+  }
+  throw new Error(`取消后 create_task ${toolCallId}/宿主导航 ${hostNavId} 未在 ${timeoutMs}ms 内收敛：${JSON.stringify(last)}`)
+}
+
+/**
+ * 取消后的全量帧册断言：create_task 已批准执行、宿主 navigate_to 挂起并被取消收尾、
+ * 终帧 done{cancelled:true}。允许并核对宿主挂起帧（第二条 suspended + frontend_tool_request）
+ * 与取消帧（宿主 frontend_tool_result=CANCELLED）。
+ */
+function assertCancelledCreateTaskFrames(frames, { toolCallId, hostNavId, label = '取消后全量回放' }) {
+  check(frames.length > 0, `${label}：一帧都没收到`)
+  const seqs = seqsOf(frames, label)
+  const business = businessFrames(frames)
+  const unknown = typesOf(business).filter((type) => !ARCHIVED_FRAME_TYPES.includes(type))
+  checkEq(unknown.join(','), '', `${label}：出现白名单外的帧型（已收=${typesOf(business).join(',')}）`)
+  checkEq(business[0].type, 'start', `${label}：首帧必须是 start（实得 ${typesOf(business).join(',')}）`)
+  checkEq(business[business.length - 1].type, 'done', `${label}：末帧必须是 done（实得 ${typesOf(business).join(',')}）`)
+  checkEq(countOf(business, 'done'), 1, `${label}：done 帧数`)
+  const done = findOf(business, 'done')
+  checkEq(done.cancelled, true, `${label}：终帧必须是 done{cancelled:true}`)
+  checkEq(countOf(business, 'error'), 0, `${label}：不得出现 error 帧`)
+  checkEq(countOf(business, 'start'), 1, `${label}：start 帧数`)
+  checkEq(countOf(business, 'confirm_request', toolCallId), 1, `${label}：create_task confirm_request 帧数`)
+  checkEq(countOf(business, 'confirm_decision', toolCallId), 1, `${label}：create_task confirm_decision 帧数`)
+  checkEq(countOf(business, 'tool_start', toolCallId), 1, `${label}：create_task tool_start 帧数`)
+  checkEq(countOf(business, 'tool_result', toolCallId), 1, `${label}：create_task tool_result 帧数`)
+  const decision = findOf(business, 'confirm_decision', toolCallId)
+  checkEq(decision.decision, 'approve', `${label}：confirm_decision.decision`)
+  checkEq(decision.status, 'APPROVED', `${label}：confirm_decision.status`)
+  const result = findOf(business, 'tool_result', toolCallId)
+  checkEq(result.outcome, 'ok', `${label}：create_task tool_result.outcome`)
+  checkEq(result.name, 'create_task', `${label}：create_task tool_result.name`)
+  checkNonEmptyString(result.result, `${label}：create_task tool_result.result`)
+  const suspended = business.filter((frame) => frame.type === 'suspended')
+  checkGe(suspended.length, 1, `${label}：suspended 帧数`)
+  const suspendedIds = new Set(suspended.flatMap((frame) => (Array.isArray(frame.toolCalls) ? frame.toolCalls : [])
+    .map((item) => item && item.toolCallId)))
+  check(suspendedIds.has(toolCallId), `${label}：suspended 帧必须列出 create_task 条目`)
+  check(suspendedIds.has(hostNavId), `${label}：suspended 帧必须列出宿主导航条目 ${hostNavId}`)
+  checkEq(countOf(business, 'frontend_tool_request', hostNavId), 1,
+    `${label}：宿主 navigate_to frontend_tool_request 帧数`)
+  const hostRequest = findOf(business, 'frontend_tool_request', hostNavId)
+  checkEq(hostRequest.name, 'navigate_to', `${label}：宿主请求帧 name`)
+  checkEq(countOf(business, 'frontend_tool_result', hostNavId), 1,
+    `${label}：宿主 navigate_to 取消结局帧数`)
+  const hostResult = findOf(business, 'frontend_tool_result', hostNavId)
+  checkEq(hostResult.status, 'CANCELLED', `${label}：宿主导航取消结局 status`)
+  checkEq(hostResult.outcome, 'cancelled', `${label}：宿主导航取消结局 outcome`)
+  checkEq(hostResult.executed, false, `${label}：宿主导航不得被执行为成功`)
+  check(indexOf(business, 'confirm_request', toolCallId) < indexOf(business, 'confirm_decision', toolCallId),
+    `${label}：confirm_request 必须先于 confirm_decision`)
+  check(indexOf(business, 'confirm_decision', toolCallId) < indexOf(business, 'tool_result', toolCallId),
+    `${label}：confirm_decision 必须先于 tool_result`)
+  check(indexOf(business, 'tool_start', toolCallId) < indexOf(business, 'tool_result', toolCallId),
+    `${label}：create_task tool_start 必须先于 tool_result`)
+  check(indexOf(business, 'tool_result', toolCallId) < indexOf(business, 'frontend_tool_request', hostNavId),
+    `${label}：create_task tool_result 必须先于宿主 navigate_to 请求帧`)
+  check(indexOf(business, 'frontend_tool_request', hostNavId) < indexOf(business, 'frontend_tool_result', hostNavId),
+    `${label}：宿主 navigate_to 请求帧必须先于其取消结局帧`)
+  check(indexOf(business, 'frontend_tool_result', hostNavId) < indexOf(business, 'done'),
+    `${label}：宿主取消结局帧必须先于 done`)
+  checkSeqContiguous(seqs, 1, label)
+  const lastSeq = seqs[seqs.length - 1]
+  checkEqNumber(done.seq, lastSeq, `${label}：done.seq 必须等于本次全量回放末号`)
+  return {lastSeq, types: typesOf(business).join(','), hostNavId}
 }
 
 async function resumeOn(key, runId) {
@@ -4935,7 +5217,7 @@ async function gridUnknownMustNotExecute() {
       'R-1 不得给出"未执行"的结论（未知不是未执行）'
     )
     assertNoExecution(state, 'R-1')
-    checkEq(jobsAfter, jobsBefore, 'R-1 不得起作业（start_export 未执行）')
+    checkEq(jobsAfter, jobsBefore, 'R-1 不得起作业（create_task 未执行）')
 
     caseLog(`R-1 三实例均 UNKNOWN（witness=${JSON.stringify(witness)}）；/resume=${resume.body.reason}，`
       + `批准 accepted=${confirm.body.accepted} executed=${confirm.body.executed}`
@@ -5337,7 +5619,8 @@ async function probeIdentityInvisible(key, { runId, sessionId, toolCallId, evide
 
   checkEq(current.record.status, 200, `${label} 读取 runs/current HTTP`)
   checkEq(current.body.data.found, false, `${label} 的 runs/current 必须是空态（found=false）`)
-  checkEq(current.body.data.runId, null, `${label} 的 runs/current 不得给出 runId`)
+  check(current.body.data.runId == null, `${label} 的 runs/current 不得给出 runId（实得 ${JSON.stringify(current.body.data.runId)}）`)
+  checkEq(current.body.data.snapshotStatus, undefined, `${label} 的 runs/current 不得回显他人快照状态`)
   checkEq((current.body.data.pendingEntries || []).length, 0, `${label} 的 runs/current 不得列出待决条目`)
   checkEqNumber(current.body.data.archiveMaxSeq, 0, `${label} 的 runs/current 归档末号`)
 
@@ -5345,7 +5628,7 @@ async function probeIdentityInvisible(key, { runId, sessionId, toolCallId, evide
   checkEq(Array.isArray(pending.body.data) && pending.body.data.length, 0, `${label} 的 pending 必须是空列表`)
 
   checkEq(history.record.status, 200, `${label} 读取 history HTTP`)
-  checkEq(history.body.data.total, 0, `${label} 的 history 不得包含别人的会话内容`)
+  checkEqNumber(history.body.data.total, 0, `${label} 的 history 不得包含别人的会话内容`)
 
   checkEq(resumeReport.record.status, 200, `${label} 读取 startup-resume 报告 HTTP（该路径在数据面内，必须带身份头）`)
   checkEq(
@@ -5418,7 +5701,7 @@ async function caseIdentityCrossInstance() {
   const whoB = PROBE_IDENTITIES.b
   const suffix = uniqueId('ident')
   const task = await createTask('c', 'EXPORT', `cluster3-identity-${suffix}`)
-  await selectDefs('c', task.id, ['CURRENCY'])
+  await selectDefs('c', task.id, [CLUSTER3_DEF_CODE])
   await readyToExport('c', task.id)
 
   // ① A 身份在实例 A 挂起（确认门），且已 park 收流。
@@ -5519,11 +5802,30 @@ async function caseIdentityCrossInstance() {
   checkEq(bAfterDetail.body.data.exists, false, '决策后 B 身份仍必须把这一轮按"不存在"回答')
   checkEq(bAfterEvents.record.status, 404, '决策后 B 身份重挂探测仍必须 404')
 
-  // ⑦ A 身份在 C 全量回放：整本帧册（关键帧恰一次 + seq 连续 + 载荷），并核对台账。
+  // ⑦ 现行宿主链：A 身份在 C 决策后 create_task 执行，并继续发 navigate_to 挂起（不自然 DONE）。
+  //    先等 executed/ledger ok 与宿主挂起条目落定，再由 A 身份在 C 显式取消并断言 CANCELLED。
+  const executed = await waitCreateTaskExecutedAndHostParked('c', run.runId, run.toolCallId, { identity: whoA })
+  const cancel = await cancelOn('c', run.runId, { identity: whoA })
+  evidenceFirst(
+    (body) => saveEvidence('cancel.json', body),
+    () => cancel.body || { status: cancel.record.status, text: cancel.record.text },
+    () => {
+      checkEq(cancel.record.status, 200, `A 身份在 C 的取消 HTTP：${cancel.record.text.slice(0, 400)}`)
+      checkEq(cancel.body && cancel.body.cancelled, true, 'A 身份在 C 的取消回执 cancelled')
+    }
+  )
+  await waitRunStatus('c', run.runId, 'CANCELLED', 60000, { identity: whoA })
+  await awaitCancelledCreateTask('c', run.runId, run.toolCallId, executed.hostNavId, { identity: whoA })
+
+  // ⑧ A 身份在 C 全量回放：create_task 已执行 + 宿主 navigate_to 挂起/取消帧 + done{cancelled:true}，并核对台账。
   const full = await fullReplayToTerminal('c', run.runId, 90000, 'C-full.jsonl', { identity: whoA })
-  const ledgerSummary = assertFrameLedger(full, { toolCallId: run.toolCallId })
+  const ledgerSummary = assertCancelledCreateTaskFrames(full, {
+    toolCallId: run.toolCallId,
+    hostNavId: executed.hostNavId,
+    label: 'A 身份在 C 取消后全量回放'
+  })
   const detail = await runDetail('c', run.runId, { identity: whoA })
-  const ledger = ledgerFor(detail, run.toolCallId)
+  const ledger = executedCreateTaskEvidence(detail, run.toolCallId)
   evidenceFirst(
     (snapshot) => saveEvidence('run-detail.json', snapshot),
     () => ({
@@ -5532,12 +5834,14 @@ async function caseIdentityCrossInstance() {
       ledgerCounts: detail.ledgerCounts,
       ledger,
       frameLedger: ledgerSummary.types,
-      lastSeqScope: ledgerSummary.lastSeqScope,
+      lastSeqScope: FULL_REPLAY_TIP_SCOPE,
+      hostNavId: executed.hostNavId,
+      cancel: cancel.body,
       before,
       after
     }),
     () => {
-      checkEq(detail.snapshot.status, 'DONE', 'A 身份在 C 决策后的 run 终态')
+      checkEq(detail.snapshot.status, 'CANCELLED', 'A 身份在 C 取消后的 run 终态')
       checkEq(ledger.length, 1, '该 toolCallId 的台账条目数')
       checkIn(
         ledger[0].executedBy,
@@ -5546,14 +5850,27 @@ async function caseIdentityCrossInstance() {
       )
       checkEq(ledger[0].outcome, 'ok', '跨身份决策后台账 outcome 必须是 ok')
       checkNonEmptyString(ledger[0].resultText, '跨身份决策后台账 resultText')
+      const createdEntry = pendingEntryIn(detail, run.toolCallId)
+      checkEq(createdEntry && createdEntry.status, 'APPROVED', '取消后 create_task 条目仍为 APPROVED')
+      checkEq(createdEntry && createdEntry.executed, true, '取消后 create_task 条目仍记录 executed')
+      const navEntry = pendingEntryIn(detail, executed.hostNavId)
+      checkEq(navEntry && navEntry.status, 'CANCELLED', '取消后宿主 navigate_to 条目 CANCELLED')
     }
   )
+  // 取消后 B 身份仍不可见（终态同样不越权）。
+  const bAfterCancelDetail = await getJson('b', `/api/ai/runs/${run.runId}`, { identity: whoB })
+  saveEvidence('B-after-cancel.json', {
+    identity: identityTag(whoB),
+    runs: { status: bAfterCancelDetail.record.status, body: bAfterCancelDetail.body }
+  })
+  checkEq(bAfterCancelDetail.body.data.exists, false, '取消后 B 身份仍必须把这一轮按"不存在"回答')
   caseLog(
     `A 身份（${identityTag(whoA)}）挂起 → B 身份（${identityTag(whoB)}）在实例 B 的 events/probe/runs/runs-current/`
       + 'pending/history 全部不可见、confirm/frontend-tool-result 双双 409 UNKNOWN_TOOL_CALL，'
       + 'A 身份在 C 重读的运行态指纹逐字段不变（零副作用）→ A 身份在 C 决策成功'
-      + `（storedBy=C，outcome=${confirm.body.resumeOutcome}）→ C 全量帧册=${ledgerSummary.types}，`
-      + `台账 executedBy=${ledger[0].executedBy} outcome=ok；决策后 B 身份仍看不到这一轮`
+      + `（storedBy=C，outcome=${confirm.body.resumeOutcome}）→ create_task 已执行后宿主挂起 ${executed.hostNavId}，`
+      + `A 身份在 C 显式取消到 CANCELLED；C 全量帧册=${ledgerSummary.types}，`
+      + `台账 executedBy=${ledger[0].executedBy} outcome=ok；决策后与取消后 B 身份仍看不到这一轮`
   )
 }
 
@@ -5563,7 +5880,7 @@ async function caseIdentityFrontendCrossInstance() {
   const whoB = PROBE_IDENTITIES.b
   const suffix = uniqueId('identfe')
   const task = await createTask('c', 'EXPORT', `cluster3-identity-frontend-${suffix}`)
-  await selectDefs('c', task.id, ['CURRENCY'])
+  await selectDefs('c', task.id, [CLUSTER3_DEF_CODE])
 
   // ① A 身份在实例 A 起"前端工具"挂起轮：桩路由 TC16-NAVIGATE（navigate_to，产品侧 @ToolChannel(FRONTEND)）。
   const park = await createFrontendParkedRun('a', {
@@ -6125,8 +6442,8 @@ function selfTestStatsCsv() {
 }
 
 const SELF_TOOL_CALL_ID = 'tc-park'
-const SELF_TOOL_NAME = 'start_export'
-const SELF_ARGS = '{"taskId":7,"defCode":"CURRENCY"}'
+const SELF_TOOL_NAME = 'create_task'
+const SELF_ARGS = '{"title":"self","defCodes":["CURRENCY"],"conditions":{},"openWizard":false}'
 
 /** 确认卡请求帧的载荷（`SseChatEmitter#confirmRequest` 的字段面）。 */
 function cardFrame(seq, overrides = {}) {
@@ -6892,11 +7209,11 @@ function selfTestProductContract() {
 function selfTestStubContract() {
   const routes = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'scripts/ci/stub-routes.json'), 'utf8'))
   check(Array.isArray(routes.routes), 'stub-routes.json 缺少 routes')
-  const exportRoute = routes.routes.find((route) => route.id === 'TC16-EXPORT')
-  check(exportRoute, 'stub 缺少 TC16-EXPORT 路由')
-  check(exportRoute.match.messageAny.includes('start_export'), 'TC16-EXPORT 匹配标记不是 start_export')
-  check(exportRoute.match.requiresTools.includes('start_export'), 'TC16-EXPORT 披露闸不是 start_export')
-  checkEq(exportRoute.tool, 'start_export', 'TC16-EXPORT 工具名')
+  check(Array.isArray(routes.productTools) && routes.productTools.includes('create_task'), 'stub productTools 缺少 create_task')
+  const navigateRoute = routes.routes.find((route) => route.id === 'TC16-NAVIGATE')
+  check(navigateRoute, 'stub 缺少 TC16-NAVIGATE 路由')
+  check(navigateRoute.match.requiresTools.includes('navigate_to'), 'TC16-NAVIGATE 披露闸不是 navigate_to')
+  checkEq(navigateRoute.tool, 'navigate_to', 'TC16-NAVIGATE 工具名')
   check(typeof routes.convergence.maxCallsPerTurn === 'number', 'stub convergence.maxCallsPerTurn 缺失')
   return `routes=${routes.routes.length}`
 }
@@ -7087,7 +7404,7 @@ function tenantDirectoryRow(source, tenantId) {
  *     `aiDataPath === true`，且 `aiIdentityHeaders` 给出两个头 —— 这就是"实际 POST /scan 会带头"
  *     的那一步（探针的 `postJson` 走同一个函数）；</li>
  * <li>**保留的排除面**：health/tools/tenants（精确匹配，子路径仍受保护）与
- *     providers/models/settings（整棵子树）必须 `false`；业务面（`/api/tasks`）同样 `false`；</li>
+ *     providers/models/settings（整棵子树）必须 `false`；任务业务面 `/api/tasks` 与 AI 数据面同属边界内；</li>
  * <li>**清单本身**：`AI_PUBLIC_EXACT_PATHS` 必须恰三条、无 `startup-resume`（类型级防回退）。</li>
  * </ul>
  */
@@ -7097,7 +7414,9 @@ function selfTestIdentityBoundary() {
     '/api/ai/startup-resume/',
     '/api/ai/startup-resume/scan',
     '/api/ai/startup-resume/scan?lastSeq=1',
-    '/api/ai/startup-resume/scan/'
+    '/api/ai/startup-resume/scan/',
+    '/api/tasks',
+    '/api/tasks/1/files/upload'
   ]
   for (const pathname of headerPaths) {
     checkEq(aiDataPath(pathname), true, `${pathname} 必须属于数据面（HTTP 边界已收紧，缺头即 400）`)
@@ -7115,8 +7434,8 @@ function selfTestIdentityBoundary() {
     '/api/ai/models',
     '/api/ai/models/1',
     '/api/ai/settings/x',
-    '/api/tasks',
-    '/api/ai-health'
+    '/api/ai-health',
+    '/api/jobs/1'
   ]
   for (const pathname of excluded) {
     checkEq(aiDataPath(pathname), false, `${pathname} 必须不在数据面（排除面/业务面）`)
@@ -7252,9 +7571,12 @@ function selfTestProbeIdentities() {
   const dataHeaders = aiIdentityHeaders('/api/ai/runs/current', whoB)
   checkEq(dataHeaders['X-Tenant-Id'], String(whoB.tenantId), 'B 身份 tenant 头')
   checkEq(dataHeaders['X-User-Id'], String(whoB.userId), 'B 身份 user 头')
-  for (const openPath of ['/api/ai/health', '/api/ai/tools', '/api/ai/tenants', '/api/ai/providers', '/api/tasks']) {
+  for (const openPath of ['/api/ai/health', '/api/ai/tools', '/api/ai/tenants', '/api/ai/providers']) {
     checkEq(Object.keys(aiIdentityHeaders(openPath, whoB)).length, 0, `${openPath} 不得带身份头（排除面）`)
   }
+  const taskHeaders = aiIdentityHeaders('/api/tasks', whoB)
+  checkEq(taskHeaders['X-Tenant-Id'], String(whoB.tenantId), '任务业务面 /api/tasks 必须带 tenant 头')
+  checkEq(taskHeaders['X-User-Id'], String(whoB.userId), '任务业务面 /api/tasks 必须带 user 头')
   checkEq(aiIdentityHeaders('/api/ai/events/run-self')['X-User-Id'], AI_USER_ID, '缺省身份必须仍是 A')
 
   // run 级键形必须与产品 `RunKeyScope.tag` 一致，且两个身份**落在不同的键**上
@@ -7420,7 +7742,9 @@ function selfTestIdentityCaseContract() {
     'assertNoCrossIdentityRenewal(',
     'confirmOn(',
     'STATE.instanceIds.c',
-    'assertFrameLedger(full',
+    'waitCreateTaskExecutedAndHostParked(',
+    'cancelOn(',
+    'assertCancelledCreateTaskFrames(full',
     'after.archiveMaxSeq, run.lastSeq'
   ]) {
     checkIncludes(confirmCase, needle, `确认门双身份用例缺判据 ${needle}`)
@@ -7454,7 +7778,7 @@ function selfTestIdentityFingerprint() {
     archiveMaxSeq: 7,
     unresolvedExternal: ['tc-self'],
     pendingEntries: [
-      { toolCallId: 'tc-self', entryStatus: 'PENDING', kind: 'CONFIRM', name: 'start_export', arguments: '{"taskId":1}', req: true }
+      { toolCallId: 'tc-self', entryStatus: 'PENDING', kind: 'CONFIRM', name: 'create_task', arguments: SELF_ARGS, req: true }
     ],
     snapshotRemainingMs: 1000,
     snapshotExpiresAt: 111
@@ -7475,7 +7799,7 @@ function selfTestIdentityFingerprint() {
       }
     ],
     ledger: [],
-    ledgerCounts: { start_export: 1 }
+    ledgerCounts: { create_task: 1 }
   }
   const base = identityStateFingerprint(current, detail)
   const same = identityStateFingerprint(
@@ -7499,7 +7823,7 @@ function selfTestIdentityFingerprint() {
       '待决条目决态时刻',
       () => identityStateFingerprint(current, { ...detail, pending: [{ ...detail.pending[0], resolvedAtMs: 123 }] })
     ],
-    ['台账计数', () => identityStateFingerprint(current, { ...detail, ledgerCounts: { start_export: 2 } })]
+    ['台账计数', () => identityStateFingerprint(current, { ...detail, ledgerCounts: { create_task: 2 } })]
   ]
   for (const [name, mutate] of mutations) {
     checkEq(
@@ -7638,6 +7962,71 @@ function selfTestFrontendFrameContract() {
   return `9 帧 + 8 个反例`
 }
 
+/**
+ * create_task 批准路径的取消契约自检：批准后现行宿主链会继续发 navigate_to 挂起，
+ * 纯 API 用例不得裸等自然 DONE；必须等 executed/ledger ok 后显式 cancelOn 并断言
+ * CANCELLED 与 done{cancelled:true}，同时核对宿主挂起帧与取消结局帧。
+ */
+function selfTestCreateTaskCancellationContract() {
+  const source = fs.readFileSync(fileURLToPath(import.meta.url), 'utf8')
+  const names = ['caseSuspendCrossInstance', 'caseIdempotencyCrossInstance', 'caseSuspendKillA', 'caseIdentityCrossInstance']
+  const functionBody = (name) => {
+    const start = source.indexOf(`async function ${name}(`)
+    check(start >= 0, `找不到 ${name}`)
+    const next = source.indexOf('\nasync function ', start + 1)
+    return source.slice(start, next < 0 ? source.length : next)
+  }
+  for (const name of names) {
+    const body = functionBody(name)
+    const waitIdx = body.indexOf('waitCreateTaskExecutedAndHostParked(')
+    const cancelIdx = body.indexOf('cancelOn(')
+    check(waitIdx >= 0, `${name}：批准 create_task 后必须先等 executed/ledger ok 与宿主挂起`)
+    check(cancelIdx >= 0, `${name}：必须显式 cancelOn 取消（不得裸等自然 DONE）`)
+    check(waitIdx < cancelIdx, `${name}：必须先确认 create_task 执行与宿主挂起，再显式取消`)
+    check(body.includes('assertCancelledCreateTaskFrames('), `${name}：取消后必须按取消帧册断言`)
+    check(!body.includes("'DONE'"), `${name}：取消路径不得再断言自然 DONE`)
+    check(!body.includes('assertFrameLedger('), `${name}：取消路径不得套用只适合自然完成的 assertFrameLedger`)
+    const replayIdx = body.indexOf('fullReplayToTerminal(')
+    if (replayIdx >= 0) check(cancelIdx < replayIdx, `${name}：全量回放必须在显式取消之后`)
+  }
+  checkIncludes(source, 'async function cancelOn(key, runId, { identity = null } = {})', 'cancelOn 必须支持身份透传')
+  checkIncludes(source, 'checkEq(done.cancelled, true', '取消帧册必须断言 done{cancelled:true}')
+
+  const toolCallId = 'tc-cancel'
+  const hostNavId = 'host-nav-run-1-7'
+  const base = [
+    { type: 'start', seq: '1', runId: 'run-1' },
+    { type: 'delta', seq: '2', text: '创建任务' },
+    { type: 'suspended', seq: '3', toolCalls: [{ toolCallId }] },
+    { type: 'confirm_request', seq: '4', toolCallId, name: 'create_task', args: '{}', summary: '确认' },
+    { type: 'confirm_decision', seq: '5', toolCallId, name: 'create_task', decision: 'approve', status: 'APPROVED' },
+    { type: 'tool_start', seq: '6', toolCallId, name: 'create_task', kind: 'CONFIRM', args: '{}' },
+    { type: 'tool_result', seq: '7', toolCallId, name: 'create_task', outcome: 'ok', result: '已创建' },
+    { type: 'suspended', seq: '8', toolCalls: [{ toolCallId: hostNavId, name: 'navigate_to', kind: 'FRONTEND' }] },
+    { type: 'frontend_tool_request', seq: '9', toolCallId: hostNavId, name: 'navigate_to', args: '{"page":"export"}' },
+    { type: 'frontend_tool_result', seq: '10', toolCallId: hostNavId, name: 'navigate_to', status: 'CANCELLED', outcome: 'cancelled', executed: false, result: '已取消' },
+    { type: 'done', seq: '11', cancelled: true }
+  ]
+  const okSummary = assertCancelledCreateTaskFrames(base, { toolCallId, hostNavId, label: '自检取消帧册' })
+  checkEq(okSummary.lastSeq, '11', '自检取消帧册末号')
+  selfExpectThrow(
+    () => assertCancelledCreateTaskFrames(
+      base.slice(0, 10).concat([{ type: 'done', seq: '11', cancelled: false }]),
+      { toolCallId, hostNavId, label: '自检取消帧册' }
+    ),
+    '自检：done 非 cancelled 必须红'
+  )
+  selfExpectThrow(
+    () => assertCancelledCreateTaskFrames(base.filter((frame) => frame.type !== 'frontend_tool_result'), { toolCallId, hostNavId }),
+    '自检：缺宿主取消结局帧必须红'
+  )
+  selfExpectThrow(
+    () => assertCancelledCreateTaskFrames(base.filter((frame) => frame.type !== 'suspended' || frame.seq === '3'), { toolCallId, hostNavId }),
+    '自检：缺宿主挂起帧必须红'
+  )
+  return `${names.length} 条 create_task 批准路径 + 3 个反例`
+}
+
 async function selfCheckMain() {
   console.log('cluster3-probe --self-check（不启动 Java/Docker、不连接任何端口）\n')
   selfCheck(`用例注册覆盖用户清单（${REQUIRED_CASE_IDS.length} 条）`, selfTestCaseRegistry)
@@ -7665,7 +8054,7 @@ async function selfCheckMain() {
   await selfCheckAsync('park 收流屏障（真实 HTTP：收流/空回放正例 + 悬挂反例）', selfTestParkCloseBarrier)
   selfCheck('HAProxy stats CSV 解析', selfTestStatsCsv)
   selfCheck('产品端点/字段静态契约', selfTestProductContract)
-  selfCheck('桩路由表契约（TC16-EXPORT）', selfTestStubContract)
+  selfCheck('桩路由表契约（活跃 navigate_to 路由与 create_task 披露面）', selfTestStubContract)
   selfCheck('实例启动参数（h2tcp / LOCK_TIMEOUT / trusted-proxies）', selfTestInstanceArgs)
   selfCheck('双身份登记（A/B 同租户、均在产品目录、身份头口径）', selfTestProbeIdentities)
   selfCheck('身份边界（startup-resume(+scan) 在数据面内 / 排除面只剩 health+tools+tenants）', selfTestIdentityBoundary)
@@ -7673,6 +8062,7 @@ async function selfCheckMain() {
   selfCheck('双身份用例内容契约（基线 16 条不变 + 新用例判据仍在）', selfTestIdentityCaseContract)
   selfCheck('身份侧效应指纹（TTL 不算副作用 / 单字段变化必红）', selfTestIdentityFingerprint)
   selfCheck('前端通道帧集断言（frontend_tool_request/result 正例 + 8 反例）', selfTestFrontendFrameContract)
+  selfCheck('create_task 批准路径取消契约（四条路径显式取消 + 取消帧册正反例）', selfTestCreateTaskCancellationContract)
   selfCheck('复审契约（SIGSTOP/deferred / 分档码 / providerId 绑定）', selfTestReviewContracts)
   selfCheck('冷启动种子身份（非合成库行 + 三实例一致）', selfTestColdProviderIdentity)
   selfCheck('L-150 三格契约（取消键/认领表/判据方法 + 探针断言仍在）', selfTestL150GridContract)

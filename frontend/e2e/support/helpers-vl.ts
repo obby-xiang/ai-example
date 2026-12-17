@@ -337,9 +337,9 @@ export interface VlExecution {
 /**
  * 装一个"按应用实际 URL 取模块"的导入器。
  *
- * 为什么不能直接 `import('/src/utils/ai-dom-tools.ts')`：dev server 的 HMR 会给**改动过的**
- * 模块加 `?t=<ts>` 版本号，裸路径 import 拿到的是**另一份模块实例**（区域表、快照闸、配额
- * 都是模块级状态，两份实例各存一份 —— 现象是"快照刚做，操作却报未快照"）。这里按
+ * 为什么不能直接 `import('/src/utils/ai-regions.ts')`：dev server 的 HMR 会给**改动过的**
+ * 模块加 `?t=<ts>` 版本号，裸路径 import 拿到的是**另一份模块实例**（区域表等
+ * 模块级状态，两份实例各存一份）。这里按
  * `performance` 里应用**真实加载过**的 URL 取同一份实例；没有记录时回退裸路径。
  */
 function installImporter(): void {
@@ -399,19 +399,15 @@ export interface VlSnapshotView {
   page: string | null
   regionIds: string[]
   refs: VlRefInfo[]
-  text: string
 }
 
-/** 做一次真快照并回读"本轮页面里可被看见的 ref 集"（真 DOM 遍历产出）。 */
-export async function vlSnapshot(page: import('@playwright/test').Page, args: Record<string, unknown> = { limit: 40 }): Promise<VlSnapshotView> {
+/** 读取当前已注册区域与 ref 集（真 DOM 遍历产出）。 */
+export async function vlSnapshot(page: import('@playwright/test').Page): Promise<VlSnapshotView> {
   await vlPrepare(page)
-  return page.evaluate(async (snapshotArgs) => {
+  return page.evaluate(async () => {
     const load = async (path: string) => {
       const host = window as unknown as { __vlImport?: (value: string) => Promise<unknown> }
       return host.__vlImport ? host.__vlImport(path) : import(path)
-    }
-    const dom = await load('/src/utils/ai-dom-tools.ts') as {
-      aiSnapshot: (args: Record<string, unknown>) => { result?: string }
     }
     const regions = await load('/src/utils/ai-regions.ts') as {
       currentAiEpoch: () => string
@@ -420,7 +416,6 @@ export async function vlSnapshot(page: import('@playwright/test').Page, args: Re
       queryRegistered: (scope: ParentNode, selector: string) => HTMLElement[]
       riskOfElement: (el: HTMLElement, region: { risk: string }) => string
     }
-    const outcome = dom.aiSnapshot(snapshotArgs)
     const refs: VlRefInfo[] = []
     const regionIds: string[] = []
     for (const region of regions.listAiRegions()) {
@@ -441,10 +436,9 @@ export async function vlSnapshot(page: import('@playwright/test').Page, args: Re
       epoch: regions.currentAiEpoch(),
       page: regions.aiCurrentPage(),
       regionIds,
-      refs,
-      text: outcome.result ?? ''
+      refs
     }
-  }, args)
+  })
 }
 
 /** 打开应用并等首屏就绪（composer 可见）。 */

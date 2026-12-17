@@ -56,84 +56,11 @@ export async function waitJob(request: APIRequestContext, jobId: number, timeout
   throw new Error(`作业 #${jobId} 未在 ${timeoutMs / 1000}s 内到达终态`)
 }
 
-/** 造一个"可发布"的导入任务：模板 xlsx → 上传 → PRECHECK 通过 → step=PUBLISH。 */export async function createPublishableImportTask(request: APIRequestContext): Promise<number> {
-  const task = await api.post<{ id: number }>(request, '/api/tasks', { type: 'IMPORT', title: `E2E-PUB-${Date.now()}` })
-  const id = task.id
-  await api.post(request, `/api/tasks/${id}/select-defs`, { defCodes: ['DOC_TYPE'] })
-  const template = await request.get(apiUrl(`/api/tasks/${id}/files/templates?codes=DOC_TYPE`))
-  if (!template.ok()) throw new Error(`模板下载失败：HTTP ${template.status()}`)
-  const bytes = await template.body()
-  const upload = await request.post(apiUrl(`/api/tasks/${id}/files/upload`), {
-    multipart: {
-      file: {
-        name: 'DOC_TYPE_e2e.xlsx',
-        mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        buffer: bytes
-      }
-    }
-  })
-  if (!upload.ok()) throw new Error(`上传失败：HTTP ${upload.status()} ${await upload.text()}`)
-  const job = await api.post<JobView>(request, `/api/tasks/${id}/jobs`, { jobType: 'PRECHECK' })
-  const final = await waitJob(request, job.id)
-  if (final.status !== 'COMPLETED') throw new Error(`PRECHECK 终态 ${final.status}`)
-  await api.put(request, `/api/tasks/${id}/step`, { step: 'PUBLISH' })
-  return id
-}
-
 /** 造一个停在「上传配置」步、已勾选 DOC_TYPE 的导入任务（上传区按钮因此可用）。 */
 export async function createImportTaskAtUpload(request: APIRequestContext): Promise<number> {
   const task = await api.post<{ id: number }>(request, '/api/tasks', { type: 'IMPORT', title: `E2E-UP-${Date.now()}` })
   const id = task.id
   await api.post(request, `/api/tasks/${id}/select-defs`, { defCodes: ['DOC_TYPE'] })
-  return id
-}
-
-/** 造一个「上传配置」步且已有上传文件的导入任务（表格出现在该页，任务未终态 ⇒ 可写）。 */
-export async function createUploadedImportTask(request: APIRequestContext, defCode = 'CURRENCY'): Promise<number> {
-  const task = await api.post<{ id: number }>(request, '/api/tasks', { type: 'IMPORT', title: `E2E-UP-${Date.now()}` })
-  const id = task.id
-  await api.post(request, `/api/tasks/${id}/select-defs`, { defCodes: [defCode] })
-  const template = await request.get(apiUrl(`/api/tasks/${id}/files/templates?codes=${defCode}`))
-  if (!template.ok()) throw new Error(`模板下载失败：HTTP ${template.status()}`)
-  const bytes = await template.body()
-  const upload = await request.post(apiUrl(`/api/tasks/${id}/files/upload`), {
-    multipart: {
-      file: {
-        name: `${defCode}_e2e.xlsx`,
-        mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        buffer: bytes
-      }
-    }
-  })
-  if (!upload.ok()) throw new Error(`上传失败：HTTP ${upload.status()} ${await upload.text()}`)
-  return id
-}
-
-/** 用「真导出结果」当导入文件：保证表里有业务行（模板可能只有表头）。 */
-export async function createSheetImportTask(request: APIRequestContext, defCode = 'CURRENCY'): Promise<number> {
-  const exportTask = await api.post<{ id: number }>(request, '/api/tasks', { type: 'EXPORT', title: `E2E-SRC-${Date.now()}` })
-  await api.post(request, `/api/tasks/${exportTask.id}/select-defs`, { defCodes: [defCode] })
-  await api.put(request, `/api/tasks/${exportTask.id}/step`, { step: 'EXPORT' })
-  const job = await api.post<JobView>(request, `/api/tasks/${exportTask.id}/jobs`, { jobType: 'EXPORT' })
-  const final = await waitJob(request, job.id)
-  if (final.status !== 'COMPLETED') throw new Error(`源导出作业终态 ${final.status}`)
-  const file = await request.get(apiUrl(`/api/tasks/${exportTask.id}/files/${defCode}`))
-  if (!file.ok()) throw new Error(`导出文件下载失败：HTTP ${file.status()}`)
-  const bytes = await file.body()
-
-  const task = await api.post<{ id: number }>(request, '/api/tasks', { type: 'IMPORT', title: `E2E-UP-${Date.now()}` })
-  const id = task.id
-  await api.post(request, `/api/tasks/${id}/select-defs`, { defCodes: [defCode] })
-  const upload = await request.post(apiUrl(`/api/tasks/${id}/files/upload`), {
-    multipart: {
-      file: {
-        name: `${defCode}_e2e.xlsx`,
-        mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        buffer: bytes
-      }
-    }
-  })
-  if (!upload.ok()) throw new Error(`上传失败：HTTP ${upload.status()} ${await upload.text()}`)
   return id
 }
 

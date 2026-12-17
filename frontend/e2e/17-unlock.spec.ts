@@ -4,15 +4,18 @@
  * 蓝本：`docs/research/设计-真机E2E用例全集-2026-10-23.md` §2（编号沿用）。
  *
  * **本文件实际承载**（逐条实跑通过）：
- *   A-07 / A-09 / A-10 / R-17（交接卡放弃·刷新·区域消失·已交接）· L-02~L-08（请求级工具路由）·
- *   S-10 / S-12 · P-04 / P-10 · E-11（失败卡半段）· I-05 · R-05。
+ *   L-02~L-05、L-08（请求级工具路由）· S-10 / S-12 · P-04 / P-10 · E-11（失败卡半段）· I-05 · R-05。
+ * **本次退役**：L-06 / L-07 对应的导入/预检查 AI 工具已随本批退场；
+ *   人工 PRECHECK / IMPORT / PUBLISH 作业链仍保留。
+ *   A-07 / A-09 / A-10 / R-17（上传交接卡）随 `ui_request_upload` 退出模型工具注册而退役
+ *   （生产上传交接作为通用扩展点保留，当前无模型触发面；不再以假工具路由驱动）。
  * **本文件显式跳过**（产品未实现 / 缺稳定触发面 / 蓝本断言与产品事实不符，逐条理由写在用例上方）：
  *   R-18。
- * **另见 `17b-unlock-budget.spec.ts`**：需要缩小超时/预算的 S-09 / S-11（整棒后端参数不同，故拆档）。
+ * **另见拆档**：`17b-unlock-budget.spec.ts` 承载 S-11（缩总预算 8s + 前端工具超时 4s，无 1ms）；
+ *   `17c-unlock-timeout.spec.ts` 独占 `tool.exec-timeout=1ms` 承载 S-09（整棒后端参数不同，故拆档）。
  *
- * 两条新桩面（`scripts/README.md` §2.3c）是本域的存在理由：
- *   - `tool=<name>&args=<json>` 请求级工具路由 —— 此前 L-02~L-08 缺桩路由、无直接调用面；
- *   - 桩 `UI-UPLOAD` 的 ref 与产品真实上传入口一致（`import.upload.choose`）。
+ * 本域使用的桩面（`scripts/README.md` §2.3c）：
+ *   - `tool=<name>&args=<json>` 请求级工具路由 —— L-02~L-08 的直接调用面。
  *
  * 纪律：真浏览器 + 真后端 + 真桩上游；断言只落 `data-testid` / 终态文本 / 帧字段（离散量）；
  *       每条提示词带唯一后缀（桩的会话指纹 = 首条 user 消息）。
@@ -40,14 +43,9 @@ import {
   createImportTaskAtStep,
   doneFrame,
   framesOf,
-  activeHandoff,
-  handoffCard,
   listTasks,
-  openImportUpload,
-  sendAndWaitGate,
   sendPrompt,
   sendPromptUnsettled,
-  startUploadHandoff,
   taskJobs,
   toolResults,
   uniq
@@ -63,168 +61,6 @@ function lastCardState(page: Page) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// A · ATT 附件上传全链（§2.16）：A-07 / A-09 / A-10
-// （A-06 的拒绝路径已由批②覆盖；本批桩 ref 修好后交接卡首次可建）
-// ─────────────────────────────────────────────────────────────────────────────
-
-test.describe('@stub A 上传交接卡', () => {
-  /**
-   * A-07 交接卡放弃：`cancelled:true` ⇒ `FRONTEND_CANCELLED`，轮继续，卡落终态。
-   * 与 A-06 的区别：那张卡是真的建起来了（区域声明的 uploadEntry 可直接作为交接落点）。
-   */
-  test('E2E-A07 交接卡放弃：cancelled 回灌 ⇒ 卡已取消、轮继续到 done、无悬挂条目', async ({ page, request }) => {
-    const taskId = await createImportTaskAtStep(request, 'UPLOAD')
-    await openImportUpload(page, taskId)
-    await startUploadHandoff(page)
-    // 区域声明的 uploadEntry 就是产品真实入口（批③b 修的 L-77：ref 不再漂移）
-    expect((await activeHandoff(page))?.ref).toBe('import.upload.choose')
-
-    // 卡面三段可见（选择文件 / 放弃 / 只收 xlsx）
-    await expect(page.locator('[data-testid="upload-handoff-choose"]')).toBeEnabled()
-    await expect(page.locator('[data-testid="upload-handoff-cancel"]')).toBeVisible()
-    await expect(handoffCard(page)).toContainText('xlsx')
-
-    await page.locator('[data-testid="upload-handoff-cancel"]').click()
-
-    // 卡收起（activeUploadHandoff 清空 ⇒ 段 requiresAction 落回 false），状态收敛为「已取消」
-    await expect(handoffCard(page)).toHaveCount(0, { timeout: 20_000 })
-    await expect(lastCardState(page)).toHaveAttribute('data-state', 'cancelled', { timeout: 20_000 })
-    // 轮继续到终态（挂起收口，不悬挂）
-    await waitRoundSettled(page, 90_000)
-
-    const sessionId = await pageSessionId(page)
-    const current = await api.get<{ found: boolean; awaitingExternal?: boolean }>(
-      request,
-      `/api/ai/runs/current?sessionId=${encodeURIComponent(sessionId)}`
-    )
-    expect(current.awaitingExternal ?? false).toBe(false)
-  })
-
-  /**
-   * A-09 / R-17（前半）：上传中刷新 —— 区域仍注册 ⇒ 交接卡**可继续**（不是死卡、不空白）。
-   * 真 `page.reload()`（禁"重新挂载组件"替代）。
-   */
-  test('E2E-A09 上传中刷新：交接卡按快照重建、可选文件、无死循环重试', async ({ page, request }) => {
-    const taskId = await createImportTaskAtStep(request, 'UPLOAD')
-    await openImportUpload(page, taskId)
-    await startUploadHandoff(page)
-
-    const chatPosts: string[] = []
-    page.on('request', (req) => {
-      if (req.url().includes('/api/ai/chat') && req.method() === 'POST') chatPosts.push(req.url())
-    })
-    const resultPosts: string[] = []
-    page.on('request', (req) => {
-      if (req.url().includes('/api/ai/frontend-tool-result') && req.method() === 'POST') resultPosts.push(req.url())
-    })
-
-    await page.reload({ waitUntil: 'domcontentloaded' })
-    await expect(page.locator('[data-testid="composer-input"]')).toBeVisible({ timeout: 30_000 })
-
-    // 重建出的卡：等待态 + 主按钮可点（区域仍在）
-    await expect(handoffCard(page)).toBeVisible({ timeout: 40_000 })
-    // 前提先钉死：刷新后导入向导第 1 步要重新注册上传入口。
-    // 路由页是懒加载，挂载可能晚于历史回放 ⇒ 这里等"区域已在"，把
-    // "页面还没挂起来"（装载时序）与"卡面不可操作"（产品判据）分开归因。
-    await expect(page.locator('[data-ai-ref="import.upload.choose"]')).toHaveCount(1, { timeout: 40_000 })
-    await expect(page.locator('[data-testid="upload-handoff-choose"]')).toBeEnabled()
-    // 刷新**不**重跑对话、不重放回灌（否则就是死循环重试）
-    expect(chatPosts).toHaveLength(0)
-    expect(resultPosts).toHaveLength(0)
-
-    // 放弃可收口 ⇒ 重建出来的不是死卡
-    await page.locator('[data-testid="upload-handoff-cancel"]').click()
-    await expect(handoffCard(page)).toHaveCount(0, { timeout: 20_000 })
-    await waitRoundSettled(page, 90_000)
-    await expect(lastCardState(page)).toHaveAttribute('data-state', 'cancelled')
-  })
-
-  /**
-   * A-10 区域消失后的交接卡（L-85 修复后转真断言）。
-   *
-   * 旧形态（本域 2026-10-23 实测，发现项 F-UNLOCK-1）：应用内离开导入向导后 `import.upload`
-   * 区域已注销，但卡面仍为 `waiting`、`upload-handoff-choose` 仍可点；点下去 `chooseUploadFile`
-   * 取不到 `region` ⇒ `receiveFile` 不执行，却仍以 `succeeded` 回灌「…并交给导入向导」= 谎报。
-   *
-   * <p>修后口径：卡面状态与「可操作性」同源（`uploadHandoffAvailability()`）⇒ 区域不在本页即
-   * `missing`（主按钮禁用 + 指路「请先打开导入向导第 1 步」）；且**即便直达 store 走旧点击路径**
-   * 也以 `failed` + 人话原因收口，回灌文本里不得出现「交给导入向导」。
-   */
-  test('E2E-A10 区域消失：交接卡转 missing（不可点），直达 choose 也不谎报成功', async ({ page, request }) => {
-    const taskId = await createImportTaskAtStep(request, 'UPLOAD')
-    await openImportUpload(page, taskId)
-    await startUploadHandoff(page)
-    await expect(page.locator('[data-testid="upload-handoff-choose"]')).toBeEnabled()
-
-    // 应用内离开导入向导（不做刷新：刷新走的是"按快照重建"的另一条路）
-    await page.locator('header .el-menu-item', { hasText: '任务中心' }).first().click()
-    await expect(page.locator('footer')).not.toContainText('task:IMPORT/UPLOAD', { timeout: 30_000 })
-    await expect(page.locator('[data-ai-ref="import.upload.choose"]')).toHaveCount(0, { timeout: 20_000 })
-
-    // ① 卡面转 missing：主按钮不可点 + 指路；放弃仍可用（不是死卡）
-    const choose = page.locator('[data-testid="upload-handoff-choose"]')
-    await expect(choose).toBeDisabled({ timeout: 20_000 })
-    await expect(page.locator('[data-testid="upload-handoff-hint"]')).toContainText('请先打开导入向导')
-    await expect(page.locator('[data-testid="upload-handoff-cancel"]')).toBeEnabled()
-    // ② store 侧判据同向：建卡时记的 status 不变，但"现在能不能交"已为 missing
-    expect((await activeHandoff(page))?.status).toBe('waiting')
-
-    // ③ 直达 choose（旧点击路径）不得谎报成功：回灌文本必须是"本次未执行上传"
-    const results: string[] = []
-    page.on('request', (req) => {
-      if (req.url().includes('/api/ai/frontend-tool-result') && req.method() === 'POST') {
-        results.push(req.postData() ?? '')
-      }
-    })
-    await page.evaluate(async () => {
-      const host = window as unknown as { __unlockImport?: (path: string) => Promise<unknown> }
-      const load = async (path: string) => (host.__unlockImport ? host.__unlockImport(path) : import(path))
-      const mod = await load('/src/stores/ai.ts') as { useAiStore: () => { chooseUploadFile: () => Promise<void> } }
-      await mod.useAiStore().chooseUploadFile()
-    })
-    await expect.poll(() => results.length, { timeout: 20_000 }).toBe(1)
-    expect(results[0]).not.toContain('交给导入向导')
-    expect(results[0]).toContain('本次未执行上传')
-    expect(results[0]).toContain('failed')
-    await expect(handoffCard(page)).toHaveCount(0, { timeout: 20_000 })
-    expect(await activeHandoff(page)).toBeNull()
-  })
-
-  /**
-   * R-17（后半）：**已交接**后刷新 —— 卡落终态并保留元数据（文件名/结论），不重新挂起。
-   * 交接的完成路径 = 用户点页面真实上传入口（同一套 uploadOne 链会 notifyAiUploadDone 收口）。
-   */
-  test('E2E-R17 已交接后刷新：卡保留元数据为终态、不重新挂起', async ({ page, request }) => {
-    const taskId = await createImportTaskAtStep(request, 'UPLOAD')
-    await openImportUpload(page, taskId)
-    await startUploadHandoff(page)
-
-    // 用户（用例代为）走页面既有上传链：el-upload 的隐藏 input 直接喂真文件
-    const template = await request.get(apiUrl(`/api/tasks/${taskId}/files/templates?codes=DOC_TYPE`))
-    const bytes = await template.body()
-    await page.locator('input[type="file"]').setInputFiles({
-      name: 'DOC_TYPE_unlock.xlsx',
-      mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      buffer: bytes
-    })
-
-    // 交接以成功收口（不等人也不重试）。页面链回灌的是**结论摘要**（`已上传并匹配 N 个文件`），
-    // 不写文件名 —— 文件名只在「对话内选文件」那条链上才有（此处走的是页面入口）。
-    await expect(handoffCard(page)).toHaveCount(0, { timeout: 60_000 })
-    await waitRoundSettled(page, 90_000)
-    const bubble = page.locator('[data-testid^="msg-bubble-"].w-full').last()
-    await expect(bubble).toContainText('已上传并匹配 1 个文件', { timeout: 20_000 })
-
-    await page.reload({ waitUntil: 'domcontentloaded' })
-    await expect(page.locator('[data-testid="composer-input"]')).toBeVisible({ timeout: 30_000 })
-    // 刷新后：结论元数据仍在（随段持久化），且**没有**重新出现的待选卡
-    const after = page.locator('[data-testid^="msg-bubble-"].w-full').last()
-    await expect(after).toContainText('已上传并匹配 1 个文件', { timeout: 30_000 })
-    await expect(handoffCard(page)).toHaveCount(0)
-  })
-})
-
-// ─────────────────────────────────────────────────────────────────────────────
 // L · TOL 工具全量面（§2.24）：L-02…L-08 —— 全部走请求级工具路由 `tool=&args=`
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -237,7 +73,7 @@ test.describe('@stub L 请求级工具路由', () => {
     expect(hit.status).toBe(200)
     const ok = toolResults(hit.frames).find((frame) => frame.name === 'get_config_def')
     expect(ok, '应有一个 get_config_def 的 tool_result').toBeTruthy()
-    expect(ok?.ok).toBe(true)
+    expect(ok?.outcome).toBe('ok')
     expect(String(ok?.result)).toContain('CURRENCY')
     expect(String(ok?.result)).toMatch(/字段|必填|类型/)
     expect(doneFrame(hit.frames).type).toBe('done')
@@ -249,7 +85,7 @@ test.describe('@stub L 请求级工具路由', () => {
     )
     const miss = toolResults(missing.frames).find((frame) => frame.name === 'get_config_def')
     expect(miss, '不存在的编码也应有结构化 tool_result').toBeTruthy()
-    expect(miss?.ok).toBe(false)
+    expect(miss?.outcome).not.toBe('ok')
     expect(String(miss?.code ?? '')).toMatch(/NOT_FOUND|RESOURCE/)
     expect(String(miss?.result ?? '').length).toBeGreaterThan(0)
     expect(framesOf(missing.frames, 'error')).toHaveLength(0)
@@ -284,7 +120,7 @@ test.describe('@stub L 请求级工具路由', () => {
       { page: 'import', taskType: 'IMPORT', step: 'UPLOAD', taskId }
     )
     const res = toolResults(first.frames).find((frame) => frame.name === 'get_workspace_state')
-    expect(res?.ok).toBe(true)
+    expect(res?.outcome).toBe('ok')
     expect(String(res?.result)).toContain(String(taskId))
 
     // 换一个（不存在的）任务：不得继续返回上一个任务的缓存态
@@ -302,7 +138,7 @@ test.describe('@stub L 请求级工具路由', () => {
     const title = `E2E-L05-${Date.now()}`
     const run = await chatStream(
       sid('l05'),
-      `tool=create_task&args={"type":"EXPORT","title":"${title}","conditions":{}} ${uniq('L05')}`,
+      `tool=create_task&args={"title":"${title}","defCodes":["CURRENCY"],"conditions":{},"openWizard":false} ${uniq('L05')}`,
       { page: 'tasks' }
     )
     // 新契约：create_task 是 DANGER，预检通过后进确认门；不再有"无 gate 帧"的直执行形态。
@@ -328,48 +164,6 @@ test.describe('@stub L 请求级工具路由', () => {
     expect(created?.type).toBe('EXPORT')
   })
 
-  /** L-06 `start_import`（DANGER）：预检通过后挂起；批准 ⇒ 真实作业；零 gate 副作用记录。 */
-  test('E2E-L06 start_import：预检通过 → 确认卡 → 批准 → 真实导入作业', async ({ page, request }) => {
-    const taskId = await createImportTaskAtStep(request, 'IMPORT')
-    await openPath(page, `/import?taskId=${taskId}`)
-    await expect(page.locator('footer')).toContainText('task:IMPORT/IMPORT', { timeout: 30_000 })
-
-    await sendAndWaitGate(page, `tool=start_import&args={"taskId":${taskId}} ${uniq('L06')}`)
-    const gate = page.locator('[data-testid="hitl-gate"]')
-    await expect(gate).toContainText('启动导入作业')
-    await gate.getByRole('button', { name: '批准', exact: true }).click()
-
-    await expect(page.locator('[data-testid="hitl-gate"]')).toHaveCount(0, { timeout: 60_000 })
-    await waitRoundSettled(page, 120_000)
-
-    const jobs = await taskJobs(request, taskId, 'IMPORT')
-    expect(jobs).toHaveLength(1)
-    const final = await waitJob(request, jobs[0]!.id)
-    expect(['COMPLETED', 'FAILED']).toContain(final.status)
-  })
-
-  /**
-   * L-07 `start_precheck`：预检报告 + 作业创建。
-   *
-   * 蓝本把这条写成「不进确认门（READ/WRITE 而非 DANGER）」——**与产品事实不符**：
-   * `AiTools.startPrecheck` 是 `@ToolRisk(DANGER)`、且 `ToolPreflightService.CONFIRM_TOOLS` 含它，
-   * 因此产品会先跑只读预检再挂确认门。本用例按**产品事实**断言（拒绝 ⇒ 零作业），
-   * 蓝本偏差已记入交付报告。
-   */
-  test('E2E-L07 start_precheck：走确认门（产品事实）且拒绝后零预检作业', async ({ page, request }) => {
-    const taskId = await createImportTaskAtStep(request, 'PRECHECK')
-    await openPath(page, `/import?taskId=${taskId}`)
-    await expect(page.locator('footer')).toContainText('task:IMPORT/PRECHECK', { timeout: 30_000 })
-
-    await sendAndWaitGate(page, `tool=start_precheck&args={"taskId":${taskId}} ${uniq('L07')}`)
-    const gate = page.locator('[data-testid="hitl-gate"]')
-    await gate.getByRole('button', { name: '拒绝', exact: true }).click()
-    await expect(page.locator('[data-testid="hitl-gate"]')).toHaveCount(0, { timeout: 40_000 })
-    await waitRoundSettled(page, 90_000)
-
-    expect(await taskJobs(request, taskId, 'PRECHECK')).toHaveLength(0)
-  })
-
   /** L-08 `check_job_status`：终态如实（不虚报运行中），且与 `GET /api/jobs/{id}` 同值。 */
   test('E2E-L08 check_job_status：已终态不虚报运行中，与作业端点同值', async ({ request }) => {
     const taskId = await createExportedTask(request)
@@ -386,7 +180,7 @@ test.describe('@stub L 请求级工具路由', () => {
       { taskType: 'EXPORT', step: 'EXPORT', taskId }
     )
     const res = toolResults(run.frames).find((frame) => frame.name === 'check_job_status')
-    expect(res?.ok).toBe(true)
+    expect(res?.outcome).toBe('ok')
     const text = String(res?.result ?? '')
     expect(text).toContain('COMPLETED')
     // 已终态：不得同时出现"运行中"这类进行时口径

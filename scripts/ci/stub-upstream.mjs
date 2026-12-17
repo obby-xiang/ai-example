@@ -433,55 +433,6 @@ function requestToolSeqOf(body) {
   return { names, args: parsed }
 }
 
-const HOST_DEF_SELECT_MARKER = /(?:^|\s)host-def-select(?:\s|$)/
-
-/**
- * 请求级宿主定义表单衔接（`host-def-select`）：本轮已收到宿主定义表单（host-def-form-*）
- * 的提交结果、但还没有 select_definitions 结果时，代替通用“续轮只文本”短路，恰好补发一次
- * select_definitions，入参取表单真实提交的 defCodes。成功选择后的下一轮恢复文本。
- * 仍受产品工具清单与披露闸约束。
- */
-function hostDefSelectMarker(body) {
-  const text = textOf(lastMessageWithRole(messagesOf(body), 'user'))
-  return !!text && HOST_DEF_SELECT_MARKER.test(text)
-}
-
-/** 从宿主定义表单的工具结果里取 defCodes：兼容前缀文字 + tool_result 信封 + 字符串化 message。 */
-function defCodesFromToolResult(content) {
-  const outer = extractJsonObject(content)
-  if (!outer) return []
-  const pick = (value) => Array.isArray(value?.defCodes)
-    ? value.defCodes.filter((code) => typeof code === 'string')
-    : []
-  const direct = pick(outer)
-  if (direct.length > 0) return direct
-  for (const key of ['message', 'result', 'data']) {
-    const value = outer[key]
-    const parsed = typeof value === 'string' ? extractJsonObject(value) : (value && typeof value === 'object' ? value : null)
-    const codes = pick(parsed)
-    if (codes.length > 0) return codes
-  }
-  return []
-}
-
-function hostDefSelectDecision(messages, disclosed, routes, bucket) {
-  const start = messages.map((m) => m?.role).lastIndexOf('user')
-  const round = messages.slice(start + 1)
-  const calls = round.flatMap((m) => (m?.tool_calls ?? []).map((call) => ({ id: call.id, name: call.function?.name })))
-  if (calls.some((call) => call.name === 'select_definitions')) return null
-  const results = round.filter((m) => m?.role === 'tool')
-  const defResult = results.find((m) => String(m.tool_call_id || '').startsWith('host-def-form-'))
-  if (!defResult) return null
-  if (!disclosed.has('select_definitions')) return null
-  const productTools = new Set(Array.isArray(routes.productTools) ? routes.productTools : [])
-  if (!productTools.has('select_definitions')) return null
-  const defCodes = defCodesFromToolResult(defResult.content)
-  if (defCodes.length === 0) return null
-  bucket.hostDefSelected = true
-  return { kind: 'tool_call', tool: 'select_definitions', args: { codes: defCodes }, route: 'HOST-DEF-SELECT',
-    reason: `宿主定义表单提交后补发 select_definitions（${defCodes.join(',')}）` }
-}
-
 function requestToolOf(body) {  const text = textOf(lastMessageWithRole(messagesOf(body), 'user'))
   if (!text) return null
   const m = REQUEST_TOOL_MARKER.exec(text)
@@ -822,10 +773,6 @@ function decide(body, routes, turns, overrides = {}) {
   bucket.lastLen = messages.length
   bucket.calls += 1
 
-  if (hostDefSelectMarker(body) && !bucket.hostDefSelected) {
-    const hostDecision = hostDefSelectDecision(messages, disclosed, routes, bucket)
-    if (hostDecision) return hostDecision
-  }
   if (roundToolResults(messages).length > 0) {
     // 收敛契约 ③：本轮已出现工具结果 = 续轮，只发文本。
     // 回显策略按本提示词的轮次台账（`bucket.used` = 本轮已命中的路由，即发起那几次工具调用的路由）：
@@ -1399,8 +1346,12 @@ function createEntryDecision(body) {
   const createRound = ['export-defcodes', 'multi-park'].includes(variant) ? 3 : 2
   if (round === createRound) {
     if (!disclosed.has('create_task')) return { kind: 'text', text: CLOSING_TEXT, reason: 'create_task 未披露' }
-    const type = variant.startsWith('import-') ? 'IMPORT' : 'EXPORT'
-    const args = type === 'EXPORT' ? { type, conditions: {} } : { type }
+    const args = {
+      title: `stub-${variant}`,
+      defCodes: ['CURRENCY'],
+      conditions: {},
+      openWizard: approvedChain
+    }
     return { kind: 'tool_call', tool: 'create_task', args, createEntryVariant: variant,
       prefixText: variant === 'multi-park' ? MULTI_PARK_CREATE_TEXT : undefined, reason: '改为创建任务确认' }
   }
@@ -1471,7 +1422,12 @@ function correctionTranscriptDecision(body, round) {
   if (round === 2) {
     if (!disclosed.has('create_task')) return { kind: 'text', text: CLOSING_TEXT, reason: 'correction transcript 的 create_task 未披露' }
     return {
-      kind: 'tool_call', tool: 'create_task', args: { type: 'EXPORT', conditions: {} },
+      kind: 'tool_call', tool: 'create_task', args: {
+        title: 'stub-correction-task',
+        defCodes: ['CURRENCY'],
+        conditions: {},
+        openWizard: false
+      },
       correctionVariant: 'empty-suffix-tool', prefixText: `${CORRECTION_TRANSCRIPT_PREFIX}${CORRECTION_TRANSCRIPT_SUFFIX}`,
       reason: 'correction transcript 的 create_task 与 49 字 suffix'
     }
@@ -2269,11 +2225,11 @@ function selfCheck() {
 
   section()
   // ⑥ SSE 帧形态：逐行可解析且字段齐全
-  const toolFrames = toolRound('start_publish', { taskId: 7 }, 'call-check', 'ci-stub').filter((f) => f !== 'data: [DONE]\n\n')
+  const toolFrames = toolRound('create_task', { title: 'ci-stub', defCodes: ['CURRENCY'], conditions: {}, openWizard: false }, 'call-check', 'ci-stub').filter((f) => f !== 'data: [DONE]\n\n')
   const textFrames = textRound('key=value 回报', 'ci-stub').filter((f) => f !== 'data: [DONE]\n\n')
   const parsedTool = toolFrames.map((f) => JSON.parse(f.replace(/^data: /, '').trim()))
   const parsedText = textFrames.map((f) => JSON.parse(f.replace(/^data: /, '').trim()))
-  if (parsedTool[1]?.choices?.[0]?.delta?.tool_calls?.[0]?.function?.name !== 'start_publish') bad('工具轮帧形态异常')
+  if (parsedTool[1]?.choices?.[0]?.delta?.tool_calls?.[0]?.function?.name !== 'create_task') bad('工具轮帧形态异常')
   if (parsedTool[2]?.choices?.[0]?.finish_reason !== 'tool_calls') bad('工具轮缺 finish_reason=tool_calls 终帧')
   const stop = parsedText.find((c) => c.choices?.[0]?.finish_reason === 'stop')
   if (!stop) bad('文本轮缺 finish_reason=stop 终帧')
@@ -2556,13 +2512,13 @@ function selfCheck() {
   ok('安全面探针自证通过（经 blueprintDecision 入口且与 turn-text 同开仍命中：X-02 跨分片假密钥 / X-03 完整假 PEM；无标记保持 turn-text 蓝本）')
 
   // ⑨-e 多卡 / 大帧：多张待决卡的 id 互异且同消息；大帧是**单个** delta 且达到字节数
-  const multi = multiToolRound('start_export', { taskId: 1 }, 'call-m', 'ci-stub', 3)
+  const multi = multiToolRound('create_task', { title: 'ci-stub', defCodes: ['CURRENCY'], conditions: {}, openWizard: false }, 'call-m', 'ci-stub', 3)
     .filter((f) => f !== 'data: [DONE]\n\n')
     .map((f) => JSON.parse(f.replace(/^data: /, '').trim()))
   const calls = multi.flatMap((f) => f.choices?.[0]?.delta?.tool_calls || [])
   if (calls.length !== 3) bad(`multi-card=3 的 tool_calls 数 ${calls.length}，期望 3`)
   if (new Set(calls.map((c) => c.id)).size !== calls.length) bad('multi-card 的 toolCallId 有重复（多卡重建会互相覆盖）')
-  if (calls.some((c) => c.function.name !== 'start_export')) bad('multi-card 的卡片工具名不一致')
+  if (calls.some((c) => c.function.name !== 'create_task')) bad('multi-card 的卡片工具名不一致')
   const huge = hugeTextRound(4096, 'ci-stub')
     .filter((f) => f !== 'data: [DONE]\n\n')
     .map((f) => JSON.parse(f.replace(/^data: /, '').trim()))
@@ -2678,7 +2634,7 @@ function selfCheck() {
       bad(`请求级工具标记解析失败（${label}）：得到 ${JSON.stringify(got)}，期望 ${JSON.stringify(want)}`)
     }
   }
-  const badArgsReq = requestToolOf({ messages: [{ role: 'user', content: 'tool=start_import&args={oops' }] })
+  const badArgsReq = requestToolOf({ messages: [{ role: 'user', content: 'tool=create_task&args={oops' }] })
   if (!badArgsReq?.badArgs) bad('请求级工具标记的非法 JSON 必须落到 badArgs（否则会拿半截入参去调工具）')
 
   // ⑩-b 披露闸与台账：已披露 ⇒ 真发 tool_call；未披露 / 不在产品清单 ⇒ 文本轮；同提示词只发一次
@@ -2730,48 +2686,6 @@ function selfCheck() {
     if (!parsed?.choices?.[0]?.delta?.content) bad('迟到帧必须携带 delta.content（否则客户端丢弃面无从观测）')
   }
   ok('迟到帧自证通过（done 之后推 / 数量与内容可判 / 正常轮末帧不变）')
-
-  section()
-  // ⑩-e host-def-select：真实工具结果形状 = 前缀文字 + tool_result 信封 + 字符串化 message
-  {
-    const real = '已提交表单 tool_result' + JSON.stringify({
-      type: 'tool_result',
-      message: JSON.stringify({defCodes: ['CURRENCY', 'DOC_TYPE']})
-    })
-    const codes = defCodesFromToolResult(real)
-    if (codes.join(',') !== 'CURRENCY,DOC_TYPE') bad(`host-def-select 未从前缀+tool_result+字符串化 message 解析出 defCodes：${JSON.stringify(codes)}`)
-    const direct = defCodesFromToolResult('{"defCodes":["CURRENCY"]}')
-    if (direct.join(',') !== 'CURRENCY') bad(`host-def-select 直接对象解析失败：${JSON.stringify(direct)}`)
-    const decision = hostDefSelectDecision([
-      { role: 'user', content: 'tool=create_task host-def-select' },
-      { role: 'assistant', content: '', tool_calls: [{ id: 'host-def-form-1', function: { name: 'generative_form' } }] },
-      { role: 'tool', tool_call_id: 'host-def-form-1', content: real }
-    ], new Set(['select_definitions']), { productTools: ['select_definitions'] }, {})
-    if (!decision || decision.tool !== 'select_definitions' || decision.args.codes.join(',') !== 'CURRENCY,DOC_TYPE') {
-      bad(`hostDefSelectDecision 未生成正确的 select_definitions：${JSON.stringify(decision)}`)
-    }
-    const markerBody = { messages: [{ role: 'user', content: 'tool=create_task&args={} host-def-select verification=x' }] }
-    if (!hostDefSelectMarker(markerBody)) bad('host-def-select 标记未被整词识别（正则边界漂移，续轮会退化为纯文本）')
-    if (hostDefSelectMarker({ messages: [{ role: 'user', content: 'tool=create_task&args={} host-def-select-x' }] })) {
-      bad('host-def-select 标记必须整词匹配，不得命中 host-def-select-x')
-    }
-    const decided = decide({
-      model: 'stub',
-      messages: [
-        { role: 'system', content: 'system' },
-        { role: 'user', content: 'tool=create_task&args={"type":"EXPORT"} host-def-select verification=x' },
-        { role: 'assistant', content: '', tool_calls: [{ id: 'call-stub-1', function: { name: 'create_task' } }] },
-        { role: 'tool', tool_call_id: 'call-stub-1', content: '{"ok":true}' },
-        { role: 'assistant', content: '', tool_calls: [{ id: 'host-def-form-1', function: { name: 'generative_form' } }] },
-        { role: 'tool', tool_call_id: 'host-def-form-1', content: real }
-      ],
-      tools: [{ type: 'function', function: { name: 'select_definitions' } }]
-    }, { productTools: ['select_definitions'], convergence: {maxCallsPerTurn: 6} }, new Map())
-    if (decided?.route !== 'HOST-DEF-SELECT' || decided?.tool !== 'select_definitions') {
-      bad(`host-def-select 未在续轮判定中命中（标记→决策链路漂移）：${JSON.stringify(decided)}`)
-    }
-    ok('host-def-select 自证通过（前缀+tool_result+字符串化 message 解析 / 直对象 / 标记整词 / 续轮决策链路）')
-  }
 
   section()
   // ⑪ 独立响应边界：只断言上游 chunk 形态，不伪造产品 SSE，也不启动服务。

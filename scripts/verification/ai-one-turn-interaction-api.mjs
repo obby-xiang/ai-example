@@ -7,15 +7,13 @@ import { createRequire } from 'node:module'
 
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url))
 const frontendRequire = createRequire(new URL('../../frontend/package.json', import.meta.url))
-const supportedScenarios = new Set(['C-111', 'C-112', 'C-113', 'C-114', 'C-115'])
+const supportedScenarios = new Set(['C-111', 'C-112', 'C-113', 'C-114'])
+// C-115 仅保留历史编号识别（已退役，unsupported）：create-only/no-continuation 前提与当前后端强制宿主链冲突。
 const knownScenarios = new Set(Array.from({ length: 19 }, (_, index) => `C-${111 + index}`))
 const transcriptErrorCodes = new Set(['AI_TRANSCRIPT_INCOMPLETE', 'AI_TRANSCRIPT_WRITE_FAILED'])
-const startTools = new Set(['start_export', 'start_precheck', 'start_import', 'start_publish'])
+const startTools = new Set(['start_export'])
 const jobTypeByTool = {
-  start_export: 'EXPORT',
-  start_precheck: 'PRECHECK',
-  start_import: 'IMPORT',
-  start_publish: 'PUBLISH'
+  start_export: 'EXPORT'
 }
 const conditionValues = {
   empty: '',
@@ -30,6 +28,7 @@ const conditionValues = {
   cny: 'code=CNY'
 }
 const notRunReasons = {
+  'C-115': '已退役（unsupported）：create-only/no-continuation 前提与当前 HEAD 后端强制宿主链冲突——create_task 批准后仍会下发宿主 navigate_to/SELECT_DEFINITIONS 表单，不能验证“只创建、无续接”',
   'C-116': '单步/多步骤按钮、草稿和步骤可见状态需要浏览器；多步骤存在性不能由独立表单拼接证明',
   'C-117': '全字段类型、取消按钮和提交可见状态需要真实生成式表单与浏览器；本脚本不把附件端点覆盖外推为全场景通过',
   'C-118': '表格、上传、新建对话、任务中心及弹窗按钮需要浏览器 DOM 与真实点击',
@@ -513,45 +512,11 @@ class ApiClient {
     return dataOf(response)
   }
 
-  async setImportMode(taskId, mode) {
-    await this.expect('task.import-mode.set', `/api/tasks/${taskId}/import-mode`, {
-      method: 'PUT', json: true, body: JSON.stringify({ mode })
-    })
-  }
-
-  async createJob(taskId, jobType) {
-    const before = await this.jobs(taskId)
-    const response = await this.expect('job.create.fixture', `/api/tasks/${taskId}/jobs`, {
-      method: 'POST', json: true, body: JSON.stringify({ jobType })
-    }, [201])
-    const job = dataOf(response)
-    const jobId = idOf(job?.id)
-    if (jobId === null) throw new ScenarioFailure('fixture job creation returned no job id')
-    if (idsOf(before).includes(jobId)) throw new ScenarioFailure(`fixture create returned pre-existing job id ${jobId}; ownership is uncertain`)
-    this.tracked.jobs.add(jobId)
-    this.tracked.jobOrigins.set(jobId, 'public-fixture-create')
-    return job
-  }
-
   async job(jobId) {
     const response = await this.expect('job.get', `/api/jobs/${jobId}`)
     const job = dataOf(response)
     if (!isRecord(job) || idOf(job.id) !== idOf(jobId)) throw new ScenarioFailure(`job ${jobId} response is not authoritative`)
     return job
-  }
-
-  async uploadTaskFile(taskId, fixturePath) {
-    const bytes = await readFile(fixturePath)
-    const filename = `CURRENCY_${path.basename(fixturePath).replace(/[^A-Za-z0-9_.-]/g, '_')}`
-    const form = new FormData()
-    form.append('file', new Blob([bytes], {
-      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-    }), filename)
-    form.append('defCodes', 'CURRENCY')
-    const response = await this.expect('task.file.upload.fixture', `/api/tasks/${taskId}/files/upload`, {
-      method: 'POST', body: form, multipart: { fileName: filename, size: bytes.length, defCodes: ['CURRENCY'] }
-    })
-    return dataOf(response)
   }
 
   async files(taskId) {
@@ -839,82 +804,18 @@ function taskCondition(task, defCode) {
   return item?.conditionJson ? parseArgs(item.conditionJson) : null
 }
 
-function toolNameForAction(action) {
-  return {
-    create: 'create_task',
-    export: 'start_export',
-    precheck: 'start_precheck',
-    import: 'start_import',
-    publish: 'start_publish'
-  }[action] ?? null
-}
-
-function messageFor(config, targetTaskId) {
+function messageFor(config) {
   if (config.scenario === 'C-111') return '创建导出任务'
   if (config.scenario === 'C-112') return '导出cny货币字典'
   if (config.scenario === 'C-113') return '导出货币字典'
   if (config.scenario === 'C-114') {
-    return config.taskPath === 'existing'
-      ? `启动已有导出任务 #${targetTaskId}，完成后下载导出文件`
-      : '新建 CURRENCY 货币字典导出任务并启动导出，完成后下载文件'
+    return '新建 CURRENCY 货币字典导出任务并启动导出，完成后下载文件'
   }
-  if (config.action === 'create') return '只创建导出任务，创建后停止，不打开向导，不启动后续流程'
-  if (config.action === 'export') return `启动已有导出任务 #${targetTaskId}，完成后下载导出文件`
-  if (config.action === 'precheck') return `对已有导入任务 #${targetTaskId} 启动预检查`
-  if (config.action === 'import') return `对已有导入任务 #${targetTaskId} 启动导入`
-  return `对已有导入任务 #${targetTaskId} 按 ${config.publishMode} 模式发布`
+  throw new ScenarioFailure(`unsupported scenario ${config.scenario}`)
 }
 
-function expectedConfirmTools(config) {
-  if (config.scenario === 'C-114') return new Set(config.taskPath === 'existing' ? ['start_export'] : ['create_task', 'start_export'])
-  if (config.scenario === 'C-115') return new Set([toolNameForAction(config.action)])
+function expectedConfirmTools() {
   return new Set(['create_task', 'start_export'])
-}
-
-async function prepareExportTask(context, title) {
-  const task = await context.api.createTask('EXPORT', title)
-  const taskId = idOf(task.id)
-  await context.api.selectDefs(taskId, ['CURRENCY'])
-  await context.api.setCondition(taskId, 'CURRENCY', {})
-  await context.api.goToStep(taskId, 'QUERY_COND')
-  const ready = await context.api.goToStep(taskId, 'EXPORT')
-  context.workspace.bind(ready)
-  context.fixtureTaskId = taskId
-  return taskId
-}
-
-async function prepareImportTask(context) {
-  if (!context.config.fixtureXlsx) {
-    throw new ScenarioNotRun('FIXTURE_REQUIRED', 'C-115 precheck/import/publish requires FIXTURE_XLSX with a real valid CURRENCY workbook')
-  }
-  const task = await context.api.createTask('IMPORT', `verification-import-${context.config.action}-${randomUUID()}`)
-  const taskId = idOf(task.id)
-  await context.api.selectDefs(taskId, ['CURRENCY'])
-  await context.api.uploadTaskFile(taskId, context.config.fixtureXlsx)
-  await context.api.goToStep(taskId, 'PRECHECK')
-  if (context.config.action === 'precheck') {
-    context.workspace.bind(await context.api.task(taskId))
-    context.fixtureTaskId = taskId
-    return taskId
-  }
-  const precheck = await context.api.createJob(taskId, 'PRECHECK')
-  const precheckFinal = await waitForJob(context, idOf(precheck.id), 'PRECHECK')
-  context.checks.require('fixture.precheck.completed', precheckFinal.status === 'COMPLETED' && precheckFinal.errorCount === 0,
-    'COMPLETED with zero errors', { status: precheckFinal.status, errorCount: precheckFinal.errorCount })
-  await context.api.goToStep(taskId, 'IMPORT')
-  if (context.config.action === 'import') {
-    context.workspace.bind(await context.api.task(taskId))
-    context.fixtureTaskId = taskId
-    return taskId
-  }
-  const imported = await context.api.createJob(taskId, 'IMPORT')
-  const importFinal = await waitForJob(context, idOf(imported.id), 'IMPORT')
-  context.checks.require('fixture.import.completed', importFinal.status === 'COMPLETED', 'COMPLETED', importFinal.status)
-  await context.api.setImportMode(taskId, context.config.publishMode)
-  const ready = await context.api.goToStep(taskId, 'PUBLISH')
-  context.workspace.bind(ready)
-  context.fixtureTaskId = taskId
-  return taskId
 }
 
 async function waitForJob(context, jobId, expectedType) {
@@ -1514,21 +1415,9 @@ function businessOwnerIds(table, row) {
 
 function businessPostRunViolations(context, before, comparison) {
   const violations = []
-  const taskItemsAllowed = ['C-111', 'C-112', 'C-113'].includes(context.config.scenario)
-    || (context.config.scenario === 'C-114' && context.config.taskPath === 'new')
-    || (context.config.scenario === 'C-115' && context.config.decision === 'approve'
-      && ['export', 'precheck', 'import', 'publish'].includes(context.config.action))
-  const exportJob = context.targetJobId !== null && (context.config.scenario !== 'C-115' || context.config.action === 'export')
-  const importOrPublish = context.targetJobId !== null && context.config.scenario === 'C-115'
-    && ['import', 'publish'].includes(context.config.action)
-  const validationJob = context.config.scenario === 'C-115' && ['precheck', 'import', 'publish'].includes(context.config.action)
-  const publish = context.targetJobId !== null && context.config.scenario === 'C-115' && context.config.action === 'publish'
+  const taskItemsAllowed = ['C-111', 'C-112', 'C-113', 'C-114'].includes(context.config.scenario)
+  const exportJob = context.targetJobId !== null
   const declaredDefCodes = new Set(context.workspace.selectedDefs)
-  const stagingRows = (before.tables.config_staging_rows ?? [])
-    .filter((row) => idOf(row.taskId) === context.targetTaskId && declaredDefCodes.has(row.defCode))
-  const publishScope = new Set(stagingRows.map(configRowScopeKey))
-  const publishScopes = new Set(stagingRows.map((row) => canonicalJson([row.defCode, row.scopeType, row.scopeKey ?? null])))
-  const retainedPublishRows = new Set(stagingRows.filter((row) => row.opType !== 'DELETE').map(configRowScopeKey))
   for (const [table, changes] of Object.entries(comparison)) {
     if (!changes.valid) violations.push({ table, kind: 'duplicate-or-unstable-row-key' })
     if (table === 'tasks' || table === 'jobs') {
@@ -1538,9 +1427,7 @@ function businessPostRunViolations(context, before, comparison) {
       }
       for (const row of changes.removed) violations.push({ table, kind: 'unexpected-delete', row })
       for (const change of changes.modified) {
-        const modificationAllowed = table === 'jobs' || context.config.scenario !== 'C-115'
-          || (context.config.decision === 'approve' && context.config.action !== 'create')
-        if (!modificationAllowed || targetId === null || businessRowId(table, change.after) !== targetId) {
+        if (targetId === null || businessRowId(table, change.after) !== targetId) {
           violations.push({ table, kind: 'unexpected-modify', change })
         }
       }
@@ -1552,26 +1439,12 @@ function businessPostRunViolations(context, before, comparison) {
         const owner = businessOwnerIds(table, row)
         let allowed = false
         if (table === 'task_items') {
-          allowed = taskItemsAllowed && owner.taskId === context.targetTaskId
-            && (context.config.scenario === 'C-115'
-              ? kind === 'modified' && declaredDefCodes.has(row.defCode)
-              : kind !== 'removed')
+          allowed = taskItemsAllowed && owner.taskId === context.targetTaskId && kind !== 'removed'
         } else if (table === 'task_files') {
           allowed = exportJob && kind === 'added' && owner.taskId === context.targetTaskId
             && declaredDefCodes.has(row.defCode) && row.fileType === 'EXPORT'
         } else if (table === 'job_items') {
           allowed = context.targetJobId !== null && kind !== 'removed' && owner.jobId === context.targetJobId
-        } else if (table === 'validation_issues') {
-          allowed = context.targetJobId !== null && validationJob && kind !== 'removed' && owner.jobId === context.targetJobId
-        } else if (table === 'config_staging_rows' && importOrPublish) {
-          allowed = owner.taskId === context.targetTaskId && declaredDefCodes.has(row.defCode)
-            && (publish || kind !== 'removed')
-        } else if (table === 'config_data_rows' && publish) {
-          const fullKey = configRowScopeKey(row)
-          const scope = canonicalJson([row.defCode, row.scopeType, row.scopeKey ?? null])
-          allowed = declaredDefCodes.has(row.defCode) && (kind === 'removed'
-            ? context.config.publishMode === 'REPLACE' && publishScopes.has(scope) && !retainedPublishRows.has(fullKey)
-            : publishScope.has(fullKey))
         }
         if (!allowed) violations.push({ table, kind: `unexpected-${kind}`, row: value })
       }
@@ -2091,74 +1964,6 @@ async function handleNavigation(context, frame, runId) {
   await submitFrontendResult(context, runId, frame.toolCallId, result)
 }
 
-async function handleSelectDefinitions(context, frame, runId) {
-  const args = parseArgs(frame.args)
-  const codes = args.codes ?? args.defCodes
-  if (!Array.isArray(codes) || codes.length === 0 || !codes.every((code) => typeof code === 'string' && code.length > 0)) {
-    throw new ScenarioFailure('select_definitions did not contain a non-empty code list')
-  }
-  if (context.workspace.taskId === null || context.workspace.taskId !== context.targetTaskId) {
-    throw new ScenarioFailure('select_definitions arrived before current target task binding')
-  }
-  context.workspace.selectedDefs = [...new Set(codes)]
-  const result = `API 前端已形成配置选择草案：${context.workspace.selectedDefs.join('、')}（推进步骤时才提交）`
-  await submitFrontendResult(context, runId, frame.toolCallId, result)
-}
-
-async function handleSetCondition(context, frame, runId) {
-  const args = parseArgs(frame.args)
-  if (typeof args.defCode !== 'string' || args.defCode === '' || args.conditions === undefined) {
-    throw new ScenarioFailure('set_condition requires defCode and explicit conditions')
-  }
-  if (context.workspace.taskId === null || context.workspace.taskId !== context.targetTaskId
-    || context.workspace.step !== 'QUERY_COND' || !context.workspace.selectedDefs.includes(args.defCode)) {
-    throw new ScenarioFailure(`set_condition arrived outside the current target QUERY_COND selection: ${args.defCode}`)
-  }
-  context.workspace.conditionDrafts[args.defCode] = args.conditions
-  const result = `API 前端已形成 ${args.defCode} 查询条件草案（推进步骤时才提交）`
-  await submitFrontendResult(context, runId, frame.toolCallId, result)
-}
-
-async function handleConfirmStep(context, frame, runId) {
-  const args = parseArgs(frame.args)
-  const taskId = idOf(args.taskId ?? context.workspace.taskId ?? context.targetTaskId)
-  if (taskId === null) throw new ScenarioFailure('confirm_step has no current target task')
-  if (taskId !== context.targetTaskId) throw new ScenarioFailure(`confirm_step targets a different task: ${taskId}`)
-  const currentStep = context.workspace.step
-  const nextStep = {
-    SELECT_DEFS: 'QUERY_COND',
-    QUERY_COND: 'EXPORT',
-    UPLOAD: 'PRECHECK',
-    PRECHECK: 'IMPORT',
-    IMPORT: 'PUBLISH'
-  }[currentStep]
-  if (!nextStep) throw new ScenarioFailure(`confirm_step has no next step for ${currentStep}`)
-  const targetStep = args.step === undefined || args.step === null
-    ? nextStep
-    : typeof args.step === 'string' ? args.step.trim() : ''
-  if (targetStep !== nextStep) throw new ScenarioFailure(`confirm_step must advance ${currentStep} to ${nextStep}, not ${targetStep}`)
-  if (context.workspace.selectedDefs.length === 0) throw new ScenarioFailure('confirm_step refuses to persist an empty definition selection')
-  if (currentStep === 'QUERY_COND' && context.workspace.conditionFeedback?.nonEmpty
-    && !Object.prototype.hasOwnProperty.call(context.workspace.conditionDrafts, 'CURRENCY')) {
-    throw new ScenarioFailure('non-empty condition feedback has no set_condition draft; refusing to persist full export')
-  }
-  await context.api.selectDefs(taskId, context.workspace.selectedDefs)
-  if (currentStep === 'QUERY_COND') {
-    for (const defCode of context.workspace.selectedDefs) {
-      const condition = context.workspace.conditionDrafts[defCode]
-        ?? (context.workspace.conditionFeedback?.blank ? {} : undefined)
-      if (condition !== undefined) await context.api.setCondition(taskId, defCode, condition)
-    }
-  }
-  await context.api.goToStep(taskId, targetStep)
-  const readback = await context.api.task(taskId)
-  context.checks.require(`confirm-step.${frame.toolCallId}.readback`, readback.currentStep === targetStep,
-    targetStep, readback.currentStep)
-  context.workspace.bind(readback)
-  await submitFrontendResult(context, runId, frame.toolCallId,
-    `API 前端已提交当前步骤数据并读回任务 #${taskId} 步骤 ${targetStep}`)
-}
-
 async function handleGenerativeForm(context, frame, runId) {
   const form = formOf(frame)
   const fields = Array.isArray(form?.fields) ? form.fields : []
@@ -2213,9 +2018,6 @@ async function handleDownloadTool(context, frame, runId) {
 async function handleFrontend(context, frame, runId) {
   const handlers = {
     navigate_to: handleNavigation,
-    select_definitions: handleSelectDefinitions,
-    set_condition: handleSetCondition,
-    confirm_step: handleConfirmStep,
     generative_form: handleGenerativeForm,
     download_export_files: handleDownloadTool
   }
@@ -2238,17 +2040,19 @@ function extractCreatedTaskId(frame) {
 }
 
 async function handleConfirm(context, frame, runId) {
-  const expectedTools = expectedConfirmTools(context.config)
+  const expectedTools = expectedConfirmTools()
   context.checks.add('hitl.expected-tool', expectedTools.has(frame.name), [...expectedTools], frame.name)
-  const publishModeMatches = frame.name !== 'start_publish' || frame.preflight?.publishMode === context.config.publishMode
-  if (frame.name === 'start_publish') {
-    context.checks.add('publish.authoritative-mode', publishModeMatches, context.config.publishMode, frame.preflight?.publishMode ?? null)
-  }
-  let approved = expectedTools.has(frame.name) && publishModeMatches
-    && (context.config.scenario !== 'C-115' || context.config.decision === 'approve')
+  let approved = expectedTools.has(frame.name)
   const before = {
     tasks: await context.api.taskBaseline(),
     jobs: context.targetTaskId ? await context.api.jobs(context.targetTaskId) : []
+  }
+  if (frame.name === 'create_task') {
+    const createArgs = parseArgs(frame.args)
+    context.checks.add('create.no-legacy-type', createArgs.type === undefined, 'no legacy type field', createArgs.type ?? null)
+    context.checks.add('create.defcodes-present', Array.isArray(createArgs.defCodes), 'defCodes array present', createArgs.defCodes)
+    context.checks.add('create.conditions-present', isRecord(createArgs.conditions), 'conditions object present', createArgs.conditions)
+    context.checks.add('create.openwizard-present', typeof createArgs.openWizard === 'boolean', 'openWizard boolean present', createArgs.openWizard)
   }
   if (frame.name === 'create_task') {
     const noTaskSideEffect = before.tasks.total === context.baseline.tasks.total
@@ -2266,8 +2070,6 @@ async function handleConfirm(context, frame, runId) {
     context.checks.add('start.pre-approval.zero-job', noJobSideEffect,
       'no new job before start approval', { baseline: idsOf(context.baseline.targetJobs), atConfirm: idsOf(before.jobs) })
     if (!noJobSideEffect) approved = false
-    context.checks.add('start.irreversible.flag', (frame.irreversible === true) === (frame.name === 'start_publish'),
-      'only start_publish is irreversible', { name: frame.name, irreversible: frame.irreversible ?? null })
   }
   const response = await context.api.expect('ai.confirm', '/api/ai/confirm', {
     method: 'POST', json: true,
@@ -2347,14 +2149,8 @@ function assertCommonCompletion(context) {
   context.checks.add('run.single-user-turn', userTexts.length === 1, 1, userTexts.length)
   const createCalls = scenarioFrames(context, 'confirm_request', 'create_task')
   const startCalls = scenarioFrames(context, 'confirm_request').filter((entry) => startTools.has(entry.frame.name))
-  const expectedCreate = context.config.scenario === 'C-114'
-    ? (context.config.taskPath === 'new' ? 1 : 0)
-    : context.config.scenario === 'C-115'
-      ? (context.config.action === 'create' ? 1 : 0)
-      : 1
-  const expectedStart = context.config.scenario === 'C-115'
-    ? (context.config.action === 'create' ? 0 : 1)
-    : 1
+  const expectedCreate = 1
+  const expectedStart = 1
   context.checks.add('hitl.create.count', createCalls.length === expectedCreate, expectedCreate, createCalls.length)
   context.checks.add('hitl.start.count', startCalls.length === expectedStart, expectedStart, startCalls.length)
   context.checks.add('run.single-run-id', context.frames.every((entry) => !entry.frame.runId || entry.frame.runId === context.runId),
@@ -2370,18 +2166,14 @@ function assertCommonCompletion(context) {
         ? [['create', createCalls[0]], ['start', startCalls[0]]]
         : context.config.scenario === 'C-113'
           ? [['create', createCalls[0]], ['conditions', condition], ['start', startCalls[0]]]
-          : context.config.taskPath === 'new'
-            ? [['create', createCalls[0]], ['conditions', condition], ['start', startCalls[0]]]
-            : [['start', startCalls[0]]]
+          : [['create', createCalls[0]], ['conditions', condition], ['start', startCalls[0]]]
     const indices = sequence.map(([, entry]) => entry ? context.frames.indexOf(entry) : -1)
     context.checks.add('run.one-turn.sequence', indices.every((index, position) => index >= 0
       && (position === 0 || indices[position - 1] < index)),
       sequence.map(([label]) => label), indices)
   }
-  if (context.config.decision !== 'reject') {
-    context.checks.add('run.no-error-frame', !scenarioFrames(context, 'error').length, 'no error frame',
-      scenarioFrames(context, 'error').map((entry) => entry.frame.code))
-  }
+  context.checks.add('run.no-error-frame', !scenarioFrames(context, 'error').length, 'no error frame',
+    scenarioFrames(context, 'error').map((entry) => entry.frame.code))
   const terminalIndex = context.frames.findIndex((entry) => entry.frame.type === 'done' || entry.frame.type === 'error')
   const lastRequiredAction = context.frames.map((entry, index) => ({ entry, index }))
     .filter(({ entry }) => entry.frame.type === 'tool_result' && (entry.frame.name === 'create_task' || startTools.has(entry.frame.name)))
@@ -2400,9 +2192,10 @@ async function assertScenarioSpecific(context) {
     context.checks.add('c111.selection-form.once', selectionForms.length === 1, 1, selectionForms.length)
     context.checks.add('c111.condition-form.once', conditionForms.length === 1, 1, conditionForms.length)
     const createArgs = parseArgs(scenarioFrames(context, 'confirm_request', 'create_task')[0]?.frame.args)
-    context.checks.add('c111.create.args', createArgs.type === 'EXPORT' && createArgs.defCodes === undefined
+    context.checks.add('c111.create.args', createArgs.type === undefined
+      && Array.isArray(createArgs.defCodes) && createArgs.defCodes.length === 0
       && isRecord(createArgs.conditions) && Object.keys(createArgs.conditions).length === 0,
-      'type=EXPORT, no defCodes, conditions={}', createArgs)
+      'no legacy type, defCodes=[], conditions={}', createArgs)
     const task = await context.api.task(context.targetTaskId)
     context.checks.add('c111.selected-currency', JSON.stringify((task.items ?? []).map((item) => item.defCode)) === '["CURRENCY"]',
       ['CURRENCY'], (task.items ?? []).map((item) => item.defCode))
@@ -2433,44 +2226,6 @@ async function assertScenarioSpecific(context) {
         '{} for blank/no-filter input', condition)
     }
   }
-  if (context.config.scenario === 'C-114' && context.config.taskPath === 'existing') {
-    context.checks.add('c114.existing.no-create', scenarioFrames(context, 'confirm_request', 'create_task').length === 0,
-      0, scenarioFrames(context, 'confirm_request', 'create_task').length)
-    context.checks.add('c114.existing.same-task', context.targetTaskId === context.fixtureTaskId,
-      context.fixtureTaskId, context.targetTaskId)
-  }
-  if (context.config.scenario === 'C-115') {
-    const decisions = context.decisions.filter((decision) => decision.frame.name === toolNameForAction(context.config.action))
-    context.checks.add('c115.one-real-decision', decisions.length === 1
-      && decisions[0].approved === (context.config.decision === 'approve'),
-      `one ${context.config.decision} decision`, decisions.map((decision) => decision.approved))
-    if (context.config.action === 'create' && context.config.decision === 'approve') {
-      const createRequest = scenarioFrames(context, 'confirm_request', 'create_task')[0]
-      const createArgs = parseArgs(createRequest?.frame.args)
-      context.checks.add('c115.create.open-wizard-false', createArgs.openWizard === false, false, createArgs.openWizard)
-      const createIndex = createRequest ? context.frames.indexOf(createRequest) : -1
-      const continuationTools = new Set([
-        'navigate_to', 'select_definitions', 'set_condition', 'confirm_step', 'generative_form',
-        'start_export', 'start_precheck', 'start_import', 'start_publish'
-      ])
-      const continuations = context.frames.filter((entry, index) => index > createIndex
-        && (entry.frame.type === 'frontend_tool_request'
-          || (entry.frame.type === 'confirm_request' && entry.frame.name !== 'create_task')
-          || continuationTools.has(entry.frame.name)))
-      context.checks.add('c115.create.no-continuation', continuations.length === 0,
-        'no navigate/config/condition/start continuation after create-only approval',
-        continuations.map((entry) => ({ type: entry.frame.type, name: entry.frame.name, toolCallId: entry.frame.toolCallId })))
-    }
-    if (context.config.decision === 'reject') {
-      context.checks.add('c115.reject.no-new-job', sameIds(context.baseline.targetJobs, context.targetTaskId ? await context.api.jobs(context.targetTaskId) : []),
-        'no new job after rejection', idsOf(context.baseline.targetJobs))
-      if (context.config.action === 'create') {
-        const after = await context.api.taskBaseline()
-        context.checks.add('c115.reject-create.no-task', after.total === context.baseline.tasks.total,
-          context.baseline.tasks.total, after.total)
-      }
-    }
-  }
 }
 
 async function derivedC124(context, executionIssue, notRunIssue, cleanupStatus) {
@@ -2499,20 +2254,13 @@ async function derivedC124(context, executionIssue, notRunIssue, cleanupStatus) 
 
 async function runSupportedScenario(context) {
   context.preRunTaskBaseline = await context.api.taskBaseline()
-  if (context.config.scenario === 'C-114' && context.config.taskPath === 'existing') {
-    context.targetTaskId = await prepareExportTask(context, `verification-existing-${randomUUID()}`)
-  } else if (context.config.scenario === 'C-115' && context.config.action === 'export') {
-    context.targetTaskId = await prepareExportTask(context, `verification-export-${randomUUID()}`)
-  } else if (context.config.scenario === 'C-115' && ['precheck', 'import', 'publish'].includes(context.config.action)) {
-    context.targetTaskId = await prepareImportTask(context)
-  }
-  const initialTargetJobs = context.targetTaskId ? await context.api.jobs(context.targetTaskId) : []
+  const initialTargetJobs = []
   context.baseline = {
     tasks: await context.api.taskBaseline(),
     targetJobs: initialTargetJobs,
     initialTargetJobs
   }
-  context.message = messageFor(context.config, context.targetTaskId)
+  context.message = messageFor(context.config)
   await context.evidence.writeJson('baseline.json', context.baseline)
   await collectBusinessEvidence(context, 'preChat')
   const driver = new RunDriver(
@@ -2524,26 +2272,14 @@ async function runSupportedScenario(context) {
   )
   context.terminal = await driver.start()
   context.runId = driver.runId
-  const rejectedCreate = context.config.scenario === 'C-115' && context.config.action === 'create' && context.config.decision === 'reject'
-  context.checks.require('task.target.present', rejectedCreate ? context.targetTaskId === null : context.targetTaskId !== null,
-    rejectedCreate ? 'no task after create rejection' : 'one target task', context.targetTaskId)
-  const expectsJob = context.config.scenario !== 'C-115'
-    || (context.config.action !== 'create' && context.config.decision === 'approve')
-  context.checks.require('job.target.presence', expectsJob ? context.targetJobId !== null : context.targetJobId === null,
-    expectsJob ? 'one target job after start approval' : 'no target job in this path', context.targetJobId)
-  if (expectsJob) {
-    const expectedType = context.config.scenario === 'C-115' ? jobTypeByTool[toolNameForAction(context.config.action)] : 'EXPORT'
-    const final = await waitForJob(context, context.targetJobId, expectedType)
-    context.checks.add('job.completed', final.status === 'COMPLETED', 'COMPLETED', final.status)
-    if (expectedType === 'EXPORT') await downloadAndVerify(context, context.expectedFile)
-  }
-  const expectsDownload = context.config.scenario !== 'C-115'
-    || (context.config.action === 'export' && context.config.decision === 'approve')
-  context.checks.add('download.required-evidence', !expectsDownload || context.downloads.length === 1,
-    expectsDownload ? 'one verified real download' : 'download not required', context.downloads.length)
-  if (context.config.scenario === 'C-115' && context.config.decision === 'reject') {
-    await new Promise((resolve) => setTimeout(resolve, context.config.rejectObserveMs))
-  }
+  context.checks.require('task.target.present', context.targetTaskId !== null, 'one target task', context.targetTaskId)
+  context.checks.require('job.target.presence', context.targetJobId !== null,
+    'one target job after start approval', context.targetJobId)
+  const final = await waitForJob(context, context.targetJobId, 'EXPORT')
+  context.checks.add('job.completed', final.status === 'COMPLETED', 'COMPLETED', final.status)
+  await downloadAndVerify(context, context.expectedFile)
+  context.checks.add('download.required-evidence', context.downloads.length === 1,
+    'one verified real download', context.downloads.length)
   await collectRunEvidence(context)
   assertCommonCompletion(context)
   await assertScenarioSpecific(context)
@@ -2686,7 +2422,7 @@ async function cleanup(context) {
     tasks: [],
     uncertain: { tasks: [], jobs: [], parents: [], missingPreExisting: [], postTasks: [], postJobs: [], postParents: [] },
     failures: [],
-    businessDataRollback: 'NOT_SUPPORTED; publish/config changes require external comparison'
+    businessDataRollback: 'NOT_SUPPORTED; config/data changes require external comparison'
   }
   const fail = (kind, details) => result.failures.push({ kind, ...details })
   if (!supportedScenarios.has(context.config.scenario) || !context.preRunTaskBaseline) {
@@ -2925,16 +2661,8 @@ function loadConfig() {
   if (!Object.prototype.hasOwnProperty.call(conditionValues, conditionKey)) {
     throw new Error(`CONDITION_VALUE must be one of ${Object.keys(conditionValues).join(', ')}`)
   }
-  const taskPath = (process.env.TASK_PATH ?? '').trim()
-  if (scenario === 'C-114' && !['existing', 'new'].includes(taskPath)) throw new Error('TASK_PATH=existing|new is required for C-114')
-  const action = (process.env.ACTION ?? '').trim()
-  if (scenario === 'C-115' && !['create', 'export', 'precheck', 'import', 'publish'].includes(action)) {
-    throw new Error('ACTION=create|export|precheck|import|publish is required for C-115')
-  }
-  const decision = (process.env.DECISION ?? '').trim()
-  if (scenario === 'C-115' && !['approve', 'reject'].includes(decision)) throw new Error('DECISION=approve|reject is required for C-115')
-  const publishMode = (process.env.PUBLISH_MODE ?? 'MERGE').trim().toUpperCase()
-  if (!['MERGE', 'REPLACE'].includes(publishMode)) throw new Error('PUBLISH_MODE must be MERGE or REPLACE')
+  const taskPath = (process.env.TASK_PATH ?? 'new').trim()
+  if (scenario === 'C-114' && taskPath !== 'new') throw new Error('TASK_PATH=new is required for C-114 (existing-task start path retired)')
   return {
     scenario,
     base: parsedBase.toString().replace(/\/$/, ''),
@@ -2942,18 +2670,13 @@ function loadConfig() {
     userId,
     outDir: requiredOutsidePath('OUT_DIR'),
     backendLogFile: requiredOutsidePath('BACKEND_LOG_FILE', true),
-    fixtureXlsx: requiredOutsidePath('FIXTURE_XLSX', true),
     timeoutMs: integerEnv('TIMEOUT_MS', 45_000, 1_000),
     runTimeoutMs: integerEnv('RUN_TIMEOUT_MS', 600_000, 10_000),
     jobTimeoutMs: integerEnv('JOB_TIMEOUT_MS', 180_000, 1_000),
     pollMs: integerEnv('POLL_MS', 500, 100),
-    rejectObserveMs: integerEnv('REJECT_OBSERVE_MS', 2_000, 0),
     conditionKey,
     conditionValue: conditionValues[conditionKey],
     taskPath,
-    action,
-    decision,
-    publishMode,
     executorIdentity: process.env.EXECUTOR_IDENTITY?.trim() || 'UNSPECIFIED'
   }
 }
@@ -2992,7 +2715,6 @@ const context = {
   baseline: { tasks: { total: 0, ids: [] }, targetJobs: [] },
   targetTaskId: null,
   targetJobId: null,
-  fixtureTaskId: null,
   decisions: [],
   downloads: [],
   tracked: {
@@ -3017,7 +2739,9 @@ evidence.frame = async (channel, frame) => {
 }
 
 let fatal = null
-let notRun = supportedScenarios.has(config.scenario) ? null : { code: 'API_CANNOT_PROVE', reason: notRunReasons[config.scenario] }
+let notRun = supportedScenarios.has(config.scenario)
+  ? null
+  : { code: config.scenario === 'C-115' ? 'SCENARIO_RETIRED' : 'API_CANNOT_PROVE', reason: notRunReasons[config.scenario] }
 let cleanupResult = { status: 'NOT_REQUIRED', failures: [] }
 let backendLog = { status: 'NOT_RUN', reason: 'scenario did not execute' }
 const startedAt = new Date().toISOString()
@@ -3027,9 +2751,6 @@ try {
     conditionKey: config.scenario === 'C-113' ? config.conditionKey : undefined,
     conditionValue: config.scenario === 'C-113' ? config.conditionValue : undefined,
     taskPath: config.scenario === 'C-114' ? config.taskPath : undefined,
-    action: config.scenario === 'C-115' ? config.action : undefined,
-    decision: config.scenario === 'C-115' ? config.decision : undefined,
-    publishMode: config.scenario === 'C-115' && config.action === 'publish' ? config.publishMode : undefined,
     base: config.base,
     tenantId: config.tenantId,
     userId: config.userId,

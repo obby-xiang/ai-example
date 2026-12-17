@@ -153,7 +153,7 @@ test.describe('@stub 13c · I i18n 双语', () => {
     expect(unexpectedCjk(stripped)).toEqual([])
   })
 
-  test('E2E-I06 建议 chips 词表与 aria：en 模式走 ai.suggestions.*，aria-label 带动作语义', async ({ page }) => {
+  test('E2E-I06 空态 chips 词表与 aria：en 模式走 ai.suggestions.*，aria-label 使用 fillAria', async ({ page }) => {
     await openPanel(page)
     await switchToEnglish(page)
     const chips = page.locator('[data-testid="suggestion-chip"]')
@@ -162,16 +162,9 @@ test.describe('@stub 13c · I i18n 双语', () => {
     for (let index = 0; index < count; index += 1) {
       const chip = chips.nth(index)
       const label = (await chip.getAttribute('aria-label')) ?? ''
-      expect(label).toMatch(/^Send:/i)
+      expect(label).toMatch(/^Fill:/i)
       expect(cjkHits(label)).toHaveLength(0)
       expect(cjkHits((await chip.innerText()).trim())).toHaveLength(0)
-    }
-    // 建议组（每轮建议）在 en 下同样走词表
-    await send(page, `turn-text 用例-I06-${unique('a')}`)
-    await waitSettled(page, 60_000)
-    const group = page.locator('[data-testid="followup-suggestions"]')
-    if (await group.count()) {
-      expect(await group.getAttribute('aria-label')).toMatch(/[A-Za-z]/)
     }
   })
 

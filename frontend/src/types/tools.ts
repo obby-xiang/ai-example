@@ -104,7 +104,7 @@ export function findFrontendTool(name: string): FrontendToolDescriptor | null {
  * （可用性：available/degraded/unavailable）**正交**。
  * - ok：已确认成功；
  * - failed：**确定性失败** —— 执行器 throw、handler 结构化 `{ok:false}`、契约层/守卫拒绝；
- * - rejected：被规则拒绝执行（未做任何副作用，如快照闸 / 写前前置条件失效）；
+ * - rejected：被规则拒绝执行（未做任何副作用，如写前前置条件失效）；
  * - blocked：越权限/越上下文，未执行；
  * - timeout：预算到期且**可判定未完成**（非下载类）；
  * - cancelled：用户/整轮取消；

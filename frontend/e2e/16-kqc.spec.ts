@@ -1,5 +1,5 @@
 /**
- * 批③c 真机 E2E · K 知识问答（10）+ Q 快捷建议（8）+ C 上下文（14）
+ * 批③c 真机 E2E · K 知识问答（10）+ Q 空态 chips i18n + C 上下文（14）
  *
  * 编号沿用 `docs/research/设计-真机E2E用例全集-2026-10-23.md` §2.7 / §2.8 / §2.9。
  * 本域独家前缀：spec `16-kqc*.spec.ts`、桩 `support/kqc-upstream.mjs`、助手 `support/helpers-kqc.ts`；
@@ -93,19 +93,6 @@ function readLocale(locale: 'zh-CN' | 'en-US'): { ai: { suggestions: Record<stri
   const path = join(process.cwd(), 'src', 'locales', `${locale}.json`)
   return JSON.parse(readFileSync(path, 'utf8')) as { ai: { suggestions: Record<string, string> } }
 }
-
-/** 建议模板 id 的闭集（= `utils/ai-suggestions.ts` 的 `SuggestionId`）。 */
-const SUGGESTION_IDS = [
-  'taskProgress',
-  'exportEstimate',
-  'startExport',
-  'precheckImport',
-  'startImport',
-  'listDefs',
-  'workspaceState',
-  'newExportTask',
-  'dataRowCount'
-]
 
 /** 一轮工具调用的两段请求（调用帧 + 带 role=tool 的续轮）。 */
 async function kbRound(sessionIdValue: string, caseId: string, toolAndArgs: string) {
@@ -426,127 +413,7 @@ test.describe('@stub 16 K 知识问答', () => {
   })
 })
 
-test.describe('@stub 16 Q 快捷建议', () => {
-  const suggestionButtons = (page: import('@playwright/test').Page) =>
-    page.locator('[data-testid="followup-suggestion"]')
-
-  test('E2E-Q02 每轮建议：≤3 条、无重复、id 属闭集且同上下文稳定', async ({ page }) => {
-    await openApp(page)
-    await sendMessage(page, `快捷建议用例 ${fingerprint('Q02a')}`)
-    await waitRoundSettled(page)
-
-    const group = page.locator('[data-testid="followup-suggestions"]')
-    await expect(group).toBeVisible()
-    const ids = await suggestionButtons(page).evaluateAll((nodes) =>
-      nodes.map((node) => (node.getAttribute('data-suggestion-id') ?? '').trim()))
-    expect(ids.length).toBeGreaterThanOrEqual(1)
-    expect(ids.length).toBeLessThanOrEqual(3)
-    expect(new Set(ids).size).toBe(ids.length)
-    for (const id of ids) expect(SUGGESTION_IDS).toContain(id)
-
-    // 每条都有无障碍名（aria-label = 「发送：<文案>」）
-    for (let index = 0; index < ids.length; index += 1) {
-      await expect(suggestionButtons(page).nth(index)).toHaveAttribute('aria-label', /\S/)
-    }
-
-    // 同一上下文再跑一轮：id 集合稳定（规则模板，不随模型漂移）
-    await sendMessage(page, `快捷建议用例 ${fingerprint('Q02b')}`)
-    await waitRoundSettled(page)
-    await expect(group).toBeVisible()
-    const idsAgain = await suggestionButtons(page).evaluateAll((nodes) =>
-      nodes.map((node) => (node.getAttribute('data-suggestion-id') ?? '').trim()))
-    expect(idsAgain).toEqual(ids)
-  })
-
-  test('E2E-Q03 点建议即发：立即发送且输入框草稿保留', async ({ page }) => {
-    await openApp(page)
-    await sendMessage(page, `快捷建议用例 ${fingerprint('Q03')}`)
-    await waitRoundSettled(page)
-
-    const suggestion = suggestionButtons(page).first()
-    await expect(suggestion).toBeVisible()
-    const text = (await suggestion.innerText()).trim()
-
-    const composer = page.locator('[data-testid="composer-input"]')
-    const draft = '草稿保留检查：这段文字不该被建议发送清掉'
-    await composer.fill(draft)
-
-    await suggestion.click()
-    // 点即发：建议文案直接成为用户气泡（不是回填输入框）
-    await expect(page.locator('[data-testid^="msg-bubble-"]').filter({ hasText: text }).first()).toBeVisible({
-      timeout: 15_000
-    })
-    expect(await composer.inputValue()).toBe(draft)
-    // 注意：桩一轮只有 ~100ms，点完可能已到 done 并重建下一轮建议 —— "旧建议在流式中移除"
-    // 无法在这么短的窗口里稳定观测（该性质由 Q-05 的流式中断言覆盖），这里只收回本轮。
-    await waitRoundSettled(page)
-    await expect(page.locator('[data-testid="followup-suggestions"]')).toHaveCount(1)
-    expect(await composer.inputValue()).toBe(draft)
-  })
-
-  test('E2E-Q04 建议不被历史整替抹掉：真刷新后按当前轮重建、不出现半旧半新', async ({ page, request }) => {
-    await openApp(page)
-    await sendMessage(page, `快捷建议用例 ${fingerprint('Q04a')}`)
-    await waitRoundSettled(page)
-    const before = await suggestionButtons(page).evaluateAll((nodes) =>
-      nodes.map((node) => (node.getAttribute('data-suggestion-id') ?? '').trim()))
-    expect(before.length).toBeGreaterThan(0)
-    const sid = await sessionId(page)
-    const historyBefore = await request.get(`/api/ai/history/${sid}`, aiRequestOptions('/api/ai/history')).then((res) => res.json() as Promise<{
-      data?: { count?: number }
-    }>)
-
-    await page.reload({ waitUntil: 'domcontentloaded' })
-    await expect(page.locator('[data-testid="composer-input"]')).toBeVisible({ timeout: 30_000 })
-    // 刷新恢复：历史回来了、旧建议不留（本地状态没有"建议已就绪"的依据）
-    await expect(page.locator('[data-testid^="msg-bubble-"]').first()).toBeVisible({ timeout: 30_000 })
-    await expect(page.locator('[data-testid="followup-suggestions"]')).toHaveCount(0)
-
-    const historyAfter = await request.get(`/api/ai/history/${sid}`, aiRequestOptions('/api/ai/history')).then((res) => res.json() as Promise<{
-      data?: { count?: number }
-    }>)
-    expect(historyAfter.data?.count).toBe(historyBefore.data?.count)
-
-    // 新一轮完成后按当前上下文重建（同一组 id，且只一组）
-    await sendMessage(page, `快捷建议用例 ${fingerprint('Q04b')}`)
-    await waitRoundSettled(page)
-    await expect(page.locator('[data-testid="followup-suggestions"]')).toHaveCount(1)
-    const after = await suggestionButtons(page).evaluateAll((nodes) =>
-      nodes.map((node) => (node.getAttribute('data-suggestion-id') ?? '').trim()))
-    expect(after).toEqual(before)
-  })
-
-  test('E2E-Q05 流式中不出建议、点不到也就发不出（零 409）', async ({ page }) => {
-    const conflicts: string[] = []
-    page.on('response', (response) => {
-      if (response.url().includes('/api/ai/chat')) conflicts.push(String(response.status()))
-    })
-
-    await openApp(page)
-    await sendMessage(page, `快捷建议用例 ${fingerprint('Q05')} stall-frames=900`)
-    // 流式中：停止钮在、建议区整块不出（缺一不出的第一道闸）。
-    // 三处计数必须在**同一个 evaluate** 里取（逐个 locator 断言会把窗口拖到轮末，变成假绿/假红）
-    await expect(page.locator('[data-testid="stop-btn"]')).toBeVisible({ timeout: 15_000 })
-    const duringStream = await page.evaluate(() => ({
-      stopVisible: document.querySelectorAll('[data-testid="stop-btn"]').length > 0,
-      groups: document.querySelectorAll('[data-testid="followup-suggestions"]').length,
-      followups: document.querySelectorAll('[data-testid="followup-suggestion"]').length,
-      chips: document.querySelectorAll('[data-testid="suggestion-chip"]').length
-    }))
-    expect(duringStream.stopVisible).toBe(true)
-    expect(duringStream.groups).toBe(0)
-    expect(duringStream.followups).toBe(0)
-    expect(duringStream.chips).toBe(0)
-
-    // 流式期间不存在可点的建议 ⇒ 不会冒出第二次发送
-    await waitRoundSettled(page, 90_000)
-    const bubbleCount = await page.locator('[data-testid^="msg-bubble-"]').count()
-    expect(bubbleCount).toBe(2)
-    expect(conflicts.filter((status) => status === '409')).toHaveLength(0)
-    // 对照：本轮正常 done 之后建议才出现
-    await expect(page.locator('[data-testid="followup-suggestions"]')).toBeVisible()
-  })
-
+test.describe('@stub 16 Q 空态 chips i18n', () => {
   test('E2E-Q06 i18n 双语：chips 与 aria 走 ai.suggestions.*，zh/en 键集对称', async ({ page }) => {
     const zh = readLocale('zh-CN')
     const en = readLocale('en-US')
@@ -563,13 +430,7 @@ test.describe('@stub 16 Q 快捷建议', () => {
     for (const text of englishTexts) {
       expect(Object.values(en.ai.suggestions)).toContain(text)
     }
-    await expect(firstChip).toHaveAttribute('aria-label', new RegExp(`^${en.ai.suggestions.sendAria.replace('{text}', '')}`))
-
-    // 每轮建议同样是英文
-    await sendMessage(page, `快捷建议用例 ${fingerprint('Q06')}`)
-    await waitRoundSettled(page)
-    const followupText = (await page.locator('[data-testid="followup-suggestion"]').first().innerText()).trim()
-    expect(Object.values(en.ai.suggestions)).toContain(followupText)
+    await expect(firstChip).toHaveAttribute('aria-label', new RegExp(`^${en.ai.suggestions.fillAria.replace('{text}', '')}`))
 
     const appUrl = process.env.E2E_APP ?? `http://127.0.0.1:${process.env.E2E_APP_PORT ?? '18401'}`
     // 切回中文：再追加一条 init script（Playwright 按追加顺序执行，后写者生效）后真刷新
@@ -583,22 +444,6 @@ test.describe('@stub 16 Q 快捷建议', () => {
     for (const text of zhChips) {
       expect(Object.values(zh.ai.suggestions)).toContain(text)
     }
-  })
-
-  test('E2E-Q07 陈旧建议清理：新建对话后建议清空、空态 chips 回来', async ({ page }) => {
-    await openApp(page)
-    await sendMessage(page, `快捷建议用例 ${fingerprint('Q07')}`)
-    await waitRoundSettled(page)
-    await expect(page.locator('[data-testid="followup-suggestions"]')).toBeVisible()
-    const oldSid = await sessionId(page)
-
-    await page.locator('[data-testid="new-chat"]').click()
-    await expect(page.locator('[data-testid="empty-state"]')).toBeVisible()
-    // 建议不跨会话串味
-    await expect(page.locator('[data-testid="followup-suggestions"]')).toHaveCount(0)
-    await expect(page.locator('[data-testid="followup-suggestion"]')).toHaveCount(0)
-    await expect(page.locator('[data-testid="suggestion-chip"]').first()).toBeVisible()
-    expect(await sessionId(page)).not.toBe(oldSid)
   })
 })
 
@@ -1058,7 +903,7 @@ test.describe('@stub 16 K/Q/C 桥接面', () => {
     await expect(page.locator('[data-testid="context-ring-tip"]')).toHaveText('暂无上下文占用')
   })
 
-  test('E2E-Q01b 空态 chips 文案来自 ai.suggestions.*（与每轮建议同一词表）', async ({ page }) => {
+  test('E2E-Q01b 空态 chips 文案来自 ai.suggestions.*', async ({ page }) => {
     const zh = readLocale('zh-CN')
     await openApp(page)
     await expect(page.locator('[data-testid="empty-state"]')).toBeVisible()

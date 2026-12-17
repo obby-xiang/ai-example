@@ -27,13 +27,6 @@ export type AiRisk = 'read' | 'mutate-local' | 'consequential'
 /** 受控动词（每个原语对应一个）。 */
 export type AiVerb = 'click' | 'fill' | 'select' | 'scroll' | 'highlight'
 
-/** 风险档强弱序（仅用于提示，不用于"只能升不能降"——显式声明即授权）。 */
-const RISK_ORDER: Readonly<Record<AiRisk, number>> = {
-    read: 0,
-    'mutate-local': 1,
-    consequential: 2
-}
-
 /** 区域注册入参。 */
 export interface AiRegionOptions {
     /** 区域 id：`<pageId>.<region>`（如 `import.upload`），同时是 ref 的第一段 */
@@ -44,7 +37,7 @@ export interface AiRegionOptions {
     risk: AiRisk
     /** 区域所属页面（缺省取 id 第一段）；上下文围栏用 */
     page?: string
-    /** 区域标签（进快照头行） */
+    /** 区域标签 */
     label?: string
     /** 区域级动词集（只能收紧） */
     verbs?: readonly AiVerb[]
@@ -77,7 +70,7 @@ const regions = new Map<string, AiRegion>()
 /**
  * ref → 元素 的索引（惰性建）。
  *
- * 只在**快照过 / 解析过**之后才有内容。它的唯一用途是让"元素已被卸载但模型手里还有 ref"
+ * 只在**注册 / 解析过**之后才有内容。它的唯一用途是让"元素已被卸载但模型手里还有 ref"
  * 这条真实路径能被**明确拒绝**（T-10）而不是退化成"ref 不存在"这种看不出原因的文案。
  */
 const refIndex = new Map<string, { el: HTMLElement; regionId: string }>()
@@ -183,7 +176,7 @@ export function unregisterAiRegion(id: string): void {
     epochCounter += 1
 }
 
-/** 已注册区域表（快照遍历用）。 */
+/** 已注册区域表（上下文披露与解析用）。 */
 export function listAiRegions(): readonly AiRegion[] {
     return [...regions.values()]
 }
@@ -275,7 +268,7 @@ function indexRegion(region: AiRegion): void {
  *
  * <h2>为什么只穿 open</h2>
  * closed 的 shadow root 在 API 上根本取不到（`el.shadowRoot === null`），所以"穿不过去"
- * 是浏览器给的边界而不是遗漏：快照与定位如实"看不见"它，不抛错、也不假装命中（C-07）。
+ * 是浏览器给的边界而不是遗漏：定位如实"看不见"它，不抛错、也不假装命中（C-07）。
  *
  * <h2>为什么不额外多扫一遍</h2>
  * 光层仍只调一次 `scope.querySelectorAll(selector)` —— T-12「同一 epoch 只遍历一次」的
@@ -312,168 +305,10 @@ function walkShadowHosts(scope: ParentNode, selector: string, out: HTMLElement[]
     }
 }
 
-/** 记入索引（快照遍历时就地补，覆盖动态渲染出的新元素）。 */
-export function rememberAiRef(ref: string, el: HTMLElement, regionId: string): void {
-    refIndex.set(ref, {el, regionId})
-}
-
-// ── 标注治理（批 B / D7-②：DEV 告警不改变生产语义） ─────────────────────────
-
-/** 审计问题码（闭集：新增码 = 新增一条标注纪律）。 */
-export type AiRegionAuditCode =
-    | 'root-detached'
-    | 'region-empty'
-    | 'ref-duplicate'
-    | 'missing-name'
-    | 'risk-below-region'
-
-/** 一条审计结论。`ref` 缺省表示问题属于区域本身（root / 空区域）。 */
-export interface AiRegionAuditIssue {
-    code: AiRegionAuditCode
-    regionId: string
-    ref?: string
-    detail: string
-}
-
-/** 已告警过的键（同一条只 warn 一次；`resetAiRegions` 归零）。 */
-const warnedAuditKeys = new Set<string>()
-
-/** 审计输入：区域 + 该区域里带 `data-ai-ref` 的元素（由调用方遍历好再传）。 */
-export interface AiRegionAuditTarget {
-    region: AiRegion
-    elements: readonly HTMLElement[]
-}
-
-/**
- * 结构审计：对**已注册**区域做五类检查。
- *
- * 为什么运行期还要审一遍（源码级审计在 `tests/ai-region-audit.spec.ts`）：源码看不见
- * 「区域注册了但 root 被摘除」「同一 ref 被两个区域声明」这类只在挂载后才成立的缺陷。
- * 只读、幂等、不抛错 —— 它不进任何执行路径的判定，唯一消费者是 DEV 告警与审计用例。
- *
- * `targets` 缺省时自行遍历；内部快照遍历会传入自己那一次的结果，
- * 因此 DEV 审计**不额外多扫一遍 DOM**（T-12「同一 epoch 只遍历一次」的断言不变）。
- */
-function auditRegionElement(
-    el: HTMLElement,
-    region: AiRegion,
-    refOwners: Map<string, string>,
-    reportedDuplicate: Set<string>,
-    issues: AiRegionAuditIssue[]
-): void {
-    const ref = el.getAttribute('data-ai-ref') ?? ''
-    if (!ref) {
-        return
-    }
-    const owner = refOwners.get(ref)
-    if (owner !== undefined && !reportedDuplicate.has(ref)) {
-        reportedDuplicate.add(ref)
-        issues.push({
-            code: 'ref-duplicate',
-            regionId: region.id,
-            ref,
-            detail: `ref ${ref} appears in both region ${owner} and ${region.id} (click target depends on traversal order)`
-        })
-    } else if (owner === undefined) {
-        refOwners.set(ref, region.id)
-    }
-    if (accessibleNameOf(el) === '') {
-        issues.push({
-            code: 'missing-name',
-            regionId: region.id,
-            ref,
-            detail: `ref ${ref} has no accessible name (data-ai-label / aria-label / title / text all empty)`
-        })
-    }
-    const declared = el.getAttribute('data-ai-risk')
-    if ((declared === 'read' || declared === 'mutate-local' || declared === 'consequential')
-        && RISK_ORDER[declared] < RISK_ORDER[region.risk]) {
-        issues.push({
-            code: 'risk-below-region',
-            regionId: region.id,
-            ref,
-            detail: `ref ${ref} risk ${declared} is lower than region ${region.id} risk ${region.risk} (downgrade must be intentional)`
-        })
-    }
-}
-
-function auditRegionScope(
-    target: AiRegionAuditTarget,
-    refOwners: Map<string, string>,
-    reportedDuplicate: Set<string>,
-    issues: AiRegionAuditIssue[]
-): void {
-    const {region, elements} = target
-    if (!Object.is(region.root.isConnected, true)) {
-        issues.push({
-            code: 'root-detached',
-            regionId: region.id,
-            detail: `region ${region.id} root is no longer in the document (refs would point to unmounted nodes)`
-        })
-        return
-    }
-    if (isEmpty(elements)) {
-        issues.push({
-            code: 'region-empty',
-            regionId: region.id,
-            detail: `region ${region.id} has no data-ai-ref elements (registered but invisible to the model)`
-        })
-    }
-    for (const el of elements) {
-        auditRegionElement(el, region, refOwners, reportedDuplicate, issues)
-    }
-}
-
-export function auditAiRegions(targets?: readonly AiRegionAuditTarget[]): AiRegionAuditIssue[] {
-    const issues: AiRegionAuditIssue[] = []
-    const refOwners = new Map<string, string>()
-    const reportedDuplicate = new Set<string>()
-    const scopes: readonly AiRegionAuditTarget[] = targets ?? [...regions.values()].map((region) => ({
-        region,
-        elements: Object.is(region.root.isConnected, true) ? queryRegistered(region.root, '[data-ai-ref]') : []
-    }))
-    for (const target of scopes) {
-        auditRegionScope(target, refOwners, reportedDuplicate, issues)
-    }
-    return issues
-}
-
-/**
- * DEV 期告警：每条审计结论只 `console.warn` 一次（快照频繁调用也不刷屏）。
- *
- * **不改变任何返回值 / 执行路径**：生产构建里 `import.meta.env.DEV` 为 false 时整段被裁掉。
- */
-export function warnAiRegionAudit(targets?: readonly AiRegionAuditTarget[]): AiRegionAuditIssue[] {
-    const issues = auditAiRegions(targets)
-    if (import.meta.env.DEV) {
-        for (const issue of issues) {
-            const key = `${issue.code}|${issue.regionId}|${issue.ref ?? ''}`
-            if (warnedAuditKeys.has(key)) {
-                continue
-            }
-            warnedAuditKeys.add(key)
-            console.warn('[ai-region-audit]', issue.code, issue.detail)
-        }
-    }
-    return issues
-}
-
-/** 可访问名（与快照的 label 推导链同序，但不做 24 字截断）。 */
-function accessibleNameOf(el: HTMLElement): string {
-    for (const attr of ['data-ai-label', 'aria-label', 'title']) {
-        const value = trim(el.getAttribute(attr) ?? '')
-        if (!isEmpty(value)) {
-            return value
-        }
-    }
-    return trim((el.textContent ?? '').replace(/\s+/g, ' '))
-}
-
 /** 测试/页面卸载时清空（不进生产路径的语义：区域必须逐个注销）。 */
 export function resetAiRegions(): void {
     regions.clear()
     refIndex.clear()
     currentPage = null
-    warnedAuditKeys.clear()
     epochCounter += 1
 }

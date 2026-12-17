@@ -140,7 +140,6 @@ async function freshStoreClean(): Promise<Store> {
   store.activeUploadHandoff = null
   store.contextUsage = null
   store.gateSubmissions = {}
-  store.gateAcks = {}
   return store
 }
 

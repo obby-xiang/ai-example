@@ -67,9 +67,7 @@ function parseSseBlock(block) {
 }
 
 const createdTasks = new Map()
-const createdJobs = new Map()
 const trackingGaps = []
-const jobStartTools = new Set(['start_export', 'start_precheck', 'start_import', 'start_publish'])
 
 function positiveId(value) {
   if (value === null || value === undefined || !/^\d+$/.test(String(value))) return null
@@ -96,23 +94,6 @@ function trackCreatedResources(frame, runId) {
       }
     } else {
       trackingGaps.push({ kind: 'task', runId, toolCallId: frame.toolCallId, result: frame.result ?? null, reason: 'successful create_task result did not contain a new task id' })
-    }
-  } else if (jobStartTools.has(frame.name)) {
-    const structuredId = positiveId(frame.createdJobId ?? frame.data?.createdJobId)
-    const textMatch = structuredId === null ? /作业\s*#(\d+)/.exec(result) : null
-    const jobId = structuredId ?? (textMatch === null ? null : Number(textMatch[1]))
-    if (jobId !== null) {
-      if (!createdJobs.has(jobId)) {
-        createdJobs.set(jobId, {
-          jobId,
-          runId,
-          toolCallId: frame.toolCallId,
-          toolName: frame.name,
-          idSource: structuredId === null ? 'text-fallback' : 'structured-createdJobId'
-        })
-      }
-    } else {
-      trackingGaps.push({ kind: 'job', runId, toolCallId: frame.toolCallId, toolName: frame.name, result: frame.result ?? null, reason: 'successful job-start result did not contain a job id' })
     }
   }
 }
@@ -1199,12 +1180,7 @@ async function disclosureEvidence() {
 
 async function cleanupCreatedResources() {
   const cleanup = { status: 'not_required', writeAllowed: allowWrites, jobs: [], tasks: [], trackingGaps, failures: [] }
-  if (!allowWrites && (createdTasks.size > 0 || createdJobs.size > 0)) {
-    for (const job of createdJobs.values()) {
-      const entry = { ...job, action: 'cancel', status: 'failed', error: 'cleanup blocked without EVAL_ALLOW_WRITES=true' }
-      cleanup.jobs.push(entry)
-      cleanup.failures.push(entry)
-    }
+  if (!allowWrites && createdTasks.size > 0) {
     for (const task of createdTasks.values()) {
       const entry = { ...task, action: 'delete', status: 'failed', error: 'cleanup blocked without EVAL_ALLOW_WRITES=true' }
       cleanup.tasks.push(entry)
@@ -1212,24 +1188,6 @@ async function cleanupCreatedResources() {
     }
     cleanup.status = 'incomplete'
     return cleanup
-  }
-  for (const job of createdJobs.values()) {
-    let entry
-    try {
-      const response = await request(`/api/jobs/${job.jobId}`, { method: 'DELETE' })
-      const status = response.status === 200
-        ? 'cancel_requested'
-        : response.status === 404
-          ? 'already_absent'
-          : response.status === 409 && response.body?.code === 'JOB_ALREADY_FINAL'
-            ? 'already_final'
-            : 'failed'
-      entry = { ...job, action: 'cancel', status, httpStatus: response.status, body: response.body ?? response.text }
-    } catch (error) {
-      entry = { ...job, action: 'cancel', status: 'failed', error: String(error?.message ?? error) }
-    }
-    cleanup.jobs.push(entry)
-    if (entry.status === 'failed') cleanup.failures.push(entry)
   }
   for (const task of createdTasks.values()) {
     let entry
@@ -1244,7 +1202,7 @@ async function cleanupCreatedResources() {
     if (entry.status === 'failed') cleanup.failures.push(entry)
   }
   if (trackingGaps.length > 0) cleanup.failures.push(...trackingGaps.map((gap) => ({ ...gap, status: 'unresolved_creation' })))
-  cleanup.status = cleanup.failures.length > 0 ? 'incomplete' : cleanup.jobs.length + cleanup.tasks.length > 0 ? 'complete' : 'not_required'
+  cleanup.status = cleanup.failures.length > 0 ? 'incomplete' : cleanup.tasks.length > 0 ? 'complete' : 'not_required'
   return cleanup
 }
 

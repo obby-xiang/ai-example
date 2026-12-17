@@ -1,5 +1,5 @@
 /**
- * 11 份 Playwright 配置的 viewport 口径（静态断言，不起浏览器、不读 @playwright/test）。
+ * 12 份 Playwright 配置的 viewport 口径（静态断言，不起浏览器、不读 @playwright/test）。
  *
  * 为什么必须连顺序一起锁：顶层 `use` 与项目级 `use` 是**合并**关系，且 `project.use` 合并在后
  * （同名键由它覆盖）。`devices['Desktop Chrome']` 自带 `viewport: 1280×720`，所以只写顶层
@@ -24,6 +24,7 @@ const CONFIGS = [
   'playwright.mdo.config.ts',
   'playwright.mdxy.config.ts',
   'playwright.unlock-budget.config.ts',
+  'playwright.unlock-timeout.config.ts',
   'playwright.vl.config.ts',
   'e2e/playwright.gf2.config.ts',
   'e2e/playwright.nfezui.config.ts'
@@ -45,9 +46,9 @@ function discoveredConfigs(): string[] {
 }
 
 describe('Playwright 配置：project.use.viewport = 1440×900 且位于 devices 展开之后', () => {
-  it('配置清单与目录实况一致（恰好 11 份；增删域配置时同改本清单）', () => {
+  it('配置清单与目录实况一致（恰好 12 份；增删域配置时同改本清单）', () => {
     expect(discoveredConfigs()).toEqual([...CONFIGS].sort())
-    expect(CONFIGS).toHaveLength(11)
+    expect(CONFIGS).toHaveLength(12)
   })
 
   for (const config of CONFIGS) {

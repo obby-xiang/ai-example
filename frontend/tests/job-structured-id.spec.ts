@@ -4,7 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import type { AiHistoryMessage, ChatMessage, ToolPart } from '@/types/ai'
 import { useAiStore } from '@/stores/ai'
 import { registerPageHandler, unregisterPageHandler } from '@/stores/workspace'
-import { useTaskStore } from '@/stores/task'
+
 import { jobIdOfToolResult } from '@/utils/parts'
 
 const api = vi.hoisted(() => ({
@@ -90,7 +90,6 @@ describe('作业 ID 只走结构化事实', () => {
   ] as const)('%s 使用 target.jobId 而不是展示文本', (name, handlerName, jobId) => {
     const handler = vi.fn().mockResolvedValue('ok')
     registerPageHandler(handlerName, handler)
-    vi.spyOn(useTaskStore(), 'watchPublishOutcome').mockReturnValue(() => {})
     const store = useAiStore()
     store.messages = [streamingMessage()]
 

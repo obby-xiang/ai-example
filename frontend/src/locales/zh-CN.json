@@ -178,7 +178,6 @@
       "runExpired": "本轮可能已失效；提交后由服务端确认。",
       "noPendingDecision": "没有待处理的确认请求",
       "decisionSubmitting": "该确认已提交，正在同步…",
-      "ackRequired": "不可撤销操作：请先勾选确认项",
       "decisionIdempotent": "该确认已提交过，正在同步处理结果…",
       "decisionFailed": "确认提交失败",
       "missingRunId": "这一步的结果未能送回。请先确认页面是否已发生变化，再决定是否重新操作。",
@@ -343,8 +342,6 @@
       "truncatedHint": "回答达到模型长度上限被截断，内容可能不完整。"
     },
     "suggestions": {
-      "ariaLabel": "后续建议",
-      "sendAria": "发送：{text}",
       "fillAria": "回填：{text}",
       "fillNote": "选择后会填入一个示例，发送前可修改。",
       "listDefsTitle": "配置定义查询",
@@ -355,12 +352,7 @@
       "createTaskHint": "确认创建后，再选择配置和筛选条件",
       "knowledgeQaTitle": "配置知识问答",
       "knowledgeQaPrompt": "知识库里有哪些内容？给我举3个例子",
-      "knowledgeQaHint": "询问配置概念、使用方法和常见问题",
-      "listDefs": "列出全部配置定义",
-      "workspaceState": "查看当前工作区状态",
-      "taskProgress": "查看任务 #{id} 进度",
-      "startExport": "启动导出作业",
-      "newExportTask": "新建一个导出任务"
+      "knowledgeQaHint": "询问配置概念、使用方法和常见问题"
     },
     "context": {
       "pillAria": "上下文占用 {percent}%",
@@ -369,12 +361,9 @@
       "used": "上下文已用 {used} tokens"
     },
     "hitl": {
-      "irreversible": "确认{action}，执行后无法恢复",
-      "ackHint": "请先勾选上方确认项",
       "createTaskConsequence": {
         "EXPORT": "不会立即开始导出。"
-      },
-      "action": {}
+      }
     },
     "gf": {
       "title": "请填写以下信息",

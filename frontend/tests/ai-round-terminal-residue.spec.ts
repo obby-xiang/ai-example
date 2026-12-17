@@ -17,7 +17,6 @@ import type { ChatMessage } from '@/types/ai'
 import type { SseFrame } from '@/types/sse'
 import { useAiStore } from '@/stores/ai'
 import { applyFrameToParts } from '@/utils/parts'
-import { aiSnapshot } from '@/utils/ai-dom-tools'
 import { registerAiRegion } from '@/utils/ai-regions'
 import { enterImportPage, makeRoot, resetAiTestState } from './ai-fixtures'
 
@@ -68,7 +67,6 @@ function installRegion(): HTMLElement {
     uploadEntry: 'import.upload.choose',
     receiveFile: async () => '匹配 1 个配置项'
   })
-  aiSnapshot({})
   return root
 }
 

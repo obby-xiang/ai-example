@@ -178,7 +178,6 @@
       "runExpired": "This turn may have expired; the server confirms on submission.",
       "noPendingDecision": "No pending confirmation request",
       "decisionSubmitting": "This decision was submitted and is syncing…",
-      "ackRequired": "This action cannot be undone: tick the confirmation box first",
       "decisionIdempotent": "This decision was already submitted; syncing the outcome…",
       "decisionFailed": "Failed to submit the decision",
       "missingRunId": "The result of this step could not be returned. Check whether the page changed before deciding whether to repeat the action.",
@@ -343,8 +342,6 @@
       "truncatedHint": "The answer hit the model's length limit and may be incomplete."
     },
     "suggestions": {
-      "ariaLabel": "Suggested follow-ups",
-      "sendAria": "Send: {text}",
       "fillAria": "Fill: {text}",
       "fillNote": "Selecting an entry fills in an example. Edit it before sending.",
       "listDefsTitle": "Configuration definition lookup",
@@ -355,12 +352,7 @@
       "createTaskHint": "Confirm creation, then choose configurations and filters",
       "knowledgeQaTitle": "Configuration knowledge Q&A",
       "knowledgeQaPrompt": "What is in the knowledge base? Give me 3 examples",
-      "knowledgeQaHint": "Ask about configuration concepts, usage, and common questions",
-      "listDefs": "List all definitions",
-      "workspaceState": "Show workspace state",
-      "taskProgress": "View task #{id} progress",
-      "startExport": "Start export job",
-      "newExportTask": "Create an export task"
+      "knowledgeQaHint": "Ask about configuration concepts, usage, and common questions"
     },
     "context": {
       "pillAria": "Context usage {percent}%",
@@ -369,12 +361,9 @@
       "used": "Context used {used} tokens"
     },
     "hitl": {
-      "irreversible": "I understand that {action} cannot be undone",
-      "ackHint": "Tick the box above to continue",
       "createTaskConsequence": {
         "EXPORT": "Exporting does not start yet."
-      },
-      "action": {}
+      }
     },
     "gf": {
       "title": "Please fill in the following",
