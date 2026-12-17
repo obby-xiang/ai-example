@@ -12,6 +12,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
+import com.example.configmgr.ai.run.AiTaskCreationStore;
 import com.example.configmgr.common.ConflictException;
 import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.config.AppProperties;
@@ -244,7 +245,7 @@ final class TaskDeleteSlowRedisLockHoldScenario implements ProductionScenario {
 		JobCancellationRegistry cancellations = new JobCancellationRegistry(support.redis, jobs, properties);
 		JobHeartbeatRegistry heartbeat = new JobHeartbeatRegistry(support.redis, "redis", properties, jobs, cancellations);
 		TaskService service = new TaskService(tasks, taskItems, taskFiles, jobs, heartbeat, jobItems, issues, staging,
-				files, mock(PlatformTransactionManager.class));
+				files, mock(PlatformTransactionManager.class), mock(AiTaskCreationStore.class));
 		try {
 			CountingRedis.Snapshot beforeDelete = support.commandMetrics.snapshot();
 			P1ScenarioSupport.stage(support, dataset, "delete_with_four_terminal_history_jobs", () -> service.delete(taskId));
@@ -293,7 +294,7 @@ final class TaskDeleteSlowRedisLockHoldScenario implements ProductionScenario {
 				JobHeartbeatRegistry slowHeartbeat = new JobHeartbeatRegistry(slowRedis, "redis", properties, jobs,
 						slowCancellations);
 				TaskService slowService = new TaskService(tasks, taskItems, taskFiles, jobs, slowHeartbeat, jobItems, issues,
-						staging, files, mock(PlatformTransactionManager.class));
+						staging, files, mock(PlatformTransactionManager.class), mock(AiTaskCreationStore.class));
 				try {
 					AtomicReferenceConflict slowConflict = new AtomicReferenceConflict();
 					long started = System.nanoTime();

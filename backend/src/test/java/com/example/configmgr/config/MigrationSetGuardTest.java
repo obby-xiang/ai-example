@@ -21,9 +21,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  *
  * <h2>守什么</h2>
  * <ol>
- * <li><b>H2 已发布迁移的 checksum 不可变</b>：{@code V1__schema.sql} / {@code V2__ai_model_request_extra_body.sql}
- * 已在存量库的 {@code flyway_schema_history} 里登记；改一个空格都会让启动报 checksum mismatch。
- * 指纹按行尾归一后的字节钉死（Windows CRLF / Linux LF 不至于假红）。</li>
+ * <li><b>H2/Dialect 当前基线指纹</b>：项目尚未上线，{@code V1__schema.sql} 是当前可修改基线，
+ * 当前内容由指纹钉住；{@code V2__ai_model_request_extra_body.sql} 及后续 V2–V7 为稳定迁移，
+ * 不得改字节。指纹按行尾归一后的字节计算（Windows CRLF / Linux LF 不假红）。</li>
  * <li><b>两目录版本完整对齐且无同号冲突</b>：{@code db/migration} 与 {@code db/postgresql}
  * 的版本集合必须逐一对齐、每个版本号只出现一次；文件必须都是 {@code V<number>__*.sql}。
  * 当前版本集合固定为 V1–V7，用通用版本/命名守卫覆盖。</li>
@@ -37,13 +37,13 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class MigrationSetGuardTest {
 
-	/** H2 侧已发布迁移的指纹（改这些文件必须先走迁移不可变评审 + 更新本表）。 */
+	/** H2 侧基线/稳定迁移的当前指纹（V1 当前基线可改并同步本表；V2 起稳定不可改）。 */
 	private static final Map<String, String> PINNED_H2_FINGERPRINTS = new LinkedHashMap<>();
 
 	static {
 		PINNED_H2_FINGERPRINTS.put("V1__schema.sql",
-				// 删除 ai_feedback 表与 ai_model 三列能力位后的当前 H2 V1 指纹。
-				"c2d27b7f891ea4f8d287a232b881ef97ffa5b065fec4ae0db6f0e9fb93975a5a");
+				// 删除任务表 ai_create_run/ai_create_key 列与唯一约束后的当前 H2 V1 基线指纹。
+				"5800fd2618e7275dd78b74594cc929529efb712eb069f999c4fc24184ac786cd");
 		PINNED_H2_FINGERPRINTS.put("V2__ai_model_request_extra_body.sql",
 				"0f471934069c4f900d971706846062f99e51e0ff8acd56a0ddfff2bc8b23aa18");
 	}
@@ -62,12 +62,12 @@ class MigrationSetGuardTest {
 	private static final String V2 = "V2__ai_model_request_extra_body.sql";
 
 	@Test
-	void h2MigrationsV1AndV2AreByteStable() throws Exception {
+	void h2CurrentBaselineV1AndStableV2MatchPinnedFingerprints() throws Exception {
 		for (Map.Entry<String, String> pinned : PINNED_H2_FINGERPRINTS.entrySet()) {
 			Path file = H2_DIR.resolve(pinned.getKey());
 			assertThat(file).as("迁移文件必须存在且不得改名：%s", pinned.getKey()).isRegularFile();
 			assertThat(sha256(file))
-					.as("%s 已发布，checksum 不可变（改动会让存量库启动失败）", pinned.getKey())
+					.as("%s 当前指纹必须与守卫表一致（V1 当前基线同步修改，V2 起稳定不可改）", pinned.getKey())
 					.isEqualTo(pinned.getValue());
 		}
 	}

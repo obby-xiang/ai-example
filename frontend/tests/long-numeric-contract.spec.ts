@@ -20,7 +20,7 @@ import { exportFilterPendingOf } from '@/utils/blocks'
 import { reasoningElapsedMs } from '@/utils/parts'
 import { installIdentityFixture } from './ai-identity-fixture'
 import type { AiHealth, AiRunCurrentEntry, ReasoningPart, ToolPart } from '@/types/ai'
-import type { SseFrame } from '@/types/sse'
+import type { PendingToolCallSnapshot, SseFrame } from '@/types/sse'
 import type { ConfigDataRow, ConfigStagingRow } from '@/types/data'
 import type { Task, TaskFile } from '@/types/task'
 
@@ -264,5 +264,26 @@ describe('前端 Long 数值契约', () => {
       })
     })
     expect(numericRevision).toBeNull()
+  })
+
+  it('S36：PendingToolCallSnapshot.createdTaskId 可选镜像支持 string/number/null（与 createdJobId 同形）', () => {
+    const base: PendingToolCallSnapshot = {
+      toolCallId: 'tc-created',
+      name: 'create_task',
+      type: 'function',
+      kind: 'CONFIRM',
+      arguments: '{}',
+      status: 'APPROVED',
+      executed: true
+    }
+    const snapshots: PendingToolCallSnapshot[] = [
+      {...base},
+      {...base, createdTaskId: '9007199254740993'},
+      {...base, createdTaskId: 42},
+      {...base, createdTaskId: null},
+      {...base, createdJobId: '7', createdTaskId: '7'}
+    ]
+    expect(snapshots.map((item) => item.createdTaskId)).toEqual([undefined, '9007199254740993', 42, null, '7'])
+    expect(snapshots[4]?.createdJobId).toBe('7')
   })
 })

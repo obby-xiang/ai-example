@@ -448,7 +448,6 @@ class ToolPreflightServiceTest {
 	void createTaskDefaultsToNewEvenWhenCurrentTaskHasTheSameTitle() {
 		Task current = task(Task.TaskType.EXPORT, Task.TaskStatus.ACTIVE);
 		current.setTitle("导出任务");
-		current.setAiCreateKey("ai-created");
 		stubTask(current);
 		AiContext context = AiContext.of("export", "EXPORT", "SELECT_DEFS", 5L, "ACTIVE", Map.of());
 
@@ -740,7 +739,6 @@ class ToolPreflightServiceTest {
 	@Test
 	void createTaskContinuationEligibilityChangeChangesReportHash() {
 		Task current = task(Task.TaskType.EXPORT, Task.TaskStatus.ACTIVE);
-		current.setAiCreateKey("ai-created");
 		stubTask(current);
 		AiContext context = AiContext.of("export", "EXPORT", "SELECT_DEFS", 5L, "ACTIVE", Map.of());
 		String arguments = "{\"type\":\"EXPORT\",\"continuationOfTaskId\":5,\"conditions\":{}}";

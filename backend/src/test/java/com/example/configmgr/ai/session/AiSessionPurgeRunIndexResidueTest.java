@@ -114,7 +114,7 @@ class AiSessionPurgeRunIndexResidueTest {
 
 		assertThat(result.complete()).as("当前口径：没有全局回退，残留留待索引回填/再次 DELETE").isTrue();
 		assertThat(result.runs()).extracting(AiSessionPurgeService.RunView::runId).doesNotContain("run-b");
-		assertThat(this.fake.strings).as("不在候选面 ⇒ 13 键原样保留")
+		assertThat(this.fake.strings).as("不在候选面 ⇒ 14 键原样保留")
 			.containsKey(this.store.runKey("run-b"));
 		assertThat(this.fake.strings).containsKey(this.store.pendingKey("run-b"));
 	}

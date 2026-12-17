@@ -1,5 +1,5 @@
 -- V1__schema.sql（H2）—— 应用当前结构的唯一空库基线。
--- 包含完整模型配置、任务创建幂等、作业 cancel_version 及全部子表外键。
+-- 包含完整模型配置、作业 cancel_version 及全部子表外键。
 -- PostgreSQL 方言见 db/postgresql/V1__schema.sql。
 
 -- 地区主数据
@@ -94,13 +94,9 @@ CREATE TABLE tasks (
     current_step  VARCHAR(64)  NOT NULL,
     status        VARCHAR(32)  NOT NULL DEFAULT 'ACTIVE', -- ACTIVE/COMPLETED/CANCELLED/FAILED
     settings_json CLOB,         -- {"importMode":"MERGE"/"REPLACE", ...}
-    ai_create_run VARCHAR(255), -- settings_json.aiCreateRun 的可索引镜像（幂等唯一约束）
-    ai_create_key VARCHAR(64),  -- settings_json.aiCreateKey 的可索引镜像（无 runId 时的幂等键）
     version       BIGINT       NOT NULL DEFAULT 1,
     created_at    TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at    TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    CONSTRAINT uq_tasks_ai_create_run UNIQUE (ai_create_run),
-    CONSTRAINT uq_tasks_ai_create_key UNIQUE (ai_create_key)
+    updated_at    TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
 -- 任务条目（每个任务选择的配置项）

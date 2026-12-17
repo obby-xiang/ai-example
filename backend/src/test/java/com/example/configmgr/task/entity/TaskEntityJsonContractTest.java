@@ -46,8 +46,6 @@ class TaskEntityJsonContractTest {
         task.setSettingsJson("{}");
         task.setVersion(9L);
         task.setItems(List.of(item));
-        task.setAiCreateRun("run-secret");
-        task.setAiCreateKey("key-secret");
         task.setCreatedAt(LocalDateTime.of(2026, 1, 1, 0, 0));
         task.setUpdatedAt(LocalDateTime.of(2026, 1, 2, 0, 0));
 
@@ -56,8 +54,6 @@ class TaskEntityJsonContractTest {
         assertThat(fieldNames(taskNode)).containsExactlyInAnyOrder(
                 "id", "type", "title", "currentStep", "status", "settingsJson", "version", "items",
                 "createdAt", "updatedAt");
-        assertThat(taskNode.has("aiCreateRun")).isFalse();
-        assertThat(taskNode.has("aiCreateKey")).isFalse();
 
         JsonNode fileNode = AiJsonUtils.OBJECT_MAPPER.readTree(
                 AiJsonUtils.OBJECT_MAPPER.writeValueAsString(file));

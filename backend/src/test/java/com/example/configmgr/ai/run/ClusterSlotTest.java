@@ -5,6 +5,8 @@ import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.tool.ToolOutcome;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
@@ -36,7 +38,7 @@ import static org.mockito.Mockito.mock;
  * {@code IllegalStateException} ⇒ 500）：只修 ACQUIRE 会第一次让 {@code epoch>0} 成立，
  * 于是"每次快照写都 500"，比现状（静默无 fencing）更糟 —— 两者<b>必须同批</b>；</li>
  * <li>{@code IDEM_PUSH} 跨槽炸在<b>不可撤销的副作用已经发生之后</b>（台账与索引都没写 ⇒ 续跑再执行一遍）；</li>
- * <li>{@code deleteRun} 的 13 键 {@code DEL} 跨槽：客户端会按槽拆键 ⇒ 原子性没了（严格实现直接报错）。</li>
+ * <li>{@code deleteRun} 的 14 键 {@code DEL} 跨槽：客户端会按槽拆键 ⇒ 原子性没了（严格实现直接报错）。</li>
  * </ul>
  *
  * <p><b>断言的是行为</b>：Cluster 口径下每一族都真的走通（拿到租约、写进快照、台账与索引同落、
@@ -48,6 +50,8 @@ class ClusterSlotTest {
 
 	private static final Duration TTL = Duration.ofSeconds(30);
 
+	private static com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable identityScope;
+
 	private final FakeLeaseRedis fake = new FakeLeaseRedis();
 
 	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
@@ -58,6 +62,16 @@ class ClusterSlotTest {
 			"inst-cluster");
 
 	private final RunStore store = new RunStore(this.fake.redis, this.properties, this.lease);
+
+	@BeforeAll
+	static void establishIdentity() {
+		identityScope = com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L);
+	}
+
+	@AfterAll
+	static void clearIdentity() {
+		identityScope.close();
+	}
 
 	@BeforeEach
 	void clusterOn() {
@@ -93,12 +107,12 @@ class ClusterSlotTest {
 	/** 同 owner 重入不消耗新 epoch、不第二次 SET（L3 口径在 Cluster 下同样成立）。 */
 	@Test
 	void reentrantAcquireDoesNotAdvanceTheEpochUnderCluster() {
-		LeaseService.Lease first = this.lease.acquire(this.store.runLeaseKey(RUN_ID), TTL).lease();
-		LeaseService.AcquireResult again = this.lease.acquire(this.store.runLeaseKey(RUN_ID), TTL);
+		LeaseService.AcquireResult first = this.store.acquireRunLease(RUN_ID);
+		LeaseService.AcquireResult again = this.store.acquireRunLease(RUN_ID);
 
 		assertThat(again.outcome()).isEqualTo(LeaseService.AcquireOutcome.ACQUIRED);
 		assertThat(again.created()).isFalse();
-		assertThat(again.lease().epoch()).isEqualTo(first.epoch());
+		assertThat(again.lease().epoch()).isEqualTo(first.lease().epoch());
 	}
 
 	// ── R1-02 / R1-03：FENCED_SET 与 IDEM_PUSH 同槽 ─────────────────────────
@@ -114,6 +128,8 @@ class ClusterSlotTest {
 		assertThat(held.epoch()).isPositive();
 
 		RunSnapshot snapshot = new RunSnapshot();
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
 		snapshot.setRunId(RUN_ID);
 		snapshot.setSessionId("session-cluster");
 		snapshot.setStatus(RunSnapshot.RUNNING);
@@ -129,33 +145,34 @@ class ClusterSlotTest {
 		assertThat(this.store.idemFor(RUN_ID, "call-1")).as("读口命中索引").isNotNull();
 
 		// 键名解释：两族各自同槽（hash tag = {run:<runId>}），且 tag 用的就是 runId 本身。
-		assertThat(this.store.runKey(RUN_ID)).contains("{run:" + RUN_ID + "}");
+		assertThat(this.store.runKey(RUN_ID)).contains("{1:101:run:" + RUN_ID + "}");
 		assertThat(FakeLeaseRedis.slot(this.store.runKey(RUN_ID)))
 			.as("FENCED_SET：快照与 fence 必须同槽").isEqualTo(FakeLeaseRedis.slot(this.store.fenceKey(RUN_ID)));
 		assertThat(FakeLeaseRedis.slot(this.store.ledgerKey(RUN_ID)))
 			.as("IDEM_PUSH：台账与幂等索引必须同槽").isEqualTo(FakeLeaseRedis.slot(this.store.idemKey(RUN_ID)));
 	}
 
-	// ── R1-05：deleteRun 的 13 键同槽，一条 DEL 原子清空 ─────────────────────
+	// ── R1-05：deleteRun 的 14 键同槽，一条 DEL 原子清空 ─────────────────────
 
 	/**
-	 * 一轮的<b>12 个键必须落同一槽</b>（tag = {@code {run:<runId>}}，且不许留旧裸键形）。
+	 * 一轮的<b>14 个键必须落同一槽</b>（tag = {@code {<tenantId>:<userId>:run:<runId>}}，且不许留旧裸键形）。
 	 *
-	 * <p>为什么是"全部 12"而不是"多键脚本用到的那几个"：{@code deleteRun} 用<b>一条</b>
+	 * <p>为什么是"全部 14"而不是"多键脚本用到的那几个"：{@code deleteRun} 用<b>一条</b>
 	 * {@code DEL} 清这一轮的全部键 —— 只要有一个键在别的槽上，这条命令在 Cluster 下就会被拆成
 	 * N 条（原子性消失），严格客户端还会直接报错。
 	 */
 	@Test
-	void thirteenRunKeysShareOneSlot() {
+	void fourteenRunKeysShareOneSlot() {
 		Set<String> keys = new LinkedHashSet<>(List.of(this.store.runKey(RUN_ID), this.store.pendingKey(RUN_ID),
 				this.store.claimKey(RUN_ID), this.store.ledgerKey(RUN_ID), this.store.idemKey(RUN_ID),
 				this.store.runStateKey(RUN_ID), this.store.seqKey(RUN_ID), this.store.xeventsKey(RUN_ID),
 				this.store.runLeaseKey(RUN_ID), this.store.fenceKey(RUN_ID), this.store.reqKey(RUN_ID),
-				this.store.decidedKey(RUN_ID), this.store.runLeaseEpochKey(RUN_ID)));
+				this.store.decidedKey(RUN_ID), this.store.runLeaseEpochKey(RUN_ID),
+				AiTaskCreationStore.runSlotKey(RUN_ID)));
 
-		assertThat(keys).as("13 个键两两不同（拼接口没把两个键名合成一个）").hasSize(13);
-		assertThat(keys).allSatisfy(key -> assertThat(key).as("键形必须带 {run:<runId>} tag")
-			.contains("{run:" + RUN_ID + "}"));
+		assertThat(keys).as("14 个键两两不同（拼接口没把两个键名合成一个）").hasSize(14);
+		assertThat(keys).allSatisfy(key -> assertThat(key).as("键形必须带 {1:101:run:<runId>} tag")
+			.contains("{1:101:run:" + RUN_ID + "}"));
 		int slot = FakeLeaseRedis.slot(this.store.runKey(RUN_ID));
 		assertThat(keys).allSatisfy(key -> assertThat(FakeLeaseRedis.slot(key)).as("同槽：%s", key).isEqualTo(slot));
 
@@ -166,7 +183,7 @@ class ClusterSlotTest {
 				FakeLeaseRedis.slot(RunStore.PENDING_PREFIX + RUN_ID),
 				FakeLeaseRedis.slot(RunStore.SEQ_PREFIX + RUN_ID),
 				FakeLeaseRedis.slot(RunStore.XEVENTS_PREFIX + RUN_ID)));
-		assertThat(legacySlots).as("旧键形不在同一槽 ⇒ 13 键 DEL 曾经跨槽").hasSizeGreaterThan(1);
+		assertThat(legacySlots).as("旧键形不在同一槽 ⇒ 14 键 DEL 曾经跨槽").hasSizeGreaterThan(1);
 
 		// 取号计数器与租约键必须<b>是同一个键</b>：LeaseService 按租约键的 tag 推导，RunStore 按 runId 拼，
 		// 两条路径各拼一份就会漂移（后果是脚本带两个不同槽的键 ⇒ CROSSSLOT ⇒ 抢租静默 UNAVAILABLE）。
@@ -180,8 +197,8 @@ class ClusterSlotTest {
 	/**
 	 * 帧日志三族的键名与 {@link RunStore} 的键方法<b>逐字相同</b>（写方在 FrameStore、删/续期方在 RunStore）。
 	 *
-	 * <p>这条是"13 键同槽"能否成立的前提：{@code RedisFrameStore} 若自己拼名字（裸前缀），
-	 * 写方与删方就落在两个键上 —— 事件日志永不回收、也永不续期，而且 13 键里那个"xevents"其实是空键。
+	 * <p>这条是"14 键同槽"能否成立的前提：{@code RedisFrameStore} 若自己拼名字（裸前缀），
+	 * 写方与删方就落在两个键上 —— 事件日志永不回收、也永不续期，而且 14 键里那个"xevents"其实是空键。
 	 */
 	@Test
 	void frameStoreAndRunStoreAgreeOnKeyNames() {
@@ -215,15 +232,17 @@ class ClusterSlotTest {
 	}
 
 	/**
-	 * <b>全路径真实写→读→删</b>：13 个键各由真实业务口写一次（不是直接铺 Redis），再从读口读回，
+	 * <b>全路径真实写→读→删</b>：14 个键各由真实业务口写一次（不是直接铺 Redis），再从读口读回，
 	 * 最后 {@code deleteRun} 用<b>一条</b>命令清空 —— 全程 Cluster 口径（任何跨槽都会抛）。
 	 *
 	 * <p>覆盖"写新删旧/写旧删新"这类键形不一致：只要有一族两边拼得不一样，本用例必红。
 	 */
 	@Test
-	void writeReadThenDeleteAllThirteenKeysInOneCommand() {
+	void writeReadThenDeleteAllFourteenKeysInOneCommand() {
 		this.store.tryAcquireRunLease(RUN_ID).orElseThrow();
 		RunSnapshot snapshot = new RunSnapshot();
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
 		snapshot.setRunId(RUN_ID);
 		snapshot.setSessionId("session-cluster");
 		snapshot.setStatus(RunSnapshot.RUNNING);
@@ -240,6 +259,7 @@ class ClusterSlotTest {
 		this.fake.strings.put(frames.streamKey(RUN_ID), "stream-placeholder");
 		this.fake.strings.put(frames.seqKey(RUN_ID), "7");
 		this.fake.strings.put(this.store.runStateKey(RUN_ID), "state-placeholder");
+		this.fake.strings.put(AiTaskCreationStore.runSlotKey(RUN_ID), "slot-placeholder");
 
 		// 读路径：全部读得回来（键形一致 ⇒ 读方看到写方）
 		assertThat(this.store.pending(RUN_ID, "call-1")).isNotNull();
@@ -251,13 +271,14 @@ class ClusterSlotTest {
 		this.fake.resetCounters();
 		this.store.deleteRun(RUN_ID);
 
-		assertThat(this.fake.templateDeletes).as("13 键一条 DEL（不是 N 条单键删）").hasValue(1);
-		assertThat(this.fake.lastDeletedKeys).as("一条命令恰好带 13 个键").hasSize(13);
+		assertThat(this.fake.templateDeletes).as("14 键一条 DEL（不是 N 条单键删）").hasValue(1);
+		assertThat(this.fake.lastDeletedKeys).as("一条命令恰好带 14 个键").hasSize(14);
 		Set<String> expected = new LinkedHashSet<>(List.of(this.store.runKey(RUN_ID),
 				this.store.pendingKey(RUN_ID), this.store.claimKey(RUN_ID), this.store.ledgerKey(RUN_ID),
 				this.store.idemKey(RUN_ID), this.store.runStateKey(RUN_ID), this.store.seqKey(RUN_ID),
 				this.store.xeventsKey(RUN_ID), this.store.runLeaseKey(RUN_ID), this.store.fenceKey(RUN_ID),
-				this.store.reqKey(RUN_ID), this.store.decidedKey(RUN_ID), this.store.runLeaseEpochKey(RUN_ID)));
+				this.store.reqKey(RUN_ID), this.store.decidedKey(RUN_ID), this.store.runLeaseEpochKey(RUN_ID),
+				AiTaskCreationStore.runSlotKey(RUN_ID)));
 		assertThat(new LinkedHashSet<>(this.fake.lastDeletedKeys)).isEqualTo(expected);
 
 		assertThat(this.store.get(RUN_ID)).as("快照已删").isNull();
@@ -273,7 +294,8 @@ class ClusterSlotTest {
 		assertThat(this.fake.string(this.store.runLeaseEpochKey(RUN_ID))).as("取号计数器已删").isNull();
 		assertThat(this.fake.table(this.store.reqKey(RUN_ID))).as("req 位已删").isEmpty();
 		assertThat(this.fake.table(this.store.decidedKey(RUN_ID))).as("决策 guard 已删").isEmpty();
-		assertThat(this.store.idemFor(RUN_ID, "call-1")).as("读口同步收敛为空").isNull();
+		assertThat(this.store.idemFor(RUN_ID, "call-1")).as("读口同步收敛为空").isEmpty();
+		assertThat(this.fake.string(AiTaskCreationStore.runSlotKey(RUN_ID))).as("创建槽已删").isNull();
 	}
 
 	// ── 替身自身的非空断言（否则上面几条可能是"没检查"） ───────────────────

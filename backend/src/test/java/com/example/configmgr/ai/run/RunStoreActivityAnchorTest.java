@@ -135,7 +135,7 @@ class RunStoreActivityAnchorTest {
 			.isEqualTo(5_000L);
 	}
 
-	/** 删轮与生产一致：TTL 型锚点（beat/activity）不随 13 键原子 DEL 删除。 */
+	/** 删轮与生产一致：TTL 型锚点（beat/activity）不随 14 键原子 DEL 删除。 */
 	@Test
 	void deletingARunKeepsTheTtlBasedActivityAnchors() {
 		InMemoryRunStore memory = new InMemoryRunStore();

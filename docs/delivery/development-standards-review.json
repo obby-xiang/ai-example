@@ -285,6 +285,80 @@
         "unicode-stream-parsing": { "status": "checked", "reason": "逐 hunk 复核 14 个生产/资源配置文件：未修改 UTF-8 编解码、代理对/字素簇截断、分页游标或 SSE 帧边界解析；仅替换固定错误文案与字段白名单/判空调用，工具结果截断协议字段与 terminalSignal 保持，未破坏 JSON/SSE 帧结构。" },
         "verification-review": { "status": "checked", "reason": "逐文件逐 hunk 复核最终暂存 114 个文件（BACKEND 66 文件 290+/139-、FRONTEND 48 文件 293+/73-，两 patch apply --check --cached EXIT 0，暂存分路径 sha256 与 patch 逐字节一致）：后端 7 个生产 Java IDEA Reformat ok、生产编译 374 源文件与 Checkstyle 0 violations、882 测试源编译/package 成功；后端 40 类 469 tests/14F/9E 与 BASE 465 tests/14F/9E 同 23 失败 ID（未写 PASS）；前端 typecheck/build 成功、定向 3 文件 26 passed、补可选字段后轻量 2 文件 20 passed；minor1 RED 32 tests/6F/1E；真实接口/Redis 证据为返修前同语义代码、返修后 live 未复采；15-typecheck 日志空文件退出码外部采集；全量后端测试、全量前端 Vitest、完整 E2E、真实模型、PMD/Inspect 等 NOT_RUN。独立 DeepSeek 审查与 K3.1 Pro 终审均 APPROVED。" }
       }
+    },
+    {
+      "fingerprint": "sha256:6cf3e37949d558e2aeebc23206947271ea0e03ea5413aeb10d88105c87de76b7",
+      "status": "reviewed",
+      "reason": "业务表 AI 元数据整改（10-ai-metadata）提交门禁：真实 index 起始为空，分别对批准 BACKEND-DIFF.patch（45 文件 sha256 9f43bdeaeff1a2dbd5b8781f4b7914104ea8ee80a93508a42de70a9c4655b282）与 FRONTEND-DIFF.patch（2 文件 sha256 585e38c75478c6325ee09636d9e762c29abb96c02ba9cac3704b189c8c6de021）执行 git apply --check --cached EXIT 0 后 git apply --cached 精确暂存 47 文件；暂存区 backend/src 与 docs/delivery/06-新项目复用与落地指南.md 的逐文件 diff 与 BACKEND-DIFF.patch 45 section 逐文件一致，frontend 2 section 与 FRONTEND-DIFF.patch 逐字节一致；未使用 git add -A/git add backend/git add frontend，既有 11 个 frontend/tests dirty、strict-boolean-protocol.spec.ts、backend/build、docs/superpowers、logs、node_modules 等均未暂存。covered 为 19 个非测试生产/资源/非测试文档文件（15 个后端 Java、H2/PG V1 资源、交付指南、frontend/src/types/sse.ts），28 个后端/前端测试文件按 v4 排除。提交范围仅两个 patch 的 47 文件加本项 v4 记录；当前 ledger 在 2026-12-18 既有两条记录后仅追加本条，archiveIndex 与 2026-12-17 归档不变。验证记录：生产编译 376 源文件、Checkstyle 0 violations、后端生产 Java IDEA Reformat 返回 ok（前端未 IDEA 格式化）；后端核心 62 项全过（真实 H2+Memurai DB15，Integration 15/Recovery 20/Store 8/Cluster 9/Continuation 7/AiTools 2/failureCode 1），Recovery 20/20 连续稳定；279 项分组为 12F+2E 且与 BASE 同名（未写成 PASS），隔离 Tenant 5/5 与 PurgeController 11/11 通过；前端类型 RED→GREEN、typecheck/build 与 S36 定向 12 项通过；db15 清点仅 23 个 kb:cache、ai:* 为 0；真实 PostgreSQL、真实 Redis Cluster、真实模型端点、完整后端/前端全量、完整 E2E、PMD/Inspect、perf 场景均 NOT_RUN；前端注释-only 追加修正未重跑 typecheck（不改变已验证类型语义）。独立 DeepSeek 复审 agent-1730 与独立 K3.1 Pro 连续短复核 agent-1924 均 APPROVED。",
+      "reviewedAt": "2026-12-18T06:52:11+08:00",
+      "reviewer": "agent-370 / DeepSeek/deepseek-flash（提交门禁执行者；独立 DeepSeek 复审 agent-1730 APPROVED，独立 K3.1 Pro 终审 agent-1924 APPROVED）",
+      "specChanges": [
+        {
+          "change": "Task 实体删除 aiCreateRun/aiCreateKey 镜像字段及 @Table 唯一约束声明，TaskRepository 删除两个 findFirstByAiCreate* 查询，TaskService 不再向 settings_json 写入 aiCreateKey/aiCreateRun/aiCreateRuns；H2/PG V1__schema.sql 删除 tasks.ai_create_run/ai_create_key 两列、两个唯一约束与旧头注，MigrationSetGuardTest 更新 V1 当前基线指纹；AI 创建幂等与 continuation 元数据全部迁至 Redis 创建槽。",
+          "reason": "方案要求业务任务表及 settings_json 不保存任何 AI 创建元数据，避免业务 API 暴露 AI 内部标记并由带租户+用户边界的 Redis 槽承担跨实例协调。",
+          "impact": "普通任务创建仍走 GenerationType.IDENTITY；任务行、标题/步骤/类型/状态、settingsJson 业务键（importMode/selectionInitialized）与坏 JSON fail-closed 不变；Task JSON 保留 settingsJson 且无顶层 AI 字段；V2-V7 字节与版本集合不变。"
+        },
+        {
+          "change": "新增 AiTaskCreationStore/AiTaskCreationConfig：Redis 单键 HASH 保存 canonical key/target/taskId、owner/epoch/leaseUntil 及恢复 pendingKey/pendingTarget，Lua loadOrStart/takeover/bindTaskId/renewOwnerLease/abort/clearPendingAndRelease/readSlot；同主键 DB fence 使用 OVERRIDING SYSTEM VALUE 恢复已绑定 taskId，主键冲突保留 canonical 并仅 CAS 清理失败恢复者自身 pending/lease；owner lease 15s/5s 续期不延长内容 TTL，等待总预算 20s 带退避抖动，TTL 取启动快照会话内容 TTL。",
+          "reason": "实现跨实例共享协调、Cluster 同槽、崩溃接管与同主键 DB fence，替代 JVM CREATE_LOCKS 与业务表唯一约束回查。",
+          "impact": "普通 IDENTITY 发号与业务创建不变；A 提交时 B 主键冲突回滚后复用/冲突，A 回滚时 B 用同一 X 恢复；提交结局未知不清槽；槽固定只存 AI 运行态，DB 不新增 AI 字段。"
+        },
+        {
+          "change": "bindTaskId 仅当前 owner+epoch 可写并在恢复路径原子把 pendingKey 提升为 canonical key/target=taskId 且清 pending；abort 仅未绑定槽按 owner+epoch 删除或当前尝试拥有无 pending canonical 且三元组匹配时清槽，pending 未提升禁止清 canonical；clearPendingAndRelease 仅当前 owner+epoch 清自身 pending/owner/lease；接管只写 pending 不覆盖 canonical。",
+          "reason": "保证 pending 提升原子性与所有权隔离，防止迟到 owner/旧 epoch 操作清除新 canonical winner 或残留 pending 阻塞恢复。",
+          "impact": "迟到 bind/abort/clear 返回失败不影响新 epoch；失败恢复者不 DEL 整个 HASH；visible 任务过期 stale pending 用当前 owner/epoch CAS 清理失败仅 WARN 不阻塞 canonical 判定。"
+        },
+        {
+          "change": "NEW 与 continuation 共享 run 槽；continuation 在可见复用/接管恢复前保持异 target 冲突优先并校验目标存在与 ACTIVE EXPORT 资格，缺失/完成/取消/类型不符返回 TARGET_INVALID 且禁止进入显式主键复活；visible != null 用生产 readSlot 当前 canonical 判定，taskId 不一致/缺失 fail-closed 为 AiStateUnavailableException，残留 pending 按 canonical 判定并有过期 CAS 清理；无 runId NEW 改租户+用户键级槽，无 runId continuation 直接校验复用；startLease 因 32 容量/closed 拒绝时清理未绑定槽或已绑定 pending 并保留原异常与 cause/suppressed。",
+          "reason": "落实 NEW/continuation 真值表与无 runId 边界，修复 visible 陈旧快照与 stale pending 死角及容量拒绝残留槽。",
+          "impact": "正常创建/复用/冲突/目标校验与 createdTaskId 业务结果不变；同 key/异 key、continuation target、单轮上限与 ledger/claim/fence 语义保持；AiTools continuationOfTaskId 一致性校验保持。"
+        },
+        {
+          "change": "ai:task:create run 槽加入 SessionKeyRegistry 的 READ 续期面（run 级 18 条/总 24/READ 6 类）并加入 RunStore.deleteRun 14 键同槽原子 DEL；AiTaskCreationConfig 使用单守护线程受管 ScheduledThreadPoolExecutor + ConcurrentTaskScheduler + aiTaskDecorator，removeOnCancelPolicy、关闭后不执行延迟/周期任务、5s 预算由 AiTaskCreationStore 唯一 lifecycle owner 关闭，活跃续租句柄全局上限 32；TaskService 增加 @DependsOn aiTaskCreationStore；相关注释/测试/perf 键形同步。",
+          "reason": "保证创建槽与 run 同生同死并随真实活动续期、销毁同槽原子性，同时约束续租调度容量与关闭顺序。",
+          "impact": "deleteRun 其余 13 键及索引/租户隔离语义不变；无 runId 键级槽不进入 run 索引或 deleteRun；普通 touchActiveRun/心跳续期不变；slot TTL 启动快照固定语义已记录。"
+        },
+        {
+          "change": "docs/delivery/06-新项目复用与落地指南.md 第398行改为 Redis run 槽语义；frontend/src/types/sse.ts 的 PendingToolCallSnapshot 新增 createdTaskId?: string|number|null 与准确注释，frontend/tests/long-numeric-contract.spec.ts 新增 S36 类型契约用例。",
+          "reason": "使现行交付指南与实现一致，并补齐后端 createdTaskId 字符串/null 载荷的前端可选类型声明与契约测试。",
+          "impact": "前端仅类型声明与注释变化、无运行时消费与业务行为变化；历史 research/evidence/archive 未改写；既有 createdJobId 与 SSE 其他字段不变。"
+        },
+        {
+          "change": "TaskService 的 SlotRetryException catch 改为带 slotKey/attempt/Throwable 的 WARN 并保持 20s 总预算与重试；删除 recoverBoundTask/recoverBoundAttempt 未使用 target 参数及调用点；SpToolCallingManager failureCode 识别 AiStateUnavailableException 返回 AI_REDIS_UNAVAILABLE，AiTools.createTask 原样重抛该异常；其他异常仍走 TOOL_EXECUTION_FAILED；parseLong/taskIdAsLong 非法数字 WARN + AiStateUnavailableException cause。",
+          "reason": "满足生产异常处理硬规则、去除死参数并让基础设施异常码在工具结果透出，同时保留原异常与失败关闭语义。",
+          "impact": "重试/预算/恢复语义不变；其他工具业务异常仍为 TOOL_EXECUTION_FAILED；非法槽数字不再静默默认；正常创建/复用/冲突/目标校验与 createdTaskId 结果不变。"
+        }
+      ],
+      "files": [
+        { "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java", "status": "checked", "reason": "逐 hunk 复核：failureCode 在 cause 链中新增 AiStateUnavailableException 识别并返回其 AI_REDIS_UNAVAILABLE 码，其他异常仍回落 TOOL_EXECUTION_FAILED；注释同步，工具执行/结算/claim 逻辑未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/run/AiTaskCreationConfig.java", "status": "checked", "reason": "逐 hunk 复核：新增单守护线程 ScheduledThreadPoolExecutor 与 ConcurrentTaskScheduler 配置，设置 keepalive/allowCoreThreadTimeOut/removeOnCancelPolicy/关闭后不执行延迟及周期任务，destroyMethod 为空并由 AiTaskCreationStore 唯一关闭，复用 aiTaskDecorator；未新建静态池或前端改动。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/run/AiTaskCreationStore.java", "status": "checked", "reason": "逐 hunk 复核：新增 Redis 创建槽键构造、7 个单键 Lua 脚本、owner lease 续期、20s 等待退避、32 Semaphore 容量上限与关闭清理、非法数字 WARN+AiStateUnavailableException、SlotView 解析；无跨槽操作、无 PERSIST、无通用框架或测试专用死方法。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/run/LeaseService.java", "status": "checked", "reason": "逐 hunk 复核：仅将取号键注释中的 run 同槽键数由 12 更新为 14 以匹配 deleteRun/创建槽接线，无脚本、租约或取号行为变化。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/run/RedisFrameStore.java", "status": "checked", "reason": "逐 hunk 复核：仅将键族注释由一轮 13 键更新为 14 键并保留同 tag 删除说明，帧读写/Stream 裁剪逻辑未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java", "status": "checked", "reason": "逐 hunk 复核：deleteRunKeys 单条 DEL 列表加入 AiTaskCreationStore.runSlotKey(runId) 形成 14 键，相关 Javadoc/注释同步 14 键，touchActiveRun 注释更新读侧六键含创建槽；其余删除/索引/续期逻辑未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/run/SessionActivityRenewal.java", "status": "checked", "reason": "逐 hunk 复核：仅更新 run 登记键数 17→18、单 run 续期键 18→19 的注释，续期页/游标/暂存逻辑未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/run/SessionKeyRegistry.java", "status": "checked", "reason": "逐 hunk 复核：新增 AiTaskCreationStore.PREFIX 为 READ 续期面并同步 run 18/总 24/READ 6 类注释，key builder 与计数断言一致；无会话键行为变化。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/session/AiSessionPurgeService.java", "status": "checked", "reason": "逐 hunk 复核：仅将 run 级 13 键注释/错误文案更新为 14 键配合 deleteRun 删除面，无删除流程/延迟/错误处理逻辑变化。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/tenant/RunKeyScope.java", "status": "checked", "reason": "逐 hunk 复核：仅更新同槽 run 级键数 13→14 的 Javadoc，身份 tag 拼装/解析/异常逻辑未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java", "status": "checked", "reason": "逐 hunk 复核：createTask 对 AiStateUnavailableException 原样重抛以保留 AI_REDIS_UNAVAILABLE，ConflictException 重抛与其他异常包装 TOOL_EXECUTION_FAILED 保持，成功回执/createdTaskId 写入不变。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/web/AiController.java", "status": "checked", "reason": "逐 hunk 复核：仅更新会话销毁说明中的 run 13 键为 14 键，REST 路由/响应/取消/销毁调用逻辑未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/task/entity/Task.java", "status": "checked", "reason": "逐 hunk 复核：删除 UniqueConstraint/JsonIgnore import、@Table uniqueConstraints 与 aiCreateRun/aiCreateKey 镜像字段，保留 settingsJson/业务字段 JSON 契约与 IDENTITY 主键策略。" },
+        { "path": "backend/src/main/java/com/example/configmgr/task/repo/TaskRepository.java", "status": "checked", "reason": "逐 hunk 复核：仅删除两个 findFirstByAiCreateRun/Key 查询方法及注释，保留 findByIdForUpdate、findAllOrdered、search 等业务查询。" },
+        { "path": "backend/src/main/java/com/example/configmgr/task/service/TaskService.java", "status": "checked", "reason": "逐 hunk 复核：createIdempotent 改走 Redis 创建槽与 DB fence、continuation 资格与 visible readSlot 当前 canonical/stale pending 自愈、startLease 失败清理、SlotRetry WARN 与死参数清理、@DependsOn、selectDefs/setImportMode 注释；任务创建/校验/事务/createdTaskId 语义保留，IDEA Reformat 完成。" },
+        { "path": "backend/src/main/resources/db/migration/V1__schema.sql", "status": "checked", "reason": "逐 hunk 复核：H2 V1 tasks 表删除 ai_create_run/ai_create_key 两列、两唯一约束及头注；保留业务列默认值与其余表结构，V1 指纹已同步。" },
+        { "path": "backend/src/main/resources/db/postgresql/V1__schema.sql", "status": "checked", "reason": "逐 hunk 复核：PG V1 tasks 表同步删除两 AI 列、两唯一约束及头注，与 H2 归一化差异仅 CLOB→TEXT，其余版本未改。" },
+        { "path": "docs/delivery/06-新项目复用与落地指南.md", "status": "checked", "reason": "逐 hunk 复核：仅更新 create_task 跨轮续用与独立新建段落为 Redis run/key 槽语义、TTL/续期/deleteRun 与 continuation 规则，其余现行交付文档未改。" },
+        { "path": "frontend/src/types/sse.ts", "status": "checked", "reason": "逐 hunk 复核：仅新增 PendingToolCallSnapshot.createdTaskId?: string|number|null 字段与准确注释（后端当前输出 String/null，类型与 createdJobId 同形），无运行时代码或其余 SSE 类型改动。" }
+      ],
+      "domains": {
+        "dependency-reuse": { "status": "checked", "reason": "逐 hunk 复核 19 个 covered 文件：未新增任何 Maven/npm 依赖或授权需求；后端复用既有 Spring ConcurrentTaskScheduler/Commons StringUtils/Strings/Objects/Semaphore 与既有 scheduler 配置模式，前端仅类型声明；无自写平行工具库。" },
+        "java-api-style": { "status": "checked", "reason": "逐 hunk 复核 15 个后端生产 Java 与两份 SQL：15 个生产 Java 均经 IDEA Reformat 返回 ok（round2/round4 记录），Frontend 未使用 IDEA 格式化；新增 Store/Config 遵守 UTF-8、空格缩进、方法行数/复杂度及 @DependsOn 生命周期，未新增 nullness 违规或废弃 API，重复工具判空与格式由 Checkstyle 0 violations 覆盖。" },
+        "logging-exception-safety": { "status": "checked", "reason": "逐 hunk 复核：SlotRetryException catch 改为 WARN 含 slotKey/attempt/Throwable；startLease/visible pending 清理失败 WARN 并保留 cause/suppressed 且不吞原 AiStateUnavailableException；parseLong/taskIdAsLong 非法数字 WARN+带 cause 异常；AiTools/SpToolCallingManager 透出 AI_REDIS_UNAVAILABLE；无空 catch、无 DEBUG/INFO 伪装或敏感值日志。" },
+        "toc-interaction": { "status": "checked", "reason": "逐 hunk 复核：唯一用户面契约变化为 PendingToolCallSnapshot.createdTaskId 可选类型与注释，后端 createdTaskId 返回结果与业务恢复/冲突/确认文案不变；无新增技术话术、重复确认或交互路径；历史归档/文档未改写。" },
+        "protocol-redis-concurrency": { "status": "checked", "reason": "逐 hunk 复核：Redis 单键 HASH canonical/pending/owner/epoch/lease、Lua 原子接管/绑定/abort/-release/read、同主键 DB fence、LEASE 15s/5s 不续内容 TTL、20s 总预算、Cluster 同槽 run 18/delete14、32 容量与 5s 关闭均按批准方案实现；无跨槽/KEYS/FLUSHDB/拓扑分支，租户+用户 tag 隔离完整，visible 当前 canonical 与 stale pending 自愈闭环。" },
+        "unicode-stream-parsing": { "status": "checked", "reason": "逐 hunk 复核 19 个文件：未修改 UTF-8 编解码、代理对/字素簇截断、分页游标、SSE 帧边界或 JSON 文本解析；前端 sse.ts 仅新增类型字段，SQL/Java 注释与键名变更不改变流式解析语义。" },
+        "verification-review": { "status": "checked", "reason": "逐文件逐 hunk 复核最终暂存 47 文件与 2 个批准 patch：BACKEND 45/FRONTEND 2，两个 patch 分别 git apply --check --cached EXIT 0 后精确暂存，逐文件 diff 与 patch 一致、前端分路径 patch sha256 相同；现有 2026-12-18 两条记录与 archiveIndex/2026-12-17 归档保持，仅追加本项。验证记录：后端 376 生产源编译、Checkstyle 0、15 个生产 Java IDEA Reformat ok、核心 62 项全过（真实 H2+Memurai DB15，Integration 15/Recovery 20/Store 8/Cluster 9/Continuation 7/AiTools 2/failureCode 1），Recovery 20/20 连续稳定，round4 279 项 12F+2E 与 BASE 同名（未写 PASS），隔离 Tenant 5/5 与 PurgeController 11/11；前端类型 RED→GREEN、typecheck/build 与 S36 定向 12 passed 通过，注释-only 追加修正未重跑 typecheck 已注明；db15 清点仅 23 个 kb:cache、ai:*=0；真实 PostgreSQL/Cluster/模型端点/全量后端/全量前端/E2E/PMD/Inspect/perf 均 NOT_RUN；独立 DeepSeek agent-1730 与 K3.1 Pro agent-1924 均 APPROVED。" }
+      }
     }
   ]
 }

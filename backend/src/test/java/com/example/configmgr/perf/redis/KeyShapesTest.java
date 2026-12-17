@@ -18,11 +18,11 @@ class KeyShapesTest {
 	@Test
 	void runKeysAreAllInTheSameSlot() {
 		List<String> keys = KeyShapes.runBaseKeys(TENANT, USER, "r1");
-		assertEquals(13, keys.size());
+		assertEquals(14, keys.size());
 		assertEquals(KeyShapes.RUN_BASE_KEY_COUNT, keys.size());
-		assertTrue(RedisSlots.sameSlot(keys), "13 个 run 键必须同槽");
+		assertTrue(RedisSlots.sameSlot(keys), "14 个 run 键必须同槽");
 		assertTrue(RedisSlots.sameSlot(KeyShapes.runDeleteKeys(TENANT, USER, "r1")), "含 xterminal 的删除键必须同槽");
-		assertEquals(14, KeyShapes.runDeleteKeys(TENANT, USER, "r1").size());
+		assertEquals(15, KeyShapes.runDeleteKeys(TENANT, USER, "r1").size());
 	}
 
 	@Test

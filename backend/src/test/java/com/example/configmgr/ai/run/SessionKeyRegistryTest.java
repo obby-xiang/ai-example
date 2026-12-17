@@ -10,8 +10,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * 会话级键族登记表（超时面治理批① 第 11 项）。
  *
- * <p>锁三件事：<b>清点不缺项</b>（run 级 17 + session 级 6）、<b>续期面口径不变</b>
- * （心跳 exactly 6〔含 {@code ai:xtrim}；读侧在此之外追加 5 个面〕）、
+ * <p>锁三件事：<b>清点不缺项</b>（run 级 18 + session 级 6）、<b>续期面口径不变</b>
+ * （心跳 exactly 6〔含 {@code ai:xtrim}；读侧在此之外追加 6 个面，含 {@code ai:task:create}〕）、
  * <b>取消信号的 TTL 与会话同寿</b>（600s → 会话内容 TTL，默认 26h）。
  */
 class SessionKeyRegistryTest {
@@ -24,16 +24,17 @@ class SessionKeyRegistryTest {
 
 	@Test
 	void registryCoversRunAndSessionScopesWithoutGaps() {
-		assertThat(SessionKeyRegistry.entries()).hasSize(23);
+		assertThat(SessionKeyRegistry.entries()).hasSize(24);
 		assertThat(SessionKeyRegistry.entries()).filteredOn(e -> e.scope() == SessionKeyRegistry.Scope.RUN)
-			.as("run 级 17 条（含轻量状态键、claim、xtrim 低水位、per-run 取号计数器与业务活动锚点）")
-			.hasSize(17);
+			.as("run 级 18 条（含轻量状态键、claim、xtrim 低水位、per-run 取号计数器、create_task 创建槽与业务活动锚点）")
+			.hasSize(18);
 		assertThat(SessionKeyRegistry.entries()).filteredOn(e -> e.scope() == SessionKeyRegistry.Scope.SESSION)
 			.as("session 级 6 条（session:current + ctx 两件套 + safety + create_task 草案 + 活动续期游标）")
 			.hasSize(6);
 		assertThat(SessionKeyRegistry.entries()).extracting(SessionKeyRegistry.Entry::prefix)
 			.contains("ai:run:", "ai:runstate:", "ai:pending:", "ai:seq:", "ai:xevents:", "ai:xtrim:", "ai:req:",
-					"ai:decided:", "ai:fence:run:", "ai:lease:epoch:", "ai:cancel:", "ai:beat:", "ai:activity:",
+					"ai:decided:", "ai:fence:run:", "ai:lease:epoch:", "ai:cancel:", "ai:task:create:", "ai:beat:",
+					"ai:activity:",
 					"ai:ledger:", "ai:idem:", "ai:claim:", "ai:observed:", "ai:session:current:", "ai:ctx:",
 					"ai:ctx:ledger:", "ai:safety:", "ai:ctdraft:", "ai:session:user-activity-shard:")
 			.doesNotContain("ai:fb:");
@@ -51,14 +52,14 @@ class SessionKeyRegistryTest {
 	@Test
 	void readFaceAddsTheContractSlotsTheCancelSignalAndTheEpochCounter() {
 		assertThat(SessionKeyRegistry.renewalPrefixes(SessionKeyRegistry.Renewal.READ)).containsExactly(
-				"ai:req:", "ai:decided:", "ai:fence:run:", "ai:lease:epoch:", "ai:cancel:");
+				"ai:req:", "ai:decided:", "ai:fence:run:", "ai:lease:epoch:", "ai:cancel:", "ai:task:create:");
 	}
 
 	@Test
-	void heartbeatAndReadFacesTogetherCoverTheElevenTouchKeys() {
-		// touchActiveRun = 心跳 6（含 xtrim）+ 读侧 5（cancel 之前是 5+3；取号计数器与 fence 同面后是 5+5）
+	void heartbeatAndReadFacesTogetherCoverTheTwelveTouchKeys() {
+		// touchActiveRun = 心跳 6（含 xtrim）+ 读侧 6（含取号计数器与 create_task 创建槽）
 		assertThat(SessionKeyRegistry.renewalKeys(SessionKeyRegistry.Renewal.HEARTBEAT)).hasSize(6);
-		assertThat(SessionKeyRegistry.renewalKeys(SessionKeyRegistry.Renewal.READ)).hasSize(5);
+		assertThat(SessionKeyRegistry.renewalKeys(SessionKeyRegistry.Renewal.READ)).hasSize(6);
 	}
 
 	@Test
@@ -75,7 +76,8 @@ class SessionKeyRegistryTest {
 		assertThat(SessionKeyRegistry.renewalKeys(SessionKeyRegistry.Renewal.READ))
 			.extracting(builder -> builder.apply("r1"))
 			.containsExactly(store.reqKey("r1"), store.decidedKey("r1"), store.fenceKey("r1"),
-					store.runLeaseEpochKey("r1"), CancellationRegistry.cancelKey("r1"));
+					store.runLeaseEpochKey("r1"), CancellationRegistry.cancelKey("r1"),
+					AiTaskCreationStore.runSlotKey("r1"));
 		assertThat(SessionKeyRegistry.renewalKeys(SessionKeyRegistry.Renewal.HEARTBEAT))
 			.extracting(builder -> builder.apply("r1"))
 			.containsExactly(store.runKey("r1"), store.runStateKey("r1"), store.pendingKey("r1"), store.seqKey("r1"),

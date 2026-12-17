@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.tools;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.example.configmgr.common.AiStateUnavailableException;
 import com.example.configmgr.common.CodedIllegalStateException;
 import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.ai.gate.ToolExecutionEnvelope;
@@ -491,6 +492,8 @@ public class AiTools {
                     : taskService.createIdempotent(taskType, effectiveTitle, runId, continuationOfTaskId);
             return createTaskOutcomeText(outcome, shouldOpenWizard, context, continuationOfTaskId != null);
         } catch (ConflictException e) {
+            throw e;
+        } catch (AiStateUnavailableException e) {
             throw e;
         } catch (Exception e) {
             throw new CodedIllegalStateException(ErrorCodes.TOOL_EXECUTION_FAILED,

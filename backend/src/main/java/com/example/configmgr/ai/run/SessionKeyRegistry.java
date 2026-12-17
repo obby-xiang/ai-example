@@ -14,7 +14,7 @@ import java.util.function.Function;
  *
  * <h2>为什么要有这张表</h2>
  * "哪些 Redis 键活多久、由谁续期"涉及三处：{@link RunStore#renewSuspensionTtl}
- * （挂起数据自有 TTL 面，6 类）、{@link RunStore#touchActiveRun}（用户读/决策追加 5 类）、
+ * （挂起数据自有 TTL 面，6 类）、{@link RunStore#touchActiveRun}（用户读/决策追加 6 类）、
  * {@link CancellationRegistry}（取消标志，TTL 自己算 `total-budget × 2`）。分散维护时，
  * 新增一个"与会话同寿"的键必然漏一处（取消标志就是漏掉的那一处：会话 24h、取消信号只有 10min）。
  * 本表把"键族 → 作用域 → 续期面 → 说明"一次登记，续期动作只从本表派生。
@@ -29,7 +29,8 @@ import java.util.function.Function;
  * （与心跳面不重叠，避免同一键一拍发两次 EXPIRE）：契约位 {@code ai:req} / 决策 guard {@code ai:decided} /
  * fence {@code ai:fence:run} + <b>{@code ai:cancel}</b>（取消信号随会话共亡
  * —— 它不该比会话先死）+ <b>取号计数器 {@code ai:lease:epoch}</b>（必须与 fence 同面：号比 fence
- * 先过期 = 新租约从 1 起算、被残留 fence 拒死）。</li>
+ * 先过期 = 新租约从 1 起算、被残留 fence 拒死）+ <b>{@code ai:task:create}</b>（create_task 创建槽，
+ * 随真实活动续期、deleteRun 同生同死）。</li>
  * <li>{@link Renewal#WRITE}：随写续期（写路径各自 SET/EXPIRE 整额 TTL）。只登记，不参与上面两个面。</li>
  * </ul>
  *
@@ -39,32 +40,33 @@ import java.util.function.Function;
  * <li><b>短命协调键</b>：{@code ai:lock:task|job:* } 与 {@code ai:lease:run:*}（短临界区/租约，不随会话续期）。</li>
  * </ul>
  *
- * <h2>两套数字要说清（当前为 17 / 13）</h2>
+ * <h2>两套数字要说清（当前为 18 / 14）</h2>
  * <ul>
- * <li><b>本表的 run 级登记 = 17 条</b>（见 {@link #RUN_KEY_COUNT}）：快照 / 轻量状态 / 待决 / seq /
- * 事件 Stream / xtrim（心跳 6）＋ req / decided / fence / cancel（读侧 4）＋ beat / ledger / idem / activity /
- * claim / observed（随写 6）＋ <b>取号计数器</b>（读侧，与 fence 同面）。本表只登记"谁需要被续期"，不登记"谁要被删除"。</li>
- * <li><b>{@code deleteRun} 手里的 = 13 个</b>：本表 17 条里去掉 {@code ai:beat:} / {@code ai:activity:}
+ * <li><b>本表的 run 级登记 = 18 条</b>（见 {@link #RUN_KEY_COUNT}）：快照 / 轻量状态 / 待决 / seq /
+ * 事件 Stream / xtrim（心跳 6）＋ req / decided / fence / cancel / 取号计数器 / 创建槽（读侧 6）＋ beat / ledger / idem / activity /
+ * claim / observed（随写 6）。本表只登记"谁需要被续期"，不登记"谁要被删除"。</li>
+ * <li><b>{@code deleteRun} 手里的 = 14 个</b>：本表 18 条里去掉 {@code ai:beat:} / {@code ai:activity:}
  * / {@code ai:cancel:} / {@code ai:observed:}（各自按 TTL 走），加上本表不登记的 {@code ai:lease:run:}；
- * {@code ai:xtrim:} 由销毁流程的观测键精确删除（不在 13 键内）。
+ * {@code ai:xtrim:} 由销毁流程的观测键精确删除（不在 14 键内）。
  * 两套数字不同不是笔误 —— 一个是"续期面"，一个是"同生同死面"。</li>
  * </ul>
  *
  * <h2>hash tag 口径（Cluster 同槽要求）</h2>
- * 判定标准 = <b>"它是不是 {@code deleteRun} 手里那一轮 13 键中的一员"</b>（这一族全部同 tag ⇒ 同槽）：
+ * 判定标准 = <b>"它是不是 {@code deleteRun} 手里那一轮 14 键中的一员"</b>（这一族全部同 tag ⇒ 同槽）：
  * <ul>
- * <li><b>带 {@code {<tenantId>:<userId>:run:<runId>}} tag</b>（13 键，全在 {@link RunStore} 的键方法里；
+ * <li><b>带 {@code {<tenantId>:<userId>:run:<runId>}} tag</b>（14 键，全在 {@link RunStore}/{@link AiTaskCreationStore} 的键方法里；
  * 无身份上下文 = 拼键失败，不存在无身份键形）：
  * {@code ai:run:} / {@code ai:runstate:} / {@code ai:pending:} / {@code ai:claim:} /
  * {@code ai:ledger:} / {@code ai:idem:} /
  * {@code ai:seq:} / {@code ai:xevents:} / {@code ai:lease:run:} /
- * {@code ai:fence:run:} / {@code ai:req:} / {@code ai:decided:} / {@code ai:lease:epoch:}（取号）。
+ * {@code ai:fence:run:} / {@code ai:req:} / {@code ai:decided:} / {@code ai:lease:epoch:}（取号）/
+ * {@code ai:task:create:}（create_task 创建槽）。
  * 三条多键脚本靠它同槽：{@code FENCED_SET}（快照+fence）、{@code IDEM_PUSH}（台账+索引）、
- * {@code ACQUIRE}（租约+计数器 —— 号与占用必须同序）；{@code deleteRun} 的 13 键
+ * {@code ACQUIRE}（租约+计数器 —— 号与占用必须同序）；{@code deleteRun} 的 14 键
  * {@code DEL} 也靠它回到"一条命令、原子生效"。
  * 取键一律走 {@link RunStore#runScopedKey(String, String)}（{@code RedisFrameStore} 的两族键同理）；</li>
  * <li><b>裸前缀 + 身份段</b>（{@code ai:beat:} / {@code ai:activity:} /
- * {@code ai:observed:}）：只进单键命令、不在 13 键里，无需同槽 —— 给它们加 tag 只牺牲分布，
+ * {@code ai:observed:}）：只进单键命令、不在 14 键里，无需同槽 —— 给它们加 tag 只牺牲分布，
  * 没有收益（{@code ai:activity} 的写是单键 Lua 原子 max，见 {@code RunStore#touchBusinessActivity}）。
  * 身份隔离靠 <b>{@code <tenantId>:<userId>:} 段</b>（{@code TenantKeyScope}），不靠 tag；
  * 本表登记同样用 {@code TenantKeyScope.scoped(prefix, runId)} 装配，与
@@ -92,9 +94,9 @@ public final class SessionKeyRegistry {
         HEARTBEAT,
 
         /**
-         * 读/决策触发的续期（<b>心跳面之上追加</b>：契约位 2 + fence + 取号计数器 + 取消信号 = 5；
+         * 读/决策触发的续期（<b>心跳面之上追加</b>：契约位 2 + fence + 取号计数器 + 取消信号 + 创建槽 = 6 类；
          * 与心跳面不重叠）。取号计数器必须跟 fence 同面：号一旦比 fence 先过期，新租约就会从 1 起算
-         * 并被残留 fence 拒死。
+         * 并被残留 fence 拒死；{@code ai:task:create} 创建槽随真实活动续期并与 run 同生同死。
          */
         READ,
 
@@ -145,7 +147,7 @@ public final class SessionKeyRegistry {
     private static final List<Entry> ENTRIES = buildEntries();
 
     /**
-     * run 级登记条数（17：6 心跳 + 5 读侧追加〔含取号计数器〕+ 6 随写）。
+     * run 级登记条数（18：6 心跳 + 6 读侧追加〔含取号计数器与创建槽〕+ 6 随写）。
      */
     public static final int RUN_KEY_COUNT = RUN_KEYS.size();
 
@@ -182,6 +184,8 @@ public final class SessionKeyRegistry {
                 "取号计数器（per-run、与租约键同槽；与 fence 同面同寿）"));
         keys.add(new RunKey(CancellationRegistry.CANCEL_PREFIX, CancellationRegistry::cancelKey, List.of(Renewal.READ),
                 "取消标志（带身份段；随会话共亡）"));
+        keys.add(new RunKey(AiTaskCreationStore.PREFIX, AiTaskCreationStore::runSlotKey, List.of(Renewal.READ),
+                "create_task 创建槽（canonical/owner/pending；随真实活动续期，deleteRun 同生同死）"));
         // 3) 随写续期（只登记）
         keys.add(new RunKey(RunStore.BEAT_PREFIX,
                 runId -> TenantKeyScope.scoped(RunStore.BEAT_PREFIX, runId), List.of(Renewal.WRITE),
@@ -237,7 +241,7 @@ public final class SessionKeyRegistry {
     }
 
     /**
-     * 全部登记（run 级 17 条 + session 级 6 条）。
+     * 全部登记（run 级 18 条 + session 级 6 条）。
      */
     public static List<Entry> entries() {
         return ENTRIES;

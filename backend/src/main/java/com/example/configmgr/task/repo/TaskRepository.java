@@ -30,21 +30,6 @@ public interface TaskRepository extends JpaRepository<Task, Long> {
     Optional<Task> findByIdForUpdate(@Param("id") Long id);
 
     /**
-     * AI 创建任务的宿主幂等查询（AR-03）：按可索引镜像列查同一轮（{@code ai_create_run}）
-     * 或同一幂等键（{@code ai_create_key}）已创建的任务。
-     *
-     * <p>两列是 {@code settings_json} 中 {@code aiCreateRun}/{@code aiCreateKey} 的副本，
-     * 由 V12 迁移建立唯一约束 —— 幂等标记仍写在 {@code settings_json}（原规格不变），
-     * 唯一性由列约束裁决，不依赖 {@code settings_json} 的 LIKE 扫描（CLOB 无法建索引）。
-     */
-    Optional<Task> findFirstByAiCreateRunOrderByIdAsc(String aiCreateRun);
-
-    /**
-     * 同 {@link #findFirstByAiCreateRunOrderByIdAsc}：无 runId 时的键级幂等。
-     */
-    Optional<Task> findFirstByAiCreateKeyOrderByIdAsc(String aiCreateKey);
-
-    /**
      * 按任务记录更新时间倒序；同一时间按 id 兜底，保证跨页顺序稳定。
      */
     @Query("SELECT t FROM Task t ORDER BY t.updatedAt DESC, t.id DESC")

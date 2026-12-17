@@ -1,5 +1,7 @@
 package com.example.configmgr.ai.tools;
 
+import com.example.configmgr.ai.run.AiTaskCreationStore;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.common.ConflictException;
 import com.example.configmgr.common.ResourceNotFoundException;
@@ -15,12 +17,15 @@ import com.example.configmgr.task.repo.TaskFileRepository;
 import com.example.configmgr.task.repo.TaskRepository;
 import com.example.configmgr.task.service.TaskService;
 import com.fasterxml.jackson.databind.JsonNode;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.method.MethodToolCallbackProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.test.context.TestPropertySource;
 
 import java.util.LinkedHashMap;
@@ -96,6 +101,28 @@ class AiToolsInvocationTest {
     private ExcelWriter excelWriter;
     @Autowired
     private FileStorageService fileStorage;
+    @Autowired
+    private StringRedisTemplate redis;
+
+    private static final List<String> CREATE_RUN_IDS = List.of("s5a-create-1", "run-new-with-bound",
+            "run-continuation-mismatch", "run-idem-1", "run-idem-2", "s-neg-import");
+
+    private RequestContextUtils.SafeCloseable identity;
+
+    @BeforeEach
+    void setUpIdentity() {
+        this.identity = RequestContextUtils.useContext(1L, 101L);
+    }
+
+    @AfterEach
+    void tearDownIdentity() {
+        for (String runId : CREATE_RUN_IDS) {
+            redis.delete(AiTaskCreationStore.runSlotKey(runId));
+        }
+        if (this.identity != null) {
+            this.identity.close();
+        }
+    }
 
     // ── 用例 1：目录类只读工具 ──
 

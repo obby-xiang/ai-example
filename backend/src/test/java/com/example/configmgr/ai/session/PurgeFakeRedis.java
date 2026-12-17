@@ -83,7 +83,7 @@ final class PurgeFakeRedis {
 	/**
 	 * 只让<b>包含该子串</b>的键 DEL 失败（{@code null} = 关闭）。
 	 *
-	 * <p>为什么不只用 {@link #failDelete}：整面失败会让"按 run 删 13 键"先抛错，
+	 * <p>为什么不只用 {@link #failDelete}：整面失败会让"按 run 删 14 键"先抛错，
 	 * 后续的观测键删除根本走不到 —— 那样就测不到"某个具体键删不掉"这条可重试语义。
 	 */
 	volatile String failDeleteContaining;

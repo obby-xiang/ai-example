@@ -88,15 +88,13 @@ class TaskSelectDefsInitialStepTest {
     void selectDefsMarksSelectionInitializedAndKeepsOtherSettings() throws Exception {
         Task task = this.taskService.create(Task.TaskType.EXPORT, "AI导出-选择已初始化");
         Task stored = this.taskRepository.findById(task.getId()).orElseThrow();
-        stored.setSettingsJson("{\"aiCreateKey\":\"key-1\",\"aiCreateRun\":\"run-1\",\"importMode\":\"MERGE\"}");
+        stored.setSettingsJson("{\"selectionInitialized\":false,\"importMode\":\"MERGE\"}");
         this.taskRepository.save(stored);
 
         this.taskService.selectDefs(task.getId(), List.of("SYS_PARAM"));
 
         Map<String, Object> settings = settingsOf(task.getId());
         assertThat(settings)
-                .containsEntry("aiCreateKey", "key-1")
-                .containsEntry("aiCreateRun", "run-1")
                 .containsEntry("importMode", "MERGE")
                 .containsEntry("selectionInitialized", true);
     }
@@ -152,22 +150,20 @@ class TaskSelectDefsInitialStepTest {
     void validModesUpdateOnlyImportModeAndPreserveMarkers() throws Exception {
         Task task = this.taskService.create(Task.TaskType.EXPORT, "AI导出-导入模式合并");
         Task stored = this.taskRepository.findById(task.getId()).orElseThrow();
-        stored.setSettingsJson("{\"aiCreateKey\":\"key-1\",\"aiCreateRun\":\"run-1\"}");
+        stored.setSettingsJson("{\"selectionInitialized\":false}");
         this.taskRepository.save(stored);
 
         this.taskService.setImportMode(task.getId(), "REPLACE");
 
         Map<String, Object> settings = settingsOf(task.getId());
         assertThat(settings)
-                .containsEntry("aiCreateKey", "key-1")
-                .containsEntry("aiCreateRun", "run-1")
+                .containsEntry("selectionInitialized", false)
                 .containsEntry("importMode", "REPLACE");
 
         this.taskService.setImportMode(task.getId(), "MERGE");
         assertThat(settingsOf(task.getId()))
                 .containsEntry("importMode", "MERGE")
-                .containsEntry("aiCreateKey", "key-1")
-                .containsEntry("aiCreateRun", "run-1");
+                .containsEntry("selectionInitialized", false);
     }
 
     /**

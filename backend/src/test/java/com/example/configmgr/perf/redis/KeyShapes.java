@@ -13,7 +13,7 @@ import java.util.List;
  */
 public final class KeyShapes {
 
-	public static final int RUN_BASE_KEY_COUNT = 13;
+	public static final int RUN_BASE_KEY_COUNT = 14;
 
 	private static final List<String> RUN_PREFIXES = List.of(
 			"ai:run:",
@@ -28,7 +28,8 @@ public final class KeyShapes {
 			"ai:fence:run:",
 			"ai:req:",
 			"ai:decided:",
-			"ai:lease:epoch:");
+			"ai:lease:epoch:",
+			"ai:task:create:");
 
 	private KeyShapes() {
 	}
@@ -67,7 +68,7 @@ public final class KeyShapes {
 		return List.copyOf(keys);
 	}
 
-	/** 候选删除面：生产 13 键 + 同槽 xterminal 事实键。 */
+	/** 候选删除面：生产 14 键 + 同槽 xterminal 事实键。 */
 	public static List<String> runDeleteKeys(long tenantId, long userId, String runId) {
 		List<String> keys = new ArrayList<>(runBaseKeys(tenantId, userId, runId));
 		keys.add(xterminalKey(tenantId, userId, runId));

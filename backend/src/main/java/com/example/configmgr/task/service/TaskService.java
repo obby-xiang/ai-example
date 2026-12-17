@@ -1,6 +1,11 @@
 package com.example.configmgr.task.service;
 
 import com.example.configmgr.ai.config.AiJsonUtils;
+import com.example.configmgr.ai.run.AiTaskCreationStore;
+import com.example.configmgr.ai.run.AiTaskCreationStore.LeaseHandle;
+import com.example.configmgr.ai.run.AiTaskCreationStore.SlotView;
+import com.example.configmgr.ai.run.AiTaskCreationStore.TakeoverResult;
+import com.example.configmgr.common.AiStateUnavailableException;
 import com.example.configmgr.common.CodedIllegalArgumentException;
 import com.example.configmgr.common.CodedIllegalStateException;
 import com.example.configmgr.common.ConflictException;
@@ -22,17 +27,17 @@ import com.example.configmgr.task.repo.TaskFileRepository;
 import com.fasterxml.jackson.core.type.TypeReference;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
+import jakarta.persistence.Query;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.codec.binary.Hex;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.IterableUtils;
-import org.apache.commons.lang3.ArrayUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.RegExUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.Strings;
-import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.context.annotation.DependsOn;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -46,9 +51,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.sql.SQLException;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -61,6 +66,7 @@ import java.util.regex.Pattern;
 @Slf4j
 @Service
 @RequiredArgsConstructor
+@DependsOn("aiTaskCreationStore")
 public class TaskService {
 
     @PersistenceContext
@@ -76,6 +82,7 @@ public class TaskService {
     private final ConfigStagingRowRepository stagingRowRepository;
     private final FileStorageService fileStorage;
     private final PlatformTransactionManager transactionManager;
+    private final AiTaskCreationStore taskCreationStore;
 
     public List<Task> findAll() {
         return taskRepository.findAllOrdered();
@@ -145,25 +152,16 @@ public class TaskService {
      * AR-03 宿主幂等 + 单轮上限 1：AI 创建任务<b>只走这一条</b>。
      *
      * <p>幂等键 = 规范化标题（name）+ 本轮 runId（parent/父作用域）+ 稳定参数（type）的 sha256；
-     * <b>不以标题为唯一依据</b>。同一轮同一键 ⇒ 复用已有任务（{@code reused=true}，绝不二次创建）；
-     * 同一轮不同键 ⇒ 明确冲突（{@code CREATE_TASK_CONFLICT}，本轮只允许创建一次）。
+     * 同一轮同一键复用、同一轮不同键冲突。创建/续接事实只存 Redis {@link AiTaskCreationStore}
+     * 创建槽（run 槽带租户+用户同槽 tag；无 runId NEW 用同身份段键级槽），业务任务表与
+     * {@code settings_json} 不再保存任何 AI 创建元数据。
      *
-     * <p>幂等标记落既有的 {@code settings_json}（{@code aiCreateKey}/{@code aiCreateRun}；
-     * 跨 run 继续另记 {@code aiCreateRuns}）：不改变业务规格，跨进程重启仍可判定；
-     * 其它设置（如 {@code importMode}）原样保留。首轮创建的同值可索引副本写
-     * {@code tasks.ai_create_run} / {@code tasks.ai_create_key}（唯一约束，见 V12）。
-     *
-     * <h2>锁与事务边界（L-1）</h2>
-     * <b>不再</b>用 {@code @Transactional} 包住 {@code synchronized}：那样锁在方法体结束时释放，
-     * 事务却要等代理返回后才提交，第二个调用者进监视器后读不到未提交的插入，仍会重复建任务。
-     * 现在锁<b>在事务之外</b>持有，事务由 {@link TransactionTemplate} 以
-     * {@link TransactionDefinition#PROPAGATION_REQUIRES_NEW}（独立短事务）显式开启并提交 ——
-     * 模板返回（已提交、事务资源已清理）之后才离开同步块。独立事务意味着调用方事务回滚
-     * <b>不会</b>撤销已创建的任务（幂等记忆与任务行必须同生共死，否则会退化成"可重复创建"）。
-     *
-     * <p>跨实例不依赖这把 JVM 锁：唯一约束是权威兜底。并发插入被拒时事务已回滚，随后在新事务里
-     * 回查赢家，按同一幂等口径返回复用或冲突（因此"重复创建"在任何实例组合下都收敛为至多一个）。
-     * 回查不到赢家（冲突来自别处）时<b>原样上抛</b>完整性错误，不包装成"可重试的创建冲突"。
+     * <p>独立短事务（REQUIRES_NEW）内创建任务行：NEW 在提交前调用 {@code bindTaskId} 绑定
+     * canonical taskId（失败回滚）；continuation 校验目标后绑定既有 taskId。已绑定槽的
+     * owner lease 到期接管必须使用同一个 taskId 做 {@code OVERRIDING SYSTEM VALUE} 恢复插入，
+     * 让 {@code tasks.id} 主键成为旧、新 owner 的最终 DB fence；主键冲突表示原 canonical winner
+     * 已成立，失败恢复者只清自己的 pending/lease，不清 canonical。提交结局未知不清槽，留给
+     * lease+fence 收敛；提交成功后停止 owner 续租并直接返回。
      */
     public CreateOutcome createIdempotent(Task.TaskType type, String title, String runId) {
         return createIdempotent(type, title, runId, null);
@@ -171,123 +169,370 @@ public class TaskService {
 
     /**
      * 带显式续接目标的创建：{@code continuationTaskId} 非空才复用当前 EXPORT 任务。
-     * 续接资格只认“任务存在、仍是 ACTIVE、同类型 EXPORT”；标题不参与身份判断。
-     * 目标不成立时抛 {@link ConflictException}（{@code TARGET_INVALID}），绝不回退成新建。
-     *
-     * <p>续跑 run→key 记录在原任务 {@code settings_json.aiCreateRuns}，每个 run 独立比较 key；
-     * 不改写原始 {@code ai_create_run}/{@code ai_create_key}。任务行锁让跨实例的同槽位续跑串行。
+     * 续接资格只认“任务存在、仍是 ACTIVE、同类型 EXPORT”；目标不成立抛 {@link ConflictException}
+     * （{@code TARGET_INVALID}），绝不回退成新建。continuation 与 NEW 共享同一 run 创建槽；
+     * 无 runId continuation 保持直接校验并复用目标，不建立任何槽映射。
      */
     public CreateOutcome createIdempotent(Task.TaskType type, String title, String runId, Long continuationTaskId) {
         String normalizedTitle = normalizeCreateName(title);
         String runToken = StringUtils.isBlank(runId) ? null : StringUtils.trim(runId);
         String key = createIdempotencyKey(type, normalizedTitle, runToken);
-        Object lock = createLock(runToken == null ? "key:" + key : "run:" + runToken);
-        synchronized (lock) {
-            // 独立短事务（REQUIRES_NEW）：提交与锁释放都在本方法内完成，不并入调用方事务
-            // （并入的话提交会晚于解锁，回到 L-1 的老问题）。
-            TransactionTemplate tx = new TransactionTemplate(this.transactionManager);
-            tx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
-            try {
-                return tx.execute(status -> createChecked(type, normalizedTitle, runToken, key, continuationTaskId));
-            } catch (DataIntegrityViolationException conflict) {
-                // 另一个实例（或另一线程）先落库：查重快照看不到未提交插入，由唯一约束拒绝。
-                // 冲突事务已回滚，另开事务回查赢家 —— 同键复用、同轮不同键明确冲突。
-                return resolveCreateConflict(runToken, key, conflict);
-            }
+        if (continuationTaskId != null && runToken == null) {
+            return continueWithoutRunSlot(type, continuationTaskId);
         }
+        String slotKey = runToken == null
+                ? AiTaskCreationStore.keySlotKey(key)
+                : AiTaskCreationStore.runSlotKey(runToken);
+        String target = continuationTaskId == null ? "" : Long.toString(continuationTaskId);
+        return createWithSlot(slotKey, key, target, type, normalizedTitle, continuationTaskId);
     }
 
-    /**
-     * {@link #createIdempotent} 的事务体：查重 → 续跑复用/插入。
-     */
-    private CreateOutcome createChecked(Task.TaskType type, String normalizedTitle, String runToken, String key,
-                                        Long continuationTaskId) {
-        if (runToken != null) {
-            Optional<Task> inRun = this.taskRepository.findFirstByAiCreateRunOrderByIdAsc(runToken);
-            if (inRun.isPresent()) {
-                if (continuationTaskId != null && ObjectUtils.notEqual(inRun.get().getId(), continuationTaskId)) {
-                    throw new ConflictException(ErrorCodes.CREATE_TASK_CONFLICT,
-                            "Task #" + inRun.get().getId() + " was already created in this turn; "
-                                    + "the explicit continuation target #" + continuationTaskId
-                                    + " cannot reuse it");
-                }
-                return reuseOrConflict(inRun.get(), key, runToken);
-            }
-        }
-        if (continuationTaskId != null) {
-            return continueCurrentTask(type, runToken, key, continuationTaskId);
-        }
-        if (runToken == null) {
-            Optional<Task> sameKey = this.taskRepository.findFirstByAiCreateKeyOrderByIdAsc(key);
-            if (sameKey.isPresent()) {
-                Task existing = sameKey.get();
-                log.info("create_task idempotency key hit, task reused taskId={}", existing.getId());
-                return new CreateOutcome(existing, true);
-            }
-        }
-
-        Task task = new Task();
-        task.setType(type);
-        task.setTitle(normalizedTitle);
-        task.setCurrentStep(TaskSteps.first(type));
-        Map<String, Object> settings = new LinkedHashMap<>();
-        settings.put("aiCreateKey", key);
-        if (runToken != null) {
-            settings.put("aiCreateRun", runToken);
-        }
-        try {
-            task.setSettingsJson(AiJsonUtils.OBJECT_MAPPER.writeValueAsString(settings));
-        } catch (Exception ex) {
-            throw new CodedIllegalStateException(ErrorCodes.TASK_SETTINGS_UNREADABLE,
-                    "Could not serialize task settings", ex);
-        }
-        task.setAiCreateKey(key);
-        task.setAiCreateRun(runToken);
-        // flush 而非 save：让唯一约束在本事务内立即裁决（冲突在锁内收敛，不留到提交时才发现）
-        Task saved = this.taskRepository.saveAndFlush(task);
-        log.info("create_task task persisted taskId={} idemKey={} runId={}", saved.getId(), key, runToken);
-        return new CreateOutcome(saved, false);
+    private CreateOutcome continueWithoutRunSlot(Task.TaskType type, Long continuationTaskId) {
+        TransactionTemplate tx = newTransaction();
+        return tx.execute(status -> new CreateOutcome(lockContinuationTarget(type, continuationTaskId), true));
     }
 
-    private CreateOutcome continueCurrentTask(Task.TaskType type, String runToken, String key,
-                                              Long continuationTaskId) {
-        Optional<Task> found = this.taskRepository.findByIdForUpdate(continuationTaskId);
-        if (found.isEmpty()) {
-            throw continuationInvalid(continuationTaskId, "does not exist");
-        }
-        Task existing = found.get();
-        if (!isContinuationEligible(existing, type)) {
+    private TransactionTemplate newTransaction() {
+        TransactionTemplate tx = new TransactionTemplate(this.transactionManager);
+        tx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        return tx;
+    }
+
+    private Task lockContinuationTarget(Task.TaskType type, Long continuationTaskId) {
+        Task existing = this.taskRepository.findByIdForUpdate(continuationTaskId)
+                .orElseThrow(() -> continuationInvalid(continuationTaskId, "does not exist"));
+        requireContinuationEligible(existing, type, continuationTaskId);
+        return existing;
+    }
+
+    private static void requireContinuationEligible(Task task, Task.TaskType type, Long continuationTaskId) {
+        if (!isContinuationEligible(task, type)) {
             throw continuationInvalid(continuationTaskId,
-                    existing.getStatus() != Task.TaskStatus.ACTIVE
-                            ? "is " + existing.getStatus()
+                    task.getStatus() != Task.TaskStatus.ACTIVE
+                            ? "is " + task.getStatus()
                             : "is not an ACTIVE EXPORT task");
         }
-        if (runToken == null) {
-            return new CreateOutcome(existing, true);
-        }
-        Map<String, Object> settings = readSettings(existing);
-        Map<String, String> runKeys = continuationRunKeys(settings, existing.getId());
-        String priorKey = runKeys.get(runToken);
-        if (priorKey != null) {
-            if (Objects.equals(priorKey, key)) {
-                log.info("create_task continuation same-run key hit taskId={} runId={}", existing.getId(), runToken);
-                return new CreateOutcome(existing, true);
+    }
+
+    private CreateOutcome createWithSlot(String slotKey, String key, String target, Task.TaskType type,
+                                         String normalizedTitle, Long continuationTaskId) {
+        long deadline = this.taskCreationStore.newWaitDeadlineNanos();
+        for (int attempt = 0; ; attempt++) {
+            this.taskCreationStore.ensureWaitBudget(deadline);
+            String owner = this.taskCreationStore.newOwnerToken();
+            SlotView view = this.taskCreationStore.loadOrStart(slotKey, key, target, owner);
+            try {
+                CreateOutcome outcome = handleSlotView(slotKey, key, target, type, normalizedTitle,
+                        continuationTaskId, owner, view);
+                if (outcome != null) {
+                    return outcome;
+                }
+            } catch (SlotRetryException ex) {
+                log.warn("Task creation slot state changed; retrying within wait budget slotKey={} attempt={}",
+                        slotKey, attempt, ex);
             }
+            this.taskCreationStore.waitBeforeRetry(attempt, deadline);
+        }
+    }
+
+    private CreateOutcome handleSlotView(String slotKey, String key, String target, Task.TaskType type,
+                                         String normalizedTitle, Long continuationTaskId, String owner,
+                                         SlotView view) {
+        return switch (view.status()) {
+            case STARTED -> createOnOwnedSlot(slotKey, key, target, type, normalizedTitle, continuationTaskId,
+                    view.owner(), view.epoch());
+            case EXPIRED -> takeOverUnbound(slotKey, view, owner, key, target, type, normalizedTitle,
+                    continuationTaskId);
+            case BOUND_ACTIVE, BOUND_EXPIRED -> resolveBoundOrRecover(slotKey, view, owner, key, target, type,
+                    normalizedTitle, continuationTaskId);
+            case BUSY -> null;
+            default -> throw new AiStateUnavailableException(
+                    "Unexpected task creation slot state: " + view.rawStatus());
+        };
+    }
+
+    private CreateOutcome takeOverUnbound(String slotKey, SlotView view, String owner, String key, String target,
+                                          Task.TaskType type, String normalizedTitle, Long continuationTaskId) {
+        TakeoverResult taken = this.taskCreationStore.takeover(slotKey, view, owner, key, target);
+        if (!taken.takenOver()) {
+            throw new SlotRetryException();
+        }
+        return createOnOwnedSlot(slotKey, key, target, type, normalizedTitle, continuationTaskId,
+                taken.view().owner(), taken.view().epoch());
+    }
+
+    private CreateOutcome resolveBoundOrRecover(String slotKey, SlotView view, String owner, String key,
+                                                String target, Task.TaskType type, String normalizedTitle,
+                                                Long continuationTaskId) {
+        Long boundTaskId = view.taskIdAsLong();
+        if (boundTaskId == null) {
+            throw new AiStateUnavailableException("Task creation slot contains an invalid taskId");
+        }
+        requireMatchingContinuationTarget(boundTaskId, continuationTaskId);
+        Task visible = this.taskRepository.findById(boundTaskId).orElse(null);
+        if (continuationTaskId != null) {
+            if (visible == null) {
+                throw continuationInvalid(continuationTaskId, "does not exist");
+            }
+            requireContinuationEligible(visible, type, continuationTaskId);
+        }
+        if (visible != null) {
+            SlotView current = this.taskCreationStore.readSlot(slotKey);
+            Long currentTaskId = current.taskIdAsLong();
+            if (currentTaskId == null || ObjectUtils.notEqual(currentTaskId, boundTaskId)) {
+                throw new AiStateUnavailableException(
+                        "Task creation slot canonical taskId changed or is missing; state is unknown");
+            }
+            if (StringUtils.isNotBlank(current.pendingKey())
+                    || StringUtils.isNotBlank(current.pendingTarget())) {
+                clearExpiredPendingForVisibleSlot(slotKey, current);
+            }
+            return resolveBoundWinner(current, visible, key, continuationTaskId);
+        }
+        if (view.status() == AiTaskCreationStore.Status.BOUND_ACTIVE) {
+            return null;
+        }
+        TakeoverResult taken = this.taskCreationStore.takeover(slotKey, view, owner, key, target);
+        if (!taken.takenOver()) {
+            throw new SlotRetryException();
+        }
+        return recoverBoundTask(slotKey, taken.view(), type, normalizedTitle, key);
+    }
+
+    private static void requireMatchingContinuationTarget(Long boundTaskId, Long continuationTaskId) {
+        if (continuationTaskId != null && ObjectUtils.notEqual(continuationTaskId, boundTaskId)) {
             throw new ConflictException(ErrorCodes.CREATE_TASK_CONFLICT,
-                    "Task #" + existing.getId() + " was already continued in this turn with a different key; "
-                            + "no task was created or continued");
+                    "Task #" + boundTaskId + " was already created in this turn; "
+                            + "the explicit continuation target #" + continuationTaskId
+                            + " cannot reuse it");
         }
-        runKeys.put(runToken, key);
-        settings.put("aiCreateRuns", runKeys);
-        try {
-            existing.setSettingsJson(AiJsonUtils.OBJECT_MAPPER.writeValueAsString(settings));
-        } catch (Exception ex) {
-            throw new CodedIllegalStateException(ErrorCodes.TASK_SETTINGS_UNREADABLE,
-                    "Could not serialize the task continuation marker", ex);
+    }
+
+    private CreateOutcome resolveBoundWinner(SlotView view, Task existing, String key, Long continuationTaskId) {
+        requireMatchingContinuationTarget(existing.getId(), continuationTaskId);
+        if (!Objects.equals(key, view.key())) {
+            throw new ConflictException(ErrorCodes.CREATE_TASK_CONFLICT,
+                    "Task #" + existing.getId() + " was already created in this turn; no task was created. "
+                            + "Use navigate_to to open the existing task, or start a new turn.");
         }
-        existing = this.taskRepository.saveAndFlush(existing);
-        log.info("create_task continuation target reused taskId={} runId={}", existing.getId(), runToken);
+        log.info("create_task slot reused taskId={} continuation={}", existing.getId(),
+                continuationTaskId != null);
         return new CreateOutcome(existing, true);
+    }
+
+    private CreateOutcome createOnOwnedSlot(String slotKey, String key, String target, Task.TaskType type,
+                                            String normalizedTitle, Long continuationTaskId, String owner, long epoch) {
+        LeaseHandle lease;
+        try {
+            lease = this.taskCreationStore.startLease(slotKey, owner, epoch);
+        } catch (RuntimeException ex) {
+            abortUnboundSafely(slotKey, owner, epoch, key, target, ex);
+            throw ex;
+        }
+        try {
+            if (continuationTaskId != null) {
+                return createContinuationAttempt(slotKey, key, target, type, continuationTaskId, owner, epoch);
+            }
+            return createNewAttempt(slotKey, key, target, type, normalizedTitle, owner, epoch);
+        } finally {
+            lease.close();
+        }
+    }
+
+    private CreateOutcome createNewAttempt(String slotKey, String key, String target, Task.TaskType type,
+                                           String normalizedTitle, String owner, long epoch) {
+        TransactionTemplate tx = newTransaction();
+        java.util.concurrent.atomic.AtomicBoolean actionReturned = new java.util.concurrent.atomic.AtomicBoolean();
+        try {
+            return tx.execute(status -> {
+                Task task = new Task();
+                task.setType(type);
+                task.setTitle(normalizedTitle);
+                task.setCurrentStep(TaskSteps.first(type));
+                Task saved = this.taskRepository.saveAndFlush(task);
+                if (!this.taskCreationStore.bindTaskId(slotKey, owner, epoch, saved.getId(), key)) {
+                    throw new SlotOwnershipLostException();
+                }
+                actionReturned.set(true);
+                log.info("create_task task persisted taskId={} idemKey={}", saved.getId(), key);
+                return new CreateOutcome(saved, false);
+            });
+        } catch (SlotOwnershipLostException ex) {
+            throw new SlotRetryException();
+        } catch (RuntimeException ex) {
+            if (!actionReturned.get()) {
+                abortUnboundSafely(slotKey, owner, epoch, key, target, ex);
+            }
+            throw ex;
+        }
+    }
+
+    private CreateOutcome createContinuationAttempt(String slotKey, String key, String target, Task.TaskType type,
+                                                    Long continuationTaskId, String owner, long epoch) {
+        TransactionTemplate tx = newTransaction();
+        java.util.concurrent.atomic.AtomicBoolean actionReturned = new java.util.concurrent.atomic.AtomicBoolean();
+        try {
+            return tx.execute(status -> {
+                Task existing = lockContinuationTarget(type, continuationTaskId);
+                if (!this.taskCreationStore.bindTaskId(slotKey, owner, epoch, continuationTaskId, key)) {
+                    throw new SlotOwnershipLostException();
+                }
+                actionReturned.set(true);
+                log.info("create_task continuation target bound taskId={} idemKey={}", existing.getId(), key);
+                return new CreateOutcome(existing, true);
+            });
+        } catch (ConflictException ex) {
+            abortUnboundSafely(slotKey, owner, epoch, key, target, ex);
+            throw ex;
+        } catch (SlotOwnershipLostException ex) {
+            throw new SlotRetryException();
+        } catch (RuntimeException ex) {
+            if (!actionReturned.get()) {
+                abortUnboundSafely(slotKey, owner, epoch, key, target, ex);
+            }
+            throw ex;
+        }
+    }
+
+    private CreateOutcome recoverBoundTask(String slotKey, SlotView view, Task.TaskType type, String normalizedTitle,
+                                           String key) {
+        Long taskId = view.taskIdAsLong();
+        if (taskId == null) {
+            throw new AiStateUnavailableException("Task creation recovery slot contains an invalid taskId");
+        }
+        LeaseHandle lease;
+        try {
+            lease = this.taskCreationStore.startLease(slotKey, view.owner(), view.epoch());
+        } catch (RuntimeException ex) {
+            clearPendingSafely(slotKey, view.owner(), view.epoch(), ex);
+            throw ex;
+        }
+        try {
+            return recoverBoundAttempt(slotKey, view.owner(), view.epoch(), taskId, type, normalizedTitle, key);
+        } finally {
+            lease.close();
+        }
+    }
+
+    private CreateOutcome recoverBoundAttempt(String slotKey, String owner, long epoch, long taskId,
+                                              Task.TaskType type, String normalizedTitle, String key) {
+        TransactionTemplate tx = newTransaction();
+        java.util.concurrent.atomic.AtomicBoolean actionReturned = new java.util.concurrent.atomic.AtomicBoolean();
+        try {
+            return tx.execute(status -> {
+                try {
+                    insertTaskWithExplicitId(taskId, type, normalizedTitle);
+                } catch (RuntimeException ex) {
+                    if (isUniqueViolation(ex)) {
+                        throw new PrimaryKeyConflictException();
+                    }
+                    throw ex;
+                }
+                if (!this.taskCreationStore.bindTaskId(slotKey, owner, epoch, taskId, key)) {
+                    throw new SlotOwnershipLostException();
+                }
+                Task task = this.taskRepository.findById(taskId)
+                        .orElseThrow(() -> new IllegalStateException("Recovered task row is not visible taskId=" + taskId));
+                actionReturned.set(true);
+                log.info("create_task recovered taskId={} idemKey={}", taskId, key);
+                return new CreateOutcome(task, false);
+            });
+        } catch (PrimaryKeyConflictException ex) {
+            this.taskCreationStore.clearPendingAndRelease(slotKey, owner, epoch);
+            throw new SlotRetryException();
+        } catch (SlotOwnershipLostException ex) {
+            this.taskCreationStore.clearPendingAndRelease(slotKey, owner, epoch);
+            throw new SlotRetryException();
+        } catch (RuntimeException ex) {
+            if (!actionReturned.get()) {
+                clearPendingSafely(slotKey, owner, epoch, ex);
+            }
+            throw ex;
+        }
+    }
+
+    private void insertTaskWithExplicitId(long taskId, Task.TaskType type, String title) {
+        if (this.entityManager == null) {
+            throw new IllegalStateException("EntityManager is required for task recovery insert");
+        }
+        Query query = this.entityManager.createNativeQuery(
+                "INSERT INTO tasks (id, type, title, current_step, status) OVERRIDING SYSTEM VALUE "
+                        + "VALUES (?, ?, ?, ?, ?)");
+        query.setParameter(1, taskId);
+        query.setParameter(2, type.name());
+        query.setParameter(3, title);
+        query.setParameter(4, TaskSteps.first(type));
+        query.setParameter(5, Task.TaskStatus.ACTIVE.name());
+        query.executeUpdate();
+    }
+
+    private static boolean isUniqueViolation(Throwable error) {
+        Throwable current = error;
+        while (current != null) {
+            if (current instanceof SQLException sql && Strings.CS.equals("23505", sql.getSQLState())) {
+                return true;
+            }
+            String message = current.getMessage();
+            if (message != null && (Strings.CI.contains(message, "23505")
+                    || Strings.CI.contains(message, "primary key")
+                    || Strings.CI.contains(message, "unique constraint")
+                    || Strings.CI.contains(message, "duplicate key"))) {
+                return true;
+            }
+            current = current.getCause() == current ? null : current.getCause();
+        }
+        return false;
+    }
+
+    private void clearExpiredPendingForVisibleSlot(String slotKey, SlotView current) {
+        if (current.status() != AiTaskCreationStore.Status.BOUND_EXPIRED) {
+            return;
+        }
+        long epoch = current.epoch();
+        if (StringUtils.isBlank(current.owner()) || epoch <= 0L) {
+            log.warn("Task creation visible slot has stale pending without cleanable owner slotKey={} epoch={}",
+                    slotKey, epoch);
+            return;
+        }
+        try {
+            boolean cleared = this.taskCreationStore.clearPendingAndRelease(slotKey, current.owner(), epoch);
+            if (!cleared) {
+                log.warn("Task creation visible slot pending cleanup did not apply slotKey={} epoch={}",
+                        slotKey, epoch);
+            }
+        } catch (RuntimeException ex) {
+            log.warn("Task creation visible slot pending cleanup failed slotKey={} epoch={}", slotKey, epoch, ex);
+        }
+    }
+
+    private void abortUnboundSafely(String slotKey, String owner, long epoch, String key, String target, Throwable cause) {
+        try {
+            boolean aborted = this.taskCreationStore.abortUnbound(slotKey, owner, epoch, key, target);
+            if (!aborted) {
+                log.warn("Task creation unbound slot cleanup did not apply slotKey={} epoch={}",
+                        slotKey, epoch, cause);
+            }
+        } catch (RuntimeException cleanupFailure) {
+            log.warn("Task creation unbound slot cleanup failed slotKey={} epoch={}", slotKey, epoch, cleanupFailure);
+            if (cleanupFailure != cause) {
+                cause.addSuppressed(cleanupFailure);
+            }
+        }
+    }
+
+    private void clearPendingSafely(String slotKey, String owner, long epoch, Throwable cause) {
+        try {
+            boolean cleared = this.taskCreationStore.clearPendingAndRelease(slotKey, owner, epoch);
+            if (!cleared) {
+                log.warn("Task creation pending cleanup did not apply slotKey={} epoch={}",
+                        slotKey, epoch, cause);
+            }
+        } catch (RuntimeException cleanupFailure) {
+            log.warn("Task creation pending cleanup failed slotKey={} epoch={}", slotKey, epoch, cleanupFailure);
+            if (cleanupFailure != cause) {
+                cause.addSuppressed(cleanupFailure);
+            }
+        }
     }
 
     private static ConflictException continuationInvalid(Long taskId, String reason) {
@@ -378,111 +623,30 @@ public class TaskService {
     }
 
     /**
-     * {@code aiCreateRuns} 的 run→key 映射：同一任务跨多个 run 续接时，每个 run 各自记住本次 key。
-     * 不用旧 list 格式兼容；旧格式视为不可读，避免“只比较最后一次 key”。
-     */
-    private static Map<String, String> continuationRunKeys(Map<String, Object> settings, Long taskId) {
-        Object raw = settings.get("aiCreateRuns");
-        if (raw == null) {
-            return new LinkedHashMap<>();
-        }
-        if (!(raw instanceof Map<?, ?> values)) {
-            throw new CodedIllegalStateException(ErrorCodes.TASK_SETTINGS_UNREADABLE,
-                    "Task #" + taskId + " has a non-object aiCreateRuns value; "
-                            + "the creation slot cannot be reused safely");
-        }
-        Map<String, String> runKeys = new LinkedHashMap<>();
-        for (Map.Entry<?, ?> entry : values.entrySet()) {
-            if (!(entry.getKey() instanceof String run) || run.isBlank()
-                    || !(entry.getValue() instanceof String key) || key.isBlank()) {
-                throw new CodedIllegalStateException(ErrorCodes.TASK_SETTINGS_UNREADABLE,
-                        "Task #" + taskId + " has an invalid aiCreateRuns entry; "
-                                + "the creation slot cannot be reused safely");
-            }
-            runKeys.put(run, key);
-        }
-        return runKeys;
-    }
-
-    /**
-     * 同轮已有任务：同键复用，不同键 = 本轮已创建过（单轮上限 1）。
-     */
-    private CreateOutcome reuseOrConflict(Task existing, String key, String runToken) {
-        if (Objects.equals(key, existing.getAiCreateKey())) {
-            log.info("create_task same-run idempotency key hit, task reused taskId={} runId={}",
-                    existing.getId(), runToken);
-            return new CreateOutcome(existing, true);
-        }
-        throw new ConflictException(ErrorCodes.CREATE_TASK_CONFLICT,
-                "Task #" + existing.getId() + " was already created in this turn; no task was created. "
-                        + "Use navigate_to to open the existing task, or start a new turn.");
-    }
-
-    /**
-     * 唯一约束冲突后的收敛：在<b>新事务</b>里回查赢家（冲突事务已回滚，不能复用其快照）。
-     *
-     * <p><b>回查不到赢家时不改写原因</b>：那说明冲突并非来自这两条幂等约束（或赢家已不可见），
-     * 本轮没有创建任何任务，但把它包装成 {@code CREATE_TASK_CONFLICT}「请稍后重试」会把
-     * "莫名的完整性错误"误导成"可重试的业务冲突"。这里保留原始 {@link DataIntegrityViolationException}
-     * 上抛（由全局异常处理按 500 + 原文记录），fail-closed 且原因可追。
-     */
-    private CreateOutcome resolveCreateConflict(String runToken, String key,
-                                                DataIntegrityViolationException conflict) {
-        log.info("create_task unique constraint hit on concurrent create, re-querying runId={}", runToken);
-        TransactionTemplate readTx = new TransactionTemplate(this.transactionManager);
-        readTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
-        readTx.setReadOnly(true);
-        CreateOutcome resolved;
-        try {
-            resolved = readTx.execute(status -> {
-                if (runToken != null) {
-                    return this.taskRepository.findFirstByAiCreateRunOrderByIdAsc(runToken)
-                            .map(existing -> reuseOrConflict(existing, key, runToken))
-                            .orElse(null);
-                }
-                return this.taskRepository.findFirstByAiCreateKeyOrderByIdAsc(key)
-                        .map(existing -> new CreateOutcome(existing, true))
-                        .orElse(null);
-            });
-        } catch (ConflictException e) {
-            // 回查到了赢家且判定"本轮已创建过"：这是权威业务结论，不是回查失败
-            throw e;
-        } catch (RuntimeException requeryFailure) {
-            // 回查自身失败：不改写成"可重试冲突"，保留原始完整性错误并附带回查失败
-            log.error("create_task re-query failed after unique conflict idemKey={} runId={}",
-                    key, runToken, requeryFailure);
-            conflict.addSuppressed(requeryFailure);
-            throw conflict;
-        }
-        if (resolved != null) {
-            return resolved;
-        }
-        log.error("create_task no existing task found after unique conflict, rethrowing original error idemKey={} runId={}",
-                key, runToken, conflict);
-        throw conflict;
-    }
-
-    /**
-     * 幂等创建结果（{@code reused=true} = 命中已有键，未二次创建）。
+     * 幂等创建结果（{@code reused=true} = 命中已有键或续接目标，未二次创建）。
      */
     public record CreateOutcome(Task task, boolean reused) {
     }
 
-    /**
-     * 分片锁：按 run/key 串行化同进程内的并发创建。
-     * <b>不是正确性来源</b>：跨实例（以及同进程并发提交）由 {@code tasks.ai_create_run} /
-     * {@code tasks.ai_create_key} 的唯一约束兜底，见 {@link #createIdempotent}。
-     */
-    private static final Object[] CREATE_LOCKS = createLocks();
+    private static final class SlotRetryException extends RuntimeException {
 
-    private static Object[] createLocks() {
-        Object[] locks = new Object[64];
-        Arrays.setAll(locks, index -> new Object());
-        return locks;
+        private SlotRetryException() {
+            super(null, null, false, false);
+        }
     }
 
-    private static Object createLock(String scope) {
-        return CREATE_LOCKS[Math.floorMod(scope.hashCode(), ArrayUtils.getLength(CREATE_LOCKS))];
+    private static final class SlotOwnershipLostException extends RuntimeException {
+
+        private SlotOwnershipLostException() {
+            super(null, null, false, false);
+        }
+    }
+
+    private static final class PrimaryKeyConflictException extends RuntimeException {
+
+        private PrimaryKeyConflictException() {
+            super(null, null, false, false);
+        }
     }
 
     private static String normalizeCreateName(String title) {
@@ -678,7 +842,7 @@ public class TaskService {
         Task task = taskRepository.findById(taskId)
                 .orElseThrow(() -> ResourceNotFoundException.of("Task", taskId));
 
-        // settings 不可解析时 fail-closed：不得以空 Map 重建并丢掉 aiCreateKey/aiCreateRun 等幂等标记。
+        // settings 不可解析时 fail-closed：不得以空 Map 重建并丢掉 importMode/selectionInitialized 等业务设置。
         Map<String, Object> settings = readSettings(task);
         settings.put("importMode", mode);
         try {

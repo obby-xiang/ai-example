@@ -76,6 +76,8 @@ class RunStoreTouchTest {
 		this.store.tryRecordDecision(RUN_ID, "call-2", PendingToolCall.APPROVED);
 		// fence 键（M1）：它若先于快照过期，下一次 fence 写会把号"推回去"，fencing 的单调前提就破了
 		this.fake.strings.put(this.store.fenceKey(RUN_ID), "7");
+		// create_task 创建槽：随真实活动 READ 续期，与 run 同生同死
+		this.fake.strings.put(AiTaskCreationStore.runSlotKey(RUN_ID), "slot");
 		// 把所有 TTL 打回 1s：之后只要被续期就会回到 24h
 		this.fake.expiries.replaceAll((key, value) -> Duration.ofSeconds(1));
 
@@ -93,6 +95,8 @@ class RunStoreTouchTest {
 			.isEqualTo(SESSION_TTL);
 		assertThat(this.fake.expiry(this.store.fenceKey(RUN_ID))).as("fence（M1：与快照同寿）")
 			.isEqualTo(SESSION_TTL);
+		assertThat(this.fake.expiry(AiTaskCreationStore.runSlotKey(RUN_ID)))
+			.as("create_task 创建槽（随真实活动 READ 续期）").isEqualTo(SESSION_TTL);
 	}
 
 	/** T4：终态或快照缺失 ⇒ 不续期（读侧不得复活已收尾的轮）。 */

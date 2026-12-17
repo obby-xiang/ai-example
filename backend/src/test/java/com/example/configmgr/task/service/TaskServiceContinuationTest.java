@@ -1,174 +1,184 @@
 package com.example.configmgr.task.service;
 
+import com.example.configmgr.ai.run.AiTaskCreationStore;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.common.ConflictException;
 import com.example.configmgr.common.ErrorCodes;
-import com.example.configmgr.data.repo.ConfigStagingRowRepository;
-import com.example.configmgr.file.FileStorageService;
-import com.example.configmgr.job.repo.JobItemRepository;
-import com.example.configmgr.job.repo.JobRepository;
-import com.example.configmgr.job.repo.ValidationIssueRepository;
-import com.example.configmgr.job.service.JobHeartbeatRegistry;
 import com.example.configmgr.task.entity.Task;
-import com.example.configmgr.task.repo.TaskFileRepository;
-import com.example.configmgr.task.repo.TaskItemRepository;
 import com.example.configmgr.task.repo.TaskRepository;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.support.SimpleTransactionStatus;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.test.context.TestPropertySource;
 
-import java.util.Optional;
+import java.util.ArrayList;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
 
+@SpringBootTest
+@TestPropertySource(properties = {
+        "spring.datasource.url=jdbc:h2:mem:ai-task-creation-it;DB_CLOSE_DELAY=-1",
+        "spring.data.redis.database=15",
+        "app.job.demo-batch-delay-ms=0",
+        "app.file.storage-path=./target/ai-task-creation-it-files"
+})
 class TaskServiceContinuationTest {
 
-    private final TaskRepository taskRepository = mock(TaskRepository.class);
+    @Autowired
+    private TaskService service;
 
-    private final TaskService service = service();
+    @Autowired
+    private TaskRepository taskRepository;
+
+    @Autowired
+    private StringRedisTemplate redis;
+
+    private RequestContextUtils.SafeCloseable identity;
+
+    private final List<String> redisKeys = new ArrayList<>();
+
+    @BeforeEach
+    void setUp() {
+        this.identity = RequestContextUtils.useContext(1L, 101L);
+    }
+
+    @AfterEach
+    void tearDown() {
+        taskRepository.deleteAll();
+        for (String key : this.redisKeys) {
+            redis.delete(key);
+        }
+        this.redisKeys.clear();
+        if (this.identity != null) {
+            this.identity.close();
+        }
+    }
 
     @Test
     void sameRunRetryReusesTheTaskWithoutCreatingAnother() {
-        java.util.concurrent.atomic.AtomicReference<Task> saved = new java.util.concurrent.atomic.AtomicReference<>();
-        when(this.taskRepository.findFirstByAiCreateRunOrderByIdAsc("run-same"))
-                .thenReturn(Optional.empty())
-                .thenAnswer(invocation -> Optional.ofNullable(saved.get()));
-        when(this.taskRepository.saveAndFlush(any(Task.class))).thenAnswer(invocation -> {
-            Task task = invocation.getArgument(0);
-            task.setId(5L);
-            saved.set(task);
-            return task;
-        });
+        String runId = "run-same";
+        String slot = slot(runId);
 
         TaskService.CreateOutcome first = this.service.createIdempotent(
-                Task.TaskType.EXPORT, "导出任务", "run-same");
+                Task.TaskType.EXPORT, "导出任务", runId);
         TaskService.CreateOutcome retry = this.service.createIdempotent(
-                Task.TaskType.EXPORT, "导出任务", "run-same");
+                Task.TaskType.EXPORT, "导出任务", runId);
 
         assertThat(first.reused()).isFalse();
         assertThat(retry.reused()).isTrue();
-        assertThat(retry.task().getId()).isEqualTo(5L);
-        verify(this.taskRepository, org.mockito.Mockito.times(1)).saveAndFlush(any(Task.class));
+        assertThat(retry.task().getId()).isEqualTo(first.task().getId());
+        assertThat(taskRepository.count()).isEqualTo(1L);
+        assertThat(redis.opsForHash().entries(slot))
+                .containsEntry("taskId", String.valueOf(first.task().getId()));
     }
 
     @Test
     void crossRunContinuationKeepsPerRunKeysAndInterleavedRuns() {
-        Task task = task(9L, Task.TaskType.EXPORT, Task.TaskStatus.ACTIVE);
-        task.setTitle("导出任务");
-        when(this.taskRepository.findByIdForUpdate(9L)).thenReturn(Optional.of(task));
-        when(this.taskRepository.findFirstByAiCreateRunOrderByIdAsc(org.mockito.ArgumentMatchers.anyString()))
-                .thenReturn(Optional.empty());
-        when(this.taskRepository.saveAndFlush(any(Task.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        Task target = this.service.create(Task.TaskType.EXPORT, "导出任务");
+        String runA = "run-a";
+        String runB = "run-b";
+        slot(runA);
+        slot(runB);
 
-        assertThat(this.service.createIdempotent(Task.TaskType.EXPORT, "导出任务", "run-a", 9L).reused())
+        assertThat(this.service.createIdempotent(Task.TaskType.EXPORT, "导出任务", runA, target.getId()).reused())
                 .isTrue();
-        assertThat(this.service.createIdempotent(Task.TaskType.EXPORT, "导出任务", "run-a", 9L).reused())
+        assertThat(this.service.createIdempotent(Task.TaskType.EXPORT, "导出任务", runA, target.getId()).reused())
                 .as("同 run 同 key 复用").isTrue();
         assertThatThrownBy(() -> this.service.createIdempotent(
-                Task.TaskType.EXPORT, "另一个标题", "run-a", 9L))
+                Task.TaskType.EXPORT, "另一个标题", runA, target.getId()))
                 .as("同 run 异 key 冲突").isInstanceOf(ConflictException.class);
 
-        assertThat(this.service.createIdempotent(Task.TaskType.EXPORT, "另一个标题", "run-b", 9L).reused())
+        assertThat(this.service.createIdempotent(Task.TaskType.EXPORT, "另一个标题", runB, target.getId()).reused())
                 .isTrue();
-        assertThat(this.service.createIdempotent(Task.TaskType.EXPORT, "导出任务", "run-a", 9L).reused())
+        assertThat(this.service.createIdempotent(Task.TaskType.EXPORT, "导出任务", runA, target.getId()).reused())
                 .as("交错 run 各自保留 key").isTrue();
         assertThatThrownBy(() -> this.service.createIdempotent(
-                Task.TaskType.EXPORT, "导出任务", "run-b", 9L))
+                Task.TaskType.EXPORT, "导出任务", runB, target.getId()))
                 .as("run-b 的旧 key 不能被 run-a 的 key 覆盖").isInstanceOf(ConflictException.class);
+        assertThat(taskRepository.count()).as("continuation 只复用既有目标").isEqualTo(1L);
     }
 
     @Test
     void sameRunExplicitContinuationCannotReturnAnotherTaskCreatedInTheRun() {
-        java.util.concurrent.atomic.AtomicReference<Task> saved = new java.util.concurrent.atomic.AtomicReference<>();
-        when(this.taskRepository.findFirstByAiCreateRunOrderByIdAsc("run-same-target"))
-                .thenReturn(Optional.empty())
-                .thenAnswer(invocation -> Optional.ofNullable(saved.get()));
-        when(this.taskRepository.saveAndFlush(any(Task.class))).thenAnswer(invocation -> {
-            Task task = invocation.getArgument(0);
-            task.setId(5L);
-            saved.set(task);
-            return task;
-        });
-        when(this.taskRepository.findByIdForUpdate(9L))
-                .thenReturn(Optional.of(task(9L, Task.TaskType.EXPORT, Task.TaskStatus.ACTIVE)));
+        Task existing = this.service.create(Task.TaskType.EXPORT, "导出任务");
+        String runId = "run-same-target";
+        slot(runId);
 
-        this.service.createIdempotent(Task.TaskType.EXPORT, "导出任务", "run-same-target");
+        this.service.createIdempotent(Task.TaskType.EXPORT, "导出任务", runId);
 
         assertThatThrownBy(() -> this.service.createIdempotent(
-                Task.TaskType.EXPORT, "导出任务", "run-same-target", 9L))
+                Task.TaskType.EXPORT, "导出任务", runId, existing.getId()))
                 .isInstanceOf(ConflictException.class)
                 .hasMessageContaining("explicit continuation target");
+        assertThat(taskRepository.count()).isEqualTo(2L);
     }
 
     @Test
     void sameRunContinuationOfTheInRunTaskReusesIt() {
-        java.util.concurrent.atomic.AtomicReference<Task> saved = new java.util.concurrent.atomic.AtomicReference<>();
-        when(this.taskRepository.findFirstByAiCreateRunOrderByIdAsc("run-same-own"))
-                .thenReturn(Optional.empty())
-                .thenAnswer(invocation -> Optional.ofNullable(saved.get()));
-        when(this.taskRepository.saveAndFlush(any(Task.class))).thenAnswer(invocation -> {
-            Task task = invocation.getArgument(0);
-            task.setId(5L);
-            saved.set(task);
-            return task;
-        });
+        String runId = "run-same-own";
+        slot(runId);
 
-        this.service.createIdempotent(Task.TaskType.EXPORT, "导出任务", "run-same-own");
+        TaskService.CreateOutcome created = this.service.createIdempotent(
+                Task.TaskType.EXPORT, "导出任务", runId);
         TaskService.CreateOutcome outcome = this.service.createIdempotent(
-                Task.TaskType.EXPORT, "导出任务", "run-same-own", 5L);
+                Task.TaskType.EXPORT, "导出任务", runId, created.task().getId());
 
         assertThat(outcome.reused()).isTrue();
-        assertThat(outcome.task().getId()).isEqualTo(5L);
+        assertThat(outcome.task().getId()).isEqualTo(created.task().getId());
+        assertThat(taskRepository.count()).isEqualTo(1L);
     }
 
     @Test
     void sameRunContinuationOfTheInRunTaskWithDifferentKeyConflicts() {
-        java.util.concurrent.atomic.AtomicReference<Task> saved = new java.util.concurrent.atomic.AtomicReference<>();
-        when(this.taskRepository.findFirstByAiCreateRunOrderByIdAsc("run-same-own-key"))
-                .thenReturn(Optional.empty())
-                .thenAnswer(invocation -> Optional.ofNullable(saved.get()));
-        when(this.taskRepository.saveAndFlush(any(Task.class))).thenAnswer(invocation -> {
-            Task task = invocation.getArgument(0);
-            task.setId(5L);
-            saved.set(task);
-            return task;
-        });
+        String runId = "run-same-own-key";
+        slot(runId);
 
-        this.service.createIdempotent(Task.TaskType.EXPORT, "导出任务", "run-same-own-key");
+        TaskService.CreateOutcome created = this.service.createIdempotent(
+                Task.TaskType.EXPORT, "导出任务", runId);
 
         assertThatThrownBy(() -> this.service.createIdempotent(
-                Task.TaskType.EXPORT, "另一个标题", "run-same-own-key", 5L))
+                Task.TaskType.EXPORT, "另一个标题", runId, created.task().getId()))
                 .isInstanceOf(ConflictException.class)
                 .hasMessageContaining("already created in this turn");
+        assertThat(taskRepository.count()).isEqualTo(1L);
     }
 
     @Test
     void continuationTargetThatIsMissingCompletedOrWrongTypeFailsClosed() {
-        when(this.taskRepository.findByIdForUpdate(9L)).thenReturn(Optional.empty());
+        String missingRun = "run-missing";
+        slot(missingRun);
         assertThatThrownBy(() -> this.service.createIdempotent(
-                Task.TaskType.EXPORT, "导出任务", "run-missing", 9L))
+                Task.TaskType.EXPORT, "导出任务", missingRun, 999_999L))
                 .isInstanceOf(ConflictException.class)
                 .extracting("code").isEqualTo(ErrorCodes.TARGET_INVALID);
+        assertThat(redis.hasKey(AiTaskCreationStore.runSlotKey(missingRun)))
+                .as("无效目标不得形成 canonical 映射").isFalse();
 
-        Task completed = task(5L, Task.TaskType.EXPORT, Task.TaskStatus.COMPLETED);
-        when(this.taskRepository.findByIdForUpdate(5L)).thenReturn(Optional.of(completed));
+        Task completed = this.service.create(Task.TaskType.EXPORT, "已完成");
+        completed.setStatus(Task.TaskStatus.COMPLETED);
+        taskRepository.save(completed);
+        String completedRun = "run-completed";
+        slot(completedRun);
         assertThatThrownBy(() -> this.service.createIdempotent(
-                Task.TaskType.EXPORT, "导出任务", "run-completed", 5L))
+                Task.TaskType.EXPORT, "导出任务", completedRun, completed.getId()))
                 .isInstanceOf(ConflictException.class)
                 .extracting("code").isEqualTo(ErrorCodes.TARGET_INVALID);
+        assertThat(redis.hasKey(AiTaskCreationStore.runSlotKey(completedRun))).isFalse();
 
-        Task importTask = task(6L, Task.TaskType.IMPORT, Task.TaskStatus.ACTIVE);
-        when(this.taskRepository.findByIdForUpdate(6L)).thenReturn(Optional.of(importTask));
+        Task importTask = this.service.create(Task.TaskType.IMPORT, "导入任务");
+        String importRun = "run-import";
+        slot(importRun);
         assertThatThrownBy(() -> this.service.createIdempotent(
-                Task.TaskType.EXPORT, "导出任务", "run-import", 6L))
+                Task.TaskType.EXPORT, "导出任务", importRun, importTask.getId()))
                 .isInstanceOf(ConflictException.class)
                 .extracting("code").isEqualTo(ErrorCodes.TARGET_INVALID);
-        verify(this.taskRepository, never()).saveAndFlush(any(Task.class));
+        assertThat(redis.hasKey(AiTaskCreationStore.runSlotKey(importRun))).isFalse();
+        assertThat(taskRepository.count()).as("无效目标不得创建新任务").isEqualTo(2L);
     }
 
     @Test
@@ -188,13 +198,10 @@ class TaskServiceContinuationTest {
                 java.util.List.of("MERP_HTAX_SS_030"), false)).containsExactly("MERP_HTAX_SS_030");
     }
 
-    private TaskService service() {
-        PlatformTransactionManager transactionManager = mock(PlatformTransactionManager.class);
-        when(transactionManager.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
-        return new TaskService(this.taskRepository, mock(TaskItemRepository.class),
-                mock(TaskFileRepository.class), mock(JobRepository.class), mock(JobHeartbeatRegistry.class),
-                mock(JobItemRepository.class), mock(ValidationIssueRepository.class),
-                mock(ConfigStagingRowRepository.class), mock(FileStorageService.class), transactionManager);
+    private String slot(String runId) {
+        String slot = AiTaskCreationStore.runSlotKey(runId);
+        this.redisKeys.add(slot);
+        return slot;
     }
 
     private static Task task(long id, Task.TaskType type, Task.TaskStatus status) {

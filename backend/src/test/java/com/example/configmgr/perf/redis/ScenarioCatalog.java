@@ -35,7 +35,7 @@ public final class ScenarioCatalog {
 	static {
 		add("empty", "不存在/空会话（幂等删除）", 0, 0, 0, 0, 0, false, false);
 		add("minimal", "最小会话（会话记录 + 会话 run 索引）", 0, 0, 0, 0, 0, false, false);
-		add("runs_1_terminal", "1 个终态 run（13 键 + 终帧 + xterminal）", 1, 0, 0, 0, 0, false, false);
+		add("runs_1_terminal", "1 个终态 run（14 键 + 终帧 + xterminal）", 1, 0, 0, 0, 0, false, false);
 		add("runs_10_terminal", "10 个终态 run", 10, 0, 0, 0, 0, false, false);
 		add("runs_50_terminal", "50 个终态 run（默认 P95 ≤ 2s 门禁）", 50, 0, 0, 0, 0, false, false);
 		add("mixed_active", "终态 + 已有终帧 RUNNING + 无终帧可收尾 + 挂起", 4, 0, 0, 0, 0, false, false);

@@ -240,7 +240,7 @@ public final class FakeLeaseRedis {
 	final AtomicInteger templateDeletes = new AtomicInteger();
 
 	/**
-	 * 最近一次<b>模板级</b> {@code DEL} 带的键清单（R1-05：证明 deleteRun 是"一条命令带 12 个键"，
+	 * 最近一次<b>模板级</b> {@code DEL} 带的键清单（R1-05：证明 deleteRun 是"一条命令带 14 个键"，
 	 * 而不是 N 条单键删 —— 单键删在 Cluster 下虽然不报错，但"一轮的键同生同死"就没了）。
 	 */
 	volatile List<String> lastDeletedKeys = List.of();

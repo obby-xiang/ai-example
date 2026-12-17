@@ -4097,8 +4097,8 @@ public class SpToolCallingManager implements ToolCallingManager {
 
     /**
      * 从异常（可能被官方 {@code ToolExecutionException} 包裹）提取机器可读码：
-     * {@code ConflictException} / {@code ResourceNotFoundException} 的码优先，否则
-     * {@link ToolOutcome#CODE_TOOL_EXECUTION_FAILED}。
+     * {@code ConflictException} / {@code ResourceNotFoundException} / {@code AiStateUnavailableException}
+     * 的码优先，否则 {@link ToolOutcome#CODE_TOOL_EXECUTION_FAILED}。
      */
     private static String failureCode(Throwable error) {
         Throwable current = error;
@@ -4110,6 +4110,10 @@ public class SpToolCallingManager implements ToolCallingManager {
             if (current instanceof ResourceNotFoundException notFound
                     && StringUtils.isNotBlank(notFound.getCode())) {
                 return notFound.getCode();
+            }
+            if (current instanceof AiStateUnavailableException unavailable
+                    && StringUtils.isNotBlank(unavailable.getCode())) {
+                return unavailable.getCode();
             }
             if (current.getCause() == current) {
                 break;

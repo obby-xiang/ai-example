@@ -1652,7 +1652,7 @@ public class LeaseService {
      * 例：{@code ai:lease:run:{1:101:run:abc}} ⇒ {@code ai:lease:epoch:{1:101:run:abc}}（同槽）；
      * {@code ai:lock:task:7} ⇒ null（无 tag ⇒ 走全局计数器）。
      *
-     * <p>共享同一 tag 的一族键共用一台计数器：run 的 12 个键同 tag，于是"这一轮发过哪些号"
+     * <p>共享同一 tag 的一族键共用一台计数器：run 级 14 个键同 tag，于是"这一轮发过哪些号"
      * 是单调的一条线 —— 这正是 fence 比较所需要的语义（比较只发生在同一个 run 内）。
      */
     static String epochKeyFor(String leaseKey) {

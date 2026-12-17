@@ -158,6 +158,8 @@ export interface PendingToolCallSnapshot {
   status: PendingStatus | string
   reason?: string | null
   resultText?: string | null
+  /** 已创建任务的结构化事实：后端当前输出 String 或 null；类型与 createdJobId 同形，允许 string|number|null。旧条目缺省时不反解 resultText。 */
+  createdTaskId?: string | number | null
   /** 已创建作业的结构化事实（Long 字符串）；旧条目缺省时不反解 resultText。 */
   createdJobId?: string | number | null
   executed: boolean

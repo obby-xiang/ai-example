@@ -11,7 +11,7 @@ import org.springframework.data.redis.core.script.DefaultRedisScript;
 public final class Scripts {
 
 	public static final DefaultRedisScript<Long> RUN_DELETE = script("""
-			-- PERF_RUN_DELETE: 13 个 run 键 + 同槽 xterminal，一次原子 DEL
+			-- PERF_RUN_DELETE: 14 个 run 键 + 同槽 xterminal，一次原子 DEL
 			local deleted = 0
 			for i = 1, #KEYS do
 			  deleted = deleted + redis.call('DEL', KEYS[i])
