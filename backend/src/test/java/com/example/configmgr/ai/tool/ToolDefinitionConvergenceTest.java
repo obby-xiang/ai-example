@@ -47,7 +47,7 @@ class ToolDefinitionConvergenceTest {
             get_config_def|desc=0f44e3ff72f5c684fe201ef2acb794908fcbb8b7c4365b8b221f1034953fbbef|schema=9bd41ee9211d3887d9bc9f1b9bae1d96af5daa1fd907cc4a0bdb980260f7afbb|scope=[*]|risk=READ|channel=BACKEND|category=R
             get_workspace_state|desc=982be0dee15ab9d09770e5563bdc6e454e057cfbeb0192dfa214df4bd4687106|schema=04b163ded9760f36e7955f7af4aa298ca088e4c3baaae8f47771a5b65d3f399e|scope=[*]|risk=READ|channel=BACKEND|category=R
             kb_lookup_term|desc=419bd9297519cbe98b93ff4e5fcc47ee748ffcfd5fe62699ab4d0533dbe749ae|schema=e5297bacbe60e3bef7aa0917ca8e876d450f30cd38dbfad3cf460a17ace5b52a|scope=[*]|risk=READ|channel=BACKEND|category=R
-            kb_read_doc|desc=88830541c82d66a6eb5029b60f5b3582a8254f51d2edda8bda9958e2c10aac3a|schema=9620132d147c1ab418943a62b7d95211f591cc324d16f29a7109fa19ee093b6d|scope=[*]|risk=READ|channel=BACKEND|category=R
+            kb_read_doc|desc=bf9fe74d9d2ff531805647a5e41dad491a70f5ed4d50db8f669f5d344c20f0ef|schema=a627155d3a572b732e6e814b01d43ccb63861f825ba6771959e3a2e4754cae1e|scope=[*]|risk=READ|channel=BACKEND|category=R
             kb_search|desc=2f44062fe1be9bb80b56c57c96427b3d02ebf3fd95a893bdea899ce8f7015222|schema=fa5786b4f4c27f256baa27468961026d78fda3f23f7c63977dfab1a7b177acee|scope=[*]|risk=READ|channel=BACKEND|category=R
             list_config_defs|desc=787e5255c417f54ee8061324dd744ce2500786bcbc92f9035584ae836b5eac44|schema=7ab262c0ca01fb8ab65f2659fa5282922eb1a0cbbd91ec0c9bb909ca436f3561|scope=[*]|risk=READ|channel=BACKEND|category=R
             list_tasks|desc=13976c288bd014605738fe9f2ef4e2444f93f3ba4f049383edf4c8430ef775a0|schema=7ab262c0ca01fb8ab65f2659fa5282922eb1a0cbbd91ec0c9bb909ca436f3561|scope=[*]|risk=READ|channel=BACKEND|category=R

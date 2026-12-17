@@ -15,6 +15,7 @@ import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.common.AiStateUnavailableException;
 import com.example.configmgr.common.ConflictException;
+import com.example.configmgr.common.GraphemeText;
 import com.example.configmgr.common.ResourceNotFoundException;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.core.JsonParser;
@@ -5035,14 +5036,11 @@ public class RunStore {
         }
         int originalChars = text.length();
         if (from > originalChars || (from > 0 && from < originalChars
-                && Character.isLowSurrogate(text.charAt(from)) && Character.isHighSurrogate(text.charAt(from - 1)))) {
+                && GraphemeText.precedingBoundary(text, from) != from)) {
             throw new ConflictException(ToolOutcome.CODE_ILLEGAL_ARGUMENT,
-                    "Page offset exceeds the result length or splits a surrogate pair: " + from);
+                    "Page offset exceeds the result length or splits a grapheme cluster: " + from);
         }
-        int end = (int) Math.min(originalChars, (long) from + limit);
-        if (end < originalChars && end > from && Character.isHighSurrogate(text.charAt(end - 1))) {
-            end--;
-        }
+        int end = pageEnd(text, from, limit);
         String content = text.substring(from, end);
         Map<String, Object> page = new LinkedHashMap<>();
         page.put("toolCallId", toolCallId);
@@ -5058,6 +5056,21 @@ public class RunStore {
         } catch (Exception ex) {
             throw new IllegalStateException("Failed to serialize tool result page", ex);
         }
+    }
+
+    /**
+     * 计算页尾：先保留溢出保护，再回退到完整字素边界；预算容纳不了下一字素时明确失败。
+     */
+    private static int pageEnd(String text, int from, int limit) {
+        int originalChars = text.length();
+        int end = (int) Math.min(originalChars, (long) from + limit);
+        end = GraphemeText.precedingBoundary(text, end);
+        if (end == from && from < originalChars) {
+            throw new ConflictException(ToolOutcome.CODE_ILLEGAL_ARGUMENT,
+                    "Page size cannot fit the next grapheme cluster at offset " + from
+                            + "; increase maxChars to hold at least one complete grapheme");
+        }
+        return end;
     }
 
     private record ToolResultSource(String name, String text) {

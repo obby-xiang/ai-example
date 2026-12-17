@@ -816,6 +816,45 @@
         "unicode-stream-parsing": { "status": "checked", "reason": "未修改 UTF-8 解码、SSE 帧切分、Unicode/字素截断或二次转码；sse.ts 只替换响应头读取的局部函数名，headers.get 返回与 trim/toLower 处理逐字等价，DataBrowserView parseRowData 仍由原目标处理数据解析。" },
         "verification-review": { "status": "checked", "reason": "逐 hunk 复核暂存 13 个 frontend/src 文件，未包含 12 个既有 dirty 测试、strict-boolean-protocol.spec.ts、构建产物、计划文档或未跟踪材料；最终内容 typecheck exit 0、build exit 0（✓ built in 27.94s）、23 个干净相关 spec 同集合 10 failed files/36 failed tests/5 errors 与修改前后基线逐条一致（未写成 PASS），13 个核心相关文件 159/159 通过；独立 DeepSeek agent-1667 与独立 K3.1 Pro agent-1894 均 SPEC_PASS/QUALITY_PASS，终审 COMMIT_ALLOWED=yes；未执行全量 npm test、eslint、真实浏览器/E2E/服务/模型。" }
       }
+    },
+    {
+      "fingerprint": "sha256:72ef558b79eafac40dfcd0cccda4fe7df2f3f069bb76b1a441985b86fe1fbfef",
+      "status": "reviewed",
+      "reason": "本批为字素截断整改（三处直接问题）：当前暂存 8 个路径 = 4 个非测试纳管生产文件（RunStore.java、KbService.java、KbTools.java、frontend/src/utils/excel.ts）+ 4 个测试文件（按 v4 排除出指纹与 files）并同批追加本记录；不夹带 12 个既有前端 dirty 测试、strict-boolean-protocol.spec.ts、计划文档、backend/build、javac.*.args 或 node_modules。三项功能逻辑变化已由 PLAN/PLAN-REVIEW-2 及独立 DeepSeek agent-1667、K3.1 Pro agent-1896（含 Fix Round 1）批准：①RunStore.readToolResult 将仅代理对保护改为通用字素边界校验（from>originalChars 或 0<from<originalChars 且 precedingBoundary(text,from)!=from 抛 ConflictException(CODE_ILLEGAL_ARGUMENT)，文案改为 splits a grapheme cluster；from==0/originalChars 合法），页尾经 pageEnd 使用 (long)from+limit 溢出保护后 precedingBoundary 回退，回退后 end==from && from<originalChars 抛同码异常提示增加 maxChars，抽取 pageEnd 保持方法≤50行；②KbService.readPage 仅对 scopeStart+from 非字素边界时用 followingBoundary 向前对齐并夹回 scopeEnd（合法 nextOffset 不前进），字符预算与 rowAlignedEnd 后绝对下标 precedingBoundary 回退页尾，to==from && from<scopeLength 时 followingBoundary 返回一个完整字素软预算保证前进（终页不进入，section 不越界），同步 KbTools kb_read_doc 描述/maxChars 参数说明/Javadoc 并更新 ToolDefinitionConvergenceTest 基线哈希；③frontend safeSheetName 将 cleaned.slice(0,31) 改为 takeGraphemePrefix(cleaned,31).text || 'Sheet1'，保留 null 默认、非法字符替换、空结果与首字素超预算 Sheet1 fallback。逐 hunk 复核参数、JSON 字段、UTF-16 code unit 口径、工具名、业务状态、正常 ASCII、调用链与 XML 转义未改；功能逻辑变化清单见 IMPLEMENTATION.md。后端 3 个生产文件执行 IDEA Reformat Code 返回 ok 且暂存 diff 与已审 FIX-1-DIFF.patch 一致（sha256:c9393090a6b248e9dd12a3123ca2584db1362555067efa7e0a09f482f7ef3685），前端未使用 IDEA 格式化。最终内容验证：后端 test-compile BUILD SUCCESS、Checkstyle 0 violations、干净相关 39 tests/0 failures/0 errors(BUILD SUCCESS)；前端 typecheck exit 0、build exit 0（built in 27.46s）、相关 5 files/31 tests 全通过；较大 10 类保留 BASE 同命令对照：BASE 49/5/3、当前 63/5/3（新增 2 类 14/14 全绿），8 条失败/错误 ID、异常类型与 150 行明细逐字节一致，均为 BASE 既有失败未写成 PASS；独立 DeepSeek agent-1667 SPEC_PASS/QUALITY_PASS 与独立 K3.1 Pro agent-1896 SPEC_PASS/QUALITY_PASS/COMMIT_ALLOWED=yes。未执行后端全量 Surefire、前端全量 npm test、eslint、PMD、IDEA Inspect、真实服务/Redis/浏览器/Excel 应用/模型验证。",
+      "reviewedAt": "2026-12-17T11:51:41+08:00",
+      "reviewer": "agent-370 / DeepSeek/deepseek-flash（提交门禁执行者；独立 DeepSeek 审查 agent-1667、独立 K3.1 Pro 终审 agent-1896 均审批通过）",
+      "specChanges": [
+        {
+          "change": "RunStore.readToolResult 游标校验由仅拒绝紧邻代理对中间位置改为通用字素边界校验：from>originalChars 或 0<from<originalChars 且 GraphemeText.precedingBoundary(text,from)!=from 时抛 ConflictException(CODE_ILLEGAL_ARGUMENT)，文案由 splits a surrogate pair 更新为 splits a grapheme cluster；页尾经 pageEnd 在 (long)from+limit 溢出保护与 originalChars 夹取后用 GraphemeText.precedingBoundary 回退完整字素，删除单高代理 end-- 特判；回退后 end==from && from<originalChars 时抛同码异常并提示增加 maxChars。",
+          "reason": "原实现只避免 UTF-16 代理对切断，组合标记、ZWJ、肤色、国旗、keycap、tag 等字素簇仍会在游标或页尾被切开；改为通用字素回退后可能出现不前进空页，故对容纳不了下一字素的预算明确失败关闭。",
+          "impact": "影响 RunStore.readToolResult 的非法游标拒绝集合、异常文案与新预算失败分支；参数边界、身份/owner/truncated evidence、JSON 字段与 UTF-16 code unit 口径、from==0/originalChars、正常 ASCII 及连续 nextOffset 重组不变。"
+        },
+        {
+          "change": "KbService.readPage 对非字素边界的 scopeStart+from 用 followingBoundary 向前对齐并夹回 scopeEnd（合法 nextOffset 不额外前进）；字符预算与 rowAlignedEnd 之后以绝对下标 precedingBoundary 回退页尾；仅 to==from && from<scopeLength 时用 followingBoundary 返回一个完整字素并保证 nextOffset 前进，终页不进入，section 受 scopeStart/scopeEnd 约束；同步 KbTools kb_read_doc 工具说明、maxChars 参数说明与相邻 Javadoc 为字符预算/单字素软预算，并更新 ToolDefinitionConvergenceTest 基线哈希。",
+          "reason": "原 KB 分页可从未完整字素中间开始或在页尾拆字素，且 max_chars 说明未表达单字素软预算例外；按批准方案复用既有 GraphemeText 并明确工具契约。",
+          "impact": "影响 KB readDoc/readPage 对中间 offset 的对齐、页尾字节/行预算后的字素回退及单字素超预算返回一个完整字素的软预算语义，以及 kb_read_doc 描述/maxChars schema 文本；doc/section 查找、首屏 1200、maxChars 上限、maxRows、OK/ERROR/nextOffset=-1 结构、字段名、工具名与正常 ASCII/连续页行为不变。"
+        },
+        {
+          "change": "frontend safeSheetName 将 cleaned.slice(0,31) 替换为 takeGraphemePrefix(cleaned,31).text || 'Sheet1'，仅取完整字素前缀 .text，首字素超过 31 code unit 时返回空文本并回退 Sheet1。",
+          "reason": "原按 UTF-16 code unit 硬切会产生孤立代理项与半字素工作表名，需复用既有 Intl.Segmenter 能力保证用户可见输出安全。",
+          "impact": "影响超过 31 code unit 或含 emoji/组合字符的 Excel 工作表名截断结果；null/undefined 默认 Sheet1、非法字符 \\ / ? * [ ] : 替换、空结果 fallback、正常 ASCII、无省略标记、工作簿调用链与 XML 转义不变。"
+        }
+      ],
+      "files": [
+        { "path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java", "status": "checked", "reason": "逐 hunk 复核 readToolResultInContext 与新增 pageEnd helper：非法游标改为 precedingBoundary(text,from)!=from 判定并抛 ConflictException(CODE_ILLEGAL_ARGUMENT) 通用 grapheme cluster 文案；pageEnd 保留 (long)from+limit 溢出保护、precedingBoundary 回退与 end==from && from<originalChars 的 maxChars 失败分支；JSON 字段、身份/owner/truncated evidence 与 UTF-16 字段未改，方法保持 45 行；IDEA Reformat 返回 ok 无改动。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbService.java", "status": "checked", "reason": "逐 hunk 复核 readPage：scopeStart/scopeEnd 保持 section 边界，非字素边界绝对 from 经 followingBoundary 对齐并夹回 scopeEnd，字符预算与 rowAlignedEnd 后 precedingBoundary 回退，to==from && from<scopeLength 软预算 followingBoundary 保证前进且终页不进入；首屏 1200、maxChars、OK/ERROR 与 nextOffset=-1 语义未改；GraphemeText import 与 IDEA Reformat 已核对。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbTools.java", "status": "checked", "reason": "逐 hunk 复核仅更新 kb_read_doc @Tool description、maxChars @ToolParam 说明与 readPage 相邻 Javadoc，明确 max_chars 是字符预算、预算不足一个完整字素时返回一个完整字素并推进 next_offset；工具名、参数名、调用链与 notReady/kbSearch 等逻辑未改。" },
+        { "path": "frontend/src/utils/excel.ts", "status": "checked", "reason": "逐 hunk 复核仅新增 @/utils/graphemes 的 takeGraphemePrefix import 并将 safeSheetName 的 cleaned.slice(0,31) 改为 takeGraphemePrefix(cleaned,31).text || 'Sheet1'；默认值、非法字符替换、fallback、工作簿调用链与 XML 转义未改，前端未使用 IDEA 格式化。" }
+      ],
+      "domains": {
+        "dependency-reuse": { "status": "checked", "reason": "未新增或升级依赖；后端复用项目既有 common/GraphemeText（BreakIterator，UTF-16 边界），前端复用既有 utils/graphemes takeGraphemePrefix（Intl.Segmenter），未手写第二套字素算法或引入新库。" },
+        "java-api-style": { "status": "checked", "reason": "RunStore 提取单一职责 pageEnd 后 readToolResultInContext 保持 45 行≤50；KbService 提取局部 content 并保持参数与返回类型；KbTools 仅更新 @Tool/@ToolParam/Javadoc；JSON 字段与业务码不变，Checkstyle 0 violations，前端 typecheck exit 0。" },
+        "logging-exception-safety": { "status": "checked", "reason": "RunStore 两条字素失败分支继续抛既有 ConflictException(CODE_ILLEGAL_ARGUMENT) 且公共入口原样重抛，未新增 catch/日志或吞掉异常；KbService 软预算不制造错误/空页，既有错误日志与结果状态保持；KbTools 工具说明同步防止误读截断语义。" },
+        "toc-interaction": { "status": "not-affected", "reason": "本批无 ToC 文案、页面卡片、滚动、i18n 或用户交互流程改动；safeSheetName 仅影响生成 xlsx 的工作表名称文本，模板/组件交互与工作簿调用链未变。" },
+        "protocol-redis-concurrency": { "status": "checked", "reason": "未改 Redis 键/脚本/TTL/租约/并发；RunStore.readToolResult 保持 JSON 字段名、UTF-16 code unit 与身份/owner/truncated evidence 校验，仅改游标/页尾边界与异常文案；KbService 保持 readDoc 入参、nextOffset 语义、section 边界与工具名/参数名；KbTools 仅描述文本与 schema 描述同步。" },
+        "unicode-stream-parsing": { "status": "checked", "reason": "本批核心即加强用户可见输出的字素边界安全：RunStore/KbService 以 GraphemeText 处理组合字符、ZWJ、肤色、国旗、keycap、tag 与 CRLF，前端 safeSheetName 以 Intl.Segmenter 取完整字素前缀；未改 UTF-8 增量解码、SSE 帧切分或二次转码路径。" },
+        "verification-review": { "status": "checked", "reason": "逐文件逐 hunk 复核暂存 4 个生产文件与 4 个排除测试文件；3 个后端生产文件 IDEA Reformat Code 返回 ok 且与已审 FIX-1-DIFF.patch diff 哈希一致；RED 后端 14 tests/12 failures、前端 6 tests/4 failures；最终后端 test-compile BUILD SUCCESS、Checkstyle 0 violations、干净相关 39/39 通过；前端 typecheck/build 通过、相关 31/31 通过；较大 10 类 BASE 对照 49/5/3 与当前 63/5/3 的 8 条失败 ID/异常/150 行明细一致（BASE 既有失败未写 PASS）；独立 DeepSeek agent-1667 与 K3.1 Pro agent-1896（含 Fix Round 1）均 SPEC_PASS/QUALITY_PASS、COMMIT_ALLOWED=yes；未执行后端全量 Surefire、前端全量 npm test、eslint、PMD、IDEA Inspect、真实服务/Redis/浏览器/Excel 应用/模型验证。" }
+      }
     }
   ]
 }

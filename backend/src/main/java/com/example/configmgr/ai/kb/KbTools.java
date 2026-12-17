@@ -178,8 +178,9 @@ public class KbTools {
     // ---------------------------------------------------------------- kb_read_doc
 
     @Tool(name = AiToolNames.KB_READ_DOC, description = "读取知识文档原文（按 offset 连续翻页）。"
-            + "省略 section 时先回目录 + 前 1200 字；max_chars 默认 4000、上限 8000（单页同时受行数预算约束，"
-            + "实际页可能短于 max_chars，next_offset 才是唯一翻页依据）；"
+            + "省略 section 时先回目录 + 前 1200 字；max_chars 默认 4000、上限 8000，是字符预算而非严格正文长度上限"
+            + "（预算不足一个完整字素时返回一个完整字素，单页同时受行数预算约束，实际页可能短于 max_chars，"
+            + "next_offset 才是唯一翻页依据）；"
             + "返回 truncated/next_offset —— 还有下一页就用 next_offset 继续读，不要跳读或凭片段推测。"
             + "doc_id/section 不存在时返回候选，不会报错中断。"
             + "本工具只解释业务知识，不用于导出/筛选/下载/创建任务的动作前置或参数来源",
@@ -191,7 +192,7 @@ public class KbTools {
             @ToolParam(description = "文档 id（来自 kb_search 的 doc_id 或知识目录）") String docId,
             @ToolParam(description = "章节路径（来自 kb_search 的 section 或目录；省略 = 读整篇）", required = false) String section,
             @ToolParam(description = "字符偏移（省略 = 0；翻页时用上一页返回的 next_offset）", required = false) Integer offset,
-            @ToolParam(description = "本次最多读取的字符数（默认 4000，上限 8000）", required = false) Integer maxChars) {
+            @ToolParam(description = "字符预算（默认 4000，上限 8000；预算不足一个完整字素时返回一个完整字素，非严格正文长度上限）", required = false) Integer maxChars) {
         KbReadResult result = this.kbService.readDoc(docId, section, offset, maxChars);
         return switch (result.state()) {
             case NOT_READY -> throw notReady();
@@ -213,7 +214,8 @@ public class KbTools {
      *
      * <p>页大小 = 限流器预算 − 渲染开销（{@link #RENDER_ROWS_RESERVE}）；
      * 复核用与回填<b>同一个</b> {@link ToolResultLimiter} 判定 + {@link KbText} 的 8000 字闸：
-     * 任一超限就按观测超出量缩小页重读（页在行/字符边界上切，next_offset 仍连续），
+     * 任一超限就按观测超出量缩小页重读（页在行/字符边界上切并按完整字素回退；单字素超过字符预算时
+     * 返回该完整字素并推进 next_offset，next_offset 仍连续），
      * 绝不把"被截断的页"交给模型 —— 那样 {@code </knowledge>} 与 next_offset 会一起丢失，
      * 模型按 next_offset 翻页就会漏读被切掉的那段。
      */

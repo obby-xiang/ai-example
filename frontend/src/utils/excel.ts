@@ -21,6 +21,7 @@ import type GC from '@grapecity/spread-sheets'
 import { parseFieldOptions, type ConfigField } from '@/types/definition'
 import { loadSpreadCore, loadSpreadExcelIO, type SpreadSheets } from '@/utils/spreadjs'
 import { logCaughtError } from '@/utils/log-caught-error'
+import { takeGraphemePrefix } from '@/utils/graphemes'
 
 
 /** SpreadJS 工作表类型（默认导入的名称空间下的 Worksheet）。 */
@@ -48,7 +49,7 @@ export function headerText(field: ConfigField): string {
 /** 工作表名安全化（Excel 限制 31 字符且禁 `\ / ? * [ ] :`）。 */
 export function safeSheetName(name: string | null | undefined): string {
   const cleaned = String(name ?? 'Sheet1').replace(/[\\/?*[\]:]/g, '_')
-  return cleaned.slice(0, 31) || 'Sheet1'
+  return takeGraphemePrefix(cleaned, 31).text || 'Sheet1'
 }
 
 // ── 动态校验器 ────────────────────────────────────────────────────────────────

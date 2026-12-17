@@ -2,6 +2,7 @@ package com.example.configmgr.ai.kb;
 
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.tenant.RunIdentityScope;
+import com.example.configmgr.common.GraphemeText;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import lombok.Getter;
@@ -973,24 +974,33 @@ public class KbService {
     }
 
     private static KbReadResult readPage(KbDoc doc, KbSection target, int from, int limit, int maxRows) {
-        int scopeStart = target == null ? 0 : Math.min(target.bodyOffset(), doc.content().length());
-        int scopeEnd = target == null ? doc.content().length()
-                : Math.min(Math.max(target.endOffset(), scopeStart), doc.content().length());
+        String content = doc.content();
+        int scopeStart = target == null ? 0 : Math.min(target.bodyOffset(), content.length());
+        int scopeEnd = target == null ? content.length()
+                : Math.min(Math.max(target.endOffset(), scopeStart), content.length());
         int scopeLength = scopeEnd - scopeStart;
         if (from > scopeLength) {
             from = scopeLength;
+        }
+        int absoluteFrom = scopeStart + from;
+        if (GraphemeText.precedingBoundary(content, absoluteFrom) != absoluteFrom) {
+            from = Math.min(scopeEnd, GraphemeText.followingBoundary(content, absoluteFrom)) - scopeStart;
         }
         boolean firstScreen = target == null && from == 0;
         int effectiveLimit = firstScreen ? Math.min(limit, FIRST_SCREEN_CHARS) : limit;
         int to = Math.min(scopeLength, from + effectiveLimit);
         if (maxRows > 0) {
-            int cut = rowAlignedEnd(doc.content(), scopeStart + from, scopeStart + to, maxRows);
+            int cut = rowAlignedEnd(content, scopeStart + from, scopeStart + to, maxRows);
             to = Math.max(from, cut - scopeStart);
             if (to == from && from < scopeLength) {
                 to = Math.min(scopeLength, from + 1);
             }
         }
-        String text = StringUtils.substring(doc.content(), scopeStart + from, scopeStart + to);
+        to = Math.max(from, GraphemeText.precedingBoundary(content, scopeStart + to) - scopeStart);
+        if (to == from && from < scopeLength) {
+            to = Math.min(scopeLength, GraphemeText.followingBoundary(content, scopeStart + from) - scopeStart);
+        }
+        String text = StringUtils.substring(content, scopeStart + from, scopeStart + to);
         boolean truncated = to < scopeLength;
         int nextOffset = truncated ? to : -1;
         List<String> toc = firstScreen ? doc.sections().stream().map(s -> s.tocLine()).toList()
