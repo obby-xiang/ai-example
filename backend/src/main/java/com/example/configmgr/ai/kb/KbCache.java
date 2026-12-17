@@ -133,9 +133,9 @@ public class KbCache {
         long fencedGeneration = Math.max(0L, generation);
         Map<String, String> hash = new LinkedHashMap<>();
         hash.put(F_CONTENT, entry.content());
-        hash.put(F_ETAG, nullSafe(entry.etag()));
-        hash.put(F_SHA, nullSafe(entry.sha()));
-        hash.put(F_UPDATED, nullSafe(entry.updatedAt()));
+        hash.put(F_ETAG, StringUtils.defaultString(entry.etag()));
+        hash.put(F_SHA, StringUtils.defaultString(entry.sha()));
+        hash.put(F_UPDATED, StringUtils.defaultString(entry.updatedAt()));
         hash.put(F_GENERATION, String.valueOf(fencedGeneration));
         this.store.hashPutAllIfGenerationAtMost(docKey(docId), F_GENERATION, fencedGeneration, hash);
     }
@@ -255,8 +255,8 @@ public class KbCache {
     public boolean publishManifest(ManifestEntry entry, long generation, String leaseToken) {
         long fencedGeneration = Math.max(0L, generation);
         Map<String, String> hash = new LinkedHashMap<>();
-        hash.put(F_ETAG, nullSafe(entry.etag()));
-        hash.put(F_VERSION, nullSafe(entry.version()));
+        hash.put(F_ETAG, StringUtils.defaultString(entry.etag()));
+        hash.put(F_VERSION, StringUtils.defaultString(entry.version()));
         hash.put(F_JSON, entry.json());
         hash.put(F_GENERATION, String.valueOf(fencedGeneration));
         return this.store.hashPutAllIfLeaseAndGenerationAtMost(MANIFEST_KEY, LOCK_KEY, leaseToken,
@@ -317,7 +317,4 @@ public class KbCache {
         return this.store.ttl(key);
     }
 
-    private static String nullSafe(String value) {
-        return StringUtils.defaultString(value);
-    }
 }

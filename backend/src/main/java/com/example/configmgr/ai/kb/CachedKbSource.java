@@ -250,7 +250,7 @@ public class CachedKbSource implements KbSource, AutoCloseable {
     }
 
     private boolean isCachedManifestMatch(String previousEtag) {
-        if (isBlank(previousEtag)) {
+        if (StringUtils.isBlank(previousEtag)) {
             return false;
         }
         return this.cache.manifest()
@@ -367,7 +367,7 @@ public class CachedKbSource implements KbSource, AutoCloseable {
         } catch (Exception e) {
             throw new KbSourceException("Failed to serialize knowledge manifest", e);
         }
-        String etag = isBlank(sourceEtag) ? KbHashing.sha256Hex(json) : sourceEtag;
+        String etag = StringUtils.isBlank(sourceEtag) ? KbHashing.sha256Hex(json) : sourceEtag;
         String corpusVersion = "cv3:" + KbHashing.sha256Hex(json);
         lease.requireValid(budget);
         if (!this.cache.publishManifest(new KbCache.ManifestEntry(etag, corpusVersion, json), generation,
@@ -495,7 +495,7 @@ public class CachedKbSource implements KbSource, AutoCloseable {
 
     private KbSource.ManifestFetch fromCache(String emptyMessage) throws KbSourceException {
         KbCache.ManifestEntry entry = this.cache.manifest().orElse(null);
-        if (entry == null || isBlank(entry.version())) {
+        if (entry == null || StringUtils.isBlank(entry.version())) {
             throw new KbSourceException(emptyMessage);
         }
         KbManifest manifest;
@@ -514,11 +514,11 @@ public class CachedKbSource implements KbSource, AutoCloseable {
         if (StringUtils.isNotBlank(meta.sha()) && !Strings.CI.equals(meta.sha(), actualSha)) {
             throw new KbSourceException("KB content SHA-256 (BOM stripped, LF normalized) does not match manifest: " + meta.id());
         }
-        return isBlank(meta.sha()) ? meta.withSha(actualSha) : meta;
+        return StringUtils.isBlank(meta.sha()) ? meta.withSha(actualSha) : meta;
     }
 
     private static boolean isShaMatch(String cachedSha, String manifestSha) {
-        if (isBlank(manifestSha)) {
+        if (StringUtils.isBlank(manifestSha)) {
             return StringUtils.isNotBlank(cachedSha);
         }
         return Strings.CI.equals(cachedSha, manifestSha);
@@ -526,10 +526,6 @@ public class CachedKbSource implements KbSource, AutoCloseable {
 
     private boolean isHttp() {
         return !Strings.CI.equals("local", this.delegate.kind());
-    }
-
-    private static boolean isBlank(String value) {
-        return StringUtils.isBlank(value);
     }
 
     private Duration jitteredRefreshInterval() {
@@ -567,8 +563,8 @@ public class CachedKbSource implements KbSource, AutoCloseable {
     }
 
     public Optional<RawDoc> rawDoc(String docId) {
-        return this.cache.doc(docId).map(doc -> new RawDoc(doc.content(), nullSafe(doc.sha()),
-                nullSafe(doc.updatedAt())));
+        return this.cache.doc(docId).map(doc -> new RawDoc(doc.content(), StringUtils.defaultString(doc.sha()),
+                StringUtils.defaultString(doc.updatedAt())));
     }
 
     /**
@@ -583,10 +579,6 @@ public class CachedKbSource implements KbSource, AutoCloseable {
             Objects.requireNonNull(sha, "sha must not be null");
             Objects.requireNonNull(updatedAt, "updatedAt must not be null");
         }
-    }
-
-    private static String nullSafe(String value) {
-        return StringUtils.defaultString(value);
     }
 
     @Override

@@ -698,7 +698,7 @@ public class KbService {
                     document.add(new TextField(F_ALIASES, aliases, Field.Store.NO));
                     document.add(new TextField(F_ALIASES_EN, aliasesEn, Field.Store.NO));
                     document.add(new TextField(F_TAGS, tags, Field.Store.NO));
-                    document.add(new StringField(F_UPDATED, nullSafe(doc.meta().updatedAt()), Field.Store.YES));
+                    document.add(new StringField(F_UPDATED, StringUtils.defaultString(doc.meta().updatedAt()), Field.Store.YES));
                     // 正文入索引的文本带章节路径前缀（定稿要求），展示/摘要仍用不带前缀的 body
                     document.add(new TextField(F_BODY, chunk.indexText(), Field.Store.YES));
                     writer.addDocument(document);
@@ -796,7 +796,7 @@ public class KbService {
             String body = stored.get(F_BODY);
             KbSearchHit hit = new KbSearchHit(docId, stored.get(F_TITLE), section,
                     KbText.snippet(stripPathPrefix(body, section), terms, 160),
-                    nullSafe(stored.get(F_UPDATED)), KbSearchHit.LOW);
+                    StringUtils.defaultString(stored.get(F_UPDATED)), KbSearchHit.LOW);
             deduped.put(docId, new ScoredHit(hit, scoreDoc.score));
         }
         List<ScoredHit> ranked = new ArrayList<>(deduped.values());
@@ -1062,28 +1062,28 @@ public class KbService {
     public KbLookupResult lookup(String term) {
         String normalized = KbText.normalizeTerm(term);
         if (!isEnabled()) {
-            return KbLookupResult.disabled(nullSafe(term), normalized);
+            return KbLookupResult.disabled(StringUtils.defaultString(term), normalized);
         }
         if (normalized.isEmpty()) {
-            return KbLookupResult.error(nullSafe(term), normalized, "Term is required; provide a formal or colloquial term");
+            return KbLookupResult.error(StringUtils.defaultString(term), normalized, "Term is required; provide a formal or colloquial term");
         }
         Snapshot acquired = acquire();
         if (acquired == null) {
-            return KbLookupResult.notReady(nullSafe(term), normalized);
+            return KbLookupResult.notReady(StringUtils.defaultString(term), normalized);
         }
         try {
             KbTermEntry entry = acquired.terms.get(normalized);
             if (entry == null) {
                 List<String> suggestions = new ArrayList<>(acquired.terms.keySet());
                 suggestions.sort(Comparator.comparingDouble((String key) -> overlap(normalized, key)).reversed());
-                return KbLookupResult.miss(nullSafe(term), normalized,
+                return KbLookupResult.miss(StringUtils.defaultString(term), normalized,
                         suggestions.stream().limit(3).toList());
             }
-            return KbLookupResult.hit(nullSafe(term), normalized, entry.answer, entry.docId,
+            return KbLookupResult.hit(StringUtils.defaultString(term), normalized, entry.answer, entry.docId,
                     entry.title, entry.section, entry.updatedAt);
         } catch (Exception e) {
             log.error("KB term lookup failed", e);
-            return KbLookupResult.error(nullSafe(term), normalized, "Knowledge base term lookup failed; retry later");
+            return KbLookupResult.error(StringUtils.defaultString(term), normalized, "Knowledge base term lookup failed; retry later");
         } finally {
             acquired.release();
         }
@@ -1185,11 +1185,6 @@ public class KbService {
     private static boolean isSameSha(String left, String right) {
         return StringUtils.isNotBlank(left) && Objects.equals(left, right);
     }
-
-    private static String nullSafe(String value) {
-        return StringUtils.defaultString(value);
-    }
-
 
     private static void deleteRecursively(Path path) {
         if (path == null || !Files.exists(path)) {

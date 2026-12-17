@@ -77,7 +77,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * 会话活着，卡的后台数据就活着。
  * <p><b>hash tag（含租户与用户身份）</b>：run 级键的"一轮 13 键"<b>全部</b>带
  * {@code {<tenantId>:<userId>:run:<runId>}} tag（如 {@code ai:run:{1:101:run:<runId>}}），
- * 见 {@link #runTag(String)} —— 没有身份上下文时拼键直接失败，不存在无身份 run 键；
+ * 见 {@link com.example.configmgr.ai.tenant.RunKeyScope} —— 没有身份上下文时拼键直接失败，不存在无身份 run 键；
  * 既是 {@code FENCED_SET} / {@code IDEM_PUSH} 两条多键脚本的同槽前提，也让 {@link #deleteRun}
  * 的 13 键 {@code DEL} 回到"一条命令、原子生效"。{@code ai:cancel:} 与认领共用同一 tag，
  * 供取消检查与 claim 原子推进；{@code ai:beat:} 只进单键命令、不加 tag。下文的键形为可读性省去 tag。</p>
@@ -1212,48 +1212,9 @@ public class RunStore {
     }
 
     /**
-     * run 级键族的 <b>hash tag</b>：{@code {<tenantId>:<userId>:run:<runId>}}（含租户与用户身份）。
-     *
-     * <h2>为什么同一轮的键必须同槽</h2>
-     * 原生 Redis Cluster 下一条 {@code EVAL} 的 KEYS 必须落在同一槽，否则整条命令回
-     * {@code CROSSSLOT}。本仓有两条多键脚本压在"一轮的几个键"上：
-     * <ul>
-     * <li>{@link #FENCED_SET_SCRIPT}（快照 + fence）—— 跨槽就是<b>持租后每次写快照都抛</b>（500）；</li>
-     * <li>{@link #IDEM_PUSH_SCRIPT}（台账 + 幂等索引）—— 跨槽炸在<b>不可撤销的副作用已经发生之后</b>。</li>
-     * </ul>
-     * 两者共用<b>同一个</b> tag，才不会引入第二套键名；{@link #deleteRun} 的多键 {@code DEL} 也随同一
-     * tag 落回一个槽（同槽 ⇒ 一条命令原子生效）。
-     *
-     * <h2>同槽的第三个用处：取号</h2>
-     * run 租约的计数器（{@code ai:lease:epoch:{<tenantId>:<userId>:run:<runId>}}，见 {@link #runLeaseEpochKey(String)}）
-     * 也带这个 tag ⇒ {@code INCR} 与 {@code SET} 能回到同一条 Lua（号与占用必须同序，
-     * 否则迟到者会用比 fence 更小的号占住租约，让这一轮永久写不进去）。
-     *
-     * <h2>tag 形态（租户任务2：tag 同时含身份与 runId）</h2>
-     * {@code ai:run:{<tenantId>:<userId>:run:<runId>}} —— tag 放在前缀之后，前缀本身保持可 grep
-     * （{@link SessionKeyRegistry} 的登记锚点、运维面 {@code keys} 段都按前缀看）。
-     *
-     * <p><b>为什么 tag 里必须有身份</b>：runId 不是跨租户唯一性证明 —— 两个租户各自生成同形 runId
-     * 是合法且必然的。tag 只有 runId 时，后建的一方会读到别人的快照、{@link #deleteRun} 会删掉
-     * 别人那一轮的 13 键。身份进 tag 之后，同 id 不同身份落在两个键上，读写删天然分开。
-     *
-     * <p><b>无身份上下文</b>：拼键直接失败（不存在无身份 run 键）。
-     */
-    public static String runTag(String runId) {
-        return RunKeyScope.tag(runId);
-    }
-
-    /**
-     * 显式身份的 run tag（按记录恢复身份的路径用；不读线程上下文）。
-     */
-    public static String runTag(long tenantId, long userId, String runId) {
-        return RunKeyScope.tag(tenantId, userId, runId);
-    }
-
-    /**
      * run 级键名的<b>唯一拼接口</b>：{@code <prefix>{[<tenantId>:<userId>:]run:<runId>}}。
      *
-     * <p>所有"多键脚本/多键 DEL 会碰到"的 run 级键都从这里出（见 {@link #runTag(String)} 的清单）；
+     * <p>所有"多键脚本/多键 DEL 会碰到"的 run 级键都从这里出（见本类头注释的键结构清单）；
      * 只有单键命令使用的键才允许留在裸前缀上。
      */
     public static String runScopedKey(String prefix, String runId) {

@@ -1443,7 +1443,7 @@ public class AiController {
         SseEmitter emitter = new SseEmitter(NO_TRANSPORT_DEADLINE);
         SseChatEmitter out = this.runRegistry.of(runId);
         SseChatEmitter.ReplayResult replay = out.replayAndAttachWithStatus(emitter, lastSeq,
-                snapshot == null || isTerminal(snapshot.getStatus()));
+                snapshot == null || RunSnapshot.isTerminal(snapshot.getStatus()));
         if (log.isDebugEnabled()) {
             log.debug("reattach runId={} status={} lastSeq={} replayedFrames={} truncated={} gap={}..{}", runId,
                     snapshot == null ? "none" : snapshot.getStatus(), lastSeq, replay.staged(), replay.truncated(),
@@ -1838,14 +1838,6 @@ public class AiController {
     }
 
     /**
-     * 终态判定（T3-7 / A14）：委托 {@link RunSnapshot#isTerminal(String)} —— 全仓唯一判定函数
-     * （DONE / FAILED / CANCELLED，含 {@code REJECTED} 归一）。本方法保留为 controller 内的语义化别名。
-     */
-    private static boolean isTerminal(String status) {
-        return RunSnapshot.isTerminal(status);
-    }
-
-    /**
      * 批G · G6：占着会话门的这一轮是否已死（判据本体见 {@link RunLiveness}）。
      *
      * <p>
@@ -2060,7 +2052,7 @@ public class AiController {
      * 非取消终态只返回既有事实，不写新旗标，也不产生取消终帧；CANCELLED 仍走原幂等路径。
      */
     private Map<String, Object> cancelKnownRun(String runId, RunSnapshot snapshot) {
-        if (snapshot != null && isTerminal(snapshot.getStatus())
+        if (snapshot != null && RunSnapshot.isTerminal(snapshot.getStatus())
                 && !RunSnapshot.CANCELLED.equals(snapshot.getStatus())) {
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("runId", runId);
@@ -2091,7 +2083,7 @@ public class AiController {
             body.put("note", "取消以 Redis 标志为准；挂起中的轮已触发一次收敛派发（parkedResume）");
         } else {
             boolean handedOff = false;
-            if (snapshot != null && !isTerminal(snapshot.getStatus())) {
+            if (snapshot != null && !RunSnapshot.isTerminal(snapshot.getStatus())) {
                 // F3：运行中（或 park 关闭的挂起态）没有进程内触发点时，取消收尾必须交棒 ——
                 // 否则驱动进程一死，旗标就只是一个没人消费的事实（快照永远 RUNNING，销毁永久重试）。
                 // 交棒只做取消收尾（重取租约 + 校验取消事实 + 归档终帧幂等），绝不驱动模型。

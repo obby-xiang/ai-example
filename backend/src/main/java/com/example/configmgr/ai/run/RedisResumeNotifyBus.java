@@ -29,10 +29,6 @@ import java.util.function.Consumer;
 @Component
 public class RedisResumeNotifyBus implements ResumeNotifyBus {
 
-    public static String channel(TenantUser identity, String runId) {
-        return ResumeNotifyBus.channel(identity, runId);
-    }
-
     private final StringRedisTemplate redis;
 
     private final Executor dispatchExecutor;
@@ -53,7 +49,7 @@ public class RedisResumeNotifyBus implements ResumeNotifyBus {
             log.warn("resume notify publish skipped (closed or missing identity/runId)");
             return;
         }
-        String channel = channel(identity, runId);
+        String channel = ResumeNotifyBus.channel(identity, runId);
         try {
             this.redis.convertAndSend(channel, runId);
         } catch (Exception ex) {
@@ -68,7 +64,7 @@ public class RedisResumeNotifyBus implements ResumeNotifyBus {
             log.warn("resume notify subscribe skipped (closed or missing identity/runId/callback)");
             return null;
         }
-        String channel = channel(identity, runId);
+        String channel = ResumeNotifyBus.channel(identity, runId);
         MessageListener listener = listenerFor(runId, onNotify);
         RedisMessageListenerContainer target = container();
         if (target == null) {

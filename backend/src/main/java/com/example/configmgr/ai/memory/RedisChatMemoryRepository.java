@@ -315,7 +315,7 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
      * 逐字同 tag，{@code RENAME} 在 Cluster 下同槽。
      */
     private String key(String conversationId) {
-        return KEY_PREFIX + TenantKeyScope.currentSegment() + "{" + escapedId(conversationId) + "}";
+        return KEY_PREFIX + TenantKeyScope.currentSegment() + "{" + SessionKeyCodec.escapedId(conversationId) + "}";
     }
 
     /**
@@ -329,7 +329,7 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
     }
 
     public static String stagingKeyPrefix(String conversationId) {
-        return STAGING_PREFIX + TenantKeyScope.currentSegment() + "{" + escapedId(conversationId) + "}:";
+        return STAGING_PREFIX + TenantKeyScope.currentSegment() + "{" + SessionKeyCodec.escapedId(conversationId) + "}:";
     }
 
     public static String stagingIndexKey(String conversationId) {
@@ -344,7 +344,7 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
     }
 
     private static String stagingIndexKey(String conversationId, String segment) {
-        return STAGING_INDEX_PREFIX + segment + "{" + escapedId(conversationId) + "}";
+        return STAGING_INDEX_PREFIX + segment + "{" + SessionKeyCodec.escapedId(conversationId) + "}";
     }
 
     public List<String> stagingKeys(String conversationId) {
@@ -386,20 +386,6 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
             }
         }
         return List.copyOf(out);
-    }
-
-    private static String requireId(String conversationId) {
-        return SessionKeyCodec.requireId(conversationId);
-    }
-
-    /**
-     * 无碰撞转义（B2 起共用 {@link SessionKeyCodec}，与 transcript 键同一份实现）。
-     *
-     * <p>不在这里保留第二份字符串替换：两套转义一旦漂移，同一会话的记忆键与 transcript 键会落到
-     * 不同 slot（Cluster 下同会话多键的 RENAME/共槽前提直接失效）。
-     */
-    private static String escapedId(String conversationId) {
-        return SessionKeyCodec.escapedId(conversationId);
     }
 
     /**
@@ -453,7 +439,7 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
     }
 
     /**
-     * {@link #escapedId(String)} 的逆操作（顺序相反：先还原花括号，最后还原 {@code %}）。
+     * {@link SessionKeyCodec#escapedId(String)} 的逆操作（顺序相反：先还原花括号，最后还原 {@code %}）。
      */
     private static String unescapeId(String escaped) {
         return StringUtils.replaceEach(escaped,
@@ -627,7 +613,7 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
     private MergeAttempt prepareMerge(String conversationId, String finalKey, MemoryTurn turn, List<Message> incoming,
                                       boolean replaceRunBlock, int maxMessages,
                                       Optional<RunMemoryMerge.PinnedRunIds> pinnedRunIds) {
-        List<String> currentRaw = rawWindow(finalKey);
+        List<String> currentRaw = readRawWindowBounded(finalKey);
         List<Message> current = currentRaw.isEmpty() ? List.of() : this.codec.deserializeAll(currentRaw);
         List<Message> merged = RunMemoryMerge.merge(current, incoming, turn, replaceRunBlock, maxMessages, pinnedRunIds);
         List<String> payload = this.codec.serializeAll(merged);
@@ -710,7 +696,7 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
         String finalKey = key(conversationId);
         long version = counterValue(readCounter(versionKey(finalKey)));
         long generation = counterValue(readCounter(generationKey(finalKey)));
-        List<String> raw = rawWindow(finalKey);
+        List<String> raw = readRawWindowBounded(finalKey);
         return new MemoryWindowSnapshot(version, generation,
                 raw.isEmpty() ? List.of() : this.codec.deserializeAll(raw));
     }
@@ -873,13 +859,6 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
         List<ToolResponseMessage.ToolResponse> rightResponses = right instanceof ToolResponseMessage toolResponse
                 ? toolResponse.getResponses() : List.of();
         return leftResponses.equals(rightResponses);
-    }
-
-    /**
-     * 当前窗口原文（与 {@link #findByConversationId} 同口径的有界完整读取）。
-     */
-    private List<String> rawWindow(String finalKey) {
-        return readRawWindowBounded(finalKey);
     }
 
     private List<String> readRawWindowBounded(String finalKey) {

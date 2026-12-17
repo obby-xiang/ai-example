@@ -418,8 +418,8 @@ public class AiTools {
             throw new IllegalStateException("No run ledger is configured; tool results cannot be read");
         }
         Map<String, Object> context = toolContext == null ? null : toolContext.getContext();
-        String runId = context == null ? null : stringOf(context.get("runId"));
-        String sessionId = context == null ? null : stringOf(context.get("sessionId"));
+        String runId = context == null ? null : Objects.toString(context.get("runId"), null);
+        String sessionId = context == null ? null : Objects.toString(context.get("sessionId"), null);
         return this.runStore.readToolResult(runId, sessionId, toolCallId, offset, maxChars);
     }
 
@@ -476,7 +476,7 @@ public class AiTools {
         String effectiveTitle = TaskService.effectiveCreateTitle(taskType, title);
         boolean shouldOpenWizard = BooleanUtils.isNotFalse(openWizard);
         Map<String, Object> context = toolContext == null ? null : toolContext.getContext();
-        String runId = context == null ? null : stringOf(context.get("runId"));
+        String runId = context == null ? null : Objects.toString(context.get("runId"), null);
         ToolExecutionEnvelope envelope = ToolExecutionEnvelope.fromToolContext(context);
         Long currentTaskId = envelope == null ? null : JsonValues.longValueExact(envelope.context().get("taskId"));
         try {
@@ -534,10 +534,6 @@ public class AiTools {
         }
         return task.getItems().stream().map(item -> item.getDefCode())
                 .collect(Collectors.joining("、", "当前任务条目：", "。"));
-    }
-
-    private static String stringOf(Object value) {
-        return Objects.toString(value, null);
     }
 
     // ==================== 前端指令（副作用在浏览器，后端桩体永不执行） ====================

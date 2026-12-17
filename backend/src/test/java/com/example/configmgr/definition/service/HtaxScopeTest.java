@@ -1,6 +1,5 @@
 package com.example.configmgr.definition.service;
 
-import com.example.configmgr.ai.gate.ToolPreflightService;
 import com.example.configmgr.data.entity.ConfigStagingRow;
 import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.entity.ConfigField;
@@ -42,7 +41,7 @@ class HtaxScopeTest {
                 Map.of("code", "A", "territoryCode", "CN"));
         assertThat(country.getScopeType()).isEqualTo("COUNTRY");
         assertThat(country.getScopeKey()).isEqualTo("CN");
-        String countryScope = ReflectionTestUtils.invokeMethod(ToolPreflightService.class, "scopeTypeOf", definition);
+        String countryScope = ConfigScope.scopeType(definition);
         assertThat(countryScope).isEqualTo("COUNTRY");
 
         definition.setLevel(ConfigDefinition.ConfigLevel.valueOf("TAX_UNIT"));
@@ -51,7 +50,7 @@ class HtaxScopeTest {
                 Map.of("code", "B", "taxUnitCode", "TU-001"));
         assertThat(taxUnit.getScopeType()).isEqualTo("TAX_UNIT");
         assertThat(taxUnit.getScopeKey()).isEqualTo("TU-001");
-        String taxUnitScope = ReflectionTestUtils.invokeMethod(ToolPreflightService.class, "scopeTypeOf", definition);
+        String taxUnitScope = ConfigScope.scopeType(definition);
         assertThat(taxUnitScope).isEqualTo("TAX_UNIT");
     }
 

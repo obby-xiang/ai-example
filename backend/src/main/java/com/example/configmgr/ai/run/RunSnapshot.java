@@ -69,7 +69,7 @@ public class RunSnapshot {
      *
      * <h2>为什么必须唯一函数</h2>
      * 若把 {@code DONE|FAILED|CANCELLED} 这一组字面量散落在多处
-     * （{@code AiController#isTerminal}、{@code RunStore#save} 的 session→current 索引分支、
+     * （{@code RunStore#save} 的 session→current 索引分支、
      * {@code ResumeService} 的早退比较），
      * 任何一处漏改都会造成"一边认为终态、一边还在续跑"的分叉（例如终态轮被重新发现并驱动）。
      *

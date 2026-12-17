@@ -1330,7 +1330,7 @@ public class SpToolCallingManager implements ToolCallingManager {
     }
 
     private void addFrontendRejectedResponse(ToolBatchState state, PendingToolCall pending) {
-        String text = frameText(pending.getResultText());
+        String text = StringUtils.defaultString(pending.getResultText());
         if (pending.isTranscriptSegmentRequired()) {
             emitToolStartOnce(state.runId, state.toolStarted, pending);
             state.out.frontendToolResult(pending, text);
@@ -1341,7 +1341,7 @@ public class SpToolCallingManager implements ToolCallingManager {
     }
 
     private void addPreflightBlockedResponse(ToolBatchState state, PendingToolCall pending) {
-        String text = frameText(pending.getResultText());
+        String text = StringUtils.defaultString(pending.getResultText());
         if (isInternalCreateTaskReferenceRejection(state, pending)) {
             state.responses.add(new ToolResponseMessage.ToolResponse(pending.getToolCallId(), pending.getName(),
                     modelData(pending, text, state.modelBudget)));
@@ -1595,7 +1595,7 @@ public class SpToolCallingManager implements ToolCallingManager {
                                                                  PendingToolCall upstream) {
         if (pending.isExecuted() || !PendingToolCall.PENDING.equals(pending.getStatus())
                 && !PendingToolCall.APPROVED.equals(pending.getStatus())) {
-            String existing = frameText(pending.getResultText());
+            String existing = StringUtils.defaultString(pending.getResultText());
             return new ToolResponseMessage.ToolResponse(pending.getToolCallId(), pending.getName(),
                     modelData(pending, existing));
         }
@@ -3306,7 +3306,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         pending.setExecuted(true);
         pending.setExecutedBy(claimedBy);
         pending.setResultText(text);
-        this.registry.of(runId).toolResult(pending, true, frameText(text));
+        this.registry.of(runId).toolResult(pending, true, StringUtils.defaultString(text));
         return text;
     }
 
@@ -3692,9 +3692,9 @@ public class SpToolCallingManager implements ToolCallingManager {
                                    ToolExecution execution, boolean settleObservation) {
         ResultView resultView = resultViewOf(fresh, execution.text(), execution.ok());
         if (resultView == null) {
-            this.registry.of(runId).toolResult(fresh, false, frameText(execution.text()));
+            this.registry.of(runId).toolResult(fresh, false, StringUtils.defaultString(execution.text()));
         } else {
-            this.registry.of(runId).toolResult(fresh, false, frameText(execution.text()), resultView);
+            this.registry.of(runId).toolResult(fresh, false, StringUtils.defaultString(execution.text()), resultView);
         }
         if (settleObservation) {
             ToolCallEndTrace.emitForSettledEntry(this.settlementObservations, runId, sessionIdOf(runId), fresh,
@@ -3909,7 +3909,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         fresh.setResolvedAtMs(System.currentTimeMillis());
         fresh.setStatus(PendingToolCall.TIMEOUT);
         this.store.completeExecution(runId, fresh, claimedEpoch, claimedBy);
-        this.registry.of(runId).toolResult(fresh, false, frameText(text));
+        this.registry.of(runId).toolResult(fresh, false, StringUtils.defaultString(text));
         if (settleObservation) {
             ToolCallEndTrace.emitForSettledEntry(this.settlementObservations, runId, sessionIdOf(runId), fresh, text);
         }
@@ -3933,7 +3933,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         fresh.setResolvedAtMs(System.currentTimeMillis());
         fresh.setStatus(PendingToolCall.TIMEOUT);
         this.store.completeExecution(runId, fresh, claimedEpoch, claimedBy);
-        this.registry.of(runId).toolResult(fresh, false, frameText(text));
+        this.registry.of(runId).toolResult(fresh, false, StringUtils.defaultString(text));
         if (settleObservation) {
             ToolCallEndTrace.emitForSettledEntry(this.settlementObservations, runId, sessionIdOf(runId), fresh, text);
         }
@@ -4031,7 +4031,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         pending.setResultText(reusedText);
         this.store.putPending(runId, pending);
         // 重放不重新执行：帧的结局由条目持久化的 outcome 决定，调用方不再传布尔结局。
-        this.registry.of(runId).toolResult(pending, true, frameText(reusedText));
+        this.registry.of(runId).toolResult(pending, true, StringUtils.defaultString(reusedText));
         log.info("tool call hit the ledger; replaying the recorded result (no lock, no claim, no execution) runId={} tool={} toolCallId={} outcome={}",
                 runId, pending.getName(), pending.getToolCallId(), replayed.wire());
         return reusedText;
@@ -4064,7 +4064,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         if (writePending) {
             this.store.putPending(runId, pending);
         }
-        this.registry.of(runId).toolResult(pending, false, frameText(text));
+        this.registry.of(runId).toolResult(pending, false, StringUtils.defaultString(text));
         log.warn("tool call blocked (not executed, no claim, no ledger row) runId={} tool={} toolCallId={} code={}", runId,
                 pending.getName(), pending.getToolCallId(), code);
         return text;
@@ -5208,18 +5208,6 @@ public class SpToolCallingManager implements ToolCallingManager {
         log.warn("preflight report changed between confirm card and execution (not executed; reconfirmation required) runId={} tool={} toolCallId={} cardHash={} currentHash={}",
                 runId, pending.getName(), pending.getToolCallId(), storedHash, fresh.reportHash());
         return settleBlocked(runId, pending, ErrorCodes.PRECHECK_STALE, PRECHECK_STALE_TEXT);
-    }
-
-    /**
-     * 帧里的结果文本（T2 后<b>不再截断</b>）。
-     *
-     * <p>
-     * S4.2 时期这里是 800 字符截断 —— 与 T2 的"两条通道分离"口径相反（截断属于<b>模型侧</b>的
-     * 上下文成本控制，前端与台账要的是完整结果）。因此本方法现在只做 null 归一；
-     * 模型侧的上限统一由 {@link ToolResultLimiter} 在回填 {@code role:tool} 时施加。
-     */
-    private String frameText(String text) {
-        return StringUtils.defaultString(text);
     }
 
     /**

@@ -4979,7 +4979,7 @@ public class ResilientChatService {
                 withStates.add(message);
             }
         }
-        List<Message> windowed = trimKeepingToolPairs(withStates,
+        List<Message> windowed = RunMemoryMerge.trimKeepingToolPairs(withStates,
                 this.properties.getMemory().getMaxMessages(), protectedActiveRunIds(runId, sessionId));
         persistMemory(runId, sessionId, windowed, "memory convergence", turnStartedAtMs);
     }
@@ -5164,7 +5164,7 @@ public class ResilientChatService {
             return Map.of();
         }
         String status = pending.getStatus();
-        if (isTerminalEntryStatus(status)) {
+        if (TranscriptEntries.isSettledStatus(status)) {
             return toolCallState(pending, status);
         }
         // T2 升格判据（唯一实现在 TranscriptEntries）：KIND_CONFIRM 的 DANGER 工具执行后条目态永久停留
@@ -5205,13 +5205,6 @@ public class ResilientChatService {
     }
 
     /**
-     * 条目级终态（非 PENDING / APPROVED 的状态码）判定；清单单一事实源在 {@link TranscriptEntries}。
-     */
-    private static boolean isTerminalEntryStatus(String status) {
-        return TranscriptEntries.isSettledStatus(status);
-    }
-
-    /**
      * 轮次终态 → 段级载荷码的最小面映射（决策卡 §1-2 未定义快照→段态表，本卡按最小面写死）：
      * CANCELLED → cancelled、DONE → succeeded；FAILED / REJECTED 别名不参与段态推导（返回 null）。
      */
@@ -5248,11 +5241,7 @@ public class ResilientChatService {
      * 即"tool 配对整体保留"。
      */
     private List<Message> trimKeepingToolPairs(List<Message> messages, int maxMessages) {
-        return trimKeepingToolPairs(messages, maxMessages, Set.of());
-    }
-
-    private List<Message> trimKeepingToolPairs(List<Message> messages, int maxMessages, Set<String> activeRunIds) {
-        return RunMemoryMerge.trimKeepingToolPairs(messages, maxMessages, activeRunIds);
+        return RunMemoryMerge.trimKeepingToolPairs(messages, maxMessages, Set.of());
     }
 
     // ── 流式消费 ────────────────────────────────────────────────────────────

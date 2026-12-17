@@ -233,9 +233,10 @@ public final class TranscriptEntries {
             return null;
         }
         Map<String, Object> metadata = assistant.getMetadata();
-        boolean hasVisibleContent = hasText(assistant.getText()) || hasText(stringOf(metadata, REASONING_KEY));
-        boolean hasFailureFacts = hasText(stringOf(metadata, ERROR_CODE_KEY))
-                || hasText(stringOf(metadata, ERROR_MESSAGE_KEY));
+        boolean hasVisibleContent = StringUtils.isNotBlank(assistant.getText())
+                || StringUtils.isNotBlank(stringOf(metadata, REASONING_KEY));
+        boolean hasFailureFacts = StringUtils.isNotBlank(stringOf(metadata, ERROR_CODE_KEY))
+                || StringUtils.isNotBlank(stringOf(metadata, ERROR_MESSAGE_KEY));
         if (!hasOwnToolCall && !hasVisibleContent
                 && !(includeLastAssistant && index == lastAssistant && hasFailureFacts)) {
             return null;
@@ -273,7 +274,7 @@ public final class TranscriptEntries {
             }
             out.add(new TranscriptEntry(toolEntryId(runId, response.id()), "tool", runId, turnStartedAtMs, atMs,
                     null, null, null, null, null, null, response.id(),
-                    hasText(pending.getName()) ? pending.getName() : response.name(), pending.getKind(), status, result,
+                    StringUtils.isNotBlank(pending.getName()) ? pending.getName() : response.name(), pending.getKind(), status, result,
                     facts.code(), facts.truncated(), facts.strategy(), facts.originalChars(), facts.returnedChars(),
                     null, null, pending.effectiveOutcome().wire(), null, null, null));
         }
@@ -703,7 +704,7 @@ public final class TranscriptEntries {
     }
 
     private static String resultOf(PendingToolCall pending, String fallback) {
-        if (pending != null && hasText(pending.getResultText())
+        if (pending != null && StringUtils.isNotBlank(pending.getResultText())
                 && !ToolResultClearing.isAlreadyCleared(pending.getResultText())) {
             return pending.getResultText();
         }
@@ -723,7 +724,7 @@ public final class TranscriptEntries {
      * 旧数据/非信封结果解析失败一律按"无元数据"处理，不影响原文。
      */
     private static EnvelopeFacts factsOf(PendingToolCall pending, String responseData) {
-        String code = pending != null && hasText(pending.getCode()) ? pending.getCode() : null;
+        String code = pending != null && StringUtils.isNotBlank(pending.getCode()) ? pending.getCode() : null;
         if (StringUtils.isBlank(responseData)) {
             return new EnvelopeFacts(code, null, null, null, null);
         }
@@ -732,7 +733,7 @@ public final class TranscriptEntries {
             if (envelope == null) {
                 return new EnvelopeFacts(code, null, null, null, null);
             }
-            String envelopeCode = hasText(envelope.code()) ? envelope.code() : code;
+            String envelopeCode = StringUtils.isNotBlank(envelope.code()) ? envelope.code() : code;
             if (!envelope.truncated()) {
                 return new EnvelopeFacts(envelopeCode, null, null, null, null);
             }
@@ -747,10 +748,6 @@ public final class TranscriptEntries {
 
     private record EnvelopeFacts(String code, Boolean truncated, String strategy, Integer originalChars,
                                  Integer returnedChars) {
-    }
-
-    private static boolean hasText(String value) {
-        return StringUtils.isNotBlank(value);
     }
 
     private static String stringOf(Map<String, Object> metadata, String key) {

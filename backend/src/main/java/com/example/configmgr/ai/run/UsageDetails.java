@@ -115,7 +115,7 @@ public final class UsageDetails {
             return snake != null ? snake : map.get(snakeToCamel(name));
         }
         // record 访问器与 getter 同名（cachedTokens() / getCachedTokens()）
-        for (String methodName : new String[]{name, "get" + capitalize(name)}) {
+        for (String methodName : new String[]{name, "get" + StringUtils.capitalize(name)}) {
             try {
                 Method method = source.getClass().getMethod(methodName);
                 return method.invoke(source);
@@ -143,10 +143,6 @@ public final class UsageDetails {
             }
         }
         return null;
-    }
-
-    private static String capitalize(String name) {
-        return StringUtils.capitalize(name);
     }
 
     private static String camelToSnake(String name) {

@@ -78,13 +78,13 @@ public class ToolUnknownReconciler {
         // ① 台账：唯一能给出确定结局的一跳（空表 = 没查到，不是"命中一条空记录"）
         Map<String, Object> ledger = this.store.idemFor(runId, toolCallId);
         if (MapUtils.isNotEmpty(ledger)) {
-            String executedBy = textOf(ledger.get("executedBy"));
-            ToolOutcome outcome = ToolOutcome.fromWire(textOf(ledger.get("outcome")));
-            String resultText = textOf(ledger.get("resultText"));
+            String executedBy = ObjectUtils.toString(ledger.get("executedBy"), (String) null);
+            ToolOutcome outcome = ToolOutcome.fromWire(ObjectUtils.toString(ledger.get("outcome"), (String) null));
+            String resultText = ObjectUtils.toString(ledger.get("resultText"), (String) null);
             if (outcome != null && outcome != ToolOutcome.UNKNOWN) {
                 log.info("UNKNOWN reconciliation hit the ledger runId={} toolCallId={} outcome={}", runId, toolCallId,
                         outcome.wire());
-                return new Reconciliation(true, outcome, textOf(ledger.get("code")),
+                return new Reconciliation(true, outcome, ObjectUtils.toString(ledger.get("code"), (String) null),
                         StringUtils.defaultString(resultText), executedBy);
             }
             // 台账命中但结局本身就是 unknown：保持 UNKNOWN（不能把"没判定出来"写成成功）
@@ -121,10 +121,6 @@ public class ToolUnknownReconciler {
 
     private static Reconciliation unknown(String text) {
         return new Reconciliation(false, ToolOutcome.UNKNOWN, null, text, null);
-    }
-
-    private static String textOf(Object value) {
-        return ObjectUtils.toString(value, (String) null);
     }
 
     /**

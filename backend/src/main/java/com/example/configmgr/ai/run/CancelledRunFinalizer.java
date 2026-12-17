@@ -223,7 +223,7 @@ public class CancelledRunFinalizer {
         }
         // 身份只取调用线程的显式 tenant/user 作用域（没有就拒绝交棒），再拼本地键 —— 键必须与
         // 执行体、重试、终态清理用的那把完全一致。
-        TenantUser identity = currentIdentity();
+        TenantUser identity = RequestContextUtils.currentOrNull();
         if (identity == null) {
             log.warn("cancel finalize handoff refused runId={}: no explicit tenant/user identity in handoff scope",
                     runId);
@@ -242,16 +242,6 @@ public class CancelledRunFinalizer {
         }
         submit(runId, key, cause, identity);
         return true;
-    }
-
-    /**
-     * 交棒时刻的<b>显式身份</b>：只读调用线程当前的 tenant/user 作用域，随任务携带到执行/重试线程。
-     *
-     * <p>当前线程没有显式身份 ⇒ {@code null}：本轮拒绝交棒（进入下一拍/下一次入口重试）。
-     * 任意 long 身份 id（含 0、负数）均有效。
-     */
-    private TenantUser currentIdentity() {
-        return RequestContextUtils.currentOrNull();
     }
 
     private void submit(String runId, String key, String cause, TenantUser identity) {

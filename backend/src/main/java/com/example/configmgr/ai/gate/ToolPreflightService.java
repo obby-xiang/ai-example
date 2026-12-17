@@ -1641,7 +1641,7 @@ public class ToolPreflightService {
             String defCode = item.getDefCode();
             ConfigDefinition definition = this.definitionService.findByCode(defCode);
             List<ConfigStagingRow> staged = this.stagingRowRepository.findByTaskIdAndDefCode(taskId, defCode);
-            deletedRows += countReplaceDeletions(defCode, scopeTypeOf(definition), staged, protectedDigest);
+            deletedRows += countReplaceDeletions(defCode, ConfigScope.scopeType(definition), staged, protectedDigest);
         }
         return new ReplaceDeletionImpact(deletedRows, toHex(protectedDigest.digest()));
     }
@@ -1720,10 +1720,6 @@ public class ToolPreflightService {
             hex.append(String.format(Locale.ROOT, "%02x", value));
         }
         return hex.toString();
-    }
-
-    private static String scopeTypeOf(ConfigDefinition definition) {
-        return ConfigScope.scopeType(definition);
     }
 
     private Impact uploadImpact(Long taskId, int defs, boolean english) {

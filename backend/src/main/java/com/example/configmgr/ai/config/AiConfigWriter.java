@@ -282,7 +282,7 @@ public class AiConfigWriter {
         String displayName = requireText(command.displayName(), "displayName", 128);
         String completionsPath = requirePath(command.completionsPath(), "/chat/completions", "completionsPath");
         String modelsPath = requirePath(command.modelsPath(), "/models", "modelsPath");
-        String apiKey = trimToNull(command.apiKey());
+        String apiKey = StringUtils.trimToNull(command.apiKey());
         KeyMaterial key = apiKey == null ? KeyMaterial.none() : sealKey(apiKey, code);
 
         AiProvider created = executeInTransaction(() -> {
@@ -329,7 +329,7 @@ public class AiConfigWriter {
             throw new AiConfigException(CODE_CODE_IMMUTABLE,
                     "Provider code is immutable because it is part of the key ciphertext AAD; changing it would make the existing ciphertext undecryptable");
         }
-        String requestedBaseUrl = trimToNull(command.baseUrl());
+        String requestedBaseUrl = StringUtils.trimToNull(command.baseUrl());
         String baseUrl = requestedBaseUrl == null || requestedBaseUrl.equals(existing.getBaseUrl())
                 ? existing.getBaseUrl() : checkBaseUrl(requestedBaseUrl);
         String displayName = StringUtils.isNotBlank(command.displayName())
@@ -354,8 +354,8 @@ public class AiConfigWriter {
         if (BooleanUtils.isTrue(command.clearKey())) {
             return KeyMaterial.cleared();
         }
-        if (trimToNull(command.apiKey()) != null) {
-            KeyMaterial sealed = sealKey(trimToNull(command.apiKey()), existing.getCode());
+        if (StringUtils.trimToNull(command.apiKey()) != null) {
+            KeyMaterial sealed = sealKey(StringUtils.trimToNull(command.apiKey()), existing.getCode());
             return new KeyMaterial(sealed.cipher(), sealed.last4(), sealed.fingerprint(), sealed.keyRef(), "updated");
         }
         return null;
@@ -572,7 +572,7 @@ public class AiConfigWriter {
             throw invalidParam("max_tokens must be in [" + MIN_TOKENS + "," + MAX_TOKENS + "] (current = "
                     + command.maxTokens() + ")");
         }
-        String modelId = trimToNull(command.modelId());
+        String modelId = StringUtils.trimToNull(command.modelId());
         executeInTransaction(() -> {
             Long boundProviderId = resolveDefaultProvider(command.providerId(), modelId);
             if (modelId != null) {
@@ -815,10 +815,6 @@ public class AiConfigWriter {
 
     private static boolean isInRange(double value, double min, double max) {
         return Double.isFinite(value) && value >= min && value <= max;
-    }
-
-    private static String trimToNull(String value) {
-        return StringUtils.trimToNull(value);
     }
 
     private static AiConfigException invalidParam(String message) {

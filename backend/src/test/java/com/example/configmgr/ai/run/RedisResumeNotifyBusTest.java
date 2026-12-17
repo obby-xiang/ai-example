@@ -25,7 +25,7 @@ class RedisResumeNotifyBusTest {
 
     @Test
     void channelUsesDedicatedIdentityScopedPrefixAndNotWakeChannel() {
-        assertThat(RedisResumeNotifyBus.channel(IDENTITY, "run-1"))
+        assertThat(ResumeNotifyBus.channel(IDENTITY, "run-1"))
             .isEqualTo("ai:resume-notify:1:101:run-1")
             .doesNotStartWith("ai:wake:");
     }

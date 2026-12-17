@@ -116,8 +116,8 @@ public record ToolExecutionEnvelope(@JsonProperty("runId") String runId,
     }
 
     private static ToolExecutionEnvelope fromMap(Map<?, ?> map) {
-        String runId = text(map.get("runId"));
-        String createdBy = text(map.get("createdBy"));
+        String runId = ObjectUtils.toString(map.get("runId"), (String) null);
+        String createdBy = ObjectUtils.toString(map.get("createdBy"), (String) null);
         if (StringUtils.isBlank(runId) || StringUtils.isBlank(createdBy)) {
             return null;
         }
@@ -126,11 +126,11 @@ public record ToolExecutionEnvelope(@JsonProperty("runId") String runId,
             // 必需字段缺失/类型不符 ⇒ 坏信封（不冒充 present=false 去继承当前扩展）。
             return null;
         }
-        String sessionId = text(map.get("sessionId"));
+        String sessionId = ObjectUtils.toString(map.get("sessionId"), (String) null);
         long tenantId = longOrZero(map.get("tenantId"));
         long userId = longOrZero(map.get("userId"));
         Long providerId = longOrNull(map.get("providerId"));
-        String modelId = text(map.get("modelId"));
+        String modelId = ObjectUtils.toString(map.get("modelId"), (String) null);
         Map<String, Object> context = copyOf(asMap(map.get("context")));
         RunSnapshot.FrozenParams frozen = frozenOf(map.get("frozen"));
         int round = intOrZero(map.get("round"));
@@ -250,10 +250,6 @@ public record ToolExecutionEnvelope(@JsonProperty("runId") String runId,
     private static Map<String, Object> copyOf(Map<String, Object> source) {
         return source == null || source.isEmpty() ? Map.of()
                 : Collections.unmodifiableMap(new LinkedHashMap<>(source));
-    }
-
-    private static String text(Object raw) {
-        return ObjectUtils.toString(raw, (String) null);
     }
 
     private static Long longOrNull(Object raw) {
