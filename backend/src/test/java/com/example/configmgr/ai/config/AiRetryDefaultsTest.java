@@ -5,9 +5,13 @@ import org.springframework.ai.retry.NonTransientAiException;
 import org.springframework.ai.retry.TransientAiException;
 import org.springframework.retry.RetryCallback;
 import org.springframework.retry.support.RetryTemplate;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.web.client.ResourceAccessException;
+import org.springframework.web.reactive.function.client.WebClientRequestException;
 
 import java.io.IOException;
+import java.net.URI;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -64,6 +68,23 @@ class AiRetryDefaultsTest {
 		})).isInstanceOf(ResourceAccessException.class);
 
 		assertThat(calls.get()).as("网络层抖动 = 瞬时").isEqualTo(AiRetryDefaults.MAX_ATTEMPTS);
+	}
+
+	@Test
+	void webClientRequestExceptionIsOnTheTransientWhitelist() {
+		assertThat(AiRetryDefaults.transientFailures()).containsEntry(WebClientRequestException.class, true);
+
+		AtomicInteger calls = new AtomicInteger();
+		RetryTemplate template = fastTemplate();
+		WebClientRequestException failure = new WebClientRequestException(new IOException("connection reset"),
+				HttpMethod.POST, URI.create("http://localhost/chat/completions"), HttpHeaders.EMPTY);
+
+		assertThatThrownBy(() -> template.execute((RetryCallback<Void, RuntimeException>) ctx -> {
+			calls.incrementAndGet();
+			throw failure;
+		})).isInstanceOf(WebClientRequestException.class);
+
+		assertThat(calls.get()).as("WebClient 网络层失败 = 瞬时").isEqualTo(AiRetryDefaults.MAX_ATTEMPTS);
 	}
 
 	@Test

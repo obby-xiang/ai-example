@@ -9,6 +9,7 @@ import org.springframework.retry.backoff.BackOffPolicy;
 import org.springframework.retry.policy.SimpleRetryPolicy;
 import org.springframework.retry.support.RetryTemplate;
 import org.springframework.web.client.ResourceAccessException;
+import org.springframework.web.reactive.function.client.WebClientRequestException;
 
 import java.io.IOException;
 import java.util.HashMap;
@@ -29,8 +30,8 @@ import java.util.function.DoubleSupplier;
  * <h2>策略</h2>
  * <ol>
  * <li><b>只重试瞬时故障</b>：{@link TransientAiException}（上游 5xx / 429）、
- * {@link ResourceAccessException}（RestClient 网络层）、{@code WebClientRequestException}
- * （spring-webflux 的 WebClient）、{@link IOException} 族。{@code NonTransientAiException}
+ * {@link ResourceAccessException}（RestClient 网络层）、{@link WebClientRequestException}
+ * （WebClient 网络层）、{@link IOException} 族。{@code NonTransientAiException}
  * （4xx：鉴权/参数/越窗）<b>不重试</b>。</li>
  * <li><b>指数退避 + 对称抖动</b>：0.5s 起、×2，确定性基数先封顶 5s，再施加 {@code ±25%} 抖动，
  * 故抖动后单次可达 {@code 6250ms}。{@value #MAX_ATTEMPTS} 次尝试（= 2 次重试）的最坏退避总和 =
@@ -113,23 +114,14 @@ public final class AiRetryDefaults {
     /**
      * 瞬时故障白名单（`true` = 重试）。`traverseCauses=true` 让包装过的网络异常也能命中。
      *
-     * <p>{@code WebClientRequestException} 属于 {@code spring-webflux} 的 {@code WebClient}，
-     * 当前 compile classpath 可直接 import；本类仍以类名登记，运行时解析后同样纳入瞬时故障。
+     * <p>{@link WebClientRequestException} 直接以类型登记。
      */
     static Map<Class<? extends Throwable>, Boolean> transientFailures() {
         Map<Class<? extends Throwable>, Boolean> map = new HashMap<>();
         map.put(TransientAiException.class, true);
         map.put(ResourceAccessException.class, true);
         map.put(IOException.class, true);
-        try {
-            @SuppressWarnings("unchecked")
-            Class<? extends Throwable> webClientRequest = (Class<? extends Throwable>) Class
-                    .forName("org.springframework.web.reactive.function.client.WebClientRequestException");
-            map.put(webClientRequest, true);
-        } catch (ClassNotFoundException ex) {
-            // 反应式客户端不在 classpath：该条豁免可省
-            log.warn("WebClientRequestException is not on the classpath; reactive client failures are not retried", ex);
-        }
+        map.put(WebClientRequestException.class, true);
         return map;
     }
 

@@ -19,6 +19,7 @@ import org.springframework.ai.retry.TransientAiException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClientResponseException;
+import org.springframework.web.reactive.function.client.WebClientRequestException;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
 
 /**
@@ -39,8 +40,7 @@ import org.springframework.web.reactive.function.client.WebClientResponseExcepti
  * <ul>
  * <li>{@code 400/401/403/404/409/422}（以及其它未列 4xx）⇒ 不重试：同一份请求再发一次只会再被拒；</li>
  * <li>{@code 408/429/5xx} 与网络层（{@link IOException}/{@link ResourceAccessException}/
- * {@code WebClientRequestException}/{@link TimeoutException}/<b>Netty 超时族</b>
- * {@code io.netty.handler.timeout.TimeoutException}）⇒ 可重试，次数由
+ * {@link WebClientRequestException}/{@link TimeoutException}）⇒ 可重试，次数由
  * {@code app.ai.resilience.max-attempts} 封顶；</li>
  * <li>{@code 429} 额外携带 {@code Retry-After}（秒或 HTTP-date），由退避层取
  * max(指数退避, Retry-After)，并按"未产出 / 无副作用 / 剩余预算"裁剪（见 {@link RetryBackoff}）；</li>
@@ -281,8 +281,7 @@ public final class UpstreamErrorClassifier {
     /**
      * 网络层失败 = {@link IOException} 族（含 {@code SocketException}/{@code EOFException}/
      * reactor {@code PrematureCloseException}）、Spring 的 {@link ResourceAccessException}、
-     * 反应式 {@code WebClientRequestException}（本模块不直接依赖 webflux，按类名登记）、
-     * <b>Netty 超时族</b>（{@link #isNettyTimeout}）以及 {@link TimeoutException}。
+     * 反应式 {@link WebClientRequestException} 以及 {@link TimeoutException}。
      *
      * <p>按<b>类型/因果链</b>判定，不看消息文本。
      *
@@ -294,48 +293,7 @@ public final class UpstreamErrorClassifier {
     static boolean isNetworkFailure(Throwable error) {
         for (Throwable cause = error; cause != null; cause = next(cause)) {
             if (cause instanceof IOException || cause instanceof ResourceAccessException
-                    || cause instanceof TimeoutException) {
-                return true;
-            }
-            if (isWebClientRequestException(cause)) {
-                return true;
-            }
-            if (isNettyTimeout(cause)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /**
-     * <b>Netty 超时族</b>（已知瞬态，单独成条）：{@code io.netty.handler.timeout.TimeoutException}
-     * 及其子类（{@code ReadTimeoutException} / {@code WriteTimeoutException}）。
-     *
-     * <p>为什么<b>必须单独判</b>：它们继承的是 {@code io.netty.handler.timeout.TimeoutException}
-     * → {@code io.netty.channel.ChannelException} → {@code RuntimeException}，
-     * <b>不是</b> {@link java.util.concurrent.TimeoutException}，也不在 {@link IOException} 族里。
-     * 走"按类型判"的既有清单会把它落到未知桶（{@code UPSTREAM_STREAM_ERROR}、不重试）——
-     * 而它恰恰是"读超时/连接被对端关掉"这一最常见的瞬时故障（开流前零副作用，重试一次即可能成功）。
-     *
-     * <p>按<b>父类名</b>判定（子类名不可穷举，且本模块不依赖 netty 类型）。
-     */
-    static boolean isNettyTimeout(Throwable error) {
-        for (Class<?> type = error.getClass(); type != null; type = type.getSuperclass()) {
-            if (NETTY_TIMEOUT_TYPE.equals(type.getName())) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /**
-     * {@code io.netty.handler.timeout.TimeoutException} 的类名（本模块不依赖 netty）。
-     */
-    private static final String NETTY_TIMEOUT_TYPE = "io.netty.handler.timeout.TimeoutException";
-
-    private static boolean isWebClientRequestException(Throwable error) {
-        for (Class<?> type = error.getClass(); type != null; type = type.getSuperclass()) {
-            if ("org.springframework.web.reactive.function.client.WebClientRequestException".equals(type.getName())) {
+                    || cause instanceof WebClientRequestException || cause instanceof TimeoutException) {
                 return true;
             }
         }

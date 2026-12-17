@@ -1181,6 +1181,51 @@
         "unicode-stream-parsing": { "status": "not-affected", "reason": "未修改 UTF-8 编解码、SSE 分帧、字符串截断或字素安全逻辑；仅对 JSON 数值/文本节点做 trim 与严格整数解析，日志不输出完整 prompt/响应体或敏感数据。" },
         "verification-review": { "status": "checked", "reason": "逐 hunk 复核最终暂存 2 路径（1 covered + 1 测试排除），暂存 diff 与 TASK1-DIFF.patch 字节一致且 git diff --cached --check 通过；按任务要求复用施工阶段真实通过证据并注明未在门禁重跑：logs/task1/red-usage-details.log 为旧反射实现 7 tests/2 failures（混合命名与缺字段 WARN 失败）；logs/task1/green-usage-details.log 为 7/0/0；logs/task1/green-task1.log 为 73 tests/1 failure/1 error（UsageDetailsTest 7/0/0、EmptyReplyTerminalTest 54/0/0、AiTurnLogTraceTest 12/1F/1E），2 个失败为 BASE 既有同名摘要（logs/task1/base-failure-evidence.txt 为 SAME_NORMALIZED）且未写成 PASS；独立 DeepSeek agent-1730 与 K3.1 Pro agent-1909 均批准；并行 AiRetryDefaults/UpstreamErrorClassifier 等反射项 dirty、前端测试 dirty 与未跟踪文件未暂存未修改；未运行全量后端测试、真实服务/Redis/模型/前端回归、PMD/IDEA Inspect Code。" }
       }
+    },
+    {
+      "fingerprint": "sha256:35c436f6ee658308c7c54d9a5c3eb538a01271055df6bd928bff547287d49266",
+      "status": "reviewed",
+      "reason": "反射简化 Task 2（异常分类直接类型化）提交门禁：暂存仅本项 4 个路径（AiRetryDefaults.java、UpstreamErrorClassifier.java 两个生产文件进入 v4 covered；AiRetryDefaultsTest.java、UpstreamErrorClassifierTest.java 两个测试文件按 v4 排除），暂存 diff 与 TASK2-DIFF.patch 字节一致（4 files changed, +51/-92），git diff --cached --check 通过。逐文件逐 hunk 复核两个生产文件的直接 import 与 class literal/instanceof、删除 Class.forName 及 ClassNotFoundException 分支、删除无当前调用路径的 Netty 类名判定与对应反射测试；新增直接类型断言与既有矩阵保留。因存在并行 UsageDetails Maven 回归未在门禁并发运行 Maven，复用 Task2 真实通过的 78 tests/0 failures/0 errors（AiRetryDefaultsTest 11、UpstreamErrorClassifierTest 45、UpstreamErrorRetryPolicyTest 22）、生产编译 BUILD SUCCESS、Checkstyle 0 violations 及 IDEA Reformat ok 证据；施工前新断言在旧实现为 57/0/0 未变红，已如实记录未伪造 RED；独立 DeepSeek agent-1730 与 K3.1 Pro agent-1911 均批准；其他反射/Readiness/SSE/前端测试 dirty 与未跟踪文件未暂存未修改。",
+      "reviewedAt": "2026-12-17T18:13:00+08:00",
+      "reviewer": "agent-1667 / DeepSeek/deepseek-flash（提交门禁执行者；独立 DeepSeek 审查 agent-1730 SPEC_PASS/QUALITY_PASS，独立 K3.1 Pro 终审 agent-1911 APPROVED）",
+      "specChanges": [
+        {
+          "change": "AiRetryDefaults.transientFailures() 原先通过 Class.forName 字符串加载 WebClientRequestException、强转并捕获 ClassNotFoundException 记 WARN 省略条目；改为直接 import WebClientRequestException 并 map.put(WebClientRequestException.class, true)，删除 Class.forName、强转、ClassNotFoundException 分支、缺类 WARN 与旧 Javadoc 说明；瞬时白名单仍含 TransientAiException/ResourceAccessException/IOException/WebClientRequestException，MAX_ATTEMPTS=3 与退避抖动不变。",
+          "reason": "WebClientRequestException 已在 compile classpath 直接可用（同模块 UpstreamErrorClassifier 已 import 同包 webflux 类型），无需运行时反射与缺类兼容分支。",
+          "impact": "影响瞬时异常白名单的登记方式与反射/缺类分支移除；在现有 classpath 上可观测行为不变，WebClientRequestException 仍按瞬时故障重试，重试次数与退避策略不变。"
+        },
+        {
+          "change": "UpstreamErrorClassifier.isNetworkFailure 原先对 cause 链调用 isWebClientRequestException 沿父类名比较字符串；改为沿 cause 链直接 cause instanceof WebClientRequestException，删除 isWebClientRequestException 父类名循环、旧“不直接依赖 webflux 按类名登记”注释，并同步类 Javadoc 为直接类型引用。",
+          "reason": "使用 compile classpath 已有的 WebClientRequestException 类型直接匹配，替代父类名单字符串遍历。",
+          "impact": "影响 WebClientRequestException 的识别实现；直接异常及 cause 链包裹仍分类为 UPSTREAM_CONNECTION_BROKEN 且 retryable=true（httpStatus=null），IOException/ResourceAccessException/TimeoutException/状态码矩阵/TransientAiException/NonTransientAiException/未知桶分类不变。"
+        },
+        {
+          "change": "UpstreamErrorClassifier 删除 isNettyTimeout 调用与方法、NETTY_TIMEOUT_TYPE 常量及顶部清单/方法 Javadoc 中的 Netty 超时族说明，并删除仅服务该路径的 UpstreamErrorClassifierTest.nettyReadTimeoutIsAKnownTransient 反射用例；当前生产流式链未引入 reactor-netty-http 且固定 JdkClientHttpConnector，无该识别调用路径。",
+          "reason": "按已批准 PLAN Task 2 删除无当前调用路径的 Netty 类名识别及对应测试，避免保留为人造异常服务的反射分支。",
+          "impact": "人为构造的同名 Netty 超时异常不再被特殊识别为网络故障；当前 JDK HttpClient 模型链的实际网络异常分类结果不变，未知桶仍不放开，其余异常矩阵测试与重试语义保持不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiRetryDefaults.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核当前暂存 diff（+8/-10）：新增 org.springframework.web.reactive.function.client.WebClientRequestException import；transientFailures() 删除 Class.forName(\"...WebClientRequestException\")、@SuppressWarnings 强转、ClassNotFoundException catch 及缺类 WARN，改为 map.put(WebClientRequestException.class, true)，保留 TransientAiException/ResourceAccessException/IOException；类 Javadoc 与 transientFailures Javadoc 改为 {@link WebClientRequestException} 直接类型登记；@Slf4j 仍用于 JitteredExponentialBackOff 的中断 WARN，重试次数/退避/抖动逻辑未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/UpstreamErrorClassifier.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核当前暂存 diff（+3/-44）：新增 WebClientRequestException import；isNetworkFailure 删除 isWebClientRequestException(cause) 与 isNettyTimeout(cause) 分支及其返回，合并为 cause instanceof IOException || ResourceAccessException || WebClientRequestException || TimeoutException 直接判定；删除 isNettyTimeout 方法、NETTY_TIMEOUT_TYPE 常量、isWebClientRequestException 方法与 Netty/按类名登记旧 Javadoc，顶部重试清单移除 Netty 超时族并改为 {@link WebClientRequestException}；classify/httpStatus/Retry-After/responseBody/hasCause/next 与其余状态码逻辑未改。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": { "status": "not-affected", "reason": "未新增或升级依赖；WebClientRequestException 来自既有 spring-webflux 传递依赖（同模块 UpstreamErrorClassifier 已直接 import 同 artifact 的 WebClientResponseException），仅由反射字符串改为直接类型引用，无新库或工具替代。" },
+        "java-api-style": { "status": "checked", "reason": "逐 hunk 复核直接 import 与 class literal/instanceof 写法、删除无用反射与过期 Javadoc、保留显式大括号和既有方法结构，未新增 Null 注解或重复工具逻辑；两个生产文件经 IDEA Reformat 返回 ok 且格式化前后 diff 无额外变化，Checkstyle 真实日志 logs/task2/04-checkstyle.log 与 07-checkstyle-after-reformat.log 均为 You have 0 Checkstyle violations.、BUILD SUCCESS；复用施工日志未在门禁重跑。" },
+        "logging-exception-safety": { "status": "checked", "reason": "删除的仅有 Class.forName 缺类兼容 WARN 分支（该分支随直接类型引用不再存在），未吞异常或改变运行时错误出口；AiRetryDefaults 中断退避仍恢复中断标记并 WARN 带 Throwable；UpstreamErrorClassifier 的 Retry-After 解析 WARN 与既有异常分类不重试/重试语义保持，78 个测试真实通过覆盖故障路径日志。" },
+        "toc-interaction": { "status": "not-affected", "reason": "改动仅涉及后端模型调用异常分类与重试白名单的类型化实现及测试，不修改 HTTP/SSE 契约、ToC 文案、卡片、滚动、确认流程或任何前端交互。" },
+        "protocol-redis-concurrency": { "status": "checked", "reason": "逐 hunk 复核异常分类与重试边界：WebClientRequestException 仍归 UPSTREAM_CONNECTION_BROKEN 且 retryable=true，TransientAiException/NonTransientAiException/状态码矩阵/未知桶与 Retry-After 逻辑未改；删除的 Netty 超时族在当前固定 JdkClientHttpConnector 的流式链无调用路径，未改 Redis/TTL/租约/线程池/SSE 帧协议；UpstreamErrorRetryPolicyTest 22/0/0 验证分类到有界重试行为。" },
+        "unicode-stream-parsing": { "status": "not-affected", "reason": "未修改 UTF-8 编解码、SSE 分帧、字符串截断、代理对/字素簇或 JSON 转义逻辑；仅异常类型引用与重试白名单类型化。" },
+        "verification-review": { "status": "checked", "reason": "逐 hunk 复核最终暂存 4 路径（2 covered 生产文件 + 2 测试文件按 v4 排除），git diff --cached 与 TASK2-DIFF.patch 经 cmp 字节一致，git diff --cached --check 通过；复用 Task2 真实日志 logs/task2/02-test.log、05-test-after-reformat.log、08-test-final.log 均为 Tests run: 78, Failures: 0, Errors: 0, Skipped: 0（AiRetryDefaultsTest 11、UpstreamErrorClassifierTest 45、UpstreamErrorRetryPolicyTest 22），02-test.log 真实编译 379 个生产源文件，03/06-compile.log 均 BUILD SUCCESS，04/07-checkstyle.log 均 0 violations；施工前新直接类型断言在旧实现的 logs/task2/01-red-new-assertions.log 为 57/0/0 通过，报告如实记录未变红、未伪造 RED；因并行 UsageDetails Maven 回归未在门禁并发运行 Maven/clean，已注明复用证据；未运行全量后端测试、真实服务/Redis/模型流式回归、前端测试或 IDEA Inspect Code；独立 DeepSeek agent-1730 与 K3.1 Pro agent-1911 均批准。" }
+      }
     }
     ]
 }
