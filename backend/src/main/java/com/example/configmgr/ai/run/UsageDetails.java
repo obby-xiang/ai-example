@@ -1,9 +1,11 @@
 package com.example.configmgr.ai.run;
 
+import com.example.configmgr.ai.config.ProtocolJson;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.google.common.base.CaseFormat;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 
-import java.lang.reflect.Method;
 import java.util.Map;
 
 /**
@@ -11,13 +13,14 @@ import java.util.Map;
  * {@code reasoningTokens} —— 为成本核算留口（缓存命中量直接对应折扣计价，推理 token
  * 是推理型模型的独立计费维度）。
  *
- * <h2>为什么走反射而不是强类型</h2>
+ * <h2>为什么读取协议 JSON 树</h2>
  * 官方 {@code org.springframework.ai.chat.metadata.Usage} 接口（1.1.7 实测）只有
  * {@code promptTokens / completionTokens / totalTokens / getNativeUsage()} —— 缓存与推理维度
  * 在<b>各家实现的 native usage</b> 里（OpenAI 兼容：{@code OpenAiApi.Usage} 的
  * {@code promptTokensDetails().cachedTokens()} 与 {@code completionTokenDetails().reasoningTokens()}；
- * DeepSeek 另在顶层给 {@code prompt_cache_hit_tokens}）。走反射 + 多路兜底，
- * 模型换厂商/换版本时不会因"某个 getter 不存在"而整轮失败。
+ * DeepSeek 另在顶层给 {@code prompt_cache_hit_tokens}）。本类通过
+ * {@link ProtocolJson#treeOf(Object)} 把 native usage 转为协议 JSON 树后逐跳读取
+ * （原键 → snake → camel），缺失或显式 null 静默继续，避免因某个字段不存在而整轮失败。
  *
  * <h2>无则省略（T8 的字段契约）</h2>
  * 拿不到就不写该键 —— 前端按"可选字段"解析，写 {@code null} 反而会让展示层纠结
@@ -50,7 +53,8 @@ public final class UsageDetails {
             return;
         }
         try {
-            Integer cached = firstInt(nativeUsage,
+            JsonNode root = ProtocolJson.treeOf(nativeUsage);
+            Integer cached = firstInt(root,
                     // OpenAI 兼容（Spring AI 的 OpenAiApi.Usage$PromptTokensDetails）
                     new String[]{"promptTokensDetails", "cachedTokens"},
                     // DeepSeek 顶层字段（各家命名不一，逐路兜底）
@@ -62,7 +66,7 @@ public final class UsageDetails {
             if (cached != null) {
                 usage.put(CACHED_TOKENS, cached);
             }
-            Integer reasoning = firstInt(nativeUsage,
+            Integer reasoning = firstInt(root,
                     // 注意官方 record 的字段名是 completionTokenDetails（无 Tokens 的 s）
                     new String[]{"completionTokenDetails", "reasoningTokens"},
                     new String[]{"completionTokensDetails", "reasoningTokens"},
@@ -77,12 +81,12 @@ public final class UsageDetails {
     }
 
     /**
-     * 按"路径"逐跳取值：每一跳若是对象则找同名 getter/record 访问器，若是 Map 则按键取；
-     * 末跳转成 int。任一跳取不到即返回 null（继续试下一条路径）。
+     * 按"路径"逐跳读取协议 JSON 树：每一跳依次尝试原键、snake、camel，缺失或显式 null
+     * 都视为缺值；三候选均无值才换下一条路径。末跳转成 int，取不到即返回 null。
      */
-    private static Integer firstInt(Object root, String[]... paths) {
+    private static Integer firstInt(JsonNode root, String[]... paths) {
         for (String[] path : paths) {
-            Object current = root;
+            JsonNode current = root;
             boolean ok = true;
             for (String hop : path) {
                 current = hop(current, hop);
@@ -99,74 +103,45 @@ public final class UsageDetails {
         return null;
     }
 
-    private static Object hop(Object source, String name) {
+    private static JsonNode hop(JsonNode source, String name) {
         if (source == null) {
             return null;
         }
-        if (source instanceof Map<?, ?> map) {
-            Object direct = map.get(name);
-            if (direct != null) {
-                return direct;
-            }
-            // Map 里没有原样键名时，再试下划线/驼峰互转（跨厂商 JSON 命名差异）
-            Object snake = map.get(camelToSnake(name));
-            return snake != null ? snake : map.get(snakeToCamel(name));
+        JsonNode direct = source.get(name);
+        if (isPresent(direct)) {
+            return direct;
         }
-        // record 访问器与 getter 同名（cachedTokens() / getCachedTokens()）
-        for (String methodName : new String[]{name, "get" + StringUtils.capitalize(name)}) {
-            try {
-                Method method = source.getClass().getMethod(methodName);
-                return method.invoke(source);
-            } catch (NoSuchMethodException ex) {
-                // 试下一个命名
-                log.warn("usage accessor not found name={}", methodName, ex);
-            } catch (Exception ex) {
-                log.warn("Failed to read usage dimension via accessor name={}", methodName, ex);
-                return null;
+        JsonNode snake = source.get(CaseFormat.LOWER_CAMEL.to(CaseFormat.LOWER_UNDERSCORE, name));
+        if (isPresent(snake)) {
+            return snake;
+        }
+        JsonNode camel = source.get(CaseFormat.LOWER_UNDERSCORE.to(CaseFormat.LOWER_CAMEL, name));
+        return isPresent(camel) ? camel : null;
+    }
+
+    private static boolean isPresent(JsonNode node) {
+        return node != null && !node.isNull();
+    }
+
+    private static Integer asInt(JsonNode value) {
+        if (value == null || value.isNull()) {
+            return null;
+        }
+        if (value.isNumber()) {
+            return value.numberValue().intValue();
+        }
+        if (value.isTextual()) {
+            String text = value.textValue();
+            if (StringUtils.isNotBlank(text)) {
+                try {
+                    return Integer.valueOf(StringUtils.trim(text));
+                } catch (NumberFormatException ex) {
+                    log.warn("Ignoring non-numeric usage dimension value", ex);
+                    return null;
+                }
             }
         }
         return null;
-    }
-
-    private static Integer asInt(Object value) {
-        if (value instanceof Number number) {
-            return number.intValue();
-        }
-        if (value instanceof String text && StringUtils.isNotBlank(text)) {
-            try {
-                return Integer.valueOf(StringUtils.trim(text));
-            } catch (NumberFormatException ex) {
-                log.warn("Ignoring non-numeric usage dimension value", ex);
-                return null;
-            }
-        }
-        return null;
-    }
-
-    private static String camelToSnake(String name) {
-        StringBuilder sb = new StringBuilder();
-        for (char c : name.toCharArray()) {
-            if (Character.isUpperCase(c)) {
-                sb.append('_').append(Character.toLowerCase(c));
-            } else {
-                sb.append(c);
-            }
-        }
-        return sb.toString();
-    }
-
-    private static String snakeToCamel(String name) {
-        StringBuilder sb = new StringBuilder();
-        boolean upper = false;
-        for (char c : name.toCharArray()) {
-            if (c == '_') {
-                upper = true;
-                continue;
-            }
-            sb.append(upper ? Character.toUpperCase(c) : c);
-            upper = false;
-        }
-        return sb.toString();
     }
 
 }
