@@ -16,7 +16,6 @@ import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.common.AiStateUnavailableException;
 import com.example.configmgr.common.ConflictException;
 import com.example.configmgr.common.ResourceNotFoundException;
-import com.example.configmgr.common.StrictNumberParser;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonToken;
@@ -2302,7 +2301,7 @@ public class RunStore {
             if (raw == null) {
                 return null;
             }
-            long fence = StrictNumberParser.parseLong(raw);
+            long fence = Long.parseLong(raw);
             return fence > epoch ? Long.valueOf(fence) : null;
         } catch (Exception ex) {
             log.warn("Failed to inspect fence ahead of epoch runId={} epoch={}", runId, epoch, ex);
@@ -2324,7 +2323,7 @@ public class RunStore {
     private void warnIfFenceIsAhead(String runId) {
         try {
             String fence = this.redis.opsForValue().get(fenceKey(runId));
-            if (fence == null || StrictNumberParser.parseLong(fence) <= 0L) {
+            if (fence == null || Long.parseLong(fence) <= 0L) {
                 return;
             }
             // R6：按 runId 节流 —— 被推进过 fence 的轮在降级路径上可能每笔写回都走到这里，
@@ -3212,7 +3211,7 @@ public class RunStore {
                         + runId);
             }
             try {
-                value = StrictNumberParser.parseLong(text);
+                value = Long.parseLong(text);
             } catch (NumberFormatException ex) {
                 throw new IllegalArgumentException("Run snapshot runEpoch overflows long runId=" + runId, ex);
             }
@@ -4755,7 +4754,7 @@ public class RunStore {
     public long fenceEpoch(String runId) {
         try {
             String raw = this.redis.opsForValue().get(fenceKey(runId));
-            return StrictNumberParser.parseLong(ObjectUtils.getIfNull(raw, "0"));
+            return Long.parseLong(ObjectUtils.getIfNull(raw, "0"));
         } catch (Exception ex) {
             RedisDegradation.record(RedisDegradation.A1_FENCE_READ, ex);
             log.warn("fence read failed runId={} (claim side fail-closed: refusing claim, no fence=0 pass)", runId, ex);
@@ -5412,7 +5411,7 @@ public class RunStore {
             }
             long index;
             try {
-                index = StrictNumberParser.parseLong(field.substring(IDEM_META_FIELD_PREFIX.length()));
+                index = Long.parseLong(field.substring(IDEM_META_FIELD_PREFIX.length()));
             } catch (NumberFormatException ex) {
                 incompleteProjection(runId, "Projection field index is not an integer: " + field);
                 return ProjectionRead.unavailable();
@@ -5655,7 +5654,7 @@ public class RunStore {
     public long lastIssuedSeq(String runId) {
         try {
             String raw = this.redis.opsForValue().get(seqKey(runId));
-            return StrictNumberParser.parseLong(ObjectUtils.getIfNull(raw, "0"));
+            return Long.parseLong(ObjectUtils.getIfNull(raw, "0"));
         } catch (Exception ex) {
             LogThrottler.warn(log, "issued-seq-read", "issued seq read failed runId={}", runId, ex);
             return 0L;
@@ -6246,7 +6245,7 @@ public class RunStore {
     private long activityAnchorAtMs(String runId) {
         try {
             String raw = this.redis.opsForValue().get(activityKey(runId));
-            return StrictNumberParser.parseLong(ObjectUtils.getIfNull(raw, "0"));
+            return Long.parseLong(ObjectUtils.getIfNull(raw, "0"));
         } catch (Exception ex) {
             LogThrottler.warn(log, "business-activity-anchor-read", "business activity anchor read failed runId={}",
                     runId, ex);
@@ -6321,7 +6320,7 @@ public class RunStore {
     public long lastBeatAtMs(String runId) {
         try {
             String raw = this.redis.opsForValue().get(beatKey(runId));
-            return StrictNumberParser.parseLong(ObjectUtils.getIfNull(raw, "0"));
+            return Long.parseLong(ObjectUtils.getIfNull(raw, "0"));
         } catch (Exception ex) {
             log.warn("Failed to read beat activity timestamp runId={}", runId, ex);
             return 0L;

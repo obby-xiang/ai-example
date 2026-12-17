@@ -695,6 +695,58 @@
         "unicode-stream-parsing": { "status": "checked", "reason": "未修改 UTF-8 解码、SSE/JSON 帧解析、截断或字素处理逻辑；前端 sanitizeText/sanitizeStack/projectError 未改；日志改动不触及 Unicode 或流式解析语义。" },
         "verification-review": { "status": "checked", "reason": "逐文件逐 hunk 复核暂存 35 个非测试纳管文件；IDEA Reformat Code 覆盖 33 个现存后端生产文件，仅 LogThrottler/Flusher 空白变化已复核；最终内容编译 380 生产源文件与 865 测试源文件 BUILD SUCCESS、Checkstyle 0 violations；日志专项 5 类 36 tests 全绿；前端相关 2 文件 22 tests 全绿；31 类聚焦回归 356/20/14 与 BASE 快照同命令结果及 34 条失败行逐字节一致（BASE 红色保留未写成 PASS）；独立 DeepSeek agent-1667 与独立 K3.1 Pro agent-1888 均 APPROVE/COMMIT_ALLOWED=yes；未执行完整后端全量 surefire、真实服务/Redis/Cluster/E2E/模型、PMD 或 IDEA Inspect。" }
       }
+    },
+    {
+      "fingerprint": "sha256:e81bc1fd29a525a8594b7c12bc86084997dfb96053ddf50b88745dd50ae96d97",
+      "status": "reviewed",
+      "reason": "删除 StrictNumberParser 并恢复 JDK 严格解析提交门禁：当前暂存 28 个路径 = 27 个非测试纳管文件（25 个后端生产文件修改 + 删除 StrictNumberParser.java + docs/delivery/development-standards.md §2.1 类型转换行）与 1 个测试文件删除（StrictNumberParserTest.java，按 v4 排除出指纹与 files），并同批追加本记录；不夹带 12 个既有无关前端测试 dirty、strict-boolean-protocol.spec.ts、计划文档、backend/build、javac.*.args 或 node_modules。将 25 个生产文件 48 处 StrictNumberParser.parseLong/parseInt/parseDouble 单行委托逐一恢复为 Long.parseLong/Integer.parseInt/Double.parseDouble（41 Long、4 Integer、3 Double），删除 25 行对应 import；逐对核对实参表达式、返回值、异常类型/消息/cause、catch、日志、回退与业务分支均未改，未使用 NumberUtils/Guava 替代严格解析。删除 StrictNumberParser.java 与仅专测包装器的 StrictNumberParserTest.java，backend/src 无残留引用。规范仅修改 §2.1 类型转换口径：默认值/非法值语义仍用 NumberUtils.toInt/toLong，需要 JDK 严格解析、前导 +/Unicode 数字及 NumberFormatException 等官方异常语义时直接 parse*，并禁止为严格解析新增仅单行委托的项目工具类；String.valueOf(null) 与裸 Boolean.parseBoolean 禁令保留。功能逻辑变化清单：无功能逻辑变化（仅规范口径变化单列于 specChanges）。全部 25 个后端生产文件执行 IDEA Reformat Code（optimizeImports=false）返回 ok 且无文件改动。验证证据：最终内容编译 379 个生产源文件（较前少 StrictNumberParser）与 864 个测试源文件（较前少其专测）BUILD SUCCESS；Checkstyle 0 violations；聚焦 10 类 131 tests 全绿（修改前含已删除专测 134 tests，差额 3 为该专测）；57 类映射集合修改前后同为 593 tests/54 failures/11 errors，65 条失败/错误行逐字节一致（既有红色如实保留未写成 PASS）；独立 DeepSeek agent-1667 与独立 K3.1 Pro agent-1891 均 SPEC_PASS/QUALITY_PASS/COMMIT_ALLOWED=yes；git diff --cached --check 为 0。未执行完整后端 surefire 全量、真实服务/Redis/Cluster/E2E/模型、PMD 或 IDEA Inspect Code。",
+      "reviewedAt": "2026-12-17T10:09:57+08:00",
+      "reviewer": "agent-370 / DeepSeek/deepseek-flash（提交门禁执行者；独立 DeepSeek 审查 agent-1667、独立 K3.1 Pro 终审 agent-1891 均 APPROVE）",
+      "specChanges": [
+        {
+          "change": "docs/delivery/development-standards.md §2.1 类型转换口径由统一倾向 NumberUtils.toInt/toLong、禁止裸 Integer.parseInt 改为按语义分流：需要 null/非法值默认值语义时使用 NumberUtils.toInt/toLong；需要保留 JDK 严格解析、前导 +/Unicode 数字及 NumberFormatException 等官方异常语义时直接使用 Long.parseLong/Integer.parseInt/Double.parseDouble；明确禁止为严格解析新增仅单行委托的项目工具类，同时保留 String.valueOf(null) 与裸 Boolean.parseBoolean 禁令。",
+          "reason": "StrictNumberParser 三个方法均为无附加值的一行 JDK 委托，不应单独抽象；NumberUtils 默认值语义会改变非法输入与异常契约，不能替代严格解析；需消除规范口径与用户裁决之间的冲突。",
+          "impact": "仅调整后续编码口径；本次 48 处恢复为原 JDK 解析调用，运行时输入接受范围、返回值、异常类型/消息/cause、日志与业务分支均不变，无功能逻辑变化。"
+        }
+      ],
+      "files": [
+        { "path": "backend/src/main/java/com/example/configmgr/common/StrictNumberParser.java", "status": "checked", "reason": "逐 hunk 确认整文件删除（final 类、私有构造器与 3 个单行 JDK 委托方法），不保留委托、兼容入口或同义工具，生产代码无残留引用。" },
+        { "path": "docs/delivery/development-standards.md", "status": "checked", "reason": "逐 hunk 确认仅 §2.1 类型转换一行变化：默认值语义用 NumberUtils.toInt/toLong，JDK 严格解析与官方异常语义直接用 parse*，禁止严格解析单行委托工具；String.valueOf(null) 与裸 Boolean.parseBoolean 禁令保留，其他规范行未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/config/AiConfigService.java", "status": "checked", "reason": "逐 hunk 复核删除 StrictNumberParser import 与 4 处调用恢复为 Long.parseLong/Long.parseLong/Double.parseDouble/Integer.parseInt；实参、trim、catch NFE WARN 回退与返回分支未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/config/AiConfigVersionPublisher.java", "status": "checked", "reason": "逐 hunk 复核删除 import 与 1 处调用恢复为 Long.parseLong(StringUtils.trim(raw))；blank→0 与 catch NFE WARN 回退未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/config/AiProviderRegistry.java", "status": "checked", "reason": "逐 hunk 复核删除 import 与 2 处调用恢复为 Double.parseDouble/Integer.parseInt；trim、非有限/非正手动 NFE 与外层 catch WARN 忽略未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/context/ContextState.java", "status": "checked", "reason": "逐 hunk 复核删除 import 与 3 处调用恢复为 Integer.parseInt/Long.parseLong/Long.parseLong；trim、fallback、parsed>0 与 catch NFE WARN 未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/context/RedisContextStateStore.java", "status": "checked", "reason": "逐 hunk 复核删除 import 与 2 处调用恢复为 Integer.parseInt/Long.parseLong(String.valueOf(raw))；无本地 catch 的 NFE 传播与 null→\"null\" 语义未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java", "status": "checked", "reason": "逐 hunk 复核删除 import 与 1 处调用恢复为 Long.parseLong(parts[1])；split 校验、atMs>0 与 catch NFE WARN 返回 false 未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/gate/ContextFieldGate.java", "status": "checked", "reason": "逐 hunk 复核删除 import 与 1 处调用恢复为 Double.parseDouble(trimmed)；trim、catch NFE WARN 返回 null 与 isFinite 判断未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/history/ConversationTranscriptStore.java", "status": "checked", "reason": "逐 hunk 复核删除 import 与 1 处调用恢复为 Long.parseLong(String.valueOf(value))；Number 分支与无本地 catch 的 NFE 外抛未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbCache.java", "status": "checked", "reason": "逐 hunk 复核删除 import 与 1 处调用恢复为 Long.parseLong(StringUtils.strip(raw))；blank→0 与 catch NFE WARN→0 未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/memory/RedisChatMemoryRepository.java", "status": "checked", "reason": "逐 hunk 复核删除 import 与 1 处调用恢复为 Long.parseLong(raw)；catch NFE WARN→0 未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/memory/RunMemoryMerge.java", "status": "checked", "reason": "逐 hunk 复核删除 import 与 1 处调用恢复为 Long.parseLong(text)；Number/String 分支与 catch NFE WARN→0 未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/resultview/ListTasksResultViewProvider.java", "status": "checked", "reason": "逐 hunk 复核删除 import 与 1 处调用恢复为 Long.parseLong(id)；strip、结构校验与 catch NFE WARN 返回空 Map 未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/run/ClientRequestRegistry.java", "status": "checked", "reason": "逐 hunk 复核删除 import 与 1 处调用恢复为 Long.parseLong(StringUtils.substring(...))；DONE 前缀校验与 catch NFE WARN 返回 null 未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/run/LeaseService.java", "status": "checked", "reason": "逐 hunk 复核删除 import 与 1 处调用恢复为 Long.parseLong(parts[0])；split/空段校验与 catch NFE WARN 返回 null 未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/run/RedisFrameStore.java", "status": "checked", "reason": "逐 hunk 复核删除 import 与 5 处调用恢复为 Long.parseLong 各原实参（trim/getIfNull/UTF-8 解码）；采样 WARN、返回 0/null 与缓存分支未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/run/RedisFrameWakeBus.java", "status": "checked", "reason": "逐 hunk 复核删除 import 与 1 处调用恢复为 Long.parseLong(trim(newStringUtf8(body)))；空 body→0 与 catch NFE WARN→0 未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java", "status": "checked", "reason": "逐 hunk 复核删除 import 与 8 处调用恢复为 Long.parseLong 原实参；catch、RedisDegradation、AiStateUnavailableException cause、WARN 回退与 unavailable 分支未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/run/SessionActivityRenewal.java", "status": "checked", "reason": "逐 hunk 复核删除 import 与 1 处调用恢复为 Long.parseLong(value)；blank→0 与 catch NFE WARN→0 未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/run/UpstreamErrorClassifier.java", "status": "checked", "reason": "逐 hunk 复核删除 import 与 1 处调用恢复为 Long.parseLong(value)；trim、seconds<0、NFE/ArithmeticException 捕获与 HTTP-date 回退未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/session/AiSessionService.java", "status": "checked", "reason": "逐 hunk 复核删除 import 与 1 处调用恢复为 Long.parseLong(sessionId)；正则前置、catch NFE WARN 返回 false 与 400 校验未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/session/SessionPurgePendingStore.java", "status": "checked", "reason": "逐 hunk 复核删除 import 与 2 处调用恢复为 Long.parseLong(status)/Long.parseLong(getIfNull(text(value),\"0\"))；无本地 catch 的 NFE 外抛与默认 0 语义未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/tenant/RunKeyScope.java", "status": "checked", "reason": "逐 hunk 复核删除 import 与 4 处调用恢复为 Long.parseLong(tenantText/userText/substringBefore/substringAfter)；空值校验与 catch NFE WARN 返回 null 未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/tenant/TenantIdentityFilter.java", "status": "checked", "reason": "逐 hunk 复核删除 import 与 2 处调用恢复为 Long.parseLong(StringUtils.trim(rawTenant/rawUser))；isBlank 前置、catch NFE 400 固定业务码与文案未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/common/jackson/JsonValues.java", "status": "checked", "reason": "逐 hunk 复核删除 import 与 1 处调用恢复为 Long.parseLong(text)；blank 校验、IAE 消息与 NFE cause 包装未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/job/service/JobHeartbeatRegistry.java", "status": "checked", "reason": "逐 hunk 复核删除 import 与 1 处调用恢复为 Long.parseLong(matcher.group(2))；正则/主机校验、无本地 catch 与调用方 catch RuntimeException WARN false 未改。" }
+      ],
+      "domains": {
+        "dependency-reuse": { "status": "checked", "reason": "未新增或升级依赖；删除无附加值的项目单行委托工具，严格解析直接使用 JDK Long.parseLong/Integer.parseInt/Double.parseDouble；默认值需求仍保留 NumberUtils.toInt/toLong 口径，未使用 Guava tryParse/NumberUtils.create* 替代严格解析，未另建同义工具或第二套解析库。" },
+        "java-api-style": { "status": "checked", "reason": "48 处仅将方法接收者从项目包装器恢复为对应 JDK 静态方法，25 行不再使用的 import 已删除；无通配/静态 import、无新增方法或命名变化；生产代码通过 Checkstyle 0 violations。" },
+        "logging-exception-safety": { "status": "checked", "reason": "JDK 方法直接产生的 NumberFormatException/NullPointerException 类型、消息与 cause 与单行委托逐输入一致；所有调用点原 catch、WARN 日志、异常包装、失败关闭与回退分支均未改；未新增或删除日志语句。" },
+        "toc-interaction": { "status": "not-affected", "reason": "本批仅后端解析调用恢复、删除包装器类/专测及同步开发规范类型转换行，无前端组件、用户文案、卡片、滚动或交互变化。" },
+        "protocol-redis-concurrency": { "status": "checked", "reason": "Redis 相关调用点（RedisContextStateStore/RedisFrameStore/RedisFrameWakeBus/RunStore/LeaseService 等）仅恢复解析方法接收者，Redis 键、Lua 脚本、TTL、fence、租约、状态机与 fail-closed 分支未改；无并发/调度改动。" },
+        "unicode-stream-parsing": { "status": "checked", "reason": "未修改 UTF-8 解码、SSE/JSON 帧解析、截断或字素处理；JDK parseLong/parseInt 对前导 + 与 Unicode 数字的接受范围与单行委托完全一致，Double 解析行为不变。" },
+        "verification-review": { "status": "checked", "reason": "逐文件逐 hunk 复核暂存 27 个非测试纳管文件（1 个删除测试按 v4 排除）；IDEA Reformat Code 覆盖 25 个现存生产文件返回 ok 无改动；最终内容编译 379 生产源文件与 864 测试源文件 BUILD SUCCESS、Checkstyle 0 violations；聚焦 10 类 131 tests 全绿（前 134 含已删除专测 3 项）；57 类映射集合前后均 593/54/11 且 65 条失败行逐字节一致（既有红色保留未写成 PASS）；独立 DeepSeek agent-1667 与独立 K3.1 Pro agent-1891 均 SPEC_PASS/QUALITY_PASS/COMMIT_ALLOWED=yes；未执行完整后端 surefire 全量、真实服务/Redis/Cluster/E2E/模型、PMD 或 IDEA Inspect。" }
+      }
     }
   ]
 }

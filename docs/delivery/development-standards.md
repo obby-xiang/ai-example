@@ -38,7 +38,7 @@
 | Map 判空/大小 | `MapUtils.isEmpty`、`size` | 有适用工具时直接手写同义判断；把正确 `MapUtils` 调用列为返工项 |
 | 数组判空/长度 | `ArrayUtils.isEmpty`、`getLength` | 有适用工具时直接用 `a.length == 0`、`a.length` 替代；把正确 `ArrayUtils.getLength` 列为返工项 |
 | 默认值/空值归一 | `ObjectUtils.defaultIfNull`、`StringUtils.defaultString`、`CollectionUtils.emptyIfNull`、`ListUtils.emptyIfNull/defaultIfNull`、`MapUtils.emptyIfNull`、`ArrayUtils.nullToEmpty` | `x == null ? ...`、用共享可变空集合代替空值 |
-| 类型转换 | `StringUtils.trimToNull`、`NumberUtils.toInt/toLong`、`BooleanUtils.toBooleanObject`、`Objects.toString` | 裸 `Integer.parseInt`、`String.valueOf(null)`、裸 `Boolean.parseBoolean` |
+| 类型转换 | `StringUtils.trimToNull`、`BooleanUtils.toBooleanObject`、`Objects.toString`；需要 `null`/非法值默认值语义时使用 `NumberUtils.toInt/toLong`；需要保留 JDK 严格解析、前导 `+`/Unicode 数字及 `NumberFormatException` 等官方异常语义时直接用 `Long.parseLong`/`Integer.parseInt`/`Double.parseDouble` | 需要默认值语义时裸用 `Integer.parseInt`/`Long.parseLong`/`Double.parseDouble`、`String.valueOf(null)`、裸 `Boolean.parseBoolean`、为严格解析新增仅单行委托的项目工具类 |
 | 首尾 | 有序集合 `getFirst()`/`getLast()`；数组用 `ArrayUtils.get` 或显式边界校验 | `get(0)`、`get(size()-1)`、`a[0]`、`a[a.length-1]` |
 | 相等/不等 | 相等用 `Objects.equals` 或 `Strings.CS.equals`（对 String 语义相同），不等用 `ObjectUtils.notEqual`，Boolean 三态用 `BooleanUtils`，忽略大小写用 `Strings.CI.equals` | 未判空直接 `equals`、包装类型用 `==`、把 `Objects.equals` 与 `Strings.CS.equals` 互相返工、把 `ObjectUtils.notEqual` 改成 `!Objects.equals` |
 

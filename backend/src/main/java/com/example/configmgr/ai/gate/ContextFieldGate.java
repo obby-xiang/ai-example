@@ -2,7 +2,6 @@ package com.example.configmgr.ai.gate;
 
 import com.example.configmgr.ai.tool.ContextBuilder;
 import com.example.configmgr.ai.web.AiChatRequest;
-import com.example.configmgr.common.StrictNumberParser;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
@@ -198,7 +197,7 @@ public class ContextFieldGate {
         if (raw instanceof String text) {
             try {
                 String trimmed = StringUtils.trim(text);
-                double value = StrictNumberParser.parseDouble(trimmed);
+                double value = Double.parseDouble(trimmed);
                 return Double.isFinite(value) ? trimmed : null;
             } catch (NumberFormatException ex) {
                 log.warn("Ignoring non-numeric context tag value", ex);

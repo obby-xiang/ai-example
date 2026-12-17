@@ -9,7 +9,6 @@ import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.TenantKeyScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.ai.config.AiJsonUtils;
-import com.example.configmgr.common.StrictNumberParser;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.ObjectUtils;
@@ -528,7 +527,7 @@ public class ConversationTranscriptStore {
     }
 
     private static long longValue(Object value) {
-        return value instanceof Number number ? number.longValue() : StrictNumberParser.parseLong(String.valueOf(value));
+        return value instanceof Number number ? number.longValue() : Long.parseLong(String.valueOf(value));
     }
 
     private static List<TranscriptEntry> filter(Collection<TranscriptEntry> entries) {

@@ -2,7 +2,6 @@ package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.tenant.TenantKeyScope;
-import com.example.configmgr.common.StrictNumberParser;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -461,7 +460,7 @@ public class ClientRequestRegistry {
         }
         long completedAt;
         try {
-            completedAt = StrictNumberParser.parseLong(StringUtils.substring(value, separator + 1));
+            completedAt = Long.parseLong(StringUtils.substring(value, separator + 1));
         } catch (NumberFormatException ex) {
             log.warn("Ignoring malformed completed-request timestamp", ex);
             return null;

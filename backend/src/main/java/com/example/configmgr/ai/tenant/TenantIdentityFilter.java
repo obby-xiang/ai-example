@@ -2,7 +2,6 @@ package com.example.configmgr.ai.tenant;
 
 import com.example.configmgr.common.ApiResponse;
 import com.example.configmgr.common.ErrorCodes;
-import com.example.configmgr.common.StrictNumberParser;
 import com.example.configmgr.ai.config.AiJsonUtils;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -135,8 +134,8 @@ public class TenantIdentityFilter extends OncePerRequestFilter {
         long tenantId;
         long userId;
         try {
-            tenantId = StrictNumberParser.parseLong(StringUtils.trim(rawTenant));
-            userId = StrictNumberParser.parseLong(StringUtils.trim(rawUser));
+            tenantId = Long.parseLong(StringUtils.trim(rawTenant));
+            userId = Long.parseLong(StringUtils.trim(rawUser));
         } catch (NumberFormatException ex) {
             reject(response, ErrorCodes.TENANT_IDENTITY_REQUIRED, IDENTITY_REQUIRED_MESSAGE);
             return;

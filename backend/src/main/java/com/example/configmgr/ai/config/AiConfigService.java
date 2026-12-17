@@ -1,7 +1,6 @@
 package com.example.configmgr.ai.config;
 
 import com.example.configmgr.common.ErrorCodes;
-import com.example.configmgr.common.StrictNumberParser;
 import com.example.configmgr.ai.config.db.AiProvider;
 import com.example.configmgr.ai.config.db.AiProviderModel;
 import com.example.configmgr.ai.config.db.AiProviderModelRepository;
@@ -350,7 +349,7 @@ public class AiConfigService {
             return 0L;
         }
         try {
-            return StrictNumberParser.parseLong(StringUtils.trim(raw));
+            return Long.parseLong(StringUtils.trim(raw));
         } catch (NumberFormatException ex) {
             log.warn("config.version is not a numeric value; treating as 0", ex);
             return 0L;
@@ -425,7 +424,7 @@ public class AiConfigService {
             return null;
         }
         try {
-            return StrictNumberParser.parseLong(StringUtils.trim(raw));
+            return Long.parseLong(StringUtils.trim(raw));
         } catch (NumberFormatException ex) {
             log.warn("ignoring invalid ai_setting long value", ex);
             return null;
@@ -441,7 +440,7 @@ public class AiConfigService {
             return null;
         }
         try {
-            double value = StrictNumberParser.parseDouble(StringUtils.trim(raw));
+            double value = Double.parseDouble(StringUtils.trim(raw));
             if (Double.isNaN(value) || Double.isInfinite(value)) {
                 if (log.isDebugEnabled()) {
                     log.debug("ignoring invalid ai_setting decimal value={}", raw);
@@ -460,7 +459,7 @@ public class AiConfigService {
             return null;
         }
         try {
-            int value = StrictNumberParser.parseInt(StringUtils.trim(raw));
+            int value = Integer.parseInt(StringUtils.trim(raw));
             if (value < 1) {
                 if (log.isDebugEnabled()) {
                     log.debug("ignoring invalid ai_setting integer value={}", raw);

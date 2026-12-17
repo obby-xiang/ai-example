@@ -6,7 +6,6 @@ import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.RunIdentityScope;
 import com.example.configmgr.ai.tenant.RunKeyScope;
 import com.example.configmgr.ai.tenant.TenantUser;
-import com.example.configmgr.common.StrictNumberParser;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
@@ -1712,7 +1711,7 @@ public class LeaseService {
             return null;
         }
         try {
-            return new Lease(key, StrictNumberParser.parseLong(parts[0]), parts[1]);
+            return new Lease(key, Long.parseLong(parts[0]), parts[1]);
         } catch (NumberFormatException ex) {
             log.warn("Ignoring malformed lease value key={}", key, ex);
             return null;
