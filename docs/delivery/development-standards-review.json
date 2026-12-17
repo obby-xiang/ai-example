@@ -625,6 +625,76 @@
         "unicode-stream-parsing": { "status": "checked", "reason": "未修改 UTF-8 解码、SSE/JSON 帧解析、截断或字素边界逻辑；数字解析继续直接委托 JDK，前导+/全角与阿拉伯-印度数字接受语义不变，StrictNumberParserTest 已对照 JDK 覆盖。" },
         "verification-review": { "status": "checked", "reason": "已逐文件逐 hunk 复核当前暂存 26 个生产纳管文件（files 全部覆盖；10 个测试文件按 v4 排除）；IDEA Reformat Code 26 生产文件返回 ok 且无 diff 变化；focused-after-tests.log 实际编译 381 个生产源文件，commit-compile.log BUILD SUCCESS，commit-checkstyle.log 0 violations；57 类基线 588 tests 与修改后 593 tests 均 54 failures/11 errors、65 条失败/错误 ID 逐字节一致；focused-final 11 类 134 tests 全绿含 StrictNumberParserTest 3/3；git diff --cached --check 为 0；独立 DeepSeek agent-1667 与独立 K3.1 Pro agent-1886 均 APPROVE；未运行后端全量 surefire、真实服务/Redis/Cluster/E2E/模型、PMD 或 IDEA Inspect Code，既有失败未写成通过。" }
       }
+    },
+    {
+      "fingerprint": "sha256:8dd33ff9c1f22c3dc603647fa86335d64a49c503876997df578085f8b0784a39",
+      "status": "reviewed",
+      "reason": "LogSampling 与前端日志去重整改提交门禁：当前暂存 39 个文件 = 35 个非测试纳管文件（33 个后端生产文件修改 + 删除 LogSampling.java + 前端 log-caught-error.ts）与 4 个测试文件（后端 Task5RunLogEvidenceTest、LogThrottlerTest、新增 LogThrottlerFlusherTest 与前端 log-caught-error.spec.ts，按 v4 排除出指纹与 files），并同批追加本记录；不夹带 12 个既有无关前端测试、strict-boolean-protocol.spec.ts、计划文档、backend/build、javac.*.args 或 node_modules。生产改动：重写 LogThrottler 为 logger+级别+key 的 ReentrantLock+accessOrder LinkedHashMap 有界窗口（1024），两阶段级别判断（本次级别未启用不读时钟不建窗，DEBUG/TRACE 直出，仅 INFO+ 采样），首条立即、窗口内计数并保存最后消息/args/Throwable 与末事件时间，到期/跨窗/容量淘汰/flush/关闭时锁内唯一交接、锁外按原 logger/级别/消息/args/Throwable 补发并参数化附加 suppressedCount/windowStartedAtEpochMs/windowEndedAtEpochMs，计数饱和 Long.MAX_VALUE；重写 LogThrottlerFlusher 为单线程 daemon ScheduledThreadPoolExecutor、5 秒 scheduleWithFixedDelay、remove-on-cancel、tick 捕获 Throwable 并用未采样 logger 告警且保留原故障与二次故障的有界单槽待报告/重试、关闭顺序 cancel→Guava 2 秒有界停机→未终止 WARN→finally flush；删除 LogSampling 及 31 个生产文件 254 处 canAcquire 日志块（252 WARN、1 ERROR、1 INFO），删除 33 处 log.isDebugEnabled 旁路，所有调用仅替换日志方式，原业务语句、实参、控制流、catch、日志业务文案与异常传播未改。前端 log-caught-error.ts 保持 5 秒窗口/512 key/脱敏投影/dedupe:false 语义，窗口改为保存首末事件时间、最后脱敏投影、抑制计数与 timer；到期/跨窗/容量淘汰先补发并清理旧 timer，身份校验防迟到回调误删新窗。功能逻辑变化清单：后端日志聚合与级别/生命周期、前端窗口补发共 5+1 项已在 IMPLEMENTATION.md 逐项列明并获批，Fix Round 1 补充日志工具自身告警失败的可观测性与调度韧性。全部 33 个现存后端生产文件执行 IDEA Reformat Code（optimizeImports=false），仅 LogThrottler/LogThrottlerFlusher 出现 Object[] 空格与续行缩进空白变化，已逐 hunk 核对无功能变化。验证证据：最终内容编译 380 生产源文件与 865 测试源文件 BUILD SUCCESS；Checkstyle 0 violations；日志专项 5 类 36 tests 全绿；前端相关 2 文件 22 tests 全绿；31 类聚焦回归 356 tests/20 failures/14 errors，与 BASE 快照同命令结果及 34 条失败/错误行逐字节一致（BASE 红色如实保留未写成 PASS）；独立 DeepSeek agent-1667 与独立 K3.1 Pro agent-1888 终审均 APPROVE/COMMIT_ALLOWED=yes；git diff --cached --check 为 0。未执行完整后端全量 surefire、真实服务/Redis/Cluster/E2E/模型、PMD 或 IDEA Inspect Code。",
+      "reviewedAt": "2026-12-17T09:46:05+08:00",
+      "reviewer": "agent-370 / DeepSeek/deepseek-flash（提交门禁执行者；独立 DeepSeek 审查 agent-1667、独立 K3.1 Pro 终审 agent-1888 均 APPROVE）",
+      "specChanges": [
+        {
+          "change": "后端日志采样由 LogSampling 每 category 每分钟一条静默丢弃改为 LogThrottler 按 logger+级别+key 的首条立即、窗口内计数、到期/淘汰/关闭/跨窗末条补发，并附带 suppressedCount 与首末事件 epoch 毫秒；计数在 Long.MAX_VALUE 饱和。",
+          "reason": "原 LogSampling 表无界且被抑制日志与异常无记录，无法满足可观测、有界和首末事件证据要求；统一入口仅委托原 logger 级别输出，不改变业务分支、异常类型/消息/cause。",
+          "impact": "仅影响诊断日志的聚合与输出形态及进程内日志窗口状态；业务返回值、重试、超时、状态机、API/JSON、Redis 键与脚本不变。"
+        },
+        {
+          "change": "统一两阶段级别判断与有界周期/关闭生命周期：删除 33 处 isDebugEnabled 旁路；级别未启用不读时钟不建窗，DEBUG/TRACE 生效时逐条直出，仅 INFO 及以上采样；LogThrottlerFlusher 每 5 秒有界 flushExpired，关闭取消调度、2 秒有界停机并最终 flush，tick 与输出故障用未采样安全 logger 保留原异常与 suppressed 关系。",
+          "reason": "满足规范对 DEBUG/TRACE 直出、INFO+ 才可采样、1024 有界窗口、补发恰好一次、关闭有界及日志故障可追踪的要求。",
+          "impact": "影响日志工具自身资源生命周期、失败可观测性与补发时机；不新增线程池外资源，不访问 Redis/数据库，不改变业务逻辑。"
+        },
+        {
+          "change": "前端 logCaughtError 默认 5 秒窗口内同 key 后续错误由静默丢弃改为更新最后脱敏投影/末事件时间/抑制计数并在到期或跨窗/512 容量淘汰时补发最后投影，附加 windowStartedAtEpochMs/windowEndedAtEpochMs/suppressedCount；dedupe:false 仍完全绕开 Map/timer。",
+          "reason": "原实现会令持续失败在窗口内完全不可观测且容量淘汰静默丢日志；新实现保持脱敏投影与两个 console 参数约定。",
+          "impact": "仅影响前端 console.error 诊断输出内容与模块级有界窗口/timer；页面交互、业务返回与 ExportFilterFields 的 dedupe:false 双次输出保持不变。"
+        }
+      ],
+      "files": [
+        { "path": "backend/src/main/java/com/example/configmgr/common/LogThrottler.java", "status": "checked", "reason": "逐 hunk 复核两阶段级别判断、logger+级别+key 有界 LinkedHashMap 窗口、ReentrantLock 内交接/锁外 drain、首末事件时间、Throwable 末尾保留、Long.MAX_VALUE 饱和、输出失败安全告警与有界等待输出；IDEA 仅调整 Object[] 空格与续行缩进空白。" },
+        { "path": "backend/src/main/java/com/example/configmgr/common/LogThrottlerFlusher.java", "status": "checked", "reason": "逐 hunk 复核单线程 daemon 调度器、5 秒 fixed-delay、remove-on-cancel、tick 捕获 Throwable、安全告警二次故障有界 suppressed/单槽待报告重试、关闭 cancel→2 秒有界停机→WARN→finally flush 顺序；IDEA 仅调整 Object[] 空格。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/observe/LogSampling.java", "status": "checked", "reason": "逐 hunk 确认删除该 RateLimiter 旧采样类及 import 引用，生产代码无 LogSampling 残留，不保留兼容委托。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/config/AiConfigService.java", "status": "checked", "reason": "逐 hunk 复核 1 处 config-version-read WARN 采样块改为 LogThrottler.warn 并删除 DEBUG 旁路；会话外业务分支、返回与异常传播未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/config/AiModelCatalog.java", "status": "checked", "reason": "逐 hunk 复核 2 处模型目录缓存读写 WARN 采样块改为 LogThrottler.warn 并删除 DEBUG 旁路；缓存返回与 fallback 未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/context/RedisContextStateStore.java", "status": "checked", "reason": "逐 hunk 复核 2 处 context 读与 TTL 续期 WARN 采样块改为 LogThrottler.warn；Redis 键、脚本、返回与异常路径未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/context/RollingSummarizer.java", "status": "checked", "reason": "逐 hunk 复核 1 处 context-summary-failed WARN 采样块改为 LogThrottler.warn 并移除 LogSampling import；摘要失败返回 unchanged 未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java", "status": "checked", "reason": "逐 hunk 复核 8 处确认门相关 WARN 采样块改为 LogThrottler.warn；状态机、guard、CAS、异常传播与日志文案未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/gate/RunContextRefresher.java", "status": "checked", "reason": "逐 hunk 复核 1 处 run-context-create-task-draft WARN 采样块改为 LogThrottler.warn；异常仍被捕获后继续原流程。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java", "status": "checked", "reason": "逐 hunk 复核 16 处工具结算/挂起/广播相关 WARN 采样块改为 LogThrottler.warn；工具执行、结算与返回分支未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolPreflightService.java", "status": "checked", "reason": "逐 hunk 复核 4 处 preflight 读取/影响评估 WARN 采样块改为 LogThrottler.warn；失败开放返回值与业务判断未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolResourceLocks.java", "status": "checked", "reason": "逐 hunk 复核 2 处资源锁探测/释放 WARN 采样块改为 LogThrottler.warn；锁键、租约与返回未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/history/ConversationTranscriptStore.java", "status": "checked", "reason": "逐 hunk 复核 3 处 transcript 追加/移除/解析 WARN 采样块改为 LogThrottler.warn；Redis 脚本参数、分页与返回未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/observe/SettlementObservationStore.java", "status": "checked", "reason": "逐 hunk 复核 4 处结算观测位 claim/release/purge/ttl WARN 采样块改为 LogThrottler.warn；Redis 脚本、Token 与返回未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/resultview/ListTasksResultViewProvider.java", "status": "checked", "reason": "逐 hunk 复核 1 处 list_tasks 视图构建 WARN 采样块改为 LogThrottler.warn；返回空 Map/降级未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/run/CancellationRegistry.java", "status": "checked", "reason": "逐 hunk 复核 2 处取消失败 WARN 采样块改为 LogThrottler.warn；中断分支与 RedisRead 返回未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/run/CreateTaskDraftStore.java", "status": "checked", "reason": "逐 hunk 复核 2 处任务草案 WARN 采样块改为 LogThrottler.warn；Redis 读写与返回 null 分支未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/run/LeaseService.java", "status": "checked", "reason": "逐 hunk 复核 8 处租约续租/释放/健康探测 WARN 采样块改为 LogThrottler.warn；租约状态与返回未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/run/RedisFrameStore.java", "status": "checked", "reason": "逐 hunk 复核 3 处帧归档读取 WARN 采样块改为 LogThrottler.warn；Stream 读取、裁剪与返回未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/run/RedisFrameWakeBus.java", "status": "checked", "reason": "逐 hunk 复核 7 处唤醒发布/订阅/关闭 WARN 采样块改为 LogThrottler.warn（含 1 处无 Throwable 日志）；发布状态与重试未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java", "status": "checked", "reason": "逐 hunk 复核 31 处对话轮次清理/读取 WARN 采样块改为 LogThrottler.warn；状态机、终端写入、取消检查与异常传播未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeService.java", "status": "checked", "reason": "逐 hunk 复核 18 处续跑清理/消息包/异常分支 WARN 采样块改为 LogThrottler.warn；租约、门禁、消息回退与返回未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java", "status": "checked", "reason": "逐 hunk 复核 43 处 run 索引/fence/台账/续期 WARN 采样块改为 LogThrottler.warn（含 2 处无 Throwable）；Redis 脚本、TTL、fence 与返回未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/run/SessionActivityRenewal.java", "status": "checked", "reason": "逐 hunk 复核 12 处会话活动续期 WARN 采样块改为 LogThrottler.warn（含 4 处无 Throwable）；游标、窗口、预算与返回未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java", "status": "checked", "reason": "逐 hunk 复核 30 处 SSE 写出/回放/唤醒 WARN 采样块改为 LogThrottler.warn（含 warnOnce varargs 分支与控制流改写）；帧结构、发送与状态未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/run/StartupResumeRunner.java", "status": "checked", "reason": "逐 hunk 复核 6 处启动续跑清理/扫描 WARN 采样块改为 LogThrottler.warn；租约、扫描与返回未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/run/StreamWatchdog.java", "status": "checked", "reason": "逐 hunk 复核 7 处流看门狗轮询/释放/关闭 WARN 采样块改为 LogThrottler.warn；超时、释放与返回未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/run/TurnKeepalive.java", "status": "checked", "reason": "逐 hunk 复核 2 处保活调度/发送 WARN 采样块改为 LogThrottler.warn；调度器拒绝处理与忽略语义未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/run/UsageDetails.java", "status": "checked", "reason": "逐 hunk 复核 1 处 usage 维度抽取 WARN 采样块改为 LogThrottler.warn；返回与异常捕获未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/slot/DefinitionSlotCatalog.java", "status": "checked", "reason": "逐 hunk 复核 1 处 slot options 解析 WARN 采样块改为 LogThrottler.warn；解析失败返回空列表未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/slot/TaskSlotResolver.java", "status": "checked", "reason": "逐 hunk 复核 2 处任务 slot 读取 WARN 采样块改为 LogThrottler.warn；返回 unavailable 与选择标记处理未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/tool/ContextBuilder.java", "status": "checked", "reason": "逐 hunk 复核 2 处工作区上下文读取/序列化 WARN 采样块改为 LogThrottler.warn；文本拼接与 fallback 未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolRegistry.java", "status": "checked", "reason": "逐 hunk 复核 2 处工具 bean 扫描 WARN 采样块改为 LogThrottler.warn（else if 采样条件改为 else 日志分发）；失败清单与返回未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/web/AiController.java", "status": "checked", "reason": "逐 hunk 复核 30 处请求/续期/历史接口日志采样块改为 LogThrottler（28 WARN、1 ERROR、1 INFO），删除 30 处 DEBUG 旁路并保留业务条件；HTTP/SSE 返回与异常处理未改。" },
+        { "path": "frontend/src/utils/log-caught-error.ts", "status": "checked", "reason": "逐 hunk 复核 5 秒有界窗口（512 key）状态、首条立即、最后脱敏投影/末事件时间/抑制计数补发、到期/跨窗/淘汰清理 timer 与身份校验、dedupe:false 完全绕开 Map/timer；脱敏函数与两个 console.error 参数保持。" }
+      ],
+      "domains": {
+        "dependency-reuse": { "status": "checked", "reason": "未新增或升级依赖；后端复用已有 Spring、Guava MoreExecutors/ThreadFactoryBuilder、commons-lang3 StringUtils/ArrayUtils，窗口并发使用 JDK ReentrantLock/LinkedHashMap；删除 LogSampling 的 Guava RateLimiter；前端复用既有 lodash/url-sanitize 与原生 timer，无第二套聚合器。" },
+        "java-api-style": { "status": "checked", "reason": "LogThrottler 保持 final 类私有构造器与静态入口，日志模板使用 StringUtils.join 组合而非字符串拼接；显式 import、无通配/静态 import；4 空格缩进无 Tab；有界窗口与单槽故障状态无无界集合，方法规模与复杂度通过 Checkstyle；前端沿用现有风格未引入额外工具。" },
+        "logging-exception-safety": { "status": "checked", "reason": "两阶段级别判断确保未启用不占资源、DEBUG/TRACE 直出；首条与补发保留原 logger/级别/message/args 且 Throwable 保持最后，补发元数据参数化；tick 与输出失败用未采样安全 logger 记录 WARN 并保留原故障与 suppressed/overflow，二次异常不逃出周期任务；前端仅保存输出脱敏投影，不含原始 Error/cause。" },
+        "toc-interaction": { "status": "not-affected", "reason": "本批仅修改后端日志工具/采样调用与前端诊断日志工具，无页面组件、用户文案、卡片、滚动或交互变更。" },
+        "protocol-redis-concurrency": { "status": "checked", "reason": "31 个迁移文件仅替换日志采样条件为 LogThrottler 调用，Redis 键/脚本/TTL/fence/租约/状态机/fail-closed 与重试分支未改；LogThrottler 锁内只交换状态锁外输出，周期器等不访问 Redis/数据库；前端无协议/网络行为变化。" },
+        "unicode-stream-parsing": { "status": "checked", "reason": "未修改 UTF-8 解码、SSE/JSON 帧解析、截断或字素处理逻辑；前端 sanitizeText/sanitizeStack/projectError 未改；日志改动不触及 Unicode 或流式解析语义。" },
+        "verification-review": { "status": "checked", "reason": "逐文件逐 hunk 复核暂存 35 个非测试纳管文件；IDEA Reformat Code 覆盖 33 个现存后端生产文件，仅 LogThrottler/Flusher 空白变化已复核；最终内容编译 380 生产源文件与 865 测试源文件 BUILD SUCCESS、Checkstyle 0 violations；日志专项 5 类 36 tests 全绿；前端相关 2 文件 22 tests 全绿；31 类聚焦回归 356/20/14 与 BASE 快照同命令结果及 34 条失败行逐字节一致（BASE 红色保留未写成 PASS）；独立 DeepSeek agent-1667 与独立 K3.1 Pro agent-1888 均 APPROVE/COMMIT_ALLOWED=yes；未执行完整后端全量 surefire、真实服务/Redis/Cluster/E2E/模型、PMD 或 IDEA Inspect。" }
+      }
     }
   ]
 }

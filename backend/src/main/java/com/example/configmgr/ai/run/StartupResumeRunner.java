@@ -4,7 +4,7 @@ import com.example.configmgr.ai.config.AiAvailability;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.observe.AiTrace;
-import com.example.configmgr.ai.observe.LogSampling;
+import com.example.configmgr.common.LogThrottler;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.RunIdentityScope;
 import com.example.configmgr.ai.tenant.RunKeyScope;
@@ -1394,16 +1394,14 @@ public class StartupResumeRunner {
                     // 先停续租：本任的续租拍不会再晚于 release 落到"已交还/已被别人接管"的键上。
                     this.leases.stopDriving(this.lease.key(), this.lease.owner());
                 } catch (RuntimeException ex) {
-                    if (LogSampling.canAcquire("startup-resume-runtime-catch")) {
-                        log.warn("scan single-flight renew stop failed (TTL fallback)", ex);
-                    }
+                    LogThrottler.warn(log, "startup-resume-runtime-catch",
+                            "scan single-flight renew stop failed (TTL fallback)", ex);
                 }
                 try {
                     this.leases.release(this.lease);
                 } catch (RuntimeException ex) {
-                    if (LogSampling.canAcquire("startup-resume-runtime-catch")) {
-                        log.warn("scan single-flight lease release failed (waiting TTL expiry)", ex);
-                    }
+                    LogThrottler.warn(log, "startup-resume-runtime-catch",
+                            "scan single-flight lease release failed (waiting TTL expiry)", ex);
                 }
             }
             unlockScanGate();
@@ -1502,9 +1500,7 @@ public class StartupResumeRunner {
                 future.cancel(false);
             }
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("startup-sweep-future-close")) {
-                log.warn("runtime sweep task close failed", ex);
-            }
+            LogThrottler.warn(log, "startup-sweep-future-close", "runtime sweep task close failed", ex);
         }
     }
 
@@ -1521,9 +1517,7 @@ public class StartupResumeRunner {
                 this.sweepExecutor.shutdownNow();
             }
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("startup-sweep-executor-close")) {
-                log.warn("runtime sweep executor close failed", ex);
-            }
+            LogThrottler.warn(log, "startup-sweep-executor-close", "runtime sweep executor close failed", ex);
         }
     }
 
@@ -1624,9 +1618,8 @@ public class StartupResumeRunner {
             // 会落到另一套键面 ⇒ 恒"无人持有" ⇒ 活跃轮被判死并接管 = 双驱动）。
             leaseHeld = leases != null && leases.isHeldStrict(leaseKeyOf(run, runId));
         } catch (Exception ex) {
-            if (LogSampling.canAcquire("startup-resume-exception-catch")) {
-                log.warn("runtime scan read resume lease failed runId={} (treating as active, no takeover)", runId, ex);
-            }
+            LogThrottler.warn(log, "startup-resume-exception-catch",
+                    "runtime scan read resume lease failed runId={} (treating as active, no takeover)", runId, ex);
             leaseHeld = true;
         }
         boolean liveInProcess;
@@ -1638,9 +1631,8 @@ public class StartupResumeRunner {
                     && this.registry.hasLiveSubscriber(runId, identityField(run, "tenantId"),
                     identityField(run, "userId"));
         } catch (Exception ex) {
-            if (LogSampling.canAcquire("startup-resume-exception-catch")) {
-                log.warn("runtime scan read local subscription failed runId={} (treating as active, no takeover)", runId, ex);
-            }
+            LogThrottler.warn(log, "startup-resume-exception-catch",
+                    "runtime scan read local subscription failed runId={} (treating as active, no takeover)", runId, ex);
             liveInProcess = true;
         }
         if (ageExempt) {

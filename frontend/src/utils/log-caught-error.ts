@@ -4,7 +4,6 @@ import { isObjectLike } from 'lodash'
 const LOG_DEDUP_INTERVAL_MS = 5000
 const LOG_KEY_LIMIT = 512
 const MAX_CAUSE_DEPTH = 5
-const recentLogKeys = new Map<string, number>()
 
 interface ErrorLogProjection {
   name: string
@@ -24,6 +23,16 @@ interface ErrorSource {
   cause?: unknown
   response?: { status?: unknown }
 }
+
+interface LogWindow {
+  startedAtEpochMs: number
+  lastSuppressedAtEpochMs: number
+  lastProjection: ErrorLogProjection
+  suppressedCount: number
+  timer?: ReturnType<typeof setTimeout>
+}
+
+const logWindows = new Map<string, LogWindow>()
 
 function sanitizeText(text: string): string {
   return text
@@ -87,15 +96,62 @@ function errorLogProjection(error: unknown): ErrorLogProjection {
   return projectError(error, new WeakSet<object>(), 0)
 }
 
-function rememberLogKey(key: string, now: number): void {
-  recentLogKeys.delete(key)
-  recentLogKeys.set(key, now)
-  if (recentLogKeys.size > LOG_KEY_LIMIT) {
-    const oldest = recentLogKeys.keys().next().value
-    if (oldest !== undefined) {
-      recentLogKeys.delete(oldest)
+function emitCaughtError(projection: ErrorLogProjection | (ErrorLogProjection & {
+  windowStartedAtEpochMs: number
+  windowEndedAtEpochMs: number
+  suppressedCount: number
+})): void {
+  console.error('[ui] caught error', projection)
+}
+
+function clearWindowTimer(window: LogWindow): void {
+  if (window.timer !== undefined) {
+    clearTimeout(window.timer)
+    window.timer = undefined
+  }
+}
+
+function flushWindow(key: string, window: LogWindow): void {
+  clearWindowTimer(window)
+  if (logWindows.get(key) === window) {
+    logWindows.delete(key)
+  }
+  if (window.suppressedCount === 0) {
+    return
+  }
+  emitCaughtError({
+    ...window.lastProjection,
+    windowStartedAtEpochMs: window.startedAtEpochMs,
+    windowEndedAtEpochMs: window.lastSuppressedAtEpochMs,
+    suppressedCount: window.suppressedCount
+  })
+}
+
+function openWindow(key: string, projection: ErrorLogProjection, now: number): void {
+  if (!logWindows.has(key) && logWindows.size >= LOG_KEY_LIMIT) {
+    const oldestKey = logWindows.keys().next().value
+    if (oldestKey !== undefined) {
+      const oldest = logWindows.get(oldestKey)
+      if (oldest !== undefined) {
+        flushWindow(oldestKey, oldest)
+      }
     }
   }
+  const window: LogWindow = {
+    startedAtEpochMs: now,
+    lastSuppressedAtEpochMs: now,
+    lastProjection: projection,
+    suppressedCount: 0
+  }
+  window.timer = setTimeout(() => {
+    if (logWindows.get(key) === window) {
+      flushWindow(key, window)
+    } else {
+      clearWindowTimer(window)
+    }
+  }, LOG_DEDUP_INTERVAL_MS)
+  logWindows.set(key, window)
+  emitCaughtError(projection)
 }
 
 interface LogCaughtErrorOptions {
@@ -109,13 +165,21 @@ interface LogCaughtErrorOptions {
 export function logCaughtError(error: unknown, key?: string, options?: LogCaughtErrorOptions): void {
   const projection = errorLogProjection(error)
   const stableKey = key ?? `${projection.name}:${projection.code ?? ''}:${projection.status ?? ''}`
-  if (options?.dedupe !== false) {
-    const now = Date.now()
-    const previous = recentLogKeys.get(stableKey)
-    if (previous !== undefined && now >= previous && now - previous < LOG_DEDUP_INTERVAL_MS) {
-      return
-    }
-    rememberLogKey(stableKey, now)
+  if (options?.dedupe === false) {
+    emitCaughtError(projection)
+    return
   }
-  console.error('[ui] caught error', projection)
+  const now = Date.now()
+  const existing = logWindows.get(stableKey)
+  if (existing !== undefined && now >= existing.startedAtEpochMs
+    && now - existing.startedAtEpochMs < LOG_DEDUP_INTERVAL_MS) {
+    existing.suppressedCount += 1
+    existing.lastSuppressedAtEpochMs = now
+    existing.lastProjection = projection
+    return
+  }
+  if (existing !== undefined) {
+    flushWindow(stableKey, existing)
+  }
+  openWindow(stableKey, projection, now)
 }

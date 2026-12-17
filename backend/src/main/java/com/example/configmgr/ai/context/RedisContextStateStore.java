@@ -1,7 +1,7 @@
 package com.example.configmgr.ai.context;
 
 import com.example.configmgr.ai.config.AiProperties;
-import com.example.configmgr.ai.observe.LogSampling;
+import com.example.configmgr.common.LogThrottler;
 import com.example.configmgr.ai.run.SessionActivityRenewal;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.TenantUser;
@@ -350,9 +350,8 @@ public class RedisContextStateStore implements ContextStateStore {
                 touchQuietly(key);
             }
         } catch (Exception ex) {
-            if (LogSampling.canAcquire("context-history-read")) {
-                log.warn("context history read failed sessionId={} (returning empty events)", sessionId, ex);
-            }
+            LogThrottler.warn(log, "context-history-read",
+                    "context history read failed sessionId={} (returning empty events)", sessionId, ex);
         }
         return out.isEmpty() ? List.of() : out;
     }
@@ -378,9 +377,8 @@ public class RedisContextStateStore implements ContextStateStore {
             this.redis.expire(key, this.properties.getEffectiveSessionContentTtl());
         } catch (RuntimeException ex) {
             // 续期失败不影响本次读取；后续真实活动会重试续期。
-            if (LogSampling.canAcquire("context-ttl-touch")) {
-                log.warn("context state ttl refresh failed (ignored; later activity retries)", ex);
-            }
+            LogThrottler.warn(log, "context-ttl-touch",
+                    "context state ttl refresh failed (ignored; later activity retries)", ex);
         }
     }
 

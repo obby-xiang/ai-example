@@ -12,6 +12,7 @@ import org.springframework.stereotype.Component;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.run.InstanceId;
 import com.example.configmgr.ai.tenant.TenantKeyScope;
+import com.example.configmgr.common.LogThrottler;
 
 import java.time.Duration;
 import java.util.List;
@@ -155,10 +156,9 @@ public class SettlementObservationStore {
             return new ClaimHandle(claimed == null || claimed != 0L, runId, toolCallId, token);
         } catch (RuntimeException ex) {
             RedisDegradation.record(RedisDegradation.O1_OBSERVATION_CLAIM, ex);
-            if (LogSampling.canAcquire("settlement-observation-claim")) {
-                log.warn("settlement observation slot unavailable (treated as unobserved, this line still emitted) runId={} toolCallId={}",
-                        runId, toolCallId, ex);
-            }
+            LogThrottler.warn(log, "settlement-observation-claim",
+                    "settlement observation slot unavailable (treated as unobserved, this line still emitted) runId={} toolCallId={}",
+                    runId, toolCallId, ex);
             return new ClaimHandle(true, runId, toolCallId, token);
         }
     }
@@ -181,10 +181,9 @@ public class SettlementObservationStore {
         try {
             this.redis.execute(RELEASE_SCRIPT, List.of(key), handle.toolCallId(), handle.token());
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("settlement-observation-release")) {
-                log.warn("release of settlement observation slot failed (this settlement may still be blocked) runId={} toolCallId={}",
-                        handle.runId(), handle.toolCallId(), ex);
-            }
+            LogThrottler.warn(log, "settlement-observation-release",
+                    "release of settlement observation slot failed (this settlement may still be blocked) runId={} toolCallId={}",
+                    handle.runId(), handle.toolCallId(), ex);
         }
     }
 
@@ -209,9 +208,8 @@ public class SettlementObservationStore {
             this.redis.delete(key);
             return true;
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("settlement-observation-purge")) {
-                log.warn("settlement observation slot purge failed runId={} key={}", runId, key, ex);
-            }
+            LogThrottler.warn(log, "settlement-observation-purge",
+                    "settlement observation slot purge failed runId={} key={}", runId, key, ex);
             return false;
         }
     }
@@ -221,9 +219,8 @@ public class SettlementObservationStore {
             this.redis.expire(key, this.properties.getEffectiveSessionContentTtl());
         } catch (RuntimeException ex) {
             // 自愈失败只降级：脚本本身已（原子地）置过 TTL，这里只是兜底修复旧墓碑
-            if (LogSampling.canAcquire("settlement-observation-ttl")) {
-                log.warn("settlement observation slot TTL self-heal failed key={}", key, ex);
-            }
+            LogThrottler.warn(log, "settlement-observation-ttl",
+                    "settlement observation slot TTL self-heal failed key={}", key, ex);
         }
     }
 

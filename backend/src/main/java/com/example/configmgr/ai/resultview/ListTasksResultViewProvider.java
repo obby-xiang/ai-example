@@ -1,7 +1,7 @@
 package com.example.configmgr.ai.resultview;
 
 import com.example.configmgr.ai.config.AiProperties;
-import com.example.configmgr.ai.observe.LogSampling;
+import com.example.configmgr.common.LogThrottler;
 import com.example.configmgr.ai.tools.AiTools;
 import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.service.TaskService;
@@ -97,10 +97,9 @@ public class ListTasksResultViewProvider implements ToolResultViewProvider {
             return ResultViews.table("rv-" + toolCallId, "i18n:resultview.listTasks.title", columns(), rows,
                     "i18n:resultview.listTasks.fallback", "list_tasks", viewBudget(), tasks.size(), EMPTY_TEXT);
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("list-tasks-view-build")) {
-                log.warn("list_tasks view build failed (no resultView this time; card falls back to legacy shape) toolCallId={}",
-                        toolCallId, ex);
-            }
+            LogThrottler.warn(log, "list-tasks-view-build",
+                    "list_tasks view build failed (no resultView this time; card falls back to legacy shape) toolCallId={}",
+                    toolCallId, ex);
             return null;
         }
     }

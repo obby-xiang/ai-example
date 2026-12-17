@@ -17,7 +17,7 @@ import com.example.configmgr.ai.history.ConversationTranscriptStore;
 import com.example.configmgr.ai.gate.RunContextRefresher;
 import com.example.configmgr.ai.gate.SpToolCallingManager;
 import com.example.configmgr.ai.observe.AiTrace;
-import com.example.configmgr.ai.observe.LogSampling;
+import com.example.configmgr.common.LogThrottler;
 import com.example.configmgr.ai.memory.MemoryTurn;
 import com.example.configmgr.ai.memory.MemoryWindowSnapshot;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
@@ -1127,9 +1127,8 @@ public class ResumeService {
                 leaseHeld = facility.isHeld(this.store.runLeaseKey(runId));
             } catch (RuntimeException ex) {
                 // 探针读不出来 ≠ 没人持有：按"有人持有"处理，把结论交给抢租脚本（它会给出权威答案）
-                if (LogSampling.canAcquire("resume-pre-takeover-catch")) {
-                    log.warn("pre-takeover lease read failed runId={} (left to acquire decision)", runId, ex);
-                }
+                LogThrottler.warn(log, "resume-pre-takeover-catch",
+                        "pre-takeover lease read failed runId={} (left to acquire decision)", runId, ex);
                 leaseHeld = true;
             }
             if (leaseHeld) {
@@ -1141,9 +1140,8 @@ public class ResumeService {
             snapshot = this.store.get(runId);
         } catch (RuntimeException ex) {
             // 读不出来不是"可以接管"：交给常规入口的 STATE_UNKNOWN 等既有分支处理（这里不改变方向）
-            if (LogSampling.canAcquire("resume-pre-takeover-catch")) {
-                log.warn("pre-takeover snapshot read failed runId={} (falling back to normal entry)", runId, ex);
-            }
+            LogThrottler.warn(log, "resume-pre-takeover-catch",
+                    "pre-takeover snapshot read failed runId={} (falling back to normal entry)", runId, ex);
             return null;
         }
         if (snapshot == null || !RunSnapshot.RUNNING.equals(snapshot.getStatus())) {
@@ -1262,9 +1260,8 @@ public class ResumeService {
             try {
                 return this.messageSource.getMessage("error." + ErrorCodes.AI_RESUME_FAILED, null, Locale.ENGLISH);
             } catch (NoSuchMessageException ex) {
-                if (LogSampling.canAcquire("resume-message-bundle-catch")) {
-                    log.warn("messages_en missing error.{}, falling back to en whitelist", ErrorCodes.AI_RESUME_FAILED, ex);
-                }
+                LogThrottler.warn(log, "resume-message-bundle-catch",
+                        "messages_en missing error.{}, falling back to en whitelist", ErrorCodes.AI_RESUME_FAILED, ex);
             }
         }
         return AI_RESUME_FAILED_MESSAGE_EN;
@@ -2066,9 +2063,7 @@ public class ResumeService {
         try {
             LocaleContextHolder.resetLocaleContext();
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("resume-locale-reset")) {
-                log.warn("resume locale cleanup failed runId={}", state.runId, ex);
-            }
+            LogThrottler.warn(log, "resume-locale-reset", "resume locale cleanup failed runId={}", state.runId, ex);
         }
     }
 
@@ -2076,9 +2071,7 @@ public class ResumeService {
         try {
             this.resuming.remove(state.resumeKey);
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("resume-mutex-remove")) {
-                log.warn("resume mutex cleanup failed runId={}", state.runId, ex);
-            }
+            LogThrottler.warn(log, "resume-mutex-remove", "resume mutex cleanup failed runId={}", state.runId, ex);
         }
     }
 
@@ -2086,9 +2079,7 @@ public class ResumeService {
         try {
             this.registry.close(state.runId);
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("resume-registry-close")) {
-                log.warn("resume registry close failed runId={}", state.runId, ex);
-            }
+            LogThrottler.warn(log, "resume-registry-close", "resume registry close failed runId={}", state.runId, ex);
         }
     }
 
@@ -2099,9 +2090,8 @@ public class ResumeService {
                 state.gateHeld.set(false);
             }
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("resume-gate-release")) {
-                log.warn("resume session gate release failed runId={}", state.runId, ex);
-            }
+            LogThrottler.warn(log, "resume-gate-release", "resume session gate release failed runId={}", state.runId,
+                    ex);
         }
     }
 
@@ -2109,9 +2099,7 @@ public class ResumeService {
         try {
             AiTrace.clear();
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("resume-trace-clear")) {
-                log.warn("resume trace cleanup failed runId={}", state.runId, ex);
-            }
+            LogThrottler.warn(log, "resume-trace-clear", "resume trace cleanup failed runId={}", state.runId, ex);
         }
     }
 
@@ -2121,9 +2109,7 @@ public class ResumeService {
                 this.resuming.remove(state.resumeKey);
             }
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("resume-mutex-remove")) {
-                log.warn("resume mutex cleanup failed runId={}", state.runId, ex);
-            }
+            LogThrottler.warn(log, "resume-mutex-remove", "resume mutex cleanup failed runId={}", state.runId, ex);
         }
         try {
             if (!state.handedOff && this.sessionGate != null && state.gateHeld.getAndSet(false)
@@ -2131,24 +2117,20 @@ public class ResumeService {
                 this.sessionGate.release(state.gateSessionId, state.runId, state.gateToken);
             }
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("resume-gate-release")) {
-                log.warn("resume session gate release failed runId={}", state.runId, ex);
-            }
+            LogThrottler.warn(log, "resume-gate-release", "resume session gate release failed runId={}", state.runId,
+                    ex);
         }
         try {
             AiTrace.clear();
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("resume-trace-clear")) {
-                log.warn("resume trace cleanup failed runId={}", state.runId, ex);
-            }
+            LogThrottler.warn(log, "resume-trace-clear", "resume trace cleanup failed runId={}", state.runId, ex);
         }
         if (state.identityScope != null) {
             try {
                 state.identityScope.close();
             } catch (RuntimeException ex) {
-                if (LogSampling.canAcquire("resume-identity-close")) {
-                    log.warn("resume identity close failed runId={}", state.runId, ex);
-                }
+                LogThrottler.warn(log, "resume-identity-close", "resume identity close failed runId={}", state.runId,
+                        ex);
             }
         }
     }
@@ -2798,17 +2780,14 @@ public class ResumeService {
         try {
             this.resuming.remove(resumeKey);
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("resume-mutex-remove")) {
-                log.warn("cancel finalize mutex cleanup failed runId={}", runId, ex);
-            }
+            LogThrottler.warn(log, "resume-mutex-remove", "cancel finalize mutex cleanup failed runId={}", runId, ex);
         }
         if (identityScope != null) {
             try {
                 identityScope.close();
             } catch (RuntimeException ex) {
-                if (LogSampling.canAcquire("resume-identity-close")) {
-                    log.warn("cancel finalize identity close failed runId={}", runId, ex);
-                }
+                LogThrottler.warn(log, "resume-identity-close", "cancel finalize identity close failed runId={}",
+                        runId, ex);
             }
         }
     }
@@ -2822,9 +2801,8 @@ public class ResumeService {
             try {
                 this.sessionGate.release(gateSessionId, runId, gateToken);
             } catch (RuntimeException ex) {
-                if (LogSampling.canAcquire("resume-session-gate-release")) {
-                    log.warn("cancel finalize session gate release failed sessionId={} runId={}", gateSessionId, runId, ex);
-                }
+                LogThrottler.warn(log, "resume-session-gate-release",
+                        "cancel finalize session gate release failed sessionId={} runId={}", gateSessionId, runId, ex);
             }
         }
     }
@@ -2846,9 +2824,8 @@ public class ResumeService {
         try {
             leases.release(lease);
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("resume-runtime-catch")) {
-                log.warn("cancel finalize lease release failed key={} epoch={}", lease.key(), lease.epoch(), ex);
-            }
+            LogThrottler.warn(log, "resume-runtime-catch", "cancel finalize lease release failed key={} epoch={}",
+                    lease.key(), lease.epoch(), ex);
         }
     }
 
@@ -3026,9 +3003,7 @@ public class ResumeService {
                 out.completeSubscriptions();
             }
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("resume-runtime-catch")) {
-                log.warn("resume deferred stream close failed runId={}", runId, ex);
-            }
+            LogThrottler.warn(log, "resume-runtime-catch", "resume deferred stream close failed runId={}", runId, ex);
         }
     }
 
@@ -3192,9 +3167,8 @@ public class ResumeService {
             try {
                 return this.messageSource.getMessage("error." + ErrorCodes.AI_PROVIDER_GONE, null, Locale.ENGLISH);
             } catch (NoSuchMessageException ex) {
-                if (LogSampling.canAcquire("resume-message-bundle-catch")) {
-                    log.warn("messages_en missing error.{}, falling back to en whitelist", ErrorCodes.AI_PROVIDER_GONE, ex);
-                }
+                LogThrottler.warn(log, "resume-message-bundle-catch",
+                        "messages_en missing error.{}, falling back to en whitelist", ErrorCodes.AI_PROVIDER_GONE, ex);
             }
         }
         return PROVIDER_GONE_MESSAGE_EN;

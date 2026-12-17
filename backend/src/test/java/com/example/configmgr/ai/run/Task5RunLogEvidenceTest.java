@@ -4,14 +4,12 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
-import com.example.configmgr.ai.observe.LogSampling;
+import com.example.configmgr.common.LogThrottler;
 import com.example.configmgr.common.sse.SseWriteBudget;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
 
-import java.lang.reflect.Field;
 import java.lang.reflect.Method;
-import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -37,7 +35,7 @@ class Task5RunLogEvidenceTest {
 
 			warnOnce.invoke(emitter, flag, "task5 warn runId={}", "task5 warn runId={} (already warned)",
 				new Object[]{"r-1"});
-			clearLogSampling();
+			LogThrottler.flush();
 			warnOnce.invoke(emitter, flag, "task5 warn runId={}", "task5 warn runId={} (already warned)",
 				new Object[]{"r-1"});
 
@@ -52,13 +50,6 @@ class Task5RunLogEvidenceTest {
 			logger.detachAppender(appender);
 			appender.stop();
 		}
-	}
-
-	@SuppressWarnings("unchecked")
-	private static void clearLogSampling() throws Exception {
-		Field limiters = LogSampling.class.getDeclaredField("LIMITERS");
-		limiters.setAccessible(true);
-		((Map<String, ?>) limiters.get(null)).clear();
 	}
 
 }

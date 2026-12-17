@@ -1,7 +1,7 @@
 package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiProperties;
-import com.example.configmgr.ai.observe.LogSampling;
+import com.example.configmgr.common.LogThrottler;
 import com.example.configmgr.ai.observe.RedisDegradation;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.ObjectUtils;
@@ -323,9 +323,7 @@ public class CancellationRegistry {
                 try {
                     listener.run();
                 } catch (Exception ex) {
-                    if (LogSampling.canAcquire("cancel-listener")) {
-                        log.warn("cancel listener failed runId={}", runId, ex);
-                    }
+                    LogThrottler.warn(log, "cancel-listener", "cancel listener failed runId={}", runId, ex);
                 }
             }
         }
@@ -416,9 +414,8 @@ public class CancellationRegistry {
             // <b>已知窄残留（只记录，不改变行为）</b>：若此前已因真实故障处于退避（degraded 已为 true），
             // 本次读在 try 之前已经刷新了节流锚点，这一拍会顺延既有退避 —— 它不解除已有退避，只是不再新增一次。
             if (LeaseService.isLocalThreadInterrupt(ex)) {
-                if (LogSampling.canAcquire("cancel-flag-read-interrupted")) {
-                    log.warn("cancel flag read interrupted on this thread (this tick only; no instance-wide backoff)", ex);
-                }
+                LogThrottler.warn(log, "cancel-flag-read-interrupted",
+                        "cancel flag read interrupted on this thread (this tick only; no instance-wide backoff)", ex);
                 return RedisRead.unknown(ex);
             }
             if (!this.degraded) {

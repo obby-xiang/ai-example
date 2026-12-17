@@ -27,7 +27,7 @@ import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.memory.ReasoningOrigin;
 import com.example.configmgr.ai.memory.RunMemoryMerge;
 import com.example.configmgr.ai.observe.AiTrace;
-import com.example.configmgr.ai.observe.LogSampling;
+import com.example.configmgr.common.LogThrottler;
 import com.example.configmgr.ai.observe.SettlementObservationStore;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.CorrectionPrefixes;
@@ -1442,10 +1442,9 @@ public class SpToolCallingManager implements ToolCallingManager {
         try {
             settled = this.store.pendingLenient(runId, pending.getToolCallId());
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("settled-source-read")) {
-                log.warn("could not read pending entry after execution; falling back to arguments runId={} toolCallId={}", runId,
-                        pending.getToolCallId(), ex);
-            }
+            LogThrottler.warn(log, "settled-source-read",
+                    "could not read pending entry after execution; falling back to arguments runId={} toolCallId={}",
+                    runId, pending.getToolCallId(), ex);
             settled = pending;
         }
         return ObjectUtils.getIfNull(settled, pending);
@@ -2432,9 +2431,8 @@ public class SpToolCallingManager implements ToolCallingManager {
             try {
                 ids.addAll(this.store.activeRunIds(snapshot.getSessionId()));
             } catch (RuntimeException ex) {
-                if (LogSampling.canAcquire("active-run-ids-read")) {
-                    log.warn("could not read active runs (protecting this turn only) runId={}", runId, ex);
-                }
+                LogThrottler.warn(log, "active-run-ids-read",
+                        "could not read active runs (protecting this turn only) runId={}", runId, ex);
             }
         }
         if (StringUtils.isNotBlank(runId)) {
@@ -2460,9 +2458,8 @@ public class SpToolCallingManager implements ToolCallingManager {
             return Optional.of(new PendingToolCallIds(ids));
         } catch (RuntimeException ex) {
             // 读不出来 ⇒ 本次不清（宁可不省 token，也不清掉用户可能正在复核的那一条）
-            if (LogSampling.canAcquire("pending-tool-call-ids-read")) {
-                log.warn("could not read pending entries (skipping L1 clearing this time) runId={}", runId, ex);
-            }
+            LogThrottler.warn(log, "pending-tool-call-ids-read",
+                    "could not read pending entries (skipping L1 clearing this time) runId={}", runId, ex);
             return Optional.empty();
         }
     }
@@ -2574,10 +2571,9 @@ public class SpToolCallingManager implements ToolCallingManager {
             settled = this.store.pendingLenient(runId, pending.getToolCallId());
         } catch (RuntimeException readFailure) {
             // C1：诊断路径不得二次抛（否则原始异常被替换，连 tool_call_end 都写不出）。
-            if (LogSampling.canAcquire("aborted-tool-pending-read")) {
-                log.warn("traceToolAborted could not read pending entry; using arguments runId={} toolCallId={}", runId,
-                        pending.getToolCallId(), readFailure);
-            }
+            LogThrottler.warn(log, "aborted-tool-pending-read",
+                    "traceToolAborted could not read pending entry; using arguments runId={} toolCallId={}", runId,
+                    pending.getToolCallId(), readFailure);
             settled = pending;
         }
         if (settled == null) {
@@ -3656,10 +3652,9 @@ public class SpToolCallingManager implements ToolCallingManager {
         try {
             fresh = this.store.pendingLenient(runId, pending.getToolCallId());
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("settlement-pending-read")) {
-                log.warn("settlement could not read pending entry; falling back to arguments runId={} toolCallId={}", runId,
-                        pending.getToolCallId(), ex);
-            }
+            LogThrottler.warn(log, "settlement-pending-read",
+                    "settlement could not read pending entry; falling back to arguments runId={} toolCallId={}", runId,
+                    pending.getToolCallId(), ex);
             fresh = pending;
         }
         if (fresh == null) {
@@ -3897,10 +3892,9 @@ public class SpToolCallingManager implements ToolCallingManager {
         try {
             fresh = this.store.pendingLenient(runId, pending.getToolCallId());
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("timeout-settlement-pending-read")) {
-                log.warn("settlement (timeout path) could not read pending entry; falling back to arguments runId={} toolCallId={}", runId,
-                        pending.getToolCallId(), ex);
-            }
+            LogThrottler.warn(log, "timeout-settlement-pending-read",
+                    "settlement (timeout path) could not read pending entry; falling back to arguments runId={} toolCallId={}",
+                    runId, pending.getToolCallId(), ex);
             fresh = pending;
         }
         if (fresh == null) {
@@ -3953,10 +3947,9 @@ public class SpToolCallingManager implements ToolCallingManager {
             PendingToolCall fresh = this.store.pendingLenient(runId, pending.getToolCallId());
             return fresh == null ? pending : fresh;
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("settlement-pending-read")) {
-                log.warn("settlement could not read pending entry; falling back to arguments runId={} toolCallId={}", runId,
-                        pending.getToolCallId(), ex);
-            }
+            LogThrottler.warn(log, "settlement-pending-read",
+                    "settlement could not read pending entry; falling back to arguments runId={} toolCallId={}", runId,
+                    pending.getToolCallId(), ex);
             return pending;
         }
     }
@@ -4347,10 +4340,9 @@ public class SpToolCallingManager implements ToolCallingManager {
                         pending.getToolCallId(), pending.getName());
             }
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("resume-tool-start-replay")) {
-                log.warn("resume failed to re-send tool_start (settlement not blocked) runId={} toolCallId={}", runId,
-                        pending.getToolCallId(), ex);
-            }
+            LogThrottler.warn(log, "resume-tool-start-replay",
+                    "resume failed to re-send tool_start (settlement not blocked) runId={} toolCallId={}", runId,
+                    pending.getToolCallId(), ex);
         }
     }
 
@@ -4411,9 +4403,8 @@ public class SpToolCallingManager implements ToolCallingManager {
             RunSnapshot snapshot = this.store.get(runId);
             return snapshot == null ? null : snapshot.getSessionId();
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("settlement-session-id-read")) {
-                log.warn("settlement row could not read sessionId runId={}", runId, ex);
-            }
+            LogThrottler.warn(log, "settlement-session-id-read", "settlement row could not read sessionId runId={}",
+                    runId, ex);
             return null;
         }
     }
@@ -4467,9 +4458,8 @@ public class SpToolCallingManager implements ToolCallingManager {
             }
             recordPendingTranscript(runId, latest, prompt, assistant, latest.getInFlightToolCalls());
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("parked-host-form-transcript")) {
-                log.warn("parked host form transcript write failed runId={} (park unaffected)", runId, ex);
-            }
+            LogThrottler.warn(log, "parked-host-form-transcript",
+                    "parked host form transcript write failed runId={} (park unaffected)", runId, ex);
         }
     }
 
@@ -4507,9 +4497,8 @@ public class SpToolCallingManager implements ToolCallingManager {
                 return;
             }
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("transcript-park-write-ownership")) {
-                log.warn("transcript write-ownership check failed (not written) runId={}", runId, ex);
-            }
+            LogThrottler.warn(log, "transcript-park-write-ownership",
+                    "transcript write-ownership check failed (not written) runId={}", runId, ex);
             return;
         }
         try {
@@ -4529,9 +4518,8 @@ public class SpToolCallingManager implements ToolCallingManager {
             this.transcript.append(snapshot.getSessionId(), snapshot.getTenantId(), snapshot.getUserId(), entries,
                     snapshot.getRunEpoch());
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("transcript-park-append")) {
-                log.warn("failed to write transcript park entry (park/wait unaffected) runId={}", runId, ex);
-            }
+            LogThrottler.warn(log, "transcript-park-append",
+                    "failed to write transcript park entry (park/wait unaffected) runId={}", runId, ex);
         }
     }
 
@@ -4549,9 +4537,8 @@ public class SpToolCallingManager implements ToolCallingManager {
         try {
             snapshot = this.store.get(runId);
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("transcript-batch-snapshot-read")) {
-                log.warn("transcript batch rewrite could not read snapshot (not written) runId={}", runId, ex);
-            }
+            LogThrottler.warn(log, "transcript-batch-snapshot-read",
+                    "transcript batch rewrite could not read snapshot (not written) runId={}", runId, ex);
             return;
         }
         recordSettledBatchTranscript(runId, snapshot, assistant, batch);
@@ -4588,9 +4575,8 @@ public class SpToolCallingManager implements ToolCallingManager {
                 }
             }
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("transcript-batch-pending-read")) {
-                log.warn("transcript batch rewrite could not read pending entries (not written) runId={}", runId, ex);
-            }
+            LogThrottler.warn(log, "transcript-batch-pending-read",
+                    "transcript batch rewrite could not read pending entries (not written) runId={}", runId, ex);
             return SettledBatchRead.incomplete();
         }
         List<PendingToolCall> settledBatch = new ArrayList<>(batch.size());
@@ -4670,9 +4656,9 @@ public class SpToolCallingManager implements ToolCallingManager {
                 return;
             }
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("transcript-batch-write-ownership")) {
-                log.warn("transcript write-ownership check failed (batch settlement does not rewrite tool cards) runId={}", runId, ex);
-            }
+            LogThrottler.warn(log, "transcript-batch-write-ownership",
+                    "transcript write-ownership check failed (batch settlement does not rewrite tool cards) runId={}",
+                    runId, ex);
             return;
         }
         try {
@@ -4693,9 +4679,9 @@ public class SpToolCallingManager implements ToolCallingManager {
             }
             appendSettledTranscript(runId, snapshot, assistant, settledBatch);
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("transcript-batch-settlement-append")) {
-                log.warn("transcript batch settlement rewrite failed (tool execution/resume unaffected) runId={}", runId, ex);
-            }
+            LogThrottler.warn(log, "transcript-batch-settlement-append",
+                    "transcript batch settlement rewrite failed (tool execution/resume unaffected) runId={}", runId,
+                    ex);
         }
     }
 

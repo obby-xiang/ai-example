@@ -7,7 +7,7 @@ import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.history.TranscriptEntries;
 import com.example.configmgr.ai.history.TranscriptEntry;
 import com.example.configmgr.ai.observe.AiTrace;
-import com.example.configmgr.ai.observe.LogSampling;
+import com.example.configmgr.common.LogThrottler;
 import com.example.configmgr.ai.resultview.ResultView;
 import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
@@ -973,9 +973,8 @@ public class SseChatEmitter {
                     this.attachKeepaliveIntervalMs, this.attachKeepaliveIntervalMs, TimeUnit.MILLISECONDS);
         } catch (RejectedExecutionException ex) {
             // 调度器已关闭（停机/单测提前 shutdown）：保活缺席不影响轮次正确性
-            if (LogSampling.canAcquire("sse-attach-keepalive-schedule")) {
-                log.warn("attach keepalive timer not scheduled runId={} (scheduler shut down)", this.runId, ex);
-            }
+            LogThrottler.warn(log, "sse-attach-keepalive-schedule",
+                    "attach keepalive timer not scheduled runId={} (scheduler shut down)", this.runId, ex);
             return;
         }
         if (!this.attachKeepaliveFuture.compareAndSet(null, scheduled)) {
@@ -1049,9 +1048,8 @@ public class SseChatEmitter {
                 try {
                     payload = AiJsonUtils.OBJECT_MAPPER.writeValueAsBytes(frame);
                 } catch (Exception ex) {
-                    if (LogSampling.canAcquire("sse-chat-exception-catch")) {
-                        log.warn("attach keepalive frame serialization failed runId={}", this.runId, ex);
-                    }
+                    LogThrottler.warn(log, "sse-chat-exception-catch",
+                            "attach keepalive frame serialization failed runId={}", this.runId, ex);
                     return;
                 }
                 // liveSeq = 0 ⇒ 既有心跳扇出分支：不补齐、不推进游标、不发布唤醒。
@@ -1119,9 +1117,8 @@ public class SseChatEmitter {
             }));
         } catch (RejectedExecutionException ex) {
             this.wakeLivenessCheckInFlight.set(false);
-            if (LogSampling.canAcquire("sse-wake-liveness-schedule")) {
-                log.warn("frame wake liveness check not scheduled runId={}", this.runId, ex);
-            }
+            LogThrottler.warn(log, "sse-wake-liveness-schedule", "frame wake liveness check not scheduled runId={}",
+                    this.runId, ex);
         }
     }
 
@@ -1160,9 +1157,8 @@ public class SseChatEmitter {
         try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
             snapshot = this.store.get(this.runId, identity.tenantId(), identity.userId());
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("sse-wake-liveness-snapshot")) {
-                log.warn("frame wake liveness snapshot read failed runId={} (not forcing resubscribe)", this.runId, ex);
-            }
+            LogThrottler.warn(log, "sse-wake-liveness-snapshot",
+                    "frame wake liveness snapshot read failed runId={} (not forcing resubscribe)", this.runId, ex);
             return;
         }
         if (snapshot == null) {
@@ -1247,9 +1243,8 @@ public class SseChatEmitter {
             }));
         } catch (RejectedExecutionException ex) {
             this.archiveReconcileInFlight.set(false);
-            if (LogSampling.canAcquire("sse-archive-reconcile-schedule")) {
-                log.warn("archive reconcile not scheduled runId={} (next reconcile window retries)", this.runId, ex);
-            }
+            LogThrottler.warn(log, "sse-archive-reconcile-schedule",
+                    "archive reconcile not scheduled runId={} (next reconcile window retries)", this.runId, ex);
         }
     }
 
@@ -1411,9 +1406,7 @@ public class SseChatEmitter {
         try {
             hook.run();
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("sse-chat-runtime-catch")) {
-                log.warn("emitter reclaim hook failed runId={}", this.runId, ex);
-            }
+            LogThrottler.warn(log, "sse-chat-runtime-catch", "emitter reclaim hook failed runId={}", this.runId, ex);
         }
     }
 
@@ -1530,10 +1523,9 @@ public class SseChatEmitter {
         int failures = this.wakeSubscribeFailures.incrementAndGet();
         long delay = wakeSubscribeRetryDelayMs(failures);
         this.nextWakeSubscribeRetryAtMs.set(System.currentTimeMillis() + delay);
-        if (LogSampling.canAcquire("sse-wake-retry")) {
-            log.warn("frame wake subscribe failed runId={} failures={} retryDelayMs={} (bounded backoff)",
-                    this.runId, failures, delay);
-        }
+        LogThrottler.warn(log, "sse-wake-retry",
+                "frame wake subscribe failed runId={} failures={} retryDelayMs={} (bounded backoff)",
+                this.runId, failures, delay);
     }
 
     static long wakeSubscribeRetryDelayMs(int failures) {
@@ -1749,9 +1741,8 @@ public class SseChatEmitter {
                 tail = this.frames.readRawFrom(this.runId, lastSeq - 1L, 1);
             }
         } catch (Exception ex) {
-            if (LogSampling.canAcquire("sse-chat-exception-catch")) {
-                log.warn("replay terminal probe failed runId={} lastSeq={}", this.runId, lastSeq, ex);
-            }
+            LogThrottler.warn(log, "sse-chat-exception-catch", "replay terminal probe failed runId={} lastSeq={}",
+                    this.runId, lastSeq, ex);
             return false;
         }
         if (CollectionUtils.isEmpty(tail)) {
@@ -1846,9 +1837,8 @@ public class SseChatEmitter {
                     }
                 }
             } catch (RuntimeException ex) {
-                if (LogSampling.canAcquire("sse-chat-runtime-catch")) {
-                    log.warn("driver floor read failed runId={} (unknown; failure exit still emits)", this.runId, ex);
-                }
+                LogThrottler.warn(log, "sse-chat-runtime-catch",
+                        "driver floor read failed runId={} (unknown; failure exit still emits)", this.runId, ex);
                 floor = -1L;
             }
         }
@@ -2336,8 +2326,8 @@ public class SseChatEmitter {
     private void warnOnce(AtomicBoolean flag, String message, String repeatMessage, Object... arguments) {
         if (flag.compareAndSet(false, true)) {
             log.warn(message, arguments);
-        } else if (LogSampling.canAcquire("sse-warn-once-repeat")) {
-            log.warn(repeatMessage, arguments);
+        } else {
+            LogThrottler.warn(log, "sse-warn-once-repeat", repeatMessage, arguments);
         }
     }
 
@@ -2345,8 +2335,10 @@ public class SseChatEmitter {
         if (this.replayFrameDropWarned.compareAndSet(false, true)) {
             log.warn("replay frame {} failed, frame dropped (seq hole possible; first warning per emitter, repeats sampled) "
                     + "runId={} type={} seq={}", stage, this.runId, type, seq, ex);
-        } else if (LogSampling.canAcquire("sse-replay-frame-drop")) {
-            log.warn("replay frame {} failed again, frame dropped runId={} type={} seq={}", stage, this.runId, type, seq, ex);
+        } else {
+            LogThrottler.warn(log, "sse-replay-frame-drop",
+                    "replay frame {} failed again, frame dropped runId={} type={} seq={}", stage, this.runId, type, seq,
+                    ex);
         }
     }
 
@@ -2628,9 +2620,8 @@ public class SseChatEmitter {
         try {
             return this.frames.lastSeqIfKnown(this.runId);
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("sse-chat-runtime-catch")) {
-                log.warn("replay continuation tail probe failed runId={}", this.runId, ex);
-            }
+            LogThrottler.warn(log, "sse-chat-runtime-catch", "replay continuation tail probe failed runId={}",
+                    this.runId, ex);
             return null;
         }
     }
@@ -2672,9 +2663,8 @@ public class SseChatEmitter {
         try {
             raw = this.frames.readRawFrom(this.runId, cursor, pageLimit);
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("sse-chat-runtime-catch")) {
-                log.warn("archive probe raw read failed runId={} cursor={}", this.runId, cursor, ex);
-            }
+            LogThrottler.warn(log, "sse-chat-runtime-catch", "archive probe raw read failed runId={} cursor={}",
+                    this.runId, cursor, ex);
             return new ArchivePage(ArchiveScan.UNKNOWN, cursor, 0);
         }
         if (CollectionUtils.isEmpty(raw)) {
@@ -2702,9 +2692,8 @@ public class SseChatEmitter {
         try {
             typed = this.frames.readFromWithStatus(this.runId, cursor, pageLimit);
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("sse-chat-runtime-catch")) {
-                log.warn("archive probe compat reader failed runId={} cursor={}", this.runId, cursor, ex);
-            }
+            LogThrottler.warn(log, "sse-chat-runtime-catch", "archive probe compat reader failed runId={} cursor={}",
+                    this.runId, cursor, ex);
             return new ArchivePage(ArchiveScan.UNKNOWN, cursor, 0);
         }
         if (typed == null || typed.degraded() || typed.truncated()) {
@@ -2757,10 +2746,9 @@ public class SseChatEmitter {
             FrameStore.ReadResult meta = this.frames.replayMeta(this.runId, afterSeq);
             return meta == null || meta.degraded() || meta.truncated();
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("sse-archive-meta-probe")) {
-                log.warn("archive metadata probe failed runId={} afterSeq={} (treated as unavailable/truncated)",
-                        this.runId, afterSeq, ex);
-            }
+            LogThrottler.warn(log, "sse-archive-meta-probe",
+                    "archive metadata probe failed runId={} afterSeq={} (treated as unavailable/truncated)",
+                    this.runId, afterSeq, ex);
             return true;
         }
     }
@@ -2817,9 +2805,8 @@ public class SseChatEmitter {
             try {
                 page = this.frames.readRawAfterEntry(this.runId, cursor, pageLimit);
             } catch (RuntimeException ex) {
-                if (LogSampling.canAcquire("sse-chat-runtime-catch")) {
-                    log.warn("archive physical read failed runId={} cursor={}", this.runId, cursor, ex);
-                }
+                LogThrottler.warn(log, "sse-chat-runtime-catch", "archive physical read failed runId={} cursor={}",
+                        this.runId, cursor, ex);
                 return ArchiveScan.UNKNOWN;
             }
             if (page == null) {
@@ -3948,10 +3935,9 @@ public class SseChatEmitter {
         try {
             archived = this.frames.readFromWithStatus(this.runId, 0L, 0);
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("sse-chat-runtime-catch")) {
-                log.warn("transcript terminal archive read failed runId={} stage=archive_read entryId=- count=0",
-                        this.runId, ex);
-            }
+            LogThrottler.warn(log, "sse-chat-runtime-catch",
+                    "transcript terminal archive read failed runId={} stage=archive_read entryId=- count=0",
+                    this.runId, ex);
             return new ArchivedTranscriptTerminal(false, null);
         }
         if (archived == null || archived.degraded() || archived.truncated()
@@ -4257,10 +4243,9 @@ public class SseChatEmitter {
             }
             return tail;
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("sse-chat-runtime-catch")) {
-                log.warn("transcript timeline archive metadata read failed runId={} stage=timeline_meta entryId=- "
-                        + "count=0", this.runId, ex);
-            }
+            LogThrottler.warn(log, "sse-chat-runtime-catch",
+                    "transcript timeline archive metadata read failed runId={} stage=timeline_meta entryId=- "
+                            + "count=0", this.runId, ex);
             return null;
         }
     }
@@ -4270,10 +4255,9 @@ public class SseChatEmitter {
             List<FrameStore.RawFrame> raw = this.frames.readRawFrom(this.runId, 0L, ARCHIVE_SCAN_BUDGET);
             return raw == null ? Optional.empty() : Optional.of(new RawFrames(raw));
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("sse-chat-runtime-catch")) {
-                log.warn("transcript timeline archive raw read failed runId={} stage=timeline_raw entryId=- count=0",
-                        this.runId, ex);
-            }
+            LogThrottler.warn(log, "sse-chat-runtime-catch",
+                    "transcript timeline archive raw read failed runId={} stage=timeline_raw entryId=- count=0",
+                    this.runId, ex);
             return Optional.empty();
         }
     }
@@ -4507,10 +4491,9 @@ public class SseChatEmitter {
                     localRange, localBySeq.size(), archivedRange, archivedBySeq.size(), firstDiff,
                     frameCount, degraded, truncated);
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("transcript-archive-diagnostic")) {
-                log.warn("transcript timeline archive comparison skipped runId={} reason=diagnostic_failed",
-                        this.runId, ex);
-            }
+            LogThrottler.warn(log, "transcript-archive-diagnostic",
+                    "transcript timeline archive comparison skipped runId={} reason=diagnostic_failed",
+                    this.runId, ex);
         }
     }
 
@@ -5142,9 +5125,8 @@ public class SseChatEmitter {
                 this.pendingHeartbeatActivity = false;
                 this.pendingBusinessActivityStamp = 0L;
             }
-            if (LogSampling.canAcquire("sse-activity-touch-schedule")) {
-                log.warn("activity touch not scheduled runId={}", this.runId, ex);
-            }
+            LogThrottler.warn(log, "sse-activity-touch-schedule", "activity touch not scheduled runId={}",
+                    this.runId, ex);
         }
     }
 
@@ -5168,9 +5150,7 @@ public class SseChatEmitter {
                         this.store.touchBusinessActivity(this.runId, businessStamp);
                     }
                 } catch (RuntimeException ex) {
-                    if (LogSampling.canAcquire("sse-activity-touch")) {
-                        log.warn("activity touch failed runId={}", this.runId, ex);
-                    }
+                    LogThrottler.warn(log, "sse-activity-touch", "activity touch failed runId={}", this.runId, ex);
                 }
             }
             synchronized (this.activityTouchLock) {
@@ -5305,8 +5285,9 @@ public class SseChatEmitter {
             authority = LeaseService.LeaseAuthority.UNAVAILABLE;
             if (this.authorityReadFailureWarned.compareAndSet(false, true)) {
                 log.warn("resume authority read failed runId={} (UNAVAILABLE, read-only recovery; business frames not archived)", this.runId, ex);
-            } else if (LogSampling.canAcquire("sse-authority-read-failure")) {
-                log.warn("resume authority read failed again runId={} (already warned)", this.runId, ex);
+            } else {
+                LogThrottler.warn(log, "sse-authority-read-failure",
+                        "resume authority read failed again runId={} (already warned)", this.runId, ex);
             }
         }
         if (authority == null || !authority.isReadOnly() && this.store.isWritePermitted(this.runId, "event frame")) {
@@ -5548,9 +5529,8 @@ public class SseChatEmitter {
                     UNARCHIVED_TERMINAL_GRACE_SECONDS, TimeUnit.SECONDS);
         } catch (RejectedExecutionException ex) {
             sub.unarchivedTerminalGrace.set(false);
-            if (LogSampling.canAcquire("sse-offline-terminal-grace")) {
-                log.warn("offline reattach terminal grace not scheduled runId={} (scheduler shut down)", this.runId, ex);
-            }
+            LogThrottler.warn(log, "sse-offline-terminal-grace",
+                    "offline reattach terminal grace not scheduled runId={} (scheduler shut down)", this.runId, ex);
         }
     }
 
@@ -5559,9 +5539,8 @@ public class SseChatEmitter {
             this.deliveryExecutor.execute(AiTrace.wrap(() -> runUnarchivedTerminalGrace(sub, scheduledGeneration)));
         } catch (RejectedExecutionException ex) {
             sub.unarchivedTerminalGrace.set(false);
-            if (LogSampling.canAcquire("sse-offline-terminal-grace")) {
-                log.warn("offline reattach terminal grace not dispatched runId={}", this.runId, ex);
-            }
+            LogThrottler.warn(log, "sse-offline-terminal-grace",
+                    "offline reattach terminal grace not dispatched runId={}", this.runId, ex);
         }
     }
 
@@ -5620,9 +5599,9 @@ public class SseChatEmitter {
                 return snapshot != null && RunSnapshot.isTerminal(snapshot.getStatus());
             }
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("sse-chat-runtime-catch")) {
-                log.warn("offline reattach terminal grace snapshot read failed runId={} (synthesis abandoned)", this.runId, ex);
-            }
+            LogThrottler.warn(log, "sse-chat-runtime-catch",
+                    "offline reattach terminal grace snapshot read failed runId={} (synthesis abandoned)", this.runId,
+                    ex);
             return false;
         }
     }
@@ -5911,9 +5890,8 @@ public class SseChatEmitter {
         try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
             bus.publish(this.runId, seq, terminal);
         } catch (Exception ex) {
-            if (LogSampling.canAcquire("sse-chat-exception-catch")) {
-                log.warn("frame wake publish failed runId={} seq={}", this.runId, seq, ex);
-            }
+            LogThrottler.warn(log, "sse-chat-exception-catch", "frame wake publish failed runId={} seq={}",
+                    this.runId, seq, ex);
         }
     }
 
@@ -6173,9 +6151,8 @@ public class SseChatEmitter {
             }));
         } catch (RejectedExecutionException ex) {
             // 池拒绝：本拍不续（帧仍在归档，下一次唤醒/重挂兜底），不丢已入队帧。
-            if (LogSampling.canAcquire("sse-wake-continuation-schedule")) {
-                log.warn("wake local continuation not scheduled runId={} cursor={}", this.runId, cursor, ex);
-            }
+            LogThrottler.warn(log, "sse-wake-continuation-schedule",
+                    "wake local continuation not scheduled runId={} cursor={}", this.runId, cursor, ex);
         }
     }
 
@@ -6700,9 +6677,8 @@ public class SseChatEmitter {
      * 写出失败的统一日志口径（Q8②：它是"这一个订阅者没了"，不是本轮失败）。
      */
     private void logWriteFailure(Exception ex) {
-        if (LogSampling.canAcquire("sse-write-failure")) {
-            log.warn("SSE write failed (client disconnected?) runId={}", this.runId, ex);
-        }
+        LogThrottler.warn(log, "sse-write-failure", "SSE write failed (client disconnected?) runId={}", this.runId,
+                ex);
     }
 
     /**
@@ -6805,9 +6781,7 @@ public class SseChatEmitter {
         try {
             sub.emitter.complete();
         } catch (Exception ex) {
-            if (LogSampling.canAcquire("sse-chat-exception-catch")) {
-                log.warn("SSE complete failed runId={}", this.runId, ex);
-            }
+            LogThrottler.warn(log, "sse-chat-exception-catch", "SSE complete failed runId={}", this.runId, ex);
         }
     }
 

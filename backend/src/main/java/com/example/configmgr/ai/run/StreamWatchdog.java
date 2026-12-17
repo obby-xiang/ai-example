@@ -2,7 +2,7 @@ package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.observe.AiTrace;
-import com.example.configmgr.ai.observe.LogSampling;
+import com.example.configmgr.common.LogThrottler;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.RunIdentityScope;
 import com.example.configmgr.ai.tenant.TenantUser;
@@ -219,9 +219,8 @@ public class StreamWatchdog implements AutoCloseable {
         try (RunIdentityScope.Scope ignored = RunIdentityScope.open(this.identity)) {
             tickOnce();
         } catch (Exception ex) {
-            if (LogSampling.canAcquire("watchdog-identity-scope")) {
-                log.warn("watchdog identity scope failed runId={}", this.runId, ex);
-            }
+            LogThrottler.warn(log, "watchdog-identity-scope", "watchdog identity scope failed runId={}", this.runId,
+                    ex);
         }
     }
 
@@ -279,9 +278,7 @@ public class StreamWatchdog implements AutoCloseable {
                         + this.config.getInterEventTimeout() + ")");
             }
         } catch (Exception ex) {
-            if (LogSampling.canAcquire("watchdog-tick")) {
-                log.warn("watchdog tick failed runId={}", this.runId, ex);
-            }
+            LogThrottler.warn(log, "watchdog-tick", "watchdog tick failed runId={}", this.runId, ex);
         }
     }
 
@@ -316,9 +313,7 @@ public class StreamWatchdog implements AutoCloseable {
                 fire(StreamViolationException.CANCELLED, "turn cancelled (cancel flag set)");
             }
         } catch (Exception ex) {
-            if (LogSampling.canAcquire("watchdog-cancel-poll")) {
-                log.warn("watchdog cancel poll failed runId={}", this.runId, ex);
-            }
+            LogThrottler.warn(log, "watchdog-cancel-poll", "watchdog cancel poll failed runId={}", this.runId, ex);
         }
     }
 
@@ -339,9 +334,8 @@ public class StreamWatchdog implements AutoCloseable {
             try {
                 current.dispose();
             } catch (Exception ex) {
-                if (LogSampling.canAcquire("watchdog-upstream-dispose")) {
-                    log.warn("upstream subscription dispose failed runId={}", this.runId, ex);
-                }
+                LogThrottler.warn(log, "watchdog-upstream-dispose", "upstream subscription dispose failed runId={}",
+                        this.runId, ex);
             }
         }
         this.onViolation.accept(new StreamViolationException(code, message));
@@ -354,23 +348,19 @@ public class StreamWatchdog implements AutoCloseable {
                 this.cancelPollFuture.cancel(false);
             }
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("watchdog-cancel-poll-close")) {
-                log.warn("cancel poll task close failed runId={}", this.runId, ex);
-            }
+            LogThrottler.warn(log, "watchdog-cancel-poll-close", "cancel poll task close failed runId={}", this.runId,
+                    ex);
         }
         try {
             this.future.cancel(false);
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("watchdog-future-close")) {
-                log.warn("watchdog task close failed runId={}", this.runId, ex);
-            }
+            LogThrottler.warn(log, "watchdog-future-close", "watchdog task close failed runId={}", this.runId, ex);
         }
         try {
             this.cancelListener.close();
         } catch (Exception ex) {
-            if (LogSampling.canAcquire("watchdog-cancel-listener-close")) {
-                log.warn("cancel listener deregistration failed runId={}", this.runId, ex);
-            }
+            LogThrottler.warn(log, "watchdog-cancel-listener-close", "cancel listener deregistration failed runId={}",
+                    this.runId, ex);
         }
     }
 

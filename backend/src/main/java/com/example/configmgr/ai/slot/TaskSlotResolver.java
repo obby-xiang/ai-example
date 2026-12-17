@@ -1,7 +1,7 @@
 package com.example.configmgr.ai.slot;
 
 import com.example.configmgr.ai.config.AiJsonUtils;
-import com.example.configmgr.ai.observe.LogSampling;
+import com.example.configmgr.common.LogThrottler;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ContextBuilder;
 import com.example.configmgr.common.ResourceNotFoundException;
@@ -108,9 +108,8 @@ public class TaskSlotResolver {
             log.warn("task #{} not found; treating task slots as uninitialized", ctx.getTaskId(), ex);
             task = null;
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("task-slot-read")) {
-                log.warn("could not read task #{}; task slots unavailable", ctx.getTaskId(), ex);
-            }
+            LogThrottler.warn(log, "task-slot-read", "could not read task #{}; task slots unavailable",
+                    ctx.getTaskId(), ex);
             return TaskSlots.unavailable(taskType);
         }
         // 自然语言不经这里：可信事实只有任务已持久化选择与 create_task 结构化候选。
@@ -242,10 +241,9 @@ public class TaskSlotResolver {
             return settings != null && settings.get("selectionInitialized") instanceof Boolean value
                     && BooleanUtils.isTrue(value);
         } catch (Exception ex) {
-            if (LogSampling.canAcquire("task-selection-settings-read")) {
-                log.warn("could not read the selection marker of task #{}; treating the selection as uninitialized",
-                        task.getId(), ex);
-            }
+            LogThrottler.warn(log, "task-selection-settings-read",
+                    "could not read the selection marker of task #{}; treating the selection as uninitialized",
+                    task.getId(), ex);
             return false;
         }
     }

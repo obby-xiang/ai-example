@@ -8,7 +8,7 @@ import com.example.configmgr.ai.config.db.AiProviderModelRepository;
 import com.example.configmgr.ai.config.db.AiProviderRepository;
 import com.example.configmgr.ai.config.db.AiSetting;
 import com.example.configmgr.ai.config.db.AiSettingRepository;
-import com.example.configmgr.ai.observe.LogSampling;
+import com.example.configmgr.common.LogThrottler;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -302,9 +302,8 @@ public class AiConfigService {
                     .map(AiConfigService::parseVersion)
                     .orElse(0L);
         } catch (Exception ex) {
-            if (log.isDebugEnabled() || LogSampling.canAcquire("config-version-read")) {
-                log.warn("config version read failed (keeping current snapshot until the next check)", ex);
-            }
+            LogThrottler.warn(log, "config-version-read",
+                    "config version read failed (keeping current snapshot until the next check)", ex);
             return null;
         }
     }

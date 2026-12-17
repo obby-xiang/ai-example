@@ -29,7 +29,7 @@ import com.example.configmgr.ai.gate.InputSanitizer;
 import com.example.configmgr.ai.gate.RunContextRefresher;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.observe.AiTrace;
-import com.example.configmgr.ai.observe.LogSampling;
+import com.example.configmgr.common.LogThrottler;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.CancelledRunFinalizer;
 import com.example.configmgr.ai.run.ClientRequestRegistry;
@@ -436,9 +436,8 @@ public class AiController {
         try {
             boundRunId = this.clientRequests.boundRunId(sessionId, clientRequestId);
         } catch (RuntimeException ex) {
-            if (log.isDebugEnabled() || LogSampling.canAcquire("client-request-pre-read")) {
-                log.warn("clientRequestId binding pre-read failed sessionId={}", sessionId, ex);
-            }
+            LogThrottler.warn(log, "client-request-pre-read", "clientRequestId binding pre-read failed sessionId={}",
+                    sessionId, ex);
         }
         if (boundRunId == null) {
             return null;
@@ -613,10 +612,9 @@ public class AiController {
     private SessionGate.Busy acquireSessionGate(String sessionId, String runId) {
         SessionGate.Busy busy = this.sessionGate.acquire(sessionId, runId);
         if (busy != null && !busy.unknown() && isDeadRound(busy.runId())) {
-            if (log.isDebugEnabled() || LogSampling.canAcquire("dead-session-gate")) {
-                log.warn("session gate held by dead run, allowing new turn sessionId={} deadRunId={} newRunId={}",
-                        sessionId, busy.runId(), runId);
-            }
+            LogThrottler.warn(log, "dead-session-gate",
+                    "session gate held by dead run, allowing new turn sessionId={} deadRunId={} newRunId={}",
+                    sessionId, busy.runId(), runId);
             this.sessionGate.releaseDeadHeld(sessionId, busy.runId());
             busy = this.sessionGate.acquire(sessionId, runId);
         }
@@ -650,9 +648,8 @@ public class AiController {
         try {
             claim = this.clientRequests.claim(sessionId, clientRequestId, runId);
         } catch (RuntimeException ex) {
-            if (log.isDebugEnabled() || LogSampling.canAcquire("client-request-claim")) {
-                log.warn("clientRequestId binding failed (Redis unavailable) sessionId={} runId={}", sessionId, runId, ex);
-            }
+            LogThrottler.warn(log, "client-request-claim",
+                    "clientRequestId binding failed (Redis unavailable) sessionId={} runId={}", sessionId, runId, ex);
             this.sessionGate.release(sessionId, runId);
             deny(HttpStatus.SERVICE_UNAVAILABLE, RedisAvailability.code(), sessionId, null, "reason",
                     "client_request_registry_unavailable");
@@ -694,9 +691,8 @@ public class AiController {
         try {
             this.aiRunExecutor.execute(() -> runChatTurn(service, effective, out, replyLocale, runId));
         } catch (RejectedExecutionException ex) {
-            if (log.isDebugEnabled() || LogSampling.canAcquire("turn-pool-saturated")) {
-                log.warn("suspension executor pool saturated, rejecting turn sessionId={} runId={}", sessionId, runId, ex);
-            }
+            LogThrottler.warn(log, "turn-pool-saturated",
+                    "suspension executor pool saturated, rejecting turn sessionId={} runId={}", sessionId, runId, ex);
             AiTrace.event("turn_rejected", "code", "SUSPEND_POOL_SATURATED");
             this.sessionGate.release(sessionId, runId);
             this.runRegistry.close(runId);
@@ -734,8 +730,9 @@ public class AiController {
         if (ex instanceof SessionExpiredException || ex instanceof SessionPurgedException) {
             log.info("session terminal state before model call sessionId={} runId={} code={}", sessionId, runId,
                     errorCode);
-        } else if (log.isDebugEnabled() || LogSampling.canAcquire("outside-turn-exception")) {
-            log.error("uncaught exception in AI turn sessionId={} runId={}", sessionId, runId, ex);
+        } else {
+            LogThrottler.error(log, "outside-turn-exception", "uncaught exception in AI turn sessionId={} runId={}",
+                    sessionId, runId, ex);
         }
         AiTrace.eventOn(runId, sessionId, "turn_exception", "code", "UNCAUGHT",
                 "type", ex.getClass().getSimpleName(), "msg", "Uncaught exception in AI turn");
@@ -760,9 +757,8 @@ public class AiController {
         try {
             this.clientRequests.releaseBinding(sessionId, clientRequestId, runId);
         } catch (RuntimeException ex) {
-            if (log.isDebugEnabled() || LogSampling.canAcquire("client-request-release-unstarted")) {
-                log.warn("releasing clientRequestId binding of unstarted turn failed sessionId={}", sessionId, ex);
-            }
+            LogThrottler.warn(log, "client-request-release-unstarted",
+                    "releasing clientRequestId binding of unstarted turn failed sessionId={}", sessionId, ex);
         }
     }
 
@@ -845,10 +841,9 @@ public class AiController {
             }
             return written;
         } catch (RuntimeException writeEx) {
-            if (log.isDebugEnabled() || LogSampling.canAcquire("outside-turn-failure-write")) {
-                log.warn("outside-turn failure state write failed runId={} (error frame still sent; recovery falls back to snapshot/lease)",
-                        runId, writeEx);
-            }
+            LogThrottler.warn(log, "outside-turn-failure-write",
+                    "outside-turn failure state write failed runId={} (error frame still sent; recovery falls back to snapshot/lease)",
+                    runId, writeEx);
             return true;
         }
     }
@@ -861,10 +856,9 @@ public class AiController {
             log.info("outside-turn exception emits no terminal frame: cancel flag set and snapshot absent (cancel first) runId={}", runId);
             return false;
         }
-        if (log.isDebugEnabled() || LogSampling.canAcquire("outside-turn-before-snapshot")) {
-            log.warn("outside-turn exception before snapshot creation runId={} code={}; not creating snapshot (no naked save), error frame only",
-                    runId, code);
-        }
+        LogThrottler.warn(log, "outside-turn-before-snapshot",
+                "outside-turn exception before snapshot creation runId={} code={}; not creating snapshot (no naked save), error frame only",
+                runId, code);
         return true;
     }
 
@@ -972,16 +966,16 @@ public class AiController {
                 if (this.runStore.updateContextIfSuspended(snapshot, mergedContext)) {
                     log.info("workspace context written back to snapshot during suspension runId={} page={} taskId={} step={}",
                             runId, merged.getPage(), merged.getTaskId(), merged.getStep());
-                } else if (log.isDebugEnabled() || LogSampling.canAcquire("workspace-context-cas-miss")) {
-                    log.info("workspace context write skipped (snapshot changed during suspension; resume keeps previous context) runId={}",
+                } else {
+                    LogThrottler.info(log, "workspace-context-cas-miss",
+                            "workspace context write skipped (snapshot changed during suspension; resume keeps previous context) runId={}",
                             runId);
                 }
             }
         } catch (RuntimeException ex) {
-            if (log.isDebugEnabled() || LogSampling.canAcquire("workspace-context-writeback")) {
-                log.warn("workspace context write-back during suspension failed (ignored; resume falls back to previous context) runId={}",
-                        runId, ex);
-            }
+            LogThrottler.warn(log, "workspace-context-writeback",
+                    "workspace context write-back during suspension failed (ignored; resume falls back to previous context) runId={}",
+                    runId, ex);
         }
         return null;
     }
@@ -1504,9 +1498,8 @@ public class AiController {
             boolean handedOff = this.cancelFinalizer.handOff(runId, "CANCEL_REATTACH_PENDING");
             log.info("reattach handed off cancelled pending run runId={} handedOff={}", runId, handedOff);
         } catch (RuntimeException ex) {
-            if (log.isDebugEnabled() || LogSampling.canAcquire("reattach-cancel-handoff")) {
-                log.warn("reattach cancel finalizer hand-off failed runId={}", runId, ex);
-            }
+            LogThrottler.warn(log, "reattach-cancel-handoff", "reattach cancel finalizer hand-off failed runId={}",
+                    runId, ex);
         }
     }
 
@@ -1514,10 +1507,9 @@ public class AiController {
         try {
             return this.confirmGate.convergeExpiredParkedFrontend(runId);
         } catch (RuntimeException ex) {
-            if (log.isDebugEnabled() || LogSampling.canAcquire("reattach-expired-converge")) {
-                log.warn("reattach failed to consume expired park entries runId={} (treating as still waiting, subscription kept)",
-                        runId, ex);
-            }
+            LogThrottler.warn(log, "reattach-expired-converge",
+                    "reattach failed to consume expired park entries runId={} (treating as still waiting, subscription kept)",
+                    runId, ex);
             return 0;
         }
     }
@@ -1533,9 +1525,8 @@ public class AiController {
                         healed == null ? null : healed.outcome());
             }
         } catch (RuntimeException ex) {
-            if (log.isDebugEnabled() || LogSampling.canAcquire("reattach-self-heal")) {
-                log.warn("reattach self-heal reconcile failed runId={} (closing subscription, no leak)", runId, ex);
-            }
+            LogThrottler.warn(log, "reattach-self-heal",
+                    "reattach self-heal reconcile failed runId={} (closing subscription, no leak)", runId, ex);
             out.completeSubscriptions();
         }
     }
@@ -1773,9 +1764,8 @@ public class AiController {
         try {
             return this.cancellations.cancelState(runId) == CancellationRegistry.CancelState.CANCELLED;
         } catch (RuntimeException ex) {
-            if (log.isDebugEnabled() || LogSampling.canAcquire("cancel-flag-read")) {
-                log.warn("reading cancel flag failed runId={} (continuing as not cancelled)", runId, ex);
-            }
+            LogThrottler.warn(log, "cancel-flag-read",
+                    "reading cancel flag failed runId={} (continuing as not cancelled)", runId, ex);
             return false;
         }
     }
@@ -1792,9 +1782,8 @@ public class AiController {
             Long atMs = com.example.configmgr.common.jackson.JsonValues.longValue(head.getFirst().get("atMs"));
             return ObjectUtils.getIfNull(atMs, 0L);
         } catch (RuntimeException ex) {
-            if (log.isDebugEnabled() || LogSampling.canAcquire("archive-head-read")) {
-                log.warn("reading first archived frame failed runId={} (reporting elapsedMs=0)", runId, ex);
-            }
+            LogThrottler.warn(log, "archive-head-read",
+                    "reading first archived frame failed runId={} (reporting elapsedMs=0)", runId, ex);
             return 0L;
         }
     }
@@ -1819,9 +1808,8 @@ public class AiController {
             String type = String.valueOf(frame.get("type"));
             return "done".equals(type) || "error".equals(type) ? new LinkedHashMap<>(frame) : Map.of();
         } catch (RuntimeException ex) {
-            if (log.isDebugEnabled() || LogSampling.canAcquire("archive-tail-read")) {
-                log.warn("reading last archived frame failed runId={} (treating as non-terminal, still preparing)", runId, ex);
-            }
+            LogThrottler.warn(log, "archive-tail-read",
+                    "reading last archived frame failed runId={} (treating as non-terminal, still preparing)", runId, ex);
             return Map.of();
         }
     }
@@ -1842,9 +1830,9 @@ public class AiController {
             }
             return false;
         } catch (RuntimeException ex) {
-            if (log.isDebugEnabled() || LogSampling.canAcquire("reattach-pending-read")) {
-                log.warn("reattach failed to read pending entries runId={} (closing as park, no hanging connection)", runId, ex);
-            }
+            LogThrottler.warn(log, "reattach-pending-read",
+                    "reattach failed to read pending entries runId={} (closing as park, no hanging connection)", runId,
+                    ex);
             return true;
         }
     }
@@ -1877,9 +1865,8 @@ public class AiController {
         } catch (Exception ex) {
             // 租约设施不可读 ⇒ 按"可能有人持有"处理（不放行），与 E3 的保守方向相反是因为
             // 这里的错误方向是并发双跑，不能靠乐观兜底
-            if (log.isDebugEnabled() || LogSampling.canAcquire("resume-lease-read")) {
-                log.warn("reading resume lease failed runId={} (treating lease as held)", heldRunId, ex);
-            }
+            LogThrottler.warn(log, "resume-lease-read",
+                    "reading resume lease failed runId={} (treating lease as held)", heldRunId, ex);
             leaseHeld = true;
         }
         // 空写出器不算活跃：只有真实订阅才保留会话门。
@@ -1947,15 +1934,14 @@ public class AiController {
         try {
             SessionActivityRenewal.Result result = renewal.renewActivity(identity.tenantId(), identity.userId(),
                     sessionId, StringUtils.trimToNull(runId), AiSessionService.keyFor(sessionId, identity));
-            if (result == SessionActivityRenewal.Result.FAILED
-                    && (log.isDebugEnabled() || LogSampling.canAcquire("ai-controller-activity-renew-result"))) {
-                log.warn("session activity renewal after user action did not renew sessionId={} runId={} result={}",
+            if (result == SessionActivityRenewal.Result.FAILED) {
+                LogThrottler.warn(log, "ai-controller-activity-renew-result",
+                        "session activity renewal after user action did not renew sessionId={} runId={} result={}",
                         sessionId, runId, result);
             }
         } catch (RuntimeException ex) {
-            if (log.isDebugEnabled() || LogSampling.canAcquire("ai-controller-activity-renew")) {
-                log.warn("session activity renewal after user action failed sessionId={} runId={}", sessionId, runId, ex);
-            }
+            LogThrottler.warn(log, "ai-controller-activity-renew",
+                    "session activity renewal after user action failed sessionId={} runId={}", sessionId, runId, ex);
         }
     }
 
@@ -2005,10 +1991,9 @@ public class AiController {
         try {
             outcome = this.clientRequests.cancel(request.sessionId(), request.clientRequestId());
         } catch (RuntimeException ex) {
-            if (log.isDebugEnabled() || LogSampling.canAcquire("cancel-client-request")) {
-                log.warn("cancel by clientRequestId failed sessionId={} clientRequestId={}", request.sessionId(),
-                        request.clientRequestId(), ex);
-            }
+            LogThrottler.warn(log, "cancel-client-request",
+                    "cancel by clientRequestId failed sessionId={} clientRequestId={}", request.sessionId(),
+                    request.clientRequestId(), ex);
             return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
         }
         Map<String, Object> body = new LinkedHashMap<>();
@@ -2037,9 +2022,8 @@ public class AiController {
             RunSnapshot snapshot = ownedRun(outcome.runId());
             cancelBody = cancelKnownRun(outcome.runId(), snapshot);
         } catch (RuntimeException ex) {
-            if (log.isDebugEnabled() || LogSampling.canAcquire("cancel-bound-run")) {
-                log.warn("cancel of run bound to clientRequestId failed runId={}", outcome.runId(), ex);
-            }
+            LogThrottler.warn(log, "cancel-bound-run", "cancel of run bound to clientRequestId failed runId={}",
+                    outcome.runId(), ex);
             return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
         }
         body.putAll(cancelBody);
@@ -2151,10 +2135,9 @@ public class AiController {
             OptionalLong last = frames.lastSeqIfKnown(runId);
             return last.isPresent() && last.getAsLong() > 0L;
         } catch (RuntimeException ex) {
-            if (log.isDebugEnabled() || LogSampling.canAcquire("cancel-archive-ownership")) {
-                log.warn("reading archive for cancel ownership check failed runId={} (treating as unowned, cancel flag not written)",
-                        runId, ex);
-            }
+            LogThrottler.warn(log, "cancel-archive-ownership",
+                    "reading archive for cancel ownership check failed runId={} (treating as unowned, cancel flag not written)",
+                    runId, ex);
             return false;
         }
     }
@@ -2347,9 +2330,8 @@ public class AiController {
             gap = read.truncated();
         } catch (RuntimeException ex) {
             readable = false;
-            if (log.isDebugEnabled() || LogSampling.canAcquire("archive-integrity-probe")) {
-                log.warn("archive integrity probe failed runId={} (treated as not provably complete)", runId, ex);
-            }
+            LogThrottler.warn(log, "archive-integrity-probe",
+                    "archive integrity probe failed runId={} (treated as not provably complete)", runId, ex);
         }
         body.put("archiveFirstSeq", firstSeq);
         body.put("archiveReadable", readable);
@@ -2676,9 +2658,8 @@ public class AiController {
         try {
             transcriptPage = this.transcript.readPage(sessionId, before, latest);
         } catch (RuntimeException ex) {
-            if (log.isDebugEnabled() || LogSampling.canAcquire("history-transcript-read")) {
-                log.warn("history transcript read failed sessionId={}", sessionId, ex);
-            }
+            LogThrottler.warn(log, "history-transcript-read", "history transcript read failed sessionId={}", sessionId,
+                    ex);
             return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
         }
         List<Map<String, Object>> page = transcriptItems(projectableTranscriptEntries(transcriptPage.entries()));
@@ -2708,9 +2689,8 @@ public class AiController {
         try {
             raw = this.contextStateStore.events(sessionId);
         } catch (RuntimeException ex) {
-            if (log.isDebugEnabled() || LogSampling.canAcquire("history-compaction-read")) {
-                log.warn("history compaction facts read failed sessionId={} (returning empty events)", sessionId, ex);
-            }
+            LogThrottler.warn(log, "history-compaction-read",
+                    "history compaction facts read failed sessionId={} (returning empty events)", sessionId, ex);
             return List.of();
         }
         if (CollectionUtils.isEmpty(raw)) {
@@ -2986,9 +2966,8 @@ public class AiController {
                     code == null || code.isNull() ? null : code.asText(), target);
         } catch (Exception ex) {
             // 展示增强不得让 /history 500：解析失败按"无码"处理，原文照旧
-            if (log.isDebugEnabled() || LogSampling.canAcquire("history-envelope-code-parse")) {
-                log.warn("history tool result envelope code parse failed; passing through without code", ex);
-            }
+            LogThrottler.warn(log, "history-envelope-code-parse",
+                    "history tool result envelope code parse failed; passing through without code", ex);
             return EnvelopeDisplayFacts.EMPTY;
         }
     }
@@ -3040,9 +3019,8 @@ public class AiController {
             return fields;
         } catch (Exception ex) {
             // 展示增强不得让 /history 500：解析失败按"无截断元数据"处理
-            if (log.isDebugEnabled() || LogSampling.canAcquire("history-truncation-parse")) {
-                log.warn("history tool result truncation metadata parse failed; passing through without fields", ex);
-            }
+            LogThrottler.warn(log, "history-truncation-parse",
+                    "history tool result truncation metadata parse failed; passing through without fields", ex);
             return Map.of();
         }
     }
@@ -3079,10 +3057,9 @@ public class AiController {
                         response.name(), resultText, true);
                 return view == null ? Map.of() : view.toMap();
             } catch (RuntimeException ex) {
-                if (log.isDebugEnabled() || LogSampling.canAcquire("history-result-view-build")) {
-                    log.warn("history resultView build failed (no view this time, card shape without view) tool={} toolCallId={}",
-                            response.name(), response.id(), ex);
-                }
+                LogThrottler.warn(log, "history-result-view-build",
+                        "history resultView build failed (no view this time, card shape without view) tool={} toolCallId={}",
+                        response.name(), response.id(), ex);
                 return Map.of();
             }
         }
@@ -3133,9 +3110,8 @@ public class AiController {
                 return node.path("message").asText();
             }
         } catch (Exception ex) {
-            if (log.isDebugEnabled() || LogSampling.canAcquire("history-envelope-unwrap")) {
-                log.warn("history tool result is not parseable envelope JSON; passing through raw text", ex);
-            }
+            LogThrottler.warn(log, "history-envelope-unwrap",
+                    "history tool result is not parseable envelope JSON; passing through raw text", ex);
         }
         return responseData;
     }

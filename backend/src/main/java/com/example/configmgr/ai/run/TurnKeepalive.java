@@ -1,6 +1,6 @@
 package com.example.configmgr.ai.run;
 
-import com.example.configmgr.ai.observe.LogSampling;
+import com.example.configmgr.common.LogThrottler;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.RunIdentityScope;
 import com.example.configmgr.ai.tenant.TenantUser;
@@ -216,9 +216,8 @@ public final class TurnKeepalive implements AutoCloseable {
                 this.future.set(scheduled);
             } catch (RejectedExecutionException ex) {
                 // 调度器已关闭（应用停机 / 单测提前 shutdown）：保活缺席不影响本轮正确性，采样记录 WARN
-                if (LogSampling.canAcquire("keepalive-schedule")) {
-                    log.warn("keepalive timer not scheduled runId={} (scheduler shut down)", this.runId, ex);
-                }
+                LogThrottler.warn(log, "keepalive-schedule",
+                        "keepalive timer not scheduled runId={} (scheduler shut down)", this.runId, ex);
             }
         }
     }
@@ -247,9 +246,8 @@ public final class TurnKeepalive implements AutoCloseable {
                 this.out.stage(phase, elapsedMs, this.attempt);
             } catch (RuntimeException ex) {
                 // 观测面不得反噬轮次：客户端已断/写出器已关闭/序列化异常只采样记录 WARN
-                if (LogSampling.canAcquire("keepalive-emit")) {
-                    log.warn("keepalive frame send failed (ignored) runId={} phase={}", this.runId, phase, ex);
-                }
+                LogThrottler.warn(log, "keepalive-emit", "keepalive frame send failed (ignored) runId={} phase={}",
+                        this.runId, phase, ex);
             }
         }
     }

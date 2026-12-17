@@ -3,7 +3,7 @@ package com.example.configmgr.ai.history;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.memory.SessionKeyCodec;
 import com.example.configmgr.ai.run.SessionActivityRenewal;
-import com.example.configmgr.ai.observe.LogSampling;
+import com.example.configmgr.common.LogThrottler;
 import com.example.configmgr.ai.session.SessionPurgeGuard;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.TenantKeyScope;
@@ -370,10 +370,9 @@ public class ConversationTranscriptStore {
             if (isTransientResourceFailure(ex)) {
                 throw ex;
             }
-            if (LogSampling.canAcquire("transcript-append")) {
-                log.warn("transcript append failed sessionId={} (display history does not affect this turn)",
-                        sessionId, ex);
-            }
+            LogThrottler.warn(log, "transcript-append",
+                    "transcript append failed sessionId={} (display history does not affect this turn)",
+                    sessionId, ex);
             return false;
         }
     }
@@ -407,9 +406,8 @@ public class ConversationTranscriptStore {
             if (isTransientResourceFailure(ex)) {
                 throw ex;
             }
-            if (LogSampling.canAcquire("transcript-remove")) {
-                log.warn("transcript remove failed sessionId={} (display history does not affect this turn)", sessionId, ex);
-            }
+            LogThrottler.warn(log, "transcript-remove",
+                    "transcript remove failed sessionId={} (display history does not affect this turn)", sessionId, ex);
             return false;
         }
     }
@@ -523,9 +521,8 @@ public class ConversationTranscriptStore {
         try {
             return AiJsonUtils.OBJECT_MAPPER.readValue(payload, TranscriptEntry.class);
         } catch (Exception ex) {
-            if (LogSampling.canAcquire("transcript-entry-parse")) {
-                log.warn("transcript entry parse failed (skipped) sessionId={}", sessionId, ex);
-            }
+            LogThrottler.warn(log, "transcript-entry-parse",
+                    "transcript entry parse failed (skipped) sessionId={}", sessionId, ex);
             return null;
         }
     }

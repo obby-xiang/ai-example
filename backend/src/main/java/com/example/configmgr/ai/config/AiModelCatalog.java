@@ -1,7 +1,7 @@
 package com.example.configmgr.ai.config;
 
 import com.example.configmgr.ai.config.db.AiProvider;
-import com.example.configmgr.ai.observe.LogSampling;
+import com.example.configmgr.common.LogThrottler;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.core.type.TypeReference;
 import lombok.RequiredArgsConstructor;
@@ -102,9 +102,8 @@ public class AiModelCatalog {
             });
             return Optional.of(new CachedModels(ids));
         } catch (Exception ex) {
-            if (log.isDebugEnabled() || LogSampling.canAcquire("model-catalog-cache-read")) {
-                log.warn("model catalog cache read failed providerId={} (treating as cache miss)", providerId, ex);
-            }
+            LogThrottler.warn(log, "model-catalog-cache-read",
+                    "model catalog cache read failed providerId={} (treating as cache miss)", providerId, ex);
             return Optional.empty();
         }
     }
@@ -127,9 +126,8 @@ public class AiModelCatalog {
         try {
             this.redis.opsForValue().set(CACHE_KEY_PREFIX + providerId, toJson(models), ttl);
         } catch (Exception ex) {
-            if (log.isDebugEnabled() || LogSampling.canAcquire("model-catalog-cache-write")) {
-                log.warn("model catalog cache write failed providerId={} (response is unaffected)", providerId, ex);
-            }
+            LogThrottler.warn(log, "model-catalog-cache-write",
+                    "model catalog cache write failed providerId={} (response is unaffected)", providerId, ex);
             // 缓存写入失败不影响响应。
         }
     }

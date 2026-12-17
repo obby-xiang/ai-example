@@ -2,7 +2,7 @@ package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.ai.config.AiProperties;
-import com.example.configmgr.ai.observe.LogSampling;
+import com.example.configmgr.common.LogThrottler;
 import com.example.configmgr.ai.tenant.TenantKeyScope;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -213,9 +213,8 @@ public class CreateTaskDraftStore {
         try {
             runs = this.runStoreProvider == null ? null : this.runStoreProvider.getIfAvailable();
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("task-draft-run-store-unavailable")) {
-                log.warn("RunStore unavailable, task draft skipped runId={}", runId, ex);
-            }
+            LogThrottler.warn(log, "task-draft-run-store-unavailable",
+                    "RunStore unavailable, task draft skipped runId={}", runId, ex);
             return null;
         }
         if (runs == null) {
@@ -259,9 +258,8 @@ public class CreateTaskDraftStore {
             return this.redisProvider == null ? null : this.redisProvider.getIfAvailable();
         } catch (RuntimeException ex) {
             // 轻装配/单测没有 Redis 模板：草案缺席，不影响调用方既有路径
-            if (LogSampling.canAcquire("task-draft-redis-unavailable")) {
-                log.warn("StringRedisTemplate unavailable, task draft skipped", ex);
-            }
+            LogThrottler.warn(log, "task-draft-redis-unavailable",
+                    "StringRedisTemplate unavailable, task draft skipped", ex);
             return null;
         }
     }

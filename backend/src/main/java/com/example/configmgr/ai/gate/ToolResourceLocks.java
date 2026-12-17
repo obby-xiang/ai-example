@@ -1,7 +1,7 @@
 package com.example.configmgr.ai.gate;
 
 import com.example.configmgr.ai.config.AiProperties;
-import com.example.configmgr.ai.observe.LogSampling;
+import com.example.configmgr.common.LogThrottler;
 import com.example.configmgr.ai.run.LeaseKeys;
 import com.example.configmgr.ai.run.LeaseService;
 import com.example.configmgr.ai.run.LeaseService.AcquireOutcome;
@@ -202,9 +202,8 @@ public class ToolResourceLocks {
             }
             return StringUtils.isNotBlank(jobType) && this.leaseService.isHeld(LeaseKeys.job(taskId, jobType));
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("resource-lock-read-probe")) {
-                log.warn("resource lock read-only probe failed taskId={} job={}", taskId, jobType, ex);
-            }
+            LogThrottler.warn(log, "resource-lock-read-probe",
+                    "resource lock read-only probe failed taskId={} job={}", taskId, jobType, ex);
             return false;
         }
     }
@@ -225,9 +224,8 @@ public class ToolResourceLocks {
                     }
                 }
             } catch (RuntimeException ex) {
-                if (LogSampling.canAcquire("resource-lock-release")) {
-                    log.warn("failed to release resource lock (clears itself at TTL) key={}", lease.key(), ex);
-                }
+                LogThrottler.warn(log, "resource-lock-release",
+                        "failed to release resource lock (clears itself at TTL) key={}", lease.key(), ex);
             }
         }
     }

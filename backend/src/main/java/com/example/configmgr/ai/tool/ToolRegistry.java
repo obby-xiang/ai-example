@@ -3,7 +3,7 @@ package com.example.configmgr.ai.tool;
 import com.example.configmgr.ai.kb.KbService;
 import com.example.configmgr.ai.kb.KbTools;
 import com.example.configmgr.ai.tools.AiTools;
-import com.example.configmgr.ai.observe.LogSampling;
+import com.example.configmgr.common.LogThrottler;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.ArrayUtils;
@@ -96,8 +96,9 @@ public class ToolRegistry implements SmartInitializingSingleton {
             failedToolBeans.add(beanName);
             failures.add(error);
             log.error("tool bean creation failed (startup aborts after scanning) bean={}", beanName, error);
-        } else if (LogSampling.canAcquire("tool-bean-scan-skip")) {
-            log.warn("skipped bean that failed to create during scan (not a tool bean) bean={}", beanName, error);
+        } else {
+            LogThrottler.warn(log, "tool-bean-scan-skip",
+                    "skipped bean that failed to create during scan (not a tool bean) bean={}", beanName, error);
         }
     }
 
@@ -288,9 +289,8 @@ public class ToolRegistry implements SmartInitializingSingleton {
             return hasToolMethod(declaredType(beanFactory.getBeanDefinition(beanName), beanFactory));
         } catch (RuntimeException e) {
             // 手工注册的单例没有 BeanDefinition 等：无法判定 ⇒ 按非工具 bean 处理
-            if (LogSampling.canAcquire("tool-bean-declared-type")) {
-                log.warn("could not resolve bean declared type bean={}", beanName, e);
-            }
+            LogThrottler.warn(log, "tool-bean-declared-type", "could not resolve bean declared type bean={}", beanName,
+                    e);
             return false;
         }
     }

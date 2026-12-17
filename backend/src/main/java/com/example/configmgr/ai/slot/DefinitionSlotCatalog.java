@@ -1,6 +1,6 @@
 package com.example.configmgr.ai.slot;
 
-import com.example.configmgr.ai.observe.LogSampling;
+import com.example.configmgr.common.LogThrottler;
 import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.entity.ConfigField;
 import com.example.configmgr.definition.service.DefinitionService;
@@ -78,9 +78,8 @@ public class DefinitionSlotCatalog implements DefinitionCatalog {
             }
             return options.isEmpty() ? List.of() : options;
         } catch (Exception ex) {
-            if (LogSampling.canAcquire("slot-options-parse")) {
-                log.warn("could not parse options_json; treating options as unenumerable", ex);
-            }
+            LogThrottler.warn(log, "slot-options-parse",
+                    "could not parse options_json; treating options as unenumerable", ex);
             return List.of();
         }
     }

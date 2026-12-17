@@ -1,7 +1,7 @@
 package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiProperties;
-import com.example.configmgr.ai.observe.LogSampling;
+import com.example.configmgr.common.LogThrottler;
 import com.example.configmgr.ai.observe.RedisDegradation;
 import com.example.configmgr.ai.tenant.TenantKeyScope;
 import com.example.configmgr.common.StrictNumberParser;
@@ -1515,10 +1515,9 @@ public class RedisFrameStore implements FrameStore {
             long value = StrictNumberParser.parseLong(StringUtils.trim(raw));
             return new TrimWatermark(value > 0L ? value : null, true);
         } catch (Exception ex) {
-            if (LogSampling.canAcquire("frame-archive-trim-read")) {
-                log.warn("archive trim low-watermark read failed runId={} "
-                        + "(treating as unreadable, not as never trimmed)", runId, ex);
-            }
+            LogThrottler.warn(log, "frame-archive-trim-read",
+                    "archive trim low-watermark read failed runId={} "
+                            + "(treating as unreadable, not as never trimmed)", runId, ex);
             return new TrimWatermark(null, false);
         }
     }
@@ -1650,9 +1649,8 @@ public class RedisFrameStore implements FrameStore {
             long to = beforeHead != null && beforeHead > 0L ? beforeHead : oldest;
             return new long[]{oldest, Math.max(oldest, to)};
         } catch (Exception ex) {
-            if (LogSampling.canAcquire("frame-archive-gap-probe")) {
-                log.warn("event log full replay gap probe failed runId={} (no truncation reported)", runId, ex);
-            }
+            LogThrottler.warn(log, "frame-archive-gap-probe",
+                    "event log full replay gap probe failed runId={} (no truncation reported)", runId, ex);
             return null;
         }
     }
@@ -1754,9 +1752,7 @@ public class RedisFrameStore implements FrameStore {
             }
             return frame;
         } catch (Exception ex) {
-            if (LogSampling.canAcquire("frame-archive-entry-corrupt")) {
-                log.warn("event log single entry corrupt (skipped)", ex);
-            }
+            LogThrottler.warn(log, "frame-archive-entry-corrupt", "event log single entry corrupt (skipped)", ex);
             return null;
         }
     }

@@ -2,7 +2,7 @@ package com.example.configmgr.ai.context;
 
 import com.example.configmgr.ai.config.ProviderRuntime;
 import com.example.configmgr.ai.history.SyntheticMessages;
-import com.example.configmgr.ai.observe.LogSampling;
+import com.example.configmgr.common.LogThrottler;
 import com.example.configmgr.ai.tool.PromptDelimiters;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import org.apache.commons.collections4.CollectionUtils;
@@ -246,9 +246,7 @@ public final class RollingSummarizer {
             Thread.currentThread().interrupt();
             return unchanged(messages, requests[0], REASON_SUMMARY_FAILED);
         } catch (Exception ex) {
-            if (LogSampling.canAcquire("context-summary-failed")) {
-                log.warn("context summary failed (history unchanged)", ex);
-            }
+            LogThrottler.warn(log, "context-summary-failed", "context summary failed (history unchanged)", ex);
             return unchanged(messages, requests[0], REASON_SUMMARY_FAILED);
         }
         return buildSummaryPlan(messages, system, body, cutIndex, cut, prefix, work, Math.max(1, chunkTokens), nowMs);
