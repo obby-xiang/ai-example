@@ -1571,6 +1571,36 @@
         "unicode-stream-parsing": { "status": "checked", "reason": "§7 增加 RunStore/KbService 字素分页与 Excel 工作表名 31 UTF-16 code unit 完整字素前缀规则，AGENTS 添加一句摘要；未修改 UTF-8 增量解码、SSE/JSON 完整帧解析、通用字素截断原则及 XML 转义条款。" },
         "verification-review": { "status": "checked", "reason": "本任务为纯文档更新，逐 hunk 复核最终暂存 2 路径（AGENTS.md、docs/delivery/development-standards.md），暂存 diff 与 DOCS-DIFF.patch 经 cmp 字节一致，git diff --cached --check 通过；fingerprint 由 check-d6-sync 导出函数计算并经 check-d6-sync --standards 复核；未运行任何代码测试/编译/Checkstyle/前端命令；A9 生产文件、挂起决策文档、12 个前端测试 dirty 及其他未跟踪文件、standards ledger 其他记录未修改；独立 DeepSeek agent-1730 与 K3.1 Pro agent-1918 均 APPROVED。" }
       }
+    },
+    {
+      "fingerprint": "sha256:6e476cd86d25a73c771ebbbbb00c0374880422b766e4f4e4ec72482153131b48",
+      "status": "reviewed",
+      "reason": "新增 C2/C3/C5/C6/C7 挂起决策记录文档（纯文档，无生产逻辑变化）：逐 hunk 复核最终暂存新建 docs/delivery/overdesign-suspended-decisions.md（50 行），暂存 diff 与 DOCS-DIFF.patch 经 cmp 字节一致，git diff --cached --check 通过；仅记录五项当前状态、推荐方向、修改范围估计、影响及“挂起，暂不修改，后续再看”，不形成施工承诺、不新增功能或兼容层预留；未修改生产代码、测试、配置、其他文档、standards ledger 其他记录或既有 dirty，未运行代码测试/编译/Checkstyle/前端命令。指纹由 check-d6-sync 导出函数对最终新增文档 blob 计算并经 check-d6-sync --standards 复核；独立 DeepSeek 审查 agent-1730 APPROVED、独立 K3.1 Pro 终审 agent-1917 APPROVED；A9 生产/测试 dirty、开发规范提交后改动、12 个前端测试 dirty 及其他未跟踪文件未暂存未修改。",
+      "reviewedAt": "2026-12-17T20:15:00+08:00",
+      "reviewer": "agent-1667 / DeepSeek/deepseek-flash（提交门禁执行者；独立 DeepSeek 审查 agent-1730 APPROVED，独立 K3.1 Pro 终审 agent-1917 APPROVED）",
+      "specChanges": [
+        {
+          "change": "新增 docs/delivery/overdesign-suspended-decisions.md：记录 C1/C4 已完成、C2/C3/C5/C6/C7 挂起暂不修改后续再看；逐项记录 C2 保留 source/registry 与 REGISTERED_SOURCE_IDS、C3 上传交接保留不扩展不删除、C5 三份 defCode 提取暂不归一、C6 多路由/别名/scope DSL 暂不收敛、C7 两个向导定义就绪状态机保留差异的当前状态、推荐方向、修改范围估计与影响。",
+          "reason": "按用户裁决沉淀五项挂起状态与后续边界，只记录现状与推荐方向，不形成施工承诺，不立即施工，不新增功能或兼容层预留。",
+          "impact": "仅新增决策记录文档，无生产逻辑变化：生产代码、测试、配置、API、JSON、SSE、Redis 或前端交互均不变；C2/C3/C5/C6/C7 均保持现状，未来如重启须另行按流程提出方案、审查与验证。"
+        }
+      ],
+      "files": [
+        {
+          "path": "docs/delivery/overdesign-suspended-decisions.md",
+          "status": "checked",
+          "reason": "逐 hunk 复核新建文档（+50）：C2 保留 source/registry 与公开 provider 协议、REGISTERED_SOURCE_IDS 挂起不清理；C3 上传交接按 2026-12-06 批准计划保留、不扩展不删除并仅跟踪消费；C5 三份 defCode 提取暂不归一；C6 多路由/别名/scope DSL 暂不收敛；C7 两个向导定义就绪状态机保留差异；每项含当前状态/推荐方向/修改范围估计/影响/“挂起，暂不修改，后续再看”结论，文末重申不形成施工承诺、不安排立即施工、不新增功能或兼容层预留。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": { "status": "not-affected", "reason": "仅新增决策状态文档，不涉及依赖授权、工具复用顺序或库选择，未修改任何代码或配置。" },
+        "java-api-style": { "status": "not-affected", "reason": "无 Java/TypeScript 生产代码、方法、类型或 JSON 字段变化，仅文档记录。" },
+        "logging-exception-safety": { "status": "not-affected", "reason": "未修改日志、异常处理、安全或前端错误逻辑。" },
+        "toc-interaction": { "status": "not-affected", "reason": "未修改 ToC 文案、卡片、交互或渲染；C7 仅记录保留两个向导现状，不改交互。" },
+        "protocol-redis-concurrency": { "status": "not-affected", "reason": "无 API/SSE/Redis/多实例/协议或并发行为变化；C2/C6 仅为挂起状态记录，不改公开 provider 协议或路由实现。" },
+        "unicode-stream-parsing": { "status": "not-affected", "reason": "未修改 UTF-8 编解码、分页、字素或流式解析逻辑。" },
+        "verification-review": { "status": "checked", "reason": "逐 hunk 复核最终暂存 1 路径（docs/delivery/overdesign-suspended-decisions.md），暂存 diff 与 DOCS-DIFF.patch 经 cmp 字节一致，git diff --cached --check 通过；fingerprint 由 check-d6-sync 导出函数计算并经 check-d6-sync --standards 复核；未运行任何代码测试/编译/Checkstyle/前端命令；A9 生产/测试 dirty、12 个前端测试 dirty 及其他未跟踪文件、standards ledger 其他记录未修改；独立 DeepSeek agent-1730 与 K3.1 Pro agent-1917 均 APPROVED。" }
+      }
     }
     ]
 }
