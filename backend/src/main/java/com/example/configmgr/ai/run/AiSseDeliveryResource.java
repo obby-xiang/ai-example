@@ -2,7 +2,6 @@ package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.tenant.RunIdentityScope;
-import com.example.configmgr.common.LogThrottler;
 import com.example.configmgr.common.sse.SseWriteBudget;
 import com.google.common.util.concurrent.MoreExecutors;
 import lombok.extern.slf4j.Slf4j;
@@ -168,7 +167,7 @@ public class AiSseDeliveryResource implements DisposableBean, AutoCloseable {
             }
         }
         if (failure != null) {
-            LogThrottler.warn(log, "AiSseDeliveryResource.close", "AI SSE delivery resource close failed", failure);
+            log.warn("AI SSE delivery resource close failed", failure);
         }
     }
 
@@ -177,8 +176,7 @@ public class AiSseDeliveryResource implements DisposableBean, AutoCloseable {
             return;
         }
         if (!MoreExecutors.shutdownAndAwaitTermination(executor, awaitMillis, TimeUnit.MILLISECONDS)) {
-            LogThrottler.warn(log, "AiSseDeliveryResource.shutdown",
-                    "AI SSE executor still running after grace period and forced shutdown");
+            log.warn("AI SSE executor still running after grace period and forced shutdown");
         }
     }
 }

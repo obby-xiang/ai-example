@@ -2,14 +2,12 @@ package com.example.configmgr.ai.context;
 
 import com.example.configmgr.ai.config.ProviderRuntime;
 import com.example.configmgr.ai.history.SyntheticMessages;
-import com.example.configmgr.common.LogThrottler;
 import com.example.configmgr.ai.tool.PromptDelimiters;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
@@ -57,9 +55,8 @@ import java.util.regex.Pattern;
  * <b>逐字不变</b>。刻意不 catch 成"退回硬截断"：那会让同一份历史在两个实例/两个时刻走出不同分支，
  * 而且用户看到的是"压缩成功"。
  */
+@Slf4j
 public final class RollingSummarizer {
-
-    private static final Logger log = LoggerFactory.getLogger(RollingSummarizer.class);
 
     /**
      * 摘要消息的固定前缀（前端/E2E 以它识别压缩摘要）。
@@ -246,7 +243,7 @@ public final class RollingSummarizer {
             Thread.currentThread().interrupt();
             return unchanged(messages, requests[0], REASON_SUMMARY_FAILED);
         } catch (Exception ex) {
-            LogThrottler.warn(log, "context-summary-failed", "context summary failed (history unchanged)", ex);
+            log.warn("context summary failed (history unchanged)", ex);
             return unchanged(messages, requests[0], REASON_SUMMARY_FAILED);
         }
         return buildSummaryPlan(messages, system, body, cutIndex, cut, prefix, work, Math.max(1, chunkTokens), nowMs);

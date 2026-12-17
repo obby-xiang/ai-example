@@ -1,7 +1,7 @@
 package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiProperties;
-import com.example.configmgr.common.LogThrottler;
+import com.example.configmgr.common.LogRateLimits;
 import com.example.configmgr.ai.observe.RedisDegradation;
 import com.example.configmgr.ai.tenant.TenantKeyScope;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -1514,9 +1514,9 @@ public class RedisFrameStore implements FrameStore {
             long value = Long.parseLong(StringUtils.trim(raw));
             return new TrimWatermark(value > 0L ? value : null, true);
         } catch (Exception ex) {
-            LogThrottler.warn(log, "frame-archive-trim-read",
-                    "archive trim low-watermark read failed runId={} "
-                            + "(treating as unreadable, not as never trimmed)", runId, ex);
+            if (LogRateLimits.shouldLog(log, org.slf4j.event.Level.WARN, "frame-archive-trim-read")) {
+                log.warn("archive trim low-watermark read failed runId={} (treating as unreadable, not as never trimmed) further occurrences may be suppressed", runId, ex);
+            }
             return new TrimWatermark(null, false);
         }
     }
@@ -1648,8 +1648,7 @@ public class RedisFrameStore implements FrameStore {
             long to = beforeHead != null && beforeHead > 0L ? beforeHead : oldest;
             return new long[]{oldest, Math.max(oldest, to)};
         } catch (Exception ex) {
-            LogThrottler.warn(log, "frame-archive-gap-probe",
-                    "event log full replay gap probe failed runId={} (no truncation reported)", runId, ex);
+            log.warn("event log full replay gap probe failed runId={} (no truncation reported)", runId, ex);
             return null;
         }
     }
@@ -1751,7 +1750,7 @@ public class RedisFrameStore implements FrameStore {
             }
             return frame;
         } catch (Exception ex) {
-            LogThrottler.warn(log, "frame-archive-entry-corrupt", "event log single entry corrupt (skipped)", ex);
+            log.warn("event log single entry corrupt (skipped)", ex);
             return null;
         }
     }

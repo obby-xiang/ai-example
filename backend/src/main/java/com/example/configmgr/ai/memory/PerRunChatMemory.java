@@ -2,8 +2,7 @@ package com.example.configmgr.ai.memory;
 
 import java.util.List;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.messages.Message;
 
@@ -13,9 +12,8 @@ import org.springframework.ai.chat.messages.Message;
  * <p>不带轮次归属的 {@link #add(String, List)}（{@link ChatMemory} 契约）<b>拒绝写入</b>：
  * 当前协议下每条消息都必须盖本轮 {@code runId}，无归属写入会把历史混进无法归属的块。
  */
+@Slf4j
 public final class PerRunChatMemory implements RunScopedChatMemory {
-
-    private static final Logger log = LoggerFactory.getLogger(PerRunChatMemory.class);
 
     private final ChatMemory delegate;
 

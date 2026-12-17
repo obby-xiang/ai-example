@@ -603,7 +603,7 @@ public final class ErrorCodes {
             try {
                 all.add((String) field.get(null));
             } catch (IllegalAccessException e) {
-                LogThrottler.warn(log, "ErrorCodes.constant.unreadable", "ErrorCodes constant is unreadable", e);
+                log.warn("ErrorCodes constant is unreadable", e);
                 throw new IllegalStateException("ErrorCodes constant is unreadable: " + field.getName(), e);
             }
         }

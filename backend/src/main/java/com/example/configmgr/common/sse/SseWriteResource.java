@@ -1,6 +1,5 @@
 package com.example.configmgr.common.sse;
 
-import com.example.configmgr.common.LogThrottler;
 import com.google.common.util.concurrent.MoreExecutors;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.DisposableBean;
@@ -123,7 +122,7 @@ public class SseWriteResource implements DisposableBean, AutoCloseable {
             }
         }
         if (failure != null) {
-            LogThrottler.warn(log, "SseWriteResource.close", "SSE write resource close failed", failure);
+            log.warn("SSE write resource close failed", failure);
         }
     }
 
@@ -143,7 +142,7 @@ public class SseWriteResource implements DisposableBean, AutoCloseable {
                     role, role, awaitMillis);
         }
         if (!interruptedBefore && Thread.currentThread().isInterrupted()) {
-            LogThrottler.warn(log, "SseWriteResource.interrupted", "SSE write resource shutdown interrupted");
+            log.warn("SSE write resource shutdown interrupted");
         }
     }
 }

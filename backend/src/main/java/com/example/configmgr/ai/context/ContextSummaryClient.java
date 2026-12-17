@@ -9,8 +9,7 @@ import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.RunIdentityScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import org.apache.commons.lang3.StringUtils;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.model.ChatResponse;
@@ -73,6 +72,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * 单轮内串行，4 条线程足够；队满即 {@code AbortPolicy} 拒绝 ⇒ 映射成
  * {@code AI_SUMMARY_UNAVAILABLE}（可判定，不排队无限等）。
  */
+@Slf4j
 public final class ContextSummaryClient implements RollingSummarizer.Summarizer {
 
     /**
@@ -98,8 +98,6 @@ public final class ContextSummaryClient implements RollingSummarizer.Summarizer 
     private final AiProperties properties;
 
     private final ModelCall call;
-
-    private static final Logger log = LoggerFactory.getLogger(ContextSummaryClient.class);
 
     /**
      * 有界平台线程池（不是虚拟线程：见类注。守护线程 + 空闲回收）。

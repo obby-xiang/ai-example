@@ -1,7 +1,6 @@
 package com.example.configmgr.ai.tool;
 
 import com.example.configmgr.ai.config.AiJsonUtils;
-import com.example.configmgr.common.LogThrottler;
 import com.example.configmgr.ai.slot.TaskSlots;
 import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.service.TaskService;
@@ -242,8 +241,7 @@ public class ContextBuilder {
                     sb.append("已选配置项: ").append(renderDefCodes(taskDefs)).append("（来源：任务条目）\n");
                 }
             } catch (Exception e) {
-                LogThrottler.warn(log, "workspace-context-task",
-                        "could not load task for workspace context taskId={}", ctx.getTaskId(), e);
+                log.warn("could not load task for workspace context taskId={}", ctx.getTaskId(), e);
                 sb.append("任务: #").append(ctx.getTaskId()).append(" (加载失败)\n");
             }
         }
@@ -457,8 +455,7 @@ public class ContextBuilder {
         try {
             return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(value);
         } catch (Exception ex) {
-            LogThrottler.warn(log, "workspace-extra-serialize",
-                    "could not serialize extra value; falling back to text", ex);
+            log.warn("could not serialize extra value; falling back to text", ex);
             return String.valueOf(value);
         }
     }

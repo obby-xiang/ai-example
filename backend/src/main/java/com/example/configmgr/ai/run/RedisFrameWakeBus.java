@@ -1,6 +1,6 @@
 package com.example.configmgr.ai.run;
 
-import com.example.configmgr.common.LogThrottler;
+import com.example.configmgr.common.LogRateLimits;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.RunIdentityScope;
 import com.example.configmgr.ai.tenant.TenantUser;
@@ -207,8 +207,7 @@ public class RedisFrameWakeBus implements FrameWakeBus {
                         state.running = false;
                         this.publishStates.remove(channel, state);
                     }
-                    LogThrottler.warn(log, "frame-wake-publish-dispatch",
-                            "frame wake coalesced publish not dispatched runId={} seq={}", runId, upperBoundSeq, ex);
+                    log.warn("frame wake coalesced publish not dispatched runId={} seq={}", runId, upperBoundSeq, ex);
                 }
             }
             return;
@@ -298,10 +297,9 @@ public class RedisFrameWakeBus implements FrameWakeBus {
                     resetAttemptState(state);
                     return true;
                 }
-                LogThrottler.warn(log, "frame-wake-publish-exhausted",
-                        "frame wake publish abandoned channel={} seq={} attempts={} "
-                                + "(wake is best-effort; archive reconcile is authoritative)",
-                        channel, seq, state.attempts);
+                if (LogRateLimits.shouldLog(log, org.slf4j.event.Level.WARN, "frame-wake-publish-exhausted")) {
+                    log.warn("frame wake publish abandoned channel={} seq={} attempts={} (wake is best-effort; archive reconcile is authoritative) further occurrences may be suppressed", channel, seq, state.attempts);
+                }
                 state.pendingSeq = 0L;
                 resetAttemptState(state);
                 state.running = false;
@@ -332,9 +330,9 @@ public class RedisFrameWakeBus implements FrameWakeBus {
             this.redis.convertAndSend(channel, Long.toString(upperBoundSeq));
             return true;
         } catch (Exception ex) {
-            LogThrottler.warn(log, "frame-wake-publish",
-                    "frame wake publish failed channel={} seq={} (wake is best-effort; archive reconcile is authoritative)",
-                    channel, upperBoundSeq, ex);
+            if (LogRateLimits.shouldLog(log, org.slf4j.event.Level.WARN, "frame-wake-publish")) {
+                log.warn("frame wake publish failed channel={} seq={} (wake is best-effort; archive reconcile is authoritative) further occurrences may be suppressed", channel, upperBoundSeq, ex);
+            }
             return false;
         }
     }
@@ -378,7 +376,7 @@ public class RedisFrameWakeBus implements FrameWakeBus {
             try {
                 current.removeMessageListener(listener);
             } catch (Exception ex) {
-                LogThrottler.warn(log, "frame-wake-unsubscribe", "frame wake unsubscribe failed runId={}", runId, ex);
+                log.warn("frame wake unsubscribe failed runId={}", runId, ex);
             }
         };
     }
@@ -481,18 +479,18 @@ public class RedisFrameWakeBus implements FrameWakeBus {
                 try {
                     current.destroy();
                 } catch (Throwable ex) {
-                    LogThrottler.warn(log, "frame-wake-container-close", "frame wake container close failed", ex);
+                    log.warn("frame wake container close failed", ex);
                 }
             }
             try {
                 shutdownBounded(this.subscriptionExecutor, "subscription");
             } catch (Throwable ex) {
-                LogThrottler.warn(log, "frame-wake-subscription-close", "frame wake subscription close failed", ex);
+                log.warn("frame wake subscription close failed", ex);
             }
             try {
                 shutdownBounded(this.dispatchExecutor, "dispatch");
             } catch (Throwable ex) {
-                LogThrottler.warn(log, "frame-wake-dispatch-close", "frame wake dispatch close failed", ex);
+                log.warn("frame wake dispatch close failed", ex);
             }
         } finally {
             this.publishStates.clear();

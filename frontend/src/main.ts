@@ -143,7 +143,7 @@ for (const [name, component] of Object.entries(ElementPlusIcons)) {
 }
 
 app.config.errorHandler = (error) => {
-  logCaughtError(error, 'vue:uncaught')
+  logCaughtError(error, 'vue:uncaught', {dedupe: true})
 }
 
 app.mount('#app')

@@ -8,8 +8,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -43,6 +42,7 @@ import java.util.Objects;
  * <p>结构是不可变值对象；{@link #fromSnapshot(RunSnapshot, Long)} 是生产构造口，
  * {@link #fromToolContext(Map)} 是执行点的读取口（同时兼容对象与 Map 两种承载形态）。
  */
+@Slf4j
 public record ToolExecutionEnvelope(@JsonProperty("runId") String runId,
                                     @JsonProperty("sessionId") String sessionId,
                                     @JsonProperty("tenantId") @JsonFormat(shape = JsonFormat.Shape.STRING) long tenantId,
@@ -60,8 +60,6 @@ public record ToolExecutionEnvelope(@JsonProperty("runId") String runId,
                                     @JsonProperty("seqFloor") @JsonFormat(shape = JsonFormat.Shape.STRING) long seqFloor,
                                     @JsonProperty("requestExtraBody") @JsonInclude(JsonInclude.Include.NON_EMPTY) Map<String, Object> requestExtraBody,
                                     @JsonProperty("requestExtraBodyPresent") boolean requestExtraBodyPresent) {
-
-    private static final Logger log = LoggerFactory.getLogger(ToolExecutionEnvelope.class);
 
     /**
      * {@code toolContext} 里的键名（写入方与读取方共用这一个常量）。

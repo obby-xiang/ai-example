@@ -2176,7 +2176,7 @@ function readMirror(sessionId: string): AiSessionMirror | null {
         }
         return JSON.parse(raw) as AiSessionMirror
     } catch (error) {
-        logCaughtError(error, 'stores/ai.ts:1760')
+        logCaughtError(error, 'stores/ai.ts:1760', {dedupe: true})
         return null
     }
 }
@@ -3084,7 +3084,7 @@ function writeMirror(
         })
         payload = `${envelope.slice(0, -1)},"messages":[${messageJsons.join(',')}]}`
     } catch (error) {
-        logCaughtError(error, 'stores/ai.ts:2494')
+        logCaughtError(error, 'stores/ai.ts:2494', {dedupe: true})
         // 序列化异常（脏段 / 循环引用等）：异常不得外溢 —— 镜像是刷新体验
         // 增强，不是正确性依赖，绝不能把异常抛进 `$subscribe`。此类失败不冒充配额提示。
         return 'error'
@@ -3115,7 +3115,7 @@ function writeMirror(
         }
         return 'ok'
     } catch (error) {
-        logCaughtError(error, 'stores/ai.ts:2516')
+        logCaughtError(error, 'stores/ai.ts:2516', {dedupe: true})
         // 配额/隐私模式：镜像是刷新体验优化，不是正确性依赖 —— 但失败必须**一次性可见**。
         noteMirrorFailure(sink, sessionId)
         return 'error'

@@ -1,6 +1,5 @@
 package com.example.configmgr.config;
 
-import com.example.configmgr.common.LogThrottler;
 import com.example.configmgr.common.sse.SseWriteBudget;
 import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
@@ -112,7 +111,7 @@ public class AppProperties {
         } catch (ArithmeticException ex) {
             // 溢出守卫：极大家 × dead-multiplier 溢出时统一 fail-fast 面
             // （IllegalStateException 含当前值回显），不让裸 ArithmeticException 逃出启动校验
-            LogThrottler.warn(log, "AppProperties.watchdogOverflow", "Job watchdog Duration multiplication overflowed", ex);
+            log.warn("Job watchdog Duration multiplication overflowed", ex);
             throw new IllegalStateException("app.job watchdog configuration overflows Duration: heartbeat-interval("
                     + heartbeatInterval + ") × dead-multiplier(" + deadMultiplier + "); reduce"
                     + " app.job.heartbeat-interval or app.job.watchdog.dead-multiplier", ex);

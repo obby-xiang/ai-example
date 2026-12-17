@@ -1,6 +1,5 @@
 package com.example.configmgr.file;
 
-import com.example.configmgr.common.LogThrottler;
 import com.example.configmgr.config.AppProperties;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
@@ -151,8 +150,7 @@ public class FileStorageMultiInstanceGuard {
         try {
             path = Path.of(value);
         } catch (InvalidPathException ignored) {
-            LogThrottler.warn(log, "FileStorageMultiInstanceGuard.invalidPath",
-                    "File storage path is not a valid path (property={}, trigger={}, error={})",
+            log.warn("File storage path is not a valid path (property={}, trigger={}, error={})",
                     STORAGE_PATH_PROPERTY, reason, ignored.getClass().getSimpleName());
             throw new IllegalStateException(STORAGE_PATH_PROPERTY + " is not a valid path (trigger: " + reason + ")");
         }

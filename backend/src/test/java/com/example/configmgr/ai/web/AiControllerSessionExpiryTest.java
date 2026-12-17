@@ -176,4 +176,34 @@ class AiControllerSessionExpiryTest {
 		verify(this.sessionGate, never()).acquire(anyString(), anyString());
 	}
 
+	@Test
+	void outsideTurnErrorLogsDirectlyTwiceWithThrowableLast() {
+		ch.qos.logback.classic.Logger logger = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory
+				.getLogger(AiController.class);
+		ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> logs =
+				new ch.qos.logback.core.read.ListAppender<>();
+		logs.start();
+		logger.addAppender(logs);
+		try {
+			com.example.configmgr.ai.run.SseChatEmitter out =
+					mock(com.example.configmgr.ai.run.SseChatEmitter.class);
+			RuntimeException failure = new RuntimeException("outside-turn-boom");
+			ReflectionTestUtils.invokeMethod(this.controller, "handleOutsideTurnException", this.chatService, out,
+					"1001", "run-log", failure);
+			ReflectionTestUtils.invokeMethod(this.controller, "handleOutsideTurnException", this.chatService, out,
+					"1001", "run-log", failure);
+
+			java.util.List<ch.qos.logback.classic.spi.ILoggingEvent> events = java.util.List.copyOf(logs.list);
+			assertThat(events.stream().filter(event -> event.getLevel() == ch.qos.logback.classic.Level.ERROR
+					&& event.getFormattedMessage().contains("uncaught exception in AI turn"))).hasSize(2)
+					.allMatch(event -> event.getThrowableProxy() != null
+							&& event.getThrowableProxy().getClassName().equals(RuntimeException.class.getName())
+							&& event.getThrowableProxy().getMessage().equals("outside-turn-boom"));
+		}
+		finally {
+			logger.detachAppender(logs);
+			logs.stop();
+		}
+	}
+
 }

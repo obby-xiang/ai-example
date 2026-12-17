@@ -1,7 +1,7 @@
 package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiProperties;
-import com.example.configmgr.common.LogThrottler;
+import com.example.configmgr.common.LogRateLimits;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.RunIdentityScope;
 import com.example.configmgr.ai.tenant.RunKeyScope;
@@ -985,7 +985,9 @@ public class LeaseService {
                 markEnded(viewKey, LeaseAuthority.UNAVAILABLE);
             }
             notifyResumeUnavailable(lease.key(), lease.epoch(), lease.owner());
-            LogThrottler.warn(log, "lease-renew", "lease renew failed key={} epoch={}", lease.key(), lease.epoch(), ex);
+            if (LogRateLimits.shouldLog(log, org.slf4j.event.Level.WARN, "lease-renew")) {
+                log.warn("lease renew failed key={} epoch={} further occurrences may be suppressed", lease.key(), lease.epoch(), ex);
+            }
             return RenewOutcome.UNAVAILABLE;
         }
     }
@@ -1038,7 +1040,7 @@ public class LeaseService {
                 markEnded(viewKey, LeaseAuthority.UNAVAILABLE);
             }
             notifyResumeUnavailable(lease.key(), lease.epoch(), lease.owner());
-            LogThrottler.warn(log, "lease-release", "lease release failed key={} epoch={}", lease.key(), lease.epoch(), ex);
+            log.warn("lease release failed key={} epoch={}", lease.key(), lease.epoch(), ex);
             return false;
         }
     }
@@ -1211,9 +1213,9 @@ public class LeaseService {
      */
     private void markFacilityUnhealthy(Throwable cause) {
         if (isLocalThreadInterrupt(cause)) {
-            LogThrottler.warn(log, "lease-local-interrupt-health",
-                    "facility health flag unchanged: failure caused by "
-                            + "thread interrupt (local signal, not facility fault)", cause);
+            if (LogRateLimits.shouldLog(log, org.slf4j.event.Level.WARN, "lease-local-interrupt-health")) {
+                log.warn("facility health flag unchanged: failure caused by thread interrupt (local signal, not facility fault) further occurrences may be suppressed", cause);
+            }
             return;
         }
         this.facilityHealthy = false;
@@ -1462,7 +1464,7 @@ public class LeaseService {
         try {
             handle.close();
         } catch (Exception ex) {
-            LogThrottler.warn(log, "lease-stop-renew", "stop renew task failed key={}", viewKey, ex);
+            log.warn("stop renew task failed key={}", viewKey, ex);
         }
     }
 
@@ -1481,8 +1483,9 @@ public class LeaseService {
             try {
                 driving = alive.getAsBoolean();
             } catch (RuntimeException ex) {
-                LogThrottler.warn(log, "lease-liveness-probe",
-                        "renew liveness probe failed key={} (assuming alive, renewing as usual)", lease.key(), ex);
+                if (LogRateLimits.shouldLog(log, org.slf4j.event.Level.WARN, "lease-liveness-probe")) {
+                    log.warn("renew liveness probe failed key={} (assuming alive, renewing as usual) further occurrences may be suppressed", lease.key(), ex);
+                }
                 driving = true;
             }
             if (!driving) {
@@ -1512,8 +1515,9 @@ public class LeaseService {
                     lease.owner(), lease.epoch());
         } catch (Exception ex) {
             // 续租是后台动作：单拍失败不杀任务，下一拍再试（TTL 三倍于间隔，容忍两拍失败）
-            LogThrottler.warn(log, "lease-renew-tick", "renew task failed key={} epoch={}", lease.key(), lease.epoch(),
-                    ex);
+            if (LogRateLimits.shouldLog(log, org.slf4j.event.Level.WARN, "lease-renew-tick")) {
+                log.warn("renew task failed key={} epoch={} further occurrences may be suppressed", lease.key(), lease.epoch(), ex);
+            }
         }
     }
 
@@ -1534,7 +1538,7 @@ public class LeaseService {
         try {
             return BooleanUtils.isTrue(this.redis.hasKey(key));
         } catch (Exception ex) {
-            LogThrottler.warn(log, "lease-read-only-probe", "lease read-only probe failed key={}", key, ex);
+            log.warn("lease read-only probe failed key={}", key, ex);
             return false;
         }
     }
@@ -1589,7 +1593,9 @@ public class LeaseService {
             return ok;
         } catch (Exception ex) {
             markFacilityUnhealthy(ex);
-            LogThrottler.warn(log, "lease-facility-probe", "lease probe failed", ex);
+            if (LogRateLimits.shouldLog(log, org.slf4j.event.Level.WARN, "lease-facility-probe")) {
+                log.warn("lease probe failed further occurrences may be suppressed", ex);
+            }
             return isLocalThreadInterrupt(ex) ? null : Boolean.FALSE;
         }
     }

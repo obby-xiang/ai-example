@@ -7,8 +7,7 @@ import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.Strings;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -45,6 +44,7 @@ import java.util.Map;
  * @param providerId       记账时的 provider id（与 {@code model} 成对，端点解析分母时按这一对精确取行；
  *                         {@code null} = 无 provider 身份，上限按未知处理）
  */
+@Slf4j
 public record ContextState(@JsonProperty("usedTokens") int usedTokens,
                            @JsonProperty("completionTokens") int completionTokens, @JsonProperty("turnNo") int turnNo,
                            @JsonProperty("est") boolean est,
@@ -64,8 +64,6 @@ public record ContextState(@JsonProperty("usedTokens") int usedTokens,
      */
     public static final ContextState EMPTY = new ContextState(0, 0, 0, false, 0L, null, "none", 0, 0, null, "closed", 0,
             0, 0, 0, 0L, null, 0L);
-
-    private static final Logger log = LoggerFactory.getLogger(ContextState.class);
 
     @JsonIgnore
     public boolean isMeasured() {

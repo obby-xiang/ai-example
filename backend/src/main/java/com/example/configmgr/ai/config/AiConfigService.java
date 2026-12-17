@@ -7,7 +7,7 @@ import com.example.configmgr.ai.config.db.AiProviderModelRepository;
 import com.example.configmgr.ai.config.db.AiProviderRepository;
 import com.example.configmgr.ai.config.db.AiSetting;
 import com.example.configmgr.ai.config.db.AiSettingRepository;
-import com.example.configmgr.common.LogThrottler;
+import com.example.configmgr.common.LogRateLimits;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -301,8 +301,9 @@ public class AiConfigService {
                     .map(AiConfigService::parseVersion)
                     .orElse(0L);
         } catch (Exception ex) {
-            LogThrottler.warn(log, "config-version-read",
-                    "config version read failed (keeping current snapshot until the next check)", ex);
+            if (LogRateLimits.shouldLog(log, org.slf4j.event.Level.WARN, "config-version-read")) {
+                log.warn("config version read failed (keeping current snapshot until the next check) further occurrences may be suppressed", ex);
+            }
             return null;
         }
     }

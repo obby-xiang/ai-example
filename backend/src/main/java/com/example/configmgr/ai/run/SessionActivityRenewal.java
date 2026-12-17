@@ -5,7 +5,6 @@ import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.history.ConversationTranscriptStore;
 import com.example.configmgr.ai.memory.RedisChatMemoryRepository;
 import com.example.configmgr.ai.memory.SessionKeyCodec;
-import com.example.configmgr.common.LogThrottler;
 import com.example.configmgr.ai.session.AiSessionService;
 import com.example.configmgr.ai.session.SessionPurgeGuard;
 import com.example.configmgr.ai.tenant.RunIdentityScope;
@@ -290,7 +289,7 @@ public class SessionActivityRenewal {
                 return Result.SKIPPED;
             }
         } catch (RuntimeException ex) {
-            LogThrottler.warn(log, "session-activity-purge-guard",
+            log.warn(
                     "session activity purge guard read failed sessionId={}", sessionId, ex);
             return Result.FAILED;
         }
@@ -300,7 +299,7 @@ public class SessionActivityRenewal {
         try {
             acquired = this.redis.opsForValue().setIfAbsent(throttleKey, ownerToken, THROTTLE_WINDOW);
         } catch (RuntimeException ex) {
-            LogThrottler.warn(log, "session-activity-window",
+            log.warn(
                     "session activity renewal window claim failed sessionId={} runId={}", sessionId, runId, ex);
             return Result.FAILED;
         }
@@ -327,7 +326,7 @@ public class SessionActivityRenewal {
         try {
             this.redis.execute(RELEASE_OWNER, List.of(throttleKey), ownerToken);
         } catch (RuntimeException ex) {
-            LogThrottler.warn(log, "session-activity-release-owner",
+            log.warn(
                     "session activity owner release failed sessionId={} (60s window backstop)", sessionId, ex);
         }
     }
@@ -347,7 +346,7 @@ public class SessionActivityRenewal {
         Long staging = this.redis.opsForSet()
                 .size(RedisChatMemoryRepository.stagingIndexKey(sessionId, tenantId, userId));
         if (runs == null || active == null || staging == null) {
-            LogThrottler.warn(log, "session-activity-budget",
+            log.warn(
                     "session activity renewal base size unavailable sessionId={}", sessionId);
             return 0L;
         }
@@ -405,7 +404,7 @@ public class SessionActivityRenewal {
             return runRenewalPages(tenantId, userId, sessionId, runId, dataKey, cursorKey, gateKey,
                     contentTtl, gateTtl, pagesBound);
         } catch (RuntimeException ex) {
-            LogThrottler.warn(log, "session-activity-renew-all",
+            log.warn(
                     "session activity renewal failed sessionId={} runId={}", sessionId, runId, ex);
             return false;
         }
@@ -437,7 +436,7 @@ public class SessionActivityRenewal {
             pagesBound += plan.extraPages + (hasFormBacklog(plan.updates) ? 1L : 0L);
             page++;
         }
-        LogThrottler.warn(log, "session-activity-page-budget",
+        log.warn(
                 "session activity renewal page budget exhausted sessionId={} pages={}", sessionId, pagesBound);
         return false;
     }
@@ -457,7 +456,7 @@ public class SessionActivityRenewal {
     private boolean renewPage(RenewalPlan plan, Duration contentTtl, String cursorKey, String sessionId,
                               String dataKey) {
         if (plan.oversized) {
-            LogThrottler.warn(log, "session-activity-oversized-page",
+            log.warn(
                     "session activity oversized scan page processed with a bounded budget sessionId={} keys={}",
                     sessionId, plan.keys.size());
         }
@@ -475,7 +474,7 @@ public class SessionActivityRenewal {
     }
 
     private void logNoProgress(String sessionId, long page, String progress) {
-        LogThrottler.warn(log, "session-activity-no-progress",
+        log.warn(
                 "session activity renewal made no cursor progress sessionId={} page={} sig={}", sessionId,
                 page, progress);
     }
@@ -522,7 +521,7 @@ public class SessionActivityRenewal {
             }
             return true;
         } catch (RuntimeException ex) {
-            LogThrottler.warn(log, "session-activity-gate-renew",
+            log.warn(
                     "session activity gate renewal failed sessionId={}", sessionId, ex);
             return false;
         }
@@ -580,7 +579,7 @@ public class SessionActivityRenewal {
                 throw new IllegalStateException("Session activity cursor state was not stored");
             }
         } catch (RuntimeException ex) {
-            LogThrottler.warn(log, "session-activity-cursor-store",
+            log.warn(
                     "session activity cursor persist failed sessionId={}", sessionId, ex);
             throw new IllegalStateException("Failed to persist the session activity cursor state", ex);
         }
@@ -1050,7 +1049,7 @@ public class SessionActivityRenewal {
             }
             return ids;
         } catch (JsonProcessingException ex) {
-            LogThrottler.warn(log, "session-activity-cursor-decode",
+            log.warn(
                     "session activity cursor page is unreadable (re-read from the stored cursor) sessionId={}",
                     sessionId, ex);
             return new ArrayList<>();
@@ -1134,7 +1133,7 @@ public class SessionActivityRenewal {
                 }
             } catch (RuntimeException ex) {
                 success = false;
-                LogThrottler.warn(log, "session-activity-renew-batch",
+                log.warn(
                         "session activity renewal batch failed sessionId={} keys={}", sessionId, batch.size(), ex);
             }
         }

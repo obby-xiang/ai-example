@@ -1,7 +1,7 @@
 package com.example.configmgr.ai.run;
 
 import ch.qos.logback.classic.Level;
-import com.example.configmgr.common.LogThrottler;
+import com.example.configmgr.common.LogRateLimits;
 import com.example.configmgr.common.TestLogCapture;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -93,7 +93,7 @@ class RedisFrameWakeBusShutdownTest {
 
     @SuppressWarnings("unchecked")
     private static void assertFirstResourceFailureIsolated(Throwable failure) throws Exception {
-        LogThrottler.flush();
+        LogRateLimits.clear();
         RedisFrameWakeBus bus = new RedisFrameWakeBus(mock(StringRedisTemplate.class));
         ThreadPoolExecutor subscription = (ThreadPoolExecutor) ReflectionTestUtils.getField(
                 bus, "subscriptionExecutor");
@@ -124,7 +124,7 @@ class RedisFrameWakeBusShutdownTest {
     }
 
     private static void logsDetachAndFlush() {
-        LogThrottler.flush();
+        LogRateLimits.clear();
     }
 
     private static Object publishState() {

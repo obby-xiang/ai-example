@@ -3,7 +3,7 @@ package com.example.configmgr.common.sse;
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.classic.spi.IThrowableProxy;
-import com.example.configmgr.common.LogThrottler;
+import com.example.configmgr.common.LogRateLimits;
 import com.example.configmgr.common.TestLogCapture;
 import org.junit.jupiter.api.Test;
 
@@ -71,7 +71,7 @@ class SseWriteResourceShutdownTest {
 
     @Test
     void bothReleaseFailuresKeepOriginalThrowableWithSuppressed() {
-        LogThrottler.flush();
+        LogRateLimits.clear();
         IllegalStateException first = new IllegalStateException("writer failure");
         UnsupportedOperationException second = new UnsupportedOperationException("scheduler failure");
         SseWriteResource resource = new SseWriteResource() {
@@ -98,14 +98,14 @@ class SseWriteResourceShutdownTest {
                         .isEqualTo(UnsupportedOperationException.class.getName());
             });
         } finally {
-            LogThrottler.flush();
+            LogRateLimits.clear();
             resource.writerPool().shutdownNow();
             resource.timeoutScheduler().shutdownNow();
         }
     }
 
     private static void assertWriterFailureStillClosesScheduler(Throwable failure) {
-        LogThrottler.flush();
+        LogRateLimits.clear();
         SseWriteResource resource = new SseWriteResource() {
             @Override
             void shutdownWriterPool() {
@@ -127,7 +127,7 @@ class SseWriteResourceShutdownTest {
                 assertThat(event.getThrowableProxy().getMessage()).isEqualTo(failure.getMessage());
             });
         } finally {
-            LogThrottler.flush();
+            LogRateLimits.clear();
             resource.writerPool().shutdownNow();
             resource.timeoutScheduler().shutdownNow();
         }

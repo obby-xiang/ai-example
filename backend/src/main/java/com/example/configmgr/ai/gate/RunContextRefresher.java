@@ -1,7 +1,6 @@
 package com.example.configmgr.ai.gate;
 
 import com.example.configmgr.ai.config.AiJsonUtils;
-import com.example.configmgr.common.LogThrottler;
 import com.example.configmgr.ai.run.CreateTaskDraftStore;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunStore;
@@ -509,8 +508,7 @@ public class RunContextRefresher {
         try {
             store.save(runId, task.getId(), defCodes);
         } catch (RuntimeException ex) {
-            LogThrottler.warn(log, "run-context-create-task-draft",
-                    "create_task definition candidates could not be written to the session draft taskId={}",
+            log.warn("create_task definition candidates could not be written to the session draft taskId={}",
                     task.getId(), ex);
         }
     }

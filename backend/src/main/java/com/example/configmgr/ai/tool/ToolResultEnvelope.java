@@ -15,8 +15,7 @@ import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -51,6 +50,7 @@ import java.util.regex.Pattern;
  * JSON 本身截坏。
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
+@Slf4j
 public record ToolResultEnvelope(@JsonProperty("ok") boolean ok, @JsonProperty("code") String code,
                                  @JsonProperty("outcome") String outcome, @JsonProperty("retryable") boolean retryable,
                                  @JsonProperty("target") @JsonInclude(JsonInclude.Include.NON_EMPTY) Map<String, Object> target,
@@ -61,8 +61,6 @@ public record ToolResultEnvelope(@JsonProperty("ok") boolean ok, @JsonProperty("
                                  @JsonProperty("returnedChars") int returnedChars,
                                  @JsonProperty("notice") String notice,
                                  @JsonProperty("targetStatus") TargetStatus targetStatus) {
-
-    private static final Logger log = LoggerFactory.getLogger(ToolResultEnvelope.class);
 
     public ToolResultEnvelope {
         targetStatus = targetStatus == null ? (target == null ? TargetStatus.MISSING : TargetStatus.PRESENT) : targetStatus;

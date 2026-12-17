@@ -1,6 +1,6 @@
 package com.example.configmgr.health;
 
-import com.example.configmgr.common.LogThrottler;
+import com.example.configmgr.common.LogRateLimits;
 import com.google.common.util.concurrent.MoreExecutors;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
@@ -143,7 +143,9 @@ public final class ReadinessProbeRunner implements AutoCloseable {
                 futures.add(this.executor.submit(probe::check));
                 immediate.add(null);
             } catch (RejectedExecutionException ex) {
-                LogThrottler.warn(log, "ReadinessProbeRunner.saturated", "Readiness probe executor is saturated", ex);
+                if (LogRateLimits.shouldLog(log, org.slf4j.event.Level.WARN, "ReadinessProbeRunner.saturated")) {
+                    log.warn("Readiness probe executor is saturated further occurrences may be suppressed", ex);
+                }
                 futures.add(null);
                 immediate.add(ProbeResult.down("探测线程池饱和（threads=" + this.threads
                         + ", queue=" + this.queueCapacity + "）：本维度按 DOWN 处理，不阻塞就绪端点"));
@@ -176,16 +178,18 @@ public final class ReadinessProbeRunner implements AutoCloseable {
             ProbeResult result = future.get(remainingNanos, TimeUnit.NANOSECONDS);
             return ObjectUtils.getIfNull(result, () -> ProbeResult.down("probe 返回空结果"));
         } catch (TimeoutException ex) {
-            LogThrottler.warn(log, "ReadinessProbeRunner.timeout", "Readiness probe timed out", ex);
+            if (LogRateLimits.shouldLog(log, org.slf4j.event.Level.WARN, "ReadinessProbeRunner.timeout")) {
+                log.warn("Readiness probe timed out further occurrences may be suppressed", ex);
+            }
             future.cancel(true);
             return timeoutResult();
         } catch (CancellationException ex) {
-            LogThrottler.warn(log, "ReadinessProbeRunner.cancelled", "Readiness probe was cancelled", ex);
+            log.warn("Readiness probe was cancelled", ex);
             return ProbeResult.down("探测被取消");
         } catch (ExecutionException ex) {
             return failed(ex);
         } catch (InterruptedException ex) {
-            LogThrottler.warn(log, "ReadinessProbeRunner.interrupted", "Readiness probe wait was interrupted", ex);
+            log.warn("Readiness probe wait was interrupted", ex);
             Thread.currentThread().interrupt();
             future.cancel(true);
             return ProbeResult.down("探测等待被中断");
@@ -200,19 +204,21 @@ public final class ReadinessProbeRunner implements AutoCloseable {
             ProbeResult result = future.get();
             return ObjectUtils.getIfNull(result, () -> ProbeResult.down("probe 返回空结果"));
         } catch (CancellationException ex) {
-            LogThrottler.warn(log, "ReadinessProbeRunner.cancelled", "Readiness probe was cancelled", ex);
+            log.warn("Readiness probe was cancelled", ex);
             return ProbeResult.down("探测被取消");
         } catch (ExecutionException ex) {
             return failed(ex);
         } catch (InterruptedException ex) {
-            LogThrottler.warn(log, "ReadinessProbeRunner.interrupted", "Readiness probe wait was interrupted", ex);
+            log.warn("Readiness probe wait was interrupted", ex);
             Thread.currentThread().interrupt();
             return ProbeResult.down("探测等待被中断");
         }
     }
 
     private static ProbeResult failed(ExecutionException ex) {
-        LogThrottler.warn(log, "ReadinessProbeRunner.failed", "Readiness probe execution failed", ex);
+        if (LogRateLimits.shouldLog(log, org.slf4j.event.Level.WARN, "ReadinessProbeRunner.failed")) {
+            log.warn("Readiness probe execution failed further occurrences may be suppressed", ex);
+        }
         Throwable cause = ObjectUtils.getIfNull(ex.getCause(), () -> ex);
         return ProbeResult.down(cause.getClass().getSimpleName());
     }
@@ -225,8 +231,7 @@ public final class ReadinessProbeRunner implements AutoCloseable {
     @Override
     public void close() {
         if (!MoreExecutors.shutdownAndAwaitTermination(this.executor, SHUTDOWN_WAIT_SECONDS, TimeUnit.SECONDS)) {
-            LogThrottler.warn(log, "ReadinessProbeRunner.close",
-                    "Readiness probe executor still running after grace period and forced shutdown");
+            log.warn("Readiness probe executor still running after grace period and forced shutdown");
         }
         if (log.isDebugEnabled()) {
             log.debug("Readiness probe runner closed threads={} queue={}", this.threads, this.queueCapacity);

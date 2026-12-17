@@ -4358,7 +4358,7 @@ function jsonValueText(value: unknown, depth: number, sensitive: boolean): strin
       try {
         return jsonValueText(JSON.parse(trimmed) as unknown, depth + 1, false)
       } catch (error) {
-        logCaughtError(error, 'components/AiPanel/AiPanel.vue:3012')
+        logCaughtError(error, 'components/AiPanel/AiPanel.vue:3012', {dedupe: true})
         return projectDisplayText(readableValue(value))
       }
     }
@@ -4379,7 +4379,7 @@ function displayToolResult(text: string | null | undefined): string {
     try {
       return jsonValueText(JSON.parse(raw) as unknown, 0, false)
     } catch (error) {
-      logCaughtError(error, 'components/AiPanel/AiPanel.vue:3032')
+      logCaughtError(error, 'components/AiPanel/AiPanel.vue:3032', {dedupe: true})
       // 非完整 JSON 继续走既有文本清理。
     }
   }

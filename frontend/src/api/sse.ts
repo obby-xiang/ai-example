@@ -413,7 +413,7 @@ export function parseSseFrame(text: string): SseFrame | null {
   try {
     return toSseFrame(JSON.parse(payload))
   } catch (error) {
-    logCaughtError(error, 'api/sse.ts:419')
+    logCaughtError(error, 'api/sse.ts:419', {dedupe: true})
     return null
   }
 }

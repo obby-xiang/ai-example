@@ -1,7 +1,6 @@
 package com.example.configmgr.ai.gate;
 
 import com.example.configmgr.ai.config.AiJsonUtils;
-import com.example.configmgr.common.LogThrottler;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.ReplyLanguage;
 import com.example.configmgr.common.CodedIllegalArgumentException;
@@ -1339,7 +1338,7 @@ public class ToolPreflightService {
                             + "and run precheck again"
                             : "任务 #" + taskId + " 尚未上传数据文件；请先在导入向导上传文件，再重新预检");
         } catch (RuntimeException ex) {
-            LogThrottler.warn(log, "preflight-upload-read", "preflight could not read task file taskId={}", taskId, ex);
+            log.warn("preflight could not read task file taskId={}", taskId, ex);
             // 失败开放：查不了 ≠ 没有（与 ToolTargetResolver 同一口径）
             return PreflightReport.check(CheckCode.HAS_UPLOAD, true, args,
                     english ? "Upload state is temporarily unavailable (rechecked before execution)"
@@ -1587,7 +1586,7 @@ public class ToolPreflightService {
                 rows += this.stagingRowRepository.countByTaskIdAndDefCode(taskId, item.getDefCode());
             }
         } catch (RuntimeException ex) {
-            LogThrottler.warn(log, "preflight-staging-impact-read",
+            log.warn(
                     "publish impact could not read staged row count (treated as inestimable)", ex);
             return new Impact(
                     english ? "Will publish " + defs + " configuration items" : "将发布 " + defs + " 个配置项",
@@ -1609,7 +1608,7 @@ public class ToolPreflightService {
         try {
             deletion = countReplaceDeletions(taskId, items);
         } catch (RuntimeException ex) {
-            LogThrottler.warn(log, "preflight-replace-impact-read",
+            log.warn(
                     "publish replace impact could not count existing rows for deletion (treated as inestimable)", ex);
             return new Impact(
                     english ? "Will publish " + defs + " configuration items · write/replace " + formatted
@@ -1767,7 +1766,7 @@ public class ToolPreflightService {
                 known = true;
             }
         } catch (RuntimeException ex) {
-            LogThrottler.warn(log, "preflight-file-impact-read",
+            log.warn(
                     "impact could not read file row count (treated as inestimable)", ex);
             return null;
         }

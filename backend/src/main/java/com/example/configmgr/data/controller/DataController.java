@@ -1,7 +1,6 @@
 package com.example.configmgr.data.controller;
 
 import com.example.configmgr.common.ApiResponse;
-import com.example.configmgr.common.LogThrottler;
 import com.example.configmgr.common.ResourceNotFoundException;
 import com.example.configmgr.data.entity.ConfigDataRow;
 import com.example.configmgr.data.repo.ConfigDataRowRepository;
@@ -39,7 +38,7 @@ public class DataController {
         try {
             return definitionService.findByCode(defCode).getLevel().name();
         } catch (ResourceNotFoundException e) {
-            LogThrottler.warn(log, "DataController.scopeFallback", "Definition not found; using GLOBAL", e);
+            log.warn("Definition not found; using GLOBAL", e);
             return "GLOBAL";
         }
     }

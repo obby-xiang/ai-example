@@ -64,7 +64,7 @@ function readBodyField(body: unknown, key: 'code' | 'message'): string | null {
 function logDiagnostic(stage: string, detail: Record<string, unknown>, error?: unknown): void {
   console.warn('[http]', stage, detail)
   if (error !== undefined) {
-    logCaughtError(error, `http:${stage}`)
+    logCaughtError(error, `http:${stage}`, {dedupe: true})
   }
 }
 

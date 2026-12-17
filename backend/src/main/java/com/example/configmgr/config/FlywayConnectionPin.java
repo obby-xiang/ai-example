@@ -1,6 +1,5 @@
 package com.example.configmgr.config;
 
-import com.example.configmgr.common.LogThrottler;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.ArrayUtils;
 import org.apache.commons.lang3.Strings;
@@ -131,7 +130,7 @@ final class FlywayConnectionPin {
                         try {
                             return method.invoke(target, args);
                         } catch (InvocationTargetException e) {
-                            LogThrottler.warn(log, "FlywayConnectionPin.invocation", "Pinned JDBC method invocation failed", e);
+                            log.warn("Pinned JDBC method invocation failed", e);
                             throw e.getCause();
                         }
                     });

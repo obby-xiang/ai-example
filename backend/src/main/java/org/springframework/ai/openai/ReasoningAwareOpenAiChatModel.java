@@ -5,8 +5,7 @@ import java.util.List;
 
 import com.example.configmgr.ai.memory.ReasoningOrigin;
 import io.micrometer.observation.ObservationRegistry;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.MessageType;
 import org.springframework.ai.chat.prompt.Prompt;
@@ -32,9 +31,8 @@ import org.springframework.util.StringUtils;
  * {@code requestExtraBody} 保持不透明，不读取 thinking 等供应方私有键。其它 metadata 仍由快照和记忆
  * 原样保存，不因此进入请求。升级 Spring AI 版本后应评审官方是否已覆盖该扩展点并移除本适配。
  */
+@Slf4j
 public class ReasoningAwareOpenAiChatModel extends OpenAiChatModel {
-
-    private static final Logger logger = LoggerFactory.getLogger(ReasoningAwareOpenAiChatModel.class);
 
     /**
      * 当前实例所属供应方主键；{@code null} = 未接线，回放按 fail-closed 处理。
@@ -101,8 +99,8 @@ public class ReasoningAwareOpenAiChatModel extends OpenAiChatModel {
     private String replayableReasoning(AssistantMessage source, Prompt prompt) {
         Object reasoning = source.getMetadata().get("reasoningContent");
         boolean replay = isReplayEligible(source, prompt);
-        if (logger.isDebugEnabled() && !replay && reasoning instanceof String) {
-            logger.debug("Skipped reasoning content replay because origin does not allow it (currentProviderId={})",
+        if (log.isDebugEnabled() && !replay && reasoning instanceof String) {
+            log.debug("Skipped reasoning content replay because origin does not allow it (currentProviderId={})",
                     this.currentProviderId);
         }
         return replay && reasoning instanceof String text && StringUtils.hasText(text) ? text : null;

@@ -2,7 +2,7 @@ package com.example.configmgr.health;
 
 import com.example.configmgr.ai.config.AiConfigService;
 import com.example.configmgr.common.ErrorCodes;
-import com.example.configmgr.common.LogThrottler;
+import com.example.configmgr.common.LogRateLimits;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -233,7 +233,9 @@ public class ReadinessService {
             out.put("degraded", transportDegraded);
             return out;
         } catch (RuntimeException ex) {
-            LogThrottler.warn(log, "ReadinessService.aiCapability", "AI capability lookup failed", ex);
+            if (LogRateLimits.shouldLog(log, org.slf4j.event.Level.WARN, "ReadinessService.aiCapability")) {
+                log.warn("AI capability lookup failed further occurrences may be suppressed", ex);
+            }
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("configured", false);
             out.put("code", ErrorCodes.AI_UNAVAILABLE);

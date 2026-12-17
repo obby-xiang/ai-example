@@ -3,7 +3,7 @@ package com.example.configmgr.file;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
-import com.example.configmgr.common.LogThrottler;
+import com.example.configmgr.common.LogRateLimits;
 import com.example.configmgr.config.AppProperties;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -37,7 +37,7 @@ class FileStorageMultiInstanceGuardTest {
         this.logAppender = new ListAppender<>();
         this.logAppender.start();
         this.guardLogger.addAppender(this.logAppender);
-        LogThrottler.flush();
+        LogRateLimits.clear();
     }
 
     @AfterEach

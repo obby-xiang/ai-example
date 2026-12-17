@@ -1,3 +1,5 @@
+import {readFileSync} from 'node:fs'
+import {resolve} from 'node:path'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 import {logCaughtError} from '@/utils/log-caught-error'
 
@@ -88,8 +90,9 @@ describe('logCaughtError projection', () => {
   })
 })
 
-describe('logCaughtError bounded window re-emission', () => {
+describe('logCaughtError simple dedupe', () => {
   const BASE = 1_700_000_000_000
+  const DEDUPE_LABEL = '[ui] caught error (further occurrences may be suppressed)'
   let log: typeof logCaughtError
 
   beforeEach(async () => {
@@ -107,181 +110,165 @@ describe('logCaughtError bounded window re-emission', () => {
   })
 
   function spyConsole() {
-    const times: number[] = []
-    const spy = vi.spyOn(console, 'error').mockImplementation(() => {
-      times.push(Date.now())
-    })
-    return {spy, times}
+    return vi.spyOn(console, 'error').mockImplementation(() => {})
   }
 
-  it('首条立即、末条到期补发、计数与首末事件时间精确且与 timer 执行时刻不同', () => {
-    const {spy, times} = spyConsole()
-
-    log(new Error('first'), 'win-key')
-    expect(spy).toHaveBeenCalledTimes(1)
-    const firstProjection = spy.mock.calls[0]?.[1] as Record<string, unknown>
-    expect(firstProjection.message).toBe('first')
-    expect(firstProjection.suppressedCount).toBeUndefined()
-    expect(firstProjection.windowStartedAtEpochMs).toBeUndefined()
-    expect(firstProjection.windowEndedAtEpochMs).toBeUndefined()
-
-    vi.advanceTimersByTime(100)
-    log(new Error('second'), 'win-key')
-    vi.advanceTimersByTime(250)
-    log(new Error('third'), 'win-key')
-    expect(spy).toHaveBeenCalledTimes(1)
-
-    vi.advanceTimersByTime(4650)
-    expect(spy).toHaveBeenCalledTimes(2)
-    const summary = spy.mock.calls[1]?.[1] as Record<string, unknown>
-    expect(spy.mock.calls[1]?.[0]).toBe('[ui] caught error')
-    expect(summary.message).toBe('third')
-    expect(summary.windowStartedAtEpochMs).toBe(BASE)
-    expect(summary.windowEndedAtEpochMs).toBe(BASE + 350)
-    expect(summary.suppressedCount).toBe(2)
-    expect(times).toEqual([BASE, BASE + 5000])
-    expect(times[1]).not.toBe(summary.windowEndedAtEpochMs)
-    expect(spy.mock.calls[1]).toHaveLength(2)
-  })
-
-  it('持续失败按窗补发，不刷新首条时间造成永久静默', () => {
-    const {spy} = spyConsole()
-
-    log(new Error('f-0'), 'continuous-key')
-    vi.advanceTimersByTime(1000)
-    log(new Error('f-1'), 'continuous-key')
-    vi.advanceTimersByTime(4000)
-    expect(spy).toHaveBeenCalledTimes(2)
-    const firstSummary = spy.mock.calls[1]?.[1] as Record<string, unknown>
-    expect(firstSummary.message).toBe('f-1')
-    expect(firstSummary.suppressedCount).toBe(1)
-    expect(firstSummary.windowStartedAtEpochMs).toBe(BASE)
-    expect(firstSummary.windowEndedAtEpochMs).toBe(BASE + 1000)
-
-    vi.advanceTimersByTime(1000)
-    log(new Error('f-2'), 'continuous-key')
+  it('默认连续直接输出，逐条投影、不建 timer、不写去重状态', () => {
+    const spy = spyConsole()
+    log(new Error('default-1'), 'default-key')
+    log(new Error('default-2'), 'default-key')
+    log(new Error('default-3'), 'default-key')
     expect(spy).toHaveBeenCalledTimes(3)
-    const newFirst = spy.mock.calls[2]?.[1] as Record<string, unknown>
-    expect(newFirst.message).toBe('f-2')
-    expect(newFirst.suppressedCount).toBeUndefined()
-
-    vi.advanceTimersByTime(1000)
-    log(new Error('f-3'), 'continuous-key')
-    vi.advanceTimersByTime(4000)
-    expect(spy).toHaveBeenCalledTimes(4)
-    const secondSummary = spy.mock.calls[3]?.[1] as Record<string, unknown>
-    expect(secondSummary.message).toBe('f-3')
-    expect(secondSummary.suppressedCount).toBe(1)
-    expect(secondSummary.windowStartedAtEpochMs).toBe(BASE + 6000)
-    expect(secondSummary.windowEndedAtEpochMs).toBe(BASE + 7000)
+    expect(vi.getTimerCount()).toBe(0)
+    expect(spy.mock.calls.map((call) => call[0])).toEqual([
+      '[ui] caught error', '[ui] caught error', '[ui] caught error'
+    ])
+    expect((spy.mock.calls[0]?.[1] as Record<string, unknown>).message).toBe('default-1')
+    expect((spy.mock.calls[1]?.[1] as Record<string, unknown>).message).toBe('default-2')
+    expect((spy.mock.calls[2]?.[1] as Record<string, unknown>).message).toBe('default-3')
   })
 
-  it('补发使用窗口最后一个错误的脱敏投影，不包含原始 Error 与敏感路径', () => {
-    const {spy} = spyConsole()
-    const first = new Error('first at https://api.example.com/v1/secret?token=abc')
-    const last = new Error('last at http://127.0.0.1:8080/internal/secret and /var/lib/private.db', {
-      cause: new Error('inner at http://127.0.0.1:8080/internal/secret')
-    })
-
-    log(first, 'sanitized-key')
-    vi.advanceTimersByTime(100)
-    log(last, 'sanitized-key')
-    vi.advanceTimersByTime(4900)
-
+  it('显式 dedupe:false 连续直接输出，不建 timer', () => {
+    const spy = spyConsole()
+    log(new Error('false-1'), 'false-key', {dedupe: false})
+    log(new Error('false-2'), 'false-key', {dedupe: false})
     expect(spy).toHaveBeenCalledTimes(2)
-    const call = spy.mock.calls[1] as unknown[]
-    expect(call[0]).toBe('[ui] caught error')
-    expect(call).toHaveLength(2)
-    expect(call).not.toContain(last)
-    const projection = call[1] as {message?: string; cause?: {message?: string}; suppressedCount?: number}
-    expect(projection.message).toBe('last at [internal-origin] and [path]')
-    expect(projection.cause?.message).toBe('inner at [internal-origin]')
-    expect(projection.suppressedCount).toBe(1)
-    const serialized = JSON.stringify(projection)
-    expect(serialized).not.toContain('token=abc')
-    expect(serialized).not.toContain('127.0.0.1')
-    expect(serialized).not.toContain('/var/lib')
+    expect(vi.getTimerCount()).toBe(0)
+    expect(spy.mock.calls[0]?.[0]).toBe('[ui] caught error')
+    expect(spy.mock.calls[1]?.[0]).toBe('[ui] caught error')
   })
 
-  it('512 容量淘汰先补发最旧窗口并清理 timer，Map/timer 有界且迟到回调不影响新窗', () => {
-    const {spy} = spyConsole()
+  it('opt-in 首条输出、5 秒内抑制、到期放行，且所有输出使用未知结局标记', () => {
+    const spy = spyConsole()
+    log(new Error('first'), 'win-key', {dedupe: true})
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(spy.mock.calls[0]?.[0]).toBe(DEDUPE_LABEL)
+    expect((spy.mock.calls[0]?.[1] as Record<string, unknown>).message).toBe('first')
+
+    vi.advanceTimersByTime(4999)
+    log(new Error('second'), 'win-key', {dedupe: true})
+    expect(spy).toHaveBeenCalledTimes(1)
+
+    vi.advanceTimersByTime(1)
+    log(new Error('third'), 'win-key', {dedupe: true})
+    expect(spy).toHaveBeenCalledTimes(2)
+    expect(spy.mock.calls[1]?.[0]).toBe(DEDUPE_LABEL)
+    expect((spy.mock.calls[1]?.[1] as Record<string, unknown>).message).toBe('third')
+    expect(vi.getTimerCount()).toBe(0)
+    const projection = spy.mock.calls[1]?.[1] as Record<string, unknown>
+    expect(projection.suppressedCount).toBeUndefined()
+    expect(projection.windowStartedAtEpochMs).toBeUndefined()
+    expect(projection.windowEndedAtEpochMs).toBeUndefined()
+  })
+
+  it('同一 key 内 59.999 秒边界语义（毫秒级 4999/5000）与不同 key 隔离', () => {
+    const spy = spyConsole()
+    log(new Error('a1'), 'key-a', {dedupe: true})
+    log(new Error('b1'), 'key-b', {dedupe: true})
+    expect(spy).toHaveBeenCalledTimes(2)
+    vi.advanceTimersByTime(4999)
+    log(new Error('a2'), 'key-a', {dedupe: true})
+    expect(spy).toHaveBeenCalledTimes(2)
+    vi.advanceTimersByTime(1)
+    log(new Error('a3'), 'key-a', {dedupe: true})
+    expect(spy).toHaveBeenCalledTimes(3)
+    log(new Error('b2'), 'key-b', {dedupe: true})
+    expect(spy).toHaveBeenCalledTimes(4)
+  })
+
+  it('时钟回拨立即放行并重置时间戳', () => {
+    const spy = spyConsole()
+    log(new Error('before'), 'clock-key', {dedupe: true})
+    expect(spy).toHaveBeenCalledTimes(1)
+    vi.setSystemTime(BASE - 10_000)
+    log(new Error('back'), 'clock-key', {dedupe: true})
+    expect(spy).toHaveBeenCalledTimes(2)
+    vi.setSystemTime(BASE - 10_000 + 1000)
+    log(new Error('after-back'), 'clock-key', {dedupe: true})
+    expect(spy).toHaveBeenCalledTimes(2)
+    vi.setSystemTime(BASE - 10_000 + 5000)
+    log(new Error('expired-after-back'), 'clock-key', {dedupe: true})
+    expect(spy).toHaveBeenCalledTimes(3)
+  })
+
+  it('512 容量淘汰最旧键、每次调用有界过期清理，无 timer/summary', () => {
+    const spy = spyConsole()
     for (let i = 0; i < 512; i++) {
-      log(new Error(`e-${i}`), `cap-${i}`)
+      log(new Error(`e-${i}`), `cap-${i}`, {dedupe: true})
     }
     expect(spy).toHaveBeenCalledTimes(512)
-    expect(vi.getTimerCount()).toBe(512)
+    expect(vi.getTimerCount()).toBe(0)
 
-    log(new Error('cap-0-last'), 'cap-0')
+    log(new Error('cap-0-again'), 'cap-0', {dedupe: true})
     expect(spy).toHaveBeenCalledTimes(512)
 
-    log(new Error('e-512'), 'cap-512')
-    expect(spy).toHaveBeenCalledTimes(514)
-    expect(vi.getTimerCount()).toBe(512)
-    const evicted = spy.mock.calls[512]?.[1] as Record<string, unknown>
-    expect(evicted.message).toBe('cap-0-last')
-    expect(evicted.suppressedCount).toBe(1)
-    expect(evicted.windowStartedAtEpochMs).toBe(BASE)
-    expect(evicted.windowEndedAtEpochMs).toBe(BASE)
-    const fresh = spy.mock.calls[513]?.[1] as Record<string, unknown>
-    expect(fresh.message).toBe('e-512')
-    expect(fresh.suppressedCount).toBeUndefined()
+    log(new Error('e-512'), 'cap-512', {dedupe: true})
+    expect(spy).toHaveBeenCalledTimes(513)
+    expect((spy.mock.calls[512]?.[1] as Record<string, unknown>).message).toBe('e-512')
 
-    log(new Error('cap-512-last'), 'cap-512')
+    log(new Error('cap-0-after-evict'), 'cap-0', {dedupe: true})
+    expect(spy).toHaveBeenCalledTimes(514)
+    expect((spy.mock.calls[513]?.[1] as Record<string, unknown>).message).toBe('cap-0-after-evict')
+
     vi.advanceTimersByTime(5000)
+    log(new Error('e-1-after-expiry'), 'cap-1', {dedupe: true})
     expect(spy).toHaveBeenCalledTimes(515)
     expect(vi.getTimerCount()).toBe(0)
-    const lastSummary = spy.mock.calls[514]?.[1] as Record<string, unknown>
-    expect(lastSummary.message).toBe('cap-512-last')
-    expect(lastSummary.suppressedCount).toBe(1)
-    const cap0SummaryCount = spy.mock.calls.filter((call) => {
-      const projection = call[1] as Record<string, unknown>
-      return projection.message === 'cap-0-last'
-    }).length
-    expect(cap0SummaryCount).toBe(1)
   })
 
-  it('跨窗事件先补发旧窗再输出新首条且计数不串', () => {
-    const {spy} = spyConsole()
-
-    log(new Error('cross-first'), 'cross-key')
-    vi.advanceTimersByTime(100)
-    log(new Error('cross-last'), 'cross-key')
+  it('opt-in 输出仍使用脱敏投影，不包含原始 Error 与敏感路径', () => {
+    const spy = spyConsole()
+    const error = new Error('secret at https://api.example.com/v1/secret?token=abc and /var/lib/private.db')
+    log(error, 'sanitized-dedupe', {dedupe: true})
     expect(spy).toHaveBeenCalledTimes(1)
+    const call = spy.mock.calls[0] as unknown[]
+    expect(call[0]).toBe(DEDUPE_LABEL)
+    expect(call).toHaveLength(2)
+    expect(call).not.toContain(error)
+    const projection = call[1] as Record<string, unknown>
+    expect(projection.message).toBe('secret at https://api.example.com/v1/secret and [path]')
+    expect(JSON.stringify(projection)).not.toContain('token=abc')
+  })
+})
 
-    vi.setSystemTime(BASE + 6000)
-    log(new Error('cross-new-first'), 'cross-key')
-    expect(spy).toHaveBeenCalledTimes(3)
-    const oldSummary = spy.mock.calls[1]?.[1] as Record<string, unknown>
-    expect(oldSummary.message).toBe('cross-last')
-    expect(oldSummary.suppressedCount).toBe(1)
-    expect(oldSummary.windowStartedAtEpochMs).toBe(BASE)
-    expect(oldSummary.windowEndedAtEpochMs).toBe(BASE + 100)
-    const newFirst = spy.mock.calls[2]?.[1] as Record<string, unknown>
-    expect(newFirst.message).toBe('cross-new-first')
-    expect(newFirst.suppressedCount).toBeUndefined()
+describe('logCaughtError 23 opt-in static sites', () => {
+  const OPT_IN_SITES: ReadonlyArray<readonly [string, number]> = [
+    ['api/http.ts', 67],
+    ['api/sse.ts', 416],
+    ['components/AiPanel/AiPanel.vue', 4361],
+    ['components/AiPanel/AiPanel.vue', 4382],
+    ['main.ts', 146],
+    ['stores/ai.ts', 2179],
+    ['stores/ai.ts', 3087],
+    ['stores/ai.ts', 3118],
+    ['types/data.ts', 71],
+    ['types/definition.ts', 108],
+    ['utils/display-text.ts', 223],
+    ['utils/display-text.ts', 250],
+    ['utils/job-watch.ts', 94],
+    ['utils/markdown.ts', 178],
+    ['utils/markdown.ts', 244],
+    ['utils/markdown.ts', 933],
+    ['utils/markdown.ts', 1088],
+    ['utils/markdown.ts', 1362],
+    ['utils/markdown.ts', 1404],
+    ['utils/markdown.ts', 1496],
+    ['utils/polling.ts', 116],
+    ['utils/resultview.ts', 178],
+    ['utils/resultview.ts', 215]
+  ]
 
-    vi.advanceTimersByTime(100)
-    log(new Error('cross-new-last'), 'cross-key')
-    vi.advanceTimersByTime(4900)
-    expect(spy).toHaveBeenCalledTimes(4)
-    const newSummary = spy.mock.calls[3]?.[1] as Record<string, unknown>
-    expect(newSummary.message).toBe('cross-new-last')
-    expect(newSummary.suppressedCount).toBe(1)
-    expect(newSummary.windowStartedAtEpochMs).toBe(BASE + 6000)
-    expect(newSummary.windowEndedAtEpochMs).toBe(BASE + 6100)
+  it('opt-in 清单精确为 23 处', () => {
+    expect(OPT_IN_SITES).toHaveLength(23)
   })
 
-  it('dedupe:false 完全绕开窗口与 timer，每次立即输出原始投影', () => {
-    const {spy} = spyConsole()
-    log(new Error('no-dedupe-1'), 'no-dedupe-key', {dedupe: false})
-    log(new Error('no-dedupe-2'), 'no-dedupe-key', {dedupe: false})
-    expect(spy).toHaveBeenCalledTimes(2)
-    expect(vi.getTimerCount()).toBe(0)
-    const first = spy.mock.calls[0]?.[1] as Record<string, unknown>
-    const second = spy.mock.calls[1]?.[1] as Record<string, unknown>
-    expect(first.message).toBe('no-dedupe-1')
-    expect(second.message).toBe('no-dedupe-2')
-    expect(first.suppressedCount).toBeUndefined()
-    expect(second.suppressedCount).toBeUndefined()
-  })
+  for (const [relativePath, lineNumber] of OPT_IN_SITES) {
+    it(`${relativePath}:${lineNumber} 显式 dedupe:true`, () => {
+      const root = resolve(process.cwd(), 'src')
+      const lines = readFileSync(resolve(root, relativePath), 'utf8').split(/\r?\n/)
+      const line = lines[lineNumber - 1] ?? ''
+      expect(line, `${relativePath}:${lineNumber}`).toContain('logCaughtError(')
+      expect(line, `${relativePath}:${lineNumber}`).toContain('{dedupe: true}')
+    })
+  }
 })

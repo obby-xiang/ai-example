@@ -65,8 +65,7 @@ public class WebI18nConfig {
             try {
                 ranges = Locale.LanguageRange.parse(header);
             } catch (IllegalArgumentException malformed) {
-                LogThrottler.warn(log, "WebI18nConfig.malformedAcceptLanguage",
-                        "Malformed Accept-Language header; using zh-CN", malformed);
+                log.warn("Malformed Accept-Language header; using zh-CN", malformed);
                 return DEFAULT_LOCALE;
             }
             Locale matched = Locale.lookup(ranges, SUPPORTED_LOCALES);
@@ -104,7 +103,7 @@ public class WebI18nConfig {
             try {
                 declared = Locale.forLanguageTag(tag);
             } catch (RuntimeException malformed) {
-                LogThrottler.warn(log, "WebI18nConfig.invalidLanguageTag", "Invalid locale language tag", malformed);
+                log.warn("Invalid locale language tag", malformed);
                 return null;
             }
             String language = declared.getLanguage();

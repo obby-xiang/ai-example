@@ -1,6 +1,6 @@
 package com.example.configmgr.health;
 
-import com.example.configmgr.common.LogThrottler;
+import com.example.configmgr.common.LogRateLimits;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
@@ -54,7 +54,9 @@ class DbReadinessProbe implements ReadinessProbe {
             }
             return ProbeResult.up("SELECT 1 正常（" + elapsedMs(startedAt) + "ms）");
         } catch (RuntimeException ex) {
-            LogThrottler.warn(log, "DbReadinessProbe.failed", "Database readiness probe failed", ex);
+            if (LogRateLimits.shouldLog(log, org.slf4j.event.Level.WARN, "DbReadinessProbe.failed")) {
+                log.warn("Database readiness probe failed further occurrences may be suppressed", ex);
+            }
             return ProbeResult.down(ex.getClass().getSimpleName());
         }
     }

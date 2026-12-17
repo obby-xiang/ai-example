@@ -1,7 +1,8 @@
 package com.example.configmgr.common.sse;
 
-import com.example.configmgr.common.LogThrottler;
+import com.example.configmgr.common.LogRateLimits;
 import lombok.extern.slf4j.Slf4j;
+import org.slf4j.event.Level;
 
 import java.util.Objects;
 import java.util.concurrent.ExecutionException;
@@ -180,7 +181,9 @@ public final class SseWriteBudget {
             // 硬上限 + SynchronousQueue + AbortPolicy ⇒ 池满即拒。这不是"客户端断开"，而是
             // "这条写挤不进来"：计数，交回调用方摘除触发本次写出的订阅者（可能健康/跨通道）。
             WRITE_SATURATIONS.incrementAndGet();
-            LogThrottler.warn(log, "SseWriteBudget.saturated", "SSE writer pool saturated, write rejected", ex);
+            if (LogRateLimits.shouldLog(log, Level.WARN, "SseWriteBudget.saturated")) {
+                log.warn("SSE writer pool saturated, write rejected further occurrences may be suppressed", ex);
+            }
             return Result.saturated();
         }
         try {
@@ -189,19 +192,24 @@ public final class SseWriteBudget {
         } catch (TimeoutException ex) {
             future.cancel(true);
             WRITE_TIMEOUTS.incrementAndGet();
-            LogThrottler.warn(log, "SseWriteBudget.timeout", "SSE write exceeded budget timeoutMillis={}",
-                    this.timeoutMillis, ex);
+            if (LogRateLimits.shouldLog(log, Level.WARN, "SseWriteBudget.timeout")) {
+                log.warn("SSE write exceeded budget timeoutMillis={} further occurrences may be suppressed", this.timeoutMillis, ex);
+            }
             return Result.timedOut();
         } catch (ExecutionException ex) {
             Throwable cause = ex.getCause();
-            LogThrottler.warn(log, "SseWriteBudget.writeFailed", "SSE write failed", ex);
+            if (LogRateLimits.shouldLog(log, Level.WARN, "SseWriteBudget.writeFailed")) {
+                log.warn("SSE write failed further occurrences may be suppressed", ex);
+            }
             if (cause instanceof WriteFailure failure) {
                 return Result.failed(failure.failure);
             }
             return Result.failed(cause instanceof Exception exception ? exception
                     : new IllegalStateException("SSE write failed", cause));
         } catch (InterruptedException ex) {
-            LogThrottler.warn(log, "SseWriteBudget.interrupted", "SSE writer was interrupted", ex);
+            if (LogRateLimits.shouldLog(log, Level.WARN, "SseWriteBudget.interrupted")) {
+                log.warn("SSE writer was interrupted further occurrences may be suppressed", ex);
+            }
             Thread.currentThread().interrupt();
             future.cancel(true);
             return Result.interrupted();
@@ -213,7 +221,9 @@ public final class SseWriteBudget {
             task.send();
             return Result.sent();
         } catch (Exception ex) {
-            LogThrottler.warn(log, "SseWriteBudget.directWriteFailed", "SSE direct write failed", ex);
+            if (LogRateLimits.shouldLog(log, Level.WARN, "SseWriteBudget.directWriteFailed")) {
+                log.warn("SSE direct write failed further occurrences may be suppressed", ex);
+            }
             return Result.failed(ex);
         }
     }
@@ -241,8 +251,9 @@ public final class SseWriteBudget {
             future = this.executor.submit(() -> finishAsyncWrite(task, onDone, settled, timeout));
         } catch (RejectedExecutionException ex) {
             WRITE_SATURATIONS.incrementAndGet();
-            LogThrottler.warn(log, "SseWriteBudget.asyncSaturated",
-                    "SSE writer pool saturated, async write rejected", ex);
+            if (LogRateLimits.shouldLog(log, Level.WARN, "SseWriteBudget.asyncSaturated")) {
+                log.warn("SSE writer pool saturated, async write rejected further occurrences may be suppressed", ex);
+            }
             if (settled.compareAndSet(false, true)) {
                 notifyDone(onDone, Result.saturated());
             }
@@ -257,11 +268,15 @@ public final class SseWriteBudget {
         try {
             task.send();
         } catch (Exception ex) {
-            LogThrottler.warn(log, "SseWriteBudget.asyncWriteFailed", "SSE async write failed", ex);
+            if (LogRateLimits.shouldLog(log, Level.WARN, "SseWriteBudget.asyncWriteFailed")) {
+                log.warn("SSE async write failed further occurrences may be suppressed", ex);
+            }
             failure = ex;
         } catch (Throwable error) {
             // Error 也必须回调（否则 drain 链永不继续）：折成可上报的异常。
-            LogThrottler.warn(log, "SseWriteBudget.asyncWriteError", "SSE async write failed with error", error);
+            if (LogRateLimits.shouldLog(log, Level.WARN, "SseWriteBudget.asyncWriteError")) {
+                log.warn("SSE async write failed with error further occurrences may be suppressed", error);
+            }
             failure = new IllegalStateException("SSE write failed", error);
         }
         ScheduledFuture<?> timer = timeout.get();
@@ -286,7 +301,9 @@ public final class SseWriteBudget {
             }, this.timeoutMillis, TimeUnit.MILLISECONDS);
         } catch (RejectedExecutionException ex) {
             // 定时器已关闭（停机）：不再施加写预算，写出线程返回时仍会回调（恰一次）。
-            LogThrottler.warn(log, "SseWriteBudget.schedulerClosed", "SSE write timeout scheduler closed", ex);
+            if (LogRateLimits.shouldLog(log, Level.WARN, "SseWriteBudget.schedulerClosed")) {
+                log.warn("SSE write timeout scheduler closed further occurrences may be suppressed", ex);
+            }
         }
         timeout.set(timer);
         if (settled.get() && timer != null) {
@@ -301,8 +318,9 @@ public final class SseWriteBudget {
         try {
             onDone.accept(result);
         } catch (RuntimeException | Error ex) {
-            LogThrottler.error(log, "SseWriteBudget.callback",
-                    "SSE write completion callback failed, further delivery on this connection may stall", ex);
+            if (LogRateLimits.shouldLog(log, Level.ERROR, "SseWriteBudget.callback")) {
+                log.error("SSE write completion callback failed, further delivery on this connection may stall further occurrences may be suppressed", ex);
+            }
         }
     }
 

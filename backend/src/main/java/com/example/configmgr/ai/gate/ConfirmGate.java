@@ -4,7 +4,6 @@ import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.form.ExportStartForm;
 import com.example.configmgr.ai.form.GenerativeFormRules;
 import com.example.configmgr.ai.observe.AiTrace;
-import com.example.configmgr.common.LogThrottler;
 import com.example.configmgr.ai.observe.SettlementObservationStore;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.CancelledRunFinalizer;
@@ -581,7 +580,7 @@ public class ConfirmGate {
             RunSnapshot snapshot = this.store.get(runId);
             return snapshot == null ? null : snapshot.getSessionId();
         } catch (Exception ex) {
-            LogThrottler.warn(log, "confirm-snapshot-session-read",
+            log.warn(
                     "could not read sessionId from run snapshot runId={}", runId, ex);
             return null;
         }
@@ -1063,7 +1062,7 @@ public class ConfirmGate {
         try {
             cancelHandle.close();
         } catch (Exception ex) {
-            LogThrottler.warn(log, "confirm-cancel-listener-close",
+            log.warn(
                     "could not deregister cancel listener runId={}", runId, ex);
         }
     }
@@ -1518,7 +1517,7 @@ public class ConfirmGate {
             PendingToolCall raw = this.store.pendingRaw(runId, toolCallId);
             return ObjectUtils.getIfNull(raw, fallback);
         } catch (RuntimeException ex) {
-            LogThrottler.warn(log, "confirm-raw-pending-read",
+            log.warn(
                     "could not read raw pending entry; using the copy already read runId={} toolCallId={}", runId,
                     toolCallId, ex);
             return fallback;
@@ -2041,7 +2040,7 @@ public class ConfirmGate {
                     blockedContextWritten = this.store.updateContextIfSuspended(snapshot, failure.context().toMap());
                 } catch (RuntimeException casFailure) {
                     failure.addSuppressed(casFailure);
-                    LogThrottler.warn(log, "confirm-blocked-context-cas",
+                    log.warn(
                             "export filter draft write failed; blocked context CAS failed runId={} toolCallId={}",
                             runId, pending.getToolCallId(), casFailure);
                 }
@@ -2050,7 +2049,7 @@ public class ConfirmGate {
                 log.warn("export filter draft write failed; blocked context saved runId={} toolCallId={}", runId,
                         pending.getToolCallId(), failure);
             } else {
-                LogThrottler.warn(log, "confirm-blocked-context-skip",
+                log.warn(
                         "export filter draft write failed; blocked context not saved (snapshot changed or context CAS failed) runId={} toolCallId={}",
                         runId, pending.getToolCallId(), failure);
             }
@@ -3291,7 +3290,7 @@ public class ConfirmGate {
                 return new TenantUser(snapshot.getTenantId(), snapshot.getUserId());
             }
         } catch (RuntimeException ex) {
-            LogThrottler.warn(log, "confirm-record-identity-read",
+            log.warn(
                     "could not read snapshot while capturing turn identity (falling back to submitter thread identity) runId={}",
                     runId, ex);
         }
@@ -3466,7 +3465,7 @@ public class ConfirmGate {
         try {
             leases.stopDriving(lease);
         } catch (RuntimeException ex) {
-            LogThrottler.warn(log, "confirm-resume-lease-stop",
+            log.warn(
                     "dispatch path failed to stop resume lease renewal runId={} epoch={}", runId, lease.epoch(), ex);
         }
     }
@@ -3546,7 +3545,7 @@ public class ConfirmGate {
         try {
             return this.cancellations.cancelState(runId) == CancellationRegistry.CancelState.CANCELLED;
         } catch (RuntimeException ex) {
-            LogThrottler.warn(log, "confirm-cancel-state-read",
+            log.warn(
                     "cancel state unreadable during resume compensation runId={}", runId, ex);
             return false;
         }

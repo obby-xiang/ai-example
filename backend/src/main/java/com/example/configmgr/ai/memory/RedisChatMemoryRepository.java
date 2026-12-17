@@ -14,8 +14,7 @@ import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.memory.ChatMemoryRepository;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
@@ -121,9 +120,8 @@ import com.example.configmgr.common.AiStateUnavailableException;
  * （WARN 里带键名，由销毁重试对账补删）——不为此引入跨键事务。</li>
  * </ul>
  */
+@Slf4j
 public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository {
-
-    private static final Logger log = LoggerFactory.getLogger(RedisChatMemoryRepository.class);
 
     public static final String KEY_PREFIX = "chat:mem:";
 

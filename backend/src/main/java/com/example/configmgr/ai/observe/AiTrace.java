@@ -1,9 +1,7 @@
 package com.example.configmgr.ai.observe;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.slf4j.MDC;
-
 import com.example.configmgr.ai.run.InstanceId;
 import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.math.NumberUtils;
@@ -36,6 +34,7 @@ import java.util.concurrent.Callable;
  * 的 {@code TaskDecorator}）与 {@link #wrap(Runnable)}（直接提交到裸 executor 的地方）。
  * 两者都在<b>提交时刻</b>抓取 MDC 快照，任务结束后恢复原状，不污染池线程。
  */
+@Slf4j
 public final class AiTrace {
 
     /**
@@ -67,8 +66,6 @@ public final class AiTrace {
      * 单值最大字符数（超出截断）：一条事件必须能一行读完。
      */
     private static final int MAX_VALUE_CHARS = 160;
-
-    private static final Logger log = LoggerFactory.getLogger(AiTrace.class);
 
     private AiTrace() {
     }

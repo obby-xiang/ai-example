@@ -1,6 +1,6 @@
 package com.example.configmgr.health;
 
-import com.example.configmgr.common.LogThrottler;
+import com.example.configmgr.common.LogRateLimits;
 import com.example.configmgr.config.AppProperties;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
@@ -69,7 +69,9 @@ class StorageReadinessProbe implements ReadinessProbe {
             }
             return ProbeResult.up("可写");
         } catch (IOException | RuntimeException ex) {
-            LogThrottler.warn(log, "StorageReadinessProbe.failed", "Storage readiness probe failed", ex);
+            if (LogRateLimits.shouldLog(log, org.slf4j.event.Level.WARN, "StorageReadinessProbe.failed")) {
+                log.warn("Storage readiness probe failed further occurrences may be suppressed", ex);
+            }
             return ProbeResult.down("存储路径不可用");
         }
     }

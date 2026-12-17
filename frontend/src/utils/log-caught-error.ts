@@ -24,15 +24,7 @@ interface ErrorSource {
   response?: { status?: unknown }
 }
 
-interface LogWindow {
-  startedAtEpochMs: number
-  lastSuppressedAtEpochMs: number
-  lastProjection: ErrorLogProjection
-  suppressedCount: number
-  timer?: ReturnType<typeof setTimeout>
-}
-
-const logWindows = new Map<string, LogWindow>()
+const logAllowedAt = new Map<string, number>()
 
 function sanitizeText(text: string): string {
   return text
@@ -96,90 +88,62 @@ function errorLogProjection(error: unknown): ErrorLogProjection {
   return projectError(error, new WeakSet<object>(), 0)
 }
 
-function emitCaughtError(projection: ErrorLogProjection | (ErrorLogProjection & {
-  windowStartedAtEpochMs: number
-  windowEndedAtEpochMs: number
-  suppressedCount: number
-})): void {
-  console.error('[ui] caught error', projection)
+function emitCaughtError(projection: ErrorLogProjection, deduped: boolean): void {
+  console.error(
+    deduped
+      ? '[ui] caught error (further occurrences may be suppressed)'
+      : '[ui] caught error',
+    projection
+  )
 }
 
-function clearWindowTimer(window: LogWindow): void {
-  if (window.timer !== undefined) {
-    clearTimeout(window.timer)
-    window.timer = undefined
+function pruneExpired(now: number): void {
+  let checked = 0
+  for (const [key, allowedAt] of logAllowedAt) {
+    if (checked >= LOG_KEY_LIMIT) {
+      break
+    }
+    checked += 1
+    if (allowedAt > now || now - allowedAt >= LOG_DEDUP_INTERVAL_MS) {
+      logAllowedAt.delete(key)
+    }
   }
 }
 
-function flushWindow(key: string, window: LogWindow): void {
-  clearWindowTimer(window)
-  if (logWindows.get(key) === window) {
-    logWindows.delete(key)
-  }
-  if (window.suppressedCount === 0) {
-    return
-  }
-  emitCaughtError({
-    ...window.lastProjection,
-    windowStartedAtEpochMs: window.startedAtEpochMs,
-    windowEndedAtEpochMs: window.lastSuppressedAtEpochMs,
-    suppressedCount: window.suppressedCount
-  })
-}
-
-function openWindow(key: string, projection: ErrorLogProjection, now: number): void {
-  if (!logWindows.has(key) && logWindows.size >= LOG_KEY_LIMIT) {
-    const oldestKey = logWindows.keys().next().value
-    if (oldestKey !== undefined) {
-      const oldest = logWindows.get(oldestKey)
-      if (oldest !== undefined) {
-        flushWindow(oldestKey, oldest)
+function recordAllowed(key: string, now: number): void {
+  if (!logAllowedAt.has(key) && logAllowedAt.size >= LOG_KEY_LIMIT) {
+    pruneExpired(now)
+    if (logAllowedAt.size >= LOG_KEY_LIMIT) {
+      const oldestKey = logAllowedAt.keys().next().value
+      if (oldestKey !== undefined) {
+        logAllowedAt.delete(oldestKey)
       }
     }
   }
-  const window: LogWindow = {
-    startedAtEpochMs: now,
-    lastSuppressedAtEpochMs: now,
-    lastProjection: projection,
-    suppressedCount: 0
-  }
-  window.timer = setTimeout(() => {
-    if (logWindows.get(key) === window) {
-      flushWindow(key, window)
-    } else {
-      clearWindowTimer(window)
-    }
-  }, LOG_DEDUP_INTERVAL_MS)
-  logWindows.set(key, window)
-  emitCaughtError(projection)
+  logAllowedAt.set(key, now)
 }
 
 interface LogCaughtErrorOptions {
   /**
-   * 是否参与同 key 的 5 秒去重。默认启用（既有调用方行为不变）；
-   * 显式 `false` 仅用于必须逐次可观测的调用点，避免连续失败被静默聚合成一条。
+   * 仅显式 `dedupe:true` 启用同 key 的 5 秒简单去重；默认与显式 `false` 均逐次直接输出。
    */
   dedupe?: boolean
 }
 
 export function logCaughtError(error: unknown, key?: string, options?: LogCaughtErrorOptions): void {
   const projection = errorLogProjection(error)
+  if (options?.dedupe !== true) {
+    emitCaughtError(projection, false)
+    return
+  }
   const stableKey = key ?? `${projection.name}:${projection.code ?? ''}:${projection.status ?? ''}`
-  if (options?.dedupe === false) {
-    emitCaughtError(projection)
-    return
-  }
   const now = Date.now()
-  const existing = logWindows.get(stableKey)
-  if (existing !== undefined && now >= existing.startedAtEpochMs
-    && now - existing.startedAtEpochMs < LOG_DEDUP_INTERVAL_MS) {
-    existing.suppressedCount += 1
-    existing.lastSuppressedAtEpochMs = now
-    existing.lastProjection = projection
+  pruneExpired(now)
+  const lastAllowedAt = logAllowedAt.get(stableKey)
+  if (lastAllowedAt !== undefined && now >= lastAllowedAt
+    && now - lastAllowedAt < LOG_DEDUP_INTERVAL_MS) {
     return
   }
-  if (existing !== undefined) {
-    flushWindow(stableKey, existing)
-  }
-  openWindow(stableKey, projection, now)
+  recordAllowed(stableKey, now)
+  emitCaughtError(projection, true)
 }

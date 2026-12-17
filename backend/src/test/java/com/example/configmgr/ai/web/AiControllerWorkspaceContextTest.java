@@ -849,6 +849,33 @@ class AiControllerWorkspaceContextTest {
 		return new ConfirmGate.Submission(ConfirmGate.Outcome.ACCEPTED, pending, true, null);
 	}
 
+	@Test
+	void workspaceWriteSkippedInfoLogsDirectlyTwice() {
+		ch.qos.logback.classic.Logger logger = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory
+				.getLogger(AiController.class);
+		ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> logs =
+				new ch.qos.logback.core.read.ListAppender<>();
+		logs.start();
+		logger.addAppender(logs);
+		try {
+			RunSnapshot snapshot = suspendedSnapshot();
+			PendingToolCall pending = pending(PendingToolCall.KIND_CONFIRM);
+			when(this.runStore.get(RUN)).thenReturn(snapshot);
+			when(this.runStore.updateContextIfSuspended(eq(snapshot), any())).thenReturn(false);
+			ReflectionTestUtils.invokeMethod(this.controller, "applyWorkspaceContext", RUN, context(), pending,
+					PendingToolCall.KIND_CONFIRM);
+			ReflectionTestUtils.invokeMethod(this.controller, "applyWorkspaceContext", RUN, context(), pending,
+					PendingToolCall.KIND_CONFIRM);
+			java.util.List<ch.qos.logback.classic.spi.ILoggingEvent> events = java.util.List.copyOf(logs.list);
+			assertThat(events.stream().filter(event -> event.getLevel() == ch.qos.logback.classic.Level.INFO
+					&& event.getFormattedMessage().contains("workspace context write skipped"))).hasSize(2);
+		}
+		finally {
+			logger.detachAppender(logs);
+			logs.stop();
+		}
+	}
+
 	private AiController controller() {
 		AiController built = new AiController(mock(AiAvailability.class), provider(), provider(), provider(),
 				mock(ChatMemory.class), mock(ChatMemoryRepository.class), mock(SessionGate.class), this.gate,

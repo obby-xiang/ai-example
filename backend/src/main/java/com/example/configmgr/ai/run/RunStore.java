@@ -1,7 +1,7 @@
 package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiProperties;
-import com.example.configmgr.common.LogThrottler;
+import com.example.configmgr.common.LogRateLimits;
 import com.example.configmgr.ai.observe.RedisDegradation;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.AiToolNames;
@@ -2209,7 +2209,7 @@ public class RunStore {
                     String.valueOf(Math.max(0L, nextDueAtMs)), runId, ttlMs);
             return identityDeferred != null && identityDeferred > 0L;
         } catch (Exception ex) {
-            LogThrottler.warn(log, "recovery-candidate-defer", "recovery candidate defer failed runId={}", runId, ex);
+            log.warn("recovery candidate defer failed runId={}", runId, ex);
             return false;
         }
     }
@@ -2228,7 +2228,7 @@ public class RunStore {
                     String.valueOf(expectedDueAtMs), runId);
             return true;
         } catch (Exception ex) {
-            LogThrottler.warn(log, "stale-recovery-candidate-cleanup",
+            log.warn(
                     "stale recovery candidate cleanup failed runId={}", runId, ex);
             return false;
         }
@@ -2303,7 +2303,7 @@ public class RunStore {
             }
         } catch (Exception ex) {
             // 旁路观测失败不影响写回（E3 的可用性优先）
-            LogThrottler.warn(log, "fence-read", "fence read failed runId={}", runId, ex);
+            log.warn("fence read failed runId={}", runId, ex);
         }
     }
 
@@ -2430,7 +2430,7 @@ public class RunStore {
                 this.redis.expire(key, sessionCurrentTtl());
             }
         } catch (Exception ex) {
-            LogThrottler.warn(log, "active-run-index-maintenance",
+            log.warn(
                     "active run index maintenance failed sessionId={} runId={}", sessionId, runId, ex);
         }
     }
@@ -2448,7 +2448,7 @@ public class RunStore {
                 active.remove(sessionActiveKey(sessionId), runId);
             }
         } catch (Exception ex) {
-            LogThrottler.warn(log, "active-run-index-cleanup",
+            log.warn(
                     "active run index cleanup failed sessionId={} runId={}", sessionId, runId, ex);
         }
     }
@@ -2468,7 +2468,7 @@ public class RunStore {
                     0, -1);
             return CollectionUtils.isEmpty(ordered) ? null : ordered;
         } catch (Exception ex) {
-            LogThrottler.warn(log, "active-run-index-read",
+            log.warn(
                     "active run index read failed sessionId={} (falling back to the session run index)", sessionId, ex);
             return null;
         }
@@ -2510,7 +2510,7 @@ public class RunStore {
             try {
                 candidates.addAll(sessionRunIds(sessionId));
             } catch (RuntimeException ex) {
-                LogThrottler.warn(log, "session-run-index-read",
+                log.warn(
                         "session->run index read failed sessionId={} (treating active candidates as empty)", sessionId,
                         ex);
             }
@@ -2557,7 +2557,7 @@ public class RunStore {
                 active.remove(sessionActiveKey(sessionId), runIds.toArray());
             }
         } catch (Exception ex) {
-            LogThrottler.warn(log, "stale-active-run-cleanup",
+            log.warn(
                     "stale active run member cleanup failed sessionId={} (next tick)", sessionId, ex);
         }
     }
@@ -2722,7 +2722,7 @@ public class RunStore {
             });
             return raw == null || raw.size() < keys.size() ? null : raw;
         } catch (RuntimeException ex) {
-            LogThrottler.warn(log, "batch-run-status-read",
+            log.warn(
                     "batch run status read failed (falling back to per-run reads)", ex);
             return null;
         }
@@ -2837,7 +2837,7 @@ public class RunStore {
             this.redis.execute(SESSION_CURRENT_CAS_PEXPIRE_SCRIPT, List.of(key), runId,
                     String.valueOf(sessionCurrentTtl().toMillis()));
         } catch (Exception ex) {
-            LogThrottler.warn(log, "session-current-index-renew",
+            log.warn(
                     "session->current index renew failed sessionId={} runId={}", sessionId, runId, ex);
         }
     }
@@ -2876,7 +2876,7 @@ public class RunStore {
             this.redis.execute(SESSION_RUNS_RENEW_SCRIPT, List.of(sessionRunsKey(sessionId, tenantId, userId)),
                     runId, String.valueOf(sessionCurrentTtl().toMillis()));
         } catch (Exception ex) {
-            LogThrottler.warn(log, "session-run-index-renew",
+            log.warn(
                     "session->run index renew failed sessionId={} runId={}", sessionId, runId, ex);
         }
     }
@@ -2927,7 +2927,7 @@ public class RunStore {
                 markActiveRun(sessionId, fallback.getRunId(), fallback.getUpdatedAtMs());
             }
         } catch (Exception ex) {
-            LogThrottler.warn(log, "session-current-index-clear",
+            log.warn(
                     "session->current index clear failed sessionId={} runId={}", sessionId, runId, ex);
         }
     }
@@ -3051,7 +3051,7 @@ public class RunStore {
         try {
             return this.redis.opsForValue().get(sessionCurrentKey(sessionId));
         } catch (Exception ex) {
-            LogThrottler.warn(log, "session-current-index-read", "session->current index read failed sessionId={}",
+            log.warn("session->current index read failed sessionId={}",
                     sessionId, ex);
             return null;
         }
@@ -3228,7 +3228,7 @@ public class RunStore {
             String raw = this.redis.opsForValue().get(runKey(runId));
             return raw == null ? null : topLevelStatus(raw);
         } catch (RuntimeException ex) {
-            LogThrottler.warn(log, "run-lite-state-read", "run lite state read failed runId={} (treating as unknown)",
+            log.warn("run lite state read failed runId={} (treating as unknown)",
                     runId, ex);
             return null;
         }
@@ -3529,7 +3529,7 @@ public class RunStore {
             try {
                 snapshot = get(runId);
             } catch (RuntimeException ex) {
-                LogThrottler.warn(log, "pre-delete-snapshot-read",
+                log.warn(
                         "pre-delete snapshot read failed runId={} (session index members left to TTL/reconcile)", runId,
                         ex);
             }
@@ -3538,7 +3538,7 @@ public class RunStore {
             try {
                 snapshot = get(runId, identity.tenantId(), identity.userId());
             } catch (RuntimeException ex) {
-                LogThrottler.warn(log, "pre-delete-identity-snapshot-read",
+                log.warn(
                         "pre-delete snapshot read by recorded identity failed runId={} (treating as absent)", runId, ex);
             }
         }
@@ -3614,7 +3614,7 @@ public class RunStore {
             });
             return results != null && results.size() >= operationCount;
         } catch (RuntimeException ex) {
-            LogThrottler.warn(log, "pipelined-run-index-cleanup",
+            log.warn(
                     "pipelined run index cleanup failed runId={} (using separate cleanup)", runId, ex);
             return false;
         }
@@ -3686,7 +3686,7 @@ public class RunStore {
         try {
             this.leaseService.releaseIfHeld(runLeaseKey(runId));
         } catch (Exception ex) {
-            LogThrottler.warn(log, "resume-lease-release", "resume lease release failed runId={}", runId, ex);
+            log.warn("resume lease release failed runId={}", runId, ex);
         }
     }
 
@@ -3805,9 +3805,9 @@ public class RunStore {
         if (this.fenceStaleWarned.size() > FENCE_AHEAD_WARNED_CAP) {
             this.fenceStaleWarned.clear();
         }
-        LogThrottler.warn(log, "resume-authority-unconfirmed",
-                "resume authority unconfirmed: refusing {} runId={} (fence read failed; treating as unconfirmed)", action,
-                runId, ex);
+        if (LogRateLimits.shouldLog(log, org.slf4j.event.Level.WARN, "resume-authority-unconfirmed")) {
+            log.warn("resume authority unconfirmed: refusing {} runId={} (fence read failed; treating as unconfirmed) further occurrences may be suppressed", action, runId, ex);
+        }
     }
 
     /**
@@ -4139,7 +4139,7 @@ public class RunStore {
             }
             this.redis.execute(RECOVERY_REMOVE_SCRIPT, List.of(key), String.valueOf(score.longValue()), runId);
         } catch (RuntimeException ex) {
-            LogThrottler.warn(log, "run-list-dead-member",
+            log.warn(
                     "run list dead-member removal failed tenantId={} userId={} runId={} (left to TTL/later page)",
                     tenantId, userId, runId, ex);
         }
@@ -4317,7 +4317,7 @@ public class RunStore {
             }
             return out;
         } catch (RuntimeException ex) {
-            LogThrottler.warn(log, "pipelined-pending-marker-read",
+            log.warn(
                     "pipelined pending/marker read failed runId={} (using separate reads)", runId, ex);
             return null;
         }
@@ -4426,7 +4426,7 @@ public class RunStore {
             return this.redis.opsForHash().get(decidedKey(runId), toolCallId);
         } catch (Exception ex) {
             RedisDegradation.record(RedisDegradation.A6_DECISION_GUARD_READ, ex);
-            LogThrottler.warn(log, "decision-guard-read-lenient",
+            log.warn(
                     "decision guard read failed runId={} toolCallId={} (lenient reader continues with unmerged guard)",
                     runId, toolCallId, ex);
             return null;
@@ -4456,7 +4456,7 @@ public class RunStore {
             return ObjectUtils.getIfNull(markers, Map.of());
         } catch (Exception ex) {
             RedisDegradation.record(RedisDegradation.A6_DECISION_GUARD_READ, ex);
-            LogThrottler.warn(log, "decision-guard-batch-read-lenient",
+            log.warn(
                     "decision guard read failed runId={} (lenient reader continues with unmerged guard)", runId, ex);
             return Map.of();
         }
@@ -4535,7 +4535,7 @@ public class RunStore {
             return this.redis.opsForHash().get(reqKey(runId), toolCallId);
         } catch (Exception ex) {
             // 位读不出来不影响条目本身（宁可按"未发射"处理：少一张卡，不让用户点到未生效的卡）
-            LogThrottler.warn(log, "request-frame-marker-read", "request frame marker read failed runId={} toolCallId={}",
+            log.warn("request frame marker read failed runId={} toolCallId={}",
                     runId, toolCallId, ex);
             return null;
         }
@@ -4549,7 +4549,7 @@ public class RunStore {
             Map<Object, Object> markers = this.redis.opsForHash().entries(reqKey(runId));
             return ObjectUtils.getIfNull(markers, Map.of());
         } catch (Exception ex) {
-            LogThrottler.warn(log, "request-frame-markers-read", "request frame marker read failed runId={}", runId, ex);
+            log.warn("request frame marker read failed runId={}", runId, ex);
             return Map.of();
         }
     }
@@ -4963,7 +4963,7 @@ public class RunStore {
             Object raw = this.redis.opsForHash().get(idemKey(runId), field);
             indexed = ObjectUtils.toString(raw, (String) null);
         } catch (Exception ex) {
-            LogThrottler.warn(log, "idempotency-index-read",
+            log.warn(
                     "idempotency index read failed runId={} "
                             + "toolCallId={} (falling back to ledger scan)", runId, toolCallId, ex);
             indexed = null;
@@ -4981,7 +4981,7 @@ public class RunStore {
                                 + "(index belongs to toolCallId={}; falling back to ledger scan)", runId,
                         toolCallId, indexed, record.get("toolCallId"));
             } else {
-                LogThrottler.warn(log, "idempotency-index-record-missing",
+                log.warn(
                         "idempotency index hit but record not retrievable runId={} "
                                 + "toolCallId={} index={} (falling back to ledger scan)", runId, toolCallId, indexed);
             }
@@ -5296,7 +5296,7 @@ public class RunStore {
             return AiJsonUtils.OBJECT_MAPPER.readValue(item, new TypeReference<Map<String, Object>>() {
             });
         } catch (Exception ex) {
-            LogThrottler.warn(log, "ledger-read-by-index", "ledger read by index failed runId={} index={}", runId,
+            log.warn("ledger read by index failed runId={} index={}", runId,
                     index, ex);
             return Map.of();
         }
@@ -5630,7 +5630,7 @@ public class RunStore {
             String raw = this.redis.opsForValue().get(seqKey(runId));
             return Long.parseLong(ObjectUtils.getIfNull(raw, "0"));
         } catch (Exception ex) {
-            LogThrottler.warn(log, "issued-seq-read", "issued seq read failed runId={}", runId, ex);
+            log.warn("issued seq read failed runId={}", runId, ex);
             return 0L;
         }
     }
@@ -5681,8 +5681,9 @@ public class RunStore {
         try {
             this.redis.opsForValue().set(beatKey(runId), String.valueOf(System.currentTimeMillis()), ttlFor(runId));
         } catch (Exception ex) {
-            LogThrottler.warn(log, "heartbeat-activity-stamp-write", "heartbeat activity stamp write failed runId={}",
-                    runId, ex);
+            if (LogRateLimits.shouldLog(log, org.slf4j.event.Level.WARN, "heartbeat-activity-stamp-write")) {
+                log.warn("heartbeat activity stamp write failed runId={} further occurrences may be suppressed", runId, ex);
+            }
         }
     }
 
@@ -5714,8 +5715,9 @@ public class RunStore {
             this.redis.execute(ACTIVITY_TOUCH_SCRIPT, List.of(activityKey(runId)), String.valueOf(stamp),
                     String.valueOf(ttlFor(runId).toMillis()));
         } catch (Exception ex) {
-            LogThrottler.warn(log, "business-activity-anchor-write",
-                    "business activity anchor write failed runId={} atMs={}", runId, atMs, ex);
+            if (LogRateLimits.shouldLog(log, org.slf4j.event.Level.WARN, "business-activity-anchor-write")) {
+                log.warn("business activity anchor write failed runId={} atMs={} further occurrences may be suppressed", runId, atMs, ex);
+            }
         }
     }
 
@@ -5786,7 +5788,7 @@ public class RunStore {
             renew(runId, ttl, SessionKeyRegistry.Renewal.HEARTBEAT);
         } catch (Exception ex) {
             // 只剩取键/计数等非 Redis 异常（单键 Redis 失败已在下层吞掉并计数）
-            LogThrottler.warn(log, "suspended-renew-key-build", "suspended renew key build/count failed runId={}",
+            log.warn("suspended renew key build/count failed runId={}",
                     runId, ex);
         }
     }
@@ -5842,7 +5844,7 @@ public class RunStore {
                     RedisDegradation.record(RedisDegradation.L139_RENEW_KEY, ex);
                     int notAttempted = total - attempted;
                     recordNotAttempted(notAttempted);
-                    LogThrottler.warn(log, "same-slot-renew-connection",
+                    log.warn(
                             "same-slot renew hit a connection error runId={} keys={} (skipping timeout waits for the remaining {} keys)",
                             runId, group.size(), notAttempted, ex);
                     return;
@@ -5857,13 +5859,13 @@ public class RunStore {
                     RedisDegradation.record(RedisDegradation.L139_RENEW_KEY, ex);
                     if (isConnectionFailure(ex)) {
                         recordNotAttempted(total - attempted - 1);
-                        LogThrottler.warn(log, "renew-key-connection",
+                        log.warn(
                                 "renew hit a connection error runId={} key={} (skipping "
                                         + "individual timeout waits for the remaining {} keys)", runId, key,
                                 total - attempted - 1, ex);
                         return;
                     }
-                    LogThrottler.warn(log, "renew-key-failure",
+                    log.warn(
                             "renew key failed runId={} key={} (continuing with other keys)", runId, key, ex);
                 }
                 attempted++;
@@ -5913,7 +5915,7 @@ public class RunStore {
             if (isConnectionFailure(ex)) {
                 throw ex;
             }
-            LogThrottler.warn(log, "same-slot-renew-script-unavailable",
+            log.warn(
                     "same-slot renew script unavailable (falling back to per-key EXPIRE) keys={}", keys.size(), ex);
             return false;
         }
@@ -5929,7 +5931,7 @@ public class RunStore {
             if ("-1".equals(StringUtils.trim(parts[i]))) {
                 // 单键失败已在脚本内隔离（pcall）：只计数，其余键的续期不受影响
                 RedisDegradation.record(RedisDegradation.L139_RENEW_KEY);
-                LogThrottler.warn(log, "renew-key-isolated-failure",
+                log.warn(
                         "renew key failed (isolated within same-slot batch) key={}", keys.get(i));
             }
         }
@@ -5970,7 +5972,7 @@ public class RunStore {
         try {
             snapshot = get(runId);
         } catch (Exception ex) {
-            LogThrottler.warn(log, "read-side-renew-snapshot", "read-side renew snapshot missing runId={}", runId, ex);
+            log.warn("read-side renew snapshot missing runId={}", runId, ex);
             return false;
         }
         return touchActiveRun(snapshot);
@@ -5994,7 +5996,7 @@ public class RunStore {
         try {
             this.redis.execute(ZSET_MEMBER_PEXPIRE_SCRIPT, List.of(key), member, String.valueOf(ttl.toMillis()));
         } catch (RuntimeException ex) {
-            LogThrottler.warn(log, "run-index-member-renew", "run index member renew failed index={} runId={}", index,
+            log.warn("run index member renew failed index={} runId={}", index,
                     runId, ex);
         }
     }
@@ -6041,7 +6043,7 @@ public class RunStore {
                 this.redis.expire(TenantKeyScope.scoped(ClientRequestRegistry.KEY_PREFIX, snapshot.getTenantId(),
                         snapshot.getUserId(), snapshot.getSessionId()), ttl);
             } catch (RuntimeException ex) {
-                LogThrottler.warn(log, "stop-closure-mapping-renew",
+                log.warn(
                         "stop-closure mapping renew failed runId={} (read-side renew unaffected)", runId, ex);
             }
         }
@@ -6221,7 +6223,7 @@ public class RunStore {
             String raw = this.redis.opsForValue().get(activityKey(runId));
             return Long.parseLong(ObjectUtils.getIfNull(raw, "0"));
         } catch (Exception ex) {
-            LogThrottler.warn(log, "business-activity-anchor-read", "business activity anchor read failed runId={}",
+            log.warn("business activity anchor read failed runId={}",
                     runId, ex);
             return 0L;
         }
@@ -6248,7 +6250,7 @@ public class RunStore {
             return ObjectUtils.getIfNull(max, 0L);
         } catch (Exception ex) {
             // 读失败 ≠ 没有活动：调用方还会看业务活动锚点键，这里按 0 容错。
-            LogThrottler.warn(log, "event-log-tail-activity-read",
+            log.warn(
                     "event log tail activity time read failed runId={}", runId, ex);
             return 0L;
         }
@@ -6327,7 +6329,7 @@ public class RunStore {
             return remaining != null && remaining > 0L ? remaining : null;
         } catch (Exception ex) {
             // 可见性失败不该把整页打成 500：返回未知，由前端按"不显示时间"处理
-            LogThrottler.warn(log, "snapshot-remaining-ttl-read", "snapshot remaining TTL read failed runId={}", runId,
+            log.warn("snapshot remaining TTL read failed runId={}", runId,
                     ex);
             return null;
         }

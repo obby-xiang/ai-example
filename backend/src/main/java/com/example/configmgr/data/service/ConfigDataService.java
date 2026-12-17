@@ -4,7 +4,6 @@ import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.common.BlankText;
 import com.example.configmgr.common.CodedIllegalArgumentException;
 import com.example.configmgr.common.ErrorCodes;
-import com.example.configmgr.common.LogThrottler;
 import com.example.configmgr.common.ResourceNotFoundException;
 import com.example.configmgr.data.entity.ConfigDataRow;
 import com.example.configmgr.data.entity.ConfigStagingRow;
@@ -92,7 +91,7 @@ public class ConfigDataService {
         } catch (CodedIllegalArgumentException e) {
             throw e;
         } catch (Exception e) {
-            LogThrottler.warn(log, "ConfigDataService.invalidCondition", "Invalid condition JSON", e);
+            log.warn("Invalid condition JSON", e);
             throw new CodedIllegalArgumentException(ErrorCodes.CONDITION_JSON_INVALID, "Invalid condition JSON", e);
         }
         ConditionEvaluator.validate(cond);
@@ -112,7 +111,7 @@ public class ConfigDataService {
                         data = AiJsonUtils.OBJECT_MAPPER.readValue(r.getDataJson(), new TypeReference<>() {
                         });
                     } catch (Exception e) {
-                        LogThrottler.warn(log, "ConfigDataService.invalidRow", "Stored row JSON is invalid; excluding row", e);
+                        log.warn("Stored row JSON is invalid; excluding row", e);
                         return false;
                     }
                     // 求值异常（如未登记的操作符）必须冒泡 → 400，不能被"行级兜底"吞成 0 行
@@ -132,7 +131,7 @@ public class ConfigDataService {
         try {
             definition = definitionService.findByCode(defCode);
         } catch (ResourceNotFoundException e) {
-            LogThrottler.warn(log, "ConfigDataService.fieldTypes", "Definition not found for field types; using empty map", e);
+            log.warn("Definition not found for field types; using empty map", e);
             return Map.of();
         }
         return ConditionEvaluator.fieldTypes(definition);

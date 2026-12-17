@@ -1,11 +1,12 @@
 package com.example.configmgr.ai.run;
 
-import com.example.configmgr.common.LogThrottler;
+import com.example.configmgr.common.LogRateLimits;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.RunIdentityScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
+import org.slf4j.event.Level;
 
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
@@ -216,8 +217,7 @@ public final class TurnKeepalive implements AutoCloseable {
                 this.future.set(scheduled);
             } catch (RejectedExecutionException ex) {
                 // 调度器已关闭（应用停机 / 单测提前 shutdown）：保活缺席不影响本轮正确性，采样记录 WARN
-                LogThrottler.warn(log, "keepalive-schedule",
-                        "keepalive timer not scheduled runId={} (scheduler shut down)", this.runId, ex);
+                log.warn("keepalive timer not scheduled runId={} (scheduler shut down)", this.runId, ex);
             }
         }
     }
@@ -246,8 +246,9 @@ public final class TurnKeepalive implements AutoCloseable {
                 this.out.stage(phase, elapsedMs, this.attempt);
             } catch (RuntimeException ex) {
                 // 观测面不得反噬轮次：客户端已断/写出器已关闭/序列化异常只采样记录 WARN
-                LogThrottler.warn(log, "keepalive-emit", "keepalive frame send failed (ignored) runId={} phase={}",
-                        this.runId, phase, ex);
+                if (LogRateLimits.shouldLog(log, Level.WARN, "keepalive-emit")) {
+                    log.warn("keepalive frame send failed (ignored) runId={} phase={} further occurrences may be suppressed", this.runId, phase, ex);
+                }
             }
         }
     }

@@ -1,7 +1,6 @@
 package com.example.configmgr.export.filter;
 
 import com.example.configmgr.ai.config.AiJsonUtils;
-import com.example.configmgr.common.LogThrottler;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -161,8 +160,7 @@ public class ExportFilterConditionValidator {
         try {
             return declaredFields(this.schemaService.schemaFor(defCode));
         } catch (RuntimeException ex) {
-            LogThrottler.warn(log, "export-filter-schema:" + defCode,
-                    "could not read export filter schema; dropping create-stage prefill defCode={}", defCode, ex);
+            log.warn("could not read export filter schema; dropping create-stage prefill defCode={}", defCode, ex);
             return Map.of();
         }
     }
@@ -172,8 +170,7 @@ public class ExportFilterConditionValidator {
             NormalizedField normalized = normalizeValue(definition, createValue(definition.control(), node));
             return normalized == null ? null : normalized.value();
         } catch (RuntimeException ex) {
-            LogThrottler.warn(log, "export-filter-field:" + definition.key(),
-                    "dropped unusable create-stage filter prefill field={}", definition.key(), ex);
+            log.warn("dropped unusable create-stage filter prefill field={}", definition.key(), ex);
             return null;
         }
     }

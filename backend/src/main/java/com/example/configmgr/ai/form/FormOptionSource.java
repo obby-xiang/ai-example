@@ -1,6 +1,5 @@
 package com.example.configmgr.ai.form;
 
-import com.example.configmgr.common.LogThrottler;
 import com.example.configmgr.common.ResourceNotFoundException;
 import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.service.DefinitionService;
@@ -82,8 +81,7 @@ public interface FormOptionSource {
                         StringUtils.length(parentValue), ex);
                 return List.of();
             } catch (RuntimeException ex) {
-                LogThrottler.warn(log, "form-option-source:definition_fields",
-                        "form option source read failed sourceId={} parentValueLength={}", ID,
+                log.warn("form option source read failed sourceId={} parentValueLength={}", ID,
                         StringUtils.length(parentValue), ex);
                 throw new FormOptionSourceUnavailableException(ID, ex);
             }
@@ -146,8 +144,7 @@ public interface FormOptionSource {
             try {
                 definitions = this.definitionService.findByLevel(level);
             } catch (RuntimeException ex) {
-                LogThrottler.warn(log, "form-option-source:definitions",
-                        "form option source read failed sourceId={} parentValueLength={}", ID,
+                log.warn("form option source read failed sourceId={} parentValueLength={}", ID,
                         StringUtils.length(parentValue), ex);
                 throw new FormOptionSourceUnavailableException(ID, ex);
             }

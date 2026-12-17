@@ -175,7 +175,7 @@ export function isSameOrigin(url: string): boolean {
     const parsed = new URL(url, base)
     return parsed.origin === new URL(base).origin
   } catch (error) {
-      logCaughtError(error, 'utils/markdown.ts:170')
+      logCaughtError(error, 'utils/markdown.ts:170', {dedupe: true})
     return false
   }
 }
@@ -241,7 +241,7 @@ function highlightCode(lang: string, code: string): string {
       out = escapeHtml(code)
     }
   } catch (error) {
-      logCaughtError(error, 'utils/markdown.ts:234')
+      logCaughtError(error, 'utils/markdown.ts:234', {dedupe: true})
     out = escapeHtml(code)
   }
   if (highlightCache.size >= HIGHLIGHT_CACHE_MAX) {
@@ -930,7 +930,7 @@ function probePrefix(text: string): PrefixProbe {
   try {
     tokens = md.parse(text, env)
   } catch (error) {
-      logCaughtError(error, 'utils/markdown.ts:922')
+      logCaughtError(error, 'utils/markdown.ts:922', {dedupe: true})
     return { length: -1, parsed: null, structure: '' }
   }
   const parsed: ParsedSource = { tokens, env }
@@ -1085,7 +1085,7 @@ export function markdownCodeRanges(text: string): MarkdownSourceRange[] {
   try {
     tokens = md.parse(text, {})
   } catch (error) {
-      logCaughtError(error, 'utils/markdown.ts:1076')
+      logCaughtError(error, 'utils/markdown.ts:1076', {dedupe: true})
     return [{ start: 0, end: text.length }]
   }
   const lineStarts = [0]
@@ -1359,7 +1359,7 @@ function encodeMermaidProtocolTags(source: string): string {
   try {
     tokens = md.parseInline(source, {})
   } catch (error) {
-      logCaughtError(error, 'utils/markdown.ts:1349')
+      logCaughtError(error, 'utils/markdown.ts:1349', {dedupe: true})
     return source
   }
   let encoded = source
@@ -1401,7 +1401,7 @@ function loadMermaid(): Promise<typeof import('mermaid')> {
     .catch((error: unknown) => {
       // 失败不缓存（与 spreadjs.ts 同纪律）：动态 import 抖动/失败后下一次调用重试，
       // 而不是把一次失败永久钉成"mermaid 不可用"。
-      logCaughtError(error, 'markdown:load-mermaid')
+      logCaughtError(error, 'markdown:load-mermaid', {dedupe: true})
       mermaidPromise = null
       throw error
     })
@@ -1493,7 +1493,7 @@ async function renderMermaidSvgUncached(source: string): Promise<string | null> 
       }
     }
   } catch (error) {
-      logCaughtError(error, 'utils/markdown.ts:1481')
+      logCaughtError(error, 'utils/markdown.ts:1481', {dedupe: true})
     return null
   }
 }

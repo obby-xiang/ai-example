@@ -68,7 +68,7 @@ export function parseRowData(row: Pick<ConfigDataRow | ConfigStagingRow, 'dataJs
         }
         return EMPTY_ROW_DATA
     } catch (error) {
-        logCaughtError(error, 'types/data.ts:68')
+        logCaughtError(error, 'types/data.ts:68', {dedupe: true})
         return EMPTY_ROW_DATA
     }
 }

@@ -105,7 +105,7 @@ export function parseFieldOptions(field: Pick<ConfigField, 'optionsJson'>): read
             return {value: String(option.value ?? ''), label: String(option.label ?? option.value ?? '')}
         })
     } catch (error) {
-        logCaughtError(error, 'types/definition.ts:91')
+        logCaughtError(error, 'types/definition.ts:91', {dedupe: true})
         return EMPTY_FIELD_OPTIONS
     }
 }

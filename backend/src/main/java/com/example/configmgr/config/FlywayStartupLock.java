@@ -1,6 +1,5 @@
 package com.example.configmgr.config;
 
-import com.example.configmgr.common.LogThrottler;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -108,14 +107,14 @@ public class FlywayStartupLock {
             }
         } catch (Exception e) {
             failure = e;
-            LogThrottler.warn(log, "FlywayStartupLock.migrate", "Flyway startup lock migration failed", e);
+            log.warn("Flyway startup lock migration failed", e);
             if (e instanceof RuntimeException runtime) {
                 throw runtime;
             }
             throw new FlywayException("Flyway startup lock failed", e);
         } catch (Error e) {
             failure = e;
-            LogThrottler.warn(log, "FlywayStartupLock.error", "Flyway startup lock migration failed fatally", e);
+            log.warn("Flyway startup lock migration failed fatally", e);
             throw e;
         } finally {
             releaseConnection(lockConnection, dialect, acquired, failure);
@@ -134,7 +133,7 @@ public class FlywayStartupLock {
                 }
             } catch (Exception e) {
                 releaseFailure = e;
-                LogThrottler.warn(log, "FlywayStartupLock.release", "Flyway startup lock release failed", e);
+                log.warn("Flyway startup lock release failed", e);
                 abortQuietly(lockConnection);
             }
         }
@@ -142,7 +141,7 @@ public class FlywayStartupLock {
             try {
                 lockConnection.close();
             } catch (SQLException closeFailure) {
-                LogThrottler.warn(log, "FlywayStartupLock.close", "Flyway lock connection close failed", closeFailure);
+                log.warn("Flyway lock connection close failed", closeFailure);
                 if (releaseFailure == null) {
                     releaseFailure = closeFailure;
                 } else {
@@ -238,7 +237,7 @@ public class FlywayStartupLock {
             connection.abort(Runnable::run);
         } catch (Exception ignored) {
             // abort 失败仍有 close/socket 断开兜底；原始释放异常已上抛。
-            LogThrottler.warn(log, "FlywayStartupLock.abort", "Flyway lock connection abort failed", ignored);
+            log.warn("Flyway lock connection abort failed", ignored);
         }
     }
 
@@ -249,8 +248,7 @@ public class FlywayStartupLock {
             if (!isAlreadyExists(e)) {
                 throw e;
             }
-            LogThrottler.warn(log, "FlywayStartupLock.alreadyExists",
-                    "Flyway lock DDL object already exists; continuing", e);
+            log.warn("Flyway lock DDL object already exists; continuing", e);
         }
     }
 

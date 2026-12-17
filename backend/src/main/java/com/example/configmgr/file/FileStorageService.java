@@ -3,7 +3,6 @@ package com.example.configmgr.file;
 import com.example.configmgr.common.CodedIllegalArgumentException;
 import com.example.configmgr.common.CodedIllegalStateException;
 import com.example.configmgr.common.ErrorCodes;
-import com.example.configmgr.common.LogThrottler;
 import com.example.configmgr.config.AppProperties;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -80,7 +79,7 @@ public class FileStorageService {
         try {
             Files.createDirectories(dir);
         } catch (IOException e) {
-            LogThrottler.warn(log, "FileStorageService.baseDir", "Unable to create file storage directory", e);
+            log.warn("Unable to create file storage directory", e);
             throw new RuntimeException("Unable to create file storage directory: " + dir, e);
         }
         return dir;
@@ -104,7 +103,7 @@ public class FileStorageService {
         try {
             Files.copy(in, stored.path(), StandardCopyOption.REPLACE_EXISTING);
         } catch (IOException | RuntimeException e) {
-            LogThrottler.warn(log, "FileStorageService.store", "File store failed; cleaning partial file", e);
+            log.warn("File store failed; cleaning partial file", e);
             deleteQuietly(stored.path());
             throw e;
         }
@@ -128,7 +127,7 @@ public class FileStorageService {
         try {
             raw = Path.of(key);
         } catch (InvalidPathException e) {
-            LogThrottler.warn(log, "FileStorageService.invalidKey", "Invalid file storage key", e);
+            log.warn("Invalid file storage key", e);
             throw new IllegalArgumentException("Invalid file storage key: " + key, e);
         }
         if (raw.isAbsolute()) {
@@ -164,7 +163,7 @@ public class FileStorageService {
         try {
             md = MessageDigest.getInstance("SHA-256");
         } catch (NoSuchAlgorithmException ex) {
-            LogThrottler.warn(log, "FileStorageService.sha256", "SHA-256 is unavailable", ex);
+            log.warn("SHA-256 is unavailable", ex);
             throw new CodedIllegalStateException(ErrorCodes.SHA256_UNAVAILABLE,
                     "The runtime does not provide a SHA-256 implementation", ex);
         }
@@ -201,7 +200,7 @@ public class FileStorageService {
         try {
             Files.deleteIfExists(resolve(key));
         } catch (IOException e) {
-            LogThrottler.warn(log, "FileStorageService.delete:" + key, "Failed to delete file key={}", key, e);
+            log.warn("Failed to delete file key={}", key, e);
         }
     }
 
@@ -284,8 +283,7 @@ public class FileStorageService {
         try {
             delete(key);
         } catch (RuntimeException e) {
-            LogThrottler.warn(log, "FileStorageService.deleteCallback",
-                    "Transaction callback file delete failed (ignored, does not block later synchronizers) key={}", key, e);
+            log.warn("Transaction callback file delete failed (ignored, does not block later synchronizers) key={}", key, e);
         }
     }
 
@@ -314,8 +312,7 @@ public class FileStorageService {
         try {
             Files.deleteIfExists(path);
         } catch (IOException | RuntimeException e) {
-            LogThrottler.warn(log, "FileStorageService.partialCleanup",
-                    "Failed to clean up partial file after write failure path={}", path, e);
+            log.warn("Failed to clean up partial file after write failure path={}", path, e);
         }
     }
 

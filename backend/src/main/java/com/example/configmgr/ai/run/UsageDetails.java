@@ -1,6 +1,5 @@
 package com.example.configmgr.ai.run;
 
-import com.example.configmgr.common.LogThrottler;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 
@@ -73,8 +72,7 @@ public final class UsageDetails {
                 usage.put(REASONING_TOKENS, reasoning);
             }
         } catch (Exception ex) {
-            LogThrottler.warn(log, "usage-details-enrich",
-                    "usage optional dimension extraction failed (turn unaffected)", ex);
+            log.warn("usage optional dimension extraction failed (turn unaffected)", ex);
         }
     }
 

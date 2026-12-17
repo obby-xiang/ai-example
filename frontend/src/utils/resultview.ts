@@ -175,7 +175,7 @@ export function resolveViewRows(
         try {
             document = JSON.parse(documentText)
         } catch (error) {
-            logCaughtError(error, 'utils/resultview.ts:185')
+            logCaughtError(error, 'utils/resultview.ts:185', {dedupe: true})
             return null
         }
         const target = resolveJsonPointer(document, data.ref)
@@ -212,7 +212,7 @@ function viewBytes(view: ResultView): number {
     try {
         return new TextEncoder().encode(JSON.stringify(view)).length
     } catch (error) {
-        logCaughtError(error, 'utils/resultview.ts:221')
+        logCaughtError(error, 'utils/resultview.ts:221', {dedupe: true})
         return 0
     }
 }

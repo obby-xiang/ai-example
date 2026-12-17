@@ -10,8 +10,7 @@ import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.RunIdentityScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import org.apache.commons.collections4.MapUtils;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClientRequest;
 import org.springframework.ai.chat.client.ChatClientResponse;
 import org.springframework.ai.chat.client.advisor.MessageChatMemoryAdvisor;
@@ -70,9 +69,8 @@ import reactor.core.scheduler.Scheduler;
  * 一并绑定到记忆句柄上，写落到 {@link RunScopedChatMemory#add(String, MemoryTurn, List)} ——
  * 与人工收敛/压缩写回同一个按轮合并 + 会话级 CAS 的写入口。
  */
+@Slf4j
 public final class IdentityBoundChatMemoryAdvisor implements BaseChatMemoryAdvisor {
-
-    private static final Logger log = LoggerFactory.getLogger(IdentityBoundChatMemoryAdvisor.class);
 
     private final ChatMemory chatMemory;
 
