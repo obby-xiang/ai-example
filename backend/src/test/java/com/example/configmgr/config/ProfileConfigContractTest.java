@@ -113,6 +113,24 @@ class ProfileConfigContractTest {
 	}
 
 	@Test
+	void defaultTomcatThreadsAreCappedAtFiftyWithBoundedQueue() throws Exception {
+		PropertySource<?> defaults = load("application.yml");
+
+		assertThat(defaults.getProperty("server.tomcat.threads.max"))
+				.as("Tomcat 工作线程上限不超过 50（按需扩展，非预建）")
+				.isEqualTo(50);
+		assertThat(defaults.getProperty("server.tomcat.threads.min-spare"))
+				.as("min-spare 保持当前默认 10")
+				.isEqualTo(10);
+		assertThat(defaults.getProperty("server.tomcat.threads.max-queue-capacity"))
+				.as("线程等待队列从 JDK 缺省无界收敛为 100")
+				.isEqualTo(100);
+		assertThat(defaults.getProperty("server.tomcat.connection-timeout"))
+				.as("连接/写超时语义不变")
+				.isEqualTo(120000);
+	}
+
+	@Test
 	void defaultConfigDisablesH2ConsoleAndKeepsCorsLocal() throws Exception {
 		PropertySource<?> defaults = load("application.yml");
 

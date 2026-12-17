@@ -26,13 +26,19 @@ public class ReadinessProperties {
     static final Duration MAX_DRAIN_WINDOW = Duration.ofSeconds(60);
 
     /**
+     * 生产线程池最大线程数硬上限：可配置线程数超过该值启动失败，不得静默 clamp。
+     */
+    static final int MAX_THREADS = 50;
+
+    /**
      * 一次就绪判定的**共享**总时限（所有维度合计，不是每维度各一份）。
      * 缺省 2s：LB/编排器探测超时通常 1–5s，留出代理侧余量。
      */
     private Duration probeTimeout = ReadinessProbeRunner.DEFAULT_TIMEOUT;
 
     /**
-     * 探测线程数（固定，不随探测次数增长）。应 ≥ 探针维度数，否则多出的维度会排队等到共享时限。
+     * 探测线程数（固定，不随探测次数增长）。应 ≥ 探针维度数，否则多出的维度会排队等到共享时限；
+     * 启动期校验允许范围 1..50，越界 fail-fast、不静默 clamp。
      */
     private int probeThreads = ReadinessProbeRunner.DEFAULT_THREADS;
 
@@ -64,6 +70,11 @@ public class ReadinessProperties {
         if (this.probeThreads <= 0) {
             throw new IllegalStateException("app.health.readiness.probe-threads must be > 0 (current = "
                     + this.probeThreads + ")");
+        }
+        if (this.probeThreads > MAX_THREADS) {
+            throw new IllegalStateException("app.health.readiness.probe-threads must not exceed "
+                    + MAX_THREADS + " (current = " + this.probeThreads
+                    + "); production thread pools must not exceed 50 threads and out-of-range values are rejected instead of clamped");
         }
         if (this.probeQueueCapacity <= 0) {
             throw new IllegalStateException("app.health.readiness.probe-queue-capacity must be > 0 (current = "

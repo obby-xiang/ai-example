@@ -41,6 +41,11 @@ public class AiProperties {
     public static final Duration SESSION_CONTENT_GRACE = Duration.ofHours(2);
 
     /**
+     * 生产线程池/调度池的最大线程数硬上限：可配置线程数超过该值启动失败，不得静默 clamp。
+     */
+    static final int MAX_THREAD_POOL_SIZE = 50;
+
+    /**
      * 会话记忆滑动 TTL（写入刷新；默认 24h）。
      *
      * <p>滑动续期 = 活跃即续；目标为最后真实用户活动起 24 小时。{@link #effectiveSessionTtl}
@@ -234,6 +239,30 @@ public class AiProperties {
         if (this.sessionTtl == null || this.sessionTtl.isZero() || this.sessionTtl.isNegative()) {
             throw new IllegalStateException("app.ai.session-ttl must be > 0 (current = " + this.sessionTtl
                     + "); transcript uses it as the display-history TTL, and an invalid value rejects writes and silently stops persistence");
+        }
+    }
+
+    /**
+     * 启动期校验可配置线程池大小不超过 {@link #MAX_THREAD_POOL_SIZE}：
+     * {@code app.ai.suspend.pool-size} 与 {@code app.ai.resume.trigger-pool-size} 允许 1..50，
+     * {@code app.ai.sse.delivery-pool-size} 保留 0=direct 并允许 0..50；越界点名键与当前值并失败，不静默截断。
+     */
+    @PostConstruct
+    void verifyThreadPoolCaps() {
+        if (this.suspend == null || this.resume == null || this.sse == null) {
+            throw new IllegalStateException("app.ai.suspend / app.ai.resume / app.ai.sse section is missing"
+                    + " (bound as null); thread pool caps cannot be verified");
+        }
+        requirePoolSizeInRange("app.ai.suspend.pool-size", this.suspend.getPoolSize(), 1);
+        requirePoolSizeInRange("app.ai.resume.trigger-pool-size", this.resume.getTriggerPoolSize(), 1);
+        requirePoolSizeInRange("app.ai.sse.delivery-pool-size", this.sse.getDeliveryPoolSize(), 0);
+    }
+
+    private static void requirePoolSizeInRange(String key, int value, int min) {
+        if (value < min || value > MAX_THREAD_POOL_SIZE) {
+            throw new IllegalStateException(key + " must be within " + min + ".." + MAX_THREAD_POOL_SIZE
+                    + " (current = " + value + "); production thread pools must not exceed "
+                    + MAX_THREAD_POOL_SIZE + " threads and out-of-range values are rejected instead of clamped");
         }
     }
 
@@ -659,6 +688,8 @@ public class AiProperties {
          * BLOCKING 形态下每次挂起实际占用本池 1 条 + 官方硬编码的 {@code boundedElastic} 1 条；
          * 容量联动约束为「专用池 × 2 + 投递池 ≤ boundedElastic 容量」（投递池
          * {@link Sse#getDeliveryPoolSize()}，§13.2 #2 压测范围）。
+         *
+         * <p>启动期校验允许范围 1..50，越界 fail-fast、不静默 clamp。
          */
         private int poolSize = 20;
     }
@@ -976,6 +1007,8 @@ public class AiProperties {
          * 转投挂起池）—— 它<b>不</b>跑模型、不阻塞等外部输入，故 2 条线程足够（同一时刻通常只有
          * 一两次外部输入到来）。<b>不得</b>并入挂起池：{@code resume} 内部还要向挂起池提交一次，
          * 同池提交即嵌套占用。
+         *
+         * <p>启动期校验允许范围 1..50，越界 fail-fast、不静默 clamp。
          */
         private int triggerPoolSize = 2;
 
@@ -1072,6 +1105,9 @@ public class AiProperties {
          * <b>不被饿死 ⟺ 慢连接数 &lt; 池容量</b>（{@code M == 池容量} 时全部工作线程被慢连接占满，
          * 同轮健康订阅者含心跳一并停投）。原初值 4 的边界：同轮出现 ≥ 4 条慢连接即饿死全部
          * 健康订阅者；8 在该矩阵（M ∈ {1,4}）全绿，且 20×2 + 8 = 48 ≤ 160 仍成立。
+         *
+         * <p>{@code 0 = direct}（不建投递池，投递执行器回落同步直执）保留；启动期校验允许范围
+         * 0..50，越界 fail-fast、不静默 clamp。
          */
         private int deliveryPoolSize = 8;
 

@@ -122,6 +122,26 @@ class ReadinessProbeRunnerTest {
 	}
 
 	@Test
+	void propertiesAllowOneToFiftyProbeThreadsAndRejectFiftyOneWithoutClamping() {
+		ReadinessProperties one = new ReadinessProperties();
+		one.setProbeThreads(1);
+		org.assertj.core.api.Assertions.assertThatCode(one::verify).doesNotThrowAnyException();
+
+		ReadinessProperties fifty = new ReadinessProperties();
+		fifty.setProbeThreads(50);
+		org.assertj.core.api.Assertions.assertThatCode(fifty::verify).doesNotThrowAnyException();
+
+		ReadinessProperties fiftyOne = new ReadinessProperties();
+		fiftyOne.setProbeThreads(51);
+		assertThatThrownBy(fiftyOne::verify)
+				.isInstanceOf(IllegalStateException.class)
+				.hasMessageContaining("app.health.readiness.probe-threads")
+				.hasMessageContaining("51")
+				.hasMessageContaining("50");
+		assertThat(fiftyOne.getProbeThreads()).as("失败时不得静默 clamp").isEqualTo(51);
+	}
+
+	@Test
 	void nullProbeListIsRejectedExplicitly() {
 		try (ReadinessProbeRunner runner = ReadinessProbeRunner.defaults()) {
 			assertThatThrownBy(() -> runner.probe(null))

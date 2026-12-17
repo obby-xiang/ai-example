@@ -1271,6 +1271,71 @@
         "unicode-stream-parsing": { "status": "not-affected", "reason": "未修改 UTF-8 编解码、SSE 分帧、字符串截断或字素安全逻辑；仅涉及 Java 反射移除、Spring AOP 目标类解析与构造器注入装配。" },
         "verification-review": { "status": "checked", "reason": "逐文件逐 hunk 核对最终暂存 13 个 Task3 路径（1 covered 生产文件 + 12 排除测试）：各文件 diff section 与 TASK3-DIFF.patch 完全一致（整文件顺序仅因 git 排序新增 ToolRegistryWiringTest 位于 tool 组与 web 组之间而不同），git diff --cached --check exit 0；复用施工真实证据 logs/task3/red-tests.log exit1 编译失败 RED、backend-compile.log exit0（379 源文件 BUILD SUCCESS）、backend-checkstyle.log exit0（0 violations BUILD SUCCESS）、green-all-final.log（151 tests/27 failures/5 errors exit1；ToolRegistryWiringTest 4/0、NameRegistry 4/0、Task5 2/0、ToolDefinitionConvergence 1/0、CreateEntryHitlProtection 28/0 等目标用例通过；32 个失败/错误 ID 与 BASE baseline-all-affected.log 33 个 ID 相比仅少删除的旧用例 toolBeanCreationFailureAbortsStartup，无新增失败；StartupFailureTest 2 个保留用例为 BASE 既有中英文消息漂移失败，未写成 PASS）、tool-count-check.log（AiTools 10+KbTools 3=13 与 AiToolNames.ALL 13 项一致）；独立 DeepSeek agent-1730 SPEC_PASS/QUALITY_PASS 与独立 K3.1 Pro agent-1912 APPROVED；未运行真实 Spring Boot 启动登记数验证（NOT_RUN）、全量后端套件、前端测试、PMD/IDEA Inspect Code；线程池/Readiness/SSE/前端 dirty 与未跟踪文件未暂存未修改。" }
       }
+    },
+    {
+      "fingerprint": "sha256:26f281c5d6700f7bd7335c6b12793ed1b0fd1d617aa1d992396e174b43e9737b",
+      "status": "reviewed",
+      "reason": "线程池 Task 3 提交门禁：暂存仅本项 9 个路径（ConfigMgrApplication.java、AiProperties.java、ReadinessProperties.java、application.yml 与新建 docs/delivery/thread-pool-capacity.md 共 5 个进入 v4 covered；ProfileConfigContractTest.java、ConfigMgrApplicationThreadCapTest.java、AiPropertiesThreadCapTest.java、ReadinessProbeRunnerTest.java 四个测试文件按 v4 排除），暂存 diff 与 TASK3-DIFF.patch 经 cmp 字节一致（9 files changed, +450/-1），git diff --cached --check 通过。逐文件逐 hunk 复核 Tomcat 50/10/100、应用入口 Reactor 官方系统属性 50/100 先于 SpringApplication.run、AiProperties/ReadinessProperties 启动期上限校验（含 0=direct、51 点名键值失败不 clamp）、其余池保留与 33 池容量文档；按任务要求复用 Task3 真实证据未在门禁重跑 Maven：logs/task3/06-test-after-reformat.log 为 26 tests/1 failure/0 errors（25 个目标测试通过，唯一失败为 BASE 既有 defaultWebTrustBoundaryIsEmpty，未写成 PASS），07-compile-after-reformat.log 为 BUILD SUCCESS（测试日志实际编译 379 生产源文件/891 测试源文件），08-checkstyle-after-reformat.log 为 0 violations，生产 Java 文件 IDEA Reformat 返回 ok；独立 DeepSeek agent-1730 SPEC_PASS/QUALITY_PASS 与独立 K3.1 Pro agent-1913 APPROVED；其他反射/Readiness/SSE/前端 dirty 与未跟踪文件未暂存未修改。",
+      "reviewedAt": "2026-12-17T18:47:00+08:00",
+      "reviewer": "agent-1667 / DeepSeek/deepseek-flash（提交门禁执行者；独立 DeepSeek 审查 agent-1730 SPEC_PASS/QUALITY_PASS，独立 K3.1 Pro 终审 agent-1913 APPROVED）",
+      "specChanges": [
+        {
+          "change": "application.yml 新增 server.tomcat.threads.max=50、min-spare=10、max-queue-capacity=100：Tomcat 工作线程上限由框架默认 200 收敛为 50（按需扩展上限，非预建），等待队列由默认无界 2147483647 收敛为 100；connection-timeout=120000、acceptCount=100、maxConnections=8192、graceful shutdown、SSE emitter lifetime 与虚拟线程关闭配置不变。",
+          "reason": "生产线程池最大线程数不得超过 50，且等待队列有界以避免慢请求无限堆积；min-spare 保持当前默认 10。",
+          "impact": "影响 Tomcat HTTP 工作线程上限与等待队列容量：超过 50 并发处理且 100 队列满后由连接器按拒绝/超时处理，不扩线程；普通 API/健康探测/既有协议与超时语义不变。"
+        },
+        {
+          "change": "ConfigMgrApplication 新增包级静态 configureThreadCaps() 并在 main 调用 SpringApplication.run 前执行，通过 Reactor 官方系统属性 reactor.schedulers.defaultBoundedElasticSize=50、reactor.schedulers.defaultBoundedElasticQueueSize=100 固定全局 boundedElastic：线程上限由默认 10×availableProcessors 改为 50，每线程队列由默认 100000 改为 100；不新增依赖或调度器。",
+          "reason": "在 Spring/Reactor 调度器初始化前固定全局 boundedElastic 上限，消除线程数随 CPU 超过 50 与每线程队列 100000 无界堆积。",
+          "impact": "影响进程内所有共享 boundedElastic 使用者的线程与排队上限（进程级全局属性，会覆盖同名启动参数；已在容量文档申报）；队列满由 Reactor 自身拒绝，不新增项目线程池，不改业务/API/JSON/模型协议。"
+        },
+        {
+          "change": "AiProperties 新增 @PostConstruct verifyThreadPoolCaps()：app.ai.suspend.pool-size 允许 1..50（默认 20）、app.ai.resume.trigger-pool-size 允许 1..50（默认 2）、app.ai.sse.delivery-pool-size 保留 0=direct 并允许 0..50（默认 8）；ReadinessProperties.verify() 保留 probe-threads<=0 检查并新增 app.health.readiness.probe-threads 允许 1..50（默认 4）；越界（含 51 与非法 0）抛 IllegalStateException，消息点名配置键与当前值且不回写/不 clamp。其余 1/2/4/8/20 既有池容量与 SSE writer=32（Task 2 已完成）保持不变。",
+          "reason": "可配置项目池最大线程数必须不超过 50，非法配置启动期 fail-fast 而非静默截断；保留 delivery-pool-size=0 的 direct 装配契约与全部既有合法值/默认值语义。",
+          "impact": "影响四个可配置线程数键的启动校验与错误出口；合法正数、0=direct、默认值与既有池装配行为不变，51/越界不再被接受且不会被裁剪成 50；ReadinessProbeRunner 直接构造器保持既有边界，生产装配经已校验的 ReadinessProperties。"
+        },
+        {
+          "change": "新建 docs/delivery/thread-pool-capacity.md，逐项记录主应用 33 个项目池（27 默认 + 6 回退）的用途、core/max、队列、保留/修改与量化/定性/未量化依据，单列 Tomcat 50/10/100、Reactor 50/100、JDK HttpClient、Hikari/Redis，记录 SSE writer 已为 32、Reactor 队列 100000→100、拒绝/背压边界、spike/压测/测试范围及未实测 NOT_RUN 边界；唯一 BASE 既有失败 ProfileConfigContractTest.defaultWebTrustBoundaryIsEmpty 未修复未写成 PASS。",
+          "reason": "沉淀容量裁决与真实依据边界，避免把保留的既有池误称为已压测证明，并明确 spike/压测/测试池不属于主应用生产范围。",
+          "impact": "纯文档变更无运行时行为；容量基线作为后续运维与复核依据，未执行真实 20/50/100 实例压测或服务启动线程观测（NOT_RUN）。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ConfigMgrApplication.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核暂存 diff（+19）：新增 Reactor 官方属性名与值常量（defaultBoundedElasticSize=50、defaultBoundedElasticQueueSize=100）；main 第一行调用 configureThreadCaps() 后再 SpringApplication.run；包级静态 configureThreadCaps() 仅 System.setProperty 两个属性并含顺序/上限 Javadoc；无新增依赖、无调度器创建、无其他 main 逻辑改动。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiProperties.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核暂存 diff（+36）：新增包级常量 MAX_THREAD_POOL_SIZE=50；在 verifySessionTtl 后新增 @PostConstruct verifyThreadPoolCaps() 检查 suspend/resume/sse 非空并调用 requirePoolSizeInRange 校验 suspend.pool-size(1..50)、resume.trigger-pool-size(1..50)、sse.delivery-pool-size(0..50)，越界抛 IllegalStateException 含键名/范围/当前值且不回写字段；requirePoolSizeInRange 无 clamp；Suspend/Resume/Sse 三处字段 Javadoc 同步允许范围，既有 verifySseWriteTimeout/verifySessionTtl/verifyModelsCacheTtl 等逻辑与默认值未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/health/ReadinessProperties.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核暂存 diff（+12/-1）：新增包级常量 MAX_THREADS=50；probeThreads 字段 Javadoc 标注 1..50 启动校验；verify() 保留原 probe-threads<=0、probe-timeout、probe-queue-capacity、drain-window 检查并新增 probeThreads>MAX_THREADS 抛 IllegalStateException（含 app.health.readiness.probe-threads、上限 50、当前值与不 clamp 说明）；未修改 ReadinessProbeRunner.java 或任何 Readiness HTTP/draining 逻辑。"
+        },
+        {
+          "path": "backend/src/main/resources/application.yml",
+          "status": "checked",
+          "reason": "逐 hunk 复核暂存 diff（+8）：在 server.tomcat 下新增 threads.max: 50、min-spare: 10、max-queue-capacity: 100 及 4 行容量依据/队列满行为/容量文档引用注释；connection-timeout: 120000 与其他 server/spring/app 配置逐字未改。"
+        },
+        {
+          "path": "docs/delivery/thread-pool-capacity.md",
+          "status": "checked",
+          "reason": "逐 hunk 复核新建文档（+120）：§1 变更表记录 Tomcat 200→50/队列 2147483647→100、Reactor 10×CPU→50/队列 100000→100、SSE writer 已为 32（Task2）、可配置校验与其余池保持；§2 列出四个配置键默认/范围/失败行为；§3 逐项覆盖 #1-#33 项目池（A 14 + B 13 默认 + 6 回退）含用途/位置/core-max/队列/裁决/依据分类；§4 单列 Tomcat/Reactor/JDK HttpClient/Hikari/Redis；§5 区分量化/定性/未量化依据；§6 拒绝/背压边界；§7 声明 spike/压测/测试范围及 NOT_RUN 边界；与 POOL-FACTS 及当前生产代码一致，无虚构压测结论。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": { "status": "checked", "reason": "逐 hunk 核对无新增或升级依赖；ConfigMgrApplication 仅用 JDK System.setProperty 设置 Reactor 官方系统属性，Tomcat 参数走既有 Spring Boot 属性绑定，未引入第三方库、反射或新配置框架；其余池未改。" },
+        "java-api-style": { "status": "checked", "reason": "逐 hunk 复核新增包级常量/静态方法命名、显式大括号、IllegalStateException 错误消息含键与当前值、无新 Null 注解/Lombok；三个生产 Java 文件经 IDEA Reformat 返回 ok 且 diff 无额外格式噪声，git diff --cached --check 通过；复用 Task3 Checkstyle 真实日志 05/08 均为 0 violations、BUILD SUCCESS。" },
+        "logging-exception-safety": { "status": "checked", "reason": "启动期非法线程配置直接抛 IllegalStateException，消息点名配置键、当前值与上限，不吞异常、不静默 clamp；未新增 catch 或日志拼接，未改变既有异常出口；Tomcat/Reactor 队列满由框架自身拒绝语义可观测，文档明确边界。" },
+        "toc-interaction": { "status": "not-affected", "reason": "本项仅修改 Tomcat/Reactor 线程容量、后端启动期配置校验与容量文档，不修改 HTTP/SSE 协议、页面文案、卡片、滚动、i18n、确认流程或任何前端交互。" },
+        "protocol-redis-concurrency": { "status": "checked", "reason": "逐 hunk 复核线程池/队列收敛：Tomcat 50 工作线程+队列 100、Reactor boundedElastic 50 线程+每线程队列 100（官方属性在主入口 SpringApplication.run 前设置，进程级全局副作用已申报）；四个可配置入口 1..50/1..50/0..50/1..50 启动期 fail-fast 且 0=direct 保留；未新增线程池/调度器，未改 Redis 键/TTL/租约、SSE 写池 32 与其它 1/2/4/8/20 池容量、API/JSON/模型协议。" },
+        "unicode-stream-parsing": { "status": "not-affected", "reason": "未修改 UTF-8 编解码、SSE 分帧、字符串截断、代理对/字素簇或 JSON 转义逻辑；仅线程池容量配置、启动校验与容量文档。" },
+        "verification-review": { "status": "checked", "reason": "逐 hunk 复核最终暂存 9 路径（5 covered + 4 测试文件按 v4 排除），暂存 diff 与 TASK3-DIFF.patch 经 cmp 字节一致，git diff --cached --check 通过；复用 Task3 真实日志 logs/task3/01-red-tests.log 为旧实现 26 tests/10 failures/1 error（新断言红灯），06-test-after-reformat.log 为 26 tests/1 failure/0 errors（25 个目标测试通过：AiPropertiesThreadCapTest 6/0/0、ConfigMgrApplicationThreadCapTest 2/0/0、ReadinessProbeRunnerTest 8/0/0、ProfileConfigContractTest 10 tests 中唯一失败为 BASE 既有 defaultWebTrustBoundaryIsEmpty:97，未写成 PASS），06 日志显示实际编译 379 生产源文件/891 测试源文件，07-compile-after-reformat.log 为 BUILD SUCCESS，08-checkstyle-after-reformat.log 为 0 violations，生产 Java 文件 IDEA Reformat 返回 ok；按任务要求门禁未重复运行性能/无关测试/Maven；未运行全量后端测试、真实服务启动/线程转储、20/50/100 实例压测、Tomcat/Reactor 满载或慢客户端注压、前端/E2E 或 IDEA Inspect Code；独立 DeepSeek agent-1730 SPEC_PASS/QUALITY_PASS 与 K3.1 Pro agent-1913 APPROVED。" }
+      }
     }
     ]
 }
