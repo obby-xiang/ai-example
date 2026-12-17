@@ -129,7 +129,7 @@
               @update:model-value="setValue(field.key, $event)"
           />
           <fieldset
-              v-else-if="field.type === 'multi_select' && isInteractiveSelection(field)"
+              v-else-if="field.type === 'multi_select' && isSelectionField(field)"
               :data-testid="`gf-selection-${field.key}`"
               class="m-0 min-w-0 border-0 p-0"
               :aria-label="fieldLabel(field)"
@@ -643,10 +643,6 @@ const readonlyOptionRows = computed<SelectorDefRow[]>(() => {
     name: option.label ?? option.value
   }))
 })
-
-function isInteractiveSelection(field: FormFieldSpec): boolean {
-  return isSelectionField(field)
-}
 
 function selectionRowsFor(): readonly SelectorDefRow[] {
   return props.readonly === true ? readonlyOptionRows.value : selectionRows.value

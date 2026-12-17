@@ -79,7 +79,7 @@ import { useI18n } from 'vue-i18n'
 import { computed } from 'vue'
 import { findLast, orderBy, size } from 'lodash'
 import type { Job, JobStatus, Severity, ValidationIssue } from '@/types/job'
-import { progressView } from '@/utils/format'
+import { formatJobProgress } from '@/types/job'
 
 const { t } = useI18n()
 
@@ -104,7 +104,7 @@ const emit = defineEmits<{ (event: 'cancel'): void }>()
 
 const isRunning = computed(() => props.job !== null && ['PENDING', 'RUNNING'].includes(props.job.status))
 
-const view = computed(() => progressView(props.job?.progress ?? 0, props.job?.total ?? 0))
+const view = computed(() => formatJobProgress(props.job?.progress ?? 0, props.job?.total ?? 0))
 
 const progressText = computed(() => {
   if (!props.job) {

@@ -95,7 +95,7 @@
                 :key="field.code"
                 :label="field.label"
             >
-              {{ displayFieldValue(field, dataOf(row)[field.code]) }}
+              {{ displayFieldValue(field, parseRowData(row)[field.code]) }}
             </el-descriptions-item>
           </el-descriptions>
         </template>
@@ -119,10 +119,10 @@
       >
         <template #default="{ row }: { row: ConfigDataRow }">
           <el-tag v-if="field.fieldType === 'BOOLEAN'" size="small"
-                  :type="dataOf(row)[field.code] === 'true' ? 'success' : 'info'">
-            {{ displayFieldValue(field, dataOf(row)[field.code]) }}
+                  :type="parseRowData(row)[field.code] === 'true' ? 'success' : 'info'">
+            {{ displayFieldValue(field, parseRowData(row)[field.code]) }}
           </el-tag>
-          <span v-else>{{ displayFieldValue(field, dataOf(row)[field.code]) }}</span>
+          <span v-else>{{ displayFieldValue(field, parseRowData(row)[field.code]) }}</span>
         </template>
       </el-table-column>
       <el-table-column prop="version" :label="t('views.data.version')" width="80"/>
@@ -245,10 +245,6 @@ function inputIssueText(issue: ConditionInputIssue): string {
   const field = find(currentFields.value, (item) => item.code === issue.fieldCode)?.label ?? issue.fieldCode
   const key = issue.code === 'EMPTY_IN' ? 'conditions.issues.emptyIn' : 'conditions.issues.emptyValue'
   return t(key, {field})
-}
-
-function dataOf(row: ConfigDataRow): Readonly<Record<string, unknown>> {
-  return parseRowData(row)
 }
 
 function onModelChange(value: ConditionDraftModel): void {

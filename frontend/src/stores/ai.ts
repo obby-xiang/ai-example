@@ -964,10 +964,6 @@ function forgetPendingStopIntent(transport: AbortController): void {
     pendingStopIntents.delete(transport)
 }
 
-function pendingStopIntentOf(transport: AbortController): PendingStopIntentEntry | undefined {
-    return pendingStopIntents.get(transport)
-}
-
 function isStopIntentHostMatch(intent: PendingStopIntentEntry, hostMessageId: string): boolean {
     return intent.hostMessageId !== null && intent.hostMessageId === hostMessageId
 }
@@ -4473,10 +4469,6 @@ function highlightUploadEntry(ref: string): void {
         logCaughtError(error, 'stores/ai.ts:3400')
         // 高亮失败不改变交接三态（用户仍能在对话里点「选择文件」）
     }
-}
-
-function pickUiAnnouncement(): string | null {
-    return peekUiAnnouncement()
 }
 
 /** 通知槽的写入面（store 的 `this` 只暴露这四个字段时即可调用）。 */
@@ -11227,7 +11219,7 @@ export const useAiStore = defineStore('ai', {
                 reason: pickerOk ? null : translate('ai.notice.uploadPickerUnsupported'),
                 filename: null
             }
-            this.uiAnnouncement = pickUiAnnouncement()
+            this.uiAnnouncement = peekUiAnnouncement()
             this.upsertToolPart(message, {
                 toolCallId,
                 name: frame.name,
@@ -11280,7 +11272,7 @@ export const useAiStore = defineStore('ai', {
                     status: 'unsupported',
                     reason: translate('ai.notice.uploadPickerUnsupported')
                 }
-                this.uiAnnouncement = pickUiAnnouncement()
+                this.uiAnnouncement = peekUiAnnouncement()
                 return
             }
             const pickingHandoff: ActiveUploadHandoff = {
@@ -11305,7 +11297,7 @@ export const useAiStore = defineStore('ai', {
                     status: 'waiting',
                     reason: aborted ? null : translate('ai.notice.uploadPickerFailed')
                 }
-                this.uiAnnouncement = pickUiAnnouncement()
+                this.uiAnnouncement = peekUiAnnouncement()
                 return
             }
             if (!isStillOwnHandoff()) {
@@ -11442,7 +11434,7 @@ export const useAiStore = defineStore('ai', {
                 reason: status === 'missing' ? translate('ai.notice.uploadNoRegion') : null,
                 filename: null
             }
-            this.uiAnnouncement = pickUiAnnouncement()
+            this.uiAnnouncement = peekUiAnnouncement()
             this.upsertToolPart(message, {
                 toolCallId: frame.toolCallId,
                 name: frame.name,
@@ -12259,7 +12251,7 @@ export const useAiStore = defineStore('ai', {
             if (boundTransport === null) {
                 return false
             }
-            const intent = pendingStopIntentOf(boundTransport)
+            const intent = pendingStopIntents.get(boundTransport)
             if (intent === undefined) {
                 return false
             }

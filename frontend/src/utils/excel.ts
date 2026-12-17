@@ -750,11 +750,6 @@ function describeExcelError(error: unknown): string {
   return String(error)
 }
 
-/** Blob → ArrayBuffer（上传回写用）。 */
-export async function blobToArrayBuffer(blob: Blob): Promise<ArrayBuffer> {
-  return await blob.arrayBuffer()
-}
-
 /**
  * 生成模板工作簿 JSON：字段列 + 动态校验器 + 首行示例值 + `_meta` 隐藏表（列映射）。
  *

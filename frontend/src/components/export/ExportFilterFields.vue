@@ -104,7 +104,7 @@
                   value=""
                   :checked="isEmpty(textValue(entry.defCode, field.key))"
                   :data-testid="`filter-${entry.defCode}-${field.key}-all`"
-                  @change="updateSingle(entry.defCode, field.key, '')"
+                  @change="updateValue(entry.defCode, field.key, '')"
               />
               {{ t('exportFilter.allDataOption') }}
             </label>
@@ -119,7 +119,7 @@
                   :value="option.value"
                   :checked="textValue(entry.defCode, field.key) === option.value"
                   :data-testid="`filter-${entry.defCode}-${field.key}`"
-                  @change="updateSingle(entry.defCode, field.key, option.value)"
+                  @change="updateValue(entry.defCode, field.key, option.value)"
               />
               {{ option.label ?? option.value }}
             </label>
@@ -332,10 +332,6 @@ function multiValue(defCode: string, key: string): string[] {
 
 function updateText(defCode: string, key: string, event: Event): void {
   updateValue(defCode, key, (event.target as HTMLInputElement).value)
-}
-
-function updateSingle(defCode: string, key: string, value: string): void {
-  updateValue(defCode, key, value)
 }
 
 function toggleMulti(defCode: string, key: string, option: string): void {

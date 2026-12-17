@@ -36,7 +36,7 @@ import { ROUTE_NAMES } from '@/router'
 import { ErrorCode, type PageResult } from '@/types/api'
 import { isJobFinal } from '@/types/job'
 import { TaskSteps, type Task, type TaskStatus, type TaskSummary, type TaskType } from '@/types/task'
-import type { Job, JobStatus, ValidationIssue } from '@/types/job'
+import type { Job, ValidationIssue } from '@/types/job'
 import { translate } from '@/composables/useCopy'
 import { watchJob } from '@/utils/job-watch'
 import { userFacingErrorText } from '@/utils/ui-error'
@@ -749,11 +749,6 @@ export const useTaskStore = defineStore('task', {
         return TaskSteps.IMPORT
       }
       return TaskSteps.EXPORT
-    },
-
-    /** 判断作业是否终态（供模板/组件复用，避免各页各写一套）。 */
-    isFinal(status: JobStatus): boolean {
-      return isJobFinal(status)
     }
   }
 })

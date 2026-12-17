@@ -187,13 +187,12 @@ export function archiveTrimSignalOfHeaders(headers: Headers | null | undefined):
   if (!headers) {
     return null
   }
-  const pick = (name: string): string | null => headers.get(name)
-  const trimmed = toLower(trim(pick(ARCHIVE_TRIM_HEADERS.trimmed) ?? ''))
+  const trimmed = toLower(trim(headers.get(ARCHIVE_TRIM_HEADERS.trimmed) ?? ''))
   if (trimmed !== 'true' && trimmed !== '1') {
     return null
   }
   const seqOf = (name: string): number | null => {
-    const raw = (pick(name) ?? '').trim()
+    const raw = (headers.get(name) ?? '').trim()
     if (!/^\d+$/.test(raw)) {
       return null
     }

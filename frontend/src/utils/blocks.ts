@@ -1082,14 +1082,6 @@ export function hasToolBody(part: ToolPart): boolean {
 }
 
 /**
- * 卡体判据（普通工具卡唯一入口）：渲染后 0 行 ⇒ 不渲展开体 / chevron / 卡头 disabled。
- * 已决 HITL 卡不走本判据 —— 只读态卡体**恒在**（门卡字段表 / GF 同一张表单），卡头恒可折叠。
- */
-export function hasBodyRows(part: ToolPart): boolean {
-    return hasToolBody(part)
-}
-
-/**
  * 发布冲突明细解析（N8）：把写回段的 reason 文本拆成
  *   ① headline = 首行（人话摘要，卡面 reason 行只显这一句）；
  *   ② rows = 编号明细行 `N. defCode#rowKey：message` → 表格数据（配置 / 行键 / 原因）。

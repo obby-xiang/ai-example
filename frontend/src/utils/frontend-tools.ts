@@ -1323,7 +1323,7 @@ async function runWorkspaceAction(
             const execution = await runPageHandler(
                 handlerName,
                 handler,
-                normalizeActionArgs(action, args),
+                args,
                 action.displayName,
                 lifetime
             )
@@ -1350,11 +1350,6 @@ async function runWorkspaceAction(
         result: `${action.displayName}未完成（${outcome.message}）。请提示用户在界面上手动完成该动作。`,
         userTextCode: outcome.userTextCode ?? 'MANUAL_ACTION'
     })
-}
-
-/** 动作 args → 页面 handler 载荷（把别名参数归一，handler 只需认识一套字段名）。 */
-function normalizeActionArgs(_action: WorkspaceAction, args: Record<string, unknown>): Record<string, unknown> {
-    return args
 }
 
 /** 路由 1：登记在册的前端工具（参数校验 + scope 校验 + 执行器）。 */

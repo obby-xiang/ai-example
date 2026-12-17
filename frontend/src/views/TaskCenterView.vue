@@ -171,10 +171,11 @@ import { ElMessage } from 'element-plus'
 import { Plus, Refresh } from '@element-plus/icons-vue'
 import { isTaskCenterRefreshEvent, useTaskStore } from '@/stores/task'
 import { onWorkspaceEvent, useWorkspaceStore } from '@/stores/workspace'
-import { formatDateTime, progressView } from '@/utils/format'
+import { formatDateTime } from '@/utils/format'
 import { taskStepText } from '@/utils/card-content'
 import { confirmIrreversible } from '@/utils/confirm-irreversible'
 import type { TaskStatus, TaskSummary, TaskType } from '@/types/task'
+import { formatJobProgress } from '@/types/job'
 import type { Job } from '@/types/job'
 
 const { t, locale } = useI18n()
@@ -314,11 +315,11 @@ function statusLabel(status: TaskStatus): string {
 
 /** 进度百分比：total 未知时返回 0（配合 indeterminate 不显示假百分比）。 */
 function progressOf(job: Job): number {
-  return progressView(job.progress, job.total).percent ?? 0
+  return formatJobProgress(job.progress, job.total).percent ?? 0
 }
 
 function progressTextOf(job: Job): string {
-  const view = progressView(job.progress, job.total)
+  const view = formatJobProgress(job.progress, job.total)
   return view.unknownTotal ? t('views.tasks.processing') : `${view.percent}%`
 }
 

@@ -784,6 +784,38 @@
         "unicode-stream-parsing": { "status": "checked", "reason": "未改 UTF-8 解码、SSE/JSON 帧解析、截断或字素边界；SpToolCallingManager frameText 改为 StringUtils.defaultString 仅做 null 到空串归一，AiController/ResilientChatService 仅替换等价判定委托，不触及流式增量解析与 Unicode 处理。" },
         "verification-review": { "status": "checked", "reason": "逐文件逐 hunk 复核暂存 18 个生产文件及 2 个排除测试文件，IDEA Reformat Code 覆盖 18 个生产文件返回 ok 无改动，暂存 diff 与已审 BACKEND-DIFF.patch 哈希一致 sha256:f7e27b64165c1a3e685c6d66e7e54b15d6fac339afa1e5a9cd6acf3aef740967；最终内容 test-compile 379 生产/864 测试源文件 BUILD SUCCESS、Checkstyle 0 violations；26 类同集合测试最终 332/57/15 与修改前 332/57/15 失败清单逐字节一致（既有红色未写成 PASS），两个直接测试 7/7 通过；独立 DeepSeek agent-1667 与独立 K3.1 Pro agent-1893 均审批；未执行完整后端全量 surefire、真实服务/Redis/Cluster/E2E/模型、PMD 或 IDEA Inspect Code。" }
       }
+    },
+    {
+      "fingerprint": "sha256:885cc238fef2f3f07e3990cb86fffa1d0fdbdfe029e994aed3f5356828b7ab24",
+      "status": "reviewed",
+      "reason": "本批仅处理前端 13 项无价值单行委托删除/等价内联（含 cardFamilyOf）：当前暂存 13 个 frontend/src 生产文件 + 同批追加本记录；不夹带 12 个既有 frontend/tests/*.spec.ts dirty、strict-boolean-protocol.spec.ts、前端构建产物、计划文档或其他未跟踪材料。13 项为：progressView→formatJobProgress（3 处）、删除无调用 hasBodyRows/blobToArrayBuffer/Pinia isFinal、pickUiAnnouncement→peekUiAnnouncement（4 处）、删除恒等 normalizeActionArgs 直接传 args、pendingStopIntentOf→pendingStopIntents.get、isInteractiveSelection→isSelectionField、isGateAcked→ai.gateAckOf（2 处）、updateSingle→updateValue（2 处）、局部 pick→headers.get（2 处）、dataOf→parseRowData（4 处）、cardFamilyOf→cardTypeOf（1 处，两联合类型同为 tool/hitl/form 无运行时转换）。逐 hunk 复核参数、目标实现、事件、响应式依赖、null guard、trim、调用顺序均未改变，未修改模板结构、样式、组件接口或测试断言；功能逻辑变化清单：无功能逻辑变化。未执行 IDEA 格式化前端，最终暂存 diff 与已审 FRONTEND-DIFF.patch 哈希一致（sha256:e038fea0e308dc10642aa0e583143976b9a4212e9622b7deefa87c4608e9c1f4）。最终内容验证：npm run typecheck exit 0、npm run build exit 0（✓ built in 27.94s）；23 个干净相关 spec 同集合最终 10 failed files/36 failed tests/5 errors，与修改前后基线逐条失败名及归一化断言一致（既有红色如实保留未写成 PASS），其中 13 个核心相关文件 159/159 通过；独立 DeepSeek agent-1667 与独立 K3.1 Pro agent-1894 均 SPEC_PASS/QUALITY_PASS，终审 COMMIT_ALLOWED=yes 并批准无功能逻辑变化。未执行全量 npm test、eslint、真实浏览器/E2E/服务/模型。",
+      "reviewedAt": "2026-12-17T10:53:55+08:00",
+      "reviewer": "agent-370 / DeepSeek/deepseek-flash（提交门禁执行者；独立 DeepSeek 审查 agent-1667、独立 K3.1 Pro 终审 agent-1894 均审批通过）",
+      "specChanges": [],
+      "files": [
+        { "path": "frontend/src/api/sse.ts", "status": "checked", "reason": "逐 hunk 复核 archiveTrimSignalOfHeaders 删除局部 pick 包装，2 处改 headers.get(ARCHIVE_TRIM_HEADERS.trimmed)/headers.get(name)；headers null guard、trim、toLower 与十进制正则未改。" },
+        { "path": "frontend/src/components/AiPanel/AiPanel.vue", "status": "checked", "reason": "逐 hunk 复核模板 :checked 与 hasGateAckRequirement 2 处 isGateAcked 改为 ai.gateAckOf，删除 isGateAcked 包装及注释；cardStatusTone 改为 cardTypeOf(part) 并删除 cardFamilyOf 包装与 BusinessCardFamily type import；其余状态色与卡片逻辑未改。" },
+        { "path": "frontend/src/components/AiPanel/FormRenderer.vue", "status": "checked", "reason": "逐 hunk 复核模板 v-else-if 唯一调用 isInteractiveSelection 改为 isSelectionField(field) 并删除包装；selectionField computed 与 isSelectionField 判定未改。" },
+        { "path": "frontend/src/components/JobProgress.vue", "status": "checked", "reason": "逐 hunk 复核 progressView import 与调用改为直接引用 @/types/job 的 formatJobProgress，computed 实参 (props.job?.progress ?? 0, props.job?.total ?? 0) 未改。" },
+        { "path": "frontend/src/components/export/ExportFilterFields.vue", "status": "checked", "reason": "逐 hunk 复核两处单选 @change 的 updateSingle 改为 updateValue，实参 entry.defCode、field.key、''/option.value 不变；删除三参 updateSingle 包装，updateValue 实现与 emit 未改。" },
+        { "path": "frontend/src/stores/ai.ts", "status": "checked", "reason": "逐 hunk 复核删除 pendingStopIntentOf 包装并将 canCancelRunIfStopIntended 改为 pendingStopIntents.get(boundTransport)；删除 pickUiAnnouncement 包装并将 4 处 uiAnnouncement 赋值改为直接调用 peekUiAnnouncement()；停止意向 TTL 分支与通知赋值位置未改。" },
+        { "path": "frontend/src/stores/task.ts", "status": "checked", "reason": "逐 hunk 复核删除无调用 isFinal action 及注释，清理不再使用的 JobStatus type import；isJobFinal import 与既有调用保留，actions 对象尾部语法合法。" },
+        { "path": "frontend/src/utils/blocks.ts", "status": "checked", "reason": "逐 hunk 复核删除无调用 hasBodyRows 别名导出及其 Javadoc；hasToolBody 全部判据与 Javadoc、cardTypeOf 未改。" },
+        { "path": "frontend/src/utils/excel.ts", "status": "checked", "reason": "逐 hunk 复核删除无调用 blobToArrayBuffer 包装及注释；相邻 describeExcelError 与工作簿构建逻辑未改。" },
+        { "path": "frontend/src/utils/format.ts", "status": "checked", "reason": "逐 hunk 复核删除 progressView 包装及已无用的 ProgressView/formatJobProgress import；parseBackendTime、formatDateTime、formatProgressiveTs、stepLabel 未改。" },
+        { "path": "frontend/src/utils/frontend-tools.ts", "status": "checked", "reason": "逐 hunk 复核 runPageHandler 第三实参由 normalizeActionArgs(action, args) 改为直接传 args（同一对象引用），删除恒等 normalizeActionArgs 及注释；其余参数、gate 与 toUiEvent 分支未改。" },
+        { "path": "frontend/src/views/DataBrowserView.vue", "status": "checked", "reason": "逐 hunk 复核模板 4 处 dataOf(row) 改为已导入的 parseRowData(row)，删除 dataOf 包装；el-tag 展示与 displayFieldValue 结构未改。" },
+        { "path": "frontend/src/views/TaskCenterView.vue", "status": "checked", "reason": "逐 hunk 复核 progressOf 与 progressTextOf 2 处 progressView 改为 formatJobProgress，import 从 @/utils/format 调整并保留 formatDateTime；进度百分比与 unknownTotal 分支未改。" }
+      ],
+      "domains": {
+        "dependency-reuse": { "status": "checked", "reason": "未新增或升级依赖；13 个文件只复用项目既有目标 formatJobProgress（@/types/job）、hasToolBody/cardTypeOf（utils/blocks）、parseRowData（@/types/data）、peekUiAnnouncement（utils/ai-dom-tools）、ai.gateAckOf（stores/ai）、updateValue（ExportFilterFields）、isSelectionField（FormRenderer）、isJobFinal（@/types/job）、headers.get 与 pendingStopIntents.get，并删除 hasBodyRows/blobToArrayBuffer/isFinal/normalizeActionArgs 等无消费者包装；未引入 lodash 替代或第二套工具。" },
+        "java-api-style": { "status": "checked", "reason": "13 处改动仅替换调用目标或删除无消费者定义及无用 import（ProgressView/formatJobProgress、BusinessCardFamily、JobStatus），保留 formDraftKey/jobIdOfToolResult/isConsumedStopTransport/hasIndependentCardHeader；未改模板结构、样式、事件类型或组件接口；vue-tsc --noEmit exit 0，build exit 0。" },
+        "logging-exception-safety": { "status": "checked", "reason": "未改任何日志、catch、异常类型/消息或错误回退；cardTypeOf 与原 cardFamilyOf 返回同一 CardType 联合，parseRowData 的解析失败回退与日志仍在原目标，JobProgress/TaskCenter 进度展示与 archiveTrimSignalOfHeaders 的 null guard/trim/正则校验顺序不变。" },
+        "toc-interaction": { "status": "checked", "reason": "仅替换模板表达式目标函数名（isSelectionField、ai.gateAckOf、updateValue、parseRowData）及删除包装，未改 ToC 文案、DOM 结构、class/style、v-if/v-for 结构、事件参数或交互流程；selectionField 与 ai.gateAckOf 响应式依赖保持原目标。" },
+        "protocol-redis-concurrency": { "status": "checked", "reason": "sse.ts 仅删除局部 pick 箭头并以 headers.get 读取 archive-trimmed/archive-from/archive-to，SSE 帧解析、归档裁剪信号判定与 onArchiveTrim 通报行为未改；frontend-tools 直接传同一 args 对象引用；stores/ai 的 pendingStopIntents Map 读取、停止意向 TTL 与取消状态机未改；无 API/JSON 或并发协议变化。" },
+        "unicode-stream-parsing": { "status": "checked", "reason": "未修改 UTF-8 解码、SSE 帧切分、Unicode/字素截断或二次转码；sse.ts 只替换响应头读取的局部函数名，headers.get 返回与 trim/toLower 处理逐字等价，DataBrowserView parseRowData 仍由原目标处理数据解析。" },
+        "verification-review": { "status": "checked", "reason": "逐 hunk 复核暂存 13 个 frontend/src 文件，未包含 12 个既有 dirty 测试、strict-boolean-protocol.spec.ts、构建产物、计划文档或未跟踪材料；最终内容 typecheck exit 0、build exit 0（✓ built in 27.94s）、23 个干净相关 spec 同集合 10 failed files/36 failed tests/5 errors 与修改前后基线逐条一致（未写成 PASS），13 个核心相关文件 159/159 通过；独立 DeepSeek agent-1667 与独立 K3.1 Pro agent-1894 均 SPEC_PASS/QUALITY_PASS，终审 COMMIT_ALLOWED=yes；未执行全量 npm test、eslint、真实浏览器/E2E/服务/模型。" }
+      }
     }
   ]
 }

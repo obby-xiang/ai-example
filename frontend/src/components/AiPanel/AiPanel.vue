@@ -689,7 +689,7 @@
                                             type="checkbox"
                                             class="mt-[2px] flex-none cursor-pointer accent-[#2563eb]"
                                             data-testid="gate-ack-box"
-                                            :checked="isGateAcked(part.toolCallId)"
+                                            :checked="ai.gateAckOf(part.toolCallId)"
                                             :disabled="ai.businessWriteBlocked || isGateSubmitting(part.toolCallId) || isSessionExpiredReadOnly"
                                             @change="onGateAckChange(part.toolCallId, $event)"
                                         />
@@ -1397,7 +1397,6 @@ import {
   isBusinessCardDefaultExpanded,
   businessCardStatusTone,
   hasUnknownReviewRequirement,
-  type BusinessCardFamily,
   type BusinessCardTone
 } from '@/components/AiPanel/cardPresentation'
 import {
@@ -4224,10 +4223,6 @@ function cardIconName(part: ToolPart): string {
   return cardTypeOf(part) === 'tool' ? part.name : cardTypeOf(part)
 }
 
-function cardFamilyOf(part: ToolPart): BusinessCardFamily {
-  return cardTypeOf(part)
-}
-
 function cardPresentationStatusKey(part: ToolPart): string {
   return cardStatusView(part).key
 }
@@ -4249,7 +4244,7 @@ function cardStatusTone(part: ToolPart): BusinessCardTone {
   if (terminal) {
     return terminal === 'failed' ? 'red' : terminal === 'cancelled' ? 'gray' : 'green'
   }
-  return businessCardStatusTone(cardPresentationStatusKey(part), cardFamilyOf(part))
+  return businessCardStatusTone(cardPresentationStatusKey(part), cardTypeOf(part))
 }
 
 function onCardHeadClick(block: Block, _part: ToolPart): void {
@@ -5086,14 +5081,9 @@ function isGateSyncing(toolCallId: string): boolean {
 
 // ── 不可撤销确认卡的复选框 ──────────────────────────────────────────────────────
 
-/** 该卡是否已勾选（普通确认卡无复选框，恒 false —— 也不参与任何禁用判据）。 */
-function isGateAcked(toolCallId: string): boolean {
-  return ai.gateAckOf(toolCallId)
-}
-
 /** 不可撤销卡还差这一步：`批准` 置灰 + 提示行出现的唯一判据。 */
 function hasGateAckRequirement(part: ToolPart): boolean {
-  return part.irreversible === true && !isGateAcked(part.toolCallId)
+  return part.irreversible === true && !ai.gateAckOf(part.toolCallId)
 }
 
 /**

@@ -6,8 +6,6 @@
 
 import dayjs from 'dayjs'
 import { isEmpty } from 'lodash'
-import type { ProgressView } from '@/types/job'
-import { formatJobProgress } from '@/types/job'
 import { translate } from '@/composables/useCopy'
 import { toSafeEpochMs } from '@/utils/safe-time'
 
@@ -95,9 +93,4 @@ export function stepLabel(step: string | null | undefined): string {
     return '—'
   }
   return STEP_LABELS[key] ?? key
-}
-
-/** 行级进度展示（total 未知 → "处理中"，不显示百分比）。 */
-export function progressView(processed: number, total: number): ProgressView {
-  return formatJobProgress(processed, total)
 }
