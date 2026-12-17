@@ -84,7 +84,7 @@ class AiControllerEventsParkCloseTest {
 		// 重挂是 HTTP 数据面入口：请求线程必须有身份（无上下文时归属复核 fail-closed）
 		this.identityScope = RequestContextUtils.useContext(1L, 101L);
 		this.controller = new AiController(mock(AiAvailability.class), provider(), provider(), provider(),
-				mock(ChatMemory.class), mock(ChatMemoryRepository.class), mock(SessionGate.class),
+				mock(ChatMemory.class), mock(SessionGate.class),
 				this.confirmGate, this.store, this.registry, mock(CancellationRegistry.class),
 				mock(RedisAvailability.class), mock(ThreadPoolTaskExecutor.class), this.properties,
 				mock(Environment.class), mock(JobWatchdog.class));

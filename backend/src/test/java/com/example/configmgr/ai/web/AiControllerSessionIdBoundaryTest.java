@@ -183,7 +183,7 @@ class AiControllerSessionIdBoundaryTest {
     private AiController controller() {
         return new AiController(this.availability, providerOf((ResilientChatService) null),
                 providerOf((ResumeService) null), providerOf((StartupResumeRunner) null), this.chatMemory,
-                mock(ChatMemoryRepository.class), mock(SessionGate.class), mock(ConfirmGate.class), this.runStore,
+                mock(SessionGate.class), mock(ConfirmGate.class), this.runStore,
                 mock(RunRegistry.class), mock(CancellationRegistry.class), this.redisAvailability,
                 mock(ThreadPoolTaskExecutor.class), new AiProperties(), mock(Environment.class),
                 mock(com.example.configmgr.job.service.JobWatchdog.class));

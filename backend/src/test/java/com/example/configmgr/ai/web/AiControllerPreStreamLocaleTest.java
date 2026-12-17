@@ -237,7 +237,8 @@ class AiControllerPreStreamLocaleTest {
 		this.mockMvc.perform(chatRequest().header("Accept-Language", "en-US"))
 			.andExpect(status().isServiceUnavailable())
 			.andExpect(jsonPath("$.code").value(RedisAvailability.code()))
-			.andExpect(jsonPath("$.message").value("Redis required by the AI runtime is unavailable"))
+			.andExpect(jsonPath("$.message").value("The AI service is temporarily unavailable. Please try again later."))
+			.andExpect(jsonPath("$.message").value(not(containsString("Redis"))))
 			.andExpect(jsonPath("$.message").value(not(containsString("AI 服务暂不可用"))))
 			.andExpect(jsonPath("$.redis.lastError").doesNotExist())
 			.andExpect(jsonPath("$.redis.available").value(false));
@@ -269,7 +270,8 @@ class AiControllerPreStreamLocaleTest {
 		mvc.perform(chatRequest().header("Accept-Language", "en-US"))
 			.andExpect(status().isServiceUnavailable())
 			.andExpect(jsonPath("$.code").value(ErrorCodes.SUSPEND_POOL_SATURATED))
-			.andExpect(jsonPath("$.message").value("Suspend pool is saturated, retry later"))
+			.andExpect(jsonPath("$.message").value("Several conversations are waiting to be handled. Please try again later."))
+			.andExpect(jsonPath("$.message").value(not(containsString("pool"))))
 			.andExpect(jsonPath("$.poolSize").exists());
 	}
 
@@ -285,7 +287,8 @@ class AiControllerPreStreamLocaleTest {
 
 		mvc.perform(chatRequest())
 			.andExpect(status().isServiceUnavailable())
-			.andExpect(jsonPath("$.message").value(containsString("挂起专用线程池")));
+			.andExpect(jsonPath("$.message").value("正在等待处理的对话较多，请稍后重试。"))
+			.andExpect(jsonPath("$.message").value(not(containsString("线程池"))));
 	}
 
 	// ── R-16：/context 503（去 Java 类名 + 同一本地化） ─────────────────────
@@ -379,7 +382,7 @@ class AiControllerPreStreamLocaleTest {
 		AiController built = new AiController(this.availability, providerOf(this.chatService),
 				providerOf((com.example.configmgr.ai.run.ResumeService) null),
 				providerOf((com.example.configmgr.ai.run.StartupResumeRunner) null), mock(ChatMemory.class),
-				mock(ChatMemoryRepository.class), this.sessionGate, mock(ConfirmGate.class), mock(RunStore.class),
+				this.sessionGate, mock(ConfirmGate.class), mock(RunStore.class),
 				this.runRegistry, mock(CancellationRegistry.class), this.redisAvailability, runExecutor,
 				this.properties, mock(Environment.class),
 				mock(com.example.configmgr.job.service.JobWatchdog.class));

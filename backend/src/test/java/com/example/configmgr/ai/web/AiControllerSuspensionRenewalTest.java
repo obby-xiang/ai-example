@@ -115,7 +115,7 @@ class AiControllerSuspensionRenewalTest {
 	/** 只装配被测端点用得到的依赖（其余为桩：本用例不发模型请求、不读 Redis）。 */
 	private AiController controller() {
 		AiController controller = new AiController(mock(AiAvailability.class), provider(), provider(), provider(),
-				mock(ChatMemory.class), mock(ChatMemoryRepository.class), mock(SessionGate.class), this.gate,
+				mock(ChatMemory.class), mock(SessionGate.class), this.gate,
 				this.runStore, mock(RunRegistry.class), mock(CancellationRegistry.class),
 				mock(RedisAvailability.class), mock(ThreadPoolTaskExecutor.class),
 				new AiProperties(), mock(Environment.class), mock(com.example.configmgr.job.service.JobWatchdog.class));

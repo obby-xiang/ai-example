@@ -286,6 +286,10 @@ class AiSessionPurgeServiceTest {
 
 		assertThat(partial.complete()).isFalse();
 		assertThat(partial.errors()).anyMatch(error -> error.contains("export filter draft"));
+		@SuppressWarnings("unchecked")
+		List<String> publicErrors = (List<String>) partial.toBody().get("errors");
+		assertThat(publicErrors).containsExactly("部分会话数据未能删除，请稍后重试。");
+		assertThat(partial.complete()).as("HTTP 投影不得放宽 complete").isFalse();
 		assertThat(this.fixture.fake.strings).containsKey(draft).containsKey(confirmed);
 		assertThat(this.fixture.store.get("run-a")).isNotNull();
 		assertThat(this.fixture.pendingStore.current(SESSION_A)).isNotNull();

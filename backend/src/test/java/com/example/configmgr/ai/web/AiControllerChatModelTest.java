@@ -150,7 +150,7 @@ class AiControllerChatModelTest {
 		AiController built = new AiController(availability, providerOf(this.service),
 				providerOf((com.example.configmgr.ai.run.ResumeService) null),
 				providerOf((com.example.configmgr.ai.run.StartupResumeRunner) null), mock(ChatMemory.class),
-				mock(ChatMemoryRepository.class), mock(SessionGate.class), mock(ConfirmGate.class),
+				mock(SessionGate.class), mock(ConfirmGate.class),
 				mock(RunStore.class), this.runRegistry, mock(CancellationRegistry.class), redisAvailability,
 				directExecutor(), this.properties, mock(Environment.class),
 				mock(com.example.configmgr.job.service.JobWatchdog.class));

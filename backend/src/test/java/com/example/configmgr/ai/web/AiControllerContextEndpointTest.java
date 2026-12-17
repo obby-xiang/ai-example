@@ -206,7 +206,7 @@ class AiControllerContextEndpointTest {
 	@SuppressWarnings("unchecked")
 	private AiController controller(boolean withContext, ContextBreakdownService breakdown, ContextCompactor service) {
 		AiController controller = new AiController(this.availability, provider(), provider(), provider(),
-				this.chatMemory, this.chatMemoryRepository, this.sessionGate, mock(ConfirmGate.class), this.runStore,
+				this.chatMemory, this.sessionGate, mock(ConfirmGate.class), this.runStore,
 				mock(RunRegistry.class), mock(CancellationRegistry.class), this.redisAvailability,
 				mock(ThreadPoolTaskExecutor.class), this.properties, mock(Environment.class),
 				mock(com.example.configmgr.job.service.JobWatchdog.class));

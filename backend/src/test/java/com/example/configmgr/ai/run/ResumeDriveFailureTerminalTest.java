@@ -114,7 +114,9 @@ class ResumeDriveFailureTerminalTest {
 		RunSnapshot snapshot = this.store.get(RUN_ID);
 		assertThat(snapshot.getStatus()).as("身份失效必须落 FAILED 终态，不能停在 RUNNING")
 			.isEqualTo(RunSnapshot.FAILED);
-		assertThat(snapshot.getError()).as("机器可读的错误码前缀").contains("PROVIDER_GONE");
+		assertThat(snapshot.getError()).as("机器可读的错误码前缀")
+			.isEqualTo("PROVIDER_GONE：该轮使用的模型端点此刻不可用，无法按原模型续跑")
+			.doesNotContain("ProviderGoneException");
 		assertThat(snapshot.getInFlightToolCalls()).as("不再有挂起中的工具").isEmpty();
 		verify(this.emitter).error(eq(com.example.configmgr.common.ErrorCodes.AI_RESUME_FAILED), anyString());
 		verify(this.sessionGate).release(eq(SESSION_ID), eq(RUN_ID), anyString());
@@ -131,7 +133,9 @@ class ResumeDriveFailureTerminalTest {
 
 		RunSnapshot snapshot = this.store.get(RUN_ID);
 		assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.FAILED);
-		assertThat(snapshot.getError()).contains(com.example.configmgr.common.ErrorCodes.AI_RESUME_FAILED);
+		assertThat(snapshot.getError())
+			.isEqualTo(com.example.configmgr.common.ErrorCodes.AI_RESUME_FAILED + "：续跑执行失败")
+			.doesNotContain("IllegalStateException");
 		verify(this.sessionGate).release(eq(SESSION_ID), eq(RUN_ID), anyString());
 	}
 

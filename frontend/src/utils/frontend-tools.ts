@@ -1300,7 +1300,7 @@ async function runRegisteredTool(
         return makeExecution({
             outcome: 'failed',
             availability: 'degraded',
-            result: `${descriptor.displayName}执行失败：${error instanceof Error ? error.message : String(error)}。请提示用户手动重试。`,
+            result: `${descriptor.displayName}执行失败，请提示用户手动重试。`,
             userTextCode: 'FRONTEND_EXECUTOR_FAILED'
         })
     }
@@ -1414,7 +1414,8 @@ async function runUiEventAction(
         return makeExecution({
             outcome: 'failed',
             availability: 'degraded',
-            result: `工作区动作 ${name} 执行失败：${error instanceof Error ? error.message : String(error)}`
+            result: `工作区动作 ${name} 执行失败，请提示用户手动重试。`,
+            userTextCode: 'FRONTEND_EXECUTOR_FAILED'
         })
     }
 }
@@ -1446,7 +1447,8 @@ async function runPageHandler(
         return makeExecution({
             outcome: 'failed',
             availability: 'degraded',
-            result: `${label}执行失败：${error instanceof Error ? error.message : String(error)}。请提示用户手动重试。`
+            result: `${label}执行失败，请提示用户手动重试。`,
+            userTextCode: 'FRONTEND_EXECUTOR_FAILED'
         })
     }
 }

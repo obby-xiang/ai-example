@@ -70,6 +70,14 @@ class AiControllerHealthParamsTest {
 			.containsEntry("maxTokens", null);
 	}
 
+	@Test
+	void healthDoesNotExposeMemoryBackendImplementationClass() {
+		Map<String, Object> body = health();
+
+		assertThat(body).doesNotContainKey("memoryBackend");
+		assertThat(body).containsKeys("available", "code", "providers", "redis");
+	}
+
 	// ── 装配（照 AiControllerHealthSseDeliveryTest 的最小面） ──────────────────
 
 	private Map<String, Object> health() {
@@ -84,7 +92,7 @@ class AiControllerHealthParamsTest {
 		JobWatchdog jobWatchdog = mock(JobWatchdog.class);
 		when(jobWatchdog.metrics()).thenReturn(Map.of("tracked", 0));
 		AiController built = new AiController(availability, provider(), provider(), provider(),
-				mock(ChatMemory.class), mock(ChatMemoryRepository.class), mock(SessionGate.class), gate,
+				mock(ChatMemory.class), mock(SessionGate.class), gate,
 				mock(RunStore.class), mock(RunRegistry.class), mock(CancellationRegistry.class),
 				mock(RedisAvailability.class), mock(ThreadPoolTaskExecutor.class),
 				new AiProperties(), mock(Environment.class), jobWatchdog);

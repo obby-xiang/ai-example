@@ -227,7 +227,7 @@ class ConfirmCrossTenantSameRunIdTest {
 
 	private AiController controller() {
 		AiController built = new AiController(mock(AiAvailability.class), provider(null), provider(null), provider(null),
-				mock(ChatMemory.class), mock(ChatMemoryRepository.class), mock(SessionGate.class), this.gate, this.store,
+				mock(ChatMemory.class), mock(SessionGate.class), this.gate, this.store,
 				this.registry, this.cancellations, mock(RedisAvailability.class), mock(ThreadPoolTaskExecutor.class),
 				this.properties, mock(Environment.class), mock(JobWatchdog.class));
 		ReflectionTestUtils.setField(built, "inputSanitizer", new InputSanitizer());

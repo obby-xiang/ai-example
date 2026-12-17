@@ -66,7 +66,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.memory.ChatMemory;
-import org.springframework.ai.chat.memory.ChatMemoryRepository;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.beans.factory.ObjectProvider;
@@ -173,8 +172,6 @@ public class AiController {
     private final ObjectProvider<StartupResumeRunner> startupResumeRunner;
 
     private final ChatMemory chatMemory;
-
-    private final ChatMemoryRepository chatMemoryRepository;
 
     private final SessionGate sessionGate;
 
@@ -322,7 +319,7 @@ public class AiController {
     @Autowired
     public AiController(AiAvailability availability, ObjectProvider<ResilientChatService> chatService,
                         ObjectProvider<ResumeService> resumeService, ObjectProvider<StartupResumeRunner> startupResumeRunner,
-                        ChatMemory chatMemory, ChatMemoryRepository chatMemoryRepository, SessionGate sessionGate,
+                        ChatMemory chatMemory, SessionGate sessionGate,
                         ConfirmGate confirmGate, RunStore runStore, RunRegistry runRegistry, CancellationRegistry cancellations,
                         RedisAvailability redisAvailability,
                         @Qualifier("aiRunExecutor") ThreadPoolTaskExecutor aiRunExecutor,
@@ -332,7 +329,6 @@ public class AiController {
         this.resumeService = resumeService;
         this.startupResumeRunner = startupResumeRunner;
         this.chatMemory = chatMemory;
-        this.chatMemoryRepository = chatMemoryRepository;
         this.sessionGate = sessionGate;
         this.confirmGate = confirmGate;
         this.runStore = runStore;
@@ -1220,11 +1216,8 @@ public class AiController {
         body.put("approved", approved);
         body.put("reason", submission.pending().getReason());
         body.put("executed", submission.pending().isExecuted());
-        body.put("wokeInProcessGate", submission.woke());
         body.put("resumeTriggered", submission.resumeTrigger().triggered());
         body.put("resumeOutcome", submission.resumeTrigger().outcome());
-        body.put("storedBy", this.runStore.instanceId());
-        body.put("note", "决策已写入 Redis；是否已执行见 executed / GET /api/ai/runs/{runId} 的台账");
         return ResponseEntity.ok(body);
     }
 
@@ -1371,10 +1364,8 @@ public class AiController {
         body.put("status", submission.pending().getStatus());
         body.put("cancelled", cancelled);
         body.put("executed", false);
-        body.put("wokeInProcessGate", submission.woke());
         body.put("resumeTriggered", submission.resumeTrigger().triggered());
         body.put("resumeOutcome", submission.resumeTrigger().outcome());
-        body.put("storedBy", this.runStore.instanceId());
         body.put("truncated", payload.truncated());
         if (payload.truncated()) {
             body.put(TruncationContract.STRATEGY_FIELD, TruncationContract.STRATEGY_HEAD);
@@ -1435,7 +1426,7 @@ public class AiController {
         }
         if (this.frameStore.lastSeqIfKnown(runId).isEmpty()) {
             Map<String, Object> body = new LinkedHashMap<>(errorBody(ErrorCodes.AI_REDIS_UNAVAILABLE,
-                    "AI 运行时依赖的 Redis 暂不可用，请稍后重试。"));
+                    "AI 服务暂不可用，请稍后重试。"));
             body.put("degraded", true);
             return json(HttpStatus.SERVICE_UNAVAILABLE, body);
         }
@@ -1602,7 +1593,7 @@ public class AiController {
         OptionalLong last = frames.lastSeqIfKnown(runId);
         if (last.isEmpty()) {
             Map<String, Object> body = new LinkedHashMap<>(errorBody(ErrorCodes.AI_REDIS_UNAVAILABLE,
-                    "AI 运行时依赖的 Redis 暂不可用，请稍后重试。"));
+                    "AI 服务暂不可用，请稍后重试。"));
             body.put("degraded", true);
             return json(HttpStatus.SERVICE_UNAVAILABLE, body);
         }
@@ -1708,7 +1699,7 @@ public class AiController {
         OptionalLong last = frames.lastSeqIfKnown(runId);
         if (last.isEmpty()) {
             Map<String, Object> body = new LinkedHashMap<>(errorBody(ErrorCodes.AI_REDIS_UNAVAILABLE,
-                    "AI 运行时依赖的 Redis 暂不可用，请稍后重试。"));
+                    "AI 服务暂不可用，请稍后重试。"));
             body.put("degraded", true);
             return json(HttpStatus.SERVICE_UNAVAILABLE, body);
         }
@@ -1995,7 +1986,6 @@ public class AiController {
         body.put("runId", outcome.runId());
         if (outcome.runId() == null) {
             body.put("pendingRun", true);
-            body.put("note", "取消墓碑已写入；若该请求随后到达，会在压缩/建快照/模型调用前直接按取消收尾");
             renewSessionActivity(request.sessionId(), null);
             return ResponseEntity.ok(body);
         }
@@ -2067,32 +2057,22 @@ public class AiController {
         body.put("cancelled", true);
         body.put("alreadyCancelled", isTrueObject(before.get("redisFlag"))
                 || isTrueObject(before.get("localFlag")));
-        body.put("redisFlagWritten", result.redisWritten());
-        body.put("wokeInProcess", result.wokeInProcess());
-        body.put("cancelKey", this.cancellations.keyFor(runId));
-        body.put("degraded", this.cancellations.isDegraded());
+        body.put("degraded", this.cancellations.isDegraded() || !result.redisWritten());
         body.put("runExists", snapshot != null);
         body.put("statusBeforeCancel", snapshot == null ? null : snapshot.getStatus());
-        body.put("storedBy", this.runStore.instanceId());
         // park 的挂起轮没有等待线程：取消必须触发续跑收敛，而不是只留一个取消标志。
         if (this.properties.getPark().isEnabled() && snapshot != null
                 && RunSnapshot.SUSPENDED.equals(snapshot.getStatus())) {
             ConfirmGate.ResumeTrigger parked = this.confirmGate.triggerResumeForParked(runId);
-            body.put("parkedResume", parked == null ? null : parked.outcome());
-            body.put("note", "取消以 Redis 标志为准；挂起中的轮已触发一次收敛派发（parkedResume）");
-        } else {
-            boolean handedOff = false;
-            if (snapshot != null && !RunSnapshot.isTerminal(snapshot.getStatus())) {
-                // F3：运行中（或 park 关闭的挂起态）没有进程内触发点时，取消收尾必须交棒 ——
-                // 否则驱动进程一死，旗标就只是一个没人消费的事实（快照永远 RUNNING，销毁永久重试）。
-                // 交棒只做取消收尾（重取租约 + 校验取消事实 + 归档终帧幂等），绝不驱动模型。
-                handedOff = this.cancelFinalizer != null
-                        && this.cancelFinalizer.handOff(runId, CancelledRunFinalizer.CAUSE_REQUEST);
-                body.put("cancelFinalize", handedOff ? "HANDED_OFF" : "IN_PROCESS_OR_UNAVAILABLE");
+            body.put("resumeTriggered", parked != null && parked.triggered());
+            body.put("resumeOutcome", parked == null ? null : parked.outcome());
+        } else if (snapshot != null && !RunSnapshot.isTerminal(snapshot.getStatus())) {
+            // F3：运行中（或 park 关闭的挂起态）没有进程内触发点时，取消收尾必须交棒 ——
+            // 否则驱动进程一死，旗标就只是一个没人消费的事实（快照永远 RUNNING，销毁永久重试）。
+            // 交棒只做取消收尾（重取租约 + 校验取消事实 + 归档终帧幂等），绝不驱动模型。
+            if (this.cancelFinalizer != null) {
+                this.cancelFinalizer.handOff(runId, CancelledRunFinalizer.CAUSE_REQUEST);
             }
-            body.put("note", handedOff
-                    ? "取消以 Redis 标志为准；本实例已交棒一次取消收尾（重取租约后落 CANCELLED 终态/终帧）"
-                    : "取消以 Redis 标志为准；运行中的轮次会在事件边界以 done{cancelled:true} 收尾");
         }
         return body;
     }
@@ -2107,7 +2087,12 @@ public class AiController {
             // 不区分"不存在"与"不是我的"：回显任何一种事实都属于跨身份状态探测。
             return json(HttpStatus.NOT_FOUND, Map.of("code", ErrorCodes.UNKNOWN_RUN, "runId", runId));
         }
-        return ResponseEntity.ok(ApiResponse.ok(this.cancellations.status(runId)));
+        Map<String, Object> status = this.cancellations.status(runId);
+        Map<String, Object> projected = new LinkedHashMap<>();
+        projected.put("runId", status.get("runId"));
+        projected.put("cancelState", status.get("cancelState"));
+        projected.put("degraded", status.get("degraded"));
+        return ResponseEntity.ok(ApiResponse.ok(projected));
     }
 
     /**
@@ -2450,7 +2435,7 @@ public class AiController {
         Long maxSeq = archiveMaxSeq(runId);
         if (maxSeq == null) {
             Map<String, Object> error = new LinkedHashMap<>(errorBody(ErrorCodes.AI_REDIS_UNAVAILABLE,
-                    "AI 运行时依赖的 Redis 暂不可用，请稍后重试。"));
+                    "AI 服务暂不可用，请稍后重试。"));
             error.put("degraded", true);
             return json(HttpStatus.SERVICE_UNAVAILABLE, error);
         }
@@ -3206,7 +3191,6 @@ public class AiController {
     }
 
     private void addHealthRuntime(Map<String, Object> body) {
-        body.put("memoryBackend", this.chatMemoryRepository.getClass().getSimpleName());
         body.put("sessionTtl", String.valueOf(this.properties.getSessionTtl()));
         body.put("frontendToolTimeoutSeconds", this.confirmGate.frontendToolTimeoutSeconds());
         body.put("suspendPoolSize", this.properties.getSuspend().getPoolSize());
@@ -3343,7 +3327,7 @@ public class AiController {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("code", ErrorCodes.SUSPEND_POOL_SATURATED);
         body.put("message", localize(ErrorCodes.SUSPEND_POOL_SATURATED,
-                "挂起专用线程池已饱和（池容量 = app.ai.suspend.pool-size），请稍后重试"));
+                "正在等待处理的对话较多，请稍后重试。"));
         body.put("runId", runId);
         body.put("poolSize", this.properties.getSuspend().getPoolSize());
         return body;
@@ -3412,8 +3396,6 @@ public class AiController {
         body.put("accepted", false);
         body.put("duplicate", false);
         body.put("instanceId", this.runStore.instanceId());
-        body.put("note", "确认门决策走 /api/ai/confirm（kind=CONFIRM），前端工具回灌走 "
-                + "/api/ai/frontend-tool-result（kind=FRONTEND）；本次请求未改动任何条目");
         return body;
     }
 
@@ -3470,7 +3452,6 @@ public class AiController {
         body.put("duplicate", false);
         body.put("retryable", true);
         body.put("instanceId", this.runStore.instanceId());
-        body.put("note", "结果未落库、挂起未消费（状态仍是 PENDING）：把结果改小后重试；用户放弃请带 cancelled=true");
         return body;
     }
 
@@ -3500,7 +3481,6 @@ public class AiController {
         body.put("duplicate", false);
         body.put("accepted", false);
         body.put("instanceId", this.runStore.instanceId());
-        body.put("note", "回灌被拒：挂起仍在等待（状态未变），修正后可重试；用户放弃请带 cancelled=true");
         return body;
     }
 

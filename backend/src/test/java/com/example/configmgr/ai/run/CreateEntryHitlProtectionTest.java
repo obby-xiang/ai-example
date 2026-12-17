@@ -1008,7 +1008,7 @@ class CreateEntryHitlProtectionTest {
                 org.mockito.ArgumentMatchers.eq("approved"), any(ExportJobInput.class)))
                 .thenReturn(new ConfirmGate.Submission(ConfirmGate.Outcome.ACCEPTED, pending, false, null,
                         ConfirmGate.ResumeTrigger.notApplicable()));
-        AiController controller = new AiController(mock(AiAvailability.class), null, null, null, null, null, null,
+        AiController controller = new AiController(mock(AiAvailability.class), null, null, null, null, null,
                 controllerGate, controllerStore, this.registry, this.cancellations, null, null,
                 this.properties, null, null);
         ReflectionTestUtils.setField(controller, "inputSanitizer", new InputSanitizer());

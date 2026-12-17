@@ -73,7 +73,7 @@ class AiControllerSessionExpiryTest {
 		when(this.redisAvailability.isAvailable()).thenReturn(true);
 		when(this.runRegistry.of(anyString())).thenReturn(mock(SseChatEmitter.class));
 		this.controller = new AiController(this.availability, chatProvider, resumeProvider, startupProvider,
-				mock(ChatMemory.class), mock(ChatMemoryRepository.class), this.sessionGate, mock(ConfirmGate.class),
+				mock(ChatMemory.class), this.sessionGate, mock(ConfirmGate.class),
 				this.runStore, this.runRegistry, mock(CancellationRegistry.class), this.redisAvailability,
 				this.executor, new AiProperties(), mock(Environment.class),
 				mock(com.example.configmgr.job.service.JobWatchdog.class));

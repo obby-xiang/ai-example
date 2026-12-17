@@ -109,7 +109,7 @@ public class AiSessionPurgeController {
 
     private Map<String, Object> redisUnavailable() {
         Map<String, Object> body = errorBody(RedisAvailability.code(),
-                StringUtils.defaultString(this.redisAvailability.reason(), "Redis 不可用"));
+                StringUtils.defaultString(this.redisAvailability.reason(), "AI 服务暂不可用，请稍后重试。"));
         body.put("redis", this.redisAvailability.describeForResponse());
         return body;
     }

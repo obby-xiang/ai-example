@@ -20,6 +20,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import java.util.List;
 import java.util.Map;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -82,7 +83,7 @@ class AiSessionPurgeControllerTest {
 		when(this.redisAvailability.reason()).thenReturn(null);
 		this.mockMvc.perform(delete("/api/ai/session/1001"))
 				.andExpect(status().isServiceUnavailable())
-				.andExpect(jsonPath("$.message").value("Redis 不可用"));
+				.andExpect(jsonPath("$.message").value("AI 服务暂不可用，请稍后重试。"));
 
 		when(this.redisAvailability.reason()).thenReturn("");
 		this.mockMvc.perform(delete("/api/ai/session/1001"))
@@ -117,7 +118,41 @@ class AiSessionPurgeControllerTest {
 			.andExpect(jsonPath("$.complete").value(false))
 			.andExpect(jsonPath("$.deferred[0].runId").value("r-2"))
 			.andExpect(jsonPath("$.deferred[0].status").value("RUNNING"))
+			.andExpect(jsonPath("$.deferred[0].reason").value("RUN_ACTIVE"))
+			.andExpect(jsonPath("$.errors").isEmpty())
+			.andExpect(jsonPath("$.warnings").isEmpty());
+	}
+
+	@Test
+	void partialFailureProjectsSafeDiagnosticsWithoutRelaxingComplete() throws Exception {
+		when(this.redisAvailability.isAvailable()).thenReturn(true);
+		PurgeResult partial = new PurgeResult("1001", "purge-1", false, true, null,
+				new MemoryView(true, 2, false),
+				new TranscriptView(true, 7L, false),
+				List.of(new RunView("r-1", "DONE", false, false, false)),
+				List.of(new DeferredView("r-2", "RUNNING", "RUN_ACTIVE")),
+				new ContextView(true, true, true, 0),
+				new SessionView(false, false),
+				new ClientCleanup("ai-mirror:1001", "cm.ai.form.draft.", List.of("call-1")),
+				List.of("run[r-1]: 13 键删除失败（可重试）：操作失败 ai:xevents:{1:101:run:r-1}"),
+				List.of("run[r-2]: 取消标志未能写入 Redis（仅进程内生效） snapshotIdentity=1:101"));
+		when(this.service.purge(eq("1001"), anyString())).thenReturn(partial);
+
+		purgeWithIdentity(delete("/api/ai/session/1001"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.complete").value(false))
+			.andExpect(jsonPath("$.errors[0]").value("部分会话数据未能删除，请稍后重试。"))
+			.andExpect(jsonPath("$.warnings[0]").value("部分会话数据暂未完全清理，请稍后重试。"))
+			.andExpect(jsonPath("$.errors.length()").value(1))
+			.andExpect(jsonPath("$.warnings.length()").value(1))
+			.andExpect(jsonPath("$.deferred[0].runId").value("r-2"))
 			.andExpect(jsonPath("$.deferred[0].reason").value("RUN_ACTIVE"));
+
+		assertThat(partial.errors()).hasSize(1);
+		assertThat(partial.errors().getFirst()).contains("13 键", "ai:xevents:{1:101:run:r-1}");
+		assertThat(partial.warnings()).hasSize(1);
+		assertThat(partial.warnings().getFirst()).contains("Redis", "snapshotIdentity=1:101");
+		assertThat(partial.complete()).isFalse();
 	}
 
 	/**

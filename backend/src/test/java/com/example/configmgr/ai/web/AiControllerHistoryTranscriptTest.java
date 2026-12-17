@@ -87,7 +87,7 @@ class AiControllerHistoryTranscriptTest {
 
 	private MockMvc mockMvc() {
 		AiController controller = new AiController(this.availability, provider(), provider(), provider(),
-				this.chatMemory, this.chatMemoryRepository, this.sessionGate, mock(ConfirmGate.class), this.runStore,
+				this.chatMemory, this.sessionGate, mock(ConfirmGate.class), this.runStore,
 				mock(RunRegistry.class), mock(CancellationRegistry.class), this.redisAvailability,
 				mock(ThreadPoolTaskExecutor.class), new AiProperties(), mock(Environment.class),
 				mock(com.example.configmgr.job.service.JobWatchdog.class));

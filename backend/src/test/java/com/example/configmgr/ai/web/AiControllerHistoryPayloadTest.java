@@ -840,7 +840,7 @@ class AiControllerHistoryPayloadTest {
 
 	private AiController controller(AiAvailability availability) {
 		AiController built = new AiController(availability, provider(), provider(), provider(), this.chatMemory,
-				this.chatMemoryRepository, this.sessionGate, mock(ConfirmGate.class), this.runStore,
+				this.sessionGate, mock(ConfirmGate.class), this.runStore,
 				mock(RunRegistry.class), mock(CancellationRegistry.class), this.redisAvailability,
 				mock(ThreadPoolTaskExecutor.class), displayProperties(), mock(Environment.class),
 				mock(com.example.configmgr.job.service.JobWatchdog.class));

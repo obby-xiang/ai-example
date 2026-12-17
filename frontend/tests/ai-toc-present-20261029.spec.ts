@@ -114,7 +114,6 @@ beforeEach(() => {
     code: 'OK',
     model: 'm',
     baseUrl: 'b',
-    memoryBackend: 'redis',
     sessionTtl: '24h',
     frontendToolTimeoutSeconds: 120,
     suspendPoolSize: 4,

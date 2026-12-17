@@ -228,7 +228,7 @@ class ResumeCrossTenantSameRunIdTest {
 
 	private AiController controller() {
 		AiController built = new AiController(this.availability, provider(null), provider(this.resumeService),
-				provider(null), mock(ChatMemory.class), mock(ChatMemoryRepository.class), mock(SessionGate.class),
+				provider(null), mock(ChatMemory.class), mock(SessionGate.class),
 				this.gate, this.store, this.registry, this.cancellations, this.redisAvailability,
 				mock(ThreadPoolTaskExecutor.class), this.properties, mock(Environment.class),
 				mock(JobWatchdog.class));

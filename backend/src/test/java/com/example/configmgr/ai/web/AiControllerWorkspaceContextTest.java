@@ -93,7 +93,14 @@ class AiControllerWorkspaceContextTest {
 		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
 			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, context(), null))))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.accepted").value(true));
+			.andExpect(jsonPath("$.accepted").value(true))
+			.andExpect(jsonPath("$.runId").value(RUN))
+			.andExpect(jsonPath("$.toolCallId").value(CALL))
+			.andExpect(jsonPath("$.resumeTriggered").value(false))
+			.andExpect(jsonPath("$.resumeOutcome").value("NOT_APPLICABLE"))
+			.andExpect(jsonPath("$.wokeInProcessGate").doesNotExist())
+			.andExpect(jsonPath("$.storedBy").doesNotExist())
+			.andExpect(jsonPath("$.note").doesNotExist());
 
 		AiContext stored = AiContext.fromMap(snapshot.getContext());
 		assertThat(stored.getStep()).as("挂起期手动推进到 EXPORT").isEqualTo("EXPORT");
@@ -878,7 +885,7 @@ class AiControllerWorkspaceContextTest {
 
 	private AiController controller() {
 		AiController built = new AiController(mock(AiAvailability.class), provider(), provider(), provider(),
-				mock(ChatMemory.class), mock(ChatMemoryRepository.class), mock(SessionGate.class), this.gate,
+				mock(ChatMemory.class), mock(SessionGate.class), this.gate,
 				this.runStore, mock(RunRegistry.class), mock(CancellationRegistry.class),
 				mock(RedisAvailability.class), mock(ThreadPoolTaskExecutor.class),
 				new AiProperties(), mock(Environment.class),

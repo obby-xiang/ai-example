@@ -2476,9 +2476,8 @@ public class ResumeService {
                 target.setMessageJson(this.codec.serializeAll(failureHistory));
             }
             target.setStatus(RunSnapshot.FAILED);
-            target.setError((providerGone ? "PROVIDER_GONE：该轮使用的模型端点此刻不可用，无法按原模型续跑"
-                    : com.example.configmgr.common.ErrorCodes.AI_RESUME_FAILED + "：续跑执行失败")
-                    + "（" + ex.getClass().getSimpleName() + "）");
+            target.setError(providerGone ? "PROVIDER_GONE：该轮使用的模型端点此刻不可用，无法按原模型续跑"
+                    : com.example.configmgr.common.ErrorCodes.AI_RESUME_FAILED + "：续跑执行失败");
             target.setInFlightToolCalls(new ArrayList<>());
             if (!this.store.saveTerminalUnlessCancelled(target)) {
                 log.info("resume failure terminal state refused by cancel-priority guard "

@@ -120,7 +120,7 @@ class AiControllerSseLifetimeTest {
 		AiController controller = new AiController(availability, providerOf(mock(ResilientChatService.class)),
 				providerOf((com.example.configmgr.ai.run.ResumeService) null),
 				providerOf((com.example.configmgr.ai.run.StartupResumeRunner) null), mock(ChatMemory.class),
-				mock(ChatMemoryRepository.class), sessionGate, mock(ConfirmGate.class), this.runStore, this.runRegistry,
+				sessionGate, mock(ConfirmGate.class), this.runStore, this.runRegistry,
 				mock(CancellationRegistry.class), redisAvailability, mock(ThreadPoolTaskExecutor.class),
 				props, mock(Environment.class),
 				mock(com.example.configmgr.job.service.JobWatchdog.class));

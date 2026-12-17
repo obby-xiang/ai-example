@@ -54,7 +54,7 @@ class AiControllerConfirmStateUnavailableTest {
 				mock(CancellationRegistry.class), mock(ToolActivityBeacon.class), List.of());
 		AiController controller = new AiController(mock(AiAvailability.class), provider(), provider(), provider(),
 				mock(org.springframework.ai.chat.memory.ChatMemory.class),
-				mock(org.springframework.ai.chat.memory.ChatMemoryRepository.class), mock(SessionGate.class), gate,
+				mock(SessionGate.class), gate,
 				store, registry, mock(CancellationRegistry.class), mock(RedisAvailability.class),
 				mock(ThreadPoolTaskExecutor.class), new AiProperties(), mock(Environment.class),
 				mock(com.example.configmgr.job.service.JobWatchdog.class));

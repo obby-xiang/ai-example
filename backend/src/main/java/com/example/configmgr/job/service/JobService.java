@@ -364,7 +364,7 @@ public class JobService {
             issue.setJobId(jobId);
             issue.setDefCode("-");
             issue.setSeverity(ValidationIssue.Severity.ERROR);
-            issue.setMessage("作业异步启动失败（如线程池拒绝），作业未执行，处理结果以作业当前状态为准");
+            issue.setMessage("作业异步启动失败，作业未执行，处理结果以作业当前状态为准");
             // afterCommit 里不能复用已完成的旧事务；issue 必须显式 REQUIRES_NEW 才真正落库。
             TransactionTemplate issueTx = new TransactionTemplate(transactionManager);
             issueTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);

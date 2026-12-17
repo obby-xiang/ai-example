@@ -292,11 +292,16 @@ class EmptyReplyTerminalTest {
 		assertThat(FrameContract.oneOfType(frames, "error"))
 			.containsEntry("code", ResilientChatService.EMPTY_REPLY_CODE)
 			.containsEntry("truncated", true)
-			.containsEntry("terminalSignal", "finishReason=length");
+			.containsEntry("terminalSignal", "finishReason=length")
+			.containsEntry("message", "本轮未返回内容，请重试。");
 		verify(this.chatModel, org.mockito.Mockito.times(2)).stream(any(Prompt.class));
 		RunSnapshot snapshot = this.store.get(RUN_ID);
 		assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.FAILED);
-		assertThat(snapshot.getError()).contains(ResilientChatService.EMPTY_REPLY_CODE);
+		assertThat(snapshot.getError()).isEqualTo("EMPTY_REPLY：本轮未返回内容，请重试。")
+			.doesNotContain("finishReason", "上游");
+		assertThat(snapshot.getMessageJson().toString())
+			.contains("本轮未返回内容，请重试。")
+			.doesNotContain("finishReason", "上游明确");
 		assertThat(snapshot.getFinalText()).isEmpty();
 	}
 

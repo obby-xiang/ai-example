@@ -102,7 +102,7 @@ class StartupResumeEndpointIdentityTest {
 		this.runner = new StartupResumeRunner(this.resumeService, this.store, this.properties, this.availability);
 		AiController controller = new AiController(this.availability, providerOf((ResilientChatService) null),
 				providerOf(this.resumeService),
-				providerOf(this.runner), mock(ChatMemory.class), mock(ChatMemoryRepository.class),
+				providerOf(this.runner), mock(ChatMemory.class),
 				mock(SessionGate.class), mock(ConfirmGate.class), this.store, mock(RunRegistry.class),
 				mock(CancellationRegistry.class), mock(RedisAvailability.class), mock(ThreadPoolTaskExecutor.class),
 				this.properties, mock(Environment.class), mock(JobWatchdog.class));

@@ -72,7 +72,7 @@ class AiControllerCompactionOrderTest {
 
     private static AiController controller() {
         return new AiController(mock(AiAvailability.class), provider(), provider(), provider(),
-                mock(ChatMemory.class), mock(ChatMemoryRepository.class), mock(SessionGate.class),
+                mock(ChatMemory.class), mock(SessionGate.class),
                 mock(ConfirmGate.class), mock(RunStore.class), mock(RunRegistry.class),
                 mock(CancellationRegistry.class), mock(RedisAvailability.class),
                 mock(ThreadPoolTaskExecutor.class), new AiProperties(), mock(Environment.class),

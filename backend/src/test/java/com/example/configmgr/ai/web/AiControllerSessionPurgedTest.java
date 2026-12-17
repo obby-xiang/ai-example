@@ -140,7 +140,7 @@ class AiControllerSessionPurgedTest {
 		SessionGate gate = this.sessionGate;
 		AiController controller = new AiController(this.availability, providerOf(this.service),
 				providerOf((ResumeService) null), providerOf((StartupResumeRunner) null), mock(ChatMemory.class),
-				mock(ChatMemoryRepository.class), gate, mock(ConfirmGate.class), this.runStore,
+				gate, mock(ConfirmGate.class), this.runStore,
 				this.runRegistry, mock(CancellationRegistry.class), this.redisAvailability,
 				mock(ThreadPoolTaskExecutor.class), this.properties, mock(Environment.class),
 				mock(com.example.configmgr.job.service.JobWatchdog.class));

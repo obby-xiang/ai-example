@@ -173,7 +173,7 @@ class AiControllerActivityRenewalTest {
         ObjectProvider<ResumeService> resumes = mock(ObjectProvider.class);
         when(resumes.getIfAvailable()).thenReturn(this.resumeService);
         AiController built = new AiController(this.availability, provider(), resumes, provider(),
-                mock(ChatMemory.class), mock(ChatMemoryRepository.class), mock(SessionGate.class),
+                mock(ChatMemory.class), mock(SessionGate.class),
                 mock(ConfirmGate.class), this.runStore, mock(RunRegistry.class), this.cancellations,
                 this.redisAvailability, mock(ThreadPoolTaskExecutor.class), new AiProperties(),
                 mock(Environment.class), mock(com.example.configmgr.job.service.JobWatchdog.class));

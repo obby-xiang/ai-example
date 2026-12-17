@@ -77,7 +77,8 @@ class AiControllerFrontendResultTest {
 			.andExpect(jsonPath("$.status").value(PendingToolCall.PENDING))
 			.andExpect(jsonPath("$.name").value("generative_form"))
 			.andExpect(jsonPath("$.reasons[0]").value(containsString("keyword")))
-			.andExpect(jsonPath("$.note").value(containsString("cancelled=true")));
+			.andExpect(jsonPath("$.retryable").exists())
+			.andExpect(jsonPath("$.note").doesNotExist());
 	}
 
 	@Test
@@ -94,7 +95,10 @@ class AiControllerFrontendResultTest {
 			.andExpect(jsonPath("$.accepted").value(true))
 			.andExpect(jsonPath("$.cancelled").value(true))
 			.andExpect(jsonPath("$.status").value(PendingToolCall.FRONTEND_CANCELLED))
-			.andExpect(jsonPath("$.wokeInProcessGate").value(true));
+			.andExpect(jsonPath("$.resumeOutcome").value("NOT_APPLICABLE"))
+			.andExpect(jsonPath("$.wokeInProcessGate").doesNotExist())
+			.andExpect(jsonPath("$.storedBy").doesNotExist())
+			.andExpect(jsonPath("$.note").doesNotExist());
 	}
 
 	@Test
@@ -234,7 +238,7 @@ class AiControllerFrontendResultTest {
 	/** 只装配被测端点用得到的依赖（其余为桩：本用例不发模型请求、不读 Redis）。 */
 	private AiController controller() {
 		return new AiController(mock(AiAvailability.class), provider(), provider(), provider(), mock(ChatMemory.class),
-				mock(ChatMemoryRepository.class), mock(SessionGate.class), this.gate, this.runStore,
+				mock(SessionGate.class), this.gate, this.runStore,
 				mock(RunRegistry.class), mock(CancellationRegistry.class), mock(RedisAvailability.class),
 				mock(ThreadPoolTaskExecutor.class), new AiProperties(), mock(Environment.class),
 				mock(com.example.configmgr.job.service.JobWatchdog.class));

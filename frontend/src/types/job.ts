@@ -67,9 +67,6 @@ export interface ValidationIssue {
 /** 取消作业的响应（DELETE /api/jobs/{jobId} 的 data）。 */
 export interface JobCancelResult {
   jobId: number | string
-  cancelKey: string
-  redisWritten: boolean
-  wokeInProcess: boolean
 }
 
 /** 作业是否处于终态（终态作业取消 → 409 JOB_ALREADY_FINAL）。 */

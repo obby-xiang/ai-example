@@ -105,7 +105,7 @@ class FrontendToolResultCodeTest {
 
 	private AiController controller() {
 		return new AiController(mock(AiAvailability.class), provider(), provider(), provider(), mock(ChatMemory.class),
-				mock(ChatMemoryRepository.class), mock(SessionGate.class), this.gate, this.runStore,
+				mock(SessionGate.class), this.gate, this.runStore,
 				mock(RunRegistry.class), mock(CancellationRegistry.class), mock(RedisAvailability.class),
 				mock(ThreadPoolTaskExecutor.class), new AiProperties(), mock(Environment.class),
 				mock(com.example.configmgr.job.service.JobWatchdog.class));

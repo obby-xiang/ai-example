@@ -130,10 +130,6 @@ export interface ConfirmResult {
   approved?: boolean
   reason?: string | null
   executed?: boolean
-  wokeInProcessGate?: boolean
-  /** 写入者实例标识 */
-  storedBy?: string
-  note?: string
 }
 
 /** 前端工具结果回灌请求体（POST /api/ai/frontend-tool-result）。 */
@@ -169,8 +165,6 @@ export interface FrontendToolResultAck {
   toolCallId: string
   status: PendingStatus | string
   executed: boolean
-  wokeInProcessGate?: boolean
-  storedBy?: string
 }
 
 /** AI 可用性（GET /api/ai/health；不可用时 HTTP 503 + 同样的体）。 */
@@ -180,7 +174,6 @@ export interface AiHealth {
   code: string
   model: string
   baseUrl: string
-  memoryBackend: string
   sessionTtl: string
   /** 前端工具挂起上限（秒；`app.ai.hitl.frontend-tool-timeout` 的折算值） */
   frontendToolTimeoutSeconds: number
@@ -252,14 +245,11 @@ export interface AiCancelResult {
   runId: string
   cancelled: boolean
   alreadyCancelled: boolean
-  redisFlagWritten: boolean
-  wokeInProcess: boolean
-  cancelKey: string
   degraded: boolean
   runExists: boolean
   statusBeforeCancel?: string | null
-  storedBy?: string
-  note?: string
+  resumeTriggered?: boolean
+  resumeOutcome?: string
 }
 
 /** 会话历史消息（GET /api/ai/history/{sessionId} → data.messages 元素）。 */

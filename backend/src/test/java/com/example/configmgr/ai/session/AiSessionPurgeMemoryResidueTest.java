@@ -218,13 +218,20 @@ class AiSessionPurgeMemoryResidueTest {
 		};
 		this.service = serviceWith(this.memory);
 
-		AiSessionPurgeService.PurgeResult result = this.service.purge(SESSION_A, "test");
+		try (com.example.configmgr.common.TestLogCapture logs =
+				com.example.configmgr.common.TestLogCapture.attachTo(AiSessionPurgeService.class)) {
+			AiSessionPurgeService.PurgeResult result = this.service.purge(SESSION_A, "test");
 
-		// 索引结论（旧 removedFromIndex）不再作为“已删净”的依据：数据键残留必须由 memory.deleted=false 如实暴露。
-		assertThat(this.fake.lists).as("数据键确实还在").containsKey(this.memory.keyFor(SESSION_A));
-		assertThat(result.memory().deleted()).as("I4：不得用索引结论掩盖'数据还在'").isFalse();
-		assertThat(result.complete()).as("有残留 ⇒ complete=false（可重试）").isFalse();
-		assertThat(result.errors()).as("残留必须如实列出").anyMatch(error -> error.startsWith("memory"));
+			// 索引结论（旧 removedFromIndex）不再作为“已删净”的依据：数据键残留必须由 memory.deleted=false 如实暴露。
+			assertThat(this.fake.lists).as("数据键确实还在").containsKey(this.memory.keyFor(SESSION_A));
+			assertThat(result.memory().deleted()).as("I4：不得用索引结论掩盖'数据还在'").isFalse();
+			assertThat(result.complete()).as("有残留 ⇒ complete=false（可重试）").isFalse();
+			assertThat(result.errors()).as("残留必须如实列出").anyMatch(error -> error.startsWith("memory"));
+			assertThat(logs.messages(ch.qos.logback.classic.Level.WARN))
+				.anyMatch(message -> message.contains("memory residue remains after deletion")
+					&& message.contains("sessionId=" + SESSION_A)
+					&& message.contains("residueCount=1"));
+		}
 	}
 
 	private AiSessionPurgeService serviceWith(RedisChatMemoryRepository repository) {

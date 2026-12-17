@@ -18,6 +18,7 @@ import com.example.configmgr.export.filter.TaxUnitOption;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.entity.JobItem;
 import com.example.configmgr.job.entity.ValidationIssue;
+import com.example.configmgr.job.service.JobCancellationRegistry;
 import com.example.configmgr.job.service.JobService;
 import com.example.configmgr.task.entity.TaskItem;
 import com.example.configmgr.task.repo.TaskItemRepository;
@@ -64,6 +65,22 @@ class JobControllerTest {
         IllegalStateException failure = new IllegalStateException("catalog unreadable");
         when(optionService.taxUnits()).thenThrow(failure);
         assertThatThrownBy(controller::taxUnits).isSameAs(failure);
+    }
+
+    @Test
+    void cancelJobResponseExposesOnlyJobId() {
+        JobService jobService = mock(JobService.class);
+        when(jobService.cancel(7L, "api"))
+                .thenReturn(new JobCancellationRegistry.CancelResult(true, true, 7L, "ai:job:cancel:7"));
+        JobController controller = new JobController(jobService, mock(ConfigStagingRowRepository.class),
+                mock(ExportLaunchService.class), mock(ExportFilterSchemaService.class),
+                mock(ExportFilterOptionService.class), mock(TaskItemRepository.class));
+
+        ApiResponse<Map<String, Object>> response = controller.cancelJob(7L);
+
+        assertThat(response.isSuccess()).isTrue();
+        assertThat(response.getData()).containsOnlyKeys("jobId").containsEntry("jobId", 7L);
+        verify(jobService).cancel(7L, "api");
     }
 
     @Test

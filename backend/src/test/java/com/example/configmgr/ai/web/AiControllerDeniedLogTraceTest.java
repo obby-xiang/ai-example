@@ -183,7 +183,7 @@ class AiControllerDeniedLogTraceTest {
 		AiController built = new AiController(this.availability, providerOf(this.service),
 				providerOf((com.example.configmgr.ai.run.ResumeService) null),
 				providerOf((com.example.configmgr.ai.run.StartupResumeRunner) null), mock(ChatMemory.class),
-				mock(ChatMemoryRepository.class), this.sessionGate, mock(ConfirmGate.class), mock(RunStore.class),
+				this.sessionGate, mock(ConfirmGate.class), mock(RunStore.class),
 				this.runRegistry, mock(CancellationRegistry.class), this.redisAvailability, stub.executor,
 				this.properties, mock(Environment.class),
 				mock(com.example.configmgr.job.service.JobWatchdog.class));

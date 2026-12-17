@@ -201,6 +201,90 @@
         "unicode-stream-parsing": { "status": "not-affected", "reason": "逐 hunk 复核 13 个前端生产文件与配置/脚本：未改 UTF-8 编解码、代理对/字素簇截断、分页游标或 SSE 帧边界解析；parts.ts 仅删除 irreversible 字段透传，ai-dom-tools.ts 移除测试独占裁剪/文本采集辅助，保留的流式解析与文本处理逻辑不变。" },
         "verification-review": { "status": "checked", "reason": "逐文件逐 hunk 复核最终暂存 64 个 Task2 文件（FRONTEND-DIFF.patch 64 sections，1845+/7856-，暂存 diff 与 patch 逐字节一致、git apply --check --cached EXIT 0）及 2026-12-17 跨日归档；验证按实记录：vue-tsc/build 成功、定向 Vitest 23 tests、11a 4 passed（147 首跑 H10 ?probe=1 致败 3 passed/1 failed，148 排除 probe 后 4 passed）、17b S11 1 passed、17c S09 1 passed、TC17/AIE2E-H-01/manifest 86 自校验通过、静态契约 83/0、cluster3 真实三实例仅 5 子集 5/5、verify-e2e 整棒 83/39 EXIT 1 且 39 项为与 118 相同既有失败无本批新增、stub 16 项与 cluster3 self-check 3 项既有失败；完整 E2E、完整 Vitest、cluster3 全量、lint、真实模型/浏览器人工验收、后端测试均 NOT_RUN 未写成 PASS；frontend 未 IDEA 格式化；独立 DeepSeek agent-1730 与 K3.1 Pro agent-1921 均 APPROVED。" }
       }
+    },
+    {
+      "fingerprint": "sha256:dfe7aedc5bccbd1db0a193931b358503cf3553922b090d64172ef40a7b037eb7",
+      "status": "reviewed",
+      "reason": "用户与模型可见输出整改（PLAN 第1-10项）提交门禁：逐文件逐 hunk 复核最终暂存 114 个文件（BACKEND-DIFF.patch 66 文件 290+/139-，sha256 e5a6875aed9a0d86644a9f999d44277374f6849c232760651f3f08ce0035c18c；FRONTEND-DIFF.patch 48 文件 293+/73-，sha256 bda697f536178a884d99cf6dcf86a1c0b8dc05f3240dd41d605e6c8252c4b3a5）；两个 patch 均先 git apply --check --cached EXIT 0 再分别 git apply --cached 精确暂存，未使用 git add -A/git add backend/frontend；暂存 diff 与批准 patch 逐字节一致（backend/src 与 frontend 分路径 sha256 相同），index 起始为 0 行；既有 11 个 dirty 测试、strict-boolean-protocol 未跟踪文件、backend/build、docs 计划、logs、node_modules 及其他 dirty 均未暂存。covered 为 14 个非测试生产/资源配置文件，100 个后端/前端测试与 E2E 文件按 v4 排除。当前 ledger 仅追加本条 2026-12-18 记录，既有 2026-12-18 Task2 记录保持为父逻辑历史前缀；archiveIndex 与 2026-12-17 归档字节未改。最终输出/文案变化覆盖 specChanges 十项（含 chatMemoryRepository 死依赖与 CollectionUtils.isEmpty 内部清理）。验证证据按实：后端 7 个生产 Java 已 IDEA Reformat（返回 ok），生产编译 374 源文件、Checkstyle 0 violations、882 测试源编译/package 成功；后端 40 类 469 tests/14F/9E，23 个失败 ID 与 BASE 相同（BASE 465 tests/14F/9E，diff 为空），未写成 PASS；前端 typecheck/build 成功，定向 3 文件 26 passed、补充可选字段后轻量 2 文件 20 passed；minor1 RED 在隔离 BASE 快照 32 tests/6F/1E 证明后补断言 RED；真实接口/Redis 证据为返修前同语义代码（返修后 live 未复采）；前端 15-typecheck 日志为空，退出码依赖执行器外部采集；全量后端测试、真实模型、完整 E2E、PMD/Inspect 等仍 NOT_RUN，未写成全量 PASS。独立 DeepSeek 审查 agent-1730 与 K3.1 Pro 终审 agent-1923 均 APPROVED；提交前 HEAD=origin/main=5e82cfdfdcba1bbc275dca7a49299741ccf59720。",
+      "reviewedAt": "2026-12-18T03:35:09+08:00",
+      "reviewer": "agent-370 / DeepSeek/deepseek-flash（提交门禁执行者；独立 DeepSeek 审查 agent-1730 APPROVED，独立 K3.1 Pro 终审 agent-1923 APPROVED）",
+      "specChanges": [
+        {
+          "change": "/api/ai/health 响应删除 memoryBackend 字段（不再输出 RedisChatMemoryRepository 实现类名），保留 available/code/message/providers/redis 等健康与运维字段。",
+          "reason": "PLAN 第1项要求移除无消费者的内部实现类名，避免普通 REST 暴露存储实现细节。",
+          "impact": "健康可用性、Redis 探活、providers、sessionTtl、instanceId 等诊断字段与 HTTP 200 不变；前端 AiHealth 同步删除 memoryBackend 声明。"
+        },
+        {
+          "change": "确认、取消、GET 取消状态、作业取消及工具结果响应删除内部实现字段：confirm 删除 wokeInProcessGate/storedBy/note；frontend-tool-result 删除 wokeInProcessGate/storedBy 并保留截断字段；cancel 删除 redisFlagWritten/wokeInProcess/cancelKey/storedBy/parkedResume/cancelFinalize/note 并输出 resumeTriggered/resumeOutcome；cancel/client-request pendingRun 删除 note；GET cancel 仅投影 runId/cancelState/degraded；DELETE jobs 仅保留 jobId；工具拒绝/超限响应删除 note（sessionPurged 业务 note 保留）。",
+          "reason": "PLAN 第4项要求普通 REST 不暴露 Redis 键名、实例身份、进程内唤醒/交棒与接口说明，同时保留真实业务结果。",
+          "impact": "业务码、HTTP 状态、取消/确认/回灌/作业取消的状态机、幂等、交棒副作用、降级事实（degraded=isDegraded()||!redisWritten）与表单/模型纠错字段不变；前端类型同步删除被删字段并补 resumeTriggered/resumeOutcome 可选声明。"
+        },
+        {
+          "change": "DELETE /api/ai/session/{sessionId} 的 errors/warnings 仅在 PurgeResult.toBody() 投影为固定安全业务句（非空各一条：部分会话数据未能删除，请稍后重试。/部分会话数据暂未完全清理，请稍后重试。；空则空数组）；内部 PurgeResult.errors()/warnings()、pending/重试/记录维护及原分支参数化 WARN 保留，verifyMemoryOnly 抽私有 verifyMemoryUnderGuard。",
+          "reason": "PLAN 第5项要求 HTTP 不暴露 Redis/键名/TYPE+DEL/guard/pending/owner/purgeId/snapshotIdentity 等内部诊断，同时保留内部重试事实与可观测日志。",
+          "impact": "complete/aborted/phase/deferred、HTTP 状态、clientCleanup、identity 与内部诊断/重试行为不变；投影判空使用既有 CollectionUtils.isEmpty，无新增依赖。"
+        },
+        {
+          "change": "续跑失败时 ResumeService 写入 snapshot.error/failureScene.error 不再追加（ExceptionSimpleName），保留 PROVIDER_GONE 与 AI_RESUME_FAILED 中文正文、失败终态和 log.error(..., ex) 异常堆栈。",
+          "reason": "PLAN 第7项要求普通 REST 的 GET /api/ai/runs/{runId} 错误字段不暴露 Java 内部异常类简单名。",
+          "impact": "续跑失败码、取消优先守卫、ProviderGone/失败场景判定与失败终态落库不变；仅 REST 错误正文去掉异常类后缀。"
+        },
+        {
+          "change": "AI_REDIS_UNAVAILABLE 与 SUSPEND_POOL_SATURATED 的中英 messages、AiController 4 处 Redis fallback、pool fallback 与 AiSessionPurgeController Redis null fallback 统一改为去基础设施/线程池的安全提示文案。",
+          "reason": "PLAN 第2/3项要求普通 REST/SSE 文案不暴露 Redis、线程池与 app.ai.suspend.pool-size 等内部实现。",
+          "impact": "业务码、HTTP 503、degraded、redis 诊断对象、poolSize/runId 结构、恢复与重试逻辑及前端既有 poolSaturated 文案不变。"
+        },
+        {
+          "change": "JobService 作业异步启动失败写入的 ValidationIssue.message 删除“（如线程池拒绝）”，保留“作业异步启动失败，作业未执行，处理结果以作业当前状态为准”。",
+          "reason": "PLAN 第6项要求用户可见 issue 文案不暴露线程池实现，同时保留启动失败真实含义。",
+          "impact": "作业 FAILED 状态机、issue 落库、错误码与终态处理不变。"
+        },
+        {
+          "change": "空回复 EMPTY_REPLY 的 SSE error message、run snapshot.error/failureScene.error 与历史可见错误文案复用现有中英安全失败文案（本轮未返回内容，请重试。/ No content was returned this turn. Please try again），技术细节仅保留在日志及 truncated/terminalSignal。",
+          "reason": "PLAN 第8项要求空回复不再向用户暴露 finishReason、0字符、上游静默截断等技术细节，复用现有安全失败文案。",
+          "impact": "FAILED 终态、一次模型步重试、EMPTY_REPLY 错误码、truncated/terminalSignal、tailSummary 日志与英文安全文案保持不变。"
+        },
+        {
+          "change": "前端 frontend-tools.ts 三处 catch 不再拼接 error.message/String(error) 到 result；route2/3 补 userTextCode=FRONTEND_EXECUTOR_FAILED 走既有 i18n 安全通知，不再直接 setRawNotice(execution.result)，异常仍由 logCaughtError 记录。",
+          "reason": "PLAN 第9项要求前端工具异常原文不得回灌模型或直接通知用户，使用现有业务码与安全重试语义。",
+          "impact": "正常成功/结构化结果、outcome/code、重试/幂等/预算超时、页面 handler 路由与日志保留；模型工具回灌文本不再含异常原文。"
+        },
+        {
+          "change": "前端 AiPanel/ContextPill.vue 删除 te 与 contextText 的第二套中文 fallback，直接调用 t('ai.context.pillEmpty/used/pillUsageEst/pillAria')；缺键时改走 vue-i18n 自身行为（渲染 key 原文）。",
+          "reason": "PLAN 第10项要求删除组件内硬编码中文兜底，统一走现有 i18n 键。",
+          "impact": "zh/en 正常文案、数值/环形/未知上限/估算与 context-restore 行为不变；仅 i18n 缺键回退行为变化为 vue-i18n 自身缺键输出。"
+        },
+        {
+          "change": "内部规范清理（无外部行为）：AiController 删除无消费的 ChatMemoryRepository import、chatMemoryRepository 字段、构造参数与赋值，50 个测试文件同步移除构造实参；AiSessionPurgeService.PurgeResult.toBody() 两处集合判空改用既有 CollectionUtils.isEmpty。",
+          "reason": "K3.1 Pro 终审 Important 1/2 要求按项目规范删除无生产消费字段/死参数并使用公共集合判空工具。",
+          "impact": "所有 REST/SSE/history 协议、业务输出、日志与状态机不变；Spring 生产装配由调整后的 15 参构造器完成，仅内部构造签名与测试直接调用同步。"
+        }
+      ],
+      "files": [
+        { "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java", "status": "checked", "reason": "逐 hunk 复核：emptyReplyLocked 改用 messageFor(ErrorCodes.EMPTY_REPLY) 安全文案，移除 finishReason/0字符/上游静默截断技术 detail；ERROR 日志保留 runId/sessionId/attempts/rawChars/lastFrames 并增加 truncated；FAILED 终态、一次重试、truncated/terminalSignal 与 messageJson 安全句不变。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeService.java", "status": "checked", "reason": "逐 hunk 复核：markDriveFailure 的 target.setError 去掉（ExceptionSimpleName）后缀，保留 PROVIDER_GONE 与 AI_RESUME_FAILED 正文、失败终态、取消优先守卫与 log.error(..., ex) 堆栈。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/session/AiSessionPurgeService.java", "status": "checked", "reason": "逐 hunk 复核：toBody() 将内部 errors/warnings 投影为固定安全句（CollectionUtils.isEmpty 判空，空数组/单条语义保持）；原无日志诊断分支补英文参数化 WARN（保留 label/runId/sessionId/数量/结果类别）；verifyMemoryOnly 抽为 verifyMemoryUnderGuard 满足方法行数限制；内部详细诊断、pending、重试与 complete/deferred 语义不变。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/web/AiController.java", "status": "checked", "reason": "逐 hunk 复核：删除 memoryBackend 输出及无消费 ChatMemoryRepository import/字段/构造参数/赋值（15 参构造保持其他依赖顺序）；4 处 Redis fallback 与 pool fallback 改安全句；confirm/frontend-tool-result/cancel/cancel-client-request/cancelStatus 白名单化删除内部字段，保留业务结果、degraded 降级事实、parked resumeTriggered/resumeOutcome 与 handOff 副作用；工具结果 note 删除而 sessionPurged 业务 note 保留。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/web/AiSessionPurgeController.java", "status": "checked", "reason": "逐 hunk 复核：Redis 不可用且 reason 为 null 时 fallback 改为 AI 服务暂不可用，请稍后重试。；保留 StringUtils.defaultString 语义、503 响应结构、redis 诊断对象与 identity 快照。" },
+        { "path": "backend/src/main/java/com/example/configmgr/job/controller/JobController.java", "status": "checked", "reason": "逐 hunk 复核：cancelJob 响应仅保留 jobId，仍调用 jobService.cancel(jobId, api)；删除未使用 JobCancellationRegistry import；内部取消结果与日志不变。" },
+        { "path": "backend/src/main/java/com/example/configmgr/job/service/JobService.java", "status": "checked", "reason": "逐 hunk 复核：仅将启动失败 ValidationIssue.message 去掉“（如线程池拒绝）”，保留作业异步启动失败/未执行/以当前状态为准含义与 FAILED 状态机。" },
+        { "path": "backend/src/main/resources/messages_en.properties", "status": "checked", "reason": "逐 hunk 复核：error.SUSPEND_POOL_SATURATED 与 error.AI_REDIS_UNAVAILABLE 改为去线程池/基础设施英文安全句，其余键与格式不变。" },
+        { "path": "backend/src/main/resources/messages_zh.properties", "status": "checked", "reason": "逐 hunk 复核：error.SUSPEND_POOL_SATURATED 与 error.AI_REDIS_UNAVAILABLE 改为去线程池/基础设施中文安全句，其余键与格式不变。" },
+        { "path": "frontend/src/api/ai.ts", "status": "checked", "reason": "逐 hunk 复核：cancelClientRequest 响应类型仅删除 redisFlagWritten 与 note，保留 cancelled/alreadyCancelled/clientRequestId/sessionId/runId/pendingRun/degraded 字段。" },
+        { "path": "frontend/src/components/AiPanel/ContextPill.vue", "status": "checked", "reason": "逐 hunk 复核：删除 te 与 contextText 中文 fallback 函数，四处 label 直接调用 t('ai.context.*')；正常 zh/en 文案、数值/百分比/环形/未知上限逻辑不变，缺键改走 vue-i18n 自身行为。" },
+        { "path": "frontend/src/types/ai.ts", "status": "checked", "reason": "逐 hunk 复核：删除 AiHealth.memoryBackend、ConfirmResult 与 FrontendToolResultAck 的 wokeInProcessGate/storedBy/note、AiCancelResult 的 redisFlagWritten/wokeInProcess/cancelKey/storedBy/note；新增 resumeTriggered?/resumeOutcome? 可选字段与后端输出一致，保留其余字段。" },
+        { "path": "frontend/src/types/job.ts", "status": "checked", "reason": "逐 hunk 复核：JobCancelResult 仅保留 jobId，删除 cancelKey/redisWritten/wokeInProcess 三个内部字段。" },
+        { "path": "frontend/src/utils/frontend-tools.ts", "status": "checked", "reason": "逐 hunk 复核：三处 catch 仅保留工具业务名称与安全重试文案，不再拼接 error.message/String(error)；route2/3 补 userTextCode=FRONTEND_EXECUTOR_FAILED，异常仍由 logCaughtError 记录；正常成功/结构化结果、outcome/code 与 handler 路由不变。" }
+      ],
+      "domains": {
+        "dependency-reuse": { "status": "checked", "reason": "逐 hunk 复核 14 个 covered 文件：未新增任何 Maven/npm 依赖或授权需求；后端复用既有 CollectionUtils/StringUtils/commons 与现有 messages，前端复用既有 vue-i18n 与 lodash/现有组件能力，无自写替代工具或第二套文案系统。" },
+        "java-api-style": { "status": "checked", "reason": "逐 hunk 复核 7 个后端 Java 与 2 个 properties：删除无消费 ChatMemoryRepository 字段/构造参数，toBody 使用 CollectionUtils.isEmpty，构造器保持依赖顺序；7 个生产 Java 已做 IDEA Reformat；前端 TypeScript/Vue 生产文件采用既有风格且未使用 IDEA 格式化，无新增依赖或类型风格违规。" },
+        "logging-exception-safety": { "status": "checked", "reason": "逐 hunk 复核：purge 原无日志分支补英文参数化 WARN 且 safeLogThrowable 保留异常链，不打印完整响应体/键内容；Resume log.error(..., ex) 与 EmptyReply ERROR 技术诊断保留；前端 logCaughtError 保留异常记录，catch 不再向用户/模型回灌异常原文，无吞异常或密钥输出。" },
+        "toc-interaction": { "status": "checked", "reason": "逐 hunk 复核：ContextPill 删除第二套中文兜底改为直接 i18n，正常 zh/en、数值/环形/未知上限与 context-restore 行为不变；用户可见错误/取消/确认文案去技术话术并保留业务字段与真实降级结果，未新增技术话术、重复确认或无行动提示。" },
+        "protocol-redis-concurrency": { "status": "checked", "reason": "逐 hunk 复核：REST/SSE/history 响应白名单与文案变化均在批准范围，Redis 键形/TTL/取消 registry/purge pending 与重试/幂等/并发语义未改；purge 仅 HTTP 层投影不重算 complete，作业取消仍落 DB 取消与任务联动；无拓扑判断、跨槽或实例数量分支，前后端类型与字段契约一致。" },
+        "unicode-stream-parsing": { "status": "checked", "reason": "逐 hunk 复核 14 个生产/资源配置文件：未修改 UTF-8 编解码、代理对/字素簇截断、分页游标或 SSE 帧边界解析；仅替换固定错误文案与字段白名单/判空调用，工具结果截断协议字段与 terminalSignal 保持，未破坏 JSON/SSE 帧结构。" },
+        "verification-review": { "status": "checked", "reason": "逐文件逐 hunk 复核最终暂存 114 个文件（BACKEND 66 文件 290+/139-、FRONTEND 48 文件 293+/73-，两 patch apply --check --cached EXIT 0，暂存分路径 sha256 与 patch 逐字节一致）：后端 7 个生产 Java IDEA Reformat ok、生产编译 374 源文件与 Checkstyle 0 violations、882 测试源编译/package 成功；后端 40 类 469 tests/14F/9E 与 BASE 465 tests/14F/9E 同 23 失败 ID（未写 PASS）；前端 typecheck/build 成功、定向 3 文件 26 passed、补可选字段后轻量 2 文件 20 passed；minor1 RED 32 tests/6F/1E；真实接口/Redis 证据为返修前同语义代码、返修后 live 未复采；15-typecheck 日志空文件退出码外部采集；全量后端测试、全量前端 Vitest、完整 E2E、真实模型、PMD/Inspect 等 NOT_RUN。独立 DeepSeek 审查与 K3.1 Pro 终审均 APPROVED。" }
+      }
     }
   ]
 }

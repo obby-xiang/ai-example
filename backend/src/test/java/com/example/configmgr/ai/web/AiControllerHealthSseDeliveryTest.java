@@ -134,7 +134,7 @@ class AiControllerHealthSseDeliveryTest {
 			when(store.leaseService()).thenReturn(leases);
 		}
 		return new AiController(this.availability, provider(), provider(), provider(), mock(ChatMemory.class),
-				mock(ChatMemoryRepository.class), mock(SessionGate.class), gate, store,
+				mock(SessionGate.class), gate, store,
 				mock(RunRegistry.class), mock(CancellationRegistry.class), mock(RedisAvailability.class),
 				mock(ThreadPoolTaskExecutor.class), new AiProperties(), mock(Environment.class),
 				jobWatchdog);

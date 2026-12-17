@@ -13,7 +13,6 @@ import com.example.configmgr.export.filter.ExportLaunchService;
 import com.example.configmgr.export.filter.TaxUnitOption;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.entity.ValidationIssue;
-import com.example.configmgr.job.service.JobCancellationRegistry;
 import com.example.configmgr.job.service.JobService;
 import com.example.configmgr.task.entity.TaskItem;
 import com.example.configmgr.task.repo.TaskItemRepository;
@@ -116,12 +115,8 @@ public class JobController {
      */
     @DeleteMapping("/jobs/{jobId}")
     public ApiResponse<Map<String, Object>> cancelJob(@PathVariable Long jobId) {
-        JobCancellationRegistry.CancelResult result = jobService.cancel(jobId, "api");
-        return ApiResponse.ok(Map.of(
-                "jobId", jobId,
-                "cancelKey", result.key(),
-                "redisWritten", result.redisWritten(),
-                "wokeInProcess", result.wokeInProcess()));
+        jobService.cancel(jobId, "api");
+        return ApiResponse.ok(Map.of("jobId", jobId));
     }
 
     @GetMapping("/jobs/{jobId}/issues")

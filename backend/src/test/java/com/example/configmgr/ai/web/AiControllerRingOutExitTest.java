@@ -136,7 +136,7 @@ class AiControllerRingOutExitTest {
 		AiController built = new AiController(availability, providerOf(this.service),
 				providerOf((com.example.configmgr.ai.run.ResumeService) null),
 				providerOf((com.example.configmgr.ai.run.StartupResumeRunner) null), mock(ChatMemory.class),
-				mock(ChatMemoryRepository.class), sessionGate, mock(ConfirmGate.class), this.runStore,
+				sessionGate, mock(ConfirmGate.class), this.runStore,
 				this.runRegistry, this.cancellations, redisAvailability, executor, this.properties,
 				mock(Environment.class), mock(com.example.configmgr.job.service.JobWatchdog.class));
 		ReflectionTestUtils.setField(built, "inputSanitizer", new InputSanitizer());

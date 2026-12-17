@@ -89,7 +89,7 @@ class AiControllerRunSessionGuardTest {
         when(resumeProvider.getIfAvailable()).thenReturn(this.resumeService);
         ObjectProvider<StartupResumeRunner> startupProvider = mock(ObjectProvider.class);
         this.controller = new AiController(this.availability, chatProvider, resumeProvider, startupProvider,
-                mock(ChatMemory.class), mock(ChatMemoryRepository.class), mock(SessionGate.class), this.gate,
+                mock(ChatMemory.class), mock(SessionGate.class), this.gate,
                 this.runStore, this.runRegistry, mock(CancellationRegistry.class), this.redisAvailability,
                 mock(ThreadPoolTaskExecutor.class), new AiProperties(), mock(Environment.class),
                 mock(com.example.configmgr.job.service.JobWatchdog.class));

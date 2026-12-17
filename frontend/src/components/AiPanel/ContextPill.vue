@@ -30,7 +30,7 @@ import { useI18n } from 'vue-i18n'
 import { useAiStore } from '@/stores/ai'
 import { contextTier, formatPercent, formatTokens, tierClass } from '@/utils/context-usage'
 
-const { t, te } = useI18n()
+const { t } = useI18n()
 
 const ai = useAiStore()
 
@@ -53,12 +53,6 @@ const ringClass = computed(
   () => find(split(tierClass(tier.value), /\s+/), (name) => startsWith(name, 'text-')) ?? ''
 )
 
-/** 缺键回落内置中文（与批 E · E3 的文案出口同一惯例）。 */
-function contextText(key: string, params: Record<string, string>, fallback: string): string {
-  const i18nKey = `ai.context.${key}`
-  return te(i18nKey) ? t(i18nKey, params) : fallback
-}
-
 /**
  * 面板同款 tooltip 配方（逐字对齐 `utils/markdown.ts` 的 `TIP_CLASS` / `TIP_ARROW_CLASS`：
  * 深底 `#1f2328`、圆角 6、11px、单行 `whitespace-nowrap`、`pointer-events-none`、180ms 渐显 + 小三角）。
@@ -78,17 +72,17 @@ const TIP_ARROW_CLASS =
 const label = computed(() => {
   const usage = ai.contextUsage
   if (!usage || (isNil(usage.percent) && usage.usedTokens === 0)) {
-    return contextText('pillEmpty', {}, '暂无上下文占用')
+    return t('ai.context.pillEmpty')
   }
   if (isNil(usage.percent)) {
     const used = `${usage.est ? '≈' : ''}${formatTokens(usage.usedTokens)}`
-    return contextText('used', { used }, `上下文已用 ${used} tokens`)
+    return t('ai.context.used', { used })
   }
   const percent = formatPercent(usage.percent)
   if (usage.est) {
-    return contextText('pillUsageEst', { percent }, `上下文占用 约${percent}%`)
+    return t('ai.context.pillUsageEst', { percent })
   }
-  return contextText('pillAria', { percent }, `上下文占用 ${percent}%`)
+  return t('ai.context.pillAria', { percent })
 })
 </script>
 

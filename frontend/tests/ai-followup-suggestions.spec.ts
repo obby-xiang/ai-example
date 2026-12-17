@@ -50,7 +50,6 @@ beforeEach(() => {
     code: 'AI_AVAILABLE',
     model: 'deepseek-flash',
     baseUrl: 'http://placeholder',
-    memoryBackend: 'redis',
     sessionTtl: '1h',
     frontendToolTimeoutSeconds: 120,
     suspendPoolSize: 4,

@@ -123,7 +123,7 @@ class CancelCrossTenantSameRunIdTest {
 
 	private AiController controller() {
 		return new AiController(mock(AiAvailability.class), provider(), provider(), provider(),
-				mock(ChatMemory.class), mock(ChatMemoryRepository.class), mock(SessionGate.class),
+				mock(ChatMemory.class), mock(SessionGate.class),
 				mock(ConfirmGate.class), this.store, mock(RunRegistry.class), this.cancellations,
 				mock(RedisAvailability.class), mock(ThreadPoolTaskExecutor.class), this.properties,
 				mock(Environment.class), mock(JobWatchdog.class));

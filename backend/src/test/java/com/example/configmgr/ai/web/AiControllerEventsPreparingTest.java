@@ -80,7 +80,7 @@ class AiControllerEventsPreparingTest {
 	@BeforeEach
 	void setUp() {
 		this.controller = new AiController(mock(AiAvailability.class), provider(), provider(), provider(),
-				mock(ChatMemory.class), mock(ChatMemoryRepository.class), mock(SessionGate.class),
+				mock(ChatMemory.class), mock(SessionGate.class),
 				mock(ConfirmGate.class), this.store, this.registry, this.cancellations,
 				mock(RedisAvailability.class), mock(ThreadPoolTaskExecutor.class), this.properties,
 				mock(Environment.class), mock(JobWatchdog.class));

@@ -73,7 +73,7 @@ class AiControllerOwnershipWithoutContextTest {
 			.thenReturn(new CancellationRegistry.CancelResult(true, false, RUN_ID));
 		AiController controller = new AiController(mock(AiAvailability.class),
 				providerOf((ResilientChatService) null), providerOf(this.resumeService),
-				providerOf((StartupResumeRunner) null), mock(ChatMemory.class), mock(ChatMemoryRepository.class),
+				providerOf((StartupResumeRunner) null), mock(ChatMemory.class),
 				mock(SessionGate.class), mock(ConfirmGate.class), this.store, mock(RunRegistry.class),
 				this.cancellations, mock(RedisAvailability.class), mock(ThreadPoolTaskExecutor.class),
 				new AiProperties(), mock(Environment.class), mock(JobWatchdog.class));

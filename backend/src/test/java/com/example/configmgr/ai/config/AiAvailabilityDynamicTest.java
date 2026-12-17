@@ -116,7 +116,7 @@ class AiAvailabilityDynamicTest {
 
 		AiController built = new AiController(this.availability, providerOf(mock(ResilientChatService.class)),
 				providerOf((ResumeService) null), providerOf((StartupResumeRunner) null), mock(ChatMemory.class),
-				mock(ChatMemoryRepository.class), sessionGate, mock(ConfirmGate.class), runStore, this.runRegistry,
+				sessionGate, mock(ConfirmGate.class), runStore, this.runRegistry,
 				mock(CancellationRegistry.class), redisAvailability, mock(ThreadPoolTaskExecutor.class),
 				properties, mock(Environment.class),
 				mock(com.example.configmgr.job.service.JobWatchdog.class));

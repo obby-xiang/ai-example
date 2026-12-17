@@ -150,7 +150,12 @@ class AiControllerParkWiringTest {
 		assertThat(response.getBody()).isInstanceOf(Map.class);
 		@SuppressWarnings("unchecked")
 		Map<String, Object> body = (Map<String, Object>) response.getBody();
-		assertThat(body).containsEntry("parkedResume", "DISPATCHED");
+		assertThat(body).containsEntry("runId", RUN_ID)
+			.containsEntry("cancelled", true)
+			.containsEntry("resumeTriggered", true)
+			.containsEntry("resumeOutcome", "DISPATCHED")
+			.doesNotContainKeys("parkedResume", "cancelFinalize", "cancelKey", "redisFlagWritten",
+				"wokeInProcess", "storedBy", "note");
 		verify(this.confirmGate).triggerResumeForParked(RUN_ID);
 	}
 
@@ -173,8 +178,41 @@ class AiControllerParkWiringTest {
 
 		@SuppressWarnings("unchecked")
 		Map<String, Object> body = (Map<String, Object>) response.getBody();
-		assertThat(body).containsEntry("cancelFinalize", "HANDED_OFF");
+		assertThat(body).containsEntry("runId", RUN_ID)
+			.containsEntry("cancelled", true)
+			.containsEntry("runExists", true)
+			.containsEntry("statusBeforeCancel", RunSnapshot.RUNNING)
+			.doesNotContainKeys("parkedResume", "cancelFinalize", "cancelKey", "redisFlagWritten",
+				"wokeInProcess", "storedBy", "note");
 		verify(finalizer).handOff(RUN_ID, "REQUEST_CANCEL");
+	}
+
+	@Test
+	void cancelStatusProjectsOnlyBusinessFields() {
+		RunSnapshot snapshot = snapshot(RunSnapshot.RUNNING);
+		when(this.runStore.get(RUN_ID)).thenReturn(snapshot);
+		when(this.cancellations.status(RUN_ID)).thenReturn(Map.of(
+			"runId", RUN_ID,
+			"key", "ai:cancel:{1:101:run:" + RUN_ID + "}",
+			"redisFlag", true,
+			"localFlag", true,
+			"degradedCancel", false,
+			"cancelState", "CANCELLED",
+			"degraded", false,
+			"registered", true,
+			"redisPolls", 7L));
+
+		ResponseEntity<?> response = this.controller.cancelStatus(RUN_ID);
+
+		assertThat(response.getBody()).isInstanceOf(com.example.configmgr.common.ApiResponse.class);
+		Object data = ((com.example.configmgr.common.ApiResponse<?>) response.getBody()).getData();
+		assertThat(data).isInstanceOf(Map.class);
+		@SuppressWarnings("unchecked")
+		Map<String, Object> projected = (Map<String, Object>) data;
+		assertThat(projected).containsOnlyKeys("runId", "cancelState", "degraded")
+			.containsEntry("runId", RUN_ID)
+			.containsEntry("cancelState", "CANCELLED")
+			.containsEntry("degraded", false);
 	}
 
 	/** 装配取消收尾交棒（旧实现没有该接线时保持未注入，对应用例必须因缺键而红）。 */
@@ -234,7 +272,7 @@ class AiControllerParkWiringTest {
 		executor.setQueueCapacity(8);
 		executor.initialize();
 		return new AiController(availability, providerOf(null), providerOf((ResumeService) null),
-				providerOf((StartupResumeRunner) null), mock(ChatMemory.class), mock(ChatMemoryRepository.class),
+				providerOf((StartupResumeRunner) null), mock(ChatMemory.class),
 				mock(SessionGate.class), this.confirmGate, this.runStore, this.runRegistry,
 				this.cancellations, redisAvailability, executor, this.properties,
 				mock(Environment.class), mock(JobWatchdog.class));

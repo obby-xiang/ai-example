@@ -180,7 +180,6 @@ test.describe('@stub M 多实例与跨实例重连', () => {
     expect(decided.body.duplicate).toBe(false)
     const aInstance = (await health(API)).body.instanceId
     const bInstance = (await health(API_B)).body.instanceId
-    expect(decided.body.storedBy).toBe(bInstance)
     expect(['SCHEDULED', 'LEASE_HELD_ELSEWHERE']).toContain(String(decided.body.resumeOutcome ?? ''))
 
     // 决策不丢：条目转已决；真正执行者必须是取得租约的合法实例，不绑定固定节点

@@ -191,7 +191,7 @@ class AiControllerZombieGateTest {
 		AiController built = new AiController(availability, providerOf(this.service),
 				providerOf((com.example.configmgr.ai.run.ResumeService) null),
 				providerOf((com.example.configmgr.ai.run.StartupResumeRunner) null), mock(ChatMemory.class),
-				mock(ChatMemoryRepository.class), this.sessionGate, mock(ConfirmGate.class), this.runStore,
+				this.sessionGate, mock(ConfirmGate.class), this.runStore,
 				this.runRegistry, mock(CancellationRegistry.class), redisAvailability, executor,
 				this.properties, mock(Environment.class), mock(com.example.configmgr.job.service.JobWatchdog.class));
 		ReflectionTestUtils.setField(built, "inputSanitizer", new InputSanitizer());

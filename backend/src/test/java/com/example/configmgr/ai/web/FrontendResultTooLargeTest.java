@@ -90,7 +90,7 @@ class FrontendResultTooLargeTest {
 			.andExpect(jsonPath("$.name").value("generative_form"))
 			.andExpect(jsonPath("$.kind").value(PendingToolCall.KIND_FRONTEND))
 			.andExpect(jsonPath("$.status").value(PendingToolCall.PENDING))
-			.andExpect(jsonPath("$.note").value(containsString("PENDING")));
+			.andExpect(jsonPath("$.note").doesNotExist());
 
 		// 闸门从未被调用：不消费挂起、不落任何条目（没有"部分落库"）
 		verify(this.gate, never()).submitFrontendResult(anyString(), anyString(), any(), any(), anyBoolean(),
@@ -457,7 +457,7 @@ class FrontendResultTooLargeTest {
 	/** 只装配被测端点用得到的依赖（其余为桩：本用例不发模型请求、不读 Redis）。 */
 	private AiController controller() {
 		return new AiController(mock(AiAvailability.class), provider(), provider(), provider(),
-				mock(ChatMemory.class), mock(ChatMemoryRepository.class), mock(SessionGate.class), this.gate,
+				mock(ChatMemory.class), mock(SessionGate.class), this.gate,
 				this.runStore, mock(RunRegistry.class), mock(CancellationRegistry.class),
 				mock(RedisAvailability.class), mock(ThreadPoolTaskExecutor.class),
 				new AiProperties(), mock(Environment.class),

@@ -17,7 +17,7 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import { applyLocale } from '@/locales'
+import { applyLocale, i18n } from '@/locales'
 
 const api = vi.hoisted(() => ({
   getContext: vi.fn()
@@ -256,6 +256,28 @@ describe('组件（C-33 / C-34 的 DOM 面）', () => {
       await flushPromises()
       expect(wrapper.find('[data-testid="context-pill"]').attributes('value')).toBe(expected)
       wrapper.unmount()
+    }
+  })
+
+  it('缺键时不回退组件内硬编码中文，按 vue-i18n 缺键行为返回 key 原文', async () => {
+    applyLocale('zh-CN')
+    const original = i18n.global.getLocaleMessage('zh-CN')
+    const missing = JSON.parse(JSON.stringify(original)) as typeof original
+    delete (missing as unknown as { ai: { context: Record<string, string> } }).ai.context.pillEmpty
+    i18n.global.setLocaleMessage('zh-CN', missing)
+    const store = useAiStore()
+    store.contextUsage = null
+    try {
+      const wrapper = mount(ContextPill)
+      await flushPromises()
+      const tip = wrapper.find('[data-testid="context-ring-tip"]')
+      // 新实现直接使用 t('ai.context.pillEmpty')：缺键返回 key 原文，不再出现旧硬编码中文
+      expect(tip.text()).toBe('ai.context.pillEmpty')
+      expect(tip.text()).not.toBe('暂无上下文占用')
+      wrapper.unmount()
+    } finally {
+      i18n.global.setLocaleMessage('zh-CN', original)
+      applyLocale('zh-CN')
     }
   })
 

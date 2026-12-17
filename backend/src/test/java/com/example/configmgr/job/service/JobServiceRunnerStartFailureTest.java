@@ -145,7 +145,8 @@ class JobServiceRunnerStartFailureTest {
         verify(issueRepository).save(savedIssue.capture());
         assertThat(savedIssue.getValue().getMessage())
                 .as("issue 不得在终态写之前声称已收敛为 FAILED")
-                .isEqualTo("作业异步启动失败（如线程池拒绝），作业未执行，处理结果以作业当前状态为准")
+                .isEqualTo("作业异步启动失败，作业未执行，处理结果以作业当前状态为准")
+                .doesNotContain("线程池")
                 .doesNotContain("已收敛为 FAILED");
     }
 

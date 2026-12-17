@@ -123,7 +123,8 @@ class AiControllerToolKindEntryTest {
 			.andExpect(jsonPath("$.expectedKind").value(PendingToolCall.KIND_CONFIRM))
 			.andExpect(jsonPath("$.status").value(PendingToolCall.PENDING))
 			.andExpect(jsonPath("$.accepted").value(false))
-			.andExpect(jsonPath("$.name").value("generative_form"));
+			.andExpect(jsonPath("$.name").value("generative_form"))
+			.andExpect(jsonPath("$.note").doesNotExist());
 
 		// 错入口不碰闸门：不落决策、不发帧、不唤醒
 		verify(this.gate, never()).submitDecision(anyString(), anyString(), anyBoolean(), any());
@@ -376,7 +377,7 @@ class AiControllerToolKindEntryTest {
 
 	private AiController controller() {
 		AiController built = new AiController(mock(AiAvailability.class), provider(), provider(), provider(),
-				mock(ChatMemory.class), mock(ChatMemoryRepository.class), mock(SessionGate.class), this.gate,
+				mock(ChatMemory.class), mock(SessionGate.class), this.gate,
 				this.runStore, mock(RunRegistry.class), mock(CancellationRegistry.class),
 				mock(RedisAvailability.class), mock(ThreadPoolTaskExecutor.class),
 				new AiProperties(), mock(Environment.class),

@@ -2828,13 +2828,9 @@ public class ResilientChatService {
                                   SseChatEmitter out, TurnContext turn, boolean lengthTruncated) {
         String text = accumulator.text();
         String terminalCode = ErrorCodes.EMPTY_REPLY;
-        String detail = lengthTruncated
-                ? "上游明确以 finishReason=length 结束且正文为空，按输出截断失败收尾。"
-                : "模型本轮未产出任何正文（去空白后为空），按失败收尾。"
-                + "常见成因：上游静默截断产出 0 字符的\"成功\"响应，或模型返回空回复；请重试或换一种问法。";
-        String message = messageFor(ErrorCodes.EMPTY_REPLY, detail);
-        log.error("AI turn empty reply runId={} sessionId={} attempts={} rawChars={} lastFrames=[{}]", runId, sessionId, attempts,
-                text.length(), accumulator.tailSummary());
+        String message = messageFor(ErrorCodes.EMPTY_REPLY);
+        log.error("AI turn empty reply runId={} sessionId={} attempts={} rawChars={} truncated={} lastFrames=[{}]",
+                runId, sessionId, attempts, text.length(), lengthTruncated, accumulator.tailSummary());
         RunSnapshot snapshot = this.store.get(runId);
         if (snapshot == null) {
             // 快照尚未建立（请求前压缩窗口）也先查取消：取消已成立 ⇒ 终态与终帧归取消收尾，不发 error。

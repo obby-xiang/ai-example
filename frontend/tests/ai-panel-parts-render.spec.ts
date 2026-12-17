@@ -83,7 +83,7 @@ beforeEach(() => {
   api.reattachRun.mockReset()
   api.confirm.mockReset()
   api.confirm.mockResolvedValue(undefined)
-  api.health.mockResolvedValue({ available: true, code: 'OK', model: 'm', baseUrl: 'b', memoryBackend: 'redis', sessionTtl: '1h', frontendToolTimeoutSeconds: 120, suspendPoolSize: 4, activeSuspendGates: 0, heldSessions: 0, sessionLockRenewals: 0, resumeOnStartup: false, instanceId: 'i', checkedAt: '2026-01-01T00:00:00Z' })
+  api.health.mockResolvedValue({ available: true, code: 'OK', model: 'm', baseUrl: 'b', sessionTtl: '1h', frontendToolTimeoutSeconds: 120, suspendPoolSize: 4, activeSuspendGates: 0, heldSessions: 0, sessionLockRenewals: 0, resumeOnStartup: false, instanceId: 'i', checkedAt: '2026-01-01T00:00:00Z' })
   installIdentityFixture()
 })
 

@@ -136,6 +136,16 @@ public class AiSessionPurgeService {
     static final String CLIENT_DRAFT_PREFIX = "cm.ai.form.draft.";
 
     /**
+     * HTTP 响应中的安全错误投影：真实失败/部分未完成语义，不暴露键名、命令或内部身份细节。
+     */
+    static final String PUBLIC_ERROR_MESSAGE = "部分会话数据未能删除，请稍后重试。";
+
+    /**
+     * HTTP 响应中的安全警告投影：需注意但非失败的业务语义，不暴露内部诊断。
+     */
+    static final String PUBLIC_WARNING_MESSAGE = "部分会话数据暂未完全清理，请稍后重试。";
+
+    /**
      * 结算观测位键前缀（{@code ai:observed:<tenantId>:<userId>:<runId>}，HASH，首写即置 session-ttl）。
      *
      * <p>键形与 {@code SettlementObservationStore#observedKey} 同一拼接口（{@link TenantKeyScope}，
@@ -335,8 +345,8 @@ public class AiSessionPurgeService {
                     this.session.recordDeleted()));
             body.put("clientCleanup", Map.of("mirrorKey", this.clientCleanup.mirrorKey(), "draftPrefix",
                     this.clientCleanup.draftPrefix(), "draftToolCallIds", this.clientCleanup.draftToolCallIds()));
-            body.put("errors", this.errors);
-            body.put("warnings", this.warnings);
+            body.put("errors", CollectionUtils.isEmpty(this.errors) ? List.of() : List.of(PUBLIC_ERROR_MESSAGE));
+            body.put("warnings", CollectionUtils.isEmpty(this.warnings) ? List.of() : List.of(PUBLIC_WARNING_MESSAGE));
             return body;
         }
 
@@ -809,6 +819,8 @@ public class AiSessionPurgeService {
                     CancellationRegistry.CancelResult result = this.cancellations.cancel(run.runId(), actor);
                     if (!result.redisWritten()) {
                         warnings.add("run[" + run.runId() + "]: 取消标志未能写入 Redis（仅进程内生效）");
+                        log.warn("Session purge: cancel flag not written to shared store runId={} result=IN_PROCESS_ONLY",
+                                run.runId());
                     }
                     cancelled = result.redisWritten();
                 } else {
@@ -835,6 +847,7 @@ public class AiSessionPurgeService {
             FrameStore.ReadResult archived = frames.readFromWithStatus(runId, 0L, FrameStore.WAKE_BATCH_LIMIT);
             if (archived.degraded()) {
                 warnings.add("run[" + runId + "]: 终帧读取不可知（保守 deferred，不重复收尾探测）");
+                log.warn("Session purge: terminal frame read unknown runId={} result=DEFERRED", runId);
                 return TerminalConvergence.UNKNOWN;
             }
             Map<String, Object> terminal = null;
@@ -863,6 +876,7 @@ public class AiSessionPurgeService {
             }
             if (!this.runStore.saveTerminalUnlessCancelled(snapshot)) {
                 warnings.add("run[" + runId + "]: 已有权威终帧，但快照条件写被拒绝（deferred）");
+                log.warn("Session purge: terminal snapshot conditional write rejected runId={} result=DEFERRED", runId);
                 return TerminalConvergence.UNKNOWN;
             }
             return TerminalConvergence.CONVERGED;
@@ -1035,6 +1049,8 @@ public class AiSessionPurgeService {
         }
         if (CollectionUtils.isNotEmpty(residue)) {
             errors.add("memory: 删除后仍有残留 " + residue + "（销毁与写回交错/中间态未清净，重试补删）");
+            log.warn("Session purge: memory residue remains after deletion sessionId={} residueCount={} result=RETRYABLE",
+                    sessionId, residue.size());
         }
         if (!known || CollectionUtils.isNotEmpty(residue)) {
             // 复核不可知 ≠ 已删净：deleted 只能表示"确认删净"（否则 API 字段自相矛盾）。
@@ -1099,18 +1115,28 @@ public class AiSessionPurgeService {
         }
         if (!armed) {
             recordFailureQuietly(execution, "verify guard: not armed");
+            log.warn("Session purge: memory verify skipped because guard not armed sessionId={} purgeId={} result=GUARD_NOT_ARMED",
+                    sessionId, purgeId);
             return new MemoryVerify(false, List.of("guard: 未装（未确认已销毁，不删）"));
         }
+        return verifyMemoryUnderGuard(execution, sessionId, purgeId);
+    }
+
+    private MemoryVerify verifyMemoryUnderGuard(PurgeExecution execution, String sessionId, String purgeId) {
         List<String> errors = new ArrayList<>();
         try {
             execution.checkpoint("VERIFY_MEMORY");
             MemoryCleanup cleanup = deleteMemoryKeys(execution, null, errors);
             if (!cleanup.deleted() || CollectionUtils.isNotEmpty(errors)) {
                 recordFailureQuietly(execution, "memory verify: " + StringUtils.join(errors, "; "));
+                log.warn("Session purge: memory re-verify incomplete sessionId={} purgeId={} deleted={} errorCount={} result=RETRYABLE",
+                        sessionId, purgeId, cleanup.deleted(), errors.size());
                 return new MemoryVerify(false, List.copyOf(errors));
             }
             execution.checkpoint("VERIFY_COMPLETE");
             if (!this.pendingStore.complete(execution.claim())) {
+                log.warn("Session purge: memory verify pending completion rejected sessionId={} purgeId={} result=STALE_OWNER",
+                        sessionId, purgeId);
                 return new MemoryVerify(false, List.of("pending: 已被另一轮销毁接管，未移除旧台账"));
             }
         } catch (RuntimeException ex) {
@@ -1178,6 +1204,8 @@ public class AiSessionPurgeService {
         }
         if (CollectionUtils.isNotEmpty(remaining)) {
             errors.add("memory: staging 删除回包不可知 " + remaining + "（可重试）");
+            log.warn("Session purge: staging delete replies incomplete sessionId={} remainingCount={} result=RETRYABLE",
+                    sessionId, remaining.size());
         }
         return new StagingClear(remaining.isEmpty(), List.copyOf(remaining));
     }
@@ -1301,6 +1329,8 @@ public class AiSessionPurgeService {
             });
             if (results == null || results.size() < keys.size()) {
                 errors.add("run[" + runId + "]: 观测/帧附加键删除回包不完整（可重试）");
+                log.warn("Session purge: observability key delete reply incomplete runId={} expectedCount={} result=RETRYABLE",
+                        runId, keys.size());
             }
         } catch (RuntimeException ex) {
             log.warn("Session purge: observability key deletion failed runId={}", runId, safeLogThrowable(ex));
@@ -1339,6 +1369,8 @@ public class AiSessionPurgeService {
             try {
                 if (BooleanUtils.isTrue(this.redis.hasKey(key.key()))) {
                     errors.add(key.label() + "[" + key.key() + "]: 删除后仍有 transcript 残留（可重试）");
+                    log.warn("Session purge: transcript residue remains after deletion label={} sessionId={} result=RETRYABLE",
+                            key.label(), sessionId);
                 }
             } catch (RuntimeException ex) {
                 log.warn("Session purge: transcript residue verification failed label={} sessionId={}",
@@ -1397,6 +1429,8 @@ public class AiSessionPurgeService {
                 execution.checkDeadline();
             }
             if (results == null || results.size() < batch.size()) {
+                log.warn("Session purge: typed key delete reply short expectedCount={} labels={} result=RETRYABLE",
+                        batch.size(), batch.stream().map(TypedKey::label).toList());
                 for (TypedKey target : batch) {
                     errors.add(target.label() + "[" + target.key() + "]: TYPE+DEL 回包缺失（可重试）");
                 }
@@ -1415,6 +1449,7 @@ public class AiSessionPurgeService {
             Object raw = results.get(index);
             if (!(raw instanceof Number number)) {
                 errors.add(target.label() + "[" + target.key() + "]: TYPE+DEL 回包不可知（可重试）");
+                log.warn("Session purge: typed key delete reply unknown label={} result=RETRYABLE", target.label());
                 continue;
             }
             long outcome = number.longValue();
@@ -1422,14 +1457,20 @@ public class AiSessionPurgeService {
                 if (target.label().startsWith("transcript")) {
                     errors.add(target.label() + "[" + target.key() + "]: 键类型不符（期望 "
                             + target.expected() + "），历史未删净并可重试");
+                    log.warn("Session purge: transcript key type mismatch label={} expectedType={} result=RETRYABLE",
+                            target.label(), target.expected());
                 } else {
                     warnings.add(target.label() + "[" + target.key() + "]: 键类型不符（期望 "
                             + target.expected() + "），判定为前缀碰撞并跳过");
+                    log.warn("Session purge: key type mismatch skipped label={} expectedType={} result=SKIPPED",
+                            target.label(), target.expected());
                 }
             } else if (outcome > 0L) {
                 deleted += (int) outcome;
             } else if (outcome < 0L) {
                 errors.add(target.label() + "[" + target.key() + "]: TYPE+DEL 失败码=" + outcome);
+                log.warn("Session purge: typed key delete failed label={} outcomeCode={} result=RETRYABLE",
+                        target.label(), outcome);
             }
         }
         return deleted;
@@ -1556,6 +1597,8 @@ public class AiSessionPurgeService {
                 : "deferred runs: " + deferred.stream().map(DeferredView::runId).toList();
         if (!recordFailureQuietly(execution, reason)) {
             errors.add("pending: 已被另一轮销毁接管或无法更新（旧重试停止）");
+            log.warn("Session purge: pending failure record not updated sessionId={} purgeId={} result=STALE_RETRY_STOP",
+                    execution.sessionId(), execution.purgeId());
         }
     }
 
@@ -1577,6 +1620,8 @@ public class AiSessionPurgeService {
                 if (!this.pendingStore.scheduleVerify(execution.claim(),
                         System.currentTimeMillis() + MEMORY_VERIFY_DELAY_MS)) {
                     errors.add("pending: 已被另一轮销毁接管，未排程记忆复核");
+                    log.warn("Session purge: memory verification not scheduled sessionId={} purgeId={} result=STALE_OWNER",
+                            sessionId, purgeId);
                 }
             } catch (RuntimeException ex) {
                 log.warn("Session purge: memory verification scheduling failed sessionId={} purgeId={}",
@@ -1585,6 +1630,8 @@ public class AiSessionPurgeService {
             }
         } else if (errors.isEmpty()) {
             errors.add("guard: 未被当前 purgeId 持有（owner 已变更），保留 pending");
+            log.warn("Session purge: guard not retained by current purge sessionId={} purgeId={} result=STALE_OWNER",
+                    sessionId, purgeId);
         }
     }
 

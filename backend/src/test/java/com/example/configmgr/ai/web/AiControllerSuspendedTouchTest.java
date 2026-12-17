@@ -205,7 +205,7 @@ class AiControllerSuspendedTouchTest {
 
 	private AiController controller() {
 		AiController built = new AiController(mock(AiAvailability.class), provider(), provider(), provider(), mock(ChatMemory.class),
-				mock(ChatMemoryRepository.class), mock(SessionGate.class), this.confirmGate, this.runStore,
+				mock(SessionGate.class), this.confirmGate, this.runStore,
 				this.runRegistry, mock(CancellationRegistry.class), mock(RedisAvailability.class),
 				mock(ThreadPoolTaskExecutor.class), new AiProperties(), mock(Environment.class),
 				mock(com.example.configmgr.job.service.JobWatchdog.class));

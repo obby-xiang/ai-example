@@ -155,9 +155,7 @@ export function cancelClientRequest(
     sessionId?: string
     runId?: string | null
     pendingRun?: boolean
-    redisFlagWritten?: boolean
     degraded?: boolean
-    note?: string
 }> {
     return post('/ai/cancel/client-request', request, config)
 }
