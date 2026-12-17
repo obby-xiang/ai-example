@@ -249,7 +249,7 @@ class ConfirmGateArmTest {
     private static PendingToolCall pending() {
         PendingToolCall pending = new PendingToolCall();
         pending.setToolCallId(TOOL_CALL_ID);
-        pending.setName("start_publish");
+        pending.setName("create_task");
         pending.setKind(PendingToolCall.KIND_CONFIRM);
         pending.setStatus(PendingToolCall.PENDING);
         return pending;

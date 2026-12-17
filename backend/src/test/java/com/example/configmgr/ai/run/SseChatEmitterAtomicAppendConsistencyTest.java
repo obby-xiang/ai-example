@@ -154,7 +154,7 @@ class SseChatEmitterAtomicAppendConsistencyTest {
 	private static PendingToolCall executed(String toolCallId) {
 		PendingToolCall pending = new PendingToolCall();
 		pending.setToolCallId(toolCallId);
-		pending.setName("start_import");
+		pending.setName("create_task");
 		pending.setKind(PendingToolCall.KIND_CONFIRM);
 		pending.setArguments("{\"taskId\":7}");
 		pending.setStatus(PendingToolCall.EXECUTED);

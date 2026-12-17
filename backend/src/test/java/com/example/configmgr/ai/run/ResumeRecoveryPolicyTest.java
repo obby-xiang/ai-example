@@ -341,7 +341,7 @@ class ResumeRecoveryPolicyTest {
     private static PendingToolCall pending(String toolCallId, String kind, String status) {
         PendingToolCall pending = new PendingToolCall();
         pending.setToolCallId(toolCallId);
-        pending.setName("start_publish");
+        pending.setName("create_task");
         pending.setType("function");
         pending.setArguments("{}");
         pending.setKind(kind);

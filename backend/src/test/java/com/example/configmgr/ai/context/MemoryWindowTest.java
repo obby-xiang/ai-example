@@ -34,10 +34,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 class MemoryWindowTest {
 
 	/** 默认预算（与 {@code app.ai.memory.*} 的缺省一致；单例改数值时只动这一处）。 */
-	private static final MemoryWindow.Budget DEFAULTS = new MemoryWindow.Budget(48_000, 40, 40, 5);
+	private static final MemoryWindow.Budget DEFAULTS = new MemoryWindow.Budget(48_000, 40, 40);
 
-	private static MemoryWindow.Budget budget(int tokenBudget, int minMessages, int maxMessages, int keepToolResults) {
-		return new MemoryWindow.Budget(tokenBudget, minMessages, maxMessages, keepToolResults);
+	private static MemoryWindow.Budget budget(int tokenBudget, int minMessages, int maxMessages) {
+		return new MemoryWindow.Budget(tokenBudget, minMessages, maxMessages);
 	}
 
 	/**
@@ -139,7 +139,7 @@ class MemoryWindowTest {
 		List<Message> messages = turns(10, 1700);
 		assertThat(ContextEstimator.estimateMessages(messages)).isEqualTo(20_000);
 
-		MemoryWindow.Plan plan = MemoryWindow.plan(messages, budget(6_000, 2, 40, 5), Set.of());
+		MemoryWindow.Plan plan = MemoryWindow.plan(messages, budget(6_000, 2, 40), Set.of());
 
 		assertThat(plan.isChanged()).isTrue();
 		assertThat(plan.droppedTurns()).as("20000 → 6000 恰好淘汰 7 轮").isEqualTo(7);
@@ -163,7 +163,7 @@ class MemoryWindowTest {
 		assertThat(ContextEstimator.estimateMessages(messages)).isGreaterThan(6_000);
 
 		// 预算 3000、下限 8 条：只能整轮淘汰；到下限仍越线 ⇒ 如实上报给压缩器做 L1
-		MemoryWindow.Plan plan = MemoryWindow.plan(messages, budget(3_000, 8, 40, 1), Set.of());
+		MemoryWindow.Plan plan = MemoryWindow.plan(messages, budget(3_000, 8, 40), Set.of());
 
 		assertThat(plan.droppedTurns()).isPositive();
 		assertThat(plan.stillOverBudget()).as("淘汰到下限仍越预算 ⇒ 交压缩谱系，不静默继续砍").isTrue();
@@ -176,7 +176,7 @@ class MemoryWindowTest {
 	void windowDropsWholeTurnsWithoutRewritingKeptContent() {
 		List<Message> messages = toolTurns(4, 1700);
 
-		MemoryWindow.Plan plan = MemoryWindow.plan(messages, budget(3_000, 8, 40, 1), Set.of("c-1"));
+		MemoryWindow.Plan plan = MemoryWindow.plan(messages, budget(3_000, 8, 40), Set.of());
 
 		// 窗口只做整轮淘汰：留下的结果必须逐字原文（HITL 保护不在本类，真覆盖见
 		// SpToolCallingManagerTurnBudgetTest#pendingHitlToolResultIsNeverCleared）
@@ -194,7 +194,7 @@ class MemoryWindowTest {
 				new UserMessage(body),
 				new AssistantMessage(body));
 
-		MemoryWindow.Plan plan = MemoryWindow.plan(messages, budget(2_500, 1, 40, 5), Set.of());
+		MemoryWindow.Plan plan = MemoryWindow.plan(messages, budget(2_500, 1, 40), Set.of());
 
 		assertThat(plan.reason()).as("SYSTEM 不可裁剪，不得计入窗口预算（否则永久 over-budget）")
 			.isEqualTo(MemoryWindow.REASON_UNDER_BUDGET);
@@ -209,7 +209,7 @@ class MemoryWindowTest {
 		List<Message> messages = turns(10, 1700);
 
 		// 预算 1000（几乎必然越线），下限 8 条 ⇒ 最多淘汰 6 轮，剩 4 轮 = 8 条
-		MemoryWindow.Plan plan = MemoryWindow.plan(messages, budget(1_000, 8, 40, 5), Set.of());
+		MemoryWindow.Plan plan = MemoryWindow.plan(messages, budget(1_000, 8, 40), Set.of());
 
 		assertThat(plan.afterCount()).as("下限 8 条不得被预算击穿").isEqualTo(8);
 		assertThat(plan.droppedTurns()).isEqualTo(6);
@@ -224,7 +224,7 @@ class MemoryWindowTest {
 		List<Message> messages = toolTurns(6, 1700);
 		assertThat(ContextEstimator.estimateMessages(messages)).isGreaterThan(6_000);
 
-		MemoryWindow.Plan plan = MemoryWindow.plan(messages, budget(2_500, 2, 40, 5), Set.of());
+		MemoryWindow.Plan plan = MemoryWindow.plan(messages, budget(2_500, 2, 40), Set.of());
 
 		assertThat(plan.droppedTurns()).isPositive();
 		assertPairing(plan.messages());
@@ -236,7 +236,7 @@ class MemoryWindowTest {
 		List<Message> messages = turns(1, 5000);
 		int before = ContextEstimator.estimateMessages(messages);
 
-		MemoryWindow.Plan plan = MemoryWindow.plan(messages, budget(100, 2, 40, 5), Set.of());
+		MemoryWindow.Plan plan = MemoryWindow.plan(messages, budget(100, 2, 40), Set.of());
 
 		assertThat(plan.messages()).hasSameSizeAs(messages);
 		assertThat(plan.droppedTurns()).isZero();
@@ -251,7 +251,7 @@ class MemoryWindowTest {
 	void countCapStillAppliesWhenTokenBudgetIsDisabled() {
 		List<Message> messages = turns(5, 100);
 
-		MemoryWindow.Plan plan = MemoryWindow.plan(messages, budget(0, 2, 4, 5), Set.of());
+		MemoryWindow.Plan plan = MemoryWindow.plan(messages, budget(0, 2, 4), Set.of());
 
 		assertThat(plan.afterCount()).isEqualTo(4);
 		assertThat(plan.droppedTurns()).isEqualTo(3);
@@ -299,7 +299,7 @@ class MemoryWindowTest {
 		messages.add(digest);
 		messages.addAll(turns(6, 1700));
 
-		MemoryWindow.Plan plan = MemoryWindow.plan(messages, budget(4_000, 1, 0, 5), Set.of());
+		MemoryWindow.Plan plan = MemoryWindow.plan(messages, budget(4_000, 1, 0), Set.of());
 
 		assertThat(plan.messages()).hasSize(3);
 		assertThat(plan.messages().getFirst()).isSameAs(digest);
@@ -314,7 +314,7 @@ class MemoryWindowTest {
 		Message digest = digest("摘".repeat(20_000));
 		List<Message> messages = List.of(digest, new UserMessage("u"), new AssistantMessage("a"));
 
-		MemoryWindow.Plan plan = MemoryWindow.plan(messages, budget(1_000, 1, 0, 5), Set.of());
+		MemoryWindow.Plan plan = MemoryWindow.plan(messages, budget(1_000, 1, 0), Set.of());
 
 		assertThat(plan.messages()).hasSize(3);
 		assertThat(plan.messages().getFirst()).isSameAs(digest);
@@ -332,7 +332,7 @@ class MemoryWindowTest {
 		messages.add(digest);
 		messages.addAll(turns(3, 10));
 
-		MemoryWindow.Plan plan = MemoryWindow.plan(messages, budget(0, 1, 4, 5), Set.of());
+		MemoryWindow.Plan plan = MemoryWindow.plan(messages, budget(0, 1, 4), Set.of());
 
 		assertThat(plan.messages()).hasSize(5);
 		assertThat(plan.messages().getFirst()).isSameAs(digest);
@@ -347,7 +347,7 @@ class MemoryWindowTest {
 		messages.add(digest);
 		messages.addAll(turns(2, 10));
 
-		MemoryWindow.Plan plan = MemoryWindow.plan(messages, budget(0, 1, 4, 5), Set.of());
+		MemoryWindow.Plan plan = MemoryWindow.plan(messages, budget(0, 1, 4), Set.of());
 
 		assertThat(plan.reason()).isEqualTo(MemoryWindow.REASON_UNDER_BUDGET);
 		assertThat(plan.droppedTurns()).isZero();
@@ -364,7 +364,7 @@ class MemoryWindowTest {
 		messages.addAll(runTurns("run-old", 2));
 		messages.addAll(runTurns("run-live", 1));
 
-		MemoryWindow.Plan plan = MemoryWindow.plan(messages, budget(3_000, 1, 0, 5), Set.of("run-live"));
+		MemoryWindow.Plan plan = MemoryWindow.plan(messages, budget(3_000, 1, 0), Set.of("run-live"));
 
 		assertThat(plan.messages().getFirst()).isSameAs(digest);
 		assertThat(plan.droppedTurns()).isEqualTo(2);

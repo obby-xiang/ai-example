@@ -595,7 +595,7 @@ class SpToolCallingManagerTurnBudgetTest {
 		assertThat(ledgerAttempts.get()).as("一批里只尝试一次 L1 记账").isEqualTo(1);
 		assertThat(broken.contextLedger(SESSION_ID)).isEmpty();
 		assertThat(oldResultText(result.conversationHistory(), "old-1")).as("记账失败 ⇒ 清除未落地")
-			.isNotEqualTo(ToolResultClearing.placeholder("list_tasks", 1, "old-1"))
+			.isNotEqualTo(ToolResultClearing.placeholder())
 			.doesNotStartWith(ToolResultClearing.PLACEHOLDER_PREFIX);
 		assertThat(this.executed).as("工具只执行一次").containsExactly("c-1");
 	}

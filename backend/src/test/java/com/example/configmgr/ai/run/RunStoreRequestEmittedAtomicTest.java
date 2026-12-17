@@ -151,7 +151,7 @@ class RunStoreRequestEmittedAtomicTest {
 	private void seedPending(String status) {
 		PendingToolCall pending = new PendingToolCall();
 		pending.setToolCallId(CALL_ID);
-		pending.setName("start_import");
+		pending.setName("create_task");
 		pending.setKind(PendingToolCall.KIND_CONFIRM);
 		pending.setArguments("{\"taskId\":7}");
 		pending.setStatus(status);

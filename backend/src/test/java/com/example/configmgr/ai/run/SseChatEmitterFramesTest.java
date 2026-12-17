@@ -124,10 +124,10 @@ class SseChatEmitterFramesTest {
         assertThat(archived.get(0)).as("确认卡没有到期时刻（一直等人）")
                 .containsKeys("type", "seq", "atMs", "preflight")
                 .containsEntry("toolCallId", "call-1")
-                .containsEntry("name", "start_import")
+                .containsEntry("name", "start_export")
                 .containsEntry("args", "{\"taskId\":7}")
                 .containsEntry("summary", "{\"taskId\":7}")
-                .containsEntry("irreversible", false)
+                .doesNotContainKey("irreversible")
                 .doesNotContainKey("expiresAt")
                 .doesNotContainKey("timeoutSeconds")
                 .doesNotContainKey("callback");
@@ -135,7 +135,7 @@ class SseChatEmitterFramesTest {
                 .isBetween(before + 30_000L, after + 30_000L);
         assertThat(archived.get(1)).containsKeys("type", "seq", "atMs")
                 .containsEntry("toolCallId", "call-2")
-                .containsEntry("name", "start_import")
+                .containsEntry("name", "start_export")
                 .containsEntry("args", "{\"taskId\":7}")
                 .containsEntry("timeoutSeconds", 30)
                 .doesNotContainKey("callback");
@@ -143,32 +143,6 @@ class SseChatEmitterFramesTest {
                 .doesNotContainKey("timeoutSeconds")
                 .doesNotContainKey("expiresAt")
                 .doesNotContainKey("callback");
-    }
-
-    /**
-     * 批4-D（用户 2026-10-23 裁决）：不可撤销的工具（{@code ToolMeta.Category.P}）确认卡
-     * 多一层复选框 —— 该事实必须随 {@code confirm_request} 帧下发，前端才可能画出复选框。
-     *
-     * <p>契约是 <b>additive</b>：不论真假键都在（false 也让前端明确"这张卡不需要勾选"），
-     * 帧类型集不变。
-     */
-    @Test
-    void confirmRequestCarriesIrreversibleFlag() {
-        PendingToolCall publish = pending("call-publish");
-        publish.setName("start_publish");
-        publish.setIrreversible(true);
-        PendingToolCall export = pending("call-export");
-
-        this.emitter.confirmRequest(publish);
-        this.emitter.confirmRequest(export);
-
-        List<Map<String, Object>> archived = archivedFrames();
-        assertThat(archived).extracting(frame -> frame.get("type"))
-                .containsExactly("confirm_request", "confirm_request");
-        assertThat(archived.get(0)).as("发布作业不可撤销 ⇒ 帧带 irreversible=true")
-                .containsEntry("irreversible", true);
-        assertThat(archived.get(1)).as("可逆确认卡显式带 false（键恒在，前端不必猜）")
-                .containsEntry("irreversible", false);
     }
 
     // ── T5：messageId 与三段式边界 ───────────────────────────────────────────
@@ -237,18 +211,18 @@ class SseChatEmitterFramesTest {
                 Map.of("code", "HAS_UPLOAD", "pass", false),
                 Map.of("code", "NO_JOB_IN_FLIGHT", "pass", false),
                 Map.of("code", "UNKNOWN_CHECK", "pass", false))));
-        String modelText = "PRECHECK_FAILED: HAS_ITEMS / HAS_UPLOAD / start_import / confirm gate";
+        String modelText = "PRECHECK_FAILED: HAS_ITEMS / HAS_UPLOAD / start_export / confirm gate";
 
         this.emitter.toolResult(pending, false, modelText);
 
         Map<String, Object> frame = archivedFrames().getFirst();
         assertThat(String.valueOf(frame.get("result"))).startsWith("本次操作未执行，请先完成以下准备：")
                 .contains("尚未选择配置项", "尚未上传数据文件", "已有作业正在执行", "当前操作的前置条件尚未满足")
-                .doesNotContain("HAS_ITEMS", "start_import", "confirm gate");
+                .doesNotContain("HAS_ITEMS", "start_export", "confirm gate");
         assertThat(frame).containsEntry("userTextCode", "PRECHECK_FAILED")
                 .containsEntry("userTextArgs", Map.of("reasons", List.of("MISSING_ITEMS", "MISSING_UPLOAD",
                         "JOB_IN_FLIGHT", "PREPARATION_REQUIRED")));
-        assertThat(modelText).isEqualTo("PRECHECK_FAILED: HAS_ITEMS / HAS_UPLOAD / start_import / confirm gate");
+        assertThat(modelText).isEqualTo("PRECHECK_FAILED: HAS_ITEMS / HAS_UPLOAD / start_export / confirm gate");
     }
 
     @Test
@@ -462,7 +436,7 @@ class SseChatEmitterFramesTest {
     private static PendingToolCall pending(String toolCallId) {
         PendingToolCall pending = new PendingToolCall();
         pending.setToolCallId(toolCallId);
-        pending.setName("start_import");
+        pending.setName("start_export");
         pending.setKind(PendingToolCall.KIND_CONFIRM);
         pending.setArguments("{\"taskId\":7}");
         return pending;

@@ -96,7 +96,7 @@ class AiControllerHistoryPayloadTest {
 		AssistantMessage assistant = AssistantMessage.builder()
 			.content("")
 			.toolCalls(List.of(
-					new AssistantMessage.ToolCall("tc-1", "function", "start_publish", "{}"),
+					new AssistantMessage.ToolCall("tc-1", "function", "start_export", "{}"),
 					new AssistantMessage.ToolCall("tc-2", "function", "download_export_files", "{}")))
 			.properties(Map.of("toolCallStates", Map.of(
 					"tc-1", Map.of("status", "EXECUTED", "kind", "CONFIRM"),
@@ -117,7 +117,7 @@ class AiControllerHistoryPayloadTest {
 	void oldPayloadWithoutToolCallStatesProducesNoField() throws Exception {
 		AssistantMessage assistant = AssistantMessage.builder()
 			.content("")
-			.toolCalls(List.of(new AssistantMessage.ToolCall("tc-1", "function", "start_publish", "{}")))
+			.toolCalls(List.of(new AssistantMessage.ToolCall("tc-1", "function", "start_export", "{}")))
 			.properties(Map.of("timestamp", "2026-10-12T00:00:00Z"))
 			.build();
 		when(this.chatMemory.get("1001")).thenReturn(List.of(assistant));
@@ -243,7 +243,7 @@ class AiControllerHistoryPayloadTest {
 		String envelopeJson = com.example.configmgr.ai.tool.ToolResultEnvelope
 			.ok("导入作业已启动（作业 #4242）", "{\"taskId\":7}").toJson();
 		ToolResponseMessage toolResponse = ToolResponseMessage.builder()
-			.responses(List.of(new ToolResponseMessage.ToolResponse("tc-1", "start_import", envelopeJson)))
+			.responses(List.of(new ToolResponseMessage.ToolResponse("tc-1", "create_task", envelopeJson)))
 			.build();
 		when(this.chatMemory.get("1001")).thenReturn(List.of(toolResponse));
 
@@ -251,7 +251,7 @@ class AiControllerHistoryPayloadTest {
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.data.messages[0].type").value("TOOL"))
 			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].id").value("tc-1"))
-			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].name").value("start_import"))
+			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].name").value("create_task"))
 			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].responseData")
 				.value("导入作业已启动（作业 #4242）"));
 	}
@@ -397,11 +397,11 @@ class AiControllerHistoryPayloadTest {
 	void existingFiveFieldsAreUnchanged() throws Exception {
 		AssistantMessage assistant = AssistantMessage.builder()
 			.content("")
-			.toolCalls(List.of(new AssistantMessage.ToolCall("tc-1", "function", "start_publish", "{}")))
+			.toolCalls(List.of(new AssistantMessage.ToolCall("tc-1", "function", "start_export", "{}")))
 			.properties(Map.of("timestamp", "t1001"))
 			.build();
 		ToolResponseMessage toolResponse = ToolResponseMessage.builder()
-			.responses(List.of(new ToolResponseMessage.ToolResponse("tc-1", "start_publish",
+			.responses(List.of(new ToolResponseMessage.ToolResponse("tc-1", "start_export",
 					com.example.configmgr.ai.tool.ToolResultEnvelope.ok("OK", "{}").toJson())))
 			.metadata(Map.of("timestamp", "ts-2"))
 			.build();
@@ -415,7 +415,7 @@ class AiControllerHistoryPayloadTest {
 			.andExpect(jsonPath("$.data.messages[0].timestamp").value(TRANSCRIPT_AT_MS))
 			.andExpect(jsonPath("$.data.messages[1].type").value("TOOL"))
 			.andExpect(jsonPath("$.data.messages[1].toolResponses[0].id").value("tc-1"))
-			.andExpect(jsonPath("$.data.messages[1].toolResponses[0].name").value("start_publish"))
+			.andExpect(jsonPath("$.data.messages[1].toolResponses[0].name").value("start_export"))
 			.andExpect(jsonPath("$.data.messages[1].toolResponses[0].responseData").value("OK"))
 			.andExpect(jsonPath("$.data.messages[1].timestamp").value(TRANSCRIPT_AT_MS + 1));
 	}
@@ -678,7 +678,7 @@ class AiControllerHistoryPayloadTest {
 		String modelJson = com.example.configmgr.ai.tool.ToolResultEnvelope.ok("导入作业已启动", "{}")
 			.toModelJson((com.example.configmgr.ai.tool.ToolResultLimiter) null);
 		ToolResponseMessage toolResponse = ToolResponseMessage.builder()
-			.responses(List.of(new ToolResponseMessage.ToolResponse("tc-1", "start_import", modelJson)))
+			.responses(List.of(new ToolResponseMessage.ToolResponse("tc-1", "create_task", modelJson)))
 			.build();
 		when(this.chatMemory.get("1001")).thenReturn(List.of(toolResponse));
 

@@ -16,12 +16,18 @@ import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.SseChatEmitter;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
+import com.example.configmgr.ai.form.ExportStartForm;
 import com.example.configmgr.ai.tool.AiContext;
+import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.ai.tool.ToolMeta;
 import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.ai.tool.ToolRegistry;
 import com.example.configmgr.ai.tool.ToolResultEnvelope;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
+import com.example.configmgr.export.filter.ExportFilterDraftStore;
+import com.example.configmgr.export.filter.ExportJobInput;
+import com.example.configmgr.export.filter.ExportLaunchService;
+import com.example.configmgr.job.entity.Job;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -53,6 +59,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -66,9 +75,9 @@ import static org.mockito.Mockito.when;
  * 跨实例那一面（两个 LeaseService / 两份进程内视图）由 {@code LeaseServiceDistinctOwnerTest} 与
  * {@code fake.advanceTime} 的 TTL 用例覆盖，本类不重复。
  *
- * <h2>为什么把 {@code start_import} 按 BACKEND 披露</h2>
+ * <h2>为什么把 {@code start_export} 按 BACKEND 披露</h2>
  * 资源锁与确认门<b>正交</b>（确认门管"人要不要做"，资源锁管"现在能不能做"）。本类把风险等级桩成
- * READ，让 {@code start_import} 直接走 {@code executeOnce}，把变量收在锁上；确认门那一面由既有
+ * READ，让 {@code start_export} 直接走 {@code executeOnce}，把变量收在锁上；确认门那一面由既有
  * {@code ConfirmGate*} 用例覆盖。
  *
  * <h2>判据</h2>
@@ -82,8 +91,6 @@ class ToolResourceLockGateTest {
 	private static final String RUN_B = "run-lock-b";
 
 	private static final String SESSION_ID = "s-lock";
-
-	private static final String CALL_ID = "call-lock-1";
 
 	private static final long TASK_ID = 7L;
 
@@ -125,11 +132,9 @@ class ToolResourceLockGateTest {
 			this.gate, this.toolRegistry, this.codec, this.beacon, this.cancellations,
 			new ToolResultLimiter(this.properties), List.of(), null, this.locks, null, null);
 
-	private final FakeStartImportTool startTool = new FakeStartImportTool();
+	private final ExportFilterDraftStore draftStore = mock(ExportFilterDraftStore.class);
 
-	private final FakeStartExportTool exportTool = new FakeStartExportTool();
-
-	private final FakeStatusTool statusTool = new FakeStatusTool();
+	private final ExportLaunchService launchService = mock(ExportLaunchService.class);
 
 	private ExecutorService workers;
 
@@ -148,6 +153,12 @@ class ToolResourceLockGateTest {
 		when(this.toolRegistry.isContextMatched(anyString(), any(AiContext.class))).thenReturn(true);
 		when(this.toolRegistry.channelOf(anyString())).thenReturn(ToolMeta.Channel.BACKEND);
 		when(this.toolRegistry.riskOf(anyString())).thenReturn(ToolMeta.RiskLevel.READ);
+		this.manager.setExportFilterDraftStore(this.draftStore);
+		this.manager.setExportLaunchService(this.launchService);
+		when(this.draftStore.readConfirmed(anyString(), anyString()))
+			.thenReturn(new ExportFilterDraftStore.Draft(List.of(), 2L));
+		when(this.launchService.launch(any(ExportJobInput.class), any()))
+			.thenAnswer(invocation -> launchJob(5001L));
 		seedRun(RUN_A);
 		seedRun(RUN_B);
 	}
@@ -163,31 +174,31 @@ class ToolResourceLockGateTest {
 
 	@Test
 	void concurrentCallsOnSameTaskExecuteExactlyOnce() throws Exception {
-		this.startTool.blocking = true;
+		CountDownLatch entered = new CountDownLatch(1);
+		CountDownLatch release = new CountDownLatch(1);
+		AtomicInteger launches = new AtomicInteger();
+		when(this.launchService.launch(any(ExportJobInput.class), any())).thenAnswer(invocation -> {
+			launches.incrementAndGet();
+			entered.countDown();
+			release.await(5, TimeUnit.SECONDS);
+			return launchJob(5001L);
+		});
 		FrameWire wireA = attach(RUN_A);
 		FrameWire wireB = attach(RUN_B);
 
-		Future<ToolExecutionResult> first = this.workers
-			.submit(() -> this.manager.executeToolCalls(prompt(RUN_A), response("start_import", taskArgs())));
-		assertThat(this.startTool.entered.await(5, TimeUnit.SECONDS)).as("第一个调用已进入工具体（锁已到手）").isTrue();
+		Future<String> first = this.workers.submit(() -> executeHost(RUN_A));
+		assertThat(entered.await(5, TimeUnit.SECONDS)).as("第一个调用已进入工具体（锁已到手）").isTrue();
 		// I-1（复审裁决）：资源锁<b>不续租</b> —— 持锁期间调度器上不应出现任何续租任务
 		assertThat(this.renew.activeCount()).as("I-1：资源锁不续租，持锁期间零续租任务").isZero();
 
-		ToolExecutionResult second = this.manager.executeToolCalls(prompt(RUN_B),
-				response("start_import", taskArgs()));
-		this.startTool.release.countDown();
+		String second = executeHost(RUN_B);
+		release.countDown();
 		first.get(10, TimeUnit.SECONDS);
 		finish(RUN_A);
 		finish(RUN_B);
 
-		// 模型侧信封：blocked + RESOURCE_LOCKED + retryable=true（"等会儿再来"是可重试的）
-		ToolResultEnvelope envelope = envelopeOf(second);
-		assertThat(envelope.outcome()).isEqualTo(ToolOutcome.BLOCKED.wire());
-		assertThat(envelope.code()).isEqualTo(ToolOutcome.CODE_RESOURCE_LOCKED);
-		assertThat(envelope.ok()).isFalse();
-		assertThat(envelope.retryable()).isTrue();
 		// ① 恰一次执行：第二次没有进入工具体
-		assertThat(this.startTool.invocations.get()).as("同任务并发恰一执行").isEqualTo(1);
+		assertThat(launches.get()).as("同任务并发恰一执行").isEqualTo(1);
 
 		// ② 第二条 blocked / RESOURCE_LOCKED / executed=false（帧面 + 条目面）
 		Map<String, Object> blockedFrame = FrameContract.oneOfType(wireB.frames(), "tool_result");
@@ -196,9 +207,9 @@ class ToolResourceLockGateTest {
 			.containsEntry("executed", false)
 			.containsEntry("retryable", true)
 			.containsEntry("status", PendingToolCall.BLOCKED);
-		assertThat(String.valueOf(blockedFrame.get("result"))).contains("该任务已有作业在执行，本次未执行");
+		assertThat(second).contains("该任务已有作业在执行，本次未执行");
 
-		PendingToolCall blockedPending = this.store.pending(RUN_B, CALL_ID);
+		PendingToolCall blockedPending = this.store.pending(RUN_B, hostCallId(RUN_B));
 		assertThat(blockedPending.getStatus()).isEqualTo(PendingToolCall.BLOCKED);
 		assertThat(blockedPending.getCode()).isEqualTo(ToolOutcome.CODE_RESOURCE_LOCKED);
 		assertThat(blockedPending.isExecuted()).isFalse();
@@ -210,39 +221,10 @@ class ToolResourceLockGateTest {
 
 		// ④ 执行完释放：两个锁键都消失（TTL 之外没有残留）
 		assertThat(this.fake.string(LeaseKeys.task(TASK_ID))).isNull();
-		assertThat(this.fake.string(LeaseKeys.job(TASK_ID, "IMPORT"))).isNull();
+		assertThat(this.fake.string(LeaseKeys.job(TASK_ID, "EXPORT"))).isNull();
 		// 帧面：A 是成功，B 是阻断（都不抛）
 		assertThat(FrameContract.types(wireA.frames())).containsSubsequence("tool_start", "tool_result", "done");
 		assertThat(FrameContract.types(wireB.frames())).containsSubsequence("tool_start", "tool_result", "done");
-	}
-
-	// ── S2：帧序 tool_start → tool_result(blocked) → 后续照常 → done 无 error ──
-
-	@Test
-	void blockedCallKeepsFrameOrderAndDoesNotHaltBatch() {
-		// 别人已经持有该任务的锁（预置语料：另一个 owner）
-		this.lease.acquire(LeaseKeys.task(TASK_ID), this.properties.getLease().getResourceTtl(), "other:owner");
-		FrameWire wire = attach(RUN_A);
-
-		this.manager.executeToolCalls(promptWithBothTools(),
-				response(new AssistantMessage.ToolCall("call-lock-1", "function", "start_import", taskArgs()),
-						new AssistantMessage.ToolCall("call-lock-2", "function", "check_job_status", "{\"jobId\":1}")));
-		finish(RUN_A);
-
-		List<Map<String, Object>> frames = wire.frames();
-		assertThat(FrameContract.types(frames)).containsExactly("start", "suspended", "tool_start", "tool_result",
-				"tool_start", "tool_result", "done");
-		assertThat(FrameContract.types(frames)).doesNotContain("error");
-		FrameContract.assertConformant(frames);
-
-		List<Map<String, Object>> results = FrameContract.ofType(frames, "tool_result");
-		assertThat(results.get(0)).containsEntry("outcome", ToolOutcome.BLOCKED.wire())
-			.containsEntry("code", ToolOutcome.CODE_RESOURCE_LOCKED)
-			.containsEntry("executed", false);
-		// 后续调用照常执行（haltsBatch 只认 FAILED）
-		assertThat(results.get(1)).containsEntry("outcome", ToolOutcome.OK.wire()).containsEntry("executed", true);
-		assertThat(this.statusTool.invocations.get()).isEqualTo(1);
-		assertThat(this.startTool.invocations.get()).as("被锁挡住的那次没有执行").isZero();
 	}
 
 	// ── S3：撞锁不消耗认领（释放后重跑可执行） ─────────────────────────────
@@ -254,21 +236,21 @@ class ToolResourceLockGateTest {
 			.lease();
 		FrameWire wire = attach(RUN_A);
 
-		this.manager.executeToolCalls(prompt(RUN_A), response("start_import", taskArgs()));
+		executeHost(RUN_A);
 		finish(RUN_A);
 
 		assertThat(FrameContract.oneOfType(wire.frames(), "tool_result")).containsEntry("code",
 				ToolOutcome.CODE_RESOURCE_LOCKED);
-		assertThat(this.store.claimedBy(RUN_A, CALL_ID)).as("被锁挡住不占 ai:claim:").isNull();
+		assertThat(this.store.claimedBy(RUN_A, hostCallId(RUN_A))).as("被锁挡住不占 ai:claim:").isNull();
 		assertThat(this.store.ledger(RUN_A)).isEmpty();
 
-		// 锁释放后重跑同一 toolCallId（换一轮 run）：可以执行，且台账一条
+		// 锁释放后重跑（换一轮 run）：可以执行，且台账一条
 		this.lease.release(other);
 		assertThat(this.fake.string(LeaseKeys.task(TASK_ID))).isNull();
-		this.manager.executeToolCalls(prompt(RUN_B), response("start_import", taskArgs()));
+		executeHost(RUN_B);
 		finish(RUN_B);
 
-		assertThat(this.startTool.invocations.get()).isEqualTo(1);
+		verify(this.launchService, times(1)).launch(any(ExportJobInput.class), any());
 		assertThat(this.store.ledger(RUN_B)).hasSize(1);
 	}
 
@@ -300,16 +282,17 @@ class ToolResourceLockGateTest {
 
 	@Test
 	void locksAreReleasedInFinallyEvenWhenToolThrows() {
-		this.startTool.failWith = new IllegalStateException("导入执行失败（受控）");
+		when(this.launchService.launch(any(ExportJobInput.class), any()))
+			.thenThrow(new IllegalStateException("导出执行失败（受控）"));
 		FrameWire wire = attach(RUN_A);
 
-		this.manager.executeToolCalls(prompt(RUN_A), response("start_import", taskArgs()));
+		executeHost(RUN_A);
 		finish(RUN_A);
 
 		assertThat(FrameContract.oneOfType(wire.frames(), "tool_result")).containsEntry("outcome",
 				ToolOutcome.FAILED.wire());
 		assertThat(this.fake.string(LeaseKeys.task(TASK_ID))).as("异常路径也必须归还").isNull();
-		assertThat(this.fake.string(LeaseKeys.job(TASK_ID, "IMPORT"))).isNull();
+		assertThat(this.fake.string(LeaseKeys.job(TASK_ID, "EXPORT"))).isNull();
 		assertThat(this.renew.activeCount()).as("释放路径不遗留续租任务（本层不续租，I-1）").isZero();
 	}
 
@@ -336,25 +319,25 @@ class ToolResourceLockGateTest {
 		this.identity.close();
 		this.identity = com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L);
 
-		this.manager.executeToolCalls(prompt(RUN_A), response("start_import", taskArgs()));
+		executeHost(RUN_A);
 		finish(RUN_A);
 
-		assertThat(this.startTool.invocations.get()).as("共享锁不可确认时危险工具不得执行").isZero();
+		verify(this.launchService, never()).launch(any(ExportJobInput.class), any());
 		assertThat(FrameContract.oneOfType(unavailableWire.frames(), "tool_result"))
 			.containsEntry("outcome", ToolOutcome.BLOCKED.wire())
 			.containsEntry("code", ToolOutcome.CODE_PRECHECK_UNAVAILABLE)
 			.containsEntry("executed", false);
-		assertThat(this.store.claimedBy(RUN_A, CALL_ID)).as("未执行不得消耗认领").isNull();
+		assertThat(this.store.claimedBy(RUN_A, hostCallId(RUN_A))).as("未执行不得消耗认领").isNull();
 		assertThat(this.store.ledger(RUN_A)).as("未执行不得写业务台账").isEmpty();
 
 		this.fake.heal();
 		FrameWire recoveredWire = attach(RUN_B);
 		this.identity.close();
 		this.identity = com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L);
-		this.manager.executeToolCalls(prompt(RUN_B), response("start_import", taskArgs()));
+		executeHost(RUN_B);
 		finish(RUN_B);
 
-		assertThat(this.startTool.invocations.get()).as("Redis 恢复后同一业务动作可以重新执行").isEqualTo(1);
+		verify(this.launchService, times(1)).launch(any(ExportJobInput.class), any());
 		assertThat(FrameContract.oneOfType(recoveredWire.frames(), "tool_result"))
 			.containsEntry("outcome", ToolOutcome.OK.wire())
 			.containsEntry("executed", true);
@@ -365,7 +348,7 @@ class ToolResourceLockGateTest {
 		LeaseService emptyJobLease = new LeaseService(this.fake.redis, this.properties, this.renew, "instance-lock") {
 			@Override
 			public AcquireResult acquire(String key, Duration ttl, String owner) {
-				if (LeaseKeys.job(TASK_ID, "IMPORT").equals(key)) {
+				if (LeaseKeys.job(TASK_ID, "EXPORT").equals(key)) {
 					return new AcquireResult(AcquireOutcome.ACQUIRED, null, false);
 				}
 				return super.acquire(key, ttl, owner);
@@ -373,7 +356,7 @@ class ToolResourceLockGateTest {
 		};
 		ToolResourceLocks locks = new ToolResourceLocks(emptyJobLease, this.properties);
 
-		ToolResourceLocks.LockHandle handle = locks.acquire(TASK_ID, "IMPORT", "test-owner");
+		ToolResourceLocks.LockHandle handle = locks.acquire(TASK_ID, "EXPORT", "test-owner");
 
 		assertThat(handle.outcome()).isEqualTo(ToolResourceLocks.LockOutcome.UNAVAILABLE);
 		assertThat(handle.created()).isEmpty();
@@ -421,10 +404,10 @@ class ToolResourceLockGateTest {
 		int before = this.fake.scriptCalls.get();
 		FrameWire wire = attach(RUN_A);
 
-		this.manager.executeToolCalls(prompt(RUN_A), response("start_import", taskArgs()));
+		executeHost(RUN_A);
 		finish(RUN_A);
 
-		assertThat(this.startTool.invocations.get()).isEqualTo(1);
+		verify(this.launchService, times(1)).launch(any(ExportJobInput.class), any());
 		assertThat(FrameContract.oneOfType(wire.frames(), "tool_result")).containsEntry("outcome",
 				ToolOutcome.OK.wire());
 		assertThat(this.fake.scriptCalls.get()).as("关掉开关即零锁往返").isEqualTo(before);
@@ -435,11 +418,11 @@ class ToolResourceLockGateTest {
 	@Test
 	void jobLockOnlyBlocksTheCallAndReturnsTheTaskLockItJustTook() {
 		// 只占作业级锁、任务级锁空闲 ⇒ 调用方先拿到任务锁，再被作业锁挡下
-		this.lease.acquire(LeaseKeys.job(TASK_ID, "IMPORT"), this.properties.getLease().getResourceTtl(), "other:owner");
+		this.lease.acquire(LeaseKeys.job(TASK_ID, "EXPORT"), this.properties.getLease().getResourceTtl(), "other:owner");
 		assertThat(this.fake.string(LeaseKeys.task(TASK_ID))).as("语料：任务级锁确实空闲").isNull();
 		FrameWire wire = attach(RUN_A);
 
-		this.manager.executeToolCalls(prompt(RUN_A), response("start_import", taskArgs()));
+		executeHost(RUN_A);
 		finish(RUN_A);
 
 		assertThat(FrameContract.oneOfType(wire.frames(), "tool_result"))
@@ -448,10 +431,10 @@ class ToolResourceLockGateTest {
 			.containsEntry("executed", false);
 		// 被 job 锁挡下 ⇒ 本次创建的 task 锁必须就地归还（否则白占一个 resource-ttl）
 		assertThat(this.fake.string(LeaseKeys.task(TASK_ID))).as("本次创建的 task 锁已归还").isNull();
-		assertThat(this.fake.string(LeaseKeys.job(TASK_ID, "IMPORT"))).as("别人的 job 锁不得误删")
+		assertThat(this.fake.string(LeaseKeys.job(TASK_ID, "EXPORT"))).as("别人的 job 锁不得误删")
 			.endsWith("|other:owner");
-		assertThat(this.startTool.invocations.get()).isZero();
-		assertThat(this.store.claimedBy(RUN_A, CALL_ID)).as("被挡不占认领").isNull();
+		verify(this.launchService, never()).launch(any(ExportJobInput.class), any());
+		assertThat(this.store.claimedBy(RUN_A, hostCallId(RUN_A))).as("被挡不占认领").isNull();
 		assertThat(this.store.ledger(RUN_A)).isEmpty();
 	}
 
@@ -464,12 +447,12 @@ class ToolResourceLockGateTest {
 		this.lease.acquire(LeaseKeys.job(TASK_ID, "IMPORT"), this.properties.getLease().getResourceTtl(), "other:owner");
 		FrameWire wire = attach(RUN_A);
 
-		this.manager.executeToolCalls(prompt(RUN_A, List.of(this.exportTool)), response("start_export", taskArgs()));
+		executeHost(RUN_A);
 		finish(RUN_A);
 
 		assertThat(FrameContract.oneOfType(wire.frames(), "tool_result")).containsEntry("outcome", ToolOutcome.OK.wire())
 			.containsEntry("executed", true);
-		assertThat(this.exportTool.invocations.get()).isEqualTo(1);
+		verify(this.launchService, times(1)).launch(any(ExportJobInput.class), any());
 		assertThat(this.fake.string(LeaseKeys.task(TASK_ID))).as("终态归还 task 锁").isNull();
 		assertThat(this.fake.string(LeaseKeys.job(TASK_ID, "IMPORT"))).as("别的作业类型不受影响").isNotNull();
 	}
@@ -550,8 +533,38 @@ class ToolResourceLockGateTest {
 		RunSnapshot snapshot = this.store.seedRun(runId, SESSION_ID);
 		snapshot.setTenantId(1L);
 		snapshot.setUserId(101L);
-		snapshot.setContext(AiContext.of("import", "IMPORT", "IMPORT", TASK_ID, null).toMap());
+		snapshot.setContext(AiContext.of("export", "EXPORT", "EXPORT", TASK_ID, null).toMap());
 		this.store.save(snapshot);
+	}
+
+	private static Job launchJob(long jobId) {
+		Job job = new Job();
+		job.setId(jobId);
+		job.setTaskId(TASK_ID);
+		job.setJobType(Job.JobType.EXPORT);
+		job.setStatus(Job.JobStatus.RUNNING);
+		return job;
+	}
+
+	private static String hostCallId(String runId) {
+		return ExportStartForm.toolCallId(runId, TASK_ID);
+	}
+
+	private PendingToolCall hostPending(String runId) {
+		PendingToolCall pending = new PendingToolCall();
+		pending.setToolCallId(hostCallId(runId));
+		pending.setName(AiToolNames.START_EXPORT);
+		pending.setType("function");
+		pending.setArguments(taskArgs());
+		pending.setKind(PendingToolCall.KIND_CONFIRM);
+		pending.setStatus(PendingToolCall.APPROVED);
+		pending.setHostIssued(true);
+		this.store.putPending(runId, pending);
+		return pending;
+	}
+
+	private String executeHost(String runId) {
+		return this.manager.resolvePending(runId, prompt(runId), hostPending(runId));
 	}
 
 	private FrameWire attach(String runId) {
@@ -570,98 +583,10 @@ class ToolResourceLockGateTest {
 	}
 
 	private Prompt prompt(String runId) {
-		return prompt(runId, List.of(this.startTool));
-	}
-
-	private Prompt promptWithBothTools() {
-		return prompt(RUN_A, List.of(this.startTool, this.statusTool));
-	}
-
-	private Prompt prompt(String runId, List<Object> tools) {
-		List<ToolCallback> callbacks = List.of(MethodToolCallbackProvider.builder()
-			.toolObjects(tools.toArray())
-			.build()
-			.getToolCallbacks());
 		ToolCallingChatOptions options = ToolCallingChatOptions.builder()
-			.toolCallbacks(callbacks)
 			.toolContext(Map.of("runId", runId, "sessionId", SESSION_ID))
 			.build();
-		return new Prompt(List.of(new UserMessage("请发起导入")), options);
-	}
-
-	private static ChatResponse response(String tool, String args) {
-		return response(new AssistantMessage.ToolCall(CALL_ID, "function", tool, args));
-	}
-
-	private static ChatResponse response(AssistantMessage.ToolCall... calls) {
-		AssistantMessage assistant = AssistantMessage.builder().toolCalls(List.of(calls)).build();
-		return new ChatResponse(List.of(new Generation(assistant)));
-	}
-
-	/** 受控替身：{@code start_import}（可阻塞/可抛错，用来把并发窗口确定化）。 */
-	static class FakeStartImportTool {
-
-		final AtomicInteger invocations = new AtomicInteger();
-
-		final CountDownLatch entered = new CountDownLatch(1);
-
-		final CountDownLatch release = new CountDownLatch(1);
-
-		volatile boolean blocking;
-
-		volatile RuntimeException failWith;
-
-		@Tool(name = "start_import", description = "受控替身：启动导入作业")
-		public String startImport(@ToolParam(description = "任务ID") Long taskId) throws InterruptedException {
-			this.invocations.incrementAndGet();
-			this.entered.countDown();
-			if (this.blocking) {
-				this.release.await(10, TimeUnit.SECONDS);
-			}
-			if (this.failWith != null) {
-				throw this.failWith;
-			}
-			return "导入作业已启动（作业 #4221）";
-		}
-
-	}
-
-	/** 受控替身：{@code start_export}（M-3 的"不同作业类型不互相阻塞"对照）。 */
-	static class FakeStartExportTool {
-
-		final AtomicInteger invocations = new AtomicInteger();
-
-		@Tool(name = "start_export", description = "受控替身：启动导出作业")
-		public String startExport(@ToolParam(description = "任务ID") Long taskId) {
-			this.invocations.incrementAndGet();
-			return "导出作业已启动（作业 #5001）";
-		}
-
-	}
-
-	/** 同批第二个调用（证明被锁挡住的那条不触发停批）。 */
-	static class FakeStatusTool {
-
-		final AtomicInteger invocations = new AtomicInteger();
-
-		@Tool(name = "check_job_status", description = "受控替身：查作业状态")
-		public String checkJobStatus(@ToolParam(description = "作业ID") Long jobId) {
-			this.invocations.incrementAndGet();
-			return "作业 #" + jobId + " 状态:RUNNING";
-		}
-
-	}
-
-	/** 模型侧信封（阻断路径上必须是 blocked，不被裁成空串）。 */
-	private static ToolResultEnvelope envelopeOf(ToolExecutionResult result) {
-		return result.conversationHistory()
-			.stream()
-			.filter(ToolResponseMessage.class::isInstance)
-			.map(ToolResponseMessage.class::cast)
-			.flatMap(message -> message.getResponses().stream())
-			.map(response -> ToolResultEnvelope.fromJson(response.responseData()))
-			.findFirst()
-			.orElseThrow();
+		return new Prompt(List.of(new UserMessage("继续启动导出")), options);
 	}
 
 }

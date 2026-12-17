@@ -70,7 +70,7 @@ class RunStoreWalConvergeTest {
 		this.appender.list.clear();
 		PendingToolCall pending = new PendingToolCall();
 		pending.setToolCallId(CALL_ID);
-		pending.setName("start_import");
+		pending.setName("create_task");
 		pending.setKind(PendingToolCall.KIND_CONFIRM);
 		this.store.putPending(RUN_ID, pending);
 	}

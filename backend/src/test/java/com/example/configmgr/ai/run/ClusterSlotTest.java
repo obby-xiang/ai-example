@@ -309,7 +309,7 @@ class ClusterSlotTest {
 	private PendingToolCall entry(String toolCallId) {
 		PendingToolCall pending = new PendingToolCall();
 		pending.setToolCallId(toolCallId);
-		pending.setName("start_import");
+		pending.setName("create_task");
 		pending.setKind(PendingToolCall.KIND_BACKEND);
 		pending.setStatus(PendingToolCall.EXECUTED);
 		pending.setOutcome(ToolOutcome.OK.wire());

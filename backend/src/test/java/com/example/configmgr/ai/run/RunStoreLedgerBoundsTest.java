@@ -32,7 +32,7 @@ class RunStoreLedgerBoundsTest {
 
 	private static String record(int index) {
 		return "{\"atMs\":\"" + index + "\",\"toolCallId\":\"c-" + index
-				+ "\",\"name\":\"start_import\",\"outcome\":\"ok\",\"code\":null,\"resultText\":\"r\"}";
+				+ "\",\"name\":\"create_task\",\"outcome\":\"ok\",\"code\":null,\"resultText\":\"r\"}";
 	}
 
 	private void seed(int count) {

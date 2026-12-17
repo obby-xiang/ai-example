@@ -767,7 +767,7 @@ class ResumeDispatchExhaustionEndingTest {
 	private void seedDecidedToolCall() {
 		PendingToolCall pending = new PendingToolCall();
 		pending.setToolCallId(CALL_ID);
-		pending.setName("start_publish");
+		pending.setName("create_task");
 		pending.setType("function");
 		pending.setArguments("{}");
 		pending.setKind(PendingToolCall.KIND_CONFIRM);

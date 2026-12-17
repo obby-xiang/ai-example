@@ -1177,7 +1177,7 @@ class ConfirmGateLeaseTest {
 	}
 
 	private void seedSuspended(String status) {
-		seedSuspended(status, PendingToolCall.KIND_CONFIRM, "start_publish");
+		seedSuspended(status, PendingToolCall.KIND_CONFIRM, "create_task");
 	}
 
 	private void seedSuspended(String status, String kind, String name) {
@@ -1210,7 +1210,7 @@ class ConfirmGateLeaseTest {
 	private static PendingToolCall pendingEntry(String status) {
 		PendingToolCall pending = new PendingToolCall();
 		pending.setToolCallId(TOOL_CALL_ID);
-		pending.setName("start_publish");
+		pending.setName("create_task");
 		pending.setType("function");
 		pending.setArguments("{}");
 		pending.setKind(PendingToolCall.KIND_CONFIRM);

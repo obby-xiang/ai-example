@@ -275,7 +275,7 @@ class RunStoreIdempotencyIndexTest {
 	private PendingToolCall entry(String toolCallId) {
 		PendingToolCall pending = new PendingToolCall();
 		pending.setToolCallId(toolCallId);
-		pending.setName("start_import");
+		pending.setName("create_task");
 		pending.setKind(PendingToolCall.KIND_BACKEND);
 		pending.setStatus(PendingToolCall.EXECUTED);
 		pending.setOutcome(ToolOutcome.OK.wire());
@@ -286,7 +286,7 @@ class RunStoreIdempotencyIndexTest {
 
 	/** 批③a 之前的台账记录形态：没有 idemKey，也没有 ai:idem 索引。 */
 	private String legacyRecord(String toolCallId, String resultText) {
-		return "{\"atMs\":1,\"toolCallId\":\"" + toolCallId + "\",\"name\":\"start_import\",\"kind\":\"backend\","
+		return "{\"atMs\":1,\"toolCallId\":\"" + toolCallId + "\",\"name\":\"create_task\",\"kind\":\"backend\","
 				+ "\"outcome\":\"ok\",\"code\":null,\"resultText\":\"" + resultText + "\"}";
 	}
 

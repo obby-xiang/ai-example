@@ -63,15 +63,15 @@ class SseChatEmitterResponsePathTest {
         assertThat(this.archived.get(0)).containsKeys("type", "seq", "atMs", "preflight")
                 .containsEntry("type", "confirm_request")
                 .containsEntry("toolCallId", "call-confirm")
-                .containsEntry("name", "start_import")
+                .containsEntry("name", "create_task")
                 .containsEntry("args", "{\"taskId\":7}")
                 .containsEntry("summary", "{\"taskId\":7}")
-                .containsEntry("irreversible", false)
+                .doesNotContainKey("irreversible")
                 .doesNotContainKey("callback");
         assertThat(this.archived.get(1)).containsKeys("type", "seq", "atMs", "expiresAt")
                 .containsEntry("type", "frontend_tool_request")
                 .containsEntry("toolCallId", "call-frontend")
-                .containsEntry("name", "start_import")
+                .containsEntry("name", "create_task")
                 .containsEntry("args", "{\"taskId\":7}")
                 .containsEntry("timeoutSeconds", 30)
                 .doesNotContainKey("callback");
@@ -80,7 +80,7 @@ class SseChatEmitterResponsePathTest {
     private static PendingToolCall pending(String toolCallId) {
         PendingToolCall pending = new PendingToolCall();
         pending.setToolCallId(toolCallId);
-        pending.setName("start_import");
+        pending.setName("create_task");
         pending.setKind(PendingToolCall.KIND_CONFIRM);
         pending.setArguments("{\"taskId\":7}");
         return pending;

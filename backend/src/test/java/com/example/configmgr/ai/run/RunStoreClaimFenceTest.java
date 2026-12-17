@@ -150,7 +150,7 @@ class RunStoreClaimFenceTest {
 		inMemory.useLeaseFacility(this.leaseA);
 		PendingToolCall entry = new PendingToolCall();
 		entry.setToolCallId("c-1");
-		entry.setName("start_import");
+		entry.setName("create_task");
 		entry.setKind(PendingToolCall.KIND_BACKEND);
 		inMemory.seedPending(RUN_ID, entry);
 		this.leaseA.tryAcquireFenced(inMemory.runLeaseKey(RUN_ID), inMemory.fenceKey(RUN_ID),
@@ -172,7 +172,7 @@ class RunStoreClaimFenceTest {
 	private void seedPending() {
 		PendingToolCall pending = new PendingToolCall();
 		pending.setToolCallId("c-1");
-		pending.setName("start_import");
+		pending.setName("create_task");
 		pending.setKind(PendingToolCall.KIND_BACKEND);
 		this.storeA.putPending(RUN_ID, pending);
 	}

@@ -46,16 +46,6 @@ public final class AiToolNames {
 
     public static final String START_EXPORT = "start_export";
 
-    /**
-     * 导入类作业发起工具名：不注册为模型工具（{@link #ALL} 不含它们，{@code AiTools} 无对应
-     * {@code @Tool}），仅用于 {@link ConfirmTool} 的作业类型映射。
-     */
-    public static final String START_PRECHECK = "start_precheck";
-
-    public static final String START_IMPORT = "start_import";
-
-    public static final String START_PUBLISH = "start_publish";
-
     public static final String DOWNLOAD_EXPORT_FILES = "download_export_files";
 
     public static final String NAVIGATE_TO = "navigate_to";
@@ -104,14 +94,10 @@ public final class AiToolNames {
     /**
      * 进确认门、发作业的工具 → 作业类型 / 任务类型。
      *
-     * <p>预检、目标校验与资源锁共用这一份映射。导入类三项不注册为模型工具，
-     * 仅保留作业类型映射。
+     * <p>预检、目标校验与资源锁共用这一份映射。
      */
     public enum ConfirmTool {
-        START_EXPORT(AiToolNames.START_EXPORT, Job.JobType.EXPORT, Task.TaskType.EXPORT),
-        START_PRECHECK(AiToolNames.START_PRECHECK, Job.JobType.PRECHECK, Task.TaskType.IMPORT),
-        START_IMPORT(AiToolNames.START_IMPORT, Job.JobType.IMPORT, Task.TaskType.IMPORT),
-        START_PUBLISH(AiToolNames.START_PUBLISH, Job.JobType.PUBLISH, Task.TaskType.IMPORT);
+        START_EXPORT(AiToolNames.START_EXPORT, Job.JobType.EXPORT, Task.TaskType.EXPORT);
 
         private final String toolName;
 
@@ -134,7 +120,7 @@ public final class AiToolNames {
         }
 
         /**
-         * 该作业类型要求任务本身是哪一类（导出任务发 EXPORT，其余都发在导入任务上）。
+         * 该工具要求任务本身是哪一类（导出作业要求 EXPORT 任务）。
          */
         public Task.TaskType taskType() {
             return this.taskType;

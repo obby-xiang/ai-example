@@ -135,9 +135,9 @@ class SpToolCallingManagerRecordIdentityRecoveryTest {
 		when(this.toolRegistry.channelOf("navigate_to")).thenReturn(ToolMeta.Channel.FRONTEND);
 		when(this.toolRegistry.riskOf("navigate_to")).thenReturn(ToolMeta.RiskLevel.READ);
 		when(this.toolRegistry.categoryOf("navigate_to")).thenReturn(ToolMeta.Category.J);
-		when(this.toolRegistry.channelOf("start_import")).thenReturn(ToolMeta.Channel.BACKEND);
-		when(this.toolRegistry.riskOf("start_import")).thenReturn(ToolMeta.RiskLevel.DANGER);
-		when(this.toolRegistry.categoryOf("start_import")).thenReturn(ToolMeta.Category.J);
+		when(this.toolRegistry.channelOf("start_export")).thenReturn(ToolMeta.Channel.BACKEND);
+		when(this.toolRegistry.riskOf("start_export")).thenReturn(ToolMeta.RiskLevel.DANGER);
+		when(this.toolRegistry.categoryOf("start_export")).thenReturn(ToolMeta.Category.J);
 		ConfirmGate gate = new ConfirmGate(this.store, this.registry, this.properties, this.cancellations, this.beacon,
 				List.of());
 		this.manager = SpToolCallingManagerTestFactory.create(this.store, this.registry, gate, this.toolRegistry, this.codec,
@@ -382,7 +382,7 @@ class SpToolCallingManagerRecordIdentityRecoveryTest {
 		ToolExecutionEnvelope envelope = ToolExecutionEnvelope.fromSnapshot(seeded, 0L);
 		this.store.deleteRun(RUN_ID, RECORD_IDENTITY.tenantId(), RECORD_IDENTITY.userId());
 		assertThatRequestThreadHasNoIdentity();
-		FakeStartImportTool danger = new FakeStartImportTool();
+		FakeStartExportTool danger = new FakeStartExportTool();
 
 		ToolExecutionResult result = this.manager.executeToolCalls(promptWithCallback(envelope, danger),
 				startImportResponse());
@@ -497,7 +497,7 @@ class SpToolCallingManagerRecordIdentityRecoveryTest {
 
 	private static ChatResponse startImportResponse() {
 		AssistantMessage assistant = AssistantMessage.builder()
-			.toolCalls(List.of(new AssistantMessage.ToolCall("call-start-import", "function", "start_import",
+			.toolCalls(List.of(new AssistantMessage.ToolCall("call-start-import", "function", "start_export",
 					"{\"taskId\":7}")))
 			.build();
 		return new ChatResponse(List.of(new Generation(assistant)));

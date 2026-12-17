@@ -469,7 +469,7 @@ class ConfirmGateDeadlockResumeTest {
     private static PendingToolCall pendingKind(String kind, String status) {
         PendingToolCall pending = new PendingToolCall();
         pending.setToolCallId(TOOL_CALL_ID);
-        pending.setName("start_publish");
+        pending.setName("create_task");
         pending.setKind(kind);
         pending.setStatus(status);
         return pending;
@@ -478,7 +478,7 @@ class ConfirmGateDeadlockResumeTest {
     private static PendingToolCall pendingFor(String toolCallId, String status) {
         PendingToolCall pending = new PendingToolCall();
         pending.setToolCallId(toolCallId);
-        pending.setName("start_publish");
+        pending.setName("create_task");
         pending.setKind(PendingToolCall.KIND_CONFIRM);
         pending.setStatus(status);
         return pending;

@@ -69,7 +69,7 @@ public class JobService {
      *
      * <p><b>终态判据与真实作业一致</b>：CANCELLED 恒拒；其余任务状态仅作展示，
      * 最终作业按任务类型核对 —— IMPORT 须存在 PUBLISH 成功作业、EXPORT 须存在 EXPORT 成功作业。
-     * 预检查成功不构成最终作业，因此 start_import / start_precheck 仍可继续；
+     * 预检查成功不构成最终作业，因此人工 PRECHECK / IMPORT 仍可按既有作业口径继续；
      * 任务联动写失败导致 ACTIVE/FAILED 残留时，已有成功最终作业同样拒绝重复创建。
      *
      * <p>与 {@link #assertNoJobInFlight} 同在落库之前抛出（被拒请求不留 PENDING 行）。

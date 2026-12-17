@@ -70,7 +70,7 @@ class TranscriptEntriesTest {
 		pending.setResultText("工具原文");
 		List<Message> history = List.of(ToolResponseMessage.builder()
 			.responses(List.of(new ToolResponseMessage.ToolResponse("c-1", "list_tasks",
-					ToolResultClearing.placeholder("list_tasks", 1200, "c-1"))))
+					ToolResultClearing.placeholder())))
 			.build());
 
 		List<TranscriptEntry> entries = TranscriptEntries.fromRunTerminal(history, Map.of("c-1", pending), "run-a", 100L, false, null, null);
@@ -83,7 +83,7 @@ class TranscriptEntriesTest {
 	void clearedPlaceholderIsNeverWrittenWithoutPendingOriginal() {
 		List<Message> history = List.of(ToolResponseMessage.builder()
 			.responses(List.of(new ToolResponseMessage.ToolResponse("c-1", "list_tasks",
-					ToolResultClearing.placeholder("list_tasks", 1200, "c-1"))))
+					ToolResultClearing.placeholder())))
 			.build());
 
 		assertThat(TranscriptEntries.fromRunTerminal(history, Map.of(), "run-a", 100L, false, null, null)).isEmpty();
@@ -280,7 +280,7 @@ class TranscriptEntriesTest {
 	void toolCallStateCarriesStructuredJobTargetAndLegacyStateStaysUnknown() {
 		PendingToolCall pending = new PendingToolCall();
 		pending.setToolCallId("c-job");
-		pending.setName("start_publish");
+		pending.setName("create_task");
 		pending.setKind(PendingToolCall.KIND_CONFIRM);
 		pending.setArguments("{\"taskId\":7}");
 		pending.setStatus(PendingToolCall.EXECUTED);

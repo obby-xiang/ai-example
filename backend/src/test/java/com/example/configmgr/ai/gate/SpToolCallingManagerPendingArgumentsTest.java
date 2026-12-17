@@ -94,7 +94,7 @@ class SpToolCallingManagerPendingArgumentsTest {
             throw new ResourceNotFoundException("unknown definition");
         });
         this.preflight = ToolPreflightServiceTestFactory.create(mock(JobService.class), mock(TaskFileRepository.class),
-                mock(ConfigStagingRowRepository.class), definitionService);
+                definitionService);
     }
 
     @Test

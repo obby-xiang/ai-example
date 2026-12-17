@@ -584,7 +584,7 @@ public class ResilientChatService {
         MemoryWindowSnapshot snapshot = memoryWindowSnapshot(sessionId);
         List<Message> memory = snapshot != null ? snapshot.messages() : this.chatMemory.get(sessionId);
         if (this.taskSlotResolver != null) {
-            context = this.taskSlotResolver.enrich(context, request.message(), memory);
+            context = this.taskSlotResolver.enrich(context);
         }
         return new FirstTurnMemory(context, existed, startedAt, snapshot, memory);
     }
@@ -5866,7 +5866,7 @@ public class ResilientChatService {
         MemoryWindow.Budget windowBudget = MemoryWindow.Budget.from(this.properties);
         Set<String> protectedIds = protectedToolCallIds(runId, sessionId);
         Set<String> activeRunIds = protectedActiveRunIds(runId, sessionId);
-        MemoryWindow.Plan window = MemoryWindow.plan(currentMemory, windowBudget, protectedIds, activeRunIds);
+        MemoryWindow.Plan window = MemoryWindow.plan(currentMemory, windowBudget, activeRunIds);
         MemoryWindow.emit(runId, sessionId, window, windowBudget);
         List<Message> windowed = window.messages();
         ContextCompactor.Outcome outcome = null;

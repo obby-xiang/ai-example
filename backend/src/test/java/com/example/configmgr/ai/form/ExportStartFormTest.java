@@ -138,7 +138,7 @@ class ExportStartFormTest {
         JobService jobService = mock(JobService.class);
         when(jobService.findTask(TASK_ID)).thenReturn(java.util.Optional.of(task));
         ToolPreflightService preflight = ToolPreflightServiceTestFactory.create(jobService,
-                mock(TaskFileRepository.class), mock(ConfigStagingRowRepository.class), mock(DefinitionService.class));
+                mock(TaskFileRepository.class), mock(DefinitionService.class));
         preflight.setExportFilterSchemaService(this.filterSchemaService);
         preflight.setExportFilterConditionValidator(new ExportFilterConditionValidator(
                 this.filterSchemaService, mock(ExportFilterOptionService.class)));
@@ -209,7 +209,7 @@ class ExportStartFormTest {
         Task task = exportTask();
         when(jobService.findTask(TASK_ID)).thenReturn(java.util.Optional.of(task));
         ToolPreflightService preflight = ToolPreflightServiceTestFactory.create(jobService,
-                mock(TaskFileRepository.class), mock(ConfigStagingRowRepository.class), mock(DefinitionService.class));
+                mock(TaskFileRepository.class), mock(DefinitionService.class));
         ExportFilterSchemaService schemaService = mock(ExportFilterSchemaService.class);
         ExportFilterDraftStore draftStore = mock(ExportFilterDraftStore.class);
         preflight.setExportFilterSchemaService(schemaService);
@@ -271,7 +271,7 @@ class ExportStartFormTest {
         JobService jobService = mock(JobService.class);
         when(jobService.findTask(TASK_ID)).thenReturn(java.util.Optional.of(exportTask()));
         ToolPreflightService preflight = ToolPreflightServiceTestFactory.create(jobService,
-                mock(TaskFileRepository.class), mock(ConfigStagingRowRepository.class), mock(DefinitionService.class));
+                mock(TaskFileRepository.class), mock(DefinitionService.class));
         preflight.setExportFilterSchemaService(this.filterSchemaService);
         preflight.setExportFilterConditionValidator(new ExportFilterConditionValidator(
                 this.filterSchemaService, mock(ExportFilterOptionService.class)));
@@ -295,7 +295,7 @@ class ExportStartFormTest {
         JobService jobService = mock(JobService.class);
         when(jobService.findTask(TASK_ID)).thenReturn(java.util.Optional.of(exportTask()));
         ToolPreflightService preflight = ToolPreflightServiceTestFactory.create(jobService,
-                mock(TaskFileRepository.class), mock(ConfigStagingRowRepository.class), mock(DefinitionService.class));
+                mock(TaskFileRepository.class), mock(DefinitionService.class));
         preflight.setExportFilterSchemaService(this.filterSchemaService);
         preflight.setExportFilterConditionValidator(new ExportFilterConditionValidator(
                 this.filterSchemaService, mock(ExportFilterOptionService.class)));
@@ -318,7 +318,7 @@ class ExportStartFormTest {
         JobService jobService = mock(JobService.class);
         when(jobService.findTask(TASK_ID)).thenReturn(java.util.Optional.of(exportTask()));
         ToolPreflightService preflight = ToolPreflightServiceTestFactory.create(jobService,
-                mock(TaskFileRepository.class), mock(ConfigStagingRowRepository.class), mock(DefinitionService.class));
+                mock(TaskFileRepository.class), mock(DefinitionService.class));
         preflight.setExportFilterSchemaService(this.filterSchemaService);
         preflight.setExportFilterConditionValidator(new ExportFilterConditionValidator(
                 this.filterSchemaService, mock(ExportFilterOptionService.class)));
@@ -341,7 +341,7 @@ class ExportStartFormTest {
         Task task = exportTask();
         when(jobService.findTask(TASK_ID)).thenReturn(java.util.Optional.of(task));
         ToolPreflightService preflight = ToolPreflightServiceTestFactory.create(jobService,
-                mock(TaskFileRepository.class), mock(ConfigStagingRowRepository.class), mock(DefinitionService.class));
+                mock(TaskFileRepository.class), mock(DefinitionService.class));
         preflight.setExportFilterSchemaService(this.filterSchemaService);
         preflight.setExportFilterConditionValidator(new ExportFilterConditionValidator(
                 this.filterSchemaService, mock(ExportFilterOptionService.class)));
@@ -829,7 +829,7 @@ class ExportStartFormTest {
                                                ExportFilterDraftStore.Draft current) {
         when(jobService.findTask(TASK_ID)).thenReturn(java.util.Optional.of(task));
         ToolPreflightService preflight = ToolPreflightServiceTestFactory.create(jobService,
-                mock(TaskFileRepository.class), mock(ConfigStagingRowRepository.class), mock(DefinitionService.class));
+                mock(TaskFileRepository.class), mock(DefinitionService.class));
         ExportFilterSchemaService schemaService = mock(ExportFilterSchemaService.class);
         ExportFilterDraftStore draftStore = mock(ExportFilterDraftStore.class);
         preflight.setExportFilterSchemaService(schemaService);

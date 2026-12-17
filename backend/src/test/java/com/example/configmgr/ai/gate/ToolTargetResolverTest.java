@@ -2,11 +2,9 @@ package com.example.configmgr.ai.gate;
 
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.task.entity.Task;
-import com.example.configmgr.task.entity.TaskItem;
 import com.example.configmgr.task.repo.TaskRepository;
 import org.junit.jupiter.api.Test;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
@@ -26,7 +24,7 @@ import static org.mockito.Mockito.when;
  *
  * <h2>覆盖</h2>
  * F1 缺 taskId / F2 任务不存在 / F3 类型不符 / F4 与上下文不一致 / F5 合法放行 /
- * F6 非作业工具不校验 / F7 taskId 非法形态（0/负/非数字/小数）/ F8 defCode 分支（私有预留）。
+ * F6 非作业工具不校验 / F7 taskId 非法形态（0/负/非数字/小数）。
  */
 class ToolTargetResolverTest {
 
@@ -36,13 +34,13 @@ class ToolTargetResolverTest {
 
 	private final ToolTargetResolver resolver = new ToolTargetResolver(this.tasks);
 
-	private static final AiContext CONTEXT = AiContext.of("import", "IMPORT", "IMPORT", TASK_ID, null);
+	private static final AiContext CONTEXT = AiContext.of("export", "EXPORT", "EXPORT", TASK_ID, null);
 
 	// ── F1：缺 taskId ──────────────────────────────────────────────────────
 
 	@Test
 	void missingTaskIdIsInvalid() {
-		ToolTargetResolver.Verdict verdict = this.resolver.check(ToolTargetResolver.TOOL_IMPORT, "{}", CONTEXT);
+		ToolTargetResolver.Verdict verdict = this.resolver.check(ToolTargetResolver.TOOL_EXPORT, "{}", CONTEXT);
 
 		assertThat(verdict.valid()).isFalse();
 		assertThat(verdict.detail()).contains("缺少 taskId");
@@ -54,7 +52,7 @@ class ToolTargetResolverTest {
 	void unknownTaskIsInvalid() {
 		when(this.tasks.findById(TASK_ID)).thenReturn(Optional.empty());
 
-		ToolTargetResolver.Verdict verdict = this.resolver.check(ToolTargetResolver.TOOL_IMPORT,
+		ToolTargetResolver.Verdict verdict = this.resolver.check(ToolTargetResolver.TOOL_EXPORT,
 				"{\"taskId\":7}", CONTEXT);
 
 		assertThat(verdict.valid()).isFalse();
@@ -65,17 +63,14 @@ class ToolTargetResolverTest {
 
 	@Test
 	void taskTypeMismatchIsInvalid() {
-		// 导出任务不能发起导入作业（作业类型由任务类型决定）
-		when(this.tasks.findById(TASK_ID)).thenReturn(Optional.of(task(Task.TaskType.EXPORT)));
+		// 导入任务不能发起导出作业（作业类型由任务类型决定）
+		when(this.tasks.findById(TASK_ID)).thenReturn(Optional.of(task(Task.TaskType.IMPORT)));
 
-		ToolTargetResolver.Verdict importVerdict = this.resolver.check(ToolTargetResolver.TOOL_IMPORT,
-				"{\"taskId\":7}", CONTEXT);
-		ToolTargetResolver.Verdict publishVerdict = this.resolver.check(ToolTargetResolver.TOOL_PUBLISH,
+		ToolTargetResolver.Verdict exportVerdict = this.resolver.check(ToolTargetResolver.TOOL_EXPORT,
 				"{\"taskId\":7}", CONTEXT);
 
-		assertThat(importVerdict.valid()).isFalse();
-		assertThat(importVerdict.detail()).contains("类型 EXPORT").contains("IMPORT");
-		assertThat(publishVerdict.valid()).isFalse();
+		assertThat(exportVerdict.valid()).isFalse();
+		assertThat(exportVerdict.detail()).contains("类型 IMPORT").contains("EXPORT");
 	}
 
 	@Test
@@ -93,9 +88,9 @@ class ToolTargetResolverTest {
 
 	@Test
 	void taskIdDifferentFromContextIsInvalid() {
-		AiContext otherTaskContext = AiContext.of("import", "IMPORT", "IMPORT", 9L, null);
+		AiContext otherTaskContext = AiContext.of("export", "EXPORT", "EXPORT", 9L, null);
 
-		ToolTargetResolver.Verdict verdict = this.resolver.check(ToolTargetResolver.TOOL_IMPORT,
+		ToolTargetResolver.Verdict verdict = this.resolver.check(ToolTargetResolver.TOOL_EXPORT,
 				"{\"taskId\":7}", otherTaskContext);
 
 		assertThat(verdict.valid()).isFalse();
@@ -105,16 +100,13 @@ class ToolTargetResolverTest {
 	// ── F5：合法放行 ───────────────────────────────────────────────────────
 
 	@Test
-	void validTargetPassesForAllFourJobTools() {
-		when(this.tasks.findById(TASK_ID)).thenReturn(Optional.of(task(Task.TaskType.IMPORT)));
-		assertThat(this.resolver.check(ToolTargetResolver.TOOL_PRECHECK, "{\"taskId\":7}", CONTEXT).valid()).isTrue();
-		assertThat(this.resolver.check(ToolTargetResolver.TOOL_IMPORT, "{\"taskId\":7}", CONTEXT).valid()).isTrue();
-		assertThat(this.resolver.check(ToolTargetResolver.TOOL_PUBLISH, "{\"taskId\":7}", CONTEXT).valid()).isTrue();
+	void validTargetPassesForExportTool() {
+		when(this.tasks.findById(TASK_ID)).thenReturn(Optional.of(task(Task.TaskType.EXPORT)));
+		assertThat(this.resolver.check(ToolTargetResolver.TOOL_EXPORT, "{\"taskId\":7}", CONTEXT).valid()).isTrue();
 
 		// 数字写成串也接受（模型的 JSON 偶尔把数字写成文本）
-		assertThat(this.resolver.check(ToolTargetResolver.TOOL_IMPORT, "{\"taskId\":\"7\"}", CONTEXT).valid()).isTrue();
+		assertThat(this.resolver.check(ToolTargetResolver.TOOL_EXPORT, "{\"taskId\":\"7\"}", CONTEXT).valid()).isTrue();
 
-		when(this.tasks.findById(TASK_ID)).thenReturn(Optional.of(task(Task.TaskType.EXPORT)));
 		assertThat(this.resolver.check(ToolTargetResolver.TOOL_EXPORT, "{\"taskId\":7}",
 				AiContext.of("tasks", null, null, null, null)).valid()).isTrue();
 	}
@@ -137,46 +129,27 @@ class ToolTargetResolverTest {
 	void illegalTaskIdShapesAreInvalid() {
 		for (String args : List.of("{\"taskId\":0}", "{\"taskId\":-3}", "{\"taskId\":\"abc\"}",
 				"{\"taskId\":7.5}", "{\"taskId\":{}}")) {
-			ToolTargetResolver.Verdict verdict = this.resolver.check(ToolTargetResolver.TOOL_IMPORT, args, CONTEXT);
+			ToolTargetResolver.Verdict verdict = this.resolver.check(ToolTargetResolver.TOOL_EXPORT, args, CONTEXT);
 			assertThat(verdict.valid()).as(args + " 应判非法").isFalse();
 			assertThat(verdict.detail()).as(args).contains("taskId 非法");
 		}
 		// 参数不是 JSON 对象：同样判非法（作业工具必须带可解析的入参）
-		assertThat(this.resolver.check(ToolTargetResolver.TOOL_IMPORT, "not-json", CONTEXT).valid()).isFalse();
+		assertThat(this.resolver.check(ToolTargetResolver.TOOL_EXPORT, "not-json", CONTEXT).valid()).isFalse();
 	}
 
 	@Test
 	void taskIdOutsideLongRangeIsInvalidEvenWhenItWrapsToAValidId() {
-		when(this.tasks.findById(TASK_ID)).thenReturn(Optional.of(task(Task.TaskType.IMPORT)));
+		when(this.tasks.findById(TASK_ID)).thenReturn(Optional.of(task(Task.TaskType.EXPORT)));
 
 		// 2^64 + 7 超出 Long：旧实现 BigInteger.longValue() 回绕成 7（真实任务），必须判非法
-		ToolTargetResolver.Verdict overflow = this.resolver.check(ToolTargetResolver.TOOL_IMPORT,
+		ToolTargetResolver.Verdict overflow = this.resolver.check(ToolTargetResolver.TOOL_EXPORT,
 				"{\"taskId\":18446744073709551623}", CONTEXT);
 		assertThat(overflow.valid()).isFalse();
 		assertThat(overflow.detail()).contains("taskId 非法");
 
 		// 7.0 是数学精确整数，规范化后等于 7（与 ToolPreflightService 同一口径）
-		assertThat(this.resolver.check(ToolTargetResolver.TOOL_IMPORT, "{\"taskId\":7.0}", CONTEXT).valid())
+		assertThat(this.resolver.check(ToolTargetResolver.TOOL_EXPORT, "{\"taskId\":7.0}", CONTEXT).valid())
 			.isTrue();
-	}
-
-	// ── F8：defCode 分支（私有预留，用合成入参驱动） ───────────────────────
-
-	@Test
-	void defCodeMustBelongToTheTask() {
-		Task task = task(Task.TaskType.IMPORT);
-		task.setItems(new ArrayList<>(List.of(item("CURRENCY"), item("REGION"))));
-		when(this.tasks.findById(TASK_ID)).thenReturn(Optional.of(task));
-
-		assertThat(this.resolver.check(ToolTargetResolver.TOOL_IMPORT, "{\"taskId\":7,\"defCode\":\"CURRENCY\"}",
-				CONTEXT).valid()).isTrue();
-		assertThat(this.resolver.check(ToolTargetResolver.TOOL_IMPORT, "{\"taskId\":7,\"defCode\":\"currency\"}",
-				CONTEXT).valid()).as("大小写不敏感").isTrue();
-
-		ToolTargetResolver.Verdict foreign = this.resolver.check(ToolTargetResolver.TOOL_IMPORT,
-				"{\"taskId\":7,\"defCode\":\"USD\"}", CONTEXT);
-		assertThat(foreign.valid()).isFalse();
-		assertThat(foreign.detail()).contains("配置定义 USD 不在任务 #7 内");
 	}
 
 	// ── 失败开放：仓储抖动 ≠ 目标非法 ───────────────────────────────────────
@@ -185,7 +158,7 @@ class ToolTargetResolverTest {
 	void repositoryFailureFailsOpen() {
 		when(this.tasks.findById(anyLong())).thenThrow(new IllegalStateException("DB 抖动"));
 
-		assertThat(this.resolver.check(ToolTargetResolver.TOOL_IMPORT, "{\"taskId\":7}", CONTEXT).valid())
+		assertThat(this.resolver.check(ToolTargetResolver.TOOL_EXPORT, "{\"taskId\":7}", CONTEXT).valid())
 			.as("查不了不等于不存在（交给执行路径如实报错）").isTrue();
 	}
 
@@ -194,16 +167,9 @@ class ToolTargetResolverTest {
 		task.setId(TASK_ID);
 		task.setType(type);
 		task.setTitle("受控任务");
-		task.setCurrentStep("IMPORT");
+		task.setCurrentStep("EXPORT");
 		task.setStatus(Task.TaskStatus.ACTIVE);
 		return task;
-	}
-
-	private static TaskItem item(String defCode) {
-		TaskItem item = new TaskItem();
-		item.setTaskId(TASK_ID);
-		item.setDefCode(defCode);
-		return item;
 	}
 
 }

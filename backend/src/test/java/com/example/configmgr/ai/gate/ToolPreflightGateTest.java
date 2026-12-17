@@ -18,6 +18,7 @@ import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.ai.tool.ToolRegistry;
 import com.example.configmgr.ai.tool.ToolResultEnvelope;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
+import com.example.configmgr.ai.tools.AiTools.CreateTaskFieldQueryCondition;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -27,6 +28,7 @@ import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
@@ -81,6 +83,10 @@ class ToolPreflightGateTest {
 
 	private static final String CALL_ID = "call-preflight-1";
 
+	/** 真实 create_task 模型 schema 的合法入参（NEW 显式 defCodes/conditions + openWizard）。 */
+	private static final String CREATE_ARGS =
+			"{\"title\":\"季度导出\",\"defCodes\":[\"ORDER\"],\"conditions\":{},\"openWizard\":true}";
+
 	private static final String REPORT_HASH = "3a9f2b1c";
 
 	private final InMemoryRunStore store = new InMemoryRunStore();
@@ -106,7 +112,7 @@ class ToolPreflightGateTest {
 			this.toolRegistry, this.codec, this.beacon, this.cancellations, new ToolResultLimiter(this.properties),
 			List.of(), this.preflight);
 
-	private final FakeStartImportTool startImport = new FakeStartImportTool();
+	private final FakeCreateTaskTool createTaskTool = new FakeCreateTaskTool();
 
 	private final FakeStatusTool statusTool = new FakeStatusTool();
 
@@ -117,6 +123,7 @@ class ToolPreflightGateTest {
 	@BeforeEach
 	void setUp() {
 		this.identity = com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L);
+		this.manager.setCreateTaskReferenceResolver(new CreateTaskReferenceResolver(() -> List.of()));
 		this.decisionThread = Executors.newSingleThreadExecutor(runnable -> {
 			Thread thread = new Thread(runnable, "preflight-decision");
 			thread.setDaemon(true);
@@ -127,14 +134,14 @@ class ToolPreflightGateTest {
 		});
 		when(this.toolRegistry.isContextMatched(anyString(), any(AiContext.class))).thenReturn(true);
 		when(this.toolRegistry.channelOf(anyString())).thenReturn(ToolMeta.Channel.BACKEND);
-		when(this.toolRegistry.riskOf("start_import")).thenReturn(ToolMeta.RiskLevel.DANGER);
+		when(this.toolRegistry.riskOf("create_task")).thenReturn(ToolMeta.RiskLevel.DANGER);
 		when(this.toolRegistry.riskOf("check_job_status")).thenReturn(ToolMeta.RiskLevel.READ);
-		when(this.toolRegistry.categoryOf("start_import")).thenReturn(ToolMeta.Category.J);
+		when(this.toolRegistry.categoryOf("create_task")).thenReturn(ToolMeta.Category.W);
 		when(this.toolRegistry.categoryOf("check_job_status")).thenReturn(ToolMeta.Category.R);
 		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
 		snapshot.setTenantId(1L);
 		snapshot.setUserId(101L);
-		snapshot.setContext(AiContext.of("import", "IMPORT", "IMPORT", 7L, null).toMap());
+		snapshot.setContext(AiContext.of("tasks", null, null, 7L, null).toMap());
 		this.store.save(snapshot);
 	}
 
@@ -150,11 +157,11 @@ class ToolPreflightGateTest {
 
 	@Test
 	void preflightFailureNeverEntersConfirmGateAndEmitsNoCard() {
-		when(this.preflight.inspect(eq("start_import"), anyString(), any(AiContext.class))).thenReturn(failingReport());
+		when(this.preflight.inspect(eq("create_task"), anyString(), any(AiContext.class))).thenReturn(failingReport());
 		FrameWire wire = attach();
 
-		ToolExecutionResult result = this.manager.executeToolCalls(prompt("start_import", "{\"taskId\":7}"),
-				response("start_import", "{\"taskId\":7}"));
+		ToolExecutionResult result = this.manager.executeToolCalls(prompt("create_task", CREATE_ARGS),
+				response("create_task", CREATE_ARGS));
 		finish();
 
 		List<Map<String, Object>> frames = wire.frames();
@@ -168,12 +175,12 @@ class ToolPreflightGateTest {
 			.containsEntry("retryable", true)
 			.containsEntry("status", PendingToolCall.PRECHECK_FAILED)
 			.containsEntry("executed", false);
-		assertThat(String.valueOf(frame.get("result"))).contains("预检未通过").contains("无在途作业");
+		assertThat(String.valueOf(frame.get("result"))).contains("预检未通过").contains("CREATE_CONDITIONS");
 
 		// 闸门零残留：没有 arm、没有进入等待
 		assertThat(this.gate.hasActiveLatch(RUN_ID)).isFalse();
 		assertThat(this.gate.pendingGates()).isZero();
-		assertThat(this.startImport.invocations.get()).as("预检不通过绝不执行").isZero();
+		assertThat(this.createTaskTool.invocations.get()).as("预检不通过绝不执行").isZero();
 
 		// 条目已落库为终态（续跑会复用它、不会再执行），且带上那份报告
 		PendingToolCall stored = this.store.pending(RUN_ID, CALL_ID);
@@ -193,15 +200,15 @@ class ToolPreflightGateTest {
 
 	@Test
 	void preflightPassCarriesReportAndBindsHashOnApproval() throws Exception {
-		when(this.preflight.inspect(eq("start_import"), anyString(), any(AiContext.class))).thenReturn(passingReport());
+		when(this.preflight.inspect(eq("create_task"), anyString(), any(AiContext.class))).thenReturn(passingReport());
 		FrameWire wire = attach();
 		Future<ConfirmGate.Submission> decision = this.decisionThread.submit(() -> {
 			wire.awaitType("confirm_request", 5000L);
 			return this.gate.submitDecision(RUN_ID, CALL_ID, true, "用户在确认卡片上放行");
 		});
 
-		ToolExecutionResult result = this.manager.executeToolCalls(prompt("start_import", "{\"taskId\":7}"),
-				response("start_import", "{\"taskId\":7}"));
+		ToolExecutionResult result = this.manager.executeToolCalls(prompt("create_task", CREATE_ARGS),
+				response("create_task", CREATE_ARGS));
 		decision.get(10, TimeUnit.SECONDS);
 		finish();
 
@@ -216,7 +223,7 @@ class ToolPreflightGateTest {
 			.oneOfType(frames, "suspended").get("toolCalls");
 		assertThat((Map<String, Object>) toolCalls.get(0).get("preflight"))
 			.containsEntry("reportHash", REPORT_HASH)
-			.containsEntry("impact", "将发布 1 个配置定义 · 影响 12,480 行数据");
+			.containsEntry("impact", "将创建 EXPORT 任务（创建≠执行，不启动作业）");
 
 		// confirm_request.preflight 同一份
 		assertThat((Map<String, Object>) FrameContract.oneOfType(frames, "confirm_request").get("preflight"))
@@ -230,7 +237,7 @@ class ToolPreflightGateTest {
 			.orElseThrow();
 		assertThat(ledger).containsEntry("preflightHash", REPORT_HASH)
 			.containsEntry("outcome", ToolOutcome.OK.wire());
-		assertThat(this.startImport.invocations.get()).isEqualTo(1);
+		assertThat(this.createTaskTool.invocations.get()).isEqualTo(1);
 
 		assertThat(envelope(result).code()).isNull();
 	}
@@ -239,12 +246,12 @@ class ToolPreflightGateTest {
 
 	@Test
 	void preflightFailureDoesNotHaltBatch() {
-		when(this.preflight.inspect(eq("start_import"), anyString(), any(AiContext.class))).thenReturn(failingReport());
+		when(this.preflight.inspect(eq("create_task"), anyString(), any(AiContext.class))).thenReturn(failingReport());
 		FrameWire wire = attach();
 
 		ToolExecutionResult result = this.manager.executeToolCalls(promptWithTools(),
-				response(new AssistantMessage.ToolCall("call-preflight-1", "function", "start_import",
-						"{\"taskId\":7}"),
+				response(new AssistantMessage.ToolCall("call-preflight-1", "function", "create_task",
+						CREATE_ARGS),
 						new AssistantMessage.ToolCall("call-preflight-2", "function", "check_job_status",
 								"{\"jobId\":1}")));
 		finish();
@@ -263,11 +270,11 @@ class ToolPreflightGateTest {
 
 	@Test
 	void outOfScopeStartToolSkipsPreflightAndBlocksAsScopeViolation() {
-		when(this.toolRegistry.isContextMatched(eq("start_import"), any(AiContext.class))).thenReturn(false);
+		when(this.toolRegistry.isContextMatched(eq("create_task"), any(AiContext.class))).thenReturn(false);
 		FrameWire wire = attach();
 
-		this.manager.executeToolCalls(prompt("start_import", "{\"taskId\":7}"),
-				response("start_import", "{\"taskId\":7}"));
+		this.manager.executeToolCalls(prompt("create_task", CREATE_ARGS),
+				response("create_task", CREATE_ARGS));
 		finish();
 
 		// 预检一次都不跑：不读任务、不产出 PRECHECK_FAILED、不把目标标题带进预检/确认帧
@@ -279,7 +286,7 @@ class ToolPreflightGateTest {
 			.containsEntry("code", SpToolCallingManager.SCOPE_VIOLATION_CODE)
 			.containsEntry("status", PendingToolCall.BLOCKED)
 			.containsEntry("executed", false);
-		assertThat(this.startImport.invocations.get()).isZero();
+		assertThat(this.createTaskTool.invocations.get()).isZero();
 		assertThat(this.store.pending(RUN_ID, CALL_ID).getStatus()).isEqualTo(PendingToolCall.BLOCKED);
 	}
 
@@ -287,16 +294,16 @@ class ToolPreflightGateTest {
 
 	@Test
 	void preflightMarksPassiveActivityBeforeAndAfterWithoutStartingTool() {
-		when(this.preflight.inspect(eq("start_import"), anyString(), any(AiContext.class))).thenReturn(failingReport());
+		when(this.preflight.inspect(eq("create_task"), anyString(), any(AiContext.class))).thenReturn(failingReport());
 		attach();
 
-		this.manager.executeToolCalls(prompt("start_import", "{\"taskId\":7}"),
-				response("start_import", "{\"taskId\":7}"));
+		this.manager.executeToolCalls(prompt("create_task", CREATE_ARGS),
+				response("create_task", CREATE_ARGS));
 		finish();
 
 		InOrder order = inOrder(this.beacon, this.preflight);
 		order.verify(this.beacon).markPassiveActivity(RUN_ID);
-		order.verify(this.preflight).inspect(eq("start_import"), anyString(), any(AiContext.class));
+		order.verify(this.preflight).inspect(eq("create_task"), anyString(), any(AiContext.class));
 		order.verify(this.beacon).markPassiveActivity(RUN_ID);
 		// 被动锚点不得冒充"工具已开始"（否则会污染重试副作用判定）
 		verify(this.beacon, never()).enter(anyString(), anyString(), anyString());
@@ -306,12 +313,12 @@ class ToolPreflightGateTest {
 
 	@Test
 	void preflightInfrastructureFailureFailsSafeWithoutEnteringGate() {
-		when(this.preflight.inspect(eq("start_import"), anyString(), any(AiContext.class)))
+		when(this.preflight.inspect(eq("create_task"), anyString(), any(AiContext.class)))
 			.thenThrow(new IllegalStateException("预检仓储暂时不可用"));
 		FrameWire wire = attach();
 
-		ToolExecutionResult result = this.manager.executeToolCalls(prompt("start_import", "{\"taskId\":7}"),
-				response("start_import", "{\"taskId\":7}"));
+		ToolExecutionResult result = this.manager.executeToolCalls(prompt("create_task", CREATE_ARGS),
+				response("create_task", CREATE_ARGS));
 		finish();
 
 		List<Map<String, Object>> frames = wire.frames();
@@ -328,7 +335,7 @@ class ToolPreflightGateTest {
 			.contains("不代表条件已满足");
 		assertThat(this.gate.hasActiveLatch(RUN_ID)).isFalse();
 		assertThat(this.gate.pendingGates()).isZero();
-		assertThat(this.startImport.invocations.get()).isZero();
+		assertThat(this.createTaskTool.invocations.get()).isZero();
 		assertThat(this.store.pending(RUN_ID, CALL_ID).getCode())
 			.isEqualTo(ToolOutcome.CODE_PRECHECK_UNAVAILABLE);
 
@@ -352,8 +359,8 @@ class ToolPreflightGateTest {
 		FakeCreateTaskTool createTool = new FakeCreateTaskTool();
 
 		ToolExecutionResult result = this.manager.executeToolCalls(
-				prompt(createTool, "create_task", "{\"type\":\"EXPORT\"}"),
-				response("create_task", "{\"type\":\"EXPORT\"}"));
+				prompt(createTool, "create_task", CREATE_ARGS),
+				response("create_task", CREATE_ARGS));
 		finish();
 
 		List<Map<String, Object>> frames = wire.frames();
@@ -449,35 +456,34 @@ class ToolPreflightGateTest {
 	}
 
 	private static ToolPreflightService.PreflightReport passingReport() {
-		return new ToolPreflightService.PreflightReport(true, target(), checks(true), "将发布 1 个配置定义 · 影响 12,480 行数据",
-				null, null, null, REPORT_HASH);
+		return new ToolPreflightService.PreflightReport(true, createTarget(), createChecks(true),
+				"将创建 EXPORT 任务（创建≠执行，不启动作业）", null, "无筛选条件（创建任务）", null, REPORT_HASH);
 	}
 
 	private static ToolPreflightService.PreflightReport failingReport() {
-		return new ToolPreflightService.PreflightReport(false, target(), checks(false), "影响面暂不可估",
-				null, null, null, REPORT_HASH);
+		return new ToolPreflightService.PreflightReport(false, createTarget(), createChecks(false),
+				"将创建 EXPORT 任务（创建≠执行，不启动作业）", null, "无筛选条件（创建任务）", null, REPORT_HASH);
 	}
 
-	private static Map<String, Object> target() {
+	private static Map<String, Object> createTarget() {
 		Map<String, Object> target = new LinkedHashMap<>();
-		target.put("taskId", 7L);
-		target.put("title", "订单配置导入");
-		target.put("type", "IMPORT");
-		target.put("status", "IN_PROGRESS");
+		target.put("type", "EXPORT");
+		target.put("title", null);
 		return target;
 	}
 
-	private static List<ToolPreflightService.PreflightReport.Check> checks(boolean pass) {
-		return List.of(new ToolPreflightService.PreflightReport.Check("TASK_EXISTS", "任务存在", true, "", Map.of()),
-				new ToolPreflightService.PreflightReport.Check("TYPE_MATCH", "类型匹配", true, "", Map.of()),
-				new ToolPreflightService.PreflightReport.Check("NO_JOB_IN_FLIGHT", "无在途作业", pass, pass ? ""
-						: "任务 #7 已有同类作业在途：作业 #4221 [PUBLISH] 状态 RUNNING", Map.of()),
-				new ToolPreflightService.PreflightReport.Check("FRESH_PRECHECK", "预检指纹新鲜", true, "3a9f…", Map.of()));
+	private static List<ToolPreflightService.PreflightReport.Check> createChecks(boolean pass) {
+		return List.of(
+				new ToolPreflightService.PreflightReport.Check("CREATE_TYPE", "任务类型可用", true, "", Map.of()),
+				new ToolPreflightService.PreflightReport.Check("CREATE_DEF_CODES", "配置项可用", pass, pass ? ""
+						: "配置项不存在：ORDER；请选择存在的配置项后再创建", Map.of()),
+				new ToolPreflightService.PreflightReport.Check("CREATE_CONDITIONS", "筛选条件可用", pass, pass ? ""
+						: "NEW 导出任务必须显式传 conditions（无筛选传 {}）", Map.of()));
 	}
 
 	private Prompt promptWithTools() {
 		List<ToolCallback> callbacks = List.of(MethodToolCallbackProvider.builder()
-			.toolObjects(this.startImport, this.statusTool)
+			.toolObjects(this.createTaskTool, this.statusTool)
 			.build()
 			.getToolCallbacks());
 		ToolCallingChatOptions options = ToolCallingChatOptions.builder()
@@ -489,7 +495,7 @@ class ToolPreflightGateTest {
 
 	private Prompt prompt(String tool, String args) {
 		List<ToolCallback> callbacks = List.of(MethodToolCallbackProvider.builder()
-			.toolObjects(this.startImport)
+			.toolObjects(this.createTaskTool)
 			.build()
 			.getToolCallbacks());
 		ToolCallingChatOptions options = ToolCallingChatOptions.builder()
@@ -521,13 +527,20 @@ class ToolPreflightGateTest {
 		return ToolResultEnvelope.fromJson(toolResponses(result).get(0).responseData());
 	}
 
-	/** create_task 的真实回调替身（证明"被单轮上限挡下时绝不执行"）。 */
+	/** create_task 的真实 schema 回调替身（证明"被单轮上限挡下时绝不执行"）。 */
 	static class FakeCreateTaskTool {
 
 		final AtomicInteger invocations = new AtomicInteger();
 
 		@Tool(name = "create_task", description = "受控替身：创建任务")
-		public String createTask(@ToolParam(description = "任务类型") String type) {
+		public String createTask(
+				@ToolParam(description = "任务标题，不传则按导出任务生成默认标题", required = false) String title,
+				@ToolParam(description = "NEW 必传的配置定义编码数组", required = false) String[] defCodes,
+				@ToolParam(description = "NEW 必传条件对象", required = false) CreateTaskFieldQueryCondition conditions,
+				@ToolParam(description = "续接时明确清空全部配置", required = false) Boolean clearDefinitions,
+				@ToolParam(description = "续接当前导出任务时的当前任务号", required = false) Long continuationOfTaskId,
+				@ToolParam(description = "是否打开向导；省略或 true 表示打开", required = false) Boolean openWizard,
+				ToolContext toolContext) {
 			this.invocations.incrementAndGet();
 			return "已创建任务 #1";
 		}

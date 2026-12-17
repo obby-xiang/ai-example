@@ -93,7 +93,7 @@ class ToolUnknownReconcilerTest {
 		when(this.toolRegistry.riskOf(anyString())).thenReturn(ToolMeta.RiskLevel.READ);
 		when(this.locks.isHeld(anyLong(), anyString())).thenReturn(false);
 		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
-		snapshot.setContext(AiContext.of("import", "IMPORT", "IMPORT", 7L, null).toMap());
+		snapshot.setContext(AiContext.of("export", "EXPORT", "EXPORT", 7L, null).toMap());
 		this.store.save(snapshot);
 	}
 
@@ -152,7 +152,7 @@ class ToolUnknownReconcilerTest {
 
 	@Test
 	void heldResourceLockKeepsUnknownWithLockText() {
-		when(this.locks.isHeld(7L, "IMPORT")).thenReturn(true);
+		when(this.locks.isHeld(7L, "EXPORT")).thenReturn(true);
 
 		ToolUnknownReconciler.Reconciliation result = this.reconciler.reconcile(RUN_ID, pendingBackend());
 
@@ -210,7 +210,7 @@ class ToolUnknownReconcilerTest {
 	private PendingToolCall pendingBackend() {
 		PendingToolCall pending = new PendingToolCall();
 		pending.setToolCallId(CALL_ID);
-		pending.setName("start_import");
+		pending.setName("start_export");
 		pending.setKind(PendingToolCall.KIND_BACKEND);
 		pending.setArguments("{\"taskId\":7}");
 		pending.setStatus(PendingToolCall.EXECUTED);
@@ -222,7 +222,7 @@ class ToolUnknownReconcilerTest {
 	private void seedLedger(ToolOutcome outcome, String code, String resultText, String executedBy) {
 		PendingToolCall seeded = new PendingToolCall();
 		seeded.setToolCallId(CALL_ID);
-		seeded.setName("start_import");
+		seeded.setName("start_export");
 		seeded.setKind(PendingToolCall.KIND_BACKEND);
 		seeded.setStatus(PendingToolCall.EXECUTED);
 		seeded.setOutcome(outcome.wire());
@@ -245,8 +245,8 @@ class ToolUnknownReconcilerTest {
 
 	static class FakeImportTool {
 
-		@Tool(name = "start_import", description = "受控替身：启动导入作业")
-		public String startImport(@ToolParam(description = "任务ID") Long taskId) {
+		@Tool(name = "start_export", description = "受控替身：启动导出作业")
+		public String startExport(@ToolParam(description = "任务ID") Long taskId) {
 			return "不应被执行";
 		}
 

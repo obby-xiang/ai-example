@@ -334,19 +334,6 @@ public class PendingToolCall {
     private boolean preflightPresent;
 
     /**
-     * 本次确认是否<b>不可撤销</b>
-     * （{@code @ToolCategory(ToolMeta.Category.P)}；当前 AI 工具集中没有 P 类作业工具，
-     * 保留该结构化字段作为通用扩展点）。
-     *
-     * <p>判定点在 {@code SpToolCallingManager#newPendings}（挂起落库<b>之前</b>定型，故刷新恢复
-     * 也拿得到）：前端据此在确认卡上叠加复选框（勾选才放行「批准」），可逆确认卡一律不加。
-     * 缺省 {@code false} = 普通后果确认卡 / 旧数据。本字段是<b>展示与闸门口径</b>，
-     * 不改变任何执行语义。
-     */
-    @JsonProperty("irreversible")
-    private boolean irreversible;
-
-    /**
      * 服务端宿主来源事实：只由 {@code HostForm} 在挂起前置位，模型无法写入。
      *
      * <p>宿主卡的 toolCallId 属于 {@code host-} 保留命名空间，但模型可以伪造同名字符串；
@@ -442,7 +429,6 @@ public class PendingToolCall {
         if (MapUtils.isNotEmpty(getPreflight())) {
             out.put("preflight", getPreflight());
         }
-        out.put("irreversible", this.irreversible);
         return out;
     }
 

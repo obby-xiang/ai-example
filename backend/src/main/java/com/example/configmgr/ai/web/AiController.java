@@ -2443,7 +2443,6 @@ public class AiController {
         entry.put("expiresAt", pending.getExpiresAt());
         entry.put("atMs", pending.getAtMs());
         entry.put("preflight", pending.getPreflight());
-        entry.put("irreversible", pending.isIrreversible());
         return entry;
     }
 

@@ -124,7 +124,7 @@ class ConfirmGateFrontendTimeoutTextTest {
     void confirmGateWaitsUntilHumanDecides() throws Exception {
         ConfirmGate gate = gate(properties -> {
         });
-        PendingToolCall entry = pending(PendingToolCall.KIND_CONFIRM, "start_publish");
+        PendingToolCall entry = pending(PendingToolCall.KIND_CONFIRM, "create_task");
         stubCommon(entry);
 
         java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newSingleThreadExecutor();

@@ -7,16 +7,12 @@ import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.common.jackson.JsonValues;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.task.entity.Task;
-import com.example.configmgr.task.entity.TaskItem;
 import com.example.configmgr.task.repo.TaskRepository;
 import com.fasterxml.jackson.databind.JsonNode;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
-import org.apache.commons.lang3.Strings;
 import org.springframework.stereotype.Component;
 
-import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
@@ -31,10 +27,10 @@ import java.util.Optional;
  * 对一次账，不成立即 {@code blocked/TARGET_INVALID}（不抛异常、不断流、不占认领）。
  *
  * <h2>覆盖范围</h2>
- * 只认四个 {@code start_*} 作业发起工具（{@link #jobTypeOf(String)} 非 null）：它们都以 {@code taskId} 定位
- * 一个<b>已存在</b>的任务，并且任务类型决定作业类型（导出任务只能发导出、导入类任务才能发
- * 预检查/导入/发布）。{@code create_task} 没有 {@code taskId}（它<b>创建</b>目标）——不在本类校验面内，
- * 参数合法性由工具自身与执行路径负责；其余 W/U 工具同理。
+ * 只认 {@code start_export} 作业发起工具（{@link #jobTypeOf(String)} 非 null）：它以 {@code taskId} 定位
+ * 一个<b>已存在</b>的任务，并且任务类型决定作业类型（导出任务才能发导出）。{@code create_task} 没有
+ * {@code taskId}（它<b>创建</b>目标）——不在本类校验面内，参数合法性由工具自身与执行路径负责；
+ * 其余 W/U 工具同理。
  *
  * <h2>失败开放（availability ≠ invalidity）</h2>
  * 仓储异常（数据库抖动）不判"目标非法"：{@link Verdict#ok()} 放行并留 WARN。把"查不了"报成
@@ -46,15 +42,9 @@ import java.util.Optional;
 public class ToolTargetResolver {
 
     /**
-     * 四个作业发起工具（唯一注册定义在 {@link AiToolNames.ConfirmTool}）。
+     * 作业发起工具（唯一注册定义在 {@link AiToolNames.ConfirmTool}）。
      */
     public static final String TOOL_EXPORT = AiToolNames.START_EXPORT;
-
-    public static final String TOOL_PRECHECK = AiToolNames.START_PRECHECK;
-
-    public static final String TOOL_IMPORT = AiToolNames.START_IMPORT;
-
-    public static final String TOOL_PUBLISH = AiToolNames.START_PUBLISH;
 
     /**
      * 工具名 → 该工具发起的作业类型（同时是"是否校验"的判据：不在表里即不校验）。
@@ -84,15 +74,10 @@ public class ToolTargetResolver {
     }
 
     /**
-     * 该作业类型要求任务本身是哪一类（导出任务发 EXPORT，其余都发在导入任务上）。
+     * 该作业类型要求任务本身是哪一类（导出作业要求 EXPORT 任务）。
      */
     public static Task.TaskType expectedTaskType(Job.JobType jobType) {
-        for (AiToolNames.ConfirmTool tool : AiToolNames.ConfirmTool.values()) {
-            if (tool.jobType() == jobType) {
-                return tool.taskType();
-            }
-        }
-        return Task.TaskType.IMPORT;
+        return Job.JobType.EXPORT == jobType ? Task.TaskType.EXPORT : Task.TaskType.IMPORT;
     }
 
     /**
@@ -112,7 +97,7 @@ public class ToolTargetResolver {
     /**
      * 校验一次工具调用的目标资源。
      *
-     * @param toolName      工具名（非四个 {@code start_*} 一律放行）
+     * @param toolName      工具名（非 {@code start_export} 一律放行）
      * @param argumentsJson 工具入参原文
      * @param context       本轮冻结的工作区上下文（带 {@code taskId} 时用它判"是否同一任务"）
      * @return {@link Verdict#ok()} 或带人读原因的失败结论
@@ -154,34 +139,7 @@ public class ToolTargetResolver {
         if (task.getType() != expected) {
             return Verdict.invalid("任务 #" + taskId + " 类型 " + task.getType() + "，不能发起 " + jobType + " 作业");
         }
-        // defCode 分支（私有预留）：现有四个 start_* 不带 defCode，本支不触发；
-        // 带 defCode 的作业类工具一旦出现，同样按"属于该任务"硬校验（设计稿 §2.3）。
-        JsonNode defNode = node.get("defCode");
-        if (defNode != null && !defNode.isNull() && StringUtils.isNotBlank(defNode.asText())) {
-            Verdict defVerdict = checkDefCode(StringUtils.trim(defNode.asText()), task);
-            if (!defVerdict.valid()) {
-                return defVerdict;
-            }
-        }
         return Verdict.ok();
-    }
-
-    /**
-     * {@code defCode} 必须属于该任务（{@code task_items.def_code}）。
-     *
-     * <p><b>私有预留</b>：没有公开调用面（只由 {@link #check} 在参数带 defCode 时触发），
-     * 用例用合成入参（{@code {"taskId":7,"defCode":"CONFIG_CODE"}}）驱动这条分支。
-     */
-    Verdict checkDefCode(String defCode, Task task) {
-        if (task == null) {
-            return Verdict.invalid("缺任务，无法校验配置定义 " + defCode);
-        }
-        List<TaskItem> items = ObjectUtils.getIfNull(task.getItems(), List.of());
-        boolean belongs = items.stream()
-                .anyMatch(item -> item != null && item.getDefCode() != null
-                        && Strings.CI.equals(item.getDefCode(), defCode));
-        return belongs ? Verdict.ok()
-                : Verdict.invalid("配置定义 " + defCode + " 不在任务 #" + task.getId() + " 内");
     }
 
     private static JsonNode parse(String argumentsJson) {

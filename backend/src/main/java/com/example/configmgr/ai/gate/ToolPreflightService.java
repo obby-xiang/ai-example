@@ -11,12 +11,7 @@ import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.common.ConflictException;
 import com.example.configmgr.common.ResourceNotFoundException;
 import com.example.configmgr.common.jackson.JsonValues;
-import com.example.configmgr.data.entity.ConfigDataRow;
-import com.example.configmgr.data.entity.ConfigStagingRow;
-import com.example.configmgr.data.repo.ConfigDataRowRepository;
-import com.example.configmgr.data.repo.ConfigStagingRowRepository;
 import com.example.configmgr.data.service.ConditionOperators;
-import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.service.JobService;
 import com.example.configmgr.task.entity.Task;
@@ -26,7 +21,6 @@ import com.example.configmgr.task.repo.TaskFileRepository;
 import com.example.configmgr.task.service.TaskService;
 import com.example.configmgr.task.service.TaskSteps;
 import com.example.configmgr.definition.service.DefinitionService;
-import com.example.configmgr.definition.service.ConfigScope;
 import com.example.configmgr.export.filter.ExportFilterConditionValidator;
 import com.example.configmgr.export.filter.ExportFilterDefinition;
 import com.example.configmgr.export.filter.ExportFilterDraftStore;
@@ -47,21 +41,16 @@ import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.Strings;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Component;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 
@@ -99,7 +88,7 @@ import java.util.Set;
  * </ul>
  *
  * <h2>覆盖范围</h2>
- * 只认五个进确认门的工具（{@link AiToolNames.ConfirmTool} 的四个 {@code start_*} + {@code create_task}）。
+ * 只认进确认门的工具（{@link AiToolNames.ConfirmTool} 的 {@code start_export} + {@code create_task}）。
  * 判定靠<b>工具名</b>而不是风险等级：测试/未来新增的 DANGER 工具不该被这里"顺手"改写行为
  * （{@link #isSupported(String)} 为 false 即完全跳过）。
  */
@@ -109,14 +98,8 @@ public class ToolPreflightService {
 
     public static final String TOOL_EXPORT = AiToolNames.START_EXPORT;
 
-    public static final String TOOL_PRECHECK = AiToolNames.START_PRECHECK;
-
-    public static final String TOOL_IMPORT = AiToolNames.START_IMPORT;
-
-    public static final String TOOL_PUBLISH = AiToolNames.START_PUBLISH;
-
     /**
-     * 创建任务（AR-03：创建也进确认门，但判据与四个 {@code start_*} 不同）。
+     * 创建任务（AR-03：创建也进确认门，但判据与 {@code start_export} 不同）。
      */
     public static final String TOOL_CREATE_TASK = AiToolNames.CREATE_TASK;
 
@@ -181,8 +164,6 @@ public class ToolPreflightService {
      */
     public static final String IMPACT_UNKNOWN = "";
 
-    private static final String IMPORT_FILE_TYPE = "UPLOAD";
-
     private static final String EXPORT_FILE_TYPE = "EXPORT";
 
     private static final ObjectWriter CANONICAL_JSON = AiJsonUtils.OBJECT_MAPPER.writer()
@@ -196,11 +177,6 @@ public class ToolPreflightService {
     private final JobService jobService;
 
     private final TaskFileRepository taskFileRepository;
-
-    private final ConfigStagingRowRepository stagingRowRepository;
-
-    @Autowired(required = false)
-    private ConfigDataRowRepository dataRowRepository;
 
     private ExportFilterSchemaService exportFilterSchemaService;
 
@@ -237,15 +213,14 @@ public class ToolPreflightService {
 
     @Autowired
     public ToolPreflightService(JobService jobService, TaskFileRepository taskFileRepository,
-                                ConfigStagingRowRepository stagingRowRepository, DefinitionService definitionService) {
+                                DefinitionService definitionService) {
         this.jobService = jobService;
         this.taskFileRepository = taskFileRepository;
-        this.stagingRowRepository = stagingRowRepository;
         this.definitionService = definitionService;
     }
 
     /**
-     * 该工具是否走预检（{@link AiToolNames.ConfirmTool} 的四个作业工具 + {@code create_task}）。
+     * 该工具是否走预检（{@link AiToolNames.ConfirmTool} 的作业工具 + {@code create_task}）。
      */
     public static boolean isSupported(String toolName) {
         if (AiToolNames.ConfirmTool.of(toolName).isPresent()) {
@@ -526,10 +501,10 @@ public class ToolPreflightService {
         }
 
         Task present = task.orElse(null);
-        String publishMode = publishModeOf(jobType, present, context);
-        Impact impact = impactOf(toolName, taskId, present, english, publishMode);
-        ConditionView conditions = TOOL_EXPORT.equals(toolName) ? exportConditionView(argumentsJson, english)
-                : new ConditionView("", "none");
+        // 仅 start_export 进入本预检：publishMode 恒为 null，保留报告键面与 reportHash 材料口径。
+        String publishMode = null;
+        Impact impact = impactOf(taskId, present, english);
+        ConditionView conditions = exportConditionView(argumentsJson, english);
         boolean pass = checks.stream().allMatch(PreflightReport.Check::pass);
         String reportHash = reportHash(toolName, target, checks, impact.fact(), conditions.fact(), publishMode);
         return new PreflightReport(pass, target, checks, impact.text(), null, conditions.text(), publishMode,
@@ -732,8 +707,7 @@ public class ToolPreflightService {
 
     private PreflightReport.Check freshPrecheckCheck(Long taskId, Job.JobType jobType, boolean exists,
                                                      boolean english) {
-        // ④ 预检指纹新鲜（IMPORT/PUBLISH 要"最近一次预检查通过"，IMPORT 还要文件指纹未变；
-        //    EXPORT/PRECHECK 不依赖既往预检查 —— 通过但如实说明依据）
+        // ④ 预检指纹新鲜：EXPORT 不依赖既往预检查 —— 通过但如实说明依据
         Optional<Job> latestPrecheck = exists ? jobService.latestPrecheck(taskId) : Optional.empty();
         // 指纹依据进 args（语言中立）：预检查换了一份，"批准时看到的那一版"必须随之变号
         Job precheckBasis = latestPrecheck.orElse(null);
@@ -747,14 +721,8 @@ public class ToolPreflightService {
                     english ? "Task not found; the precheck result cannot be checked"
                             : "任务不存在，无法检查预检结果");
         }
-        if (jobType != Job.JobType.IMPORT && jobType != Job.JobType.PUBLISH) {
-            return PreflightReport.check(CheckCode.FRESH_PRECHECK, true, precheckArgs,
-                    describeFingerprint(precheckBasis, jobType, english));
-        }
-        ConflictException stale = jobService.precheckConflict(taskId, jobType);
-        return PreflightReport.check(CheckCode.FRESH_PRECHECK, stale == null, precheckArgs,
-                stale == null ? describeFingerprint(precheckBasis, jobType, english)
-                        : english ? "The precheck is stale; run precheck again" : "预检已过期，请重新预检");
+        return PreflightReport.check(CheckCode.FRESH_PRECHECK, true, precheckArgs,
+                describeFingerprint(precheckBasis, english));
     }
 
     private PreflightReport.Check checkCreateDefCodes(DefCodes requested, boolean continuationRequested, boolean english) {
@@ -1325,25 +1293,8 @@ public class ToolPreflightService {
                     english ? "Task not found; uploads cannot be checked" : "任务不存在，无法检查上传文件");
         }
         Map<String, Object> args = argsOf("taskId", taskId, "jobType", jobType.name());
-        if (jobType == Job.JobType.EXPORT) {
-            return PreflightReport.check(CheckCode.HAS_UPLOAD, true, args,
-                    english ? "Export jobs need no upload" : "导出作业不需要上传文件");
-        }
-        try {
-            boolean hasUpload = this.taskFileRepository.findByTaskId(taskId).stream()
-                    .anyMatch(file -> IMPORT_FILE_TYPE.equals(file.getFileType()));
-            return PreflightReport.check(CheckCode.HAS_UPLOAD, hasUpload, args,
-                    hasUpload ? "" : english
-                            ? "Task #" + taskId + " has no uploaded data file yet; upload it in the import wizard "
-                            + "and run precheck again"
-                            : "任务 #" + taskId + " 尚未上传数据文件；请先在导入向导上传文件，再重新预检");
-        } catch (RuntimeException ex) {
-            log.warn("preflight could not read task file taskId={}", taskId, ex);
-            // 失败开放：查不了 ≠ 没有（与 ToolTargetResolver 同一口径）
-            return PreflightReport.check(CheckCode.HAS_UPLOAD, true, args,
-                    english ? "Upload state is temporarily unavailable (rechecked before execution)"
-                            : "暂时无法确认上传文件，执行前会再次检查");
-        }
+        return PreflightReport.check(CheckCode.HAS_UPLOAD, true, args,
+                english ? "Export jobs need no upload" : "导出作业不需要上传文件");
     }
 
     private static PreflightReport.Check targetConsistencyCheck(Long taskId, boolean exists, AiContext context,
@@ -1511,43 +1462,6 @@ public class ToolPreflightService {
                 : "在启动确认卡核对当前筛选值", "current-launch-draft");
     }
 
-    /**
-     * 权威发布模式：只取宿主（任务设置 {@code importMode}，其次本轮上下文 {@code extra.importMode}），
-     * 缺省 = {@code MERGE}（发布执行器的默认语义）。<b>模型文本永远不参与</b>。
-     */
-    private static String publishModeOf(Job.JobType jobType, Task task, AiContext context) {
-        if (jobType != Job.JobType.PUBLISH) {
-            return null;
-        }
-        String fromTask = importModeOf(task);
-        if (fromTask != null) {
-            return fromTask;
-        }
-        Object raw = context == null || context.getExtra() == null ? null : context.getExtra().get("importMode");
-        String fromContext = normalizeImportMode(ObjectUtils.toString(raw, (String) null));
-        return ObjectUtils.getIfNull(fromContext, "MERGE");
-    }
-
-    private static String importModeOf(Task task) {
-        if (task == null || StringUtils.isBlank(task.getSettingsJson())) {
-            return null;
-        }
-        try {
-            return normalizeImportMode(AiJsonUtils.OBJECT_MAPPER.readTree(task.getSettingsJson()).path("importMode").asText(null));
-        } catch (Exception ex) {
-            log.warn("Failed to parse task import settings taskId={}", task.getId(), ex);
-            return null;
-        }
-    }
-
-    private static String normalizeImportMode(String raw) {
-        if (raw == null) {
-            return null;
-        }
-        String mode = StringUtils.upperCase(StringUtils.trim(raw), Locale.ROOT);
-        return "MERGE".equals(mode) || "REPLACE".equals(mode) ? mode : null;
-    }
-
     // ── 影响面 ──────────────────────────────────────────────────────────────
 
     /**
@@ -1556,7 +1470,7 @@ public class ToolPreflightService {
     private record Impact(String text, String fact) {
     }
 
-    private Impact impactOf(String toolName, Long taskId, Task task, boolean english, String publishMode) {
+    private Impact impactOf(Long taskId, Task task, boolean english) {
         if (task == null) {
             return new Impact(IMPACT_UNKNOWN, "unknown");
         }
@@ -1565,176 +1479,7 @@ public class ToolPreflightService {
         if (defs == 0) {
             return new Impact(IMPACT_UNKNOWN, "unknown");
         }
-        return switch (toolName) {
-            case TOOL_PUBLISH -> stagingImpact(taskId, items, defs, english, publishMode);
-            case TOOL_IMPORT -> uploadImpact(taskId, defs, english);
-            case TOOL_EXPORT -> exportImpact(taskId, defs, english);
-            default -> new Impact(
-                    english ? "Will validate upload files for " + defs + " configuration items"
-                            : "将校验 " + defs + " 个配置项的上传文件",
-                    "validate:" + defs);
-        };
-    }
-
-    /**
-     * 发布影响面：MERGE 只报暂存写入；REPLACE 另报范围内既有删除。
-     */
-    private Impact stagingImpact(Long taskId, List<TaskItem> items, int defs, boolean english, String publishMode) {
-        long rows = 0L;
-        try {
-            for (TaskItem item : items) {
-                rows += this.stagingRowRepository.countByTaskIdAndDefCode(taskId, item.getDefCode());
-            }
-        } catch (RuntimeException ex) {
-            log.warn(
-                    "publish impact could not read staged row count (treated as inestimable)", ex);
-            return new Impact(
-                    english ? "Will publish " + defs + " configuration items" : "将发布 " + defs + " 个配置项",
-                    "publish:" + defs + ":unknown");
-        }
-        if (!"REPLACE".equals(publishMode)) {
-            String formatted = String.format(Locale.ROOT, "%,d", rows);
-            return new Impact(
-                    english ? "Will publish " + defs + " configuration items · " + formatted + " rows affected"
-                            : "将发布 " + defs + " 个配置项 · 影响 " + formatted + " 行数据",
-                    "publish:" + defs + ":" + rows);
-        }
-        return replaceImpact(taskId, items, defs, rows, english);
-    }
-
-    private Impact replaceImpact(Long taskId, List<TaskItem> items, int defs, long stagedRows, boolean english) {
-        String formatted = String.format(Locale.ROOT, "%,d", stagedRows);
-        ReplaceDeletionImpact deletion;
-        try {
-            deletion = countReplaceDeletions(taskId, items);
-        } catch (RuntimeException ex) {
-            log.warn(
-                    "publish replace impact could not count existing rows for deletion (treated as inestimable)", ex);
-            return new Impact(
-                    english ? "Will publish " + defs + " configuration items · write/replace " + formatted
-                            + " staged rows; the number of existing rows to delete in the replaced scopes is unknown"
-                            : "将发布 " + defs + " 个配置项 · 写入/替换 " + formatted
-                            + " 行暂存数据；范围内删除的既有数据行数未知",
-                    "publish-replace:" + defs + ":" + stagedRows + ":unknown");
-        }
-        String deleted = String.format(Locale.ROOT, "%,d", deletion.deletedRows());
-        return new Impact(
-                english ? "Will publish " + defs + " configuration items · write/replace " + formatted
-                        + " staged rows and delete " + deleted + " existing rows in the replaced scopes"
-                        : "将发布 " + defs + " 个配置项 · 写入/替换 " + formatted + " 行暂存数据，范围内替换将删除 "
-                        + deleted + " 行既有数据",
-                "publish-replace:" + defs + ":" + stagedRows + ":" + deletion.deletedRows()
-                        + ":" + deletion.protectedFact());
-    }
-
-    private record ReplaceDeletionImpact(long deletedRows, String protectedFact) {
-    }
-
-    private ReplaceDeletionImpact countReplaceDeletions(Long taskId, List<TaskItem> items) {
-        if (this.definitionService == null || this.dataRowRepository == null) {
-            throw new IllegalStateException("Replace impact counters are unavailable");
-        }
-        long deletedRows = 0L;
-        MessageDigest protectedDigest = newSha256();
-        for (TaskItem item : items) {
-            String defCode = item.getDefCode();
-            ConfigDefinition definition = this.definitionService.findByCode(defCode);
-            List<ConfigStagingRow> staged = this.stagingRowRepository.findByTaskIdAndDefCode(taskId, defCode);
-            deletedRows += countReplaceDeletions(defCode, ConfigScope.scopeType(definition), staged, protectedDigest);
-        }
-        return new ReplaceDeletionImpact(deletedRows, toHex(protectedDigest.digest()));
-    }
-
-    private long countReplaceDeletions(String defCode, String scopeType, List<ConfigStagingRow> staged,
-                                       MessageDigest protectedDigest) {
-        Map<String, Set<String>> keptKeysByScope = new LinkedHashMap<>();
-        LocalDateTime importedAt = staged.stream().map(ConfigStagingRow::getCreatedAt)
-                .filter(Objects::nonNull).min(LocalDateTime::compareTo).orElse(null);
-        for (ConfigStagingRow row : staged) {
-            keptKeysByScope.computeIfAbsent(row.getScopeKey(), key -> new LinkedHashSet<>()).add(row.getRowKey());
-        }
-        long deletedRows = 0L;
-        for (Map.Entry<String, Set<String>> entry : keptKeysByScope.entrySet()) {
-            deletedRows += countReplaceDeletionsInScope(defCode, scopeType, entry.getKey(), entry.getValue(),
-                    importedAt, protectedDigest);
-        }
-        return deletedRows;
-    }
-
-    private long countReplaceDeletionsInScope(String defCode, String scopeType, String scopeKey, Set<String> keptKeys,
-                                              LocalDateTime importedAt, MessageDigest protectedDigest) {
-        long deletedRows = 0L;
-        for (int pageNo = 0; ; pageNo++) {
-            Page<ConfigDataRow> page = this.dataRowRepository.findRowsInScopePaged(defCode, scopeType, scopeKey,
-                    PageRequest.of(pageNo, 500));
-            for (ConfigDataRow row : page.getContent()) {
-                if (keptKeys.contains(row.getRowKey())) {
-                    continue;
-                }
-                if (isProtected(row, importedAt)) {
-                    updateProtectedFact(protectedDigest, row);
-                    continue;
-                }
-                deletedRows++;
-            }
-            if (!page.hasNext()) {
-                return deletedRows;
-            }
-        }
-    }
-
-    private static boolean isProtected(ConfigDataRow row, LocalDateTime importedAt) {
-        return importedAt != null && row.getUpdatedAt() != null && !row.getUpdatedAt().isBefore(importedAt);
-    }
-
-    private static void updateProtectedFact(MessageDigest digest, ConfigDataRow row) {
-        updateFactPart(digest, row.getDefCode());
-        updateFactPart(digest, row.getScopeKey());
-        updateFactPart(digest, row.getRowKey());
-        updateFactPart(digest, String.valueOf(row.getVersion()));
-        updateFactPart(digest, String.valueOf(row.getUpdatedAt()));
-    }
-
-    private static void updateFactPart(MessageDigest digest, String value) {
-        byte[] bytes = String.valueOf(value).getBytes(StandardCharsets.UTF_8);
-        digest.update((byte) (bytes.length >>> 24));
-        digest.update((byte) (bytes.length >>> 16));
-        digest.update((byte) (bytes.length >>> 8));
-        digest.update((byte) bytes.length);
-        digest.update(bytes);
-    }
-
-    private static MessageDigest newSha256() {
-        try {
-            return MessageDigest.getInstance("SHA-256");
-        } catch (NoSuchAlgorithmException ex) {
-            throw new CodedIllegalStateException(ErrorCodes.SHA256_UNAVAILABLE,
-                    "SHA-256 is unavailable; cannot generate publish impact fingerprint", ex);
-        }
-    }
-
-    private static String toHex(byte[] bytes) {
-        StringBuilder hex = new StringBuilder(bytes.length * 2);
-        for (byte value : bytes) {
-            hex.append(String.format(Locale.ROOT, "%02x", value));
-        }
-        return hex.toString();
-    }
-
-    private Impact uploadImpact(Long taskId, int defs, boolean english) {
-        Long rows = summedRows(taskId, IMPORT_FILE_TYPE);
-        if (rows == null) {
-            return new Impact(
-                    english ? "Will write data for " + defs + " configuration items into staging"
-                            : "将 " + defs + " 个配置项的数据写入暂存区",
-                    "import:" + defs + ":unknown");
-        }
-        String formatted = String.format(Locale.ROOT, "%,d", rows);
-        return new Impact(
-                english ? "Will write data for " + defs + " configuration items into staging · " + formatted
-                        + " rows involved"
-                        : "将 " + defs + " 个配置项的数据写入暂存区 · 涉及 " + formatted + " 行",
-                "import:" + defs + ":" + rows);
+        return exportImpact(taskId, defs, english);
     }
 
     private Impact exportImpact(Long taskId, int defs, boolean english) {
@@ -1812,10 +1557,9 @@ public class ToolPreflightService {
     /**
      * 通过时的预检依据（人读）：有新预检查就给出它的作业号，没有就说明"该项不依赖既往预检查"。
      */
-    private static String describeFingerprint(Job precheck, Job.JobType jobType, boolean english) {
+    private static String describeFingerprint(Job precheck, boolean english) {
         if (precheck == null) {
-            return jobType == Job.JobType.IMPORT || jobType == Job.JobType.PUBLISH
-                    ? "" : english ? "This job does not depend on a previous precheck" : "该作业不依赖既往预检查";
+            return english ? "This job does not depend on a previous precheck" : "该作业不依赖既往预检查";
         }
         return (english ? "Based on precheck job #" : "依据预检作业 #") + precheck.getId();
     }

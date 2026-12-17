@@ -185,7 +185,7 @@ class ConfirmGateRecoveryNotificationTest {
     }
 
     private void seedSuspended() {
-        seedSuspended(PendingToolCall.KIND_CONFIRM, "start_publish");
+        seedSuspended(PendingToolCall.KIND_CONFIRM, "create_task");
     }
 
     private void seedSuspended(String kind, String name) {

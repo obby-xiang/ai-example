@@ -51,7 +51,7 @@ class RunStoreDecisionGuardTest {
 	void seedWaitingEntry() {
 		PendingToolCall pending = new PendingToolCall();
 		pending.setToolCallId(CALL_ID);
-		pending.setName("start_import");
+		pending.setName("create_task");
 		pending.setKind(PendingToolCall.KIND_CONFIRM);
 		this.store.putPending(RUN_ID, pending);
 	}
@@ -102,7 +102,7 @@ class RunStoreDecisionGuardTest {
 		String bareCallId = "call-bare";
 		PendingToolCall bareEntry = new PendingToolCall();
 		bareEntry.setToolCallId(bareCallId);
-		bareEntry.setName("start_import");
+		bareEntry.setName("create_task");
 		bareEntry.setKind(PendingToolCall.KIND_CONFIRM);
 		this.store.putPending(RUN_ID, bareEntry);
 		this.fake.table(DECIDED_KEY).put(bareCallId, PendingToolCall.CANCELLED);
@@ -133,7 +133,7 @@ class RunStoreDecisionGuardTest {
 		String nonNumericCallId = "call-non-numeric";
 		PendingToolCall nonNumericEntry = new PendingToolCall();
 		nonNumericEntry.setToolCallId(nonNumericCallId);
-		nonNumericEntry.setName("start_import");
+		nonNumericEntry.setName("create_task");
 		nonNumericEntry.setKind(PendingToolCall.KIND_CONFIRM);
 		this.store.putPending(RUN_ID, nonNumericEntry);
 		this.fake.table(DECIDED_KEY).put(nonNumericCallId, PendingToolCall.CANCELLED + "|not-a-number|inst-b");
@@ -153,7 +153,7 @@ class RunStoreDecisionGuardTest {
 			String callId = "call-bad-" + index++;
 			PendingToolCall entry = new PendingToolCall();
 			entry.setToolCallId(callId);
-			entry.setName("start_import");
+			entry.setName("create_task");
 			entry.setKind(PendingToolCall.KIND_CONFIRM);
 			this.store.putPending(RUN_ID, entry);
 			this.fake.table(DECIDED_KEY).put(callId, PendingToolCall.REJECTED + "|" + atMs + "|inst-b");
@@ -167,7 +167,7 @@ class RunStoreDecisionGuardTest {
 		String plusCallId = "call-plus";
 		PendingToolCall plusEntry = new PendingToolCall();
 		plusEntry.setToolCallId(plusCallId);
-		plusEntry.setName("start_import");
+		plusEntry.setName("create_task");
 		plusEntry.setKind(PendingToolCall.KIND_CONFIRM);
 		this.store.putPending(RUN_ID, plusEntry);
 		this.fake.table(DECIDED_KEY).put(plusCallId, PendingToolCall.REJECTED + "|+12|inst-b");

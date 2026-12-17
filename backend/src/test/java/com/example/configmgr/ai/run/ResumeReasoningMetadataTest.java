@@ -207,7 +207,7 @@ class ResumeReasoningMetadataTest {
 			.build());
 		history.add(new AssistantMessage("已完成"));
 
-		MemoryWindow.Plan plan = MemoryWindow.plan(history, new MemoryWindow.Budget(200, 1, 40, 0), Set.of());
+		MemoryWindow.Plan plan = MemoryWindow.plan(history, new MemoryWindow.Budget(200, 1, 40), Set.of());
 		assertThat(plan.messages()).as("淘汰按整轮：窗口首条不得是孤立的 TOOL")
 			.isNotEmpty();
 		assertThat(plan.messages().get(0).getMessageType()).isNotEqualTo(MessageType.TOOL);

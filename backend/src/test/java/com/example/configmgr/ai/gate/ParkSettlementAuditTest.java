@@ -130,7 +130,7 @@ class ParkSettlementAuditTest {
 
 	private final RunRegistry registry = TestRunRegistryFactory.create(this.store, null);
 
-	private final FakeStartImportTool backendTool = new FakeStartImportTool();
+	private final FakeCreateTaskTool backendTool = new FakeCreateTaskTool();
 
 	/** 本实例的结算观测位（进程内退化模式；跨实例面见 ParkSettlementOwnershipTest）。 */
 	private final SettlementObservationStore observations = new SettlementObservationStore();
@@ -158,8 +158,8 @@ class ParkSettlementAuditTest {
 		when(this.toolRegistry.isContextMatched(anyString(), any(AiContext.class))).thenReturn(true);
 		when(this.toolRegistry.channelOf(anyString())).thenReturn(ToolMeta.Channel.FRONTEND);
 		when(this.toolRegistry.riskOf(anyString())).thenReturn(ToolMeta.RiskLevel.READ);
-		when(this.toolRegistry.channelOf(AiToolNames.START_IMPORT)).thenReturn(ToolMeta.Channel.BACKEND);
-		when(this.toolRegistry.riskOf(AiToolNames.START_IMPORT)).thenReturn(ToolMeta.RiskLevel.DANGER);
+		when(this.toolRegistry.channelOf(AiToolNames.CREATE_TASK)).thenReturn(ToolMeta.Channel.BACKEND);
+		when(this.toolRegistry.riskOf(AiToolNames.CREATE_TASK)).thenReturn(ToolMeta.RiskLevel.DANGER);
 		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
 		snapshot.setTenantId(1L);
 		snapshot.setUserId(1L);
@@ -177,6 +177,7 @@ class ParkSettlementAuditTest {
 		this.gate.setSettlementObservationStore(this.observations);
 		this.manager = SpToolCallingManagerTestFactory.create(this.store, this.registry, this.gate, this.toolRegistry, this.codec,
 				this.beacon, this.cancellations, new ToolResultLimiter(this.properties), List.of());
+		this.manager.setCreateTaskReferenceResolver(new CreateTaskReferenceResolver(() -> List.of()));
 		this.manager.setSettlementObservationStore(this.observations);
 		this.service = new ResumeService(this.store, this.registry, this.codec, this.chatService, this.manager,
 				this.taskExecutor, this.properties, this.cancellations,
@@ -354,7 +355,7 @@ class ParkSettlementAuditTest {
 		assertThat(this.backendTool.invocations.get()).as("确认放行后恰执行一次").isEqualTo(1);
 		List<String> ends = lines("tool_call_end");
 		assertThat(ends).as("续跑执行同样要有 end（不是内联循环专有）").hasSize(1);
-		assertThat(ends.getFirst()).contains("tool=" + AiToolNames.START_IMPORT).contains("kind=CONFIRM").contains("ok=true")
+		assertThat(ends.getFirst()).contains("tool=" + AiToolNames.CREATE_TASK).contains("kind=CONFIRM").contains("ok=true")
 			.contains("outcome=ok").contains("code=-").contains("executed=true");
 
 		assertThat(this.service.resume(RUN_ID).outcome()).isEqualTo(ResumeService.Outcome.ALREADY_RUNNING);
@@ -373,7 +374,7 @@ class ParkSettlementAuditTest {
 
 		List<String> ends = lines("tool_call_end");
 		assertThat(ends).hasSize(1);
-		assertThat(ends.getFirst()).contains("tool=" + AiToolNames.START_IMPORT).contains("ok=false")
+		assertThat(ends.getFirst()).contains("tool=" + AiToolNames.CREATE_TASK).contains("ok=false")
 			.contains("outcome=failed").contains("code=TOOL_EXECUTION_FAILED").contains("executed=true");
 	}
 
@@ -391,7 +392,7 @@ class ParkSettlementAuditTest {
 		List<String> ends = lines("tool_call_end");
 		assertThat(ends).as("park 的拒绝路径同样要有结算行（start 不留孤儿）").hasSize(1);
 		assertThat(ends.getFirst()).contains("toolCallId=" + CALL_ID)
-			.contains("tool=" + AiToolNames.START_IMPORT)
+			.contains("tool=" + AiToolNames.CREATE_TASK)
 			.contains("kind=CONFIRM")
 			.contains("ok=false")
 			.contains("outcome=rejected")
@@ -413,7 +414,7 @@ class ParkSettlementAuditTest {
 		ExecutorService worker = Executors.newSingleThreadExecutor();
 		try {
 			Future<?> driving = submitWithIdentity(worker,
-					() -> this.manager.executeToolCalls(prompt(), response(AiToolNames.START_IMPORT)));
+					() -> this.manager.executeToolCalls(prompt(), response(AiToolNames.CREATE_TASK)));
 			awaitPending();
 			assertThat(this.gate.submitDecision(RUN_ID, CALL_ID, false, "不要动这张表").outcome())
 				.isEqualTo(ConfirmGate.Outcome.ACCEPTED);
@@ -557,7 +558,7 @@ class ParkSettlementAuditTest {
 
 	/** 首轮 park 一张确认卡（{@code BACKEND} + {@code DANGER} ⇒ 进确认门）。 */
 	private void parkConfirmCard() {
-		assertThatThrownBy(() -> this.manager.executeToolCalls(prompt(), response(AiToolNames.START_IMPORT)))
+		assertThatThrownBy(() -> this.manager.executeToolCalls(prompt(), response(AiToolNames.CREATE_TASK)))
 			.isInstanceOf(RunParkedException.class);
 		assertThat(this.pending().getKind()).isEqualTo(PendingToolCall.KIND_CONFIRM);
 	}

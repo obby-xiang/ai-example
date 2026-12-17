@@ -70,7 +70,7 @@ class RunStoreTouchTest {
 		// 待决条目、req 位、decided guard 都已在（挂起期的真实形态）
 		PendingToolCall pending = new PendingToolCall();
 		pending.setToolCallId("call-1");
-		pending.setName("start_import");
+		pending.setName("create_task");
 		this.store.putPending(RUN_ID, pending);
 		this.store.markRequestEmitted(RUN_ID, "call-1", 1_000L);
 		this.store.tryRecordDecision(RUN_ID, "call-2", PendingToolCall.APPROVED);
@@ -200,7 +200,7 @@ class RunStoreTouchTest {
 		this.store.save(suspended);
 		PendingToolCall pending = new PendingToolCall();
 		pending.setToolCallId("call-1");
-		pending.setName("start_import");
+		pending.setName("create_task");
 		this.store.putPending(RUN_ID, pending);
 		// 对照轮：同样的 40 分钟寿命，但没有任何实例读它
 		RunSnapshot control = new RunSnapshot();

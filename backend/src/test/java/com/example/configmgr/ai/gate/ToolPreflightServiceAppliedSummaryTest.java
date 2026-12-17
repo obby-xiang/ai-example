@@ -77,7 +77,7 @@ class ToolPreflightServiceAppliedSummaryTest {
         ExportFilterSchemaService schemaService = mock(ExportFilterSchemaService.class);
         when(schemaService.schemaFor(DEF)).thenReturn(List.of(
                 new ExportFilterDefinition("taxCalcCommunityCode", "计税单元", ExportFilterControl.MULTI_SELECT, null, false)));
-        ToolPreflightService service = ToolPreflightServiceTestFactory.create(null, null, null);
+        ToolPreflightService service = ToolPreflightServiceTestFactory.create(null, null);
         service.setExportFilterSchemaService(schemaService);
         return service;
     }

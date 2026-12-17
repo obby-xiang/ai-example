@@ -118,7 +118,7 @@ class RunStoreSlidingTtlTest {
 
 		PendingToolCall pending = new PendingToolCall();
 		pending.setToolCallId("call-1");
-		pending.setName("start_import");
+		pending.setName("create_task");
 		pending.setKind(PendingToolCall.KIND_CONFIRM);
 		this.store.putPending(runId, pending);
 		this.store.appendLedger(runId, pending, "ok");

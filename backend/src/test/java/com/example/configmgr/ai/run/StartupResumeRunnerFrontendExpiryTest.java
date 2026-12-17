@@ -154,7 +154,7 @@ class StartupResumeRunnerFrontendExpiryTest {
 
 			PendingToolCall confirm = new PendingToolCall();
 			confirm.setToolCallId(CONFIRM_CALL);
-			confirm.setName("start_publish");
+			confirm.setName("create_task");
 			confirm.setKind(PendingToolCall.KIND_CONFIRM);
 			confirm.setStatus(PendingToolCall.PENDING);
 			confirm.setAtMs(atMs);

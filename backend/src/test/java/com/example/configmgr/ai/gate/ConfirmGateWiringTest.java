@@ -42,7 +42,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * S4.4e 用例（裁决⑥）：启动类作业工具（导出/预检查/导入/发布）必须经确认门挂起（FR-5.3）。
+ * S4.4e 用例（裁决⑥）：进确认门的工具（create_task）必须经确认门挂起（FR-5.3）。
  *
  * <p>本用例在<b>无 Redis、无 Spring 容器</b>的条件下走
  * {@link SpToolCallingManager#executeToolCalls} 的真实分支：只把外置状态（{@link RunStore}）、
@@ -52,7 +52,7 @@ import static org.mockito.Mockito.when;
  *
  * <p>三条断言（对应 FR-5.3 的三种结局都从"先挂起"开始）：
  * <ol>
- * <li>四个启动类工具都被登记为 {@code KIND_CONFIRM}（确认门）；</li>
+ * <li>活跃启动类工具被登记为 {@code KIND_CONFIRM}（确认门）；</li>
  * <li>只读/创建类工具仍是 {@code KIND_BACKEND}（直接执行，不给人添确认负担）；</li>
  * <li>确认门判为"拒绝"时，管理器<b>不会</b>去执行工具（{@code claimExecution} 未被调用），
  * 且以 {@code StreamViolationException(CANCELLED)} 终止本轮，拒绝文本不返回官方模型循环。</li>
@@ -60,9 +60,12 @@ import static org.mockito.Mockito.when;
  */
 class ConfirmGateWiringTest {
 
-    /** 需要人工确认的启动类工具（FR-5.3 清单：启动导出/检查/导入/发布）。 */
-    private static final List<String> GATED_TOOLS = List.of("start_export", "start_precheck", "start_import",
-            "start_publish");
+    /** 需要人工确认的工具（FR-5.3 清单：活跃确认门工具 create_task）。 */
+    private static final List<String> GATED_TOOLS = List.of("create_task");
+
+    /** 真实 create_task 模型 schema 的合法入参（NEW 显式 defCodes/conditions + openWizard）。 */
+    private static final String CREATE_ARGS =
+            "{\"title\":\"季度导出\",\"defCodes\":[\"ORDER\"],\"conditions\":{},\"openWizard\":true}";
 
     private final RunStore store = mock(RunStore.class);
 
@@ -85,7 +88,7 @@ class ConfirmGateWiringTest {
             List.of());
 
     /** B2：确认门三结局的受控工具替身（"放行 → 真的执行"需要官方循环能解析到回调）。 */
-    private final FakeStartImportTool fakeStartImport = new FakeStartImportTool();
+    private final FakeCreateTaskTool fakeCreateTask = new FakeCreateTaskTool();
 
     /**
      * 默认"上下文匹配"（防线③放行）：本用例关心的是 HITL 判定，
@@ -95,6 +98,7 @@ class ConfirmGateWiringTest {
      */
     @org.junit.jupiter.api.BeforeEach
     void defaultScopeGuardAllows() {
+        this.manager.setCreateTaskReferenceResolver(new CreateTaskReferenceResolver(() -> List.of()));
         when(this.toolRegistry.isContextMatched(anyString(), any(com.example.configmgr.ai.tool.AiContext.class)))
             .thenReturn(true);
         when(this.toolRegistry.isContextMatched(anyString(), any(com.example.configmgr.ai.tool.AiContext.class)))
@@ -123,8 +127,8 @@ class ConfirmGateWiringTest {
             return pending;
         });
 
-        assertThatThrownBy(() -> this.manager.executeToolCalls(prompt("start_export", "{\"taskId\":7}"),
-                response("start_export", "{\"taskId\":7}")))
+        assertThatThrownBy(() -> this.manager.executeToolCalls(prompt("create_task", CREATE_ARGS),
+                response("create_task", CREATE_ARGS)))
             .isInstanceOf(StreamViolationException.class)
             .satisfies(ex -> assertThat(((StreamViolationException) ex).getCode())
                 .isEqualTo(StreamViolationException.CANCELLED));
@@ -168,17 +172,17 @@ class ConfirmGateWiringTest {
         verify(this.store).tryClaimExecution(eq(RUN_ID), anyString(), anyString());
     }
 
-    // ── B2（DC-14）：start_import 确认门结局（放行 + 历史 TIMEOUT 记录可读） ──
+    // ── B2（DC-14）：confirm 工具确认门结局（放行 + 历史 TIMEOUT 记录可读） ──
 
     /**
      * 放行：确认门返回 {@code APPROVED} → 管理器进入执行路径（认领 + 台账），
      * 且回填模型的是工具本身的输出（不是"未执行"文本）。
      */
     @Test
-    void startImportExecutesAfterApproval() {
+    void confirmToolExecutesAfterApproval() {
         stubCommon();
-        when(this.toolRegistry.channelOf("start_import")).thenReturn(ToolMeta.Channel.BACKEND);
-        when(this.toolRegistry.riskOf("start_import")).thenReturn(ToolMeta.RiskLevel.DANGER);
+        when(this.toolRegistry.channelOf("create_task")).thenReturn(ToolMeta.Channel.BACKEND);
+        when(this.toolRegistry.riskOf("create_task")).thenReturn(ToolMeta.RiskLevel.DANGER);
         when(this.store.idemFor(eq(RUN_ID), anyString())).thenReturn(null);
         when(this.store.tryClaimExecution(eq(RUN_ID), anyString(), anyString()))
             .thenReturn(new RunStore.ClaimResult(RunStore.ClaimOutcome.WON, 0L, 0L));
@@ -193,18 +197,20 @@ class ConfirmGateWiringTest {
             return pending;
         });
 
-        ToolExecutionResult result = this.manager.executeToolCalls(prompt("start_import", "{\"taskId\":7}"),
-                response("start_import", "{\"taskId\":7}"));
+        ToolExecutionResult result = this.manager.executeToolCalls(prompt("create_task", CREATE_ARGS),
+                response("create_task", CREATE_ARGS));
 
-        assertThat(this.fakeStartImport.invocations.get()).as("放行后工具被真实执行").isEqualTo(1);
+        assertThat(this.fakeCreateTask.invocations.get()).as("放行后工具被真实执行").isEqualTo(1);
         verify(this.store).tryClaimExecution(eq(RUN_ID), anyString(), anyString());
         verify(this.store).completeExecutionWithLedger(eq(RUN_ID), any(PendingToolCall.class), anyString(),
                 org.mockito.ArgumentMatchers.anyLong(), anyString(), org.mockito.ArgumentMatchers.anyBoolean());
         ToolResultEnvelope envelope = ToolResultEnvelope.fromJson(toolText(result));
         assertThat(envelope.outcome()).isEqualTo(ToolOutcome.OK.wire());
         assertThat(envelope.code()).isNull();
-        assertThat(envelope.target()).containsEntry("taskId", "7");
-        assertThat(envelope.message()).contains("导入作业已启动（作业 #4242）");
+        assertThat(envelope.target()).as("目标投影来自合法 create_task 参数（openWizard），无伪造 taskId")
+                .containsEntry("openWizard", true)
+                .doesNotContainKey("taskId");
+        assertThat(envelope.message()).contains("任务已创建（任务 #4242）");
     }
 
     /**
@@ -217,8 +223,8 @@ class ConfirmGateWiringTest {
     @Test
     void legacyTimeoutRecordsAreStillSettledAsNotExecuted() {
         stubCommon();
-        when(this.toolRegistry.channelOf("start_import")).thenReturn(ToolMeta.Channel.BACKEND);
-        when(this.toolRegistry.riskOf("start_import")).thenReturn(ToolMeta.RiskLevel.DANGER);
+        when(this.toolRegistry.channelOf("create_task")).thenReturn(ToolMeta.Channel.BACKEND);
+        when(this.toolRegistry.riskOf("create_task")).thenReturn(ToolMeta.RiskLevel.DANGER);
         when(this.gate.awaitDecision(eq(RUN_ID), any(PendingToolCall.class))).thenAnswer(invocation -> {
             PendingToolCall pending = invocation.getArgument(1);
             pending.setStatus(PendingToolCall.TIMEOUT);
@@ -229,10 +235,10 @@ class ConfirmGateWiringTest {
             return pending;
         });
 
-        ToolExecutionResult result = this.manager.executeToolCalls(prompt("start_import", "{\"taskId\":7}"),
-                response("start_import", "{\"taskId\":7}"));
+        ToolExecutionResult result = this.manager.executeToolCalls(prompt("create_task", CREATE_ARGS),
+                response("create_task", CREATE_ARGS));
 
-        assertThat(this.fakeStartImport.invocations.get()).as("旧超时记录同样绝不执行").isZero();
+        assertThat(this.fakeCreateTask.invocations.get()).as("旧超时记录同样绝不执行").isZero();
         verify(this.store, never()).tryClaimExecution(anyString(), anyString(), anyString());
         verify(this.store, never()).appendLedger(anyString(), any(PendingToolCall.class), anyString());
         ToolResultEnvelope envelope = ToolResultEnvelope.fromJson(toolText(result));
@@ -254,16 +260,16 @@ class ConfirmGateWiringTest {
     @Test
     void confirmSuspensionRegistersNoDeadline() {
         stubCommon();
-        when(this.toolRegistry.channelOf("start_import")).thenReturn(ToolMeta.Channel.BACKEND);
-        when(this.toolRegistry.riskOf("start_import")).thenReturn(ToolMeta.RiskLevel.DANGER);
+        when(this.toolRegistry.channelOf("create_task")).thenReturn(ToolMeta.Channel.BACKEND);
+        when(this.toolRegistry.riskOf("create_task")).thenReturn(ToolMeta.RiskLevel.DANGER);
         when(this.gate.awaitDecision(eq(RUN_ID), any(PendingToolCall.class))).thenAnswer(invocation -> {
             PendingToolCall pending = invocation.getArgument(1);
             pending.setStatus(PendingToolCall.REJECTED);
             return pending;
         });
 
-        assertThatThrownBy(() -> this.manager.executeToolCalls(prompt("start_import", "{\"taskId\":7}"),
-                response("start_import", "{\"taskId\":7}")))
+        assertThatThrownBy(() -> this.manager.executeToolCalls(prompt("create_task", CREATE_ARGS),
+                response("create_task", CREATE_ARGS)))
             .isInstanceOf(StreamViolationException.class)
             .satisfies(ex -> assertThat(((StreamViolationException) ex).getCode())
                 .isEqualTo(StreamViolationException.CANCELLED));
@@ -330,7 +336,7 @@ class ConfirmGateWiringTest {
         // 官方循环按**名字**从 options.getToolCallbacks() 解析回调 —— 这里挂上受控替身，
         // "放行 → 执行"的用例才能观测到工具真的被调用（其余用例的工具名不在回调集里也不影响判定）
         List<ToolCallback> callbacks = List.of(MethodToolCallbackProvider.builder()
-            .toolObjects(this.fakeStartImport)
+            .toolObjects(this.fakeCreateTask)
             .build()
             .getToolCallbacks());
         ToolCallingChatOptions options = ToolCallingChatOptions.builder()

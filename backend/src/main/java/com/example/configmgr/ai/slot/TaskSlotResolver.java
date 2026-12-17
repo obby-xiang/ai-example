@@ -2,7 +2,6 @@ package com.example.configmgr.ai.slot;
 
 import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.ai.tool.AiContext;
-import com.example.configmgr.ai.tool.ContextBuilder;
 import com.example.configmgr.common.ResourceNotFoundException;
 import com.example.configmgr.common.jackson.JsonValues;
 import com.example.configmgr.task.entity.Task;
@@ -15,7 +14,6 @@ import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
-import org.springframework.ai.chat.messages.Message;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
@@ -59,24 +57,6 @@ public class TaskSlotResolver {
     public static final String CREATE_TASK_SELECTION_UPDATE_KEY = "createTaskSelectionUpdate";
 
     /**
-     * 页面选择三态：presence=false 表示未同步，defCodes 始终非空。
-     */
-    public record PageSelection(boolean isPresent, List<String> defCodes) {
-
-        public PageSelection {
-            defCodes = defCodes == null ? List.of() : List.copyOf(defCodes);
-        }
-
-        private static PageSelection absent() {
-            return new PageSelection(false, List.of());
-        }
-
-        private static PageSelection present(List<String> defCodes) {
-            return new PageSelection(true, defCodes);
-        }
-    }
-
-    /**
      * 权威任务条目来源（可为 null：纯解析用例不读库）。
      */
     private final TaskService taskService;
@@ -93,11 +73,9 @@ public class TaskSlotResolver {
     /**
      * 解析本轮槽位。
      *
-     * @param context             请求上下文（taskType/extra 是权威值来源）
-     * @param currentMessage      本轮用户原文
-     * @param historyUserMessages 历史用户原文（按时间顺序；只看用户说过的话）
+     * @param context 请求上下文（taskType/extra 是权威值来源）
      */
-    public TaskSlots resolve(AiContext context, String currentMessage, List<String> historyUserMessages) {
+    public TaskSlots resolve(AiContext context) {
         AiContext ctx = ObjectUtils.getIfNull(context, AiContext::empty);
         String taskType = StringUtils.defaultIfBlank(ctx.getTaskType(), null);
         Task task;
@@ -124,11 +102,11 @@ public class TaskSlotResolver {
 
     /**
      * 首轮/续跑交棒前的槽位补齐：只读任务/工作区权威值，<b>不解析自由文本</b>
-     * （currentMessage/history 保留形参兼容；自然语言只由模型工具调用输出结构化意图）。
+     * （自然语言只由模型工具调用输出结构化意图）。
      */
-    public AiContext enrich(AiContext context, String currentMessage, List<Message> history) {
+    public AiContext enrich(AiContext context) {
         AiContext source = ObjectUtils.getIfNull(context, AiContext::empty);
-        TaskSlots slots = resolve(source, null, List.of());
+        TaskSlots slots = resolve(source);
         Map<String, Object> extra = new LinkedHashMap<>(MapUtils.emptyIfNull(source.getExtra()));
         if (slots.isEmpty()) {
             extra.remove(TaskSlots.EXTRA_KEY);
@@ -140,44 +118,6 @@ public class TaskSlotResolver {
     }
 
     // ── 权威值（任务/工作区） ────────────────────────────────────────────────
-
-    /**
-     * 页面实时勾选（三态，与 {@code ContextBuilder#pageSelectedDefs} 同一口径）。
-     *
-     * <p><b>为什么对外可见</b>：续跑交棒前的槽位重算（{@code ResumeService}）要用"页面有没有给出
-     * 权威勾选"来决定能不能用用户原话补初始槽位 —— 这个三态判据只能有一份，否则"页面读法"两处各写
-     * 一遍必然漂移（一边当成权威空、另一边当成未同步）。
-     *
-     * @return presence=false = 页面从未同步（不带 {@code selectedDefs} 键、不在拥有选中集的向导页上，
-     * 或列表为空但任务详情还没应用 —— 未水合的 {@code []} 只表示"不知道"）；
-     * presence=true 且空列表 = 页面同步了空集合且详情已应用（用户取消了全部勾选，这是权威空值）
-     */
-    public PageSelection pageSelection(AiContext context) {
-        Map<String, Object> extra = context.getExtra();
-        if (MapUtils.isEmpty(extra)) {
-            return PageSelection.absent();
-        }
-        // 类型口径与 ContextBuilder#pageSelectedDefs 统一为 String.valueOf。
-        Object pageId = extra.get("pageId");
-        if (pageId == null || !ContextBuilder.SELECTION_PAGE_IDS.contains(String.valueOf(pageId))) {
-            return PageSelection.absent();
-        }
-        if (!(extra.get("selectedDefs") instanceof List<?> selected)) {
-            return PageSelection.absent();
-        }
-        List<String> codes = new ArrayList<>();
-        for (Object element : selected) {
-            if (element != null && StringUtils.isNotBlank(String.valueOf(element))) {
-                codes.add(String.valueOf(element));
-            }
-        }
-        if (codes.isEmpty() && !(extra.get(ContextBuilder.SELECTION_SYNCED_KEY) instanceof Boolean synced
-                && BooleanUtils.isTrue(synced))) {
-            // 未水合：[] 不代表"用户清空"，按未同步处理（允许回落任务条目/历史）
-            return PageSelection.absent();
-        }
-        return PageSelection.present(codes);
-    }
 
     /**
      * 本次续接是否带着新的 defCodes（候选覆盖旧持久化集合的预填信号）。

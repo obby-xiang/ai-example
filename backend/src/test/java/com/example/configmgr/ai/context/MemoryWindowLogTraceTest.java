@@ -35,7 +35,7 @@ class MemoryWindowLogTraceTest {
 
 	private static final String SESSION_ID = "s-mw-log";
 
-	private static final MemoryWindow.Budget BUDGET = new MemoryWindow.Budget(6_000, 2, 40, 5);
+	private static final MemoryWindow.Budget BUDGET = new MemoryWindow.Budget(6_000, 2, 40);
 
 	private final Logger traceLogger = (Logger) LoggerFactory.getLogger(AiTrace.class);
 

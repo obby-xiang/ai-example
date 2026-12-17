@@ -359,7 +359,7 @@ class ResilientChatServiceMemoryWriteTest {
 		snapshot.setAssistantMetadata(Map.of("provider_trace", "opaque-value"));
 		PendingToolCall pending = new PendingToolCall();
 		pending.setToolCallId("call-parked-cancel");
-		pending.setName("start_publish");
+		pending.setName("create_task");
 		pending.setType("function");
 		pending.setArguments("{}");
 		pending.setKind(PendingToolCall.KIND_CONFIRM);

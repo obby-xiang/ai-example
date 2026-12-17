@@ -19,7 +19,7 @@ class RunStoreJobFactTest {
     void executionLedgerRoundTripPreservesCreatedJobIdAsAString() {
         PendingToolCall pending = new PendingToolCall();
         pending.setToolCallId("call-job");
-        pending.setName("start_publish");
+        pending.setName("create_task");
         pending.setKind(PendingToolCall.KIND_CONFIRM);
         pending.setArguments("{\"taskId\":7}");
         pending.setOutcome(ToolOutcome.OK.wire());

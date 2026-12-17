@@ -160,7 +160,7 @@ public final class ToolResultClearing {
                 continue;
             }
             int tokens = ContextEstimator.estimate(slot.data());
-            String placeholder = placeholder(slot.name(), tokens, slot.toolCallId());
+            String placeholder = placeholder();
             replacements.computeIfAbsent(slot.messageIndex(), key -> new HashMap<>()).put(slot.responseIndex(),
                     placeholder);
             cleared.add(new Cleared(slot.toolCallId(), slot.name(), tokens));
@@ -206,10 +206,8 @@ public final class ToolResultClearing {
 
     /**
      * 占位符正文（固定中性串：不含工具名、token 估算、toolCallId 等技术标识）。
-     *
-     * <p>参数保留仅为既有调用点签名；正文不使用它们。
      */
-    public static String placeholder(String name, int tokens, String toolCallId) {
+    public static String placeholder() {
         return PLACEHOLDER_TEXT;
     }
 

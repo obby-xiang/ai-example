@@ -5,7 +5,7 @@ import com.example.configmgr.ai.run.TestRunRegistryFactory;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.gate.SpToolCallingManagerTestFactory;
-import com.example.configmgr.ai.gate.FakeStartImportTool;
+import com.example.configmgr.ai.gate.FakeCreateTaskTool;
 import com.example.configmgr.ai.gate.SpToolCallingManager;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.run.CancellationRegistry;
@@ -93,6 +93,10 @@ class ToolFrameSequenceConformanceTest {
 
 	private static final String CALL_ID = "call-tool-frames-1";
 
+	/** 真实 create_task 模型 schema 的合法入参（NEW 显式 defCodes/conditions + openWizard）。 */
+	private static final String CREATE_ARGS =
+			"{\"title\":\"季度导出\",\"defCodes\":[\"ORDER\"],\"conditions\":{},\"openWizard\":true}";
+
 	private final InMemoryRunStore store = new InMemoryRunStore();
 
 	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
@@ -116,7 +120,7 @@ class ToolFrameSequenceConformanceTest {
 			this.toolRegistry, this.codec, this.beacon, this.cancellations, new ToolResultLimiter(this.properties),
 			List.of());
 
-	private final FakeStartImportTool fakeStartImport = new FakeStartImportTool();
+	private final FakeCreateTaskTool fakeCreateTask = new FakeCreateTaskTool();
 
 	private ExecutorService decisionThread;
 
@@ -125,6 +129,8 @@ class ToolFrameSequenceConformanceTest {
 	@BeforeEach
 	void setUp() {
 		this.identity = com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L);
+		this.manager.setCreateTaskReferenceResolver(
+				new com.example.configmgr.ai.gate.CreateTaskReferenceResolver(() -> List.of()));
 		this.decisionThread = Executors.newSingleThreadExecutor(runnable -> {
 			Thread thread = new Thread(runnable, "conformance-decision");
 			thread.setDaemon(true);
@@ -151,7 +157,7 @@ class ToolFrameSequenceConformanceTest {
 
 	@Test
 	void approvedConfirmPathEmitsRequestThenDecisionThenResultAndExecutesExactlyOnce() throws Exception {
-		stubConfirmTool("start_import");
+		stubConfirmTool("create_task");
 		SseChatEmitter out = this.registry.of(RUN_ID);
 		FrameWire wire = FrameWire.attachTo(out);
 		out.start(SESSION_ID);
@@ -161,8 +167,8 @@ class ToolFrameSequenceConformanceTest {
 			return this.gate.submitDecision(RUN_ID, CALL_ID, true, "用户在确认卡片上放行");
 		});
 
-		ToolExecutionResult result = this.manager.executeToolCalls(prompt("start_import", "{\"taskId\":7}"),
-				response("start_import", "{\"taskId\":7}"));
+		ToolExecutionResult result = this.manager.executeToolCalls(prompt("create_task", CREATE_ARGS),
+				response("create_task", CREATE_ARGS));
 		ConfirmGate.Submission submission = decision.get(10, TimeUnit.SECONDS);
 		// 工具落定后由服务层收尾（与 ResilientChatService.finish 同序）
 		out.done(Map.of(), "deepseek-flash", Map.of("cancelled", false));
@@ -185,16 +191,16 @@ class ToolFrameSequenceConformanceTest {
 				.containsEntry("executed", true)
 				.containsEntry("messageId", "tool-" + CALL_ID);
 		assertThat(FrameContract.oneOfType(frames, "tool_result").get("target"))
-				.as("目标资源从参数 JSON 提取").isEqualTo(Map.of("taskId", 7));
+				.as("目标资源从合法 create_task 参数投影（openWizard）").isEqualTo(Map.of("openWizard", true));
 		// 放行 ⇒ 认领 + 真实执行 + 记台账，恰好一次
-		assertThat(this.fakeStartImport.invocations.get()).isEqualTo(1);
+		assertThat(this.fakeCreateTask.invocations.get()).isEqualTo(1);
 		assertThat(this.store.claimedBy(RUN_ID, CALL_ID)).isEqualTo(this.store.instanceId());
 		assertThat(this.store.ledger(RUN_ID)).hasSize(1);
 		ToolResultEnvelope envelope = modelEnvelope(result);
 		assertThat(envelope.outcome()).isEqualTo(ToolOutcome.OK.wire());
 		assertThat(envelope.code()).isNull();
-		assertThat(envelope.target()).isEqualTo(Map.of("taskId", 7));
-		assertThat(envelope.message()).contains("导入作业已启动（作业 #4242）");
+		assertThat(envelope.target()).isEqualTo(Map.of("openWizard", true));
+		assertThat(envelope.message()).contains("任务已创建（任务 #4242）");
 	}
 
 	/**
@@ -209,7 +215,7 @@ class ToolFrameSequenceConformanceTest {
 	void approvedConfirmPathSettlesEnvelopeWhenStoreReturnsFreshCopies() throws Exception {
 		this.store.setDeepCopyPending(true);
 		try {
-			stubConfirmTool("start_import");
+			stubConfirmTool("create_task");
 			SseChatEmitter out = this.registry.of(RUN_ID);
 			FrameWire wire = FrameWire.attachTo(out);
 			out.start(SESSION_ID);
@@ -219,15 +225,15 @@ class ToolFrameSequenceConformanceTest {
 				return this.gate.submitDecision(RUN_ID, CALL_ID, true, "放行");
 			});
 
-			ToolExecutionResult result = this.manager.executeToolCalls(prompt("start_import", "{\"taskId\":7}"),
-					response("start_import", "{\"taskId\":7}"));
+			ToolExecutionResult result = this.manager.executeToolCalls(prompt("create_task", CREATE_ARGS),
+					response("create_task", CREATE_ARGS));
 			assertThat(decision.get(10, TimeUnit.SECONDS).outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
 			out.done(Map.of(), "deepseek-flash", Map.of("cancelled", false));
 
 			ToolResultEnvelope envelope = modelEnvelope(result);
 			assertThat(envelope.outcome()).isEqualTo(ToolOutcome.OK.wire());
 			assertThat(envelope.code()).isNull();
-			assertThat(envelope.message()).contains("导入作业已启动（作业 #4242）");
+			assertThat(envelope.message()).contains("任务已创建（任务 #4242）");
 			assertThat(FrameContract.oneOfType(clientView(wire), "tool_result"))
 					.containsEntry("outcome", ToolOutcome.OK.wire());
 			assertThat(this.store.pending(RUN_ID, CALL_ID).getOutcome()).isEqualTo(ToolOutcome.OK.wire());
@@ -243,7 +249,7 @@ class ToolFrameSequenceConformanceTest {
 	void rejectedConfirmPathCancelsWithoutExecutingOrModelResult() throws Exception {
 		this.store.setDeepCopyPending(true);
 		try {
-			stubConfirmTool("start_import");
+			stubConfirmTool("create_task");
 			SseChatEmitter out = this.registry.of(RUN_ID);
 			FrameWire wire = FrameWire.attachTo(out);
 			out.start(SESSION_ID);
@@ -253,8 +259,8 @@ class ToolFrameSequenceConformanceTest {
 				return this.gate.submitDecision(RUN_ID, CALL_ID, false, "先不导出");
 			});
 
-			assertThatThrownBy(() -> this.manager.executeToolCalls(prompt("start_import", "{\"taskId\":7}"),
-					response("start_import", "{\"taskId\":7}")))
+			assertThatThrownBy(() -> this.manager.executeToolCalls(prompt("create_task", CREATE_ARGS),
+					response("create_task", CREATE_ARGS)))
 				.isInstanceOf(StreamViolationException.class)
 				.satisfies(ex -> assertThat(((StreamViolationException) ex).getCode())
 					.isEqualTo(StreamViolationException.CANCELLED));
@@ -267,7 +273,7 @@ class ToolFrameSequenceConformanceTest {
 					.containsEntry("status", PendingToolCall.REJECTED);
 			assertThat(types).doesNotContain("tool_result");
 			// 拒绝 ⇒ 零副作用：不认领、不执行、不记台账，也不再把拒绝文本交给模型
-			assertThat(this.fakeStartImport.invocations.get()).isZero();
+			assertThat(this.fakeCreateTask.invocations.get()).isZero();
 			assertThat(this.store.claimedBy(RUN_ID, CALL_ID)).isNull();
 			assertThat(this.store.ledger(RUN_ID)).isEmpty();
 		}
@@ -279,7 +285,7 @@ class ToolFrameSequenceConformanceTest {
 	/** 重复决策（前端双击/重发）必须被拒且<b>不产生第二帧</b>（HTTP 层对应 409 DUPLICATE_TOOL_CALL_ID）。 */
 	@Test
 	void duplicateDecisionIsRejectedWithoutASecondDecisionFrame() throws Exception {
-		stubConfirmTool("start_import");
+		stubConfirmTool("create_task");
 		SseChatEmitter out = this.registry.of(RUN_ID);
 		FrameWire wire = FrameWire.attachTo(out);
 		out.start(SESSION_ID);
@@ -290,15 +296,15 @@ class ToolFrameSequenceConformanceTest {
 			return this.gate.submitDecision(RUN_ID, CALL_ID, true, "放行");
 		});
 
-		this.manager.executeToolCalls(prompt("start_import", "{\"taskId\":7}"),
-				response("start_import", "{\"taskId\":7}"));
+		this.manager.executeToolCalls(prompt("create_task", CREATE_ARGS),
+				response("create_task", CREATE_ARGS));
 		ConfirmGate.Submission second = decision.get(10, TimeUnit.SECONDS);
 
 		assertThat(second.outcome()).isEqualTo(ConfirmGate.Outcome.DUPLICATE);
 		assertThat(FrameContract.ofType(clientView(wire), "confirm_decision")).as("确认回执恰好一帧（重复决策不再回执）")
 				.hasSize(1);
 		assertThat(FrameContract.ofType(clientView(wire), "tool_result")).hasSize(1);
-		assertThat(this.fakeStartImport.invocations.get()).as("重复决策不得二次执行").isEqualTo(1);
+		assertThat(this.fakeCreateTask.invocations.get()).as("重复决策不得二次执行").isEqualTo(1);
 		assertThat(this.store.ledger(RUN_ID)).hasSize(1);
 	}
 
@@ -306,14 +312,14 @@ class ToolFrameSequenceConformanceTest {
 
 	@Test
 	void outOfScopeToolIsPairedWithASingleResultFrameWithoutAnySideEffect() {
-		stubConfirmTool("start_import");
+		stubConfirmTool("create_task");
 		when(this.toolRegistry.isContextMatched(anyString(), any(AiContext.class))).thenReturn(false);
 		SseChatEmitter out = this.registry.of(RUN_ID);
 		FrameWire wire = FrameWire.attachTo(out);
 		out.start(SESSION_ID);
 
-		ToolExecutionResult result = this.manager.executeToolCalls(prompt("start_import", "{\"taskId\":7}"),
-				response("start_import", "{\"taskId\":7}"));
+		ToolExecutionResult result = this.manager.executeToolCalls(prompt("create_task", CREATE_ARGS),
+				response("create_task", CREATE_ARGS));
 		out.done(Map.of(), "deepseek-flash", Map.of("cancelled", false));
 
 		List<Map<String, Object>> frames = clientView(wire);
@@ -510,7 +516,7 @@ class ToolFrameSequenceConformanceTest {
 	 */
 	@Test
 	void decisionReceiptIsWrittenBeforeTheConsequenceItWakes() throws Exception {
-		stubConfirmTool("start_import");
+		stubConfirmTool("create_task");
 		CountDownLatch receiptInSend = new CountDownLatch(1);
 		CountDownLatch releaseReceipt = new CountDownLatch(1);
 		SseChatEmitter out = this.registry.of(RUN_ID);
@@ -543,7 +549,7 @@ class ToolFrameSequenceConformanceTest {
 		});
 		try {
 			Future<ToolExecutionResult> run = runThread.submit(() -> this.manager.executeToolCalls(
-					prompt("start_import", "{\"taskId\":7}"), response("start_import", "{\"taskId\":7}")));
+					prompt("create_task", CREATE_ARGS), response("create_task", CREATE_ARGS)));
 
 			assertThat(receiptInSend.await(10, TimeUnit.SECONDS)).as("决策回执帧已进入写出").isTrue();
 			assertThat(FrameContract.ofType(wire.frames(), "tool_result"))
@@ -564,7 +570,7 @@ class ToolFrameSequenceConformanceTest {
 				.containsExactly("start", "suspended", "tool_start", "confirm_request", "confirm_decision",
 						"tool_result", "done");
 		FrameContract.assertConformant(frames);
-		assertThat(this.fakeStartImport.invocations.get()).isEqualTo(1);
+		assertThat(this.fakeCreateTask.invocations.get()).isEqualTo(1);
 	}
 
 	// ── ⑦ 失败出口：工具异常浮出为 failed 信封（P0-1） ──────────────────────
@@ -576,8 +582,8 @@ class ToolFrameSequenceConformanceTest {
 	 */
 	@Test
 	void toolConflictSurfacesAsFailedEnvelopeInFrameAndModelText() {
-		stubConfirmTool("start_import");
-		this.fakeStartImport.failure = new ConflictException("TASK_FINALIZED", "任务已终态，不能启动导入");
+		stubConfirmTool("create_task");
+		this.fakeCreateTask.failure = new ConflictException("TASK_FINALIZED", "任务已终态，不能创建任务");
 		SseChatEmitter out = this.registry.of(RUN_ID);
 		FrameWire wire = FrameWire.attachTo(out);
 		out.start(SESSION_ID);
@@ -588,8 +594,8 @@ class ToolFrameSequenceConformanceTest {
 		});
 		ToolExecutionResult result;
 		try {
-			result = this.manager.executeToolCalls(prompt("start_import", "{\"taskId\":7}"),
-					response("start_import", "{\"taskId\":7}"));
+			result = this.manager.executeToolCalls(prompt("create_task", CREATE_ARGS),
+					response("create_task", CREATE_ARGS));
 			assertThat(decision.get(10, TimeUnit.SECONDS).outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
 		}
 		catch (Exception ex) {
@@ -630,7 +636,7 @@ class ToolFrameSequenceConformanceTest {
 	void confirmRequestCarriesNoDeadlineAndNeverTimesOut() throws Exception {
 		this.store.setDeepCopyPending(true);
 		try {
-			stubConfirmTool("start_import");
+			stubConfirmTool("create_task");
 			SseChatEmitter out = this.registry.of(RUN_ID);
 			FrameWire wire = FrameWire.attachTo(out);
 			out.start(SESSION_ID);
@@ -647,8 +653,8 @@ class ToolFrameSequenceConformanceTest {
 				return this.gate.submitDecision(RUN_ID, CALL_ID, false, "先不导入");
 			});
 
-			assertThatThrownBy(() -> this.manager.executeToolCalls(prompt("start_import", "{\"taskId\":7}"),
-					response("start_import", "{\"taskId\":7}")))
+			assertThatThrownBy(() -> this.manager.executeToolCalls(prompt("create_task", CREATE_ARGS),
+					response("create_task", CREATE_ARGS)))
 				.isInstanceOf(StreamViolationException.class)
 				.satisfies(ex -> assertThat(((StreamViolationException) ex).getCode())
 					.isEqualTo(StreamViolationException.CANCELLED));
@@ -661,7 +667,7 @@ class ToolFrameSequenceConformanceTest {
 			assertThat(FrameContract.types(business)).containsExactly("start", "suspended", "tool_start",
 					"confirm_request", "confirm_decision");
 			assertThat(FrameContract.types(business)).doesNotContain("tool_result");
-			assertThat(this.fakeStartImport.invocations.get()).as("拒绝 ⇒ 零执行").isZero();
+			assertThat(this.fakeCreateTask.invocations.get()).as("拒绝 ⇒ 零执行").isZero();
 			Map<String, Object> decisionFrame = FrameContract.oneOfType(frames, "confirm_decision");
 			assertThat(decisionFrame).containsEntry("decision", "reject");
 		}
@@ -777,7 +783,7 @@ class ToolFrameSequenceConformanceTest {
 
 	private Prompt prompt(String tool, String args) {
 		List<ToolCallback> callbacks = List.of(MethodToolCallbackProvider.builder()
-			.toolObjects(this.fakeStartImport)
+			.toolObjects(this.fakeCreateTask)
 			.build()
 			.getToolCallbacks());
 		ToolCallingChatOptions options = ToolCallingChatOptions.builder()

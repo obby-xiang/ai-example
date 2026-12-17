@@ -85,7 +85,7 @@ class ToolResultShrinkTest {
 			.build());
 		history.add(ToolResponseMessage.builder()
 			.responses(List.of(new ToolResponseMessage.ToolResponse("c-1", "list_tasks",
-					ToolResultClearing.placeholder("list_tasks", 9_000, "c-1"))))
+					ToolResultClearing.placeholder())))
 			.build());
 
 		ToolResultShrink.Plan plan = ToolResultShrink.plan(history, 20_000, 10_000, Set.of(), this.limiter);

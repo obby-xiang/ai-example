@@ -2,15 +2,12 @@ package com.example.configmgr.ai.slot;
 
 import com.example.configmgr.ai.form.GenerativeFormGuard;
 import com.example.configmgr.ai.form.GenerativeFormRules;
-import com.example.configmgr.ai.history.SyntheticMessages;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.common.ResourceNotFoundException;
 import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.entity.TaskItem;
 import com.example.configmgr.task.service.TaskService;
 import org.junit.jupiter.api.Test;
-import org.springframework.ai.chat.messages.Message;
-import org.springframework.ai.chat.messages.UserMessage;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -32,19 +29,8 @@ class TaskSlotResolverTest {
     private final TaskSlotResolver withTasks = new TaskSlotResolver(this.taskService);
 
     @Test
-    void freeTextNoLongerFillsSlots() {
-        TaskSlots current = this.resolver.resolve(AiContext.empty(), "帮我导出 CURRENCY，条件 code = CNY", List.of());
-        assertThat(current.defCodes()).isEmpty();
-        assertThat(current.taskType()).isNull();
-
-        TaskSlots history = this.resolver.resolve(AiContext.empty(), "继续",
-                List.of("帮我导出 CURRENCY，筛选 code = CNY"));
-        assertThat(history.defCodes()).isEmpty();
-    }
-
-    @Test
     void createTaskCandidatesStandInForTheNewTask() {
-        TaskSlots slots = this.resolver.resolve(createTaskContext(TASK_ID, "CURRENCY", "ROLE_DICT"), null, List.of());
+        TaskSlots slots = this.resolver.resolve(createTaskContext(TASK_ID, "CURRENCY", "ROLE_DICT"));
 
         assertThat(slots.defCodes()).containsExactly("CURRENCY", "ROLE_DICT");
         assertThat(slots.taskType()).isEqualTo("EXPORT");
@@ -55,7 +41,7 @@ class TaskSlotResolverTest {
         when(this.taskService.findById(any())).thenThrow(new IllegalStateException("read failed"));
         AiContext context = AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, Map.of());
 
-        AiContext enriched = this.withTasks.enrich(context, null, List.of());
+        AiContext enriched = this.withTasks.enrich(context);
         boolean accepted = new GenerativeFormGuard(() -> List.of())
                 .inspectArguments(GenerativeFormRules.TOOL_NAME,
                         "{\"form\":{\"purpose\":\"SELECT_DEFINITIONS\",\"fields\":["
@@ -70,7 +56,7 @@ class TaskSlotResolverTest {
     void taskReadFailureDoesNotFallBackToCreateTaskCandidates() {
         when(this.taskService.findById(any())).thenThrow(new IllegalStateException("read failed"));
 
-        AiContext enriched = this.withTasks.enrich(createTaskContext(TASK_ID, "CURRENCY"), null, List.of());
+        AiContext enriched = this.withTasks.enrich(createTaskContext(TASK_ID, "CURRENCY"));
         TaskSlots slots = TaskSlots.fromExtra(enriched.getExtra());
 
         assertThat(slots.toMap()).containsEntry("unavailable", true);
@@ -81,7 +67,7 @@ class TaskSlotResolverTest {
     void missingTaskStillUsesCreateTaskCandidates() {
         when(this.taskService.findById(any())).thenThrow(ResourceNotFoundException.of("Task", TASK_ID));
 
-        TaskSlots slots = this.withTasks.resolve(createTaskContext(TASK_ID, "CURRENCY"), null, List.of());
+        TaskSlots slots = this.withTasks.resolve(createTaskContext(TASK_ID, "CURRENCY"));
 
         assertThat(slots.defCodes()).containsExactly("CURRENCY");
         assertThat(slots.toMap()).doesNotContainKey("unavailable");
@@ -94,7 +80,7 @@ class TaskSlotResolverTest {
         extra.put(TaskSlotResolver.CREATE_TASK_TASK_ID_KEY, 7L);
         AiContext otherTask = AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, extra);
 
-        assertThat(this.resolver.resolve(otherTask, null, List.of()).defCodes()).isEmpty();
+        assertThat(this.resolver.resolve(otherTask).defCodes()).isEmpty();
     }
 
     @Test
@@ -103,7 +89,7 @@ class TaskSlotResolverTest {
         AiContext page = AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID,
                 Map.of("pageId", "export", "selectedDefs", List.of("ROLE_DICT"), "selectionSynced", true));
 
-        TaskSlots slots = this.withTasks.resolve(page, null, List.of());
+        TaskSlots slots = this.withTasks.resolve(page);
 
         assertThat(slots.defCodes()).isEmpty();
         assertThat(slots.selectionInitialized()).isFalse();
@@ -115,7 +101,7 @@ class TaskSlotResolverTest {
         AiContext page = AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID,
                 Map.of("pageId", "export", "selectedDefs", List.of("ROLE_DICT"), "selectionSynced", true));
 
-        TaskSlots slots = this.withTasks.resolve(page, null, List.of());
+        TaskSlots slots = this.withTasks.resolve(page);
 
         assertThat(slots.defCodes()).containsExactly("CURRENCY");
         assertThat(slots.selectionInitialized()).isTrue();
@@ -131,7 +117,7 @@ class TaskSlotResolverTest {
         extra.put("pageId", "export");
         AiContext context = AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, extra);
 
-        TaskSlots slots = this.withTasks.resolve(context, null, List.of());
+        TaskSlots slots = this.withTasks.resolve(context);
 
         assertThat(slots.defCodes()).containsExactly("ORDER", "ROLE");
         assertThat(slots.selectionInitialized()).isFalse();
@@ -147,7 +133,7 @@ class TaskSlotResolverTest {
         extra.put("pageId", "export");
         AiContext context = AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, extra);
 
-        TaskSlots slots = this.withTasks.resolve(context, null, List.of());
+        TaskSlots slots = this.withTasks.resolve(context);
 
         assertThat(slots.defCodes()).isEmpty();
         assertThat(slots.selectionInitialized()).isTrue();
@@ -164,7 +150,7 @@ class TaskSlotResolverTest {
         extra.put("selectionSynced", true);
         AiContext context = AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, extra);
 
-        TaskSlots slots = this.withTasks.resolve(context, null, List.of());
+        TaskSlots slots = this.withTasks.resolve(context);
 
         assertThat(slots.defCodes()).isEmpty();
         assertThat(slots.selectionInitialized()).isTrue();
@@ -175,7 +161,7 @@ class TaskSlotResolverTest {
         when(this.taskService.findById(any())).thenReturn(taskWithSelectionInitialized());
 
         AiContext enriched = this.withTasks.enrich(
-                AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, Map.of()), null, List.of());
+                AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, Map.of()));
 
         assertThat(enriched.getExtra()).containsKey(TaskSlots.EXTRA_KEY);
         assertThat(TaskSlots.fromExtra(enriched.getExtra()).selectionInitialized()).isTrue();
@@ -185,7 +171,7 @@ class TaskSlotResolverTest {
     void createTaskCandidatesApplyBeforeFirstPersistence() {
         when(this.taskService.findById(any())).thenReturn(taskWithItems());
 
-        TaskSlots slots = this.withTasks.resolve(createTaskContext(TASK_ID, "CURRENCY"), null, List.of());
+        TaskSlots slots = this.withTasks.resolve(createTaskContext(TASK_ID, "CURRENCY"));
 
         assertThat(slots.defCodes()).containsExactly("CURRENCY");
         assertThat(slots.selectionInitialized()).isFalse();
@@ -195,7 +181,7 @@ class TaskSlotResolverTest {
     void emptyCreateTaskCandidatesStayUninitialized() {
         when(this.taskService.findById(any())).thenReturn(taskWithItems());
 
-        TaskSlots slots = this.withTasks.resolve(createTaskContext(TASK_ID), null, List.of());
+        TaskSlots slots = this.withTasks.resolve(createTaskContext(TASK_ID));
 
         assertThat(slots.defCodes()).isEmpty();
         assertThat(slots.selectionInitialized()).isFalse();
@@ -207,14 +193,14 @@ class TaskSlotResolverTest {
 
         AiContext notHydrated = AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID,
                 Map.of("pageId", "export", "selectedDefs", List.of(), "selectionSynced", false));
-        assertThat(this.withTasks.resolve(notHydrated, null, List.of()).defCodes()).containsExactly("CURRENCY");
+        assertThat(this.withTasks.resolve(notHydrated).defCodes()).containsExactly("CURRENCY");
 
         AiContext legacyClient = AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID,
                 Map.of("pageId", "export", "selectedDefs", List.of()));
-        assertThat(this.withTasks.resolve(legacyClient, null, List.of()).defCodes()).containsExactly("CURRENCY");
+        assertThat(this.withTasks.resolve(legacyClient).defCodes()).containsExactly("CURRENCY");
 
         AiContext unsynced = AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, Map.of("pageId", "export"));
-        assertThat(this.withTasks.resolve(unsynced, null, List.of()).defCodes()).containsExactly("CURRENCY");
+        assertThat(this.withTasks.resolve(unsynced).defCodes()).containsExactly("CURRENCY");
     }
 
     @Test
@@ -223,32 +209,19 @@ class TaskSlotResolverTest {
         AiContext workspace = AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID,
                 Map.of("pageId", "export", "selectedDefs", List.of(), "selectionSynced", true));
 
-        TaskSlots slots = this.withTasks.resolve(workspace, null, List.of());
+        TaskSlots slots = this.withTasks.resolve(workspace);
 
         assertThat(slots.defCodes()).containsExactly("CURRENCY");
     }
 
     @Test
     void enrichWritesWhitelistedExtraAndSurvivesSnapshotRoundTrip() {
-        AiContext enriched = this.resolver.enrich(createTaskContext(TASK_ID, "CURRENCY"), null, List.of());
+        AiContext enriched = this.resolver.enrich(createTaskContext(TASK_ID, "CURRENCY"));
 
         TaskSlots fromExtra = TaskSlots.fromExtra(enriched.getExtra());
         assertThat(fromExtra.defCodes()).containsExactly("CURRENCY");
         assertThat(TaskSlots.fromExtra(AiContext.fromMap(enriched.toMap()).getExtra()).defCodes())
                 .containsExactly("CURRENCY");
-    }
-
-    @Test
-    void syntheticSummaryIsNotTreatedAsUserText() {
-        Message summary = UserMessage.builder()
-                .text("用户要求导出 CURRENCY，筛选 code = CNY")
-                .metadata(Map.of(SyntheticMessages.COMPACTED_FROM, "turn-1"))
-                .build();
-
-        AiContext enriched = this.resolver.enrich(AiContext.empty(), "", List.of(summary));
-        TaskSlots slots = TaskSlots.fromExtra(enriched.getExtra());
-
-        assertThat(slots.defCodes()).isEmpty();
     }
 
     @Test
@@ -259,17 +232,17 @@ class TaskSlotResolverTest {
         extra.put("selectionSynced", true);
         AiContext workspace = AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, extra);
 
-        TaskSlots slots = this.withTasks.resolve(workspace, null, List.of());
+        TaskSlots slots = this.withTasks.resolve(workspace);
 
         assertThat(slots.defCodes()).isEmpty();
     }
 
     @Test
     void nullContextResolvesAndEnrichesAsEmpty() {
-        TaskSlots slots = this.resolver.resolve(null, null, List.of());
+        TaskSlots slots = this.resolver.resolve(null);
         assertThat(slots.isEmpty()).isTrue();
 
-        AiContext enriched = this.resolver.enrich(null, null, List.of());
+        AiContext enriched = this.resolver.enrich(null);
         assertThat(enriched.getExtra()).isEmpty();
     }
 
@@ -278,21 +251,10 @@ class TaskSlotResolverTest {
         AiContext source = AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, null);
         source.setExtra(null);
 
-        AiContext enriched = this.resolver.enrich(source, null, List.of());
+        AiContext enriched = this.resolver.enrich(source);
 
         assertThat(enriched.getExtra()).isNotNull();
         assertThat(TaskSlots.fromExtra(enriched.getExtra()).defCodes()).isEmpty();
-    }
-
-    @Test
-    void emptyExtraPageSelectionIsAbsent() {
-        AiContext context = AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, null);
-        context.setExtra(new LinkedHashMap<>());
-
-        TaskSlotResolver.PageSelection selection = this.resolver.pageSelection(context);
-
-        assertThat(selection.isPresent()).isFalse();
-        assertThat(selection.defCodes()).isEmpty();
     }
 
     private static AiContext createTaskContext(long taskId, String... defCodes) {

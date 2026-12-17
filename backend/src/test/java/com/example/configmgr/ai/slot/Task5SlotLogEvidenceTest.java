@@ -39,7 +39,7 @@ class Task5SlotLogEvidenceTest {
 			extra.put(TaskSlotResolver.CREATE_TASK_TASK_ID_KEY, TASK_ID);
 			AiContext context = AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, extra);
 
-			TaskSlots slots = resolver.resolve(context, null, List.of());
+			TaskSlots slots = resolver.resolve(context);
 
 			assertThat(slots.defCodes()).containsExactly("CURRENCY");
 			var warns = appender.list.stream()

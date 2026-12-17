@@ -54,7 +54,7 @@ class InMemoryRunStoreContractTest {
 		this.store.save(snapshot);
 		PendingToolCall pending = new PendingToolCall();
 		pending.setToolCallId(CALL_ID);
-		pending.setName("start_import");
+		pending.setName("create_task");
 		pending.setKind(PendingToolCall.KIND_CONFIRM);
 		pending.setStatus(PendingToolCall.APPROVED);
 		this.store.putPending(RUN_ID, pending);
@@ -191,7 +191,7 @@ class InMemoryRunStoreContractTest {
 			this.store.save(snapshot);
 			PendingToolCall decisionPending = new PendingToolCall();
 			decisionPending.setToolCallId("call-atomic-decision");
-			decisionPending.setName("start_import");
+			decisionPending.setName("create_task");
 			decisionPending.setKind(PendingToolCall.KIND_CONFIRM);
 			decisionPending.setStatus(PendingToolCall.PENDING);
 			this.store.putPending(decisionRun, decisionPending);

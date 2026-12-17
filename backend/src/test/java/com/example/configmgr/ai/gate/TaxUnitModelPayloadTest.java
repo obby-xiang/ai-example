@@ -23,8 +23,8 @@ class TaxUnitModelPayloadTest {
 
     @Test
     void modelSchemaContainsOnlyTaxUnitMetadataAndNeverTheFullOptions() {
-        ToolPreflightService service = ToolPreflightServiceTestFactory.create(mock(JobService.class), mock(TaskFileRepository.class),
-                mock(ConfigStagingRowRepository.class));
+        ToolPreflightService service = ToolPreflightServiceTestFactory.create(mock(JobService.class),
+                mock(TaskFileRepository.class));
         ExportFilterOptionService optionService = mock(ExportFilterOptionService.class);
         service.setExportFilterOptionService(optionService);
         List<Map<String, String>> fullOptions = new TaxUnitCatalog().enabledUnits().stream()

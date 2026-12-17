@@ -79,6 +79,10 @@ class SpToolCallingManagerRecoveryTest {
 
 	private static final String REPORT_HASH = "3a9f2b1c";
 
+	/** 真实 create_task 模型 schema 的合法入参（NEW 显式 defCodes/conditions + openWizard）。 */
+	private static final String CREATE_ARGS =
+			"{\"title\":\"季度导出\",\"defCodes\":[\"ORDER\"],\"conditions\":{},\"openWizard\":true}";
+
 	/** 固定创建时刻（原快照的事实；恢复后必须仍是它，不能是当前钟）。 */
 	private static final long CREATED_AT_MS = 1_750_000_000_000L;
 
@@ -105,14 +109,18 @@ class SpToolCallingManagerRecoveryTest {
 			this.toolRegistry, this.codec, this.beacon, this.cancellations, new ToolResultLimiter(this.properties),
 			List.of(), this.preflight);
 
-	private final FakeStartImportTool startImport = new FakeStartImportTool();
+	private final FakeCreateTaskTool createTaskTool = new FakeCreateTaskTool();
 
 	private final FakeReadTool readTool = new FakeReadTool();
 
 	private ExecutorService decisionThread;
 
+	private com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable identity;
+
 	@BeforeEach
 	void setUp() {
+		this.identity = com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L);
+		this.manager.setCreateTaskReferenceResolver(new CreateTaskReferenceResolver(() -> List.of()));
 		this.decisionThread = Executors.newSingleThreadExecutor(runnable -> {
 			Thread thread = new Thread(runnable, "recovery-decision");
 			thread.setDaemon(true);
@@ -123,16 +131,19 @@ class SpToolCallingManagerRecoveryTest {
 		});
 		when(this.toolRegistry.isContextMatched(anyString(), any(AiContext.class))).thenReturn(true);
 		when(this.toolRegistry.channelOf(anyString())).thenReturn(ToolMeta.Channel.BACKEND);
-		when(this.toolRegistry.riskOf("start_import")).thenReturn(ToolMeta.RiskLevel.DANGER);
+		when(this.toolRegistry.riskOf("create_task")).thenReturn(ToolMeta.RiskLevel.DANGER);
 		when(this.toolRegistry.riskOf("read_tasks_probe")).thenReturn(ToolMeta.RiskLevel.READ);
-		when(this.toolRegistry.categoryOf("start_import")).thenReturn(ToolMeta.Category.J);
+		when(this.toolRegistry.categoryOf("create_task")).thenReturn(ToolMeta.Category.W);
 		when(this.toolRegistry.categoryOf("read_tasks_probe")).thenReturn(ToolMeta.Category.R);
-		when(this.preflight.inspect(eq("start_import"), anyString(), any(AiContext.class))).thenReturn(passingReport());
+		when(this.preflight.inspect(eq("create_task"), anyString(), any(AiContext.class))).thenReturn(passingReport());
 	}
 
 	@AfterEach
 	void tearDown() {
 		this.decisionThread.shutdownNow();
+		if (this.identity != null) {
+			this.identity.close();
+		}
 	}
 
 	// ── ① 快照缺失但信封可恢复：卡能出、批准能续跑 ────────────────────────────
@@ -158,17 +169,17 @@ class SpToolCallingManagerRecoveryTest {
 		AtomicInteger invocationsAtApproval = new AtomicInteger(-1);
 		Future<ConfirmGate.Submission> decision = this.decisionThread.submit(() -> {
 			wire.awaitType("confirm_request", 5000L);
-			invocationsAtApproval.set(this.startImport.invocations.get());
+			invocationsAtApproval.set(this.createTaskTool.invocations.get());
 			return this.gate.submitDecision(RUN_ID, CALL_ID, true, "用户在确认卡片上放行");
 		});
 
 		ToolExecutionResult result = this.manager.executeToolCalls(promptWithEnvelope(envelope),
-				response(toolCall(CALL_ID, "start_import", "{\"taskId\":7}")));
+				response(toolCall(CALL_ID, "create_task", CREATE_ARGS)));
 		assertThat(decision.get(10, TimeUnit.SECONDS).outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
 
 		// 卡先出、批准前零执行；批准后续跑恰好执行一次
 		assertThat(invocationsAtApproval.get()).as("批准前不得执行").isZero();
-		assertThat(this.startImport.invocations.get()).isEqualTo(1);
+		assertThat(this.createTaskTool.invocations.get()).isEqualTo(1);
 		List<Map<String, Object>> frames = clientView(wire);
 		assertThat(FrameContract.types(frames)).containsSubsequence("suspended", "confirm_request", "confirm_decision",
 				"tool_result");
@@ -212,12 +223,12 @@ class SpToolCallingManagerRecoveryTest {
 	void missingSnapshotWithoutEnvelopeRejectsDangerButPassesReadBackend() {
 		assertThat(this.store.get(RUN_ID)).isNull();
 
-		AssistantMessage.ToolCall danger = toolCall(CALL_ID, "start_import", "{\"taskId\":7}");
+		AssistantMessage.ToolCall danger = toolCall(CALL_ID, "create_task", CREATE_ARGS);
 		AssistantMessage.ToolCall read = toolCall("call-recovery-read", "read_tasks_probe", "{\"filter\":\"\"}");
 		ToolExecutionResult result = this.manager.executeToolCalls(promptWithTools(List.of("runId", "sessionId")),
 				response(danger, read));
 
-		assertThat(this.startImport.invocations.get()).as("危险工具不得直执行").isZero();
+		assertThat(this.createTaskTool.invocations.get()).as("危险工具不得直执行").isZero();
 		assertThat(this.readTool.invocations.get()).as("READ+BACKEND 可放行").isEqualTo(1);
 		assertThat(this.store.get(RUN_ID)).as("不因该路径凭空造快照").isNull();
 
@@ -252,7 +263,7 @@ class SpToolCallingManagerRecoveryTest {
 
 		String staleText = this.manager.resolvePending(RUN_ID, promptWithTools(List.of("runId")), stale);
 
-		assertThat(this.startImport.invocations.get()).as("报告指纹不一致绝不执行").isZero();
+		assertThat(this.createTaskTool.invocations.get()).as("报告指纹不一致绝不执行").isZero();
 		assertThat(staleText).contains(ErrorCodes.PRECHECK_STALE).contains("未执行");
 		PendingToolCall afterStale = this.store.pending(RUN_ID, STALE_CALL_ID);
 		assertThat(afterStale.getStatus()).isEqualTo(PendingToolCall.BLOCKED);
@@ -274,7 +285,7 @@ class SpToolCallingManagerRecoveryTest {
 		assertThat(unknownText).contains(ToolOutcome.CODE_TOOL_KIND_MISMATCH).contains("kind=null");
 		assertThat(this.store.pending(RUN_ID, UNKNOWN_APPROVED_CALL_ID).getStatus())
 			.isEqualTo(PendingToolCall.BLOCKED);
-		assertThat(this.startImport.invocations.get()).as("kind 缺失绝不执行").isZero();
+		assertThat(this.createTaskTool.invocations.get()).as("kind 缺失绝不执行").isZero();
 	}
 
 	@Test
@@ -381,7 +392,7 @@ class SpToolCallingManagerRecoveryTest {
 
 	private Prompt promptWithEnvelope(ToolExecutionEnvelope envelope) {
 		List<ToolCallback> callbacks = List.of(MethodToolCallbackProvider.builder()
-			.toolObjects(this.startImport)
+			.toolObjects(this.createTaskTool)
 			.build()
 			.getToolCallbacks());
 		Map<String, Object> toolContext = new LinkedHashMap<>();
@@ -392,13 +403,13 @@ class SpToolCallingManagerRecoveryTest {
 			.toolCallbacks(callbacks)
 			.toolContext(toolContext)
 			.build();
-		return new Prompt(List.of(new UserMessage("请执行 start_import")), options);
+		return new Prompt(List.of(new UserMessage("请执行 create_task")), options);
 	}
 
 	/** 只有键、没有信封的 toolContext（不可恢复路径）。 */
 	private Prompt promptWithTools(List<String> contextKeys) {
 		List<ToolCallback> callbacks = List.of(MethodToolCallbackProvider.builder()
-			.toolObjects(this.startImport, this.readTool)
+			.toolObjects(this.createTaskTool, this.readTool)
 			.build()
 			.getToolCallbacks());
 		Map<String, Object> toolContext = new LinkedHashMap<>();
@@ -424,9 +435,9 @@ class SpToolCallingManagerRecoveryTest {
 	private static PendingToolCall pending(String callId, String kind, String status) {
 		PendingToolCall pending = new PendingToolCall();
 		pending.setToolCallId(callId);
-		pending.setName("start_import");
+		pending.setName("create_task");
 		pending.setType("function");
-		pending.setArguments("{\"taskId\":7}");
+		pending.setArguments(CREATE_ARGS);
 		pending.setKind(kind);
 		pending.setStatus(status);
 		return pending;
@@ -444,9 +455,14 @@ class SpToolCallingManagerRecoveryTest {
 	}
 
 	private static ToolPreflightService.PreflightReport passingReport() {
-		return new ToolPreflightService.PreflightReport(true, Map.of("taskId", 7L, "title", "订单配置导入"),
-				List.of(new ToolPreflightService.PreflightReport.Check("TASK_EXISTS", "任务存在", true, "", Map.of())),
-				"将发布 1 个配置定义 · 影响 12,480 行数据", null, null, null, REPORT_HASH);
+		Map<String, Object> target = new LinkedHashMap<>();
+		target.put("type", "EXPORT");
+		target.put("title", null);
+		return new ToolPreflightService.PreflightReport(true, target,
+				List.of(new ToolPreflightService.PreflightReport.Check("CREATE_TYPE", "任务类型可用", true, "", Map.of()),
+						new ToolPreflightService.PreflightReport.Check("CREATE_DEF_CODES", "配置项可用", true, "", Map.of()),
+						new ToolPreflightService.PreflightReport.Check("CREATE_CONDITIONS", "筛选条件可用", true, "", Map.of())),
+				"将创建 EXPORT 任务（创建≠执行，不启动作业）", null, "无筛选条件（创建任务）", null, REPORT_HASH);
 	}
 
 	/** 纯读替身：证明不可恢复路径下 READ+BACKEND 仍可执行。 */

@@ -3424,9 +3424,6 @@ public class SseChatEmitter {
         frame.put("summary", pending.getArguments());
         // F5：只读预检报告随请求帧下发（契约可选字段；缺省 null = 不带预检报告）
         frame.put("preflight", pending.getPreflight());
-        // 不可撤销位随帧下发（additive；false 也显式给，
-        // 前端据此决定是否在卡上叠加复选框 —— 普通确认卡因此一字不动）。
-        frame.put("irreversible", pending.isIrreversible());
         emit(frame);
     }
 

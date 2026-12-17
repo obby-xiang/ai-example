@@ -21,13 +21,13 @@ class ToolResultUserTextTest {
                 activeModelText, null)).isEqualTo("本轮已停止，该操作未执行。");
         assertThat(ToolResultUserText.forUser(ToolOutcome.CANCELLED, "generative_form",
                 ErrorCodes.FRONTEND_CANCELLED, frontendModelText, null)).isEqualTo("已取消，本次操作未完成。");
-        assertThat(ToolResultUserText.forUser(ToolOutcome.CANCELLED, "start_publish", ErrorCodes.RUN_CANCELLED,
+        assertThat(ToolResultUserText.forUser(ToolOutcome.CANCELLED, "start_export", ErrorCodes.RUN_CANCELLED,
                 publishModelText, null)).isEqualTo("本轮已停止，该操作未执行。");
         assertThat(ToolResultUserText.userTextCode(ToolOutcome.CANCELLED, "start_export",
                 ErrorCodes.RUN_CANCELLED, null)).isEqualTo("RUN_CANCELLED");
         assertThat(ToolResultUserText.userTextCode(ToolOutcome.CANCELLED, "generative_form",
                 ErrorCodes.FRONTEND_CANCELLED, null)).isEqualTo("FRONTEND_CANCELLED");
-        assertThat(ToolResultUserText.userTextCode(ToolOutcome.CANCELLED, "start_publish",
+        assertThat(ToolResultUserText.userTextCode(ToolOutcome.CANCELLED, "start_export",
                 ErrorCodes.RUN_CANCELLED, null)).isEqualTo("RUN_CANCELLED");
     }
 
@@ -203,7 +203,7 @@ class ToolResultUserTextTest {
                 Map.of("code", "NO_JOB_IN_FLIGHT", "pass", false))));
 
         assertThat(args).containsEntry("reasons", List.of("PREPARATION_REQUIRED"));
-        assertThat(ToolResultUserText.forUser(ToolOutcome.FAILED, "start_import",
+        assertThat(ToolResultUserText.forUser(ToolOutcome.FAILED, "start_export",
                 ErrorCodes.PRECHECK_FAILED, "raw", args)).doesNotContain("已有作业正在执行");
     }
 }

@@ -6,7 +6,7 @@ import org.springframework.ai.tool.annotation.ToolParam;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * 受控的"启动导入作业"工具替身（B2 用例用）。
+ * 受控的"启动导出作业"工具替身（活跃作业发起工具，B2 用例用）。
  *
  * <p>
  * 为什么需要它：{@code SpToolCallingManager} 的"放行 → 执行"路径经官方
@@ -17,7 +17,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * <p>
  * 返回文本刻意带作业号，供"回填给模型的正是工具输出"的断言使用。
  */
-public class FakeStartImportTool {
+public class FakeStartExportTool {
 
     /** 被调用次数（0 = 从未执行，用来断言"拒绝/超时/越 scope 时绝不执行"）。 */
     public final AtomicInteger invocations = new AtomicInteger();
@@ -25,13 +25,13 @@ public class FakeStartImportTool {
     /** 非空时工具体抛出该异常（模拟作业守卫的 ConflictException 等失败出口）。 */
     public volatile RuntimeException failure;
 
-    @Tool(name = "start_import", description = "受控替身：启动导入作业（不会真的写库）")
-    public String startImport(@ToolParam(description = "任务ID") Long taskId) {
+    @Tool(name = "start_export", description = "受控替身：启动导出作业（不会真的写库）")
+    public String startExport(@ToolParam(description = "任务ID") Long taskId) {
         this.invocations.incrementAndGet();
         if (this.failure != null) {
             throw this.failure;
         }
-        return "导入作业已启动（作业 #4242），数据将写入暂存区，发布前可预览";
+        return "导出作业已启动（作业 #4242），导出文件生成后可下载";
     }
 
     /** 纯读替身：确认门用例里用于验证"读工具直接执行"（AR-03 后 create_task 不再属于该面）。 */

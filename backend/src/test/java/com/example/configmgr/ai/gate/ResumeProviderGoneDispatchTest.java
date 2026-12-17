@@ -213,7 +213,7 @@ class ResumeProviderGoneDispatchTest {
 	private void seedPendingConfirm() {
 		PendingToolCall pending = new PendingToolCall();
 		pending.setToolCallId(TOOL_CALL_ID);
-		pending.setName("start_publish");
+		pending.setName("create_task");
 		pending.setType("function");
 		pending.setArguments("{}");
 		pending.setKind(PendingToolCall.KIND_CONFIRM);

@@ -255,8 +255,8 @@ class CreateEntryHitlProtectionTest {
         this.gate = new ConfirmGate(this.store, this.registry, this.properties, this.cancellations,
                 this.beacon, List.of(), resumes, Runnable::run);
         this.gate.setExportFilterDraftStore(this.exportDraftStore);
-        this.preflight = org.mockito.Mockito.spy(ToolPreflightServiceTestFactory.create(this.jobService, mock(TaskFileRepository.class),
-                mock(ConfigStagingRowRepository.class), this.definitionService));
+        this.preflight = org.mockito.Mockito.spy(ToolPreflightServiceTestFactory.create(this.jobService,
+                mock(TaskFileRepository.class), this.definitionService));
         this.preflight.setExportFilterSchemaService(this.exportSchemaService);
         this.preflight.setExportFilterConditionValidator(new ExportFilterConditionValidator(
                 this.exportSchemaService, mock(ExportFilterOptionService.class)));

@@ -29,7 +29,7 @@ class ResumeDescribeLedgerTest {
 
 			@Override
 			public Map<String, Integer> ledgerCounts(String runId) {
-				return Map.of("start_import", 2);
+				return Map.of("create_task", 2);
 			}
 		};
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
@@ -43,7 +43,7 @@ class ResumeDescribeLedgerTest {
 			Map<String, Object> out = service.describe(RUN_ID);
 
 			assertThat(out).doesNotContainKey("ledger");
-			assertThat(out).containsEntry("ledgerCounts", Map.of("start_import", 2));
+			assertThat(out).containsEntry("ledgerCounts", Map.of("create_task", 2));
 			assertThat(fullLedgerRead[0]).as("describe 不得为计数读取完整台账正文").isFalse();
 			Map<?, ?> keys = (Map<?, ?>) out.get("keys");
 			assertThat(keys.containsKey("ledger")).isTrue();

@@ -60,7 +60,7 @@ class RunStoreSaveSuspendedTest {
 	private static PendingToolCall pending(String toolCallId, String status) {
 		PendingToolCall pending = new PendingToolCall();
 		pending.setToolCallId(toolCallId);
-		pending.setName("start_import");
+		pending.setName("create_task");
 		pending.setKind(PendingToolCall.KIND_CONFIRM);
 		pending.setArguments("{\"taskId\":7}");
 		pending.setStatus(status);

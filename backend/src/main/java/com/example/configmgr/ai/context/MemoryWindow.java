@@ -81,24 +81,19 @@ public final class MemoryWindow {
     /**
      * 窗口预算。
      *
-     * @param tokenBudget     历史 token 预算（{@code 0} = 关闭，只按条数；负值启动期即失败，见
-     *                        {@code AiProperties#verifyMemory}）
-     * @param minMessages     条数下限（预算淘汰不得击穿它）
-     * @param maxMessages     条数上限（{@code <=0} = 不限；与官方窗口同一个数）
-     * @param keepToolResults <b>本类已不再使用</b>（B1：工具结果清理的唯一 mutator 是
-     *                        {@link ContextCompactor}）；字段保留只为装配签名稳定，pin 窗口由
-     *                        {@code app.ai.context.keep-tool-pairs} 在 L1 处读取
+     * @param tokenBudget 历史 token 预算（{@code 0} = 关闭，只按条数；负值启动期即失败，见
+     *                    {@code AiProperties#verifyMemory}）
+     * @param minMessages 条数下限（预算淘汰不得击穿它）
+     * @param maxMessages 条数上限（{@code <=0} = 不限；与官方窗口同一个数）
      */
-    public record Budget(int tokenBudget, int minMessages, int maxMessages, int keepToolResults) {
+    public record Budget(int tokenBudget, int minMessages, int maxMessages) {
 
         /**
-         * 从配置装配（唯一取数点：{@code app.ai.memory.*} + {@code app.ai.context.keep-tool-pairs}）。
+         * 从配置装配（唯一取数点：{@code app.ai.memory.*}）。
          */
         public static Budget from(AiProperties properties) {
             AiProperties.Memory memory = properties.getMemory();
-            AiProperties.Context context = properties.getContext();
-            int keep = context == null ? 5 : context.getKeepToolPairs();
-            return new Budget(memory.getTokenBudget(), memory.getMinMessages(), memory.getMaxMessages(), keep);
+            return new Budget(memory.getTokenBudget(), memory.getMinMessages(), memory.getMaxMessages());
         }
 
     }
@@ -147,24 +142,18 @@ public final class MemoryWindow {
     /**
      * 规划一次窗口裁剪（<b>纯函数</b>：不写任何存储，调用方负责写回/记账）。
      *
-     * @param messages             当前历史（原消息对象不被修改）
-     * @param budget               窗口预算（null = 缺省配置，防御性）
-     * @param protectedToolCallIds <b>已不由本类消费</b>（B1：HITL 保护在 L1 的唯一 mutator 处执行）；
-     *                             保留参数只为调用点签名稳定
+     * @param messages        当前历史（原消息对象不被修改）
+     * @param budget          窗口预算（null = 缺省配置，防御性）
+     * @param protectedRunIds 活跃 run（L1 不得清其工具结果、L3 不得裁掉；可为 null）
      */
-    public static Plan plan(List<Message> messages, Budget budget, Set<String> protectedToolCallIds) {
-        return plan(messages, budget, protectedToolCallIds, Set.of());
-    }
-
-    public static Plan plan(List<Message> messages, Budget budget, Set<String> protectedToolCallIds,
-                            Set<String> protectedRunIds) {
+    public static Plan plan(List<Message> messages, Budget budget, Set<String> protectedRunIds) {
         List<Message> original = ObjectUtils.getIfNull(messages, List.of());
         int beforeTokens = ContextEstimator.estimateMessages(original);
         int beforeCount = original.size();
         if (original.isEmpty()) {
             return new Plan(original, 0, 0, 0, 0, 0, false, REASON_NOTHING_TO_TRIM);
         }
-        Budget config = ObjectUtils.getIfNull(budget, () -> new Budget(0, 1, 0, 5));
+        Budget config = ObjectUtils.getIfNull(budget, () -> new Budget(0, 1, 0));
         boolean overBudget = config.tokenBudget() > 0 && beforeTokens > config.tokenBudget();
         // 摘要不计条数：早退判据必须先排除摘要，否则"1 摘要 + maxMessages 条正文"会误入裁剪。
         boolean overCount = config.maxMessages() > 0 && nonDigestCount(original) > config.maxMessages();

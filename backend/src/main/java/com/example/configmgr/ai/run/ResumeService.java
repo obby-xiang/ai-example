@@ -1742,7 +1742,7 @@ public class ResumeService {
 
     private ResumeResult completeToolRebuild(ResumeState state, List<ToolResponseMessage.ToolResponse> responses) {
         state.nextHopContext = refreshRunContextAfterBatch(state.runId, state.snapshot, state.settledInBatch);
-        state.nextHopContext = syncAuthorityForHandoff(state.runId, state.nextHopContext, state.history);
+        state.nextHopContext = syncAuthorityForHandoff(state.runId, state.nextHopContext);
         state.history = rewriteAuthoritativeSystem(state.history, state.nextHopContext, state.runId);
         state.history.add(ToolResponseMessage.builder().responses(responses).build());
         state.rebuiltToolTokens = responses.stream()
@@ -1769,7 +1769,7 @@ public class ResumeService {
     }
 
     private ResumeResult rebuildWithoutTools(ResumeState state) {
-        state.nextHopContext = syncAuthorityForHandoff(state.runId, state.nextHopContext, state.history);
+        state.nextHopContext = syncAuthorityForHandoff(state.runId, state.nextHopContext);
         List<Message> beforeRewrite = state.history;
         state.history = rewriteAuthoritativeSystem(state.history, state.nextHopContext, state.runId);
         state.snapshot.setContext(state.nextHopContext.toMap());
@@ -1886,7 +1886,7 @@ public class ResumeService {
             input.addAll(merged);
         }
         MemoryWindow.Budget budget = MemoryWindow.Budget.from(this.properties);
-        MemoryWindow.Plan plan = MemoryWindow.plan(input, budget, protectedIds, activeRunIds);
+        MemoryWindow.Plan plan = MemoryWindow.plan(input, budget, activeRunIds);
         MemoryWindow.emit(state.runId, state.sessionId, plan, budget);
         state.history = plan.messages();
         return new MemoryWindowContext(protectedIds, activeRunIds, snapshot, plan);
@@ -2291,16 +2291,15 @@ public class ResumeService {
      * <ol>
      * <li>按 {@code taskId} 读 {@code TaskService} 的权威 {@code type / currentStep / status} ——
      * 挂起期内用户可以在向导里手动改步骤，而这类改动不产生任何"刷新类工具结算"；</li>
-     * <li>用<b>最新</b>上下文重算 {@code extra[taskSlots]} —— 当前文本按权威保护决定：页面已有非空勾选、
-     * 或这条消息之后已有改选/清空动作时传空（权威值说话）；只有"页面还是初始默认空、且没有任何后续
-     * 选择动作"时才用历史里<b>最近一条真实用户原文</b>（跳过合成消息）补齐初始槽位。</li>
+     * <li>用<b>最新</b>上下文经 {@link TaskSlotResolver#enrich(AiContext)} 重算 {@code extra[taskSlots]}
+     * —— 只读任务/工作区权威值，不解析自然语言。</li>
      * </ol>
      *
      * <p>任一步失败只 WARN 并保留旧值：这是"让下一跳更准"的增强，不是这一轮的判定面
      * （与 {@link #refreshRunContextAfterBatch} 同一 fail-safe 口径）。
      */
-    private AiContext syncAuthorityForHandoff(String runId, AiContext context, List<Message> history) {
-        return recomputeSlotsBeforeHandoff(runId, syncTaskBeforeHandoff(runId, context), history);
+    private AiContext syncAuthorityForHandoff(String runId, AiContext context) {
+        return recomputeSlotsBeforeHandoff(runId, syncTaskBeforeHandoff(runId, context));
     }
 
     /**
@@ -2321,15 +2320,14 @@ public class ResumeService {
     /**
      * 槽位重算（未注入解析器 = 不重算；异常 = 保留旧槽位 + WARN）。
      *
-     * <p>自然语言不参与：{@link TaskSlotResolver} 只读任务条目/工作区结构化选择，
-     * {@code currentText/history} 不再用于推断槽位（不读任何文本意图）。
+     * <p>自然语言不参与：{@link TaskSlotResolver} 只读任务条目/工作区结构化选择。
      */
-    private AiContext recomputeSlotsBeforeHandoff(String runId, AiContext context, List<Message> history) {
+    private AiContext recomputeSlotsBeforeHandoff(String runId, AiContext context) {
         if (this.taskSlotResolver == null) {
             return context;
         }
         try {
-            AiContext enriched = this.taskSlotResolver.enrich(context, null, history);
+            AiContext enriched = this.taskSlotResolver.enrich(context);
             return ObjectUtils.getIfNull(enriched, context);
         } catch (RuntimeException ex) {
             log.warn("pre-handoff task slot recompute failed, keeping old slots (resume unaffected) runId={}", runId, ex);

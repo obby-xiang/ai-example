@@ -752,7 +752,7 @@ class ResumeServiceLeaseTest {
 	private static PendingToolCall entry(String status) {
 		PendingToolCall pending = new PendingToolCall();
 		pending.setToolCallId(CALL_ID);
-		pending.setName("start_import");
+		pending.setName("create_task");
 		pending.setType("function");
 		pending.setArguments("{\"taskId\":7}");
 		pending.setKind(PendingToolCall.KIND_BACKEND);

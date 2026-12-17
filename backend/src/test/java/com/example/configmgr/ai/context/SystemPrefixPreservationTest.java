@@ -46,7 +46,7 @@ class SystemPrefixPreservationTest {
 
 	@Test
 	void memoryWindowKeepsSystemAtTheFrontWhenTurnsAreDropped() {
-		MemoryWindow.Budget budget = new MemoryWindow.Budget(900, 1, 0, 5);
+		MemoryWindow.Budget budget = new MemoryWindow.Budget(900, 1, 0);
 
 		MemoryWindow.Plan plan = MemoryWindow.plan(history(8), budget, null);
 
@@ -93,7 +93,7 @@ class SystemPrefixPreservationTest {
 			messages.add(new AssistantMessage("assistant-" + i + " " + "a".repeat(400)));
 		}
 
-		MemoryWindow.Plan plan = MemoryWindow.plan(messages, new MemoryWindow.Budget(900, 1, 0, 5), null);
+		MemoryWindow.Plan plan = MemoryWindow.plan(messages, new MemoryWindow.Budget(900, 1, 0), null);
 
 		assertThat(plan.isChanged()).isTrue();
 		assertThat(plan.messages()).noneMatch(message -> message.getMessageType() == MessageType.SYSTEM);

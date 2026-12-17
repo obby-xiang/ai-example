@@ -338,7 +338,7 @@ class MultiCardParkResumeTest {
 	private static PendingToolCall entry(String callId, String arguments, String status) {
 		PendingToolCall pending = new PendingToolCall();
 		pending.setToolCallId(callId);
-		pending.setName("start_import");
+		pending.setName("create_task");
 		pending.setType("function");
 		pending.setArguments(arguments);
 		// 多卡 park 的现实形态：一批确认卡（人工决策）。BACKEND 的 PENDING 是"待执行"，

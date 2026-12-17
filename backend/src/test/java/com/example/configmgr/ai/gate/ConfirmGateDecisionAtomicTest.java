@@ -221,7 +221,7 @@ class ConfirmGateDecisionAtomicTest {
 		this.store.save(snapshot);
 		PendingToolCall pending = new PendingToolCall();
 		pending.setToolCallId(TOOL_CALL_ID);
-		pending.setName(PendingToolCall.KIND_FRONTEND.equals(kind) ? "generative_form" : "start_publish");
+		pending.setName(PendingToolCall.KIND_FRONTEND.equals(kind) ? "generative_form" : "create_task");
 		pending.setType("function");
 		pending.setArguments("{}");
 		pending.setKind(kind);

@@ -4,7 +4,6 @@ import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.common.ConflictException;
 import com.example.configmgr.common.ResourceNotFoundException;
-import com.example.configmgr.data.repo.ConfigStagingRowRepository;
 import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.service.DefinitionService;
 import com.example.configmgr.export.filter.ExportFilterConditionValidator;
@@ -55,10 +54,8 @@ class ToolPreflightServiceTest {
 	private final TaskFileRepository taskFileRepository = mock(TaskFileRepository.class);
 	private ExportFilterSchemaService summarySchemas;
 
-	private final ConfigStagingRowRepository stagingRowRepository = mock(ConfigStagingRowRepository.class);
-
 	private final TestService service = new TestService(this.jobService,
-			this.taskFileRepository, this.stagingRowRepository, null);
+			this.taskFileRepository, null);
 
 	// ── 通过路径 ────────────────────────────────────────────────────────────
 
@@ -95,74 +92,17 @@ class ToolPreflightServiceTest {
 	}
 
 	@Test
-	void publishPassesWithAllChecksImpactAndFingerprint() {
-		stubTask(task(Task.TaskType.IMPORT, Task.TaskStatus.ACTIVE));
-		when(this.stagingRowRepository.countByTaskIdAndDefCode(5L, "ORDER")).thenReturn(5_000L);
-		when(this.stagingRowRepository.countByTaskIdAndDefCode(5L, "ORDER_LINE")).thenReturn(7_480L);
-
-		ToolPreflightService.PreflightReport report = this.service.inspect("start_publish", "{\"taskId\":5}");
-
-		assertThat(report.pass()).isTrue();
-		assertThat(report.checks()).extracting(ToolPreflightService.PreflightReport.Check::name)
-			.containsExactly("任务存在", "类型匹配", "无在途作业", "预检指纹新鲜", "配置项齐备", "上传文件齐备", "目标一致");
-		assertThat(report.checks()).allMatch(ToolPreflightService.PreflightReport.Check::pass);
-		assertThat(report.impact()).isEqualTo("将发布 2 个配置定义 · 影响 12,480 行数据");
-		assertThat(report.reportHash()).matches("[0-9a-f]{8}");
-
-		Map<String, Object> map = report.asMap();
-		assertThat(map).containsOnlyKeys("target", "checks", "impact", "conditionSummary", "publishMode", "reportHash");
-		@SuppressWarnings("unchecked")
-		Map<String, Object> target = (Map<String, Object>) map.get("target");
-		assertThat(target).containsEntry("taskId", 5L)
-			.containsEntry("title", "订单配置导入")
-			.containsEntry("type", "IMPORT")
-			.containsEntry("status", "ACTIVE");
-		@SuppressWarnings("unchecked")
-		List<Map<String, Object>> checks = (List<Map<String, Object>>) map.get("checks");
-		assertThat(checks.get(0)).containsOnlyKeys("code", "name", "pass", "detail", "args");
-		assertThat(checks.get(3).get("detail")).asString().isNotEmpty();
-	}
-
-	@Test
-	void payloadCarriesImpactConditionSummaryAndAuthoritativePublishMode() {
-		Task task = task(Task.TaskType.IMPORT, Task.TaskStatus.ACTIVE);
-		TaskItem conditioned = item("ORDER", 0);
-		task.setItems(List.of(conditioned));
-		task.setSettingsJson("{\"importMode\":\"REPLACE\"}");
-		stubTask(task);
-		when(this.stagingRowRepository.countByTaskIdAndDefCode(5L, "ORDER")).thenReturn(42L);
-		when(this.taskFileRepository.findByTaskId(5L)).thenReturn(List.of(uploadFile()));
-
-		ToolPreflightService.PreflightReport report = this.service.inspect("start_publish", "{\"taskId\":5}");
-
-		assertThat(report.pass()).isTrue();
-		Map<String, Object> map = report.asMap();
-		assertThat(map).containsKeys("impact", "conditionSummary", "publishMode", "reportHash");
-		assertThat(map.get("impact")).isEqualTo("将发布 1 个配置定义 · 影响 42 行数据");
-		assertThat(String.valueOf(map.get("conditionSummary"))).isEmpty();
-		assertThat(map.get("publishMode")).as("发布模式只能取宿主设置，不得由模型文本决定").isEqualTo("REPLACE");
-
-		Task empty = task(Task.TaskType.IMPORT, Task.TaskStatus.ACTIVE);
-		empty.setItems(List.of());
-		stubTask(empty);
-		ToolPreflightService.PreflightReport failed = this.service.inspect("start_import", "{\"taskId\":5}");
-		assertThat(failed.pass()).isFalse();
-		assertThat(failed.failureMessage()).as("未进确认门 = 未批准，与已批准未执行必须可区分")
-			.startsWith("未批准·未执行")
-			.doesNotContain("已批准");
-	}
-
-	@Test
 	void sameConclusionYieldsSameHashAndChangeYieldsDifferentHash() {
-		stubTask(task(Task.TaskType.IMPORT, Task.TaskStatus.ACTIVE));
-		when(this.stagingRowRepository.countByTaskIdAndDefCode(anyLong(), any())).thenReturn(10L);
+		stubTask(task(Task.TaskType.EXPORT, Task.TaskStatus.ACTIVE));
 
-		String first = this.service.inspect("start_publish", "{\"taskId\":5}").reportHash();
-		String second = this.service.inspect("start_publish", "{\"taskId\":5}").reportHash();
+		String first = this.service.inspect("start_export", "{\"taskId\":5}").reportHash();
+		String second = this.service.inspect("start_export", "{\"taskId\":5}").reportHash();
 		assertThat(second).isEqualTo(first);
 
-		when(this.stagingRowRepository.countByTaskIdAndDefCode(anyLong(), any())).thenReturn(11L);
-		assertThat(this.service.inspect("start_publish", "{\"taskId\":5}").reportHash()).isNotEqualTo(first);
+		Job changedPrecheck = precheck();
+		changedPrecheck.setId(10L);
+		when(this.jobService.latestPrecheck(5L)).thenReturn(Optional.of(changedPrecheck));
+		assertThat(this.service.inspect("start_export", "{\"taskId\":5}").reportHash()).isNotEqualTo(first);
 	}
 
 	// ── 失败路径（逐项） ────────────────────────────────────────────────────
@@ -172,10 +112,10 @@ class ToolPreflightServiceTest {
 		when(this.jobService.findTask(5L)).thenReturn(Optional.empty());
 		when(this.jobService.latestPrecheck(5L)).thenReturn(Optional.empty());
 
-		ToolPreflightService.PreflightReport report = this.service.inspect("start_import", "{\"taskId\":5}");
+		ToolPreflightService.PreflightReport report = this.service.inspect("start_export", "{\"taskId\":5}");
 
 		assertThat(report.pass()).isFalse();
-		assertThat(report.failures()).hasSize(7);
+		assertThat(report.failures()).hasSize(9);
 		assertThat(report.checks().get(0).detail()).contains("未找到任务 #5");
 		assertThat(report.failureMessage()).contains("预检未通过").contains("任务存在");
 	}
@@ -209,12 +149,12 @@ class ToolPreflightServiceTest {
 		}
 
 		// 预检入口：5.0 取任务 5，args 规范为十进制文本 "5"；5.9 不得截断成 5
-		stubTask(task(Task.TaskType.IMPORT, Task.TaskStatus.ACTIVE));
-		ToolPreflightService.PreflightReport integral = this.service.inspect("start_publish", "{\"taskId\":5.0}");
+		stubTask(task(Task.TaskType.EXPORT, Task.TaskStatus.ACTIVE));
+		ToolPreflightService.PreflightReport integral = this.service.inspect("start_export", "{\"taskId\":5.0}");
 		assertThat(integral.checks().getFirst().pass()).isTrue();
 		assertThat(integral.checks().getFirst().args()).containsEntry("taskId", "5");
 
-		ToolPreflightService.PreflightReport fractional = this.service.inspect("start_publish", "{\"taskId\":5.9}");
+		ToolPreflightService.PreflightReport fractional = this.service.inspect("start_export", "{\"taskId\":5.9}");
 		assertThat(fractional.checks().getFirst().pass()).isFalse();
 		assertThat(fractional.checks().getFirst().args()).containsEntry("taskId", null);
 
@@ -238,42 +178,31 @@ class ToolPreflightServiceTest {
 
 	@Test
 	void jobInFlightFails() {
-		stubTask(task(Task.TaskType.IMPORT, Task.TaskStatus.ACTIVE));
-		when(this.jobService.inFlightConflict(5L, Job.JobType.PUBLISH))
-			.thenReturn(new ConflictException("JOB_ALREADY_RUNNING", "任务 #5 已有同类作业在途：作业 #4221 [PUBLISH] 状态 RUNNING"));
+		stubTask(task(Task.TaskType.EXPORT, Task.TaskStatus.ACTIVE));
+		when(this.jobService.inFlightConflict(5L, Job.JobType.EXPORT))
+			.thenReturn(new ConflictException("JOB_ALREADY_RUNNING", "任务 #5 已有同类作业在途：作业 #4221 [EXPORT] 状态 RUNNING"));
 
-		ToolPreflightService.PreflightReport report = this.service.inspect("start_publish", "{\"taskId\":5}");
-
-		assertThat(report.pass()).isFalse();
-		assertThat(failure(report, "无在途作业")).contains("作业 #4221");
-	}
-
-	@Test
-	void stalePrecheckFailsFingerprintCheck() {
-		stubTask(task(Task.TaskType.IMPORT, Task.TaskStatus.ACTIVE));
-		when(this.jobService.precheckConflict(5L, Job.JobType.IMPORT))
-			.thenReturn(new ConflictException("PRECHECK_STALE", "配置项 ORDER 的预检查结果已失效：UPLOAD 件已被替换"));
-
-		ToolPreflightService.PreflightReport report = this.service.inspect("start_import", "{\"taskId\":5}");
+		ToolPreflightService.PreflightReport report = this.service.inspect("start_export", "{\"taskId\":5}");
 
 		assertThat(report.pass()).isFalse();
-		assertThat(failure(report, "预检指纹新鲜")).contains("已被替换");
+		assertThat(failure(report, "没有正在执行的作业")).contains("作业 #4221");
 	}
 
 	@Test
 	void finalizedTaskSaysPlainlyAnotherJobCannotStart() {
 		// MINOR-3：终态结论不再借用 ConflictException 原文藏在"类型匹配"里，
-		// 检查名/顺序不变，detail 直说"任务已 COMPLETED，不可再发起 PUBLISH 作业"。
-		stubTask(task(Task.TaskType.IMPORT, Task.TaskStatus.COMPLETED));
-		when(this.jobService.finalizedConflict(5L, Job.JobType.PUBLISH)).thenReturn(new ConflictException(
-				"TASK_FINALIZED", "任务 #5 已 COMPLETED（PUBLISH 作业成功），禁止新建作业（TASK_FINALIZED）"));
+		// 检查名/顺序不变，detail 直说"任务已 COMPLETED，不可再发起 EXPORT 作业"。
+		stubTask(task(Task.TaskType.EXPORT, Task.TaskStatus.COMPLETED));
+		when(this.jobService.finalizedConflict(5L, Job.JobType.EXPORT)).thenReturn(new ConflictException(
+				"TASK_FINALIZED", "任务 #5 已 COMPLETED（EXPORT 作业成功），禁止新建作业（TASK_FINALIZED）"));
 
-		ToolPreflightService.PreflightReport report = this.service.inspect("start_publish", "{\"taskId\":5}");
+		ToolPreflightService.PreflightReport report = this.service.inspect("start_export", "{\"taskId\":5}");
 
 		assertThat(report.pass()).isFalse();
 		assertThat(report.checks()).extracting(ToolPreflightService.PreflightReport.Check::name)
-			.containsExactly("任务存在", "类型匹配", "无在途作业", "预检指纹新鲜", "配置项齐备", "上传文件齐备", "目标一致");
-		assertThat(failure(report, "类型匹配")).isEqualTo("任务 #5 已 COMPLETED，不可再发起 PUBLISH 作业（TASK_FINALIZED）");
+			.containsExactly("任务存在", "任务类型匹配", "没有正在执行的作业", "预检结果有效", "配置项齐备",
+					"上传文件齐备", "目标任务一致", "步骤就绪", "筛选条件已确认");
+		assertThat(failure(report, "任务类型匹配")).isEqualTo("任务 #5 已 COMPLETED，不可再发起 EXPORT 作业（TASK_FINALIZED）");
 	}
 
 	@Test
@@ -302,39 +231,14 @@ class ToolPreflightServiceTest {
 	}
 
 	@Test
-	void missingUploadFailsForImportLikeJobs() {
-		Task task = task(Task.TaskType.IMPORT, Task.TaskStatus.ACTIVE);
-		stubTask(task);
-		when(this.taskFileRepository.findByTaskId(5L)).thenReturn(List.of());
-
-		ToolPreflightService.PreflightReport report = this.service.inspect("start_precheck", "{\"taskId\":5}");
-
-		assertThat(report.pass()).isFalse();
-		assertThat(failure(report, "上传文件齐备")).contains("尚未上传数据文件");
-	}
-
-	@Test
 	void targetMismatchFailsWithWorkspaceTask() {
-		stubTask(task(Task.TaskType.IMPORT, Task.TaskStatus.ACTIVE));
+		stubTask(task(Task.TaskType.EXPORT, Task.TaskStatus.ACTIVE));
 
-		ToolPreflightService.PreflightReport report = this.service.inspect("start_publish", "{\"taskId\":5}",
-				AiContext.of("import", "IMPORT", "PUBLISH", 8L, "ACTIVE", Map.of()));
+		ToolPreflightService.PreflightReport report = this.service.inspect("start_export", "{\"taskId\":5}",
+				AiContext.of("export", "EXPORT", "EXPORT", 8L, "ACTIVE", Map.of()));
 
 		assertThat(report.pass()).isFalse();
-		assertThat(failure(report, "目标一致")).contains("任务 #5").contains("任务 #8");
-	}
-
-	@Test
-	void publishModeNeverComesFromConditionText() {
-		Task task = task(Task.TaskType.IMPORT, Task.TaskStatus.ACTIVE);
-		task.setSettingsJson("{\"importMode\":\"MERGE\"}");
-		stubTask(task);
-
-		ToolPreflightService.PreflightReport report = this.service.inspect("start_publish", "{\"taskId\":5}",
-				AiContext.of("import", "IMPORT", "PUBLISH", 5L, "ACTIVE",
-						Map.of("importMode", "REPLACE")));
-
-		assertThat(report.publishMode()).as("任务设置优先于上下文/模型文本").isEqualTo("MERGE");
+		assertThat(failure(report, "目标任务一致")).contains("任务 #5").contains("任务 #8");
 	}
 
 	/** EXPORT 只有显式 conditions={} 才表示明确全量；IMPORT 不要求 conditions。 */
@@ -384,8 +288,7 @@ class ToolPreflightServiceTest {
 		when(definitions.findByCode("CURRENCY")).thenReturn(new ConfigDefinition());
 		when(definitions.findByCode("NOT_REAL"))
 				.thenThrow(ResourceNotFoundException.of("Configuration definition", "NOT_REAL"));
-		TestService validated = new TestService(this.jobService, this.taskFileRepository,
-				this.stagingRowRepository, definitions);
+		TestService validated = new TestService(this.jobService, this.taskFileRepository, definitions);
 
 		ToolPreflightService.PreflightReport unknownDef = validated.inspect("create_task",
 				"{\"type\":\"EXPORT\",\"defCodes\":[\"NOT_REAL\"],\"conditions\":{}}", AiContext.empty());
@@ -504,8 +407,7 @@ class ToolPreflightServiceTest {
 		DefinitionService definitions = mock(DefinitionService.class);
 		when(definitions.findByCode("CURRENCY")).thenReturn(new ConfigDefinition());
 		when(definitions.findByCode("REGION")).thenReturn(new ConfigDefinition());
-		TestService validated = new TestService(this.jobService, this.taskFileRepository,
-				this.stagingRowRepository, definitions);
+		TestService validated = new TestService(this.jobService, this.taskFileRepository, definitions);
 		com.example.configmgr.export.filter.ExportFilterSchemaService schemas =
 				mock(com.example.configmgr.export.filter.ExportFilterSchemaService.class);
 		validated.setExportFilterSchemaService(schemas);
@@ -563,8 +465,7 @@ class ToolPreflightServiceTest {
 		DefinitionService definitions = mock(DefinitionService.class);
 		when(definitions.findByCode("CURRENCY")).thenReturn(new ConfigDefinition());
 		when(definitions.findByCode("ROLE")).thenReturn(new ConfigDefinition());
-		TestService validated = new TestService(this.jobService, this.taskFileRepository,
-				this.stagingRowRepository, definitions);
+		TestService validated = new TestService(this.jobService, this.taskFileRepository, definitions);
 		ExportFilterSchemaService schemas = mock(ExportFilterSchemaService.class);
 		validated.setExportFilterSchemaService(schemas);
 		validated.setExportFilterConditionValidator(new ExportFilterConditionValidator(
@@ -725,8 +626,7 @@ class ToolPreflightServiceTest {
 		DefinitionService definitions = mock(DefinitionService.class);
 		when(definitions.findByCode("ORDER")).thenReturn(new ConfigDefinition());
 		when(definitions.findByCode("ROLE")).thenReturn(new ConfigDefinition());
-		TestService validated = new TestService(this.jobService, this.taskFileRepository,
-				this.stagingRowRepository, definitions);
+		TestService validated = new TestService(this.jobService, this.taskFileRepository, definitions);
 		Task task = task(Task.TaskType.EXPORT, Task.TaskStatus.ACTIVE);
 		task.setItems(List.of(item("ORDER", 0)));
 		stubTask(task);
@@ -744,8 +644,7 @@ class ToolPreflightServiceTest {
 	void continuationReplaceDefCodesUsesTheExactFinalSet() {
 		DefinitionService definitions = mock(DefinitionService.class);
 		when(definitions.findByCode("ROLE")).thenReturn(new ConfigDefinition());
-		TestService validated = new TestService(this.jobService, this.taskFileRepository,
-				this.stagingRowRepository, definitions);
+		TestService validated = new TestService(this.jobService, this.taskFileRepository, definitions);
 		Task task = task(Task.TaskType.EXPORT, Task.TaskStatus.ACTIVE);
 		task.setItems(List.of(item("ORDER", 0)));
 		stubTask(task);
@@ -777,8 +676,7 @@ class ToolPreflightServiceTest {
 	void continuationRemoveDefCodesUsesTheExactFinalSet() {
 		DefinitionService definitions = mock(DefinitionService.class);
 		when(definitions.findByCode("ORDER")).thenReturn(new ConfigDefinition());
-		TestService validated = new TestService(this.jobService, this.taskFileRepository,
-				this.stagingRowRepository, definitions);
+		TestService validated = new TestService(this.jobService, this.taskFileRepository, definitions);
 		Task task = task(Task.TaskType.EXPORT, Task.TaskStatus.ACTIVE);
 		task.setItems(List.of(item("ORDER", 0), item("ROLE", 1)));
 		stubTask(task);
@@ -863,8 +761,7 @@ class ToolPreflightServiceTest {
 		DefinitionService definitions = mock(DefinitionService.class);
 		when(definitions.findByCode("CURRENCY")).thenReturn(new ConfigDefinition());
 		when(definitions.findByCode("REGION")).thenReturn(new ConfigDefinition());
-		TestService validated = new TestService(this.jobService, this.taskFileRepository,
-				this.stagingRowRepository, definitions);
+		TestService validated = new TestService(this.jobService, this.taskFileRepository, definitions);
 
 		ToolPreflightService.PreflightReport report = validated.inspect("create_task",
 				"{\"type\":\"EXPORT\",\"defCodes\":[\"CURRENCY\",\"REGION\"],"
@@ -1377,7 +1274,7 @@ class ToolPreflightServiceTest {
 			ExportFilterOptionService options, Task task) {
 		when(this.jobService.findTask(42L)).thenReturn(Optional.of(task));
 		TestService preflight = new TestService(this.jobService, this.taskFileRepository,
-				this.stagingRowRepository, mock(DefinitionService.class));
+				mock(DefinitionService.class));
 		preflight.setExportFilterSchemaService(schemas);
 		preflight.setExportFilterOptionService(options);
 		preflight.setExportFilterConditionValidator(new ExportFilterConditionValidator(schemas, options));
@@ -1411,8 +1308,7 @@ class ToolPreflightServiceTest {
 		DefinitionService definitions = mock(DefinitionService.class);
 		when(definitions.findByCode("MERP_HTAX_SS_140")).thenReturn(new ConfigDefinition());
 		when(definitions.findByCode("MERP_HTAX_SS_030")).thenReturn(new ConfigDefinition());
-		TestService service = new TestService(this.jobService, this.taskFileRepository,
-				this.stagingRowRepository, definitions);
+		TestService service = new TestService(this.jobService, this.taskFileRepository, definitions);
 		ExportFilterSchemaService schemas = mock(ExportFilterSchemaService.class);
 		this.summarySchemas = schemas;
 		service.setExportFilterSchemaService(schemas);
@@ -1430,8 +1326,7 @@ class ToolPreflightServiceTest {
 	private ToolPreflightService createConditionValidationService() {
 		DefinitionService definitions = mock(DefinitionService.class);
 		when(definitions.findByCode("CURRENCY")).thenReturn(new ConfigDefinition());
-		TestService validated = new TestService(this.jobService, this.taskFileRepository,
-				this.stagingRowRepository, definitions);
+		TestService validated = new TestService(this.jobService, this.taskFileRepository, definitions);
 		com.example.configmgr.export.filter.ExportFilterSchemaService schemas =
 				mock(com.example.configmgr.export.filter.ExportFilterSchemaService.class);
 		validated.setExportFilterSchemaService(schemas);
@@ -1503,8 +1398,8 @@ class ToolPreflightServiceTest {
 	private static final class TestService extends ToolPreflightService {
 
 		private TestService(JobService jobService, TaskFileRepository taskFileRepository,
-							ConfigStagingRowRepository stagingRowRepository, DefinitionService definitionService) {
-			super(jobService, taskFileRepository, stagingRowRepository, definitionService);
+							DefinitionService definitionService) {
+			super(jobService, taskFileRepository, definitionService);
 		}
 
 		private PreflightReport inspect(String toolName, String argumentsJson) {

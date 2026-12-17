@@ -414,7 +414,7 @@ class ResumeContextCompactionTest {
 	}
 
 	@Test
-	void cancellationDuringHistoryRebuildSkipsApprovedIrreversibleTool() {
+	void cancellationDuringHistoryRebuildSkipsApprovedTool() {
 		seedSuspendedRun();
 		PendingToolCall approved = entry();
 		approved.setKind(PendingToolCall.KIND_CONFIRM);
@@ -423,7 +423,6 @@ class ResumeContextCompactionTest {
 		approved.setExecutedBy(null);
 		approved.setOutcome(null);
 		approved.setResultText(null);
-		approved.setIrreversible(true);
 		RunSnapshot snapshot = this.store.get(RUN_ID);
 		snapshot.setInFlightToolCalls(new ArrayList<>(List.of(approved)));
 		this.store.save(snapshot);

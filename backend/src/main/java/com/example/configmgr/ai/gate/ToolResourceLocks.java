@@ -132,7 +132,7 @@ public class ToolResourceLocks {
     }
 
     /**
-     * 该工具是否走资源互斥（四个作业发起工具：它们以 taskId 定位一个可锁的业务对象）。
+     * 该工具是否走资源互斥（活跃作业发起工具 {@code start_export}：它以 taskId 定位一个可锁的业务对象）。
      */
     public static boolean isSupported(String toolName) {
         return ToolTargetResolver.jobTypeOf(toolName) != null;

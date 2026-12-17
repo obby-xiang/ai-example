@@ -132,7 +132,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * 越 scope 一律<b>不执行副作用</b>并把结构化错误结果回填模型（{@link #SCOPE_VIOLATION_CODE}）；</li>
  * <li><b>确认门</b>：风险等级 {@code DANGER} 的工具（读基座 {@link ToolRegistry} 的
  * {@code @ToolRisk} 分级）执行前挂起等人工决策（{@link ConfirmGate}）——<b>F5 起先预检再进门</b>：
- * 四个 {@code start_*} 在 {@code saveSuspended} 之前跑 {@link ToolPreflightService}，
+ * 进确认门的作业发起工具（{@code start_export}）在 {@code saveSuspended} 之前跑 {@link ToolPreflightService}，
  * <b>不通过就不进确认门、不弹卡</b>（结构化 {@code PRECHECK_FAILED} 回给模型），通过则预检报告随帧下发；
  * 预检本身受两道约束：越 scope 者<b>不预检</b>（先过防线③，走既有 {@code SCOPE_NOT_DISCLOSED} 路径），
  * 预检基础设施异常则按 {@code PRECHECK_UNAVAILABLE} <b>安全侧兜底</b>（同样不进门、不放行）；</li>
@@ -4423,9 +4423,6 @@ public class SpToolCallingManager implements ToolCallingManager {
             pending.setType(ObjectUtils.getIfNull(call.type(), "function"));
             pending.setArguments(call.arguments());
             pending.setKind(kindOf(call.name()));
-            // 不可撤销 = 确认卡 + 复选框。判据是执行类别
-            // （Category.P = 不可逆写/发布），不是风险等级 —— DANGER 的 W/J 类工具照旧只弹确认卡。
-            pending.setIrreversible(this.toolRegistry.categoryOf(call.name()) == ToolMeta.Category.P);
             out.add(pending);
         }
         return out;

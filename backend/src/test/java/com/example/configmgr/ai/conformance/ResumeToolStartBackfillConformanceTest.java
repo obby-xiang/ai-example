@@ -3,7 +3,7 @@ package com.example.configmgr.ai.conformance;
 import com.example.configmgr.ai.run.TestRunRegistryFactory;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.gate.ConfirmGate;
-import com.example.configmgr.ai.gate.FakeStartImportTool;
+import com.example.configmgr.ai.gate.FakeCreateTaskTool;
 import com.example.configmgr.ai.gate.SpToolCallingManager;
 import com.example.configmgr.ai.gate.SpToolCallingManagerTestFactory;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
@@ -77,7 +77,7 @@ class ResumeToolStartBackfillConformanceTest {
 	/** 模拟"补发之后、结局帧之前"的进程死亡：让下一次台账写抛错（结局帧因此不会落档）。 */
 	private final AtomicInteger ledgerCrashes = new AtomicInteger();
 
-	private final FakeStartImportTool tool = new FakeStartImportTool();
+	private final FakeCreateTaskTool tool = new FakeCreateTaskTool();
 
 	private final InMemoryRunStore store = new InMemoryRunStore() {
 		@Override
@@ -228,11 +228,11 @@ class ResumeToolStartBackfillConformanceTest {
 		when(this.cancellations.onCancel(anyString(), any(Runnable.class))).thenReturn(() -> {
 		});
 		when(this.toolRegistry.isContextMatched(anyString(), any(AiContext.class))).thenReturn(true);
-		when(this.toolRegistry.isContextMatched(org.mockito.ArgumentMatchers.eq("start_import"),
+		when(this.toolRegistry.isContextMatched(org.mockito.ArgumentMatchers.eq("create_task"),
 				any(AiContext.class))).thenReturn(true);
 		// 确认卡：后端可执行 + 高风险 ⇒ 首轮进确认门、放行后由后端委托执行
-		when(this.toolRegistry.channelOf("start_import")).thenReturn(ToolMeta.Channel.BACKEND);
-		when(this.toolRegistry.riskOf("start_import")).thenReturn(ToolMeta.RiskLevel.DANGER);
+		when(this.toolRegistry.channelOf("create_task")).thenReturn(ToolMeta.Channel.BACKEND);
+		when(this.toolRegistry.riskOf("create_task")).thenReturn(ToolMeta.RiskLevel.DANGER);
 		this.emitter = buildEmitter();
 		this.registry = TestRunRegistryFactory.create(this.store, null, this.emitter);
 		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
@@ -245,6 +245,8 @@ class ResumeToolStartBackfillConformanceTest {
 				List.of());
 		this.manager = SpToolCallingManagerTestFactory.create(this.store, this.registry, this.gate, this.toolRegistry, this.codec,
 				this.beacon, this.cancellations, new ToolResultLimiter(this.properties), List.of());
+		this.manager.setCreateTaskReferenceResolver(
+				new com.example.configmgr.ai.gate.CreateTaskReferenceResolver(() -> List.of()));
 		this.service = new ResumeService(this.store, this.registry, this.codec, this.chatService, this.manager,
 				this.taskExecutor, this.properties, this.cancellations,
 				new ToolResultLimiter(this.properties));
@@ -403,13 +405,13 @@ class ResumeToolStartBackfillConformanceTest {
 			.toolCallbacks(callbacks)
 			.toolContext(Map.of("runId", RUN_ID))
 			.build();
-		return new Prompt(List.of(new UserMessage("启动导入任务 7")), options);
+		return new Prompt(List.of(new UserMessage("创建导出任务")), options);
 	}
 
 	private static ChatResponse response() {
 		AssistantMessage assistant = AssistantMessage.builder()
-			.toolCalls(List.of(new AssistantMessage.ToolCall(CALL_ID, "function", "start_import",
-					"{\"taskId\":7}")))
+			.toolCalls(List.of(new AssistantMessage.ToolCall(CALL_ID, "function", "create_task",
+					"{\"title\":\"季度导出\"}")))
 			.build();
 		return new ChatResponse(List.of(new Generation(assistant)));
 	}

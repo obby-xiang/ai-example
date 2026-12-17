@@ -799,8 +799,8 @@ class DefinitionFormResumeParkTest {
 
 	private void installRealExportStartForm() {
 		JobService jobService = mock(JobService.class);
-		ToolPreflightService preflight = ToolPreflightServiceTestFactory.create(jobService, mock(TaskFileRepository.class),
-				mock(ConfigStagingRowRepository.class), mock(DefinitionService.class));
+		ToolPreflightService preflight = ToolPreflightServiceTestFactory.create(jobService,
+				mock(TaskFileRepository.class), mock(DefinitionService.class));
 		ExportFilterSchemaService schemaService = mock(ExportFilterSchemaService.class);
 		ExportFilterDraftStore draftStore = mock(ExportFilterDraftStore.class);
 		preflight.setExportFilterSchemaService(schemaService);

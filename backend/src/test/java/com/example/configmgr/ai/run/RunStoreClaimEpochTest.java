@@ -125,7 +125,7 @@ class RunStoreClaimEpochTest {
 	private void seedPending() {
 		PendingToolCall pending = new PendingToolCall();
 		pending.setToolCallId(CALL_ID);
-		pending.setName("start_import");
+		pending.setName("create_task");
 		pending.setKind(PendingToolCall.KIND_BACKEND);
 		pending.setStatus(PendingToolCall.APPROVED);
 		this.store.putPending(RUN_ID, pending);
