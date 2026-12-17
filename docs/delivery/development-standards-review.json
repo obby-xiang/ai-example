@@ -1521,6 +1521,56 @@
         "unicode-stream-parsing": { "status": "not-affected", "reason": "未修改 UTF-8 编解码、SSE 分帧、字符串截断、代理对/字素簇或 JSON 转义逻辑；仅线程配置回退、旧测试删除与容量文档同步。" },
         "verification-review": { "status": "checked", "reason": "逐 hunk 复核最终暂存 5 路径（3 covered + 2 测试路径按 v4 排除），暂存 diff 与 IMPLEMENTATION-DIFF.patch 经 cmp 字节一致，git diff --cached --check 通过；复用本项真实日志：00-red-obsolete-test-compile.log 实际编译 374 生产源文件后旧 Reactor 测试引用已删方法失败（RED），01-red-tests.log 为 24 tests/2 failures（旧 Tomcat 用例 + BASE 失败），最终 05-test-after-reformat.log 为 23 tests/1 failure/0 errors（AiPropertiesThreadCapTest 6/0/0、ReadinessProbeRunnerTest 8/0/0、ProfileConfigContractTest 9 tests 中唯一失败为 BASE 既有 defaultWebTrustBoundaryIsEmpty:97，22 个目标测试通过，未写成 PASS），03/06-compile BUILD SUCCESS，04/07-checkstyle 0 violations，ConfigMgrApplication.java IDEA Reformat 返回 ok；独立 DeepSeek agent-1730 与 K3.1 Pro agent-1913 均批准；按任务要求门禁未重复运行无关测试/Maven；未运行全量后端测试、前端测试、真实应用启动/线程转储、框架默认资源满载压测或 IDEA Inspect Code；C4 已提交内容、12 个 frontend/tests dirty 与未跟踪文件未暂存未修改。" }
       }
+    },
+    {
+      "fingerprint": "sha256:e46fe08e77f7830ef9d73ffb4b23371332d9d08ceac199137900a4ed1cc781dc",
+      "status": "reviewed",
+      "reason": "开发规范沉淀更新（纯文档，无生产逻辑变化）：逐 hunk 复核最终暂存 AGENTS.md 与 docs/delivery/development-standards.md 两份文档，暂存 diff 与 DOCS-DIFF.patch 经 cmp 字节一致，git diff --cached --check 通过；仅新增/修订规范条文与 AGENTS 摘要，不修改生产代码、测试、配置、standards ledger 或既有 dirty，未运行代码测试/编译/Checkstyle/前端命令。指纹由 check-d6-sync 导出函数对两份最终暂存文档 blob 计算并经 check-d6-sync --standards 复核；独立 DeepSeek 审查 agent-1730 APPROVED、独立 K3.1 Pro 终审 agent-1918 APPROVED；A9 生产文件、挂起决策文档、12 个前端测试 dirty 及其他未跟踪文件未暂存未修改。",
+      "reviewedAt": "2026-12-17T20:13:00+08:00",
+      "reviewer": "agent-1667 / DeepSeek/deepseek-flash（提交门禁执行者；独立 DeepSeek 审查 agent-1730 APPROVED，独立 K3.1 Pro 终审 agent-1918 APPROVED）",
+      "specChanges": [
+        {
+          "change": "§1.1 明确既有正确代码保护不适用于无生产调用/仅测试等预留死代码及无独立价值单行委托；§2.5 增补单行委托删除、无生产调用/仅测试/注释预留死代码删除、真实生产消费者扩展点与上传交接等已批准扩展链例外；AGENTS 增加一句摘要。",
+          "reason": "沉淀已批准的无价值委托与无调用预留清理口径，避免以测试/夹具调用或未来可能使用为由保留死代码。",
+          "impact": "影响生产代码审查中单行委托与预留死代码的判定；具有业务语义、空值/协议边界、生命周期、重载默认适配、测试缝价值或真实生产消费者的扩展点保留不变，不重复旧兼容删除条款。"
+        },
+        {
+          "change": "§3.4 增加本类名 SLF4J logger 优先 @Slf4j 规则；§4.1 将限流限定于高频路径的简单布尔放行/有界去重，禁止首末补发/计数/窗口摘要/timer/Flusher/独立聚合类/消息保存，固定未知结局标记即可满足要求，固定日志消息与标记必须单一字面量（禁止 +/format/join 及按行宽拆分），仅实际生效 INFO+ 可限流、DEBUG/TRACE 逐条直出且不建状态，前端默认及 dedupe:false 直出、仅高频显式 dedupe:true；§2.3 明确 join 规则只用于业务数据/列表，不适用于固定日志文案；AGENTS 增加摘要。",
+          "reason": "沉淀日志限流与固定标记的简化实践，消除旧首末补发/计数要求及字符串拼接规则被误用于固定日志文案的冲突。",
+          "impact": "影响生产日志限流判断、logger 声明、固定日志字面量写法和前端日志去重口径；保持原日志级别、参数顺序、Throwable 末参、敏感信息保护及错误可观测要求不变，§2.3 业务 join 规则不变。"
+        },
+        {
+          "change": "§7 增加分页与 Excel 工作表名字素边界专项：分页字段以 UTF-16 code unit 计量（RunStore.readToolResult 非法中间游标失败关闭、页尾完整字素、预算不足抛 ConflictException、禁止停滞空页；KbService.readPage 仅非法中间游标对齐、合法 nextOffset 不额外前进、页尾回退、单字素软预算前进且不越界、从 0 连续翻页无损重组）；工作表名 31 UTF-16 code unit 先替换非法字符再取完整字素前缀，空/首字素超预算回退 Sheet1，不产孤立代理/半字素/空名、不加省略号、XML 转义不变；AGENTS 增加一句摘要。",
+          "reason": "沉淀已批准的字素分页与工作表名边界，明确协议计量单位、前进/失败关闭语义与工作表名回退行为。",
+          "impact": "影响分页协议边界的审查与 Excel 工作表名截断实现；不改变已有 UTF-8 增量解码、SSE/JSON 完整帧解析、通用字素安全原则及 XML 转义链。"
+        },
+        {
+          "change": "§6.4 增加执行器单生命周期 owner（自管池所属对象关闭、Spring 注入池配置层 lifecycle 唯一关闭；显式 lifecycle 池 Bean destroyMethod=\"\"、@Qualifier 注入实际 Bean、禁止工厂另建池、@ConditionalOnMissingBean 替代 Bean 同单 owner）、同一 lifecycle 多池共享单调总预算且耗尽后后续池以 0 预算执行 shutdown/终止检查、@DependsOn 等显式依赖先取消/等待再关池、复用 Spring ConcurrentTaskScheduler、ContextSummaryClient 定制关闭例外；AGENTS 增加摘要及 ContextSummaryClient 例外指引。",
+          "reason": "补齐执行器所有权、预算与接线边界，并固化已批准例外，避免双/无 owner、预算叠加及重写 Trigger 适配器。",
+          "impact": "影响线程池/调度器生命周期接线与停机预算审查；原有禁静态/禁普通方法创建/禁继承/有界容量/自管关闭/Spring 池不重复关闭等规则不变，ContextSummaryClient 保留既有定制关闭语义。"
+        }
+      ],
+      "files": [
+        {
+          "path": "AGENTS.md",
+          "status": "checked",
+          "reason": "逐 hunk 复核暂存 diff（+5/-4）：第 5 行增加无独立价值单行委托/无生产调用预留死代码删除摘要；第 32 行增加 ContextSummaryClient 定制关闭例外指引；第 34 行增加分页与 Excel 工作表名字素边界摘要；新增日志限流/固定未知结局标记/单一字面量/@Slf4j/前端 dedupe 摘要 bullet；第 46 行增加执行器单 owner/共享预算/@DependsOn/ConcurrentTaskScheduler/ContextSummaryClient 摘要；均为摘要并指向规范对应小节。"
+        },
+        {
+          "path": "docs/delivery/development-standards.md",
+          "status": "checked",
+          "reason": "逐 hunk 复核暂存 diff（+15/-5）：§1.1 增加既有正确代码保护例外；§2.3.1 明确 join 规则仅用于业务数据不适用于固定日志文案；§2.5 新增三条单行委托/无调用预留/真实扩展点例外规则；§3.4 新增 @Slf4j 优先规则；§4.1 改写为高频路径简单限流/固定未知结局标记/单一字面量禁 +/join/按行宽拆分/有效级别与前端 dedupe；§6.4 新增执行器单 owner/共享总预算/@DependsOn/ConcurrentTaskScheduler/ContextSummaryClient 例外；§7 新增 RunStore/KbService 字素分页与 Excel 工作表名规则；未重复严格 JDK parse/正向方法/旧兼容条款，未发现近期宽松 JSON、50 上限、Tomcat/Reactor、任务 SSE、同步 write 冲突旧文。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": { "status": "checked", "reason": "文档更新引用既有 Apache Commons/Guava/Spring/lodash 能力与既有组件，不新增或变更任何依赖授权；§2.3 join 适用范围与 §6.4 ConcurrentTaskScheduler 复用条款均与既有依赖复用顺序一致。" },
+        "java-api-style": { "status": "checked", "reason": "§2.5 单行委托/预留死代码删除与 §3.4 @Slf4j 优先规则属于 Java 代码形态规范更新；未改动 §2.1 严格 JDK parse、正向方法优先与既有集合/Boolean/record/Lombok 条款，未运行代码测试。" },
+        "logging-exception-safety": { "status": "checked", "reason": "§4.1 修订限流范围/简单布尔放行/固定未知结局标记/单一字面量/行宽例外/有效级别/前端 dedupe 并与 §2.3 join 划界；§3.4 明确 @Slf4j 优先及自定义 logger 例外；保留 catch/Throwable/敏感信息/级别/开关既有条款未重复。" },
+        "toc-interaction": { "status": "not-affected", "reason": "文档更新不涉及 ToC 文案、静默恢复、动态字段、i18n、卡片、滚动或渲染交互规范。" },
+        "protocol-redis-concurrency": { "status": "checked", "reason": "§6.4 增加执行器单 owner、共享单调总预算、@DependsOn、ConcurrentTaskScheduler 与 ContextSummaryClient 例外；§7 增加分页协议单位/前进/失败关闭边界；未修改 API/SSE/Redis/多实例/协议既有条款，且与近期任务 SSE 删除、同步 write 删除、Tomcat/Reactor 恢复默认、50 上限仅项目自建池的口径无冲突。" },
+        "unicode-stream-parsing": { "status": "checked", "reason": "§7 增加 RunStore/KbService 字素分页与 Excel 工作表名 31 UTF-16 code unit 完整字素前缀规则，AGENTS 添加一句摘要；未修改 UTF-8 增量解码、SSE/JSON 完整帧解析、通用字素截断原则及 XML 转义条款。" },
+        "verification-review": { "status": "checked", "reason": "本任务为纯文档更新，逐 hunk 复核最终暂存 2 路径（AGENTS.md、docs/delivery/development-standards.md），暂存 diff 与 DOCS-DIFF.patch 经 cmp 字节一致，git diff --cached --check 通过；fingerprint 由 check-d6-sync 导出函数计算并经 check-d6-sync --standards 复核；未运行任何代码测试/编译/Checkstyle/前端命令；A9 生产文件、挂起决策文档、12 个前端测试 dirty 及其他未跟踪文件、standards ledger 其他记录未修改；独立 DeepSeek agent-1730 与 K3.1 Pro agent-1918 均 APPROVED。" }
+      }
     }
     ]
 }
