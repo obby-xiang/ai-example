@@ -8,7 +8,6 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectReader;
 import org.apache.commons.collections4.CollectionUtils;
@@ -85,11 +84,10 @@ public record ToolResultEnvelope(@JsonProperty("ok") boolean ok, @JsonProperty("
     }
 
     /**
-     * 内部持久化信封的严格读取器：字段拼错（出现未知键）必须解析失败，不得静默忽略。
+     * 内部持久化信封的读取器：未知字段忽略，已知字段按现有规则读取。
      */
     private static final ObjectReader ENVELOPE_READER = AiJsonUtils.OBJECT_MAPPER
-            .readerFor(ToolResultEnvelope.class)
-            .with(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
+            .readerFor(ToolResultEnvelope.class);
 
     /**
      * 目标资源提取的字段白名单（顺序即序列化顺序）。

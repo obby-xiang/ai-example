@@ -4,7 +4,6 @@ import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.tenant.TenantKeyScope;
 import com.fasterxml.jackson.annotation.JsonProperty;
-import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectReader;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
@@ -55,11 +54,10 @@ public class CreateTaskDraftStore {
             """, Long.class);
 
     /**
-     * 内部草案 JSON 的严格读取器：字段拼错（出现未知键）必须解析失败，不得静默忽略。
+     * 内部草案 JSON 的读取器：未知字段忽略，已知字段按现有规则读取。
      */
     private static final ObjectReader DRAFT_READER = AiJsonUtils.OBJECT_MAPPER
-            .readerFor(Draft.class)
-            .with(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
+            .readerFor(Draft.class);
 
     private final ObjectProvider<StringRedisTemplate> redisProvider;
 
@@ -169,7 +167,7 @@ public class CreateTaskDraftStore {
     }
 
     /**
-     * 严格读取旧原文后合并；基础设施读失败直接中止，不得按空草案覆盖。
+     * 读取旧原文后合并：未知字段忽略，已知字段按现有规则读取；基础设施读失败直接中止，不得按空草案覆盖。
      */
     private MergeResult mergeWithExisting(StringRedisTemplate redis, String key, String field, long taskId,
                                           List<String> defCodes) {

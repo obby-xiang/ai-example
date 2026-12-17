@@ -1024,6 +1024,45 @@
         "unicode-stream-parsing": { "status": "not-affected", "reason": "未修改 UTF-8 解码、SSE 分帧、Markdown/结果视图解析、字符串截断或字素安全逻辑；日志消息仅追加固定标记或合并既有字面量，占位符与参数不变，前端解析异常仅追加 dedupe 选项。" },
         "verification-review": { "status": "checked", "reason": "已逐文件逐 hunk 复核最终暂存 89 文件（78 covered + 11 测试排除）并核对 FIX-3-DIFF.patch 与暂存 diff 一致；当前 clean compile 379 个生产源文件 BUILD SUCCESS（logs/fix3/backend-submit-compile.log），Checkstyle 0，定向 41 tests 当前与 BASE+补丁树均全绿；全量当前 5004/441/205/1 与 BASE 5012/462/246/1 的 646 同 ID 失败归一化对照 623 相同、10 顺序等价、13 BASE 快照环境差异、0 实质差异、only-current 0；前端 typecheck/build 成功、log-caught-error 35 passed、4 文件 95 既有失败名单两侧相同；Fix3 RED getArgumentArray 4 failures 与后续 GREEN 均如实记录；未运行服务启动/健康检查/真实模型回归；工作区 12 个无关前端测试 dirty 与计划文档等未暂存。" }
       }
+    },
+    {
+      "fingerprint": "sha256:4935b2e9158aa04fb02bb1f5b88d3e76bf6c41421847e6b1f981c54821c36949",
+      "status": "reviewed",
+      "reason": "内部 JSON 宽松读取提交门禁：暂存仅本项 6 个路径（4 个生产文件 covered，测试重命名两路径与 AiChatRequestCompatTest 按 v4 排除）。逐文件逐 hunk 复核 RunStore.SNAPSHOT_READER、CreateTaskDraftStore.DRAFT_READER、ToolResultEnvelope.ENVELOPE_READER：删除 .with(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES) 与不再使用的 import，保留 AiJsonUtils.OBJECT_MAPPER.readerFor(...) 及原读取入口；AiChatRequest 仅 Javadoc 顶部、Context、Params 文案删除 FAIL_ON_UNKNOWN_PROPERTIES=true/400/500 旧因果，改为未知字段忽略、已知字段按现有规则读取，保留 @JsonIgnoreProperties(ignoreUnknown=true) 与全部业务校验。全局 mapper/AiJsonUtils/ObjectMapperCustomizers/HTTP mapper 与 C4 evidence 代码均未改。测试通过 git mv 将 AiPersistenceStrictJsonTest 改为 AiPersistenceJsonTest 并更新类名/Javadoc/三个 IgnoresUnknownField 方法及精确断言，AiChatRequestCompatTest 两处说明同步；既有 4 个基线失败（CreateTaskDraftStoreTest 2、ToolResultEnvelopeTest 2）改动前即存在并如实记录，未写成 PASS。生产 4 文件执行 IDEA Reformat Code 返回 ok。提交门禁因并行 Readiness Maven 任务未并发重跑 Maven，复用施工阶段已有真实通过日志并如实记录：logs/green-final.log 中 AiPersistenceJsonTest 3/0/0、AiChatRequestCompatTest 5/0/0、PendingToolCallTest 5/0/0，总计 31 tests/4 failures 均为基线同名既有失败；logs/red-new-assertions.log 的 3 errors 证明旧严格行为；logs/backend-compile.log 记录 379 个生产源文件 clean compile BUILD SUCCESS，logs/backend-checkstyle.log 记录 0 violations。独立 DeepSeek 审查 agent-1730 SPEC_PASS/QUALITY_PASS，独立 K3.1 Pro 终审 agent-1907 APPROVED。并行 Readiness/AiConfigService 修改、12 个前端测试 dirty 与其他未跟踪文件均未暂存、未修改、未删除；提交前运行 node scripts/ci/check-d6-sync.mjs --standards 与 pre-commit 核对本记录与指纹，不绕过。",
+      "reviewedAt": "2026-12-17T17:31:05+08:00",
+      "reviewer": "agent-370 / DeepSeek/deepseek-flash（提交门禁执行者；独立 DeepSeek 审查 agent-1730 SPEC_PASS/QUALITY_PASS，独立 K3.1 Pro 终审 agent-1907 APPROVED）",
+      "specChanges": [
+        {
+          "change": "RunStore 内部 Redis 快照 JSON 读取：删除 SNAPSHOT_READER 的 FAIL_ON_UNKNOWN_PROPERTIES 严格开关；未知字段（如 roundd）由整段读取失败 IllegalStateException(UnrecognizedPropertyException) 改为忽略未知字段并读取已知字段（runId/status/runEpoch/tenantId/userId）。",
+          "reason": "按用户关闭 FAIL_ON_UNKNOWN_PROPERTIES 的指令统一内部 JSON 宽松读取口径，避免写入端字段演进或无害未知键导致整段快照不可读。",
+          "impact": "影响 RunStore 快照对未知字段的兼容读取；当前 40 个字段、写入格式、validateSnapshotRunEpoch 合法性校验、身份归属复核与损坏 JSON 异常分类不变，不新增兼容分支、双读或迁移。"
+        },
+        {
+          "change": "CreateTaskDraftStore 内部会话草案 JSON 读取：删除 DRAFT_READER 的 FAIL_ON_UNKNOWN_PROPERTIES 严格开关；未知字段 conditions 由解析失败 IllegalStateException 改为忽略并保留 defCodes/atMs。",
+          "reason": "按用户指令关闭内部 JSON 未知字段严格失败，草案读取与写入端字段集合解耦且不改变已知字段处理。",
+          "impact": "影响会话草案未知字段读取；defCodes/atMs 解析、List.copyOf(emptyIfNull) 归一化、CAS 合并、写入格式与 Redis TTL 不变，不新增兼容层或迁移。"
+        },
+        {
+          "change": "ToolResultEnvelope 内部信封 JSON 读取：删除 ENVELOPE_READER 的 FAIL_ON_UNKNOWN_PROPERTIES 严格开关；未知字段 outcom 由 CodedIllegalArgumentException(TOOL_ENVELOPE_PARSE_FAILED) 改为忽略并保留 ok/outcome/retryable/message/truncated/originalChars/returnedChars 等已知字段。",
+          "reason": "按用户指令统一内部 JSON 宽松读取口径，避免未知键使内部信封解析失败。",
+          "impact": "影响 ToolResultEnvelope 内部 JSON 对未知字段的读取；当前字段定义与写入格式、解析失败仍包装 CodedIllegalArgumentException、截断/工厂逻辑不变，evidence 字段不在本项处理。"
+        }
+      ],
+      "files": [
+        { "path": "backend/src/main/java/com/example/configmgr/ai/run/CreateTaskDraftStore.java", "status": "checked", "reason": "逐 hunk 复核删除 DeserializationFeature import、DRAFT_READER 的 .with(FAIL_ON_UNKNOWN_PROPERTIES) 并保留 readerFor(Draft.class)，reader 与 mergeWithExisting 注释同步为未知字段忽略/已知字段按现有规则读取，CAS 合并与写入逻辑不变。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java", "status": "checked", "reason": "逐 hunk 复核删除 DeserializationFeature import、SNAPSHOT_READER 的 .with(FAIL_ON_UNKNOWN_PROPERTIES) 并保留 readerFor(RunSnapshot.class)，reader 注释同步；validateSnapshotRunEpoch、身份归属校验与读取入口未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolResultEnvelope.java", "status": "checked", "reason": "逐 hunk 复核删除 DeserializationFeature import、ENVELOPE_READER 的 .with(FAIL_ON_UNKNOWN_PROPERTIES) 并保留 readerFor(ToolResultEnvelope.class)，reader 注释同步；fromJson 解析错误包装、字段与序列化逻辑未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/web/AiChatRequest.java", "status": "checked", "reason": "逐 hunk 复核仅 Javadoc 文案同步：顶部、Context、Params 删除 FAIL_ON_UNKNOWN_PROPERTIES=true/400/500 旧因果，改为未知字段忽略、已知字段按现有规则读取；@JsonIgnoreProperties(ignoreUnknown=true)、record 组件、键名与其他业务校验均未改。" }
+      ],
+      "domains": {
+        "dependency-reuse": { "status": "not-affected", "reason": "未新增或升级任何依赖；仅删除三处 Jackson DeserializationFeature 严格开关并继续复用既有 AiJsonUtils.OBJECT_MAPPER 与 Jackson ObjectReader，无新库、适配器或手写解析替代。" },
+        "java-api-style": { "status": "checked", "reason": "4 个生产文件经 IDEA Reformat Code 返回 ok 且 diff 仅本项预期 hunks，删除无用 import，record/注解/显式大括号风格保持；Checkstyle 0 violations（logs/backend-checkstyle.log），编译 379 个生产源文件 BUILD SUCCESS（logs/backend-compile.log）。" },
+        "logging-exception-safety": { "status": "checked", "reason": "复核解析异常语义：未知字段不再抛出 UnrecognizedPropertyException，但损坏 JSON 仍按既有 IllegalStateException/CodedIllegalArgumentException 包装与失败路径处理，未删 catch、未吞异常、未掩盖未知结局；AiChatRequestCompatTest 与 AiPersistenceJsonTest 精确断言已知字段及 Throwable 行为保持。" },
+        "toc-interaction": { "status": "not-affected", "reason": "仅修改内部持久化 JSON reader 与 AiChatRequest 的 Javadoc 说明，不改 HTTP/SSE 契约、页面文案、卡片、滚动、确认流程或用户交互；既有 @JsonIgnoreProperties(ignoreUnknown=true) 与业务校验保留。" },
+        "protocol-redis-concurrency": { "status": "checked", "reason": "逐 hunk 复核 RunStore 快照与 CreateTaskDraftStore 草案仅删除 reader 严格开关，Redis 键/脚本/TTL/租约/CAS 合并与多实例共享状态语义未改；已知字段解析与写入格式保持，无新增兼容分支或双读。" },
+        "unicode-stream-parsing": { "status": "not-affected", "reason": "未修改 UTF-8 编解码、SSE 分帧、字符串截断、字素安全或 JSON 转义逻辑；仅变更三个 ObjectReader 的未知字段策略及 Javadoc 文案。" },
+        "verification-review": { "status": "checked", "reason": "逐文件逐 hunk 复核最终暂存 6 路径（4 covered + 2 测试相关路径，暂存 diff 与 IMPLEMENTATION-DIFF.patch 字节一致，git diff --check 0）；RED logs/red-new-assertions.log 为 31 tests/4 failures+3 errors（AiPersistenceJsonTest 3 个未知字段用例失败，证明旧严格行为），GREEN logs/green-final.log 为 31 tests/4 failures/0 errors（AiPersistenceJsonTest 3/0/0、AiChatRequestCompatTest 5/0/0、PendingToolCallTest 5/0/0），4 个失败均为改动前基线同名（CreateTaskDraftStoreTest 2、ToolResultEnvelopeTest 2），未写成 PASS；IDEA Reformat 覆盖 4 生产文件返回 ok；因并行 Readiness Maven 任务未并发重跑编译/Checkstyle，复用施工阶段 logs/backend-compile.log（379 源文件 BUILD SUCCESS）与 logs/backend-checkstyle.log（0 violations）真实通过证据；独立 DeepSeek 审查 agent-1730 与 K3.1 Pro 终审 agent-1907 均批准；并行 Readiness/AiConfigService 修改、12 个前端测试 dirty 与其他未跟踪文件未暂存未修改；未运行全量后端测试、真实服务/Redis/模型回归、PMD/IDEA Inspect Code。" }
+      }
     }
   ]
 }

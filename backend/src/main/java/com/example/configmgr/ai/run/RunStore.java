@@ -22,7 +22,6 @@ import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonToken;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.example.configmgr.ai.config.AiJsonUtils;
-import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectReader;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -182,11 +181,10 @@ public class RunStore {
     private static final int RECOVERY_RECONCILE_BATCH = 64;
 
     /**
-     * 持久化快照的严格读取器：字段拼错（出现未知键）必须解析失败，不得静默忽略。
+     * 持久化快照的内部读取器：未知字段忽略，已知字段按现有规则读取。
      */
     private static final ObjectReader SNAPSHOT_READER = AiJsonUtils.OBJECT_MAPPER
-            .readerFor(RunSnapshot.class)
-            .with(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
+            .readerFor(RunSnapshot.class);
 
     /**
      * 列表单页默认条数（也是缺省上限的基准）：列表读取与逐条投影必须同时有界。

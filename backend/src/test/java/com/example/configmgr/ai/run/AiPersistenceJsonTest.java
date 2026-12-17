@@ -4,9 +4,7 @@ import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tool.ToolResultEnvelope;
-import com.example.configmgr.common.CodedIllegalArgumentException;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.exc.UnrecognizedPropertyException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -18,21 +16,18 @@ import org.springframework.data.redis.core.ValueOperations;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * 内部持久化 JSON 的读取口径：字段拼错必须失败，当前字段必须完整往返。
+ * 内部持久化 JSON 的读取口径：未知字段忽略，已知字段按现有规则读取，当前字段必须完整往返。
  *
- * <p>三处读取点（Redis 快照 / 会话草案 / 工具结果信封）只用于内部写入后再读回，
- * 未知键只可能是写入代码拼错或数据被篡改，静默忽略会把错误藏到下一轮才暴露。
- * 因此读取器显式开启 {@code FAIL_ON_UNKNOWN_PROPERTIES}；全局
- * {@code AiJsonUtils.OBJECT_MAPPER} 的配置（HTTP 入站等）不随之改变。
+ * <p>三处读取点（Redis 快照 / 会话草案 / 工具结果信封）沿用
+ * {@code AiJsonUtils.OBJECT_MAPPER} 的宽松读取口径；未知键被忽略，已识别字段照常解析。
  */
-class AiPersistenceStrictJsonTest {
+class AiPersistenceJsonTest {
 
     private static final long TENANT_ID = 1L;
 
@@ -71,16 +66,21 @@ class AiPersistenceStrictJsonTest {
     }
 
     @Test
-    void runSnapshotReadRejectsUnknownFieldAndAcceptsCurrentSchema() throws Exception {
+    void runSnapshotReadIgnoresUnknownFieldAndAcceptsCurrentSchema() throws Exception {
         String key = RunStore.runScopedKey(RunStore.RUN_PREFIX, TENANT_ID, USER_ID, RUN_ID);
         RunStore store = new RunStore(this.redis, new AiProperties());
         when(this.valueOps.get(key)).thenReturn(
-                "{\"runId\":\"" + RUN_ID + "\",\"status\":\"SUSPENDED\",\"roundd\":2}");
+                "{\"runId\":\"" + RUN_ID + "\",\"status\":\"SUSPENDED\",\"runEpoch\":\"0\","
+                        + "\"tenantId\":1,\"userId\":101,\"roundd\":2}");
 
-        assertThatThrownBy(() -> store.get(RUN_ID, TENANT_ID, USER_ID))
-                .as("快照字段拼错（roundd）必须读取失败，不得静默忽略")
-                .isInstanceOf(IllegalStateException.class)
-                .hasCauseInstanceOf(UnrecognizedPropertyException.class);
+        RunSnapshot back = store.get(RUN_ID, TENANT_ID, USER_ID);
+
+        assertThat(back).isNotNull();
+        assertThat(back.getRunId()).isEqualTo(RUN_ID);
+        assertThat(back.getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
+        assertThat(back.getRunEpoch()).isZero();
+        assertThat(back.getTenantId()).isEqualTo(TENANT_ID);
+        assertThat(back.getUserId()).isEqualTo(USER_ID);
 
         RunSnapshot snapshot = new RunSnapshot();
         snapshot.setRunId(RUN_ID);
@@ -92,17 +92,17 @@ class AiPersistenceStrictJsonTest {
         snapshot.setMessageJson(List.of("{\"role\":\"user\",\"content\":\"hi\"}"));
         when(this.valueOps.get(key)).thenReturn(this.mapper.writeValueAsString(snapshot));
 
-        RunSnapshot back = store.get(RUN_ID, TENANT_ID, USER_ID);
+        RunSnapshot roundTripped = store.get(RUN_ID, TENANT_ID, USER_ID);
 
-        assertThat(back).isNotNull();
-        assertThat(back.getRunId()).isEqualTo(RUN_ID);
-        assertThat(back.getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
-        assertThat(back.frozenParams().maxTokens()).isEqualTo(2048);
-        assertThat(back.getMessageJson()).containsExactly("{\"role\":\"user\",\"content\":\"hi\"}");
+        assertThat(roundTripped).isNotNull();
+        assertThat(roundTripped.getRunId()).isEqualTo(RUN_ID);
+        assertThat(roundTripped.getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
+        assertThat(roundTripped.frozenParams().maxTokens()).isEqualTo(2048);
+        assertThat(roundTripped.getMessageJson()).containsExactly("{\"role\":\"user\",\"content\":\"hi\"}");
     }
 
     @Test
-    void taskDraftReadRejectsUnknownFieldAndAcceptsCurrentSchema() throws Exception {
+    void taskDraftReadIgnoresUnknownFieldAndAcceptsCurrentSchema() throws Exception {
         ObjectProvider<StringRedisTemplate> redisProvider = mock(ObjectProvider.class);
         when(redisProvider.getIfAvailable()).thenReturn(this.redis);
         ObjectProvider<RunStore> runStoreProvider = mock(ObjectProvider.class);
@@ -112,33 +112,40 @@ class AiPersistenceStrictJsonTest {
         when(this.hashOps.get(anyString(), any())).thenReturn(
                 "{\"defCodes\":[\"A\"],\"atMs\":1,\"conditions\":[]}");
 
-        assertThatThrownBy(() -> store.read(RUN_ID, TASK_ID))
-                .as("草案字段拼错（conditions）必须读取失败，不得静默忽略")
-                .isInstanceOf(IllegalStateException.class)
-                .hasCauseInstanceOf(UnrecognizedPropertyException.class);
+        CreateTaskDraftStore.Draft back = store.read(RUN_ID, TASK_ID);
+
+        assertThat(back).isNotNull();
+        assertThat(back.defCodes()).containsExactly("A");
+        assertThat(back.atMs()).isEqualTo(1L);
 
         CreateTaskDraftStore.Draft draft = new CreateTaskDraftStore.Draft(List.of("A", "B"), 9L);
         when(this.hashOps.get(anyString(), any())).thenReturn(this.mapper.writeValueAsString(draft));
 
-        CreateTaskDraftStore.Draft back = store.read(RUN_ID, TASK_ID);
+        CreateTaskDraftStore.Draft roundTripped = store.read(RUN_ID, TASK_ID);
 
-        assertThat(back).isEqualTo(draft);
+        assertThat(roundTripped).isEqualTo(draft);
     }
 
     @Test
-    void toolEnvelopeFromJsonRejectsUnknownFieldAndAcceptsCurrentSchema() throws Exception {
-        assertThatThrownBy(() -> ToolResultEnvelope.fromJson(
+    void toolEnvelopeFromJsonIgnoresUnknownFieldAndAcceptsCurrentSchema() throws Exception {
+        ToolResultEnvelope back = ToolResultEnvelope.fromJson(
                 "{\"ok\":true,\"outcome\":\"ok\",\"retryable\":false,\"message\":\"m\","
-                        + "\"truncated\":false,\"originalChars\":0,\"returnedChars\":0,\"outcom\":\"ok\"}"))
-                .as("信封字段拼错（outcom）必须解析失败，不得静默忽略")
-                .isInstanceOf(CodedIllegalArgumentException.class)
-                .hasCauseInstanceOf(UnrecognizedPropertyException.class);
+                        + "\"truncated\":false,\"originalChars\":0,\"returnedChars\":0,\"outcom\":\"ok\"}");
+
+        assertThat(back).isNotNull();
+        assertThat(back.ok()).isTrue();
+        assertThat(back.outcome()).isEqualTo("ok");
+        assertThat(back.retryable()).isFalse();
+        assertThat(back.message()).isEqualTo("m");
+        assertThat(back.truncated()).isFalse();
+        assertThat(back.originalChars()).isZero();
+        assertThat(back.returnedChars()).isZero();
 
         ToolResultEnvelope envelope = ToolResultEnvelope.failed("SOME_CODE", "boom", null);
-        ToolResultEnvelope back = ToolResultEnvelope.fromJson(
+        ToolResultEnvelope roundTripped = ToolResultEnvelope.fromJson(
                 this.mapper.writeValueAsString(envelope));
 
-        assertThat(back).isEqualTo(envelope);
-        assertThat(back.code()).isEqualTo("SOME_CODE");
+        assertThat(roundTripped).isEqualTo(envelope);
+        assertThat(roundTripped.code()).isEqualTo("SOME_CODE");
     }
 }

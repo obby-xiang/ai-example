@@ -21,10 +21,9 @@ import java.util.Map;
  * </ul>
  *
  * <p>
- * <b>兼容方向是单向的</b>：后端使用 {@code AiJsonUtils.OBJECT_MAPPER}（保留 Jackson 默认的
- * {@code FAIL_ON_UNKNOWN_PROPERTIES=true}），<b>新前端 + 旧后端 = 400</b>，所以两个字段必须
- * 可选且部署顺序是"后端先上"。旧前端（不带这两个键）在新后端上照旧工作：两个字段为 null，
- * 解析口径退化成批③ 之前的同一条链（行为等价由 {@code AiChatTargetResolutionTest} 锁）。
+ * <b>未知字段忽略，已知字段按现有规则读取</b>：后端使用 {@code AiJsonUtils.OBJECT_MAPPER}，
+ * 未知顶层键被忽略而非拒绝。两个字段保持可选：旧前端（不带这两个键）在新后端上照旧工作：
+ * 两个字段为 null，解析口径退化成批③ 之前的同一条链（行为等价由 {@code AiChatTargetResolutionTest} 锁）。
  *
  * @param sessionId             页签会话 id（记忆窗口的 CONVERSATION_ID）：必须是正十进制 {@code long}
  *                              字符串，由 {@code AiSessionService#requireValidSessionId} 在入口校验；
@@ -57,10 +56,9 @@ public record AiChatRequest(@JsonProperty("sessionId") String sessionId,
     }
 
     /**
-     * 工作区上下文。{@code ignoreUnknown} 是形状闸的前置条件：
-     * {@code ContextFieldGate} 的裁决是"未知字段一律降级（白名单化 + WARN），不拒绝请求"，
-     * 而默认的 Jackson 配置会在反序列化阶段就因未知键抛错（表现 = 500 INTERNAL_ERROR），
-     * 闸门根本轮不到执行。故这里显式放行未知键，由闸门负责丢弃与计数（X-06）。
+     * 工作区上下文。未知字段忽略，已知字段按现有规则读取；{@code ContextFieldGate} 的裁决是
+     * "未知字段一律降级（白名单化 + WARN），不拒绝请求"，这里保留显式放行未知键，
+     * 由闸门负责丢弃与计数（X-06）。
      */
     @com.fasterxml.jackson.annotation.JsonIgnoreProperties(ignoreUnknown = true)
     public record Context(@JsonProperty("page") String page, @JsonProperty("taskType") String taskType,
@@ -86,7 +84,7 @@ public record AiChatRequest(@JsonProperty("sessionId") String sessionId,
      * 参数覆盖（键名与设计稿 §3.6 / `openai` 协议逐字一致）。
      *
      * <p>
-     * <b>键名即契约</b>：后端 record 的组件名就是 Jackson 认的键，改名 = 旧请求体 400。
+     * <b>键名即契约</b>：后端 record 的组件名就是 Jackson 认的键。
      * {@code AiChatRequestCompatTest#paramsKeySetIsFrozen} 用反射钉死这三个键。
      *
      * <p>

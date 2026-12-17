@@ -18,7 +18,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * <ol>
  * <li>旧前端体（三个键）在<b>新后端</b>上照旧反序列化（新字段为 null，走默认解析链）；</li>
  * <li>新体两个可选块逐键落地；</li>
- * <li>{@code params} 的键集<b>恰为</b>三个（record 组件名即 wire 键，改名 = 旧请求 400）；</li>
+ * <li>{@code params} 的键集<b>恰为</b>三个（record 组件名即 wire 键，键名保持稳定）；</li>
  * <li>未知顶层键按当前 mapper 配置被忽略，不改变已识别字段的解析结果。</li>
  * </ol>
  *
@@ -61,7 +61,7 @@ class AiChatRequestCompatTest {
 			.map(component -> component.getName())
 			.toList();
 
-		assertThat(components).as("wire 键 = record 组件名；改名会让旧后端 400")
+		assertThat(components).as("wire 键 = record 组件名，键名保持稳定")
 			.containsExactly("temperature", "topP", "maxTokens");
 	}
 
