@@ -24,8 +24,7 @@ const METADATA_KEYS = new Set([
   'outcome',
   'code',
   'retryable',
-  'target',
-  'evidence'
+  'target'
 ])
 
 const OUTCOMES = new Set(['ok', 'failed', 'rejected', 'blocked', 'timeout', 'cancelled', 'unknown', 'skipped'])
@@ -38,7 +37,6 @@ const ENVELOPE_FIELDS = new Set([
   'outcome',
   'retryable',
   'target',
-  'evidence',
   'message',
   'truncated',
   'strategy',

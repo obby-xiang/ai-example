@@ -1421,6 +1421,56 @@
         "unicode-stream-parsing": { "status": "not-affected", "reason": "未修改 UTF-8 编解码、AI SSE 分帧/解析、字符串截断、代理对/字素簇或 JSON 转义逻辑；仅删除任务 SSE 发送路径、调整作业 REST 快照脚本与文档，application.yml 解析已通过 YAML_OK 验证。" },
         "verification-review": { "status": "checked", "reason": "逐 hunk 复核最终暂存 64 路径（25 covered + 39 测试/脚本按 v4 排除），git diff --cached 与 C1-DIFF.patch 经 cmp 字节一致、git diff --cached --check 通过；复用 C1 真实证据 C1-logs/backend-compile.log EXIT 0（374 生产源文件 BUILD SUCCESS）、backend-checkstyle.log EXIT 0（0 violations）、IDEA Reformat 13 文件返回 ok；目标测试 SseWriteBudgetTest 8/0/0、SseWriteResourceTest 4/0/0、SseChatEmitterWriteBudgetTest 10/0/0、JobTerminalWriterTest 7/0/0 等通过；BASE 394 tests/41F/23E（64 ID）对最终 361 tests/39F/23E（62 ID）仅少已删除两个 SSE 专属 ID、无新增失败，既有失败未写成 PASS；前端 3 个 Vitest 文件 21/23 通过、2 个 task-center-view 既有失败未写成 PASS，typecheck/build EXIT 0；node --check/PowerShell 解析/YAML 解析及 fix1 文档静态检查通过；真实服务启动/TC11 E2E/Redis 性能矩阵/完整套件/PMD/IDEA Inspect Code 为 NOT_RUN；独立 DeepSeek agent-1730 与 K3.1 Pro agent-1915 均批准。" }
       }
+    },
+    {
+      "fingerprint": "sha256:9d79c78f149997b39b7d7cf0ba5c612dd9605c94dd3e98838956f9c4c6ef0d8f",
+      "status": "reviewed",
+      "reason": "C4（删除 ToolResultEnvelope.evidence 字段并同步前后端契约）提交门禁：最终暂存恰为 C4-DIFF.patch 的 6 个路径（4 个修改测试路径按 v4 排除 + 2 个非测试路径进入 covered：ToolResultEnvelope.java、frontend/src/utils/display-text.ts），另加本 ledger；git diff HEAD 对 6 文件的输出与 C4-DIFF.patch 经 cmp 字节一致（6 files changed, +25/-26），git diff --cached --check 通过；框架 Tomcat/Reactor 配置施工改动（ConfigMgrApplication.java、application.yml、ConfigMgrApplicationThreadCapTest.java 删除、ProfileConfigContractTest.java、docs/delivery/thread-pool-capacity.md）、C1 已提交内容、12 个既有前端 dirty 测试与未跟踪文件均未暂存。逐 hunk 复核：ToolResultEnvelope record 删除 @JsonProperty('evidence') Object evidence 组件与 Javadoc，自定义构造器 12→11 参、of() 删除 null evidence 实参、toModelJsonWith 删除 neutralizeValue(this.evidence)、withTruncation 删除 this.evidence 透传，neutralizeValue 仅更新 Javadoc 并保留用于 target；其余 12 组件、NON_NULL、工厂、toJson/fromJson、ENVELOPE_READER 宽松读取、unwrapModelJson 与定界外壳未改；display-text.ts 仅从 METADATA_KEYS 与 ENVELOPE_FIELDS 各删除 'evidence'，其他白名单与识别逻辑未改；4 个测试路径同步 11 参构造器、增加负向 evidence 断言与旧 evidence/outcom 宽松忽略断言，AiControllerHistoryPayloadTest 仅机械删除 4 处 evidence null 实参且未改断言。复用 C4 真实证据（门禁未并发重跑 Maven）：C4-logs/02-test.log 编译 374 生产源文件与 881 测试源文件成功，03/06-compile.log BUILD SUCCESS，04/07-checkstyle.log 为 0 Checkstyle violations 且 BUILD SUCCESS，IDEA Reformat ToolResultEnvelope.java 返回 ok；05-test-after-reformat.log 为 93 tests/6 failures/0 errors（AiPersistenceJsonTest 3/0/0、ToolResultDualChannelContractTest 3/0/0、ToolResultShrinkTest 8/0/0、ResumeEnvelopeShapeTest 1/0/0 通过，6 个失败全部为 BASE 既有失败未写成 PASS）；前端 typecheck/build EXIT 0，frontend-vitest.log 15 个 spec 为 118 failed/232 passed(350)，仅还原 display-text.ts 两行白名单的 A/B 对照 frontend-vitest-baseline-display-text.log 同为 118 failed 且失败测试名称集合完全一致（其中 ai-panel-parts-render.spec.ts 95 项另有 BASE 95/95 对照，其余 23 项仅是同一工作区 A/B 对照、不扩大为完全干净 BASE 复现）；后端全量测试、完整前端 Vitest、E2E/真实服务/Redis/模型调用、IDEA Inspect Code 为 NOT_RUN；独立 DeepSeek 审查 agent-1730 SPEC_PASS/QUALITY_PASS，独立 K3.1 Pro 终审 agent-1916 APPROVED。",
+      "reviewedAt": "2026-12-17T19:46:02+08:00",
+      "reviewer": "agent-370 / DeepSeek/deepseek-flash（提交门禁执行者；独立 DeepSeek 审查 agent-1730 SPEC_PASS/QUALITY_PASS，独立 K3.1 Pro 终审 agent-1916 APPROVED）",
+      "specChanges": [
+        {
+          "change": "ToolResultEnvelope 删除 @JsonProperty('evidence') Object evidence record 组件、类 Javadoc 的 evidence 说明、自定义构造器 Object evidence 形参（12→11 参）、of() 中的 null evidence 实参、toModelJsonWith 中的 neutralizeValue(this.evidence) 以及 withTruncation 的 this.evidence 透传；neutralizeValue 保留并仅服务 target 递归中和。",
+          "reason": "按用户裁决删除未使用的 evidence 字段及其死传递/死中和；项目未上线，不保留兼容分支、迁移或双读；其余字段、NON_NULL、工厂、定界外壳与 target 中和路径保持。",
+          "impact": "信封 JSON schema 不再含 evidence 组件；ok/code/outcome/retryable/target/message/truncated/strategy/originalChars/returnedChars/notice/targetStatus、targetStatus 推导、toJson/fromJson、unwrapModelJson 与 target 递归中和保持不变；ToolResultEnvelopeTest/TranscriptEntriesTest/AiControllerHistoryPayloadTest 同步 11 参自定义构造器并保留原有断言口径。"
+        },
+        {
+          "change": "ENVELOPE_READER 保持 AiJsonUtils.OBJECT_MAPPER.readerFor(ToolResultEnvelope.class) 宽松读取；AiPersistenceJsonTest.toolEnvelopeFromJsonIgnoresUnknownFieldAndAcceptsCurrentSchema 同时输入旧 evidence 与未知 outcom，断言已知字段正确读取且 toJson() 不重新输出 evidence/outcom，保留 code=SOME_CODE 的 failed(...) roundtrip。",
+          "reason": "证据字段删除后旧输入按既有宽松 reader 作为未知键忽略，不恢复严格拒绝用例、不新增兼容分支或迁移；测试锁定旧键不回吐与已知字段保持。",
+          "impact": "反序列化旧输入不会失败或回吐已删字段，已知字段与 code roundtrip 语义不变；未改变 ENVELOPE_READER 配置、NON_NULL 序列化口径或任何宽松/严格 reader 边界。"
+        },
+        {
+          "change": "frontend/src/utils/display-text.ts 从 METADATA_KEYS 与 ENVELOPE_FIELDS 白名单各删除 'evidence' 一项，其余 OUTCOMES、ENVELOPE_REQUIRED_FIELDS、ENVELOPE_PREFIX_RE、READ_TOOL_RESULT_FIELDS 与识别投影逻辑未改。",
+          "reason": "前端信封/元数据识别白名单必须与删除后的后端 schema 一致，避免已删除 key 继续被识别为信封字段。",
+          "impact": "仅移除前端对 evidence 键的元数据/信封识别，其他字段识别、显示文本与投影行为不变；前端 typecheck/build EXIT 0，display-text 相关 15 个 spec 的 118 个失败与仅还原白名单的 A/B 基线失败 ID 集合完全一致、无新增失败。"
+        },
+        {
+          "change": "真实测试与证据边界：后端 C4-logs/05-test-after-reformat.log 为 93 tests/6 failures/0 errors，6 个失败 ID 均已在 BASE 对照中标记 SAME_NORMALIZED；前端 C4-logs/frontend-vitest.log 为 118 failed/232 passed(350)，仅还原 display-text.ts 的基线为 118 failed 且失败集合一致；未执行项如实记为 NOT_RUN。",
+          "reason": "按规范如实记录未全绿的测试命令、既有失败边界与未执行范围，不把既有失败或 A/B 对照写成全量 PASS 或干净 BASE 复现。",
+          "impact": "证据边界：ToolResultEnvelopeTest 12/2、ToolResultEnvelopeDelimiterInjectionTest 8/1、TranscriptEntriesTest 31/1、AiControllerHistoryPayloadTest 27/2 的 6 个失败为 BASE 既有；AiPersistenceJsonTest 3/0/0 等目标类通过；前端 95 项 ai-panel-parts-render 失败有既有 BASE 95/95 对照，其余 23 项为同工作区 A/B 对照；后端全量测试/完整前端 Vitest/E2E/真实服务/Redis/模型调用/IDEA Inspect Code 为 NOT_RUN。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolResultEnvelope.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核全部 6 个 hunk：删除类 Javadoc 的 evidence 一期恒为 null 行；record 组件删除 @JsonProperty('evidence') Object evidence；自定义构造器改为 11 参并移除 evidence 形参/实参；of() 构造规范实例删除 null evidence 实参；toModelJsonWith 删除 neutralizeValue(this.evidence) 参数并重排其余实参；withTruncation 删除 this.evidence 透传并将 message 前移；neutralizeValue Javadoc 改为仅描述目标里的容器值。其余 12 组件、NON_NULL、工厂、toJson/fromJson、ENVELOPE_READER、unwrapModelJson、定界外壳与 neutralize/neutralizeTarget/readTarget 逻辑均未改；IDEA Reformat 返回 ok，03/06-compile.log BUILD SUCCESS，04/07-checkstyle.log 0 violations。"
+        },
+        {
+          "path": "frontend/src/utils/display-text.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核 2 个 hunk：METADATA_KEYS 数组删除 'evidence' 并保留 'target'，ENVELOPE_FIELDS 数组删除 'evidence' 并保留 ok/code/outcome/retryable/target/message/truncated/strategy/originalChars/returnedChars/notice；文件其余常量与解析函数无 diff。前端 typecheck/build 日志退出码 0，C4-logs/frontend-vitest.log 与仅还原两行白名单的 baseline 日志失败测试名称集合完全一致。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": { "status": "not-affected", "reason": "逐 hunk 复核未新增或升级依赖；ToolResultEnvelope.java 仅删除 record 组件与构造器/透传参数，保留既有 MapUtils/StringUtils/Jackson 用法；display-text.ts 仅删除两个 Set 中的字符串字面量，不引入 lodash 或其他库调用。" },
+        "java-api-style": { "status": "checked", "reason": "逐 hunk 复核 ToolResultEnvelope.java 删除 evidence 组件与形参后保持 record/工厂/构造器风格、参数化与显式大括号，仅更新 neutralizeValue Javadoc；IDEA Reformat 返回 ok；Checkstyle 日志 C4-logs/07-checkstyle-after-reformat.log 为 0 Checkstyle violations、BUILD SUCCESS，编译日志 06-compile-after-reformat.log BUILD SUCCESS。" },
+        "logging-exception-safety": { "status": "not-affected", "reason": "逐 hunk 复核未修改任何日志、catch、异常抛出或吞异常逻辑；ToolResultEnvelope.java 的 fromJson/toJson/toModelJsonWith 异常语义未改，未新增或删除日志语句，测试新增断言不含日志或异常吞没。" },
+        "toc-interaction": { "status": "not-affected", "reason": "前端仅修改 display-text.ts 的 METADATA_KEYS 与 ENVELOPE_FIELDS 两个白名单集合，不涉及页面文案、卡片、滚动、确认或渲染交互；信封识别函数与展示逻辑未改。" },
+        "protocol-redis-concurrency": { "status": "not-affected", "reason": "逐 hunk 复核未涉及 Redis 键/TTL/发布订阅、并发锁、线程池、超时重试或 SSE 写预算；仅删除 JSON 信封 evidence 字段并提供宽松 reader 忽略旧键，协议并发路径未变。" },
+        "unicode-stream-parsing": { "status": "not-affected", "reason": "逐 hunk 复核未修改 UTF-8 编解码、流分帧、字符串截断、代理对/字素簇或 JSON 转义；ToolResultEnvelope 定界外壳与 unwrapModelJson 的 JSON 解析保持不变，测试字符串均为常量断言。" },
+        "verification-review": { "status": "checked", "reason": "逐 hunk 复核最终暂存 6 路径（2 covered：ToolResultEnvelope.java、display-text.ts；4 测试路径按 v4 排除），git diff HEAD 与 C4-DIFF.patch 经 cmp 字节一致、git diff --cached --check 通过，C4-logs/05-test-after-reformat.log 为 93 tests/6 failures/0 errors 且 6 个失败 ID 在 logs/fix3/base-current-fail-comparison.tsv 均为 SAME_NORMALIZED，前端 118 failed 与 baseline A/B 失败集合一致（95 项另有 BASE 95/95 对照），typecheck/build EXIT 0；未执行项记为 NOT_RUN，独立 DeepSeek agent-1730 与 K3.1 Pro agent-1916 均批准。" }
+      }
     }
     ]
 }

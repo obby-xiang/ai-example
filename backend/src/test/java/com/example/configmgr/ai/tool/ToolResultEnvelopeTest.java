@@ -26,14 +26,13 @@ class ToolResultEnvelopeTest {
 		assertThat(envelope.outcome()).isEqualTo(ToolOutcome.OK.wire());
 		assertThat(envelope.code()).isNull();
 		assertThat(envelope.retryable()).isFalse();
-		assertThat(envelope.evidence()).isNull();
 		assertThat(envelope.target()).containsExactly(Map.entry("taskId", 7),
 				Map.entry("defCode", "CURRENCY"), Map.entry("step", "EXPORT"), Map.entry("page", "export"));
 
 		String json = envelope.toJson();
-		// 模型侧固定键面（null 也要在，不能让模型误读成"字段不存在"）
+		// 信封固定键面：ok/code/outcome/retryable 保留；当前 schema 不再输出 evidence 字段
 		assertThat(json).contains("\"ok\":true").contains("\"code\":null").contains("\"outcome\":\"ok\"")
-				.contains("\"retryable\":false").contains("\"evidence\":null");
+				.contains("\"retryable\":false").doesNotContain("\"evidence\"");
 
 		ToolResultEnvelope parsed = ToolResultEnvelope.fromJson(json);
 		assertThat(parsed).isEqualTo(envelope);
@@ -52,9 +51,9 @@ class ToolResultEnvelopeTest {
 	@Test
 	void constructorNormalizesNullAndEmptyTarget() {
 		ToolResultEnvelope nullTarget = new ToolResultEnvelope(true, null, ToolOutcome.OK.wire(), false,
-				null, null, "msg", false, null, 0, 0, null);
+				null, "msg", false, null, 0, 0, null);
 		ToolResultEnvelope emptyTarget = new ToolResultEnvelope(true, null, ToolOutcome.OK.wire(), false,
-				Map.of(), null, "msg", false, null, 0, 0, null);
+				Map.of(), "msg", false, null, 0, 0, null);
 
 		assertThat(nullTarget.target()).isEqualTo(Map.of());
 		assertThat(nullTarget.targetStatus()).isEqualTo(ToolResultEnvelope.TargetStatus.MISSING);
@@ -64,7 +63,7 @@ class ToolResultEnvelopeTest {
 		ordered.put("b", 2);
 		ordered.put("a", 1);
 		ToolResultEnvelope nonEmpty = new ToolResultEnvelope(true, null, ToolOutcome.OK.wire(), false,
-				ordered, null, "msg", false, null, 0, 0, null);
+				ordered, "msg", false, null, 0, 0, null);
 		assertThat(nonEmpty.target()).containsExactly(Map.entry("b", 2), Map.entry("a", 1));
 		assertThatThrownBy(() -> nonEmpty.target().put("c", 3))
 				.isInstanceOf(UnsupportedOperationException.class);
@@ -140,7 +139,7 @@ class ToolResultEnvelopeTest {
 		String modelJson = envelope.toModelJson(null);
 		assertThat(modelJson).startsWith(ToolResultEnvelope.TOOL_RESULT_NOTICE)
 			.contains(ToolResultEnvelope.TOOL_RESULT_OPEN).contains(ToolResultEnvelope.TOOL_RESULT_CLOSE)
-			.endsWith(ToolResultEnvelope.TOOL_RESULT_CLOSE);
+			.endsWith(ToolResultEnvelope.TOOL_RESULT_CLOSE).doesNotContain("\"evidence\"");
 		// 外壳内的 JSON 与 toJson() 逐字一致（message 仍是原文 —— 前端/台账口径零变化）
 		assertThat(ToolResultEnvelope.unwrapModelJson(modelJson)).isEqualTo(envelope.toJson());
 

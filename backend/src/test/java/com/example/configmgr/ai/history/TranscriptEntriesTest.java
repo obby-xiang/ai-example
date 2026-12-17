@@ -197,7 +197,7 @@ class TranscriptEntriesTest {
 		pending.setCode(ErrorCodes.TOOL_STEP_LIMIT);
 		pending.setResultText("未执行：本轮工具调用步数已达上限");
 		ToolResultEnvelope envelope = new ToolResultEnvelope(false, ErrorCodes.TOOL_STEP_LIMIT, "skipped", false, null,
-				null, "model text", true, TruncationContract.STRATEGY_HEAD, 900, 100, "notice");
+				"model text", true, TruncationContract.STRATEGY_HEAD, 900, 100, "notice");
 		List<Message> history = List.of(ToolResponseMessage.builder()
 			.responses(List.of(new ToolResponseMessage.ToolResponse("c-1", "list_tasks",
 					com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER.writeValueAsString(envelope))))

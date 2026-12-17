@@ -322,7 +322,7 @@ class AiControllerHistoryPayloadTest {
 
 		String modelText = "Task #996 was created without opening the wizard";
 		com.example.configmgr.ai.tool.ToolResultEnvelope envelope = new com.example.configmgr.ai.tool.ToolResultEnvelope(
-				true, null, "ok", false, Map.of("taskId", "43", "openWizard", false), null, modelText,
+				true, null, "ok", false, Map.of("taskId", "43", "openWizard", false), modelText,
 				false, null, modelText.length(), modelText.length(), null);
 		ToolResponseMessage toolResponse = ToolResponseMessage.builder()
 				.responses(List.of(new ToolResponseMessage.ToolResponse("tc-create-only", "create_task", envelope.toJson())))
@@ -340,7 +340,7 @@ class AiControllerHistoryPayloadTest {
 	void historyToolProjectionIsOutcomeAwareForSuccessAndUnknown() throws Exception {
 		com.example.configmgr.ai.tool.ToolResultEnvelope ok =
 				new com.example.configmgr.ai.tool.ToolResultEnvelope(true, "UI_ALREADY_ON_PAGE", "ok", false,
-						Map.of(), null, "已打开任务 #7", false, null, 0, 0, null);
+						Map.of(), "已打开任务 #7", false, null, 0, 0, null);
 		ToolResponseMessage okMessage = ToolResponseMessage.builder()
 				.responses(List.of(new ToolResponseMessage.ToolResponse("call-ok", "navigate_to", ok.toJson())))
 				.build();
@@ -353,7 +353,7 @@ class AiControllerHistoryPayloadTest {
 
 		com.example.configmgr.ai.tool.ToolResultEnvelope unknown =
 				new com.example.configmgr.ai.tool.ToolResultEnvelope(false, "UI_BUDGET_EXHAUSTED", "unknown", false,
-						Map.of(), null, "UI_BUDGET_EXHAUSTED：已滚动/高亮后预算耗尽，不要重复执行。", false, null, 0, 0, null);
+						Map.of(), "UI_BUDGET_EXHAUSTED：已滚动/高亮后预算耗尽，不要重复执行。", false, null, 0, 0, null);
 		ToolResponseMessage unknownMessage = ToolResponseMessage.builder()
 				.responses(List.of(new ToolResponseMessage.ToolResponse("call-unknown", "run_job", unknown.toJson())))
 				.build();
@@ -652,7 +652,7 @@ class AiControllerHistoryPayloadTest {
 	 */
 	@Test
 	void truncatedToolResponseExposesTruncationFieldsInHistory() throws Exception {
-		String truncated = new com.example.configmgr.ai.tool.ToolResultEnvelope(true, null, "ok", false, null, null,
+		String truncated = new com.example.configmgr.ai.tool.ToolResultEnvelope(true, null, "ok", false, null,
 				"前 64KB…", true, "head", 25_000, 19_000, "Result truncated for model view.")
 			.toJson();
 		ToolResponseMessage toolResponse = ToolResponseMessage.builder()

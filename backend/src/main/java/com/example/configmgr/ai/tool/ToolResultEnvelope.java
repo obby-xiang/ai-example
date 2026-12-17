@@ -36,7 +36,6 @@ import java.util.regex.Pattern;
  * <li>{@code outcome}：{@link ToolOutcome} 的线上字面量；</li>
  * <li>{@code retryable}：由 outcome + code 推导（见 {@link ToolOutcome#isRetryable(String)}）；</li>
  * <li>{@code target}：工具参数目标与真实执行产生的可选 {@code taskId}/{@code jobId}；不从 message 反解标识符；</li>
- * <li>{@code evidence}：一期恒为 null（证据面后续单独施工）；</li>
  * <li>{@code message}：原有的人读文本（越 scope/拒绝/超时文案一字不改）；</li>
  * <li>{@code truncated/strategy/originalChars/returnedChars/notice}：<b>统一截断字段契约</b>
  * （G5；定义见 {@link TruncationContract}）—— 与 SSE 帧侧同名字段同源，模型因此能看见
@@ -53,7 +52,7 @@ import java.util.regex.Pattern;
 public record ToolResultEnvelope(@JsonProperty("ok") boolean ok, @JsonProperty("code") String code,
                                  @JsonProperty("outcome") String outcome, @JsonProperty("retryable") boolean retryable,
                                  @JsonProperty("target") @JsonInclude(JsonInclude.Include.NON_EMPTY) Map<String, Object> target,
-                                 @JsonProperty("evidence") Object evidence, @JsonProperty("message") String message,
+                                 @JsonProperty("message") String message,
                                  @JsonProperty("truncated") boolean truncated,
                                  @JsonProperty("strategy") String strategy,
                                  @JsonProperty("originalChars") int originalChars,
@@ -68,9 +67,9 @@ public record ToolResultEnvelope(@JsonProperty("ok") boolean ok, @JsonProperty("
     }
 
     public ToolResultEnvelope(boolean ok, String code, String outcome, boolean retryable,
-                              Map<String, Object> target, Object evidence, String message, boolean truncated, String strategy,
+                              Map<String, Object> target, String message, boolean truncated, String strategy,
                               int originalChars, int returnedChars, String notice) {
-        this(ok, code, outcome, retryable, target, evidence, message, truncated, strategy, originalChars, returnedChars,
+        this(ok, code, outcome, retryable, target, message, truncated, strategy, originalChars, returnedChars,
                 notice, target == null ? TargetStatus.MISSING : TargetStatus.PRESENT);
     }
 
@@ -165,7 +164,7 @@ public record ToolResultEnvelope(@JsonProperty("ok") boolean ok, @JsonProperty("
         ToolResultEnvelope.TargetStatus effectiveStatus = MapUtils.isNotEmpty(effectiveTarget)
                 ? ToolResultEnvelope.TargetStatus.PRESENT : target.status();
         return new ToolResultEnvelope(effective.isOk(), code, effective.wire(), effective.isRetryable(code),
-                effectiveTarget, null, text, false, null, text.length(), text.length(), null, effectiveStatus);
+                effectiveTarget, text, false, null, text.length(), text.length(), null, effectiveStatus);
     }
 
     /**
@@ -341,9 +340,9 @@ public record ToolResultEnvelope(@JsonProperty("ok") boolean ok, @JsonProperty("
         String notice = truncation.notice() != null && truncation.text() != null
                 && truncation.text().contains(truncation.notice()) ? null : truncation.notice();
         ToolResultEnvelope modelSide = new ToolResultEnvelope(this.ok, neutralize(this.code), neutralize(this.outcome),
-                this.retryable, neutralizeTarget(this.target), neutralizeValue(this.evidence),
-                neutralize(truncation.text()), truncation.truncated(), neutralize(truncation.strategy()),
-                truncation.originalChars(), truncation.returnedChars(), neutralize(notice), this.targetStatus);
+                this.retryable, neutralizeTarget(this.target), neutralize(truncation.text()),
+                truncation.truncated(), neutralize(truncation.strategy()), truncation.originalChars(),
+                truncation.returnedChars(), neutralize(notice), this.targetStatus);
         String json = modelSide.toJson();
         return TOOL_RESULT_NOTICE + "\n" + TOOL_RESULT_OPEN + "\n" + json + "\n" + TOOL_RESULT_CLOSE;
     }
@@ -352,7 +351,7 @@ public record ToolResultEnvelope(@JsonProperty("ok") boolean ok, @JsonProperty("
      * 这份信封的 message 被再收缩后的形态（模型侧重建用；原文与字段口径不变）。
      */
     public ToolResultEnvelope withTruncation(ToolResultLimiter.Truncation truncation) {
-        return new ToolResultEnvelope(this.ok, this.code, this.outcome, this.retryable, this.target, this.evidence,
+        return new ToolResultEnvelope(this.ok, this.code, this.outcome, this.retryable, this.target,
                 truncation.text(), truncation.truncated(), truncation.strategy(), truncation.originalChars(),
                 truncation.returnedChars(), truncation.notice(), this.targetStatus);
     }
@@ -385,7 +384,7 @@ public record ToolResultEnvelope(@JsonProperty("ok") boolean ok, @JsonProperty("
     }
 
     /**
-     * 递归处理目标/证据里的容器值；非字符串原样返回（数字/布尔键面不变）。
+     * 递归处理目标里的容器值；非字符串原样返回（数字/布尔键面不变）。
      */
     private static Object neutralizeValue(Object value) {
         if (value instanceof String text) {

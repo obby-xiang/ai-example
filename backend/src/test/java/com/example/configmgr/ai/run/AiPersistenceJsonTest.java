@@ -130,7 +130,8 @@ class AiPersistenceJsonTest {
     void toolEnvelopeFromJsonIgnoresUnknownFieldAndAcceptsCurrentSchema() throws Exception {
         ToolResultEnvelope back = ToolResultEnvelope.fromJson(
                 "{\"ok\":true,\"outcome\":\"ok\",\"retryable\":false,\"message\":\"m\","
-                        + "\"truncated\":false,\"originalChars\":0,\"returnedChars\":0,\"outcom\":\"ok\"}");
+                        + "\"truncated\":false,\"originalChars\":0,\"returnedChars\":0,"
+                        + "\"outcom\":\"ok\",\"evidence\":\"legacy-evidence\"}");
 
         assertThat(back).isNotNull();
         assertThat(back.ok()).isTrue();
@@ -140,6 +141,8 @@ class AiPersistenceJsonTest {
         assertThat(back.truncated()).isFalse();
         assertThat(back.originalChars()).isZero();
         assertThat(back.returnedChars()).isZero();
+        assertThat(back.toJson()).as("旧 evidence 与未知 outcom 均按宽松读取忽略，不重新输出")
+                .doesNotContain("\"evidence\"").doesNotContain("\"outcom\"");
 
         ToolResultEnvelope envelope = ToolResultEnvelope.failed("SOME_CODE", "boom", null);
         ToolResultEnvelope roundTripped = ToolResultEnvelope.fromJson(
