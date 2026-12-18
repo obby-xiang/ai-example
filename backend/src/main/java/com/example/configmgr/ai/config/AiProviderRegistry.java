@@ -59,7 +59,7 @@ import java.util.function.Consumer;
  * {@link OpenAiChatProperties#getOptions()} 为基底，缺省再兜一次 true —— 上下文统计专项的
  * 计量源不能因为换 provider 而断供。
  *
- * <h2>I2：默认参数的多实例热生效（版本闸）</h2>
+ * <h2>默认参数的多实例热生效（版本闸）</h2>
  * 默认参数（temperature/topP/maxTokens）烙在缓存实例的 options 上；写路径的 {@code evictAll()}
  * 只清<b>写那个实例</b>。本类在 {@code current/tryCurrent/runtimeFor/forRequest/forFrozenRequest}
  * 入口比较 {@code configService.current().version()} 与 {@link #lastEvictedConfigVersion}：
@@ -68,7 +68,7 @@ import java.util.function.Consumer;
  * <b>下一轮/续跑</b>按新值重建。跨实例由同一个 DB 版本号 + 各实例的
  * {@code AiConfigService} 重载共同收敛，不新增轮询。
  *
- * <h2>I3：带 providerId 的精确解析</h2>
+ * <h2>带 providerId 的精确解析</h2>
  * {@link #target(Long, String)} 把"这一轮属于哪家 provider"作为硬约束（启用/key/模型 allowlist），
  * 失败即空：续跑不跨 provider、不换模型。无模型名的首轮走 {@link #target(String)} 的默认目标。
  */
@@ -107,7 +107,7 @@ public class AiProviderRegistry {
     private final Object buildLock = new Object();
 
     /**
-     * 上一次因<b>配置版本变化</b>而淘汰运行态的 {@code config.version}（I2 多实例热生效的版本闸）。
+     * 上一次因<b>配置版本变化</b>而淘汰运行态的 {@code config.version}（多实例热生效的版本闸）。
      *
      * <p>为什么需要它：默认参数（temperature/topP/maxTokens）烙在已缓存实例的
      * {@link ProviderRuntime#options()} 上；写路径的 {@code evictAll()} 只清<b>写那个实例</b>的缓存，
@@ -179,7 +179,7 @@ public class AiProviderRegistry {
                 api = newApi(resolved);
             }
             ProviderRuntime rebuilt = newRuntime(resolved, key, api);
-            // I2：构建期间配置又变了（另一个实例写了默认参数）⇒ 本次实例的 options 可能已过期：
+            // 构建期间配置又变了（另一个实例写了默认参数）⇒ 本次实例的 options 可能已过期：
             // 清缓存且**不插入**，本次请求继续用它（在飞不中断），下一次取用按新配置重建。
             long afterBuild = this.configService.current().version();
             if (afterBuild != lockedVersion) {
@@ -201,7 +201,7 @@ public class AiProviderRegistry {
     }
 
     /**
-     * I2 版本闸：配置版本变化 ⇒ 清空运行态缓存（下一次取用按新默认参数重建）。
+     * 版本闸：配置版本变化 ⇒ 清空运行态缓存（下一次取用按新默认参数重建）。
      *
      * <p>清理与构建插入都在 {@link #buildLock} 内（互斥），因此不会出现"刚清空、旧构建又插回去"。
      * 在飞请求持有自己的 {@link ProviderRuntime} 引用，清表不改变它 —— 正在流的一轮不被打断。
@@ -267,7 +267,7 @@ public class AiProviderRegistry {
     }
 
     /**
-     * <b>I3 精确绑定</b>：只按显式 {@code (providerId, modelId)} 解析；模型名为空时使用该 provider
+     * <b>精确绑定</b>：只按显式 {@code (providerId, modelId)} 解析；模型名为空时使用该 provider
      * 自己的默认模型，失败即空，不跨 provider、不换模型。
      *
      * <p>续跑（{@code ResumeService} 的身份校验与 {@code ResilientChatService#runtimeForSnapshot} 的
@@ -319,7 +319,7 @@ public class AiProviderRegistry {
     }
 
     /**
-     * <b>L-26</b>：按快照<b>冻结的生效参数</b>派生一次性运行态（同一 run 的续跑专用）。
+     * 按快照<b>冻结的生效参数</b>派生一次性运行态（同一 run 的续跑专用）。
      *
      * <h2>与 {@link #forRequest} 的唯一差别：null 的语义</h2>
      * {@code forRequest} 的覆盖是"缺省即继承当前全局默认"；续跑要的恰恰相反 ——
@@ -373,7 +373,7 @@ public class AiProviderRegistry {
     /**
      * 清空缓存（KEK/配置重启级变更、写路径提交后的"本实例立即生效"、运维/测试手动清理）。
      *
-     * <p><b>I2</b>：与构建插入同受 {@link #buildLock} 保护 —— 否则一次并发构建会在清空之后
+     * <p>与构建插入同受 {@link #buildLock} 保护 —— 否则一次并发构建会在清空之后
      * 把<b>旧 options</b> 的实例插回去。同时把版本闸对齐到当前配置版本：之后其他实例靠版本比较
      * 自行清理（本方法只负责本实例，跨实例由版本闸收敛）。
      *

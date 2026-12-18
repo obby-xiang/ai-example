@@ -83,7 +83,7 @@ public class AiConfigService {
     public static final String CODE_UNAVAILABLE = ErrorCodes.AI_UNAVAILABLE;
 
     /**
-     * 无 provider 时的 503 文案（R-12：指向设置页；码仍是 {@code AI_UNAVAILABLE}）。
+     * 无 provider 时的 503 文案（指向设置页；码仍是 {@code AI_UNAVAILABLE}）。
      */
     public static final String UNAVAILABLE_REASON =
             "AI 能力未启用：请在「设置 → AI」配置供应商与 API Key";
@@ -686,7 +686,7 @@ public class AiConfigService {
     }
 
     /**
-     * <b>I3 精确绑定</b>：{@code (providerId, modelId)} 必须是<b>同一家</b> provider 上的真实可用目标。
+     * <b>精确绑定</b>：{@code (providerId, modelId)} 必须是<b>同一家</b> provider 上的真实可用目标。
      *
      * <h2>为什么只按模型名解析不够</h2>
      * 只有 {@code modelId} 时，解析只能"按库序取第一家能给出该模型的 provider"。同名模型在 A/B

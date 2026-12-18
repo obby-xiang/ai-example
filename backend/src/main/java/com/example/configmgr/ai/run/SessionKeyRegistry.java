@@ -10,20 +10,22 @@ import java.util.List;
 import java.util.function.Function;
 
 /**
- * 会话级键族的<b>唯一登记表</b>。
+ * run 级续期键的<b>登记表</b>（部分会话级键由 {@code SessionActivityRenewal} 手动补充）。
  *
  * <h2>为什么要有这张表</h2>
  * "哪些 Redis 键活多久、由谁续期"涉及三处：{@link RunStore#renewSuspensionTtl}
  * （挂起数据自有 TTL 面，6 类）、{@link RunStore#isActiveRunTouched}（用户读/决策追加 6 类）、
  * {@link CancellationRegistry}（取消标志，TTL 自己算 `total-budget × 2`）。分散维护时，
  * 新增一个"与会话同寿"的键必然漏一处（取消标志就是漏掉的那一处：会话 24h、取消信号只有 10min）。
- * 本表把"键族 → 作用域 → 续期面 → 说明"一次登记，续期动作只从本表派生。
+ * 本表登记 run 级续期键的"键族 → 作用域 → 续期面 → 说明"；会话级键的续期动作另由
+ * {@code SessionActivityRenewal} 手动补充（contentKeys / addRunKeysFor / planStaging / planFormPage 等），
+ * 新增键不能只改本表。
  *
  * <h2>三档续期面（口径固定；改档 = 改语义，须同步用例）</h2>
  * <ul>
  * <li>{@link Renewal#HEARTBEAT}：挂起数据自有 TTL 面，仅供明确用户读侧的续期路径使用；
  * ConfirmGate 后台心跳不调用。<b>键数 = 6</b>（快照 / 轻量状态 / 待决 / seq / 事件 Stream / xtrim）；
- * {@code RunStoreSlidingTtlTest} 断言<b>每个应续的键都续到了</b>（L-139 后不再锁调用次数形态，
+ * {@code RunStoreSlidingTtlTest} 断言<b>每个应续的键都续到了</b>（不再锁调用次数形态，
  * 因为逐键 try 下"某键失败"不应改变其余键的续期）。</li>
  * <li>{@link Renewal#READ}：任何实例的读/决策（{@code touchActiveRun}）在心跳面<b>之上追加</b>的键
  * （与心跳面不重叠，避免同一键一拍发两次 EXPIRE）：契约位 {@code ai:req} / 决策 guard {@code ai:decided} /
@@ -79,7 +81,10 @@ import java.util.function.Function;
  *
  * <p>
  * 本表是<b>声明</b>，不是"续期执行器"：执行点仍在 {@link RunStore}（它持有 Redis 与 TTL 配置），
- * 但取键一律走 {@link #renewalKeys(Renewal)} —— 新增键只改这张表。
+ * 但 run 级键的取键由 {@link #renewalKeys(Renewal)} 派生；会话级键及本表未登记的键（如
+ * {@code ai:session:runs} / {@code ai:session:active} / {@code ai:tx:} / {@code chat:mem} /
+ * {@code ai:export:draft/confirmed} / {@code ai:creq:} 等）由对应续期路径显式维护，新增键需同步
+ * 核对本表与这些路径。
  */
 public final class SessionKeyRegistry {
 

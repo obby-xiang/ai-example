@@ -22,7 +22,7 @@ import org.apache.commons.lang3.StringUtils;
  * 自洽性检查（写进 NUMSPEC 依据列）：128K 下 {@code limit − reserve = 115K}，L3@95% 在
  * 13K 预留之外仍余 {@code 0.05 × 115K = 5.75K}；预留本身覆盖 {@code max-tokens 8192}。
  *
- * <p><b>预留按实际窗口收口（C13）</b>：上面的自洽性只在"预留远小于窗口"时成立。小窗口模型
+ * <p><b>预留按实际窗口收口</b>：上面的自洽性只在"预留远小于窗口"时成立。小窗口模型
  * （如 15000）上 13000 的绝对预留会把分母压成 2000 —— 任何请求都判成三倍越线，比例阈值失效。
  * 故分母一律用 {@link #effectiveReserve}：预留最多占窗口一半。</p>
  *
@@ -128,7 +128,7 @@ public final class ContextTrigger {
     }
 
     /**
-     * 预留额度按<b>实际模型窗口</b>收口（C13）。
+     * 预留额度按<b>实际模型窗口</b>收口。
      *
      * <p>「预留」的语义是"给输出与一轮工具回环留的绝对额度"（默认 13000，依据见
      * {@code AiProperties.Context#reserveTokens}）。但绝对额度在<b>小窗口模型</b>上会把分母压成
@@ -204,7 +204,7 @@ public final class ContextTrigger {
     }
 
     /**
-     * 触发判定（带<b>整包估算</b>；C13）。
+     * 触发判定（带<b>整包估算</b>）。
      *
      * <h2>为什么需要整包估算</h2>
      * 真值口径 {@code used + completion + input + toolResults} 只在"有过一次成功的上游请求"时成立 ——
@@ -273,9 +273,9 @@ public final class ContextTrigger {
      * 判据用<b>真值</b>（不是 nextEst）：估算抖动不该产生"压一次不够、立刻再压"的抖动链。
      * 从未压缩过 ⇒ 直接解锁。上限未知 ⇒ 解锁（降级态由 L1/L3 的绝对阈值兜底）。
      *
-     * <p><b>C13 两处口径修正</b>（否则大固定前缀会把 L2/L3 永久锁死）：
+     * <p><b>两处口径</b>（否则大固定前缀会把 L2/L3 永久锁死）：
      * <ol>
-     * <li><b>扣掉不可压缩的前缀</b>：{@code usedNow} 自 C13 起含 system + tools（与上游
+     * <li><b>扣掉不可压缩的前缀</b>：{@code usedNow} 含 system + tools（与上游
      * {@code promptTokens} 同口径）；滞回要问的是"<b>历史</b>还大不大"。一份 8000 token 的人设+
      * 工具集在 15000 窗口上恒 ≥ 60%，若不扣，L2/L3（只有轮首能做）永远不触发，会话只能靠轮内
      * L1/收窄苦撑；</li>

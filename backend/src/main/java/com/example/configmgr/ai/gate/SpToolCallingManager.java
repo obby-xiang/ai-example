@@ -254,7 +254,7 @@ public class SpToolCallingManager implements ToolCallingManager {
      * {@code app.ai.suspend.pool-size} 派生（缺省 {@value #TOOL_TIMEOUT_THREADS_DEFAULT}），
      * 饱和时<b>不执行、也不降级成无超时同步执行</b> —— 明确结算成"本次未执行"
      * （{@code TOOL_TIMEOUT} 口径，见 {@link #executeWithTimeout}）。宁可让模型知道这一拍没跑，
-     * 也不能让一次调用脱离超时笼（N3）。
+     * 也不能让一次调用脱离超时笼。
      */
     private static final int TOOL_TIMEOUT_THREADS_DEFAULT = 20;
 
@@ -383,7 +383,7 @@ public class SpToolCallingManager implements ToolCallingManager {
      * 轮内上下文预算的分母取数点（工具轮内上下文预算批）。null = 不判轮内预算（轻装配面 / 单测）。
      *
      * <p>与轮首压缩<b>同一个</b> {@link ContextLimitResolver}（唯一取数点），因此"显示的上限"
-     * 与"轮内判定的上限"不会各用一套分母（L-89 的教训）。生产由容器注入唯一实例。
+     * 与"轮内判定的上限"不会各用一套分母。生产由容器注入唯一实例。
      */
     private ContextLimitResolver contextLimitResolver;
 
@@ -1568,7 +1568,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         return ids;
     }
 
-    // ── 批策略（P1-10） ─────────────────────────────────────────────────────
+    // ── 批策略 ─────────────────────────────────────────────────────
 
     /**
      * 批次首错即停的判据：类别 W/J/P，且结算后的结局是<b>人工拒绝或确定性失败</b>
@@ -2134,7 +2134,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             payload.put("turns", turns);
             payload.put("lostTokens", lostTokens);
             payload.put("reason", reason);
-            // P3-1：与写回状态同源（轮内 L1/L3 的基线是估算，不能声明 est=false）。
+            // 与写回状态同源（轮内 L1/L3 的基线是估算，不能声明 est=false）。
             payload.put("est", state != null && state.est());
             // B5：savedTokens/clearedPairs 无前端消费者，与 ContextCompactor#framePayload 同口径不写帧。
             payload.put("eventId", eventId);
@@ -2232,7 +2232,7 @@ public class SpToolCallingManager implements ToolCallingManager {
                 // 与轮首 ContextCompactor 的成功路径同一口径：level + "清除后规模估算"基线一起写。
                 // est=true 明确这是估算；轮末 recordTurn 会用真值覆盖。缺了这一步，下一次轮首压缩会因为
                 // 沿用的旧 used 撞上滞回线（hysteresis_locked）而整轮不做（含 L2/L3）。
-                // C13 / I3：与轮首压缩的新基线同口径 —— 含 system + tools（上游真值本就含这两项）。
+                // 与轮首压缩的新基线同口径 —— 含 system + tools（上游真值本就含这两项）。
                 // 相加的必须是<b>本轮请求</b>的 prefix（附录入参），不是 state 里上一轮的锚点：
                 // 工具集/工作区快照变了之后，旧锚点会让基线算错，而锚点自己也一直不刷新。
                 int baseline = after + Math.max(0, systemTokens) + Math.max(0, toolsTokens);
@@ -2260,7 +2260,7 @@ public class SpToolCallingManager implements ToolCallingManager {
     }
 
     /**
-     * 轮内<b>硬截断</b>的记账（C13 / I5；与轮首 {@code ContextCompactor} 的 L3 同账）。
+     * 轮内<b>硬截断</b>的记账（与轮首 {@code ContextCompactor} 的 L3 同账）。
      *
      * <h2>为什么必须记</h2>
      * 越窗恢复会真的丢最旧几轮（模型看到的上下文变了）。只发一条 trace 的结果是：{@code ?ledger=1}
@@ -2294,7 +2294,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         }
         String sessionId = snapshot.getSessionId();
         long now = System.currentTimeMillis();
-        // 原状态留一份引用：失败时 best-effort 回写（N1：失败不得留档位）
+        // 原状态留一份引用：失败时 best-effort 回写（失败不得留档位）
         ContextState previous = null;
         try {
             ContextState state = store.read(sessionId);
@@ -2307,7 +2307,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             int turnNo = state.turnNo() + 1;
             // B5：不再写 ai:ctx:archive（只写不读、turnNo 会复用）；原文在台账/transcript。
             // ① 真值/档位：基线同轮首（含本轮 system + tools）。
-            // N1：<b>至多升一级</b> —— 当前 NONE/L1 ⇒ 最多写 L2，已到 L2/L3 保持原级。
+            // <b>至多升一级</b> —— 当前 NONE/L1 ⇒ 最多写 L2，已到 L2/L3 保持原级。
             // 为什么不是无条件 L3：`level` 同时是谱系当前位置（advanceTo 从这里往上推一格、只升不降），
             // 写死 L3 之后每轮目标都被钳在 L3（L2 摘要再也不会被选中，摘要能力等于永久关掉）；
             // ② 一次"临时救场"的轮内截断被永久记成"这个会话已经硬截断过"。台账仍如实记本次 L3。
@@ -2330,7 +2330,7 @@ public class SpToolCallingManager implements ToolCallingManager {
                     plan.lostTokens(), TurnBudgetPlan.REASON_TRIM, beforeTrim, trimmed);
             return true;
         } catch (RuntimeException ex) {
-            // N1：失败不得把"压过"留在状态里 —— 否则这个会话被永久记成"已截断/已到 L2-L3"（且基线被改小），
+            // 失败不得把"压过"留在状态里 —— 否则这个会话被永久记成"已截断/已到 L2-L3"（且基线被改小），
             // 而历史其实没动。这里 best-effort 把状态写回原值；写回也失败才退化成已知的部分失败窗口。
             try {
                 if (previous != null) {
@@ -3809,7 +3809,7 @@ public class SpToolCallingManager implements ToolCallingManager {
      * 不可中断的 IO）会继续在池线程上跑完，只是结果被丢弃；这正是"到点必须收口"的代价，
      * 也是把超时做成 opt-out（长任务免超时）之前必须先登记的理由。
      *
-     * <p>线程池饱和（{@code AbortPolicy}）时<b>禁止退化成无超时同步执行</b>（N3）：那会让"到点收口"
+     * <p>线程池饱和（{@code AbortPolicy}）时<b>禁止退化成无超时同步执行</b>：那会让"到点收口"
      * 恰好在最忙的时候失效，且工具会脱离超时笼在调用线程上跑完。饱和直接抛
      * {@link ToolExecutorSaturatedException}，由调用方按 {@code TOOL_TIMEOUT} 口径结算成
      * <b>未执行</b>（{@code executed=false}、不写台账、轮继续）。
@@ -4002,7 +4002,7 @@ public class SpToolCallingManager implements ToolCallingManager {
     }
 
     /**
-     * 工具超时执行器饱和的内部信号（N3）：<b>本次调用没有开始执行</b>。
+     * 工具超时执行器饱和的内部信号：<b>本次调用没有开始执行</b>。
      *
      * <p>为什么单独一个类型而不是直接返回文本：饱和是"未执行"的确定性事实，必须走与超时同一套
      * 结算（{@code executed=false}、不写台账、轮继续），文案里保留 {@code EXECUTOR_SATURATED}
@@ -4174,7 +4174,7 @@ public class SpToolCallingManager implements ToolCallingManager {
     }
 
     /**
-     * 模型侧的统一信封 JSON（C13 窗口版）：在配置档之外再按<b>剩余窗口</b>收缩。
+     * 模型侧的统一信封 JSON（窗口版）：在配置档之外再按<b>剩余窗口</b>收缩。
      *
      * <p>截断判定仍是同一个 {@link ToolResultLimiter}（窗口额度作为第二个上限传入
      * {@link ToolResultLimiter#forModel(String, String, int)}）：于是 {@code truncated/strategy/
@@ -4193,7 +4193,7 @@ public class SpToolCallingManager implements ToolCallingManager {
     }
 
     /**
-     * 本批模型侧写入的剩余窗口（C13）。
+     * 本批模型侧写入的剩余窗口。
      *
      * <p>算式：{@code 实际窗口 − 有效预留 − system/tools − 已固定的历史 − 本批 assistant(tool_calls)}。
      * 上限未知（轻装配面/未注入 resolver）⇒ {@link ModelWriteBudget#unlimited()}（行为一字不变）。
@@ -4216,7 +4216,7 @@ public class SpToolCallingManager implements ToolCallingManager {
     }
 
     /**
-     * 一批工具结果写进模型侧时的剩余窗口（C13）。
+     * 一批工具结果写进模型侧时的剩余窗口。
      *
      * <p>每份结果按 {@code 剩余 / 本批剩余调用数} 均分：一份结果独占整窗就等于"下一跳必然越窗"，
      * 而 {@code keep-tool-pairs} 又让轮内 L1 清不掉最近的几对。写入后按实际写出的文本扣减，

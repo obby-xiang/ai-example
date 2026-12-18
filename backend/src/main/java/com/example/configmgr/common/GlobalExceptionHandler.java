@@ -118,7 +118,7 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * <b>L-96</b>：请求体读不出来（畸形 JSON / 类型不匹配 / 空体）⇒ <b>400</b>。
+     * 请求体读不出来（畸形 JSON / 类型不匹配 / 空体）⇒ <b>400</b>。
      *
      * <p>
      * 没有专门 handler 时，它会被 {@link #handleGeneral} 兜成 {@code 500 INTERNAL_ERROR} —— 客户端把
@@ -218,11 +218,11 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * <b>L-111</b>：Spring MVC 内建异常族按族收口（400 / 404 / 405 / 406 / 413 / 415）。
+     * Spring MVC 内建异常族按族收口（400 / 404 / 405 / 406 / 413 / 415）。
      *
      * <p>
      * 这些异常没有专门 handler 时会全部落 {@link #handleGeneral} 变成 {@code 500 INTERNAL_ERROR}
-     * —— 与 L-96 同族（"状态码被吃掉"）：客户端把"参数发错了 / 方法用错了"读成"服务端炸了"。
+     * —— 同一族（"状态码被吃掉"）：客户端把"参数发错了 / 方法用错了"读成"服务端炸了"。
      *
      * <p>
      * 修法：一条 handler + 一张映射表（见 {@link #WEB_FAMILIES}），按运行时类型向上找最近的族，
@@ -376,7 +376,7 @@ public class GlobalExceptionHandler {
                     request == null ? null : request.getRequestURI(), e);
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).build();
         }
-        // A10 R-13：用户 message 固定短句；异常原文只进日志。
+        // 用户 message 固定短句；异常原文只进日志。
         log.error("Unhandled exception", e);
         return respond(HttpStatus.INTERNAL_SERVER_ERROR, ErrorCodes.INTERNAL_ERROR,
                 "服务器内部错误，请稍后重试。", null, request);
@@ -391,7 +391,7 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * 同上，额外带上响应头（L-111：405 的 {@code Allow}、415 的 {@code Accept} 等协议头照搬）。
+     * 同上，额外带上响应头（405 的 {@code Allow}、415 的 {@code Accept} 等协议头照搬）。
      */
     private ResponseEntity<?> respond(HttpStatus status, String code, String message,
                                       Map<String, Object> args, HttpServletRequest request, HttpHeaders headers) {

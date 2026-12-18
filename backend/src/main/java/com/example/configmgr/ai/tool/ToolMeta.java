@@ -44,7 +44,7 @@ public class ToolMeta {
     }
 
     /**
-     * 执行类别（P1-10 批策略，见 {@link ToolCategory}）：R/H/U/F 失败后批次继续，
+     * 执行类别（批策略，见 {@link ToolCategory}）：R/H/U/F 失败后批次继续，
      * W/J/P 确定性失败（outcome=failed 且 retryable=false）后批次停下并为未执行项补 SKIPPED。
      */
     public enum Category {

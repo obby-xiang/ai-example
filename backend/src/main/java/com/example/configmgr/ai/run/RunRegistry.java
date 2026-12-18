@@ -36,7 +36,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * {@link RedisFrameStore}。
  *
  * <p>
- * T3-1：持有 AiProperties 的 Spring 装配路径会注入 Spring 管理的 {@link AiSseDeliveryResource}
+ * 持有 AiProperties 的 Spring 装配路径会注入 Spring 管理的 {@link AiSseDeliveryResource}
  * （{@code app.ai.sse.*} 配置的有界投递池）；不注入该资源的非 Spring/单测路径保持同步直执，
  * 帧序用例的确定性不受影响。
  */
@@ -269,7 +269,7 @@ public class RunRegistry {
     }
 
     /**
-     * <b>精确身份</b>的活订阅者判定（P2-11）：只查 {@code (tenantId, userId, runId)} 那一个条目，
+     * <b>精确身份</b>的活订阅者判定：只查 {@code (tenantId, userId, runId)} 那一个条目，
      * <b>不做</b>全表遍历，也不依赖调用线程的当前身份。
      *
      * <p>供启动/运行期扫描这类<b>没有请求身份</b>的线程使用：它已经知道候选 run 的记录身份

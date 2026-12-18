@@ -394,7 +394,7 @@ public class ExportJobRunner {
     }
 
     /**
-     * 写一条 ERROR 级 {@link ValidationIssue}（T3-3）。
+     * 写一条 ERROR 级 {@link ValidationIssue}。
      *
      * <p>模板与 {@link ImportJobRunner} 的项级 catch 同款：只落 {@code jobId/defCode/severity/message}，
      * {@code rowKey}/{@code fieldCode} 留空（导出失败不是"某行某字段"的问题）。

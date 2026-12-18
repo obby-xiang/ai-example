@@ -53,7 +53,7 @@ public class JobService {
             List.of(Job.JobStatus.PENDING, Job.JobStatus.RUNNING);
 
     /**
-     * 导入侧实际读取的文件类型（T3-4）：{@link ImportJobRunner} <b>只读 UPLOAD、无 EXPORT 回落</b>，
+     * 导入侧实际读取的文件类型：{@link ImportJobRunner} <b>只读 UPLOAD、无 EXPORT 回落</b>，
      * 故指纹比对一律对 UPLOAD 项取值（预检查侧可能记的是 EXPORT 回落项 —— 那属于"UPLOAD 指纹缺失"，
      * 按从严口径走 {@code PRECHECK_STALE}，绝不拿 EXPORT 指纹比 UPLOAD）。
      */
@@ -65,7 +65,7 @@ public class JobService {
     public static final String PRECHECK_STALE_CODE = ErrorCodes.PRECHECK_STALE;
 
     /**
-     * R-137（T1/T2）任务终态守卫：任务已"真正结束"时拒绝新建作业（409 {@code TASK_FINALIZED}）。
+     * 任务终态守卫：任务已"真正结束"时拒绝新建作业（409 {@code TASK_FINALIZED}）。
      *
      * <p><b>终态判据与真实作业一致</b>：CANCELLED 恒拒；其余任务状态仅作展示，
      * 最终作业按任务类型核对 —— IMPORT 须存在 PUBLISH 成功作业、EXPORT 须存在 EXPORT 成功作业。
@@ -170,7 +170,7 @@ public class JobService {
         taskService.lockForUpdate(taskId);
         assertTaskNotFinalized(taskId, jobType);
         assertNoJobInFlight(taskId, jobType);
-        // P1-3：同任务在途（非终态）作业的 runner 未退出时仍是写者；新建任何类型作业前都查共享 runner 存活。
+        // 同任务在途（非终态）作业的 runner 未退出时仍是写者；新建任何类型作业前都查共享 runner 存活。
         assertNoRunnerInFlight(taskId);
         assertPrecheckPassed(taskId, jobType);
 
@@ -187,7 +187,7 @@ public class JobService {
         }
         cancellationRegistry.register(job.getId());
 
-        // P1-2：runner 登记必须在创建事务内、commit 之前完成，task 行锁覆盖“提交→登记”全窗口。
+        // runner 登记必须在创建事务内、commit 之前完成，task 行锁覆盖“提交→登记”全窗口。
         // 回滚时由 afterCompletion 注销本地/Redis 登记，避免键泄漏。
         final Job savedJob = job;
         boolean synchronizationActive = TransactionSynchronizationManager.isSynchronizationActive();
@@ -404,7 +404,7 @@ public class JobService {
     }
 
     /**
-     * P1-3 / S1：同任务旧 runner 存活守卫（不区分作业类型或作业状态）。
+     * 同任务旧 runner 存活守卫（不区分作业类型或作业状态）。
      *
      * <p>看门狗或取消通路可能先把作业写成终态，而旧 runner 尚未退出；只要 runner 仍存活，
      * 就继续沿用 {@code JOB_ALREADY_RUNNING} 收尾冲突，禁止第二个写者。
@@ -506,7 +506,7 @@ public class JobService {
     }
 
     /**
-     * 导入件指纹比对（T3-4，仅 IMPORT）：最近一次<b>通过</b>的 PRECHECK 记下的
+     * 导入件指纹比对（仅 IMPORT）：最近一次<b>通过</b>的 PRECHECK 记下的
      * {@code {defCode: {fileType: {sha256, size}}}} 摘要里，逐配置项取 {@code UPLOAD} 指纹，
      * 与当前 UPLOAD 件现场流式重算的指纹比对。
      *

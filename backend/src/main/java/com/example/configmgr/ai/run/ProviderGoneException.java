@@ -1,7 +1,7 @@
 package com.example.configmgr.ai.run;
 
 /**
- * <b>续跑精确绑定失败</b>（快照的 provider/model 此刻不可用；人工等待 park 批的 I6）。
+ * <b>续跑精确绑定失败</b>（快照的 provider/model 此刻不可用）。
  *
  * <p>语义与 409 {@code PROVIDER_GONE} 同源：这一轮<b>不能</b>按原模型继续，也<b>不</b>跨 provider
  * 换模型。区别只在发现时机 —— 409 是续跑入口的预检（{@link ResumeService} 在重建前就能判定），

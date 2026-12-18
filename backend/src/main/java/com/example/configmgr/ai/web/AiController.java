@@ -297,7 +297,7 @@ public class AiController {
     private ConversationTranscriptStore transcript;
 
     /**
-     * L-78：历史面的**结果视图投影器**（与帧面同一批 Bean）。
+     * 历史面的**结果视图投影器**（与帧面同一批 Bean）。
      *
      * <p>`resultView` 分两种通道：实时帧仍由结构化数据源确定性构造；归档历史保留当时的结果原文，
      * 可解析时才重建视图，解析失败则保留原文，绝不改用当前数据库重算历史。这样不必往
@@ -2169,7 +2169,7 @@ public class AiController {
         return snapshot;
     }
 
-    // ── 启动自动续跑（N3/N8） ───────────────────────────────────────────────
+    // ── 启动自动续跑 ───────────────────────────────────────────────
 
     /**
      * 最近一次启动扫描的结果，<b>只含当前身份</b>的轮次（含跳过原因）；未开启开关时返回
@@ -2598,7 +2598,7 @@ public class AiController {
     /**
      * 400 {@code REASON_TOO_LONG}。稳定码 + 两枚数字，<b>不回显原因原文</b>。
      *
-     * <p>I-1：该码已登记进 {@link ErrorCodes}（A10 R-10），故与其他拒绝出口共用同一本地化机制。
+     * <p>该码已登记进 {@link ErrorCodes}，故与其他拒绝出口共用同一本地化机制。
      */
     private Map<String, Object> reasonTooLong(int length) {
         Map<String, Object> body = new LinkedHashMap<>();
@@ -2879,7 +2879,7 @@ public class AiController {
     }
 
     /**
-     * 历史通道的工具结果（P0-1 信封解包 + N9 用户面摘要）。
+     * 历史通道的工具结果（信封解包 + 用户面摘要）。
      *
      * <p>模型记忆里 {@code role:tool} 继续带信封 JSON（续跑与首轮同形），但 {@code /history}
      * 是<b>回显给人/前端</b>的通道 —— 前端按 {@code responseData} 渲染工具结果原文，
@@ -2904,7 +2904,7 @@ public class AiController {
             if (MapUtils.isNotEmpty(facts.target())) {
                 item.put("target", facts.target());
             }
-            // A10 R-15：模型侧视图截断是**持久事实**（信封五字段），历史通道必须原样透出，
+            // 模型侧视图截断是**持久事实**（信封五字段），历史通道必须原样透出，
             // 否则刷新后截断角标与 locale hover 消失（帧只活在实时流里）。
             Map<String, Object> truncation = historyTruncation(response.responseData());
             if (MapUtils.isNotEmpty(truncation)) {
@@ -2952,7 +2952,7 @@ public class AiController {
     }
 
     /**
-     * 历史通道的截断元数据（A10 R-15）：从持久化的工具结果信封里取回
+     * 历史通道的截断元数据：从持久化的工具结果信封里取回
      * {@code truncated/strategy/originalChars/returnedChars}，并映射成前端段字段
      * {@code noticeCode=model_view_truncated}。
      *
@@ -3001,7 +3001,7 @@ public class AiController {
     }
 
     /**
-     * L-78：历史面的结果视图（按工具名从注册表重新派生；未声明投影的工具不产该键）。
+     * 历史面的结果视图（按工具名从注册表重新派生；未声明投影的工具不产该键）。
      *
      * <p>三条口径与帧路径（`SpToolCallingManager#resultViewOf`）逐条对齐：
      * ① 只对**成功结局**出视图 —— 失败/取消的卡面不产视图（"视图是成功结果的投影"）；
@@ -3060,7 +3060,7 @@ public class AiController {
     }
 
     /**
-     * 历史工具结果的<b>用户面原文</b>（L-70 收口）：先剥模型侧定界外壳，再解信封取 {@code message}。
+     * 历史工具结果的<b>用户面原文</b>：先剥模型侧定界外壳，再解信封取 {@code message}。
      *
      * <p>生产记忆里的 {@code responseData} 是 {@code toModelJson} 的产物
      * （声明文本包裹的 tool_result 标签与结构化对象）。只做 {@link #unwrapEnvelope} 会因"整串不是以
@@ -3129,7 +3129,7 @@ public class AiController {
             return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
         }
         if (this.contextBreakdownService == null) {
-            // R-16：用户面文案不得出现 Java 类名（"ContextBreakdownService 缺失"这类内部实现细节
+            // 用户面文案不得出现 Java 类名（"ContextBreakdownService 缺失"这类内部实现细节
             // 只留在日志里）；message 与其它 503 同一本地化出口。
             log.warn("/context metering not wired sessionId={} reason=context_breakdown_service_missing", sessionId);
             return json(HttpStatus.SERVICE_UNAVAILABLE, errorBody(ErrorCodes.AI_CONTEXT_UNAVAILABLE,
@@ -3147,7 +3147,7 @@ public class AiController {
     }
 
     /**
-     * AI 可用性（N5）：前端据此决定 AI 面板启用/降级提示，无需先发一次对话才知道。
+     * AI 可用性：前端据此决定 AI 面板启用/降级提示，无需先发一次对话才知道。
      */
     @GetMapping("/health")
     public ResponseEntity<Map<String, Object>> health() {
@@ -3264,7 +3264,7 @@ public class AiController {
      * {@code /health} 均不可观测）：
      * <ul>
      * <li>{@code queueCapacity}：每订阅者<b>实时</b>投递队列容量（单一事实源 =
-     * {@code app.ai.sse.delivery-queue-capacity}；T3-5 定值 256，回放初始批豁免）；</li>
+     * {@code app.ai.sse.delivery-queue-capacity}；定值 256，回放初始批豁免）；</li>
      * <li>{@code heartbeatIntervalMs}：心跳间隔两值（挂起期 / 流式期），按各自唯一来源常量读出
      * ——{@code ConfirmGate#HEARTBEAT_SECONDS} = 2s、{@code ResilientChatService
      * #STREAMING_HEARTBEAT_MILLIS} = 5s（5s 为现值）。5s 这一档同时是
@@ -3307,7 +3307,7 @@ public class AiController {
      * R4：Redis 不可用的 503 体（带探活事实，便于前端与排障区分"没 key"与"没 Redis"）。
      *
      * <p>I-1：用户面的 {@code message} 走 {@code localize()}（{@code AI_REDIS_UNAVAILABLE} 已有 en 文案）；
-     * {@code redis} 子对象是**安全事实面**（available/probes/failures/时间锚点）。R-11 残留收口：
+     * {@code redis} 子对象是**安全事实面**（available/probes/failures/时间锚点）。
      * 这里<b>不再带</b> {@code lastError}；{@code /health} 的 {@code redis.lastError} 仅含稳定失败分类
      * （{@code PROBE_ERROR} / {@code PING_WITHOUT_PONG}），不含异常类名与地址；连接细节仅记录在服务端
      * Throwable 日志中。
@@ -3334,7 +3334,7 @@ public class AiController {
     }
 
     /**
-     * N8（2026-10-26 批次 6C）：未知/过期的确认条目。
+     * 未知/过期的确认条目。
      *
      * <p>{@code code} 与 {@code runId}/{@code toolCallId} 仍是结构字段（前端按 {@code code}
      * 把卡收敛成失效态，排障按 id 对账）；{@code message} 是用户可见文案，<b>不打印内部 ID</b>，

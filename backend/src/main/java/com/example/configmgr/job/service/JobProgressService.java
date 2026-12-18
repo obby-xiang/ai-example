@@ -167,7 +167,7 @@ public class JobProgressService {
                         jobId, jobStatus);
             }
         }
-        // R-152：返回「本次是否实际落写终态」，供 JobTerminalWriter 据此决定是否联动任务态——
+        // 返回「本次是否实际落写终态」，供 JobTerminalWriter 据此决定是否联动任务态——
         // 迟到终态写被守卫拦下时（作业已 CANCELLED/终态），返回 false，调用方不得再 applyJobOutcome
         return wroteTerminal;
     }

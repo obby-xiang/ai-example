@@ -106,7 +106,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * 对外返回值形态不变；</li>
  * <li>{@code ai:req:<runId>} HASH（field=toolCallId，value=置位时刻毫秒）—— <b>请求帧已发</b>位
  * （L0 的 {@code req}）：{@code HSETNX} 首写者胜，<b>不再回写条目本身</b>（回写会把并发落库的
- * 决策覆盖回 PENDING，见 M-2）；读侧 {@link #pending}/{@link #pendings} 读出后合并该位；</li>
+ * 决策覆盖回 PENDING）；读侧 {@link #pending}/{@link #pendings} 读出后合并该位；</li>
  * <li>{@code ai:decided:<runId>} HASH（field=toolCallId，value={@code <status>|<atMs>|<instanceId>}）——
  * <b>决策 guard / WAL</b>：新决策与完整 pending 由 {@code DECIDE_PENDING} 同槽原子写入；
  * 另一实例已落 guard、本实例条目仍为 PENDING 的半状态由同值条件修补收敛（WAL 补齐）；</li>
@@ -141,7 +141,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * <li>{@code ai:activity:<runId>} STRING —— <b>业务活动锚点</b>（R1-09）：最近一条非心跳业务帧的
  * {@code atMs}，出帧点刷新；与事件日志 Stream 尾部取 max 后作为
  * {@link #lastActivityAtMs(String)} 的返回值（僵尸判据的输入，心跳不参与）；</li>
- * <li>{@code ai:seq:<runId>} STRING —— <b>已发放的最大业务 seq</b>（T3-2）：每个业务帧发放
+ * <li>{@code ai:seq:<runId>} STRING —— <b>已发放的最大业务 seq</b>：每个业务帧发放
  * 序号时 {@code SET} 一次并随帧刷新 TTL=session-ttl（与归档同寿）。delta 帧跳过归档后
  * "归档末帧"不再是可靠的续号锚点，跨进程续号改由本键接管（候选 = max(归档末帧, ai:seq) + 1）。
  * <b>本键是取号口</b>（{@code INCR}，跨实例原子），不再是"发放后登记"；</li>
@@ -418,7 +418,7 @@ public class RunStore {
     /**
      * 会话 → <b>活跃</b>轮的有序索引（{@code ZSET}，score = 最近一次活跃写入的毫秒，成员 = runId）。
      *
-     * <p>为什么要它（N1）：终态后 {@link #clearSessionCurrent(String, String)} 要回指"同会话仍活跃的最新
+     * <p>为什么要它：终态后 {@link #clearSessionCurrent(String, String)} 要回指"同会话仍活跃的最新
      * 一轮"。没有本索引时只能有界 SSCAN {@code ai:session:runs:<sessionId>} 再逐个 {@link #get(String)}
      * 反序列化<b>整份快照</b> —— 每轮终态都要付 O(N) 次大 JSON 解析。本索引按更新时间倒序，正常情况下
      * 只需对队首做一次快照确认；索引成员是否真的仍活跃<b>仍以快照复读为准</b>（stale 成员摘掉后看下一名）。
@@ -436,12 +436,12 @@ public class RunStore {
     public static final String HEARTBEAT_TYPE = "heartbeat";
 
     /**
-     * delta 帧的类型名（T3-2：与心跳同待遇，跳过归档）。
+     * delta 帧的类型名（与心跳同待遇，跳过归档）。
      */
     public static final String DELTA_TYPE = "delta";
 
     /**
-     * 已发放最大业务序号的键前缀（T3-2 的续号锚点，TTL 与归档同寿）。
+     * 已发放最大业务序号的键前缀（续号锚点，TTL 与归档同寿）。
      */
     public static final String SEQ_PREFIX = "ai:seq:";
 
@@ -1031,7 +1031,7 @@ public class RunStore {
             """, Long.class);
 
     /**
-     * session→current 的<b>单键 compare-and-PEXPIRE</b>（MI2）：值仍匹配才续期，不匹配不动作。
+     * session→current 的<b>单键 compare-and-PEXPIRE</b>：值仍匹配才续期，不匹配不动作。
      *
      * <p>为什么必须是 Lua：确认门等待循环的续期是 {@code GET → 比较 → EXPIRE}，读到旧值之后
      * current 可能已被同会话的新轮接管 —— 无条件 {@code EXPIRE} 会把<b>新轮的</b> TTL 续掉
@@ -2370,7 +2370,7 @@ public class RunStore {
     /**
      * 记录"该 session 当前挂起可重建的轮"：{@code SET ai:session:current:<sessionId> <runId>}，
      * TTL 对齐会话内容 TTL（口子 + 2h，默认 26h）—— 挂起期由 {@code ConfirmGate} 心跳续期
-     * （与快照/归档同寿）。<b>P2-3</b>：不再用会话锁的 10m —— 进程崩溃后索引与挂起态同寿，
+     * （与快照/归档同寿）。不再用会话锁的 10m —— 进程崩溃后索引与挂起态同寿，
      * 重启后仍能定位到那一轮；自然过期（26h 无活动）后才由
      * {@code GET /api/ai/runs/current} 返回明确空态（三分支语义之一）。
      *
@@ -2405,7 +2405,7 @@ public class RunStore {
     }
 
     /**
-     * 记一次活跃（N1）：{@code ZADD ai:session:active:<sessionId> <nowMs> <runId>} + 续期。
+     * 记一次活跃：{@code ZADD ai:session:active:<sessionId> <nowMs> <runId>} + 续期。
      *
      * <p><b>单键 Lua 原子</b>（性能/可靠性专项）：{@code ZADD} 与 {@code PEXPIRE} 拆成两条命令时，
      * 进程死在两步之间会留下<b>无 TTL 的活跃索引</b>（永久候选 + 永不消失的键）。脚本只碰这一个
@@ -2842,7 +2842,7 @@ public class RunStore {
     /**
      * 续期：仅当值仍是自己这一轮的 runId 才续期（同会话锁 watchdog 语义）。
      *
-     * <p><b>MI2</b>：比较与 {@code PEXPIRE} 落在同一条单键 Lua（{@link #SESSION_CURRENT_CAS_PEXPIRE_SCRIPT}）
+     * <p>比较与 {@code PEXPIRE} 落在同一条单键 Lua（{@link #SESSION_CURRENT_CAS_PEXPIRE_SCRIPT}）
      * —— 先前的 {@code GET → 比较 → EXPIRE} 在两者之间被同会话新轮换掉 current 时，会把<b>新轮</b>的
      * TTL 续掉。前面的 {@code GET} 只作快路径（值明显不是自己就不必发脚本），正确性由脚本内的
      * 比较兜底；TTL 仍是 {@code app.ai.session-ttl}，异常降级口径不变（debug 后返回）。
@@ -2907,7 +2907,7 @@ public class RunStore {
     /**
      * 当前轮终态后回指同会话仍活跃的最新一轮；没有才删除，且只处理仍指向自己的索引。
      *
-     * <p><b>N1</b>：先查活跃有序索引（按最近一次活跃倒序），确认队首那一份快照仍活跃即可回指；
+     * <p>先查活跃有序索引（按最近一次活跃倒序），确认队首那一份快照仍活跃即可回指；
      * 索引不可用/为空（写失败 / 键被淘汰）才一次性回退有界 SSCAN + 逐个快照 口径，并把命中的
      * 活跃轮回填进索引。语义不变：仍是"同会话仍活跃的最新 run"
      * （{@code updatedAtMs} 最大；同毫秒平手时 SUSPENDED 优先）。
@@ -3008,7 +3008,7 @@ public class RunStore {
     }
 
     /**
-     * 在活跃索引的倒序候选里找"最新且仍活跃"的一轮（N1）。
+     * 在活跃索引的倒序候选里找"最新且仍活跃"的一轮。
      *
      * <p>按分数分组：同毫秒平手时 SUSPENDED 优先（比较器口径固定）；只有当前分组确实没有
      * 活跃轮时才看下一组 —— 快照反序列化只发生在真正被检查到的候选上。快照读失败向上抛，由
@@ -3098,7 +3098,7 @@ public class RunStore {
     /**
      * 读一轮快照（{@code ai:run:{<tenantId>:<userId>:run:<runId>}}）。
      *
-     * <h2>异常分类（P1-1）</h2>
+     * <h2>异常分类</h2>
      * <ul>
      * <li><b>Redis 调用失败</b>（断连/超时/命令被拒）⇒ {@link AiStateUnavailableException}
      * （{@code AI_REDIS_UNAVAILABLE} ⇒ 全局处理器回 <b>503</b>，客户端可重试）。这条 GET 曾写在
@@ -3694,7 +3694,7 @@ public class RunStore {
     }
 
     /**
-     * 抢本轮的续跑权租约（<b>三态</b>，I4）：无租约设施时也按 {@code UNAVAILABLE} 报；
+     * 抢本轮的续跑权租约（<b>三态</b>）：无租约设施时也按 {@code UNAVAILABLE} 报；
      * 调用方必须先区分显式无租约设施装配与已配置设施故障，后者失败关闭。
      */
     public LeaseService.AcquireResult acquireRunLease(String runId) {
@@ -3773,7 +3773,7 @@ public class RunStore {
      * 写过快照（fence=新 epoch），而本实例的续租还没到点（续租间隔内）时，本实例仍是
      * {@code HELD}：此时再落帧/写台账/取号，就是"旧驱动与新主人同时推进"。
      *
-     * <p>判据 = {@code fence <= 本进程 epoch}（与 {@code tryClaimExecution} 的 I5 复核同源）。
+     * <p>判据 = {@code fence <= 本进程 epoch}（与 {@code tryClaimExecution} 复核同源）。
      * {@code epoch == 0}（无租约设施 / 从没持租）保持 E3 的普通写语义，<b>不</b>读 fence。
      *
      * <p>fence 读不出来 ⇒ <b>不放行</b>（无法证明"我仍是主人"；与认领侧的 fail-closed 同口径）。
@@ -4387,7 +4387,7 @@ public class RunStore {
             return null;
         }
         applyRequestMarker(pending, requestMarker(runId, toolCallId));
-        // I2①：WAL 的读侧收敛（另一次往返）。单条读多一次 HGET 是刻意的 —— 这里回答的是
+        // WAL 的读侧收敛（另一次往返）。单条读多一次 HGET 是刻意的 —— 这里回答的是
         // "这张卡现在到底算不算已决"，判错的代价是"已决的卡又被当成待人工输入"。
         applyDecisionMarker(pending, decisionMarker(runId, toolCallId));
         return pending;
@@ -4504,12 +4504,12 @@ public class RunStore {
     }
 
     /**
-     * 把 guard 里的结论合到读出的条目上（I2①：WAL 的<b>读侧</b>收敛，只读不写）。
+     * 把 guard 里的结论合到读出的条目上（WAL 的<b>读侧</b>收敛，只读不写）。
      *
      * <p>与 {@link #applyRequestMarker} 同一手法（grant-only）：条目说 PENDING、guard 说已决 ⇒
      * 以 guard 为准 —— 这正是"决策已落、条目未跟"（上一写者死在两步之间）的收敛点。
      *
-     * <h2>为什么只合并"可重建"的三种结论（I1）</h2>
+     * <h2>为什么只合并"可重建"的三种结论</h2>
      * {@link PendingToolCall#REJECTED} / {@link PendingToolCall#FRONTEND_CANCELLED} / {@code CANCELLED}
      * 的语义是<b>纯终态</b>：结论本身就是全部信息，不需要载荷，读侧据 guard 就能完整重建。
      * {@link PendingToolCall#FRONTEND_RESULT} 不行 —— 它必须带 {@code resultText}（用户填的值），
@@ -4557,7 +4557,7 @@ public class RunStore {
     }
 
     /**
-     * 读侧可据 guard 完整重建的结论集合（I1；见 {@link #applyDecisionMarker}）。
+     * 读侧可据 guard 完整重建的结论集合（见 {@link #applyDecisionMarker}）。
      */
     public static boolean isDecisionStatusMergeable(String status) {
         return PendingToolCall.REJECTED.equals(status) || PendingToolCall.FRONTEND_CANCELLED.equals(status)
@@ -4618,11 +4618,11 @@ public class RunStore {
      * <h2>位搬到独立 HASH（{@code ai:req:<runId>}，HSETNX）</h2>
      * "读整条 JSON → 改 req → 整条写回"与并发落库的决策是<b>互相覆盖</b>关系：
      * 读时 {@code PENDING}、写前他方落了 {@code APPROVED}，回写的旧副本会把决策覆盖回
-     * {@code PENDING}（M-2：请求帧还在发、决策却丢了，条目重新变成"待人工输入"）。
+     * {@code PENDING}（请求帧还在发、决策却丢了，条目重新变成"待人工输入"）。
      * 拆成 HSETNX 之后：<b>首写者胜</b>（重复置位不改首次时刻），置位路径<b>不再触碰条目</b>
      * ⇒ 决策永不丢、取消不会被复活。
      *
-     * <p>写后重读一次再返回：调用方（{@code ConfirmGate#reserveRequestSlot} 的 M-1 复判）要据
+     * <p>写后重读一次再返回：调用方（{@code ConfirmGate#reserveRequestSlot} 复判）要据
      * 返回值的 {@code isResolved()} 判断"读与写之间是否已被决"，返回陈旧副本就复判不出来。
      *
      * <p><b>代价 = 3 次往返</b>（读条目 → {@code HSETNX} + {@code EXPIRE} → 读回），换的是"置位永不
@@ -4673,7 +4673,7 @@ public class RunStore {
      * 永远不会被第二个实例当作"未执行"再执行一次。
      *
      * <p>
-     * <b>N5</b>：时间戳分列 —— {@code claimedAtMs} = 认领时刻（执行<b>前</b>），
+     * 时间戳分列 —— {@code claimedAtMs} = 认领时刻（执行<b>前</b>），
      * {@code executedAtMs} = 执行完成时刻（由调用方在执行返回后写），两者不再互相覆写。
      *
      * <p>
@@ -5648,13 +5648,13 @@ public class RunStore {
         return !hasExecutionEvidence(runId, pending);
     }
 
-    // ── 已发放序号的外置（T3-2：ai:seq 键） ─────────────────────────────────
+    // ── 已发放序号的外置（ai:seq 键） ─────────────────────────────────
 
     /**
      * 已发放的最大业务 seq（{@code ai:seq:<runId>}；无键/坏值返回 0）。
      *
      * <p>
-     * 为什么是独立键：T3-2 起 delta 帧跳过归档，"归档末帧"可能<b>落后</b>于实际发放过的
+     * 为什么是独立键：delta 帧跳过归档，"归档末帧"可能<b>落后</b>于实际发放过的
      * 最大号（长流式轮次几乎必然如此）。跨进程续号的候选因此必须取
      * {@code max(归档末帧, ai:seq)}，本键就是后者的读取口。
      */
@@ -5732,10 +5732,10 @@ public class RunStore {
      * <p>
      * <b>原子单调</b>（I-3）：比较 + 写 + 续期收在一条单键 Lua（{@link #ACTIVITY_TOUCH_SCRIPT}）里，
      * 因此并发/乱序的 {@code atMs} 不会把锚点回拨，且流式热路径只要 1 次往返（不再 GET+SET 两次）。
-     * 坏锚点值按 0 处理并覆盖（M-4），不会让该轮的活动锚点失效到 TTL 到期。
+     * 坏锚点值按 0 处理并覆盖，不会让该轮的活动锚点失效到 TTL 到期。
      *
      * <p>
-     * 时钟域（M-2）：{@code atMs} 是出帧节点的墙钟，判死用本节点 {@code now}；部署需保证 NTP，
+     * 时钟域：{@code atMs} 是出帧节点的墙钟，判死用本节点 {@code now}；部署需保证 NTP，
      * 偏差应远小于 {@code app.ai.resume.zombie-margin}。写失败只记 debug —— 帧照常投递/落档，
      * 活动证据的兜底在事件日志。
      */
@@ -5830,7 +5830,7 @@ public class RunStore {
      * {@link SessionKeyRegistry#renewalKeys(SessionKeyRegistry.Renewal)}，本方法只负责发到期时间。
      *
      * <p>Redis {@code EXPIRE} 对不存在的键是无操作（不报错），故"该键还没写出"不构成错误。
-     * <b>L-139：逐键隔离</b> —— 一个键失败（Cluster 下 MOVED/TRYAGAIN、单节点故障）不得让排在
+     * <b>逐键隔离</b> —— 一个键失败（Cluster 下 MOVED/TRYAGAIN、单节点故障）不得让排在
      * 后面的键全部不续期；每次失败计入 {@link RedisDegradation#L139_RENEW_KEY}。
      *
      * <p><b>RTT 收口（Cluster 安全）</b>：同槽的键合成一条 {@link #RENEW_SAME_SLOT_SCRIPT}。
@@ -5934,7 +5934,7 @@ public class RunStore {
     /**
      * 同槽批量续期（一条脚本 = 一次往返）。
      *
-     * @return {@code true} = 脚本已执行（逐位结果已按 L-139 计数）；{@code false} = 脚本面不可用，
+     * @return {@code true} = 脚本已执行（逐位结果已计数）；{@code false} = 脚本面不可用，
      * 调用方退回逐键 {@code EXPIRE}（语义不变，只多 RTT）
      * @throws RuntimeException 连接类失败（调用方据此立即收手）；其它异常已折成"不可用"
      */
@@ -5970,7 +5970,7 @@ public class RunStore {
     }
 
     /**
-     * 连接收手后把剩余键计为"未尝试"（与 L-139 的逐键口径一致：不静默丢失）。
+     * 连接收手后把剩余键计为"未尝试"（与逐键口径一致：不静默丢失）。
      */
     private static void recordNotAttempted(int skipped) {
         for (int i = 0; i < skipped; i++) {
@@ -6035,7 +6035,7 @@ public class RunStore {
     /**
      * 读侧续期的省一次读重载（调用方刚从 Redis 读到快照）。
      *
-     * <p><b>I5：业务活动锚点只在 {@code SUSPENDED} 时刷新。</b>读侧 touch 证明"还有人管这一轮"
+     * <p><b>业务活动锚点只在 {@code SUSPENDED} 时刷新。</b>读侧 touch 证明"还有人管这一轮"
      * 只对<b>等人</b>成立（{@code /runs/current}、决策、重挂都是 park 期的正常动作）。
      * {@code RUNNING} 轮的活证只能是它自己的业务帧/心跳；让读侧也刷新锚点，等于把"卡死的 RUNNING 轮"
      * 越读越年轻 —— 僵尸判定（{@link com.example.configmgr.ai.config.AiProperties.Resume#getZombieAge()}）
@@ -6084,7 +6084,7 @@ public class RunStore {
         // 读侧 touch 也是"还有人管这一轮"的证据（人工等待 park 批）：会话门判死（RunLiveness）
         // 不得只看自写心跳/空 emitter；有人在读（/runs/current、决策、重挂）就刷新业务活动锚点。
         // 注意写的是 <b>ai:activity</b>（业务活动锚点）而不是 ai:beat —— 后者只证明进程活着；
-        // 而且只对 SUSPENDED 写（I5）：RUNNING 轮的活动证据只能来自它自己的业务帧/心跳。
+        // 而且只对 SUSPENDED 写：RUNNING 轮的活动证据只能来自它自己的业务帧/心跳。
         if (RunSnapshot.SUSPENDED.equals(snapshot.getStatus())) {
             touchBusinessActivity(runId, System.currentTimeMillis());
         }
@@ -6217,7 +6217,7 @@ public class RunStore {
      * 两者都没有（或帧没有 atMs）返回 0，调用方据此回落到快照的 {@code updatedAtMs}。
      *
      * <p>
-     * <b>时钟域（M-2）</b>：{@code atMs} 是出帧节点的墙钟，判死用的是本节点 {@code now}。
+     * <b>时钟域</b>：{@code atMs} 是出帧节点的墙钟，判死用的是本节点 {@code now}。
      * 跨节点负偏会让活轮提前"超龄"，因此多实例部署必须保证 NTP 同步，偏差应远小于
      * {@code app.ai.resume.zombie-margin}。
      */

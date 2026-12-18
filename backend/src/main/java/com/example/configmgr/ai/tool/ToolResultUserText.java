@@ -13,7 +13,7 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * 工具结果的两份人读文案（2026-10-26 批次 6C / N9；2026-12-06 任务 3 复核修订）。
+ * 工具结果的两份人读文案。
  *
  * <p><b>模型面</b>是 {@code ToolResponseMessage} 信封里的 {@code message}：保留可行动指令与排障码，
  * 模型据此收尾或改道。<b>用户面</b>是 {@code tool_result}/{@code frontend_tool_result} 帧的

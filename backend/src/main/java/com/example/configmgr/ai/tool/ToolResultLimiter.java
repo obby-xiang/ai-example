@@ -296,9 +296,9 @@ public class ToolResultLimiter {
             return new Truncation(true, TruncationContract.STRATEGY_HEAD, originalChars, marker.length(), notice,
                     marker);
         }
-        // I7：额度连"完整契约标记"都装不下 ⇒ 逐级退让，但<b>每一步仍是合法 JSON</b>
+        // 额度连"完整契约标记"都装不下 ⇒ 逐级退让，但<b>每一步仍是合法 JSON</b>
         // （绝不按字符切 JSON）。顺序：短说明 → 只留 truncated/originalChars → {"truncated":true} → {}。
-        // N2：这一档的说明<b>不写"返回 N 字符"</b>（jsonMarker 里的 returnedChars 才是唯一口径），
+        // 这一档的说明<b>不写"返回 N 字符"</b>（jsonMarker 里的 returnedChars 才是唯一口径），
         // 否则说明与 returnedChars 会互相矛盾（标记长度随说明长度变化，凑不出稳定值）。
         notice = lengthFreeNotice(originalChars);
         String compactMarker = TruncationContract.jsonMarker("", originalChars, notice);
@@ -318,7 +318,7 @@ public class ToolResultLimiter {
     }
 
     /**
-     * "只留标记"形态（N2）：说明里的返回量 = 标记自身长度，用<b>不动点</b>迭代到一致
+     * "只留标记"形态：说明里的返回量 = 标记自身长度，用<b>不动点</b>迭代到一致
      * （长度数字的位数会改变标记长度，所以一次算不准）。
      */
     private static String markerOnly(int originalChars) {
@@ -335,7 +335,7 @@ public class ToolResultLimiter {
     }
 
     /**
-     * 不带"返回 N 字符"的短说明（N2：结构化退让档用；避免与 returnedChars 打架）。
+     * 不带"返回 N 字符"的短说明（结构化退让档用；避免与 returnedChars 打架）。
      */
     private static String lengthFreeNotice(int originalChars) {
         return NOTICE_PREFIX + "原 " + originalChars + " 字符（完整结果见本轮工具调用记录；非 KB 结果可用 read_tool_result 按 toolCallId+offset 有界回读）";

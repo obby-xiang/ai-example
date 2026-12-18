@@ -741,7 +741,7 @@ public class RedisFrameStore implements FrameStore {
      * <h2>为什么必须是脚本而不是"INCR + 修复"两条命令（资源/帧序号修复批）</h2>
      * {@code ai:seq} 键可能因 26h 无写而过期、被 {@code deleteRun} 删掉，或 Redis 抖动期改走了
      * 进程内降级号 —— 三种情形都会让 {@code INCR} 从 1 重来，于是新帧与历史帧同号：
-     * {@code mergeBySeq} 同号合并丢一帧、前端 {@code lastSeq} 倒退（M-1）。
+     * {@code mergeBySeq} 同号合并丢一帧、前端 {@code lastSeq} 倒退。
      *
      * <p>
      * 旧修复是"读归档末号 → {@code SET ai:seq = anchor} → {@code INCR}"：读与写<b>不是原子的</b>，
@@ -1287,7 +1287,7 @@ public class RedisFrameStore implements FrameStore {
     }
 
     /**
-     * 回放元数据的廉价探测（I1）：末号（tail）+ 裁剪低水位，各一次命令，<b>不读正文帧</b>。
+     * 回放元数据的廉价探测：末号（tail）+ 裁剪低水位，各一次命令，<b>不读正文帧</b>。
      *
      * <p>分页回放按 {@code readRawFrom} 从游标向前 COUNT 读取，不再"先取最新窗口再裁剪"，
      * 因此截断判据只认<b>真实裁剪低水位</b>（{@code ai:xtrim}）：{@code afterSeq+1 < 低水位}

@@ -79,7 +79,7 @@ public class RedisFrameWakeBus implements FrameWakeBus {
     private volatile RedisMessageListenerContainer container;
 
     /**
-     * 唤醒派发的<b>有界</b>执行器（P2-06）。
+     * 唤醒派发的<b>有界</b>执行器。
      *
      * <p>为什么必须显式配置：Spring 缺省是 {@code SimpleAsyncTaskExecutor}（每条消息一个无界线程），
      * 一旦某个目标的 {@code onWake} 变慢（读归档 + 入队），线程数就随唤醒速率无界增长。这里改成
@@ -424,7 +424,7 @@ public class RedisFrameWakeBus implements FrameWakeBus {
         RedisMessageListenerContainer container = new RedisMessageListenerContainer();
         try {
             container.setConnectionFactory(factory);
-            // P2-06：唤醒派发显式有界（缺省 SimpleAsyncTaskExecutor 是无界线程）。
+            // 唤醒派发显式有界（缺省 SimpleAsyncTaskExecutor 是无界线程）。
             container.setTaskExecutor(this.dispatchExecutor);
             // T-07：订阅/退订单独一条有界时间线 —— 容器缺省会直接把 subscriptionExecutor 指向
             // taskExecutor（即上面的派发池），订阅失败恢复里的 Thread.sleep(5s) 会占住派发线程。
@@ -451,7 +451,7 @@ public class RedisFrameWakeBus implements FrameWakeBus {
     }
 
     /**
-     * <b>应用停机</b>：destroy 按需启动的订阅容器与两个有界执行器（派发 P2-06 / 订阅 T-07）。
+     * <b>应用停机</b>：destroy 按需启动的订阅容器与两个有界执行器（派发、订阅）。
      *
      * <p>C1：与 {@link #container()} 的创建路径<b>同一把锁</b>（{@code synchronized(this)}）并复查
      * {@code closed}，避免"stop 读到 null → 并发创建路径把容器建起来并 start"后容器无人 destroy。

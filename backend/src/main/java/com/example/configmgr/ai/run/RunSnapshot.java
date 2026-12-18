@@ -286,7 +286,7 @@ public class RunSnapshot {
     private boolean requestExtraBodyPresent;
 
     /**
-     * 冻结的生效参数（L-26）。三值可为 null —— 那是"当时该项没有值"，不是"没冻结"。
+     * 冻结的生效参数。三值可为 null —— 那是"当时该项没有值"，不是"没冻结"。
      */
     public record FrozenParams(@JsonProperty("temperature") Double temperature,
                                @JsonProperty("topP") Double topP, @JsonProperty("maxTokens") Integer maxTokens,

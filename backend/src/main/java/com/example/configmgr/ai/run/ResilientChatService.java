@@ -178,7 +178,7 @@ public class ResilientChatService {
     public static final String TRUNCATED_KEY = "truncated";
 
     /**
-     * 空回复的机器可读码（T3-7 / A12，口径变更）：<b>空文本（去空白后为空）的轮次终态转 FAILED</b>。
+     * 空回复的机器可读码（口径变更）：<b>空文本（去空白后为空）的轮次终态转 FAILED</b>。
      *
      * <p>为什么采纳"空回复即失败"：上游静默截断可以产出 0 字符的"成功"终态（实测形态），
      * 此前 {@link #finish} 对空文本仍置 {@code DONE}，等于把"什么都没答"当成功交付；
@@ -188,7 +188,7 @@ public class ResilientChatService {
     public static final String EMPTY_REPLY_CODE = ErrorCodes.EMPTY_REPLY;
 
     /**
-     * 终局失败码的派生后缀（R-09）：基础码 + 后缀都是正式登记码（见 {@link ErrorCodes}）。
+     * 终局失败码的派生后缀：基础码 + 后缀都是正式登记码（见 {@link ErrorCodes}）。
      */
     public static final String AFTER_PARTIAL = "_AFTER_PARTIAL";
 
@@ -331,7 +331,7 @@ public class ResilientChatService {
     private KbPromptSection kbPromptSection;
 
     /**
-     * 用户面错误文案的 en 来源（R-08 / 4B）。生产由 Spring Boot 的 {@code MessageSource} 注入；
+     * 用户面错误文案的 en 来源。生产由 Spring Boot 的 {@code MessageSource} 注入；
      * 直接构造服务的单测为 null ⇒ 回落中文白名单短句（与 zh 原文一致）。
      *
      * <p>只取 {@code error.<CODE>}；上游响应体/异常 message <b>永不</b>从这里出去（见 {@link #describeForLog}）。
@@ -408,7 +408,7 @@ public class ResilientChatService {
     }
 
     /**
-     * N2：本轮终态收尾的 per-run 监视器（<b>统一出口</b>）。
+     * 本轮终态收尾的 per-run 监视器（<b>统一出口</b>）。
      *
      * <p>取消收尾（{@code cancelTerminal}）、成功终局（{@code finishSuccess}）、失败出口
      * （{@code fail} / {@code emptyReply}）以及环外异常 / 续跑失败的收尾都取这一把，保证
@@ -438,7 +438,7 @@ public class ResilientChatService {
     }
 
     /**
-     * <b>L-91 / L-98</b>：思考文本在 {@code AssistantMessage} metadata 里的键名。
+     * 思考文本在 {@code AssistantMessage} metadata 里的键名。
      *
      * <p>
      * 与 Spring AI 1.1.7 流式转换写入的键、以及 {@code ReasoningAwareOpenAiChatModel} 回填读取的键
@@ -446,10 +446,10 @@ public class ResilientChatService {
      * "透传"与"回填"共用一份拼写，升版改键时只需改这一处（且探针用例会先红）。
      *
      * <p>
-     * L-98 起它同时是<b>记忆的写入键</b>：落定（{@link #finish}）与取消半截
+     * 它同时是<b>记忆的写入键</b>：落定（{@link #finish}）与取消半截
      * （{@link #cancelledRoundMessages}）都把本段思考全文写进 assistant 消息的 metadata，
      * 经 {@link MessageJsonCodec} 存进 {@code chat:mem:{<sid>}} —— 下一轮请求因此能回填
-     * {@code reasoning_content}（DeepSeek 带 tools 时缺它会 400）。
+     * {@code reasoning_content}（仅当历史 assistant 的该键非空白且 {@link ReasoningOrigin#isReplayAllowed} 确认同源 provider+model 时回填；否则省略）。
      */
     public static final String REASONING_METADATA_KEY = "reasoningContent";
 
@@ -1186,7 +1186,7 @@ public class ResilientChatService {
     }
 
     /**
-     * 首轮生效参数的冻结值（L-26）：从 {@link ProviderRuntime#options()} 取<b>生效值</b>。
+     * 首轮生效参数的冻结值：从 {@link ProviderRuntime#options()} 取<b>生效值</b>。
      *
      * <p>三者都可能为 null（全局没配、请求也没传）—— 那就是这一轮的生效值，必须冻结成 null，
      * 而不是省略。{@code paramsLocked} 冻结的是"参数被策略锁住"这一事实（终帧要如实告知）。
@@ -1846,7 +1846,7 @@ public class ResilientChatService {
      * 历史/快照/终帧（见 {@link #finishSuccess}）—— 取消落在"判定"与"落库"之间时不会出现
      * "DONE 覆盖 CANCELLED + 两条 done"。
      *
-     * <p><b>T3-7 / A12：空文本不再算成功</b> —— 正文去空白后为空即转 {@link #emptyReply}
+     * <p><b>空文本不再算成功</b> —— 正文去空白后为空即转 {@link #emptyReply}
      * （FAILED + {@code EMPTY_REPLY}）。三形态（空串 / 纯空白 / 空文本但本轮用过工具）一律如此：
      * "用过工具"只说明这一轮做过事，不改变"模型没给出任何正文"这一事实。
      *
@@ -1940,7 +1940,7 @@ public class ResilientChatService {
             return new SuccessPersistence(null, List.of(), false);
         }
         List<Message> history = new ArrayList<>(this.codec.deserializeAll(snapshot.getMessageJson()));
-        // L-98：各事件段的思考随对应 assistant 消息落记忆（键与 ReasoningAwareOpenAiChatModel 的回填读取同源）
+        // 各事件段的思考随对应 assistant 消息落记忆（键与 ReasoningAwareOpenAiChatModel 的回填读取同源）
         // 跨供应方隔离：给模型生成的消息打中性来源标记（快照的冻结身份）—— 请求层据此决定是否回放
         // reasoningContent。存储面不删任何字（标记是 additive 的，隔离只作用于模型输入）。
         // 截断专项：length 同时写进 metadata（随 assistant 消息落快照与记忆窗口）—— 与 done.extra 同判据。
@@ -2253,7 +2253,7 @@ public class ResilientChatService {
     }
 
     /**
-     * N4：首轮压缩后 / 交棒前的取消复查 —— 只认<b>确定</b>的 {@code CANCELLED}。
+     * 首轮压缩后 / 交棒前的取消复查 —— 只认<b>确定</b>的 {@code CANCELLED}。
      *
      * <p>读不出来（{@code UNKNOWN} / 异常）按未取消继续：这两个位置都还没有不可逆动作
      * （没建快照 / 还没发起上游调用），不能被一次读抖动改判成硬失败（与 C2 的退避口径同源）。
@@ -2272,7 +2272,7 @@ public class ResilientChatService {
      *
      * <p>与取消旗标<b>双证据</b>：旗标写失败（Redis 抖动）但映射已原子转成 {@code CANCELLED} 时，
      * 这里仍能在压缩/建快照/模型调用之前收敛。读失败按未取消继续（此时尚无不可逆动作），
-     * 由后续 N4 复查/看门狗兜底。
+     * 由后续取消复查/看门狗兜底。
      */
     private boolean isClientRequestCancelled(String sessionId, String clientRequestId) {
         if (this.clientRequests == null || StringUtils.isBlank(clientRequestId)) {
@@ -2743,7 +2743,7 @@ public class ResilientChatService {
      *     {@code done{cancelled:true}}），否则一轮会出现两条终帧。</li>
      * </ol>
      *
-     * <p><b>N2</b>：整个"读取消事实 → 写 FAILED"段包在 {@link CancelledRunFinalizer#finalizeMonitor(String)}
+     * <p>整个"读取消事实 → 写 FAILED"段包在 {@link CancelledRunFinalizer#finalizeMonitor(String)}
      * 的 per-run 监视器里（与 {@code cancelTerminal} 同一把），"判定 → 落库 → 出帧"因此对取消收尾是原子的。
      * 快照为 {@code null} 时也先查取消登记表：没有快照可写，取消登记是唯一还读得到的取消信号。
      *
@@ -2755,7 +2755,7 @@ public class ResilientChatService {
      */
     private boolean isRunFailedUnlessCancelled(String runId, RunSnapshot snapshot, String code, String message,
                                                int attempts, java.util.function.Consumer<RunSnapshot> prepare) {
-        // N2：与 {@link #cancelTerminal} 共用同一把 per-run 监视器 —— "读取消事实 → 写 FAILED → 出失败终帧"
+        // 与 {@link #cancelTerminal} 共用同一把 per-run 监视器 —— "读取消事实 → 写 FAILED → 出失败终帧"
         // 必须对取消收尾是一个原子段，否则取消可以落在"判定未取消"与"写 FAILED"之间，两边各发一条终帧
         // （error + done{cancelled:true}）。轻装配/直接 new 的单测没有交棒器 ⇒ 维持单线程语义。
         Object monitor = this.cancelFinalizer == null ? null : this.cancelFinalizer.finalizeMonitor(runId);
@@ -2912,7 +2912,7 @@ public class ResilientChatService {
      *     新调用时不造空气泡。</li>
      * </ol>
      *
-     * <p><b>L-98</b>：这条半截 assistant 同时携带本段已产生的思考全文（键
+     * <p>这条半截 assistant 同时携带本段已产生的思考全文（键
      * {@link #REASONING_METADATA_KEY}）—— 取消不是"丢历史"的理由，后续每一轮都要能回填。
      */
     private List<Message> cancelledRoundMessages(List<Message> history, RunSnapshot snapshot, String partial,
@@ -3021,7 +3021,7 @@ public class ResilientChatService {
     }
 
     /**
-     * <b>L-98</b>：assistant 消息的元数据 —— 思考全文随消息一起进快照/记忆。
+     * assistant 消息的元数据 —— 思考全文随消息一起进快照/记忆。
      *
      * <p>
      * 键名与 Spring AI 流式转换写入的键、以及 {@link #REASONING_METADATA_KEY} 的记录一致；
@@ -3565,7 +3565,7 @@ public class ResilientChatService {
         // 「条目仍 PENDING + 轮次已 CANCELLED」的混合态：状态会经快照终态兜底成 cancelled，
         // 但 `decision` 取自**条目态**（只认 CANCELLED）⇒ 刷新后卡面读成「已超时」而不是「已取消」。
         // C2：取消收尾必须先把条目收敛掉；guard 读失败不能让它停在 PENDING（用户可见"卡在取消中"）。
-        // N8：整套收尾只在这里收敛一次、再读一次 —— 收敛后的清单同时喂给补帧与 park 结算，
+        // 整套收尾只在这里收敛一次、再读一次 —— 收敛后的清单同时喂给补帧与 park 结算，
         // 不再让 emitCancelOutcomes 重复 cancelPendings / 重复整表读。
         this.store.cancelPendings(runId);
         List<PendingToolCall> cancelledPendings = this.store.pendingsLenient(runId);
@@ -3844,7 +3844,7 @@ public class ResilientChatService {
         List<Message> failureHistory = snapshot == null ? null
                 : failureHistory(snapshot, accumulator.unpersistedText(), accumulator.unpersistedReasoning(), code, message);
         boolean failurePersisted = false;
-        // N2：快照还没建立（请求前压缩窗口）也要先问一次取消 —— 取消侧才是这一轮的终帧。
+        // 快照还没建立（请求前压缩窗口）也要先问一次取消 —— 取消侧才是这一轮的终帧。
         if (snapshot == null || !RunSnapshot.DONE.equals(snapshot.getStatus())) {
             if (!isRunFailedUnlessCancelled(runId, snapshot, code, message, attempts, target -> {
                 target.setMessageJson(this.codec.serializeAll(failureHistory));
@@ -3879,7 +3879,7 @@ public class ResilientChatService {
     }
 
     /**
-     * 历史载荷里段级工具状态映射的键名（R-144）：挂在带 {@code toolCalls} 的 ASSISTANT 消息 metadata 上。
+     * 历史载荷里段级工具状态映射的键名：挂在带 {@code toolCalls} 的 ASSISTANT 消息 metadata 上。
      */
     public static final String TOOL_CALL_STATES_KEY = "toolCallStates";
 
@@ -4956,7 +4956,7 @@ public class ResilientChatService {
      * 记忆收敛（规格 §3 末段）：以本轮完整历史整体覆盖写回记忆窗口（去掉两条 system 提示 ——
      * 系统提示每轮由请求侧重新拼装，写进记忆会导致下一轮重复叠加）。
      *
-     * <p>R-144：收敛前把 {@code ai:pending:<runId>} 与 {@code ai:ledger:<runId>} 的条目真态按
+     * <p>收敛前把 {@code ai:pending:<runId>} 与 {@code ai:ledger:<runId>} 的条目真态按
      * {@link #TOOL_CALL_STATES_KEY} 携进带 {@code toolCalls} 的 ASSISTANT 消息 metadata
      * （T1 形态 = 按 toolCallId 的映射，非消息级标量）；只写 history 里真实存在的消息，
      * 不凭 pendings 凭空造（禁悬空段）。
@@ -5090,7 +5090,7 @@ public class ResilientChatService {
     }
 
     /**
-     * R-144：把该 ASSISTANT 消息各 toolCall 的条目真态写成 {@code toolCallStates} 映射并重建消息
+     * 把该 ASSISTANT 消息各 toolCall 的条目真态写成 {@code toolCallStates} 映射并重建消息
      * （{@link AssistantMessage} 的 metadata 槽为 final 且无 setter ⇒ 用 builder 逐字段保真重建）。
      * 无任何可写状态的 toolCallId 时原样返回（不产 {@code toolCallStates} 键 —— 旧载荷/无数据语义）。
      */
@@ -5161,7 +5161,7 @@ public class ResilientChatService {
     }
 
     /**
-     * R-144：单个 toolCallId 的段级状态解析（两状态源定序 + T2 升格判据 + T3 kind 携载）。
+     * 单个 toolCallId 的段级状态解析（两状态源定序 + T2 升格判据 + T3 kind 携载）。
      * 返回 {@code {status, kind?}}；无 pendings 条目时返回空 Map（不写该 toolCallId 项）。
      */
     Map<String, Object> resolveToolCallState(String runId, PendingToolCall pending,
@@ -5206,7 +5206,7 @@ public class ResilientChatService {
     }
 
     /**
-     * 台账读口（N9）：{@code idemFor}（幂等索引，O(1)）优先，未命中回落 {@code ledgerFor}（全表扫描 / 旧数据）。
+     * 台账读口：{@code idemFor}（幂等索引，O(1)）优先，未命中回落 {@code ledgerFor}（全表扫描 / 旧数据）。
      *
      * <p>与 {@code SpToolCallingManager#ledgerOf} 同一两跳口径：真实 {@code idemFor} 内部已经回落过一次，
      * 这里的第二跳只保护只桩了旧读口的轻装配单测；"台账才是判据"因此仍只有一个出口。
@@ -5234,8 +5234,8 @@ public class ResilientChatService {
     }
 
     /**
-     * R-144 T1/T3 → R-160 M1：{@code {status, kind?, decision?, decidedAt?, submittedValues?}} 载荷映射。
-     * R-160 M1：决策元数据三字段随历史载荷透传（前端刷新回执卡渲染真值）—— decision 由
+     * {@code {status, kind?, decision?, decidedAt?, submittedValues?}} 载荷映射。
+     * 决策元数据三字段随历史载荷透传（前端刷新回执卡渲染真值）—— decision 由
      * <b>条目态</b>派生（APPROVED → approved / REJECTED、REJECTED_ARGUMENTS → rejected；T2 升格
      * EXECUTED 不抹掉已发生的决策；批G · S13 起 CANCELLED → cancel：用户停止是一次决策，
      * 不写则该卡刷新后又被前端读成「已超时」）；decidedAt ← resolvedAtMs；submittedValues ←
@@ -5265,14 +5265,14 @@ public class ResilientChatService {
      * 消费一个上游分片：思考段先发帧（并累全文），随后正文进累计器并发 delta。
      * correction 新输出起点重复已 seed 的前导 prefix 时，三个消费面共用去掉重复副本后的文本。
      *
-     * <p><b>L-99</b>：输出侧 DLP 已删除 —— 除上述 correction 重复前缀外，正文<b>原样</b>发帧与落记忆，
+     * <p>输出侧 DLP 已删除 —— 除上述 correction 重复前缀外，正文<b>原样</b>发帧与落记忆，
      * 不再有脱敏、尾部保留窗口或"阻断终态"。{@code message_end.chars == Σ delta 长度} 的同源判据因此更直接：
      * 累计器与 delta 吃的是同一份文本。
      */
     private void consume(ChatResponse response, SseChatEmitter out, Accumulator accumulator,
                          SpToolCallingManager.TurnTextCapture turnTextBody) {
-        // L-91：先发思考段（模型"先想再答"；同一分片也可能同带 reasoning 与正文）。
-        // L-98：reasoning 不进正文（不参与 message_end(text).chars、不进 finalText），
+        // 先发思考段（模型"先想再答"；同一分片也可能同带 reasoning 与正文）。
+        // reasoning 不进正文（不参与 message_end(text).chars、不进 finalText），
         // 但**全文**由累加器保留，随落定/取消写进 assistant 消息 metadata（下一轮回填）。
         boolean suppressOutput = turnTextBody.isReturnDirectTextSuppressed();
         String reasoning = chunkReasoning(response);
@@ -5362,7 +5362,7 @@ public class ResilientChatService {
     }
 
     /**
-     * <b>L-91</b>：上游分片的思考文本（{@code null}/空串 = 该分片没有思考）。
+     * 上游分片的思考文本（{@code null}/空串 = 该分片没有思考）。
      *
      * <p>
      * 来源是 Spring AI 1.1.7 的 {@code AssistantMessage} metadata 键 {@value #REASONING_METADATA_KEY}
@@ -5447,7 +5447,7 @@ public class ResilientChatService {
         private CorrectionPrefixes.StreamState correctionPrefix = new CorrectionPrefixes.StreamState("");
 
         /**
-         * <b>L-91/L-98</b>：本尝试累计的思考全文（不进 {@link #text} —— 思考不是正文；原样进记忆元数据）。
+         * 本尝试累计的思考全文（不进 {@link #text} —— 思考不是正文；原样进记忆元数据）。
          */
         private final StringBuilder reasoning = new StringBuilder();
 
@@ -5626,7 +5626,7 @@ public class ResilientChatService {
         }
 
         /**
-         * <b>L-91/L-98</b>：记下本片思考的全文（<b>不进</b> {@link #text} —— 思考不是正文）。
+         * 记下本片思考的全文（<b>不进</b> {@link #text} —— 思考不是正文）。
          *
          * <p>
          * 三个用途：① {@link #hasEmittedVisible()} —— 只有<b>发过帧</b>的思考才是"用户已经看到的内容"，
@@ -5842,7 +5842,7 @@ public class ResilientChatService {
         /**
          * 压缩发生时另发一条 {@code context} 帧（帧类型 15 → 16 的唯一新增；未压缩则一帧不发）。
          *
-         * <p>B1 / I5：只有<b>已提交</b>（记忆 CAS 成功 + 状态/台账写成功）的压缩才发帧；
+         * <p>只有<b>已提交</b>（记忆 CAS 成功 + 状态/台账写成功）的压缩才发帧；
          * 归档/状态写失败时 {@code committed=false}，宁可这一轮不可见，也不广播假事实。
          */
         void emitIfChanged(SseChatEmitter out) {
@@ -5914,7 +5914,7 @@ public class ResilientChatService {
         if (!isMemoryWrittenBack(runId, sessionId, finalMessages, changed, stage, baseline)) {
             return null;
         }
-        // B1 / I5：只有整窗 CAS 成功之后才提交压缩状态/台账（失败不留下"状态说压了、模型看原文"）。
+        // 只有整窗 CAS 成功之后才提交压缩状态/台账（失败不留下"状态说压了、模型看原文"）。
         if (plan != null) {
             outcome = this.contextCompactor.commit(compactionRequest, plan);
         }
@@ -5963,7 +5963,7 @@ public class ResilientChatService {
     }
 
     /**
-     * <b>W-21 Fix A</b>：本轮是否已经是一个"已持久化的挂起工具轮"——权威快照
+     * 本轮是否已经是一个"已持久化的挂起工具轮"——权威快照
      * {@code status=SUSPENDED} 且 {@code inFlightToolCalls} 非空。
      *
      * <p>{@link RunStore#saveSuspended} 在进入等待<b>之前</b>就写好这三样（SUSPENDED / in-flight /
@@ -5989,7 +5989,7 @@ public class ResilientChatService {
 
     /**
      * 把"已持久化的挂起工具轮"交还给 resume：不发终帧、不写失败态、不清 in-flight、
-     * 不动 pending/req —— 与 {@link RunParkedException} 的出口同口径（W-21 Fix A）。
+     * 不动 pending/req —— 与 {@link RunParkedException} 的出口同口径。
      */
     private void handBackParkedToolRound(String runId, String sessionId, int attempt,
                                          StreamViolationException violation) {
@@ -6043,7 +6043,7 @@ public class ResilientChatService {
      * 因此这里<b>不</b>发 {@code done}/{@code error}、<b>不</b>写失败态、<b>不</b>清 pending、
      * 也<b>不</b>回写状态 —— 任何"顺手收尾"都会把合法的挂起态变成终态，恢复路径就失去依据。
      *
-     * <p><b>I1：删除旧的"非 SUSPENDED 就改回 SUSPENDED"回写。</b>{@code SUSPENDED} 的唯一写口是
+     * <p><b>{@code SUSPENDED} 的唯一写口</b>是
      * {@code RunStore#saveSuspended}（它在挂起登记时就已落库）。park 现场读到的状态本就不该是
      * RUNNING（续跑轮交棒前置 RUNNING，但随后重建执行会先经 {@code saveSuspended} 再进等待）；
      * 用一条回写去"修正"它，只会在"用户 already 取消/另一实例已接管"的竞态里
@@ -6060,7 +6060,7 @@ public class ResilientChatService {
      *
      * <p>为什么不能用按 run upsert：这类改写改的多数是<b>别的 run 的块</b>（旧工具结果、旧轮次），
      * 按 run 合并会以"当前窗口"为准把改写整段跳过 —— 台账说压了、窗口没动，下一轮模型仍看到原文
-     * （KQC C-08/C-13 的回归形态）。因此这里走 {@link RunUpsertChatMemoryRepository#isWindowReplaced}：
+     * 因此这里走 {@link RunUpsertChatMemoryRepository#isWindowReplaced}：
      * 以本轮起点读到的快照为 CAS 基线<b>整窗</b>落盘。
      *
      * <p><b>并发口径</b>：单次整窗替换不做"覆盖 + CAS 重试"（重试仍是旧内容，会覆盖并发新消息）。
@@ -6162,7 +6162,7 @@ public class ResilientChatService {
             log.warn("current turn read failed sessionId={}", sessionId,
                     ex);
         }
-        // B1 / I6：同会话其他活跃 run 的未决条目同样不得清除（用户可能正在那张卡上复核）
+        // 同会话其他活跃 run 的未决条目同样不得清除（用户可能正在那张卡上复核）
         for (String active : protectedActiveRunIds(runId, sessionId)) {
             if (ObjectUtils.notEqual(active, runId)) {
                 collectPendingIds(ids, active);
@@ -6343,7 +6343,7 @@ public class ResilientChatService {
         if (level == null) {
             level = "none";
         }
-        // L-26：paramsLocked 冻结在快照里（首轮"参数被策略锁住"是这一轮的事实，续跑不许改口）。
+        // paramsLocked 冻结在快照里（首轮"参数被策略锁住"是这一轮的事实，续跑不许改口）。
         boolean paramsLocked = snapshot != null && BooleanUtils.isTrue(snapshot.getParamsLocked());
         int maxOutput = snapshot == null || snapshot.getMaxTokens() == null ? 0
                 : Math.max(0, snapshot.getMaxTokens());
@@ -6426,7 +6426,7 @@ public class ResilientChatService {
     }
 
     /**
-     * 用户面错误短句（R-08 白名单化）：只按码取预置人话，<b>不</b>拼接上游 body / 异常消息。
+     * 用户面错误短句（白名单化）：只按码取预置人话，<b>不</b>拼接上游 body / 异常消息。
      *
      * <p>en 走 {@code messages_en}（4B locale：与错误体同一取值点），zh 用本文件的白名单原文。
      * 日志诊断在 {@link #describeForLog}，只含 HTTP 状态或异常类简单名。
@@ -6456,7 +6456,7 @@ public class ResilientChatService {
     /**
      * 基础码的中文白名单短句（派生后缀先剥掉再查；缺键回落通用失败句）。
      *
-     * <p>抽成包级静态是为了让"码 → 用户面短句"这件事<b>可单测</b>：C13 把
+     * <p>抽成包级静态是为了让"码 → 用户面短句"这件事<b>可单测</b>：已将
      * {@code WRAP_UP_IGNORED} 换成 {@link ErrorCodes#TOOL_BUDGET_EXHAUSTED} 之后，
      * 若这里仍回落到通用句，用户会被带向"稍后重试"（实际应开新会话）—— 换码的理由就白费了。
      */
@@ -6497,7 +6497,7 @@ public class ResilientChatService {
     /**
      * 终局失败码 = 基础码 + 现场后缀；组合未登记时退回基础码（绝不发出未登记码）。
      *
-     * <p>包级可见是为了让"派生规则的<b>登记</b>与<b>退回</b>"可单测：C13 换码（
+     * <p>包级可见是为了让"派生规则的<b>登记</b>与<b>退回</b>"可单测：换码（
      * {@code TOOL_BUDGET_EXHAUSTED}）时，派生码没登记就会被静默削掉"本轮已执行工具"这条现场信息。
      */
     static String failureCode(String base, boolean sideEffect, boolean emitted) {
@@ -6520,7 +6520,7 @@ public class ResilientChatService {
             Map.entry(ErrorCodes.UPSTREAM_CONNECTION_BROKEN, "连接中断，请重试。"),
             Map.entry(ErrorCodes.UPSTREAM_STREAM_ERROR, "AI 服务返回异常，请稍后重试。"),
             Map.entry(ErrorCodes.CONTEXT_OVERFLOW, "对话内容过长，请开启新会话后重试。"),
-            // C13：收尾指令被连续无视（工具预算耗尽）—— 与"对话过长"分开说，处置也不同
+            // 收尾指令被连续无视（工具预算耗尽）—— 与"对话过长"分开说，处置也不同
             // 与 messages_zh.properties 的 error.TOOL_BUDGET_EXHAUSTED 逐字一致（用户换个入口不该换一套处置）
             Map.entry(ErrorCodes.TOOL_BUDGET_EXHAUSTED, "本轮的工具调用预算已用完；请先核对已执行的结果，再开启新会话重试"),
             Map.entry(ErrorCodes.UPSTREAM_REJECTED, "上游拒绝了本次请求，请检查模型参数或配置后重试。"),

@@ -133,7 +133,7 @@ public final class ContextBreakdown {
      * 按消息种类分项估算（六项，未归一）。
      *
      * <p>
-     * 归类规则（C-12 的口径）：{@code toolResults} 只吃 {@code ToolResponseMessage}、
+     * 归类规则：{@code toolResults} 只吃 {@code ToolResponseMessage}、
      * {@code input} 只吃<b>最后一条</b> {@code UserMessage}、{@code summary} 只吃 metadata
      * {@code compacted=true} 的消息、其余 user/assistant 正文进 {@code history}；
      * {@code system} 与 {@code tools} 由装配点直接给出（它们不在历史里）。

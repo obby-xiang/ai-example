@@ -136,7 +136,7 @@ public class ResumeService {
     public static final String RESUME_REATTACH = "reattach";
 
     /**
-     * 续跑异常的<b>用户面</b>短句（R-08 白名单）。
+     * 续跑异常的<b>用户面</b>短句（白名单）。
      *
      * <p>原异常消息（上游 body / 客户端栈里带出的内部信息）只进日志；SSE {@code error} 帧、
      * 快照/界面能看到的只有这一句。与 {@code ResilientChatService} 的 {@code AI_RESUME_FAILED}
@@ -610,7 +610,7 @@ public class ResumeService {
             }
         }
         long activeAtMs = activeAtMs(snapshot);
-        // I-4 / M-3：SUSPENDED 等人期间没有业务帧，心跳才是"还在等"的证据。
+        // SUSPENDED 等人期间没有业务帧，心跳才是"还在等"的证据。
         // 对外展示的 activeAgeMs 按状态取口径：RUNNING = 业务年龄（僵尸判据同源），
         // SUSPENDED = max(业务, 心跳) 的年龄 —— 否则"挂起三天"会被读成"三天没动"。
         long heartbeatAtMs = this.store.lastBeatAtMs(runId);
@@ -963,7 +963,7 @@ public class ResumeService {
      * 合起来才是完整口径：<b>租约跟"这一轮还有没有人管"走，不跟"是谁建的"走</b>。</li>
      * </ol>
      *
-     * @param forceTakeover 仅由<b>启动自动续跑</b>使用的僵尸接管开关（N3）：为 true 时允许
+     * @param forceTakeover 仅由<b>启动自动续跑</b>使用的僵尸接管开关：为 true 时允许
      *                      接管"状态仍是 {@code RUNNING} 但已超龄"的轮次（上一进程死在模型调用中间留下的僵尸轮）。
      *                      运维端点不传这个开关（{@code false}），保持"RUNNING 一律 409"的保守语义。
      */
@@ -992,7 +992,7 @@ public class ResumeService {
         // 若在 finally 里现取，摘除键会与登记键不同（互斥位永久占住）。
         String resumeKey = LocalRunKey.of(identity, runId);
         try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
-            // ===== 接管前初检（M-1）=====
+            // ===== 接管前初检 =====
             // 抢租会把 fence 推到新 epoch（旧驱动从此只读），所以"驱动还活着"的判定必须在<b>还没夺权</b>时做。
             // 否则"先抢租 → 复核发现驱动还活 → 拒绝并把租约还掉"的净结果是
             // 「fence 已推进 + 租约被删 + 无人驱动」：原驱动被围栏在外，这一轮再也没人推。
@@ -1047,7 +1047,7 @@ public class ResumeService {
         boolean rearmed = false;
         try {
             if (result.outcome() == Outcome.ACCEPTED) {
-                // I7：续租带上存活判据 —— 本进程仍在续跑（resuming 表里有它）且快照非终态；
+                // 续租带上存活判据 —— 本进程仍在续跑（resuming 表里有它）且快照非终态；
                 // 驱动任务收尾（finally 里摘除 resuming）后下一拍即停续租并还租，
                 // 于是"驱动线程异常退出、快照停在 RUNNING"不会留下永远续租的僵尸租约。
                 // 判据在续租线程上执行：身份随租约携带（不是"那一拍线程碰巧是谁"）；
@@ -1096,7 +1096,7 @@ public class ResumeService {
     }
 
     /**
-     * <b>接管前初检</b>（M-1）：zombie 接管（{@code forceTakeover=true}）在<b>抢租之前</b>先判一次
+     * <b>接管前初检</b>：zombie 接管（{@code forceTakeover=true}）在<b>抢租之前</b>先判一次
      * "驱动是否还活着"，活着就<b>什么都不动</b>地拒绝（不抢租 ⇒ fence 不推进、不还租）。
      *
      * <p>两条证据（与抢租后的复核同源，只是提前）：
@@ -1199,7 +1199,7 @@ public class ResumeService {
     }
 
     /**
-     * 续跑的<b>状态写被拒</b>后的 typed 结局（N4）：区分"取消已先到"与"续跑权已丢/不可确认"。
+     * 续跑的<b>状态写被拒</b>后的 typed 结局：区分"取消已先到"与"续跑权已丢/不可确认"。
      *
      * <p>为什么必须再读一次：{@link RunStore#isStatusSavedUnlessCancelled} 的 {@code false} 同时覆盖取消守卫
      * 与只读写门（丢租 / 设施不可用 / fence 已被接管）。取消 ⇒ {@code cancelStateOutcome} 的既有取消
@@ -1255,7 +1255,7 @@ public class ResumeService {
     }
 
     /**
-     * 续跑失败的用户面短句（R-08 + 4B）：按当前线程 locale 取 {@code messages_en}；未注入
+     * 续跑失败的用户面短句：按当前线程 locale 取 {@code messages_en}；未注入
      * MessageSource 时走 en 常量，绝不回落到异常原文。
      */
     String resumeFailedMessage() {
@@ -2657,7 +2657,7 @@ public class ResumeService {
             return new CancelAdmission(snapshot, null, false, CancelFinalize.CANCEL_UNKNOWN);
         }
         if (state != CancellationRegistry.CancelState.CANCELLED) {
-            // M-6：取消事实此刻不可见 ⇒ 不可知。快照终态无可收尾（上面已返回），非终态交回
+            // 取消事实此刻不可见 ⇒ 不可知。快照终态无可收尾（上面已返回），非终态交回
             // 交棒侧有界重试 —— 绝不因为"读到 NOT_CANCELLED"就驱动这一轮。
             return new CancelAdmission(snapshot, null, false, CancelFinalize.CANCEL_FACT_UNCONFIRMED);
         }
@@ -2998,7 +2998,7 @@ public class ResumeService {
      * {@code PROVIDER_GONE} 结局（409 语义）：快照的 provider/model 此刻<b>确定</b>不可用，<b>不跨
      * provider、不换模型</b>续跑。
      *
-     * <p>I3 起判据是<b>精确绑定</b>（{@code resolveChatTarget(providerId, modelId)}）：同名模型挂在
+     * <p>判据是<b>精确绑定</b>（{@code resolveChatTarget(providerId, modelId)}）：同名模型挂在
      * 别家不算数；env 合成行（无 providerId）退化为"该模型名是否仍可解析"。
      *
      * <p><b>只有"确定"才走到这里</b>（B2 修正）：调用方已确认①配置刷新成功、②行级状态为
@@ -3041,7 +3041,7 @@ public class ResumeService {
         if (runId == null) {
             return;
         }
-        // N2：与取消收尾共用同一把 per-run 监视器 —— "读快照判终态/取消 → 写 FAILED → 出 error 终帧"
+        // 与取消收尾共用同一把 per-run 监视器 —— "读快照判终态/取消 → 写 FAILED → 出 error 终帧"
         // 必须是一个原子段，否则取消可以落在判定与写终态之间，一轮出现两条终帧。
         Object monitor = this.chatService == null ? null : this.chatService.finalizeMonitor(runId);
         if (monitor == null) {
@@ -3159,7 +3159,7 @@ public class ResumeService {
     }
 
     /**
-     * 交棒后的存活判据（I7）：该轮快照仍存在且<b>非终态</b>。
+     * 交棒后的存活判据：该轮快照仍存在且<b>非终态</b>。
      *
      * <p>与 {@code resuming} 表合用 = "本进程还有续跑任务在跑，且这一轮还没收尾"。读快照失败
      * （Redis 抖动）按"仍活着"处理：误判为假会提前放掉一个正在跑的轮的续跑权。

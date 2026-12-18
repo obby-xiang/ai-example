@@ -169,7 +169,7 @@ public final class KbText {
     /**
      * 正文（未包定界的那份）能容纳的字符数 —— 定界/声明/截断标记都已扣掉。
      *
-     * <p>分页类工具据此判断"这一页会不会被 8000 闸切掉结构尾巴"（L-87）：
+     * <p>分页类工具据此判断"这一页会不会被 8000 闸切掉结构尾巴"：
      * 截断时尾部（{@code [truncated/next_offset]} 行）会被一起切掉，模型就会漏读一段。
      */
     public static int bodyBudget() {

@@ -676,7 +676,7 @@ public final class ContextCompactor {
                 : state.withCompaction(plan.action(), plan.turns(), plan.lostTokens(), plan.reason(), now)
                 .withUsage(baseline, 0, state.turnNo(), true, now, request.model(), request.providerId(),
                         request.systemTokens(), request.toolsTokens(), request.inputTokens());
-        // I4：只有真实 L2 摘要成功才关闭摘要熔断；L1/L3（本地动作）不碰熔断
+        // 只有真实 L2 摘要成功才关闭摘要熔断；L1/L3（本地动作）不碰熔断
         if (plan.summarised()) {
             compacted = new CompactionFuse(this.properties.getContext()).onSuccess(compacted, now);
         }

@@ -63,7 +63,7 @@ public class AiProperties {
     }
 
     /**
-     * 内容 TTL = 口子有效 TTL + {@link #SESSION_CONTENT_GRACE}（默认 26h；口子 6h ⇒ 内容 8h）。
+     * 内容 TTL = 口子有效 TTL + {@link #SESSION_CONTENT_GRACE}（默认 26h：口子 24h + 2h 宽限；口子 6h ⇒ 内容 8h）。
      *
      * <p>本方法<b>只允许调用一次</b>：入参必须是<b>口子有效 TTL</b>（配置入口传
      * {@link #getEffectiveSessionTtl()}，store 构造器再派生）。它<b>不是</b>通用幂等函数 ——

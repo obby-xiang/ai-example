@@ -1116,7 +1116,7 @@ public class ConfirmGate {
      * 后续帧要产出），"持有 + 续租"必须跟着驱动方走；终态由 {@code RunStore.save} 释放
      * （那里同时停掉续租任务）。
      *
-     * <p><b>I7 存活判据</b>：续租任务每一拍先问"这一轮还需要我活着吗" —— 快照存在且<b>非终态</b>，
+     * <p><b>存活判据</b>：续租任务每一拍先问"这一轮还需要我活着吗" —— 快照存在且<b>非终态</b>，
      * 且本进程仍是这一任租约的主人（{@code heldRunEpoch == lease.epoch}）。判据转假 ⇒ 停续租 + 释放，
      * 于是"驱动线程悄悄死掉、快照停在 RUNNING"不会留下一个永远续租的僵尸租约。
      *
@@ -1171,7 +1171,7 @@ public class ConfirmGate {
     }
 
     /**
-     * 交棒后的存活判据（I7）：快照仍非终态，且本进程仍是该租约的主人。
+     * 交棒后的存活判据：快照仍非终态，且本进程仍是该租约的主人。
      *
      * <p><b>轻量状态口</b>：回答"是否终态"若走 {@link RunStore#get}，要反序列化整份快照
      * （含整窗 {@code messageJson}），而这个判据在<b>续租线程</b>上每 {@code lease.renew-interval}
@@ -1555,7 +1555,7 @@ public class ConfirmGate {
     private static final long EXPIRY_CLAIM_STALE_MS = 30_000L;
 
     /**
-     * <b>I4：park 之后按 {@code expiresAt} 调度前端回执到期收敛</b>。
+     * <b>park 之后按 {@code expiresAt} 调度前端回执到期收敛</b>。
      *
      * <p>park 把等待线程交还了，到期判定不能随之消失：即时类前端工具（有
      * {@code app.ai.hitl.frontend-tool-timeout} 上限）到点仍 {@code PENDING} ⇒ 走
@@ -2260,7 +2260,7 @@ public class ConfirmGate {
     /**
      * <b>写路径</b>读条目：优先 {@link RunStore#pendingRaw}（不做 req/guard 读侧合并）。
      *
-     * <p>为什么写路径必须看原始态：I2① 之后 {@code pending()} 会把 guard 结论合进返回值 ——
+     * <p>为什么写路径必须看原始态：{@code pending()} 会把 guard 结论合进返回值 ——
      * 写者刚抢到 guard 就复读时，会看到"已决"（其实是自己刚写的那条 guard），于是把自己判成重复提交；
      * 而 WAL 补齐要判断的也是"存储里还是不是 PENDING"。
      *
@@ -2317,7 +2317,7 @@ public class ConfirmGate {
      */
     private Submission convergeOnDecided(String runId, String toolCallId, String recorded) {
         String decidedStatus = statusOfDecision(recorded);
-        // 用"原始"条目：pending() 已经把 guard 结论合进返回值（I2① 的读侧收敛），
+        // 用"原始"条目：pending() 已经把 guard 结论合进返回值（读侧收敛），
         // 拿合并后的视图判断"要不要补齐"就永远看不到该补的那一态。
         PendingToolCall pending = this.store.pendingRaw(runId, toolCallId);
         if (pending == null) {
@@ -2327,7 +2327,7 @@ public class ConfirmGate {
             return new Submission(Outcome.DUPLICATE, pending, false, null);
         }
         if (decidedStatus == null || !RunStore.isDecisionStatusMergeable(decidedStatus)) {
-            // I1：不可重建的结论（APPROVED / FRONTEND_RESULT）<b>不写裸状态</b> —— 前者需要执行侧字段
+            // 不可重建的结论（APPROVED / FRONTEND_RESULT）<b>不写裸状态</b> —— 前者需要执行侧字段
             // （executed=false 等由驱动方按 E2 语义补），后者的 resultText 就是用户填的值，裸写会把载荷抹掉。
             // 读侧（RunStore#applyDecisionMarker）对这两类同样不合并 ⇒ 卡继续显示为待处理，不出现"已决但没内容"。
             return new Submission(Outcome.DUPLICATE, pending, false, null);
@@ -2360,7 +2360,7 @@ public class ConfirmGate {
         }
         log.warn("decision guard already held by another writer (rejected as idempotent; entry reconciled from WAL, no receipt frame re-sent) runId={} toolCallId={} guard={}",
                 runId, toolCallId, recorded);
-        // I2②：补出来的结论必须有驱动者 —— 否则这张卡停在"已决 + 没人推进"（尤其确认门没有超时兜底）。
+        // 补出来的结论必须有驱动者 —— 否则这张卡停在"已决 + 没人推进"（尤其确认门没有超时兜底）。
         // 走的就是死卡兜底同一条判定（woke=false：本进程确实没有等待方，否则会走到 WOKE/ACTIVE_LATCH 分支）。
         Submission converged = new Submission(Outcome.DUPLICATE, pending, false, null,
                 maybeTriggerResume(runId, false));
@@ -3552,7 +3552,7 @@ public class ConfirmGate {
      * <li>{@code CANCEL_STATE_UNKNOWN}：死卡兜底续跑的入口复查读不出取消标志。{@code CancellationRegistry}
      *     读失败后进入<b>进程级 5s 退避窗</b>，窗内每一拍都返回 {@code UNKNOWN}（A5：不把"没读 Redis"
      *     伪装成"未取消"）⇒ 续跑 fail-closed 拒绝。窗口自愈，所以"等下一拍"是有意义的；一次失败就永久
-     *     搁置，会让已结算的前端工具（{@code FRONTEND_RESULT}）没有物化路径（W-21）。</li>
+     *     搁置，会让已结算的前端工具（{@code FRONTEND_RESULT}）没有物化路径。</li>
      * </ul>
      *
      * <p><b>为什么不需要改延迟</b>：既有节拍 2s→4s→8s…（累计 2s / 6s / 14s…）的第 2 拍（6s）就已越过
@@ -3561,7 +3561,7 @@ public class ConfirmGate {
      * <p><b>为什么 {@code STATE_UNKNOWN} 不在此列</b>：它看着同义，但产地是 {@code ResumeService}
      * 入口那个 {@code catch (RuntimeException)}，同时包住"待决条目读失败（瞬时）"与"条目 JSON 反序列化
      * 失败（{@code IllegalStateException}，永久数据损坏）"—— 后者重试必然全废，只会刷一串 ERROR 与
-     * 无意义续跑。不可确认 ≠ 等一拍就好；W-21 也不需要它。
+     * 无意义续跑。不可确认 ≠ 等一拍就好；也不需要它。
      *
      * <p>不在此列：{@code PROVIDER_GONE}（换模型重跑会让历史说谎）、{@code NOT_FOUND} /
      * {@code ALREADY_DONE} / {@code ALREADY_CANCELLED}（已收尾）、{@code ALREADY_RUNNING} /
@@ -3742,7 +3742,7 @@ public class ConfirmGate {
     }
 
     /**
-     * 轮终态的进程内清理（N5）：只清本 run 的统一 {@link RetryCycle} 注册项（{@link #dispatchRetries}）。
+     * 轮终态的进程内清理：只清本 run 的统一 {@link RetryCycle} 注册项（{@link #dispatchRetries}）。
      *
      * <p>结算与耗尽收流路径已在当前项上按有界缓存清理；本方法作为终态兜底幂等清除残留项。边界刻意很窄：
      * 只移除当前身份的注册项，不碰租约（{@code LeaseService} 的 ended 墓碑/epoch）、Redis 帧册、

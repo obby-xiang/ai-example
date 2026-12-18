@@ -278,7 +278,7 @@ public class SessionPurgeRetryRunner {
         RetryCounters counters = new RetryCounters();
         for (SessionPurgePendingStore.Pending pending : due) {
             if (isStallReached(stalled, progressDeadlineMs)) {
-                log.warn("Session purge retry round declared stalled (C-62): stop processing remaining candidates (kept due for the next round/takeover instance)");
+                log.warn("Session purge retry round declared stalled: stop processing remaining candidates (kept due for the next round/takeover instance)");
                 break;
             }
             progressDeadlineMs.set(System.currentTimeMillis() + CANDIDATE_STALL_TIMEOUT_MS);

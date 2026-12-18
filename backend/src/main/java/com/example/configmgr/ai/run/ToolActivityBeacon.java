@@ -339,7 +339,7 @@ public class ToolActivityBeacon {
     }
 
     /**
-     * 轮终态的<b>活动锚点</b>清理（N5）：只清 {@link #lastActivityAtMs(String)}。
+     * 轮终态的<b>活动锚点</b>清理：只清 {@link #lastActivityAtMs(String)}。
      *
      * <p>为什么单独一个口而不是扩 {@link #clear(String)}：{@code clear} 刻意保留活动锚点
      * （重试判定要看退出时刻，TTL 由轮生命周期兜住）；终态之后那个锚点再没有人会读，留着只是

@@ -149,7 +149,7 @@ public class FileStorageService {
     }
 
     /**
-     * 文件摘要（T3-4）：<b>流式</b> sha256 + 字节数，一次顺序读。
+     * 文件摘要：<b>流式</b> sha256 + 字节数，一次顺序读。
      *
      * <h2>为什么必须流式（S3-5 的施工口径）</h2>
      * {@link #read(String)} 是 {@code Files.readAllBytes}（全量进内存）。预检查/导入的指纹计算

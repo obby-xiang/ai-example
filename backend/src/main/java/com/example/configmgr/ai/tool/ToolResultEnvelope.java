@@ -24,7 +24,7 @@ import java.util.Map;
 import java.util.regex.Pattern;
 
 /**
- * 工具结果的统一信封（P0-1）。
+ * 工具结果的统一信封。
  *
  * <p>
  * 同一份信封服务三个面：模型侧 {@code ToolResponse.responseData}、SSE {@code tool_result} 帧
@@ -313,7 +313,7 @@ public record ToolResultEnvelope(@JsonProperty("ok") boolean ok, @JsonProperty("
     }
 
     /**
-     * 模型侧形态（分档 + <b>剩余窗口</b>；C13）：窗口额度比配置档更紧时按窗口收缩。
+     * 模型侧形态（分档 + <b>剩余窗口</b>）：窗口额度比配置档更紧时按窗口收缩。
      *
      * <p>窗口来自本轮的上下文预算（{@code SpToolCallingManager#modelWriteBudget}）：配置档只知道
      * "单份结果最大能有多少"，不知道"这一轮还剩多少"。小窗口上两者必须取更小者，否则一份结果就能
@@ -331,7 +331,7 @@ public record ToolResultEnvelope(@JsonProperty("ok") boolean ok, @JsonProperty("
     /**
      * 模型侧形态（<b>已判定的截断</b>）：把一次截断判定原样写进信封的五个统一字段。
      *
-     * <p>抽出来是为了让"按剩余窗口收缩"（C13）、"分档裁剪"（G5）与"对已落定结果的再收缩"
+     * <p>抽出来是为了让"按剩余窗口收缩"、"分档裁剪"与"对已落定结果的再收缩"
      * 共用<b>同一段</b>组装/中和/序列化代码 —— 三处若各写一遍，{@code truncated} 字段迟早有一处
      * 说错（模型就会把半份结果当成全文）。
      */

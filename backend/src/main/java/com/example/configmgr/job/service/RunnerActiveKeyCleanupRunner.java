@@ -23,7 +23,7 @@ import org.springframework.stereotype.Component;
  */
 @Slf4j
 @Component
-@Order(-1) // P1-6：必须先于 StaleJobRecoveryRunner(@Order(0)) 清理本机死 PID 键，恢复才能读到真实存活态
+@Order(-1) // 必须先于 StaleJobRecoveryRunner(@Order(0)) 清理本机死 PID 键，恢复才能读到真实存活态
 @RequiredArgsConstructor
 public class RunnerActiveKeyCleanupRunner implements ApplicationRunner {
 

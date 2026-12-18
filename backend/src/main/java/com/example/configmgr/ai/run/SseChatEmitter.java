@@ -88,7 +88,7 @@ import java.util.concurrent.locks.LockSupport;
  * 跨实例只保证"每轮唯一、单调、按归档序交付"。
  *
  * <p>
- * <b>L-91（2026-10-23）思考段 = 既有三段式 + 一个可选键</b>：上游 {@code reasoning_content}
+ * <b>思考段 = 既有三段式 + 一个可选键</b>：上游 {@code reasoning_content}
  * （Spring AI 1.1.7 已挂进 {@code AssistantMessage} 的 metadata，见
  * {@code ReasoningContentUpstreamProbeTest}）不再被丢掉 —— {@link #reasoningDelta(String)}
  * 发 {@code delta{kind:'reasoning'}}，首片自动带出 {@code message_start(kind=reasoning)}，
@@ -110,15 +110,15 @@ import java.util.concurrent.locks.LockSupport;
  * 重连做差量补帧。为此 {@code delta} 一并入档（{@code heartbeat} 仍不入档）。
  *
  * <p>
- * <b>序号口径（S5c-1 + T3-2）</b>：业务帧带单调 {@code seq}（自 1 起、跨进程续号）。
- * 心跳帧<b>不占</b>业务序号，只在独立空间里带 {@code heartbeatSeq}。T3-2 起每个业务帧
+ * <b>序号口径</b>：业务帧带单调 {@code seq}（自 1 起、跨进程续号）。
+ * 心跳帧<b>不占</b>业务序号，只在独立空间里带 {@code heartbeatSeq}。每个业务帧
  * 发放序号时同步 {@code SET ai:seq:<runId>}（发放即登记，TTL 与归档同寿）—— 归档写入可能
  * 部分失败（{@code ai:seq} 已推进而归档落后），续号候选 = max(归档末帧, {@code ai:seq}) + 1。
  * <b>出帧串行（S5c-3）</b>：取号、落归档、入队在同一 {@code emitLock} 内完成，
  * 多线程出帧的到达顺序与 seq 顺序一致。
  *
  * <p>
- * <b>帧时间戳口径（T4-3 后半）</b>：每帧在 {@link #frame} 构造时就带 {@code atMs}
+ * <b>帧时间戳口径</b>：每帧在 {@link #frame} 构造时就带 {@code atMs}
  * （服务端钟 epoch 毫秒），因此<b>实时投递帧与归档帧都含</b> {@code atMs}；<b>有时限</b>的挂起类帧
  * （即时执行类前端工具的 {@code frontend_tool_request}）的 {@code expiresAt} 与同一帧的
  * {@code atMs} 同钟单点取值，二者之差恒等于 {@code timeoutSeconds}
@@ -126,11 +126,11 @@ import java.util.concurrent.locks.LockSupport;
  * 确认卡与 {@code generative_form} 自 2026-10-20 起<b>没有到期时刻</b>（帧里不带这两个字段）。
  *
  * <h2>慢订阅者隔离</h2>
- * {@code emitLock} 内只保留：取号、落归档、<b>activity 的 1s 节流判定</b>（P3-04：
+ * {@code emitLock} 内只保留：取号、落归档、<b>activity 的 1s 节流判定</b>（
  * Redis 写已移到锁外；判定留在出帧点，僵尸判定的输入不随投递延迟漂移）、<b>帧入各订阅者队列</b>。
  * 网络写出全部走
- * <b>共享有界投递池</b>（工作线程数 T3-5 定值 8，{@code app.ai.sse.delivery-pool-size} 可配，
- * T3-5 压测定值）：
+ * <b>共享有界投递池</b>（工作线程数定值 8，{@code app.ai.sse.delivery-pool-size} 可配，
+ * 压测定值）：
  *
  * <p><b>资源修复批：锁内不得做"唤醒"侧的 Redis I/O。</b>唤醒订阅的生命周期
  * （{@code (P)SUBSCRIBE}/{@code (P)UNSUBSCRIBE}，容器 + 连接，时长不可控）与唤醒发布
@@ -145,18 +145,18 @@ import java.util.concurrent.locks.LockSupport;
  * 交付前的<b>低号补齐读</b>（{@link #catchUpFramesLocked}：按各订阅者游标最小值一次读出缺口，
  * 与入队同锁才能保证"先补低号、再投本帧"）。三者都是"读 + 入队"的同一原子拍，移出锁会重开乱序窗口。
  * <ul>
- * <li>每订阅者一条队列（实时段容量 T3-5 定值 256，{@code app.ai.sse.delivery-queue-capacity}
+ * <li>每订阅者一条队列（实时段容量定值 256，{@code app.ai.sse.delivery-queue-capacity}
  * 可配；生产者在 {@code emitLock} 内串行入队、单消费者摘除，故容量判定精确）
  * + 一个 CAS drain 独占标志：入队后 CAS 抢占 drain 权，抢不到说明在跑的 drain 会带走新帧
  * —— 单订阅者 FIFO 且一条慢连接至多占一个工作线程，慢订阅者的 TCP 背压不再阻塞整轮
  * （含心跳与同轮其他订阅者）；</li>
- * <li><b>drain 收尾顺序固定（R2 + L-143）</b>：先清 CAS 独占标志、再<b>抢回</b>投递权后判空 ——
+ * <li><b>drain 收尾顺序固定</b>：先清 CAS 独占标志、再<b>抢回</b>投递权后判空 ——
  * 倒序会丢"判空 → 他线程入队 CAS 失败 → 清标志退出"的 drain 窗口；而"抢回"是收尾的前置条件：
  * 抢不到说明另一个 drain 可能已取走尾帧、尚未写出，旧 drain 若此刻 {@code completeOne} 会抢在
- * 写出前关闭连接（W-01）。释放后的那一拍还要同时观察<b>终态收尾意图</b>：{@code completeWhenDrained}
+ * 写出前关闭连接。释放后的那一拍还要同时观察<b>终态收尾意图</b>：{@code completeWhenDrained}
  * 的 CAS 失败（本 drain 仍持权）后，责任回到本线程，只看帧面会漏掉它（I-1）；
  * <b>handoff 与 complete 二选一</b>，不靠无限等待兜底；收尾的"判空即关闭"还要与出帧在飞计数
- * 串行（8D/L-143）：已有 {@code emit} 宣告、尚未落档/入队时让位给它的 {@code finally}，
+ * 串行：已有 {@code emit} 宣告、尚未落档/入队时让位给它的 {@code finally}，
  * 否则刚归档的挂起请求帧会被清队列丢掉（"同毫秒关闭、请求帧未及交付"）；</li>
  * <li><b>池拒绝语义（R3）</b>：池任务提交被拒（池队列满）时摘除触发本次提交的订阅者
  * （显式 {@code emitter.complete()}，前端 onerror/onclose 后带 lastSeq 重挂补帧）；</li>
@@ -177,12 +177,12 @@ import java.util.concurrent.locks.LockSupport;
  * （与终态回放路径同一口径），异步 drain 因此不会在队列还留着尾帧（{@code done}/{@code error}/
  * {@code suspended}）时被 {@code emitter.complete()} 抢断；收尾不阻塞调用线程（生产调用点是
  * 轮终态线程的 {@code finally}，同步等排空会拖住轮次收尾）；</li>
- * <li><b>drain 每拍有界（P1-07 / I3）</b>：一个 drain 任务不再"清空整条队列"才退出 ——
+ * <li><b>drain 每拍有界</b>：一个 drain 任务不再"清空整条队列"才退出 ——
  * 直执模式每拍最多写 {@link #DRAIN_BATCH_FRAMES} 帧或占用 {@link #DRAIN_SLICE_MILLIS}；
  * 生产装配的单帧写出改成<b>异步</b>（{@link SseWriteBudget#writeAsync}）：投递线程不等
  * {@code future.get(15s)}，写出完成/超时回调继续下一帧。15s 预算、FIFO、CAS 独占权与
  * "正常慢客户端不提前驱逐"不变；</li>
- * <li><b>回放分页（P1-06 / I1 / I4）</b>：{@code replayAndAttach} 不再整窗读取 —— 首页用
+ * <li><b>回放分页</b>：{@code replayAndAttach} 不再整窗读取 —— 首页用
  * {@link FrameStore#replayMeta}（廉价元数据）+ {@code readRawFrom}（XRANGE + COUNT）真实分页，
  * 后续页同样 COUNT 读取；读在 {@code emitLock} <b>锁外</b>完成，回锁校验 closed/游标后才按
  * {@link #REPLAY_ENQUEUE_FRAMES} 帧 / {@link #REPLAY_ENQUEUE_BYTES} 字节（UTF-8）分批入队。
@@ -191,7 +191,7 @@ import java.util.concurrent.locks.LockSupport;
  * <li><b>回放批豁免</b>：回放入队不受实时容量 256 约束，上界 = Stream 归档窗口
  * （{@link RedisFrameStore#STREAM_WINDOW}，写侧 {@code MAXLEN ~} 天然裁剪）——
  * "队列容量 &lt; 归档窗口"不变量只约束实时段；分页只改变"一次放多少"，不改变豁免口径；</li>
- * <li><b>重挂收尾口径（L-143）</b>：快照终态的写入早于 {@code done} 落档，故 {@code terminal}
+ * <li><b>重挂收尾口径</b>：快照终态的写入早于 {@code done} 落档，故 {@code terminal}
  * 参数不决定是否订阅 —— <b>归档里有没有终帧</b>才决定"回放完收尾"还是"留挂等实时终帧"；
  * 差量空回放但 {@code lastSeq == done.seq} 由尾部探测关闭。保留挂接的边界：进程若死在
  * "快照终态、done 未落档"之间，<b>离线重挂</b>在回放读到底后进入终帧宽限 —— 每
@@ -213,7 +213,7 @@ import java.util.concurrent.locks.LockSupport;
  * 离开、或本实例转为驱动方都会停机；节拍体还会自检条件并自我取消（不漏停，也不"每 attach 一个定时器"）。
  *
  * <h2>包②：SSE 写侧超时预算（{@link SseWriteBudget}）</h2>
- * T3-1 解决了"慢订阅者不阻塞整轮"，但没有解决"慢订阅者占住投递池线程" ——
+ * 解决了"慢订阅者不阻塞整轮"，但没有解决"慢订阅者占住投递池线程" ——
  * {@code SseEmitter.send} 的阻塞式 socket 写，写侧超时只有容器兜底的一条：由
  * {@code server.tomcat.connection-timeout}（本配置 120s）派生（钉住版本 tomcat-embed-core
  * 10.1.54 的 {@code NioEndpoint#setSocketOptions} 会 {@code setWriteTimeout(getConnectionTimeout())}，
@@ -272,7 +272,7 @@ public class SseChatEmitter {
         return EVICTED_TOTAL.get();
     }
 
-    // ── 背压与回放分页的显式有界参数（P1-06 / P1-07） ─────────────────────────
+    // ── 背压与回放分页的显式有界参数 ─────────────────────────
 
     /**
      * 回放<b>每次归档读取</b>的帧数上限（锁内一次只读一页，读入后暂存在订阅者上下文里）。
@@ -306,7 +306,7 @@ public class SseChatEmitter {
     static final int REPLAY_PAGES_PER_BEAT = 4;
 
     /**
-     * 单拍 drain 的帧数上限（P1-07）：到点后经 {@link #finishDrain} 的接管分支重新排队。
+     * 单拍 drain 的帧数上限：到点后经 {@link #finishDrain} 的接管分支重新排队。
      *
      * <p>一个 drain 任务若"清空整条队列"，少量慢连接即可长期占满投递池线程，
      * 健康 run 的帧被饿死。每拍因此只处理有界帧数/时间片，剩余帧由新的 drain 任务继续
@@ -363,7 +363,7 @@ public class SseChatEmitter {
     private final FrameWakeListener wakeListener;
 
     /**
-     * T3-1：本写出器的投递执行器。生产 = 共享有界投递池；轻装配（测试）= 同步直执。
+     * 本写出器的投递执行器。生产 = 共享有界投递池；轻装配（测试）= 同步直执。
      */
     private final Executor deliveryExecutor;
 
@@ -406,7 +406,7 @@ public class SseChatEmitter {
     static final long IDENTITY_READ_BACKOFF_MAX_MS = 30_000L;
 
     /**
-     * <b>C-63：身份读异常的有界退避</b>（值 = 下一次允许读记录的时刻，epoch 毫秒；0 = 不退避）。
+     * <b>身份读异常的有界退避</b>（值 = 下一次允许读记录的时刻，epoch 毫秒；0 = 不退避）。
      *
      * <p>为什么需要：首次解析在 {@link #identityLock} 内做一次 Redis 读；读异常<b>不缓存</b>
      * （下一拍重试），于是 Redis 抖动时<b>每一帧</b>都会带着锁再读一次 —— 出帧热路径被一次
@@ -436,12 +436,12 @@ public class SseChatEmitter {
     private final SseWriteBudget writeBudget;
 
     /**
-     * T3-1：每订阅者实时队列容量（回放批豁免，见类注）。
+     * 每订阅者实时队列容量（回放批豁免，见类注）。
      */
     private final int queueCapacity;
 
     /**
-     * T3-10：单帧 JSON 的 UTF-8 字节上限
+     * 单帧 JSON 的 UTF-8 字节上限
      * （{@code app.ai.result-budget.ui.max-frame-bytes}，缺省 64KB）。
      *
      * <p>出帧路径经 {@link FrameStore#appendAndAllocateSeq} 的 {@link FrameStore.PayloadFactory}
@@ -470,7 +470,7 @@ public class SseChatEmitter {
     private final ToolResultLimiter resultLimiter;
 
     /**
-     * T3-1：订阅者 = emitter + 有界队列 + CAS drain 独占标志。
+     * 订阅者 = emitter + 有界队列 + CAS drain 独占标志。
      */
     private final List<Subscription> subscribers = new CopyOnWriteArrayList<>();
 
@@ -631,7 +631,7 @@ public class SseChatEmitter {
      *
      * <p>
      * 同一把锁也让 {@link #replayAndAttach} 的"回放收集 + 回放帧入队 + 挂订阅"成为
-     * 原子段落（S5c-2），消掉 reattach 的交接丢帧窗口。T3-1 起锁内不再做网络写出，
+     * 原子段落，消掉 reattach 的交接丢帧窗口。锁内不再做网络写出，
      * 但回放帧的<b>入队</b>仍在锁内先于挂订阅完成，交接原子性不变。
      */
     private final Object emitLock = new Object();
@@ -683,7 +683,7 @@ public class SseChatEmitter {
     private final AtomicBoolean textSegmentOpen = new AtomicBoolean(false);
 
     /**
-     * <b>L-91</b>：思考段是否已开（{@code message_start(kind=reasoning)} 只发一次）。
+     * 思考段是否已开（{@code message_start(kind=reasoning)} 只发一次）。
      *
      * <p>
      * 与 {@link #textSegmentOpen} 同构：思考段先于正文段出现（模型先想再答），且一段一轮
@@ -692,7 +692,7 @@ public class SseChatEmitter {
     private final AtomicBoolean reasoningSegmentOpen = new AtomicBoolean(false);
 
     /**
-     * <b>L-91</b>：当前思考段已接收的字符数（含待合帧部分，{@code message_end(chars)} 的对账来源）。
+     * 当前思考段已接收的字符数（含待合帧部分，{@code message_end(chars)} 的对账来源）。
      *
      * <p>
      * 与正文段同口径：{@code chars} = 本段 {@code delta} 文本长度之和 —— 前端按 delta 拼接渲染，
@@ -720,12 +720,12 @@ public class SseChatEmitter {
     private final AtomicBoolean terminating = new AtomicBoolean(false);
 
     /**
-     * <b>8D / L-143：正在 {@link #emit} 里的线程数</b>（含已进入方法、还没拿到 {@link #emitLock}
+     * <b>正在 {@link #emit} 里的线程数</b>（含已进入方法、还没拿到 {@link #emitLock}
      * 的那一段）。收尾判定只在它归零时才允许"判空即关闭"：
      * <ul>
      * <li>归零 ⇒ 没有"已宣告出帧、尚未落档/入队"的请求帧。判空是稳定的；</li>
      * <li>非零 ⇒ 把关闭让位给最后一个 emit 的 {@code finally}（{@link #closeDeferredSubscriptions}），
-     * 否则会出现"已落档的请求帧被收尾清队列丢掉"的 W-01 同毫秒形态。</li>
+     * 否则会出现"已落档的请求帧被收尾清队列丢掉"的同毫秒形态。</li>
      * </ul>
      *
      * <p>
@@ -770,7 +770,7 @@ public class SseChatEmitter {
     private final AtomicBoolean asyncWriteSubmitWarned = new AtomicBoolean();
 
     /**
-     * P3-04：业务活动锚点 / 心跳活动戳的<b>写侧节流</b>时钟（每写出器 = 每 run 一份）。
+     * 业务活动锚点 / 心跳活动戳的<b>写侧节流</b>时钟（每写出器 = 每 run 一份）。
      *
      * <p>值为"最近一次登记合流写的活动时刻"（帧的 {@code atMs}/${@code now}；0 = 尚未登记）。
      * 同一秒内的重复登记直接跳过，在飞写再由单飞任务取最大业务戳合并 —— 僵尸判据
@@ -1363,7 +1363,7 @@ public class SseChatEmitter {
         this.subscribers.remove(sub);
         sub.closed = true;
         sub.queue.clear();
-        // P1-06：分页回放的暂存也一并释放（否则关闭的连接会留下最多一页的帧引用）。
+        // 分页回放的暂存也一并释放（否则关闭的连接会留下最多一页的帧引用）。
         synchronized (this.emitLock) {
             abortReplayLocked(sub);
         }
@@ -1570,7 +1570,7 @@ public class SseChatEmitter {
     }
 
     /**
-     * <b>S5c-2 + T3-1</b>：重挂的原子交接 —— 回放帧收集（{@code LRANGE} 只读）、回放帧入队、
+     * 重挂的原子交接 —— 回放帧收集（{@code LRANGE} 只读）、回放帧入队、
      * 挂订阅在<b>同一把出帧锁</b>内完成；网络写出统一走异步队列（回放批豁免实时容量）。
      *
      * <p>
@@ -1579,7 +1579,7 @@ public class SseChatEmitter {
      *
      * @param terminal 该轮快照是否已终态（只作诊断口径：真正决定"回放完是否收尾"的是
      *                 归档里有没有 {@code done}/{@code error}，见 {@link #replayAndAttachWithStatus}）
-     * @return 首拍入队的回放帧数（P1-06 分页后为一页内的一批；异步写出前的入队口径）
+     * @return 首拍入队的回放帧数（分页后为一页内的一批；异步写出前的入队口径）
      */
     public int replayAndAttach(SseEmitter emitter, Long lastSeq, boolean terminal) {
         return replayAndAttachWithStatus(emitter, lastSeq, terminal).staged();
@@ -1593,7 +1593,7 @@ public class SseChatEmitter {
      * 还会用 {@link FrameStore#lastSeqIfKnown} 预检并回 503；这里保留第二道防线。
      *
      * <p>
-     * <b>L-143：收尾判据 = 归档里有没有终帧，而不是快照是否终态。</b>终态快照的写入早于
+     * <b>收尾判据 = 归档里有没有终帧，而不是快照是否终态。</b>终态快照的写入早于
      * {@code done} 帧的落档（{@code ResilientChatService#finish} 的顺序是
      * {@code store.save(DONE)} → 记忆/遥测收敛 → {@code out.done} → {@code out.complete}）。
      * 若在这里按"快照终态"就不挂订阅，回放排空后立即 EOF，随后才落档的 {@code done}
@@ -1629,7 +1629,7 @@ public class SseChatEmitter {
                 try {
                     plan = applyReplayStartLocked(sub, start, startCursor);
                 } catch (RuntimeException ex) {
-                    // M-2：回放入队抛异常时，刚挂上的订阅必须摘掉：它留在订阅表里会挡住唤醒订阅的释放，
+                    // 回放入队抛异常时，刚挂上的订阅必须摘掉：它留在订阅表里会挡住唤醒订阅的释放，
                     // 而这条连接根本不会交给客户端（异常让 controller 走错误响应）。
                     closeSubscription(sub, "replay enqueue failed: " + ex.getClass().getSimpleName());
                     throw ex;
@@ -1652,19 +1652,19 @@ public class SseChatEmitter {
                     boolean waitForLiveTerminalFrame = !archivedTerminal && !this.terminating.get();
                     if (waitForLiveTerminalFrame) {
                         if (plan.staged() > 0 || sub.isReplayActive()) {
-                            // P1-06：回放已按页读入 —— 即使第一页全部被过滤（staged=0），也要让 drain
+                            // 回放已按页读入 —— 即使第一页全部被过滤（staged=0），也要让 drain
                             // 继续把剩余页面读完；"队空才收尾"的判据里已经带上 replayActive。
                             kickDrain(sub);
                         }
                     } else {
                         // 回放已含终帧（或本轮已 complete，不会再有新帧）：排空回放后收尾，不悬挂。
-                        // P1-06：只有"回放读到底且队列排空"才允许 complete —— drain 的 ready 判据含
+                        // 只有"回放读到底且队列排空"才允许 complete —— drain 的 ready 判据含
                         // {@code !isReplayActive()}，因此这里只置收尾意图 + 起 drain。
                         sub.terminating = true;
                         if (!sub.isReplayActive() && sub.queue.isEmpty() && this.emitting.get() == 0) {
                             completeOne(sub);
                         } else {
-                            // 8D/L-143：在飞 emit 尚未落档/入队时不能据"空回放"关闭；kickDrain 排空后由
+                            // 在飞 emit 尚未落档/入队时不能据"空回放"关闭；kickDrain 排空后由
                             // finishDrain / 最后一个 emit 的 finally 收尾。
                             kickDrain(sub);
                         }
@@ -1684,7 +1684,7 @@ public class SseChatEmitter {
         sub.terminalExpected = terminal;
         long startCursor = Math.max(0L, ObjectUtils.getIfNull(lastSeq, 0L));
         // I-1 + 资源修复批：唤醒订阅<b>先于回放读</b>建立，且在<b>锁外</b>（订阅是 Redis 容器级 I/O）。
-        // I4：分页 Redis 读也在<b>锁外</b>完成 —— 读之后才回锁挂订阅并入队；回放游标覆盖读取期间
+        // 分页 Redis 读也在<b>锁外</b>完成 —— 读之后才回锁挂订阅并入队；回放游标覆盖读取期间
         // 新归档的帧，唤醒订阅覆盖"读之后、入队之前"的实时帧。
         ReplayStart start;
         boolean tailTerminal;
@@ -1769,7 +1769,7 @@ public class SseChatEmitter {
     /**
      * 归档里是否已有终帧（{@code done}/{@code error}）—— <b>取消收尾的幂等判据</b>。
      *
-     * <p><b>为什么不能用快照状态代替</b>（L-143 同一事实）：{@code store.save(CANCELLED)} 与
+     * <p><b>为什么不能用快照状态代替</b>：{@code store.save(CANCELLED)} 与
      * {@code out.done(...)} 是两个存储、两次写。save 成功而 done 被写门/投递丢弃时，快照已终态、
      * 归档里却没有终帧 —— "快照终态"因此<b>不能</b>证明"终帧已发"（{@code boot.log:6740/6741}
      * 正是同一判据同时拒绝了两者）。判据只能是归档本身。
@@ -1923,7 +1923,7 @@ public class SseChatEmitter {
      * 于是长轮次的 reattach 代价从"整轮全部帧"降到"差量"。没有 {@code seq} 的帧
      * 无法判定，按"照发"处理（宁可重复，不可丢帧）。
      *
-     * <p><b>P1-06</b>：回放分页后返回的是<b>首拍入队</b>的帧数（≤ 一批）；剩余页由 drain 续读并
+     * <p>回放分页后返回的是<b>首拍入队</b>的帧数（≤ 一批）；剩余页由 drain 续读并
      * 写出，读到底才 complete。帧数很小的回放（用例/短轮次）仍等于总帧数。
      *
      * @param lastSeq 前端已知的最大 seq；null = 全量回放
@@ -1939,7 +1939,7 @@ public class SseChatEmitter {
     public ReplayResult replayToWithStatus(SseEmitter emitter, Long lastSeq) {
         Subscription sub = new Subscription(emitter, true);
         long startCursor = Math.max(0L, ObjectUtils.getIfNull(lastSeq, 0L));
-        // I4：首页读在锁外，回锁只做校验 + 有界入队。
+        // 首页读在锁外，回锁只做校验 + 有界入队。
         ReplayStart start = readReplayStart(sub, lastSeq);
         ReplayResult plan;
         try {
@@ -1954,7 +1954,7 @@ public class SseChatEmitter {
                     return plan;
                 }
                 if (plan.staged() > 0 || sub.isReplayActive()) {
-                    // P1-06：还有页未读（replayActive）时也起 drain —— 一次性回放同样"读到底才收尾"。
+                    // 还有页未读（replayActive）时也起 drain —— 一次性回放同样"读到底才收尾"。
                     kickDrain(sub);
                 }
                 // 空回放不在这里立刻 complete：先出锁做尾部复查（首屏读之后可能又落档了帧）。
@@ -1973,7 +1973,7 @@ public class SseChatEmitter {
     }
 
     /**
-     * 回放结果：{@code staged} = <b>首拍</b>实际入队帧数（P1-06 分页后为一页内的一批；剩余页由
+     * 回放结果：{@code staged} = <b>首拍</b>实际入队帧数（分页后为一页内的一批；剩余页由
      * drain 续读，诊断/日志口径）；{@code degraded} = 本次回放有读失败；
      * {@code terminalFrame} = 已读到 done/error 终帧（不得再补 degraded error）；
      * {@code truncated} = <b>后端明确告知</b>"游标早于幸存窗口，确实少了一段"。
@@ -2015,7 +2015,7 @@ public class SseChatEmitter {
      * （{@code AI_REDIS_UNAVAILABLE / retryable=true / degraded=true}），再让 drain 把队列写完后
      * {@code completeOne}。终态与非终态都走这条出口 —— 非终态也不能悬挂。
      *
-     * <p><b>P1-06（分页）</b>：这里同时收口分页状态 —— 已读到的回放帧先按归档顺序全部入队，
+     * <p><b>分页</b>：这里同时收口分页状态 —— 已读到的回放帧先按归档顺序全部入队，
      * 放弃后续页（读降级后继续读只会得到不可信结果），typed error 因此仍是最后一帧。
      */
     private void finishDegradedReplay(Subscription sub, ReplayResult plan) {
@@ -2044,14 +2044,14 @@ public class SseChatEmitter {
                 log.error("degraded replay error frame serialization failed runId={}", this.runId, ex);
             }
         }
-        // terminating 让回放订阅在队列排空后收尾（无论快照终态与否；L-143 起回放订阅一律挂在
+        // terminating 让回放订阅在队列排空后收尾（无论快照终态与否；回放订阅一律挂在
         // 订阅表里，收尾判据统一走 drain 的队空分支）。
         sub.terminating = true;
         kickDrain(sub);
     }
 
     /**
-     * P1-06/I1：回放<b>第一页的读取</b>（<b>不持</b> {@link #emitLock}，I4）。
+     * 回放<b>第一页的读取</b>（<b>不持</b> {@link #emitLock}）。
      *
      * <p>生产路径 = {@code replayMeta}（末号 + 裁剪低水位，两次廉价探测）+
      * {@code readRawFrom}（XRANGE + COUNT，真实分页）—— 不再"整窗读取 + 解析 + 读后裁剪"。
@@ -2143,7 +2143,7 @@ public class SseChatEmitter {
 
     /**
      * 回放首页的<b>入队</b>（调用方持 {@link #emitLock}）：回锁后先校验订阅未关闭、游标仍是读取时
-     * 的位置，再按有界批入队（I4）。
+     * 的位置，再按有界批入队。
      */
     private ReplayResult applyReplayStartLocked(Subscription sub, ReplayStart start, long expectedCursor) {
         if (sub.closed || sub.replayCursor != expectedCursor) {
@@ -2464,7 +2464,7 @@ public class SseChatEmitter {
     }
 
     /**
-     * P1-06：drain 的<b>页空续读</b>入口：队列空但回放未读到底时，读下一页/入下一批（调用方在
+     * drain 的<b>页空续读</b>入口：队列空但回放未读到底时，读下一页/入下一批（调用方在
      * {@link #drain} 里，不持 {@code emitLock}）。
      *
      * <p>有界：一次调用最多读一页、入一批；调用方还按 {@link #REPLAY_PAGES_PER_BEAT} 限制单拍页数。
@@ -2565,7 +2565,7 @@ public class SseChatEmitter {
             }
             from = sub.replayCursor;
         }
-        // I4：分页 Redis 读在锁外（XRANGE + COUNT，一次一页）。读期间订阅可能被关闭/放弃，
+        // 分页 Redis 读在锁外（XRANGE + COUNT，一次一页）。读期间订阅可能被关闭/放弃，
         // 回锁后必须校验 closed / 游标未变 / 仍在分页，才允许把这一页并入暂存。
         ReplayPage page = readReplayPage(from);
         return isReplayPageMerged(sub, from, page);
@@ -2969,7 +2969,7 @@ public class SseChatEmitter {
     }
 
     /**
-     * <b>L-91：思考段增量</b>（{@code delta{kind:'reasoning'}}）。
+     * <b>思考段增量</b>（{@code delta{kind:'reasoning'}}）。
      *
      * <p>
      * 为什么是<b>喂键</b>而不是新帧型：帧类型集冻结在 16（{@code FrameTypeSetFrozenTest} 是双端
@@ -3118,7 +3118,7 @@ public class SseChatEmitter {
     }
 
     /**
-     * <b>L-91</b>：闭合思考段（{@code message_end(kind=reasoning, chars)}）；未开过段则是幂等空操作。
+     * 闭合思考段（{@code message_end(kind=reasoning, chars)}）；未开过段则是幂等空操作。
      *
      * <p>
      * 调用点由"段互斥"隐式保证：{@link #isTextStarted()}（正文段开始前）与 {@link #isTextEnded(int)}
@@ -3172,7 +3172,7 @@ public class SseChatEmitter {
      * 正文段 start（同一条消息只开一次；重复调用无副作用）。
      */
     public boolean isTextStarted() {
-        // L-91：段互斥 —— 正文开始前思考段必须先闭合（前端按段分流 delta，两段不得交叠）。
+        // 段互斥 —— 正文开始前思考段必须先闭合（前端按段分流 delta，两段不得交叠）。
         // 关思考段与开正文段必须同锁，否则并发的 reasoningDelta 可以插在
         // message_end(reasoning) 与 message_start(text) 之间（前端看到"两段交叠"）。
         try {
@@ -3193,7 +3193,7 @@ public class SseChatEmitter {
      * 正文段 end（带本段字符数，便于前端与 done 帧对账）；未开过段则不发（幂等）。
      */
     public boolean isTextEnded(int chars) {
-        // L-91：收尾同样先闭合思考段 —— 纯思考轮（一个字正文都没出）若只靠 textEnd 收尾，
+        // 收尾同样先闭合思考段 —— 纯思考轮（一个字正文都没出）若只靠 textEnd 收尾，
         // 思考段会永远停在"开着"的状态（前端会看到一段永不封口的段）。
         // 与 reasoningEnd 同锁，避免并发的思考 delta 落在正文收尾之后。
         try {
@@ -3346,7 +3346,7 @@ public class SseChatEmitter {
     }
 
     /**
-     * 工具结局帧（P0-1 统一信封的帧面）：{@code outcome/result/status/code/retryable/target} 同帧下发。
+     * 工具结局帧（统一信封的帧面）：{@code outcome/result/status/code/retryable/target} 同帧下发。
      *
      * <p>
      * {@code outcome} 是结局的<b>唯一事实源</b>，{@code outcome}/{@code code} 取自待决条目的持久化信封；
@@ -3416,7 +3416,7 @@ public class SseChatEmitter {
         }
         Map<String, Object> displayArgs = new LinkedHashMap<>(target);
         displayArgs.putAll(effectiveUserTextArgs);
-        // N9/S9：{@code result} 保留中文用户摘要回退，{@code userTextCode} 供前端本地化；
+        // {@code result} 保留中文用户摘要回退，{@code userTextCode} 供前端本地化；
         // 创建任务只读结构化任务号与 openWizard，不反解模型原文。
         frame.put("result", ToolResultUserText.forUser(outcome, pending.getName(), code, result, displayArgs));
         frame.put("userTextCode", ToolResultUserText.userTextCode(outcome, pending.getName(), code, displayArgs));
@@ -3680,7 +3680,7 @@ public class SseChatEmitter {
     /**
      * 同 {@link #unresolvedEnding(String, String, Map)}，额外声明"本结局是在身份不可确认/设施不可用
      * 时投递的"：把该帧标记为 {@link QueuedFrame#identityDegraded}（帧级许可），投递链只对这一帧
-     * 跳过身份闸，投递完即失效（P1-09 minor）。
+     * 跳过身份闸，投递完即失效。
      */
     int unresolvedEnding(String code, String message, Map<String, Object> extra, boolean identityDegraded) {
         List<Subscription> targets = new ArrayList<>();
@@ -3709,7 +3709,7 @@ public class SseChatEmitter {
                     if (sub.closed || sub.evicted.get()) {
                         continue;
                     }
-                    // P1-06：结局帧必须是这条连接上的最后一帧 —— 若该订阅者还在分页回放，
+                    // 结局帧必须是这条连接上的最后一帧 —— 若该订阅者还在分页回放，
                     // 先放弃后续页（暂存里是更早的归档帧，排在结局帧之后会造成乱序）。
                     abortReplayLocked(sub);
                     // 与入队同锁置位：并发出帧在该订阅者上不再入队新帧（结局帧之后不得再有帧）。
@@ -5105,7 +5105,7 @@ public class SseChatEmitter {
     }
 
     /**
-     * 帧骨架：{@code type} + {@code atMs}（T4-3 后半）。
+     * 帧骨架：{@code type} + {@code atMs}。
      *
      * <p>
      * {@code atMs} 在<b>帧构造时刻</b>取值 —— 帧一出生就带，故实时投递（{@link #emit} 里的
@@ -5120,7 +5120,7 @@ public class SseChatEmitter {
     }
 
     /**
-     * 业务活动锚点（{@code ai:activity}）按 run 约 1s 节流（P3-04）。
+     * 业务活动锚点（{@code ai:activity}）按 run 约 1s 节流。
      *
      * <p>节流判定留在出帧路径；实际写由 {@link #scheduleActivityTouch} 合流后投递到既有
      * delivery 执行器，不在 scheduler 或 {@code emitLock} 内做 Redis I/O。
@@ -5210,7 +5210,7 @@ public class SseChatEmitter {
     }
 
     /**
-     * <b>8D / L-143：出帧的在飞登记 + 收尾让位。</b>
+     * <b>出帧的在飞登记 + 收尾让位。</b>
      *
      * <p>
      * 收尾（{@link #completeWhenDrained} / {@link #finishDrain}）在"队列为空"这一拍还要看本计数：
@@ -5229,7 +5229,7 @@ public class SseChatEmitter {
      * <p><b>身份不可确认 ⇒ 这一拍明确失败</b>：本帧不落档、不投递（跳过），不写任何身份键；
      * 终帧改走"终帧未归档"恢复链。
      *
-     * <p><b>P1-09：这里没有"下一拍重试"。</b>帧是即时的，跳过后不会再被同一拍重发；
+     * <p><b>这里没有"下一拍重试"。</b>帧是即时的，跳过后不会再被同一拍重发；
      * 普通帧因此确实会缺席（只能靠前端重挂）—— 但<b>终帧（done/error）不得静默丢</b>：
      * 它没归档就等于这一轮在连接视角永远没结束（前端要等看门狗超时）。终帧命中本分支时改走
      * 既有的"终帧未归档"恢复链（{@link #closeSubscribersAfterUnarchivedTerminal}）：给在线订阅者
@@ -5505,7 +5505,7 @@ public class SseChatEmitter {
 
     /**
      * 同 {@link #closeSubscribersAfterUnarchivedTerminal()}，显式给出 additive 标记与日志原因
-     * （P1-09：身份不可确认导致的终帧未归档走同一条恢复链，但要在帧/日志里留下可区分的原因）。
+     * （身份不可确认导致的终帧未归档走同一条恢复链，但要在帧/日志里留下可区分的原因）。
      */
     private void closeSubscribersAfterUnarchivedTerminal(Map<String, Object> extra, String reason) {
         Map<String, Object> markers = new LinkedHashMap<>();
@@ -5798,7 +5798,7 @@ public class SseChatEmitter {
         boolean lagging = false;
         for (Subscription sub : this.subscribers) {
             if (sub.closed || sub.replayActive) {
-                // P1-06：回放中的订阅者由分页通道按归档顺序补齐，不参与实时补齐的读取下界
+                // 回放中的订阅者由分页通道按归档顺序补齐，不参与实时补齐的读取下界
                 // （否则每次实时出帧都会按"落后很多"的游标多读一批，且在回放通道之外重复入队）。
                 continue;
             }
@@ -5987,7 +5987,7 @@ public class SseChatEmitter {
     }
 
     /**
-     * 唤醒补帧（{@code fromOverride >= 0} = 本地续读的<b>真实游标</b>，I2）。
+     * 唤醒补帧（{@code fromOverride >= 0} = 本地续读的<b>真实游标</b>）。
      *
      * <p>每次回调只补 {@link #wakeBatchLimit()} 帧（{@code readRawFrom} 的 COUNT 分页）；
      * 补不完时<b>不再 PUBLISH</b>（那会让 N 个实例各广播一次 = N×B 放大），而是把"从已处理游标继续"
@@ -6093,7 +6093,7 @@ public class SseChatEmitter {
         long min = -1L;
         for (Subscription sub : this.subscribers) {
             if (sub.closed || sub.replayActive) {
-                // P1-06：回放中的订阅者由分页通道负责，不把它的游标当作唤醒读取下界
+                // 回放中的订阅者由分页通道负责，不把它的游标当作唤醒读取下界
                 // （它可能停在"已读到但尚未入队"的位置，参与 min 只会放大每次唤醒的读取量）。
                 continue;
             }
@@ -6192,7 +6192,7 @@ public class SseChatEmitter {
     }
 
     /**
-     * I2：唤醒批次补不完时的<b>本地续读</b>（不用 PUBLISH 制造 N×B 广播）。
+     * 唤醒批次补不完时的<b>本地续读</b>（不用 PUBLISH 制造 N×B 广播）。
      *
      * <p>用"已处理上界"作为真实游标，在投递执行器上再跑一拍；每拍仍有 {@link #wakeBatchLimit()} 上界。
      * 身份不可确认时直接放弃本拍（下一次唤醒/重挂会补，不读任何身份键）。
@@ -6227,7 +6227,7 @@ public class SseChatEmitter {
     }
 
     /**
-     * 单次唤醒回调最多补多少帧（P2-06：唤醒派发显式有界）。
+     * 单次唤醒回调最多补多少帧（唤醒派发显式有界）。
      *
      * <p>取"一条实时队列的容量"为一拍：既覆盖正常突发，又不让一次 Redis 订阅回调在
      * {@code emitLock} 内搬整个归档窗口。补不完时由本实例<b>本地续读</b>
@@ -6238,7 +6238,7 @@ public class SseChatEmitter {
     }
 
     /**
-     * 实时段入队（T3-1 不变量：队列容量 &lt; 归档窗口 3000）。
+     * 实时段入队（不变量：队列容量 &lt; 归档窗口 3000）。
      *
      * <p>
      * 队列本体无界、容量闸由本方法显式把守：所有生产者都在 {@code emitLock} 内串行入队、
@@ -6300,7 +6300,7 @@ public class SseChatEmitter {
      * <p><b>并发契约</b>：首次解析在 {@link #identityLock} 内完成，落定后才写回
      * {@link #deliveryIdentity}；落定前并发的调用方在锁上等待，避免"尚未落定"的 null 被当成身份结论。
      *
-     * <p><b>C-63：读异常退避（有界）</b>：失败后按 1s→30s 指数退避排下一次读，窗口内不进锁、
+     * <p><b>读异常退避（有界）</b>：失败后按 1s→30s 指数退避排下一次读，窗口内不进锁、
      * 不读记录；成功解析即清零。退避只影响"什么时候再试"，不改变身份结论。
      */
     private TenantUser resolveDeliveryIdentityLocked() {
@@ -6432,7 +6432,7 @@ public class SseChatEmitter {
     }
 
     /**
-     * 把队列里的帧按 FIFO 写给一个订阅者（T3-1：一条慢连接至多占一个工作线程）。
+     * 把队列里的帧按 FIFO 写给一个订阅者（一条慢连接至多占一个工作线程）。
      *
      * <p>
      * <b>R2 收尾顺序（固定，不可调换）</b>：先清 CAS 独占标志，再<b>抢回</b>并复查 —— 若先复查后清标志，
@@ -6440,7 +6440,7 @@ public class SseChatEmitter {
      * （drain 窗口丢失）。
      *
      * <p>
-     * <b>L-143/W-01：抢回是收尾的前置条件。</b>抢不到标志 ⇒ 已有另一个 drain 持有投递权
+     * <b>抢回是收尾的前置条件。</b>抢不到标志 ⇒ 已有另一个 drain 持有投递权
      * （生产者 kick 或上一轮接管），它可能刚 `poll` 走尾帧、还没进写出阶段
      * （{@code writeInFlight} 尚未置位）。此时旧 drain 若再看 {@code queue.isEmpty()} 就会误判
      * "队列已空"并 {@code completeOne}，抢在写出前关闭 emitter ⇒ 帧静默丢失。故：
@@ -6454,7 +6454,7 @@ public class SseChatEmitter {
      * 摘除时会让 {@code draining} 永远停在 true；② 出队元素带实时/回放标记，弹出实时帧时
      * 递减实时段计数（容量闸的判据，见 {@link #isLiveEnqueued}）。
      *
-     * <p><b>P1-07：每拍有界（帧数 + 时间片）。</b>一个 drain 任务若"清空整条队列"，
+     * <p><b>每拍有界（帧数 + 时间片）。</b>一个 drain 任务若"清空整条队列"，
      * 少量慢连接即可长期占满投递池线程。到点后直接返回，由 {@link #finishDrain} 的接管分支
      * 把剩余帧交给新的 drain 任务（CAS 独占权不释放给其它生产者插队，FIFO 与收尾语义不变）。
      * 队列空但回放未读到底时，按页续读（{@link #isReplayAdvanced}，单拍页数也有界）。
@@ -6471,7 +6471,7 @@ public class SseChatEmitter {
             }
             QueuedFrame frame = sub.queue.poll();
             if (frame == null) {
-                // P1-06：队空才续读回放；一页/一批都有界，页数也按单拍上限收敛。
+                // 队空才续读回放；一页/一批都有界，页数也按单拍上限收敛。
                 DrainReplayStep replay = drainReplayWhenEmpty(sub, replayPages);
                 replayPages = replay.replayPages();
                 if (replay.outcome() == DrainReplayOutcome.ADVANCE) {
@@ -6513,7 +6513,7 @@ public class SseChatEmitter {
 
     private DrainWriteOutcome drainQueuedFrame(Subscription sub, QueuedFrame frame) {
         if (this.writeBudget.isBudgeted()) {
-            // I3：异步写出 —— 本线程立即交还（不 future.get 等 15s），
+            // 异步写出 —— 本线程立即交还（不 future.get 等 15s），
             // 由写出完成回调继续下一帧；drain 独占权保持（suspended 时不走 finishDrain）。
             beginBudgetedWrite(sub, frame);
             return DrainWriteOutcome.SUSPENDED;
@@ -6550,7 +6550,7 @@ public class SseChatEmitter {
     }
 
     /**
-     * I3：提交一次<b>异步</b>预算写出（调用方在 drain 里；返回后 drain 挂起、CAS 投递权保持）。
+     * 提交一次<b>异步</b>预算写出（调用方在 drain 里；返回后 drain 挂起、CAS 投递权保持）。
      *
      * <p>写完成/超时/饱和都经回调继续：{@code SENT} 继续 drain 下一帧；其余按既有摘除语义收尾。
      * 15s 写预算、FIFO（写完成才取下一帧）与"不提前驱逐正常慢客户端"（预算未到不摘）都保持不变。
@@ -6661,13 +6661,13 @@ public class SseChatEmitter {
      * drain 收尾：先清投递权，再按"帧面 + 终态收尾意图"决定 handoff / complete / 退出。
      *
      * <p>
-     * <b>L-143/W-01：收尾前必须重新持权。</b>抢不到标志 ⇒ 另一个 drain 可能已经 `poll` 走尾帧、
+     * <b>收尾前必须重新持权。</b>抢不到标志 ⇒ 另一个 drain 可能已经 `poll` 走尾帧、
      * 还没进写出阶段（{@code writeInFlight} 尚未置位）；此时若按 {@code queue.isEmpty()}
      * 收尾，会抢在写出前关闭 emitter（SSE 完成后写必然失败 = 静默丢帧）。故 handoff 与 complete
      * 二选一，且判空只在本线程持权时做。
      *
      * <p>
-     * <b>L-143/I-1：释放后的观察必须同时看终态收尾意图。</b>{@code completeWhenDrained} 先写
+     * <b>释放后的观察必须同时看终态收尾意图。</b>{@code completeWhenDrained} 先写
      * {@code sub.terminating=true}、再 CAS 拿投递权；若因本 drain 持权而失败，那次写一定发生在
      * <b>本线程本次释放之前</b>。本线程在释放<b>之后</b>重新观察，必然读到它（volatile）并回到
      * 持权拍完成收尾；若由其他持权者接管，它的 {@code finishDrain} 也会重新观察。
@@ -6688,7 +6688,7 @@ public class SseChatEmitter {
             boolean ready;
             try {
                 synchronized (this.emitLock) {
-                    // 8D/L-143：判空必须在 emitLock 内，且同时看在飞 emit。否则"判空为真"之后、
+                    // 判空必须在 emitLock 内，且同时看在飞 emit。否则"判空为真"之后、
                     // completeOne 之前落档入队的请求帧会被随后的清队列丢掉（连接关闭顺序反了）。
                     ready = !sub.closed && (sub.terminal || sub.terminating) && sub.queue.isEmpty()
                             && !sub.replayActive && this.emitting.get() == 0;
@@ -6708,7 +6708,7 @@ public class SseChatEmitter {
             // 释放后再观察一拍：帧面（生产者 kick 失败的帧）与终态收尾意图（completeWhenDrained
             // 的 CAS 失败）都只能由本线程接住；都没有才允许退出。终态意图必须在 canTakeOverDrain
             // <b>之后</b>读：它可能正好落在本次观察期间（那时 CAS 失败，责任在本线程）。
-            // 8D/L-143：在飞 emit 让位给它自己的 finally（closeDeferredSubscriptions），
+            // 在飞 emit 让位给它自己的 finally（closeDeferredSubscriptions），
             // 这里不把"等它"变成自旋。
             boolean takeOver = canTakeOverDrain(sub);
             boolean terminalIntent = !sub.closed && (sub.terminal || sub.terminating) && this.emitting.get() == 0;
@@ -6873,7 +6873,7 @@ public class SseChatEmitter {
     }
 
     /**
-     * T4/T4-3：<b>有时限</b>的挂起等待的绝对到期时刻 = <b>本帧构造时刻的 {@code atMs}</b> + 等待上限。
+     * <b>有时限</b>的挂起等待的绝对到期时刻 = <b>本帧构造时刻的 {@code atMs}</b> + 等待上限。
      *
      * <p>
      * 只有即时执行类前端工具的 {@code frontend_tool_request} 会调用本方法：确认卡与
@@ -6996,7 +6996,7 @@ public class SseChatEmitter {
      * 它会在队空分支看到终态标志并 {@code completeOne}（见 {@link #drain} 的 {@code finally}）。
      *
      * <p>
-     * <b>8D / L-143：判空与 emit 串行。</b>判空在 {@link #emitLock} 内做，并且要求
+     * <b>判空与 emit 串行。</b>判空在 {@link #emitLock} 内做，并且要求
      * {@link #emitting} 归零；否则"判空为真"之后落档的请求帧会被 {@code completeOne} 的清队列
      * 丢掉（挂起请求帧与订阅者关闭同毫秒的形态）。在飞 emit 时本方法让位，由最后一个 emit 的
      * {@code finally}（{@link #closeDeferredSubscriptions}）补做收尾。
@@ -7015,7 +7015,7 @@ public class SseChatEmitter {
             boolean ready;
             try {
                 synchronized (this.emitLock) {
-                    // P1-06：分页回放未读到底时不得收尾（"读到底才允许终态 complete"）。
+                    // 分页回放未读到底时不得收尾（"读到底才允许终态 complete"）。
                     ready = sub.queue.isEmpty() && !sub.replayActive && this.emitting.get() == 0;
                     if (ready) {
                         completeOne(sub);
@@ -7052,7 +7052,7 @@ public class SseChatEmitter {
     }
 
     /**
-     * T3-1：一个订阅者的投递上下文 —— emitter + 帧队列 + CAS drain 独占标志。
+     * 一个订阅者的投递上下文 —— emitter + 帧队列 + CAS drain 独占标志。
      *
      * <p>
      * {@code queue} 本体无界：实时段容量由 {@link #isLiveEnqueued} 显式把守
@@ -7127,7 +7127,7 @@ public class SseChatEmitter {
         final AtomicBoolean writeTimedOut = new AtomicBoolean(false);
 
         /**
-         * <b>已排入但尚未收尾</b>的身份降级终结局条数（P1-09 minor：许可位在
+         * <b>已排入但尚未收尾</b>的身份降级终结局条数（许可位在
          * {@link QueuedFrame#identityDegraded} 上）。计入"仍在队列"与"已被 drain 弹出、正在异步写"
          * 两种情况 —— 因此写进行中其他身份闸（submitDrain/resume）仍能看到许可，不会误摘；
          * 订阅者收尾（{@link #closeSubscription}）时统一归零，不会永久放行。
@@ -7151,7 +7151,7 @@ public class SseChatEmitter {
         volatile long wakeFloor;
 
         /**
-         * <b>P1-06：分页回放游标与暂存</b>（guarded by {@link SseChatEmitter#emitLock}）。
+         * <b>分页回放游标与暂存</b>（guarded by {@link SseChatEmitter#emitLock}）。
          *
          * <p>{@code replayCursor} = 已从归档读到的最大 seq（下一页从它继续读）；
          * {@code replayPending} = 已读入但<b>尚未入队</b>的帧（按归档顺序，最多一页）；
@@ -7210,7 +7210,7 @@ public class SseChatEmitter {
 
         /**
          * true = 回放发完即收尾的投递上下文（{@link #replayToWithStatus} 的一次性回放，
-         * 不入订阅表）。{@link #replayAndAttachWithStatus} 自 L-143 起一律以 false 构造 ——
+         * 不入订阅表）。{@link #replayAndAttachWithStatus} 一律以 false 构造 ——
          * 它是否收尾由"归档里有没有终帧 + 本轮是否已 complete"决定（见该方法）。
          */
         final boolean terminal;
@@ -7240,7 +7240,7 @@ public class SseChatEmitter {
         final boolean live;
 
         /**
-         * 帧级"身份降级终结局"许可（P1-09 minor：放行不再挂在订阅者上）。
+         * 帧级"身份降级终结局"许可（放行不再挂在订阅者上）。
          *
          * <p>只有 {@code unresolvedEnding} 在身份不可确认/终帧未归档时排入的<b>合成终帧</b>为 true；
          * 写出链对这一帧跳过身份闸；队列计数在该帧被弹出后仍保持到订阅者收尾（异步写进行中

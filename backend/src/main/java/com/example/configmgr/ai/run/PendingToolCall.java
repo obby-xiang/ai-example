@@ -108,7 +108,7 @@ public class PendingToolCall {
     public static final String BLOCKED = "BLOCKED";
 
     /**
-     * 批策略跳过（P1-10）：同批次里上游 W/J/P 工具确定性失败（{@code outcome=failed 且
+     * 批策略跳过：同批次里上游 W/J/P 工具确定性失败（{@code outcome=failed 且
      * retryable=false}），本调用<b>未执行</b>。这是有着落的终态 —— 有信封（outcome=skipped、
      * code=UPSTREAM_FAILED）、有帧、有历史，模型侧每个 toolCallId 都有对应 ToolResponse。
      */
@@ -243,7 +243,7 @@ public class PendingToolCall {
     private String executedBy;
 
     /**
-     * 认领时刻（N5）：执行<b>之前</b>由 {@link RunStore#claimExecution} 写入，
+     * 认领时刻：执行<b>之前</b>由 {@link RunStore#claimExecution} 写入，
      * 与 {@link #executedAtMs}（执行完成时刻）分列，不再互相覆写。
      */
     @JsonProperty("claimedAtMs")
@@ -277,7 +277,7 @@ public class PendingToolCall {
     private long resolvedAtMs;
 
     /**
-     * R-160 M3：挂起等待的绝对到期时刻（epoch 毫秒；只有有时限的前端工具才算定）。
+     * 挂起等待的绝对到期时刻（epoch 毫秒；只有有时限的前端工具才算定）。
      * 包装类型：null = 无期限（确认门/表单/旧数据）。去超时裁决后前端不再据此倒计时或
      * 渲染「等待人工确认」静态兜底，本字段只作对账/取证口径。
      */
@@ -286,7 +286,7 @@ public class PendingToolCall {
     private Long expiresAt;
 
     /**
-     * R-160 M3：算定 expiresAt 的构造时刻（同帧单点取值；仅作对账口径，前端不据此武装倒计时）。
+     * 算定 expiresAt 的构造时刻（同帧单点取值；仅作对账口径，前端不据此武装倒计时）。
      */
     @JsonProperty("atMs")
     @JsonFormat(shape = JsonFormat.Shape.STRING)

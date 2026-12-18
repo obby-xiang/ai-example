@@ -274,7 +274,7 @@ public class LeaseService {
             """, Long.class);
 
     /**
-     * 抢租的三态结论（I4）：{@code ACQUIRED} 拿到；{@code HELD_ELSEWHERE} 别人持有；
+     * 抢租的三态结论：{@code ACQUIRED} 拿到；{@code HELD_ELSEWHERE} 别人持有；
      * {@code UNAVAILABLE} 设施不可用（Redis 宕机/超时）。
      *
      * <p>为什么必须区分后两者：{@code HELD_ELSEWHERE} 的语义是"这一轮已经有主，我什么都不该做"；
@@ -688,7 +688,7 @@ public class LeaseService {
      * 抢一份租约（只问"拿到没有"的薄包装，语义与三态见 {@link #acquire(String, Duration)}）。
      *
      * <p>调用方若需要区分"别人持有"与"设施不可用"，用 {@code acquire(...)} —— 把后者当"别人持有"
-     * 会让一次 Redis 抖动变成"全线拒绝续跑"（I4）。
+     * 会让一次 Redis 抖动变成"全线拒绝续跑"。
      *
      * @return 拿到（新抢或可重入）返回租约；被占用 / Redis 不可用返回 empty
      */
@@ -882,7 +882,7 @@ public class LeaseService {
     }
 
     /**
-     * 校验"本实例是否<b>仍然</b>持有该 epoch"（I3）：一次往返，比对在 Lua 内完成。
+     * 校验"本实例是否<b>仍然</b>持有该 epoch"：一次往返，比对在 Lua 内完成。
      *
      * <p>与 {@link #heldEpoch(String)} 的分工：{@code heldEpoch} 是<b>进程内视图</b>（零往返，但可能在
      * "租约已过期被接管、续租还没失败"的窗口里说谎）；本方法是<b>对着 Redis 的真值校验</b>，
@@ -1297,7 +1297,7 @@ public class LeaseService {
     }
 
     /**
-     * 开始续租，但每一拍先问一句"这一轮还需要我活着吗"（I7 僵尸续租）。
+     * 开始续租，但每一拍先问一句"这一轮还需要我活着吗"（僵尸续租）。
      *
      * <p>为什么需要存活判据：续租任务是不看业务的定时器。驱动线程死掉/轮次已收尾却没走到
      * {@code RunStore.save}（终态释放）时，定时器会把租约<b>永远</b>续下去 —— 别的实例既接不了管，

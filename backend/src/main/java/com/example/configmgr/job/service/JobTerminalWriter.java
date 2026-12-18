@@ -99,7 +99,7 @@ public class JobTerminalWriter {
                        int processed, int total, String successStep) {
         final boolean[] terminalWritten = {false};
         try {
-            // R-152：仅当 finish 实际落写终态（作业仍 PENDING/RUNNING）才联动任务态。
+            // 仅当 finish 实际落写终态（作业仍 PENDING/RUNNING）才联动任务态。
             // 迟到终态写被先到者胜守卫拦下时（作业已 CANCELLED/其它终态），不得 applyJobOutcome——
             // 否则任务行会被执行器迟到的 COMPLETED 翻回、破坏取消语义，终态守卫随之放行（CI MAJOR-2 根因）。
             // goToStep 的终态守卫（goToStep 版）对「任务 COMPLETED + 最终作业成功」恒抛

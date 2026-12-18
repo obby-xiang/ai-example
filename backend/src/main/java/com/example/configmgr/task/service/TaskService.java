@@ -131,7 +131,7 @@ public class TaskService {
     }
 
     /**
-     * R-137：仅供状态判定的裸取（不水合 items）—— 守卫只读 status/type，
+     * 仅供状态判定的裸取（不水合 items）—— 守卫只读 status/type，
      * 不该为一次布尔判定拉整份任务条目集合。
      */
     public Optional<Task> findByIdRaw(Long id) {
@@ -729,7 +729,7 @@ public class TaskService {
     }
 
     /**
-     * R-137（T4）步骤白名单：<b>事实源已上收到 {@link TaskSteps}</b>（步骤名/序列/首步/前后关系
+     * 步骤白名单：<b>事实源已上收到 {@link TaskSteps}</b>（步骤名/序列/首步/前后关系
      * 只有那一份；本类不再保留副本）。{@code DONE} 是两类任务通用的完成态。
      * ExportJobRunner 写 {@code EXPORT}、PublishJobRunner 写 {@code PUBLISH}，均在各自序列内。
      */
@@ -739,7 +739,7 @@ public class TaskService {
     public Task goToStep(Long taskId, String step) {
         Task task = taskRepository.findById(taskId)
                 .orElseThrow(() -> ResourceNotFoundException.of("Task", taskId));
-        // R-137 双守卫：①终态守卫（与 JobService.assertTaskNotFinalized / 前端 isCurrentTaskReadOnly 同口径）
+        // 双守卫：①终态守卫（与 JobService.assertTaskNotFinalized / 前端 isCurrentTaskReadOnly 同口径）
         assertTaskNotFinalized(task);
         // ②step 校验：非空 + 格式 + 按任务类型白名单（非法 → IllegalArgumentException → 400）
         if (StringUtils.isBlank(step)) {
@@ -804,7 +804,7 @@ public class TaskService {
     }
 
     /**
-     * R-137 终态守卫（goToStep 版，口径与 {@code JobService#createAndStart} 的
+     * 终态守卫（goToStep 版，口径与 {@code JobService#createAndStart} 的
      * {@code assertTaskNotFinalized} 同构）：CANCELLED 恒拒；COMPLETED 按类型核最终作业
      * （IMPORT→PUBLISH 成功、EXPORT→EXPORT 成功）；FAILED 放行。预检查 0 错误即置
      * COMPLETED 的导入任务跳步是主路径，不得误杀。

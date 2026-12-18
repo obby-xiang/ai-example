@@ -80,7 +80,7 @@ import java.util.stream.Collectors;
  * 不再提供独立的条件工具。工具批之间按真实结果刷新页面、任务与权威步骤，下一跳重新计算披露面。
  *
  * <p>创建任务的缺口已在 S4.4e 补齐（{@link #createTask}）：{@code create_task} 走 BACKEND 通道，
- * 与任务中心/REST 同一服务层，P1 N7 到此收口。
+ * 与任务中心/REST 同一服务层。
  *
  * <h2>元数据单一来源（2026-10-30 协议统一批）</h2>
  * 本类的工具<b>不再散写元数据副本</b>：
@@ -428,7 +428,7 @@ public class AiTools {
     // ==================== 任务创建（AI 可从零创建任务） ====================
 
     /**
-     * 任务创建：AI 从零建任务（P1 遗留 N7 的最后一个缺口接回）。
+     * 任务创建：AI 从零建任务。
      *
      * <p><b>与任务中心/REST 同一服务层（FR-5.4 单一事实源）</b>：直接调 {@link TaskService#create}，
      * 与 {@code POST /api/tasks}（{@code TaskController#create}）是同一条路径，标题缺省规则也一致
@@ -551,7 +551,7 @@ public class AiTools {
     static final String FRONTEND_STUB = "FRONTEND_STUB_SHOULD_NOT_RUN";
 
     /**
-     * 批量下载（R-156 / issue #9）。**单工具按数量分流**，避免模型逐个调用触发浏览器的
+     * 批量下载。**单工具按数量分流**，避免模型逐个调用触发浏览器的
      * 连续下载拦截（Chrome/Edge 默认阻止自动连续下载）：
      * <ul>
      * <li>1 个码 ⇒ 直出单文件 xlsx（与旧单文件工具行为一致）；</li>

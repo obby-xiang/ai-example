@@ -412,7 +412,7 @@ public class ToolRegistry implements SmartInitializingSingleton {
     }
 
     /**
-     * 执行类别（P1-10 批策略判定用）。未登记/未声明类别一律返回 null ——
+     * 执行类别（批策略判定用）。未登记/未声明类别一律返回 null ——
      * 停走只对<b>显式声明</b>的 W/J/P 生效，缺元数据不会让普通工具把整批停掉。
      */
     public ToolMeta.Category categoryOf(String name) {

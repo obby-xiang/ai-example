@@ -38,11 +38,11 @@ import java.util.stream.Collectors;
  * <li>风险 READ / 通道 BACKEND / 类别 R ⇒ 不走确认门、不进前端挂起（走既有披露-裁剪-台账全链）；</li>
  * <li>所有正文结果过 {@link KbText}：{@code <knowledge>} 定界 + "数据非指令"声明 + 定界符剥离 +
  * 8000 字符闸（分数与非必要调试信息一律不出现）。</li>
- * <li>结果转换器 = {@link PlainTextToolResultConverter}（L-88）：三个工具都返回文本，
+ * <li>结果转换器 = {@link PlainTextToolResultConverter}：三个工具都返回文本，
  * 不能走官方默认的 JSON 编码（那会把正文再套一层字符串字面量）。</li>
  * </ul>
  *
- * <h2>分页与模型侧限流同口径（L-87）</h2>
+ * <h2>分页与模型侧限流同口径</h2>
  * 页大小同时受 {@link ToolResultLimiter} 的<b>行预算</b>与字符预算约束：一页必须能被模型
  * <b>整页</b>看到 —— 否则限流器会按行切掉页尾（{@code </knowledge>} 与
  * {@code next_offset} 一起丢失），模型照 next_offset 翻页就会漏读被切掉的那段。
@@ -210,7 +210,7 @@ public class KbTools {
     }
 
     /**
-     * 读一页并按<b>模型侧预算</b>复核（L-87）：一页必须整页可见。
+     * 读一页并按<b>模型侧预算</b>复核：一页必须整页可见。
      *
      * <p>页大小 = 限流器预算 − 渲染开销（{@link #RENDER_ROWS_RESERVE}）；
      * 复核用与回填<b>同一个</b> {@link ToolResultLimiter} 判定 + {@link KbText} 的 8000 字闸：

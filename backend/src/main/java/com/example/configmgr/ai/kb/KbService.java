@@ -1007,7 +1007,7 @@ public class KbService {
      *
      * <p>行预算与模型侧 {@code app.ai.result-budget.model.max-rows} 同源（由调用方
      * {@code KbTools} 从限流器取数）：<b>在行边界上切页</b>，于是 {@code next_offset} 恰好是
-     * "这一页最后一个可见字符"的下一位 —— 模型照 next_offset 翻页不会跳读（L-87）。
+     * "这一页最后一个可见字符"的下一位 —— 模型照 next_offset 翻页不会跳读。
      * 先按字符切、再按行切，两者谁先到就按谁切；空页不会发生（至少前进 1 字符）。
      */
     public KbReadResult readDoc(String docId, String section, Integer offset, Integer maxChars, int maxRows) {

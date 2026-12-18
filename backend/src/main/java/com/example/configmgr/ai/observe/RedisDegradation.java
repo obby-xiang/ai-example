@@ -61,12 +61,12 @@ public final class RedisDegradation {
     public static final String A6_PENDING_READ = "a6.pending.read";
 
     /**
-     * L-139：挂起期续期的某个键 {@code EXPIRE} 失败（逐键 try，其余键照常续期）。
+     * 挂起期续期的某个键 {@code EXPIRE} 失败（逐键 try，其余键照常续期）。
      */
     public static final String L139_RENEW_KEY = "l139.renewKey";
 
     /**
-     * L-139：连接类失败后提前收手，本面剩余键<b>未尝试</b>续期（不再逐个等超时）。
+     * 连接类失败后提前收手，本面剩余键<b>未尝试</b>续期（不再逐个等超时）。
      */
     public static final String L139_RENEW_NOT_ATTEMPTED = "l139.renewNotAttempted";
 

@@ -153,7 +153,7 @@ public class StaleJobRecoveryRunner implements ApplicationRunner {
                 log.warn("Stale job task missing, recovery skipped jobId={} taskId={}", jobId, taskId);
                 return false;
             }
-            // P1-6：这条 PENDING/RUNNING 可能属于别的实例仍在跑的 runner。
+            // 这条 PENDING/RUNNING 可能属于别的实例仍在跑的 runner。
             // 活跃 → 跳过；读失败 → fail-closed 跳过（不用错误终态掩盖"无法确认"）。
             try {
                 if (heartbeatRegistry.isRunnerAlive(jobId)) {
