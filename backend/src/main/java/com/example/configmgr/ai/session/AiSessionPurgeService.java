@@ -931,26 +931,7 @@ public class AiSessionPurgeService {
         long deadline = System.nanoTime() + this.activeWait.toNanos();
         Set<String> settled = new LinkedHashSet<>();
         while (System.nanoTime() < deadline) {
-            boolean anyActive = false;
-            for (RunTarget run : runs) {
-                if (!run.active() || settled.contains(run.runId())) {
-                    continue;
-                }
-                try {
-                    RunSnapshot snapshot = this.runStore.get(run.runId());
-                    if (snapshot != null && !isTerminal(snapshot.getStatus())) {
-                        anyActive = true;
-                    } else {
-                        settled.add(run.runId());
-                    }
-                } catch (RuntimeException ex) {
-                    anyActive = true;
-                    log.warn("Session purge: failed to read snapshot while awaiting terminal runId={}", run.runId(),
-                            safeLogThrowable(ex));
-                    warnings.add("run[" + run.runId() + "]: 等待终态时读快照失败（" + safeFailure() + "）");
-                }
-            }
-            if (!anyActive) {
+            if (!isAnyRunActive(runs, settled, warnings)) {
                 return;
             }
             try {
@@ -961,6 +942,29 @@ public class AiSessionPurgeService {
                 return;
             }
         }
+    }
+
+    private boolean isAnyRunActive(List<RunTarget> runs, Set<String> settled, List<String> warnings) {
+        boolean anyActive = false;
+        for (RunTarget run : runs) {
+            if (!run.active() || settled.contains(run.runId())) {
+                continue;
+            }
+            try {
+                RunSnapshot snapshot = this.runStore.get(run.runId());
+                if (snapshot != null && !isTerminal(snapshot.getStatus())) {
+                    anyActive = true;
+                } else {
+                    settled.add(run.runId());
+                }
+            } catch (RuntimeException ex) {
+                anyActive = true;
+                log.warn("Session purge: failed to read snapshot while awaiting terminal runId={}", run.runId(),
+                        safeLogThrowable(ex));
+                warnings.add("run[" + run.runId() + "]: 等待终态时读快照失败（" + safeFailure() + "）");
+            }
+        }
+        return anyActive;
     }
 
     /**

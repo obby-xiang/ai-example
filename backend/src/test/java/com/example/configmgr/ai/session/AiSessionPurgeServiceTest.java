@@ -459,6 +459,105 @@ class AiSessionPurgeServiceTest {
 		verify(this.fixture.cancellations, times(1)).cancel("run-a", "test");
 	}
 
+	@Test
+	void activeWaitPollsUntilDeadlineAndDefersStillRunningRun() throws Exception {
+		seedRun("run-a", SESSION_A, RunSnapshot.RUNNING);
+		when(this.fixture.gate.currentRunId(SESSION_A)).thenReturn("run-a");
+		RunStore spyStore = org.mockito.Mockito.spy(this.fixture.store);
+		AiSessionPurgeService service = serviceWithActiveWait(spyStore, Duration.ofMillis(220));
+
+		long startedAt = System.nanoTime();
+		AiSessionPurgeService.PurgeResult result = service.purge(SESSION_A, "test");
+
+		assertThat(Duration.ofNanos(System.nanoTime() - startedAt))
+			.as("活跃等待必须轮询到窗口截止才退出")
+			.isGreaterThanOrEqualTo(Duration.ofMillis(180));
+		assertThat(result.complete()).isFalse();
+		assertThat(result.deferred()).hasSize(1);
+		assertThat(result.deferred().getFirst().runId()).isEqualTo("run-a");
+		assertThat(result.deferred().getFirst().reason()).isEqualTo("RUN_ACTIVE");
+		verify(spyStore, org.mockito.Mockito.atLeast(4)).get("run-a");
+	}
+
+	@Test
+	void activeWaitStopsEarlyWhenRunSettlesBeforeDeadline() throws Exception {
+		seedRun("run-a", SESSION_A, RunSnapshot.RUNNING);
+		when(this.fixture.gate.currentRunId(SESSION_A)).thenReturn("run-a");
+		RunStore realStore = this.fixture.store;
+		RunSnapshot running = realStore.get("run-a");
+		writeSnapshot("run-a", SESSION_A, RunSnapshot.DONE);
+		RunSnapshot done = realStore.get("run-a");
+		writeSnapshot("run-a", SESSION_A, RunSnapshot.RUNNING);
+		RunStore spyStore = org.mockito.Mockito.spy(realStore);
+		int[] calls = {0};
+		org.mockito.Mockito.doAnswer(invocation -> calls[0]++ < 2 ? running : done)
+			.when(spyStore).get("run-a");
+		AiSessionPurgeService service = serviceWithActiveWait(spyStore, Duration.ofSeconds(2));
+
+		long startedAt = System.nanoTime();
+		AiSessionPurgeService.PurgeResult result = service.purge(SESSION_A, "test");
+
+		assertThat(Duration.ofNanos(System.nanoTime() - startedAt))
+			.as("全部终态后必须提前结束等待")
+			.isLessThan(Duration.ofSeconds(1));
+		assertThat(result.complete()).isTrue();
+		assertThat(result.deferred()).isEmpty();
+		assertThat(this.fixture.fake.strings).doesNotContainKey(this.fixture.store.runKey("run-a"));
+	}
+
+	@Test
+	void readFailureDuringActiveWaitCountsRunActiveAndRecordsWarning() throws Exception {
+		seedRun("run-a", SESSION_A, RunSnapshot.RUNNING);
+		when(this.fixture.gate.currentRunId(SESSION_A)).thenReturn("run-a");
+		RunStore realStore = this.fixture.store;
+		RunStore spyStore = org.mockito.Mockito.spy(realStore);
+		int[] calls = {0};
+		org.mockito.Mockito.doAnswer(invocation -> {
+			if (calls[0]++ == 0) {
+				return realStore.get("run-a");
+			}
+			throw new IllegalStateException("snapshot read failed");
+		}).when(spyStore).get("run-a");
+		AiSessionPurgeService service = serviceWithActiveWait(spyStore, Duration.ofMillis(120));
+
+		AiSessionPurgeService.PurgeResult result = service.purge(SESSION_A, "test");
+
+		assertThat(result.complete()).isFalse();
+		assertThat(result.deferred()).hasSize(1);
+		assertThat(result.deferred().getFirst().runId()).isEqualTo("run-a");
+		assertThat(result.warnings())
+			.as("等待终态时读快照失败必须按活跃处理并记录 warning")
+			.anyMatch(warning -> warning.contains("等待终态时读快照失败"));
+		verify(spyStore, org.mockito.Mockito.atLeast(2)).get("run-a");
+	}
+
+	@Test
+	void interruptedActiveWaitRestoresInterruptFlagAndReturnsEarly() throws Exception {
+		seedRun("run-a", SESSION_A, RunSnapshot.RUNNING);
+		when(this.fixture.gate.currentRunId(SESSION_A)).thenReturn("run-a");
+		RunStore spyStore = org.mockito.Mockito.spy(this.fixture.store);
+		AiSessionPurgeService service = serviceWithActiveWait(spyStore, Duration.ofSeconds(2));
+
+		long startedAt = System.nanoTime();
+		Thread.currentThread().interrupt();
+		try {
+			AiSessionPurgeService.PurgeResult result = service.purge(SESSION_A, "test");
+
+			assertThat(Thread.currentThread().isInterrupted())
+				.as("awaitTerminal 捕获中断后必须恢复中断标志")
+				.isTrue();
+			assertThat(Duration.ofNanos(System.nanoTime() - startedAt))
+				.as("中断后必须提前返回而非等满 2s 窗口")
+				.isLessThan(Duration.ofSeconds(1));
+			assertThat(result.complete()).isFalse();
+			assertThat(result.deferred()).hasSize(1);
+			assertThat(result.deferred().getFirst().runId()).isEqualTo("run-a");
+			assertThat(result.deferred().getFirst().reason()).isEqualTo("RUN_ACTIVE");
+		} finally {
+			Thread.interrupted();
+		}
+	}
+
 	/**
 	 * <b>F3：驱动已死的取消轮必须被销毁流程收尾，销毁才能 complete</b>。
 	 *
@@ -530,6 +629,13 @@ class AiSessionPurgeServiceTest {
 				this.fixture.cancellations, this.fixture.memory,
 				this.fixture.guard, this.fixture.pendingStore, this.fixture.properties,
 				Duration.ZERO);
+	}
+
+	private AiSessionPurgeService serviceWithActiveWait(RunStore runStore, Duration activeWait) {
+		return new AiSessionPurgeService(this.fixture.fake.redis, runStore, this.fixture.gate,
+				this.fixture.cancellations, this.fixture.memory,
+				this.fixture.guard, this.fixture.pendingStore, this.fixture.properties,
+				activeWait);
 	}
 
 	@Test
