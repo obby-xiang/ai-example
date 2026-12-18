@@ -188,8 +188,8 @@ public class ListTasksResultViewProvider implements ToolResultViewProvider {
         try {
             taskId = Long.parseLong(id);
         } catch (NumberFormatException ex) {
-            log.warn("list_tasks history result row has a non-numeric task id (row skipped) toolCallId={} "
-                    + "idLength={} lineLength={}", toolCallId, StringUtils.length(id), StringUtils.length(line), ex);
+            log.warn("list_tasks history result row has a non-numeric task id (row skipped) toolCallId={} idLength={} lineLength={}",
+                    toolCallId, StringUtils.length(id), StringUtils.length(line), ex);
             return Map.of();
         }
         Map<String, Object> row = new LinkedHashMap<>();

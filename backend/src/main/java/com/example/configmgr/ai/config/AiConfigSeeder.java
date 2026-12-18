@@ -104,8 +104,7 @@ public class AiConfigSeeder implements ApplicationRunner {
         }
         if (StringUtils.isBlank(envKey)) {
             if (existing == 0) {
-                log.info("AI config seeding skipped: ai_provider empty and no AI_API_KEY/DEEPSEEK_API_KEY configured"
-                        + " (/health degrades to 503 AI_UNAVAILABLE)");
+                log.info("AI config seeding skipped: ai_provider empty and no AI_API_KEY/DEEPSEEK_API_KEY configured (/health degrades to 503 AI_UNAVAILABLE)");
             } else {
                 log.info("AI config seeding skipped: no env key configured (seed-force only re-seeds existing ENV_SEED rows)");
             }

@@ -140,11 +140,11 @@ public class RedisAvailability {
         this.lastError = error;
         if (wasAvailable) {
             if (cause == null) {
-                log.warn("Redis preflight probe failed, AI endpoints fail fast from now on"
-                        + " (503 AI_REDIS_UNAVAILABLE) error={}", error);
+                log.warn("Redis preflight probe failed, AI endpoints fail fast from now on (503 AI_REDIS_UNAVAILABLE) error={}",
+                        error);
             } else {
-                log.warn("Redis preflight probe failed, AI endpoints fail fast from now on"
-                        + " (503 AI_REDIS_UNAVAILABLE) error={}", error, cause);
+                log.warn("Redis preflight probe failed, AI endpoints fail fast from now on (503 AI_REDIS_UNAVAILABLE) error={}",
+                        error, cause);
             }
         }
     }

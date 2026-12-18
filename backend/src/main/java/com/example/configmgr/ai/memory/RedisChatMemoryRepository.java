@@ -606,8 +606,8 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
         if (applied != null && applied == CAS_SUPERSEDED) {
             discardStaging(conversationId, merge.stagingKey());
             // 写回期间历史被清空：放弃这一笔。重试等于把手里那份清空前的历史再写一遍。
-            log.warn("memory cleared during this write-back (generation changed), abandoning write conversationId={} runId={}"
-                    + " (pre-clear turns must not resurrect history)", conversationId, turn == null ? null : turn.runId());
+            log.warn("memory cleared during this write-back (generation changed), abandoning write conversationId={} runId={} (pre-clear turns must not resurrect history)",
+                    conversationId, turn == null ? null : turn.runId());
             return MergeAttemptOutcome.SUPERSEDED;
         }
         if (applied != null && applied > 0L) {
@@ -782,8 +782,8 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
         if (stagingKey != null) {
             deleteStagingQuietly(conversationId, stagingKey);
         }
-        log.warn("whole-window write-back abandoned: window rewritten by another writer after compaction (expected version={}) conversationId={}"
-                + " (no retry, no overwrite with stale content)", baseline.version(), conversationId);
+        log.warn("whole-window write-back abandoned: window rewritten by another writer after compaction (expected version={}) conversationId={} (no retry, no overwrite with stale content)",
+                baseline.version(), conversationId);
         return false;
     }
 
@@ -946,8 +946,8 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
     private void discardWrittenMemory(String conversationId, String finalKey) {
         try {
             this.redis.delete(finalKey);
-            log.warn("session purged (purge guard active): deleting conversation memory key conversationId={} key={}"
-                    + " (write-back must not survive, landed or not)", conversationId, finalKey);
+            log.warn("session purged (purge guard active): deleting conversation memory key conversationId={} key={} (write-back must not survive, landed or not)",
+                    conversationId, finalKey);
         } catch (RuntimeException ex) {
             log.warn("undoing memory write-back failed (key has TTL; reconcile/delete by this key) conversationId={} key={}", conversationId,
                     finalKey, ex);

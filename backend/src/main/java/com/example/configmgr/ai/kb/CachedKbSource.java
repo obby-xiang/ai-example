@@ -590,8 +590,7 @@ public class CachedKbSource implements KbSource, AutoCloseable {
         boolean terminated = MoreExecutors.shutdownAndAwaitTermination(this.leaseScheduler,
                 LEASE_SCHEDULER_SHUTDOWN_MILLIS, TimeUnit.MILLISECONDS);
         if (!terminated) {
-            log.warn("KB cache lease scheduler did not terminate within shutdown budget "
-                            + "pool={} role={} budgetMs={}",
+            log.warn("KB cache lease scheduler did not terminate within shutdown budget pool={} role={} budgetMs={}",
                     "kb-cache-lease", "leaseScheduler", LEASE_SCHEDULER_SHUTDOWN_MILLIS);
         }
     }

@@ -560,8 +560,8 @@ public class FrameWakeListener {
                 WakeTarget promoted = bucket.targets.iterator().next();
                 bucket.confirmed.add(promoted);
                 if (log.isDebugEnabled()) {
-                    log.debug("frame wake last confirmed subscriber left but live targets "
-                            + "remain, promoting to confirmed runId={} identity={} generation={}", registration.runId(), registration.identity(), bucket.generation);
+                    log.debug("frame wake last confirmed subscriber left but live targets remain, promoting to confirmed runId={} identity={} generation={}",
+                            registration.runId(), registration.identity(), bucket.generation);
                 }
             }
         }

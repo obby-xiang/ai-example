@@ -186,8 +186,7 @@ public class JobWatchdog {
         long scanPeriodMs = scanPeriod().toMillis();
         this.scanTask = this.scheduler.scheduleWithFixedDelay(
                 this::scanSafely, scanPeriodMs, scanPeriodMs, TimeUnit.MILLISECONDS);
-        log.info("Job watchdog started scanPeriod={} heartbeatInterval={} deadMultiplier={} maxExecutionTime={}"
-                        + " beatTtl={} runnerActiveStore={}",
+        log.info("Job watchdog started scanPeriod={} heartbeatInterval={} deadMultiplier={} maxExecutionTime={} beatTtl={} runnerActiveStore={}",
                 scanPeriod(), heartbeatInterval(), deadMultiplier(), maxExecutionTime(),
                 this.heartbeatRegistry.beatTtl(), this.heartbeatRegistry.isRedisMode() ? "redis" : "memory");
     }
@@ -221,8 +220,7 @@ public class JobWatchdog {
         boolean terminated = MoreExecutors.shutdownAndAwaitTermination(this.scheduler,
                 WATCHDOG_SHUTDOWN_WAIT_MILLIS, TimeUnit.MILLISECONDS);
         if (!terminated) {
-            log.warn("Job watchdog scheduler did not terminate within shutdown budget "
-                            + "pool={} role={} budgetMs={}",
+            log.warn("Job watchdog scheduler did not terminate within shutdown budget pool={} role={} budgetMs={}",
                     "job-watchdog", "scheduler", WATCHDOG_SHUTDOWN_WAIT_MILLIS);
         }
     }

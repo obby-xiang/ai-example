@@ -54,8 +54,7 @@ public final class ExecutorShutdownLifecycle implements AutoCloseable {
                 boolean terminated = MoreExecutors.shutdownAndAwaitTermination(
                         executor, remainingNanos, TimeUnit.NANOSECONDS);
                 if (!terminated) {
-                    log.warn("Executor shutdown lifecycle pool did not terminate within shared budget "
-                                    + "poolIndex={} poolCount={} remainingBudgetMs={} totalBudgetMs={} executor={}",
+                    log.warn("Executor shutdown lifecycle pool did not terminate within shared budget poolIndex={} poolCount={} remainingBudgetMs={} totalBudgetMs={} executor={}",
                             index, this.executors.size(), TimeUnit.NANOSECONDS.toMillis(remainingNanos),
                             this.shutdownBudget.toMillis(), executor.getClass().getName());
                 }

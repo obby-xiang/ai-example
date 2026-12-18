@@ -326,8 +326,8 @@ public class StartupResumeRunner {
         }
         Duration delay = this.properties.getResume().getStartupDelay();
         long jitterMs = startupJitterMs();
-        log.info("startup auto-resume scheduled: delay={} jitter={}ms "
-                + "(bounded stagger, avoids multi-instance scan collision)", delay, jitterMs);
+        log.info("startup auto-resume scheduled: delay={} jitter={}ms (bounded stagger, avoids multi-instance scan collision)",
+                delay, jitterMs);
         long waitMs = (delay == null || delay.isZero() || delay.isNegative() ? 0L : delay.toMillis()) + jitterMs;
         this.sweepExecutor.schedule(this::startupScanQuietly, waitMs, TimeUnit.MILLISECONDS);
     }
@@ -462,8 +462,8 @@ public class StartupResumeRunner {
         }
         this.scanned.set(false);
         if (attempt >= STARTUP_SCAN_ATTEMPTS) {
-            log.info("startup auto-resume deferred: single-flight seat not acquired within "
-                    + "{} ticks (another instance/this process scanning; coverage not lost)", attempt);
+            log.info("startup auto-resume deferred: single-flight seat not acquired within {} ticks (another instance/this process scanning; coverage not lost)",
+                    attempt);
             return;
         }
         ScheduledExecutorService scheduler = this.sweepExecutor;
@@ -648,8 +648,7 @@ public class StartupResumeRunner {
         report.put("zombieAgeMs", zombieAgeMs);
         report.put("scanLease", flight.outcome());
         this.lastSweep = report;
-        log.info("runtime dead-run sweep done: candidates={} resumed={} finalized={} "
-                        + "expired={} skipped={} (zombieAge={}, single-flight={})",
+        log.info("runtime dead-run sweep done: candidates={} resumed={} finalized={} expired={} skipped={} (zombieAge={}, single-flight={})",
                 candidates.size(), result.resumed().size(), result.finalized().size(), result.expired().size(),
                 result.skipped().size(), this.properties.getResume().getZombieAge(), flight.outcome());
         return report;
@@ -1549,8 +1548,7 @@ public class StartupResumeRunner {
      */
     public void startRuntimeSweep() {
         if (!this.properties.getResume().isRuntimeSweepEnabled()) {
-            log.info("runtime dead-run sweep not registered (app.ai.resume.runtime-sweep-enabled=false): "
-                    + "startup scan and reattach self-heal still active");
+            log.info("runtime dead-run sweep not registered (app.ai.resume.runtime-sweep-enabled=false): startup scan and reattach self-heal still active");
             return;
         }
         Duration interval = this.properties.getResume().getRuntimeSweepInterval();
@@ -1600,8 +1598,7 @@ public class StartupResumeRunner {
                 boolean terminated = MoreExecutors.shutdownAndAwaitTermination(this.sweepExecutor,
                         SWEEP_EXECUTOR_SHUTDOWN_MILLIS, TimeUnit.MILLISECONDS);
                 if (!terminated) {
-                    log.warn("Runtime sweep executor did not terminate within shutdown budget "
-                                    + "pool={} role={} budgetMs={}",
+                    log.warn("Runtime sweep executor did not terminate within shutdown budget pool={} role={} budgetMs={}",
                             "startup-resume-sweep", "sweepExecutor", SWEEP_EXECUTOR_SHUTDOWN_MILLIS);
                 }
             }

@@ -197,8 +197,8 @@ public final class ResultViews {
         try {
             return AiJsonUtils.OBJECT_MAPPER.writeValueAsBytes(candidate.toMap()).length;
         } catch (Exception ex) {
-            log.warn("result view byte sizing failed; treating candidate as oversized viewId={} source={} "
-                    + "shown={} total={}", id, source, shown, total, ex);
+            log.warn("result view byte sizing failed; treating candidate as oversized viewId={} source={} shown={} total={}",
+                    id, source, shown, total, ex);
             return Integer.MAX_VALUE;
         }
     }

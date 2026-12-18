@@ -787,8 +787,7 @@ public class RedisFrameStore implements FrameStore {
                     // 记下降级位：下一次取号据此强制重读末号（自我修复），而不是"只承诺不重试"。
                     state.repairDegraded.set(true);
                     if (state.repairDegradedWarned.compareAndSet(false, true)) {
-                        log.warn("seq fallback repair degraded runId={} (archive tail unreadable; "
-                                        + "returning auto-increment seq; later allocations keep retrying)",
+                        log.warn("seq fallback repair degraded runId={} (archive tail unreadable; returning auto-increment seq; later allocations keep retrying)",
                                 runId);
                     }
                 } else {
@@ -802,8 +801,7 @@ public class RedisFrameStore implements FrameStore {
             throw new IllegalStateException("Sequence script could not confirm uniqueness (failed to read consecutive archive tail sequences)");
         } catch (Exception ex) {
             long fallback = nextFallbackSeq(runId);
-            log.warn("seq allocation degraded to in-process counter runId={} seq={} "
-                            + "(Redis unavailable; cross-instance ordering not guaranteed)",
+            log.warn("seq allocation degraded to in-process counter runId={} seq={} (Redis unavailable; cross-instance ordering not guaranteed)",
                     runId, fallback, ex);
             return fallback;
         }
@@ -1066,8 +1064,8 @@ public class RedisFrameStore implements FrameStore {
         restoreRejectedSeq(frame, exactSeq);
         RedisDegradation.record(RedisDegradation.A7_FRAME_APPEND);
         if (state.appendFailureWarned.compareAndSet(false, true)) {
-            log.warn("event log archive failed runId={} type={} (frame not archived/delivered, "
-                    + "cursor not advanced; further same failures only counted)", runId, type);
+            log.warn("event log archive failed runId={} type={} (frame not archived/delivered, cursor not advanced; further same failures only counted)",
+                    runId, type);
         } else {
             if (log.isDebugEnabled()) {
                 log.debug("event log archive failed runId={} type={} (already counted, no duplicate warning this turn)", runId, type);
@@ -1114,8 +1112,8 @@ public class RedisFrameStore implements FrameStore {
         try {
             return AiJsonUtils.OBJECT_MAPPER.writeValueAsBytes(frame);
         } catch (Exception ex) {
-            log.warn("event log serialization failed runId={} type={} "
-                    + "(frame not archived; invisible cross-instance)", runId, type, ex);
+            log.warn("event log serialization failed runId={} type={} (frame not archived; invisible cross-instance)",
+                    runId, type, ex);
             return null;
         }
     }
@@ -1352,8 +1350,8 @@ public class RedisFrameStore implements FrameStore {
         if (!tail.ok()) {
             if (afterSeq <= 0L) {
                 // I-1：全量回放时末号未知且没有可读帧 —— 不能用"最旧窗口"冒充最新帧，宁可这一拍不回放。
-                log.warn("event log tail unknown but full replay required runId={} "
-                        + "(refusing to fall back to oldest window; returning degraded empty)", runId);
+                log.warn("event log tail unknown but full replay required runId={} (refusing to fall back to oldest window; returning degraded empty)",
+                        runId);
                 return new FrameStore.ReadResult(List.of(), true, truncated, gapFrom, gapTo);
             }
             return new FrameStore.ReadResult(readRange(runId, afterSeq, window, true), true, truncated, gapFrom, gapTo);
@@ -1810,17 +1808,15 @@ public class RedisFrameStore implements FrameStore {
         if (byBudget < minWindow()) {
             RedisDegradation.record(RedisDegradation.C1_STREAM_BYTE_FLOOR);
             if (state.byteFloorWarned.compareAndSet(false, true)) {
-                log.warn("event log byte budget below minimum window runId={} budget={}B maxFrame={}B minWindow={} "
-                                + "(keeping {} entries; bytes exceed budget; raise app.ai.stream.byte-budget or check frame limit)", runId, byteBudget(),
-                        observedMax, minWindow(), window);
+                log.warn("event log byte budget below minimum window runId={} budget={}B maxFrame={}B minWindow={} (keeping {} entries; bytes exceed budget; raise app.ai.stream.byte-budget or check frame limit)",
+                        runId, byteBudget(), observedMax, minWindow(), window);
             }
             return;
         }
         RedisDegradation.record(RedisDegradation.C1_STREAM_BYTE_CAP);
         if (state.byteCapWarned.compareAndSet(false, true)) {
-            log.warn("event log trimmed by byte budget runId={} budget={}MiB maxFrame={}B window={} "
-                            + "(count window {}): earlier frames no longer replayable (delta reads unaffected)", runId, byteBudget() / (1024 * 1024), observedMax, window,
-                    this.streamWindow);
+            log.warn("event log trimmed by byte budget runId={} budget={}MiB maxFrame={}B window={} (count window {}): earlier frames no longer replayable (delta reads unaffected)",
+                    runId, byteBudget() / (1024 * 1024), observedMax, window, this.streamWindow);
         }
     }
 

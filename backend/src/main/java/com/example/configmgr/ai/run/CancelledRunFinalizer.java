@@ -192,8 +192,7 @@ public class CancelledRunFinalizer {
                 boolean terminated = MoreExecutors.shutdownAndAwaitTermination(this.retryExecutor,
                         RETRY_EXECUTOR_SHUTDOWN_MILLIS, TimeUnit.MILLISECONDS);
                 if (!terminated) {
-                    log.warn("Cancel finalize retry executor did not terminate within shutdown budget "
-                                    + "pool={} role={} budgetMs={}",
+                    log.warn("Cancel finalize retry executor did not terminate within shutdown budget pool={} role={} budgetMs={}",
                             "cancel-finalize-retry", "retryExecutor", RETRY_EXECUTOR_SHUTDOWN_MILLIS);
                 }
             } catch (Throwable ex) {
@@ -388,8 +387,8 @@ public class CancelledRunFinalizer {
         int max = this.properties.getPark().getMaxDispatchRetries();
         if (max <= 0 || attempt > max) {
             finish(runId, key);
-            log.error("cancel finalize not settled after {} handoffs runId={} cause={} (cancel "
-                    + "fact still in ai:cancel key; next cancel/resume/startup scan retriggers)", max, runId, cause);
+            log.error("cancel finalize not settled after {} handoffs runId={} cause={} (cancel fact still in ai:cancel key; next cancel/resume/startup scan retriggers)",
+                    max, runId, cause);
             return;
         }
         reschedule(runId, key, cause, leaseHeldElsewhere ? leaseRetryDelay() : delayFor(attempt), identity);

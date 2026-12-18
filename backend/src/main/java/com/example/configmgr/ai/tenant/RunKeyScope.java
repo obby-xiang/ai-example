@@ -185,8 +185,8 @@ public final class RunKeyScope {
             long userId = Long.parseLong(StringUtils.substringAfter(numbers, ":"));
             return new RunRef(tenantId, userId, runId);
         } catch (NumberFormatException ex) {
-            log.warn("run scoped key has a non-numeric identity tag; treating as unowned prefixLength={} "
-                    + "keyLength={}", StringUtils.length(prefix), StringUtils.length(key), ex);
+            log.warn("run scoped key has a non-numeric identity tag; treating as unowned prefixLength={} keyLength={}",
+                    StringUtils.length(prefix), StringUtils.length(key), ex);
             return null;
         }
     }

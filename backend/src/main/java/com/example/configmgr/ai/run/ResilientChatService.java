@@ -531,8 +531,7 @@ public class ResilientChatService {
             registered = true;
             ownership = takeDriveOwnership(runId);
             if (!ownership.owned()) {
-                log.warn("first-turn drive rejected runId={}: resume authority already held by "
-                        + "another instance (avoid double drive; terminal state/frame owned by holder)", runId);
+                log.warn("first-turn drive rejected runId={}: resume authority already held by another instance (avoid double drive; terminal state/frame owned by holder)", runId);
                 return;
             }
             FirstTurnExecution execution = prepareFirstTurnExecution(runId, out, setup, keepalive);
@@ -657,8 +656,7 @@ public class ResilientChatService {
                     setup.request().clientRequestId(), setup.transcriptText(), setup.turnStartedAtMs());
             recordTranscriptUser(runId, setup.sessionId(), setup.transcriptText(), setup.turnStartedAtMs());
         } catch (RuntimeException ex) {
-            log.warn("minimal snapshot for compaction-time cancel failed runId={} "
-                    + "(cancel finalize without snapshot; terminal frame unchanged)", runId, ex);
+            log.warn("minimal snapshot for compaction-time cancel failed runId={} (cancel finalize without snapshot; terminal frame unchanged)", runId, ex);
         }
         cancelTerminal(runId, setup.sessionId(), null, 0, null, out,
                 new TurnContext(setup.systemTokens(), setup.toolsTokens(), setup.inputTokens(),
@@ -687,8 +685,7 @@ public class ResilientChatService {
     }
 
     private long traceFirstTurn(String runId, FirstTurnSetup setup, Compaction compaction) {
-        log.info("AI turn start runId={} sessionId={} sessionExists={} context={} disclosedTools={} "
-                        + "firstPacketTimeout={} interPacketTimeout={} maxAttempts={} totalBudget={}", runId, setup.sessionId(),
+        log.info("AI turn start runId={} sessionId={} sessionExists={} context={} disclosedTools={} firstPacketTimeout={} interPacketTimeout={} maxAttempts={} totalBudget={}", runId, setup.sessionId(),
                 setup.isExistingSession(), setup.context().getContextKey(),
                 setup.tools().stream().map(t -> t.getToolDefinition().name()).toList(),
                 this.properties.getResilience().getFirstByteTimeout(), this.properties.getResilience().getInterEventTimeout(),
@@ -1130,8 +1127,7 @@ public class ResilientChatService {
             return runtimeForSnapshot(runId, resumeSnapshot(runId));
         } catch (RuntimeException ex) {
             log.warn(
-                    "resume compaction failed to read turn state runId={} "
-                            + "(summary unavailable, history unchanged)", runId, ex);
+                    "resume compaction failed to read turn state runId={} (summary unavailable, history unchanged)", runId, ex);
             return null;
         }
     }
@@ -1470,8 +1466,7 @@ public class ResilientChatService {
         long failedAtMs = System.currentTimeMillis();
         long silenceMs = Math.max(0L, failedAtMs - round.watchdog.lastUpstreamAtMs());
         long toolIdleMs = toolActivityIdleMs(state.runId, failedAtMs);
-        log.warn("attempt failed runId={} attempt={}/{} code={} emitted={} sideEffect={} overBudget={} "
-                        + "retryable={} upstreamEvents={} silence={}ms toolIdle={} lastFrames=[{}]", state.runId,
+        log.warn("attempt failed runId={} attempt={}/{} code={} emitted={} sideEffect={} overBudget={} retryable={} upstreamEvents={} silence={}ms toolIdle={} lastFrames=[{}]", state.runId,
                 state.budgetedAttempts, state.maxAttempts, failure.violation().getCode(), failure.hasEmitted(),
                 failure.hasSideEffect(), failure.isOverBudget(), failure.isRetryable(), round.watchdog.upstreamEvents(),
                 silenceMs, toolIdleMs, round.accumulator.tailSummary(), failure.violation());
@@ -2193,8 +2188,7 @@ public class ResilientChatService {
             return null;
         }
         if (snapshot == null) {
-            log.warn("terminal completion skipped: snapshot unreadable runId={} (no snapshot handed over and "
-                    + "reread failed/identity mismatch); clientRequestId binding can only wait for session TTL", runId);
+            log.warn("terminal completion skipped: snapshot unreadable runId={} (no snapshot handed over and reread failed/identity mismatch); clientRequestId binding can only wait for session TTL", runId);
         }
         return snapshot;
     }
@@ -2220,8 +2214,7 @@ public class ResilientChatService {
             // 条件写未命中：绑定已不是 RUN:<runId>（过期回收后重绑到新 run / 已取消墓碑 / 已是
             // 完成态），或键与身份不符。前几种是正常让位；最后一种会留下 RUN 字段，用 info 记录
             // 实际快照身份，便于与完成为空的原因对照（避免对每次取消都打 warn）。
-            log.info("clientRequestId completion state not written runId={} status={} (binding changed, cancelled "
-                    + "tombstone, or key/identity mismatch; a still-RUN binding can only wait for session TTL)", runId, snapshot.getStatus());
+            log.info("clientRequestId completion state not written runId={} status={} (binding changed, cancelled tombstone, or key/identity mismatch; a still-RUN binding can only wait for session TTL)", runId, snapshot.getStatus());
         }
     }
 
@@ -2423,8 +2416,7 @@ public class ResilientChatService {
                                          Accumulator accumulator, int attempts, SseChatEmitter out, TurnContext turn,
                                          RunSnapshot localSnapshot, List<Message> localHistory) {
         String code = ErrorCodes.AI_REDIS_UNAVAILABLE;
-        log.warn("cannot confirm authoritative state after success terminal write: closing "
-                        + "as unknown runId={} reread={} (no snapshot rewrite, no done frame)", runId,
+        log.warn("cannot confirm authoritative state after success terminal write: closing as unknown runId={} reread={} (no snapshot rewrite, no done frame)", runId,
                 persisted == null ? "(read failed or run absent)" : persisted.getStatus());
         int partialChars = accumulator == null ? 0 : accumulator.text().length();
         // additive 明确字段：这条 error 的语义是"终态暂不可确认"，不是普通失败。
@@ -2468,8 +2460,7 @@ public class ResilientChatService {
         Boolean archived = out.isTerminalFrameArchivedSinceDriveStart();
         if (BooleanUtils.isTrue(archived)) {
             if (log.isDebugEnabled()) {
-                log.debug("failure terminal frame already archived for this drive, skipping "
-                        + "duplicate error runId={} code={} (at most one per drive)", runId, code);
+                log.debug("failure terminal frame already archived for this drive, skipping duplicate error runId={} code={} (at most one per drive)", runId, code);
             }
             return false;
         }
@@ -2784,16 +2775,14 @@ public class ResilientChatService {
         // 只返回取消登记表那一侧，正是"没有快照可写时唯一还读得到的取消信号"。
         if (snapshot == null) {
             if (isCancelledBeforeSuccess(runId, null)) {
-                log.info("cancel detected before failure terminal runId={} (snapshot not "
-                                + "built: no error frame; cancel finalize owns terminal state/frame)",
+                log.info("cancel detected before failure terminal runId={} (snapshot not built: no error frame; cancel finalize owns terminal state/frame)",
                         runId);
                 return false;
             }
             return true;
         }
         if (isCancelledBeforeSuccess(runId, snapshot)) {
-            log.info("cancel detected before failure terminal runId={} (no FAILED, "
-                    + "no error frame; cancel finalize owns terminal state/frame)", runId);
+            log.info("cancel detected before failure terminal runId={} (no FAILED, no error frame; cancel finalize owns terminal state/frame)", runId);
             return false;
         }
         if (prepare != null) {
@@ -2804,8 +2793,7 @@ public class ResilientChatService {
         snapshot.setError(code + "：" + message);
         clearExportCorrectionPrefix(snapshot);
         if (!this.store.isTerminalSavedUnlessCancelled(snapshot)) {
-            log.info("failure terminal write refused by cancel-priority guard "
-                    + "runId={} code={} (no CANCELLED overwrite, no error frame)", runId, code);
+            log.info("failure terminal write refused by cancel-priority guard runId={} code={} (no CANCELLED overwrite, no error frame)", runId, code);
             return false;
         }
         return true;
@@ -2846,8 +2834,7 @@ public class ResilientChatService {
         if (snapshot == null) {
             // 快照尚未建立（请求前压缩窗口）也先查取消：取消已成立 ⇒ 终态与终帧归取消收尾，不发 error。
             if (isCancelledBeforeSuccess(runId, null)) {
-                log.info("cancel detected before empty-reply terminal runId={} (snapshot not "
-                                + "built: no error frame; cancel finalize owns terminal state/frame)",
+                log.info("cancel detected before empty-reply terminal runId={} (snapshot not built: no error frame; cancel finalize owns terminal state/frame)",
                         runId);
                 cancelTerminal(runId, sessionId, accumulator, attempts, null, out, turn);
                 return;
@@ -3538,21 +3525,18 @@ public class ResilientChatService {
         // 必须保持"快照已 CANCELLED 但 done 缺失时能被补上"，不能把不可恢复性做大。
         Boolean archived = out.isTerminalFrameArchived();
         if (BooleanUtils.isTrue(archived)) {
-            log.info("cancel terminal already archived, skipping duplicate finalize "
-                    + "runId={} (no snapshot rewrite, no duplicate terminal frame)", runId);
+            log.info("cancel terminal already archived, skipping duplicate finalize runId={} (no snapshot rewrite, no duplicate terminal frame)", runId);
             return true;
         }
         if (archived == null) {
-            log.warn("cancel terminal archive state unreadable, continuing as not "
-                    + "archived runId={} (write gate re-checks; handoff retries)", runId);
+            log.warn("cancel terminal archive state unreadable, continuing as not archived runId={} (write gate re-checks; handoff retries)", runId);
         }
         return false;
     }
 
     private void logCancelledPersistenceHandoff(String runId) {
         boolean handed = isDeniedFinalizationHandedOff(runId);
-        log.warn("cancel terminal state not persisted (write authority unconfirmed or refused), handed to a non-driver executor "
-                + "runId={} handed={} (no frames from this thread; handoff re-acquires the lease and writes CANCELLED + terminal frame)", runId, handed);
+        log.warn("cancel terminal state not persisted (write authority unconfirmed or refused), handed to a non-driver executor runId={} handed={} (no frames from this thread; handoff re-acquires the lease and writes CANCELLED + terminal frame)", runId, handed);
     }
 
     private void cancelTerminalLocked(String runId, String sessionId, Accumulator accumulator, int attempts,
@@ -4444,9 +4428,7 @@ public class ResilientChatService {
         String persistedText = trailingCompletes ? null : persistedRecoveryText(snapshot);
         boolean persistedEq = Strings.CS.equals(finalText, persistedText);
         if (log.isDebugEnabled()) {
-            log.debug("terminal transcript recovery text metrics runId={} finalChars={} archivedChars={} "
-                            + "joinedChars={} trailingChars={} persistedChars={} archivedEq={} trailingEq={} "
-                            + "joinedEq={} persistedEq={} firstDiff={}",
+            log.debug("terminal transcript recovery text metrics runId={} finalChars={} archivedChars={} joinedChars={} trailingChars={} persistedChars={} archivedEq={} trailingEq={} joinedEq={} persistedEq={} firstDiff={}",
                     snapshot.getRunId(), StringUtils.length(finalText), StringUtils.length(archivedText),
                     StringUtils.length(joined), StringUtils.length(trailingText), StringUtils.length(persistedText),
                     archivedEq, trailingEq, joinedEq, persistedEq, firstDiffOffset(finalText, archivedText));
@@ -4585,8 +4567,7 @@ public class ResilientChatService {
                                                     String finalText, String joined, String trailingText) {
         if (log.isDebugEnabled()) {
             TranscriptEntry lastForLog = entries.isEmpty() ? null : entries.getLast();
-            log.debug("withRecoveredFinalAssistant evaluate runId={} finalChars={} joinedChars={} trailingChars={} "
-                            + "entries={} lastKind={} lastEntryId={} lastTextChars={}",
+            log.debug("withRecoveredFinalAssistant evaluate runId={} finalChars={} joinedChars={} trailingChars={} entries={} lastKind={} lastEntryId={} lastTextChars={}",
                     snapshot.getRunId(), StringUtils.length(finalText), StringUtils.length(joined),
                     StringUtils.length(trailingText), entries.size(),
                     lastForLog == null ? null : lastForLog.kind(),
@@ -5060,8 +5041,7 @@ public class ResilientChatService {
             if (this.chatMemoryRepository instanceof RunUpsertChatMemoryRepository upsert) {
                 MemoryTurn turn = MemoryTurn.of(runId, turnStartedAtMs);
                 if (turn == null) {
-                    log.warn("{} skipped: no run ownership (runId/turnStartedAtMs) for per-run memory write "
-                            + "sessionId={} (no unowned block)", stage, sessionId);
+                    log.warn("{} skipped: no run ownership (runId/turnStartedAtMs) for per-run memory write sessionId={} (no unowned block)", stage, sessionId);
                     return;
                 }
                 upsert.isRunUpserted(sessionId, turn, messages, this.properties.getMemory().getMaxMessages(), true);
@@ -5104,8 +5084,7 @@ public class ResilientChatService {
             // ② fence 是否已被推进到本实例 epoch 之上（HELD-but-fence-ahead ⇒ 否）。
             return this.store.isWritePermitted(runId, stage);
         } catch (RuntimeException ex) {
-            log.warn("resume authority unreadable: skipping {} runId={} (no snapshot/memory "
-                    + "write, avoid stale driver overwriting the new answer)", stage, runId, ex);
+            log.warn("resume authority unreadable: skipping {} runId={} (no snapshot/memory write, avoid stale driver overwriting the new answer)", stage, runId, ex);
             return false;
         }
     }
@@ -5343,8 +5322,7 @@ public class ResilientChatService {
         for (int at = first; at >= 0; at = text.indexOf('\uFFFD', at + 1)) {
             count++;
         }
-        log.warn("upstream text contains replacement chars runId={} "
-                        + "replacementCount={} textLength={} firstReplacementOffset={}", runId, count,
+        log.warn("upstream text contains replacement chars runId={} replacementCount={} textLength={} firstReplacementOffset={}", runId, count,
                 text.length(), first);
     }
 
@@ -6017,8 +5995,7 @@ public class ResilientChatService {
                                          StreamViolationException violation) {
         AiTrace.event("turn_parked", "kind", "PERSISTED_TOOL_ROUND", "attempt", attempt, "code",
                 violation.getCode());
-        log.warn("tool turn parked and persisted: no retry, no terminal frame, no failure state runId={} "
-                        + "sessionId={} attempt={} code={} (snapshot stays SUSPENDED; in-flight/pending/req kept for resume)", runId, sessionId, attempt,
+        log.warn("tool turn parked and persisted: no retry, no terminal frame, no failure state runId={} sessionId={} attempt={} code={} (snapshot stays SUSPENDED; in-flight/pending/req kept for resume)", runId, sessionId, attempt,
                 violation.getCode());
     }
 
@@ -6074,8 +6051,7 @@ public class ResilientChatService {
      */
     private void parkTurn(String runId, String sessionId, RunParkedException parked) {
         AiTrace.event("turn_parked", "toolCallId", parked.toolCallId(), "kind", parked.kind());
-        log.info("AI turn parked waiting for human runId={} sessionId={} toolCallId={} kind={} (thread "
-                        + "returned; snapshot/pending/req saved by saveSuspended; resume rebuilds after decision)",
+        log.info("AI turn parked waiting for human runId={} sessionId={} toolCallId={} kind={} (thread returned; snapshot/pending/req saved by saveSuspended; resume rebuilds after decision)",
                 runId, sessionId, parked.toolCallId(), parked.kind());
     }
 
@@ -6130,8 +6106,7 @@ public class ResilientChatService {
         if (windowSnapshot == null) {
             RedisDegradation.record(RedisDegradation.W1_MEMORY_WRITE,
                     new IllegalStateException("Memory window write-back requires a snapshot baseline"));
-            log.warn("{} skipped: no window snapshot baseline (whole-window write-back "
-                            + "needs a CAS baseline; no blind overwrite) sessionId={} runId={}", stage,
+            log.warn("{} skipped: no window snapshot baseline (whole-window write-back needs a CAS baseline; no blind overwrite) sessionId={} runId={}", stage,
                     sessionId, runId);
             return false;
         }
@@ -6141,8 +6116,7 @@ public class ResilientChatService {
             }
             RedisDegradation.record(RedisDegradation.W1_MEMORY_WRITE,
                     new IllegalStateException("Memory window changed after compaction calculation; whole-window write-back abandoned"));
-            log.warn("{} abandoned: window modified/cleared by another writer after compaction compute "
-                            + "(not overwriting new messages; reread and recompute this turn) sessionId={} runId={}",
+            log.warn("{} abandoned: window modified/cleared by another writer after compaction compute (not overwriting new messages; reread and recompute this turn) sessionId={} runId={}",
                     stage, sessionId, runId);
             return false;
         } catch (RuntimeException ex) {
@@ -6165,8 +6139,7 @@ public class ResilientChatService {
         try {
             return upsert.readWindow(sessionId);
         } catch (RuntimeException ex) {
-            log.warn("memory window snapshot read failed (compaction write-back skipped: "
-                    + "whole-window overwrite without baseline is unsafe) sessionId={}", sessionId, ex);
+            log.warn("memory window snapshot read failed (compaction write-back skipped: whole-window overwrite without baseline is unsafe) sessionId={}", sessionId, ex);
             return null;
         }
     }

@@ -186,8 +186,8 @@ public final class KbSampleSeeder {
         try (Stream<Path> children = Files.list(this.targetDir)) {
             if (children.findAny().isPresent()) {
                 // 有内容但缺 manifest：视为用户/生产的既有语料，播种会混料
-                log.warn("KB dir is non-empty but has no manifest.json; skip sample seeding "
-                        + "(avoids mixing with existing content): {}", this.targetDir);
+                log.warn("KB dir is non-empty but has no manifest.json; skip sample seeding (avoids mixing with existing content): {}",
+                        this.targetDir);
                 return false;
             }
         } catch (IOException e) {

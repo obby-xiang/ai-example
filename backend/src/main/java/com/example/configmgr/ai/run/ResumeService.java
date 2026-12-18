@@ -1068,8 +1068,7 @@ public class ResumeService {
                 leases.stopDriving(lease);
                 leases.markDriving(lease, () -> this.chatService != null && this.chatService.isDriving(runId)
                         && isSnapshotNotTerminal(runId, identity), identity);
-                log.info("resume authority reattached to live driver in this process "
-                                + "runId={} epoch={} (no new driver, lease not released)", runId,
+                log.info("resume authority reattached to live driver in this process runId={} epoch={} (no new driver, lease not released)", runId,
                         lease.epoch());
             } else if (result.outcome().isLeaseReleasable()) {
                 // 只有"确认无人会接手"的结局才还租。IN_PROGRESS = 本进程已有胜方在跑 ——
@@ -1089,8 +1088,7 @@ public class ResumeService {
             } else {
                 // LEASE_REARMED：这一任已经属于仍在跑的旧驱动，归还会把旧驱动围栏在外且无人驱动。
                 // 续租任务没登记上时宁可让租约按 TTL 自然到期（旧驱动的写随即被 fence 拦住），也不删它。
-                log.warn("resume reattach renew registration failed, keeping lease runId={} epoch={} (old driver still on this "
-                                + "run; releasing would leave the fence out with no driver; waiting TTL or old driver cleanup)", runId,
+                log.warn("resume reattach renew registration failed, keeping lease runId={} epoch={} (old driver still on this run; releasing would leave the fence out with no driver; waiting TTL or old driver cleanup)", runId,
                         lease == null ? -1L : lease.epoch(), ex);
             }
             throw ex;
@@ -1168,8 +1166,7 @@ public class ResumeService {
         } else {
             body.put("activeAtMs", activeAtMs);
             body.put("activeAgeMs", activeAgeMs);
-            log.warn("zombie takeover denied runId={}: business activity within zombie "
-                            + "window ({}ms <= threshold {}ms) - no steal, leave to original driver",
+            log.warn("zombie takeover denied runId={}: business activity within zombie window ({}ms <= threshold {}ms) - no steal, leave to original driver",
                     runId, activeAgeMs, this.properties.getResume().getZombieAge().toMillis());
         }
         body.put("instanceId", this.store.instanceId());
@@ -1494,8 +1491,7 @@ public class ResumeService {
             state.body.put("reason", "DRIVER_ALIVE_IN_PROCESS");
             state.body.put("driverAlive", true);
             state.body.put(LEASE_REARMED_KEY, true);
-            log.warn("zombie takeover reclassified as lease reattach runId={} sessionId={}: this process still registers "
-                            + "the driver (shared lease view; a new driver would double-drive) - reattaching to old driver (fresh={})",
+            log.warn("zombie takeover reclassified as lease reattach runId={} sessionId={}: this process still registers the driver (shared lease view; a new driver would double-drive) - reattaching to old driver (fresh={})",
                     state.runId, state.sessionId, state.freshLease);
             return new ResumeResult(Outcome.ALREADY_RUNNING, state.body);
         }
@@ -1521,8 +1517,7 @@ public class ResumeService {
             return null;
         }
         if (state.freshLease) {
-            log.warn("zombie takeover recheck: live driver signs remain (driverAlive={} activeAgeMs={}), but this is a fresh acquire (fence "
-                            + "advanced) with no local driver registration (cross-instance) - taking over runId={} sessionId={} (old writes fenced)",
+            log.warn("zombie takeover recheck: live driver signs remain (driverAlive={} activeAgeMs={}), but this is a fresh acquire (fence advanced) with no local driver registration (cross-instance) - taking over runId={} sessionId={} (old writes fenced)",
                     driverAlive, activeAgeMs, state.runId, state.sessionId);
             return null;
         }
@@ -1530,16 +1525,14 @@ public class ResumeService {
         if (driverAlive) {
             state.body.put("reason", "DRIVER_ALIVE_IN_PROCESS");
             state.body.put("driverAlive", true);
-            log.warn("zombie takeover recheck denied runId={} sessionId={}: this process still registers "
-                            + "the driver (no lease to reattach: lease=null; no state change) - not taking over",
+            log.warn("zombie takeover recheck denied runId={} sessionId={}: this process still registers the driver (no lease to reattach: lease=null; no state change) - not taking over",
                     state.runId, state.sessionId);
             return new ResumeResult(Outcome.ALREADY_RUNNING, state.body);
         }
         state.body.put("reason", "ACTIVITY_ADVANCED");
         state.body.put("activeAtMs", activeAtMs);
         state.body.put("activeAgeMs", activeAgeMs);
-        log.warn("zombie takeover recheck denied runId={} sessionId={}: business activity advanced "
-                        + "after the decision ({}ms <= threshold {}ms: original driver alive) - not taking over",
+        log.warn("zombie takeover recheck denied runId={} sessionId={}: business activity advanced after the decision ({}ms <= threshold {}ms: original driver alive) - not taking over",
                 state.runId, state.sessionId, activeAgeMs, zombieAgeMs);
         return new ResumeResult(Outcome.ALREADY_RUNNING, state.body);
     }
@@ -1711,8 +1704,7 @@ public class ResumeService {
                     effective.getToolCallId() + ":" + PendingToolCall.SKIPPED + ":not-executed", null);
         }
         if (isKindMisapproved(effective)) {
-            log.warn("resume found APPROVED+FRONTEND fake approval runId={} toolCallId={} "
-                            + "name={} (blocked explicitly; no backend stub, no ledger)", state.runId,
+            log.warn("resume found APPROVED+FRONTEND fake approval runId={} toolCallId={} name={} (blocked explicitly; no backend stub, no ledger)", state.runId,
                     effective.getToolCallId(), effective.getName());
         }
         ResumeResult cancel = cancelStateOutcome(state.runId, state.body);
@@ -2267,8 +2259,7 @@ public class ResumeService {
         if (refresher == null) {
             // 可观测性（不回退、不猜根因）：本批确有"能推进上下文"的结果，但装配里没有刷新器
             if (settled.stream().anyMatch(entry -> RunContextRefresher.isSupported(entry.getName()))) {
-                log.warn("resume batch cannot refresh run context: RunContextRefresher not injected "
-                        + "runId={} (next hop keeps request-boundary context; step tools may be undisclosed)", runId);
+                log.warn("resume batch cannot refresh run context: RunContextRefresher not injected runId={} (next hop keeps request-boundary context; step tools may be undisclosed)", runId);
             }
             return before;
         }
@@ -2492,8 +2483,7 @@ public class ResumeService {
                     : com.example.configmgr.common.ErrorCodes.AI_RESUME_FAILED + "：续跑执行失败");
             target.setInFlightToolCalls(new ArrayList<>());
             if (!this.store.isTerminalSavedUnlessCancelled(target)) {
-                log.info("resume failure terminal state refused by cancel-priority guard "
-                                + "runId={} (no error frame; cancel finalize owns terminal state/frame)",
+                log.info("resume failure terminal state refused by cancel-priority guard runId={} (no error frame; cancel finalize owns terminal state/frame)",
                         snapshot.getRunId());
                 return;
             }
@@ -2587,8 +2577,7 @@ public class ResumeService {
             throw new AiStateUnavailableException(
                     "Authoritative SYSTEM is missing and reconstruction returned empty runId=" + runId + " sessionId=" + sessionId);
         }
-        log.warn("resume snapshot missing SYSTEM, rebuilt from current config runId={} "
-                + "sessionId={} (old window/compaction may have dropped the system part)", runId, sessionId);
+        log.warn("resume snapshot missing SYSTEM, rebuilt from current config runId={} sessionId={} (old window/compaction may have dropped the system part)", runId, sessionId);
         return new SystemMessage(rebuiltText);
     }
 
@@ -2931,8 +2920,7 @@ public class ResumeService {
         try {
             reload = this.aiConfigService.reloadWithOutcome();
         } catch (RuntimeException ex) {
-            log.warn("resume identity config reload threw runId={} (treating "
-                    + "as unknown; no death verdict, no terminal write)", runId, ex);
+            log.warn("resume identity config reload threw runId={} (treating as unknown; no death verdict, no terminal write)", runId, ex);
             return ResolvedIdentity.unknown("Configuration reload threw");
         }
         if (reload == null || !reload.ok()) {
@@ -2978,8 +2966,7 @@ public class ResumeService {
      * 连接（服务端 emitter 无传输超时），客户端只能等自己的超时。
      */
     private ResumeResult stateUnknown(String runId, RunSnapshot snapshot, String detail) {
-        log.warn("resume deferred: config state unconfirmed runId={} providerId={} model={} ({}): no death "
-                        + "verdict, no terminal state/frame, snapshot stays {}; dispatcher/reattach retries later", runId, snapshot.getProviderId(), snapshot.getModelId(),
+        log.warn("resume deferred: config state unconfirmed runId={} providerId={} model={} ({}): no death verdict, no terminal state/frame, snapshot stays {}; dispatcher/reattach retries later", runId, snapshot.getProviderId(), snapshot.getModelId(),
                 detail, snapshot.getStatus());
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("runId", runId);
@@ -3070,8 +3057,7 @@ public class ResumeService {
         try {
             LeaseService.LeaseAuthority authority = this.store.runLeaseAuthority(runId);
             if (authority != null && authority.isReadOnly()) {
-                log.warn("resume hard negative not converged runId={}: write authority {} (lease "
-                        + "lost/unconfirmed) - no terminal state/frame; new owner closes by the same rule", runId, authority);
+                log.warn("resume hard negative not converged runId={}: write authority {} (lease lost/unconfirmed) - no terminal state/frame; new owner closes by the same rule", runId, authority);
                 return;
             }
             RunSnapshot latest = this.store.get(runId);
@@ -3110,8 +3096,7 @@ public class ResumeService {
             log.info("resume hard negative converged runId={} status=FAILED code={} (reattach replays the terminal frame then closes)", runId,
                     ErrorCodes.AI_PROVIDER_GONE);
         } catch (RuntimeException ex) {
-            log.warn("resume hard negative convergence failed runId={} (snapshot/frame "
-                    + "not persisted; reattach or startup scan reconverges)", runId, ex);
+            log.warn("resume hard negative convergence failed runId={} (snapshot/frame not persisted; reattach or startup scan reconverges)", runId, ex);
         }
     }
 

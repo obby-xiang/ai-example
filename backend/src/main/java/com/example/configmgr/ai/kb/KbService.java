@@ -341,8 +341,7 @@ public class KbService {
         boolean terminated = MoreExecutors.shutdownAndAwaitTermination(this.ownedExecutor,
                 OWNED_SCHEDULER_SHUTDOWN_MILLIS, TimeUnit.MILLISECONDS);
         if (!terminated) {
-            log.warn("KB refresh scheduler did not terminate within shutdown budget "
-                            + "pool={} role={} budgetMs={}",
+            log.warn("KB refresh scheduler did not terminate within shutdown budget pool={} role={} budgetMs={}",
                     "kb-refresh", "scheduler", OWNED_SCHEDULER_SHUTDOWN_MILLIS);
         }
     }
@@ -451,8 +450,7 @@ public class KbService {
         this.retryAttempts++;
         this.retryNotBeforeNanos = System.nanoTime() + backoffMillis(this.retryAttempts) * 1_000_000L;
         if (this.retryAttempts >= MAX_VERSION_REBUILD_ATTEMPTS) {
-            log.warn("KB version {} failed to rebuild {} times in a row; auto-retry paused "
-                            + "(old index kept, next attempt via scheduled refresh every {} or a new version)",
+            log.warn("KB version {} failed to rebuild {} times in a row; auto-retry paused (old index kept, next attempt via scheduled refresh every {} or a new version)",
                     version, this.retryAttempts, this.properties.getKb().getRefreshInterval());
         }
     }

@@ -479,8 +479,8 @@ public final class TranscriptEntries {
             projected.set("fingerprint", fingerprint);
             return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(projected);
         } catch (JsonProcessingException ex) {
-            log.warn("confirmed start_export values arguments are not parseable JSON; skipping projection "
-                    + "argumentsLength={}", StringUtils.length(argumentsJson), ex);
+            log.warn("confirmed start_export values arguments are not parseable JSON; skipping projection argumentsLength={}",
+                    StringUtils.length(argumentsJson), ex);
             return null;
         }
     }

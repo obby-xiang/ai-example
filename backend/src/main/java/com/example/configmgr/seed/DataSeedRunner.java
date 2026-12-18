@@ -50,8 +50,7 @@ public class DataSeedRunner implements ApplicationRunner {
         SeedStatus.State outcome = complete ? SeedStatus.State.SKIPPED : SeedStatus.State.DONE;
         markAfterCommit(SeedStatus.Seed.BASE, outcome,
                 complete ? "all base seed units already exist" : "base seed missing units filled");
-        log.info("Base seed finished outcome={} regionsComplete={} projectsComplete={} definitionsComplete={} "
-                        + "businessRowsComplete={}",
+        log.info("Base seed finished outcome={} regionsComplete={} projectsComplete={} definitionsComplete={} businessRowsComplete={}",
                 outcome, regionsComplete, projectsComplete, definitionsComplete, businessRowsComplete);
     }
 

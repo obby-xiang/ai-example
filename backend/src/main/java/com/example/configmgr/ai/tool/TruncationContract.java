@@ -168,8 +168,8 @@ public final class TruncationContract {
             return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(marker);
         } catch (Exception ex) {
             // 只有 String/Integer/Boolean，序列化不可能失败；兜底给一份最小合法 JSON
-            log.warn("truncation marker serialization failed; using minimal JSON marker originalChars={} "
-                            + "returnedChars={} previewLength={} noticeLength={}", originalChars, returnedChars,
+            log.warn("truncation marker serialization failed; using minimal JSON marker originalChars={} returnedChars={} previewLength={} noticeLength={}",
+                    originalChars, returnedChars,
                     StringUtils.length(preview), StringUtils.length(notice), ex);
             return "{\"truncated\":true,\"strategy\":\"head\",\"originalChars\":" + originalChars
                     + ",\"returnedChars\":" + returnedChars + ",\"notice\":\"结果已截断\",\"preview\":\"\"}";

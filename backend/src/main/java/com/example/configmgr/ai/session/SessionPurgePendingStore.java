@@ -654,8 +654,8 @@ public class SessionPurgePendingStore {
             return null;
         }
         if (!TenantKeyScope.hasIdentity(pending.tenantId(), pending.userId())) {
-            log.warn("Session purge pending lacks tenant/user id member={} "
-                    + "(quarantined to the future; ledger and recovery entry kept)", member);
+            log.warn("Session purge pending lacks tenant/user id member={} (quarantined to the future; ledger and recovery entry kept)",
+                    member);
             quarantineDueMember(member, nowMs);
             return null;
         }
@@ -1006,8 +1006,8 @@ public class SessionPurgePendingStore {
         try {
             schedule(key, latest.nextAtMs(), "restore completion race entry");
         } catch (RuntimeException ex) {
-            log.warn("Failed to re-add due score to the new ledger after completion delete key={} "
-                    + "(ledger kept; next registration/operation self-heals)", key, ex);
+            log.warn("Failed to re-add due score to the new ledger after completion delete key={} (ledger kept; next registration/operation self-heals)",
+                    key, ex);
         }
     }
 
@@ -1032,9 +1032,7 @@ public class SessionPurgePendingStore {
             this.redis.execute(SCHEDULE_DUE, List.of(DUE_KEY), Long.toString(nextAtMs), key,
                     Long.toString(retentionTtl().toMillis()));
         } catch (RuntimeException ex) {
-            if (log.isDebugEnabled()) {
-                log.debug("Failed to correct session purge retry due score key={}", key, ex);
-            }
+            log.warn("Failed to correct session purge retry due score key={}", key, ex);
         }
     }
 

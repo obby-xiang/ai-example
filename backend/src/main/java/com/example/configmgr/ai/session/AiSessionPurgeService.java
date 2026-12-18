@@ -1580,8 +1580,8 @@ public class AiSessionPurgeService {
         PurgeResult result = new PurgeResult(sessionId, purgeId, complete, current.found(), null,
                 memory, transcriptView, runViews, deferred, context,
                 session, current.clientCleanup(), errors, warnings);
-        log.info("Session purge completed sessionId={} purgeId={} complete={} runs={} deferred={} errors={} "
-                        + "memoryExisted={}", sessionId, purgeId, complete, runViews.size(),
+        log.info("Session purge completed sessionId={} purgeId={} complete={} runs={} deferred={} errors={} memoryExisted={}",
+                sessionId, purgeId, complete, runViews.size(),
                 deferred.size(), errors.size(), memory.existed());
         return result;
     }

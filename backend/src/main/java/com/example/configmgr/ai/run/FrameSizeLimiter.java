@@ -149,8 +149,7 @@ public final class FrameSizeLimiter {
         }
         // 迭代到上限仍不满足（超限来自不可截字段）：只挂标记，保持 JSON 合法（绝不字节截断）
         markTruncated(frame, fields, originalChars, TruncationContract.NOTICE_CODE_FRAME_LIMIT_UNREACHED);
-        log.warn("SSE frame over limit with non-truncatable fields dominant type={} "
-                        + "original={} limit={} fields={} (marked but still above limit)",
+        log.warn("SSE frame over limit with non-truncatable fields dominant type={} original={} limit={} fields={} (marked but still above limit)",
                 frame.get("type"), full.length, maxBytes, StringUtils.join(fields, ","));
         return serialize(frame);
     }

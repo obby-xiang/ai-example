@@ -286,8 +286,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         boolean terminated = MoreExecutors.shutdownAndAwaitTermination(this.toolTimeoutExecutor,
                 TOOL_TIMEOUT_SHUTDOWN_MILLIS, TimeUnit.MILLISECONDS);
         if (!terminated) {
-            log.warn("Tool timeout executor did not terminate within shutdown budget "
-                            + "pool={} role={} budgetMs={}",
+            log.warn("Tool timeout executor did not terminate within shutdown budget pool={} role={} budgetMs={}",
                     "aiToolTimeoutExecutor", "toolTimeoutExecutor", TOOL_TIMEOUT_SHUTDOWN_MILLIS);
         }
     }
@@ -3202,6 +3201,8 @@ public class SpToolCallingManager implements ToolCallingManager {
         try {
             fresh = this.store.pendingLenient(runId, pending.getToolCallId());
         } catch (RuntimeException ex) {
+            log.warn("pending entry read failed before claim cancellation check; falling back to caller entry runId={} toolCallId={}",
+                    runId, pending.getToolCallId(), ex);
             fresh = null;
         }
         if (fresh == null) {
@@ -3446,6 +3447,8 @@ public class SpToolCallingManager implements ToolCallingManager {
             try {
                 filters = this.preflight.exportAppliedConditionSummary(input);
             } catch (RuntimeException ex) {
+                log.warn("failed to summarize export conditions for launch message; falling back to confirmation card reference jobId={} toolCallId={}",
+                        job.getId(), pending.getToolCallId(), ex);
                 filters = null;
             }
         }
@@ -3494,7 +3497,7 @@ public class SpToolCallingManager implements ToolCallingManager {
                                                     long claimedAtMs,
                                                     ToolExecutionTimeoutException ex) {
         log.warn("host start_export timed out; reconciling ledger/claim/job runId={} toolCallId={} timeout={}",
-                runId, pending.getToolCallId(), ex.getTimeout());
+                runId, pending.getToolCallId(), ex.getTimeout(), ex);
         ToolExecution ledgerReplay = reconcileTimeoutLedger(runId, prompt, pending);
         if (ledgerReplay != null) {
             return ledgerReplay;
@@ -3564,8 +3567,8 @@ public class SpToolCallingManager implements ToolCallingManager {
                     runId, taskId, job.getId());
             return new ToolExecution(launchStartedText(job, pending), true, false);
         }
-        log.warn("host start_export timeout found created job id but could not confirm it; outcome stays unknown "
-                + "runId={} jobId={}", runId, exactJobId);
+        log.warn("host start_export timeout found created job id but could not confirm it; outcome stays unknown runId={} jobId={}",
+                runId, exactJobId);
         return hostStartUnknown(pending);
     }
 
@@ -3586,8 +3589,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             return;
         }
         if (CollectionUtils.isNotEmpty(candidates)) {
-            log.warn("host start_export timeout has {} fresh EXPORT job(s) without proven ownership; "
-                            + "staying unknown runId={} taskId={} jobIds={}",
+            log.warn("host start_export timeout has {} fresh EXPORT job(s) without proven ownership; staying unknown runId={} taskId={} jobIds={}",
                     candidates.size(), runId, taskId, candidates.stream().map(Job::getId).toList());
         }
     }

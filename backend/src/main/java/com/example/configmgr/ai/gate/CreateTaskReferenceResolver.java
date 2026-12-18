@@ -270,8 +270,8 @@ public class CreateTaskReferenceResolver {
     private void auditAmbiguousDefinition(int index, String reference, List<SlotDefinition> matches,
                                           List<ResolutionAudit> audits) {
         List<String> candidates = matches.stream().map(SlotDefinition::code).distinct().limit(20).toList();
-        log.info("create_task definition reference is ambiguous; dropped and left to the selection card "
-                + "reference={} candidates={}", reference, candidates);
+        log.info("create_task definition reference is ambiguous; dropped and left to the selection card reference={} candidates={}",
+                reference, candidates);
         audits.add(new ResolutionAudit(index, "DEFINITION", "AMBIGUOUS", reference, null, null));
     }
 

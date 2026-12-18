@@ -415,8 +415,8 @@ public class RunRegistry {
                 this.frames.forget(runId);
             } catch (RuntimeException ex) {
                 // 释放是"更好"，不是"更正确"的前提：簿记清不掉不能让终态出口失败。
-                log.warn("run archive bookkeeping release failed runId={} (terminal "
-                        + "state unaffected; expiry cleanup catches up)", runId, ex);
+                log.warn("run archive bookkeeping release failed runId={} (terminal state unaffected; expiry cleanup catches up)",
+                        runId, ex);
             }
         }
     }

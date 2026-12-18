@@ -1627,8 +1627,7 @@ public class RunStore {
         if (created == null) {
             // 生产脚本恒回 0/1；null 只可能来自"脚本没被执行"（替身未建模）。条件语义此时不可判定 ⇒
             // 按未创建处理：调用方改读并发那一份，读不到就失败关闭（绝不退回无条件写）。
-            log.warn("conditional snapshot create returned no script result runId={} "
-                    + "(treating as not created; caller reads existing snapshot)", runId);
+            log.warn("conditional snapshot create returned no script result runId={} (treating as not created; caller reads existing snapshot)", runId);
             return false;
         }
         if (created <= 0L) {
@@ -1862,8 +1861,7 @@ public class RunStore {
             try {
                 if (guardedStatus) {
                     if (!isTerminalSetIfNotCancelled(runId, json, state)) {
-                        log.warn("{} refused snapshot write runId={} (snapshot already "
-                                + "cancelled: not overwriting CANCELLED, no index/lease change)", snapshot.getStatus(), runId);
+                        log.warn("{} refused snapshot write runId={} (snapshot already cancelled: not overwriting CANCELLED, no index/lease change)", snapshot.getStatus(), runId);
                         return false;
                     }
                 } else {
@@ -1896,16 +1894,13 @@ public class RunStore {
         if (guardedStatus) {
             Long fence = fenceAheadOf(runId, epoch);
             if (fence != null) {
-                log.warn("STALE_EPOCH refused snapshot write runId={} status={} epoch={} fence={} "
-                                + "(fence advanced to a higher epoch: another instance took over this run)", runId, snapshot.getStatus(),
+                log.warn("STALE_EPOCH refused snapshot write runId={} status={} epoch={} fence={} (fence advanced to a higher epoch: another instance took over this run)", runId, snapshot.getStatus(),
                         epoch, fence);
             } else {
-                log.warn("{} refused snapshot write runId={} epoch={} (stale fence or snapshot "
-                        + "already cancelled: not overwriting CANCELLED, no index/lease change)", snapshot.getStatus(), runId, epoch);
+                log.warn("{} refused snapshot write runId={} epoch={} (stale fence or snapshot already cancelled: not overwriting CANCELLED, no index/lease change)", snapshot.getStatus(), runId, epoch);
             }
         } else {
-            log.warn("STALE_EPOCH refused snapshot write runId={} epoch={} (fence "
-                    + "advanced to a higher epoch: another instance took over this run)", runId, epoch);
+            log.warn("STALE_EPOCH refused snapshot write runId={} epoch={} (fence advanced to a higher epoch: another instance took over this run)", runId, epoch);
         }
         return false;
     }
@@ -2046,8 +2041,7 @@ public class RunStore {
         try {
             this.redis.execute(RUN_STATE_CAS_DELETE_SCRIPT, List.of(runStateKey(runId)), expectedState);
         } catch (RuntimeException rollbackEx) {
-            log.warn("lightweight state key rollback failed runId={} (leftover "
-                    + "CANCELLED only rejects non-cancel writes more strictly)", runId, rollbackEx);
+            log.warn("lightweight state key rollback failed runId={} (leftover CANCELLED only rejects non-cancel writes more strictly)", runId, rollbackEx);
         }
     }
 
@@ -2303,8 +2297,7 @@ public class RunStore {
                 fenceAheadWarned.clear();
             }
             if (fenceAheadWarned.add(runId)) {
-                log.warn("lease-less write runId={}: fence advanced to epoch={} (write allowed without lease; no "
-                        + "resume-authority semantics; check lease view if this is a stale write after owner change)", runId, fence);
+                log.warn("lease-less write runId={}: fence advanced to epoch={} (write allowed without lease; no resume-authority semantics; check lease view if this is a stale write after owner change)", runId, fence);
             } else {
                 if (log.isDebugEnabled()) {
                     log.debug("lease-less write runId={}: fence still epoch={} (already warned for this run; demoted to debug)", runId, fence);
@@ -3171,8 +3164,7 @@ public class RunStore {
         // 归属复核（纵深防御）：键面已经按身份分开，这里再核一次记录里的身份，
         // 拒绝"键对了但记录不是我的"与"无归属快照进入身份读路径"。
         if (expected != null && ObjectUtils.notEqual(expected, recordIdentityOf(snapshot))) {
-            log.warn("snapshot owner mismatch runId={} (recorded identity differs from expected): treating "
-                    + "as absent; unowned/foreign snapshots must not enter the new-identity read path", runId);
+            log.warn("snapshot owner mismatch runId={} (recorded identity differs from expected): treating as absent; unowned/foreign snapshots must not enter the new-identity read path", runId);
             return null;
         }
         return snapshot;
@@ -3766,8 +3758,7 @@ public class RunStore {
                 ? "lease definitely lost (renew returned 0 / ownership check failed: another instance took over)"
                 : "lease facility unavailable (cannot confirm ownership)";
         if (this.readOnlyWarned.add(runId)) {
-            log.warn("resume authority read-only: refusing {} runId={} ({}). This instance no "
-                            + "longer advances this run; recovery/takeover belongs to the new owner", action,
+            log.warn("resume authority read-only: refusing {} runId={} ({}). This instance no longer advances this run; recovery/takeover belongs to the new owner", action,
                     runId, detail);
         } else {
             if (log.isDebugEnabled()) {
@@ -3827,8 +3818,7 @@ public class RunStore {
             this.fenceStaleWarned.clear();
         }
         if (this.fenceStaleWarned.add(runId)) {
-            log.warn("resume authority stale: refusing {} runId={} (fence={} above local epoch={}: "
-                    + "another instance took over; read-only recovery, no frames/ledger/seq)", action, runId, fence, epoch);
+            log.warn("resume authority stale: refusing {} runId={} (fence={} above local epoch={}: another instance took over; read-only recovery, no frames/ledger/seq)", action, runId, fence, epoch);
         } else {
             if (log.isDebugEnabled()) {
                 log.debug("resume authority stale: refusing {} runId={} (fence={} > epoch={}; already warned for this run)", action, runId,
@@ -4557,15 +4547,11 @@ public class RunStore {
         // 值形可以是 status|atMs|instanceId、status|atMs 或裸 status —— 有第二个 | 取中间段，
         // 否则取余段；空值或非数字只缺时间，不影响已成立的状态。
         if (sep >= 0) {
-            try {
-                String afterFirst = StringUtils.substringAfter(raw, '|');
-                String atMsText = StringUtils.substringBefore(afterFirst, '|');
-                long atMs = NumberUtils.toLong(atMsText, 0L);
-                if (atMs > 0L) {
-                    pending.setResolvedAtMs(atMs);
-                }
-            } catch (RuntimeException ex) {
-                // 坏值：结论成立，时刻缺席
+            String afterFirst = StringUtils.substringAfter(raw, '|');
+            String atMsText = StringUtils.substringBefore(afterFirst, '|');
+            long atMs = NumberUtils.toLong(atMsText, 0L);
+            if (atMs > 0L) {
+                pending.setResolvedAtMs(atMs);
             }
         }
     }
@@ -4652,8 +4638,7 @@ public class RunStore {
         try {
             pending = pending(runId, toolCallId);
         } catch (AiStateUnavailableException ex) {
-            log.warn("request frame entry read failed runId={} toolCallId={} "
-                    + "(degrading to unknown, not blocking this turn)", runId, toolCallId, ex);
+            log.warn("request frame entry read failed runId={} toolCallId={} (degrading to unknown, not blocking this turn)", runId, toolCallId, ex);
             pending = pendingLenient(runId, toolCallId);
         }
         if (pending == null || !PendingToolCall.PENDING.equals(pending.getStatus())) {
@@ -4670,8 +4655,7 @@ public class RunStore {
             PendingToolCall fresh = pending(runId, toolCallId);
             return ObjectUtils.getIfNull(fresh, pending);
         } catch (AiStateUnavailableException ex) {
-            log.warn("post-set request frame recheck failed runId={} toolCallId={} "
-                    + "(keeping known entry, not blocking this turn)", runId, toolCallId, ex);
+            log.warn("post-set request frame recheck failed runId={} toolCallId={} (keeping known entry, not blocking this turn)", runId, toolCallId, ex);
             return pending;
         }
     }
@@ -5015,8 +4999,7 @@ public class RunStore {
             indexed = ObjectUtils.toString(raw, (String) null);
         } catch (Exception ex) {
             log.warn(
-                    "idempotency index read failed runId={} "
-                            + "toolCallId={} (falling back to ledger scan)", runId, toolCallId, ex);
+                    "idempotency index read failed runId={} toolCallId={} (falling back to ledger scan)", runId, toolCallId, ex);
             indexed = null;
         }
         if (indexed != null) {
@@ -5028,13 +5011,11 @@ public class RunStore {
             if (MapUtils.isNotEmpty(record)) {
                 // 索引指向<b>别人的</b>记录（下标错位/索引被污染）时绝不能把它当成本调用的结果 ——
                 // 那会把 A 的产物交给 B（重放错了副作用结论比"没查到"更危险）。回落扫描由记录自身定身份。
-                log.warn("idempotency index misaligned runId={} toolCallId={} index={} "
-                                + "(index belongs to toolCallId={}; falling back to ledger scan)", runId,
+                log.warn("idempotency index misaligned runId={} toolCallId={} index={} (index belongs to toolCallId={}; falling back to ledger scan)", runId,
                         toolCallId, indexed, record.get("toolCallId"));
             } else {
                 log.warn(
-                        "idempotency index hit but record not retrievable runId={} "
-                                + "toolCallId={} index={} (falling back to ledger scan)", runId, toolCallId, indexed);
+                        "idempotency index hit but record not retrievable runId={} toolCallId={} index={} (falling back to ledger scan)", runId, toolCallId, indexed);
             }
         }
         return ledgerFor(runId, toolCallId);
@@ -5818,8 +5799,7 @@ public class RunStore {
             snapshot.setBudgetSkippedBatches(nextSkipped);
             isPersisted(snapshot);
         } catch (RuntimeException ex) {
-            log.warn("in-turn budget armed snapshot write failed runId={} "
-                            + "armedAtMs={} skippedBatches={} (tool loop not interrupted)", runId,
+            log.warn("in-turn budget armed snapshot write failed runId={} armedAtMs={} skippedBatches={} (tool loop not interrupted)", runId,
                     armedAtMs, skippedBatches, ex);
         }
     }
@@ -5912,8 +5892,7 @@ public class RunStore {
                     if (isConnectionFailure(ex)) {
                         recordNotAttempted(total - attempted - 1);
                         log.warn(
-                                "renew hit a connection error runId={} key={} (skipping "
-                                        + "individual timeout waits for the remaining {} keys)", runId, key,
+                                "renew hit a connection error runId={} key={} (skipping individual timeout waits for the remaining {} keys)", runId, key,
                                 total - attempted - 1, ex);
                         return;
                     }

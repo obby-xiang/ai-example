@@ -1327,6 +1327,8 @@ public class ConfirmGate {
         try {
             writable = this.store.isWritePermitted(runId, "cancel handoff");
         } catch (RuntimeException ex) {
+            log.warn("write permission check failed before park cancel handoff; treating as unwritable runId={}",
+                    runId, ex);
             writable = false;
         }
         if (writable) {

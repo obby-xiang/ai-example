@@ -269,7 +269,7 @@ public final class AiTrace {
         if (kv.length % 2 == 1) {
             line.append(' ').append(clean(kv[kv.length - 1])).append("=-");
         }
-        log.info(line.toString());
+        log.info("{}", line);
     }
 
     private static void appendField(StringBuilder line, String key, Object value) {

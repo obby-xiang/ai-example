@@ -421,8 +421,8 @@ public class CancellationRegistry {
             }
             if (!this.degraded) {
                 this.degraded = true;
-                log.warn("cancel flag read failed, degraded to in-process cancel "
-                        + "(single-instance only, cross-instance ineffective)", ex);
+                log.warn("cancel flag read failed, degraded to in-process cancel (single-instance only, cross-instance ineffective)",
+                        ex);
             }
             return RedisRead.unknown(ex);
         }

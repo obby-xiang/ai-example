@@ -823,9 +823,8 @@ public class LeaseService {
                 if (fenceKey != null) {
                     markEnded(viewKey, LeaseAuthority.UNAVAILABLE);
                 }
-                log.warn("lease acquire interrupted on this thread key={} owner={} (local "
-                                + "cancellation, not facility fault; read-only this turn)", key,
-                        holder, ex);
+                log.warn("lease acquire interrupted on this thread key={} owner={} (local cancellation, not facility fault; read-only this turn)",
+                        key, holder, ex);
                 return new AcquireResult(AcquireOutcome.UNAVAILABLE, null);
             }
             markFacilityUnhealthy(ex);
@@ -1274,10 +1273,8 @@ public class LeaseService {
             if (this.ended.size() >= MAX_ENDED_TOMBSTONES) {
                 if (!this.endedOverflow) {
                     this.endedOverflow = true;
-                    log.error("lease ended tombstone capacity exhausted (max={}, current={}); instance fail-closed: "
-                                    + "authority() returns UNAVAILABLE for keys without tombstone or held view "
-                                    + "(no TTL/LRU eviction, LOST never becomes writable)", MAX_ENDED_TOMBSTONES,
-                            this.ended.size());
+                    log.error("lease ended tombstone capacity exhausted (max={}, current={}); instance fail-closed: authority() returns UNAVAILABLE for keys without tombstone or held view (no TTL/LRU eviction, LOST never becomes writable)",
+                            MAX_ENDED_TOMBSTONES, this.ended.size());
                 }
                 return;
             }
@@ -1489,8 +1486,7 @@ public class LeaseService {
                 driving = true;
             }
             if (!driving) {
-                log.info("renew liveness false, stopping renew and releasing lease key={} "
-                                + "owner={} epoch={} (driver gone: terminal/thread cleanup)",
+                log.info("renew liveness false, stopping renew and releasing lease key={} owner={} epoch={} (driver gone: terminal/thread cleanup)",
                         lease.key(), lease.owner(), lease.epoch());
                 isReleased(lease);
                 stopDriving(lease);
@@ -1618,8 +1614,7 @@ public class LeaseService {
             boolean terminated = MoreExecutors.shutdownAndAwaitTermination(this.ownExecutor,
                     RENEW_EXECUTOR_SHUTDOWN_MILLIS, TimeUnit.MILLISECONDS);
             if (!terminated) {
-                log.warn("Lease renew executor did not terminate within shutdown budget "
-                                + "pool={} role={} budgetMs={}",
+                log.warn("Lease renew executor did not terminate within shutdown budget pool={} role={} budgetMs={}",
                         "lease-renew", "ownExecutor", RENEW_EXECUTOR_SHUTDOWN_MILLIS);
             }
         }

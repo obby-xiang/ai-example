@@ -177,8 +177,8 @@ public class RedisFrameWakeBus implements FrameWakeBus {
         }
         TenantUser identity = RequestContextUtils.currentOrNull();
         if (identity == null) {
-            log.warn("frame wake publish skipped runId={} seq={} (no explicit tenant/user identity; "
-                    + "never publishing a bare-run channel)", runId, upperBoundSeq);
+            log.warn("frame wake publish skipped runId={} seq={} (no explicit tenant/user identity; never publishing a bare-run channel)",
+                    runId, upperBoundSeq);
             return;
         }
         String channel = channel(identity, runId);
@@ -343,8 +343,8 @@ public class RedisFrameWakeBus implements FrameWakeBus {
         // 监听回调跑在 Redis 监听线程上，那里没有请求身份 ⇒ 回调内按这份身份 useContext。
         TenantUser identity = RequestContextUtils.currentOrNull();
         if (identity == null) {
-            log.warn("frame wake subscribe skipped runId={} (no explicit tenant/user identity; "
-                    + "never subscribing a bare-run channel)", runId);
+            log.warn("frame wake subscribe skipped runId={} (no explicit tenant/user identity; never subscribing a bare-run channel)",
+                    runId);
             return null;
         }
         String channel = channel(identity, runId);
@@ -507,8 +507,7 @@ public class RedisFrameWakeBus implements FrameWakeBus {
         }
         boolean terminated = MoreExecutors.shutdownAndAwaitTermination(executor, 2L, TimeUnit.SECONDS);
         if (!terminated) {
-            log.warn("Frame wake executor did not terminate within shutdown budget "
-                            + "pool={} role={} budgetMs={}",
+            log.warn("Frame wake executor did not terminate within shutdown budget pool={} role={} budgetMs={}",
                     "frame-wake-" + role, role, TimeUnit.SECONDS.toMillis(2L));
         }
     }

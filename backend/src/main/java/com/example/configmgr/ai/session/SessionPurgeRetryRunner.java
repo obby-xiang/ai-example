@@ -180,8 +180,7 @@ public class SessionPurgeRetryRunner {
         }
         if (!this.properties.getSession().getPurgeRetry().isPeriodicEnabled()) {
             // 只停周期注册：到期项都在 durable ZSET 里，runOnce() 仍可由调用方同步驱动。
-            log.info("Session purge retry periodic registration disabled "
-                    + "(app.ai.session.purge-retry.periodic-enabled=false); runOnce stays callable");
+            log.info("Session purge retry periodic registration disabled (app.ai.session.purge-retry.periodic-enabled=false); runOnce stays callable");
             return;
         }
         if (this.scheduler != null) {
@@ -239,8 +238,7 @@ public class SessionPurgeRetryRunner {
             progressDeadlineMs.set(System.currentTimeMillis() + CANDIDATE_STALL_TIMEOUT_MS);
             RetryCounters counters = processDue(due, nowMs, progressDeadlineMs, stalled);
             if (counters.retired() > 0) {
-                log.warn("Session purge retry retired {} exhausted ledger entries this round (durable ledger kept, "
-                                + "global due member removed; a manual DELETE is required to re-enter auto-advance)",
+                log.warn("Session purge retry retired {} exhausted ledger entries this round (durable ledger kept, global due member removed; a manual DELETE is required to re-enter auto-advance)",
                         counters.retired());
             }
             return new RetryReport(true, due.size(), counters.attempted(), counters.completed(), counters.failed(),
@@ -302,8 +300,7 @@ public class SessionPurgeRetryRunner {
             }
         } catch (RuntimeException ex) {
             counters.failed++;
-            log.warn("Session purge retry candidate failed sessionId={} "
-                            + "(identity/state not guessed; durable pending kept; continuing with remaining candidates)",
+            log.warn("Session purge retry candidate failed sessionId={} (identity/state not guessed; durable pending kept; continuing with remaining candidates)",
                     pending.sessionId(), ex);
         }
     }
@@ -316,8 +313,8 @@ public class SessionPurgeRetryRunner {
             }
         } catch (RuntimeException ex) {
             counters.failed++;
-            log.warn("Session purge retry could not retire candidate sessionId={} "
-                    + "(durable pending kept; continuing with remaining candidates)", pending.sessionId(), ex);
+            log.warn("Session purge retry could not retire candidate sessionId={} (durable pending kept; continuing with remaining candidates)",
+                    pending.sessionId(), ex);
         }
     }
 
@@ -364,9 +361,7 @@ public class SessionPurgeRetryRunner {
         try {
             this.leases.stopDriving(LOCK_KEY, lease.owner());
         } catch (RuntimeException ex) {
-            if (log.isDebugEnabled()) {
-                log.debug("Failed to stop session purge retry lock renewal (TTL self-clears)", ex);
-            }
+            log.warn("Failed to stop session purge retry lock renewal (TTL self-clears)", ex);
         }
         try {
             this.leases.isReleased(lease);
@@ -420,8 +415,8 @@ public class SessionPurgeRetryRunner {
             return false;
         }
         if (stalled.compareAndSet(false, true)) {
-            log.warn("Session purge retry candidate exceeded the progress window ({} ms) without progress: round declared "
-                    + "stalled, renewal and remaining candidates stopped (in-flight candidate finishes on its own)", CANDIDATE_STALL_TIMEOUT_MS);
+            log.warn("Session purge retry candidate exceeded the progress window ({} ms) without progress: round declared stalled, renewal and remaining candidates stopped (in-flight candidate finishes on its own)",
+                    CANDIDATE_STALL_TIMEOUT_MS);
         }
         return true;
     }

@@ -330,8 +330,7 @@ public class SessionGate {
         boolean terminated = MoreExecutors.shutdownAndAwaitTermination(this.watchdog,
                 WATCHDOG_SHUTDOWN_WAIT_SECONDS, TimeUnit.SECONDS);
         if (!terminated) {
-            log.warn("Session gate watchdog scheduler did not terminate within shutdown budget "
-                            + "pool={} role={} budgetMs={}",
+            log.warn("Session gate watchdog scheduler did not terminate within shutdown budget pool={} role={} budgetMs={}",
                     "ai-session-lock-watchdog", "watchdog",
                     TimeUnit.SECONDS.toMillis(WATCHDOG_SHUTDOWN_WAIT_SECONDS));
         }
@@ -527,8 +526,8 @@ public class SessionGate {
                 continue;
             }
             if (found != null) {
-                log.warn("Session gate release matched holders under multiple identities; refusing to guess "
-                        + "sessionId={} runId={} (each identity releases its own)", sessionId, runId);
+                log.warn("Session gate release matched holders under multiple identities; refusing to guess sessionId={} runId={} (each identity releases its own)",
+                        sessionId, runId);
                 return null;
             }
             found = holder;
@@ -719,8 +718,7 @@ public class SessionGate {
             if (this.inProcess.remove(holder.gateKey, holder)) {
                 cancelWatchdog(holder);
                 removed++;
-                log.warn("Session gate: sweeping expired in-process residue sessionId={} runId={} key={} "
-                                + "(watchdog stopped and lock no longer held; active holders are never swept)",
+                log.warn("Session gate: sweeping expired in-process residue sessionId={} runId={} key={} (watchdog stopped and lock no longer held; active holders are never swept)",
                         holder.sessionId, holder.runId, holder.gateKey);
             }
         }
@@ -761,9 +759,7 @@ public class SessionGate {
         try {
             return holder.lockValue.equals(this.redis.opsForValue().get(holder.gateKey));
         } catch (Exception ex) {
-            if (log.isDebugEnabled()) {
-                log.debug("Session gate sweep could not verify lock key={} (treated as still held)", holder.gateKey, ex);
-            }
+            log.warn("Session gate sweep could not verify lock key={} (treated as still held)", holder.gateKey, ex);
             return true;
         }
     }
@@ -788,9 +784,7 @@ public class SessionGate {
             }
             return result == 1L;
         } catch (Exception ex) {
-            if (log.isDebugEnabled()) {
-                log.debug("Session lock {} failed key={} (Redis error, no fallback write)", action, gateKey, ex);
-            }
+            log.warn("Session lock {} failed key={} (Redis error, no fallback write)", action, gateKey, ex);
             return null;
         }
     }
@@ -806,8 +800,8 @@ public class SessionGate {
         String observed = observedRunId(gateKey);
         if (observed == null) {
             if (log.isDebugEnabled()) {
-                log.debug("Session gate busy but holder unknown sessionId={} (diagnostic read failed / lock gone: "
-                        + "reject as unknown, never fall back to the caller runId)", sessionId);
+                log.debug("Session gate busy but holder unknown sessionId={} (diagnostic read failed / lock gone: reject as unknown, never fall back to the caller runId)",
+                        sessionId);
             }
             return new Busy(null, true, true);
         }
@@ -823,9 +817,7 @@ public class SessionGate {
         try {
             return runIdOfValue(this.redis.opsForValue().get(gateKey));
         } catch (Exception ex) {
-            if (log.isDebugEnabled()) {
-                log.debug("Failed to read session gate holder key={} (treated as unknown)", gateKey, ex);
-            }
+            log.warn("Failed to read session gate holder key={} (treated as unknown)", gateKey, ex);
             return null;
         }
     }
@@ -870,9 +862,8 @@ public class SessionGate {
                             cancelWatchdogLocked(holder);
                             holder.degraded = true;
                             this.lockLost.incrementAndGet();
-                            log.warn("Session lock expired or taken over: stop renewing and mark degraded sessionId={} runId={} key={} "
-                                            + "(in-process gate still held; cross-instance exclusion lost, later 409s report degraded)", sessionId,
-                                    runId, gateKey);
+                            log.warn("Session lock expired or taken over: stop renewing and mark degraded sessionId={} runId={} key={} (in-process gate still held; cross-instance exclusion lost, later 409s report degraded)",
+                                    sessionId, runId, gateKey);
                         }
                     }
                 } catch (Exception ex) {

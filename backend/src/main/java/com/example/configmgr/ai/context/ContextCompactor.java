@@ -365,8 +365,8 @@ public final class ContextCompactor {
                 default -> ActionResult.of(clear, ContextTrigger.Level.L1, REASON_L1, summaryState[0]);
             };
         } catch (HalfOpenReservationException ex) {
-            log.warn("context compaction skipped: half-open reservation unavailable sessionId={} runId={} "
-                    + "reason={}", request.sessionId(), request.runId(), REASON_CIRCUIT_OPEN, ex);
+            log.warn("context compaction skipped: half-open reservation unavailable sessionId={} runId={} reason={}",
+                    request.sessionId(), request.runId(), REASON_CIRCUIT_OPEN, ex);
             return ActionResult.early(noopPlan(request, summaryState[0], before, decisionContext.decision(),
                     REASON_CIRCUIT_OPEN));
         } catch (RuntimeException ex) {
@@ -642,22 +642,20 @@ public final class ContextCompactor {
                 if (attemptsLeft > 1) {
                     ContextState latest = readStateForUpdate(request.sessionId());
                     if (log.isDebugEnabled()) {
-                        log.debug("context compaction state CAS conflict; merging onto latest version sessionId={} runId={} "
-                                        + "compactionId={} attemptsLeft={}", request.sessionId(), request.runId(), compactionId,
-                                attemptsLeft - 1);
+                        log.debug("context compaction state CAS conflict; merging onto latest version sessionId={} runId={} compactionId={} attemptsLeft={}",
+                                request.sessionId(), request.runId(), compactionId, attemptsLeft - 1);
                     }
                     return commit(request, plan.withState(latest), attemptsLeft - 1);
                 }
-                log.warn("context compaction state CAS conflict sessionId={} runId={} compactionId={} "
-                        + "(ledger/event not written; committed=false)", request.sessionId(), request.runId(), compactionId);
+                log.warn("context compaction state CAS conflict sessionId={} runId={} compactionId={} (ledger/event not written; committed=false)",
+                        request.sessionId(), request.runId(), compactionId);
                 return outcome(plan, request, state, false);
             }
             String eventId = compactionId;
             logCommit(request, plan, eventId);
             return outcome(plan, request, compacted, true, eventId, now);
         } catch (RuntimeException ex) {
-            log.error("context compaction commit failed sessionId={} runId={} level={} compactionId={} "
-                            + "(retry the same Plan to complete state/ledger/facts idempotently; no context frame this turn)",
+            log.error("context compaction commit failed sessionId={} runId={} level={} compactionId={} (retry the same Plan to complete state/ledger/facts idempotently; no context frame this turn)",
                     request.sessionId(), request.runId(), plan.action().wire(), compactionId, ex);
             return outcome(plan, request, state, false);
         }
@@ -705,9 +703,8 @@ public final class ContextCompactor {
 
     private void logCommit(Request request, Plan plan, String eventId) {
         String ratio = String.format(Locale.ROOT, "%.3f", plan.decision().ratio());
-        log.info("context compacted sessionId={} runId={} level={} eventId={} cause={} anchor={} before={} after={} "
-                        + "turns={} lostTokens={} clearedPairs={} summaryChars={} reason={} ratio={}", request.sessionId(),
-                request.runId(), plan.action().wire(), eventId, request.cause(), request.anchorToolCallId(),
+        log.info("context compacted sessionId={} runId={} level={} eventId={} cause={} anchor={} before={} after={} turns={} lostTokens={} clearedPairs={} summaryChars={} reason={} ratio={}",
+                request.sessionId(), request.runId(), plan.action().wire(), eventId, request.cause(), request.anchorToolCallId(),
                 plan.before(), plan.after(), plan.turns(), plan.lostTokens(), plan.clear().cleared().size(),
                 plan.summaryChars(), plan.reason(), ratio);
         // 压缩是"这一轮为什么变了/省了多少"的唯一解释项（与上面那行同源，字段可聚合）
@@ -987,7 +984,7 @@ public final class ContextCompactor {
                 try {
                     hook.run();
                 } catch (RuntimeException ex) {
-                    // 阶段信号失败不影响压缩。
+                    log.warn("context compaction summary start hook failed; summary continues", ex);
                 }
             }
             return delegate.summarize(systemPrompt, userPrompt, runtime);
@@ -1011,7 +1008,7 @@ public final class ContextCompactor {
                 try {
                     hook.run();
                 } catch (RuntimeException ex) {
-                    // 进度信号失败不影响摘要结果。
+                    log.warn("context compaction summary progress hook failed; summary continues", ex);
                 }
             }
         };

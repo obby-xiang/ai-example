@@ -161,8 +161,8 @@ public final class ToolResultShrink {
             try {
                 envelope = ToolResultEnvelope.fromJson(data);
             } catch (RuntimeException ex) {
-                log.warn("tool result envelope parse failed during shrink; skipping slot toolCallId={} tool={} "
-                        + "attempt={} dataLength={}", slot.toolCallId(), slot.name(), attempt, StringUtils.length(data), ex);
+                log.warn("tool result envelope parse failed during shrink; skipping slot toolCallId={} tool={} attempt={} dataLength={}",
+                        slot.toolCallId(), slot.name(), attempt, StringUtils.length(data), ex);
                 break;
             }
             if (envelope == null) {
@@ -254,8 +254,8 @@ public final class ToolResultShrink {
                 try {
                     envelope = ToolResultEnvelope.fromJson(data);
                 } catch (RuntimeException ex) {
-                    log.warn("tool result envelope parse failed during candidate scan; skipping response "
-                                    + "toolCallId={} tool={} dataLength={}", response.id(), response.name(),
+                    log.warn("tool result envelope parse failed during candidate scan; skipping response toolCallId={} tool={} dataLength={}",
+                            response.id(), response.name(),
                             StringUtils.length(data), ex);
                     continue;
                 }

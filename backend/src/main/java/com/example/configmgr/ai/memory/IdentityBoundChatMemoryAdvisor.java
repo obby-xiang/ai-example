@@ -252,13 +252,13 @@ public final class IdentityBoundChatMemoryAdvisor implements BaseChatMemoryAdvis
                 return;
             }
             if (this.turn == null) {
-                log.warn("no run ownership resolved for this turn, denying memory write conversationId={} "
-                        + "(fail-closed: no unowned memory block)", conversationId);
+                log.warn("no run ownership resolved for this turn, denying memory write conversationId={} (fail-closed: no unowned memory block)",
+                        conversationId);
                 return;
             }
             if (!(this.delegate instanceof RunScopedChatMemory scoped)) {
-                log.warn("memory delegate is not run-scoped, denying write conversationId={} "
-                        + "(no unowned fallback)", conversationId);
+                log.warn("memory delegate is not run-scoped, denying write conversationId={} (no unowned fallback)",
+                        conversationId);
                 return;
             }
             try (RunIdentityScope.Scope ignored = RunIdentityScope.open(this.identity)) {

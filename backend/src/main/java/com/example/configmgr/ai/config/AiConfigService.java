@@ -977,8 +977,8 @@ public class AiConfigService {
     private void warnOnceUnreadable(AiProvider provider, AiKeyCipher.KeyCipherException ex) {
         String key = String.valueOf(provider.getCode());
         if (this.unreadableWarned.putIfAbsent(key, Boolean.TRUE) == null) {
-            log.warn("provider={} key cannot be decrypted ({}): reporting {}, not falling back to env key; fix = restore AI_SECRET_KEK"
-                    + " or re-enter the key", key, ex.getCode(), CODE_KEY_UNREADABLE, ex);
+            log.warn("provider={} key cannot be decrypted ({}): reporting {}, not falling back to env key; fix = restore AI_SECRET_KEK or re-enter the key",
+                    key, ex.getCode(), CODE_KEY_UNREADABLE, ex);
         }
     }
 
