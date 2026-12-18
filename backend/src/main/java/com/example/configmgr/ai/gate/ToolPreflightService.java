@@ -733,49 +733,57 @@ public class ToolPreflightService {
                 // 续接省略/null = 不修改配置（空数组在下方同样不产生检查）。
                 return null;
             }
-            return PreflightReport.check(CheckCode.CREATE_DEF_CODES, false, argsOf("defCodes", "missing"),
-                    english
-                            ? "NEW create_task must pass defCodes explicitly (use [] when none)"
-                            : "NEW 创建任务必须显式传 defCodes（没有配置时传 []）");
-        }
-        if (!requested.invalid() && defCodes.isEmpty()) {
-            // 空数组没有可校验项；NEW 由选择卡默认全选，续接按无修改处理（清空只由 clearDefinitions 表达）。
-            return null;
+            return missingCreateDefCodesCheck(english);
         }
         if (!requested.invalid()) {
-            List<String> missing = new ArrayList<>();
-            boolean valid = true;
-            String detail = "";
-            if (this.definitionService == null) {
-                // 少了校验器不得静默跳过校验（直调/测试构造器路径）
-                valid = false;
-                detail = english
-                        ? "Configuration items cannot be verified right now; the task was not created"
-                        : "暂时无法核对配置项，本次未创建";
-            } else {
-                for (String defCode : defCodes) {
-                    try {
-                        this.definitionService.findByCode(defCode);
-                    } catch (ResourceNotFoundException ex) {
-                        log.warn("Configuration item not found while validating defCodes code={}", defCode, ex);
-                        missing.add(defCode);
-                    }
-                }
-                valid = missing.isEmpty();
-                if (!valid) {
-                    detail = english
-                            ? "Unknown configuration items: " + StringUtils.join(missing, ", ")
-                            + "; choose existing configuration items before creating the task"
-                            : "配置项不存在：" + StringUtils.join(missing, ", ") + "；请选择存在的配置项后再创建";
-                }
+            if (defCodes.isEmpty()) {
+                // 空数组没有可校验项；NEW 由选择卡默认全选，续接按无修改处理（清空只由 clearDefinitions 表达）。
+                return null;
             }
-            return PreflightReport.check(CheckCode.CREATE_DEF_CODES, valid,
-                    argsOf("defCodes", defCodes, "missing", missing), detail);
+            return validateKnownCreateDefCodes(defCodes, english);
         }
         if (requested.present()) {
             return invalidCreateDefCodesCheck(defCodes, english);
         }
         return null;
+    }
+
+    private PreflightReport.Check missingCreateDefCodesCheck(boolean english) {
+        return PreflightReport.check(CheckCode.CREATE_DEF_CODES, false, argsOf("defCodes", "missing"),
+                english
+                        ? "NEW create_task must pass defCodes explicitly (use [] when none)"
+                        : "NEW 创建任务必须显式传 defCodes（没有配置时传 []）");
+    }
+
+    private PreflightReport.Check validateKnownCreateDefCodes(List<String> defCodes, boolean english) {
+        List<String> missing = new ArrayList<>();
+        boolean valid = true;
+        String detail = "";
+        if (this.definitionService == null) {
+            // 少了校验器不得静默跳过校验（直调/测试构造器路径）
+            valid = false;
+            detail = english
+                    ? "Configuration items cannot be verified right now; the task was not created"
+                    : "暂时无法核对配置项，本次未创建";
+        } else {
+            for (String defCode : defCodes) {
+                try {
+                    this.definitionService.findByCode(defCode);
+                } catch (ResourceNotFoundException ex) {
+                    log.warn("Configuration item not found while validating defCodes code={}", defCode, ex);
+                    missing.add(defCode);
+                }
+            }
+            valid = missing.isEmpty();
+            if (!valid) {
+                detail = english
+                        ? "Unknown configuration items: " + StringUtils.join(missing, ", ")
+                        + "; choose existing configuration items before creating the task"
+                        : "配置项不存在：" + StringUtils.join(missing, ", ") + "；请选择存在的配置项后再创建";
+            }
+        }
+        return PreflightReport.check(CheckCode.CREATE_DEF_CODES, valid,
+                argsOf("defCodes", defCodes, "missing", missing), detail);
     }
 
     private PreflightReport.Check invalidCreateDefCodesCheck(List<String> defCodes, boolean english) {
@@ -1125,6 +1133,22 @@ public class ToolPreflightService {
         if (!request.present()) {
             return new ContinuationTarget(null, "");
         }
+        ContinuationTarget guardFailure = continuationGuardFailure(request, context, requestedType, english);
+        if (guardFailure != null) {
+            return guardFailure;
+        }
+        Long taskId = request.taskId();
+        Optional<Task> found = this.jobService.findTask(taskId);
+        if (found.isEmpty()) {
+            return ContinuationTarget.failed(english
+                    ? "Task #" + taskId + " does not exist; nothing was continued"
+                    : "任务 #" + taskId + " 不存在，本次未续接");
+        }
+        return continuationEligibilityFailure(found.get(), taskId, requestedType, english);
+    }
+
+    private ContinuationTarget continuationGuardFailure(ContinuationRequest request, AiContext context,
+                                                        Task.TaskType requestedType, boolean english) {
         Long taskId = request.taskId();
         if (taskId == null || taskId <= 0L) {
             return ContinuationTarget.failed(english
@@ -1142,13 +1166,11 @@ public class ToolPreflightService {
                     ? "create_task can continue only an EXPORT task"
                     : "create_task 只能续接 EXPORT 任务");
         }
-        Optional<Task> found = this.jobService.findTask(taskId);
-        if (found.isEmpty()) {
-            return ContinuationTarget.failed(english
-                    ? "Task #" + taskId + " does not exist; nothing was continued"
-                    : "任务 #" + taskId + " 不存在，本次未续接");
-        }
-        Task task = found.get();
+        return null;
+    }
+
+    private ContinuationTarget continuationEligibilityFailure(Task task, Long taskId, Task.TaskType requestedType,
+                                                              boolean english) {
         if (task.getType() != Task.TaskType.EXPORT) {
             return ContinuationTarget.failed(english
                     ? "Task #" + taskId + " is not an EXPORT task; nothing was continued"
@@ -1422,25 +1444,7 @@ public class ToolPreflightService {
             }
             hasConditions = true;
             for (Map.Entry<String, Object> condition : item.conditions().entrySet()) {
-                if (StringUtils.isBlank(condition.getKey())) {
-                    return hint;
-                }
-                List<String> values = conditionValues(
-                        AiJsonUtils.OBJECT_MAPPER.valueToTree(condition.getValue()));
-                if (values == null || values.isEmpty()) {
-                    return hint;
-                }
-                ObjectNode entry = AiJsonUtils.OBJECT_MAPPER.createObjectNode();
-                entry.put("fieldCode", condition.getKey());
-                entry.put("operator", values.size() > 1 ? "IN" : "EQ");
-                entry.put("defCode", item.defCode());
-                if (values.size() > 1) {
-                    var array = entry.putArray("value");
-                    values.forEach(array::add);
-                } else {
-                    entry.put("value", values.getFirst());
-                }
-                String clause = conditionSummaryClause(entry, defCodes, false);
+                String clause = appliedConditionClause(item, condition, defCodes);
                 if (clause == null) {
                     return hint;
                 }
@@ -1448,6 +1452,28 @@ public class ToolPreflightService {
             }
         }
         return hasConditions ? StringUtils.join(clauses, "；") : "不筛选（全部数据）";
+    }
+
+    private String appliedConditionClause(ExportJobInput.Item item, Map.Entry<String, Object> condition,
+                                          List<String> defCodes) {
+        if (StringUtils.isBlank(condition.getKey())) {
+            return null;
+        }
+        List<String> values = conditionValues(AiJsonUtils.OBJECT_MAPPER.valueToTree(condition.getValue()));
+        if (values == null || values.isEmpty()) {
+            return null;
+        }
+        ObjectNode entry = AiJsonUtils.OBJECT_MAPPER.createObjectNode();
+        entry.put("fieldCode", condition.getKey());
+        entry.put("operator", values.size() > 1 ? "IN" : "EQ");
+        entry.put("defCode", item.defCode());
+        if (values.size() > 1) {
+            var array = entry.putArray("value");
+            values.forEach(array::add);
+        } else {
+            entry.put("value", values.getFirst());
+        }
+        return conditionSummaryClause(entry, defCodes, false);
     }
 
     private static ConditionView continuationConditionViewOf(Task task) {

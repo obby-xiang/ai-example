@@ -235,15 +235,7 @@ public class CreateTaskReferenceResolver {
                 throw new IllegalArgumentException("defCodes entries must be strings");
             }
             String reference = referenceNode.asText();
-            List<SlotDefinition> matches = StringUtils.isBlank(reference) ? List.of()
-                    : catalogEntries.stream().filter(entry -> isDefinitionMatch(reference, entry)).toList();
-            CompositeDefinition composite = matches.isEmpty() ? compositeDefinition(index, reference, catalogEntries) : null;
-            if (composite != null) {
-                matches = composite.matches();
-                if (composite.audit() != null) {
-                    audits.add(composite.audit());
-                }
-            }
+            List<SlotDefinition> matches = matchDefinitions(index, reference, catalogEntries, audits);
             if (matches.size() == 1) {
                 SlotDefinition match = matches.getFirst();
                 retained.add(AiJsonUtils.OBJECT_MAPPER.getNodeFactory().textNode(match.code()));
@@ -251,10 +243,7 @@ public class CreateTaskReferenceResolver {
                 continue;
             }
             if (matches.size() > 1) {
-                List<String> candidates = matches.stream().map(SlotDefinition::code).distinct().limit(20).toList();
-                log.info("create_task definition reference is ambiguous; dropped and left to the selection card "
-                        + "reference={} candidates={}", reference, candidates);
-                audits.add(new ResolutionAudit(index, "DEFINITION", "AMBIGUOUS", reference, null, null));
+                auditAmbiguousDefinition(index, reference, matches, audits);
                 continue;
             }
             auditUnresolvedDefinition(index, reference, audits);
@@ -262,6 +251,28 @@ public class CreateTaskReferenceResolver {
         root.set("defCodes", retained);
         applyInferredConditions(root, originalConditions, audits);
         return new DefinitionResolution(resolved, audits);
+    }
+
+    private List<SlotDefinition> matchDefinitions(int index, String reference, List<SlotDefinition> catalogEntries,
+                                                  List<ResolutionAudit> audits) {
+        List<SlotDefinition> matches = StringUtils.isBlank(reference) ? List.of()
+                : catalogEntries.stream().filter(entry -> isDefinitionMatch(reference, entry)).toList();
+        CompositeDefinition composite = matches.isEmpty() ? compositeDefinition(index, reference, catalogEntries) : null;
+        if (composite != null) {
+            if (composite.audit() != null) {
+                audits.add(composite.audit());
+            }
+            return composite.matches();
+        }
+        return matches;
+    }
+
+    private void auditAmbiguousDefinition(int index, String reference, List<SlotDefinition> matches,
+                                          List<ResolutionAudit> audits) {
+        List<String> candidates = matches.stream().map(SlotDefinition::code).distinct().limit(20).toList();
+        log.info("create_task definition reference is ambiguous; dropped and left to the selection card "
+                + "reference={} candidates={}", reference, candidates);
+        audits.add(new ResolutionAudit(index, "DEFINITION", "AMBIGUOUS", reference, null, null));
     }
 
     private void auditUnresolvedDefinition(int index, String reference, List<ResolutionAudit> audits) {

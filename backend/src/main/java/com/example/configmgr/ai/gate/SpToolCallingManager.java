@@ -1846,32 +1846,56 @@ public class SpToolCallingManager implements ToolCallingManager {
             if (pass > 0) {
                 rejudgeTurnBudget(runId, limit, state);
             }
-            state.needRejudge = false;
-            boolean overflow = state.decision.action() == TurnBudgetPlan.Action.OVERFLOW
-                    && TurnBudgetPlan.REASON_OVERFLOW.equals(state.decision.reason());
-            if ((state.decision.action() == TurnBudgetPlan.Action.CLEAR_TOOL_RESULTS || overflow)
-                    && state.cleared == 0 && !state.clearAttempted && state.protectedIds.isPresent()
-                    && applyTurnClear(runId, state, commit)) {
-                continue;
-            }
-            if (state.decision.action() == TurnBudgetPlan.Action.CLEAR_TOOL_RESULTS) {
+            if (runTurnBudgetPass(runId, limit, stepWrapped, state, commit) == TurnBudgetPassOutcome.STOP) {
                 break;
             }
-            if (overflow) {
-                if (state.shrinkRounds < 2 && state.protectedIds.isPresent() && applyTurnShrink(limit, state)) {
-                    continue;
-                }
-                if (state.trimmedTurns == 0 && applyTurnTrim(runId, limit, state, commit)) {
-                    continue;
-                }
-                break;
-            }
-            if (state.decision.action() == TurnBudgetPlan.Action.WRAP_UP && !state.armedNow && !stepWrapped) {
-                applyTurnWrapUp(runId, state, commit);
-                continue;
-            }
-            break;
         }
+    }
+
+    private TurnBudgetPassOutcome runTurnBudgetPass(String runId, int limit, boolean stepWrapped,
+                                                    TurnBudgetState state, boolean commit) {
+        state.needRejudge = false;
+        boolean overflow = isOverflowTurnBudgetDecision(state);
+        if (shouldClearTurnResults(state, overflow) && applyTurnClear(runId, state, commit)) {
+            return TurnBudgetPassOutcome.CONTINUE;
+        }
+        if (state.decision.action() == TurnBudgetPlan.Action.CLEAR_TOOL_RESULTS) {
+            return TurnBudgetPassOutcome.STOP;
+        }
+        if (overflow) {
+            return runOverflowTurnBudgetPass(runId, limit, state, commit);
+        }
+        if (state.decision.action() == TurnBudgetPlan.Action.WRAP_UP && !state.armedNow && !stepWrapped) {
+            applyTurnWrapUp(runId, state, commit);
+            return TurnBudgetPassOutcome.CONTINUE;
+        }
+        return TurnBudgetPassOutcome.STOP;
+    }
+
+    private static boolean isOverflowTurnBudgetDecision(TurnBudgetState state) {
+        return state.decision.action() == TurnBudgetPlan.Action.OVERFLOW
+                && TurnBudgetPlan.REASON_OVERFLOW.equals(state.decision.reason());
+    }
+
+    private static boolean shouldClearTurnResults(TurnBudgetState state, boolean overflow) {
+        return (state.decision.action() == TurnBudgetPlan.Action.CLEAR_TOOL_RESULTS || overflow)
+                && state.cleared == 0 && !state.clearAttempted && state.protectedIds.isPresent();
+    }
+
+    private TurnBudgetPassOutcome runOverflowTurnBudgetPass(String runId, int limit, TurnBudgetState state,
+                                                            boolean commit) {
+        if (state.shrinkRounds < 2 && state.protectedIds.isPresent() && applyTurnShrink(limit, state)) {
+            return TurnBudgetPassOutcome.CONTINUE;
+        }
+        if (state.trimmedTurns == 0 && applyTurnTrim(runId, limit, state, commit)) {
+            return TurnBudgetPassOutcome.CONTINUE;
+        }
+        return TurnBudgetPassOutcome.STOP;
+    }
+
+    private enum TurnBudgetPassOutcome {
+        CONTINUE,
+        STOP
     }
 
     private boolean applyTurnClear(String runId, TurnBudgetState state, boolean commit) {
