@@ -20,7 +20,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -232,6 +235,84 @@ class AiSessionPurgeMemoryResidueTest {
 					&& message.contains("sessionId=" + SESSION_A)
 					&& message.contains("residueCount=1"));
 		}
+	}
+
+	@Test
+	void stagingIndexOverLimitAbortsEnumerationBeforeDeletingMemoryOrDiscoveredKeys() {
+		seedMemory(SESSION_A);
+		seedStaging(SESSION_A, "inflight-a");
+		java.util.Set<String> tokens = this.fake.sets.computeIfAbsent(stagingIndexKey(SESSION_A),
+				ignored -> new java.util.LinkedHashSet<>());
+		for (int i = 0; i < 1024; i++) {
+			tokens.add("overflow-" + i);
+		}
+		clearInvocations(this.fake.setOps, this.fake.redis);
+
+		AiSessionPurgeService.PurgeResult result = this.service.purge(SESSION_A, "test");
+
+		assertThat(result.phase()).as("staging 索引超限属于枚举失败").isEqualTo("enumerate");
+		assertThat(result.complete()).isFalse();
+		assertThat(this.fake.nativeSetScanKeys).containsOnly(stagingIndexKey(SESSION_A));
+		assertThat(this.fake.nativeSetScanCalls.get()).isEqualTo(1);
+		verify(this.fake.setOps, never()).members(anyString());
+		assertThat(this.fake.strings).as("pending 台账必须保留以便重试")
+			.containsKey(SessionPurgePendingStore.PENDING_PREFIX + STAGING_SEGMENT + SESSION_A);
+		assertThat(this.fake.lists).as("枚举失败不得删除任何已发现键")
+			.containsKeys(this.memory.keyFor(SESSION_A), stagingKey(SESSION_A, "inflight-a"));
+		assertThat(this.fake.sets).containsKey(stagingIndexKey(SESSION_A));
+		assertThat(this.fake.deleted).doesNotContain(this.memory.keyFor(SESSION_A),
+				stagingKey(SESSION_A, "inflight-a"));
+	}
+
+	@Test
+	void stagingIndexReadFailureAbortsEnumerationBeforeDeletingMemoryOrDiscoveredKeys() {
+		seedMemory(SESSION_A);
+		seedStaging(SESSION_A, "inflight-a");
+		this.fake.failNativeSetScan = new IllegalStateException("staging index down");
+		clearInvocations(this.fake.setOps, this.fake.redis);
+
+		AiSessionPurgeService.PurgeResult result = this.service.purge(SESSION_A, "test");
+
+		assertThat(result.phase()).as("staging 索引读取失败属于枚举失败").isEqualTo("enumerate");
+		assertThat(result.complete()).isFalse();
+		assertThat(this.fake.nativeSetScanKeys).containsOnly(stagingIndexKey(SESSION_A));
+		verify(this.fake.setOps, never()).members(anyString());
+		assertThat(this.fake.strings).as("pending 台账必须保留以便重试")
+			.containsKey(SessionPurgePendingStore.PENDING_PREFIX + STAGING_SEGMENT + SESSION_A);
+		assertThat(this.fake.lists).as("枚举失败不得删除任何已发现键")
+			.containsKeys(this.memory.keyFor(SESSION_A), stagingKey(SESSION_A, "inflight-a"));
+		assertThat(this.fake.sets).containsKey(stagingIndexKey(SESSION_A));
+		assertThat(this.fake.deleted).doesNotContain(this.memory.keyFor(SESSION_A),
+				stagingKey(SESSION_A, "inflight-a"));
+	}
+
+	@Test
+	void memoryVerifyStagingReReadFailureKeepsKnownFalseDeletedFalseAndPendingRetryable() {
+		seedStaging(SESSION_A, "inflight-a");
+		String purgeId = "purge-verify-staging-read-failure";
+		long now = System.currentTimeMillis();
+		this.pendingStore.register(RequestContextUtils.require(), SESSION_A, purgeId, "test", now);
+		long verifyAt = now + 60_000L;
+		assertThat(this.pendingStore.scheduleVerify(SESSION_A, purgeId, verifyAt)).isTrue();
+		this.guard.arm(SESSION_A, purgeId + "|test", Duration.ofHours(2));
+		this.fake.failNativeSetScan = new IllegalStateException("staging index down");
+		clearInvocations(this.fake.setOps, this.fake.redis);
+
+		AiSessionPurgeService.MemoryVerify verify = this.service.verifyMemoryOnly(SESSION_A, purgeId);
+
+		assertThat(verify).isNotNull();
+		assertThat(verify.verified()).as("staging 索引重读失败不得冒充已删净").isFalse();
+		assertThat(verify.errors()).as("如实记录 staging 索引读取失败")
+			.anyMatch(error -> error.contains("staging 索引读取失败"));
+		assertThat(this.fake.nativeSetScanKeys).containsOnly(stagingIndexKey(SESSION_A));
+		verify(this.fake.setOps, never()).members(anyString());
+		assertThat(this.fake.lists).as("读不出索引就无法确认/删除 staging，键必须保留")
+			.containsKey(stagingKey(SESSION_A, "inflight-a"));
+		assertThat(this.fake.sets).containsKey(stagingIndexKey(SESSION_A));
+		SessionPurgePendingStore.Pending pending = this.pendingStore.current(SESSION_A);
+		assertThat(pending).as("pending 保留以供重试").isNotNull();
+		assertThat(pending.verifyAtMs()).as("复核态保留 verifyAtMs").isNotNull();
+		assertThat(this.guard.isArmed(SESSION_A)).as("守卫保留，不解除").isTrue();
 	}
 
 	private AiSessionPurgeService serviceWith(RedisChatMemoryRepository repository) {

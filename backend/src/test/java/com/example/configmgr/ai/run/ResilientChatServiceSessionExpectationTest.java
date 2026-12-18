@@ -7,6 +7,7 @@ import com.example.configmgr.ai.session.AiSessionService;
 import com.example.configmgr.ai.tool.ContextBuilder;
 import com.example.configmgr.ai.tool.ToolRegistry;
 import com.example.configmgr.ai.web.AiChatRequest;
+import com.example.configmgr.common.AiStateUnavailableException;
 import com.example.configmgr.common.SessionPurgedException;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.memory.ChatMemory;
@@ -84,6 +85,21 @@ class ResilientChatServiceSessionExpectationTest {
 		verify(this.sessionService).ensure(SESSION_ID);
 		verify(this.sessionService, never()).ensureExisting(anyString());
 		verify(this.chatMemory).clear(SESSION_ID);
+	}
+
+	@Test
+	void firstTurnProbeFailureKeepsExistingMemoryWindowWithoutClearingIt() {
+		when(this.sessionService.ensure(SESSION_ID)).thenReturn(true);
+		when(this.store.sessionRunIds(SESSION_ID))
+			.thenThrow(new AiStateUnavailableException("session run index unavailable"));
+		AiChatRequest request = new AiChatRequest(SESSION_ID, "继续", null, null, null, null, null, null, null);
+
+		assertThatCode(() -> ReflectionTestUtils.invokeMethod(this.service, "prepareFirstTurnMemory",
+				"run-probe-failed", request)).doesNotThrowAnyException();
+
+		verify(this.sessionService).ensure(SESSION_ID);
+		verify(this.store).sessionRunIds(SESSION_ID);
+		verify(this.chatMemory, never()).clear(SESSION_ID);
 	}
 
 }

@@ -3,16 +3,24 @@ package com.example.configmgr.ai.run;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.lettuce.core.RedisFuture;
+import io.lettuce.core.ScanArgs;
+import io.lettuce.core.ScanCursor;
+import io.lettuce.core.ValueScanCursor;
+import io.lettuce.core.cluster.api.async.RedisClusterAsyncCommands;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.data.redis.connection.RedisConnection;
 import org.springframework.data.redis.core.HashOperations;
+import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.SetOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.data.redis.core.ZSetOperations;
 import org.springframework.data.redis.core.script.RedisScript;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -21,6 +29,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
@@ -49,6 +58,8 @@ class RunStoreSessionCurrentTest {
 
 	private final Map<String, Map<String, String>> hashes = new HashMap<>();
 
+	private final Map<String, Set<String>> sessionRunIndex = new HashMap<>();
+
 	private final StringRedisTemplate redis = mock(StringRedisTemplate.class);
 
 	private final ValueOperations<String, String> valueOps = mock(ValueOperations.class);
@@ -56,6 +67,10 @@ class RunStoreSessionCurrentTest {
 	private final HashOperations<String, Object, Object> hashOps = mock(HashOperations.class);
 
 	private final SetOperations<String, String> setOps = mock(SetOperations.class);
+
+	private final RedisConnection connection = mock(RedisConnection.class);
+
+	private final RedisClusterAsyncCommands<byte[], byte[]> nativeSetScan = mock(RedisClusterAsyncCommands.class);
 
 	/** 与 RunStore 同源注入的属性实例：TTL 期望值从这里实读，不硬编码默认值（红队 S3-7）。 */
 	private final AiProperties properties = new AiProperties();
@@ -111,6 +126,25 @@ class RunStoreSessionCurrentTest {
 					trailingArguments(invocation.getArguments())));
 		when(this.redis.opsForHash()).thenReturn(this.hashOps);
 		when(this.redis.opsForSet()).thenReturn(this.setOps);
+		when(this.redis.execute(any(RedisCallback.class))).thenAnswer(invocation -> {
+			RedisCallback<?> callback = invocation.getArgument(0);
+			return callback.doInRedis(this.connection);
+		});
+		when(this.connection.getNativeConnection()).thenReturn(this.nativeSetScan);
+		when(this.nativeSetScan.sscan(any(byte[].class), any(ScanCursor.class), any(ScanArgs.class)))
+			.thenAnswer(invocation -> {
+				String key = new String(invocation.getArgument(0), StandardCharsets.UTF_8);
+				Set<String> members = this.sessionRunIndex.get(key);
+				List<byte[]> values = (members == null ? Set.<String>of() : members).stream()
+					.map(member -> member.getBytes(StandardCharsets.UTF_8))
+					.toList();
+				ValueScanCursor<byte[]> page = mock(ValueScanCursor.class);
+				when(page.getValues()).thenReturn(values);
+				when(page.getCursor()).thenReturn("0");
+				RedisFuture<ValueScanCursor<byte[]>> future = mock(RedisFuture.class);
+				when(future.toCompletableFuture()).thenReturn(CompletableFuture.completedFuture(page));
+				return future;
+			});
 		doAnswer(invocation -> {
 			this.hashes.computeIfAbsent(invocation.getArgument(0), key -> new LinkedHashMap<>())
 				.put(invocation.getArgument(1), invocation.getArgument(2));
@@ -260,8 +294,7 @@ class RunStoreSessionCurrentTest {
 		// 形态①：候选只剩终态轮 ⇒ 回退为空 ⇒ 最终写是 DEL
 		this.store.save(snapshot("r-legacy-done", "s-legacy-del", RunSnapshot.DONE));
 		this.store.markSessionCurrent("s-legacy-del", "r-1");
-		when(this.setOps.members(this.store.sessionRunsKey("s-legacy-del")))
-			.thenReturn(Set.of("r-legacy-done"));
+		this.sessionRunIndex.put(this.store.sessionRunsKey("s-legacy-del"), Set.of("r-legacy-done"));
 		String delKey = this.store.sessionCurrentKey("s-legacy-del");
 		this.afterValueGet = key -> {
 			if (this.store.runKey("r-legacy-done").equals(key)) {
@@ -277,8 +310,7 @@ class RunStoreSessionCurrentTest {
 		// 形态②：候选仍 SUSPENDED ⇒ 回退非空 ⇒ 最终写是 SET fallback
 		this.store.save(snapshot("r-legacy-parked", "s-legacy-set", RunSnapshot.SUSPENDED));
 		this.store.markSessionCurrent("s-legacy-set", "r-1");
-		when(this.setOps.members(this.store.sessionRunsKey("s-legacy-set")))
-			.thenReturn(Set.of("r-legacy-parked"));
+		this.sessionRunIndex.put(this.store.sessionRunsKey("s-legacy-set"), Set.of("r-legacy-parked"));
 		String setKey = this.store.sessionCurrentKey("s-legacy-set");
 		this.afterValueGet = key -> {
 			if (this.store.runKey("r-legacy-parked").equals(key)) {
@@ -383,7 +415,7 @@ class RunStoreSessionCurrentTest {
 	void newerTerminalRoundRestoresTheOlderSuspendedPointer() {
 		this.store.save(snapshot("r-parked", "s-1", RunSnapshot.SUSPENDED));
 		this.store.save(snapshot("r-next", "s-1", RunSnapshot.RUNNING));
-		when(this.setOps.members(this.store.sessionRunsKey("s-1"))).thenReturn(Set.of("r-parked", "r-next"));
+		this.sessionRunIndex.put(this.store.sessionRunsKey("s-1"), Set.of("r-parked", "r-next"));
 
 		this.store.save(snapshot("r-next", "s-1", RunSnapshot.DONE));
 

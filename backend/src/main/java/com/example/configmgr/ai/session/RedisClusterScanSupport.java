@@ -1,21 +1,32 @@
 package com.example.configmgr.ai.session;
 
 import com.example.configmgr.common.AiStateUnavailableException;
-import org.apache.commons.codec.binary.StringUtils;
+import io.lettuce.core.RedisFuture;
+import io.lettuce.core.ScanArgs;
+import io.lettuce.core.ScanCursor;
+import io.lettuce.core.ValueScanCursor;
+import io.lettuce.core.cluster.api.async.RedisClusterAsyncCommands;
+import org.apache.commons.lang3.StringUtils;
 import org.springframework.data.redis.connection.RedisClusterConnection;
 import org.springframework.data.redis.connection.RedisClusterNode;
 import org.springframework.data.redis.connection.RedisConnection;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
 import org.springframework.data.redis.core.Cursor;
+import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.ScanOptions;
 import org.springframework.data.redis.core.StringRedisTemplate;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /**
  * Cluster 安全的通用有界 SCAN：standalone 单连接，Cluster 逐 master；任何失败都不返回部分结果。
@@ -74,6 +85,177 @@ public final class RedisClusterScanSupport {
         } catch (RuntimeException ex) {
             throw new AiStateUnavailableException("SCAN failed (connection/node unavailable)", ex);
         }
+    }
+
+    /**
+     * 按 key 路由扫描单个 SET；standalone 与 Redis Cluster 走同一套单键 SSCAN。
+     *
+     * <p>每次真实 Redis 请求（含首次页与空页）计一次游标预算并检查截止时间；单页等待不超过剩余
+     * 工作时间；跨页按非 blank 唯一成员去重。超限、非法页或游标、读取/超时/连接异常均失败关闭，
+     * 不返回部分结果。连接由 {@code StringRedisTemplate.execute} 管理并释放。
+     *
+     * @throws AiStateUnavailableException 任意读取失败、非法页/游标或预算超限
+     */
+    public static List<String> scanSet(StringRedisTemplate template, String key, ScanOptions options,
+                                       ScanBudget budget) {
+        if (template == null) {
+            throw new AiStateUnavailableException("SET SCAN failed: StringRedisTemplate is not configured", null);
+        }
+        if (StringUtils.isBlank(key)) {
+            throw new AiStateUnavailableException("SET SCAN failed: key is blank", null);
+        }
+        if (options == null) {
+            throw new AiStateUnavailableException("SET SCAN failed: ScanOptions is not configured", null);
+        }
+        if (budget == null) {
+            throw new AiStateUnavailableException("SET SCAN failed: ScanBudget is not configured", null);
+        }
+        ScanWork work = new ScanWork(budget);
+        ScanArgs scanArgs = setScanArgs(options);
+        try {
+            List<String> members = template.execute((RedisCallback<List<String>>) connection ->
+                    scanSetPages(connection, key, scanArgs, budget, work));
+            if (members == null) {
+                throw new AiStateUnavailableException("SET SCAN failed: missing result", null);
+            }
+            return members;
+        } catch (AiStateUnavailableException ex) {
+            throw ex;
+        } catch (RuntimeException ex) {
+            throw new AiStateUnavailableException("SET SCAN failed (connection/read unavailable)", ex);
+        }
+    }
+
+    private static List<String> scanSetPages(RedisConnection connection, String key, ScanArgs scanArgs,
+                                             ScanBudget budget, ScanWork work) {
+        RedisClusterAsyncCommands<byte[], byte[]> commands = setScanCommands(connection);
+        byte[] rawKey = key.getBytes(StandardCharsets.UTF_8);
+        Set<String> members = new LinkedHashSet<>();
+        String cursor = "0";
+        while (true) {
+            work.noteCursorAdvance();
+            ValueScanCursor<byte[]> page = awaitSetPage(commands.sscan(rawKey, ScanCursor.of(cursor), scanArgs),
+                    work);
+            mergeSetPage(page, members, budget);
+            work.checkDeadline();
+            if ("0".equals(page.getCursor())) {
+                return List.copyOf(members);
+            }
+            cursor = page.getCursor();
+        }
+    }
+
+    private static ValueScanCursor<byte[]> awaitSetPage(RedisFuture<ValueScanCursor<byte[]>> future,
+                                                        ScanWork work) {
+        if (future == null) {
+            throw new AiStateUnavailableException("SET SCAN failed: Redis future is null", null);
+        }
+        CompletableFuture<ValueScanCursor<byte[]>> completable = future.toCompletableFuture();
+        if (completable == null) {
+            throw new AiStateUnavailableException("SET SCAN failed: Redis future is not awaitable", null);
+        }
+        long remainingNanos = work.remainingNanos();
+        if (remainingNanos <= 0L) {
+            cancelSetPage(future, completable);
+            throw new AiStateUnavailableException("SET SCAN work budget exceeded waiting for page", null);
+        }
+        try {
+            return validateSetPage(completable.get(remainingNanos, TimeUnit.NANOSECONDS));
+        } catch (TimeoutException ex) {
+            cancelSetPage(future, completable);
+            throw new AiStateUnavailableException("SET SCAN timed out waiting for page", ex);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            cancelSetPage(future, completable);
+            throw new AiStateUnavailableException("SET SCAN interrupted waiting for page", ex);
+        } catch (ExecutionException ex) {
+            Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
+            if (cause instanceof AiStateUnavailableException unavailable) {
+                throw unavailable;
+            }
+            throw new AiStateUnavailableException("SET SCAN read failed", cause);
+        }
+    }
+
+    private static void cancelSetPage(RedisFuture<?> future, CompletableFuture<?> completable) {
+        future.cancel(true);
+        completable.cancel(true);
+    }
+
+    private static ValueScanCursor<byte[]> validateSetPage(Object raw) {
+        if (!(raw instanceof ValueScanCursor<?> cursor)) {
+            throw new AiStateUnavailableException("SET SCAN failed: unexpected page type", null);
+        }
+        @SuppressWarnings("unchecked")
+        ValueScanCursor<byte[]> page = (ValueScanCursor<byte[]>) cursor;
+        if (page.getValues() == null) {
+            throw new AiStateUnavailableException("SET SCAN failed: page values are null", null);
+        }
+        if (!isValidSetCursor(page.getCursor())) {
+            throw new AiStateUnavailableException("SET SCAN failed: invalid next cursor",
+                    new NumberFormatException("cursor is not a valid unsigned decimal string"));
+        }
+        return page;
+    }
+
+    private static void mergeSetPage(ValueScanCursor<byte[]> page, Set<String> members, ScanBudget budget) {
+        for (Object value : page.getValues()) {
+            if (!(value instanceof byte[] raw)) {
+                throw new AiStateUnavailableException("SET SCAN failed: member is not bytes", null);
+            }
+            String member = new String(raw, StandardCharsets.UTF_8);
+            if (StringUtils.isBlank(member)) {
+                continue;
+            }
+            members.add(member);
+            if (members.size() > budget.maxKeys()) {
+                throw new AiStateUnavailableException("SET SCAN result limit exceeded: " + budget.maxKeys(), null);
+            }
+        }
+    }
+
+    private static boolean isValidSetCursor(String cursor) {
+        if (StringUtils.isEmpty(cursor) || !isAsciiDigits(cursor)) {
+            return false;
+        }
+        if (cursor.length() > 1 && cursor.charAt(0) == '0') {
+            return false;
+        }
+        if (cursor.length() > 20) {
+            return false;
+        }
+        try {
+            Long.parseUnsignedLong(cursor);
+            return true;
+        } catch (NumberFormatException ex) {
+            throw new AiStateUnavailableException("SET SCAN failed: invalid next cursor", ex);
+        }
+    }
+
+    private static boolean isAsciiDigits(String value) {
+        return value.chars().allMatch(ch -> ch >= '0' && ch <= '9');
+    }
+
+    private static ScanArgs setScanArgs(ScanOptions options) {
+        ScanArgs args = new ScanArgs();
+        if (options.getCount() != null) {
+            args.limit(options.getCount());
+        }
+        byte[] pattern = options.getBytePattern();
+        if (pattern != null) {
+            args.match(pattern);
+        }
+        return args;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static RedisClusterAsyncCommands<byte[], byte[]> setScanCommands(RedisConnection connection) {
+        Object nativeConnection = connection.getNativeConnection();
+        if (!(nativeConnection instanceof RedisClusterAsyncCommands<?, ?>)) {
+            throw new AiStateUnavailableException("SET SCAN failed: Lettuce async commands are not available",
+                    null);
+        }
+        return (RedisClusterAsyncCommands<byte[], byte[]>) nativeConnection;
     }
 
     private static List<String> scanSingle(RedisConnection connection, ScanOptions options, ScanBudget budget,
@@ -141,7 +323,7 @@ public final class RedisClusterScanSupport {
             }
             byte[] raw = cursor.next();
             if (raw != null) {
-                keys.add(StringUtils.newStringUtf8(raw));
+                keys.add(new String(raw, StandardCharsets.UTF_8));
             }
             if (keys.size() > budget.maxKeys()) {
                 throw new AiStateUnavailableException("SCAN result limit exceeded: " + budget.maxKeys(), null);
@@ -197,6 +379,10 @@ public final class RedisClusterScanSupport {
                 throw new AiStateUnavailableException("SCAN work budget exceeded: " + this.budget.maxWorkNanos()
                         + "ns", null);
             }
+        }
+
+        private long remainingNanos() {
+            return this.budget.maxWorkNanos() - (System.nanoTime() - this.startedAtNanos);
         }
 
     }

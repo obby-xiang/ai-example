@@ -7,6 +7,7 @@ import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.ai.tool.ToolResultEnvelope;
+import com.example.configmgr.ai.session.RedisClusterScanSupport;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.RunIdentityScope;
 import com.example.configmgr.ai.tenant.RunKeyScope;
@@ -418,14 +419,14 @@ public class RunStore {
      * 会话 → <b>活跃</b>轮的有序索引（{@code ZSET}，score = 最近一次活跃写入的毫秒，成员 = runId）。
      *
      * <p>为什么要它（N1）：终态后 {@link #clearSessionCurrent(String, String)} 要回指"同会话仍活跃的最新
-     * 一轮"。没有本索引时只能 {@code SMEMBERS ai:session:runs:<sessionId>} 再逐个 {@link #get(String)}
+     * 一轮"。没有本索引时只能有界 SSCAN {@code ai:session:runs:<sessionId>} 再逐个 {@link #get(String)}
      * 反序列化<b>整份快照</b> —— 每轮终态都要付 O(N) 次大 JSON 解析。本索引按更新时间倒序，正常情况下
      * 只需对队首做一次快照确认；索引成员是否真的仍活跃<b>仍以快照复读为准</b>（stale 成员摘掉后看下一名）。
      *
      * <p>生命周期：{@link #markSessionCurrent(String, String)}（RUNNING/SUSPENDED 的每次快照写与确认门
      * 心跳）写分数；终态 {@link #clearSessionCurrent(String, String)} / 回收 {@link #deleteRun(String)}
      * 摘成员；TTL 与会话同寿。<b>索引不可用或为空</b>（写失败 / 键被淘汰）⇒ 一次性回退
-     * {@code SMEMBERS + 快照} 口径，命中后回填本索引。
+     * 有界 SSCAN + 快照 口径，命中后回填本索引。
      */
     public static final String SESSION_ACTIVE_PREFIX = "ai:session:active:";
 
@@ -2417,7 +2418,7 @@ public class RunStore {
      * 进程死在两步之间会留下<b>无 TTL 的活跃索引</b>（永久候选 + 永不消失的键）。脚本只碰这一个
      * 会话级键（不带 hash tag ⇒ 同槽），Cluster 下不引入 {@code CROSSSLOT}。
      *
-     * <p>索引只是"终态后回指"的候选排序面：写失败/设施不支持时降级为 {@code SMEMBERS + 快照}
+     * <p>索引只是"终态后回指"的候选排序面：写失败/设施不支持时降级为有界 SSCAN + 快照
      * 的完整候选读取，不影响任何正确性。
      */
     private void markActiveRun(String sessionId, String runId, long atMs) {
@@ -2773,9 +2774,12 @@ public class RunStore {
     /**
      * 本会话候选 runId（只读，不触发全量快照反序列化）。
      *
-     * <p><b>fail-closed</b>：读失败抛 {@link AiStateUnavailableException}，调用方（会话销毁）
-     * 必须整次中止 —— 本索引与 session:active、gate/current 共同构成 purge 候选面，且无全局
-     * {@code ai:runs} 回退，把"读不出来"当成"没有轮次"会静默漏删。
+     * <p>按 key 路由的有界 SSCAN（最多 1024 个有效唯一成员、4096 次请求、2s 工作时间），
+     * 超限或读取失败一律失败关闭，不返回部分结果。
+     *
+     * <p><b>fail-closed</b>：读失败抛 {@link AiStateUnavailableException}，调用方（首轮探针、
+     * 活跃索引回退等）必须保持现有记忆窗或放弃猜测 —— 本索引与 session:active、gate/current
+     * 共同构成 purge 候选面；purge 使用有界重载 {@link #sessionRunIds(String, int)}。
      * 空集只表示确实没有成员（新会话 / 索引已过期）。
      */
     public Set<String> sessionRunIds(String sessionId) {
@@ -2783,7 +2787,9 @@ public class RunStore {
             return Set.of();
         }
         try {
-            Set<String> members = this.redis.opsForSet().members(sessionRunsKey(sessionId));
+            List<String> members = RedisClusterScanSupport.scanSet(this.redis, sessionRunsKey(sessionId),
+                    ScanOptions.scanOptions().count(100).build(),
+                    RedisClusterScanSupport.ScanBudget.of(1024, 4096, Duration.ofSeconds(2)));
             return CollectionUtils.isEmpty(members) ? Set.of() : Set.copyOf(members);
         } catch (Exception ex) {
             RedisDegradation.record(RedisDegradation.C1_RUN_INDEX_PRUNE, ex);
@@ -2893,7 +2899,7 @@ public class RunStore {
      * 当前轮终态后回指同会话仍活跃的最新一轮；没有才删除，且只处理仍指向自己的索引。
      *
      * <p><b>N1</b>：先查活跃有序索引（按最近一次活跃倒序），确认队首那一份快照仍活跃即可回指；
-     * 索引不可用/为空（写失败 / 键被淘汰）才一次性回退 {@code SMEMBERS + 逐个快照} 口径，并把命中的
+     * 索引不可用/为空（写失败 / 键被淘汰）才一次性回退有界 SSCAN + 逐个快照 口径，并把命中的
      * 活跃轮回填进索引。语义不变：仍是"同会话仍活跃的最新 run"
      * （{@code updatedAtMs} 最大；同毫秒平手时 SUSPENDED 优先）。
      *
@@ -2929,7 +2935,7 @@ public class RunStore {
             if (fallback == null) {
                 deleteSessionCurrentIfOwned(key, runId);
             } else if (setSessionCurrentIfOwned(key, runId, fallback.getRunId())) {
-                // 回填：下一次终态就能走单次确认的快路径（不再 SMEMBERS + N 份快照）。
+                // 回填：下一次终态就能走单次确认的快路径（不再有界 SSCAN + N 份快照）。
                 // <b>只在回填真的写成功后才做</b>（MI1）：CAS 失败说明 current 已归新轮，
                 // 这时再把 fallback 塞进活跃索引就等于替一条已经不是 current 的轮记活跃。
                 markActiveRun(sessionId, fallback.getRunId(), fallback.getUpdatedAtMs());
@@ -2941,7 +2947,7 @@ public class RunStore {
     }
 
     private RunSnapshot fallbackActiveRun(String sessionId, String runId) {
-        // ===== 回退：SMEMBERS + 逐个快照（current 索引缺失时）=====
+        // ===== 回退：有界 SSCAN + 逐个快照（current 索引缺失时）=====
         Set<String> index;
         try {
             index = sessionRunIds(sessionId);

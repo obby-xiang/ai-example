@@ -346,12 +346,20 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
     }
 
     public List<String> stagingKeys(String conversationId) {
-        Set<String> tokens = this.redis.opsForSet().members(stagingIndexKey(conversationId));
-        if (CollectionUtils.isEmpty(tokens)) {
-            return List.of();
+        String indexKey = stagingIndexKey(conversationId);
+        try {
+            List<String> tokens = RedisClusterScanSupport.scanSet(this.redis, indexKey,
+                    ScanOptions.scanOptions().count(100).build(),
+                    RedisClusterScanSupport.ScanBudget.of(1024, 4096, Duration.ofSeconds(2)));
+            if (CollectionUtils.isEmpty(tokens)) {
+                return List.of();
+            }
+            return tokens.stream().filter(StringUtils::isNotBlank)
+                    .map(token -> stagingKey(conversationId, token)).toList();
+        } catch (Exception ex) {
+            throw new AiStateUnavailableException("Failed to read staging index conversationId=" + conversationId,
+                    ex);
         }
-        return tokens.stream().filter(StringUtils::isNotBlank)
-                .map(token -> stagingKey(conversationId, token)).toList();
     }
 
     public List<Long> deleteStagingKeys(String conversationId, List<String> keys) {

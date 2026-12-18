@@ -3,17 +3,27 @@ package com.example.configmgr.ai.tenant;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.run.RunStore;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.lettuce.core.RedisFuture;
+import io.lettuce.core.ScanArgs;
+import io.lettuce.core.ScanCursor;
+import io.lettuce.core.ValueScanCursor;
+import io.lettuce.core.cluster.api.async.RedisClusterAsyncCommands;
 import org.junit.jupiter.api.Test;
+import org.springframework.data.redis.connection.RedisConnection;
+import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.SetOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.data.redis.core.ZSetOperations;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -144,11 +154,34 @@ class SessionScopeKeyIdentityTest {
 
 		private final ZSetOperations<String, String> zsetOps = mock(ZSetOperations.class);
 
+		private final RedisConnection connection = mock(RedisConnection.class);
+
+		private final RedisClusterAsyncCommands<byte[], byte[]> nativeSetScan = mock(RedisClusterAsyncCommands.class);
+
 		private IdentityKeyedSessionRedis() {
 			when(this.template.opsForValue()).thenReturn(this.valueOps);
 			when(this.template.opsForSet()).thenReturn(this.setOps);
 			when(this.template.opsForZSet()).thenReturn(this.zsetOps);
 			when(this.template.expire(anyString(), any(Duration.class))).thenReturn(true);
+			when(this.template.execute(any(RedisCallback.class))).thenAnswer(invocation -> {
+				RedisCallback<?> callback = invocation.getArgument(0);
+				return callback.doInRedis(this.connection);
+			});
+			when(this.connection.getNativeConnection()).thenReturn(this.nativeSetScan);
+			when(this.nativeSetScan.sscan(any(byte[].class), any(ScanCursor.class), any(ScanArgs.class)))
+				.thenAnswer(invocation -> {
+					String key = new String(invocation.getArgument(0), StandardCharsets.UTF_8);
+					Set<String> members = this.sets.get(key);
+					List<byte[]> values = (members == null ? Set.<String>of() : members).stream()
+						.map(member -> member.getBytes(StandardCharsets.UTF_8))
+						.toList();
+					ValueScanCursor<byte[]> page = mock(ValueScanCursor.class);
+					when(page.getValues()).thenReturn(values);
+					when(page.getCursor()).thenReturn("0");
+					RedisFuture<ValueScanCursor<byte[]>> future = mock(RedisFuture.class);
+					when(future.toCompletableFuture()).thenReturn(CompletableFuture.completedFuture(page));
+					return future;
+				});
 			when(this.valueOps.get(anyString()))
 				.thenAnswer(invocation -> this.values.get((String) invocation.getArgument(0)));
 			doAnswer(invocation -> {

@@ -2,6 +2,12 @@ package com.example.configmgr.ai.run;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.lettuce.core.RedisFuture;
+import io.lettuce.core.ScanArgs;
+import io.lettuce.core.ScanCursor;
+import io.lettuce.core.ValueScanCursor;
+import io.lettuce.core.cluster.api.async.RedisClusterAsyncCommands;
+import org.mockito.invocation.InvocationOnMock;
 import org.springframework.data.redis.connection.RedisConnection;
 import org.springframework.data.redis.core.HashOperations;
 import org.springframework.data.redis.core.ListOperations;
@@ -12,13 +18,16 @@ import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.data.redis.core.ZSetOperations;
 import org.springframework.data.redis.core.script.RedisScript;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiConsumer;
@@ -300,6 +309,36 @@ public final class FakeLeaseRedis {
 	/** 模拟会话→run 索引登记脚本失败（fail-closed 用例）。 */
 	volatile boolean failSessionRunsRegister;
 
+	/** 原生 SSCAN 可编程分页：key -> 每页成员列表（按 cursor 请求的下标取页）。 */
+	final Map<String, List<List<String>>> setScanPages = new ConcurrentHashMap<>();
+
+	/** 原生 SSCAN 观测：请求 key / cursor / 次数。 */
+	final List<String> nativeSetScanKeys = new CopyOnWriteArrayList<>();
+
+	final List<String> nativeSetScanCursors = new CopyOnWriteArrayList<>();
+
+	final AtomicInteger nativeSetScanCalls = new AtomicInteger();
+
+	/** 非 null = 原生 SSCAN 同步抛该异常。 */
+	volatile RuntimeException failNativeSetScan;
+
+	/** true = 原生 SSCAN 返回已失败 future。 */
+	volatile boolean nativeSetScanAsyncFailure;
+
+	/** true = 原生 SSCAN 返回 null 页（非法页）。 */
+	volatile boolean nativeSetScanReturnsNullPage;
+
+	/** 非 null = 下一页游标强制改写为该值（非法游标注入）。 */
+	volatile String nativeSetScanCursorOverride;
+
+	/** true = 原生 SSCAN 返回未完成 future，等待预算耗尽后取消。 */
+	volatile boolean hangNativeSetScan;
+
+	/** 最近一次挂起/异步 future（超时取消断言用）。 */
+	volatile RedisFuture<ValueScanCursor<byte[]>> lastNativeSetScanFuture;
+
+	volatile CompletableFuture<ValueScanCursor<byte[]>> lastNativeSetScanCompletable;
+
 	/**
 	 * 认领脚本内部的受控故障点（A1/A6 的当前原子写口径）：
 	 * <ul>
@@ -339,13 +378,15 @@ public final class FakeLeaseRedis {
 
 	private final HashOperations<String, Object, Object> hashOps = mock(HashOperations.class);
 
-	private final SetOperations<String, String> setOps = mock(SetOperations.class);
+	final SetOperations<String, String> setOps = mock(SetOperations.class);
 
 	private final ListOperations<String, String> listOps = mock(ListOperations.class);
 
 	private final ZSetOperations<String, String> zsetOps = mock(ZSetOperations.class);
 
 	private final RedisConnection connection = mock(RedisConnection.class);
+
+	private final RedisClusterAsyncCommands<byte[], byte[]> nativeSetScan = mock(RedisClusterAsyncCommands.class);
 
 	public FakeLeaseRedis() {
 		when(this.redis.opsForValue()).thenReturn(this.values);
@@ -615,6 +656,9 @@ public final class FakeLeaseRedis {
 			checkAlive();
 			return ((RedisCallback) invocation.getArgument(0)).doInRedis(this.connection);
 		});
+		when(this.connection.getNativeConnection()).thenReturn(this.nativeSetScan);
+		when(this.nativeSetScan.sscan(any(byte[].class), any(ScanCursor.class), any(ScanArgs.class)))
+				.thenAnswer(invocation -> answerNativeSetScan(invocation));
 		when(this.connection.ping()).thenAnswer(invocation -> {
 			checkAlive();
 			return "PONG";
@@ -625,6 +669,64 @@ public final class FakeLeaseRedis {
 	}
 
 	// ── Cluster 槽口径（B23L1 批①） ──────────────────────────────────────────
+
+	private RedisFuture<ValueScanCursor<byte[]>> answerNativeSetScan(InvocationOnMock invocation) {
+		checkAlive();
+		String key = new String(invocation.getArgument(0), StandardCharsets.UTF_8);
+		String cursor = ((ScanCursor) invocation.getArgument(1)).getCursor();
+		this.nativeSetScanCalls.incrementAndGet();
+		this.nativeSetScanKeys.add(key);
+		this.nativeSetScanCursors.add(cursor);
+		if (this.failNativeSetScan != null) {
+			throw this.failNativeSetScan;
+		}
+		if (this.hangNativeSetScan) {
+			CompletableFuture<ValueScanCursor<byte[]>> never = new CompletableFuture<>();
+			RedisFuture<ValueScanCursor<byte[]>> future = mock(RedisFuture.class);
+			when(future.toCompletableFuture()).thenReturn(never);
+			this.lastNativeSetScanCompletable = never;
+			this.lastNativeSetScanFuture = future;
+			return future;
+		}
+		if (this.nativeSetScanAsyncFailure) {
+			CompletableFuture<ValueScanCursor<byte[]>> failed = new CompletableFuture<>();
+			failed.completeExceptionally(new IllegalStateException("模拟 SSCAN 异步失败"));
+			RedisFuture<ValueScanCursor<byte[]>> future = mock(RedisFuture.class);
+			when(future.toCompletableFuture()).thenReturn(failed);
+			this.lastNativeSetScanFuture = future;
+			return future;
+		}
+		if (this.nativeSetScanReturnsNullPage) {
+			RedisFuture<ValueScanCursor<byte[]>> future = mock(RedisFuture.class);
+			when(future.toCompletableFuture()).thenReturn(CompletableFuture.completedFuture(null));
+			this.lastNativeSetScanFuture = future;
+			return future;
+		}
+		List<List<String>> pages = this.setScanPages.get(key);
+		List<String> members;
+		String nextCursor;
+		if (pages != null) {
+			int index = "0".equals(cursor) ? 0 : Integer.parseInt(cursor);
+			members = index < pages.size() ? pages.get(index) : List.of();
+			nextCursor = index + 1 < pages.size() ? String.valueOf(index + 1) : "0";
+		}
+		else {
+			Set<String> membersByKey = this.setsByKey.get(key);
+			members = membersByKey == null ? List.of() : new ArrayList<>(membersByKey);
+			nextCursor = "0";
+		}
+		if (this.nativeSetScanCursorOverride != null) {
+			nextCursor = this.nativeSetScanCursorOverride;
+		}
+		ValueScanCursor<byte[]> page = mock(ValueScanCursor.class);
+		List<byte[]> values = members.stream().map(member -> member.getBytes(StandardCharsets.UTF_8)).toList();
+		when(page.getValues()).thenReturn(values);
+		when(page.getCursor()).thenReturn(nextCursor);
+		RedisFuture<ValueScanCursor<byte[]>> future = mock(RedisFuture.class);
+		when(future.toCompletableFuture()).thenReturn(CompletableFuture.completedFuture(page));
+		this.lastNativeSetScanFuture = future;
+		return future;
+	}
 
 	/** Redis Cluster 的槽数（{@code CLUSTER COUNTKEYSINSLOT} 的上界同一常数）。 */
 	public static final int SLOT_COUNT = 16384;

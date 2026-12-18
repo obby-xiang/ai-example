@@ -18,8 +18,12 @@ import org.springframework.data.redis.connection.RedisConnectionFactory;
 import org.springframework.data.redis.connection.RedisKeyCommands;
 import org.springframework.data.redis.connection.ReturnType;
 import io.lettuce.core.RedisFuture;
+import io.lettuce.core.ScanArgs;
+import io.lettuce.core.ScanCursor;
+import io.lettuce.core.ValueScanCursor;
 import io.lettuce.core.cluster.api.async.RedisClusterAsyncCommands;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.mockito.invocation.InvocationOnMock;
 
 import java.time.Duration;
 import java.util.ArrayList;
@@ -93,6 +97,36 @@ final class PurgeFakeRedis {
 	/** 模拟会话销毁的 {@code SSCAN}（session→runs 有界枚举）失败。 */
 	volatile boolean failSetScan;
 
+	/** 原生按 key 路由 SSCAN 可编程分页：key -> 每页成员列表（按 cursor 请求的下标取页）。 */
+	final Map<String, List<List<String>>> setScanPages = new ConcurrentHashMap<>();
+
+	/** 原生 SSCAN 观测：请求 key / cursor / 次数。 */
+	final List<String> nativeSetScanKeys = new CopyOnWriteArrayList<>();
+
+	final List<String> nativeSetScanCursors = new CopyOnWriteArrayList<>();
+
+	final AtomicInteger nativeSetScanCalls = new AtomicInteger();
+
+	/** 非 null = 原生 SSCAN 同步抛该异常。 */
+	volatile RuntimeException failNativeSetScan;
+
+	/** true = 原生 SSCAN 返回已失败 future。 */
+	volatile boolean nativeSetScanAsyncFailure;
+
+	/** true = 原生 SSCAN 返回 null 页（非法页）。 */
+	volatile boolean nativeSetScanReturnsNullPage;
+
+	/** 非 null = 下一页游标强制改写为该值（非法游标注入）。 */
+	volatile String nativeSetScanCursorOverride;
+
+	/** true = 原生 SSCAN 返回未完成 future，等待预算耗尽后取消。 */
+	volatile boolean hangNativeSetScan;
+
+	/** 最近一次挂起/异步 future（超时取消断言用）。 */
+	volatile RedisFuture<ValueScanCursor<byte[]>> lastNativeSetScanFuture;
+
+	volatile CompletableFuture<ValueScanCursor<byte[]>> lastNativeSetScanCompletable;
+
 	/** 模拟会话销毁的 {@code ZSCAN}（session:active 有界枚举）失败。 */
 	volatile boolean failZsetScan;
 
@@ -148,7 +182,7 @@ final class PurgeFakeRedis {
 
 	private final HashOperations<String, Object, Object> hashOps = mock(HashOperations.class);
 
-	private final SetOperations<String, String> setOps = mock(SetOperations.class);
+	final SetOperations<String, String> setOps = mock(SetOperations.class);
 
 	private final ListOperations<String, String> listOps = mock(ListOperations.class);
 
@@ -748,6 +782,65 @@ final class PurgeFakeRedis {
 		});
 		when(this.standaloneConnection.getNativeConnection()).thenReturn(this.nativeAsync);
 		when(this.clusterConnection.getNativeConnection()).thenReturn(this.nativeAsync);
+		when(this.nativeAsync.sscan(any(byte[].class), any(ScanCursor.class), any(ScanArgs.class)))
+			.thenAnswer(invocation -> answerNativeSetScan(invocation));
+	}
+
+	private RedisFuture<ValueScanCursor<byte[]>> answerNativeSetScan(InvocationOnMock invocation) {
+		String key = new String(invocation.getArgument(0), StandardCharsets.UTF_8);
+		String cursor = ((ScanCursor) invocation.getArgument(1)).getCursor();
+		this.nativeSetScanCalls.incrementAndGet();
+		this.nativeSetScanKeys.add(key);
+		this.nativeSetScanCursors.add(cursor);
+		if (this.failNativeSetScan != null) {
+			throw this.failNativeSetScan;
+		}
+		if (this.hangNativeSetScan) {
+			CompletableFuture<ValueScanCursor<byte[]>> never = new CompletableFuture<>();
+			RedisFuture<ValueScanCursor<byte[]>> future = mock(RedisFuture.class);
+			when(future.toCompletableFuture()).thenReturn(never);
+			this.lastNativeSetScanCompletable = never;
+			this.lastNativeSetScanFuture = future;
+			return future;
+		}
+		if (this.nativeSetScanAsyncFailure) {
+			CompletableFuture<ValueScanCursor<byte[]>> failed = new CompletableFuture<>();
+			failed.completeExceptionally(new IllegalStateException("模拟原生 SSCAN 异步失败"));
+			RedisFuture<ValueScanCursor<byte[]>> future = mock(RedisFuture.class);
+			when(future.toCompletableFuture()).thenReturn(failed);
+			this.lastNativeSetScanFuture = future;
+			return future;
+		}
+		if (this.nativeSetScanReturnsNullPage) {
+			RedisFuture<ValueScanCursor<byte[]>> future = mock(RedisFuture.class);
+			when(future.toCompletableFuture()).thenReturn(CompletableFuture.completedFuture(null));
+			this.lastNativeSetScanFuture = future;
+			return future;
+		}
+		List<List<String>> pages = this.setScanPages.get(key);
+		List<String> members;
+		String nextCursor;
+		if (pages != null) {
+			int index = "0".equals(cursor) ? 0 : Integer.parseInt(cursor);
+			members = index < pages.size() ? pages.get(index) : List.of();
+			nextCursor = index + 1 < pages.size() ? String.valueOf(index + 1) : "0";
+		}
+		else {
+			Set<String> membersByKey = this.sets.get(key);
+			members = membersByKey == null ? List.of() : new ArrayList<>(membersByKey);
+			nextCursor = "0";
+		}
+		if (this.nativeSetScanCursorOverride != null) {
+			nextCursor = this.nativeSetScanCursorOverride;
+		}
+		ValueScanCursor<byte[]> page = mock(ValueScanCursor.class);
+		List<byte[]> values = members.stream().map(member -> member.getBytes(StandardCharsets.UTF_8)).toList();
+		when(page.getValues()).thenReturn(values);
+		when(page.getCursor()).thenReturn(nextCursor);
+		RedisFuture<ValueScanCursor<byte[]>> future = mock(RedisFuture.class);
+		when(future.toCompletableFuture()).thenReturn(CompletableFuture.completedFuture(page));
+		this.lastNativeSetScanFuture = future;
+		return future;
 	}
 
 	/**

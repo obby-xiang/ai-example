@@ -282,6 +282,20 @@ class AiSessionPurgeRunIndexResidueTest {
 	}
 
 	@Test
+	void boundedOverloadStillUsesBoundedSetScanWithoutNativeSscan() {
+		Set<String> runs = this.fake.sets.computeIfAbsent(this.store.sessionRunsKey(SESSION_A),
+				ignored -> java.util.concurrent.ConcurrentHashMap.newKeySet());
+		for (int i = 0; i < AiSessionPurgeService.MAX_ENUMERATED_RUNS; i++) {
+			runs.add("run-bounded-" + i);
+		}
+
+		Set<String> members = this.store.sessionRunIds(SESSION_A, AiSessionPurgeService.MAX_ENUMERATED_RUNS);
+
+		assertThat(members).hasSize(AiSessionPurgeService.MAX_ENUMERATED_RUNS);
+		assertThat(this.fake.nativeSetScanCalls.get()).as("有界重载不得切换到原生 SSCAN 路径").isZero();
+	}
+
+	@Test
 	void enumerationIsBoundedByTheSharedRunLimit() {
 		Set<String> within = this.fake.sets.computeIfAbsent(this.store.sessionRunsKey(SESSION_A),
 				ignored -> java.util.concurrent.ConcurrentHashMap.newKeySet());
