@@ -2168,49 +2168,60 @@ public class ResilientChatService {
             return;
         }
         try {
-            RunSnapshot snapshot = terminalSnapshot;
-            boolean fallbackRead = snapshot == null;
-            if (fallbackRead) {
-                // 兜底：调用方未交快照时才复读（键按当前线程身份拼，可能需要身份的收尾线程）。
-                snapshot = readSnapshotQuietly(runId);
-                if (snapshot != null && !RunSnapshot.isTerminal(snapshot.getStatus())) {
-                    if (log.isDebugEnabled()) {
-                        log.debug("terminal completion skipped: reread snapshot not terminal runId={} status={} (completion not written)", runId,
-                                snapshot.getStatus());
-                    }
-                    return;
-                }
-            }
+            boolean fallbackRead = terminalSnapshot == null;
+            RunSnapshot snapshot = resolveCompletionSnapshot(runId, terminalSnapshot);
             if (snapshot == null) {
-                log.warn("terminal completion skipped: snapshot unreadable runId={} (no snapshot handed over and "
-                        + "reread failed/identity mismatch); clientRequestId binding can only wait for session TTL", runId);
                 return;
             }
-            String clientRequestId = snapshot.getClientRequestId();
-            String sessionId = snapshot.getSessionId();
-            if (StringUtils.isBlank(clientRequestId) || StringUtils.isBlank(sessionId)) {
-                if (log.isDebugEnabled()) {
-                    log.debug("terminal completion skipped: no clientRequestId/sessionId this turn runId={} status={}", runId,
-                            snapshot.getStatus());
-                }
-                return;
-            }
-            boolean completed = this.clientRequests.isCompleted(snapshot.getTenantId(), snapshot.getUserId(), sessionId,
-                    clientRequestId, runId);
-            if (completed) {
-                if (log.isDebugEnabled()) {
-                    log.debug("clientRequestId moved to completed runId={} sessionId={} status={} (snapshot source={})", runId, sessionId,
-                            snapshot.getStatus(), fallbackRead ? "reread" : "terminal exit");
-                }
-            } else {
-                // 条件写未命中：绑定已不是 RUN:<runId>（过期回收后重绑到新 run / 已取消墓碑 / 已是
-                // 完成态），或键与身份不符。前几种是正常让位；最后一种会留下 RUN 字段，用 info 记录
-                // 实际快照身份，便于与完成为空的原因对照（避免对每次取消都打 warn）。
-                log.info("clientRequestId completion state not written runId={} status={} (binding changed, cancelled "
-                        + "tombstone, or key/identity mismatch; a still-RUN binding can only wait for session TTL)", runId, snapshot.getStatus());
-            }
+            completeClientRequestBinding(runId, snapshot, fallbackRead);
         } catch (RuntimeException ex) {
             log.warn("clientRequestId completion state write failed runId={} (terminal state/frame unaffected)", runId, ex);
+        }
+    }
+
+    private RunSnapshot resolveCompletionSnapshot(String runId, RunSnapshot terminalSnapshot) {
+        if (terminalSnapshot != null) {
+            return terminalSnapshot;
+        }
+        // 兜底：调用方未交快照时才复读（键按当前线程身份拼，可能需要身份的收尾线程）。
+        RunSnapshot snapshot = readSnapshotQuietly(runId);
+        if (snapshot != null && !RunSnapshot.isTerminal(snapshot.getStatus())) {
+            if (log.isDebugEnabled()) {
+                log.debug("terminal completion skipped: reread snapshot not terminal runId={} status={} (completion not written)", runId,
+                        snapshot.getStatus());
+            }
+            return null;
+        }
+        if (snapshot == null) {
+            log.warn("terminal completion skipped: snapshot unreadable runId={} (no snapshot handed over and "
+                    + "reread failed/identity mismatch); clientRequestId binding can only wait for session TTL", runId);
+        }
+        return snapshot;
+    }
+
+    private void completeClientRequestBinding(String runId, RunSnapshot snapshot, boolean fallbackRead) {
+        String clientRequestId = snapshot.getClientRequestId();
+        String sessionId = snapshot.getSessionId();
+        if (StringUtils.isBlank(clientRequestId) || StringUtils.isBlank(sessionId)) {
+            if (log.isDebugEnabled()) {
+                log.debug("terminal completion skipped: no clientRequestId/sessionId this turn runId={} status={}", runId,
+                        snapshot.getStatus());
+            }
+            return;
+        }
+        boolean completed = this.clientRequests.isCompleted(snapshot.getTenantId(), snapshot.getUserId(), sessionId,
+                clientRequestId, runId);
+        if (completed) {
+            if (log.isDebugEnabled()) {
+                log.debug("clientRequestId moved to completed runId={} sessionId={} status={} (snapshot source={})", runId, sessionId,
+                        snapshot.getStatus(), fallbackRead ? "reread" : "terminal exit");
+            }
+        } else {
+            // 条件写未命中：绑定已不是 RUN:<runId>（过期回收后重绑到新 run / 已取消墓碑 / 已是
+            // 完成态），或键与身份不符。前几种是正常让位；最后一种会留下 RUN 字段，用 info 记录
+            // 实际快照身份，便于与完成为空的原因对照（避免对每次取消都打 warn）。
+            log.info("clientRequestId completion state not written runId={} status={} (binding changed, cancelled "
+                    + "tombstone, or key/identity mismatch; a still-RUN binding can only wait for session TTL)", runId, snapshot.getStatus());
         }
     }
 
@@ -3356,38 +3367,51 @@ public class ResilientChatService {
             return PersistedCancelMatch.NONE;
         }
         for (TranscriptEntry candidate : persisted) {
-            if (!"assistant".equals(candidate.kind())
-                    || ObjectUtils.notEqual(entry.runId(), candidate.runId())
-                    || ObjectUtils.notEqual(entry.entryId(), candidate.entryId())
-                    || !entry.toolCalls().equals(candidate.toolCalls())
-                    || !requiredIds.equals(requiredTranscriptCalls(candidate).stream()
-                    .map(TranscriptEntry.ToolCallView::id).toList())) {
+            if (!isPersistedCancelCandidate(entry, candidate, requiredIds)) {
                 continue;
             }
-            Boolean pending = pendingOrTarget(candidate, requiredIds, targetStatus);
-            if (pending == null) {
-                continue;
+            PersistedCancelMatch match = cancelMatchForCandidate(entry, candidate, requiredIds, targetStatus);
+            if (match != null) {
+                return match;
             }
-            if (!hasSameReasoningVisibility(entry, candidate, requiredIds)) {
-                return PersistedCancelMatch.NONE;
-            }
-            if (!hasSameCancelContent(entry, candidate)) {
-                continue;
-            }
-            if (pending) {
-                if (CollectionUtils.isEmpty(candidate.segments())) {
-                    return new PersistedCancelMatch(entry, true);
-                }
-                if (!isCompleteCancelSegments(candidate, requiredIds)) {
-                    continue;
-                }
-            } else if (CollectionUtils.isEmpty(candidate.segments())
-                    || !isCompleteCancelSegments(candidate, requiredIds)) {
-                continue;
-            }
-            return new PersistedCancelMatch(withTerminalState(candidate, entry), false);
         }
         return PersistedCancelMatch.NONE;
+    }
+
+    private static boolean isPersistedCancelCandidate(TranscriptEntry entry, TranscriptEntry candidate,
+                                                      List<String> requiredIds) {
+        return "assistant".equals(candidate.kind())
+                && Objects.equals(entry.runId(), candidate.runId())
+                && Objects.equals(entry.entryId(), candidate.entryId())
+                && entry.toolCalls().equals(candidate.toolCalls())
+                && requiredIds.equals(requiredTranscriptCalls(candidate).stream()
+                .map(TranscriptEntry.ToolCallView::id).toList());
+    }
+
+    private static PersistedCancelMatch cancelMatchForCandidate(TranscriptEntry entry, TranscriptEntry candidate,
+                                                                List<String> requiredIds, String targetStatus) {
+        Boolean pending = pendingOrTarget(candidate, requiredIds, targetStatus);
+        if (pending == null) {
+            return null;
+        }
+        if (!hasSameReasoningVisibility(entry, candidate, requiredIds)) {
+            return PersistedCancelMatch.NONE;
+        }
+        if (!hasSameCancelContent(entry, candidate)) {
+            return null;
+        }
+        if (pending) {
+            if (CollectionUtils.isEmpty(candidate.segments())) {
+                return new PersistedCancelMatch(entry, true);
+            }
+            if (!isCompleteCancelSegments(candidate, requiredIds)) {
+                return null;
+            }
+        } else if (CollectionUtils.isEmpty(candidate.segments())
+                || !isCompleteCancelSegments(candidate, requiredIds)) {
+            return null;
+        }
+        return new PersistedCancelMatch(withTerminalState(candidate, entry), false);
     }
 
     private static String targetToolStatus(TranscriptEntry entry, List<String> requiredIds) {
@@ -4145,36 +4169,42 @@ public class ResilientChatService {
             entries.set(index, entry.withSegments(List.of()));
             return true;
         }
-        TranscriptEntry recovered = persistedToolEntry(entry, requiredCalls, persistedEntries.find(entry));
-        List<TranscriptEntry.SegmentView> segments;
-        if (recovered != null) {
-            segments = recovered.segments();
-            entries.set(index, recovered);
-        } else {
-            String displayReasoning = entry.reasoning();
-            SseChatEmitter.TranscriptContent actual = out.transcriptToolContent(requiredCalls, entry.text(),
-                    displayReasoning, correctionEvidence);
-            String text = actual == null ? entry.text() : actual.text();
-            String reasoning = actual == null ? displayReasoning : actual.reasoning();
-            segments = out.transcriptSegments(entry.entryId(), requiredCalls, text, reasoning, correctionEvidence);
-            if (CollectionUtils.isEmpty(segments)) {
-                recovered = persistedToolEntry(entry, requiredCalls, persistedEntries.find(entry));
-                if (recovered != null) {
-                    segments = recovered.segments();
-                }
-            }
-            if (CollectionUtils.isEmpty(segments)) {
-                return false;
-            }
-            entries.set(index, recovered != null ? recovered
-                    : entry.withContent(text, entry.reasoning() == null ? reasoning : entry.reasoning()).withSegments(segments));
+        TranscriptEntry resolved = recoverToolAssistantEntry(out, entry, requiredCalls, correctionEvidence,
+                persistedEntries);
+        if (resolved == null) {
+            return false;
         }
-        for (TranscriptEntry.SegmentView segment : segments) {
-            if ("tool".equals(segment.kind()) && segment.toolCallId() != null) {
-                toolSegments.put(segment.toolCallId(), segment);
-            }
-        }
+        entries.set(index, resolved);
+        collectToolSegments(resolved.segments(), toolSegments);
         return true;
+    }
+
+    private TranscriptEntry recoverToolAssistantEntry(SseChatEmitter out, TranscriptEntry entry,
+                                                      List<TranscriptEntry.ToolCallView> requiredCalls,
+                                                      SseChatEmitter.CorrectionEvidence correctionEvidence,
+                                                      PersistedEntryLookup persistedEntries) {
+        TranscriptEntry recovered = persistedToolEntry(entry, requiredCalls, persistedEntries.find(entry));
+        if (recovered != null) {
+            return recovered;
+        }
+        String displayReasoning = entry.reasoning();
+        SseChatEmitter.TranscriptContent actual = out.transcriptToolContent(requiredCalls, entry.text(),
+                displayReasoning, correctionEvidence);
+        String text = actual == null ? entry.text() : actual.text();
+        String reasoning = actual == null ? displayReasoning : actual.reasoning();
+        List<TranscriptEntry.SegmentView> segments = out.transcriptSegments(entry.entryId(), requiredCalls, text,
+                reasoning, correctionEvidence);
+        if (CollectionUtils.isEmpty(segments)) {
+            recovered = persistedToolEntry(entry, requiredCalls, persistedEntries.find(entry));
+            if (recovered != null) {
+                return recovered;
+            }
+        }
+        if (CollectionUtils.isEmpty(segments)) {
+            return null;
+        }
+        return entry.withContent(text, entry.reasoning() == null ? reasoning : entry.reasoning())
+                .withSegments(segments);
     }
 
     private static TranscriptEntry persistedToolEntry(TranscriptEntry entry,
@@ -4385,44 +4415,62 @@ public class ResilientChatService {
 
     private TerminalTranscriptRecovery terminalRecoveryPrerequisite(RunSnapshot snapshot, String archivedText,
                                                                     List<Message> history, SseChatEmitter out) {
-        String finalText = snapshot.getFinalText();
-        if (ObjectUtils.notEqual(finalText, archivedText)) {
-            String trailingText = null;
-            if (out != null) {
-                SseChatEmitter.TranscriptContent trailing = out.transcriptTrailingContent();
-                trailingText = trailing == null ? null : trailing.text();
-            }
-            String joined = joinedAssistantText(buildTerminalEntries(snapshot.getRunId(), snapshot, history, true));
-            if (StringUtils.isNotEmpty(trailingText)
-                    && ObjectUtils.notEqual(finalText, joined + trailingText)
-                    && Strings.CS.startsWith(trailingText, joined)
-                    && Strings.CS.equals(finalText, trailingText)) {
-                trailingText = Strings.CS.removeStart(trailingText, joined);
-            }
-            boolean archivedEq = Strings.CS.equals(finalText, archivedText);
-            boolean trailingEq = Strings.CS.equals(finalText, StringUtils.defaultString(archivedText) + trailingText);
-            boolean joinedEq = Strings.CS.equals(finalText, joined + trailingText);
-            boolean trailingCompletes = StringUtils.isNotEmpty(trailingText) && trailingEq && joinedEq;
-            String persistedText = null;
-            if (!trailingCompletes) {
-                Optional<PersistedEntries> persisted = readPersistedEntries(snapshot.getSessionId(), snapshot);
-                persistedText = persisted.map(lookup -> joinedAssistantText(lookup.entries().stream()
-                        .filter(entry -> Strings.CS.equals(snapshot.getRunId(), entry.runId())).toList())).orElse(null);
-            }
-            boolean persistedEq = Strings.CS.equals(finalText, persistedText);
-            if (log.isDebugEnabled()) {
-                log.debug("terminal transcript recovery text metrics runId={} finalChars={} archivedChars={} "
-                                + "joinedChars={} trailingChars={} persistedChars={} archivedEq={} trailingEq={} "
-                                + "joinedEq={} persistedEq={} firstDiff={}",
-                        snapshot.getRunId(), StringUtils.length(finalText), StringUtils.length(archivedText),
-                        StringUtils.length(joined), StringUtils.length(trailingText), StringUtils.length(persistedText),
-                        archivedEq, trailingEq, joinedEq, persistedEq, firstDiffOffset(finalText, archivedText));
-            }
-            if (!trailingCompletes && !persistedEq) {
-                return terminalRecoveryFailure(snapshot, "final_text_mismatch", null,
-                        CollectionUtils.size(history));
-            }
+        TerminalTranscriptRecovery textFailure = finalTextRecoveryFailure(snapshot, archivedText, history, out);
+        if (textFailure != null) {
+            return textFailure;
         }
+        return terminalHistoryWriteFailure(snapshot, history);
+    }
+
+    private TerminalTranscriptRecovery finalTextRecoveryFailure(RunSnapshot snapshot, String archivedText,
+                                                                List<Message> history, SseChatEmitter out) {
+        String finalText = snapshot.getFinalText();
+        if (Objects.equals(finalText, archivedText)) {
+            return null;
+        }
+        String trailingText = transcriptTrailingText(out);
+        String joined = joinedAssistantText(buildTerminalEntries(snapshot.getRunId(), snapshot, history, true));
+        if (StringUtils.isNotEmpty(trailingText)
+                && ObjectUtils.notEqual(finalText, joined + trailingText)
+                && Strings.CS.startsWith(trailingText, joined)
+                && Strings.CS.equals(finalText, trailingText)) {
+            trailingText = Strings.CS.removeStart(trailingText, joined);
+        }
+        boolean archivedEq = Strings.CS.equals(finalText, archivedText);
+        boolean trailingEq = Strings.CS.equals(finalText, StringUtils.defaultString(archivedText) + trailingText);
+        boolean joinedEq = Strings.CS.equals(finalText, joined + trailingText);
+        boolean trailingCompletes = StringUtils.isNotEmpty(trailingText) && trailingEq && joinedEq;
+        String persistedText = trailingCompletes ? null : persistedRecoveryText(snapshot);
+        boolean persistedEq = Strings.CS.equals(finalText, persistedText);
+        if (log.isDebugEnabled()) {
+            log.debug("terminal transcript recovery text metrics runId={} finalChars={} archivedChars={} "
+                            + "joinedChars={} trailingChars={} persistedChars={} archivedEq={} trailingEq={} "
+                            + "joinedEq={} persistedEq={} firstDiff={}",
+                    snapshot.getRunId(), StringUtils.length(finalText), StringUtils.length(archivedText),
+                    StringUtils.length(joined), StringUtils.length(trailingText), StringUtils.length(persistedText),
+                    archivedEq, trailingEq, joinedEq, persistedEq, firstDiffOffset(finalText, archivedText));
+        }
+        if (!trailingCompletes && !persistedEq) {
+            return terminalRecoveryFailure(snapshot, "final_text_mismatch", null, CollectionUtils.size(history));
+        }
+        return null;
+    }
+
+    private static String transcriptTrailingText(SseChatEmitter out) {
+        if (out == null) {
+            return null;
+        }
+        SseChatEmitter.TranscriptContent trailing = out.transcriptTrailingContent();
+        return trailing == null ? null : trailing.text();
+    }
+
+    private String persistedRecoveryText(RunSnapshot snapshot) {
+        Optional<PersistedEntries> persisted = readPersistedEntries(snapshot.getSessionId(), snapshot);
+        return persisted.map(lookup -> joinedAssistantText(lookup.entries().stream()
+                .filter(entry -> Strings.CS.equals(snapshot.getRunId(), entry.runId())).toList())).orElse(null);
+    }
+
+    private TerminalTranscriptRecovery terminalHistoryWriteFailure(RunSnapshot snapshot, List<Message> history) {
         if (CollectionUtils.isEmpty(history)) {
             return terminalRecoveryFailure(snapshot, "history_empty", null, 0);
         }
