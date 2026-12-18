@@ -575,35 +575,57 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
         // 代次只读一次：本次写回启动之后发生的任何清空，都会让下面每一次 CAS（含重试）作废。
         String expectedGeneration = readCounter(generationKey);
         for (int attempt = 1; attempt <= MERGE_ATTEMPTS; attempt++) {
-            String expectedVersion = readCounter(versionKey);
-            MergeAttempt merge = prepareMerge(conversationId, finalKey, turn, incoming, replaceRunBlock, maxMessages,
-                    pinnedRunIds);
-            if (isUnchangedWindow(merge, finalKey)) {
-                return true;
-            }
-            merge = stageMerge(conversationId, merge);
-            Long applied = executeMergeCas(conversationId, finalKey, versionKey, generationKey, expectedVersion,
-                    expectedGeneration, merge);
-            if (applied != null && applied == CAS_SUPERSEDED) {
-                discardStaging(conversationId, merge.stagingKey());
-                // 写回期间历史被清空：放弃这一笔。重试等于把手里那份清空前的历史再写一遍。
-                log.warn("memory cleared during this write-back (generation changed), abandoning write conversationId={} runId={}"
-                        + " (pre-clear turns must not resurrect history)", conversationId, turn == null ? null : turn.runId());
+            MergeAttemptOutcome outcome = attemptMergeCas(conversationId, finalKey, versionKey, generationKey, attempt,
+                    turn, incoming, replaceRunBlock, maxMessages, pinnedRunIds, expectedGeneration);
+            if (outcome == MergeAttemptOutcome.SUPERSEDED) {
                 return false;
             }
-            if (applied != null && applied > 0L) {
-                afterMergeLanded(conversationId, finalKey);
+            if (outcome == MergeAttemptOutcome.SUCCESS) {
                 return true;
-            }
-            // CAS 落空：另一写者在我们读之后动了窗口 ⇒ 清 staging、重读、重算。
-            discardStaging(conversationId, merge.stagingKey());
-            if (log.isDebugEnabled()) {
-                log.debug("memory window merge CAS missed (retry {}/{}) conversationId={} runId={}", attempt, MERGE_ATTEMPTS,
-                        conversationId, turn == null ? null : turn.runId());
             }
         }
         throw new IllegalStateException("memory window merge CAS missed " + MERGE_ATTEMPTS
                 + " times in a row (concurrent writes too dense) conversationId=" + conversationId);
+    }
+
+    private MergeAttemptOutcome attemptMergeCas(String conversationId, String finalKey, String versionKey,
+                                                String generationKey, int attempt, MemoryTurn turn,
+                                                List<Message> incoming, boolean replaceRunBlock, int maxMessages,
+                                                Optional<RunMemoryMerge.PinnedRunIds> pinnedRunIds,
+                                                String expectedGeneration) {
+        String expectedVersion = readCounter(versionKey);
+        MergeAttempt merge = prepareMerge(conversationId, finalKey, turn, incoming, replaceRunBlock, maxMessages,
+                pinnedRunIds);
+        if (isUnchangedWindow(merge, finalKey)) {
+            return MergeAttemptOutcome.SUCCESS;
+        }
+        merge = stageMerge(conversationId, merge);
+        Long applied = executeMergeCas(conversationId, finalKey, versionKey, generationKey, expectedVersion,
+                expectedGeneration, merge);
+        if (applied != null && applied == CAS_SUPERSEDED) {
+            discardStaging(conversationId, merge.stagingKey());
+            // 写回期间历史被清空：放弃这一笔。重试等于把手里那份清空前的历史再写一遍。
+            log.warn("memory cleared during this write-back (generation changed), abandoning write conversationId={} runId={}"
+                    + " (pre-clear turns must not resurrect history)", conversationId, turn == null ? null : turn.runId());
+            return MergeAttemptOutcome.SUPERSEDED;
+        }
+        if (applied != null && applied > 0L) {
+            afterMergeLanded(conversationId, finalKey);
+            return MergeAttemptOutcome.SUCCESS;
+        }
+        // CAS 落空：另一写者在我们读之后动了窗口 ⇒ 清 staging、重读、重算。
+        discardStaging(conversationId, merge.stagingKey());
+        if (log.isDebugEnabled()) {
+            log.debug("memory window merge CAS missed (retry {}/{}) conversationId={} runId={}", attempt, MERGE_ATTEMPTS,
+                    conversationId, turn == null ? null : turn.runId());
+        }
+        return MergeAttemptOutcome.RETRY;
+    }
+
+    private enum MergeAttemptOutcome {
+        SUCCESS,
+        SUPERSEDED,
+        RETRY
     }
 
     private boolean isUnchangedWindow(MergeAttempt merge, String finalKey) {
