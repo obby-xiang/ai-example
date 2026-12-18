@@ -41,7 +41,10 @@ public class RecoveryWorkConfig {
 
     @Bean(name = "recoveryWorkExecutorPool", destroyMethod = "")
     public ThreadPoolExecutor recoveryWorkExecutorPool() {
-        return boundedPool("ai-recovery-work-", WORK_THREADS, WORK_QUEUE_CAPACITY, false);
+        CustomizableThreadFactory factory = new CustomizableThreadFactory("ai-recovery-work-");
+        factory.setDaemon(false);
+        return new ThreadPoolExecutor(WORK_THREADS, WORK_THREADS, IDLE_KEEP_ALIVE_SECONDS, TimeUnit.SECONDS,
+                new LinkedBlockingQueue<>(WORK_QUEUE_CAPACITY), factory, new ThreadPoolExecutor.AbortPolicy());
     }
 
     @Bean(name = "recoveryWorkExecutor", destroyMethod = "")
@@ -52,7 +55,10 @@ public class RecoveryWorkConfig {
 
     @Bean(name = "recoveryNotifyExecutorPool", destroyMethod = "")
     public ThreadPoolExecutor recoveryNotifyExecutorPool() {
-        return boundedPool("ai-recovery-notify-", NOTIFY_THREADS, NOTIFY_QUEUE_CAPACITY, true);
+        CustomizableThreadFactory factory = new CustomizableThreadFactory("ai-recovery-notify-");
+        factory.setDaemon(true);
+        return new ThreadPoolExecutor(NOTIFY_THREADS, NOTIFY_THREADS, IDLE_KEEP_ALIVE_SECONDS, TimeUnit.SECONDS,
+                new LinkedBlockingQueue<>(NOTIFY_QUEUE_CAPACITY), factory, new ThreadPoolExecutor.AbortPolicy());
     }
 
     @Bean(name = "recoveryNotifyExecutor", destroyMethod = "")
@@ -90,13 +96,6 @@ public class RecoveryWorkConfig {
             RecoveryShutdownClock clock) {
         List<ExecutorService> executors = List.of(workPool, notifyPool, schedulerPool);
         return new RecoveryWorkShutdownLifecycle(executors, clock);
-    }
-
-    private static ThreadPoolExecutor boundedPool(String prefix, int threads, int queueCapacity, boolean daemon) {
-        CustomizableThreadFactory factory = new CustomizableThreadFactory(prefix);
-        factory.setDaemon(daemon);
-        return new ThreadPoolExecutor(threads, threads, IDLE_KEEP_ALIVE_SECONDS, TimeUnit.SECONDS,
-                new LinkedBlockingQueue<>(queueCapacity), factory, new ThreadPoolExecutor.AbortPolicy());
     }
 
 }

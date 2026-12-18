@@ -3,6 +3,7 @@ package com.example.configmgr.ai.run;
 import com.example.configmgr.ai.tenant.TenantUser;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -130,7 +131,7 @@ public class RedisResumeNotifyBus implements ResumeNotifyBus {
 
     private boolean isAttachAwaited(CompletableFuture<Boolean> attached, ListenerHandle handle) {
         try {
-            boolean ok = Boolean.TRUE.equals(attached.get(SUBSCRIBE_WAIT_MS, TimeUnit.MILLISECONDS));
+            boolean ok = BooleanUtils.isTrue(attached.get(SUBSCRIBE_WAIT_MS, TimeUnit.MILLISECONDS));
             if (!ok) {
                 handle.abandoned.set(true);
             }

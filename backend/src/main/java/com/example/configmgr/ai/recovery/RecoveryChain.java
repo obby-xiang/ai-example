@@ -2,6 +2,7 @@ package com.example.configmgr.ai.recovery;
 
 import com.example.configmgr.ai.config.AiJsonUtils;
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import org.apache.commons.lang3.StringUtils;
 
@@ -9,15 +10,15 @@ import org.apache.commons.lang3.StringUtils;
  * per-run 聚合 work 中的单条逻辑链（封闭类型；显式字段，不承载无界状态）。
  */
 public record RecoveryChain(
-        RecoveryChainType type,
-        String chainKey,
-        long dueAtMs,
-        int attempt,
-        long businessGeneration,
-        ConfirmRetryState confirm,
-        ParkExpiryState park,
-        StartupFollowUpState startup,
-        NotifyVerifyState notifyState,
+        @JsonProperty("type") RecoveryChainType type,
+        @JsonProperty("chainKey") String chainKey,
+        @JsonProperty("dueAtMs") long dueAtMs,
+        @JsonProperty("attempt") int attempt,
+        @JsonProperty("businessGeneration") long businessGeneration,
+        @JsonProperty("confirm") ConfirmRetryState confirm,
+        @JsonProperty("park") ParkExpiryState park,
+        @JsonProperty("startup") StartupFollowUpState startup,
+        @JsonProperty("notifyState") NotifyVerifyState notifyState,
         @JsonIgnore long payloadRevision) {
 
     public static final String CONFIRM_CHAIN_KEY = "confirm";
@@ -152,35 +153,35 @@ public record RecoveryChain(
     }
 
     public record ConfirmRetryState(
-            String cycleId,
-            long generation,
-            String owner,
-            int dispatchAttempts,
-            int leaseAttempts,
-            String lastOutcome,
-            String lastStatus,
-            boolean exhausted,
-            boolean ending) {
+            @JsonProperty("cycleId") String cycleId,
+            @JsonProperty("generation") long generation,
+            @JsonProperty("owner") String owner,
+            @JsonProperty("dispatchAttempts") int dispatchAttempts,
+            @JsonProperty("leaseAttempts") int leaseAttempts,
+            @JsonProperty("lastOutcome") String lastOutcome,
+            @JsonProperty("lastStatus") String lastStatus,
+            @JsonProperty("exhausted") boolean exhausted,
+            @JsonProperty("ending") boolean ending) {
     }
 
     public record ParkExpiryState(
-            String toolCallId,
-            String toolName,
-            int timeoutSeconds,
-            int retryAttempt) {
+            @JsonProperty("toolCallId") String toolCallId,
+            @JsonProperty("toolName") String toolName,
+            @JsonProperty("timeoutSeconds") int timeoutSeconds,
+            @JsonProperty("retryAttempt") int retryAttempt) {
     }
 
-    public record StartupFollowUpState(boolean forceTakeover) {
+    public record StartupFollowUpState(@JsonProperty("forceTakeover") boolean forceTakeover) {
     }
 
     public record NotifyVerifyState(
-            long tenantId,
-            long userId,
-            String runId,
-            String owner,
-            long epoch,
-            int failureCount,
-            boolean triggerResume) {
+            @JsonProperty("tenantId") long tenantId,
+            @JsonProperty("userId") long userId,
+            @JsonProperty("runId") String runId,
+            @JsonProperty("owner") String owner,
+            @JsonProperty("epoch") long epoch,
+            @JsonProperty("failureCount") int failureCount,
+            @JsonProperty("triggerResume") boolean triggerResume) {
     }
 
 }
