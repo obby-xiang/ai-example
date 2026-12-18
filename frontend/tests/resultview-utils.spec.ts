@@ -7,15 +7,12 @@
  */
 import { describe, expect, it } from 'vitest'
 import {
-  containsForbiddenMarkup,
   isRenderableView,
   normalizeResultView,
   resolveJsonPointer,
   resolveViewRows,
   RESULTVIEW_EMPTY_TEXT,
-  RESULTVIEW_LIMITS,
-  RESULTVIEW_REDACTED,
-  sanitizeResultViewText
+  RESULTVIEW_LIMITS
 } from '@/utils/resultview'
 import type { ResultView } from '@/types/resultview'
 
@@ -36,18 +33,9 @@ function view(overrides: Partial<ResultView> = {}): ResultView {
   }
 }
 
-describe('resultview · 契约常量与消毒', () => {
+describe('resultview · 契约常量', () => {
   it('limits 与后端 ResultViews 同值（200 行 / 50 列 / 256KB）', () => {
     expect(RESULTVIEW_LIMITS).toEqual({ maxRows: 200, maxColumns: 50, maxBytes: 256 * 1024 })
-  })
-
-  it('HTML / 事件串在出端被替换，裸尖括号的业务文本不受影响', () => {
-    expect(sanitizeResultViewText('<script>alert(1)</script>')).not.toContain('<script')
-    expect(sanitizeResultViewText('javascript:alert(1)')).not.toContain('javascript:')
-    expect(sanitizeResultViewText('值 <ABC> 不合法')).toBe('值 <ABC> 不合法')
-    expect(sanitizeResultViewText('配置 onerror = alert(1)')).toContain(RESULTVIEW_REDACTED)
-    expect(containsForbiddenMarkup('<iframe src=//x>')).toBe(true)
-    expect(containsForbiddenMarkup('正常原因文本')).toBe(false)
   })
 })
 

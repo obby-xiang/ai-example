@@ -522,6 +522,42 @@
         "unicode-stream-parsing": { "status": "not-affected", "reason": "逐 hunk 复核：本项仅修改 backend/pom.xml 的 Maven PMD 插件依赖 5 行，未修改 UTF-8 编解码、截断、字素簇、分页游标、SSE/JSON 解析或任何文本处理代码。" },
         "verification-review": { "status": "checked", "reason": "逐文件逐 hunk 复核最终暂存 backend/pom.xml（BACKEND-DIFF.patch 1 文件 +5，sha256 137301a1...；apply --check --cached 与 apply --cached 均 EXIT 0；staged diff check EXIT 0；真实 index 起始为空，无前端 dirty/build/logs 夹带）：final-effective-pom.log 退出 0 显示 pmd-core/pmd-java 7.29.0、插件 3.28.0、规则集/includeTests=false/targetJdk=21/skipPmdError=false/无生命周期绑定且无 pmd-javascript/jsp；final-pmd-pmd-e.log 退出 0、PMD version 7.29.0、无 NoSuchMethodError/类加载/初始化错误；final-pmd-target.xml 独立只读解析 72 violations/19 main/0 test，CognitiveComplexity 29 + ReturnEmptyCollectionRatherThanNull 43，与 pmd-violations.txt 72 行逐条一致；final-pmd-check.log 退出 1 仅因 72 violations（非工具链失败、非 PMD 全绿）；final-compile.log 退出 0、final-checkstyle.log 退出 0/0 violations，最终验证均晚于 POM 12:10:51 字节；规则集 SHA1 d219641b... 不变；独立 DeepSeek agent-370 与 K3.1 Pro agent-1928 均 APPROVED（全 0）；真实服务/真实模型/业务测试/pmd:pmd -X NOT_RUN。" }
       }
+    },
+    {
+      "fingerprint": "sha256:78228f8eddeecd702ae3fe7b4878bf08471a1ddbbe20794021699ad20ca4033b",
+      "status": "reviewed",
+      "reason": "18-resultview-export 提交门禁：真实 index 起始为空，对批准 FRONTEND-DIFF.patch（3 文件，7 insertions / 47 deletions，sha256 40f3398fb94cf7b07ee4744470818d15d3d53006ea1ce4ccd09f57c82d33a73b）先 git apply --check --cached EXIT 0 再 git apply --cached EXIT 0 精确暂存，未使用 git add -A/.；staged 仅 frontend/src/utils/resultview.ts（+3/-31）、frontend/tests/log-caught-error.spec.ts（+2/-2）、frontend/tests/resultview-utils.spec.ts（+2/-14），git diff --cached --check EXIT 0。covered=1 为 frontend/src/utils/resultview.ts，两个前端测试文件按 v4 排除且不进指纹。既有 11 个 frontend/tests dirty、strict-boolean-protocol.spec.ts、backend/build/、javac args、docs/superpowers plans、logs/、node_modules/、frontend/dist 均隔离未暂存；backend 零 diff，规则集 SHA1 d219641bdd076104676ab01015f88b7a4b7fbd0f 不变。当前 ledger 仅追加本条 2026-12-18 记录（保留既有六条 2026-12-18 记录为父逻辑历史严格前缀），archiveIndex 与 2026-12-17 归档字节未改。逐 hunk 复核：resultview.ts 仅删除无生产消费的 containsForbiddenMarkup、sanitizeResultViewText 两个 named export、独占 RESULTVIEW_REDACTED、FORBIDDEN_MARKUP/FORBIDDEN_MARKUP_TEST 两正则及失效注释/空分隔标题，头注释三组改两组并移除消毒占位符描述；lodash 导入与其余导出/实现/生产调用不变；后端 ResultViews.containsForbiddenMarkup/sanitize 及内部生产调用保持零 diff。resultview-utils.spec.ts 仅删除三个目标 import、唯一专用 it（6 expect）并将 describe 更名（契约常量与消毒->契约常量），it 数 24->23，其余 23 个 it、view()/emptyView() helper 与断言不变；log-caught-error.spec.ts 仅将 OPT_IN_SITES 中 utils/resultview.ts 两个整数 178->150、215->187 对齐当前真实行号。验证证据（施工日志，本轮未重跑）：BASE 01-base-tests.log resultview-utils 24 通过、log-caught-error 35 中 5 失败（59 项 54 通过/5 失败）；最终 02-final-tests.log 四文件 75 项 70 通过/5 失败（resultview 23、renderer 14、publish 3 全通过，log-caught-error 35 中 5 失败且 150/187 两站点通过），5 个失败 ID 与 BASE 逐字相同（AiPanel.vue:4361/4382、display-text.ts:223/250、job-watch.ts:94），未写成全绿或 PASS；03-typecheck.log 退出 0、04-lint.log 退出 0、05-build.log 退出 0（built in 26.30s），最终验证均晚于最终三文件 12:37:16-22 字节。功能逻辑变化清单确认已发现生产运行时逻辑无变化，specChanges 完整；真实服务、真实模型、浏览器 E2E、后端测试/PMD 等均 NOT_RUN。独立 DeepSeek 审查 agent-370 APPROVED（全 0）、独立 K3.1 Pro 终审 agent-1930 APPROVED（全 0）。",
+      "reviewedAt": "2026-12-18T12:46:30+08:00",
+      "reviewer": "agent-370 / DeepSeek/deepseek-flash（提交门禁执行者；独立 DeepSeek 审查 agent-370 APPROVED，独立 K3.1 Pro 终审 agent-1930 APPROVED）",
+      "specChanges": [
+        {
+          "change": "frontend/src/utils/resultview.ts 删除无生产消费的 named export containsForbiddenMarkup(text: string | null | undefined): boolean、sanitizeResultViewText(text: string | null | undefined): string 及 JSDoc；同步删除仅其与专用测试使用的 RESULTVIEW_REDACTED、FORBIDDEN_MARKUP/FORBIDDEN_MARKUP_TEST 正则及注释、空的消毒分隔标题；模块头注释由三组能力改为两组能力并移除消毒占位符描述。",
+          "reason": "用户既定方向为收口无生产消费的结果视图导出；FACTS 检索确认前端生产代码/配置/脚本无这两个导出的调用，后端同名生产实现属于独立调用面且保持不变。",
+          "impact": "已发现生产运行时逻辑无功能逻辑变化，生产导入面（AiPanel 仅 isRenderableView、ResultViewRenderer 使用 EMPTY_RESULT_ROWS/normalizeResultView/resolveViewRows/resolveViewText、ResultViewTable 使用 resolveViewText）不变；lodash 导入、其余常量/函数/类型、后端 ResultViews 及生产调用均保持，无 API/JSON/Redis/数据结构变化。"
+        },
+        {
+          "change": "frontend/tests/resultview-utils.spec.ts 仅删除 containsForbiddenMarkup、RESULTVIEW_REDACTED、sanitizeResultViewText 三个 import 与唯一专用 it（HTML/事件串消毒，6 个 expect），describe 由「契约常量与消毒」更名为「契约常量」；测试数 24->23。",
+          "reason": "随两个无消费导出及独占常量删除专用测试引用，按批准方案不放大范围。",
+          "impact": "其余 23 个 it、共享 view()/emptyView() helper、其他导入与断言不变；测试只减少 1 个专用用例和 3 个目标 import。"
+        },
+        {
+          "change": "frontend/tests/log-caught-error.spec.ts 仅将 OPT_IN_SITES 中 utils/resultview.ts 两个静态站点行号由 178/215 更新为 150/187。",
+          "reason": "删除 resultview.ts 中目标导出/独占符号后 logCaughtError 调用点整体前移，需保持同一静态站点检查与 dedupe 断言语义。",
+          "impact": "其他 21 个站点、23 处计数断言、逐行读取和两个 toContain 检查逻辑不变；最终测试两个新行号站点通过。"
+        }
+      ],
+      "files": [
+        { "path": "frontend/src/utils/resultview.ts", "status": "checked", "reason": "逐 hunk 复核 4 个 hunk：头注释三组改两组并去消毒占位符描述；删除 RESULTVIEW_REDACTED 及其注释；删除 FORBIDDEN_MARKUP/FORBIDDEN_MARKUP_TEST 及禁形注释；删除空消毒分隔标题、containsForbiddenMarkup 与 sanitizeResultViewText 及 JSDoc；保留 lodash 导入、其他导出/实现与测试行号依赖的 logCaughtError 调用点，无生产调用面变化。" }
+      ],
+      "domains": {
+        "dependency-reuse": { "status": "checked", "reason": "逐 hunk 复核 frontend/src/utils/resultview.ts：仅删除无用导出与独占符号，未新增或升级依赖；lodash 的 isEmpty/isObjectLike/isString/take/trim 导入保留且仍被 resolveViewText、fallbackTextOf、majorOf、rowsOf、isColumn、normalizeTableView 等使用，未手写替代工具或新增平行能力。" },
+        "java-api-style": { "status": "checked", "reason": "逐 hunk 复核前端生产文件与测试：未修改 Java 后端；前端未使用 IDEA 格式化，保持既有缩进/命名/类型与工具链；删除后仅保留有生产消费者的 TypeScript 导出（isRenderableView、normalizeResultView、resolveViewRows、resolveViewText、resolveJsonPointer、EMPTY_RESULT_ROWS 等），无新增 API 或风格漂移。" },
+        "logging-exception-safety": { "status": "checked", "reason": "逐 hunk 复核：删除的 markup 工具不参与生产日志/异常路径；resultview.ts 保留的 logCaughtError 调用（resolveViewRows/viewBytes）内容不变，仅其源文件行号前移并在 log-caught-error.spec.ts 同步 150/187；未新增/吞没异常或改变日志脱敏与 dedupe 行为。" },
+        "toc-interaction": { "status": "not-affected", "reason": "逐 hunk 复核：本项仅删除前端无生产消费者的工具导出与对应测试，不涉及 REST/SSE 文案、AiPanel/ResultViewRenderer/ResultViewTable 交互、i18n 文案或用户可见行为。" },
+        "protocol-redis-concurrency": { "status": "not-affected", "reason": "逐 hunk 复核：本项仅修改前端 resultview 工具模块与测试，未改动 API/JSON/SSE 协议、Redis 键/脚本/TTL、后端 ResultViews、并发或状态机逻辑；后端零 diff。" },
+        "unicode-stream-parsing": { "status": "not-affected", "reason": "逐 hunk 复核：删除的是出端 HTML/事件串消毒工具；未改 JSON/SSE 解析、UTF-8 编解码、字素簇截断、分页或流式处理逻辑，resolveViewRows/JSON.parse 等保留路径不变。" },
+        "verification-review": { "status": "checked", "reason": "逐文件逐 hunk 复核最终暂存 3 文件（FRONTEND-DIFF.patch 3 文件 7+/47-，sha256 40f3398f...；apply --check --cached 与 apply --cached EXIT 0；staged diff check EXIT 0；无后端/前端既有 dirty/build/logs 夹带）：BASE resultview-utils 24 通过、log-caught-error 35 中 5 失败（59 项 54/5）；最终 02-final-tests.log 四文件 75 项 70 通过/5 失败，resultview 23、renderer 14、publish 3 全通过，150/187 两站点通过，5 个失败 ID 与 BASE 逐字相同（未写成全绿或 PASS）；typecheck/lint/build 均退出 0（built in 26.30s）；最终日志晚于最终字节；独立 DeepSeek agent-370 与 K3.1 Pro agent-1930 均 APPROVED（全 0）；真实服务/真实模型/浏览器 E2E/后端测试/其他全量测试 NOT_RUN。" }
+      }
     }
   ]
 }

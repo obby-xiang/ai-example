@@ -1,14 +1,13 @@
 /**
  * resultView 的前端契约工具（设计稿 §3 / §4 / §7.2）。
  *
- * 三组能力，全部是**纯函数**（可快照对账、可在测试里直接钉）：
+ * 两组能力，全部是**纯函数**（可快照对账、可在测试里直接钉）：
  * 1. {@link normalizeResultView}：入站视图的白名单归一化 + 规模收敛 + **未知一律降级**；
- * 2. {@link resolveViewRows} / {@link resolveJsonPointer}：`data.ref`（RFC6901）与 `data.inline` 求值；
- * 3. {@link sanitizeResultViewText}：出端消毒（HTML 标签 / 事件处理器 / `javascript:`）。
+ * 2. {@link resolveViewRows} / {@link resolveJsonPointer}：`data.ref`（RFC6901）与 `data.inline` 求值。
  *
  * 另加一条派生判据 {@link isRenderableView}：卡面「视图接管 / 回落旧卡」的唯一分界（迁移步④）。
  *
- * 与后端 `com.example.configmgr.ai.resultview.ResultViews` 同值同口径（上限、消毒占位符、目录标识），
+ * 与后端 `com.example.configmgr.ai.resultview.ResultViews` 同值同口径（上限、目录标识），
  * 两侧各有一组用例钉住同一份契约 —— 跨端漂移在任一侧都会红。
  */
 import type {
@@ -31,9 +30,6 @@ export const RESULTVIEW_CATALOG_ID = 'configmgr/resultview/v1'
 /** 规模上限（与后端 `ResultViews` 同值）：行 / 列 / UTF-8 字节。 */
 export const RESULTVIEW_LIMITS = {maxRows: 200, maxColumns: 50, maxBytes: 256 * 1024} as const
 
-/** 消毒占位符（与后端 `ResultViews.REDACTED` 同值）。 */
-export const RESULTVIEW_REDACTED = '[redacted]'
-
 /** 连 `fallback` 都没有时的通用兜底文案 key。 */
 export const RESULTVIEW_GENERIC_FALLBACK = 'i18n:resultview.fallback.generic'
 
@@ -54,35 +50,11 @@ const COLUMN_TYPES: readonly ResultViewColumnType[] = [
 
 const STATUSES: readonly ResultViewStatus[] = ['ok', 'empty', 'partial', 'error']
 
-/**
- * 禁形：HTML 可执行/可外联标签、`javascript:` 伪协议、事件处理器属性。
- *
- * 与后端 `ResultViews.FORBIDDEN_MARKUP` 同形 —— 刻意**不**拦裸尖括号（`值 <ABC> 不合法`
- * 是正常业务文本，拦了会把正常结果误判成攻击）。
- */
-const FORBIDDEN_MARKUP = /<\s*\/?\s*(script|iframe|object|embed|svg|style|link|meta|base)\b[^>]*>?|javascript\s*:|\bon[a-z]+\s*=/gi
-const FORBIDDEN_MARKUP_TEST = /<\s*\/?\s*(script|iframe|object|embed|svg|style|link|meta|base)\b[^>]*>?|javascript\s*:|\bon[a-z]+\s*=/i
-
 export interface NormalizedResultView {
     /** null = 不可渲（调用方渲 `fallbackText`）。 */
     view: ResultView | null
     /** 降级文案（视图自带 `fallback.text` 优先，缺省用通用兜底 key）。 */
     fallbackText: string
-}
-
-// ── 消毒 ──────────────────────────────────────────────────────────────────
-
-/** 是否含禁形（HTML 可执行标签 / 事件处理器 / 伪协议）。 */
-export function containsForbiddenMarkup(text: string | null | undefined): boolean {
-    return isString(text) && FORBIDDEN_MARKUP_TEST.test(text)
-}
-
-/** 自由文本消毒：命中的片段替换为 {@link RESULTVIEW_REDACTED}。 */
-export function sanitizeResultViewText(text: string | null | undefined): string {
-    if (!isString(text) || isEmpty(text)) {
-        return isString(text) ? text : ''
-    }
-    return text.replace(FORBIDDEN_MARKUP, RESULTVIEW_REDACTED)
 }
 
 /** i18n 解析：`i18n:` 前缀走 `t()`，其余按原文（业务字段码 / 用户数据不翻译）。 */

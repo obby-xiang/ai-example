@@ -254,8 +254,8 @@ describe('logCaughtError 23 opt-in static sites', () => {
     ['utils/markdown.ts', 1404],
     ['utils/markdown.ts', 1496],
     ['utils/polling.ts', 116],
-    ['utils/resultview.ts', 178],
-    ['utils/resultview.ts', 215]
+    ['utils/resultview.ts', 150],
+    ['utils/resultview.ts', 187]
   ]
 
   it('opt-in 清单精确为 23 处', () => {
