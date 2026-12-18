@@ -2372,8 +2372,7 @@ public class ConfirmGate {
         if (StringUtils.isBlank(recorded)) {
             return null;
         }
-        int sep = recorded.indexOf('|');
-        String status = sep < 0 ? recorded : recorded.substring(0, sep);
+        String status = StringUtils.substringBefore(recorded, '|');
         return status.isBlank() ? null : status;
     }
 

@@ -1480,8 +1480,8 @@ public class RedisFrameStore implements FrameStore {
     static String successorStreamId(String id) {
         String value = StringUtils.trimToEmpty(id);
         int dash = value.indexOf('-');
-        String millisText = dash < 0 ? value : value.substring(0, dash);
-        String sequenceText = dash < 0 ? "0" : value.substring(dash + 1);
+        String millisText = StringUtils.substringBefore(value, '-');
+        String sequenceText = dash < 0 ? "0" : StringUtils.substringAfter(value, '-');
         if (millisText.isEmpty() || sequenceText.isEmpty() || sequenceText.indexOf('-') >= 0
                 || !millisText.chars().allMatch(ch -> ch >= '0' && ch <= '9')
                 || !sequenceText.chars().allMatch(ch -> ch >= '0' && ch <= '9')) {

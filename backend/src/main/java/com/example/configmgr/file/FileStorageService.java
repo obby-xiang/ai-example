@@ -341,7 +341,7 @@ public class FileStorageService {
         if (StringUtils.isEmpty(ext)) {
             return "";
         }
-        String candidate = Strings.CS.startsWith(ext, ".") ? ext : "." + ext;
+        String candidate = Strings.CS.prependIfMissing(ext, ".");
         if (!SAFE_EXTENSION.matcher(candidate).matches()) {
             throw new CodedIllegalArgumentException(ErrorCodes.FILE_TYPE_UNSUPPORTED,
                     "Invalid file extension: " + ext);

@@ -359,8 +359,8 @@ public class ClientRequestRegistry {
         if (result == null) {
             throw new IllegalStateException("clientRequestId cancellation outcome is unknown");
         }
-        boolean already = result.startsWith("ALREADY:");
-        String runId = result.substring(result.indexOf(':') + 1);
+        boolean already = Strings.CS.startsWith(result, "ALREADY:");
+        String runId = StringUtils.substringAfter(result, ":");
         return new CancelOutcome(true, already, runId.isEmpty() ? null : runId);
     }
 

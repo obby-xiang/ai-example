@@ -4534,7 +4534,7 @@ public class RunStore {
         }
         String raw = String.valueOf(guardValue);
         int sep = raw.indexOf('|');
-        String status = sep < 0 ? raw : raw.substring(0, sep);
+        String status = StringUtils.substringBefore(raw, '|');
         if (!isDecisionStatusMergeable(status)) {
             return;
         }
@@ -4558,8 +4558,8 @@ public class RunStore {
         // 否则取余段；空值或非数字只缺时间，不影响已成立的状态。
         if (sep >= 0) {
             try {
-                int end = raw.indexOf('|', sep + 1);
-                String atMsText = end < 0 ? raw.substring(sep + 1) : raw.substring(sep + 1, end);
+                String afterFirst = StringUtils.substringAfter(raw, '|');
+                String atMsText = StringUtils.substringBefore(afterFirst, '|');
                 long atMs = NumberUtils.toLong(atMsText, 0L);
                 if (atMs > 0L) {
                     pending.setResolvedAtMs(atMs);
@@ -4795,14 +4795,14 @@ public class RunStore {
         if (sep <= 0) {
             throw new IllegalStateException("Invalid claim value (missing epoch separator): " + raw);
         }
-        String epoch = raw.substring(0, sep);
+        String epoch = StringUtils.substringBefore(raw, '|');
         for (int i = 0; i < epoch.length(); i++) {
             char ch = epoch.charAt(i);
             if (ch < '0' || ch > '9') {
                 throw new IllegalStateException("Invalid claim epoch: " + raw);
             }
         }
-        String instance = raw.substring(sep + 1);
+        String instance = StringUtils.substringAfter(raw, '|');
         if (StringUtils.isBlank(instance)) {
             throw new IllegalStateException("Invalid claim instance id: " + raw);
         }
@@ -5324,8 +5324,7 @@ public class RunStore {
      * 索引值的下标段（{@code <listIndex>|<outcome>|...}；坏值返回 null）。
      */
     private static Long listIndexOf(String indexed) {
-        int sep = indexed.indexOf('|');
-        String head = sep < 0 ? indexed : indexed.substring(0, sep);
+        String head = StringUtils.substringBefore(indexed, '|');
         try {
             return Long.valueOf(head);
         } catch (NumberFormatException ex) {
@@ -6215,8 +6214,7 @@ public class RunStore {
         if (raw == null) {
             return null;
         }
-        int sep = raw.indexOf('|');
-        return sep < 0 ? raw : raw.substring(0, sep);
+        return StringUtils.substringBefore(raw, '|');
     }
 
     /**

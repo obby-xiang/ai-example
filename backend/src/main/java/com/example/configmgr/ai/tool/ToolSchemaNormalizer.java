@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.apache.commons.lang3.math.NumberUtils;
 
 import java.util.ArrayList;
@@ -150,7 +151,7 @@ public final class ToolSchemaNormalizer {
             JsonNode value = entry.getValue();
             if ("$ref".equals(key) && value.isTextual()) {
                 String ref = value.asText();
-                if (ref.startsWith("#/") && resolvePointer(root, StringUtils.substring(ref, 1)) == null) {
+                if (ref.startsWith("#/") && resolvePointer(root, Strings.CS.removeStart(ref, "#")) == null) {
                     throw new IllegalStateException("Tool " + toolName + " inputSchema still has an unresolved ref after normalization: "
                             + ref + " (" + DEFS_KEY + " hoisting did not cover it)");
                 }
@@ -170,7 +171,7 @@ public final class ToolSchemaNormalizer {
         JsonNode current = document;
         String[] rawTokens = pointer.length() == 1
                 ? new String[]{""}
-                : StringUtils.splitPreserveAllTokens(StringUtils.substring(pointer, 1), "/");
+                : StringUtils.splitPreserveAllTokens(Strings.CS.removeStart(pointer, "/"), "/");
         for (String rawToken : rawTokens) {
             String token = rawToken.replace("~1", "/").replace("~0", "~");
             if (current == null || current.isMissingNode()) {

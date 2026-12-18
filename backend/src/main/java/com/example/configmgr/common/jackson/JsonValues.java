@@ -151,7 +151,7 @@ public final class JsonValues {
      * 与 {@link Long#parseLong(String)} 的十进制口径一致（允许前导正负号），溢出/非十进制返回 null。
      */
     private static Long parseLongOrNull(String text) {
-        String digits = Strings.CS.startsWith(text, "+") ? StringUtils.substring(text, 1) : text;
+        String digits = Strings.CS.removeStart(text, "+");
         return Longs.tryParse(digits);
     }
 }

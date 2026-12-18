@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.run;
 
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.StringUtils;
 
 import java.net.InetAddress;
 import java.util.UUID;
@@ -18,7 +19,7 @@ import java.util.UUID;
 public final class InstanceId {
 
     private static final String VALUE = "instance-" + host() + "-pid" + ProcessHandle.current().pid() + "-"
-            + UUID.randomUUID().toString().substring(0, 6);
+            + StringUtils.left(UUID.randomUUID().toString(), 6);
 
     private InstanceId() {
     }

@@ -908,8 +908,7 @@ public class SessionGate {
         if (value == null) {
             return null;
         }
-        int separator = value.indexOf('|');
-        return separator < 0 ? value : value.substring(0, separator);
+        return StringUtils.substringBefore(value, '|');
     }
 
     private void cancelWatchdog(Holder holder) {

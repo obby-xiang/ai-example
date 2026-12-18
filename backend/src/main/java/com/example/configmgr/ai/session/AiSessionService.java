@@ -6,6 +6,7 @@ import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.TenantKeyScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import com.example.configmgr.common.AiStateUnavailableException;
 import com.example.configmgr.common.CodedIllegalArgumentException;
 import com.example.configmgr.common.ErrorCodes;
@@ -377,7 +378,7 @@ public class AiSessionService {
         if (uri != null && event.getSource() instanceof HttpServletRequest request) {
             String contextPath = request.getContextPath();
             if (contextPath != null && StringUtils.isNotEmpty(contextPath) && uri.startsWith(contextPath)) {
-                uri = uri.substring(contextPath.length());
+                uri = Strings.CS.removeStart(uri, contextPath);
             }
         }
         String sessionId = userReadSessionId(uri);
@@ -400,7 +401,7 @@ public class AiSessionService {
         if (uri == null || !uri.startsWith(prefix)) {
             return null;
         }
-        String raw = uri.substring(prefix.length());
+        String raw = Strings.CS.removeStart(uri, prefix);
         return raw.isEmpty() || raw.indexOf('/') >= 0 ? null : UriUtils.decode(raw, StandardCharsets.UTF_8);
     }
 

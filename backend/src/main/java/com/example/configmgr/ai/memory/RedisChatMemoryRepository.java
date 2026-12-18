@@ -14,6 +14,7 @@ import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.memory.ChatMemoryRepository;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -378,7 +379,7 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
                     if (key == null || !key.startsWith(prefix)) {
                         throw new IllegalArgumentException("staging key does not belong to conversation");
                     }
-                    String token = key.substring(prefix.length());
+                    String token = Strings.CS.removeStart(key, prefix);
                     connection.eval(script, ReturnType.INTEGER, 2, key.getBytes(StandardCharsets.UTF_8), index,
                             token.getBytes(StandardCharsets.UTF_8), ttl);
                 }
@@ -436,7 +437,7 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
         if (key == null || !key.startsWith(prefix) || !key.endsWith("}")) {
             return null;
         }
-        String inner = key.substring(prefix.length());
+        String inner = Strings.CS.removeStart(key, prefix);
         if (inner.length() < 3 || inner.charAt(0) != '{' || inner.indexOf('{', 1) >= 0
                 || inner.indexOf('}', 1) != inner.length() - 1) {
             return null;

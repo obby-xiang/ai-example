@@ -743,7 +743,7 @@ public class AiSessionPurgeService {
     static ClientCleanup clientCleanup(String sessionId, List<String> toolCallIds, TenantUser identity) {
         String segment = TenantKeyScope.segmentOf(identity);
         String mirrorKey = CLIENT_MIRROR_PREFIX + segment + sessionId;
-        String draftPrefix = CLIENT_DRAFT_PREFIX + segment.substring(0, segment.length() - 1) + ".";
+        String draftPrefix = CLIENT_DRAFT_PREFIX + StringUtils.chop(segment) + ".";
         return new ClientCleanup(mirrorKey, draftPrefix, List.copyOf(new LinkedHashSet<>(toolCallIds)));
     }
 
