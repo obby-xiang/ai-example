@@ -100,7 +100,7 @@ class FrontendGuardPreSuspendTest {
 		when(this.toolRegistry.riskOf("generative_form")).thenReturn(ToolMeta.RiskLevel.WRITE);
 		ObjectProvider<ResumeService> provider = mock(ObjectProvider.class);
 		ConfirmGate gate = new ConfirmGate(this.store, this.registry, this.properties, this.cancellations, this.beacon,
-				List.of(), provider, Runnable::run, null, (ConfirmGate.RetryScheduler) null);
+				List.of(), provider, Runnable::run, null, (com.example.configmgr.ai.recovery.RecoveryWorkQueue) null);
 		this.manager = newManager(rejectingGuard());
 		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
 		snapshot.setTenantId(1L);
@@ -119,7 +119,7 @@ class FrontendGuardPreSuspendTest {
 	private SpToolCallingManager newManager(FrontendToolGuard guard) {
 		ObjectProvider<ResumeService> provider = mock(ObjectProvider.class);
 		ConfirmGate gate = new ConfirmGate(this.store, this.registry, this.properties, this.cancellations, this.beacon,
-				List.of(), provider, Runnable::run, null, (ConfirmGate.RetryScheduler) null);
+				List.of(), provider, Runnable::run, null, (com.example.configmgr.ai.recovery.RecoveryWorkQueue) null);
 		return SpToolCallingManagerTestFactory.create(this.store, this.registry, gate, this.toolRegistry,
 				mock(MessageJsonCodec.class), this.beacon, this.cancellations,
 				new ToolResultLimiter(this.properties), List.of(guard));

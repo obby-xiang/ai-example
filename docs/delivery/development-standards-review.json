@@ -359,6 +359,105 @@
         "unicode-stream-parsing": { "status": "checked", "reason": "逐 hunk 复核 19 个文件：未修改 UTF-8 编解码、代理对/字素簇截断、分页游标、SSE 帧边界或 JSON 文本解析；前端 sse.ts 仅新增类型字段，SQL/Java 注释与键名变更不改变流式解析语义。" },
         "verification-review": { "status": "checked", "reason": "逐文件逐 hunk 复核最终暂存 47 文件与 2 个批准 patch：BACKEND 45/FRONTEND 2，两个 patch 分别 git apply --check --cached EXIT 0 后精确暂存，逐文件 diff 与 patch 一致、前端分路径 patch sha256 相同；现有 2026-12-18 两条记录与 archiveIndex/2026-12-17 归档保持，仅追加本项。验证记录：后端 376 生产源编译、Checkstyle 0、15 个生产 Java IDEA Reformat ok、核心 62 项全过（真实 H2+Memurai DB15，Integration 15/Recovery 20/Store 8/Cluster 9/Continuation 7/AiTools 2/failureCode 1），Recovery 20/20 连续稳定，round4 279 项 12F+2E 与 BASE 同名（未写 PASS），隔离 Tenant 5/5 与 PurgeController 11/11；前端类型 RED→GREEN、typecheck/build 与 S36 定向 12 passed 通过，注释-only 追加修正未重跑 typecheck 已注明；db15 清点仅 23 个 kb:cache、ai:*=0；真实 PostgreSQL/Cluster/模型端点/全量后端/全量前端/E2E/PMD/Inspect/perf 均 NOT_RUN；独立 DeepSeek agent-1730 与 K3.1 Pro agent-1924 均 APPROVED。" }
       }
+    },
+    {
+      "fingerprint": "sha256:3a46b2d49bebfe29724e43d6c0d1d531dd70962cb8ad67cc68c2cd8d635850f9",
+      "status": "reviewed",
+      "reason": "调度器有界队列整改（11-scheduler-queue）提交门禁：真实 index 起始为空，对批准 BACKEND-DIFF.patch（48 文件，7883+/634-）先执行 git apply --check --cached 再 git apply --cached 精确暂存 48 文件（含 recovery 新增生产/测试文件）；未使用 git add -A/git add backend，既有 11 个 frontend/tests dirty、strict-boolean-protocol.spec.ts、backend/build、javac args、docs/superpowers plans、logs、node_modules 均未暂存；暂存区逐文件 diff 与 BACKEND-DIFF.patch 对应 48 section 一致（内容逐字节/暂存结果与 patch 应用一致）。当前 ledger 在 2026-12-18 既有 3 条记录后仅追加本条，archiveIndex 与 2026-12-17 归档字节不变、父逻辑历史为严格前缀，指纹匹配最终暂存。covered 为 24 个非测试生产/非测试文档文件（23 个后端生产 Java 与 docs/delivery/thread-pool-capacity.md），24 个后端测试按 v4 排除。验证记录：生产编译 BUILD SUCCESS、Checkstyle 0 violations、23 个后端生产 Java 均经 IDEA Reformat Code 返回 ok（仅后端，前端未改且未做 IDEA 格式化）；目标 20 类 169 项 0F/0E/0S 全过（真实 Redis DB15 的 RecoveryWorkQueueRedisIntegrationTest 23 项与 RecoveryComponentIntegrationTest 20 项、RecoveryWorkConfigContextTest、RedisResumeNotifyBusRejectionTest 2 项及既有迁移单测）；广域最终 407 项 19F/60E 与 BASE 干净副本 405 项 19F/60E 的 79 条失败 ID 完全一致、新增/消失均 0（未写成广域 PASS）；真实多实例 owner 对账/接管、全局 ready/work-index 15 分钟 TTL 与写续期/读不续期/stale 失效、payload 有界 SCAN 重建保留 attempt 且不超 1024、损坏 payload 淘汰、Notify 并发覆盖与补偿、Confirm/Startup 异常预算、park 补偿与重复派发防护等反例均通过；最终字节时效：主源码 10:16:03 前、class 10:16:29-31、测试源码 10:14:49、targeted/broad/base 日志晚于最终字节。NOT_RUN：真实 PostgreSQL、真实 Redis Cluster 多 slot/多 master、真实模型/长执行与受控滚动、完整全仓全量、压测/性能、以及本轮全 Spring Boot + H2 上下文冒烟均未执行。独立 DeepSeek 复审 agent-1730 与独立 K3.1 Pro 连续短复核 agent-1925 均 APPROVED。",
+      "reviewedAt": "2026-12-18T10:31:30+08:00",
+      "reviewer": "agent-370 / DeepSeek/deepseek-flash（提交门禁执行者；独立 DeepSeek 复审 agent-1730 APPROVED，独立 K3.1 Pro 终审 agent-1925 APPROVED）",
+      "specChanges": [
+        {
+          "change": "发现索引 ai:recovery:due 与细粒度共享工作 ready/work 协议分离；新增 ai:recovery:work:ready 与权威 ai:recovery:work:index（单键 Lua，严格 ready 上限 1024、已有成员更新免名额、page 32 score+member 游标）及 per-run 同槽 ai:recovery:work:<tag>:due/payload/claim 三键；offer 先 ready 预留再写 per-run，失败条件删除并复查并发 work 恢复 index/ready；readWork 区分 EXISTS/ABSENT/ERROR，ghost 清理读失败跳过，work-index 分页 64 对账修复缺失/错配 ready 与 stale 索引，容量满保留 work/index 待补。",
+          "reason": "实现多实例共享有界调度、跨键两步写入可审计修复、防饿死分页与容量/失败边界。",
+          "impact": "既有 discovery due 语义与单实例直接续跑不变；正常 offer/claim/complete 的最早 due 与 claimUntil score 语义保留；新增路径仅服务 AI 恢复 work。"
+        },
+        {
+          "change": "全局 ready 与 work-index 所有写脚本加入 15 分钟 PEXPIRE（WORK_TTL_MS）；offer、claim、retry、非最后链 complete/handoff/cancel、release 与清理恢复随 per-run 活动同步续期两索引；分页/ZSCORE/readWork/对账读取不续期；最后链删除保持条件清理；索引过期或缺失而 work 仍活跃时由 owner 对账通过有界 SCAN（MATCH ai:recovery:work:*:payload，COUNT 32，预算最多 1024 键/1024 推进/2s，集群逐 master）按 work 真值重建 index/ready，保留 attempt 且不突破 1024，容量满保留 index 不做部分超限。",
+          "reason": "满足 Redis 数据必须有匹配生命周期 TTL 的硬约束，使 stale member 有失效上界并在索引过期时仍可从 per-run 真值有界恢复而非仅依赖 discovery due。",
+          "impact": "per-run 三键 15 分钟 TTL 仅写活动续期语义不变；健康对账保持纯读不续期；正常恢复不改变 attempt 与 ready 1024 上限；payload SCAN 超预算时 fail-closed 留待下次对账。"
+        },
+        {
+          "change": "每 run 聚合四类封闭链 ConfirmRetry/ParkExpiry/StartupFollowUp/NotifyVerify，约束 maxChainsPerRun=16、payload 64KiB、单批 claim 4；每次 offer 覆盖递增 claim hash revision:<chainKey> 并绑定到链 payloadRevision；retry/complete/handoff/verify 与不合格 payload 淘汰均校验 claim owner+epoch+businessGeneration+payloadRevision；单链 complete/handoff 只删目标链并重算 ready，最后一条才删三键；cancelByChain 不要求 claim 但匹配业务代次。",
+          "reason": "保证同 run 多链互不覆盖、旧回调不得覆盖新 offer、取消与完成按精确代次/版本收敛。",
+          "impact": "单 run 单链路径等价；旧 owner/旧 revision 的 retry/complete/handoff 被拒绝；Notify 通知即时触发不被旧周期 handler 覆盖；损坏不可解码链按 owner+epoch+revision 有界淘汰并 ERROR。"
+        },
+        {
+          "change": "claim 30 秒 owner+claimEpoch CAS 获取与到期接管；ready score 在 claim 期推进到 claimUntil；handler 正常/异常/异步交棒点：Confirm 仅 ACCEPTED 且续租已挂接后 handoff，Startup 仅 ACCEPTED handoff，其余按链类型 bounded retry/耗尽 complete；中断保留 claim/work 供 claim 到期接管；长执行继续由既有 run lease/fence 保护。",
+          "reason": "跨实例互斥与崩溃接管，迟到回调防复活，同时保持模型执行租约语义。",
+          "impact": "正常执行/续租/取消/终态路径与现有 LeaseService/runs lease 不变；handoff 后目标链不可再调度；claim 令牌不替代 run lease。"
+        },
+        {
+          "change": "Notify verification 迁移为共享 NOTIFY_VERIFY work：30 秒周期复核、HELD 30 秒再排，LOST 精确退订并 complete，UNAVAILABLE 连续失败 30/60/120 秒后 300 秒静默 rearm 并重置 failureCount、保留 registration；通知回调仅 offer triggerResume=true，不向 aiResumeTrigger 二次提交；register 与 established/pending 通知 offer 被拒均保留可重试状态并记录 triggerResumePending，后续通知/重入 register/LeaseService 续租成功事件以 triggerResume=true/due=now 补发并成功清除；订阅句柄退订未确认保留重试。",
+          "reason": "保证通知即时触发不丢、未知租约不伪报丢失、订阅拒绝可观测可恢复。",
+          "impact": "HELD+ready 仍触发续跑；LOST 仅精确清理 owner+epoch；通知载荷仍为 runId/空；周期复核链仍按 30 秒验证；不新增持久注册表或用户可见协议。"
+        },
+        {
+          "change": "Confirm 保留 15 次 dispatch 预算（2s/4s/.../30s）与 6 拍 lease 阶段后转 dispatch、耗尽中性降级收流；Startup 保留 6 拍 1/2/4/8/16/32 秒与 forceTakeover；Notify handler 异常 6 拍 30/60/120/300 秒且保留 triggerResume；PARK/CONFIRM 使用 max-dispatch-retries；handler 未捕获异常/未 settle/缺失 handler 按链类型有界重试或耗尽 complete 删除 work/ready/index 并 ERROR。",
+          "reason": "异常与耗尽不能在无界重复 claim 或无限续 TTL 中形成毒链，同时保留原业务退避预算与降级语义。",
+          "impact": "正常 handler complete/handoff/retry/asyncPending 路径不变；耗尽后不再排期并清理链；中断保留 claim/work 供接管；不捕获为空或降级成成功。"
+        },
+        {
+          "change": "删除旧 aiResumeLeaseRetryScheduler、ConfirmGate RetryScheduler/retryExecutor/自管回退池与 @PreDestroy、Startup followUpScheduler/本地 follow-up 链、Notify verificationScheduler/future；新增 recovery work 4 线程/队列 32 与 notify 2 线程/队列 32 固定 ThreadPoolExecutor.AbortPolicy，1 daemon 扫描调度器复用 Spring ConcurrentTaskScheduler，三者应用现有 aiTaskDecorator；共享单调 5 秒 RecoveryShutdownClock；消费者 @DependsOn recoveryWorkShutdownLifecycle，先停止接收/等待在飞 handler 再关闭三池；Bus 容器拒绝消息/订阅/退订分项计数 WARN，subscription 拒绝重新抛出传播。",
+          "reason": "消除无界/非受管时间型调度器，保证线程池队列/关闭/拒绝生命周期有界且单 owner。",
+          "impact": "CancelledRunFinalizer、SessionPurgeRetryRunner、LeaseService 续租、FrameWake、aiRunExecutor、aiResumeTrigger、HTTP 同步入口等保留项不变；轻装配无队列路径明确 WARN 不支持重试；旧调度器无生产引用。"
+        },
+        {
+          "change": "启动 ApplicationReady 先 start 完成 scan owner 选举，再由 owner 执行 reconcileOnce；reconcileOnce 内部校验当前 scanOwner 与租约所有权，失权立即跳过，非 owner 不读取 ready/work-index；既有 120 秒协调扫描复用同一入口；scan 2 秒仅 owner 执行，非 owner 30 秒+0..5 秒抖动有界选举，owner 失权/停止后另一实例接管。",
+          "reason": "实现启动共享协调与 owner 单一扫描，避免多实例滚动启动重复对账放大。",
+          "impact": "双实例真实队列验证仅 elected owner 读 ready/work-index 且非 owner 计数为 0；接管延迟仍在既有 30s+抖动范围；owner 2 秒 tick 频次不变。"
+        },
+        {
+          "change": "ConfirmGate dispatchRetries 作为有界缓存上限 1024，size 检查、淘汰与 put 在 synchronized(dispatchRetries) 全局临界区内原子完成（不扩展到 Redis/模型执行）；正常结算/交棒/重试拒绝、耗尽收流 finally 与 clearRunState 清理当前 cycle；满时优先淘汰已结算/无 claim/claim 过期项，其次最旧非 ending，全部 ending 时按 createdAtMs 兜底淘汰最旧 ending 并 WARN。",
+          "reason": "防止跨 run 并发插入突破容量与长寿命实例无限累积已结束 cycle。",
+          "impact": "单 run 外部触发替换/重置周期、耗尽中性收流仅发一次与旧收流互斥不变；外部触发快照终态/缺失校验在 offer 前与 offer 后均生效，变化则 cancelByChain 清理新链。"
+        },
+        {
+          "change": "park expiry 到期补偿与收敛：handleParkWork 在副作用前 verifyClaim，到期后校验 claim/终态，isParkDispatchAllowed 与 isParkEntryTimedOut 的读异常按 PARK 有界重试不误 complete；已 TIMEOUT 且无既有 confirm 链时补偿派生 resume；convergeExpiredParkedFrontend 成功补偿后按对应 park:<toolCallId>/STATIC_GENERATION 调 cancelByChain 取消共享 park work，避免再次补偿；afterDecisionReceipt 既有恢复路径不变。",
+          "reason": "保证到期系统裁决跨实例只收敛一次、读异常不跳过补偿、不重复 resume 且不改既有恢复兜底。",
+          "impact": "正常 park 到期 TIMEOUT/结局帧/恢复派发语义不变；终态/缺失 run 仍不派发；run lease/fence 与 afterDecisionReceipt 恢复路径保持。"
+        },
+        {
+          "change": "docs/delivery/thread-pool-capacity.md 同步删除旧 aiResumeLeaseRetryScheduler 与 ConfirmGate 回退池条目，补充 recovery work/notify 有界池、共享 5 秒 lifecycle、拒绝保留与 scan owner 选举/启动对账说明。",
+          "reason": "使容量文档与最终实现及保留边界一致，避免交付文档保留已删除调度器。",
+          "impact": "仅文档更新，不改变任何运行时配置或已保留其他线程池容量。"
+        }
+      ],
+      "files": [
+        { "path": "backend/src/main/java/com/example/configmgr/ai/config/AiModelConfig.java", "status": "checked", "reason": "逐 hunk 复核：删除 aiResumeLeaseRetryScheduler Bean、lifecycle 成员与相关注释，保留 aiToolTimeoutExecutor/aiCancelFinalizeRetryScheduler 等既有执行器关闭单 owner 契约与注释同步，无新调度器或配置漂移。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java", "status": "checked", "reason": "逐 hunk 复核：迁移 CONFIRM_RETRY/PARK_EXPIRY handler、外部触发 offer 前后快照校验与 cancelByChain、park verify/pending 读异常 PARK 有界重试与补偿、converge 成功取消 park work、dispatchRetries 全局临界区 1024 与全 ending 兜底、删除旧 RetryScheduler/fallback 池，保留既有续跑/租约/降级语义；已 IDEA Reformat。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/recovery/ClaimToken.java", "status": "checked", "reason": "逐 hunk 复核：新增不可变 ClaimToken 记录 owner+epoch+claimUntil，用于共享 claim 迁移校验，无额外逻辑或协议字段。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/recovery/RecoveryBoundedExecutor.java", "status": "checked", "reason": "逐 hunk 复核：包装既有有界 ThreadPoolExecutor 并应用 aiTaskDecorator，不创建/持有/关闭池，不复制拒绝策略或扩锁。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/recovery/RecoveryChain.java", "status": "checked", "reason": "逐 hunk 复核：封闭四类状态 record、工厂与 isValid 校验、@JsonIgnore payloadRevision 与 with* 状态迁移保持 businessGeneration/revision，未引入通用 DAG 或松弛校验。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/recovery/RecoveryChainType.java", "status": "checked", "reason": "逐 hunk 复核：固定四枚举类型 CONFIRM_RETRY/PARK_EXPIRY/STARTUP_FOLLOW_UP/NOTIFY_VERIFY，无未知类型分支。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/recovery/RecoveryOfferResult.java", "status": "checked", "reason": "逐 hunk 复核：offer 结果与拒绝状态值对象，只承载 status/detail 与 accepted 判定，无 Redis 或业务副作用。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/recovery/RecoveryShutdownClock.java", "status": "checked", "reason": "逐 hunk 复核：单调 5 秒共享关闭预算、限时等待与中断恢复，不引入新线程或全局静态状态。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/recovery/RecoveryWorkConfig.java", "status": "checked", "reason": "逐 hunk 复核：recovery work 4/32 与 notify 2/32 固定 ThreadPoolExecutor.AbortPolicy、1 daemon ScheduledThreadPoolExecutor + ConcurrentTaskScheduler 均应用 aiTaskDecorator，原始池 destroyMethod 为空，recoveryWorkShutdownLifecycle 共享 5 秒预算。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/recovery/RecoveryWorkContext.java", "status": "checked", "reason": "逐 hunk 复核：complete/handoff/retry/verifyClaim 均传 owner/epoch/businessGeneration/payloadRevision，markAsyncPending/isSettled 状态只本链有效，无额外业务逻辑。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/recovery/RecoveryWorkHandler.java", "status": "checked", "reason": "逐 hunk 复核：函数式 handler 契约允许 throws Exception，由队列统一按链类型有界失败预算处理，不在接口吞异常。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/recovery/RecoveryWorkQueue.java", "status": "checked", "reason": "逐 hunk 复核：队列门面接口定义 offer/claim/complete/handoff/retry/verifyClaim/hasChain/release/cancel/reconcile/scan 契约，无默认实现或跨层依赖。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/recovery/RecoveryWorkShutdownLifecycle.java", "status": "checked", "reason": "逐 hunk 复核：按共享 RecoveryShutdownClock 5 秒预算关闭三池、幂等单次关闭并恢复中断，不重复关闭 Spring 池。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/recovery/RecoveryWorkStore.java", "status": "checked", "reason": "逐 hunk 复核：单键 ready/work-index Lua 与同槽 per-run 三键 Lua 分离，写脚本均 15 分钟 PEXPIRE、读脚本不续期，聚合链/16/64KiB/4、revision CAS、readWork 三态、verifyClaim 读异常抛 AiStateUnavailableException、payload key 解析与不可解码链 owner+epoch+revision 淘汰脚本均按批准方案实现。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/recovery/RedisRecoveryWorkQueue.java", "status": "checked", "reason": "逐 hunk 复核：page32/work-index64/owner 选举与启动先选举后对账、reconcileOnce owner 与租约校验、payload 有界 SCAN 重建不超 1024、claim/complete/handoff/retry/release/cancel 写活动续期全局索引、条件清理/并发恢复、handler 异常按类型预算、损坏链 ERROR 淘汰与 5 秒关闭等待，无跨槽/KEYS/FLUSHDB/拓扑分支。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/recovery/RunClaimResult.java", "status": "checked", "reason": "逐 hunk 复核：claim 结果 record 与 claim token/chains/error 工厂及 claimed 判定，无额外状态或协议。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/recovery/TransitionOutcome.java", "status": "checked", "reason": "逐 hunk 复核：complete/handoff/retry 迁移结果值对象，仅 applied/reason/lastRemoved 语义，无副作用。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/run/LeaseService.java", "status": "checked", "reason": "逐 hunk 复核：仅在续租成功事件幂等调用 notifyResumeRegister 供 pending/拒绝通知补偿重试，既有续租/租约/取号与释放逻辑未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/run/RedisResumeNotifyBus.java", "status": "checked", "reason": "逐 hunk 复核：容器消息/订阅/退订使用独立 recoveryNotifyExecutor，拒绝分项计数并 WARN，subscription 拒绝重新抛出传播，订阅不返回假 established、退订拒绝保持可重试句柄，未改正常发布/订阅协议。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeNotifyBus.java", "status": "checked", "reason": "逐 hunk 复核：仅给 Subscription 增加默认 isClosed() 供退订拒绝重试判定，既有 subscribe/publish 契约不变。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeNotifyListener.java", "status": "checked", "reason": "逐 hunk 复核：删除本地 verification scheduler/future，register 与 pending/established 通知 offer 拒绝保留 triggerResumePending 并由重入/续租补发；claim 边界重建精确订阅，HELD/UNAVAILABLE/LOST 与退订重试状态机保持，无空 catch 或伪报 established。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java", "status": "checked", "reason": "逐 hunk 复核：以 @Lazy 可选注入 RecoveryWorkQueue 并在 deleteRun 成功后 cancelAllForRun 清理该 run 全部恢复链，其余快照/挂起/删除/索引读写逻辑未改。" },
+        { "path": "backend/src/main/java/com/example/configmgr/ai/run/StartupResumeRunner.java", "status": "checked", "reason": "逐 hunk 复核：删除 followUpScheduler/followUpChains 本地 future，经共享队列注册 STARTUP_FOLLOW_UP handler 并实现 offer/claim/handoff、6 拍预算与 forceTakeover，120 秒 sweep 触发 owner 守卫的 reconcileOnce，无队列轻装配明确 WARN，关闭有界。" },
+        { "path": "docs/delivery/thread-pool-capacity.md", "status": "checked", "reason": "逐 hunk 复核：删除旧 aiResumeLeaseRetryScheduler 与 ConfirmGate 回退池条目，补充 recovery work/notify 有界池、5 秒共享预算/拒绝保留、scan owner 选举与启动对账说明，未改其他线程池容量条目。" }
+      ],
+      "domains": {
+        "dependency-reuse": { "status": "checked", "reason": "逐 hunk 复核 24 个 covered 文件：未新增 Maven 依赖或授权需求；后端复用既有 Spring ConcurrentTaskScheduler/ThreadPoolTaskExecutor/ScanOptions、Apache Commons StringUtils/Strings/Objects、Jackson 与既有 aiTaskDecorator/Lombok Slf4j，未手搓平行字符串/判空/集合工具或公共调度框架。" },
+        "java-api-style": { "status": "checked", "reason": "逐 hunk 复核 23 个后端生产 Java 与容量文档：生产 Java 全部经 IDEA Reformat Code 返回 ok（仅后端，前端未改且禁止 IDEA 格式化），UTF-8/空格缩进/record/显式大括号/方法长度与圈复杂度经 Checkstyle 0 violations 覆盖；未新增 nullness 违规或废弃 API；未改动前端文件。" },
+        "logging-exception-safety": { "status": "checked", "reason": "逐 hunk 复核：verifyClaim/park 读异常改抛 AiStateUnavailableException 保留 cause；handler 异常/不可解码 payload/容量满/失权/拒绝/耗尽均有带 runId/chainKey/owner/epoch/revision/Throwable 的 WARN 或 ERROR；无空 catch 或只返回默认值不记录；耗尽 ERROR 后删除 work 避免无限 TTL；未打印完整 Prompt 或敏感值。" },
+        "toc-interaction": { "status": "checked", "reason": "逐 hunk 复核：本项仅改造 AI 恢复内部共享队列、租约/通知补偿与调度生命周期，未新增或修改 REST/SSE 用户文案、前端组件或交互流程；既有中性降级结局文案与确认/回灌契约保持，不新增技术话术或重复确认。" },
+        "protocol-redis-concurrency": { "status": "checked", "reason": "逐 hunk 复核：ready/work-index 单键 Lua 与 per-run 同槽三键 Lua 分离、禁止跨槽与 pipeline 冒充事务；全局写脚本 15 分钟 PEXPIRE、写活动续期读不续期；claim owner+epoch+generation+revision CAS 与到期接管、handoff 交棒；owner 选举/启动先选举后对账/失权跳过/双实例校验；payload 有界 SCAN 1024 键与 2s 预算；无 KEYS/FLUSHDB/拓扑分支，租户+用户 tag 隔离完整；损坏 payload 按 owner+epoch+revision 淘汰不形成毒链。" },
+        "unicode-stream-parsing": { "status": "checked", "reason": "逐 hunk 复核：未修改 UTF-8 编解码、代理对/字素簇截断、SSE 帧边界、JSON 文本解析或分页游标字素规则；新增 Redis key/member 均为既有数字身份/runId 标签，通知载荷仍为已有 runId/空值；容量文档为中文 Markdown 说明，无截断或转义逻辑变化。" },
+        "verification-review": { "status": "checked", "reason": "逐文件逐 hunk 复核最终暂存 48 文件与批准 BACKEND-DIFF.patch（48 文件 7883+/634-）：真实 index 起始为空，git apply --check --cached 后 git apply --cached 精确暂存，暂存逐文件 diff 与 patch 对应 section 一致、无前端 dirty/build/logs 夹带；当前 2026-12-18 既有 3 条记录后仅追加本条，archiveIndex 与 2026-12-17 归档不变、父历史严格前缀。最终字节证据：compile BUILD SUCCESS、Checkstyle 0 violations、IDEA Reformat ok；目标 20 类 169 项 0F/0E/0S；广域 407 项 19F/60E 与 BASE 405 项 19F/60E 的 79 条失败 ID 完全一致（未写 PASS）；真实 Redis DB15 23+20 项与多实例 owner/TTL/重建/补偿/损坏 payload 反例通过；NOT_RUN：真实 PostgreSQL、Redis Cluster、真实模型/受控滚动、全仓全量、压测、本轮 Spring Boot+H2 冒烟；独立 DeepSeek agent-1730 与 K3.1 Pro agent-1925 均 APPROVED。" }
+      }
     }
   ]
 }

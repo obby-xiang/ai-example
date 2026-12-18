@@ -94,7 +94,7 @@ class ResumeDispatchRetryTest {
 		this.properties.getPark().setEnabled(true);
 		this.resumeService = mock(ResumeService.class);
 		// 同步触发池 + "立即执行"的重试调度器：把"排期"折叠成同步调用，断言次数即可。
-		ConfirmGate.RetryScheduler immediate = (task, delay) -> {
+		com.example.configmgr.ai.recovery.TestRecoveryWorkQueue.Scheduler immediate = (task, delay) -> {
 			this.scheduled.add(delay);
 			task.run();
 			return () -> {
@@ -115,17 +115,18 @@ class ResumeDispatchRetryTest {
 	}
 
 	@SuppressWarnings("unchecked")
-	private ConfirmGate gateWith(ConfirmGate.RetryScheduler scheduler) {
+	private ConfirmGate gateWith(com.example.configmgr.ai.recovery.TestRecoveryWorkQueue.Scheduler scheduler) {
 		return gateWith(this.store, scheduler);
 	}
 
 	@SuppressWarnings("unchecked")
-	private ConfirmGate gateWith(RunStore runStore, ConfirmGate.RetryScheduler scheduler) {
+	private ConfirmGate gateWith(RunStore runStore,
+			com.example.configmgr.ai.recovery.TestRecoveryWorkQueue.Scheduler scheduler) {
 		ObjectProvider<ResumeService> provider = mock(ObjectProvider.class);
 		when(provider.getIfAvailable()).thenReturn(this.resumeService);
 		return new ConfirmGate(runStore, this.registry, this.properties,
 				mock(CancellationRegistry.class), new ToolActivityBeacon(), List.of(), provider, Runnable::run, null,
-				scheduler);
+				new com.example.configmgr.ai.recovery.TestRecoveryWorkQueue(scheduler));
 	}
 
 	/** 只排队、不执行的调度器：把"拍"交给用例自己排空（才能模拟拍与拍之间的临时故障）。 */
@@ -312,7 +313,7 @@ class ResumeDispatchRetryTest {
 	@Test
 	void unknownCancelStateRetryCadenceCrossesTheFiveSecondBackoffWindow() {
 		long[] elapsedMs = {0};
-		ConfirmGate.RetryScheduler virtualClock = (task, delay) -> {
+		com.example.configmgr.ai.recovery.TestRecoveryWorkQueue.Scheduler virtualClock = (task, delay) -> {
 			elapsedMs[0] += delay.toMillis();
 			this.scheduled.add(delay);
 			task.run();
@@ -674,7 +675,7 @@ class ResumeDispatchRetryTest {
 	}
 
 	@Test
-	void missingSnapshotIsRecheckedBoundedlyWithoutFabricatingSuspended() {
+	void missingSnapshotIsRejectedWithoutOfferingChainOrBoundedRecheck() {
 		RunStore missingStore = mock(RunStore.class);
 		when(missingStore.get(RUN_ID)).thenReturn(null);
 		List<Runnable> queue = new ArrayList<>();
@@ -689,10 +690,9 @@ class ResumeDispatchRetryTest {
 
 		assertThat(trigger.triggered()).isFalse();
 		assertThat(trigger.outcome()).isEqualTo("SNAPSHOT_NOT_SUSPENDED");
-		assertThat(this.scheduled).containsExactly(Duration.ofSeconds(2));
-		drain(queue);
-		assertThat(this.scheduled).hasSize(this.properties.getPark().getMaxDispatchRetries());
-		assertThat(queue).as("缺失快照只做有界复核，耗尽即停").isEmpty();
+		assertThat(trigger.detail()).isEqualTo("快照不存在");
+		assertThat(this.scheduled).as("缺失快照不创建共享链也不排重试").isEmpty();
+		assertThat(queue).isEmpty();
 		assertThat(this.resumeCalls.get()).isZero();
 	}
 
@@ -814,12 +814,13 @@ class ResumeDispatchRetryTest {
 	}
 
 	@SuppressWarnings("unchecked")
-	private ConfirmGate gateWithExecutor(Executor executor, ConfirmGate.RetryScheduler scheduler) {
+	private ConfirmGate gateWithExecutor(Executor executor,
+			com.example.configmgr.ai.recovery.TestRecoveryWorkQueue.Scheduler scheduler) {
 		ObjectProvider<ResumeService> provider = mock(ObjectProvider.class);
 		when(provider.getIfAvailable()).thenReturn(this.resumeService);
 		return new ConfirmGate(this.store, this.registry, this.properties,
 				mock(CancellationRegistry.class), new ToolActivityBeacon(), List.of(), provider, executor, null,
-				scheduler);
+				new com.example.configmgr.ai.recovery.TestRecoveryWorkQueue(scheduler));
 	}
 
 }

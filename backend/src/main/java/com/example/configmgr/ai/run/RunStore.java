@@ -530,6 +530,16 @@ public class RunStore {
      */
     private final LeaseService leaseService;
 
+    private com.example.configmgr.ai.recovery.RecoveryWorkQueue recoveryWorkQueue;
+
+    @Autowired(required = false)
+    public void setRecoveryWorkQueue(
+            @org.springframework.context.annotation.Lazy
+            @org.springframework.beans.factory.annotation.Qualifier("recoveryWorkQueue")
+            com.example.configmgr.ai.recovery.RecoveryWorkQueue recoveryWorkQueue) {
+        this.recoveryWorkQueue = recoveryWorkQueue;
+    }
+
     /**
      * fence 写：{@code fence ≤ 本次 epoch} 才写快照并把 fence 推到该 epoch（否则 0 = 拒写）。
      */
@@ -3578,6 +3588,13 @@ public class RunStore {
         LeaseService leases = leaseService();
         if (leases != null && identity != null) {
             leases.notifyRunDeleted(identity, runId);
+        }
+        if (this.recoveryWorkQueue != null && identity != null) {
+            try {
+                this.recoveryWorkQueue.cancelAllForRun(identity, runId);
+            } catch (RuntimeException ex) {
+                log.warn("run deletion recovery work cancel failed runId={}", runId, ex);
+            }
         }
     }
 

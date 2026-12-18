@@ -1,0 +1,52 @@
+package com.example.configmgr.ai.recovery;
+
+import com.example.configmgr.ai.tenant.TenantUser;
+
+import java.util.Map;
+
+/**
+ * Redis 共享恢复 work 队列门面（ready 索引 + per-run 聚合链）。
+ */
+public interface RecoveryWorkQueue {
+
+    RecoveryOfferResult offer(TenantUser identity, String runId, RecoveryChain chain);
+
+    RecoveryOfferResult offerIfAbsent(TenantUser identity, String runId, RecoveryChain chain);
+
+    boolean cancelByChain(TenantUser identity, String runId, String chainKey, long businessGeneration);
+
+    boolean cancelByChainCurrent(TenantUser identity, String runId, String chainKey);
+
+    void cancelAllForRun(TenantUser identity, String runId);
+
+    void registerHandler(RecoveryChainType type, RecoveryWorkHandler handler);
+
+    boolean handleChainInline(ClaimToken token, RecoveryChain chain);
+
+    TransitionOutcome complete(ClaimToken token, String chainKey, long businessGeneration, long payloadRevision);
+
+    TransitionOutcome handoff(ClaimToken token, String chainKey, long businessGeneration, long payloadRevision);
+
+    TransitionOutcome retry(ClaimToken token, RecoveryChain updatedChain);
+
+    boolean verifyClaim(ClaimToken token, String chainKey, long businessGeneration, long payloadRevision);
+
+    boolean hasChain(TenantUser identity, String runId, String chainKey);
+
+    boolean release(ClaimToken token);
+
+    RunClaimResult claimRun(TenantUser identity, String runId, String owner);
+
+    void start();
+
+    void stop();
+
+    void reconcileOnce();
+
+    void scanOnce();
+
+    boolean isScanOwner();
+
+    Map<String, Object> lastScanReport();
+
+}

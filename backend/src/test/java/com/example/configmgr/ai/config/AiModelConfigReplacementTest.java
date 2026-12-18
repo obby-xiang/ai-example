@@ -47,35 +47,28 @@ class AiModelConfigReplacementTest {
 
             ExecutorService toolTimeout =
                     context.getBean("aiToolTimeoutExecutor", ExecutorService.class);
-            ScheduledExecutorService resumeLeaseRetry =
-                    context.getBean("aiResumeLeaseRetryScheduler", ScheduledExecutorService.class);
             ScheduledExecutorService cancelFinalizeRetry =
                     context.getBean("aiCancelFinalizeRetryScheduler", ScheduledExecutorService.class);
             assertThat(toolTimeout).isSameAs(ReplacementConfig.TOOL_TIMEOUT);
-            assertThat(resumeLeaseRetry).isSameAs(ReplacementConfig.RESUME_LEASE_RETRY);
             assertThat(cancelFinalizeRetry).isSameAs(ReplacementConfig.CANCEL_FINALIZE_RETRY);
 
             Object lifecycle = context.getBean("aiModelExecutorShutdownLifecycle");
             assertThat(ReflectionTestUtils.getField(lifecycle, "executors"))
                     .as("lifecycle 必须持有条件替代后的同一实例")
-                    .isEqualTo(List.of(toolTimeout, resumeLeaseRetry, cancelFinalizeRetry));
+                    .isEqualTo(List.of(toolTimeout, cancelFinalizeRetry));
 
             context.close();
 
-            assertThat(eventsInstance).as("消费者 @PreDestroy 必须先于 lifecycle 关闭三个池")
-                    .containsExactly("consumer-destroyed:false:false:false:0:0:0");
+            assertThat(eventsInstance).as("消费者 @PreDestroy 必须先于 lifecycle 关闭池")
+                    .containsExactly("consumer-destroyed:false:false:0:0");
             verify(ReplacementConfig.TOOL_TIMEOUT, times(1)).shutdown();
             verify(ReplacementConfig.TOOL_TIMEOUT, never()).shutdownNow();
-            verify(ReplacementConfig.RESUME_LEASE_RETRY, times(1)).shutdown();
-            verify(ReplacementConfig.RESUME_LEASE_RETRY, never()).shutdownNow();
             verify(ReplacementConfig.CANCEL_FINALIZE_RETRY, times(1)).shutdown();
             verify(ReplacementConfig.CANCEL_FINALIZE_RETRY, never()).shutdownNow();
             assertThat(ReplacementConfig.TOOL_TIMEOUT_SHUTDOWNS.get()).isEqualTo(1);
-            assertThat(ReplacementConfig.RESUME_LEASE_SHUTDOWNS.get()).isEqualTo(1);
             assertThat(ReplacementConfig.CANCEL_FINALIZE_SHUTDOWNS.get()).isEqualTo(1);
         }
         assertThat(beanAnnotation(AiModelConfig.class, "aiToolTimeoutExecutor").destroyMethod()).isEmpty();
-        assertThat(beanAnnotation(AiModelConfig.class, "aiResumeLeaseRetryScheduler").destroyMethod()).isEmpty();
         assertThat(beanAnnotation(AiModelConfig.class, "aiCancelFinalizeRetryScheduler").destroyMethod()).isEmpty();
         assertThat(beanAnnotation(AiModelConfig.class, "aiModelExecutorShutdownLifecycle").destroyMethod())
                 .isEqualTo("close");
@@ -86,6 +79,9 @@ class AiModelConfigReplacementTest {
                     .isNotNull();
             assertThat(dependsOn.value()).contains("aiModelExecutorShutdownLifecycle");
         }
+        assertThat(Arrays.stream(AiModelConfig.class.getDeclaredMethods()).map(java.lang.reflect.Method::getName))
+                .as("旧 aiResumeLeaseRetryScheduler 必须已删除")
+                .doesNotContain("aiResumeLeaseRetryScheduler");
     }
 
     private static Bean beanAnnotation(Class<?> type, String methodName) {
@@ -103,14 +99,9 @@ class AiModelConfigReplacementTest {
 
         static final AtomicInteger TOOL_TIMEOUT_SHUTDOWNS = new AtomicInteger();
 
-        static final AtomicInteger RESUME_LEASE_SHUTDOWNS = new AtomicInteger();
-
         static final AtomicInteger CANCEL_FINALIZE_SHUTDOWNS = new AtomicInteger();
 
         static final ExecutorService TOOL_TIMEOUT = countingExecutor(TOOL_TIMEOUT_SHUTDOWNS);
-
-        static final ScheduledExecutorService RESUME_LEASE_RETRY =
-                countingScheduledExecutor(RESUME_LEASE_SHUTDOWNS);
 
         static final ScheduledExecutorService CANCEL_FINALIZE_RETRY =
                 countingScheduledExecutor(CANCEL_FINALIZE_SHUTDOWNS);
@@ -145,11 +136,6 @@ class AiModelConfigReplacementTest {
             return TOOL_TIMEOUT;
         }
 
-        @Bean(name = "aiResumeLeaseRetryScheduler", destroyMethod = "")
-        ScheduledExecutorService aiResumeLeaseRetryScheduler() {
-            return RESUME_LEASE_RETRY;
-        }
-
         @Bean(name = "aiCancelFinalizeRetryScheduler", destroyMethod = "")
         ScheduledExecutorService aiCancelFinalizeRetryScheduler() {
             return CANCEL_FINALIZE_RETRY;
@@ -164,11 +150,10 @@ class AiModelConfigReplacementTest {
         @DependsOn("aiModelExecutorShutdownLifecycle")
         LifecycleConsumer lifecycleConsumer(
                 @Qualifier("aiToolTimeoutExecutor") ExecutorService toolTimeout,
-                @Qualifier("aiResumeLeaseRetryScheduler") ScheduledExecutorService resumeLeaseRetry,
                 @Qualifier("aiCancelFinalizeRetryScheduler") ScheduledExecutorService cancelFinalizeRetry,
                 @Qualifier("aiModelExecutorShutdownLifecycle") Object lifecycle,
                 List<String> events) {
-            return new LifecycleConsumer(toolTimeout, resumeLeaseRetry, cancelFinalizeRetry, events);
+            return new LifecycleConsumer(toolTimeout, cancelFinalizeRetry, events);
         }
 
         private static ExecutorService countingExecutor(AtomicInteger shutdowns) {
@@ -208,16 +193,13 @@ class AiModelConfigReplacementTest {
 
         private final ExecutorService toolTimeout;
 
-        private final ScheduledExecutorService resumeLeaseRetry;
-
         private final ScheduledExecutorService cancelFinalizeRetry;
 
         private final List<String> events;
 
-        LifecycleConsumer(ExecutorService toolTimeout, ScheduledExecutorService resumeLeaseRetry,
-                          ScheduledExecutorService cancelFinalizeRetry, List<String> events) {
+        LifecycleConsumer(ExecutorService toolTimeout, ScheduledExecutorService cancelFinalizeRetry,
+                          List<String> events) {
             this.toolTimeout = toolTimeout;
-            this.resumeLeaseRetry = resumeLeaseRetry;
             this.cancelFinalizeRetry = cancelFinalizeRetry;
             this.events = events;
         }
@@ -225,9 +207,8 @@ class AiModelConfigReplacementTest {
         @jakarta.annotation.PreDestroy
         void destroy() {
             this.events.add("consumer-destroyed:" + this.toolTimeout.isShutdown() + ":"
-                    + this.resumeLeaseRetry.isShutdown() + ":" + this.cancelFinalizeRetry.isShutdown()
+                    + this.cancelFinalizeRetry.isShutdown()
                     + ":" + ReplacementConfig.TOOL_TIMEOUT_SHUTDOWNS.get()
-                    + ":" + ReplacementConfig.RESUME_LEASE_SHUTDOWNS.get()
                     + ":" + ReplacementConfig.CANCEL_FINALIZE_SHUTDOWNS.get());
         }
     }

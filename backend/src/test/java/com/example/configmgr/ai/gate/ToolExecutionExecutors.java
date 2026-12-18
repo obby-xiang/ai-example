@@ -5,6 +5,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
+import com.example.configmgr.ai.recovery.RecoveryWorkQueue;
+import com.example.configmgr.ai.recovery.TestRecoveryWorkQueue;
 import com.example.configmgr.ai.tenant.RequestContextTaskDecorator;
 
 /**
@@ -26,15 +28,16 @@ public final class ToolExecutionExecutors {
 				return thread;
 			});
 
-	/** 一次性延迟调度（与生产 {@code RetryScheduler} 同形）：真实异步执行，替身不再吞掉重试。 */
-	public static ConfirmGate.RetryScheduler retryScheduler() {
+	/** 一次性延迟调度（与生产 RetryScheduler 同形）：真实异步执行，替身不再吞掉重试。 */
+	public static RecoveryWorkQueue retryScheduler() {
 		RequestContextTaskDecorator decorator = new RequestContextTaskDecorator();
-		return (task, delay) -> {
+		TestRecoveryWorkQueue.Scheduler scheduler = (task, delay) -> {
 			long millis = delay == null ? 1L : Math.max(1L, delay.toMillis());
 			java.util.concurrent.ScheduledFuture<?> future = RETRY.schedule(decorator.decorate(task), millis,
 					TimeUnit.MILLISECONDS);
 			return () -> future.cancel(false);
 		};
+		return new TestRecoveryWorkQueue(scheduler);
 	}
 
 	public static ExecutorService identityPropagating() {

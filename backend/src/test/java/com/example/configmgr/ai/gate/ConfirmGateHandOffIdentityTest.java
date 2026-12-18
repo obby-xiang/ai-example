@@ -174,7 +174,12 @@ class ConfirmGateHandOffIdentityTest {
 	}
 
 	/** 一次性延迟重试的替身（本用例不涉及真实等待）。 */
-	static final class FakeRetryScheduler implements ConfirmGate.RetryScheduler {
+	static final class FakeRetryScheduler extends com.example.configmgr.ai.recovery.TestRecoveryWorkQueue
+			implements com.example.configmgr.ai.recovery.TestRecoveryWorkQueue.Scheduler {
+
+		FakeRetryScheduler() {
+			setScheduler(this);
+		}
 
 		final List<Runnable> tasks = new ArrayList<>();
 

@@ -302,12 +302,14 @@ class ParkedFrontendExpiryTest {
 	// ── 辅助 ────────────────────────────────────────────────────────────────
 
 	@SuppressWarnings("unchecked")
-	private ConfirmGate expiryGate(Executor executor, LeaseService lease, ConfirmGate.RetryScheduler scheduler,
+	private ConfirmGate expiryGate(Executor executor, LeaseService lease,
+			com.example.configmgr.ai.recovery.TestRecoveryWorkQueue.Scheduler scheduler,
 			ResumeService localResume) {
 		ObjectProvider<ResumeService> localProvider = mock(ObjectProvider.class);
 		when(localProvider.getIfAvailable()).thenReturn(localResume);
 		return new ConfirmGate(this.store, this.registry, this.properties, this.cancellations, this.beacon,
-				List.of(), localProvider, executor, lease, scheduler);
+				List.of(), localProvider, executor, lease,
+				new com.example.configmgr.ai.recovery.TestRecoveryWorkQueue(scheduler));
 	}
 
 	private void seedExpiredFrontend(String runId, String callId) {

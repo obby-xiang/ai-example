@@ -6,6 +6,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.context.annotation.DependsOn;
 import org.springframework.data.redis.connection.Message;
 import org.springframework.data.redis.connection.MessageListener;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
@@ -15,30 +16,46 @@ import org.springframework.data.redis.listener.RedisMessageListenerContainer;
 import org.springframework.stereotype.Component;
 
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 
 /**
  * {@link ResumeNotifyBus} 的 Redis Pub/Sub 实现。
  *
- * <p>复用现有 {@link StringRedisTemplate} 的连接工厂和有界派发执行器，按需启动独立监听容器；
- * 不新增无界线程池，不做拓扑判断，也不复用 {@code ai:wake} 频道。
+ * <p>监听容器的 taskExecutor/subscriptionExecutor 使用恢复域有界执行器（不与 aiResumeTrigger 共用）；
+ * 消息、订阅、退订任务分别定义拒绝结果：不伪报成功、不因一次拒绝停止后续恢复、句柄保持可重试。
  */
 @Slf4j
 @Component
+@DependsOn("recoveryWorkShutdownLifecycle")
 public class RedisResumeNotifyBus implements ResumeNotifyBus {
+
+    private static final long SUBSCRIBE_WAIT_MS = 2_000L;
 
     private final StringRedisTemplate redis;
 
     private final Executor dispatchExecutor;
+
+    private final AtomicLong rejectedMessageTasks = new AtomicLong();
+
+    private final AtomicLong rejectedSubscriptionTasks = new AtomicLong();
+
+    private final AtomicLong rejectedSubscribeTasks = new AtomicLong();
+
+    private final AtomicLong rejectedUnsubscribeTasks = new AtomicLong();
 
     private volatile RedisMessageListenerContainer container;
 
     private volatile boolean closed;
 
     @Autowired
-    public RedisResumeNotifyBus(StringRedisTemplate redis, @Qualifier("aiResumeTrigger") Executor dispatchExecutor) {
+    public RedisResumeNotifyBus(StringRedisTemplate redis,
+                                @Qualifier("recoveryNotifyExecutor") Executor dispatchExecutor) {
         this.redis = redis;
         this.dispatchExecutor = dispatchExecutor;
     }
@@ -70,14 +87,63 @@ public class RedisResumeNotifyBus implements ResumeNotifyBus {
         if (target == null) {
             return null;
         }
-        try {
-            target.addMessageListener(listener, new ChannelTopic(channel));
-        } catch (Exception ex) {
-            log.warn("resume notify subscribe failed channel={} runId={}", channel, runId, ex);
+        ListenerHandle handle = new ListenerHandle(listener, channel, runId);
+        if (!attachListener(target, handle)) {
             return null;
         }
-        AtomicBoolean released = new AtomicBoolean();
-        return () -> closeListener(released, listener, channel, runId);
+        return handle;
+    }
+
+    private boolean attachListener(RedisMessageListenerContainer target, ListenerHandle handle) {
+        CompletableFuture<Boolean> attached = new CompletableFuture<>();
+        try {
+            this.dispatchExecutor.execute(() -> runAttach(target, handle, attached));
+        } catch (RejectedExecutionException ex) {
+            this.rejectedSubscribeTasks.incrementAndGet();
+            log.warn("resume notify subscribe task rejected by bounded executor channel={} runId={} (not established)",
+                    handle.channel, handle.runId, ex);
+            return false;
+        }
+        return awaitAttach(attached, handle);
+    }
+
+    private void runAttach(RedisMessageListenerContainer target, ListenerHandle handle,
+                           CompletableFuture<Boolean> attached) {
+        if (handle.abandoned.get()) {
+            attached.complete(false);
+            return;
+        }
+        try {
+            target.addMessageListener(handle.listener, new ChannelTopic(handle.channel));
+            if (handle.abandoned.get()) {
+                safeRemove(target, handle);
+                attached.complete(false);
+                return;
+            }
+            attached.complete(true);
+        } catch (Exception ex) {
+            log.warn("resume notify subscribe failed channel={} runId={}", handle.channel, handle.runId, ex);
+            attached.complete(false);
+        }
+    }
+
+    private boolean awaitAttach(CompletableFuture<Boolean> attached, ListenerHandle handle) {
+        try {
+            boolean ok = Boolean.TRUE.equals(attached.get(SUBSCRIBE_WAIT_MS, TimeUnit.MILLISECONDS));
+            if (!ok) {
+                handle.abandoned.set(true);
+            }
+            return ok;
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            handle.abandoned.set(true);
+            log.warn("resume notify subscribe wait interrupted channel={} runId={}", handle.channel, handle.runId, ex);
+            return false;
+        } catch (Exception ex) {
+            handle.abandoned.set(true);
+            log.warn("resume notify subscribe task not confirmed channel={} runId={}", handle.channel, handle.runId, ex);
+            return false;
+        }
     }
 
     private MessageListener listenerFor(String runId, Consumer<String> onNotify) {
@@ -100,8 +166,8 @@ public class RedisResumeNotifyBus implements ResumeNotifyBus {
         }
     }
 
-    private void closeListener(AtomicBoolean released, MessageListener listener, String channel, String runId) {
-        if (!released.compareAndSet(false, true)) {
+    private void closeListener(ListenerHandle handle) {
+        if (handle.closed.get()) {
             return;
         }
         RedisMessageListenerContainer current = this.container;
@@ -109,9 +175,33 @@ public class RedisResumeNotifyBus implements ResumeNotifyBus {
             return;
         }
         try {
-            current.removeMessageListener(listener);
+            this.dispatchExecutor.execute(() -> runDetach(current, handle));
+        } catch (RejectedExecutionException ex) {
+            this.rejectedUnsubscribeTasks.incrementAndGet();
+            log.warn("resume notify unsubscribe task rejected by bounded executor channel={} runId={} (handle kept open for retry)",
+                    handle.channel, handle.runId, ex);
+        }
+    }
+
+    private void runDetach(RedisMessageListenerContainer current, ListenerHandle handle) {
+        if (handle.closed.get()) {
+            return;
+        }
+        try {
+            current.removeMessageListener(handle.listener);
+            handle.closed.set(true);
         } catch (Exception ex) {
-            log.warn("resume notify unsubscribe failed channel={} runId={}", channel, runId, ex);
+            log.warn("resume notify unsubscribe failed channel={} runId={} (handle kept open for retry)",
+                    handle.channel, handle.runId, ex);
+        }
+    }
+
+    private void safeRemove(RedisMessageListenerContainer target, ListenerHandle handle) {
+        try {
+            target.removeMessageListener(handle.listener);
+        } catch (Exception ex) {
+            log.warn("resume notify abandoned subscribe cleanup failed channel={} runId={}", handle.channel,
+                    handle.runId, ex);
         }
     }
 
@@ -143,8 +233,8 @@ public class RedisResumeNotifyBus implements ResumeNotifyBus {
         RedisMessageListenerContainer listenerContainer = new RedisMessageListenerContainer();
         try {
             listenerContainer.setConnectionFactory(factory);
-            listenerContainer.setTaskExecutor(this.dispatchExecutor);
-            listenerContainer.setSubscriptionExecutor(this.dispatchExecutor);
+            listenerContainer.setTaskExecutor(containerExecutor(this.rejectedMessageTasks, "message"));
+            listenerContainer.setSubscriptionExecutor(containerExecutor(this.rejectedSubscriptionTasks, "subscription"));
             listenerContainer.afterPropertiesSet();
             listenerContainer.start();
             return listenerContainer;
@@ -157,6 +247,37 @@ public class RedisResumeNotifyBus implements ResumeNotifyBus {
             log.warn("resume notify listener container start failed", ex);
             return null;
         }
+    }
+
+    private Executor containerExecutor(AtomicLong rejections, String role) {
+        return command -> {
+            try {
+                this.dispatchExecutor.execute(command);
+            } catch (RejectedExecutionException ex) {
+                rejections.incrementAndGet();
+                log.warn("resume notify container {} task rejected by bounded executor (observable; subscription failures propagate for later retry)",
+                        role, ex);
+                if ("subscription".equals(role)) {
+                    throw ex;
+                }
+            }
+        };
+    }
+
+    public long rejectedMessageTasks() {
+        return this.rejectedMessageTasks.get();
+    }
+
+    public long rejectedSubscriptionTasks() {
+        return this.rejectedSubscriptionTasks.get();
+    }
+
+    public long rejectedSubscribeTasks() {
+        return this.rejectedSubscribeTasks.get();
+    }
+
+    public long rejectedUnsubscribeTasks() {
+        return this.rejectedUnsubscribeTasks.get();
     }
 
     /**
@@ -178,6 +299,36 @@ public class RedisResumeNotifyBus implements ResumeNotifyBus {
         } catch (Exception ex) {
             log.warn("resume notify listener container close failed", ex);
         }
+    }
+
+    private final class ListenerHandle implements Subscription {
+
+        private final MessageListener listener;
+
+        private final String channel;
+
+        private final String runId;
+
+        private final AtomicBoolean closed = new AtomicBoolean();
+
+        private final AtomicBoolean abandoned = new AtomicBoolean();
+
+        private ListenerHandle(MessageListener listener, String channel, String runId) {
+            this.listener = listener;
+            this.channel = channel;
+            this.runId = runId;
+        }
+
+        @Override
+        public void close() {
+            closeListener(this);
+        }
+
+        @Override
+        public boolean isClosed() {
+            return this.closed.get();
+        }
+
     }
 
 }

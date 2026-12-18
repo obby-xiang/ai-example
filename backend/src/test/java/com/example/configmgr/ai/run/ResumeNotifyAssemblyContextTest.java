@@ -25,8 +25,12 @@ class ResumeNotifyAssemblyContextTest {
             .withBean(StringRedisTemplate.class, () -> mock(StringRedisTemplate.class))
             .withBean(AiProperties.class, AiProperties::new)
             .withBean("aiResumeTrigger", Executor.class, () -> (Executor) Runnable::run)
-            .withBean("aiResumeLeaseRetryScheduler", ScheduledExecutorService.class,
-                    () -> mock(ScheduledExecutorService.class))
+            .withBean("recoveryWorkQueue", com.example.configmgr.ai.recovery.RecoveryWorkQueue.class,
+                    () -> mock(com.example.configmgr.ai.recovery.RecoveryWorkQueue.class))
+            .withBean("recoveryNotifyExecutor", Executor.class, () -> (Executor) Runnable::run)
+            .withBean("recoveryWorkShutdownLifecycle", com.example.configmgr.ai.recovery.RecoveryWorkShutdownLifecycle.class,
+                    () -> new com.example.configmgr.ai.recovery.RecoveryWorkShutdownLifecycle(List.of(),
+                            new com.example.configmgr.ai.recovery.RecoveryShutdownClock(Duration.ofSeconds(5))))
             .withBean("aiModelExecutorShutdownLifecycle", ExecutorShutdownLifecycle.class,
                     () -> new ExecutorShutdownLifecycle(List.of(), Duration.ofSeconds(2)))
             .withUserConfiguration(AssemblyConfig.class);
@@ -47,7 +51,7 @@ class ResumeNotifyAssemblyContextTest {
             assertThat(leases.instanceId()).isEqualTo(store.instanceId());
             assertThat(listener.activeRegistrations()).isZero();
             assertThat(org.springframework.test.util.ReflectionTestUtils.getField(listener,
-                    "verificationScheduler")).as("复用现有有界调度器做失租复核").isNotNull();
+                    "recoveryWorkQueue")).as("失租复核使用共享 recovery work").isNotNull();
         });
     }
 

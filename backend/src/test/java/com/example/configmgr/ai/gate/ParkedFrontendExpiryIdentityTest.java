@@ -128,9 +128,10 @@ class ParkedFrontendExpiryIdentityTest {
 		when(this.toolRegistry.riskOf("navigate_to")).thenReturn(ToolMeta.RiskLevel.READ);
 		ObjectProvider<ResumeService> provider = mock(ObjectProvider.class);
 		when(provider.getIfAvailable()).thenReturn(this.resumeService);
-		ConfirmGate.RetryScheduler retryScheduler = identityLessScheduler();
+		com.example.configmgr.ai.recovery.TestRecoveryWorkQueue.Scheduler retryScheduler = identityLessScheduler();
 		ConfirmGate gate = new ConfirmGate(this.store, this.registry, this.properties, this.cancellations, this.beacon,
-				List.of(), provider, Runnable::run, null, retryScheduler);
+				List.of(), provider, Runnable::run, null,
+				new com.example.configmgr.ai.recovery.TestRecoveryWorkQueue(retryScheduler));
 		SpToolCallingManager manager = SpToolCallingManagerTestFactory.create(this.store, this.registry, gate,
 				this.toolRegistry, this.codec, this.beacon, this.cancellations,
 				new ToolResultLimiter(this.properties), List.of());
@@ -201,13 +202,14 @@ class ParkedFrontendExpiryIdentityTest {
 
 			ObjectProvider<ResumeService> provider = mock(ObjectProvider.class);
 			when(provider.getIfAvailable()).thenReturn(this.resumeService);
-			ConfirmGate.RetryScheduler retryScheduler = (task, delay) -> {
+			com.example.configmgr.ai.recovery.TestRecoveryWorkQueue.Scheduler retryScheduler = (task, delay) -> {
 				long millis = delay == null ? 0L : Math.max(1L, delay.toMillis());
 				var future = executor.schedule(task, millis, TimeUnit.MILLISECONDS);
 				return () -> future.cancel(false);
 			};
 			ConfirmGate gate = new ConfirmGate(this.store, this.registry, this.properties, this.cancellations,
-					this.beacon, List.of(), provider, Runnable::run, null, retryScheduler);
+					this.beacon, List.of(), provider, Runnable::run, null,
+					new com.example.configmgr.ai.recovery.TestRecoveryWorkQueue(retryScheduler));
 			SpToolCallingManager manager = SpToolCallingManagerTestFactory.create(this.store, this.registry, gate,
 					this.toolRegistry, this.codec, this.beacon, this.cancellations,
 					new ToolResultLimiter(this.properties), List.of());
@@ -263,7 +265,7 @@ class ParkedFrontendExpiryIdentityTest {
 	// ── 辅助 ────────────────────────────────────────────────────────────────
 
 	/** 调度器：线程早于任何身份创建（并断言它出生时确实没有身份）。 */
-	private ConfirmGate.RetryScheduler identityLessScheduler() {
+	private com.example.configmgr.ai.recovery.TestRecoveryWorkQueue.Scheduler identityLessScheduler() {
 		this.expiryExecutor = Executors.newSingleThreadScheduledExecutor(runnable -> {
 			Thread thread = new Thread(runnable, "park-expiry-identity-test");
 			thread.setDaemon(true);

@@ -1,47 +1,52 @@
 package com.example.configmgr.ai.gate;
 
-import ch.qos.logback.classic.Level;
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.recovery.RecoveryChain;
+import com.example.configmgr.ai.recovery.RecoveryShutdownClock;
+import com.example.configmgr.ai.recovery.RecoveryWorkQueue;
+import com.example.configmgr.ai.recovery.RecoveryWorkShutdownLifecycle;
 import com.example.configmgr.ai.run.CancellationRegistry;
-import com.example.configmgr.ai.run.LeaseService;
-import com.example.configmgr.ai.run.ResumeService;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
-import com.example.configmgr.common.TestLogCapture;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.test.util.ReflectionTestUtils;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.Executor;
-import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
 
 class ConfirmGateShutdownTest {
 
     @Test
-    void fallbackRetryExecutorIsBoundedInterruptsInflightRetryAndWarns() throws Exception {
+    void confirmGateIsLightweightAndDoesNotOwnSchedulers() {
         ConfirmGate gate = new ConfirmGate(mock(RunStore.class), mock(RunRegistry.class), new AiProperties(),
                 mock(CancellationRegistry.class), mock(ToolActivityBeacon.class), List.of());
-        ScheduledExecutorService retryExecutor = (ScheduledExecutorService) ReflectionTestUtils.getField(
-                gate, "retryExecutor");
+        assertThat(gate.pendingGates()).isZero();
+        for (java.lang.reflect.Field field : ConfirmGate.class.getDeclaredFields()) {
+            assertThat(field.getName()).as("时间型重试已迁移到共享 recovery work，不再保留本地重试池字段")
+                    .doesNotContain("retryExecutor");
+        }
+    }
+
+    @Test
+    void recoveryWorkShutdownLifecycleUsesSingleMonotonicFiveSecondBudget() throws Exception {
+        ExecutorService pool = Executors.newSingleThreadExecutor();
         CountDownLatch started = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
         AtomicBoolean interrupted = new AtomicBoolean();
-        retryExecutor.execute(() -> {
+        pool.execute(() -> {
             started.countDown();
-            boolean released = false;
-            while (!released) {
+            boolean done = false;
+            while (!done) {
                 try {
-                    released = release.await(10L, TimeUnit.MILLISECONDS);
+                    done = release.await(10L, TimeUnit.MILLISECONDS);
                 } catch (InterruptedException ex) {
                     interrupted.set(true);
                 }
@@ -49,37 +54,17 @@ class ConfirmGateShutdownTest {
         });
         try {
             assertThat(started.await(5L, TimeUnit.SECONDS)).isTrue();
-            try (TestLogCapture logs = TestLogCapture.attachTo(ConfirmGate.class)) {
-                long begin = System.nanoTime();
-
-                gate.shutdown();
-
-                long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - begin);
-                assertThat(elapsedMs).as("回退重试调度器 1 秒总预算（Guava 半预算强停）")
-                        .isBetween(700L, 3_000L);
-                assertThat(interrupted).as("超时后强制中断在飞重试").isTrue();
-                assertThat(retryExecutor.isShutdown()).isTrue();
-                assertThat(logs.messages(Level.WARN)).anySatisfy(message -> assertThat(message)
-                        .contains("confirm-gate-retry").contains("retryExecutor").contains("1000"));
-            }
+            RecoveryShutdownClock clock = new RecoveryShutdownClock(Duration.ofSeconds(5));
+            RecoveryWorkShutdownLifecycle lifecycle = new RecoveryWorkShutdownLifecycle(List.of(pool), clock);
+            long begin = System.nanoTime();
+            lifecycle.close();
+            long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - begin);
+            assertThat(elapsedMs).isBetween(2_000L, 6_000L);
+            assertThat(interrupted).isTrue();
+            assertThat(pool.isShutdown()).isTrue();
         } finally {
             release.countDown();
-            retryExecutor.shutdownNow();
+            pool.shutdownNow();
         }
-    }
-
-    @Test
-    @SuppressWarnings("unchecked")
-    void injectedRetryExecutorIsNeverClosed() {
-        ScheduledExecutorService injected = mock(ScheduledExecutorService.class);
-        ObjectProvider<ResumeService> provider = mock(ObjectProvider.class);
-        ConfirmGate gate = new ConfirmGate(mock(RunStore.class), mock(RunRegistry.class), new AiProperties(),
-                mock(CancellationRegistry.class), mock(ToolActivityBeacon.class), List.of(), provider,
-                mock(Executor.class), mock(LeaseService.class), injected);
-
-        gate.shutdown();
-
-        verify(injected, never()).shutdown();
-        verify(injected, never()).shutdownNow();
     }
 }

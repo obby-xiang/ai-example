@@ -1233,7 +1233,12 @@ class ConfirmGateLeaseTest {
 	}
 
 	/** 可控的一次性延迟重试调度替身（真 35s 只能靠 sleep，慢且不稳）。 */
-	static final class FakeRetryScheduler implements ConfirmGate.RetryScheduler {
+	static final class FakeRetryScheduler extends com.example.configmgr.ai.recovery.TestRecoveryWorkQueue
+			implements com.example.configmgr.ai.recovery.TestRecoveryWorkQueue.Scheduler {
+
+		FakeRetryScheduler() {
+			setScheduler(this);
+		}
 
 		int scheduled;
 

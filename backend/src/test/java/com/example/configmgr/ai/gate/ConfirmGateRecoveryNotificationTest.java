@@ -236,7 +236,12 @@ class ConfirmGateRecoveryNotificationTest {
 
     }
 
-    private static final class RecordingRetryScheduler implements ConfirmGate.RetryScheduler {
+    private static final class RecordingRetryScheduler extends com.example.configmgr.ai.recovery.TestRecoveryWorkQueue
+            implements com.example.configmgr.ai.recovery.TestRecoveryWorkQueue.Scheduler {
+
+        private RecordingRetryScheduler() {
+            setScheduler(this);
+        }
 
         private final List<Duration> delays = new ArrayList<>();
         private final List<Runnable> tasks = new ArrayList<>();

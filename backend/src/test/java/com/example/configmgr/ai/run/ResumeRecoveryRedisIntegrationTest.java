@@ -521,8 +521,15 @@ class ResumeRecoveryRedisIntegrationTest {
         @SuppressWarnings("unchecked")
         ObjectProvider<ResumeService> provider = mock(ObjectProvider.class);
         when(provider.getIfAvailable()).thenReturn(resumeService);
+        com.example.configmgr.ai.recovery.TestRecoveryWorkQueue queue =
+                new com.example.configmgr.ai.recovery.TestRecoveryWorkQueue((task, delay) -> {
+                    long millis = delay == null ? 0L : Math.max(1L, delay.toMillis());
+                    java.util.concurrent.ScheduledFuture<?> future =
+                            retryExecutor.schedule(task, millis, TimeUnit.MILLISECONDS);
+                    return () -> future.cancel(false);
+                });
         return new ConfirmGate(store, registry, this.properties, cancellations, beacon, List.of(), provider,
-                dispatched::add, leases, retryExecutor);
+                dispatched::add, leases, queue);
     }
 
     private void cleanup(TenantUser identity, String runId) {

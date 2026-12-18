@@ -1500,6 +1500,7 @@ public class LeaseService {
                     ? this.properties.getLease().getTtl() : renewTtl;
             RenewOutcome outcome = renewState(lease, ttl);
             if (outcome == RenewOutcome.RENEWED) {
+                notifyResumeRegister(lease, null);
                 return;
             }
             if (outcome == RenewOutcome.LOST) {

@@ -1,6 +1,11 @@
 package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.recovery.RecoveryChain;
+import com.example.configmgr.ai.recovery.RecoveryChainType;
+import com.example.configmgr.ai.recovery.RecoveryOfferResult;
+import com.example.configmgr.ai.recovery.RecoveryWorkContext;
+import com.example.configmgr.ai.recovery.RecoveryWorkQueue;
 import com.example.configmgr.ai.tenant.RunIdentityScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import jakarta.annotation.PreDestroy;
@@ -16,16 +21,12 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.ScheduledFuture;
-import java.util.concurrent.TimeUnit;
 
 /**
  * 续跑通知监听者：按 {@code owner+epoch} 重入幂等注册、精确退订并驱动通知回调。
  *
- * <p>回调仅按身份开作用域、经注入真值复核租约与快照/pending 后调用
- * {@link ResumeNotifyTrigger#triggerResume(String, boolean, boolean)}；不执行工具、不做长重建或长重试。
- * 订阅建立失败只返回 {@code false} 并清理本次登记，不抛出、不阻塞取租。
+ * <p>时间型 30 秒复核写入共享 recovery work（payload 携带完整 RegistrationKey）；本地订阅句柄只是
+ * 可丢弃缓存，claim 时按 payload 重建。通知回调只做 offer，不再向 {@code aiResumeTrigger} 二次提交。
  */
 @Slf4j
 @Component
@@ -34,18 +35,21 @@ public class ResumeNotifyListener {
 
     private static final Duration DEFAULT_VERIFICATION_DELAY = Duration.ofSeconds(30);
 
+    private static final long UNAVAILABLE_REARM_DELAY_MS = 300_000L;
+
     private final ResumeNotifyBus bus;
     private final ResumeNotifyTruth truth;
     private final ResumeNotifyTrigger trigger;
     private final Object lock = new Object();
 
     @Autowired(required = false)
-    @Qualifier("aiResumeLeaseRetryScheduler")
-    private ScheduledExecutorService verificationScheduler;
-
-    @Autowired(required = false)
     private AiProperties properties;
+
+    private RecoveryWorkQueue recoveryWorkQueue;
+
     private final Map<RegistrationKey, Registration> registrations = new LinkedHashMap<>();
+    private final List<PendingClose> pendingCloses = new ArrayList<>();
+    private static final int MAX_PENDING_CLOSES = 256;
     private boolean closed;
 
     public ResumeNotifyListener(ResumeNotifyBus bus, ResumeNotifyTruth truth, ResumeNotifyTrigger trigger) {
@@ -54,50 +58,104 @@ public class ResumeNotifyListener {
         this.trigger = trigger;
     }
 
+    @Autowired(required = false)
+    public void setRecoveryWorkQueue(@Qualifier("recoveryWorkQueue") RecoveryWorkQueue queue) {
+        if (queue == null) {
+            return;
+        }
+        this.recoveryWorkQueue = queue;
+        queue.registerHandler(RecoveryChainType.NOTIFY_VERIFY, this::handleNotifyWork);
+    }
+
+    void setRecoveryWorkQueueForTest(RecoveryWorkQueue queue) {
+        this.recoveryWorkQueue = queue;
+        if (queue != null) {
+            queue.registerHandler(RecoveryChainType.NOTIFY_VERIFY, this::handleNotifyWork);
+        }
+    }
+
     /**
-     * 注册指定 owner+epoch 的通知订阅；同一 key 重入幂等，返回 true 表示已建立订阅。
+     * 注册指定 owner+epoch 的通知订阅；同一 key 重入幂等。返回 true 表示订阅与 30 秒验证链均已建立；
+     * 共享队列 offer 被拒绝时保留登记与订阅句柄并返回 false，后续 lease 事件/通知/重入 register 可重试；
+     * 已 established 的登记在通知 offer 被拒后也会带待触发标记，下一次 register/续租以 triggerResume=true 补发。
      */
     public boolean register(TenantUser identity, String runId, String owner, long epoch) {
+        flushPendingCloses();
         RegistrationKey key = keyOf(identity, runId, owner, epoch);
         if (key == null) {
             log.warn("resume notify register skipped (invalid identity/runId/owner/epoch)");
             return false;
         }
         Registration entry;
+        boolean created;
         synchronized (this.lock) {
             if (this.closed) {
                 return false;
             }
             Registration existing = this.registrations.get(key);
-            if (existing != null) {
-                return existing.established;
+            if (existing != null && existing.established && !existing.triggerResumePending) {
+                return true;
             }
-            entry = new Registration(key);
-            this.registrations.put(key, entry);
+            created = existing == null;
+            entry = created ? new Registration(key) : existing;
+            if (created) {
+                this.registrations.put(key, entry);
+            }
         }
-        ResumeNotifyBus.Subscription subscription;
-        try {
-            subscription = this.bus.subscribe(identity, runId, payload -> onNotification(key, payload));
-        } catch (RuntimeException ex) {
-            log.warn("resume notify subscribe threw runId={} owner={} epoch={}", runId, owner, epoch, ex);
-            subscription = null;
+        if (entry.subscription == null) {
+            ResumeNotifyBus.Subscription subscription = subscribeQuietly(identity, runId, key);
+            if (subscription == null) {
+                if (created) {
+                    rollback(key, entry);
+                }
+                log.warn("resume notify subscribe failed runId={} owner={} epoch={} (continuing without notification)",
+                        runId, owner, epoch);
+                return false;
+            }
+            if (!attachSubscription(key, entry, subscription)) {
+                return false;
+            }
         }
-        if (subscription == null) {
-            rollback(key, entry);
-            log.warn("resume notify subscribe failed runId={} owner={} epoch={} (continuing without notification)",
-                    runId, owner, epoch);
-            return false;
+        if (this.recoveryWorkQueue == null) {
+            return markEstablished(key, entry);
         }
-        return activate(key, entry, subscription);
+        return establishRegistration(key, entry);
     }
 
-    private boolean activate(RegistrationKey key, Registration entry, ResumeNotifyBus.Subscription subscription) {
+    private boolean establishRegistration(RegistrationKey key, Registration entry) {
+        boolean triggerResumePending;
+        synchronized (this.lock) {
+            triggerResumePending = !this.closed && this.registrations.get(key) == entry
+                    && entry.triggerResumePending;
+        }
+        long now = System.currentTimeMillis();
+        long dueAtMs = triggerResumePending ? now : now + verificationDelay().toMillis();
+        RecoveryOfferResult offered = offerVerification(key, dueAtMs, 0, 0, triggerResumePending,
+                !triggerResumePending);
+        if (!offered.accepted()) {
+            log.warn("resume notify registration pending: verification offer rejected runId={} owner={} epoch={} triggerResumePending={} status={}",
+                    key.runId(), key.owner(), key.epoch(), triggerResumePending, offered.status());
+            return false;
+        }
+        return markEstablished(key, entry);
+    }
+
+    private ResumeNotifyBus.Subscription subscribeQuietly(TenantUser identity, String runId, RegistrationKey key) {
+        try {
+            return this.bus.subscribe(identity, runId, payload -> onNotification(key, payload));
+        } catch (RuntimeException ex) {
+            log.warn("resume notify subscribe threw runId={} owner={} epoch={}", runId, key.owner(), key.epoch(), ex);
+            return null;
+        }
+    }
+
+    private boolean attachSubscription(RegistrationKey key, Registration entry,
+                                       ResumeNotifyBus.Subscription subscription) {
         boolean keep;
         synchronized (this.lock) {
             keep = !this.closed && this.registrations.get(key) == entry;
             if (keep) {
                 entry.subscription = subscription;
-                entry.established = true;
             } else {
                 this.registrations.remove(key, entry);
             }
@@ -106,8 +164,19 @@ public class ResumeNotifyListener {
             closeQuietly(subscription, key);
             return false;
         }
-        scheduleVerification(key, entry);
         return true;
+    }
+
+    private boolean markEstablished(RegistrationKey key, Registration entry) {
+        boolean keep;
+        synchronized (this.lock) {
+            keep = !this.closed && this.registrations.get(key) == entry && entry.subscription != null;
+            if (keep) {
+                entry.established = true;
+                entry.triggerResumePending = false;
+            }
+        }
+        return keep;
     }
 
     private void rollback(RegistrationKey key, Registration entry) {
@@ -124,38 +193,36 @@ public class ResumeNotifyListener {
         if (key == null) {
             return;
         }
-        ResumeNotifyBus.Subscription subscription = null;
-        ScheduledFuture<?> verifyFuture = null;
+        Registration removed;
         synchronized (this.lock) {
-            Registration removed = this.registrations.remove(key);
+            removed = this.registrations.remove(key);
             if (removed != null) {
                 removed.established = false;
-                subscription = removed.subscription;
+                ResumeNotifyBus.Subscription subscription = removed.subscription;
                 removed.subscription = null;
-                verifyFuture = removed.verifyFuture;
-                removed.verifyFuture = null;
+                closeQuietly(subscription, key);
             }
-        }
-        cancelQuietly(verifyFuture, key);
-        if (subscription != null) {
-            closeQuietly(subscription, key);
         }
     }
 
     public void onLeaseLost(TenantUser identity, String runId, String owner, long epoch) {
         unregister(identity, runId, owner, epoch);
+        cancelNotifyWork(identity, runId, owner, epoch);
     }
 
     public void onLeaseReleased(TenantUser identity, String runId, String owner, long epoch) {
         unregister(identity, runId, owner, epoch);
+        cancelNotifyWork(identity, runId, owner, epoch);
     }
 
     public void onRunTerminal(TenantUser identity, String runId, String owner, long epoch) {
         unregister(identity, runId, owner, epoch);
+        cancelNotifyWork(identity, runId, owner, epoch);
     }
 
     public void onRunDeleted(TenantUser identity, String runId, String owner, long epoch) {
         unregister(identity, runId, owner, epoch);
+        cancelNotifyWork(identity, runId, owner, epoch);
     }
 
     public void onRunDeleted(TenantUser identity, String runId) {
@@ -172,6 +239,18 @@ public class ResumeNotifyListener {
         }
         for (RegistrationKey key : keys) {
             unregister(new TenantUser(key.tenantId(), key.userId()), key.runId(), key.owner(), key.epoch());
+            cancelNotifyWork(new TenantUser(key.tenantId(), key.userId()), key.runId(), key.owner(), key.epoch());
+        }
+    }
+
+    private void cancelNotifyWork(TenantUser identity, String runId, String owner, long epoch) {
+        if (identity == null || StringUtils.isBlank(owner) || epoch <= 0L || this.recoveryWorkQueue == null) {
+            return;
+        }
+        boolean cancelled = this.recoveryWorkQueue.cancelByChain(identity, runId,
+                RecoveryChain.notifyChainKey(owner, epoch), epoch);
+        if (!cancelled && log.isDebugEnabled()) {
+            log.debug("resume notify work cancel had no effect runId={} owner={} epoch={}", runId, owner, epoch);
         }
     }
 
@@ -186,28 +265,53 @@ public class ResumeNotifyListener {
     }
 
     private void onNotification(RegistrationKey key, String payload) {
+        flushPendingCloses();
         if (StringUtils.isNotEmpty(payload) && !payload.equals(key.runId())) {
             log.warn("resume notify ignored unexpected payload runId={}", key.runId());
             return;
         }
+        Registration current;
         synchronized (this.lock) {
-            Registration current = this.registrations.get(key);
-            if (current == null || !current.established) {
+            current = this.registrations.get(key);
+            if (current == null || current.subscription == null) {
                 return;
             }
         }
+        if (this.recoveryWorkQueue == null) {
+            if (current.established) {
+                dispatchNotificationDirect(key);
+            }
+            return;
+        }
+        RecoveryOfferResult offered = offerVerification(key, System.currentTimeMillis(), 0, 0, true, false);
+        if (!offered.accepted()) {
+            boolean replayPending = false;
+            synchronized (this.lock) {
+                if (!this.closed && this.registrations.get(key) == current) {
+                    current.triggerResumePending = true;
+                    replayPending = true;
+                }
+            }
+            log.warn("resume notify work offer rejected runId={} owner={} epoch={} status={} (triggerResumePending={})",
+                    key.runId(), key.owner(), key.epoch(), offered.status(), replayPending);
+            return;
+        }
+        markEstablished(key, current);
+    }
+
+    private void dispatchNotificationDirect(RegistrationKey key) {
         try (RunIdentityScope.Scope ignored = RunIdentityScope.open(new TenantUser(key.tenantId(), key.userId()))) {
-            dispatch(key, new TenantUser(key.tenantId(), key.userId()));
+            dispatchTrigger(key, new TenantUser(key.tenantId(), key.userId()));
         } catch (RuntimeException ex) {
             log.warn("resume notify dispatch failed runId={} owner={} epoch={}", key.runId(), key.owner(), key.epoch(), ex);
         }
     }
 
-    private void dispatch(RegistrationKey key, TenantUser identity) {
+    private void dispatchTrigger(RegistrationKey key, TenantUser identity) {
         ResumeNotifyTruth.LeaseState leaseState = this.truth.verifyLease(identity, key.runId(), key.owner(),
                 key.epoch());
         if (leaseState == ResumeNotifyTruth.LeaseState.LOST) {
-            onLeaseLost(identity, key.runId(), key.owner(), key.epoch());
+            unregister(identity, key.runId(), key.owner(), key.epoch());
             return;
         }
         if (leaseState != ResumeNotifyTruth.LeaseState.HELD) {
@@ -219,65 +323,135 @@ public class ResumeNotifyListener {
         this.trigger.triggerResume(key.runId(), false, true);
     }
 
-    private void scheduleVerification(RegistrationKey key, Registration entry) {
-        ScheduledExecutorService scheduler = this.verificationScheduler;
-        if (scheduler == null || !isCurrent(key, entry)) {
+    private RecoveryOfferResult offerVerification(RegistrationKey key, long dueAtMs, int attempt, int failureCount,
+                                                  boolean triggerResume, boolean onlyIfAbsent) {
+        if (this.recoveryWorkQueue == null) {
+            return RecoveryOfferResult.rejected(RecoveryOfferResult.Status.REJECTED_INVALID, "no queue");
+        }
+        RecoveryChain chain = RecoveryChain.notifyVerify(key.tenantId(), key.userId(), key.runId(), key.owner(),
+                key.epoch(), dueAtMs, attempt, failureCount, triggerResume);
+        TenantUser identity = new TenantUser(key.tenantId(), key.userId());
+        RecoveryOfferResult result = onlyIfAbsent
+                ? this.recoveryWorkQueue.offerIfAbsent(identity, key.runId(), chain)
+                : this.recoveryWorkQueue.offer(identity, key.runId(), chain);
+        if (!result.accepted()) {
+            log.warn("resume notify verification offer rejected runId={} owner={} epoch={} status={} detail={}",
+                    key.runId(), key.owner(), key.epoch(), result.status(), result.detail());
+        }
+        return result;
+    }
+
+    private void handleNotifyWork(RecoveryWorkContext context) {
+        flushPendingCloses();
+        RecoveryChain.NotifyVerifyState state = context.chain().notifyState();
+        if (state == null) {
+            context.complete();
             return;
         }
-        try {
-            ScheduledFuture<?> future = scheduler.schedule(() -> verifyRegistration(key, entry),
-                    Math.max(1L, verificationDelay().toMillis()), TimeUnit.MILLISECONDS);
-            boolean current;
-            synchronized (this.lock) {
-                current = !this.closed && this.registrations.get(key) == entry && entry.established;
-                if (current) {
-                    ScheduledFuture<?> previous = entry.verifyFuture;
-                    entry.verifyFuture = future;
-                    if (previous != null && previous != future) {
-                        previous.cancel(false);
-                    }
-                }
+        RegistrationKey key = new RegistrationKey(state.tenantId(), state.userId(), state.runId(), state.owner(),
+                state.epoch());
+        TenantUser identity = new TenantUser(state.tenantId(), state.userId());
+        try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
+            ensureRegistration(key);
+            ResumeNotifyTruth.LeaseState leaseState = verifyLeaseSafely(key, identity);
+            if (leaseState == ResumeNotifyTruth.LeaseState.LOST) {
+                handleLost(context, key, identity);
+            } else if (leaseState == ResumeNotifyTruth.LeaseState.HELD) {
+                handleHeld(context, key, identity, state);
+            } else {
+                handleUnavailable(context, key, state);
             }
-            if (!current) {
-                future.cancel(false);
-            }
-        } catch (RuntimeException ex) {
-            log.warn("resume notify verification schedule failed runId={} owner={} epoch={}", key.runId(),
-                    key.owner(), key.epoch(), ex);
         }
     }
 
-    private void verifyRegistration(RegistrationKey key, Registration entry) {
-        if (!isCurrent(key, entry)) {
-            return;
-        }
-        TenantUser identity = new TenantUser(key.tenantId(), key.userId());
-        ResumeNotifyTruth.LeaseState state;
-        try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
-            state = this.truth.verifyLease(identity, key.runId(), key.owner(), key.epoch());
+    private ResumeNotifyTruth.LeaseState verifyLeaseSafely(RegistrationKey key, TenantUser identity) {
+        try {
+            return this.truth.verifyLease(identity, key.runId(), key.owner(), key.epoch());
         } catch (RuntimeException ex) {
             log.warn("resume notify verification failed runId={} owner={} epoch={} (keeping subscription)",
                     key.runId(), key.owner(), key.epoch(), ex);
-            state = ResumeNotifyTruth.LeaseState.UNAVAILABLE;
-        }
-        if (state == ResumeNotifyTruth.LeaseState.LOST) {
-            log.info("resume notify lease lost on verification; unsubscribing runId={} owner={} epoch={}",
-                    key.runId(), key.owner(), key.epoch());
-            unregister(identity, key.runId(), key.owner(), key.epoch());
-            return;
-        }
-        if (state == ResumeNotifyTruth.LeaseState.UNAVAILABLE && log.isDebugEnabled()) {
-            log.debug("resume notify verification unavailable runId={} owner={} epoch={} (keeping subscription)",
-                    key.runId(), key.owner(), key.epoch());
-        }
-        if (isCurrent(key, entry)) {
-            scheduleVerification(key, entry);
+            return ResumeNotifyTruth.LeaseState.UNAVAILABLE;
         }
     }
 
-    private boolean isCurrent(RegistrationKey key, Registration entry) {
+    private void handleLost(RecoveryWorkContext context, RegistrationKey key, TenantUser identity) {
+        log.info("resume notify lease lost on verification; unsubscribing exact owner+epoch runId={} owner={} epoch={}",
+                key.runId(), key.owner(), key.epoch());
+        unregister(identity, key.runId(), key.owner(), key.epoch());
+        context.complete();
+    }
+
+    private void handleHeld(RecoveryWorkContext context, RegistrationKey key, TenantUser identity,
+                            RecoveryChain.NotifyVerifyState state) {
+        ensureRegistration(key);
+        if (state.triggerResume() && isResumeReadySafely(key, identity)) {
+            this.trigger.triggerResume(key.runId(), false, true);
+        }
+        long nextDue = System.currentTimeMillis() + verificationDelay().toMillis();
+        RecoveryChain updated = context.chain().withNotifyState(nextDue, context.chain().attempt() + 1,
+                new RecoveryChain.NotifyVerifyState(state.tenantId(), state.userId(), state.runId(), state.owner(),
+                        state.epoch(), 0, false));
+        context.retry(updated);
+    }
+
+    private boolean isResumeReadySafely(RegistrationKey key, TenantUser identity) {
+        try {
+            return this.truth.isResumeReady(identity, key.runId());
+        } catch (RuntimeException ex) {
+            log.warn("resume notify resume-ready read failed runId={} owner={} epoch={}", key.runId(), key.owner(),
+                    key.epoch(), ex);
+            return false;
+        }
+    }
+
+    private void handleUnavailable(RecoveryWorkContext context, RegistrationKey key,
+                                   RecoveryChain.NotifyVerifyState state) {
+        int failures = state.failureCount() + 1;
+        long delayMs;
+        int nextFailureCount;
+        if (failures <= 3) {
+            delayMs = verificationDelay().toMillis() * (1L << (failures - 1));
+            nextFailureCount = failures;
+        } else {
+            delayMs = UNAVAILABLE_REARM_DELAY_MS;
+            nextFailureCount = 0;
+        }
+        log.warn("resume notify verification unavailable; bounded backoff runId={} owner={} epoch={} failures={} delayMs={} silentRearm={}",
+                key.runId(), key.owner(), key.epoch(), failures, delayMs, failures > 3);
+        RecoveryChain updated = context.chain().withNotifyState(System.currentTimeMillis() + delayMs,
+                context.chain().attempt() + 1,
+                new RecoveryChain.NotifyVerifyState(state.tenantId(), state.userId(), state.runId(), state.owner(),
+                        state.epoch(), nextFailureCount, state.triggerResume()));
+        context.retry(updated);
+    }
+
+    private void ensureRegistration(RegistrationKey key) {
+        if (key == null || this.closed) {
+            return;
+        }
+        Registration entry;
         synchronized (this.lock) {
-            return !this.closed && this.registrations.get(key) == entry && entry.established;
+            Registration existing = this.registrations.get(key);
+            if (existing != null && existing.established) {
+                return;
+            }
+            if (existing != null && existing.subscription != null) {
+                existing.established = true;
+                existing.triggerResumePending = false;
+                return;
+            }
+            entry = existing == null ? new Registration(key) : existing;
+            this.registrations.put(key, entry);
+        }
+        TenantUser identity = new TenantUser(key.tenantId(), key.userId());
+        ResumeNotifyBus.Subscription subscription = subscribeQuietly(identity, key.runId(), key);
+        if (subscription == null) {
+            log.warn("resume notify takeover registration subscribe failed runId={} owner={} epoch={}",
+                    key.runId(), key.owner(), key.epoch());
+            return;
+        }
+        if (attachSubscription(key, entry, subscription)) {
+            markEstablished(key, entry);
         }
     }
 
@@ -290,18 +464,6 @@ public class ResumeNotifyListener {
         return ttl;
     }
 
-    private void cancelQuietly(ScheduledFuture<?> future, RegistrationKey key) {
-        if (future == null) {
-            return;
-        }
-        try {
-            future.cancel(false);
-        } catch (RuntimeException ex) {
-            log.warn("resume notify verification cancel failed runId={} owner={} epoch={}", key.runId(),
-                    key.owner(), key.epoch(), ex);
-        }
-    }
-
     public int activeRegistrations() {
         synchronized (this.lock) {
             return this.registrations.size();
@@ -309,14 +471,13 @@ public class ResumeNotifyListener {
     }
 
     /**
-     * 停机：关闭全部精确订阅句柄，之后拒绝新登记。
+     * 停机：关闭全部精确订阅句柄，之后拒绝新登记；共享 work 留给继任实例 claim。
      */
     @PreDestroy
     public void shutdown() {
         List<ResumeNotifyBus.Subscription> subscriptions = new ArrayList<>();
         List<RegistrationKey> subscriptionKeys = new ArrayList<>();
-        List<ScheduledFuture<?>> verifyFutures = new ArrayList<>();
-        List<RegistrationKey> verifyKeys = new ArrayList<>();
+        List<PendingClose> pending;
         synchronized (this.lock) {
             if (this.closed) {
                 return;
@@ -329,27 +490,69 @@ public class ResumeNotifyListener {
                     subscriptionKeys.add(entry.key);
                     entry.subscription = null;
                 }
-                if (entry.verifyFuture != null) {
-                    verifyFutures.add(entry.verifyFuture);
-                    verifyKeys.add(entry.key);
-                    entry.verifyFuture = null;
-                }
             }
             this.registrations.clear();
+            pending = new ArrayList<>(this.pendingCloses);
+            this.pendingCloses.clear();
         }
         for (int i = 0; i < subscriptions.size(); i++) {
-            closeQuietly(subscriptions.get(i), subscriptionKeys.get(i));
+            if (!attemptClose(subscriptions.get(i), subscriptionKeys.get(i))) {
+                log.warn("resume notify unsubscribe still not confirmed after shutdown runId={} owner={} epoch={}",
+                        subscriptionKeys.get(i).runId(), subscriptionKeys.get(i).owner(),
+                        subscriptionKeys.get(i).epoch());
+            }
         }
-        for (int i = 0; i < verifyFutures.size(); i++) {
-            cancelQuietly(verifyFutures.get(i), verifyKeys.get(i));
+        for (PendingClose close : pending) {
+            if (!attemptClose(close.subscription, close.key)) {
+                log.warn("resume notify pending unsubscribe still not confirmed after shutdown runId={} owner={} epoch={}",
+                        close.key.runId(), close.key.owner(), close.key.epoch());
+            }
         }
     }
 
     private void closeQuietly(ResumeNotifyBus.Subscription subscription, RegistrationKey key) {
+        if (subscription == null) {
+            return;
+        }
+        boolean closedNow = attemptClose(subscription, key);
+        if (!closedNow) {
+            rememberPendingClose(subscription, key);
+        }
+    }
+
+    private boolean attemptClose(ResumeNotifyBus.Subscription subscription, RegistrationKey key) {
         try {
             subscription.close();
         } catch (RuntimeException ex) {
             log.warn("resume notify unsubscribe failed runId={} owner={} epoch={}", key.runId(), key.owner(), key.epoch(), ex);
+        }
+        return subscription.isClosed();
+    }
+
+    private void rememberPendingClose(ResumeNotifyBus.Subscription subscription, RegistrationKey key) {
+        log.warn("resume notify unsubscribe not confirmed; keeping handle for retry runId={} owner={} epoch={}",
+                key.runId(), key.owner(), key.epoch());
+        synchronized (this.lock) {
+            if (this.closed || this.pendingCloses.size() >= MAX_PENDING_CLOSES) {
+                return;
+            }
+            this.pendingCloses.add(new PendingClose(subscription, key));
+        }
+    }
+
+    private void flushPendingCloses() {
+        List<PendingClose> snapshot;
+        synchronized (this.lock) {
+            if (this.pendingCloses.isEmpty()) {
+                return;
+            }
+            snapshot = new ArrayList<>(this.pendingCloses);
+            this.pendingCloses.clear();
+        }
+        for (PendingClose pending : snapshot) {
+            if (!attemptClose(pending.subscription, pending.key)) {
+                rememberPendingClose(pending.subscription, pending.key);
+            }
         }
     }
 
@@ -363,12 +566,15 @@ public class ResumeNotifyListener {
     private record RegistrationKey(long tenantId, long userId, String runId, String owner, long epoch) {
     }
 
+    private record PendingClose(ResumeNotifyBus.Subscription subscription, RegistrationKey key) {
+    }
+
     private static final class Registration {
 
         private final RegistrationKey key;
         private ResumeNotifyBus.Subscription subscription;
-        private ScheduledFuture<?> verifyFuture;
         private boolean established;
+        private boolean triggerResumePending;
 
         private Registration(RegistrationKey key) {
             this.key = key;

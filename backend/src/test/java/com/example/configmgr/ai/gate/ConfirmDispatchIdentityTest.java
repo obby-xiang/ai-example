@@ -60,7 +60,8 @@ class ConfirmDispatchIdentityTest {
 		when(registry.of(RUN_ID)).thenReturn(mock(SseChatEmitter.class));
 		Executor triggerPool = Runnable::run;
 		ConfirmGate gate = new ConfirmGate(store, registry, new AiProperties(), mock(CancellationRegistry.class),
-				mock(ToolActivityBeacon.class), List.of(), provider, triggerPool, null, (ConfirmGate.RetryScheduler) null);
+				mock(ToolActivityBeacon.class), List.of(), provider, triggerPool, null,
+				(com.example.configmgr.ai.recovery.RecoveryWorkQueue) null);
 
 		assertThat(RequestContextUtils.currentOrNull()).as("前置：派发线程模拟 HTTP/定时线程，无身份").isNull();
 

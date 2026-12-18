@@ -62,18 +62,18 @@ class StartupResumeRunnerShutdownTest {
     }
 
     @Test
-    void injectedFollowUpSchedulerIsNeverClosed() {
+    void sharedRecoveryWorkQueueIsNeverClosedByRunnerShutdown() {
         AiProperties properties = new AiProperties();
         properties.getResume().setOnStartup(false);
         properties.getResume().setRuntimeSweepEnabled(false);
         StartupResumeRunner runner = new StartupResumeRunner(mock(ResumeService.class), mock(RunStore.class),
                 properties, mock(AiAvailability.class));
-        ScheduledExecutorService injected = mock(ScheduledExecutorService.class);
-        runner.setFollowUpSchedulerForTest(injected);
+        com.example.configmgr.ai.recovery.RecoveryWorkQueue queue =
+                mock(com.example.configmgr.ai.recovery.RecoveryWorkQueue.class);
+        runner.setRecoveryWorkQueueForTest(queue);
 
         runner.destroyRuntimeSweep();
 
-        verify(injected, never()).shutdown();
-        verify(injected, never()).shutdownNow();
+        verify(queue, never()).stop();
     }
 }

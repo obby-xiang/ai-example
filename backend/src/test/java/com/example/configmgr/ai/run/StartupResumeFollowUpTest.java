@@ -54,7 +54,7 @@ class StartupResumeFollowUpTest {
         properties.getResume().setMaxOnStartup(1);
         StartupResumeRunner runner = new StartupResumeRunner(service, store, properties, alwaysAvailable());
         RecordingScheduledExecutor scheduler = new RecordingScheduledExecutor();
-        runner.setFollowUpSchedulerForTest(scheduler);
+        attachQueue(runner, scheduler);
 
         long started = System.nanoTime();
         Map<String, Object> report = runner.scan(true);
@@ -63,8 +63,10 @@ class StartupResumeFollowUpTest {
         assertThat(report.get("deferred")).isNotEqualTo(Boolean.TRUE);
         assertThat((List<?>) report.get("resumed")).hasSize(1);
         assertThat(scheduler.scheduled).hasSize(1);
-        assertThat(scheduler.delays.get(0)).isEqualTo(Duration.ofSeconds(1));
+        assertThat(scheduler.delays.get(0)).isEqualTo(Duration.ZERO);
         assertThat(elapsedMs).as("扫描不得在单线程执行器内 sleep 等待").isLessThan(2_000L);
+        scheduler.runNext();
+        assertThat(scheduler.delays.get(scheduler.delays.size() - 1)).isEqualTo(Duration.ofSeconds(1));
         AtomicReference<TenantUser> observedIdentity = new AtomicReference<>();
         when(service.resume(eq(RUN_ID), anyBoolean())).thenAnswer(invocation -> {
             observedIdentity.set(RequestContextUtils.currentOrNull());
@@ -98,9 +100,10 @@ class StartupResumeFollowUpTest {
         properties.getResume().setMaxOnStartup(1);
         StartupResumeRunner runner = new StartupResumeRunner(service, store, properties, alwaysAvailable());
         RecordingScheduledExecutor scheduler = new RecordingScheduledExecutor();
-        runner.setFollowUpSchedulerForTest(scheduler);
+        attachQueue(runner, scheduler);
 
         runner.scan(true);
+        scheduler.runNext();
 
         long[] expectedSeconds = {1L, 2L, 4L, 8L, 16L, 32L};
         for (long expected : expectedSeconds) {
@@ -109,7 +112,7 @@ class StartupResumeFollowUpTest {
             scheduler.runNext();
         }
         assertThat(scheduler.scheduled).isEmpty();
-        assertThat(scheduler.delays).containsExactly(Duration.ofSeconds(1), Duration.ofSeconds(2),
+        assertThat(scheduler.delays).containsExactly(Duration.ZERO, Duration.ofSeconds(1), Duration.ofSeconds(2),
                 Duration.ofSeconds(4), Duration.ofSeconds(8), Duration.ofSeconds(16), Duration.ofSeconds(32));
         assertThat(resumes.get()).isEqualTo(7);
     }
@@ -138,19 +141,20 @@ class StartupResumeFollowUpTest {
         properties.getResume().setMaxOnStartup(1);
         StartupResumeRunner runner = new StartupResumeRunner(service, store, properties, alwaysAvailable());
         RecordingScheduledExecutor scheduler = new RecordingScheduledExecutor();
-        runner.setFollowUpSchedulerForTest(scheduler);
+        attachQueue(runner, scheduler);
 
         Map<String, Object> report = runner.scan(true);
 
         assertThat((List<Map<String, Object>>) report.get("resumed")).singleElement()
                 .satisfies(item -> assertThat(item).containsEntry("zombieTakeover", true));
+        scheduler.runNext();
         long[] expectedSeconds = {1L, 2L, 4L, 8L, 16L, 32L};
         for (long expected : expectedSeconds) {
             assertThat(scheduler.delays.get(scheduler.delays.size() - 1)).isEqualTo(Duration.ofSeconds(expected));
             scheduler.runNext();
         }
         assertThat(scheduler.scheduled).as("zombie 63 秒链有界").isEmpty();
-        assertThat(scheduler.delays).containsExactly(Duration.ofSeconds(1), Duration.ofSeconds(2),
+        assertThat(scheduler.delays).containsExactly(Duration.ZERO, Duration.ofSeconds(1), Duration.ofSeconds(2),
                 Duration.ofSeconds(4), Duration.ofSeconds(8), Duration.ofSeconds(16), Duration.ofSeconds(32));
         assertThat(forceFlags).as("初始扫描与六拍后续都保持 forceTakeover=true").hasSize(7).containsOnly(true);
     }
@@ -182,16 +186,17 @@ class StartupResumeFollowUpTest {
         properties.getResume().setMaxOnStartup(1);
         StartupResumeRunner runner = new StartupResumeRunner(service, store, properties, alwaysAvailable());
         RecordingScheduledExecutor scheduler = new RecordingScheduledExecutor();
-        runner.setFollowUpSchedulerForTest(scheduler);
+        attachQueue(runner, scheduler);
 
         runner.scan(true);
+        scheduler.runNext();
         scheduler.runNext();
         scheduler.runNext();
         scheduler.runNext();
 
         assertThat(calls.get()).as("初始 + 3 拍后 TTL 到期接管成功即停止").isEqualTo(4);
         assertThat(forceFlags).hasSize(4).containsOnly(true);
-        assertThat(scheduler.delays).containsExactly(Duration.ofSeconds(1), Duration.ofSeconds(2),
+        assertThat(scheduler.delays).containsExactly(Duration.ZERO, Duration.ofSeconds(1), Duration.ofSeconds(2),
                 Duration.ofSeconds(4));
         assertThat(scheduler.scheduled).as("接管成功后链停止，不再排后续").isEmpty();
     }
@@ -207,7 +212,7 @@ class StartupResumeFollowUpTest {
         properties.getResume().setOnStartup(true);
         StartupResumeRunner runner = new StartupResumeRunner(service, store, properties, alwaysAvailable());
         RecordingScheduledExecutor scheduler = new RecordingScheduledExecutor();
-        runner.setFollowUpSchedulerForTest(scheduler);
+        org.springframework.test.util.ReflectionTestUtils.setField(runner, "sweepExecutor", scheduler);
 
         long started = System.nanoTime();
         org.springframework.test.util.ReflectionTestUtils.invokeMethod(runner, "startupScan");
@@ -217,6 +222,17 @@ class StartupResumeFollowUpTest {
         assertThat(scheduler.scheduled).hasSize(1);
         assertThat(scheduler.delays).hasSize(1);
         assertThat(scheduler.delays.get(0)).isBetween(Duration.ofMillis(500), Duration.ofMillis(1_000));
+    }
+
+    private static void attachQueue(StartupResumeRunner runner, RecordingScheduledExecutor scheduler) {
+        com.example.configmgr.ai.recovery.TestRecoveryWorkQueue queue =
+                new com.example.configmgr.ai.recovery.TestRecoveryWorkQueue((task, delay) -> {
+                    long millis = delay == null ? 0L : Math.max(0L, delay.toMillis());
+                    java.util.concurrent.ScheduledFuture<?> future =
+                            scheduler.schedule(task, millis, TimeUnit.MILLISECONDS);
+                    return () -> future.cancel(false);
+                });
+        runner.setRecoveryWorkQueueForTest(queue);
     }
 
     private static AiAvailability alwaysAvailable() {

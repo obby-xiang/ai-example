@@ -302,22 +302,19 @@ class ResumeDispatchExhaustionEndingTest {
 		List<Runnable> queue = new ArrayList<>();
 		ConfirmGate queueing = gateWith(spyStore, null, queue);
 
-		queueing.triggerResumeForParked(RUN_ID);
+		ConfirmGate.ResumeTrigger trigger = queueing.triggerResumeForParked(RUN_ID);
 		drain(queue);
 
-		assertThat(this.scheduled).hasSize(this.properties.getPark().getMaxDispatchRetries());
+		assertThat(trigger.triggered()).isFalse();
+		assertThat(trigger.outcome()).isEqualTo("SNAPSHOT_NOT_SUSPENDED");
+		assertThat(trigger.detail()).isEqualTo("快照不存在");
+		assertThat(this.scheduled).as("缺失/已删除快照不建链也不排有界重试").isEmpty();
 		assertThat(queue).isEmpty();
-		List<Map<String, Object>> endings = this.connection.frames().stream()
-			.filter(frame -> Boolean.TRUE.equals(frame.get("unconfirmed"))).toList();
-		assertThat(endings).hasSize(1);
-		Map<String, Object> ending = endings.get(0);
-		assertThat(ending.get("reason")).isEqualTo("SNAPSHOT_NOT_SUSPENDED");
-		assertThat(ending.get("code")).isEqualTo(ErrorCodes.AI_RESUME_FAILED);
-		assertThat(ending.get("status")).as("缺失快照不得伪造 SUSPENDED").isNull();
+		assertThat(this.resumeCalls.get()).isZero();
+		assertThat(this.connection.frames()).as("快照不存在时不向连接发结局帧").isEmpty();
 		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
 		assertThat(this.store.events(RUN_ID))
 			.noneMatch(frame -> "done".equals(frame.get("type")) || "error".equals(frame.get("type")));
-		assertThat(this.registry.of(RUN_ID).subscriberCount()).isZero();
 	}
 
 	@Test
@@ -677,6 +674,7 @@ class ResumeDispatchExhaustionEndingTest {
 				externalThread.interrupt();
 				assertThat(externalDone.await(1, TimeUnit.SECONDS))
 					.as("等待线程必须响应中断并立即退出（write-timeout=5s 尚未到期）").isTrue();
+				externalThread.join(1_000L);
 				assertThat(externalThread.isAlive()).isFalse();
 				assertThat(externalFailure.get()).isNull();
 				ConfirmGate.ResumeTrigger rejected = interruptedResult.get();
@@ -695,8 +693,8 @@ class ResumeDispatchExhaustionEndingTest {
 				assertThat(oldThread.isAlive()).isFalse();
 				assertThat(oldFailure.get()).isNull();
 				assertThat(newResumes.get()).as("旧收流释放后中断调用不得补替换或补派发").isZero();
-				assertThat(retryCycles(testGate)).as("旧 Cycle/ending 保持到旧收流 finally 完成")
-					.containsEntry(oldEntry.getKey(), oldCycle);
+				assertThat(retryCycles(testGate)).as("旧收流 finally 完成后旧 Cycle 从有界缓存清理")
+					.doesNotContainEntry(oldEntry.getKey(), oldCycle);
 				List<Map<String, Object>> oldEndings = oldConnection.frames().stream()
 					.filter(frame -> Boolean.TRUE.equals(frame.get("unconfirmed")))
 					.toList();
@@ -731,11 +729,12 @@ class ResumeDispatchExhaustionEndingTest {
 
 	@SuppressWarnings("unchecked")
 	private ConfirmGate gateWith(InMemoryRunStore target, LeaseService leases,
-			ConfirmGate.RetryScheduler scheduler) {
+			com.example.configmgr.ai.recovery.TestRecoveryWorkQueue.Scheduler scheduler) {
 		ObjectProvider<ResumeService> provider = mock(ObjectProvider.class);
 		when(provider.getIfAvailable()).thenReturn(this.resumeService);
 		return new ConfirmGate(target, this.registry, this.properties, mock(CancellationRegistry.class),
-				new ToolActivityBeacon(), List.of(), provider, Runnable::run, leases, scheduler);
+				new ToolActivityBeacon(), List.of(), provider, Runnable::run, leases,
+				new com.example.configmgr.ai.recovery.TestRecoveryWorkQueue(scheduler));
 	}
 
 	private void alwaysUnknown() {
@@ -747,11 +746,12 @@ class ResumeDispatchExhaustionEndingTest {
 	}
 
 	@SuppressWarnings("unchecked")
-	private ConfirmGate gateWith(ConfirmGate.RetryScheduler scheduler) {
+	private ConfirmGate gateWith(com.example.configmgr.ai.recovery.TestRecoveryWorkQueue.Scheduler scheduler) {
 		ObjectProvider<ResumeService> provider = mock(ObjectProvider.class);
 		when(provider.getIfAvailable()).thenReturn(this.resumeService);
 		return new ConfirmGate(this.store, this.registry, this.properties, mock(CancellationRegistry.class),
-				new ToolActivityBeacon(), List.of(), provider, Runnable::run, null, scheduler);
+				new ToolActivityBeacon(), List.of(), provider, Runnable::run, null,
+				new com.example.configmgr.ai.recovery.TestRecoveryWorkQueue(scheduler));
 	}
 
 	private void seedSuspendedRun() {

@@ -37,14 +37,14 @@
 | # | 池 / Bean | 位置 | 用途 | core/max | 队列 | 裁决 | 依据分类与说明 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1 | `aiToolTimeoutExecutor` | `ai/config/AiModelConfig` | 工具执行超时监视；调用方 `Future.get(timeout)`，饱和抛 `ToolExecutorSaturatedException` | 0 / 20（派生自 `suspend.pool-size`，受 1..50 校验） | `SynchronousQueue`（不排队） | 保留 20；配置上限 50 | 定性/语义：每轮至多一个工具在跑、容量即并发上限；无独立压测 |
-| 2 | `aiResumeLeaseRetryScheduler` | `ai/config/AiModelConfig` | 续租重试、启动后续链、续跑通知验证的延迟调度 | 1 / 1 | `DelayedWorkQueue`（JDK 无界） | 保留 1 | 未量化：仅固定 1 线程，多个消费者共享 |
+| 2 | `recoveryWorkExecutor` | `ai/recovery/RecoveryWorkConfig` | Redis 共享恢复 work（Confirm retry/lease、park expiry、Startup follow-up、Notify verify）handler 执行；替代已删除的 `aiResumeLeaseRetryScheduler` 本地延迟调度 | 4 / 4 | `LinkedBlockingQueue(32)`，`AbortPolicy` | 固定 4/32（拒绝保留 work 并 WARN，后续 2s 扫描恢复）；消费方与 `recoveryWorkShutdownLifecycle` 共享 5 秒单调关闭预算 | 整改方案固定取值：30 秒 claim 窗口内仅执行短准备/派发与状态迁移，模型/工具长执行仍由 `aiRunExecutor` 与 run lease 保护 |
 | 3 | `aiCancelFinalizeRetryScheduler` | `ai/config/AiModelConfig` | 取消收尾延迟重试调度 | 1 / 1 | `DelayedWorkQueue` | 保留 1 | 未量化：仅固定 1 线程 |
 | 4 | `ContextSummaryClient` 摘要线程池 | `ai/context/ContextSummaryClient`（Bean `ContextConfig`） | L2/L3 上下文摘要模型调用 | 4 / 4 | `ArrayBlockingQueue(8)` | 保留 4/8 | 定性/语义：压缩单轮内串行，队满拒绝并映射 `AI_SUMMARY_UNAVAILABLE`；无压测数据引用 |
 | 5 | `aiRunExecutor` | `ai/exec/AiExecutorConfig` | AI 轮次驱动/挂起执行 | 20 / 20（派生自 `suspend.pool-size`） | `SynchronousQueue`（队列 0） | 保留 20；配置上限 50 | 定性/语义：容量即挂起并发上限，饱和快速失败 503 `SUSPEND_POOL_SATURATED`；20 无独立压测 |
 | 6 | `aiStreamWatchdog` | `ai/exec/AiExecutorConfig` | 流式看门狗 1s 节拍 + 5s 心跳调度 | 2 / 2 | `DelayedWorkQueue` | 保留 2 | 定性：节拍体无 I/O；未给出轮数与线程数的量化关系 |
 | 7 | `aiCancelPoll` | `ai/exec/AiExecutorConfig` | 每轮 1Hz 取消标志轮询 | 2 / 2 | `DelayedWorkQueue` | 保留 2 | 量化推导（注释）：正常 Redis 亚毫秒下 2 线程覆盖默认 20 并发轮 20 次/秒，故障 5s 退避；无独立压测 |
 | 8 | `aiSessionPurgeRetryScheduler` | `ai/exec/AiExecutorConfig` | 会话销毁 pending 自动重试调度 | 1 / 1 | `DelayedWorkQueue` | 保留 1 | 未量化：固定 1 线程，周期 30s、单轮候选上限 10、带分布式锁 |
-| 9 | `aiResumeTrigger` | `ai/exec/AiExecutorConfig` | 续跑触发轻量执行器；亦承载 `RedisResumeNotifyBus` 监听容器的 dispatch/subscription | 2 / 2（`trigger-pool-size`，受 1..50 校验） | `LinkedBlockingQueue(16)` | 保留 2/16；配置上限 50 | 定性：仅称任务很短、队列有界、饱和拒绝；未给出 2/16 推导 |
+| 9 | `aiResumeTrigger` | `ai/exec/AiExecutorConfig` | 续跑即时触发轻量执行器（HTTP/通知即时触发与 ConfirmGate dispatch）；不再承载 `RedisResumeNotifyBus` 监听容器 | 2 / 2（`trigger-pool-size`，受 1..50 校验） | `LinkedBlockingQueue(16)` | 保留 2/16；配置上限 50 | 定性：仅称任务很短、队列有界、饱和拒绝；未给出 2/16 推导 |
 | 10 | `kbRefreshExecutor` | `ai/kb/KbSchedulerConfig` | 知识库刷新原生调度池（`kbRefreshScheduler` 复用同一池） | 1 / 1 | `DelayedWorkQueue` | 保留 1 | 未量化：固定 1 线程，刷新 10m、版本轮询 30s |
 | 11 | `CachedKbSource.leaseScheduler` | `ai/kb/CachedKbSource`（条件依赖） | KB Redis 缓存刷新锁租约续期 | 1 / 1 | `DelayedWorkQueue` | 保留 1 | 未量化：每 10s 续租唯一 lease，跨实例单持有者 |
 | 12 | `AiSseDeliveryResource.deliveryPool` | `ai/run/AiSseDeliveryResource` | AI SSE 帧投递/回放/唤醒/activity touch | 8 / 8（`delivery-pool-size`，受 0..50 校验） | `LinkedBlockingQueue(poolSize×64 = 512)` | 保留 8/512；配置上限 50，0=direct | **量化/压测引用**：`app.ai.sse.delivery-pool-size=8` 为 T3-5 压测定值；慢连接数 < 池容量才不饿死；饱和拒绝并摘除触发订阅者；源码未展开压测报告原文 |
@@ -57,7 +57,7 @@
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 15 | `RedisFrameWakeBus.dispatchExecutor` | `ai/run/RedisFrameWakeBus` | AI 帧唤醒发布合并/重试与监听容器派发 | 2 / 8 | `LinkedBlockingQueue(1024)` | 保留 2/8/1024 | 定性：唤醒为毫秒级读档+入队，饱和在调用线程内联执行不丢通知；无活跃 run 速率量化 |
 | 16 | `RedisFrameWakeBus.subscriptionExecutor` | `ai/run/RedisFrameWakeBus` | 帧唤醒监听容器 subscribe/unsubscribe | 1 / 2 | `LinkedBlockingQueue(64)` | 保留 1/2/64 | 定性：订阅极短，队列有界防重连风暴；恢复失败时容器会在订阅线程 sleep(recoveryInterval=5s)，无重连风暴压测 |
-| 17 | `StartupResumeRunner.sweepExecutor` | `ai/run/StartupResumeRunner`（条件创建） | 启动续跑扫描与运行期死轮扫描（120s） | 1 / 1 | `DelayedWorkQueue` | 保留 1 | 未量化：固定 1 线程，扫描以租约单飞 |
+| 17 | `StartupResumeRunner.sweepExecutor` | `ai/run/StartupResumeRunner`（条件创建） | 启动发现、运行期死轮扫描（120s 兜底）与启动让位重试；只做 discovery/对账并 offer 共享 work，不再直接恢复 | 1 / 1（daemon，2 秒有界关闭） | `DelayedWorkQueue` | 保留 1 | 未量化：固定 1 线程，启动/扫描以租约单飞；时间型重试在 `recoveryWorkExecutor` |
 | 18 | `SessionGate.watchdog` | `ai/session/SessionGate` | 会话锁 holder watchdog 续期（30s） | 1 / 1 | `DelayedWorkQueue` | 保留 1 | 未量化：固定 1 线程，所有 holder 共享，无持锁数/Redis 延迟容量推导 |
 | 19 | `SseWriteResource.writerPool` | `common/sse/SseWriteResource` / `SseWriteBudget` | AI SSE 单通道共享写出池 | 0 / **32**（Task 2 已由 64 收敛） | `SynchronousQueue`（不排队） | 保留 32（本次不改） | 设计推导（Task 2）：32 = 默认 delivery pool 8 的 4 倍，覆盖通常 ≤10 个在线 AI 用户及故障余量；按需创建、饱和 `SATURATED` 摘除触发订阅者；AI 15s 写预算不变；Task 2 未做 32 满载压测（真实慢客户端故障注入 NOT_RUN） |
 | 20 | `SseWriteResource.timeoutScheduler` | `common/sse/SseWriteResource` | AI 异步写出 15s 单帧超时定时器 | 1 / 1 | `DelayedWorkQueue` | 保留 1 | 未量化：固定 1 守护线程，仅短定时任务；未证明最高帧率下容量 |
@@ -65,12 +65,12 @@
 | 22 | `ReadinessProbeRunner.executor` | `health/ReadinessProbeRunner` | `/health/ready` 并发执行所有就绪探针 | 4 / 4（`probe-threads`，受 1..50 校验） | `ArrayBlockingQueue(8)` | 保留 4/8；配置上限 50 | 定性/语义：threads 应 ≥ 当前 4 个探针维度，共享 2s 对齐 LB 1–5s 探测余量，队列 8 吸收抖动、满则 saturated DOWN；无 LB 频率实测 |
 | 26 | `JobHeartbeatRegistry.ticker` | `job/service/JobHeartbeatRegistry` | 作业共享心跳进程级 ticker（30s） | 1 / 1 | `DelayedWorkQueue` | 保留 1 | 未量化：固定 1 线程，周期由 TTL/3 推导，pipeline 批量 32；无容量压测 |
 | 27 | `JobWatchdog.scheduler` | `job/service/JobWatchdog` | 作业看门狗周期扫描（10s） | 1 / 1 | `DelayedWorkQueue` | 保留 1 | 未量化：固定 1 线程，每实例全量扫在途作业；无扫描耗时/并发作业量压测 |
-| 28 | `ConfirmGate` 回退 `retryExecutor`（条件回退） | `ai/gate/ConfirmGate` | 未注入调度器时的确认门租约重试调度 | 1 / 1 | `DelayedWorkQueue` | 保留 1 | 未量化：仅回退路径；Spring 默认注入 `aiResumeLeaseRetryScheduler`，不创建 |
+| 28 | `recoveryNotifyExecutor` | `ai/recovery/RecoveryWorkConfig` | `RedisResumeNotifyBus` 监听容器的消息派发、订阅与退订任务（不再与 `aiResumeTrigger` 共用） | 2 / 2 | `LinkedBlockingQueue(32)`，`AbortPolicy` | 固定 2/32；消息/订阅/退订拒绝分别计数并 WARN，订阅/退订句柄保持可重试；与 `recoveryWorkExecutor`、`recoveryWorkScheduler` 共享 5 秒关闭预算 | 整改方案要求本域有界执行器与拒绝语义；无独立压测 |
 | 29 | `SpToolCallingManager` 回退 `toolTimeoutExecutor`（条件回退） | `ai/gate/SpToolCallingManager` | 未注入工具超时执行器时的自管回退池 | 0 / 20（派生自 `suspend.pool-size`） | `SynchronousQueue` | 保留；配置上限 50 | 未量化：仅回退路径，复用挂起池配置；Spring 默认注入 `aiToolTimeoutExecutor`，不创建 |
 | 30 | `KbService` 回退 `ThreadPoolTaskScheduler`（条件回退） | `ai/kb/KbService` | 非 Spring 两参构造器路径的知识库刷新调度 | 1 / 1 | `DelayedWorkQueue` | 保留 1 | 未量化：仅回退路径；Spring 注入 `kbRefreshScheduler`，不创建 |
 | 31 | `CancelledRunFinalizer` 回退 `retryExecutor`（条件回退） | `ai/run/CancelledRunFinalizer` | 未注入取消收尾调度器时的重试调度 | 1 / 1 | `DelayedWorkQueue` | 保留 1 | 未量化：仅回退路径；Spring 注入 `aiCancelFinalizeRetryScheduler`，不创建 |
 
-不另计池的包装/复用：`KbSchedulerConfig.kbRefreshScheduler`（`ConcurrentTaskScheduler` 复用 #10）、`TtlExecutors` 装饰 #6/#7、`SseWriteBudget`/`budget` 包装 #19/#20（`direct()` 直执不建池）、`RedisResumeNotifyBus` 复用 #9、`RedisFrameWakeBus` 监听容器复用上述执行器、`ExecutorShutdownLifecycle` 仅做有界关闭协调。
+不另计池的包装/复用：`KbSchedulerConfig.kbRefreshScheduler`（`ConcurrentTaskScheduler` 复用 #10）、`TtlExecutors` 装饰 #6/#7、`SseWriteBudget`/`budget` 包装 #19/#20（`direct()` 直执不建池）、`RedisFrameWakeBus` 监听容器复用上述执行器、`ExecutorShutdownLifecycle` 仅做有界关闭协调。`recoveryWorkScheduler`（`ConcurrentTaskScheduler` 包装 1 条 daemon `ScheduledThreadPoolExecutor`，2 秒 owner 扫描与 30 秒+抖动有界选举，非 owner 不做 2 秒 Redis 扫描/抢锁）与 #2/#28 同属 `recoveryWorkShutdownLifecycle` 的 5 秒单调总预算；旧 `aiResumeLeaseRetryScheduler` 与 `ConfirmGate` 回退 `retryExecutor` 已删除。
 
 ## 4. 框架隐式线程资源与连接池（不计入 28 个项目池）
 

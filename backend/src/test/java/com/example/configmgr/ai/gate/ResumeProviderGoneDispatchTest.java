@@ -107,11 +107,12 @@ class ResumeProviderGoneDispatchTest {
 		ObjectProvider<ResumeService> provider = mock(ObjectProvider.class);
 		when(provider.getIfAvailable()).thenReturn(resumeService);
 		this.gate = new ConfirmGate(this.store, this.registry, this.properties, this.cancellations,
-				new ToolActivityBeacon(), List.of(), provider, Runnable::run, null, (task, delay) -> {
+				new ToolActivityBeacon(), List.of(), provider, Runnable::run, null,
+				new com.example.configmgr.ai.recovery.TestRecoveryWorkQueue((task, delay) -> {
 					task.run();
 					return () -> {
 					};
-				});
+				}));
 	}
 
 	@Test

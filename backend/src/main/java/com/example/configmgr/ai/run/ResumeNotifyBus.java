@@ -20,6 +20,13 @@ public interface ResumeNotifyBus {
         @Override
         void close();
 
+        /**
+         * 订阅句柄是否已确认关闭；退订被拒绝时应返回 false 以便调用方重试。
+         */
+        default boolean isClosed() {
+            return true;
+        }
+
     }
 
     /**

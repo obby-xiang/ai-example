@@ -4,6 +4,11 @@ import com.example.configmgr.ai.config.AiAvailability;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.observe.AiTrace;
+import com.example.configmgr.ai.recovery.RecoveryChain;
+import com.example.configmgr.ai.recovery.RecoveryChainType;
+import com.example.configmgr.ai.recovery.RecoveryOfferResult;
+import com.example.configmgr.ai.recovery.RecoveryWorkContext;
+import com.example.configmgr.ai.recovery.RecoveryWorkQueue;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.RunIdentityScope;
 import com.example.configmgr.ai.tenant.RunKeyScope;
@@ -206,21 +211,9 @@ public class StartupResumeRunner {
     private ConfirmGate confirmGate;
 
     /**
-     * 异步有界后续任务（租约让位探测、启动拍让位重试）的调度器；未注入时回退本类自管执行器。
+     * 共享恢复 work 队列（可选注入；轻装配/单测未注入时保留直接调用路径）。
      */
-    @Autowired(required = false)
-    @Qualifier("aiResumeLeaseRetryScheduler")
-    private ScheduledExecutorService followUpScheduler;
-
-    /**
-     * 进行中的租约让位后续链（键 = {@code tenantId:userId:runId}，值 = 该链是否 zombie 接管；容量有界）。
-     */
-    private final Map<String, Boolean> followUpChains = new ConcurrentHashMap<>();
-
-    /**
-     * 租约让位后续链的最大并发数（有界）。
-     */
-    private static final int MAX_FOLLOW_UP_CHAINS = 1024;
+    private RecoveryWorkQueue recoveryWorkQueue;
 
     /**
      * 自有运行期扫描执行器关闭时等待在飞扫描收尾的上界（毫秒）。
@@ -301,7 +294,10 @@ public class StartupResumeRunner {
         this.registry = registry;
         ScheduledExecutorService executor = null;
         if (properties.getResume().isRuntimeSweepEnabled() || properties.getResume().isOnStartup()) {
-            ScheduledThreadPoolExecutor pool = new ScheduledThreadPoolExecutor(1);
+            org.springframework.scheduling.concurrent.CustomizableThreadFactory factory =
+                    new org.springframework.scheduling.concurrent.CustomizableThreadFactory("ai-startup-resume-sweep-");
+            factory.setDaemon(true);
+            ScheduledThreadPoolExecutor pool = new ScheduledThreadPoolExecutor(1, factory);
             pool.setKeepAliveTime(60L, TimeUnit.SECONDS);
             pool.allowCoreThreadTimeOut(true);
             pool.setRemoveOnCancelPolicy(true);
@@ -470,7 +466,7 @@ public class StartupResumeRunner {
                     + "{} ticks (another instance/this process scanning; coverage not lost)", attempt);
             return;
         }
-        ScheduledExecutorService scheduler = followUpExecutor();
+        ScheduledExecutorService scheduler = this.sweepExecutor;
         if (this.followUpClosed || scheduler == null) {
             log.warn("startup auto-resume deferred retry skipped: no scheduler available attempt={}", attempt);
             return;
@@ -483,12 +479,20 @@ public class StartupResumeRunner {
         }
     }
 
-    private ScheduledExecutorService followUpExecutor() {
-        return this.followUpScheduler != null ? this.followUpScheduler : this.sweepExecutor;
+    @Autowired(required = false)
+    public void setRecoveryWorkQueue(@Qualifier("recoveryWorkQueue") RecoveryWorkQueue queue) {
+        if (queue == null) {
+            return;
+        }
+        this.recoveryWorkQueue = queue;
+        queue.registerHandler(RecoveryChainType.STARTUP_FOLLOW_UP, this::handleStartupWork);
     }
 
-    void setFollowUpSchedulerForTest(ScheduledExecutorService scheduler) {
-        this.followUpScheduler = scheduler;
+    void setRecoveryWorkQueueForTest(RecoveryWorkQueue queue) {
+        this.recoveryWorkQueue = queue;
+        if (queue != null) {
+            queue.registerHandler(RecoveryChainType.STARTUP_FOLLOW_UP, this::handleStartupWork);
+        }
     }
 
     public Map<String, Object> lastScan() {
@@ -652,6 +656,9 @@ public class StartupResumeRunner {
     }
 
     public Map<String, Object> sweep() {
+        if (this.recoveryWorkQueue != null) {
+            this.recoveryWorkQueue.reconcileOnce();
+        }
         if (!this.availability.isAvailable()) {
             Map<String, Object> skippedReport = unavailableSweep();
             this.lastSweep = skippedReport;
@@ -989,6 +996,9 @@ public class StartupResumeRunner {
 
     private Map<String, Object> resumeRuntimeCandidate(String runId, String status, long tenantId, long userId) {
         boolean takeover = RunSnapshot.RUNNING.equals(status);
+        if (this.recoveryWorkQueue != null) {
+            return offerRuntimeCandidate(runId, status, tenantId, userId, takeover);
+        }
         AiTrace.bind(runId, null);
         try {
             ResumeService.ResumeResult result = resumeWithRunIdentity(runId, takeover, tenantId, userId);
@@ -1007,7 +1017,24 @@ public class StartupResumeRunner {
         }
     }
 
+    private Map<String, Object> offerRuntimeCandidate(String runId, String status, long tenantId, long userId,
+                                                      boolean takeover) {
+        RecoveryOfferResult offer = offerStartupWork(runId, tenantId, userId, takeover, System.currentTimeMillis(),
+                0, true);
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("runId", runId);
+        item.put("statusBeforeSweep", status);
+        item.put("zombieTakeover", takeover);
+        item.put("outcome", offer != null && offer.accepted() ? "QUEUED" : "OFFER_REJECTED");
+        item.put("body", Map.of("queued", offer != null && offer.accepted(),
+                "status", offer == null ? "UNAVAILABLE" : offer.status().name()));
+        return item;
+    }
+
     private Map<String, Object> resumeStartupCandidate(String runId, long tenantId, long userId, boolean zombie) {
+        if (this.recoveryWorkQueue != null) {
+            return offerStartupCandidate(runId, tenantId, userId, zombie);
+        }
         AiTrace.bind(runId, null);
         try {
             ResumeService.ResumeResult result = resumeWithRunIdentity(runId, zombie, tenantId, userId);
@@ -1030,56 +1057,107 @@ public class StartupResumeRunner {
         }
     }
 
+    private Map<String, Object> offerStartupCandidate(String runId, long tenantId, long userId, boolean zombie) {
+        RecoveryOfferResult offer = offerStartupWork(runId, tenantId, userId, zombie, System.currentTimeMillis(),
+                0, true);
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("runId", runId);
+        item.put("tenantId", tenantId);
+        item.put("userId", userId);
+        item.put("zombieTakeover", zombie);
+        item.put("outcome", offer != null && offer.accepted() ? "QUEUED" : "OFFER_REJECTED");
+        item.put("body", Map.of("queued", offer != null && offer.accepted(),
+                "status", offer == null ? "UNAVAILABLE" : offer.status().name()));
+        return item;
+    }
+
     private void scheduleLeaseHeldFollowUp(String runId, long tenantId, long userId, boolean forceTakeover) {
         if (StringUtils.isBlank(runId) || this.followUpClosed) {
             return;
         }
-        String key = tenantId + ":" + userId + ":" + runId;
-        if (!this.followUpChains.containsKey(key) && this.followUpChains.size() >= MAX_FOLLOW_UP_CHAINS) {
-            log.warn("startup resume lease-held follow-up skipped: chain bound reached runId={}", runId);
+        if (this.recoveryWorkQueue == null) {
+            log.warn("startup resume lease-held follow-up unsupported in light assembly: shared recovery work queue unavailable (no local retry) runId={}",
+                    runId);
             return;
         }
-        this.followUpChains.put(key, forceTakeover);
-        scheduleLeaseHeldFollowUpAttempt(key, runId, tenantId, userId, 1, forceTakeover);
-    }
-
-    private void scheduleLeaseHeldFollowUpAttempt(String key, String runId, long tenantId, long userId, int attempt,
-                                                  boolean forceTakeover) {
-        ScheduledExecutorService scheduler = followUpExecutor();
-        if (this.followUpClosed || scheduler == null) {
-            this.followUpChains.remove(key);
-            log.warn("startup resume lease-held follow-up unavailable: no scheduler runId={}", runId);
-            return;
-        }
-        long delayMs = 1000L << (attempt - 1);
-        try {
-            scheduler.schedule(() -> runLeaseHeldFollowUp(key, runId, tenantId, userId, attempt, forceTakeover),
-                    delayMs, TimeUnit.MILLISECONDS);
-        } catch (RuntimeException ex) {
-            this.followUpChains.remove(key);
-            log.warn("startup resume lease-held follow-up schedule failed runId={} attempt={}", runId, attempt, ex);
+        long dueAt = System.currentTimeMillis() + 1_000L;
+        RecoveryChain chain = RecoveryChain.startupFollowUp(dueAt, 1, forceTakeover);
+        RecoveryOfferResult result = this.recoveryWorkQueue.offer(new TenantUser(tenantId, userId), runId, chain);
+        if (!result.accepted()) {
+            log.warn("startup resume lease-held follow-up offer rejected runId={} status={} detail={}", runId,
+                    result.status(), result.detail());
         }
     }
 
-    private void runLeaseHeldFollowUp(String key, String runId, long tenantId, long userId, int attempt,
-                                      boolean forceTakeover) {
-        boolean rescheduled = false;
+    private RecoveryOfferResult offerStartupWork(String runId, long tenantId, long userId, boolean forceTakeover,
+                                                 long dueAtMs, int attempt, boolean onlyIfAbsent) {
+        if (this.recoveryWorkQueue == null) {
+            return null;
+        }
+        RecoveryChain chain = RecoveryChain.startupFollowUp(dueAtMs, attempt, forceTakeover);
+        TenantUser identity = new TenantUser(tenantId, userId);
+        RecoveryOfferResult result = onlyIfAbsent
+                ? this.recoveryWorkQueue.offerIfAbsent(identity, runId, chain)
+                : this.recoveryWorkQueue.offer(identity, runId, chain);
+        if (!result.accepted()) {
+            log.warn("startup recovery work offer rejected runId={} chainKey={} status={} detail={}", runId,
+                    chain.chainKey(), result.status(), result.detail());
+        }
+        return result;
+    }
+
+    private void handleStartupWork(RecoveryWorkContext context) {
+        RecoveryChain chain = context.chain();
+        RecoveryChain.StartupFollowUpState state = chain.startup();
+        if (state == null) {
+            context.complete();
+            return;
+        }
+        long tenantId = context.identity().tenantId();
+        long userId = context.identity().userId();
+        String runId = context.runId();
+        AiTrace.bind(runId, null);
+        ResumeService.ResumeResult result;
         try {
-            AiTrace.bind(runId, null);
-            ResumeService.ResumeResult result = resumeWithRunIdentity(runId, forceTakeover, tenantId, userId);
-            if (result != null && result.outcome() == ResumeService.Outcome.LEASE_HELD_ELSEWHERE
-                    && attempt < FOLLOW_UP_MAX_ATTEMPTS) {
-                scheduleLeaseHeldFollowUpAttempt(key, runId, tenantId, userId, attempt + 1, forceTakeover);
-                rescheduled = true;
-            }
-        } catch (RuntimeException ex) {
-            log.warn("startup resume lease-held follow-up attempt failed runId={} attempt={}", runId, attempt, ex);
+            result = resumeWithRunIdentity(runId, state.forceTakeover(), tenantId, userId);
         } finally {
             AiTrace.clear();
-            if (!rescheduled) {
-                this.followUpChains.remove(key);
-            }
         }
+        if (result == null) {
+            context.retry(chain.withDueAt(System.currentTimeMillis() + 1_000L, chain.attempt() + 1));
+            return;
+        }
+        if (result.outcome() == ResumeService.Outcome.ACCEPTED) {
+            context.handoff();
+            return;
+        }
+        if (shouldFollowUp(result.outcome())) {
+            retryOrCompleteStartup(context, chain);
+            return;
+        }
+        context.complete();
+    }
+
+    private static boolean shouldFollowUp(ResumeService.Outcome outcome) {
+        return outcome == ResumeService.Outcome.LEASE_HELD_ELSEWHERE
+                || outcome == ResumeService.Outcome.POOL_SATURATED
+                || outcome == ResumeService.Outcome.SESSION_BUSY
+                || outcome == ResumeService.Outcome.CANCEL_STATE_UNKNOWN
+                || outcome == ResumeService.Outcome.STATE_UNKNOWN;
+    }
+
+    private void retryOrCompleteStartup(RecoveryWorkContext context, RecoveryChain chain) {
+        int attempt = chain.attempt();
+        if (attempt == 0) {
+            context.retry(chain.withDueAt(System.currentTimeMillis() + 1_000L, 1));
+            return;
+        }
+        if (attempt < FOLLOW_UP_MAX_ATTEMPTS) {
+            long delayMs = 1_000L << attempt;
+            context.retry(chain.withDueAt(System.currentTimeMillis() + delayMs, attempt + 1));
+            return;
+        }
+        context.complete();
     }
 
     private static Map<String, Object> resumeExceptionItem(String runId) {
@@ -1510,13 +1588,12 @@ public class StartupResumeRunner {
     }
 
     /**
-     * 应用停机：先停止当前定时任务，再完整销毁本类自管执行器（2 秒有界关闭、未终止 WARN）；
-     * 注入的 followUpScheduler 仍只取消自身任务，不关闭。
+     * 应用停机：先停止当前定时任务，再完整销毁本类自管执行器（2 秒有界关闭、未终止 WARN）。
+     * 时间型恢复 work 由共享队列的 5 秒生命周期管理。
      */
     @PreDestroy
     public void destroyRuntimeSweep() {
         this.followUpClosed = true;
-        this.followUpChains.clear();
         stopRuntimeSweep();
         try {
             if (this.sweepExecutor != null) {

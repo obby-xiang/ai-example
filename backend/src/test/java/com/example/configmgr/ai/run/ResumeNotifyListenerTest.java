@@ -196,7 +196,7 @@ class ResumeNotifyListenerTest {
         AiProperties properties = new AiProperties();
         properties.getLease().setTtl(Duration.ofSeconds(5));
         ResumeNotifyListener scheduled = new ResumeNotifyListener(this.bus, this.truth, this.trigger);
-        ReflectionTestUtils.setField(scheduled, "verificationScheduler", scheduler);
+        scheduled.setRecoveryWorkQueueForTest(queueFor(scheduler));
         ReflectionTestUtils.setField(scheduled, "properties", properties);
 
         assertThat(scheduled.register(IDENTITY, RUN_ID, OWNER, 7L)).isTrue();
@@ -251,7 +251,7 @@ class ResumeNotifyListenerTest {
         };
         ManualScheduler scheduler = new ManualScheduler();
         ResumeNotifyListener scheduled = new ResumeNotifyListener(this.bus, leaseTruth, this.trigger);
-        ReflectionTestUtils.setField(scheduled, "verificationScheduler", scheduler);
+        scheduled.setRecoveryWorkQueueForTest(queueFor(scheduler));
         ReflectionTestUtils.setField(scheduled, "properties", properties);
 
         assertThat(scheduled.register(IDENTITY, RUN_ID, OWNER, lease.epoch())).isTrue();
@@ -264,6 +264,14 @@ class ResumeNotifyListenerTest {
         assertThat(scheduled.activeRegistrations()).as("自然 TTL 到期后按 epoch 校验清理").isZero();
         assertThat(this.bus.activeSubscriptions(IDENTITY, RUN_ID)).isZero();
         assertThat(scheduler.scheduled).isEmpty();
+    }
+
+    private static com.example.configmgr.ai.recovery.TestRecoveryWorkQueue queueFor(ManualScheduler scheduler) {
+        return new com.example.configmgr.ai.recovery.TestRecoveryWorkQueue((task, delay) -> {
+            long millis = delay == null ? 1L : Math.max(1L, delay.toMillis());
+            ScheduledFuture<?> future = scheduler.schedule(task, millis, TimeUnit.MILLISECONDS);
+            return () -> future.cancel(false);
+        });
     }
 
     private static final class ManualScheduler extends AbstractExecutorService implements ScheduledExecutorService {

@@ -59,9 +59,8 @@ import java.util.concurrent.TimeUnit;
  * DB 建好后 DB 是运行时真相，env 只作首次种子。
  *
  * <h2>执行器关闭单 owner 契约</h2>
- * {@code aiToolTimeoutExecutor}、{@code aiResumeLeaseRetryScheduler}、{@code aiCancelFinalizeRetryScheduler}
- * 三个 Bean 禁用 Spring 推断销毁（{@code destroyMethod = ""}），统一由
- * {@link #aiModelExecutorShutdownLifecycle} 在共享 2 秒预算内关闭。通过
+ * {@code aiToolTimeoutExecutor}、{@code aiCancelFinalizeRetryScheduler} 两个 Bean 禁用 Spring 推断销毁
+ * （{@code destroyMethod = ""}），统一由 {@link #aiModelExecutorShutdownLifecycle} 在共享 2 秒预算内关闭。通过
  * {@link ConditionalOnMissingBean} 提供的同名替代 Bean 也必须显式以 {@code destroyMethod = ""} 注册，
  * 由同一个 lifecycle 唯一关闭；不得让替代 Bean 另行推断/执行 {@code shutdown()}，否则会与 lifecycle 重复销毁。
  */
@@ -135,22 +134,6 @@ public class AiModelConfig {
     }
 
     /**
-     * 续租重试调度器：{@code destroyMethod = ""} 禁用推断销毁，仅由
-     * {@link #aiModelExecutorShutdownLifecycle} 关闭；条件替代 Bean 同样必须遵守该单 owner 约束。
-     */
-    @Bean(name = "aiResumeLeaseRetryScheduler", destroyMethod = "")
-    @ConditionalOnMissingBean(name = "aiResumeLeaseRetryScheduler")
-    public ScheduledExecutorService aiResumeLeaseRetryScheduler() {
-        ScheduledThreadPoolExecutor pool = new ScheduledThreadPoolExecutor(1, Executors.defaultThreadFactory());
-        pool.setKeepAliveTime(60L, TimeUnit.SECONDS);
-        pool.allowCoreThreadTimeOut(true);
-        pool.setRemoveOnCancelPolicy(true);
-        pool.setExecuteExistingDelayedTasksAfterShutdownPolicy(false);
-        pool.setContinueExistingPeriodicTasksAfterShutdownPolicy(false);
-        return pool;
-    }
-
-    /**
      * 取消收尾重试调度器：{@code destroyMethod = ""} 禁用推断销毁，仅由
      * {@link #aiModelExecutorShutdownLifecycle} 关闭；条件替代 Bean 同样必须遵守该单 owner 约束。
      */
@@ -167,16 +150,14 @@ public class AiModelConfig {
     }
 
     /**
-     * AI 模型侧三个池的统一生命周期 owner：共享 2 秒总预算、按顺序有界关闭并记录未终止 WARN。
+     * AI 模型侧两个池的统一生命周期 owner：共享 2 秒总预算、按顺序有界关闭并记录未终止 WARN。
      */
     @Bean(name = "aiModelExecutorShutdownLifecycle", destroyMethod = "close")
     public ExecutorShutdownLifecycle aiModelExecutorShutdownLifecycle(
             @Qualifier("aiToolTimeoutExecutor") ExecutorService aiToolTimeoutExecutor,
-            @Qualifier("aiResumeLeaseRetryScheduler") ScheduledExecutorService aiResumeLeaseRetryScheduler,
             @Qualifier("aiCancelFinalizeRetryScheduler") ScheduledExecutorService aiCancelFinalizeRetryScheduler) {
         return new ExecutorShutdownLifecycle(
-                List.<ExecutorService>of(aiToolTimeoutExecutor, aiResumeLeaseRetryScheduler,
-                        aiCancelFinalizeRetryScheduler),
+                List.<ExecutorService>of(aiToolTimeoutExecutor, aiCancelFinalizeRetryScheduler),
                 ExecutorShutdownLifecycle.DEFAULT_SHUTDOWN_BUDGET);
     }
 

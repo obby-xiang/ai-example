@@ -53,6 +53,11 @@ class ResumeNotifyWiringTest {
         assertThat(listener.registered).as("markDriving 重入早退路径仍保证订阅登记幂等")
                 .contains(IDENTITY.tenantId() + ":" + IDENTITY.userId() + ":" + RUN_ID + ":" + OWNER + ":"
                         + lease.epoch());
+        listener.registered.clear();
+        assertThat(renew.tick()).isGreaterThanOrEqualTo(1);
+        assertThat(listener.registered).as("续租成功事件幂等重发 register，供 pending registration 有界重试")
+                .contains(IDENTITY.tenantId() + ":" + IDENTITY.userId() + ":" + RUN_ID + ":" + OWNER + ":"
+                        + lease.epoch());
 
         assertThat(leases.verifyHeld(leaseKey, lease.epoch(), OWNER)).isEqualTo(LeaseService.Hold.HELD);
         assertThat(leases.release(lease)).isTrue();
