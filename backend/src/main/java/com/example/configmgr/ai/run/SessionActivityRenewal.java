@@ -1109,33 +1109,10 @@ public class SessionActivityRenewal {
         int missingKeys = 0;
         for (int from = 0; from < ordered.size(); from += PIPELINE_BATCH_SIZE) {
             List<String> batch = ordered.subList(from, Math.min(ordered.size(), from + PIPELINE_BATCH_SIZE));
-            try {
-                List<Object> results = this.redis.executePipelined((RedisCallback<Object>) connection -> {
-                    for (String key : batch) {
-                        connection.pExpire(bytes(key), ttl.toMillis());
-                    }
-                    return null;
-                });
-                if (results == null || results.size() != batch.size()) {
-                    success = false;
-                    continue;
-                }
-                for (int index = 0; index < batch.size(); index++) {
-                    Object result = results.get(index);
-                    String key = batch.get(index);
-                    if (!(result instanceof Boolean value)) {
-                        success = false;
-                    } else if (BooleanUtils.isFalse(value)) {
-                        missingKeys++;
-                    } else if (dataKeyPlanned && key.equals(dataKey)) {
-                        dataKeyRenewed = true;
-                    }
-                }
-            } catch (RuntimeException ex) {
-                success = false;
-                log.warn(
-                        "session activity renewal batch failed sessionId={} keys={}", sessionId, batch.size(), ex);
-            }
+            ContentBatchOutcome outcome = renewContentBatch(batch, ttl, sessionId, dataKeyPlanned, dataKey);
+            success = success && outcome.success();
+            dataKeyRenewed = dataKeyRenewed || outcome.dataKeyRenewed();
+            missingKeys += outcome.missingKeys();
         }
         if (missingKeys > 0 && log.isDebugEnabled()) {
             log.debug("session activity renewal skipped missing keys sessionId={} count={} dataKey={}", sessionId,
@@ -1143,5 +1120,42 @@ public class SessionActivityRenewal {
         }
         // 主 dataKey 由本页承载时，它消失即本轮失败（口子自身由 renewGate 单独把关）。
         return success && (!dataKeyPlanned || dataKeyRenewed);
+    }
+
+    private ContentBatchOutcome renewContentBatch(List<String> batch, Duration ttl, String sessionId,
+                                                  boolean dataKeyPlanned, String dataKey) {
+        try {
+            List<Object> results = this.redis.executePipelined((RedisCallback<Object>) connection -> {
+                for (String key : batch) {
+                    connection.pExpire(bytes(key), ttl.toMillis());
+                }
+                return null;
+            });
+            if (results == null || results.size() != batch.size()) {
+                return new ContentBatchOutcome(false, false, 0);
+            }
+            boolean success = true;
+            boolean dataKeyRenewed = false;
+            int missingKeys = 0;
+            for (int index = 0; index < batch.size(); index++) {
+                Object result = results.get(index);
+                String key = batch.get(index);
+                if (!(result instanceof Boolean value)) {
+                    success = false;
+                } else if (BooleanUtils.isFalse(value)) {
+                    missingKeys++;
+                } else if (dataKeyPlanned && key.equals(dataKey)) {
+                    dataKeyRenewed = true;
+                }
+            }
+            return new ContentBatchOutcome(success, dataKeyRenewed, missingKeys);
+        } catch (RuntimeException ex) {
+            log.warn(
+                    "session activity renewal batch failed sessionId={} keys={}", sessionId, batch.size(), ex);
+            return new ContentBatchOutcome(false, false, 0);
+        }
+    }
+
+    private record ContentBatchOutcome(boolean success, boolean dataKeyRenewed, int missingKeys) {
     }
 }

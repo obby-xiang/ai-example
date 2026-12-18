@@ -1228,21 +1228,33 @@ public class ResumeService {
         Set<String> responses = new LinkedHashSet<>();
         for (Message message : ObjectUtils.getIfNull(history, List.<Message>of())) {
             if (message instanceof AssistantMessage assistant && assistant.hasToolCalls()) {
-                for (AssistantMessage.ToolCall call : assistant.getToolCalls()) {
-                    if (call.id() != null) {
-                        calls.add(call.id());
-                    }
-                }
+                calls.addAll(toolCallIds(assistant));
             }
             if (message instanceof ToolResponseMessage toolResponse && toolResponse.getResponses() != null) {
-                for (ToolResponseMessage.ToolResponse response : toolResponse.getResponses()) {
-                    if (response.id() != null) {
-                        responses.add(response.id());
-                    }
-                }
+                responses.addAll(toolResponseIds(toolResponse));
             }
         }
         return calls.equals(responses);
+    }
+
+    private static Set<String> toolCallIds(AssistantMessage assistant) {
+        Set<String> calls = new LinkedHashSet<>();
+        for (AssistantMessage.ToolCall call : assistant.getToolCalls()) {
+            if (call.id() != null) {
+                calls.add(call.id());
+            }
+        }
+        return calls;
+    }
+
+    private static Set<String> toolResponseIds(ToolResponseMessage toolResponse) {
+        Set<String> responses = new LinkedHashSet<>();
+        for (ToolResponseMessage.ToolResponse response : toolResponse.getResponses()) {
+            if (response.id() != null) {
+                responses.add(response.id());
+            }
+        }
+        return responses;
     }
 
     /**

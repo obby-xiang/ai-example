@@ -2645,13 +2645,24 @@ public class RunStore {
         if (CollectionUtils.isEmpty(runIds)) {
             return Map.of();
         }
+        RunLitesRead read = readStateLites(runIds);
+        if (read.lites() == null) {
+            return null;
+        }
+        if (read.missing().isEmpty()) {
+            return read.lites();
+        }
+        return readSnapshotLites(runIds, read.missing(), read.lites());
+    }
+
+    private RunLitesRead readStateLites(List<String> runIds) {
         List<String> stateKeys = new ArrayList<>(runIds.size());
         for (String runId : runIds) {
             stateKeys.add(runStateKey(runId));
         }
         List<Object> states = pipelineGet(stateKeys);
         if (states == null) {
-            return null;
+            return new RunLitesRead(null, null);
         }
         Map<String, RunLite> out = new java.util.LinkedHashMap<>();
         List<Integer> missing = new ArrayList<>();
@@ -2663,9 +2674,11 @@ public class RunStore {
                 out.put(runIds.get(index), liteOf(state));
             }
         }
-        if (missing.isEmpty()) {
-            return out;
-        }
+        return new RunLitesRead(out, missing);
+    }
+
+    private Map<String, RunLite> readSnapshotLites(List<String> runIds, List<Integer> missing,
+                                                   Map<String, RunLite> out) {
         List<String> snapshotKeys = new ArrayList<>(missing.size());
         for (int index : missing) {
             snapshotKeys.add(runKey(runIds.get(index)));
@@ -2689,6 +2702,9 @@ public class RunStore {
             out.put(runId, status == null ? RunLite.UNKNOWN : liteOf(status));
         }
         return out;
+    }
+
+    private record RunLitesRead(Map<String, RunLite> lites, List<Integer> missing) {
     }
 
     /**
@@ -4027,6 +4043,17 @@ public class RunStore {
                     Double.NEGATIVE_INFINITY, nowMs, 0, pageLimit);
             return recoveryCandidates(members, current, pageLimit);
         }
+        List<RecoveryCandidate> out = recoveryDuePageAfter(key, afterDueAtMs, afterMember, current, pageLimit);
+        if (out.size() < pageLimit && afterDueAtMs < nowMs) {
+            Set<ZSetOperations.TypedTuple<String>> members = this.redis.opsForZSet().rangeByScoreWithScores(key,
+                    Math.nextUp((double) afterDueAtMs), nowMs, 0, pageLimit - out.size());
+            out.addAll(recoveryCandidates(members, current, pageLimit - out.size()));
+        }
+        return out;
+    }
+
+    private List<RecoveryCandidate> recoveryDuePageAfter(String key, long afterDueAtMs, String afterMember,
+                                                         TenantUser current, int pageLimit) {
         List<RecoveryCandidate> out = new ArrayList<>(pageLimit);
         long offset = 0L;
         while (out.size() < pageLimit) {
@@ -4037,15 +4064,9 @@ public class RunStore {
             }
             offset += members.size();
             for (ZSetOperations.TypedTuple<String> tuple : members) {
-                String member = tuple.getValue();
-                Double score = tuple.getScore();
-                if (member == null || score == null || member.compareTo(afterMember) <= 0) {
-                    continue;
-                }
-                RunKeyScope.IndexRef ref = current == null ? RunKeyScope.parseIndexMember(member)
-                        : new RunKeyScope.IndexRef(current.tenantId(), current.userId(), member);
-                if (ref != null) {
-                    out.add(new RecoveryCandidate(ref, score.longValue()));
+                RecoveryCandidate candidate = recoveryCandidateAfter(tuple, current, afterMember);
+                if (candidate != null) {
+                    out.add(candidate);
                     if (out.size() == pageLimit) {
                         return out;
                     }
@@ -4055,12 +4076,19 @@ public class RunStore {
                 break;
             }
         }
-        if (out.size() < pageLimit && afterDueAtMs < nowMs) {
-            Set<ZSetOperations.TypedTuple<String>> members = this.redis.opsForZSet().rangeByScoreWithScores(key,
-                    Math.nextUp((double) afterDueAtMs), nowMs, 0, pageLimit - out.size());
-            out.addAll(recoveryCandidates(members, current, pageLimit - out.size()));
-        }
         return out;
+    }
+
+    private RecoveryCandidate recoveryCandidateAfter(ZSetOperations.TypedTuple<String> tuple, TenantUser current,
+                                                     String afterMember) {
+        String member = tuple.getValue();
+        Double score = tuple.getScore();
+        if (member == null || score == null || member.compareTo(afterMember) <= 0) {
+            return null;
+        }
+        RunKeyScope.IndexRef ref = current == null ? RunKeyScope.parseIndexMember(member)
+                : new RunKeyScope.IndexRef(current.tenantId(), current.userId(), member);
+        return ref == null ? null : new RecoveryCandidate(ref, score.longValue());
     }
 
     private List<RecoveryCandidate> recoveryCandidates(Set<ZSetOperations.TypedTuple<String>> members,
@@ -5226,31 +5254,33 @@ public class RunStore {
                 parser.skipChildren();
                 continue;
             }
-            boolean matches = false;
-            String responseData = null;
-            while (parser.nextToken() == JsonToken.FIELD_NAME) {
-                String field = parser.currentName();
-                JsonToken value = parser.nextToken();
-                if ("id".equals(field)) {
-                    if (value != JsonToken.VALUE_STRING) {
-                        throw new IllegalStateException("tool response id must be a string");
-                    }
-                    matches = toolCallId.equals(parser.getText());
-                } else if ("responseData".equals(field) && matches) {
-                    if (value == JsonToken.VALUE_STRING) {
-                        responseData = parser.getText();
-                    } else if (value != JsonToken.VALUE_NULL) {
-                        throw new IllegalStateException("tool response data must be a string");
-                    }
-                } else {
-                    parser.skipChildren();
-                }
-            }
-            if (matches) {
-                candidate = new ToolResponseEvidence(responseData);
-            }
+            candidate = readToolResponseEntry(parser, toolCallId);
         }
         return candidate;
+    }
+
+    private ToolResponseEvidence readToolResponseEntry(JsonParser parser, String toolCallId) throws Exception {
+        boolean matches = false;
+        String responseData = null;
+        while (parser.nextToken() == JsonToken.FIELD_NAME) {
+            String field = parser.currentName();
+            JsonToken value = parser.nextToken();
+            if ("id".equals(field)) {
+                if (value != JsonToken.VALUE_STRING) {
+                    throw new IllegalStateException("tool response id must be a string");
+                }
+                matches = toolCallId.equals(parser.getText());
+            } else if ("responseData".equals(field) && matches) {
+                if (value == JsonToken.VALUE_STRING) {
+                    responseData = parser.getText();
+                } else if (value != JsonToken.VALUE_NULL) {
+                    throw new IllegalStateException("tool response data must be a string");
+                }
+            } else {
+                parser.skipChildren();
+            }
+        }
+        return matches ? new ToolResponseEvidence(responseData) : null;
     }
 
     private boolean isReadEnvelopeTruncated(String responseData) throws Exception {
