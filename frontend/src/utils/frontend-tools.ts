@@ -446,7 +446,7 @@ export async function executeFrontendTool(call: FrontendToolCall): Promise<Front
                 call,
                 budgetMs,
                 outcome.elapsedMs,
-                outcome.browserSideEffect || lifetime.browserSideEffect === true
+                outcome.browserSideEffect || (typeof lifetime.browserSideEffect === 'boolean' && lifetime.browserSideEffect)
             )
             : outcome.execution
     } finally {
@@ -525,7 +525,7 @@ async function runWithBudget(
             resolve({
                 kind: 'timeout',
                 elapsedMs: Date.now() - startedAt,
-                browserSideEffect: lifetime.browserSideEffect === true
+                browserSideEffect: typeof lifetime.browserSideEffect === 'boolean' && lifetime.browserSideEffect
             })
         }, budgetMs)
     })
@@ -542,7 +542,7 @@ async function runWithBudget(
                     return {
                         kind: 'timeout',
                         elapsedMs: settledAt - startedAt,
-                        browserSideEffect: lifetime.browserSideEffect === true
+                        browserSideEffect: typeof lifetime.browserSideEffect === 'boolean' && lifetime.browserSideEffect
                     }
                 }
                 return {kind: 'settled', execution}

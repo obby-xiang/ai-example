@@ -96,7 +96,7 @@ function resetWorkspacePage(store: WorkspacePageState, init: Partial<WorkspaceSn
   store.taskId = isNil(init.taskId) ? null : toTaskIdText(init.taskId)
   store.taskStatus = init.taskStatus ?? null
   store.selectedDefs = init.selectedDefs === undefined ? [] : [...init.selectedDefs]
-  store.selectionInitialized = init.selectionInitialized === true
+  store.selectionInitialized = typeof init.selectionInitialized === 'boolean' && init.selectionInitialized
   store.importMode = init.importMode ?? null
 }
 
@@ -627,7 +627,7 @@ export async function dispatchUiEvent(event: UiEvent, lifetime?: UiEventLifetime
   const workspace = useWorkspaceStore()
   const taskIdentity = taskIdentityOfUiEvent(event, workspace.taskId)
   const result = await runUiEvent(event, lifetime)
-  if (lifetime?.abandoned === true) {
+  if (typeof lifetime?.abandoned === 'boolean' && lifetime?.abandoned) {
     return result
   }
   if (taskIdentity === undefined || workspace.taskId === taskIdentity) {

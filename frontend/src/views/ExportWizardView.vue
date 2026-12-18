@@ -674,7 +674,8 @@ async function persistSelectionSnapshot(
       }
     }
     const {currentCodes, hasLaterEdits} = stateAfter()
-    if (guard?.() === true) {
+    const guardHit = guard?.()
+    if (typeof guardHit === 'boolean' && guardHit) {
       return {
         ok: true,
         persisted: true,
@@ -992,7 +993,7 @@ async function canAwaitDefinitionsReady(timeoutMs = DEFINITIONS_READY_TIMEOUT_MS
   })
   try {
     const ok = await Promise.race([defsInFlight, expired])
-    return Object.is(ok, true) && !isEmpty(defs.value)
+    return typeof ok === 'boolean' && ok && !isEmpty(defs.value)
   } finally {
     if (timer !== null) {
       clearTimeout(timer)
@@ -1544,7 +1545,8 @@ async function goStep(next: number, guard?: () => boolean): Promise<StepAdvanceO
       displayReason: persisted.displayReason
     }
   }
-  if (guard?.() === true) {
+  const guardHit = guard?.()
+  if (typeof guardHit === 'boolean' && guardHit) {
     return {ok: false, reason: '前端工具预算已到点或本轮已停止：步骤未推进（工作区与页面步骤均未改动）'}
   }
   stepIndex.value = next
@@ -1654,7 +1656,11 @@ async function saveSelectionAndOpenFilter(guard?: () => boolean): Promise<StepAd
       displayReason: persisted.displayReason
     }
   }
-  if (persisted.abandoned || guard?.() === true) {
+  if (persisted.abandoned) {
+    return {ok: false, reason: '前端工具预算已到点或本轮已停止：选择已保存，筛选未打开'}
+  }
+  const guardHit = guard?.()
+  if (typeof guardHit === 'boolean' && guardHit) {
     return {ok: false, reason: '前端工具预算已到点或本轮已停止：选择已保存，筛选未打开'}
   }
   if (persisted.hasLaterEdits) {

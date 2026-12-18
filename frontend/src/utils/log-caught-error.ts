@@ -132,7 +132,7 @@ interface LogCaughtErrorOptions {
 
 export function logCaughtError(error: unknown, key?: string, options?: LogCaughtErrorOptions): void {
   const projection = errorLogProjection(error)
-  if (options?.dedupe !== true) {
+  if (typeof options?.dedupe !== 'boolean' || !options?.dedupe) {
     emitCaughtError(projection, false)
     return
   }

@@ -1042,7 +1042,8 @@ export async function streamChat(
     }
     if (result.aborted) {
       const stage = result.timeoutStage ?? timeoutStage
-      const callerCancelled = options.signal?.aborted === true
+      const signalAborted = options.signal?.aborted
+      const callerCancelled = typeof signalAborted === 'boolean' && signalAborted
       const reason = stage === 'first-frame'
         ? '首帧超时（已连接但未收到任何帧），判定断流'
         : stage === 'idle'
@@ -1110,7 +1111,7 @@ export async function reattach(
 ): Promise<StreamCloseInfo> {
   const state = existing ?? newState()
   state.runId = runId
-  state.awaitsInput ||= options.awaitingInput === true
+  state.awaitsInput ||= typeof options.awaitingInput === 'boolean' && options.awaitingInput
   const maxReconnects = DEFAULT_MAX_RECONNECTS
   const random = options.random ?? Math.random
   const idleTimeoutMs = DEFAULT_IDLE_TIMEOUT_MS
@@ -1181,7 +1182,7 @@ export async function reattach(
         terminal,
         reason,
         undefined,
-        !state.terminal && options.signal?.aborted === true
+        !state.terminal && (typeof options.signal?.aborted === 'boolean' && options.signal?.aborted)
       ))
     }
 

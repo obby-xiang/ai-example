@@ -914,7 +914,7 @@
             </span>
                   <!-- 批G · S3：停止可见 —— 消息尾「已停止」标识（与「继续」入口互斥：停掉的轮不出继续） -->
                   <span
-                      v-if="m.role === 'assistant' && m.stopped === true"
+                      v-if="m.role === 'assistant' && (typeof m.stopped === 'boolean' && m.stopped)"
                       :data-testid="'msg-stopped-' + m.id"
                       class="inline-flex items-center gap-[4px] rounded-[6px] border border-solid border-[#e3e6ea] bg-[#f6f7f9] px-[6px] py-[1px] text-[10.5px] leading-[1.6] text-[#57606a]"
                   >
@@ -925,7 +925,7 @@
                        可见徽标用既有 warning 色调（与工具卡 warning 状态同族），sr-only 补全语义供读屏；
                        不使用 live region（持久状态，读屏顺读即可，不做打断式播报）。 -->
                   <span
-                      v-if="m.role === 'assistant' && m.truncated === true"
+                      v-if="m.role === 'assistant' && (typeof m.truncated === 'boolean' && m.truncated)"
                       :data-testid="'msg-truncated-' + m.id"
                       class="inline-flex items-center gap-[4px] rounded-[6px] border border-solid border-[#fde68a] bg-[#fffbeb] px-[6px] py-[1px] text-[10.5px] leading-[1.6] text-[#b45309]"
                   >
@@ -1448,7 +1448,7 @@ watch(() => ai.activeUploadHandoff, (handoff) => {
 const isLogBusy = computed(() => !ai.historyLoaded
     || ai.restoringRecovery
     || ai.loading
-    || ai.messages.some((message) => Object.is(message.streaming, true)))
+    || ai.messages.some((message) => typeof message.streaming === 'boolean' && message.streaming))
 
 /**
  * B4：消息级压缩秒表 —— 只在本轮真实处于压缩中时每秒推进，组件卸载/压缩结束即停。
@@ -1465,7 +1465,7 @@ function stopCompactingTicker(): void {
 }
 
 watch(
-    () => ai.messages.some((message) => message.compactingStartedAtMs !== undefined && !Object.is(message.done, true)),
+    () => ai.messages.some((message) => message.compactingStartedAtMs !== undefined && (typeof message.done !== 'boolean' || !message.done)),
     (active) => {
       stopCompactingTicker()
       compactingNow.value = Date.now()
@@ -2108,7 +2108,7 @@ function isMsgCopied(id: string): boolean {
  *     （AI_KEY_MISSING / NO_MODEL_CONFIGURED 等）。</li>
  * </ul>
  */
-const shouldBlockSendByHealth = computed(() => ai.health !== null && Object.is(ai.available, false))
+const shouldBlockSendByHealth = computed(() => ai.health !== null && typeof ai.available === 'boolean' && !ai.available)
 /**
  * 身份未就绪时**发送禁用**（不是静默失败）。
  * - 目录不可用（端点缺失/失败/空目录）⇒ 明确不可用态，面板给横幅 + 重试；
@@ -2350,10 +2350,10 @@ function isTerminalMessage(message: ChatMessage): boolean {
   if (message.role === 'user') {
     return true
   }
-  return (Object.is(message.done, true) && !Object.is(message.streaming, true))
-      || message.stopped === true
-      || message.interrupted === true
-      || message.truncated === true
+  return ((typeof message.done === 'boolean' && message.done) && (typeof message.streaming !== 'boolean' || !message.streaming))
+      || (typeof message.stopped === 'boolean' && message.stopped)
+      || (typeof message.interrupted === 'boolean' && message.interrupted)
+      || (typeof message.truncated === 'boolean' && message.truncated)
 }
 
 function isRecoveryLoading(message: ChatMessage): boolean {
@@ -2393,7 +2393,7 @@ function isCompacting(message: ChatMessage): boolean {
 }
 
 function isBreathing(message: ChatMessage): boolean {
-  const active = Object.is(message.streaming, true) || (isLastAssistantMessage(message) && ai.loading && !Object.is(message.done, true))
+  const active = (typeof message.streaming === 'boolean' && message.streaming) || (isLastAssistantMessage(message) && ai.loading && (typeof message.done !== 'boolean' || !message.done))
   return message.role === 'assistant'
       && active
       && !isTerminalMessage(message)
@@ -3977,7 +3977,7 @@ function messageBaseDeps(message: ChatMessage, index: number): unknown[] {
     isErrorCardContinueVisible(message),
     isMsgCopied(message.id),
     copyState.value?.id === message.id ? copyState.value?.ok ?? null : null,
-    copyState.value?.id === message.id ? copyState.value?.empty === true : null,
+    copyState.value?.id === message.id ? (typeof copyState.value?.empty === 'boolean' && copyState.value?.empty) : null,
     userMsgOverflowed.value.has(message.id),
     userMsgExpanded.value.has(message.id),
     degradeNotices.value[degradeNoticeKey(message.id)] ?? null
@@ -4762,14 +4762,14 @@ function isFailedLastAssistant(message: ChatMessage): boolean {
   return message.role === 'assistant'
       && lastMessage === message
       // 只对**已收尾**的消息出恢复入口：流式/接管中的消息不是"失败的末条"
-      && Object.is(message.done, true)
-      && !Object.is(message.streaming, true)
-      && message.stopped !== true
-      && message.unconfirmed !== true
+      && (typeof message.done === 'boolean' && message.done)
+      && (typeof message.streaming !== 'boolean' || !message.streaming)
+      && (typeof message.stopped !== 'boolean' || !message.stopped)
+      && (typeof message.unconfirmed !== 'boolean' || !message.unconfirmed)
       && ai.lastRoundOutcome !== 'unconfirmed'
       && (!isNil(message.errorCard)
           || !isNil(message.code)
-          || message.interrupted === true
+          || (typeof message.interrupted === 'boolean' && message.interrupted)
           || ai.lastRoundOutcome === 'error'
           || ai.lastRoundOutcome === 'interrupted')
 }
@@ -5053,7 +5053,8 @@ function isGateSubmitting(toolCallId: string): boolean {
 
 /** R-166 口径③：该门卡是否处于 409 之后的「已提交，同步中…」瞬态。 */
 function isGateSyncing(toolCallId: string): boolean {
-  return ai.gateSubmissionOf(toolCallId)?.syncing === true
+  const syncing = ai.gateSubmissionOf(toolCallId)?.syncing
+  return typeof syncing === 'boolean' && syncing
 }
 
 /**

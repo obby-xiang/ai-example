@@ -253,7 +253,7 @@ export function checkFormIssues(
   for (const field of spec.fields) {
     const value = values[field.key]
     if (!isFilled(value)) {
-      if (field.required === true) {
+      if (typeof field.required === 'boolean' && field.required) {
         issues.push({
           key: field.key,
           code: 'VALUE_REQUIRED_MISSING',
@@ -320,7 +320,7 @@ export function visibleValues(spec: FormSpec, values: Record<string, unknown>): 
   const out: Record<string, unknown> = {}
   for (const field of spec.fields) {
     const value = values[field.key]
-    if (value === '' && field.required !== true) {
+    if (value === '' && (typeof field.required !== 'boolean' || !field.required)) {
       continue
     }
     out[field.key] = value

@@ -88,7 +88,7 @@ const maxFilesPerSelection = 1
 
 const hasReason = computed(() => !isEmpty(trim(props.reason ?? '')))
 const isRetry = computed(() => props.status === 'failed' || (props.status === 'waiting' && hasReason.value))
-const isChooseDisabled = computed(() => Object.is(props.disabled, true) || props.status === 'unsupported' || props.status === 'missing')
+const isChooseDisabled = computed(() => (typeof props.disabled === 'boolean' && props.disabled) || props.status === 'unsupported' || props.status === 'missing')
 const canShowChoose = computed(() => props.interactive && ['waiting', 'failed', 'unsupported', 'missing'].includes(props.status))
 const canShowCancel = computed(() => props.interactive && props.status !== 'uploaded' && props.status !== 'cancelled')
 const canShowEntryHint = computed(() => props.interactive && ['waiting', 'failed', 'unsupported'].includes(props.status))
@@ -118,7 +118,7 @@ function onChoose(): void {
 }
 
 function onCancel(): void {
-  if (Object.is(props.disabled, true)) {
+  if (typeof props.disabled === 'boolean' && props.disabled) {
     return
   }
   expandedOverride.value = true

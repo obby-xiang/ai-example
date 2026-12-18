@@ -41,7 +41,8 @@ export async function confirmIrreversible(options: IrreversibleConfirmOptions): 
               class: 'mt-[2px] flex-none cursor-pointer accent-[#2563eb]',
               'data-testid': 'irreversible-ack-box',
               onChange: (event: Event) => {
-                acked.value = (event.target as HTMLInputElement | null)?.checked === true
+                const checked = (event.target as HTMLInputElement | null)?.checked
+                acked.value = typeof checked === 'boolean' && checked
               }
             }),
             h('span', { 'data-testid': 'irreversible-ack-label' }, options.ack)

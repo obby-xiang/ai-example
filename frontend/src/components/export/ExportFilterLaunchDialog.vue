@@ -175,7 +175,7 @@ watch(
       if (revision === previousRevision) {
         // 只读实例（已决/提交在途）：同一 revision 下 currentValues 变化也要重新水合，
         // 让 submittedValues/权威值在提交回包前后都能落到卡体；可编辑实例保持本地草稿。
-        if (Object.is(props.readonly, true) && !isEqual(currentValues, draft.value)) {
+        if (typeof props.readonly === 'boolean' && props.readonly && !isEqual(currentValues, draft.value)) {
           baselineValues.value = cloneItems(currentValues)
           draft.value = cloneItems(currentValues)
           activeFingerprint.value = fingerprint
@@ -292,8 +292,14 @@ function submitInline(items: ExportFilterItemInput[]): void {
 }
 
 async function submit(): Promise<void> {
-  if (props.readonly || launchOwner !== null || (!props.inline && fieldsRef.value?.validate() !== true)) {
+  if (props.readonly || launchOwner !== null) {
     return
+  }
+  if (!props.inline) {
+    const fieldsValidation = fieldsRef.value?.validate()
+    if (typeof fieldsValidation !== 'boolean' || !fieldsValidation) {
+      return
+    }
   }
   const input = currentInput()
   if (input === null) {

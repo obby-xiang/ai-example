@@ -573,7 +573,7 @@ function recoveryReplayAnchor(appliedSeq: string | null, hasLocalProgress: boole
  */
 function persistentMaterializedToolSeq(host: ChatMessage | undefined, runId: string): string | null {
     if (!host || host.runId !== runId
-        || host.transcriptDegraded === true || host.truncated === true || host.recoveryGap === true) {
+        || (typeof host.transcriptDegraded === 'boolean' && host.transcriptDegraded) || (typeof host.truncated === 'boolean' && host.truncated) || (typeof host.recoveryGap === 'boolean' && host.recoveryGap)) {
         return null
     }
     let materialized: string | null = null
@@ -970,7 +970,7 @@ function isStopIntentHostMatch(intent: PendingStopIntentEntry, hostMessageId: st
 
 /** 该传输是否已被标记为"只取消、不再写入本地现场"（切身份 / 换会话后的旧传输）。 */
 function isCancelOnlyStopTransport(transport: AbortController): boolean {
-    return pendingStopIntents.get(transport)?.cancelOnly === true
+    const cancelOnly = pendingStopIntents.get(transport)?.cancelOnly; return typeof cancelOnly === 'boolean' && cancelOnly
 }
 
 /** 该传输是否已被消费（已补过 cancel）—— 之后任何帧都不得写本地现场。 */
@@ -1737,7 +1737,7 @@ function postOwnership(
         pageId: readPageId(),
         ...(identity ? {tenantId: identity.tenantId, userId: identity.userId} : {}),
         // F1：返回意向（只由"带有效返回意向、却被判 duplicate 的原页签"发出）
-        ...(options.returning === true ? {returning: true} : {})
+        ...((typeof options.returning === 'boolean' && options.returning) ? {returning: true} : {})
     }
     try {
         ownershipChannel?.postMessage(message)
@@ -2039,7 +2039,7 @@ function bindOwnershipLifecycle(): void {
             return
         }
         ownershipHidden = true
-        if (Object.is((event as PageTransitionEvent).persisted, true)) {
+        if (typeof (event as PageTransitionEvent).persisted === 'boolean' && (event as PageTransitionEvent).persisted) {
             return
         }
         const sid = ownedSessionId
@@ -2896,7 +2896,7 @@ function isLastAssistantInterrupted(messages: ChatMessage[]): boolean {
     for (let index = messages.length - 1; index >= 0; index -= 1) {
         const message = messages[index]
         if (message?.role === 'assistant') {
-            return message.interrupted === true && message.stopped !== true
+            return (typeof message.interrupted === 'boolean' && message.interrupted) && (typeof message.stopped !== 'boolean' || !message.stopped)
         }
     }
     return false
@@ -3038,10 +3038,10 @@ function writeMirror(
         composerDraft?: string
     } = {}
 ): MirrorWriteOutcome {
-    const inFlight = extra.inFlight === true
+    const inFlight = typeof extra.inFlight === 'boolean' && extra.inFlight
     const stoppedRunId = extra.stoppedRunId ?? null
     const clientRequestId = extra.clientRequestId ?? null
-    const clientRequestStopped = extra.clientRequestStopped === true
+    const clientRequestStopped = typeof extra.clientRequestStopped === 'boolean' && extra.clientRequestStopped
     const contextUsageJson = JSON.stringify(extra.contextUsage ?? null)
     const composerDraft = extra.composerDraft ?? ''
     const memo = mirrorMemoOf(sink)
@@ -3167,18 +3167,18 @@ function mergeMessageOutcomeFacts(target: ChatMessage, member: ChatMessage, pref
     if (hasMessageTimestamp(member) && (memberIsAuthority || (preferTarget && !hasMessageTimestamp(target)))) {
         target.timestamp = member.timestamp
     }
-    if (member.stopped === true) {
+    if (typeof member.stopped === 'boolean' && member.stopped) {
         target.stopped = true
     }
-    if (member.truncated === true) {
+    if (typeof member.truncated === 'boolean' && member.truncated) {
         target.truncated = true
     }
     if (member.recoveryGapReason === 'archive-window') {
         target.recoveryGap = true
         target.recoveryGapReason = 'archive-window'
     }
-    if (memberIsAuthority && Object.is(member.done, true)) {
-        if (member.interrupted === true) {
+    if (memberIsAuthority && typeof member.done === 'boolean' && member.done) {
+        if (typeof member.interrupted === 'boolean' && member.interrupted) {
             target.interrupted = true
             if (member.interruptedReason !== undefined) {
                 target.interruptedReason = member.interruptedReason
@@ -3189,17 +3189,17 @@ function mergeMessageOutcomeFacts(target: ChatMessage, member: ChatMessage, pref
             delete target.interrupted
             delete target.interruptedReason
         }
-        if (member.unconfirmed === true) {
+        if (typeof member.unconfirmed === 'boolean' && member.unconfirmed) {
             target.unconfirmed = true
         }
-        if (member.transcriptDegraded === true) {
+        if (typeof member.transcriptDegraded === 'boolean' && member.transcriptDegraded) {
             target.transcriptDegraded = true
             target.unconfirmed = false
             clearTranscriptErrorPresentation(target)
         }
         if (target.recoveryGapReason === 'archive-window') {
             target.recoveryGap = true
-        } else if (member.recoveryGap === true) {
+        } else if (typeof member.recoveryGap === 'boolean' && member.recoveryGap) {
             target.recoveryGap = true
             delete target.recoveryGapReason
         } else {
@@ -3209,7 +3209,7 @@ function mergeMessageOutcomeFacts(target: ChatMessage, member: ChatMessage, pref
     const targetHasError = target.errorCard !== undefined || target.code !== undefined
     if ((member.errorCard !== undefined || member.code !== undefined)
         && (memberIsAuthority || (preferTarget && !targetHasError))) {
-        if (member.transcriptDegraded === true) {
+        if (typeof member.transcriptDegraded === 'boolean' && member.transcriptDegraded) {
             if (member.errorCard != null && !isTranscriptErrorCode(member.errorCard.baseCode)) {
                 target.errorCard = member.errorCard
             }
@@ -3243,10 +3243,10 @@ function projectMirrorAssistantsPerRun(messages: ChatMessage[]): ChatMessage[] {
             continue
         }
         mergeMessageOutcomeFacts(existing, message)
-        const outcomeGap = existing.recoveryGap === true
+        const outcomeGap = typeof existing.recoveryGap === 'boolean' && existing.recoveryGap
         delete existing.recoveryGap
         canMergeMirrorRoundParts(existing, message, false)
-        if (existing.recoveryGap === true) {
+        if (typeof existing.recoveryGap === 'boolean' && existing.recoveryGap) {
             partGaps.add(runId)
         }
         if (outcomeGap || partGaps.has(runId)) {
@@ -3725,7 +3725,7 @@ function mergeToolPartState(target: ToolPart, source: ToolPart): void {
 
 function hasOutcomeMarkers(message: ChatMessage): boolean {
     return message.errorCard != null || message.code != null
-        || message.unconfirmed === true || message.transcriptDegraded === true || message.recoveryGap === true
+        || (typeof message.unconfirmed === 'boolean' && message.unconfirmed) || (typeof message.transcriptDegraded === 'boolean' && message.transcriptDegraded) || (typeof message.recoveryGap === 'boolean' && message.recoveryGap)
 }
 
 function isSameUserRound(historical: ChatMessage[], mirrorMessages: ChatMessage[]): boolean {
@@ -3762,7 +3762,7 @@ function copyMirrorOutcomeMarkers(target: ChatMessage, tail: ChatMessage): void 
         target.recoveryGap = true
         target.recoveryGapReason = 'archive-window'
     }
-    if (tail.transcriptDegraded === true) {
+    if (typeof tail.transcriptDegraded === 'boolean' && tail.transcriptDegraded) {
         target.transcriptDegraded = true
         target.unconfirmed = false
         clearTranscriptErrorPresentation(target)
@@ -3772,12 +3772,12 @@ function copyMirrorOutcomeMarkers(target: ChatMessage, tail: ChatMessage): void 
         if (isNil(target.code) && tail.code != null && !isTranscriptErrorCode(tail.code)) {
             target.code = tail.code
         }
-        if (tail.recoveryGap === true) {
+        if (typeof tail.recoveryGap === 'boolean' && tail.recoveryGap) {
             target.recoveryGap = true
         }
         return
     }
-    if (tail.unconfirmed === true) {
+    if (typeof tail.unconfirmed === 'boolean' && tail.unconfirmed) {
         target.unconfirmed = true
     }
     if (hasOutcomeMarkers(target)) {
@@ -3789,7 +3789,7 @@ function copyMirrorOutcomeMarkers(target: ChatMessage, tail: ChatMessage): void 
     if (tail.code != null) {
         target.code = tail.code
     }
-    if (tail.recoveryGap === true) {
+    if (typeof tail.recoveryGap === 'boolean' && tail.recoveryGap) {
         target.recoveryGap = true
     }
 }
@@ -4091,7 +4091,7 @@ function hasMirrorPartLocalFacts(mirrorPart: ToolPart, targetPart: ToolPart | un
  * 抹掉（#6）。已决段上的残留草稿同样按本地事实处理：合并按状态序 target-wins，不会覆盖权威值。
  */
 function hasHistoryCoveredMirrorRound(target: ChatMessage, mirror: ChatMessage): boolean {
-    if (!Object.is(target.done, true) || target.streaming) {
+    if (typeof target.done !== 'boolean' || !target.done || target.streaming) {
         return false
     }
     const toolParts = new Map<string, ToolPart>()
@@ -4426,7 +4426,7 @@ function isRestorablePendingEntry(entry: AiRunCurrentEntry): boolean {
  * 自动重连（sse 的 `awaitingInput` 会关掉重连）。BACKEND 条目后端直接执行，同样不计入。
  */
 function isAwaitingClientEntry(entry: AiRunCurrentEntry): boolean {
-    return entry.entryStatus === 'PENDING' && entry.req === true && entry.kind !== 'BACKEND'
+    return entry.entryStatus === 'PENDING' && typeof entry.req === 'boolean' && entry.req && entry.kind !== 'BACKEND'
 }
 
 /**
@@ -4726,7 +4726,7 @@ function issueSelectionSyncFence(
     selectionSyncFences.set(key, generation)
     if (selectionSyncFences.size > SELECTION_SYNC_FENCE_LIMIT) {
         const oldest = selectionSyncFences.keys().next()
-        if (!Object.is(oldest.done, true)) {
+        if (typeof oldest.done !== 'boolean' || !oldest.done) {
             selectionSyncFences.delete(oldest.value!)
         }
     }
@@ -5517,8 +5517,8 @@ export const useAiStore = defineStore('ai', {
          */
         writeMirrorNow(): void {
             ensureComposerDraftOwner(this)
-            const hasTerminalRecoveryMarker = this.messages.some((message) => message.unconfirmed === true
-                || message.transcriptDegraded === true)
+            const hasTerminalRecoveryMarker = this.messages.some((message) => typeof message.unconfirmed === 'boolean' && message.unconfirmed
+                || (typeof message.transcriptDegraded === 'boolean' && message.transcriptDegraded))
             const preserveMirror = !hasTerminalRecoveryMarker && (this.restoringRecovery || (this.messages.length === 0
                 && (!this.composerDraftMirrorRead || !this.historyLoaded || this.historyError !== null)))
             if (preserveMirror && !this.composerDraftDirty) {
@@ -5543,8 +5543,8 @@ export const useAiStore = defineStore('ai', {
                     // interrupted，若只看 loading，镜像会把断流轮的半截回答标成"不在途"，刷新后被历史
                     // 整体替换且不出现「继续」。只认**末条** assistant（新轮一开始就不再命中）。
                     // 表单填写/提交/已受理与续跑建连也是在途；已取消表单不算。
-                    inFlight: preserved !== null ? preserved.inFlight === true
-                        : hasTerminalRecoveryMarker && mirror?.inFlight === true
+                    inFlight: preserved !== null ? (typeof preserved.inFlight === 'boolean' && preserved.inFlight)
+                        : hasTerminalRecoveryMarker && (typeof mirror?.inFlight === 'boolean' && mirror?.inFlight)
                         && authoritativeTerminalSealedRunId !== this.activeRunId ? true
                             : (this.loading || this.suspended || isLastAssistantInterrupted(this.messages)
                             || ((this.currentError !== null || this.historyError !== null)
@@ -5831,7 +5831,7 @@ export const useAiStore = defineStore('ai', {
                 this.contextUsage = mirror.contextUsage
             }
             // G4：镜像里的在途标记与帧序号在**归一之前**取出 —— 归一会把消息一律标成 done
-            const mirrorInFlight = !inFlightAtEntry && mirror?.inFlight === true
+            const mirrorInFlight = !inFlightAtEntry && (typeof mirror?.inFlight === 'boolean' && mirror?.inFlight)
             const mirrorRunSeq = mirror?.runSeq ?? {}
             /** 归一后的镜像消息快照（G3 合并要用 —— this.messages 随后会被历史整体替换） */
             let mirrorMessages: ChatMessage[] = []
@@ -5873,7 +5873,7 @@ export const useAiStore = defineStore('ai', {
                 if (this.pendingClientRequestId === null && typeof mirror.clientRequestId === 'string'
                     && mirror.clientRequestId !== '') {
                     this.pendingClientRequestId = mirror.clientRequestId
-                    this.clientRequestStopped = mirror.clientRequestStopped === true
+                    this.clientRequestStopped = typeof mirror.clientRequestStopped === 'boolean' && mirror.clientRequestStopped
                 }
                 // G4：帧序号随镜像回来（增量续收的锚点）；刷新后本轮之前没有更新的序号，直接接管
                 this.runSeq = {...mirrorRunSeq}
@@ -5958,7 +5958,7 @@ export const useAiStore = defineStore('ai', {
             const commitHistoryProjection = (): void => {
                 this.historyTotal = total
                 this.historyOffset = pageOffset
-                this.historyHasMore = history.hasMore === true
+                this.historyHasMore = typeof history.hasMore === 'boolean' && history.hasMore
                 this.historyNextCursor = history.nextCursor ?? null
                 this.historyRevision = history.revision ?? ''
                 this.historyEvents = history.events ?? []
@@ -6026,7 +6026,7 @@ export const useAiStore = defineStore('ai', {
                 this.historyLoaded = true
                 if (!history.messages || history.messages.length === 0) {
                     const current = preloaded.current
-                    const hasActiveSnapshot = (current?.found === true && current.runId !== null
+                    const hasActiveSnapshot = ((typeof current?.found === 'boolean' && current?.found) && current.runId !== null
                             && !isTerminalRunStatus(current.snapshotStatus))
                         || probe?.preparing != null
                         || (probe?.status === 200 && !isTerminalRunStatus(probe.runStatus ?? probe.snapshotStatus))
@@ -6152,7 +6152,7 @@ export const useAiStore = defineStore('ai', {
                 // 旧后端的 `synthetic=true`（无 kind）同样丢弃；真实压缩节点只由 B3 已提交事件恢复，
                 // 不从 synthetic 补造 —— 否则记忆回落或旧后端会让界面凭空多出「已压缩」灰条。
                 // 展示历史里也不再保留 `synthetic` 标记（消息级灰条已随之下线）。
-                if (item.synthetic === true) {
+                if (typeof item.synthetic === 'boolean' && item.synthetic) {
                     suppressedHistoryIndexes.add(index)
                     return []
                 }
@@ -6341,13 +6341,13 @@ export const useAiStore = defineStore('ai', {
                         errorCard: buildErrorCard(historyErrorCode, historyErrorMessage)
                     } : {}),
                     ...(transcriptDegraded ? {transcriptDegraded: true} : {}),
-                    ...(item.unconfirmed === true || item.outcome === 'UNCONFIRMED' ? {unconfirmed: true} : {}),
+                    ...((typeof item.unconfirmed === 'boolean' && item.unconfirmed) || item.outcome === 'UNCONFIRMED' ? {unconfirmed: true} : {}),
                     // 服务端条目带 runId 时落消息，保留恢复链路的 run 归属（40 条记忆窗口通常无此键）
                     ...(runId !== null ? {runId} : {}),
                     // 只有明确的 stopped 元数据代表用户主动停止整轮；CANCELLED 也可能是 HITL 拒绝或放弃当前动作。
-                    ...(item.stopped === true ? {stopped: true} : {}),
+                    ...((typeof item.stopped === 'boolean' && item.stopped) ? {stopped: true} : {}),
                     // 截断专项：长度截断（finish_reason=length）的回答不完整 —— 刷新后仍要提示
-                    ...(item.truncated === true ? {truncated: true} : {})
+                    ...((typeof item.truncated === 'boolean' && item.truncated) ? {truncated: true} : {})
                 }
                 deriveProjections(message)
                 return [message]
@@ -6399,7 +6399,7 @@ export const useAiStore = defineStore('ai', {
                 const blankReasoning = typeof item.reasoningContent !== 'string'
                     || isBlankText(item.reasoningContent)
                 if (calls.length === 0 && isBlankText(item.text) && blankReasoning
-                    && isNil(message.errorCard) && isNil(message.code) && message.transcriptDegraded !== true) {
+                    && isNil(message.errorCard) && isNil(message.code) && (typeof message.transcriptDegraded !== 'boolean' || !message.transcriptDegraded)) {
                     continue // 空白条目仅丢弃，不额外断开同 run 合并窗
                 }
                 const previous = last(group)
@@ -6490,7 +6490,7 @@ export const useAiStore = defineStore('ai', {
                     this.historyWindowEntries = markRaw([...pageMessages, ...this.historyWindowEntries])
                 }
                 this.historyTotal = historyTotalOf(page.total) ?? this.historyTotal
-                this.historyHasMore = page.hasMore === true
+                this.historyHasMore = typeof page.hasMore === 'boolean' && page.hasMore
                 this.historyNextCursor = page.nextCursor ?? null
                 this.historyRevision = page.revision ?? revision
                 this.historyEvents = page.events ?? this.historyEvents
@@ -6572,7 +6572,7 @@ export const useAiStore = defineStore('ai', {
         /** 同 run 的 history 尚无终局时，保留 last-good 停止现场；真实终局到达后仍由 history 接管。 */
         shouldPreserveStoppedRound(entries: AiHistoryMessage[], mirrorMessages: ChatMessage[]): boolean {
             const tail = last(mirrorMessages)
-            if (!tail || tail.role !== 'assistant' || tail.stopped !== true) {
+            if (!tail || tail.role !== 'assistant' || typeof tail.stopped !== 'boolean' || !tail.stopped) {
                 return false
             }
             const runId = tail.runId
@@ -6586,7 +6586,7 @@ export const useAiStore = defineStore('ai', {
         /** 没有新的非降级 DONE 证据时保留 unconfirmed 宿主；后续只能由该证据 reconcile 清除。 */
         shouldPreserveUnconfirmedRound(entries: AiHistoryMessage[], mirrorMessages: ChatMessage[]): boolean {
             const tail = last(mirrorMessages)
-            if (!tail || tail.role !== 'assistant' || tail.unconfirmed !== true || !tail.runId) {
+            if (!tail || tail.role !== 'assistant' || typeof tail.unconfirmed !== 'boolean' || !tail.unconfirmed || !tail.runId) {
                 return false
             }
             return !entries.some((item) => item.type.toUpperCase() === 'ASSISTANT' && item.runId === tail.runId
@@ -6596,7 +6596,7 @@ export const useAiStore = defineStore('ai', {
         /** transcript 同样只由新的非降级 DONE 证据清除，空历史不删除宿主。 */
         shouldPreserveTranscriptRound(entries: AiHistoryMessage[], mirrorMessages: ChatMessage[]): boolean {
             const tail = last(mirrorMessages)
-            if (!tail || tail.role !== 'assistant' || tail.transcriptDegraded !== true || !tail.runId) {
+            if (!tail || tail.role !== 'assistant' || typeof tail.transcriptDegraded !== 'boolean' || !tail.transcriptDegraded || !tail.runId) {
                 return false
             }
             return !entries.some((item) => item.type.toUpperCase() === 'ASSISTANT' && item.runId === tail.runId
@@ -7134,7 +7134,7 @@ export const useAiStore = defineStore('ai', {
             let driven = 0
             for (const entry of entries) {
                 if (entry.entryStatus !== 'PENDING' || entry.kind !== 'FRONTEND'
-                    || entry.req !== true || isRestorablePendingEntry(entry)) {
+                    || typeof entry.req !== 'boolean' || !entry.req || isRestorablePendingEntry(entry)) {
                     continue
                 }
                 const toolCallId = entry.toolCallId
@@ -7200,19 +7200,19 @@ export const useAiStore = defineStore('ai', {
             const frame = facts.lastFrame ?? null
             const code = facts.code ?? (frame?.type === 'error' ? frame.code : null)
             const message = facts.message ?? (frame?.type === 'error' ? frame.message : null)
-            const unconfirmed = facts.unconfirmed === true || code === 'TURN_UNCONFIRMED'
+            const unconfirmed = (typeof facts.unconfirmed === 'boolean' && facts.unconfirmed) || code === 'TURN_UNCONFIRMED'
                 || (frame !== null && isUnconfirmedTerminal(frame))
-            const cancelled = facts.cancelled === true || isCancelledTerminalError({code})
-                || (frame?.type === 'done' && frame.cancelled === true)
-            const transcriptDegraded = facts.transcriptDegraded === true
+            const cancelled = (typeof facts.cancelled === 'boolean' && facts.cancelled) || isCancelledTerminalError({code})
+                || (frame?.type === 'done' && (typeof frame.cancelled === 'boolean' && frame.cancelled))
+            const transcriptDegraded = typeof facts.transcriptDegraded === 'boolean' && facts.transcriptDegraded
                 || (frame !== null && isCompletedTranscriptDegraded(frame))
             const explicitStatus = (facts.runStatus ?? facts.snapshotStatus ?? '').toUpperCase()
             const normalized = cancelled ? 'CANCELLED' : explicitStatus !== '' ? explicitStatus
                 : frame?.type === 'done' ? 'DONE' : 'FAILED'
             const hosts = this.messages.filter((item) => item.role === 'assistant' && item.runId === runId
                 && (isNil(hostMessageId) || item.id === hostMessageId))
-            const hasUnconfirmed = unconfirmed || hosts.some((host) => host.unconfirmed === true)
-            const hasTranscriptDegraded = transcriptDegraded || hosts.some((host) => host.transcriptDegraded === true)
+            const hasUnconfirmed = unconfirmed || hosts.some((host) => typeof host.unconfirmed === 'boolean' && host.unconfirmed)
+            const hasTranscriptDegraded = transcriptDegraded || hosts.some((host) => typeof host.transcriptDegraded === 'boolean' && host.transcriptDegraded)
             const failed = normalized === 'FAILED' || normalized === 'REJECTED' || hasUnconfirmed
             const unconfirmedRecoveryRegistered = hasUnconfirmed && hasTerminalFollowupRecovery(this, runId)
             const transcriptRecoveryRegistered = hasTranscriptDegraded
@@ -7323,7 +7323,7 @@ export const useAiStore = defineStore('ai', {
                 return
             }
             const unconfirmedHost = findLast(this.messages, (item) => item.role === 'assistant'
-                && item.runId === runId && item.unconfirmed === true)
+                && item.runId === runId && (typeof item.unconfirmed === 'boolean' && item.unconfirmed))
             if (unconfirmedHost) {
                 this.activeRunId = runId
                 this.sealAuthoritativeTerminal(runId, {
@@ -7413,7 +7413,7 @@ export const useAiStore = defineStore('ai', {
                 ? this.messages.find((item) => item.id === hostMessageId) ?? null
                 : this.findInFlightHost()
             return host !== null && host.parts.some(
-                (part) => part.kind === 'tool' && Object.is(part.requiresAction, true)
+                (part) => part.kind === 'tool' && (typeof part.requiresAction === 'boolean' && part.requiresAction)
             )
         },
 
@@ -7437,7 +7437,7 @@ export const useAiStore = defineStore('ai', {
                 }
                 message.streaming = false
                 message.done = true
-                if (message.stopped !== true) {
+                if (typeof message.stopped !== 'boolean' || !message.stopped) {
                     message.interrupted = true
                 }
                 sealTrailingStreamPart(message)
@@ -7501,7 +7501,7 @@ export const useAiStore = defineStore('ai', {
                 if (isRecoveryGapSourceCleared(message, 'snapshot-unavailable')) {
                     changed = true
                 } else if (clearGlobal && !recoveryGapSources.has(message)
-                    && message.recoveryGap === true && message.recoveryGapReason !== 'archive-window') {
+                    && (typeof message.recoveryGap === 'boolean' && message.recoveryGap) && message.recoveryGapReason !== 'archive-window') {
                     delete message.recoveryGap
                     changed = true
                 }
@@ -7522,7 +7522,7 @@ export const useAiStore = defineStore('ai', {
                 if (isRecoveryGapSourceCleared(message, 'history-unavailable')) {
                     changed = true
                 } else if (clearGlobal && !recoveryGapSources.has(message)
-                    && message.recoveryGap === true && message.recoveryGapReason !== 'archive-window') {
+                    && (typeof message.recoveryGap === 'boolean' && message.recoveryGap) && message.recoveryGapReason !== 'archive-window') {
                     delete message.recoveryGap
                     changed = true
                 }
@@ -7566,7 +7566,7 @@ export const useAiStore = defineStore('ai', {
             ))
             this.currentError = error
             const host = this.messages.find((item) => item.id === activeRoundHostId)
-                ?? findLast(this.messages, (item) => item.interrupted === true)
+                ?? findLast(this.messages, (item) => typeof item.interrupted === 'boolean' && item.interrupted)
             if (host) {
                 host.interrupted = true
                 host.interruptedReason = reason
@@ -7618,7 +7618,7 @@ export const useAiStore = defineStore('ai', {
             }
             this.recoveryGap = {reason, fromSeq: span.fromSeq, toSeq: span.toSeq, at: Date.now()}
             for (const message of this.messages) {
-                if (message.recoveryGap === true) {
+                if (typeof message.recoveryGap === 'boolean' && message.recoveryGap) {
                     noteRecoveryGapSource(message, reason)
                 }
             }
@@ -7661,10 +7661,10 @@ export const useAiStore = defineStore('ai', {
             const previous = this.manualRecovery
             const sessionId = this.sessionId
             const unconfirmed = previous?.reason === 'unconfirmed'
-                ? this.messages.find((item) => item.unconfirmed === true) ?? null
+                ? this.messages.find((item) => typeof item.unconfirmed === 'boolean' && item.unconfirmed) ?? null
                 : null
             const transcriptDegraded = previous?.reason === 'transcript-degraded'
-                ? this.messages.find((item) => item.transcriptDegraded === true) ?? null
+                ? this.messages.find((item) => typeof item.transcriptDegraded === 'boolean' && item.transcriptDegraded) ?? null
                 : null
             const pendingAtStart = unconfirmed ?? transcriptDegraded
             const targetRunId = pendingAtStart ? pendingAtStart.runId ?? '' : this.activeRunId ?? ''
@@ -7693,7 +7693,7 @@ export const useAiStore = defineStore('ai', {
             }
             const pending = pendingAtStart ?? findLast(
                 this.messages,
-                (item) => item.unconfirmed === true || item.transcriptDegraded === true
+                (item) => (typeof item.unconfirmed === 'boolean' && item.unconfirmed) || (typeof item.transcriptDegraded === 'boolean' && item.transcriptDegraded)
             )
             if (pending) {
                 const followup: TerminalHistoryFollowup = {
@@ -7706,7 +7706,7 @@ export const useAiStore = defineStore('ai', {
                     return
                 }
                 if (resolved.kind === 'pending') {
-                    if (pending.transcriptDegraded === true) {
+                    if (typeof pending.transcriptDegraded === 'boolean' && pending.transcriptDegraded) {
                         this.reconcileTranscriptDegradedTerminal(pending, true, unconfirmedHistoryFloor(sessionId, followup.runId))
                     } else {
                         this.keepUnconfirmedRecovery(true)
@@ -7714,7 +7714,7 @@ export const useAiStore = defineStore('ai', {
                     return
                 }
                 const floor = unconfirmedHistoryFloor(sessionId, resolved.followup.runId)
-                if (resolved.message.transcriptDegraded === true) {
+                if (typeof resolved.message.transcriptDegraded === 'boolean' && resolved.message.transcriptDegraded) {
                     this.reconcileTranscriptDegradedTerminal(resolved.message, true, floor)
                 } else {
                     this.reconcileUnconfirmedTerminal(resolved.message, true, floor)
@@ -7869,7 +7869,7 @@ export const useAiStore = defineStore('ai', {
                 if (!activeHost?.runId) {
                     return false
                 }
-                if (targetRunId === '' && targetMessageId !== '' && activeHost.unconfirmed !== true) {
+                if (targetRunId === '' && targetMessageId !== '' && (typeof activeHost.unconfirmed !== 'boolean' || !activeHost.unconfirmed)) {
                     return false
                 }
                 if (targetRunId !== '' && activeHost.runId !== targetRunId) {
@@ -7903,13 +7903,13 @@ export const useAiStore = defineStore('ai', {
             let runId = followup.runId
             const activeHost = activeRoundHostId === null ? null : this.messages.find((item) => item.id === activeRoundHostId)
             let message = this.messages.find((item) => item.id === followup.messageId)
-            if (!message && (activeHost?.unconfirmed === true || activeHost?.transcriptDegraded === true)
+            if (!message && ((typeof activeHost?.unconfirmed === 'boolean' && activeHost?.unconfirmed) || (typeof activeHost?.transcriptDegraded === 'boolean' && activeHost?.transcriptDegraded))
                 && (activeHost.runId ?? '') === runId) {
                 message = activeHost
             }
             if (!message && runId !== '') {
                 message = findLast(this.messages, (item) =>
-                    (item.unconfirmed === true || item.transcriptDegraded === true) && (item.runId ?? '') === runId)
+                    ((typeof item.unconfirmed === 'boolean' && item.unconfirmed) || (typeof item.transcriptDegraded === 'boolean' && item.transcriptDegraded)) && (item.runId ?? '') === runId)
             }
             if (!message) {
                 return {kind: 'pending'}
@@ -7918,7 +7918,7 @@ export const useAiStore = defineStore('ai', {
             if (messageRunId !== '' && runId !== '' && messageRunId !== runId) {
                 return {kind: 'invalid'}
             }
-            if (message.unconfirmed !== true && message.transcriptDegraded !== true) {
+            if ((typeof message.unconfirmed !== 'boolean' || !message.unconfirmed) && (typeof message.transcriptDegraded !== 'boolean' || !message.transcriptDegraded)) {
                 return {kind: 'invalid'}
             }
             if (runId === '') {
@@ -7989,7 +7989,7 @@ export const useAiStore = defineStore('ai', {
                 }
                 if (resolved.kind === 'pending') {
                     const pending = this.messages.find((item) => item.id === followup.messageId)
-                    if (pending?.transcriptDegraded === true) {
+                    if (typeof pending?.transcriptDegraded === 'boolean' && pending?.transcriptDegraded) {
                         this.keepTranscriptDegradedRecovery(true)
                     } else {
                         this.keepUnconfirmedRecovery(true)
@@ -8007,7 +8007,7 @@ export const useAiStore = defineStore('ai', {
             const targetRunId = followup === undefined ? this.activeRunId ?? '' : followup.runId
             const targetMessageId = followup?.messageId ?? activeRoundHostId ?? ''
             const pendingAtStart = followup === undefined
-                ? findLast(this.messages, (item) => item.unconfirmed === true || item.transcriptDegraded === true)
+                ? findLast(this.messages, (item) => (typeof item.unconfirmed === 'boolean' && item.unconfirmed) || (typeof item.transcriptDegraded === 'boolean' && item.transcriptDegraded))
                 : undefined
             const chain = followup ?? (pendingAtStart
                 ? {
@@ -8023,7 +8023,7 @@ export const useAiStore = defineStore('ai', {
             const scheduled = this.canStartAutoRecovery('history', async () => {
                 if (chain) {
                     const pending = this.resolveTerminalHistoryFollowup(chain)
-                    if (pending.kind === 'ready' && pending.message.transcriptDegraded === true
+                    if (pending.kind === 'ready' && (typeof pending.message.transcriptDegraded === 'boolean' && pending.message.transcriptDegraded)
                         && pending.followup.runId !== '') {
                         await aiApi.resumeRun(pending.followup.runId)
                     }
@@ -8047,7 +8047,7 @@ export const useAiStore = defineStore('ai', {
                         return this.keepUnconfirmedRecovery(false)
                     }
                     const floor = unconfirmedHistoryFloor(sessionId, resolved.followup.runId)
-                    return resolved.message.transcriptDegraded === true
+                    return typeof resolved.message.transcriptDegraded === 'boolean' && resolved.message.transcriptDegraded
                         ? this.reconcileTranscriptDegradedTerminal(resolved.message, false, floor)
                         : this.reconcileUnconfirmedTerminal(resolved.message, false, floor)
                 }
@@ -8070,7 +8070,7 @@ export const useAiStore = defineStore('ai', {
                         return
                     }
                     const floor = unconfirmedHistoryFloor(sessionId, resolved.followup.runId)
-                    if (resolved.message.transcriptDegraded === true) {
+                    if (typeof resolved.message.transcriptDegraded === 'boolean' && resolved.message.transcriptDegraded) {
                         this.reconcileTranscriptDegradedTerminal(resolved.message, true, floor)
                     } else {
                         this.reconcileUnconfirmedTerminal(resolved.message, true, floor)
@@ -8133,7 +8133,7 @@ export const useAiStore = defineStore('ai', {
         },
 
         settleInterruptedRecovery(reason: 'interrupted' | 'first-frame'): boolean {
-            const host = findLast(this.messages, (item) => item.interrupted === true)
+            const host = findLast(this.messages, (item) => typeof item.interrupted === 'boolean' && item.interrupted)
             const runId = host?.runId ?? this.activeRunId
             const attached = !isNil(runId)
                 ? this.activeStreamRunId === runId || (this.activeStreamParked && this.activeRunId === runId)
@@ -8193,17 +8193,17 @@ export const useAiStore = defineStore('ai', {
                 this.reconcileArchiveRecovery()
                 return
             }
-            const transcriptDegraded = findLast(this.messages, (item) => item.transcriptDegraded === true)
+            const transcriptDegraded = findLast(this.messages, (item) => typeof item.transcriptDegraded === 'boolean' && item.transcriptDegraded)
             if (transcriptDegraded) {
                 this.recoverTranscriptDegradedTerminal(transcriptDegraded)
                 return
             }
-            const unconfirmed = findLast(this.messages, (item) => item.unconfirmed === true)
+            const unconfirmed = findLast(this.messages, (item) => typeof item.unconfirmed === 'boolean' && item.unconfirmed)
             if (unconfirmed) {
                 this.recoverUnconfirmedTerminal(unconfirmed)
                 return
             }
-            const interrupted = findLast(this.messages, (item) => item.interrupted === true)
+            const interrupted = findLast(this.messages, (item) => typeof item.interrupted === 'boolean' && item.interrupted)
             if (interrupted) {
                 this.settleInterruptedRecovery(interrupted.interruptedReason ?? 'interrupted')
             }
@@ -8483,7 +8483,7 @@ export const useAiStore = defineStore('ai', {
             requestGeneration: number
         ): void {
             const current = preloaded.current
-            if (!current?.found || !Object.is(current.awaitingExternal, true)) {
+            if (!current?.found || typeof current.awaitingExternal !== 'boolean' || !current.awaitingExternal) {
                 return
             }
             if (this.stopped || this.clientRequestStopped || this.loading
@@ -8612,7 +8612,7 @@ export const useAiStore = defineStore('ai', {
                 const validated = validateUploadArgs(args)
                 if (validated.ok) {
                     const target = resolveUploadRegion(validated.value.ref)
-                    const status: ActiveUploadHandoff['status'] = target && Object.is(target.region.root.isConnected, true)
+                    const status: ActiveUploadHandoff['status'] = target && (typeof target.region.root.isConnected === 'boolean' && target.region.root.isConnected)
                         ? 'waiting'
                         : 'missing'
                     this.activeUploadHandoff = {
@@ -8895,7 +8895,7 @@ export const useAiStore = defineStore('ai', {
                     this.activeStreamRunId = null
                     this.activeStreamParked = false
                 }
-                if (closeTrace.info?.suspended === true) {
+                if (typeof closeTrace.info?.suspended === 'boolean' && closeTrace.info?.suspended) {
                     _onReplaySettled?.()
                 }
                 // M08-R2：驱动收尾 —— 连接结束不等于放弃这一轮。只有"中断"（真断流）才消耗预算；
@@ -9671,11 +9671,11 @@ export const useAiStore = defineStore('ai', {
             // 接管连接默认不是挂起等待语义（续跑帧会经它送达）；调用方已由 probe/快照**证明**
             // 本轮仍 park（快照 SUSPENDED + 屏上确有待决卡）时才按 park 建连：服务端的收流属正常收尾，
             // 不误报断流，也不做无意义重连。
-            this.activeStreamParked = options.awaitingInput === true
+            this.activeStreamParked = typeof options.awaitingInput === 'boolean' && options.awaitingInput
             // 仅设 activeStreamParked 不够：`suspended` 才是"这一轮在等人"的对外语义（面板的等待
             // 提示、输入区、后续决策 POST 的 `parkedAtDecision` 都读它）。probe 已证明 park 时同步恢复；
             // 结局帧 / 决策帧 / 停止 / 终态会由既有路径收口，这里不新增任何计时或重试。
-            if (options.awaitingInput === true) {
+            if (typeof options.awaitingInput === 'boolean' && options.awaitingInput) {
                 this.suspended = true
             }
             activeRoundHostId = assistant.id
@@ -9779,7 +9779,7 @@ export const useAiStore = defineStore('ai', {
                             }
                         }
                     },
-                    {signal: controller.signal, lastSeq, awaitingInput: options.awaitingInput === true}
+                    {signal: controller.signal, lastSeq, awaitingInput: typeof options.awaitingInput === 'boolean' && options.awaitingInput}
                 )
             } catch (error) {
                 logCaughtError(error, 'stores/ai.ts:7742')
@@ -9848,7 +9848,7 @@ export const useAiStore = defineStore('ai', {
             if (!part || part.name !== 'start_export' || !Array.isArray(part.exportFilterDraft)) {
                 return
             }
-            if (part.decision !== 'approved' || part.status !== 'running' || !Object.is(part.requiresAction, false)) {
+            if (part.decision !== 'approved' || part.status !== 'running' || typeof part.requiresAction !== 'boolean' || part.requiresAction) {
                 return
             }
             const args = parseToolArgs(part.args)
@@ -10058,7 +10058,7 @@ export const useAiStore = defineStore('ai', {
             const hasPendingPart = this.messages.some((message) => message.parts.some(
                 (part): boolean => part.kind === 'tool'
                     && part.toolCallId !== toolCallId
-                    && Object.is(part.requiresAction, true)
+                    && (typeof part.requiresAction === 'boolean' && part.requiresAction)
                     && part.status === 'pending'
                     && (part.kind2 === 'CONFIRM' || part.kind2 === 'FRONTEND')
             ))
@@ -11031,7 +11031,8 @@ export const useAiStore = defineStore('ai', {
                 await fail(UPLOAD_NO_REGION_TEXT())
                 return
             }
-            if (target.region.readOnly?.() === true) {
+            const regionReadOnly = target.region.readOnly?.()
+            if (typeof regionReadOnly === 'boolean' && regionReadOnly) {
                 await fail(UPLOAD_READONLY_TEXT())
                 return
             }
@@ -11089,7 +11090,8 @@ export const useAiStore = defineStore('ai', {
                 // 不打开文件对话框：区域都没了，选了也无处可交 —— 直接如实收口（不谎报、不留死卡）。
                 // A09：ref 缺省时同样按区域实况回落（缺 ref ≠ 没有落点，区域可能刚刚才注册）。
                 const target = resolveUploadRegion(handoff.ref)
-                const readOnly = target?.region.readOnly?.() === true
+                const readOnlyValue = target?.region.readOnly?.()
+                const readOnly = typeof readOnlyValue === 'boolean' && readOnlyValue
                 await this.finishUploadHandoff(handoff, 'failed', readOnly ? UPLOAD_READONLY_TEXT() : UPLOAD_NO_REGION_TEXT(), false)
                 return
             }
@@ -11147,7 +11149,7 @@ export const useAiStore = defineStore('ai', {
             // A09：ref 缺省的交接同样要按区域声明的 uploadEntry 回落 —— 否则卡面刚转 waiting，
             // 用户点下去却在这里被判成"没有入口"（同一缺陷的第二道否决）。
             const region = resolveUploadRegion(receivingHandoff.ref)?.region ?? null
-            if (region === null || !Object.is(region.root.isConnected, true)) {
+            if (region === null || typeof region.root.isConnected !== 'boolean' || !region.root.isConnected) {
                 await this.finishUploadHandoff(receivingHandoff, 'failed', UPLOAD_NO_REGION_TEXT(), false)
                 return
             }
@@ -11234,10 +11236,11 @@ export const useAiStore = defineStore('ai', {
                 return 'unsupported'
             }
             const target = resolveUploadRegion(handoff.ref)
-            if (!target || !Object.is(target.region.root.isConnected, true)) {
+            if (!target || typeof target.region.root.isConnected !== 'boolean' || !target.region.root.isConnected) {
                 return 'missing'
             }
-            return target.region.readOnly?.() === true ? 'missing' : 'waiting'
+            const readOnly = target.region.readOnly?.()
+            return (typeof readOnly === 'boolean' && readOnly) ? 'missing' : 'waiting'
         },
 
         /** 恢复路：后端快照里的 PENDING 交接条目重建卡（不依赖本地 plan，与表格预览的"失效卡"不同）。 */
@@ -11250,7 +11253,7 @@ export const useAiStore = defineStore('ai', {
                 return
             }
             const target = resolveUploadRegion(validated.value.ref)
-            const status: ActiveUploadHandoff['status'] = target && Object.is(target.region.root.isConnected, true)
+            const status: ActiveUploadHandoff['status'] = target && (typeof target.region.root.isConnected === 'boolean' && target.region.root.isConnected)
                 ? 'waiting'
                 : 'missing'
             this.activeUploadHandoff = {
@@ -11526,7 +11529,7 @@ export const useAiStore = defineStore('ai', {
             const stoppedRound = this.stopped
                 || (this.stoppedRunId !== null && this.stoppedRunId === form.runId)
             if (stoppedRound) {
-                const accepted = outcome.ok || outcome.duplicate || outcome.accepted === true
+                const accepted = outcome.ok || outcome.duplicate || (typeof outcome.accepted === 'boolean' && outcome.accepted)
                 if (accepted) {
                     clearFormDraft(form.toolCallId)
                     form.values = {}
@@ -11550,7 +11553,7 @@ export const useAiStore = defineStore('ai', {
                 }
                 return
             }
-            if (outcome.ok || outcome.duplicate || outcome.accepted === true) {
+            if (outcome.ok || outcome.duplicate || (typeof outcome.accepted === 'boolean' && outcome.accepted)) {
                 // 提交成功 ⇒ 草稿镜像即清（草稿只是"未提交"的浏览器临时态）
                 clearFormDraft(form.toolCallId)
                 form.values = {}
@@ -12573,7 +12576,7 @@ export const useAiStore = defineStore('ai', {
             // 让这一段保持既有「✓ 已提交 / 结果待确认」只读态，而不是被下面伪记成取消。
             const submittingForm = this.activeForm
             if (submittingForm !== null && submittingForm.status === 'submitting'
-                && submittingForm.cancelling !== true) {
+                && (typeof submittingForm.cancelling !== 'boolean' || !submittingForm.cancelling)) {
                 this.holdSubmittedFormPart(submittingForm.toolCallId, submittingForm.values)
             }
             // 停止只收起表单卡，**保留未提交草稿**（只有明确放弃才清 —— 见
@@ -13528,7 +13531,7 @@ export const useAiStore = defineStore('ai', {
             const sessionIdentity = this.sessionIdentity
             if (message.kind === 'claim') {
                 // F1：慢重载回来的原页签带有效返回意向 ⇒ 本页签是接管方且仍空白就让回（静默）。
-                if (message.returning === true
+                if (typeof message.returning === 'boolean' && message.returning
                     && this.sessionId === message.sessionId
                     && this.tabOwnership === 'owner'
                     && isTookOverOriginMatch(message.sessionId, sessionIdentity)) {
@@ -14201,7 +14204,7 @@ export const useAiStore = defineStore('ai', {
                 }
                 case 'context': {
                     // B3：已提交压缩事实 → 消息 parts 时序节点（按 eventId 幂等；失败/未提交帧没有 eventId）。
-                    if (frame.committed === true && typeof frame.eventId === 'string' && frame.eventId !== '') {
+                    if (typeof frame.committed === 'boolean' && frame.committed && typeof frame.eventId === 'string' && frame.eventId !== '') {
                         const runId = typeof frame.runId === 'string' && frame.runId !== '' ? frame.runId : this.activeRunId
                         const hosts = runId
                             ? this.messages.filter((item) => item.role === 'assistant' && item.runId === runId)
@@ -14327,7 +14330,7 @@ export const useAiStore = defineStore('ai', {
                     }
                     // 截断专项：`done.extra.truncated` 只在 finish_reason=length 时出现（后端口径）。
                     // 消息级标记 —— 面板据此显示「已截断」，刷新后由历史/镜像恢复；取消轮不写（cancelled 优先）。
-                    if (!frame.cancelled && frame.truncated === true) {
+                    if (!frame.cancelled && (typeof frame.truncated === 'boolean' && frame.truncated)) {
                         message.truncated = true
                     }
                     // 上下文专项批①：轮末占用（唯一刷新点 —— 流式中不跳动，C-36）
@@ -14826,7 +14829,7 @@ export const useAiStore = defineStore('ai', {
                 () => this.canExecuteFencedFrontendTool(message, frame, round, runId)
             )
             if (!fenced.acquired && isStillSameRound(round, this.sessionId, this.activeRunId ?? null)) {
-                if (fenced.failed !== true) {
+                if (typeof fenced.failed !== 'boolean' || !fenced.failed) {
                     // 锁已由他端持有：他端负责执行与回灌，本端只等既有结果帧/恢复通道的权威结局。
                     return false
                 }
@@ -14849,10 +14852,10 @@ export const useAiStore = defineStore('ai', {
             const sessionId = this.sessionId
             const journal = readFrontendToolJournal(identity, sessionId, runId, frame.toolCallId)
             const completed = journal?.state === 'completed' ? journal : null
-            if (round.recovery === true && completed === null) {
+            if ((typeof round.recovery === 'boolean' && round.recovery) && completed === null) {
                 let recovery = recoveryEntriesByRun.get(runId)
                 let entry = recovery?.byToolCallId.get(frame.toolCallId)
-                if (recovery?.trusted !== true || entry === undefined) {
+                if (typeof recovery?.trusted !== 'boolean' || !recovery?.trusted || entry === undefined) {
                     try {
                         const current = await aiApi.runsCurrent(sessionId)
                         if (!isStillSameRound(round, this.sessionId, this.activeRunId ?? null)
@@ -14877,7 +14880,7 @@ export const useAiStore = defineStore('ai', {
                             recovery = undefined
                             entry = undefined
                         }
-                        if (!isReplaySafeWithoutSnapshotFact(frame.name) && recovery?.trusted !== true) {
+                        if (!isReplaySafeWithoutSnapshotFact(frame.name) && (typeof recovery?.trusted !== 'boolean' || !recovery?.trusted)) {
                             return await this.canSettleUncertainRecoveryTool(message, frame, round)
                         }
                     }
@@ -14886,7 +14889,7 @@ export const useAiStore = defineStore('ai', {
                 if (fact === 'settled' || fact === 'claimed') {
                     return false
                 }
-                const newSinceTrustedSnapshot = recovery?.trusted === true && entry === undefined
+                const newSinceTrustedSnapshot = (typeof recovery?.trusted === 'boolean' && recovery?.trusted) && entry === undefined
                 if (fact !== 'not-executed' && !newSinceTrustedSnapshot
                     && !isReplaySafeWithoutSnapshotFact(frame.name)) {
                     return await this.canSettleUncertainRecoveryTool(message, frame, round)

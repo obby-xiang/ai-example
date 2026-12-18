@@ -186,7 +186,9 @@ export function sealTrailingStreamPart(message: ChatMessage): void {
  * 只改 streaming，保留段身份、计时锚和文本；已结束或跨工具边界时不重开。
  */
 export function reopenRecoveredStreamPart(message: ChatMessage): void {
-  if (!Object.is(message.streaming, true) || !Object.is(message.done, false)) {
+  const streaming = message.streaming
+  const done = message.done
+  if ((typeof streaming !== 'boolean' || !streaming) || (typeof done !== 'boolean' || done)) {
     return
   }
   const last = lastElement(message.parts)
@@ -884,11 +886,21 @@ export function applyFrameToParts(message: ChatMessage, frame: SseFrame): void {
       part.streaming = true
       // A10 R-15：delta 的 text 也可能被单帧字节预算截断（FrameSizeLimiter fields=text）。
       // 旧帧缺省 ⇒ 不新增键；新帧把码/数字透传到段上，由 AiPanel 给角标提示。
-      if (frame.truncated !== undefined) part.truncated = frame.truncated
-      if (frame.noticeCode !== undefined) part.noticeCode = frame.noticeCode
-      if (frame.originalChars !== undefined) part.originalChars = frame.originalChars
-      if (frame.returnedChars !== undefined) part.returnedChars = frame.returnedChars
-      if (frame.strategy !== undefined) part.strategy = frame.strategy
+      if (frame.truncated !== undefined) {
+        part.truncated = frame.truncated
+      }
+      if (frame.noticeCode !== undefined) {
+        part.noticeCode = frame.noticeCode
+      }
+      if (frame.originalChars !== undefined) {
+        part.originalChars = frame.originalChars
+      }
+      if (frame.returnedChars !== undefined) {
+        part.returnedChars = frame.returnedChars
+      }
+      if (frame.strategy !== undefined) {
+        part.strategy = frame.strategy
+      }
       if (frame.kind !== 'reasoning') {
         message.streaming = true
       }

@@ -957,7 +957,7 @@ function probePrefix(text: string): PrefixProbe {
       return { length: -1, parsed, structure: '' }
     }
     // 行内原生 HTML 挂在 inline token 的 children 上（顶层 token 流里看不到 html_inline 类型）
-    if (token.children?.some((child) => child.type === 'html_inline') === true) {
+    const hasInlineHtml = token.children?.some((child) => child.type === 'html_inline'); if (typeof hasInlineHtml === 'boolean' && hasInlineHtml) {
       return { length: -1, parsed, structure: '' }
     }
   }
@@ -1110,8 +1110,8 @@ export function markdownCodeRanges(text: string): MarkdownSourceRange[] {
     const absolute = inlineRanges?.ranges.map((range) => ({ ...range, start: start + range.start, end: start + range.end })) ?? null
     const overlaps = absolute?.some((range) => ranges.some((existing) => (
       range.start < existing.end && existing.start < range.end
-    ))) === true
-    if (absolute === null || overlaps) {
+    )))
+    if (absolute === null || (typeof overlaps === 'boolean' && overlaps)) {
       ranges.push({ start, end })
     } else {
       ranges.push(...absolute)

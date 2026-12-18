@@ -155,7 +155,8 @@ function shouldReduceMotion(): boolean {
         return false
     }
     try {
-        return Object.is(media.call(window, '(prefers-reduced-motion: reduce)').matches, true)
+        const matches = media.call(window, '(prefers-reduced-motion: reduce)').matches
+        return typeof matches === 'boolean' && matches
     } catch (error) {
         logCaughtError(error, 'utils/ai-dom-tools.ts:281')
         return false
@@ -311,7 +312,7 @@ function checkFences(
     if (hit.region.needsTask && ctx.taskId === null) {
         return {ok: false, outcome: fail('当前没有进行中的任务，该控件需要绑定任务后使用。')}
     }
-    if (!Object.is(hit.region.root.isConnected, true)
+    if (typeof hit.region.root.isConnected !== 'boolean' || !hit.region.root.isConnected
         || (typeof document !== 'undefined' && hit.region.root.ownerDocument !== document)) {
         return {ok: false, outcome: fail(`控件所在区域已卸载，${verb} 未执行。ref=${ref}`)}
     }
@@ -326,7 +327,7 @@ function checkFences(
             outcome: fail(`界面已变化（epoch 不匹配：当前 ${currentAiEpoch()}，调用时 ${epoch}），请核对后再操作。`)
         }
     }
-    if (!Object.is(hit.el.isConnected, true)) {
+    if (typeof hit.el.isConnected !== 'boolean' || !hit.el.isConnected) {
         return {ok: false, outcome: fail(`元素已不在页面上（可能已被卸载）。ref=${ref}`)}
     }
     if (hit.el.getAttribute('data-ai-ref') !== ref || !isWithinRegion(hit.el, hit.region.root)) {

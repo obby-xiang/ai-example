@@ -81,7 +81,7 @@ const manualNumberErrors = reactive({maxContext: false, maxOutput: false})
 const defaultsNumberErrors = reactive({temperature: false, topP: false, maxTokens: false})
 
 /** env 兜底合成行（M5）：表为空但 env 有 key 时 /health 会多出这一行。 */
-const syntheticProviders = computed(() => (health.value?.providers ?? []).filter((p) => p.synthetic === true))
+const syntheticProviders = computed(() => (health.value?.providers ?? []).filter((p) => typeof p.synthetic === 'boolean' && p.synthetic))
 
 const selectedProvider = computed(
   () => providers.value.find((p) => p.id === selectedProviderId.value) ?? head(providers.value) ?? null
@@ -99,7 +99,7 @@ const hasSyntheticProviders = computed(() => !isEmpty(syntheticProviders.value))
 const hasFetchedModels = computed(() => !isEmpty(fetchedModels.value))
 
 function isBusy(key: string): boolean {
-  return busy[key] === true
+  return typeof busy[key] === 'boolean' && busy[key]
 }
 
 async function withBusy(key: string, action: () => Promise<void>): Promise<void> {
@@ -181,7 +181,8 @@ const INVALID_TARGET_PREFIX = 'invalid::'
 /** 绑定的目标当前是否真的可选（provider 已启用 + 模型已启用）。 */
 function isSelectableTarget(providerId: string | number, modelId: string): boolean {
   const provider = providers.value.find((item) => item.id === providerId)
-  return provider?.enabled === true && provider.models.some((model) => model.enabled && model.modelId === modelId)
+  return provider !== undefined && typeof provider.enabled === 'boolean' && provider.enabled
+    && provider.models.some((model) => model.enabled && model.modelId === modelId)
 }
 
 /**

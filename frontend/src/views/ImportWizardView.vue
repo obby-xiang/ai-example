@@ -667,7 +667,7 @@ async function canAwaitDefinitionsReady(timeoutMs = DEFINITIONS_READY_TIMEOUT_MS
   })
   try {
     const ok = await Promise.race([defsInFlight, expired])
-    return Object.is(ok, true) && !isEmpty(defs.value)
+    return typeof ok === 'boolean' && ok && !isEmpty(defs.value)
   } finally {
     if (timer !== null) {
       clearTimeout(timer)
@@ -1724,7 +1724,8 @@ async function goStep(next: number, guard?: () => boolean): Promise<StepAdvanceO
     }
     writtenDefs = flushed.savedDefs
   }
-  if (guard?.() === true) {
+  const guardHit = guard?.()
+  if (typeof guardHit === 'boolean' && guardHit) {
     return {
       ok: false,
       reason: '前端工具预算已到点或本轮已停止：步骤未推进（工作区与页面步骤均未改动）',
@@ -2059,7 +2060,7 @@ async function startPublish(): Promise<PublishStartOutcome> {
         kind: 'failed',
         reason: started.error ?? '发布作业未能启动，请重试',
         displayReason: started.displayError ?? t('views.import.msg.jobStartFailed'),
-        notified: started.errorNotified === true
+        notified: typeof started.errorNotified === 'boolean' && started.errorNotified
       }
     }
     const note = publishStartWarning({...started, job: started.job}, id)
@@ -2075,7 +2076,7 @@ async function startPublish(): Promise<PublishStartOutcome> {
 
 async function onStartPublishClick(): Promise<void> {
   const outcome = await startPublish()
-  if (outcome.kind === 'failed' && outcome.notified !== true) {
+  if (outcome.kind === 'failed' && (typeof outcome.notified !== 'boolean' || !outcome.notified)) {
     ElMessage.warning(outcome.displayReason)
   }
 }

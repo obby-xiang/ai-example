@@ -50,7 +50,7 @@ export function definitionCodesProblem(
     return '未指定任何配置项（codes 为空）：本次未改动所选配置项，也未落库。'
   }
   if (isEmpty(available)) {
-    return `配置定义列表${context.loading === true ? '仍在加载' : '不可用'}，无法校验 ${codes.join('、')} 是否为可用编码`
+    return `配置定义列表${(typeof context.loading === 'boolean' && context.loading) ? '仍在加载' : '不可用'}，无法校验 ${codes.join('、')} 是否为可用编码`
       + '（当前拿不到可用编码清单）。本次未改动所选配置项，也未落库。'
   }
   const invalid = difference(codes, available)

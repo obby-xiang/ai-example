@@ -81,7 +81,7 @@ export function frontendToolResult(
  * 只有挂起归属可证明时才附带当前工作区；明确跨任务或证据缺失均不附带，由后端做最终校验。
  */
 function withWorkspaceContext<T extends object>(request: T, evidence?: WorkspaceOwnerEvidence): T {
-    if (evidence?.known !== true) {
+    if (typeof evidence?.known !== 'boolean' || !evidence?.known) {
         return request
     }
     const context = currentWorkspaceContext()

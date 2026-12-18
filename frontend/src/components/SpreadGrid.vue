@@ -39,7 +39,7 @@ import { useI18n } from 'vue-i18n'
  * 失败态提供「重新加载表格」重试（重跑 `loadSpreadCore`），旧一轮晚到结果由代数闸丢弃。
  */
 import { onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
-import { head, isEmpty, size, sortBy } from 'lodash'
+import { debounce, head, isEmpty, size, sortBy } from 'lodash'
 import type GC from '@grapecity/spread-sheets'
 import {
   applyColumnsToSheet,
@@ -104,7 +104,7 @@ let spreadNs: SpreadSheets | null = null
 let fields: readonly ConfigField[] = []
 let restoring = false
 let resizeObserver: ResizeObserver | null = null
-let resizeTimer: ReturnType<typeof setTimeout> | null = null
+const refreshAfterResize = debounce(() => workbook.value?.refresh(), 50)
 /** 引擎就绪前到来的载入请求（el-tabs 懒渲染时很常见） */
 let pendingLoad: { fields: readonly ConfigField[]; rows: readonly Record<string, unknown>[] } | null = null
 
@@ -294,10 +294,7 @@ function flushPendingLoad(): void {
 
 function observeHostResize(hostElement: HTMLElement): void {
   resizeObserver = new ResizeObserver(() => {
-    if (resizeTimer !== null) {
-      clearTimeout(resizeTimer)
-    }
-    resizeTimer = setTimeout(() => workbook.value?.refresh(), 50)
+    refreshAfterResize()
   })
   resizeObserver.observe(hostElement)
 }
@@ -348,9 +345,7 @@ onBeforeUnmount(() => {
   } else {
     settleReady()
   }
-  if (resizeTimer !== null) {
-    clearTimeout(resizeTimer)
-  }
+  refreshAfterResize.cancel()
   resizeObserver?.disconnect()
   resizeObserver = null
   try {

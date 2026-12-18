@@ -11,7 +11,8 @@ import type { UiEventLifetime } from '@/types/workspace'
 
 /** 本次执行是否已作废（预算到点，或用户停止了本轮）。 */
 export function isUiAbandoned(lifetime?: UiEventLifetime): boolean {
-  return lifetime?.abandoned === true
+  const abandoned = lifetime?.abandoned
+  return typeof abandoned === 'boolean' && abandoned
 }
 
 /**

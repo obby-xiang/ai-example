@@ -147,7 +147,7 @@
                 @update:model-value="setValue(field.key, $event)"
             />
             <div
-                v-if="selectionError && props.readonly !== true"
+                v-if="selectionError && (typeof props.readonly !== 'boolean' || !props.readonly)"
                 class="mt-[5px] flex flex-wrap items-center gap-[8px] text-[11.8px] leading-[1.5] text-[#c0392b]"
                 data-testid="gf-selection-error"
             >
@@ -386,7 +386,7 @@ const {t, te} = useI18n()
 
 const scope = props.toolCallId ?? nextReadonlyFormScope()
 const draftToolCallId = props.toolCallId
-const isInteractive = props.readonly !== true
+const isInteractive = typeof props.readonly !== 'boolean' || !props.readonly
 
 const FI_BASE = 'w-full border rounded-[8px] px-[9px] py-[6px] font-[inherit] text-[13px] leading-[normal] text-[#1f2328] [outline:none] transition-colors duration-[150ms] motion-reduce:transition-none focus:border-[#2563eb] focus-visible:ring-2 focus-visible:ring-[#2563eb] focus-visible:ring-offset-1 disabled:cursor-default'
 const FI_DISABLED = 'disabled:bg-[#f6f7f9] disabled:text-[#8b949e]'
@@ -438,7 +438,7 @@ const externalOptions = ref<Record<string, readonly FormFieldOption[]>>({})
 const sourceRequestSeq = new Map<string, number>()
 
 function rehydrateReadonlyModel(): void {
-  if (props.readonly !== true) {
+  if (typeof props.readonly !== 'boolean' || !props.readonly) {
     return
   }
   model.value = initialModel()
@@ -451,7 +451,7 @@ watch(
     {deep: true, immediate: true}
 )
 
-const isFormDisabled = computed(() => props.readonly === true || props.submitting || Object.is(props.disabled, true))
+const isFormDisabled = computed(() => (typeof props.readonly === 'boolean' && props.readonly) || props.submitting || (typeof props.disabled === 'boolean' && props.disabled))
 
 function isSectionStart(field: FormFieldSpec): boolean {
   if (!field.sectionTitle) {
@@ -501,7 +501,7 @@ function describedBy(field: FormFieldSpec): string {
 }
 
 function isRequired(field: FormFieldSpec): boolean {
-  return field.required === true
+  return typeof field.required === 'boolean' && field.required
 }
 
 function isDisabled(): boolean {
@@ -525,11 +525,11 @@ const sourceLoading = reactive<Record<string, boolean>>({})
 const sourceFailed = reactive<Record<string, boolean>>({})
 
 function isSourceLoading(field: FormFieldSpec): boolean {
-  return sourceLoading[field.key] === true
+  return typeof sourceLoading[field.key] === 'boolean' && sourceLoading[field.key]
 }
 
 function hasSourceFailed(field: FormFieldSpec): boolean {
-  return sourceFailed[field.key] === true
+  return typeof sourceFailed[field.key] === 'boolean' && sourceFailed[field.key]
 }
 
 function optionStatusOf(field: FormFieldSpec): OptionStatus | null {
@@ -599,7 +599,7 @@ const selectionError = ref(false)
 let selectionLoadSeq = 0
 
 const readonlySnapshotRows = computed<ConfigDefinition[]>(() => {
-  if (props.readonly !== true || !isSelectionForm.value) {
+  if (typeof props.readonly !== 'boolean' || !props.readonly || !isSelectionForm.value) {
     return []
   }
   const raw = props.initialValues?.[DEFINITION_DISPLAY_SNAPSHOT_KEY]
@@ -632,7 +632,7 @@ const readonlySnapshotRows = computed<ConfigDefinition[]>(() => {
  * （无层级/描述 ⇒ DefSelector 隐藏对应列），绝不反查定义、不补假数据。
  */
 const readonlyOptionRows = computed<SelectorDefRow[]>(() => {
-  if (props.readonly !== true || !isSelectionForm.value) {
+  if (typeof props.readonly !== 'boolean' || !props.readonly || !isSelectionForm.value) {
     return []
   }
   if (!isEmpty(readonlySnapshotRows.value)) {
@@ -645,7 +645,7 @@ const readonlyOptionRows = computed<SelectorDefRow[]>(() => {
 })
 
 function selectionRowsFor(): readonly SelectorDefRow[] {
-  return props.readonly === true ? readonlyOptionRows.value : selectionRows.value
+  return (typeof props.readonly === 'boolean' && props.readonly) ? readonlyOptionRows.value : selectionRows.value
 }
 
 /**
@@ -683,7 +683,7 @@ const selectionCountText = computed(() => t('ai.gf.definitionSelection.selectedC
 
 async function loadSelectionDefinitions(): Promise<void> {
   const field = selectionField.value
-  if (field === null || props.readonly === true) {
+  if (field === null || (typeof props.readonly === 'boolean' && props.readonly)) {
     return
   }
   const seq = ++selectionLoadSeq
@@ -722,10 +722,10 @@ async function loadSelectionDefinitions(): Promise<void> {
 
 const isSelectionEmpty = computed(() => {
   const field = selectionField.value
-  return field !== null && props.readonly !== true && isEmpty(multiValues(field))
+  return field !== null && (typeof props.readonly !== 'boolean' || !props.readonly) && isEmpty(multiValues(field))
 })
 
-const isSelectionSubmitBlocked = computed(() => isSelectionForm.value && props.readonly !== true
+const isSelectionSubmitBlocked = computed(() => isSelectionForm.value && (typeof props.readonly !== 'boolean' || !props.readonly)
     && (isSelectionEmpty.value || !selectionLoaded.value || selectionLoading.value || selectionError.value))
 
 function freezeSelectionSnapshot(values: Record<string, unknown>): Array<Record<string, unknown>> | null {
@@ -784,7 +784,7 @@ function shouldShowMultiTools(field: FormFieldSpec): boolean {
   const optionCount = size(optionsOf(field))
   return optionCount > 6
       && optionStatusOf(field) === null
-      && props.readonly !== true
+      && (typeof props.readonly !== 'boolean' || !props.readonly)
       && !isDisabled()
 }
 
@@ -804,7 +804,7 @@ function onMultiToggle(key: string, value: string, checked: boolean): void {
 
 function optionsOf(field: FormFieldSpec): readonly FormFieldOption[] {
   const resolved = resolveFieldOptions(field, externalOptions.value)
-  if (props.readonly !== true || !isEmpty(resolved) || field.optionsFrom?.sourceId === undefined) {
+  if (typeof props.readonly !== 'boolean' || !props.readonly || !isEmpty(resolved) || field.optionsFrom?.sourceId === undefined) {
     return resolved
   }
   const value = model.value[field.key]
@@ -842,14 +842,14 @@ async function refreshSourceOptions(field: FormFieldSpec): Promise<void> {
 }
 
 onMounted(() => {
-  if (props.readonly !== true || Object.is(props.readonlyOptions, true)) {
+  if (typeof props.readonly !== 'boolean' || !props.readonly || (typeof props.readonlyOptions === 'boolean' && props.readonlyOptions)) {
     for (const field of props.schema.fields) {
       if (field.optionsFrom?.sourceId) {
         void refreshSourceOptions(field)
       }
     }
   }
-  if (isSelectionForm.value && props.readonly !== true) {
+  if (isSelectionForm.value && (typeof props.readonly !== 'boolean' || !props.readonly)) {
     void loadSelectionDefinitions()
   }
 })
@@ -898,7 +898,7 @@ const cardError = computed(() => {
 })
 
 function fieldClass(field: FormFieldSpec): string {
-  const disabledTone = props.readonly === true ? FI_READONLY : FI_DISABLED
+  const disabledTone = (typeof props.readonly === 'boolean' && props.readonly) ? FI_READONLY : FI_DISABLED
   return `${FI_BASE} ${disabledTone} ${!isEmpty(fieldIssues(field)) ? FI_BAD : FI_IDLE}`
 }
 
@@ -922,14 +922,14 @@ async function focusFirstIssue(issues: FormValueIssue[]): Promise<void> {
 }
 
 function onCancel(): void {
-  if (isFormDisabled.value || Object.is(props.businessWriteBlocked, true)) {
+  if (isFormDisabled.value || (typeof props.businessWriteBlocked === 'boolean' && props.businessWriteBlocked)) {
     return
   }
   emit('cancel')
 }
 
 function onSubmit(): void {
-  if (isFormDisabled.value || Object.is(props.businessWriteBlocked, true) || isSelectionSubmitBlocked.value) {
+  if (isFormDisabled.value || (typeof props.businessWriteBlocked === 'boolean' && props.businessWriteBlocked) || isSelectionSubmitBlocked.value) {
     return
   }
   const issues = checkFormIssues(validationSchema.value, model.value, externalOptions.value)
@@ -942,7 +942,7 @@ function onSubmit(): void {
     flushFormDraft(draftToolCallId)
   }
   const values = visibleValues(props.schema, {...model.value})
-  if (isSelectionForm.value && props.readonly !== true) {
+  if (isSelectionForm.value && (typeof props.readonly !== 'boolean' || !props.readonly)) {
     const snapshot = freezeSelectionSnapshot(values)
     if (snapshot === null) {
       selectionError.value = true

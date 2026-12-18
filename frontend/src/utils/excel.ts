@@ -275,7 +275,7 @@ export function excelIssueText(issue: ExcelRowIssue, translate: ExcelIssueTransl
     keyText: issue.params.keyText ?? issue.value,
     firstRow: issue.params.firstRow ?? '',
     allowedText: allowed.join(', '),
-    allowedMoreText: issue.params.allowedMore === true ? '…' : ''
+    allowedMoreText: (typeof issue.params.allowedMore === 'boolean' && issue.params.allowedMore) ? '…' : ''
   })
 }
 

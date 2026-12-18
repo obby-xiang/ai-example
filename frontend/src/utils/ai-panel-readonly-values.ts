@@ -43,11 +43,11 @@ export function readonlyFilterCurrentValues(
         return submitted as ExportFilterItemInput[]
     }
     if (gate?.decision === 'approved' && gate.syncing === false
-        && part.decision === 'approved' && part.status === 'running' && Object.is(part.requiresAction, false)
+        && part.decision === 'approved' && part.status === 'running' && typeof part.requiresAction === 'boolean' && !part.requiresAction
         && Array.isArray(part.exportFilterDraft)) {
         return part.exportFilterDraft
     }
-    if (Object.is(part.requiresAction, true) && Array.isArray(part.exportFilterDraft)) {
+    if (typeof part.requiresAction === 'boolean' && part.requiresAction && Array.isArray(part.exportFilterDraft)) {
         return part.exportFilterDraft
     }
     const authoritative = exportFilterPendingOf(part)?.currentValues

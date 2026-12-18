@@ -155,7 +155,7 @@ function assertRegionOptions(options: AiRegionOptions): void {
     if (!root || typeof root.nodeType !== 'number') {
         throw new Error(`registerAiRegion(${options.id}): root must be a DOM element`)
     }
-    if (!Object.is(root.isConnected, true)) {
+    if (typeof root.isConnected !== 'boolean' || !root.isConnected) {
         throw new Error(`registerAiRegion(${options.id}): root must be connected to the current document`)
     }
     if (typeof document !== 'undefined' && root.ownerDocument !== document) {
