@@ -32,7 +32,7 @@ public class ExcelReader {
      * Reads _meta sheet first to determine column mapping; falls back to header text matching.
      */
     public List<Map<String, Object>> read(ConfigDefinition def, byte[] fileBytes) throws Exception {
-        List<Map<String, Object>> result = new ArrayList<>();
+        List<Map<String, Object>> result;
         try (XSSFWorkbook wb = new XSSFWorkbook(new ByteArrayInputStream(fileBytes))) {
             Sheet dataSheet = findDataSheet(wb);
             if (dataSheet == null) {
@@ -55,32 +55,38 @@ public class ExcelReader {
 
             FormulaEvaluator evaluator = wb.getCreationHelper().createFormulaEvaluator();
             DataFormatter formatter = new DataFormatter();
-
-            // Start from row 1 (skip header row 0)
-            for (int r = 1; r <= dataSheet.getLastRowNum(); r++) {
-                Row row = dataSheet.getRow(r);
-                if (row == null || isRowEmpty(row, formatter)) {
-                    continue;
-                }
-
-                Map<String, Object> rowData = new LinkedHashMap<>();
-                for (int c = 0; c < CollectionUtils.size(fieldCodes); c++) {
-                    String code = fieldCodes.get(c);
-                    if (StringUtils.isBlank(code) || Strings.CS.startsWith(code, "_")) {
-                        continue;
-                    }
-                    Cell cell = row.getCell(c);
-                    Object value = getCellValue(cell, formatter, evaluator);
-                    if (value != null) {
-                        rowData.put(code, value);
-                    }
-                }
-                if (MapUtils.isNotEmpty(rowData)) {
-                    result.add(rowData);
-                }
-            }
+            result = readDataRows(dataSheet, fieldCodes, evaluator, formatter);
         }
         return CollectionUtils.isEmpty(result) ? List.of() : result;
+    }
+
+    private List<Map<String, Object>> readDataRows(Sheet dataSheet, List<String> fieldCodes,
+                                                   FormulaEvaluator evaluator, DataFormatter formatter) {
+        List<Map<String, Object>> result = new ArrayList<>();
+        // Start from row 1 (skip header row 0)
+        for (int r = 1; r <= dataSheet.getLastRowNum(); r++) {
+            Row row = dataSheet.getRow(r);
+            if (row == null || isRowEmpty(row, formatter)) {
+                continue;
+            }
+
+            Map<String, Object> rowData = new LinkedHashMap<>();
+            for (int c = 0; c < CollectionUtils.size(fieldCodes); c++) {
+                String code = fieldCodes.get(c);
+                if (StringUtils.isBlank(code) || Strings.CS.startsWith(code, "_")) {
+                    continue;
+                }
+                Cell cell = row.getCell(c);
+                Object value = getCellValue(cell, formatter, evaluator);
+                if (value != null) {
+                    rowData.put(code, value);
+                }
+            }
+            if (MapUtils.isNotEmpty(rowData)) {
+                result.add(rowData);
+            }
+        }
+        return result;
     }
 
     /**

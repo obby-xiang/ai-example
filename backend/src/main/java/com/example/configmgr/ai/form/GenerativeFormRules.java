@@ -260,39 +260,42 @@ public final class GenerativeFormRules {
             return values;
         }
         for (int index = 0; index < options.size(); index++) {
-            JsonNode option = options.get(index);
-            String where = "options[" + index + "]";
-            if (option == null || !option.isObject()) {
-                issues.add(FormIssue.field(DEF_CODES_KEY, FormIssueCodes.OPTION_NOT_OBJECT, where + " 必须是对象"));
-                continue;
-            }
-            for (String name : names(option)) {
-                if (!OPTION_ATTRIBUTES.contains(name)) {
-                    issues.add(FormIssue.field(DEF_CODES_KEY, FormIssueCodes.OPTION_EXTRA_ATTRIBUTE,
-                            where + " 不允许的属性：" + name + "（选项属性白名单：value/label）"));
-                }
-            }
-            JsonNode value = option.get("value");
-            if (value == null || !value.isTextual() || StringUtils.isBlank(value.asText())) {
-                issues.add(FormIssue.field(DEF_CODES_KEY, FormIssueCodes.OPTION_VALUE_MISSING,
-                        where + ".value 必填且不得为空"));
-                continue;
-            }
-            if (value.asText().length() > MAX_OPTION_TEXT_CHARS) {
-                issues.add(FormIssue.field(DEF_CODES_KEY, FormIssueCodes.OPTION_VALUE_TOO_LONG,
-                        where + ".value 过长（上限 " + MAX_OPTION_TEXT_CHARS + "）"));
-            }
-            if (!values.add(value.asText())) {
-                issues.add(FormIssue.field(DEF_CODES_KEY, FormIssueCodes.OPTION_VALUE_DUPLICATE,
-                        where + ".value 重复：" + value.asText()));
-            }
-            JsonNode label = option.get("label");
-            if (label != null && (!label.isTextual() || label.asText().length() > MAX_OPTION_TEXT_CHARS)) {
-                issues.add(FormIssue.field(DEF_CODES_KEY, FormIssueCodes.OPTION_LABEL_TOO_LONG,
-                        where + ".label 必须是不超过 " + MAX_OPTION_TEXT_CHARS + " 字符的文本"));
-            }
+            optionItemIssues(index, options.get(index), values, issues);
         }
         return values;
+    }
+
+    private static void optionItemIssues(int index, JsonNode option, Set<String> values, List<FormIssue> issues) {
+        String where = "options[" + index + "]";
+        if (option == null || !option.isObject()) {
+            issues.add(FormIssue.field(DEF_CODES_KEY, FormIssueCodes.OPTION_NOT_OBJECT, where + " 必须是对象"));
+            return;
+        }
+        for (String name : names(option)) {
+            if (!OPTION_ATTRIBUTES.contains(name)) {
+                issues.add(FormIssue.field(DEF_CODES_KEY, FormIssueCodes.OPTION_EXTRA_ATTRIBUTE,
+                        where + " 不允许的属性：" + name + "（选项属性白名单：value/label）"));
+            }
+        }
+        JsonNode value = option.get("value");
+        if (value == null || !value.isTextual() || StringUtils.isBlank(value.asText())) {
+            issues.add(FormIssue.field(DEF_CODES_KEY, FormIssueCodes.OPTION_VALUE_MISSING,
+                    where + ".value 必填且不得为空"));
+            return;
+        }
+        if (value.asText().length() > MAX_OPTION_TEXT_CHARS) {
+            issues.add(FormIssue.field(DEF_CODES_KEY, FormIssueCodes.OPTION_VALUE_TOO_LONG,
+                    where + ".value 过长（上限 " + MAX_OPTION_TEXT_CHARS + "）"));
+        }
+        if (!values.add(value.asText())) {
+            issues.add(FormIssue.field(DEF_CODES_KEY, FormIssueCodes.OPTION_VALUE_DUPLICATE,
+                    where + ".value 重复：" + value.asText()));
+        }
+        JsonNode label = option.get("label");
+        if (label != null && (!label.isTextual() || label.asText().length() > MAX_OPTION_TEXT_CHARS)) {
+            issues.add(FormIssue.field(DEF_CODES_KEY, FormIssueCodes.OPTION_LABEL_TOO_LONG,
+                    where + ".label 必须是不超过 " + MAX_OPTION_TEXT_CHARS + " 字符的文本"));
+        }
     }
 
     private static List<FormIssue> defaultValueIssues(JsonNode value, Set<String> optionValues) {
@@ -459,14 +462,7 @@ public final class GenerativeFormRules {
                 issues.add(snapshotInvalid(DISPLAY_SNAPSHOT_KEY + " 第 " + (index + 1) + " 条.code 不在选项内：" + code));
             }
         }
-        Set<String> expectedCodes = new LinkedHashSet<>();
-        if (defCodes != null && defCodes.isArray()) {
-            for (JsonNode code : defCodes) {
-                if (code != null && code.isTextual() && StringUtils.isNotBlank(code.asText())) {
-                    expectedCodes.add(code.asText());
-                }
-            }
-        }
+        Set<String> expectedCodes = expectedSnapshotCodes(defCodes);
         if (!seenCodes.equals(optionValues)) {
             Set<String> missing = new LinkedHashSet<>(optionValues);
             missing.removeAll(seenCodes);
@@ -477,6 +473,18 @@ public final class GenerativeFormRules {
             issues.add(snapshotInvalid(DISPLAY_SNAPSHOT_KEY + " 的 selected=true 项必须与 defCodes 精确一致"));
         }
         return issues;
+    }
+
+    private static Set<String> expectedSnapshotCodes(JsonNode defCodes) {
+        Set<String> expectedCodes = new LinkedHashSet<>();
+        if (defCodes != null && defCodes.isArray()) {
+            for (JsonNode code : defCodes) {
+                if (code != null && code.isTextual() && StringUtils.isNotBlank(code.asText())) {
+                    expectedCodes.add(code.asText());
+                }
+            }
+        }
+        return expectedCodes;
     }
 
     private static void addSnapshotLimitIssues(JsonNode snapshot, List<FormIssue> issues) {

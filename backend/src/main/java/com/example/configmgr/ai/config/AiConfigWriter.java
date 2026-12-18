@@ -556,31 +556,11 @@ public class AiConfigWriter {
     // ── 全局默认参数 ────────────────────────────────────────────────────────
 
     public AiConfigService.Defaults updateDefaults(DefaultsCommand command) {
-        if (command == null) {
-            throw invalidParam("Request body is required");
-        }
-        if (command.temperature() != null && !isInRange(command.temperature(), MIN_TEMPERATURE, MAX_TEMPERATURE)) {
-            throw invalidParam("temperature must be in [" + MIN_TEMPERATURE + "," + MAX_TEMPERATURE + "] (current = "
-                    + command.temperature() + ")");
-        }
-        if (command.topP() != null && !isInRange(command.topP(), MIN_TOP_P, MAX_TOP_P)) {
-            throw invalidParam("top_p must be in [" + MIN_TOP_P + "," + MAX_TOP_P + "] (current = " + command.topP()
-                    + ")");
-        }
-        if (command.maxTokens() != null
-                && (command.maxTokens() < MIN_TOKENS || command.maxTokens() > MAX_TOKENS)) {
-            throw invalidParam("max_tokens must be in [" + MIN_TOKENS + "," + MAX_TOKENS + "] (current = "
-                    + command.maxTokens() + ")");
-        }
+        validateDefaultsCommand(command);
         String modelId = StringUtils.trimToNull(command.modelId());
         executeInTransaction(() -> {
             Long boundProviderId = resolveDefaultProvider(command.providerId(), modelId);
-            if (modelId != null) {
-                Integer ceiling = maxOutputOf(boundProviderId, modelId);
-                if (ceiling != null && command.maxTokens() != null && command.maxTokens() > ceiling) {
-                    throw invalidParam("max_tokens must not exceed the selected model max_output (" + ceiling + ")");
-                }
-            }
+            validateModelCeiling(boundProviderId, modelId, command);
             putSetting(AiSetting.DEFAULT_PROVIDER_ID,
                     boundProviderId == null ? null : String.valueOf(boundProviderId));
             putSetting(AiSetting.DEFAULT_MODEL_ID, modelId);
@@ -599,6 +579,34 @@ public class AiConfigWriter {
         });
         afterCommit();
         return this.configService.defaults();
+    }
+
+    private void validateDefaultsCommand(DefaultsCommand command) {
+        if (command == null) {
+            throw invalidParam("Request body is required");
+        }
+        if (command.temperature() != null && !isInRange(command.temperature(), MIN_TEMPERATURE, MAX_TEMPERATURE)) {
+            throw invalidParam("temperature must be in [" + MIN_TEMPERATURE + "," + MAX_TEMPERATURE + "] (current = "
+                    + command.temperature() + ")");
+        }
+        if (command.topP() != null && !isInRange(command.topP(), MIN_TOP_P, MAX_TOP_P)) {
+            throw invalidParam("top_p must be in [" + MIN_TOP_P + "," + MAX_TOP_P + "] (current = " + command.topP()
+                    + ")");
+        }
+        if (command.maxTokens() != null
+                && (command.maxTokens() < MIN_TOKENS || command.maxTokens() > MAX_TOKENS)) {
+            throw invalidParam("max_tokens must be in [" + MIN_TOKENS + "," + MAX_TOKENS + "] (current = "
+                    + command.maxTokens() + ")");
+        }
+    }
+
+    private void validateModelCeiling(Long boundProviderId, String modelId, DefaultsCommand command) {
+        if (modelId != null) {
+            Integer ceiling = maxOutputOf(boundProviderId, modelId);
+            if (ceiling != null && command.maxTokens() != null && command.maxTokens() > ceiling) {
+                throw invalidParam("max_tokens must not exceed the selected model max_output (" + ceiling + ")");
+            }
+        }
     }
 
     /**
