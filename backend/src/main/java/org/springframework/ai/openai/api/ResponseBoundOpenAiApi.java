@@ -448,13 +448,13 @@ public final class ResponseBoundOpenAiApi extends OpenAiApi {
         }
 
         private void validateId(String candidate) {
-            if (StringUtils.hasText(this.id) && StringUtils.hasText(candidate) && !this.id.equals(candidate)) {
+            if (StringUtils.hasText(this.id) && StringUtils.hasText(candidate) && ObjectUtils.notEqual(this.id, candidate)) {
                 throw new IllegalStateException("Conflicting tool call ids for one tool call index");
             }
         }
 
         private void validateIndex(Integer candidate) {
-            if (this.index != null && candidate != null && !this.index.equals(candidate)) {
+            if (this.index != null && candidate != null && ObjectUtils.notEqual(this.index, candidate)) {
                 throw new IllegalStateException("Conflicting tool call indexes for one tool call id");
             }
         }

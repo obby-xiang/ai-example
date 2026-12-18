@@ -4,6 +4,7 @@ import com.example.configmgr.ai.tenant.RunKeyScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.common.AiStateUnavailableException;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.Strings;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -412,7 +413,7 @@ public class RecoveryWorkStore {
         try {
             List<?> result = this.redis.execute(READY_RESERVE_SCRIPT, List.of(READY_KEY), member,
                     String.valueOf(score), String.valueOf(MAX_READY_MEMBERS), String.valueOf(WORK_TTL_MS));
-            if (result == null || result.isEmpty()) {
+            if (CollectionUtils.isEmpty(result)) {
                 log.warn("recovery ready reserve returned malformed result runId={} member={}", runId, member);
                 return ReadyReserveResult.error();
             }
@@ -539,7 +540,7 @@ public class RecoveryWorkStore {
                 log.warn("recovery page returned malformed result key={}", key);
                 return ReadyPage.empty();
             }
-            long total = asLong(result.get(0));
+            long total = asLong(result.getFirst());
             long count = asLong(result.get(2));
             List<ReadyEntry> entries = new ArrayList<>();
             int index = 3;
@@ -586,7 +587,7 @@ public class RecoveryWorkStore {
     }
 
     private OfferStoreResult parseOffer(String runId, RecoveryChain chain, List<?> result) {
-        if (result == null || result.isEmpty()) {
+        if (CollectionUtils.isEmpty(result)) {
             log.warn("recovery chain offer returned malformed result runId={} chainKey={}", runId, chain.chainKey());
             return new OfferStoreResult(OfferStatus.ERROR, 0L, 0L, "", 0L);
         }
@@ -619,7 +620,7 @@ public class RecoveryWorkStore {
             if (result == null || result.size() < 3) {
                 return ClaimStoreResult.error();
             }
-            long code = asLong(result.get(0));
+            long code = asLong(result.getFirst());
             long next = asLong(result.get(1));
             if (code == -1L) {
                 return new ClaimStoreResult(ClaimStatus.NO_WORK, 0L, 0L, 0L, List.of(), List.of());
@@ -665,7 +666,7 @@ public class RecoveryWorkStore {
             List<?> result = this.redis.execute(PER_RUN_DISCARD_INVALID_SCRIPT,
                     keys(identity.tenantId(), identity.userId(), runId), owner, String.valueOf(epoch), chainKey,
                     String.valueOf(expectedRevision), String.valueOf(WORK_TTL_MS));
-            if (result == null || result.isEmpty()) {
+            if (CollectionUtils.isEmpty(result)) {
                 log.warn("recovery discard invalid chain returned malformed result runId={} chainKey={}", runId,
                         chainKey);
                 return TransitionStoreResult.rejected("MALFORMED");
@@ -723,7 +724,7 @@ public class RecoveryWorkStore {
     }
 
     private TransitionStoreResult parseRetry(List<?> result, String runId, String chainKey) {
-        if (result == null || result.isEmpty()) {
+        if (CollectionUtils.isEmpty(result)) {
             log.warn("recovery RETRY returned malformed result runId={} chainKey={}", runId, chainKey);
             return TransitionStoreResult.rejected("MALFORMED");
         }
@@ -761,7 +762,7 @@ public class RecoveryWorkStore {
             List<?> result = this.redis.execute(PER_RUN_RELEASE_SCRIPT,
                     keys(identity.tenantId(), identity.userId(), runId), owner, String.valueOf(epoch),
                     String.valueOf(WORK_TTL_MS));
-            if (result == null || result.isEmpty()) {
+            if (CollectionUtils.isEmpty(result)) {
                 return new ReleaseStoreResult(false, 0L, false);
             }
             long code = asLong(result.getFirst());
@@ -780,7 +781,7 @@ public class RecoveryWorkStore {
             List<?> result = this.redis.execute(PER_RUN_CANCEL_CHAIN_SCRIPT,
                     keys(identity.tenantId(), identity.userId(), runId), chainKey,
                     String.valueOf(businessGeneration), String.valueOf(WORK_TTL_MS));
-            if (result == null || result.isEmpty()) {
+            if (CollectionUtils.isEmpty(result)) {
                 return CancelStoreResult.notFound();
             }
             long code = asLong(result.getFirst());
@@ -845,7 +846,7 @@ public class RecoveryWorkStore {
         try {
             String payloadKey = payloadKey(identity.tenantId(), identity.userId(), runId);
             Set<Object> chainKeys = this.redis.opsForHash().keys(payloadKey);
-            if (chainKeys == null || chainKeys.isEmpty()) {
+            if (CollectionUtils.isEmpty(chainKeys)) {
                 return Map.of();
             }
             String claimKey = claimKey(identity.tenantId(), identity.userId(), runId);
@@ -868,7 +869,7 @@ public class RecoveryWorkStore {
         try {
             List<?> result = this.redis.execute(PER_RUN_READ_SCRIPT,
                     keys(identity.tenantId(), identity.userId(), runId));
-            if (result == null || result.isEmpty()) {
+            if (CollectionUtils.isEmpty(result)) {
                 log.warn("recovery work read returned malformed result runId={}", runId);
                 return WorkReadResult.error();
             }
@@ -887,7 +888,7 @@ public class RecoveryWorkStore {
     }
 
     private TransitionStoreResult parseTransition(List<?> result, String operation) {
-        if (result == null || result.isEmpty()) {
+        if (CollectionUtils.isEmpty(result)) {
             log.warn("recovery {} returned malformed result", operation);
             return TransitionStoreResult.rejected("MALFORMED");
         }

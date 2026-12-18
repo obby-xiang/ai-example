@@ -77,7 +77,7 @@ public final class CorrectionPrefixes {
                 return;
             }
             AiContext current = AiContext.fromMap(snapshot.getContext());
-            Map<String, Object> extra = current.getExtra() == null ? Map.of() : current.getExtra();
+            Map<String, Object> extra = ObjectUtils.defaultIfNull(current.getExtra(), Map.of());
             if (!extra.containsKey(EXPORT_CORRECTION_PREFIX_KEY)) {
                 return;
             }
@@ -109,7 +109,7 @@ public final class CorrectionPrefixes {
      */
     public static List<Message> historyWithSingleCorrectionPrefix(List<Message> history, String prefix) {
         try {
-            if (history == null || history.isEmpty() || StringUtils.isEmpty(prefix)) {
+            if (CollectionUtils.isEmpty(history) || StringUtils.isEmpty(prefix)) {
                 return history == null ? List.of() : new ArrayList<>(history);
             }
             int lastRealUser = lastRealUserIndex(history);

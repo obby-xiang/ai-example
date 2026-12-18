@@ -276,7 +276,7 @@ public final class RunMemoryMerge {
         }
         for (Message message : body) {
             String messageOwner = runIdOf(message);
-            if (messageOwner != null && !messageOwner.equals(owner.runId())) {
+            if (messageOwner != null && ObjectUtils.notEqual(messageOwner, owner.runId())) {
                 continue;
             }
             own.add(stamp(message, owner));

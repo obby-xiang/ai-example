@@ -9,6 +9,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.Strings;
 import org.springframework.web.filter.OncePerRequestFilter;
@@ -107,7 +108,7 @@ public class TenantIdentityFilter extends OncePerRequestFilter {
             return false;
         }
         // /api/ai 本身也明确纳入边界（缺头 = 400），不静默跳过。
-        if (!path.equals(AI_ROOT) && !path.startsWith(AI_PREFIX)) {
+        if (ObjectUtils.notEqual(path, AI_ROOT) && !path.startsWith(AI_PREFIX)) {
             return true;
         }
         String normalized = path.length() > 1 ? Strings.CS.removeEnd(path, "/") : path;

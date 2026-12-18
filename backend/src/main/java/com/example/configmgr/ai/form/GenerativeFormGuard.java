@@ -11,6 +11,7 @@ import com.example.configmgr.common.GraphemeText;
 import com.fasterxml.jackson.databind.JsonNode;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.RegExUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -107,7 +108,7 @@ public class GenerativeFormGuard implements FrontendToolGuard {
                     List.of("无法读取当次完整配置目录，不能确认选项是否完整", "请稍后重试，不要据此生成新的选择动作"));
         }
         Set<String> provided = providedOptionValues(arguments);
-        if (!expected.equals(provided)) {
+        if (ObjectUtils.notEqual(expected, provided)) {
             log.warn("generative_form options do not match the current catalog (expected={} provided={}; not parked, not sent)",
                     expected.size(), provided.size());
             return Verdict.reject(GenerativeFormRules.SCHEMA_REJECTED,

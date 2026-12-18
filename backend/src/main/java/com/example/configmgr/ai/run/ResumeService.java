@@ -1603,7 +1603,7 @@ public class ResumeService {
             return null;
         }
         SessionGate.Busy busy = this.sessionGate.acquire(state.sessionId, state.runId, state.gateToken);
-        if (busy != null && !state.runId.equals(busy.runId())) {
+        if (busy != null && ObjectUtils.notEqual(state.runId, busy.runId())) {
             state.body.put("resumed", false);
             state.body.put("reason", "SESSION_BUSY");
             state.body.put("heldBy", busy.runId());
@@ -1723,7 +1723,7 @@ public class ResumeService {
         try {
             text = this.toolCallingManager.resolvePending(state.runId, prompt, effective);
         } catch (AiStateUnavailableException ex) {
-            if (!com.example.configmgr.ai.tool.ToolOutcome.CODE_CREATE_TASK_TURN_LIMIT.equals(effective.effectiveCode())) {
+            if (ObjectUtils.notEqual(com.example.configmgr.ai.tool.ToolOutcome.CODE_CREATE_TASK_TURN_LIMIT, effective.effectiveCode())) {
                 throw ex;
             }
             log.warn("resume tool result emission unconfirmed; preserving suspended batch for retry runId={} toolCallId={}",
@@ -2690,7 +2690,7 @@ public class ResumeService {
             // 会话门（与 resumeInternal 同形：抢不到就不是这一拍的事）
             if (this.sessionGate != null) {
                 SessionGate.Busy busy = this.sessionGate.acquire(snapshot.getSessionId(), runId, gateToken);
-                if (busy != null && !runId.equals(busy.runId())) {
+                if (busy != null && ObjectUtils.notEqual(runId, busy.runId())) {
                     log.info("cancel finalize deferred: session gate held by another run runId={} heldBy={} (handoff retries bounded)", runId,
                             busy.runId());
                     return new CancelAdmission(snapshot, null, false, CancelFinalize.SESSION_BUSY);

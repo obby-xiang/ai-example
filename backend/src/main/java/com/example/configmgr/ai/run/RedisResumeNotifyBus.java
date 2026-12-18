@@ -3,6 +3,7 @@ package com.example.configmgr.ai.run;
 import com.example.configmgr.ai.tenant.TenantUser;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -155,7 +156,7 @@ public class RedisResumeNotifyBus implements ResumeNotifyBus {
     }
 
     private void dispatchPayload(String runId, Consumer<String> onNotify, String payload) {
-        if (StringUtils.isNotEmpty(payload) && !payload.equals(runId)) {
+        if (StringUtils.isNotEmpty(payload) && ObjectUtils.notEqual(payload, runId)) {
             log.warn("resume notify ignored unexpected payload runId={}", runId);
             return;
         }

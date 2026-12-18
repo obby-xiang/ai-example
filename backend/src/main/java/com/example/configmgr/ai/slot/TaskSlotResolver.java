@@ -145,7 +145,7 @@ public class TaskSlotResolver {
             return List.of();
         }
         Long boundTaskId = JsonValues.longValueExact(context.getExtra().get(CREATE_TASK_TASK_ID_KEY));
-        if (boundTaskId == null || !boundTaskId.equals(context.getTaskId())) {
+        if (boundTaskId == null || ObjectUtils.notEqual(boundTaskId, context.getTaskId())) {
             return List.of();
         }
         List<String> out = new ArrayList<>();

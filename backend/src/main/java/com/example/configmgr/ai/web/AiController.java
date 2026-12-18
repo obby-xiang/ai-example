@@ -926,7 +926,7 @@ public class AiController {
     private ResponseEntity<?> applyWorkspaceContext(String runId, AiChatRequest.Context raw, PendingToolCall entry,
                                                     String expectedKind) {
         if (raw == null || entry == null || expectedKind == null
-                || (entry.getKind() != null && !expectedKind.equals(entry.getKind()))
+                || (entry.getKind() != null && ObjectUtils.notEqual(expectedKind, entry.getKind()))
                 || !PendingToolCall.PENDING.equals(entry.getStatus())) {
             return null;
         }

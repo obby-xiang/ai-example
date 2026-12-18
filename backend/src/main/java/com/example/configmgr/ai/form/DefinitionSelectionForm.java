@@ -456,7 +456,7 @@ public class DefinitionSelectionForm extends HostForm {
         }
         for (PendingToolCall settled : settledBatch) {
             if (settled != null && AiToolNames.NAVIGATE_TO.equals(settled.getName())
-                    && (excludedToolCallId == null || !excludedToolCallId.equals(settled.getToolCallId()))) {
+                    && (excludedToolCallId == null || ObjectUtils.notEqual(excludedToolCallId, settled.getToolCallId()))) {
                 return true;
             }
         }

@@ -1813,7 +1813,7 @@ public class RunStore {
             throw new IllegalStateException("Refusing to write run snapshot without a snapshot record runId="
                     + snapshot.getRunId() + " (currentIdentity=" + current + ")");
         }
-        if (current != null && !owner.equals(current)) {
+        if (current != null && ObjectUtils.notEqual(owner, current)) {
             throw new IllegalStateException("Refusing to write a run snapshot owned by another identity runId=" + snapshot.getRunId() + " (recordOwner="
                     + owner + ", currentIdentity=" + current + "): run keys include identity in their hash tag; writing with the wrong identity could overwrite another owner's run");
         }
@@ -2861,7 +2861,7 @@ public class RunStore {
         try {
             String key = sessionCurrentKey(sessionId);
             String value = this.redis.opsForValue().get(key);
-            if (!runId.equals(value)) {
+            if (ObjectUtils.notEqual(runId, value)) {
                 return;
             }
             this.redis.execute(SESSION_CURRENT_CAS_PEXPIRE_SCRIPT, List.of(key), runId,
@@ -2934,7 +2934,7 @@ public class RunStore {
             // 终态轮先摘出活跃索引（幂等）：即使索引当前指向别人，也不该把已终态的轮留在候选里。
             forgetActiveRun(sessionId, runId);
             String value = this.redis.opsForValue().get(key);
-            if (!runId.equals(value)) {
+            if (ObjectUtils.notEqual(runId, value)) {
                 return;
             }
             Set<ZSetOperations.TypedTuple<String>> ordered = activeRunOrder(sessionId);
@@ -3039,7 +3039,7 @@ public class RunStore {
                 tied.clear();
                 tieScore = score;
             }
-            if (!excludeRunId.equals(candidateId)) {
+            if (ObjectUtils.notEqual(excludeRunId, candidateId)) {
                 tied.add(candidateId);
             }
         }
@@ -3170,7 +3170,7 @@ public class RunStore {
         }
         // 归属复核（纵深防御）：键面已经按身份分开，这里再核一次记录里的身份，
         // 拒绝"键对了但记录不是我的"与"无归属快照进入身份读路径"。
-        if (expected != null && !expected.equals(recordIdentityOf(snapshot))) {
+        if (expected != null && ObjectUtils.notEqual(expected, recordIdentityOf(snapshot))) {
             log.warn("snapshot owner mismatch runId={} (recorded identity differs from expected): treating "
                     + "as absent; unowned/foreign snapshots must not enter the new-identity read path", runId);
             return null;
@@ -3538,7 +3538,7 @@ public class RunStore {
             throw new IllegalArgumentException("Run deletion requires an identity runId=" + runId);
         }
         RunSnapshot snapshot = readForDelete(runId, identity);
-        if (snapshot != null && !identity.equals(recordIdentityOf(snapshot))) {
+        if (snapshot != null && ObjectUtils.notEqual(identity, recordIdentityOf(snapshot))) {
             // 记录在（且是从调用线程身份那一侧读到的）却与给定删除身份不符 ⇒ 拒绝。
             // 静默 no-op 会让销毁报告"成功"而这一轮的数据仍在。
             throw new IllegalStateException("Refusing identity " + identity + " to delete a run it does not own runId=" + runId
@@ -3986,7 +3986,7 @@ public class RunStore {
     public record RunListPage(List<RunListEntry> entries, long offset, int limit, long nextOffset, boolean complete) {
 
         public RunListPage {
-            entries = entries == null ? List.of() : List.copyOf(entries);
+            entries = List.copyOf(CollectionUtils.emptyIfNull(entries));
         }
 
         /**
@@ -5069,7 +5069,7 @@ public class RunStore {
         if (owner.state() == SnapshotOwner.State.UNREADABLE) {
             throw new AiStateUnavailableException("Tool result ownership cannot be confirmed; retry later");
         }
-        if (owner.state() != SnapshotOwner.State.ATTRIBUTED || !sessionId.equals(owner.sessionId())) {
+        if (owner.state() != SnapshotOwner.State.ATTRIBUTED || ObjectUtils.notEqual(sessionId, owner.sessionId())) {
             throw new ResourceNotFoundException("The run does not exist under the current identity or read access is denied");
         }
         ToolResultSource source = readToolResultSource(runId, toolCallId);
@@ -5234,7 +5234,7 @@ public class RunStore {
                     parser.skipChildren();
                 }
             }
-            if (!org.springframework.ai.chat.messages.MessageType.TOOL.name().equals(type) || candidate == null) {
+            if (ObjectUtils.notEqual(org.springframework.ai.chat.messages.MessageType.TOOL.name(), type) || candidate == null) {
                 return null;
             }
             return isReadEnvelopeTruncated(candidate.responseData());

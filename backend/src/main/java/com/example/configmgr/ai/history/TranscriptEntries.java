@@ -19,6 +19,7 @@ import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.ListUtils;
 import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.BooleanUtils;
+import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
@@ -543,7 +544,7 @@ public final class TranscriptEntries {
             }
             Map<String, Object> merged = new LinkedHashMap<>(currentState);
             carryPreflightState(merged, older);
-            if (!merged.equals(currentState)) {
+            if (ObjectUtils.notEqual(merged, currentState)) {
                 states.put(previousState.getKey(), merged);
                 changed = true;
             }

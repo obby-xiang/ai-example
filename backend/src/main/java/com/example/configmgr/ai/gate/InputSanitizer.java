@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.gate;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import org.apache.commons.lang3.ObjectUtils;
 import org.springframework.stereotype.Component;
 
 import java.text.Normalizer;
@@ -102,7 +103,7 @@ public class InputSanitizer {
                 break;
             }
         }
-        return new Result(current, raw.length(), removedFormat, removedControl, !current.equals(raw));
+        return new Result(current, raw.length(), removedFormat, removedControl, ObjectUtils.notEqual(current, raw));
     }
 
     /**

@@ -6,6 +6,7 @@ import com.example.configmgr.common.GraphemeText;
 import io.micrometer.observation.ObservationRegistry;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.ai.chat.client.ChatClient;
@@ -515,7 +516,7 @@ public class AiProviderRegistry {
     }
 
     private static void mergeRequestExtraBody(OpenAiChatOptions options, Map<String, Object> requestExtraBody) {
-        if (requestExtraBody == null || requestExtraBody.isEmpty()) {
+        if (MapUtils.isEmpty(requestExtraBody)) {
             return;
         }
         Map<String, Object> merged = new LinkedHashMap<>(ObjectUtils.getIfNull(options.getExtraBody(), Map.of()));

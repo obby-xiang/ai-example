@@ -711,7 +711,7 @@ public class KbService {
             for (Path path : (Iterable<Path>) children::iterator) {
                 budget.check();
                 if (Files.isDirectory(path) && Strings.CS.startsWith(path.getFileName().toString(), "build-")
-                        && (live == null || !path.equals(live))) {
+                        && (live == null || ObjectUtils.notEqual(path, live))) {
                     deleteRecursively(path, budget);
                 }
             }

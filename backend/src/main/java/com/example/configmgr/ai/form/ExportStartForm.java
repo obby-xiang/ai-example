@@ -322,13 +322,13 @@ public class ExportStartForm extends HostForm {
             return null;
         }
         String expected = toolCallId(runId, taskId);
-        if (!expected.equals(pending.getToolCallId())) {
+        if (ObjectUtils.notEqual(expected, pending.getToolCallId())) {
             return null;
         }
         PendingToolCall stored = store.pending(runId, expected);
         if (stored == null
                 || !stored.isHostIssued()
-                || !expected.equals(stored.getToolCallId())
+                || ObjectUtils.notEqual(expected, stored.getToolCallId())
                 || !AiToolNames.START_EXPORT.equals(stored.getName())
                 || !PendingToolCall.KIND_CONFIRM.equals(stored.getKind())) {
             return null;
@@ -345,7 +345,7 @@ public class ExportStartForm extends HostForm {
      */
     private PendingToolCall reusableHostLaunch(List<PendingToolCall> pendings, String runId, String toolCallId) {
         for (PendingToolCall pending : ObjectUtils.getIfNull(pendings, List.<PendingToolCall>of())) {
-            if (pending == null || !toolCallId.equals(pending.getToolCallId())) {
+            if (pending == null || ObjectUtils.notEqual(toolCallId, pending.getToolCallId())) {
                 continue;
             }
             PendingToolCall stored = hostLaunchEntry(this.store, runId, pending);

@@ -984,7 +984,7 @@ public class ToolPreflightService {
     private String summarizeConditionValue(String label, String operator, String operatorLabel,
                                            JsonNode valueNode, boolean english) {
         List<String> values = conditionValues(valueNode);
-        if (values == null || values.isEmpty()) {
+        if (CollectionUtils.isEmpty(values)) {
             return null;
         }
         String joined = StringUtils.join(values, english ? ", " : "、");
@@ -1048,7 +1048,7 @@ public class ToolPreflightService {
             List<String> values = new ArrayList<>(valueNode.size());
             for (JsonNode item : valueNode) {
                 String value = scalarText(item);
-                if (value == null || value.isEmpty()) {
+                if (StringUtils.isEmpty(value)) {
                     return null;
                 }
                 values.add(value);
@@ -1460,7 +1460,7 @@ public class ToolPreflightService {
             return null;
         }
         List<String> values = conditionValues(AiJsonUtils.OBJECT_MAPPER.valueToTree(condition.getValue()));
-        if (values == null || values.isEmpty()) {
+        if (CollectionUtils.isEmpty(values)) {
             return null;
         }
         ObjectNode entry = AiJsonUtils.OBJECT_MAPPER.createObjectNode();
@@ -1530,7 +1530,7 @@ public class ToolPreflightService {
         boolean known = false;
         try {
             for (TaskFile file : this.taskFileRepository.findByTaskId(taskId)) {
-                if (!fileType.equals(file.getFileType()) || file.getRowCount() == null) {
+                if (ObjectUtils.notEqual(fileType, file.getFileType()) || file.getRowCount() == null) {
                     continue;
                 }
                 rows += file.getRowCount();

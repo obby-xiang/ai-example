@@ -4,6 +4,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.slf4j.MDC;
 import com.example.configmgr.ai.run.InstanceId;
 import org.apache.commons.collections4.MapUtils;
+import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.math.NumberUtils;
 import org.apache.commons.lang3.StringUtils;
 
@@ -83,7 +84,7 @@ public final class AiTrace {
         if (StringUtils.isBlank(runId)) {
             return;
         }
-        if (!runId.equals(MDC.get(RUN_ID))) {
+        if (ObjectUtils.notEqual(runId, MDC.get(RUN_ID))) {
             MDC.remove(SESSION_ID);
             MDC.put(RUN_ID, runId);
         }

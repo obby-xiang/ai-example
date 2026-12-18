@@ -4215,7 +4215,7 @@ public class ResilientChatService {
                 || CollectionUtils.isEmpty(persisted.segments())
                 || !hasKnownSegmentRequirements(entry) || !hasKnownSegmentRequirements(persisted)
                 || !hasSameTranscriptReasoningVisibility(entry, persisted)
-                || !entry.toolCallStates().keySet().equals(persisted.toolCallStates().keySet())
+                || ObjectUtils.notEqual(entry.toolCallStates().keySet(), persisted.toolCallStates().keySet())
                 || requiredCalls.stream().anyMatch(call -> call == null || StringUtils.isBlank(call.id()))) {
             return null;
         }
@@ -4226,8 +4226,9 @@ public class ResilientChatService {
                 .map(TranscriptEntry.ToolCallView::id).toList();
         List<String> segmentToolIds = persisted.segments().stream().filter(segment -> "tool".equals(segment.kind()))
                 .map(TranscriptEntry.SegmentView::toolCallId).toList();
-        if (!toolIds.equals(persistedToolIds) || !requiredIds.equals(persistedRequiredIds)
-                || !requiredIds.equals(segmentToolIds)
+        if (ObjectUtils.notEqual(toolIds, persistedToolIds)
+                || ObjectUtils.notEqual(requiredIds, persistedRequiredIds)
+                || ObjectUtils.notEqual(requiredIds, segmentToolIds)
                 || !isPersistedSegmentContentComplete(persisted.segments(), persisted.text(), persisted.reasoning())) {
             return null;
         }
@@ -6190,7 +6191,7 @@ public class ResilientChatService {
         }
         // B1 / I6：同会话其他活跃 run 的未决条目同样不得清除（用户可能正在那张卡上复核）
         for (String active : protectedActiveRunIds(runId, sessionId)) {
-            if (!active.equals(runId)) {
+            if (ObjectUtils.notEqual(active, runId)) {
                 collectPendingIds(ids, active);
             }
         }

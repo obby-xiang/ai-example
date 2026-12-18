@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.slot;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.ListUtils;
 
 import java.util.List;
@@ -22,7 +23,7 @@ public record SlotDefinition(@JsonProperty("code") String code, @JsonProperty("n
     }
 
     public SlotDefinition {
-        fields = fields == null ? List.of() : List.copyOf(fields);
+        fields = List.copyOf(CollectionUtils.emptyIfNull(fields));
     }
 
     /**

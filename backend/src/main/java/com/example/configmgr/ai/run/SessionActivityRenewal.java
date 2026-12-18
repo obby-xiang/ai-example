@@ -21,6 +21,7 @@ import io.lettuce.core.cluster.api.async.RedisClusterAsyncCommands;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.connection.RedisConnection;
@@ -1064,7 +1065,7 @@ public class SessionActivityRenewal {
      */
     private Set<String> contentKeys(long tenantId, long userId, String sessionId, String dataKey, String gateKey) {
         Set<String> keys = new LinkedHashSet<>();
-        if (StringUtils.isNotBlank(dataKey) && !dataKey.equals(gateKey)) {
+        if (StringUtils.isNotBlank(dataKey) && ObjectUtils.notEqual(dataKey, gateKey)) {
             keys.add(dataKey);
         }
         keys.add(TenantKeyScope.scoped(RunStore.SESSION_CURRENT_PREFIX, tenantId, userId, sessionId));

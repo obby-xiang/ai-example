@@ -398,7 +398,7 @@ public class RunSnapshot {
     }
 
     public Map<String, Object> getRequestExtraBody() {
-        return this.requestExtraBody == null || this.requestExtraBody.isEmpty() ? Map.of()
+        return MapUtils.isEmpty(this.requestExtraBody) ? Map.of()
                 : Collections.unmodifiableMap(new LinkedHashMap<>(this.requestExtraBody));
     }
 
@@ -406,7 +406,7 @@ public class RunSnapshot {
      * Jackson 恢复入口：只承载扩展值本身；presence 由同名必需字段单独恢复。
      */
     public void setRequestExtraBody(Map<String, Object> requestExtraBody) {
-        this.requestExtraBody = requestExtraBody == null || requestExtraBody.isEmpty() ? Map.of()
+        this.requestExtraBody = MapUtils.isEmpty(requestExtraBody) ? Map.of()
                 : Collections.unmodifiableMap(new LinkedHashMap<>(requestExtraBody));
     }
 

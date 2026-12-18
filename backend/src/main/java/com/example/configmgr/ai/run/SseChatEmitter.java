@@ -3872,7 +3872,7 @@ public class SseChatEmitter {
         }
         List<Long> expected = transcriptSegmentSeqs(groups.getFirst());
         for (int i = 1; i < groups.size(); i++) {
-            if (!expected.equals(transcriptSegmentSeqs(groups.get(i)))) {
+            if (ObjectUtils.notEqual(expected, transcriptSegmentSeqs(groups.get(i)))) {
                 return false;
             }
         }
@@ -4072,7 +4072,7 @@ public class SseChatEmitter {
             StringBuilder actualReasoning = new StringBuilder();
             for (int i = start; i < timeline.size(); i++) {
                 TranscriptSegment segment = timeline.get(i);
-                if (segment.entryId == null || "tool".equals(segment.kind) || !first.entryId.equals(segment.entryId)) {
+                if (segment.entryId == null || "tool".equals(segment.kind) || ObjectUtils.notEqual(first.entryId, segment.entryId)) {
                     break;
                 }
                 if ("text".equals(segment.kind)) {
@@ -4150,7 +4150,7 @@ public class SseChatEmitter {
         String owner = null;
         for (List<TranscriptSegment> timeline : List.of(first, second)) {
             for (String candidate : transcriptToolOwners(timeline, calls)) {
-                if (candidate != null && owner != null && !owner.equals(candidate)) {
+                if (candidate != null && owner != null && ObjectUtils.notEqual(owner, candidate)) {
                     return true;
                 }
                 if (candidate != null) {
@@ -4918,7 +4918,7 @@ public class SseChatEmitter {
         StringBuilder actualText = new StringBuilder();
         StringBuilder actualReasoning = new StringBuilder();
         for (TranscriptSegment segment : candidate) {
-            if (segment.entryId != null && !segment.entryId.equals(entryId)) {
+            if (segment.entryId != null && ObjectUtils.notEqual(segment.entryId, entryId)) {
                 return false;
             }
             switch (segment.kind) {
@@ -5982,7 +5982,7 @@ public class SseChatEmitter {
      * 与本地实时帧共用同一把 {@link #emitLock} 串行入队（FIFO、seq 单调）。
      */
     void onWake(String runId, long upperBoundSeq) {
-        if (!this.runId.equals(runId)) {
+        if (ObjectUtils.notEqual(this.runId, runId)) {
             return;
         }
         long now = System.currentTimeMillis();

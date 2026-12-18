@@ -633,7 +633,7 @@ public class AiTaskCreationStore implements DisposableBean {
     }
 
     private static SlotView parseSlot(List<?> raw) {
-        String rawStatus = String.valueOf(raw.get(0));
+        String rawStatus = String.valueOf(raw.getFirst());
         Status status = Status.fromWire(rawStatus);
         String key = String.valueOf(raw.get(1));
         String target = String.valueOf(raw.get(2));

@@ -400,7 +400,7 @@ public final class ContextCompactor {
             return ObjectUtils.getIfNull(request.messages(), List.of());
         }
         return request.messages().stream()
-                .filter(message -> !request.runId().equals(message.getMetadata().get(RunMemoryMerge.RUN_ID_KEY)))
+                .filter(message -> ObjectUtils.notEqual(request.runId(), message.getMetadata().get(RunMemoryMerge.RUN_ID_KEY)))
                 .toList();
     }
 

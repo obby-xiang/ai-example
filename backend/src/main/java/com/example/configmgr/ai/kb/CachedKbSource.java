@@ -6,6 +6,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import com.google.common.util.concurrent.MoreExecutors;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.Strings;
 import org.springframework.scheduling.concurrent.CustomizableThreadFactory;
@@ -165,7 +166,7 @@ public class CachedKbSource implements KbSource, AutoCloseable {
             return coldStart(previousEtag, budget);
         }
         String version = this.cache.corpusVersion();
-        if (!this.reconcileAfterDirect && version != null && !version.equals(this.lastSeenVersion)) {
+        if (!this.reconcileAfterDirect && version != null && ObjectUtils.notEqual(version, this.lastSeenVersion)) {
             return fromCache("Cached manifest is unreadable after a version change");
         }
         if (!this.reconcileAfterDirect && isHttp() && !force

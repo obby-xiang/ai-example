@@ -299,7 +299,7 @@ public class RunContextRefresher {
         extra.put(EXTRA_CREATE_TASK_DEF_CODES, defCodes);
         boolean selectionUpdate = isContinuation(settled, task.getId())
                 && (clear || (requested.isPresent() && CollectionUtils.isNotEmpty(requested.get().codes())
-                && !defCodes.equals(TaskSlotResolver.savedDefCodes(task))));
+                && ObjectUtils.notEqual(defCodes, TaskSlotResolver.savedDefCodes(task))));
         if (selectionUpdate) {
             // 续接的明确修改/清空是用户期望的最终集合：选择卡精确预填，提交后写回任务。
             // 明确清空必须 0 勾选（selectionInitialized=true），不能回落成默认全选。

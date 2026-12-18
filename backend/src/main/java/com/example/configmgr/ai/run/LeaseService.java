@@ -780,7 +780,7 @@ public class LeaseService {
             // （整轮静默退化为进程内互斥，最难查）。无 tag 的资源锁同理（没有同槽的 fence）。
             // 这是编程错误，不是运行时降级面，故在 try 之外直接抛。
             String fenceTag = hashTagOf(fenceKey);
-            if (leaseTag == null || !leaseTag.equals(fenceTag)) {
+            if (leaseTag == null || ObjectUtils.notEqual(leaseTag, fenceTag)) {
                 throw new IllegalArgumentException("fenceKey must share the lease key slot (same hash tag): key=" + key
                         + " tag=" + leaseTag + ", fence=" + fenceKey + " tag=" + fenceTag);
             }
@@ -846,7 +846,7 @@ public class LeaseService {
                 log.warn("lease current value malformed key={} value={} (treating as held; not stealing another owner's lease)", key, current);
                 return new AcquireResult(AcquireOutcome.HELD_ELSEWHERE, null);
             }
-            if (!holder.equals(present.owner())) {
+            if (ObjectUtils.notEqual(holder, present.owner())) {
                 return new AcquireResult(AcquireOutcome.HELD_ELSEWHERE, null);
             }
             // 视图丢失但 Redis 里仍是自己那一任：重入，created=false（没有释放权）
@@ -873,7 +873,7 @@ public class LeaseService {
             log.warn("lease script returned empty key={} owner={} (treating as held; not stealing another owner's lease)", key, holder);
             return new AcquireResult(AcquireOutcome.HELD_ELSEWHERE, null);
         }
-        if (!holder.equals(current.owner())) {
+        if (ObjectUtils.notEqual(holder, current.owner())) {
             return new AcquireResult(AcquireOutcome.HELD_ELSEWHERE, null);
         }
         this.held.put(viewKey, current);

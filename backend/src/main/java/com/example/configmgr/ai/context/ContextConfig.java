@@ -3,6 +3,7 @@ package com.example.configmgr.ai.context;
 import com.example.configmgr.ai.config.AiConfigService;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.db.AiProviderModel;
+import org.apache.commons.lang3.ObjectUtils;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -70,7 +71,8 @@ public class ContextConfig {
     private static Integer maxContextOf(AiConfigService service, Long providerId, String modelId) {
         AiConfigService.ConfigSnapshot snapshot = service.current();
         for (AiProviderModel model : snapshot.models()) {
-            if (!providerId.equals(model.getProviderId()) || !modelId.equals(model.getModelId())) {
+            if (ObjectUtils.notEqual(providerId, model.getProviderId())
+                    || ObjectUtils.notEqual(modelId, model.getModelId())) {
                 continue;
             }
             Integer maxContext = model.getMaxContext();

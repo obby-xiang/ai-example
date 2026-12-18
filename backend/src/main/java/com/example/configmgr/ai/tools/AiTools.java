@@ -32,6 +32,7 @@ import com.example.configmgr.task.entity.TaskFile;
 import com.example.configmgr.task.service.TaskService;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.BooleanUtils;
+import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.annotation.Tool;
@@ -482,7 +483,7 @@ public class AiTools {
         Long currentTaskId = envelope == null ? null : JsonValues.longValueExact(envelope.context().get("taskId"));
         try {
             if (continuationOfTaskId != null
-                    && (continuationOfTaskId <= 0L || !continuationOfTaskId.equals(currentTaskId))) {
+                    && (continuationOfTaskId <= 0L || ObjectUtils.notEqual(continuationOfTaskId, currentTaskId))) {
                 throw new ConflictException(ErrorCodes.TARGET_INVALID,
                         "Task #" + continuationOfTaskId
                                 + " is not the task bound to the current context; no task was created or continued");

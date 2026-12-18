@@ -2204,7 +2204,7 @@ public class ConfirmGate {
             return false;
         }
         for (int index = 0; index < expected.size(); index++) {
-            if (!expected.get(index).defCode().equals(actual.get(index).defCode())) {
+            if (ObjectUtils.notEqual(expected.get(index).defCode(), actual.get(index).defCode())) {
                 return false;
             }
         }

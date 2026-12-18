@@ -310,7 +310,7 @@ public class TaskService {
 
     private CreateOutcome resolveBoundWinner(SlotView view, Task existing, String key, Long continuationTaskId) {
         requireMatchingContinuationTarget(existing.getId(), continuationTaskId);
-        if (!Objects.equals(key, view.key())) {
+        if (ObjectUtils.notEqual(key, view.key())) {
             throw new ConflictException(ErrorCodes.CREATE_TASK_CONFLICT,
                     "Task #" + existing.getId() + " was already created in this turn; no task was created. "
                             + "Use navigate_to to open the existing task, or start a new turn.");
@@ -1031,7 +1031,7 @@ public class TaskService {
                     "expectedJobIds must not contain null or duplicate job IDs");
         }
         Set<Long> actualJobIds = Set.copyOf(jobs.stream().map(Job::getId).toList());
-        if (!actualJobIds.equals(expectedJobIds)) {
+        if (ObjectUtils.notEqual(actualJobIds, expectedJobIds)) {
             throw new ConflictException(ErrorCodes.TASK_JOB_SET_CHANGED,
                     "Task #" + taskId + " job set changed; deletion was refused");
         }

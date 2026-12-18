@@ -495,7 +495,7 @@ public class FrameWakeListener {
                 return;
             }
             bucket.pendingWakeUpper = Math.max(bucket.pendingWakeUpper, upperBoundSeq);
-            if (!identity.equals(bucket.identity) || bucket.generation != generation
+            if (ObjectUtils.notEqual(identity, bucket.identity) || bucket.generation != generation
                     || !isLiveSubscribed(bucket) || bucket.targets.isEmpty() || bucket.wakeDispatching) {
                 return;
             }

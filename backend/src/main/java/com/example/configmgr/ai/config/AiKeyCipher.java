@@ -3,6 +3,8 @@ package com.example.configmgr.ai.config;
 import com.example.configmgr.common.ErrorCodes;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.codec.binary.Hex;
+import org.apache.commons.lang3.ArrayUtils;
+import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.env.Environment;
@@ -206,11 +208,11 @@ public class AiKeyCipher {
      */
     public String decrypt(String envelope, String providerCode, String keyRef) {
         byte[] kek = requireKek();
-        String[] parts = envelope == null ? new String[0] : envelope.split("\\.");
+        String[] parts = ArrayUtils.nullToEmpty(envelope == null ? null : envelope.split("\\."));
         if (parts.length != 4 || !ENVELOPE_VERSION.equals(parts[0])) {
             throw new KeyCipherException(CODE_KEY_UNREADABLE, "Invalid ciphertext envelope format");
         }
-        if (!this.kid.equals(parts[1])) {
+        if (ObjectUtils.notEqual(this.kid, parts[1])) {
             // P1 单 kid：kid 不认识 = 这把钥匙不在本进程手里，绝不猜
             throw new KeyCipherException(CODE_KEY_UNREADABLE, "Ciphertext kid does not match this process KEK; restart with the correct KEK or re-enter the key");
         }

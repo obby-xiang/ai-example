@@ -10,6 +10,7 @@ import com.example.configmgr.ai.tenant.RunIdentityScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -266,7 +267,7 @@ public class ResumeNotifyListener {
 
     private void onNotification(RegistrationKey key, String payload) {
         flushPendingCloses();
-        if (StringUtils.isNotEmpty(payload) && !payload.equals(key.runId())) {
+        if (StringUtils.isNotEmpty(payload) && ObjectUtils.notEqual(payload, key.runId())) {
             log.warn("resume notify ignored unexpected payload runId={}", key.runId());
             return;
         }

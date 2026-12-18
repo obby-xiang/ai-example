@@ -5,6 +5,7 @@ import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.common.ErrorCodes;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 
 import java.util.ArrayList;
@@ -463,13 +464,13 @@ public final class GenerativeFormRules {
             }
         }
         Set<String> expectedCodes = expectedSnapshotCodes(defCodes);
-        if (!seenCodes.equals(optionValues)) {
+        if (ObjectUtils.notEqual(seenCodes, optionValues)) {
             Set<String> missing = new LinkedHashSet<>(optionValues);
             missing.removeAll(seenCodes);
             issues.add(snapshotInvalid(DISPLAY_SNAPSHOT_KEY + " 必须覆盖当次 options 的全量行（缺少："
                     + StringUtils.join(missing, ", ") + "）"));
         }
-        if (!selectedCodes.equals(expectedCodes)) {
+        if (ObjectUtils.notEqual(selectedCodes, expectedCodes)) {
             issues.add(snapshotInvalid(DISPLAY_SNAPSHOT_KEY + " 的 selected=true 项必须与 defCodes 精确一致"));
         }
         return issues;

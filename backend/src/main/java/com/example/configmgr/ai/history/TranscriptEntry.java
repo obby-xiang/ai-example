@@ -47,11 +47,11 @@ public record TranscriptEntry(@JsonProperty("entryId") String entryId, @JsonProp
                               @JsonProperty("origin") String origin) {
 
     public TranscriptEntry {
-        toolCalls = toolCalls == null || toolCalls.isEmpty() ? List.of()
+        toolCalls = CollectionUtils.isEmpty(toolCalls) ? List.of()
                 : Collections.unmodifiableList(new ArrayList<>(toolCalls));
-        toolCallStates = toolCallStates == null || toolCallStates.isEmpty() ? Map.of()
+        toolCallStates = MapUtils.isEmpty(toolCallStates) ? Map.of()
                 : Collections.unmodifiableMap(new LinkedHashMap<>(toolCallStates));
-        segments = segments == null || segments.isEmpty() ? List.of()
+        segments = CollectionUtils.isEmpty(segments) ? List.of()
                 : Collections.unmodifiableList(new ArrayList<>(segments));
     }
 
@@ -151,7 +151,7 @@ public record TranscriptEntry(@JsonProperty("entryId") String entryId, @JsonProp
     public record SegmentPresence(@JsonProperty("isPresent") boolean isPresent,
                                   @JsonProperty("values") List<SegmentView> values) {
         public SegmentPresence {
-            values = values == null || values.isEmpty() ? List.of()
+            values = CollectionUtils.isEmpty(values) ? List.of()
                     : Collections.unmodifiableList(new ArrayList<>(values));
         }
 

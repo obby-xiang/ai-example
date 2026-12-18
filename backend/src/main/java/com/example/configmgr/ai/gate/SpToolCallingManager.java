@@ -1964,7 +1964,7 @@ public class SpToolCallingManager implements ToolCallingManager {
     }
 
     private static void requireMatchingBudgetIds(List<String> modelIds, List<String> persistedIds, String action) {
-        if (!modelIds.equals(persistedIds)) {
+        if (ObjectUtils.notEqual(modelIds, persistedIds)) {
             throw new StreamViolationException(StreamViolationException.STATE_UNAVAILABLE,
                     "In-turn budget " + action + " could not be mapped to the persisted history");
         }
@@ -1976,7 +1976,7 @@ public class SpToolCallingManager implements ToolCallingManager {
                     "In-turn budget hard trim could not be mapped to the persisted history");
         }
         if (modelTrim.isChanged() && (modelTrim.droppedTurns() != persistedTrim.droppedTurns()
-                || !budgetTurnStructure(modelTrim.messages()).equals(budgetTurnStructure(persistedTrim.messages())))) {
+                || ObjectUtils.notEqual(budgetTurnStructure(modelTrim.messages()), budgetTurnStructure(persistedTrim.messages())))) {
             throw new StreamViolationException(StreamViolationException.STATE_UNAVAILABLE,
                     "In-turn budget hard trim could not be mapped to the persisted history");
         }
@@ -4944,7 +4944,7 @@ public class SpToolCallingManager implements ToolCallingManager {
      */
     private static AssistantMessage assistantWithTurnContent(AssistantMessage assistant, String turnText,
                                                              String turnReasoning, boolean suppressReasoning) {
-        boolean replaceText = StringUtils.isNotEmpty(turnText) && !turnText.equals(assistant.getText());
+        boolean replaceText = StringUtils.isNotEmpty(turnText) && ObjectUtils.notEqual(turnText, assistant.getText());
         Object currentReasoning = assistant.getMetadata().get("reasoningContent");
         String currentReasoningText = currentReasoning instanceof String text ? text : null;
         boolean replaceReasoning = StringUtils.isNotEmpty(turnReasoning)

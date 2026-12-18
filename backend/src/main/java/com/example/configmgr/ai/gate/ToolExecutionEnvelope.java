@@ -5,6 +5,7 @@ import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -220,7 +221,7 @@ public record ToolExecutionEnvelope(@JsonProperty("runId") String runId,
         if (this.runId == null || this.createdBy == null) {
             return false;
         }
-        if (expectedRunId != null && !expectedRunId.equals(this.runId)) {
+        if (expectedRunId != null && ObjectUtils.notEqual(expectedRunId, this.runId)) {
             return false;
         }
         return Objects.equals(this.createdBy, instanceId);
@@ -246,7 +247,7 @@ public record ToolExecutionEnvelope(@JsonProperty("runId") String runId,
     }
 
     private static Map<String, Object> copyOf(Map<String, Object> source) {
-        return source == null || source.isEmpty() ? Map.of()
+        return MapUtils.isEmpty(source) ? Map.of()
                 : Collections.unmodifiableMap(new LinkedHashMap<>(source));
     }
 

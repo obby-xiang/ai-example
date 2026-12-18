@@ -731,7 +731,7 @@ public class AiConfigWriter {
         this.modelRepository.findByProviderId(providerId)
                 .stream()
                 .filter(AiProviderModel::isDefault)
-                .filter(model -> exceptId == null || !exceptId.equals(model.getId()))
+                .filter(model -> exceptId == null || ObjectUtils.notEqual(exceptId, model.getId()))
                 .forEach(model -> {
                     model.setDefault(false);
                     this.modelRepository.saveAndFlush(model);

@@ -5,6 +5,7 @@ import com.example.configmgr.ai.web.AiChatRequest;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
+import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Component;
 
@@ -143,7 +144,7 @@ public class ContextFieldGate {
             i += Character.charCount(codePoint);
         }
         String text = out.toString();
-        if (!text.equals(raw)) {
+        if (ObjectUtils.notEqual(text, raw)) {
             reasons.add("step");
         }
         return text;

@@ -879,7 +879,7 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
                 ? assistant.getToolCalls() : List.of();
         List<AssistantMessage.ToolCall> rightCalls = right instanceof AssistantMessage assistant
                 ? assistant.getToolCalls() : List.of();
-        if (!leftCalls.equals(rightCalls)) {
+        if (ObjectUtils.notEqual(leftCalls, rightCalls)) {
             return false;
         }
         List<ToolResponseMessage.ToolResponse> leftResponses = left instanceof ToolResponseMessage toolResponse
@@ -891,7 +891,7 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
 
     private List<String> readRawWindowBounded(String finalKey) {
         List<String> raw = this.redis.opsForList().range(finalKey, 0L, WINDOW_READ_BUDGET);
-        if (raw == null || raw.isEmpty()) {
+        if (CollectionUtils.isEmpty(raw)) {
             return List.of();
         }
         if (raw.size() > WINDOW_READ_BUDGET) {

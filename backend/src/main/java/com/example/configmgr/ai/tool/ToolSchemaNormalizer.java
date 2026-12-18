@@ -4,6 +4,7 @@ import com.example.configmgr.ai.config.ProtocolJson;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.math.NumberUtils;
 
@@ -124,7 +125,7 @@ public final class ToolSchemaNormalizer {
             JsonNode atRoot = rootDefs.get(name);
             if (atRoot == null) {
                 rootDefs.set(name, definition.deepCopy());
-            } else if (!atRoot.equals(definition)) {
+            } else if (ObjectUtils.notEqual(atRoot, definition)) {
                 throw new IllegalStateException("Tool " + toolName + " inputSchema has conflicting " + DEFS_KEY
                         + " definitions named " + name + " at parameter-level " + site.path
                         + " and the document root or another location. Definitions with different content cannot be merged; "
