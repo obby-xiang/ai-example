@@ -493,7 +493,7 @@ export function abandonInFlightFrontendTools(): void {
  * 也被如实写进超时文案的"已等待 N 秒"。
  *
  * 主动超时收口不依赖执行器 settle，也不依赖它 reject。这条性质在批 A
- * （W-01 即发即回）之后依然是必需的：`download_export_files` 的执行器只等前置校验
+ * 即发即回之后依然是必需的：`download_export_files` 的执行器只等前置校验
  * （`ExportWizardView#ensureTaskBoundForTool` 的串行 HTTP 可以很长），而"等它 settle"
  * 或"等它 reject"都不能当作超时判定的依据 —— 计时器到点即产出超时结局，回灌才不会迟到。
  *
@@ -563,7 +563,7 @@ async function runWithBudget(
  * 名单对应两条**实际可达**的路由命名面：登记工具 `download_export_files`（路由 1）与
  * ui_event 同名动作 `download`（路由 3）。
  *
- * R-156 换名（`download_export_file` → `download_export_files`，1 码 xlsx / ≥2 码 zip 单工具）
+ * `download_export_file` → `download_export_files` 换名（1 码 xlsx / ≥2 码 zip 单工具）
  * 后，**旧名已从本名单移除**：它不再登记于 `FRONTEND_TOOLS`，也不在 `WORKSPACE_ACTION_ALIASES`
  * （该表只归一 restore_task / open_page），送进来会立刻落到"未知前端工具"的 unavailable
  * 结局、预算不介入，**达不成超时文案** —— 保留旧名只会让"工具面唯一"的硬保证在文案层

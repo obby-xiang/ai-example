@@ -517,7 +517,7 @@ async function clearKey(provider: AiProviderView): Promise<void> {
 }
 
 /**
- * N2（R2）：清空某张卡的密钥输入框（卡片已不在 = 无操作）。
+ * 清空某张卡的密钥输入框（卡片已不在 = 无操作）。
  *
  * <p>为什么不用 `cardForms[id]!`：服务端已成功之后，这一拍里他端可能刚把 provider 删掉
  * （`refreshProviders()` 会同步清 `cardForms`），非空断言会抛错并被外层 catch 当成"保存失败"提示用户。

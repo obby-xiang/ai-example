@@ -206,7 +206,7 @@ export const ErrorCode = {
     UPSTREAM_UNAVAILABLE: 'UPSTREAM_UNAVAILABLE',
     /** SSE error 帧：上游以 finish_reason=content_filter 收尾（明确失败，不重试） */
     CONTENT_FILTERED: 'CONTENT_FILTERED',
-    /** 终局失败派生码（R-09）：基础码 + 已产出正文/工具副作用；用户文案沿基础码，码保留诊断 */
+    /** 终局失败派生码：基础码 + 已产出正文/工具副作用；用户文案沿基础码，码保留诊断 */
     UPSTREAM_STREAM_ERROR_AFTER_PARTIAL: 'UPSTREAM_STREAM_ERROR_AFTER_PARTIAL',
     UPSTREAM_STREAM_ERROR_AFTER_TOOL_SIDE_EFFECT: 'UPSTREAM_STREAM_ERROR_AFTER_TOOL_SIDE_EFFECT',
     UPSTREAM_CONNECTION_BROKEN_AFTER_PARTIAL: 'UPSTREAM_CONNECTION_BROKEN_AFTER_PARTIAL',

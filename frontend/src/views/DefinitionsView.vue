@@ -305,7 +305,7 @@ interface EditableDefinition {
   fields: EditableField[]
 }
 
-/** 字段类型下拉（i18n L-69：label 由 locale 派生 —— 渲染期读 ⇒ 切语言即重算）。 */
+/** 字段类型下拉（label 由 locale 派生 —— 渲染期读 ⇒ 切语言即重算）。 */
 const FIELD_TYPE_VALUES: readonly FieldType[] = ['STRING', 'NUMBER', 'DATE', 'ENUM', 'BOOLEAN', 'REFERENCE']
 const FIELD_TYPES = computed(() => FIELD_TYPE_VALUES.map((value) => ({
   value,

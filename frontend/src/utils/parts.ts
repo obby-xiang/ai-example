@@ -362,7 +362,7 @@ function pendingStatusOf(status: ToolRunStatus): PendingToolCall['status'] {
  * 违例（unknown + requiresAction=true，只能来自镜像迁移或未来写点的缺陷）在此留痕，
  * 但**不阻断**投影 —— 挂起卡被 deriveProjections 跳过，工具卡仍如实显示 unknown。
  *
- * 批3③b D12（R-143③）：补 `import.meta.env.DEV` 门 —— 本断言是 dev 诊断口径，生产不留痕。
+ * 补 `import.meta.env.DEV` 门 —— 本断言是 dev 诊断口径，生产不留痕。
  * vitest 环境 DEV=true ⇒ ③a 既有测试锁行为不变（守卫 + 测试锁双保护不因此削弱）。
  */
 function assertUnknownTerminalInvariant(part: ToolPart): void {
@@ -370,7 +370,7 @@ function assertUnknownTerminalInvariant(part: ToolPart): void {
     return
   }
   console.error(
-    '[B3-3a X1] unknown tool part must not have requiresAction=true; suspended projection skipped this part',
+    'unknown tool part must not have requiresAction=true; suspended projection skipped this part',
     { toolCallId: part.toolCallId }
   )
 }
@@ -414,7 +414,7 @@ export function deriveProjections(message: ChatMessage): void {
   let pending: PendingToolCall | null = null
   for (const part of message.parts) {
     if (part.kind === 'event') {
-      // 事件节点不参与正文/工具投影（B3 / I14）
+      // 事件节点不参与正文/工具投影
       continue
     }
     if (part.kind === 'text') {
@@ -500,7 +500,7 @@ export function compareCompactionEvents(
 }
 
 /**
- * 把已提交压缩事实插入消息 parts（B3 / I13-I14）。
+ * 把已提交压缩事实插入消息 parts。
  *
  * <p>规则：
  * <ul>
@@ -562,14 +562,14 @@ export function isCompactionEventInserted(message: ChatMessage, event: Compactio
  * 导出仅为批3③b D9 防漂移一致性锁（表驱动单测直译两表，见 frontend-tool-result-terminal.spec.ts）；
  * 生产调用点仍只有 applyFrameToParts 一处。
  *
- * 批3③b D9（R-141④）防漂移注记（**三对**）：
+ * 防漂移注记（**三对**）：
  * ① 本表 vs `frameStatusToPendingStatus`（stores/ai.ts）——实发交集
  *   FRONTEND_RESULT/FRONTEND_CANCELLED/CANCELLED/TIMEOUT/REJECTED_ARGUMENTS/REJECTED/BLOCKED
  *   两表同映射；旧 `SUCCEEDED` 已零生产者并删除；
  * ② 段侧终态枚举 `localTerminal`（本文件 `frontend_tool_result` case 内）vs store 侧 `isFrameDecidedPendingStatus`
  *   （ai.ts）——同 8 态（succeeded/rejected/blocked/expired/cancelled/unknown/failed/skipped）、
  *   **无共享常量**（parts.ts 不依赖 store 的纯函数层约束），漂移由 D9 表驱动一致性锁兜底。
- * ③ 本表 + `historyToolCallStatus`（下方，R-144 history 载荷面单表）——分叉逐条见
+ * ③ 本表 + `historyToolCallStatus`（下方，history 载荷面单表）——分叉逐条见
  *   `historyToolCallStatus` 头注（EXECUTED / APPROVED→running·PENDING→pending / DONE 三条），
  *   有意分叉、禁对齐；两表实发交集（FRONTEND_RESULT/FRONTEND_CANCELLED/CANCELLED/TIMEOUT/
  *   REJECTED_ARGUMENTS/REJECTED/BLOCKED）同映射，漂移由 D9 表驱动一致性锁兜底。
@@ -626,7 +626,7 @@ export function isSystemRejectPhantom(name: unknown, code?: string | null): bool
 }
 
 /**
- * R-144（history 载荷状态码 → 段状态，单表单一事实源）：唯一消费方 = `loadHistory` 历史整替。
+ * history 载荷状态码 → 段状态，单表单一事实源：唯一消费方 = `loadHistory` 历史整替。
  * 载荷码 = 后端 `PendingToolCall` 10 码（T2 升格判据落地后 APPROVED∧已执行 已归 EXECUTED）+
  * 快照态兜底（CANCELLED/DONE；FAILED 不参与段态推导 ⇒ null，与 A-1-4 判据序同源）。
  * 与 `frontendResultStatus` 的有意分叉（D9 注记第③对逐条点名，禁擅自"对齐"）：
@@ -673,8 +673,8 @@ export function historyToolCallStatus(status: unknown): ToolRunStatus | null {
 }
 
 /**
- * 治理 P0-1（统一结果信封）单表：`outcome` 八态 → 段状态。唯一消费方 =
- * `applyFrameToParts` 的 `tool_result` / `frontend_tool_result`（I1 收口）与 `loadHistory`
+ * 统一结果信封单表：`outcome` 八态 → 段状态。唯一消费方 =
+ * `applyFrameToParts` 的 `tool_result` / `frontend_tool_result` 与 `loadHistory`
  * 的历史段构造（有 outcome 则用；无则 status 词表；两者都缺落 `unknown`）。
  *
  * 口径：
@@ -824,18 +824,18 @@ export function canWriteSubmittedValuesToMessage(
 /**
  * 帧 → 段序列的写入（只写 `message.parts` 与消息身份/流式标志，**不碰旧投影**）。
  *
- * 覆盖帧集：delta（`kind` 缺省 = 正文 / `'reasoning'` = 思考段，L-91）/
+ * 覆盖帧集：delta（`kind` 缺省 = 正文 / `'reasoning'` = 思考段）/
  * message_start / message_end / tool_start / tool_result /
  * confirm_request / confirm_decision / frontend_tool_request / frontend_tool_result / suspended。
  * 其它帧（start / heartbeat / retry / done / error）的语义留在 store 的 case 分支
  * （它们还带轮次级副作用），此处一律 no-op。
  *
  * 裁决口径逐条照抄翻转前的 case 分支：
- * - `tool_result`：BLOCKED（防线③未执行）> 已被拒（REJECTED）> **outcome 八态（治理 P0-1）**；
+ * - `tool_result`：BLOCKED（防线③未执行）> 已被拒（REJECTED）> **outcome 八态**；
  *   阻断文案按 `code` 选择（`TOOL_ALREADY_CLAIMED`
  *   与披露范围拦截不是同一件事）；SKIPPED 单独早分支（只落「输出」、不写 reason，见 case 内注）；
  * - `frontend_tool_result`：本地已终态（failed/rejected/blocked/succeeded/expired/cancelled/unknown/skipped）first-wins，
- *   否则 **outcome 八态（I1）** > 帧 `status`（后端 PendingToolCall 大写实发值）> failed；
+ *   否则 **outcome 八态** > 帧 `status`（后端 PendingToolCall 大写实发值）> failed；
  * - `confirm_decision`：**帧 status/decision 优先**（REJECTED → rejected、CANCELLED → cancelled、
  *   APPROVED/EXECUTED → running + decision='approved'）；二者皆缺则不动段，
  *   超时帧对已落定段 first-wins。
@@ -845,7 +845,7 @@ export function applyFrameToParts(message: ChatMessage, frame: SseFrame): void {
     case 'message_start': {
       message.messageId = frame.messageId
       message.streaming = true
-      // R-154 #17：实时路时间戳 = 帧的服务端构造时刻（atMs 与 messageId 同帧单点取值）
+      // 实时路时间戳 = 帧的服务端构造时刻（atMs 与 messageId 同帧单点取值）
       if (message.timestamp === undefined && frame.atMs !== undefined) {
         message.timestamp = frame.atMs
       }
@@ -878,13 +878,13 @@ export function applyFrameToParts(message: ChatMessage, frame: SseFrame): void {
       break
     }
     case 'delta': {
-      // L-91：`kind==='reasoning'` = 思考段增量（缺省 = 正文，旧帧行为一字不动）。
+      // `kind==='reasoning'` = 思考段增量（缺省 = 正文，旧帧行为一字不动）。
       // 段的开合仍由边界帧/上一个段的状态机决定：`openStreamPart` 会在切换类型时封口末尾段
       //（封口时刻取当前帧 atMs —— 那正是段边界发生时的服务端钟）。
       const part = openStreamPart(message, frame.kind === 'reasoning' ? 'reasoning' : 'text', frame.atMs)
       part.text += frame.text
       part.streaming = true
-      // A10 R-15：delta 的 text 也可能被单帧字节预算截断（FrameSizeLimiter fields=text）。
+      // delta 的 text 也可能被单帧字节预算截断（FrameSizeLimiter fields=text）。
       // 旧帧缺省 ⇒ 不新增键；新帧把码/数字透传到段上，由 AiPanel 给角标提示。
       if (frame.truncated !== undefined) {
         part.truncated = frame.truncated
@@ -963,16 +963,16 @@ export function applyFrameToParts(message: ChatMessage, frame: SseFrame): void {
       // 覆盖成「执行失败」；防线③拦截（BLOCKED）同为"未执行"，展示口径与拒绝同类
       const existing = findToolPart(message, frame.toolCallId)
       const rejected = existing?.status === 'rejected'
-      // 治理 P0-1：outcome='blocked' 与 status='BLOCKED' 同义（防线③未执行），一并落阻断口径
+      // outcome='blocked' 与 status='BLOCKED' 同义（防线③未执行），一并落阻断口径
       const blocked = frame.status === 'BLOCKED' || frame.outcome === 'blocked' || existing?.status === 'blocked'
-      // 治理 P0-1：**outcome 是当前协议的唯一结局来源**（旧 ok 三元回退已退场）。
+      // **outcome 是当前协议的唯一结局来源**（旧 ok 三元回退已退场）。
       // 业务失败被异常处理器吞成文本时 ok 仍为 true，只有 outcome='failed' 能纠正卡头谎报。
       // BLOCKED 仍为最高优先级（status/段侧/outcome 三来源同义），已拒绝次之（补丁③口径）。
       const fromOutcome = outcomeStatus(frame.outcome)
       const status: ToolRunStatus = blocked
         ? 'blocked'
         : rejected ? 'rejected' : (fromOutcome ?? 'failed')
-      // 治理 P0-1 M2：阻断文案按 `code` 区分 —— 互斥抢占（TOOL_ALREADY_CLAIMED）不是"未披露"。
+      // 阻断文案按 `code` 区分 —— 互斥抢占（TOOL_ALREADY_CLAIMED）不是"未披露"。
       // 资源锁冲突（RESOURCE_LOCKED）与目标资源不成立（TARGET_INVALID）——
       // 两者都是"本次未执行"，但原因完全不同（一个等对方收尾、一个参数就是错的）。
       // 错入口（TOOL_KIND_MISMATCH）不是"越出披露范围"，而是走错通道 ——
@@ -999,14 +999,14 @@ export function applyFrameToParts(message: ChatMessage, frame: SseFrame): void {
         ...(frame.userTextArgs !== undefined ? { userTextArgs: frame.userTextArgs } : {}),
         // 结构化目标随段落库：`userTextArgs` 缺省时卡面用它取 taskId 一类插值（不落段就是死分支）
         ...(frame.target != null ? { target: frame.target } : {}),
-        // R-154 #2 / A10 R-15：消费帧侧截断标记（noticeCode + 结构化数字），
+        // 消费帧侧截断标记（noticeCode + 结构化数字），
         // 随段持久化供卡面「已截断」角标渲染。
         truncated: frame.truncated ?? false,
         ...(frame.noticeCode !== undefined ? { noticeCode: frame.noticeCode } : {}),
         ...(frame.originalChars !== undefined ? { originalChars: frame.originalChars } : {}),
         ...(frame.returnedChars !== undefined ? { returnedChars: frame.returnedChars } : {}),
         ...(frame.strategy !== undefined ? { strategy: frame.strategy } : {}),
-        // 治理 P0-1：结局随段落库（当前帧恒带 outcome）
+        // 结局随段落库（当前帧恒带 outcome）
         ...(frame.outcome !== undefined ? { outcome: frame.outcome } : {}),
         // S6 批 2：视图通道（additive 可选键）—— 仅在帧带视图时落段
         ...(frame.resultView ? { resultView: frame.resultView } : {}),
@@ -1133,7 +1133,7 @@ export function applyFrameToParts(message: ChatMessage, frame: SseFrame): void {
         ...(frame.userTextArgs !== undefined ? { userTextArgs: frame.userTextArgs } : {}),
         // 结构化目标随段落库：`userTextArgs` 缺省时卡面用它取 taskId 一类插值（不落段就是死分支）
         ...(frame.target != null ? { target: frame.target } : {}),
-        // A10 R-15 I-B：frontend_tool_result 帧同样会挂截断四件套（模型侧预裁 / 帧字节裁），
+        // frontend_tool_result 帧同样会挂截断四件套（模型侧预裁 / 帧字节裁），
         // 必须随段透传；缺省帧不产生 undefined 键（旧帧零变化）。
         ...(frame.truncated !== undefined ? { truncated: frame.truncated } : {}),
         ...(frame.noticeCode !== undefined ? { noticeCode: frame.noticeCode } : {}),
@@ -1153,7 +1153,7 @@ export function applyFrameToParts(message: ChatMessage, frame: SseFrame): void {
     }
     case 'suspended': {
       // 后端对**每一批工具调用**都会先发 suspended，其中只有 CONFIRM/FRONTEND 需要人工或浏览器
-      // 介入。批3③b D5（R-140①-2）："只发 suspended"路径可达（SpToolCallingManager 取消竞态：
+      // 介入。"只发 suspended"路径可达（SpToolCallingManager 取消竞态：
       // out.suspended 先发、checkCancelled 可让整轮在 toolStart 前终止）——段尚不存在时**建占位段**
       // （status='pending' + requiresAction=true），不再什么都不写；生命周期双兜底：
       // ① 轮终态 expireResidueToolParts（pending ⇒ expired）；② 快照恢复路非 PENDING 收敛。
@@ -1203,7 +1203,7 @@ export function applyFrameToParts(message: ChatMessage, frame: SseFrame): void {
 }
 
 /**
- * R-158 #11：复制文本 = 全部 text 段 `join('\n\n')`（段间空行，单一事实源）。
+ * 复制文本 = 全部 text 段 `join('\n\n')`（段间空行，单一事实源）。
  *
  * 为什么独立纯函数：复制口径与 `deriveProjections` 的 content 契约（逐字一致，parts.ts:167
  * 红线）分家——content 按"到达顺序拼接无间隔"服务渲染/历史，复制按业界惯例段间空行。

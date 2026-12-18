@@ -168,9 +168,9 @@ export interface PendingToolCallSnapshot {
   executedAtMs?: number
   requestedAtMs?: number
   resolvedAtMs?: number
-  /** 治理 P0-1：条目结局八态（可选，旧载荷没有；含契约增量的 skipped） */
+  /** 条目结局八态（可选，旧载荷没有；含契约增量的 skipped） */
   outcome?: ToolOutcome
-  /** 治理 P0-1：错误码（可选，null = 无码） */
+  /** 错误码（可选，null = 无码） */
   code?: string | null
   /** H1 确认门预检摘要（可选增量；缺省 = 旧载荷，门卡无预检区） */
   preflight?: ToolPreflight | null
@@ -221,7 +221,7 @@ export type SseFrameType = (typeof SseFrameTypes)[number]
 export type SseTimeoutStage = 'connect' | 'first-frame' | 'idle'
 
 /**
- * 截断展示码（A10 R-15 I-3，additive 可选键，不是新帧型）。
+ * 截断展示码（additive 可选键，不是新帧型）。
  *
  * 展示层据此选 locale 模板，并与 `originalChars/returnedChars` 拼装文案。
  */
@@ -236,15 +236,15 @@ export interface SseFrameBase {
    */
   seq?: string
   /**
-   * T4-3：帧的**服务端构造时刻**（epoch 毫秒；后端帧构造点 `SseChatEmitter#frame` 取值）。
+   * 帧的**服务端构造时刻**（epoch 毫秒；后端帧构造点 `SseChatEmitter#frame` 取值）。
    * **实时帧与归档 / 回放帧都带本字段**（同一份帧：`RunStore#appendEvent` 的补入只是兜底），
    * 故前端按可选字段处理即可 —— 仅旧格式帧 / 损坏数据缺失。
    * 与 `expiresAt` 同一服务端钟、同一帧内单点取值 ⇒ 二者之差精确等于 `timeoutSeconds * 1000`，
-   * 即服务端给出的**剩余时长**（T4-3 后半）。
+   * 即服务端给出的**剩余时长**。
    */
   atMs?: number | string
   /**
-   * A10 R-15：帧级截断标记（`text` / `result` 都可能被单帧字节预算降采样）。
+   * 帧级截断标记（`text` / `result` 都可能被单帧字节预算降采样）。
    * 旧帧缺省 = 未截断；新帧同时带 `noticeCode` + 数字，展示层按 locale 拼装。
    */
   truncated?: boolean
@@ -270,7 +270,7 @@ export interface SseDeltaFrame extends SseFrameBase {
   type: 'delta'
   text: string
   /**
-   * 段归属（L-91 起后端真实产出思考段）：
+   * 段归属（后端真实产出思考段）：
    * - **缺省 / `'text'`** = 正文增量 —— 旧帧没有该键，键集合逐字不变（additive 口径）；
    * - `'reasoning'` = 思考增量（上游 `reasoning_content` 的透传，配
    *   `message_start/message_end` 的 `kind='reasoning'` 边界，后端 `SseChatEmitter#reasoningDelta`）。
@@ -289,7 +289,7 @@ export interface SseDeltaFrame extends SseFrameBase {
  *
  * 为什么需要它：一条助手消息可能"先思考、再正文、中间夹工具调用"，只有 content 帧时
  * 客户端无法判断两段文本属于同一条消息还是两条（SP-01ab §7.3 的混合消息渲染痛点）。
- * `kind` 区分文本段（`text`）与思考段（`reasoning`）—— **L-91 起两者都是真实产出的**
+ * `kind` 区分文本段（`text`）与思考段（`reasoning`）—— **两者都是真实产出的**
  * （思考段由后端 `SseChatEmitter#reasoningDelta` 开出，段内 delta 带 `kind='reasoning'`）。
  */
 export interface SseMessageBoundaryFrame extends SseFrameBase {
@@ -325,15 +325,15 @@ export interface SseToolResultFrame extends SseFrameBase {
   messageId?: string
   result?: string | null
   /**
-   * 治理 P0-1（统一结果信封）：结局八态，后端当前恒发本字段。业务失败被异常处理器吞成文本时，
+   * 统一结果信封：结局八态，后端当前恒发本字段。业务失败被异常处理器吞成文本时，
    * 只有 `outcome` 如实报 `failed`；缺字段（损坏/非当前协议帧）按真实降级处理。
    */
   outcome?: ToolOutcome
-  /** 治理 P0-1：错误码（可选，null = 无码）；一期只落段/展示二期，卡面不展示 */
+  /** 错误码（可选，null = 无码）；一期只落段/展示二期，卡面不展示 */
   code?: string | null
-  /** 治理 P0-1：是否可重试（可选；旧帧没有）；一期仅契约透传，不参与卡面判定 */
+  /** 是否可重试（可选；旧帧没有）；一期仅契约透传，不参与卡面判定 */
   retryable?: boolean
-  /** 治理 P0-1：目标资源（可选，null = 未声明）；一期仅契约透传 */
+  /** 目标资源（可选，null = 未声明）；一期仅契约透传 */
   target?: Record<string, unknown> | null
   /**
    * 信封人读文本（可选；SKIPPED 时由后端给出「未执行：上游失败…」一类说明）。
@@ -426,15 +426,15 @@ export interface SseFrontendToolResultFrame extends SseFrameBase {
   messageId?: string
   result?: string | null
   /**
-   * 治理 P0-1（统一结果信封，I1 收口）：结局八态，契约同 `tool_result` 帧。后端当前恒发
+   * 统一结果信封：结局八态，契约同 `tool_result` 帧。后端当前恒发
    * 本字段并优先于 `status` 词表；缺字段时按 `status` 词表/失败降级。
    */
   outcome?: ToolOutcome
-  /** 治理 P0-1：错误码（可选，null = 无码）；一期不参与卡面判定 */
+  /** 错误码（可选，null = 无码）；一期不参与卡面判定 */
   code?: string | null
-  /** 治理 P0-1：是否可重试（可选；旧帧没有）；一期仅契约透传 */
+  /** 是否可重试（可选；旧帧没有）；一期仅契约透传 */
   retryable?: boolean
-  /** 治理 P0-1：目标资源（可选，null = 未声明）；一期仅契约透传 */
+  /** 目标资源（可选，null = 未声明）；一期仅契约透传 */
   target?: Record<string, unknown> | null
   /** 信封人读文本（可选；SKIPPED 时卡面 reason 行直接展示本字段） */
   message?: string | null
@@ -525,7 +525,7 @@ export interface SseDoneFrame extends SseFrameBase {
    */
   truncated?: boolean
   /**
-   * 安全事件摘要（防护批③ B3-4；**additive 可选键**，帧类型集仍是 16）。
+   * 安全事件摘要（**additive 可选键**，帧类型集仍是 16）。
    *
    * `{redacted, rules, blocked}`：本轮正文里被脱敏的处数、命中的规则 id、是否被阻断。
    * **未命中时后端不写该键** —— "没发生"与"发生 0 次"必须可区分（与 `context` 同姿态）。

@@ -109,7 +109,7 @@ const refreshAfterResize = debounce(() => workbook.value?.refresh(), 50)
 let pendingLoad: { fields: readonly ConfigField[]; rows: readonly Record<string, unknown>[] } | null = null
 
 /**
- * 在途载入计数（L-115）。
+ * 在途载入计数。
  *
  * <p>用计数而不是布尔：`loadFromXlsx → loadFromJson` 会嵌套，二者各持一层。
  * `whenLoaded()` 靠它把「表格位置已挂载」与「表格内容已就绪」分开 —— 交出适配器前
@@ -182,7 +182,7 @@ const READY_TIMEOUT_MS = 60_000
 const AI_CHANGED_BACKCOLOR = '#eff4ff'
 
 /**
- * 预览期待改格的屏幕底色（L-23）：浅琥珀，与已应用态的浅蓝**同形不同色** ——
+ * 预览期待改格的屏幕底色：浅琥珀，与已应用态的浅蓝**同形不同色** ——
  * 预览是"还没发生的事"，必须与应用后可区分（同一格两次上色时后者覆盖前者，
  * 不会出现混色；两种底色都不是状态色，不占用校验/审批的四族色）。
  */
@@ -410,7 +410,7 @@ function loadData(fieldDefs: readonly ConfigField[], rows: readonly Record<strin
   fields = fieldDefs
   if (!workbook.value || !spreadNs) {
     pendingLoad = { fields: fieldDefs, rows }
-    // 挂起到引擎就绪也算"在途载入"：`whenLoaded()` 不能在补做之前放行（L-115）
+    // 挂起到引擎就绪也算"在途载入"：`whenLoaded()` 不能在补做之前放行
     beginLoad()
     return
   }
@@ -533,7 +533,7 @@ function selectionOf(
 }
 
 /**
- * 适配器按工作表实例缓存（L-74）：适配器必须与**工作表实例**同寿——每次解析上下文都新建对象，
+ * 适配器按工作表实例缓存：适配器必须与**工作表实例**同寿——每次解析上下文都新建对象，
  * 页面侧持有的适配器就会指向已废弃的引擎实例，读到空表或直接抛错。
  *
  * <p>
@@ -541,7 +541,7 @@ function selectionOf(
  * `fields` 由 {@link buildSheetAdapter} 闭包读**当前变量**，重载定义不会留旧列数。
  *
  * <p>
- * **L-115**：缓存的键必须是「当前活着的 worksheet」。`workbook.fromJSON()` 会重建工作表集
+ * 缓存的键必须是「当前活着的 worksheet」。`workbook.fromJSON()` 会重建工作表集
  * （旧实例被引擎丢弃），所以重建后 `activeSheet()` 已是新实例 ⇒ 缓存键随之更换；
  * 而重建前取走的适配器由 {@link buildSheetAdapter} 的 live 绑定跟到新实例（见该函数说明）。
  */
@@ -594,7 +594,7 @@ function getSheetAdapter(): SheetAdapter {
 }
 
 /**
- * 工作表实例是否仍被当前工作簿持有（L-115 的判据）。
+ * 工作表实例是否仍被当前工作簿持有。
  *
  * <p>`fromJSON()`（载入 xlsx / 模板 JSON）会**重建工作表集**：旧实例被引擎丢弃，内部引用置空。
  * 此后对旧实例的 `getRowCount()` 抛 `TypeError: Cannot read properties of null`，
@@ -628,7 +628,7 @@ function isLiveSheet(sheet: SpreadWorksheet): boolean {
  * 批量写走 `setArray`（逐格 `setValue` 在数千行上会卡主线程），且**只发一次 `data-changed`**
  * （否则一个 N 格操作会打 N 次事件）。
  *
- * <p>**live 绑定（L-115）**：闭包不再信任建对象那一刻的 sheet，每次操作先 `live()` 解析一次。
+ * <p>**live 绑定**：闭包不再信任建对象那一刻的 sheet，每次操作先 `live()` 解析一次。
  * 适配器可能被调用方持有到重建之后（工具解析上下文 → 引擎重建 → 读取），此时旧实例已不可读：
  * - 仍被工作簿持有（多 sheet 的常规切换）⇒ 照旧用它，不跨表；
  * - 已被引擎丢弃（fromJSON 重建 / 换文件）⇒ 改绑到当前活动表，读到的始终是**活数据**；

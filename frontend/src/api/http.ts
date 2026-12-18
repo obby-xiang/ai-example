@@ -60,7 +60,7 @@ function readBodyField(body: unknown, key: 'code' | 'message'): string | null {
   return typeof value === 'string' && value.length > 0 ? value : null
 }
 
-/** 诊断面：技术细节只进 console，不进用户可见串（A10 R-06）。 */
+/** 诊断面：技术细节只进 console，不进用户可见串。 */
 function logDiagnostic(stage: string, detail: Record<string, unknown>, error?: unknown): void {
   console.warn('[http]', stage, detail)
   if (error !== undefined) {

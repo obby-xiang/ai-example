@@ -33,7 +33,7 @@ export function formatDateTime(value: string | null | undefined, fallback = '—
 }
 
 /**
- * R-162 M2：AI 面板的渐进时间格式（元信息行时间戳 / HITL 回执 decidedAt；纯展示层）。
+ * AI 面板的渐进时间格式（元信息行时间戳 / HITL 回执 decidedAt；纯展示层）。
  * 判级**先 diff 后年**，切分一律本地自然日 0 点（startOf('day') 差值，不受时分秒影响）：
  * - diff=0（今天）⇒ `HH:mm`
  * - diff=1（昨天）⇒ `昨天 HH:mm`

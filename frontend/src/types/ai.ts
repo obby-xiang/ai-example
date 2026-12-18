@@ -146,7 +146,7 @@ export interface FrontendToolResultRequest {
    */
   cancelled?: boolean
   /**
-   * 治理 P0-1：前端执行器的结局八态（`FrontendToolExecution.outcome` 原样回灌）。
+   * 前端执行器的结局八态（`FrontendToolExecution.outcome` 原样回灌）。
    * 后端据此落台账并在 tool_result 帧回发同值；取消路径可不带（`cancelled=true` 已表达结局）。
    */
   outcome?: ToolOutcome
@@ -294,16 +294,16 @@ export interface AiHistoryMessage extends MessageTruncationFields {
     /** 历史信封中的结构化任务/作业目标；不从响应文本反解。 */
     target?: Record<string, unknown>
     /**
-     * L-78：历史面的**结果视图**（后端按工具名从注册表重新派生，只对成功结局出）。
+     * 历史面的**结果视图**（后端按工具名从注册表重新派生，只对成功结局出）。
      * 缺省 = 该工具没有声明视图投影 / 旧载荷 ⇒ 卡面走旧形态（与帧内 `resultView` 同契约）。
      */
     resultView?: ResultView
   }>
   /**
-   * R-144（后端历史携带状态）：按 toolCallId 映射的段级真态（挂在带 toolCalls 的 ASSISTANT 消息
+   * 后端历史携带状态：按 toolCallId 映射的段级真态（挂在带 toolCalls 的 ASSISTANT 消息
    * metadata 上随载荷透出）。缺该字段或条目无 status/outcome ⇒ 段落当前 `unknown` 占位
    * （不伪造成功；kind2 保持 'UNKNOWN'）；resume 重建轮（T4）同样无状态，共用该口径。
-   * R-160 M1：已决条目增透决策元数据 —— decision（approved/rejected/cancel，条目态派生）/
+   * 已决条目增透决策元数据 —— decision（approved/rejected/cancel，条目态派生）/
    * decidedAt（epoch 毫秒）/ submittedValues（FRONTEND 的 resultText 原文；后端只在成功终态且整段
    * 原文是完整 JSON 对象文档时写，解析与形状校验统一在 `utils/parts.ts` 的 submittedValuesFromResult）。
    */
@@ -314,11 +314,11 @@ export interface AiHistoryMessage extends MessageTruncationFields {
     decidedAt?: number
     submittedValues?: string
     /**
-     * 治理 P0-1：条目结局八态（含契约增量的 skipped）。**有则优先**于 status 经词表映射；
+     * 条目结局八态（含契约增量的 skipped）。**有则优先**于 status 经词表映射；
      * 两者都缺 ⇒ 段落 `unknown`，不推断成功或确定失败。
      */
     outcome?: string
-    /** 治理 P0-1：错误码（可选，null = 无码）；一期不展示 */
+    /** 错误码（可选，null = 无码）；一期不展示 */
     code?: string | null
     /** 用户文案稳定摘要码；与 toolResponses 同码，供 transcript 历史恢复。 */
     userTextCode?: string | null
@@ -397,7 +397,7 @@ export interface AiHistory {
   /** B2/B5 additive：更早的展示历史因容量上限未在本机保留（消息流内中性标记，非压缩事件）。 */
   truncated?: boolean
   /**
-   * R-154 #16 additive：窗口内条目总数（不受本次切片影响）。
+   * additive：窗口内条目总数（不受本次切片影响）。
    * 后端 Long 输出十进制字符串；缺省 = 旧后端不支持分页（等价于本次返回即全量）。
    */
   total?: string
@@ -501,7 +501,7 @@ export interface ChatMessage {
    * 任何新写入点都必须写段、再派生 —— 直接写旧字段会与段漂移。
    */
   parts: MessagePart[]
-  /** 思考链文本（= reasoning 段 join；L-91 起由 `delta{kind:'reasoning'}` 累积而来） */
+  /** 思考链文本（= reasoning 段 join；由 `delta{kind:'reasoning'}` 累积而来） */
   reasoning: string
   toolRuns: ToolRun[]
   /** 当前挂起（待确认 / 待前端执行）的工具调用：= 最后一个 requiresAction 的工具段派生 */
@@ -527,7 +527,7 @@ export interface ChatMessage {
   /** 断流原因（additive，入镜像）；缺省为普通 interrupted，首帧超时才写 first-frame。 */
   interruptedReason?: 'interrupted' | 'first-frame'
   /**
-   * R-154 #17：消息时间戳（epoch 毫秒或 ISO 字符串，载荷原样透传）。历史路 = 后端历史条目
+   * 消息时间戳（epoch 毫秒或 ISO 字符串，载荷原样透传）。历史路 = 后端历史条目
    * metadata 的 timestamp（AiHistoryMessage.timestamp，后端已回传）；实时 AI 路先以
    * message_start（缺省时 start）帧的 atMs 记录在途兜底，整轮 done/error 终帧的 atMs 确定
    * 最终显示值。仅展示用途，可选、不参与任何判定；入镜像，刷新时恢复原记录，不用当前时间伪造。
@@ -541,7 +541,7 @@ export interface ChatMessage {
    */
   appliedSeqs?: string[]
   /**
-   * R-165 S5c：错误卡（demo v7.7 裁决区 08）—— **内联于对话流、按发生位置插入，绝不做顶部固定**。
+   * 错误卡（demo v7.7 裁决区 08）—— **内联于对话流、按发生位置插入，绝不做顶部固定**。
    * 挂在本消息上（= 错误发生的那一轮），面板在元信息行之后渲染；分类口径见 `utils/error-card.ts`。
    *
    * <p>批2 起**入镜像**（`AiSessionMirror` 的可选键，additive）：刷新后这一轮仍是"失败现场"，
@@ -605,7 +605,7 @@ interface MessagePartBase {
   seq?: string
 }
 
-/** A10 R-15：正文/思考 delta 的帧级截断字段（与 ToolPart 同形；缺键 = 未截断）。 */
+/** 正文/思考 delta 的帧级截断字段（与 ToolPart 同形；缺键 = 未截断）。 */
 export interface MessageTruncationFields {
   truncated?: boolean
   noticeCode?: TruncationNoticeCode
@@ -623,7 +623,7 @@ export interface TextPart extends MessagePartBase, MessageTruncationFields {
 }
 
 /**
- * 思考段（`delta{kind:'reasoning'}` 的累积分段；L-91 起后端真实产出）。
+ * 思考段（`delta{kind:'reasoning'}` 的累积分段；后端真实产出）。
  *
  * 服务端时刻三段（`startedAt` / `endedAt` / `lastFrameAt`）全部取帧的 `atMs`；
  * 实时与历史 segments 都只读真实帧时间，在途刷新随段入镜像，不写回后端记忆。
@@ -686,7 +686,7 @@ export interface ToolPart extends MessagePartBase {
   /** DC-14 T5：结果铸为消息后的消息 id（`tool-<toolCallId>`） */
   messageId?: string
   /**
-   * R-158 #10：HITL 只读回执元数据（confirm()/submitGenerativeForm 写回，随段持久化，
+   * HITL 只读回执元数据（confirm()/submitGenerativeForm 写回，随段持久化，
    * 历史/镜像/过期降级的 spread 重建语义下保留；旧数据缺省 ⇒ 徽标从 status 派生）。
    *
    * `timeout` 已随确认门去超时退场，当前决策只有 approved / rejected / cancel。
@@ -695,10 +695,10 @@ export interface ToolPart extends MessagePartBase {
    */
   decision?: 'approved' | 'rejected' | 'cancel'
   decidedAt?: number
-  /** R-158 #10：generative_form 提交值回执（提交成功时写入，刷新后可回溯已填值） */
+  /** generative_form 提交值回执（提交成功时写入，刷新后可回溯已填值） */
   submittedValues?: Record<string, unknown>
   /**
-   * R-154 #2 / A10 R-15：帧侧截断标记（FrameSizeLimiter 64KB 字段级截断）。
+   * 帧侧截断标记（FrameSizeLimiter 64KB 字段级截断）。
    * true = result 被截断；`noticeCode` 是展示契约。
    */
   truncated?: boolean
@@ -718,7 +718,7 @@ export interface ToolPart extends MessagePartBase {
    */
   resultView?: ResultView
   /**
-   * 治理 P0-1：帧侧结局八态（tool_result 帧带 outcome 时落段，随镜像持久化；旧帧无值）。
+   * 帧侧结局八态（tool_result 帧带 outcome 时落段，随镜像持久化；旧帧无值）。
    * 卡面**不展示本字段**（阶段二期再做）；段状态仍以 `status` 为准，二者由 parts.ts 的
    * `outcomeStatus` 单表映射，当前写入点只在 tool_result。
    */
@@ -728,7 +728,7 @@ export interface ToolPart extends MessagePartBase {
   /** 该工具段当前是否在等人工/前端动作（确认门待放行、前端工具待执行） */
   requiresAction: boolean
   /**
-   * 前端工具 `frontend_tool_request` 的等待上限与到期口径（T4 / T4-3 原文，仅 FRONTEND 段有）。
+   * 前端工具 `frontend_tool_request` 的等待上限与到期口径（仅 FRONTEND 段有）。
    *
    * 为什么落在段上（批2 起）：`message.pendingCall` 已改为由段派生，若这几个字段不随段持久化，
    * 派生的挂起卡就丢了原始等待口径。
@@ -796,11 +796,11 @@ export interface ToolPartPatch {
   target?: Record<string, unknown> | null
   reason?: string | null
   messageId?: string
-  /** 见 {@link ToolPart.decision} / {@link ToolPart.submittedValues}（R-158 #10 回执元数据） */
+  /** 见 {@link ToolPart.decision} / {@link ToolPart.submittedValues}（回执元数据） */
   decision?: 'approved' | 'rejected' | 'cancel'
   decidedAt?: number
   submittedValues?: Record<string, unknown>
-  /** 见 {@link ToolPart.truncated}（R-154 #2 / A10 R-15 帧侧截断标记，随段持久化） */
+  /** 见 {@link ToolPart.truncated}（帧侧截断标记，随段持久化） */
   truncated?: boolean
   noticeCode?: TruncationNoticeCode
   originalChars?: number
@@ -808,7 +808,7 @@ export interface ToolPartPatch {
   strategy?: string | null
   /** 见 {@link ToolPart.resultView}（S6 批 2 视图通道，随段持久化） */
   resultView?: ResultView
-  /** 见 {@link ToolPart.outcome}（治理 P0-1 帧侧结局八态） */
+  /** 见 {@link ToolPart.outcome}（帧侧结局八态） */
   outcome?: ToolOutcome
   /** 见 {@link ToolPart.timeoutSeconds}（前端工具的等待口径，随段持久化；Long 字符串兼容旧 number） */
   timeoutSeconds?: number
@@ -828,7 +828,7 @@ export interface PendingToolCall {
   /** 原始入参字符串 */
   rawArgs?: string
   /**
-   * T4-3：帧的**服务端构造时刻**（epoch 毫秒；实时 / 归档帧均带）。保留以对账。
+   * 帧的**服务端构造时刻**（epoch 毫秒；实时 / 归档帧均带）。保留以对账。
    */
   atMs?: number
   /**
@@ -849,7 +849,7 @@ export interface PendingToolCall {
 export type GateStaleCode = 'UNKNOWN_TOOL_CALL' | 'UNKNOWN_RUN'
 
 /**
- * R-166（口径③）：确认门提交态（同 toolCallId **最多提交一次**）。
+ * 确认门提交态（同 toolCallId **最多提交一次**）。
  *
  * 进表时机 = 点击批准/拒绝的同一刻（**点击即入表**，按钮与程序化入口皆据此禁用/短路）；
  * 出表时机 = 结局帧到达 / 权威校正落定 / 提交失败回退。
@@ -1108,10 +1108,10 @@ export interface AiRunCurrentEntry {
   req?: boolean
   /** 上述置位时刻（服务端钟；null/缺键 = 未发射或旧数据） */
   reqAtMs?: number | null
-  /** R-160 M3：挂起到期口径（服务端钟，Long 为十进制字符串、兼容旧 number；保留作对账/回滚，前端不再据此折算任何倒计时） */
+  /** 挂起到期口径（服务端钟，Long 为十进制字符串、兼容旧 number；保留作对账/回滚，前端不再据此折算任何倒计时） */
   expiresAt?: number | string | null
   /**
-   * R-160 M3：expiresAt 的构造时刻（帧内单点取值）。去超时裁决后本字段只作对账口径，
+   * expiresAt 的构造时刻（帧内单点取值）。去超时裁决后本字段只作对账口径，
    * 前端不再据此折算倒计时。
    */
   atMs?: number | null

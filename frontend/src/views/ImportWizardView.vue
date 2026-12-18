@@ -323,7 +323,7 @@ interface GridApi {
 
   getSheetAdapter(): SheetAdapter
 
-  /** L-115：等表格内容落定（载入在途时挂起，无在途载入立即结算） */
+  /** 等表格内容落定（载入在途时挂起，无在途载入立即结算） */
   whenLoaded(): Promise<void>
 }
 
@@ -336,7 +336,7 @@ interface StagingGroup {
 type BusyKind = 'persist' | 'templates' | 'upload' | 'flush' | 'check' | 'import' | 'publish' | null
 
 const STEP_KEYS = TaskSteps.IMPORT
-/** 步骤文案（i18n L-69：label 由 locale 派生，渲染期读 ⇒ 切语言即重算） */
+/** 步骤文案（label 由 locale 派生，渲染期读 ⇒ 切语言即重算） */
 const WIZARD_STEPS = computed(() => [
   {key: head(STEP_KEYS)!, label: t('views.import.steps.upload')},
   {key: STEP_KEYS[1], label: t('views.import.steps.check')},
@@ -761,7 +761,7 @@ async function loadTask(): Promise<void> {
     }
     return
   }
-  // 旧任务的详情晚到：不得覆盖新任务的标题/步骤/勾选（I5）；目标任务号也必须仍是当前任务。
+  // 旧任务的详情晚到：不得覆盖新任务的标题/步骤/勾选；目标任务号也必须仍是当前任务。
   if (generation !== taskGeneration || forTask !== taskId.value) {
     return
   }
@@ -906,7 +906,7 @@ function resetTaskScopedState(): void {
   jobsListRequestSeq += 1
   jobsListState.value = 'loading'
   jobsLoadError.value = null
-  // 任务级 loading 标志（N1）：在途操作的 finally 有"仅同代次复位"的守卫，换任务后不会自己清；
+  // 任务级 loading 标志：在途操作的 finally 有"仅同代次复位"的守卫，换任务后不会自己清；
   // 不在这里复位，新任务的页面上就是永久转圈的按钮（保存草稿/刷新暂存/发布…直到刷新页面）。
   jobStartOwners.clear()
   busy.value = null
@@ -937,7 +937,7 @@ async function resumeJobs(): Promise<JobsResumeOutcome> {
     }
     return 'stale'
   }
-  // 旧任务的作业列表晚到：不得挂到新任务的作业面板，更不得为新任务登记旧作业的 watcher（I5）
+  // 旧任务的作业列表晚到：不得挂到新任务的作业面板，更不得为新任务登记旧作业的 watcher
   if (!isCurrentJobsRequest(generation, requestSeq, forTask)) {
     return 'stale'
   }
@@ -1171,7 +1171,7 @@ async function uploadOne(file: File): Promise<string> {
   busy.value = 'upload'
   try {
     const result = await tasksApi.uploadFile(forTask, file, draftDefCodes)
-    // 上传在途时换了任务：结果属于旧任务，不得把文件名/标签挂到新任务上（I5）
+    // 上传在途时换了任务：结果属于旧任务，不得把文件名/标签挂到新任务上
     if (generation !== taskGeneration) {
       return '上传已提交给原任务，但页面已切换到别的任务，本次结果未应用到当前页面'
     }
@@ -1206,7 +1206,7 @@ async function handleUpload(uploadFile: UploadFile): Promise<void> {
 /**
  * 载入各配置项的编辑区：有 UPLOAD 文件用文件，否则用客户端生成的模板。
  *
- * <p>L-115：并发调用会各扫一遍（同一张表被重复 `fromJSON`），用 `editorLoadInFlight` 并到
+ * <p>并发调用会各扫一遍（同一张表被重复 `fromJSON`），用 `editorLoadInFlight` 并到
  * 同一次载入上 —— 手动标签切换等调用方等待的必须是**这一次真的载入**。
  *
  * <p>**前置条件（C1）**：文件清单必须先落定。清单未知时既不能下载（不知道有没有文件），
@@ -1296,7 +1296,7 @@ async function loadEditorsNow(force: boolean, only?: readonly string[]): Promise
     try {
       if (uploadedFiles[def.code]) {
         const blob = await tasksApi.downloadFile(forTask, def.code)
-        // 下载在途时换了任务：A 的字节不得画进 B 的面板（I3）
+        // 下载在途时换了任务：A 的字节不得画进 B 的面板
         if (generation !== taskGeneration) {
           return
         }
@@ -1571,7 +1571,7 @@ async function flushDirtyDefs(
   } catch (error) {
     return {ok: false, reason: userFacingErrorText(error, t('views.import.msg.draftSaveFailed'))}
   } finally {
-    // 与 N1 同一条纪律：只有代次没变时才由本层复位（换任务后由 resetTaskScopedState 清）
+    // 只有代次没变时才由本层复位（换任务后由 resetTaskScopedState 清）
     if (generation === taskGeneration) {
       busy.value = null
     }
@@ -1840,7 +1840,7 @@ interface JobStartOutcome {
 /**
  * 创建并挂接作业。
  *
- * **代次纪律（N2）**：任务号与代次在**入口捕获**。`createJob` 在途时换任务的话，返回的作业属于
+ * **代次纪律**：任务号与代次在**入口捕获**。`createJob` 在途时换任务的话，返回的作业属于
  * 原任务 —— 此时不写 `checkJob/importJob/publishJob`、不拉 issues、不登记 watcher（reset 已经先跑过，
  * 那时登记的 watcher 不会被回收，会一直替旧作业打后端）。回执由调用方按 `detached` 如实说明。
  *
@@ -2010,7 +2010,7 @@ async function startPublish(): Promise<PublishStartOutcome> {
       displayReason: t('views.import.msg.publishPending')
     }
   }
-  // **确认窗口的代次纪律（N2/③）**：模式读取（网络）与用户确认（人）是两个长 await。
+  // **确认窗口的代次纪律**：模式读取（网络）与用户确认（人）是两个长 await。
   // 用户确认的是**发起时那个任务**；期间换了任务就必须中止 —— 否则会拿 A 的确认在 B 上建发布作业
   // （REPLACE 会删范围内旧行），而用户从未对 B 确认过。
   const generation = taskGeneration
@@ -2120,7 +2120,7 @@ function beginWatchJob(
       setJob(kind, job)
       await refreshIssues(kind, jobId, generation)
       // 取问题清单也是 await：之后一律按**入口捕获**的 (generation, forTask) 继续，
-      // 不得用实时 taskId 去刷新另一个任务的快照（N2）
+      // 不得用实时 taskId 去刷新另一个任务的快照
       if (generation !== taskGeneration) {
         return
       }
@@ -2155,7 +2155,7 @@ function beginWatchJob(
 /**
  * 刷新任务快照（状态/步骤），失败时不让页面停在旧状态上。
  *
- * **代次纪律（N2）**：用入口捕获的 `(generation, forTask)`。旧作业的 `onFinal` 在换任务后回来时，
+ * **代次纪律**：用入口捕获的 `(generation, forTask)`。旧作业的 `onFinal` 在换任务后回来时，
  * 实时读 `taskId.value` 会把 A 的状态写到 B 的任务位（`workspace.setTaskId(B, A 的状态)`），
  * 进而让 B 的 `isReadOnly` 判错（按钮消失/出现）。
  */
@@ -2290,7 +2290,7 @@ async function loadStaging(): Promise<void> {
   stagingLoading.value = true
   try {
     const rows = await jobsApi.getDiff(jobId)
-    // 旧任务的暂存行晚到：不得渲染到新任务（I5）
+    // 旧任务的暂存行晚到：不得渲染到新任务
     if (generation !== taskGeneration) {
       return
     }

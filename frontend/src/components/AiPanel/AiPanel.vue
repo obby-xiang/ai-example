@@ -27,7 +27,7 @@
     <span class="writing-vertical text-[13px]">{{ t('ai.panel.assistant') }}</span>
   </div>
 
-  <!-- R-165 S5a 项 9：focus-visible 聚焦环（demo v7 14b 口径）——根容器一条任意变体覆盖面板内
+  <!-- focus-visible 聚焦环（demo v7 14b 口径）——根容器一条任意变体覆盖面板内
        **全部**原生 button（含 v-html 注入的代码块复制钮），无需逐钮挂类。 -->
   <div v-else
        class="ai-chat h-full flex flex-col [&_button:focus-visible]:outline-none [&_button:focus-visible]:ring-2 [&_button:focus-visible]:ring-[#2563eb]/40">
@@ -62,7 +62,7 @@
       </button>
     </div>
 
-    <!-- 降级与冲突提示（R-165 S2：EP Alert 全退场 → 自绘 demo v7 `.alert` 结构 = 描边圆图标 + 标题 + 说明 + ghost 动作钮；
+    <!-- 降级与冲突提示（自绘 demo v7 `.alert` 结构 = 描边圆图标 + 标题 + 说明 + ghost 动作钮；
          色族按 v7 语义表：故障红 / 并发·降级蓝 / 通知灰 / 结果绿；`.notice` 虚线灰底承接单行通知槽） -->
     <div v-if="ai.poolSaturated" :class="alertBox('primary')" data-testid="alert-pool-saturated">
       <span :class="alertIcon('primary')" aria-hidden="true">▦</span>
@@ -133,7 +133,7 @@
     </div>
 
     <!-- 单行通知槽——普通通知 = demo v7 `.notice`（虚线灰底 + — 描边圆），取消 / 重试 / 幂等等通知的承载位；
-         R-165 S3a（R11 指挥官裁决）：error 级通知改走 v7 `.enotice` 红族（浅红底 + 浅红描边 + 圆角 9 + ! 圆标）。
+         error 级通知使用 v7 `.enotice` 红族（浅红底 + 浅红描边 + 圆角 9 + ! 圆标）。
          上方已有池饱和专属 Alert 时，本槽不再叠一遍同义文案。 -->
     <div
         v-if="isNoticeBarVisible"
@@ -226,7 +226,7 @@
     <!-- B4：压缩进入/退出各播报一次（文本只在过渡时变，秒表不在 live region 内） -->
     <div class="sr-only" aria-live="polite" data-testid="compaction-live">{{ compactionAnnouncement }}</div>
 
-    <!-- 消息流（蓝本 AiPanel.vue:21-89）；R-154 #5：外层 relative 壳承载「回到底部」浮钮 -->
+    <!-- 消息流（蓝本 AiPanel.vue:21-89）；外层 relative 壳承载「回到底部」浮钮 -->
     <div class="flex-1 relative min-h-0 flex flex-col">
       <!-- role="log" 补滚动容器（无障碍，无视觉影响）；overflow-x-hidden 止血横滚条。
            滚动条细化 —— 6px 圆角半透明，任意变体类写在模板类串上
@@ -254,7 +254,7 @@
         <div ref="msgContentRef">
           <!-- 历史对账期骨架屏（苞 B 项 4）：消费 store 的 historyLoaded —— 与空态互斥
                （无消息且对账未完 → 骨架屏；对账完成后才轮到空态/消息流）。
-               R-165 S2：el-skeleton 退场 → 自绘 demo v7 `.sk` 渐变条（bg-[linear-gradient(...)] +
+               自绘 demo v7 `.sk` 渐变条（bg-[linear-gradient(...)] +
                bg-[length:220%_100%]）。v7 的 `animate-shimmer` 是 demo 临时 config 的私有动画
                （仓库 tailwind.config.js 禁改），改用内置 `animate-pulse`（同语义的无限循环渐隐，
                仓库无 shimmer keyframes 可挂）。 -->
@@ -317,7 +317,7 @@
             </div>
           </article>
 
-          <!-- 分页（R-154 #16）：本机还留着更早的展示历史 ⇒ 消息流内**单个**「加载更早」入口。 -->
+          <!-- 分页：本机还留着更早的展示历史 ⇒ 消息流内**单个**「加载更早」入口。 -->
           <div v-if="ai.historyHasMore" class="mb-2 flex justify-center">
             <button
                 type="button"
@@ -339,16 +339,16 @@
               class="group flex"
               :class="[m.role === 'user' ? 'flex-row-reverse' : '', cardOnlyMessageGapClass(m, mi)]"
           >
-            <!-- R-163 T3：双侧去头像（demo v6 场景 2）——消息行 = 内容 + 元信息行，无头像列 -->
-            <!-- 内容列：正文/卡片 + 元信息行（R-157 #1：操作行挪气泡外、卡片下沿独立行） -->
+            <!-- 双侧去头像（demo v6 场景 2）——消息行 = 内容 + 元信息行，无头像列 -->
+            <!-- 内容列：正文/卡片 + 元信息行（操作行挪气泡外、卡片下沿独立行） -->
             <div class="min-w-0 flex-1 flex flex-col" :class="m.role === 'user' ? 'items-end' : 'items-start'">
-              <!-- R-160 M4（issue #14③ 方案 A）：容器层一刀切 —— overflow:hidden + min-width:0；
-                   R-163 T3：用户消息 = 内容-only 卡片；助手回复 = 无气泡全宽（透明底）。
-                   R-163B G3：用户气泡对齐 demo —— 中性灰 #f6f7f9 + 1px #eef0f3 边框 +
+              <!-- 容器层一刀切 —— overflow:hidden + min-width:0；
+                   用户消息 = 内容-only 卡片；助手回复 = 无气泡全宽（透明底）。
+                   用户气泡对齐 demo —— 中性灰 #f6f7f9 + 1px #eef0f3 边框 +
                    圆角 12/12/3/12 + max-width 86%（色彩纪律：蓝只用于状态）。
-                   R-165 S2：字号改**按 role 分派**（原为同特异度两条 text-[*] 并存 —— 与 S1 §5② 同源风险：
+                   字号改**按 role 分派**（原为同特异度两条 text-[*] 并存 —— 与 S1 §5② 同源风险：
                    两条任意值工具类同为 (0,1,0)，胜负由产出顺序决定；用户气泡必须恒 13.5px / 助手 13.8px）。
-                   R-165 S4：① `w-full` 按 role 分派 —— 用户侧去掉后气泡按内容贴身收窄（`max-w-[86%]` 才真生效；
+                   ① `w-full` 按 role 分派 —— 用户侧去掉后气泡按内容贴身收窄（`max-w-[86%]` 才真生效；
                    原 w-full 使短文本也恒占 86% 宽）；助手侧保留全宽。
                    ② 垂直内边距按 role 分派 —— 助手侧去 `py-2` 只留 `px-2.5`（v7 AI 正文无垂直内边距，
                    工具卡 `mt-1.5` 得以贴正文下沿；原 py-2 把「用户末行→AI 首行」多顶 8px）。 -->
@@ -362,15 +362,15 @@
             : 'text-[13.8px] w-full [overflow-wrap:anywhere]'"
                   :data-testid="'msg-bubble-' + m.id"
               >
-                <!-- 消息体：块分派（批4④ A5' → R-154 单卡化）——groupParts 把段序列分派为 text/activity 块；
-                     R-154 #13+14 起 activity 恒为单段卡（组壳已拆），展开态读 store 三态
+                <!-- 消息体：块分派——groupParts 把段序列分派为 text/activity 块；
+                     activity 恒为单段卡（组壳已拆），展开态读 store 三态
                      （expandedBlocks ?? defaultExpanded，D4/D6/D-C6）；key 用块稳定 id
                      （成员 toolCallId / kind-seg，加消息命名空间前缀），禁用数组下标。 -->
                 <template v-for="(block, bi) in blocksOf(m)" :key="block.id">
-                  <!-- R-163 T1 正文块：markdown-it → DOMPurify 白名单 → v-html 唯一链路。 -->
-                  <!-- R-163B G4 → R-165 S5b：v-html 内交互（代码块复制 / mermaid 卡四钮：复制源码 · tab 切换 ·
+                  <!-- 正文块：markdown-it → DOMPurify 白名单 → v-html 唯一链路。 -->
+                  <!-- v-html 内交互（代码块复制 / mermaid 卡四钮：复制源码 · tab 切换 ·
                        复位 · 全屏）走事件委托（onMdBodyClick），不在注入 HTML 内联任何脚本。 -->
-                  <!-- R-165 S4：md-body 容器按 role 挂两条修正类（全部走任意变体类）：
+                  <!-- md-body 容器按 role 挂两条修正类（全部走任意变体类）：
                        ① `[&>*:last-child]:!mb-0` —— 压掉末段下外边距（用直接子选择器覆盖
                           p/ul/ol/blockquote/pre/figure 全部末块形态。这是「用户末行→AI 首行」多出的
                           12px 根因，S3a §5.4 光学间距偏差来源；S5c 起末块外边距的声明方已从
@@ -378,7 +378,7 @@
                        ② 用户侧 `[&_p]:text-[13.5px]`+`[&_li]:text-[13.5px]` —— 根容器自身声明 13.8px
                           （MD_BODY_ROOT_CLASS）会压过气泡容器的继承值，改用内部选择器直接命中 p/li
                           才真落地（`.md-body li` 无字号声明，13.5 经 ul 继承下游，同为直命中口径）。
-                       R-165 S5c：正文排版（13.8px / 1.7 / --ink）从 `.ai-chat .md-body`（ai-chat.css）
+                       正文排版（13.8px / 1.7 / --ink）从 `.ai-chat .md-body`（ai-chat.css）
                        改为根容器随行工具类 MD_BODY_ROOT_CLASS，层级元素由渲染层逐标签注入。 -->
                   <div
                       v-if="block.kind === 'text'"
@@ -985,7 +985,7 @@
                 </div>
               </div>
 
-              <!-- R-165 S5c：错误卡族（demo v7.7 裁决区 08 改后口径）。铁律 = **内联于对话流、按错误发生
+              <!-- 错误卡族（demo v7.7 裁决区 08 改后口径）。铁律 = **内联于对话流、按错误发生
                    的位置插入，绝不做顶部固定**（位置 static，非 fixed/sticky）——故挂在「出错那一轮」的
                    消息上（store 写 `m.errorCard`），紧随该轮元信息行渲染，与顶部 Alert 族互不替代：
                    409 SESSION_BUSY / 503 挂起池饱和 / 503 AI 不可用走各自的顶部 Alert（不重复出卡），
@@ -1029,8 +1029,8 @@
         </div>
       </div>
 
-      <!-- R-154 #5：上滑暂停跟随后浮出的「回到底部」——点击恢复跟随并滚底。
-           R-165 S4 项 5（用户直裁）：形态回「水平居中 + 常显文字胶囊」（旧形态见 70a8aa6，
+      <!-- 上滑暂停跟随后浮出的「回到底部」——点击恢复跟随并滚底。
+           形态为「水平居中 + 常显文字胶囊」：
            圆钮 → 胶囊 + 字面文案「回到底部」，不再靠 sr-only 承载无障碍名 —— 可见文案即名字）。
            色族按 demo 族收敛：描边 `#e3e6ea`、阴影取 v7 `.fab` 的 `0_2px_8px_rgba(0,0,0,.13)`、
            字 `#57606a` / hover 深字 `#1f2328`（原 EP 系 #dcdfe6/#606266/#409eff 退役）。
@@ -1120,7 +1120,7 @@
       <span class="sr-only" data-testid="composer-count-live" aria-live="polite">{{ composerTierAnnouncement }}</span>
     </div>
 
-    <!-- R-165 S5b：mermaid 全屏查看器（demo v7.7 :1948-1964 重做口径）——
+    <!-- mermaid 全屏查看器（demo v7.7 :1948-1964 重做口径）——
          深色 scrim（bg-black/50）+ 居中白色圆角容器（圆角 10 · 边框 #e3e6ea · 工具条 #f6f7f9）；
          打开/复位按 stage 完整适配居中；滚轮以指针为锚点缩放、拖拽走 transform 平移；
          工具条 −/+/百分比/复位/复制源码/下载 SVG/关闭 全为图标钮（aria-label + tip）；
@@ -1272,26 +1272,26 @@
  * 裁剪性：本组件只依赖 stores/ai 与 stores/workspace 的窄接口；App.vue 收起 AI 栏
  * （48px 竖排条）或整体移除本组件后，五页业务功能全部照常可用。
  *
- * 样式纪律：模板用 Element Plus（未重构区）+ 内联 Tailwind 工具类；R-165 S1 起，
+ * 样式纪律：模板用 Element Plus（未重构区）+ 内联 Tailwind 工具类；
  * **消息区三件套（工具卡 / 操作行 / 状态标签）零 EP 组件承载**，全部改原生元素 + Tailwind 工具类
  * （demo v7 配方照搬，含 preflight 关闭下的 UA 复位 bg-transparent border-0 font-[inherit]）。
- * R-165 S2 续作：**思考卡 / HITL 门卡 / 回执卡 / 6 处顶部提示（el-alert）/ 空态（el-empty）/
+ * **思考卡 / HITL 门卡 / 回执卡 / 6 处顶部提示（el-alert）/ 空态（el-empty）/
  * 骨架屏（el-skeleton）/ 操作行 tip 气泡** 一并零 EP 承载，同口径纯 Tailwind；
  * 门卡的 el-input/el-button 与空态的 el-button/el-icon 同步退场（原生 textarea/button/span）。
- * R-165 S3a 收口：**输入区 composer**（el-textarea + el-button 全退）改原生结构——
+ * **输入区 composer** 采用原生结构——
  * composer：rows=1 + `field-sizing:content`（1 行 40px 起 / 4 行 101px 封顶）、
  * 白底 focus-within shell + 28×28 圆形钮（停止 #1f2328 白方块 / 发送 #2563eb 白图标）；
  * 同批按指挥官裁决收三项：R6 消息行撤 `mb-3.5`（间距回归元信息行单值 18px）、
  * R7 fab 回 `bottom-3`、R11 error 级通知改 v7 `.enotice` 红族（普通通知保持灰底虚线）。
- * R-165 S4（用户六项直裁）：① 操作行按钮**常驻**（撤 opacity-0/group-hover 浮出）；② 用户长消息
+ * ① 操作行按钮**常驻**（撤 opacity-0/group-hover 浮出）；② 用户长消息
  * 折叠/展开（>184px 限高 + 底部渐隐 + 「展开/收起」，本地态，全 Tailwind）；③ md-body 末块外边距
  * 归零 + 用户侧字号 13.5px 真落地 + 气泡 `w-full` 按 role 分派；④ 间距对齐 v7（助手侧去 py-2、
  * 助手元信息行 mt-[12px]）；⑤ 浮钮回「居中常显文字胶囊」+ 滞回带放宽至 160/32。
  * 唯一的 scoped CSS 是蓝本确有的 18 行打字机动画（`.typing .dot` + `@keyframes blink`）
- * 与 R-161 的 scroll-smooth/reduced-motion 两条；S2 的 tip 气泡用 Tailwind **具名组**写法 `group/tip`
+ * 与 scroll-smooth/reduced-motion 两条；tip 气泡用 Tailwind **具名组**写法 `group/tip`
  * （S4 起消息行不再需要匿名 `group` 承载浮出，但辅助类与既有 DOM 语义保持不动）。
  * S4 铁律：零手写 CSS、零行内 style、零 style 块新增，全部走 Tailwind 任意值/变体类。
- * R-165 S5a（demo v7.7 终裁十项）：① 卡片堆叠下外边距体系（工具卡 mb-2 / 门卡·GF mb-2.5 /
+ * ① 卡片堆叠下外边距体系（工具卡 mb-2 / 门卡·GF mb-2.5 /
  * 回执·思考·流程图 mb-3.5）；② 回执卡折叠重设计（「查看详情 ⇄ 收起详情」+ 单层 mono JSON 盒，
  * 外层包裹盒/小节标签退役，`border-t border-solid` 单边写法在 preflight 关闭下的 3px 伪影一并清）；
  * ③ 用户气泡全圆角 12px；④ 限高族（纯限高内滚无展开钮；2A 批起统一双约束，见下）；
@@ -1671,25 +1671,25 @@ const msgWrapRef = ref<HTMLElement | null>(null)
  * 滚动容器的盒子由 flex 定死，内容长高时它自己的 box 不变，观测它对"内容增长"零触发。
  */
 const msgContentRef = ref<HTMLElement | null>(null)
-/** R-165 S5c：输入框 ref —— 错误卡「改写后重发」把焦点交回输入框（改写是用户动作）。 */
+/** 输入框 ref —— 错误卡「改写后重发」把焦点交回输入框（改写是用户动作）。 */
 const composerRef = ref<HTMLTextAreaElement | null>(null)
 
 /**
- * R-154 #5 → R-161：钉底跟随的「用户上滑即暂停」策略。
+ * 钉底跟随的「用户上滑即暂停」策略。
  * followBottom = 自动钉底开关：容器 @scroll 离底判定 —— 用户上滑（离底超过阈值）置 false
  * 暂停自动跟随，回到底部附近自动恢复；唯一点「回到底部」浮钮 = 强制恢复并滚底。
  * 渲染真值仍为 parts（与自动滚动指纹 watch 同源），禁读 content。
- * R-161 阈值拆分：一值双用是「上滚一点就出钮」的根因 —— 跟随闸 32px 保留，
+ * 阈值拆分：一值双用是「上滚一点就出钮」的根因 —— 跟随闸 32px 保留，
  * 浮钮显隐走独立滞回带（常量化与 clientHeight 无关）。
- * R-165 S4 项 5（用户直裁）：滞回带放宽 —— 显阈 64 → **160**（一屏内的轻微上滑不再弹钮）、
+ * 浮钮滞回带上限：显阈 **160**（一屏内的轻微上滑不再弹钮）、
  * 隐阈 24 → **32**（回到贴底才收，与跟随闸同值）；FOLLOW_THRESHOLD_PX 32 不动。
  */
 const followBottom = ref(true)
 /** 跟随解除/恢复闸（px）：离底小于它即视为贴底。 */
 const FOLLOW_THRESHOLD_PX = 32
-/** R-161 浮钮滞回（R-165 S4 放宽）：离底大于它才显示。 */
+/** 浮钮滞回：离底大于它才显示。 */
 const SHOW_BACK_TO_BOTTOM_PX = 160
-/** R-161 浮钮滞回（R-165 S4 调整为 32）：离底小于它才隐藏。 */
+/** 浮钮滞回：离底小于它才隐藏。 */
 const HIDE_BACK_TO_BOTTOM_PX = 32
 
 /**
@@ -1722,7 +1722,7 @@ function hasRecentUserIntent(): boolean {
   return Date.now() - userIntentAt <= USER_INTENT_MS
 }
 
-/** R-161：pinBottom() 的落点。程序化钉底后浏览器异步派发的 scroll 回声按落点识别
+/** pinBottom() 的落点。程序化钉底后浏览器异步派发的 scroll 回声按落点识别
  *  （容差 ≤1px，会审 M1）：回声只刷浮钮显隐，不动跟随闸 —— 否则「已在底部时内容插入」
  *  把 scrollHeight 顶高后回声读中间态离底（demo 打点实证 42px）会误锁跟随。 */
 let pinGuardTop: number | null = null
@@ -1757,7 +1757,7 @@ function onMsgScroll(): void {
   updateBackToBottom(dist)
 }
 
-/** R-161 滞回带显隐：带内（HIDE ~ SHOW，R-165 S4 起 32~160）保持原状，防边界抖动；
+/** 滞回带显隐：带内（HIDE ~ SHOW，32~160）保持原状，防边界抖动；
  *  非 !followBottom 纯计算（会审 M3）。 */
 function updateBackToBottom(dist: number): void {
   if (dist > SHOW_BACK_TO_BOTTOM_PX) {
@@ -1769,7 +1769,7 @@ function updateBackToBottom(dist: number): void {
 
 const showBackToBottom = ref(false)
 
-/** R-161 平滑回底时长（demo 口径）：CSS scroll-behavior:smooth 类挂 ~600ms 后移除。 */
+/** 平滑回底时长（demo 口径）：CSS scroll-behavior:smooth 类挂 ~600ms 后移除。 */
 const SMOOTH_BACK_MS = 600
 let smoothBackTimer: ReturnType<typeof setTimeout> | null = null
 /**
@@ -1805,7 +1805,7 @@ function backToBottom(): void {
 }
 
 /**
- * R-165 S4 项 2（用户直裁）→ S5a 项 6（终裁 200 → 184px）：
+ * 用户长消息展开/折叠规则：
  * **用户长消息展开/折叠**。
  * - 判据：用户消息正文（md-body）自然高 > 184px（= 8 行 @ 13.5px × 1.7 ≈ 23px/行；原 200px
  *   ≈ 8.7 行会切在行半腰）⇒ 折叠态：限高 + 裁切 + 底部渐隐；
@@ -1827,7 +1827,7 @@ const USER_MSG_COLLAPSE_CLASS = 'max-h-[184px] overflow-hidden [mask-image:linea
  *  代码块 pre 纯限高内滚；代码族改双约束
  *  `min(280px,35vh)` ——`figure.code>pre` 的任意变体特异度高于渲染层注入在 `pre` 自身上的
  *  排版类，故无需 `!`（同值也保证 degraded 路与正常路一致）。
- *  R-165 S5c：末块外边距的**声明方**已是渲染层注入的工具类（markdown.ts `MD_P_CLASS` 等），
+ *  末块外边距的**声明方**已是渲染层注入的工具类（markdown.ts `MD_P_CLASS` 等），
  *  这里的 `!` 从「压手写 CSS 的 (0,2,1)」变成「压渲染层同级工具类」的双保险，语义不变。 */
 const CODE_PRE_LIMIT_CLASS = '[&_figure.code>pre]:max-h-[min(280px,35vh)] [&_figure.code>pre]:overflow-y-auto'
 const MD_BODY_USER_CLASS = `[&>*:last-child]:!mb-0 [&_p]:text-[13.5px] [&_li]:text-[13.5px] ${CODE_PRE_LIMIT_CLASS}`
@@ -1838,7 +1838,7 @@ const BREATH_CLASS = 'loading-breath inline-flex items-center gap-[6px] m-0 pl-[
 const FADE_OUT_CLASS = 'fade-out animate-fade-out'
 
 /**
- * R-165 S5c：错误卡三变体 + 通用红卡的配色/图标（demo v7.7 裁决区 08 改后 v7.4 定稿逐条照搬）：
+ * 错误卡三变体 + 通用红卡的配色/图标：
  * 429 红族（! 圆标）/ 内容过滤灰族（⊘）/ 上下文超限蓝族（i）/ 未分类故障沿用红卡。
  * 卡壳与动作钮的色族同源，避免「红壳配蓝钮」这类跨族混搭。
  */
@@ -1917,7 +1917,7 @@ function isErrorCardActionDisabled(message: ChatMessage): boolean {
  *  「继续」= 与消息元信息行同一出口（{@link continueTurn}，正常发送「继续」）；
  *  「改写后重发」= 把焦点交回输入框（改写是用户动作，面板只能把落点指过去）；
  *  「开新会话」= 既有 `newChat()`（与面板头「新建对话」同一出口）。
- *  分派按 **variant**（i18n L-69 后 `action` 文案随 UI 语言变，字符串比对会断；variant → 动作是一对一）。 */
+ *  分派按 **variant**（`action` 文案随 UI 语言变，字符串比对会断；variant → 动作是一对一）。 */
 function runErrorCardAction(message: ChatMessage): void {
   const card = message.errorCard
   if (isNil(card)) {
@@ -2091,7 +2091,7 @@ function pruneUserMessageState(): void {
 const copyState = ref<{ id: string; ok: boolean; empty?: boolean } | null>(null)
 let copyTimer: ReturnType<typeof setTimeout> | null = null
 
-/** R-165 S5a 项 7：该消息此刻处于「复制成功」绿勾态（2s 窗口内）。 */
+/** 该消息此刻处于「复制成功」绿勾态（2s 窗口内）。 */
 function isMsgCopied(id: string): boolean {
   return copyState.value !== null && copyState.value.id === id && copyState.value.ok
 }
@@ -2187,7 +2187,7 @@ async function fillPreset(text: string): Promise<void> {
 }
 
 /**
- * I8（R1）/ N1（R2）→ C 端减负：常驻健康胶囊与手动「重新检测」已退场。
+ * 首屏不展示常驻健康胶囊与手动「重新检测」入口。
  * 降级限制只保留与发送闸同源的 `shouldBlockSendByHealth`（探针成功且明确不可用 ⇒ 顶部降级条）；
  * 探针失败 / 尚未探测只由后台探测与真实请求错误说话，不再在首屏挂状态胶囊。
  */
@@ -2301,7 +2301,7 @@ function onComposerKeydown(event: KeyboardEvent): void {
 }
 
 const inputPlaceholder = computed(() => {
-  // I8：与发送闸同一判据 —— 探针失败不再谎报"不可用"
+  // 与发送闸同一判据 —— 探针失败不再谎报"不可用"
   if (shouldBlockSendByHealth.value) {
     return t('ai.panel.composer.placeholderUnavailable')
   }
@@ -2547,14 +2547,14 @@ watch(
 )
 
 /**
- * R-163 T1：正文 Markdown 渲染（markdown-it → DOMPurify → v-html 唯一链路的组件侧）。
+ * 正文 Markdown 渲染（markdown-it → DOMPurify → v-html 唯一链路的组件侧）。
  *
  * 缓存拆成**两张互不挤占的表**：
  * - 流式块：按块稳定 key 只保留「最后一帧」（`text + flush tick` 相同才命中），每帧不会挤掉历史；
  * - 历史块：组件级 LRU，键含**内容指纹**（长度 + FNV-1a hash），命中时再比对原文，避免
  *   「同长不同文」误命中；容量同时受块数与字节预算约束，命中即刷新队尾。
  * mermaid 槽位在 cache 命中时同样重新水合（收起/展开后 DOM 会按 v-html 重建，不能只依赖首次渲染）。
- * R-159 #6 逐字符渐显（chSplit/CH_TAIL）按决策卡 §三.1 显式退役：其语义被 Markdown 渲染取代。
+ *
  */
 interface MermaidSlotRef {
   index: number
@@ -2865,7 +2865,7 @@ function cachedForLocale<T>(
 }
 
 /**
- * R-163B G4 → R-165 S5a 项 7 → S5b：v-html 注入内容的点击委托 —— 代码块复制图标钮 / mermaid 卡内
+ * v-html 注入内容的点击委托 —— 代码块复制图标钮 / mermaid 卡内
  * 四钮（源码态复制源码、双态 tab 切换、预览复位、全屏查看）。不在注入 HTML 内联脚本；
  * 剪贴板统一走 Clipboard API。复制成功反馈统一为 v7 口径：钮挂 `is-copied`（绿勾 + 绿字，
  * 见 COPY_STATE_CLASS），2s 后复原。
@@ -2883,7 +2883,7 @@ async function onMdBodyClick(event: MouseEvent): Promise<void> {
     flashCopied(copyBtn, ok)
     return
   }
-  // R-165 S5b：卡内四钮 —— 复制源码（源码态）/ tab 切换 / 复位 / 全屏（新类名 `mmdc*`，见卡配方）
+  // 卡内四钮 —— 复制源码（源码态）/ tab 切换 / 复位 / 全屏（新类名 `mmdc*`，见卡配方）
   const srcCopy = target.closest('.mmdc .mmdc-copy')
   if (srcCopy) {
     const code = srcCopy.closest('.mmdc')?.querySelector('.mmdc-src')
@@ -2926,13 +2926,13 @@ function flashCopied(btn: Element, ok: boolean): void {
 /** 注入 DOM 的复制钮反馈计时器（节点随 v-html 重建，卸载时统一清理）。 */
 const copyFlashTimers = new Map<Element, number>()
 
-/* ---------- R-165 S5b：mermaid 卡双态（预览 | 源码）+ 全屏查看器 ----------
+/* ---------- mermaid 卡双态（预览 | 源码）+ 全屏查看器 ----------
    口径 = demo v7.7 终裁（裁决区 12：卡头分段 tab「预览 | 源码」+ 右端图标钮组；预览 260px 内联
    滚轮缩放（指针锚定 0.5–4×）+ transform 拖拽平移 + 复位 + 缩放读数；源码 200px 内滚 + 复制源码钮；
    裁决区 07：全屏查看器 scrim + 白容器 · 指针锚定缩放 0.5×–4× · transform 平移 · 6 钮工具条 ·
    Esc/点 scrim 关闭）。两道缩放/平移数学同源（07 与 12 在 demo 里也是同一套）。
    类名纪律：S5b 期 ai-chat.css 的 `.mmd*` 族 12 条规则是零引用存量、结构已整体换 `mmdc` 前缀；
-   R-165 S5c 后该文件已删除 ⇒ `mmdc-*` 是 mermaid 卡唯一类词条（`mmd` 前缀不再出现在任何样式源）。
+   `mmdc-*` 是 mermaid 卡唯一类词条（`mmd` 前缀不再出现在任何样式源）。
    fit/缩放直接按 viewBox 基准写 stage 实际宽高，SVG 填满 stage；transform 只承担 pan 平移，
    避免 foreignObject 在 CSS scale 下沿用错误的内部布局。 */
 
@@ -3401,7 +3401,7 @@ watch(mmdViewerOpen, (open) => {
 })
 
 /**
- * R-163B G4 → R-165 S5a → S5b：mermaid 卡片化（demo v7.7 裁决区 12/07）——卡头双态 tab +
+ * mermaid 卡片化：卡头双态 tab +
  * 预览态内联缩放/平移 + 源码态 200px 内滚 + 卡头图标钮组（复位/全屏）。
  * 卡片下外边距 `mb-3.5`（S5a 项 1 统一卡片节奏）。
  *
@@ -3540,7 +3540,7 @@ function hydrateMermaid(messageId: string, blocks: Array<{ index: number; key: s
 }
 
 /**
- * R-165 S5a 项 5：长表格双区横滚联动 —— 表体区（唯一横滚容器）滚动时把 `scrollLeft` 同步给
+ * 长表格双区横滚联动 —— 表体区（唯一横滚容器）滚动时把 `scrollLeft` 同步给
  * 同 wrapper 的表头区（表头区 `overflow-hidden`，靠程序化 scrollLeft 位移）。
  * scroll 事件不冒泡 ⇒ 在消息容器上用**捕获**监听（捕获阶段可截到后代滚动）。
  */
@@ -4233,7 +4233,7 @@ function paramRows(part: ToolPart): FieldRow[] {
   return cachedForLocale(parameterRowsCache, part, 'paramRows', [part.args], () => argRows(part, true))
 }
 
-/** 发布冲突明细行（N8）：从段 reason 解析出 `defCode#rowKey：message` 明细 → 表格数据。 */
+/** 发布冲突明细行：从段 reason 解析出 `defCode#rowKey：message` 明细 → 表格数据。 */
 function conflictRows(part: ToolPart): ConflictRow[] {
   return cachedForLocale(conflictRowsCache, part, 'conflictRows', [part.reason], () => parsePublishConflicts(part.reason))
 }
@@ -4263,7 +4263,7 @@ interface TruncationCarrier {
 }
 
 /**
- * A10 R-15：截断角标 hover 文案 —— 只按当前协议的 `noticeCode` + 字符数用 locale 拼装；
+ * 截断角标 hover 文案 —— 只按当前协议的 `noticeCode` + 字符数用 locale 拼装；
  * 没有可翻译原因时给固定兜底（旧 `truncatedReason` 回退已退场）。
  */
 function truncationTitle(part: TruncationCarrier): string {
@@ -4408,7 +4408,7 @@ function textTruncationTitle(block: Block): string {
 }
 
 /**
- * 卡面 reason 红底行文案（S6 批1 / v7.10 N8 → S6 批2 §5.3）：
+ * 卡面 reason 红底行文案：
  * - **有 `resultView`** ⇒ 只留首行摘要，**不调用** `parsePublishConflicts`
  *   （明细由 `ResultViewRenderer` 渲，设计稿 §5.3-1/4、§7.2-6 的负断言就在这里成立）；
  * - 无视图但能解析出编号明细（旧镜像 / 旧归档）⇒ 仍只留首行，明细走旧反解表（回退路径保留）；
@@ -4491,11 +4491,11 @@ function toolLabel(name: string): string {
 }
 
 /**
- * R-165 S2：顶部提示（demo v7 `.alert`）四族 —— 红=故障 / 蓝=并发·降级 / 绿=结果 / 灰=通知。
+ * 顶部提示（demo v7 `.alert`）四族 —— 红=故障 / 蓝=并发·降级 / 绿=结果 / 灰=通知。
  * 结构与 v7 逐条对齐：flex 起排 + gap 9px + 圆角 10 + padding 9px 11px + 15×15 描边圆图标
  * + 标题 12.6px/650 + 正文 11.8px #57606a + ghost 动作钮。
  * ⚠ preflight 关闭（tailwind.config.js corePlugins.preflight=false）⇒ 无全局 border-style:solid，
- * 所有描边一律显式 `border-solid`（R-165 S1 §5① 实证：纯 border-* 只出 width、style 恒 none）。
+ * 所有描边一律显式 `border-solid`（纯 border-* 只出 width、style 恒 none）。
  */
 const ALERT_BOX_BASE = 'm-2 flex items-start gap-[9px] border rounded-[10px] px-[11px] py-[9px]'
 const ALERT_ICON_BASE = 'flex-[0_0_15px] w-[15px] h-[15px] rounded-[50%] border-solid border-[1.4px] text-[10px] font-bold flex items-center justify-center mt-[2px]'
@@ -4509,7 +4509,7 @@ const ALERT_TONE: Record<'error' | 'primary' | 'success' | 'gray', { box: string
  *  批G · G5：「一键重挂」/「重挂该轮」按钮退场 —— 在途轮由刷新恢复静默续收，横幅与按钮一并不再存在。 */
 
 /**
- * R-165 S3a（R11 指挥官裁决）→ AR-13：error 级通知判据。
+ * error 级通知判据。
  * 通知级别由**写入通知时**随 `noticeSeverity` 落库，面板只读它；`lastRoundOutcome` 是轮次状态，
  * 不能让上一轮的错误把新会话/新轮的一条无害提示染红。
  */
@@ -4536,7 +4536,7 @@ const isNoticeBarVisible = computed(() => ai.notice !== null
 const isUiEventReceiptVisible = computed(() => ai.lastUiEventResult !== null)
 
 /**
- * 通知槽文本（i18n L-69）：store 里 `notice` 是**设定时**的语言快照，`noticeCode/noticeArgs` 才是
+ * 通知槽文本：store 里 `notice` 是**设定时**的语言快照，`noticeCode/noticeArgs` 才是
  * 结构化形态 —— 渲染走后者，切语言即重译；没有 code 的（后端 message 原文）回落到 `notice`。
  */
 const noticeText = computed(() => ai.noticeText)
@@ -4618,19 +4618,19 @@ function gateRows(part: ToolPart): FieldRow[] {
 }
 
 /**
- * R-165 S2：操作行 tip 气泡（demo v7 `.tip`：黑底 #1f2328 / 白字 11px / 圆角 6 / padding 3px 8px /
+ * 操作行 tip 气泡（demo v7 `.tip`：黑底 #1f2328 / 白字 11px / 圆角 6 / padding 3px 8px /
  * bottom calc(100%+7px) / 居中）。触发用 Tailwind **具名组** `group/tip`（按钮自身声明，不与消息行
  * 的 `group` 争用）；无 JS、无伪元素。v7 的 `::after` 小三角用**旋转方块 div** 复刻
  * （8×8 rotate-45 置于气泡下沿中央，下半露出即下指三角；伪元素属手写 CSS，铁律禁用）。
- * R-165 S5a：`TIP_CLASS` / `TIP_ARROW_CLASS` 字面量收归 `utils/markdown.ts` 单一来源
+ * `TIP_CLASS` / `TIP_ARROW_CLASS` 字面量收归 `utils/markdown.ts` 单一来源
  * （渲染层注入 HTML 里的代码块复制钮同用一套），本组件顶部 import 直接引入。
  */
 
-/** R-165 S2：历史分页入口胶囊（v7 `.mini` chips：999px 胶囊 + 细描边 + 悬停蓝）。 */
+/** 历史分页入口胶囊（v7 `.mini` chips：999px 胶囊 + 细描边 + 悬停蓝）。 */
 const SUGGESTION_CHIP = 'rounded-[999px] border border-solid border-[#e3e6ea] bg-white px-[11px] py-[4px] text-[12.2px] text-[#57606a] transition-colors duration-[150ms] hover:border-[#cddcff] hover:text-[#2563eb] disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:border-[#e3e6ea] disabled:hover:text-[#57606a]'
 
 /**
- * R-165 S2：骨架屏渐变条（demo v7 `.sk`）。v7 的 `animate-shimmer` 是 demo 私有 config 的动画
+ * 骨架屏渐变条（demo v7 `.sk`）。v7 的 `animate-shimmer` 是 demo 私有 config 的动画
  * （仓库 tailwind.config.js 禁改、仓库 CSS 无 shimmer keyframes），改用内置 `animate-pulse`
  * （同为无限循环的占位律动，语义等价、幅度略缓）。宽度**字面量**书写（禁运行期拼类名，否则 JIT 扫不到）。
  */
@@ -4638,7 +4638,7 @@ const SKELETON_BAR_BASE = 'bg-[linear-gradient(90deg,#f6f7f9_0,#eef0f3_40%,#f6f7
 const SKELETON_BARS = ['w-[72%]', 'w-[92%]', 'w-[58%]', 'w-[85%]'].map((w) => `${SKELETON_BAR_BASE} ${w}`)
 
 /**
- * R-161：统一程序化钉底入口 —— 设 scrollTop=scrollHeight + 记落点 pinGuardTop + 置
+ * 统一程序化钉底入口 —— 设 scrollTop=scrollHeight + 记落点 pinGuardTop + 置
  * followBottom=true。一切钉底（挂载首钉 / 发送 force / 回到底部 / 统一调度的尺寸补偿）必经
  * 此口；调度侧的重复触发（DOM 补丁后复测 + RO）在这一层按「是否已在底部」去重。
  */
@@ -4718,10 +4718,10 @@ async function loadEarlierHistory(): Promise<void> {
 }
 
 /**
- * R-154 #17 → R-162 M2：消息时间戳渲染（仅展示、可选）改走 `formatProgressiveTs`
+ * 消息时间戳渲染（仅展示、可选）改走 `formatProgressiveTs`
  * （utils/format.ts 集中来源；历史路 = 后端条目 metadata.timestamp，实时 AI 路以 start /
  * message_start 记录在途兜底、done/error 终帧 atMs 确定最终值；无法解析 / 缺失 ⇒ 空串不渲染
- * 时间位）。R-158 #10 回执决策时刻同口径。
+ * 时间位）。回执决策时刻同口径。
  */
 
 /**
@@ -4784,9 +4784,9 @@ function canShowContinue(message: ChatMessage): boolean {
   return !isRecoveryErrorVisible.value && isFailedLastAssistant(message) && !isErrorCardContinueVisible(message)
 }
 
-/** R-165 S1：操作行图标按钮配方 —— demo v7 `.icon-btn` 工具类逐条照搬（含 preflight 关闭下的
+/** 操作行图标按钮配方 —— demo v7 `.icon-btn` 工具类逐条照搬（含 preflight 关闭下的
  *  UA 复位 border-0 bg-transparent p-0；尺寸取等值别名 w-7 h-7 = 28×28，承既有热区断言锚）。
- *  R-165 S2：追加具名组 `group/tip` —— tip 气泡的显隐锚（`group-hover/tip`），
+ *  追加具名组 `group/tip` —— tip 气泡的显隐锚（`group-hover/tip`），
  *  与消息行的匿名 `group`（hover 操作行浮出）互不串味。 */
 const ICON_BTN_CLASS = 'group/tip relative inline-flex items-center justify-center w-7 h-7 rounded-[8px] border-0 bg-transparent p-0 transition [&_svg]:w-[15px] [&_svg]:h-[15px] [&_svg]:fill-none [&_svg]:stroke-current [&_svg]:[stroke-width:1.6] [&_svg]:[stroke-linecap:round] [&_svg]:[stroke-linejoin:round]'
 /** 常态：灰字 + 悬停灰底深字（v7 `hover:text-[#1f2328] hover:bg-[#eaecf0]`）。 */
@@ -4820,7 +4820,7 @@ function readonlyFilterCurrentValues(part: ToolPart): ExportFilterItemInput[] {
 }
 
 /**
- * 发送/会话代次（L-83）：每次 `send()` 领一个自增号，收尾只有**仍是当代**时才可写输入框；
+ * 发送/会话代次：每次 `send()` 领一个自增号，收尾只有**仍是当代**时才可写输入框；
  * 会话或身份变化同步作废旧发送，防止迟到回稿进入新会话。
  *
  * <p>为什么需要：停止与回车同 tick 的竞态里，"被停止的旧轮"与"刚发出的新轮"两个 `send()`
@@ -4912,7 +4912,7 @@ async function send(): Promise<void> {
   // ① 仍有连接在跑（`ai.loading`）；② 结局是 interrupted（断流/接管，不是真失败）；
   // ③ 本次乐观用户消息**仍在消息流里**（`userMessageId` 非空且找得到）。
   // 为什么不能只写 `if (ai.loading) return`：`loading` 只表示"**有任何一轮**在跑"——
-  //   · 409 SESSION_BUSY 接管回滚（R-04）会把本次乐观用户+助手气泡一起删掉，随后结局被
+  //   · 409 SESSION_BUSY 接管回滚会把本次乐观用户+助手气泡一起删掉，随后结局被
   //     `settleOutcome` 判成 interrupted 而接管方同时置 `loading=true` ⇒ 只按 loading 跳过回稿，
   //     "草稿只留在输入框一处"就变成"零处"（提示还说"这条消息没有发出去"）；
   //   · `not-sent`（`stopping` 等待期间被续收插队）连用户气泡都没有，同样会被吞。
@@ -5044,14 +5044,14 @@ async function newChat(): Promise<void> {
 }
 
 /**
- * R-166 口径③：该门卡是否**已提交**（在途 / 已提交待同步）—— 批准与拒绝双按钮据此一并
+ * 该门卡是否**已提交**（在途 / 已提交待同步）—— 批准与拒绝双按钮据此一并
  * 禁用（"点击即禁用"的按钮侧；store 侧另有同 toolCallId 的提交守卫兜底）。
  */
 function isGateSubmitting(toolCallId: string): boolean {
   return ai.gateSubmissionOf(toolCallId) !== null
 }
 
-/** R-166 口径③：该门卡是否处于 409 之后的「已提交，同步中…」瞬态。 */
+/** 该门卡是否处于 409 之后的「已提交，同步中…」瞬态。 */
 function isGateSyncing(toolCallId: string): boolean {
   const syncing = ai.gateSubmissionOf(toolCallId)?.syncing
   return typeof syncing === 'boolean' && syncing
@@ -5177,7 +5177,7 @@ watch(
         contentChanged = true
       }
       stickShape = shape
-      // R-165 S4：用户消息长度也会随历史回读变化 —— 只把**末条用户消息**标脏，
+      // 用户消息长度也会随历史回读变化 —— 只把**末条用户消息**标脏，
       // 不再逐 token 扫全部用户正文；助手流式 token 不产生任何 measure。
       const lastMessage = last(ai.messages)
       if (lastMessage?.role === 'user') {
@@ -5482,7 +5482,7 @@ onMounted(async () => {
   if (ai.expanded) {
     attachMessageViewObservers()
   }
-  // R-165 S4：首渲落地后跑一次用户长消息 measure（历史回读路径；jsdom 零高环境恒不溢出）。
+  // 首渲落地后跑一次用户长消息 measure（历史回读路径；jsdom 零高环境恒不溢出）。
   await nextTick()
   measureUserMsgOverflow()
   scrollBottom()
@@ -5510,7 +5510,7 @@ onBeforeUnmount(() => {
     clearTimeout(smoothBackTimer)
     smoothBackTimer = null
   }
-  // R-165 S5b：查看器若在打开态卸载 —— 摘掉 Esc/resize 监听 + 解 body 滚动锁 + 收复制绿勾计时器
+  // 查看器若在打开态卸载 —— 摘掉 Esc/resize 监听 + 解 body 滚动锁 + 收复制绿勾计时器
   window.removeEventListener('keydown', onMmdViewerKeydown)
   window.removeEventListener('resize', resetMmdViewer)
   document.body.classList.remove('overflow-hidden')

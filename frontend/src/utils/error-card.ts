@@ -97,7 +97,7 @@ export function splitErrorCode(code: string): { base: string; derived: ErrorCard
     return {base: code, derived: null}
 }
 
-/** A10 新 9 码 + R-12 key 码的专属卡标题/引导（不再是"未分类故障"通用卡）。 */
+/** 新 9 码 + key 码的专属卡标题/引导（不再是"未分类故障"通用卡）。 */
 const CODE_CARD_TEXT: Record<string, { title: string; guide: string }> = {
     EMPTY_REPLY: {title: 'ai.card.error.emptyReply.title', guide: 'ai.card.error.emptyReply.guide'},
     CREATE_ENTRY_CLARIFICATION_REQUIRED: {

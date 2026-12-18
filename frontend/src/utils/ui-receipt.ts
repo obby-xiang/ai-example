@@ -18,7 +18,7 @@ export const UI_CODES = [
     'UI_REF_NOT_SNAPSHOTTED',
     /** 执行器预算耗尽（非下载类：确定性收口，不再"结局未知"）。 */
     'UI_BUDGET_EXHAUSTED',
-    /** 下载类工具的前置校验（任务绑定 / 结果清单 / 切页）在显式上限内未落地（L-82：不再无结局挂着）。 */
+    /** 下载类工具的前置校验（任务绑定 / 结果清单 / 切页）在显式上限内未落地（不再无结局挂着）。 */
     'UI_DOWNLOAD_TIMEOUT',
     /** 已在目标页（同页同参幂等直返）。 */
     'UI_ALREADY_ON_PAGE',

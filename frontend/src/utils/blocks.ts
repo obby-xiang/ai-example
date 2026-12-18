@@ -32,7 +32,7 @@ export interface Block {
     /** 所属消息 id（消息命名空间前缀的原文）——「回合是否仍在进行」判据用（已决终态回合未结束时保持展开）。 */
     messageId: string
     kind: 'text' | 'activity' | 'event'
-    /** 恒 1 个元素（R-154 #13+14：每段一卡；B3 事件段也独立成块） */
+    /** 恒 1 个元素（每段一卡；B3 事件段也独立成块） */
     parts: MessagePart[]
     /** requiresAction 段 true（强制展开）；其余一律 false */
     defaultExpanded: boolean
@@ -79,7 +79,7 @@ export function isBlockExpanded(block: Block, manual: boolean | undefined): bool
 
 /**
  * 段序列 → 渲染块序列（纯函数，不改段）。
- * R-154 #13+14：每个 activity 段独立成块（恒 1 段）；DEV 下断言 activity 成员 kind ∈ {'reasoning','tool'}。
+ * 每个 activity 段独立成块（恒 1 段）；DEV 下断言 activity 成员 kind ∈ {'reasoning','tool'}。
  * S6 批1：已决 HITL 段的派生 receipt 块删除（只读态由工具段自己的卡承担）。
  */
 export function groupParts(parts: MessagePart[], messageId: string): Block[] {
@@ -124,7 +124,7 @@ export function groupParts(parts: MessagePart[], messageId: string): Block[] {
         if (!isActivityPart(part)) {
             continue
         }
-        // R-154：每段一卡 —— requiresAction 段不再需要"独立成组"特判（天然独立）
+        // 每段一卡 —— requiresAction 段不再需要"独立成组"特判（天然独立）
         blocks.push({
             id: stablePartId(part, messageId),
             messageId,
@@ -150,7 +150,7 @@ export interface FieldRow {
     value: string
 }
 
-/** 发布冲突明细行（N8 表格卡列：配置 / 行键 / 原因）。 */
+/** 发布冲突明细行（表格卡列：配置 / 行键 / 原因）。 */
 export interface ConflictRow {
     defCode: string
     rowKey: string
@@ -910,7 +910,7 @@ export const TOOL_STATUSES: readonly ToolRunStatus[] = Object.keys(TOOL_STATUS_T
  * 已决只读态文案（2A 批 §9 K2 / §10 F6 原样；批G · S13 起门卡的 `cancelled` 不再被折叠成
  * 「已超时」—— 用户停止是一次决策，文案与 GF 取消同字：`✗ 已取消`）。
  *
- * i18n L-69：这里存 **locale key**，取文案经 {@link translate}（调用点在渲染/computed 内 ⇒ 切语言即重算）。
+ * 这里存 **locale key**，取文案经 {@link translate}（调用点在渲染/computed 内 ⇒ 切语言即重算）。
  */
 const READ_ONLY_LABEL_KEY: Record<ReadOnlyState, string> = {
     approved: 'ai.card.readonly.approved',
@@ -981,7 +981,7 @@ export function cardTypeOf(part: ToolPart): CardType {
  * 普通段状态文案（排除 pending —— 已由 {@link cardStatusOf} 按类型分工先判；
  * 只读状态机走 {@link readOnlyStateOf}，不在此重复）。
  *
- * i18n L-69：文案走 `ai.card.status.*`；`blocked` 的 en 由「out of scope」改准为
+ * 文案走 `ai.card.status.*`；`blocked` 的 en 由「out of scope」改准为
  * 「超出可展示范围」（zh「超出当前范围」= 工具/结果越出本轮可展示面，不是"不归本功能管"）。
  */
 function toolStatusLabelOf(status: Exclude<ToolRunStatus, 'pending'>): string {
@@ -1082,7 +1082,7 @@ export function hasToolBody(part: ToolPart): boolean {
 }
 
 /**
- * 发布冲突明细解析（N8）：把写回段的 reason 文本拆成
+ * 发布冲突明细解析：把写回段的 reason 文本拆成
  *   ① headline = 首行（人话摘要，卡面 reason 行只显这一句）；
  *   ② rows = 编号明细行 `N. defCode#rowKey：message` → 表格数据（配置 / 行键 / 原因）。
  * 非冲突失败（普通错误文案）⇒ rows 为空，reason 原样渲染。

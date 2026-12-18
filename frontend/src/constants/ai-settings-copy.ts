@@ -2,7 +2,7 @@ import { isEmpty, isObjectLike } from 'lodash'
 import { translate } from '@/composables/useCopy'
 
 /**
- * 「AI 设置」页的**文案键表**（模型配置专项 §6.3 的收敛口径；i18n L-69 起这里存 locale key，
+ * 「AI 设置」页的**文案键表**（模型配置专项 §6.3 的收敛口径；这里存 locale key，
  * 中文/英文实体在 `src/locales/*.json` 的 `ai.settings.copy.*`）。
  *
  * <p>
@@ -126,7 +126,7 @@ export function probeFailedText(reason: string): string {
 const ERROR_KEYS: Record<string, string> = {
   AI_SECRET_KEK_MISSING: 'ai.settings.errors.AI_SECRET_KEK_MISSING',
   KEY_EMPTY: 'ai.settings.errors.KEY_EMPTY',
-  // /test 与 /models/fetch 也会回这个码（M-1）：探活前就短路，不再拿 null key 打上游
+  // /test 与 /models/fetch 也会回这个码：探活前就短路，不再拿 null key 打上游
   KEY_UNREADABLE: 'ai.settings.errors.KEY_UNREADABLE',
   // I-3：可用性 503 / 探测 / 模型拉取的真实码是 AI_KEY_UNREADABLE，与配置路径同义
   // （同一句可操作文案；旧码保留兼容）。

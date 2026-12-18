@@ -75,7 +75,7 @@ const PAGE_LABELS: Record<WorkspacePageId, string> = {
 }
 
 /**
- * 页面 id → **界面**文案 key（i18n L-69）。与 {@link PAGE_LABELS} 是两份受众面：
+ * 页面 id → **界面**文案 key。与 {@link PAGE_LABELS} 是两份受众面：
  * 上面那份给模型（C5 锁中文），这里给面板 chip / 上下文摘要（随 UI 语言）。
  */
 const PAGE_LABEL_KEYS: Record<WorkspacePageId, string> = {
@@ -172,7 +172,7 @@ export const useWorkspaceStore = defineStore('workspace', {
     isInWizard(state): boolean {
       return state.taskType !== null && state.step !== null
     },
-    /** 上下文摘要（AI 面板上下文条文案；i18n L-69：页面名/deco 走 locale，随 UI 语言）。 */
+    /** 上下文摘要（AI 面板上下文条文案：页面名/deco 走 locale，随 UI 语言）。 */
     contextSummary(state): string {
       const pageText = translate(PAGE_LABEL_KEYS[state.pageId])
       const parts = [pageText]
@@ -540,12 +540,12 @@ function fail(message: string, userTextCode?: string): UiEventResult {
 }
 
 /**
- * R-94 范围 B：异步终态结果（发布冲突明细）的回灌出口，与 {@link dispatchUiEvent} 同形同通道：
+ * 异步终态结果（发布冲突明细）的回灌出口，与 {@link dispatchUiEvent} 同形同通道：
  * (1) 记入工作区动作（source=AI，随下一轮请求回到模型 = AI 保证通道）；
  * (2) `ui_event_result` 事件广播（AI 面板回执位，既有渲染位）。
  *
  * 为什么不在 run_job 的同步返回里等明细：发布作业分钟级才出终态，而 dispatch 链上有界等待
- * 是既有红线（R-11 / download 分支同族），故冲突检出时（终态后）经本出口异步回灌。
+ * 是既有红线（与 download 分支同族），故冲突检出时（终态后）经本出口异步回灌。
  * 晚到结果只在发起任务仍是当前任务时写入工作区动作，避免切换后污染新任务上下文。
  */
 export function reportUiEventResult(event: string, message: string, taskId: number | string): void {

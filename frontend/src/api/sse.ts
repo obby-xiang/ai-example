@@ -1096,7 +1096,7 @@ async function tryReattach(
  * 走指数退避、并在收到终帧或重连耗尽时明确收尾（避免"静默重连"把断流掩盖成挂起）。
  *
  * 两只看门狗（缺一不可）：
- * - **建连看门狗**（`connectTimer`，R-03）：覆盖 `open()` 到 `onopen` 之间的窗口 —— fetch 版
+ * - **建连看门狗**（`connectTimer`）：覆盖 `open()` 到 `onopen` 之间的窗口 —— fetch 版
  *   在这段没有任何计时器，连接迟迟不 open 也不 error 时 `settle` 原本无可达路径；
  * - **帧间看门狗**（`idleTimer`）：原有行为，`onopen` / 每帧刷新，静默超过 `idleTimeoutMs` 判断流。
  *
@@ -1130,7 +1130,7 @@ export async function reattach(
     /** Task 3：归档截断只通报一次（重连拿到同一个头不重复登记）。 */
     let archiveTrimAnnounced = false
     /**
-     * 连接世代（I1）：每次 `open()` 递增。探测结果只对"发起它的那一代连接"有效 ——
+     * 连接世代：每次 `open()` 递增。探测结果只对"发起它的那一代连接"有效 ——
      * 上一代的慢 202 不得替下一代（或退役后的空窗）做决定。
      */
     let generation = 0
@@ -1143,7 +1143,7 @@ export async function reattach(
     }
 
     /**
-     * 清建连看门狗（R-03）。
+     * 清建连看门狗。
      *
      * 不变量：任一时刻**只武装一个**看门狗 —— 建连看门狗在 `onopen`（或首个帧）让位给帧间
      * 看门狗，退避期间两个都清（避免上一只残留计时器在退避中途再次 `scheduleReconnect`，
@@ -1207,7 +1207,7 @@ export async function reattach(
     }
 
     /**
-     * 建连看门狗（R-03 / 前端篇 B-03）：覆盖 `open()` 之后到 `onopen` 之间的窗口。
+     * 建连看门狗：覆盖 `open()` 之后到 `onopen` 之间的窗口。
      *
      * 修掉的缺陷：fetch 版从 `open()` 到 `onopen` 之间原本**没有任何计时器**，
      * `idleTimer` 只在 `onopen` 里 `startIdle()` 才武装 ⇒ 连接迟迟不 open 也不 error 时
@@ -1287,7 +1287,7 @@ export async function reattach(
       const since = state.lastSeq ?? options.lastSeq
       generation += 1
       probedThisConnection = false
-      // R-03：看门狗必须在 onopen 之前武装（构造是同步的，首个事件只会在此后的任务里派发，
+      // 看门狗必须在 onopen 之前武装（构造是同步的，首个事件只会在此后的任务里派发，
       // 故此处与构造之间没有可丢失事件的窗口）
       startConnect()
       source = openLiveStream(SSE_PATHS.events(runId, since ?? undefined), {
@@ -1357,7 +1357,7 @@ export async function reattach(
         return
       }
       // 普通世代先排退避，probe 并行补充事实；挂起/末代则等本代唯一一次有界 probe 再按原语义收尾。
-      // 结果只在**本世代、本尝试**下才可应用（I1），防止慢探测关掉新连接或把旧状态写到下一代。
+      // 结果只在**本世代、本尝试**下才可应用，防止慢探测关掉新连接或把旧状态写到下一代。
       // 已建连后的干净 EOF/丢包同样探测：lastSeq 已越过终帧时不会回放终帧，运行终态由 probe 独立确认。
       if (!probedThisConnection) {
         probedThisConnection = true

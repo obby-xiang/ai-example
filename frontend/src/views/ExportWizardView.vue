@@ -195,7 +195,7 @@ interface GridApi {
 
   validateLocal(): ExcelRowIssue[]
 
-  /** L-115：等表格内容落定（载入在途时挂起，无在途载入立即结算） */
+  /** 等表格内容落定（载入在途时挂起，无在途载入立即结算） */
   whenLoaded(): Promise<void>
 }
 
@@ -1421,7 +1421,7 @@ function resetTaskScopedState(): void {
   checkedDefs.value = []
   activeTab.value = ''
   loadedGrids.clear()
-  // 在途载入也是任务级：旧任务的下载/解析不能给新任务的表格交底（L-115）。
+  // 在途载入也是任务级：旧任务的下载/解析不能给新任务的表格交底。
   // 旧 promise 仍会自行收尾（finally 里有 `gridLoads.get(code) === run` 身份守卫），不会误删新条目。
   gridLoads.clear()
   // 在途集合也是任务级状态：跨任务改绑后残留的是**旧任务**的编码，AI 侧 preflight 读到它会把
@@ -1430,7 +1430,7 @@ function resetTaskScopedState(): void {
   // （只在"槽还是自己那一格"时复位）、`Set.delete` 幂等，中途清空不会误改新任务的状态。
   inFlightDownloads.clear()
   downloading.value = null
-  // 任务级 loading 标志（N1）：在途操作的 finally 有"仅同代次复位"的守卫，换任务后不会自己清；
+  // 任务级 loading 标志：在途操作的 finally 有"仅同代次复位"的守卫，换任务后不会自己清；
   // 不复位就是新任务页面上的按钮永久转圈（下一步/保存编辑，直到刷新页面）。
   persisting.value = false
   savingFiles.value = false
@@ -1525,7 +1525,7 @@ async function goStep(next: number, guard?: () => boolean): Promise<StepAdvanceO
   if (next < 0 || next >= size(STEP_KEYS)) {
     return {ok: false, reason: `目标步骤 ${next} 不在导出向导范围内`}
   }
-  // 代次捕获（N2 导出孪生）：落库与步骤同步都是 await，换任务后不得把 A 的推进/响应算到 B 上
+  // 代次捕获（导出孪生）：落库与步骤同步都是 await，换任务后不得把 A 的推进/响应算到 B 上
   const generation = taskGeneration
   const forTask = taskId.value
   // D7：先落库当前步数据再切步 —— persist 失败时界面必须停在原步（阻断推进）。
@@ -1590,7 +1590,7 @@ async function viewStep(index: number): Promise<void> {
  * 为什么必须有这一步：后端 `currentStep` 是刷新恢复与 AI 上下文（`task:EXPORT/<step>` 的
  * 渐进披露子集）的唯一权威；只在前端切步不进后端，刷新会退回首步、且模型拿到的是旧步骤。
  *
- * **代次纪律（N2，与导入同形）**：任务号入口捕获、响应写回前复检 —— A 的步骤响应晚到时
+ * **代次纪律（与导入同形）**：任务号入口捕获、响应写回前复检 —— A 的步骤响应晚到时
  * 不得写进 B 的 `task.value`（那会让 B 的只读态/按钮按 A 的状态算）。
  */
 async function syncStepToBackend(
@@ -1916,7 +1916,7 @@ async function cancelJob(): Promise<void> {
  * `error` 使用安全 i18n 兜底，异常原文只进脱敏日志。
  * `ElMessage.error`（用户可见）与 `loadedGrids` 回滚（允许重试）保留不变。
  *
- * <p>**L-115 并发去重**：并发调用会拿到"已加载"的假肯定 —— 后来者若据此提前放行，读到的是
+ * <p>**并发去重**：并发调用会拿到"已加载"的假肯定 —— 后来者若据此提前放行，读到的是
  * 还没载入的空表。故这里按 code 记住在途 promise：后来者**等同一个结局**，而不是提前放行；
  * `loadedGrids` 只在 `loadFromXlsx` **成功之后**置位（"在途"≠"已载入"，见 C2）。
  */
@@ -2230,7 +2230,7 @@ async function startDownload(code: string): Promise<XlsxSource> {
  * 用户侧下载入口（按钮 / 勾选下载 / 全部下载）：在途防重 + 结局 toast。
  *
  * 结局以 {@link DownloadOutcome} 如实捎回 —— 失败不再只是"一条 toast"，而是可被调用方
- * 判读的结构化结局（旧版返回 `void` + 只 toast，是"下载失败却回灌成功"的一半成因，见 W-02）。
+ * 判读的结构化结局。
  */
 async function downloadOne(code: string): Promise<DownloadOutcome> {
   if (!code) {
@@ -2715,13 +2715,13 @@ async function preflightDownload(
   return {ok: true, defCodes}
 }
 
-/** 前置校验的结局（L-82）：正常落地 vs 显式上限到点。 */
+/** 前置校验的结局：正常落地 vs 显式上限到点。 */
 type GatedPreflight =
     | { kind: 'settled'; result: { ok: true; defCodes: string[] } | { ok: false; message: string } }
     | { kind: 'timeout' }
 
 /**
- * L-82：给 {@link preflightDownload} 加**显式等待上限**。
+ * 给 {@link preflightDownload} 加**显式等待上限**。
  *
  * <p>为什么要这一层：前置里的任务绑定 / 结果清单是串行 HTTP，编辑器未预热时可能长时间不落地。
  * 外层统一预算（`FRONTEND_TOOL_TIMEOUT_BUDGET_MS`）虽是最终兜底，
