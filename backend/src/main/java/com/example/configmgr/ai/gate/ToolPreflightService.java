@@ -541,7 +541,7 @@ public class ToolPreflightService {
         CreateInputs create = createInputs(argumentsJson, context);
         List<PreflightReport.Check> checks = createTargetChecks(create);
         DefCodes requested = applyCreateDefCodeCheck(argumentsJson, create, checks);
-        boolean clear = applyClearDefinitionsCheck(argumentsJson, create, requested, checks);
+        boolean clear = isClearDefinitionsApplied(argumentsJson, create, requested, checks);
         ConditionsRequest requestedConditions = applyCreateConditionsCheck(argumentsJson, create, checks);
         List<String> defCodes = requested.codes();
         List<String> summaryDefCodes = create.continuationTask() == null ? defCodes
@@ -620,8 +620,8 @@ public class ToolPreflightService {
     /**
      * 明确清空只允许续接、且不能与非空 defCodes 同时出现；返回归一后的清空标志。
      */
-    private boolean applyClearDefinitionsCheck(String argumentsJson, CreateInputs create, DefCodes requested,
-                                               List<PreflightReport.Check> checks) {
+    private boolean isClearDefinitionsApplied(String argumentsJson, CreateInputs create, DefCodes requested,
+                                              List<PreflightReport.Check> checks) {
         ClearDefinitions clearDefinitions = clearDefinitionsOf(argumentsJson);
         boolean clear = clearDefinitions.present() && clearDefinitions.value();
         if (clear) {

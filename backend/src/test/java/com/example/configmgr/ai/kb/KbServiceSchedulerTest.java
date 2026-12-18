@@ -169,7 +169,7 @@ class KbServiceSchedulerTest {
         when(fixture.management.get(anyLong(), any(TimeUnit.class))).thenReturn(true);
         KbService service = new KbService(properties(), notModifiedSource(), fixture.scheduler);
 
-        assertThat(service.refreshNow()).isTrue();
+        assertThat(service.isRefreshedNow()).isTrue();
 
         verify(fixture.nativeScheduler).submit(any(Callable.class));
         verify(fixture.management).get(anyLong(), eq(TimeUnit.NANOSECONDS));
@@ -184,7 +184,7 @@ class KbServiceSchedulerTest {
         KbService service = new KbService(properties(), notModifiedSource(), fixture.scheduler);
         KbLifecycleRobustnessTest.LogCapture logs = KbLifecycleRobustnessTest.LogCapture.attachTo(KbService.class);
         try {
-            assertThat(service.refreshNow()).isFalse();
+            assertThat(service.isRefreshedNow()).isFalse();
 
             assertThat(service.status().lastError()).contains("exceeded budget");
             assertThat(logs.messages(Level.WARN))
@@ -213,7 +213,7 @@ class KbServiceSchedulerTest {
         KbService service = new KbService(properties, source, scheduler);
         KbLifecycleRobustnessTest.LogCapture logs = KbLifecycleRobustnessTest.LogCapture.attachTo(KbService.class);
         try {
-            assertThat(service.refreshNow()).isFalse();
+            assertThat(service.isRefreshedNow()).isFalse();
 
             assertThat(service.status().lastError()).contains("exceeded budget");
             assertThat(logs.messages(Level.WARN))
@@ -252,7 +252,7 @@ class KbServiceSchedulerTest {
         KbService service = new KbService(properties(), source, scheduler);
         ExecutorService callers = Executors.newFixedThreadPool(2);
         try {
-            Future<Boolean> management = callers.submit((Callable<Boolean>) service::refreshNow);
+            Future<Boolean> management = callers.submit((Callable<Boolean>) service::isRefreshedNow);
             assertThat(refreshEntered.await(1L, TimeUnit.SECONDS)).isTrue();
 
             Future<?> stopping = callers.submit(service::stop);
@@ -263,7 +263,7 @@ class KbServiceSchedulerTest {
             allowRefreshExit.countDown();
             stopping.get(1L, TimeUnit.SECONDS);
             assertThat(events).containsExactly("refresh-finished", "source-closed");
-            assertThat(service.refreshNow()).isFalse();
+            assertThat(service.isRefreshedNow()).isFalse();
             assertThat(scheduler.submit(() -> "alive").get(1L, TimeUnit.SECONDS)).isEqualTo("alive");
             management.get(1L, TimeUnit.SECONDS);
         } finally {
@@ -291,7 +291,7 @@ class KbServiceSchedulerTest {
         ExecutorService callers = Executors.newSingleThreadExecutor();
         KbLifecycleRobustnessTest.LogCapture logs = KbLifecycleRobustnessTest.LogCapture.attachTo(KbService.class);
         try {
-            callers.submit((Callable<Boolean>) service::refreshNow);
+            callers.submit((Callable<Boolean>) service::isRefreshedNow);
             assertThat(refreshEntered.await(1L, TimeUnit.SECONDS)).isTrue();
 
             service.stop();
@@ -333,7 +333,7 @@ class KbServiceSchedulerTest {
         when(fixture.management.cancel(false)).thenReturn(true);
         CachedKbSource source = mock(CachedKbSource.class);
         KbService service = new KbService(properties(), source, fixture.scheduler);
-        assertThat(service.refreshNow()).isFalse();
+        assertThat(service.isRefreshedNow()).isFalse();
         Object monitor = org.springframework.test.util.ReflectionTestUtils.getField(service, "refreshMonitor");
         ExecutorService caller = Executors.newSingleThreadExecutor();
         try {
@@ -361,7 +361,7 @@ class KbServiceSchedulerTest {
         });
         KbService service = new KbService(properties(), source);
         try {
-            assertThat(service.refreshNow()).isFalse();
+            assertThat(service.isRefreshedNow()).isFalse();
 
             assertThat(worker.get().getName()).startsWith("kb-refresh-");
             assertThat(worker.get().isDaemon()).isTrue();
@@ -432,7 +432,7 @@ class KbServiceSchedulerTest {
         KbService service = new KbService(properties, blockedSource, scheduler);
         long started = System.nanoTime();
 
-        boolean refreshed = service.refreshNow();
+        boolean refreshed = service.isRefreshedNow();
 
         assertThat(refreshed).isFalse();
         assertThat(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)).isLessThan(250L);

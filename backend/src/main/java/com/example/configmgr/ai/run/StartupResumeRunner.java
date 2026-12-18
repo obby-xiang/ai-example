@@ -823,10 +823,10 @@ public class StartupResumeRunner {
         if (mode == Mode.STARTUP && expired.contains(RunKeyScope.indexMember(tenantId, userId, runId))) {
             return;
         }
-        if (mode == Mode.RUNTIME && processRuntimeCancellation(run, runId, status, tenantId, userId, budget, result)) {
+        if (mode == Mode.RUNTIME && isRuntimeCancellationProcessed(run, runId, status, tenantId, userId, budget, result)) {
             return;
         }
-        if (mode == Mode.RUNTIME && processRuntimeExpiry(runId, status, tenantId, userId, budget, result)) {
+        if (mode == Mode.RUNTIME && isRuntimeExpiryProcessed(runId, status, tenantId, userId, budget, result)) {
             return;
         }
         Discovery discovery = discoveryOf(run);
@@ -843,8 +843,8 @@ public class StartupResumeRunner {
         }
     }
 
-    private boolean processRuntimeCancellation(Map<String, Object> run, String runId, String status, long tenantId,
-                                               long userId, PipelineBudget budget, PipelineResult result) {
+    private boolean isRuntimeCancellationProcessed(Map<String, Object> run, String runId, String status, long tenantId,
+                                                   long userId, PipelineBudget budget, PipelineResult result) {
         if (!(run.get("cancelled") instanceof Boolean cancelled && BooleanUtils.isTrue(cancelled))
                 || RunSnapshot.isTerminal(status)) {
             return false;
@@ -887,8 +887,8 @@ public class StartupResumeRunner {
         return item;
     }
 
-    private boolean processRuntimeExpiry(String runId, String status, long tenantId, long userId,
-                                         PipelineBudget budget, PipelineResult result) {
+    private boolean isRuntimeExpiryProcessed(String runId, String status, long tenantId, long userId,
+                                             PipelineBudget budget, PipelineResult result) {
         if (RunSnapshot.isTerminal(status) || this.confirmGate == null
                 || productive(result.resumed(), result.finalized(), result.expired()) >= budget.limit()
                 || budget.expireAttempts() >= budget.attemptLimit()) {
@@ -1482,7 +1482,7 @@ public class StartupResumeRunner {
                     log.warn("scan single-flight renew stop failed (TTL fallback)", ex);
                 }
                 try {
-                    this.leases.release(this.lease);
+                    this.leases.isReleased(this.lease);
                 } catch (RuntimeException ex) {
                     log.warn("scan single-flight lease release failed (waiting TTL expiry)", ex);
                 }

@@ -95,9 +95,9 @@ class MemoryCompactionWriteBackTest {
 	private final RedisChatMemoryRepository repository = new RedisChatMemoryRepository(this.fake.redis, this.codec,
 			Duration.ofHours(24)) {
 		@Override
-		public boolean replaceWindow(String conversationId, MemoryWindowSnapshot baseline, List<Message> messages) {
+		public boolean isWindowReplaced(String conversationId, MemoryWindowSnapshot baseline, List<Message> messages) {
 			windowReplacements.incrementAndGet();
-			return super.replaceWindow(conversationId, baseline, messages);
+			return super.isWindowReplaced(conversationId, baseline, messages);
 		}
 	};
 
@@ -181,7 +181,7 @@ class MemoryCompactionWriteBackTest {
 				this.cancellations, this.beacon, this.watchdogExecutor);
 		// 真实装配里 transcript 是 @Autowired 字段；轻装配必须显式补一个可用写点，否则终态被判
 		// AI_TRANSCRIPT_WRITE_FAILED 并提前退出轮末记忆收敛。
-		when(this.transcript.append(anyString(), anyLong(), anyLong(), anyList(), anyLong())).thenReturn(true);
+		when(this.transcript.isAppended(anyString(), anyLong(), anyLong(), anyList(), anyLong())).thenReturn(true);
 		when(this.transcript.readPage(anyString(), anyLong(), anyLong(), any(), any()))
 			.thenReturn(ConversationTranscriptStore.ReadPage.EMPTY);
 		ReflectionTestUtils.setField(this.service, "transcript", this.transcript);
@@ -190,7 +190,7 @@ class MemoryCompactionWriteBackTest {
 		when(this.cancellations.onCancel(anyString(), any(Runnable.class))).thenReturn(() -> {
 		});
 		when(this.contextBuilder.buildContextMessage(any())).thenReturn("workspace");
-		when(this.sessionService.ensure(SESSION_ID)).thenReturn(true);
+		when(this.sessionService.hasExistingSession(SESSION_ID)).thenReturn(true);
 		when(this.providerRegistry.current()).thenReturn(this.runtime);
 		when(this.providerRegistry.forRequest(any(), any(), any())).thenReturn(this.runtime);
 		when(this.providerRegistry.isUserParamsAllowed()).thenReturn(false);
@@ -284,7 +284,7 @@ class MemoryCompactionWriteBackTest {
 				return;
 			}
 			// 压缩正在落盘前的这一拍，另一条 run 写下自己的成功轮（推进窗口版本）
-			otherInstance.upsertRun(SESSION_ID, new MemoryTurn("run-concurrent", 99_000L),
+			otherInstance.isRunUpserted(SESSION_ID, new MemoryTurn("run-concurrent", 99_000L),
 					List.of(new UserMessage("并发写者的问题"), AssistantMessage.builder().content("并发写者的回答").build()),
 					40, true);
 		};
@@ -313,7 +313,7 @@ class MemoryCompactionWriteBackTest {
 			if (!injected.compareAndSet(false, true)) {
 				return;
 			}
-			otherInstance.upsertRun(SESSION_ID, new MemoryTurn("run-concurrent", 99_000L),
+			otherInstance.isRunUpserted(SESSION_ID, new MemoryTurn("run-concurrent", 99_000L),
 					List.of(new UserMessage("并发写者的问题"), AssistantMessage.builder().content("并发写者的回答").build()),
 					40, true);
 		};
@@ -400,7 +400,7 @@ class MemoryCompactionWriteBackTest {
 			remaining.decrementAndGet();
 			injecting.set(true);
 			try {
-				otherInstance.upsertRun(SESSION_ID, new MemoryTurn("run-concurrent", 99_000L),
+				otherInstance.isRunUpserted(SESSION_ID, new MemoryTurn("run-concurrent", 99_000L),
 						List.of(new UserMessage("并发写者的问题"),
 								AssistantMessage.builder().content("并发写者的回答").build()),
 						40, true);
@@ -426,7 +426,7 @@ class MemoryCompactionWriteBackTest {
 	void advisorAndMaxMessagesCannotTrimAnActiveRunBlock() {
 		this.properties.getMemory().setMaxMessages(2);
 		MemoryTurn active = new MemoryTurn("run-active-a", 1_000L);
-		this.repository.upsertRun(SESSION_ID, active,
+		this.repository.isRunUpserted(SESSION_ID, active,
 				List.of(new UserMessage("活跃A问"), AssistantMessage.builder().content("活跃A答").build()), 40, true);
 		seedActiveRun(active.runId());
 		useRealAdvisor();
@@ -474,7 +474,7 @@ class MemoryCompactionWriteBackTest {
 	private void seedWindow(List<List<Message>> turns) {
 		long startedAt = 1_000L;
 		for (int i = 0; i < turns.size(); i++) {
-			this.repository.upsertRun(SESSION_ID, new MemoryTurn("run-old-" + (i + 1), startedAt), turns.get(i), 40,
+			this.repository.isRunUpserted(SESSION_ID, new MemoryTurn("run-old-" + (i + 1), startedAt), turns.get(i), 40,
 					true);
 			startedAt += 1_000L;
 		}

@@ -48,7 +48,7 @@ import static org.mockito.Mockito.when;
  * （重放与前端收敛按第一条，第二条既误导"失败了"又破坏"终帧是本轮最后一帧"的帧序不变量）。
  *
  * <h2>判据（返修 I-2 后按<b>每次驱动</b>）</h2>
- * 判据是 {@link SseChatEmitter#terminalFrameArchivedSinceDriveStart()}：驱动入口记一次归档序号下界，
+ * 判据是 {@link SseChatEmitter#isTerminalFrameArchivedSinceDriveStart()}：驱动入口记一次归档序号下界，
  * 只认 {@code seq > 下界} 的 done/error。**不能**用整轮归档（{@code terminalFrameArchived()}）——
  * 同一 runId 可能被驱动多次（续跑/重挂），上一次的 error 会把本次失败整条吞掉；
  * 本类下半部分的两条用例正是那个反向证据。

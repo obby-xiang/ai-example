@@ -13,15 +13,15 @@ public interface RecoveryWorkQueue {
 
     RecoveryOfferResult offerIfAbsent(TenantUser identity, String runId, RecoveryChain chain);
 
-    boolean cancelByChain(TenantUser identity, String runId, String chainKey, long businessGeneration);
+    boolean isChainCancelled(TenantUser identity, String runId, String chainKey, long businessGeneration);
 
-    boolean cancelByChainCurrent(TenantUser identity, String runId, String chainKey);
+    boolean isCurrentChainCancelled(TenantUser identity, String runId, String chainKey);
 
     void cancelAllForRun(TenantUser identity, String runId);
 
     void registerHandler(RecoveryChainType type, RecoveryWorkHandler handler);
 
-    boolean handleChainInline(ClaimToken token, RecoveryChain chain);
+    boolean isChainHandledInline(ClaimToken token, RecoveryChain chain);
 
     TransitionOutcome complete(ClaimToken token, String chainKey, long businessGeneration, long payloadRevision);
 
@@ -29,11 +29,11 @@ public interface RecoveryWorkQueue {
 
     TransitionOutcome retry(ClaimToken token, RecoveryChain updatedChain);
 
-    boolean verifyClaim(ClaimToken token, String chainKey, long businessGeneration, long payloadRevision);
+    boolean isClaimVerified(ClaimToken token, String chainKey, long businessGeneration, long payloadRevision);
 
     boolean hasChain(TenantUser identity, String runId, String chainKey);
 
-    boolean release(ClaimToken token);
+    boolean isClaimReleased(ClaimToken token);
 
     RunClaimResult claimRun(TenantUser identity, String runId, String owner);
 

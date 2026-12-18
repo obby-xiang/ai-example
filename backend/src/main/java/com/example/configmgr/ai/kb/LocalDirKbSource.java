@@ -42,7 +42,7 @@ public class LocalDirKbSource implements KbSource {
      */
     @Override
     public void prepare() {
-        new KbSampleSeeder(this.dir).seedIfAbsent();
+        new KbSampleSeeder(this.dir).isSeededIfAbsent();
     }
 
     @Override

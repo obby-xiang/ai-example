@@ -82,7 +82,7 @@ class AiControllerRunSessionGuardTest {
         when(this.redisAvailability.reason()).thenReturn("redis down");
         when(this.redisAvailability.describeForResponse()).thenReturn(Map.of());
         when(this.runStore.instanceId()).thenReturn("instance-test");
-        when(this.runStore.touchActiveRun(RUN_ID)).thenReturn(true);
+        when(this.runStore.isActiveRunTouched(RUN_ID)).thenReturn(true);
         when(this.runStore.get(RUN_ID)).thenReturn(snapshot(1L, 101L));
         ObjectProvider<ResilientChatService> chatProvider = mock(ObjectProvider.class);
         ObjectProvider<ResumeService> resumeProvider = mock(ObjectProvider.class);
@@ -125,7 +125,7 @@ class AiControllerRunSessionGuardTest {
         assertThat(unreadable.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
         assertThat(unreadable.getBody().toString()).contains(ErrorCodes.AI_REDIS_UNAVAILABLE);
 
-        verify(this.runStore, never()).touchActiveRun(RUN_ID);
+        verify(this.runStore, never()).isActiveRunTouched(RUN_ID);
         verify(this.runStore, never()).pendingLenient(anyString(), anyString());
         verifyNoInteractions(this.gate);
     }
@@ -142,7 +142,7 @@ class AiControllerRunSessionGuardTest {
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.GONE);
         assertThat(response.getBody().toString()).contains(ErrorCodes.SESSION_EXPIRED);
-        verify(this.runStore, never()).touchActiveRun(RUN_ID);
+        verify(this.runStore, never()).isActiveRunTouched(RUN_ID);
         verify(this.runStore, never()).pendingLenient(anyString(), anyString());
         verifyNoInteractions(this.gate);
     }
@@ -180,7 +180,7 @@ class AiControllerRunSessionGuardTest {
         assertThat(confirmed.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(frontend.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(resumed.getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
-        verify(this.runStore, times(2)).touchActiveRun(RUN_ID);
+        verify(this.runStore, times(2)).isActiveRunTouched(RUN_ID);
         verify(this.gate).submitDecision(anyString(), anyString(), anyBoolean(), any());
         verify(this.gate).submitFrontendResult(anyString(), anyString(), any(), any(), anyBoolean(), any(), any());
         verify(this.resumeService).resume(anyString(), any());

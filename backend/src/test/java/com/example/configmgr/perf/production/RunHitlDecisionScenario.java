@@ -43,7 +43,7 @@ final class RunHitlDecisionScenario implements ProductionScenario {
 				fixture.store.save(snapshot);
 				PendingToolCall pending = pending(runId, PendingToolCall.PENDING);
 				fixture.store.putPending(runId, pending);
-				fixture.lease.release(fixture.acquisition.lease());
+				fixture.lease.isReleased(fixture.acquisition.lease());
 			});
 			for (String prefix : RUN_KEY_PREFIXES) {
 				support.own(dataset, RunStore.runScopedKey(prefix, support.cfg.tenantId, support.cfg.userId, runId));
@@ -104,7 +104,7 @@ final class RunHitlDecisionScenario implements ProductionScenario {
 			String before = support.redis.opsForHash().get(fixture.store.pendingKey(runId), "call-" + runId).toString();
 			fixture.cancellations.cancel(runId, "perf-read-cancel");
 			PendingToolCall completed = completed(pending, epoch, fixture.lease.instanceId(), "READ-REAL-RESULT");
-			boolean wrote = fixture.store.completeExecutionWithLedger(runId, completed, "READ-REAL-RESULT", epoch,
+			boolean wrote = fixture.store.isExecutionCompletedWithLedger(runId, completed, "READ-REAL-RESULT", epoch,
 					fixture.lease.instanceId(), true);
 			support.require(dataset, "read_cancel_returns_false", !wrote, "READ completion observes cancellation");
 			String after = support.redis.opsForHash().get(fixture.store.pendingKey(runId), "call-" + runId).toString();
@@ -124,7 +124,7 @@ final class RunHitlDecisionScenario implements ProductionScenario {
 			PendingToolCall pending = fixture.store.pending(runId, "call-" + runId);
 			fixture.cancellations.cancel(runId, "perf-non-read-cancel");
 			PendingToolCall completed = completed(pending, epoch, fixture.lease.instanceId(), "NON-READ-REAL-RESULT");
-			boolean wrote = fixture.store.completeExecutionWithLedger(runId, completed, "NON-READ-REAL-RESULT", epoch,
+			boolean wrote = fixture.store.isExecutionCompletedWithLedger(runId, completed, "NON-READ-REAL-RESULT", epoch,
 					fixture.lease.instanceId(), false);
 			support.require(dataset, "non_read_completion_commits", wrote,
 					"non-READ completion preserves the real side-effect result even when cancelled");
@@ -150,7 +150,7 @@ final class RunHitlDecisionScenario implements ProductionScenario {
 					PendingToolCall pending = fixture.store.pending(runId, "call-" + runId);
 					PendingToolCall completed = completed(pending, epoch, fixture.lease.instanceId(), "RACE-REAL-RESULT");
 					await(barrier);
-					return fixture.store.completeExecutionWithLedger(runId, completed, "RACE-REAL-RESULT", epoch,
+					return fixture.store.isExecutionCompletedWithLedger(runId, completed, "RACE-REAL-RESULT", epoch,
 							fixture.lease.instanceId(), true);
 				}));
 				Future<?> cancel = pool.submit(() -> support.identity(() -> {
@@ -199,20 +199,20 @@ final class RunHitlDecisionScenario implements ProductionScenario {
 		RunStore newStore = new RunStore(support.redis, support.aiProperties, newService);
 		support.stage(dataset, runId + "_old_epoch_fence", () -> support.identity(() -> {
 			long oldEpoch = old.acquisition.lease().epoch();
-			old.lease.release(old.acquisition.lease());
+			old.lease.isReleased(old.acquisition.lease());
 			LeaseService.AcquireResult newer = newService.acquireFenced(newStore.runLeaseKey(runId),
 					newStore.fenceKey(runId), Duration.ofSeconds(30));
 			support.require(dataset, runId + "_new_epoch_acquired",
 					newer.isAcquired() && newer.lease().epoch() > oldEpoch, "new owner advances the epoch");
 			support.require(dataset, runId + "_old_owner_marked_lost",
-					!old.lease.renew(old.acquisition.lease(), Duration.ofSeconds(30)),
+					!old.lease.isRenewed(old.acquisition.lease(), Duration.ofSeconds(30)),
 					"the old owner observes LOST before the stale claim");
 			RunStore.ClaimResult stale = old.store.tryClaimExecution(runId, "call-" + runId,
 					old.lease.instanceId());
 			support.require(dataset, runId + "_old_epoch_claim_rejected",
 					stale.outcome() == RunStore.ClaimOutcome.STALE_FENCE,
 					"old epoch cannot advance claim/fence: " + stale.outcome());
-			newService.release(newer.lease());
+			newService.isReleased(newer.lease());
 		}));
 	}
 

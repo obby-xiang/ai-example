@@ -173,7 +173,7 @@ class LeaseServiceTriStateTest {
 		this.service.markDriving(second);
 		this.fake.resetCounters();
 
-		assertThat(this.service.release(first)).as("错 epoch 不删（脚本已保证）").isFalse();
+		assertThat(this.service.isReleased(first)).as("错 epoch 不删（脚本已保证）").isFalse();
 		assertThat(this.service.heldEpoch(KEY)).as("陈旧 release 不得摘掉当前持有的视图")
 			.isEqualTo(second.epoch());
 		this.scheduler.tick();

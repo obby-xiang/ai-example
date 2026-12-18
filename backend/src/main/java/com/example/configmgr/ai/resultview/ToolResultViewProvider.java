@@ -27,7 +27,7 @@ public interface ToolResultViewProvider {
     /**
      * 是否由本实现为该工具出视图。
      */
-    boolean supports(String toolName);
+    boolean canSupport(String toolName);
 
     /**
      * 构造实时帧的视图（确定性：同输入 ⇒ 同载荷）。

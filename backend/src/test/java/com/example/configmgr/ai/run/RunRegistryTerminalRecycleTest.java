@@ -34,7 +34,7 @@ import static org.mockito.Mockito.verify;
  *
  * <h2>缺陷形态</h2>
  * {@code RunRegistry.emitters}（{@code runId → SseChatEmitter}）只由
- * {@link RunRegistry#close(String)} / {@link RunRegistry#recycleIfIdle(String)} 显式摘除。
+ * {@link RunRegistry#close(String)} / {@link RunRegistry#isRecycledIfIdle(String)} 显式摘除。
  * 终态出口一旦漏调（异常路径、新入口、脚本化恢复），条目就永久留在表里：
  * 它持有订阅者表、唤醒目标与队列引用，也是长跑实例上"每轮一条、只增不减"的又一处泄漏。
  * 现在把释放权交回写出器自己：<b>轮终态且订阅者排空</b>那一刻通过回收钩子把条目摘掉。

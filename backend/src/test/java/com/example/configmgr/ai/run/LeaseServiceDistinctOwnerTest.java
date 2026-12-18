@@ -91,12 +91,12 @@ class LeaseServiceDistinctOwnerTest {
 		LeaseService.Lease held = this.service.acquire(KEY, this.ttl, OWNER_A).lease();
 
 		// 伪造一个"同 epoch、错 owner"的租约：token 对不上 ⇒ 脚本不删
-		assertThat(this.service.release(new LeaseService.Lease(KEY, held.epoch(), OWNER_B)))
+		assertThat(this.service.isReleased(new LeaseService.Lease(KEY, held.epoch(), OWNER_B)))
 			.as("错 owner 的 release 不得删别人的租约").isFalse();
 		assertThat(this.fake.string(KEY)).isEqualTo(held.epoch() + "|" + OWNER_A);
-		assertThat(this.service.releaseIfHeld(KEY, OWNER_B)).as("视图里也没有 B 这一任").isFalse();
+		assertThat(this.service.isReleasedIfHeld(KEY, OWNER_B)).as("视图里也没有 B 这一任").isFalse();
 
-		assertThat(this.service.releaseIfHeld(KEY, OWNER_A)).as("按 owner 释放自己那一任").isTrue();
+		assertThat(this.service.isReleasedIfHeld(KEY, OWNER_A)).as("按 owner 释放自己那一任").isTrue();
 		assertThat(this.fake.string(KEY)).isNull();
 	}
 
@@ -139,11 +139,11 @@ class LeaseServiceDistinctOwnerTest {
 		LeaseService.Lease held = this.service.acquire(KEY, this.ttl, OWNER_A).lease();
 		this.fake.expiries.put(KEY, Duration.ofSeconds(1));
 
-		assertThat(this.service.renew(new LeaseService.Lease(KEY, held.epoch(), OWNER_B), this.ttl))
+		assertThat(this.service.isRenewed(new LeaseService.Lease(KEY, held.epoch(), OWNER_B), this.ttl))
 			.as("错 owner 不续（现值是 A 那一任）").isFalse();
 		assertThat(this.fake.expiry(KEY)).isEqualTo(Duration.ofSeconds(1));
 
-		assertThat(this.service.renew(held, this.ttl)).isTrue();
+		assertThat(this.service.isRenewed(held, this.ttl)).isTrue();
 		assertThat(this.fake.expiry(KEY)).isEqualTo(this.ttl);
 	}
 

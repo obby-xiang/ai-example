@@ -57,7 +57,7 @@ class RunStoreTerminalCancellationTest {
 	@AfterEach
 	void tearDown() {
 		if (this.held != null) {
-			this.leases.release(this.held);
+			this.leases.isReleased(this.held);
 		}
 		for (String runId : List.of(PLAIN, FENCED, ORDINARY, FLAGGED, FENCED_OK, FENCED_FLAGGED)) {
 			this.fencedStore.deleteRun(runId);

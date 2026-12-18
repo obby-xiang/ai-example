@@ -182,7 +182,7 @@ class ResumeServiceLeaseTest {
 		assertThat(thread.isAlive()).isFalse();
 		assertThat(failure.get()).isNull();
 		assertThat(result.get().outcome()).isEqualTo(ResumeService.Outcome.ACCEPTED);
-		this.leases.releaseIfHeld(leaseKey);
+		this.leases.isReleasedIfHeld(leaseKey);
 
 		LeaseService.RenewScheduler failingScheduler = (task, interval) -> {
 			throw new IllegalStateException("renew registration unavailable");
@@ -286,9 +286,9 @@ class ResumeServiceLeaseTest {
 		java.util.concurrent.atomic.AtomicBoolean broadRelease = new java.util.concurrent.atomic.AtomicBoolean();
 		LeaseService recording = new LeaseService(this.fake.redis, this.properties, this.renewScheduler, "inst-a") {
 			@Override
-			public boolean release(Lease lease) {
+			public boolean isReleased(Lease lease) {
 				releasedEpoch.set(lease.epoch());
-				return super.release(lease);
+				return super.isReleased(lease);
 			}
 		};
 		InMemoryRunStore interleaved = new InMemoryRunStore() {
@@ -366,7 +366,7 @@ class ResumeServiceLeaseTest {
 		assertThat(result.outcome()).as("交棒前已丢租 ⇒ 不提交驱动任务").isEqualTo(ResumeService.Outcome.LEASE_HELD_ELSEWHERE);
 		assertThat(result.body()).containsEntry("resumed", false).containsEntry("reason", "LEASE_HELD_ELSEWHERE");
 		verify(this.executor, never()).execute(any(Runnable.class));
-		handoffLeases.release(lease);
+		handoffLeases.isReleased(lease);
 
 		java.util.concurrent.atomic.AtomicBoolean unavailable = new java.util.concurrent.atomic.AtomicBoolean();
 		LeaseService unavailableLeases = new LeaseService(this.fake.redis, this.properties, this.renewScheduler, "inst-a") {
@@ -498,7 +498,7 @@ class ResumeServiceLeaseTest {
 		com.example.configmgr.ai.session.SessionGate sessionGate =
 				mock(com.example.configmgr.ai.session.SessionGate.class);
 		when(sessionGate.acquire(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString())).thenReturn(null);
-		when(sessionGate.release(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString())).thenReturn(true);
+		when(sessionGate.isReleased(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString())).thenReturn(true);
 		org.springframework.test.util.ReflectionTestUtils.setField(this.service, "sessionGate", sessionGate);
 		when(this.cancellations.cancelState(RUN_ID)).thenReturn(CancellationRegistry.CancelState.CANCELLED);
 
@@ -507,7 +507,7 @@ class ResumeServiceLeaseTest {
 		assertThat(result).isEqualTo(ResumeService.CancelFinalize.UNAVAILABLE);
 		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
 		verify(this.chatService, never()).cancelParked(RUN_ID);
-		verify(sessionGate).release(eq(SESSION_ID), eq(RUN_ID), org.mockito.ArgumentMatchers.anyString());
+		verify(sessionGate).isReleased(eq(SESSION_ID), eq(RUN_ID), org.mockito.ArgumentMatchers.anyString());
 		assertThat(this.service.cancelConfirmed(RUN_ID)).as("互斥令牌不得残留为 IN_PROGRESS")
 			.isEqualTo(ResumeService.CancelFinalize.UNAVAILABLE);
 	}

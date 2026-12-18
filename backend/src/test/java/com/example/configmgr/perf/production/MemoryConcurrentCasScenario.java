@@ -73,7 +73,7 @@ final class MemoryConcurrentCasScenario implements ProductionScenario {
 		if (support.faultEnabled("cas")) {
 			support.stage(dataset, "memory_failure_cas", () -> {
 				support.faults.failNext("cas", finalKey);
-				boolean failed = expectFailure(() -> support.identity(() -> repository.upsertRun(dataset.sessionId,
+				boolean failed = expectFailure(() -> support.identity(() -> repository.isRunUpserted(dataset.sessionId,
 						new MemoryTurn("cas-fault-run", 1L), List.of(new UserMessage("cas-must-not-land")), 100, false)));
 				support.faults.clear();
 				support.require(dataset, "cas_fault_observed", failed, "the real MERGE_CAS script was interrupted");
@@ -126,7 +126,7 @@ final class MemoryConcurrentCasScenario implements ProductionScenario {
 						for (int retry = 0; retry < 3; retry++) {
 							String text = runId + "-retry-" + retry + "-" + "x".repeat(messageBytes);
 							int currentRetry = retry;
-							support.identity(() -> repository.upsertRun(dataset.sessionId,
+							support.identity(() -> repository.isRunUpserted(dataset.sessionId,
 									new MemoryTurn(runId, run + 1L),
 									List.of(new UserMessage(text), new AssistantMessage("answer-" + currentRetry)),
 									Math.max(100, runs * 8), false));

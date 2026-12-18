@@ -45,8 +45,8 @@ class ResumeNotifyListenerTest {
 
     @Test
     void reentrantRegistrationIsIdempotent() {
-        assertThat(this.listener.register(IDENTITY, RUN_ID, OWNER, 7L)).isTrue();
-        assertThat(this.listener.register(IDENTITY, RUN_ID, OWNER, 7L)).isTrue();
+        assertThat(this.listener.isRegistered(IDENTITY, RUN_ID, OWNER, 7L)).isTrue();
+        assertThat(this.listener.isRegistered(IDENTITY, RUN_ID, OWNER, 7L)).isTrue();
 
         assertThat(this.bus.subscribeCalls).hasValue(1);
         assertThat(this.bus.activeSubscriptions(IDENTITY, RUN_ID)).isEqualTo(1);
@@ -60,8 +60,8 @@ class ResumeNotifyListenerTest {
     void oldEpochIsRejectedAndDoesNotAffectNewEpoch() {
         this.truth.leaseByEpoch.put(7L, ResumeNotifyTruth.LeaseState.LOST);
         this.truth.leaseByEpoch.put(8L, ResumeNotifyTruth.LeaseState.HELD);
-        assertThat(this.listener.register(IDENTITY, RUN_ID, OWNER, 7L)).isTrue();
-        assertThat(this.listener.register(IDENTITY, RUN_ID, OWNER, 8L)).isTrue();
+        assertThat(this.listener.isRegistered(IDENTITY, RUN_ID, OWNER, 7L)).isTrue();
+        assertThat(this.listener.isRegistered(IDENTITY, RUN_ID, OWNER, 8L)).isTrue();
 
         this.bus.deliver(IDENTITY, RUN_ID, RUN_ID);
         assertThat(this.trigger.calls).containsExactly(new TriggerCall(RUN_ID, false, true));
@@ -76,9 +76,9 @@ class ResumeNotifyListenerTest {
 
     @Test
     void preciseUnregisterOnlyRemovesMatchingOwnerAndEpoch() {
-        assertThat(this.listener.register(IDENTITY, RUN_ID, OWNER, 7L)).isTrue();
-        assertThat(this.listener.register(IDENTITY, RUN_ID, OWNER, 8L)).isTrue();
-        assertThat(this.listener.register(IDENTITY, RUN_ID, "instance-b", 8L)).isTrue();
+        assertThat(this.listener.isRegistered(IDENTITY, RUN_ID, OWNER, 7L)).isTrue();
+        assertThat(this.listener.isRegistered(IDENTITY, RUN_ID, OWNER, 8L)).isTrue();
+        assertThat(this.listener.isRegistered(IDENTITY, RUN_ID, "instance-b", 8L)).isTrue();
 
         this.listener.unregister(IDENTITY, RUN_ID, OWNER, 7L);
 
@@ -90,7 +90,7 @@ class ResumeNotifyListenerTest {
 
     @Test
     void lifecycleEventsRemoveExactRegistrationAndUnavailableKeepsIt() {
-        assertThat(this.listener.register(IDENTITY, RUN_ID, OWNER, 7L)).isTrue();
+        assertThat(this.listener.isRegistered(IDENTITY, RUN_ID, OWNER, 7L)).isTrue();
         this.listener.onLeaseUnavailable(IDENTITY, RUN_ID, OWNER, 7L);
         assertThat(this.listener.activeRegistrations()).isEqualTo(1);
         assertThat(this.bus.activeSubscriptions(IDENTITY, RUN_ID)).isEqualTo(1);
@@ -99,34 +99,34 @@ class ResumeNotifyListenerTest {
         assertThat(this.listener.activeRegistrations()).isZero();
         assertThat(this.bus.activeSubscriptions(IDENTITY, RUN_ID)).isZero();
 
-        assertThat(this.listener.register(IDENTITY, RUN_ID, OWNER, 7L)).isTrue();
+        assertThat(this.listener.isRegistered(IDENTITY, RUN_ID, OWNER, 7L)).isTrue();
         this.listener.onLeaseReleased(IDENTITY, RUN_ID, OWNER, 7L);
         assertThat(this.bus.activeSubscriptions(IDENTITY, RUN_ID)).isZero();
 
-        assertThat(this.listener.register(IDENTITY, RUN_ID, OWNER, 7L)).isTrue();
+        assertThat(this.listener.isRegistered(IDENTITY, RUN_ID, OWNER, 7L)).isTrue();
         this.listener.onRunTerminal(IDENTITY, RUN_ID, OWNER, 7L);
         assertThat(this.bus.activeSubscriptions(IDENTITY, RUN_ID)).isZero();
 
-        assertThat(this.listener.register(IDENTITY, RUN_ID, OWNER, 7L)).isTrue();
+        assertThat(this.listener.isRegistered(IDENTITY, RUN_ID, OWNER, 7L)).isTrue();
         this.listener.onRunDeleted(IDENTITY, RUN_ID, OWNER, 7L);
         assertThat(this.bus.activeSubscriptions(IDENTITY, RUN_ID)).isZero();
 
-        assertThat(this.listener.register(IDENTITY, RUN_ID, OWNER, 7L)).isTrue();
+        assertThat(this.listener.isRegistered(IDENTITY, RUN_ID, OWNER, 7L)).isTrue();
         this.listener.shutdown();
         assertThat(this.bus.activeSubscriptions(IDENTITY, RUN_ID)).isZero();
-        assertThat(this.listener.register(IDENTITY, RUN_ID, OWNER, 7L)).isFalse();
+        assertThat(this.listener.isRegistered(IDENTITY, RUN_ID, OWNER, 7L)).isFalse();
     }
 
     @Test
     void subscriptionFailureDoesNotBlockOrThrowAndCanRetry() {
         this.bus.failSubscribe = true;
-        assertThatCode(() -> assertThat(this.listener.register(IDENTITY, RUN_ID, OWNER, 7L)).isFalse())
+        assertThatCode(() -> assertThat(this.listener.isRegistered(IDENTITY, RUN_ID, OWNER, 7L)).isFalse())
             .doesNotThrowAnyException();
         assertThat(this.listener.activeRegistrations()).isZero();
         assertThat(this.bus.activeSubscriptions(IDENTITY, RUN_ID)).isZero();
 
         this.bus.failSubscribe = false;
-        assertThat(this.listener.register(IDENTITY, RUN_ID, OWNER, 7L)).isTrue();
+        assertThat(this.listener.isRegistered(IDENTITY, RUN_ID, OWNER, 7L)).isTrue();
         assertThat(this.bus.subscribeCalls).hasValue(2);
         assertThat(this.bus.activeSubscriptions(IDENTITY, RUN_ID)).isEqualTo(1);
     }
@@ -134,7 +134,7 @@ class ResumeNotifyListenerTest {
     @Test
     void callbackVerifiesTruthUnderIdentityAndDispatchesWithWokeFalse() {
         assertThat(RequestContextUtils.currentOrNull()).isNull();
-        assertThat(this.listener.register(IDENTITY, RUN_ID, OWNER, 7L)).isTrue();
+        assertThat(this.listener.isRegistered(IDENTITY, RUN_ID, OWNER, 7L)).isTrue();
 
         this.bus.deliver(IDENTITY, RUN_ID, RUN_ID);
 
@@ -147,7 +147,7 @@ class ResumeNotifyListenerTest {
 
     @Test
     void lostUnavailableOrNotReadyTruthDeniesWithoutUnsubscribing() {
-        assertThat(this.listener.register(IDENTITY, RUN_ID, OWNER, 7L)).isTrue();
+        assertThat(this.listener.isRegistered(IDENTITY, RUN_ID, OWNER, 7L)).isTrue();
 
         this.truth.lease = ResumeNotifyTruth.LeaseState.UNAVAILABLE;
         this.bus.deliver(IDENTITY, RUN_ID, RUN_ID);
@@ -168,7 +168,7 @@ class ResumeNotifyListenerTest {
 
     @Test
     void callbackAcceptsOnlyRunIdOrEmptySchedulingMarker() {
-        assertThat(this.listener.register(IDENTITY, RUN_ID, OWNER, 7L)).isTrue();
+        assertThat(this.listener.isRegistered(IDENTITY, RUN_ID, OWNER, 7L)).isTrue();
 
         this.bus.deliver(IDENTITY, RUN_ID, "unexpected-payload");
         assertThat(this.trigger.calls).isEmpty();
@@ -180,7 +180,7 @@ class ResumeNotifyListenerTest {
 
     @Test
     void lostTruthCallbackImmediatelyUnregistersExactOwnerAndEpoch() {
-        assertThat(this.listener.register(IDENTITY, RUN_ID, OWNER, 7L)).isTrue();
+        assertThat(this.listener.isRegistered(IDENTITY, RUN_ID, OWNER, 7L)).isTrue();
         this.truth.lease = ResumeNotifyTruth.LeaseState.LOST;
 
         this.bus.deliver(IDENTITY, RUN_ID, RUN_ID);
@@ -199,7 +199,7 @@ class ResumeNotifyListenerTest {
         scheduled.setRecoveryWorkQueueForTest(queueFor(scheduler));
         ReflectionTestUtils.setField(scheduled, "properties", properties);
 
-        assertThat(scheduled.register(IDENTITY, RUN_ID, OWNER, 7L)).isTrue();
+        assertThat(scheduled.isRegistered(IDENTITY, RUN_ID, OWNER, 7L)).isTrue();
         assertThat(scheduler.scheduled).hasSize(1);
         assertThat(scheduler.delays).containsExactly(Duration.ofSeconds(5));
 
@@ -254,7 +254,7 @@ class ResumeNotifyListenerTest {
         scheduled.setRecoveryWorkQueueForTest(queueFor(scheduler));
         ReflectionTestUtils.setField(scheduled, "properties", properties);
 
-        assertThat(scheduled.register(IDENTITY, RUN_ID, OWNER, lease.epoch())).isTrue();
+        assertThat(scheduled.isRegistered(IDENTITY, RUN_ID, OWNER, lease.epoch())).isTrue();
         assertThat(scheduled.activeRegistrations()).isEqualTo(1);
         assertThat(scheduler.scheduled).hasSize(1);
 

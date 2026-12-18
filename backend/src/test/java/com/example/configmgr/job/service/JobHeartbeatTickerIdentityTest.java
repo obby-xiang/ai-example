@@ -69,7 +69,7 @@ class JobHeartbeatTickerIdentityTest {
 		try {
 			// ticker 线程在 beginRunner 里创建：调用者带身份 ⇒ 线程会继承该身份（缺陷形态）。
 			try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(7L, 707L)) {
-				assertThat(registry.beginRunner(42L)).isTrue();
+				assertThat(registry.isRunnerBegun(42L)).isTrue();
 			}
 
 			assertThat(ticked.await(10, TimeUnit.SECONDS)).as("ticker 必须在 10s 内跑出一拍").isTrue();

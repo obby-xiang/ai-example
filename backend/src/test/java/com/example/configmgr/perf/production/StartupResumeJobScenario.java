@@ -437,7 +437,7 @@ final class StartupDependencyFailureMatrixScenario implements ProductionScenario
 		JobHeartbeatRegistry heartbeat = new JobHeartbeatRegistry(support.redis, "redis", properties, repository,
 				cancellations);
 		try {
-			support.require(dataset, "live_runner_fixture_started", heartbeat.beginRunner(jobId),
+			support.require(dataset, "live_runner_fixture_started", heartbeat.isRunnerBegun(jobId),
 					"the live job has a real active generation and heartbeat");
 			P1ScenarioSupport.stopTicker(heartbeat);
 			AtomicReference<JobHeartbeatRegistry.SharedBeat> state = new AtomicReference<>();
@@ -594,7 +594,7 @@ final class JobHeartbeatTickerHotScenario implements ProductionScenario {
 		try {
 			P1ScenarioSupport.stage(support, dataset, "begin_40_real_runners", () -> {
 				for (Long jobId : jobIds) {
-					support.require(dataset, "begin_runner_" + jobId, heartbeat.beginRunner(jobId),
+					support.require(dataset, "begin_runner_" + jobId, heartbeat.isRunnerBegun(jobId),
 							"the production registry accepts an in-flight job");
 				}
 				support.require(dataset, "ticker_started_by_real_registration", P1ScenarioSupport.tickerRunning(heartbeat),
@@ -666,7 +666,7 @@ final class JobHeartbeatTickerHotScenario implements ProductionScenario {
 				heartbeat.endRunner(jobIds.get(i));
 			}
 			heartbeat.endRunner(revokedJob);
-			support.require(dataset, "last_runner_restarts_ticker", heartbeat.beginRunner(revokedJob)
+			support.require(dataset, "last_runner_restarts_ticker", heartbeat.isRunnerBegun(revokedJob)
 					&& P1ScenarioSupport.tickerRunning(heartbeat),
 					"the final real registration restarts the production ticker before revocation");
 			heartbeat.revokeRunner(revokedJob);

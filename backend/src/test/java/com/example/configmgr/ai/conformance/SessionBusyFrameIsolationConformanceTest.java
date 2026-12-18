@@ -339,9 +339,9 @@ class SessionBusyFrameIsolationConformanceTest {
 			out.start(request.sessionId());
 			started.countDown();
 			release.await(10, TimeUnit.SECONDS);
-			out.textStart();
+			out.isTextStarted();
 			out.delta("你好");
-			out.textEnd(2);
+			out.isTextEnded(2);
 			out.done(Map.of(), "deepseek-flash", Map.of("cancelled", false));
 			return null;
 		}).when(this.chatService).chat(anyString(), any(AiChatRequest.class), any(SseChatEmitter.class));

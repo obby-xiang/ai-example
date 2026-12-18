@@ -46,7 +46,7 @@ final class TranscriptPaginationScenario implements ProductionScenario {
 				List<Boolean> appendResults = new ArrayList<>();
 				for (int i = 0; i < 9; i++) {
 					final int entryIndex = i;
-					appendResults.add(support.identity(() -> store.append(dataset.sessionId, support.cfg.tenantId,
+					appendResults.add(support.identity(() -> store.isAppended(dataset.sessionId, support.cfg.tenantId,
 							support.cfg.userId, List.of(entry("count", entryIndex, 32)), 1L)));
 				}
 				ConversationTranscriptStore.ReadPage latest = store.readPage(dataset.sessionId, support.cfg.tenantId,
@@ -86,7 +86,7 @@ final class TranscriptPaginationScenario implements ProductionScenario {
 				ConversationTranscriptStore store = store(support, 100, 700L);
 				for (int i = 0; i < 6; i++) {
 					final int entryIndex = i;
-					support.identity(() -> store.append(sessionId, support.cfg.tenantId, support.cfg.userId,
+					support.identity(() -> store.isAppended(sessionId, support.cfg.tenantId, support.cfg.userId,
 							List.of(entry("bytes", entryIndex, 180)), 1L));
 				}
 				ConversationTranscriptStore.ReadPage page = store.readPage(sessionId, support.cfg.tenantId,

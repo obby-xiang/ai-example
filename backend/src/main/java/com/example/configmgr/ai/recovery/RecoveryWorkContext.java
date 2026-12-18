@@ -47,8 +47,8 @@ public final class RecoveryWorkContext {
                 this.chain.payloadRevision());
     }
 
-    public boolean verifyClaim() {
-        return this.queue.verifyClaim(this.token, this.chain.chainKey(), this.chain.businessGeneration(),
+    public boolean isClaimVerified() {
+        return this.queue.isClaimVerified(this.token, this.chain.chainKey(), this.chain.businessGeneration(),
                 this.chain.payloadRevision());
     }
 

@@ -14,7 +14,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * R-152（取消/迟到终态写竞态）服务层直测：任务 CANCELLED 后执行器迟到提交 COMPLETED，
- * {@link JobTerminalWriter#complete} 经 {@link JobProgressService#finish} 的先到者胜守卫识别
+ * {@link JobTerminalWriter#complete} 经 {@link JobProgressService#isFinished} 的先到者胜守卫识别
  * 「作业已收终态」并丢弃，**不得**把任务行翻回 COMPLETED —— 否则终态守卫会落入放行分支
  * （CI E2E MAJOR-2 四连红唯一失败面）。
  */

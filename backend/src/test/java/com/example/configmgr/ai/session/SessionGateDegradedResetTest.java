@@ -32,7 +32,7 @@ class SessionGateDegradedResetTest {
 			assertThat(this.gate.acquire(SESSION, RUN_ID, "token-reentrant")).isNull();
 			assertThat(this.gate.degradedSessions()).as("恢复并确认锁后不得伪报降级").isZero();
 
-			assertThat(this.gate.release(SESSION, RUN_ID, "token-reentrant")).isTrue();
+			assertThat(this.gate.isReleased(SESSION, RUN_ID, "token-reentrant")).isTrue();
 		}
 	}
 

@@ -94,7 +94,7 @@ class TranscriptWritePointsTest {
 
 		@SuppressWarnings("unchecked")
 		ArgumentCaptor<List<TranscriptEntry>> entries = ArgumentCaptor.forClass(List.class);
-		verify(this.transcript).append(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), anyLong());
+		verify(this.transcript).isAppended(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), anyLong());
 		assertThat(entries.getValue()).singleElement()
 			.extracting(TranscriptEntry::entryId, TranscriptEntry::kind, TranscriptEntry::text)
 			.containsExactly(RUN_ID + ":user", "user", "原话");
@@ -104,7 +104,7 @@ class TranscriptWritePointsTest {
 	void turnStartWithoutIdentitySkipsWrite() {
 		ReflectionTestUtils.invokeMethod(this.service, "recordTranscriptUser", RUN_ID, SESSION_ID, "原话", 1000L);
 
-		verify(this.transcript, never()).append(anyString(), anyLong(), anyLong(), any(), anyLong());
+		verify(this.transcript, never()).isAppended(anyString(), anyLong(), anyLong(), any(), anyLong());
 	}
 
 	@Test
@@ -113,11 +113,11 @@ class TranscriptWritePointsTest {
 		when(this.store.get(RUN_ID)).thenReturn(snapshot);
 		List<Message> history = List.of(new UserMessage("原话"), new AssistantMessage("答"));
 
-		ReflectionTestUtils.invokeMethod(this.service, "recordTranscript", RUN_ID, SESSION_ID, history, true);
+		ReflectionTestUtils.invokeMethod(this.service, "isTranscriptRecorded", RUN_ID, SESSION_ID, history, true);
 
 		@SuppressWarnings("unchecked")
 		ArgumentCaptor<List<TranscriptEntry>> entries = ArgumentCaptor.forClass(List.class);
-		verify(this.transcript).append(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), anyLong());
+		verify(this.transcript).isAppended(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), anyLong());
 		assertThat(entries.getValue()).extracting(TranscriptEntry::kind)
 			.containsExactly("user", "assistant");
 		assertThat(entries.getValue().get(0).entryId()).isEqualTo(RUN_ID + ":user");
@@ -134,11 +134,11 @@ class TranscriptWritePointsTest {
 		AssistantMessage stopped = AssistantMessage.builder().content("半截").build();
 		List<Message> history = List.of(new UserMessage("原话"), stopped);
 
-		ReflectionTestUtils.invokeMethod(this.service, "recordTranscript", RUN_ID, SESSION_ID, history, true);
+		ReflectionTestUtils.invokeMethod(this.service, "isTranscriptRecorded", RUN_ID, SESSION_ID, history, true);
 
 		@SuppressWarnings("unchecked")
 		ArgumentCaptor<List<TranscriptEntry>> entries = ArgumentCaptor.forClass(List.class);
-		verify(this.transcript).append(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), anyLong());
+		verify(this.transcript).isAppended(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), anyLong());
 		assertThat(entries.getValue()).extracting(TranscriptEntry::text).containsExactly("原话", "半截");
 	}
 
@@ -188,7 +188,7 @@ class TranscriptWritePointsTest {
 
 		@SuppressWarnings("unchecked")
 		ArgumentCaptor<List<TranscriptEntry>> entries = ArgumentCaptor.forClass(List.class);
-		verify(this.transcript).append(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), anyLong());
+		verify(this.transcript).isAppended(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), anyLong());
 		assertThat(entries.getValue()).filteredOn(entry -> Boolean.TRUE.equals(entry.stopped()))
 			.singleElement().satisfies(entry -> {
 				assertThat(entry.text()).isEmpty();
@@ -238,7 +238,7 @@ class TranscriptWritePointsTest {
 		assertThat(settled.getCreatedJobId()).isNull();
 		@SuppressWarnings("unchecked")
 		ArgumentCaptor<List<TranscriptEntry>> entries = ArgumentCaptor.forClass(List.class);
-		verify(this.transcript).append(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), anyLong());
+		verify(this.transcript).isAppended(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), anyLong());
 		TranscriptEntry transcriptAssistant = entries.getValue().stream()
 				.filter(entry -> "assistant".equals(entry.kind()) && !entry.toolCalls().isEmpty())
 				.findFirst().orElseThrow();
@@ -290,7 +290,7 @@ class TranscriptWritePointsTest {
 
 		@SuppressWarnings("unchecked")
 		ArgumentCaptor<List<TranscriptEntry>> entries = ArgumentCaptor.forClass(List.class);
-		verify(this.transcript).append(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), anyLong());
+		verify(this.transcript).isAppended(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), anyLong());
 		verify(this.store).pendingLenient(RUN_ID, toolCallId);
 		assertThat(entries.getValue()).extracting(TranscriptEntry::entryId)
 			.as("captured terminal entries").contains(RUN_ID + ":assistant:" + toolCallId);
@@ -338,7 +338,7 @@ class TranscriptWritePointsTest {
 		assertThat(cancelled).singleElement().isInstanceOf(UserMessage.class);
 		@SuppressWarnings("unchecked")
 		ArgumentCaptor<List<TranscriptEntry>> entries = ArgumentCaptor.forClass(List.class);
-		verify(this.transcript).append(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), anyLong());
+		verify(this.transcript).isAppended(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), anyLong());
 		assertThat(entries.getValue()).noneMatch(entry -> "assistant".equals(entry.kind()));
 	}
 
@@ -351,12 +351,12 @@ class TranscriptWritePointsTest {
 		RunSnapshot snapshot = snapshot();
 		when(this.store.get(RUN_ID)).thenReturn(snapshot);
 
-		ReflectionTestUtils.invokeMethod(this.service, "recordTranscript", RUN_ID, SESSION_ID,
+		ReflectionTestUtils.invokeMethod(this.service, "isTranscriptRecorded", RUN_ID, SESSION_ID,
 				List.of(new UserMessage("原话"), new AssistantMessage("上一轮终稿")), false);
 
 		@SuppressWarnings("unchecked")
 		ArgumentCaptor<List<TranscriptEntry>> entries = ArgumentCaptor.forClass(List.class);
-		verify(this.transcript).append(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), anyLong());
+		verify(this.transcript).isAppended(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), anyLong());
 		assertThat(entries.getValue()).extracting(TranscriptEntry::kind, TranscriptEntry::text)
 			.containsExactly(org.assertj.core.groups.Tuple.tuple("user", "原话"),
 					org.assertj.core.groups.Tuple.tuple("assistant", "上一轮终稿"));
@@ -372,7 +372,7 @@ class TranscriptWritePointsTest {
 
 		@SuppressWarnings("unchecked")
 		ArgumentCaptor<List<TranscriptEntry>> entries = ArgumentCaptor.forClass(List.class);
-		verify(this.transcript).append(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), anyLong());
+		verify(this.transcript).isAppended(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), anyLong());
 		assertThat(entries.getValue()).extracting(TranscriptEntry::text).containsExactly("原话");
 	}
 
@@ -382,14 +382,14 @@ class TranscriptWritePointsTest {
 		TranscriptEntry tool = assistantWithTextSegment(RUN_ID, "同一正文", "create-1", 27L);
 		when(this.transcript.readPage(SESSION_ID, TENANT, USER, null, 500))
 			.thenReturn(ConversationTranscriptStore.ReadPage.EMPTY);
-		when(this.transcript.append(eq(SESSION_ID), eq(TENANT), eq(USER), anyList(), eq(1L))).thenReturn(true);
+		when(this.transcript.isAppended(eq(SESSION_ID), eq(TENANT), eq(USER), anyList(), eq(1L))).thenReturn(true);
 
-		ReflectionTestUtils.invokeMethod(this.service, "appendTerminalEntries", RUN_ID, SESSION_ID, snapshot(),
+		ReflectionTestUtils.invokeMethod(this.service, "isTerminalEntriesAppended", RUN_ID, SESSION_ID, snapshot(),
 				List.of(plain, tool), null, false, false);
 
 		@SuppressWarnings("unchecked")
 		ArgumentCaptor<List<TranscriptEntry>> entries = ArgumentCaptor.forClass(List.class);
-		verify(this.transcript).append(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), eq(1L));
+		verify(this.transcript).isAppended(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), eq(1L));
 		assertThat(entries.getValue()).extracting(TranscriptEntry::entryId)
 			.containsExactly(RUN_ID + ":user", tool.entryId());
 		assertThat(entries.getValue().get(0).kind()).isEqualTo("user");
@@ -402,15 +402,15 @@ class TranscriptWritePointsTest {
 		TranscriptEntry tool = assistantWithTextSegment(RUN_ID, "同一正文", "create-1", 27L);
 		when(this.transcript.readPage(SESSION_ID, TENANT, USER, null, 500)).thenReturn(
 				new ConversationTranscriptStore.ReadPage(List.of(oldPlain, tool), 2L, 1L, null, false, false));
-		when(this.transcript.remove(SESSION_ID, TENANT, USER, java.util.Set.of(oldPlain.entryId()), 1L)).thenReturn(true);
-		when(this.transcript.append(eq(SESSION_ID), eq(TENANT), eq(USER), anyList(), eq(1L))).thenReturn(true);
+		when(this.transcript.isRemoved(SESSION_ID, TENANT, USER, java.util.Set.of(oldPlain.entryId()), 1L)).thenReturn(true);
+		when(this.transcript.isAppended(eq(SESSION_ID), eq(TENANT), eq(USER), anyList(), eq(1L))).thenReturn(true);
 
-		ReflectionTestUtils.invokeMethod(this.service, "appendTerminalEntries", RUN_ID, SESSION_ID, snapshot(),
+		ReflectionTestUtils.invokeMethod(this.service, "isTerminalEntriesAppended", RUN_ID, SESSION_ID, snapshot(),
 				List.of(tool), null, false, false);
 
 		org.mockito.InOrder order = org.mockito.Mockito.inOrder(this.transcript);
-		order.verify(this.transcript).remove(SESSION_ID, TENANT, USER, java.util.Set.of(oldPlain.entryId()), 1L);
-		order.verify(this.transcript).append(eq(SESSION_ID), eq(TENANT), eq(USER), anyList(), eq(1L));
+		order.verify(this.transcript).isRemoved(SESSION_ID, TENANT, USER, java.util.Set.of(oldPlain.entryId()), 1L);
+		order.verify(this.transcript).isAppended(eq(SESSION_ID), eq(TENANT), eq(USER), anyList(), eq(1L));
 	}
 
 	@Test
@@ -425,13 +425,13 @@ class TranscriptWritePointsTest {
 				new ConversationTranscriptStore.ReadPage(firstPage, 501L, 1L, "500", true, false));
 		when(this.transcript.readPage(SESSION_ID, TENANT, USER, 500L, 500)).thenReturn(
 				new ConversationTranscriptStore.ReadPage(List.of(oldPlain, tool), 501L, 2L, null, false, false));
-		when(this.transcript.remove(SESSION_ID, TENANT, USER, java.util.Set.of(oldPlain.entryId()), 1L)).thenReturn(true);
-		when(this.transcript.append(eq(SESSION_ID), eq(TENANT), eq(USER), anyList(), eq(1L))).thenReturn(true);
+		when(this.transcript.isRemoved(SESSION_ID, TENANT, USER, java.util.Set.of(oldPlain.entryId()), 1L)).thenReturn(true);
+		when(this.transcript.isAppended(eq(SESSION_ID), eq(TENANT), eq(USER), anyList(), eq(1L))).thenReturn(true);
 
-		ReflectionTestUtils.invokeMethod(this.service, "appendTerminalEntries", RUN_ID, SESSION_ID, snapshot(),
+		ReflectionTestUtils.invokeMethod(this.service, "isTerminalEntriesAppended", RUN_ID, SESSION_ID, snapshot(),
 				List.of(tool), null, false, false);
 
-		verify(this.transcript).remove(SESSION_ID, TENANT, USER, java.util.Set.of(oldPlain.entryId()), 1L);
+		verify(this.transcript).isRemoved(SESSION_ID, TENANT, USER, java.util.Set.of(oldPlain.entryId()), 1L);
 	}
 
 	@Test
@@ -445,17 +445,17 @@ class TranscriptWritePointsTest {
 		TranscriptEntry tool = assistantWithTextSegment(RUN_ID, "共享", "create-1", 27L);
 		when(this.transcript.readPage(SESSION_ID, TENANT, USER, null, 500)).thenReturn(
 				new ConversationTranscriptStore.ReadPage(List.of(plain, tool), 2L, 1L, null, false, false));
-		when(this.transcript.append(eq(SESSION_ID), eq(TENANT), eq(USER), anyList(), eq(1L))).thenReturn(true);
+		when(this.transcript.isAppended(eq(SESSION_ID), eq(TENANT), eq(USER), anyList(), eq(1L))).thenReturn(true);
 
-		ReflectionTestUtils.invokeMethod(this.service, "appendTerminalEntries", RUN_ID, SESSION_ID, snapshot(),
+		ReflectionTestUtils.invokeMethod(this.service, "isTerminalEntriesAppended", RUN_ID, SESSION_ID, snapshot(),
 				List.of(plain, tool), null, false, false);
 
 		@SuppressWarnings("unchecked")
 		ArgumentCaptor<List<TranscriptEntry>> entries = ArgumentCaptor.forClass(List.class);
-		verify(this.transcript).append(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), eq(1L));
+		verify(this.transcript).isAppended(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), eq(1L));
 		assertThat(entries.getValue()).extracting(TranscriptEntry::entryId)
 			.containsExactly(RUN_ID + ":user", plain.entryId(), tool.entryId());
-		verify(this.transcript, never()).remove(anyString(), anyLong(), anyLong(), any(), anyLong());
+		verify(this.transcript, never()).isRemoved(anyString(), anyLong(), anyLong(), any(), anyLong());
 	}
 
 	private static TranscriptEntry assistantWithTextSegment(String runId, String text, String toolCallId, long seq) {
@@ -501,7 +501,7 @@ class TranscriptWritePointsTest {
 
 		@SuppressWarnings("unchecked")
 		ArgumentCaptor<List<TranscriptEntry>> entries = ArgumentCaptor.forClass(List.class);
-		verify(this.transcript).append(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), anyLong());
+		verify(this.transcript).isAppended(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), anyLong());
 		TranscriptEntry persisted = entries.getValue().getFirst();
 		assertThat(persisted.text()).isEmpty();
 		assertThat(persisted.reasoning()).isEqualTo(reasoning);
@@ -531,9 +531,9 @@ class TranscriptWritePointsTest {
 		PendingToolCall firstModel = pending("model-1");
 		AssistantMessage firstAssistant = toolAssistant("model-1", "模型正文一", "模型思考一");
 		out.reasoningDelta("模型思考一");
-		out.textStart();
+		out.isTextStarted();
 		out.delta("模型正文一");
-		out.textEnd(5);
+		out.isTextEnded(5);
 		out.toolStart(firstModel);
 		ReflectionTestUtils.invokeMethod(manager, "recordPendingTranscript", RUN_ID, snapshot,
 				new Prompt(List.of(new UserMessage("原话"))), firstAssistant, List.of(firstModel));
@@ -549,9 +549,9 @@ class TranscriptWritePointsTest {
 		PendingToolCall secondModel = pending("model-2");
 		AssistantMessage secondAssistant = toolAssistant("model-2", "模型正文二", "模型思考二");
 		out.reasoningDelta("模型思考二");
-		out.textStart();
+		out.isTextStarted();
 		out.delta("模型正文二");
-		out.textEnd(5);
+		out.isTextEnded(5);
 		out.toolStart(secondModel);
 		ReflectionTestUtils.invokeMethod(manager, "recordPendingTranscript", RUN_ID, snapshot,
 				new Prompt(List.of(new UserMessage("原话"))), secondAssistant, List.of(secondModel));
@@ -559,7 +559,7 @@ class TranscriptWritePointsTest {
 		@SuppressWarnings("unchecked")
 		ArgumentCaptor<List<TranscriptEntry>> entries = ArgumentCaptor.forClass(List.class);
 		verify(this.transcript, org.mockito.Mockito.times(3))
-			.append(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), anyLong());
+			.isAppended(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), anyLong());
 		TranscriptEntry first = entries.getAllValues().get(0).getFirst();
 		TranscriptEntry hostEntry = entries.getAllValues().get(1).getFirst();
 		TranscriptEntry secondModelEntry = entries.getAllValues().get(2).getFirst();
@@ -625,7 +625,7 @@ class TranscriptWritePointsTest {
 
 		@SuppressWarnings("unchecked")
 		ArgumentCaptor<List<TranscriptEntry>> entries = ArgumentCaptor.forClass(List.class);
-		verify(this.transcript).append(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), anyLong());
+		verify(this.transcript).isAppended(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), anyLong());
 		assertThat(entries.getValue()).extracting(TranscriptEntry::kind)
 			.containsExactly("assistant", "tool");
 		assertThat(entries.getValue().getFirst().reasoning()).isNull();
@@ -640,7 +640,7 @@ class TranscriptWritePointsTest {
 		snapshot.setMessageJson(this.codec.serializeAll(history));
 		snapshot.setInFlightToolCalls(List.of());
 		when(this.store.get(RUN_ID)).thenReturn(snapshot);
-		when(this.store.saveStatusUnlessCancelled(snapshot)).thenReturn(true);
+		when(this.store.isStatusSavedUnlessCancelled(snapshot)).thenReturn(true);
 		return snapshot;
 	}
 
@@ -733,7 +733,7 @@ class TranscriptWritePointsTest {
 		doAnswer(invocation -> {
 			appendLengths.add(deltaLengths(frames.readFrom(RUN_ID, 0L, 0)));
 			return true;
-		}).when(this.transcript).append(anyString(), anyLong(), anyLong(), any(), anyLong());
+		}).when(this.transcript).isAppended(anyString(), anyLong(), anyLong(), any(), anyLong());
 
 		ReflectionTestUtils.invokeMethod(manager, "persistSuspendedBatch", state, List.of(pending));
 

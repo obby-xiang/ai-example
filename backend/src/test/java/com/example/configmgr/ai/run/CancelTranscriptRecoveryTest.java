@@ -78,7 +78,7 @@ class CancelTranscriptRecoveryTest {
 			snapshot, "", false);
 
 		ArgumentCaptor<List<TranscriptEntry>> entries = entries();
-		verify(transcript).append(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), anyLong());
+		verify(transcript).isAppended(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), anyLong());
 		assertThat(entries.getValue()).filteredOn(candidate -> (RUN_ID + ":assistant:" + callId)
 			.equals(candidate.entryId())).hasSize(1);
 		TranscriptEntry entry = entries.getValue().stream()
@@ -126,7 +126,7 @@ class CancelTranscriptRecoveryTest {
 			snapshot, "", false);
 
 		ArgumentCaptor<List<TranscriptEntry>> entries = entries();
-		verify(transcript).append(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), anyLong());
+		verify(transcript).isAppended(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), anyLong());
 		assertThat(entries.getValue()).filteredOn(candidate -> (RUN_ID + ":assistant:" + hostId)
 			.equals(candidate.entryId())).hasSize(1);
 		TranscriptEntry entry = entries.getValue().stream()
@@ -160,7 +160,7 @@ class CancelTranscriptRecoveryTest {
 		ReflectionTestUtils.invokeMethod(service, "persistCancelledSnapshot", RUN_ID, SESSION_ID, null, 1,
 			snapshot, "", false);
 
-		verify(transcript, never()).append(anyString(), anyLong(), anyLong(), any(), anyLong());
+		verify(transcript, never()).isAppended(anyString(), anyLong(), anyLong(), any(), anyLong());
 	}
 
 	@Test
@@ -180,7 +180,7 @@ class CancelTranscriptRecoveryTest {
 		ReflectionTestUtils.invokeMethod(service, "persistCancelledSnapshot", RUN_ID, SESSION_ID, null, 1,
 			snapshot, "", false);
 
-		verify(transcript, never()).append(anyString(), anyLong(), anyLong(), any(), anyLong());
+		verify(transcript, never()).isAppended(anyString(), anyLong(), anyLong(), any(), anyLong());
 	}
 
 	@Test
@@ -205,7 +205,7 @@ class CancelTranscriptRecoveryTest {
 		ReflectionTestUtils.invokeMethod(service, "persistCancelledSnapshot", RUN_ID, SESSION_ID, null, 1,
 			snapshot, "", false);
 
-		verify(transcript, never()).append(anyString(), anyLong(), anyLong(), any(), anyLong());
+		verify(transcript, never()).isAppended(anyString(), anyLong(), anyLong(), any(), anyLong());
 	}
 
 	@Test
@@ -230,7 +230,7 @@ class CancelTranscriptRecoveryTest {
 		ReflectionTestUtils.invokeMethod(service, "persistCancelledSnapshot", RUN_ID, SESSION_ID, null, 1,
 			snapshot, "", false);
 
-		verify(transcript, never()).append(anyString(), anyLong(), anyLong(), any(), anyLong());
+		verify(transcript, never()).isAppended(anyString(), anyLong(), anyLong(), any(), anyLong());
 	}
 
 	@Test
@@ -257,7 +257,7 @@ class CancelTranscriptRecoveryTest {
 		ReflectionTestUtils.invokeMethod(service, "persistCancelledSnapshot", RUN_ID, SESSION_ID, null, 1,
 			snapshot, "", false);
 
-		verify(transcript, never()).append(anyString(), anyLong(), anyLong(), any(), anyLong());
+		verify(transcript, never()).isAppended(anyString(), anyLong(), anyLong(), any(), anyLong());
 	}
 
 	@Test
@@ -280,7 +280,7 @@ class CancelTranscriptRecoveryTest {
 			snapshot, "", false);
 
 		ArgumentCaptor<List<TranscriptEntry>> entries = entries();
-		verify(transcript).append(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), anyLong());
+		verify(transcript).isAppended(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), anyLong());
 		TranscriptEntry entry = entries.getValue().stream()
 			.filter(candidate -> (RUN_ID + ":assistant:" + callId).equals(candidate.entryId()))
 			.findFirst().orElseThrow();
@@ -310,7 +310,7 @@ class CancelTranscriptRecoveryTest {
 			snapshot, "", false);
 
 		ArgumentCaptor<List<TranscriptEntry>> entries = entries();
-		verify(transcript).append(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), anyLong());
+		verify(transcript).isAppended(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), anyLong());
 		TranscriptEntry entry = entries.getValue().stream()
 			.filter(candidate -> (RUN_ID + ":assistant:" + callId).equals(candidate.entryId()))
 			.findFirst().orElseThrow();
@@ -334,7 +334,7 @@ class CancelTranscriptRecoveryTest {
 		store.add(persisted);
 		when(transcript.readPage(anyString(), anyLong(), anyLong(), any(), any())).thenAnswer(invocation ->
 			new ConversationTranscriptStore.ReadPage(List.copyOf(store), store.size(), 1L, null, false, false));
-		when(transcript.append(anyString(), anyLong(), anyLong(), any(), anyLong())).thenAnswer(invocation -> {
+		when(transcript.isAppended(anyString(), anyLong(), anyLong(), any(), anyLong())).thenAnswer(invocation -> {
 			store.clear();
 			store.addAll(invocation.getArgument(3));
 			return true;
@@ -348,7 +348,7 @@ class CancelTranscriptRecoveryTest {
 			snapshot, "", false);
 
 		ArgumentCaptor<List<TranscriptEntry>> entries = entries();
-		verify(transcript, times(2)).append(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), anyLong());
+		verify(transcript, times(2)).isAppended(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), anyLong());
 		for (List<TranscriptEntry> append : entries.getAllValues()) {
 			assertThat(append).filteredOn(candidate -> (RUN_ID + ":assistant:" + callId)
 				.equals(candidate.entryId())).singleElement().satisfies(candidate -> {
@@ -378,7 +378,7 @@ class CancelTranscriptRecoveryTest {
 		ReflectionTestUtils.invokeMethod(service, "persistCancelledSnapshot", RUN_ID, SESSION_ID, null, 1,
 			snapshot, "", false);
 
-		verify(transcript, never()).append(anyString(), anyLong(), anyLong(), any(), anyLong());
+		verify(transcript, never()).isAppended(anyString(), anyLong(), anyLong(), any(), anyLong());
 	}
 
 	@Test
@@ -403,7 +403,7 @@ class CancelTranscriptRecoveryTest {
 	                                     PendingToolCall single) {
 		RunStore store = mock(RunStore.class);
 		when(store.get(RUN_ID)).thenReturn(snapshot);
-		when(store.saveStatusUnlessCancelled(snapshot)).thenReturn(true);
+		when(store.isStatusSavedUnlessCancelled(snapshot)).thenReturn(true);
 		when(store.pendingsLenient(RUN_ID)).thenReturn(batch);
 		when(store.pendingLenient(eq(RUN_ID), anyString())).thenAnswer(invocation ->
 			single != null && single.getToolCallId().equals(invocation.getArgument(1)) ? single : null);
@@ -478,7 +478,7 @@ class CancelTranscriptRecoveryTest {
 
 	private static ConversationTranscriptStore transcript() {
 		ConversationTranscriptStore transcript = mock(ConversationTranscriptStore.class);
-		when(transcript.append(anyString(), anyLong(), anyLong(), any(), anyLong())).thenReturn(true);
+		when(transcript.isAppended(anyString(), anyLong(), anyLong(), any(), anyLong())).thenReturn(true);
 		return transcript;
 	}
 

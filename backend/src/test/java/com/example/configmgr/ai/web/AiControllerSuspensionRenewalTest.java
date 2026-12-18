@@ -69,7 +69,7 @@ class AiControllerSuspensionRenewalTest {
 
 		this.mockMvc.perform(get("/api/ai/runs/current").param("sessionId", "1001")).andExpect(status().isOk());
 
-		verify(this.runStore).touchActiveRun(snapshot);
+		verify(this.runStore).isActiveRunTouched(snapshot);
 	}
 
 	@Test
@@ -85,7 +85,7 @@ class AiControllerSuspensionRenewalTest {
 					+ "\"source\":\"frontend\",\"cancelled\":false}"))
 			.andExpect(status().isOk());
 
-		verify(this.runStore).touchActiveRun("r-1");
+		verify(this.runStore).isActiveRunTouched("r-1");
 	}
 
 	@Test
@@ -100,7 +100,7 @@ class AiControllerSuspensionRenewalTest {
 		this.mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
 			.content("{\"runId\":\"r-1\",\"toolCallId\":\"c-1\",\"approved\":true}")).andExpect(status().isOk());
 
-		verify(this.runStore).touchActiveRun("r-1");
+		verify(this.runStore).isActiveRunTouched("r-1");
 	}
 
 	private static PendingToolCall pending() {

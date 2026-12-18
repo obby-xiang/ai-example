@@ -126,7 +126,7 @@ class SseChatEmitterWakeRecoveryTest {
 		await(() -> this.bus.subscribed(RUN_ID), "订阅恢复后桶应重新建立");
 		await(() -> readIntUnchecked(out, "wakeSubscribeFailures") == 0, "成功后退避计数清零");
 		assertThat(out.subscriberCount()).as("没有新的 attach").isEqualTo(1);
-		verify(this.listener, never()).resubscribe(any(), any());
+		verify(this.listener, never()).isResubscribed(any(), any());
 		assertThat(readLong(out, "nextWakeSubscribeRetryAtMs")).isZero();
 	}
 
@@ -146,11 +146,11 @@ class SseChatEmitterWakeRecoveryTest {
 
 		Thread.sleep(BEAT_MS * 3);
 		assertThat(wire.frames()).as("未到对账时刻不投递").noneMatch(frame -> Long.valueOf(1L).equals(frame.get("seq")));
-		verify(this.listener, never()).resubscribe(any(), any());
+		verify(this.listener, never()).isResubscribed(any(), any());
 
 		writeLong(out, "nextArchiveReconcileAtMs", System.currentTimeMillis() - 1L);
 		await(() -> containsSeq(wire, 1L), "对账到期应补投未读帧");
-		verify(this.listener, never()).resubscribe(any(), any());
+		verify(this.listener, never()).isResubscribed(any(), any());
 	}
 
 	@Test
@@ -173,13 +173,13 @@ class SseChatEmitterWakeRecoveryTest {
 		await(() -> readLongUnchecked(out, "nextArchiveReconcileAtMs") - System.currentTimeMillis() <= 5_100L,
 				"SUSPENDED 有未读帧时保持 5s 对账");
 		Thread.sleep(BEAT_MS * 4);
-		verify(this.listener, never()).resubscribe(any(), any());
+		verify(this.listener, never()).isResubscribed(any(), any());
 		assertThat(this.store.get(RUN_ID, IDENTITY.tenantId(), IDENTITY.userId()).getStatus())
 				.as("SUSPENDED 不得被伪造为终态").isEqualTo(RunSnapshot.SUSPENDED);
 
 		writeLong(out, "nextArchiveReconcileAtMs", System.currentTimeMillis() - 1L);
 		await(() -> containsSeq(wire, 1L), "对账补投未读帧");
-		verify(this.listener, never()).resubscribe(any(), any());
+		verify(this.listener, never()).isResubscribed(any(), any());
 
 		this.frames.append(RUN_ID, frame(2L, "delta", "唤醒后"));
 		out.onWake(RUN_ID, 1L);
@@ -187,7 +187,7 @@ class SseChatEmitterWakeRecoveryTest {
 		assertThat(restored).as("真实 wake 恢复 30s 对账").isBetween(27_000L, 30_000L);
 		Thread.sleep(BEAT_MS * 3);
 		assertThat(containsSeq(wire, 2L)).as("恢复 30s 前不提前对账投递").isFalse();
-		verify(this.listener, never()).resubscribe(any(), any());
+		verify(this.listener, never()).isResubscribed(any(), any());
 	}
 
 	@Test
@@ -203,18 +203,18 @@ class SseChatEmitterWakeRecoveryTest {
 		this.bus.subscribeSucceeds = false;
 		writeLong(out, "lastWakeReceivedAtMs", System.currentTimeMillis() - 10_500L);
 
-		verify(this.listener, timeout(2_000).times(1)).resubscribe(eq(RUN_ID), any());
+		verify(this.listener, timeout(2_000).times(1)).isResubscribed(eq(RUN_ID), any());
 		await(() -> !this.bus.subscribed(RUN_ID), "重订失败：替换句柄未安装");
 		assertThat(this.bus.subscribed(RUN_ID)).as("重订失败：替换句柄未安装").isFalse();
 		assertThat(this.listener.subscribedRuns()).isZero();
 
 		writeLong(out, "lastForceResubscribeAtMs", System.currentTimeMillis() - 60_001L);
 		this.bus.subscribeSucceeds = true;
-		verify(this.listener, timeout(2_000).times(2)).resubscribe(eq(RUN_ID), any());
+		verify(this.listener, timeout(2_000).times(2)).isResubscribed(eq(RUN_ID), any());
 		await(() -> this.bus.subscribed(RUN_ID), "60s 后重试应安装唯一替换句柄");
 		assertThat(this.listener.subscribedRuns()).isEqualTo(1);
 		assertThat(this.bus.subscribes).as("重订失败仍走 resubscribe，不重新首订").isEqualTo(3);
-		verify(this.listener, times(1)).register(eq(RUN_ID), any());
+		verify(this.listener, times(1)).isRegistered(eq(RUN_ID), any());
 	}
 
 	@Test
@@ -241,7 +241,7 @@ class SseChatEmitterWakeRecoveryTest {
 			identityFrames.append(RUN_ID, frame(1L, "delta", "后台线程静默未读"));
 			writeLong(out, "lastWakeReceivedAtMs", System.currentTimeMillis() - 10_500L);
 
-			verify(this.listener, timeout(2_000).times(1)).resubscribe(eq(RUN_ID), any());
+			verify(this.listener, timeout(2_000).times(1)).isResubscribed(eq(RUN_ID), any());
 			await(() -> this.bus.subscribed(RUN_ID) && this.listener.subscribedRuns() == 1,
 					"后台线程作用域内完成强制重订");
 		}
@@ -262,7 +262,7 @@ class SseChatEmitterWakeRecoveryTest {
 		this.frames.append(RUN_ID, frame(1L, "delta", "静默未读"));
 		writeLong(out, "lastWakeReceivedAtMs", System.currentTimeMillis() - 10_500L);
 
-		verify(this.listener, timeout(2_000).times(1)).resubscribe(eq(RUN_ID), any());
+		verify(this.listener, timeout(2_000).times(1)).isResubscribed(eq(RUN_ID), any());
 		await(() -> this.bus.subscribes == 2, "强制重订应建立唯一替换句柄");
 		assertThat(this.bus.unsubscribes).as("旧句柄先退订").isEqualTo(1);
 		assertThat(this.bus.subscribed(RUN_ID)).isTrue();
@@ -270,10 +270,10 @@ class SseChatEmitterWakeRecoveryTest {
 
 		writeLong(out, "lastForceResubscribeAtMs", System.currentTimeMillis() - 58_000L);
 		Thread.sleep(BEAT_MS * 4);
-		verify(this.listener, times(1)).resubscribe(eq(RUN_ID), any());
+		verify(this.listener, times(1)).isResubscribed(eq(RUN_ID), any());
 
 		writeLong(out, "lastForceResubscribeAtMs", System.currentTimeMillis() - 60_001L);
-		verify(this.listener, timeout(2_000).times(2)).resubscribe(eq(RUN_ID), any());
+		verify(this.listener, timeout(2_000).times(2)).isResubscribed(eq(RUN_ID), any());
 		await(() -> this.bus.subscribed(RUN_ID) && this.listener.subscribedRuns() == 1, "第二次重订句柄已安装");
 
 		this.bus.inject(RUN_ID, 1L);
@@ -283,7 +283,7 @@ class SseChatEmitterWakeRecoveryTest {
 		this.frames.append(RUN_ID, frame(2L, "delta", "真实唤醒后"));
 		Thread.sleep(BEAT_MS * 3);
 		assertThat(containsSeq(wire, 2L)).as("恢复 30s 前不提前对账投递").isFalse();
-		verify(this.listener, times(2)).resubscribe(eq(RUN_ID), any());
+		verify(this.listener, times(2)).isResubscribed(eq(RUN_ID), any());
 		writeLong(out, "nextArchiveReconcileAtMs", System.currentTimeMillis() - 1L);
 		await(() -> containsSeq(wire, 2L), "30s 对账到期后补投");
 	}

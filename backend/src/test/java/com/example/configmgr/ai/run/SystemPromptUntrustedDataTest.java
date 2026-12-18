@@ -135,7 +135,7 @@ class SystemPromptUntrustedDataTest {
 		});
 		when(this.chatMemory.get(SESSION_ID)).thenReturn(List.of());
 		when(this.toolRegistry.forContext(any(AiContext.class))).thenReturn(List.of());
-		when(this.sessionService.ensure(SESSION_ID)).thenReturn(true);
+		when(this.sessionService.hasExistingSession(SESSION_ID)).thenReturn(true);
 		stubFluentChain();
 
 		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);

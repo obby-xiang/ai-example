@@ -86,7 +86,7 @@ final class KbProductionScenarioSupport {
             String expected = String.valueOf(latestGeneration);
             if (originalGeneration == null) {
                 if (expected.equals(store.get(KbCache.GENERATION_KEY))
-                        && store.compareAndDelete(KbCache.GENERATION_KEY, expected)) {
+                        && store.isComparedAndDeleted(KbCache.GENERATION_KEY, expected)) {
                     changed++;
                 }
             }
@@ -99,7 +99,7 @@ final class KbProductionScenarioSupport {
             }
         }
         for (String token : lockTokens(dataset)) {
-            if (token.equals(store.get(KbCache.LOCK_KEY)) && store.compareAndDelete(KbCache.LOCK_KEY, token)) {
+            if (token.equals(store.get(KbCache.LOCK_KEY)) && store.isComparedAndDeleted(KbCache.LOCK_KEY, token)) {
                 changed++;
             }
         }

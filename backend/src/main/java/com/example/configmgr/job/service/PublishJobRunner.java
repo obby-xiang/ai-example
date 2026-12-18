@@ -189,7 +189,7 @@ public class PublishJobRunner {
             state.discoveredRows += defTotal;
             state.totalRows = JobProgressTotals.denominator(estimatedRows, state.discoveredRows,
                     itemCount - state.startedItems);
-            progressService.updateItem(itemId, 0, defTotal);
+            progressService.isItemUpdated(itemId, 0, defTotal);
             progressService.snapshot(job.getId(), state.processedRows, state.totalRows);
             if (replaceMode) {
                 state.totalErrors += diffDelete(job, defCode, scopeType, stagingRows);
@@ -202,7 +202,7 @@ public class PublishJobRunner {
             state.processedRows = state.finishedDefRows;
             state.totalRows = JobProgressTotals.denominator(estimatedRows, state.discoveredRows,
                     itemCount - state.startedItems);
-            progressService.finishItem(itemId, "COMPLETED", defTotal, defTotal);
+            progressService.isItemFinished(itemId, "COMPLETED", defTotal, defTotal);
             progressService.snapshot(job.getId(), state.processedRows, state.totalRows);
             taskService.updateItemStatus(job.getTaskId(), defCode, "PUBLISHED");
         } catch (Exception e) {
@@ -221,11 +221,11 @@ public class PublishJobRunner {
             if (processed % appProperties.getJob().getBatchSize() == 0) {
                 Thread.sleep(appProperties.getJob().getDemoBatchDelayMs());
                 state.processedRows = state.finishedDefRows + processed;
-                progressService.updateItem(itemId, processed, CollectionUtils.size(stagingRows));
+                progressService.isItemUpdated(itemId, processed, CollectionUtils.size(stagingRows));
                 progressService.snapshot(job.getId(), state.processedRows, state.totalRows);
                 if (cancellationRegistry.isCancelled(job.getId())) {
                     state.cancelled = true;
-                    progressService.finishItem(itemId, "CANCELLED", processed, CollectionUtils.size(stagingRows));
+                    progressService.isItemFinished(itemId, "CANCELLED", processed, CollectionUtils.size(stagingRows));
                     break;
                 }
             }
@@ -321,7 +321,7 @@ public class PublishJobRunner {
             for (String def : defCode != null ? List.of(defCode) : List.<String>of()) {
                 saveConflictIssue(job, def, null, message);
                 // I-4：成功路径已先写条目 COMPLETED（随后任务项/PUBLISHED 更新失败），走补偿降级
-                progressService.compensateItemFailure(job.getId(), def,
+                progressService.isItemFailureCompensated(job.getId(), def,
                         0, (int) stagingRowRepository.countByTaskIdAndDefCode(job.getTaskId(), def));
             }
             if (defCode == null) {

@@ -319,7 +319,7 @@ public class SpToolCallingManager implements ToolCallingManager {
     private final ToolResultLimiter limiter;
 
     /**
-     * 前端工具的入参/回灌复核器（DC-15 安全闸）。<b>按工具名自认领</b>（{@link FrontendToolGuard#supports}），
+     * 前端工具的入参/回灌复核器（DC-15 安全闸）。<b>按工具名自认领</b>（{@link FrontendToolGuard#canSupport}），
      * 因此本类对"哪个工具需要复核"零知识 —— 没声明复核器的前端工具行为一字不变。
      */
     private final List<FrontendToolGuard> frontendGuards;
@@ -1473,7 +1473,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         TurnBudgetOutcome budget = applyTurnBudget(state.runId, state.snapshot, state.prompt, chatResponse,
                 state.assistant, modelHistory, persistedHistory, state.budgetArmed, stepWrapped);
         persistToolSteps(state.runId, state.stepsUsed);
-        boolean settled = settleToolHop(state.runId, budget.persistedHistory());
+        boolean settled = isToolHopSettled(state.runId, budget.persistedHistory());
         if (settled) {
             commitTurnText(state.prompt);
         }
@@ -1655,17 +1655,17 @@ public class SpToolCallingManager implements ToolCallingManager {
     public ToolResponseMessage.ToolResponse skipAsCreateTaskLimit(String runId, PendingToolCall pending,
                                                                   CreateTaskInRun prior) {
         String message = markCreateTaskLimit(runId, pending, prior);
-        archiveCreateTaskLimitResult(runId, pending, prior, message);
+        isCreateTaskLimitResultArchived(runId, pending, prior, message);
         return new ToolResponseMessage.ToolResponse(pending.getToolCallId(), pending.getName(),
                 modelData(pending, message));
     }
 
-    private boolean archiveCreateTaskLimitResult(String runId, PendingToolCall pending, CreateTaskInRun prior, String message) {
+    private boolean isCreateTaskLimitResultArchived(String runId, PendingToolCall pending, CreateTaskInRun prior, String message) {
         // 前端插值契约（additive）：单轮上限命中时把"本轮已创建的任务号"以结构化形式带上，
         // 与 userTextCode 同一帧；没有 taskId（idUnknown/同批未结算）时不发该键。
         Map<String, Object> userTextArgs = prior.taskId() == null ? null
                 : Map.of("taskId", String.valueOf(prior.taskId()));
-        return this.registry.of(runId).archiveToolResultInternal(pending, false, message, null, userTextArgs);
+        return this.registry.of(runId).isToolResultArchived(pending, false, message, null, userTextArgs);
     }
 
     /**
@@ -1856,7 +1856,7 @@ public class SpToolCallingManager implements ToolCallingManager {
                                                     TurnBudgetState state, boolean commit) {
         state.needRejudge = false;
         boolean overflow = isOverflowTurnBudgetDecision(state);
-        if (shouldClearTurnResults(state, overflow) && applyTurnClear(runId, state, commit)) {
+        if (shouldClearTurnResults(state, overflow) && isTurnClearApplied(runId, state, commit)) {
             return TurnBudgetPassOutcome.CONTINUE;
         }
         if (state.decision.action() == TurnBudgetPlan.Action.CLEAR_TOOL_RESULTS) {
@@ -1884,10 +1884,10 @@ public class SpToolCallingManager implements ToolCallingManager {
 
     private TurnBudgetPassOutcome runOverflowTurnBudgetPass(String runId, int limit, TurnBudgetState state,
                                                             boolean commit) {
-        if (state.shrinkRounds < 2 && state.protectedIds.isPresent() && applyTurnShrink(limit, state)) {
+        if (state.shrinkRounds < 2 && state.protectedIds.isPresent() && isTurnShrinkApplied(limit, state)) {
             return TurnBudgetPassOutcome.CONTINUE;
         }
-        if (state.trimmedTurns == 0 && applyTurnTrim(runId, limit, state, commit)) {
+        if (state.trimmedTurns == 0 && isTurnTrimApplied(runId, limit, state, commit)) {
             return TurnBudgetPassOutcome.CONTINUE;
         }
         return TurnBudgetPassOutcome.STOP;
@@ -1898,7 +1898,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         STOP
     }
 
-    private boolean applyTurnClear(String runId, TurnBudgetState state, boolean commit) {
+    private boolean isTurnClearApplied(String runId, TurnBudgetState state, boolean commit) {
         List<Message> beforeClear = state.current;
         Set<String> protectedIds = state.protectedIds.map(PendingToolCallIds::ids).orElse(Set.of());
         ToolResultClearing.Plan plan = ToolResultClearing.plan(state.current, state.config.getKeepToolPairs(),
@@ -1909,7 +1909,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         if (plan.isChanged()) {
             state.clearAttempted = true;
         }
-        if (!plan.isChanged() || commit && !recordTurnClear(runId, state.snapshot, beforeClear, plan, state.systemTokens,
+        if (!plan.isChanged() || commit && !isTurnClearRecorded(runId, state.snapshot, beforeClear, plan, state.systemTokens,
                 state.toolsTokens)) {
             return false;
         }
@@ -1921,7 +1921,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         return true;
     }
 
-    private boolean applyTurnShrink(int limit, TurnBudgetState state) {
+    private boolean isTurnShrinkApplied(int limit, TurnBudgetState state) {
         Set<String> protectedIds = state.protectedIds.map(PendingToolCallIds::ids).orElse(Set.of());
         ToolResultShrink.Plan shrink = ToolResultShrink.plan(state.current, state.nextEst, limit, protectedIds,
                 this.limiter);
@@ -1940,7 +1940,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         return true;
     }
 
-    private boolean applyTurnTrim(String runId, int limit, TurnBudgetState state, boolean commit) {
+    private boolean isTurnTrimApplied(String runId, int limit, TurnBudgetState state, boolean commit) {
         Set<String> protectedIds = state.protectedIds.map(PendingToolCallIds::ids).orElse(Set.of());
         HardTrim.Plan trim = HardTrim.plan(state.current, state.config.getKeepRecentTurns(), protectedIds,
                 state.activeRunIds);
@@ -1951,7 +1951,7 @@ public class SpToolCallingManager implements ToolCallingManager {
                 + ContextTrigger.effectiveReserve(limit, state.config.getReserveTokens(), state.maxOutput) > limit) {
             return false;
         }
-        if (!trim.isChanged() || commit && !recordTurnTrim(runId, state.snapshot, state.current, trim, state.systemTokens,
+        if (!trim.isChanged() || commit && !isTurnTrimRecorded(runId, state.snapshot, state.current, trim, state.systemTokens,
                 state.toolsTokens)) {
             return false;
         }
@@ -2195,18 +2195,18 @@ public class SpToolCallingManager implements ToolCallingManager {
      *
      * @return 是否允许把清除结果落到历史（{@code false} = 记账失败，本批不清）
      */
-    private boolean recordTurnClear(String runId, RunSnapshot snapshot, List<Message> beforeClear,
-                                    ToolResultClearing.Plan plan, int systemTokens, int toolsTokens) {
+    private boolean isTurnClearRecorded(String runId, RunSnapshot snapshot, List<Message> beforeClear,
+                                        ToolResultClearing.Plan plan, int systemTokens, int toolsTokens) {
         for (int attempt = 0; attempt < 3; attempt++) {
-            if (recordTurnClearAttempt(runId, snapshot, beforeClear, plan, systemTokens, toolsTokens)) {
+            if (isTurnClearAttemptRecorded(runId, snapshot, beforeClear, plan, systemTokens, toolsTokens)) {
                 return true;
             }
         }
         return false;
     }
 
-    private boolean recordTurnClearAttempt(String runId, RunSnapshot snapshot, List<Message> beforeClear,
-                                           ToolResultClearing.Plan plan, int systemTokens, int toolsTokens) {
+    private boolean isTurnClearAttemptRecorded(String runId, RunSnapshot snapshot, List<Message> beforeClear,
+                                               ToolResultClearing.Plan plan, int systemTokens, int toolsTokens) {
         ContextStateStore store = this.contextStateStore;
         if (store == null || snapshot == null || snapshot.getSessionId() == null) {
             // 轻装配面（单测直接 new）：保持"只清结果"的旧口径；生产由容器注入 RunStore
@@ -2276,18 +2276,18 @@ public class SpToolCallingManager implements ToolCallingManager {
      *
      * @return 是否允许把截断结果落到历史（{@code false} = 记账失败，历史原样）
      */
-    private boolean recordTurnTrim(String runId, RunSnapshot snapshot, List<Message> beforeTrim, HardTrim.Plan plan,
-                                   int systemTokens, int toolsTokens) {
+    private boolean isTurnTrimRecorded(String runId, RunSnapshot snapshot, List<Message> beforeTrim, HardTrim.Plan plan,
+                                       int systemTokens, int toolsTokens) {
         for (int attempt = 0; attempt < 3; attempt++) {
-            if (recordTurnTrimAttempt(runId, snapshot, beforeTrim, plan, systemTokens, toolsTokens)) {
+            if (isTurnTrimAttemptRecorded(runId, snapshot, beforeTrim, plan, systemTokens, toolsTokens)) {
                 return true;
             }
         }
         return false;
     }
 
-    private boolean recordTurnTrimAttempt(String runId, RunSnapshot snapshot, List<Message> beforeTrim,
-                                          HardTrim.Plan plan, int systemTokens, int toolsTokens) {
+    private boolean isTurnTrimAttemptRecorded(String runId, RunSnapshot snapshot, List<Message> beforeTrim,
+                                              HardTrim.Plan plan, int systemTokens, int toolsTokens) {
         ContextStateStore store = this.contextStateStore;
         if (store == null || snapshot == null || snapshot.getSessionId() == null) {
             // 轻装配面（单测直接 new）：保持"只丢轮"的旧口径；生产由容器注入 RunStore
@@ -3231,7 +3231,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         fresh.setExecuted(false);
         fresh.setResolvedAtMs(System.currentTimeMillis());
         fresh.setResultText(CANCELLED_BEFORE_CLAIM_TEXT);
-        if (!this.store.cancelPending(runId, fresh)) {
+        if (!this.store.isPendingCancelled(runId, fresh)) {
             return null;
         }
         log.info("cancel observed on recheck before claim; skipping execution runId={} tool={} toolCallId={}", runId, pending.getName(),
@@ -3283,7 +3283,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         // 保证作业启动后的非 READ 结算不会被取消丢弃（respectCancel=false）。
         boolean respectCancel = !AiToolNames.START_EXPORT.equals(pending.getName())
                 && this.toolRegistry.riskOf(pending.getName()) == ToolMeta.RiskLevel.READ;
-        if (!this.store.completeExecutionWithLedger(runId, fresh, execution.text(), claimedEpoch, claimedBy,
+        if (!this.store.isExecutionCompletedWithLedger(runId, fresh, execution.text(), claimedEpoch, claimedBy,
                 respectCancel)) {
             checkCancelled(runId);
             throw new StreamViolationException(StreamViolationException.CANCELLED,
@@ -3782,7 +3782,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             return null;
         }
         for (ToolResultViewProvider provider : this.resultViewProviders) {
-            if (!provider.supports(pending.getName())) {
+            if (!provider.canSupport(pending.getName())) {
                 continue;
             }
             try {
@@ -4365,7 +4365,7 @@ public class SpToolCallingManager implements ToolCallingManager {
      */
     private void ensureToolStartBeforeSettlement(String runId, PendingToolCall pending) {
         try {
-            if (this.registry.of(runId).emitToolStartIfMissing(pending)) {
+            if (this.registry.of(runId).isToolStartEmittedIfMissing(pending)) {
                 log.info("resume re-sent missing tool_start runId={} toolCallId={} name={}", runId,
                         pending.getToolCallId(), pending.getName());
             }
@@ -4387,7 +4387,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         }
         CreateTaskInRun prior = createTaskAlreadyInRun(runId);
         String message = markCreateTaskLimit(runId, pending, prior);
-        if (!archiveCreateTaskLimitResult(runId, pending, prior, message)) {
+        if (!isCreateTaskLimitResultArchived(runId, pending, prior, message)) {
             throw new AiStateUnavailableException("Failed to archive the create_task limit tool_result: "
                     + pending.getToolCallId());
         }
@@ -4542,7 +4542,7 @@ public class SpToolCallingManager implements ToolCallingManager {
                                 statuses.get(pending.getToolCallId()), pending.getResultText())
                         .withOutcome(pending.effectiveOutcome().wire(), null, null, null, null));
             }
-            this.transcript.append(snapshot.getSessionId(), snapshot.getTenantId(), snapshot.getUserId(), entries,
+            this.transcript.isAppended(snapshot.getSessionId(), snapshot.getTenantId(), snapshot.getUserId(), entries,
                     snapshot.getRunEpoch());
         } catch (RuntimeException ex) {
             log.warn(
@@ -4651,7 +4651,7 @@ public class SpToolCallingManager implements ToolCallingManager {
                             pending.getResultText())
                     .withOutcome(pending.effectiveOutcome().wire(), null, null, null, null));
         }
-        this.transcript.append(snapshot.getSessionId(), snapshot.getTenantId(), snapshot.getUserId(), entries,
+        this.transcript.isAppended(snapshot.getSessionId(), snapshot.getTenantId(), snapshot.getUserId(), entries,
                 snapshot.getRunEpoch());
     }
 
@@ -4745,7 +4745,7 @@ public class SpToolCallingManager implements ToolCallingManager {
      * 落定本跳聚合消息。写口抛错时不提交正文段；不做 messageJson 读回对账，
      * 持久化身份由本跳 assistant(tool_calls) 自身承担。
      */
-    private boolean settleToolHop(String runId, List<Message> history) {
+    private boolean isToolHopSettled(String runId, List<Message> history) {
         history = SyntheticMessages.withoutCorrectionInstruction(history);
         RunSnapshot snapshot = this.store.get(runId);
         if (snapshot == null) {
@@ -4990,7 +4990,7 @@ public class SpToolCallingManager implements ToolCallingManager {
      *
      * <p>恢复即落库（挂起与续跑都读 {@code ai:run:<runId>}）；落库前再读一次，若并发中已出现快照则直接
      * 用那一份，避免用较旧的信封覆盖更新的状态。重建写入走<b>条件创建</b>
-     * （{@link RunStore#createIfAbsent}：存在性判定与写在同一原子步），于是"读无 → 写"之间冒出来的
+     * （{@link RunStore#isCreatedIfAbsent}：存在性判定与写在同一原子步），于是"读无 → 写"之间冒出来的
      * 并发创建者不会被覆盖 —— 条件创建返回 {@code false} 时改读并发那一份。落库复读成功后、任何后续帧
      * 之前抬号并复读校验（抬不上去 ⇒ {@code null}，不发出会重号的帧）。任一环节失败 ⇒ {@code null}
      * （调用方失败关闭）。
@@ -5058,7 +5058,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             }
             // 条件创建（原子）：读与写之间若有并发创建者，这里<b>不会</b>覆盖它 —— 返回 false 后改读
             // 并发那一份。之前的无条件 save 会把对方刚写下的 messageJson/round/toolSteps 抹成信封旧值。
-            if (!this.store.createIfAbsent(restored)) {
+            if (!this.store.isCreatedIfAbsent(restored)) {
                 RunSnapshot winner = readRecordSnapshot(restored);
                 if (winner == null) {
                     log.warn("recovery from execution envelope was not persisted (no write access / lost lease / conditional create rejected): failing closed, dangerous/frontend tools must not run directly runId={}", restored.getRunId());

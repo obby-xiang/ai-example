@@ -1125,7 +1125,7 @@ public class SseChatEmitter {
     /**
      * 订阅静默/从未收到 wake/首订失败的识别：只有"已建立订阅 + 曾收到真实 wake + 有未读帧 +
      * 10s 无 wake + 非 SUSPENDED/终态 + 60s 间隔"同时成立才触发一次 Task 1
-     * {@link FrameWakeListener#resubscribe(String, FrameWakeListener.WakeTarget)}。
+     * {@link FrameWakeListener#isResubscribed(String, FrameWakeListener.WakeTarget)}。
      */
     private void checkWakeLiveness(long from) {
         if (!isAttachKeepaliveNeeded() || from < 0L) {
@@ -1188,7 +1188,7 @@ public class SseChatEmitter {
         boolean installed;
         try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
             installed = this.wakeListener != null
-                    && this.wakeListener.resubscribe(this.runId, this.wakeTarget);
+                    && this.wakeListener.isResubscribed(this.runId, this.wakeTarget);
         } catch (Exception ex) {
             warnOnce(this.wakeSubscriptionWarned, "frame wake force failed runId={}",
                     "frame wake force failed runId={} (already warned) further occurrences may be suppressed", this.runId, ex);
@@ -1318,7 +1318,7 @@ public class SseChatEmitter {
         if (seq <= sub.wakeFloor) {
             return;
         }
-        if (!enqueueLive(sub, next.payload())) {
+        if (!isLiveEnqueued(sub, next.payload())) {
             evict(sub, "archive reconcile exceeds live queue capacity (capacity " + this.queueCapacity + ")");
             return;
         }
@@ -1514,7 +1514,7 @@ public class SseChatEmitter {
         }
         boolean registered;
         try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
-            registered = listener.register(this.runId, this.wakeTarget);
+            registered = listener.isRegistered(this.runId, this.wakeTarget);
         } catch (Exception ex) {
             warnOnce(this.wakeSubscriptionWarned, "frame wake subscribe failed runId={}",
                     "frame wake subscribe failed runId={} (already warned) further occurrences may be suppressed", this.runId, ex);
@@ -1777,13 +1777,13 @@ public class SseChatEmitter {
      *
      * <p><b>口径 = 整个 runId 的归档，不区分驱动代次</b>：取消收尾要回答的是"这一轮有没有任何终帧"
      * （有 ⇒ 不再补取消终帧）。失败出口<b>不能</b>用它 —— 同一 runId 会被续跑/重挂驱动多次，
-     * 见 {@link #terminalFrameArchivedSinceDriveStart()}。
+     * 见 {@link #isTerminalFrameArchivedSinceDriveStart()}。
      *
      * @return {@code TRUE} 已落档 / {@code FALSE} 确认没有 / {@code null} 读不出来（读降级或未装配
      * 帧存储）。调用方<b>不得</b>把 {@code null} 折叠成任何一侧：取消收尾按"继续收尾"处理，
      * 交棒侧按"未落定"重试。
      */
-    public Boolean terminalFrameArchived() {
+    public Boolean isTerminalFrameArchived() {
         if (this.frames == null) {
             return null;
         }
@@ -1876,7 +1876,7 @@ public class SseChatEmitter {
     /**
      * 归档里是否有<b>本次驱动</b>落的终帧（{@code done}/{@code error} 且 {@code seq > 驱动下界}）。
      *
-     * <p>与 {@link #terminalFrameArchived()} 的分工：那个问"整轮有没有终帧"（取消收尾幂等），
+     * <p>与 {@link #isTerminalFrameArchived()} 的分工：那个问"整轮有没有终帧"（取消收尾幂等），
      * 本方法问"<b>这一次驱动</b>有没有终帧"（失败出口幂等）。
      *
      * <p><b>无 seq 的帧不计入</b>：无法证明它属于本次驱动 ⇒ 宁可多发一条，也不吞掉本次失败。
@@ -1884,7 +1884,7 @@ public class SseChatEmitter {
      * @return {@code TRUE} 本次驱动已有终帧 / {@code FALSE} 确认没有 /
      * {@code null} 下界或回读不可知（未调 {@link #beginDrive()}、读降级、未装配帧存储）
      */
-    public Boolean terminalFrameArchivedSinceDriveStart() {
+    public Boolean isTerminalFrameArchivedSinceDriveStart() {
         if (this.frames == null) {
             return null;
         }
@@ -2153,10 +2153,10 @@ public class SseChatEmitter {
         }
         boolean progressed;
         if (CollectionUtils.isNotEmpty(start.raw())) {
-            progressed = stageRawReplayPageLocked(sub, start.raw());
+            progressed = isRawReplayPageStaged(sub, start.raw());
             sub.replayMorePages = progressed;
         } else if (start.typedPage() != null) {
-            progressed = stageReplayPageLocked(sub, start.typedPage());
+            progressed = isReplayPageStaged(sub, start.typedPage());
             // 类型化读口也"可能还有下一页"：多读一次由末号确认收敛，避免"读之后、挂订阅之前"归档的帧
             // 只靠唤醒兜底（原文口本来就是这样收敛的）。
             sub.replayMorePages = progressed;
@@ -2242,7 +2242,7 @@ public class SseChatEmitter {
      *
      * @return 游标是否有前进（无进展的页不得让分页自旋，见调用方对 {@code replayMorePages} 的收敛）
      */
-    private boolean stageReplayPageLocked(Subscription sub, List<Map<String, Object>> frames) {
+    private boolean isReplayPageStaged(Subscription sub, List<Map<String, Object>> frames) {
         long before = sub.replayCursor;
         long maxReadSeq = before;
         for (Map<String, Object> frame : frames) {
@@ -2532,10 +2532,10 @@ public class SseChatEmitter {
         boolean degraded = page.degraded();
         if (CollectionUtils.isNotEmpty(page.rawPage())) {
             readCount = page.rawPage().size();
-            progressed = stageRawReplayPageLocked(sub, page.rawPage());
+            progressed = isRawReplayPageStaged(sub, page.rawPage());
         } else if (typedPage != null) {
             readCount = typedPage.size();
-            progressed = stageReplayPageLocked(sub, typedPage);
+            progressed = isReplayPageStaged(sub, typedPage);
             if (!degraded && typedPage.isEmpty() && (page.last() == null || page.last().isEmpty())) {
                 // 读口说"没有下一页"、末号又不可知 ⇒ 不能宣称读到底。
                 degraded = true;
@@ -2544,7 +2544,7 @@ public class SseChatEmitter {
         return new ReplayProgress(progressed, readCount, degraded);
     }
 
-    private boolean advanceReplay(Subscription sub) {
+    private boolean isReplayAdvanced(Subscription sub) {
         if (deliveryIdentity() == null) {
             // 身份不可确认：不读任何帧键；终止本订阅的回放（客户端按失败/重挂恢复）。
             synchronized (this.emitLock) {
@@ -2570,10 +2570,10 @@ public class SseChatEmitter {
         // I4：分页 Redis 读在锁外（XRANGE + COUNT，一次一页）。读期间订阅可能被关闭/放弃，
         // 回锁后必须校验 closed / 游标未变 / 仍在分页，才允许把这一页并入暂存。
         ReplayPage page = readReplayPage(from);
-        return mergeReplayPageLocked(sub, from, page);
+        return isReplayPageMerged(sub, from, page);
     }
 
-    private boolean mergeReplayPageLocked(Subscription sub, long from, ReplayPage page) {
+    private boolean isReplayPageMerged(Subscription sub, long from, ReplayPage page) {
         synchronized (this.emitLock) {
             if (sub.closed || sub.replayCursor != from || !sub.replayMorePages) {
                 // 读期间已关闭/已被放弃（unresolvedEnding 的 abort）/游标已推进：丢弃这次读。
@@ -2880,7 +2880,7 @@ public class SseChatEmitter {
      * <p>只解析一次（type/seq 用于终帧与孤儿判定），入队仍复用队列元素；游标按原文记录的
      * {@code seq} 推进 —— 即使某条帧体坏损（解析失败被跳过），也不会让分页在同一位置自旋。
      */
-    private boolean stageRawReplayPageLocked(Subscription sub, List<FrameStore.RawFrame> page) {
+    private boolean isRawReplayPageStaged(Subscription sub, List<FrameStore.RawFrame> page) {
         long before = sub.replayCursor;
         long maxRead = before;
         for (FrameStore.RawFrame raw : page) {
@@ -3123,7 +3123,7 @@ public class SseChatEmitter {
      * <b>L-91</b>：闭合思考段（{@code message_end(kind=reasoning, chars)}）；未开过段则是幂等空操作。
      *
      * <p>
-     * 调用点由"段互斥"隐式保证：{@link #textStart()}（正文段开始前）与 {@link #textEnd(int)}
+     * 调用点由"段互斥"隐式保证：{@link #isTextStarted()}（正文段开始前）与 {@link #isTextEnded(int)}
      * （本轮收尾 / 纯思考轮）都会先收口思考段，因此<b>不存在</b>"正文段开了、思考段还开着"的形态。
      *
      * <p>
@@ -3132,7 +3132,7 @@ public class SseChatEmitter {
      * message_end 之前"（前端看到 end 后还有 delta）或"chars 已读、delta 还没算进 chars"
      * （{@code message_end.chars} 小于实际拼接长度）。锁与 {@link #emit} 可重入。
      */
-    public boolean reasoningEnd() {
+    public boolean isReasoningEnded() {
         try {
             synchronized (this.emitLock) {
                 if (!this.reasoningSegmentOpen.compareAndSet(true, false)) {
@@ -3173,13 +3173,13 @@ public class SseChatEmitter {
     /**
      * 正文段 start（同一条消息只开一次；重复调用无副作用）。
      */
-    public boolean textStart() {
+    public boolean isTextStarted() {
         // L-91：段互斥 —— 正文开始前思考段必须先闭合（前端按段分流 delta，两段不得交叠）。
         // 关思考段与开正文段必须同锁，否则并发的 reasoningDelta 可以插在
         // message_end(reasoning) 与 message_start(text) 之间（前端看到"两段交叠"）。
         try {
             synchronized (this.emitLock) {
-                reasoningEnd();
+                isReasoningEnded();
                 if (!this.textSegmentOpen.compareAndSet(false, true)) {
                     return false;
                 }
@@ -3194,13 +3194,13 @@ public class SseChatEmitter {
     /**
      * 正文段 end（带本段字符数，便于前端与 done 帧对账）；未开过段则不发（幂等）。
      */
-    public boolean textEnd(int chars) {
+    public boolean isTextEnded(int chars) {
         // L-91：收尾同样先闭合思考段 —— 纯思考轮（一个字正文都没出）若只靠 textEnd 收尾，
         // 思考段会永远停在"开着"的状态（前端会看到一段永不封口的段）。
         // 与 reasoningEnd 同锁，避免并发的思考 delta 落在正文收尾之后。
         try {
             synchronized (this.emitLock) {
-                reasoningEnd();
+                isReasoningEnded();
                 if (!this.textSegmentOpen.compareAndSet(true, false)) {
                     return false;
                 }
@@ -3296,10 +3296,10 @@ public class SseChatEmitter {
      * @return {@code true} = 本次补发了一帧；{@code false} = 归档已有 / 读降级 / 无 toolCallId
      */
     public boolean ensureToolStart(PendingToolCall pending) {
-        return emitToolStartIfMissing(pending);
+        return isToolStartEmittedIfMissing(pending);
     }
 
-    public boolean emitToolStartIfMissing(PendingToolCall pending) {
+    public boolean isToolStartEmittedIfMissing(PendingToolCall pending) {
         String toolCallId = pending == null ? null : pending.getToolCallId();
         if (toolCallId == null) {
             return false;
@@ -3362,7 +3362,7 @@ public class SseChatEmitter {
      * 不传（= null）时帧的键集合与不带它时一致。
      */
     public void toolResult(PendingToolCall pending, boolean reused, String result) {
-        archiveToolResultInternal(pending, reused, result, null, null);
+        isToolResultArchived(pending, reused, result, null, null);
     }
 
     /**
@@ -3374,7 +3374,7 @@ public class SseChatEmitter {
      */
     public void toolResult(PendingToolCall pending, boolean reused, String result,
                            ResultView resultView) {
-        archiveToolResultInternal(pending, reused, result, resultView, null);
+        isToolResultArchived(pending, reused, result, resultView, null);
     }
 
     /**
@@ -3385,11 +3385,11 @@ public class SseChatEmitter {
      */
     public void toolResult(PendingToolCall pending, boolean reused, String result,
                            ResultView resultView, java.util.Map<String, Object> userTextArgs) {
-        archiveToolResultInternal(pending, reused, result, resultView, userTextArgs);
+        isToolResultArchived(pending, reused, result, resultView, userTextArgs);
     }
 
-    public boolean archiveToolResultInternal(PendingToolCall pending, boolean reused, String result,
-                                             ResultView resultView, java.util.Map<String, Object> userTextArgs) {
+    public boolean isToolResultArchived(PendingToolCall pending, boolean reused, String result,
+                                        ResultView resultView, java.util.Map<String, Object> userTextArgs) {
         ToolOutcome outcome = pending.effectiveOutcome();
         String code = pending.effectiveCode();
         Map<String, Object> frame = frame("tool_result");
@@ -3436,7 +3436,7 @@ public class SseChatEmitter {
             frame.put("preflight", preflight);
         }
         markModelView(frame, pending.getName(), result);
-        return archiveFrame(frame);
+        return isFrameArchived(frame);
     }
 
     /**
@@ -4389,7 +4389,7 @@ public class SseChatEmitter {
         if (toolCallId != null && toolCallId.isTextual()) {
             frame.put("toolCallId", toolCallId.textValue());
         }
-        return putTranscriptFramePayload(root, frame) ? Optional.of(new TranscriptFrame(frame)) : Optional.empty();
+        return isTranscriptFramePayloadPut(root, frame) ? Optional.of(new TranscriptFrame(frame)) : Optional.empty();
     }
 
     /**
@@ -4410,7 +4410,7 @@ public class SseChatEmitter {
     /**
      * 显式 null 与缺失同义（写侧 delta 会落 {@code text=null}）；字段存在但类型不符才是坏帧。
      */
-    private static boolean putTranscriptFramePayload(JsonNode root, Map<String, Object> frame) {
+    private static boolean isTranscriptFramePayloadPut(JsonNode root, Map<String, Object> frame) {
         JsonNode atMsNode = root.get("atMs");
         if (atMsNode != null && !atMsNode.isNull()) {
             Long atMs = JsonValues.longValueExact(atMsNode);
@@ -4798,7 +4798,7 @@ public class SseChatEmitter {
                                                           List<TranscriptSegment> candidate, int start,
                                                           TranscriptToolRange range) {
         for (int i = start; i <= range.last(); i++) {
-            if (!addTranscriptCandidateSegment(candidate, timeline.get(i), i, range.expectedToolSegments())) {
+            if (!isTranscriptCandidateSegmentAdded(candidate, timeline.get(i), i, range.expectedToolSegments())) {
                 if (log.isDebugEnabled()) {
                     log.debug("transcript tool candidate rejected segment={} summary={}",
                             transcriptSegmentSummary(timeline.get(i)), transcriptSegmentSummary(candidate));
@@ -4874,7 +4874,7 @@ public class SseChatEmitter {
                     || isOtherAssistantReasoning(timeline, end, reasoning)) {
                 break;
             }
-            if (!addTranscriptCandidateSegment(candidate, segment, end, expectedToolSegments)) {
+            if (!isTranscriptCandidateSegmentAdded(candidate, segment, end, expectedToolSegments)) {
                 return null;
             }
             if (isCompleteTranscriptSegments(candidate, calls, text, reasoning, null)) {
@@ -4885,8 +4885,8 @@ public class SseChatEmitter {
         return candidate;
     }
 
-    private static boolean addTranscriptCandidateSegment(List<TranscriptSegment> candidate, TranscriptSegment segment,
-                                                         int index, List<Integer> expectedToolSegments) {
+    private static boolean isTranscriptCandidateSegmentAdded(List<TranscriptSegment> candidate, TranscriptSegment segment,
+                                                             int index, List<Integer> expectedToolSegments) {
         if (segment.entryId != null) {
             return false;
         }
@@ -5236,7 +5236,7 @@ public class SseChatEmitter {
      * <p>
      * 递增早于 {@link #emitLock}：等锁的 emit 也算在飞，收尾持锁判空时必须能看到它。
      *
-     * <p><b>出帧身份 = 本轮记录身份</b>（{@link #deliveryIdentity()}）：{@link #archiveFrameInternal} 下游的
+     * <p><b>出帧身份 = 本轮记录身份</b>（{@link #deliveryIdentity()}）：{@link #isFrameArchivedInternal} 下游的
      * 取号/事件日志/活动锚点（以及锁外发布前的累计）全都按<b>调用线程身份</b>拼键。调用方不一定开过
      * 作用域（定时线程、池化线程、未来新增入口都没有请求身份），漏开就会把帧写进错误键形。
      * 这里统一兜底：与投递路径同源、同一份已解析身份，嵌套时由作用域关闭还原调用方原身份
@@ -5252,10 +5252,10 @@ public class SseChatEmitter {
      * 补一帧 typed error 并收流，让客户端拿到明确失败、按既有路径重挂/停止等待。
      */
     private void emit(Map<String, Object> frame) {
-        archiveFrame(frame);
+        isFrameArchived(frame);
     }
 
-    private boolean archiveFrame(Map<String, Object> frame) {
+    private boolean isFrameArchived(Map<String, Object> frame) {
         this.emitting.incrementAndGet();
         try {
             TenantUser identity = deliveryIdentity();
@@ -5280,7 +5280,7 @@ public class SseChatEmitter {
                 return false;
             }
             try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
-                return archiveFrameInternal(frame);
+                return isFrameArchivedInternal(frame);
             }
         } finally {
             this.emitting.decrementAndGet();
@@ -5468,7 +5468,7 @@ public class SseChatEmitter {
         }
     }
 
-    private boolean archiveFrameInternal(Map<String, Object> frame) {
+    private boolean isFrameArchivedInternal(Map<String, Object> frame) {
         frame.putIfAbsent("runId", this.runId);
         String frameType = String.valueOf(frame.get("type"));
         if (!RunStore.HEARTBEAT_TYPE.equals(frameType) && !canEmitBusinessFrame(frameType)) {
@@ -5722,7 +5722,7 @@ public class SseChatEmitter {
     /**
      * 把本帧入队给全部订阅者（调用方持 {@code emitLock}），返回该帧的业务号（心跳 = 0）。
      *
-     * <p>从 {@link #archiveFrameInternal} 拆出来只为让"锁内"与"锁外发布"的边界在源码上可见：
+     * <p>从 {@link #isFrameArchivedInternal} 拆出来只为让"锁内"与"锁外发布"的边界在源码上可见：
      * 入队必须与取号/落档同锁（FIFO 与 seq 同序），PUBLISH 不必。
      */
     private long fanOutToSubscribers(byte[] payloadBytes, long liveSeq, String frameType) {
@@ -5751,7 +5751,7 @@ public class SseChatEmitter {
         if (liveSeq <= 0L) {
             // 心跳：没有业务号，直接投（补齐只对业务号有意义）。
             // 回放期间也照投：心跳不带 seq，插在回放帧之间不破坏 seq 顺序（保活不能停）。
-            if (enqueueLive(sub, payload)) {
+            if (isLiveEnqueued(sub, payload)) {
                 kickDrain(sub);
             } else {
                 evict(sub, "live queue overflow (capacity " + this.queueCapacity + ")");
@@ -5778,7 +5778,7 @@ public class SseChatEmitter {
             // "这一帧已交付"；此处再投就会让订阅者收到同一个 seq 两次。
             return;
         }
-        if (!deliverCatchUpLocked(sub, catchUp, liveSeq)) {
+        if (!isCatchUpDelivered(sub, catchUp, liveSeq)) {
             // 补不完整（批上限 / 队列容量）⇒ 本帧先不投：游标停在已交付处，
             // 下一次唤醒或下一次扇出从这里继续 —— 绝不能越过中间号。
             return;
@@ -5787,7 +5787,7 @@ public class SseChatEmitter {
             // 补齐过程本身已经把本帧投出去了（归档里已有它）。
             return;
         }
-        if (!enqueueLive(sub, payload)) {
+        if (!isLiveEnqueued(sub, payload)) {
             // S2-1：溢出摘除 = 主动断连 —— 显式 complete 触发前端 onerror/onclose，
             // 前端带 lastSeq 重挂走差量补发（seq 无洞），胜过静默丢帧。
             evict(sub, "live queue overflow (capacity " + this.queueCapacity + ")");
@@ -5863,12 +5863,12 @@ public class SseChatEmitter {
      * ⇒ 游标到达本帧号）。批上限/容量不足时返回 {@code false}，本帧推迟到下一次唤醒 ——
      * 游标只推进到已交付处，中间号不会被跳过。
      *
-     * <p><b>统一容量闸</b>：补齐帧同样走 {@link #enqueueLive} —— 队列满就
+     * <p><b>统一容量闸</b>：补齐帧同样走 {@link #isLiveEnqueued} —— 队列满就
      * <b>摘除订阅者</b>（前端带 lastSeq 重挂走差量补发），既不静默灌爆无界队列，也不把
      * "落后"伪装成一次不受控的突发。整段在 {@code emitLock} 内完成，<b>不得</b>挪到锁外
      * （那会让补齐与本帧和其它线程的扇出交错，重新打开"高号先交付"的乱序窗口）。
      */
-    private boolean deliverCatchUpLocked(Subscription sub, List<FrameStore.RawFrame> catchUp, long liveSeq) {
+    private boolean isCatchUpDelivered(Subscription sub, List<FrameStore.RawFrame> catchUp, long liveSeq) {
         if (catchUp.isEmpty()) {
             // 读不到补齐帧：若订阅者确实落后，无法证明"没有中间号" ⇒ 这一拍不投本帧。
             return sub.wakeFloor >= liveSeq - 1L;
@@ -5887,7 +5887,7 @@ public class SseChatEmitter {
             if (seq > liveSeq) {
                 break;
             }
-            if (!enqueueLive(sub, frame.json())) {
+            if (!isLiveEnqueued(sub, frame.json())) {
                 // S2-1 同口径：溢出 = 主动断连（重挂补帧），绝不绕开容量闸硬塞。
                 evict(sub, "padding frame exceeds live queue capacity (capacity " + this.queueCapacity + ")");
                 return false;
@@ -6059,7 +6059,7 @@ public class SseChatEmitter {
         if (seq <= sub.wakeFloor) {
             return;
         }
-        if (!enqueueLive(sub, next.payload())) {
+        if (!isLiveEnqueued(sub, next.payload())) {
             evict(sub, "wake padding exceeds live queue capacity (capacity " + this.queueCapacity + ")");
             return;
         }
@@ -6274,7 +6274,7 @@ public class SseChatEmitter {
      * 之间弹出该帧并递减，随后递增落地 ⇒ 计数永久 +1，容量闸逐帧泄漏直至误摘健康订阅者。
      * 反方向（递增后才入队）不会产生幽灵：{@code LinkedBlockingQueue} 无界，{@code add} 不会失败。
      */
-    private boolean enqueueLive(Subscription sub, String payload) {
+    private boolean isLiveEnqueued(Subscription sub, String payload) {
         if (sub.liveQueued.get() >= this.queueCapacity) {
             return false;
         }
@@ -6474,16 +6474,16 @@ public class SseChatEmitter {
      * 不满足就不再抢权），于是"抢到标志却因守卫判假而放弃提交"的残留窗口消失 —— 旧形态
      * {@code CAS(...) && (terminal || terminating || subscribers.contains(sub))} 在订阅者刚被
      * 摘除时会让 {@code draining} 永远停在 true；② 出队元素带实时/回放标记，弹出实时帧时
-     * 递减实时段计数（容量闸的判据，见 {@link #enqueueLive}）。
+     * 递减实时段计数（容量闸的判据，见 {@link #isLiveEnqueued}）。
      *
      * <p><b>P1-07：每拍有界（帧数 + 时间片）。</b>一个 drain 任务若"清空整条队列"，
      * 少量慢连接即可长期占满投递池线程。到点后直接返回，由 {@link #finishDrain} 的接管分支
      * 把剩余帧交给新的 drain 任务（CAS 独占权不释放给其它生产者插队，FIFO 与收尾语义不变）。
-     * 队列空但回放未读到底时，按页续读（{@link #advanceReplay}，单拍页数也有界）。
+     * 队列空但回放未读到底时，按页续读（{@link #isReplayAdvanced}，单拍页数也有界）。
      */
-    private boolean drainFrames(Subscription sub, long sliceDeadline, int frameBudget, int replayPages) {
+    private boolean isDrainSuspended(Subscription sub, long sliceDeadline, int frameBudget, int replayPages) {
         while (!sub.closed) {
-            if (this.writeBudget.isBudgeted() && consumeInterruptAndEvict(sub)) {
+            if (this.writeBudget.isBudgeted() && isInterruptConsumedAndEvicted(sub)) {
                 // 中断只在<b>帧边界</b>处理（drain 拍首、尚未取帧/提交写）：摘除 + 收尾。
                 return true;
             }
@@ -6524,7 +6524,7 @@ public class SseChatEmitter {
             return new DrainReplayStep(DrainReplayOutcome.STOP, replayPages);
         }
         int nextReplayPages = replayPages + 1;
-        if (advanceReplay(sub)) {
+        if (isReplayAdvanced(sub)) {
             return new DrainReplayStep(DrainReplayOutcome.ADVANCE, nextReplayPages);
         }
         if (sub.replayActive) {
@@ -6540,7 +6540,7 @@ public class SseChatEmitter {
             beginBudgetedWrite(sub, frame);
             return DrainWriteOutcome.SUSPENDED;
         }
-        if (!writeFrameDirect(sub, frame.payload)) {
+        if (!isFrameWrittenDirect(sub, frame.payload)) {
             return DrainWriteOutcome.STOP;
         }
         return DrainWriteOutcome.WRITTEN;
@@ -6563,7 +6563,7 @@ public class SseChatEmitter {
         int replayPages = 0;
         boolean suspended = false;
         try {
-            suspended = drainFrames(sub, sliceDeadline, frameBudget, replayPages);
+            suspended = isDrainSuspended(sub, sliceDeadline, frameBudget, replayPages);
         } finally {
             if (!suspended) {
                 finishDrain(sub);
@@ -6629,7 +6629,7 @@ public class SseChatEmitter {
             return;
         }
         // 帧边界（提交写池之前）检查并消费线程中断：命中即摘除 + 收尾；不把中断归因于"正在飞的写"。
-        if (consumeInterruptAndEvict(sub)) {
+        if (isInterruptConsumedAndEvicted(sub)) {
             return;
         }
         TenantUser writeIdentity = deliveryIdentity();
@@ -6669,7 +6669,7 @@ public class SseChatEmitter {
      * <p>若中断发生在<b>某次写正在飞</b>期间，本方法不会在写线程里被调用、也不把中断归因于那次写：
      * 该次写由 15s 单帧预算（{@link SseWriteBudget#writeAsync} 的超时回调）与停机时关闭共享写资源收敛。
      */
-    private boolean consumeInterruptAndEvict(Subscription sub) {
+    private boolean isInterruptConsumedAndEvicted(Subscription sub) {
         if (!Thread.interrupted()) {
             return false;
         }
@@ -6747,7 +6747,7 @@ public class SseChatEmitter {
      * <p>生产装配走 {@link #beginBudgetedWrite}（异步写出 + 15s 预算回调），本方法只保留原来的
      * "调用线程内 send、客户端断开只摘除该订阅者"语义，测试与时序用例的确定性不变。
      */
-    private boolean writeFrameDirect(Subscription sub, String payload) {
+    private boolean isFrameWrittenDirect(Subscription sub, String payload) {
         try {
             sub.emitter.send(payload);
             return true;
@@ -6774,7 +6774,7 @@ public class SseChatEmitter {
      * {@code TIMED_OUT}（超时后 cancel 掉"已接单但从未执行"的那次写）、以及
      * {@code writeAsync} 提交阶段抛 {@code RuntimeException} 的收口。三处的共同后果都是
      * "收尾交接给一个不存在的写线程"。真实线程中断不在这里处理 —— 异步写不产生
-     * {@code INTERRUPTED}，由 {@link #consumeInterruptAndEvict} 在入口消费。
+     * {@code INTERRUPTED}，由 {@link #isInterruptConsumedAndEvicted} 在入口消费。
      */
     private static void releaseWriteSlotIfNeverStarted(Subscription sub, AtomicBoolean started) {
         if (!started.get()) {
@@ -7078,7 +7078,7 @@ public class SseChatEmitter {
      * T3-1：一个订阅者的投递上下文 —— emitter + 帧队列 + CAS drain 独占标志。
      *
      * <p>
-     * {@code queue} 本体无界：实时段容量由 {@link #enqueueLive} 显式把守
+     * {@code queue} 本体无界：实时段容量由 {@link #isLiveEnqueued} 显式把守
      * （缺省 {@link AiProperties.Sse#DEFAULT_DELIVERY_QUEUE_CAPACITY}），
      * 回放批豁免（上界 = 归档窗口 3000）——两类入队分口径，回放不挤实时。
      *
@@ -7095,7 +7095,7 @@ public class SseChatEmitter {
         final BlockingQueue<QueuedFrame> queue = new LinkedBlockingQueue<>();
 
         /**
-         * 队列中<b>实时帧</b>的条数（S1 修复批第 2 轮）：容量闸的判据（{@link #enqueueLive}），
+         * 队列中<b>实时帧</b>的条数（S1 修复批第 2 轮）：容量闸的判据（{@link #isLiveEnqueued}），
          * 入队 +1、drain 弹出实时帧 -1、清空/收尾时归零；回放批（{@code live=false}）不计入。
          */
         final AtomicInteger liveQueued = new AtomicInteger();

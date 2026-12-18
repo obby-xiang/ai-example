@@ -272,7 +272,7 @@ public class CachedKbSource implements KbSource, AutoCloseable {
             return new Lease(token, ttl);
         } catch (RuntimeException e) {
             try {
-                this.cache.unlock(token);
+                this.cache.isUnlocked(token);
             } catch (RuntimeException unlockError) {
                 // 锁按 TTL 过期。
                 log.warn("KB cache lease unlock failed after sync error; relying on lock TTL", unlockError);
@@ -349,7 +349,7 @@ public class CachedKbSource implements KbSource, AutoCloseable {
             KbDocMeta effective = round.effectiveDocs().get(i);
             String content = round.fetchedContents().get(i);
             if (content == null) {
-                if (!this.cache.markDocGeneration(effective.id(), generation)) {
+                if (!this.cache.isDocGenerationMarked(effective.id(), generation)) {
                     throw new KbSourceException("Cached KB content was reclaimed before publication; keeping the previous manifest and retrying: " + effective.id());
                 }
             } else {
@@ -374,7 +374,7 @@ public class CachedKbSource implements KbSource, AutoCloseable {
         String etag = StringUtils.isBlank(sourceEtag) ? KbHashing.sha256Hex(json) : sourceEtag;
         String corpusVersion = "cv3:" + KbHashing.sha256Hex(json);
         lease.requireValid(budget);
-        if (!this.cache.publishManifest(new KbCache.ManifestEntry(etag, corpusVersion, json), generation,
+        if (!this.cache.isManifestPublished(new KbCache.ManifestEntry(etag, corpusVersion, json), generation,
                 lease.token)) {
             throw new KbSourceException("KB refresh lease or generation expired; corpus publication is forbidden");
         }
@@ -481,7 +481,7 @@ public class CachedKbSource implements KbSource, AutoCloseable {
             }
             final boolean deleted;
             try {
-                deleted = this.cache.deleteDoc(docId, generation);
+                deleted = this.cache.isDocDeleted(docId, generation);
             } catch (RuntimeException e) {
                 log.warn("KB cache failed to delete retired doc (index entry kept) docId={}", docId, e);
                 continue;
@@ -490,7 +490,7 @@ public class CachedKbSource implements KbSource, AutoCloseable {
                 continue;
             }
             try {
-                this.cache.removeDocId(docId, generation);
+                this.cache.isDocIdRemoved(docId, generation);
             } catch (RuntimeException e) {
                 log.warn("Retired doc deleted but its index entry remains docId={}", docId, e);
             }
@@ -615,7 +615,7 @@ public class CachedKbSource implements KbSource, AutoCloseable {
                 return;
             }
             try {
-                if (!CachedKbSource.this.cache.renewLock(this.token, this.ttl)) {
+                if (!CachedKbSource.this.cache.isLockRenewed(this.token, this.ttl)) {
                     this.valid.set(false);
                 }
             } catch (RuntimeException e) {
@@ -637,7 +637,7 @@ public class CachedKbSource implements KbSource, AutoCloseable {
             this.renewal.cancel(false);
             this.valid.set(false);
             try {
-                CachedKbSource.this.cache.unlock(this.token);
+                CachedKbSource.this.cache.isUnlocked(this.token);
             } catch (RuntimeException e) {
                 // 租约已失效，释放失败由服务端 TTL 收口。
                 log.warn("KB cache lease unlock failed during close; relying on lock TTL", e);

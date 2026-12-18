@@ -168,7 +168,7 @@ public class PrecheckJobRunner {
         state.discoveredRows += item.defTotal;
         state.totalRows = JobProgressTotals.denominator(0, state.discoveredRows,
                 itemCount - state.startedItems);
-        progressService.updateItem(itemId, 0, item.defTotal);
+        progressService.isItemUpdated(itemId, 0, item.defTotal);
         progressService.snapshot(job.getId(), state.processedRows, state.totalRows);
         validateRows(job, def, defCode, keyFields, rows, itemId, state, item);
         if (state.cancelled) {
@@ -180,7 +180,7 @@ public class PrecheckJobRunner {
         item.rowsSeen = item.defTotal;
         state.finishedDefRows += item.defTotal;
         state.processedRows = state.finishedDefRows;
-        progressService.finishItem(itemId, item.rowErrors > 0 ? "FAILED" : "COMPLETED",
+        progressService.isItemFinished(itemId, item.rowErrors > 0 ? "FAILED" : "COMPLETED",
                 item.defTotal, item.defTotal);
         progressService.snapshot(job.getId(), state.processedRows, state.totalRows);
         taskService.updateItemStatus(job.getTaskId(), defCode,
@@ -190,7 +190,7 @@ public class PrecheckJobRunner {
     private void failItem(Job job, String defCode, Long itemId, RunState state, String message) {
         saveRowIssue(job, defCode, null, null, null, message);
         state.totalErrors++;
-        progressService.finishItem(itemId, "FAILED", 0, 0);
+        progressService.isItemFinished(itemId, "FAILED", 0, 0);
         taskService.updateItemStatus(job.getTaskId(), defCode, "FAILED");
     }
 
@@ -206,11 +206,11 @@ public class PrecheckJobRunner {
             if (i % appProperties.getJob().getBatchSize() == 0) {
                 Thread.sleep(appProperties.getJob().getDemoBatchDelayMs());
                 state.processedRows = state.finishedDefRows + item.rowsSeen;
-                progressService.updateItem(itemId, item.rowsSeen, item.defTotal);
+                progressService.isItemUpdated(itemId, item.rowsSeen, item.defTotal);
                 progressService.snapshot(job.getId(), state.processedRows, state.totalRows);
                 if (cancellationRegistry.isCancelled(job.getId())) {
                     state.cancelled = true;
-                    progressService.finishItem(itemId, "CANCELLED", item.rowsSeen, item.defTotal);
+                    progressService.isItemFinished(itemId, "CANCELLED", item.rowsSeen, item.defTotal);
                     break;
                 }
             }
@@ -297,7 +297,7 @@ public class PrecheckJobRunner {
         state.processedRows = state.finishedDefRows;
         state.totalRows = JobProgressTotals.denominator(0, state.discoveredRows,
                 itemCount - state.startedItems);
-        progressService.compensateItemFailure(itemId,
+        progressService.isItemFailureCompensated(itemId,
                 Math.max(item.defTotal, item.rowsSeen), item.defTotal);
         taskService.updateItemStatus(job.getTaskId(), defCode, "FAILED");
     }

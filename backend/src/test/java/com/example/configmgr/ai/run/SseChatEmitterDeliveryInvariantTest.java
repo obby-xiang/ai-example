@@ -363,7 +363,7 @@ class SseChatEmitterDeliveryInvariantTest {
 	 * 能把队列灌到几千帧 —— 队列无界、内存无界，而实时闸只数"实时帧"，这份 backlog 完全不受控；
 	 * 同时一次性读 {@code WAKE_BATCH_LIMIT}(6000) 条并逐帧重新序列化，代价与延迟都不可预期。
 	 *
-	 * <p><b>本批口径</b>：补齐统一走 {@link #enqueueLive}（与实时扇出同一个容量闸），
+	 * <p><b>本批口径</b>：补齐统一走 {@link SseChatEmitter#isLiveEnqueued}（与实时扇出同一个容量闸），
 	 * 单批上限取 {@code min(队列容量, WAKE_BATCH_LIMIT)}；闸满即<b>摘除订阅者</b>
 	 * （前端带 lastSeq 重挂，走既有恢复链），绝不静默灌爆队列。
 	 *

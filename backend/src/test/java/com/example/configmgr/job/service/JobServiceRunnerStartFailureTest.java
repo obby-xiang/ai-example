@@ -164,7 +164,7 @@ class JobServiceRunnerStartFailureTest {
             saved.setId(JOB_ID);
             return saved;
         });
-        when(heartbeatRegistry.beginRunner(JOB_ID)).thenReturn(true);
+        when(heartbeatRegistry.isRunnerBegun(JOB_ID)).thenReturn(true);
         this.logs = attachJobServiceLogs();
         TransactionSynchronizationManager.initSynchronization();
         return jobService.createAndStart(TASK_ID, Job.JobType.PRECHECK);

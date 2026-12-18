@@ -39,7 +39,7 @@ class FrameWakeListenerSubscribeRollbackTest {
 	private boolean register(String runId, FrameWakeListener.WakeTarget target) {
 		try (com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable ignored =
 				com.example.configmgr.ai.tenant.RequestContextUtils.useContext(TENANT.tenantId(), TENANT.userId())) {
-			return this.listener.register(runId, target);
+			return this.listener.isRegistered(runId, target);
 		}
 	}
 

@@ -38,6 +38,6 @@ public interface ContextStateStore {
     CompactionCommitStatus commitCompaction(String sessionId, String compactionId, ContextState compacted,
                                             List<Map<String, Object>> ledgerEvents, Map<String, Object> event);
 
-    boolean reconcileCompaction(String sessionId);
+    boolean isCompactionReconciled(String sessionId);
 
 }

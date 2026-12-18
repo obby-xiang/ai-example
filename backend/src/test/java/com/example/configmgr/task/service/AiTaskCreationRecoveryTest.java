@@ -113,7 +113,7 @@ class AiTaskCreationRecoveryTest {
                 throw new IllegalStateException("simulated rollback after bind");
             }
             return invocation.callRealMethod();
-        }).when(this.taskCreationStore).bindTaskId(anyString(), anyString(), anyLong(), anyLong(), anyString());
+        }).when(this.taskCreationStore).isTaskIdBound(anyString(), anyString(), anyLong(), anyLong(), anyString());
 
         ExecutorService pool = Executors.newSingleThreadExecutor(r -> new Thread(r, "A-rollback"));
         try {
@@ -261,7 +261,7 @@ class AiTaskCreationRecoveryTest {
         String importKey = TaskService.createIdempotencyKey(Task.TaskType.EXPORT, importTitle, importRun);
         AiTaskCreationStore.SlotView started = taskCreationStore.loadOrStart(importSlot, importKey, "",
                 "seed-owner");
-        assertThat(taskCreationStore.bindTaskId(importSlot, started.owner(), started.epoch(),
+        assertThat(taskCreationStore.isTaskIdBound(importSlot, started.owner(), started.epoch(),
                 importTarget.getId(), importKey)).isTrue();
         assertThatThrownBy(() -> withIdentity(() -> taskService.createIdempotent(Task.TaskType.EXPORT,
                 importTitle, importRun, importTarget.getId())))
@@ -301,7 +301,7 @@ class AiTaskCreationRecoveryTest {
                 throw new IllegalStateException("simulated rollback after bind");
             }
             return invocation.callRealMethod();
-        }).when(this.taskCreationStore).bindTaskId(anyString(), anyString(), anyLong(), anyLong(), anyString());
+        }).when(this.taskCreationStore).isTaskIdBound(anyString(), anyString(), anyLong(), anyLong(), anyString());
         doAnswer(invocation -> {
             Object real = invocation.callRealMethod();
             if ("B-takeover".equals(Thread.currentThread().getName())) {
@@ -490,7 +490,7 @@ class AiTaskCreationRecoveryTest {
         IllegalStateException cleanupFailure = new IllegalStateException("simulated visible cleanup failure");
         doAnswer(invocation -> {
             throw cleanupFailure;
-        }).when(this.taskCreationStore).clearPendingAndRelease(anyString(), anyString(), anyLong());
+        }).when(this.taskCreationStore).isPendingClearedAndReleased(anyString(), anyString(), anyLong());
         ListAppender<ILoggingEvent> logs = attachTaskServiceLogs();
         try {
             long startedAt = System.nanoTime();
@@ -525,7 +525,7 @@ class AiTaskCreationRecoveryTest {
         String pendingKey = TaskService.createIdempotencyKey(Task.TaskType.EXPORT, "清理未生效残留", runId);
         attachStaleExpiredPending(slot, key, String.valueOf(taskId), pendingKey);
         doAnswer(invocation -> false)
-                .when(this.taskCreationStore).clearPendingAndRelease(anyString(), anyString(), anyLong());
+                .when(this.taskCreationStore).isPendingClearedAndReleased(anyString(), anyString(), anyLong());
         ListAppender<ILoggingEvent> logs = attachTaskServiceLogs();
         try {
             long startedAt = System.nanoTime();
@@ -559,7 +559,7 @@ class AiTaskCreationRecoveryTest {
         }).when(this.taskCreationStore).startLease(anyString(), anyString(), anyLong());
         doAnswer(invocation -> {
             throw cleanupFailure;
-        }).when(this.taskCreationStore).abortUnbound(anyString(), anyString(), anyLong(), anyString(), anyString());
+        }).when(this.taskCreationStore).isUnboundAborted(anyString(), anyString(), anyLong(), anyString(), anyString());
         ListAppender<ILoggingEvent> logs = attachTaskServiceLogs();
         try {
             assertThatThrownBy(() -> withIdentity(() ->
@@ -592,7 +592,7 @@ class AiTaskCreationRecoveryTest {
         String keyA = TaskService.createIdempotencyKey(Task.TaskType.EXPORT, titleA, runId);
         String slot = slot(runId);
         AiTaskCreationStore.SlotView started = taskCreationStore.loadOrStart(slot, keyA, "", "seed-owner");
-        assertThat(taskCreationStore.bindTaskId(slot, started.owner(), started.epoch(), taskId, keyA)).isTrue();
+        assertThat(taskCreationStore.isTaskIdBound(slot, started.owner(), started.epoch(), taskId, keyA)).isTrue();
         redis.opsForHash().put(slot, "leaseUntil", "0");
         AiStateUnavailableException original = new AiStateUnavailableException(
                 "simulated bound startLease failure", new IllegalStateException("scheduler rejected"));
@@ -602,7 +602,7 @@ class AiTaskCreationRecoveryTest {
         }).when(this.taskCreationStore).startLease(anyString(), anyString(), anyLong());
         doAnswer(invocation -> {
             throw cleanupFailure;
-        }).when(this.taskCreationStore).clearPendingAndRelease(anyString(), anyString(), anyLong());
+        }).when(this.taskCreationStore).isPendingClearedAndReleased(anyString(), anyString(), anyLong());
         ListAppender<ILoggingEvent> logs = attachTaskServiceLogs();
         String titleB = "绑定清理新题";
         try {
@@ -721,7 +721,7 @@ class AiTaskCreationRecoveryTest {
         String keyA = TaskService.createIdempotencyKey(Task.TaskType.EXPORT, titleA, runId);
         String slot = slot(runId);
         AiTaskCreationStore.SlotView started = taskCreationStore.loadOrStart(slot, keyA, "", "seed-owner");
-        assertThat(taskCreationStore.bindTaskId(slot, started.owner(), started.epoch(), taskId, keyA)).isTrue();
+        assertThat(taskCreationStore.isTaskIdBound(slot, started.owner(), started.epoch(), taskId, keyA)).isTrue();
         redis.opsForHash().put(slot, "leaseUntil", "0");
 
         String capacitySlot = slot(unique("run-capacity-bound-dummy"));
@@ -777,7 +777,7 @@ class AiTaskCreationRecoveryTest {
                 }
             }
             return invocation.callRealMethod();
-        }).when(this.taskCreationStore).bindTaskId(anyString(), anyString(), anyLong(), anyLong(), anyString());
+        }).when(this.taskCreationStore).isTaskIdBound(anyString(), anyString(), anyLong(), anyLong(), anyString());
         doAnswer(invocation -> {
             Object real = invocation.callRealMethod();
             if ("B-takeover".equals(Thread.currentThread().getName())) {
@@ -866,7 +866,7 @@ class AiTaskCreationRecoveryTest {
                 return real;
             }
             return invocation.callRealMethod();
-        }).when(this.taskCreationStore).bindTaskId(anyString(), anyString(), anyLong(), anyLong(), anyString());
+        }).when(this.taskCreationStore).isTaskIdBound(anyString(), anyString(), anyLong(), anyLong(), anyString());
         doAnswer(invocation -> {
             if ("B-recover".equals(Thread.currentThread().getName())) {
                 Object real = invocation.callRealMethod();

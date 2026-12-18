@@ -272,12 +272,12 @@ class SseChatEmitterFramesTest {
     @Test
     void textSegmentHasStartContentEndBoundaries() {
         // 三段式：start 只发一次（幂等），delta 是 content，end 只发一次且带字符数
-        assertThat(this.emitter.textStart()).isTrue();
-        assertThat(this.emitter.textStart()).as("同一段不重复开边界").isFalse();
+        assertThat(this.emitter.isTextStarted()).isTrue();
+        assertThat(this.emitter.isTextStarted()).as("同一段不重复开边界").isFalse();
         this.emitter.delta("第一段");
         this.emitter.delta("第二段");
-        assertThat(this.emitter.textEnd(6)).isTrue();
-        assertThat(this.emitter.textEnd(6)).as("未开段/已收段不再发 end").isFalse();
+        assertThat(this.emitter.isTextEnded(6)).isTrue();
+        assertThat(this.emitter.isTextEnded(6)).as("未开段/已收段不再发 end").isFalse();
 
         List<Map<String, Object>> archived = archivedFrames();
         assertThat(archived).extracting(frame -> frame.get("type"))

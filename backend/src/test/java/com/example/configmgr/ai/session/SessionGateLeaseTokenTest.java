@@ -93,19 +93,19 @@ class SessionGateLeaseTokenTest {
 	@Test
 	void staleReleaseDoesNotDeleteTheResumedHoldersLock() {
 		assertThat(this.gate.acquire(SESSION, RUN_ID, "token-old")).isNull();
-		assertThat(this.gate.release(SESSION, RUN_ID, "token-old")).isTrue();
+		assertThat(this.gate.isReleased(SESSION, RUN_ID, "token-old")).isTrue();
 		assertThat(this.fake.value(LOCK_KEY)).isNull();
 
 		assertThat(this.gate.acquire(SESSION, RUN_ID, "token-resume")).isNull();
 		String heldValue = this.fake.value(LOCK_KEY);
 		assertThat(heldValue).isEqualTo(RUN_ID + "|token-resume");
 
-		assertThat(this.gate.release(SESSION, RUN_ID, "token-old"))
+		assertThat(this.gate.isReleased(SESSION, RUN_ID, "token-old"))
 			.as("旧 token 的迟到释放不得删新持有者的锁").isFalse();
 		assertThat(this.fake.value(LOCK_KEY)).isEqualTo(heldValue);
 		assertThat(this.gate.currentRunId(SESSION)).isEqualTo(RUN_ID);
 
-		assertThat(this.gate.release(SESSION, RUN_ID, "token-resume")).isTrue();
+		assertThat(this.gate.isReleased(SESSION, RUN_ID, "token-resume")).isTrue();
 		assertThat(this.fake.value(LOCK_KEY)).isNull();
 		assertThat(this.fake.plainWrites()).as("释放/续期/接管一律走脚本，不用裸 DEL/SET/EXPIRE")
 			.isZero();
@@ -120,9 +120,9 @@ class SessionGateLeaseTokenTest {
 		assertThat(this.fake.value(LOCK_KEY)).contains("token-resume");
 		assertThat(this.fake.ttlRemainingMs(LOCK_KEY))
 			.as("接管同时刷新 TTL（脚本内 SET PX）").isEqualTo(this.properties.getSession().getLock().getTtl().toMillis());
-		assertThat(this.gate.release(SESSION, RUN_ID, "token-first")).isFalse();
+		assertThat(this.gate.isReleased(SESSION, RUN_ID, "token-first")).isFalse();
 		assertThat(this.gate.currentRunId(SESSION)).isEqualTo(RUN_ID);
-		assertThat(this.gate.release(SESSION, RUN_ID, "token-resume")).isTrue();
+		assertThat(this.gate.isReleased(SESSION, RUN_ID, "token-resume")).isTrue();
 		assertThat(this.fake.scripts).contains(FakeSessionRedis.ACQUIRE_MARK, FakeSessionRedis.RELEASE_MARK);
 		assertThat(this.fake.plainWrites()).isZero();
 	}
@@ -159,7 +159,7 @@ class SessionGateLeaseTokenTest {
 			assertThat(gate.lockLost()).as("旧任务不得计为新锁丢失").isEqualTo(lockLostBefore);
 			assertThat(gate.heldSessions()).isEqualTo(1);
 			assertThat(this.fake.value(LOCK_KEY)).isEqualTo(RUN_ID + "|token-new");
-			assertThat(gate.release(SESSION, RUN_ID, "token-new")).isTrue();
+			assertThat(gate.isReleased(SESSION, RUN_ID, "token-new")).isTrue();
 		}
 		finally {
 			releaseOld.countDown();
@@ -222,7 +222,7 @@ class SessionGateLeaseTokenTest {
 		assertThat(this.gate.acquire(SESSION, RUN_ID, "token-mine")).isNull();
 		this.fake.swapOnNextAccess(OTHER_VALUE);
 
-		boolean released = this.gate.release(SESSION, RUN_ID, "token-mine");
+		boolean released = this.gate.isReleased(SESSION, RUN_ID, "token-mine");
 
 		// 返回值口径是"进程内门 <b>或</b> Redis 锁任一"：本进程确实摘掉了自己的 holder，
 		// 所以为 true；关键不在这里，而在 Redis 侧 —— 别人的锁必须原样保留、且没有裸 DEL。
@@ -295,7 +295,7 @@ class SessionGateLeaseTokenTest {
 		assertThat(this.gate.acquire(SESSION, RUN_ID, "token-first")).isNull();
 		assertThat(this.gate.acquire(SESSION, RUN_ID, "token-resume")).isNull();
 		assertThat(this.gate.renewLockOnce(SESSION, RUN_ID + "|token-resume")).isTrue();
-		assertThat(this.gate.release(SESSION, RUN_ID, "token-resume")).isTrue();
+		assertThat(this.gate.isReleased(SESSION, RUN_ID, "token-resume")).isTrue();
 
 		assertThat(this.gate.acquire(SESSION, RUN_ID, "token-second")).isNull();
 		this.gate.releaseDeadHeld(SESSION, RUN_ID);
@@ -326,13 +326,13 @@ class SessionGateLeaseTokenTest {
 			.as("续期不可知 ⇒ 抛给 watchdog，由它按降级处理（不得返回成功）")
 			.isInstanceOf(IllegalStateException.class);
 		long lockLostBeforeRelease = this.gate.lockLost();
-		assertThat(this.gate.release(SESSION, RUN_ID, "token-a"))
+		assertThat(this.gate.isReleased(SESSION, RUN_ID, "token-a"))
 			.as("共享释放结局不可知不得报成功").isFalse();
 		assertThat(this.fake.value(LOCK_KEY)).as("释放失败不得裸 DEL，键按 TTL 收敛").isNotNull();
 		assertThat(this.gate.lockLost()).as("释放不可知必须进入既有降级计数").isEqualTo(lockLostBeforeRelease + 1L);
 
 		this.fake.failScripts = false;
-		assertThat(this.gate.release(SESSION, RUN_ID, "token-a")).as("恢复后可按 token 释放").isTrue();
+		assertThat(this.gate.isReleased(SESSION, RUN_ID, "token-a")).as("恢复后可按 token 释放").isTrue();
 		assertThat(this.fake.value(LOCK_KEY)).isNull();
 		assertThat(this.fake.plainWrites()).isZero();
 	}
@@ -351,12 +351,12 @@ class SessionGateLeaseTokenTest {
 		assertThat(this.gate.acquire(SESSION, RUN_ID, "token-a")).isNull();
 		this.fake.nullScripts = true;
 		assertThat(this.gate.renewLockOnce(SESSION, RUN_ID + "|token-a")).isFalse();
-		assertThat(this.gate.release(SESSION, RUN_ID, "token-a")).isFalse();
+		assertThat(this.gate.isReleased(SESSION, RUN_ID, "token-a")).isFalse();
 		this.gate.releaseDeadHeld(SESSION, RUN_ID);
 		assertThat(this.fake.plainWrites()).isZero();
 
 		this.fake.nullScripts = false;
-		assertThat(this.gate.release(SESSION, RUN_ID, "token-a")).isTrue();
+		assertThat(this.gate.isReleased(SESSION, RUN_ID, "token-a")).isTrue();
 	}
 
 	/** 接管不可知必须失败关闭，并保留旧 token/锁值供原持有者收尾。 */
@@ -373,7 +373,7 @@ class SessionGateLeaseTokenTest {
 		assertThat(this.fake.value(LOCK_KEY)).as("不得写兜底 SET").isEqualTo(confirmed);
 		assertThat(this.gate.currentRunId(SESSION)).as("旧持有者仍负责本地收尾").isEqualTo(RUN_ID);
 
-		assertThat(this.gate.release(SESSION, RUN_ID, "token-first")).isTrue();
+		assertThat(this.gate.isReleased(SESSION, RUN_ID, "token-first")).isTrue();
 		assertThat(this.fake.value(LOCK_KEY)).as("按已确认的锁值释放（脚本验证），不把锁白留到 TTL").isNull();
 		assertThat(this.fake.plainWrites()).isZero();
 	}

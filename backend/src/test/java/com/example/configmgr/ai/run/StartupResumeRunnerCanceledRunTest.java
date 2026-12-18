@@ -86,7 +86,7 @@ class StartupResumeRunnerCanceledRunTest {
 		when(this.cancellations.cancelState(anyString())).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.CANCELLED);
 		// 取消收尾的"落终态 + 终帧"由驱动侧的 cancelParked 完成：这里用桩复刻它的可判定后果
 		// （快照 CANCELLED、归档一条 done）。用例断言的是扫描侧"该不该调用它、调用几次"。
-		when(this.chatService.cancelTerminalArchived(RUN_ID)).thenAnswer(invocation -> this.archived.get());
+		when(this.chatService.isTerminalCancelArchived(RUN_ID)).thenAnswer(invocation -> this.archived.get());
 		doAnswer(invocation -> {
 			this.archived.set(true);
 			RunSnapshot snapshot = this.store.get(RUN_ID);

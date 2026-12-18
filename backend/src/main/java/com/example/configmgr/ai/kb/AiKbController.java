@@ -41,7 +41,7 @@ public class AiKbController {
 
     @PostMapping("/reload")
     public ApiResponse<Map<String, Object>> reload() {
-        boolean rebuilt = this.kbService.refreshNow(true);
+        boolean rebuilt = this.kbService.isRefreshedNow(true);
         Map<String, Object> data = toMap(this.kbService.status());
         data.put("rebuilt", rebuilt);
         return ApiResponse.ok(data);

@@ -80,7 +80,7 @@ class JobHeartbeatTickerLifecycleTest {
             }
         };
 
-        assertThat(registry.beginRunner(JOB_ID)).isTrue();
+        assertThat(registry.isRunnerBegun(JOB_ID)).isTrue();
         assertThat(tickStarted.await(10, TimeUnit.SECONDS)).as("ticker 必须跑出一拍").isTrue();
 
         CompletableFuture<Void> stopped = CompletableFuture.runAsync(registry::stopTicker);
@@ -110,7 +110,7 @@ class JobHeartbeatTickerLifecycleTest {
             }
         };
         try {
-            assertThat(registry.beginRunner(JOB_ID)).isTrue();
+            assertThat(registry.isRunnerBegun(JOB_ID)).isTrue();
             assertThat(firstTick.await(10, TimeUnit.SECONDS)).as("ticker 必须跑出一拍").isTrue();
             assertThat(registry.isTickerRunning()).isTrue();
 
@@ -120,7 +120,7 @@ class JobHeartbeatTickerLifecycleTest {
             Thread.sleep(1_500L);
             assertThat(ticks.get()).as("取消周期任务后不得再有心跳 tick").isEqualTo(ticksAtIdle);
 
-            assertThat(registry.beginRunner(JOB_ID)).isTrue();
+            assertThat(registry.isRunnerBegun(JOB_ID)).isTrue();
             assertThat(registry.isTickerRunning()).as("再次登记必须重新调度周期任务").isTrue();
             awaitTicks(ticks, ticksAtIdle + 1);
         } finally {
@@ -139,7 +139,7 @@ class JobHeartbeatTickerLifecycleTest {
         String activeKey = JobHeartbeatRegistry.RUNNER_ACTIVE_PREFIX + JOB_ID;
         String beatKey = JobHeartbeatRegistry.BEAT_PREFIX + JOB_ID;
         try {
-            assertThat(registry.beginRunner(JOB_ID)).isTrue();
+            assertThat(registry.isRunnerBegun(JOB_ID)).isTrue();
 
             when(this.redis.redis.executePipelined(any(RedisCallback.class)))
                     .thenThrow(new IllegalStateException("cluster pipeline unsupported"));
@@ -174,7 +174,7 @@ class JobHeartbeatTickerLifecycleTest {
         String beatKey = JobHeartbeatRegistry.BEAT_PREFIX + JOB_ID;
         String oldActive = null;
         try {
-            assertThat(registry.beginRunner(JOB_ID)).isTrue();
+            assertThat(registry.isRunnerBegun(JOB_ID)).isTrue();
             registry.stopTicker();
             oldActive = this.redis.get(activeKey);
             String oldBeat = this.redis.get(beatKey);
@@ -196,7 +196,7 @@ class JobHeartbeatTickerLifecycleTest {
             AtomicBoolean replaced = new AtomicBoolean();
             when(this.redis.redis.executePipelined(any(RedisCallback.class))).thenAnswer(invocation -> {
                 if (replaced.compareAndSet(false, true)) {
-                    assertThat(registry.beginRunner(JOB_ID)).isTrue();
+                    assertThat(registry.isRunnerBegun(JOB_ID)).isTrue();
                     newValues[0] = this.redis.get(activeKey);
                     newValues[1] = this.redis.get(beatKey);
                 }
@@ -237,7 +237,7 @@ class JobHeartbeatTickerLifecycleTest {
         String activeKey = JobHeartbeatRegistry.RUNNER_ACTIVE_PREFIX + JOB_ID;
         String beatKey = JobHeartbeatRegistry.BEAT_PREFIX + JOB_ID;
         try {
-            assertThat(registry.beginRunner(JOB_ID)).isTrue();
+            assertThat(registry.isRunnerBegun(JOB_ID)).isTrue();
             registry.stopTicker();
             String oldActive = this.redis.get(activeKey);
             String oldBeat = this.redis.get(beatKey);
@@ -323,7 +323,7 @@ class JobHeartbeatTickerLifecycleTest {
         LatchingRunnerSet runners = new LatchingRunnerSet(JOB_ID);
         ReflectionTestUtils.setField(registry, "activeRunners", runners);
 
-        CompletableFuture<Boolean> begin = CompletableFuture.supplyAsync(() -> registry.beginRunner(JOB_ID));
+        CompletableFuture<Boolean> begin = CompletableFuture.supplyAsync(() -> registry.isRunnerBegun(JOB_ID));
         assertThat(runners.awaitRegistration()).as("beginRunner 必须先把 runner 登记进活跃集合").isTrue();
         registry.endRunner(JOB_ID);
         assertThat(runners).as("末个 runner 退出后活跃集合必须为空").isEmpty();
@@ -334,7 +334,7 @@ class JobHeartbeatTickerLifecycleTest {
         Thread.sleep(1_500L);
         assertThat(ticks.get()).as("无 runner 时不得再有心跳 tick").isZero();
 
-        assertThat(registry.beginRunner(8L)).as("后续真实 runner 必须能重新排期").isTrue();
+        assertThat(registry.isRunnerBegun(8L)).as("后续真实 runner 必须能重新排期").isTrue();
         assertThat(registry.isTickerRunning()).isTrue();
         registry.endRunner(8L);
         assertThat(registry.isTickerRunning()).as("末个 runner 再次退出后周期任务必须停止").isFalse();

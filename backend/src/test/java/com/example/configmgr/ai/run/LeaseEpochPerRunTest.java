@@ -92,7 +92,7 @@ class LeaseEpochPerRunTest {
 		assertThat(fence()).as("fence = A 的 epoch").isEqualTo(first.epoch());
 		// ② A 掉线：租约过期（进程崩溃 / 网络分区，超过 30s TTL），本进程视图随之作废
 		this.fake.expireKey(this.storeA.runLeaseKey(RUN_ID));
-		assertThat(this.leasesA.releaseIfHeld(this.storeA.runLeaseKey(RUN_ID)))
+		assertThat(this.leasesA.isReleasedIfHeld(this.storeA.runLeaseKey(RUN_ID)))
 			.as("租约已过期 ⇒ 条件删除不命中（只为清掉进程内视图，等价于进程重启后的空视图）").isFalse();
 
 		// ③ A 的重试请求"还在路上"：脚本落地前，B 抢到更高号、写了 fence、随后也崩了（租约过期）
@@ -136,7 +136,7 @@ class LeaseEpochPerRunTest {
 		assertThat(a.created()).as("败方没有创建权").isFalse();
 
 		// 败方不得释放胜方
-		assertThat(this.leasesA.releaseIfHeld(this.storeA.runLeaseKey(RUN_ID)))
+		assertThat(this.leasesA.isReleasedIfHeld(this.storeA.runLeaseKey(RUN_ID)))
 			.as("败方从未持有 ⇒ 不释放").isFalse();
 		assertThat(this.fake.string(this.storeA.runLeaseKey(RUN_ID)))
 			.as("胜方的租约仍在（败方 release 不得误删）")

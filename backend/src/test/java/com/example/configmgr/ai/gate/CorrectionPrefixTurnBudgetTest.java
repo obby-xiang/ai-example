@@ -316,7 +316,7 @@ class CorrectionPrefixTurnBudgetTest {
         when(this.store.isWritePermitted(anyString(), anyString())).thenReturn(true);
         when(this.store.tryClaimExecution(anyString(), anyString(), anyString()))
                 .thenReturn(new RunStore.ClaimResult(RunStore.ClaimOutcome.WON, 0L, 0L));
-        when(this.store.completeExecutionWithLedger(anyString(), any(PendingToolCall.class), anyString(), anyLong(),
+        when(this.store.isExecutionCompletedWithLedger(anyString(), any(PendingToolCall.class), anyString(), anyLong(),
                 anyString(), anyBoolean())).thenAnswer(invocation -> {
                     PendingToolCall pending = invocation.getArgument(1);
                     this.pendings.put(pending.getToolCallId(), pending);

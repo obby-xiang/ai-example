@@ -229,7 +229,7 @@ class RunStoreFirstSnapshotWriteTest {
 		when(this.streamSpec.chatResponse()).thenReturn(Flux.just(new ChatResponse(List.of(
 				new Generation(AssistantMessage.builder().content("不该出现的回答").build())))));
 		when(toolRegistry.forContext(any(AiContext.class))).thenReturn(List.of());
-		when(sessionService.ensure(SESSION_ID)).thenReturn(true);
+		when(sessionService.hasExistingSession(SESSION_ID)).thenReturn(true);
 		when(cancellations.cancelState(anyString())).thenReturn(CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(cancellations.onCancel(anyString(), any(Runnable.class))).thenReturn(() -> {
 		});

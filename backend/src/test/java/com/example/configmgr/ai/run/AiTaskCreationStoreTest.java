@@ -141,9 +141,9 @@ class AiTaskCreationStoreTest {
         AiTaskCreationStore.SlotView afterTakeover = this.store.readSlot(slot);
         assertThat(afterTakeover.epoch()).isEqualTo(2L);
         assertThat(afterTakeover.owner()).isIn("owner-a", "owner-b");
-        assertThat(this.store.bindTaskId(slot, "owner-1", 1L, 42L, "key-1"))
+        assertThat(this.store.isTaskIdBound(slot, "owner-1", 1L, 42L, "key-1"))
                 .as("旧 owner 迟到 bind 必须失败").isFalse();
-        assertThat(this.store.abort(slot, "owner-1", 1L, null, "key-1", ""))
+        assertThat(this.store.isAborted(slot, "owner-1", 1L, null, "key-1", ""))
                 .as("旧 owner 迟到 abort 必须失败").isFalse();
         assertThat(this.store.readSlot(slot).owner()).isEqualTo(afterTakeover.owner());
     }
@@ -152,31 +152,31 @@ class AiTaskCreationStoreTest {
     void bindAndAbortRespectOwnershipAndPendingRules() {
         String unboundSlot = runSlot("abort-unbound");
         this.store.loadOrStart(unboundSlot, "key-1", "", "owner-1");
-        assertThat(this.store.abort(unboundSlot, "other-owner", 1L, null, "key-1", ""))
+        assertThat(this.store.isAborted(unboundSlot, "other-owner", 1L, null, "key-1", ""))
                 .as("错误 owner 不得清槽").isFalse();
         assertThat(this.redis.hasKey(unboundSlot)).isTrue();
-        assertThat(this.store.abortUnbound(unboundSlot, "owner-1", 1L, "key-1", ""))
+        assertThat(this.store.isUnboundAborted(unboundSlot, "owner-1", 1L, "key-1", ""))
                 .as("未绑定槽持有者可清槽").isTrue();
         assertThat(this.redis.hasKey(unboundSlot)).isFalse();
 
         String slot = runSlot("bind-abort");
         this.store.loadOrStart(slot, "key-1", "", "owner-1");
-        assertThat(this.store.bindTaskId(slot, "owner-1", 1L, 42L, "key-1")).isTrue();
+        assertThat(this.store.isTaskIdBound(slot, "owner-1", 1L, 42L, "key-1")).isTrue();
         Map<Object, Object> canonical = this.redis.opsForHash().entries(slot);
         assertThat(canonical).containsEntry("key", "key-1")
                 .containsEntry("target", "42")
                 .containsEntry("taskId", "42");
-        assertThat(this.store.bindTaskId(slot, "owner-1", 1L, 42L, "key-1"))
+        assertThat(this.store.isTaskIdBound(slot, "owner-1", 1L, 42L, "key-1"))
                 .as("同 owner 重复 bind 幂等").isTrue();
-        assertThat(this.store.abortUnbound(slot, "owner-1", 1L, "key-1", ""))
+        assertThat(this.store.isUnboundAborted(slot, "owner-1", 1L, "key-1", ""))
                 .as("已绑定槽不得按未绑定 abort").isFalse();
-        assertThat(this.store.abort(slot, "owner-1", 1L, 42L, "key-1", "42"))
+        assertThat(this.store.isAborted(slot, "owner-1", 1L, 42L, "key-1", "42"))
                 .as("当前尝试拥有 canonical 且确定回滚时可清槽").isTrue();
         assertThat(this.redis.hasKey(slot)).isFalse();
 
         String pendingSlot = runSlot("bind-pending");
         this.store.loadOrStart(pendingSlot, "key-1", "", "owner-1");
-        this.store.bindTaskId(pendingSlot, "owner-1", 1L, 42L, "key-1");
+        this.store.isTaskIdBound(pendingSlot, "owner-1", 1L, 42L, "key-1");
         AiTaskCreationStore.SlotView expired = forceLeaseExpiry(pendingSlot);
         AiTaskCreationStore.TakeoverResult taken = this.store.takeover(pendingSlot, expired, "owner-2",
                 "key-2", "43");
@@ -186,13 +186,13 @@ class AiTaskCreationStoreTest {
         assertThat(taken.view().taskId()).isEqualTo("42");
         assertThat(taken.view().pendingKey()).isEqualTo("key-2");
         assertThat(taken.view().pendingTarget()).isEqualTo("43");
-        assertThat(this.store.abort(pendingSlot, "owner-2", 2L, 42L, "key-1", "42"))
+        assertThat(this.store.isAborted(pendingSlot, "owner-2", 2L, 42L, "key-1", "42"))
                 .as("pending 尚未提升前禁止 abort 清除既有 canonical").isFalse();
-        assertThat(this.store.clearPendingAndRelease(pendingSlot, "owner-1", 1L))
+        assertThat(this.store.isPendingClearedAndReleased(pendingSlot, "owner-1", 1L))
                 .as("旧 epoch 不得清理新 pending").isFalse();
         assertThat(this.redis.opsForHash().entries(pendingSlot)).containsEntry("pendingKey", "key-2")
                 .containsEntry("taskId", "42");
-        assertThat(this.store.clearPendingAndRelease(pendingSlot, "owner-2", 2L)).isTrue();
+        assertThat(this.store.isPendingClearedAndReleased(pendingSlot, "owner-2", 2L)).isTrue();
         Map<Object, Object> cleared = this.redis.opsForHash().entries(pendingSlot);
         assertThat(cleared).containsEntry("key", "key-1")
                 .containsEntry("target", "42")
@@ -206,7 +206,7 @@ class AiTaskCreationStoreTest {
                 "key-3", "43");
         assertThat(second.takenOver()).isTrue();
         assertThat(second.view().epoch()).isEqualTo(3L);
-        assertThat(this.store.bindTaskId(pendingSlot, "owner-3", 3L, 42L, "key-3")).isTrue();
+        assertThat(this.store.isTaskIdBound(pendingSlot, "owner-3", 3L, 42L, "key-3")).isTrue();
         Map<Object, Object> promoted = this.redis.opsForHash().entries(pendingSlot);
         assertThat(promoted).containsEntry("key", "key-3")
                 .containsEntry("target", "42")
@@ -224,14 +224,14 @@ class AiTaskCreationStoreTest {
         this.redis.expire(slot, Duration.ofSeconds(120));
         Thread.sleep(30);
 
-        assertThat(this.store.renewOwnerLease(slot, "owner-1", 1L)).isTrue();
+        assertThat(this.store.isOwnerLeaseRenewed(slot, "owner-1", 1L)).isTrue();
         AiTaskCreationStore.SlotView renewed = this.store.readSlot(slot);
         assertThat(renewed.leaseUntil()).isGreaterThan(originalLease);
         Long contentTtl = this.redis.getExpire(slot, TimeUnit.SECONDS);
         assertThat(contentTtl).as("owner 续期只延长 leaseUntil，不把内容键续回 26h")
                 .isNotNull().isPositive().isLessThanOrEqualTo(120L);
-        assertThat(this.store.renewOwnerLease(slot, "owner-2", 1L)).isFalse();
-        assertThat(this.store.renewOwnerLease(slot, "owner-1", 2L)).isFalse();
+        assertThat(this.store.isOwnerLeaseRenewed(slot, "owner-2", 1L)).isFalse();
+        assertThat(this.store.isOwnerLeaseRenewed(slot, "owner-1", 2L)).isFalse();
 
         String leaseSlot = runSlot("lease-renew");
         AiTaskCreationStore.SlotView leaseView = this.store.loadOrStart(leaseSlot, "key-1", "", "owner-1");

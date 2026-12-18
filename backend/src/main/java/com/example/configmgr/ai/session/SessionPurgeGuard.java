@@ -40,7 +40,7 @@ import java.util.concurrent.TimeUnit;
  * purging 布尔值，正常会话的数据键不再被误判为半删除残留。锚点不存在或没有 purging 一律放行；
  * 非法 JSON、非布尔标记和读取异常均 fail-closed。回滚通过单键 Lua CAS，仅在 purgingOwner 与本次
  * purgeId 加竖线的前缀完全一致时移除两个标记，保留锚点其他字段和剩余 TTL，旧 owner 不得清除新 owner。
- * 正常完成后由 {@link #retainOrArmIfOwner} 进入有限保留期；完成后的保留守卫不被历史查询续期。
+ * 正常完成后由 {@link #isRetainedOrArmedIfOwner} 进入有限保留期；完成后的保留守卫不被历史查询续期。
  *
  * <h2>身份隔离</h2>
  * 守卫键 = {@code ai:purge:guard:<tenantId>:<userId>:<sessionId>}，pending 键同口径
@@ -258,7 +258,7 @@ public class SessionPurgeGuard {
      * @return true = 已续期/已装；false = 守卫已被另一个 purgeId 接管（旧重试不得改新守卫）
      * @throws AiStateUnavailableException Redis 不可用（不得 blind 继续）
      */
-    public boolean retainOrArmIfOwner(String sessionId, String purgeId, String actor, Duration ttl) {
+    public boolean isRetainedOrArmedIfOwner(String sessionId, String purgeId, String actor, Duration ttl) {
         if (StringUtils.isBlank(sessionId)) {
             return false;
         }

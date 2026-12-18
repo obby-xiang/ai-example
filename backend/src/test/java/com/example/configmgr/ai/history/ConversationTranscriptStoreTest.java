@@ -237,7 +237,7 @@ class ConversationTranscriptStoreTest {
 	@Test
 	@SuppressWarnings("unchecked")
 	void pageSizeDefaultsWhenLimitIsNullAndClampsToTheHardMaximum() {
-		this.store.append("s-page", TENANT, USER, List.of(TranscriptEntries.tool("run-a", 100L, 1_000L, "c-1",
+		this.store.isAppended("s-page", TENANT, USER, List.of(TranscriptEntries.tool("run-a", 100L, 1_000L, "c-1",
 				"list_tasks", PendingToolCall.KIND_BACKEND, PendingToolCall.EXECUTED, "结果")), 1L);
 
 		this.store.readPage("s-page", TENANT, USER, null, null);
@@ -255,7 +255,7 @@ class ConversationTranscriptStoreTest {
 
 	@Test
 	void removeWithNullEntryIdsIsNoOp() {
-		assertThat(this.store.remove("s-null", TENANT, USER, null, 1L)).isTrue();
+		assertThat(this.store.isRemoved("s-null", TENANT, USER, null, 1L)).isTrue();
 	}
 
 	@Test
@@ -265,8 +265,8 @@ class ConversationTranscriptStoreTest {
 		TranscriptEntry executed = TranscriptEntries.tool("run-a", 100L, 2_000L, "c-1", "list_tasks",
 				PendingToolCall.KIND_BACKEND, PendingToolCall.EXECUTED, "任务列表");
 
-		this.store.append("s-1",  TENANT,  USER,  List.of(pending), 1L);
-		this.store.append("s-1",  TENANT,  USER,  List.of(executed), 1L);
+		this.store.isAppended("s-1",  TENANT,  USER,  List.of(pending), 1L);
+		this.store.isAppended("s-1",  TENANT,  USER,  List.of(executed), 1L);
 
 		ConversationTranscriptStore.ReadPage read = this.store.readPage("s-1",  TENANT,  USER, null, null);
 		assertThat(read.entries()).hasSize(1);
@@ -276,9 +276,9 @@ class ConversationTranscriptStoreTest {
 
 	@Test
 	void lastWinsOnToolStatusUpdate() {
-		this.store.append("s-1",  TENANT,  USER,  List.of(TranscriptEntries.tool("run-a", 100L, 1L, "c-1", "x",
+		this.store.isAppended("s-1",  TENANT,  USER,  List.of(TranscriptEntries.tool("run-a", 100L, 1L, "c-1", "x",
 				PendingToolCall.KIND_BACKEND, PendingToolCall.PENDING, null)), 1L);
-		this.store.append("s-1",  TENANT,  USER,  List.of(TranscriptEntries.tool("run-a", 100L, 2L, "c-1", "x",
+		this.store.isAppended("s-1",  TENANT,  USER,  List.of(TranscriptEntries.tool("run-a", 100L, 2L, "c-1", "x",
 				PendingToolCall.KIND_BACKEND, PendingToolCall.CANCELLED, "已取消")), 1L);
 
 		assertThat(this.store.readPage("s-1",  TENANT,  USER, null, null).entries())
@@ -290,9 +290,9 @@ class ConversationTranscriptStoreTest {
 	/** 挂起轮晚收尾：写序 B→A，但按 turnStartedAtMs 读成 A→B。 */
 	@Test
 	void ordersParkedAndNewRunByTurnStart() {
-		this.store.append("s-1",  TENANT,  USER,
+		this.store.isAppended("s-1",  TENANT,  USER,
 				List.of(TranscriptEntries.user("run-new", 200L, 20L, "新轮")), 1L);
-		this.store.append("s-1",  TENANT,  USER,
+		this.store.isAppended("s-1",  TENANT,  USER,
 				List.of(TranscriptEntries.user("run-old", 100L, 30L, "旧轮")), 1L);
 
 		assertThat(this.store.readPage("s-1",  TENANT,  USER, null, null).entries())
@@ -302,8 +302,8 @@ class ConversationTranscriptStoreTest {
 
 	@Test
 	void tenantScopedKeysDiffer() {
-		this.store.append("s-1",  1L,  101L,  List.of(TranscriptEntries.user("run-a", 1L, 1L, "租户一")), 1L);
-		this.store.append("s-1",  2L,  202L,  List.of(TranscriptEntries.user("run-a", 1L, 1L, "租户二")), 1L);
+		this.store.isAppended("s-1",  1L,  101L,  List.of(TranscriptEntries.user("run-a", 1L, 1L, "租户一")), 1L);
+		this.store.isAppended("s-1",  2L,  202L,  List.of(TranscriptEntries.user("run-a", 1L, 1L, "租户二")), 1L);
 
 		assertThat(ConversationTranscriptStore.dataKey("s-1", 1L, 101L))
 			.isNotEqualTo(ConversationTranscriptStore.dataKey("s-1", 2L, 202L));
@@ -315,7 +315,7 @@ class ConversationTranscriptStoreTest {
 
 	@Test
 	void ttlRefreshedOnReadAndWrite() {
-		this.store.append("s-1",  TENANT,  USER,  List.of(TranscriptEntries.user("run-a", 1L, 1L, "问题")), 1L);
+		this.store.isAppended("s-1",  TENANT,  USER,  List.of(TranscriptEntries.user("run-a", 1L, 1L, "问题")), 1L);
 		String key = ConversationTranscriptStore.dataKey("s-1", TENANT, USER);
 
 		assertThat(this.expiries).containsEntry(key, TTL);
@@ -333,7 +333,7 @@ class ConversationTranscriptStoreTest {
 			entries.add(TranscriptEntries.user("run-" + i, i, i, "m" + i));
 		}
 
-		this.store.append("s-1",  TENANT,  USER,  entries, 1L);
+		this.store.isAppended("s-1",  TENANT,  USER,  entries, 1L);
 
 		ConversationTranscriptStore.ReadPage read = this.store.readPage("s-1",  TENANT,  USER, null, null);
 		assertThat(read.total()).as("四键存储的总条数按容量上限裁剪").isEqualTo(ConversationTranscriptStore.MAX_ENTRIES);
@@ -349,7 +349,7 @@ class ConversationTranscriptStoreTest {
 	/** 追加与 TTL 同一个脚本原子完成：不存在"已 push、无 TTL"的窗口。 */
 	@Test
 	void appendSetsTtlInTheSameScriptAsPush() {
-		this.store.append("s-1",  TENANT,  USER,  List.of(TranscriptEntries.user("run-a", 1L, 1L, "问题")), 1L);
+		this.store.isAppended("s-1",  TENANT,  USER,  List.of(TranscriptEntries.user("run-a", 1L, 1L, "问题")), 1L);
 
 		@SuppressWarnings("rawtypes")
 		org.mockito.ArgumentCaptor<RedisScript> script = org.mockito.ArgumentCaptor.forClass(RedisScript.class);
@@ -376,7 +376,7 @@ class ConversationTranscriptStoreTest {
 			entries.add(TranscriptEntries.user("run-" + i, i, i, "m" + i + ":" + "x".repeat(50)));
 		}
 
-		small.append("s-1",  TENANT,  USER,  entries, 1L);
+		small.isAppended("s-1",  TENANT,  USER,  entries, 1L);
 		List<TranscriptEntry> read = small.readPage("s-1",  TENANT,  USER, null, null).entries();
 
 		assertThat(read).isNotEmpty().hasSizeLessThan(10);
@@ -398,7 +398,7 @@ class ConversationTranscriptStoreTest {
 		// 构造器会拒绝非正 TTL；这里在合法实例上把运行期 TTL 置零，验证 append 的 fail-closed。
 		org.springframework.test.util.ReflectionTestUtils.setField(noTtl, "ttl", Duration.ZERO);
 
-		boolean written = noTtl.append("s-1",  TENANT,  USER,
+		boolean written = noTtl.isAppended("s-1",  TENANT,  USER,
 				List.of(TranscriptEntries.user("run-a", 1L, 1L, "问题")), 1L);
 
 		assertThat(written).isFalse();
@@ -415,7 +415,7 @@ class ConversationTranscriptStoreTest {
 		this.hashes.put(data, new LinkedHashMap<>(Map.of("id-a", "a".repeat(30), "id-b", "b".repeat(20))));
 		this.zsets.put(order, new LinkedHashMap<>(Map.of("id-a", 1L, "id-b", 2L)));
 
-		this.store.append("s-1",  TENANT,  USER,  List.of(TranscriptEntries.user("run-a", 1L, 1L, "m0")), 1L);
+		this.store.isAppended("s-1",  TENANT,  USER,  List.of(TranscriptEntries.user("run-a", 1L, 1L, "m0")), 1L);
 
 		assertThat(this.hashes.get(data)).hasSize(3);
 		assertThat(this.zsets.get(order)).hasSize(3);
@@ -432,8 +432,8 @@ class ConversationTranscriptStoreTest {
 		this.zsets.put(order, new LinkedHashMap<>(Map.of("id-a", 1L)));
 		this.hashes.put(meta, new LinkedHashMap<>(Map.of("bytes", "-1")));
 
-		this.store.append("s-1",  TENANT,  USER,  List.of(TranscriptEntries.user("run-a", 1L, 1L, "m0")), 1L);
-		this.store.append("s-1",  TENANT,  USER,  List.of(TranscriptEntries.user("run-b", 2L, 2L, "m1")), 1L);
+		this.store.isAppended("s-1",  TENANT,  USER,  List.of(TranscriptEntries.user("run-a", 1L, 1L, "m0")), 1L);
+		this.store.isAppended("s-1",  TENANT,  USER,  List.of(TranscriptEntries.user("run-b", 2L, 2L, "m1")), 1L);
 		assertThat(this.hashes.get(data)).hasSize(3);
 		assertThat(this.zsets.get(order)).hasSize(3);
 		assertThat(this.hashes.get(meta).get("bytes")).isNotEqualTo("-1");
@@ -451,7 +451,7 @@ class ConversationTranscriptStoreTest {
 	/** 0/0 是有效身份：写入本身份命名空间，不写 legacy 键形，也不同其他身份互相读到。 */
 	@Test
 	void zeroIdentityWritesItsOwnNamespaceAndNotLegacyOrOtherIdentity() {
-		boolean written = this.store.append("s-1",  0L,  0L,
+		boolean written = this.store.isAppended("s-1",  0L,  0L,
 				List.of(TranscriptEntries.user("run-a", 1L, 1L, "问题")), 1L);
 
 		assertThat(written).isTrue();
@@ -464,7 +464,7 @@ class ConversationTranscriptStoreTest {
 	/** 追加模型是显式的：一次 append 只写本次条目，不会隐式复制/补写 memory 基线。 */
 	@Test
 	void appendWritesOnlyTheProvidedEntriesWithoutImplicitBaseline() {
-		this.store.append("s-1",  TENANT,  USER,
+		this.store.isAppended("s-1",  TENANT,  USER,
 				List.of(TranscriptEntries.user("run-a", 100L, 100L, "只写这一条")), 1L);
 
 		assertThat(this.store.readPage("s-1",  TENANT,  USER, null, null).entries())
@@ -477,7 +477,7 @@ class ConversationTranscriptStoreTest {
 		List<TranscriptEntry> entries = List.of(
 				TranscriptEntries.user("run-a", 100L, 100L, "旧问"),
 				TranscriptEntries.assistant("run-a", 100L, 101L, "旧答", null, null));
-		this.store.append("s-1",  TENANT,  USER,  entries, 1L);
+		this.store.isAppended("s-1",  TENANT,  USER,  entries, 1L);
 
 		assertThat(this.store.readPage("s-1",  TENANT,  USER, null, null).entries())
 			.extracting(TranscriptEntry::entryId)

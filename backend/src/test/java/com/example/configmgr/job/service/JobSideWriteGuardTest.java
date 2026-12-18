@@ -190,7 +190,7 @@ class JobSideWriteGuardTest {
     void fingerprintSummaryAfterCancelIsNotWrittenAndDoesNotResurrect() {
         Job job = runningJob("I2-取消后摘要");
 
-        progressService.finish(job.getId(), Job.JobStatus.CANCELLED, 0, 0, 0, 10);
+        progressService.isFinished(job.getId(), Job.JobStatus.CANCELLED, 0, 0, 0, 10);
         writeSummaryInTransaction(job.getId());
 
         Job stored = reload(job.getId());
@@ -227,7 +227,7 @@ class JobSideWriteGuardTest {
         writer.start();
 
         assertThat(readDone.await(5, TimeUnit.SECONDS)).isTrue();
-        progressService.finish(job.getId(), Job.JobStatus.CANCELLED, 0, 0, 0, 10);
+        progressService.isFinished(job.getId(), Job.JobStatus.CANCELLED, 0, 0, 0, 10);
         cancelDone.countDown();
         writer.join(5000);
 
@@ -257,8 +257,8 @@ class JobSideWriteGuardTest {
         Job job = runningJob("I3-进度-父终态");
         JobItem item = item(job.getId(), "CURRENCY");
 
-        progressService.finish(job.getId(), Job.JobStatus.CANCELLED, 0, 0, 0, 10);
-        progressService.updateItem(item.getId(), 5, 10);
+        progressService.isFinished(job.getId(), Job.JobStatus.CANCELLED, 0, 0, 0, 10);
+        progressService.isItemUpdated(item.getId(), 5, 10);
 
         JobItem stored = jobItemRepository.findById(item.getId()).orElseThrow();
         assertThat(stored.getProcessed()).isZero();
@@ -274,7 +274,7 @@ class JobSideWriteGuardTest {
         item.setTotal(10);
         jobItemRepository.saveAndFlush(item);
 
-        progressService.updateItem(item.getId(), 3, 10);
+        progressService.isItemUpdated(item.getId(), 3, 10);
 
         JobItem stored = jobItemRepository.findById(item.getId()).orElseThrow();
         assertThat(stored.getStatus()).isEqualTo("COMPLETED");
@@ -285,7 +285,7 @@ class JobSideWriteGuardTest {
     void markItemFinalAfterParentCancelledIsDropped() {
         Job job = runningJob("I3-补记-父终态");
         JobItem item = item(job.getId(), "CURRENCY");
-        progressService.finish(job.getId(), Job.JobStatus.CANCELLED, 0, 0, 0, 10);
+        progressService.isFinished(job.getId(), Job.JobStatus.CANCELLED, 0, 0, 0, 10);
 
         progressService.markItemFinal(job.getId(), "CURRENCY", "FAILED", 0, 10);
 
@@ -298,7 +298,7 @@ class JobSideWriteGuardTest {
     void markItemFinalCancelledAfterParentCancelledIsWritten() {
         Job job = runningJob("I3-取消补偿");
         JobItem item = item(job.getId(), "CURRENCY");
-        progressService.finish(job.getId(), Job.JobStatus.CANCELLED, 0, 0, 0, 10);
+        progressService.isFinished(job.getId(), Job.JobStatus.CANCELLED, 0, 0, 0, 10);
 
         progressService.markItemFinal(job.getId(), "CURRENCY", "CANCELLED", 7, 10);
 
@@ -338,7 +338,7 @@ class JobSideWriteGuardTest {
     @Test
     void markItemFinalDoesNotInsertWhenParentCancelled() {
         Job job = runningJob("I3-补记-取消不插入");
-        progressService.finish(job.getId(), Job.JobStatus.CANCELLED, 0, 0, 0, 10);
+        progressService.isFinished(job.getId(), Job.JobStatus.CANCELLED, 0, 0, 0, 10);
 
         progressService.markItemFinal(job.getId(), "NEW_DEF", "FAILED", 0, 3);
 
@@ -348,7 +348,7 @@ class JobSideWriteGuardTest {
     @Test
     void markItemFinalCancelledInsertsWhenParentCancelled() {
         Job job = runningJob("I3-补记-取消补偿插入");
-        progressService.finish(job.getId(), Job.JobStatus.CANCELLED, 0, 0, 0, 10);
+        progressService.isFinished(job.getId(), Job.JobStatus.CANCELLED, 0, 0, 0, 10);
 
         progressService.markItemFinal(job.getId(), "NEW_DEF", "CANCELLED", 0, 3);
 
@@ -367,7 +367,7 @@ class JobSideWriteGuardTest {
         item.setTotal(10);
         jobItemRepository.saveAndFlush(item);
 
-        assertThat(progressService.compensateItemFailure(item.getId(), 10, 10)).isTrue();
+        assertThat(progressService.isItemFailureCompensated(item.getId(), 10, 10)).isTrue();
 
         JobItem stored = jobItemRepository.findById(item.getId()).orElseThrow();
         assertThat(stored.getStatus()).as("父作业在途时允许 COMPLETED→FAILED 的失败补偿")
@@ -385,7 +385,7 @@ class JobSideWriteGuardTest {
         item.setTotal(10);
         jobItemRepository.saveAndFlush(item);
 
-        assertThat(progressService.compensateItemFailure(job.getId(), "CURRENCY", 10, 10)).isTrue();
+        assertThat(progressService.isItemFailureCompensated(job.getId(), "CURRENCY", 10, 10)).isTrue();
 
         assertThat(jobItemRepository.findById(item.getId()).orElseThrow().getStatus())
                 .as("Publish catch 按 jobId+defCode 也要能把 COMPLETED 降级为 FAILED")
@@ -401,7 +401,7 @@ class JobSideWriteGuardTest {
         item.setTotal(10);
         jobItemRepository.saveAndFlush(item);
 
-        assertThat(progressService.compensateItemFailure(item.getId(), 10, 10)).isFalse();
+        assertThat(progressService.isItemFailureCompensated(item.getId(), 10, 10)).isFalse();
 
         JobItem stored = jobItemRepository.findById(item.getId()).orElseThrow();
         assertThat(stored.getStatus()).as("CANCELLED 条目不得被失败补偿翻写").isEqualTo("CANCELLED");
@@ -416,9 +416,9 @@ class JobSideWriteGuardTest {
         item.setProcessed(10);
         item.setTotal(10);
         jobItemRepository.saveAndFlush(item);
-        progressService.finish(job.getId(), Job.JobStatus.CANCELLED, 0, 0, 0, 10);
+        progressService.isFinished(job.getId(), Job.JobStatus.CANCELLED, 0, 0, 0, 10);
 
-        assertThat(progressService.compensateItemFailure(item.getId(), 10, 10)).isFalse();
+        assertThat(progressService.isItemFailureCompensated(item.getId(), 10, 10)).isFalse();
 
         JobItem stored = jobItemRepository.findById(item.getId()).orElseThrow();
         assertThat(stored.getStatus()).as("父作业已 CANCELLED，补偿不得翻写条目")
@@ -429,7 +429,7 @@ class JobSideWriteGuardTest {
     void compensationInsertsFailedItemForPublishCatchWhenAbsentAndParentInFlight() {
         Job job = runningJob("I4-补偿-发布插入");
 
-        assertThat(progressService.compensateItemFailure(job.getId(), "NEW_DEF", 0, 3)).isTrue();
+        assertThat(progressService.isItemFailureCompensated(job.getId(), "NEW_DEF", 0, 3)).isTrue();
 
         JobItem stored = jobItemRepository.findByJobIdAndDefCode(job.getId(), "NEW_DEF").orElseThrow();
         assertThat(stored.getStatus()).isEqualTo("FAILED");
@@ -438,9 +438,9 @@ class JobSideWriteGuardTest {
     @Test
     void compensationDoesNotInsertWhenParentCancelled() {
         Job job = runningJob("I4-补偿-发布不插入");
-        progressService.finish(job.getId(), Job.JobStatus.CANCELLED, 0, 0, 0, 10);
+        progressService.isFinished(job.getId(), Job.JobStatus.CANCELLED, 0, 0, 0, 10);
 
-        assertThat(progressService.compensateItemFailure(job.getId(), "NEW_DEF", 0, 3)).isFalse();
+        assertThat(progressService.isItemFailureCompensated(job.getId(), "NEW_DEF", 0, 3)).isFalse();
 
         assertThat(jobItemRepository.findByJobIdAndDefCode(job.getId(), "NEW_DEF")).isEmpty();
     }

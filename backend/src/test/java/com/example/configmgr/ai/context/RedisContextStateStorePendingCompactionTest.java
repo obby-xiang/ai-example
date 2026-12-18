@@ -53,12 +53,12 @@ class RedisContextStateStorePendingCompactionTest {
 	void reconcileCompactionReturnsFalseWithoutPendingAndReadsPendingRawAsString() {
 		when(this.hashOps.get(anyString(), eq("pendingCompaction"))).thenReturn(null);
 
-		assertThat(this.store.reconcileCompaction("s-no-pending")).isFalse();
+		assertThat(this.store.isCompactionReconciled("s-no-pending")).isFalse();
 
 		when(this.hashOps.get(anyString(), eq("pendingCompaction"))).thenReturn(
 				"{\"compactionId\":\"c-1\",\"ledgerEvents\":[],\"event\":{\"eventId\":\"e-1\"}}");
 
-		assertThat(this.store.reconcileCompaction("s-pending")).isTrue();
+		assertThat(this.store.isCompactionReconciled("s-pending")).isTrue();
 	}
 
 	@Test

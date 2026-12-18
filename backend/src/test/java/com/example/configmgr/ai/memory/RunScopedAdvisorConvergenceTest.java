@@ -74,7 +74,7 @@ class RunScopedAdvisorConvergenceTest {
 
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT, USER)) {
 			// 挂起轮 A 在 B 之后才收敛（"B 先收 / A 后收"的 advisor 版本）。
-			this.repository.upsertRun(SESSION, new MemoryTurn(RUN_A, 1_000L),
+			this.repository.isRunUpserted(SESSION, new MemoryTurn(RUN_A, 1_000L),
 					List.of(new UserMessage("A问"), AssistantMessage.builder().content("A答").build()), WINDOW, true);
 
 			List<Message> window = this.repository.findByConversationId(SESSION);

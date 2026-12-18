@@ -47,21 +47,21 @@ class ResilientChatServiceSessionExpectationTest {
 
 	@Test
 	void expectExistingExpiredFailsClosedWithoutResurrectionOrMemoryWrites() {
-		when(this.sessionService.ensureExisting(SESSION_ID)).thenReturn(false);
+		when(this.sessionService.isExistingSessionEnsured(SESSION_ID)).thenReturn(false);
 		AiChatRequest request = new AiChatRequest(SESSION_ID, "继续", null, null, null, null, null, null, true);
 
 		assertThatThrownBy(() -> ReflectionTestUtils.invokeMethod(this.service, "prepareFirstTurnMemory",
 				"run-expiry", request))
 			.satisfies(ex -> assertThat(ex.getClass().getSimpleName()).isEqualTo("SessionExpiredException"));
 
-		verify(this.sessionService, never()).ensure(anyString());
+		verify(this.sessionService, never()).hasExistingSession(anyString());
 		verifyNoInteractions(this.chatMemory);
 		verify(this.store, never()).sessionRunIds(anyString());
 	}
 
 	@Test
 	void expectExistingPurgedPropagatesSessionPurgedException() {
-		when(this.sessionService.ensureExisting(SESSION_ID))
+		when(this.sessionService.isExistingSessionEnsured(SESSION_ID))
 			.thenThrow(new SessionPurgedException(SESSION_ID));
 		AiChatRequest request = new AiChatRequest(SESSION_ID, "继续", null, null, null, null, null, null, true);
 
@@ -69,27 +69,27 @@ class ResilientChatServiceSessionExpectationTest {
 				"run-purge", request))
 			.as("purge 竞态原因原样传播").isInstanceOf(SessionPurgedException.class);
 
-		verify(this.sessionService, never()).ensure(anyString());
+		verify(this.sessionService, never()).hasExistingSession(anyString());
 		verifyNoInteractions(this.chatMemory);
 	}
 
 	@Test
 	void firstTurnWithoutExpectationStillCreatesTheSession() {
-		when(this.sessionService.ensure(SESSION_ID)).thenReturn(false);
+		when(this.sessionService.hasExistingSession(SESSION_ID)).thenReturn(false);
 		when(this.store.sessionRunIds(SESSION_ID)).thenReturn(java.util.Set.of());
 		AiChatRequest request = new AiChatRequest(SESSION_ID, "你好", null, null, null, null, null, null, null);
 
 		assertThatCode(() -> ReflectionTestUtils.invokeMethod(this.service, "prepareFirstTurnMemory", "run-new", request))
 			.doesNotThrowAnyException();
 
-		verify(this.sessionService).ensure(SESSION_ID);
-		verify(this.sessionService, never()).ensureExisting(anyString());
+		verify(this.sessionService).hasExistingSession(SESSION_ID);
+		verify(this.sessionService, never()).isExistingSessionEnsured(anyString());
 		verify(this.chatMemory).clear(SESSION_ID);
 	}
 
 	@Test
 	void firstTurnProbeFailureKeepsExistingMemoryWindowWithoutClearingIt() {
-		when(this.sessionService.ensure(SESSION_ID)).thenReturn(true);
+		when(this.sessionService.hasExistingSession(SESSION_ID)).thenReturn(true);
 		when(this.store.sessionRunIds(SESSION_ID))
 			.thenThrow(new AiStateUnavailableException("session run index unavailable"));
 		AiChatRequest request = new AiChatRequest(SESSION_ID, "继续", null, null, null, null, null, null, null);
@@ -97,7 +97,7 @@ class ResilientChatServiceSessionExpectationTest {
 		assertThatCode(() -> ReflectionTestUtils.invokeMethod(this.service, "prepareFirstTurnMemory",
 				"run-probe-failed", request)).doesNotThrowAnyException();
 
-		verify(this.sessionService).ensure(SESSION_ID);
+		verify(this.sessionService).hasExistingSession(SESSION_ID);
 		verify(this.store).sessionRunIds(SESSION_ID);
 		verify(this.chatMemory, never()).clear(SESSION_ID);
 	}

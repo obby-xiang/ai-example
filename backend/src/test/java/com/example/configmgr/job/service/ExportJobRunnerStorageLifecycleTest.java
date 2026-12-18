@@ -182,7 +182,7 @@ class ExportJobRunnerStorageLifecycleTest {
         template.executeWithoutResult(status -> {
             this.exportJobRunner.run(job);
             // 取消先胜出：终态经 REQUIRES_NEW 独立提交，之后的数据面才回滚
-            assertThat(this.progressService.finish(job.getId(), Job.JobStatus.CANCELLED, 0, 0, 0, 0)).isTrue();
+            assertThat(this.progressService.isFinished(job.getId(), Job.JobStatus.CANCELLED, 0, 0, 0, 0)).isTrue();
             status.setRollbackOnly();
         });
 

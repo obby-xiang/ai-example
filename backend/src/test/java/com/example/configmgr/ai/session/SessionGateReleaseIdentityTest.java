@@ -10,7 +10,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * <b>正常释放不得因"当拍身份 ≠ acquire 身份"而永久残留</b>。
  *
  * <h2>被钉住的缺陷</h2>
- * {@link SessionGate#release(String, String, String)} 只按<b>当前线程身份</b>算锁键去进程内表里找
+ * {@link SessionGate#isReleased(String, String, String)} 只按<b>当前线程身份</b>算锁键去进程内表里找
  * holder，且"按记录兜底"只对<b>无身份</b>线程生效。于是：
  * <ul>
  * <li>身份 {@code 1/101} 下取到门（holder 记在 {@code ai:session:lock:1:101:<sid>} 桶里）；</li>
@@ -68,7 +68,7 @@ class SessionGateReleaseIdentityTest {
 
 		// 那条 run 的终态 finally 落在带着"别身份"上下文的线程上
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(OTHER_TENANT, OTHER_USER)) {
-			assertThat(this.gate.release(SESSION, RUN, TOKEN)).as("按完整持有记录精确匹配后仍然释放").isTrue();
+			assertThat(this.gate.isReleased(SESSION, RUN, TOKEN)).as("按完整持有记录精确匹配后仍然释放").isTrue();
 		}
 
 		assertThat(this.gate.heldSessions()).as("泄漏的进程内门必须被摘掉（不得永久 409）").isEqualTo(1);
@@ -96,7 +96,7 @@ class SessionGateReleaseIdentityTest {
 		}
 		assertThat(RequestContextUtils.currentOrNull()).as("前置：当前线程无身份（legacy 视图）").isNull();
 
-		assertThat(this.gate.release(SESSION, RUN, TOKEN)).as("三元组命中两条记录 ⇒ 不猜、不释放").isFalse();
+		assertThat(this.gate.isReleased(SESSION, RUN, TOKEN)).as("三元组命中两条记录 ⇒ 不猜、不释放").isFalse();
 
 		assertThat(this.gate.heldSessions()).isEqualTo(2);
 		assertThat(this.fake.value(SessionGate.gateKey(SESSION, TENANT, USER))).isNotNull();

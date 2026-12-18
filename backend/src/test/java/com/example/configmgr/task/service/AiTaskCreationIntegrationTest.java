@@ -453,7 +453,7 @@ class AiTaskCreationIntegrationTest {
                 taskService.createIdempotent(Task.TaskType.EXPORT, "真实活动续期", runId);
                 redis.expire(slot, java.time.Duration.ofSeconds(120));
                 assertThat(redis.getExpire(slot, TimeUnit.SECONDS)).isLessThanOrEqualTo(120L);
-                assertThat(runStore.touchActiveRun(runId)).isTrue();
+                assertThat(runStore.isActiveRunTouched(runId)).isTrue();
                 assertThat(redis.getExpire(slot, TimeUnit.SECONDS))
                         .as("真实活动 READ 续期必须续满创建槽").isGreaterThan(90000L);
             } finally {
@@ -470,7 +470,7 @@ class AiTaskCreationIntegrationTest {
         String key = TaskService.createIdempotencyKey(Task.TaskType.EXPORT, "已可见任务", runId);
         try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
             AiTaskCreationStore.SlotView started = taskCreationStore.loadOrStart(slot, key, "", "crashed-owner");
-            assertThat(taskCreationStore.bindTaskId(slot, started.owner(), started.epoch(), existing.getId(), key))
+            assertThat(taskCreationStore.isTaskIdBound(slot, started.owner(), started.epoch(), existing.getId(), key))
                     .isTrue();
             long startedAt = System.nanoTime();
             TaskService.CreateOutcome reused = taskService.createIdempotent(

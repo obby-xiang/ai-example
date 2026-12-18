@@ -154,8 +154,8 @@ public class AiSessionService {
      *
      * @return true = 该 sessionId 此前已存在（续期）；false = 首次登记
      */
-    public boolean ensure(String sessionId) {
-        return ensureRegisteredInternal(sessionId, RequestContextUtils.require());
+    public boolean hasExistingSession(String sessionId) {
+        return isRegisteredSessionExisting(sessionId, RequestContextUtils.require());
     }
 
     /**
@@ -167,7 +167,7 @@ public class AiSessionService {
      * @return true = 该 sessionId 此前已存在（续期）；false = 首次登记
      */
     public boolean ensure(String sessionId, long tenantId, long userId) {
-        return ensureRegisteredInternal(sessionId, new TenantUser(tenantId, userId));
+        return isRegisteredSessionExisting(sessionId, new TenantUser(tenantId, userId));
     }
 
     /**
@@ -229,7 +229,7 @@ public class AiSessionService {
         }
     }
 
-    private boolean ensureRegisteredInternal(String sessionId, TenantUser identity) {
+    private boolean isRegisteredSessionExisting(String sessionId, TenantUser identity) {
         // 布尔口径保持原语义：只有"已存在"才是 true；登记失败仍按"首次登记"处理（只影响日志取证）。
         return registerInternal(sessionId, identity) == Registration.EXISTED;
     }
@@ -295,7 +295,7 @@ public class AiSessionService {
      * 已有会话的续期口令：<b>不创建</b>、只确认并续期已存在的口子。
      *
      * <p>
-     * 与 {@link #ensure(String)} 的区别：口子不存在时返回 {@code false} 且不写任何键
+     * 与 {@link #hasExistingSession(String)} 的区别：口子不存在时返回 {@code false} 且不写任何键
      * （不复活已过期会话）；存在时按既有口径续期，续期后再确认 purge guard 与口子仍在
      * （缩短窗口并失败关闭，不是原子消除）。
      *
@@ -303,7 +303,7 @@ public class AiSessionService {
      * @throws SessionPurgedException      续期期间开始 purge
      * @throws AiStateUnavailableException Redis 读/续期失败
      */
-    public boolean ensureExisting(String sessionId) {
+    public boolean isExistingSessionEnsured(String sessionId) {
         requireValidSessionId(sessionId);
         TenantUser identity = RequestContextUtils.require();
         boolean exists;
@@ -361,7 +361,7 @@ public class AiSessionService {
             return;
         }
         if (this.activityRenewal != null) {
-            this.activityRenewal.tryRenewActivity(identity.tenantId(), identity.userId(), sessionId, null,
+            this.activityRenewal.isActivityRenewed(identity.tenantId(), identity.userId(), sessionId, null,
                     keyFor(sessionId, identity));
             return;
         }

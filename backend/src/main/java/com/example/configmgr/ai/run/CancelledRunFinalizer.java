@@ -213,7 +213,7 @@ public class CancelledRunFinalizer {
      * 取消收尾的进程内互斥对象（<b>裸 runId 条带</b>，不是 LocalRunKey 条带）。
      *
      * <p>条带只承担"同 run 串行化"；跨身份同名 runId 落进同一条带只会损失并行度，不共享状态。
-     * 真正的去重/归属键是 {@link LocalRunKey}（见 {@link #handOff}）。
+     * 真正的去重/归属键是 {@link LocalRunKey}（见 {@link #isHandedOff}）。
      */
     public Object finalizeMonitor(String runId) {
         int hash = ObjectUtils.hashCode(runId);
@@ -231,7 +231,7 @@ public class CancelledRunFinalizer {
      *
      * @return 本次是否真的派发了一次
      */
-    public boolean handOff(String runId, String cause) {
+    public boolean isHandedOff(String runId, String cause) {
         if (StringUtils.isBlank(runId) || this.closed) {
             return false;
         }
@@ -305,7 +305,7 @@ public class CancelledRunFinalizer {
      *
      * <p><b>不要求线程身份</b>：终态可能由无身份的调度线程收尾；本方法只按 runId 查本地索引，
      * 不需要重算 {@link LocalRunKey}、不读快照、不伪造默认租户。索引里的每一项都由
-     * {@link #handOff}/{@link #submit} 登记，{@link #finish(String, String)} 移除。
+     * {@link #isHandedOff}/{@link #submit} 登记，{@link #finish(String, String)} 移除。
      *
      * <p><b>Error 路径也覆盖</b>：{@link #attempt} 在执行体抛 {@link Error} 时会先 {@code finish} 再
      * 上抛；本方法则是终态收尾方的兜底入口（终态写成功/失败后都可调用）。

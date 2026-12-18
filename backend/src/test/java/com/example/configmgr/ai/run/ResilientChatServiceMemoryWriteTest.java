@@ -161,7 +161,7 @@ class ResilientChatServiceMemoryWriteTest {
 		// 连带跳过记忆收敛（本类要断言的是记忆写回，不是 transcript 的持久化实现）。
 		com.example.configmgr.ai.history.ConversationTranscriptStore transcript = mock(
 				com.example.configmgr.ai.history.ConversationTranscriptStore.class);
-		when(transcript.append(any(), anyLong(), anyLong(), anyList(), anyLong())).thenReturn(true);
+		when(transcript.isAppended(any(), anyLong(), anyLong(), anyList(), anyLong())).thenReturn(true);
 		ReflectionTestUtils.setField(this.service, "transcript", transcript);
 		when(this.cancellations.cancelState(RUN_ID)).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.cancellations.onCancel(anyString(), any(Runnable.class))).thenReturn(() -> {
@@ -275,7 +275,7 @@ class ResilientChatServiceMemoryWriteTest {
 		seeded.setMessageJson(this.codec.serializeAll(List.of(new SystemMessage("只有系统提示"))));
 		this.store.save(seeded);
 		// 另一个 run 的成功轮：空窗收敛只清本 run 的块，别的 run 的块必须保留（不删整窗）
-		this.repository.upsertRun(SESSION_ID, new MemoryTurn("run-old", 1_000L), List.of(new UserMessage("旧历史")), 40,
+		this.repository.isRunUpserted(SESSION_ID, new MemoryTurn("run-old", 1_000L), List.of(new UserMessage("旧历史")), 40,
 				true);
 		this.repository.ops.clear();
 		when(this.chatModel.stream(any(Prompt.class)))
@@ -470,7 +470,7 @@ class ResilientChatServiceMemoryWriteTest {
 		}
 
 		@Override
-		public boolean upsertRun(String conversationId, MemoryTurn turn, List<Message> messages, int maxMessages,
+		public boolean isRunUpserted(String conversationId, MemoryTurn turn, List<Message> messages, int maxMessages,
 				boolean replaceRunBlock) {
 			this.ops.add("upsertRun");
 			this.writes++;
@@ -497,7 +497,7 @@ class ResilientChatServiceMemoryWriteTest {
 		}
 
 		@Override
-		public boolean replaceWindow(String conversationId, MemoryWindowSnapshot baseline, List<Message> messages) {
+		public boolean isWindowReplaced(String conversationId, MemoryWindowSnapshot baseline, List<Message> messages) {
 			this.ops.add("replaceWindow");
 			if (this.failOnWrite) {
 				throw new IllegalStateException("redis down");

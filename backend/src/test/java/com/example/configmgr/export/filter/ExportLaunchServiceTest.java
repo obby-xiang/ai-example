@@ -237,7 +237,7 @@ class ExportLaunchServiceTest {
             });
             when(this.jobRepository.findByTaskId(42L)).thenAnswer(invocation ->
                     this.created == null ? List.of() : List.of(this.created));
-            when(this.heartbeatRegistry.beginRunner(501L)).thenReturn(true);
+            when(this.heartbeatRegistry.isRunnerBegun(501L)).thenReturn(true);
             this.jobService = new JobService(this.jobRepository, mock(ValidationIssueRepository.class),
                     mock(JobCancellationRegistry.class), this.heartbeatRegistry,
                     mock(JobTerminalWriter.class), this.asyncJobExecutor, this.taskService, this.taskItemRepository,

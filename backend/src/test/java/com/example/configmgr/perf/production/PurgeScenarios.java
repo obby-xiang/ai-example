@@ -74,7 +74,7 @@ final class PurgeScenarios {
 			support.require(dataset, "expired_owner_takeover", takeover.isAcquired()
 					&& takeover.execution().epoch() == 2L, "expired lease advances epoch");
 			support.require(dataset, "old_executor_cannot_schedule_verify",
-					!support.identity(() -> fixture.pending.scheduleVerify(first.execution(), 1_000L)),
+					!support.identity(() -> fixture.pending.isVerifyScheduled(first.execution(), 1_000L)),
 					"stale executor cannot advance the ledger");
 
 			SessionPurgeRetryRunner runner = new SessionPurgeRetryRunner(fixture.pending, fixture.purge, fixture.leases,

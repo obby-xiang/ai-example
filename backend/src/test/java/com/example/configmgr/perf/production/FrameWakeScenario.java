@@ -133,7 +133,7 @@ final class FrameWakeScenario {
 			RunStore runStore = new RunStore(support.redis, support.aiProperties, oldLease);
 			LeaseService.AcquireResult first = FrameScenarioSupport.acquire(support, runStore, oldLease, runId);
 			long oldEpoch = first.lease().epoch();
-			oldLease.release(first.lease());
+			oldLease.isReleased(first.lease());
 			LeaseService.AcquireResult second = FrameScenarioSupport.acquire(support, runStore, newLease, runId);
 			long beforeStale = support.identity(() -> store.lastSeq(runId));
 			support.require(dataset, "frame_new_epoch_advanced", second.lease().epoch() > oldEpoch,
@@ -143,7 +143,7 @@ final class FrameWakeScenario {
 					FrameScenarioSupport.payload(support.mapper), oldEpoch));
 			support.require(dataset, "frame_old_epoch_rejected", stale.seq() < 0L && support.identity(() -> store.lastSeq(runId)) == beforeStale,
 					"stale epoch cannot append or advance the authoritative stream");
-			newLease.release(second.lease());
+			newLease.isReleased(second.lease());
 			dataset.state = "measured";
 		}
 	}

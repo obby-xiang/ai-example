@@ -737,7 +737,7 @@ public class AiController {
                 ? "该会话已被销毁，请新建对话后重试" : "AI 服务暂时不可用，请稍后重试。";
         writeOutsideTurnFailure(runId, errorCode, () -> {
             service.clearTerminalRunState(runId);
-            if (BooleanUtils.isTrue(out.terminalFrameArchivedSinceDriveStart())) {
+            if (BooleanUtils.isTrue(out.isTerminalFrameArchivedSinceDriveStart())) {
                 log.info("failure terminal frame already archived for this drive; skipping outside-turn error runId={}", runId);
                 return;
             }
@@ -750,7 +750,7 @@ public class AiController {
             return;
         }
         try {
-            this.clientRequests.releaseBinding(sessionId, clientRequestId, runId);
+            this.clientRequests.isBindingReleased(sessionId, clientRequestId, runId);
         } catch (RuntimeException ex) {
             log.warn(
                     "releasing clientRequestId binding of unstarted turn failed sessionId={}", sessionId, ex);
@@ -765,7 +765,7 @@ public class AiController {
 
     /**
      * <b>环外异常</b>的失败终态写口（批次2 / AR-05）：与 {@code ResilientChatService#fail} /
-     * {@code emptyReply()} <b>共用</b> {@link RunStore#saveTerminalUnlessCancelled} 的同一个原子 CAS。
+     * {@code emptyReply()} <b>共用</b> {@link RunStore#isTerminalSavedUnlessCancelled} 的同一个原子 CAS。
      *
      * <p>三条口径：
      * <ol>
@@ -827,7 +827,7 @@ public class AiController {
             snapshot.setStatus(RunSnapshot.FAILED);
             snapshot.setInFlightToolCalls(new ArrayList<>());
             snapshot.setError(code + "：" + failureMessage);
-            boolean written = this.runStore.saveTerminalUnlessCancelled(snapshot);
+            boolean written = this.runStore.isTerminalSavedUnlessCancelled(snapshot);
             if (!written) {
                 log.info("outside-turn failure state rejected by cancel-first guard runId={} code={} (CANCELLED preserved, no error frame)", runId,
                         code);
@@ -958,7 +958,7 @@ public class AiController {
             AiContext merged = mergeWorkspaceFacts(runId, server, effective);
             Map<String, Object> mergedContext = merged.toMap();
             if (ObjectUtils.notEqual(mergedContext, snapshot.getContext())) {
-                if (this.runStore.updateContextIfSuspended(snapshot, mergedContext)) {
+                if (this.runStore.isContextUpdatedIfSuspended(snapshot, mergedContext)) {
                     log.info("workspace context written back to snapshot during suspension runId={} page={} taskId={} step={}",
                             runId, merged.getPage(), merged.getTaskId(), merged.getStep());
                 } else {
@@ -1136,7 +1136,7 @@ public class AiController {
         if (sessionRejection != null) {
             return sessionRejection;
         }
-        this.runStore.touchActiveRun(request.runId());
+        this.runStore.isActiveRunTouched(request.runId());
         PendingToolCall entry = this.runStore.pendingLenient(request.runId(), request.toolCallId());
         PendingToolCall wrongKind = wrongKindEntry(entry, PendingToolCall.KIND_CONFIRM);
         if (wrongKind != null) {
@@ -1234,7 +1234,7 @@ public class AiController {
         if (sessionRejection != null) {
             return sessionRejection;
         }
-        this.runStore.touchActiveRun(request.runId());
+        this.runStore.isActiveRunTouched(request.runId());
         boolean cancelled = BooleanUtils.isTrue(request.cancelled());
         PendingToolCall entry = this.runStore.pendingLenient(request.runId(), request.toolCallId());
         PendingToolCall wrongKind = wrongKindEntry(entry, PendingToolCall.KIND_FRONTEND);
@@ -1451,7 +1451,7 @@ public class AiController {
         if (snapshot == null) {
             return this.preparingOrUnknown(runId);
         }
-        this.runStore.touchActiveRun(snapshot);
+        this.runStore.isActiveRunTouched(snapshot);
         return null;
     }
 
@@ -1485,7 +1485,7 @@ public class AiController {
             return;
         }
         try {
-            boolean handedOff = this.cancelFinalizer.handOff(runId, "CANCEL_REATTACH_PENDING");
+            boolean handedOff = this.cancelFinalizer.isHandedOff(runId, "CANCEL_REATTACH_PENDING");
             log.info("reattach handed off cancelled pending run runId={} handedOff={}", runId, handedOff);
         } catch (RuntimeException ex) {
             log.warn("reattach cancel finalizer hand-off failed runId={}",
@@ -1861,7 +1861,7 @@ public class AiController {
         boolean dead = RunLiveness.isDead(status, updatedAtMs, lastActivityAtMs, leaseHeld, liveInProcess,
                 thresholdMs, System.currentTimeMillis());
         if (dead) {
-            this.runRegistry.recycleIfIdle(heldRunId);
+            this.runRegistry.isRecycledIfIdle(heldRunId);
         }
         return dead;
     }
@@ -2071,7 +2071,7 @@ public class AiController {
             // 否则驱动进程一死，旗标就只是一个没人消费的事实（快照永远 RUNNING，销毁永久重试）。
             // 交棒只做取消收尾（重取租约 + 校验取消事实 + 归档终帧幂等），绝不驱动模型。
             if (this.cancelFinalizer != null) {
-                this.cancelFinalizer.handOff(runId, CancelledRunFinalizer.CAUSE_REQUEST);
+                this.cancelFinalizer.isHandedOff(runId, CancelledRunFinalizer.CAUSE_REQUEST);
             }
         }
         return body;
@@ -2361,7 +2361,7 @@ public class AiController {
         body.put("runId", runId);
         body.put("snapshotStatus", snapshot.getStatus());
         body.put("context", snapshot.getContext());
-        this.runStore.touchActiveRun(snapshot);
+        this.runStore.isActiveRunTouched(snapshot);
         Long snapshotRemainingMs = this.runStore.runKeyTtlRemainingMs(runId);
         Long snapshotExpiresAt = snapshotRemainingMs == null ? null
                 : Long.valueOf(System.currentTimeMillis() + snapshotRemainingMs);
@@ -3022,7 +3022,7 @@ public class AiController {
         }
         String resultText = historyMessageText(response.responseData());
         for (ToolResultViewProvider provider : this.resultViewProviders) {
-            if (!provider.supports(response.name())) {
+            if (!provider.canSupport(response.name())) {
                 continue;
             }
             try {

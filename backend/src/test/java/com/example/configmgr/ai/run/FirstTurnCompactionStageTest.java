@@ -168,14 +168,14 @@ class FirstTurnCompactionStageTest {
 				this.cancellations, this.beacon, this.watchdogExecutor);
 		ReflectionTestUtils.setField(this.service, "contextCompactor", this.compactor);
 		ReflectionTestUtils.setField(this.service, "transcript", this.transcript);
-		when(this.transcript.append(anyString(), anyLong(), anyLong(), anyList(), anyLong())).thenReturn(true);
+		when(this.transcript.isAppended(anyString(), anyLong(), anyLong(), anyList(), anyLong())).thenReturn(true);
 		when(this.providerRegistry.current()).thenReturn(this.runtime);
 		when(this.providerRegistry.tryCurrent()).thenReturn(Optional.of(this.runtime));
 		when(this.cancellations.cancelState(anyString())).thenReturn(CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.cancellations.onCancel(anyString(), any(Runnable.class))).thenReturn(() -> {
 		});
 		when(this.toolRegistry.forContext(any(AiContext.class))).thenReturn(List.of());
-		when(this.sessionService.ensure(SESSION_ID)).thenReturn(true);
+		when(this.sessionService.hasExistingSession(SESSION_ID)).thenReturn(true);
 		// 首轮的记忆窗口非空（空历史会让 compactBeforeRequest 提前返回，压缩阶段就不存在了）
 		when(this.chatMemory.get(SESSION_ID))
 			.thenReturn(new ArrayList<>(List.of(new UserMessage("你好"), new AssistantMessage("你好呀"))));

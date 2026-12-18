@@ -295,7 +295,7 @@ class AiControllerHistoryTranscriptTest {
 		java.util.concurrent.atomic.AtomicInteger builds = new java.util.concurrent.atomic.AtomicInteger();
 		this.resultViewProviders = List.of(new com.example.configmgr.ai.resultview.ToolResultViewProvider() {
 			@Override
-			public boolean supports(String toolName) {
+			public boolean canSupport(String toolName) {
 				return "list_tasks".equals(toolName);
 			}
 

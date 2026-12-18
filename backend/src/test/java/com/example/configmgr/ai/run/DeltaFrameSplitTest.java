@@ -180,7 +180,7 @@ class DeltaFrameSplitTest {
 		String original = "重现汉字".repeat(3_000);
 		FrameWire live = FrameWire.attachTo(this.out);
 		this.out.delta(original);
-		this.out.textStart();
+		this.out.isTextStarted();
 		this.out.delta("尾巴");
 
 		FrameWire replay = new FrameWire();
@@ -196,10 +196,10 @@ class DeltaFrameSplitTest {
 	void messageEndCharsMatchesConcatenatedDeltas() {
 		String original = "字符😀".repeat(4_000);   // 4 code unit ×4000 = 16000 > LIMIT
 		FrameWire wire = FrameWire.attachTo(this.out);
-		this.out.textStart();
+		this.out.isTextStarted();
 		this.out.delta(original);
 		// 与 ResilientChatService 同口径：chars = 累计器正文长度（= 原文长度）
-		this.out.textEnd(original.length());
+		this.out.isTextEnded(original.length());
 
 		List<Map<String, Object>> frames = wire.frames();
 		List<Map<String, Object>> deltas = frames.stream().filter(frame -> "delta".equals(frame.get("type"))).toList();
@@ -222,7 +222,7 @@ class DeltaFrameSplitTest {
 		String original = "先想😀一步".repeat(2_000);
 		FrameWire wire = FrameWire.attachTo(this.out);
 		this.out.reasoningDelta(original);
-		this.out.reasoningEnd();
+		this.out.isReasoningEnded();
 
 		List<Map<String, Object>> frames = wire.frames();
 		assertThat(frames).extracting(frame -> frame.get("type"))
@@ -336,13 +336,13 @@ class DeltaFrameSplitTest {
 			// 与出帧线程并发地收口思考段：chars 的读取与 message_end 必须同锁（I4）。
 			pool.shutdown();
 			while (!pool.isTerminated()) {
-				emitter.reasoningEnd();
+				emitter.isReasoningEnded();
 				Thread.yield();
 			}
 			for (Future<?> future : futures) {
 				future.get(10, TimeUnit.SECONDS);
 			}
-			emitter.reasoningEnd();
+			emitter.isReasoningEnded();
 
 			assertReasoningSegmentsAreWellFormed(wire.frames(), expectedChars.get());
 		}

@@ -111,7 +111,7 @@ class KbServiceShutdownTest {
         KbService service = new KbService(properties, source);
         ScheduledExecutorService originalExecutor = null;
         try {
-            assertThat(service.refreshNow()).as("先建立真实快照用于观察 retire").isTrue();
+            assertThat(service.isRefreshedNow()).as("先建立真实快照用于观察 retire").isTrue();
             originalExecutor = (ScheduledExecutorService) ReflectionTestUtils.getField(service, "ownedExecutor");
             Object snapshotBefore = ReflectionTestUtils.getField(service, "snapshot");
             assertThat(snapshotBefore).isNotNull();

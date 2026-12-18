@@ -96,7 +96,7 @@ class RedisChatMemoryWindowBudgetTest {
 		this.fake.lists.put(KEY, new CopyOnWriteArrayList<>(overBudget));
 		this.fake.resetCounters();
 
-		assertThatThrownBy(() -> this.repository.upsertRun(CID, RUN, List.of(new UserMessage("incoming")), 40, true))
+		assertThatThrownBy(() -> this.repository.isRunUpserted(CID, RUN, List.of(new UserMessage("incoming")), 40, true))
 			.isInstanceOf(AiStateUnavailableException.class);
 
 		assertThat(this.fake.pushes.get()).as("超额读取须在 staging 写入前失败").isZero();

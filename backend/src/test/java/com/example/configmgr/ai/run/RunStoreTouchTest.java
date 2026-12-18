@@ -11,7 +11,7 @@ import java.time.Duration;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * 挂起态 TTL 的<b>读侧续期</b>唯一入口 {@link RunStore#touchActiveRun}（B23L1 批②a · 方案第 10 条）。
+ * 挂起态 TTL 的<b>读侧续期</b>唯一入口 {@link RunStore#isActiveRunTouched}（B23L1 批②a · 方案第 10 条）。
  *
  * <h2>为什么要有这个入口</h2>
  * 批②b 起，挂起线程不再被假设一定活着（多实例下挂起在 A、读取/决策落在 B）。"谁把卡的后台数据
@@ -81,7 +81,7 @@ class RunStoreTouchTest {
 		// 把所有 TTL 打回 1s：之后只要被续期就会回到 24h
 		this.fake.expiries.replaceAll((key, value) -> Duration.ofSeconds(1));
 
-		assertThat(this.store.touchActiveRun(RUN_ID)).as("挂起态 ⇒ 续期").isTrue();
+		assertThat(this.store.isActiveRunTouched(RUN_ID)).as("挂起态 ⇒ 续期").isTrue();
 
 		assertThat(this.fake.expiry(RUN_KEY)).as("快照").isEqualTo(SESSION_TTL);
 		assertThat(this.fake.expiry(this.store.pendingKey(RUN_ID))).as("待决条目").isEqualTo(SESSION_TTL);
@@ -107,11 +107,11 @@ class RunStoreTouchTest {
 		this.store.save(snapshot);
 		this.fake.expiries.replaceAll((key, value) -> Duration.ofSeconds(5));
 
-		assertThat(this.store.touchActiveRun(RUN_ID)).as("终态 ⇒ 不续").isFalse();
+		assertThat(this.store.isActiveRunTouched(RUN_ID)).as("终态 ⇒ 不续").isFalse();
 		assertThat(this.fake.expiry(RUN_KEY)).as("终态的快照 TTL 不被读侧续期").isEqualTo(Duration.ofSeconds(5));
 		assertThat(this.fake.expiry(this.store.pendingKey(RUN_ID))).isNull();
 
-		assertThat(this.store.touchActiveRun("run-touch-missing")).as("快照缺失 ⇒ 不续").isFalse();
+		assertThat(this.store.isActiveRunTouched("run-touch-missing")).as("快照缺失 ⇒ 不续").isFalse();
 	}
 
 	/**
@@ -125,7 +125,7 @@ class RunStoreTouchTest {
 	void runningRoundIsNotKeptYoungByReadSideTouches() {
 		this.fake.strings.put(this.store.activityKey(RUN_ID), "7000");
 
-		assertThat(this.store.touchActiveRun(RUN_ID)).isTrue();
+		assertThat(this.store.isActiveRunTouched(RUN_ID)).isTrue();
 
 		assertThat(this.store.lastActivityAtMs(RUN_ID))
 			.as("RUNNING：读侧只续 TTL，不得刷新业务活动锚点").isEqualTo(7000L);
@@ -139,7 +139,7 @@ class RunStoreTouchTest {
 		this.fake.strings.put(this.store.activityKey(RUN_ID), "7000");
 		long before = System.currentTimeMillis();
 
-		assertThat(this.store.touchActiveRun(RUN_ID)).isTrue();
+		assertThat(this.store.isActiveRunTouched(RUN_ID)).isTrue();
 
 		assertThat(this.store.lastActivityAtMs(RUN_ID))
 			.as("SUSPENDED（等人）：读/决策/重挂就是'还有人管'的证据").isGreaterThanOrEqualTo(before);
@@ -159,7 +159,7 @@ class RunStoreTouchTest {
 		this.fake.strings.put(CancellationRegistry.CANCEL_PREFIX + RUN_ID, "inst-a");
 		this.fake.expiries.replaceAll((key, value) -> Duration.ofSeconds(1));
 
-		assertThat(this.store.touchActiveRun(RUN_ID)).isTrue();
+		assertThat(this.store.isActiveRunTouched(RUN_ID)).isTrue();
 
 		assertThat(this.fake.expiry(CancellationRegistry.cancelKey(RUN_ID)))
 			.as("取消标志与会话同寿（原 600s、且不在续期面）")
@@ -174,7 +174,7 @@ class RunStoreTouchTest {
 		this.store.save(snapshot);
 		this.fake.resetCounters();
 
-		assertThat(this.store.touchActiveRun(snapshot)).isTrue();
+		assertThat(this.store.isActiveRunTouched(snapshot)).isTrue();
 
 		assertThat(this.fake.getCount(RUN_KEY)).as("重载入口不得再读一次快照").isZero();
 		assertThat(this.fake.expiry(RUN_KEY)).isEqualTo(SESSION_TTL);
@@ -221,7 +221,7 @@ class RunStoreTouchTest {
 
 		assertThat(this.store.get(RUN_ID)).as("挂起 30 分钟不被提前过期").isNotNull();
 		RunStore readerInstance = new RunStore(this.fake.redis, this.properties);
-		assertThat(readerInstance.touchActiveRun(RUN_ID)).as("另一实例的读侧续期（/runs/current 的调用点）")
+		assertThat(readerInstance.isActiveRunTouched(RUN_ID)).as("另一实例的读侧续期（/runs/current 的调用点）")
 			.isTrue();
 
 		// 再走到累计 175 分钟：已超对照轮的内容 TTL（2h40m），但未超 30 分钟时被续满的这一轮（到 3h10m）

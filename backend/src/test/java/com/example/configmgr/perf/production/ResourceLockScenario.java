@@ -75,7 +75,7 @@ final class ResourceLockTwoPhaseReleaseScenario implements ProductionScenario {
 				support.require(dataset, "different_job_types_parallel_at_job_lease_level", publish.isAcquired()
 						&& support.redis.hasKey(jobKey) && support.redis.hasKey(LeaseKeys.job(taskId, "PUBLISH")),
 						"EXPORT and PUBLISH job-level leases coexist; the separate task-level lock is unchanged");
-				leasesB.release(publish.lease());
+				leasesB.isReleased(publish.lease());
 				first.close();
 				support.require(dataset, "creator_close_releases_reverse_order", !support.redis.hasKey(taskKey)
 						&& !support.redis.hasKey(jobKey), "the exact created generations are released");
@@ -90,7 +90,7 @@ final class ResourceLockTwoPhaseReleaseScenario implements ProductionScenario {
 					&& !support.redis.hasKey(taskKey) && support.redis.hasKey(jobKey),
 					"the newly created task lease is returned while the other owner's job lease remains");
 			blocked.close();
-			jobHolder.release(jobOnly.lease());
+			jobHolder.isReleased(jobOnly.lease());
 
 			AtomicReference<ToolResourceLocks.LockHandle> degraded = new AtomicReference<>();
 			boolean injected = P1ScenarioSupport.fault(support, dataset, "eval", jobKey, () ->
@@ -134,9 +134,9 @@ final class ResourceLockTwoPhaseReleaseScenario implements ProductionScenario {
 				long capturedEpoch = held.lease().epoch();
 				long globalAfter = support.redis.opsForValue().increment(LeaseService.EPOCH_KEY);
 				support.require(dataset, "resource_renew_ignores_later_global_epoch", globalAfter > capturedEpoch
-						&& leasesA.renew(held.lease(), Duration.ofSeconds(1L)),
+						&& leasesA.isRenewed(held.lease(), Duration.ofSeconds(1L)),
 						"resource renewal compares only the captured epoch|owner token");
-				support.require(dataset, "resource_release_ignores_later_global_epoch", leasesA.release(held.lease()),
+				support.require(dataset, "resource_release_ignores_later_global_epoch", leasesA.isReleased(held.lease()),
 						"the same captured token still releases after ai:lease:epoch advances");
 				dataset.attributes.put("resourceGlobalEpochParticipatesInFencing", false);
 			});
@@ -267,7 +267,7 @@ final class ScanLeaseLongAndStalledScenario implements ProductionScenario {
 			support.require(dataset, "expired_stalled_lease_can_be_taken_over", !Boolean.TRUE.equals(acquired.get("deferred"))
 					&& !"SCAN_IN_FLIGHT".equals(acquired.get("reason")) && !support.redis.hasKey(SCAN_KEY),
 					"after TTL the peer acquires, completes and releases its own scan flight");
-			support.require(dataset, "crashed_owner_cannot_release_successor", !crashed.release(abandoned.lease()),
+			support.require(dataset, "crashed_owner_cannot_release_successor", !crashed.isReleased(abandoned.lease()),
 					"the old owner has no release right over the successor generation");
 			takeover.stopRuntimeSweep();
 		}

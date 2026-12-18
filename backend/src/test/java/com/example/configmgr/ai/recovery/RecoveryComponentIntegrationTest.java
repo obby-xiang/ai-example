@@ -257,7 +257,7 @@ class RecoveryComponentIntegrationTest {
         ReflectionTestUtils.setField(listener, "properties", props);
         listener.setRecoveryWorkQueue(queue);
 
-        assertThat(listener.register(new TenantUser(TENANT, USER), "notify-" + UUID.randomUUID(), "inst-a", 7L))
+        assertThat(listener.isRegistered(new TenantUser(TENANT, USER), "notify-" + UUID.randomUUID(), "inst-a", 7L))
                 .isTrue();
         TenantUser identity = new TenantUser(TENANT, USER);
         String runId = bus.lastRunId;
@@ -414,7 +414,7 @@ class RecoveryComponentIntegrationTest {
         listener.setRecoveryWorkQueue(realQueue);
         TenantUser identity = new TenantUser(TENANT, USER);
         String runId = "notify-race-" + UUID.randomUUID();
-        assertThat(listener.register(identity, runId, "inst-a", 7L)).isTrue();
+        assertThat(listener.isRegistered(identity, runId, "inst-a", 7L)).isTrue();
         String chainKey = RecoveryChain.notifyChainKey("inst-a", 7L);
         String claimKey = this.store.claimKey(TENANT, USER, runId);
         long beforeNotify = System.currentTimeMillis();
@@ -477,14 +477,14 @@ class RecoveryComponentIntegrationTest {
         String runId = "notify-pending-" + UUID.randomUUID();
         String chainKey = RecoveryChain.notifyChainKey("inst-a", 7L);
 
-        assertThat(listener.register(identity, runId, "inst-a", 7L)).isFalse();
+        assertThat(listener.isRegistered(identity, runId, "inst-a", 7L)).isFalse();
         assertThat(listener.activeRegistrations()).isEqualTo(1);
         assertThat(bus.activeSubscriptions(identity, runId)).isEqualTo(1);
         assertThat(bus.subscribeCalls.get()).isEqualTo(1);
         assertThat(this.redis.hasKey(this.store.payloadKey(TENANT, USER, runId))).isFalse();
 
         this.redis.delete(RecoveryWorkStore.READY_KEY);
-        assertThat(listener.register(identity, runId, "inst-a", 7L)).isTrue();
+        assertThat(listener.isRegistered(identity, runId, "inst-a", 7L)).isTrue();
         assertThat(listener.activeRegistrations()).isEqualTo(1);
         assertThat(bus.subscribeCalls.get()).as("pending 重试复用既有订阅句柄").isEqualTo(1);
         assertThat(bus.activeSubscriptions(identity, runId)).isEqualTo(1);
@@ -529,14 +529,14 @@ class RecoveryComponentIntegrationTest {
         String runId = "notify-pending-trigger-" + UUID.randomUUID();
         String chainKey = RecoveryChain.notifyChainKey("inst-a", 7L);
 
-        assertThat(listener.register(identity, runId, "inst-a", 7L)).isFalse();
+        assertThat(listener.isRegistered(identity, runId, "inst-a", 7L)).isFalse();
         bus.deliver(identity, runId, runId);
         assertThat(this.redis.hasKey(this.store.payloadKey(TENANT, USER, runId))).isFalse();
         assertThat(listener.activeRegistrations()).isEqualTo(1);
         assertThat(bus.subscribeCalls.get()).isEqualTo(1);
 
         this.redis.delete(RecoveryWorkStore.READY_KEY);
-        assertThat(listener.register(identity, runId, "inst-a", 7L)).isTrue();
+        assertThat(listener.isRegistered(identity, runId, "inst-a", 7L)).isTrue();
         RecoveryChain offered = chainOf(runId, chainKey);
         assertThat(offered).isNotNull();
         assertThat(offered.notifyState().triggerResume()).as("被拒通知事件在恢复后保留即时触发").isTrue();
@@ -786,7 +786,7 @@ class RecoveryComponentIntegrationTest {
         String runId = "notify-established-reject-" + UUID.randomUUID();
         String chainKey = RecoveryChain.notifyChainKey("inst-a", 7L);
 
-        assertThat(listener.register(identity, runId, "inst-a", 7L)).isTrue();
+        assertThat(listener.isRegistered(identity, runId, "inst-a", 7L)).isTrue();
         assertThat(bus.subscribeCalls.get()).isEqualTo(1);
         RecoveryChain initial = chainOf(runId, chainKey);
         assertThat(initial).isNotNull();
@@ -801,7 +801,7 @@ class RecoveryComponentIntegrationTest {
         assertThat(bus.subscribeCalls.get()).isEqualTo(1);
 
         rejectingStore.rejectOffers = false;
-        assertThat(listener.register(identity, runId, "inst-a", 7L)).isTrue();
+        assertThat(listener.isRegistered(identity, runId, "inst-a", 7L)).isTrue();
         RecoveryChain compensated = chainOf(runId, chainKey);
         assertThat(compensated).isNotNull();
         assertThat(compensated.notifyState().triggerResume()).as("established 通知被拒后重试仍保留即时触发").isTrue();
@@ -1096,8 +1096,8 @@ class RecoveryComponentIntegrationTest {
         listener1.setRecoveryWorkQueue(queue);
         TenantUser identity = new TenantUser(TENANT, USER);
         String runId = "notify-takeover-" + UUID.randomUUID();
-        assertThat(listener1.register(identity, runId, "inst-a", 7L)).isTrue();
-        assertThat(listener1.register(identity, runId, "inst-a", 8L)).isTrue();
+        assertThat(listener1.isRegistered(identity, runId, "inst-a", 7L)).isTrue();
+        assertThat(listener1.isRegistered(identity, runId, "inst-a", 8L)).isTrue();
         assertThat(listener1.activeRegistrations()).isEqualTo(2);
         assertThat(TASKS).hasSize(2);
 
@@ -1135,7 +1135,7 @@ class RecoveryComponentIntegrationTest {
         listener.setRecoveryWorkQueue(queue);
         TenantUser identity = new TenantUser(TENANT, USER);
         String runId = "notify-offer-" + UUID.randomUUID();
-        assertThat(listener.register(identity, runId, "inst-a", 5L)).isTrue();
+        assertThat(listener.isRegistered(identity, runId, "inst-a", 5L)).isTrue();
         bus.deliver(identity, runId, runId);
         assertThat(trigger.calls).as("Bus 回调只做 offer，不向 aiResumeTrigger 二次提交").isEmpty();
         RecoveryChain chain = queue.chain(identity, runId, RecoveryChain.notifyChainKey("inst-a", 5L));
@@ -1156,14 +1156,14 @@ class RecoveryComponentIntegrationTest {
         }
 
         @Override
-        public boolean verifyClaim(TenantUser identity, String runId, String owner, long epoch, String chainKey,
+        public boolean isClaimVerified(TenantUser identity, String runId, String owner, long epoch, String chainKey,
                                    long businessGeneration, long expectedRevision) {
             int call = this.verifyCalls.incrementAndGet();
             if (this.failVerify || call == this.failOnCall) {
                 throw new AiStateUnavailableException("verify read down",
                         new IllegalStateException("redis verify read down"));
             }
-            return super.verifyClaim(identity, runId, owner, epoch, chainKey, businessGeneration, expectedRevision);
+            return super.isClaimVerified(identity, runId, owner, epoch, chainKey, businessGeneration, expectedRevision);
         }
 
     }

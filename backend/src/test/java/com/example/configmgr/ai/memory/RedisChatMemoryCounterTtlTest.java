@@ -78,12 +78,12 @@ class RedisChatMemoryCounterTtlTest {
 	@Test
 	void aNoOpMergeWriteAlsoSlidesTheCounters() {
 		List<Message> same = history("A问", "A答");
-		this.repository.upsertRun(CID, A, same, WINDOW, true);
+		this.repository.isRunUpserted(CID, A, same, WINDOW, true);
 		this.fake.expiries.clear();
 		List<Message> unchanged = this.repository.findByConversationId(CID);
 		int casBefore = this.fake.casAttempts.get();
 
-		this.repository.upsertRun(CID, A, unchanged, WINDOW, true); // 窗口没变 ⇒ 等值早退，不写、不推进版本
+		this.repository.isRunUpserted(CID, A, unchanged, WINDOW, true); // 窗口没变 ⇒ 等值早退，不写、不推进版本
 
 		assertThat(this.fake.casAttempts.get()).as("前置：确实是等值早退（没有发 CAS）").isEqualTo(casBefore);
 		assertThat(this.fake.expiry(VERSION_KEY)).isEqualTo(TTL);
@@ -95,7 +95,7 @@ class RedisChatMemoryCounterTtlTest {
 	 */
 	@Test
 	void readingTheWindowSnapshotDoesNotRenewAnyTtl() {
-		this.repository.upsertRun(CID, A, history("A问", "A答"), WINDOW, true);
+		this.repository.isRunUpserted(CID, A, history("A问", "A答"), WINDOW, true);
 		Duration existing = Duration.ofMinutes(7); // 与写路径的 TTL 不同，刷新会立刻显形
 		this.fake.expiries.put(DATA_KEY, existing);
 		this.fake.expiries.put(VERSION_KEY, existing);
@@ -118,15 +118,15 @@ class RedisChatMemoryCounterTtlTest {
 	@Test
 	void aBaselineCapturedBeforeANoOpWriteIsNotMistakenForAClear() {
 		List<Message> same = history("A问", "A答");
-		this.repository.upsertRun(CID, A, same, WINDOW, true);
+		this.repository.isRunUpserted(CID, A, same, WINDOW, true);
 		MemoryWindowSnapshot baseline = this.repository.readWindow(CID);
 		int casBefore = this.fake.casAttempts.get();
 		// 另一写者写的是"同一份窗口"⇒ 等值早退：版本与代次都不动，基线仍成立
-		this.repository.upsertRun(CID, A, this.repository.findByConversationId(CID), WINDOW, true);
+		this.repository.isRunUpserted(CID, A, this.repository.findByConversationId(CID), WINDOW, true);
 		assertThat(this.fake.casAttempts.get()).as("前置：另一写者确实是等值早退").isEqualTo(casBefore);
 		this.fake.expiries.clear();
 
-		boolean applied = this.repository.replaceWindow(CID, baseline,
+		boolean applied = this.repository.isWindowReplaced(CID, baseline,
 				List.of(new UserMessage("压缩后的窗口"), new AssistantMessage("压缩后的回答")));
 
 		assertThat(applied).as("代次没变 ⇒ 不得误判成清空").isTrue();
@@ -137,7 +137,7 @@ class RedisChatMemoryCounterTtlTest {
 	/** 销毁：计数器允许随 TTL 残留，但"删净"判定与索引复核不受影响。 */
 	@Test
 	void clearKeepsTheCountersWithTtlWithoutBreakingTheDeletedVerdict() {
-		this.repository.upsertRun(CID, A, history("A问", "A答"), WINDOW, true);
+		this.repository.isRunUpserted(CID, A, history("A问", "A答"), WINDOW, true);
 
 		this.repository.deleteByConversationId(CID);
 

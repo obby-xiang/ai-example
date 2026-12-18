@@ -112,7 +112,7 @@ class AiControllerSuspendedTouchTest {
 		this.mockMvc.perform(get("/api/ai/runs/current").param("sessionId", SESSION_ID))
 			.andExpect(status().isOk());
 
-		verify(this.runStore, times(1)).touchActiveRun(snapshot);
+		verify(this.runStore, times(1)).isActiveRunTouched(snapshot);
 	}
 
 	@Test
@@ -123,8 +123,8 @@ class AiControllerSuspendedTouchTest {
 		this.mockMvc.perform(get("/api/ai/runs/current").param("sessionId", SESSION_ID))
 			.andExpect(status().isOk());
 
-		verify(this.runStore, never()).touchActiveRun(any(RunSnapshot.class));
-		verify(this.runStore, never()).touchActiveRun(any(String.class));
+		verify(this.runStore, never()).isActiveRunTouched(any(RunSnapshot.class));
+		verify(this.runStore, never()).isActiveRunTouched(any(String.class));
 	}
 
 	// ── T2 决策写入 ────────────────────────────────────────────────────────
@@ -137,7 +137,7 @@ class AiControllerSuspendedTouchTest {
 			.content("{\"runId\":\"" + RUN_ID + "\",\"toolCallId\":\"" + TOOL_CALL_ID + "\",\"approved\":true}"))
 			.andExpect(status().isOk());
 
-		verify(this.runStore, times(1)).touchActiveRun(RUN_ID);
+		verify(this.runStore, times(1)).isActiveRunTouched(RUN_ID);
 	}
 
 	@Test
@@ -149,7 +149,7 @@ class AiControllerSuspendedTouchTest {
 					+ "\",\"result\":\"{\\\"ok\\\":true}\"}"))
 			.andExpect(status().isOk());
 
-		verify(this.runStore, times(1)).touchActiveRun(RUN_ID);
+		verify(this.runStore, times(1)).isActiveRunTouched(RUN_ID);
 	}
 
 	// ── T3 reattach ────────────────────────────────────────────────────────
@@ -165,7 +165,7 @@ class AiControllerSuspendedTouchTest {
 
 		this.mockMvc.perform(get("/api/ai/events/{runId}", RUN_ID)).andExpect(status().isOk());
 
-		verify(this.runStore, times(1)).touchActiveRun(snapshot);
+		verify(this.runStore, times(1)).isActiveRunTouched(snapshot);
 	}
 
 	@Test
@@ -174,8 +174,8 @@ class AiControllerSuspendedTouchTest {
 
 		this.mockMvc.perform(get("/api/ai/events/{runId}", "nope")).andExpect(status().isNotFound());
 
-		verify(this.runStore, never()).touchActiveRun(any(RunSnapshot.class));
-		verify(this.runStore, never()).touchActiveRun(any(String.class));
+		verify(this.runStore, never()).isActiveRunTouched(any(RunSnapshot.class));
+		verify(this.runStore, never()).isActiveRunTouched(any(String.class));
 	}
 
 	// ───────────────────────── helpers ─────────────────────────

@@ -350,7 +350,7 @@ public class TaskService {
                 task.setTitle(normalizedTitle);
                 task.setCurrentStep(TaskSteps.first(type));
                 Task saved = this.taskRepository.saveAndFlush(task);
-                if (!this.taskCreationStore.bindTaskId(slotKey, owner, epoch, saved.getId(), key)) {
+                if (!this.taskCreationStore.isTaskIdBound(slotKey, owner, epoch, saved.getId(), key)) {
                     throw new SlotOwnershipLostException();
                 }
                 actionReturned.set(true);
@@ -374,7 +374,7 @@ public class TaskService {
         try {
             return tx.execute(status -> {
                 Task existing = lockContinuationTarget(type, continuationTaskId);
-                if (!this.taskCreationStore.bindTaskId(slotKey, owner, epoch, continuationTaskId, key)) {
+                if (!this.taskCreationStore.isTaskIdBound(slotKey, owner, epoch, continuationTaskId, key)) {
                     throw new SlotOwnershipLostException();
                 }
                 actionReturned.set(true);
@@ -428,7 +428,7 @@ public class TaskService {
                     }
                     throw ex;
                 }
-                if (!this.taskCreationStore.bindTaskId(slotKey, owner, epoch, taskId, key)) {
+                if (!this.taskCreationStore.isTaskIdBound(slotKey, owner, epoch, taskId, key)) {
                     throw new SlotOwnershipLostException();
                 }
                 Task task = this.taskRepository.findById(taskId)
@@ -438,10 +438,10 @@ public class TaskService {
                 return new CreateOutcome(task, false);
             });
         } catch (PrimaryKeyConflictException ex) {
-            this.taskCreationStore.clearPendingAndRelease(slotKey, owner, epoch);
+            this.taskCreationStore.isPendingClearedAndReleased(slotKey, owner, epoch);
             throw new SlotRetryException();
         } catch (SlotOwnershipLostException ex) {
-            this.taskCreationStore.clearPendingAndRelease(slotKey, owner, epoch);
+            this.taskCreationStore.isPendingClearedAndReleased(slotKey, owner, epoch);
             throw new SlotRetryException();
         } catch (RuntimeException ex) {
             if (!actionReturned.get()) {
@@ -495,7 +495,7 @@ public class TaskService {
             return;
         }
         try {
-            boolean cleared = this.taskCreationStore.clearPendingAndRelease(slotKey, current.owner(), epoch);
+            boolean cleared = this.taskCreationStore.isPendingClearedAndReleased(slotKey, current.owner(), epoch);
             if (!cleared) {
                 log.warn("Task creation visible slot pending cleanup did not apply slotKey={} epoch={}",
                         slotKey, epoch);
@@ -507,7 +507,7 @@ public class TaskService {
 
     private void abortUnboundSafely(String slotKey, String owner, long epoch, String key, String target, Throwable cause) {
         try {
-            boolean aborted = this.taskCreationStore.abortUnbound(slotKey, owner, epoch, key, target);
+            boolean aborted = this.taskCreationStore.isUnboundAborted(slotKey, owner, epoch, key, target);
             if (!aborted) {
                 log.warn("Task creation unbound slot cleanup did not apply slotKey={} epoch={}",
                         slotKey, epoch, cause);
@@ -522,7 +522,7 @@ public class TaskService {
 
     private void clearPendingSafely(String slotKey, String owner, long epoch, Throwable cause) {
         try {
-            boolean cleared = this.taskCreationStore.clearPendingAndRelease(slotKey, owner, epoch);
+            boolean cleared = this.taskCreationStore.isPendingClearedAndReleased(slotKey, owner, epoch);
             if (!cleared) {
                 log.warn("Task creation pending cleanup did not apply slotKey={} epoch={}",
                         slotKey, epoch, cause);

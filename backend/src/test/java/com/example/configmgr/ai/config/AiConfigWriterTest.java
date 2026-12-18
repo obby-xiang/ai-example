@@ -660,7 +660,7 @@ class AiConfigWriterTest {
 		this.fixture.chatProperties.setApiKey("env-probe-1111");
 		this.fixture.properties.getConfig().setSeedForce(false);
 		AiConfigSeeder seeder = seeder(this.fixture.service(AiConfigTestFixture.KEK_A));
-		assertThat(seeder.seed()).as("空表 + env ⇒ 写入种子").isTrue();
+		assertThat(seeder.isSeeded()).as("空表 + env ⇒ 写入种子").isTrue();
 		AiProvider seeded = this.fixture.providers.get(0);
 		assertThat(seeded.getSource()).isEqualTo(AiProvider.SOURCE_ENV_SEED);
 		assertThat(seeded.getKeyRef()).isEqualTo(AiProvider.KEY_REF_ENV);
@@ -679,7 +679,7 @@ class AiConfigWriterTest {
 		this.fixture.chatProperties.setApiKey("env-probe-2222");
 		this.fixture.connectionProperties.setBaseUrl("http://new-env-host:2222");
 		this.fixture.properties.getConfig().setSeedForce(true);
-		seeder.seed();
+		seeder.isSeeded();
 
 		AiProvider afterForce = this.fixture.providers.get(0);
 		assertThat(afterForce.getBaseUrl()).as("seed-force 不覆盖用户改过的行")

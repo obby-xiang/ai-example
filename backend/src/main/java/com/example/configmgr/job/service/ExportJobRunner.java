@@ -247,7 +247,7 @@ public class ExportJobRunner {
             state.discoveredRows += item.defTotal;
             state.totalRows = JobProgressTotals.denominator(estimatedRows, state.discoveredRows,
                     itemCount - state.startedItems);
-            progressService.updateItem(itemId, 0, item.defTotal);
+            progressService.isItemUpdated(itemId, 0, item.defTotal);
             progressService.snapshot(job.getId(), state.processedRows, state.totalRows);
             filtered = filterRows(job, def, cond, allRows, itemId, state, item, filtered);
             if (state.cancelled) {
@@ -258,7 +258,7 @@ public class ExportJobRunner {
             state.finishedDefRows += item.defTotal;
             state.totalRows = JobProgressTotals.denominator(estimatedRows, state.discoveredRows,
                     itemCount - state.startedItems);
-            progressService.finishItem(itemId, "COMPLETED", item.defTotal, item.defTotal);
+            progressService.isItemFinished(itemId, "COMPLETED", item.defTotal, item.defTotal);
             progressService.snapshot(job.getId(), state.processedRows, state.totalRows);
             excelWriter.write(def, filtered, storedFile.pathString());
             return filtered;
@@ -296,11 +296,11 @@ public class ExportJobRunner {
                                     RunState state, ItemState item) throws InterruptedException {
         Thread.sleep(appProperties.getJob().getDemoBatchDelayMs());
         state.processedRows = state.finishedDefRows + item.rowsSeen;
-        progressService.updateItem(itemId, item.rowsSeen, item.defTotal);
+        progressService.isItemUpdated(itemId, item.rowsSeen, item.defTotal);
         progressService.snapshot(job.getId(), state.processedRows, state.totalRows);
         if (cancellationRegistry.isCancelled(job.getId())) {
             state.cancelled = true;
-            progressService.finishItem(itemId, "CANCELLED", item.rowsSeen, item.defTotal);
+            progressService.isItemFinished(itemId, "CANCELLED", item.rowsSeen, item.defTotal);
         }
     }
 
@@ -331,7 +331,7 @@ public class ExportJobRunner {
         }
         if (isRollbackOnly()) {
             try {
-                progressService.compensateItemFailure(itemId,
+                progressService.isItemFailureCompensated(itemId,
                         Math.max(item.defTotal, item.rowsSeen), item.defTotal);
             } catch (RuntimeException compensationFailure) {
                 e.addSuppressed(compensationFailure);
@@ -347,7 +347,7 @@ public class ExportJobRunner {
         state.processedRows = state.finishedDefRows;
         state.totalRows = JobProgressTotals.denominator(estimatedRows, state.discoveredRows,
                 itemCount - state.startedItems);
-        progressService.compensateItemFailure(itemId,
+        progressService.isItemFailureCompensated(itemId,
                 Math.max(item.defTotal, item.rowsSeen), item.defTotal);
         taskService.updateItemStatus(job.getTaskId(), defCode, "FAILED");
     }

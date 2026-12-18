@@ -222,7 +222,7 @@ public class JobService {
     private void startRunner(Job savedJob, boolean synchronizationActive) {
         final boolean runnerStarted;
         try {
-            runnerStarted = heartbeatRegistry.beginRunner(savedJob.getId());
+            runnerStarted = heartbeatRegistry.isRunnerBegun(savedJob.getId());
         } catch (JobHeartbeatRegistry.JobStateUnavailableException ex) {
             log.warn("Job start failed because job state is unavailable jobId={}", savedJob.getId(), ex);
             heartbeatRegistry.endRunner(savedJob.getId());

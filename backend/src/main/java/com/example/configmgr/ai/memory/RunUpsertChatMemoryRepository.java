@@ -21,9 +21,9 @@ import org.springframework.ai.chat.memory.ChatMemoryRepository;
  *
  * <h2>两个写面，分工固定</h2>
  * <ul>
- * <li>{@link #upsertRun}：<b>一轮自己的</b>历史（轮末/取消/失败收敛、记忆 advisor 的 before/after）
+ * <li>{@link #isRunUpserted}：<b>一轮自己的</b>历史（轮末/取消/失败收敛、记忆 advisor 的 before/after）
  *     —— 只动本 run 的块，别的块原样保留；</li>
- * <li>{@link #replaceWindow}：<b>压缩 / 记忆窗口</b>的跨 run 整窗改写（L1 占位、L2 摘要、L3 裁轮），
+ * <li>{@link #isWindowReplaced}：<b>压缩 / 记忆窗口</b>的跨 run 整窗改写（L1 占位、L2 摘要、L3 裁轮），
  *     以读到的 {@link MemoryWindowSnapshot} 为 CAS 基线一次落盘；基线变了就放弃（不重试）。</li>
  * </ul>
  * 两者混用会让"跨 run 的改写"被按 run 合并跳过（台账说压了、窗口没动），或让"本轮收敛"覆盖别的块，
@@ -41,8 +41,8 @@ public interface RunUpsertChatMemoryRepository extends ChatMemoryRepository {
      * @param replaceRunBlock {@code true} = 用 {@code messages} 替换本 run 的块；{@code false} = 追加
      * @return 本次是否真的写入了窗口（CAS 落空且重试用尽时为 {@code false}）
      */
-    boolean upsertRun(String conversationId, MemoryTurn turn, List<Message> messages, int maxMessages,
-                      boolean replaceRunBlock);
+    boolean isRunUpserted(String conversationId, MemoryTurn turn, List<Message> messages, int maxMessages,
+                          boolean replaceRunBlock);
 
     /**
      * 读一次窗口快照（版本 + 清空代次 + 当时的消息）。
@@ -55,7 +55,7 @@ public interface RunUpsertChatMemoryRepository extends ChatMemoryRepository {
     /**
      * <b>整窗替换</b>（只给压缩 / 记忆窗口写回用）。
      *
-     * <p>与 {@link #upsertRun} 的区别：整窗改写的内容就是"压缩算出来的那一份"，不重读、不合并 ——
+     * <p>与 {@link #isRunUpserted} 的区别：整窗改写的内容就是"压缩算出来的那一份"，不重读、不合并 ——
      * 但<b>只能</b>在快照基线仍然成立时落盘：
      * <ul>
      * <li>版本与 {@code baseline} 一致 ⇒ 写入（staging + RENAME，失败安全同整窗写）；</li>
@@ -71,6 +71,6 @@ public interface RunUpsertChatMemoryRepository extends ChatMemoryRepository {
      * @param messages       压缩后的整份窗口（原样写入，不再裁剪）
      * @return 是否真的落盘
      */
-    boolean replaceWindow(String conversationId, MemoryWindowSnapshot baseline, List<Message> messages);
+    boolean isWindowReplaced(String conversationId, MemoryWindowSnapshot baseline, List<Message> messages);
 
 }

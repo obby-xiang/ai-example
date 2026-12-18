@@ -86,12 +86,12 @@ class TerminalTranscriptRecoveryTest {
         when(this.store.isWritePermitted(anyString(), anyString())).thenReturn(true);
         when(this.store.get(anyString())).thenAnswer(invocation -> snapshot(List.of(new UserMessage("问")), ""));
         when(this.store.leaseService()).thenReturn(null);
-        when(this.transcript.append(anyString(), anyLong(), anyLong(), any(), anyLong())).thenAnswer(invocation -> {
+        when(this.transcript.isAppended(anyString(), anyLong(), anyLong(), any(), anyLong())).thenAnswer(invocation -> {
             this.appendCalls++;
             this.persisted.addAll(invocation.getArgument(3));
             return true;
         });
-        when(this.transcript.remove(anyString(), anyLong(), anyLong(), any(), anyLong())).thenAnswer(invocation -> {
+        when(this.transcript.isRemoved(anyString(), anyLong(), anyLong(), any(), anyLong())).thenAnswer(invocation -> {
             this.removeCalls++;
             java.util.Set<String> ids = new LinkedHashSet<>(invocation.getArgument(3));
             this.persisted.removeIf(entry -> ids.contains(entry.entryId()));
@@ -174,7 +174,7 @@ class TerminalTranscriptRecoveryTest {
                 this.persisted.add(persistedEntry);
             }
             return true;
-        }).when(this.transcript).append(anyString(), anyLong(), anyLong(), any(), anyLong());
+        }).when(this.transcript).isAppended(anyString(), anyLong(), anyLong(), any(), anyLong());
 
         Object result = recover(snapshot);
 
@@ -242,7 +242,7 @@ class TerminalTranscriptRecoveryTest {
         out.toolStart(first);
         out.toolStart(second);
         out.reasoningDelta("迟到推理");
-        out.reasoningEnd();
+        out.isReasoningEnded();
         out.error(ErrorCodes.AI_TRANSCRIPT_INCOMPLETE, "incomplete");
 
         Object result = recover(snapshot(List.of(new UserMessage("问"), tools,
@@ -593,9 +593,9 @@ class TerminalTranscriptRecoveryTest {
         emitText(out, "乙");
         out.toolStart(second);
         out.reasoningDelta("当前推理");
-        out.reasoningEnd();
+        out.isReasoningEnded();
         out.reasoningDelta("后续推理");
-        out.reasoningEnd();
+        out.isReasoningEnded();
         out.error(ErrorCodes.AI_TRANSCRIPT_INCOMPLETE, "incomplete");
 
         Object result = recover(snapshot(List.of(new UserMessage("问"), ordinary, response("ordinary-1"),
@@ -953,14 +953,14 @@ class TerminalTranscriptRecoveryTest {
                 .build();
         SseChatEmitter out = emitter();
         out.reasoningDelta("思考一");
-        out.reasoningEnd();
+        out.isReasoningEnded();
         out.toolStart(pending("ordinary-1"));
         out.reasoningDelta("思考二");
-        out.reasoningEnd();
+        out.isReasoningEnded();
         emitText(out, "正文");
         out.toolStart(host);
         out.reasoningDelta("后续思考");
-        out.reasoningEnd();
+        out.isReasoningEnded();
         out.error(ErrorCodes.AI_TRANSCRIPT_INCOMPLETE, "incomplete");
 
         Object result = recover(snapshot(List.of(new UserMessage("问"), ordinary, response("ordinary-1"),
@@ -1385,7 +1385,7 @@ class TerminalTranscriptRecoveryTest {
         org.mockito.Mockito.doAnswer(invocation -> {
             this.removeCalls++;
             return false;
-        }).when(this.transcript).remove(anyString(), anyLong(), anyLong(), any(), anyLong());
+        }).when(this.transcript).isRemoved(anyString(), anyLong(), anyLong(), any(), anyLong());
 
         Object result = recover(snapshot(List.of(new UserMessage("问"), tools, response("tool-1")), "正文"));
 
@@ -1404,7 +1404,7 @@ class TerminalTranscriptRecoveryTest {
         org.mockito.Mockito.doAnswer(invocation -> {
             this.appendCalls++;
             return false;
-        }).when(this.transcript).append(anyString(), anyLong(), anyLong(), any(), anyLong());
+        }).when(this.transcript).isAppended(anyString(), anyLong(), anyLong(), any(), anyLong());
 
         Object result = recover(snapshot(List.of(new UserMessage("问"), assistant("正文", "plain")), "正文"));
 
@@ -1513,7 +1513,7 @@ class TerminalTranscriptRecoveryTest {
         }
         SseChatEmitter out = emitter();
         out.reasoningDelta(reasoning);
-        out.reasoningEnd();
+        out.isReasoningEnded();
         for (PendingToolCall pending : pendings) {
             out.toolStart(pending);
             out.toolResult(pending, false, "ok");
@@ -1637,7 +1637,7 @@ class TerminalTranscriptRecoveryTest {
             this.persisted.clear();
             this.persisted.addAll(byId.values());
             return true;
-        }).when(this.transcript).append(anyString(), anyLong(), anyLong(), any(), anyLong());
+        }).when(this.transcript).isAppended(anyString(), anyLong(), anyLong(), any(), anyLong());
         emitter();
 
         this.chatService.recordFailureTerminal(snapshot, history);
@@ -1682,7 +1682,7 @@ class TerminalTranscriptRecoveryTest {
         when(this.store.get(RUN_ID)).thenReturn(snapshot);
         SseChatEmitter out = emitter();
         out.reasoningDelta("推理");
-        out.reasoningEnd();
+        out.isReasoningEnded();
         out.toolStart(first);
         out.toolStart(second);
         out.delta("尾段");
@@ -1729,7 +1729,7 @@ class TerminalTranscriptRecoveryTest {
         when(this.store.get(RUN_ID)).thenReturn(snapshot);
         SseChatEmitter out = emitter();
         out.reasoningDelta("推理");
-        out.reasoningEnd();
+        out.isReasoningEnded();
         out.toolStart(first);
         out.toolStart(second);
         out.delta("尾段");
@@ -1798,7 +1798,7 @@ class TerminalTranscriptRecoveryTest {
         when(this.store.get(RUN_ID)).thenReturn(snapshot);
         SseChatEmitter out = emitter();
         out.reasoningDelta("推理");
-        out.reasoningEnd();
+        out.isReasoningEnded();
         out.toolStart(first);
         out.toolStart(second);
         emitText(out, "最终尾段");
@@ -1838,7 +1838,7 @@ class TerminalTranscriptRecoveryTest {
         when(this.store.get(RUN_ID)).thenReturn(snapshot);
         SseChatEmitter out = emitter();
         out.reasoningDelta("推理");
-        out.reasoningEnd();
+        out.isReasoningEnded();
         out.toolStart(first);
         out.toolStart(second);
         emitText(out, "最终尾段");
@@ -1909,7 +1909,7 @@ class TerminalTranscriptRecoveryTest {
             this.persisted.clear();
             this.persisted.addAll(byId.values());
             return true;
-        }).when(this.transcript).append(anyString(), anyLong(), anyLong(), any(), anyLong());
+        }).when(this.transcript).isAppended(anyString(), anyLong(), anyLong(), any(), anyLong());
 
         Object result = recordTerminal(history);
 
@@ -1973,7 +1973,7 @@ class TerminalTranscriptRecoveryTest {
             this.persisted.clear();
             this.persisted.addAll(byId.values());
             return true;
-        }).when(this.transcript).append(anyString(), anyLong(), anyLong(), any(), anyLong());
+        }).when(this.transcript).isAppended(anyString(), anyLong(), anyLong(), any(), anyLong());
     }
 
     private InMemoryFrameStore archiveWithoutTail() {
@@ -2115,7 +2115,7 @@ class TerminalTranscriptRecoveryTest {
         SseChatEmitter out = emitter();
         out.toolStart(pending);
         out.reasoningDelta(reasoning);
-        out.reasoningEnd();
+        out.isReasoningEnded();
         if (!text.isEmpty()) {
             emitText(out, text);
         }
@@ -2171,7 +2171,7 @@ class TerminalTranscriptRecoveryTest {
         SseChatEmitter out = emitter();
         out.reasoningDelta(reasoning);
         if (text.isEmpty()) {
-            out.reasoningEnd();
+            out.isReasoningEnded();
         } else {
             emitText(out, text);
         }
@@ -2285,8 +2285,8 @@ class TerminalTranscriptRecoveryTest {
     }
 
     private static void emitText(SseChatEmitter out, String text) {
-        out.textStart();
+        out.isTextStarted();
         out.delta(text);
-        out.textEnd(text.length());
+        out.isTextEnded(text.length());
     }
 }

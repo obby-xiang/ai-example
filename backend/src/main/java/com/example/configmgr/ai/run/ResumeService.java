@@ -569,7 +569,7 @@ public class ResumeService {
             if (item.isPresent()) {
                 out.add(item.get().fields());
             } else if (recovery) {
-                this.store.removeRecoveryCandidate(runId, tenantId, userId, expectedDueAtMs);
+                this.store.isRecoveryCandidateRemoved(runId, tenantId, userId, expectedDueAtMs);
             }
         }
     }
@@ -704,13 +704,13 @@ public class ResumeService {
     private void reconcileRecoveryDue(String runId, long tenantId, long userId, long expectedDueAtMs,
                                       RunSnapshot snapshot, List<PendingToolCall> pendings, boolean pendingUnknown) {
         if (RunSnapshot.isTerminal(snapshot.getStatus())) {
-            this.store.removeRecoveryCandidate(runId, tenantId, userId, expectedDueAtMs);
+            this.store.isRecoveryCandidateRemoved(runId, tenantId, userId, expectedDueAtMs);
         } else {
             boolean noDefer = !pendingUnknown
                     && RunSnapshot.SUSPENDED.equals(snapshot.getStatus())
                     && ResumeRecoveryPolicy.hasNonBackendExternalItem(pendings);
             if (!noDefer && !pendingUnknown) {
-                this.store.deferRecoveryCandidate(runId, tenantId, userId, expectedDueAtMs,
+                this.store.isRecoveryCandidateDeferred(runId, tenantId, userId, expectedDueAtMs,
                         System.currentTimeMillis() + this.properties.getResume().getZombieAge().toMillis());
                 if (isSuspendedExternalAfterDefer(runId)) {
                     this.store.advanceSuspendedRecoveryDueBestEffort(runId, tenantId, userId);
@@ -1029,7 +1029,7 @@ public class ResumeService {
                 result = resumeInternal(runId, resumeKey, forceTakeover, lease, fresh, resumeReason, replyLocale);
             } catch (RuntimeException ex) {
                 if (fresh && leases != null) {
-                    leases.release(lease);
+                    leases.isReleased(lease);
                 }
                 throw ex;
             }
@@ -1076,14 +1076,14 @@ public class ResumeService {
                 // 创建者输掉 resuming 互斥时，它手里这份租约仍是胜者落库前用的那一任，
                 // 还了就把胜方的 fencing 写打回 plain SET（fence 键不再推进）。
                 // 按本调用创建的那一任精确释放，不能删 current held 上可能已换代的新租约。
-                leases.release(lease);
+                leases.isReleased(lease);
             }
         } catch (RuntimeException ex) {
             if (!rearmed) {
                 // 本次创建（fresh=true）且未重挂的租约没交成续租任务：按<b>本调用这一任</b>精确归还后再抛
                 // （token 条件删除，不碰 current held 上可能已换代的新租约）。留着等 TTL
                 // 会多出一段"无人续租、也没人知道它已无主"的窗口。
-                leases.release(lease);
+                leases.isReleased(lease);
                 log.warn("resume renew registration failed, returning created lease runId={} epoch={}", runId,
                         lease == null ? -1L : lease.epoch(), ex);
             } else {
@@ -1204,7 +1204,7 @@ public class ResumeService {
     /**
      * 续跑的<b>状态写被拒</b>后的 typed 结局（N4）：区分"取消已先到"与"续跑权已丢/不可确认"。
      *
-     * <p>为什么必须再读一次：{@link RunStore#saveStatusUnlessCancelled} 的 {@code false} 同时覆盖取消守卫
+     * <p>为什么必须再读一次：{@link RunStore#isStatusSavedUnlessCancelled} 的 {@code false} 同时覆盖取消守卫
      * 与只读写门（丢租 / 设施不可用 / fence 已被接管）。取消 ⇒ {@code cancelStateOutcome} 的既有取消
      * 收尾（{@code ALREADY_CANCELLED} / {@code CANCEL_STATE_UNKNOWN}）；否则按状态未知收口，
      * <b>两者都不驱动</b>。
@@ -1766,7 +1766,7 @@ public class ResumeService {
         state.snapshot.setAssistantContent(null);
         state.snapshot.setStatus(RunSnapshot.RUNNING);
         markResumedByCurrentInstance(state);
-        if (!this.store.saveStatusUnlessCancelled(state.snapshot)) {
+        if (!this.store.isStatusSavedUnlessCancelled(state.snapshot)) {
             log.info("post-rebuild RUNNING transition refused by write gate runId={} (cancel/authority recheck then close, no drive)",
                     state.runId);
             return resumeStatusWriteRefused(state.runId, state.body);
@@ -1790,7 +1790,7 @@ public class ResumeService {
         }
         markResumedByCurrentInstance(state);
         state.snapshot.setStatus(RunSnapshot.RUNNING);
-        if (!this.store.saveStatusUnlessCancelled(state.snapshot)) {
+        if (!this.store.isStatusSavedUnlessCancelled(state.snapshot)) {
             log.info("resume RUNNING transition refused by write gate runId={} (cancel/authority recheck then close, no drive)",
                     state.runId);
             return resumeStatusWriteRefused(state.runId, state.body);
@@ -1811,13 +1811,13 @@ public class ResumeService {
             return null;
         }
         String reason = null;
-        if (this.definitionSelectionForm.parkNavigateIfDue(state.runId, state.nextHopContext, state.settledInBatch,
+        if (this.definitionSelectionForm.hasParkedNavigateIfDue(state.runId, state.nextHopContext, state.settledInBatch,
                 state.history)) {
             reason = "DEFINITION_NAVIGATE_PARKED";
-        } else if (this.definitionSelectionForm.parkSelectDefinitionsIfDue(state.runId, state.nextHopContext,
+        } else if (this.definitionSelectionForm.hasParkedSelectDefinitionsIfDue(state.runId, state.nextHopContext,
                 state.settledInBatch, state.history)) {
             reason = "DEFINITION_SELECT_PARKED";
-        } else if (this.definitionSelectionForm.parkIfDue(state.runId, state.nextHopContext, state.settledInBatch,
+        } else if (this.definitionSelectionForm.hasParkedIfDue(state.runId, state.nextHopContext, state.settledInBatch,
                 state.history)) {
             reason = "DEFINITION_FORM_PARKED";
         }
@@ -1915,7 +1915,7 @@ public class ResumeService {
             List<Message> memoryWindow = state.history.stream()
                     .filter(message -> message.getMessageType() != MessageType.SYSTEM)
                     .toList();
-            if (!this.chatService.replaceMemoryWindow(state.runId, state.sessionId, memoryWindow, window.snapshot())) {
+            if (!this.chatService.isMemoryWindowReplaced(state.runId, state.sessionId, memoryWindow, window.snapshot())) {
                 if (log.isDebugEnabled()) {
                     log.debug("resume memory CAS conflict, rereading and rebuilding runId={} attempt={}",
                             state.runId, attempt + 1);
@@ -1923,7 +1923,7 @@ public class ResumeService {
                 return new CompactionAttempt(null, true, null);
             }
             state.snapshot.setMessageJson(this.codec.serializeAll(state.history));
-            if (!this.store.saveStatusUnlessCancelled(state.snapshot)) {
+            if (!this.store.isStatusSavedUnlessCancelled(state.snapshot)) {
                 log.info("compacted snapshot write refused by write gate runId={} (cancel/authority recheck then close, no drive)",
                         state.runId);
                 return new CompactionAttempt(resumeStatusWriteRefused(state.runId, state.body), false, null);
@@ -2002,7 +2002,7 @@ public class ResumeService {
             state.body.put("reason", "SUSPEND_POOL_SATURATED");
             this.chatService.clearCompaction(state.runId);
             state.snapshot.setStatus(RunSnapshot.SUSPENDED);
-            if (!this.store.saveStatusUnlessCancelled(state.snapshot)) {
+            if (!this.store.isStatusSavedUnlessCancelled(state.snapshot)) {
                 return resumeStatusWriteRefused(state.runId, state.body);
             }
             return new ResumeResult(Outcome.POOL_SATURATED, state.body);
@@ -2094,7 +2094,7 @@ public class ResumeService {
     private void releaseResumedGateQuietly(ResumeState state) {
         try {
             if (this.sessionGate != null && state.gateHeld.get()) {
-                this.sessionGate.release(state.sessionId, state.runId, state.gateToken);
+                this.sessionGate.isReleased(state.sessionId, state.runId, state.gateToken);
                 state.gateHeld.set(false);
             }
         } catch (RuntimeException ex) {
@@ -2121,7 +2121,7 @@ public class ResumeService {
         try {
             if (!state.handedOff && this.sessionGate != null && state.gateHeld.getAndSet(false)
                     && state.gateSessionId != null) {
-                this.sessionGate.release(state.gateSessionId, state.runId, state.gateToken);
+                this.sessionGate.isReleased(state.gateSessionId, state.runId, state.gateToken);
             }
         } catch (RuntimeException ex) {
             log.warn("resume session gate release failed runId={}", state.runId, ex);
@@ -2491,7 +2491,7 @@ public class ResumeService {
             target.setError(providerGone ? "PROVIDER_GONE：该轮使用的模型端点此刻不可用，无法按原模型续跑"
                     : com.example.configmgr.common.ErrorCodes.AI_RESUME_FAILED + "：续跑执行失败");
             target.setInFlightToolCalls(new ArrayList<>());
-            if (!this.store.saveTerminalUnlessCancelled(target)) {
+            if (!this.store.isTerminalSavedUnlessCancelled(target)) {
                 log.info("resume failure terminal state refused by cancel-priority guard "
                                 + "runId={} (no error frame; cancel finalize owns terminal state/frame)",
                         snapshot.getRunId());
@@ -2518,7 +2518,7 @@ public class ResumeService {
     /**
      * 续跑侧失败出口的<b>终帧幂等</b>（按<b>每次驱动</b>判）。
      *
-     * <p>判据 = {@link SseChatEmitter#terminalFrameArchivedSinceDriveStart()}（本次驱动入口之后的
+     * <p>判据 = {@link SseChatEmitter#isTerminalFrameArchivedSinceDriveStart()}（本次驱动入口之后的
      * done/error），入口下界由 {@code ResilientChatService#driveResumed} 在驱动开始时记一次。
      * 这样"上一次续跑/重挂驱动留下的 error"不会把本次的失败终帧吞掉。
      *
@@ -2529,7 +2529,7 @@ public class ResumeService {
      * <p>判据不可知（{@code null}）⇒ <b>照发</b>：宁可多一条，也不能吞掉本次驱动唯一的失败终帧。
      */
     private void emitFailureErrorUnlessArchived(SseChatEmitter out, String code, String message) {
-        Boolean archived = out.terminalFrameArchivedSinceDriveStart();
+        Boolean archived = out.isTerminalFrameArchivedSinceDriveStart();
         if (BooleanUtils.isTrue(archived)) {
             if (log.isDebugEnabled()) {
                 log.debug("failure terminal frame already archived for this drive, skipping duplicate error code={} (at most one per drive)", code);
@@ -2673,7 +2673,7 @@ public class ResumeService {
             return new CancelAdmission(snapshot, null, false, CancelFinalize.CANCEL_FACT_UNCONFIRMED);
         }
         // 幂等判据 = 归档里有没有终帧（不是快照状态：save 与 done 是两个存储）
-        Boolean archived = this.chatService.cancelTerminalArchived(runId);
+        Boolean archived = this.chatService.isTerminalCancelArchived(runId);
         if (BooleanUtils.isTrue(archived)) {
             return new CancelAdmission(snapshot, null, false, CancelFinalize.ALREADY_TERMINAL);
         }
@@ -2755,7 +2755,7 @@ public class ResumeService {
             // 取消收尾由独立执行体（触发池/定时重试线程）接管：身份只从本轮记录恢复。
             identityScope = RunIdentityScope.open(admission.snapshot().getTenantId(), admission.snapshot().getUserId());
             this.chatService.cancelParked(runId);
-            Boolean after = this.chatService.cancelTerminalArchived(runId);
+            Boolean after = this.chatService.isTerminalCancelArchived(runId);
             if (BooleanUtils.isTrue(after)) {
                 return CancelFinalize.FINALIZED;
             }
@@ -2800,7 +2800,7 @@ public class ResumeService {
         }
         if (gateHeld && gateSessionId != null && this.sessionGate != null) {
             try {
-                this.sessionGate.release(gateSessionId, runId, gateToken);
+                this.sessionGate.isReleased(gateSessionId, runId, gateToken);
             } catch (RuntimeException ex) {
                 log.warn("cancel finalize session gate release failed sessionId={} runId={}", gateSessionId, runId, ex);
             }
@@ -2822,7 +2822,7 @@ public class ResumeService {
 
     private static void releaseQuietly(LeaseService leases, LeaseService.Lease lease) {
         try {
-            leases.release(lease);
+            leases.isReleased(lease);
         } catch (RuntimeException ex) {
             log.warn("cancel finalize lease release failed key={} epoch={}",
                     lease.key(), lease.epoch(), ex);
@@ -3090,7 +3090,7 @@ public class ResumeService {
             target.setInFlightToolCalls(new ArrayList<>());
             target.setAssistantContent(null);
             // 取消优先：取消已先到 ⇒ 不写 FAILED、不发 error（取消侧发 done{cancelled:true}）。
-            if (!this.store.saveTerminalUnlessCancelled(target)) {
+            if (!this.store.isTerminalSavedUnlessCancelled(target)) {
                 log.info("resume hard negative yields to cancel runId={} (no FAILED, no error frame)", runId);
                 return;
             }

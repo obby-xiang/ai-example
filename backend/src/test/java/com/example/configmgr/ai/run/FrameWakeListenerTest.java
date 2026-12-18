@@ -38,7 +38,7 @@ class FrameWakeListenerTest {
 	private boolean register(String runId, FrameWakeListener.WakeTarget target) {
 		try (com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable ignored =
 				com.example.configmgr.ai.tenant.RequestContextUtils.useContext(TENANT.tenantId(), TENANT.userId())) {
-			return this.listener.register(runId, target);
+			return this.listener.isRegistered(runId, target);
 		}
 	}
 
@@ -182,7 +182,7 @@ class FrameWakeListenerTest {
 		recovery.blockSubscribeCall = recovery.subscribeCalls.get() + 1;
 		recovery.blockedSubscribeSucceeds = false;
 		AtomicBoolean resubscribeResult = new AtomicBoolean(true);
-		Thread resubscriber = new Thread(() -> resubscribeResult.set(local.resubscribe(RUN_ID, targetA)),
+		Thread resubscriber = new Thread(() -> resubscribeResult.set(local.isResubscribed(RUN_ID, targetA)),
 				"resubscribe-k3-failure");
 		resubscriber.start();
 		assertThat(recovery.subscribeEntered.await(5, TimeUnit.SECONDS)).isTrue();
@@ -232,7 +232,7 @@ class FrameWakeListenerTest {
 		recovery.blockSubscribeCall = recovery.subscribeCalls.get() + 1;
 		recovery.blockedSubscribeSucceeds = false;
 		AtomicBoolean resubscribeResult = new AtomicBoolean(true);
-		Thread resubscriber = new Thread(() -> resubscribeResult.set(local.resubscribe(RUN_ID, owner)),
+		Thread resubscriber = new Thread(() -> resubscribeResult.set(local.isResubscribed(RUN_ID, owner)),
 				"resubscribe-new-attach");
 		resubscriber.start();
 		assertThat(recovery.subscribeEntered.await(5, TimeUnit.SECONDS)).isTrue();
@@ -268,7 +268,7 @@ class FrameWakeListenerTest {
 		recovery.blockSubscribeCall = recovery.subscribeCalls.get() + 1;
 		recovery.blockedSubscribeSucceeds = true;
 		AtomicBoolean resubscribeResult = new AtomicBoolean();
-		Thread resubscriber = new Thread(() -> resubscribeResult.set(local.resubscribe(RUN_ID, owner)),
+		Thread resubscriber = new Thread(() -> resubscribeResult.set(local.isResubscribed(RUN_ID, owner)),
 				"resubscribe-owner");
 		resubscriber.start();
 		assertThat(recovery.subscribeEntered.await(5, TimeUnit.SECONDS)).as("替换安装必须在途").isTrue();
@@ -280,7 +280,7 @@ class FrameWakeListenerTest {
 		assertThat(local.subscribedRuns()).as("RESUBSCRIBING 期间不得宣称已订阅").isZero();
 		assertThat(registerOn(local, RUN_ID, guest)).as("RESUBSCRIBING 期间 ensure 返回 false").isFalse();
 		assertThat(registerOn(local, RUN_ID, owner)).as("RESUBSCRIBING 期间已确认目标也返回 false").isFalse();
-		assertThat(local.resubscribe(RUN_ID, guest)).as("RESUBSCRIBING 期间并发 resubscribe 被拒绝").isFalse();
+		assertThat(local.isResubscribed(RUN_ID, guest)).as("RESUBSCRIBING 期间并发 resubscribe 被拒绝").isFalse();
 		assertThat(recovery.subscribeCalls.get()).as("期间不得安装第二句柄").isEqualTo(2);
 		assertThat(targetCountOf(local, RUN_ID)).as("并发 ensure 的目标必须保留").isEqualTo(2);
 		assertThat(local.registrationCount()).isEqualTo(2);
@@ -316,7 +316,7 @@ class FrameWakeListenerTest {
 		long initialGeneration = recovery.attemptedGenerations.getFirst();
 
 		AtomicBoolean resubscribeResult = new AtomicBoolean();
-		Thread resubscriber = new Thread(() -> resubscribeResult.set(local.resubscribe(RUN_ID, target)),
+		Thread resubscriber = new Thread(() -> resubscribeResult.set(local.isResubscribed(RUN_ID, target)),
 				"resubscribe-initial");
 		resubscriber.start();
 		resubscriber.join(TimeUnit.SECONDS.toMillis(5));
@@ -345,7 +345,7 @@ class FrameWakeListenerTest {
 		recovery.blockSubscribeCall = recovery.subscribeCalls.get() + 1;
 		recovery.blockedSubscribeSucceeds = true;
 		AtomicBoolean resubscribeResult = new AtomicBoolean(true);
-		Thread resubscriber = new Thread(() -> resubscribeResult.set(local.resubscribe(RUN_ID, target)),
+		Thread resubscriber = new Thread(() -> resubscribeResult.set(local.isResubscribed(RUN_ID, target)),
 				"resubscribe-unregister");
 		resubscriber.start();
 		assertThat(recovery.subscribeEntered.await(5, TimeUnit.SECONDS)).isTrue();
@@ -379,7 +379,7 @@ class FrameWakeListenerTest {
 		recovery.blockSubscribeCall = recovery.subscribeCalls.get() + 1;
 		recovery.blockedSubscribeSucceeds = true;
 		AtomicBoolean resubscribeResult = new AtomicBoolean(true);
-		Thread resubscriber = new Thread(() -> resubscribeResult.set(local.resubscribe(RUN_ID, target)),
+		Thread resubscriber = new Thread(() -> resubscribeResult.set(local.isResubscribed(RUN_ID, target)),
 				"resubscribe-empty");
 		resubscriber.start();
 		assertThat(recovery.subscribeEntered.await(5, TimeUnit.SECONDS)).isTrue();
@@ -408,7 +408,7 @@ class FrameWakeListenerTest {
 		recovery.blockedSubscribeSucceeds = true;
 		recovery.wakeBeforeReturnSeq = 42L;
 		AtomicBoolean resubscribeResult = new AtomicBoolean();
-		Thread resubscriber = new Thread(() -> resubscribeResult.set(local.resubscribe(RUN_ID, target)),
+		Thread resubscriber = new Thread(() -> resubscribeResult.set(local.isResubscribed(RUN_ID, target)),
 				"resubscribe-close-install");
 		resubscriber.start();
 		assertThat(recovery.subscribeEntered.await(5, TimeUnit.SECONDS)).isTrue();
@@ -430,7 +430,7 @@ class FrameWakeListenerTest {
 		RecordingTarget target = new RecordingTarget("stale-callback");
 		assertThat(registerOn(local, RUN_ID, target)).isTrue();
 		long oldGeneration = recovery.lastInstalledGeneration();
-		assertThat(local.resubscribe(RUN_ID, target)).isTrue();
+		assertThat(local.isResubscribed(RUN_ID, target)).isTrue();
 		long liveGeneration = recovery.lastInstalledGeneration();
 
 		recovery.deliver(oldGeneration, 19L);
@@ -451,7 +451,7 @@ class FrameWakeListenerTest {
 		recovery.blockSubscribeCall = recovery.subscribeCalls.get() + 1;
 		recovery.blockedSubscribeSucceeds = false;
 		AtomicBoolean resubscribeResult = new AtomicBoolean(true);
-		Thread resubscriber = new Thread(() -> resubscribeResult.set(local.resubscribe(RUN_ID, target)),
+		Thread resubscriber = new Thread(() -> resubscribeResult.set(local.isResubscribed(RUN_ID, target)),
 				"resubscribe-fail");
 		resubscriber.start();
 		assertThat(recovery.subscribeEntered.await(5, TimeUnit.SECONDS)).isTrue();
@@ -468,7 +468,7 @@ class FrameWakeListenerTest {
 		assertThat(recovery.activeGenerations).isEmpty();
 		assertThat(recovery.closedGenerations).contains(oldGeneration);
 
-		assertThat(local.resubscribe(RUN_ID, target)).as("下一次有界重试必须可再次安装").isTrue();
+		assertThat(local.isResubscribed(RUN_ID, target)).as("下一次有界重试必须可再次安装").isTrue();
 		long retryGeneration = recovery.lastInstalledGeneration();
 		assertThat(retryGeneration).isGreaterThan(failedGeneration);
 		assertThat(recovery.activeGenerations).containsExactly(retryGeneration);
@@ -486,7 +486,7 @@ class FrameWakeListenerTest {
 		recovery.throwErrorOnCloseGeneration = oldGeneration;
 		recovery.wakeDuringCloseSeq = 31L;
 
-		assertThatThrownBy(() -> local.resubscribe(RUN_ID, target)).isInstanceOf(AssertionError.class);
+		assertThatThrownBy(() -> local.isResubscribed(RUN_ID, target)).isInstanceOf(AssertionError.class);
 
 		assertThat(local.subscribedRuns()).as("Error 后不得停留 RESUBSCRIBING").isZero();
 		assertThat(targetCountOf(local, RUN_ID)).as("Error 清理必须保留目标").isEqualTo(1);
@@ -494,7 +494,7 @@ class FrameWakeListenerTest {
 		assertThat(recovery.activeGenerations).isEmpty();
 		assertThat(recovery.closedGenerations).contains(oldGeneration);
 		assertThat(target.wakes).isEmpty();
-		assertThat(local.resubscribe(RUN_ID, target)).as("Error 清理后必须可重试").isTrue();
+		assertThat(local.isResubscribed(RUN_ID, target)).as("Error 清理后必须可重试").isTrue();
 		assertThat(recovery.activeGenerations).containsExactly(recovery.lastInstalledGeneration());
 		assertThat(target.wakes).as("Error 前合并的上界在重试成功后补投").containsExactly(31L);
 		assertThat(registerOn(local, RUN_ID, target)).isTrue();
@@ -509,12 +509,12 @@ class FrameWakeListenerTest {
 		long oldGeneration = recovery.lastInstalledGeneration();
 
 		recovery.throwSubscribeCall = recovery.subscribeCalls.get() + 1;
-		assertThat(local.resubscribe(RUN_ID, target)).isFalse();
+		assertThat(local.isResubscribed(RUN_ID, target)).isFalse();
 		assertThat(local.subscribedRuns()).isZero();
 		assertThat(targetCountOf(local, RUN_ID)).isEqualTo(1);
 		assertThat(recovery.activeGenerations).isEmpty();
 		assertThat(recovery.closedGenerations).contains(oldGeneration);
-		assertThat(local.resubscribe(RUN_ID, target)).as("清理后下一次重试必须成功").isTrue();
+		assertThat(local.isResubscribed(RUN_ID, target)).as("清理后下一次重试必须成功").isTrue();
 		assertThat(recovery.activeGenerations).containsExactly(recovery.lastInstalledGeneration());
 		assertThat(registerOn(local, RUN_ID, target)).isTrue();
 	}
@@ -522,7 +522,7 @@ class FrameWakeListenerTest {
 	private static boolean registerOn(FrameWakeListener listener, String runId, FrameWakeListener.WakeTarget target) {
 		try (com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable ignored =
 				com.example.configmgr.ai.tenant.RequestContextUtils.useContext(TENANT.tenantId(), TENANT.userId())) {
-			return listener.register(runId, target);
+			return listener.isRegistered(runId, target);
 		}
 	}
 

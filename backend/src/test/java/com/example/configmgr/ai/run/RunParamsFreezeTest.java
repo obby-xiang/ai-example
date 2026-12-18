@@ -160,7 +160,7 @@ class RunParamsFreezeTest {
 		// 避免"未注入 ⇒ 降级成 error 终帧"掩盖本轮要断言的 done 帧。
 		com.example.configmgr.ai.history.ConversationTranscriptStore transcript = mock(
 				com.example.configmgr.ai.history.ConversationTranscriptStore.class);
-		when(transcript.append(any(), anyLong(), anyLong(), anyList(), anyLong())).thenReturn(true);
+		when(transcript.isAppended(any(), anyLong(), anyLong(), anyList(), anyLong())).thenReturn(true);
 		org.springframework.test.util.ReflectionTestUtils.setField(this.service, "transcript", transcript);
 		when(this.cancellations.cancelState(anyString())).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.cancellations.onCancel(anyString(), any(Runnable.class))).thenReturn(() -> {

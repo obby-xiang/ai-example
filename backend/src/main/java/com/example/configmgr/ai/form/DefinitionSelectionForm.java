@@ -198,8 +198,8 @@ public class DefinitionSelectionForm extends HostForm {
      *
      * @return {@code true} = 已挂起导航：调用方本拍<b>不得</b>再驱动模型（导航结果会经续跑回来）
      */
-    public boolean parkNavigateIfDue(String runId, AiContext context, List<PendingToolCall> settledBatch,
-                                     List<Message> history) {
+    public boolean hasParkedNavigateIfDue(String runId, AiContext context, List<PendingToolCall> settledBatch,
+                                          List<Message> history) {
         if (runId == null || context == null || history == null || settledBatch == null || !isParkEnabled()) {
             return false;
         }
@@ -274,8 +274,8 @@ public class DefinitionSelectionForm extends HostForm {
      *
      * @return 已挂起用户提交值对应的选择工具时返回 {@code true}
      */
-    public boolean parkSelectDefinitionsIfDue(String runId, AiContext context, List<PendingToolCall> settledBatch,
-                                              List<Message> history) {
+    public boolean hasParkedSelectDefinitionsIfDue(String runId, AiContext context, List<PendingToolCall> settledBatch,
+                                                   List<Message> history) {
         if (runId == null || context == null || history == null || !isParkEnabled()) {
             return false;
         }
@@ -472,8 +472,8 @@ public class DefinitionSelectionForm extends HostForm {
      * @param history      交棒历史（本批工具结果已在内）
      * @return {@code true} = 已挂起表单：调用方本拍<b>不得</b>再驱动模型（这一轮在等人填表）
      */
-    public boolean parkIfDue(String runId, AiContext context, List<PendingToolCall> settledBatch,
-                             List<Message> history) {
+    public boolean hasParkedIfDue(String runId, AiContext context, List<PendingToolCall> settledBatch,
+                                  List<Message> history) {
         if (runId == null || context == null || history == null) {
             return false;
         }

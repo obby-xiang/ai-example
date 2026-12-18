@@ -44,11 +44,11 @@ class FrameWakeListenerIdentityTest {
 
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_A.tenantId(),
 				TENANT_A.userId())) {
-			assertThat(this.listener.register(RUN_ID, targetA)).isTrue();
+			assertThat(this.listener.isRegistered(RUN_ID, targetA)).isTrue();
 		}
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_B.tenantId(),
 				TENANT_B.userId())) {
-			assertThat(this.listener.register(RUN_ID, targetB)).isTrue();
+			assertThat(this.listener.isRegistered(RUN_ID, targetB)).isTrue();
 		}
 
 		assertThat(this.bus.channels()).as("两个身份必须各自订阅自己的频道")
@@ -63,11 +63,11 @@ class FrameWakeListenerIdentityTest {
 		RecordingTarget targetB = new RecordingTarget();
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_A.tenantId(),
 				TENANT_A.userId())) {
-			this.listener.register(RUN_ID, targetA);
+			this.listener.isRegistered(RUN_ID, targetA);
 		}
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_B.tenantId(),
 				TENANT_B.userId())) {
-			this.listener.register(RUN_ID, targetB);
+			this.listener.isRegistered(RUN_ID, targetB);
 		}
 
 		// 断连回调/投递池线程：没有请求身份
@@ -86,11 +86,11 @@ class FrameWakeListenerIdentityTest {
 		RecordingTarget targetB = new RecordingTarget();
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_A.tenantId(),
 				TENANT_A.userId())) {
-			this.listener.register(RUN_ID, targetA);
+			this.listener.isRegistered(RUN_ID, targetA);
 		}
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_B.tenantId(),
 				TENANT_B.userId())) {
-			this.listener.register(RUN_ID, targetB);
+			this.listener.isRegistered(RUN_ID, targetB);
 		}
 
 		this.bus.inject(channelOf(TENANT_A), RUN_ID, 7L);

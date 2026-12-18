@@ -106,7 +106,7 @@ final class ContextCompactionLedgerScenario implements ProductionScenario {
 					pending &= support.check(dataset, "pending_persisted_before_reconcile",
 							support.redis.opsForHash().get(contextKey, "pendingCompaction") != null,
 							"pendingCompaction survives the failed event");
-					pending &= support.check(dataset, "pending_reconcile_idempotent", store.reconcileCompaction(sessionId)
+					pending &= support.check(dataset, "pending_reconcile_idempotent", store.isCompactionReconciled(sessionId)
 							&& support.redis.opsForHash().get(contextKey, "pendingCompaction") == null
 							&& countById(store.events(sessionId), pendingId) == 1
 							&& countByCommitEntry(store.contextLedger(sessionId), pendingId + ":main") == 1,

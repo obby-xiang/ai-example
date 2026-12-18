@@ -992,7 +992,7 @@ class AiSessionPurgeServiceTest {
 				org.mockito.ArgumentMatchers.anyString()))
 			.thenReturn(new LeaseService.AcquireResult(LeaseService.AcquireOutcome.ACQUIRED,
 					new LeaseService.Lease("ai:purge:retry:lock", 1L, "test"), true));
-		when(leases.release(org.mockito.ArgumentMatchers.any())).thenReturn(true);
+		when(leases.isReleased(org.mockito.ArgumentMatchers.any())).thenReturn(true);
 		when(leases.instanceId()).thenReturn("test-instance");
 		return leases;
 	}

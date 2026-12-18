@@ -103,7 +103,7 @@ class AiControllerParkWiringTest {
 
 		assertThat(dead).as("没有真实订阅、业务活动早已超龄 ⇒ 判死（放行新发送），心跳不作数")
 			.isEqualTo(Boolean.TRUE);
-		verify(this.runRegistry).recycleIfIdle(RUN_ID);
+		verify(this.runRegistry).isRecycledIfIdle(RUN_ID);
 	}
 
 	@Test
@@ -171,7 +171,7 @@ class AiControllerParkWiringTest {
 		RunSnapshot snapshot = snapshot(RunSnapshot.RUNNING);
 		when(this.runStore.get(RUN_ID)).thenReturn(snapshot);
 		CancelledRunFinalizer finalizer = mock(CancelledRunFinalizer.class);
-		when(finalizer.handOff(RUN_ID, "REQUEST_CANCEL")).thenReturn(true);
+		when(finalizer.isHandedOff(RUN_ID, "REQUEST_CANCEL")).thenReturn(true);
 		wireCancelFinalizer(this.controller, finalizer);
 
 		ResponseEntity<?> response = this.controller.cancel(RUN_ID);
@@ -184,7 +184,7 @@ class AiControllerParkWiringTest {
 			.containsEntry("statusBeforeCancel", RunSnapshot.RUNNING)
 			.doesNotContainKeys("parkedResume", "cancelFinalize", "cancelKey", "redisFlagWritten",
 				"wokeInProcess", "storedBy", "note");
-		verify(finalizer).handOff(RUN_ID, "REQUEST_CANCEL");
+		verify(finalizer).isHandedOff(RUN_ID, "REQUEST_CANCEL");
 	}
 
 	@Test
@@ -240,7 +240,7 @@ class AiControllerParkWiringTest {
 		Object dead = ReflectionTestUtils.invokeMethod(this.controller, "isDeadRound", RUN_ID);
 
 		assertThat(dead).as("租约读不出来 ≠ 没人持有：不得释放会话门").isEqualTo(Boolean.FALSE);
-		verify(this.runRegistry, never()).recycleIfIdle(RUN_ID);
+		verify(this.runRegistry, never()).isRecycledIfIdle(RUN_ID);
 	}
 
 	// ── 辅助 ────────────────────────────────────────────────────────────────

@@ -261,7 +261,7 @@ public class ResilientChatService {
      * <p>生产由 {@code AiModelConfig} 的 {@code ChatMemoryRepository} bean 注入；直接 {@code new} 本类的
      * 单测可走 12 参构造器（{@code chatMemoryRepository} 为 {@code null} 时回落 {@link ChatMemory} 写入）。
      * 注入的是 {@link RunUpsertChatMemoryRepository} 时，写回一律走
-     * {@link RunUpsertChatMemoryRepository#upsertRun}（按 run 块 upsert + 会话级 CAS）——
+     * {@link RunUpsertChatMemoryRepository#isRunUpserted}（按 run 块 upsert + 会话级 CAS）——
      * 同一会话里并存的另一条 run（挂起轮续跑 + 新开一轮）的块因此不会被整窗覆盖删掉。</p>
      */
     private final ChatMemoryRepository chatMemoryRepository;
@@ -425,12 +425,12 @@ public class ResilientChatService {
      *
      * @return 本次是否真的派发了（已有一份在飞 / 未装配交棒器 ⇒ false）
      */
-    private boolean handOffDeniedFinalization(String runId) {
+    private boolean isDeniedFinalizationHandedOff(String runId) {
         if (this.cancelFinalizer == null) {
             return false;
         }
         try {
-            return this.cancelFinalizer.handOff(runId, CancelledRunFinalizer.CAUSE_PERSIST_DENIED);
+            return this.cancelFinalizer.isHandedOff(runId, CancelledRunFinalizer.CAUSE_PERSIST_DENIED);
         } catch (RuntimeException ex) {
             log.warn("cancel finalize handoff failed runId={}", runId, ex);
             return false;
@@ -523,7 +523,7 @@ public class ResilientChatService {
         try {
             FirstTurnSetup setup = prepareFirstTurn(runId, request);
             out.start(setup.sessionId());
-            if (cancelBeforeSnapshot(runId, out, setup)) {
+            if (isCancelledBeforeSnapshot(runId, out, setup)) {
                 return;
             }
             keepalive = startKeepalive(runId, out, TurnKeepalive.PHASE_STREAMING, true);
@@ -566,8 +566,8 @@ public class ResilientChatService {
         String sessionId = request.sessionId();
         AiContext context = toContext(request.context());
         boolean expectExisting = BooleanUtils.isTrue(request.expectExistingSession());
-        boolean existed = expectExisting ? this.sessionService.ensureExisting(sessionId)
-                : this.sessionService.ensure(sessionId);
+        boolean existed = expectExisting ? this.sessionService.isExistingSessionEnsured(sessionId)
+                : this.sessionService.hasExistingSession(sessionId);
         if (expectExisting && !existed) {
             throw new SessionExpiredException(sessionId);
         }
@@ -608,7 +608,7 @@ public class ResilientChatService {
         return new FirstTurnRuntime(runtime, paramsLocked);
     }
 
-    private boolean cancelBeforeSnapshot(String runId, SseChatEmitter out, FirstTurnSetup setup) {
+    private boolean isCancelledBeforeSnapshot(String runId, SseChatEmitter out, FirstTurnSetup setup) {
         if (!isCancellationRequested(runId) && !isClientRequestCancelled(setup.sessionId(), setup.request().clientRequestId())) {
             return false;
         }
@@ -634,7 +634,7 @@ public class ResilientChatService {
         full.add(setup.instructions().getFirst());
         full.addAll(memory);
         full.add(setup.instructions().get(1));
-        if (cancelDuringCompaction(runId, out, setup, compaction, memory, full)) {
+        if (isCancelledDuringCompaction(runId, out, setup, compaction, memory, full)) {
             return new FirstTurnExecution(true, null, null, null);
         }
         RunSnapshot snapshot = this.store.createWithReasoningEffort(runId, setup.sessionId(), setup.context(), full, this.codec,
@@ -645,8 +645,8 @@ public class ResilientChatService {
         return new FirstTurnExecution(false, compaction, snapshot, full);
     }
 
-    private boolean cancelDuringCompaction(String runId, SseChatEmitter out, FirstTurnSetup setup,
-                                           Compaction compaction, List<Message> memory, List<Message> full) {
+    private boolean isCancelledDuringCompaction(String runId, SseChatEmitter out, FirstTurnSetup setup,
+                                                Compaction compaction, List<Message> memory, List<Message> full) {
         if (!isCancellationRequested(runId) && !isClientRequestCancelled(setup.sessionId(), setup.request().clientRequestId())) {
             return false;
         }
@@ -680,7 +680,7 @@ public class ResilientChatService {
                 setup.runtime().modelId(), execution.compaction().levelWire(), setup.turnStartedAtMs(),
                 setup.isParamsLocked(), setup.runtime().providerCode(), queueMs, setup.runtime().providerId(),
                 maxOutputTokensOf(setup.runtime()));
-        if (cancelBeforeHandoff(runId, out, setup, turn)) {
+        if (isCancelledBeforeHandoff(runId, out, setup, turn)) {
             return;
         }
         startFirstTurnAttempts(runId, out, setup, execution, keepalive, turn);
@@ -706,7 +706,7 @@ public class ResilientChatService {
         return queueMs;
     }
 
-    private boolean cancelBeforeHandoff(String runId, SseChatEmitter out, FirstTurnSetup setup, TurnContext turn) {
+    private boolean isCancelledBeforeHandoff(String runId, SseChatEmitter out, FirstTurnSetup setup, TurnContext turn) {
         if (!isCancellationRequested(runId) && !isClientRequestCancelled(setup.sessionId(), setup.request().clientRequestId())) {
             return false;
         }
@@ -1005,11 +1005,11 @@ public class ResilientChatService {
             } catch (RuntimeException ex) {
                 // 续租没起来 ⇒ 登记不能留；且<b>本次创建</b>的租约必须按所有权归还后再抛：
                 // 续租任务不存在时它只会等 TTL，期间别的实例既接不了管、运维也看不出"无人驱动"。
-                // 用 {@link LeaseService#release} 做 {@code <epoch>|<owner>} 条件删除 —— 同主重入
+                // 用 {@link LeaseService#isReleased} 做 {@code <epoch>|<owner>} 条件删除 —— 同主重入
                 // （created=false）不还，那一任属于别的驱动方。
                 this.drivingRuns.remove(drivingKey, drivingToken);
                 if (acquired.created()) {
-                    boolean released = leases.release(lease);
+                    boolean released = leases.isReleased(lease);
                     log.warn("first-turn renew registration failed, returning the lease created here runId={} epoch={} released={}",
                             runId, lease.epoch(), released, ex);
                 } else {
@@ -1312,7 +1312,7 @@ public class ResilientChatService {
 
     private boolean isRetryBackoffCancelled(AttemptLoopState state) {
         if (state.budgetedAttempts > 1) {
-            if (awaitRetryBackoff(state.runId, state.budgetedAttempts - 1, state.turnStartedAtMs, state.config,
+            if (isRetryBackoffAwaited(state.runId, state.budgetedAttempts - 1, state.turnStartedAtMs, state.config,
                     state.retryAfterMs)) {
                 stopKeepalive(state.keepalive);
                 cancelTerminal(state.runId, state.sessionId, null, state.budgetedAttempts - 1, null, state.out, state.turn);
@@ -1382,7 +1382,7 @@ public class ResilientChatService {
 
     private AttemptStep finishAttempt(AttemptLoopState state, AttemptRound round) {
         stopKeepalive(state.keepalive);
-        boolean handled = finishIfTerminal(state.runId, state.sessionId, round.accumulator, state.budgetedAttempts,
+        boolean handled = isFinishedIfTerminal(state.runId, state.sessionId, round.accumulator, state.budgetedAttempts,
                 round.watchdog, state.out, state.turn, round.startedAtMs, round.beaconBefore, state.emptyReplyRetried,
                 state.correctionHistoryPrefix);
         if (handled) {
@@ -1692,8 +1692,8 @@ public class ResilientChatService {
      *
      * @return {@code true} = 退避期读到取消（调用方必须走取消收尾）；{@code false} = 可以继续下一次尝试
      */
-    private boolean awaitRetryBackoff(String runId, int retryNo, long turnStartedAtMs,
-                                      AiProperties.Resilience config, Long retryAfterMillis) {
+    private boolean isRetryBackoffAwaited(String runId, int retryNo, long turnStartedAtMs,
+                                          AiProperties.Resilience config, Long retryAfterMillis) {
         long remaining = config.getTotalBudget().toMillis() - segmentElapsedMs(runId, turnStartedAtMs);
         long delay = RetryBackoff.delayMsWithRetryAfter(retryNo, remaining, retryAfterMillis);
         if (delay <= 0) {
@@ -1756,7 +1756,7 @@ public class ResilientChatService {
      */
     private void emitFirstByte(int attempt, long attemptStartedAtMs, Accumulator accumulator) {
         long ms = accumulator.firstByteMs(attemptStartedAtMs);
-        if (ms < 0 || !accumulator.claimFirstByteLog()) {
+        if (ms < 0 || !accumulator.isFirstByteLogClaimed()) {
             return;
         }
         AiTrace.event("upstream_first_byte", "attempt", attempt, "ms", ms, "chars",
@@ -1867,9 +1867,9 @@ public class ResilientChatService {
      * @return {@code true} = 已终态收尾（调用方 return）；{@code false} = 空回复或可续接的只读 LENGTH
      * 可再试一次（调用方继续尝试循环，本方法已发 {@code retry} 帧）
      */
-    private boolean finishIfTerminal(String runId, String sessionId, Accumulator accumulator, int attempts,
-                                     StreamWatchdog watchdog, SseChatEmitter out, TurnContext turn, long attemptStartedAtMs,
-                                     long beaconBefore, boolean emptyReplyRetried, String correctionPrefix) {
+    private boolean isFinishedIfTerminal(String runId, String sessionId, Accumulator accumulator, int attempts,
+                                         StreamWatchdog watchdog, SseChatEmitter out, TurnContext turn, long attemptStartedAtMs,
+                                         long beaconBefore, boolean emptyReplyRetried, String correctionPrefix) {
         UpstreamErrorClassifier.Finish finish = accumulator.isFinish();
         // content_filter = 明确失败（即使已有半截正文也不当作完成）
         if (finish == UpstreamErrorClassifier.Finish.CONTENT_FILTER) {
@@ -2009,7 +2009,7 @@ public class ResilientChatService {
         int partialChars = accumulator == null ? 0 : accumulator.text().length();
         Map<String, Object> extra = Map.of("transcriptDegraded", true, "historyComplete", false,
                 "runStatus", RunSnapshot.DONE);
-        emitFailureTerminal(runId, out, errorCode, messageFor(errorCode), extra, partialChars);
+        isFailureTerminalEmitted(runId, out, errorCode, messageFor(errorCode), extra, partialChars);
         emitTurnEnd(runId, sessionId, "done", errorCode, attempts, accumulator, turn, null);
         clearTerminalRunState(runId, persisted);
     }
@@ -2079,7 +2079,7 @@ public class ResilientChatService {
         }
         putParamsLocked(extra, turn);
         // T5：正文段收尾（未开过段则不发 —— 纯工具轮没有正文）
-        out.textEnd(text.length());
+        out.isTextEnded(text.length());
         // 先记账（真值回填 ai:ctx:），再发终帧（done.context 与端点必须同源）
         Map<String, Object> context = contextTelemetry(sessionId, turn, accumulator);
         out.done(accumulator.usage(turn.promptEstimate()), doneModel(accumulator, turn), extra, context);
@@ -2324,7 +2324,7 @@ public class ResilientChatService {
     private TerminalTranscriptResult recordTerminalTranscript(String runId, String sessionId, List<Message> history) {
         for (int attempt = 0; attempt < 3; attempt++) {
             try {
-                if (recordTranscript(runId, sessionId, history, true, null, false, null, true)) {
+                if (isTranscriptRecorded(runId, sessionId, history, true, null, false, null, true)) {
                     return TerminalTranscriptResult.SUCCESS;
                 }
                 return new TerminalTranscriptResult(ErrorCodes.AI_TRANSCRIPT_WRITE_FAILED);
@@ -2434,10 +2434,10 @@ public class ResilientChatService {
         List<Message> transcriptHistory = persisted != null && persisted.getMessageJson() != null
                 ? this.codec.deserializeAll(persisted.getMessageJson()) : localHistory;
         if (transcriptSnapshot != null && transcriptHistory != null) {
-            recordTranscript(runId, sessionId, transcriptHistory, true, "UNCONFIRMED", true, transcriptSnapshot);
+            isTranscriptRecorded(runId, sessionId, transcriptHistory, true, "UNCONFIRMED", true, transcriptSnapshot);
         }
         // 出口统一走 emitFailureTerminal（发帧前判归档终帧），"恰好一条终帧"由归档而不是本地标记保证。
-        emitFailureTerminal(runId, out, code, messageFor(code), Map.of("unconfirmed", true), partialChars);
+        isFailureTerminalEmitted(runId, out, code, messageFor(code), Map.of("unconfirmed", true), partialChars);
         emitTurnEnd(runId, sessionId, "unconfirmed", code, attempts, accumulator, turn, null);
     }
 
@@ -2446,7 +2446,7 @@ public class ResilientChatService {
      * <b>本次驱动</b>有没有终帧。
      *
      * <h2>判据</h2>
-     * 用 {@link SseChatEmitter#terminalFrameArchivedSinceDriveStart()}，即"归档里 seq 大于<b>本次驱动
+     * 用 {@link SseChatEmitter#isTerminalFrameArchivedSinceDriveStart()}，即"归档里 seq 大于<b>本次驱动
      * 入口</b>下界的 done/error"。不能用"整轮归档里有没有终帧"：同一 runId 会被续跑/重挂驱动多次，
      * 上一次驱动的 error 会把本次的 {@code textEnd}/{@code error} 整条吞掉。
      *
@@ -2463,9 +2463,9 @@ public class ResilientChatService {
      * @param closeTextLength 终帧前要闭合的正文段字符数（{@code <= 0} 时 {@code textEnd} 自身是幂等空操作）
      * @return {@code true} = 真的发了 {@code error}；{@code false} = 本次驱动已有终帧，跳过
      */
-    private boolean emitFailureTerminal(String runId, SseChatEmitter out, String code, String message,
-                                        Map<String, Object> extra, int closeTextLength) {
-        Boolean archived = out.terminalFrameArchivedSinceDriveStart();
+    private boolean isFailureTerminalEmitted(String runId, SseChatEmitter out, String code, String message,
+                                             Map<String, Object> extra, int closeTextLength) {
+        Boolean archived = out.isTerminalFrameArchivedSinceDriveStart();
         if (BooleanUtils.isTrue(archived)) {
             if (log.isDebugEnabled()) {
                 log.debug("failure terminal frame already archived for this drive, skipping "
@@ -2476,7 +2476,7 @@ public class ResilientChatService {
         if (archived == null) {
             log.warn("terminal frame archive state unreadable runId={} (lower bound unknown => continuing close as not archived)", runId);
         }
-        out.textEnd(closeTextLength);
+        out.isTextEnded(closeTextLength);
         // 无 additive 键时走两参重载（两参重载：既有调用方/用例观察的是同一个方法）
         if (MapUtils.isEmpty(extra)) {
             out.error(code, message);
@@ -2746,7 +2746,7 @@ public class ResilientChatService {
      * <p>三层判据：
      * <ol>
      * <li>快照已经是取消态（{@code status=CANCELLED} 或 {@code cancelled=true}）⇒ 这一笔不写；</li>
-     * <li>写 FAILED 走 {@link RunStore#saveTerminalUnlessCancelled} —— 与 DONE 那一侧<b>同一个</b>
+     * <li>写 FAILED 走 {@link RunStore#isTerminalSavedUnlessCancelled} —— 与 DONE 那一侧<b>同一个</b>
      *     原子 CAS（Lua 内 {@code cjson} 复读当前快照），跨实例同样拦得住；</li>
      * <li>被拒写 ⇒ 返回 {@code false}，调用方<b>不得</b>再发自己的失败终帧（取消侧会发
      *     {@code done{cancelled:true}}），否则一轮会出现两条终帧。</li>
@@ -2762,22 +2762,22 @@ public class ResilientChatService {
      * @return {@code true} = 失败态已落库（或本就没有快照可写，沿用旧口径继续发失败终帧）；
      * {@code false} = 取消优先，调用方必须直接返回（交给取消收尾）
      */
-    private boolean failRunUnlessCancelled(String runId, RunSnapshot snapshot, String code, String message,
-                                           int attempts, java.util.function.Consumer<RunSnapshot> prepare) {
+    private boolean isRunFailedUnlessCancelled(String runId, RunSnapshot snapshot, String code, String message,
+                                               int attempts, java.util.function.Consumer<RunSnapshot> prepare) {
         // N2：与 {@link #cancelTerminal} 共用同一把 per-run 监视器 —— "读取消事实 → 写 FAILED → 出失败终帧"
         // 必须对取消收尾是一个原子段，否则取消可以落在"判定未取消"与"写 FAILED"之间，两边各发一条终帧
         // （error + done{cancelled:true}）。轻装配/直接 new 的单测没有交棒器 ⇒ 维持单线程语义。
         Object monitor = this.cancelFinalizer == null ? null : this.cancelFinalizer.finalizeMonitor(runId);
         if (monitor == null) {
-            return failRunUnlessCancelledLocked(runId, snapshot, code, message, attempts, prepare);
+            return isRunFailedUnlessCancelledLocked(runId, snapshot, code, message, attempts, prepare);
         }
         synchronized (monitor) {
-            return failRunUnlessCancelledLocked(runId, snapshot, code, message, attempts, prepare);
+            return isRunFailedUnlessCancelledLocked(runId, snapshot, code, message, attempts, prepare);
         }
     }
 
-    private boolean failRunUnlessCancelledLocked(String runId, RunSnapshot snapshot, String code, String message,
-                                                 int attempts, java.util.function.Consumer<RunSnapshot> prepare) {
+    private boolean isRunFailedUnlessCancelledLocked(String runId, RunSnapshot snapshot, String code, String message,
+                                                     int attempts, java.util.function.Consumer<RunSnapshot> prepare) {
         // 读侧先行：取消态一票否决（不写 FAILED）。写侧还有同一判据的原子 CAS（见下），
         // 两者是"同一口径的两道门"，不是两次不同判定。
         // 快照为 null（请求前压缩窗口）也查一次取消事实：{@link #isCancelledBeforeSuccess} 对 null 快照
@@ -2803,7 +2803,7 @@ public class ResilientChatService {
         snapshot.setAttempts(attempts);
         snapshot.setError(code + "：" + message);
         clearExportCorrectionPrefix(snapshot);
-        if (!this.store.saveTerminalUnlessCancelled(snapshot)) {
+        if (!this.store.isTerminalSavedUnlessCancelled(snapshot)) {
             log.info("failure terminal write refused by cancel-priority guard "
                     + "runId={} code={} (no CANCELLED overwrite, no error frame)", runId, code);
             return false;
@@ -2855,7 +2855,7 @@ public class ResilientChatService {
         } else {
             List<Message> history = failureHistory(snapshot, accumulator.unpersistedText(),
                     accumulator.unpersistedReasoning(), terminalCode, message);
-            boolean written = failRunUnlessCancelled(runId, snapshot, terminalCode, message, attempts,
+            boolean written = isRunFailedUnlessCancelled(runId, snapshot, terminalCode, message, attempts,
                     target -> {
                         target.setMessageJson(this.codec.serializeAll(history));
                         target.setInFlightToolCalls(new ArrayList<>());
@@ -2877,7 +2877,7 @@ public class ResilientChatService {
             extra.put(TRUNCATED_KEY, true);
             extra.put("terminalSignal", accumulator.terminalSignal());
         }
-        emitFailureTerminal(runId, out, terminalCode, message, extra, text.length());
+        isFailureTerminalEmitted(runId, out, terminalCode, message, extra, text.length());
         emitTurnEnd(runId, sessionId, "failed", terminalCode, attempts, accumulator, turn, null);
         // F：统一终态出口的进程内清理（终帧之后；幂等，失败只 WARN）。直接交出手里的快照。
         clearTerminalRunState(runId, snapshot);
@@ -3161,19 +3161,19 @@ public class ResilientChatService {
 
     /**
      * 归档里是否已有终帧（{@code done}/{@code error}）—— 取消收尾的<b>幂等判据</b>（见
-     * {@link SseChatEmitter#terminalFrameArchived()}）。
+     * {@link SseChatEmitter#isTerminalFrameArchived()}）。
      *
      * <p>给 {@link ResumeService#cancelConfirmed(String)} 用：交棒入口必须靠"归档有没有终帧"判
      * 幂等，而不是"快照是否 CANCELLED"（两个存储不同步时后者会说谎）。
      *
      * @return {@code TRUE}/{@code FALSE}/{@code null}=不可知（读降级）—— 调用方不得把 null 折叠成任一侧
      */
-    public Boolean cancelTerminalArchived(String runId) {
+    public Boolean isTerminalCancelArchived(String runId) {
         if (runId == null) {
             return null;
         }
         try {
-            return this.registry.of(runId).terminalFrameArchived();
+            return this.registry.of(runId).isTerminalFrameArchived();
         } catch (RuntimeException ex) {
             log.warn("cancel terminal archive probe failed runId={}",
                     runId, ex);
@@ -3247,7 +3247,7 @@ public class ResilientChatService {
         // （租约只读 / fence 陈旧 / 拒写判据逐字不变），但把这一笔到底有没有落库如实返回。
         boolean persisted = false;
         try {
-            persisted = this.store.saveStatusUnlessCancelled(snapshot);
+            persisted = this.store.isStatusSavedUnlessCancelled(snapshot);
         } catch (RuntimeException ex) {
             // 写入抛异常 = 落库与否不可判定（可能快照已写、也可能只写了轻量状态键）：
             // 按未落库处理，不交出快照；交棒侧重新取租后幂等补写 CANCELLED + 终帧。
@@ -3260,7 +3260,7 @@ public class ResilientChatService {
         // B2：取消轮的半截正文 + 工具卡（含 CANCELLED 结局）写展示历史；
         // 没有追加停止消息时不得把上一条旧 assistant 当本轮终稿。
         // 展示历史写入单独报告：快照已 CANCELLED 不因 transcript 失败而回退。
-        boolean transcriptWritten = recordCancelledTranscript(runId, sessionId, snapshot, history, appendedStopped);
+        boolean transcriptWritten = isCancelledTranscriptRecorded(runId, sessionId, snapshot, history, appendedStopped);
         return new CancelledPersistence(snapshot, history, true, transcriptWritten);
     }
 
@@ -3269,8 +3269,8 @@ public class ResilientChatService {
      * 唯一完整的可归属段。任一条工具 assistant 恢复不了就整批不写（不用无段 fallback），
      * 失败只 WARN，快照 CANCELLED 不受影响。
      */
-    private boolean recordCancelledTranscript(String runId, String sessionId, RunSnapshot snapshot,
-                                              List<Message> history, boolean includeLastAssistant) {
+    private boolean isCancelledTranscriptRecorded(String runId, String sessionId, RunSnapshot snapshot,
+                                                  List<Message> history, boolean includeLastAssistant) {
         if (this.transcript == null) {
             log.warn("cancel transcript not written runId={} entryId=- reason=transcript_unavailable", runId);
             return false;
@@ -3296,11 +3296,11 @@ public class ResilientChatService {
                 }
                 recovered.add(resolved);
             }
-            if (!linkToolSegments(recovered, toolSegments)) {
+            if (!isToolSegmentsLinked(recovered, toolSegments)) {
                 log.warn("cancel transcript not written runId={} entryId=- reason=tool_segment_unlinked", runId);
                 return false;
             }
-            boolean appended = appendTerminalEntries(runId, sessionId, snapshot, recovered, null, false, false);
+            boolean appended = isTerminalEntriesAppended(runId, sessionId, snapshot, recovered, null, false, false);
             if (!appended) {
                 log.warn("cancel transcript not written runId={} entryId=- reason=append_refused", runId);
             }
@@ -3390,7 +3390,7 @@ public class ResilientChatService {
 
     private static PersistedCancelMatch cancelMatchForCandidate(TranscriptEntry entry, TranscriptEntry candidate,
                                                                 List<String> requiredIds, String targetStatus) {
-        Boolean pending = pendingOrTarget(candidate, requiredIds, targetStatus);
+        Boolean pending = isPendingOrTarget(candidate, requiredIds, targetStatus);
         if (pending == null) {
             return null;
         }
@@ -3429,7 +3429,7 @@ public class ResilientChatService {
         return target;
     }
 
-    private static Boolean pendingOrTarget(TranscriptEntry candidate, List<String> requiredIds, String targetStatus) {
+    private static Boolean isPendingOrTarget(TranscriptEntry candidate, List<String> requiredIds, String targetStatus) {
         Boolean pending = null;
         for (String id : requiredIds) {
             Object state = candidate.toolCallStates().get(id);
@@ -3536,7 +3536,7 @@ public class ResilientChatService {
         // 快照终态并不能证明"终帧已发"。
         // 故判据只认归档；读不出来（null）时按"未归档"继续收尾 —— 写门会再拦一次，且这条路径
         // 必须保持"快照已 CANCELLED 但 done 缺失时能被补上"，不能把不可恢复性做大。
-        Boolean archived = out.terminalFrameArchived();
+        Boolean archived = out.isTerminalFrameArchived();
         if (BooleanUtils.isTrue(archived)) {
             log.info("cancel terminal already archived, skipping duplicate finalize "
                     + "runId={} (no snapshot rewrite, no duplicate terminal frame)", runId);
@@ -3550,7 +3550,7 @@ public class ResilientChatService {
     }
 
     private void logCancelledPersistenceHandoff(String runId) {
-        boolean handed = handOffDeniedFinalization(runId);
+        boolean handed = isDeniedFinalizationHandedOff(runId);
         log.warn("cancel terminal state not persisted (write authority unconfirmed or refused), handed to a non-driver executor "
                 + "runId={} handed={} (no frames from this thread; handoff re-acquires the lease and writes CANCELLED + terminal frame)", runId, handed);
     }
@@ -3619,7 +3619,7 @@ public class ResilientChatService {
             extra.put("partialChars", partialChars);
             putParamsLocked(extra, turn);
             // T5：取消也收尾正文段（半截正文不写进历史，但"这一段到此为止"必须显式告知前端）
-            out.textEnd(partialChars);
+            out.isTextEnded(partialChars);
             // 取消轮同样如实报占用（半轮的真值仍是真值，est 标注照旧）
             Map<String, Object> context = contextTelemetry(sessionId, turn, accumulator);
             out.done(accumulator == null ? Map.of() : accumulator.usage(turn.promptEstimate()),
@@ -3797,7 +3797,7 @@ public class ResilientChatService {
         if (snapshot == null || history == null) {
             return;
         }
-        recordTranscript(snapshot.getRunId(), snapshot.getSessionId(), history, true);
+        isTranscriptRecorded(snapshot.getRunId(), snapshot.getSessionId(), history, true);
         convergeMemory(snapshot.getRunId(), snapshot.getSessionId(), history);
     }
 
@@ -3825,8 +3825,8 @@ public class ResilientChatService {
      * 失败终局：快照转 FAILED → 收正文段 → {@code error} 终帧 → 摘要行（S5c-5 帧序契约）。
      *
      * <p><b>批次2 / AR-05：取消优先</b> —— FAILED 是终态，与 DONE 一样不得覆盖 {@code CANCELLED}。
-     * 写口走 {@link #failRunUnlessCancelled}（与 {@code emptyReply()}、{@code AiController} 的环外异常
-     * 出口<b>共用</b>同一个 {@link RunStore#saveTerminalUnlessCancelled} 原子 CAS）；被拒写时不发
+     * 写口走 {@link #isRunFailedUnlessCancelled}（与 {@code emptyReply()}、{@code AiController} 的环外异常
+     * 出口<b>共用</b>同一个 {@link RunStore#isTerminalSavedUnlessCancelled} 原子 CAS）；被拒写时不发
      * {@code error} 终帧，改由取消收尾发 {@code done{cancelled:true}}。
      *
      * <p>失败半截与错误码作为本轮真实消息收敛到快照、展示历史与按 run 合并的记忆；
@@ -3862,7 +3862,7 @@ public class ResilientChatService {
         boolean failurePersisted = false;
         // N2：快照还没建立（请求前压缩窗口）也要先问一次取消 —— 取消侧才是这一轮的终帧。
         if (snapshot == null || !RunSnapshot.DONE.equals(snapshot.getStatus())) {
-            if (!failRunUnlessCancelled(runId, snapshot, code, message, attempts, target -> {
+            if (!isRunFailedUnlessCancelled(runId, snapshot, code, message, attempts, target -> {
                 target.setMessageJson(this.codec.serializeAll(failureHistory));
                 target.setInFlightToolCalls(new ArrayList<>());
                 target.setAssistantContent(null);
@@ -3887,7 +3887,7 @@ public class ResilientChatService {
             terminalExtra.put(TRUNCATED_KEY, true);
             terminalExtra.put("terminalSignal", accumulator.terminalSignal());
         }
-        emitFailureTerminal(runId, out, code, message, terminalExtra, partialChars);
+        isFailureTerminalEmitted(runId, out, code, message, terminalExtra, partialChars);
         emitTurnEnd(runId, sessionId, "failed", code, attempts, accumulator, turn, null);
         // F：统一终态出口的进程内清理（终帧之后；幂等，失败只 WARN）。直接交出手里的快照
         // （failRunUnlessCancelled 已把它改成 FAILED；复读在无身份线程上会因归属不符读不到）。
@@ -3925,7 +3925,7 @@ public class ResilientChatService {
             if (snapshot == null) {
                 return;
             }
-            this.transcript.append(sessionId, identity.tenantId(), identity.userId(),
+            this.transcript.isAppended(sessionId, identity.tenantId(), identity.userId(),
                     List.of(TranscriptEntries.user(runId, turnStartedAtMs, turnStartedAtMs, text)),
                     snapshot.getRunEpoch());
         } catch (RuntimeException ex) {
@@ -3940,23 +3940,23 @@ public class ResilientChatService {
      * L1 清成占位符的 history；合成消息（压缩摘要/收尾指令）不写。普通写点失败只 WARN；
      * 成功终态由 {@link #recordTerminalTranscript} 返回实际错误码，并明确报告历史降级。
      */
-    private boolean recordTranscript(String runId, String sessionId, List<Message> history) {
-        return recordTranscript(runId, sessionId, history, true, null, false);
+    private boolean isTranscriptRecorded(String runId, String sessionId, List<Message> history) {
+        return isTranscriptRecorded(runId, sessionId, history, true, null, false);
     }
 
-    private boolean recordTranscript(String runId, String sessionId, List<Message> history,
-                                     boolean includeLastAssistant) {
-        return recordTranscript(runId, sessionId, history, includeLastAssistant, null, false);
+    private boolean isTranscriptRecorded(String runId, String sessionId, List<Message> history,
+                                         boolean includeLastAssistant) {
+        return isTranscriptRecorded(runId, sessionId, history, includeLastAssistant, null, false);
     }
 
-    private boolean recordTranscript(String runId, String sessionId, List<Message> history,
-                                     boolean includeLastAssistant, String outcomeOverride, boolean unconfirmed) {
-        return recordTranscript(runId, sessionId, history, includeLastAssistant, outcomeOverride, unconfirmed, null);
+    private boolean isTranscriptRecorded(String runId, String sessionId, List<Message> history,
+                                         boolean includeLastAssistant, String outcomeOverride, boolean unconfirmed) {
+        return isTranscriptRecorded(runId, sessionId, history, includeLastAssistant, outcomeOverride, unconfirmed, null);
     }
 
-    private boolean recordTranscript(String runId, String sessionId, List<Message> history,
-                                     boolean includeLastAssistant, String outcomeOverride, boolean unconfirmed, RunSnapshot snapshot) {
-        return recordTranscript(runId, sessionId, history, includeLastAssistant, outcomeOverride, unconfirmed, snapshot,
+    private boolean isTranscriptRecorded(String runId, String sessionId, List<Message> history,
+                                         boolean includeLastAssistant, String outcomeOverride, boolean unconfirmed, RunSnapshot snapshot) {
+        return isTranscriptRecorded(runId, sessionId, history, includeLastAssistant, outcomeOverride, unconfirmed, snapshot,
                 false);
     }
 
@@ -4062,7 +4062,7 @@ public class ResilientChatService {
         if (toolSegments.isEmpty()) {
             return null;
         }
-        if (!linkToolSegments(entries, toolSegments.get().segments())) {
+        if (!isToolSegmentsLinked(entries, toolSegments.get().segments())) {
             if (forceEmitter) {
                 String entryId = entries.stream().filter(entry -> "tool".equals(entry.kind()))
                         .map(TranscriptEntry::entryId).findFirst().orElse(null);
@@ -4114,7 +4114,7 @@ public class ResilientChatService {
         for (int i = 0; i < entries.size(); i++) {
             TranscriptEntry entry = entries.get(i);
             if ("assistant".equals(entry.kind()) && CollectionUtils.isNotEmpty(entry.toolCalls())
-                    && !populateToolAssistant(out, entries, i, toolSegments, correctionEvidence, persistedEntries)) {
+                    && !isToolAssistantPopulated(out, entries, i, toolSegments, correctionEvidence, persistedEntries)) {
                 if (recoveryAttempt) {
                     logTerminalRecoveryFailure(entry.runId(), "entry_unresolved", entry.entryId(), 1);
                 }
@@ -4130,7 +4130,7 @@ public class ResilientChatService {
             claimPlainEntryGroups(out, entries, unresolvedPlainEntries, claimedPlainEntries);
             unresolvedPlainEntries.removeAll(claimedPlainEntries);
             if (unresolvedPlainEntries.size() == 1
-                    && populateTrailingPlainAssistant(out, entries, unresolvedPlainEntries.getFirst())) {
+                    && isTrailingPlainAssistantPopulated(out, entries, unresolvedPlainEntries.getFirst())) {
                 unresolvedPlainEntries.clear();
             }
         }
@@ -4159,10 +4159,10 @@ public class ResilientChatService {
         }
     }
 
-    private boolean populateToolAssistant(SseChatEmitter out, List<TranscriptEntry> entries, int index,
-                                          Map<String, TranscriptEntry.SegmentView> toolSegments,
-                                          SseChatEmitter.CorrectionEvidence correctionEvidence,
-                                          PersistedEntryLookup persistedEntries) {
+    private boolean isToolAssistantPopulated(SseChatEmitter out, List<TranscriptEntry> entries, int index,
+                                             Map<String, TranscriptEntry.SegmentView> toolSegments,
+                                             SseChatEmitter.CorrectionEvidence correctionEvidence,
+                                             PersistedEntryLookup persistedEntries) {
         TranscriptEntry entry = entries.get(index);
         List<TranscriptEntry.ToolCallView> requiredCalls = requiredTranscriptCalls(entry);
         if (requiredCalls.isEmpty()) {
@@ -4335,7 +4335,7 @@ public class ResilientChatService {
         }
     }
 
-    private boolean populateTrailingPlainAssistant(SseChatEmitter out, List<TranscriptEntry> entries, int index) {
+    private boolean isTrailingPlainAssistantPopulated(SseChatEmitter out, List<TranscriptEntry> entries, int index) {
         TranscriptEntry entry = entries.get(index);
         SseChatEmitter.TranscriptContent actual = out.transcriptTrailingContent();
         String reasoning = entry.reasoning();
@@ -4352,8 +4352,8 @@ public class ResilientChatService {
         return true;
     }
 
-    private boolean linkToolSegments(List<TranscriptEntry> entries,
-                                     Map<String, TranscriptEntry.SegmentView> toolSegments) {
+    private boolean isToolSegmentsLinked(List<TranscriptEntry> entries,
+                                         Map<String, TranscriptEntry.SegmentView> toolSegments) {
         Set<String> optionalCallIds = transcriptSegmentOptionalCallIds(entries);
         for (int i = 0; i < entries.size(); i++) {
             TranscriptEntry entry = entries.get(i);
@@ -4525,7 +4525,7 @@ public class ResilientChatService {
             return terminalRecoveryFailure(snapshot, "reread_failed", null, expected.size());
         }
         if (!isRecoveredTranscriptCurrent(expected, persisted.get().entries())
-                && !appendTerminalEntries(runId, snapshot.getSessionId(), snapshot, entries, null, false, false, true)) {
+                && !isTerminalEntriesAppended(runId, snapshot.getSessionId(), snapshot, entries, null, false, false, true)) {
             return terminalRecoveryFailure(snapshot, "append_failed", null, entries.size());
         }
         persisted = readPersistedEntries(snapshot.getSessionId(), snapshot);
@@ -4712,14 +4712,14 @@ public class ResilientChatService {
     record TerminalTranscriptRecovery(boolean attempted, boolean historyComplete) {
     }
 
-    private boolean appendTerminalEntries(String runId, String sessionId, RunSnapshot snapshot,
-                                          List<TranscriptEntry> entries, String outcomeOverride, boolean unconfirmed, boolean terminalAttempt) {
-        return appendTerminalEntries(runId, sessionId, snapshot, entries, outcomeOverride, unconfirmed, terminalAttempt, false);
+    private boolean isTerminalEntriesAppended(String runId, String sessionId, RunSnapshot snapshot,
+                                              List<TranscriptEntry> entries, String outcomeOverride, boolean unconfirmed, boolean terminalAttempt) {
+        return isTerminalEntriesAppended(runId, sessionId, snapshot, entries, outcomeOverride, unconfirmed, terminalAttempt, false);
     }
 
-    private boolean appendTerminalEntries(String runId, String sessionId, RunSnapshot snapshot,
-                                          List<TranscriptEntry> entries, String outcomeOverride, boolean unconfirmed,
-                                          boolean terminalAttempt, boolean clearRecoveredErrors) {
+    private boolean isTerminalEntriesAppended(String runId, String sessionId, RunSnapshot snapshot,
+                                              List<TranscriptEntry> entries, String outcomeOverride, boolean unconfirmed,
+                                              boolean terminalAttempt, boolean clearRecoveredErrors) {
         EntryReconciliation reconciliation = reconcileTerminalEntries(sessionId, snapshot, entries, clearRecoveredErrors);
         if (reconciliation == null) {
             return isNonRetryableTranscriptFailure(terminalAttempt, ErrorCodes.AI_TRANSCRIPT_INCOMPLETE);
@@ -4729,11 +4729,11 @@ public class ResilientChatService {
             return isNonRetryableTranscriptFailure(terminalAttempt, ErrorCodes.AI_TRANSCRIPT_WRITE_FAILED);
         }
         if (CollectionUtils.isNotEmpty(reconciliation.supersededEntryIds())
-                && !this.transcript.remove(sessionId, snapshot.getTenantId(), snapshot.getUserId(),
+                && !this.transcript.isRemoved(sessionId, snapshot.getTenantId(), snapshot.getUserId(),
                 reconciliation.supersededEntryIds(), snapshot.getRunEpoch())) {
             return isNonRetryableTranscriptFailure(terminalAttempt, ErrorCodes.AI_TRANSCRIPT_WRITE_FAILED);
         }
-        return this.transcript.append(sessionId, snapshot.getTenantId(), snapshot.getUserId(), entries,
+        return this.transcript.isAppended(sessionId, snapshot.getTenantId(), snapshot.getUserId(), entries,
                 snapshot.getRunEpoch()) || isNonRetryableTranscriptFailure(terminalAttempt, ErrorCodes.AI_TRANSCRIPT_WRITE_FAILED);
     }
 
@@ -4902,9 +4902,9 @@ public class ResilientChatService {
     private record TextSegmentKey(String runId, long seq) {
     }
 
-    private boolean recordTranscript(String runId, String sessionId, List<Message> history,
-                                     boolean includeLastAssistant, String outcomeOverride, boolean unconfirmed, RunSnapshot snapshot,
-                                     boolean terminalAttempt) {
+    private boolean isTranscriptRecorded(String runId, String sessionId, List<Message> history,
+                                         boolean includeLastAssistant, String outcomeOverride, boolean unconfirmed, RunSnapshot snapshot,
+                                         boolean terminalAttempt) {
         if (this.transcript == null || CollectionUtils.isEmpty(history)) {
             return isNonRetryableTranscriptFailure(terminalAttempt, ErrorCodes.AI_TRANSCRIPT_WRITE_FAILED);
         }
@@ -4921,7 +4921,7 @@ public class ResilientChatService {
             if (entries == null) {
                 return isNonRetryableTranscriptFailure(terminalAttempt, ErrorCodes.AI_TRANSCRIPT_INCOMPLETE);
             }
-            return appendTerminalEntries(runId, sessionId, snapshot, entries, outcomeOverride, unconfirmed, terminalAttempt);
+            return isTerminalEntriesAppended(runId, sessionId, snapshot, entries, outcomeOverride, unconfirmed, terminalAttempt);
         } catch (RuntimeException ex) {
             if (terminalAttempt) {
                 throw ex;
@@ -4951,7 +4951,7 @@ public class ResilientChatService {
                 return;
             }
             // 这里只补已持久化的工具条目；失败正文与错误事实由 recordFailureTerminal 统一写入。
-            recordTranscript(runId, sessionId, this.codec.deserializeAll(snapshot.getMessageJson()), false);
+            isTranscriptRecorded(runId, sessionId, this.codec.deserializeAll(snapshot.getMessageJson()), false);
         } catch (RuntimeException ex) {
             log.warn("transcript terminal history read failed runId={} (close unaffected)", runId, ex);
         }
@@ -5024,7 +5024,7 @@ public class ResilientChatService {
      * 记忆写回（单一写口）。
      *
      * <p>注入<b>支持按轮合并</b>的仓储（生产 {@link RedisChatMemoryRepository}）时走
-     * {@link RunUpsertChatMemoryRepository#upsertRun}：只替换<b>本 run 的块</b>，别的 run 的块原样保留，
+     * {@link RunUpsertChatMemoryRepository#isRunUpserted}：只替换<b>本 run 的块</b>，别的 run 的块原样保留，
      * 并在会话级 CAS 里完成读-改-写。整窗 {@code saveAll} 不行 —— 同一会话可以同时有挂起轮 A 与
      * 新轮 B，谁是最后收敛者谁就把对方整轮删掉（{@code /history} 只读这份窗口）。</p>
      *
@@ -5064,7 +5064,7 @@ public class ResilientChatService {
                             + "sessionId={} (no unowned block)", stage, sessionId);
                     return;
                 }
-                upsert.upsertRun(sessionId, turn, messages, this.properties.getMemory().getMaxMessages(), true);
+                upsert.isRunUpserted(sessionId, turn, messages, this.properties.getMemory().getMaxMessages(), true);
                 return;
             }
             if (this.chatMemoryRepository != null) {
@@ -5327,7 +5327,7 @@ public class ResilientChatService {
         // Accumulator、工具执行点和 delta 共用同一文本，空白也按真实正文保留。
         turnTextBody.append(text);
         observeReplacementCharacters(out.runId(), text);
-        out.textStart();
+        out.isTextStarted();
         out.delta(text);
     }
 
@@ -5737,7 +5737,7 @@ public class ResilientChatService {
         /**
          * 首包事件只上报一次（成功结束与断流两条出口都会调用本方法）。
          */
-        boolean claimFirstByteLog() {
+        boolean isFirstByteLogClaimed() {
             return this.firstByteLogged.compareAndSet(false, true);
         }
 
@@ -5933,7 +5933,7 @@ public class ResilientChatService {
         }
         boolean changed = window.isChanged() || plan != null && plan.isChanged();
         String stage = this.contextCompactor == null ? "memory window" : "memory window/compaction";
-        if (!writeBackMemory(runId, sessionId, finalMessages, changed, stage, baseline)) {
+        if (!isMemoryWrittenBack(runId, sessionId, finalMessages, changed, stage, baseline)) {
             return null;
         }
         // B1 / I5：只有整窗 CAS 成功之后才提交压缩状态/台账（失败不留下"状态说压了、模型看原文"）。
@@ -6084,7 +6084,7 @@ public class ResilientChatService {
      *
      * <p>为什么不能用按 run upsert：这类改写改的多数是<b>别的 run 的块</b>（旧工具结果、旧轮次），
      * 按 run 合并会以"当前窗口"为准把改写整段跳过 —— 台账说压了、窗口没动，下一轮模型仍看到原文
-     * （KQC C-08/C-13 的回归形态）。因此这里走 {@link RunUpsertChatMemoryRepository#replaceWindow}：
+     * （KQC C-08/C-13 的回归形态）。因此这里走 {@link RunUpsertChatMemoryRepository#isWindowReplaced}：
      * 以本轮起点读到的快照为 CAS 基线<b>整窗</b>落盘。
      *
      * <p><b>并发口径</b>：单次整窗替换不做"覆盖 + CAS 重试"（重试仍是旧内容，会覆盖并发新消息）。
@@ -6094,22 +6094,22 @@ public class ResilientChatService {
      * <p>顺序（记忆先于快照）见 {@link #compactBeforeRequest} 方法注：只有整窗落库成功，
      * 压缩结果才可进入快照；否则 advisor 读到的窗口与快照会分叉。
      */
-    boolean replaceMemoryWindow(String runId, String sessionId, List<Message> messages,
-                                MemoryWindowSnapshot windowSnapshot) {
+    boolean isMemoryWindowReplaced(String runId, String sessionId, List<Message> messages,
+                                   MemoryWindowSnapshot windowSnapshot) {
         if (this.chatMemoryRepository instanceof RunUpsertChatMemoryRepository upsert) {
-            return persistWindowReplace(runId, sessionId, messages, "post-resume-compaction memory write-back", windowSnapshot, upsert);
+            return isWindowReplacePersisted(runId, sessionId, messages, "post-resume-compaction memory write-back", windowSnapshot, upsert);
         }
         persistMemory(runId, sessionId, messages, "post-resume-compaction memory write-back");
         return true;
     }
 
-    private boolean writeBackMemory(String runId, String sessionId, List<Message> messages, boolean changed, String stage,
-                                    MemoryWindowSnapshot windowSnapshot) {
+    private boolean isMemoryWrittenBack(String runId, String sessionId, List<Message> messages, boolean changed, String stage,
+                                        MemoryWindowSnapshot windowSnapshot) {
         if (!changed || messages == null) {
             return true;
         }
         if (this.chatMemoryRepository instanceof RunUpsertChatMemoryRepository upsert) {
-            return persistWindowReplace(runId, sessionId, messages, stage + " write-back", windowSnapshot, upsert);
+            return isWindowReplacePersisted(runId, sessionId, messages, stage + " write-back", windowSnapshot, upsert);
         }
         // 非按轮仓储（测试替身/自定义实现）：保持旧的整窗写语义。
         persistMemory(runId, sessionId, messages, stage + " write-back");
@@ -6122,8 +6122,8 @@ public class ResilientChatService {
      * <p>没有基线（仓储支持整窗写但本轮读快照失败）时<b>不写</b>：此时按 run 合并会静默跳过跨 run 的
      * 改写，整窗覆盖又没有并发保护 —— 两者都比"这轮不写、下轮重算"更坏。
      */
-    private boolean persistWindowReplace(String runId, String sessionId, List<Message> messages, String stage,
-                                         MemoryWindowSnapshot windowSnapshot, RunUpsertChatMemoryRepository upsert) {
+    private boolean isWindowReplacePersisted(String runId, String sessionId, List<Message> messages, String stage,
+                                             MemoryWindowSnapshot windowSnapshot, RunUpsertChatMemoryRepository upsert) {
         if (!isPersistAllowed(runId, stage)) {
             return false;
         }
@@ -6136,7 +6136,7 @@ public class ResilientChatService {
             return false;
         }
         try {
-            if (upsert.replaceWindow(sessionId, windowSnapshot, messages)) {
+            if (upsert.isWindowReplaced(sessionId, windowSnapshot, messages)) {
                 return true;
             }
             RedisDegradation.record(RedisDegradation.W1_MEMORY_WRITE,

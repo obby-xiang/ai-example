@@ -148,7 +148,7 @@ class FirstTurnDriveOwnershipTest {
 				com.example.configmgr.ai.history.ConversationTranscriptStore.class);
 		when(transcript.readPage(anyString(), org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyLong(),
 				any(), org.mockito.ArgumentMatchers.anyInt())).thenReturn(com.example.configmgr.ai.history.ConversationTranscriptStore.ReadPage.EMPTY);
-		when(transcript.append(anyString(), org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyLong(),
+		when(transcript.isAppended(anyString(), org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyLong(),
 				org.mockito.ArgumentMatchers.anyList(), org.mockito.ArgumentMatchers.anyLong())).thenReturn(true);
 		org.springframework.test.util.ReflectionTestUtils.setField(this.service, "transcript", transcript);
 		when(this.providerRegistry.current()).thenReturn(this.runtime);
@@ -157,7 +157,7 @@ class FirstTurnDriveOwnershipTest {
 		when(this.cancellations.onCancel(anyString(), any(Runnable.class))).thenReturn(() -> {
 		});
 		when(this.toolRegistry.forContext(any(AiContext.class))).thenReturn(List.of());
-		when(this.sessionService.ensure(SESSION_ID)).thenReturn(true);
+		when(this.sessionService.hasExistingSession(SESSION_ID)).thenReturn(true);
 		when(this.chatMemory.get(SESSION_ID))
 			.thenReturn(new ArrayList<>(List.of(new UserMessage("你好"), new AssistantMessage("你好呀"))));
 		stubFluentChain();
@@ -460,7 +460,7 @@ class FirstTurnDriveOwnershipTest {
 			LeaseService.Lease creator = this.leases
 				.heldLease(this.store.runLeaseKey(RUN_ID), "inst-a")
 				.orElseThrow();
-			assertThat(this.leases.release(creator)).isTrue();
+			assertThat(this.leases.isReleased(creator)).isTrue();
 			// A：决策侧取得新 epoch 并接管续租
 			LeaseService.Lease fresh = this.store.tryAcquireRunLease(RUN_ID).orElseThrow();
 			assertThat(fresh.epoch()).isGreaterThan(firstEpoch);

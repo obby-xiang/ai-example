@@ -14,7 +14,7 @@ import java.util.function.Function;
  *
  * <h2>为什么要有这张表</h2>
  * "哪些 Redis 键活多久、由谁续期"涉及三处：{@link RunStore#renewSuspensionTtl}
- * （挂起数据自有 TTL 面，6 类）、{@link RunStore#touchActiveRun}（用户读/决策追加 6 类）、
+ * （挂起数据自有 TTL 面，6 类）、{@link RunStore#isActiveRunTouched}（用户读/决策追加 6 类）、
  * {@link CancellationRegistry}（取消标志，TTL 自己算 `total-budget × 2`）。分散维护时，
  * 新增一个"与会话同寿"的键必然漏一处（取消标志就是漏掉的那一处：会话 24h、取消信号只有 10min）。
  * 本表把"键族 → 作用域 → 续期面 → 说明"一次登记，续期动作只从本表派生。

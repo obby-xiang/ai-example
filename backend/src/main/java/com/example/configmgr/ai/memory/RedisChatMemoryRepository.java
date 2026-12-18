@@ -63,7 +63,7 @@ import com.example.configmgr.common.AiStateUnavailableException;
  *
  * <h2>语义与失败安全</h2>
  * <ul>
- * <li><b>按轮合并写（{@link #upsertRun}）= 读窗口 → 合并本 run 的块 → staging → CAS + RENAME</b>：
+ * <li><b>按轮合并写（{@link #isRunUpserted}）= 读窗口 → 合并本 run 的块 → staging → CAS + RENAME</b>：
  * 会话只有一份窗口，而同一会话可以同时有多条 run（挂起轮续跑 + 新开一轮）。合并写只替换/追加
  * <b>本 run 的块</b>，别的 run 的块原样保留，块间按本轮起点有序（见 {@link RunMemoryMerge}）；
  * 读-改-写由会话级版本键做 CAS —— 版本不符就重读重算，<b>不</b>用"拒绝旧写"代替合并；
@@ -72,7 +72,7 @@ import com.example.configmgr.common.AiStateUnavailableException;
  * <li><b>非空 {@link #saveAll} = staging 原子写入（RPUSH + 索引 SADD + PEXPIRE）+ {@code RENAME}</b>：
  * staging 与精确索引同槽，写入和 TTL 同时生效；RENAME 与索引摘成员也由同一 Lua 原子完成。
  * RENAME 成功前旧历史一直可读；任一步失败只清理 staging，<b>绝不先删旧历史</b>。</li>
- * <li><b>整窗替换（{@link #replaceWindow}）= 压缩/记忆窗口写回的专用面</b>：内容就是压缩算出来的那一份
+ * <li><b>整窗替换（{@link #isWindowReplaced}）= 压缩/记忆窗口写回的专用面</b>：内容就是压缩算出来的那一份
  * （含别的 run 的块），以调用方读到的 {@link MemoryWindowSnapshot}（版本 + 代次）为 CAS 基线<b>一次</b>
  * 落盘；基线已变 ⇒ <b>放弃</b>（返回 {@code false}，不重试、不重算）。绝不"整窗覆盖 + CAS 重试" ——
  * 重试仍是旧内容，会把并发写者这期间写入的新消息覆盖掉。</li>
@@ -110,7 +110,7 @@ import com.example.configmgr.common.AiStateUnavailableException;
  * <li>合并写有<b>有界</b>重试（{@value #MERGE_ATTEMPTS} 次）：并发写密集到每次 CAS 都落空时本次记忆写
  * 失败并计入降级（{@code W1_MEMORY_WRITE}），不无限重试、不改变对话结果；旧历史保持可读。</li>
  * <li>{@link #saveAll}（官方 SPI 的整窗覆盖）仍是能力面：它不参与合并也不看版本键，
- * 生产写入口已全部换到 {@link #upsertRun} / {@link #replaceWindow}；与它们混用时 {@code saveAll}
+ * 生产写入口已全部换到 {@link #isRunUpserted} / {@link #isWindowReplaced}；与它们混用时 {@code saveAll}
  * 仍是最后写入者胜。</li>
  * <li>整窗替换（压缩写回）被并发写顶掉时<b>这一轮的压缩结果不落窗口</b>（只进台账/快照）：
  * 下一轮重新压缩；窗口内容因此在两轮之间保持"未压"的旧形态，属预期（不允许覆盖新消息换压缩）。</li>
@@ -561,8 +561,8 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
      * 任一步失败只清理 staging，<b>绝不先删旧历史</b>。销毁守卫（入口 + 落盘后复检）照旧生效。
      */
     @Override
-    public boolean upsertRun(String conversationId, MemoryTurn turn, List<Message> messages, int maxMessages,
-                             boolean replaceRunBlock) {
+    public boolean isRunUpserted(String conversationId, MemoryTurn turn, List<Message> messages, int maxMessages,
+                                 boolean replaceRunBlock) {
         String finalKey = key(conversationId); // 先校验 id：空白 id 在序列化/Redis 之前失败
         if (this.purgeGuard != null && this.purgeGuard.isArmed(conversationId)) {
             log.warn("session purged (purge guard active), refusing per-run memory write-back conversationId={} key={} runId={}",
@@ -731,7 +731,7 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
     }
 
     /**
-     * 整窗替换（压缩 / 记忆窗口写回专用，见 {@link RunUpsertChatMemoryRepository#replaceWindow}）。
+     * 整窗替换（压缩 / 记忆窗口写回专用，见 {@link RunUpsertChatMemoryRepository#isWindowReplaced}）。
      *
      * <p><b>一次 CAS，不重试</b>：内容就是压缩算出来的那一份；重试等于拿旧内容覆盖别人在这期间写入的
      * 新消息。版本或代次与基线不符 ⇒ 放弃（返回 {@code false}），调用方记 WARN + W1，下一轮重算。
@@ -739,7 +739,7 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
      * 脚本（比对版本/代次 → 覆盖 → 推进版本），因此清空守卫、TTL、Cluster 同槽都不变。
      */
     @Override
-    public boolean replaceWindow(String conversationId, MemoryWindowSnapshot baseline, List<Message> messages) {
+    public boolean isWindowReplaced(String conversationId, MemoryWindowSnapshot baseline, List<Message> messages) {
         if (baseline == null) {
             throw new IllegalArgumentException("whole-window write-back requires the window snapshot taken during compaction"
                     + " (otherwise concurrent rewrites cannot be detected)");

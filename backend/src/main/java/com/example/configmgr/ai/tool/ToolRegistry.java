@@ -99,7 +99,7 @@ public class ToolRegistry implements SmartInitializingSingleton {
 
     private void scanBean(Object bean) {
         Class<?> targetClass = AopUtils.getTargetClass(bean);
-        boolean hasToolAnnotation = scanToolMethods(targetClass);
+        boolean hasToolAnnotation = isToolMethodScanned(targetClass);
         try {
             var provider = MethodToolCallbackProvider.builder().toolObjects(bean).build();
             for (ToolCallback tc : provider.getToolCallbacks()) {
@@ -113,7 +113,7 @@ public class ToolRegistry implements SmartInitializingSingleton {
         }
     }
 
-    private boolean scanToolMethods(Class<?> cls) {
+    private boolean isToolMethodScanned(Class<?> cls) {
         boolean hasToolAnnotation = false;
         for (Method method : cls.getDeclaredMethods()) {
             Tool toolAnn = method.getAnnotation(Tool.class);

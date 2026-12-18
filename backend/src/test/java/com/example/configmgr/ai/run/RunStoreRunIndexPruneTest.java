@@ -84,11 +84,11 @@ class RunStoreRunIndexPruneTest {
 	void staleReaderCannotRemoveACandidateWhoseScoreMoved() {
 		seedDue(TENANT_A, USER_A, LIVE, 500L);
 
-		assertThat(this.store.removeRecoveryCandidate(LIVE, TENANT_A, USER_A, 999L))
+		assertThat(this.store.isRecoveryCandidateRemoved(LIVE, TENANT_A, USER_A, 999L))
 			.as("score 不符 ⇒ 不摘").isFalse();
 		assertThat(dueMembers()).containsExactly(member(TENANT_A, USER_A, LIVE));
 
-		assertThat(this.store.removeRecoveryCandidate(LIVE, TENANT_A, USER_A, 500L)).isTrue();
+		assertThat(this.store.isRecoveryCandidateRemoved(LIVE, TENANT_A, USER_A, 500L)).isTrue();
 		assertThat(dueMembers()).isEmpty();
 	}
 

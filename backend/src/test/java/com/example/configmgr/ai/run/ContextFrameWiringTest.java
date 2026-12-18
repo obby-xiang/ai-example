@@ -205,9 +205,9 @@ class ContextFrameWiringTest {
 		out.start(SESSION_ID);
 		out.context(Map.of("level", "L1", "before", 90000, "after", 60000, "turns", 0, "lostTokens", 0, "reason",
 				"l1_tool_result_clearing", "est", false));
-		out.textStart();
+		out.isTextStarted();
 		out.delta("好的");
-		out.textEnd(2);
+		out.isTextEnded(2);
 		out.done(Map.of("promptTokens", 60000, "completionTokens", 10, "totalTokens", 60010, "est", false, "source",
 				"stream", "frames", 1, "dirty", 0), "test-model", Map.of("cancelled", false),
 				Map.of("usedTokens", 60000, "limitTokens", 128000, "percent", 46.9, "level", "L1", "est", false,

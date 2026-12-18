@@ -89,13 +89,13 @@ public class RedisResumeNotifyBus implements ResumeNotifyBus {
             return null;
         }
         ListenerHandle handle = new ListenerHandle(listener, channel, runId);
-        if (!attachListener(target, handle)) {
+        if (!isListenerAttached(target, handle)) {
             return null;
         }
         return handle;
     }
 
-    private boolean attachListener(RedisMessageListenerContainer target, ListenerHandle handle) {
+    private boolean isListenerAttached(RedisMessageListenerContainer target, ListenerHandle handle) {
         CompletableFuture<Boolean> attached = new CompletableFuture<>();
         try {
             this.dispatchExecutor.execute(() -> runAttach(target, handle, attached));
@@ -105,7 +105,7 @@ public class RedisResumeNotifyBus implements ResumeNotifyBus {
                     handle.channel, handle.runId, ex);
             return false;
         }
-        return awaitAttach(attached, handle);
+        return isAttachAwaited(attached, handle);
     }
 
     private void runAttach(RedisMessageListenerContainer target, ListenerHandle handle,
@@ -128,7 +128,7 @@ public class RedisResumeNotifyBus implements ResumeNotifyBus {
         }
     }
 
-    private boolean awaitAttach(CompletableFuture<Boolean> attached, ListenerHandle handle) {
+    private boolean isAttachAwaited(CompletableFuture<Boolean> attached, ListenerHandle handle) {
         try {
             boolean ok = Boolean.TRUE.equals(attached.get(SUBSCRIBE_WAIT_MS, TimeUnit.MILLISECONDS));
             if (!ok) {

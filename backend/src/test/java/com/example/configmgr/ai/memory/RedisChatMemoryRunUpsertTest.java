@@ -75,9 +75,9 @@ class RedisChatMemoryRunUpsertTest {
 
 	@Test
 	void earlierRunConvergingAfterTheLaterOneKeepsBothRounds() {
-		this.repository.upsertRun(CID, B, history("B问", "B答"), WINDOW, true);
+		this.repository.isRunUpserted(CID, B, history("B问", "B答"), WINDOW, true);
 
-		this.repository.upsertRun(CID, A, history("A问", "A答"), WINDOW, true);
+		this.repository.isRunUpserted(CID, A, history("A问", "A答"), WINDOW, true);
 
 		assertThat(texts(this.repository.findByConversationId(CID)))
 			.as("A 后收敛不得删掉 B 的成功轮，顺序按本轮起点")
@@ -86,9 +86,9 @@ class RedisChatMemoryRunUpsertTest {
 
 	@Test
 	void laterRunConvergingLastKeepsTheEarlierRound() {
-		this.repository.upsertRun(CID, A, history("A问", "A答"), WINDOW, true);
+		this.repository.isRunUpserted(CID, A, history("A问", "A答"), WINDOW, true);
 
-		this.repository.upsertRun(CID, B, history("B问", "B答"), WINDOW, true);
+		this.repository.isRunUpserted(CID, B, history("B问", "B答"), WINDOW, true);
 
 		assertThat(texts(this.repository.findByConversationId(CID))).containsExactly("A问", "A答", "B问", "B答");
 	}
@@ -97,9 +97,9 @@ class RedisChatMemoryRunUpsertTest {
 	void cancelledRoundAndSuccessfulRoundBothSurvive() {
 		List<Message> cancelled = List.of(new UserMessage("A问"),
 				AssistantMessage.builder().content("A 的半截").properties(java.util.Map.of("stopped", true)).build());
-		this.repository.upsertRun(CID, A, cancelled, WINDOW, true);
+		this.repository.isRunUpserted(CID, A, cancelled, WINDOW, true);
 
-		this.repository.upsertRun(CID, B, history("B问", "B答"), WINDOW, true);
+		this.repository.isRunUpserted(CID, B, history("B问", "B答"), WINDOW, true);
 
 		List<Message> window = this.repository.findByConversationId(CID);
 		assertThat(texts(window)).containsExactly("A问", "A 的半截", "B问", "B答");
@@ -110,10 +110,10 @@ class RedisChatMemoryRunUpsertTest {
 
 	@Test
 	void advisorAppendsAreScopedToTheirOwnRun() {
-		this.repository.upsertRun(CID, A, List.of(new UserMessage("A问")), WINDOW, true);
-		this.repository.upsertRun(CID, A, List.of(AssistantMessage.builder().content("A答").build()), WINDOW, false);
+		this.repository.isRunUpserted(CID, A, List.of(new UserMessage("A问")), WINDOW, true);
+		this.repository.isRunUpserted(CID, A, List.of(AssistantMessage.builder().content("A答").build()), WINDOW, false);
 
-		this.repository.upsertRun(CID, B, List.of(new UserMessage("B问")), WINDOW, false);
+		this.repository.isRunUpserted(CID, B, List.of(new UserMessage("B问")), WINDOW, false);
 
 		assertThat(texts(this.repository.findByConversationId(CID))).containsExactly("A问", "A答", "B问");
 	}
@@ -131,10 +131,10 @@ class RedisChatMemoryRunUpsertTest {
 			}
 			// 另一实例（同一 Redis、同一身份）在本次 CAS 之前写下 B 的整轮。
 			new RedisChatMemoryRepository(this.fake.redis, this.codec, Duration.ofHours(6))
-				.upsertRun(CID, B, history("B问", "B答"), WINDOW, true);
+				.isRunUpserted(CID, B, history("B问", "B答"), WINDOW, true);
 		};
 
-		this.repository.upsertRun(CID, A, history("A问", "A答"), WINDOW, true);
+		this.repository.isRunUpserted(CID, A, history("A问", "A答"), WINDOW, true);
 
 		assertThat(texts(this.repository.findByConversationId(CID)))
 			.as("CAS 落空后必须重读再合并：冲突不得变成覆盖或丢弃")
@@ -153,7 +153,7 @@ class RedisChatMemoryRunUpsertTest {
 	 */
 	@Test
 	void writerThatReadBeforeAClearCannotRestoreTheClearedHistory() {
-		this.repository.upsertRun(CID, A, history("A问", "A答"), WINDOW, true);
+		this.repository.isRunUpserted(CID, A, history("A问", "A答"), WINDOW, true);
 		// 本轮收敛会带上本轮的新消息（真的会写）；窗口没变时的"等值早退"不走 CAS，测不到交错
 		List<Message> inFlightHistory = new ArrayList<>(this.repository.findByConversationId(CID));
 		inFlightHistory.add(new UserMessage("A续问"));
@@ -167,7 +167,7 @@ class RedisChatMemoryRunUpsertTest {
 			this.repository.deleteByConversationId(CID);
 		};
 
-		boolean written = this.repository.upsertRun(CID, A, inFlightHistory, WINDOW, true);
+		boolean written = this.repository.isRunUpserted(CID, A, inFlightHistory, WINDOW, true);
 
 		assertThat(written).as("清空发生在本次写回的 CAS 之前 ⇒ 这一笔必须放弃").isFalse();
 		assertThat(this.repository.findByConversationId(CID)).as("被清空的历史不得复活").isEmpty();
@@ -181,7 +181,7 @@ class RedisChatMemoryRunUpsertTest {
 	 */
 	@Test
 	void clearDuringCasRetryAlsoAbortsInsteadOfRestoringHistory() {
-		this.repository.upsertRun(CID, A, history("A问", "A答"), WINDOW, true);
+		this.repository.isRunUpserted(CID, A, history("A问", "A答"), WINDOW, true);
 		List<Message> inFlightHistory = new ArrayList<>(this.repository.findByConversationId(CID));
 		inFlightHistory.add(new UserMessage("A续问"));
 		inFlightHistory.add(AssistantMessage.builder().content("A续答").build());
@@ -195,7 +195,7 @@ class RedisChatMemoryRunUpsertTest {
 				int attempt = attempts.incrementAndGet();
 				if (attempt == 1) {
 					// 另一实例先落地 ⇒ 本次 CAS 落空，进入重试
-					new RedisChatMemoryRepository(this.fake.redis, this.codec, Duration.ofHours(6)).upsertRun(CID, C,
+					new RedisChatMemoryRepository(this.fake.redis, this.codec, Duration.ofHours(6)).isRunUpserted(CID, C,
 							history("C问", "C答"), WINDOW, true);
 				}
 				else if (attempt == 2) {
@@ -208,7 +208,7 @@ class RedisChatMemoryRunUpsertTest {
 			}
 		};
 
-		boolean written = this.repository.upsertRun(CID, A, inFlightHistory, WINDOW, true);
+		boolean written = this.repository.isRunUpserted(CID, A, inFlightHistory, WINDOW, true);
 
 		assertThat(attempts.get()).as("前置：第一次 CAS 确实被并发写顶掉、走到了重试").isGreaterThanOrEqualTo(2);
 		assertThat(written).as("清空之后的任何一次重试都不得落地").isFalse();
@@ -223,12 +223,12 @@ class RedisChatMemoryRunUpsertTest {
 	 */
 	@Test
 	void replaceWindowAbandonsWhenAnotherWriterLandsAfterTheBaseline() {
-		this.repository.upsertRun(CID, A, history("A问", "A答"), WINDOW, true);
+		this.repository.isRunUpserted(CID, A, history("A问", "A答"), WINDOW, true);
 		MemoryWindowSnapshot baseline = this.repository.readWindow(CID);
 		// 压缩期间：另一条 run 写下自己的成功轮
-		this.repository.upsertRun(CID, B, history("B问", "B答"), WINDOW, true);
+		this.repository.isRunUpserted(CID, B, history("B问", "B答"), WINDOW, true);
 
-		boolean applied = this.repository.replaceWindow(CID, baseline,
+		boolean applied = this.repository.isWindowReplaced(CID, baseline,
 				List.of(new UserMessage("压缩算出的旧内容"), new AssistantMessage("压缩算出的旧回答")));
 
 		assertThat(applied).as("基线已被改写 ⇒ 放弃本次整窗写回（不重试、不覆盖）").isFalse();
@@ -239,12 +239,12 @@ class RedisChatMemoryRunUpsertTest {
 	/** 基线仍成立时整窗写回原样落地（L1 占位/L2 摘要/L3 裁轮都依赖它）。 */
 	@Test
 	void replaceWindowLandsTheWholeWindowWhenTheBaselineIsStillCurrent() {
-		this.repository.upsertRun(CID, A, history("A问", "A答"), WINDOW, true);
+		this.repository.isRunUpserted(CID, A, history("A问", "A答"), WINDOW, true);
 		MemoryWindowSnapshot baseline = this.repository.readWindow(CID);
-		this.repository.upsertRun(CID, B, history("B问", "B答"), WINDOW, true);
+		this.repository.isRunUpserted(CID, B, history("B问", "B答"), WINDOW, true);
 		MemoryWindowSnapshot current = this.repository.readWindow(CID);
 
-		boolean applied = this.repository.replaceWindow(CID, current,
+		boolean applied = this.repository.isWindowReplaced(CID, current,
 				List.of(new UserMessage("[压缩摘要]"), new UserMessage("保留的问题")));
 
 		assertThat(applied).isTrue();
@@ -265,7 +265,7 @@ class RedisChatMemoryRunUpsertTest {
 		this.fake.lists.put(this.repository.keyFor(CID), new CopyOnWriteArrayList<>(this.codec
 			.serializeAll(List.of(new UserMessage("旧会话问题"), new AssistantMessage("旧会话回答")))));
 
-		this.repository.upsertRun(CID, B, history("B问", "B答"), WINDOW, true);
+		this.repository.isRunUpserted(CID, B, history("B问", "B答"), WINDOW, true);
 
 		List<Message> window = this.repository.findByConversationId(CID);
 		assertThat(texts(window)).as("无归属旧消息必须保留").containsExactly("旧会话问题", "旧会话回答", "B问", "B答");
@@ -282,7 +282,7 @@ class RedisChatMemoryRunUpsertTest {
 		List<Message> incoming = new ArrayList<>(this.repository.findByConversationId(CID));
 		incoming.addAll(history("B问", "B答"));
 
-		this.repository.upsertRun(CID, B, incoming, WINDOW, true);
+		this.repository.isRunUpserted(CID, B, incoming, WINDOW, true);
 
 		assertThat(texts(this.repository.findByConversationId(CID))).as("旧消息只能出现一次")
 			.containsExactly("旧会话问题", "旧会话回答", "B问", "B答");
@@ -297,8 +297,8 @@ class RedisChatMemoryRunUpsertTest {
 		List<Message> bIncoming = new ArrayList<>(this.repository.findByConversationId(CID));
 		bIncoming.addAll(history("B问", "B答"));
 
-		this.repository.upsertRun(CID, A, aIncoming, WINDOW, true);
-		this.repository.upsertRun(CID, B, bIncoming, WINDOW, true);
+		this.repository.isRunUpserted(CID, A, aIncoming, WINDOW, true);
+		this.repository.isRunUpserted(CID, B, bIncoming, WINDOW, true);
 
 		List<Message> window = this.repository.findByConversationId(CID);
 		assertThat(texts(window)).as("stale incoming 不得把已被其他 run 收养的旧消息再盖一次")
@@ -312,20 +312,20 @@ class RedisChatMemoryRunUpsertTest {
 	/** 清空是"清历史"不是"封会话"：之后的新轮必须能重新写（tombstone 只让清空前的写者失效）。 */
 	@Test
 	void aNewRunCanWriteAgainAfterTheHistoryWasCleared() {
-		this.repository.upsertRun(CID, A, history("A问", "A答"), WINDOW, true);
+		this.repository.isRunUpserted(CID, A, history("A问", "A答"), WINDOW, true);
 
 		this.repository.deleteByConversationId(CID);
 
-		assertThat(this.repository.upsertRun(CID, B, history("B问", "B答"), WINDOW, true)).isTrue();
+		assertThat(this.repository.isRunUpserted(CID, B, history("B问", "B答"), WINDOW, true)).isTrue();
 		assertThat(texts(this.repository.findByConversationId(CID))).containsExactly("B问", "B答");
 	}
 
 	@Test
 	void emptyRunConvergeRemovesOnlyItsOwnBlock() {
-		this.repository.upsertRun(CID, A, history("A问", "A答"), WINDOW, true);
-		this.repository.upsertRun(CID, B, history("B问", "B答"), WINDOW, true);
+		this.repository.isRunUpserted(CID, A, history("A问", "A答"), WINDOW, true);
+		this.repository.isRunUpserted(CID, B, history("B问", "B答"), WINDOW, true);
 
-		this.repository.upsertRun(CID, A, List.of(), WINDOW, true);
+		this.repository.isRunUpserted(CID, A, List.of(), WINDOW, true);
 
 		assertThat(texts(this.repository.findByConversationId(CID))).as("空窗收敛不得清掉 B 的成功轮")
 			.containsExactly("B问", "B答");
@@ -334,9 +334,9 @@ class RedisChatMemoryRunUpsertTest {
 
 	@Test
 	void emptyRunConvergeWithNoOtherBlocksDeletesTheSessionWindow() {
-		this.repository.upsertRun(CID, A, history("A问", "A答"), WINDOW, true);
+		this.repository.isRunUpserted(CID, A, history("A问", "A答"), WINDOW, true);
 
-		this.repository.upsertRun(CID, A, List.of(), WINDOW, true);
+		this.repository.isRunUpserted(CID, A, List.of(), WINDOW, true);
 
 		assertThat(this.repository.hasLiveMemory(CID)).isFalse();
 	}
@@ -347,8 +347,8 @@ class RedisChatMemoryRunUpsertTest {
 				toolCall("A2", "ca2"), toolResult("ca2", "R2"), AssistantMessage.builder().content("A答").build());
 		List<Message> bHistory = List.of(new UserMessage("B问"), AssistantMessage.builder().content("B答").build());
 
-		this.repository.upsertRun(CID, A, aHistory, 5, true);
-		this.repository.upsertRun(CID, B, bHistory, 5, true);
+		this.repository.isRunUpserted(CID, A, aHistory, 5, true);
+		this.repository.isRunUpserted(CID, B, bHistory, 5, true);
 
 		List<Message> window = this.repository.findByConversationId(CID);
 		assertThat(window.size()).isLessThanOrEqualTo(5);
@@ -366,8 +366,8 @@ class RedisChatMemoryRunUpsertTest {
 		RedisChatMemoryRepository otherInstance = new RedisChatMemoryRepository(this.fake.redis, this.codec,
 				Duration.ofHours(6));
 
-		otherInstance.upsertRun(CID, A, history("A问", "A答"), WINDOW, true);
-		this.repository.upsertRun(CID, B, history("B问", "B答"), WINDOW, true);
+		otherInstance.isRunUpserted(CID, A, history("A问", "A答"), WINDOW, true);
+		this.repository.isRunUpserted(CID, B, history("B问", "B答"), WINDOW, true);
 
 		assertThat(this.repository.keyFor(CID)).isEqualTo("chat:mem:1:101:{" + CID + "}");
 		assertThat(this.fake.lists).containsKey(this.repository.keyFor(CID));
@@ -381,7 +381,7 @@ class RedisChatMemoryRunUpsertTest {
 		assertThat(texts(this.repository.findByConversationId(CID))).containsExactly("A问", "A答", "B问", "B答");
 
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(2L, 202L)) {
-			new RedisChatMemoryRepository(this.fake.redis, this.codec, Duration.ofHours(6)).upsertRun(CID, A,
+			new RedisChatMemoryRepository(this.fake.redis, this.codec, Duration.ofHours(6)).isRunUpserted(CID, A,
 					history("别人的问", "别人的答"), WINDOW, true);
 		}
 		assertThat(texts(this.repository.findByConversationId(CID))).as("另一身份写的是另一份窗口")
@@ -427,14 +427,14 @@ class RedisChatMemoryRunUpsertTest {
 		this.repository.setActiveRunLookup(id -> {
 			throw new IllegalStateException("lookup down");
 		});
-		this.repository.upsertRun(skipCid, A, longHistory, 2, true);
+		this.repository.isRunUpserted(skipCid, A, longHistory, 2, true);
 		assertThat(texts(this.repository.findByConversationId(skipCid)))
 			.as("活跃 run 查询失败 = 本轮跳过裁剪（保留全部消息）")
 			.containsExactly("Q1", "A1", "Q2", "A2", "Q3", "A3");
 
 		String trimCid = CID + "-lookup-empty";
 		this.repository.setActiveRunLookup(id -> Set.of());
-		this.repository.upsertRun(trimCid, A, longHistory, 2, true);
+		this.repository.isRunUpserted(trimCid, A, longHistory, 2, true);
 		assertThat(texts(this.repository.findByConversationId(trimCid)))
 			.as("明确空活跃集 = 正常裁剪")
 			.containsExactly("Q3", "A3");

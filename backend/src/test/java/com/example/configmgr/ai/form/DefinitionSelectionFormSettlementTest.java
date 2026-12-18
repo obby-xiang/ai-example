@@ -214,7 +214,7 @@ class DefinitionSelectionFormSettlementTest {
 		assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.REJECTED);
 		assertThat(onlyPending().getStatus()).as("拒绝不改状态：用户修正后还能再提交").isEqualTo(
 				PendingToolCall.PENDING);
-		assertThat(this.form.parkSelectDefinitionsIfDue(RUN_ID, wizardContext(Map.of()), List.of(onlyPending()),
+		assertThat(this.form.hasParkedSelectDefinitionsIfDue(RUN_ID, wizardContext(Map.of()), List.of(onlyPending()),
 				List.of(new UserMessage("next")))).isFalse();
 		verify(this.emitter, never()).frontendToolResult(any(PendingToolCall.class), anyString());
 	}
@@ -228,7 +228,7 @@ class DefinitionSelectionFormSettlementTest {
 
 		assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.REJECTED);
 		assertThat(onlyPending().getStatus()).isEqualTo(PendingToolCall.PENDING);
-		assertThat(this.form.parkSelectDefinitionsIfDue(RUN_ID, wizardContext(Map.of()), List.of(onlyPending()),
+		assertThat(this.form.hasParkedSelectDefinitionsIfDue(RUN_ID, wizardContext(Map.of()), List.of(onlyPending()),
 				List.of(new UserMessage("next")))).isFalse();
 	}
 
@@ -241,7 +241,7 @@ class DefinitionSelectionFormSettlementTest {
 				selectionResult("CURRENCY"), "unit-test");
 
 		// 模型可能再次导航到同一任务：宿主不得再弹一张（同一缺口只问一次）
-		boolean parkedAgain = this.form.parkIfDue(RUN_ID, wizardContext(java.util.Map.of()),
+		boolean parkedAgain = this.form.hasParkedIfDue(RUN_ID, wizardContext(java.util.Map.of()),
 				List.of(navigateTo(TASK_ID)), List.of(new UserMessage("继续")));
 
 		assertThat(parkedAgain).isFalse();
@@ -265,7 +265,7 @@ class DefinitionSelectionFormSettlementTest {
 		GateCalls.submit(this.gate, RUN_ID, DefinitionSelectionForm.toolCallId(RUN_ID, TASK_ID), "", "unit-test", true);
 		PendingToolCall cancelled = onlyPending();
 
-		assertThat(this.form.parkSelectDefinitionsIfDue(RUN_ID, wizardContext(Map.of()), List.of(cancelled),
+		assertThat(this.form.hasParkedSelectDefinitionsIfDue(RUN_ID, wizardContext(Map.of()), List.of(cancelled),
 				List.of(new UserMessage("next")))).isFalse();
 		verifyNoInteractions(this.taskService, this.jobService);
 		assertThat(this.store.pendingsLenient(RUN_ID)).noneMatch(pending ->
@@ -290,7 +290,7 @@ class DefinitionSelectionFormSettlementTest {
 		extra.put(com.example.configmgr.ai.slot.TaskSlots.EXTRA_KEY,
 				new com.example.configmgr.ai.slot.TaskSlots("EXPORT", List.of("CURRENCY")).toMap());
 
-		assertThat(this.form.parkIfDue(RUN_ID, wizardContext(extra), List.of(navigateTo(TASK_ID)),
+		assertThat(this.form.hasParkedIfDue(RUN_ID, wizardContext(extra), List.of(navigateTo(TASK_ID)),
 				List.of(new UserMessage("next")))).isFalse();
 		assertThat(this.store.pendingsLenient(RUN_ID)).hasSize(2)
 				.noneMatch(pending -> com.example.configmgr.ai.tool.AiToolNames.START_EXPORT.equals(pending.getName()));
@@ -311,7 +311,7 @@ class DefinitionSelectionFormSettlementTest {
 		}
 
 		installExportStartForm();
-		assertThat(this.form.parkSelectDefinitionsIfDue(RUN_ID, wizardContext(Map.of()), List.of(submitted),
+		assertThat(this.form.hasParkedSelectDefinitionsIfDue(RUN_ID, wizardContext(Map.of()), List.of(submitted),
 				List.of(new UserMessage("next")))).isTrue();
 		PendingToolCall launch = pending(ExportStartForm.toolCallId(RUN_ID, TASK_ID));
 		assertThat(launch.getName()).isEqualTo(com.example.configmgr.ai.tool.AiToolNames.START_EXPORT);
@@ -406,7 +406,7 @@ class DefinitionSelectionFormSettlementTest {
 	}
 
 	private boolean park() {
-		return this.form.parkIfDue(RUN_ID, wizardContext(Map.of()), List.of(navigateTo(TASK_ID)),
+		return this.form.hasParkedIfDue(RUN_ID, wizardContext(Map.of()), List.of(navigateTo(TASK_ID)),
 				List.of(new UserMessage("帮我新建一个导出任务")));
 	}
 

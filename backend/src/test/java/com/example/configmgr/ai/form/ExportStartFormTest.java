@@ -415,7 +415,7 @@ class ExportStartFormTest {
                 .isEqualTo(this.mapper.readTree("[\"CURRENCY\"]"));
         assertThat(document.path("form").path("fields").get(0).path("defaultValue"))
                 .isEqualTo(this.mapper.readTree("[\"DOC_TYPE\"]"));
-        assertThat(this.selectionForm.parkSelectDefinitionsIfDue(RUN_ID, selectionContext(List.of("CURRENCY")),
+        assertThat(this.selectionForm.hasParkedSelectDefinitionsIfDue(RUN_ID, selectionContext(List.of("CURRENCY")),
                 List.of(navigateTo()), List.of(new UserMessage("next"))))
                 .as("known definitions must wait for the visible selection card instead of auto-selection")
                 .isFalse();

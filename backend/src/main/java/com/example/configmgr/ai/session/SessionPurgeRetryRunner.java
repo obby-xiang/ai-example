@@ -42,7 +42,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * （摘掉发现项、台账保留）；</li>
  * <li>每会话最多 {@value #MAX_ATTEMPTS} 次自动尝试；退避由 {@link SessionPurgePendingStore} 指数封顶；
  * <b>耗尽且不再自动执行</b> ⇒ owner-CAS 把 nextAt 推到 24h + 确定性抖动未来并<b>摘掉全局 due 成员</b>
- * （{@link SessionPurgePendingStore#retireExhausted}）—— durable 台账保留（守卫仍有效、绝不伪装完成），
+ * （{@link SessionPurgePendingStore#isExhaustedRetired}）—— durable 台账保留（守卫仍有效、绝不伪装完成），
  * 但不再每 5 分钟回到到期队头，也不再随永久失败会话撑大全局 ZSET；手动 DELETE 经
  * {@link SessionPurgePendingStore#register} 重置为 now（耗尽的 attempts 归零）并重新写入到期项，仍可推进；</li>
  * <li>调度周期 {@code 30s}，不做实时轮询；<b>周期注册本身可关</b>
@@ -369,7 +369,7 @@ public class SessionPurgeRetryRunner {
             }
         }
         try {
-            this.leases.release(lease);
+            this.leases.isReleased(lease);
         } catch (RuntimeException ex) {
             log.warn("Failed to release session purge retry lock (TTL self-clears)", ex);
         }
@@ -454,7 +454,7 @@ public class SessionPurgeRetryRunner {
     private boolean isRetireExhausted(SessionPurgePendingStore.Pending pending, long nextAtMs) {
         // 改期写的是该台账自己的键（purgeId 条件 CAS）：必须按记录恢复身份。
         try (RequestContextUtils.SafeCloseable ignored = scopeOf(pending)) {
-            return this.pendingStore.retireExhausted(pending.sessionId(), pending.purgeId(), nextAtMs);
+            return this.pendingStore.isExhaustedRetired(pending.sessionId(), pending.purgeId(), nextAtMs);
         }
     }
 

@@ -51,7 +51,7 @@ import java.util.function.BooleanSupplier;
  * 再 {@code SET PX} 租约 —— 新租约创建成功即围栏旧 owner（旧 owner 不再等到新 owner 首写才失败）。
  * 整段是一个原子步（计数器先死也能自愈）；无 hash tag 的租约（资源锁）走单键变体 + 脚本外取号
  * （它们的 epoch 不参与 fencing）；</li>
- * <li><b>续</b>（{@link #renew}）与<b>放</b>（{@link #release}）：Lua 内 {@code GET} 比对
+ * <li><b>续</b>（{@link #isRenewed}）与<b>放</b>（{@link #isReleased}）：Lua 内 {@code GET} 比对
  * {@code <epoch>|<owner>} 后再 {@code PEXPIRE} / {@code DEL}。这正是
  * {@code ResumeService#releaseResumeLock}（GET → Java 比对 → DEL）缺陷的根治点：
  * 比对与删除之间租约可能已过期并被别的实例重抢，非原子实现会<b>删掉别人的租约</b>；</li>
@@ -60,7 +60,7 @@ import java.util.function.BooleanSupplier;
  * 只有显式无 Redis 的 legacy 装配才可使用进程内互斥；</li>
  * <li><b>续租调度</b>（{@link #markDriving}）：内置<b>小型有界调度池</b>（固定 2~4 条线程，
  * {@link java.util.concurrent.ScheduledThreadPoolExecutor}，随 Bean 销毁关闭）按 {@code app.ai.lease.renew-interval}（默认 10s）续租，
- * 直到 {@link #release}；单条慢命令只占一条线程，不会让其它轮次的续租跟着过期。
+ * 直到 {@link #isReleased}；单条慢命令只占一条线程，不会让其它轮次的续租跟着过期。
  * 续租<b>确定丢租</b>（脚本判 {@code <epoch>|<owner>} 不匹配）才放弃进程内视图；设施不可确认
  * （{@link RenewOutcome#UNAVAILABLE}）保留视图并转只读，下一拍重试。</li>
  * </ul>
@@ -475,7 +475,7 @@ public class LeaseService {
         }
         TenantUser identity = identityHint != null ? identityHint : ref.identity();
         try {
-            listener.register(identity, ref.runId(), lease.owner(), lease.epoch());
+            listener.isRegistered(identity, ref.runId(), lease.owner(), lease.epoch());
         } catch (RuntimeException ex) {
             log.warn("resume notify register failed key={} owner={} epoch={} (continuing without notification)",
                     lease.key(), lease.owner(), lease.epoch(), ex);
@@ -587,7 +587,7 @@ public class LeaseService {
      * 墓碑只由成功 {@code acquire}（同 owner 重新持有）或成功 {@code release}（自愿归还）清除。
      *
      * <p>只有带 hash tag / fence 的 run 租约会写入本表；无 tag 周期资源锁不参与写权限判定，
-     * 不为唯一 owner 留墓碑，其释放异常视图在 {@link #release(Lease)} 中确定性清理。</p>
+     * 不为唯一 owner 留墓碑，其释放异常视图在 {@link #isReleased(Lease)} 中确定性清理。</p>
      *
      * <h2>生命周期边界（如实登记）</h2>
      * <ul>
@@ -943,7 +943,7 @@ public class LeaseService {
      * <p>本重载只回答 true/false。需要区分"确定丢租"与"设施不可用"的调用方用
      * {@link #renewState} —— 两者在布尔面上都是 false，但可写性/恢复路径不同。
      */
-    public boolean renew(Lease lease, Duration ttl) {
+    public boolean isRenewed(Lease lease, Duration ttl) {
         return renewState(lease, ttl) == RenewOutcome.RENEWED;
     }
 
@@ -995,7 +995,7 @@ public class LeaseService {
     /**
      * 释放：句柄必须有创建权，且现值仍是自己那一任才删（错 epoch / 错 owner 不删别人的租约）。
      */
-    public boolean release(Lease lease) {
+    public boolean isReleased(Lease lease) {
         if (lease == null || !lease.created()) {
             return false;
         }
@@ -1048,16 +1048,16 @@ public class LeaseService {
     /**
      * 释放"本进程持有的"租约（未持有返回 false，不触 Redis）。
      */
-    public boolean releaseIfHeld(String key) {
-        return releaseIfHeld(key, this.instanceId);
+    public boolean isReleasedIfHeld(String key) {
+        return isReleasedIfHeld(key, this.instanceId);
     }
 
     /**
-     * 带 owner 的 {@link #releaseIfHeld(String)}（只放这个 owner 那一任）。
+     * 带 owner 的 {@link #isReleasedIfHeld(String)}（只放这个 owner 那一任）。
      */
-    public boolean releaseIfHeld(String key, String owner) {
+    public boolean isReleasedIfHeld(String key, String owner) {
         Lease lease = key == null ? null : this.held.get(viewKey(key, owner(owner)));
-        return lease != null && release(lease);
+        return lease != null && isReleased(lease);
     }
 
     /**
@@ -1169,7 +1169,7 @@ public class LeaseService {
      * "设施其实刚刚已经坏了"的 {@code true}。探针在飞时（抢不到节流令牌 / 未出结论）同样返回
      * 缓存值 —— 此时缓存已被失败观测置假，结果是"状态不可知 ⇒ 只读"，不会放大成可写。
      *
-     * <p><b>唯一的例外</b>：探针被<b>本线程的中断</b>打断（{@link #probeFacility()} 返回 {@code null}）。
+     * <p><b>唯一的例外</b>：探针被<b>本线程的中断</b>打断（{@link #getFacilityProbe()} 返回 {@code null}）。
      * 那不是设施结论，既不写 {@code lastProbeOk} 也不留在节流窗口里 —— 只放掉节流令牌让下一个
      * 调用方（通常是别的线程）立刻重探，本次仍回答"不可知 ⇒ 只读"。否则一个被取消的线程就能
      * 替整个实例宣布"设施坏了"。
@@ -1186,7 +1186,7 @@ public class LeaseService {
         if (!this.lastHealthProbeMs.compareAndSet(last, now)) {
             return this.lastProbeOk;
         }
-        Boolean ok = probeFacility();
+        Boolean ok = getFacilityProbe();
         if (ok == null) {
             // 探针被本线程中断打断：不是设施结论。放掉节流令牌（下一个调用方立刻重探），
             // 本次按"状态不可知 ⇒ 只读"回答。
@@ -1293,7 +1293,7 @@ public class LeaseService {
      *
      * <p>登记失败（调度器已停机等）会<b>抛给调用方</b>：本方法不替调用方还租 —— 只有创建者
      * （{@code AcquireResult#created()}）才有释放权，创建者须在自己的 catch 里按所有权
-     * {@link #release(Lease)} 后再重抛，避免留下一段无人续租的租约。
+     * {@link #isReleased(Lease)} 后再重抛，避免留下一段无人续租的租约。
      */
     public void markDriving(Lease lease) {
         markDriving(lease, ALWAYS_ALIVE);
@@ -1492,7 +1492,7 @@ public class LeaseService {
                 log.info("renew liveness false, stopping renew and releasing lease key={} "
                                 + "owner={} epoch={} (driver gone: terminal/thread cleanup)",
                         lease.key(), lease.owner(), lease.epoch());
-                release(lease);
+                isReleased(lease);
                 stopDriving(lease);
                 return;
             }
@@ -1573,7 +1573,7 @@ public class LeaseService {
      * （Redis 恢复后需要能自己回绿）。中断线程上的失败同样只回答"这次探不出来"，不宣布设施坏。
      */
     public boolean isLeaseOk() {
-        return BooleanUtils.isTrue(probeFacility());
+        return BooleanUtils.isTrue(getFacilityProbe());
     }
 
     /**
@@ -1584,7 +1584,7 @@ public class LeaseService {
      * <p>为什么要三态：探针的结论会被 {@link #isFacilityHealthy()} 写进 1s 节流的 {@code lastProbeOk}。
      * 把"中断线程上的 PING 失败"当成设施结论，等于让一个被取消的线程替整个实例宣布"设施坏了"。
      */
-    private Boolean probeFacility() {
+    private Boolean getFacilityProbe() {
         try {
             String pong = this.redis.execute((RedisCallback<String>) RedisConnection::ping);
             boolean ok = pong != null && Strings.CI.equals("PONG", pong);
@@ -1608,7 +1608,7 @@ public class LeaseService {
         }
         // 优雅停机时把本进程仍持有的租约还掉：等 TTL 到期会让接管方白等一个续租周期
         for (Lease lease : List.copyOf(this.held.values())) {
-            release(lease);
+            isReleased(lease);
         }
         // 进程正在退出：墓碑随进程一起消失。不做 TTL 到期/容量淘汰式的"自动放行"——
         // 那会把 LOST 重新变成可写（见 ended 字段注）。

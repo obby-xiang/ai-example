@@ -132,7 +132,7 @@ class CapabilityRemovalToolDisclosureTest {
 				this.cancellations, this.beacon, this.watchdogExecutor);
 		ReflectionTestUtils.setField(this.service, "kbPromptSection", this.kbPromptSection);
 		ReflectionTestUtils.setField(this.service, "transcript", this.transcript);
-		when(this.transcript.append(anyString(), org.mockito.ArgumentMatchers.anyLong(),
+		when(this.transcript.isAppended(anyString(), org.mockito.ArgumentMatchers.anyLong(),
 				org.mockito.ArgumentMatchers.anyLong(), anyList(), org.mockito.ArgumentMatchers.anyLong()))
 				.thenReturn(true);
 		when(this.transcript.readPage(anyString(), org.mockito.ArgumentMatchers.anyLong(),
@@ -145,7 +145,7 @@ class CapabilityRemovalToolDisclosureTest {
 		when(this.cancellations.onCancel(any(), any())).thenReturn(() -> {
 		});
 		when(this.chatMemory.get(SESSION_ID)).thenReturn(List.of());
-		when(this.sessionService.ensure(SESSION_ID)).thenReturn(true);
+		when(this.sessionService.hasExistingSession(SESSION_ID)).thenReturn(true);
 		when(this.providerRegistry.isUserParamsAllowed()).thenReturn(true);
 		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
 		snapshot.setContext(AiContext.empty().toMap());

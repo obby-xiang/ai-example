@@ -159,7 +159,7 @@ class ResumeSessionGateTest {
 		assertThat(resumedValue).as("续跑用自己的 token 接管同一轮的锁").contains("|");
 
 		// 首轮那条迟到的 finally（token = runId）不许删新持有者的锁
-		assertThat(this.gate.release(SESSION_ID, RUN_ID, RUN_ID)).isFalse();
+		assertThat(this.gate.isReleased(SESSION_ID, RUN_ID, RUN_ID)).isFalse();
 		assertThat(this.locks.get(lockKey)).isEqualTo(resumedValue);
 		assertThat(this.gate.currentRunId(SESSION_ID)).isEqualTo(RUN_ID);
 		// 旧 token 也不许替新持有者续命

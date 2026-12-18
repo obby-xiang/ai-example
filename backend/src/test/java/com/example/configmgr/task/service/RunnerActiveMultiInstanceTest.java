@@ -191,7 +191,7 @@ class RunnerActiveMultiInstanceTest {
         JobHeartbeatRegistry instanceA = newRegistry();
         String key = JobHeartbeatRegistry.RUNNER_ACTIVE_PREFIX + jobId;
 
-        instanceA.beginRunner(jobId);
+        instanceA.isRunnerBegun(jobId);
         redisStore.clear();
         instanceA.beat(jobId);
         assertThat(redisStore).containsKey(key);
@@ -206,7 +206,7 @@ class RunnerActiveMultiInstanceTest {
         when(valueOps.get(anyString())).thenThrow(new RedisConnectionFailureException("down"));
         JobHeartbeatRegistry instanceA = newRegistry();
 
-        assertThat(instanceA.beginRunner(jobId)).isFalse();
+        assertThat(instanceA.isRunnerBegun(jobId)).isFalse();
         assertThat(instanceA.isRunnerActive(jobId)).isFalse();
 
         // 登记失败后作业收为终态，Redis 仍不可读：删除必须 fail-closed，不能把“查不到”当成“没 runner”
@@ -265,7 +265,7 @@ class RunnerActiveMultiInstanceTest {
         running.setStatus(Job.JobStatus.RUNNING);
         Job seeded = jobRepository.saveAndFlush(running);
         JobHeartbeatRegistry instanceA = newRegistry();
-        instanceA.beginRunner(seeded.getId());
+        instanceA.isRunnerBegun(seeded.getId());
 
         assertThatThrownBy(() -> jobService.createAndStart(taskId, Job.JobType.EXPORT))
                 .as("在途旧作业的 runner 未退出仍阻新建")
@@ -287,7 +287,7 @@ class RunnerActiveMultiInstanceTest {
         seeded.setStatus(Job.JobStatus.RUNNING);
         seeded = jobRepository.saveAndFlush(seeded);
         JobHeartbeatRegistry instanceA = newRegistry();
-        instanceA.beginRunner(seeded.getId());
+        instanceA.isRunnerBegun(seeded.getId());
         // 看门狗随后把 DB 收为 FAILED（runner 线程仍活着）。
         seeded.setStatus(Job.JobStatus.FAILED);
         jobRepository.saveAndFlush(seeded);
@@ -356,7 +356,7 @@ class RunnerActiveMultiInstanceTest {
         long taskId = terminalTask();
         long jobId = forceRunning(taskId);
         JobHeartbeatRegistry instanceA = newRegistry();
-        instanceA.beginRunner(jobId);
+        instanceA.isRunnerBegun(jobId);
         instanceA.beat(jobId);
         Job job = jobRepository.findByTaskId(taskId).get(0);
         job.setStatus(Job.JobStatus.CANCELLED);
@@ -396,7 +396,7 @@ class RunnerActiveMultiInstanceTest {
         job.setStatus(Job.JobStatus.RUNNING);
         jobRepository.saveAndFlush(job);
         JobHeartbeatRegistry registry = newRegistry();
-        registry.beginRunner(job.getId());
+        registry.isRunnerBegun(job.getId());
         job.setStatus(Job.JobStatus.CANCELLED);
         jobRepository.saveAndFlush(job);
         return new AliveRunner(registry, job.getId());

@@ -119,7 +119,7 @@ class ResumeDriveFailureTerminalTest {
 			.doesNotContain("ProviderGoneException");
 		assertThat(snapshot.getInFlightToolCalls()).as("不再有挂起中的工具").isEmpty();
 		verify(this.emitter).error(eq(com.example.configmgr.common.ErrorCodes.AI_RESUME_FAILED), anyString());
-		verify(this.sessionGate).release(eq(SESSION_ID), eq(RUN_ID), anyString());
+		verify(this.sessionGate).isReleased(eq(SESSION_ID), eq(RUN_ID), anyString());
 	}
 
 	@Test
@@ -136,7 +136,7 @@ class ResumeDriveFailureTerminalTest {
 		assertThat(snapshot.getError())
 			.isEqualTo(com.example.configmgr.common.ErrorCodes.AI_RESUME_FAILED + "：续跑执行失败")
 			.doesNotContain("IllegalStateException");
-		verify(this.sessionGate).release(eq(SESSION_ID), eq(RUN_ID), anyString());
+		verify(this.sessionGate).isReleased(eq(SESSION_ID), eq(RUN_ID), anyString());
 	}
 
 	// ── 辅助 ────────────────────────────────────────────────────────────────

@@ -93,7 +93,7 @@ final class JobWatchdogSingleflightScenario implements ProductionScenario {
 		ExecutorService pool = Executors.newFixedThreadPool(2);
 		try {
 			P1ScenarioSupport.stage(support, dataset, "watchdog_owner_stale_fixture", () -> {
-				support.require(dataset, "owner_runner_started", owner.beginRunner(jobId), "real generation registered");
+				support.require(dataset, "owner_runner_started", owner.isRunnerBegun(jobId), "real generation registered");
 				P1ScenarioSupport.stopTicker(owner);
 				support.redis.delete(JobHeartbeatRegistry.BEAT_PREFIX + jobId);
 			});
@@ -169,7 +169,7 @@ final class JobWatchdogSingleflightScenario implements ProductionScenario {
 		ValidationIssueRepository issues = mock(ValidationIssueRepository.class);
 		JobWatchdog watchdog = new JobWatchdog(repository, judge, terminal, cancellations, issues, properties);
 		try {
-			support.require(dataset, "recheck_owner_started", owner.beginRunner(jobId), "second real generation registered");
+			support.require(dataset, "recheck_owner_started", owner.isRunnerBegun(jobId), "second real generation registered");
 			P1ScenarioSupport.stopTicker(owner);
 			support.redis.delete(JobHeartbeatRegistry.BEAT_PREFIX + jobId);
 			P1ScenarioSupport.stage(support, dataset, "watchdog_recheck_read_failure", () ->

@@ -137,14 +137,14 @@ public class KbCache {
         hash.put(F_SHA, StringUtils.defaultString(entry.sha()));
         hash.put(F_UPDATED, StringUtils.defaultString(entry.updatedAt()));
         hash.put(F_GENERATION, String.valueOf(fencedGeneration));
-        this.store.hashPutAllIfGenerationAtMost(docKey(docId), F_GENERATION, fencedGeneration, hash);
+        this.store.isHashPutAllIfGenerationAtMost(docKey(docId), F_GENERATION, fencedGeneration, hash);
     }
 
     /**
      * 内容未变但清单仍引用该文档时，只提升 fencing 代次；false = 正文已回收或属于更高代次。
      */
-    public boolean markDocGeneration(String docId, long generation) {
-        return this.store.hashPutFieldIfPresentAndValueAtMost(docKey(docId), F_GENERATION,
+    public boolean isDocGenerationMarked(String docId, long generation) {
+        return this.store.isHashPutFieldIfPresentAndValueAtMost(docKey(docId), F_GENERATION,
                 Math.max(0L, generation));
     }
 
@@ -160,8 +160,8 @@ public class KbCache {
     /**
      * 旧刷新不能删除更高代次重新写入的正文；false = 本键由新刷新所有，保留索引待其对账。
      */
-    public boolean deleteDoc(String docId, long generation) {
-        return this.store.deleteDocIfGenerationAtMost(docKey(docId), F_GENERATION, Math.max(0L, generation));
+    public boolean isDocDeleted(String docId, long generation) {
+        return this.store.isDocDeletedIfGenerationAtMost(docKey(docId), F_GENERATION, Math.max(0L, generation));
     }
 
     /**
@@ -234,11 +234,11 @@ public class KbCache {
     /**
      * 与正文同一道代次闸：旧回收不能摘掉新刷新刚重建的回收线索。
      */
-    public boolean removeDocId(String docId, long generation) {
+    public boolean isDocIdRemoved(String docId, long generation) {
         if (StringUtils.isBlank(docId)) {
             return true;
         }
-        return this.store.hashDeleteFieldIfValueAtMost(DOC_IDS_KEY, docId, Math.max(0L, generation));
+        return this.store.isHashFieldDeletedIfValueAtMost(DOC_IDS_KEY, docId, Math.max(0L, generation));
     }
 
     public Optional<ManifestEntry> manifest() {
@@ -252,14 +252,14 @@ public class KbCache {
     /**
      * manifest JSON 与通知 version 在同一个 HASH、同一条 Lua 中发布，lease token 失效时拒绝。
      */
-    public boolean publishManifest(ManifestEntry entry, long generation, String leaseToken) {
+    public boolean isManifestPublished(ManifestEntry entry, long generation, String leaseToken) {
         long fencedGeneration = Math.max(0L, generation);
         Map<String, String> hash = new LinkedHashMap<>();
         hash.put(F_ETAG, StringUtils.defaultString(entry.etag()));
         hash.put(F_VERSION, StringUtils.defaultString(entry.version()));
         hash.put(F_JSON, entry.json());
         hash.put(F_GENERATION, String.valueOf(fencedGeneration));
-        return this.store.hashPutAllIfLeaseAndGenerationAtMost(MANIFEST_KEY, LOCK_KEY, leaseToken,
+        return this.store.isHashPutAllIfLeaseAndGenerationAtMost(MANIFEST_KEY, LOCK_KEY, leaseToken,
                 F_GENERATION, fencedGeneration, hash);
     }
 
@@ -292,22 +292,22 @@ public class KbCache {
      * 抢刷新权（{@code SET NX PX}）。
      */
     public boolean lock(String token, Duration ttl) {
-        return this.store.setIfAbsent(LOCK_KEY, token, ttl);
+        return this.store.isKeySetIfAbsent(LOCK_KEY, token, ttl);
     }
 
     public boolean isLockOwned(String token) {
         return token.equals(this.store.get(LOCK_KEY));
     }
 
-    public boolean renewLock(String token, Duration ttl) {
-        return this.store.compareAndExpire(LOCK_KEY, token, ttl);
+    public boolean isLockRenewed(String token, Duration ttl) {
+        return this.store.isComparedAndExpired(LOCK_KEY, token, ttl);
     }
 
     /**
      * 放刷新权（Lua 比对 token 才删；不会删掉别人的锁）。
      */
-    public boolean unlock(String token) {
-        return this.store.compareAndDelete(LOCK_KEY, token);
+    public boolean isUnlocked(String token) {
+        return this.store.isComparedAndDeleted(LOCK_KEY, token);
     }
 
     /**

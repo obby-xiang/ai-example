@@ -159,7 +159,7 @@ class SensitiveLogDirectPrintContractTest {
 		this.service = new ResilientChatService(this.providerRegistry, this.chatMemory, this.codec,
 				this.store, this.registry, this.toolRegistry, this.contextBuilder, this.sessionService,
 				this.properties, this.cancellations, this.beacon, this.watchdogExecutor);
-		when(this.transcript.append(anyString(), anyLong(), anyLong(), anyList(), anyLong())).thenReturn(true);
+		when(this.transcript.isAppended(anyString(), anyLong(), anyLong(), anyList(), anyLong())).thenReturn(true);
 		when(this.transcript.readPage(anyString(), anyLong(), anyLong(), any(), anyInt()))
 				.thenReturn(ConversationTranscriptStore.ReadPage.EMPTY);
 		org.springframework.test.util.ReflectionTestUtils.setField(this.service, "transcript", this.transcript);

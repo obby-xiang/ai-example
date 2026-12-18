@@ -262,7 +262,7 @@ class ResumeRecoveryPolicyTest {
         boolean[] injected = {false};
         RunStore racingStore = new RunStore(this.fake.redis, this.properties) {
             @Override
-            public boolean deferRecoveryCandidate(String runIdArg, long tenantId, long userId,
+            public boolean isRecoveryCandidateDeferred(String runIdArg, long tenantId, long userId,
                                                    long expectedDueAtMs, long nextDueAtMs) {
                 if (!injected[0]) {
                     injected[0] = true;
@@ -273,7 +273,7 @@ class ResumeRecoveryPolicyTest {
                                 List.of(new UserMessage("hi")), ResumeRecoveryPolicyTest.this.codec);
                     }
                 }
-                return super.deferRecoveryCandidate(runIdArg, tenantId, userId, expectedDueAtMs, nextDueAtMs);
+                return super.isRecoveryCandidateDeferred(runIdArg, tenantId, userId, expectedDueAtMs, nextDueAtMs);
             }
         };
         CancellationRegistry cancellations = new CancellationRegistry(this.fake.redis, this.properties);

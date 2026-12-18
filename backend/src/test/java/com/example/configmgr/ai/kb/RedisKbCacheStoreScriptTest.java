@@ -62,7 +62,7 @@ class RedisKbCacheStoreScriptTest {
         StringRedisTemplate redis = recordingRedis(calls);
         RedisKbCacheStore store = new RedisKbCacheStore(redis);
 
-        assertThat(store.hashPutAllIfGenerationAtMost("kb:cache:doc:a", "generation", 7L,
+        assertThat(store.isHashPutAllIfGenerationAtMost("kb:cache:doc:a", "generation", 7L,
                 Map.of("content", "c", "generation", "7"))).isTrue();
 
         assertThat(calls).hasSize(1);

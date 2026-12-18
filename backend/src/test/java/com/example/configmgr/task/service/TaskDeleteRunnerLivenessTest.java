@@ -114,7 +114,7 @@ class TaskDeleteRunnerLivenessTest {
 
         // 模拟 runner 的 finish：它会清心跳，但不结束 runner 生命周期；
         // 删除仍必须被挡住（看门狗清心跳同理，不能把卡死当可删）。
-        assertThat(progressService.finish(job.getId(), Job.JobStatus.CANCELLED, 0, 0, 0, 0)).isFalse();
+        assertThat(progressService.isFinished(job.getId(), Job.JobStatus.CANCELLED, 0, 0, 0, 0)).isFalse();
         assertThat(heartbeatRegistry.isRunnerActive(job.getId()))
                 .as("finish 清心跳不等于 runner 已退出").isTrue();
         assertThatThrownBy(() -> taskService.delete(taskId))

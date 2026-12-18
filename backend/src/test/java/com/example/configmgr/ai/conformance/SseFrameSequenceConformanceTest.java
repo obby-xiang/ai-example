@@ -53,7 +53,7 @@ class SseFrameSequenceConformanceTest {
 		FrameWire wire = FrameWire.attachTo(this.out);
 
 		this.out.start("s-1");
-		this.out.textStart();
+		this.out.isTextStarted();
 		this.out.delta("你好");
 		this.out.suspended(List.of(pending("c-1")), this.store.runKey(RUN_ID), this.store.pendingKey(RUN_ID),
 				this.store.instanceId());
@@ -62,7 +62,7 @@ class SseFrameSequenceConformanceTest {
 		this.out.confirmDecision(pending("c-1"), "approve", "用户批准", 1234L);
 		this.out.toolResult(pending("c-1"), false, "导出作业已启动");
 		this.out.delta("已启动");
-		this.out.textEnd(5);
+		this.out.isTextEnded(5);
 		this.out.done(Map.of(), "deepseek-flash", Map.of("cancelled", false));
 
 		List<Map<String, Object>> frames = wire.frames();
@@ -79,9 +79,9 @@ class SseFrameSequenceConformanceTest {
 		FrameWire wire = FrameWire.attachTo(this.out);
 
 		this.out.start("s-1");
-		this.out.textStart();
+		this.out.isTextStarted();
 		this.out.delta("半截");
-		this.out.textEnd(2);
+		this.out.isTextEnded(2);
 		this.out.error("UPSTREAM_SILENT_TIMEOUT_AFTER_PARTIAL", "上游事件间静默 90s");
 
 		List<Map<String, Object>> frames = wire.frames();
@@ -106,10 +106,10 @@ class SseFrameSequenceConformanceTest {
 
 		// 生产 fail() 的帧序（S5c-5 修复后）：先收正文段（chars = 已产出长度），再发终帧
 		this.out.start("s-1");
-		this.out.textStart();
+		this.out.isTextStarted();
 		this.out.delta("半截");
-		assertThat(this.out.textEnd(2)).isTrue();
-		assertThat(this.out.textEnd(2)).as("段已收，重复调用不再出帧（幂等）").isFalse();
+		assertThat(this.out.isTextEnded(2)).isTrue();
+		assertThat(this.out.isTextEnded(2)).as("段已收，重复调用不再出帧（幂等）").isFalse();
 		this.out.error("UPSTREAM_SILENT_TIMEOUT_AFTER_PARTIAL", "上游事件间静默 90s");
 
 		List<Map<String, Object>> frames = wire.frames();
@@ -185,12 +185,12 @@ class SseFrameSequenceConformanceTest {
 		FrameWire wire = FrameWire.attachTo(this.out);
 
 		this.out.start("s-1");
-		assertThat(this.out.textStart()).isTrue();
-		assertThat(this.out.textStart()).as("同一段边界只开一次（幂等）").isFalse();
+		assertThat(this.out.isTextStarted()).isTrue();
+		assertThat(this.out.isTextStarted()).as("同一段边界只开一次（幂等）").isFalse();
 		this.out.delta("第一段");
 		this.out.delta("第二段");
-		assertThat(this.out.textEnd(6)).isTrue();
-		assertThat(this.out.textEnd(6)).as("收过的段不再收（幂等）").isFalse();
+		assertThat(this.out.isTextEnded(6)).isTrue();
+		assertThat(this.out.isTextEnded(6)).as("收过的段不再收（幂等）").isFalse();
 		this.out.done(Map.of(), null, Map.of("cancelled", false));
 
 		List<Map<String, Object>> frames = wire.frames();

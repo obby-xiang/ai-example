@@ -41,11 +41,11 @@ class AiSessionTenantIsolationTest {
 	@Test
 	void sameSessionIdUnderTwoTenantsDoesNotShareTheSessionRecord() {
 		try (RequestContextUtils.SafeCloseable scope = RequestContextUtils.useContext(TENANT_A, USER_A)) {
-			assertThat(this.sessions.ensure(SESSION)).as("A 首次登记").isFalse();
+			assertThat(this.sessions.hasExistingSession(SESSION)).as("A 首次登记").isFalse();
 		}
 		try (RequestContextUtils.SafeCloseable scope = RequestContextUtils.useContext(TENANT_B, USER_B)) {
 			assertThat(this.sessions.hasSession(SESSION)).as("B 不得看到 A 的会话记录（同 sessionId）").isFalse();
-			assertThat(this.sessions.ensure(SESSION)).as("B 是首次登记").isFalse();
+			assertThat(this.sessions.hasExistingSession(SESSION)).as("B 是首次登记").isFalse();
 		}
 		try (RequestContextUtils.SafeCloseable scope = RequestContextUtils.useContext(TENANT_A, USER_A)) {
 			assertThat(this.sessions.hasSession(SESSION)).as("A 的记录不得被 B 的登记覆盖").isTrue();
@@ -66,11 +66,11 @@ class AiSessionTenantIsolationTest {
 		}
 		try (RequestContextUtils.SafeCloseable scope = RequestContextUtils.useContext(TENANT_A, USER_A)) {
 			assertThat(this.gate.currentRunId(SESSION)).isEqualTo("run-a");
-			assertThat(this.gate.release(SESSION, "run-a", "run-a")).as("A 释放自己的门").isTrue();
+			assertThat(this.gate.isReleased(SESSION, "run-a", "run-a")).as("A 释放自己的门").isTrue();
 		}
 		try (RequestContextUtils.SafeCloseable scope = RequestContextUtils.useContext(TENANT_B, USER_B)) {
 			assertThat(this.gate.currentRunId(SESSION)).as("A 的释放不得摘掉 B 的门").isEqualTo("run-b");
-			assertThat(this.gate.release(SESSION, "run-b", "run-b")).isTrue();
+			assertThat(this.gate.isReleased(SESSION, "run-b", "run-b")).isTrue();
 		}
 	}
 
@@ -100,7 +100,7 @@ class AiSessionTenantIsolationTest {
 		assertThat(redis.values).doesNotContainKey(SessionGate.LOCK_PREFIX + SESSION);
 
 		try (RequestContextUtils.SafeCloseable scope = RequestContextUtils.useContext(TENANT_A, USER_A)) {
-			assertThat(scopedGate.release(SESSION, "run-w", "run-w")).isTrue();
+			assertThat(scopedGate.isReleased(SESSION, "run-w", "run-w")).isTrue();
 		}
 	}
 

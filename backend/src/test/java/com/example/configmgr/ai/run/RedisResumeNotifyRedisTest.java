@@ -86,7 +86,7 @@ class RedisResumeNotifyRedisTest {
             delivered.countDown();
         };
         ResumeNotifyListener listener = new ResumeNotifyListener(this.bus, truth, trigger);
-        assertThat(listener.register(IDENTITY, runId, OWNER, 3L)).isTrue();
+        assertThat(listener.isRegistered(IDENTITY, runId, OWNER, 3L)).isTrue();
 
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
         while (delivered.getCount() > 0 && System.nanoTime() < deadline) {

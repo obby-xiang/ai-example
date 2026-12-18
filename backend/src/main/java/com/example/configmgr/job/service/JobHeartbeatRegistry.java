@@ -382,7 +382,7 @@ public class JobHeartbeatRegistry {
     /**
      * 启动必须 fresh 核 DB；UNKNOWN 与明确终态分别归因，不能冒充 Redis 写失败。
      */
-    public boolean beginRunner(Long jobId) {
+    public boolean isRunnerBegun(Long jobId) {
         this.revokedJobIds.remove(jobId);
         AuthorityState authority = readAuthority(jobId, true);
         if (authority == AuthorityState.UNKNOWN) {
@@ -529,7 +529,7 @@ public class JobHeartbeatRegistry {
             }
             batch.add(jobId);
             if (CollectionUtils.size(batch) >= HEARTBEAT_PIPELINE_BATCH) {
-                if (!writeHeartbeatBatch(batch)) {
+                if (!isHeartbeatBatchWritten(batch)) {
                     batch.clear();
                     break;
                 }
@@ -537,7 +537,7 @@ public class JobHeartbeatRegistry {
             }
         }
         if (CollectionUtils.isNotEmpty(batch) && System.nanoTime() < deadline) {
-            writeHeartbeatBatch(batch);
+            isHeartbeatBatchWritten(batch);
         }
         this.tickCursor.set(start + examined);
         if (examined < jobCount) {
@@ -795,7 +795,7 @@ public class JobHeartbeatRegistry {
                     }
                     continue;
                 }
-                if (cleanupDeadLocalRunner(jobId, String.valueOf(entry.getValue()))) {
+                if (isDeadLocalRunnerCleanedUp(jobId, String.valueOf(entry.getValue()))) {
                     cleaned++;
                 }
             }
@@ -813,13 +813,13 @@ public class JobHeartbeatRegistry {
      * 单键清理保留原语义：只处理同主机且 PID 已死的登记，并按当前值条件删除。
      */
     public boolean cleanupDeadLocalRunner(Long jobId) {
-        return cleanupDeadLocalRunner(jobId, null);
+        return isDeadLocalRunnerCleanedUp(jobId, null);
     }
 
     /**
      * 单键清理：判定走 {@link #shouldCleanDeadLocalRunner(String)}，本方法只做删除、索引清理与日志。
      */
-    private boolean cleanupDeadLocalRunner(Long jobId, String indexedValue) {
+    private boolean isDeadLocalRunnerCleanedUp(Long jobId, String indexedValue) {
         if (!redisMode || redis == null) {
             return false;
         }
@@ -1008,7 +1008,7 @@ public class JobHeartbeatRegistry {
             return;
         }
         String value = generationValue(jobId, this.clock.millis());
-        if (writeGeneration(key(jobId), jobId, runnerActiveTtl, value)) {
+        if (isGenerationWritten(key(jobId), jobId, runnerActiveTtl, value)) {
             writeRunnerIndex(jobId, value);
         }
     }
@@ -1018,14 +1018,14 @@ public class JobHeartbeatRegistry {
                 || revokedJobIds.contains(jobId)) {
             return;
         }
-        writeGeneration(beatKey(jobId), jobId, beatTtl);
+        isGenerationWritten(beatKey(jobId), jobId, beatTtl);
     }
 
-    private boolean writeGeneration(String redisKey, Long jobId, Duration ttl) {
-        return writeGeneration(redisKey, jobId, ttl, generationValue(jobId, this.clock.millis()));
+    private boolean isGenerationWritten(String redisKey, Long jobId, Duration ttl) {
+        return isGenerationWritten(redisKey, jobId, ttl, generationValue(jobId, this.clock.millis()));
     }
 
-    private boolean writeGeneration(String redisKey, Long jobId, Duration ttl, String value) {
+    private boolean isGenerationWritten(String redisKey, Long jobId, Duration ttl, String value) {
         String prefix = generationPrefix(jobId);
         if (prefix == null) {
             return false;
@@ -1043,7 +1043,7 @@ public class JobHeartbeatRegistry {
         }
     }
 
-    private boolean writeHeartbeatBatch(List<Long> jobIds) {
+    private boolean isHeartbeatBatchWritten(List<Long> jobIds) {
         if (CollectionUtils.isEmpty(jobIds)) {
             return true;
         }
@@ -1078,7 +1078,7 @@ public class JobHeartbeatRegistry {
             if (CollectionUtils.isEmpty(indexJobIds)) {
                 return true;
             }
-            return writeRunnerIndexBatch(indexJobIds, indexValues);
+            return isRunnerIndexBatchWritten(indexJobIds, indexValues);
         } catch (RuntimeException ex) {
             log.warn("Generation-fenced heartbeat or host index pipeline failed, remainder of tick skipped",
                     ex);
@@ -1142,7 +1142,7 @@ public class JobHeartbeatRegistry {
     private record HeartbeatCandidate(Long jobId, String generation, String value) {
     }
 
-    private boolean writeRunnerIndexBatch(List<Long> indexJobIds, List<String> indexValues) {
+    private boolean isRunnerIndexBatchWritten(List<Long> indexJobIds, List<String> indexValues) {
         List<Object> indexResults = redis.executePipelined((RedisCallback<Object>) connection -> {
             byte[] hostIndex = bytes(hostIndexKey());
             for (int i = 0; i < CollectionUtils.size(indexJobIds); i++) {
@@ -1263,7 +1263,7 @@ public class JobHeartbeatRegistry {
                 log.warn("Grace heartbeat end marker not removed (value changed or missing) jobId={}", jobId);
                 return;
             }
-            if (!writeGeneration(beatKey(jobId), jobId, beatTtl)) {
+            if (!isGenerationWritten(beatKey(jobId), jobId, beatTtl)) {
                 log.warn("Grace heartbeat restore failed after removing end marker jobId={}", jobId);
                 return;
             }

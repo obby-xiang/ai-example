@@ -108,8 +108,8 @@ final class StartupRunnerActiveScenario implements ProductionScenario {
 		JobHeartbeatRegistry heartbeat = heartbeat(support, repository);
 		try {
 			support.stage(dataset, "beginRunner_index_write_and_beat_renew", () -> {
-			support.require(dataset, "real_beginRunner", heartbeat.beginRunner(alive), "production beginRunner accepted in-flight job");
-			support.require(dataset, "real_beginRunner_ticker_peer", heartbeat.beginRunner(tickerAlive),
+			support.require(dataset, "real_beginRunner", heartbeat.isRunnerBegun(alive), "production beginRunner accepted in-flight job");
+			support.require(dataset, "real_beginRunner_ticker_peer", heartbeat.isRunnerBegun(tickerAlive),
 					"a second real runner exercises the batch ticker path");
 			String indexed = String.valueOf(support.redis.opsForHash().get(hostIndex, String.valueOf(alive)));
 			support.require(dataset, "beginRunner_writes_host_index", indexed != null && !"null".equals(indexed),

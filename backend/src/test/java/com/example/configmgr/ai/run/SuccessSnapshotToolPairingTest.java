@@ -63,7 +63,7 @@ class SuccessSnapshotToolPairingTest {
 		ConversationTranscriptStore transcript = mock(ConversationTranscriptStore.class);
 		when(transcript.readPage(SESSION_ID, 1L, 101L, null, 500))
 				.thenReturn(ConversationTranscriptStore.ReadPage.EMPTY);
-		when(transcript.append(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyLong(),
+		when(transcript.isAppended(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyLong(),
 				org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyList(),
 				org.mockito.ArgumentMatchers.anyLong())).thenReturn(true);
 		ResilientChatService service = new ResilientChatService(mock(AiProviderRegistry.class), mock(ChatMemory.class),

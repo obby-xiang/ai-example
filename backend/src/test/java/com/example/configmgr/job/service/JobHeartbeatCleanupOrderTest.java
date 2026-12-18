@@ -92,7 +92,7 @@ class JobHeartbeatCleanupOrderTest {
 
     @Test
     void endRunnerDeletesBeatBeforeAnchor() {
-        this.runner.beginRunner(JOB_ID);
+        this.runner.isRunnerBegun(JOB_ID);
         this.shared.deleteAttempts.clear();
 
         this.runner.endRunner(JOB_ID);
@@ -106,7 +106,7 @@ class JobHeartbeatCleanupOrderTest {
 
     @Test
     void revokeRunnerWritesMonotonicRevocationTombstones() {
-        this.runner.beginRunner(JOB_ID);
+        this.runner.isRunnerBegun(JOB_ID);
         this.shared.deleteAttempts.clear();
 
         this.runner.revokeRunner(JOB_ID);
@@ -133,7 +133,7 @@ class JobHeartbeatCleanupOrderTest {
 
     @Test
     void beatDeleteFailureLeavesBothKeysAndPeerSeesAlive() {
-        this.runner.beginRunner(JOB_ID);
+        this.runner.isRunnerBegun(JOB_ID);
         this.shared.failDeleteOf(this.beatKey);
 
         assertThatCode(() -> this.runner.endRunner(JOB_ID)).doesNotThrowAnyException();
@@ -148,7 +148,7 @@ class JobHeartbeatCleanupOrderTest {
 
     @Test
     void anchorDeleteFailureRearmsShortBeatInsteadOfImmediateStale() {
-        this.runner.beginRunner(JOB_ID);
+        this.runner.isRunnerBegun(JOB_ID);
         this.shared.failDeleteOf(this.anchorKey);
 
         this.runner.endRunner(JOB_ID);
@@ -167,7 +167,7 @@ class JobHeartbeatCleanupOrderTest {
 
     @Test
     void peerWatchdogDoesNotKillJobRightAfterHalfFailedEndRunner() {
-        this.runner.beginRunner(JOB_ID);
+        this.runner.isRunnerBegun(JOB_ID);
         this.shared.failDeleteOf(this.anchorKey);
         this.runner.endRunner(JOB_ID);
 

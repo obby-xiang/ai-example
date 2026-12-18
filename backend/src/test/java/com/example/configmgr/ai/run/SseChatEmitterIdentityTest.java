@@ -210,7 +210,7 @@ class SseChatEmitterIdentityTest {
 
 	/**
 	 * 唤醒登记的窄窗身份竞态：容器回调线程（{@code onCompletion/onTimeout/onError}）没有请求身份。
-	 * 若首次登记恰好发生在那里，{@link FrameWakeListener#register} 按"当前身份 = null"把频道落到
+	 * 若首次登记恰好发生在那里，{@link FrameWakeListener#isRegistered} 按"当前身份 = null"把频道落到
 	 * legacy 形 {@code ai:wake:<runId>}，而发布侧写的是 {@code ai:wake:<tenantId>:<userId>:<runId>}
 	 * —— 跨实例唤醒整段静默缺席（重挂时只能靠 {@code ?lastSeq} 兜底）。
 	 *

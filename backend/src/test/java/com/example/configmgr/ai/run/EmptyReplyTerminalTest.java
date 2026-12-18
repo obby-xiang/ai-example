@@ -113,8 +113,8 @@ class EmptyReplyTerminalTest {
 		}
 
 		@Override
-		public boolean saveTerminalUnlessCancelled(RunSnapshot snapshot) {
-			boolean written = super.saveTerminalUnlessCancelled(snapshot);
+		public boolean isTerminalSavedUnlessCancelled(RunSnapshot snapshot) {
+			boolean written = super.isTerminalSavedUnlessCancelled(snapshot);
 			if (written && RunSnapshot.FAILED.equals(snapshot.getStatus())) {
 				this.failedWritten.countDown();
 			}
@@ -189,7 +189,7 @@ class EmptyReplyTerminalTest {
 				this.store, this.registry, this.toolRegistry, this.contextBuilder, this.sessionService,
 				this.properties, this.cancellations, this.beacon, this.watchdogExecutor);
 		org.springframework.test.util.ReflectionTestUtils.setField(this.service, "transcript", this.transcript);
-		when(this.transcript.append(anyString(), anyLong(), anyLong(), anyList(), anyLong())).thenReturn(true);
+		when(this.transcript.isAppended(anyString(), anyLong(), anyLong(), anyList(), anyLong())).thenReturn(true);
 		when(this.transcript.readPage(anyString(), anyLong(), anyLong(), any(), eq(500)))
 			.thenReturn(ConversationTranscriptStore.ReadPage.EMPTY);
 		when(this.cancellations.cancelState(RUN_ID)).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);
@@ -359,7 +359,7 @@ class EmptyReplyTerminalTest {
 		doAnswer(invocation -> {
 			appended.addAll(invocation.getArgument(3));
 			return true;
-		}).when(this.transcript).append(anyString(), anyLong(), anyLong(), any(), anyLong());
+		}).when(this.transcript).isAppended(anyString(), anyLong(), anyLong(), any(), anyLong());
 
 		FrameWire wire = runTurn();
 
@@ -1030,7 +1030,7 @@ class EmptyReplyTerminalTest {
 		AtomicInteger terminals = new AtomicInteger();
 		AtomicBoolean errorInMonitor = new AtomicBoolean();
 		AtomicBoolean archived = new AtomicBoolean();
-		when(out.terminalFrameArchived()).thenAnswer(invocation -> archived.get());
+		when(out.isTerminalFrameArchived()).thenAnswer(invocation -> archived.get());
 		doAnswer(invocation -> {
 			archived.set(true);
 			terminals.incrementAndGet();
@@ -1253,7 +1253,7 @@ class EmptyReplyTerminalTest {
 		pending.setResultText("{\"ok\":true}");
 		pending.setExecutedAtMs(now);
 		pending.setResolvedAtMs(now);
-		this.store.completeExecutionWithLedger(RUN_ID, pending, pending.getResultText(), 0L,
+		this.store.isExecutionCompletedWithLedger(RUN_ID, pending, pending.getResultText(), 0L,
 				"test-instance", false);
 		RunSnapshot snapshot = this.store.get(RUN_ID);
 		List<Message> history = new ArrayList<>(this.codec.deserializeAll(snapshot.getMessageJson()));
@@ -1359,7 +1359,7 @@ class EmptyReplyTerminalTest {
 		}
 
 		@Override
-		public boolean upsertRun(String conversationId, com.example.configmgr.ai.memory.MemoryTurn turn,
+		public boolean isRunUpserted(String conversationId, com.example.configmgr.ai.memory.MemoryTurn turn,
 				List<Message> messages, int maxMessages, boolean replaceRunBlock) {
 			this.window.addAll(messages);
 			return true;
@@ -1371,7 +1371,7 @@ class EmptyReplyTerminalTest {
 		}
 
 		@Override
-		public boolean replaceWindow(String conversationId,
+		public boolean isWindowReplaced(String conversationId,
 				com.example.configmgr.ai.memory.MemoryWindowSnapshot baseline, List<Message> messages) {
 			this.window.clear();
 			this.window.addAll(messages);

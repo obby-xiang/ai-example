@@ -60,7 +60,7 @@ class ResumeNotifyWiringTest {
                         + lease.epoch());
 
         assertThat(leases.verifyHeld(leaseKey, lease.epoch(), OWNER)).isEqualTo(LeaseService.Hold.HELD);
-        assertThat(leases.release(lease)).isTrue();
+        assertThat(leases.isReleased(lease)).isTrue();
         assertThat(listener.released).containsExactly(IDENTITY.tenantId() + ":" + IDENTITY.userId() + ":"
                 + RUN_ID + ":" + OWNER + ":" + lease.epoch());
 
@@ -147,7 +147,7 @@ class ResumeNotifyWiringTest {
         }
 
         @Override
-        public boolean register(TenantUser identity, String runId, String owner, long epoch) {
+        public boolean isRegistered(TenantUser identity, String runId, String owner, long epoch) {
             this.registered.add(identity.tenantId() + ":" + identity.userId() + ":" + runId + ":" + owner + ":" + epoch);
             return true;
         }

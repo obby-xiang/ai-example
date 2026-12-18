@@ -122,7 +122,7 @@ class DefinitionSelectionFormTest {
 		created.setArguments("{\"type\":\"EXPORT\",\"openWizard\":false}");
 		created.setCreatedTaskId(TASK_ID);
 
-		boolean parked = this.form.parkNavigateIfDue(RUN_ID,
+		boolean parked = this.form.hasParkedNavigateIfDue(RUN_ID,
 				AiContext.of("tasks", "EXPORT", "SELECT_DEFS", TASK_ID, "ACTIVE", Map.of()),
 				List.of(created), history());
 
@@ -140,7 +140,7 @@ class DefinitionSelectionFormTest {
 
 	@Test
 	void parksFlatMultiSelectFormAfterCreatingAndNavigatingToTheNewTask() {
-		boolean parked = this.form.parkIfDue(RUN_ID, selectionStepContext(Map.of()),
+		boolean parked = this.form.hasParkedIfDue(RUN_ID, selectionStepContext(Map.of()),
 				List.of(navigateTo(TASK_ID, ToolOutcome.OK)), history());
 
 		assertThat(parked).as("新任务 + 导航成功 + 配置未知 ⇒ 宿主必须自己挂起表单").isTrue();
@@ -183,7 +183,7 @@ class DefinitionSelectionFormTest {
 
 	@Test
 	void generatedFormPassesTheSameWhitelistRulesAsTheGate() {
-		this.form.parkIfDue(RUN_ID, selectionStepContext(Map.of()),
+		this.form.hasParkedIfDue(RUN_ID, selectionStepContext(Map.of()),
 				List.of(navigateTo(TASK_ID, ToolOutcome.OK)), history());
 		PendingToolCall pending = capturedPending();
 
@@ -242,7 +242,7 @@ class DefinitionSelectionFormTest {
 	void acceptedModelSelectionFormDoesNotSkipHostSelectionCard() {		PendingToolCall modelForm = entry("call-own-form", GenerativeFormRules.TOOL_NAME,
 				"{\"form\":{\"purpose\":\"SELECT_DEFINITIONS\",\"fields\":[]}}",
 				PendingToolCall.KIND_FRONTEND, ToolOutcome.OK);
-		boolean parked = this.form.parkIfDue(RUN_ID, selectionStepContext(Map.of()),
+		boolean parked = this.form.hasParkedIfDue(RUN_ID, selectionStepContext(Map.of()),
 				List.of(navigateTo(TASK_ID, ToolOutcome.OK), modelForm), history());
 
 		assertThat(parked).as("模型自己的表单不是宿主选择卡 ⇒ 宿主仍必须挂出可编辑的选择卡").isTrue();
@@ -258,7 +258,7 @@ class DefinitionSelectionFormTest {
 		this.catalogEntries.add(new SlotDefinition("CURRENCY", "   ", List.of()));
 		this.catalogEntries.add(new SlotDefinition("FX_RATE", "汇率", List.of()));
 
-		this.form.parkIfDue(RUN_ID, selectionStepContext(Map.of()),
+		this.form.hasParkedIfDue(RUN_ID, selectionStepContext(Map.of()),
 				List.of(navigateTo(TASK_ID, ToolOutcome.OK)), history());
 
 		JsonNode options = parse(capturedPending().getArguments()).path("form").path("fields").get(0)
@@ -274,7 +274,7 @@ class DefinitionSelectionFormTest {
 		// 导入向导的首步是 UPLOAD（没有"选择配置项"这一步），因此这里不该有宿主表单
 		AiContext context = AiContext.of("import", "IMPORT", "UPLOAD", TASK_ID, "ACTIVE", Map.of());
 
-		boolean parked = this.form.parkIfDue(RUN_ID, context,
+		boolean parked = this.form.hasParkedIfDue(RUN_ID, context,
 				List.of(entry("call-navigate", RunContextRefresher.TOOL_NAVIGATE,
 						"{\"page\":\"import\",\"taskId\":" + TASK_ID + "}", PendingToolCall.KIND_FRONTEND,
 						ToolOutcome.OK)), history());
@@ -292,7 +292,7 @@ class DefinitionSelectionFormTest {
 		extra.put("pageId", "export");
 		extra.put("selectionSynced", true);
 
-		boolean parked = this.form.parkIfDue(RUN_ID, selectionStepContext(extra), List.of(), history());
+		boolean parked = this.form.hasParkedIfDue(RUN_ID, selectionStepContext(extra), List.of(), history());
 
 		assertThat(parked).as("既有任务停在已同步的选择步骤 ⇒ 宿主也应弹表单").isTrue();
 		@SuppressWarnings("unchecked")
@@ -309,7 +309,7 @@ class DefinitionSelectionFormTest {
 
 	@Test
 	void navigationTargetIsNotPartOfTheStateCriterion() {
-		boolean parked = this.form.parkIfDue(RUN_ID, selectionStepContext(Map.of()),
+		boolean parked = this.form.hasParkedIfDue(RUN_ID, selectionStepContext(Map.of()),
 				List.of(navigateTo(7L, ToolOutcome.OK)), history());
 
 		assertThat(parked).as("判据看权威上下文（page/taskId/step），导航到哪个任务不参与判定").isTrue();
@@ -318,7 +318,7 @@ class DefinitionSelectionFormTest {
 
 	@Test
 	void failedNavigationStillPopsTheFormWhenPageTaskAndStepMatch() {
-		boolean parked = this.form.parkIfDue(RUN_ID, selectionStepContext(Map.of()),
+		boolean parked = this.form.hasParkedIfDue(RUN_ID, selectionStepContext(Map.of()),
 				List.of(navigateTo(TASK_ID, ToolOutcome.FAILED)), history());
 
 		assertThat(parked).as("page/taskId/step 满足 + 配置未知 ⇒ 导航 failed 也必须发表单").isTrue();
@@ -332,7 +332,7 @@ class DefinitionSelectionFormTest {
 	void contextPointingAtAnExistingTaskAlsoPopsTheForm() {
 		AiContext context = AiContext.of("export", "EXPORT", "SELECT_DEFS", 7L, "ACTIVE", Map.of());
 
-		boolean parked = this.form.parkIfDue(RUN_ID, context, List.of(navigateTo(7L, ToolOutcome.OK)), history());
+		boolean parked = this.form.hasParkedIfDue(RUN_ID, context, List.of(navigateTo(7L, ToolOutcome.OK)), history());
 
 		assertThat(parked).as("既有任务停在选择步骤 ⇒ 宿主同样弹表单（k 卡按上下文任务号去重）").isTrue();
 		assertThat(capturedPending().getToolCallId()).isEqualTo(DefinitionSelectionForm.toolCallId(RUN_ID, 7L));
@@ -342,7 +342,7 @@ class DefinitionSelectionFormTest {
 	void selectionStepOnAnotherPageNeverPopsTheForm() {
 		AiContext context = AiContext.of("tasks", "EXPORT", "SELECT_DEFS", TASK_ID, "ACTIVE", Map.of());
 
-		boolean parked = this.form.parkIfDue(RUN_ID, context, List.of(navigateTo(TASK_ID, ToolOutcome.OK)),
+		boolean parked = this.form.hasParkedIfDue(RUN_ID, context, List.of(navigateTo(TASK_ID, ToolOutcome.OK)),
 				history());
 
 		assertThat(parked).isFalse();
@@ -353,7 +353,7 @@ class DefinitionSelectionFormTest {
 	void stepPastSelectionNeverPopsTheForm() {
 		AiContext context = AiContext.of("export", "EXPORT", "EXPORT", TASK_ID, "ACTIVE", Map.of());
 
-		boolean parked = this.form.parkIfDue(RUN_ID, context, List.of(navigateTo(TASK_ID, ToolOutcome.OK)),
+		boolean parked = this.form.hasParkedIfDue(RUN_ID, context, List.of(navigateTo(TASK_ID, ToolOutcome.OK)),
 				history());
 
 		assertThat(parked).isFalse();
@@ -367,7 +367,7 @@ class DefinitionSelectionFormTest {
 		already.setHostIssued(true);
 		when(this.store.pendingsLenient(RUN_ID)).thenReturn(List.of(already));
 
-		boolean parked = this.form.parkIfDue(RUN_ID, selectionStepContext(Map.of()),
+		boolean parked = this.form.hasParkedIfDue(RUN_ID, selectionStepContext(Map.of()),
 				List.of(navigateTo(TASK_ID, ToolOutcome.OK)), history());
 
 		assertThat(parked).as("同一 run 的同一任务已挂过宿主表单 ⇒ 不重复挂起").isFalse();
@@ -378,7 +378,7 @@ class DefinitionSelectionFormTest {
 	void parkDisabledNeverPopsTheForm() {
 		this.properties.getPark().setEnabled(false);
 
-		boolean parked = this.form.parkIfDue(RUN_ID, selectionStepContext(Map.of()),
+		boolean parked = this.form.hasParkedIfDue(RUN_ID, selectionStepContext(Map.of()),
 				List.of(navigateTo(TASK_ID, ToolOutcome.OK)), history());
 
 		assertThat(parked).as("非 park 装配（阻塞式等待）不引入新中断路径").isFalse();
@@ -391,7 +391,7 @@ class DefinitionSelectionFormTest {
 	void emptyCatalogNeverProducesAnEmptyForm() {
 		this.catalogEntries.clear();
 
-		boolean parked = this.form.parkIfDue(RUN_ID, selectionStepContext(Map.of()),
+		boolean parked = this.form.hasParkedIfDue(RUN_ID, selectionStepContext(Map.of()),
 				List.of(navigateTo(TASK_ID, ToolOutcome.OK)), history());
 
 		assertThat(parked).as("目录为空 ⇒ 不生成空表单（走既有失败恢复）").isFalse();
@@ -405,7 +405,7 @@ class DefinitionSelectionFormTest {
 					throw new IllegalStateException("catalog down");
 				});
 
-		boolean parked = this.form.parkIfDue(RUN_ID, selectionStepContext(Map.of()),
+		boolean parked = this.form.hasParkedIfDue(RUN_ID, selectionStepContext(Map.of()),
 				List.of(navigateTo(TASK_ID, ToolOutcome.OK)), history());
 
 		assertThat(parked).as("目录读取失败 ⇒ 不生成空表单").isFalse();
@@ -419,7 +419,7 @@ class DefinitionSelectionFormTest {
 			this.catalogEntries.add(new SlotDefinition("DEF_" + i, "定义 " + i, List.of()));
 		}
 
-		boolean parked = this.form.parkIfDue(RUN_ID, selectionStepContext(Map.of()),
+		boolean parked = this.form.hasParkedIfDue(RUN_ID, selectionStepContext(Map.of()),
 				List.of(navigateTo(TASK_ID, ToolOutcome.OK)), history());
 
 		assertThat(parked).as("选择表单承载完整目录，不按固定筛选下拉的 50 项预算截断").isTrue();
@@ -435,7 +435,7 @@ class DefinitionSelectionFormTest {
 		org.mockito.Mockito.doThrow(new IllegalStateException("redis down")).when(this.store)
 			.saveSuspended(anyString(), any(), any(), any(), any(), any(), any());
 
-		boolean parked = this.form.parkIfDue(RUN_ID, selectionStepContext(Map.of()),
+		boolean parked = this.form.hasParkedIfDue(RUN_ID, selectionStepContext(Map.of()),
 				List.of(navigateTo(TASK_ID, ToolOutcome.OK)), history());
 
 		assertThat(parked).isFalse();
@@ -457,7 +457,7 @@ class DefinitionSelectionFormTest {
 				"{\"form\":{\"purpose\":\"SELECT_DEFINITIONS\",\"title\":\"选择\",\"fields\":[]}}",
 				PendingToolCall.KIND_FRONTEND, ToolOutcome.REJECTED);
 
-		boolean parked = this.form.parkIfDue(RUN_ID, selectionStepContext(Map.of()), List.of(modelForm), history());
+		boolean parked = this.form.hasParkedIfDue(RUN_ID, selectionStepContext(Map.of()), List.of(modelForm), history());
 
 		assertThat(parked).isTrue();
 		@SuppressWarnings("unchecked")
@@ -475,7 +475,7 @@ class DefinitionSelectionFormTest {
 				"{\"form\":{\"purpose\":\"SELECT_DEFINITIONS\",\"title\":\"选择\",\"fields\":[]}}",
 				PendingToolCall.KIND_FRONTEND, ToolOutcome.OK);
 
-		boolean parked = this.form.parkIfDue(RUN_ID, selectionStepContext(Map.of()), List.of(modelForm), history());
+		boolean parked = this.form.hasParkedIfDue(RUN_ID, selectionStepContext(Map.of()), List.of(modelForm), history());
 
 		assertThat(parked).isTrue();
 		@SuppressWarnings("unchecked")
@@ -493,7 +493,7 @@ class DefinitionSelectionFormTest {
 				"{\"form\":{\"purpose\":\"SELECT_DEFINITIONS\",\"fields\":[]}}",
 				PendingToolCall.KIND_FRONTEND, ToolOutcome.OK);
 
-		boolean parked = this.form.parkIfDue(RUN_ID, selectionStepContext(Map.of()), List.of(squat), history());
+		boolean parked = this.form.hasParkedIfDue(RUN_ID, selectionStepContext(Map.of()), List.of(squat), history());
 
 		assertThat(parked).as("模型伪造宿主 ID 但无宿主来源事实 ⇒ 不得冒充宿主卡").isTrue();
 		verify(this.store).saveSuspended(eq(RUN_ID), org.mockito.ArgumentMatchers.isNull(),
@@ -507,7 +507,7 @@ class DefinitionSelectionFormTest {
 				"{\"form\":{\"purpose\":\"SELECT_DEFINITIONS\",\"fields\":[]}}",
 				PendingToolCall.KIND_FRONTEND, ToolOutcome.REJECTED);
 
-		boolean parked = this.form.parkIfDue(RUN_ID, selectionStepContext(Map.of()), List.of(squat), history());
+		boolean parked = this.form.hasParkedIfDue(RUN_ID, selectionStepContext(Map.of()), List.of(squat), history());
 
 		assertThat(parked).as("模型伪造宿主 ID 且被拒 ⇒ 宿主卡仍必须挂出").isTrue();
 		verify(this.store).saveSuspended(eq(RUN_ID), org.mockito.ArgumentMatchers.isNull(),
@@ -522,7 +522,7 @@ class DefinitionSelectionFormTest {
 				PendingToolCall.KIND_FRONTEND, ToolOutcome.OK);
 		host.setHostIssued(true);
 
-		boolean parked = this.form.parkIfDue(RUN_ID, selectionStepContext(Map.of()), List.of(host), history());
+		boolean parked = this.form.hasParkedIfDue(RUN_ID, selectionStepContext(Map.of()), List.of(host), history());
 
 		assertThat(parked).as("真实宿主卡已成功结算 ⇒ 不重复挂卡").isFalse();
 		verify(this.store, never()).saveSuspended(anyString(), any(), any(), any(), any(), any(), any());
@@ -537,11 +537,11 @@ class DefinitionSelectionFormTest {
 				eq(List.of("CURRENCY")), any())).thenReturn(ExportStartForm.ParkResult.PARKED);
 		this.form.setExportStartForm(exportStartForm);
 
-		assertThat(this.form.parkIfDue(RUN_ID, selectionStepContext(initializedSelection()),
+		assertThat(this.form.hasParkedIfDue(RUN_ID, selectionStepContext(initializedSelection()),
 				List.of(modelForm), history())).as("模型选择卡已结算 ⇒ 宿主不补第二张选择卡").isFalse();
 		verify(this.store, never()).saveSuspended(anyString(), any(), any(), any(), any(), any(), any());
 
-		assertThat(this.form.parkSelectDefinitionsIfDue(RUN_ID, selectionStepContext(initializedSelection()),
+		assertThat(this.form.hasParkedSelectDefinitionsIfDue(RUN_ID, selectionStepContext(initializedSelection()),
 				List.of(modelForm), history())).isTrue();
 		verify(exportStartForm, times(1)).parkAfterSubmittedSelection(eq(RUN_ID), any(AiContext.class),
 				eq(List.of("CURRENCY")), any());
@@ -556,9 +556,9 @@ class DefinitionSelectionFormTest {
 		ExportStartForm exportStartForm = mock(ExportStartForm.class);
 		this.form.setExportStartForm(exportStartForm);
 
-		assertThat(this.form.parkIfDue(RUN_ID, selectionStepContext(initializedSelection()),
+		assertThat(this.form.hasParkedIfDue(RUN_ID, selectionStepContext(initializedSelection()),
 				List.of(modelForm), history())).isFalse();
-		assertThat(this.form.parkSelectDefinitionsIfDue(RUN_ID, selectionStepContext(initializedSelection()),
+		assertThat(this.form.hasParkedSelectDefinitionsIfDue(RUN_ID, selectionStepContext(initializedSelection()),
 				List.of(modelForm), history())).isFalse();
 		verifyNoInteractions(exportStartForm);
 		verify(this.store, never()).saveSuspended(anyString(), any(), any(), any(), any(), any(), any());
@@ -572,9 +572,9 @@ class DefinitionSelectionFormTest {
 		ExportStartForm exportStartForm = mock(ExportStartForm.class);
 		this.form.setExportStartForm(exportStartForm);
 
-		assertThat(this.form.parkIfDue(RUN_ID, selectionStepContext(initializedSelection()),
+		assertThat(this.form.hasParkedIfDue(RUN_ID, selectionStepContext(initializedSelection()),
 				List.of(modelForm), history())).isFalse();
-		assertThat(this.form.parkSelectDefinitionsIfDue(RUN_ID, selectionStepContext(initializedSelection()),
+		assertThat(this.form.hasParkedSelectDefinitionsIfDue(RUN_ID, selectionStepContext(initializedSelection()),
 				List.of(modelForm), history())).isFalse();
 		verifyNoInteractions(exportStartForm);
 		verify(this.store, never()).saveSuspended(anyString(), any(), any(), any(), any(), any(), any());
@@ -588,7 +588,7 @@ class DefinitionSelectionFormTest {
 		ExportStartForm exportStartForm = mock(ExportStartForm.class);
 		this.form.setExportStartForm(exportStartForm);
 
-		assertThat(this.form.parkSelectDefinitionsIfDue(RUN_ID, selectionStepContext(initializedSelection()),
+		assertThat(this.form.hasParkedSelectDefinitionsIfDue(RUN_ID, selectionStepContext(initializedSelection()),
 				List.of(modelForm), history())).isFalse();
 		verifyNoInteractions(exportStartForm);
 	}
@@ -602,7 +602,7 @@ class DefinitionSelectionFormTest {
 				eq(List.of("FX_RATE")), any())).thenReturn(ExportStartForm.ParkResult.PARKED);
 		this.form.setExportStartForm(exportStartForm);
 
-		boolean parked = this.form.parkSelectDefinitionsIfDue(RUN_ID,
+		boolean parked = this.form.hasParkedSelectDefinitionsIfDue(RUN_ID,
 				selectionStepContext(knownConfig()), List.of(submittedForm(List.of("FX_RATE"))), history());
 
 		assertThat(parked).isTrue();
@@ -615,7 +615,7 @@ class DefinitionSelectionFormTest {
 		ExportStartForm exportStartForm = mock(ExportStartForm.class);
 		this.form.setExportStartForm(exportStartForm);
 
-		boolean parked = this.form.parkSelectDefinitionsIfDue(RUN_ID,
+		boolean parked = this.form.hasParkedSelectDefinitionsIfDue(RUN_ID,
 				selectionStepContext(knownConfig()), List.of(submittedForm(List.of())), history());
 
 		assertThat(parked).isFalse();
@@ -627,7 +627,7 @@ class DefinitionSelectionFormTest {
 		ExportStartForm exportStartForm = mock(ExportStartForm.class);
 		this.form.setExportStartForm(exportStartForm);
 
-		boolean parked = this.form.parkSelectDefinitionsIfDue(RUN_ID,
+		boolean parked = this.form.hasParkedSelectDefinitionsIfDue(RUN_ID,
 				selectionStepContext(knownConfig()), List.of(), history());
 
 		assertThat(parked).isFalse();
@@ -640,7 +640,7 @@ class DefinitionSelectionFormTest {
 		this.form.setExportStartForm(exportStartForm);
 
 		for (List<String> codes : List.of(List.of("FX_RATE", "FX_RATE"), List.of("FX_RATE", " "))) {
-			boolean parked = this.form.parkSelectDefinitionsIfDue(RUN_ID,
+			boolean parked = this.form.hasParkedSelectDefinitionsIfDue(RUN_ID,
 					selectionStepContext(knownConfig()), List.of(submittedForm(codes)), history());
 			assertThat(parked).as("非法提交值不得保存: %s", codes).isFalse();
 		}
@@ -654,7 +654,7 @@ class DefinitionSelectionFormTest {
 				.thenThrow(new IllegalStateException("save failed"));
 		this.form.setExportStartForm(exportStartForm);
 
-		assertThatThrownBy(() -> this.form.parkSelectDefinitionsIfDue(RUN_ID,
+		assertThatThrownBy(() -> this.form.hasParkedSelectDefinitionsIfDue(RUN_ID,
 				selectionStepContext(knownConfig()), List.of(submittedForm(List.of("FX_RATE"))), history()))
 				.isInstanceOf(IllegalStateException.class)
 				.hasMessageContaining("save failed");
@@ -666,9 +666,9 @@ class DefinitionSelectionFormTest {
 	void runScopedSelectionFormIdIsStableWithinRunAndDifferentAcrossRuns() {
 		stubRun(OTHER_RUN_ID);
 
-		assertThat(this.form.parkIfDue(RUN_ID, selectionStepContext(Map.of()),
+		assertThat(this.form.hasParkedIfDue(RUN_ID, selectionStepContext(Map.of()),
 				List.of(navigateTo(TASK_ID, ToolOutcome.OK)), history())).isTrue();
-		assertThat(this.form.parkIfDue(OTHER_RUN_ID, selectionStepContext(Map.of()),
+		assertThat(this.form.hasParkedIfDue(OTHER_RUN_ID, selectionStepContext(Map.of()),
 				List.of(navigateTo(TASK_ID, ToolOutcome.OK)), history())).isTrue();
 
 		@SuppressWarnings("unchecked")
@@ -688,7 +688,7 @@ class DefinitionSelectionFormTest {
 		already.setHostIssued(true);
 		when(this.store.pendingsLenient(RUN_ID)).thenReturn(List.of(already));
 
-		assertThat(this.form.parkIfDue(RUN_ID, selectionStepContext(Map.of()),
+		assertThat(this.form.hasParkedIfDue(RUN_ID, selectionStepContext(Map.of()),
 				List.of(navigateTo(TASK_ID, ToolOutcome.OK)), history())).isFalse();
 		verify(this.store, never()).saveSuspended(anyString(), any(), any(), any(), any(), any(), any());
 	}
@@ -701,7 +701,7 @@ class DefinitionSelectionFormTest {
 				PendingToolCall.KIND_FRONTEND, ToolOutcome.OK);
 		priorHost.setHostIssued(true);
 
-		assertThat(this.form.parkIfDue(RUN_ID, selectionStepContext(Map.of()), List.of(priorHost), history()))
+		assertThat(this.form.hasParkedIfDue(RUN_ID, selectionStepContext(Map.of()), List.of(priorHost), history()))
 			.isTrue();
 		assertThat(capturedPending().getToolCallId()).isEqualTo("host-def-form-" + RUN_ID + "-" + TASK_ID);
 	}
@@ -712,7 +712,7 @@ class DefinitionSelectionFormTest {
 		createRecord.put(PendingToolCall.CREATED_TASK_ID, TASK_ID);
 		when(this.store.ledger(RUN_ID)).thenReturn(List.of(createRecord));
 
-		assertThat(this.form.parkNavigateIfDue(RUN_ID,
+		assertThat(this.form.hasParkedNavigateIfDue(RUN_ID,
 				AiContext.of("tasks", "EXPORT", "SELECT_DEFS", TASK_ID, "ACTIVE", Map.of()),
 				List.of(createdTask()), history())).isTrue();
 		assertThat(capturedPending().getToolCallId()).isEqualTo("host-nav-" + RUN_ID + "-" + TASK_ID);
@@ -720,7 +720,7 @@ class DefinitionSelectionFormTest {
 		PendingToolCall firstFailed = entry("host-nav-" + RUN_ID + "-" + TASK_ID,
 				RunContextRefresher.TOOL_NAVIGATE, "{\"page\":\"export\",\"taskId\":" + TASK_ID + "}",
 				PendingToolCall.KIND_FRONTEND, ToolOutcome.FAILED);
-		assertThat(this.form.parkNavigateIfDue(RUN_ID,
+		assertThat(this.form.hasParkedNavigateIfDue(RUN_ID,
 				AiContext.of("tasks", "EXPORT", "SELECT_DEFS", TASK_ID, "ACTIVE", Map.of()),
 				List.of(firstFailed), history())).isTrue();
 
@@ -733,7 +733,7 @@ class DefinitionSelectionFormTest {
 		PendingToolCall retryFailed = entry("host-nav-" + RUN_ID + "-" + TASK_ID + "-r2",
 				RunContextRefresher.TOOL_NAVIGATE, "{\"page\":\"export\",\"taskId\":" + TASK_ID + "}",
 				PendingToolCall.KIND_FRONTEND, ToolOutcome.FAILED);
-		assertThat(this.form.parkNavigateIfDue(RUN_ID,
+		assertThat(this.form.hasParkedNavigateIfDue(RUN_ID,
 				AiContext.of("tasks", "EXPORT", "SELECT_DEFS", TASK_ID, "ACTIVE", Map.of()),
 				List.of(retryFailed), history())).isFalse();
 		verify(this.store, times(2)).saveSuspended(anyString(), any(), any(), any(), any(), any(), any());
@@ -746,13 +746,13 @@ class DefinitionSelectionFormTest {
 		createRecord.put(PendingToolCall.CREATED_TASK_ID, TASK_ID);
 		when(this.store.ledger(RUN_ID)).thenReturn(List.of(createRecord));
 
-		assertThat(this.form.parkNavigateIfDue(RUN_ID,
+		assertThat(this.form.hasParkedNavigateIfDue(RUN_ID,
 				AiContext.of("tasks", "EXPORT", "SELECT_DEFS", null, "ACTIVE", Map.of()),
 				List.of(createdTask()), history())).as("context 未绑定任务 ⇒ 不导航").isFalse();
-		assertThat(this.form.parkNavigateIfDue(RUN_ID,
+		assertThat(this.form.hasParkedNavigateIfDue(RUN_ID,
 				AiContext.of("tasks", "EXPORT", "SELECT_DEFS", TASK_ID + 1, "ACTIVE", Map.of()),
 				List.of(createdTask()), history())).as("任务不匹配 ⇒ 不导航").isFalse();
-		assertThat(this.form.parkNavigateIfDue(RUN_ID,
+		assertThat(this.form.hasParkedNavigateIfDue(RUN_ID,
 				AiContext.of("tasks", "EXPORT", "SELECT_DEFS", TASK_ID, "ACTIVE", Map.of()),
 				List.of(createdTask()), history())).as("任务匹配 ⇒ 导航").isTrue();
 	}

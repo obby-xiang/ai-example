@@ -106,7 +106,7 @@ class JobWatchdogSharedBeatTest {
 
     @Test
     void beatWritesShortSharedBeatKeyAndHoldDoesNotExtendItsTtl() {
-        this.instanceA.beginRunner(JOB_ID);
+        this.instanceA.isRunnerBegun(JOB_ID);
         this.instanceA.beat(JOB_ID);
 
         String raw = this.shared.get(JobHeartbeatRegistry.BEAT_PREFIX + JOB_ID);
@@ -129,7 +129,7 @@ class JobWatchdogSharedBeatTest {
 
     @Test
     void expiredSharedBeatLetsAnotherInstanceTakeOverAndConvergeFailed() {
-        this.instanceA.beginRunner(JOB_ID);
+        this.instanceA.isRunnerBegun(JOB_ID);
         this.instanceA.beat(JOB_ID);
         this.clock.advance(DEAD_WINDOW.plusSeconds(1));
 
@@ -148,7 +148,7 @@ class JobWatchdogSharedBeatTest {
 
     @Test
     void freshSharedBeatIsNotJudgedDeadAcrossInstances() {
-        this.instanceA.beginRunner(JOB_ID);
+        this.instanceA.isRunnerBegun(JOB_ID);
         this.instanceA.beat(JOB_ID);
         this.clock.advance(DEAD_WINDOW.minusSeconds(1));
 
@@ -163,7 +163,7 @@ class JobWatchdogSharedBeatTest {
 
     @Test
     void holdDoesNotExtendSharedLivenessBeyondBeatTtl() {
-        this.instanceA.beginRunner(JOB_ID);
+        this.instanceA.isRunnerBegun(JOB_ID);
         this.instanceA.beat(JOB_ID);
         this.instanceA.hold(JOB_ID);
 
@@ -183,7 +183,7 @@ class JobWatchdogSharedBeatTest {
 
     @Test
     void processTickerKeepsLongPhaseAliveWithoutBusinessBeats() {
-        this.instanceA.beginRunner(JOB_ID);
+        this.instanceA.isRunnerBegun(JOB_ID);
         this.instanceA.beat(JOB_ID);
 
         // 模拟长导入/预检：120s（> 一个判死窗）没有任何 snapshot 节拍，只有进程 ticker 在续期。
@@ -209,7 +209,7 @@ class JobWatchdogSharedBeatTest {
 
     @Test
     void slowOwnerClockDoesNotCausePeerMisjudgement() {
-        this.instanceA.beginRunner(JOB_ID);
+        this.instanceA.isRunnerBegun(JOB_ID);
         // A 的时钟慢 10min：共享心跳值里的时间戳落在过去，但键仍在（TTL 权威）⇒ 不得判死。
         this.shared.seed(JobHeartbeatRegistry.BEAT_PREFIX + JOB_ID,
                 "runner-slow|" + (this.clock.millis() - Duration.ofMinutes(10).toMillis()), DEAD_WINDOW);
@@ -226,7 +226,7 @@ class JobWatchdogSharedBeatTest {
 
     @Test
     void fastOwnerClockDoesNotKeepDeadRunnerAlive() {
-        this.instanceA.beginRunner(JOB_ID);
+        this.instanceA.isRunnerBegun(JOB_ID);
         // 键里的时间戳在"未来"；时间戳比较会认为永不失联，TTL 到期则必须判死。
         this.shared.seed(JobHeartbeatRegistry.BEAT_PREFIX + JOB_ID,
                 "runner-fast|" + (this.clock.millis() + Duration.ofMinutes(10).toMillis()), DEAD_WINDOW);
@@ -244,7 +244,7 @@ class JobWatchdogSharedBeatTest {
 
     @Test
     void unreadableSharedBeatFailsClosedWithoutJudgement() {
-        this.instanceA.beginRunner(JOB_ID);
+        this.instanceA.isRunnerBegun(JOB_ID);
         this.instanceA.beat(JOB_ID);
         this.clock.advance(DEAD_WINDOW.plusSeconds(30));
         this.shared.goDown();
@@ -260,7 +260,7 @@ class JobWatchdogSharedBeatTest {
 
     @Test
     void locallyRegisteredRunnerIsNotJudgedDeadEvenWithExpiredBeat() {
-        this.instanceB.beginRunner(JOB_ID);
+        this.instanceB.isRunnerBegun(JOB_ID);
         this.clock.advance(DEAD_WINDOW.multipliedBy(2));
 
         this.watchdogB.scan();
@@ -274,7 +274,7 @@ class JobWatchdogSharedBeatTest {
 
     @Test
     void deadJudgementIsSingleFlightAcrossInstances() {
-        this.instanceA.beginRunner(JOB_ID);
+        this.instanceA.isRunnerBegun(JOB_ID);
         this.instanceA.beat(JOB_ID);
         this.clock.advance(DEAD_WINDOW.plusSeconds(1));
 
@@ -301,7 +301,7 @@ class JobWatchdogSharedBeatTest {
 
     @Test
     void repeatedScansDoNotDuplicateIssueOrTerminal() {
-        this.instanceA.beginRunner(JOB_ID);
+        this.instanceA.isRunnerBegun(JOB_ID);
         this.instanceA.beat(JOB_ID);
         this.clock.advance(DEAD_WINDOW.plusSeconds(1));
 
@@ -318,7 +318,7 @@ class JobWatchdogSharedBeatTest {
     void timeoutJudgementKeepsRunnerActiveKey() {
         when(this.jobRepository.findByStatusIn(any()))
                 .thenReturn(List.of(runningJob(Duration.ofMinutes(31))));
-        this.instanceA.beginRunner(JOB_ID);
+        this.instanceA.isRunnerBegun(JOB_ID);
 
         this.watchdogA.scan();
 

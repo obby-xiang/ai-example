@@ -391,7 +391,7 @@ public class ClientRequestRegistry {
      *
      * @return true = 绑定已释放，前端可用同一 id 重新 claim（等价于一次全新发送）
      */
-    public boolean releaseBinding(String sessionId, String clientRequestId, String runId) {
+    public boolean isBindingReleased(String sessionId, String clientRequestId, String runId) {
         if (!isValid(clientRequestId) || StringUtils.isBlank(runId)) {
             return false;
         }

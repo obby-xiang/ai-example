@@ -92,7 +92,7 @@ class ChatMemoryAdvisorIdentityBindingTest {
 		// 旧历史必须经按轮写入口盖章：直插裸消息属于"无归属"，合并按契约跳过、绝不收养。
 		String identityKey = "chat:mem:" + TENANT + ":" + USER + ":{" + SESSION + "}";
 		try (RunIdentityScope.Scope ignored = RunIdentityScope.open(TENANT, USER)) {
-			this.repository.upsertRun(SESSION, new MemoryTurn(OLD_RUN_ID, TURN_STARTED_AT_MS - 60_000L),
+			this.repository.isRunUpserted(SESSION, new MemoryTurn(OLD_RUN_ID, TURN_STARTED_AT_MS - 60_000L),
 					List.of(new UserMessage(OLD_IDENTITY_TEXT)), WINDOW, true);
 		}
 

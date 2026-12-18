@@ -245,7 +245,7 @@ class ToolResourceLockGateTest {
 		assertThat(this.store.ledger(RUN_A)).isEmpty();
 
 		// 锁释放后重跑（换一轮 run）：可以执行，且台账一条
-		this.lease.release(other);
+		this.lease.isReleased(other);
 		assertThat(this.fake.string(LeaseKeys.task(TASK_ID))).isNull();
 		executeHost(RUN_B);
 		finish(RUN_B);
@@ -264,7 +264,7 @@ class ToolResourceLockGateTest {
 		LeaseService.Lease held = first.created().get(0);
 
 		// 错 owner 的释放：不删别人的键
-		assertThat(this.lease.release(new LeaseService.Lease(held.key(), held.epoch(), "owner-x"))).isFalse();
+		assertThat(this.lease.isReleased(new LeaseService.Lease(held.key(), held.epoch(), "owner-x"))).isFalse();
 		assertThat(this.fake.string(held.key())).as("错 owner 不误删").isNotNull();
 
 		// TTL 到期：另一个 owner 可以拿到（无需先释放）
@@ -524,7 +524,7 @@ class ToolResourceLockGateTest {
 			assertThat(publish.outcome()).as("导出锁不妨碍发布（作业锁带类型）")
 				.isEqualTo(ToolResourceLocks.LockOutcome.ACQUIRED);
 		}
-		this.otherLease.release(jobOnly);
+		this.otherLease.isReleased(jobOnly);
 	}
 
 	// ── 桩与辅助 ────────────────────────────────────────────────────────────

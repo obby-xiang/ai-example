@@ -149,7 +149,7 @@ class MemoryWindowWiringTest {
 		when(this.cancellations.onCancel(anyString(), any(Runnable.class))).thenReturn(() -> {
 		});
 		when(this.contextBuilder.buildContextMessage(any())).thenReturn("workspace");
-		when(this.sessionService.ensure(SESSION_ID)).thenReturn(true);
+		when(this.sessionService.hasExistingSession(SESSION_ID)).thenReturn(true);
 		when(this.providerRegistry.current()).thenReturn(this.runtime);
 		when(this.providerRegistry.forRequest(any(), any(), any())).thenReturn(this.runtime);
 		when(this.providerRegistry.isUserParamsAllowed()).thenReturn(false);

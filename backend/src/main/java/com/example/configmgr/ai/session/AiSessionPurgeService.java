@@ -427,7 +427,7 @@ public class AiSessionPurgeService {
             execution.checkpoint("ENUMERATING");
             enumeration = enumerate(sessionId);
         } catch (RuntimeException ex) {
-            recordFailureQuietly(execution, "enumerate: " + safeFailure());
+            isFailureRecordedQuietly(execution, "enumerate: " + safeFailure());
             log.warn("Session purge: enumeration failed, nothing deleted sessionId={} purgeId={}", sessionId,
                     purgeId, safeLogThrowable(ex));
             return new DeletionPreparation(null,
@@ -438,7 +438,7 @@ public class AiSessionPurgeService {
             execution.checkpoint("GUARD");
             this.guard.arm(sessionId, purgeId + "|" + owner, guardTtl());
         } catch (RuntimeException ex) {
-            recordFailureQuietly(execution, "guard: " + safeFailure());
+            isFailureRecordedQuietly(execution, "guard: " + safeFailure());
             log.warn("Session purge: guard arm failed, nothing deleted sessionId={} purgeId={}", sessionId,
                     purgeId, safeLogThrowable(ex));
             return new DeletionPreparation(null, aborted(sessionId, purgeId, "guard", enumeration, ex));
@@ -477,7 +477,7 @@ public class AiSessionPurgeService {
             execution.checkpoint("ENUMERATING");
             enumeration = enumerate(sessionId);
         } catch (RuntimeException ex) {
-            recordFailureQuietly(execution, "enumerate: " + safeFailure());
+            isFailureRecordedQuietly(execution, "enumerate: " + safeFailure());
             log.warn("Session purge: retry enumeration failed, nothing deleted sessionId={} purgeId={}",
                     sessionId, purgeId, safeLogThrowable(ex));
             return aborted(sessionId, purgeId, "enumerate",
@@ -492,7 +492,7 @@ public class AiSessionPurgeService {
         try {
             return executeDeletionChecked(execution, purgeId, actor, enumeration);
         } catch (RuntimeException ex) {
-            recordFailureQuietly(execution, "delete: " + safeFailure());
+            isFailureRecordedQuietly(execution, "delete: " + safeFailure());
             log.warn("Session purge: deletion aborted with unexpected failure sessionId={} purgeId={}",
                     execution.sessionId(), purgeId, safeLogThrowable(ex));
             return aborted(execution.sessionId(), purgeId, "delete", enumeration, ex);
@@ -546,9 +546,9 @@ public class AiSessionPurgeService {
         return finalizeDeletion(execution, purgeId, actor, current, views, errors, warnings);
     }
 
-    private boolean recordFailureQuietly(PurgeExecution execution, String reason) {
+    private boolean isFailureRecordedQuietly(PurgeExecution execution, String reason) {
         try {
-            return this.pendingStore.recordFailure(execution.claim(), reason);
+            return this.pendingStore.isFailureRecorded(execution.claim(), reason);
         } catch (RuntimeException ex) {
             log.warn("Session purge: failed to record failure on pending sessionId={} purgeId={} (pending kept, not disarmed)", execution.sessionId(),
                     execution.purgeId(), safeLogThrowable(ex));
@@ -874,7 +874,7 @@ public class AiSessionPurgeService {
                 snapshot.setStatus(cancelled ? RunSnapshot.CANCELLED : RunSnapshot.DONE);
                 snapshot.setCancelled(cancelled);
             }
-            if (!this.runStore.saveTerminalUnlessCancelled(snapshot)) {
+            if (!this.runStore.isTerminalSavedUnlessCancelled(snapshot)) {
                 warnings.add("run[" + runId + "]: 已有权威终帧，但快照条件写被拒绝（deferred）");
                 log.warn("Session purge: terminal snapshot conditional write rejected runId={} result=DEFERRED", runId);
                 return TerminalConvergence.UNKNOWN;
@@ -1112,13 +1112,13 @@ public class AiSessionPurgeService {
             execution.checkpoint("VERIFY_GUARD");
             armed = this.guard.isArmed(sessionId);
         } catch (RuntimeException ex) {
-            recordFailureQuietly(execution, "verify guard: " + safeFailure());
+            isFailureRecordedQuietly(execution, "verify guard: " + safeFailure());
             log.warn("Session purge: guard verification failed sessionId={} purgeId={}", sessionId, purgeId,
                     safeLogThrowable(ex));
             return new MemoryVerify(false, List.of("guard: 状态不可知（fail-closed，不删）：" + safeFailure()));
         }
         if (!armed) {
-            recordFailureQuietly(execution, "verify guard: not armed");
+            isFailureRecordedQuietly(execution, "verify guard: not armed");
             log.warn("Session purge: memory verify skipped because guard not armed sessionId={} purgeId={} result=GUARD_NOT_ARMED",
                     sessionId, purgeId);
             return new MemoryVerify(false, List.of("guard: 未装（未确认已销毁，不删）"));
@@ -1132,19 +1132,19 @@ public class AiSessionPurgeService {
             execution.checkpoint("VERIFY_MEMORY");
             MemoryCleanup cleanup = deleteMemoryKeys(execution, null, errors);
             if (!cleanup.deleted() || CollectionUtils.isNotEmpty(errors)) {
-                recordFailureQuietly(execution, "memory verify: " + StringUtils.join(errors, "; "));
+                isFailureRecordedQuietly(execution, "memory verify: " + StringUtils.join(errors, "; "));
                 log.warn("Session purge: memory re-verify incomplete sessionId={} purgeId={} deleted={} errorCount={} result=RETRYABLE",
                         sessionId, purgeId, cleanup.deleted(), errors.size());
                 return new MemoryVerify(false, List.copyOf(errors));
             }
             execution.checkpoint("VERIFY_COMPLETE");
-            if (!this.pendingStore.complete(execution.claim())) {
+            if (!this.pendingStore.isCompleted(execution.claim())) {
                 log.warn("Session purge: memory verify pending completion rejected sessionId={} purgeId={} result=STALE_OWNER",
                         sessionId, purgeId);
                 return new MemoryVerify(false, List.of("pending: 已被另一轮销毁接管，未移除旧台账"));
             }
         } catch (RuntimeException ex) {
-            recordFailureQuietly(execution, "memory verify: " + safeFailure());
+            isFailureRecordedQuietly(execution, "memory verify: " + safeFailure());
             log.warn("Session purge: memory re-verify failed sessionId={} purgeId={}", sessionId, purgeId,
                     safeLogThrowable(ex));
             return new MemoryVerify(false, List.of("pending: 复核失败（保留 pending 以便重试）：" + safeFailure()));
@@ -1599,7 +1599,7 @@ public class AiSessionPurgeService {
     private void recordIncompleteDeletion(PurgeExecution execution, List<DeferredView> deferred, List<String> errors) {
         String reason = CollectionUtils.isNotEmpty(errors) ? errors.getFirst()
                 : "deferred runs: " + deferred.stream().map(DeferredView::runId).toList();
-        if (!recordFailureQuietly(execution, reason)) {
+        if (!isFailureRecordedQuietly(execution, reason)) {
             errors.add("pending: 已被另一轮销毁接管或无法更新（旧重试停止）");
             log.warn("Session purge: pending failure record not updated sessionId={} purgeId={} result=STALE_RETRY_STOP",
                     execution.sessionId(), execution.purgeId());
@@ -1612,7 +1612,7 @@ public class AiSessionPurgeService {
         execution.checkpoint("FINALIZE");
         boolean retained;
         try {
-            retained = this.guard.retainOrArmIfOwner(sessionId, purgeId, actor, guardTtl());
+            retained = this.guard.isRetainedOrArmedIfOwner(sessionId, purgeId, actor, guardTtl());
         } catch (RuntimeException ex) {
             retained = false;
             log.warn("Session purge: guard ownership verification failed sessionId={} purgeId={}",
@@ -1621,7 +1621,7 @@ public class AiSessionPurgeService {
         }
         if (retained) {
             try {
-                if (!this.pendingStore.scheduleVerify(execution.claim(),
+                if (!this.pendingStore.isVerifyScheduled(execution.claim(),
                         System.currentTimeMillis() + MEMORY_VERIFY_DELAY_MS)) {
                     errors.add("pending: 已被另一轮销毁接管，未排程记忆复核");
                     log.warn("Session purge: memory verification not scheduled sessionId={} purgeId={} result=STALE_OWNER",
@@ -1752,7 +1752,7 @@ public class AiSessionPurgeService {
 
         private void checkpoint(String phase) {
             checkDeadline();
-            if (!AiSessionPurgeService.this.pendingStore.renew(this.claim, phase, System.currentTimeMillis(),
+            if (!AiSessionPurgeService.this.pendingStore.isRenewed(this.claim, phase, System.currentTimeMillis(),
                     EXECUTION_LEASE.toMillis())) {
                 throw new IllegalStateException("purge execution lease lost at phase " + phase);
             }

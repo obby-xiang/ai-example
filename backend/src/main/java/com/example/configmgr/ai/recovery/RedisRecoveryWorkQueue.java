@@ -161,7 +161,7 @@ public class RedisRecoveryWorkQueue implements RecoveryWorkQueue {
         if (!reserve.accepted()) {
             return rejectedReserve(identity, runId, chain, reserve);
         }
-        if (!this.store.addWorkIndex(identity, runId)) {
+        if (!this.store.isWorkIndexAdded(identity, runId)) {
             rollbackReserve(identity, runId, chain.dueAtMs(), reserve.reservedNewMember());
             log.warn("recovery work offer failed: authoritative work index add failed runId={} chainKey={} type={}",
                     runId, chain.chainKey(), chain.type());
@@ -169,17 +169,17 @@ public class RedisRecoveryWorkQueue implements RecoveryWorkQueue {
         }
         RecoveryWorkStore.OfferStoreResult result = this.store.offerChain(identity.tenantId(), identity.userId(),
                 runId, chain, onlyIfAbsent);
-        if (!offered(result)) {
+        if (!isOffered(result)) {
             rollbackReserve(identity, runId, chain.dueAtMs(), reserve.reservedNewMember());
             return rejectedOffer(identity, runId, chain, result);
         }
-        if (!this.store.addWorkIndex(identity, runId)) {
+        if (!this.store.isWorkIndexAdded(identity, runId)) {
             log.warn("recovery work index post-write add failed (reconcile will repair) runId={} chainKey={} type={}",
                     runId, chain.chainKey(), chain.type());
         }
         long nextScore = nextReadyScore(result.minDueMs(), result.claimUntilMs(), nowMs());
         if (nextScore > 0L) {
-            this.store.updateReady(identity, runId, nextScore);
+            this.store.isReadyUpdated(identity, runId, nextScore);
         }
         if (result.status() == RecoveryWorkStore.OfferStatus.EXISTING) {
             return RecoveryOfferResult.alreadyPresent();
@@ -239,18 +239,18 @@ public class RedisRecoveryWorkQueue implements RecoveryWorkQueue {
         if (work.exists()) {
             return;
         }
-        this.store.removeWorkIndex(identity, runId);
-        this.store.casRemoveReady(identity, runId, reservedScore);
+        this.store.isWorkIndexRemoved(identity, runId);
+        this.store.isReadyCasRemoved(identity, runId, reservedScore);
         restoreIfConcurrentWorkExists(identity, runId);
     }
 
-    private static boolean offered(RecoveryWorkStore.OfferStoreResult result) {
+    private static boolean isOffered(RecoveryWorkStore.OfferStoreResult result) {
         return result.status() == RecoveryWorkStore.OfferStatus.OFFERED
                 || result.status() == RecoveryWorkStore.OfferStatus.EXISTING;
     }
 
     @Override
-    public boolean cancelByChain(TenantUser identity, String runId, String chainKey, long businessGeneration) {
+    public boolean isChainCancelled(TenantUser identity, String runId, String chainKey, long businessGeneration) {
         if (identity == null || StringUtils.isBlank(runId) || StringUtils.isBlank(chainKey)) {
             return false;
         }
@@ -260,10 +260,10 @@ public class RedisRecoveryWorkQueue implements RecoveryWorkQueue {
             if (result.lastRemoved()) {
                 cleanupAfterLastRemoved(identity, runId);
             } else {
-                this.store.addWorkIndex(identity, runId);
+                this.store.isWorkIndexAdded(identity, runId);
                 long score = nextReadyScore(result.minDueMs(), result.claimUntilMs(), nowMs());
                 if (score > 0L) {
-                    this.store.updateReady(identity, runId, score);
+                    this.store.isReadyUpdated(identity, runId, score);
                 }
             }
             log.info("recovery work cancelled by business generation runId={} chainKey={} generation={} lastRemoved={}",
@@ -281,13 +281,13 @@ public class RedisRecoveryWorkQueue implements RecoveryWorkQueue {
     }
 
     @Override
-    public boolean cancelByChainCurrent(TenantUser identity, String runId, String chainKey) {
+    public boolean isCurrentChainCancelled(TenantUser identity, String runId, String chainKey) {
         String generation = this.store.readGeneration(identity, runId, chainKey);
         if (StringUtils.isBlank(generation)) {
             return false;
         }
         try {
-            return cancelByChain(identity, runId, chainKey, Long.parseLong(generation));
+            return isChainCancelled(identity, runId, chainKey, Long.parseLong(generation));
         } catch (NumberFormatException ex) {
             log.warn("recovery cancelByChainCurrent invalid generation runId={} chainKey={} generation={}", runId,
                     chainKey, generation, ex);
@@ -303,7 +303,7 @@ public class RedisRecoveryWorkQueue implements RecoveryWorkQueue {
         java.util.Map<String, String> generations = this.store.listChainGenerations(identity, runId);
         for (java.util.Map.Entry<String, String> entry : generations.entrySet()) {
             try {
-                cancelByChain(identity, runId, entry.getKey(), Long.parseLong(entry.getValue()));
+                isChainCancelled(identity, runId, entry.getKey(), Long.parseLong(entry.getValue()));
             } catch (NumberFormatException ex) {
                 log.warn("recovery cancelAllForRun invalid generation runId={} chainKey={} generation={}", runId,
                         entry.getKey(), entry.getValue(), ex);
@@ -324,7 +324,7 @@ public class RedisRecoveryWorkQueue implements RecoveryWorkQueue {
     }
 
     @Override
-    public boolean handleChainInline(ClaimToken token, RecoveryChain chain) {
+    public boolean isChainHandledInline(ClaimToken token, RecoveryChain chain) {
         if (token == null || chain == null) {
             return false;
         }
@@ -367,11 +367,11 @@ public class RedisRecoveryWorkQueue implements RecoveryWorkQueue {
     }
 
     @Override
-    public boolean verifyClaim(ClaimToken token, String chainKey, long businessGeneration, long payloadRevision) {
+    public boolean isClaimVerified(ClaimToken token, String chainKey, long businessGeneration, long payloadRevision) {
         if (token == null || StringUtils.isBlank(chainKey)) {
             return false;
         }
-        return this.store.verifyClaim(token.identity(), token.runId(), token.owner(), token.epoch(), chainKey,
+        return this.store.isClaimVerified(token.identity(), token.runId(), token.owner(), token.epoch(), chainKey,
                 businessGeneration, payloadRevision);
     }
 
@@ -404,10 +404,10 @@ public class RedisRecoveryWorkQueue implements RecoveryWorkQueue {
             cleanupAfterLastRemoved(token.identity(), token.runId());
             return;
         }
-        this.store.addWorkIndex(token.identity(), token.runId());
+        this.store.isWorkIndexAdded(token.identity(), token.runId());
         long score = nextReadyScore(result.minDueMs(), result.claimUntilMs(), nowMs());
         if (score > 0L) {
-            this.store.updateReady(token.identity(), token.runId(), score);
+            this.store.isReadyUpdated(token.identity(), token.runId(), score);
         }
     }
 
@@ -418,13 +418,13 @@ public class RedisRecoveryWorkQueue implements RecoveryWorkQueue {
             return;
         }
         if (work.exists()) {
-            this.store.addWorkIndex(identity, runId);
+            this.store.isWorkIndexAdded(identity, runId);
             return;
         }
-        this.store.removeWorkIndex(identity, runId);
+        this.store.isWorkIndexRemoved(identity, runId);
         Double current = this.store.readyScore(identity, runId);
         if (current != null) {
-            this.store.casRemoveReady(identity, runId, current.longValue());
+            this.store.isReadyCasRemoved(identity, runId, current.longValue());
         }
         restoreIfConcurrentWorkExists(identity, runId);
     }
@@ -438,19 +438,19 @@ public class RedisRecoveryWorkQueue implements RecoveryWorkQueue {
         if (!recheck.exists()) {
             return;
         }
-        this.store.addWorkIndex(identity, runId);
+        this.store.isWorkIndexAdded(identity, runId);
         long expected = nextReadyScore(recheck.minDueMs(), recheck.claimUntilMs(), nowMs());
         if (expected <= 0L) {
             return;
         }
         RecoveryWorkStore.ReadyReserveResult reserved = this.store.reserveReady(identity, runId, expected);
         if (reserved.accepted()) {
-            this.store.updateReady(identity, runId, expected);
+            this.store.isReadyUpdated(identity, runId, expected);
         }
     }
 
     @Override
-    public boolean release(ClaimToken token) {
+    public boolean isClaimReleased(ClaimToken token) {
         if (token == null) {
             return false;
         }
@@ -460,9 +460,9 @@ public class RedisRecoveryWorkQueue implements RecoveryWorkQueue {
             return false;
         }
         if (result.workRemaining()) {
-            this.store.addWorkIndex(token.identity(), token.runId());
+            this.store.isWorkIndexAdded(token.identity(), token.runId());
             if (result.minDueMs() > 0L) {
-                this.store.updateReady(token.identity(), token.runId(), result.minDueMs());
+                this.store.isReadyUpdated(token.identity(), token.runId(), result.minDueMs());
             }
         }
         return true;
@@ -493,12 +493,12 @@ public class RedisRecoveryWorkQueue implements RecoveryWorkQueue {
                     cleanupAfterLastRemoved(identity, runId);
                     return new RunClaimResult(RunClaimResult.Status.NO_WORK, null, List.of(), 0L);
                 }
-                this.release(token);
+                this.isClaimReleased(token);
                 return new RunClaimResult(RunClaimResult.Status.CLAIMED, token, List.of(), 0L);
             }
         }
-        this.store.addWorkIndex(identity, runId);
-        this.store.updateReady(identity, runId, result.claimUntilMs());
+        this.store.isWorkIndexAdded(identity, runId);
+        this.store.isReadyUpdated(identity, runId, result.claimUntilMs());
         return new RunClaimResult(RunClaimResult.Status.CLAIMED, token, result.chains(), 0L);
     }
 
@@ -544,7 +544,7 @@ public class RedisRecoveryWorkQueue implements RecoveryWorkQueue {
         }
         Double current = this.store.readyScore(identity, runId);
         if (current != null && current.longValue() != targetScore) {
-            this.store.casUpdateReady(identity, runId, current.longValue(), targetScore);
+            this.store.isReadyCasUpdated(identity, runId, current.longValue(), targetScore);
         }
     }
 
@@ -637,7 +637,7 @@ public class RedisRecoveryWorkQueue implements RecoveryWorkQueue {
         }
     }
 
-    private boolean verifyOwnership() {
+    private boolean isOwnershipVerified() {
         LeaseService leases = this.runStore.leaseService();
         LeaseService.Lease lease = this.scanLease;
         if (leases == null || lease == null) {
@@ -661,7 +661,7 @@ public class RedisRecoveryWorkQueue implements RecoveryWorkQueue {
         if (leases != null && lease != null) {
             try {
                 leases.stopDriving(lease.key(), lease.owner());
-                leases.release(lease);
+                leases.isReleased(lease);
             } catch (RuntimeException ex) {
                 log.warn("recovery scan lease cleanup failed reason={} epoch={}", reason, lease.epoch(), ex);
             }
@@ -674,7 +674,7 @@ public class RedisRecoveryWorkQueue implements RecoveryWorkQueue {
             return;
         }
         try {
-            if (!verifyOwnership()) {
+            if (!isOwnershipVerified()) {
                 return;
             }
             scanOnce();
@@ -703,7 +703,7 @@ public class RedisRecoveryWorkQueue implements RecoveryWorkQueue {
             if (entry.score() > now) {
                 continue;
             }
-            if (!processEntry(entry, counters)) {
+            if (!isEntryProcessed(entry, counters)) {
                 break;
             }
         }
@@ -725,12 +725,12 @@ public class RedisRecoveryWorkQueue implements RecoveryWorkQueue {
         }
     }
 
-    private boolean processEntry(RecoveryWorkStore.ReadyEntry entry, ScanCounters counters) {
+    private boolean isEntryProcessed(RecoveryWorkStore.ReadyEntry entry, ScanCounters counters) {
         counters.attempted++;
         String owner = this.runStore.instanceId() + ":recovery-work-claim:" + this.ownerSeq.incrementAndGet();
         RunClaimResult claim = claimRun(entry.identity(), entry.runId(), owner);
         if (claim.claimed()) {
-            return handleClaim(claim, counters);
+            return isClaimHandled(claim, counters);
         }
         if (claim.status() == RunClaimResult.Status.NOT_DUE
                 || claim.status() == RunClaimResult.Status.CLAIMED_ACTIVE
@@ -740,7 +740,7 @@ public class RedisRecoveryWorkQueue implements RecoveryWorkQueue {
         return true;
     }
 
-    private boolean handleClaim(RunClaimResult claim, ScanCounters counters) {
+    private boolean isClaimHandled(RunClaimResult claim, ScanCounters counters) {
         counters.claimed++;
         this.inFlight.incrementAndGet();
         try {
@@ -750,7 +750,7 @@ public class RedisRecoveryWorkQueue implements RecoveryWorkQueue {
         } catch (RejectedExecutionException ex) {
             this.inFlight.decrementAndGet();
             counters.rejected++;
-            release(claim.token());
+            isClaimReleased(claim.token());
             log.warn("recovery work handler rejected by bounded executor (capacity saturated); work preserved for next scan runId={} chains={} capacity={}",
                     claim.token().runId(), chainTypes(claim.chains()), executorCapacity(), ex);
             return false;
@@ -801,7 +801,7 @@ public class RedisRecoveryWorkQueue implements RecoveryWorkQueue {
                 asyncPending = asyncPending || outcome.asyncPending();
             }
             if (!preserveClaim && !asyncPending) {
-                release(claim.token());
+                isClaimReleased(claim.token());
             }
         } finally {
             this.inFlight.decrementAndGet();
@@ -993,7 +993,7 @@ public class RedisRecoveryWorkQueue implements RecoveryWorkQueue {
         if (this.stopped.get() || !this.scanOwner) {
             return;
         }
-        if (!verifyOwnership()) {
+        if (!isOwnershipVerified()) {
             return;
         }
         try {
@@ -1025,14 +1025,14 @@ public class RedisRecoveryWorkQueue implements RecoveryWorkQueue {
         }
         int repaired = 0;
         for (String key : keys) {
-            if (reconcilePayloadKey(key)) {
+            if (isPayloadKeyReconciled(key)) {
                 repaired++;
             }
         }
         return repaired;
     }
 
-    private boolean reconcilePayloadKey(String key) {
+    private boolean isPayloadKeyReconciled(String key) {
         RunKeyScope.RunRef ref = RecoveryWorkStore.parsePayloadKey(key);
         if (ref == null) {
             return false;
@@ -1048,11 +1048,11 @@ public class RedisRecoveryWorkQueue implements RecoveryWorkQueue {
         }
         boolean changed = false;
         if (!this.store.hasWorkIndex(identity, ref.runId())) {
-            changed = this.store.addWorkIndex(identity, ref.runId());
+            changed = this.store.isWorkIndexAdded(identity, ref.runId());
         }
         RecoveryWorkStore.ReadyEntry entry = new RecoveryWorkStore.ReadyEntry(identity, ref.runId(),
                 RunKeyScope.indexMember(identity, ref.runId()), 0L);
-        return ensureReadyScore(entry, work) || changed;
+        return isReadyScoreEnsured(entry, work) || changed;
     }
 
     private int reconcileGhosts() {
@@ -1068,7 +1068,7 @@ public class RedisRecoveryWorkQueue implements RecoveryWorkQueue {
                         entry.member());
                 continue;
             }
-            if (!work.exists() && this.store.casRemoveReady(entry.identity(), entry.runId(), entry.score())) {
+            if (!work.exists() && this.store.isReadyCasRemoved(entry.identity(), entry.runId(), entry.score())) {
                 removed++;
             }
         }
@@ -1102,7 +1102,7 @@ public class RedisRecoveryWorkQueue implements RecoveryWorkQueue {
         advanceIndexCursor(page);
         int repaired = 0;
         for (RecoveryWorkStore.ReadyEntry entry : page.entries()) {
-            if (reconcileIndexEntry(entry)) {
+            if (isIndexEntryReconciled(entry)) {
                 repaired++;
             }
         }
@@ -1122,20 +1122,20 @@ public class RedisRecoveryWorkQueue implements RecoveryWorkQueue {
         }
     }
 
-    private boolean reconcileIndexEntry(RecoveryWorkStore.ReadyEntry entry) {
+    private boolean isIndexEntryReconciled(RecoveryWorkStore.ReadyEntry entry) {
         RecoveryWorkStore.WorkReadResult work = this.store.readWork(entry.identity(), entry.runId());
         if (work.failed()) {
             log.warn("recovery index reconcile skipped uncertain work read runId={}", entry.runId());
             return false;
         }
         if (!work.exists()) {
-            return removeStaleIndexEntry(entry);
+            return isStaleIndexEntryRemoved(entry);
         }
-        return ensureReadyScore(entry, work);
+        return isReadyScoreEnsured(entry, work);
     }
 
-    private boolean removeStaleIndexEntry(RecoveryWorkStore.ReadyEntry entry) {
-        this.store.removeWorkIndex(entry.identity(), entry.runId());
+    private boolean isStaleIndexEntryRemoved(RecoveryWorkStore.ReadyEntry entry) {
+        this.store.isWorkIndexRemoved(entry.identity(), entry.runId());
         RecoveryWorkStore.WorkReadResult recheck = this.store.readWork(entry.identity(), entry.runId());
         if (recheck.failed()) {
             log.warn("recovery stale index recheck uncertain runId={} (will reconcile later)", entry.runId());
@@ -1144,12 +1144,12 @@ public class RedisRecoveryWorkQueue implements RecoveryWorkQueue {
         if (!recheck.exists()) {
             return true;
         }
-        this.store.addWorkIndex(entry.identity(), entry.runId());
-        ensureReadyScore(entry, recheck);
+        this.store.isWorkIndexAdded(entry.identity(), entry.runId());
+        isReadyScoreEnsured(entry, recheck);
         return true;
     }
 
-    private boolean ensureReadyScore(RecoveryWorkStore.ReadyEntry entry, RecoveryWorkStore.WorkReadResult work) {
+    private boolean isReadyScoreEnsured(RecoveryWorkStore.ReadyEntry entry, RecoveryWorkStore.WorkReadResult work) {
         long expected = nextReadyScore(work.minDueMs(), work.claimUntilMs(), nowMs());
         if (expected <= 0L) {
             return false;
@@ -1163,13 +1163,13 @@ public class RedisRecoveryWorkQueue implements RecoveryWorkQueue {
                         reserved.status());
                 return false;
             }
-            this.store.updateReady(entry.identity(), entry.runId(), expected);
+            this.store.isReadyUpdated(entry.identity(), entry.runId(), expected);
             return true;
         }
         if (current.longValue() == expected) {
             return false;
         }
-        return this.store.casUpdateReady(entry.identity(), entry.runId(), current.longValue(), expected);
+        return this.store.isReadyCasUpdated(entry.identity(), entry.runId(), current.longValue(), expected);
     }
 
     @Override
@@ -1215,7 +1215,7 @@ public class RedisRecoveryWorkQueue implements RecoveryWorkQueue {
         if (leases != null && lease != null) {
             try {
                 leases.stopDriving(lease.key(), lease.owner());
-                leases.release(lease);
+                leases.isReleased(lease);
             } catch (RuntimeException ex) {
                 log.warn("recovery scan lease release failed during shutdown epoch={}", lease.epoch(), ex);
             }

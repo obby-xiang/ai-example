@@ -37,12 +37,12 @@ class JobProgressServiceLogControlTest {
                 anyInt(), any(), any())).thenReturn(0);
         try {
             logger.setLevel(Level.DEBUG);
-            assertThat(this.service.finish(51L, Job.JobStatus.COMPLETED, 0, 0, 1, 1)).isFalse();
+            assertThat(this.service.isFinished(51L, Job.JobStatus.COMPLETED, 0, 0, 1, 1)).isFalse();
             assertThat(appender.list).hasSize(1).allMatch(event -> event.getLevel() == Level.DEBUG);
 
             appender.list.clear();
             logger.setLevel(Level.INFO);
-            assertThat(this.service.finish(51L, Job.JobStatus.COMPLETED, 0, 0, 1, 1)).isFalse();
+            assertThat(this.service.isFinished(51L, Job.JobStatus.COMPLETED, 0, 0, 1, 1)).isFalse();
             assertThat(appender.list).isEmpty();
             verify(this.heartbeatRegistry, org.mockito.Mockito.times(2)).clear(51L);
         } finally {

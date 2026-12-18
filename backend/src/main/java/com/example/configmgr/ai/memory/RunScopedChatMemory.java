@@ -7,7 +7,7 @@ import org.springframework.ai.chat.messages.Message;
 
 /**
  * {@link ChatMemory} 的<b>按轮写入口</b>：读写时机/窗口语义仍是官方的，但 {@code add} 不再
- * 走"读整窗 → 追加 → 整窗覆盖"，而是把增量交给 {@link RunUpsertChatMemoryRepository#upsertRun}
+ * 走"读整窗 → 追加 → 整窗覆盖"，而是把增量交给 {@link RunUpsertChatMemoryRepository#isRunUpserted}
  * 与其它写者一起按轮合并。
  *
  * <h2>为什么必须换掉 add</h2>

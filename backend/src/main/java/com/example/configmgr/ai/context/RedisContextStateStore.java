@@ -246,7 +246,7 @@ public class RedisContextStateStore implements ContextStateStore {
     }
 
     @Override
-    public boolean reconcileCompaction(String sessionId) {
+    public boolean isCompactionReconciled(String sessionId) {
         String raw = pendingRaw(sessionId);
         if (raw == null) {
             return false;
@@ -342,7 +342,7 @@ public class RedisContextStateStore implements ContextStateStore {
             if (touch && CollectionUtils.isNotEmpty(out) && this.activityRenewal != null) {
                 TenantUser identity = RequestContextUtils.currentOrNull();
                 if (identity != null) {
-                    this.activityRenewal.tryRenewActivity(identity.tenantId(), identity.userId(), sessionId, null, key);
+                    this.activityRenewal.isActivityRenewed(identity.tenantId(), identity.userId(), sessionId, null, key);
                 }
             } else if (touch && this.activityRenewal == null) {
                 touchQuietly(key);

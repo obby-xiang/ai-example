@@ -375,14 +375,14 @@ class RecoveryWorkQueueRedisIntegrationTest {
                 new RunStore(this.redis, this.properties));
         assertThat(queue.offer(identity, runId, confirm(now - 100, 0, 42L, "NONE", 0, 0)).accepted()).isTrue();
         assertThat(queue.offer(identity, runId, park("call-other", now + 5_000, 0)).accepted()).isTrue();
-        assertThat(queue.cancelByChainCurrent(identity, runId, RecoveryChain.CONFIRM_CHAIN_KEY)).isTrue();
+        assertThat(queue.isCurrentChainCancelled(identity, runId, RecoveryChain.CONFIRM_CHAIN_KEY)).isTrue();
         assertThat(this.redis.opsForHash().hasKey(this.store.payloadKey(identity.tenantId(), identity.userId(),
                 runId), "confirm")).isFalse();
         assertThat(this.redis.opsForHash().hasKey(this.store.payloadKey(identity.tenantId(), identity.userId(),
                 runId), "park:call-other")).isTrue();
         assertThat(this.redis.opsForZSet().score(RecoveryWorkStore.READY_KEY,
                 RunKeyScope.indexMember(identity, runId))).isNotNull();
-        assertThat(queue.cancelByChainCurrent(identity, runId, RecoveryChain.CONFIRM_CHAIN_KEY)).isFalse();
+        assertThat(queue.isCurrentChainCancelled(identity, runId, RecoveryChain.CONFIRM_CHAIN_KEY)).isFalse();
     }
 
     @Test
@@ -408,10 +408,10 @@ class RecoveryWorkQueueRedisIntegrationTest {
         // cancel wrong business generation keeps chain; matching generation removes target only
         RecoveryChain other = park("call-cancel", now + 5_000, 0);
         assertThat(queue.offer(identity, runId, other).accepted()).isTrue();
-        assertThat(queue.cancelByChain(identity, runId, "park:call-cancel", 2L)).isFalse();
+        assertThat(queue.isChainCancelled(identity, runId, "park:call-cancel", 2L)).isFalse();
         assertThat(this.redis.opsForHash().hasKey(this.store.payloadKey(identity.tenantId(), identity.userId(),
                 runId), "park:call-cancel")).isTrue();
-        assertThat(queue.cancelByChain(identity, runId, "park:call-cancel", RecoveryChain.STATIC_GENERATION))
+        assertThat(queue.isChainCancelled(identity, runId, "park:call-cancel", RecoveryChain.STATIC_GENERATION))
                 .isTrue();
         assertThat(this.redis.opsForHash().hasKey(this.store.payloadKey(identity.tenantId(), identity.userId(),
                 runId), "park:call-cancel")).isFalse();
@@ -447,19 +447,19 @@ class RecoveryWorkQueueRedisIntegrationTest {
         RunClaimResult claimed = queue.claimRun(identity, runId, "owner-a");
         assertThat(claimed.claimed()).isTrue();
         assertThat(claimed.chains()).hasSize(RecoveryWorkStore.MAX_BATCH_CHAINS);
-        assertThat(queue.release(claimed.token())).isTrue();
+        assertThat(queue.isClaimReleased(claimed.token())).isTrue();
         RunClaimResult second = queue.claimRun(identity, runId, "owner-b");
         assertThat(second.claimed()).isTrue();
         assertThat(second.chains()).hasSize(4);
-        queue.release(second.token());
+        queue.isClaimReleased(second.token());
         RunClaimResult third = queue.claimRun(identity, runId, "owner-c");
         assertThat(third.claimed()).isTrue();
         assertThat(third.chains()).hasSize(4);
-        queue.release(third.token());
+        queue.isClaimReleased(third.token());
         RunClaimResult fourth = queue.claimRun(identity, runId, "owner-d");
         assertThat(fourth.claimed()).isTrue();
         assertThat(fourth.chains()).hasSize(4);
-        queue.release(fourth.token());
+        queue.isClaimReleased(fourth.token());
 
         TenantUser hugeIdentity = nextIdentity();
         String hugeRun = runId("payload");
@@ -527,7 +527,7 @@ class RecoveryWorkQueueRedisIntegrationTest {
                 .isCloseTo((double) due, org.assertj.core.data.Offset.offset(2.0));
 
         String staleRun = runId("stale-index");
-        this.store.addWorkIndex(identity, staleRun);
+        this.store.isWorkIndexAdded(identity, staleRun);
         assertThat(this.redis.opsForZSet().score(RecoveryWorkStore.WORK_INDEX_KEY,
                 RunKeyScope.indexMember(identity, staleRun))).isNotNull();
         queue.reconcileOnce();
@@ -575,7 +575,7 @@ class RecoveryWorkQueueRedisIntegrationTest {
 
         String lonelyRun = runId("rollback-lonely");
         assertThat(this.store.reserveReady(identity, lonelyRun, now + 100).reservedNewMember()).isTrue();
-        assertThat(this.store.addWorkIndex(identity, lonelyRun)).isTrue();
+        assertThat(this.store.isWorkIndexAdded(identity, lonelyRun)).isTrue();
         queue.rollbackReserve(identity, lonelyRun, now + 100, true);
         assertThat(this.redis.opsForZSet().score(RecoveryWorkStore.READY_KEY,
                 RunKeyScope.indexMember(identity, lonelyRun))).isNull();
@@ -584,7 +584,7 @@ class RecoveryWorkQueueRedisIntegrationTest {
 
         String movedRun = runId("rollback-score-moved");
         assertThat(this.store.reserveReady(identity, movedRun, now + 100).reservedNewMember()).isTrue();
-        assertThat(this.store.updateReady(identity, movedRun, now + 200)).isTrue();
+        assertThat(this.store.isReadyUpdated(identity, movedRun, now + 200)).isTrue();
         queue.rollbackReserve(identity, movedRun, now + 100, true);
         assertThat(this.redis.opsForZSet().score(RecoveryWorkStore.READY_KEY,
                 RunKeyScope.indexMember(identity, movedRun))).isEqualTo((double) (now + 200));
@@ -628,7 +628,7 @@ class RecoveryWorkQueueRedisIntegrationTest {
 
         String concurrentRun = runId("cleanup-concurrent");
         assertThat(faulty.reserveReady(identity, concurrentRun, now + 50).reservedNewMember()).isTrue();
-        assertThat(faulty.addWorkIndex(identity, concurrentRun)).isTrue();
+        assertThat(faulty.isWorkIndexAdded(identity, concurrentRun)).isTrue();
         faulty.afterCasRemoveReady = () -> assertThat(queue.offer(identity, concurrentRun,
                 park("call-concurrent", now + 5_000, 0)).accepted()).isTrue();
         queue.cleanupAfterLastRemoved(identity, concurrentRun);
@@ -676,12 +676,12 @@ class RecoveryWorkQueueRedisIntegrationTest {
         assertThat(claimed.claimed()).isTrue();
         ClaimToken token = claimed.token();
         RecoveryChain chain = claimed.chains().getFirst();
-        assertThat(queue.verifyClaim(token, chain.chainKey(), chain.businessGeneration(), chain.payloadRevision()))
+        assertThat(queue.isClaimVerified(token, chain.chainKey(), chain.businessGeneration(), chain.payloadRevision()))
                 .isTrue();
-        assertThat(queue.verifyClaim(new ClaimToken(identity, runId, "owner-other", token.epoch(),
+        assertThat(queue.isClaimVerified(new ClaimToken(identity, runId, "owner-other", token.epoch(),
                 token.claimUntilMs()), chain.chainKey(), chain.businessGeneration(), chain.payloadRevision()))
                 .isFalse();
-        assertThat(queue.verifyClaim(token, chain.chainKey(), chain.businessGeneration(),
+        assertThat(queue.isClaimVerified(token, chain.chainKey(), chain.businessGeneration(),
                 chain.payloadRevision() + 1L)).isFalse();
 
         StringRedisTemplate failing = new StringRedisTemplate() {
@@ -692,7 +692,7 @@ class RecoveryWorkQueueRedisIntegrationTest {
             }
         };
         RecoveryWorkStore broken = new RecoveryWorkStore(failing);
-        assertThatThrownBy(() -> broken.verifyClaim(identity, runId, token.owner(), token.epoch(),
+        assertThatThrownBy(() -> broken.isClaimVerified(identity, runId, token.owner(), token.epoch(),
                 chain.chainKey(), chain.businessGeneration(), chain.payloadRevision()))
                 .isInstanceOf(AiStateUnavailableException.class)
                 .hasCauseInstanceOf(IllegalStateException.class)
@@ -1342,8 +1342,8 @@ class RecoveryWorkQueueRedisIntegrationTest {
         }
 
         @Override
-        public boolean casRemoveReady(TenantUser identity, String runId, long expectedScore) {
-            boolean removed = super.casRemoveReady(identity, runId, expectedScore);
+        public boolean isReadyCasRemoved(TenantUser identity, String runId, long expectedScore) {
+            boolean removed = super.isReadyCasRemoved(identity, runId, expectedScore);
             Runnable hook = this.afterCasRemoveReady;
             if (hook != null) {
                 this.afterCasRemoveReady = null;

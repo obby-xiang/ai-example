@@ -193,7 +193,7 @@ class RunStoreFencedWriteTest {
 		seedSnapshot(RunSnapshot.DONE, epoch + 1L, updatedAt + 1L, 9, "owner-done",
 				Map.of("page", "owner"), List.of("owner-message"), "s-1");
 
-		boolean written = this.storeA.updateContextIfSuspended(caller,
+		boolean written = this.storeA.isContextUpdatedIfSuspended(caller,
 				Map.of("page", "stale", "step", "EXPORT"));
 
 		assertThat(written).as("owner 已写 DONE ⇒ 旧 context 写必须被拒").isFalse();
@@ -210,7 +210,7 @@ class RunStoreFencedWriteTest {
 		seedSnapshot(RunSnapshot.DONE, epoch, updatedAt, 8, "same-ms-done",
 				Map.of("page", "owner-same-ms"), List.of("same-ms-message"), "s-1");
 
-		boolean sameMsWritten = this.storeA.updateContextIfSuspended(sameMsCaller,
+		boolean sameMsWritten = this.storeA.isContextUpdatedIfSuspended(sameMsCaller,
 				Map.of("page", "stale-same-ms"));
 
 		assertThat(sameMsWritten).as("同毫秒 DONE 必须由状态校验拒绝，不能只看 updatedAtMs").isFalse();
@@ -231,7 +231,7 @@ class RunStoreFencedWriteTest {
 		RunSnapshot caller = load();
 		this.fake.scriptBodies.clear();
 
-		boolean written = this.storeA.updateContextIfSuspended(caller,
+		boolean written = this.storeA.isContextUpdatedIfSuspended(caller,
 				Map.of("page", "export", "step", "EXPORT", "taskId", 42L));
 
 		assertThat(written).isTrue();
@@ -358,7 +358,7 @@ class RunStoreFencedWriteTest {
 		RunSnapshot attempt = load();
 		attempt.setStatus(RunSnapshot.SUSPENDED);
 		attempt.setFinalText("must-not-land");
-		boolean written = assertDoesNotThrow(() -> this.storeA.saveStatusUnlessCancelled(attempt));
+		boolean written = assertDoesNotThrow(() -> this.storeA.isStatusSavedUnlessCancelled(attempt));
 
 		assertThat(written).as("fence 读不出来不得把拒写翻成落库").isFalse();
 		assertThat(fenceReads.get()).as("拒写后的 fence 复核确实执行过（失败被吞掉，未改变结论）").isEqualTo(1);

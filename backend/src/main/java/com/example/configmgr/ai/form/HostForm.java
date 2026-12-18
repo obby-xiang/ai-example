@@ -188,7 +188,7 @@ abstract class HostForm {
                 pending.setHostIssued(true);
             }
         }
-        if (!saveParkState(runId, history, pendings, assistantContent, assistantMetadata)) {
+        if (!isParkStateSaved(runId, history, pendings, assistantContent, assistantMetadata)) {
             return false;
         }
         SseChatEmitter out;
@@ -270,8 +270,8 @@ abstract class HostForm {
         return false;
     }
 
-    private boolean saveParkState(String runId, List<Message> history, List<PendingToolCall> pendings,
-                                  String assistantContent, Map<String, Object> assistantMetadata) {
+    private boolean isParkStateSaved(String runId, List<Message> history, List<PendingToolCall> pendings,
+                                     String assistantContent, Map<String, Object> assistantMetadata) {
         try {
             RunSnapshot current = this.store.get(runId);
             boolean explicit = assistantContent != null;

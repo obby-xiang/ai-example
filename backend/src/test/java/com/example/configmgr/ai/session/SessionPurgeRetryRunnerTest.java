@@ -203,7 +203,7 @@ class SessionPurgeRetryRunnerTest {
 		when(leases.acquire(anyString(), any(Duration.class), anyString())).thenReturn(new LeaseService.AcquireResult(
 				LeaseService.AcquireOutcome.ACQUIRED, new LeaseService.Lease("ai:purge:retry:lock", 1L, "test"),
 				true));
-		when(leases.release(any())).thenReturn(true);
+		when(leases.isReleased(any())).thenReturn(true);
 		return leases;
 	}
 

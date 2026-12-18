@@ -235,7 +235,7 @@ class ConfirmGateLeaseTest {
 		assertThat(this.fake.renewCalls.get()).as("排队期确实续租").isEqualTo(renewalsBefore + 1);
 
 		LeaseService.Lease held = this.leases.heldLease(leaseKey).orElseThrow();
-		this.leases.release(held);
+		this.leases.isReleased(held);
 		assertThat(this.renewScheduler.activeCount()).as("释放后停止续租").isZero();
 
 		InMemoryRunStore rejectingStore = new InMemoryRunStore(true);
@@ -258,7 +258,7 @@ class ConfirmGateLeaseTest {
 		java.util.concurrent.atomic.AtomicBoolean releaseTried = new java.util.concurrent.atomic.AtomicBoolean();
 		LeaseService failingRelease = new LeaseService(this.fake.redis, this.properties, this.renewScheduler, "inst-a") {
 			@Override
-			public boolean release(Lease lease) {
+			public boolean isReleased(Lease lease) {
 				releaseTried.set(true);
 				throw new IllegalStateException("release unavailable");
 			}
@@ -939,7 +939,7 @@ class ConfirmGateLeaseTest {
 		java.util.concurrent.atomic.AtomicBoolean released = new java.util.concurrent.atomic.AtomicBoolean();
 		when(this.cancellations.onCancel(eq(RUN_ID), any())).thenAnswer(invocation -> {
 			if (released.compareAndSet(false, true)) {
-				assertThat(this.leases.release(creator)).as("首轮收尾在 park 窗口内归还 epoch=1").isTrue();
+				assertThat(this.leases.isReleased(creator)).as("首轮收尾在 park 窗口内归还 epoch=1").isTrue();
 			}
 			return (AutoCloseable) () -> {
 			};
@@ -963,7 +963,7 @@ class ConfirmGateLeaseTest {
 		this.properties.getPark().setEnabled(true);
 		LeaseService refusing = new LeaseService(this.fake.redis, this.properties, this.renewScheduler, "inst-a") {
 			@Override
-			public boolean release(LeaseService.Lease lease) {
+			public boolean isReleased(LeaseService.Lease lease) {
 				return false;
 			}
 		};

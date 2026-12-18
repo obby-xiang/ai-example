@@ -143,13 +143,13 @@ class LeaseServiceTest {
 		LeaseService.Lease lease = this.service.tryAcquireFenced(KEY, FENCE_KEY, this.ttl).orElseThrow();
 		this.fake.expiries.put(KEY, Duration.ofSeconds(1));
 
-		assertThat(this.service.renew(new LeaseService.Lease(KEY, lease.epoch() + 1, "inst-a"), this.ttl))
+		assertThat(this.service.isRenewed(new LeaseService.Lease(KEY, lease.epoch() + 1, "inst-a"), this.ttl))
 				.as("错 epoch ⇒ 不续").isFalse();
-		assertThat(this.service.renew(new LeaseService.Lease(KEY, lease.epoch(), "inst-b"), this.ttl))
+		assertThat(this.service.isRenewed(new LeaseService.Lease(KEY, lease.epoch(), "inst-b"), this.ttl))
 				.as("错 owner ⇒ 不续").isFalse();
 		assertThat(this.fake.expiry(KEY)).as("失败的续租不得改 TTL").isEqualTo(Duration.ofSeconds(1));
 
-		assertThat(this.service.renew(lease, this.ttl)).as("对得上 ⇒ 续").isTrue();
+		assertThat(this.service.isRenewed(lease, this.ttl)).as("对得上 ⇒ 续").isTrue();
 		assertThat(this.fake.expiry(KEY)).isEqualTo(Duration.ofSeconds(30));
 	}
 
@@ -158,11 +158,11 @@ class LeaseServiceTest {
 	void releaseOnlyDeletesItsOwnEpoch() {
 		LeaseService.Lease lease = this.service.tryAcquireFenced(KEY, FENCE_KEY, this.ttl).orElseThrow();
 
-		assertThat(this.service.release(new LeaseService.Lease(KEY, lease.epoch() + 1, "inst-a")))
+		assertThat(this.service.isReleased(new LeaseService.Lease(KEY, lease.epoch() + 1, "inst-a")))
 				.as("错 epoch ⇒ 不删（否则会删掉新主人的租约）").isFalse();
 		assertThat(this.fake.string(KEY)).isEqualTo(lease.epoch() + "|inst-a");
 
-		assertThat(this.service.release(lease)).as("对得上 ⇒ 删").isTrue();
+		assertThat(this.service.isReleased(lease)).as("对得上 ⇒ 删").isTrue();
 		assertThat(this.fake.string(KEY)).isNull();
 		assertThat(this.fake.scriptDeletes.get()).as("删除发生在脚本里（比对与删除同一原子步）").isEqualTo(1);
 	}
@@ -171,8 +171,8 @@ class LeaseServiceTest {
 	@Test
 	void allWritePathsGoThroughOneScriptCallEach() {
 		LeaseService.Lease lease = this.service.tryAcquireFenced(KEY, FENCE_KEY, this.ttl).orElseThrow();
-		this.service.renew(lease, this.ttl);
-		this.service.release(lease);
+		this.service.isRenewed(lease, this.ttl);
+		this.service.isReleased(lease);
 
 		verify(this.fake.redis, times(3)).execute(any(RedisScript.class), anyList(), any(Object[].class));
 		verify(this.fake.redis, never()).delete(org.mockito.ArgumentMatchers.anyString());
@@ -188,8 +188,8 @@ class LeaseServiceTest {
 
 		assertThatCode(() -> {
 			assertThat(this.service.tryAcquireFenced(KEY, FENCE_KEY, this.ttl)).as("降级 = 调用方走进程内互斥").isEmpty();
-			assertThat(this.service.renew(new LeaseService.Lease(KEY, 1L, "inst-a"), this.ttl)).isFalse();
-			assertThat(this.service.release(new LeaseService.Lease(KEY, 1L, "inst-a"))).isFalse();
+			assertThat(this.service.isRenewed(new LeaseService.Lease(KEY, 1L, "inst-a"), this.ttl)).isFalse();
+			assertThat(this.service.isReleased(new LeaseService.Lease(KEY, 1L, "inst-a"))).isFalse();
 		}).doesNotThrowAnyException();
 
 		assertThat(this.service.isLeaseOk()).as("降级必须可观测").isFalse();
@@ -209,7 +209,7 @@ class LeaseServiceTest {
 		assertThat(this.service.heldEpoch("ai:lease:run:other")).as("键之间互不影响").isZero();
 		assertThat(this.other.heldEpoch(KEY)).as("别的实例不共享进程内视图").isZero();
 
-		this.service.release(lease);
+		this.service.isReleased(lease);
 		assertThat(this.service.heldEpoch(KEY)).isZero();
 	}
 
@@ -258,7 +258,7 @@ class LeaseServiceTest {
 		assertThat(this.fake.renewCalls.get()).as("tick 一次 ⇒ 续租一次").isEqualTo(1);
 		assertThat(this.fake.expiry(KEY)).isEqualTo(Duration.ofSeconds(30));
 
-		this.service.release(lease);
+		this.service.isReleased(lease);
 		this.scheduler.tick();
 		assertThat(this.fake.renewCalls.get()).as("释放之后不再续租").isEqualTo(1);
 		assertThat(this.scheduler.activeCount()).isZero();

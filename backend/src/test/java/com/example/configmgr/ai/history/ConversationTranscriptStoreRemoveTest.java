@@ -46,35 +46,35 @@ class ConversationTranscriptStoreRemoveTest {
 
 	@Test
 	void sameEpochRemoveBlocksResurrectionAndAllowsNewEpoch() {
-		assertThat(this.store.append(this.sessionId, TENANT, USER, List.of(this.plain), 5L)).isTrue();
-		assertThat(this.store.remove(this.sessionId, TENANT, USER, List.of(this.plain.entryId()), 5L)).isTrue();
+		assertThat(this.store.isAppended(this.sessionId, TENANT, USER, List.of(this.plain), 5L)).isTrue();
+		assertThat(this.store.isRemoved(this.sessionId, TENANT, USER, List.of(this.plain.entryId()), 5L)).isTrue();
 
-		assertThat(this.store.append(this.sessionId, TENANT, USER, List.of(this.plain), 5L)).isFalse();
-		assertThat(this.store.remove(this.sessionId, TENANT, USER, List.of(this.plain.entryId()), 5L)).isTrue();
-		assertThat(this.store.append(this.sessionId, TENANT, USER, List.of(this.plain), 6L)).isTrue();
+		assertThat(this.store.isAppended(this.sessionId, TENANT, USER, List.of(this.plain), 5L)).isFalse();
+		assertThat(this.store.isRemoved(this.sessionId, TENANT, USER, List.of(this.plain.entryId()), 5L)).isTrue();
+		assertThat(this.store.isAppended(this.sessionId, TENANT, USER, List.of(this.plain), 6L)).isTrue();
 		assertThat(entryIds()).containsExactly(this.plain.entryId());
 	}
 
 	@Test
 	void olderFenceCannotRemoveOrResurrectTheEntry() {
-		assertThat(this.store.append(this.sessionId, TENANT, USER, List.of(this.plain), 5L)).isTrue();
+		assertThat(this.store.isAppended(this.sessionId, TENANT, USER, List.of(this.plain), 5L)).isTrue();
 
-		assertThat(this.store.remove(this.sessionId, TENANT, USER, List.of(this.plain.entryId()), 4L)).isFalse();
+		assertThat(this.store.isRemoved(this.sessionId, TENANT, USER, List.of(this.plain.entryId()), 4L)).isFalse();
 		assertThat(entryIds()).containsExactly(this.plain.entryId());
-		assertThat(this.store.remove(this.sessionId, TENANT, USER, List.of(this.plain.entryId()), 5L)).isTrue();
-		assertThat(this.store.remove(this.sessionId, TENANT, USER, List.of(this.plain.entryId()), 4L)).isFalse();
-		assertThat(this.store.append(this.sessionId, TENANT, USER, List.of(this.plain), 4L)).isFalse();
+		assertThat(this.store.isRemoved(this.sessionId, TENANT, USER, List.of(this.plain.entryId()), 5L)).isTrue();
+		assertThat(this.store.isRemoved(this.sessionId, TENANT, USER, List.of(this.plain.entryId()), 4L)).isFalse();
+		assertThat(this.store.isAppended(this.sessionId, TENANT, USER, List.of(this.plain), 4L)).isFalse();
 	}
 
 	@Test
 	void repeatedRemoveIsIdempotentWithoutReopeningTheSameFence() {
-		assertThat(this.store.append(this.sessionId, TENANT, USER, List.of(this.plain), 5L)).isTrue();
-		assertThat(this.store.remove(this.sessionId, TENANT, USER, List.of(this.plain.entryId()), 5L)).isTrue();
+		assertThat(this.store.isAppended(this.sessionId, TENANT, USER, List.of(this.plain), 5L)).isTrue();
+		assertThat(this.store.isRemoved(this.sessionId, TENANT, USER, List.of(this.plain.entryId()), 5L)).isTrue();
 
-		assertThat(this.store.remove(this.sessionId, TENANT, USER, List.of(this.plain.entryId()), 5L)).isTrue();
+		assertThat(this.store.isRemoved(this.sessionId, TENANT, USER, List.of(this.plain.entryId()), 5L)).isTrue();
 
 		assertThat(entryIds()).isEmpty();
-		assertThat(this.store.append(this.sessionId, TENANT, USER, List.of(this.plain), 5L)).isFalse();
+		assertThat(this.store.isAppended(this.sessionId, TENANT, USER, List.of(this.plain), 5L)).isFalse();
 	}
 
 	private List<String> entryIds() {

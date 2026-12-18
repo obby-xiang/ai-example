@@ -97,7 +97,7 @@ class AiSessionServiceStatusTest {
 
 	@Test
 	void ensureExistingDoesNotCreateAMissingSession() {
-		assertThat(this.service.ensureExisting(SESSION_ID)).isFalse();
+		assertThat(this.service.isExistingSessionEnsured(SESSION_ID)).isFalse();
 		verify(this.redis, never()).opsForValue();
 	}
 
@@ -106,7 +106,7 @@ class AiSessionServiceStatusTest {
 		String key = AiSessionService.keyFor(SESSION_ID, TENANT, USER);
 		when(this.redis.hasKey(key)).thenReturn(true, false);
 
-		assertThat(this.service.ensureExisting(SESSION_ID)).as("续期期间口子消失 ⇒ 失败关闭").isFalse();
+		assertThat(this.service.isExistingSessionEnsured(SESSION_ID)).as("续期期间口子消失 ⇒ 失败关闭").isFalse();
 	}
 
 	@Test
@@ -114,7 +114,7 @@ class AiSessionServiceStatusTest {
 		when(this.redis.hasKey(AiSessionService.keyFor(SESSION_ID, TENANT, USER))).thenReturn(true);
 		when(this.redis.hasKey(SessionPurgeGuard.keyFor(SESSION_ID, TENANT, USER))).thenReturn(true);
 
-		assertThatThrownBy(() -> this.service.ensureExisting(SESSION_ID))
+		assertThatThrownBy(() -> this.service.isExistingSessionEnsured(SESSION_ID))
 			.as("续期期间开始 purge ⇒ 以 purge 原因失败关闭")
 			.isInstanceOf(SessionPurgedException.class);
 	}
@@ -125,7 +125,7 @@ class AiSessionServiceStatusTest {
 		when(this.redis.hasKey(SessionPurgeGuard.keyFor(SESSION_ID, TENANT, USER)))
 			.thenThrow(new IllegalStateException("guard down"));
 
-		assertThatThrownBy(() -> this.service.ensureExisting(SESSION_ID))
+		assertThatThrownBy(() -> this.service.isExistingSessionEnsured(SESSION_ID))
 			.isInstanceOf(AiStateUnavailableException.class);
 	}
 
@@ -137,7 +137,7 @@ class AiSessionServiceStatusTest {
 			.thenReturn(false)
 			.thenThrow(new IllegalStateException("second guard read down"));
 
-		assertThatThrownBy(() -> this.service.ensureExisting(SESSION_ID))
+		assertThatThrownBy(() -> this.service.isExistingSessionEnsured(SESSION_ID))
 			.as("第一次 guard 正常、第二次 guard 读失败 ⇒ 503 失败关闭")
 			.isInstanceOf(AiStateUnavailableException.class);
 	}
@@ -149,7 +149,7 @@ class AiSessionServiceStatusTest {
 			.thenThrow(new IllegalStateException("second session read down"));
 		when(this.redis.expire(anyString(), any(Duration.class))).thenReturn(true);
 
-		assertThatThrownBy(() -> this.service.ensureExisting(SESSION_ID))
+		assertThatThrownBy(() -> this.service.isExistingSessionEnsured(SESSION_ID))
 			.as("refresh 后第二次口子读失败 ⇒ 503 失败关闭")
 			.isInstanceOf(AiStateUnavailableException.class);
 	}
@@ -160,7 +160,7 @@ class AiSessionServiceStatusTest {
 		when(this.redis.expire(anyString(), any(Duration.class)))
 			.thenThrow(new IllegalStateException("expire down"));
 
-		assertThatThrownBy(() -> this.service.ensureExisting(SESSION_ID))
+		assertThatThrownBy(() -> this.service.isExistingSessionEnsured(SESSION_ID))
 			.isInstanceOf(AiStateUnavailableException.class);
 	}
 
@@ -170,7 +170,7 @@ class AiSessionServiceStatusTest {
 		when(this.redis.hasKey(key)).thenReturn(true);
 		when(this.redis.expire(eq(key), any(Duration.class))).thenReturn(true);
 
-		assertThat(this.service.ensureExisting(SESSION_ID)).as("正常存在并续期 ⇒ true").isTrue();
+		assertThat(this.service.isExistingSessionEnsured(SESSION_ID)).as("正常存在并续期 ⇒ true").isTrue();
 		verify(this.redis).expire(eq(key), any(Duration.class));
 	}
 

@@ -38,9 +38,9 @@ class ListTasksResultViewProviderTest {
 	@Test
 	void supportsOnlyListTasks() {
 		ToolResultViewProvider provider = provider();
-		assertThat(provider.supports("list_tasks")).isTrue();
-		assertThat(provider.supports("list_config_defs")).isFalse();
-		assertThat(provider.supports(null)).isFalse();
+		assertThat(provider.canSupport("list_tasks")).isTrue();
+		assertThat(provider.canSupport("list_config_defs")).isFalse();
+		assertThat(provider.canSupport(null)).isFalse();
 	}
 
 	@Test

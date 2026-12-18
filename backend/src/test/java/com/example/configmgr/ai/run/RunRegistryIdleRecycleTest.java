@@ -17,7 +17,7 @@ import static org.mockito.Mockito.mock;
  * 会话门因此永久 409、僵尸判据永远判活（park 的轮连心跳都没有了，这个假象更致命）。
  *
  * <p>本类钉两件事：{@link RunRegistry#hasLiveSubscriber} 只认<b>真实订阅</b>；
- * {@link RunRegistry#recycleIfIdle} 只回收无订阅的条目（有连接的条目不能动）。
+ * {@link RunRegistry#isRecycledIfIdle} 只回收无订阅的条目（有连接的条目不能动）。
  */
 class RunRegistryIdleRecycleTest {
 
@@ -33,9 +33,9 @@ class RunRegistryIdleRecycleTest {
 
 		assertThat(this.registry.hasLiveSubscriber(RUN_ID))
 			.as("写出器条目存在 ≠ 有活连接（B1 收流后条目仍在）").isFalse();
-		assertThat(this.registry.recycleIfIdle(RUN_ID)).as("无订阅 ⇒ 可回收").isTrue();
+		assertThat(this.registry.isRecycledIfIdle(RUN_ID)).as("无订阅 ⇒ 可回收").isTrue();
 		assertThat(this.registry.find(RUN_ID)).isNull();
-		assertThat(this.registry.recycleIfIdle(RUN_ID)).as("幂等").isFalse();
+		assertThat(this.registry.isRecycledIfIdle(RUN_ID)).as("幂等").isFalse();
 	}
 
 	@Test
@@ -44,7 +44,7 @@ class RunRegistryIdleRecycleTest {
 		out.attach(mock(SseEmitter.class));
 
 		assertThat(this.registry.hasLiveSubscriber(RUN_ID)).isTrue();
-		assertThat(this.registry.recycleIfIdle(RUN_ID)).as("有活连接时不得回收").isFalse();
+		assertThat(this.registry.isRecycledIfIdle(RUN_ID)).as("有活连接时不得回收").isFalse();
 		assertThat(this.registry.find(RUN_ID)).isSameAs(out);
 	}
 

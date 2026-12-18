@@ -151,7 +151,7 @@ public class CancellationRegistry {
         this.listeners.putIfAbsent(slot, ConcurrentHashMap.newKeySet());
         // 取消早于本进程 register、且当时 Redis 写失败：把降级事实补置位到本地取消位上
         // （一次性取走；TTL 内未登记则自然遗忘，不会变成 sticky）。
-        if (isConsumeDegradedCancel(slot) && markLocal(runId)) {
+        if (isConsumeDegradedCancel(slot) && isMarkedLocal(runId)) {
             this.localSignals.incrementAndGet();
         }
     }
@@ -188,7 +188,7 @@ public class CancellationRegistry {
         if (read.value() != null) {
             if (flag != null) {
                 this.redisConfirmations.incrementAndGet();
-                markLocal(runId);
+                isMarkedLocal(runId);
             }
             return CancelState.CANCELLED;
         }
@@ -208,8 +208,8 @@ public class CancellationRegistry {
      * @return 本次调用产生的取消事实（供端点返回体取证）
      */
     public CancelResult cancel(String runId, String requestedBy) {
-        boolean woke = markLocal(runId);
-        boolean redisWritten = writeRedisFlag(runId, requestedBy);
+        boolean woke = isMarkedLocal(runId);
+        boolean redisWritten = isRedisFlagWritten(runId, requestedBy);
         if (!redisWritten) {
             // 权威面没写成：把"已取消"记进有 TTL、有上限的降级表。
             // 若 register 稍后才到（取消早于登记的窄窗），register 会把它补置位到本地取消位。
@@ -313,7 +313,7 @@ public class CancellationRegistry {
      * {@link #cancel(String, String)} 的注）。监听者容器若存在（{@link #onCancel} 先于
      * {@code register} 登记的极窄路径），仍照常唤起 —— 唤醒是"通知"，不该被"没有加速位"挡住。
      */
-    private boolean markLocal(String runId) {
+    private boolean isMarkedLocal(String runId) {
         String slot = keyFor(runId);
         AtomicBoolean flag = this.flags.get(slot);
         boolean newly = flag != null && flag.compareAndSet(false, true);
@@ -443,7 +443,7 @@ public class CancellationRegistry {
 
     }
 
-    private boolean writeRedisFlag(String runId, String requestedBy) {
+    private boolean isRedisFlagWritten(String runId, String requestedBy) {
         Duration ttl = cancelFlagTtl();
         try {
             this.redis.opsForValue().set(keyFor(runId), ObjectUtils.getIfNull(requestedBy, "unknown"), ttl);

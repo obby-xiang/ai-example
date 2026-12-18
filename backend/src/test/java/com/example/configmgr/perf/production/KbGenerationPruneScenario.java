@@ -112,9 +112,9 @@ final class KbGenerationPruneScenario implements ProductionScenario {
 				"old writer must not overwrite the newer generation");
 
 		support.stage(dataset, "kb_stale_prune_after_new_write", () -> {
-			support.require(dataset, "old_instance_cannot_delete_new_body", !cache.deleteDoc(offline, seed),
+			support.require(dataset, "old_instance_cannot_delete_new_body", !cache.isDocDeleted(offline, seed),
 					"stale DEL must be rejected");
-			support.require(dataset, "old_instance_cannot_remove_new_index", !cache.removeDocId(offline, seed),
+			support.require(dataset, "old_instance_cannot_remove_new_index", !cache.isDocIdRemoved(offline, seed),
 					"stale HDEL must be rejected");
 		});
 		support.require(dataset, "new_body_survives_stale_prune",
@@ -124,11 +124,11 @@ final class KbGenerationPruneScenario implements ProductionScenario {
 		if (support.faultEnabled("hdel")) {
 			support.stage(dataset, "kb_del_hdel_interruption", () -> {
 				support.faults.failNext("hdel", KbCache.DOC_IDS_KEY);
-				support.require(dataset, "body_deleted_before_index_failure", cache.deleteDoc(offline, newGeneration),
+				support.require(dataset, "body_deleted_before_index_failure", cache.isDocDeleted(offline, newGeneration),
 						"current generation body delete succeeds");
 				boolean failed = false;
 				try {
-					cache.removeDocId(offline, newGeneration);
+					cache.isDocIdRemoved(offline, newGeneration);
 				}
 				catch (RuntimeException ex) {
 					failed = true;
@@ -140,17 +140,17 @@ final class KbGenerationPruneScenario implements ProductionScenario {
 			support.require(dataset, "residual_index_retained_for_retry", cache.docIds().contains(offline),
 					"crash between DEL and HDEL leaves a retryable index entry");
 			support.stage(dataset, "kb_next_round_converges", () -> {
-				support.require(dataset, "next_generation_removes_missing_body", cache.deleteDoc(offline, newGeneration),
+				support.require(dataset, "next_generation_removes_missing_body", cache.isDocDeleted(offline, newGeneration),
 						"conditional delete is idempotent for an absent body");
-				support.require(dataset, "next_round_index_converges", cache.removeDocId(offline, newGeneration),
+				support.require(dataset, "next_round_index_converges", cache.isDocIdRemoved(offline, newGeneration),
 						"the retained index entry is removed on the next round");
 			});
 		}
 		else {
 			support.faultSkipped(dataset, "hdel");
 			support.stage(dataset, "kb_prune_without_injected_fault", () -> {
-				cache.deleteDoc(offline, newGeneration);
-				cache.removeDocId(offline, newGeneration);
+				cache.isDocDeleted(offline, newGeneration);
+				cache.isDocIdRemoved(offline, newGeneration);
 			});
 		}
 		support.require(dataset, "offline_fully_pruned_without_ttl",
@@ -166,14 +166,14 @@ final class KbGenerationPruneScenario implements ProductionScenario {
 					"real KB refresh lock");
 			long generation = cache.nextGeneration();
 			noteGeneration(dataset, generation);
-			boolean published = cache.publishManifest(new KbCache.ManifestEntry("etag-" + generation,
+			boolean published = cache.isManifestPublished(new KbCache.ManifestEntry("etag-" + generation,
 					"v-" + generation, "{\"docs\":[\"" + online + "\"]}"), generation, token);
 			if (published) {
 				dataset.attributes.put("publishedManifest", new RedisKbCacheStore(support.redis)
 						.hashGetAll(KbCache.MANIFEST_KEY));
 			}
 			support.require(dataset, "manifest_published_under_lease", published, "manifest and version publish atomically");
-			support.require(dataset, "refresh_lock_released", cache.unlock(token), "owner releases refresh lock");
+			support.require(dataset, "refresh_lock_released", cache.isUnlocked(token), "owner releases refresh lock");
 		});
 		dataset.attributes.put("finalGeneration", cache.generation());
 		dataset.state = "measured";
@@ -196,12 +196,12 @@ final class KbGenerationPruneScenario implements ProductionScenario {
 		if (originalGeneration == null && latestGeneration != null) {
 			String expected = String.valueOf(latestGeneration);
 			String current = store.get(KbCache.GENERATION_KEY);
-			if (expected.equals(current) && store.compareAndDelete(KbCache.GENERATION_KEY, expected)) {
+			if (expected.equals(current) && store.isComparedAndDeleted(KbCache.GENERATION_KEY, expected)) {
 				changed++;
 			}
 		}
 		String token = String.valueOf(dataset.attributes.get("lockToken"));
-		if (token.equals(store.get(KbCache.LOCK_KEY)) && store.compareAndDelete(KbCache.LOCK_KEY, token)) {
+		if (token.equals(store.get(KbCache.LOCK_KEY)) && store.isComparedAndDeleted(KbCache.LOCK_KEY, token)) {
 			changed++;
 		}
 		dataset.attributes.put("sharedManifestAfterCleanup", store.hashGetAll(KbCache.MANIFEST_KEY));

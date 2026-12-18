@@ -373,7 +373,7 @@ public class InMemoryRunStore extends RunStore {
 	 * 挂起 context 条件写的进程内复刻：仍 SUSPENDED 且 runEpoch/updatedAtMs 与读取值一致才替换 context。
 	 */
 	@Override
-	public boolean updateContextIfSuspended(RunSnapshot snapshot, Map<String, Object> context) {
+	public boolean isContextUpdatedIfSuspended(RunSnapshot snapshot, Map<String, Object> context) {
 		if (snapshot == null || context == null) {
 			return false;
 		}
@@ -397,7 +397,7 @@ public class InMemoryRunStore extends RunStore {
 	 * {@code respectCancel} 的取消键面本替身未建模（其它守卫同口径），Read 工具用例不应依赖它。
 	 */
 	@Override
-	public boolean completeExecutionWithLedger(String runId, PendingToolCall pending, String resultText,
+	public boolean isExecutionCompletedWithLedger(String runId, PendingToolCall pending, String resultText,
 			long claimedEpoch, String claimedBy, boolean respectCancel) {
 		if (runLeaseAuthority(runId).isReadOnly()) {
 			throw new com.example.configmgr.common.AiStateUnavailableException(
@@ -443,21 +443,21 @@ public class InMemoryRunStore extends RunStore {
 	/**
 	 * 取消优先终态守卫（进程内复刻；批次2 / AR-05）：写入过取消态的轮，其后任何 FAILED/DONE 写一律被拒。
 	 *
-	 * <p>与真实 {@link RunStore#saveTerminalUnlessCancelled} 同一可判定契约：被拒 ⇒ {@code false}，
+	 * <p>与真实 {@link RunStore#isTerminalSavedUnlessCancelled} 同一可判定契约：被拒 ⇒ {@code false}，
 	 * 调用方（{@code fail()} / {@code emptyReply()} / 环外异常）据此不发自己的失败终帧。
 	 */
 	@Override
-	public boolean saveTerminalUnlessCancelled(RunSnapshot snapshot) {
-		return saveStatusUnlessCancelled(snapshot);
+	public boolean isTerminalSavedUnlessCancelled(RunSnapshot snapshot) {
+		return isStatusSavedUnlessCancelled(snapshot);
 	}
 
 	/**
-	 * 与真实 {@link RunStore#saveStatusUnlessCancelled} 同一可判定契约（续跑/重跑的状态转换靠它
+	 * 与真实 {@link RunStore#isStatusSavedUnlessCancelled} 同一可判定契约（续跑/重跑的状态转换靠它
 	 * 判断"取消已先到 / 无续跑权 ⇒ 不得驱动"）。不覆写会落到生产实现的 Lua 路径，
 	 * 替身的 {@code redis} 为 null ⇒ 被包装成"写快照失败"，掩盖真实语义。
 	 */
 	@Override
-	public boolean saveStatusUnlessCancelled(RunSnapshot snapshot) {
+	public boolean isStatusSavedUnlessCancelled(RunSnapshot snapshot) {
 		boolean incomingCancelled = RunSnapshot.CANCELLED.equals(snapshot.getStatus()) || snapshot.isCancelled();
 		if (!incomingCancelled && this.cancelledMarks.contains(snapshot.getRunId())) {
 			return false;
@@ -482,7 +482,7 @@ public class InMemoryRunStore extends RunStore {
 	 * 用例看到的"不可恢复"就不再是被测语义。<b>存在性判定与写在同一段代码内</b>（单进程替身即原子）。
 	 */
 	@Override
-	public boolean createIfAbsent(RunSnapshot snapshot) {
+	public boolean isCreatedIfAbsent(RunSnapshot snapshot) {
 		snapshot.setUpdatedAtMs(System.currentTimeMillis());
 		// 与 save 同一写权限口径：丢租/设施不可确认 ⇒ 不写（这一笔不是创建，也不该有副作用）。
 		if (runLeaseAuthority(snapshot.getRunId()).isReadOnly()) {
@@ -548,7 +548,7 @@ public class InMemoryRunStore extends RunStore {
 	@Override
 	public void releaseRunLease(String runId) {
 		if (this.leaseFacility != null) {
-			this.leaseFacility.releaseIfHeld(runLeaseKey(runId));
+			this.leaseFacility.isReleasedIfHeld(runLeaseKey(runId));
 			return;
 		}
 		this.heldEpochs.remove(runLeaseKey(runId));
@@ -665,12 +665,12 @@ public class InMemoryRunStore extends RunStore {
 	}
 
 	@Override
-	public boolean touchActiveRun(String runId) {
-		return touchActiveRun(get(runId));
+	public boolean isActiveRunTouched(String runId) {
+		return isActiveRunTouched(get(runId));
 	}
 
 	@Override
-	public boolean touchActiveRun(RunSnapshot snapshot) {
+	public boolean isActiveRunTouched(RunSnapshot snapshot) {
 		if (snapshot == null || snapshot.getRunId() == null) {
 			return false;
 		}
@@ -1178,7 +1178,7 @@ public class InMemoryRunStore extends RunStore {
 	}
 
 	@Override
-	public boolean cancelPending(String runId, PendingToolCall pending) {
+	public boolean isPendingCancelled(String runId, PendingToolCall pending) {
 		PendingToolCall stored = pendingLenient(runId, pending.getToolCallId());
 		if (!isCancellableBeforeExecution(runId, stored)) {
 			return false;

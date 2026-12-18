@@ -40,7 +40,7 @@ public final class PerRunChatMemory implements RunScopedChatMemory {
                     conversationId);
             return;
         }
-        this.repository.upsertRun(conversationId, turn, messages, this.maxMessages, false);
+        this.repository.isRunUpserted(conversationId, turn, messages, this.maxMessages, false);
     }
 
     @Override

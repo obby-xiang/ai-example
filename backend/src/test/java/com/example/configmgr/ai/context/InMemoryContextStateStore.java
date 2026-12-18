@@ -149,7 +149,7 @@ public class InMemoryContextStateStore implements ContextStateStore {
 	}
 
 	@Override
-	public boolean reconcileCompaction(String sessionId) {
+	public boolean isCompactionReconciled(String sessionId) {
 		List<Map<String, Object>> ledger = this.pendingLedger.get(sessionId);
 		List<Map<String, Object>> pendingEvent = this.pendingEvents.get(sessionId);
 		if ((ledger == null || ledger.isEmpty()) && (pendingEvent == null || pendingEvent.isEmpty())) {

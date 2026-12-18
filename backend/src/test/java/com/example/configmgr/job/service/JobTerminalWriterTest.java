@@ -22,7 +22,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * R-152（取消/迟到终态写竞态）：{@link JobTerminalWriter} 仅在 {@link JobProgressService#finish}
+ * R-152（取消/迟到终态写竞态）：{@link JobTerminalWriter} 仅在 {@link JobProgressService#isFinished}
  * 实际落写终态时才联动任务态与完成步骤 —— 迟到终态写被先到者胜守卫拦下（返回 false）时，
  * 不得调用 {@link TaskService#applyJobOutcome}，否则任务行会被执行器迟到的 COMPLETED 翻回、
  * 破坏取消语义（CI E2E MAJOR-2 四连红根因）。
@@ -50,7 +50,7 @@ class JobTerminalWriterTest {
         Job job = new Job();
         job.setId(1L);
         job.setTaskId(10L);
-        when(this.progressService.finish(anyLong(), any(), anyInt(), anyInt(), anyInt(), anyInt()))
+        when(this.progressService.isFinished(anyLong(), any(), anyInt(), anyInt(), anyInt(), anyInt()))
                 .thenReturn(false);
 
         this.writer.complete(job, Job.JobStatus.COMPLETED, 0, 0, 10, 10);
@@ -64,7 +64,7 @@ class JobTerminalWriterTest {
         Job job = new Job();
         job.setId(2L);
         job.setTaskId(20L);
-        when(this.progressService.finish(anyLong(), any(), anyInt(), anyInt(), anyInt(), anyInt()))
+        when(this.progressService.isFinished(anyLong(), any(), anyInt(), anyInt(), anyInt(), anyInt()))
                 .thenReturn(true);
 
         this.writer.complete(job, Job.JobStatus.COMPLETED, 0, 0, 10, 10);
@@ -81,7 +81,7 @@ class JobTerminalWriterTest {
         Job job = new Job();
         job.setId(3L);
         job.setTaskId(30L);
-        when(this.progressService.finish(anyLong(), any(), anyInt(), anyInt(), anyInt(), anyInt()))
+        when(this.progressService.isFinished(anyLong(), any(), anyInt(), anyInt(), anyInt(), anyInt()))
                 .thenReturn(true);
 
         this.writer.complete(job, Job.JobStatus.COMPLETED, 0, 0, 10, 10, "EXPORT");
@@ -96,7 +96,7 @@ class JobTerminalWriterTest {
         Job job = new Job();
         job.setId(4L);
         job.setTaskId(40L);
-        when(this.progressService.finish(anyLong(), any(), anyInt(), anyInt(), anyInt(), anyInt()))
+        when(this.progressService.isFinished(anyLong(), any(), anyInt(), anyInt(), anyInt(), anyInt()))
                 .thenReturn(true);
 
         this.writer.complete(job, Job.JobStatus.CANCELLED, 0, 0, 10, 10, "EXPORT");
@@ -111,7 +111,7 @@ class JobTerminalWriterTest {
         Job job = new Job();
         job.setId(6L);
         job.setTaskId(60L);
-        when(this.progressService.finish(anyLong(), any(), anyInt(), anyInt(), anyInt(), anyInt()))
+        when(this.progressService.isFinished(anyLong(), any(), anyInt(), anyInt(), anyInt(), anyInt()))
                 .thenReturn(true);
         when(this.taskService.tryLockForUpdate(60L)).thenReturn(Optional.empty());
 
@@ -126,7 +126,7 @@ class JobTerminalWriterTest {
         Job job = new Job();
         job.setId(5L);
         job.setTaskId(50L);
-        when(this.progressService.finish(anyLong(), any(), anyInt(), anyInt(), anyInt(), anyInt()))
+        when(this.progressService.isFinished(anyLong(), any(), anyInt(), anyInt(), anyInt(), anyInt()))
                 .thenReturn(true);
 
         this.writer.complete(job, Job.JobStatus.COMPLETED, 0, 0, 10, 10);
@@ -143,7 +143,7 @@ class JobTerminalWriterTest {
         Job job = new Job();
         job.setId(8L);
         job.setTaskId(80L);
-        when(this.progressService.finish(anyLong(), any(), anyInt(), anyInt(), anyInt(), anyInt()))
+        when(this.progressService.isFinished(anyLong(), any(), anyInt(), anyInt(), anyInt(), anyInt()))
                 .thenReturn(true);
         doThrow(new IllegalStateException("task sync failed"))
                 .doNothing()

@@ -52,7 +52,7 @@ import java.util.function.LongSupplier;
  * <ul>
  * <li>每次 {@link #acquire(String, String, String)} 带一个 token，锁值为 {@code runId|token}
  * （{@code token == runId} 时退化为裸 runId，首轮/旧调用点行为不变）；</li>
- * <li>{@link #release(String, String, String)} 按 token <b>精确匹配</b>；旧 token 的迟到释放是 no-op；</li>
+ * <li>{@link #isReleased(String, String, String)} 按 token <b>精确匹配</b>；旧 token 的迟到释放是 no-op；</li>
  * <li>同一 runId 用新 token 取门 = <b>接管</b>（park 后续跑重新取门），锁值换成新 token；</li>
  * <li>watchdog 续期<b>在脚本内同值校验</b>：锁已换主就停续期（不再替别人的锁续命）。</li>
  * </ul>
@@ -389,7 +389,7 @@ public class SessionGate {
                 return new Busy(previous.runId, previous.degraded);
             }
             // 重入（同一轮再次 acquire，例如"首轮 park 后由 ResumeService 重新取门"）
-            Boolean taken = takeLock(gateKey, runId, token);
+            Boolean taken = isLockTaken(gateKey, runId, token);
             if (BooleanUtils.isTrue(taken)) {
                 previous.token = token;
                 previous.lockValue = encode(runId, token);
@@ -412,7 +412,7 @@ public class SessionGate {
                     + " runId=" + runId);
         }
 
-        Boolean taken = takeLock(gateKey, runId, token);
+        Boolean taken = isLockTaken(gateKey, runId, token);
         if (BooleanUtils.isTrue(taken)) {
             candidate.lockValue = encode(runId, token);
             candidate.lastConfirmedAtMs = nowMs();
@@ -437,15 +437,15 @@ public class SessionGate {
      * @return {@code TRUE} = 脚本确认本 run 现在持有；{@code FALSE} = 另一轮持有；
      * {@code null} = Redis 异常或结果不可知（<b>不得</b>当成功）
      */
-    private Boolean takeLock(String gateKey, String runId, String token) {
-        return runLockScript(gateKey, ACQUIRE_SCRIPT, "acquire/takeover", encode(runId, token), ttlMs(), runId);
+    private Boolean isLockTaken(String gateKey, String runId, String token) {
+        return getLockScriptResult(gateKey, ACQUIRE_SCRIPT, "acquire/takeover", encode(runId, token), ttlMs(), runId);
     }
 
     /**
      * 轮终态主动释放（token = runId）。
      */
     public void release(String sessionId, String runId) {
-        release(sessionId, runId, runId);
+        isReleased(sessionId, runId, runId);
     }
 
     /**
@@ -469,7 +469,7 @@ public class SessionGate {
      *
      * @return 是否得到可确认的释放结局；Redis 异常/结果不可知返回 {@code false}，本地 holder 仍收尾
      */
-    public boolean release(String sessionId, String runId, String token) {
+    public boolean isReleased(String sessionId, String runId, String token) {
         boolean released = false;
         String expected = encode(runId, token);
         String gateKey = gateKey(sessionId);
@@ -489,7 +489,7 @@ public class SessionGate {
                 expected = holder.lockValue;
             }
         }
-        Boolean deleted = runLockScript(gateKey, RELEASE_SCRIPT, "release", expected);
+        Boolean deleted = getLockScriptResult(gateKey, RELEASE_SCRIPT, "release", expected);
         if (BooleanUtils.isTrue(deleted)) {
             released = true;
         } else if (deleted == null) {
@@ -575,7 +575,7 @@ public class SessionGate {
             cancelWatchdog(holder);
             gateKey = holder.gateKey;
         }
-        Boolean deleted = runLockScript(gateKey, RELEASE_DEAD_SCRIPT, "force-release", runId);
+        Boolean deleted = getLockScriptResult(gateKey, RELEASE_DEAD_SCRIPT, "force-release", runId);
         if (deleted == null) {
             log.warn("Session lock force release outcome unknown sessionId={} runId={} (no bare DEL; lock expires by TTL)",
                     sessionId, runId);
@@ -667,7 +667,7 @@ public class SessionGate {
      */
     boolean renewLockOnce(String sessionId, String expectedValue) {
         String gateKey = gateKey(sessionId);
-        return renewLockAt(gateKey, sessionId, expectedValue, this.inProcess.get(gateKey));
+        return isLockRenewedAt(gateKey, sessionId, expectedValue, this.inProcess.get(gateKey));
     }
 
     /**
@@ -677,7 +677,7 @@ public class SessionGate {
      * <p>续期成功即"这一条持有记录还活着"的证据：刷新 {@code lastConfirmedAtMs}，
      * 过期清扫因此不会碰仍在续期的活跃门（见 {@link #sweepExpiredHolders(long)}）。
      */
-    private boolean renewLockAt(String gateKey, String sessionId, String expectedValue, Holder holder) {
+    private boolean isLockRenewedAt(String gateKey, String sessionId, String expectedValue, Holder holder) {
         Long renewed = this.redis.execute(RENEW_SCRIPT, List.of(gateKey), expectedValue, ttlMs());
         if (renewed == null || renewed != 1L) {
             return false;
@@ -777,7 +777,7 @@ public class SessionGate {
      *
      * @return {@code TRUE} = 脚本返回 1；{@code FALSE} = 脚本返回 0；{@code null} = 异常或结果不可知
      */
-    private Boolean runLockScript(String gateKey, RedisScript<Long> script, String action, Object... args) {
+    private Boolean getLockScriptResult(String gateKey, RedisScript<Long> script, String action, Object... args) {
         try {
             Long result = this.redis.execute(script, List.of(gateKey), args);
             if (result == null) {
@@ -856,7 +856,7 @@ public class SessionGate {
             long generation = ++holder.watchdogGeneration;
             holder.watchdog = this.watchdog.scheduleAtFixedRate(() -> {
                 try (RequestContextUtils.SafeCloseable scope = holder.useIdentity()) {
-                    if (!renewLockAt(gateKey, sessionId, expectedValue, holder)) {
+                    if (!isLockRenewedAt(gateKey, sessionId, expectedValue, holder)) {
                         // 续期返回 0 是"锁已失效/换主"的确定结论 —— 必须与异常同口径记降级，
                         // 否则只在日志里说一句就没了，调用方看到的仍是"一切正常"。
                         // 先停 watchdog 再置 degraded：degraded 一旦可观测，"watchdog 已停"就必然成立，

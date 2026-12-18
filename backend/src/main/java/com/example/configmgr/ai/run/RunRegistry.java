@@ -296,7 +296,7 @@ public class RunRegistry {
      *
      * @return 是否真的移除了条目
      */
-    public boolean recycleIfIdle(String runId) {
+    public boolean isRecycledIfIdle(String runId) {
         String key = LocalRunKey.of(runId);
         EmitterEntry entry = this.emitters.get(key);
         if (entry == null || entry.emitter().subscriberCount() > 0) {

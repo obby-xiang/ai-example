@@ -108,7 +108,7 @@ final class KbCacheOutageScenario implements ProductionScenario {
                         rejected = true;
                     }
                     finally {
-                        cache.unlock(other);
+                        cache.isUnlocked(other);
                     }
                     support.require(dataset, "reconcile_lease_failure_keeps_current_snapshot", rejected,
                             "after direct V2, lease failure must not return shared V1");

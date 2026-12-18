@@ -247,8 +247,8 @@ class AiControllerEventsProbeTest {
 		verify(this.registry, never()).of(anyString());
 		verify(this.emitter, never()).replayAndAttach(any(), any(), anyBoolean());
 		verify(this.emitter, never()).completeSubscriptions();
-		verify(this.store, never()).touchActiveRun(any(RunSnapshot.class));
-		verify(this.store, never()).touchActiveRun(anyString());
+		verify(this.store, never()).isActiveRunTouched(any(RunSnapshot.class));
+		verify(this.store, never()).isActiveRunTouched(anyString());
 	}
 
 	private static RunSnapshot snapshot(String status) {

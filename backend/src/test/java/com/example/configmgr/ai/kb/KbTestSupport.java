@@ -50,7 +50,7 @@ final class KbTestSupport {
     static KbService service(Path kbDir, Path indexDir) throws Exception {
         AiProperties properties = props(kbDir, indexDir);
         KbService service = new KbService(properties, new LocalDirKbSource(kbDir));
-        service.refreshNow();
+        service.isRefreshedNow();
         return service;
     }
 

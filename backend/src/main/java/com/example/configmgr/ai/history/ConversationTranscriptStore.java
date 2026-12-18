@@ -339,7 +339,7 @@ public class ConversationTranscriptStore {
     /**
      * runEpoch 来自写者已读取的快照；旧 epoch 的迟到写不得覆盖新主人的规范条目。
      */
-    public boolean append(String sessionId, long tenantId, long userId, List<TranscriptEntry> entries, long runEpoch) {
+    public boolean isAppended(String sessionId, long tenantId, long userId, List<TranscriptEntry> entries, long runEpoch) {
         if (!TenantKeyScope.hasIdentity(tenantId, userId)) {
             if (log.isDebugEnabled()) {
                 log.debug("transcript append skipped: no usable identity sessionId={}", sessionId);
@@ -363,7 +363,7 @@ public class ConversationTranscriptStore {
                 args.add(json(entry));
                 args.add(String.valueOf(Math.max(0L, runEpoch)));
             }
-            return appendWithBounds(sessionId, tenantId, userId, args);
+            return isAppendedWithBounds(sessionId, tenantId, userId, args);
         } catch (RuntimeException ex) {
             if (isTransientResourceFailure(ex)) {
                 throw ex;
@@ -374,7 +374,7 @@ public class ConversationTranscriptStore {
         }
     }
 
-    public boolean remove(String sessionId, long tenantId, long userId, Collection<String> entryIds, long runEpoch) {
+    public boolean isRemoved(String sessionId, long tenantId, long userId, Collection<String> entryIds, long runEpoch) {
         if (!TenantKeyScope.hasIdentity(tenantId, userId)) {
             return false;
         }
@@ -450,7 +450,7 @@ public class ConversationTranscriptStore {
             }
         }
         if (this.activityRenewal != null) {
-            this.activityRenewal.tryRenewActivity(tenantId, userId, sessionId, null, dataKey(sessionId, tenantId, userId));
+            this.activityRenewal.isActivityRenewed(tenantId, userId, sessionId, null, dataKey(sessionId, tenantId, userId));
         }
         return new ReadPage(List.copyOf(entries), longValue(raw.get(1)), longValue(raw.getFirst()),
                 StringUtils.isBlank(String.valueOf(raw.get(3))) ? null : String.valueOf(raw.get(3)), longValue(raw.get(2)) == 1L,
@@ -489,7 +489,7 @@ public class ConversationTranscriptStore {
         return dataKey(sessionId) + TRUNCATED_SUFFIX;
     }
 
-    private boolean appendWithBounds(String sessionId, long tenantId, long userId, List<String> args) {
+    private boolean isAppendedWithBounds(String sessionId, long tenantId, long userId, List<String> args) {
         if (this.ttl == null || this.ttl.isZero() || this.ttl.isNegative()) {
             log.warn("transcript append skipped: app.ai.session-ttl not configured sessionId={}", sessionId);
             return false;

@@ -65,13 +65,13 @@ class CancelledRunFinalizerIdentityIsolationTest {
 
 	@Test
 	void inFlightDedupAndFinalizeMonitorAreScopedToIdentityPlusRunId() {
-		assertThat(as(A, () -> this.finalizer.handOff(RUN_ID, CancelledRunFinalizer.CAUSE_PARK_EXIT)))
+		assertThat(as(A, () -> this.finalizer.isHandedOff(RUN_ID, CancelledRunFinalizer.CAUSE_PARK_EXIT)))
 			.as("A 的交棒受理")
 			.isTrue();
-		assertThat(as(A, () -> this.finalizer.handOff(RUN_ID, CancelledRunFinalizer.CAUSE_PARK_EXIT)))
+		assertThat(as(A, () -> this.finalizer.isHandedOff(RUN_ID, CancelledRunFinalizer.CAUSE_PARK_EXIT)))
 			.as("同身份重复交棒仍被在飞去重（不重复派发）")
 			.isFalse();
-		assertThat(as(B, () -> this.finalizer.handOff(RUN_ID, CancelledRunFinalizer.CAUSE_PARK_EXIT)))
+		assertThat(as(B, () -> this.finalizer.isHandedOff(RUN_ID, CancelledRunFinalizer.CAUSE_PARK_EXIT)))
 			.as("另一身份的同名轮次不得被 A 的在飞去重挡住")
 			.isTrue();
 
@@ -84,7 +84,7 @@ class CancelledRunFinalizerIdentityIsolationTest {
 		assertThat(monitorA).as("监视器按 runId 条带（同 runId 共享，串行化无害）")
 			.isSameAs(monitorB);
 
-		assertThat(as(B, () -> this.finalizer.handOff(RUN_ID, CancelledRunFinalizer.CAUSE_PARK_EXIT)))
+		assertThat(as(B, () -> this.finalizer.isHandedOff(RUN_ID, CancelledRunFinalizer.CAUSE_PARK_EXIT)))
 			.as("B 仍在飞时重复交棒同样被本身份去重")
 			.isFalse();
 
@@ -94,10 +94,10 @@ class CancelledRunFinalizerIdentityIsolationTest {
 			this.finalizer.forget(RUN_ID);
 			return null;
 		});
-		assertThat(as(A, () -> this.finalizer.handOff(RUN_ID, CancelledRunFinalizer.CAUSE_PARK_EXIT)))
+		assertThat(as(A, () -> this.finalizer.isHandedOff(RUN_ID, CancelledRunFinalizer.CAUSE_PARK_EXIT)))
 			.as("A 的终态清理释放了 A 的交棒位")
 			.isTrue();
-		assertThat(as(B, () -> this.finalizer.handOff(RUN_ID, CancelledRunFinalizer.CAUSE_PARK_EXIT)))
+		assertThat(as(B, () -> this.finalizer.isHandedOff(RUN_ID, CancelledRunFinalizer.CAUSE_PARK_EXIT)))
 			.as("forget(runId) 同时清掉该 run 的全部身份交棒位")
 			.isTrue();
 	}

@@ -140,7 +140,7 @@ class RunStoreFenceAheadWriteGateTest {
 		LeaseService.Lease oldOwner = this.storeA.tryAcquireRunLease(RUN_ID).orElseThrow();
 		RunSnapshot beforeTakeover = this.storeA.get(RUN_ID);
 		beforeTakeover.setStatus(RunSnapshot.SUSPENDED);
-		assertThat(this.storeA.saveStatusUnlessCancelled(beforeTakeover))
+		assertThat(this.storeA.isStatusSavedUnlessCancelled(beforeTakeover))
 			.as("旧主先写一次，建立 fence = E").isTrue();
 		assertThat(this.storeA.fenceEpoch(RUN_ID)).isEqualTo(oldOwner.epoch());
 
@@ -160,7 +160,7 @@ class RunStoreFenceAheadWriteGateTest {
 			.as("fence 已越过旧 epoch ⇒ 写门拒绝").isFalse();
 		RunSnapshot staleWrite = this.storeA.get(RUN_ID);
 		staleWrite.setStatus(RunSnapshot.RUNNING);
-		assertThat(this.storeA.saveStatusUnlessCancelled(staleWrite))
+		assertThat(this.storeA.isStatusSavedUnlessCancelled(staleWrite))
 			.as("旧 E 的 fenced save 被拒").isFalse();
 		assertThat(this.storeA.get(RUN_ID).getStatus())
 			.as("被拒写不得落库").isEqualTo(RunSnapshot.SUSPENDED);
@@ -169,7 +169,7 @@ class RunStoreFenceAheadWriteGateTest {
 		freshWrite.setStatus(RunSnapshot.RUNNING);
 		assertThat(this.storeB.isWritePermitted(RUN_ID, "new epoch"))
 			.as("新 E+1 在 fence 之内 ⇒ 可写").isTrue();
-		assertThat(this.storeB.saveStatusUnlessCancelled(freshWrite))
+		assertThat(this.storeB.isStatusSavedUnlessCancelled(freshWrite))
 			.as("新 E+1 的 fenced save 成功").isTrue();
 
 		LeaseService.Lease reentrant = this.storeB.tryAcquireRunLease(RUN_ID).orElseThrow();

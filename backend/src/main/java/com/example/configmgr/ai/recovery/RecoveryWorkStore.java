@@ -431,7 +431,7 @@ public class RecoveryWorkStore {
         }
     }
 
-    public boolean updateReady(TenantUser identity, String runId, long score) {
+    public boolean isReadyUpdated(TenantUser identity, String runId, long score) {
         String member = RunKeyScope.indexMember(identity, runId);
         try {
             Long updated = this.redis.execute(READY_UPDATE_SCRIPT, List.of(READY_KEY), member,
@@ -443,7 +443,7 @@ public class RecoveryWorkStore {
         }
     }
 
-    public boolean casUpdateReady(TenantUser identity, String runId, long expectedScore, long newScore) {
+    public boolean isReadyCasUpdated(TenantUser identity, String runId, long expectedScore, long newScore) {
         String member = RunKeyScope.indexMember(identity, runId);
         try {
             Long updated = this.redis.execute(READY_CAS_UPDATE_SCRIPT, List.of(READY_KEY), member,
@@ -467,7 +467,7 @@ public class RecoveryWorkStore {
         }
     }
 
-    public boolean casRemoveReady(TenantUser identity, String runId, long expectedScore) {
+    public boolean isReadyCasRemoved(TenantUser identity, String runId, long expectedScore) {
         String member = RunKeyScope.indexMember(identity, runId);
         try {
             Long removed = this.redis.execute(READY_CAS_REMOVE_SCRIPT, List.of(READY_KEY), member,
@@ -488,7 +488,7 @@ public class RecoveryWorkStore {
         }
     }
 
-    public boolean addWorkIndex(TenantUser identity, String runId) {
+    public boolean isWorkIndexAdded(TenantUser identity, String runId) {
         String member = RunKeyScope.indexMember(identity, runId);
         try {
             Long added = this.redis.execute(INDEX_ADD_SCRIPT, List.of(WORK_INDEX_KEY), member,
@@ -509,7 +509,7 @@ public class RecoveryWorkStore {
         }
     }
 
-    public boolean removeWorkIndex(TenantUser identity, String runId) {
+    public boolean isWorkIndexRemoved(TenantUser identity, String runId) {
         String member = RunKeyScope.indexMember(identity, runId);
         try {
             Long removed = this.redis.execute(INDEX_REMOVE_SCRIPT, List.of(WORK_INDEX_KEY), member,
@@ -802,8 +802,8 @@ public class RecoveryWorkStore {
         }
     }
 
-    public boolean verifyClaim(TenantUser identity, String runId, String owner, long epoch, String chainKey,
-                               long businessGeneration, long expectedRevision) {
+    public boolean isClaimVerified(TenantUser identity, String runId, String owner, long epoch, String chainKey,
+                                   long businessGeneration, long expectedRevision) {
         Long verified;
         try {
             verified = this.redis.execute(PER_RUN_VERIFY_CLAIM_SCRIPT,

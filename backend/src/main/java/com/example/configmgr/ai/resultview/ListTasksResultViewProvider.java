@@ -74,13 +74,13 @@ public class ListTasksResultViewProvider implements ToolResultViewProvider {
     }
 
     @Override
-    public boolean supports(String toolName) {
+    public boolean canSupport(String toolName) {
         return TOOL_NAME.equals(toolName);
     }
 
     @Override
     public ResultView build(String toolCallId, String toolName, String resultText) {
-        if (!supports(toolName)) {
+        if (!canSupport(toolName)) {
             return null;
         }
         try {
@@ -112,7 +112,7 @@ public class ListTasksResultViewProvider implements ToolResultViewProvider {
      */
     @Override
     public ResultView build(String toolCallId, String toolName, String resultText, boolean historical) {
-        if (!supports(toolName)) {
+        if (!canSupport(toolName)) {
             return null;
         }
         return historical ? fromPersistedText(toolCallId, resultText) : build(toolCallId, toolName, resultText);

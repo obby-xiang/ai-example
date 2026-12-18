@@ -43,7 +43,7 @@ class KbHttpSourceTest {
         KbService http = service(this.server, Duration.ofSeconds(5), null, KbTestSupport.tempDir("kb-http-"));
         KbService local = KbTestSupport.samplesService();
 
-        assertThat(http.refreshNow()).isTrue();
+        assertThat(http.isRefreshedNow()).isTrue();
 
         assertThat(http.status().docCount()).isEqualTo(local.status().docCount());
         assertThat(http.status().chunkCount()).isEqualTo(local.status().chunkCount());
@@ -56,10 +56,10 @@ class KbHttpSourceTest {
     void unchangedEtagSkipsRebuild() throws Exception {
         this.server = new TestServer(KbTestSupport.copySamples());
         KbService service = service(this.server, Duration.ofSeconds(5), null, KbTestSupport.tempDir("kb-http-"));
-        assertThat(service.refreshNow()).isTrue();
+        assertThat(service.isRefreshedNow()).isTrue();
         var builtAt = service.status().builtAt();
 
-        assertThat(service.refreshNow()).isFalse();
+        assertThat(service.isRefreshedNow()).isFalse();
 
         assertThat(service.status().builtAt()).isEqualTo(builtAt);
         assertThat(this.server.manifestHits.get()).isEqualTo(2);
@@ -70,12 +70,12 @@ class KbHttpSourceTest {
     void changedShaFetchesOnlyThatDocument() throws Exception {
         this.server = new TestServer(KbTestSupport.copySamples());
         KbService service = service(this.server, Duration.ofSeconds(5), null, KbTestSupport.tempDir("kb-http-"));
-        assertThat(service.refreshNow()).isTrue();
+        assertThat(service.isRefreshedNow()).isTrue();
         int docHitsBefore = this.server.docHits.getOrDefault("14-currency-scope.md", new AtomicInteger()).get();
         int otherHitsBefore = this.server.docHits.getOrDefault("01-region-tariff.md", new AtomicInteger()).get();
 
         this.server.mutateManifestSha("currency-scope");
-        assertThat(service.refreshNow()).isTrue();
+        assertThat(service.isRefreshedNow()).isTrue();
 
         assertThat(this.server.docHits.get("14-currency-scope.md").get())
                 .isEqualTo(docHitsBefore + 1);
@@ -87,11 +87,11 @@ class KbHttpSourceTest {
     void serverErrorKeepsOldIndexAndReports() throws Exception {
         this.server = new TestServer(KbTestSupport.copySamples());
         KbService service = service(this.server, Duration.ofSeconds(5), null, KbTestSupport.tempDir("kb-http-"));
-        service.refreshNow();
+        service.isRefreshedNow();
         int docs = service.status().docCount();
 
         this.server.failManifest = true;
-        assertThat(service.refreshNow()).isFalse();
+        assertThat(service.isRefreshedNow()).isFalse();
 
         assertThat(service.status().docCount()).isEqualTo(docs);
         assertThat(service.status().lastError()).contains("500");
@@ -102,11 +102,11 @@ class KbHttpSourceTest {
     void readTimeoutFailsOpenWithoutClearingIndex() throws Exception {
         this.server = new TestServer(KbTestSupport.copySamples());
         KbService service = service(this.server, Duration.ofSeconds(5), null, KbTestSupport.tempDir("kb-http-"));
-        service.refreshNow();
+        service.isRefreshedNow();
 
         this.server.delayMillis = 600;
         KbService shortTimeout = service(this.server, Duration.ofMillis(150), null, KbTestSupport.tempDir("kb-http2-"));
-        assertThat(shortTimeout.refreshNow()).isFalse();
+        assertThat(shortTimeout.isRefreshedNow()).isFalse();
         assertThat(shortTimeout.status().ready()).isFalse();
         assertThat(shortTimeout.status().lastError()).contains("超时");
     }
@@ -117,13 +117,13 @@ class KbHttpSourceTest {
         this.server.requiredAuth = "Bearer sample-token-123";
         KbService ok = service(this.server, Duration.ofSeconds(5), "Bearer sample-token-123",
                 KbTestSupport.tempDir("kb-http-"));
-        assertThat(ok.refreshNow()).isTrue();
+        assertThat(ok.isRefreshedNow()).isTrue();
         assertThat(this.server.lastAuthHeader).isEqualTo("Bearer sample-token-123");
 
         this.server.requiredAuth = "Bearer other-token-456";
         KbService denied = service(this.server, Duration.ofSeconds(5), "Bearer sample-token-123",
                 KbTestSupport.tempDir("kb-http2-"));
-        assertThat(denied.refreshNow()).isFalse();
+        assertThat(denied.isRefreshedNow()).isFalse();
         assertThat(denied.status().lastError()).contains("401")
                 .doesNotContain("sample-token-123");
     }

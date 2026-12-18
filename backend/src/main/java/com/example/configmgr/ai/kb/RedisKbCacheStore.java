@@ -186,8 +186,8 @@ public class RedisKbCacheStore implements KbCacheStore {
     }
 
     @Override
-    public boolean hashPutAllIfGenerationAtMost(String key, String generationField, long generation,
-                                                Map<String, String> values) {
+    public boolean isHashPutAllIfGenerationAtMost(String key, String generationField, long generation,
+                                                  Map<String, String> values) {
         List<String> args = new ArrayList<>(3 + values.size() * 2);
         args.add(generationField);
         args.add(String.valueOf(generation));
@@ -205,8 +205,8 @@ public class RedisKbCacheStore implements KbCacheStore {
     }
 
     @Override
-    public boolean hashPutAllIfLeaseAndGenerationAtMost(String key, String lockKey, String token,
-                                                        String generationField, long generation, Map<String, String> values) {
+    public boolean isHashPutAllIfLeaseAndGenerationAtMost(String key, String lockKey, String token,
+                                                          String generationField, long generation, Map<String, String> values) {
         List<String> args = new ArrayList<>(4 + values.size() * 2);
         args.add(token);
         args.add(generationField);
@@ -244,7 +244,7 @@ public class RedisKbCacheStore implements KbCacheStore {
     }
 
     @Override
-    public boolean hashPutFieldIfPresentAndValueAtMost(String key, String field, long generation) {
+    public boolean isHashPutFieldIfPresentAndValueAtMost(String key, String field, long generation) {
         try {
             Long updated = this.redis.execute(PUT_FIELD_IF_PRESENT_AND_GENERATION_AT_MOST, List.of(key), field,
                     String.valueOf(generation), ttlMillis());
@@ -298,7 +298,7 @@ public class RedisKbCacheStore implements KbCacheStore {
     }
 
     @Override
-    public boolean setIfAbsent(String key, String value, Duration ttl) {
+    public boolean isKeySetIfAbsent(String key, String value, Duration ttl) {
         try {
             Boolean acquired = this.redis.opsForValue().setIfAbsent(key, value, ttl);
             return BooleanUtils.isTrue(acquired);
@@ -308,7 +308,7 @@ public class RedisKbCacheStore implements KbCacheStore {
     }
 
     @Override
-    public boolean compareAndDelete(String key, String value) {
+    public boolean isComparedAndDeleted(String key, String value) {
         try {
             Long deleted = this.redis.execute(COMPARE_DELETE, List.of(key), value);
             return deleted != null && deleted > 0;
@@ -318,7 +318,7 @@ public class RedisKbCacheStore implements KbCacheStore {
     }
 
     @Override
-    public boolean compareAndExpire(String key, String value, Duration ttl) {
+    public boolean isComparedAndExpired(String key, String value, Duration ttl) {
         try {
             Long renewed = this.redis.execute(COMPARE_EXPIRE, List.of(key), value,
                     String.valueOf(Math.max(1L, ttl.toMillis())));
@@ -338,7 +338,7 @@ public class RedisKbCacheStore implements KbCacheStore {
     }
 
     @Override
-    public boolean deleteDocIfGenerationAtMost(String key, String generationField, long generation) {
+    public boolean isDocDeletedIfGenerationAtMost(String key, String generationField, long generation) {
         try {
             Long deleted = this.redis.execute(DELETE_DOC_IF_GENERATION_AT_MOST, List.of(key), generationField,
                     String.valueOf(generation));
@@ -349,7 +349,7 @@ public class RedisKbCacheStore implements KbCacheStore {
     }
 
     @Override
-    public boolean hashDeleteFieldIfValueAtMost(String key, String field, long generation) {
+    public boolean isHashFieldDeletedIfValueAtMost(String key, String field, long generation) {
         try {
             Long deleted = this.redis.execute(DELETE_INDEX_IF_GENERATION_AT_MOST, List.of(key), field,
                     String.valueOf(generation));

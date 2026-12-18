@@ -46,7 +46,7 @@ import java.util.List;
  * {@link PrecheckJobRunner#writeFingerprintSummary} 定向写 {@code result_json}；
  * {@link StaleJobRecoveryRunner} 按 {@code finishInterruptedIfInFlight} 条件 UPDATE 写作业终态
  * （只迁移 status/finished_at，<b>不回写扫描时刻的旧 progress/total</b>，也不做整行 {@code save}），
- * 并同事务收敛在途条目 —— 与 {@link #finish} 同口径，但走调用方事务（启动期需要加入调用方事务的语义）。
+ * 并同事务收敛在途条目 —— 与 {@link #isFinished} 同口径，但走调用方事务（启动期需要加入调用方事务的语义）。
  */
 @Slf4j
 @Service
@@ -139,8 +139,8 @@ public class JobProgressService {
      * {@link #convergeOpenItemsLocked}）。条件 UPDATE 只匹配在途条目 ⇒ 幂等，重复扫描/
      * 多实例并发都不会翻写已终态条目。
      */
-    public boolean finish(Long jobId, Job.JobStatus jobStatus, int errorCount, int warningCount,
-                          int processed, int total) {
+    public boolean isFinished(Long jobId, Job.JobStatus jobStatus, int errorCount, int warningCount,
+                              int processed, int total) {
         // 死锁不变量：本方法必须走内部的 REQUIRES_NEW 事务并先提交 job 行，
         // 让 job 行锁在 JobTerminalWriter 写 task 前释放。改成 REQUIRED 会形成
         // “持 job 锁 → 等 task 锁”，与 TaskService.delete 的 task → job 顺序成环。
@@ -245,7 +245,7 @@ public class JobProgressService {
      *
      * @return true = 实际落写；false = 父作业已终态或条目已收终态，本次迟到写被丢弃
      */
-    public boolean updateItem(Long itemId, int processed, int total) {
+    public boolean isItemUpdated(Long itemId, int processed, int total) {
         return BooleanUtils.isTrue(requiresNew.execute(status ->
                 jobItemRepository.updateProgressIfJobInFlightAndItemOpen(
                         itemId, processed, total, ITEM_OPEN, IN_FLIGHT) > 0));
@@ -262,7 +262,7 @@ public class JobProgressService {
      *
      * @return true = 实际落写；false = 父作业终态与条目状态冲突、条目已终态（或不存在），本次写被丢弃
      */
-    public boolean finishItem(Long itemId, String itemStatus, int processed, int total) {
+    public boolean isItemFinished(Long itemId, String itemStatus, int processed, int total) {
         if (itemStatus == null) {
             log.warn("Item terminal write dropped, missing target status itemId={}", itemId);
             return false;
@@ -313,7 +313,7 @@ public class JobProgressService {
      *
      * @return true = 实际降级；false = 父作业已终态或条目已 CANCELLED/FAILED
      */
-    public boolean compensateItemFailure(Long itemId, int processed, int total) {
+    public boolean isItemFailureCompensated(Long itemId, int processed, int total) {
         boolean wrote = BooleanUtils.isTrue(requiresNew.execute(status ->
                 jobItemRepository.compensateFailureIfInFlight(
                         itemId, processed, total, COMPENSABLE_ITEM, IN_FLIGHT) > 0));
@@ -331,7 +331,7 @@ public class JobProgressService {
      *
      * @return true = 实际降级/插入；false = 父作业已终态或条目已 CANCELLED/FAILED
      */
-    public boolean compensateItemFailure(Long jobId, String defCode, int processed, int total) {
+    public boolean isItemFailureCompensated(Long jobId, String defCode, int processed, int total) {
         return BooleanUtils.isTrue(requiresNew.execute(status -> {
             JobItem existing = jobItemRepository.findByJobIdAndDefCode(jobId, defCode).orElse(null);
             if (existing != null) {
@@ -361,7 +361,7 @@ public class JobProgressService {
      * 记录一个"已失败/已取消的配置项"，供执行器在数据面回滚之后补记
      * （发布作业硬错误路径：job_items 已由本类提交，补记必须 update 而非 insert）。
      *
-     * <p>I-3：存在条目时走与 {@link #finishItem} 相同的条件 UPDATE（父作业终态/条目终态冲突即 0 行）；
+     * <p>I-3：存在条目时走与 {@link #isItemFinished} 相同的条件 UPDATE（父作业终态/条目终态冲突即 0 行）；
      * 不存在时先对父作业行加悲观写锁再检查状态，避免"检查在途 → 取消提交 → 插入终态条目"的窗口。
      *
      * @return true = 实际落写/插入；false = 父作业或条目终态不接受本次写

@@ -563,7 +563,7 @@ public class RunStore {
      *
      * <p>守卫从"仅 DONE"扩到 <b>DONE + FAILED</b>（三条失败出口
      * {@code fail()} / {@code emptyReply()} / {@code AiController} 环外异常共用
-     * {@link #saveTerminalUnlessCancelled(RunSnapshot)}），再扩到<b>所有非取消状态</b>
+     * {@link #isTerminalSavedUnlessCancelled(RunSnapshot)}），再扩到<b>所有非取消状态</b>
      * （重跑/续跑的 RUNNING、池饱和回落的 SUSPENDED 同样不得把 {@code CANCELLED} 翻案）。
      *
      * <p><b>轻量状态键优先</b>（性能专项）：先读 {@code KEYS[2]}（{@code ai:runstate:<runId>}）——
@@ -1405,7 +1405,7 @@ public class RunStore {
      * <ul>
      * <li>被写口拒写（当前快照已是取消态 / 本实例对该轮无续跑权）⇒ 抛
      *     {@link AiStateUnavailableException}；</li>
-     * <li>Redis 写异常（序列化/连接/脚本失败）⇒ 同一异常类型上抛（由 {@link #persist} 抛出）；</li>
+     * <li>Redis 写异常（序列化/连接/脚本失败）⇒ 同一异常类型上抛（由 {@link #isPersisted} 抛出）；</li>
      * <li>首笔快照<b>之前</b>先原子登记会话→run 索引；该写失败 ⇒ 直接抛
      *     {@link AiStateUnavailableException}，<b>没有快照</b>（不会留下"有快照但销毁发现不了"的轮）；</li>
      * <li>索引已登记、首笔快照被拒写/写异常 ⇒ 同一异常类型上抛；索引成员可能指向既有取消态快照，
@@ -1453,7 +1453,7 @@ public class RunStore {
         snapshot.freezeReasoningEffort(reasoningEffort);
         registerSessionRun(runId, sessionId, identity);
         primeRunIndexRepair(snapshot, runId);
-        if (!persist(snapshot)) {
+        if (!isPersisted(snapshot)) {
             throw new AiStateUnavailableException("Failed to write run snapshot " + runId
                     + " (initial snapshot write refused: current snapshot is cancelled or this instance lacks resume authority)");
         }
@@ -1555,14 +1555,14 @@ public class RunStore {
      * <p><b>为什么 FAILED 也要同一守卫</b>：失败出口三条（{@code fail()} /
      * {@code emptyReply()} / {@code AiController} 的环外异常 catch）都写 FAILED，而 FAILED 与 DONE
      * 一样是<b>不可逆终态</b>；"取消先到 ⇒ 失败不得翻案"与"成功不得翻案"是同一条口径。
-     * 三条出口共用 {@link #saveTerminalUnlessCancelled(RunSnapshot)}，本方法因此也享受同一判据
+     * 三条出口共用 {@link #isTerminalSavedUnlessCancelled(RunSnapshot)}，本方法因此也享受同一判据
      * （不因为调用方用 {@code save} 还是可判定变体而分叉）。
      *
      * <p><b>边界</b>：这是"快照状态不得从取消态进其它状态"的原子守卫，<b>不是</b>分布式事务 ——
      * 记忆窗口的整窗写回不在这一个原子步内（见 {@code ResilientChatService#finishSuccess} 的落库后复读）。
      */
     public void save(RunSnapshot snapshot) {
-        persist(snapshot);
+        isPersisted(snapshot);
     }
 
     /**
@@ -1584,13 +1584,13 @@ public class RunStore {
      *
      * @return {@code true} = 本次创建并落库；{@code false} = 已有快照（不覆盖）或无写权限
      */
-    public boolean createIfAbsent(RunSnapshot snapshot) {
+    public boolean isCreatedIfAbsent(RunSnapshot snapshot) {
         try (RunIdentityScope.Scope ignored = openSnapshotWriteScope(snapshot)) {
-            return createIfAbsentInScope(snapshot);
+            return isCreatedIfAbsentInScope(snapshot);
         }
     }
 
-    private boolean createIfAbsentInScope(RunSnapshot snapshot) {
+    private boolean isCreatedIfAbsentInScope(RunSnapshot snapshot) {
         snapshot.setUpdatedAtMs(System.currentTimeMillis());
         String runId = snapshot.getRunId();
         LeaseService.LeaseAuthority authority = runLeaseAuthority(runId);
@@ -1657,8 +1657,8 @@ public class RunStore {
      * @return {@code true} = 已落库（或本就无需守卫生效）；{@code false} = 这一笔被拒写
      * （当前快照是取消态，或本实例已无续跑权；也不改会话索引 / 租约）
      */
-    public boolean saveTerminalUnlessCancelled(RunSnapshot snapshot) {
-        return saveStatusUnlessCancelled(snapshot);
+    public boolean isTerminalSavedUnlessCancelled(RunSnapshot snapshot) {
+        return isStatusSavedUnlessCancelled(snapshot);
     }
 
     /**
@@ -1666,7 +1666,7 @@ public class RunStore {
      * 但把"这一笔到底有没有落库"如实返回。
      *
      * <p>适用面 = <b>所有非取消状态</b>（RUNNING / SUSPENDED / DONE / FAILED）。它与
-     * {@link #saveTerminalUnlessCancelled} 是同一个原子判据，区别只在名字与调用意图：
+     * {@link #isTerminalSavedUnlessCancelled} 是同一个原子判据，区别只在名字与调用意图：
      * 终态出口用前者（语义是"终态不得翻案取消"），
      * <b>重跑/续跑的状态转换用本方法</b>（语义是"不得从 CANCELLED 转出"）。
      *
@@ -1679,8 +1679,8 @@ public class RunStore {
      * 本实例已无续跑权 / fence 已推进到更高 epoch）。调用方必须复核后再决定取消语义
      * 还是续跑权语义，不能一律当成"已取消"。
      */
-    public boolean saveStatusUnlessCancelled(RunSnapshot snapshot) {
-        return persist(snapshot);
+    public boolean isStatusSavedUnlessCancelled(RunSnapshot snapshot) {
+        return isPersisted(snapshot);
     }
 
     /**
@@ -1698,7 +1698,7 @@ public class RunStore {
      * @param context  要写入的完整 context；空 Map 表示清空 context
      * @return true = 已按读取版本写入；false = 快照已推进、已非挂起或原始版本变化，未写
      */
-    public boolean updateContextIfSuspended(RunSnapshot snapshot, Map<String, Object> context) {
+    public boolean isContextUpdatedIfSuspended(RunSnapshot snapshot, Map<String, Object> context) {
         if (snapshot == null || context == null) {
             return false;
         }
@@ -1715,7 +1715,7 @@ public class RunStore {
                 return false;
             }
             String json = contextUpdatedJson(stored, context, runId);
-            if (!writeContextCas(runId, json, raw, expectedEpoch, expectedUpdatedAtMs)) {
+            if (!isContextCasWritten(runId, json, raw, expectedEpoch, expectedUpdatedAtMs)) {
                 return false;
             }
             afterSnapshotWrite(snapshot, runId);
@@ -1762,8 +1762,8 @@ public class RunStore {
         }
     }
 
-    private boolean writeContextCas(String runId, String json, String raw, long expectedEpoch,
-                                    long expectedUpdatedAtMs) {
+    private boolean isContextCasWritten(String runId, String json, String raw, long expectedEpoch,
+                                        long expectedUpdatedAtMs) {
         Long written;
         try {
             written = this.redis.execute(CONTEXT_SET_IF_SUSPENDED_SCRIPT,
@@ -1820,13 +1820,13 @@ public class RunStore {
         return RunIdentityScope.open(owner);
     }
 
-    private boolean persist(RunSnapshot snapshot) {
+    private boolean isPersisted(RunSnapshot snapshot) {
         try (RunIdentityScope.Scope ignored = openSnapshotWriteScope(snapshot)) {
-            return persistInScope(snapshot);
+            return isPersistedInScope(snapshot);
         }
     }
 
-    private boolean persistInScope(RunSnapshot snapshot) {
+    private boolean isPersistedInScope(RunSnapshot snapshot) {
         snapshot.setUpdatedAtMs(System.currentTimeMillis());
         String runId = snapshot.getRunId();
         // 续租 fencing 收口批：写权限由 authority 判定，不再用 epoch==0 当"可写"。
@@ -1853,7 +1853,7 @@ public class RunStore {
         if (epoch > 0L) {
             // 持租：fenced 脚本已在同一步落快照 + fence + 状态键（取消态由脚本自身拒写），
             // 成功即完成本次写入 —— 不得再执行无 fence 的 plain 重写，否则旧视图会覆盖接管者的新 JSON。
-            if (!persistFenced(runId, snapshot, guardedStatus, json, epoch, state)) {
+            if (!isFencedPersisted(runId, snapshot, guardedStatus, json, epoch, state)) {
                 return false;
             }
         } else {
@@ -1861,7 +1861,7 @@ public class RunStore {
             warnIfFenceIsAhead(runId);
             try {
                 if (guardedStatus) {
-                    if (!setTerminalIfNotCancelled(runId, json, state)) {
+                    if (!isTerminalSetIfNotCancelled(runId, json, state)) {
                         log.warn("{} refused snapshot write runId={} (snapshot already "
                                 + "cancelled: not overwriting CANCELLED, no index/lease change)", snapshot.getStatus(), runId);
                         return false;
@@ -1886,10 +1886,10 @@ public class RunStore {
         return true;
     }
 
-    private boolean persistFenced(String runId, RunSnapshot snapshot, boolean guardedStatus, String json, long epoch,
-                                  String state) {
-        boolean written = guardedStatus ? writeFencedTerminalSnapshot(runId, json, epoch, state)
-                : writeFencedSnapshot(runId, json, epoch, state);
+    private boolean isFencedPersisted(String runId, RunSnapshot snapshot, boolean guardedStatus, String json, long epoch,
+                                      String state) {
+        boolean written = guardedStatus ? isFencedTerminalSnapshotWritten(runId, json, epoch, state)
+                : isFencedSnapshotWritten(runId, json, epoch, state);
         if (written) {
             return true;
         }
@@ -1911,7 +1911,7 @@ public class RunStore {
     }
 
     /**
-     * 快照写成功后的<b>唯一联动段</b>（{@link #persistInScope} 与 {@link #createIfAbsentInScope} 共用）：
+     * 快照写成功后的<b>唯一联动段</b>（{@link #isPersistedInScope} 与 {@link #isCreatedIfAbsentInScope} 共用）：
      * session → current 轮索引、会话→run 索引原子登记/续期；终态清 current 索引并释放续跑租约。
      *
      * <p>刻意抽出来而不是两处各写一遍：这些联动是"快照落库后该发生什么"的单一事实源。
@@ -1922,7 +1922,7 @@ public class RunStore {
      * 状态写，这里直接补；{@code RUNNING} 不在每次 save 时写，而是走
      * {@link #repairRunIndexThrottled} 的<b>每 run 60s 至多一次</b>节流自愈 —— 覆盖"创建节点补写
      * 失败、轮次却一直 RUNNING 直到崩溃"的缺口，同时不退回热路径写。创建类节点
-     * （{@link #create} / {@link #createIfAbsent}）另有自己的补写入口。
+     * （{@link #create} / {@link #isCreatedIfAbsent}）另有自己的补写入口。
      */
     private void afterSnapshotWrite(RunSnapshot snapshot, String runId) {
         String status = snapshot.getStatus();
@@ -2203,8 +2203,8 @@ public class RunStore {
     /**
      * 只有成员仍以本次读取的 score 存在才推迟；全局与身份恢复索引都在各自 Lua 内续期。
      */
-    public boolean deferRecoveryCandidate(String runId, long tenantId, long userId, long expectedDueAtMs,
-                                          long nextDueAtMs) {
+    public boolean isRecoveryCandidateDeferred(String runId, long tenantId, long userId, long expectedDueAtMs,
+                                               long nextDueAtMs) {
         try {
             String member = RunKeyScope.indexMember(tenantId, userId, runId);
             String ttlMs = String.valueOf(ttlFor(runId).toMillis());
@@ -2226,7 +2226,7 @@ public class RunStore {
     /**
      * score 已变化表示有更新写者，旧读者不得删除或复活该成员；删除路径不续期任何索引。
      */
-    public boolean removeRecoveryCandidate(String runId, long tenantId, long userId, long expectedDueAtMs) {
+    public boolean isRecoveryCandidateRemoved(String runId, long tenantId, long userId, long expectedDueAtMs) {
         try {
             Long removed = this.redis.execute(RECOVERY_REMOVE_SCRIPT, List.of(RECOVERY_DUE_INDEX),
                     String.valueOf(expectedDueAtMs), RunKeyScope.indexMember(tenantId, userId, runId));
@@ -2319,7 +2319,7 @@ public class RunStore {
     /**
      * fence 写：{@code fence ≤ epoch} 才写（并把 fence 推到 epoch）；返回 false = 陈旧写被拒。
      */
-    private boolean writeFencedSnapshot(String runId, String json, long epoch, String state) {
+    private boolean isFencedSnapshotWritten(String runId, String json, long epoch, String state) {
         Duration ttl = ttlFor(runId);
         try {
             Long result = this.redis.execute(FENCED_SET_SCRIPT,
@@ -2332,12 +2332,12 @@ public class RunStore {
     }
 
     /**
-     * 取消优先终态的持租写：fence 校验与 {@link #writeFencedSnapshot} 逐字相同，外加"当前快照已是取消态 ⇒ 拒写"
+     * 取消优先终态的持租写：fence 校验与 {@link #isFencedSnapshotWritten} 逐字相同，外加"当前快照已是取消态 ⇒ 拒写"
      * （状态键优先、缺失才 {@code cjson} 解析快照，见 {@link #FENCED_TERMINAL_SET_SCRIPT}）。
      *
      * @return false = 陈旧 epoch <b>或</b> 当前快照是取消态（两者都不落库、不改索引）
      */
-    private boolean writeFencedTerminalSnapshot(String runId, String json, long epoch, String state) {
+    private boolean isFencedTerminalSnapshotWritten(String runId, String json, long epoch, String state) {
         Duration ttl = ttlFor(runId);
         try {
             Long result = this.redis.execute(FENCED_TERMINAL_SET_SCRIPT,
@@ -2354,11 +2354,11 @@ public class RunStore {
      * 并把轻量状态键一并刷新（同 TTL）。不持租的路径没有别的原状态检查：守卫先读状态键、
      * 缺失才解析快照，因此状态键缺失时仍按快照判据收敛。
      *
-     * <p>也服务 FAILED（失败出口三条共用 {@link #saveTerminalUnlessCancelled}）。
+     * <p>也服务 FAILED（失败出口三条共用 {@link #isTerminalSavedUnlessCancelled}）。
      *
      * @return false = 当前快照是取消态（不落库、不改索引）
      */
-    private boolean setTerminalIfNotCancelled(String runId, String json, String state) {
+    private boolean isTerminalSetIfNotCancelled(String runId, String json, String state) {
         Duration ttl = ttlFor(runId);
         Long result = this.redis.execute(TERMINAL_SET_IF_NOT_CANCELLED_SCRIPT,
                 List.of(runKey(runId), runStateKey(runId)), json, String.valueOf(ttl.toMillis()), state);
@@ -2941,16 +2941,16 @@ public class RunStore {
             if (ordered != null) {
                 RunSnapshot fallback = newestActive(sessionId, ordered, runId);
                 if (fallback == null) {
-                    deleteSessionCurrentIfOwned(key, runId);
+                    isSessionCurrentDeletedIfOwned(key, runId);
                 } else {
-                    setSessionCurrentIfOwned(key, runId, fallback.getRunId());
+                    isSessionCurrentSetIfOwned(key, runId, fallback.getRunId());
                 }
                 return;
             }
             RunSnapshot fallback = fallbackActiveRun(sessionId, runId);
             if (fallback == null) {
-                deleteSessionCurrentIfOwned(key, runId);
-            } else if (setSessionCurrentIfOwned(key, runId, fallback.getRunId())) {
+                isSessionCurrentDeletedIfOwned(key, runId);
+            } else if (isSessionCurrentSetIfOwned(key, runId, fallback.getRunId())) {
                 // 回填：下一次终态就能走单次确认的快路径（不再有界 SSCAN + N 份快照）。
                 // <b>只在回填真的写成功后才做</b>（MI1）：CAS 失败说明 current 已归新轮，
                 // 这时再把 fallback 塞进活跃索引就等于替一条已经不是 current 的轮记活跃。
@@ -2997,7 +2997,7 @@ public class RunStore {
      *
      * @return true = 本次确实删掉了；false = current 已换成他轮（不动作）
      */
-    private boolean deleteSessionCurrentIfOwned(String key, String expectedRunId) {
+    private boolean isSessionCurrentDeletedIfOwned(String key, String expectedRunId) {
         Long deleted = this.redis.execute(SESSION_CURRENT_CAS_DELETE_SCRIPT, List.of(key), expectedRunId);
         return deleted != null && deleted > 0L;
     }
@@ -3008,7 +3008,7 @@ public class RunStore {
      *
      * @return true = 本次确实写入；false = current 已换成他轮（不动作）
      */
-    private boolean setSessionCurrentIfOwned(String key, String expectedRunId, String fallbackRunId) {
+    private boolean isSessionCurrentSetIfOwned(String key, String expectedRunId, String fallbackRunId) {
         Long written = this.redis.execute(SESSION_CURRENT_CAS_SET_SCRIPT, List.of(key), expectedRunId, fallbackRunId,
                 String.valueOf(sessionCurrentTtl().toMillis()));
         return written != null && written > 0L;
@@ -3604,7 +3604,7 @@ public class RunStore {
         // 同 runId 的其它租户/用户成员原样保留。
         // 14 键已经删成功时，索引清理失败<b>不得</b>把整次删除报成失败（会误报"14 键删除失败"并
         // 把已删净的轮次重新 deferred）。stale 成员由 prune / 恢复面按快照缺失跳过，best-effort 即可。
-        if (!cleanupRunIndexesPipelined(runId, snapshot, identity)) {
+        if (!isRunIndexesCleanedPipelined(runId, snapshot, identity)) {
             cleanupRunIndexesSeparately(runId, snapshot, identity);
         }
         LeaseService leases = leaseService();
@@ -3620,7 +3620,7 @@ public class RunStore {
         }
     }
 
-    private boolean cleanupRunIndexesPipelined(String runId, RunSnapshot snapshot, TenantUser identity) {
+    private boolean isRunIndexesCleanedPipelined(String runId, RunSnapshot snapshot, TenantUser identity) {
         List<IndexRemoval> zsetRemovals = new ArrayList<>(4);
         if (identity != null) {
             zsetRemovals.add(new IndexRemoval(RECOVERY_DUE_INDEX, RunKeyScope.indexMember(identity, runId)));
@@ -3723,7 +3723,7 @@ public class RunStore {
             return;
         }
         try {
-            this.leaseService.releaseIfHeld(runLeaseKey(runId));
+            this.leaseService.isReleasedIfHeld(runLeaseKey(runId));
         } catch (Exception ex) {
             log.warn("resume lease release failed runId={}", runId, ex);
         }
@@ -3920,7 +3920,7 @@ public class RunStore {
             if (StringUtils.isBlank(runId) || score == null) {
                 continue;
             }
-            if (removeRunListMember(tenantId, userId, runId, score.longValue())) {
+            if (isRunListMemberRemoved(tenantId, userId, runId, score.longValue())) {
                 // 死成员不进本页：它的快照已不存在，逐条投影只会得到空条目。
                 removed++;
                 continue;
@@ -3945,7 +3945,7 @@ public class RunStore {
      *
      * @return true = 本次确实摘除了一个死成员（用于校正下一页偏移）
      */
-    private boolean removeRunListMember(long tenantId, long userId, String runId, long expectedScore) {
+    private boolean isRunListMemberRemoved(long tenantId, long userId, String runId, long expectedScore) {
         try {
             boolean snapshotGone = BooleanUtils.isNotTrue(this.redis.hasKey(
                     runScopedKey(RUN_PREFIX, tenantId, userId, runId)));
@@ -4166,7 +4166,7 @@ public class RunStore {
             }
             RunSnapshot snapshot = get(ref.runId(), ref.tenantId(), ref.userId());
             if (snapshot == null || RunSnapshot.isTerminal(snapshot.getStatus())) {
-                if (removeRecoveryCandidate(ref.runId(), ref.tenantId(), ref.userId(), expectedScore)) {
+                if (isRecoveryCandidateRemoved(ref.runId(), ref.tenantId(), ref.userId(), expectedScore)) {
                     if (snapshot == null) {
                         removeDeadRunListMember(ref.tenantId(), ref.userId(), ref.runId());
                     }
@@ -4857,8 +4857,8 @@ public class RunStore {
      * 成功结果的原子落账：取消条件、pending 完成态、台账与幂等索引在同一条 Lua 中推进。
      * 返回 false 仅表示只读工具在落账前已见取消；其它条件冲突按状态不可知抛出。
      */
-    public boolean completeExecutionWithLedger(String runId, PendingToolCall pending, String resultText,
-                                               long claimedEpoch, String claimedBy, boolean respectCancel) {
+    public boolean isExecutionCompletedWithLedger(String runId, PendingToolCall pending, String resultText,
+                                                  long claimedEpoch, String claimedBy, boolean respectCancel) {
         if (!isWritePermitted(runId, "tool execution completion with ledger")) {
             throw new AiStateUnavailableException("Cannot confirm resume authority; refusing to settle execution result " + pending.getToolCallId());
         }
@@ -5201,7 +5201,7 @@ public class RunStore {
             if (parser.currentToken() != JsonToken.VALUE_STRING) {
                 throw new IllegalStateException("messageJson entry must be a string");
             }
-            Boolean candidate = readMessageTruncationEvidence(parser.getText(), toolCallId);
+            Boolean candidate = getMessageTruncationEvidence(parser.getText(), toolCallId);
             if (candidate != null) {
                 truncated = candidate;
             }
@@ -5209,7 +5209,7 @@ public class RunStore {
         return truncated;
     }
 
-    private Boolean readMessageTruncationEvidence(String rawMessage, String toolCallId) throws Exception {
+    private Boolean getMessageTruncationEvidence(String rawMessage, String toolCallId) throws Exception {
         try (JsonParser parser = AiJsonUtils.OBJECT_MAPPER.getFactory().createParser(rawMessage)) {
             if (parser.nextToken() != JsonToken.START_OBJECT) {
                 throw new IllegalStateException("messageJson entry must contain an object");
@@ -5595,7 +5595,7 @@ public class RunStore {
             pending.setExecuted(false);
             pending.setResolvedAtMs(System.currentTimeMillis());
             pending.setResultText("本轮对话已被用户取消，该工具未执行。");
-            if (cancelPending(runId, pending)) {
+            if (isPendingCancelled(runId, pending)) {
                 changed++;
             }
         }
@@ -5605,7 +5605,7 @@ public class RunStore {
     /**
      * 条件取消一条 pending；当前状态、guard、claim、epoch 与执行证据在 Lua 内复核。
      */
-    public boolean cancelPending(String runId, PendingToolCall pending) {
+    public boolean isPendingCancelled(String runId, PendingToolCall pending) {
         String decided = PendingToolCall.CANCELLED + "|" + System.currentTimeMillis() + "|" + this.instanceId;
         try {
             List<?> result = this.redis.execute(CANCEL_PENDING_SCRIPT,
@@ -5816,7 +5816,7 @@ public class RunStore {
             }
             snapshot.setBudgetArmedAtMs(nextArmed);
             snapshot.setBudgetSkippedBatches(nextSkipped);
-            persist(snapshot);
+            isPersisted(snapshot);
         } catch (RuntimeException ex) {
             log.warn("in-turn budget armed snapshot write failed runId={} "
                             + "armedAtMs={} skippedBatches={} (tool loop not interrupted)", runId,
@@ -5885,7 +5885,7 @@ public class RunStore {
         for (List<String> group : groupBySlot(keys)) {
             if (group.size() > 1) {
                 try {
-                    if (renewSameSlot(group, ttl)) {
+                    if (isSameSlotRenewed(group, ttl)) {
                         attempted += group.size();
                         continue;
                     }
@@ -5959,7 +5959,7 @@ public class RunStore {
      * 调用方退回逐键 {@code EXPIRE}（语义不变，只多 RTT）
      * @throws RuntimeException 连接类失败（调用方据此立即收手）；其它异常已折成"不可用"
      */
-    private boolean renewSameSlot(List<String> keys, Duration ttl) {
+    private boolean isSameSlotRenewed(List<String> keys, Duration ttl) {
         String statuses;
         try {
             statuses = this.redis.execute(RENEW_SAME_SLOT_SCRIPT, keys, String.valueOf(ttl.toMillis()));
@@ -6016,7 +6016,7 @@ public class RunStore {
      *
      * @return true = 已续期或处于有效节流窗口；false = 缺失/终态或续期失败
      */
-    public boolean touchActiveRun(String runId) {
+    public boolean isActiveRunTouched(String runId) {
         if (runId == null) {
             return false;
         }
@@ -6027,7 +6027,7 @@ public class RunStore {
             log.warn("read-side renew snapshot missing runId={}", runId, ex);
             return false;
         }
-        return touchActiveRun(snapshot);
+        return isActiveRunTouched(snapshot);
     }
 
     /**
@@ -6062,7 +6062,7 @@ public class RunStore {
      * 越读越年轻 —— 僵尸判定（{@link com.example.configmgr.ai.config.AiProperties.Resume#getZombieAge()}）
      * 永远等不到接管，跨实例的双驱动防线被读流量绕过。TTL 续期不受影响（读侧仍养着挂起数据）。
      */
-    public boolean touchActiveRun(RunSnapshot snapshot) {
+    public boolean isActiveRunTouched(RunSnapshot snapshot) {
         if (snapshot == null || snapshot.getRunId() == null) {
             return false;
         }

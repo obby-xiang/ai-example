@@ -447,7 +447,7 @@ public class AiTaskCreationStore implements DisposableBean {
     /**
      * DB 提交前绑定 canonical taskId（恢复尝试同时提升 pending）。
      */
-    public boolean bindTaskId(String slotKey, String owner, long epoch, long taskId, String key) {
+    public boolean isTaskIdBound(String slotKey, String owner, long epoch, long taskId, String key) {
         requireNonBlank(slotKey, "slotKey");
         requireNonBlank(owner, "owner");
         requireNonBlank(key, "key");
@@ -462,7 +462,7 @@ public class AiTaskCreationStore implements DisposableBean {
     /**
      * 续期当前尝试的 owner lease（不延长内容键 TTL）。
      */
-    public boolean renewOwnerLease(String slotKey, String owner, long epoch) {
+    public boolean isOwnerLeaseRenewed(String slotKey, String owner, long epoch) {
         if (StringUtils.isBlank(slotKey) || StringUtils.isBlank(owner) || epoch <= 0L) {
             return false;
         }
@@ -480,8 +480,8 @@ public class AiTaskCreationStore implements DisposableBean {
      * 确定失败/回滚时清理创建槽：未绑定按 owner+epoch；已绑定仅当当前尝试已拥有 canonical（无 pending）
      * 且预期 canonical 三元组完全匹配。
      */
-    public boolean abort(String slotKey, String owner, long epoch, Long expectedTaskId, String expectedKey,
-                         String expectedTarget) {
+    public boolean isAborted(String slotKey, String owner, long epoch, Long expectedTaskId, String expectedKey,
+                             String expectedTarget) {
         if (StringUtils.isBlank(slotKey) || StringUtils.isBlank(owner) || epoch <= 0L) {
             return false;
         }
@@ -495,14 +495,14 @@ public class AiTaskCreationStore implements DisposableBean {
     /**
      * 未绑定尝试的 abort 便捷入口。
      */
-    public boolean abortUnbound(String slotKey, String owner, long epoch, String key, String target) {
-        return abort(slotKey, owner, epoch, null, key, target);
+    public boolean isUnboundAborted(String slotKey, String owner, long epoch, String key, String target) {
+        return isAborted(slotKey, owner, epoch, null, key, target);
     }
 
     /**
      * 主键冲突的恢复者只清自己的 pending 并释放本次 lease，保留 canonical winner。
      */
-    public boolean clearPendingAndRelease(String slotKey, String owner, long epoch) {
+    public boolean isPendingClearedAndReleased(String slotKey, String owner, long epoch) {
         if (StringUtils.isBlank(slotKey) || StringUtils.isBlank(owner) || epoch <= 0L) {
             return false;
         }
@@ -601,7 +601,7 @@ public class AiTaskCreationStore implements DisposableBean {
         if (handle.isClosed()) {
             return;
         }
-        boolean renewed = renewOwnerLease(handle.slotKey(), handle.owner(), handle.epoch());
+        boolean renewed = isOwnerLeaseRenewed(handle.slotKey(), handle.owner(), handle.epoch());
         if (!renewed && !handle.isClosed()) {
             log.warn("Task creation owner lease lost; stopping renewal slotKey={} epoch={}",
                     handle.slotKey(), handle.epoch());

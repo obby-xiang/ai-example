@@ -35,7 +35,7 @@ import static org.mockito.Mockito.verify;
  * <ul>
  * <li>给正文 {@code delta} 补一个恒为 {@code "text"} 的 kind ⇒ 本类第 1 条
  *     "正文 delta 不带 kind 键"变红（那是键集合扩张，不是零影响的增量）；</li>
- * <li>去掉 {@link SseChatEmitter#reasoningEnd()} 在 {@code textStart/textEnd} 里的收口
+ * <li>去掉 {@link SseChatEmitter#isReasoningEnded()} 在 {@code textStart/textEnd} 里的收口
  *     ⇒ 第 2/3 条的"思考段先闭合再开正文/收终帧"变红（帧序：思考段永远开着）。</li>
  * </ul>
  */
@@ -71,9 +71,9 @@ class SseChatEmitterReasoningFramesTest {
 		this.emitter.start("s-1");
 		this.emitter.reasoningDelta("先想");
 		this.emitter.reasoningDelta("一步");
-		this.emitter.textStart();
+		this.emitter.isTextStarted();
 		this.emitter.delta("答案是 2");
-		this.emitter.textEnd(4);
+		this.emitter.isTextEnded(4);
 		this.emitter.done(Map.of(), "deepseek-flash", Map.of("cancelled", false));
 
 		List<Map<String, Object>> archived = archivedFrames();
@@ -105,7 +105,7 @@ class SseChatEmitterReasoningFramesTest {
 	@Test
 	void openReasoningSegmentIsClosedBeforeTheBodyStarts() {
 		this.emitter.reasoningDelta("想了想");
-		this.emitter.textStart();
+		this.emitter.isTextStarted();
 
 		List<Map<String, Object>> archived = archivedFrames();
 
@@ -119,7 +119,7 @@ class SseChatEmitterReasoningFramesTest {
 	void pureReasoningTurnIsClosedByTheTerminalPath() {
 		// 只吐思考、正文一个字都没有（思考中即收尾）：段边界也必须闭合，不能"开着段就下班"
 		this.emitter.reasoningDelta("只想了没答");
-		this.emitter.textEnd(0);
+		this.emitter.isTextEnded(0);
 		this.emitter.done(Map.of(), "deepseek-flash", Map.of("cancelled", true));
 
 		List<Map<String, Object>> archived = archivedFrames();
@@ -132,7 +132,7 @@ class SseChatEmitterReasoningFramesTest {
 	void transcriptReasoningSegmentUsesRecordedFrameTimes() {
 		this.emitter.reasoningDelta("先想");
 		this.emitter.reasoningDelta("一步");
-		this.emitter.textStart();
+		this.emitter.isTextStarted();
 
 		List<Map<String, Object>> archived = archivedFrames();
 		org.springframework.test.util.ReflectionTestUtils.setField(this.emitter, "transcriptTimeline",
@@ -200,7 +200,7 @@ class SseChatEmitterReasoningFramesTest {
 					.as("无归档读口且本地无匹配段 ⇒ null").isNull();
 
 			this.emitter.reasoningDelta("先想一步");
-			this.emitter.textStart();
+			this.emitter.isTextStarted();
 			org.springframework.test.util.ReflectionTestUtils.setField(this.emitter, "transcriptTimeline",
 					new java.util.ArrayList<>());
 			assertThat(this.emitter.transcriptSegments("history-reasoning", List.of(), "", "先想一步")).hasSize(1);
@@ -496,9 +496,9 @@ class SseChatEmitterReasoningFramesTest {
 	void bufferedReasoningFlushesBeforeBodyAndNormalDone() {
 		FrameWire wire = FrameWire.attachTo(this.emitter);
 		String expected = emitChunks(this.emitter, "x", 65);
-		this.emitter.textStart();
+		this.emitter.isTextStarted();
 		this.emitter.delta("正文");
-		this.emitter.textEnd(2);
+		this.emitter.isTextEnded(2);
 		this.emitter.done(Map.of(), "test-model", Map.of("cancelled", false));
 
 		List<Map<String, Object>> live = wire.frames();
@@ -547,7 +547,7 @@ class SseChatEmitterReasoningFramesTest {
 		SseChatEmitter unicodeEmitter = newEmitter("run-reasoning-unicode", FrameSizeLimiter.MIN_FRAME_BYTES);
 		String chunk = "😀e\u0301";
 		String expected = emitChunks(unicodeEmitter, chunk, 1000);
-		unicodeEmitter.reasoningEnd();
+		unicodeEmitter.isReasoningEnded();
 
 		List<Map<String, Object>> reasoning = this.frames.readFrom("run-reasoning-unicode", 0L, 0).stream()
 				.filter(frame -> "delta".equals(frame.get("type")) && "reasoning".equals(frame.get("kind"))).toList();

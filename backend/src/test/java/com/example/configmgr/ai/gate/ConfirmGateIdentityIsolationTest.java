@@ -73,7 +73,7 @@ class ConfirmGateIdentityIsolationTest {
 		});
 		assertThat(as(A, () -> this.gate.hasActiveLatch(RUN_ID))).as("B 的 disarm 不得回收 A 的预登记闸门")
 			.isTrue();
-		assertThat(as(B, () -> this.gate.signal(RUN_ID, TOOL_CALL_ID))).as("B 的信号不得命中 A 的闸门")
+		assertThat(as(B, () -> this.gate.isSignalDelivered(RUN_ID, TOOL_CALL_ID))).as("B 的信号不得命中 A 的闸门")
 			.isFalse();
 
 		assertThat(suspensionKeys()).as("A 的挂起起点记在 A 自己的键下").hasSize(1)

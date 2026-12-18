@@ -97,15 +97,15 @@ final class KbCorpusScenario implements ProductionScenario {
                 KbProductionScenarioSupport.registerLockToken(dataset, token);
                 support.require(dataset, "lease_acquired", cache.lock(token, Duration.ofMillis(150)),
                         "real SET NX PX lease");
-                support.require(dataset, "lease_token_renewed", cache.renewLock(token, Duration.ofSeconds(2)),
+                support.require(dataset, "lease_token_renewed", cache.isLockRenewed(token, Duration.ofSeconds(2)),
                         "owner token PEXPIRE renewal");
-                support.require(dataset, "foreign_token_cannot_renew", !cache.renewLock("foreign", Duration.ofSeconds(2)),
+                support.require(dataset, "foreign_token_cannot_renew", !cache.isLockRenewed("foreign", Duration.ofSeconds(2)),
                         "foreign token must not extend the lease");
-                support.require(dataset, "lease_released_by_owner", cache.unlock(token), "owner token release");
+                support.require(dataset, "lease_released_by_owner", cache.isUnlocked(token), "owner token release");
                 RedisKbCacheStore store = new RedisKbCacheStore(support.redis);
                 Map<String, String> before = store.hashGetAll(KbCache.MANIFEST_KEY);
                 long generation = cache.nextGeneration();
-                support.require(dataset, "foreign_token_cannot_publish", !cache.publishManifest(
+                support.require(dataset, "foreign_token_cannot_publish", !cache.isManifestPublished(
                         new KbCache.ManifestEntry("bad", "bad", "{}"), generation, "foreign"),
                         "same-slot Lua rejects manifest/version publication without the owner token");
                 support.require(dataset, "manifest_unchanged_after_reject", before.equals(store.hashGetAll(KbCache.MANIFEST_KEY)),
@@ -120,14 +120,14 @@ final class KbCorpusScenario implements ProductionScenario {
                 writeBody(corpus.resolve(first.effectiveFile()), body);
                 changed.set(0, first.withSha(KbHashing.sha256Text(body)));
                 writeManifest(support, corpus, new KbManifest("corpus-v2", "another-instance-time", changed));
-                support.require(dataset, "changed_corpus_rebuilt", service.refreshNow(true),
+                support.require(dataset, "changed_corpus_rebuilt", service.isRefreshedNow(true),
                         "one changed body and manifest version trigger a real Lucene rebuild");
                 support.require(dataset, "changed_manifest_version_visible", "corpus-v2".equals(service.status().version()),
                         "status uses the same canonical manifest version");
                 assertCanonicalManifest(support, dataset, cache, "corpus-v2");
                 var builtAtBefore = service.status().builtAt();
                 String canonicalBefore = cache.manifest().orElseThrow().json();
-                boolean noOp = !service.refreshNow(true);
+                boolean noOp = !service.isRefreshedNow(true);
                 support.require(dataset, "identical_reload_is_noop", noOp && service.status().lastError().isEmpty()
                         && builtAtBefore.equals(service.status().builtAt())
                         && canonicalBefore.equals(cache.manifest().orElseThrow().json()),
@@ -158,7 +158,7 @@ final class KbCorpusScenario implements ProductionScenario {
                         }
                     });
                     watcherStarted.await();
-                    support.require(dataset, "expired_wait_budget_returns_unconfirmed", !service.refreshNow(true),
+                    support.require(dataset, "expired_wait_budget_returns_unconfirmed", !service.isRefreshedNow(true),
                             "expired refresh wait budget returns false");
                     observed.get(6L, java.util.concurrent.TimeUnit.SECONDS);
                     dataset.attributes.put("budgetLastError", waitError.get());
@@ -182,15 +182,15 @@ final class KbCorpusScenario implements ProductionScenario {
                 cache.putDoc(retired, new KbCache.DocEntry("old", "old", "old", "2026-01-01"), oldGeneration);
                 long currentGeneration = cache.nextGeneration();
                 cache.putDoc(retired, new KbCache.DocEntry("new", "new", "new", "2026-01-01"), currentGeneration);
-                support.require(dataset, "stale_delete_rejected", !cache.deleteDoc(retired, oldGeneration),
+                support.require(dataset, "stale_delete_rejected", !cache.isDocDeleted(retired, oldGeneration),
                         "old generation cannot delete the newer body");
-                support.require(dataset, "current_body_deleted", cache.deleteDoc(retired, currentGeneration),
+                support.require(dataset, "current_body_deleted", cache.isDocDeleted(retired, currentGeneration),
                         "current generation body deletion succeeds");
                 if (support.faultEnabled("hdel")) {
                     support.faults.failNext("hdel", KbCache.DOC_IDS_KEY);
                     boolean failed = false;
                     try {
-                        cache.removeDocId(retired, currentGeneration);
+                        cache.isDocIdRemoved(retired, currentGeneration);
                     }
                     catch (RuntimeException ex) {
                         failed = true;
@@ -202,12 +202,12 @@ final class KbCorpusScenario implements ProductionScenario {
                     support.require(dataset, "index_fault_observed", failed, "real HDEL failure after body deletion");
                     support.require(dataset, "index_retained_for_retry", cache.docIds().contains(retired),
                             "failed index deletion leaves a retryable field");
-                    support.require(dataset, "next_prune_converges", cache.removeDocId(retired, currentGeneration),
+                    support.require(dataset, "next_prune_converges", cache.isDocIdRemoved(retired, currentGeneration),
                             "next generation-fenced prune removes the retained field");
                 }
                 else {
                     support.faultSkipped(dataset, "hdel");
-                    cache.removeDocId(retired, currentGeneration);
+                    cache.isDocIdRemoved(retired, currentGeneration);
                 }
                 support.require(dataset, "retired_doc_fully_pruned", cache.doc(retired).isEmpty()
                         && !cache.docIds().contains(retired), "body and exact index field converge without SCAN");

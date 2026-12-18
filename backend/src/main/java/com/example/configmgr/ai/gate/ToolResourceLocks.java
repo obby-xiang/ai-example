@@ -216,7 +216,7 @@ public class ToolResourceLocks {
         for (int i = created.size() - 1; i >= 0; i--) {
             Lease lease = created.get(i);
             try {
-                if (!this.leaseService.release(lease)) {
+                if (!this.leaseService.isReleased(lease)) {
                     if (log.isDebugEnabled()) {
                         log.debug("resource lock release missed (expired or owner changed) key={} epoch={}", lease.key(), lease.epoch());
                     }

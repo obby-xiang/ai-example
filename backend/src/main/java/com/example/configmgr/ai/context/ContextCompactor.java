@@ -320,7 +320,7 @@ public final class ContextCompactor {
         ContextState state;
         try {
             // 轮首/续跑是既有的低频恢复入口：每次最多补一笔持久化 pending，不新增后台轮询。
-            this.store.reconcileCompaction(request.sessionId());
+            this.store.isCompactionReconciled(request.sessionId());
             state = readStateForUpdate(request.sessionId());
         } catch (RuntimeException ex) {
             log.warn("context state strict read failed sessionId={} runId={} (skip compaction; never reset state from an unknown baseline)",

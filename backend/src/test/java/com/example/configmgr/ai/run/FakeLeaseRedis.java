@@ -205,7 +205,7 @@ public final class FakeLeaseRedis {
 	/** {@code -- LEASE_VERIFY} 次数（I3：归属校验走一次往返）。 */
 	public final AtomicInteger verifyCalls = new AtomicInteger();
 
-	/** {@code opsForValue().get} 次数（"{@link RunStore#touchActiveRun(RunSnapshot)}
+	/** {@code opsForValue().get} 次数（"{@link RunStore#isActiveRunTouched(RunSnapshot)}
 	 * 的省一次读"断言用）。 */
 	final AtomicInteger valueGets = new AtomicInteger();
 

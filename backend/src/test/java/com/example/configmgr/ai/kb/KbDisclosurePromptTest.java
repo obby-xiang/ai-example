@@ -152,7 +152,7 @@ class KbDisclosurePromptTest {
                         + "\",\"updated_at\":\"2026-01-01\",\"file\":\"a.md\"}]}");
         KbService service = new KbService(KbTestSupport.props(dir, KbTestSupport.tempDir("kb-pi-idx-")),
                 new LocalDirKbSource(dir));
-        service.refreshNow();
+        service.isRefreshedNow();
 
         String text = new KbPromptSection(service).render();
 
@@ -167,7 +167,7 @@ class KbDisclosurePromptTest {
         Path dir = KbTestSupport.copySamples();
         KbService service = new KbService(KbTestSupport.props(dir, KbTestSupport.tempDir("kb-ctl-idx-")),
                 new LocalDirKbSource(dir));
-        service.refreshNow();
+        service.isRefreshedNow();
         AiKbController controller = new AiKbController(service);
 
         var status = controller.status();

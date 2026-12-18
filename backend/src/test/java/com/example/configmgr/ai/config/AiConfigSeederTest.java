@@ -187,7 +187,7 @@ class AiConfigSeederTest {
 		long providers = this.providerRepository.count();
 		long models = this.modelRepository.count();
 
-		assertThat(this.seeder.seed()).as("strict seed：表非空 ⇒ 本次不写").isFalse();
+		assertThat(this.seeder.isSeeded()).as("strict seed：表非空 ⇒ 本次不写").isFalse();
 
 		assertThat(this.providerRepository.count()).isEqualTo(providers);
 		assertThat(this.modelRepository.count()).isEqualTo(models);
@@ -207,7 +207,7 @@ class AiConfigSeederTest {
 			this.providerRepository.saveAndFlush(provider);
 			this.chatProperties.setBaseUrl("http://another-env-endpoint");
 
-			assertThat(this.seeder.seed()).isFalse();
+			assertThat(this.seeder.isSeeded()).isFalse();
 
 			assertThat(this.providerRepository.findByCode("deepseek").orElseThrow().getBaseUrl())
 				.as("strict seed：env 不覆盖 DB").isEqualTo("http://user-edited-endpoint");
@@ -233,7 +233,7 @@ class AiConfigSeederTest {
 			this.chatProperties.setBaseUrl("http://forced-endpoint");
 			this.properties.getConfig().setSeedForce(true);
 
-			assertThat(this.seeder.seed()).isTrue();
+			assertThat(this.seeder.isSeeded()).isTrue();
 
 			assertThat(this.providerRepository.findByCode("deepseek").orElseThrow().getBaseUrl())
 				.isEqualTo("http://forced-endpoint");
@@ -267,7 +267,7 @@ class AiConfigSeederTest {
 				pool.submit(() -> {
 					try {
 						start.await();
-						this.seeder.seed();
+						this.seeder.isSeeded();
 					}
 					catch (Throwable ex) {
 						synchronized (failures) {
@@ -291,7 +291,7 @@ class AiConfigSeederTest {
 		// 既不能"两人都 bump"（版本跳两格），也不能"都以为别人写了"（版本一格没动 ⇒ 别的实例看不到行）。
 		assertThat(configVersion()).as("并发双启动的版本推进必须恰好一次").isEqualTo(versionBefore + 1);
 		// 复原：让上下文回到"已种好"的状态（后续若有用例依赖）
-		this.seeder.seed();
+		this.seeder.isSeeded();
 	}
 
 	/** {@code ai_setting['config.version']} 的当前值（读库，不读快照）。 */

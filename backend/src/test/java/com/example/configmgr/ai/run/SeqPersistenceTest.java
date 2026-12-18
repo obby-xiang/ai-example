@@ -119,10 +119,10 @@ class SeqPersistenceTest {
 				AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES, SseWriteBudget.direct(), null, null, null);
 
 		out.start("s-1");
-		out.textStart();
+		out.isTextStarted();
 		out.delta("第一段");
 		out.delta("第二段");
-		out.textEnd(6);
+		out.isTextEnded(6);
 		out.heartbeat(Map.of("phase", "streaming"));
 		out.done(Map.of(), "model-x", Map.of("cancelled", false));
 

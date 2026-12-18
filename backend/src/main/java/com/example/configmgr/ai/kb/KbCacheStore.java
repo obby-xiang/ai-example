@@ -27,27 +27,27 @@ public interface KbCacheStore {
 
     long incr(String key);
 
-    boolean setIfAbsent(String key, String value, Duration ttl);
+    boolean isKeySetIfAbsent(String key, String value, Duration ttl);
 
-    boolean compareAndDelete(String key, String value);
+    boolean isComparedAndDeleted(String key, String value);
 
-    boolean compareAndExpire(String key, String value, Duration ttl);
+    boolean isComparedAndExpired(String key, String value, Duration ttl);
 
-    boolean hashPutAllIfLeaseAndGenerationAtMost(String key, String lockKey, String token,
-            String generationField, long generation, Map<String, String> values);
+    boolean isHashPutAllIfLeaseAndGenerationAtMost(String key, String lockKey, String token,
+                                                   String generationField, long generation, Map<String, String> values);
 
     void delete(String key);
 
-    boolean hashPutAllIfGenerationAtMost(String key, String generationField, long generation,
-            Map<String, String> values);
+    boolean isHashPutAllIfGenerationAtMost(String key, String generationField, long generation,
+                                           Map<String, String> values);
 
     void hashPutFieldsIfValueAtMost(String key, Map<String, String> values);
 
-    boolean hashPutFieldIfPresentAndValueAtMost(String key, String field, long generation);
+    boolean isHashPutFieldIfPresentAndValueAtMost(String key, String field, long generation);
 
-    boolean deleteDocIfGenerationAtMost(String key, String generationField, long generation);
+    boolean isDocDeletedIfGenerationAtMost(String key, String generationField, long generation);
 
-    boolean hashDeleteFieldIfValueAtMost(String key, String field, long generation);
+    boolean isHashFieldDeletedIfValueAtMost(String key, String field, long generation);
 
     /**
      * 诊断用：{@code -1} = 无 TTL，{@code -2} = 不存在，{@code null} = 未提供。

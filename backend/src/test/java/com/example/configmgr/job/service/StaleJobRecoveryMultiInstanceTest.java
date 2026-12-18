@@ -44,7 +44,7 @@ import static org.mockito.Mockito.when;
 /**
  * P1-6 回归：共享 DB/Redis 的双实例启动恢复。
  *
- * <p>A 实例通过 {@link JobHeartbeatRegistry#beginRunner(Long)} 写入 runner-active 键后，
+ * <p>A 实例通过 {@link JobHeartbeatRegistry#isRunnerBegun(Long)} 写入 runner-active 键后，
  * B 实例的 {@link StaleJobRecoveryRunner} 不得把 A 仍在跑的 PENDING/RUNNING 作业判 FAILED；
  * Redis 读失败时同样跳过（fail-closed）；本机死 PID 键必须先被
  * {@link RunnerActiveKeyCleanupRunner} 清理，恢复才能收掉真正的僵尸作业。
@@ -188,7 +188,7 @@ class StaleJobRecoveryMultiInstanceTest {
         Seed seed = seedRunningJob("P16-其它实例活跃");
         JobHeartbeatRegistry instanceA = new JobHeartbeatRegistry(redis, "redis", new com.example.configmgr.config.AppProperties(), jobRepository,
                 org.mockito.Mockito.mock(com.example.configmgr.job.service.JobCancellationRegistry.class));
-        assertThat(instanceA.beginRunner(seed.jobId)).isTrue();
+        assertThat(instanceA.isRunnerBegun(seed.jobId)).isTrue();
 
         staleJobRecoveryRunner.run(null);
 
@@ -225,7 +225,7 @@ class StaleJobRecoveryMultiInstanceTest {
         JobHeartbeatRegistry deadInstance = new JobHeartbeatRegistry(redis, "redis",
                 new com.example.configmgr.config.AppProperties(), jobRepository,
                 org.mockito.Mockito.mock(com.example.configmgr.job.service.JobCancellationRegistry.class));
-        assertThat(deadInstance.beginRunner(seed.jobId)).isTrue();
+        assertThat(deadInstance.isRunnerBegun(seed.jobId)).isTrue();
         // 同主机 + 已死 PID：键值停在上一个进程登记的那一刻（主机索引已由登记路径写好）。
         String localHost = InetAddress.getLocalHost().getHostName();
         String key = JobHeartbeatRegistry.RUNNER_ACTIVE_PREFIX + seed.jobId;

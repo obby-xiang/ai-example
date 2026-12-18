@@ -31,7 +31,7 @@ class KbCacheTest {
         long generation = this.cache.nextGeneration();
         this.cache.putDocIds(List.of("a"), generation);
         assertThat(this.cache.lock("token-m", Duration.ofSeconds(30))).isTrue();
-        assertThat(this.cache.publishManifest(new KbCache.ManifestEntry("etag-m", "1", "{\"docs\":[]}"),
+        assertThat(this.cache.isManifestPublished(new KbCache.ManifestEntry("etag-m", "1", "{\"docs\":[]}"),
                 generation, "token-m")).isTrue();
 
         // 30 分钟 = 默认 10 分钟刷新周期的 3 倍（允许两次短暂失败后由下一次恢复刷新续期）。
@@ -50,7 +50,7 @@ class KbCacheTest {
         assertThat(this.cache.generation()).isEqualTo(2L);
 
         assertThat(this.cache.lock("token-v", Duration.ofSeconds(30))).isTrue();
-        assertThat(this.cache.publishManifest(new KbCache.ManifestEntry("etag", "2",
+        assertThat(this.cache.isManifestPublished(new KbCache.ManifestEntry("etag", "2",
                 "{\"version\":\"v2\",\"docs\":[]}"), 2L, "token-v")).isTrue();
         KbCache.ManifestEntry entry = this.cache.manifest().orElseThrow();
         assertThat(entry.etag()).isEqualTo("etag");
@@ -62,9 +62,9 @@ class KbCacheTest {
     void unlockOnlyDeletesOwnToken() {
         this.cache.lock("mine", Duration.ofSeconds(30));
 
-        assertThat(this.cache.unlock("theirs")).isFalse();
+        assertThat(this.cache.isUnlocked("theirs")).isFalse();
         assertThat(this.cache.ttl(KbCache.LOCK_KEY)).isEqualTo(Duration.ofSeconds(30));
-        assertThat(this.cache.unlock("mine")).isTrue();
+        assertThat(this.cache.isUnlocked("mine")).isTrue();
         assertThat(this.cache.ttl(KbCache.LOCK_KEY)).isEqualTo(Duration.ofMillis(-2));
     }
 

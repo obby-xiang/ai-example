@@ -19,7 +19,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * 作业终态守卫用例族（R-96 批 B 收口修 F1，红队 M2/m2；R1-11 改为真实 H2 条件 UPDATE）：
- * {@link JobProgressService#finish} 仅当作业当前为 PENDING/RUNNING 才写入终态 ——
+ * {@link JobProgressService#isFinished} 仅当作业当前为 PENDING/RUNNING 才写入终态 ——
  * 看门狗判死 FAILED 与作业自然完成 COMPLETED 的竞态内先到者胜、后到者不覆盖
  * （含计数/进度等伴随字段整体不写入）。
  *
@@ -53,7 +53,7 @@ class JobProgressServiceTerminalGuardTest {
         Job job = runningJob(99L);
         TransactionTemplate outer = new TransactionTemplate(transactionManager);
         outer.executeWithoutResult(status -> {
-            assertThat(progressService.finish(job.getId(), Job.JobStatus.COMPLETED, 0, 0, 10, 10)).isTrue();
+            assertThat(progressService.isFinished(job.getId(), Job.JobStatus.COMPLETED, 0, 0, 10, 10)).isTrue();
             status.setRollbackOnly();
         });
 
@@ -68,9 +68,9 @@ class JobProgressServiceTerminalGuardTest {
     void completedThenFailedKeepsCompletedIgnoringSecondWriteEntirely() {
         Job job = runningJob(1L);
 
-        assertThat(progressService.finish(job.getId(), Job.JobStatus.COMPLETED, 0, 0, 10, 10)).isTrue();
+        assertThat(progressService.isFinished(job.getId(), Job.JobStatus.COMPLETED, 0, 0, 10, 10)).isTrue();
 
-        assertThat(progressService.finish(job.getId(), Job.JobStatus.FAILED, 9, 0, 10, 10)).isFalse();
+        assertThat(progressService.isFinished(job.getId(), Job.JobStatus.FAILED, 9, 0, 10, 10)).isFalse();
 
         Job stored = reload(job.getId());
         assertThat(stored.getStatus()).as("终态守卫：后到者不覆盖先到终态")
@@ -83,8 +83,8 @@ class JobProgressServiceTerminalGuardTest {
     void failedThenCompletedKeepsFailedIgnoringSecondWriteEntirely() {
         Job job = runningJob(2L);
 
-        assertThat(progressService.finish(job.getId(), Job.JobStatus.FAILED, 1, 0, 3, 10)).isTrue();
-        assertThat(progressService.finish(job.getId(), Job.JobStatus.COMPLETED, 0, 0, 10, 10)).isFalse();
+        assertThat(progressService.isFinished(job.getId(), Job.JobStatus.FAILED, 1, 0, 3, 10)).isTrue();
+        assertThat(progressService.isFinished(job.getId(), Job.JobStatus.COMPLETED, 0, 0, 10, 10)).isFalse();
 
         Job stored = reload(job.getId());
         assertThat(stored.getStatus())
@@ -109,7 +109,7 @@ class JobProgressServiceTerminalGuardTest {
             Thread thread = new Thread(() -> {
                 try {
                     start.await();
-                    if (progressService.finish(job.getId(),
+                    if (progressService.isFinished(job.getId(),
                             completed ? Job.JobStatus.COMPLETED : Job.JobStatus.FAILED,
                             completed ? 0 : 1, 0, completed ? 10 : 7, 10)) {
                         wins.incrementAndGet();
@@ -139,11 +139,11 @@ class JobProgressServiceTerminalGuardTest {
     void guardedSecondFinishAlsoClearsTheHeartbeatEntryReinsertedByEntryBeat() {
         Job job = runningJob(4L);
 
-        assertThat(progressService.finish(job.getId(), Job.JobStatus.COMPLETED, 0, 0, 10, 10)).isTrue();
+        assertThat(progressService.isFinished(job.getId(), Job.JobStatus.COMPLETED, 0, 0, 10, 10)).isTrue();
         assertThat(heartbeatRegistry.lastBeatAtMs(job.getId())).as("终态写入成功后条目已清（F3）").isNull();
 
         // 终态作业再被 finish 调用：入口的无条件 beat 先把条目塞回登记簿，随后被终态守卫拦下
-        assertThat(progressService.finish(job.getId(), Job.JobStatus.FAILED, 9, 0, 10, 10)).isFalse();
+        assertThat(progressService.isFinished(job.getId(), Job.JobStatus.FAILED, 9, 0, 10, 10)).isFalse();
 
         assertThat(reload(job.getId()).getStatus()).as("终态守卫：后到者不覆盖先到终态")
                 .isEqualTo(Job.JobStatus.COMPLETED);

@@ -141,7 +141,7 @@ class PerDriveTerminalFrameTest {
 		// 掩盖本类要断言的 done/error 终帧判据（与 RunParamsFreezeTest 同一装配口径）。
 		com.example.configmgr.ai.history.ConversationTranscriptStore transcript = mock(
 				com.example.configmgr.ai.history.ConversationTranscriptStore.class);
-		when(transcript.append(any(), anyLong(), anyLong(), anyList(), anyLong())).thenReturn(true);
+		when(transcript.isAppended(any(), anyLong(), anyLong(), anyList(), anyLong())).thenReturn(true);
 		org.springframework.test.util.ReflectionTestUtils.setField(this.service, "transcript", transcript);
 		// 真实 create（顺带走一遍本批的首笔快照显式判定路径）
 		this.store.create(RUN_ID, SESSION_ID, AiContext.empty(), List.of(new UserMessage("问题")), this.codec,
@@ -230,7 +230,7 @@ class PerDriveTerminalFrameTest {
 		out.beginDrive();
 		out.error("UPSTREAM_STREAM_ERROR", "本次驱动的终帧");
 
-		assertThat(out.terminalFrameArchivedSinceDriveStart()).as("本次驱动已落终帧 ⇒ 不得再发第二条").isTrue();
+		assertThat(out.isTerminalFrameArchivedSinceDriveStart()).as("本次驱动已落终帧 ⇒ 不得再发第二条").isTrue();
 	}
 
 	/** 上一次驱动留下的终帧不属于本次驱动（下界之前的一律不算）。 */
@@ -241,7 +241,7 @@ class PerDriveTerminalFrameTest {
 		out.error("UPSTREAM_STREAM_ERROR", "上一次驱动的终帧");
 
 		out.beginDrive();
-		assertThat(out.terminalFrameArchivedSinceDriveStart())
+		assertThat(out.isTerminalFrameArchivedSinceDriveStart())
 			.as("新驱动从下界之后算起：上一次的 error 不得让本次失败被吞掉")
 			.isFalse();
 	}

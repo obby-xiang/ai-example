@@ -17,7 +17,7 @@ package com.example.configmgr.ai.run;
  * （只吐思考、或挂起等人）靠<b>业务活动锚点</b>网兜住。两种状态统一认<b>业务</b>活动：
  * RUNNING 的心跳不得掩盖卡死；SUSPENDED（park）后没有心跳，读侧 touch（{@code /runs/current}、
  * 重挂、决策）就是"还有人管这一轮"的证据，且它只对 SUSPENDED 刷新该锚点
- * （{@link RunStore#touchActiveRun}）。</li>
+ * （{@link RunStore#isActiveRunTouched}）。</li>
  * </ol>
  *
  * <p>

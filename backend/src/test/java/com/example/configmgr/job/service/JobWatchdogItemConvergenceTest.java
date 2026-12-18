@@ -177,7 +177,7 @@ class JobWatchdogItemConvergenceTest {
         assertThat(inFlightItemId).as("在途作业的开工必须照常成功").isNotNull();
         assertThat(this.jobItemRepository.findById(inFlightItemId).orElseThrow().getStatus())
                 .isEqualTo("RUNNING");
-        assertThat(this.progressService.finish(running.getId(), Job.JobStatus.FAILED, 1, 0, ITEM_PROCESSED, ITEM_TOTAL))
+        assertThat(this.progressService.isFinished(running.getId(), Job.JobStatus.FAILED, 1, 0, ITEM_PROCESSED, ITEM_TOTAL))
                 .as("终态必须实际落写").isTrue();
         assertThat(this.jobItemRepository.findById(inFlightItemId).orElseThrow().getStatus())
                 .as("落写终态时已开工的条目必须被收敛").isEqualTo("FAILED");

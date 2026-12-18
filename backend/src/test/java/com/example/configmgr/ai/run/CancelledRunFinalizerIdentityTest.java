@@ -88,7 +88,7 @@ class CancelledRunFinalizerIdentityTest {
 			boolean handed;
 			try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(
 					RECORD_IDENTITY.tenantId(), RECORD_IDENTITY.userId())) {
-				handed = finalizer.handOff(RUN_ID, CancelledRunFinalizer.CAUSE_PARK_EXIT);
+				handed = finalizer.isHandedOff(RUN_ID, CancelledRunFinalizer.CAUSE_PARK_EXIT);
 			}
 			assertThat(handed).isTrue();
 			assertThat(awaitAttempt(observed)).as("交棒执行体必须带本轮身份").isTrue();

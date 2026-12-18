@@ -40,7 +40,7 @@ final class InMemoryKbCacheStore implements KbCacheStore {
      * 否则整批写入并续 30min TTL。
      */
     @Override
-    public boolean hashPutAllIfLeaseAndGenerationAtMost(String key, String lockKey, String token,
+    public boolean isHashPutAllIfLeaseAndGenerationAtMost(String key, String lockKey, String token,
             String generationField, long generation, Map<String, String> values) {
         String owner = get(lockKey);
         if (owner == null || !owner.equals(token)) {
@@ -71,7 +71,7 @@ final class InMemoryKbCacheStore implements KbCacheStore {
      * 否则整批写入并续 30min TTL、true。
      */
     @Override
-    public boolean hashPutAllIfGenerationAtMost(String key, String generationField, long generation,
+    public boolean isHashPutAllIfGenerationAtMost(String key, String generationField, long generation,
             Map<String, String> values) {
         Map<String, String> hash = this.hashes.get(key);
         String current = hash == null ? null : hash.get(generationField);
@@ -130,7 +130,7 @@ final class InMemoryKbCacheStore implements KbCacheStore {
      * 否则写 generation 并续 30min TTL，返回 true。
      */
     @Override
-    public boolean hashPutFieldIfPresentAndValueAtMost(String key, String field, long generation) {
+    public boolean isHashPutFieldIfPresentAndValueAtMost(String key, String field, long generation) {
         Map<String, String> hash = this.hashes.get(key);
         if (hash == null) {
             return false;
@@ -154,7 +154,7 @@ final class InMemoryKbCacheStore implements KbCacheStore {
     }
 
     @Override
-    public boolean hashDeleteFieldIfValueAtMost(String key, String field, long generation) {
+    public boolean isHashFieldDeletedIfValueAtMost(String key, String field, long generation) {
         Map<String, String> hash = this.hashes.get(key);
         if (hash == null) {
             return true;
@@ -182,7 +182,7 @@ final class InMemoryKbCacheStore implements KbCacheStore {
      * 存在且不是数字、或大于本次 generation ⇒ 不删、false；否则整键删除并返回 true。
      */
     @Override
-    public boolean deleteDocIfGenerationAtMost(String key, String generationField, long generation) {
+    public boolean isDocDeletedIfGenerationAtMost(String key, String generationField, long generation) {
         Map<String, String> hash = this.hashes.get(key);
         String current = hash == null ? null : hash.get(generationField);
         if (current != null) {
@@ -218,7 +218,7 @@ final class InMemoryKbCacheStore implements KbCacheStore {
     }
 
     @Override
-    public boolean setIfAbsent(String key, String value, Duration ttl) {
+    public boolean isKeySetIfAbsent(String key, String value, Duration ttl) {
         expireIfNeeded(key);
         // 原子判存+写入（等价 Redis SETNX）：非原子的 containsKey→put 会让并发两线程同时拿到锁，
         // 冷启动单飞用例在负载下随机红（见 CachedKbSourceTest#twoConcurrentColdStartsDoOnlyOneRemotePull）。
@@ -232,7 +232,7 @@ final class InMemoryKbCacheStore implements KbCacheStore {
     }
 
     @Override
-    public boolean compareAndDelete(String key, String value) {
+    public boolean isComparedAndDeleted(String key, String value) {
         expireIfNeeded(key);
         String current = this.values.get(key);
         if (current == null || !current.equals(value)) {
@@ -244,7 +244,7 @@ final class InMemoryKbCacheStore implements KbCacheStore {
     }
 
     @Override
-    public boolean compareAndExpire(String key, String value, Duration ttl) {
+    public boolean isComparedAndExpired(String key, String value, Duration ttl) {
         expireIfNeeded(key);
         String current = this.values.get(key);
         if (current == null || !current.equals(value)) {

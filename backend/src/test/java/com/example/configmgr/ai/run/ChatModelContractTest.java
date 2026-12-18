@@ -118,7 +118,7 @@ class ChatModelContractTest {
 				this.registry, this.toolRegistry, this.contextBuilder, this.sessionService, this.properties,
 				this.cancellations, this.beacon, this.watchdogExecutor);
 		org.springframework.test.util.ReflectionTestUtils.setField(this.service, "transcript", this.transcript);
-		when(this.transcript.append(anyString(), org.mockito.ArgumentMatchers.anyLong(),
+		when(this.transcript.isAppended(anyString(), org.mockito.ArgumentMatchers.anyLong(),
 				org.mockito.ArgumentMatchers.anyLong(), anyList(), org.mockito.ArgumentMatchers.anyLong()))
 				.thenReturn(true);
 		when(this.transcript.readPage(anyString(), org.mockito.ArgumentMatchers.anyLong(),
@@ -130,7 +130,7 @@ class ChatModelContractTest {
 		});
 		when(this.chatMemory.get(SESSION_ID)).thenReturn(List.of());
 		when(this.contextBuilder.buildContextMessage(any())).thenReturn("workspace");
-		when(this.sessionService.ensure(SESSION_ID)).thenReturn(true);
+		when(this.sessionService.hasExistingSession(SESSION_ID)).thenReturn(true);
 		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
 		snapshot.setContext(AiContext.empty().toMap());
 		this.store.save(snapshot);

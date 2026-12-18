@@ -155,7 +155,7 @@ class AiTurnLogTraceTest {
 				this.store, this.registry, this.toolRegistry, this.contextBuilder, this.sessionService,
 				this.properties, this.cancellations, this.beacon, this.watchdogExecutor);
 		org.springframework.test.util.ReflectionTestUtils.setField(this.service, "transcript", this.transcript);
-		when(this.transcript.append(anyString(), org.mockito.ArgumentMatchers.anyLong(),
+		when(this.transcript.isAppended(anyString(), org.mockito.ArgumentMatchers.anyLong(),
 				org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyList(),
 				org.mockito.ArgumentMatchers.anyLong())).thenReturn(true);
 		when(this.transcript.readPage(anyString(), org.mockito.ArgumentMatchers.anyLong(),

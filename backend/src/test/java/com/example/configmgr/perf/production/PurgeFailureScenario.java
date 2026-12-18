@@ -72,7 +72,7 @@ final class PurgeFailureScenario {
 			support.stage(dataset, "memory_generation_race", () -> {
 				ExecutorService pool = Executors.newSingleThreadExecutor();
 				try {
-					Future<Boolean> write = pool.submit(() -> support.identity(() -> repository.upsertRun(dataset.sessionId,
+					Future<Boolean> write = pool.submit(() -> support.identity(() -> repository.isRunUpserted(dataset.sessionId,
 							new MemoryTurn(dataset.sessionId + "-run", 1L),
 							List.of(new UserMessage("stale-history")), 100, false)));
 					barrier.awaitCas();

@@ -80,7 +80,7 @@ public class AiConfigSeeder implements ApplicationRunner {
     @Override
     public void run(ApplicationArguments args) {
         try {
-            seed();
+            isSeeded();
         } catch (Exception ex) {
             // 种子失败绝不能让应用起不来：表空 + 无种子 = /health 503（与今天无 key 等价）
             log.warn("AI config seeding incomplete (startup unaffected, AI endpoints degrade by availability)", ex);
@@ -92,7 +92,7 @@ public class AiConfigSeeder implements ApplicationRunner {
      *
      * @return true = 本次写入了种子行
      */
-    public boolean seed() {
+    public boolean isSeeded() {
         String envKey = this.configService.envApiKey();
         boolean force = this.properties.getConfig().isSeedForce();
         long existing = this.providerRepository.count();
@@ -118,7 +118,7 @@ public class AiConfigSeeder implements ApplicationRunner {
         try {
             this.configService.requestExtraBody(null, this.configService.resolveEnvModelId());
             boolean[] wrote = new boolean[1];
-            this.transactionTemplate.executeWithoutResult(status -> wrote[0] = writeSeedRows(force));
+            this.transactionTemplate.executeWithoutResult(status -> wrote[0] = isSeedRowsWritten(force));
             if (!wrote[0]) {
                 // 没写数据就不发版本：no-op 种子（表非空 / seed-force 只撞到用户改过的行）不得让版本抖动，
                 // 否则每个实例都会为一次"什么都没改"白重载一次全表。
@@ -142,7 +142,7 @@ public class AiConfigSeeder implements ApplicationRunner {
      * 写种子行（与 {@code config.version}+1 同一事务）。
      *
      * <h2>并发交错下也必须"恰好一次"</h2>
-     * {@link #seed()} 的 {@code count()==0} 判据在事务<b>外</b>：实例 C 可能读到 0，随后实例 A 完整种好并提交，
+     * {@link #isSeeded()} 的 {@code count()==0} 判据在事务<b>外</b>：实例 C 可能读到 0，随后实例 A 完整种好并提交，
      * 然后 C 才进事务并<b>看得见</b> A 写的行（READ_COMMITTED）。此时不得重灌数据并重复推进版本。
      *
      * <p>行已存在且<b>本次不是 seed-force</b> ⇒ 先判"这一版种子是否已经完整落地"
@@ -151,7 +151,7 @@ public class AiConfigSeeder implements ApplicationRunner {
      *
      * @return true = 本次真的写了数据行（调用方据此决定要不要发布版本）
      */
-    private boolean writeSeedRows(boolean force) {
+    private boolean isSeedRowsWritten(boolean force) {
         // 与人工写路径同一锁顺序；no-op 种子只锁定、不递增版本。
         this.versions.lockInTransaction();
         AiProvider provider = saveSeedProvider(force);

@@ -37,7 +37,7 @@ import java.util.Objects;
  * <h2>为什么是接口而不是在挂起机制里写 if</h2>
  * 挂起机制（{@code SpToolCallingManager}/{@code ConfirmGate}）对具体工具名<b>零知识</b>
  * —— 它们只读 {@code @ToolChannel}/{@code @ToolRisk} 元数据（见 {@code AiTools} 的类注释）。
- * 复核属于"某个工具自己的参数契约"，因此做成<b>按工具名自认领</b>的扩展点（{@link #supports}）：
+ * 复核属于"某个工具自己的参数契约"，因此做成<b>按工具名自认领</b>的扩展点（{@link #canSupport}）：
  * 新增需要复核的工具只需再加一个实现 Bean，挂起机制一行不改。
  * <b>未声明复核的工具一律不受影响</b>（其余前端工具的"任意文本结果"语义原样保留）。
  */
@@ -46,10 +46,10 @@ public interface FrontendToolGuard {
     /**
      * 是否由本实现复核该工具（按模型给出的工具名原文判定）。
      */
-    boolean supports(String toolName);
+    boolean canSupport(String toolName);
 
     default boolean isSupported(String toolName) {
-        return supports(toolName);
+        return canSupport(toolName);
     }
 
     /**

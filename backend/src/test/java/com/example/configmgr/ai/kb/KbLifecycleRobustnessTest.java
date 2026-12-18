@@ -60,7 +60,7 @@ class KbLifecycleRobustnessTest {
         KbService service = new KbService(KbTestSupport.props(dir, KbTestSupport.tempDir("kb-idx-")),
                 new LocalDirKbSource(dir));
 
-        assertThat(service.refreshNow()).isFalse();
+        assertThat(service.isRefreshedNow()).isFalse();
         assertThat(service.isReady()).isFalse();
         assertThat(service.status().ready()).isFalse();
         assertThat(service.status().lastError()).isNotBlank();
@@ -73,13 +73,13 @@ class KbLifecycleRobustnessTest {
         Path dir = KbTestSupport.copySamples();
         KbService service = new KbService(KbTestSupport.props(dir, KbTestSupport.tempDir("kb-idx-")),
                 new LocalDirKbSource(dir));
-        assertThat(service.refreshNow()).isTrue();
+        assertThat(service.isRefreshedNow()).isTrue();
         int docsBefore = service.status().docCount();
 
         Files.writeString(dir.resolve("manifest.json"),
                 "{\"version\":\"v2\",\"generated_at\":\"2026-10-25\",\"docs\":[]}", StandardCharsets.UTF_8);
 
-        assertThat(service.refreshNow()).isFalse();
+        assertThat(service.isRefreshedNow()).isFalse();
         assertThat(service.status().docCount()).isEqualTo(docsBefore);
         assertThat(service.status().ready()).isTrue();
         assertThat(service.status().lastError()).isNotBlank();

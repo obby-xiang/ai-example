@@ -62,7 +62,7 @@ class AiConfigSeederConvergenceTest {
 		assertThat(this.fixture.version()).isEqualTo(1);
 		assertThat(this.redisVersion.get()).as("种子前 ai:cfg:ver 不存在").isNull();
 
-		assertThat(seeder(seederSide, redis).seed()).as("空表 + env key ⇒ 写入种子").isTrue();
+		assertThat(seeder(seederSide, redis).isSeeded()).as("空表 + env key ⇒ 写入种子").isTrue();
 
 		assertThat(this.fixture.version()).as("种子写与 config.version +1 必须同一事务（DB 是真源）")
 			.isEqualTo(2);
@@ -90,11 +90,11 @@ class AiConfigSeederConvergenceTest {
 		StringRedisTemplate redis = redis();
 		AiConfigService seederSide = this.fixture.service();
 		AiConfigSeeder seeder = seeder(seederSide, redis);
-		assertThat(seeder.seed()).isTrue();
+		assertThat(seeder.isSeeded()).isTrue();
 		int versionAfterSeed = this.fixture.version();
 
-		assertThat(seeder.seed()).as("表非空 ⇒ strict seed 不写").isFalse();
-		assertThat(seeder.seed()).isFalse();
+		assertThat(seeder.isSeeded()).as("表非空 ⇒ strict seed 不写").isFalse();
+		assertThat(seeder.isSeeded()).isFalse();
 
 		assertThat(this.fixture.version()).as("no-op 不得让版本抖动（读侧会白重载一次全表）")
 			.isEqualTo(versionAfterSeed);
@@ -105,12 +105,12 @@ class AiConfigSeederConvergenceTest {
 		StringRedisTemplate redis = redis();
 		AiConfigService seederSide = this.fixture.service();
 		AiConfigSeeder seeder = seeder(seederSide, redis);
-		assertThat(seeder.seed()).isTrue();
+		assertThat(seeder.isSeeded()).isTrue();
 		int versionAfterSeed = this.fixture.version();
 		this.fixture.providers.get(0).setBaseUrl(null);
 		when(this.fixture.providerRepository.count()).thenReturn(0L);
 
-		assertThat(seeder.seed()).as("五项种子判据之一为 null ⇒ 必须补写").isTrue();
+		assertThat(seeder.isSeeded()).as("五项种子判据之一为 null ⇒ 必须补写").isTrue();
 		assertThat(this.fixture.version()).isEqualTo(versionAfterSeed + 1);
 		assertThat(this.fixture.providers.get(0).getBaseUrl()).isNotBlank();
 	}
@@ -127,11 +127,11 @@ class AiConfigSeederConvergenceTest {
 				displayNameFixture.modelRepository, displayNameService, displayNameFixture.properties, tx,
 				new AiConfigVersionPublisher(displayNameFixture.settingRepository, displayNameService, null),
 				AiConfigTestFixture.idGenerator());
-		assertThat(displayNameSeeder.seed()).isTrue();
+		assertThat(displayNameSeeder.isSeeded()).isTrue();
 		int displayNameVersion = displayNameFixture.version();
 		displayNameFixture.providers.get(0).setDisplayName(null);
 		when(displayNameFixture.providerRepository.count()).thenReturn(0L);
-		assertThat(displayNameSeeder.seed()).isTrue();
+		assertThat(displayNameSeeder.isSeeded()).isTrue();
 		assertThat(displayNameFixture.version()).isEqualTo(displayNameVersion + 1);
 		assertThat(displayNameFixture.providers.get(0).getDisplayName())
 			.isEqualTo(AiConfigService.ENV_PROVIDER_DISPLAY_NAME);
@@ -143,11 +143,11 @@ class AiConfigSeederConvergenceTest {
 				baseUrlFixture.modelRepository, baseUrlService, baseUrlFixture.properties, tx,
 				new AiConfigVersionPublisher(baseUrlFixture.settingRepository, baseUrlService, null),
 				AiConfigTestFixture.idGenerator());
-		assertThat(baseUrlSeeder.seed()).isTrue();
+		assertThat(baseUrlSeeder.isSeeded()).isTrue();
 		int baseUrlVersion = baseUrlFixture.version();
 		baseUrlFixture.providers.get(0).setBaseUrl(null);
 		when(baseUrlFixture.providerRepository.count()).thenReturn(0L);
-		assertThat(baseUrlSeeder.seed()).isTrue();
+		assertThat(baseUrlSeeder.isSeeded()).isTrue();
 		assertThat(baseUrlFixture.version()).isEqualTo(baseUrlVersion + 1);
 		assertThat(baseUrlFixture.providers.get(0).getBaseUrl()).isEqualTo("http://env-endpoint:1234");
 
@@ -159,11 +159,11 @@ class AiConfigSeederConvergenceTest {
 				tx,
 				new AiConfigVersionPublisher(completionsPathFixture.settingRepository, completionsPathService, null),
 				AiConfigTestFixture.idGenerator());
-		assertThat(completionsPathSeeder.seed()).isTrue();
+		assertThat(completionsPathSeeder.isSeeded()).isTrue();
 		int completionsPathVersion = completionsPathFixture.version();
 		completionsPathFixture.providers.get(0).setCompletionsPath(null);
 		when(completionsPathFixture.providerRepository.count()).thenReturn(0L);
-		assertThat(completionsPathSeeder.seed()).isTrue();
+		assertThat(completionsPathSeeder.isSeeded()).isTrue();
 		assertThat(completionsPathFixture.version()).isEqualTo(completionsPathVersion + 1);
 		assertThat(completionsPathFixture.providers.get(0).getCompletionsPath()).isEqualTo("/chat/completions");
 
@@ -174,11 +174,11 @@ class AiConfigSeederConvergenceTest {
 				keyLast4Fixture.modelRepository, keyLast4Service, keyLast4Fixture.properties, tx,
 				new AiConfigVersionPublisher(keyLast4Fixture.settingRepository, keyLast4Service, null),
 				AiConfigTestFixture.idGenerator());
-		assertThat(keyLast4Seeder.seed()).isTrue();
+		assertThat(keyLast4Seeder.isSeeded()).isTrue();
 		int keyLast4Version = keyLast4Fixture.version();
 		keyLast4Fixture.providers.get(0).setKeyLast4(null);
 		when(keyLast4Fixture.providerRepository.count()).thenReturn(0L);
-		assertThat(keyLast4Seeder.seed()).isTrue();
+		assertThat(keyLast4Seeder.isSeeded()).isTrue();
 		assertThat(keyLast4Fixture.version()).isEqualTo(keyLast4Version + 1);
 		assertThat(keyLast4Fixture.providers.get(0).getKeyLast4()).isEqualTo("1111");
 
@@ -190,11 +190,11 @@ class AiConfigSeederConvergenceTest {
 				extraBodyFixture.modelRepository, extraBodyService, extraBodyFixture.properties, tx,
 				new AiConfigVersionPublisher(extraBodyFixture.settingRepository, extraBodyService, null),
 				AiConfigTestFixture.idGenerator());
-		assertThat(extraBodySeeder.seed()).isTrue();
+		assertThat(extraBodySeeder.isSeeded()).isTrue();
 		int extraBodyVersion = extraBodyFixture.version();
 		extraBodyFixture.models.get(0).setRequestExtraBody(null);
 		when(extraBodyFixture.providerRepository.count()).thenReturn(0L);
-		assertThat(extraBodySeeder.seed()).isTrue();
+		assertThat(extraBodySeeder.isSeeded()).isTrue();
 		assertThat(extraBodyFixture.version()).isEqualTo(extraBodyVersion + 1);
 		assertThat(extraBodyFixture.models.get(0).getRequestExtraBody())
 			.isEqualTo("{\"thinking\":{\"type\":\"enabled\"}}");
@@ -206,11 +206,11 @@ class AiConfigSeederConvergenceTest {
 		AiConfigService seederSide = this.fixture.service();
 		this.fixture.properties.getConfig().setSeedForce(true);
 		AiConfigSeeder seeder = seeder(seederSide, redis);
-		assertThat(seeder.seed()).isTrue();
+		assertThat(seeder.isSeeded()).isTrue();
 		int afterFirst = this.fixture.version();
 
 		// seed-force 每次都重灌 ENV_SEED 行 ⇒ 数据确实变了 ⇒ 版本必须跟着动（否则读侧看不到）
-		assertThat(seeder.seed()).isTrue();
+		assertThat(seeder.isSeeded()).isTrue();
 		assertThat(this.fixture.version()).isEqualTo(afterFirst + 1);
 		assertThat(this.fixture.providers).as("重灌不得产生重复行").hasSize(1);
 	}
@@ -229,14 +229,14 @@ class AiConfigSeederConvergenceTest {
 		StringRedisTemplate redis = redis();
 		AiConfigService seederSide = this.fixture.service();
 		AiConfigSeeder seeder = seeder(seederSide, redis);
-		assertThat(seeder.seed()).as("A 先种好").isTrue();
+		assertThat(seeder.isSeeded()).as("A 先种好").isTrue();
 		int versionAfterA = this.fixture.version();
 		assertThat(versionAfterA).as("A 种完：迁移常量 1 → 2（恰好一次）").isEqualTo(2);
 
 		// C 的事务外判据在 A 提交之前就读到了 0
 		when(this.fixture.providerRepository.count()).thenReturn(0L);
 
-		boolean secondSeedWrote = seeder.seed();
+		boolean secondSeedWrote = seeder.isSeeded();
 
 		// 复核 M-3：先观测"版本/失效信号/行数"，再断言语义返回值 ——
 		// 旧码在这里会直接打出 2 → 3、INCR 1 → 2（"重复 bump"被真正看见），而不是只看到 isFalse 短路。
@@ -253,12 +253,12 @@ class AiConfigSeederConvergenceTest {
 		StringRedisTemplate redis = redis();
 		AiConfigService seederSide = this.fixture.service();
 		AiConfigSeeder seeder = seeder(seederSide, redis);
-		assertThat(seeder.seed()).isTrue();
+		assertThat(seeder.isSeeded()).isTrue();
 		int versionAfterA = this.fixture.version();
 		this.fixture.models.clear();
 		when(this.fixture.providerRepository.count()).thenReturn(0L);
 
-		assertThat(seeder.seed()).as("模型行缺失 ⇒ 仍要补（不得因为 provider 行在就整体跳过）").isTrue();
+		assertThat(seeder.isSeeded()).as("模型行缺失 ⇒ 仍要补（不得因为 provider 行在就整体跳过）").isTrue();
 		assertThat(this.fixture.models).as("模型行必须补回来").hasSize(1);
 		assertThat(this.fixture.version()).isEqualTo(versionAfterA + 1);
 	}
@@ -269,13 +269,13 @@ class AiConfigSeederConvergenceTest {
 		StringRedisTemplate redis = redis();
 		AiConfigService seederSide = this.fixture.service();
 		AiConfigSeeder seeder = seeder(seederSide, redis);
-		assertThat(seeder.seed()).isTrue();
+		assertThat(seeder.isSeeded()).isTrue();
 		int versionAfterA = this.fixture.version();
 
 		this.fixture.connectionProperties.setBaseUrl("http://rotated-env:4321");
 		when(this.fixture.providerRepository.count()).thenReturn(0L);
 
-		assertThat(seeder.seed()).as("env 变了 ⇒ 不是 no-op").isTrue();
+		assertThat(seeder.isSeeded()).as("env 变了 ⇒ 不是 no-op").isTrue();
 		assertThat(this.fixture.providers.get(0).getBaseUrl()).isEqualTo("http://rotated-env:4321");
 		assertThat(this.fixture.version()).as("只 bump 一次").isEqualTo(versionAfterA + 1);
 		assertThat(this.fixture.providers).hasSize(1);

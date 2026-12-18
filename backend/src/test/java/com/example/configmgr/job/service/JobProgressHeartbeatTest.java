@@ -87,7 +87,7 @@ class JobProgressHeartbeatTest {
                 .isGreaterThanOrEqualTo(t1);
 
         this.current.addAndGet(9);
-        boolean wrote = this.progressService.finish(42L, Job.JobStatus.COMPLETED, 0, 0, 10, 100);
+        boolean wrote = this.progressService.isFinished(42L, Job.JobStatus.COMPLETED, 0, 0, 10, 100);
         assertThat(wrote).as("条件 UPDATE 影响 1 行 = 终态写入成功").isTrue();
         assertThat(this.heartbeatRegistry.lastBeatAtMs(42L))
                 .as("finish 终态写入成功后清理心跳条目（收口修 F3 / 红队 m1）").isNull();
@@ -99,7 +99,7 @@ class JobProgressHeartbeatTest {
         when(this.jobRepository.finishIfInFlight(anyLong(), any(), anyInt(), anyInt(),
                 anyInt(), anyInt(), any(), any())).thenReturn(1);
 
-        boolean wrote = this.progressService.finish(11L, Job.JobStatus.COMPLETED, 0, 0, 5, 5);
+        boolean wrote = this.progressService.isFinished(11L, Job.JobStatus.COMPLETED, 0, 0, 5, 5);
 
         assertThat(wrote).as("条件 UPDATE 影响 1 行 = 本次终态写胜出").isTrue();
         assertThat(this.heartbeatRegistry.lastBeatAtMs(11L))

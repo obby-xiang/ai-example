@@ -132,7 +132,7 @@ class EarlyCancelDuringCompactionSnapshotTest {
 				? CancellationRegistry.CancelState.NOT_CANCELLED
 				: CancellationRegistry.CancelState.CANCELLED);
 		when(this.toolRegistry.forContext(any(AiContext.class))).thenReturn(List.of());
-		when(this.sessionService.ensure(SESSION_ID)).thenReturn(true);
+		when(this.sessionService.hasExistingSession(SESSION_ID)).thenReturn(true);
 		// 记忆非空：压缩阶段真实发生（空历史会让 compactBeforeRequest 提前返回）
 		when(this.chatMemory.get(SESSION_ID))
 			.thenReturn(new ArrayList<>(List.of(new UserMessage("你好"), new AssistantMessage("你好呀"))));
@@ -202,7 +202,7 @@ class EarlyCancelDuringCompactionSnapshotTest {
 		assertThat(FrameContract.oneOfType(frames, "done")).as("重挂读到的是那一条取消终帧")
 			.containsEntry("cancelled", true);
 		assertThat(FrameContract.type(frames.get(frames.size() - 1))).as("终帧是回放末帧").isEqualTo("done");
-		assertThat(reattached.terminalFrameArchived()).isEqualTo(Boolean.TRUE);
+		assertThat(reattached.isTerminalFrameArchived()).isEqualTo(Boolean.TRUE);
 		}
 	}
 

@@ -112,7 +112,7 @@ public class JobTerminalWriter {
                 // task → job 之外的方向写 task：先锁 task，再 writeCompletionStep/applyJobOutcome。
                 // 若未来把 finish 改成 REQUIRED，这里会变成“持 job 锁等 task”，与删除的
                 // task → job 形成死锁；JobProgressServiceTerminalGuardTest 固化 REQUIRES_NEW 语义。
-                boolean wrote = progressService.finish(job.getId(), jobStatus, errorCount, warningCount,
+                boolean wrote = progressService.isFinished(job.getId(), jobStatus, errorCount, warningCount,
                         processed, total);
                 terminalWritten[0] = wrote;
                 if (wrote) {

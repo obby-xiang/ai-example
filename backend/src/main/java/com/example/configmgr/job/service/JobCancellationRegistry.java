@@ -112,7 +112,7 @@ public class JobCancellationRegistry {
             return true;
         }
         if (isRedisFlagSet(jobId)) {
-            markLocalIfNew(jobId);
+            isMarkedLocalIfNew(jobId);
             return true;
         }
         long now = System.currentTimeMillis();
@@ -125,7 +125,7 @@ public class JobCancellationRegistry {
         }
         long version = this.cacheVersion.get();
         if (isDatabaseCancelled(jobId)) {
-            markLocalIfNew(jobId);
+            isMarkedLocalIfNew(jobId);
             return true;
         }
         this.negativeCacheUntilMs.compute(jobId, (ignored, current) -> {
@@ -151,8 +151,8 @@ public class JobCancellationRegistry {
     public CancelResult cancel(Long jobId, String requestedBy) {
         invalidate(jobId);
         Long version = authoritativeCancelVersion(jobId);
-        boolean redisWritten = version != null && writeRedisFlag(jobId, requestedBy, version);
-        boolean woke = markLocalIfNew(jobId);
+        boolean redisWritten = version != null && isRedisFlagWritten(jobId, requestedBy, version);
+        boolean woke = isMarkedLocalIfNew(jobId);
         return new CancelResult(redisWritten, woke, jobId, keyFor(jobId));
     }
 
@@ -214,7 +214,7 @@ public class JobCancellationRegistry {
      * <p>监听者如果登记在案（{@link #onCancel} 会自建容器，不依赖加速位），无论有没有置位成功都照常
      * 唤起 —— 唤醒是"通知"，不该被"没有加速位"挡住。
      */
-    private boolean markLocalIfNew(Long jobId) {
+    private boolean isMarkedLocalIfNew(Long jobId) {
         AtomicBoolean flag = this.flags.get(jobId);
         boolean newly = flag != null && flag.compareAndSet(false, true);
         Set<Runnable> set = this.listeners.get(jobId);
@@ -239,7 +239,7 @@ public class JobCancellationRegistry {
         }
     }
 
-    private boolean writeRedisFlag(Long jobId, String requestedBy, long version) {
+    private boolean isRedisFlagWritten(Long jobId, String requestedBy, long version) {
         try {
             Long written = this.redis.execute(WRITE_MONOTONIC_CANCEL_SCRIPT, List.of(keyFor(jobId)),
                     Long.toString(version), version + "|" + Objects.toString(requestedBy, "unknown"),

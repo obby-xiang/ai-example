@@ -86,7 +86,7 @@ class KbSampleSeederConcurrencyTest {
 			for (int i = 0; i < instances; i++) {
 				Callable<Boolean> task = () -> {
 					barrier.await(30, TimeUnit.SECONDS);
-					return new KbSampleSeeder(target).seedIfAbsent();
+					return new KbSampleSeeder(target).isSeededIfAbsent();
 				};
 				futures.add(pool.submit(task));
 			}

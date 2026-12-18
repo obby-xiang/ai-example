@@ -42,12 +42,12 @@ class KbServiceIncrementalTest {
         KbService service = new KbService(KbTestSupport.props(dir, KbTestSupport.tempDir("kb-idx-")),
                 source);
 
-        assertThat(service.refreshNow()).isTrue();
+        assertThat(service.isRefreshedNow()).isTrue();
         int firstBuildFetches = source.fetches.get();
         assertThat(firstBuildFetches).isEqualTo(20);
         KbDoc before = service.document("region-tariff");
 
-        assertThat(service.refreshNow()).isFalse();
+        assertThat(service.isRefreshedNow()).isFalse();
         assertThat(source.fetches.get()).isEqualTo(firstBuildFetches);
         KbDoc after = service.document("region-tariff");
         assertThat(after).isSameAs(before);
@@ -60,7 +60,7 @@ class KbServiceIncrementalTest {
         CountingSource source = new CountingSource(dir);
         KbService service = new KbService(KbTestSupport.props(dir, KbTestSupport.tempDir("kb-idx-")),
                 source);
-        service.refreshNow();
+        service.isRefreshedNow();
         int baseFetches = source.fetches.get();
         KbDoc changedBefore = service.document("currency-scope");
         KbDoc untouchedBefore = service.document("region-tariff");
@@ -69,7 +69,7 @@ class KbServiceIncrementalTest {
         Files.writeString(target, Files.readString(target, StandardCharsets.UTF_8)
                 + "\n补充一句：币种编码不允许包含小写字母。\n", StandardCharsets.UTF_8);
 
-        assertThat(service.refreshNow()).isTrue();
+        assertThat(service.isRefreshedNow()).isTrue();
         assertThat(source.fetches.get()).isEqualTo(baseFetches + 1);
         assertThat(service.document("currency-scope").meta().sha())
                 .isNotEqualTo(changedBefore.meta().sha());
@@ -84,7 +84,7 @@ class KbServiceIncrementalTest {
         Path dir = KbTestSupport.copySamples();
         KbService service = new KbService(KbTestSupport.props(dir, KbTestSupport.tempDir("kb-idx-")),
                 new CountingSource(dir));
-        service.refreshNow();
+        service.isRefreshedNow();
         assertThat(service.status().docCount()).isEqualTo(20);
 
         Path manifest = dir.resolve("manifest.json");
@@ -99,7 +99,7 @@ class KbServiceIncrementalTest {
         }
         Files.writeString(manifest, mapper.writeValueAsString(parsed), StandardCharsets.UTF_8);
 
-        assertThat(service.refreshNow()).isTrue();
+        assertThat(service.isRefreshedNow()).isTrue();
         assertThat(service.status().docCount()).isEqualTo(19);
         assertThat(service.document("currency-scope")).isNull();
         KbSearchResult result = service.search("币种与范围口径", 5);
@@ -111,12 +111,12 @@ class KbServiceIncrementalTest {
         Path dir = KbTestSupport.copySamples();
         KbService service = new KbService(KbTestSupport.props(dir, KbTestSupport.tempDir("kb-idx-")),
                 new CountingSource(dir));
-        service.refreshNow();
+        service.isRefreshedNow();
         int docsBefore = service.status().docCount();
 
         Files.writeString(dir.resolve("manifest.json"), "{ not json", StandardCharsets.UTF_8);
 
-        assertThat(service.refreshNow()).isFalse();
+        assertThat(service.isRefreshedNow()).isFalse();
         assertThat(service.status().docCount()).isEqualTo(docsBefore);
         assertThat(service.status().ready()).isTrue();
         assertThat(service.status().lastError()).isNotBlank();
@@ -128,7 +128,7 @@ class KbServiceIncrementalTest {
         Path dir = KbTestSupport.copySamples();
         KbService service = new KbService(KbTestSupport.props(dir, KbTestSupport.tempDir("kb-idx-")),
                 new CountingSource(dir));
-        service.refreshNow();
+        service.isRefreshedNow();
 
         AtomicBoolean stop = new AtomicBoolean(false);
         AtomicInteger failures = new AtomicInteger();
@@ -155,7 +155,7 @@ class KbServiceIncrementalTest {
         }
         start.countDown();
         for (int i = 0; i < 3; i++) {
-            service.refreshNow();
+            service.isRefreshedNow();
         }
         stop.set(true);
         for (Thread thread : readers) {

@@ -135,8 +135,8 @@ class ReasoningMemoryConvergenceTest {
 		// 连带跳过记忆收敛（本类断言的是记忆/快照里的思考，不是 transcript 的持久化实现）。
 		when(this.transcript.readPage(anyString(), anyLong(), anyLong(), any(), any()))
 			.thenReturn(ConversationTranscriptStore.ReadPage.EMPTY);
-		when(this.transcript.append(anyString(), anyLong(), anyLong(), anyList(), anyLong())).thenReturn(true);
-		when(this.transcript.remove(anyString(), anyLong(), anyLong(), any(), anyLong())).thenReturn(true);
+		when(this.transcript.isAppended(anyString(), anyLong(), anyLong(), anyList(), anyLong())).thenReturn(true);
+		when(this.transcript.isRemoved(anyString(), anyLong(), anyLong(), any(), anyLong())).thenReturn(true);
 		ReflectionTestUtils.setField(this.service, "transcript", this.transcript);
 		when(this.cancellations.cancelState(RUN_ID)).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.cancellations.onCancel(anyString(), any(Runnable.class))).thenReturn(() -> {

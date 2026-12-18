@@ -221,7 +221,7 @@ public class RedisFrameWakeBus implements FrameWakeBus {
                 if (seq <= 0L) {
                     return;
                 }
-                if (publishNow(channel, seq)) {
+                if (isPublishedNow(channel, seq)) {
                     onPublishSuccess(state);
                     continue;
                 }
@@ -325,7 +325,7 @@ public class RedisFrameWakeBus implements FrameWakeBus {
         state.attemptedSeq = 0L;
     }
 
-    boolean publishNow(String channel, long upperBoundSeq) {
+    boolean isPublishedNow(String channel, long upperBoundSeq) {
         try {
             this.redis.convertAndSend(channel, Long.toString(upperBoundSeq));
             return true;

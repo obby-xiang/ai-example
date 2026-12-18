@@ -11,7 +11,7 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * 条件创建口（{@link RunStore#createIfAbsent}）的<b>真实键形</b>用例：恢复路径"读无 → 创建"不得覆盖活快照。
+ * 条件创建口（{@link RunStore#isCreatedIfAbsent}）的<b>真实键形</b>用例：恢复路径"读无 → 创建"不得覆盖活快照。
  *
  * <h2>被钉住的语义</h2>
  * <ul>
@@ -45,7 +45,7 @@ class RunStoreCreateIfAbsentTest {
 		this.store.save(snapshot(RUN_ID, 5, 9, List.of("live-history")));
 		assertThat(this.store.get(RUN_ID, RECORD_IDENTITY.tenantId(), RECORD_IDENTITY.userId())).isNotNull();
 
-		assertThat(this.store.createIfAbsent(snapshot(RUN_ID, 2, 3, List.of())))
+		assertThat(this.store.isCreatedIfAbsent(snapshot(RUN_ID, 2, 3, List.of())))
 			.as("已存在 ⇒ 不创建（绝不覆盖活快照）")
 			.isFalse();
 		RunSnapshot after = this.store.get(RUN_ID, RECORD_IDENTITY.tenantId(), RECORD_IDENTITY.userId());
@@ -56,12 +56,12 @@ class RunStoreCreateIfAbsentTest {
 		assertThat(this.store.get(RUN_ID)).as("身份键语义不变：无身份读口只看 legacy 键").isNull();
 
 		RunSnapshot fresh = snapshot(NEW_RUN_ID, 1, 0, List.of("first"));
-		assertThat(this.store.createIfAbsent(fresh)).as("不存在 ⇒ 创建并落库").isTrue();
+		assertThat(this.store.isCreatedIfAbsent(fresh)).as("不存在 ⇒ 创建并落库").isTrue();
 		RunSnapshot created = this.store.get(NEW_RUN_ID, RECORD_IDENTITY.tenantId(), RECORD_IDENTITY.userId());
 		assertThat(created).isNotNull();
 		assertThat(created.getRound()).isEqualTo(1);
 		assertThat(created.getMessageJson()).containsExactly("first");
-		assertThat(this.store.createIfAbsent(fresh)).as("第二次条件创建不再写").isFalse();
+		assertThat(this.store.isCreatedIfAbsent(fresh)).as("第二次条件创建不再写").isFalse();
 	}
 
 	private RunSnapshot snapshot(String runId, int round, int toolSteps, List<String> messageJson) {

@@ -133,11 +133,11 @@ class SessionPurgePendingStoreTest {
 		assertThat(takeover).as("租约过期后允许接管").isNotNull();
 		assertThat(takeover.epoch()).isGreaterThan(first.epoch());
 
-		assertThat(this.store.complete(first)).as("旧 epoch 不得删除新一任的台账").isFalse();
-		assertThat(this.store.recordFailure(first, "stale")).isFalse();
+		assertThat(this.store.isCompleted(first)).as("旧 epoch 不得删除新一任的台账").isFalse();
+		assertThat(this.store.isFailureRecorded(first, "stale")).isFalse();
 		assertThat(this.fake.strings).containsKey(SessionPurgePendingStore.pendingKey("s-1", 1L, 101L));
 
-		assertThat(this.store.complete(takeover)).isTrue();
+		assertThat(this.store.isCompleted(takeover)).isTrue();
 		assertThat(this.fake.strings).doesNotContainKey(SessionPurgePendingStore.pendingKey("s-1", 1L, 101L));
 	}
 
@@ -156,7 +156,7 @@ class SessionPurgePendingStoreTest {
 		}
 
 		long future = now + 86_400_000L;
-		assertThat(this.store.retireExhausted("s-1", "purge-1", future)).isTrue();
+		assertThat(this.store.isExhaustedRetired("s-1", "purge-1", future)).isTrue();
 		assertThat(this.fake.zsets.getOrDefault(SessionPurgePendingStore.DUE_KEY, java.util.Map.of()))
 			.as("耗尽项退役：不再占全局发现面")
 			.doesNotContainKey(key);
@@ -187,7 +187,7 @@ class SessionPurgePendingStoreTest {
 			.execution();
 		long before = System.currentTimeMillis();
 
-		assertThat(this.store.recordFailure(execution, "boom")).isTrue();
+		assertThat(this.store.isFailureRecorded(execution, "boom")).isTrue();
 
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
 			SessionPurgePendingStore.Pending pending = this.store.current("s-1");

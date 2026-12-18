@@ -77,10 +77,10 @@ class SessionPurgeGuardFailClosedTest {
 		assertThat(guard.isArmed("s-1")).as("guard key 不存在时 pending 仍使其 armed").isTrue();
 
 		guard.arm("s-1", "p-new|tester", Duration.ofHours(24));
-		assertThat(guard.retainOrArmIfOwner("s-1", "p-old", "old", Duration.ofHours(1)))
+		assertThat(guard.isRetainedOrArmedIfOwner("s-1", "p-old", "old", Duration.ofHours(1)))
 			.as("旧 purgeId 不得改新守卫").isFalse();
 		assertThat(fake.strings.get("ai:purge:guard:s-1")).isEqualTo("p-new|tester");
-		assertThat(guard.retainOrArmIfOwner("s-1", "p-new", "tester", Duration.ofHours(1))).isTrue();
+		assertThat(guard.isRetainedOrArmedIfOwner("s-1", "p-new", "tester", Duration.ofHours(1))).isTrue();
 		assertThat(fake.ttls.get("ai:purge:guard:s-1")).isEqualTo(Duration.ofHours(1));
 	}
 

@@ -80,7 +80,7 @@ public class ResumeNotifyListener {
      * 共享队列 offer 被拒绝时保留登记与订阅句柄并返回 false，后续 lease 事件/通知/重入 register 可重试；
      * 已 established 的登记在通知 offer 被拒后也会带待触发标记，下一次 register/续租以 triggerResume=true 补发。
      */
-    public boolean register(TenantUser identity, String runId, String owner, long epoch) {
+    public boolean isRegistered(TenantUser identity, String runId, String owner, long epoch) {
         flushPendingCloses();
         RegistrationKey key = keyOf(identity, runId, owner, epoch);
         if (key == null) {
@@ -113,17 +113,17 @@ public class ResumeNotifyListener {
                         runId, owner, epoch);
                 return false;
             }
-            if (!attachSubscription(key, entry, subscription)) {
+            if (!isSubscriptionAttached(key, entry, subscription)) {
                 return false;
             }
         }
         if (this.recoveryWorkQueue == null) {
-            return markEstablished(key, entry);
+            return isMarkedEstablished(key, entry);
         }
-        return establishRegistration(key, entry);
+        return isRegistrationEstablished(key, entry);
     }
 
-    private boolean establishRegistration(RegistrationKey key, Registration entry) {
+    private boolean isRegistrationEstablished(RegistrationKey key, Registration entry) {
         boolean triggerResumePending;
         synchronized (this.lock) {
             triggerResumePending = !this.closed && this.registrations.get(key) == entry
@@ -138,7 +138,7 @@ public class ResumeNotifyListener {
                     key.runId(), key.owner(), key.epoch(), triggerResumePending, offered.status());
             return false;
         }
-        return markEstablished(key, entry);
+        return isMarkedEstablished(key, entry);
     }
 
     private ResumeNotifyBus.Subscription subscribeQuietly(TenantUser identity, String runId, RegistrationKey key) {
@@ -150,8 +150,8 @@ public class ResumeNotifyListener {
         }
     }
 
-    private boolean attachSubscription(RegistrationKey key, Registration entry,
-                                       ResumeNotifyBus.Subscription subscription) {
+    private boolean isSubscriptionAttached(RegistrationKey key, Registration entry,
+                                           ResumeNotifyBus.Subscription subscription) {
         boolean keep;
         synchronized (this.lock) {
             keep = !this.closed && this.registrations.get(key) == entry;
@@ -168,7 +168,7 @@ public class ResumeNotifyListener {
         return true;
     }
 
-    private boolean markEstablished(RegistrationKey key, Registration entry) {
+    private boolean isMarkedEstablished(RegistrationKey key, Registration entry) {
         boolean keep;
         synchronized (this.lock) {
             keep = !this.closed && this.registrations.get(key) == entry && entry.subscription != null;
@@ -248,7 +248,7 @@ public class ResumeNotifyListener {
         if (identity == null || StringUtils.isBlank(owner) || epoch <= 0L || this.recoveryWorkQueue == null) {
             return;
         }
-        boolean cancelled = this.recoveryWorkQueue.cancelByChain(identity, runId,
+        boolean cancelled = this.recoveryWorkQueue.isChainCancelled(identity, runId,
                 RecoveryChain.notifyChainKey(owner, epoch), epoch);
         if (!cancelled && log.isDebugEnabled()) {
             log.debug("resume notify work cancel had no effect runId={} owner={} epoch={}", runId, owner, epoch);
@@ -297,7 +297,7 @@ public class ResumeNotifyListener {
                     key.runId(), key.owner(), key.epoch(), offered.status(), replayPending);
             return;
         }
-        markEstablished(key, current);
+        isMarkedEstablished(key, current);
     }
 
     private void dispatchNotificationDirect(RegistrationKey key) {
@@ -451,8 +451,8 @@ public class ResumeNotifyListener {
                     key.runId(), key.owner(), key.epoch());
             return;
         }
-        if (attachSubscription(key, entry, subscription)) {
-            markEstablished(key, entry);
+        if (isSubscriptionAttached(key, entry, subscription)) {
+            isMarkedEstablished(key, entry);
         }
     }
 
@@ -497,14 +497,14 @@ public class ResumeNotifyListener {
             this.pendingCloses.clear();
         }
         for (int i = 0; i < subscriptions.size(); i++) {
-            if (!attemptClose(subscriptions.get(i), subscriptionKeys.get(i))) {
+            if (!isCloseAttempted(subscriptions.get(i), subscriptionKeys.get(i))) {
                 log.warn("resume notify unsubscribe still not confirmed after shutdown runId={} owner={} epoch={}",
                         subscriptionKeys.get(i).runId(), subscriptionKeys.get(i).owner(),
                         subscriptionKeys.get(i).epoch());
             }
         }
         for (PendingClose close : pending) {
-            if (!attemptClose(close.subscription, close.key)) {
+            if (!isCloseAttempted(close.subscription, close.key)) {
                 log.warn("resume notify pending unsubscribe still not confirmed after shutdown runId={} owner={} epoch={}",
                         close.key.runId(), close.key.owner(), close.key.epoch());
             }
@@ -515,13 +515,13 @@ public class ResumeNotifyListener {
         if (subscription == null) {
             return;
         }
-        boolean closedNow = attemptClose(subscription, key);
+        boolean closedNow = isCloseAttempted(subscription, key);
         if (!closedNow) {
             rememberPendingClose(subscription, key);
         }
     }
 
-    private boolean attemptClose(ResumeNotifyBus.Subscription subscription, RegistrationKey key) {
+    private boolean isCloseAttempted(ResumeNotifyBus.Subscription subscription, RegistrationKey key) {
         try {
             subscription.close();
         } catch (RuntimeException ex) {
@@ -551,7 +551,7 @@ public class ResumeNotifyListener {
             this.pendingCloses.clear();
         }
         for (PendingClose pending : snapshot) {
-            if (!attemptClose(pending.subscription, pending.key)) {
+            if (!isCloseAttempted(pending.subscription, pending.key)) {
                 rememberPendingClose(pending.subscription, pending.key);
             }
         }

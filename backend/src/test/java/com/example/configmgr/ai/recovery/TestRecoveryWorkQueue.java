@@ -132,7 +132,7 @@ public class TestRecoveryWorkQueue implements RecoveryWorkQueue {
             failed = true;
         }
         if (!failed && context.isSettled() && !context.isAsyncPending()) {
-            release(token);
+            isClaimReleased(token);
         }
     }
 
@@ -142,7 +142,7 @@ public class TestRecoveryWorkQueue implements RecoveryWorkQueue {
     }
 
     @Override
-    public synchronized boolean cancelByChain(TenantUser identity, String runId, String chainKey,
+    public synchronized boolean isChainCancelled(TenantUser identity, String runId, String chainKey,
                                               long businessGeneration) {
         String member = RunKeyScope.indexMember(identity, runId);
         Map<String, RecoveryChain> chains = this.work.get(member);
@@ -162,7 +162,7 @@ public class TestRecoveryWorkQueue implements RecoveryWorkQueue {
     }
 
     @Override
-    public synchronized boolean cancelByChainCurrent(TenantUser identity, String runId, String chainKey) {
+    public synchronized boolean isCurrentChainCancelled(TenantUser identity, String runId, String chainKey) {
         String member = RunKeyScope.indexMember(identity, runId);
         Map<String, RecoveryChain> chains = this.work.get(member);
         if (chains == null || chains.remove(chainKey) == null) {
@@ -193,7 +193,7 @@ public class TestRecoveryWorkQueue implements RecoveryWorkQueue {
     }
 
     @Override
-    public synchronized boolean handleChainInline(ClaimToken token, RecoveryChain chain) {
+    public synchronized boolean isChainHandledInline(ClaimToken token, RecoveryChain chain) {
         RecoveryWorkHandler handler = this.handlers.get(chain.type());
         if (handler == null) {
             return false;
@@ -220,7 +220,7 @@ public class TestRecoveryWorkQueue implements RecoveryWorkQueue {
     }
 
     @Override
-    public synchronized boolean verifyClaim(ClaimToken token, String chainKey, long businessGeneration,
+    public synchronized boolean isClaimVerified(ClaimToken token, String chainKey, long businessGeneration,
                                              long payloadRevision) {
         if (!claimMatches(token)) {
             return false;
@@ -290,7 +290,7 @@ public class TestRecoveryWorkQueue implements RecoveryWorkQueue {
     }
 
     @Override
-    public synchronized boolean release(ClaimToken token) {
+    public synchronized boolean isClaimReleased(ClaimToken token) {
         if (token == null) {
             return false;
         }

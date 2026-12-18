@@ -47,7 +47,7 @@ class SystemRejectedTranscriptTest {
 				assistant("独立正文", "独立推理", "independent-entry"));
 		InMemoryFrameStore frames = new InMemoryFrameStore();
 		SseChatEmitter parked = emitter(frames);
-		parked.textStart();
+		parked.isTextStarted();
 		parked.delta("前缀");
 		parked.delta("后缀");
 		SseChatEmitter out = emitter(frames);
@@ -55,7 +55,7 @@ class SystemRejectedTranscriptTest {
 		out.toolStart(create);
 		emitText(out, "独立正文");
 		out.reasoningDelta("独立推理");
-		out.reasoningEnd();
+		out.isReasoningEnded();
 		List<TranscriptEntry> entries = buildEntries(history, List.of(rejected, create),
 				Map.of(CorrectionPrefixes.EXPORT_CORRECTION_PREFIX_KEY, "前缀"));
 		String createEntryId = TranscriptEntries.assistantEntryId(RUN_ID,
@@ -101,7 +101,7 @@ class SystemRejectedTranscriptTest {
 		out.toolStart(create);
 		emitText(out, "真实正文");
 		out.reasoningDelta("真实推理");
-		out.reasoningEnd();
+		out.isReasoningEnded();
 		List<TranscriptEntry> entries = buildEntries(history, List.of(create));
 
 		Object populated = ReflectionTestUtils.invokeMethod(service(), "populateAssistantSegments", out, entries, false, null, false,
@@ -129,7 +129,7 @@ class SystemRejectedTranscriptTest {
 				toolResponse("create-1", AiToolNames.CREATE_TASK, "waiting"),
 				assistant("终", "", "final-entry"));
 		SseChatEmitter out = emitter();
-		out.textStart();
+		out.isTextStarted();
 		out.delta("前后");
 		out.toolStart(create);
 		emitText(out, "终");
@@ -149,12 +149,12 @@ class SystemRejectedTranscriptTest {
 				assistant("前后", "", "create-entry", toolCall("create-1", AiToolNames.CREATE_TASK)),
 				toolResponse("create-1", AiToolNames.CREATE_TASK, "waiting"));
 		SseChatEmitter out = emitter();
-		out.textStart();
+		out.isTextStarted();
 		out.delta("前后");
 		out.toolStart(create);
 		emitText(out, "不同正文");
 		out.reasoningDelta("不同推理");
-		out.reasoningEnd();
+		out.isReasoningEnded();
 		List<TranscriptEntry> entries = buildEntries(history, List.of(create));
 
 		Object populated = ReflectionTestUtils.invokeMethod(service(), "populateAssistantSegments", out, entries, true,
@@ -171,7 +171,7 @@ class SystemRejectedTranscriptTest {
 				assistant("前后", "", "create-entry", toolCall("create-1", AiToolNames.CREATE_TASK)),
 				toolResponse("create-1", AiToolNames.CREATE_TASK, "waiting"));
 		SseChatEmitter out = emitter();
-		out.textStart();
+		out.isTextStarted();
 		out.delta("前后");
 		out.toolStart(create);
 		List<TranscriptEntry> entries = buildEntries(history, List.of(create));
@@ -227,7 +227,7 @@ class SystemRejectedTranscriptTest {
 			history.add(assistant("正文" + i, "推理" + i, "entry-" + i, toolCall(id, AiToolNames.LIST_CONFIG_DEFS)));
 			emitText(out, "正文" + i);
 			out.reasoningDelta("推理" + i);
-			out.reasoningEnd();
+			out.isReasoningEnded();
 			out.toolStart(pending);
 			history.add(toolResponse(id, AiToolNames.LIST_CONFIG_DEFS, "ok"));
 		}
@@ -235,7 +235,7 @@ class SystemRejectedTranscriptTest {
 			history.add(assistant("独立正文", "独立推理", "plain-entry"));
 			emitText(out, "独立正文");
 			out.reasoningDelta("独立推理");
-			out.reasoningEnd();
+			out.isReasoningEnded();
 		}
 		List<TranscriptEntry> entries = buildEntries(history, pendings);
 		List<String> entryIds = entries.stream().map(TranscriptEntry::entryId).toList();
@@ -349,9 +349,9 @@ class SystemRejectedTranscriptTest {
 	}
 
 	private static void emitText(SseChatEmitter out, String text) {
-		out.textStart();
+		out.isTextStarted();
 		out.delta(text);
-		out.textEnd(text.length());
+		out.isTextEnded(text.length());
 	}
 
 }

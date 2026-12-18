@@ -254,7 +254,7 @@ class CancelFinalizeHandoffTest {
 			ArgumentCaptor<String> token = ArgumentCaptor.forClass(String.class);
 			verify(this.sessionGate, org.mockito.Mockito.atLeastOnce()).acquire(eq(SESSION_ID), eq(RUN_ID),
 					token.capture());
-			verify(this.sessionGate, timeout(5000)).release(eq(SESSION_ID), eq(RUN_ID), eq(token.getValue()));
+			verify(this.sessionGate, timeout(5000)).isReleased(eq(SESSION_ID), eq(RUN_ID), eq(token.getValue()));
 			assertThat(token.getValue()).as("一次性 token（不是 runId）").isNotEqualTo(RUN_ID);
 
 			// 幂等：交棒重试撞上已成功的收尾 ⇒ 只读跳过，不再造第二条终帧
@@ -335,7 +335,7 @@ class CancelFinalizeHandoffTest {
 		assertThat(this.store.get(RUN_ID).getStatus()).as("不得因交棒而驱动/改写").isEqualTo(RunSnapshot.SUSPENDED);
 		assertThat(archivedTypes()).isEmpty();
 
-		assertThat(this.finalizer.handOff(RUN_ID, "test")).isTrue();
+		assertThat(this.finalizer.isHandedOff(RUN_ID, "test")).isTrue();
 		this.tasks.poll().run();
 		assertThat(this.retries)
 			.as("取消事实不可见 ⇒ 有界重试（不是宣告完成，更不是调用模型）")
@@ -432,9 +432,9 @@ class CancelFinalizeHandoffTest {
 		seedSuspendedRunWithPending();
 		when(this.cancellations.cancelState(RUN_ID)).thenReturn(CancellationRegistry.CancelState.CANCELLED);
 
-		assertThat(this.finalizer.handOff(RUN_ID, "test")).isTrue();
+		assertThat(this.finalizer.isHandedOff(RUN_ID, "test")).isTrue();
 		assertThat(this.retries).as("上限 0 ⇒ 提交被拒也不得无界重排").isEmpty();
-		assertThat(this.finalizer.handOff(RUN_ID, "test")).as("用尽后应清理在飞标记，可被下一次触发重新计数").isTrue();
+		assertThat(this.finalizer.isHandedOff(RUN_ID, "test")).as("用尽后应清理在飞标记，可被下一次触发重新计数").isTrue();
 	}
 
 	/**
@@ -449,12 +449,12 @@ class CancelFinalizeHandoffTest {
 		seedSuspendedRunWithPending();
 		when(this.cancellations.cancelState(RUN_ID)).thenReturn(CancellationRegistry.CancelState.CANCELLED);
 
-		assertThat(this.finalizer.handOff(RUN_ID, "test")).isTrue();
-		assertThat(this.finalizer.handOff(RUN_ID, "test")).as("在飞去重").isFalse();
+		assertThat(this.finalizer.isHandedOff(RUN_ID, "test")).isTrue();
+		assertThat(this.finalizer.isHandedOff(RUN_ID, "test")).as("在飞去重").isFalse();
 
 		this.finalizer.forget(RUN_ID);
 		assertThat(attemptCounts()).as("forget 清掉尝试计数").doesNotContainKey(RUN_ID);
-		assertThat(this.finalizer.handOff(RUN_ID, "test")).as("交棒位已释放，可再次交棒").isTrue();
+		assertThat(this.finalizer.isHandedOff(RUN_ID, "test")).as("交棒位已释放，可再次交棒").isTrue();
 
 		// 幂等 + null 安全：不报错、不改变其它状态
 		this.finalizer.forget(RUN_ID);
@@ -478,8 +478,8 @@ class CancelFinalizeHandoffTest {
 		seedSuspendedRunWithPending();
 		when(this.cancellations.cancelState(RUN_ID)).thenReturn(CancellationRegistry.CancelState.CANCELLED);
 
-		assertThatThrownBy(() -> this.finalizer.handOff(RUN_ID, "test")).isInstanceOf(AssertionError.class);
-		assertThat(this.finalizer.handOff(RUN_ID, "test")).as("Error 路径之后交棒位必须已释放").isTrue();
+		assertThatThrownBy(() -> this.finalizer.isHandedOff(RUN_ID, "test")).isInstanceOf(AssertionError.class);
+		assertThat(this.finalizer.isHandedOff(RUN_ID, "test")).as("Error 路径之后交棒位必须已释放").isTrue();
 	}
 
 	/** {@code attempts} 的进程内视图（只读断言用）。 */
@@ -530,7 +530,7 @@ class CancelFinalizeHandoffTest {
 	private void setUpService(Executor handoffExecutor) {
 		this.store.useLeaseFacility(this.leases);
 		when(this.sessionGate.acquire(anyString(), anyString(), anyString())).thenReturn(null);
-		when(this.sessionGate.release(anyString(), anyString(), anyString())).thenReturn(true);
+		when(this.sessionGate.isReleased(anyString(), anyString(), anyString())).thenReturn(true);
 		when(this.cancellations.onCancel(anyString(), any(Runnable.class))).thenReturn(() -> {
 		});
 		when(this.cancellations.cancelState(RUN_ID)).thenReturn(CancellationRegistry.CancelState.CANCELLED);

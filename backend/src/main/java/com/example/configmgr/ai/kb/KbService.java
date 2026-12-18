@@ -382,7 +382,7 @@ public class KbService {
 
     private void cancelSubmittedRefresh(RefreshSubmission submission) {
         if (submission != null) {
-            cancelAwaitedRefresh(submission);
+            isAwaitedRefreshCancelled(submission);
         }
     }
 
@@ -410,7 +410,7 @@ public class KbService {
     private void refreshQuietly() {
         this.refreshWorker.set(true);
         try {
-            refreshNow();
+            isRefreshedNow();
         } catch (Throwable e) {
             // doRefresh 已兜住业务失败；这里只兜"兜底逻辑自身"（绝不让定时线程死亡）
             log.warn("KB scheduled refresh threw unexpectedly (old index kept)", e);
@@ -473,11 +473,11 @@ public class KbService {
      *
      * @return true = 本次真的重建了索引；false = 未变化、已有刷新在飞、超时或失败
      */
-    public boolean refreshNow() {
-        return refreshNow(false);
+    public boolean isRefreshedNow() {
+        return isRefreshedNow(false);
     }
 
-    public boolean refreshNow(boolean force) {
+    public boolean isRefreshedNow(boolean force) {
         Duration refreshWaitBudget = this.properties.getKb().getRefreshWaitBudget();
         KbSource.RefreshBudget budget = KbSource.RefreshBudget.within(refreshWaitBudget);
         if (this.taskExecutor == null || this.taskScheduler == null
@@ -487,7 +487,7 @@ public class KbService {
                     return false;
                 }
             }
-            return performRefresh(force, budget);
+            return isRefreshPerformed(force, budget);
         }
 
         RefreshSubmission submission;
@@ -500,7 +500,7 @@ public class KbService {
         if (submission == null) {
             return false;
         }
-        return awaitRefresh(submission, refreshWaitBudget, budget);
+        return isRefreshCompleted(submission, refreshWaitBudget, budget);
     }
 
     private boolean isRefreshAdmissionAllowed() {
@@ -518,7 +518,7 @@ public class KbService {
                     }
                     started.set(true);
                 }
-                return performRefresh(force, budget);
+                return isRefreshPerformed(force, budget);
             });
             RefreshSubmission submission = new RefreshSubmission(task, started, cancelled);
             this.submittedRefresh = submission;
@@ -531,12 +531,12 @@ public class KbService {
         }
     }
 
-    private boolean awaitRefresh(RefreshSubmission submission, Duration refreshWaitBudget,
-                                 KbSource.RefreshBudget budget) {
+    private boolean isRefreshCompleted(RefreshSubmission submission, Duration refreshWaitBudget,
+                                       KbSource.RefreshBudget budget) {
         try {
             return submission.task.get(budget.remaining().toNanos(), TimeUnit.NANOSECONDS);
         } catch (TimeoutException e) {
-            boolean cancelledBeforeExecution = cancelAwaitedRefresh(submission);
+            boolean cancelledBeforeExecution = isAwaitedRefreshCancelled(submission);
             this.lastError = "KB reload wait exceeded budget " + refreshWaitBudget.toMillis()
                     + "ms; running I/O was not forcibly interrupted";
             if (cancelledBeforeExecution) {
@@ -549,7 +549,7 @@ public class KbService {
             return false;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            cancelAwaitedRefresh(submission);
+            isAwaitedRefreshCancelled(submission);
             this.lastError = "KB reload wait was interrupted";
             log.warn("KB reload wait interrupted", e);
             return false;
@@ -561,14 +561,14 @@ public class KbService {
             log.warn("KB refresh execution failed", ObjectUtils.getIfNull(e.getCause(), e));
             return false;
         } catch (KbSourceException e) {
-            cancelAwaitedRefresh(submission);
+            isAwaitedRefreshCancelled(submission);
             this.lastError = "KB refresh failed; retry later";
             log.warn("KB refresh failed", e);
             return false;
         }
     }
 
-    private boolean cancelAwaitedRefresh(RefreshSubmission submission) {
+    private boolean isAwaitedRefreshCancelled(RefreshSubmission submission) {
         synchronized (this.refreshMonitor) {
             submission.cancelled.set(true);
             if (submission.task.cancel(false) && !submission.started.get()) {
@@ -579,7 +579,7 @@ public class KbService {
         }
     }
 
-    private boolean performRefresh(boolean force, KbSource.RefreshBudget budget) {
+    private boolean isRefreshPerformed(boolean force, KbSource.RefreshBudget budget) {
         this.refreshWorker.set(true);
         this.lastRefreshAt = Instant.now();
         Path buildDir = null;
@@ -612,7 +612,7 @@ public class KbService {
             }
             budget.check();
             buildDir = newBuildDir(budget);
-            return publishSnapshot(manifest, nextDocs, buildDir, fetched, budget);
+            return isSnapshotPublished(manifest, nextDocs, buildDir, fetched, budget);
         } catch (Exception e) {
             handleRefreshFailure(e, buildDir, budget);
             return false;
@@ -651,8 +651,8 @@ public class KbService {
         return nextDocs;
     }
 
-    private boolean publishSnapshot(KbManifest manifest, Map<String, KbDoc> nextDocs, Path buildDir,
-                                    KbSource.ManifestFetch fetched, KbSource.RefreshBudget budget) throws Exception {
+    private boolean isSnapshotPublished(KbManifest manifest, Map<String, KbDoc> nextDocs, Path buildDir,
+                                        KbSource.ManifestFetch fetched, KbSource.RefreshBudget budget) throws Exception {
         Snapshot built = buildSnapshot(manifest, nextDocs, buildDir, budget);
         if (this.stopped) {
             built.retire();

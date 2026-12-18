@@ -63,7 +63,7 @@ class CachedKbSourceTest {
         CachedKbSource cachedLocal = cached(new LocalDirKbSource(KbTestSupport.samples()));
         KbService viaCache = service(cachedLocal);
 
-        assertThat(viaCache.refreshNow()).isTrue();
+        assertThat(viaCache.isRefreshedNow()).isTrue();
 
         assertThat(viaCache.status().docCount()).isEqualTo(plain.status().docCount());
         assertThat(viaCache.status().chunkCount()).isEqualTo(plain.status().chunkCount());
@@ -84,7 +84,7 @@ class CachedKbSourceTest {
         CachedKbSource source = cached(new FakeKbSource()
                 .put("doc-a", "文档A", "# 文档A\n## 定义\n原始正文。\n"));
         try {
-            assertThat(service(source).refreshNow()).isTrue();
+            assertThat(service(source).isRefreshedNow()).isTrue();
 
             Object missing = ReflectionTestUtils.invokeMethod(source, "rawDoc", "doc-missing");
             Object present = ReflectionTestUtils.invokeMethod(source, "rawDoc", "doc-a");
@@ -123,7 +123,7 @@ class CachedKbSourceTest {
         try {
             long generation = this.cache.nextGeneration();
             assertThat(this.cache.lock("bad-token", Duration.ofSeconds(30))).isTrue();
-            assertThat(this.cache.publishManifest(new KbCache.ManifestEntry("etag", "cv-bad", "{not-json"),
+            assertThat(this.cache.isManifestPublished(new KbCache.ManifestEntry("etag", "cv-bad", "{not-json"),
                     generation, "bad-token")).isTrue();
 
             assertThatThrownBy(source::cachedDocIds).isInstanceOf(KbCacheException.class);
@@ -136,14 +136,14 @@ class CachedKbSourceTest {
     void coldStartRebuildsFromCacheWhenDelegateIsDown() throws Exception {
         FakeKbSource first = new FakeKbSource().put("doc-a", "文档A", "# 文档A\n## 定义\n缓存冷启动内容。\n");
         KbService warm = service(cached(first));
-        assertThat(warm.refreshNow()).isTrue();
+        assertThat(warm.isRefreshedNow()).isTrue();
         assertThat(warm.isReady()).isTrue();
 
         FakeKbSource dead = new FakeKbSource();
         dead.failManifest = true;
         KbService cold = service(cached(dead));
 
-        assertThat(cold.refreshNow()).isTrue();
+        assertThat(cold.isRefreshedNow()).isTrue();
         assertThat(cold.isReady()).isTrue();
         assertThat(cold.status().docCount()).isEqualTo(1);
         assertThat(cold.search("缓存冷启动内容", 5).hits()).extracting(KbSearchHit::docId).contains("doc-a");
@@ -193,12 +193,12 @@ class CachedKbSourceTest {
         FakeKbSource producer = new FakeKbSource().put("doc-a", "文档A", "# 文档A\n## 定义\n版本一。\n");
         CachedKbSource producerCached = cached(producer);
         KbService producerService = service(producerCached);
-        assertThat(producerService.refreshNow()).isTrue();
+        assertThat(producerService.isRefreshedNow()).isTrue();
 
         FakeKbSource consumerSource = new FakeKbSource();
         consumerSource.failManifest = true;
         KbService consumer = service(cached(consumerSource));
-        assertThat(consumer.refreshNow()).isTrue();
+        assertThat(consumer.isRefreshedNow()).isTrue();
         assertThat(consumer.search("版本一", 5).hits()).extracting(KbSearchHit::docId).contains("doc-a");
 
         producer.contents.put("doc-a", "# 文档A\n## 定义\n版本二的新内容。\n");
@@ -212,7 +212,7 @@ class CachedKbSourceTest {
         assertThat(this.cache.generation()).isGreaterThan(versionBefore);
         int consumerRemoteCallsBefore = consumerSource.manifestCalls.get();
 
-        assertThat(consumer.refreshNow()).isTrue();
+        assertThat(consumer.isRefreshedNow()).isTrue();
         assertThat(consumer.search("版本二", 5).hits()).extracting(KbSearchHit::docId).contains("doc-a");
         assertThat(consumerSource.manifestCalls.get()).isEqualTo(consumerRemoteCallsBefore);
         assertThat(consumerSource.contentCalls.get()).isZero();
@@ -223,7 +223,7 @@ class CachedKbSourceTest {
         FakeKbSource fake = new FakeKbSource().put("doc-a", "文档A", "# 文档A\n## 定义\n旧料内容。\n");
         CachedKbSource source = cached(fake);
         KbService service = service(source);
-        assertThat(service.refreshNow()).isTrue();
+        assertThat(service.isRefreshedNow()).isTrue();
 
         fake.failManifest = true;
         // 越过刷新间隔（手动 force 等价）回源失败：不得抛异常、不得清空缓存
@@ -231,7 +231,7 @@ class CachedKbSourceTest {
 
         assertThat(fetched.manifest().docs()).hasSize(1);
         assertThat(this.cache.doc("doc-a")).isPresent();
-        assertThat(service.refreshNow()).isFalse();
+        assertThat(service.isRefreshedNow()).isFalse();
         assertThat(service.isReady()).isTrue();
         assertThat(service.search("旧料内容", 5).hits()).extracting(KbSearchHit::docId).contains("doc-a");
     }
@@ -243,7 +243,7 @@ class CachedKbSourceTest {
         CountDownLatch releaseStaleManifestWrite = new CountDownLatch(1);
         KbCache interleavingCache = new KbCache(this.store) {
             @Override
-            public boolean publishManifest(ManifestEntry entry, long generation, String leaseToken) {
+            public boolean isManifestPublished(ManifestEntry entry, long generation, String leaseToken) {
                 if (generation == 2L) {
                     staleManifestWrite.countDown();
                     try {
@@ -256,7 +256,7 @@ class CachedKbSourceTest {
                         throw new AssertionError(e);
                     }
                 }
-                return super.publishManifest(entry, generation, leaseToken);
+                return super.isManifestPublished(entry, generation, leaseToken);
             }
         };
         CachedKbSource warm = new CachedKbSource(local(current), interleavingCache,
@@ -333,12 +333,12 @@ class CachedKbSourceTest {
             }
 
 			@Override
-			public boolean hashDeleteFieldIfValueAtMost(String key, String field, long generation) {
+			public boolean isHashFieldDeletedIfValueAtMost(String key, String field, long generation) {
 				throw new KbCacheException("redis down");
 			}
 
 			@Override
-			public boolean deleteDocIfGenerationAtMost(String key, String field, long generation) {
+			public boolean isDocDeletedIfGenerationAtMost(String key, String field, long generation) {
 				throw new KbCacheException("redis down");
 			}
 
@@ -356,19 +356,19 @@ class CachedKbSourceTest {
 
 
 			@Override
-			public boolean compareAndExpire(String key, String value, java.time.Duration ttl) {
+			public boolean isComparedAndExpired(String key, String value, java.time.Duration ttl) {
 				throw new KbCacheException("redis down");
 			}
 
 			@Override
-			public boolean hashPutAllIfLeaseAndGenerationAtMost(String key, String lockKey, String token,
+			public boolean isHashPutAllIfLeaseAndGenerationAtMost(String key, String lockKey, String token,
 					String generationField, long generation, Map<String, String> values) {
 				throw new KbCacheException("redis down");
 			}
 
 
 			@Override
-			public boolean hashPutAllIfGenerationAtMost(String key, String generationField, long generation,
+			public boolean isHashPutAllIfGenerationAtMost(String key, String generationField, long generation,
 					Map<String, String> values) {
 				throw new KbCacheException("redis down");
 			}
@@ -379,7 +379,7 @@ class CachedKbSourceTest {
 			}
 
 			@Override
-			public boolean hashPutFieldIfPresentAndValueAtMost(String key, String field, long generation) {
+			public boolean isHashPutFieldIfPresentAndValueAtMost(String key, String field, long generation) {
 				throw new KbCacheException("redis down");
 			}
 
@@ -394,12 +394,12 @@ class CachedKbSourceTest {
             }
 
             @Override
-            public boolean setIfAbsent(String key, String value, Duration ttl) {
+            public boolean isKeySetIfAbsent(String key, String value, Duration ttl) {
                 throw new KbCacheException("redis down");
             }
 
             @Override
-            public boolean compareAndDelete(String key, String value) {
+            public boolean isComparedAndDeleted(String key, String value) {
                 throw new KbCacheException("redis down");
             }
 

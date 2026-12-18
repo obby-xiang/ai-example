@@ -45,7 +45,7 @@ class KbToolsTest {
         KbTestSupport.write(dir, "manifest.json", "{bad");
         KbService service = new KbService(KbTestSupport.props(dir, KbTestSupport.tempDir("kb-broken-idx-")),
                 new LocalDirKbSource(dir));
-        service.refreshNow();
+        service.isRefreshedNow();
         assertThat(service.status().ready()).isFalse();
         assertThat(service.status().lastError()).isNotBlank();
 

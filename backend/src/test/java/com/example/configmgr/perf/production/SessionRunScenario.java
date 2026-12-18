@@ -42,7 +42,7 @@ final class SessionRunScenario {
 							"another run is rejected with the current runId");
 					support.require(dataset, "gate_same_run_new_token", first.acquire(dataset.sessionId, runId, "new-token") == null,
 							"same run takes over with a new token");
-					support.require(dataset, "gate_old_token_cannot_release", !first.release(dataset.sessionId, runId, "old-token")
+					support.require(dataset, "gate_old_token_cannot_release", !first.isReleased(dataset.sessionId, runId, "old-token")
 							&& support.redis.hasKey(lockKey), "late old-token release preserves the new token lock");
 					support.require(dataset, "gate_strict_reads_current_run", runId.equals(second.currentRunIdStrict(dataset.sessionId)),
 							"strict read resolves the real current run");
@@ -56,7 +56,7 @@ final class SessionRunScenario {
 								"strict read propagates Redis failure instead of returning null");
 						support.faults.clear();
 					}
-					support.require(dataset, "gate_new_token_releases", first.release(dataset.sessionId, runId, "new-token")
+					support.require(dataset, "gate_new_token_releases", first.isReleased(dataset.sessionId, runId, "new-token")
 							&& second.currentRunIdStrict(dataset.sessionId) == null,
 							"new token releases exactly its own lock");
 				}));

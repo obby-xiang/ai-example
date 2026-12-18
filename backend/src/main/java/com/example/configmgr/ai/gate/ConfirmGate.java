@@ -880,7 +880,7 @@ public class ConfirmGate {
             if (step.retry()) {
                 continue;
             }
-            if (!state.latch.await(step.sliceMs())) {
+            if (!state.latch.isSignaledAfterAwait(step.sliceMs())) {
                 heartbeatAwait(state);
             }
         }
@@ -927,7 +927,7 @@ public class ConfirmGate {
         } catch (RuntimeException ex) {
             log.warn("decision guard unavailable for frontend receipt expiry (stays PENDING, retry next tick; nothing persisted, no frame sent) runId={} toolCallId={}", state.runId,
                     state.pending.getToolCallId(), ex);
-            state.latch.await(HEARTBEAT_SECONDS * 1000L);
+            state.latch.isSignaledAfterAwait(HEARTBEAT_SECONDS * 1000L);
             return WaitStep.retryLater();
         }
     }
@@ -1078,13 +1078,13 @@ public class ConfirmGate {
                 releaseWaitingLease(lease, runId);
                 return;
             }
-            if (!leases.release(lease)) {
+            if (!leases.isReleased(lease)) {
                 throw new AiStateUnavailableException("Cannot release the resume lease created for the parked run runId="
                         + runId + " epoch=" + lease.epoch());
             }
             return;
         }
-        if (!leases.release(creator)) {
+        if (!leases.isReleased(creator)) {
             throw new AiStateUnavailableException("Cannot release the resume lease created for the parked run runId="
                     + runId + " epoch=" + creator.epoch());
         }
@@ -1231,7 +1231,7 @@ public class ConfirmGate {
         if (leases == null) {
             return;
         }
-        if (!leases.renew(lease, this.properties.getLease().getTtl())) {
+        if (!leases.isRenewed(lease, this.properties.getLease().getTtl())) {
             log.warn("lease renewal failed while waiting (another instance may have taken over: the decision still converges, but this process no longer owns resume) runId={} epoch={}", runId, lease.epoch());
         }
     }
@@ -1244,7 +1244,7 @@ public class ConfirmGate {
         if (leases == null) {
             return;
         }
-        if (!leases.release(lease)) {
+        if (!leases.isReleased(lease)) {
             if (log.isDebugEnabled()) {
                 log.debug("waiter's resume lease release had no effect (current holder is no longer this epoch) runId={} epoch={}", runId, lease.epoch());
             }
@@ -1333,7 +1333,7 @@ public class ConfirmGate {
             return;
         }
         try {
-            boolean handed = this.cancelFinalizer.handOff(runId, CancelledRunFinalizer.CAUSE_PARK_EXIT);
+            boolean handed = this.cancelFinalizer.isHandedOff(runId, CancelledRunFinalizer.CAUSE_PARK_EXIT);
             log.warn("park cancel: no write access in this process, cancel closeout handed off (receiver re-acquires the lease and writes CANCELLED plus the final frame; this thread emits no more frames) runId={} handed={}", runId, handed);
         } catch (RuntimeException ex) {
             log.warn("park cancel hand-off failed (cancel fact remains in ai:cancel:{<tenantId>:<userId>:run:<runId>}) runId={}", runId, ex);
@@ -1359,7 +1359,7 @@ public class ConfirmGate {
             fresh.setResolvedAtMs(System.currentTimeMillis());
             fresh.setResultText("本轮对话已被用户取消，该工具未执行。");
             markDecisionRecoveryDue(runId);
-            if (!this.store.cancelPending(runId, fresh)) {
+            if (!this.store.isPendingCancelled(runId, fresh)) {
                 PendingToolCall current = this.store.pendingLenient(runId, pending.getToolCallId());
                 return ObjectUtils.getIfNull(current, pending);
             }
@@ -1597,7 +1597,7 @@ public class ConfirmGate {
         }
         TenantUser identity = context.identity();
         try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
-            if (!context.verifyClaim()) {
+            if (!context.isClaimVerified()) {
                 log.info("park expiry work skipped before side effect: claim/chain/generation/revision stale runId={} toolCallId={}",
                         context.runId(), state.toolCallId());
                 context.complete();
@@ -1612,13 +1612,13 @@ public class ConfirmGate {
                 return;
             }
             if (result != null) {
-                if (!settleParkDispatchAllowed(context, chain, state, "decision")) {
+                if (!canSettleParkDispatch(context, chain, state, "decision")) {
                     return;
                 }
                 completeParkedFrontendExpiry(context.runId(), state.toolCallId(), state.toolName(),
                         state.timeoutSeconds(), identity, result);
             } else if (isParkEntryTimedOut(context.runId(), state.toolCallId())) {
-                if (!settleParkDispatchAllowed(context, chain, state, "compensation")) {
+                if (!canSettleParkDispatch(context, chain, state, "compensation")) {
                     return;
                 }
                 if (this.recoveryWorkQueue.hasChain(context.identity(), context.runId(),
@@ -1628,15 +1628,15 @@ public class ConfirmGate {
                 } else {
                     log.info("park expiry decision already applied; retrying resume compensation runId={} toolCallId={}",
                             context.runId(), state.toolCallId());
-                    dispatchParkedFrontendResume(context.runId(), state.toolCallId(), identity);
+                    isParkedFrontendResumeDispatched(context.runId(), state.toolCallId(), identity);
                 }
             }
             context.complete();
         }
     }
 
-    private boolean settleParkDispatchAllowed(RecoveryWorkContext context, RecoveryChain chain,
-                                              RecoveryChain.ParkExpiryState state, String stage) {
+    private boolean canSettleParkDispatch(RecoveryWorkContext context, RecoveryChain chain,
+                                          RecoveryChain.ParkExpiryState state, String stage) {
         boolean allowed;
         try {
             allowed = isParkDispatchAllowed(context);
@@ -1668,7 +1668,7 @@ public class ConfirmGate {
     }
 
     private boolean isParkDispatchAllowed(RecoveryWorkContext context) {
-        if (!context.verifyClaim()) {
+        if (!context.isClaimVerified()) {
             return false;
         }
         try {
@@ -1730,10 +1730,10 @@ public class ConfirmGate {
         traceParkedFrontendExpiry(runId, toolCallId, toolName, timeoutSeconds, null);
         log.info("frontend receipt expired after park; entry converged runId={} toolCallId={} tool={} timeoutS={} frameState={} traceState={} (resume compensation follows; no decision, result frame or decision trace is repeated)",
                 runId, toolCallId, toolName, timeoutSeconds, result.frameState(), result.traceState());
-        dispatchParkedFrontendResume(runId, toolCallId, identity);
+        isParkedFrontendResumeDispatched(runId, toolCallId, identity);
     }
 
-    private boolean dispatchParkedFrontendResume(String runId, String toolCallId, TenantUser identity) {
+    private boolean isParkedFrontendResumeDispatched(String runId, String toolCallId, TenantUser identity) {
         try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
             RunSnapshot snapshot = this.store.get(runId);
             if (snapshot == null || RunSnapshot.isTerminal(snapshot.getStatus())) {
@@ -1814,7 +1814,7 @@ public class ConfirmGate {
         int converged = 0;
         List<String> convergedToolCallIds = new ArrayList<>();
         for (PendingToolCall pending : pendings) {
-            if (convergeExpiredFrontendEntry(runId, pending, now)) {
+            if (hasConvergedExpiredFrontendEntry(runId, pending, now)) {
                 converged++;
                 if (StringUtils.isNotBlank(pending.getToolCallId())) {
                     convergedToolCallIds.add(pending.getToolCallId());
@@ -1827,7 +1827,7 @@ public class ConfirmGate {
             log.info("park expiry convergence done runId={} entries={} (resume compensation follows; no decision is repeated)",
                     runId, converged);
             TenantUser identity = recordIdentityNow(runId);
-            if (dispatchParkedFrontendResume(runId, null, identity)) {
+            if (isParkedFrontendResumeDispatched(runId, null, identity)) {
                 cancelConvergedParkWork(runId, identity, convergedToolCallIds);
             }
         }
@@ -1839,14 +1839,14 @@ public class ConfirmGate {
             return;
         }
         for (String toolCallId : toolCallIds) {
-            boolean cancelled = this.recoveryWorkQueue.cancelByChain(identity, runId,
+            boolean cancelled = this.recoveryWorkQueue.isChainCancelled(identity, runId,
                     RecoveryChain.PARK_CHAIN_PREFIX + toolCallId, RecoveryChain.STATIC_GENERATION);
             log.info("park expiry convergence cancelled shared park work runId={} toolCallId={} cancelled={}",
                     runId, toolCallId, cancelled);
         }
     }
 
-    private boolean convergeExpiredFrontendEntry(String runId, PendingToolCall pending, long now) {
+    private boolean hasConvergedExpiredFrontendEntry(String runId, PendingToolCall pending, long now) {
         if (!PendingToolCall.PENDING.equals(pending.getStatus())
                 || !PendingToolCall.KIND_FRONTEND.equals(pending.getKind())) {
             return false;
@@ -2041,7 +2041,7 @@ public class ConfirmGate {
                 this.store.putPending(runId, pending);
             }
             this.registry.of(runId).confirmDecision(pending, approved ? "approve" : "reject", pending.getReason(), 0L);
-            woke = signal(runId, toolCallId);
+            woke = isSignalDelivered(runId, toolCallId);
         }
         afterDecisionReceipt(runId);
         // ===== park 结算：拒绝也是"这张卡的结论" =====
@@ -2100,7 +2100,7 @@ public class ConfirmGate {
             boolean blockedContextWritten = false;
             if (snapshot != null) {
                 try {
-                    blockedContextWritten = this.store.updateContextIfSuspended(snapshot, failure.context().toMap());
+                    blockedContextWritten = this.store.isContextUpdatedIfSuspended(snapshot, failure.context().toMap());
                 } catch (RuntimeException casFailure) {
                     failure.addSuppressed(casFailure);
                     log.warn(
@@ -2392,8 +2392,8 @@ public class ConfirmGate {
         return submission;
     }
 
-    private boolean emitFrontendDecision(String runId, String toolCallId, PendingToolCall pending,
-                                         RunStore.DecisionClaim claim, String resultText) {
+    private boolean isFrontendDecisionSignaled(String runId, String toolCallId, PendingToolCall pending,
+                                               RunStore.DecisionClaim claim, String resultText) {
         synchronized (submitLockFor(runId)) {
             if (claim == null) {
                 this.store.putPending(runId, pending);
@@ -2406,7 +2406,7 @@ public class ConfirmGate {
             // 决策幂等不受影响：原子决策已决出唯一写者，重复回灌在上面就返回。
             SseChatEmitter out = this.registry.of(runId);
             try {
-                if (out.emitToolStartIfMissing(pending)) {
+                if (out.isToolStartEmittedIfMissing(pending)) {
                     log.info("decision side re-sent missing tool_start runId={} toolCallId={} name={}", runId, toolCallId,
                             pending.getName());
                 }
@@ -2415,7 +2415,7 @@ public class ConfirmGate {
                 log.warn("decision side failed to re-send tool_start (decision unaffected) runId={} toolCallId={}", runId, toolCallId, ex);
             }
             out.frontendToolResult(pending, resultText);
-            return signal(runId, toolCallId);
+            return isSignalDelivered(runId, toolCallId);
         }
     }
 
@@ -2475,7 +2475,7 @@ public class ConfirmGate {
         if (claim != null && !claim.won()) {
             return convergeOnDecided(runId, toolCallId, claim.recorded());
         }
-        boolean woke = emitFrontendDecision(runId, toolCallId, pending, claim, resultText);
+        boolean woke = isFrontendDecisionSignaled(runId, toolCallId, pending, claim, resultText);
         afterDecisionReceipt(runId);
         // ===== park 结算：决策写胜者也是候选发点（在提交锁之外）=====
         // ① 不判 woke（那是实例内事实，见 settleParkedToolCall 的方法注）：park 开启时本行与源实例
@@ -2532,7 +2532,7 @@ public class ConfirmGate {
                 this.store.putPending(runId, pending);
             }
             this.registry.of(runId).frontendToolResult(pending, text);
-            woke = signal(runId, pending.getToolCallId());
+            woke = isSignalDelivered(runId, pending.getToolCallId());
         }
         afterDecisionReceipt(runId);
         // 与回灌同一口径：锁外发、按 ai:observed 仲裁、次序在结局帧与唤醒之后、续跑派发之前
@@ -2855,7 +2855,7 @@ public class ConfirmGate {
             cycle.claimToken = null;
         }
         if (this.recoveryWorkQueue != null && token != null) {
-            this.recoveryWorkQueue.release(token);
+            this.recoveryWorkQueue.isClaimReleased(token);
         }
     }
 
@@ -2909,7 +2909,7 @@ public class ConfirmGate {
         return outcome;
     }
 
-    private boolean settleRetry(RetryCycle cycle, RecoveryChain updatedChain) {
+    private boolean isRetrySettled(RetryCycle cycle, RecoveryChain updatedChain) {
         synchronized (submitLockFor(cycle.runId)) {
             if (cycle.localSettled) {
                 return false;
@@ -3170,14 +3170,14 @@ public class ConfirmGate {
             }
         }
         if (confirmChain == null) {
-            this.recoveryWorkQueue.release(claim.token());
+            this.recoveryWorkQueue.isClaimReleased(claim.token());
             log.warn("confirm external trigger claim did not contain matching confirm chain runId={} generation={}",
                     runId, cycle.generation);
             return ExternalCycleStart.rejected(ResumeTrigger.skipped("QUEUED", "CONFIRM_CHAIN_MISSING"));
         }
         bindClaim(cycle, claim.token(), confirmChain.attempt(), confirmChain.payloadRevision());
         for (RecoveryChain extra : extras) {
-            if (!this.recoveryWorkQueue.handleChainInline(claim.token(), extra)) {
+            if (!this.recoveryWorkQueue.isChainHandledInline(claim.token(), extra)) {
                 log.warn("confirm external trigger extra chain handler did not settle runId={} chainKey={} type={}",
                         runId, extra.chainKey(), extra.type());
             }
@@ -3206,7 +3206,7 @@ public class ConfirmGate {
                     runId, cycle.cycleId, recheck.outcome());
             return null;
         }
-        boolean cancelled = this.recoveryWorkQueue.cancelByChain(identity, runId,
+        boolean cancelled = this.recoveryWorkQueue.isChainCancelled(identity, runId,
                 RecoveryChain.CONFIRM_CHAIN_KEY, cycle.generation);
         log.info("confirm external trigger snapshot changed after offer; cancelled fresh chain runId={} cycleId={} generation={} detail={} cancelled={}",
                 runId, cycle.cycleId, cycle.generation, recheck.detail(), cancelled);
@@ -3308,7 +3308,7 @@ public class ConfirmGate {
         }
         LeaseService leases = leases();
         if (leases == null) {
-            if (!transitionToDispatch(runId, cycle, null)) {
+            if (!isTransitionedToDispatch(runId, cycle, null)) {
                 return ResumeTrigger.skipped("STALE_RETRY_CYCLE", null);
             }
             return dispatchResume(runId, cycle, snapshot, null, false);
@@ -3332,7 +3332,7 @@ public class ConfirmGate {
         if (lease == null) {
             return handleLeaseHeld(runId, cycle);
         }
-        if (!transitionToDispatch(runId, cycle, null)) {
+        if (!isTransitionedToDispatch(runId, cycle, null)) {
             if (acquired.created()) {
                 releaseLeaseQuietly(lease, runId, true);
             }
@@ -3343,14 +3343,14 @@ public class ConfirmGate {
 
     private ResumeTrigger handleLeaseUnavailable(String runId, RetryCycle cycle) {
         log.warn("resume lease unavailable; resume dispatch deferred runId={}", runId);
-        if (!transitionToDispatch(runId, cycle, "LEASE_UNAVAILABLE")) {
+        if (!isTransitionedToDispatch(runId, cycle, "LEASE_UNAVAILABLE")) {
             return ResumeTrigger.skipped("STALE_RETRY_CYCLE", null);
         }
         retryDispatch(runId, cycle);
         return ResumeTrigger.skipped("LEASE_UNAVAILABLE", "续跑权暂不可确认，将在有界重试中恢复");
     }
 
-    private boolean transitionToDispatch(String runId, RetryCycle cycle, String outcome) {
+    private boolean isTransitionedToDispatch(String runId, RetryCycle cycle, String outcome) {
         synchronized (submitLockFor(runId)) {
             if (this.dispatchRetries.get(cycle.key) != cycle) {
                 return false;
@@ -3615,7 +3615,7 @@ public class ConfirmGate {
             }
         }
         if (updated != null) {
-            boolean settled = settleRetry(cycle, updated);
+            boolean settled = isRetrySettled(cycle, updated);
             log.info("resume dispatch failed (pool full / session busy / state unconfirmed); bounded retry {}/{} queued runId={} delayMs={} settled={}",
                     scheduledAttempt, max, runId, delay.toMillis(), settled);
         }
@@ -3692,7 +3692,7 @@ public class ConfirmGate {
             return;
         }
         try {
-            if (BooleanUtils.isTrue(out.terminalFrameArchived())) {
+            if (BooleanUtils.isTrue(out.isTerminalFrameArchived())) {
                 // 归档里已有终帧（另一条路径已收尾）：交给它，不补第二帧
                 out.completeSubscriptions();
                 return;
@@ -3763,10 +3763,10 @@ public class ConfirmGate {
             return;
         }
         if (removed instanceof RetryCycle cycle) {
-            this.recoveryWorkQueue.cancelByChain(identity, runId, RecoveryChain.CONFIRM_CHAIN_KEY,
+            this.recoveryWorkQueue.isChainCancelled(identity, runId, RecoveryChain.CONFIRM_CHAIN_KEY,
                     cycle.generation);
         } else {
-            this.recoveryWorkQueue.cancelByChainCurrent(identity, runId, RecoveryChain.CONFIRM_CHAIN_KEY);
+            this.recoveryWorkQueue.isCurrentChainCancelled(identity, runId, RecoveryChain.CONFIRM_CHAIN_KEY);
         }
         this.recoveryWorkQueue.cancelAllForRun(identity, runId);
     }
@@ -3832,7 +3832,7 @@ public class ConfirmGate {
             cycle.chainAttempt++;
             updated = confirmChainOf(cycle, System.currentTimeMillis() + delayMs);
         }
-        boolean settled = settleRetry(cycle, updated);
+        boolean settled = isRetrySettled(cycle, updated);
         log.info("resume lease retry {}/6 queued runId={} delayMs={} settled={}", attempt, runId, delayMs, settled);
     }
 
@@ -4006,7 +4006,7 @@ public class ConfirmGate {
     private void abandonResumeForActiveLatch(String runId, RetryCycle cycle) {
         if (this.cancelFinalizer != null && isCancelConfirmed(runId)) {
             try {
-                boolean handedOff = this.cancelFinalizer.handOff(runId, "CANCEL_RESUME_ACTIVE_LATCH");
+                boolean handedOff = this.cancelFinalizer.isHandedOff(runId, "CANCEL_RESUME_ACTIVE_LATCH");
                 log.info("cancel resume handed off after active-latch recheck runId={} handedOff={}", runId, handedOff);
             } catch (RuntimeException ex) {
                 log.warn("cancel resume hand-off failed after active-latch recheck runId={}", runId, ex);
@@ -4065,7 +4065,7 @@ public class ConfirmGate {
         boolean released = false;
         RuntimeException failure = null;
         try {
-            released = leases.release(lease);
+            released = leases.isReleased(lease);
         } catch (RuntimeException ex) {
             failure = ex;
         }
@@ -4105,7 +4105,7 @@ public class ConfirmGate {
     /**
      * 唤醒本进程内正在等待该 toolCallId 的闸门；无等待方返回 false（不报错）。
      */
-    public boolean signal(String runId, String toolCallId) {
+    public boolean isSignalDelivered(String runId, String toolCallId) {
         Latch latch = this.latches.get(key(runId, toolCallId));
         if (latch == null) {
             return false;
@@ -4159,7 +4159,7 @@ public class ConfirmGate {
 
         private final CountDownLatch latch = new CountDownLatch(1);
 
-        boolean await(long millis) throws InterruptedException {
+        boolean isSignaledAfterAwait(long millis) throws InterruptedException {
             return this.latch.await(millis, TimeUnit.MILLISECONDS);
         }
 

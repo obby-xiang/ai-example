@@ -43,7 +43,7 @@ public class GenerativeFormGuard implements FrontendToolGuard {
     }
 
     @Override
-    public boolean supports(String toolName) {
+    public boolean canSupport(String toolName) {
         return GenerativeFormRules.TOOL_NAME.equals(toolName);
     }
 

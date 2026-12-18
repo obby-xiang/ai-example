@@ -45,7 +45,7 @@ import static org.mockito.Mockito.when;
  *     也不是 {@code AI_REDIS_UNAVAILABLE}（那是 {@code AiStateUnavailableException} 走
  *     {@code @ExceptionHandler} 的同步路径，本出口根本不经过它）；</li>
  * <li><b>终帧判据</b>（返修 I-2）：只看"<b>本次驱动</b>是否已落终帧"
- *     （{@link SseChatEmitter#terminalFrameArchivedSinceDriveStart()}），不看"整轮归档有没有终帧"。</li>
+ *     （{@link SseChatEmitter#isTerminalFrameArchivedSinceDriveStart()}），不看"整轮归档有没有终帧"。</li>
  * </ol>
  */
 class AiControllerRingOutExitTest {
@@ -78,7 +78,7 @@ class AiControllerRingOutExitTest {
 		assertThat(response.getStatusCode()).as("异步提交：HTTP 仍是 200，失败由 SSE 表达")
 			.isEqualTo(HttpStatus.OK);
 		verify(this.out, timeout(5000)).error(eq(ErrorCodes.AI_RUN_FAILED), anyString());
-		verify(this.out, timeout(5000)).terminalFrameArchivedSinceDriveStart();
+		verify(this.out, timeout(5000)).isTerminalFrameArchivedSinceDriveStart();
 	}
 
 	@Test
@@ -100,12 +100,12 @@ class AiControllerRingOutExitTest {
 		doThrow(new IllegalStateException("环外异常（模拟）")).when(this.service)
 			.chat(anyString(), any(AiChatRequest.class), eq(this.out));
 		when(this.cancellations.cancelState(anyString())).thenReturn(CancellationRegistry.CancelState.NOT_CANCELLED);
-		when(this.out.terminalFrameArchivedSinceDriveStart()).thenReturn(Boolean.TRUE);
+		when(this.out.isTerminalFrameArchivedSinceDriveStart()).thenReturn(Boolean.TRUE);
 
 		this.controller.chat(new AiChatRequest(SESSION, "你好", null, null, null, null, null, null, null));
 
 		// 先等到"判据被问过"，再断言没有补第二条终帧
-		verify(this.out, timeout(5000)).terminalFrameArchivedSinceDriveStart();
+		verify(this.out, timeout(5000)).isTerminalFrameArchivedSinceDriveStart();
 		verify(this.out, never()).error(anyString(), anyString());
 	}
 

@@ -96,7 +96,7 @@ class ToolOutcomeExitTest {
 		when(this.toolRegistry.isContextMatched(anyString(), any(AiContext.class))).thenReturn(true);
 		when(this.store.tryClaimExecution(eq(RUN_ID), eq(CALL_ID), anyString()))
 				.thenReturn(new RunStore.ClaimResult(RunStore.ClaimOutcome.WON, 0L, 0L));
-		when(this.store.completeExecutionWithLedger(eq(RUN_ID), any(PendingToolCall.class), anyString(),
+		when(this.store.isExecutionCompletedWithLedger(eq(RUN_ID), any(PendingToolCall.class), anyString(),
 				anyLong(), anyString(), anyBoolean())).thenReturn(true);
 	}
 

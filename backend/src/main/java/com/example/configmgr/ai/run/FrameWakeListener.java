@@ -41,7 +41,7 @@ import java.util.Set;
  * 订阅/退订都是锁外 Redis I/O，期间可能穿插别的登记与注销。两条硬约束：
  * <ul>
  * <li><b>不阻塞调用方</b>：调用方可能是 Redis 订阅连接的分发线程（唤醒回调 → 写出器的
- *     {@code applyWakeSync} → {@link #register}），在那里等待会把所有频道的投递一起拖住。
+ *     {@code applyWakeSync} → {@link #isRegistered}），在那里等待会把所有频道的投递一起拖住。
  *     订阅在途时来的目标<b>照样进桶并保留</b>（订阅成功后与发起方一样收到唤醒），只是拿到
  *     "未确认"（false）—— 调用方下次 attach/出帧再登记时就会拿到 true；</li>
  * <li><b>句柄退订</b>：旧桶的补偿退订可能晚于继任桶的订阅落地。退订只摘本桶句柄捕获的
@@ -101,7 +101,7 @@ public class FrameWakeListener {
      * 桶的订阅状态（guarded by 监听器锁）。
      *
      * <p>状态必须跟着桶走，不能靠"目标集非空"推断：订阅在锁外进行，期间桶里可能已有别的目标，
-     * 而那一刻订阅<b>尚未建立</b>（见 {@link #register}）。
+     * 而那一刻订阅<b>尚未建立</b>（见 {@link #isRegistered}）。
      */
     private enum State {
 
@@ -197,7 +197,7 @@ public class FrameWakeListener {
      * 分桶键：恒为 {@code <tenantId>:<userId>:<runId>}。
      *
      * <p>身份缺失不是"旧命名空间"而是配置/调用错误：没有身份就拼不出可判定的归属，
-     * 不得退回裸 {@code runId}（那会与身份桶形成两套唤醒面）。{@link #register} 在调用本方法前
+     * 不得退回裸 {@code runId}（那会与身份桶形成两套唤醒面）。{@link #isRegistered} 在调用本方法前
      * 已拒绝 null 身份。
      */
     static String keyOf(TenantUser identity, String runId) {
@@ -234,7 +234,7 @@ public class FrameWakeListener {
      * 订阅尚未建立或安装/重建在途）、安装失败（既有桶保留待重试或首次桶已回滚）或身份缺失（未登记）。
      * 各情形调用方都可安全重试
      */
-    public boolean register(String runId, WakeTarget target) {
+    public boolean isRegistered(String runId, WakeTarget target) {
         TenantUser identity = RequestContextUtils.currentOrNull();
         if (identity == null) {
             log.warn("frame wake register skipped runId={} (no explicit tenant/user identity)", runId);
@@ -279,9 +279,9 @@ public class FrameWakeListener {
             }
         }
         if (initial) {
-            return installInitial(key, bucket, target, runId, identity, generation);
+            return isInitialInstalled(key, bucket, target, runId, identity, generation);
         }
-        return installReplacement(key, bucket, runId, bucket.identity, generation, oldSubscription, target);
+        return isReplacementInstalled(key, bucket, runId, bucket.identity, generation, oldSubscription, target);
     }
 
     /**
@@ -290,7 +290,7 @@ public class FrameWakeListener {
      * <p>并发 {@code ensure}/{@code resubscribe} 看到 {@code RESUBSCRIBING} 时返回 false 且不安装第二句柄；
      * 失败时保留目标与待补投上界，清理句柄与重建标记，等待调用方按既有有界退避再次重试。
      */
-    public boolean resubscribe(String runId, WakeTarget target) {
+    public boolean isResubscribed(String runId, WakeTarget target) {
         Registration registration;
         Bucket bucket;
         FrameWakeBus.Subscription oldSubscription;
@@ -313,12 +313,12 @@ public class FrameWakeListener {
             bucket.generation = ++this.generationSeq;
             generation = bucket.generation;
         }
-        return installReplacement(registration.key(), bucket, runId, registration.identity(), generation,
+        return isReplacementInstalled(registration.key(), bucket, runId, registration.identity(), generation,
                 oldSubscription, target);
     }
 
-    private boolean installInitial(String key, Bucket bucket, WakeTarget target, String runId, TenantUser identity,
-                                   long generation) {
+    private boolean isInitialInstalled(String key, Bucket bucket, WakeTarget target, String runId, TenantUser identity,
+                                       long generation) {
         FrameWakeBus.Subscription subscription;
         try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
             subscription = this.bus.subscribeHandle(runId, generation,
@@ -368,15 +368,15 @@ public class FrameWakeListener {
         return true;
     }
 
-    private boolean installReplacement(String key, Bucket bucket, String runId, TenantUser identity,
-                                       long generation, FrameWakeBus.Subscription oldSubscription,
-                                       WakeTarget confirmedTarget) {
+    private boolean isReplacementInstalled(String key, Bucket bucket, String runId, TenantUser identity,
+                                           long generation, FrameWakeBus.Subscription oldSubscription,
+                                           WakeTarget confirmedTarget) {
         boolean installed = false;
         try {
             if (oldSubscription != null) {
                 closeSubscription(oldSubscription, runId, identity);
             }
-            installed = installReplacementHandle(key, bucket, runId, identity, generation, confirmedTarget);
+            installed = isReplacementHandleInstalled(key, bucket, runId, identity, generation, confirmedTarget);
             return installed;
         } finally {
             if (!installed) {
@@ -385,8 +385,8 @@ public class FrameWakeListener {
         }
     }
 
-    private boolean installReplacementHandle(String key, Bucket bucket, String runId, TenantUser identity,
-                                             long generation, WakeTarget confirmedTarget) {
+    private boolean isReplacementHandleInstalled(String key, Bucket bucket, String runId, TenantUser identity,
+                                                 long generation, WakeTarget confirmedTarget) {
         FrameWakeBus.Subscription subscription;
         try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
             subscription = this.bus.subscribeHandle(runId, generation,

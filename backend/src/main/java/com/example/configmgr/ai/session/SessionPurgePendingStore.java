@@ -44,7 +44,7 @@ import java.util.Set;
  * 唯一的待重试发现面。成员带完整复合身份（键形里就是 {@code <t>:<u>:<sid>}），恢复时
  * <b>不需要</b>先知道是谁，也不需要遍历租户列表；{@link #listDue} 用有界 {@code ZRANGEBYSCORE}
  * 取到点项，不再有 LIST 队列 / SCAN 兜底。<b>耗尽退役的台账不在其中</b>（见
- * {@link #retireExhausted}）：自动尝试耗尽后只保留 durable 台账，不占全局发现面。</li>
+ * {@link #isExhaustedRetired}）：自动尝试耗尽后只保留 durable 台账，不占全局发现面。</li>
  * </ul>
  *
  * <h2>身份来源：按<b>记录</b>恢复，绝不从键名反解</h2>
@@ -77,7 +77,7 @@ import java.util.Set;
  * 台账换主时只按新台账的 nextAt 对齐到期分，不改新台账；</li>
  * <li><b>完成</b>CAS_DEL 成功后 {@code ZREM}；由于 pending/ZSET 跨槽，ZREM 后必须按原键重读，
  * 并发新台账已存在则按它的 nextAt 立即补回；</li>
- * <li><b>耗尽退役</b>（{@link #retireExhausted}）：自动尝试耗尽的台账把 nextAt 推到有界未来后
+ * <li><b>耗尽退役</b>（{@link #isExhaustedRetired}）：自动尝试耗尽的台账把 nextAt 推到有界未来后
  * <b>摘掉 due 成员</b> —— durable 台账保留（守卫仍读它、不伪装完成），但不再占全局发现面；
  * 退役 CAS <b>同时校验 attempts 仍耗尽</b>（不覆盖并发手工 DELETE 的 attempts=0），失败/换主时按
  * 最新台账恢复：可重试的补回到期项，退役态不重新 ZADD。手工 DELETE 经 {@link #register} 重置为
@@ -382,14 +382,14 @@ public class SessionPurgePendingStore {
         return new AcquireResult(new Execution(sessionId, purgeId, owner, epoch), pending, "ACQUIRED");
     }
 
-    public boolean renew(Execution execution, String phase, long nowMs, long leaseTtlMs) {
+    public boolean isRenewed(Execution execution, String phase, long nowMs, long leaseTtlMs) {
         Long renewed = this.redis.execute(EXECUTION_RENEW, List.of(pendingKey(execution.sessionId())), execution.owner(),
                 Long.toString(execution.epoch()), execution.purgeId(), Long.toString(nowMs), Long.toString(leaseTtlMs),
                 phase == null ? "0" : "1", StringUtils.defaultString(phase), Long.toString(retentionTtl().toMillis()));
         return renewed != null && renewed > 0L;
     }
 
-    public boolean recordFailure(Execution execution, String error) {
+    public boolean isFailureRecorded(Execution execution, String error) {
         Pending pending = ownedPending(execution);
         if (pending == null) {
             return false;
@@ -400,14 +400,14 @@ public class SessionPurgePendingStore {
                 pending.createdAtMs(), error, pending.verifyAtMs(), pending.tenantId(), pending.userId(), null,
                 pending.executionEpoch(), null, "FAILED_RETRYABLE");
         long now = System.currentTimeMillis();
-        if (!writeExecution(execution, next, now, true)) {
+        if (!isExecutionWritten(execution, next, now, true)) {
             return false;
         }
         schedule(pending.key(), nextAt, "record execution failure backoff");
         return true;
     }
 
-    public boolean scheduleVerify(Execution execution, long verifyAtMs) {
+    public boolean isVerifyScheduled(Execution execution, long verifyAtMs) {
         Pending pending = ownedPending(execution);
         if (pending == null) {
             return false;
@@ -416,14 +416,14 @@ public class SessionPurgePendingStore {
                 pending.createdAtMs(), pending.lastError(), verifyAtMs, pending.tenantId(), pending.userId(), null,
                 pending.executionEpoch(), null, "VERIFYING");
         long now = System.currentTimeMillis();
-        if (!writeExecution(execution, next, now, true)) {
+        if (!isExecutionWritten(execution, next, now, true)) {
             return false;
         }
         schedule(pending.key(), verifyAtMs, "schedule memory verification");
         return true;
     }
 
-    public boolean complete(Execution execution) {
+    public boolean isCompleted(Execution execution) {
         Pending pending = ownedPending(execution);
         if (pending == null) {
             return false;
@@ -449,7 +449,7 @@ public class SessionPurgePendingStore {
         return pending;
     }
 
-    private boolean writeExecution(Execution execution, Pending next, long nowMs, boolean requireLive) {
+    private boolean isExecutionWritten(Execution execution, Pending next, long nowMs, boolean requireLive) {
         Long updated = this.redis.execute(EXECUTION_SET, List.of(next.key()), execution.owner(),
                 Long.toString(execution.epoch()), execution.purgeId(), Long.toString(nowMs), requireLive ? "1" : "0",
                 json(next), Long.toString(retentionTtl().toMillis()));
@@ -773,7 +773,7 @@ public class SessionPurgePendingStore {
      * 把台账推到给定未来时刻（purgeId 条件，<b>不改 attempts</b>，<b>保留</b> due 成员）。
      *
      * <p>普通退避由 {@link #recordFailure} 维护。自动尝试<b>耗尽</b>的台账走
-     * {@link #retireExhausted}（推未来 <b>且摘掉 due 成员</b>）；本方法保留"只改期、不动
+     * {@link #isExhaustedRetired}（推未来 <b>且摘掉 due 成员</b>）；本方法保留"只改期、不动
      * 发现面"的通用语义，供其它延后场景使用。
      *
      * @return true = 仍归该 purgeId 且已重排
@@ -840,7 +840,7 @@ public class SessionPurgePendingStore {
      *
      * @return true = 仍归该 purgeId 且已退役；false = 台账不存在、已换主、已非耗尽或 CAS 输给并发
      */
-    public boolean retireExhausted(String sessionId, String purgeId, long nextAtMs) {
+    public boolean isExhaustedRetired(String sessionId, String purgeId, long nextAtMs) {
         Pending pending = current(sessionId);
         if (pending == null) {
             return false;

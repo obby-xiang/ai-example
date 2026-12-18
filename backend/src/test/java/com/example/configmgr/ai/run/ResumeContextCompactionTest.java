@@ -119,7 +119,7 @@ class ResumeContextCompactionTest {
 		this.wire = FrameWire.attachTo(this.emitter);
 		// start 由原轮发出（生产上已在归档里），此处模拟"客户端已看过 start"的视角
 		this.emitter.start(SESSION_ID);
-		when(this.chatService.replaceMemoryWindow(any(), any(), any(), any())).thenReturn(true);
+		when(this.chatService.isMemoryWindowReplaced(any(), any(), any(), any())).thenReturn(true);
 		// 续跑会重建权威 SYSTEM：轻装配替身必须给出非空文本（否则 fail-closed 成 503）。
 		when(this.chatService.systemPromptText(any(AiContext.class)))
 			.thenReturn("SYSTEM");
@@ -152,9 +152,9 @@ class ResumeContextCompactionTest {
 		// 交棒后的真实轮次会产出正文帧：用它来断言"context 帧早于首个 delta"
 		doAnswer(invocation -> {
 			SseChatEmitter out = invocation.getArgument(4);
-			out.textStart();
+			out.isTextStarted();
 			out.delta("已清理");
-			out.textEnd(3);
+			out.isTextEnded(3);
 			out.done(Map.of("promptTokens", 70000, "completionTokens", 10, "totalTokens", 70010), "test-model",
 					Map.of("cancelled", false), Map.of("usedTokens", 70000, "limitTokens", 128000, "percent", 54.7,
 							"level", "L1", "est", false, "circuit", "closed"));
@@ -292,9 +292,9 @@ class ResumeContextCompactionTest {
 			doAnswer(invocation -> {
 				// 交棒后的真实轮次会产出终帧（与上面的用例同形，便于整条流收敛）
 				SseChatEmitter out = invocation.getArgument(4);
-				out.textStart();
+				out.isTextStarted();
 				out.delta("已清理");
-				out.textEnd(3);
+				out.isTextEnded(3);
 				out.done(Map.of(), "test-model", Map.of("cancelled", false),
 						Map.of("usedTokens", 70000, "limitTokens", 128000, "percent", 54.7, "level", "L1",
 								"est", false, "circuit", "closed"));

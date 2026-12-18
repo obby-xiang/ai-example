@@ -140,14 +140,14 @@ public class ImportJobRunner {
         state.discoveredRows += item.defTotal;
         state.totalRows = JobProgressTotals.denominator(0, state.discoveredRows,
                 itemCount - state.startedItems);
-        progressService.updateItem(itemId, 0, item.defTotal);
+        progressService.isItemUpdated(itemId, 0, item.defTotal);
         progressService.snapshot(job.getId(), state.processedRows, state.totalRows);
         String scopeType = ConfigScope.scopeType(def);
         stageRows(job, def, defCode, scopeType, keyFields, rows, itemId, state, item);
         if (state.cancelled) {
             return;
         }
-        progressService.finishItem(itemId, "COMPLETED", item.defProcessed, item.defTotal);
+        progressService.isItemFinished(itemId, "COMPLETED", item.defProcessed, item.defTotal);
         taskService.updateItemStatus(job.getTaskId(), defCode, "IMPORTED");
     }
 
@@ -168,7 +168,7 @@ public class ImportJobRunner {
             stagingRowRepository.saveAll(stagingBatch);
             item.defProcessed += CollectionUtils.size(stagingBatch);
             state.processedRows += CollectionUtils.size(stagingBatch);
-            progressService.updateItem(itemId, item.defProcessed, item.defTotal);
+            progressService.isItemUpdated(itemId, item.defProcessed, item.defTotal);
             progressService.snapshot(job.getId(), state.processedRows, state.totalRows);
         }
     }
@@ -200,11 +200,11 @@ public class ImportJobRunner {
         state.processedRows += CollectionUtils.size(stagingBatch);
         stagingBatch.clear();
         Thread.sleep(appProperties.getJob().getDemoBatchDelayMs());
-        progressService.updateItem(itemId, item.defProcessed, item.defTotal);
+        progressService.isItemUpdated(itemId, item.defProcessed, item.defTotal);
         progressService.snapshot(job.getId(), state.processedRows, state.totalRows);
         if (cancellationRegistry.isCancelled(job.getId())) {
             state.cancelled = true;
-            progressService.finishItem(itemId, "CANCELLED", item.defProcessed, item.defTotal);
+            progressService.isItemFinished(itemId, "CANCELLED", item.defProcessed, item.defTotal);
         }
     }
 
@@ -218,7 +218,7 @@ public class ImportJobRunner {
         issue.setMessage("导入过程出错，请查看服务日志或稍后重试");
         issueRepository.save(issue);
         state.errorCount++;
-        progressService.compensateItemFailure(itemId, item.defProcessed, item.defTotal);
+        progressService.isItemFailureCompensated(itemId, item.defProcessed, item.defTotal);
         taskService.updateItemStatus(job.getTaskId(), defCode, "FAILED");
     }
 

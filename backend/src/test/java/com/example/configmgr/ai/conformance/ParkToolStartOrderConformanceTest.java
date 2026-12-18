@@ -193,7 +193,7 @@ class ParkToolStartOrderConformanceTest {
 		@SuppressWarnings("unchecked")
 		org.mockito.ArgumentCaptor<List<TranscriptEntry>> entries =
 				org.mockito.ArgumentCaptor.forClass(List.class);
-		verify(transcript).append(eq(SESSION_ID), eq(1L), eq(101L), entries.capture(), any(Long.class));
+		verify(transcript).isAppended(eq(SESSION_ID), eq(1L), eq(101L), entries.capture(), any(Long.class));
 		TranscriptEntry persisted = entries.getValue().getFirst();
 		assertThat(persisted.text()).isEmpty();
 		assertThat(persisted.reasoning()).isEqualTo(reasoning);

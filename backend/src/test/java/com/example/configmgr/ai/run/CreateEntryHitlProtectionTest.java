@@ -318,7 +318,7 @@ class CreateEntryHitlProtectionTest {
         this.service = new ResilientChatService(this.providerRegistry, this.chatMemory, this.codec, this.store,
                 this.registry, toolRegistry, mock(ContextBuilder.class), this.sessionService, this.properties,
                 this.cancellations, this.beacon, this.watchdogExecutor);
-        when(this.transcript.append(anyString(), org.mockito.ArgumentMatchers.anyLong(),
+        when(this.transcript.isAppended(anyString(), org.mockito.ArgumentMatchers.anyLong(),
                 org.mockito.ArgumentMatchers.anyLong(), any(), org.mockito.ArgumentMatchers.anyLong()))
                 .thenReturn(true);
         when(this.transcript.readPage(anyString(), org.mockito.ArgumentMatchers.anyLong(),
@@ -341,7 +341,7 @@ class CreateEntryHitlProtectionTest {
         when(this.cancellations.onCancel(anyString(), any())).thenReturn(() -> {
         });
         when(this.chatMemory.get(anyString())).thenReturn(List.of());
-        when(this.sessionService.ensure(anyString())).thenReturn(true);
+        when(this.sessionService.hasExistingSession(anyString())).thenReturn(true);
         when(this.providerRegistry.target(org.mockito.ArgumentMatchers.nullable(String.class)))
                 .thenReturn(Optional.of(new AiConfigService.ChatTarget(
                         new AiConfigService.ResolvedProvider(7L, "openai", "http://placeholder",
@@ -916,7 +916,7 @@ class CreateEntryHitlProtectionTest {
         chat();
         @SuppressWarnings({ "unchecked", "rawtypes" })
         ArgumentCaptor<List<TranscriptEntry>> appended = ArgumentCaptor.forClass((Class) List.class);
-        org.mockito.Mockito.verify(this.transcript, org.mockito.Mockito.atLeastOnce()).append(anyString(),
+        org.mockito.Mockito.verify(this.transcript, org.mockito.Mockito.atLeastOnce()).isAppended(anyString(),
                 org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyLong(), appended.capture(),
                 org.mockito.ArgumentMatchers.anyLong());
         List<TranscriptEntry> pendingEntries = appended.getAllValues().stream().flatMap(List::stream)
@@ -933,7 +933,7 @@ class CreateEntryHitlProtectionTest {
         org.mockito.Mockito.verify(this.transcript, org.mockito.Mockito.atLeastOnce()).readPage(anyString(),
                 org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyLong(), any(),
                 org.mockito.ArgumentMatchers.anyInt());
-        org.mockito.Mockito.verify(this.transcript, org.mockito.Mockito.never()).remove(anyString(),
+        org.mockito.Mockito.verify(this.transcript, org.mockito.Mockito.never()).isRemoved(anyString(),
                 org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyLong(), any(),
                 org.mockito.ArgumentMatchers.anyLong());
         for (List<TranscriptEntry> batch : appended.getAllValues()) {
@@ -1081,7 +1081,7 @@ class CreateEntryHitlProtectionTest {
                 .chatCompletionStream(any(ChatCompletionRequest.class), any());
         @SuppressWarnings({ "unchecked", "rawtypes" })
         ArgumentCaptor<List<TranscriptEntry>> appended = ArgumentCaptor.forClass((Class) List.class);
-        org.mockito.Mockito.verify(this.transcript, org.mockito.Mockito.atLeastOnce()).append(anyString(),
+        org.mockito.Mockito.verify(this.transcript, org.mockito.Mockito.atLeastOnce()).isAppended(anyString(),
                 org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyLong(), appended.capture(),
                 org.mockito.ArgumentMatchers.anyLong());
         for (List<TranscriptEntry> batch : appended.getAllValues()) {

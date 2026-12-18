@@ -92,9 +92,9 @@ class JobTerminalStateCasTest {
     void repeatedCompletionKeepsFirstTerminalAndIgnoresLaterWriteEntirely() {
         Job job = runningJob("R1-11-重复完成");
 
-        assertThat(progressService.finish(job.getId(), Job.JobStatus.COMPLETED, 0, 0, 10, 10))
+        assertThat(progressService.isFinished(job.getId(), Job.JobStatus.COMPLETED, 0, 0, 10, 10))
                 .as("首个终态写必须胜出").isTrue();
-        assertThat(progressService.finish(job.getId(), Job.JobStatus.FAILED, 9, 0, 3, 10))
+        assertThat(progressService.isFinished(job.getId(), Job.JobStatus.FAILED, 9, 0, 3, 10))
                 .as("第二个终态写必须被条件 UPDATE 拦下").isFalse();
 
         Job stored = reload(job.getId());
@@ -124,7 +124,7 @@ class JobTerminalStateCasTest {
             Thread t = new Thread(() -> {
                 try {
                     barrier.await();
-                    if (progressService.finish(job.getId(), status, errors, 0, processed, 10)) {
+                    if (progressService.isFinished(job.getId(), status, errors, 0, processed, 10)) {
                         wins.incrementAndGet();
                         winningStatus.set(status);
                     }
@@ -168,7 +168,7 @@ class JobTerminalStateCasTest {
             Thread canceller = new Thread(() -> {
                 try {
                     barrier.await();
-                    progressService.finish(job.getId(), Job.JobStatus.CANCELLED, 0, 0, 0, 100);
+                    progressService.isFinished(job.getId(), Job.JobStatus.CANCELLED, 0, 0, 0, 100);
                 } catch (Throwable e) {
                     unexpected.compareAndSet(null, e);
                 }
@@ -201,7 +201,7 @@ class JobTerminalStateCasTest {
             Thread finisher = new Thread(() -> {
                 try {
                     barrier.await();
-                    finishWon.set(progressService.finish(job.getId(), Job.JobStatus.COMPLETED, 0, 0, 10, 10));
+                    finishWon.set(progressService.isFinished(job.getId(), Job.JobStatus.COMPLETED, 0, 0, 10, 10));
                 } catch (Throwable e) {
                     unexpected.compareAndSet(null, e);
                 }
@@ -290,7 +290,7 @@ class JobTerminalStateCasTest {
 
         AtomicBoolean lateCompletionWon = new AtomicBoolean();
         doAnswer(invocation -> {
-            lateCompletionWon.set(progressService.finish(
+            lateCompletionWon.set(progressService.isFinished(
                     job.getId(), Job.JobStatus.COMPLETED, 0, 0, 10, 10));
             return null;
         }).when(this.valueOps).set(anyString(), anyString(), any(Duration.class));
@@ -311,9 +311,9 @@ class JobTerminalStateCasTest {
         Job job = runningJob("R1-11-条目终态守卫");
         JobItem item = item(job.getId(), "CURRENCY");
 
-        assertThat(progressService.finish(job.getId(), Job.JobStatus.CANCELLED, 0, 0, 0, 10)).isTrue();
+        assertThat(progressService.isFinished(job.getId(), Job.JobStatus.CANCELLED, 0, 0, 0, 10)).isTrue();
 
-        progressService.finishItem(item.getId(), "COMPLETED", 10, 10);
+        progressService.isItemFinished(item.getId(), "COMPLETED", 10, 10);
 
         JobItem stored = jobItemRepository.findById(item.getId()).orElseThrow();
         assertThat(stored.getStatus()).as("父作业已终态，条目终态写必须被丢弃").isEqualTo("RUNNING");
@@ -326,9 +326,9 @@ class JobTerminalStateCasTest {
         Job job = runningJob("R1-11-条目取消收口");
         JobItem item = item(job.getId(), "CURRENCY");
 
-        assertThat(progressService.finish(job.getId(), Job.JobStatus.CANCELLED, 0, 0, 7, 10)).isTrue();
+        assertThat(progressService.isFinished(job.getId(), Job.JobStatus.CANCELLED, 0, 0, 7, 10)).isTrue();
 
-        progressService.finishItem(item.getId(), "CANCELLED", 7, 10);
+        progressService.isItemFinished(item.getId(), "CANCELLED", 7, 10);
 
         JobItem stored = jobItemRepository.findById(item.getId()).orElseThrow();
         assertThat(stored.getStatus())
@@ -343,7 +343,7 @@ class JobTerminalStateCasTest {
         Job job = runningJob("R1-11-条目在途");
         JobItem item = item(job.getId(), "CURRENCY");
 
-        progressService.finishItem(item.getId(), "COMPLETED", 10, 10);
+        progressService.isItemFinished(item.getId(), "COMPLETED", 10, 10);
 
         JobItem stored = jobItemRepository.findById(item.getId()).orElseThrow();
         assertThat(stored.getStatus()).isEqualTo("COMPLETED");
@@ -357,7 +357,7 @@ class JobTerminalStateCasTest {
         progressService.snapshot(job.getId(), 5, 10);
         assertThat(reload(job.getId()).getProgress()).isEqualTo(5);
 
-        assertThat(progressService.finish(job.getId(), Job.JobStatus.COMPLETED, 0, 0, 10, 10)).isTrue();
+        assertThat(progressService.isFinished(job.getId(), Job.JobStatus.COMPLETED, 0, 0, 10, 10)).isTrue();
         progressService.snapshot(job.getId(), 3, 10);
 
         Job stored = reload(job.getId());

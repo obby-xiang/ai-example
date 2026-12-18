@@ -85,7 +85,7 @@ public final class KbSampleSeeder {
      *
      * @return true = 本次真的播种了；false = 跳过/失败（失败已 WARN）
      */
-    public boolean seedIfAbsent() {
+    public boolean isSeededIfAbsent() {
         if (this.loader.getResource(CLASSPATH_ROOT + "/" + MANIFEST) == null) {
             // 非打包构建（IDE 直接跑测试等）：没有随包样例可播，静默跳过
             if (log.isDebugEnabled()) {
@@ -118,7 +118,7 @@ public final class KbSampleSeeder {
             if (!isSeedNeeded()) {
                 return false;
             }
-            return writeSeedSamples(parent);
+            return isSeedSamplesWritten(parent);
         } catch (IOException e) {
             log.warn("KB sample seed lock unavailable (startup unaffected; loading as-is)", e);
             return false;
@@ -137,7 +137,7 @@ public final class KbSampleSeeder {
         }
     }
 
-    private boolean writeSeedSamples(Path parent) {
+    private boolean isSeedSamplesWritten(Path parent) {
         Path staging = null;
         try {
             String manifestText = MarkdownChunker.normalize(readText(MANIFEST));
