@@ -1275,36 +1275,7 @@ public class SseChatEmitter {
                 }
                 long terminalSeq = -1L;
                 for (WakeFrame next : page.frames()) {
-                    long seq = next.seq();
-                    if (seq <= from) {
-                        continue;
-                    }
-                    if ("done".equals(next.type()) || "error".equals(next.type())) {
-                        this.terminalFrameSeen.set(true);
-                        terminalSeq = seq;
-                    }
-                    for (Subscription sub : this.subscribers) {
-                        if (sub.closed || sub.terminating) {
-                            continue;
-                        }
-                        if (sub.replayActive) {
-                            bufferReplayLiveLocked(sub, seq, next.payload(), isTerminalFrameType(next.type()));
-                            if (!sub.closed) {
-                                kickDrain(sub);
-                            }
-                            continue;
-                        }
-                        if (seq <= sub.wakeFloor) {
-                            continue;
-                        }
-                        if (!enqueueLive(sub, next.payload())) {
-                            evict(sub, "archive reconcile exceeds live queue capacity (capacity " + this.queueCapacity + ")");
-                            continue;
-                        }
-                        sub.wakeFloor = seq;
-                        kickDrain(sub);
-                    }
-                    this.lastFanoutSeq.accumulateAndGet(seq, Math::max);
+                    terminalSeq = deliverReconciledFrameLocked(next, from, terminalSeq);
                 }
                 completeSubscribersDeliveredThrough(terminalSeq);
             }
@@ -1314,6 +1285,45 @@ public class SseChatEmitter {
         if (this.terminalFrameSeen.get()) {
             stopAttachKeepalive();
         }
+    }
+
+    private long deliverReconciledFrameLocked(WakeFrame next, long from, long terminalSeq) {
+        long seq = next.seq();
+        if (seq <= from) {
+            return terminalSeq;
+        }
+        long resolvedTerminal = terminalSeq;
+        if ("done".equals(next.type()) || "error".equals(next.type())) {
+            this.terminalFrameSeen.set(true);
+            resolvedTerminal = seq;
+        }
+        for (Subscription sub : this.subscribers) {
+            deliverReconciledFrameToSubscriberLocked(sub, seq, next);
+        }
+        this.lastFanoutSeq.accumulateAndGet(seq, Math::max);
+        return resolvedTerminal;
+    }
+
+    private void deliverReconciledFrameToSubscriberLocked(Subscription sub, long seq, WakeFrame next) {
+        if (sub.closed || sub.terminating) {
+            return;
+        }
+        if (sub.replayActive) {
+            bufferReplayLiveLocked(sub, seq, next.payload(), isTerminalFrameType(next.type()));
+            if (!sub.closed) {
+                kickDrain(sub);
+            }
+            return;
+        }
+        if (seq <= sub.wakeFloor) {
+            return;
+        }
+        if (!enqueueLive(sub, next.payload())) {
+            evict(sub, "archive reconcile exceeds live queue capacity (capacity " + this.queueCapacity + ")");
+            return;
+        }
+        sub.wakeFloor = seq;
+        kickDrain(sub);
     }
 
     private void reconcileArchiveScoped() {
@@ -2799,43 +2809,62 @@ public class SseChatEmitter {
     private ArchiveScan scanArchiveByEntry(long afterSeq, int maxFrames,
                                            java.util.function.Predicate<Map<String, Object>> match) {
         String cursor = afterSeq > 0L ? afterSeq + "-0" : null;
-        int scanned = 0;
-        while (scanned < maxFrames) {
-            int pageLimit = Math.min(REPLAY_PAGE_FRAMES, maxFrames - scanned);
-            FrameStore.RawEntryPage page;
-            try {
-                page = this.frames.readRawAfterEntry(this.runId, cursor, pageLimit);
-            } catch (RuntimeException ex) {
-                log.warn("archive physical read failed runId={} cursor={}", this.runId, cursor, ex);
-                return ArchiveScan.UNKNOWN;
+        ArchiveEntryScan state = new ArchiveEntryScan(false, null, cursor, 0);
+        while (state.scanned() < maxFrames) {
+            ArchiveEntryScan next = scanArchiveEntryPage(state.cursor(), state.scanned(), afterSeq, maxFrames, match);
+            if (next.isDone()) {
+                return next.outcome();
             }
-            if (page == null) {
-                return scanned == 0 ? null : ArchiveScan.UNKNOWN;
-            }
-            if (page.degraded()) {
-                return ArchiveScan.UNKNOWN;
-            }
-            List<FrameStore.RawEntryFrame> entries = ObjectUtils.getIfNull(page.frames(), List::of);
-            if (entries.isEmpty()) {
-                return isArchiveUnavailableOrTruncated(afterSeq) ? ArchiveScan.UNKNOWN : ArchiveScan.NOT_FOUND;
-            }
-            String previous = cursor;
-            for (FrameStore.RawEntryFrame item : entries) {
-                Optional<ParsedFrame> parsed = parseRawFrame(new FrameStore.RawFrame(item.seq(), item.json()));
-                if (parsed.isPresent() && match.test(parsed.get().fields())) {
-                    return ArchiveScan.FOUND;
-                }
-            }
-            scanned += entries.size();
-            cursor = entries.getLast().entryId();
-            if (cursor == null || cursor.equals(previous)) {
-                return ArchiveScan.UNKNOWN;
-            }
-            if (entries.size() < pageLimit) {
-                return isArchiveUnavailableOrTruncated(afterSeq) ? ArchiveScan.UNKNOWN : ArchiveScan.NOT_FOUND;
-            }
+            state = next;
         }
         return ArchiveScan.UNKNOWN;
+    }
+
+    private ArchiveEntryScan scanArchiveEntryPage(String cursor, int scanned, long afterSeq, int maxFrames,
+                                                  java.util.function.Predicate<Map<String, Object>> match) {
+        int pageLimit = Math.min(REPLAY_PAGE_FRAMES, maxFrames - scanned);
+        FrameStore.RawEntryPage page;
+        try {
+            page = this.frames.readRawAfterEntry(this.runId, cursor, pageLimit);
+        } catch (RuntimeException ex) {
+            log.warn("archive physical read failed runId={} cursor={}", this.runId, cursor, ex);
+            return new ArchiveEntryScan(true, ArchiveScan.UNKNOWN, null, 0);
+        }
+        if (page == null) {
+            return new ArchiveEntryScan(true, scanned == 0 ? null : ArchiveScan.UNKNOWN, null, 0);
+        }
+        if (page.degraded()) {
+            return new ArchiveEntryScan(true, ArchiveScan.UNKNOWN, null, 0);
+        }
+        List<FrameStore.RawEntryFrame> entries = ObjectUtils.getIfNull(page.frames(), List::of);
+        if (entries.isEmpty()) {
+            ArchiveScan outcome = isArchiveUnavailableOrTruncated(afterSeq) ? ArchiveScan.UNKNOWN : ArchiveScan.NOT_FOUND;
+            return new ArchiveEntryScan(true, outcome, null, 0);
+        }
+        return scanArchiveEntryItems(cursor, scanned, entries, pageLimit, afterSeq, match);
+    }
+
+    private ArchiveEntryScan scanArchiveEntryItems(String cursor, int scanned, List<FrameStore.RawEntryFrame> entries,
+                                                   int pageLimit, long afterSeq,
+                                                   java.util.function.Predicate<Map<String, Object>> match) {
+        for (FrameStore.RawEntryFrame item : entries) {
+            Optional<ParsedFrame> parsed = parseRawFrame(new FrameStore.RawFrame(item.seq(), item.json()));
+            if (parsed.isPresent() && match.test(parsed.get().fields())) {
+                return new ArchiveEntryScan(true, ArchiveScan.FOUND, null, 0);
+            }
+        }
+        String nextCursor = entries.getLast().entryId();
+        if (nextCursor == null || Objects.equals(nextCursor, cursor)) {
+            return new ArchiveEntryScan(true, ArchiveScan.UNKNOWN, null, 0);
+        }
+        if (entries.size() < pageLimit) {
+            ArchiveScan outcome = isArchiveUnavailableOrTruncated(afterSeq) ? ArchiveScan.UNKNOWN : ArchiveScan.NOT_FOUND;
+            return new ArchiveEntryScan(true, outcome, null, 0);
+        }
+        return new ArchiveEntryScan(false, null, nextCursor, scanned + entries.size());
+    }
+
+    private record ArchiveEntryScan(boolean isDone, ArchiveScan outcome, String cursor, int scanned) {
     }
 
     /**
@@ -3783,33 +3812,44 @@ public class SseChatEmitter {
         List<TranscriptSegment> timeline = timelineOpt.get().segments();
         List<List<TranscriptSegment>> matches = new ArrayList<>();
         for (int start = 0; start < timeline.size(); start++) {
-            TranscriptSegment first = timeline.get(start);
-            if (first.entryId != null && !first.entryId.equals(entryId)) {
-                continue;
-            }
-            if ("tool".equals(first.kind) && !hasTranscriptCall(calls, first.toolCallId)) {
-                continue;
-            }
-            List<TranscriptSegment> candidate = new ArrayList<>();
-            for (int i = start; i < timeline.size(); i++) {
-                TranscriptSegment segment = timeline.get(i);
-                if (segment.entryId != null && !segment.entryId.equals(entryId)) {
-                    break;
-                }
-                if ("tool".equals(segment.kind) && !hasTranscriptCall(calls, segment.toolCallId)) {
-                    break;
-                }
-                candidate.add(segment);
-                if (isCompleteTranscriptSegments(candidate, calls, text, reasoning, entryId)) {
-                    matches.add(List.copyOf(candidate));
-                    break;
-                }
+            List<TranscriptSegment> candidate = archivedCancelCandidateAt(timeline, start, entryId, calls, text,
+                    reasoning);
+            if (CollectionUtils.isNotEmpty(candidate)) {
+                matches.add(candidate);
             }
         }
         if (!isUniqueTranscriptSegmentGroup(matches)) {
             return Optional.empty();
         }
         return Optional.of(new ArchivedCancelSegments(transcriptSegmentViews(matches.getFirst())));
+    }
+
+    private static List<TranscriptSegment> archivedCancelCandidateAt(List<TranscriptSegment> timeline, int start,
+                                                                     String entryId,
+                                                                     List<TranscriptEntry.ToolCallView> calls,
+                                                                     String text, String reasoning) {
+        TranscriptSegment first = timeline.get(start);
+        if (first.entryId != null && ObjectUtils.notEqual(first.entryId, entryId)) {
+            return List.of();
+        }
+        if ("tool".equals(first.kind) && !hasTranscriptCall(calls, first.toolCallId)) {
+            return List.of();
+        }
+        List<TranscriptSegment> candidate = new ArrayList<>();
+        for (int i = start; i < timeline.size(); i++) {
+            TranscriptSegment segment = timeline.get(i);
+            if (segment.entryId != null && ObjectUtils.notEqual(segment.entryId, entryId)) {
+                break;
+            }
+            if ("tool".equals(segment.kind) && !hasTranscriptCall(calls, segment.toolCallId)) {
+                break;
+            }
+            candidate.add(segment);
+            if (isCompleteTranscriptSegments(candidate, calls, text, reasoning, entryId)) {
+                return List.copyOf(candidate);
+            }
+        }
+        return List.of();
     }
 
     /**
@@ -4669,24 +4709,34 @@ public class SseChatEmitter {
                                                                         List<TranscriptEntry.ToolCallView> calls, String text, String reasoning) {
         List<TranscriptSegment> candidate = new ArrayList<>();
         for (TranscriptSegment segment : timeline) {
-            if (segment.entryId != null || "tool".equals(segment.kind)) {
-                if (isCompleteTranscriptSegments(candidate, calls, text, reasoning, null)) {
-                    return candidate;
-                }
-                candidate.clear();
-            } else {
-                if (CollectionUtils.isNotEmpty(candidate) && candidate.getLast().messageBoundary) {
-                    if (isCompleteTranscriptSegments(candidate, calls, text, reasoning, null)) {
-                        return candidate;
-                    }
-                    if (candidate.getLast().kind.equals(segment.kind)) {
-                        candidate.clear();
-                    }
-                }
-                candidate.add(segment);
+            if (isTranscriptPlainCandidateComplete(candidate, segment, calls, text, reasoning)) {
+                return candidate;
             }
         }
         return isCompleteTranscriptSegments(candidate, calls, text, reasoning, null) ? candidate : null;
+    }
+
+    private static boolean isTranscriptPlainCandidateComplete(List<TranscriptSegment> candidate,
+                                                              TranscriptSegment segment,
+                                                              List<TranscriptEntry.ToolCallView> calls, String text,
+                                                              String reasoning) {
+        if (segment.entryId != null || "tool".equals(segment.kind)) {
+            if (isCompleteTranscriptSegments(candidate, calls, text, reasoning, null)) {
+                return true;
+            }
+            candidate.clear();
+            return false;
+        }
+        if (CollectionUtils.isNotEmpty(candidate) && candidate.getLast().messageBoundary) {
+            if (isCompleteTranscriptSegments(candidate, calls, text, reasoning, null)) {
+                return true;
+            }
+            if (Objects.equals(candidate.getLast().kind, segment.kind)) {
+                candidate.clear();
+            }
+        }
+        candidate.add(segment);
+        return false;
     }
 
     private static List<TranscriptSegment> transcriptToolCandidate(List<TranscriptSegment> timeline,
@@ -4696,6 +4746,36 @@ public class SseChatEmitter {
             log.debug("transcript tool candidate start calls={} expectedTextChars={} expectedReasoningChars={}",
                     calls.size(), StringUtils.length(text), StringUtils.length(reasoning));
         }
+        TranscriptToolRange range = locateTranscriptToolRange(timeline, calls);
+        if (range == null) {
+            return null;
+        }
+        boolean emptyContent = StringUtils.isEmpty(text) && StringUtils.isEmpty(reasoning);
+        int start = emptyContent ? range.first() : transcriptToolStart(timeline, range.first());
+        List<TranscriptSegment> candidate = new ArrayList<>();
+        if (!isTranscriptToolRangeCollected(timeline, candidate, start, range)) {
+            return null;
+        }
+        logTranscriptToolCandidateRange(start, range.last(), candidate);
+        if (isCompleteTranscriptSegments(candidate, calls, text, reasoning, null)) {
+            return candidate;
+        }
+        if (!emptyContent) {
+            candidate = expandTranscriptToolCandidate(timeline, candidate, calls, text, reasoning,
+                    range.expectedToolSegments(), range.last() + 1);
+        }
+        if (candidate == null || !isTranscriptCandidateComplete(candidate, calls, text, reasoning, correctionEvidence)) {
+            if (log.isDebugEnabled()) {
+                log.debug("transcript tool candidate incomplete summary={}",
+                        transcriptSegmentSummary(candidate));
+            }
+            return null;
+        }
+        return candidate;
+    }
+
+    private static TranscriptToolRange locateTranscriptToolRange(List<TranscriptSegment> timeline,
+                                                                 List<TranscriptEntry.ToolCallView> calls) {
         int first = -1;
         int last = -1;
         List<Integer> expectedToolSegments = new ArrayList<>(calls.size());
@@ -4711,34 +4791,25 @@ public class SseChatEmitter {
             first = first < 0 ? found : Math.min(first, found);
             last = Math.max(last, found);
         }
-        boolean emptyContent = StringUtils.isEmpty(text) && StringUtils.isEmpty(reasoning);
-        int start = emptyContent ? first : transcriptToolStart(timeline, first);
-        List<TranscriptSegment> candidate = new ArrayList<>();
-        for (int i = start; i <= last; i++) {
-            if (!addTranscriptCandidateSegment(candidate, timeline.get(i), i, expectedToolSegments)) {
+        return new TranscriptToolRange(first, last, expectedToolSegments);
+    }
+
+    private static boolean isTranscriptToolRangeCollected(List<TranscriptSegment> timeline,
+                                                          List<TranscriptSegment> candidate, int start,
+                                                          TranscriptToolRange range) {
+        for (int i = start; i <= range.last(); i++) {
+            if (!addTranscriptCandidateSegment(candidate, timeline.get(i), i, range.expectedToolSegments())) {
                 if (log.isDebugEnabled()) {
                     log.debug("transcript tool candidate rejected segment={} summary={}",
                             transcriptSegmentSummary(timeline.get(i)), transcriptSegmentSummary(candidate));
                 }
-                return null;
+                return false;
             }
         }
-        logTranscriptToolCandidateRange(start, last, candidate);
-        if (isCompleteTranscriptSegments(candidate, calls, text, reasoning, null)) {
-            return candidate;
-        }
-        if (!emptyContent) {
-            candidate = expandTranscriptToolCandidate(timeline, candidate, calls, text, reasoning,
-                    expectedToolSegments, last + 1);
-        }
-        if (candidate == null || !isTranscriptCandidateComplete(candidate, calls, text, reasoning, correctionEvidence)) {
-            if (log.isDebugEnabled()) {
-                log.debug("transcript tool candidate incomplete summary={}",
-                        transcriptSegmentSummary(candidate));
-            }
-            return null;
-        }
-        return candidate;
+        return true;
+    }
+
+    private record TranscriptToolRange(int first, int last, List<Integer> expectedToolSegments) {
     }
 
     private static void logTranscriptToolCandidateRange(int start, int last, List<TranscriptSegment> candidate) {
@@ -5665,56 +5736,66 @@ public class SseChatEmitter {
         // 读一次覆盖全部订阅者（取最小游标作下界），逐订阅者只投自己没见过的号。
         List<FrameStore.RawFrame> catchUp = catchUpFramesLocked(liveSeq);
         for (Subscription sub : this.subscribers) {
-            if (sub.closed || sub.terminating) {
-                // S3-1：生命周期回调已清理该订阅者（COW 快照与摘除的窄窗）—— 不再入队、不再抢 drain。
-                // 已置收尾意图（B1 收流 / 降级回放 / 合成终帧）的订阅者同理：终帧之后不得再入队新帧。
-                continue;
-            }
-            if (liveSeq <= 0L) {
-                // 心跳：没有业务号，直接投（补齐只对业务号有意义）。
-                // 回放期间也照投：心跳不带 seq，插在回放帧之间不破坏 seq 顺序（保活不能停）。
-                if (enqueueLive(sub, payload)) {
-                    kickDrain(sub);
-                } else {
-                    evict(sub, "live queue overflow (capacity " + this.queueCapacity + ")");
-                }
-                continue;
-            }
-            if (sub.replayActive) {
-                // 回放中的实时业务帧进入订阅私有有界缓冲，回放读到底后按 seq 升序补发；
-                // 直接入队会让更大的号排到尚未入队的回放帧之前（seq 乱序）。
-                bufferReplayLiveLocked(sub, liveSeq, payload, isTerminalFrameType(frameType));
-                if (!sub.closed) {
-                    kickDrain(sub);
-                }
-                continue;
-            }
-            if (liveSeq <= sub.wakeFloor) {
-                // 自唤醒（同步总线 / 进程内分发 / 本实例锁外发布）已经把这一帧投给本订阅者：
-                // 游标只在成功入队之后推进（onWake 与本分支同一口径），故"游标已过该号"等价于
-                // "这一帧已交付"；此处再投就会让订阅者收到同一个 seq 两次。
-                continue;
-            }
-            if (!deliverCatchUpLocked(sub, catchUp, liveSeq)) {
-                // 补不完整（批上限 / 队列容量）⇒ 本帧先不投：游标停在已交付处，
-                // 下一次唤醒或下一次扇出从这里继续 —— 绝不能越过中间号。
-                continue;
-            }
-            if (liveSeq <= sub.wakeFloor) {
-                // 补齐过程本身已经把本帧投出去了（归档里已有它）。
-                continue;
-            }
-            if (!enqueueLive(sub, payload)) {
-                // S2-1：溢出摘除 = 主动断连 —— 显式 complete 触发前端 onerror/onclose，
-                // 前端带 lastSeq 重挂走差量补发（seq 无洞），胜过静默丢帧。
-                evict(sub, "live queue overflow (capacity " + this.queueCapacity + ")");
-                continue;
-            }
-            // 本地已投递 ⇒ 本订阅者的游标推进（唤醒补帧的读下界取各订阅者最小值）。
-            sub.wakeFloor = Math.max(sub.wakeFloor, liveSeq);
-            kickDrain(sub);
+            fanOutFrameToSubscriberLocked(sub, payload, liveSeq, frameType, catchUp);
         }
         return liveSeq;
+    }
+
+    private void fanOutFrameToSubscriberLocked(Subscription sub, String payload, long liveSeq, String frameType,
+                                               List<FrameStore.RawFrame> catchUp) {
+        if (sub.closed || sub.terminating) {
+            // S3-1：生命周期回调已清理该订阅者（COW 快照与摘除的窄窗）—— 不再入队、不再抢 drain。
+            // 已置收尾意图（B1 收流 / 降级回放 / 合成终帧）的订阅者同理：终帧之后不得再入队新帧。
+            return;
+        }
+        if (liveSeq <= 0L) {
+            // 心跳：没有业务号，直接投（补齐只对业务号有意义）。
+            // 回放期间也照投：心跳不带 seq，插在回放帧之间不破坏 seq 顺序（保活不能停）。
+            if (enqueueLive(sub, payload)) {
+                kickDrain(sub);
+            } else {
+                evict(sub, "live queue overflow (capacity " + this.queueCapacity + ")");
+            }
+            return;
+        }
+        if (sub.replayActive) {
+            // 回放中的实时业务帧进入订阅私有有界缓冲，回放读到底后按 seq 升序补发；
+            // 直接入队会让更大的号排到尚未入队的回放帧之前（seq 乱序）。
+            bufferReplayLiveLocked(sub, liveSeq, payload, isTerminalFrameType(frameType));
+            if (!sub.closed) {
+                kickDrain(sub);
+            }
+            return;
+        }
+        deliverLiveFanOutLocked(sub, payload, liveSeq, catchUp);
+    }
+
+    private void deliverLiveFanOutLocked(Subscription sub, String payload, long liveSeq,
+                                         List<FrameStore.RawFrame> catchUp) {
+        if (liveSeq <= sub.wakeFloor) {
+            // 自唤醒（同步总线 / 进程内分发 / 本实例锁外发布）已经把这一帧投给本订阅者：
+            // 游标只在成功入队之后推进（onWake 与本分支同一口径），故"游标已过该号"等价于
+            // "这一帧已交付"；此处再投就会让订阅者收到同一个 seq 两次。
+            return;
+        }
+        if (!deliverCatchUpLocked(sub, catchUp, liveSeq)) {
+            // 补不完整（批上限 / 队列容量）⇒ 本帧先不投：游标停在已交付处，
+            // 下一次唤醒或下一次扇出从这里继续 —— 绝不能越过中间号。
+            return;
+        }
+        if (liveSeq <= sub.wakeFloor) {
+            // 补齐过程本身已经把本帧投出去了（归档里已有它）。
+            return;
+        }
+        if (!enqueueLive(sub, payload)) {
+            // S2-1：溢出摘除 = 主动断连 —— 显式 complete 触发前端 onerror/onclose，
+            // 前端带 lastSeq 重挂走差量补发（seq 无洞），胜过静默丢帧。
+            evict(sub, "live queue overflow (capacity " + this.queueCapacity + ")");
+            return;
+        }
+        // 本地已投递 ⇒ 本订阅者的游标推进（唤醒补帧的读下界取各订阅者最小值）。
+        sub.wakeFloor = Math.max(sub.wakeFloor, liveSeq);
+        kickDrain(sub);
     }
 
     /**
@@ -5949,34 +6030,46 @@ public class SseChatEmitter {
                 this.terminalFrameSeen.set(true);
                 terminalSeq = seq;
             }
-            for (Subscription sub : this.subscribers) {
-                if (sub.closed || sub.terminating) {
-                    continue;
-                }
-                if (sub.replayActive) {
-                    bufferReplayLiveLocked(sub, seq, next.payload(), isTerminalFrameType(next.type()));
-                    if (!sub.closed) {
-                        kickDrain(sub);
-                    }
-                    continue;
-                }
-                if (seq <= sub.wakeFloor) {
-                    continue;
-                }
-                if (!enqueueLive(sub, next.payload())) {
-                    evict(sub, "wake padding exceeds live queue capacity (capacity " + this.queueCapacity + ")");
-                    continue;
-                }
-                sub.wakeFloor = seq;
-                kickDrain(sub);
-            }
+            processWakeFrameLocked(next, seq);
             this.lastFanoutSeq.accumulateAndGet(seq, Math::max);
             from = Math.max(from, seq);
             processedUpTo = from;
         }
         completeSubscribersDeliveredThrough(terminalSeq);
+        processWakeContinuation(upperBoundSeq, page.readCount(), readFloor, processedUpTo);
+    }
+
+    private void processWakeFrameLocked(WakeFrame next, long seq) {
+        for (Subscription sub : this.subscribers) {
+            processWakeFrameForSubscriberLocked(sub, next, seq);
+        }
+    }
+
+    private void processWakeFrameForSubscriberLocked(Subscription sub, WakeFrame next, long seq) {
+        if (sub.closed || sub.terminating) {
+            return;
+        }
+        if (sub.replayActive) {
+            bufferReplayLiveLocked(sub, seq, next.payload(), isTerminalFrameType(next.type()));
+            if (!sub.closed) {
+                kickDrain(sub);
+            }
+            return;
+        }
+        if (seq <= sub.wakeFloor) {
+            return;
+        }
+        if (!enqueueLive(sub, next.payload())) {
+            evict(sub, "wake padding exceeds live queue capacity (capacity " + this.queueCapacity + ")");
+            return;
+        }
+        sub.wakeFloor = seq;
+        kickDrain(sub);
+    }
+
+    private void processWakeContinuation(long upperBoundSeq, int readCount, long readFloor, long processedUpTo) {
         boolean maybeMore = upperBoundSeq <= 0L
-                ? page.readCount() >= wakeBatchLimit()
+                ? readCount >= wakeBatchLimit()
                 : upperBoundSeq > processedUpTo;
         if (maybeMore && processedUpTo > readFloor) {
             scheduleWakeContinuation(upperBoundSeq, processedUpTo);
@@ -6389,10 +6482,7 @@ public class SseChatEmitter {
      * 队列空但回放未读到底时，按页续读（{@link #advanceReplay}，单拍页数也有界）。
      */
     private boolean drainFrames(Subscription sub, long sliceDeadline, int frameBudget, int replayPages) {
-        while (true) {
-            if (sub.closed) {
-                break;
-            }
+        while (!sub.closed) {
             if (this.writeBudget.isBudgeted() && consumeInterruptAndEvict(sub)) {
                 // 中断只在<b>帧边界</b>处理（drain 拍首、尚未取帧/提交写）：摘除 + 收尾。
                 return true;
@@ -6404,15 +6494,10 @@ public class SseChatEmitter {
             QueuedFrame frame = sub.queue.poll();
             if (frame == null) {
                 // P1-06：队空才续读回放；一页/一批都有界，页数也按单拍上限收敛。
-                if (!sub.replayActive || replayPages >= REPLAY_PAGES_PER_BEAT) {
-                    break;
-                }
-                replayPages++;
-                if (advanceReplay(sub)) {
-                    continue;
-                }
-                if (sub.replayActive) {
-                    // 本页全部被过滤（心跳/孤儿）等无入队情形：继续读下一页，页数仍受本拍上限约束。
+                DrainReplayStep replay = drainReplayWhenEmpty(sub, replayPages);
+                replayPages = replay.replayPages();
+                if (replay.outcome() == DrainReplayOutcome.ADVANCE) {
+                    // advanceReplay 成功或本页全部被过滤（心跳/孤儿）等无入队情形：继续读下一页，页数仍受本拍上限约束。
                     continue;
                 }
                 break;
@@ -6422,18 +6507,54 @@ public class SseChatEmitter {
             }
             // 注意：identityDegradedQueued <b>不在此递减</b> —— 该帧可能正在异步写（writeInFlight），
             // 期间其他身份闸（resume/submitDrain）仍须看到"降级终帧许可"；订阅者收尾时统一归零。
-            if (this.writeBudget.isBudgeted()) {
-                // I3：异步写出 —— 本线程立即交还（不 future.get 等 15s），
-                // 由写出完成回调继续下一帧；drain 独占权保持（suspended 时不走 finishDrain）。
-                beginBudgetedWrite(sub, frame);
+            DrainWriteOutcome writeOutcome = drainQueuedFrame(sub, frame);
+            if (writeOutcome == DrainWriteOutcome.SUSPENDED) {
                 return true;
             }
-            if (!writeFrameDirect(sub, frame.payload)) {
+            if (writeOutcome == DrainWriteOutcome.STOP) {
                 return false;
             }
             frameBudget--;
         }
         return false;
+    }
+
+    private DrainReplayStep drainReplayWhenEmpty(Subscription sub, int replayPages) {
+        if (!sub.replayActive || replayPages >= REPLAY_PAGES_PER_BEAT) {
+            return new DrainReplayStep(DrainReplayOutcome.STOP, replayPages);
+        }
+        int nextReplayPages = replayPages + 1;
+        if (advanceReplay(sub)) {
+            return new DrainReplayStep(DrainReplayOutcome.ADVANCE, nextReplayPages);
+        }
+        if (sub.replayActive) {
+            return new DrainReplayStep(DrainReplayOutcome.ADVANCE, nextReplayPages);
+        }
+        return new DrainReplayStep(DrainReplayOutcome.STOP, nextReplayPages);
+    }
+
+    private DrainWriteOutcome drainQueuedFrame(Subscription sub, QueuedFrame frame) {
+        if (this.writeBudget.isBudgeted()) {
+            // I3：异步写出 —— 本线程立即交还（不 future.get 等 15s），
+            // 由写出完成回调继续下一帧；drain 独占权保持（suspended 时不走 finishDrain）。
+            beginBudgetedWrite(sub, frame);
+            return DrainWriteOutcome.SUSPENDED;
+        }
+        if (!writeFrameDirect(sub, frame.payload)) {
+            return DrainWriteOutcome.STOP;
+        }
+        return DrainWriteOutcome.WRITTEN;
+    }
+
+    private record DrainReplayStep(DrainReplayOutcome outcome, int replayPages) {
+    }
+
+    private enum DrainReplayOutcome {
+        ADVANCE, STOP
+    }
+
+    private enum DrainWriteOutcome {
+        WRITTEN, SUSPENDED, STOP
     }
 
     private void drain(Subscription sub) {
