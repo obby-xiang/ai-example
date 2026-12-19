@@ -12,16 +12,17 @@ import { createPinia, setActivePinia } from 'pinia'
 import {
   executeFrontendTool,
   makeExecution,
+  PAGE_READY_TIMEOUT_MS,
   registerFrontendToolExecutor,
-  unregisterFrontendToolExecutor,
-  waitForPageReady
+  unregisterFrontendToolExecutor
 } from '@/utils/frontend-tools'
 import { registerPageHandler, unregisterPageHandler, useWorkspaceStore } from '@/stores/workspace'
+import { useTaskStore } from '@/stores/task'
 import type { FrontendToolExecution } from '@/types/tools'
 
-// 桩掉真实路由：open_page 契约动作只要求 router.push 结算（本用例测的是**其后**的
-// waitForPageReady 上界，不是导航本身）；真实 router 会懒加载向导路由 chunk（SpreadJS），
-// 在 jsdom 下把用例拖过 5s 超时，与断言目标无关。
+// 桩掉真实路由：restore_task 契约动作只要求 router.push 结算（本用例测的是**其后**的
+// 任务身份等待（isTaskIdentityBoundWithinTimeout → pollUntilReady）最后一拍与上界，不是导航本身）；
+// 真实 router 会懒加载向导路由 chunk（SpreadJS），在 jsdom 下把用例拖过 5s 超时，与断言目标无关。
 vi.mock('@/router', () => ({
   default: { push: async () => undefined },
   ROUTE_NAMES: new Proxy({}, { get: (_target, key) => String(key) })
@@ -181,29 +182,37 @@ describe('A-04 新规：navigate_to(export) 路由已结算 ⇒ 成功（页面�
   })
 })
 
-describe('pollUntilReady 终点口径（frontend-tools）：到点后的最后一拍现场就绪 ⇒ 按成功处理', () => {
-  it('到点那一拍仍是旧值、delay(0) 之后的一拍已就绪 ⇒ waitForPageReady 返回 true，且上界不延长', async () => {
-    // 现场（实测形态）：8.000s 读到 false、页面约 8.0–8.13s 才就绪 —— 判定若只用"到点那一拍"，
-    // 页面正好落在 deadline 与回执之间的空档里。本回归把这一拍做成可控：
-    // 到点前恒未就绪；到点后的第一次读仍是旧值；紧接着（delay(0) 之后）的那次读已经就绪。
-    const TIMEOUT_MS = 200
+describe('pollUntilReady 终点口径（frontend-tools）：任务身份等待到点后的最后一拍现场就绪 ⇒ 按成功处理', () => {
+  it('到点那一拍仍是旧值、delay(0) 之后的一拍已满足任务身份 ⇒ restore_task 成功，且上界不延长', async () => {
+    // 现场（实测形态）：8.000s 读到未绑定、任务身份约 8.0–8.13s 才落位 —— 判定若只用"到点那一拍"，
+    // 绑定正好落在 deadline 与回执之间的空档里。本回归把这一拍做成可控：
+    // 到点前恒未绑定；到点后的第一次读仍是旧值；紧接着（delay(0) 之后）的那次读已经绑定。
+    const TIMEOUT_MS = PAGE_READY_TIMEOUT_MS
+    const taskId = 7
     const workspace = useWorkspaceStore()
-    const startedAt = Date.now()
+    useTaskStore().knownTaskTypes[String(taskId)] = 'EXPORT'
+    let startedAt = 0
     let observesAfterDeadline = 0
-    Object.defineProperty(workspace, 'pageId', {
+    Object.defineProperty(workspace, 'taskId', {
       configurable: true,
-      get(): string {
-        if (Date.now() < startedAt + TIMEOUT_MS) return 'import'
+      get(): string | null {
+        if (Date.now() < startedAt + TIMEOUT_MS) return null
         observesAfterDeadline += 1
-        return observesAfterDeadline === 1 ? 'import' : 'tasks'
+        return observesAfterDeadline === 1 ? null : String(taskId)
       }
     })
-
-    const pending = waitForPageReady('tasks', TIMEOUT_MS)
-    await vi.advanceTimersByTimeAsync(TIMEOUT_MS) // 到点那一拍（到点前恒未就绪，故这一拍仍是旧值）
+    startedAt = Date.now()
+    const pending = executeFrontendTool({
+      name: 'restore_task',
+      args: { taskId },
+      budgetMs: TIMEOUT_MS + 5_000
+    })
+    await vi.advanceTimersByTimeAsync(TIMEOUT_MS) // 到点那一拍（到点前恒未绑定，故这一拍仍是旧值）
     await vi.advanceTimersByTimeAsync(1) // 让到点后结算的那一拍（delay(0)）跑完
 
-    await expect(pending).resolves.toBe(true)
+    const execution = await pending
+    expect(execution.outcome).toBe('ok')
+    expect(execution.result).toBe(`已打开任务 #${taskId}`)
     expect(observesAfterDeadline).toBe(2) // 到点一拍 + 结算后的最后一拍
     // 上界不延长：多花的是"结算一拍"的 1ms，不是一个轮询间隔（50ms），更没有重试
     expect(Date.now() - startedAt).toBeLessThanOrEqual(TIMEOUT_MS + 1)

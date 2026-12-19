@@ -272,6 +272,51 @@
         "unicode-stream-parsing": { "status": "not-affected", "reason": "逐语句复核：本批仅等价抽取方法，不涉及 UTF-8 编解码、代理对/字素簇截断、SSE 流解析、JSON 解析或分页游标；StringUtils.length(terminalText.fullText()) 与既有模型/帧调用未改。" },
         "verification-review": { "status": "checked", "reason": "逐文件逐语句复核最终暂存 1 个生产文件（DIFF.patch 1 文件 49+/34-，sha256 8a622452...；git apply --check --cached 与 apply --cached 均 EXIT 0；staged diff 与 DIFF.patch 逐字节一致；git diff --cached --check EXIT 0；目标 SHA256 与 logs/10-final-sha256.txt 一致；33 项 dirty 快照前后 33/33 OK 未夹带前端旧内容/测试/未跟踪项）：29 类 325 tests baseline/final 均 11F+57E+0 skipped、exit 1 非全绿；重建 68 真实 ID（57E+11F）baseline/final/XML 三方一致且 diff 0 字节（SHA 6a03b5c4...），4 对旧解析错配已纠正；编译 391 源文件 exit 0、Reformat ok 无差异、Checkstyle 0 violations、PMD pmd:pmd exit 0 43 条全 ReturnEmpty（pmd:check exit 1 非全绿）、方法 32/9/24≤50；拆分前 PMD 基线快照缺失保留为 Minor；独立 DeepSeek agent-1738 与 K3.1 Pro agent-1962 均 APPROVED（Critical/Important=0）；全量后端测试/真实服务/Redis Cluster/模型/E2E/package/clean/CI/提交后回归均 NOT_RUN。" }
       }
+    },
+    {
+      "fingerprint": "sha256:a5dcd4add3838afa43a51cdde17552564a09470404346ae5e16ca56a78385805",
+      "status": "reviewed",
+      "reason": "C4 waitForPageReady 删除提交门禁：当前日期 2026-12-19 同日追加记录（当前 ledger 既有 2 条 2026-12-19 记录为父逻辑历史严格前缀，本条追加为同日第 3 条；archiveIndex 保持 32 条、最后为 2026-12-18 count=22，历史归档字节未改，同日无需新增归档）。对已 APPROVED 的 DIFF.patch（frontend/src/utils/frontend-tools.ts 与 frontend/tests/frontend-tool-outcome.spec.ts，2 files changed, 33 insertions(+), 48 deletions(-)，DIFF.patch sha256 18c20ba045884b69343b48fccae391d0a20687a7f0fc8dc70c5476d53d486759、DIFF.stat sha256 ca47bc6bb432205bb717ab03f2e3d2769c5bcf2e66d13d9660e741383959321f）在主仓 index 先 git apply --check --cached EXIT 0 再 git apply --cached EXIT 0 精确暂存，未使用 git add -A/.；主仓 HEAD f8489672c165918ba58c4d5951528bf09169ff9c=origin/main；暂存仅 DIFF.patch 2 文件与强制 ledger；暂存 2 文件 diff 与 DIFF.patch 逐字节一致，git diff --cached --check EXIT 0。v4 covered 仅 1 个生产文件 frontend/src/utils/frontend-tools.ts，frontend/tests/frontend-tool-outcome.spec.ts 作为测试代码 excluded，ledger 自身排除，specChanges=[]。删除证据：waitForPageReady 原签名 export async function waitForPageReady(page: WorkspacePageId, timeoutMs = PAGE_READY_TIMEOUT_MS): Promise<boolean>，frontend/src 除定义及 waitForTaskBound JSDoc 三处文字引用外无 import/调用、无动态/字符串/模板/store 消费；删除函数及自身 JSDoc，同步清理 waitForTaskBound JSDoc 三处对已删除符号的引用；保留 pollUntilReady/PAGE_READY_PROBES/PAGE_READY_TIMEOUT_MS/waitForTaskBound/canWaitForTaskDetailApplied/isTaskIdentityBoundWithinTimeout 及其生产调用方，无新增生产 API、无改名桥或兼容包装，其他调试导出未动；测试等待断言迁移至唯一生产入口 restore_task → runRestoreTask → isTaskIdentityBoundWithinTimeout → pollUntilReady，保留并增强 outcome=ok/result=已打开任务 #7/observesAfterDeadline=2/硬上界 TIMEOUT_MS+1 断言，未删除或降低断言；当前生产行为无变化、无功能逻辑变化。验证证据（施工与独立审查既有日志，提交门禁未重跑）：26 个直接导入 @/utils/frontend-tools 的 spec / 283 tests，baseline 与 final 均 exit 1、Test Files 15 failed | 11 passed (26)、Tests 56 failed | 227 passed (283) 非全绿，完整失败 ID 56 条 SHA-256 均 7a5bf8e2cdfdfec573f73f850246d2daa69c62e9e9163391308cb83f620335aa、cmp 一致、02-failids.diff 为 0 字节；目标 frontend-tool-outcome.spec.ts baseline/final 均 11 tests passed（目标 11/11）；node node_modules/vue-tsc/bin/vue-tsc.js --noEmit exit 0（日志空）；node node_modules/eslint/bin/eslint.js src exit 0（日志空）；node scripts/build.mjs exit 0（✓ built in 1m 24s）；独立 DeepSeek 静态审查 agent-1738 APPROVED（Critical/Important/Minor=0），独立 K3.1 Pro 终审 agent-1967 APPROVED（SPEC_PASS/QUALITY_PASS=YES，Critical/Important/Minor=0）；全量前端测试、后端测试/编译、E2E/浏览器、真实 Redis/Cluster/服务/模型、IDEA Reformat/Inspect、package/clean/CI、提交后回归均 NOT_RUN。主仓既有 248 项 dirty/未跟踪快照前后 248/248 OK 未触碰，未夹带 C1/C3 后端修改、C2 前端修改、主仓 dirty、dist 或未跟踪项。",
+      "reviewedAt": "2026-12-19T10:52:38+08:00",
+      "reviewer": "agent-370 / DeepSeek/deepseek-flash（提交门禁执行者；独立 DeepSeek 静态审查 agent-1738 APPROVED，独立 K3.1 Pro 终审 agent-1967 APPROVED）",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "frontend/src/utils/frontend-tools.ts",
+          "status": "checked",
+          "reason": "删除无生产调用的 export async function waitForPageReady 及自身 JSDoc（原 :865-886）；同步清理 waitForTaskBound JSDoc 三处文字引用；frontend/src 无 import/调用、无动态/模板/store 消费；pollUntilReady/PAGE_READY_PROBES/PAGE_READY_TIMEOUT_MS/waitForTaskBound/canWaitForTaskDetailApplied/isTaskIdentityBoundWithinTimeout 及生产调用方实现未变；无新增生产 API 或改名桥，无功能逻辑变化。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "仅删除无生产调用导出与其 JSDoc；未新增或升级依赖、未改 package.json/yarn.lock 或复用库；测试迁移复用既有 restore_task/PAGE_READY_TIMEOUT_MS 与任务 store 类型缓存。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "前端移除无生产消费者的 waitForPageReady 导出并清理 JSDoc 文本引用；未新增生产 API 或兼容包装；测试文件未格式化；vue-tsc --noEmit exit 0、eslint src exit 0、build exit 0（✓ built in 1m 24s）；生产文件 diff 4+/28-、测试 29+/20-。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "被删函数无日志/catch 逻辑变化；删除的导出无生产调用，不影响现有异常与日志路径；测试迁移保留超时上界与到点最后一拍观察断言，未新增日志拼接或敏感信息。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "无 UI 交互、文案或 i18n 改动；被删导出无模板/store 消费，restore_task/navigate_to 等用户可见行为与失败/降级语义未变；测试仅迁移到既有生产任务身份等待入口。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改 HTTP/JSON/SSE/Redis/持久化/状态机/并发/超时实现；pollUntilReady 与 PAGE_READY_TIMEOUT_MS 保留原实现及调用方，仅删除无生产消费者的导出。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批不涉及 UTF-8/Unicode 截断、字素簇、SSE 流解析、JSON 解析或分页游标处理，无相关字符串或解析逻辑变化。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 复核最终暂存 2 文件 + ledger：git apply --check --cached 与 apply --cached EXIT 0；staged 2 文件 diff 与 DIFF.patch 逐字节一致（sha256 18c20ba0...）；git diff --cached --check EXIT 0；v4 covered=1（frontend/src/utils/frontend-tools.ts），frontend/tests/frontend-tool-outcome.spec.ts 作为测试 excluded，ledger 排除；26 文件/283 tests baseline/final 均 Test Files 15 failed | 11 passed、Tests 56 failed | 227 passed、exit 1 非全绿，56 条失败 ID 两份 SHA-256 均 7a5bf8e2...、diff 0 字节；目标 frontend-tool-outcome.spec.ts 11/11；typecheck/lint/build exit 0；主仓既有 248 项 dirty/未跟踪快照前后 248/248 OK；独立 DeepSeek agent-1738 与 K3.1 Pro agent-1967 均 APPROVED 全 0；全量前端/后端测试、E2E/浏览器、真实服务/Redis/模型、package/clean/CI、提交后回归 NOT_RUN。"
+        }
+      }
     }
   ]
 }

@@ -863,29 +863,6 @@ async function pollUntilReady<T>(
 }
 
 /**
- * 等待目标页面就绪。
- *
- * 竞态：同一轮里模型先 `navigate_to(export, taskId)` 再执行依赖该页面的
- * 动作 —— 前者只是 `router.push`，目标组件要等异步路由解析 + onMounted 才注册 handler；
- * 后者若在那之前执行，会落到"页面不支持该动作"的 degraded 分支，模型据此误判
- * "这条路走不通"（而界面上明明可以）。
- *
- * @returns true = 目标页面已就绪；false = 上界内未就绪（按最后一拍现场判，见 {@link pollUntilReady}）
- */
-export async function waitForPageReady(page: WorkspacePageId, timeoutMs = PAGE_READY_TIMEOUT_MS): Promise<boolean> {
-    const probes = PAGE_READY_PROBES[page]
-    return await pollUntilReady(
-        () => {
-            const workspace = useWorkspaceStore()
-            return workspace.pageId === page
-                && (isEmpty(probes) || probes.some((name) => getPageHandler(name) !== null))
-        },
-        (ready) => ready,
-        timeoutMs
-    )
-}
-
-/**
  * 任务详情就绪探针：页面把"详情已应用"登记成一个**只读** handler（返回布尔）。
  *
  * 为什么"页面挂载 + 任务绑定"还不够：`restore_task` / 同页绑定只同步写 `workspace.taskId`，
@@ -952,17 +929,16 @@ export interface TaskBindWaitResult {
 /**
  * 等待"目标页面就绪 **且** 任务已绑定 **且** 任务详情已应用"。
  *
- * 为什么 `waitForPageReady` 不够：它的判据只有"页面 id + 能力 handler"，
- * 而 `navigate_to(page, taskId)` 经 `restore_task` **只改路由 query**。目标向导页
- * 已挂载时（同一路由记录下组件不重建、onMounted 不再执行），handler 早就注册着，
- * 于是 waitForPageReady 立刻返回 true，`workspace.taskId` 却仍是 null ——
+ * 只看页面 id 与能力 handler 不够：`navigate_to(page, taskId)` 经 `restore_task`
+ * **只改路由 query**。目标向导页已挂载时（同一路由记录下组件不重建、onMounted 不再执行），
+ * handler 早就注册着，于是只看页面的等待会立刻返回 true，`workspace.taskId` 却仍是 null ——
  * 紧随其后的任务作用域动作被 needsTask 判成"当前没有进行中的任务"。
  *
  * 为什么"任务已绑定"还不够：绑定是**同步**写 `workspace.taskId` 的，详情仍在路上 ——
  * 此时放行即让后续动作打在"空选中集 / 未恢复的条件"上（见 {@link TASK_DETAIL_READY_PROBES}）。
  * 详情维度由页面自报，**不等**定义列表 / 结果文件 / 作业 / SpreadJS / 编辑器。
  *
- * 超时口径与 `waitForPageReady` 一致（默认 {@link PAGE_READY_TIMEOUT_MS}，轮询 50ms），
+ * 超时口径与任务身份等待一致（默认 {@link PAGE_READY_TIMEOUT_MS}，轮询 50ms），
  * **不无限等**：到点后的**最后一拍现场**如实返回三维现状（见 {@link pollUntilReady}）。
  *
  * 该函数保留为**显式同步工具**；导航主链（`navigate_to` / `restore_task`）已不再以它为成功判据 ——
