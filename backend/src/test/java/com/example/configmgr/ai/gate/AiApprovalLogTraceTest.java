@@ -8,9 +8,14 @@ import com.example.configmgr.ai.observe.AiTrace;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunRegistry;
+import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SseChatEmitter;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
+import com.example.configmgr.export.filter.ExportFilterDraftStore;
+import com.example.configmgr.export.filter.ExportJobInput;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -26,6 +31,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
@@ -50,7 +56,18 @@ class AiApprovalLogTraceTest {
 
 	private static final String RUN_ID = "run-approval-log";
 
+	private static final String SESSION_ID = "s-approval-log";
+
 	private static final String TOOL_CALL_ID = "call-approval-1";
+
+	private static final long TASK_ID = 7L;
+
+	private static final long REVISION = 4L;
+
+	private static final List<ExportJobInput.Item> EXPORT_ITEMS = List.of(new ExportJobInput.Item("CURRENCY",
+			Map.of("code", "CNY", "name", "旧名称")));
+
+	private static final ObjectMapper MAPPER = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	private final RunStore store = mock(RunStore.class);
 
@@ -73,6 +90,10 @@ class AiApprovalLogTraceTest {
 
 	private final SseChatEmitter emitter = mock(SseChatEmitter.class);
 
+	private final ExportFilterDraftStore draftStore = mock(ExportFilterDraftStore.class);
+
+	private final ToolPreflightService preflight = mock(ToolPreflightService.class);
+
 	private final ConfirmGate gate = new ConfirmGate(this.store, this.registry, new AiProperties(),
 			this.cancellations, this.beacon, List.of());
 
@@ -80,8 +101,11 @@ class AiApprovalLogTraceTest {
 
 	private final ListAppender<ILoggingEvent> appender = new ListAppender<>();
 
+	private RequestContextUtils.SafeCloseable identity;
+
 	@BeforeEach
 	void setUp() {
+		this.identity = RequestContextUtils.useContext(1L, 101L);
 		AiTrace.clear();
 		this.appender.start();
 		this.traceLogger.addAppender(this.appender);
@@ -89,12 +113,36 @@ class AiApprovalLogTraceTest {
 		when(this.cancellations.cancelState(RUN_ID)).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.cancellations.onCancel(anyString(), any(Runnable.class))).thenReturn(() -> {
 		});
+		RunSnapshot snapshot = new RunSnapshot();
+		snapshot.setRunId(RUN_ID);
+		snapshot.setSessionId(SESSION_ID);
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
+		when(this.store.get(RUN_ID)).thenReturn(snapshot);
+		ExportFilterDraftStore.Draft current = new ExportFilterDraftStore.Draft(EXPORT_ITEMS, REVISION);
+		when(this.draftStore.read(SESSION_ID, RUN_ID)).thenReturn(current);
+		when(this.draftStore.write(eq(SESSION_ID), eq(RUN_ID), anyList()))
+			.thenAnswer(invocation -> new ExportFilterDraftStore.Draft(invocation.getArgument(2), REVISION + 1L));
+		when(this.draftStore.confirm(SESSION_ID, RUN_ID, TOOL_CALL_ID))
+			.thenReturn(new ExportFilterDraftStore.Draft(EXPORT_ITEMS, REVISION + 1L));
+		when(this.preflight.inspect(anyString(), anyString(), any(), any())).thenReturn(
+			new ToolPreflightService.PreflightReport(true, Map.of(), List.of(), "valid", null, "", null, "valid"));
+		doAnswer(invocation -> {
+			PendingToolCall target = invocation.getArgument(0);
+			ExportFilterDraftStore.Draft draft = invocation.getArgument(2);
+			target.setArguments(ToolPreflightService.confirmedExportArguments(target.getArguments(), draft));
+			target.setPreflight(Map.of("target", Map.of("taskId", TASK_ID)));
+			return null;
+		}).when(this.preflight).refreshConfirmedExport(any(PendingToolCall.class), any(), any(), any());
+		this.gate.setExportFilterDraftStore(this.draftStore);
+		this.gate.setPreflight(this.preflight);
 	}
 
 	@AfterEach
 	void tearDown() {
 		this.traceLogger.detachAppender(this.appender);
 		AiTrace.clear();
+		this.identity.close();
 	}
 
 	@Test
@@ -113,7 +161,11 @@ class AiApprovalLogTraceTest {
 			return null;
 		}).when(this.emitter).confirmRequest(any(PendingToolCall.class));
 
-		Thread waiter = new Thread(() -> this.gate.awaitDecision(RUN_ID, pending()), "approval-suspend-probe");
+		Thread waiter = new Thread(() -> {
+			try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+				this.gate.awaitDecision(RUN_ID, pending());
+			}
+		}, "approval-suspend-probe");
 		waiter.setDaemon(true);
 		waiter.start();
 		try {
@@ -145,7 +197,8 @@ class AiApprovalLogTraceTest {
 		when(this.store.tryRecordDecision(RUN_ID, TOOL_CALL_ID, PendingToolCall.APPROVED))
 			.thenReturn(new RunStore.DecisionClaim(true, PendingToolCall.APPROVED));
 
-		ConfirmGate.Submission submission = this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, "批准执行");
+		ConfirmGate.Submission submission = this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, "批准执行",
+				exportInput());
 
 		assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
 		String line = line("approval_decided");
@@ -178,7 +231,7 @@ class AiApprovalLogTraceTest {
 		// 挂起批次已登记 ⇒ 决策时刻 - 挂起开始 = suspendMs
 		this.gate.arm(RUN_ID, List.of(TOOL_CALL_ID));
 
-		this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, "批准执行");
+		this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, "批准执行", exportInput());
 
 		String line = line("approval_decided");
 		assertThat(line).contains("kind=confirm").contains("timeoutS=none");
@@ -243,8 +296,28 @@ class AiApprovalLogTraceTest {
 		pending.setName("start_export");
 		pending.setKind(PendingToolCall.KIND_CONFIRM);
 		pending.setStatus(PendingToolCall.PENDING);
-		pending.setArguments("{\"taskId\":\"t-1\"}");
+		pending.setArguments(exportArguments());
 		return pending;
+	}
+
+	private static ExportJobInput exportInput() {
+		return new ExportJobInput(TASK_ID, EXPORT_ITEMS, REVISION,
+				ToolPreflightService.exportFingerprint(TASK_ID, EXPORT_ITEMS));
+	}
+
+	private static String exportArguments() {
+		try {
+			Map<String, Object> schema = Map.of("defCode", "CURRENCY", "defName", "货币字典", "fields", List.of(
+					Map.of("key", "code", "label", "编码", "control", "EXACT_TEXT", "required", false),
+					Map.of("key", "name", "label", "名称", "control", "FUZZY_TEXT", "required", false)));
+			Map<String, Object> arguments = Map.of("taskId", TASK_ID, "items", EXPORT_ITEMS,
+					"currentValues", EXPORT_ITEMS, "schema", List.of(schema), "revision", REVISION, "fingerprint",
+					ToolPreflightService.exportFingerprint(TASK_ID, EXPORT_ITEMS));
+			return MAPPER.writeValueAsString(arguments);
+		}
+		catch (Exception ex) {
+			throw new IllegalStateException("Failed to build export approval fixture", ex);
+		}
 	}
 
 	private static PendingToolCall copyOf(PendingToolCall source) {

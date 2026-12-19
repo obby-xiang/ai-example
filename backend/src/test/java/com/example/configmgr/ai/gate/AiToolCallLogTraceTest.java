@@ -17,6 +17,7 @@ import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolMeta;
 import com.example.configmgr.ai.tool.ToolRegistry;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -91,8 +92,11 @@ class AiToolCallLogTraceTest {
 
 	private final ListAppender<ILoggingEvent> appender = new ListAppender<>();
 
+	private RequestContextUtils.SafeCloseable identity;
+
 	@BeforeEach
 	void setUp() {
+		this.identity = RequestContextUtils.useContext(1L, 101L);
 		AiTrace.clear();
 		this.appender.start();
 		this.traceLogger.addAppender(this.appender);
@@ -116,6 +120,7 @@ class AiToolCallLogTraceTest {
 	void tearDown() {
 		this.traceLogger.detachAppender(this.appender);
 		AiTrace.clear();
+		this.identity.close();
 	}
 
 	@Test

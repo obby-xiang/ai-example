@@ -4,6 +4,7 @@ import com.example.configmgr.ai.run.TestRunRegistryFactory;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import com.example.configmgr.ai.config.AiConfigService;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.AiProviderRegistry;
 import com.example.configmgr.ai.config.ProviderRuntime;
@@ -44,7 +45,9 @@ import java.util.concurrent.ScheduledExecutorService;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -137,6 +140,13 @@ class AiTurnLogTraceTest {
 		when(this.providerRegistry.current()).thenReturn(this.runtime);
 		when(this.providerRegistry.tryCurrent()).thenReturn(Optional.of(this.runtime));
 		when(this.providerRegistry.target(any())).thenReturn(Optional.empty());
+		when(this.providerRegistry.target(any(), eq("test-model"))).thenReturn(Optional.of(
+				new AiConfigService.ChatTarget(
+						new AiConfigService.ResolvedProvider(null, "test-provider", "http://localhost",
+								"/chat/completions", "test-model", "", "fp", false),
+						"test-model")));
+		when(this.providerRegistry.forFrozenRequest(any(), eq("test-model"), any(), any(), anyBoolean(), any()))
+			.thenReturn(this.runtime);
 		when(this.toolRegistry.forContext(any(AiContext.class))).thenReturn(List.of());
 		when(this.cancellations.cancelState(anyString())).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.cancellations.onCancel(anyString(), any(Runnable.class))).thenReturn(() -> {
@@ -144,6 +154,7 @@ class AiTurnLogTraceTest {
 		when(this.chatClient.prompt()).thenReturn(this.requestSpec);
 		when(this.requestSpec.stream()).thenReturn(this.streamSpec);
 		when(this.streamSpec.chatResponse()).thenAnswer(invocation -> this.upstream.get());
+		when(this.chatModel.stream(any(Prompt.class))).thenAnswer(invocation -> this.upstream.get());
 		when(this.chatMemory.get(anyString())).thenReturn(List.of());
 		when(this.contextBuilder.buildContextMessage(any(AiContext.class))).thenReturn("");
 		this.watchdogExecutor = Executors.newSingleThreadScheduledExecutor(runnable -> {
@@ -380,6 +391,13 @@ class AiTurnLogTraceTest {
 	/** 续跑入口（{@code runtime.chatModel().stream(...)} 直连，不经 ChatClient）。 */
 	private void runResumedTurn() {
 		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
+		snapshot.setModelId("test-model");
+		snapshot.setProviderId(null);
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
+		long now = System.currentTimeMillis();
+		snapshot.setCreatedAtMs(now);
+		snapshot.setTurnStartedAtMs(now - 1L);
 		snapshot.setContext(AiContext.empty().toMap());
 		this.store.save(snapshot);
 		when(this.chatModel.stream(any(Prompt.class)))
