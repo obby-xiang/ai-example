@@ -442,7 +442,7 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
                 || inner.indexOf('}', 1) != inner.length() - 1) {
             return null;
         }
-        return unescapeId(inner.substring(1, inner.length() - 1));
+        return unescapeId(StringUtils.substring(inner, 1, inner.length() - 1));
     }
 
     /**

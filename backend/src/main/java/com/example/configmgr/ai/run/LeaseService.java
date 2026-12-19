@@ -1664,18 +1664,8 @@ public class LeaseService {
      * <b>确实同槽</b>（{@link #acquire(String, String, Duration, String)} 的入口闸）。
      */
     static String hashTagOf(String key) {
-        if (key == null) {
-            return null;
-        }
-        int open = key.indexOf('{');
-        if (open < 0) {
-            return null;
-        }
-        int close = key.indexOf('}', open + 1);
-        if (close <= open + 1) {
-            return null;
-        }
-        return key.substring(open, close + 1);
+        String tag = StringUtils.substringBetween(key, "{", "}");
+        return StringUtils.isEmpty(tag) ? null : "{" + tag + "}";
     }
 
     /**

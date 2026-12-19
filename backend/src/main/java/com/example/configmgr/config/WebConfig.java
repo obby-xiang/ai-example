@@ -105,10 +105,9 @@ public class WebConfig implements WebMvcConfigurer {
     }
 
     private static boolean isAnyHostPattern(String pattern) {
-        int schemeSeparator = Strings.CS.indexOf(pattern, "://");
-        String hostAndPort = schemeSeparator < 0 ? pattern : StringUtils.substring(pattern, schemeSeparator + 3);
-        int portSeparator = Strings.CS.lastIndexOf(hostAndPort, ":");
-        String host = portSeparator < 0 ? hostAndPort : StringUtils.substring(hostAndPort, 0, portSeparator);
+        String hostAndPort = Strings.CS.contains(pattern, "://")
+                ? StringUtils.substringAfter(pattern, "://") : pattern;
+        String host = StringUtils.substringBeforeLast(hostAndPort, ":");
         if (!Strings.CS.contains(host, "*")) {
             return false;
         }

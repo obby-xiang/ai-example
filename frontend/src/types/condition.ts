@@ -22,7 +22,7 @@
 
 import type {ConfigField, FieldType} from './definition'
 import {parseFieldOptions} from './definition'
-import {compact, find, isArray, isEmpty, isNil, join, split, toLower, trim} from 'lodash'
+import {compact, find, isArray, isEmpty, isEqual, isNil, join, split, toLower, trim} from 'lodash'
 
 /**
  * 操作符白名单（ConditionEvaluator.matchesOp 的 case 全量，含 LIKE）。
@@ -542,9 +542,8 @@ export function displayFieldValue(field: ConfigField, value: unknown): string {
     return String(value)
 }
 
-/** 两份草案的**内容**是否相同（scopeKeys + 逐字段草案）。 */
+/** 两份草案的**内容**是否相同（scopeKeys + 逐字段草案，lodash 深比较）。 */
 export function isDraftContentEqual(a: ConditionDraftModel, b: ConditionDraftModel): boolean {
-    return JSON.stringify({scopeKeys: a.scopeKeys, fields: a.fields})
-        === JSON.stringify({scopeKeys: b.scopeKeys, fields: b.fields})
+    return isEqual(a, b)
 }
 

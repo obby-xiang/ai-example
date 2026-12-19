@@ -718,6 +718,77 @@
           "reason": "逐 hunk 复核最终暂存 10 文件 + ledger：git apply --cached --check 与 git apply --cached EXIT 0，暂存 diff 与 DIFF.patch 逐字节一致（SHA-256 d9c5dd52...，10 个 section 按路径逐一 SAME），10 文件 = 6 生产 + 4 测试（99+/12-，新增测试 6 个共 85 行），git diff --cached --check EXIT 0；v4 covered 仅 6 生产、4 测试排除、ledger 自身排除、specChanges=6，指纹 sha256:0f4fe7df... 与最终暂存一致；隔离 216 项 dirty/未跟踪快照（66 修改 + 150 未跟踪）暂存前后 216/216 OK；既有日志：41 类 baseline 362/25F/40E/0S 与 final 368/25F/40E/0S 均 BUILD FAILURE 非全绿，失败 ID 各 63 行 SHA-256 d84b472a... 且 diff 0；新增 6 测试探针 exit 0 6/0/0/0；compile exit 0、Checkstyle 0 violations、PMD 7.29.0 43 条非全绿（全部既有 ReturnEmptyCollectionRatherThanNull，D2 行无新增）、6 生产文件 IDEA Reformat ok；独立 DeepSeek 静态审查与独立 K3.1 Pro 终审 agent-1975 均 APPROVED（Critical/Important=0、Minor=2 非阻断：共享工作树 baseline 时点边界说明与 3 个双 null 分支缺独立断言）；提交门禁未重跑测试/编译/构建，后端全量测试、前端测试/构建、E2E、真实服务/模型/Redis/DB 集成、压测、IDEA Inspect、package/clean/CI 均 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:c33ab09f96b6b573f7be574153f24db2bd304e76276b35f54eadd1e0a5614f0d",
+      "status": "reviewed",
+      "reason": "D4 固定白名单整改提交门禁：当前日期 2026-12-19 同日追加记录（当前 ledger 既有 8 条 2026-12-19 记录为父逻辑历史严格前缀，本条追加为同日第 9 条；archiveIndex 保持 32 条、最后为 2026-12-18 count=22，历史归档字节未改，同日无需新增归档）。对已 APPROVED 的 6 文件 DIFF.patch（5 生产 + 1 测试，9 hunks，89 insertions(+)/24 deletions(-)；DIFF.patch sha256 5b63a068e4f672dfc8e9760c97117e7b6d57d8483c311bd3c2e901c79c60cecd、DIFF.stat sha256 a2e9702669c449a2c63f8c2dd2ababace1e030be49c8301034f1999fba689af7；6 文件在主仓工作树无既有 dirty）在 HEAD=origin/main=fed28f8faae77454d99a3e7921aaeea0e1960fd3 的主仓 index 先 git apply --cached --check EXIT 0 再 git apply --cached EXIT 0 精确暂存，未使用 git add -A/.；暂存后 6 个 M 文件（5 生产 + 1 测试）的 git diff --cached 与 DIFF.patch 逐字节一致，git diff --cached --check EXIT 0；未夹带 D1/D2/D3、C1/C2/C3/C3B/C4、主仓其他 57 个修改文件 dirty、dist 或未跟踪项。v4 covered 仅 5 个生产文件，1 个测试文件 frontend/tests/condition-draft-roundtrip.spec.ts 按 v4 测试路径排除，ledger 自身排除，specChanges 仅 Q-05 并完整记录键序/undefined/稀疏数组/特殊值/顶层额外字符串属性与 symbol 键前后差异，最终指纹 sha256:c33ab09f96b6b573f7be574153f24db2bd304e76276b35f54eadd1e0a5614f0d。改动事实：Q-05 condition.ts 将 JSON.stringify 包装投影比较改为 lodash isEqual(a,b) 并同步 Javadoc；P-08 四处等价修改：WebConfig.isAnyHostPattern 改为带守卫 Strings.CS.contains + substringAfter + substringBeforeLast（无方案时保留原串、IPv6/冒号边界与 wildcard/public-suffix/WARN/非法拒绝保持，第二轮已将废弃 StringUtils.contains 改为 Strings.CS.contains），SessionPurgeGuard.purgeOwnerPrefix 改为 substringBefore(Objects.requireNonNull(purgeId), '|') + '|'（非 null 全部输入等价、null 保持 NPE 类型），LeaseService.hashTagOf 改为 substringBetween + isEmpty->null + 重新包花括号（首空 tag/内部括号规则保持），RedisChatMemoryRepository.conversationIdOfKey 仅在全部前缀/长度/花括号校验后把末段 substring 改为 StringUtils.substring（非法返回 null 与 unescapeId 顺序不变）；P-06 全部 11 个已登记 JSON.stringify 点位、P-08-2 ListTasksResultViewProvider.parseRow、P-08-5 RunStore.isSameSlotRenewed 保留未改，P-07/P-09 及其他 JSON/解析代码未触碰；未新增生产 API/依赖/兼容层。验证证据（施工与独立审查既有日志，提交门禁未重跑测试/编译/构建）：Q-05 聚焦 frontend/tests/condition-draft-roundtrip.spec.ts 12 项全部通过 exit 0（原 6 + 新增 6 覆盖键序、undefined、稀疏数组、NaN/Infinity/RegExp/Date、顶层额外字符串属性与 symbol 键）；前端原 9 文件 69 项 7 failed/62 passed/5 errors 非全绿，7 条完整失败 ID 与 baseline 逐字节一致（SHA-256 均 e2e42956b1e7615f725bf7637fd1636f59a6cdfdfcb1a1089273b303fbed8206）；后端受影响 33 类 353 项 13 failures/20 errors 非全绿，33 条完整失败 ID 与 baseline 逐字节一致（SHA-256 均 dd6a6a4c5d55be5f36991e8ebfce998c2ebd5c12ba49d5601a7258c7b2ef9f82）；WebConfig 直接测试 11 项（CorsExposedHeadersTest 10 + TenantCorsOrderTest 1）0F0E exit 0；后端 compile exit 0 实际编译 391 个 main 源文件；Checkstyle exit 0、You have 0 Checkstyle violations；前端 yarn typecheck、yarn lint、yarn build 均 exit 0（build built in 32.45s）；IDEA Reformat 为 NOT_RUN（D4 施工与提交轮遵循禁止修改实现/仅 Read+Edit 记录，未冒充已执行 Reformat）；提交门禁 commit/push 由本轮执行并记录，pre-commit 实际运行；主仓暂存前 57 个修改文件哈希与 150 个未跟踪文件清单快照，暂存后核验未触碰；独立 DeepSeek 复审 DEEPSEEK-REVIEW-3 APPROVED、独立 K3.1 Pro 终审 K31-REVIEW-2 APPROVED（Critical/Important=0、Minor=1 非阻断：Q20 额外属性 undefined/非枚举子边界无单独直接测试）；后端全量测试、前端全量测试、E2E、真实服务/模型/Redis/Cluster/多实例、PMD、IDEA Inspect/Reformat、package/clean/CI、提交门禁重跑测试/编译/构建、后端 34 行测试清单中 RedisChatMemoryStagingKeysScanTest（FQCN 笔误未执行）均 NOT_RUN。",
+      "reviewedAt": "2026-12-19T12:19:22+08:00",
+      "reviewer": "agent-1730 / DeepSeek/deepseek-flash（提交门禁执行者；独立 DeepSeek 静态复审 agent-1734 DEEPSEEK-REVIEW-3 APPROVED；独立 K3.1 Pro 终审 agent-1978 K31-REVIEW-2 APPROVED，Critical/Important=0、Minor=1 非阻断）",
+      "specChanges": [
+        {
+          "change": "Q-05 frontend/src/types/condition.ts isDraftContentEqual：由 JSON.stringify({scopeKeys:a.scopeKeys,fields:a.fields}) === JSON.stringify({scopeKeys:b.scopeKeys,fields:b.fields}) 文本比较改为直接 lodash isEqual(a, b) 深比较（导入既有 lodash isEqual，Javadoc 同步；未引入 structuredClone、JSON canonical 化或其他比较器）。",
+          "reason": "D4 Q-05 固定白名单整改指定将 condition 深比较按真值表改为 lodash isEqual 并写 specChanges；该替换不是等价修改，必须完整记录判等契约变化供审查和后续调用方理解。",
+          "impact": "非等价契约变化：1) 对象键序：fields 属性插入顺序或 ConditionDraft 键序不同时由旧 false 变新 true，影响 ConditionForm.vue:249 的 emit 抑制；2) undefined：嵌套/对象显式 undefined 自有属性与缺键由旧 true（JSON 省略属性）变新 false，顶层正确例 {scopeKeys:undefined,fields:{}} vs {fields:{}} 由 true 变 false；3) 稀疏数组：new Array(1) 与 [null] 由 true 变 false，稀疏与 [undefined] 保持 true，[undefined] 与 [null] 由 true 变 false；4) 特殊值：对象属性或数组位置 NaN/Infinity 与 null 及 Infinity 与 -Infinity 由 true 变 false，NaN 与 NaN、-0 与 0 保持 true，RegExp 不同源由 true 变 false，两个 Invalid Date 由 true 保持 true，Invalid Date 与 null 由 true 变 false，不同函数/symbol 属性值由 true 变 false，BigInt/循环引用由抛 TypeError 变返回布尔，自定义 toJSON 不再被调用；5) 顶层额外自有可枚举字符串属性：同键不同值或仅一侧存在由旧投影忽略的 true 变新 false，额外属性值 undefined 与缺键由 true 变 false，两侧相同额外属性保持 true，非枚举额外属性两边均忽略；6) 顶层额外自有可枚举 symbol 键：值不同或仅一侧存在由旧 true 变新 false，两侧同 symbol 键值保持 true；正常 UI 类型域（字符串/固定对象、无额外顶层属性）同值 true、不同值 false 不变；isDraftContentEqual 是导出函数，额外属性与特殊值可通过 JS 运行时或结构兼容外部对象到达。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/memory/RedisChatMemoryRepository.java",
+          "status": "checked",
+          "reason": "conversationIdOfKey 仅在原 key!=null、startsWith(prefix)、endsWith('}')、inner.length()>=3、首字符'{'、无内部'{'、唯一'}'在末位校验全部保留后，将末段 inner.substring(1, inner.length()-1) 等价替换为 StringUtils.substring(inner, 1, inner.length()-1)；同界切片，非法格式仍返回 null，unescapeId 的 %7D/%7B/%25 顺序不变，无行为变化。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/LeaseService.java",
+          "status": "checked",
+          "reason": "hashTagOf 用 StringUtils.substringBetween(key, '{', '}') 取首个 { 与其后首个 } 之间内容，isEmpty 保持 {} / foo{}{bar} 等首空 tag 返回 null 且不继续寻找后续 tag，非空重新包 {} 保持返回含花括号契约；null/无括号/内部 {/a}{b} 等边界与原实现等价，epochKeyFor/acquire 调用行为不变，无废弃 StringUtils 调用。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/SessionPurgeGuard.java",
+          "status": "checked",
+          "reason": "新增 java.util.Objects import；purgeOwnerPrefix 改为 StringUtils.substringBefore(Objects.requireNonNull(purgeId), '|') + '|'，对全部非 null 输入保持首个 | 前段并补 |、空串/首尾/多分隔符语义一致；null 仍抛 NullPointerException 类型（消息由 JVM 隐式消息变为 requireNonNull 空消息，IMPLEMENTATION 已记录），调用方 AiSessionPurgeService:428 传入 purgeId + '|' + owner 行为不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/config/WebConfig.java",
+          "status": "checked",
+          "reason": "isAnyHostPattern 仅将 scheme/port 取段改为带守卫的 Strings.CS.contains(pattern, '://') + StringUtils.substringAfter(pattern, '://') 与 StringUtils.substringBeforeLast(hostAndPort, ':')；无 scheme 时保留原串、IPv6/首尾连续冒号边界与 lastIndexOf/substring 等价；wildcard/public suffix/InternetDomainName.from 异常 WARN 与 IllegalStateException 非法拒绝逻辑未动；第二轮已将废弃 StringUtils.contains 改为 Strings.CS.contains，未引入其他 StringUtils 废弃重载。"
+        },
+        {
+          "path": "frontend/src/types/condition.ts",
+          "status": "checked",
+          "reason": "isDraftContentEqual 由 JSON.stringify 包装文本比较改为既有 lodash isEqual(a, b) 直接深比较；lodash import 增 isEqual 并同步 Javadoc；未新增依赖/structuredClone/第二套比较器；判等契约变化（键序、undefined、稀疏数组、特殊值、顶层额外字符串属性与 symbol 键）完整记录于 specChanges。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增或升级任何依赖、公共库或 mapper，package.json/yarn.lock/pom.xml 均未改；Q-05 复用既有 lodash isEqual；后端复用既有 commons-lang3 未废弃方法 StringUtils.substringAfter/substringBeforeLast/substring/substringBetween/substringBefore/isEmpty 与 Strings.CS.contains，移除新增的废弃 StringUtils.contains；无新 ObjectMapper 或兼容层。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "逐 hunk 复核 5 个生产文件：Q-05 导入既有 isEqual 并同步 Javadoc；WebConfig 使用 Strings.CS.contains（废弃 StringUtils.contains 残留 0，新增行无其他废弃重载）；SessionPurgeGuard 新增 java.util.Objects import；未新增生产 API 或旧名委托；IDEA Reformat 在 D4 施工及本轮记录为 NOT_RUN（按仅 Read+Edit/禁止修改实现要求未执行，不冒充已格式化），代码保持既有格式。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "WebConfig 保留 InternetDomainName 解析失败 WARN（仅异常类名、不泄原串）与原非法拒绝；SessionPurgeGuard null 仍抛 NullPointerException 类型；LeaseService、RedisChatMemoryRepository 不改变异常/日志；Q-05 isEqual 对特殊类型的异常/判等差异（BigInt/循环由抛 TypeError 变布尔、toJSON 不调用等）已列入 specChanges 边界；未新增空 catch、吞异常或降级路径。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未修改用户可见文案、i18n、卡片、路由或交互；condition.ts 仅内部草案判等函数，影响的 emit 抑制变化已列入 Q-05 specChanges；前端测试文件按 v4 路径排除，不涉及界面行为或输出契约。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "P-08 四处保持全部协议/格式边界：WebConfig scheme/host 与 wildcard 拒绝、SessionPurgeGuard | 前缀与 null NPE、LeaseService 首个花括号/空 tag 规则、RedisChatMemoryRepository 身份前缀/花括号/转义顺序；未改 Redis 键/TTL/Lua/租约/fence/代次/状态机/并发语义；后端 33 类 353 项 baseline 与 final 13F/20E 失败 ID 逐字节一致；WebConfig 11 项全通过。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "未改 UTF-8/Unicode 截断、代理对或字素边界；后端 4 处仅对 ASCII 分隔符 :// : | { } 使用 commons-lang3 未废弃方法并保持边界；Q-05 移除 JSON.stringify 仅用于对象深比较判等而非 JSON 解析/序列化协议，特殊值/键序/undefined/稀疏数组与额外属性/symbol 键变化已完整记入 specChanges。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 审查最终暂存 6 文件 + ledger：DIFF.patch 6 文件 9 hunks 89+/24-（5 生产 + 1 测试，SHA-256 5b63a068...；DIFF.stat SHA-256 a2e97026...）；git apply --cached --check 与 git apply --cached EXIT 0，暂存代码/测试 diff 与 DIFF.patch 逐字节一致，git diff --cached --check EXIT 0；v4 covered 5 生产、1 测试排除、ledger 自身排除，最终指纹 sha256:c33ab09f96b6b573f7be574153f24db2bd304e76276b35f54eadd1e0a5614f0d；主仓 HEAD=origin/main=fed28f8faae77454d99a3e7921aaeea0e1960fd3，隔离快照 57 个修改文件哈希与 150 个未跟踪文件清单暂存前后一致；既有日志证明 Q-05 聚焦 12 项全通过 exit 0，前端原 9 文件 69 项 7 failed/62 passed/5 errors 非全绿且 7 条完整失败 ID 与 baseline 逐字节一致（SHA-256 e2e42956...），后端 33 类 353 项 13F/20E 非全绿且 33 条完整失败 ID 与 baseline 逐字节一致（SHA-256 dd6a6a4c...），WebConfig 11 项 0F0E exit 0，compile exit 0 实际编译 391 main 源文件，Checkstyle exit 0 0 violations，yarn typecheck/lint/build 均 exit 0；IDEA Reformat NOT_RUN（未冒充）；独立 DeepSeek 复审 DEEPSEEK-REVIEW-3 APPROVED 与独立 K3.1 Pro 终审 K31-REVIEW-2 APPROVED（Critical/Important=0、Minor=1 非阻断：Q20 额外属性 undefined/非枚举子边界无单独直接测试）；全量后端/前端测试、E2E、真实服务/模型/Redis/Cluster、PMD、IDEA Inspect/Reformat、package/clean/CI、提交门禁重跑测试/编译/构建、后端清单 FQCN 笔误导致的 RedisChatMemoryStagingKeysScanTest 未执行均 NOT_RUN。"
+        }
+      }
     }
   ]
 }

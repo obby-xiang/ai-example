@@ -18,6 +18,7 @@ import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -175,8 +176,7 @@ public class SessionPurgeGuard {
     }
 
     private static String purgeOwnerPrefix(String purgeId) {
-        int separator = purgeId.indexOf('|');
-        return separator >= 0 ? purgeId.substring(0, separator + 1) : purgeId + "|";
+        return StringUtils.substringBefore(Objects.requireNonNull(purgeId), "|") + "|";
     }
 
     private ObjectNode readAnchor(String key, String sessionId) {
