@@ -308,6 +308,197 @@
           "reason": "逐 hunk 核对 20 文件 89 hunk，git apply --cached 精确应用冻结 DIFF.patch（sha256 eef98b...，80926 字节；patch-id bbd4b719... 与暂存 frontend diff 一致，无 foreign hunk），git diff --cached --check EXIT 0；logs/10 先红 3 failed/1 passed，logs/02 15/15，logs/11 54/54，logs/03/04 与 07/08 既有失败 ID 完全一致，logs/05/06/09 exit 0；独立 DeepSeek agent-1738 与 K3.1 Pro agent-2009 APPROVED；未把提交后回归与 NOT_RUN 范围写成已通过。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:936a332c0e868b1e4fb6f28aa48a3fc75e6e560f66d2d13dba27d6491d931f94",
+      "status": "reviewed",
+      "reason": "V4 批次 Task A 复核模型、轮次绑定与发布门禁提交门禁（执行者 agent-1734 / DeepSeek/deepseek-flash）：严格使用 git apply --cached 精确应用冻结产物 task-a/DIFF.patch（sha256 176caef4d8cd8f1cb8811e3d3231e4dbc43c07fe1723013fc80f1e191004bc1e；151107 字节；32 个 diff --git 文件条目 / 68 个 hunk；路径集合与 00-whitelist.txt 的 32 个白名单路径 32/32 完全一致；git apply --cached --check 与 git apply --cached 均 EXIT 0）；DIFF.stat sha256 fde2d143771c35faec6c86c42d10ef353c603b6765ab8d07cadb609fbc0a19bd，暂存为 32 files changed, 2105 insertions(+), 115 deletions(-)；冻结 patch 与暂存 diff 的 git patch-id --stable 均为 bc812d67435f1041a69bb1a1fdc8720a7a195c76（无 foreign hunk），git diff --cached --check EXIT 0；32 个暂存 blob 按仓库 LF 与工作树 CRLF 行尾规范化后与白名单 SHA-256 逐一一致（10 个新建文件 LF、22 个既有文件 CRLF）。当日 ledger 原含 2026-12-20 Task D 记录 1 条，本批在末尾追加新指纹记录，既有 reviews 与 33 条 archiveIndex（最新 2026-12-19 count 27）未改，历史归档字节未改；新指纹未出现在父逻辑历史或归档。v4 covered 为 19 个非测试生产/配置/迁移文件（14 个计划内生产/配置/迁移 + ErrorCodes/frontend api.ts/messages 双语文案 4 个 Round 1 文件 + PostgreSQL V8 镜像 1 个），13 个测试文件按 v4 排除、ledger 自身排除。实现依据 task-a/IMPLEMENTATION.md 功能逻辑变化清单与 FIX-ROUND-1.md：Task 增加 10 个复核持久化字段与 H2/PostgreSQL V8 迁移；app.review.reviewers 配置 10 名候选人并提供 GET /api/reviewers（Reviewer 显式 @JsonProperty id/name）；POST /api/tasks/{id}/reviewer 分配复核人并绑定 PRECHECK/IMPORT 轮次快照、禁止自复核、驳回后必须新轮次；POST /review/reject 与 /review/approve 仅指定复核人可执行，非指定复核人经 ReviewDecision + ErrorBodyFactory.envelope + RequestContextUtils.currentLocale 返回 403 双语错误体且无异常堆栈，状态不符 409 REVIEW_STATE_INVALID，rejectReason 仅接受字符串且不超过 1000 字符；approve 同事务写 APPROVED 并创建 PUBLISH，失败回滚；PUBLISH 要求 IMPORT 任务 APPROVED 且绑定快照与当前输入指纹一致，否则 REVIEW_NOT_APPROVED 或 REVIEW_IMPORT_STALE；PENDING_REVIEW/APPROVED 下 PRECHECK/IMPORT/输入写入口共享任务行锁并返回 REVIEW_LOCKED；TaskSteps 公开序列改为 UPLOAD/PRECHECK/REVIEW/PUBLISH 且 goToStep 禁止写 REVIEW/PUBLISH；FileController 新增仅操作 UPLOAD 的 GET/PUT /files/{defCode}/upload 且不回退 EXPORT，旧 PUT 增加复核锁；GET /api/tasks?review=PENDING_MINE 按当前身份在数据库分页前过滤并删除 5 参数 list 测试缝；7 个复核错误码集中登记于 ErrorCodes 并同步 frontend/src/types/api.ts 与 messages_zh/en.properties；UPLOAD 指纹与 task_items 集合漂移在 assign/approve/PUBLISH 三入口统一以 REVIEW_IMPORT_STALE 拦截。独立审查证据：DEEPSEEK-REVIEW-2（agent-1738 / DeepSeek/deepseek-flash）APPROVED（SPEC_PASS/QUALITY_PASS PASS，Critical/Important 0，Minor 1 为 00-whitelist 旧哈希已在提交前刷新并 32/32 核对）；K31-REVIEW-2（agent-2010 / kimi-code/k3.1-pro）APPROVED（SPEC_PASS/QUALITY_PASS PASS，Critical/Important/Minor 0，两个 Minor 已闭合）。施工证据：task-a/logs/k3-02-direct-tests.log 49/49、0 Failures、0 Errors、BUILD SUCCESS（ErrorCodesContractTest 9、ErrorCodesSingleSourceTest 5、JobServiceReviewGuardTest 6、ReviewControllerTest 8、TaskControllerTypeTest 9、ReviewServiceTest 12）；logs/k3-04-checkstyle.log 0 Checkstyle violations/BUILD SUCCESS；logs/k3-05-pmd-generate.log 与 logs/k3-06-pmd-check.log 均 BUILD SUCCESS 且 pmd.xml 0 个 violation；logs/round1-03-affected-tests.log 97 项受影响回归仅 4 项 HEAD 既有失败（PrecheckFingerprintGuardTest.legitimateReUploadAndRePrecheckStillAllowsImport、PrecheckGateGuardTest.exportIsNotGatedByPrecheck、PrecheckGateGuardTest.latestPassingPrecheckAllowsImportAndPublish、PrecheckGateGuardTest.importRejectedWhenPassingPrecheckHasNoFingerprint），与 logs/09-pre-existing-failures-evidence.txt 一致；logs/round1-08-frontend-typecheck.log vue-tsc --noEmit exit 0。提交后在干净 git archive HEAD 副本重跑编译、49 项直接测试、97 项受影响回归、Checkstyle 与 PMD，结果写入 task-a/COMMIT.md、REGRESSION.md、commit-logs 与 regression-logs，未执行前不写成已通过；真实 PostgreSQL、完整服务启动、真实 PUBLISH 执行、E2E 与全仓回归为 NOT_RUN。",
+      "reviewedAt": "2026-12-20T01:24:37+08:00",
+      "reviewer": "agent-1734 / DeepSeek/deepseek-flash（提交门禁执行者；独立 DeepSeek 复审 DEEPSEEK-REVIEW-2 APPROVED；独立 K3.1 Pro 终审 agent-2010 / kimi-code/k3.1-pro K31-REVIEW-2 APPROVED，SPEC_PASS=PASS，QUALITY_PASS=PASS，Critical/Important/Minor 0）",
+      "specChanges": [
+        {
+          "change": "Task 实体新增 10 个复核持久化字段（reviewerId、reviewerName、reviewStatus、reviewedAt、rejectReason、rejectedAt、rejectedImportJobId、submitterId、reviewPrecheckJobId、reviewImportJobId）及 ReviewStatus 枚举（PENDING_REVIEW/APPROVED/REJECTED），新增 H2 与 PostgreSQL 两目录 V8__review.sql 迁移为 tasks 增加对应列。",
+          "reason": "Task A 批准的方案要求复核状态、轮次作业绑定与驳回历史持久化，未分配任务保持 reviewStatus=null 以维持既有任务空值省略规则。",
+          "impact": "新建任务与既有任务基础字段、TaskSummary 结构不变；分配/通过/驳回后才写入复核字段，V8 仅新增可空列不修改旧列。"
+        },
+        {
+          "change": "AppProperties 增加 app.review.reviewers，application.yml 配置 id 101–110 共 10 名复核候选人；新增 GET /api/reviewers 返回业务信封内 Reviewer[]，Reviewer 的 id/name 使用显式 @JsonProperty 声明。",
+          "reason": "方案要求后端配置 10 名候选人并由前端按当前身份过滤，K3 复审要求 Reviewer JSON 字段显式声明而不依赖隐式字段名推导。",
+          "impact": "候选人查询不需要身份头且保持业务信封；配置缺失时返回空列表；既有接口响应结构不变。"
+        },
+        {
+          "change": "新增 POST /api/tasks/{id}/reviewer（body reviewerId），校验候选人、禁止自复核（REVIEWER_SELF_NOT_ALLOWED/REVIEWER_INVALID）、IMPORT 且非 CANCELLED 且未处于 PENDING_REVIEW/APPROVED（REVIEW_STATE_INVALID），要求最新 PRECHECK 与 IMPORT 均 COMPLETED 零错误且预检早于导入、驳回后必须新轮次，并要求当前 task_items 集合与 UPLOAD 指纹与该轮 PRECHECK 摘要一致（REVIEW_IMPORT_STALE）；成功写入 submitterId/reviewerId/reviewerName/reviewPrecheckJobId/reviewImportJobId、reviewStatus=PENDING_REVIEW 与 currentStep=REVIEW。",
+          "reason": "方案要求复核分配绑定同一轮预检查与导入作业、禁止自复核，并防止输入漂移后沿用旧轮次快照。",
+          "impact": "任务行锁内执行；旧轮次或不一致输入返回 409；任务基础字段与历史作业保留；未分配任务无 reviewStatus。"
+        },
+        {
+          "change": "新增 POST /api/tasks/{id}/review/reject（reason 可选），仅 PENDING_REVIEW 且当前用户为指定复核人可执行；非指定复核人返回 403 REVIEWER_FORBIDDEN 双语错误体，非 PENDING_REVIEW 返回 409 REVIEW_STATE_INVALID，reason 非字符串返回 400 BAD_REQUEST、超过 1000 字符返回 400 REASON_TOO_LONG；成功写 REJECTED、rejectReason（空白转 null）、rejectedAt、rejectedImportJobId，清空复核绑定并回到 UPLOAD。",
+          "reason": "方案要求驳回后重新分配并重跑预检查/导入，同时校验 reason 类型长度避免数据库约束 500，业务拒绝不采用异常控制流。",
+          "impact": "保留历史作业与驳回记录，不删除文件；合法字符串与空 reason 行为不变；非指定复核人 403 不产生异常堆栈。"
+        },
+        {
+          "change": "新增 POST /api/tasks/{id}/review/approve，仅 PENDING_REVIEW 且当前用户为指定复核人可执行；通过前校验绑定 PRECHECK/IMPORT 仍为最新且均 COMPLETED 零错误、预检早于导入、当前 task_items 集合与 UPLOAD 指纹未漂移；成功在同一事务写 APPROVED、reviewedAt、currentStep=PUBLISH 并调用 JobService.createAndStart(PUBLISH) 返回 201 Job，创建失败回滚。",
+          "reason": "方案要求复核通过绑定快照并在单事务落库发布作业，输入漂移或发布作业创建失败不得留下半状态。",
+          "impact": "合法快照的通过流程返回 201 新 PUBLISH Job；PUBLISH 执行器与响应体形状不变；失败时回滚 APPROVED 与步骤。"
+        },
+        {
+          "change": "JobService.createAndStart 在任务行锁内新增 assertReviewAllowed：新建 PRECHECK/IMPORT 在 PENDING_REVIEW/APPROVED 返回 409 REVIEW_LOCKED；新建 PUBLISH 要求 IMPORT 任务且 reviewStatus=APPROVED，并校验绑定 PRECHECK/IMPORT 快照及当前 task_items 集合与 UPLOAD 指纹，否则 409 REVIEW_NOT_APPROVED 或 REVIEW_IMPORT_STALE；EXPORT 跳过复核门禁。抽取 reviewImportConflict 与 findImportFingerprintProblem 复用输入指纹校验，原 importFingerprintConflict 保持 IMPORT 的 PRECHECK_STALE 语义。",
+          "reason": "方案禁止直接 POST PUBLISH 绕过复核，并防止绑定后新建作业或替换输入静默改变快照；EXPORT 作业不得受复核门禁影响。",
+          "impact": "复核门禁先于既有 PRECHECK 门禁，终态/在途/runner 守卫顺序不变；被拒请求不落 PENDING 作业行；EXPORT 路径不变。"
+        },
+        {
+          "change": "TaskService.selectDefs、goToStep、setImportMode 统一改为 lockForUpdate 任务行锁并调用 assertReviewInputUnlocked（PENDING_REVIEW/APPROVED 返回 409 REVIEW_LOCKED）；TaskSteps 公开序列改为 UPLOAD/PRECHECK/REVIEW/PUBLISH，goToStep 禁止客户端写入 REVIEW/PUBLISH（400 STEP_INVALID），IMPORT 不再属于公开序列返回 STEP_NOT_IN_SEQUENCE；EXPORT 任务步骤与选择逻辑不变。",
+          "reason": "方案要求所有输入写入口与复核操作共享任务行锁，防止 approve 与输入修改交错，并移除客户端直写复核/发布步骤。",
+          "impact": "selectDefs 去重、selectionInitialized 与回落首步语义保持；setImportMode 的 MERGE/REPLACE 校验与终态行为保持；仅复核锁定态新增 409。"
+        },
+        {
+          "change": "FileController 通过 taskService.lockForUpdate 统一锁任务行并在 upload/save/saveUpload/zip 保存路径调用 assertReviewInputUnlocked；新增仅读写 UPLOAD 行的 GET/PUT /api/tasks/{taskId}/files/{defCode}/upload，不存在返回 404 且不回退或写入 EXPORT；旧 GET/PUT /files/{defCode} 保留 EXPORT 优先与新建 EXPORT 行为但 PUT 受复核锁保护；抽取 xlsxResponse 与 writeTaskFileContent 保持写新键换引用、回滚回收、提交后删旧件与乐观锁策略。",
+          "reason": "方案需要独立只读写 UPLOAD 的接口，避免编辑上传件时误写 EXPORT，并保证复核锁定态下文件写入口不可修改任务输入。",
+          "impact": "上传文件名匹配、zip 批量、旧下载接口、模板下载与 download-all 选择逻辑不变；合法快照下的 UPLOAD 保存行为不变。"
+        },
+        {
+          "change": "TaskController.list 增加可选 review 参数；review=PENDING_MINE 时由 TaskService 读取 RequestContextUtils.getUserId() 并经 TaskRepository.searchPendingReview 在数据库分页前过滤 reviewStatus=PENDING_REVIEW 且 reviewerId=当前用户，未知 review 值返回 400 ILLEGAL_ARGUMENT；删除仅测试调用的 5 参数 list 测试缝，测试改走正式 6 参数入口。",
+          "reason": "方案要求待我复核列表按服务端当前身份跨分页过滤，不信任前端传入 reviewerId，并清理仅测试调用的单行委托。",
+          "impact": "空白 review 走原检索；既有 type/status/keyword 筛选、LIKE 转义、createdAt DESC/id DESC 排序与 TaskSummary 结构不变。"
+        },
+        {
+          "change": "7 个复核错误码集中登记于 ErrorCodes.java（REVIEWER_SELF_NOT_ALLOWED、REVIEWER_INVALID、REVIEWER_FORBIDDEN、REVIEW_STATE_INVALID、REVIEW_IMPORT_STALE、REVIEW_NOT_APPROVED、REVIEW_LOCKED），同步 frontend/src/types/api.ts 镜像与 messages_zh/en.properties 7 组双语文案，并补齐 HEAD 缺失的前端镜像 6 码、移除未登记 TOOL_RESULT_OUTCOME_MISMATCH；REVIEWER_FORBIDDEN 经 ErrorBodyFactory.envelope 与 RequestContextUtils.currentLocale 返回 403 双语信封且无异常堆栈。",
+          "reason": "方案指定机器可读错误码与 HTTP 状态契约，错误码单一来源需前后端与多语言对账；K3 复审要求 403 使用统一双语错误出口且不以异常作控制流。",
+          "impact": "错误码值与 HTTP 状态码不变；GlobalExceptionHandler 未改；既有错误码和本地化逻辑不变；403 响应保持业务信封与中英文文案。"
+        },
+        {
+          "change": "复核分配、通过及直接 PUBLISH 三个入口统一校验当前 task_items 的 defCode 集合与当前各 UPLOAD 文件 sha256+size 是否与该轮 PRECHECK 指纹摘要一致，漂移返回 409 REVIEW_IMPORT_STALE；驳回 reason 仅接受字符串且长度不超过 1000 字符，超限返回 400 REASON_TOO_LONG 而不落入数据库 500。",
+          "reason": "防止替换 UPLOAD、修改选择集或在绑定后产生新轮次作业时复用旧快照，并避免 rejectReason 超出列长度导致 500。",
+          "impact": "正常未漂移快照的分配/通过/PUBLISH 与 IMPORT 指纹校验保持原语义；新增漂移校验为强制 fail-closed，无配置开关。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/common/ErrorCodes.java",
+          "status": "checked",
+          "reason": "1 个 hunk：集中新增 7 个复核错误码常量（REVIEWER_SELF_NOT_ALLOWED、REVIEWER_INVALID、REVIEWER_FORBIDDEN、REVIEW_STATE_INVALID、REVIEW_IMPORT_STALE、REVIEW_NOT_APPROVED、REVIEW_LOCKED）及状态说明 Javadoc，作为 ReviewService/ReviewController/TaskService/JobService/前端镜像/双语文案的单一来源；未改既有错误码常量。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/config/AppProperties.java",
+          "status": "checked",
+          "reason": "4 个 hunk：引入 Reviewer/ArrayList/List，配置根新增 review 字段，新增静态 Review 配置类（Lombok @Getter/@Setter）持有 reviewers 列表，承接 application.yml 的 app.review.reviewers；既有 job/file 配置字段与校验未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/service/JobService.java",
+          "status": "checked",
+          "reason": "5 个 hunk：createAndStart 锁任务行后新增 assertReviewAllowed，按 jobType 对 PRECHECK/IMPORT 执行输入复核锁、对 PUBLISH 要求 IMPORT+APPROVED 并校验绑定快照与输入指纹，EXPORT 直接跳过；新增 assertPublishSnapshotCurrent/reviewImportConflict/findImportFingerprintProblem，校验 task_items defCode 集合与 UPLOAD sha256+size，漂移统一返回 REVIEW_IMPORT_STALE；原 importFingerprintConflict 抽出为薄包装保持 IMPORT 的 PRECHECK_STALE，保留 IOException 的 log.warn 与既有异常语义。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/controller/FileController.java",
+          "status": "checked",
+          "reason": "13 个 hunk：注入 TaskService，lockTask 改为 taskService.lockForUpdate 并返回 Task；upload/uploadZip/storeUploadFile/saveUploadFile/save/saveUpload 均调用 assertReviewInputUnlocked（PENDING_REVIEW/APPROVED 409 REVIEW_LOCKED）；新增 GET/PUT /{defCode}/upload 只读写 UPLOAD 行、不存在 404 且不回退/写入 EXPORT；抽取 xlsxResponse 与 writeTaskFileContent 保持写新键换引用、回滚回收、提交后删旧件、乐观锁 409 与 FK 清理；旧 GET/PUT 保留 EXPORT 优先与新建 EXPORT 但 PUT 加复核锁。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/controller/ReviewController.java",
+          "status": "checked",
+          "reason": "新增 1 个 hunk：提供 GET /api/reviewers、POST /api/tasks/{id}/reviewer、POST /api/tasks/{id}/review/reject、POST /api/tasks/{id}/review/approve 四个端点；parseReviewerId 支持 Number 与数字字符串（非法返回 REVIEWER_INVALID），parseReason 只接受 null/String（其他 400 BAD_REQUEST）；ReviewDecision 拒绝分支调用 ErrorBodyFactory.envelope 与 RequestContextUtils.currentLocale 返回 403 双语业务信封且无 catch/WARN 堆栈，approve 成功返回 201 Job。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/controller/TaskController.java",
+          "status": "checked",
+          "reason": "1 个 hunk：list 方法新增可选 review 查询参数，空白走原 4 参数 taskService.search，非空走带 review 的 5 参数检索（PENDING_MINE），保留 taskType/status 解析与 Page 到 TaskSummary 的映射；仅保留正式 6 参数入口。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/entity/ReviewStatus.java",
+          "status": "checked",
+          "reason": "新增 1 个 hunk：定义复核状态枚举 PENDING_REVIEW、APPROVED、REJECTED，Javadoc 说明未分配时 Task 字段为 null；无额外行为或副作用。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/entity/Reviewer.java",
+          "status": "checked",
+          "reason": "新增 1 个 hunk：定义复核候选人 DTO（Lombok @Getter/@Setter，id/name 显式 @JsonProperty 声明），固定对外 JSON 字段为 id 与 name 并闭合 K3 复审 Minor 1；无敏感字段或隐式序列化依赖。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/entity/Task.java",
+          "status": "checked",
+          "reason": "1 个 hunk：新增 reviewerId、reviewerName、reviewStatus、reviewedAt、rejectReason、rejectedAt、rejectedImportJobId、submitterId、reviewPrecheckJobId、reviewImportJobId 共 10 个字段，逐个声明 @JsonProperty、@Column 名称/长度及枚举字符串映射；既有任务字段、version 与 NON_NULL 省略规则未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/repo/TaskRepository.java",
+          "status": "checked",
+          "reason": "2 个 hunk：引入 ReviewStatus 并新增 @Query searchPendingReview，在原 type/status/keyword（LIKE ESCAPE）条件上追加 reviewStatus=:reviewStatus 与 reviewerId=:reviewerId 约束，按 createdAt DESC,id DESC 排序，在数据库分页前完成待我复核过滤；既有 search 查询未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/service/ReviewService.java",
+          "status": "checked",
+          "reason": "新增 1 个 hunk：实现 listReviewers、assignReviewer、reject、approve 与 ReviewDecision 记录；assign 校验候选人与自复核、任务行锁、IMPORT/CANCELLED、最新 PRECHECK/IMPORT 均 COMPLETED 零错误且预检早于导入、驳回后必须新轮次、输入快照未漂移后写入绑定与 PENDING_REVIEW/REVIEW；reject 校验 reason 长度≤1000、非指定复核人返回 deny、状态不符 409，成功写 REJECTED/rejectedAt/rejectedImportJobId 并清空绑定回 UPLOAD；approve 校验绑定快照与输入指纹后同事务写 APPROVED/reviewedAt/PUBLISH 并调用 jobService.createAndStart(PUBLISH)，失败回滚。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/service/TaskService.java",
+          "status": "checked",
+          "reason": "9 个 hunk：新增带 review 的 search 校验（PENDING_MINE 由 RequestContextUtils.getUserId 确定复核人，未知值 400 ILLEGAL_ARGUMENT）与 assertReviewInputUnlocked（PENDING_REVIEW/APPROVED 409 REVIEW_LOCKED）；selectDefs、goToStep、setImportMode 改用 lockForUpdate 任务行锁并加复核锁；goToStep 禁止客户端写 REVIEW/PUBLISH 返回 400 STEP_INVALID，IMPORT 随新序列校验；既有筛选、终态守卫与设置读写语义保留。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/service/TaskSteps.java",
+          "status": "checked",
+          "reason": "2 个 hunk：公开步骤常量 IMPORT 改为 REVIEW，IMPORT 任务公开序列改为 UPLOAD/PRECHECK/REVIEW/PUBLISH；Job.JobType.IMPORT 与 EXPORT 任务序列（SELECT_DEFS/EXPORT）保持不变。"
+        },
+        {
+          "path": "backend/src/main/resources/application.yml",
+          "status": "checked",
+          "reason": "1 个 hunk：新增 app.review.reviewers 配置 10 名候选人（id 101–110、name 复核人01–复核人10），与 Reviewer/AppProperties 及 GET /api/reviewers 契约一致；其他配置项未改。"
+        },
+        {
+          "path": "backend/src/main/resources/db/migration/V8__review.sql",
+          "status": "checked",
+          "reason": "新增 1 个 hunk：为 tasks 表新增 reviewer_id、reviewer_name、review_status、reviewed_at、reject_reason、rejected_at、rejected_import_job_id、submitter_id、review_precheck_job_id、review_import_job_id 共 10 个可空列，未分配任务保持 NULL；列名与长度和 Task 实体 @Column 对应。"
+        },
+        {
+          "path": "backend/src/main/resources/db/postgresql/V8__review.sql",
+          "status": "checked",
+          "reason": "新增 1 个 hunk：PostgreSQL profile 的 V8 迁移镜像，与 db/migration/V8__review.sql 字节一致（相同 SHA-256），补充 PG 迁移目录使 MigrationSetGuardTest 版本对齐且 PG schema 可启动；不在迁移中添加旧数据兼容逻辑。"
+        },
+        {
+          "path": "backend/src/main/resources/messages_en.properties",
+          "status": "checked",
+          "reason": "1 个 hunk：为 7 个 error.REVIEW* 错误码新增英文文案键，与 ErrorCodes 常量一一对应并供 ErrorBodyFactory 按请求 locale 输出；既有键未改。"
+        },
+        {
+          "path": "backend/src/main/resources/messages_zh.properties",
+          "status": "checked",
+          "reason": "1 个 hunk：为 7 个 error.REVIEW* 错误码新增中文文案键，与英文资源及 ErrorCodes 对齐，用于 403 REVIEWER_FORBIDDEN 双语错误体和其余复核错误；既有键未改。"
+        },
+        {
+          "path": "frontend/src/types/api.ts",
+          "status": "checked",
+          "reason": "3 个 hunk：ErrorCode 镜像同步 7 个复核错误码，补齐 HEAD 缺失的 TASK_TYPE_INVALID、TASK_TITLE_EMPTY 与 DEFINITION_FIELD_LABEL_EMPTY、DEFINITION_FIELD_TYPE_EMPTY、DEFINITION_CODE_EMPTY、DEFINITION_NAME_EMPTY 共 6 码，移除后端未登记且无引用的 TOOL_RESULT_OUTCOME_MISMATCH，使前端镜像与 ErrorCodes.ALL 一致；未改类型交互或页面逻辑。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "仅复用项目既有 commons-lang3（StringUtils、Strings、NumberUtils）、commons-collections4（CollectionUtils.emptyIfNull）、Spring（@Transactional、ResponseEntity）、Lombok（@Getter/@Setter）与既有 ErrorBodyFactory、FileStorageService、Jackson JsonNode；未新增或升级依赖；集合判空/相等使用公共工具，未手写同义逻辑。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "新增与修改的 12 个生产 Java 文件使用 List.of/List.copyOf 不可变返回、record ReviewDecision/ImportFingerprintProblem、Lombok 显式 getter/setter（无 @Data/@Value）、Spring @NonNull 边界校验、显式大括号与多行 Javadoc；ReviewService 249 行拆分为职责单一的小方法，方法均不超过 50 行/圈复杂度可控；无 Boolean.TRUE.equals、Optional 容器返回或手写重复代码。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "JobService.findImportFingerprintProblem 对 IOException 保留 log.warn 参数化日志与 Throwable 并转 REVIEW_IMPORT_STALE；ReviewController 非指定复核人走 ReviewDecision 业务结果和 403 双语 ErrorBodyFactory，无异常控制流、无 WARN 堆栈、无空 catch 或吞错；ReviewService 使用 StringUtils.trimToNull 与长度校验，未打印完整响应体/Prompt 或敏感信息。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "复核错误均以机器可读错误码与中英文用户文案输出（messages_zh/en.properties 7 组键），403 REVIEWER_FORBIDDEN 通过统一业务信封返回，错误信息可行动且不引入技术堆栈话术；前端仅同步 ErrorCode 类型镜像，未改页面交互组件或 locale 切换。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "新增 REST 端点与 JSON 契约（/api/reviewers、/tasks/{id}/reviewer、/review/reject、/review/approve、/files/{defCode}/upload、review=PENDING_MINE）均由数据库任务行锁 taskService.lockForUpdate 串联分配/驳回/通过/输入写入口/JobService.createAndStart；approve 与 PUBLISH 作业在同一事务落库并在失败时回滚；全链路无 Redis/TTL/内存共享状态新增，兼容单实例与多实例数据库协调。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批不涉及 UTF-8 转码、代理对/字素簇截断、分页或 Excel 工作表名截断，也未改 SSE/流解析或 JSON 帧解析；新增中文复核人名称与双语文案按 UTF-8 properties 原样存储传输，前端 api.ts 仅同步错误码枚举，无 substring/truncate 新增。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 核对冻结 task-a/DIFF.patch 的 32 个白名单文件 68 个 hunk，git apply --cached --check 与 git apply --cached 均 EXIT 0，冻结 patch 与暂存 diff 的 git patch-id 均为 bc812d67...（无 foreign hunk），git diff --cached --check EXIT 0，32 个暂存 blob 按行尾规范化与白名单 SHA-256 32/32 一致；独立 DEEPSEEK-REVIEW-2 与 K31-REVIEW-2 APPROVED；直接测试 49/49、Checkstyle 0、PMD 0、97 项受影响回归仅 4 项既有失败证据在 task-a/logs；提交后干净 git archive HEAD 副本回归写入 task-a/COMMIT.md 与 REGRESSION.md；真实 PostgreSQL、完整服务、真实 PUBLISH 执行、E2E 与全仓回归未执行且未写成通过。"
+        }
+      }
     }
   ]
 }

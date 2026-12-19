@@ -262,6 +262,13 @@ class PrecheckGateGuardTest {
     }
 
     private void expectRejected(long taskId, String jobType) throws Exception {
+        if ("PUBLISH".equals(jobType)) {
+            mockMvc.perform(jobRequest(taskId, jobType))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.success").value(false))
+                    .andExpect(jsonPath("$.code").value("REVIEW_NOT_APPROVED"));
+            return;
+        }
         mockMvc.perform(jobRequest(taskId, jobType))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.success").value(false))

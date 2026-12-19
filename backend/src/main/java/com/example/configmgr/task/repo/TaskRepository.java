@@ -1,5 +1,6 @@
 package com.example.configmgr.task.repo;
 
+import com.example.configmgr.task.entity.ReviewStatus;
 import com.example.configmgr.task.entity.Task;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
@@ -51,4 +52,21 @@ public interface TaskRepository extends JpaRepository<Task, Long> {
                       @Param("status") Task.TaskStatus status,
                       @Param("kw") String kw,
                       Pageable pageable);
+
+    /**
+     * 待当前复核人处理的任务检索：在历史检索条件上追加 {@code PENDING_REVIEW + reviewerId}
+     * 约束，过滤发生在数据库分页之前。
+     */
+    @Query("SELECT t FROM Task t WHERE (:type IS NULL OR t.type = :type) "
+            + "AND (:status IS NULL OR t.status = :status) "
+            + "AND (:kw IS NULL OR :kw = '' OR t.title LIKE CONCAT('%', :kw, '%') ESCAPE '\\' "
+            + "     OR CAST(t.id AS string) LIKE CONCAT('%', :kw, '%') ESCAPE '\\') "
+            + "AND t.reviewStatus = :reviewStatus AND t.reviewerId = :reviewerId "
+            + "ORDER BY t.createdAt DESC, t.id DESC")
+    Page<Task> searchPendingReview(@Param("type") Task.TaskType type,
+                                   @Param("status") Task.TaskStatus status,
+                                   @Param("kw") String kw,
+                                   @Param("reviewStatus") ReviewStatus reviewStatus,
+                                   @Param("reviewerId") Long reviewerId,
+                                   Pageable pageable);
 }

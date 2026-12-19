@@ -9,6 +9,7 @@ import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.repo.TaskFileRepository;
 import com.example.configmgr.task.repo.TaskItemRepository;
 import com.example.configmgr.task.repo.TaskRepository;
+import com.example.configmgr.task.service.TaskService;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockMultipartFile;
 
@@ -33,12 +34,16 @@ class FileControllerZipTest {
     private final TaskFileRepository taskFileRepository = mock(TaskFileRepository.class);
     private final TaskRepository taskRepository = mock(TaskRepository.class);
     private final DefinitionService definitionService = mock(DefinitionService.class);
+    private final TaskService taskService = mock(TaskService.class);
     private final FileController controller = new FileController(fileStorage, taskFileRepository,
-            mock(TaskItemRepository.class), taskRepository, definitionService, mock(ExcelTemplateBuilder.class));
+            mock(TaskItemRepository.class), taskRepository, definitionService, mock(ExcelTemplateBuilder.class),
+            taskService);
 
     @Test
     void zipDirectoryEntriesAreSkippedWithoutBecomingUnmatchedFiles() throws Exception {
-        when(taskRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(new Task()));
+        Task locked = new Task();
+        locked.setId(1L);
+        when(taskService.lockForUpdate(1L)).thenReturn(locked);
         when(definitionService.findByCode("ROLE_DICT")).thenReturn(new com.example.configmgr.definition.entity.ConfigDefinition());
         when(fileStorage.store(any(), anyString()))
                 .thenReturn(new StoredFile("stored-role.xlsx", Path.of("target/stored-role.xlsx")));

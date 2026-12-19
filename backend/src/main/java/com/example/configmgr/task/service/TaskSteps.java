@@ -23,7 +23,7 @@ public final class TaskSteps {
 
     public static final String PRECHECK = "PRECHECK";
 
-    public static final String IMPORT = "IMPORT";
+    public static final String REVIEW = "REVIEW";
 
     public static final String PUBLISH = "PUBLISH";
 
@@ -37,7 +37,7 @@ public final class TaskSteps {
     private static Map<Task.TaskType, List<String>> sequences() {
         Map<Task.TaskType, List<String>> map = new LinkedHashMap<>();
         map.put(Task.TaskType.EXPORT, List.of(SELECT_DEFS, EXPORT));
-        map.put(Task.TaskType.IMPORT, List.of(UPLOAD, PRECHECK, IMPORT, PUBLISH));
+        map.put(Task.TaskType.IMPORT, List.of(UPLOAD, PRECHECK, REVIEW, PUBLISH));
         return Map.copyOf(map);
     }
 

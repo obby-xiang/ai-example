@@ -358,6 +358,34 @@ public final class ErrorCodes {
      */
     public static final String TASK_TITLE_EMPTY = "TASK_TITLE_EMPTY";
     /**
+     * 400：提交人不得将自己指派为复核人。
+     */
+    public static final String REVIEWER_SELF_NOT_ALLOWED = "REVIEWER_SELF_NOT_ALLOWED";
+    /**
+     * 400：复核人 id 缺失、非法或不在配置候选人列表内。
+     */
+    public static final String REVIEWER_INVALID = "REVIEWER_INVALID";
+    /**
+     * 403：只有任务指定的复核人可以驳回或通过。
+     */
+    public static final String REVIEWER_FORBIDDEN = "REVIEWER_FORBIDDEN";
+    /**
+     * 409：任务当前状态不允许该复核操作。
+     */
+    public static final String REVIEW_STATE_INVALID = "REVIEW_STATE_INVALID";
+    /**
+     * 409：最新作业/当前输入已偏离复核绑定的预检查与导入快照。
+     */
+    public static final String REVIEW_IMPORT_STALE = "REVIEW_IMPORT_STALE";
+    /**
+     * 409：任务尚未通过复核，禁止发布。
+     */
+    public static final String REVIEW_NOT_APPROVED = "REVIEW_NOT_APPROVED";
+    /**
+     * 409：任务处于复核锁定态，禁止修改输入或新建预检查/导入作业。
+     */
+    public static final String REVIEW_LOCKED = "REVIEW_LOCKED";
+    /**
      * 409：配置定义编码重复。
      */
     public static final String DEFINITION_CODE_DUPLICATE = "DEFINITION_CODE_DUPLICATE";

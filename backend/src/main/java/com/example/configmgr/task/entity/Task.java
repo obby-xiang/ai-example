@@ -59,6 +59,47 @@ public class Task {
     @Column(name = "settings_json", columnDefinition = "CLOB")
     private String settingsJson;
 
+    @JsonProperty("reviewerId")
+    @Column(name = "reviewer_id")
+    private Long reviewerId;
+
+    @JsonProperty("reviewerName")
+    @Column(name = "reviewer_name", length = 128)
+    private String reviewerName;
+
+    @JsonProperty("reviewStatus")
+    @Column(name = "review_status", length = 32)
+    @Enumerated(EnumType.STRING)
+    private ReviewStatus reviewStatus;
+
+    @JsonProperty("reviewedAt")
+    @Column(name = "reviewed_at")
+    private LocalDateTime reviewedAt;
+
+    @JsonProperty("rejectReason")
+    @Column(name = "reject_reason", length = 1024)
+    private String rejectReason;
+
+    @JsonProperty("rejectedAt")
+    @Column(name = "rejected_at")
+    private LocalDateTime rejectedAt;
+
+    @JsonProperty("rejectedImportJobId")
+    @Column(name = "rejected_import_job_id")
+    private Long rejectedImportJobId;
+
+    @JsonProperty("submitterId")
+    @Column(name = "submitter_id")
+    private Long submitterId;
+
+    @JsonProperty("reviewPrecheckJobId")
+    @Column(name = "review_precheck_job_id")
+    private Long reviewPrecheckJobId;
+
+    @JsonProperty("reviewImportJobId")
+    @Column(name = "review_import_job_id")
+    private Long reviewImportJobId;
+
     @JsonProperty("version")
     @Version
     private Long version = 1L;

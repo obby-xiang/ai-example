@@ -170,26 +170,25 @@ class PrecheckFingerprintGuardTest {
         assertThat(importJob.getStatus()).as("合法重跑后导入应真跑完成").isEqualTo(Job.JobStatus.COMPLETED);
     }
 
-    // ── ⑥ 仅 IMPORT 生效：PUBLISH 不查指纹 ──
+    // ── ⑥ 仅 IMPORT 生效：PUBLISH 先受复核门禁约束 ──
 
     @Test
-    void publishIsNotAffectedByFingerprint() throws Exception {
+    void publishIsGatedByReviewApprovalBeforeFingerprintChecks() throws Exception {
         long taskId = importTask("T3B-指纹-PUBLISH 不受限");
         upload(taskId, SYS_PARAM, rows("v1"));
-        // 无 resultJson 的通过态预检查（同 ④ 的形态）——PUBLISH 仍放行
+        // 无 resultJson 的通过态预检查（同 ④ 的形态）——未复核仍不允许直接 PUBLISH
         precheckRow(taskId, Job.JobStatus.COMPLETED, 0, null);
 
         mockMvc.perform(jobRequest(taskId, "PUBLISH"))
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.data.jobType").value("PUBLISH"));
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("REVIEW_NOT_APPROVED"));
 
-        // 状态守卫仍然生效（未通过的预检查 → 既有 PRECHECK_NOT_PASSED 语义不变）
+        // 未通过的预检查同样先被复核门禁拒绝
         long failedTask = importTask("T3B-指纹-PUBLISH 状态守卫");
         precheckRow(failedTask, Job.JobStatus.FAILED, 3, null);
         mockMvc.perform(jobRequest(failedTask, "PUBLISH"))
                 .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.code").value("PRECHECK_NOT_PASSED"))
-                .andExpect(jsonPath("$.message").value("预检查未通过"));
+                .andExpect(jsonPath("$.code").value("REVIEW_NOT_APPROVED"));
     }
 
     // ── 端到端反例（与既有守卫用例同形）：真跑预检查（无上传件）→ FAILED → 导入被拒 ──

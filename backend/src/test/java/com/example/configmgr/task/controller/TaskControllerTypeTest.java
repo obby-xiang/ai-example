@@ -78,7 +78,7 @@ class TaskControllerTypeTest {
     void listNormalizesTypeAndStatusLikeQueryParams() {
         when(this.taskService.search(any(), any(), any(), any())).thenReturn(Page.empty());
 
-        this.controller.list(" export ", " active ", null, 0, 10);
+        this.controller.list(" export ", " active ", null, null, 0, 10);
 
         verify(this.taskService).search(Task.TaskType.EXPORT, Task.TaskStatus.ACTIVE, null,
                 PageRequest.of(0, 10));

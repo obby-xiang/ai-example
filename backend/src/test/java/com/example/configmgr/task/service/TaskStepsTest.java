@@ -14,7 +14,7 @@ class TaskStepsTest {
         assertThat(TaskSteps.sequence(Task.TaskType.EXPORT))
                 .containsExactly(TaskSteps.SELECT_DEFS, TaskSteps.EXPORT);
         assertThat(TaskSteps.sequence(Task.TaskType.IMPORT))
-                .containsExactly(TaskSteps.UPLOAD, TaskSteps.PRECHECK, TaskSteps.IMPORT, TaskSteps.PUBLISH);
+                .containsExactly(TaskSteps.UPLOAD, TaskSteps.PRECHECK, TaskSteps.REVIEW, TaskSteps.PUBLISH);
         assertThat(TaskSteps.first(Task.TaskType.EXPORT)).isEqualTo(TaskSteps.SELECT_DEFS);
         assertThat(TaskSteps.first(Task.TaskType.IMPORT)).isEqualTo(TaskSteps.UPLOAD);
         assertThat(TaskSteps.sequence(null)).isEqualTo(List.of());

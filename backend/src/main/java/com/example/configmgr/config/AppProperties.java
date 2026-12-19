@@ -1,5 +1,6 @@
 package com.example.configmgr.config;
 
+import com.example.configmgr.task.entity.Reviewer;
 import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -10,6 +11,8 @@ import lombok.Setter;
 
 import java.time.Duration;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * 基座业务配置（{@code app.*}）。
@@ -27,6 +30,7 @@ public class AppProperties {
 
     private Job job = new Job();
     private FileStorage file = new FileStorage();
+    private Review review = new Review();
 
     /**
      * 启动期校验作业看门狗四键均为正，且 {@code heartbeat-interval × dead-multiplier < max-execution-time}。
@@ -165,6 +169,12 @@ public class AppProperties {
          * {@link com.example.configmgr.file.FileStorageMultiInstanceGuard} 视为多实例部署。
          */
         private boolean multiInstance = false;
+    }
+
+    @Getter
+    @Setter
+    public static class Review {
+        private List<Reviewer> reviewers = new ArrayList<>();
     }
 
 }

@@ -51,11 +51,15 @@ public class TaskController {
             @RequestParam(required = false) String type,
             @RequestParam(required = false) String status,
             @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) String review,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size) {
         Task.TaskType tt = StringUtils.isBlank(type) ? null : taskTypeOf(type);
         Task.TaskStatus st = StringUtils.isBlank(status) ? null : taskStatusOf(status);
-        Page<Task> result = taskService.search(tt, st, keyword, PageRequest.of(page, size));
+        PageRequest pageable = PageRequest.of(page, size);
+        Page<Task> result = StringUtils.isBlank(review)
+                ? taskService.search(tt, st, keyword, pageable)
+                : taskService.search(tt, st, keyword, review, pageable);
         return ApiResponse.ok(result.map(this::toSummary));
     }
 

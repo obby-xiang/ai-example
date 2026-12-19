@@ -149,6 +149,22 @@ class ErrorCodesContractTest {
         }
     }
 
+    @Test
+    void reviewErrorCodesAreRegisteredMirroredAndLocalized() throws IOException {
+        Set<String> expected = Set.of(
+                "REVIEWER_SELF_NOT_ALLOWED",
+                "REVIEWER_INVALID",
+                "REVIEWER_FORBIDDEN",
+                "REVIEW_STATE_INVALID",
+                "REVIEW_IMPORT_STALE",
+                "REVIEW_NOT_APPROVED",
+                "REVIEW_LOCKED");
+        assertEquals(Set.of(), difference(expected, ErrorCodes.ALL), "复核错误码缺少集中登记");
+        assertEquals(Set.of(), difference(expected, parseFrontendErrorCodes()), "复核错误码缺少前端镜像");
+        assertEquals(Set.of(), difference(expected, parseMessageKeys("messages_zh.properties")), "复核错误码缺少中文文案");
+        assertEquals(Set.of(), difference(expected, parseMessageKeys("messages_en.properties")), "复核错误码缺少英文文案");
+    }
+
     private static Set<String> difference(Set<String> left, Set<String> right) {
         Set<String> out = new TreeSet<>(left);
         out.removeAll(right);

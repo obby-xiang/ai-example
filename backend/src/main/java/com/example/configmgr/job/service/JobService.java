@@ -9,6 +9,7 @@ import com.example.configmgr.job.entity.ValidationIssue;
 import com.example.configmgr.job.repo.JobItemRepository;
 import com.example.configmgr.job.repo.JobRepository;
 import com.example.configmgr.job.repo.ValidationIssueRepository;
+import com.example.configmgr.task.entity.ReviewStatus;
 import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.entity.TaskFile;
 import com.example.configmgr.task.entity.TaskItem;
@@ -36,7 +37,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.io.IOException;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.LongConsumer;
@@ -167,11 +170,12 @@ public class JobService {
     private Job createAndStart(Long taskId, Job.JobType jobType, LongConsumer beforeStart) {
         // 与 TaskService.delete 共用任务行锁，锁顺序固定 task → job。
         // 删除先提交时这里拿不到任务行 → 404；建作业先提交时删除看到 PENDING → 409。
-        taskService.lockForUpdate(taskId);
+        Task lockedTask = taskService.lockForUpdate(taskId);
         assertTaskNotFinalized(taskId, jobType);
         assertNoJobInFlight(taskId, jobType);
         // 同任务在途（非终态）作业的 runner 未退出时仍是写者；新建任何类型作业前都查共享 runner 存活。
         assertNoRunnerInFlight(taskId);
+        assertReviewAllowed(lockedTask, jobType);
         assertPrecheckPassed(taskId, jobType);
 
         Job job = new Job();
@@ -200,6 +204,133 @@ public class JobService {
             executeJob(savedJob);
         }
         return job;
+    }
+
+    /**
+     * 复核与发布门禁：PRECHECK/IMPORT 在复核锁定态禁止新建；PUBLISH 仅允许 IMPORT 任务在
+     * APPROVED 且最新 PRECHECK/IMPORT 仍等于绑定快照时创建。
+     */
+    private void assertReviewAllowed(Task lockedTask, Job.JobType jobType) {
+        if (jobType == Job.JobType.EXPORT) {
+            return;
+        }
+        if (jobType == Job.JobType.PRECHECK || jobType == Job.JobType.IMPORT) {
+            taskService.assertReviewInputUnlocked(lockedTask);
+            return;
+        }
+        if (lockedTask.getType() != Task.TaskType.IMPORT
+                || lockedTask.getReviewStatus() != ReviewStatus.APPROVED) {
+            throw new ConflictException(ErrorCodes.REVIEW_NOT_APPROVED,
+                    "Task #" + lockedTask.getId() + " must be approved by review before PUBLISH "
+                            + "(" + ErrorCodes.REVIEW_NOT_APPROVED + ")");
+        }
+        assertPublishSnapshotCurrent(lockedTask);
+    }
+
+    private void assertPublishSnapshotCurrent(Task task) {
+        Long boundPrecheckId = task.getReviewPrecheckJobId();
+        Long boundImportId = task.getReviewImportJobId();
+        if (boundPrecheckId == null || boundImportId == null) {
+            throw reviewStale(task.getId(), "the approved task has no bound precheck/import snapshot");
+        }
+        Job precheck = latestPrecheck(task.getId()).orElse(null);
+        Job imported = jobRepository
+                .findTopByTaskIdAndJobTypeOrderByCreatedAtDescIdDesc(task.getId(), Job.JobType.IMPORT)
+                .orElse(null);
+        if (!isCompletedWithoutReviewErrors(precheck) || !isCompletedWithoutReviewErrors(imported)
+                || !Objects.equals(precheck.getId(), boundPrecheckId)
+                || !Objects.equals(imported.getId(), boundImportId)) {
+            throw reviewStale(task.getId(),
+                    "latest PRECHECK/IMPORT no longer matches the approved snapshot");
+        }
+        ConflictException drift = reviewImportConflict(task.getId(), precheck);
+        if (drift != null) {
+            throw drift;
+        }
+    }
+
+    private static boolean isCompletedWithoutReviewErrors(Job job) {
+        return job != null && job.getStatus() == Job.JobStatus.COMPLETED && job.getErrorCount() == 0;
+    }
+
+    private static ConflictException reviewStale(Long taskId, String detail) {
+        return new ConflictException(ErrorCodes.REVIEW_IMPORT_STALE,
+                "Task #" + taskId + " review snapshot is stale: " + detail
+                        + " (" + ErrorCodes.REVIEW_IMPORT_STALE + ")");
+    }
+
+    /**
+     * 复核/发布输入漂移校验：当前 task_items 的 defCode 集合与该轮 PRECHECK 指纹摘要一致，
+     * 且当前各 UPLOAD 文件的 sha256+size 与预检查快照一致；漂移返回 409 {@code REVIEW_IMPORT_STALE}。
+     */
+    public ConflictException reviewImportConflict(Long taskId, Job precheck) {
+        JsonNode summary = parseFingerprintSummary(precheck == null ? null : precheck.getResultJson());
+        Set<String> roundCodes = new LinkedHashSet<>();
+        summary.fieldNames().forEachRemaining(roundCodes::add);
+        Set<String> currentCodes = new LinkedHashSet<>();
+        for (TaskItem item : taskItemRepository.findByTaskIdOrderBySortOrder(taskId)) {
+            currentCodes.add(item.getDefCode());
+        }
+        if (currentCodes.isEmpty() || !Objects.equals(currentCodes, roundCodes)) {
+            return new ConflictException(ErrorCodes.REVIEW_IMPORT_STALE,
+                    "Task #" + taskId + " review snapshot is stale: current task_items " + currentCodes
+                            + " differ from the precheck round " + roundCodes
+                            + " (" + ErrorCodes.REVIEW_IMPORT_STALE + ")");
+        }
+        ImportFingerprintProblem problem = findImportFingerprintProblem(taskId, precheck);
+        if (problem == null) {
+            return null;
+        }
+        return new ConflictException(ErrorCodes.REVIEW_IMPORT_STALE,
+                "Task #" + taskId + " review snapshot is stale: definition " + problem.defCode()
+                        + " " + problem.detail() + " (" + ErrorCodes.REVIEW_IMPORT_STALE + ")");
+    }
+
+    private ConflictException importFingerprintConflict(Long taskId, Job precheck) {
+        ImportFingerprintProblem problem = findImportFingerprintProblem(taskId, precheck);
+        return problem == null ? null : stale(problem.defCode(), problem.detail());
+    }
+
+    private ImportFingerprintProblem findImportFingerprintProblem(Long taskId, Job precheck) {
+        JsonNode summary = parseFingerprintSummary(precheck.getResultJson());
+        for (TaskItem item : taskItemRepository.findByTaskIdOrderBySortOrder(taskId)) {
+            String defCode = item.getDefCode();
+            JsonNode recorded = summary.path(defCode).path(IMPORT_FILE_TYPE);
+            if (!recorded.isObject()) {
+                return new ImportFingerprintProblem(defCode, "the latest successful precheck job #"
+                        + precheck.getId() + " has no " + IMPORT_FILE_TYPE + " file fingerprint "
+                        + "(it is a historical precheck or recorded another fileType)");
+            }
+            TaskFile file = taskFileRepository
+                    .findByTaskIdAndDefCodeAndFileType(taskId, defCode, IMPORT_FILE_TYPE)
+                    .orElse(null);
+            if (file == null) {
+                return new ImportFingerprintProblem(defCode,
+                        "the current task has no " + IMPORT_FILE_TYPE + " file");
+            }
+            FileStorageService.FileDigest current;
+            try {
+                current = fileStorageService.digest(file.getStoragePath());
+            } catch (IOException e) {
+                log.warn("Current upload fingerprint could not be read taskId={} defCode={}", taskId, defCode, e);
+                return new ImportFingerprintProblem(defCode,
+                        "the current " + IMPORT_FILE_TYPE + " file is unreadable");
+            }
+            String expectedSha = recorded.path("sha256").asText(null);
+            long expectedSize = recorded.path("size").asLong(-1L);
+            if (expectedSha == null || ObjectUtils.notEqual(expectedSha, current.sha256())
+                    || expectedSize != current.size()) {
+                return new ImportFingerprintProblem(defCode,
+                        IMPORT_FILE_TYPE + " file was replaced (precheck sha256="
+                                + StringUtils.left(expectedSha, 12)
+                                + " size=" + expectedSize + "; current sha256="
+                                + StringUtils.left(current.sha256(), 12) + " size=" + current.size() + ")");
+            }
+        }
+        return null;
+    }
+
+    private record ImportFingerprintProblem(String defCode, String detail) {
     }
 
     private void registerRunnerStartSynchronization(Job savedJob) {
@@ -503,58 +634,6 @@ public class JobService {
      */
     public Optional<Job> latestPrecheck(Long taskId) {
         return jobRepository.findTopByTaskIdAndJobTypeOrderByCreatedAtDescIdDesc(taskId, Job.JobType.PRECHECK);
-    }
-
-    /**
-     * 导入件指纹比对（仅 IMPORT）：最近一次<b>通过</b>的 PRECHECK 记下的
-     * {@code {defCode: {fileType: {sha256, size}}}} 摘要里，逐配置项取 {@code UPLOAD} 指纹，
-     * 与当前 UPLOAD 件现场流式重算的指纹比对。
-     *
-     * <p><b>从严口径</b>：摘要缺失、{@code resultJson} 为 null/非 JSON/结构不符、
-     * 目标 fileType 指纹缺失、UPLOAD 件不在或不可读、指纹不一致 —— <b>一律</b>
-     * 409 {@code PRECHECK_STALE}（视同"未预检查"）。理由：无指纹的历史 PRECHECK 无法证明
-     * "校验的就是当前这份文件"，宽放等于让预检查形同虚设。
-     *
-     * <p>为什么按 fileType 取值：预检查读盘有 UPLOAD→EXPORT 回落，导入只读 UPLOAD ——
-     * 若比对时跨类型取值，会出现"记的是 EXPORT、比的是 UPLOAD"的恒 409。
-     *
-     * <p><b>遗留</b>：guard→落库→afterCommit 之间的 TOCTOU 窗口不闭合
-     * （校验与真实导入之间文件仍可被替换）。
-     */
-    private ConflictException importFingerprintConflict(Long taskId, Job precheck) {
-        JsonNode summary = parseFingerprintSummary(precheck.getResultJson());
-        for (TaskItem item : taskItemRepository.findByTaskIdOrderBySortOrder(taskId)) {
-            String defCode = item.getDefCode();
-            JsonNode recorded = summary.path(defCode).path(IMPORT_FILE_TYPE);
-            if (!recorded.isObject()) {
-                return stale(defCode, "the latest successful precheck job #" + precheck.getId()
-                        + " has no " + IMPORT_FILE_TYPE + " file fingerprint "
-                        + "(it is a historical precheck or recorded another fileType)");
-            }
-            TaskFile file = taskFileRepository
-                    .findByTaskIdAndDefCodeAndFileType(taskId, defCode, IMPORT_FILE_TYPE)
-                    .orElse(null);
-            if (file == null) {
-                return stale(defCode, "the current task has no " + IMPORT_FILE_TYPE + " file");
-            }
-            FileStorageService.FileDigest current;
-            try {
-                current = fileStorageService.digest(file.getStoragePath());
-            } catch (IOException e) {
-                log.warn("Current upload fingerprint could not be read taskId={} defCode={}", taskId, defCode, e);
-                return stale(defCode, "the current " + IMPORT_FILE_TYPE + " file is unreadable");
-            }
-            String expectedSha = recorded.path("sha256").asText(null);
-            long expectedSize = recorded.path("size").asLong(-1L);
-            if (expectedSha == null || ObjectUtils.notEqual(expectedSha, current.sha256())
-                    || expectedSize != current.size()) {
-                return stale(defCode, IMPORT_FILE_TYPE + " file was replaced (precheck sha256="
-                        + StringUtils.left(expectedSha, 12)
-                        + " size=" + expectedSize + "; current sha256="
-                        + StringUtils.left(current.sha256(), 12) + " size=" + current.size() + ")");
-            }
-        }
-        return null;
     }
 
     /**

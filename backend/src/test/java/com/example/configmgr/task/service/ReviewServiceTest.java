@@ -1,0 +1,451 @@
+package com.example.configmgr.task.service;
+
+import com.example.configmgr.ai.config.AiJsonUtils;
+import com.example.configmgr.common.ConflictException;
+import com.example.configmgr.file.FileStorageService;
+import com.example.configmgr.file.StoredFile;
+import com.example.configmgr.job.entity.Job;
+import com.example.configmgr.job.repo.JobRepository;
+import com.example.configmgr.job.service.JobService;
+import com.example.configmgr.task.entity.Task;
+import com.example.configmgr.task.entity.TaskFile;
+import com.example.configmgr.task.repo.TaskFileRepository;
+import com.example.configmgr.task.repo.TaskRepository;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+
+import java.nio.charset.StandardCharsets;
+import java.sql.Timestamp;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.List;
+import java.util.Map;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.verify;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@SpringBootTest
+@AutoConfigureMockMvc
+@TestPropertySource(properties = {
+        "spring.datasource.url=jdbc:h2:mem:task-a-review-service;DB_CLOSE_DELAY=-1",
+        "app.job.demo-batch-delay-ms=0",
+        "app.file.storage-path=./target/task-a-review-service-files"
+})
+class ReviewServiceTest {
+
+    @Autowired
+    private MockMvc mockMvc;
+    @Autowired
+    private TaskService taskService;
+    @Autowired
+    private TaskRepository taskRepository;
+    @Autowired
+    private JobRepository jobRepository;
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
+    @Autowired
+    private FileStorageService fileStorage;
+    @Autowired
+    private TaskFileRepository taskFileRepository;
+
+    @MockitoSpyBean
+    private JobService jobService;
+
+    private static final String REVIEW_DEF = "TA_REVIEW_SVC_DEF";
+
+    @Test
+    void assignRejectsSelfInvalidCandidateMissingIdentityAndIncompleteJobs() throws Exception {
+        long taskId = taskService.create(Task.TaskType.IMPORT, "review-assign-guards").getId();
+
+        mockMvc.perform(authed(post("/api/tasks/{id}/reviewer", taskId), 101)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"reviewerId\":101}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("REVIEWER_SELF_NOT_ALLOWED"));
+
+        mockMvc.perform(authed(post("/api/tasks/{id}/reviewer", taskId), 101)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"reviewerId\":999}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("REVIEWER_INVALID"));
+
+        mockMvc.perform(authed(post("/api/tasks/{id}/reviewer", taskId), 101)
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("REVIEWER_INVALID"));
+
+        mockMvc.perform(post("/api/tasks/{id}/reviewer", taskId)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"reviewerId\":102}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("TENANT_IDENTITY_REQUIRED"));
+
+        mockMvc.perform(authed(post("/api/tasks/{id}/reviewer", taskId), 101)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"reviewerId\":102}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("REVIEW_STATE_INVALID"));
+    }
+
+    @Test
+    void assignWritesBindingAndPendingReviewState() throws Exception {
+        TaskSeed seed = assignableTask("review-assign-state");
+
+        mockMvc.perform(authed(post("/api/tasks/{id}/reviewer", seed.taskId()), 101)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"reviewerId\":102}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.reviewStatus").value("PENDING_REVIEW"))
+                .andExpect(jsonPath("$.data.reviewerId").value("102"))
+                .andExpect(jsonPath("$.data.reviewerName").value("复核人02"))
+                .andExpect(jsonPath("$.data.submitterId").value("101"))
+                .andExpect(jsonPath("$.data.reviewPrecheckJobId").value(String.valueOf(seed.precheckId())))
+                .andExpect(jsonPath("$.data.reviewImportJobId").value(String.valueOf(seed.importId())))
+                .andExpect(jsonPath("$.data.currentStep").value("REVIEW"))
+                .andExpect(jsonPath("$.data.reviewedAt").doesNotExist());
+    }
+
+    @Test
+    void rejectClearsReviewerBindingsAndRequiresFreshPrecheckAndImportRound() throws Exception {
+        TaskSeed seed = assignableTask("review-reject-round");
+        assign(seed.taskId(), 101, 102);
+
+        MvcResult rejected = mockMvc.perform(authed(post("/api/tasks/{id}/review/reject", seed.taskId()), 102)
+                        .contentType("application/json;charset=UTF-8")
+                        .content("{\"reason\":\"数据有误\"}".getBytes(StandardCharsets.UTF_8)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.reviewStatus").value("REJECTED"))
+                .andExpect(jsonPath("$.data.rejectReason").value("数据有误"))
+                .andExpect(jsonPath("$.data.currentStep").value("UPLOAD"))
+                .andExpect(jsonPath("$.data.reviewerId").doesNotExist())
+                .andExpect(jsonPath("$.data.reviewerName").doesNotExist())
+                .andExpect(jsonPath("$.data.submitterId").doesNotExist())
+                .andExpect(jsonPath("$.data.reviewedAt").doesNotExist())
+                .andExpect(jsonPath("$.data.reviewPrecheckJobId").doesNotExist())
+                .andExpect(jsonPath("$.data.reviewImportJobId").doesNotExist())
+                .andExpect(jsonPath("$.data.rejectedImportJobId").value(String.valueOf(seed.importId())))
+                .andExpect(jsonPath("$.data.rejectedAt").exists())
+                .andReturn();
+
+        String rejectedAtText = AiJsonUtils.OBJECT_MAPPER.readTree(rejected.getResponse().getContentAsString())
+                .path("data").path("rejectedAt").asText();
+        LocalDateTime rejectedAt = LocalDateTime.parse(rejectedAtText,
+                DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
+        assertThat(rejectedAt).isNotNull();
+
+        mockMvc.perform(authed(post("/api/tasks/{id}/reviewer", seed.taskId()), 101)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"reviewerId\":102}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("REVIEW_STATE_INVALID"));
+
+        Job newImportOnly = saveJob(seed.taskId(), Job.JobType.IMPORT, Job.JobStatus.COMPLETED, 0);
+        setCreatedAt(newImportOnly.getId(), rejectedAt.plusSeconds(1));
+        mockMvc.perform(authed(post("/api/tasks/{id}/reviewer", seed.taskId()), 101)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"reviewerId\":102}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("REVIEW_STATE_INVALID"));
+
+        Job newPrecheck = saveCompletedPrecheckWithSnapshot(seed.taskId());
+        setCreatedAt(newPrecheck.getId(), rejectedAt.plusSeconds(2));
+        mockMvc.perform(authed(post("/api/tasks/{id}/reviewer", seed.taskId()), 101)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"reviewerId\":102}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("REVIEW_STATE_INVALID"));
+
+        Job newImport = saveJob(seed.taskId(), Job.JobType.IMPORT, Job.JobStatus.COMPLETED, 0);
+        setCreatedAt(newImport.getId(), rejectedAt.plusSeconds(3));
+        mockMvc.perform(authed(post("/api/tasks/{id}/reviewer", seed.taskId()), 101)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"reviewerId\":102}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.reviewStatus").value("PENDING_REVIEW"))
+                .andExpect(jsonPath("$.data.reviewPrecheckJobId").value(String.valueOf(newPrecheck.getId())))
+                .andExpect(jsonPath("$.data.reviewImportJobId").value(String.valueOf(newImport.getId())));
+    }
+
+    @Test
+    void onlyDesignatedReviewerCanRejectOrApproveAndRepeatIsConflict() throws Exception {
+        TaskSeed seed = assignableTask("review-reviewer-identity");
+        assign(seed.taskId(), 101, 102);
+
+        mockMvc.perform(authed(post("/api/tasks/{id}/review/reject", seed.taskId()), 101)
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("REVIEWER_FORBIDDEN"));
+
+        mockMvc.perform(authed(post("/api/tasks/{id}/review/approve", seed.taskId()), 101))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("REVIEWER_FORBIDDEN"));
+
+        mockMvc.perform(authed(post("/api/tasks/{id}/review/reject", seed.taskId()), 102)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"退回修改\"}"))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(authed(post("/api/tasks/{id}/review/reject", seed.taskId()), 102)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"再次退回\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("REVIEW_STATE_INVALID"));
+
+        mockMvc.perform(authed(post("/api/tasks/{id}/review/approve", seed.taskId()), 102))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("REVIEW_STATE_INVALID"));
+    }
+
+    @Test
+    void approveCreatesPublishAndMarksApproved() throws Exception {
+        TaskSeed seed = assignableTask("review-approve-ok");
+        assign(seed.taskId(), 101, 102);
+        Job publish = new Job();
+        publish.setId(777L);
+        publish.setTaskId(seed.taskId());
+        publish.setJobType(Job.JobType.PUBLISH);
+        doReturn(publish).when(jobService).createAndStart(eq(seed.taskId()), eq(Job.JobType.PUBLISH));
+
+        mockMvc.perform(authed(post("/api/tasks/{id}/review/approve", seed.taskId()), 102))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.id").value("777"))
+                .andExpect(jsonPath("$.data.jobType").value("PUBLISH"));
+
+        verify(jobService).createAndStart(seed.taskId(), Job.JobType.PUBLISH);
+        mockMvc.perform(authed(get("/api/tasks/{id}", seed.taskId()), 102))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.reviewStatus").value("APPROVED"))
+                .andExpect(jsonPath("$.data.currentStep").value("PUBLISH"))
+                .andExpect(jsonPath("$.data.reviewedAt").exists());
+
+        mockMvc.perform(authed(post("/api/tasks/{id}/review/approve", seed.taskId()), 102))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("REVIEW_STATE_INVALID"));
+    }
+
+    @Test
+    void approveRejectsStaleSnapshotAfterNewPrecheckOrImport() throws Exception {
+        TaskSeed precheckStale = assignableTask("review-stale-precheck");
+        assign(precheckStale.taskId(), 101, 102);
+        saveJob(precheckStale.taskId(), Job.JobType.PRECHECK, Job.JobStatus.FAILED, 1);
+        mockMvc.perform(authed(post("/api/tasks/{id}/review/approve", precheckStale.taskId()), 102))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("REVIEW_IMPORT_STALE"));
+
+        TaskSeed importStale = assignableTask("review-stale-import");
+        assign(importStale.taskId(), 101, 102);
+        saveJob(importStale.taskId(), Job.JobType.IMPORT, Job.JobStatus.COMPLETED, 0);
+        mockMvc.perform(authed(post("/api/tasks/{id}/review/approve", importStale.taskId()), 102))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("REVIEW_IMPORT_STALE"));
+
+        mockMvc.perform(authed(get("/api/tasks/{id}", importStale.taskId()), 102))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.reviewStatus").value("PENDING_REVIEW"));
+    }
+
+    @Test
+    void approveRollsBackWhenPublishJobCreationFails() throws Exception {
+        TaskSeed seed = assignableTask("review-approve-rollback");
+        assign(seed.taskId(), 101, 102);
+        doThrow(new ConflictException("JOB_ALREADY_RUNNING", "publish could not start"))
+                .when(jobService).createAndStart(eq(seed.taskId()), eq(Job.JobType.PUBLISH));
+
+        mockMvc.perform(authed(post("/api/tasks/{id}/review/approve", seed.taskId()), 102))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("JOB_ALREADY_RUNNING"));
+
+        mockMvc.perform(authed(get("/api/tasks/{id}", seed.taskId()), 102))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.reviewStatus").value("PENDING_REVIEW"))
+                .andExpect(jsonPath("$.data.currentStep").value("REVIEW"))
+                .andExpect(jsonPath("$.data.reviewedAt").doesNotExist());
+    }
+
+    @Test
+    void approvedTaskRejectsInputChangesWithReviewLocked() throws Exception {
+        TaskSeed seed = assignableTask("review-approved-lock");
+        assign(seed.taskId(), 101, 102);
+        Job publish = new Job();
+        publish.setId(778L);
+        publish.setTaskId(seed.taskId());
+        publish.setJobType(Job.JobType.PUBLISH);
+        doReturn(publish).when(jobService).createAndStart(eq(seed.taskId()), eq(Job.JobType.PUBLISH));
+        mockMvc.perform(authed(post("/api/tasks/{id}/review/approve", seed.taskId()), 102))
+                .andExpect(status().isCreated());
+
+        mockMvc.perform(authed(post("/api/tasks/{id}/select-defs", seed.taskId()), 101)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"defCodes\":[\"SYS_PARAM\"]}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("REVIEW_LOCKED"));
+        mockMvc.perform(authed(put("/api/tasks/{id}/import-mode", seed.taskId()), 101)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"mode\":\"MERGE\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("REVIEW_LOCKED"));
+        mockMvc.perform(authed(put("/api/tasks/{id}/step", seed.taskId()), 101)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"step\":\"UPLOAD\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("REVIEW_LOCKED"));
+    }
+
+    @Test
+    void stepEndpointRejectsClientWritesToReviewAndPublish() throws Exception {
+        long taskId = taskService.create(Task.TaskType.IMPORT, "review-step-write").getId();
+
+        mockMvc.perform(authed(put("/api/tasks/{id}/step", taskId), 101)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"step\":\"REVIEW\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("STEP_INVALID"));
+        mockMvc.perform(authed(put("/api/tasks/{id}/step", taskId), 101)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"step\":\"PUBLISH\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("STEP_INVALID"));
+        assertThat(taskRepository.findById(taskId).orElseThrow().getCurrentStep()).isEqualTo("UPLOAD");
+    }
+
+    @Test
+    void assignRejectsWhenUploadOrSelectionDriftedAfterPrecheckRound() throws Exception {
+        TaskSeed uploadDrift = assignableTask("review-assign-upload-drift");
+        TaskFile upload = taskFileRepository
+                .findByTaskIdAndDefCodeAndFileType(uploadDrift.taskId(), REVIEW_DEF, "UPLOAD")
+                .orElseThrow();
+        fileStorage.write(fileStorage.resolve(upload.getStoragePath()),
+                "drifted-upload".getBytes(StandardCharsets.UTF_8));
+        mockMvc.perform(authed(post("/api/tasks/{id}/reviewer", uploadDrift.taskId()), 101)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"reviewerId\":102}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("REVIEW_IMPORT_STALE"));
+
+        TaskSeed selectionDrift = assignableTask("review-assign-selection-drift");
+        taskService.selectDefs(selectionDrift.taskId(), List.of(REVIEW_DEF, "TA_REVIEW_EXTRA_DEF"));
+        mockMvc.perform(authed(post("/api/tasks/{id}/reviewer", selectionDrift.taskId()), 101)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"reviewerId\":102}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("REVIEW_IMPORT_STALE"));
+    }
+
+    @Test
+    void approveRejectsWhenUploadOrSelectionDriftedAfterAssignment() throws Exception {
+        TaskSeed uploadDrift = assignableTask("review-approve-upload-drift");
+        assign(uploadDrift.taskId(), 101, 102);
+        Job publish = new Job();
+        publish.setId(779L);
+        publish.setTaskId(uploadDrift.taskId());
+        publish.setJobType(Job.JobType.PUBLISH);
+        doReturn(publish).when(jobService).createAndStart(eq(uploadDrift.taskId()), eq(Job.JobType.PUBLISH));
+        TaskFile upload = taskFileRepository
+                .findByTaskIdAndDefCodeAndFileType(uploadDrift.taskId(), REVIEW_DEF, "UPLOAD")
+                .orElseThrow();
+        fileStorage.write(fileStorage.resolve(upload.getStoragePath()),
+                "drifted-after-assign".getBytes(StandardCharsets.UTF_8));
+        mockMvc.perform(authed(post("/api/tasks/{id}/review/approve", uploadDrift.taskId()), 102))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("REVIEW_IMPORT_STALE"));
+
+        TaskSeed selectionDrift = assignableTask("review-approve-selection-drift");
+        assign(selectionDrift.taskId(), 101, 102);
+        Job publishTwo = new Job();
+        publishTwo.setId(780L);
+        publishTwo.setTaskId(selectionDrift.taskId());
+        publishTwo.setJobType(Job.JobType.PUBLISH);
+        doReturn(publishTwo).when(jobService)
+                .createAndStart(eq(selectionDrift.taskId()), eq(Job.JobType.PUBLISH));
+        jdbcTemplate.update("DELETE FROM TASK_ITEMS WHERE TASK_ID = ?", selectionDrift.taskId());
+        mockMvc.perform(authed(post("/api/tasks/{id}/review/approve", selectionDrift.taskId()), 102))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("REVIEW_IMPORT_STALE"));
+    }
+
+    @Test
+    void rejectRejectsInvalidOrOverlongReasonAsBadRequest() throws Exception {
+        TaskSeed seed = assignableTask("review-reject-reason-validation");
+        assign(seed.taskId(), 101, 102);
+
+        mockMvc.perform(authed(post("/api/tasks/{id}/review/reject", seed.taskId()), 102)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reason\":\"" + "x".repeat(1001) + "\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("REASON_TOO_LONG"));
+
+        mockMvc.perform(authed(post("/api/tasks/{id}/review/reject", seed.taskId()), 102)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reason\":{\"nested\":1}}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("BAD_REQUEST"));
+    }
+
+    private TaskSeed assignableTask(String title) throws Exception {
+        long taskId = taskService.create(Task.TaskType.IMPORT, title).getId();
+        taskService.selectDefs(taskId, List.of(REVIEW_DEF));
+        String resultJson = seedUploadSnapshot(taskId, REVIEW_DEF, "snapshot-v1".getBytes(StandardCharsets.UTF_8));
+        Job precheck = saveJob(taskId, Job.JobType.PRECHECK, Job.JobStatus.COMPLETED, 0);
+        precheck.setResultJson(resultJson);
+        precheck = jobRepository.saveAndFlush(precheck);
+        Job imported = saveJob(taskId, Job.JobType.IMPORT, Job.JobStatus.COMPLETED, 0);
+        return new TaskSeed(taskId, precheck.getId(), imported.getId());
+    }
+
+    private Job saveCompletedPrecheckWithSnapshot(long taskId) throws Exception {
+        TaskFile upload = taskFileRepository
+                .findByTaskIdAndDefCodeAndFileType(taskId, REVIEW_DEF, "UPLOAD")
+                .orElseThrow();
+        Job precheck = saveJob(taskId, Job.JobType.PRECHECK, Job.JobStatus.COMPLETED, 0);
+        precheck.setResultJson(snapshotFingerprint(REVIEW_DEF, upload.getStoragePath()));
+        return jobRepository.saveAndFlush(precheck);
+    }
+
+    private String seedUploadSnapshot(long taskId, String defCode, byte[] content) throws Exception {
+        StoredFile stored = fileStorage.allocate(".xlsx");
+        fileStorage.write(stored.path(), content);
+        TaskFile file = taskFileRepository
+                .findByTaskIdAndDefCodeAndFileType(taskId, defCode, "UPLOAD")
+                .orElseGet(TaskFile::new);
+        file.setTaskId(taskId);
+        file.setDefCode(defCode);
+        file.setFileType("UPLOAD");
+        file.setStoragePath(stored.key());
+        file.setOriginalPath(stored.key());
+        file.setFileName(defCode + ".xlsx");
+        taskFileRepository.saveAndFlush(file);
+        return snapshotFingerprint(defCode, stored.key());
+    }
+
+    private String snapshotFingerprint(String defCode, String storageKey) throws Exception {
+        FileStorageService.FileDigest digest = fileStorage.digest(storageKey);
+        return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(
+                Map.of(defCode, Map.of("UPLOAD", Map.of("sha256", digest.sha256(), "size", digest.size()))));
+    }
+
+    private Job saveJob(long taskId, Job.JobType type, Job.JobStatus status, int errorCount) {
+        Job job = new Job();
+        job.setTaskId(taskId);
+        job.setJobType(type);
+        job.setStatus(status);
+        job.setErrorCount(errorCount);
+        return jobRepository.saveAndFlush(job);
+    }
+
+    private void setCreatedAt(long jobId, LocalDateTime time) {
+        jdbcTemplate.update("UPDATE JOBS SET CREATED_AT = ? WHERE ID = ?", Timestamp.valueOf(time), jobId);
+    }
+
+    private void assign(long taskId, long caller, long reviewerId) throws Exception {
+        mockMvc.perform(authed(post("/api/tasks/{id}/reviewer", taskId), caller)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reviewerId\":" + reviewerId + "}"))
+                .andExpect(status().isOk());
+    }
+
+    private static MockHttpServletRequestBuilder authed(MockHttpServletRequestBuilder builder, long userId) {
+        return builder.header("X-Tenant-Id", "1").header("X-User-Id", String.valueOf(userId));
+    }
+
+    private record TaskSeed(long taskId, long precheckId, long importId) {
+    }
+}

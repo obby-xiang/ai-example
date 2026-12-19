@@ -72,8 +72,8 @@ class TaskGoToStepGuardTest {
     @Test
     void completedImportWithoutPublishJobAllowsGoToStep() {
         long taskId = task(Task.TaskType.IMPORT, Task.TaskStatus.COMPLETED);
-        Task updated = taskService.goToStep(taskId, "IMPORT");
-        assertThat(updated.getCurrentStep()).isEqualTo("IMPORT");
+        Task updated = taskService.goToStep(taskId, "PRECHECK");
+        assertThat(updated.getCurrentStep()).isEqualTo("PRECHECK");
     }
 
     @Test
@@ -140,9 +140,21 @@ class TaskGoToStepGuardTest {
         assertThat(taskService.goToStep(exportId, "DONE").getCurrentStep()).isEqualTo("DONE");
         assertThat(taskService.goToStep(importId, "UPLOAD").getCurrentStep()).isEqualTo("UPLOAD");
         assertThat(taskService.goToStep(importId, "PRECHECK").getCurrentStep()).isEqualTo("PRECHECK");
-        assertThat(taskService.goToStep(importId, "IMPORT").getCurrentStep()).isEqualTo("IMPORT");
-        assertThat(taskService.goToStep(importId, "PUBLISH").getCurrentStep()).isEqualTo("PUBLISH");
         assertThat(taskService.goToStep(importId, "DONE").getCurrentStep()).isEqualTo("DONE");
+    }
+
+    @Test
+    void reviewAndPublishStepsAreWrittenOnlyByDomainActions() {
+        long importId = task(Task.TaskType.IMPORT, Task.TaskStatus.ACTIVE);
+        assertThatThrownBy(() -> taskService.goToStep(importId, "REVIEW"))
+                .isInstanceOfSatisfying(CodedIllegalArgumentException.class,
+                        ex -> assertThat(ex.getCode()).isEqualTo(ErrorCodes.STEP_INVALID));
+        assertThatThrownBy(() -> taskService.goToStep(importId, "PUBLISH"))
+                .isInstanceOfSatisfying(CodedIllegalArgumentException.class,
+                        ex -> assertThat(ex.getCode()).isEqualTo(ErrorCodes.STEP_INVALID));
+        assertThatThrownBy(() -> taskService.goToStep(importId, "IMPORT"))
+                .isInstanceOfSatisfying(CodedIllegalArgumentException.class,
+                        ex -> assertThat(ex.getCode()).isEqualTo(ErrorCodes.STEP_NOT_IN_SEQUENCE));
     }
 
     // ───────────────────────── helpers ─────────────────────────

@@ -462,6 +462,28 @@ app:
     storage-path: ./data/files
     # 显式多实例开关（默认 false）：没有多实例 profile 的部署用本键开启同样的绝对路径校验。
     multi-instance: false
+  review:
+    reviewers:
+      - id: "101"
+        name: 复核人01
+      - id: "102"
+        name: 复核人02
+      - id: "103"
+        name: 复核人03
+      - id: "104"
+        name: 复核人04
+      - id: "105"
+        name: 复核人05
+      - id: "106"
+        name: 复核人06
+      - id: "107"
+        name: 复核人07
+      - id: "108"
+        name: 复核人08
+      - id: "109"
+        name: 复核人09
+      - id: "110"
+        name: 复核人10
   # ── 浏览器跨源边界（SEC-03）────────────────────────────────────────────────
   # 逗号分隔的 Spring origin pattern（可含 http://host:* 形态的端口通配，但不允许裸 *）。
   # 默认只放行本机开发前端（localhost / 127.0.0.1）；部署 profile 必须显式配置真实前端源

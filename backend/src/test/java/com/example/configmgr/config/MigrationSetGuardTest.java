@@ -17,16 +17,16 @@ import java.util.stream.Stream;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * 迁移集的<b>静态</b>守卫（当前基线 = V1–V7）。
+ * 迁移集的<b>静态</b>守卫（当前基线 = V1–V8）。
  *
  * <h2>守什么</h2>
  * <ol>
  * <li><b>H2/Dialect 当前基线指纹</b>：项目尚未上线，{@code V1__schema.sql} 是当前可修改基线，
- * 当前内容由指纹钉住；{@code V2__ai_model_request_extra_body.sql} 及后续 V2–V7 为稳定迁移，
+ * 当前内容由指纹钉住；{@code V2__ai_model_request_extra_body.sql} 及后续 V2–V8 为稳定迁移，
  * 不得改字节。指纹按行尾归一后的字节计算（Windows CRLF / Linux LF 不假红）。</li>
  * <li><b>两目录版本完整对齐且无同号冲突</b>：{@code db/migration} 与 {@code db/postgresql}
  * 的版本集合必须逐一对齐、每个版本号只出现一次；文件必须都是 {@code V<number>__*.sql}。
- * 当前版本集合固定为 V1–V7，用通用版本/命名守卫覆盖。</li>
+ * 当前版本集合固定为 V1–V8，用通用版本/命名守卫覆盖。</li>
  * <li><b>方言差异只允许 V1 的 CLOB→TEXT</b>：V1 除该类型替换与注释/空白外必须与 H2 一致；
  * 其余迁移（当前 V2）两侧<b>逐字节相同</b>。</li>
  * <li><b>V2 extra body 结构与表保留</b>：V2 只对 {@code ai_model} 追加
@@ -85,7 +85,7 @@ class MigrationSetGuardTest {
 		assertThat(h2Versions).as("H2 版本号不得重复（同号冲突会让 Flyway 启动失败）")
 				.doesNotHaveDuplicates();
 		assertThat(pgVersions).as("PG 版本号不得重复").doesNotHaveDuplicates();
-		assertThat(h2Versions).as("当前 H2 基线").containsExactly("1", "2", "3", "4", "5", "6", "7");
+		assertThat(h2Versions).as("当前 H2 基线").containsExactly("1", "2", "3", "4", "5", "6", "7", "8");
 		assertThat(pgVersions).as("两目录版本完整对齐：PG 不得缺号/多号")
 				.containsExactlyElementsOf(h2Versions);
 	}

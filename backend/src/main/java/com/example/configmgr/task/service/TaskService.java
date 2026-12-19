@@ -5,6 +5,7 @@ import com.example.configmgr.ai.run.AiTaskCreationStore;
 import com.example.configmgr.ai.run.AiTaskCreationStore.LeaseHandle;
 import com.example.configmgr.ai.run.AiTaskCreationStore.SlotView;
 import com.example.configmgr.ai.run.AiTaskCreationStore.TakeoverResult;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.common.AiStateUnavailableException;
 import com.example.configmgr.common.CodedIllegalArgumentException;
 import com.example.configmgr.common.CodedIllegalStateException;
@@ -18,6 +19,7 @@ import com.example.configmgr.job.repo.JobItemRepository;
 import com.example.configmgr.job.repo.JobRepository;
 import com.example.configmgr.job.repo.ValidationIssueRepository;
 import com.example.configmgr.job.service.JobHeartbeatRegistry;
+import com.example.configmgr.task.entity.ReviewStatus;
 import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.entity.TaskItem;
 import com.example.configmgr.task.entity.TaskFile;
@@ -57,6 +59,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -98,6 +101,24 @@ public class TaskService {
         return taskRepository.search(type, status, escapeLike(keyword), pageable);
     }
 
+    /**
+     * 带复核过滤的任务检索；{@code PENDING_MINE} 由当前请求身份确定复核人，不接受外部指定身份。
+     */
+    public Page<Task> search(Task.TaskType type, Task.TaskStatus status, String keyword, String review,
+                             Pageable pageable) {
+        if (StringUtils.isBlank(review)) {
+            return search(type, status, keyword, pageable);
+        }
+        String normalized = StringUtils.upperCase(StringUtils.trim(review), Locale.ROOT);
+        if (!Strings.CS.equals("PENDING_MINE", normalized)) {
+            throw new CodedIllegalArgumentException(ErrorCodes.ILLEGAL_ARGUMENT,
+                    "Unknown review filter: " + review);
+        }
+        long reviewerId = RequestContextUtils.getUserId();
+        return taskRepository.searchPendingReview(type, status, escapeLike(keyword),
+                ReviewStatus.PENDING_REVIEW, reviewerId, pageable);
+    }
+
     static String escapeLike(String keyword) {
         return StringUtils.replaceEach(keyword,
                 new String[]{"\\", "%", "_"}, new String[]{"\\\\", "\\%", "\\_"});
@@ -121,6 +142,18 @@ public class TaskService {
     public Task lockForUpdate(Long id) {
         return taskRepository.findByIdForUpdate(id)
                 .orElseThrow(() -> ResourceNotFoundException.of("Task", id));
+    }
+
+    /**
+     * 复核锁定态下禁止修改任务输入；{@code REJECTED} 与未分配态允许继续准备新一轮输入。
+     */
+    public void assertReviewInputUnlocked(Task task) {
+        ReviewStatus status = task.getReviewStatus();
+        if (status == ReviewStatus.PENDING_REVIEW || status == ReviewStatus.APPROVED) {
+            throw new ConflictException(ErrorCodes.REVIEW_LOCKED,
+                    "Task #" + task.getId() + " is locked for review with status " + status
+                            + "; input changes are forbidden (REVIEW_LOCKED)");
+        }
     }
 
     /**
@@ -682,6 +715,7 @@ public class TaskService {
         // 选择变更会回落权威步骤，终态任务上做这件事等于把已结束的任务重新拉回向导。
         // 只拦"选择变更"，不改在途作业语义（FAILED/ACTIVE 照旧）。
         assertTaskNotFinalized(task);
+        assertReviewInputUnlocked(task);
         // 用户裁决：配置项至少选择一项；空集不得删除既有选择。
         if (CollectionUtils.isEmpty(defCodes)) {
             throw new CodedIllegalArgumentException(ErrorCodes.BAD_REQUEST,
@@ -737,10 +771,10 @@ public class TaskService {
 
     @Transactional
     public Task goToStep(Long taskId, String step) {
-        Task task = taskRepository.findById(taskId)
-                .orElseThrow(() -> ResourceNotFoundException.of("Task", taskId));
+        Task task = lockForUpdate(taskId);
         // 双守卫：①终态守卫（与 JobService.assertTaskNotFinalized / 前端 isCurrentTaskReadOnly 同口径）
         assertTaskNotFinalized(task);
+        assertReviewInputUnlocked(task);
         // ②step 校验：非空 + 格式 + 按任务类型白名单（非法 → IllegalArgumentException → 400）
         if (StringUtils.isBlank(step)) {
             throw new CodedIllegalArgumentException(ErrorCodes.STEP_REQUIRED, "Target step must not be empty");
@@ -761,6 +795,10 @@ public class TaskService {
         if (Strings.CS.equals(TaskSteps.EXPORT, normalized)) {
             throw new CodedIllegalArgumentException(ErrorCodes.STEP_INVALID,
                     "EXPORT step is written only after a real export job is created");
+        }
+        if (Strings.CS.equals(TaskSteps.REVIEW, normalized) || Strings.CS.equals(TaskSteps.PUBLISH, normalized)) {
+            throw new CodedIllegalArgumentException(ErrorCodes.STEP_INVALID,
+                    "REVIEW and PUBLISH steps are written only by review actions");
         }
         task.setCurrentStep(normalized);
         task = taskRepository.save(task);
@@ -839,8 +877,8 @@ public class TaskService {
             throw new CodedIllegalArgumentException(ErrorCodes.IMPORT_MODE_INVALID,
                     "Import mode must be MERGE or REPLACE");
         }
-        Task task = taskRepository.findById(taskId)
-                .orElseThrow(() -> ResourceNotFoundException.of("Task", taskId));
+        Task task = lockForUpdate(taskId);
+        assertReviewInputUnlocked(task);
 
         // settings 不可解析时 fail-closed：不得以空 Map 重建并丢掉 importMode/selectionInitialized 等业务设置。
         Map<String, Object> settings = readSettings(task);
