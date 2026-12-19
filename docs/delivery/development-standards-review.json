@@ -1868,6 +1868,62 @@
           "reason": "逐 hunk 复核冻结 DIFF.patch（13 文件 30 hunk，sha256 a3493593...）精确应用：git apply --cached --check/apply EXIT 0，暂存 13 文件 1055+/56-、30 hunk，git diff --cached --check EXIT 0，13 路径与白名单一致，逐 hunk body_fail=0，仅 git 头/排序与 main HEAD 行号偏移元数据差异，main HEAD 既有 D3 整改保留，无第 1–3 步或 foreign hunk；v4 covered 5 生产文件、8 测试与 ledger 排除，新指纹 sha256:0483b468... 未复用；既有批准证据：TDD 红灯 6 编译错误与 14 tests 6F，基线 242 项 4F/17E 与 extra 99 项 15F/7E，最终 408 项 19F/24E/0 skip 且 43 个失败/错误 ID 与基线并集逐项一致未新增（AiToolsInvocationTest 9 项 6 通过 3 项既有基线失败，不得称全绿），新增目标测试全过；r1-01 编译 393 源 BUILD SUCCESS、r1-02 Checkstyle 0、r1-03 PMD 旧 worktree 43 条既有违规且改动区域无新增（不计本步新增）、r1-05 旧语言通道残留 0 且可执行 Holder 仅 RequestLocaleAdapter.java:23；独立 DeepSeek DEEPSEEK-REVIEW-2 与 K3.1 Pro agent-1993 K31-REVIEW APPROVED（Critical/Important/Minor=0）；提交前干净暂存快照 compile BUILD SUCCESS/EXIT 0（commit-logs/04b）；check-d6-sync 与真实 pre-commit 由本提交门禁执行于 commit-logs；提交后干净 git archive HEAD 回归另见 step4-async-propagation/REGRESSION.md；全量后端、前端/E2E、真实 MVC/SSE/Reactor/服务/模型/Redis/DB、压测、IDEA Inspect、package/clean/CI 均 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:2439451de47c7ffb22cb887e8cd0d0089f71a1424231bd4cf959bdc2ccc5cc2d",
+      "status": "reviewed",
+      "reason": "整体 K3 两项 Minor 与 RequestContext q 值边界最小生产修正提交门禁：2026-12-19 同日追加第 19 条记录（现有 18 条 2026-12-19 记录为父逻辑历史严格前缀；archiveIndex 保持 32 条、最后为 2026-12-18 count=22，历史归档字节未改，同日无需新增归档，归档索引与目录一致性由 v4 门禁校验）。实际提交仓库 main HEAD=origin/main=bcd71eedec36dd3762fc9401d08c7dd5cc547eec；严格使用冻结产物 Q-FIX-DIFF.patch（sha256 ddc8e5692aa04835dfc577e86dcbb50e317beca8bac9bf59f030f64906010ee3）与 Q-FIX-DIFF.stat（sha256 80a1182211e5fcda1eb61a37a118a1bf49101557eff1158d217b6ca45f68ae36；2 files changed, 12 insertions(+), 2 deletions(-)，4 hunk）与 Q-FIX-whitelist.txt（sha256 f77fc4ee4f1dec1157158f941ae2c2e54081fad128b295edf17054b3a2babe98，2 项），未修改实现、测试或方案，未派生子 agent。git apply --cached --check EXIT 0、git apply --cached EXIT 0；暂存恰为 2 个白名单文件（1 生产 RequestContext.java + 1 测试 RequestContextLanguageTest.java），4 hunk，git diff --cached --check EXIT 0；去除 git diff 文件头/index 元数据后与冻结 Q-FIX-DIFF.patch 逐字节一致（normalized_diff_exit=0），无 foreign hunk。v4 covered 为 1 个生产文件（测试 RequestContextLanguageTest.java 按 backend/src/test 排除，ledger 自身排除），新指纹 sha256:2439451de47c7ffb22cb887e8cd0d0089f71a1424231bd4cf959bdc2ccc5cc2d 由最终暂存计算，当前 ledger 与历史归档不含该指纹，未复用；specChanges 逐项列明：M-1 value.isEmpty() 改 StringUtils.isEmpty(value) 无功能逻辑变化；M-2 hasZeroQuality 解析后增加 Double.isFinite 与 q 范围 (0,1] 校验，NaN/±Infinity/负数/>1 回落 ZH，合法 0<q<=1 保持 EN，q=0 保持 ZH，NumberFormatException 的 WARN+Throwable 保留；未引入新解析器、依赖、第二语言来源或额外功能。真实证据：既有实施日志 q-fix-logs/01-red-request-context-language.log 旧实现编译 393 main+905 test、RequestContextLanguageTest 8 tests 1F（assertSoftly Multiple Failures 3 failures：第 60/61/63 行 en;q=NaN、Infinity、1.1 均 expected ZH but was EN）；q-fix-logs/02-green-request-context-language.log 修复后编译 393 main+905 test、RequestContextLanguageTest 8/8 0F/0E/0S BUILD SUCCESS；q-fix-logs/03-step1-14classes.log 第 1 步 14 类集合当前 HEAD 共 49 tests 0F/0E/0S BUILD SUCCESS（第 1 步原 44 项 + 第 4 步在 RequestContextPropagationTest/RunContextScopeTest 新增 5 项全部通过）；q-fix-logs/04-compile.log BUILD SUCCESS（no-op，实际编译见 02-green），05-checkstyle.log 0 violations，06-pmd-report.log exit0 且 06-pmd.xml 0 条 violation，07-pmd-check.log BUILD SUCCESS exit0（PMD 0）；RequestContext.java 经 IDEA Reformat 返回 ok 且无额外噪声，测试未格式化；独立 DeepSeek 复审 Q-FIX-DEEPSEEK-REVIEW APPROVED 与独立 K3.1 Pro 终审 agent-1995 Q-FIX-K31-REVIEW APPROVED（Critical/Important/Minor=0）；提交前对干净暂存快照执行 mvn -o -B -s maven-settings.xml -DskipTests compile 实际 Compiling 393 source files BUILD SUCCESS、EXIT 0（q-fix-commit-logs/04b-precommit-compile.log）。check-d6-sync 与真实 pre-commit 由本提交门禁实际执行并记录 q-fix-commit-logs/；提交后干净 git archive HEAD 副本回归另行写入 final-review/Q-FIX-REGRESSION.md。NOT_RUN（截至本条记录）：提交后回归、第 4 步 50 类 410 项完整回归、全量后端测试、前端测试/构建、E2E、真实容器 MVC/SSE/Reactor 生命周期、真实服务/模型/Redis/Cluster/DB、压测、IDEA Inspect、package/clean/CI。",
+      "reviewedAt": "2026-12-19T15:29:00+08:00",
+      "reviewer": "agent-1738 / DeepSeek/deepseek-flash（提交门禁执行者；独立 DeepSeek 复审 Q-FIX-DEEPSEEK-REVIEW APPROVED；独立 K3.1 Pro 终审 agent-1995 Q-FIX-K31-REVIEW APPROVED，Critical/Important/Minor=0）",
+      "specChanges": [
+        {
+          "change": "M-1 字符串判空复用公共工具：RequestContext.normalizeLanguage 中 `String value = StringUtils.trimToEmpty(language); if (value.isEmpty())` 改为 `if (StringUtils.isEmpty(value))`。",
+          "reason": "按项目开发规范与整体 K3 M-1，字符串判空优先使用 commons-lang3 StringUtils.isEmpty；value 由 trimToEmpty 保证非 null。",
+          "impact": "无功能逻辑变化：对非 null 空串/非空串结果与 value.isEmpty() 完全一致；null/空串/空白仍回退 ZH，非空输入继续后续 tag/q 解析；方法签名、日志、异常和正常路径不变。"
+        },
+        {
+          "change": "M-2 q 值边界防御：RequestContext.hasZeroQuality 中 `return Double.parseDouble(quality) <= 0.0;` 改为 `double q = Double.parseDouble(quality); return !Double.isFinite(q) || q <= 0.0 || q > 1.0;`，NumberFormatException catch、固定 WARN 文案+Throwable 与 return true 保留。",
+          "reason": "既定规格要求畸形/不支持/q=0 等语言质量参数一律回落 ZH；直接调用 normalizeLanguage 时 NaN 比较为 false 会错误归 EN，正无穷与 >1 也未拒绝，故在解析后显式校验有限性与 (0,1] 范围（整体 K3 M-2）。",
+          "impact": "en;q=NaN、en;q=Infinity、en;q=1.1 由旧行为 EN 改为 ZH；en;q=-Infinity、en;q=-0.1、q=0 保持 ZH；合法 0<q<=1（含 0.8、上边界 1.0）保持 EN；abc/空/空白/0.8x 仍走 WARN+Throwable catch 返回 ZH；不读 JVM 默认语言，不引入新解析器、依赖、第二语言来源或额外功能。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tenant/RequestContext.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核（2 生产 hunk，与冻结 Q-FIX-DIFF.patch 正文一致）：normalizeLanguage 将 value.isEmpty() 替换为既有 import 的 StringUtils.isEmpty(value)，结合 trimToEmpty 等价无功能变化；hasZeroQuality 解析 double q 后以 !Double.isFinite(q) || q <= 0.0 || q > 1.0 统一拒绝 NaN/±Infinity/负数/>1 并保持 q=0→ZH、0<q<=1→EN；原有 NumberFormatException catch 的 log.warn(\"Invalid language quality parameter; falling back to ZH\", ex) 与 return true 原样保留；未新增 import、依赖或解析器；RequestContext.java 经 IDEA Reformat 返回 ok 且无额外格式化噪声；未修改其他生产文件。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增或升级依赖、公共库、解析器或第二语言来源；仅复用文件既有 commons-lang3 StringUtils.isEmpty 与 JDK 既有 Double.parseDouble/Double.isFinite，无新 import 或自定义 q 解析工具。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "按要求使用 StringUtils.isEmpty 替换原生 isEmpty（符合字符串判空复用规范）；方法签名、record 结构、公开 API 均未变；无废弃 API、无兼容分支；提交前干净暂存快照实际编译 393 源文件 BUILD SUCCESS，Checkstyle 0 violations，PMD 0 violations；RequestContext.java IDEA Reformat 返回 ok，测试未格式化。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "未新增/删除日志或异常类型；NumberFormatException 仍以固定 WARN 文案记录并保留 Throwable，return true 明确回落 ZH，不是静默成功或吞异常；非法 q 归一为 ZH 的语义明确可测，无敏感信息输出。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改前端、用户可见文案、交互、HTTP/SSE 协议或对外字段；仅内部 RequestContext.normalizeLanguage 对 q 边界与判空实现做规范/防御性收口，原有合法语言归一结果不变。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改 Redis/TTL/Lua/Cluster/数据库/恢复协议、线程池、并发作用域或持久化字段；RequestContext 仍为不可变上下文值类型，仅纯函数解析逻辑调整。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8/Unicode/字素/截断、SSE 帧结构或 JSON 字段解析；q 值仅为 ASCII 字符串数字解析，未新增解析器或序列化配置。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 复核冻结 Q-FIX-DIFF.patch（2 文件 4 hunk，sha256 ddc8e569...）精确应用：git apply --cached --check/apply EXIT 0，暂存恰 2 文件 12+/2-，去除 git 头/index 后与冻结补丁逐字节一致，git diff --cached --check EXIT 0，无 foreign hunk；v4 covered 1 生产文件、1 测试排除、ledger 排除，新指纹 sha256:2439451d... 未复用；既有证据：TDD 红灯 q-fix-logs/01 8 项 1F（assertSoftly NaN/Infinity/1.1 三项 expected ZH but was EN，编译 393 main+905 test）、绿灯 q-fix-logs/02 8/8，第 1 步 14 类 q-fix-logs/03 当前 HEAD 49 项 0F/0E/0S（原 44 项+第 4 步新增 5 项），编译/Checkstyle 0/PMD 0（q-fix-logs/04-07）；独立 DeepSeek Q-FIX-DEEPSEEK-REVIEW 与 K3.1 Pro agent-1995 Q-FIX-K31-REVIEW APPROVED（Critical/Important/Minor=0）；提交前干净暂存快照 compile BUILD SUCCESS/EXIT 0（q-fix-commit-logs/04b）；check-d6-sync 与真实 pre-commit 由本提交门禁执行于 q-fix-commit-logs；提交后干净 git archive HEAD 回归另见 final-review/Q-FIX-REGRESSION.md；第 4 步 50 类完整回归、全量后端、前端/E2E、真实容器 MVC/SSE/Reactor、真实服务/模型/Redis/DB、压测、IDEA Inspect、package/clean/CI 均 NOT_RUN。"
+        }
+      }
     }
   ]
 }

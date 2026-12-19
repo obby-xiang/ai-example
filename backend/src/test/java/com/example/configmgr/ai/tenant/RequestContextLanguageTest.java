@@ -9,6 +9,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.SoftAssertions.assertSoftly;
 
 /**
  * 运行上下文（身份 + 语言）的聚焦单测：语言归一、嵌套、原始缺失恢复、显式无身份、幂等与跨线程关闭。
@@ -55,6 +56,14 @@ class RequestContextLanguageTest {
 		assertThat(RequestContext.normalizeLanguage("en;q=")).isEqualTo("ZH");
 		assertThat(RequestContext.normalizeLanguage("en;q= ")).isEqualTo("ZH");
 		assertThat(RequestContext.normalizeLanguage("en;q=0.8x")).isEqualTo("ZH");
+		assertSoftly(softly -> {
+			softly.assertThat(RequestContext.normalizeLanguage("en;q=NaN")).isEqualTo("ZH");
+			softly.assertThat(RequestContext.normalizeLanguage("en;q=Infinity")).isEqualTo("ZH");
+			softly.assertThat(RequestContext.normalizeLanguage("en;q=-Infinity")).isEqualTo("ZH");
+			softly.assertThat(RequestContext.normalizeLanguage("en;q=1.1")).isEqualTo("ZH");
+			softly.assertThat(RequestContext.normalizeLanguage("en;q=-0.1")).isEqualTo("ZH");
+			softly.assertThat(RequestContext.normalizeLanguage("en;q=1.0")).isEqualTo("EN");
+		});
 	}
 
 	@Test

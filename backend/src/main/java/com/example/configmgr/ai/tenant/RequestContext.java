@@ -39,7 +39,7 @@ public record RequestContext(TenantUser identity, String language) {
      */
     public static String normalizeLanguage(String language) {
         String value = StringUtils.trimToEmpty(language);
-        if (value.isEmpty()) {
+        if (StringUtils.isEmpty(value)) {
             return ZH;
         }
         String tag = StringUtils.trimToEmpty(StringUtils.substringBefore(value, ";"));
@@ -58,7 +58,8 @@ public record RequestContext(TenantUser identity, String language) {
             if (Strings.CI.startsWith(parameter, "q=")) {
                 String quality = StringUtils.trimToEmpty(StringUtils.substringAfter(parameter, "="));
                 try {
-                    return Double.parseDouble(quality) <= 0.0;
+                    double q = Double.parseDouble(quality);
+                    return !Double.isFinite(q) || q <= 0.0 || q > 1.0;
                 } catch (NumberFormatException ex) {
                     log.warn("Invalid language quality parameter; falling back to ZH", ex);
                     return true;
