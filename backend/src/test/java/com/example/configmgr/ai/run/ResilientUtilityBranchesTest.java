@@ -205,6 +205,53 @@ class ResilientUtilityBranchesTest {
 		assertThatThrownBy(() -> this.invokeMessageFor(null)).isInstanceOf(NullPointerException.class);
 	}
 
+	// ── D2：空值安全相等 ────────────────────────────────────────────────────────
+
+	@Test
+	void historyToolResponseCheckDoesNotFailOnNullPendingToolCallId() {
+		PendingToolCall pending = pending(null, PendingToolCall.PENDING);
+		org.springframework.ai.chat.messages.ToolResponseMessage response = org.springframework.ai.chat.messages.ToolResponseMessage
+			.builder()
+			.responses(List.of(new org.springframework.ai.chat.messages.ToolResponseMessage.ToolResponse("call-1",
+					"create_task", "{}")))
+			.build();
+
+		Boolean result = ReflectionTestUtils.invokeMethod(ResilientChatService.class,
+				"isHistoryHasToolResponse", List.of(response), pending);
+
+		assertThat(result).isFalse();
+	}
+
+	@Test
+	void historyToolCallCheckDoesNotFailOnNullToolCallId() {
+		AssistantMessage assistant = AssistantMessage.builder()
+			.content("")
+			.toolCalls(List.of(new AssistantMessage.ToolCall("call-1", "function", "create_task", "{}")))
+			.build();
+
+		Boolean result = ReflectionTestUtils.invokeMethod(ResilientChatService.class, "isHistoryHasToolCall",
+				List.of(assistant), (String) null);
+
+		assertThat(result).isFalse();
+	}
+
+	@Test
+	void recoveryErrorEntryCheckTreatsNullEntryIdsAsEqual() throws Exception {
+		TranscriptEntry recoveredWithoutId = entry("{\"entryId\":null,\"kind\":\"assistant\"}");
+		TranscriptEntry persistedWithoutId = entry(
+				"{\"entryId\":null,\"kind\":\"assistant\",\"errorCode\":\"AI_RUN_FAILED\"}");
+		TranscriptEntry persistedWithId = entry(
+				"{\"entryId\":\"entry-persisted\",\"kind\":\"assistant\",\"errorCode\":\"AI_RUN_FAILED\"}");
+
+		Boolean nullReceiver = ReflectionTestUtils.invokeMethod(ResilientChatService.class, "isRecoveryErrorEntry",
+				List.of(recoveredWithoutId), persistedWithId);
+		Boolean bothNull = ReflectionTestUtils.invokeMethod(ResilientChatService.class, "isRecoveryErrorEntry",
+				List.of(recoveredWithoutId), persistedWithoutId);
+
+		assertThat(nullReceiver).isFalse();
+		assertThat(bothNull).isTrue();
+	}
+
 	// ── 辅助 ─────────────────────────────────────────────────────────────────
 
 	private String invokeMessageFor(String code) {

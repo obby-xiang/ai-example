@@ -617,6 +617,107 @@
           "reason": "逐 hunk 复核最终暂存 10 文件 + ledger：git apply --cached --check 与 apply --cached EXIT 0，暂存 diff 按文件 section 与 DIFF.patch 逐字节一致（规范化 SHA-256 469a487f...），10 文件 = 7 生产 + 3 测试（212+/103-，新测试 96 行），git diff --cached --check EXIT 0；v4 covered 仅 7 生产、3 测试排除、ledger 自身排除、specChanges=[]，指纹 sha256:71021ed9... 与最终暂存一致；主仓 226 项 dirty/未跟踪快照（含 10 项并发非 D1 后端 dirty）暂存前后均 226/226 OK；既有日志证明 3 类 48 项 baseline/final 均 48/48、0F0E、exit 0，失败 ID/diff 均 0 字节，投影严格键集与组件值断言无新增属性；compile 391 源文件 exit 0、Checkstyle 0 violations、PMD 43 非全绿且不含 D1 生产文件、7 生产文件 IDEA Reformat ok；独立 DeepSeek 与 K3.1 Pro agent-1973 均 APPROVED（Critical/Important=0、Minor=2 非阻断）；提交门禁未重跑测试/编译/构建，全量后端/前端/E2E/真实服务/模型/IDEA Inspect/package/clean/CI 均 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:0f4fe7df06857b4609da8c44d10480028fbf5bed4912b04a18006d7f90c240fb",
+      "status": "reviewed",
+      "reason": "D2 equals 空值语义整改提交门禁：当前日期 2026-12-19 同日追加记录（当前 ledger 既有 7 条 2026-12-19 记录为父逻辑历史严格前缀，本条追加为同日第 8 条；archiveIndex 保持 32 条、最后为 2026-12-18 count=22，历史归档字节未改，同日无需新增归档）。对已 APPROVED 的 10 文件 DIFF.patch（6 生产 + 4 测试，99+/12-；DIFF.patch sha256 d9c5dd521f682225ee6edfda786e4280816efe4492e533f7e55d6d8345a35efb、DIFF.stat sha256 3093561d2a6985ace5d5edd17a8261e3aa356b8a2748291f9d54335e092804f2；10 白名单文件工作树 diff 与 DIFF.patch 逐字节一致，logs/08-hashes.txt after 哈希 10/10 一致，补丁 index 旧 blob 10/10 等于 HEAD f5514062 对应 blob）在 HEAD=origin/main=f55140627c47bf03da95399d74c328ed3004d16c 的主仓 index 先 git apply --cached --check EXIT 0 再 git apply --cached EXIT 0 精确暂存，未使用 git add -A/.；暂存后 10 文件全部为 M，git diff --cached --binary 与 DIFF.patch 逐字节一致（同为 SHA-256 d9c5dd52...，按路径 10 个 section 全部 SAME），git diff --cached --check EXIT 0；未夹带 D1（已在前一提交 f5514062）、D3/D4、主仓其他 dirty、dist 或未跟踪项。v4 covered 仅 6 个生产文件，4 个测试文件按 v4 测试路径排除，ledger 自身排除，specChanges 共 6 项逐条对应 Objects.equals 的 NPE->布尔变化（其余 6 处 ObjectUtils.notEqual 为已证非空 receiver 的等价替换、未列 specChanges），最终指纹 sha256:0f4fe7df...。改动事实：6 个生产文件 12 处替换 + SessionGate.java 新增 org.apache.commons.lang3.ObjectUtils 与 java.util.Objects 两个 import；4 个测试文件新增 6 个 null 测试（AiChatTargetResolutionTest 1、ResilientUtilityBranchesTest 3、SseChatEmitterReasoningFramesTest 1、SessionGateDeadHolderIdentityTest 1），无既有断言删改；其余 6 个冻结 equals 与 141 个保留直接 equals 未触碰。验证证据（施工与独立审查既有日志，提交门禁未重跑测试/编译/构建）：受影响 41 类 baseline 位于 D2 白名单文件修改前的共享工作树（当时并行 D1 内容已在工作树、尚未提交，不表述为纯净 bba6a281 HEAD，Minor-1）Tests run: 362, Failures: 25, Errors: 40, Skipped: 0、exit 1 BUILD FAILURE；final Tests run: 368, Failures: 25, Errors: 40, Skipped: 0、exit 1 BUILD FAILURE，两端均非全绿，失败 ID 各 63 行、SHA-256 均为 d84b472ac3d14bd9eba6f7b629bb3141f3b665ce90a2f155af5425dbc0304f58、diff -u exit 0 无差异，测试数增量即新增 6 项；新增测试定向探针 exit 0、Tests run: 6, Failures: 0, Errors: 0, Skipped: 0、BUILD SUCCESS，探针日志实际执行 Compiling 391 source files 与 Compiling 900 source files；compile exit 0 BUILD SUCCESS（Nothing to compile - all classes are up to date）；Checkstyle exit 0、You have 0 Checkstyle violations；PMD 7.29.0 pmd:pmd exit 0、pmd:check exit 1 BUILD FAILURE 非全绿，43 条全部 ReturnEmptyCollectionRatherThanNull 分布在 11 文件（ResilientChatService 3 条 4049/4062/4070，SseChatEmitter 10 条 3906/4656-4657/4666-4667/4673/4689/4724/4730/4745/4851/4957，其余 4 个生产文件 0 条），D2 改动行无新增；6 个生产文件 IDEA Reformat 返回 ok，4 个测试文件不格式化；独立 DeepSeek 静态审查 APPROVED、独立 K3.1 Pro 终审 agent-1975 APPROVED（Critical/Important=0、Minor=2 非阻断：共享工作树 baseline 时点边界说明、isHistoryHasToolResponse/isHistoryHasToolCall/SessionGate.findDeadHolder 3 处双 null 分支未各配独立断言）；主仓暂存前捕获 66 个修改文件 + 150 个未跟踪文件共 216 项 dirty 快照，暂存后校验 216/216 OK，未触碰其他批次 dirty；后端全量测试、前端测试/构建、E2E、真实服务/模型/Redis/DB 集成、压测、IDEA Inspect、package/clean/CI、提交门禁重跑测试/编译/构建均 NOT_RUN。",
+      "reviewedAt": "2026-12-19T12:06:02+08:00",
+      "reviewer": "agent-370 / DeepSeek/deepseek-flash（提交门禁执行者；独立 DeepSeek 静态审查 APPROVED；独立 K3.1 Pro 终审 agent-1975 APPROVED，Critical/Important=0、Minor=2 非阻断）",
+      "specChanges": [
+        {
+          "change": "AiConfigService.selectableModel（AiConfigService.java:798）：seed.getModelId().equals(modelId) 改为 Objects.equals(seed.getModelId(), modelId)。",
+          "reason": "环境合成 seed 行在无 env 模型时 getModelId() 可为 null；原实现在 modelId 非空时对 null receiver 调用 equals 抛 NullPointerException，按项目规范改为 Objects.equals 统一 null 布尔语义。",
+          "impact": "仅 null 路径变化：原抛 NPE，现 seed.getModelId() 为 null 且 modelId 非空时返回 null（该 seed 不可选），两边均为 null 时返回 seed；非空路径逐值等价，由新增测试 AiChatTargetResolutionTest.missingEnvModelWithExplicitModelIsNotSelectableAndDoesNotThrow 锁定。"
+        },
+        {
+          "change": "ResilientChatService.isHistoryHasToolResponse（ResilientChatService.java:2650）：pending.getToolCallId().equals(response.id()) 改为 Objects.equals(pending.getToolCallId(), response.id())。",
+          "reason": "PendingToolCall.toolCallId 可由持久化恢复为 null，原实现遇 null receiver 抛 NullPointerException；改用 Objects.equals 并保留 && isHistoryToolResultCurrent 短路。",
+          "impact": "仅 null 路径变化：pending.getToolCallId() 为 null 时原抛 NPE，现仅当 response.id() 也为 null 时判为匹配并继续 isHistoryToolResultCurrent，否则返回 false；非空路径等价，测试 historyToolResponseCheckDoesNotFailOnNullPendingToolCallId 覆盖 null 对非空返回 false。"
+        },
+        {
+          "change": "ResilientChatService.isHistoryHasToolCall（ResilientChatService.java:3115）：toolCallId.equals(call.id()) 改为 Objects.equals(toolCallId, call.id())。",
+          "reason": "入参 toolCallId 来自 pending.getToolCallId() 可为 null，原实现在 null receiver 上调用 equals 抛 NullPointerException；改为 Objects.equals 保持非空比较行为一致。",
+          "impact": "仅 null 路径变化：toolCallId 为 null 且 call.id() 非空时原抛 NPE 现返回 false，call.id() 也为 null 时返回 true；非空路径等价，测试 historyToolCallCheckDoesNotFailOnNullToolCallId 覆盖 null 对非空返回 false。"
+        },
+        {
+          "change": "ResilientChatService.isRecoveryErrorEntry（ResilientChatService.java:4801）：entry.entryId().equals(persisted.entryId()) 改为 Objects.equals(entry.entryId(), persisted.entryId())。",
+          "reason": "TranscriptEntry.entryId 无构造非空校验、反序列化可为 null，原恢复条目匹配对 null entryId 抛 NullPointerException；改为 Objects.equals 后双 null 视为相等。",
+          "impact": "仅 null 路径变化：entryId 为 null 且 persisted.entryId() 非空时原抛 NPE 现返回 false，双 null 时原抛 NPE 现返回 true；非空路径等价，测试 recoveryErrorEntryCheckTreatsNullEntryIdsAsEqual 覆盖 null 对非空 false 与双 null true。"
+        },
+        {
+          "change": "SseChatEmitter.transcriptSegments（SseChatEmitter.java:4664）：entryId.equals(segment.entryId) 改为 Objects.equals(entryId, segment.entryId)。",
+          "reason": "归档时间线 TranscriptSegment.entryId 可为 null 且 entryId 入参可空，原 filter 对 null receiver 调用 equals 抛 NullPointerException；改为 Objects.equals 仅按 null 语义匹配 segment。",
+          "impact": "仅 null 路径变化：entryId 为 null 且归档时间线非空时原抛 NPE，现仅保留 segment.entryId 为 null 的段；非空路径等价，测试 transcriptSegmentsTreatsNullEntryIdAsNullSafe 验证返回 1 段。"
+        },
+        {
+          "change": "SessionGate.findDeadHolder（SessionGate.java:646）：holder.sessionId.equals(sessionId) 改为 Objects.equals(holder.sessionId, sessionId)，同行 holder.runId.equals(runId) 保持原样。",
+          "reason": "Holder.sessionId 可由 acquire 或快照构造为 null，判死扫描对 null sessionId 抛 NullPointerException；改为 Objects.equals 使空 sessionId 的 holder 不被其他 session 误匹配。",
+          "impact": "仅 null 路径变化：holder.sessionId 为 null 且 sessionId 非空时原抛 NPE 现返回 false 并继续扫描，sessionId 为 null 时继续比较 holder.runId 与身份；非空路径等价，测试 deadReleaseScanSkipsHolderWithNullSessionIdInsteadOfThrowing 验证空 sessionId holder 与锁保留。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiConfigSeeder.java",
+          "status": "checked",
+          "reason": "2 处 ObjectUtils.notEqual 等价替换（:175/:246）：!other.getId().equals(model.getId()) 改为 ObjectUtils.notEqual(other.getId(), model.getId())，保留 other.isDefault() && 短路与求值顺序；other/model 为 JPA 持久化行、主键非空，无行为变化。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiConfigService.java",
+          "status": "checked",
+          "reason": "1 处 NPE->布尔变化（:798）：seed.getModelId().equals(modelId) 改为 Objects.equals(seed.getModelId(), modelId)，仅 null 路径按 Objects.equals 语义返回布尔，非空路径逐值等价；见 specChanges 第 1 项。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbService.java",
+          "status": "checked",
+          "reason": "1 处 ObjectUtils.notEqual 等价替换（:1261）：!previous.meta().equals(entry.getValue().meta()) 改为 ObjectUtils.notEqual(previous.meta(), entry.getValue().meta())，保留 previous == null || 短路；docs 快照 meta 经 KbManifest.validate/collectDocs 保证非空，无行为变化。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "3 处 NPE->布尔变化（:2650、:3115、:4801）：分别将 pending.getToolCallId()/toolCallId/entry.entryId() 的 equals 调用改为 Objects.equals，仅 null 路径由抛 NullPointerException 改为布尔返回，非空路径等价；见 specChanges 第 2-4 项。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java",
+          "status": "checked",
+          "reason": "1 处 NPE->布尔变化（:4664）：entryId.equals(segment.entryId) 改为 Objects.equals(entryId, segment.entryId)，仅 null 路径由抛 NullPointerException 改为按 null 语义匹配，非空路径等价；见 specChanges 第 5 项。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/SessionGate.java",
+          "status": "checked",
+          "reason": "新增 import org.apache.commons.lang3.ObjectUtils 与 java.util.Objects；3 处 ObjectUtils.notEqual 等价替换（:381、:389、:526，保留 previous != null 与外层 if 短路）与 1 处 Objects.equals NPE->布尔变化（:646 holder.sessionId 比较，同行 holder.runId.equals(runId) 原样保留）；见 specChanges 第 6 项。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "未新增或升级任何依赖、公共工具库或 mapper；仅新增 import org.apache.commons.lang3.ObjectUtils 与 java.util.Objects（Apache Commons 与 JDK 既有能力，项目已使用 commons-lang3），未新增类、配置或 ObjectMapper。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "按核心红线将普通相等/不等统一为 Objects.equals 与 ObjectUtils.notEqual，6 处 notEqual 为等价替换、6 处 Objects.equals 仅 null 语义变化；逐 hunk 复核 6 个生产文件 12 处替换 + 2 行 import，未新增生产 API、旧名委托或兼容桥；6 个生产文件已执行 IDEA Reformat 返回 ok 且无格式化噪声，4 个测试文件不格式化；compile exit 0（Nothing to compile - all classes are up to date，前序探针日志实际编译 391 主源码与 900 测试源文件）、Checkstyle 0 violations、PMD 43 条非全绿且 D2 改动行无新增、其余 4 个生产文件 0 条。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "6 处 Objects.equals 消除可空 receiver 的 NullPointerException 抛出路径，属于显式 null 布尔语义而非吞异常或降级；未改任何日志调用、参数、级别、catch/Throwable、异常类型或错误出口，未新增空 catch；同集测试失败 ID 与基线完全一致（63 条，SHA-256 d84b472a...，diff 0），新增 6 个 null 测试全通过。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "未改 Redis 键/TTL/Lua、并发认领/代次/fence、状态机、重试/暂停/恢复、事务语义；SessionGate 仅把 3 处非空 receiver 的 equals 取反替换为 ObjectUtils.notEqual（等价）并把 findDeadHolder 中 holder.sessionId 比较改为 Objects.equals，runId 比较与 holder 构造逻辑保留；同集 41 类 baseline 362 与 final 368、25F/40E/0S 均非全绿且失败 ID 63 条一致。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改前端、用户可见文案、i18n、卡片渲染或交互；ResilientChatService 与 SseChatEmitter 的变更仅在内部相等判断的 null 路径，非空行为与既有输出契约不变，无既有断言删改或降低。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8/Unicode、代理对、字素簇、字符串截断、SSE 帧结构或 JSON 字段解析逻辑；SseChatEmitter.transcriptSegments 仅将归档段时间线过滤的 entryId 比较改为 Objects.equals，null entryId 时匹配语义由 NPE 变为布尔过滤。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 复核最终暂存 10 文件 + ledger：git apply --cached --check 与 git apply --cached EXIT 0，暂存 diff 与 DIFF.patch 逐字节一致（SHA-256 d9c5dd52...，10 个 section 按路径逐一 SAME），10 文件 = 6 生产 + 4 测试（99+/12-，新增测试 6 个共 85 行），git diff --cached --check EXIT 0；v4 covered 仅 6 生产、4 测试排除、ledger 自身排除、specChanges=6，指纹 sha256:0f4fe7df... 与最终暂存一致；隔离 216 项 dirty/未跟踪快照（66 修改 + 150 未跟踪）暂存前后 216/216 OK；既有日志：41 类 baseline 362/25F/40E/0S 与 final 368/25F/40E/0S 均 BUILD FAILURE 非全绿，失败 ID 各 63 行 SHA-256 d84b472a... 且 diff 0；新增 6 测试探针 exit 0 6/0/0/0；compile exit 0、Checkstyle 0 violations、PMD 7.29.0 43 条非全绿（全部既有 ReturnEmptyCollectionRatherThanNull，D2 行无新增）、6 生产文件 IDEA Reformat ok；独立 DeepSeek 静态审查与独立 K3.1 Pro 终审 agent-1975 均 APPROVED（Critical/Important=0、Minor=2 非阻断：共享工作树 baseline 时点边界说明与 3 个双 null 分支缺独立断言）；提交门禁未重跑测试/编译/构建，后端全量测试、前端测试/构建、E2E、真实服务/模型/Redis/DB 集成、压测、IDEA Inspect、package/clean/CI 均 NOT_RUN。"
+        }
+      }
     }
   ]
 }

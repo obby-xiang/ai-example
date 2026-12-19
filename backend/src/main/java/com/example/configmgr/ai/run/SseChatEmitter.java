@@ -4661,7 +4661,7 @@ public class SseChatEmitter {
                                                                         String entryId, List<TranscriptEntry.ToolCallView> expectedCalls,
                                                                         String text, String reasoning, CorrectionEvidence correctionEvidence) {
         List<TranscriptSegment> existing = timeline.stream()
-                .filter(segment -> entryId.equals(segment.entryId)).toList();
+                .filter(segment -> Objects.equals(entryId, segment.entryId)).toList();
         if (CollectionUtils.isNotEmpty(existing)) {
             return isCompleteTranscriptSegments(existing, expectedCalls, text, reasoning, entryId)
                     ? transcriptSegmentViews(existing) : null;

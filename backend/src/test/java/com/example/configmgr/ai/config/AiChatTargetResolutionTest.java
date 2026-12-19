@@ -122,6 +122,14 @@ class AiChatTargetResolutionTest {
 		assertThat(target.get().modelId()).isEqualTo("deepseek-flash");
 	}
 
+	@Test
+	void missingEnvModelWithExplicitModelIsNotSelectableAndDoesNotThrow() {
+		this.fixture.chatProperties.getOptions().setModel("");
+		AiConfigService service = this.fixture.service();
+
+		assertThat(service.resolveChatTarget(null, "deepseek-flash")).isEmpty();
+	}
+
 	// ── 参数开关 ────────────────────────────────────────────────────────────
 
 	@Test

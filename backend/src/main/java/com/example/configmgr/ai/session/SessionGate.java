@@ -9,6 +9,7 @@ import com.google.common.util.concurrent.MoreExecutors;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.BooleanUtils;
+import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -20,6 +21,7 @@ import org.springframework.stereotype.Component;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -376,7 +378,7 @@ public class SessionGate {
         sweepExpiredHolders(now);
         candidate.acquiredAtMs = now;
         Holder previous = this.inProcess.putIfAbsent(gateKey, candidate);
-        if (previous != null && !previous.runId.equals(runId)) {
+        if (previous != null && ObjectUtils.notEqual(previous.runId, runId)) {
             // 防永久 409 的兜底：这一拍就要拒绝，先把"已过期且不再持锁"的残留清掉再试一次。
             // 仍持有 Redis 锁的活跃门不会被清（见 sweepExpiredHolders），因此单值门语义不变。
             if (sweepExpiredHolders(nowMs()) > 0) {
@@ -384,7 +386,7 @@ public class SessionGate {
             }
         }
         if (previous != null) {
-            if (!previous.runId.equals(runId)) {
+            if (ObjectUtils.notEqual(previous.runId, runId)) {
                 return new Busy(previous.runId, previous.degraded);
             }
             // 重入（同一轮再次 acquire，例如"首轮 park 后由 ResumeService 重新取门"）
@@ -521,7 +523,7 @@ public class SessionGate {
             if (!holder.sessionId.equals(sessionId) || !isMatches(holder, runId, token)) {
                 continue;
             }
-            if (!holder.gateKey.equals(gateKeyOf(holder))) {
+            if (ObjectUtils.notEqual(holder.gateKey, gateKeyOf(holder))) {
                 // 记录自洽校验：身份必须与锁键逐字对应（防止按记录兜底时用错身份段的键）
                 continue;
             }
@@ -641,7 +643,7 @@ public class SessionGate {
      */
     private Holder findDeadHolder(String sessionId, String runId, TenantUser identity) {
         for (Holder holder : this.inProcess.values()) {
-            if (holder.sessionId.equals(sessionId) && holder.runId.equals(runId)
+            if (Objects.equals(holder.sessionId, sessionId) && holder.runId.equals(runId)
                     && isSameIdentity(holder, identity)) {
                 return holder;
             }

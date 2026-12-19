@@ -1258,7 +1258,7 @@ public class KbService {
         }
         for (Map.Entry<String, KbDoc> entry : next.entrySet()) {
             KbDoc previous = old.docs.get(entry.getKey());
-            if (previous == null || !previous.meta().equals(entry.getValue().meta())) {
+            if (previous == null || ObjectUtils.notEqual(previous.meta(), entry.getValue().meta())) {
                 return false;
             }
         }

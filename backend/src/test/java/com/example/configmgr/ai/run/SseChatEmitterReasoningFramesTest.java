@@ -148,6 +148,19 @@ class SseChatEmitterReasoningFramesTest {
 	}
 
 	@Test
+	void transcriptSegmentsTreatsNullEntryIdAsNullSafe() {
+		this.emitter.reasoningDelta("先想");
+		this.emitter.isTextStarted();
+		org.springframework.test.util.ReflectionTestUtils.setField(this.emitter, "transcriptTimeline",
+				new java.util.ArrayList<>());
+
+		List<com.example.configmgr.ai.history.TranscriptEntry.SegmentView> segments =
+				this.emitter.transcriptSegments(null, List.of(), "", "先想");
+
+		assertThat(segments).hasSize(1);
+	}
+
+	@Test
 	void localTranscriptMismatchLogsOnlySafeTimelineSummary() {
 		ch.qos.logback.classic.Logger logger = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory
 				.getLogger(SseChatEmitter.class);

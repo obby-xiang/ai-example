@@ -63,4 +63,21 @@ class SessionGateDeadHolderIdentityTest {
 		assertThat(this.fake.value(holderLockKey)).isNull();
 	}
 
+	@Test
+	void deadReleaseScanSkipsHolderWithNullSessionIdInsteadOfThrowing() {
+		String nullSessionLockKey = SessionGate.gateKey(null, HOLDER_IDENTITY.tenantId(), HOLDER_IDENTITY.userId());
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(
+				HOLDER_IDENTITY.tenantId(), HOLDER_IDENTITY.userId())) {
+			assertThat(this.gate.acquire(null, RUN_ID)).as("允许构造 sessionId 为空的 holder").isNull();
+		}
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(
+				HOLDER_IDENTITY.tenantId(), HOLDER_IDENTITY.userId())) {
+			this.gate.releaseDeadHeld("other-session", RUN_ID);
+		}
+
+		assertThat(this.gate.heldSessions()).as("空 sessionId 的 holder 不应被其他 session 的判死释放误删")
+			.isEqualTo(1);
+		assertThat(this.fake.value(nullSessionLockKey)).as("空 sessionId 的锁不应被误删").isNotNull();
+	}
+
 }

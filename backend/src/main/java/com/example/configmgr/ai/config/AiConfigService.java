@@ -795,7 +795,7 @@ public class AiConfigService {
     private AiProviderModel selectableModel(ConfigSnapshot snap, AiProvider provider, String modelId) {
         if (provider.getId() == null) {
             AiProviderModel seed = envSeedModel();
-            return seed.getModelId().equals(modelId) ? seed : null;
+            return Objects.equals(seed.getModelId(), modelId) ? seed : null;
         }
         return snap.models()
                 .stream()

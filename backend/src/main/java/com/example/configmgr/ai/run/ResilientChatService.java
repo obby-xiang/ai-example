@@ -2647,7 +2647,7 @@ public class ResilientChatService {
     private static boolean isHistoryHasToolResponse(List<Message> history, PendingToolCall pending) {
         return history.stream().filter(ToolResponseMessage.class::isInstance).map(ToolResponseMessage.class::cast)
                 .flatMap(message -> message.getResponses().stream())
-                .anyMatch(response -> pending.getToolCallId().equals(response.id())
+                .anyMatch(response -> Objects.equals(pending.getToolCallId(), response.id())
                         && isHistoryToolResultCurrent(pending, response.responseData()));
     }
 
@@ -3112,7 +3112,7 @@ public class ResilientChatService {
     private static boolean isHistoryHasToolCall(List<Message> history, String toolCallId) {
         for (Message message : history) {
             if (message instanceof AssistantMessage assistant && assistant.hasToolCalls()
-                    && assistant.getToolCalls().stream().anyMatch(call -> toolCallId.equals(call.id()))) {
+                    && assistant.getToolCalls().stream().anyMatch(call -> Objects.equals(toolCallId, call.id()))) {
                 return true;
             }
         }
@@ -4798,7 +4798,7 @@ public class ResilientChatService {
                 && persisted.errorCardKey() == null) {
             return false;
         }
-        return recoveredEntries.stream().anyMatch(entry -> entry.entryId().equals(persisted.entryId()));
+        return recoveredEntries.stream().anyMatch(entry -> Objects.equals(entry.entryId(), persisted.entryId()));
     }
 
     private final class PersistedEntryLookup {

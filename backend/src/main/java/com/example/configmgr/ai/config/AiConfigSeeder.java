@@ -172,7 +172,7 @@ public class AiConfigSeeder implements ApplicationRunner {
         this.modelRepository.saveAndFlush(model);
         // 重灌时换过模型名：旧行必须让出 is_default，否则"两个默认"会让解析落到旧模型
         for (AiProviderModel other : this.modelRepository.findByProviderId(providerId)) {
-            if (other.isDefault() && !other.getId().equals(model.getId())) {
+            if (other.isDefault() && ObjectUtils.notEqual(other.getId(), model.getId())) {
                 other.setDefault(false);
                 this.modelRepository.save(other);
             }
@@ -243,7 +243,7 @@ public class AiConfigSeeder implements ApplicationRunner {
             return false;
         }
         for (AiProviderModel other : this.modelRepository.findByProviderId(providerId)) {
-            if (other.isDefault() && !other.getId().equals(model.getId())) {
+            if (other.isDefault() && ObjectUtils.notEqual(other.getId(), model.getId())) {
                 // 还有第二个默认行 ⇒ 仍需清理
                 return false;
             }
