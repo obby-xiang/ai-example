@@ -4,6 +4,7 @@ import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.run.DispatchRetryBackoff;
 import com.example.configmgr.ai.run.LeaseKeys;
 import com.example.configmgr.ai.run.LeaseService;
+import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.session.RedisClusterScanSupport;
 import com.example.configmgr.ai.tenant.RequestContext;
@@ -820,13 +821,29 @@ public class RedisRecoveryWorkQueue implements RecoveryWorkQueue {
                     chain.chainKey(), chain.type());
             return HandlerOutcome.failed(new IllegalStateException("no handler registered for " + chain.type()));
         }
-        try (RunContextScope.Scope ignored = RunContextScope.open(token.identity(), RequestContext.DEFAULT_LANGUAGE)) {
-            return runHandler(token, chain, handler);
-        }
+        return runHandler(token, chain, handler);
     }
 
     private HandlerOutcome runHandler(ClaimToken token, RecoveryChain chain, RecoveryWorkHandler handler) {
+        TenantUser identity = token.identity();
+        RunSnapshot snapshot;
+        try {
+            snapshot = identity == null ? null
+                    : this.runStore.get(token.runId(), identity.tenantId(), identity.userId());
+        } catch (RuntimeException ex) {
+            log.warn("recovery work handler snapshot read failed (fail closed) runId={} chainKey={} type={}",
+                    token.runId(), chain.chainKey(), chain.type(), ex);
+            return HandlerOutcome.failed(ex);
+        }
+        String language = snapshot == null ? RequestContext.DEFAULT_LANGUAGE : snapshot.getLanguage();
         RecoveryWorkContext context = new RecoveryWorkContext(this, token, chain);
+        try (RunContextScope.Scope ignored = RunContextScope.open(identity, language)) {
+            return invokeHandler(token, chain, handler, context);
+        }
+    }
+
+    private HandlerOutcome invokeHandler(ClaimToken token, RecoveryChain chain, RecoveryWorkHandler handler,
+                                         RecoveryWorkContext context) {
         try {
             handler.handle(context);
         } catch (InterruptedException ex) {

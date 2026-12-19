@@ -28,6 +28,7 @@ import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SseChatEmitter;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
 import com.example.configmgr.ai.tenant.LocalRunKey;
+import com.example.configmgr.ai.tenant.RequestContext;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.RunContextScope;
 import com.example.configmgr.ai.tenant.TenantUser;
@@ -1794,7 +1795,8 @@ public class ConfirmGate {
      * 到期是系统裁决：胜者随后派发一次续跑（与决策/回灌同一条有界派发），绝不驱动模型本身。
      *
      * <p>调用方负责该轮<b>记录身份</b>的作用域（扫描线程用 {@code RunContextScope}；
-     * HTTP 重挂线程本来就有身份）。读失败/写失败只留日志、不改变任何状态。
+     * HTTP 重挂线程本来就有身份）；本方法在读取到记录后，从 pending 评估、到期决策到续跑派发
+     * 统一进入快照身份+语言作用域。读失败/写失败只留日志、不改变任何状态。
      *
      * @return 本拍由本实例收敛的条目数（0 = 没有到期条目，或都已被别的写者取得）
      */
@@ -1802,6 +1804,24 @@ public class ConfirmGate {
         if (StringUtils.isBlank(runId)) {
             return 0;
         }
+        RunSnapshot snapshot;
+        try {
+            snapshot = this.store.get(runId);
+        } catch (RuntimeException ex) {
+            log.warn("park expiry convergence could not read snapshot (not consumed this tick; retry next tick) runId={}",
+                    runId, ex);
+            return 0;
+        }
+        if (snapshot == null) {
+            return convergeExpiredFrontend(runId);
+        }
+        try (RunContextScope.Scope ignored = RunContextScope.open(
+                new TenantUser(snapshot.getTenantId(), snapshot.getUserId()), snapshot.getLanguage())) {
+            return convergeExpiredFrontend(runId);
+        }
+    }
+
+    private int convergeExpiredFrontend(String runId) {
         List<PendingToolCall> pendings;
         try {
             pendings = this.store.pendingsLenient(runId);
@@ -3279,6 +3299,13 @@ public class ConfirmGate {
         if (snapshot == null) {
             return handleSnapshotRecheck(runId, cycle, null, "快照不存在");
         }
+        try (RunContextScope.Scope ignored = RunContextScope.open(
+                new TenantUser(snapshot.getTenantId(), snapshot.getUserId()), snapshot.getLanguage())) {
+            return evaluateTriggerSnapshot(runId, cycle, snapshot);
+        }
+    }
+
+    private ResumeTrigger evaluateTriggerSnapshot(String runId, RetryCycle cycle, RunSnapshot snapshot) {
         String status = snapshot.getStatus();
         if (RunSnapshot.isTerminal(status)) {
             stopCycleWithStatus(cycle, status, "SNAPSHOT_NOT_SUSPENDED");
@@ -3495,9 +3522,10 @@ public class ConfirmGate {
 
     private void runDispatchWorker(String runId, RetryCycle cycle, RunSnapshot snapshot, LeaseService.Lease lease,
                                    boolean fresh, AtomicBoolean dispatchInFlight) {
-        try (RunContextScope.Scope ignored = RunContextScope.open(
-                snapshot == null ? 0L : snapshot.getTenantId(),
-                snapshot == null ? 0L : snapshot.getUserId())) {
+        TenantUser identity = snapshot == null ? new TenantUser(0L, 0L)
+                : new TenantUser(snapshot.getTenantId(), snapshot.getUserId());
+        String language = snapshot == null ? RequestContext.DEFAULT_LANGUAGE : snapshot.getLanguage();
+        try (RunContextScope.Scope ignored = RunContextScope.open(identity, language)) {
             if (!isCycleOwner(cycle, RetryOwner.DISPATCH)) {
                 if (log.isDebugEnabled()) {
                     log.debug("stale resume dispatch callback skipped runId={}", runId);

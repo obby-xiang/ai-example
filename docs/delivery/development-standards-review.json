@@ -2192,6 +2192,77 @@
           "reason": "逐 hunk 核对并精确暂存：冻结 DIFF.patch（2 生产 22 hunk，88+/70-，sha256 7fcad93c...）与 TEST-DIFF.patch（9 测试 49 hunk，429+/59-，sha256 24455ff5...）经 git apply --cached --check/apply EXIT 0，暂存恰 11 文件，git diff --cached --check EXIT 0，staged 生产/测试 patch 与冻结补丁逐字节一致，无 foreign hunk；v4 covered 仅 2 生产文件，9 测试与 ledger 排除；新指纹 sha256:c6545e64... 未在 ledger/历史归档出现，未复用。独立审查：DEEPSEEK-REVIEW 首轮 CHANGES_REQUIRED 后 FIX-ROUND-1 闭环，DEEPSEEK-REVIEW-2 APPROVED（0/0/0），K31-REVIEW（agent-2000）APPROVED（SPEC_PASS=PASS/QUALITY_PASS=PASS/0/0/0）。证据：旧红 01 56/20F/4E、02c 56/0/0、Round1 r1-resume-failure-message 3/3 与 r1-green-direct 9 类 56/0/0/0、r1-compile 真实 393 源+910 测试源、r1-checkstyle 0、r1-pmd 0 违规、IDEA Reformat ok；相邻失败未基线复跑边界按 IMPLEMENTATION/K31-REVIEW 保留。真实 pre-commit 在本次提交执行；提交后干净 git archive HEAD 回归另写 COMMIT.md/REGRESSION.md 与 regression-logs；全量套件/前端/服务/真实模型/Redis Cluster/DB/压测/IDEA Inspect/package/clean/CI 均 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:3609e52d05deb03b0c5d66ae32daaca2babd93887f588b0ba918b8f364a429a1",
+      "status": "reviewed",
+      "reason": "V4 批次B2 ConfirmGate 与恢复队列记录语言提交门禁（执行者 agent-1738 / DeepSeek/deepseek-flash）：2026-12-19 同日追加第 23 条记录（现有 22 条 2026-12-19 记录为父逻辑历史严格前缀；archiveIndex 保持 32 条、最后为 2026-12-18 count=22，历史归档字节未改，同日无需新增归档，归档索引与目录一致性由 v4 门禁校验）。实际提交仓库 main HEAD=origin/main=5bc3f6741dfc3685686974c9a5569c089eabe233；严格使用 git apply --cached 分别精确应用冻结产物 DIFF.patch（sha256 1187cd283a20304a45a53df0d4deca529cca6023c628d3dd4fb203d2aba948f3；2 生产文件 7 hunk、52 insertions/7 deletions）与 TEST-DIFF.patch（sha256 0b783becaf21f21e216cf403d57fb6fd94a7be9e171603062a84240eb4962e33；3 测试文件 20 hunk、809 insertions/118 deletions）；DIFF.stat sha256 aea71e1b0b65b6d9d4cc25b77218f9746f36473da7d87a27f7cf59c1489b30a8，TEST-DIFF.stat sha256 d902ab9acb1492acae4f706b3433749f11c8ac85654bdda7fc91b2f04c21ca73，00-whitelist.txt sha256 ee80d0738cfa8363d423e8bbcfb7bc824f9b6ba16b8aca67feb25a55a496ca9d。git apply --cached --check 与 git apply --cached 均 EXIT 0；暂存恰为 5 文件（2 生产 + 3 测试），git diff --cached --check EXIT 0；暂存生产 diff 与 DIFF.patch 逐字节一致；暂存测试三文件 blob（e3275aa9、4a60f226、492aaf0f）与 TEST-DIFF.patch index 行一致且仅文件段排序与冻结补丁不同，内容无 foreign hunk；未修改实现、测试或方案，未夹带主仓工作树既有脏文件，未派生子 agent。v4 covered 为 2 个生产文件（backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java、backend/src/main/java/com/example/configmgr/ai/recovery/RedisRecoveryWorkQueue.java），3 个 backend/src/test 测试按 v4 排除、ledger 自身排除；新指纹 sha256:3609e52d05deb03b0c5d66ae32daaca2babd93887f588b0ba918b8f364a429a1 由最终暂存计算，当前 ledger 与全部历史归档不含该指纹，未复用。specChanges 逐项列明 ConfirmGate.evaluateTrigger 快照记录语言作用域、runDispatchWorker 参数快照身份与语言、convergeExpiredParkedFrontend 从 pending 评估起的记录语言作用域、RedisRecoveryWorkQueue.runClaimedChain/runHandler 按 token.identity 显式读取快照记录语言并覆盖后台与 HTTP inline 四项功能逻辑变化。独立审查证据：DEEPSEEK-REVIEW 首轮对 B2 生产实现 APPROVED（Critical/Important 0，5 Minor 后经 Round 1 闭环），DEEPSEEK-REVIEW-2（agent-1738）APPROVED（Critical/Important 0，残留非阻塞测试命名 Minor 1）；K31-REVIEW-2（agent-2001 / kimi-code/k3.1-pro）APPROVED（SPEC APPROVED、QUALITY APPROVED、1 非阻塞测试命名 Minor）。功能逻辑变化清单见 batch-b2/IMPLEMENTATION.md 与 FIX-ROUND-1.md，Round 1 无生产增量。测试与门禁证据：先红 logs/02-red-before-implementation.log 16 tests/13 failures；04-green-targeted-rerun 16/0/0/0；05-recovery-component-integration 20/0/0/0（真实 Redis 无 skipped）；08-final-direct 与 Round 1 r1-final-direct 均 21 类 170 tests 0F/0E/0S BUILD SUCCESS，r1-confirm-gate-deadlock-resume 13/13；r1-compile BUILD SUCCESS（当前源码由本轮 Maven 测试编译覆盖）、r1-checkstyle 0 violations、r1-pmd BUILD SUCCESS 0 违规；两生产文件 IDEA Reformat 返回 ok；git diff --check 通过。扩大子集 logs/06-gate-and-startup-direct.log 的既有失败与缺身份上下文边界按 IMPLEMENTATION.md/K31-REVIEW-2 如实记录为未全部基线隔离复跑，不宣称零新增。真实 pre-commit 在本次提交执行；提交后干净 git archive HEAD 副本的 21 类 170 项直接测试、RecoveryComponentIntegrationTest 20 项、编译/Checkstyle/PMD 回归结果另写 batch-b2/COMMIT.md、REGRESSION.md 与 commit-logs/regression-logs，以上未执行前不写成已通过；全量套件/前端/服务/真实模型/Redis Cluster/DB/压测/IDEA Inspect/package/clean/CI 均 NOT_RUN。",
+      "reviewedAt": "2026-12-19T20:28:00+08:00",
+      "reviewer": "agent-1738 / DeepSeek/deepseek-flash（提交门禁执行者；独立 DeepSeek 复审 agent-1738 DEEPSEEK-REVIEW 与 DEEPSEEK-REVIEW-2 APPROVED；独立 K3.1 Pro 终审 agent-2001 K31-REVIEW-2 APPROVED，Critical/Important 0，Minor 1 为非阻塞测试命名）",
+      "specChanges": [
+        {
+          "change": "ConfirmGate.evaluateTrigger 在 store.get 读到快照后，以 RunContextScope.open(new TenantUser(snapshot.getTenantId(), snapshot.getUserId()), snapshot.getLanguage()) 包裹拆出的 evaluateTriggerSnapshot，覆盖终态判定、非 SUSPENDED 重检、租约/重试耗尽收尾与 dispatch 提交，作用域退出恢复调用线程原上下文。",
+          "reason": "PLAN-V2 §4 与 B2 批准方案要求 evaluateTrigger 在读取快照后以后续状态评估、重试耗尽文案和 dispatch 使用快照记录语言，防止同 run 后续 HTTP 请求头或池线程语言覆盖记录语言。",
+          "impact": "影响 ConfirmGate 外部触发与确认重试派发链路的语言上下文及重试耗尽未决结束文案语言；woke/hasActiveLatch 提前返回、状态机、终态判断、租约/fence/重试预算、dispatch 与队列交互语义不变，快照不存在分支保持原 SNAPSHOT_NOT_SUSPENDED 结局。"
+        },
+        {
+          "change": "ConfirmGate.runDispatchWorker 由原按 snapshot 身份加继承线程语言改为直接由参数 snapshot 组装 TenantUser 与 language（snapshot 为 null 时身份 0,0 与 RequestContext.DEFAULT_LANGUAGE）并用 RunContextScope.open(identity, language) 包裹整个 worker。",
+          "reason": "PLAN-V2 §4 与 B2 批准方案要求 dispatch worker 直接使用参数快照身份与记录语言，不依赖 RequestContextTaskDecorator 或提交线程语言。",
+          "impact": "影响续跑触发执行器提交任务的执行语言与身份来源；陈旧 cycle/owner 检查、ResumeService.resume 调用、租约释放、dispatchInFlight 与异常/finally 重试语义不变。"
+        },
+        {
+          "change": "ConfirmGate.convergeExpiredParkedFrontend 先按调用方身份读取快照，读取失败记录 WARN 并返回 0；快照非空时打开快照身份加语言作用域并在其中执行拆出的 convergeExpiredFrontend（pending 评估、到期判定、决策写入、结局帧/trace、取消 park work 与续跑补偿），快照为空保持原路径。",
+          "reason": "PLAN-V2 §4 与 B2 批准方案要求从 pending 评估和到期决策开始进入快照身份与语言作用域，HTTP external inline 同样以记录语言为准，不只包最后 dispatch。",
+          "impact": "影响 park 到期收敛的 pending 读取、到期决策、帧/trace 与续跑派发语言及调用线程上下文恢复；确认门/表单等人审等待不碰、决策 guard 恰一次、返回值计数、快照缺失原行为与读失败不改变状态边界不变。"
+        },
+        {
+          "change": "RedisRecoveryWorkQueue 删除 runClaimedChain 的固定 RequestContext.DEFAULT_LANGUAGE 外层作用域，runHandler 统一按 token.identity() 显式调用 runStore.get(runId, tenantId, userId) 读取快照后用 RunContextScope.open(identity, language) 包裹拆出的 invokeHandler；快照存在用 snapshot.getLanguage()，快照不存在缺省 ZH 仍执行原 handler，快照读取抛 RuntimeException 时 WARN 并返回 HandlerOutcome.failed(ex)。",
+          "reason": "PLAN-V2 §4 与 B2 批准方案要求后台 runClaimedChain 与 HTTP external isChainHandledInline 共用 runHandler 接缝，四类链与 HTTP inline 统一只有记录语言一套语义且不新增 RecoveryChain 语言字段或伪造记录。",
+          "impact": "影响 STARTUP_FOLLOW_UP、PARK_EXPIRY、CONFIRM_RETRY、NOTIFY_VERIFY 与 HTTP inline 的 handler 解析、到期决策、通知验证及续跑触发语言；claim/fence/retry/ack/释放、扫描对账、调度与 Redis 持久化格式、异常分类与 asyncPending 语义、RecoveryChain JSON 结构均不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核（staged 5 hunk，32+/4-，与冻结 DIFF.patch 逐字节一致）：Converge 方法前置快照读取与失败 WARN 返回 0，然后按快照身份语言打开作用域拆出 convergeExpiredFrontend；evaluateTrigger 在 store.get 非空后按快照身份语言打开作用域拆出 evaluateTriggerSnapshot；runDispatchWorker 直接用参数 snapshot 身份与语言打开 RunContextScope；新增 RequestContext import 仅用于 null 快照缺省语言。未改状态机、租约、重试预算、单飞、会话门、帧结构、数据库或线程池；生产 2 文件已完成 IDEA Reformat 且编译/Checkstyle/PMD 通过，测试证据见 batch-b2/IMPLEMENTATION.md 与 logs/r1-*。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/recovery/RedisRecoveryWorkQueue.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核（staged 2 hunk，20+/3-，与冻结 DIFF.patch 逐字节一致）：runClaimedChain 删除固定 DEFAULT_LANGUAGE 作用域改为直接调用 runHandler；runHandler 读取 token.identity 并显式调用 runStore.get 读快照，捕获 RuntimeException 记 WARN 返回 failed，按快照语言或缺失时 ZH 打开作用域包裹拆出的 invokeHandler，原 handler 异常/中断/未 settle/asyncPending 逻辑原样保留。未改认领、fence、retry、ack、释放、持久化或恢复调度，RecoveryChain 无新增字段；生产 2 文件已完成 IDEA Reformat 且编译/Checkstyle/PMD 通过，测试证据见 batch-b2/IMPLEMENTATION.md 与 logs/r1-*。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "生产 diff 复用既有 RunSnapshot、RunStore 显式身份读口、TenantUser、RunContextScope、RequestContext.DEFAULT_LANGUAGE 与既有 ConfirmGate/Recovery 组件；未新增或升级依赖、工具类、ObjectMapper、线程池、Redis 键或存储；无新增手写字符串截断/拼接或集合工具替代逻辑。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "ConfirmGate 拆出 evaluateTriggerSnapshot 与 convergeExpiredFrontend、RedisRecoveryWorkQueue 拆出 invokeHandler，新增方法保持小方法与单职责，使用既有 try-with-resources 管理上下文作用域；未引入废弃 API、包装 Boolean 比较、空 catch 或手写框架契约方法名称；测试文件按 v4 排除；生产两文件 IDEA Reformat 返回 ok，r1 编译 BUILD SUCCESS、Checkstyle 0、PMD 0 违规。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "convergeExpiredParkedFrontend 快照读取异常与 runHandler 快照读取异常均记录 WARN 且保留 Throwable 与 runId/chainKey/type 上下文并 fail-closed 返回；未新增吞异常、静默降级或伪造成功，未把原始异常内容返回用户面；未改日志级别、敏感信息边界或既有异常分类。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "ConfirmGate 重试耗尽未决结束文案按记录语言选择既有中英文安全短句，保持静默恢复与中性降级语义；未修改前端组件、页面结构、确认卡渲染、i18n 键集合或交互流程，无新增技术话术或成功包装。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "仅调整 ConfirmGate 触发/重试/到期收敛与 RedisRecoveryWorkQueue handler 的执行语言作用域及失败读取边界；租约、fence、取消优先、终态吸收、重试预算、会话门、claim/ack/释放、RecoveryChain JSON、Redis 键/TTL/Lua/调度均未改；语言每次从快照记录读取，作用域关闭恢复原上下文，不引入本地内存作为跨请求事实源或拓扑分支。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批未修改 UTF-8 增量解码、代理对/字素簇截断、Excel/分页边界、SSE/JSON 帧解析或文本二次转码；仅按快照记录语言选择既有中英文文案并调整上下文作用域，不涉及字符串切分或流式解析。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 核对并精确暂存：冻结 DIFF.patch sha256 1187cd28...（2 生产 7 hunk 52+/7-）与 TEST-DIFF.patch sha256 0b783bec...（3 测试 20 hunk 809+/118-）经 git apply --cached --check/apply EXIT 0，暂存恰 5 文件，git diff --cached --check EXIT 0；暂存生产 diff 与冻结 DIFF.patch 逐字节一致，暂存测试文件 blob、stat 与 TEST-DIFF 一致且仅文件段排序差异，无 foreign hunk；v4 covered 仅 2 生产文件，3 测试与 ledger 排除；新指纹 sha256:3609e52d... 未在 ledger/历史归档出现，未复用。独立审查：DEEPSEEK-REVIEW/ DEEPSEEK-REVIEW-2（agent-1738）APPROVED，K31-REVIEW-2（agent-2001）APPROVED（仅 1 非阻塞命名 Minor）。证据：红 02 16 tests/13F；绿 04 16/0/0/0、05 集成 20/0/0/0（真实 Redis 0 skipped）、08 与 r1-final-direct 21 类 170/0/0/0、r1-confirm-gate-deadlock-resume 13/13、r1-compile BUILD SUCCESS、r1-checkstyle 0、r1-pmd BUILD SUCCESS、IDEA Reformat ok；扩大子集 06 既有失败与未隔离复跑边界如实保留。真实 pre-commit 本次提交执行；提交后干净 git archive HEAD 回归另写 COMMIT.md/REGRESSION.md 与 regression-logs；全量套件/前端/服务/真实模型/Redis Cluster/DB/压测/IDEA Inspect/package/clean/CI 均 NOT_RUN。"
+        }
+      }
     }
   ]
 }

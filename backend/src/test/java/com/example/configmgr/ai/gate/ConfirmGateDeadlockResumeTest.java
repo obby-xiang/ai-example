@@ -150,13 +150,13 @@ class ConfirmGateDeadlockResumeTest {
     }
 
     /**
-     * I-5 / 4B：决策回灌的请求语言随 RequestContext 经 TTL 装饰器过线程边界；工作线程通过
-     * {@link RequestContextUtils#currentLocale()} 看到 EN，未显式传 Locale 参数或手工设置 Holder。
+     * 续跑触发 worker 直接使用快照记录语言 EN（不依赖请求线程语言经 TTL 装饰器传播）；工作线程通过
+     * {@link RequestContextUtils#currentLocale()} 看到 EN，执行结束后恢复外层语言上下文。
      */
     @Test
     void resumeTriggerCarriesEnglishRequestLocaleAndResetsTheWorker() {
         stubCommon();
-        when(this.store.get(RUN_ID)).thenReturn(snapshot(RunSnapshot.SUSPENDED));
+        when(this.store.get(RUN_ID)).thenReturn(snapshot(RunSnapshot.SUSPENDED, RequestContext.EN));
         when(this.store.pending(RUN_ID, TOOL_CALL_ID)).thenReturn(pending(PendingToolCall.PENDING));
         AtomicReference<String> workerLanguage = new AtomicReference<>();
         when(this.resumeService.resume(RUN_ID)).thenAnswer(invocation -> {
@@ -170,7 +170,7 @@ class ConfirmGateDeadlockResumeTest {
         }
         drainNow();
 
-        assertThat(workerLanguage.get()).as("续跑触发线程必须看到请求语言 EN").isEqualTo(RequestContext.EN);
+        assertThat(workerLanguage.get()).as("续跑触发线程必须看到快照记录语言 EN").isEqualTo(RequestContext.EN);
         assertThat(RequestContextUtils.currentLocale()).as("派发任务执行后恢复外层语言上下文")
             .isEqualTo(RequestContext.ZH);
         assertThat(RequestContextUtils.currentOrNull()).isEqualTo(TEST_IDENTITY);
@@ -454,12 +454,17 @@ class ConfirmGateDeadlockResumeTest {
     }
 
     private static RunSnapshot snapshot(String status) {
+        return snapshot(status, null);
+    }
+
+    private static RunSnapshot snapshot(String status, String language) {
         RunSnapshot snapshot = new RunSnapshot();
         snapshot.setRunId(RUN_ID);
         snapshot.setSessionId("s-deadlock");
         snapshot.setTenantId(1L);
         snapshot.setUserId(101L);
         snapshot.setStatus(status);
+        snapshot.setLanguage(language);
         return snapshot;
     }
 
