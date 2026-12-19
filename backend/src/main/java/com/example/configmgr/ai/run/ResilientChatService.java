@@ -4296,7 +4296,13 @@ public class ResilientChatService {
         List<TranscriptEntry.SegmentView> segments = out.transcriptSegments(entry.entryId(), entry.toolCalls(),
                 entry.text(), reasoning);
         if (CollectionUtils.isEmpty(segments)) {
-            segments = out.transcriptClaimedToolTextSegments(entry.text(), reasoning);
+            try {
+                segments = out.transcriptClaimedToolTextSegments(entry.text(), reasoning);
+            } catch (SseChatEmitter.TranscriptArchiveUnavailableException ex) {
+                log.warn("plain assistant claimed segment lookup skipped: transcript archive unavailable runId={} entryId={}",
+                        entry.runId(), entry.entryId(), ex);
+                segments = List.of();
+            }
         }
         if (CollectionUtils.isNotEmpty(segments)) {
             entries.set(index, entry.withSegments(segments));

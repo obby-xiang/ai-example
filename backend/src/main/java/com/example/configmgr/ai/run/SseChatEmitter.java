@@ -3745,40 +3745,40 @@ public class SseChatEmitter {
                                                                 String text, String reasoning, CorrectionEvidence correctionEvidence) {
         List<TranscriptEntry.ToolCallView> expectedCalls = ObjectUtils.getIfNull(calls, List.of());
         if (expectedCalls.isEmpty()) {
-            List<TranscriptEntry.SegmentView> archived = archivedTranscriptSegments(entryId, expectedCalls, text, reasoning,
+            TranscriptSegmentsResolution archived = archivedTranscriptSegments(entryId, expectedCalls, text, reasoning,
                     correctionEvidence);
             if (log.isDebugEnabled()) {
                 log.debug("transcript segment candidate source=archive entryId={} calls={} expectedTextChars={} expectedReasoningChars={} result={}",
                         entryId, expectedCalls.size(), StringUtils.length(text), StringUtils.length(reasoning),
-                        CollectionUtils.size(archived));
+                        archived.segmentCount());
             }
-            if (archived != null) {
-                return archived;
+            if (archived.isFound()) {
+                return archived.segments();
             }
         }
         synchronized (this.emitLock) {
-            List<TranscriptEntry.SegmentView> local = transcriptSegments(this.transcriptTimeline, entryId,
+            TranscriptSegmentsResolution local = transcriptSegments(this.transcriptTimeline, entryId,
                     expectedCalls, text, reasoning, correctionEvidence);
             if (log.isDebugEnabled()) {
                 log.debug("transcript segment candidate source=local entryId={} calls={} expectedTextChars={} expectedReasoningChars={} result={}",
                         entryId, expectedCalls.size(), StringUtils.length(text), StringUtils.length(reasoning),
-                        CollectionUtils.size(local));
+                        local.segmentCount());
             }
-            if (local != null) {
-                return local;
+            if (local.isFound()) {
+                return local.segments();
             }
             if (CollectionUtils.isNotEmpty(expectedCalls) && log.isDebugEnabled()) {
                 logLocalTranscriptMismatch(entryId, text, reasoning);
             }
         }
-        List<TranscriptEntry.SegmentView> archivedFallback = archivedTranscriptSegments(entryId, expectedCalls, text,
+        TranscriptSegmentsResolution archivedFallback = archivedTranscriptSegments(entryId, expectedCalls, text,
                 reasoning, correctionEvidence);
         if (log.isDebugEnabled()) {
             log.debug("transcript segment candidate source=archive-fallback entryId={} calls={} expectedTextChars={} expectedReasoningChars={} result={}",
                     entryId, expectedCalls.size(), StringUtils.length(text), StringUtils.length(reasoning),
-                    CollectionUtils.size(archivedFallback));
+                    archivedFallback.segmentCount());
         }
-        return archivedFallback;
+        return archivedFallback.legacySegments();
     }
 
     /**
@@ -3898,12 +3898,15 @@ public class SseChatEmitter {
     public List<TranscriptEntry.SegmentView> transcriptClaimedToolTextSegments(String text, String reasoning) {
         synchronized (this.emitLock) {
             List<TranscriptEntry.SegmentView> local = claimedToolTextSegments(this.transcriptTimeline, text, reasoning);
-            if (local != null) {
+            if (CollectionUtils.isNotEmpty(local)) {
                 return local;
             }
         }
         Optional<ArchivedTimeline> archived = archivedTranscriptTimeline();
-        return archived.isEmpty() ? null : claimedToolTextSegments(archived.get().segments(), text, reasoning);
+        if (archived.isEmpty()) {
+            throw new TranscriptArchiveUnavailableException();
+        }
+        return claimedToolTextSegments(archived.get().segments(), text, reasoning);
     }
 
     public TranscriptContent transcriptToolContent(List<TranscriptEntry.ToolCallView> calls, String text,
@@ -3934,6 +3937,13 @@ public class SseChatEmitter {
     }
 
     record CorrectionEvidence(String prefix, String fullText) {
+    }
+
+    static final class TranscriptArchiveUnavailableException extends IllegalStateException {
+
+        TranscriptArchiveUnavailableException() {
+            super("Transcript archive timeline is unavailable");
+        }
     }
 
     public String transcriptFullText() {
@@ -4082,11 +4092,12 @@ public class SseChatEmitter {
         if (owners.size() == 1 && owners.getFirst() != null) {
             return transcriptOwnedToolContent(timeline, calls, reasoning, owners.getFirst());
         }
-        List<TranscriptSegment> candidate = transcriptToolCandidate(timeline, calls, text, reasoning, correctionEvidence);
-        if (candidate == null) {
+        TranscriptCandidateResolution candidate = transcriptToolCandidate(timeline, calls, text, reasoning,
+                correctionEvidence);
+        if (!candidate.isFound()) {
             return null;
         }
-        TranscriptContent actual = transcriptContent(candidate);
+        TranscriptContent actual = transcriptContent(candidate.candidate());
         return Strings.CS.equals(actual.reasoning(), StringUtils.defaultString(reasoning)) ? actual : null;
     }
 
@@ -4649,44 +4660,101 @@ public class SseChatEmitter {
         return archived;
     }
 
-    private List<TranscriptEntry.SegmentView> archivedTranscriptSegments(String entryId,
-                                                                         List<TranscriptEntry.ToolCallView> calls, String text,
-                                                                         String reasoning, CorrectionEvidence correctionEvidence) {
-        Optional<ArchivedTimeline> timeline = archivedTranscriptTimeline();
-        return timeline.isEmpty() ? null : transcriptSegments(timeline.get().segments(), entryId, calls, text, reasoning,
-                correctionEvidence);
+    private enum TranscriptLookupFailure {
+        NONE,
+        ARCHIVE_UNAVAILABLE,
+        EXISTING_SEGMENTS_INCOMPLETE,
+        CANDIDATE_INCOMPLETE,
+        PLAIN_CANDIDATE_INCOMPLETE,
+        TOOL_RANGE_MISSING,
+        TOOL_OWNERSHIP_CONFLICT,
+        TOOL_CANDIDATE_INCOMPLETE,
+        TOOL_EXPANSION_CONFLICT
     }
 
-    private static List<TranscriptEntry.SegmentView> transcriptSegments(List<TranscriptSegment> timeline,
-                                                                        String entryId, List<TranscriptEntry.ToolCallView> expectedCalls,
-                                                                        String text, String reasoning, CorrectionEvidence correctionEvidence) {
+    private record TranscriptSegmentsResolution(List<TranscriptEntry.SegmentView> segments,
+                                                TranscriptLookupFailure failure,
+                                                List<TranscriptEntry.SegmentView> legacySegments) {
+
+        static TranscriptSegmentsResolution found(List<TranscriptEntry.SegmentView> segments) {
+            return new TranscriptSegmentsResolution(segments, TranscriptLookupFailure.NONE, segments);
+        }
+
+        static TranscriptSegmentsResolution failed(TranscriptLookupFailure failure) {
+            return new TranscriptSegmentsResolution(List.of(), failure, null);
+        }
+
+        boolean isFound() {
+            return this.failure == TranscriptLookupFailure.NONE;
+        }
+
+        int segmentCount() {
+            return CollectionUtils.size(this.segments);
+        }
+    }
+
+    private record TranscriptCandidateResolution(List<TranscriptSegment> candidate,
+                                                 TranscriptLookupFailure failure) {
+
+        static TranscriptCandidateResolution found(List<TranscriptSegment> candidate) {
+            return new TranscriptCandidateResolution(candidate, TranscriptLookupFailure.NONE);
+        }
+
+        static TranscriptCandidateResolution failed(TranscriptLookupFailure failure) {
+            return new TranscriptCandidateResolution(List.of(), failure);
+        }
+
+        boolean isFound() {
+            return this.failure == TranscriptLookupFailure.NONE;
+        }
+    }
+
+    private TranscriptSegmentsResolution archivedTranscriptSegments(String entryId,
+                                                                    List<TranscriptEntry.ToolCallView> calls, String text,
+                                                                    String reasoning, CorrectionEvidence correctionEvidence) {
+        Optional<ArchivedTimeline> timeline = archivedTranscriptTimeline();
+        if (timeline.isEmpty()) {
+            return TranscriptSegmentsResolution.failed(TranscriptLookupFailure.ARCHIVE_UNAVAILABLE);
+        }
+        return transcriptSegments(timeline.get().segments(), entryId, calls, text, reasoning, correctionEvidence);
+    }
+
+    private static TranscriptSegmentsResolution transcriptSegments(List<TranscriptSegment> timeline,
+                                                                   String entryId, List<TranscriptEntry.ToolCallView> expectedCalls,
+                                                                   String text, String reasoning, CorrectionEvidence correctionEvidence) {
         List<TranscriptSegment> existing = timeline.stream()
                 .filter(segment -> Objects.equals(entryId, segment.entryId)).toList();
         if (CollectionUtils.isNotEmpty(existing)) {
             return isCompleteTranscriptSegments(existing, expectedCalls, text, reasoning, entryId)
-                    ? transcriptSegmentViews(existing) : null;
+                    ? TranscriptSegmentsResolution.found(transcriptSegmentViews(existing))
+                    : TranscriptSegmentsResolution.failed(TranscriptLookupFailure.EXISTING_SEGMENTS_INCOMPLETE);
         }
-        List<TranscriptSegment> candidate = expectedCalls.isEmpty()
+        TranscriptCandidateResolution candidate = expectedCalls.isEmpty()
                 ? transcriptPlainTextCandidate(timeline, expectedCalls, text, reasoning)
                 : transcriptToolCandidate(timeline, expectedCalls, text, reasoning, correctionEvidence);
-        if (candidate == null || !isTranscriptCandidateComplete(candidate, expectedCalls, text, reasoning, correctionEvidence)) {
-            return null;
+        if (!candidate.isFound()) {
+            return TranscriptSegmentsResolution.failed(candidate.failure());
         }
-        for (TranscriptSegment segment : candidate) {
+        if (!isTranscriptCandidateComplete(candidate.candidate(), expectedCalls, text, reasoning, correctionEvidence)) {
+            return TranscriptSegmentsResolution.failed(TranscriptLookupFailure.CANDIDATE_INCOMPLETE);
+        }
+        for (TranscriptSegment segment : candidate.candidate()) {
             segment.entryId = entryId;
         }
-        return transcriptSegmentViews(candidate);
+        return TranscriptSegmentsResolution.found(transcriptSegmentViews(candidate.candidate()));
     }
 
-    private static List<TranscriptSegment> transcriptPlainTextCandidate(List<TranscriptSegment> timeline,
-                                                                        List<TranscriptEntry.ToolCallView> calls, String text, String reasoning) {
+    private static TranscriptCandidateResolution transcriptPlainTextCandidate(List<TranscriptSegment> timeline,
+                                                                              List<TranscriptEntry.ToolCallView> calls, String text, String reasoning) {
         List<TranscriptSegment> candidate = new ArrayList<>();
         for (TranscriptSegment segment : timeline) {
             if (isTranscriptPlainCandidateComplete(candidate, segment, calls, text, reasoning)) {
-                return candidate;
+                return TranscriptCandidateResolution.found(candidate);
             }
         }
-        return isCompleteTranscriptSegments(candidate, calls, text, reasoning, null) ? candidate : null;
+        return isCompleteTranscriptSegments(candidate, calls, text, reasoning, null)
+                ? TranscriptCandidateResolution.found(candidate)
+                : TranscriptCandidateResolution.failed(TranscriptLookupFailure.PLAIN_CANDIDATE_INCOMPLETE);
     }
 
     private static boolean isTranscriptPlainCandidateComplete(List<TranscriptSegment> candidate,
@@ -4712,39 +4780,47 @@ public class SseChatEmitter {
         return false;
     }
 
-    private static List<TranscriptSegment> transcriptToolCandidate(List<TranscriptSegment> timeline,
-                                                                   List<TranscriptEntry.ToolCallView> calls, String text,
-                                                                   String reasoning, CorrectionEvidence correctionEvidence) {
+    private static TranscriptCandidateResolution transcriptToolCandidate(List<TranscriptSegment> timeline,
+                                                                         List<TranscriptEntry.ToolCallView> calls, String text,
+                                                                         String reasoning, CorrectionEvidence correctionEvidence) {
         if (log.isDebugEnabled()) {
             log.debug("transcript tool candidate start calls={} expectedTextChars={} expectedReasoningChars={}",
                     calls.size(), StringUtils.length(text), StringUtils.length(reasoning));
         }
         TranscriptToolRange range = locateTranscriptToolRange(timeline, calls);
         if (range == null) {
-            return null;
+            return TranscriptCandidateResolution.failed(TranscriptLookupFailure.TOOL_RANGE_MISSING);
         }
         boolean emptyContent = StringUtils.isEmpty(text) && StringUtils.isEmpty(reasoning);
         int start = emptyContent ? range.first() : transcriptToolStart(timeline, range.first());
         List<TranscriptSegment> candidate = new ArrayList<>();
         if (!isTranscriptToolRangeCollected(timeline, candidate, start, range)) {
-            return null;
+            return TranscriptCandidateResolution.failed(TranscriptLookupFailure.TOOL_OWNERSHIP_CONFLICT);
         }
         logTranscriptToolCandidateRange(start, range.last(), candidate);
         if (isCompleteTranscriptSegments(candidate, calls, text, reasoning, null)) {
-            return candidate;
+            return TranscriptCandidateResolution.found(candidate);
         }
         if (!emptyContent) {
-            candidate = expandTranscriptToolCandidate(timeline, candidate, calls, text, reasoning,
-                    range.expectedToolSegments(), range.last() + 1);
+            TranscriptCandidateResolution expanded = expandTranscriptToolCandidate(timeline, candidate, calls, text,
+                    reasoning, range.expectedToolSegments(), range.last() + 1);
+            if (!expanded.isFound()) {
+                if (log.isDebugEnabled()) {
+                    log.debug("transcript tool candidate incomplete summary={}",
+                            transcriptSegmentSummary((List<TranscriptSegment>) null));
+                }
+                return expanded;
+            }
+            candidate = expanded.candidate();
         }
-        if (candidate == null || !isTranscriptCandidateComplete(candidate, calls, text, reasoning, correctionEvidence)) {
+        if (!isTranscriptCandidateComplete(candidate, calls, text, reasoning, correctionEvidence)) {
             if (log.isDebugEnabled()) {
                 log.debug("transcript tool candidate incomplete summary={}",
                         transcriptSegmentSummary(candidate));
             }
-            return null;
+            return TranscriptCandidateResolution.failed(TranscriptLookupFailure.TOOL_CANDIDATE_INCOMPLETE);
         }
-        return candidate;
+        return TranscriptCandidateResolution.found(candidate);
     }
 
     private static TranscriptToolRange locateTranscriptToolRange(List<TranscriptSegment> timeline,
@@ -4835,11 +4911,11 @@ public class SseChatEmitter {
                 && actual.text().equals(correctionEvidence.fullText());
     }
 
-    private static List<TranscriptSegment> expandTranscriptToolCandidate(List<TranscriptSegment> timeline,
-                                                                         List<TranscriptSegment> candidate,
-                                                                         List<TranscriptEntry.ToolCallView> calls,
-                                                                         String text, String reasoning,
-                                                                         List<Integer> expectedToolSegments, int end) {
+    private static TranscriptCandidateResolution expandTranscriptToolCandidate(List<TranscriptSegment> timeline,
+                                                                               List<TranscriptSegment> candidate,
+                                                                               List<TranscriptEntry.ToolCallView> calls,
+                                                                               String text, String reasoning,
+                                                                               List<Integer> expectedToolSegments, int end) {
         while (end < timeline.size()) {
             TranscriptSegment segment = timeline.get(end);
             if (segment.entryId != null || "tool".equals(segment.kind)
@@ -4848,14 +4924,14 @@ public class SseChatEmitter {
                 break;
             }
             if (!isTranscriptCandidateSegmentAdded(candidate, segment, end, expectedToolSegments)) {
-                return null;
+                return TranscriptCandidateResolution.failed(TranscriptLookupFailure.TOOL_EXPANSION_CONFLICT);
             }
             if (isCompleteTranscriptSegments(candidate, calls, text, reasoning, null)) {
-                return candidate;
+                return TranscriptCandidateResolution.found(candidate);
             }
             end++;
         }
-        return candidate;
+        return TranscriptCandidateResolution.found(candidate);
     }
 
     private static boolean isTranscriptCandidateSegmentAdded(List<TranscriptSegment> candidate, TranscriptSegment segment,
@@ -4954,7 +5030,7 @@ public class SseChatEmitter {
                 return transcriptSegmentViews(timeline.subList(start, end));
             }
         }
-        return null;
+        return List.of();
     }
 
     private static List<TranscriptEntry.SegmentView> transcriptSegmentViews(List<TranscriptSegment> segments) {
