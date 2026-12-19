@@ -56,7 +56,7 @@ import static org.mockito.Mockito.when;
  *
  * <h2>本批口径</h2>
  * 补发点必须在<b>决策落库的那把 {@code submitLock} 内、发结局帧之前</b>，复用
- * {@link SseChatEmitter#ensureToolStart(PendingToolCall)}（归档判据、跨实例、幂等）：
+ * {@link SseChatEmitter#isToolStartEmittedIfMissing(PendingToolCall)}（归档判据、跨实例、幂等）：
  * <ul>
  * <li>原实例丢了 start ⇒ 决策方补<b>恰一条</b>，且排在 {@code frontend_tool_result} 之前；</li>
  * <li>start 已在归档 ⇒ 一条不补（不重复建段）；</li>

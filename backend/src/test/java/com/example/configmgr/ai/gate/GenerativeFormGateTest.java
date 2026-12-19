@@ -161,7 +161,7 @@ class GenerativeFormGateTest {
 			// 选择卡只由宿主下发：一次都不等前端，模型调用也没有任何副作用认领
 			verify(GenerativeFormGateTest.this.gateForSuspension, never()).awaitFrontendResult(anyString(),
 					any(PendingToolCall.class));
-			verify(GenerativeFormGateTest.this.store, never()).claimExecution(anyString(), anyString(), anyString());
+			verify(GenerativeFormGateTest.this.store, never()).tryClaimExecution(anyString(), anyString(), anyString());
 
 			ArgumentCaptor<PendingToolCall> captor = ArgumentCaptor.forClass(PendingToolCall.class);
 			verify(GenerativeFormGateTest.this.store).putPending(eq(RUN_ID), captor.capture());
@@ -188,7 +188,7 @@ class GenerativeFormGateTest {
 			// ② 一次都没挂起（前端从未被要求渲染这张非法表单），也没有任何副作用认领
 			verify(GenerativeFormGateTest.this.gateForSuspension, never()).awaitFrontendResult(anyString(),
 					any(PendingToolCall.class));
-			verify(GenerativeFormGateTest.this.store, never()).claimExecution(anyString(), anyString(), anyString());
+			verify(GenerativeFormGateTest.this.store, never()).tryClaimExecution(anyString(), anyString(), anyString());
 
 			// ③ 挂起条目不留在 PENDING（续跑不会把它当成"等人/等前端"），用户面也看不到任何卡片帧
 			ArgumentCaptor<PendingToolCall> captor = ArgumentCaptor.forClass(PendingToolCall.class);

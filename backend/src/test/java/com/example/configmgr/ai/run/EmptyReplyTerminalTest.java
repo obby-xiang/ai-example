@@ -1247,7 +1247,7 @@ class EmptyReplyTerminalTest {
 		pending.setRequestedAtMs(now);
 		pending.setTranscriptSegmentRequired(false);
 		this.store.putPending(RUN_ID, pending);
-		this.store.claimExecution(RUN_ID, id, "test-instance");
+		this.store.tryClaimExecution(RUN_ID, id, "test-instance");
 		pending.setStatus(PendingToolCall.EXECUTED);
 		pending.setOutcome("ok");
 		pending.setResultText("{\"ok\":true}");

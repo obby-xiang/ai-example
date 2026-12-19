@@ -1009,13 +1009,6 @@ public class SseChatEmitter {
     }
 
     /**
-     * 本写出器当前是否有保活任务在跑（包内可见：用例锚定"一个写出器一个定时器"与停机）。
-     */
-    boolean attachKeepaliveActive() {
-        return this.attachKeepaliveFuture.get() != null;
-    }
-
-    /**
      * F1 保活节拍：一帧本地 {@code heartbeat}（无业务 {@code seq}、不入档、不发唤醒）。
      *
      * <p><b>取号、序列化、入队全在 {@code emitLock} 内</b>：心跳有两个生产者（驱动侧
@@ -3293,10 +3286,6 @@ public class SseChatEmitter {
      *
      * @return {@code true} = 本次补发了一帧；{@code false} = 归档已有 / 读降级 / 无 toolCallId
      */
-    public boolean ensureToolStart(PendingToolCall pending) {
-        return isToolStartEmittedIfMissing(pending);
-    }
-
     public boolean isToolStartEmittedIfMissing(PendingToolCall pending) {
         String toolCallId = pending == null ? null : pending.getToolCallId();
         if (toolCallId == null) {

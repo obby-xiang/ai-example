@@ -9,7 +9,7 @@ import java.time.Duration;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * 撞号保护：新号落在<b>已存在的会话键</b>上时，{@code ensure} 只能报告 existed 并续期 TTL，
+ * 撞号保护：新号落在<b>已存在的会话键</b>上时，{@code register} 只能报告 EXISTED 并续期 TTL，
  * <b>不得重写会话记录</b>（旧会话的归属与历史不能被另一个号覆盖）。
  *
  * <p>发号方（{@code POST /api/ai/session}）据"已存在"<b>有界重取号</b>（最多
@@ -30,16 +30,17 @@ class AiSessionCollisionProtectionTest {
 			new AiProperties());
 
 	@Test
-	void ensureDoesNotOverwriteAnExistingSessionRecord() {
+	void registerDoesNotOverwriteAnExistingSessionRecord() {
 		String key = AiSessionService.keyFor(SESSION, TENANT, USER);
 		String existing = "{\"sessionId\":\"" + SESSION
 				+ "\",\"lastActivity\":\"2026-10-29T00:00:00Z\",\"rounds\":7,\"tenantId\":1,\"userId\":101}";
 		this.fake.strings.put(key, existing);
 		this.fake.ttls.put(key, Duration.ofMinutes(1));
 
-		boolean existed = this.sessions.ensure(SESSION, TENANT, USER);
+		AiSessionService.Registration registration = this.sessions.register(SESSION, TENANT, USER);
 
-		assertThat(existed).as("已存在的号必须报告 existed，发号方据此换号").isTrue();
+		assertThat(registration).as("已存在的号必须报告 EXISTED，发号方据此换号")
+			.isEqualTo(AiSessionService.Registration.EXISTED);
 		assertThat(this.fake.strings).as("撞号不得重写旧会话记录（归属/历史保持原样）").containsEntry(key, existing);
 		assertThat(this.fake.ttls.get(key)).as("续期只刷新 TTL").isEqualTo(new AiProperties().getSessionTtl());
 	}

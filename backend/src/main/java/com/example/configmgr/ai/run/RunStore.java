@@ -3683,7 +3683,7 @@ public class RunStore {
     /**
      * 抢本轮的续跑权租约（{@code ai:lease:run:{<tenantId>:<userId>:run:<runId>}}，TTL = {@code app.ai.lease.ttl}）。
      *
-     * <p>由 {@link RunStore#save} 的 fence 写与 {@link #claimExecution} 的 epoch 消费；
+     * <p>由 {@link RunStore#save} 的 fence 写与 {@link #tryClaimExecution} 的 epoch 消费；
      * {@code ConfirmGate.maybeTriggerResume} / {@code ResumeService} 的进程内锁与
      * {@code ai:resume:lock:} 归并到这里（同一个键、同一套续租）。
      *
@@ -4663,7 +4663,7 @@ public class RunStore {
     // ── 执行认领 / 台账（跨进程不重放） ────────────────────────────────────
 
     /**
-     * 原子认领一次真实执行（SP-02 E2 语义的补强）。
+     * 原子认领一次真实执行并给出结论（SP-02 E2 语义的补强）。
      *
      * <p>
      * 同槽 Lua 保证同一个 {@code toolCallId} 全集群只可能有一个实例认领成功，
@@ -4681,19 +4681,9 @@ public class RunStore {
      * 原子排他语义不变；读口 {@link #claimedBy} 剥前缀，对调用方返回的仍是实例标识。
      * 认领所用 epoch 同时写进条目的 {@link PendingToolCall#getClaimedEpoch()}。
      *
-     * @return true = 本次由当前实例认领（可以执行）；false = 已被他实例认领或本实例已失去续跑权
-     * （<b>不得</b>执行）。两者可用 {@link #tryClaimExecution} 区分（{@code LOST} /
-     * {@code STALE_FENCE}）
-     */
-    public boolean claimExecution(String runId, String toolCallId, String executedBy) {
-        // 布尔口保留（既有调用与用例零改动），三态由 tryClaimExecution 给出；
-        // LOST 与 STALE_FENCE 在布尔面上都是 false（"不得执行"这一点相同）。
-        return tryClaimExecution(runId, toolCallId, executedBy).isWon();
-    }
-
-    /**
-     * 原子认领并给出结论。与 {@link #claimExecution} 共用同一段 Lua：取消事实、fence、原状态、
-     * claim 和完整 pending 一次推进；取消命中时不写新 claim，见 {@link ClaimOutcome#CANCELLED}。
+     * <p>
+     * 取消事实、fence、原状态、claim 和完整 pending 一次推进；取消命中时不写新 claim，见
+     * {@link ClaimOutcome#CANCELLED}。
      */
     public ClaimResult tryClaimExecution(String runId, String toolCallId, String executedBy) {
         LeaseService.LeaseAuthority authority = runLeaseAuthority(runId);

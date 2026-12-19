@@ -19,7 +19,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  *
  * <h2>为什么认领也要对 fence</h2>
  * 持租 ≠ 仍是主人：租约 TTL 到期被别人接管后，本进程的视图要等下一次续租失败才会清。
- * 这个窗口里若本进程去 {@code claimExecution}，就会在一个<b>自己已经没有续跑权</b>的轮上执行
+ * 这个窗口里若本进程去 {@code tryClaimExecution}，就会在一个<b>自己已经没有续跑权</b>的轮上执行
  * 副作用（导入/发布这类工具不可撤销）。认领是"执行恰好一次"的唯一入口，必须对着 fence 复核：
  * {@code fence > epoch} ⇒ 拒绝认领（返回 false 的语义与"被他实例认领"一致：不得执行）。
  *
@@ -81,9 +81,10 @@ class RunStoreClaimFenceTest {
 		this.storeB.save(snapshot(RunSnapshot.SUSPENDED));
 		assertThat(this.storeA.fenceEpoch(RUN_ID)).as("fence 已推进").isGreaterThan(epochA);
 
-		boolean claimed = this.storeA.claimExecution(RUN_ID, "c-1", this.storeA.instanceId());
+		RunStore.ClaimResult claim = this.storeA.tryClaimExecution(RUN_ID, "c-1", this.storeA.instanceId());
 
-		assertThat(claimed).as("fence > 本实例 epoch ⇒ 不得执行").isFalse();
+		assertThat(claim.isWon()).as("fence > 本实例 epoch ⇒ 不得执行").isFalse();
+		assertThat(claim.outcome()).as("拒绝原因必须是 STALE_FENCE").isEqualTo(RunStore.ClaimOutcome.STALE_FENCE);
 		assertThat(this.storeA.claimedBy(RUN_ID, "c-1")).as("拒绝认领不得留痕").isNull();
 		assertThat(logged("STALE_EPOCH refused claim")).as("拒绝要留痕（否则现场只会看到'认领失败'）").isTrue();
 	}
@@ -121,10 +122,11 @@ class RunStoreClaimFenceTest {
 		assertThat(stale.fence()).as("STALE_FENCE 带上拒绝依据（fence > epoch）").isGreaterThan(stale.epoch());
 		assertThat(this.storeA.claimedBy(RUN_ID, "c-2")).as("stale 拒绝不得留痕").isNull();
 
-		// 布尔旧口保留：两种失败在布尔面上都是 false（"不得执行"这一点相同）
-		assertThat(this.storeA.claimExecution(RUN_ID, "c-1", this.storeA.instanceId())).as("LOST ⇒ false").isFalse();
-		assertThat(this.storeA.claimExecution(RUN_ID, "c-3", this.storeA.instanceId())).as("STALE_FENCE ⇒ false")
-			.isFalse();
+		// 换主后继续认领：fence 仍高于本实例 epoch ⇒ 一律不得执行，且可由 outcome 精确归为 STALE_FENCE
+		RunStore.ClaimResult staleAgain = this.storeA.tryClaimExecution(RUN_ID, "c-3", this.storeA.instanceId());
+		assertThat(staleAgain.isWon()).as("fence 已推进 ⇒ 不得执行").isFalse();
+		assertThat(staleAgain.outcome()).as("拒绝原因仍是 STALE_FENCE")
+			.isEqualTo(RunStore.ClaimOutcome.STALE_FENCE);
 	}
 
 	@Test
@@ -132,9 +134,10 @@ class RunStoreClaimFenceTest {
 		// epoch == 0（本实例未持租）：E3 红线 —— 不看 fence，照旧认领
 		this.fake.strings.put(RunStore.runScopedKey(RunStore.FENCE_RUN_PREFIX, RUN_ID), "9");
 
-		boolean claimed = this.storeB.claimExecution(RUN_ID, "c-1", this.storeB.instanceId());
+		RunStore.ClaimResult claim = this.storeB.tryClaimExecution(RUN_ID, "c-1", this.storeB.instanceId());
 
-		assertThat(claimed).as("无租约不拒认领（单实例/降级路径）").isTrue();
+		assertThat(claim.isWon()).as("无租约不拒认领（单实例/降级路径）").isTrue();
+		assertThat(claim.outcome()).isEqualTo(RunStore.ClaimOutcome.WON);
 		assertThat(this.storeB.claimedBy(RUN_ID, "c-1")).isEqualTo(this.storeB.instanceId());
 	}
 
@@ -156,7 +159,7 @@ class RunStoreClaimFenceTest {
 		this.leaseA.tryAcquireFenced(inMemory.runLeaseKey(RUN_ID), inMemory.fenceKey(RUN_ID),
 				this.properties.getLease().getTtl()).orElseThrow();
 		long epoch = inMemory.heldRunEpoch(RUN_ID);
-		assertThat(inMemory.claimExecution(RUN_ID, "c-1", "inst-a")).isTrue();
+		assertThat(inMemory.tryClaimExecution(RUN_ID, "c-1", "inst-a").isWon()).isTrue();
 		PendingToolCall claimed = inMemory.pending(RUN_ID, "c-1");
 
 		inMemory.appendLedger(RUN_ID, claimed, "已执行");

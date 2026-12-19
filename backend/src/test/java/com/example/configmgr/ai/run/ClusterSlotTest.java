@@ -249,7 +249,7 @@ class ClusterSlotTest {
 		this.store.save(snapshot);
 		this.store.saveSuspended(RUN_ID, "assistant", List.of(pendingItem("call-1")), List.of(),
 				mock(MessageJsonCodec.class));
-		this.store.claimExecution(RUN_ID, "call-1", this.store.instanceId());
+		this.store.tryClaimExecution(RUN_ID, "call-1", this.store.instanceId());
 		this.store.markRequestEmitted(RUN_ID, "call-1", this.fake.nowMs());
 		this.store.tryRecordDecision(RUN_ID, "call-1", PendingToolCall.APPROVED);
 		this.store.appendLedger(RUN_ID, entry("call-1"), "已执行");

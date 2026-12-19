@@ -128,7 +128,7 @@ class SpToolCallingManagerScopeGuardTest {
                 .contains("未执行").contains("page=tasks");
         // ② 副作用为零：既不挂确认门，也不认领、不执行、不记台账
         verify(this.gate, never()).awaitDecision(anyString(), any(PendingToolCall.class));
-        verify(this.store, never()).claimExecution(anyString(), anyString(), anyString());
+        verify(this.store, never()).tryClaimExecution(anyString(), anyString(), anyString());
         verify(this.store, never()).appendLedger(anyString(), any(PendingToolCall.class), anyString());
         // ③ 待决条目落库为 BLOCKED（跨进程续跑不会把它当"待外部输入"，也不会补执行）
         PendingToolCall saved = capturedPending();
@@ -229,7 +229,7 @@ class SpToolCallingManagerScopeGuardTest {
         verify(this.gate, never()).awaitDecision(anyString(), any(PendingToolCall.class));
         verify(this.gate, never()).awaitFrontendResult(anyString(), any(PendingToolCall.class));
         verify(this.emitter, never()).frontendToolRequest(any(PendingToolCall.class), any());
-        verify(this.store, never()).claimExecution(anyString(), anyString(), anyString());
+        verify(this.store, never()).tryClaimExecution(anyString(), anyString(), anyString());
         assertThat(capturedPending().getStatus()).isEqualTo(PendingToolCall.BLOCKED);
     }
 

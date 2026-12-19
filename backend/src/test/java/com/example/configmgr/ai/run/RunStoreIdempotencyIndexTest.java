@@ -253,12 +253,12 @@ class RunStoreIdempotencyIndexTest {
 		RunStore instanceB = new RunStore(this.fake.redis, this.properties);
 		PendingToolCall executed = entry("c-1");
 
-		assertThat(this.store.claimExecution(RUN_ID, "c-1", "inst-a")).isTrue();
+		assertThat(this.store.tryClaimExecution(RUN_ID, "c-1", "inst-a").isWon()).isTrue();
 		executed.setExecutedBy("inst-a");
 		this.store.appendLedger(RUN_ID, executed, "导入已受理");
 		this.fake.resetCounters();
 
-		assertThat(instanceB.claimExecution(RUN_ID, "c-1", "inst-b"))
+		assertThat(instanceB.tryClaimExecution(RUN_ID, "c-1", "inst-b").isWon())
 			.as("同一 runId:toolCallId 在另一实例上认领失败（首写者胜）").isFalse();
 		Map<String, Object> record = instanceB.idemFor(RUN_ID, "c-1");
 

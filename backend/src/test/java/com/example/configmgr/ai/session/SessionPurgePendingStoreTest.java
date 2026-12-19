@@ -104,9 +104,11 @@ class SessionPurgePendingStoreTest {
 	@Test
 	void stalePurgeIdCannotUpdateOrCompleteTheNewLedger() {
 		this.store.register(ALICE, "s-1", "purge-new", "tester", NOW);
+		SessionPurgePendingStore.Execution staleExecution = new SessionPurgePendingStore.Execution("s-1", "purge-old",
+				"owner-old", 1L);
 
-		assertThat(this.store.recordFailure("s-1", "purge-old", "stale failure")).isFalse();
-		assertThat(this.store.complete("s-1", "purge-old")).isFalse();
+		assertThat(this.store.isFailureRecorded(staleExecution, "stale failure")).isFalse();
+		assertThat(this.store.isCompleted(staleExecution)).isFalse();
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
 			assertThat(this.store.current("s-1").purgeId()).isEqualTo("purge-new");
 		}
@@ -114,7 +116,10 @@ class SessionPurgePendingStoreTest {
 			.as("旧 purgeId 的操作不得摘掉新台账的发现项")
 			.containsKey(SessionPurgePendingStore.pendingKey("s-1", 1L, 101L));
 
-		assertThat(this.store.complete("s-1", "purge-new")).isTrue();
+		SessionPurgePendingStore.Execution currentExecution = this.store.acquire("s-1", "purge-new", "owner-new",
+				System.currentTimeMillis(), 60_000L).execution();
+		assertThat(currentExecution).isNotNull();
+		assertThat(this.store.isCompleted(currentExecution)).isTrue();
 		assertThat(this.fake.strings).doesNotContainKey(SessionPurgePendingStore.pendingKey("s-1", 1L, 101L));
 		assertThat(this.fake.zsets.getOrDefault(SessionPurgePendingStore.DUE_KEY, java.util.Map.of()))
 			.as("完成后到期成员必须一起摘除").isEmpty();
@@ -145,9 +150,12 @@ class SessionPurgePendingStoreTest {
 	void exhaustedLedgerIsRetiredButKeptDurableAndManualReopenRestoresIt() {
 		long now = System.currentTimeMillis();
 		this.store.register(ALICE, "s-1", "purge-1", "tester", now);
-		// 普通失败路径不需要执行租约（记录失败会释放 owner/lease），按 purgeId 条件推进 attempts。
+		// 每次失败前取得执行租约，记录失败后租约释放，以便下一轮重新 acquire 推进 attempts。
 		for (int attempt = 0; attempt < SessionPurgePendingStore.MAX_AUTO_ATTEMPTS; attempt++) {
-			assertThat(this.store.recordFailure("s-1", "purge-1", "boom")).isTrue();
+			SessionPurgePendingStore.Execution execution = this.store.acquire("s-1", "purge-1", "owner-1",
+					System.currentTimeMillis(), 60_000L).execution();
+			assertThat(execution).isNotNull();
+			assertThat(this.store.isFailureRecorded(execution, "boom")).isTrue();
 		}
 		String key = SessionPurgePendingStore.pendingKey("s-1", 1L, 101L);
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {

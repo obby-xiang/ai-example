@@ -48,7 +48,7 @@ class RunStoreClaimEpochTest {
 	/** E5a：无租约时认领值为 {@code 0|<instanceId>}，{@code claimedBy()} 剥前缀后仍是实例标识。 */
 	@Test
 	void claimValueCarriesTheEpochPrefix() {
-		assertThat(this.store.claimExecution(RUN_ID, CALL_ID, this.store.instanceId())).isTrue();
+		assertThat(this.store.tryClaimExecution(RUN_ID, CALL_ID, this.store.instanceId()).isWon()).isTrue();
 
 		String raw = this.fake.table(CLAIM_KEY).get(CALL_ID);
 		assertThat(raw).as("认领值 = <epoch>|<instanceId>（无租约 ⇒ epoch=0）")
@@ -65,7 +65,7 @@ class RunStoreClaimEpochTest {
 		assertThat(runLease.epoch()).as("per-run 计数器从铺好的 4 起 +1").isEqualTo(5L);
 		seedPending();
 
-		assertThat(this.store.claimExecution(RUN_ID, CALL_ID, this.store.instanceId())).isTrue();
+		assertThat(this.store.tryClaimExecution(RUN_ID, CALL_ID, this.store.instanceId()).isWon()).isTrue();
 
 		assertThat(this.fake.table(CLAIM_KEY).get(CALL_ID))
 				.isEqualTo("5|" + this.store.instanceId());
@@ -116,7 +116,7 @@ class RunStoreClaimEpochTest {
 	void claimKeyKeepsTheSessionTtl() {
 		seedPending();
 
-		this.store.claimExecution(RUN_ID, CALL_ID, this.store.instanceId());
+		this.store.tryClaimExecution(RUN_ID, CALL_ID, this.store.instanceId());
 
 		assertThat(this.fake.expiry(CLAIM_KEY)).as("claim 键 TTL 随会话内容 TTL")
 				.isEqualTo(Duration.ofHours(26));

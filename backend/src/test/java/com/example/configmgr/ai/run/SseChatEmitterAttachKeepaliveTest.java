@@ -13,6 +13,7 @@ import java.io.IOException;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
@@ -63,11 +64,18 @@ class SseChatEmitterAttachKeepaliveTest {
 				return thread;
 			}));
 
+	private final List<ScheduledFuture<?>> keepaliveTasks = new CopyOnWriteArrayList<>();
+
 	private com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable identity;
 
 	@org.junit.jupiter.api.BeforeEach
 	void bindIdentity() {
 		this.identity = com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L);
+		doAnswer(invocation -> {
+			ScheduledFuture<?> future = (ScheduledFuture<?>) invocation.callRealMethod();
+			this.keepaliveTasks.add(future);
+			return future;
+		}).when(this.scheduler).scheduleAtFixedRate(any(Runnable.class), anyLong(), anyLong(), any(TimeUnit.class));
 	}
 
 	@AfterEach
@@ -98,7 +106,7 @@ class SseChatEmitterAttachKeepaliveTest {
 			softly.assertThat(this.bus.published).as("保活心跳不得发布唤醒").isEmpty();
 			softly.assertThat(this.journal).as("心跳既不取号也不落档").isEmpty();
 			softly.assertThat(out.lastIssuedSeq()).as("业务水位不变").isZero();
-			softly.assertThat(out.attachKeepaliveActive()).as("保活任务应在跑").isTrue();
+			softly.assertThat(keepaliveActive()).as("保活任务应在跑").isTrue();
 		});
 
 		// 真实业务帧仍然从 1 起号：心跳不占用业务序号空间。
@@ -133,7 +141,7 @@ class SseChatEmitterAttachKeepaliveTest {
 		await(() -> countHeartbeats(wire) > 0, "先证明保活在跑");
 
 		out.beginDrive();
-		await(() -> !out.attachKeepaliveActive(), "本实例转为驱动方后本地保活必须停机");
+		await(() -> !keepaliveActive(), "本实例转为驱动方后本地保活必须停机");
 		int settled = wire.size();
 		Thread.sleep(BEAT_MS * 4);
 		assertThat(wire.size()).as("停机后不得再有本地心跳（真实心跳由 TurnKeepalive 发）").isEqualTo(settled);
@@ -147,7 +155,7 @@ class SseChatEmitterAttachKeepaliveTest {
 		await(() -> countHeartbeats(wire) > 0, "先证明保活在跑");
 
 		out.complete();
-		await(() -> !out.attachKeepaliveActive(), "终态后本地保活必须停机");
+		await(() -> !keepaliveActive(), "终态后本地保活必须停机");
 		int settled = wire.size();
 		Thread.sleep(BEAT_MS * 4);
 		assertThat(wire.size()).as("终帧之后不得再入队任何帧（含心跳）").isEqualTo(settled);
@@ -161,7 +169,7 @@ class SseChatEmitterAttachKeepaliveTest {
 		await(() -> countHeartbeats(subscriber.payloads) > 0, "先证明保活在跑");
 
 		subscriber.completion.run();
-		await(() -> !out.attachKeepaliveActive(), "最后一个订阅者离开后本地保活必须停机");
+		await(() -> !keepaliveActive(), "最后一个订阅者离开后本地保活必须停机");
 		assertThat(out.subscriberCount()).isZero();
 		int settled = subscriber.payloads.size();
 		Thread.sleep(BEAT_MS * 4);
@@ -178,7 +186,8 @@ class SseChatEmitterAttachKeepaliveTest {
 		out.attach(wire.emitter());
 
 		Thread.sleep(BEAT_MS * 4);
-		assertThat(out.attachKeepaliveActive()).as("驱动方不启用本地保活").isFalse();
+		assertThat(keepaliveActive()).as("驱动方不启用本地保活").isFalse();
+		assertThat(this.keepaliveTasks).as("驱动方不调度本地保活任务").isEmpty();
 		assertThat(wire.frames()).as("驱动方连接不应收到本地心跳").isEmpty();
 	}
 
@@ -196,6 +205,10 @@ class SseChatEmitterAttachKeepaliveTest {
 				AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES, SseWriteBudget.direct(), this.bus, null, null);
 		out.enableAttachKeepalive(this.scheduler, BEAT_MS);
 		return out;
+	}
+
+	private boolean keepaliveActive() {
+		return this.keepaliveTasks.stream().anyMatch(future -> !future.isCancelled() && !future.isDone());
 	}
 
 	private static long countHeartbeats(FrameWire wire) {

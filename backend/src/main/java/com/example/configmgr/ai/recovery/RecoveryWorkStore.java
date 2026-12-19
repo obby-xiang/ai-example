@@ -83,12 +83,6 @@ public class RecoveryWorkStore {
             return 0
             """, Long.class);
 
-    private static final RedisScript<Long> READY_REMOVE_SCRIPT = new DefaultRedisScript<>("""
-            local removed = redis.call('ZREM', KEYS[1], ARGV[1])
-            redis.call('PEXPIRE', KEYS[1], ARGV[2])
-            return removed
-            """, Long.class);
-
     private static final RedisScript<Long> READY_CAS_REMOVE_SCRIPT = new DefaultRedisScript<>("""
             local cur = redis.call('ZSCORE', KEYS[1], ARGV[1])
             if cur and tonumber(cur) == tonumber(ARGV[2]) then
@@ -451,18 +445,6 @@ public class RecoveryWorkStore {
             return updated != null && updated > 0L;
         } catch (RuntimeException ex) {
             log.warn("recovery ready cas update failed runId={} member={}", runId, member, ex);
-            return false;
-        }
-    }
-
-    public boolean removeReady(TenantUser identity, String runId) {
-        String member = RunKeyScope.indexMember(identity, runId);
-        try {
-            Long removed = this.redis.execute(READY_REMOVE_SCRIPT, List.of(READY_KEY), member,
-                    String.valueOf(WORK_TTL_MS));
-            return removed != null && removed > 0L;
-        } catch (RuntimeException ex) {
-            log.warn("recovery ready remove failed runId={} member={}", runId, member, ex);
             return false;
         }
     }

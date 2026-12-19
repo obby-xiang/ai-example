@@ -58,7 +58,7 @@ import java.util.regex.Pattern;
  * {@code sessionId}（必须是正十进制 {@code long} 字符串，见 {@link #requireValidSessionId(String)}）：
  * 校验语义是"存在则续期、不存在则登记"（首聊即登记，重复请求幂等）。
  * 登记结局有两种口径：{@link #register} 回三态（{@link Registration}，发号入口用），
- * {@link #ensure} 回布尔（{@code true = 已存在}，对话路径用；登记失败按"首次登记"处理，
+ * {@link #hasExistingSession} 回布尔（{@code true = 已存在}，对话路径用；登记失败按"首次登记"处理，
  * 只影响日志取证）。
  *
  * <h2>撞号保护（写一次 + 只续期）</h2>
@@ -159,18 +159,6 @@ public class AiSessionService {
     }
 
     /**
-     * 校验并续期会话，并<b>显式登记</b>这次操作的身份归属。
-     *
-     * <p>归属只认服务端传入的 {@code tenantId/userId}（HTTP 边界从请求头校验后取得），
-     * 不读客户端请求体 —— 否则前端可以自报另一个租户。
-     *
-     * @return true = 该 sessionId 此前已存在（续期）；false = 首次登记
-     */
-    public boolean ensure(String sessionId, long tenantId, long userId) {
-        return isRegisteredSessionExisting(sessionId, new TenantUser(tenantId, userId));
-    }
-
-    /**
      * 会话登记结局（发号入口据此决定换号重取还是报不可用）。
      */
     public enum Registration {
@@ -199,7 +187,7 @@ public class AiSessionService {
      * 登记会话并报告<b>结局</b>（发号入口 {@code POST /api/ai/session} 的唯一登记口）。
      *
      * <p>归属只认服务端传入的 {@code tenantId/userId}，不读客户端请求体 ——
-     * 否则前端可以自报另一个租户。写路径与 {@link #ensure} 完全相同（{@code SET NX EX} +
+     * 否则前端可以自报另一个租户。写路径与 {@link #hasExistingSession} 完全相同（{@code SET NX EX} +
      * 已存在只续期），区别只在异常：这里如实回 {@link Registration#UNAVAILABLE}，
      * 而不是压成与"首次登记"同义的 {@code false}。
      */
@@ -272,7 +260,7 @@ public class AiSessionService {
      * 只读会话状态投影（{@code GET /api/ai/session/{sessionId}/status} 的唯一实现点）。
      *
      * <p>
-     * 语义边界：<b>不</b>调用 ensure/register/refreshUserActivity/touchActiveRun，不写任何键、不续 TTL；
+     * 语义边界：<b>不</b>调用 hasExistingSession/register/refreshUserActivity/touchActiveRun，不写任何键、不续 TTL；
      * 只读 purge guard（guard/pending）与当前身份下的会话口子。
      *
      * @throws AiStateUnavailableException Redis 读失败（状态未知，调用方不得按 EXPIRED 处理）

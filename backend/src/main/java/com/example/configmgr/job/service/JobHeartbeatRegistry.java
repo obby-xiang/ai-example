@@ -810,13 +810,6 @@ public class JobHeartbeatRegistry {
     }
 
     /**
-     * 单键清理保留原语义：只处理同主机且 PID 已死的登记，并按当前值条件删除。
-     */
-    public boolean cleanupDeadLocalRunner(Long jobId) {
-        return isDeadLocalRunnerCleanedUp(jobId, null);
-    }
-
-    /**
      * 单键清理：判定走 {@link #shouldCleanDeadLocalRunner(String)}，本方法只做删除、索引清理与日志。
      */
     private boolean isDeadLocalRunnerCleanedUp(Long jobId, String indexedValue) {

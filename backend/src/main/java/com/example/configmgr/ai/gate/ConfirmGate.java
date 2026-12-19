@@ -116,7 +116,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *
  * <h2>执行的幂等（SP-02 E2 语义）</h2>
  * 本类只负责"决策落库"，<b>不在</b>决策写入时执行工具 —— 执行与"已执行"标记的关系见
- * {@link RunStore#claimExecution}：认领发生在执行<b>之前</b>且原子，从而消除
+ * {@link RunStore#tryClaimExecution}：认领发生在执行<b>之前</b>且原子，从而消除
  * "执行完成才写标记 ⇒ 两个实例都执行一次"的重复执行窗口。
  *
  * <h2>前端工具回灌的两道附加闸门（DC-15）</h2>
@@ -2051,7 +2051,7 @@ public class ConfirmGate {
         // （RunParkedException）—— 循环末尾的 emitOnce 永远不会执行。用户拒绝落在另一个请求/实例上，
         // 若这里不结算，这条调用就永久停在"有 start、没有 end"，与"进程死在 start 与 end 之间"
         // 在日志里不可区分，ai:observed 的对应 field 也永远空着。
-        // ① <b>只拒绝</b>：放行后由续跑的认领胜者（claimExecution）结算，决策侧补会双发；
+        // ① <b>只拒绝</b>：放行后由续跑的认领胜者（tryClaimExecution）结算，决策侧补会双发；
         // ② <b>只 park</b>：park 关闭时等待线程在场，它接手后自会结算（同 submitFrontendResult /
         //    dismiss 的判据）；
         // ③ 必须在 submitLock <b>之外</b>（锁内不做 Redis 往返，理由同 submitFrontendResult）；
@@ -2691,7 +2691,7 @@ public class ConfirmGate {
      * 容量与拒绝策略见 {@code AiProperties.Resume}），HTTP 线程<b>立即返回</b>；
      * 池饱和时抛 {@code RejectedExecutionException}，此处<b>吞掉</b>并回
      * {@code EXECUTOR_SATURATED}（外部输入本身已经落库成功，不该因为"续跑没派出去"而报错）。
-     * {@link RunStore#claimExecution} 的原子认领仍是"工具恰好一次"的最终兜底。
+     * {@link RunStore#tryClaimExecution} 的原子认领仍是"工具恰好一次"的最终兜底。
      *
      * <p>真实续跑结局由 {@link #runResume} 在执行时打 INFO 日志（ACCEPTED /
      * ALREADY_RUNNING / LEASE_HELD_ELSEWHERE / PENDING_UNRESOLVED / POOL_SATURATED / 异常都留痕）。

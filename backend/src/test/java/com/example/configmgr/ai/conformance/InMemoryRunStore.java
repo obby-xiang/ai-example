@@ -24,7 +24,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
  *
  * <h2>为什么不用 {@code mock(RunStore.class)}</h2>
  * 帧协议的一半事实活在<b>外置状态</b>里：{@code appendEvent} 跳过心跳、{@code lastEventSeq}
- * 取自归档末帧（跨进程续号的锚点）、{@code pending}/{@code claimExecution} 的幂等语义。
+ * 取自归档末帧（跨进程续号的锚点）、{@code pending}/{@code tryClaimExecution} 的幂等语义。
  * 用逐方法打桩的 mock 会把这几条"存的语义"变成"我在测试里写的假设"，于是断言就只是自证。
  * 本类按真实实现的语义重写这些方法（心跳不落档、末帧取号、认领先于执行、台账即重放判据），
  * 让 {@link com.example.configmgr.ai.run.SseChatEmitter}、{@code ConfirmGate}、
@@ -1018,13 +1018,6 @@ public class InMemoryRunStore extends RunStore {
 	}
 
 	// ── 认领与台账 ──────────────────────────────────────────────────────────
-
-	@Override
-	public boolean claimExecution(String runId, String toolCallId, String executedBy) {
-		// B23L1 批③a：布尔口保持（既有用例零改动），三态走 tryClaimExecution；
-		// LOST 与 STALE_FENCE 在布尔面上同为 false（"不得执行"这一点相同）。
-		return tryClaimExecution(runId, toolCallId, executedBy).isWon();
-	}
 
 	@Override
 	public ClaimResult tryClaimExecution(String runId, String toolCallId, String executedBy) {

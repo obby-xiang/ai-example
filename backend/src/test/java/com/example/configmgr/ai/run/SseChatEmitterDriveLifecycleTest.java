@@ -12,11 +12,17 @@ import org.junit.jupiter.api.Test;
 
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.spy;
 
 /**
  * Task 2：驱动代次令牌（beginDrive 返回当前代次）与同代次结束（endDrive）的保活恢复语义。
@@ -35,6 +41,8 @@ class SseChatEmitterDriveLifecycleTest {
 
 	private final InMemoryFrameStore frames = new InMemoryFrameStore();
 
+	private final List<ScheduledFuture<?>> keepaliveTasks = new CopyOnWriteArrayList<>();
+
 	private ScheduledThreadPoolExecutor scheduler;
 
 	private RequestContextUtils.SafeCloseable identity;
@@ -42,11 +50,16 @@ class SseChatEmitterDriveLifecycleTest {
 	@BeforeEach
 	void setUp() {
 		this.identity = RequestContextUtils.useContext(IDENTITY.tenantId(), IDENTITY.userId());
-		this.scheduler = new ScheduledThreadPoolExecutor(1, runnable -> {
+		this.scheduler = spy(new ScheduledThreadPoolExecutor(1, runnable -> {
 			Thread thread = new Thread(runnable, "drive-lifecycle-test");
 			thread.setDaemon(true);
 			return thread;
-		});
+		}));
+		doAnswer(invocation -> {
+			ScheduledFuture<?> future = (ScheduledFuture<?>) invocation.callRealMethod();
+			this.keepaliveTasks.add(future);
+			return future;
+		}).when(this.scheduler).scheduleAtFixedRate(any(Runnable.class), anyLong(), anyLong(), any(TimeUnit.class));
 		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
 		snapshot.setTenantId(IDENTITY.tenantId());
 		snapshot.setUserId(IDENTITY.userId());
@@ -67,18 +80,18 @@ class SseChatEmitterDriveLifecycleTest {
 		SseChatEmitter out = emitter();
 		FrameWire wire = new FrameWire();
 		out.attach(wire.emitter());
-		await(() -> out.attachKeepaliveActive(), "attach 后本地保活应运行");
+		await(() -> keepaliveActive(), "attach 后本地保活应运行");
 
 		long first = out.beginDrive();
 		long second = out.beginDrive();
 		assertThat(first).as("首次驱动代次从 1 起").isEqualTo(1L);
 		assertThat(second).as("每次 beginDrive 自增").isEqualTo(2L);
-		await(() -> !out.attachKeepaliveActive(), "成为驱动方后停止本地保活");
+		await(() -> !keepaliveActive(), "成为驱动方后停止本地保活");
 		Thread.sleep(BEAT_MS * 3);
 		assertThat(heartbeats(wire)).as("驱动方不发送本地保活心跳").isZero();
 
 		out.endDrive(second);
-		await(() -> out.attachKeepaliveActive(), "匹配代次退出后恢复本地保活");
+		await(() -> keepaliveActive(), "匹配代次退出后恢复本地保活");
 		await(() -> heartbeats(wire) > 0, "恢复后收到本地保活心跳");
 	}
 
@@ -92,11 +105,11 @@ class SseChatEmitterDriveLifecycleTest {
 		FrameWire wire = new FrameWire();
 		out.attach(wire.emitter());
 		Thread.sleep(BEAT_MS * 4);
-		assertThat(out.attachKeepaliveActive()).as("旧代次结束不得清新驱动的驱动态").isFalse();
+		assertThat(keepaliveActive()).as("旧代次结束不得清新驱动的驱动态").isFalse();
 		assertThat(heartbeats(wire)).as("仍为驱动方 ⇒ 不发本地保活").isZero();
 
 		out.endDrive(newer);
-		await(() -> out.attachKeepaliveActive(), "新驱动匹配退出后恢复本地保活");
+		await(() -> keepaliveActive(), "新驱动匹配退出后恢复本地保活");
 		await(() -> heartbeats(wire) > 0, "恢复后收到本地保活心跳");
 	}
 
@@ -105,12 +118,12 @@ class SseChatEmitterDriveLifecycleTest {
 		SseChatEmitter out = emitter();
 		FrameWire wire = new FrameWire();
 		out.attach(wire.emitter());
-		await(() -> out.attachKeepaliveActive(), "attach 后本地保活应运行");
+		await(() -> keepaliveActive(), "attach 后本地保活应运行");
 
 		long token = out.beginDrive();
-		await(() -> !out.attachKeepaliveActive(), "驱动入口停止本地保活");
+		await(() -> !keepaliveActive(), "驱动入口停止本地保活");
 		out.endDrive(token);
-		await(() -> out.attachKeepaliveActive(), "同代次退出恢复本地保活");
+		await(() -> keepaliveActive(), "同代次退出恢复本地保活");
 		await(() -> heartbeats(wire) > 0, "恢复后收到本地保活心跳");
 
 		long next = out.beginDrive();
@@ -119,7 +132,7 @@ class SseChatEmitterDriveLifecycleTest {
 		out.complete();
 		out.endDrive(next);
 		Thread.sleep(BEAT_MS * 3);
-		assertThat(out.attachKeepaliveActive()).as("终态后同代次退出不得复活保活").isFalse();
+		assertThat(keepaliveActive()).as("终态后同代次退出不得复活保活").isFalse();
 		int settled = heartbeats(wire);
 		Thread.sleep(BEAT_MS * 3);
 		assertThat(heartbeats(wire)).as("终态后不再有本地心跳").isEqualTo(settled);
@@ -133,6 +146,10 @@ class SseChatEmitterDriveLifecycleTest {
 				AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES, SseWriteBudget.direct(), null, null, null);
 		out.enableAttachKeepalive(this.scheduler, BEAT_MS);
 		return out;
+	}
+
+	private boolean keepaliveActive() {
+		return this.keepaliveTasks.stream().anyMatch(future -> !future.isCancelled() && !future.isDone());
 	}
 
 	private static int heartbeats(FrameWire wire) {

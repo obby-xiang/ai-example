@@ -75,7 +75,7 @@ import java.util.Set;
  * 既有台账坏 JSON 时，手工 DELETE 用单键 compare-by-raw 覆盖恢复；</li>
  * <li>改期/失败先维护 pending 事实（purgeId 条件 CAS），再 {@code ZADD}；
  * 台账换主时只按新台账的 nextAt 对齐到期分，不改新台账；</li>
- * <li><b>完成</b>CAS_DEL 成功后 {@code ZREM}；由于 pending/ZSET 跨槽，ZREM 后必须按原键重读，
+ * <li><b>完成</b>{@code EXECUTION_DEL} 成功后 {@code ZREM}；由于 pending/ZSET 跨槽，ZREM 后必须按原键重读，
  * 并发新台账已存在则按它的 nextAt 立即补回；</li>
  * <li><b>耗尽退役</b>（{@link #isExhaustedRetired}）：自动尝试耗尽的台账把 nextAt 推到有界未来后
  * <b>摘掉 due 成员</b> —— durable 台账保留（守卫仍读它、不伪装完成），但不再占全局发现面；
@@ -203,18 +203,6 @@ public class SessionPurgePendingStore {
             """, String.class);
 
     /**
-     * purgeId 条件删除（值包含 token 才 DEL）。
-     */
-    private static final RedisScript<Long> CAS_DEL = new DefaultRedisScript<>("""
-            -- PURGE_PENDING_CAS_DEL
-            local v = redis.call('GET', KEYS[1])
-            if not v or not string.find(v, ARGV[1], 1, true) then
-              return 0
-            end
-            return redis.call('DEL', KEYS[1])
-            """, Long.class);
-
-    /**
      * 坏 JSON 的手工恢复入口：<b>只有当前值仍是我们读到的那份坏值</b>才覆盖成新台账。
      *
      * <p>单键 compare-by-raw，避免并发已写入的合法新台账被这次手动 DELETE 覆盖。
@@ -312,8 +300,8 @@ public class SessionPurgePendingStore {
      *
      * <p>{@code null} 值不写出（{@link JsonInclude}）。为什么复用 {@code nextAtMs} 而不加状态枚举：
      * 到点语义本来就由 {@code nextAtMs} 驱动（{@code listDue} 只取 due 项），复核排程只需把
-     * {@code nextAtMs} 对齐 {@code verifyAtMs}；复核失败沿用 {@link #recordFailure} 的退避。
-     * 复核是<b>独立阶段</b>：排程时 attempts 重开为 0（见 {@link #scheduleVerify}），
+     * {@code nextAtMs} 对齐 {@code verifyAtMs}；复核失败沿用 {@link #isFailureRecorded} 的退避。
+     * 复核是<b>独立阶段</b>：排程时 attempts 重开为 0（见 {@link #isVerifyScheduled}），
      * 普通台账不经过这条路径，其 10 次上限不变。
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -389,6 +377,14 @@ public class SessionPurgePendingStore {
         return renewed != null && renewed > 0L;
     }
 
+    /**
+     * 记录一次失败并退避（owner/epoch 条件；旧执行不得改写新 pending）。
+     *
+     * <p>复核失败必须保留 {@code verifyAtMs} —— 否则下一次到点会退化成"整轮 retry"
+     * （再删一遍会话数据），而本意只是记忆面复核。
+     *
+     * @return true = 本条 pending 仍归该执行且已更新
+     */
     public boolean isFailureRecorded(Execution execution, String error) {
         Pending pending = ownedPending(execution);
         if (pending == null) {
@@ -407,6 +403,26 @@ public class SessionPurgePendingStore {
         return true;
     }
 
+    /**
+     * <b>把"删除主体已完成"的执行台账改排成一次记忆面复核</b>（owner/epoch-CAS，
+     * <b>复核阶段重开自己的有界预算</b>）。
+     *
+     * <p>为什么必须保留台账而不是直接 {@link #isCompleted}：写者在 RENAME 生效后、复检完成前 crash 时，
+     * 那份历史会留在 {@code chat:mem:*} 上，而销毁侧已经报过完成 —— 没有台账就没有任何人
+     * 会再清它。排程一次短期复核把"事后补偿"接到既有 runner 上，失败沿用
+     * {@link #isFailureRecorded} 的有限退避与 {@code MAX_ATTEMPTS}（耗尽后只重排、不再自动执行）。
+     *
+     * <p><b>{@code attempts} 从 0 重开</b>。删除主体与"记忆复核"是两个阶段：主体可能已经耗光
+     * 自动尝试（deferred / Redis 抖动）之后，才被一次手动 {@code DELETE} 做成；若沿用旧计数，
+     * {@code SessionPurgeRetryRunner#runOnce} 的 {@code attempts >= MAX_ATTEMPTS} 短路排在复核分支
+     * <b>之前</b> —— 复核一次都跑不到，崩溃残留只能等记忆键自身 TTL，pending/守卫/到期项在停止活动后到期。
+     * 重开后复核最多自动跑 {@code MAX_ATTEMPTS} 次（同一退避递增），耗尽后由
+     * {@link #isExhaustedRetired} 做到期退役（<b>有界，不是无限重试</b>）。普通台账永远不带
+     * {@code verifyAtMs}，其 10 次上限/退避/退役语义逐字不变。
+     *
+     * @param verifyAtMs 复核时刻（同时作为 {@code nextAtMs}，{@code listDue} 到点才取到）
+     * @return true = 仍归该执行且已排程；false = 台账已换主/不存在（旧执行不得改写新一轮）
+     */
     public boolean isVerifyScheduled(Execution execution, long verifyAtMs) {
         Pending pending = ownedPending(execution);
         if (pending == null) {
@@ -423,6 +439,20 @@ public class SessionPurgePendingStore {
         return true;
     }
 
+    /**
+     * 完成：仅当 pending 仍属于该执行（owner/epoch 匹配）时删除 Redis pending 与到期项。
+     * 正常完成后由有限 TTL 守卫拦截写回；守卫过期后是否放行由有界残留探测决定，
+     * pending 缺失本身不代表完成。
+     *
+     * <p>pending 键与 ZSET 不同槽，无法把 DEL+ZREM 做成同一脚本：EXECUTION_DEL 成功后、ZREM 前可能有
+     * 并发 {@link #register} 刚写了一条新台账并放了到期项，ZREM 会误删它。因此 ZREM 之后必须
+     * <b>按同一把键（记录身份）重读</b>：新台账已存在就立即按它的 {@code nextAtMs} 补回到期分；
+     * 重读失败则把到期项隔离到未来，避免新台账持续 410。
+     *
+     * <p>到期项清理/补回失败只 WARN：台账已经按本执行删除，不能因此把一次已完成的销毁报成失败。
+     *
+     * @return true = 已删除；false = 台账不存在/已换主/租约失效，旧执行不得动它
+     */
     public boolean isCompleted(Execution execution) {
         Pending pending = ownedPending(execution);
         if (pending == null) {
@@ -698,121 +728,6 @@ public class SessionPurgePendingStore {
     }
 
     /**
-     * <b>把"删除主体已完成"的台账改排成一次记忆面复核</b>（owner-CAS，<b>复核阶段重开自己的有界预算</b>）。
-     *
-     * <p>为什么必须保留台账而不是直接 {@code complete}：写者在 RENAME 生效后、复检完成前 crash 时，
-     * 那份历史会留在 {@code chat:mem:*} 上，而销毁侧已经报过 complete —— 没有台账就没有任何人
-     * 会再清它。排程一次短期复核把"事后补偿"接到既有 runner 上，失败沿用
-     * {@link #recordFailure} 的有限退避与 {@code MAX_ATTEMPTS}（耗尽后只重排、不再自动执行）。
-     *
-     * <p><b>{@code attempts} 从 0 重开</b>。删除主体与"记忆复核"是两个阶段：主体可能已经耗光
-     * 自动尝试（deferred / Redis 抖动）之后，才被一次手动 {@code DELETE} 做成；若沿用旧计数，
-     * {@code SessionPurgeRetryRunner#runOnce} 的 {@code attempts >= MAX_ATTEMPTS} 短路排在复核分支
-     * <b>之前</b> —— 复核一次都跑不到，崩溃残留只能等记忆键自身 TTL，pending/守卫/到期项在停止活动后到期。
-     * 重开后复核最多自动跑 {@code MAX_ATTEMPTS} 次（同一退避递增），耗尽后同样只 {@link #defer}
-     * （<b>有界，不是无限重试</b>）。普通台账永远不带 {@code verifyAtMs}，其 10 次上限/退避/defer
-     * 语义逐字不变。
-     *
-     * @param verifyAtMs 复核时刻（同时作为 {@code nextAtMs}，{@code listDue} 到点才取到）
-     * @return true = 仍归该 purgeId 且已排程；false = 台账已换主/不存在（旧调用点不得改写新一轮）
-     */
-    public boolean scheduleVerify(String sessionId, String purgeId, long verifyAtMs) {
-        Pending pending = current(sessionId);
-        if (pending == null || !purgeId.equals(pending.purgeId())) {
-            return false;
-        }
-        // 复核是新阶段 —— 预算从 0 起；沿用主体阶段的旧计数会被 MAX_ATTEMPTS 短路在复核分支之前。
-        String key = pending.key();
-        Pending next = new Pending(sessionId, purgeId, pending.requestedBy(), 0, verifyAtMs,
-                pending.createdAtMs(), pending.lastError(), verifyAtMs, pending.tenantId(), pending.userId(), pending.executionOwner(), pending.executionEpoch(), pending.leaseExpiresAtMs(),
-                pending.phase());
-        try {
-            Long updated = this.redis.execute(CAS_SET, List.of(key), token(purgeId), json(next), Long.toString(retentionTtl().toMillis()));
-            if (updated == null || updated <= 0L) {
-                return false;
-            }
-            schedule(key, verifyAtMs, "schedule memory verification");
-            return true;
-        } catch (RuntimeException ex) {
-            throw new AiStateUnavailableException("Failed to schedule session purge memory verification sessionId=" + sessionId, ex);
-        }
-    }
-
-    /**
-     * 记录一次失败并退避（purgeId 条件；旧重试不得改写新 pending）。
-     *
-     * <p>复核失败必须保留 {@code verifyAtMs} —— 否则下一次到点会退化成"整轮 retry"
-     * （再删一遍会话数据），而本意只是记忆面复核。
-     *
-     * @return true = 本条 pending 仍归该 purgeId 且已更新
-     */
-    public boolean recordFailure(String sessionId, String purgeId, String error) {
-        Pending pending = current(sessionId);
-        if (pending == null || !purgeId.equals(pending.purgeId())) {
-            return false;
-        }
-        int attempts = pending.attempts() + 1;
-        long nextAt = System.currentTimeMillis() + backoffMs(attempts);
-        String key = pending.key();
-        Pending next = new Pending(sessionId, purgeId, pending.requestedBy(), attempts, nextAt,
-                pending.createdAtMs(), error, pending.verifyAtMs(), pending.tenantId(), pending.userId(), pending.executionOwner(), pending.executionEpoch(), pending.leaseExpiresAtMs(),
-                pending.phase());
-        try {
-            Long updated = this.redis.execute(CAS_SET, List.of(key), token(purgeId), json(next), Long.toString(retentionTtl().toMillis()));
-            if (updated == null || updated <= 0L) {
-                return false;
-            }
-            schedule(key, nextAt, "record failure backoff");
-            return true;
-        } catch (RuntimeException ex) {
-            throw new AiStateUnavailableException("Failed to update session purge pending sessionId=" + sessionId, ex);
-        }
-    }
-
-    /**
-     * 把台账推到给定未来时刻（purgeId 条件，<b>不改 attempts</b>，<b>保留</b> due 成员）。
-     *
-     * <p>普通退避由 {@link #recordFailure} 维护。自动尝试<b>耗尽</b>的台账走
-     * {@link #isExhaustedRetired}（推未来 <b>且摘掉 due 成员</b>）；本方法保留"只改期、不动
-     * 发现面"的通用语义，供其它延后场景使用。
-     *
-     * @return true = 仍归该 purgeId 且已重排
-     */
-    public boolean defer(String sessionId, String purgeId, long nextAtMs) {
-        Pending pending = current(sessionId);
-        if (pending == null) {
-            // 台账已不存在：到期成员是幽灵，交给 listDue 清理；这里不按 sessionId 盲删，
-            // 避免并发 register 刚建的新台账被误删发现项。
-            return false;
-        }
-        if (!purgeId.equals(pending.purgeId())) {
-            // 已换主：按新台账的 nextAt 对齐到期分，避免旧分数继续占工作窗口；不改新台账。
-            rescheduleQuietly(pending.key(), pending.nextAtMs());
-            return false;
-        }
-        String key = pending.key();
-        Pending next = new Pending(sessionId, purgeId, pending.requestedBy(), pending.attempts(), nextAtMs,
-                pending.createdAtMs(), pending.lastError(), pending.verifyAtMs(), pending.tenantId(),
-                pending.userId(), pending.executionOwner(), pending.executionEpoch(), pending.leaseExpiresAtMs(),
-                pending.phase());
-        try {
-            Long updated = this.redis.execute(CAS_SET, List.of(key), token(purgeId), json(next), Long.toString(retentionTtl().toMillis()));
-            if (updated == null || updated <= 0L) {
-                // CAS 输给并发更新：按最新台账的 nextAt 对齐到期分，避免旧分数继续占窗口。
-                Pending latest = current(sessionId);
-                if (latest != null) {
-                    rescheduleQuietly(latest.key(), latest.nextAtMs());
-                }
-                return false;
-            }
-            schedule(key, nextAtMs, "defer retry");
-            return true;
-        } catch (RuntimeException ex) {
-            throw new AiStateUnavailableException("Failed to defer session purge pending sessionId=" + sessionId, ex);
-        }
-    }
-
-    /**
      * <b>耗尽项退役</b>：把 durable 台账推到有界未来，并<b>摘掉全局 due 成员</b>。
      *
      * <p>为什么只摘发现项、<b>不</b>删台账：pending 同时是守卫的一部分（{@code SessionPurgeGuard#isArmed}
@@ -830,13 +745,13 @@ public class SessionPurgePendingStore {
      * 于是手工刚排上的到期项被推回长未来并摘掉。带耗尽前置条件的 CAS 在这种情况下失败，随后
      * {@link #restoreDueAccordingToLatest} 按最新台账把可重试的记录补回发现面（退役态则不补）。
      *
-     * <p>与 {@link #complete} 同因（pending / ZSET 跨槽）：ZREM 之后按<b>同一把键</b>重读，
+     * <p>与 {@link #isCompleted} 同因（pending / ZSET 跨槽）：ZREM 之后按<b>同一把键</b>重读，
      * 若并发 {@code register} 已把台账改成"现在可推进"（新建或手动重置），立即把到期项补回 ——
      * 退役的 ZREM 不得把手工 DELETE 刚排上的发现项抢掉。仍是<b>本 purgeId 的退役态</b>
      * （{@code attempts >= MAX_AUTO_ATTEMPTS}）时保持摘除。
      *
      * <p>只用于 <b>attempts ≥ {@link #MAX_AUTO_ATTEMPTS}</b> 的台账（自动重试已耗尽）；非耗尽台账
-     * <b>前置拒绝</b>，普通延后仍用 {@link #defer}（保留发现面）。
+     * <b>前置拒绝</b>，普通退避由 {@link #isFailureRecorded} 维护（保留发现面）。
      *
      * @return true = 仍归该 purgeId 且已退役；false = 台账不存在、已换主、已非耗尽或 CAS 输给并发
      */
@@ -852,7 +767,7 @@ public class SessionPurgePendingStore {
         }
         if (pending.attempts() < MAX_AUTO_ATTEMPTS) {
             // 前置拒绝：非耗尽台账不能被推到长未来并摘掉发现项 —— 那会把一次仍可自动推进的销毁藏起来。
-            // 不改期、不动成员，普通延后由 defer 负责。
+            // 不改期、不动成员，普通退避由 isFailureRecorded 负责。
             return false;
         }
         String key = pending.key();
@@ -899,7 +814,7 @@ public class SessionPurgePendingStore {
             return;
         }
         if (latest == null) {
-            // 台账已被并发 complete 删除：到期成员由完成流程/listDue 清理，这里不按旧键盲写。
+            // 台账已被并发完成删除：到期成员由完成流程/listDue 清理，这里不按旧键盲写。
             return;
         }
         if (latest.attempts() >= MAX_AUTO_ATTEMPTS) {
@@ -950,44 +865,7 @@ public class SessionPurgePendingStore {
     }
 
     /**
-     * 完成：仅当 pending 仍属于该 purgeId 时删除 Redis pending 与到期项。正常完成后由有限 TTL
-     * 守卫拦截写回；守卫过期后是否放行由有界残留探测决定，pending 缺失本身不代表完成。
-     *
-     * <p>pending 键与 ZSET 不同槽，无法把 DEL+ZREM 做成同一脚本：CAS_DEL 成功后、ZREM 前可能有
-     * 并发 {@link #register} 刚写了一条新台账并放了到期项，ZREM 会误删它。因此 ZREM 之后必须
-     * <b>按同一把键（记录身份）重读</b>：新台账已存在就立即按它的 {@code nextAtMs} 补回到期分；
-     * 重读失败则把到期项隔离到未来，避免新台账持续 410。
-     *
-     * <p>到期项清理/补回失败只 WARN：台账已经按本 purgeId 删除，不能因此把一次已完成的销毁报成失败。
-     *
-     * @return true = 已删除（或已不存在）；false = pending 已换主，旧重试不得动它
-     */
-    public boolean complete(String sessionId, String purgeId) {
-        Pending pending = current(sessionId);
-        if (pending == null) {
-            // 不在这里按 sessionId 删到期项：读与删之间可能有并发 register 刚建的新台账，
-            // 误删它的发现项会让新 pending 持续 410。幽灵成员由 listDue 读不到台账时清理。
-            return true;
-        }
-        if (!purgeId.equals(pending.purgeId())) {
-            return false;
-        }
-        String key = pending.key();
-        try {
-            Long deleted = this.redis.execute(CAS_DEL, List.of(key), token(purgeId));
-            if (deleted == null || deleted <= 0L) {
-                return false;
-            }
-            removeDueMember(key);
-            restoreDueAfterComplete(key, sessionId);
-            return true;
-        } catch (RuntimeException ex) {
-            throw new AiStateUnavailableException("Failed to delete session purge pending sessionId=" + sessionId, ex);
-        }
-    }
-
-    /**
-     * CAS_DEL+ZREM 之后的竞态收口：按<b>原键</b>重读（key 已带记录身份），
+     * EXECUTION_DEL+ZREM 之后的竞态收口：按<b>原键</b>重读（key 已带记录身份），
      * 若并发新台账已存在，立即按它的 nextAt 把到期项补回。
      */
     private void restoreDueAfterComplete(String key, String sessionId) {

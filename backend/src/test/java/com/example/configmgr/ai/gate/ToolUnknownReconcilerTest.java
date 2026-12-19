@@ -130,7 +130,7 @@ class ToolUnknownReconcilerTest {
 
 	@Test
 	void pendingClaimKeepsUnknownWithInFlightText() {
-		this.store.claimExecution(RUN_ID, CALL_ID, "instance-other");
+		this.store.tryClaimExecution(RUN_ID, CALL_ID, "instance-other");
 
 		ToolUnknownReconciler.Reconciliation result = this.reconciler.reconcile(RUN_ID, pendingBackend());
 

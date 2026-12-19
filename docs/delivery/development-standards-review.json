@@ -457,6 +457,91 @@
           "reason": "逐 hunk 复核最终暂存 30 文件 + ledger：git apply --cached --check 与 apply --cached EXIT 0，git diff --cached --binary 与 DIFF.patch 逐字节一致（SHA-256 eac8121e...），30 文件 = 5 生产 + 25 测试/夹具（78+/107-），git diff --cached --check EXIT 0，禁止的 resetStreamDebounce/MarkdownRenderStats/__batch7aDebug/waitForPageReady 均不在暂存 diff；v4 covered 仅 5 生产文件、25 测试排除、ledger 自身排除、specChanges=[]，指纹 sha256:88d72b4c... 与最终暂存一致；主仓 211 项 dirty/未跟踪快照暂存前后校验均 211/211 OK；既有日志证明 128 受影响 spec 基线/run1/run2 整体非全绿且 23 个修改 spec 中 14 文件 36 条基线既有失败三阶段逐字节一致、无新增失败、其余 9 个修改 spec 0 失败；typecheck/lint/build exit 0；独立 DeepSeek agent-1734 与 K3.1 Pro agent-1971 均 APPROVED（Critical/Important/Minor=0）；提交门禁未重跑测试/typecheck/lint/build，全量 246 spec、真实服务/浏览器/E2E、IDEA Reformat/Inspect、package/clean/CI 均 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:60a7b384b779f4403c01b4097746cf889294ecd70d863fa3a4f23af052783dc1",
+      "status": "reviewed",
+      "reason": "C3 后端无生产调用布尔声明删除提交门禁：当前日期 2026-12-19 同日追加记录（当前 ledger 既有 5 条 2026-12-19 记录为父逻辑历史严格前缀，本条追加为同日第 6 条；archiveIndex 保持 32 条、最后为 2026-12-18 count=22，历史归档字节未改，同日无需新增归档）。对已 APPROVED 的 27 文件 DIFF.patch（9 生产 + 18 测试，186+/307-，74 hunks；DIFF.patch sha256 dfa6c6b474dff2f7df440f6e9bb1684e0a98bc041153c7926079e814e022e712、DIFF.stat sha256 6b76407658b29f6f1fc9b64af4e75e6de4021e8776b081a76511715e8eb21c85；工作树 27 文件 diff 与 DIFF.patch 逐字节一致）在主仓 index 先 git apply --cached --check EXIT 0 再 git apply --cached EXIT 0 精确暂存，未使用 git add -A/.；暂存后 27 个 M 文件的 git diff --cached --binary 与 DIFF.patch 逐字节相同（SHA-256 同为 dfa6c6b4...），git diff --cached --check EXIT 0；主仓 HEAD f0fcc1a22ca97306094f532d5d000359fa1b341b=origin/main 未变。两个共享测试文件 AiSessionPurgeServiceTest.java、AiSessionPurgeMemoryResidueTest.java 不在本批 27 文件内（C1 构造器适配已在 C1 提交，C3 测试迁移与 Javadoc 清理已由已提交的 C3B f0fcc1a2 承接），补丁对这两个文件及 serviceWithActiveWait/Duration.ZERO/activeWait 引用为 0；无 C1/C2/C3B/C4、主仓 dirty、dist 或未跟踪项。v4 covered 仅 9 个生产文件，18 个测试文件按 v4 测试路径排除，ledger 自身排除，specChanges=[]，最终指纹 sha256:60a7b384b779f4403c01b4097746cf889294ecd70d863fa3a4f23af052783dc1。删除 10 项：F-23 RecoveryWorkStore.removeReady 与仅其使用的 READY_REMOVE_SCRIPT；F-24 RunStore.claimExecution 布尔包装（保留 tryClaimExecution/ClaimResult）；F-25 SseChatEmitter.attachKeepaliveActive 包级探针；F-26 SseChatEmitter.ensureToolStart 单行委托（保留 isToolStartEmittedIfMissing）；F-27 AiSessionService.ensure(String,long,long) 重载（保留 register/hasExistingSession）；F-30 SessionPurgePendingStore.scheduleVerify(String,String,long)；F-31 recordFailure(String,String,String)；F-32 defer(String,String,long)；F-33 complete(String,String) 连同仅其使用的 CAS_DEL；F-34 JobHeartbeatRegistry.cleanupDeadLocalRunner(Long) 单键包装（保留 cleanupDeadLocalRunners(int)）；另 3 个生产文件 ConfirmGate/PendingToolCall/SessionPurgeRetryRunner 仅同步 Javadoc/注释中的已删方法引用；暂缓项 F-22 purge/F-28 renewLockOnce/F-29 disarmQuietly/F-35 markItemFinal 未修改；F-06/F-07/F-08/F-10 随 F-30/F-31/F-32/F-33 删除闭合，F-09 保留，D2 余 12 项；未新增生产 API/依赖/兼容委托，无当前生产行为变化。验证证据（施工与独立审查既有日志，提交门禁未重跑测试/编译/构建）：受影响测试集 20 类 211 项，baseline 与 final 均 exit 1、Tests run: 211, Failures: 11, Errors: 13, Skipped: 0（整体非全绿）；完整失败 ID 各 24 条（13 ERROR + 11 FAILURE），SHA-256 均 2a4faea6cf44b2a698b359abb3e1aadb014bb524fe8bf57945864d220ee066d6，06-failed-ids.diff 0 字节，逐条一致、无新增或消失；迁移相关通过类全部 0F0E：RunStoreClaimFenceTest 4、SseChatEmitterAttachKeepaliveTest 6、SseChatEmitterDriveLifecycleTest 3、AiSessionCollisionProtectionTest 1、AiSessionIdBoundaryTest 4、AiSessionPurgeMemoryResidueTest 9、AiSessionPurgeServiceTest 37、SessionPurgePendingStoreTest 12、FrontendResultToolStartConformanceTest 4、InMemoryRunStoreContractTest 6，RunnerActiveMultiInstanceTest#startupCleanupRemovesDeadLocalInstanceKey PASS；首次 final 尝试因并发构建重写 target/test-classes 触发 discovery race（0 tests，exit 1，日志保留）已固化 Surefire dump，含 NoClassDefFoundError/ClassNotFoundException InMemoryRunStore，原命令重试得到上述权威 211 项结果；compile exit 0 BUILD SUCCESS（并发构建已将当前源码编译至 target/classes，Nothing to compile all classes up to date），最终测试命令实际编译 899 个测试源文件；Checkstyle exit 0、You have 0 Checkstyle violations；PMD 7.29.0 pmd:pmd exit 0、43 条违规全部 ReturnEmptyCollectionRatherThanNull（11 文件），pmd:check exit 1 非全绿；9 个生产文件已执行 IDEA Reformat 返回 ok，测试未格式化；主仓暂存前捕获 83 个修改文件 + 150 个未跟踪文件共 233 项 dirty 快照，暂存后校验 233/233 OK 未触碰；独立 DeepSeek 复审 agent-1738 APPROVED（Critical/Important=0，Minor=1 移交 C3B），独立 K3.1 Pro 终审 agent-1969 APPROVED（SPEC_PASS/QUALITY_PASS=PASS，Critical/Important=0，Minor=1 移交 C3B）；全量后端测试、前端测试、E2E/浏览器、真实服务/模型/Redis/Cluster、IDEA Inspect、check-docs、package/clean/install、CI、提交门禁重跑测试/编译/构建均 NOT_RUN。",
+      "reviewedAt": "2026-12-19T11:26:58+08:00",
+      "reviewer": "agent-370 / DeepSeek/deepseek-flash（提交门禁执行者；独立 DeepSeek 复审 agent-1738 APPROVED，独立 K3.1 Pro 终审 agent-1969 APPROVED，Critical/Important=0，Minor=1 已移交 C3B）",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java",
+          "status": "checked",
+          "reason": "3 处 Javadoc/注释同步：将已删除 RunStore#claimExecution 的 {@link} 与文字引用改为 tryClaimExecution；未改任何方法体、逻辑、锁或异常路径，无新增生产 API。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/recovery/RecoveryWorkStore.java",
+          "status": "checked",
+          "reason": "F-23 hunk 删除仅被 removeReady 使用的私有 READY_REMOVE_SCRIPT 及 removeReady(TenantUser,String) 方法；保留 READY_CAS_REMOVE_SCRIPT、isReadyCasRemoved 与其他 Redis 键/TTL/异常日志路径，无生产调用剩余。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/PendingToolCall.java",
+          "status": "checked",
+          "reason": "1 处 Javadoc 链接同步：RunStore#claimExecution 改为 RunStore#tryClaimExecution；字段、JSON 序列化、状态机均未改动。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java",
+          "status": "checked",
+          "reason": "F-24 hunk 删除 claimExecution(String,String,String) 布尔包装及其旧 @return Javadoc，并将说明并入 tryClaimExecution 与两处 Javadoc 链接；保留 tryClaimExecution、ClaimResult/ClaimOutcome 与同槽 Lua、fence/epoch 行为，无生产调用点。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java",
+          "status": "checked",
+          "reason": "F-25/F-26 hunk 删除包级 attachKeepaliveActive() 只读 getter 与 ensureToolStart(PendingToolCall) 单行委托；保留 enableAttachKeepalive/syncAttachKeepalive/stopAttachKeepalive/attachKeepaliveBeat 及 isToolStartEmittedIfMissing（确认生产调用入口），未改心跳帧或 SSE 写出路径。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/AiSessionService.java",
+          "status": "checked",
+          "reason": "F-27 hunk 删除 ensure(String,long,long) 布尔重载及 Javadoc，并将类 Javadoc、register 与 status 注释中的 ensure 引用改为 hasExistingSession/register；保留 register 三态 Registration、isRegisteredSessionExisting 与 registerInternal 的 SET NX EX 撞号/TTL 语义，无新增 API。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/SessionPurgePendingStore.java",
+          "status": "checked",
+          "reason": "F-30/F-31/F-32/F-33 hunk 删除仅被 complete 使用的私有 CAS_DEL 与 scheduleVerify/recordFailure/defer/complete 四个 String 重载，将对应 Javadoc 迁到 isFailureRecorded/isVerifyScheduled/isCompleted 并同步 CAS_DEL→EXECUTION_DEL 等注释；保留 Execution 重载、listDue、isExhaustedRetired、restoreDueAfterComplete、F-09 equals 与既有 Redis 键/TTL/WARN 路径，暂缓 F-22/F-28/F-29/F-35 未动。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/SessionPurgeRetryRunner.java",
+          "status": "checked",
+          "reason": "1 处 Javadoc 链接同步：将已删除 SessionPurgePendingStore#scheduleVerify 的引用改为 isVerifyScheduled；未改调度、重试、边界或日志逻辑。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/service/JobHeartbeatRegistry.java",
+          "status": "checked",
+          "reason": "F-34 hunk 删除 cleanupDeadLocalRunner(Long) 公开单键包装及 Javadoc；保留启动入口 cleanupDeadLocalRunners(int)、isDeadLocalRunnerCleanedUp 与死本机判定/索引清理/日志行为，生产调用走清理 runner。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "9 个生产文件仅删除无生产调用声明与同步 Javadoc 注释，未新增或升级任何 Maven 依赖、import 或公共工具库；18 个测试文件仅使用现有 JDK ScheduledFuture/CopyOnWriteArrayList 与已有 Mockito spy/doAnswer/mock/ArgumentCaptor、AssertJ，无新增依赖。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "逐 hunk 复核 9 个生产文件：删除的均为无生产消费者的布尔包装/String 重载/测试探针/私有脚本及注释，保留既有 canonical API（tryClaimExecution、isToolStartEmittedIfMissing、register/hasExistingSession、isVerifyScheduled/isFailureRecorded/isCompleted、cleanupDeadLocalRunners）；未新增 public/protected 生产 API、旧名委托或改名桥；F-06/F-07/F-08/F-10 equals 随删除闭合，F-09 保留；9 个生产文件 IDEA Reformat 返回 ok，测试未格式化；compile exit 0、Checkstyle 0 violations、PMD 43 条非全绿。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "删除的 removeReady/ensure/scheduleVerify/recordFailure/defer/complete 方法的 catch WARN/AiStateUnavailableException 路径随其无生产调用声明一并移除，不改变任何保留生产路径的异常类型、日志级别或上下文；tryClaimExecution、isFailureRecorded/isVerifyScheduled/isCompleted、启动清理与 keepalive 调度仍保留原有异常与日志；测试迁移保留日志/异常断言。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批仅后端无生产调用声明/测试探针删除与 Javadoc 链接同步，未改任何用户可见文案、i18n、卡片渲染、前后端 API JSON 字段或前端交互路径；AiSessionService/SseChatEmitter/PendingToolCall 保留的协议字段与响应行为不变。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "逐 hunk 核对 Redis/Lua/锁/并发：READY_REMOVE_SCRIPT 与 CAS_DEL 私有脚本仅被删除的无调用方法使用，保留 READY_CAS_REMOVE_SCRIPT、EXECUTION_DEL、CAS_SET 及全部键/TTL/WARN 路径；RunStore tryClaimExecution 的 fence/epoch/ClaimOutcome、AiSessionService 登记续期、SessionPurgePendingStore Execution 租约/退避/退役、SseChatEmitter keepalive 启停与 JobHeartbeatRegistry 死本机清理生产路径均未改；测试保留认领三态/执行租约/保活唯一性/迁移断言。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批删除的声明与 Javadoc 不涉及 UTF-8/Unicode、代理对、字素簇、字符串截断或解析；SseChatEmitter 仅删除包级 attachKeepaliveActive getter 与 ensureToolStart 委托，保留 isToolStartEmittedIfMissing、心跳帧与 SSE 流解析/写出逻辑不变。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 复核最终暂存 27 文件 + ledger：git apply --cached --check 与 apply --cached EXIT 0，git diff --cached --binary 与 DIFF.patch 逐字节一致（SHA-256 dfa6c6b4...），27 文件 = 9 生产 + 18 测试（186+/307-，74 hunks），git diff --cached --check EXIT 0，两个 C1 共享测试文件及 C1 适配引用为 0，暂缓项未动；v4 covered 仅 9 生产文件、18 测试排除、ledger 自身排除、specChanges=[]，指纹 sha256:60a7b384... 与最终暂存一致；主仓 233 项 dirty/未跟踪快照暂存前后均 233/233 OK；既有日志证明 20 类 211 项 baseline/final 均 211/11F/13E/0S、exit 1 非全绿，24 条失败 ID 两份 SHA-256 2a4faea6... 且 diff 0 字节，迁移相关类通过、discovery race 日志/dump 保留；compile exit 0、Checkstyle 0 violations、PMD 43 非全绿、9 生产文件 IDEA Reformat ok；独立 DeepSeek agent-1738 与 K3.1 Pro agent-1969 均 APPROVED（Critical/Important=0，Minor=1 移交 C3B）；提交门禁未重跑测试/编译/构建，全量后端、前端、E2E、真实服务/模型/Redis/Cluster、IDEA Inspect、check-docs、package/clean/CI 均 NOT_RUN。"
+        }
+      }
     }
   ]
 }

@@ -16,8 +16,12 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.core.task.TaskRejectedException;
 import org.springframework.data.redis.RedisConnectionFailureException;
+import org.springframework.data.redis.core.Cursor;
+import org.springframework.data.redis.core.HashOperations;
+import org.springframework.data.redis.core.ScanOptions;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
+import org.mockito.ArgumentCaptor;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -339,14 +343,28 @@ class RunnerActiveMultiInstanceTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
     void startupCleanupRemovesDeadLocalInstanceKey() throws Exception {
         long taskId = terminalTask();
         long jobId = jobRepository.findByTaskId(taskId).get(0).getId();
         String localHost = InetAddress.getLocalHost().getHostName();
-        redisStore.put(JobHeartbeatRegistry.RUNNER_ACTIVE_PREFIX + jobId,
-                "runner-" + localHost + "-pid" + Long.MAX_VALUE + "-dead");
+        String deadValue = "runner-" + localHost + "-pid" + Long.MAX_VALUE + "-dead";
+        redisStore.put(JobHeartbeatRegistry.RUNNER_ACTIVE_PREFIX + jobId, deadValue);
 
-        instanceB.cleanupDeadLocalRunner(jobId);
+        HashOperations<String, Object, Object> hashOps = mock(HashOperations.class);
+        Cursor<Map.Entry<Object, Object>> cursor = mock(Cursor.class);
+        when(this.redis.opsForHash()).thenReturn(hashOps);
+        when(hashOps.scan(anyString(), any(ScanOptions.class))).thenReturn(cursor);
+        when(cursor.hasNext()).thenReturn(true, false);
+        when(cursor.next()).thenReturn(
+                new java.util.AbstractMap.SimpleImmutableEntry<>(String.valueOf(jobId), deadValue));
+
+        int cleaned = instanceB.cleanupDeadLocalRunners(1);
+
+        ArgumentCaptor<String> indexKey = ArgumentCaptor.forClass(String.class);
+        verify(hashOps).scan(indexKey.capture(), any(ScanOptions.class));
+        assertThat(indexKey.getValue()).as("启动清理扫描本机 runner 索引").isEqualTo("job:runner-active-host:" + localHost);
+        assertThat(cleaned).as("启动清理应发现并删除死本机登记").isEqualTo(1);
         assertThat(redisStore).doesNotContainKey(JobHeartbeatRegistry.RUNNER_ACTIVE_PREFIX + jobId);
         taskService.delete(taskId);
     }

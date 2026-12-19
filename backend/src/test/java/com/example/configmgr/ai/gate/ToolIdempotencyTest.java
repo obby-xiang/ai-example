@@ -303,7 +303,7 @@ class ToolIdempotencyTest {
 	}
 
 	private void seedClaim(String claimedBy) {
-		this.store.claimExecution(RUN_ID, CALL_ID, claimedBy);
+		this.store.tryClaimExecution(RUN_ID, CALL_ID, claimedBy);
 	}
 
 	private FrameWire attach() {

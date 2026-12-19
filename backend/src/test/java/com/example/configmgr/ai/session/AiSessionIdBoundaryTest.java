@@ -51,7 +51,7 @@ class AiSessionIdBoundaryTest {
     void serviceRejectsInvalidSessionIdBeforeAnyRedisWrite() {
         assertThatThrownBy(() -> this.sessions.register("{}", 1L, 101L))
                 .isInstanceOf(CodedIllegalArgumentException.class);
-        assertThatThrownBy(() -> this.sessions.ensure("1:2", 1L, 101L))
+        assertThatThrownBy(() -> this.sessions.register("1:2", 1L, 101L))
                 .isInstanceOf(CodedIllegalArgumentException.class);
 
         assertThat(this.fake.strings).as("非法号不得写会话记录").isEmpty();

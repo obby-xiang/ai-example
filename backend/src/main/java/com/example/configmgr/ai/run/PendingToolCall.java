@@ -243,7 +243,7 @@ public class PendingToolCall {
     private String executedBy;
 
     /**
-     * 认领时刻：执行<b>之前</b>由 {@link RunStore#claimExecution} 写入，
+     * 认领时刻：执行<b>之前</b>由 {@link RunStore#tryClaimExecution} 写入，
      * 与 {@link #executedAtMs}（执行完成时刻）分列，不再互相覆写。
      */
     @JsonProperty("claimedAtMs")

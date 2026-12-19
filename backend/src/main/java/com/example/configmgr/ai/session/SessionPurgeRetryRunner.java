@@ -38,7 +38,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * <li><b>复核态</b>：台账带 {@code verifyAtMs}（删除主体完成后的一次性记忆复核）时，
  * 到点只调 {@link AiSessionPurgeService#verifyMemoryOnly}（只碰 {@code chat:mem:*}），
  * <b>不</b>重跑整轮 {@code retry}；复核是独立阶段、自带 {@code attempts} 预算
- * （{@link SessionPurgePendingStore#scheduleVerify} 重开为 0），失败沿用同一退避/上限、耗尽后同样退役
+ * （{@link SessionPurgePendingStore#isVerifyScheduled} 重开为 0），失败沿用同一退避/上限、耗尽后同样退役
  * （摘掉发现项、台账保留）；</li>
  * <li>每会话最多 {@value #MAX_ATTEMPTS} 次自动尝试；退避由 {@link SessionPurgePendingStore} 指数封顶；
  * <b>耗尽且不再自动执行</b> ⇒ owner-CAS 把 nextAt 推到 24h + 确定性抖动未来并<b>摘掉全局 due 成员</b>

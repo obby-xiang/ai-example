@@ -58,7 +58,10 @@ class SessionPurgeRetryRunnerTest {
 				String zombie = zombie(i);
 				this.store.register(OWNER, zombie, "purge-zombie-" + i, "tester", now);
 				for (int attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-					assertThat(this.store.recordFailure(zombie, "purge-zombie-" + i, "boom")).isTrue();
+					SessionPurgePendingStore.Execution execution = this.store.acquire(zombie, "purge-zombie-" + i,
+							"tester", System.currentTimeMillis(), 60_000L).execution();
+					assertThat(execution).isNotNull();
+					assertThat(this.store.isFailureRecorded(execution, "boom")).isTrue();
 				}
 			}
 			// 第 11 条是正常待重试。
@@ -82,7 +85,10 @@ class SessionPurgeRetryRunnerTest {
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(OWNER.tenantId(),
 				OWNER.userId())) {
 			// 真实删除主体成功后会移除 pending（这里用台账 API 等价模拟已完成）。
-			assertThat(this.store.complete(SESSION, "purge-real")).isTrue();
+			SessionPurgePendingStore.Execution completed = this.store.acquire(SESSION, "purge-real", "tester",
+					System.currentTimeMillis(), 60_000L).execution();
+			assertThat(completed).isNotNull();
+			assertThat(this.store.isCompleted(completed)).isTrue();
 			// 剩余 1 条耗尽项在下一拍退役（有界候选，不在一轮内无限拉长）。
 			SessionPurgeRetryRunner.RetryReport second = runner.runOnce(later + 1_000L);
 			assertThat(second.attempted()).isZero();
