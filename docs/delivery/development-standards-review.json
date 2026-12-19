@@ -1762,6 +1762,112 @@
           "reason": "逐 hunk 复核冻结 DIFF.patch（27 文件 123 hunk，sha256 be823ca9...）精确应用：git apply --cached --check/apply EXIT 0，暂存 27 文件 632+/411-（与冻结 stat 2 行差异仅为 LanguageDirectiveWiringTest 空白行 diff 统计，暂存内容与批准快照逐字节一致），无 foreign hunk 或第 1/2/4 步文件，主仓 D3 整改保留；v4 covered 11 生产文件、16 测试与 ledger 排除，新指纹 sha256:9370b43c... 未复用；既有批准日志 r1-01 编译 393 源 BUILD SUCCESS、r1-02 Checkstyle 0、r1-03 PMD 既有 43 非全绿且本步未新增、r1-04 242 项 4F/17E 非全绿且失败 ID 未新增、r1-05 旧 API 残留 0 且可执行 Holder 仅 RequestLocaleAdapter.java:23；提交前干净暂存快照 compile BUILD SUCCESS/EXIT 0（commit-logs/04b）；独立 DeepSeek 与 K3.1 Pro APPROVED（Critical/Important/Minor=0）；check-d6-sync 与真实 pre-commit 由本提交门禁实际执行于 commit-logs；提交后干净 git archive HEAD 回归另见 step3-string-api/REGRESSION.md；全量测试、前端/E2E、真实 MVC/SSE/Reactor/服务/模型/Redis/DB、压测、IDEA Inspect、package/clean/CI 均 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:0483b468ac7f7d49a364c71eff59f9259ace246f5af3325741a7daf26ea971dc",
+      "status": "reviewed",
+      "reason": "国际化第 4 步 Reactor 工具线程与异步传播闭环提交门禁：2026-12-19 同日追加第 18 条记录（现有 17 条 2026-12-19 记录为父逻辑历史严格前缀；archiveIndex 保持 32 条、最后为 2026-12-18 count=22，历史归档字节未改，同日无需新增归档，归档索引与目录一致性由 v4 门禁校验）。实际提交仓库 main HEAD=origin/main=b6a88fd62136890e7b41834b274811e28197a2b5；仅使用冻结批准产物 step4-async-propagation/DIFF.patch（sha256 a34935932153208f9841f476d409d9726dd8677371b61d1b0ba70a265dbd0903）、DIFF.stat（sha256 70125f773608f26750ba51fb9d9f339cbf77149ebbbf5679a356dd8162e73517；13 files changed, 1055 insertions(+), 56 deletions(-)，30 hunk）与 00-whitelist.txt（sha256 7178c55fa91c49f3fea828ed84356cad5ab421e0ecd829d8e667061461f2ddb3，13 项），未修改实现、测试或方案，未派生子 agent，未读取或使用其他步骤增量。git apply --cached --check EXIT 0、git apply --cached EXIT 0；暂存恰为 13 个白名单文件（5 生产 + 6 修改测试 + 2 新增测试 ToolExecutionEnvelopeLanguageTest.java、SpToolCallingManagerLanguageScopeTest.java），13 files changed, 1055 insertions(+), 56 deletions(-)，30 hunk，git diff --cached --check EXIT 0；逐文件逐 hunk 对比冻结 DIFF.patch：13 路径与 30 hunk 的 change/context 正文与 hunk 行数 0 差异（commit-logs/02b-hunk-verify.log body_fail=0），仅 git diff 文件头/文件排序与 main HEAD 行号偏移元数据差异（main HEAD 已含 D3 整改，SpToolCallingManager 与 ToolExecutionEnvelope 的既有 D3 修改保留未被破坏），无第 1–3 步或 foreign hunk。v4 covered 为 5 个生产文件（8 个测试按 backend/src/test 排除，ledger 自身排除），新指纹 sha256:0483b468ac7f7d49a364c71eff59f9259ace246f5af3325741a7daf26ea971dc 由最终暂存计算，当前 ledger 与历史归档不含该指纹，未复用；specChanges 逐项列出功能逻辑变化清单 7 项，返修 R1 仅同步 recordIdentityScope Javadoc 与报告文本（无功能逻辑变化）。真实证据：既有 TDD 红灯 logs/02-red-contract-compile.log（pre-step4 生产快照 6 个编译错误）与 logs/03-red-baseline-behavior.log（14 tests 6F）；基线第 3 步 242 tests 4F/17E 与 extra 99 tests 15F/7E；最终 logs/11-final-direct-tests.log 与 R1 logs/r1-04-direct-tests.log 均为 408 tests / 19F / 24E / 0 skipped（非全绿），43 个失败/错误 ID 与 11-final 及基线并集逐项一致、未新增，其中 AiToolsInvocationTest 9 项中 6 通过 3 失败为既有基线且不得表述为全绿；新增/关键目标测试均通过（ToolExecutionEnvelopeLanguageTest 4/4、SpToolCallingManagerLanguageScopeTest 6/6、ToolExecutionEnvelopeIdentityTest 4/4、RunContextScopeTest 7/7、RequestContextPropagationTest 3/3、AsyncConfigIdentityPropagationTest 1/1、ContextSummaryClientIdentityTest 4/4、ContextSummaryClientTest 22/22 等）；logs/r1-01-compile.log 实际 Compiling 393 source files BUILD SUCCESS、logs/r1-02-checkstyle.log 0 violations、logs/r1-03-pmd.log 为 worktree 旧基线既有 43 violations（ReturnEmptyCollectionRatherThanNull，全部位于未改动代码区域；本步未新增，不计为本步新增，未宣称 worktree PMD 全绿）；logs/r1-05-residual-scan.txt 旧语言通道残留 0、可执行 LocaleContextHolder 仅 RequestLocaleAdapter.java:23；5 个生产文件 IDEA Reformat 记录 ok（R1 对 SpToolCallingManager 再次 reformat_file ok，仅 Javadoc 变更），测试未格式化；独立 DeepSeek 复审 DEEPSEEK-REVIEW-2 APPROVED 与独立 K3.1 Pro 终审 agent-1993 K31-REVIEW APPROVED（Critical/Important/Minor=0）；提交前对干净暂存快照执行 mvn -o -B -s maven-settings.xml -DskipTests compile 实际 Compiling 393 source files BUILD SUCCESS、EXIT 0（commit-logs/04b-precommit-compile.log）。check-d6-sync 与真实 pre-commit 由本提交门禁实际执行并记录 commit-logs/；提交后干净 git archive HEAD 副本回归另行写入 step4-async-propagation/REGRESSION.md。NOT_RUN（截至本条记录）：提交后回归、全量后端测试、前端测试/构建、E2E、真实 MVC/SSE/Reactor 生命周期、真实服务/模型/Redis/Cluster/DB、压测、IDEA Inspect、package/clean/CI。",
+      "reviewedAt": "2026-12-19T14:43:30+08:00",
+      "reviewer": "agent-1738 / DeepSeek/deepseek-flash（提交门禁执行者；独立 DeepSeek 复审 DEEPSEEK-REVIEW-2 APPROVED；独立 K3.1 Pro 终审 agent-1993 K31-REVIEW APPROVED，Critical/Important/Minor=0）",
+      "specChanges": [
+        {
+          "change": "RunContextScope 新增显式完整快照入口 open(TenantUser identity, String language)，直接委托 RequestContextUtils.useContext(identity, language)：identity 为 null 时仍建立显式无身份 + 指定语言的真实作用域，不走 denied() 的 NONE 快捷路径；既有 open(long,long)、open(TenantUser)、denied() 语义不变；未新增 (long,long,String) 或 open(RequestContext)。",
+          "reason": "执行信封与任务快照携带记录身份与语言，需要在跨线程恢复边界一次建立完整运行上下文作用域。",
+          "impact": "既有作用域嵌套还原、原始缺失恢复、幂等关闭与跨线程关闭拒绝保持不变；启动/跨实例 open(identity) 无语言仍回落 ZH；直接测试 RunContextScopeTest 7/7。"
+        },
+        {
+          "change": "ToolExecutionEnvelope record 最后新增 @JsonProperty(\"language\") String language，紧凑构造器经 RequestContext.normalizeLanguage 归一为 ZH/EN；fromSnapshot 签名不变并在唯一生产构造口内部用 RequestContextUtils.currentLocale() 捕获当前语言；fromMap 将 language 列为必需字段，缺失、非 String、空串/空白或 null 返回 null；toSnapshot 不写语言，RunSnapshot/Redis/恢复链不新增字段；toString 投影保持原样。",
+          "reason": "执行信封是跨 Reactor 上游工具线程的同一份完整上下文快照，不是第二语言来源；必需字段失败关闭避免缺字段旧兼容。",
+          "impact": "原身份/runId/requestExtraBodyPresent/快照恢复/失败关闭语义保持；对象与 Map 同字段 language 且 Jackson 输出；请求边界捕获点仍为 ResilientChatService.fromSnapshot 调用（该类未修改）；直接测试 ToolExecutionEnvelopeLanguageTest 4/4、ToolExecutionEnvelopeIdentityTest 4/4。"
+        },
+        {
+          "change": "SpToolCallingManager.recordIdentityScope 对匹配信封使用 RunContextScope.open(new TenantUser(envelope.tenantId(), envelope.userId()), envelope.language())，无匹配仍返回 NO_RECORD_SCOPE；executeToolCallsInLocale 最终工具主体作用域使用记录身份 + toolExecutionLanguage(envelope,runId)（匹配信封用信封语言，无信封/不匹配用 RequestContextUtils.currentLocale()），覆盖工具主体与同步预检；recoverSnapshot 等嵌套 open 继承外层信封语言；正常、RunParkedException、其他异常经 try-with-resources 恢复外层完整上下文；R1 仅同步 recordIdentityScope Javadoc，无逻辑变化。",
+          "reason": "官方工具循环的 Reactor 上游线程不可由执行器装饰覆盖，执行信封是唯一可携带完整上下文（记录身份+语言）的接缝。",
+          "impact": "第 3 步已删除的 replyLocale/Holder 旧通道不恢复；同步预检、工具主体、挂起、确认门、恢复、异常结算语义与状态码/文案规则保持；无信封路径不伪造第二来源；直接测试 SpToolCallingManagerLanguageScopeTest 6/6、SpToolCallingManagerDisclosureIdentityTest 2/2、SpToolCallingManagerRecordIdentityRecoveryTest 8/8、SpToolCallingManagerJobExecutionScopeTest 1/1、ModelLoopHopToolDisclosureTest 1/1。"
+        },
+        {
+          "change": "SpToolCallingManager.submitBounded 由只捕获 TenantUser 改为提交时捕获 RequestContext snapshot = RequestContextUtils.snapshot()，超时池线程用 RunContextScope.open(snapshot.identity(), snapshot.language()) 包裹原 Callable；AiTrace.wrapCallable、拒绝/饱和、超时、取消/中断语义及超时池配置不变。",
+          "reason": "工具超时执行器是裸 ExecutorService，必须与工具主体/同步预检保持同一完整上下文传播链。",
+          "impact": "AbortPolicy 饱和处理、ToolExecutorSaturatedException、ToolExecutionTimeoutException、TOOL_TIMEOUT 口径、超时中断与取消监听、MDC 包装顺序与线程池配置保持；直接测试 SpToolCallingManagerLanguageScopeTest 超时 Callable 取消/恢复用例通过。"
+        },
+        {
+          "change": "RequestContextTaskDecorator.decorate 删除 TtlRunnable 双捕获：提交时捕获 RequestContextUtils.snapshot()，返回 Runnable 在执行线程以 try (RunContextScope.open(snapshot.identity(), snapshot.language())) 包裹原 runnable；正常、异常、取消/中断退出均恢复池线程进入前原始完整上下文。",
+          "reason": "统一完整快照 + 作用域基座，避免 TTL 二次捕获，不修改执行器 Bean、池容量、调度器或 AiTrace/MDC 组合顺序。",
+          "impact": "提交时缺失语言归一 ZH、显式无身份可表示、匿名任务不残留上下文；直接测试 RequestContextPropagationTest 3/3（正常/异常/中断恢复与预置旧身份/语言恢复）、AsyncConfigIdentityPropagationTest 1/1（A=EN、B=ZH、匿名=ZH）。"
+        },
+        {
+          "change": "ContextSummaryClient.summarize 由只捕获 TenantUser 改为提交时捕获 RequestContext snapshot = RequestContextUtils.snapshot()，摘要池线程以 RunContextScope.open(snapshot.identity(), snapshot.language()) 包裹摘要调用；超时/取消/中断/关闭与异常映射保持不变。",
+          "reason": "摘要旁路请求是裸 Callable 提交点，必须与主上下文传播口径一致。",
+          "impact": "摘要线程池容量 4/队列 8/平台守护线程、超时硬上限、Future.cancel(true)、AI_SUMMARY_UNAVAILABLE 错误码与消息、异常解包、中断标记恢复、关闭等待 2s 与取消逻辑保持；直接测试 ContextSummaryClientIdentityTest 4/4（成功/异常/超时取消恢复预置池文上下文）、ContextSummaryClientTest 22/22。"
+        },
+        {
+          "change": "启动/跨实例恢复语言回落：ToolExecutionEnvelope.toSnapshot 不写 language，RunSnapshot/Redis/恢复链无语言字段；启动/跨实例续跑以记录身份打开 RunContextScope.open(identity) 时无语言上下文统一回落 ZH，不宣称恢复原 HTTP 语言。",
+          "reason": "方案硬边界不做跨实例语言持久化，无语言恢复入口直接回退 ZH。",
+          "impact": "恢复协议、状态机、帧与持久化字段保持；直接测试 toSnapshotDoesNotPersistLanguageOnRunSnapshot、openByIdentityWithoutLanguageDefaultsToZhWhenNoContextExists、第 3 步续跑/语言回归类保持通过。"
+        },
+        {
+          "change": "返修 R1：仅同步 SpToolCallingManager.recordIdentityScope Javadoc（说明其按信封记录身份与信封语言建立完整上下文作用域、同步预检/工具主体/嵌套恢复继承同一信封语言、无匹配沿用现有身份与语言）与 IMPLEMENTATION.md 对 AiToolsInvocationTest 既有 3F 的表述；无功能逻辑变化。",
+          "reason": "关闭独立 DeepSeek 复审的两项非阻断 Minor，保持注释与实现一致且不扩大范围。",
+          "impact": "无方法体、测试代码、运行逻辑、配置或协议变化；R1 日志 408 tests 19F/24E 与施工版一致，13 文件范围不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ContextSummaryClient.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：新增 RequestContext import、移除 TenantUser import；summarize 中改为捕获 RequestContext snapshot = RequestContextUtils.snapshot()，摘要池线程以 try (RunContextScope.open(snapshot.identity(), snapshot.language())) 包裹摘要调用；摘要线程池容量/队列/拒绝策略、超时/取消/中断/关闭与 AI_SUMMARY_UNAVAILABLE 映射未改；IDEA Reformat 记录 ok。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核（4 hunk，与冻结补丁 body 完全一致）：新增 RequestContext import；executeToolCallsInLocale 以 toolExecutionLanguage(envelope,runId)（匹配 runId 用 envelope.language()，否则 currentLocale()）配合 RunContextScope.open(new TenantUser(tenantId,userId), language) 建立完整工具主体作用域；submitBounded 改为捕获 RequestContextUtils.snapshot() 并在超时池线程用 RunContextScope.open(snapshot.identity(), snapshot.language()) 包裹 Callable；recordIdentityScope 匹配信封时用 RunContextScope.open(new TenantUser(envelope.tenantId(), envelope.userId()), envelope.language())，R1 仅同步其 Javadoc（与 R1 批准 diff 方法体一致）；main HEAD 既有 D3 修改（MapUtils/Map.of 等）保留未被破坏；调用接缝未恢复 replyLocale/Holder 旧通道，未改池/超时/取消配置。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolExecutionEnvelope.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：新增 RequestContext/RequestContextUtils import；record 末尾新增 @JsonProperty(\"language\") String language；紧凑构造器用 RequestContext.normalizeLanguage 归一；fromSnapshot 内部捕获 RequestContextUtils.currentLocale()；fromMap 要求 language 为非空白 String 否则 return null，并使用同一字段构造；toSnapshot 不写语言且 Javadoc 明确不持久化；toString 投影未增加语言；main HEAD 既有 D3 asMap 返回 Map.of() 保留；IDEA Reformat 记录 ok。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tenant/RequestContextTaskDecorator.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：删除 TtlRunnable import 与 TtlRunnable.get；decorate 提交时捕获 RequestContextUtils.snapshot()，返回 Runnable 用 try (RunContextScope.open(snapshot.identity(), snapshot.language())) 包裹 runnable.run()；正常/异常/中断退出恢复池线程原始完整上下文；未改执行器 Bean/池/调度器；IDEA Reformat 记录 ok。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tenant/RunContextScope.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：新增 open(TenantUser identity, String language) 直接委托 RequestContextUtils.useContext(identity, language)，null 身份也建立真实作用域（不走 denied 的 NONE），既有 open(long,long)/open(TenantUser)/denied 语义未改；Javadoc 同步完整上下文说明；IDEA Reformat 记录 ok。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增或升级任何依赖、公共库、ObjectMapper、通用 Reactor 框架或资源束；仅复用项目既有 RequestContext/RequestContextUtils.snapshot/useContext、RunContextScope、TransmittableThreadLocal（间接）与 Commons StringUtils，不引入新语言来源或第二套上下文机制。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "新增 open(TenantUser,String) 有生产消费者（SpToolCallingManager、RequestContextTaskDecorator、ContextSummaryClient），无无消费重载；ToolExecutionEnvelope 使用 Java record 新必需字段并集中归一；删除 TtlRunnable 重复捕获，无兼容分支或废弃 API；未新增依赖；提交前干净暂存快照实际 Compiling 393 source files BUILD SUCCESS，r1-02 Checkstyle 0 violations；5 个生产文件 IDEA Reformat 记录 ok（含 R1 SpToolCallingManager 再次 reformat_file ok），测试未格式化。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "未新增 catch/日志/异常出口，未吞异常或改变错误码；ToolExecutionEnvelope.fromMap 失败关闭仍返回 null 且不抛异常；RunContextScope try-with-resources 在正常、RunParkedException、其他异常、超时取消/中断后恢复完整上下文；既有超时、取消、中断、摘要 AI_SUMMARY_UNAVAILABLE 与错误映射保持。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "未改前端、组件、卡片、用户可见文案/i18n 资源或对外 REST/SSE 协议；唯一契约变化为方案批准的内部 ToolExecutionEnvelope.language 字段；原错误体/预检/挂起/恢复交互与状态码保持。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "未改 Redis 键/TTL/Lua/Cluster/数据库/租约/fence/幂等/恢复协议；toSnapshot 不写语言，RunSnapshot/Redis/恢复链无语言持久化；未改任何执行器 Bean、池容量/队列/拒绝策略、调度器或线程模型；仅以不可变完整快照 + 同线程作用域传播并在正常/异常/取消后恢复池线程旧上下文，不新增并发分支或拓扑判断。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8/Unicode/字素/截断、SSE 帧结构或 JSON 字段解析；language 仅按既有 RequestContext.normalizeLanguage 处理 ZH/EN 字符串并作为内部信封字符串字段传递，不新增解析器或序列化配置。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 复核冻结 DIFF.patch（13 文件 30 hunk，sha256 a3493593...）精确应用：git apply --cached --check/apply EXIT 0，暂存 13 文件 1055+/56-、30 hunk，git diff --cached --check EXIT 0，13 路径与白名单一致，逐 hunk body_fail=0，仅 git 头/排序与 main HEAD 行号偏移元数据差异，main HEAD 既有 D3 整改保留，无第 1–3 步或 foreign hunk；v4 covered 5 生产文件、8 测试与 ledger 排除，新指纹 sha256:0483b468... 未复用；既有批准证据：TDD 红灯 6 编译错误与 14 tests 6F，基线 242 项 4F/17E 与 extra 99 项 15F/7E，最终 408 项 19F/24E/0 skip 且 43 个失败/错误 ID 与基线并集逐项一致未新增（AiToolsInvocationTest 9 项 6 通过 3 项既有基线失败，不得称全绿），新增目标测试全过；r1-01 编译 393 源 BUILD SUCCESS、r1-02 Checkstyle 0、r1-03 PMD 旧 worktree 43 条既有违规且改动区域无新增（不计本步新增）、r1-05 旧语言通道残留 0 且可执行 Holder 仅 RequestLocaleAdapter.java:23；独立 DeepSeek DEEPSEEK-REVIEW-2 与 K3.1 Pro agent-1993 K31-REVIEW APPROVED（Critical/Important/Minor=0）；提交前干净暂存快照 compile BUILD SUCCESS/EXIT 0（commit-logs/04b）；check-d6-sync 与真实 pre-commit 由本提交门禁执行于 commit-logs；提交后干净 git archive HEAD 回归另见 step4-async-propagation/REGRESSION.md；全量后端、前端/E2E、真实 MVC/SSE/Reactor/服务/模型/Redis/DB、压测、IDEA Inspect、package/clean/CI 均 NOT_RUN。"
+        }
+      }
     }
   ]
 }

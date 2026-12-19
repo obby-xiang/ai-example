@@ -71,4 +71,53 @@ class RunContextScopeTest {
 		assertThat(RunContextScope.isUsable(9L, 201L)).as("正常正数有效").isTrue();
 	}
 
+	@Test
+	void openWithExplicitLanguageBindsIdentityAndRestoresOuterCompleteContext() {
+		try (RequestContextUtils.SafeCloseable outer =
+				RequestContextUtils.useContext(new TenantUser(1L, 101L), RequestContext.ZH)) {
+			try (RunContextScope.Scope inner =
+					RunContextScope.open(new TenantUser(2L, 202L), RequestContext.EN)) {
+				assertThat(RequestContextUtils.currentOrNull()).isEqualTo(new TenantUser(2L, 202L));
+				assertThat(RequestContextUtils.currentLocale()).isEqualTo(RequestContext.EN);
+			}
+			assertThat(RequestContextUtils.currentOrNull()).isEqualTo(new TenantUser(1L, 101L));
+			assertThat(RequestContextUtils.currentLocale()).as("关闭内层必须回到外层语言").isEqualTo(RequestContext.ZH);
+		}
+		assertThat(RequestContextUtils.currentOrNull()).isNull();
+		assertThat(RequestContextUtils.currentLocale()).isEqualTo(RequestContext.ZH);
+	}
+
+	@Test
+	void openWithNullIdentityAndExplicitLanguageCreatesRealNoIdentityLanguageScope() {
+		try (RunContextScope.Scope scope = RunContextScope.open((TenantUser) null, RequestContext.EN)) {
+			assertThat(RequestContextUtils.currentOrNull()).isNull();
+			assertThat(RequestContextUtils.currentLocale())
+				.as("identity=null 也必须建立显式无身份+指定语言的作用域，不得走 denied NONE 快捷路径")
+				.isEqualTo(RequestContext.EN);
+		}
+		assertThat(RequestContextUtils.currentOrNull()).isNull();
+		assertThat(RequestContextUtils.currentLocale()).isEqualTo(RequestContext.ZH);
+
+		try (RequestContextUtils.SafeCloseable outer =
+				RequestContextUtils.useContext(new TenantUser(3L, 303L), RequestContext.ZH)) {
+			try (RunContextScope.Scope scope = RunContextScope.open((TenantUser) null, RequestContext.EN)) {
+				assertThat(RequestContextUtils.currentOrNull()).isNull();
+				assertThat(RequestContextUtils.currentLocale()).isEqualTo(RequestContext.EN);
+			}
+			assertThat(RequestContextUtils.currentOrNull()).isEqualTo(new TenantUser(3L, 303L));
+			assertThat(RequestContextUtils.currentLocale()).isEqualTo(RequestContext.ZH);
+		}
+	}
+
+	@Test
+	void openByIdentityWithoutLanguageDefaultsToZhWhenNoContextExists() {
+		try (RunContextScope.Scope scope = RunContextScope.open(new TenantUser(9001L, 7L))) {
+			assertThat(RequestContextUtils.currentOrNull()).isEqualTo(new TenantUser(9001L, 7L));
+			assertThat(RequestContextUtils.currentLocale())
+				.as("启动/跨实例恢复没有语言时统一回落 ZH").isEqualTo(RequestContext.ZH);
+		}
+		assertThat(RequestContextUtils.currentOrNull()).isNull();
+		assertThat(RequestContextUtils.currentLocale()).isEqualTo(RequestContext.ZH);
+	}
+
 }

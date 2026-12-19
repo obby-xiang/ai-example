@@ -1,5 +1,6 @@
 package com.example.configmgr.config;
 
+import com.example.configmgr.ai.tenant.RequestContext;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.TenantUser;
 import org.junit.jupiter.api.Test;
@@ -41,29 +42,35 @@ class AsyncConfigIdentityPropagationTest {
 					.isGreaterThan(0);
 			}
 
-			Observation a = submit(executor, 1L, 101L);
+			Observation a = submit(executor, 1L, 101L, RequestContext.EN);
 			assertThat(a.threadName()).as("任务必须跑在作业池线程上").startsWith("job-async-");
 			assertThat(a.identity()).as("A 自己的任务必须看到 A").isEqualTo(new TenantUser(1L, 101L));
+			assertThat(a.language()).as("A 的语言必须随完整上下文传播").isEqualTo(RequestContext.EN);
 
-			Observation b = submit(executor, 2L, 202L);
+			Observation b = submit(executor, 2L, 202L, RequestContext.ZH);
 			assertThat(b.identity()).as("B 的任务必须看到 B，不得是 A 的残留身份").isEqualTo(new TenantUser(2L, 202L));
+			assertThat(b.language()).as("B 的语言不得沿用 A 的残留").isEqualTo(RequestContext.ZH);
 
-			Observation anonymous = submit(executor, null, null);
+			Observation anonymous = submit(executor, null, null, null);
 			assertThat(anonymous.identity()).as("提交时没有身份 ⇒ 池线程也不得沿用上一位调用者的身份").isNull();
+			assertThat(anonymous.language()).as("匿名任务语言回落默认 ZH").isEqualTo(RequestContext.ZH);
 		}
 		finally {
 			executor.shutdown();
 		}
 	}
 
-	private static Observation submit(ThreadPoolTaskExecutor executor, Long tenantId, Long userId) throws Exception {
+	private static Observation submit(ThreadPoolTaskExecutor executor, Long tenantId, Long userId, String language)
+			throws Exception {
 		CountDownLatch done = new CountDownLatch(1);
 		AtomicReference<TenantUser> identity = new AtomicReference<>();
+		AtomicReference<String> observedLanguage = new AtomicReference<>();
 		AtomicReference<String> threadName = new AtomicReference<>();
 		Runnable task = () -> {
 			try {
 				threadName.set(Thread.currentThread().getName());
 				identity.set(RequestContextUtils.currentOrNull());
+				observedLanguage.set(RequestContextUtils.currentLocale());
 			}
 			finally {
 				done.countDown();
@@ -73,15 +80,16 @@ class AsyncConfigIdentityPropagationTest {
 			executor.execute(task);
 		}
 		else {
-			try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(tenantId, userId)) {
+			try (RequestContextUtils.SafeCloseable ignored =
+					RequestContextUtils.useContext(new TenantUser(tenantId, userId), language)) {
 				executor.execute(task);
 			}
 		}
 		assertThat(done.await(5, TimeUnit.SECONDS)).as("池任务必须在 5s 内执行完").isTrue();
-		return new Observation(threadName.get(), identity.get());
+		return new Observation(threadName.get(), identity.get(), observedLanguage.get());
 	}
 
-	private record Observation(String threadName, TenantUser identity) {
+	private record Observation(String threadName, TenantUser identity, String language) {
 	}
 
 }

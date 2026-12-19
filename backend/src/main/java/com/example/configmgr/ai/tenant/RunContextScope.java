@@ -13,7 +13,8 @@ package com.example.configmgr.ai.tenant;
  *     只有身份对象本身为 {@code null} 时才清空线程身份。</li>
  * </ul>
  *
- * <p>作用域建立/恢复的是完整运行上下文（身份 + 语言）：现有 {@link #open(long, long)}/
+ * <p>作用域建立/恢复的是完整运行上下文（身份 + 语言）：{@link #open(TenantUser, String)} 显式使用记录身份与语言
+ * （身份为 {@code null} 表示显式无身份，仍会建立带指定语言的真实作用域）；{@link #open(long, long)}/
  * {@link #open(TenantUser)} 的语言取当前有效值或默认 {@code ZH}；{@link #denied()} 只清身份、不清语言。
  * 作用域只能在建立它的线程关闭（同 {@link RequestContextUtils.SafeCloseable}）；跨线程的任务必须在执行线程里
  * 用同一份快照重新打开，不能把句柄传过去关闭。
@@ -51,6 +52,17 @@ public final class RunContextScope {
      */
     public static Scope open(long tenantId, long userId) {
         RequestContextUtils.SafeCloseable scope = RequestContextUtils.useContext(tenantId, userId);
+        return scope::close;
+    }
+
+    /**
+     * 按显式完整快照建立作用域：记录身份（{@code null} = 显式无身份）+ 指定语言（经
+     * {@link RequestContextUtils#useContext(TenantUser, String)} 归一为 {@code ZH}/{@code EN}）。
+     *
+     * <p>即使 {@code identity == null} 也必须建立真实作用域以写入指定语言，不走 {@link #denied()} 的空实现快捷路径。
+     */
+    public static Scope open(TenantUser identity, String language) {
+        RequestContextUtils.SafeCloseable scope = RequestContextUtils.useContext(identity, language);
         return scope::close;
     }
 

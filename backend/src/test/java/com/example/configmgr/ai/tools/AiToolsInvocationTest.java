@@ -82,6 +82,7 @@ class AiToolsInvocationTest {
                         "runId", runId,
                         "createdBy", "test",
                         "requestExtraBodyPresent", false,
+                        "language", "ZH",
                         "context", Map.of("taskId", boundTaskId))));
     }
 

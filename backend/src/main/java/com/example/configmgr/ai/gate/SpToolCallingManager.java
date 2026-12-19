@@ -40,6 +40,7 @@ import com.example.configmgr.ai.run.StreamViolationException;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
 import com.example.configmgr.ai.resultview.ResultView;
 import com.example.configmgr.ai.resultview.ToolResultViewProvider;
+import com.example.configmgr.ai.tenant.RequestContext;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.RunContextScope;
 import com.example.configmgr.ai.tenant.TenantKeyScope;
@@ -864,9 +865,16 @@ public class SpToolCallingManager implements ToolCallingManager {
         // 两者都拿不到身份 ⇒ 空作用域，不伪造默认租户；下游按 fail-closed 处理。
         long tenantId = snapshot != null ? snapshot.getTenantId() : envelope == null ? 0L : envelope.tenantId();
         long userId = snapshot != null ? snapshot.getUserId() : envelope == null ? 0L : envelope.userId();
-        try (RunContextScope.Scope ignored = RunContextScope.open(tenantId, userId)) {
+        String language = toolExecutionLanguage(envelope, runId);
+        try (RunContextScope.Scope ignored =
+                RunContextScope.open(new TenantUser(tenantId, userId), language)) {
             return executeToolCallsResolved(prompt, chatResponse, runId, snapshot, assistant);
         }
+    }
+
+    private static String toolExecutionLanguage(ToolExecutionEnvelope envelope, String runId) {
+        return envelope != null && envelope.isForRun(runId)
+                ? envelope.language() : RequestContextUtils.currentLocale();
     }
 
     /**
@@ -3819,12 +3827,13 @@ public class SpToolCallingManager implements ToolCallingManager {
     }
 
     private <T> Future<T> submitBounded(Callable<T> call, String tool, String callId) {
-        // 身份不随线程池继承：提交时抓本轮身份，执行线程重新建立作用域。
-        TenantUser identity = RequestContextUtils.currentOrNull();
+        // 身份与语言不随线程池继承：提交时抓完整运行上下文快照，执行线程重新建立作用域。
+        RequestContext snapshot = RequestContextUtils.snapshot();
         try {
             // MDC 锚点随任务进池，工具和专注解析共用同一条可追踪调用链。
             return this.toolTimeoutExecutor.submit(AiTrace.wrapCallable(() -> {
-                try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
+                try (RunContextScope.Scope ignored =
+                        RunContextScope.open(snapshot.identity(), snapshot.language())) {
                     return call.call();
                 }
             }));
@@ -5074,20 +5083,22 @@ public class SpToolCallingManager implements ToolCallingManager {
     }
 
     /**
-     * 本轮<b>记录身份</b>的作用域（读取活快照前建立）。
+     * 本轮<b>记录身份与信封语言</b>的作用域（读取活快照前建立）。
      *
-     * <p>身份按信封的 runId 归属建立：跨实例恢复时快照的 {@code createdBy} 仍是旧实例，但信封只用于
-     * 按本轮记录身份读取活快照（{@link ToolExecutionEnvelope#isForRun(String)}），不要求本实例创建。
+     * <p>匹配信封（{@link ToolExecutionEnvelope#isForRun(String)} 为真）时，按信封里的记录身份
+     * （{@code tenantId}/{@code userId}）与信封语言（{@link ToolExecutionEnvelope#language()}）建立完整
+     * 运行上下文作用域：跨实例恢复时快照的 {@code createdBy} 仍是旧实例，但信封只用于按本轮记录身份读取
+     * 活快照，不要求本实例创建；作用域内同步预检、工具主体与嵌套恢复都继承同一信封语言。
      * 快照确实缺失时的重建仍是本实例创建者的权限，{@link #recoverSnapshot} 继续使用严格
      * {@link ToolExecutionEnvelope#isRestorableBy(String, String)}。
-     * 信封缺失或 runId 不匹配 ⇒ 不建立作用域（{@link #NO_RECORD_SCOPE}）：沿用调用线程身份 ——
-     * 正常请求路径就发生在带身份的请求线程上，行为不变。
+     * 信封缺失或 runId 不匹配 ⇒ 不建立该记录作用域（返回 {@link #NO_RECORD_SCOPE}）：沿用调用线程
+     * 现有身份与语言 —— 正常请求路径就发生在带上下文的请求线程上，行为不变。
      */
     private RunContextScope.Scope recordIdentityScope(ToolExecutionEnvelope envelope, String runId) {
         if (envelope == null || !envelope.isForRun(runId)) {
             return NO_RECORD_SCOPE;
         }
-        return RunContextScope.open(envelope.tenantId(), envelope.userId());
+        return RunContextScope.open(new TenantUser(envelope.tenantId(), envelope.userId()), envelope.language());
     }
 
     /**

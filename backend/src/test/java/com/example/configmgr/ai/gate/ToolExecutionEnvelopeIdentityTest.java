@@ -79,6 +79,7 @@ class ToolExecutionEnvelopeIdentityTest {
 		carried.put("createdBy", envelope.createdBy());
 		carried.put("createdAtMs", envelope.createdAtMs());
 		carried.put("requestExtraBodyPresent", true);
+		carried.put("language", "ZH");
 		Map<String, Object> toolContext = Map.of(ToolExecutionEnvelope.TOOL_CONTEXT_KEY, carried);
 
 		ToolExecutionEnvelope fromMap = ToolExecutionEnvelope.fromToolContext(toolContext);

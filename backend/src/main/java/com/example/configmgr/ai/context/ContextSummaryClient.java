@@ -5,9 +5,9 @@ import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.ProviderRuntime;
 import com.example.configmgr.ai.observe.AiTrace;
+import com.example.configmgr.ai.tenant.RequestContext;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.RunContextScope;
-import com.example.configmgr.ai.tenant.TenantUser;
 import org.apache.commons.lang3.StringUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.messages.SystemMessage;
@@ -178,11 +178,11 @@ public final class ContextSummaryClient implements RollingSummarizer.Summarizer 
     public String summarize(String systemPrompt, String userPrompt, ProviderRuntime runtime) throws Exception {
         Duration timeout = this.properties.getContext().getSummaryTimeout();
         Future<String> future;
-        // 摘要是本轮对话的旁路请求：提交线程（驱动/续跑线程）已有本轮身份，池线程必须重新建立作用域
-        TenantUser identity = RequestContextUtils.currentOrNull();
+        // 摘要是本轮对话的旁路请求：提交线程（驱动/续跑线程）已有本轮完整上下文（身份+语言），池线程必须重新建立作用域
+        RequestContext snapshot = RequestContextUtils.snapshot();
         try {
             future = this.executor.submit(AiTrace.wrapCallable(() -> {
-                try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
+                try (RunContextScope.Scope ignored = RunContextScope.open(snapshot.identity(), snapshot.language())) {
                     return requireClosedSummary(this.call.call(systemPrompt, userPrompt, runtime));
                 }
             }));
