@@ -113,6 +113,7 @@ class ToolExecutionEnvelopeIdentityTest {
 		carried.put("runId", "run-envelope-empty-maps");
 		carried.put("createdBy", "instance-a");
 		carried.put("requestExtraBodyPresent", true);
+		carried.put("language", "ZH");
 		carried.put("context", "not-a-map");
 		carried.put("requestExtraBody", java.util.List.of("not-a-map"));
 

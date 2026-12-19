@@ -69,7 +69,5 @@ class SpToolCallingManagerJobExecutionScopeTest {
                 manager, "toolContextOf", nonToolPrompt);
         assertThat(nullToolContext).isEqualTo(Map.of());
         assertThat(nonToolContext).isEqualTo(Map.of());
-        Object replyLocale = ReflectionTestUtils.invokeMethod(manager, "replyLocaleOf", nullContextPrompt);
-        assertThat(replyLocale).isNull();
     }
 }
