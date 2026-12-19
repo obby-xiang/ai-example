@@ -771,7 +771,10 @@ class AiSessionPurgeServiceTest {
 		this.fixture.pendingStore.register(new TenantUser(TENANT_A, USER_A), SESSION_A, "purge-exhausted",
 				"test", now);
 		for (int attempt = 0; attempt < SessionPurgeRetryRunner.MAX_ATTEMPTS; attempt++) {
-			assertThat(this.fixture.pendingStore.recordFailure(SESSION_A, "purge-exhausted", "boom")).isTrue();
+			SessionPurgePendingStore.Execution execution = this.fixture.pendingStore.acquire(SESSION_A,
+					"purge-exhausted", "test-owner", System.currentTimeMillis(), 60_000L).execution();
+			assertThat(execution).as("耗尽铺桩取得执行租约").isNotNull();
+			assertThat(this.fixture.pendingStore.isFailureRecorded(execution, "boom")).isTrue();
 		}
 		SessionPurgeRetryRunner runner = new SessionPurgeRetryRunner(this.fixture.pendingStore,
 				this.fixture.service, grantedLease());
@@ -1218,8 +1221,8 @@ class AiSessionPurgeServiceTest {
 	 * <b>RED（fix5 / M-7）：台账已经耗尽 {@code MAX_ATTEMPTS}，之后那次成功销毁排出的 60s 记忆复核仍必须执行</b>。
 	 *
 	 * <p>真实路径：销毁主体连续失败/延后把 {@code attempts} 推到上限（这里用台账 API 精确铺出同一状态，
-	 * 不靠 sleep/时钟运气）→ 运维再发一次 DELETE，这次主体成功 → {@code scheduleVerify} 排一次记忆复核 →
-	 * runner 到点执行。修复前 {@code scheduleVerify} 原样保留 {@code attempts=10}，而 runner 的
+	 * 不靠 sleep/时钟运气）→ 运维再发一次 DELETE，这次主体成功 → {@code isVerifyScheduled} 排一次记忆复核 →
+	 * runner 到点执行。修复前 {@code isVerifyScheduled} 原样保留 {@code attempts=10}，而 runner 的
 	 * {@code attempts >= MAX_ATTEMPTS} 短路排在复核分支<b>之前</b> ⇒ 复核 <b>0 次</b>：
 	 * 崩溃残留只能等记忆键自身 TTL，pending/守卫/队列项永久驻留。
 	 */
@@ -1230,15 +1233,21 @@ class AiSessionPurgeServiceTest {
 		long now = System.currentTimeMillis();
 		this.fixture.pendingStore.register(new TenantUser(TENANT_A, USER_A), SESSION_A, purgeId, "test", now);
 		for (int attempt = 0; attempt < SessionPurgeRetryRunner.MAX_ATTEMPTS; attempt++) {
-			assertThat(this.fixture.pendingStore.recordFailure(SESSION_A, purgeId, "boom")).isTrue();
+			SessionPurgePendingStore.Execution execution = this.fixture.pendingStore.acquire(SESSION_A, purgeId,
+					"test-owner", System.currentTimeMillis(), 60_000L).execution();
+			assertThat(execution).as("耗尽铺桩取得执行租约").isNotNull();
+			assertThat(this.fixture.pendingStore.isFailureRecorded(execution, "boom")).isTrue();
 		}
 		assertThat(this.fixture.pendingStore.current(SESSION_A).attempts())
 			.as("前置：台账已耗尽历史自动尝试")
 			.isEqualTo(SessionPurgeRetryRunner.MAX_ATTEMPTS);
 		this.fixture.guard.arm(SESSION_A, purgeId + "|test", Duration.ofHours(1));
 		long verifyAt = now + 60_000L;
+		SessionPurgePendingStore.Execution verifyExecution = this.fixture.pendingStore.acquire(SESSION_A, purgeId,
+				"test-owner", System.currentTimeMillis(), 60_000L).execution();
+		assertThat(verifyExecution).as("复核排程需先取得执行租约").isNotNull();
 
-		assertThat(this.fixture.pendingStore.scheduleVerify(SESSION_A, purgeId, verifyAt))
+		assertThat(this.fixture.pendingStore.isVerifyScheduled(verifyExecution, verifyAt))
 			.as("复核排程必须成功（不然 runner 根本看不到）").isTrue();
 		SessionPurgePendingStore.Pending scheduled = this.fixture.pendingStore.current(SESSION_A);
 		assertThat(scheduled).as("complete 后仍留一条待复核台账").isNotNull();
@@ -1274,7 +1283,10 @@ class AiSessionPurgeServiceTest {
 		long now = System.currentTimeMillis();
 		this.fixture.pendingStore.register(new TenantUser(TENANT_A, USER_A), SESSION_A, purgeId, "test", now);
 		for (int attempt = 0; attempt < SessionPurgeRetryRunner.MAX_ATTEMPTS; attempt++) {
-			assertThat(this.fixture.pendingStore.recordFailure(SESSION_A, purgeId, "boom")).isTrue();
+			SessionPurgePendingStore.Execution execution = this.fixture.pendingStore.acquire(SESSION_A, purgeId,
+					"test-owner", System.currentTimeMillis(), 60_000L).execution();
+			assertThat(execution).as("耗尽铺桩取得执行租约").isNotNull();
+			assertThat(this.fixture.pendingStore.isFailureRecorded(execution, "boom")).isTrue();
 		}
 		SessionPurgeRetryRunner runner = new SessionPurgeRetryRunner(this.fixture.pendingStore,
 				this.fixture.service, grantedLease());

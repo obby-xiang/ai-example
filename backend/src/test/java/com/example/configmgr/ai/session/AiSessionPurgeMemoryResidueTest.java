@@ -293,7 +293,10 @@ class AiSessionPurgeMemoryResidueTest {
 		long now = System.currentTimeMillis();
 		this.pendingStore.register(RequestContextUtils.require(), SESSION_A, purgeId, "test", now);
 		long verifyAt = now + 60_000L;
-		assertThat(this.pendingStore.scheduleVerify(SESSION_A, purgeId, verifyAt)).isTrue();
+		SessionPurgePendingStore.Execution execution = this.pendingStore
+			.acquire(SESSION_A, purgeId, "test", now, 60_000L).execution();
+		assertThat(execution).isNotNull();
+		assertThat(this.pendingStore.isVerifyScheduled(execution, verifyAt)).isTrue();
 		this.guard.arm(SESSION_A, purgeId + "|test", Duration.ofHours(2));
 		this.fake.failNativeSetScan = new IllegalStateException("staging index down");
 		clearInvocations(this.fake.setOps, this.fake.redis);
