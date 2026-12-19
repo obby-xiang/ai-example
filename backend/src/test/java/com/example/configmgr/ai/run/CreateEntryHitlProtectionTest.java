@@ -1137,7 +1137,7 @@ class CreateEntryHitlProtectionTest {
 
     private void chatWithMessage(String message) {
         AiChatRequest request = new AiChatRequest(SESSION_ID, message,
-                new AiChatRequest.Context("tasks", null, null, null, Map.of()), null, null, null, null, null, null);
+                new AiChatRequest.Context("tasks", null, null, null, null, Map.of()), null, null, null, null, null, null);
         try (com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable ignored =
                 com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L)) {
             this.service.chat(RUN_ID, request, this.registry.of(RUN_ID));
@@ -1146,7 +1146,7 @@ class CreateEntryHitlProtectionTest {
 
     private void chat(String runId, Map<String, Object> extra) {
         AiChatRequest request = new AiChatRequest(SESSION_ID, "Create an export task",
-                new AiChatRequest.Context("tasks", null, null, null, extra), null, null, null, null, null, null);
+                new AiChatRequest.Context("tasks", null, null, null, null, extra), null, null, null, null, null, null);
         try (com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable ignored =
                 com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L)) {
             this.service.chat(runId, request, this.registry.of(runId));

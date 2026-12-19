@@ -102,13 +102,6 @@ public final class ReadinessProbeRunner implements AutoCloseable {
         this.executor.allowCoreThreadTimeOut(true);
     }
 
-    /**
-     * 缺省装配（2s / 4 线程 / 队列 8）：测试与无配置场景用。
-     */
-    public static ReadinessProbeRunner defaults() {
-        return new ReadinessProbeRunner(DEFAULT_THREADS, DEFAULT_QUEUE_CAPACITY, DEFAULT_TIMEOUT);
-    }
-
     public Duration timeout() {
         return this.timeout;
     }

@@ -199,7 +199,7 @@ class ToolResultShrinkTest {
 			calls.add(new AssistantMessage.ToolCall(id, "function", "list_tasks", "{}"));
 			responses.add(new ToolResponseMessage.ToolResponse(id, "list_tasks",
 					ToolResultEnvelope.of(com.example.configmgr.ai.tool.ToolOutcome.OK, null, message, "{}")
-						.toModelJson(null, "list_tasks")));
+						.toModelJsonWith(ToolResultLimiter.Truncation.untouched(message))));
 		}
 		history.add(AssistantMessage.builder().toolCalls(calls).build());
 		history.add(ToolResponseMessage.builder().responses(responses).build());

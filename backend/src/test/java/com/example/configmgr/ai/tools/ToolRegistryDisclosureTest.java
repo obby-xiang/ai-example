@@ -239,7 +239,10 @@ class ToolRegistryDisclosureTest {
 
     @Test
     void everyRegisteredCallbackHasMetadataAndScope() {
-        for (var callback : toolRegistry.allCallbacks()) {
+        List<ToolCallback> callbacks = toolRegistry.forContext(
+                AiContext.of("tasks", "EXPORT", "EXPORT", 1L, Map.of()));
+        assertThat(callbacks).hasSize(toolRegistry.registeredCount());
+        for (var callback : callbacks) {
             String name = callback.getToolDefinition().name();
             assertThat(toolRegistry.getMeta(name)).as("%s 必须有元数据", name).isNotNull();
             assertThat(toolRegistry.getMeta(name).getScopePatterns()).as("%s 必须有 scope", name).isNotEmpty();

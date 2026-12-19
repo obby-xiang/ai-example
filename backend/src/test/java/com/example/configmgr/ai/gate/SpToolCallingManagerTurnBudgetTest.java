@@ -1077,7 +1077,7 @@ class SpToolCallingManagerTurnBudgetTest {
 			calls.add(new AssistantMessage.ToolCall("old-" + i, "function", TOOL, "{}"));
 			responses.add(new ToolResponseMessage.ToolResponse("old-" + i, TOOL,
 					ToolResultEnvelope.of(ToolOutcome.OK, null, "旧结果 " + i + "：" + "大".repeat(5_990), "{}")
-						.toModelJson(null, TOOL)));
+						.toModelJson(new ToolResultLimiter(new AiProperties()), TOOL)));
 		}
 		out.add(AssistantMessage.builder().toolCalls(calls).build());
 		out.add(ToolResponseMessage.builder().responses(responses).build());
@@ -1095,7 +1095,7 @@ class SpToolCallingManagerTurnBudgetTest {
 			calls.add(new AssistantMessage.ToolCall("old-" + i, "function", TOOL, "{}"));
 			responses.add(new ToolResponseMessage.ToolResponse("old-" + i, TOOL,
 					ToolResultEnvelope.of(ToolOutcome.OK, null, "旧结果 " + i + "：" + "大".repeat(5_990), "{}")
-						.toModelJson(null, TOOL)));
+						.toModelJson(new ToolResultLimiter(new AiProperties()), TOOL)));
 		}
 		out.add(AssistantMessage.builder().toolCalls(calls).build());
 		out.add(ToolResponseMessage.builder().responses(responses).build());

@@ -1,5 +1,6 @@
 package com.example.configmgr.ai.tools;
 
+import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolRegistry;
 import com.example.configmgr.ai.tool.ToolSchemaNormalizer;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -31,9 +32,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * "披露 GF 的页面整轮失败、所有 HITL 卡不可达"。
  *
  * <p>
- * 故这里把"根可解析"抬成<b>全量登记工具的硬不变量</b>：遍历 {@link ToolRegistry#allCallbacks()}
- * （不是披露子集 —— 该不变量与页面/任务上下文无关），对每一条 {@code #/...} 形态的 {@code $ref}
- * 按 JSON Pointer 在整份文档里解析，缺一个就红。修复走
+ * 故这里把"根可解析"抬成<b>全量登记工具的硬不变量</b>：经唯一披露入口
+ * {@link ToolRegistry#forContext} 取覆盖全部已声明 scope 的上下文，并用
+ * {@link ToolRegistry#registeredCount()} 锁定遍历数与登记数一致；对每一条 {@code #/...}
+ * 形态的 {@code $ref} 按 JSON Pointer 在整份文档里解析，缺一个就红。修复走
  * {@code ToolSchemaNormalizer}（参数级 {@code $defs} 提升到文档根），不在受害者工具里做症状压制。
  */
 @SpringBootTest
@@ -60,7 +62,8 @@ class ToolSchemaRefIntegrityTest {
 
     @Test
     void everyRefResolvesAgainstDocumentRootForAllRegisteredTools() throws Exception {
-        List<ToolCallback> callbacks = toolRegistry.allCallbacks();
+        List<ToolCallback> callbacks = toolRegistry.forContext(
+                AiContext.of("tasks", "EXPORT", "EXPORT", 1L, Map.of()));
         assertThat(callbacks)
                 .as("全量登记工具（遍历口径必须与 registeredCount 一致，防止空跑假绿）")
                 .hasSize(toolRegistry.registeredCount())

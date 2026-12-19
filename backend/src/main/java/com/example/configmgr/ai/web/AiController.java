@@ -1383,17 +1383,6 @@ public class AiController {
     // ── reattach / 发现 / 续跑 ──────────────────────────────────────────────
 
     /**
-     * reattach 的<b>无响应句柄</b>重载（测试/内部直调）：等于"不写 archiveTrimmed 头"的那条路径。
-     *
-     * <p>为什么留这个重载：既有用例直接 {@code controller.events(runId, lastSeq)} 断言状态与语义
-     * （park 收流、准备中、未知轮），加响应头不应迫使它们全部改签名。响应头是<b>纯增量</b>：
-     * 直调路径不写头，HTTP 路径（带 {@link HttpServletResponse}）写头。
-     */
-    public ResponseEntity<?> events(String runId, Long lastSeq) {
-        return events(runId, lastSeq, null);
-    }
-
-    /**
      * 重挂进行中（或刚结束）那一轮的流：先回放外置的状态类帧，再续接实时帧。
      * 挂起态外置的直接收益 —— 进程死亡后重挂仍能看到"这一轮挂在哪、谁在等什么"。
      *

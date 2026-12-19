@@ -39,7 +39,7 @@ class ReadinessProbeTimeoutTest {
 		ReadinessProbe blocked = blocking("storage", never);
 		ReadinessProbe fast = up("db");
 
-		ReadinessService service = new ReadinessService(List.of(blocked, fast));
+		ReadinessService service = new ReadinessService(List.of(blocked, fast), null, defaultRunner());
 
 		long startedAt = System.nanoTime();
 		ReadinessService.Snapshot snapshot = assertTimeoutPreemptively(Duration.ofSeconds(10), service::check);
@@ -62,7 +62,7 @@ class ReadinessProbeTimeoutTest {
 				blocking("db", never),
 				blocking("storage", never),
 				blocking("seed", never),
-				blocking("redis", never)));
+				blocking("redis", never)), null, defaultRunner());
 
 		long startedAt = System.nanoTime();
 		ReadinessService.Snapshot snapshot = assertTimeoutPreemptively(Duration.ofSeconds(10), service::check);
@@ -93,7 +93,7 @@ class ReadinessProbeTimeoutTest {
 				return ProbeResult.up("ok");
 			}
 		};
-		ReadinessService service = new ReadinessService(List.of(counting));
+		ReadinessService service = new ReadinessService(List.of(counting), null, defaultRunner());
 		service.markDraining();
 
 		ReadinessService.Snapshot snapshot = service.check();
@@ -104,6 +104,11 @@ class ReadinessProbeTimeoutTest {
 	}
 
 	// ---------- helpers ----------
+
+	private static ReadinessProbeRunner defaultRunner() {
+		return new ReadinessProbeRunner(ReadinessProbeRunner.DEFAULT_THREADS,
+				ReadinessProbeRunner.DEFAULT_QUEUE_CAPACITY, ReadinessProbeRunner.DEFAULT_TIMEOUT);
+	}
 
 	private static ReadinessProbe up(String name) {
 		return new ReadinessProbe() {

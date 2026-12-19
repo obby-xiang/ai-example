@@ -396,7 +396,7 @@ final class PurgeFailureScenario {
 			SessionGate gate = new SessionGate(support.redis, support.aiProperties);
 			AiSessionPurgeService purge = new AiSessionPurgeService(support.redis, runStore, gate,
 					new CancellationRegistry(support.redis, support.aiProperties), memory,
-					guard, pending, support.aiProperties, Duration.ZERO);
+					guard, pending, support.aiProperties);
 			return new PurgeFixture(runStore, purge, pending, guard, memory, leases, gate);
 		}
 

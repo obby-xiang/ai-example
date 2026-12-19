@@ -117,20 +117,6 @@ public class ReadinessService {
     }
 
     /**
-     * 测试/极简装配用：无 AI 能力段，用缺省探测执行器（2s / 4 线程 / 队列 8）。
-     */
-    public ReadinessService(List<ReadinessProbe> probes) {
-        this(probes, null, ReadinessProbeRunner.defaults());
-    }
-
-    /**
-     * 测试用：无 AI 能力段 + 指定执行器（超时/饱和用例）。
-     */
-    public ReadinessService(List<ReadinessProbe> probes, ReadinessProbeRunner runner) {
-        this(probes, null, runner);
-    }
-
-    /**
      * 关闭开始：后续 ready 一律 503（幂等、终态）。先写 {@code drainingSince} 再对读方可见。
      */
     public void markDraining() {

@@ -34,7 +34,7 @@ import static org.mockito.Mockito.when;
  * M8：续跑重建的 {@code role:tool} 模型文本必须与首轮<b>同形</b>（统一信封 JSON）。
  *
  * <p>首轮由 {@code SpToolCallingManager} 用
- * {@code ToolResultEnvelope.of(outcome, code, message, arguments).toModelJson(limiter)} 回填；
+ * {@code ToolResultEnvelope.of(outcome, code, message, arguments).toModelJson(limiter, toolName)} 回填；
  * 续跑（{@code ResumeService}）若只回填 {@code resultText} 原文，模型会看到两种历史形态 ——
  * 同一轮里前半段是信封、后半段是纯文本，工具结果口径随之漂移。
  *

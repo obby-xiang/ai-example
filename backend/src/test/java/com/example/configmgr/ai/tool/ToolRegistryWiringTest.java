@@ -14,6 +14,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Lazy;
 
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -81,7 +82,8 @@ class ToolRegistryWiringTest {
         assertThat(meta.getScopePatterns()).containsExactly("task:EXPORT/EXPORT");
         assertThat(meta.getRiskLevel()).isEqualTo(ToolMeta.RiskLevel.DANGER);
         assertThat(meta.getChannel()).isEqualTo(ToolMeta.Channel.BACKEND);
-        List<String> callbackNames = registry.allCallbacks().stream()
+        List<String> callbackNames = registry.forContext(
+                        AiContext.of("tasks", "EXPORT", "EXPORT", 1L, Map.of())).stream()
                 .map(callback -> callback.getToolDefinition().name())
                 .toList();
         assertThat(callbackNames).containsExactly("proxied_tool");

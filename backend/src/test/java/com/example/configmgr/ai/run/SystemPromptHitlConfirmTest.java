@@ -228,7 +228,7 @@ class SystemPromptHitlConfirmTest {
 
 	private String runTurnAndCaptureSystemText() {
 		AiChatRequest request = new AiChatRequest(SESSION_ID, "请帮我导出",
-				new AiChatRequest.Context("export", "EXPORT", "SELECT_DEFS", TASK_ID, Map.of()), null,
+				new AiChatRequest.Context("export", "EXPORT", "SELECT_DEFS", TASK_ID, null, Map.of()), null,
 				null, null, null, null, null);
 		SseChatEmitter out = this.registry.of(RUN_ID);
 		FrameWire wire = FrameWire.attachTo(out);

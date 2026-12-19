@@ -676,7 +676,7 @@ class AiControllerHistoryPayloadTest {
 	void wrappedModelSideEnvelopeIsReducedToMessageInHistory() throws Exception {
 		// L-70：生产记忆是 toModelJson 的产物（声明 + <tool_result> 外壳 + 信封 JSON）。
 		String modelJson = com.example.configmgr.ai.tool.ToolResultEnvelope.ok("导入作业已启动", "{}")
-			.toModelJson((com.example.configmgr.ai.tool.ToolResultLimiter) null);
+			.toModelJson(new com.example.configmgr.ai.tool.ToolResultLimiter(new AiProperties()), "create_task");
 		ToolResponseMessage toolResponse = ToolResponseMessage.builder()
 			.responses(List.of(new ToolResponseMessage.ToolResponse("tc-1", "create_task", modelJson)))
 			.build();

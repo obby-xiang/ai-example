@@ -156,7 +156,7 @@ class AiControllerChatGateTest {
 	@Test
 	void unknownPageIsDowngradedInsteadOfRejected() {
 		AiChatRequest.Context context = new AiChatRequest.Context("<script>alert(1)</script>", null, null, null,
-				null);
+				null, null);
 
 		ResponseEntity<?> response = this.controller.chat(new AiChatRequest(SESSION, "当前在哪一页？", context, null, null, null, null, null, null));
 

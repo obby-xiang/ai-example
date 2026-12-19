@@ -67,13 +67,6 @@ public record AiChatRequest(@JsonProperty("sessionId") String sessionId,
                           @JsonProperty("taskStatus") String taskStatus,
                           @JsonProperty("extra") Map<String, Object> extra) {
 
-        /**
-         * 兼容构造器：{@code taskStatus} 之前的调用点（含测试）无需改动。
-         */
-        public Context(String page, String taskType, String step, Long taskId, Map<String, Object> extra) {
-            this(page, taskType, step, taskId, null, extra);
-        }
-
         @Override
         public String toString() {
             return "Context[taskId=" + this.taskId + "]";

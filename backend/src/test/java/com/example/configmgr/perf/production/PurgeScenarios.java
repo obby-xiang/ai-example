@@ -290,7 +290,7 @@ final class PurgeScenarios {
 		AiSessionPurgeService purge = new AiSessionPurgeService(support.redis, runStore,
 				new SessionGate(support.redis, support.aiProperties), new CancellationRegistry(support.redis,
 						support.aiProperties), memory, guard, pending,
-				support.aiProperties, Duration.ZERO);
+				support.aiProperties);
 		return new Fixture(runStore, purge, pending, guard, memory, leases);
 	}
 

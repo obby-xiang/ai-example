@@ -317,6 +317,81 @@
           "reason": "逐 hunk 复核最终暂存 2 文件 + ledger：git apply --check --cached 与 apply --cached EXIT 0；staged 2 文件 diff 与 DIFF.patch 逐字节一致（sha256 18c20ba0...）；git diff --cached --check EXIT 0；v4 covered=1（frontend/src/utils/frontend-tools.ts），frontend/tests/frontend-tool-outcome.spec.ts 作为测试 excluded，ledger 排除；26 文件/283 tests baseline/final 均 Test Files 15 failed | 11 passed、Tests 56 failed | 227 passed、exit 1 非全绿，56 条失败 ID 两份 SHA-256 均 7a5bf8e2...、diff 0 字节；目标 frontend-tool-outcome.spec.ts 11/11；typecheck/lint/build exit 0；主仓既有 248 项 dirty/未跟踪快照前后 248/248 OK；独立 DeepSeek agent-1738 与 K3.1 Pro agent-1967 均 APPROVED 全 0；全量前端/后端测试、E2E/浏览器、真实服务/Redis/模型、package/clean/CI、提交后回归 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:047e9e8092770fd2a828fe65dfc35852d6ce6f591a2a866f71ae281f7e412766",
+      "status": "reviewed",
+      "reason": "C1 后端无消费者删除提交门禁：当前日期 2026-12-19 同日追加记录（当前 ledger 既有 3 条 2026-12-19 记录为父逻辑历史严格前缀，本条追加为同日第 4 条；archiveIndex 保持 32 条、最后为 2026-12-18 count=22，历史归档字节未改，同日无需新增归档）。对已 APPROVED 的 DIFF.patch（40 文件 = 7 个 backend 生产文件 + 33 个 backend 测试文件，149+/188-，111 hunks，DIFF.patch sha256 879796e8618461b09d3ae8ad6ce262ef76cf42c101e48dc205ad1d13bfdc9528、DIFF.stat sha256 e33cda7c8340db21b356474a3b6850a7e9603d4a58a71a7e9893642fc3cdbf83）在主仓 index 先 git apply --check --cached EXIT 0 再 git apply --cached EXIT 0 精确暂存，未使用 git add -A/.；主仓 HEAD c9c0a180170a81c0bed2e2b1809a7174e6aa4f8d=origin/main；暂存 40 文件 + 强制 ledger，暂存后目标 40 文件 hunk 内容与 DIFF.patch 逐 hunk 一致（仅两个并发交集测试文件的 index 新 blob 哈希及 C1-only 新行号偏移因 dirty worktree 上下文而异，已核对无任何 C3 hunk/symbol）；git diff --cached --check EXIT 0；v4 covered 仅 7 个 backend 生产文件，33 个测试文件 excluded，ledger 自身排除，specChanges=[]。删除内容：V1 删除 AiChatRequest.Context 五参兼容构造器（保留 canonical 六组件与 Jackson），25 处测试调用迁六参；V3 删除 ReadinessService 1/2 参测试构造器与 ReadinessProbeRunner.defaults()（保留 @Autowired 3 参、健康包 4 参可控时钟与 (int,int,Duration) 构造器及 DEFAULT_THREADS=4/DEFAULT_QUEUE_CAPACITY=8/DEFAULT_TIMEOUT=2s），测试迁到现有 3 参/defaultRunner 局部 helper 或 inline 常量；V4 删除 ToolRegistry.allCallbacks()（保留 forContext/registeredCount），3 个测试迁到 forContext 最大上下文并加 hasSize(registeredCount()) 防漏测；V5 删除 AiSessionPurgeService 九参测试构造器（保留 @Autowired 八参与 activeWait=DEFAULT_ACTIVE_WAIT=1500ms），6 文件 9 处测试改八参并移除 serviceWithActiveWait，4 个定时用例走生产 1500ms 默认窗口，37/37 通过且耗时 2.141s→9.785s；V7 删除 AiController.events(String,Long) 二参重载（保留三参 @GetMapping 与 response==null 安全路径），5 文件 13 处测试改三参传 null；V8 删除 ToolResultEnvelope 一参 toModelJson 与 limiter==null 分支，测试 null 调用迁移到非空默认 limiter 或既有 toModelJsonWith(Truncation.untouched)，并记录外部/未来 null limiter 由不裁剪变 NPE 的非生产边界变化；V2 LogRateLimits.clear() 与 V6 LeaseService 四参测试构造器保留未动；未新增生产 API/依赖/兼容桥；无当前生产行为变化。3 项非阻断 Minor 已由独立审查记录并保留：Minor-1 ToolResultEnvelope.java:269-295 原一参 Javadoc 删除方法后仍保留为未附着连续注释（不影响编译/运行）；Minor-2 施工报告把实际 37 个测试类误写为 36 个（tests-list/日志实际 37 类 385 tests，本记录按真实 37 类记录）；Minor-3 施工报告 V8 处“所有受影响测试可编译并运行”表述过宽，实际 37 类已运行，ResumeEnvelopeShapeTest 仅 Javadoc 注释变更、3 个 perf/production 场景仅编译未运行。验证证据（施工与独立审查既有日志，提交门禁未重跑）：37 个测试类/385 tests，baseline 与 final 均 Tests run: 385, Failures: 47, Errors: 21, Skipped: 0、exit 1（非全绿），完整失败 ID 64 条两份 SHA-256 均 8477fb3f8ca3ce579dbcd75f13513c803407939f496695d62593577a48fc6b16、cmp 一致、12-failed-ids.diff 0 字节；V5 AiSessionPurgeServiceTest baseline/final 均 37 run/0F/0E（2.141s→9.785s，符合 1500ms 默认窗口）；test-compile 实际编译 391 main + 899 test 源文件 exit 0 BUILD SUCCESS；最终生产 compile exit 0；Checkstyle exit 0、You have 0 Checkstyle violations；PMD 7.29.0 pmd:pmd exit 0、pmd:check exit 1 非全绿、43 条全部 ReturnEmptyCollectionRatherThanNull；7 个生产文件已执行 IDEA Reformat 返回 ok，测试未格式化；04/06 final-tests 为并发 target 污染日志已如实排除不作结论；独立 DeepSeek 静态审查 agent-1734 APPROVED（Critical/Important=0、Minor=3 非阻断），独立 K3.1 Pro 终审 agent-1970 APPROVED（SPEC_PASS/QUALITY_PASS=PASS，Critical/Important=0、Minor=3 非阻断）；白名单 logs/00-whitelist.txt 40 行 sha256 193504a2ec3ff124ec024054ef97147a7a7930504b4f1e0d4ce62d3098abd923、变更前/后逐文件哈希集合 532a7b62.../74afae33...；主仓既有 249 项 dirty/未跟踪快照暂存前后 249/249 OK 未触碰，未夹带 C2/C3/C4 后端或前端修改、两个共享文件的 C3 迁移 hunks、主仓 dirty、dist 或未跟踪项；全量后端测试、前端测试/构建、perf 场景执行、真实服务/Redis/Cluster/模型、浏览器 E2E、IDEA Inspect、package/clean/CI、提交后回归均 NOT_RUN。",
+      "reviewedAt": "2026-12-19T11:06:42+08:00",
+      "reviewer": "agent-370 / DeepSeek/deepseek-flash（提交门禁执行者；独立 DeepSeek 静态审查 agent-1734 APPROVED，独立 K3.1 Pro 终审 agent-1970 APPROVED，3 Minor 非阻断）",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/AiSessionPurgeService.java",
+          "status": "checked",
+          "reason": "V5 删除九参测试构造器；@Autowired 八参构造器直接初始化原八字段，properties 保持 ObjectUtils.getIfNull，activeWait 直接赋 DEFAULT_ACTIVE_WAIT=1500ms；保留 Duration 其他常量/方法，无新增生产 API，无当前生产行为变化。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolRegistry.java",
+          "status": "checked",
+          "reason": "V4 删除无生产消费者的 allCallbacks() 及 Javadoc；保留 forContext/getCallback/registeredCount 唯一生产披露入口，无新增 API/依赖。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolResultEnvelope.java",
+          "status": "checked",
+          "reason": "V8 删除一参 toModelJson 与三参 limiter==null 诊断分支，三参直接 limiter.forModel；更新 @param limiter 注释，二/三参签名、record JSON 组件、toModelJsonWith 不变；生产 5 处调用均传非空注入 limiter。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiChatRequest.java",
+          "status": "checked",
+          "reason": "V1 删除 Context 五参兼容构造器及注释；保留 canonical 六组件 record、taskStatus 与 toString，Jackson 反序列化不变；生产重建路径仍为 ContextFieldGate 六参。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiController.java",
+          "status": "checked",
+          "reason": "V7 删除 events(String,Long) 二参重载及 Javadoc；保留三参 @GetMapping 与 writeArchiveTrimHeaders(response,replay) 的 response==null 安全路径。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/health/ReadinessProbeRunner.java",
+          "status": "checked",
+          "reason": "V3 删除 defaults()；保留 public (int,int,Duration) 构造器与 DEFAULT_THREADS=4/DEFAULT_QUEUE_CAPACITY=8/DEFAULT_TIMEOUT=2s 常量及 ReadinessRunnerConfig/ReadinessProperties 生产装配。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/health/ReadinessService.java",
+          "status": "checked",
+          "reason": "V3 删除 1 参/2 参测试构造器；保留 @Autowired 3 参与 package-private 4 参可控时钟入口，字段初始化不变，无当前生产行为变化。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "7 个生产文件仅删除无生产消费者的构造器/方法/重载与 null 诊断分支、同步注释；未新增或升级任何 Maven 依赖或 import、未引入新工具库/公共组件，测试迁移复用现有 ReadinessProbeRunner/forContext/toModelJsonWith 等能力。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "逐 hunk 复核 7 个生产文件：仅删除 V1/V3/V4/V5/V7/V8 指定公开/测试构造器、defaults()、allCallbacks()、events 二参与一参 toModelJson/limiter null 分支，并更新 @param limiter 注释；无新增生产 API/兼容桥，V5 activeWait 直接为既有默认 1500ms；7 生产文件 IDEA Reformat 返回 ok（仅 3 个非阻断 Minor 注释/报告精度）；test-compile 391+899 源文件 exit 0，Checkstyle exit 0、0 violations，PMD 43 条全部 ReturnEmptyCollectionRatherThanNull、pmd:check exit 1 非全绿。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "V5 删除九参构造器及测试 helper 不改生产异常/日志路径；V8 删除 limiter==null 分支后生产非空 limiter 路径无行为变化，外部/未来 null limiter 由不裁剪变 NPE 的边界已在 reason/IMPLEMENTATION 明确记录；其余生产文件无日志、异常类型或 catch 改动。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "删除项均无当前生产交互消费者：V1 保留六参 record，V3 保留 Spring 装配与就绪探针行为，V4 披露仍走 forContext，V5 activeWait 仍 1500ms，V7 保留三参事件入口与响应头行为，V8 生产输出不变；无前端/i18n/用户可见文案或交互契约变化。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "未改 Redis 键/TTL/Lua、SSE/JSON/HTTP 字段、数据库、状态机、超时、重试、锁或并发实现；V5 生产 activeWait 仍固定 DEFAULT_ACTIVE_WAIT=1500ms，V3 保留 health 4 参可控时钟入口，V8 单飞/截断生产路径传非空 limiter 不变。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批删除的均为无生产消费者构造器/方法/重载与 null 诊断分支，不涉及 UTF-8/Unicode 截断、字素簇、SSE 流解析、JSON 解析或分页游标处理，字符串与解析逻辑未改。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 复核最终暂存 40 文件 + ledger：git apply --check --cached 与 apply --cached EXIT 0；40 文件 = 7 生产 + 33 测试（149+/188-，111 hunks），暂存 hunk 内容与 DIFF.patch 逐项一致，两个并发交集测试文件不含 C3 hunk，V2/V6 与 C2/C3/C4 改动未夹带；git diff --cached --check EXIT 0；主仓既有 249 项 dirty/未跟踪快照前后 249/249 OK；37 类 385 tests baseline/final 均 385/47F/21E/0S、exit 1 非全绿，64 失败 ID 两份 SHA-256 8477fb3f...、diff 0 字节；V5 37/37 且 2.141s→9.785s；test-compile 391+899 exit 0、compile exit 0、Checkstyle 0 violations、PMD 43 非全绿；独立 DeepSeek agent-1734 与 K3.1 Pro agent-1970 均 APPROVED（Critical/Important=0，3 Minor 非阻断）；全量/前端/perf 执行/真实服务/Redis/模型/E2E/package/clean/CI/提交后回归 NOT_RUN。"
+        }
+      }
     }
   ]
 }

@@ -101,7 +101,7 @@ class AiControllerSseLifetimeTest {
 
 		// 重挂是 HTTP 数据面入口：生产里必然带身份（无上下文时归属复核 fail-closed）
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
-			ResponseEntity<?> response = this.controller.events("r-reattach", null);
+			ResponseEntity<?> response = this.controller.events("r-reattach", null, null);
 
 			assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
 			assertThat(((SseEmitter) response.getBody()).getTimeout()).isEqualTo(-1L);

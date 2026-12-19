@@ -50,7 +50,7 @@ class ReadinessServiceTest {
 				probe("db", ProbeResult.up("ok")),
 				redisProbe(true),
 				probe("storage", ProbeResult.up("/tmp/files")),
-				probe("seed", ProbeResult.up(Map.of("base", "DONE", "glm", "DONE")))));
+				probe("seed", ProbeResult.up(Map.of("base", "DONE", "glm", "DONE")))), null, defaultRunner());
 
 		ReadinessService.Snapshot snapshot = service.check();
 
@@ -68,7 +68,7 @@ class ReadinessServiceTest {
 				probe("db", ProbeResult.up("ok")),
 				redisProbe(false),
 				probe("storage", ProbeResult.up("/tmp/files")),
-				probe("seed", ProbeResult.up("ok"))));
+				probe("seed", ProbeResult.up("ok"))), null, defaultRunner());
 
 		ReadinessService.Snapshot snapshot = service.check();
 
@@ -104,7 +104,7 @@ class ReadinessServiceTest {
 				probe("db", ProbeResult.up("ok")),
 				redisProbe(true),
 				probe("seed", ProbeResult.up("ok")),
-				metrics));
+				metrics), null, defaultRunner());
 
 		ReadinessService.Snapshot snapshot = service.check();
 
@@ -122,7 +122,8 @@ class ReadinessServiceTest {
 					probe("db", "db".equals(hard) ? ProbeResult.down("down") : ProbeResult.up("ok")),
 					redisProbe(true),
 					probe("storage", "storage".equals(hard) ? ProbeResult.down("down") : ProbeResult.up("ok")),
-					probe("seed", "seed".equals(hard) ? ProbeResult.down("播种中") : ProbeResult.up("ok"))));
+					probe("seed", "seed".equals(hard) ? ProbeResult.down("播种中") : ProbeResult.up("ok"))),
+					null, defaultRunner());
 
 			ReadinessService.Snapshot snapshot = service.check();
 
@@ -139,7 +140,7 @@ class ReadinessServiceTest {
 				probe("db", ProbeResult.up("ok")),
 				probe("redis", ProbeResult.down("模拟的非 Redis 实现")),
 				probe("storage", ProbeResult.up("ok")),
-				probe("seed", ProbeResult.up("ok"))));
+				probe("seed", ProbeResult.up("ok"))), null, defaultRunner());
 
 		ReadinessService.Snapshot snapshot = service.check();
 
@@ -162,7 +163,7 @@ class ReadinessServiceTest {
 			}
 		};
 
-		ReadinessService.Snapshot snapshot = new ReadinessService(List.of(boom)).check();
+		ReadinessService.Snapshot snapshot = new ReadinessService(List.of(boom), null, defaultRunner()).check();
 
 		assertThat(snapshot.ready()).isFalse();
 		assertThat(down(snapshot)).containsExactly("db");
@@ -183,7 +184,7 @@ class ReadinessServiceTest {
 			}
 		};
 
-		ReadinessService.Snapshot snapshot = new ReadinessService(List.of(nullResult)).check();
+		ReadinessService.Snapshot snapshot = new ReadinessService(List.of(nullResult), null, defaultRunner()).check();
 
 		assertThat(snapshot.ready()).isFalse();
 		assertThat(down(snapshot)).containsExactly("storage");
@@ -203,7 +204,7 @@ class ReadinessServiceTest {
 			}
 		};
 
-		ReadinessService.Snapshot snapshot = new ReadinessService(List.of(nameless)).check();
+		ReadinessService.Snapshot snapshot = new ReadinessService(List.of(nameless), null, defaultRunner()).check();
 
 		assertThat(snapshot.ready()).isFalse();
 		assertThat(down(snapshot)).as("null 名字不得进入 down 列表").containsExactly("unknown");
@@ -218,7 +219,7 @@ class ReadinessServiceTest {
 
 		ReadinessService service = new ReadinessService(
 				List.of(probe("db", ProbeResult.up("ok")), probe("seed", ProbeResult.up("ok"))),
-				singleProvider(configService), ReadinessProbeRunner.defaults());
+				singleProvider(configService), defaultRunner());
 
 		ReadinessService.Snapshot snapshot = service.check();
 
@@ -235,7 +236,7 @@ class ReadinessServiceTest {
 		when(configService.cachedAvailability()).thenThrow(new IllegalStateException("snapshot broken"));
 
 		ReadinessService service = new ReadinessService(List.of(probe("db", ProbeResult.up("ok"))),
-				singleProvider(configService), ReadinessProbeRunner.defaults());
+				singleProvider(configService), defaultRunner());
 
 		ReadinessService.Snapshot snapshot = service.check();
 
@@ -247,7 +248,8 @@ class ReadinessServiceTest {
 
 	@Test
 	void drainingTakesPrecedenceOverHealthyDependencies() {
-		ReadinessService service = new ReadinessService(List.of(probe("db", ProbeResult.up("ok"))));
+		ReadinessService service = new ReadinessService(List.of(probe("db", ProbeResult.up("ok"))), null,
+				defaultRunner());
 
 		service.markDraining();
 		ReadinessService.Snapshot snapshot = service.check();
@@ -262,7 +264,7 @@ class ReadinessServiceTest {
 
 	@Test
 	void markDrainingIsIdempotent() {
-		ReadinessService service = new ReadinessService(List.of());
+		ReadinessService service = new ReadinessService(List.of(), null, defaultRunner());
 
 		service.markDraining();
 		Object first = service.check().body().get("drainingSince");
@@ -273,7 +275,8 @@ class ReadinessServiceTest {
 
 	@Test
 	void missingAiServiceReportsNotWired() {
-		ReadinessService service = new ReadinessService(List.of(probe("db", ProbeResult.up("ok"))));
+		ReadinessService service = new ReadinessService(List.of(probe("db", ProbeResult.up("ok"))), null,
+				defaultRunner());
 
 		assertThat(aiCapability(service.check())).containsEntry("configured", false)
 				.containsEntry("reason", "not-wired");
@@ -301,7 +304,7 @@ class ReadinessServiceTest {
 			return new AiConfigService.Availability(true, "AI_AVAILABLE", null);
 		});
 		AtomicLong clock = new AtomicLong(0L);
-		ReadinessProbeRunner runner = ReadinessProbeRunner.defaults();
+		ReadinessProbeRunner runner = defaultRunner();
 		try {
 			ReadinessService service = serviceWithClock(List.of(db), configService, runner, clock);
 			ReadinessService.Snapshot first = service.check();
@@ -426,7 +429,7 @@ class ReadinessServiceTest {
 			return new AiConfigService.Availability(true, "AI_AVAILABLE", null);
 		});
 		AtomicLong clock = new AtomicLong(0L);
-		ReadinessProbeRunner runner = ReadinessProbeRunner.defaults();
+		ReadinessProbeRunner runner = defaultRunner();
 		try {
 			ReadinessService service = serviceWithClock(List.of(db), configService, runner, clock);
 			assertThat(service.check().ready()).isTrue();
@@ -644,7 +647,7 @@ class ReadinessServiceTest {
 			return new AiConfigService.Availability(true, "AI_AVAILABLE", null);
 		});
 		AtomicLong clock = new AtomicLong(0L);
-		ReadinessProbeRunner runner = ReadinessProbeRunner.defaults();
+		ReadinessProbeRunner runner = defaultRunner();
 		ExecutorService pool = Executors.newFixedThreadPool(2);
 		CountDownLatch followerStarted = new CountDownLatch(1);
 		try {
@@ -733,7 +736,7 @@ class ReadinessServiceTest {
 			return new AiConfigService.Availability(true, "AI_AVAILABLE", null);
 		});
 		AtomicLong clock = new AtomicLong(0L);
-		ReadinessProbeRunner runner = ReadinessProbeRunner.defaults();
+		ReadinessProbeRunner runner = defaultRunner();
 		ExecutorService pool = Executors.newFixedThreadPool(2);
 		CountDownLatch followerStarted = new CountDownLatch(1);
 		try {
@@ -850,7 +853,7 @@ class ReadinessServiceTest {
 			aiCalls.incrementAndGet();
 			return new AiConfigService.Availability(true, "AI_AVAILABLE", null);
 		});
-		ReadinessProbeRunner runner = ReadinessProbeRunner.defaults();
+		ReadinessProbeRunner runner = defaultRunner();
 		try {
 			ReadinessService service = new ReadinessService(List.of(db), singleProvider(configService), runner);
 			ReadinessService.Snapshot failed = service.check();
@@ -924,6 +927,11 @@ class ReadinessServiceTest {
 				.containsEntry("configured", false)
 				.containsEntry("code", "AI_UNAVAILABLE")
 				.containsEntry("degraded", false);
+	}
+
+	private static ReadinessProbeRunner defaultRunner() {
+		return new ReadinessProbeRunner(ReadinessProbeRunner.DEFAULT_THREADS,
+				ReadinessProbeRunner.DEFAULT_QUEUE_CAPACITY, ReadinessProbeRunner.DEFAULT_TIMEOUT);
 	}
 
 	private static ReadinessService serviceWithClock(List<ReadinessProbe> probes, AiConfigService service,

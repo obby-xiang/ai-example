@@ -40,7 +40,8 @@ class HealthEndpointTest {
 
 	@Test
 	void liveStays200WhileDraining() throws Exception {
-		ReadinessService service = new ReadinessService(List.of(probe("db", ProbeResult.up("ok"))));
+		ReadinessService service = new ReadinessService(List.of(probe("db", ProbeResult.up("ok"))), null,
+				defaultRunner());
 		service.markDraining();
 		MockMvc mvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(new HealthController(service)).build();
 
@@ -102,7 +103,8 @@ class HealthEndpointTest {
 
 	@Test
 	void readyIs503OnceDraining() throws Exception {
-		ReadinessService service = new ReadinessService(List.of(probe("db", ProbeResult.up("ok"))));
+		ReadinessService service = new ReadinessService(List.of(probe("db", ProbeResult.up("ok"))), null,
+				defaultRunner());
 		service.markDraining();
 		MockMvc mvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(new HealthController(service)).build();
 
@@ -133,7 +135,8 @@ class HealthEndpointTest {
 			}
 		};
 		MockMvc mvc = com.example.configmgr.testutil.AiJsonMockMvc
-				.standaloneSetup(new HealthController(new ReadinessService(List.of(failing)))).build();
+				.standaloneSetup(new HealthController(new ReadinessService(List.of(failing), null, defaultRunner())))
+				.build();
 
 		MvcResult result = mvc.perform(get("/health/ready"))
 				.andExpect(status().isServiceUnavailable())
@@ -158,7 +161,7 @@ class HealthEndpointTest {
 				return ProbeResult.up("ok");
 			}
 		};
-		ReadinessProbeRunner runner = ReadinessProbeRunner.defaults();
+		ReadinessProbeRunner runner = defaultRunner();
 		try {
 			ReadinessService service = new ReadinessService(List.of(counting), null, runner, () -> 0L);
 			MockMvc mvc = com.example.configmgr.testutil.AiJsonMockMvc
@@ -194,8 +197,13 @@ class HealthEndpointTest {
 
 	private static MockMvc mvc(ReadinessProbe... probes) {
 		return com.example.configmgr.testutil.AiJsonMockMvc
-				.standaloneSetup(new HealthController(new ReadinessService(List.of(probes))))
+				.standaloneSetup(new HealthController(new ReadinessService(List.of(probes), null, defaultRunner())))
 				.build();
+	}
+
+	private static ReadinessProbeRunner defaultRunner() {
+		return new ReadinessProbeRunner(ReadinessProbeRunner.DEFAULT_THREADS,
+				ReadinessProbeRunner.DEFAULT_QUEUE_CAPACITY, ReadinessProbeRunner.DEFAULT_TIMEOUT);
 	}
 
 	private static ReadinessProbe probe(String name, ProbeResult result) {

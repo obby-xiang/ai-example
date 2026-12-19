@@ -71,7 +71,7 @@ class AiSessionPurgeRunIndexResidueTest {
 
 	private final AiSessionPurgeService service = new AiSessionPurgeService(this.fake.redis, this.store, this.gate,
 			this.cancellations, this.memory, this.guard,
-			this.pendingStore, this.properties, Duration.ZERO);
+			this.pendingStore, this.properties);
 
 	private RequestContextUtils.SafeCloseable identity;
 
@@ -461,7 +461,7 @@ class AiSessionPurgeRunIndexResidueTest {
 
 	private AiSessionPurgeService serviceWith(RunStore runStore) {
 		return new AiSessionPurgeService(this.fake.redis, runStore, this.gate, this.cancellations, this.memory,
-				this.guard, this.pendingStore, this.properties, Duration.ZERO);
+				this.guard, this.pendingStore, this.properties);
 	}
 
 	private void seedBusinessKeys(String runId) {

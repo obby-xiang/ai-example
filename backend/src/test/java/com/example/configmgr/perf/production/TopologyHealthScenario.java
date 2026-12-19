@@ -164,8 +164,9 @@ final class TopologyHealthScenario {
 			RedisAvailability availability = new RedisAvailability(support.redis);
 			ReadinessProbe redisProbe = TopologyHealthScenarioSupport.redisProbe(availability);
 			ReadinessProbe dbProbe = TopologyHealthScenarioSupport.requiredUp("db");
-			try (ReadinessProbeRunner runner = ReadinessProbeRunner.defaults()) {
-				ReadinessService readiness = new ReadinessService(List.of(dbProbe, redisProbe), runner);
+			try (ReadinessProbeRunner runner = new ReadinessProbeRunner(ReadinessProbeRunner.DEFAULT_THREADS,
+					ReadinessProbeRunner.DEFAULT_QUEUE_CAPACITY, ReadinessProbeRunner.DEFAULT_TIMEOUT)) {
+				ReadinessService readiness = new ReadinessService(List.of(dbProbe, redisProbe), null, runner);
 				HealthController controller = new HealthController(readiness);
 				support.stage(dataset, "health_baseline_real_ping", () -> {
 					ResponseEntity<Map<String, Object>> response = controller.ready();

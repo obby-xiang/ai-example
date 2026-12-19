@@ -317,7 +317,7 @@ class AiSessionPurgeMemoryResidueTest {
 
 	private AiSessionPurgeService serviceWith(RedisChatMemoryRepository repository) {
 		return new AiSessionPurgeService(this.fake.redis, this.store, this.gate, this.cancellations, repository,
-				this.guard, this.pendingStore, this.properties, Duration.ZERO);
+				this.guard, this.pendingStore, this.properties);
 	}
 
 	private void seedMemory(String sessionId) {

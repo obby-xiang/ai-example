@@ -293,10 +293,6 @@ public record ToolResultEnvelope(@JsonProperty("ok") boolean ok, @JsonProperty("
      * 边界：SSE {@code tool_result} 帧与执行台账走 {@link #toJson()}（<b>不</b>加外壳、<b>不</b>中和，
      * 保留原文）；中和只为模型侧那一段定界服务。
      */
-    public String toModelJson(ToolResultLimiter limiter) {
-        return toModelJson(limiter, null);
-    }
-
     /**
      * 模型侧形态（分档版，G5）：按<b>工具名</b>取预算档
      * （{@code app.ai.result-budget.model.per-tool/default/fallback}），先裁剪再组装。
@@ -305,7 +301,7 @@ public record ToolResultEnvelope(@JsonProperty("ok") boolean ok, @JsonProperty("
      * 截断判定（{@link ToolResultLimiter.Truncation}）同时写进信封的五个统一字段；
      * 于是"模型看到的 message 被裁过"这件事在 JSON 里可读，而不是只藏在文本标记里。
      *
-     * @param limiter  裁剪器（null = 不裁剪，仅测试/诊断）
+     * @param limiter  裁剪器
      * @param toolName 工具名（null/空白 ⇒ 兜底档 8000）
      */
     public String toModelJson(ToolResultLimiter limiter, String toolName) {
@@ -322,9 +318,7 @@ public record ToolResultEnvelope(@JsonProperty("ok") boolean ok, @JsonProperty("
      * @param remainingChars 剩余窗口折算的字符额度（{@code <=0} = 没有窗口信息 ⇒ 只按配置档）
      */
     public String toModelJson(ToolResultLimiter limiter, String toolName, int remainingChars) {
-        ToolResultLimiter.Truncation truncation = limiter == null
-                ? ToolResultLimiter.Truncation.untouched(this.message)
-                : limiter.forModel(toolName, this.message, remainingChars);
+        ToolResultLimiter.Truncation truncation = limiter.forModel(toolName, this.message, remainingChars);
         return toModelJsonWith(truncation);
     }
 

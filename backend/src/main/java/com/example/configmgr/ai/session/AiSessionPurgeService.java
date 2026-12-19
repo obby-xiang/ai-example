@@ -233,17 +233,6 @@ public class AiSessionPurgeService {
     public AiSessionPurgeService(StringRedisTemplate redis, RunStore runStore, SessionGate sessionGate,
                                  CancellationRegistry cancellations, ChatMemoryRepository chatMemoryRepository,
                                  SessionPurgeGuard guard, SessionPurgePendingStore pendingStore, AiProperties properties) {
-        this(redis, runStore, sessionGate, cancellations, chatMemoryRepository,
-                guard, pendingStore, properties, DEFAULT_ACTIVE_WAIT);
-    }
-
-    /**
-     * 测试/特殊装配：可把活跃 run 的等待窗口设为 0（不 sleep）。
-     */
-    public AiSessionPurgeService(StringRedisTemplate redis, RunStore runStore, SessionGate sessionGate,
-                                 CancellationRegistry cancellations, ChatMemoryRepository chatMemoryRepository,
-                                 SessionPurgeGuard guard, SessionPurgePendingStore pendingStore, AiProperties properties,
-                                 Duration activeWait) {
         this.redis = redis;
         this.runStore = runStore;
         this.sessionGate = sessionGate;
@@ -252,7 +241,7 @@ public class AiSessionPurgeService {
         this.guard = guard;
         this.pendingStore = pendingStore;
         this.properties = ObjectUtils.getIfNull(properties, AiProperties::new);
-        this.activeWait = activeWait == null || activeWait.isNegative() ? Duration.ZERO : activeWait;
+        this.activeWait = DEFAULT_ACTIVE_WAIT;
     }
 
     // ── 对外结果 ────────────────────────────────────────────────────────────

@@ -62,8 +62,9 @@ class ReadinessDrainWindowTest {
                 return ProbeResult.up("SELECT 1 正常");
             }
         };
-        ReadinessProbeRunner runner = ReadinessProbeRunner.defaults();
-        ReadinessService readiness = new ReadinessService(List.of(upProbe), runner);
+        ReadinessProbeRunner runner = new ReadinessProbeRunner(ReadinessProbeRunner.DEFAULT_THREADS,
+                ReadinessProbeRunner.DEFAULT_QUEUE_CAPACITY, ReadinessProbeRunner.DEFAULT_TIMEOUT);
+        ReadinessService readiness = new ReadinessService(List.of(upProbe), null, runner);
         ConnectorCloser closer = new ConnectorCloser(readiness);
 
         try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
@@ -150,9 +151,10 @@ class ReadinessDrainWindowTest {
     void zeroDrainWindowReturnsImmediatelyAfterMarkingDraining() {
         ReadinessProperties properties = new ReadinessProperties();
         properties.setDrainWindow(Duration.ZERO);
-        ReadinessProbeRunner runner = ReadinessProbeRunner.defaults();
+        ReadinessProbeRunner runner = new ReadinessProbeRunner(ReadinessProbeRunner.DEFAULT_THREADS,
+                ReadinessProbeRunner.DEFAULT_QUEUE_CAPACITY, ReadinessProbeRunner.DEFAULT_TIMEOUT);
         try {
-            ReadinessService readiness = new ReadinessService(List.of(), runner);
+            ReadinessService readiness = new ReadinessService(List.of(), null, runner);
             ShutdownDrainGate gate = new ShutdownDrainGate(readiness, properties);
 
             long startedAt = System.nanoTime();

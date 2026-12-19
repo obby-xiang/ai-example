@@ -329,19 +329,6 @@ public class ToolRegistry implements SmartInitializingSingleton {
     }
 
     /**
-     * 全部已登记回调（只读快照，顺序 = 注册顺序）。
-     *
-     * <p>
-     * 披露面 {@link #forContext} 只给"当前上下文该看的子集"，无法用来遍历全量工具；
-     * 而 schema 级不变量（如 {@code $ref} 必须在文档根可解析，见
-     * {@code ToolSchemaRefIntegrityTest}）必须对<b>每一个</b>工具成立，与页面/任务无关。
-     * 故单独开一个只读入口，避免测试用反射摸私有表。
-     */
-    public List<ToolCallback> allCallbacks() {
-        return List.copyOf(callbackMap.values());
-    }
-
-    /**
      * 已登记工具总数（只读诊断面 {@code GET /api/ai/tools} 的对照值）。
      */
     public int registeredCount() {

@@ -464,7 +464,7 @@ class AiSessionPurgeServiceTest {
 		seedRun("run-a", SESSION_A, RunSnapshot.RUNNING);
 		when(this.fixture.gate.currentRunId(SESSION_A)).thenReturn("run-a");
 		RunStore spyStore = org.mockito.Mockito.spy(this.fixture.store);
-		AiSessionPurgeService service = serviceWithActiveWait(spyStore, Duration.ofMillis(220));
+		AiSessionPurgeService service = serviceWithStore(spyStore);
 
 		long startedAt = System.nanoTime();
 		AiSessionPurgeService.PurgeResult result = service.purge(SESSION_A, "test");
@@ -492,7 +492,7 @@ class AiSessionPurgeServiceTest {
 		int[] calls = {0};
 		org.mockito.Mockito.doAnswer(invocation -> calls[0]++ < 2 ? running : done)
 			.when(spyStore).get("run-a");
-		AiSessionPurgeService service = serviceWithActiveWait(spyStore, Duration.ofSeconds(2));
+		AiSessionPurgeService service = serviceWithStore(spyStore);
 
 		long startedAt = System.nanoTime();
 		AiSessionPurgeService.PurgeResult result = service.purge(SESSION_A, "test");
@@ -518,7 +518,7 @@ class AiSessionPurgeServiceTest {
 			}
 			throw new IllegalStateException("snapshot read failed");
 		}).when(spyStore).get("run-a");
-		AiSessionPurgeService service = serviceWithActiveWait(spyStore, Duration.ofMillis(120));
+		AiSessionPurgeService service = serviceWithStore(spyStore);
 
 		AiSessionPurgeService.PurgeResult result = service.purge(SESSION_A, "test");
 
@@ -536,7 +536,7 @@ class AiSessionPurgeServiceTest {
 		seedRun("run-a", SESSION_A, RunSnapshot.RUNNING);
 		when(this.fixture.gate.currentRunId(SESSION_A)).thenReturn("run-a");
 		RunStore spyStore = org.mockito.Mockito.spy(this.fixture.store);
-		AiSessionPurgeService service = serviceWithActiveWait(spyStore, Duration.ofSeconds(2));
+		AiSessionPurgeService service = serviceWithStore(spyStore);
 
 		long startedAt = System.nanoTime();
 		Thread.currentThread().interrupt();
@@ -547,7 +547,7 @@ class AiSessionPurgeServiceTest {
 				.as("awaitTerminal 捕获中断后必须恢复中断标志")
 				.isTrue();
 			assertThat(Duration.ofNanos(System.nanoTime() - startedAt))
-				.as("中断后必须提前返回而非等满 2s 窗口")
+				.as("中断后必须提前返回而非等满等待窗口")
 				.isLessThan(Duration.ofSeconds(1));
 			assertThat(result.complete()).isFalse();
 			assertThat(result.deferred()).hasSize(1);
@@ -627,15 +627,7 @@ class AiSessionPurgeServiceTest {
 	private AiSessionPurgeService serviceWithStore(RunStore runStore) {
 		return new AiSessionPurgeService(this.fixture.fake.redis, runStore, this.fixture.gate,
 				this.fixture.cancellations, this.fixture.memory,
-				this.fixture.guard, this.fixture.pendingStore, this.fixture.properties,
-				Duration.ZERO);
-	}
-
-	private AiSessionPurgeService serviceWithActiveWait(RunStore runStore, Duration activeWait) {
-		return new AiSessionPurgeService(this.fixture.fake.redis, runStore, this.fixture.gate,
-				this.fixture.cancellations, this.fixture.memory,
-				this.fixture.guard, this.fixture.pendingStore, this.fixture.properties,
-				activeWait);
+				this.fixture.guard, this.fixture.pendingStore, this.fixture.properties);
 	}
 
 	@Test
@@ -1359,7 +1351,7 @@ class AiSessionPurgeServiceTest {
 
 			this.service = new AiSessionPurgeService(this.fake.redis, this.store, this.gate, this.cancellations,
 					this.memory, this.guard, this.pendingStore,
-					this.properties, Duration.ZERO);
+					this.properties);
 		}
 
 	}
