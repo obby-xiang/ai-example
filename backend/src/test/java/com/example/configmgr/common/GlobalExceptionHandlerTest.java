@@ -74,6 +74,9 @@ class GlobalExceptionHandlerTest {
         LocaleContextHolder.resetLocaleContext();
         MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/x");
         assertNull(request.getHeader("Accept-Language"), "本用例的前提：无 Accept-Language 头");
+        Locale resolved = new WebI18nConfig().localeResolver().resolveLocale(request);
+        assertEquals(Locale.SIMPLIFIED_CHINESE, resolved, "无头请求由生产 resolver 固定解析为 zh-CN");
+        LocaleContextHolder.setLocale(resolved);
 
         ResponseEntity<?> response = handlerWithMessages().handleIllegalArg(
                 new IllegalArgumentException("字段编码不能为空"), request);
@@ -158,10 +161,41 @@ class GlobalExceptionHandlerTest {
         args.put("taskId", 7);
 
         ApiResponse<Object> body = factory.envelope(ErrorCodes.TASK_FINALIZED, "任务已终态", args,
-                Locale.SIMPLIFIED_CHINESE);
+                "ZH");
 
         args.put("taskId", 8);
         assertEquals(7, body.getArgs().get("taskId"));
+    }
+
+    /**
+     * 第 3 步：错误体工厂只接受显式字符串语言；ZH/EN 归一后映射到 messages_zh / messages_en，
+     * 不读取 LocaleContextHolder 或 JVM 默认语言。
+     */
+    @Test
+    void errorBodyFactoryUsesExplicitStringLanguageAndIgnoresJvmLocale() {
+        Locale.setDefault(Locale.ENGLISH);
+        LocaleContextHolder.resetLocaleContext();
+        var beans = new org.springframework.beans.factory.support.DefaultListableBeanFactory();
+        beans.registerSingleton(org.springframework.context.MessageSource.class.getName(), this.messageSource);
+        var factory = new ErrorBodyFactory(beans.getBeanProvider(org.springframework.context.MessageSource.class));
+
+        assertEquals("任务 #7 已终态",
+                factory.message(ErrorCodes.TASK_FINALIZED, "任务 #7 已终态", "ZH"));
+        assertEquals("任务 #7 已终态",
+                factory.message(ErrorCodes.TASK_FINALIZED, "任务 #7 已终态", "zh-CN"));
+        assertEquals("The task is finalized and can no longer change",
+                factory.message(ErrorCodes.TASK_FINALIZED, "任务 #7 已终态", "EN"));
+        assertEquals("The task is finalized and can no longer change",
+                factory.message(ErrorCodes.TASK_FINALIZED, "任务 #7 已终态", "en-US"));
+        assertEquals("任务 #7 已终态",
+                factory.message(ErrorCodes.TASK_FINALIZED, "任务 #7 已终态", "de-DE"));
+
+        ApiResponse<Object> envelope = factory.envelope(ErrorCodes.TASK_FINALIZED, "任务 #7 已终态",
+                Map.of(), "en-US");
+        assertEquals("The task is finalized and can no longer change", envelope.getMessage());
+        ProblemDetail problem = factory.problem(ErrorCodes.TASK_FINALIZED, HttpStatus.CONFLICT,
+                "任务 #7 已终态", null, "/api/definitions", "ZH");
+        assertEquals("任务 #7 已终态", problem.getDetail());
     }
 
     /**

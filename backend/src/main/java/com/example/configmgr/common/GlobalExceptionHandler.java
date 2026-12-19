@@ -172,13 +172,13 @@ public class GlobalExceptionHandler {
             HttpStatus.SERVICE_UNAVAILABLE,
             new StatusMessage("服务暂不可用，请稍后重试", "Service is temporarily unavailable; please retry later"));
 
-    private static String statusMessage(HttpStatus status, Locale locale) {
+    private static String statusMessage(HttpStatus status, String language) {
         StatusMessage message = STATUS_MESSAGES.get(status);
         if (message == null) {
-            return ErrorBodyFactory.isChinese(locale)
+            return ErrorBodyFactory.isChinese(language)
                     ? "请求无法完成" : "The request could not be completed";
         }
-        return ErrorBodyFactory.isChinese(locale) ? message.zh() : message.en();
+        return ErrorBodyFactory.isChinese(language) ? message.zh() : message.en();
     }
 
     private static Map<Class<? extends Throwable>, WebFamily> webFamilies() {
@@ -264,7 +264,7 @@ public class GlobalExceptionHandler {
                 HttpStatus resolved = HttpStatus.resolve(statusException.getStatusCode().value());
                 status = ObjectUtils.getIfNull(resolved, HttpStatus.INTERNAL_SERVER_ERROR);
                 code = codeOfStatus(status);
-                message = statusMessage(status, ErrorBodyFactory.requestLocale());
+                message = statusMessage(status, RequestContextUtils.currentLocale());
                 localizeByCode = false;
             }
             HttpHeaders headers = headersOf(e);
@@ -414,16 +414,16 @@ public class GlobalExceptionHandler {
     private ResponseEntity<?> respondInLocale(HttpStatus status, String code, String message,
                                               Map<String, Object> args, HttpServletRequest request, HttpHeaders headers,
                                               boolean localizeByCode) {
-        Locale locale = ErrorBodyFactory.requestLocale();
+        String language = RequestContextUtils.currentLocale();
         if (isProblemJsonWanted(request)) {
             ProblemDetail problem = bodyFactory.problem(code, status, message, args,
-                    request == null ? null : request.getRequestURI(), locale, localizeByCode);
+                    request == null ? null : request.getRequestURI(), language, localizeByCode);
             return ResponseEntity.status(status)
                     .headers(headers)
                     .contentType(MediaType.APPLICATION_PROBLEM_JSON)
                     .body(problem);
         }
-        ApiResponse<Object> body = bodyFactory.envelope(code, message, args, locale, localizeByCode);
+        ApiResponse<Object> body = bodyFactory.envelope(code, message, args, language, localizeByCode);
         return ResponseEntity.status(status).headers(headers).body(body);
     }
 

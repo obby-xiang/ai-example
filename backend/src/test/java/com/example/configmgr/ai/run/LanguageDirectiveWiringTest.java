@@ -6,6 +6,9 @@ import com.example.configmgr.ai.config.ProviderRuntime;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.session.AiSessionService;
+import com.example.configmgr.ai.tenant.RequestContext;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
+import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ContextBuilder;
 import com.example.configmgr.ai.tool.ToolRegistry;
@@ -27,10 +30,8 @@ import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.metadata.ChatGenerationMetadata;
 import org.springframework.ai.chat.metadata.ChatResponseMetadata;
-import org.springframework.context.i18n.LocaleContextHolder;
 
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -52,8 +53,9 @@ import static org.mockito.Mockito.when;
  * locale 写进提示词 —— 两条语言硬约束之外，<b>没有任何一处</b>能把界面语言带给模型。
  * 本类锁三段：
  * <ol>
- * <li><b>来源</b>：locale 由 {@code LocaleContextHolder} 提供（与错误体 {@code ErrorBodyFactory.requestLocale}
- * 同一个取值点；控制器在提交任务前把请求 locale 放到工作线程）；</li>
+ * <li><b>来源</b>：语言由 {@link RequestContextUtils#currentLocale()} 提供（项目运行上下文，
+ * 取值只有 {@code ZH}/{@code EN}；测试以 {@link RequestContextUtils#useContext(TenantUser, String)}
+ * 复现工作线程上的上下文）；</li>
  * <li><b>落地</b>：{@code chat()} 传给 {@code ChatClient.system(..)} 的系统消息**中**（工作区数据段之前）
  * 带「回答语言（本轮）」段，中/英两轮各给自己的目标语言；</li>
  * <li><b>回填</b>：语言段在轮次快照的系统消息里（{@link RunSnapshot#getMessageJson()} 首条），
@@ -74,6 +76,8 @@ class LanguageDirectiveWiringTest {
 	private static final String SESSION_ID = "s-language";
 
 	private static final String DIRECTIVE_HEADING = "回答语言（本轮）";
+
+	private static final TenantUser TEST_IDENTITY = new TenantUser(1L, 101L);
 
 	private final InMemoryRunStore store = spy(new InMemoryRunStore());
 
@@ -135,41 +139,54 @@ class LanguageDirectiveWiringTest {
 
 	@AfterEach
 	void tearDown() {
-		LocaleContextHolder.resetLocaleContext();
 		this.watchdogExecutor.shutdownNow();
 	}
 
 	@Test
 	void chineseRequestCarriesChineseDirective() {
-		String systemText = runTurnAndCaptureSystemText(RUN_ZH, Locale.SIMPLIFIED_CHINESE);
+		String systemText = runTurnAndCaptureSystemText(RUN_ZH, RequestContext.ZH);
 
 		assertThat(systemText).contains(DIRECTIVE_HEADING);
-		assertThat(systemText).as("默认中文：请求 locale 为中文时目标语言是中文").contains("默认用中文回答");
-		assertThat(systemText).doesNotContain("默认用英文回答");
+		assertThat(systemText).as("默认中文：请求语言为 ZH 时目标语言是中文")
+			.contains("当前 UI locale：ZH")
+			.contains("最终回退 ZH")
+			.doesNotContain("当前 UI locale：EN")
+			.doesNotContain("zh-CN")
+			.doesNotContain("en-US");
 	}
 
 	@Test
 	void englishRequestCarriesEnglishDirective() {
-		String systemText = runTurnAndCaptureSystemText(RUN_EN, Locale.US);
+		String systemText = runTurnAndCaptureSystemText(RUN_EN, RequestContext.EN);
 
 		assertThat(systemText).contains(DIRECTIVE_HEADING);
-		assertThat(systemText).as("A3-Y7：界面英文 ⇒ 本轮语言段的目标语言是英文").contains("默认用英文回答");
-		assertThat(systemText).as("语言段要点名来源，便于排障时对账 Accept-Language").contains("en-US");
+		assertThat(systemText).as("A3-Y7：界面英文 ⇒ 本轮语言段的目标语言是英文")
+			.contains("当前 UI locale：EN")
+			.contains("最终回退 ZH")
+			.doesNotContain("当前 UI locale：ZH")
+			.doesNotContain("zh-CN")
+			.doesNotContain("en-US");
 	}
 
 	@Test
 	void directiveProtectsInternalIdentifiersInBothLanguages() {
-		assertThat(runTurnAndCaptureSystemText(RUN_ZH, Locale.SIMPLIFIED_CHINESE))
-			.contains("工具名、参数名、错误码")
-			.contains("不得翻译");
-		assertThat(runTurnAndCaptureSystemText(RUN_EN, Locale.US))
-			.contains("工具名、参数名、错误码")
-			.contains("不得翻译");
+		assertThat(runTurnAndCaptureSystemText(RUN_ZH, RequestContext.ZH))
+			.contains("API/工具名")
+			.contains("错误码")
+			.contains("工具参数")
+			.contains("不翻译或改写")
+			.contains("不得本地化");
+		assertThat(runTurnAndCaptureSystemText(RUN_EN, RequestContext.EN))
+			.contains("API/工具名")
+			.contains("错误码")
+			.contains("工具参数")
+			.contains("不翻译或改写")
+			.contains("不得本地化");
 	}
 
 	@Test
 	void directiveIsHandedToTheRoundSnapshotForReplay() {
-		runTurnAndCaptureSystemText(RUN_EN, Locale.US);
+		runTurnAndCaptureSystemText(RUN_EN, RequestContext.EN);
 
 		// 快照拿到的就是"模型当时看到的那串消息"（ResumeService 据此重建续跑历史）；
 		// InMemoryRunStore 不落 messageJson，故在装配点取证（同一份 full 列表）。
@@ -177,7 +194,7 @@ class LanguageDirectiveWiringTest {
 		assertThat(systemText)
 			.as("回填/续跑读的是快照里的系统消息：语言段必须已经在里面，否则换线程后续跑会回落中文")
 			.contains(DIRECTIVE_HEADING)
-			.contains("默认用英文回答");
+			.contains("当前 UI locale：EN");
 	}
 
 	@Test
@@ -186,48 +203,43 @@ class LanguageDirectiveWiringTest {
 				new UserMessage("上一轮的问题"),
 				AssistantMessage.builder().content("上一轮的回答").build()));
 
-		runTurnAndCaptureSystemText(RUN_ZH, Locale.SIMPLIFIED_CHINESE);
+		runTurnAndCaptureSystemText(RUN_ZH, RequestContext.ZH);
 
 		List<Message> snapshotHistory = capturedSnapshotHistory(RUN_ZH);
 		assertThat(snapshotHistory).as("多轮回填：系统消息 + 记忆窗口 + 本轮用户消息").hasSize(4);
 		assertThat(snapshotHistory.get(0)).isInstanceOf(SystemMessage.class);
 		assertThat(((SystemMessage) snapshotHistory.get(0)).getText())
 			.as("记忆回放轮仍用本轮声明的语言")
-			.contains("默认用中文回答");
+			.contains("当前 UI locale：ZH");
 	}
 
 	/**
-	 * M-6（4B 独立评审）：英文连续两轮 —— 语言段每轮按**当轮** locale 重建，不会"第一轮英文、第二轮回中文"。
+	 * M-6（4B 独立评审）：英文连续两轮 —— 语言段每轮按**当轮**语言重建，不会"第一轮英文、第二轮回中文"。
 	 */
 	@Test
 	void englishTurnsStayEnglishAcrossTwoRounds() {
-		String first = runTurnAndCaptureSystemText(RUN_EN, Locale.US);
-		String second = runTurnAndCaptureSystemText(RUN_EN + "-2", Locale.US);
+		String first = runTurnAndCaptureSystemText(RUN_EN, RequestContext.EN);
+		String second = runTurnAndCaptureSystemText(RUN_EN + "-2", RequestContext.EN);
 
-		assertThat(first).contains("默认用英文回答");
-		assertThat(second).contains("默认用英文回答").doesNotContain("默认用中文回答");
+		assertThat(first).contains("当前 UI locale：EN");
+		assertThat(second).contains("当前 UI locale：EN").doesNotContain("当前 UI locale：ZH");
 	}
 
 	// ── 装配与取证 ──────────────────────────────────────────────────────────
 
-	private String runTurnAndCaptureSystemText(String runId, Locale locale) {
-		RunSnapshot snapshot = this.store.seedRun(runId, SESSION_ID);
-		snapshot.setContext(AiContext.empty().toMap());
-		this.store.save(snapshot);
-		clearInvocations(this.requestSpec);
+	private String runTurnAndCaptureSystemText(String runId, String language) {
+		try (RequestContextUtils.SafeCloseable ignored =
+				RequestContextUtils.useContext(TEST_IDENTITY, language)) {
+			RunSnapshot snapshot = this.store.seedRun(runId, SESSION_ID);
+			snapshot.setContext(AiContext.empty().toMap());
+			this.store.save(snapshot);
+			clearInvocations(this.requestSpec);
 
-		AiChatRequest request = new AiChatRequest(SESSION_ID, "你好",
-				new AiChatRequest.Context("chat", null, null, null, null, Map.of()), null, null, null, null, null, null);
-		SseChatEmitter out = this.registry.of(runId);
+			AiChatRequest request = new AiChatRequest(SESSION_ID, "你好",
+					new AiChatRequest.Context("chat", null, null, null, null, Map.of()), null, null, null, null, null, null);
+			SseChatEmitter out = this.registry.of(runId);
 
-		// 控制器在 HTTP 线程取请求 locale，提交任务时放到工作线程（见 AiController#chat）；
-		// 这里以同一取值点（LocaleContextHolder）复现工作线程上的上下文。
-		LocaleContextHolder.setLocale(locale);
-		try {
 			this.service.chat(runId, request, out);
-		}
-		finally {
-			LocaleContextHolder.resetLocaleContext();
 		}
 
 		ArgumentCaptor<String> systemText = ArgumentCaptor.forClass(String.class);
@@ -235,12 +247,13 @@ class LanguageDirectiveWiringTest {
 		return systemText.getValue();
 	}
 
-	/** 取本轮 {@code store.create(..)} 收到的完整历史（与 {@code RunSnapshot#messageJson} 同一份）。 */
+	/** 取本轮 {@code store.createWithReasoningEffort(..)} 收到的完整历史（与 {@code RunSnapshot#messageJson} 同一份）。 */
 	private List<Message> capturedSnapshotHistory(String runId) {
 		@SuppressWarnings("unchecked")
 		ArgumentCaptor<List<Message>> history = ArgumentCaptor.forClass(List.class);
-		verify(this.store).create(eq(runId), eq(SESSION_ID), any(AiContext.class), history.capture(),
-				any(MessageJsonCodec.class), any(), any(), any());
+		verify(this.store).createWithReasoningEffort(eq(runId), eq(SESSION_ID), any(AiContext.class), history.capture(),
+				any(MessageJsonCodec.class), any(), any(), any(), any(), any(), any(),
+				org.mockito.ArgumentMatchers.anyLong(), any());
 		return history.getValue();
 	}
 
@@ -264,8 +277,10 @@ class LanguageDirectiveWiringTest {
 	}
 
 	private ProviderRuntime runtime(String modelId) {
+		org.springframework.ai.openai.OpenAiChatOptions options =
+				org.springframework.ai.openai.OpenAiChatOptions.builder().model(modelId).build();
 		return new ProviderRuntime(7L, "deepseek", modelId, "http://placeholder", "/chat/completions",
-				"7|fp|u|p", null, null, this.chatModel, this.chatClient);
+				"7|fp|u|p", options, null, this.chatModel, this.chatClient);
 	}
 
 	private static ChatResponse chunk(String text) {

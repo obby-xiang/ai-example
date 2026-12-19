@@ -11,20 +11,19 @@ import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.session.SessionGate;
 import com.example.configmgr.common.ErrorBodyFactory;
+import com.example.configmgr.common.RequestLocaleAdapter;
+import com.example.configmgr.common.WebI18nConfig;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.memory.ChatMemoryRepository;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.context.support.ResourceBundleMessageSource;
 import org.springframework.core.env.Environment;
 import org.springframework.http.MediaType;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
-
-import java.util.Locale;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
@@ -64,7 +63,10 @@ class FrontendResultTooLargeTest {
 
 	private final ObjectMapper objectMapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
-	private final MockMvc mockMvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller()).build();
+	private final MockMvc mockMvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller())
+		.setLocaleResolver(new WebI18nConfig().localeResolver())
+		.addInterceptors(new RequestLocaleAdapter())
+		.build();
 
 	/** 上限的唯一来源：{@code app.ai.result-budget.callback.max-chars}（本批不新增第二把尺子）。 */
 	private final int limit = new AiProperties().getResultBudget().getCallback().getMaxChars();
@@ -393,31 +395,30 @@ class FrontendResultTooLargeTest {
 				org.mockito.ArgumentMatchers.eq(true), any(), org.mockito.ArgumentMatchers.isNull());
 	}
 
-	/** 非中文 locale 取 {@code messages_en} 的码级文案（双语补齐的可执行证据）。 */
+	/** 非中文语言取 {@code messages_en} 的码级文案（双语补齐的可执行证据）。 */
 	@Test
 	void englishLocaleUsesTheRegisteredMessage() throws Exception {
-		LocaleContextHolder.setLocale(Locale.US);
-		try {
-			AiController localized = controller();
-			org.springframework.test.util.ReflectionTestUtils.setField(localized, "errorBodyFactory", factory());
-			MockMvc localizedMvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(localized).build();
-			PendingToolCall pending = pending("generative_form", PendingToolCall.KIND_FRONTEND,
-					PendingToolCall.PENDING);
-			when(this.runStore.pendingLenient("r-1", "c-1")).thenReturn(pending);
-			when(this.runStore.instanceId()).thenReturn("test-instance");
-			String formJson = "{\"keyword\":\"" + "A".repeat(9000) + "\"}";
+		AiController localized = controller();
+		org.springframework.test.util.ReflectionTestUtils.setField(localized, "errorBodyFactory", factory());
+		MockMvc localizedMvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(localized)
+			.setLocaleResolver(new WebI18nConfig().localeResolver())
+			.addInterceptors(new RequestLocaleAdapter())
+			.build();
+		PendingToolCall pending = pending("generative_form", PendingToolCall.KIND_FRONTEND,
+				PendingToolCall.PENDING);
+		when(this.runStore.pendingLenient("r-1", "c-1")).thenReturn(pending);
+		when(this.runStore.instanceId()).thenReturn("test-instance");
+		String formJson = "{\"keyword\":\"" + "A".repeat(9000) + "\"}";
 
-			localizedMvc
-				.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
-					.content(body("r-1", "c-1", formJson)))
-				.andExpect(status().isBadRequest())
-				.andExpect(jsonPath("$.code").value("FRONTEND_RESULT_TOO_LARGE"))
-				.andExpect(jsonPath("$.message").value(
-						"The structured result exceeds the callback size limit. Reduce it and submit again"));
-		}
-		finally {
-			LocaleContextHolder.resetLocaleContext();
-		}
+		localizedMvc
+			.perform(post("/api/ai/frontend-tool-result")
+				.header("Accept-Language", "en-US")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(body("r-1", "c-1", formJson)))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("FRONTEND_RESULT_TOO_LARGE"))
+			.andExpect(jsonPath("$.message").value(
+					"The structured result exceeds the callback size limit. Reduce it and submit again"));
 	}
 
 	private static ErrorBodyFactory factory() {

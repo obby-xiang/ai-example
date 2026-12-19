@@ -1,10 +1,11 @@
 package com.example.configmgr.ai.web;
 
+import com.example.configmgr.ai.tenant.RequestContext;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.common.ErrorBodyFactory;
 import com.example.configmgr.common.ErrorCodes;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.context.support.ResourceBundleMessageSource;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -31,7 +32,6 @@ class AiControllerErrorBodyLocaleTest {
 
     @AfterEach
     void resetLocale() {
-        LocaleContextHolder.resetLocaleContext();
         Locale.setDefault(originalDefault);
     }
 
@@ -52,7 +52,6 @@ class AiControllerErrorBodyLocaleTest {
     @Test
     void withoutLocaleContextKeepsCallerChineseText() {
         Locale.setDefault(Locale.US);
-        LocaleContextHolder.resetLocaleContext();
         ReflectionTestUtils.setField(this.controller, "errorBodyFactory", factory());
 
         Map<String, Object> body = body();
@@ -63,19 +62,24 @@ class AiControllerErrorBodyLocaleTest {
 
     @Test
     void englishLocaleTakesMessagesEn() {
-        LocaleContextHolder.setLocale(Locale.US);
         ReflectionTestUtils.setField(this.controller, "errorBodyFactory", factory());
 
-        Map<String, Object> body = body();
+        Map<String, Object> body;
+        try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(null, RequestContext.EN)) {
+            body = body();
+        }
         assertEquals(ErrorCodes.BAD_REQUEST, body.get("code"));
         assertEquals("Bad request", body.get("message"));
     }
 
     @Test
     void chineseLocaleKeepsCallerText() {
-        LocaleContextHolder.setLocale(Locale.SIMPLIFIED_CHINESE);
         ReflectionTestUtils.setField(this.controller, "errorBodyFactory", factory());
 
-        assertEquals("sessionId 为必填", body().get("message"));
+        Map<String, Object> body;
+        try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(null, RequestContext.ZH)) {
+            body = body();
+        }
+        assertEquals("sessionId 为必填", body.get("message"));
     }
 }

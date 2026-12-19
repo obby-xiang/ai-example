@@ -11,6 +11,9 @@ import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SseChatEmitter;
 import com.example.configmgr.ai.session.SessionGate;
+import com.example.configmgr.ai.tenant.RequestContext;
+import com.example.configmgr.ai.tenant.RequestContextTaskDecorator;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
@@ -21,7 +24,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.memory.ChatMemoryRepository;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.core.env.Environment;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -31,7 +33,6 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -265,35 +266,30 @@ class AiControllerChatGateTest {
 	}
 
 	/**
-	 * A3-Y7 / A3-Y1：请求 locale（{@code Accept-Language}）必须随任务进到<b>工作线程</b>。
+	 * A3-Y7 / A3-Y1：请求语言必须随任务进到<b>工作线程</b>。
 	 *
-	 * <p>回答语言段由 {@code ResilientChatService} 里的 {@code ReplyLanguage.current()} 生成，
-	 * 取值点是线程级 {@code LocaleContextHolder}（与错误体同一来源）。不搬运的话，SSE 这条通道
-	 * 在英文界面上恒按中文回答 —— 这正是 A3-Y1 选"随用户语言"后必须同时修掉的那一半。
+	 * <p>回答语言段与错误体读取 {@code RequestContextUtils.currentLocale()}；控制器提交任务时
+	 * 线程上下文由执行器的 {@link RequestContextTaskDecorator}（TTL）传播到挂起池。
 	 *
-	 * <p><b>证红方式</b>：删掉 {@code AiController#chat} 里提交任务前的 locale 捕获或任务内的
-	 * {@code setLocale} ⇒ 工作线程看到的是默认 zh ⇒ 本用例红。
+	 * <p><b>证红方式</b>：提交任务前没有请求语言上下文，或执行器缺 TTL 装饰 ⇒ 工作线程看到默认
+	 * ZH ⇒ 本用例红。
 	 */
 	@Test
 	void chatPropagatesRequestLocaleToTheWorkerThread() {
 		AtomicReference<String> workerLanguage = new AtomicReference<>();
 		org.mockito.Mockito.doAnswer(invocation -> {
-			workerLanguage.set(com.example.configmgr.common.ErrorBodyFactory.requestLocale().getLanguage());
+			workerLanguage.set(RequestContextUtils.currentLocale());
 			return null;
 		}).when(this.service).chat(anyString(), any(AiChatRequest.class), any(SseChatEmitter.class));
 
-		LocaleContextHolder.setLocale(Locale.US);
-		try {
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(null, RequestContext.EN)) {
 			this.controller.chat(new AiChatRequest("1002", "hello", null, null, null, null, null, null, null));
 			verify(this.service, timeout(2000)).chat(anyString(), any(AiChatRequest.class),
 					any(SseChatEmitter.class));
 		}
-		finally {
-			LocaleContextHolder.resetLocaleContext();
-		}
 
-		assertThat(workerLanguage.get()).as("工作线程必须看到请求 locale（en），与 /confirm、/health 同一口径")
-				.isEqualTo("en");
+		assertThat(workerLanguage.get()).as("工作线程必须看到请求语言 EN，与 /confirm、/health 同一口径")
+				.isEqualTo(RequestContext.EN);
 	}
 
 	// ── Servlet 面（MockMvc）：桌面端真正收到的 HTTP 形状 ──────────────────
@@ -323,6 +319,7 @@ class AiControllerChatGateTest {
 		executor.setCorePoolSize(1);
 		executor.setMaxPoolSize(1);
 		executor.setQueueCapacity(256);
+		executor.setTaskDecorator(new RequestContextTaskDecorator());
 		executor.initialize();
 
 		return new AiController(availability, providerOf(this.service),

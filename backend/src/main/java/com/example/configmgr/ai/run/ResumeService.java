@@ -1,7 +1,6 @@
 package com.example.configmgr.ai.run;
 
 import com.example.configmgr.common.AiStateUnavailableException;
-import com.example.configmgr.common.ErrorBodyFactory;
 import com.example.configmgr.common.ErrorCodes;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -24,6 +23,7 @@ import com.example.configmgr.ai.memory.RunMemoryMerge;
 import com.example.configmgr.ai.session.SessionGate;
 import com.example.configmgr.ai.session.SessionPurgeGuard;
 import com.example.configmgr.ai.tenant.LocalRunKey;
+import com.example.configmgr.ai.tenant.RequestContext;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.RunContextScope;
 import com.example.configmgr.ai.tenant.RunKeyScope;
@@ -48,8 +48,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.MessageSource;
 import org.springframework.context.NoSuchMessageException;
-import org.springframework.context.i18n.LocaleContext;
-import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.stereotype.Service;
 
@@ -233,7 +231,7 @@ public class ResumeService {
     private SessionGate sessionGate;
 
     /**
-     * 用户面白名单文案的 locale 来源（I-5）。
+     * 按当前项目运行上下文语言提供用户面白名单文案（I-5）；Locale 只在 MessageSource 查询边界转换。
      *
      * <p>字段注入与既有可选依赖同姿态（不进入生产构造器）。未注入时，
      * en 回落 {@link #AI_RESUME_FAILED_MESSAGE_EN}，仍不暴露异常原文。
@@ -911,20 +909,7 @@ public class ResumeService {
     public ResumeResult resume(String runId) {
         // 调用线程已用 AiTrace#markResumeReason 标注过的，尊重它；未标注（运维端点 / 单测直调）按 manual 记。
         String marked = AiTrace.currentResumeReason();
-        return resumeWithReason(runId, false, StringUtils.defaultIfBlank(marked, RESUME_MANUAL),
-                ErrorBodyFactory.requestLocale());
-    }
-
-    /**
-     * 续跑（带<b>请求 locale</b>）：HTTP 入口在提交任务前取好 {@link ErrorBodyFactory#requestLocale()}，
-     * 由驱动线程 set/reset —— 工作线程不继承请求上下文，否则 en 用户的续跑错误/回答语言恒为中文。
-     *
-     * @param replyLocale 请求 locale；{@code null} = 无请求上下文（启动扫描/单测），不设置线程 locale
-     */
-    public ResumeResult resume(String runId, Locale replyLocale) {
-        String marked = AiTrace.currentResumeReason();
-        return resumeWithReason(runId, false, StringUtils.defaultIfBlank(marked, RESUME_MANUAL),
-                replyLocale);
+        return resumeWithReason(runId, false, StringUtils.defaultIfBlank(marked, RESUME_MANUAL));
     }
 
     /**
@@ -936,7 +921,7 @@ public class ResumeService {
      * {@link #RESUME_REATTACH}。
      */
     public ResumeResult resumeWithReason(String runId, String resumeReason) {
-        return resumeWithReason(runId, false, resumeReason, ErrorBodyFactory.requestLocale());
+        return resumeWithReason(runId, false, resumeReason);
     }
 
     /**
@@ -976,11 +961,6 @@ public class ResumeService {
      * 续跑（原因 + 僵尸接管开关）：自抢续跑权租约，其余与 {@link #resume(String, boolean, LeaseService.Lease)} 同构。
      */
     public ResumeResult resumeWithReason(String runId, boolean forceTakeover, String resumeReason) {
-        return resumeWithReason(runId, forceTakeover, resumeReason, ErrorBodyFactory.requestLocale());
-    }
-
-    private ResumeResult resumeWithReason(String runId, boolean forceTakeover, String resumeReason,
-                                          Locale replyLocale) {
         // ===== 身份作用域：抢租 / 还租 / 续租判据都必须落在<b>记录身份</b>下 =====
         // 租约键（{@code ai:lease:run:{<t>:<u>:run:<id>}}）由身份拼出：抢租发生在读快照之前，
         // 若用调用线程身份（定时线程 = 无身份）拼键会直接失败 —— 真实那一轮既没被围栏，
@@ -1026,7 +1006,7 @@ public class ResumeService {
             }
             ResumeResult result;
             try {
-                result = resumeInternal(runId, resumeKey, forceTakeover, lease, fresh, resumeReason, replyLocale);
+                result = resumeInternal(runId, resumeKey, forceTakeover, lease, fresh, resumeReason);
             } catch (RuntimeException ex) {
                 if (fresh && leases != null) {
                     leases.isReleased(lease);
@@ -1194,8 +1174,7 @@ public class ResumeService {
         // 决策回灌/挂起重挂等入口：未显式标注原因时按 reattach 记（"其余续跑入口"的兜底口径）。
         // fresh=false：租约由调用方持有（本方法不抢也不还），抢租后的复核因此可以安全否决
         // （拒绝不动租约 ⇒ 不会出现"fence 已推进 + 无人驱动"，见 {@link #takeoverPreCheck}）。
-        return resumeInternal(runId, LocalRunKey.of(runId), forceTakeover, lease, false, RESUME_REATTACH,
-                ErrorBodyFactory.requestLocale());
+        return resumeInternal(runId, LocalRunKey.of(runId), forceTakeover, lease, false, RESUME_REATTACH);
     }
 
     /**
@@ -1255,16 +1234,18 @@ public class ResumeService {
     }
 
     /**
-     * 续跑失败的用户面短句：按当前线程 locale 取 {@code messages_en}；未注入
+     * 续跑失败的用户面短句：按当前运行上下文语言取 {@code messages_en}；未注入
      * MessageSource 时走 en 常量，绝不回落到异常原文。
      */
     String resumeFailedMessage() {
-        if (!ReplyLanguage.current().isEnglish()) {
+        String language = RequestContextUtils.currentLocale();
+        if (!ReplyLanguage.of(language).isEnglish()) {
             return AI_RESUME_FAILED_MESSAGE;
         }
         if (this.messageSource != null) {
             try {
-                return this.messageSource.getMessage("error." + ErrorCodes.AI_RESUME_FAILED, null, Locale.ENGLISH);
+                return this.messageSource.getMessage("error." + ErrorCodes.AI_RESUME_FAILED, null,
+                        RequestContext.EN.equals(language) ? Locale.ENGLISH : Locale.SIMPLIFIED_CHINESE);
             } catch (NoSuchMessageException ex) {
                 log.warn("messages_en missing error.{}, falling back to en whitelist", ErrorCodes.AI_RESUME_FAILED, ex);
             }
@@ -1273,7 +1254,7 @@ public class ResumeService {
     }
 
     private ResumeResult resumeInternal(String runId, String resumeKey, boolean forceTakeover,
-                                        LeaseService.Lease lease, boolean freshLease, String resumeReason, Locale replyLocale) {
+                                        LeaseService.Lease lease, boolean freshLease, String resumeReason) {
         ResumeResult leaseDenied = verifyResumeLease(runId, lease);
         if (leaseDenied != null) {
             return leaseDenied;
@@ -1282,7 +1263,7 @@ public class ResumeService {
             return new ResumeResult(Outcome.IN_PROGRESS, Map.of("runId", runId, "resumed", false,
                     "reason", "RESUME_IN_PROGRESS", "instanceId", this.store.instanceId()));
         }
-        ResumeState state = new ResumeState(runId, resumeKey, lease, freshLease, resumeReason, replyLocale);
+        ResumeState state = new ResumeState(runId, resumeKey, lease, freshLease, resumeReason);
         try {
             registerFreshLeaseRenewal(state);
             ResumeResult result = loadResume(state);
@@ -1629,7 +1610,7 @@ public class ResumeService {
         AiContext context = AiContext.fromMap(state.snapshot.getContext());
         List<Message> loaded = new ArrayList<>(this.codec.deserializeAll(state.snapshot.getMessageJson()));
         boolean hadSystem = SystemMessages.leadingCount(loaded) > 0;
-        state.history = restoreSystem(state.runId, state.sessionId, loaded, context, state.replyLocale);
+        state.history = restoreSystem(state.runId, state.sessionId, loaded, context);
         state.body.put("systemRestored", !hadSystem && SystemMessages.leadingCount(state.history) > 0);
         if (state.history != loaded) {
             state.snapshot.setMessageJson(this.codec.serializeAll(state.history));
@@ -2039,11 +2020,6 @@ public class ResumeService {
 
     private void driveResumedTask(ResumeState state, AiContext handoffContext, List<Message> resumeHistory,
                                   SseChatEmitter out) {
-        if (state.replyLocale == null) {
-            LocaleContextHolder.resetLocaleContext();
-        } else {
-            LocaleContextHolder.setLocale(state.replyLocale);
-        }
         try {
             this.chatService.driveResumed(state.runId, state.sessionId, handoffContext, resumeHistory, out);
         } catch (Exception ex) {
@@ -2051,19 +2027,10 @@ public class ResumeService {
             markDriveFailure(state.snapshot, ex, () -> emitFailureErrorUnlessArchived(out, ErrorCodes.AI_RESUME_FAILED,
                     resumeFailedMessage()));
         } finally {
-            resetResumedLocaleQuietly(state);
             removeResumedMutexQuietly(state);
             closeResumedRegistryQuietly(state);
             releaseResumedGateQuietly(state);
             clearResumedTraceQuietly(state);
-        }
-    }
-
-    private void resetResumedLocaleQuietly(ResumeState state) {
-        try {
-            LocaleContextHolder.resetLocaleContext();
-        } catch (RuntimeException ex) {
-            log.warn("resume locale cleanup failed runId={}", state.runId, ex);
         }
     }
 
@@ -2153,7 +2120,6 @@ public class ResumeService {
         private final LeaseService.Lease lease;
         private final boolean freshLease;
         private final String resumeReason;
-        private final Locale replyLocale;
         private final java.util.concurrent.atomic.AtomicBoolean gateHeld = new java.util.concurrent.atomic.AtomicBoolean();
         private final String gateToken = UUID.randomUUID().toString();
         private String gateSessionId;
@@ -2171,13 +2137,12 @@ public class ResumeService {
         private ContextCompactor.Outcome compaction;
 
         private ResumeState(String runId, String resumeKey, LeaseService.Lease lease, boolean freshLease,
-                            String resumeReason, Locale replyLocale) {
+                            String resumeReason) {
             this.runId = runId;
             this.resumeKey = resumeKey;
             this.lease = lease;
             this.freshLease = freshLease;
             this.resumeReason = resumeReason;
-            this.replyLocale = replyLocale;
         }
 
     }
@@ -2550,28 +2515,13 @@ public class ResumeService {
      *
      * @return 恢复后的历史；无需改动时返回入参本身（保持"未改动即同引用"）
      */
-    private SystemMessage rebuildSystemMessage(String runId, String sessionId, AiContext context, Locale replyLocale) {
-        String rebuiltText = null;
-        // 重建要读"本轮回答语言"（ReplyLanguage 走线程 locale）：HTTP 续跑传入的请求 locale
-        // 在驱动任务里才 set；这里临时借一下，结束后原样还回（调用线程可能已有自己的 locale）。
-        LocaleContext previousLocale = null;
-        if (replyLocale != null) {
-            previousLocale = LocaleContextHolder.getLocaleContext();
-            LocaleContextHolder.setLocale(replyLocale);
-        }
+    private SystemMessage rebuildSystemMessage(String runId, String sessionId, AiContext context) {
+        String rebuiltText;
         try {
             rebuiltText = this.chatService == null ? null : this.chatService.systemPromptText(context);
         } catch (RuntimeException ex) {
             throw new AiStateUnavailableException(
                     "Authoritative SYSTEM is missing and reconstruction failed runId=" + runId + " sessionId=" + sessionId, ex);
-        } finally {
-            if (replyLocale != null) {
-                if (previousLocale == null) {
-                    LocaleContextHolder.resetLocaleContext();
-                } else {
-                    LocaleContextHolder.setLocaleContext(previousLocale);
-                }
-            }
         }
         if (StringUtils.isBlank(rebuiltText)) {
             throw new AiStateUnavailableException(
@@ -2581,8 +2531,7 @@ public class ResumeService {
         return new SystemMessage(rebuiltText);
     }
 
-    private List<Message> restoreSystem(String runId, String sessionId, List<Message> loaded, AiContext context,
-                                        Locale replyLocale) {
+    private List<Message> restoreSystem(String runId, String sessionId, List<Message> loaded, AiContext context) {
         List<Message> systems = new ArrayList<>();
         List<Message> rest = new ArrayList<>(loaded.size());
         for (Message message : loaded) {
@@ -2595,7 +2544,7 @@ public class ResumeService {
         boolean wasLeading = systems.size() == SystemMessages.leadingCount(loaded);
         boolean rebuilt = false;
         if (systems.isEmpty()) {
-            systems.add(rebuildSystemMessage(runId, sessionId, context, replyLocale));
+            systems.add(rebuildSystemMessage(runId, sessionId, context));
             rebuilt = true;
         }
         if (wasLeading && !rebuilt && systems.size() == 1) {
@@ -3145,12 +3094,14 @@ public class ResumeService {
      * 用户面文案：与 409 同一句；en 走 {@code messages_en}，绝不回落到内部信息。
      */
     String providerGoneMessage() {
-        if (!ReplyLanguage.current().isEnglish()) {
+        String language = RequestContextUtils.currentLocale();
+        if (!ReplyLanguage.of(language).isEnglish()) {
             return PROVIDER_GONE_MESSAGE;
         }
         if (this.messageSource != null) {
             try {
-                return this.messageSource.getMessage("error." + ErrorCodes.AI_PROVIDER_GONE, null, Locale.ENGLISH);
+                return this.messageSource.getMessage("error." + ErrorCodes.AI_PROVIDER_GONE, null,
+                        RequestContext.EN.equals(language) ? Locale.ENGLISH : Locale.SIMPLIFIED_CHINESE);
             } catch (NoSuchMessageException ex) {
                 log.warn("messages_en missing error.{}, falling back to en whitelist", ErrorCodes.AI_PROVIDER_GONE, ex);
             }

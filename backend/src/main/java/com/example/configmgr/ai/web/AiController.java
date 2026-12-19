@@ -72,7 +72,6 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.core.env.Environment;
-import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -99,7 +98,6 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.OptionalLong;
 import java.util.Objects;
@@ -682,9 +680,8 @@ public class AiController {
                 "context", effective.context() == null || effective.context().page() == null ? "none"
                         : effective.context().page(),
                 "model", effective.modelId() == null ? "default" : effective.modelId(), "chars", modelText.length());
-        Locale replyLocale = ErrorBodyFactory.requestLocale();
         try {
-            this.aiRunExecutor.execute(() -> runChatTurn(service, effective, out, replyLocale, runId));
+            this.aiRunExecutor.execute(() -> runChatTurn(service, effective, out, runId));
         } catch (RejectedExecutionException ex) {
             log.warn(
                     "suspension executor pool saturated, rejecting turn sessionId={} runId={}", sessionId, runId, ex);
@@ -700,15 +697,13 @@ public class AiController {
     }
 
     private void runChatTurn(ResilientChatService service, AiChatRequest effective, SseChatEmitter out,
-                             Locale replyLocale, String runId) {
+                             String runId) {
         String sessionId = effective.sessionId();
-        LocaleContextHolder.setLocale(replyLocale);
         try {
             service.chat(runId, effective, out);
         } catch (Exception ex) {
             handleOutsideTurnException(service, out, sessionId, runId, ex);
         } finally {
-            LocaleContextHolder.resetLocaleContext();
             this.sessionGate.release(sessionId, runId);
             this.runRegistry.close(runId);
         }
@@ -1731,7 +1726,7 @@ public class AiController {
      * "准备中"的用户面短句（双语各一份；不进 messages 键表 —— 它不是错误码）。
      */
     private static String preparingMessage() {
-        return ReplyLanguage.current().isEnglish()
+        return ReplyLanguage.of(RequestContextUtils.currentLocale()).isEnglish()
                 ? "The reply is being prepared. Retry shortly."
                 : "这一轮正在准备中（压缩上下文），请稍后重试。";
     }
@@ -2484,7 +2479,7 @@ public class AiController {
         if (sessionRejection != null) {
             return sessionRejection;
         }
-        ResumeService.ResumeResult result = service.resume(runId, ErrorBodyFactory.requestLocale());
+        ResumeService.ResumeResult result = service.resume(runId);
         return switch (result.outcome()) {
             case ACCEPTED -> {
                 renewSessionActivityForRun(runId);
@@ -2525,7 +2520,7 @@ public class AiController {
 
     private String localize(String code, String fallbackMessage) {
         return this.errorBodyFactory == null ? fallbackMessage
-                : this.errorBodyFactory.message(code, fallbackMessage, ErrorBodyFactory.requestLocale());
+                : this.errorBodyFactory.message(code, fallbackMessage, RequestContextUtils.currentLocale());
     }
 
     /**

@@ -3,6 +3,7 @@ package com.example.configmgr.ai.gate;
 import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.ReplyLanguage;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.common.CodedIllegalArgumentException;
 import com.example.configmgr.common.CodedIllegalStateException;
 import com.example.configmgr.common.ErrorCodes;
@@ -1699,7 +1700,7 @@ public class ToolPreflightService {
      * 本轮回答语言（与系统提示、错误体同一个取值点；缺失/异常一律中文）。
      */
     private static boolean isEnglish() {
-        return ReplyLanguage.current().isEnglish();
+        return ReplyLanguage.of(RequestContextUtils.currentLocale()).isEnglish();
     }
 
     // ── 报告 ────────────────────────────────────────────────────────────────

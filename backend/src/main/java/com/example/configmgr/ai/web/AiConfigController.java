@@ -9,6 +9,7 @@ import com.example.configmgr.ai.config.AiKeyCipher;
 import com.example.configmgr.ai.config.AiModelCatalog;
 import com.example.configmgr.ai.config.db.AiProvider;
 import com.example.configmgr.ai.config.db.AiProviderModel;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.web.dto.AvailableModelView;
 import com.example.configmgr.ai.web.dto.DefaultsView;
 import com.example.configmgr.ai.web.dto.FetchModelsView;
@@ -275,7 +276,7 @@ public class AiConfigController {
         if (this.errorBodyFactory == null) {
             return fallback;
         }
-        return this.errorBodyFactory.message(code, fallback, ErrorBodyFactory.requestLocale());
+        return this.errorBodyFactory.message(code, fallback, RequestContextUtils.currentLocale());
     }
 
     private ProviderView toView(AiProvider provider, List<AiProviderModel> models) {

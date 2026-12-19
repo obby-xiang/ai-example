@@ -83,8 +83,6 @@ import org.springframework.ai.model.tool.ToolCallingManager;
 import org.springframework.ai.model.tool.ToolExecutionResult;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.context.annotation.DependsOn;
-import org.springframework.context.i18n.LocaleContext;
-import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.ai.tool.definition.ToolDefinition;
 import org.springframework.ai.tool.execution.DefaultToolExecutionExceptionProcessor;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -681,12 +679,6 @@ public class SpToolCallingManager implements ToolCallingManager {
     }
 
     /**
-     * 本轮回答语言的显式传播键（与 {@code ConfirmGate#dispatchResume} 同口径：在请求/提交线程
-     * 取好 locale，再在工作线程显式设置）。工具线程不继承请求上下文，靠 ThreadLocal 残留会退回 zh。
-     */
-    public static final String TOOL_CONTEXT_REPLY_LOCALE = "replyLocale";
-
-    /**
      * 本轮<b>当前 attempt 已聚合正文与推理段</b>的传播键：{@code ResilientChatService} 的累加器每消费一个
      * 正文或推理分片就追加到同一个 {@link TurnTextCapture}，本类在工具执行点读取，补全流式工具调用跳那条
      * {@code ChatResponse} 里缺失的正文与推理元数据。
@@ -811,11 +803,6 @@ public class SpToolCallingManager implements ToolCallingManager {
 
     @Override
     public ToolExecutionResult executeToolCalls(Prompt prompt, ChatResponse chatResponse) {
-        Locale replyLocale = replyLocaleOf(prompt);
-        LocaleContext previous = LocaleContextHolder.getLocaleContext();
-        if (replyLocale != null) {
-            LocaleContextHolder.setLocale(replyLocale);
-        }
         try {
             return executeToolCallsInLocale(prompt, chatResponse);
         } catch (RunParkedException parked) {
@@ -827,21 +814,6 @@ public class SpToolCallingManager implements ToolCallingManager {
             List<Message> history = new ArrayList<>(prompt.getInstructions());
             history.add(chatResponse.getResult().getOutput());
             return ToolExecutionResult.builder().conversationHistory(history).returnDirect(true).build();
-        } finally {
-            LocaleContextHolder.setLocaleContext(previous);
-        }
-    }
-
-    private Locale replyLocaleOf(Prompt prompt) {
-        Object raw = toolContextOf(prompt).get(TOOL_CONTEXT_REPLY_LOCALE);
-        if (StringUtils.isBlank(ObjectUtils.toString(raw, (String) null))) {
-            return null;
-        }
-        try {
-            return Locale.forLanguageTag(String.valueOf(raw));
-        } catch (RuntimeException ex) {
-            log.warn("Ignoring malformed reply locale in tool context", ex);
-            return null;
         }
     }
 

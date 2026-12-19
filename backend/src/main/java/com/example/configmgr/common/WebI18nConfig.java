@@ -29,8 +29,9 @@ import java.util.Locale;
  * <p>
  * <b>语言级回退</b>：`Locale.lookup` 只认"语言 + 区变体"都在支持表里的范围，
  * 于是 `en` / `en-GB` 这类只给语言的客户端会回落中文。这里补一层按语言的归一
- * （`en`→en-US、`zh`→zh-CN），保证这一条解析链仍是**唯一取值点**：`ErrorBodyFactory.requestLocale()`
- * 与 `ReplyLanguage.current()` 都从它写入的 `LocaleContextHolder` 读，不另造第二源。
+ * （`en`→en-US、`zh`→zh-CN）。resolver 只负责写入 `LocaleContextHolder`；
+ * `RequestLocaleAdapter` 是唯一 Holder 适配点，把它映射为项目 `RequestContextUtils`
+ * 的 `ZH`/`EN` 运行上下文，业务统一从项目运行上下文读取语言。
  */
 @Slf4j
 @Configuration
@@ -76,8 +77,8 @@ public class WebI18nConfig {
             // 因此 `en`、`en-GB`、`zh-Hans` 这类**语言级**范围会返回 null 并一律回落中文 ——
             // 直连 API 的英文客户端就拿到中文错误体与中文回答。这里补语言级回退：按范围声明的语言
             // 匹配支持表里的同语言 locale（`en`→en-US、`zh`→zh-CN）；没有同语言项则仍回落 zh-CN。
-            // 口径仍是"单一取值点"：该 resolver 写入 `LocaleContextHolder`，`ErrorBodyFactory` 与
-            // `ReplyLanguage` 都从那里读，不另造第二源。
+            // 口径仍是"单一取值点"：该 resolver 写入 `LocaleContextHolder`，由 `RequestLocaleAdapter`
+            // 唯一适配并映射为项目 `RequestContextUtils` 的 `ZH`/`EN` 运行上下文，业务从项目运行上下文读取。
             for (Locale.LanguageRange range : ranges) {
                 // q=0 表示客户端明确不接受该语言，不得在语言级回退里重新选中
                 if (range.getWeight() == 0.0) {

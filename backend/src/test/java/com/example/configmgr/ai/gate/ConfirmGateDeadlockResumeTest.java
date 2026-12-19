@@ -9,18 +9,18 @@ import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SseChatEmitter;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
+import com.example.configmgr.ai.tenant.RequestContext;
+import com.example.configmgr.ai.tenant.RequestContextTaskDecorator;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
-import com.example.configmgr.common.ErrorBodyFactory;
+import com.example.configmgr.ai.tenant.TenantUser;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.context.i18n.LocaleContextHolder;
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
-import java.util.Locale;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
@@ -72,6 +72,7 @@ class ConfirmGateDeadlockResumeTest {
     private static final String RUN_ID = "run-deadlock";
     private static final String TOOL_CALL_ID = "call-1";
     private static final String OTHER_TOOL_CALL_ID = "call-other";
+    private static final TenantUser TEST_IDENTITY = new TenantUser(1L, 101L);
 
     private final RunStore store = mock(RunStore.class);
 
@@ -102,7 +103,9 @@ class ConfirmGateDeadlockResumeTest {
     /** 只捕获不执行：既让"触发"可断言，又让"立即返回"成为结构性事实（任务在本线程外排队）。 */
     private final List<Runnable> dispatched = Collections.synchronizedList(new ArrayList<>());
 
-    private final Executor captureExecutor = this.dispatched::add;
+    /** 模拟生产 aiResumeTrigger 的 TTL 装饰：提交线程上下文随任务复制，执行后恢复池线程。 */
+    private final Executor captureExecutor =
+            runnable -> this.dispatched.add(new RequestContextTaskDecorator().decorate(runnable));
 
     private final ConfirmGate gate = new ConfirmGate(this.store, this.registry, new AiProperties(),
             this.cancellations, this.beacon, List.of(), this.provider, this.captureExecutor);
@@ -147,8 +150,8 @@ class ConfirmGateDeadlockResumeTest {
     }
 
     /**
-     * I-5 / 4B：决策回灌的 HTTP locale 必须随派发任务过线程边界；工作线程 set 后 finally reset
-     * （默认无上下文仍是 zh）。这里捕获 execute 任务后在测试线程 drain，等价于工作线程执行。
+     * I-5 / 4B：决策回灌的请求语言随 RequestContext 经 TTL 装饰器过线程边界；工作线程通过
+     * {@link RequestContextUtils#currentLocale()} 看到 EN，未显式传 Locale 参数或手工设置 Holder。
      */
     @Test
     void resumeTriggerCarriesEnglishRequestLocaleAndResetsTheWorker() {
@@ -157,22 +160,20 @@ class ConfirmGateDeadlockResumeTest {
         when(this.store.pending(RUN_ID, TOOL_CALL_ID)).thenReturn(pending(PendingToolCall.PENDING));
         AtomicReference<String> workerLanguage = new AtomicReference<>();
         when(this.resumeService.resume(RUN_ID)).thenAnswer(invocation -> {
-            workerLanguage.set(ErrorBodyFactory.requestLocale().getLanguage());
+            workerLanguage.set(RequestContextUtils.currentLocale());
             return new ResumeService.ResumeResult(ResumeService.Outcome.NOT_FOUND, java.util.Map.of("runId", RUN_ID));
         });
 
-        LocaleContextHolder.setLocale(Locale.ENGLISH);
-        try {
+        try (RequestContextUtils.SafeCloseable ignored =
+                     RequestContextUtils.useContext(TEST_IDENTITY, RequestContext.EN)) {
             this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, "ok");
-            drainNow();
+        }
+        drainNow();
 
-            assertThat(workerLanguage.get()).as("续跑触发线程必须看到请求 en").isEqualTo("en");
-            assertThat(ErrorBodyFactory.requestLocale().getLanguage()).as("工作线程 locale 必须 reset")
-                .isEqualTo("zh");
-        }
-        finally {
-            LocaleContextHolder.resetLocaleContext();
-        }
+        assertThat(workerLanguage.get()).as("续跑触发线程必须看到请求语言 EN").isEqualTo(RequestContext.EN);
+        assertThat(RequestContextUtils.currentLocale()).as("派发任务执行后恢复外层语言上下文")
+            .isEqualTo(RequestContext.ZH);
+        assertThat(RequestContextUtils.currentOrNull()).isEqualTo(TEST_IDENTITY);
     }
 
     // ── ① woke=true（同进程活闸门）→ 不触发 ──

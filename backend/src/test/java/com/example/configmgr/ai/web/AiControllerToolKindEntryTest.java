@@ -10,12 +10,13 @@ import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.session.SessionGate;
+import com.example.configmgr.common.RequestLocaleAdapter;
+import com.example.configmgr.common.WebI18nConfig;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.memory.ChatMemoryRepository;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.context.support.ResourceBundleMessageSource;
 import org.springframework.core.env.Environment;
 import org.springframework.http.MediaType;
@@ -23,8 +24,6 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
-
-import java.util.Locale;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
@@ -72,7 +71,10 @@ class AiControllerToolKindEntryTest {
 
 	private final AiController controller = controller();
 
-	private final MockMvc mockMvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller).build();
+	private final MockMvc mockMvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller)
+		.setLocaleResolver(new WebI18nConfig().localeResolver())
+		.addInterceptors(new RequestLocaleAdapter())
+		.build();
 
 	// ── 四格矩阵：两格正常 ────────────────────────────────────────────────
 
@@ -272,29 +274,28 @@ class AiControllerToolKindEntryTest {
 			.andExpect(jsonPath("$.message").value("这轮对话已失效，无法再处理这个操作；请重新提问。"));
 	}
 
-	/** 非中文 locale 取 {@code messages_en} 的码级文案（双语补齐的可执行证据）。 */
+	/** 非中文语言取 {@code messages_en} 的码级文案（双语补齐的可执行证据）。 */
 	@Test
 	void englishLocaleRendersTheRegisteredMessage() throws Exception {
-		LocaleContextHolder.setLocale(Locale.US);
-		try {
-			AiController localized = controller();
-			ReflectionTestUtils.setField(localized, "errorBodyFactory", factory());
-			MockMvc localizedMvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(localized).build();
-			when(this.runStore.pendingLenient(RUN, CALL))
-				.thenReturn(pending(PendingToolCall.KIND_FRONTEND, PendingToolCall.PENDING));
-			when(this.runStore.instanceId()).thenReturn("inst-a");
+		AiController localized = controller();
+		ReflectionTestUtils.setField(localized, "errorBodyFactory", factory());
+		MockMvc localizedMvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(localized)
+			.setLocaleResolver(new WebI18nConfig().localeResolver())
+			.addInterceptors(new RequestLocaleAdapter())
+			.build();
+		when(this.runStore.pendingLenient(RUN, CALL))
+			.thenReturn(pending(PendingToolCall.KIND_FRONTEND, PendingToolCall.PENDING));
+		when(this.runStore.instanceId()).thenReturn("inst-a");
 
-			localizedMvc
-				.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
-					.content(confirmBody(true)))
-				.andExpect(status().isConflict())
-				.andExpect(jsonPath("$.code").value("TOOL_KIND_MISMATCH"))
-				.andExpect(jsonPath("$.message").value(
-						"This tool call belongs to the other entry point; use the matching endpoint"));
-		}
-		finally {
-			LocaleContextHolder.resetLocaleContext();
-		}
+		localizedMvc
+			.perform(post("/api/ai/confirm")
+				.header("Accept-Language", "en-US")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(confirmBody(true)))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("TOOL_KIND_MISMATCH"))
+			.andExpect(jsonPath("$.message").value(
+					"This tool call belongs to the other entry point; use the matching endpoint"));
 	}
 
 	// ── reason 归一化 + 长度闸（N5） ────────────────────────────────────────

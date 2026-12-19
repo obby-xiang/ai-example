@@ -4,16 +4,19 @@ import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.gate.SpToolCallingManager;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
+import com.example.configmgr.ai.tenant.RequestContext;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
+import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
-import com.example.configmgr.common.ErrorBodyFactory;
 import com.example.configmgr.common.ErrorCodes;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.context.MessageSource;
-import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -50,6 +53,8 @@ class ResumeFailureMessageTest {
 
 	private static final String RAW = "HTTP 500 upstream body: secret-token-123";
 
+	private static final TenantUser TEST_IDENTITY = new TenantUser(1L, 101L);
+
 	private final InMemoryRunStore store = new InMemoryRunStore();
 
 	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
@@ -77,6 +82,21 @@ class ResumeFailureMessageTest {
 	private final ResumeService service = new ResumeService(this.store, this.registry, this.codec, this.chatService,
 			this.toolCallingManager, this.executor, this.properties, this.cancellations, this.limiter);
 
+	private RequestContextUtils.SafeCloseable identity;
+
+	@BeforeEach
+	void bindIdentity() {
+		this.identity = RequestContextUtils.useContext(TEST_IDENTITY, RequestContext.ZH);
+		when(this.chatService.systemPromptText(any(AiContext.class))).thenReturn("SYSTEM");
+	}
+
+	@AfterEach
+	void closeIdentity() {
+		if (this.identity != null) {
+			this.identity.close();
+		}
+	}
+
 	@Test
 	void uncaughtResumeExceptionIsReportedAsWhitelistedShortMessage() {
 		seedSuspendedRun();
@@ -99,7 +119,7 @@ class ResumeFailureMessageTest {
 	}
 
 	/**
-	 * I-5 / 4B：HTTP 入口把请求 locale 交给续跑服务；驱动线程 set/reset，en 白名单短句来自
+	 * I-5 / 4B：续跑Worker语言由项目运行上下文决定；en 白名单短句来自
 	 * {@code messages_en}，原始异常仍只进日志。
 	 */
 	@Test
@@ -118,22 +138,36 @@ class ResumeFailureMessageTest {
 			return null;
 		}).when(this.executor).execute(any(Runnable.class));
 		doAnswer(invocation -> {
-			workerLanguage.set(ErrorBodyFactory.requestLocale().getLanguage());
+			workerLanguage.set(RequestContextUtils.currentLocale());
 			throw new RuntimeException(RAW);
 		}).when(this.chatService)
 			.driveResumed(eq(RUN_ID), eq(SESSION_ID), any(AiContext.class), anyList(), eq(this.emitter));
 
-		ResumeService.ResumeResult result = this.service.resume(RUN_ID, Locale.ENGLISH);
+		ResumeService.ResumeResult result;
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TEST_IDENTITY, RequestContext.EN)) {
+			result = this.service.resume(RUN_ID);
+		}
 
 		assertThat(result.outcome()).isEqualTo(ResumeService.Outcome.ACCEPTED);
-		assertThat(workerLanguage.get()).as("续跑工作线程必须看到请求 locale").isEqualTo("en");
+		assertThat(workerLanguage.get()).as("续跑工作线程必须看到请求语言 EN").isEqualTo(RequestContext.EN);
 		verify(this.emitter).error(ErrorCodes.AI_RESUME_FAILED, enMessage);
 		assertThat(enMessage).isNotEqualTo(ResumeService.AI_RESUME_FAILED_MESSAGE_EN);
-		assertThat(ErrorBodyFactory.requestLocale().getLanguage()).as("池线程 locale 必须 reset").isEqualTo("zh");
+		assertThat(RequestContextUtils.currentLocale()).as("语言上下文关闭后恢复外层 ZH").isEqualTo(RequestContext.ZH);
+	}
+
+	@Test
+	void resumeFailedMessageFollowsRequestContextAndFallsBackToWhitelists() {
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TEST_IDENTITY, RequestContext.EN)) {
+			assertThat(this.service.resumeFailedMessage()).isEqualTo(ResumeService.AI_RESUME_FAILED_MESSAGE_EN);
+		}
+		assertThat(this.service.resumeFailedMessage()).isEqualTo(ResumeService.AI_RESUME_FAILED_MESSAGE);
 	}
 
 	private void seedSuspendedRun() {
 		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
+		snapshot.setModelId("deepseek-flash");
 		snapshot.setStatus(RunSnapshot.SUSPENDED);
 		snapshot.setContext(AiContext.empty().toMap());
 		snapshot.setMessageJson(this.codec.serializeAll(List.of(new UserMessage("继续"))));

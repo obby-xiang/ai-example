@@ -1616,6 +1616,152 @@
           "reason": "逐 hunk 核对冻结 DIFF.patch（4 文件 8 hunk，sha256 92689b45...）精确应用：git apply --cached --check/apply EXIT 0，暂存恰为 4 文件（548+/30-），staged diff 与冻结仅 WebConfig 两行 index/hunk 行号元数据因 HEAD 前进偏移、正文一致（commit-logs/02-patch-metadata.diff 20 行）；v4 covered 3 生产文件、1 测试排除，新指纹 sha256:8f4a9cf2... 未被父历史复用；既有批准日志：基线 92 项 2F、红灯 2 项/3 项失败、RequestLocaleAdapterTest 12/12、最终 12 类 104 项 2F/0E 且 2 个失败 ID 与基线一致、编译 BUILD SUCCESS/实际 393+902 源、Checkstyle 0、3 生产文件 PMD 0 命中（历史全仓 43 非全绿）；独立 DeepSeek 与 K3.1 Pro APPROVED（Critical/Important=0、Minor=1 非阻断）；提交门禁实际执行 check-d6-sync 与真实 pre-commit；提交后干净 HEAD 回归另见 REGRESSION.md。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:9370b43cebe2fbdb03605b7fb420dddc02121362ae02c496525507b0c8a15c2e",
+      "status": "reviewed",
+      "reason": "国际化第 3 步固定字符串 API 并删除重复语言通道提交门禁：2026-12-19 同日追加第 17 条记录（现有 16 条 2026-12-19 记录为父逻辑历史严格前缀；archiveIndex 保持 32 条、最后为 2026-12-18 count=22，历史归档字节未改，同日无需新增归档，归档索引与目录一致性由 v4 门禁校验）。实际提交仓库 main HEAD=origin/main=7090be605dcbf6f878f2c66d1ea01e203e146ae3；仅使用冻结批准产物 step3-string-api/DIFF.patch（sha256 be823ca90e6a3611eed728ab1c8844078d12a598c0e24fc4d29d6248baa21f54）与 DIFF.stat（sha256 1a0088f510fea3dacedd533248ec9e4fcfa92decf6a19ae488a080d904abdcb7；27 files changed, 634 insertions(+), 413 deletions(-)，123 hunk）与 00-whitelist.txt（sha256 8dc5491f5f29d8c4925d297fb1d876eba83f4dc9824f6858fde787660d488d18，27 项）；未读取 locale-context worktree 当前第 4 步增量，未手改实现、测试或方案。git apply --cached --check EXIT 0、git apply --cached EXIT 0；暂存恰为 27 个白名单文件（11 生产 + 15 修改测试 + 1 新增 LocaleChannelContractTest.java），共 123 hunk，git diff --cached --check EXIT 0；暂存 27 files changed, 632 insertions(+), 411 deletions(-)，与冻结 DIFF.stat 的 2 行差异仅来自 LanguageDirectiveWiringTest 的空白行 diff 计数（冻结 62+/47-，暂存 60+/45-），已核对暂存文件内容与批准快照逐字节一致（sha256 92264e76785fed403e802a37fdf4d949261261bad0ac1febff44215eb109c3fa）；无第 1/2/4 步或白名单外文件、无 foreign hunk；主仓库已有 D3 整改（ConfirmGate、SpToolCallingManager、ToolPreflightService、ResilientChatService 等）原样保留且未破坏。v4 covered 为 11 个生产文件（16 个测试按 backend/src/test 排除，ledger 自身排除），新指纹 sha256:9370b43cebe2fbdb03605b7fb420dddc02121362ae02c496525507b0c8a15c2e 由最终暂存计算，当前 ledger 与父历史不含该指纹，未复用；specChanges 逐项列出功能逻辑变化清单 9 项，返修 R1 仅三处注释同步（WebI18nConfig.java 两处 Javadoc/注释、ResumeService.java 一处 MessageSource Javadoc），无运行逻辑变化。真实证据：既有批准日志 logs/r1-01-compile.log 实际 Compiling 393 source files BUILD SUCCESS、logs/r1-02-checkstyle.log 0 violations、logs/r1-03-pmd.log 既有 43 violations 且本步未新增（旧基线，不计本步新增）、logs/r1-04-direct-tests.log 242 tests / 4F / 17E 非全绿且失败/错误块与返修前一致未新增、logs/r1-05-residual-scan.txt 原始生产源码旧 API 残留 0 且可执行 LocaleContextHolder 调用仅 RequestLocaleAdapter.java:23；独立 DeepSeek 复审 DEEPSEEK-REVIEW-2 APPROVED 与独立 K3.1 Pro 终审 agent-1992 K31-REVIEW-2 APPROVED（Critical/Important/Minor=0）；提交前对干净暂存快照执行 mvn -o -B -s maven-settings.xml -DskipTests compile 实际 Compiling 393 source files BUILD SUCCESS、EXIT 0（commit-logs/04b-precommit-compile.log）。check-d6-sync 与真实 pre-commit 由本提交门禁实际执行并记录 commit-logs/；提交后干净 git archive HEAD 副本回归另行写入 step3-string-api/REGRESSION.md。NOT_RUN（截至本条记录）：提交后回归、全量后端测试、前端测试/构建、E2E、真实 MVC/SSE/Reactor 生命周期、真实服务/模型/Redis/Cluster/DB、压测、IDEA Inspect、package/clean/CI。",
+      "reviewedAt": "2026-12-19T14:15:00+08:00",
+      "reviewer": "agent-1738 / DeepSeek/deepseek-flash（提交门禁执行者；独立 DeepSeek 复审 DEEPSEEK-REVIEW-2 APPROVED；独立 K3.1 Pro 终审 agent-1992 K31-REVIEW-2 APPROVED，Critical/Important/Minor=0）",
+      "specChanges": [
+        {
+          "change": "错误体工厂 API 从 Locale 改为显式 String language 并删除 ErrorBodyFactory.requestLocale()：message/envelope/problem 公开及内部重载全部改收 String language，无 Locale/String 双载；isChinese(String) 与 lookup(key, language) 先经 RequestContext.normalizeLanguage 归一，RequestContext.EN 映射 Locale.ENGLISH，其余 (ZH) 映射 Locale.SIMPLIFIED_CHINESE；删除 requestLocale() 及 LocaleContext/LocaleContextHolder import。",
+          "reason": "固定字符串语言入口，避免业务依赖线程级 Spring Holder 或 JVM 默认语言；lookup 仍是唯一 MessageSource 查询边界。",
+          "impact": "文案规则（中文含汉 fallback 保留、英文查 messages_en、缺键回落、SAFE_ZH_MESSAGE）、API/JSON 形态与 args 拷贝保持不变；JVM 默认语言不再影响错误体；直接测试 GlobalExceptionHandlerTest 18/18 与 LocaleChannelContractTest 7/7。"
+        },
+        {
+          "change": "GlobalExceptionHandler 状态文案与 respondInLocale 改用项目上下文语言：statusMessage(HttpStatus, String language)；handleWebFamily 在保留的第 2 步 RequestLocaleAdapter.openLocaleContext() 作用域内用 RequestContextUtils.currentLocale() 取语言；respondInLocale 用 currentLocale() 显式传给 ErrorBodyFactory.problem/envelope。",
+          "reason": "错误出口不再读取旧 Holder 源，控制器前异常继续经第 2 步适配器取得的上下文。",
+          "impact": "所有异常族映射、状态码、响应头（405 Allow、415 Accept）、406/SSE 无体、problem+json 协商与中文/英文文案规则保持不变；直接测试 GlobalExceptionHandlerTest、RequestLocaleAdapterTest 12/12、MalformedJsonBodyTest、WebExceptionFamilyMappingTest、GlobalExceptionHandlerSseTest 通过。"
+        },
+        {
+          "change": "ReplyLanguage 标签固定为 ZH/EN 并删除 current()/of(Locale)：常量改为 ZH=RequestContext.ZH、EN=RequestContext.EN、DEFAULT=ZH，删除 ZH_CN/EN_US；紧凑构造器用 RequestContext.normalizeLanguage 归一；仅保留 of(String language)；isEnglish() 判 EN；directive() 中 UI locale 标签只输出 ZH/EN，优先级与最终回退文本改为 UI locale > ZH、最终回退 ZH，不再含 zh-CN/en-US。",
+          "reason": "模型提示只携带规范化 ZH/EN，消除区域 tag 与旧 API 入口。",
+          "impact": "系统提示骨架、回答语言优先级、内部标识不翻译等语义保持；直接测试 LanguagePolicyTest 5/5、LanguageDirectiveWiringTest 6/6、LocaleChannelContractTest 相关用例通过。"
+        },
+        {
+          "change": "业务调用点统一改用 ReplyLanguage.of(RequestContextUtils.currentLocale())：ConfirmGate、ToolPreflightService、ResilientChatService 三处、ResumeService 两处、AiController.preparingMessage 原 ReplyLanguage.current() 全部替换；ToolPreflightService 增加 RequestContextUtils import。",
+          "reason": "回答语言、错误短句与同步预检只从项目运行上下文读取。",
+          "impact": "各提示、错误、摘要文案内容（除标签表示 zh-CN 改为 ZH 外）、调用时序与方法返回保持不变；直接测试 LanguageDirectiveWiringTest、ResilientUtilityBranchesTest、ResumeFailureMessageTest、ResumeProviderGoneTerminalTest 与 LocaleChannelContractTest.toolPreflightLanguageFollowsRequestContextAndDefaultsChinese。"
+        },
+        {
+          "change": "删除 ResumeService 的 resume(String, Locale) 及内部 Locale 参数链、ResumeState.replyLocale 字段与 driveResumedTask/rebuildSystemMessage 的 Holder set/reset：resume(String)/resumeWithReason 统一委托 3 参 resumeWithReason；删除 restoreSystem/rebuildSystemMessage 的 Locale 参数、resetResumedLocaleQuietly 与 LocaleContext/LocaleContextHolder import；AiController 唯一生产调用改 service.resume(runId)。",
+          "reason": "续跑语言统一由当前上下文与现有 TTL 传播，不再从 HTTP 显式搬运 Locale 并手工维护 Holder；启动或跨实例无语言上下文时自然回落 ZH。",
+          "impact": "续跑结果状态机、租约、互斥、幂等、取消、恢复协议、日志与终帧保持不变；resumeFailedMessage/providerGoneMessage 的英文文案仍来自 messages_en，缺 MessageSource 回落常量，NoSuchMessageException WARN 处理不变；直接测试 LocaleChannelContractTest、ResumeFailureMessageTest 3/3、ResumeProviderGoneTerminalTest 9/9 通过，ResumeProviderGoneDispatchTest 保持基线 4 个既有身份夹具错误。"
+        },
+        {
+          "change": "AiController 与 ConfirmGate 的 worker 语言传播改由项目上下文与现有 TTL，删除手工 Holder：AiController.submitChat 不再捕获 ErrorBodyFactory.requestLocale() 与向 runChatTurn 传 Locale，ConfirmGate.dispatchResume/runDispatchWorker 删除 Locale 参数与 Holder set/reset；worker 语言由执行器现有 RequestContextTaskDecorator 从提交线程上下文传播。",
+          "reason": "删除手工第二语言通道，统一到第 1 步 RequestContext 与现有 TTL 机制；本步只验证现有 TTL 覆盖路径，不宣称第 4 步 Reactor 工具线程闭环。",
+          "impact": "控制器与确认门的提交/收尾逻辑、异常处理、状态码与响应不变；直接测试 AiControllerChatGateTest.chatPropagatesRequestLocaleToTheWorkerThread、AiControllerPreStreamLocaleTest 19/19、ConfirmGateDeadlockResumeTest.resumeTriggerCarriesEnglishRequestLocaleAndResetsTheWorker 通过。"
+        },
+        {
+          "change": "删除工具 toolContext[replyLocale] 与 SpToolCallingManager 手工 Holder 恢复：删除 TOOL_CONTEXT_REPLY_LOCALE 常量、replyLocaleOf(Prompt) 与 executeToolCalls 中 Locale 读取和 Set/Restore Holder，改为直接执行 executeToolCallsInLocale（保留 RunParkedException 处理）；ResilientChatService.toolContext 不再写 replyLocale 键（保留 runId/sessionId/createdTaskId/turnText/ToolExecutionEnvelope）；SpToolCallingManager 删除 LocaleContext/LocaleContextHolder import（保留 java.util.Locale 用于 Locale.ROOT）。",
+          "reason": "删除重复语言通道；本步不建立第 4 步工具作用域或信封 language。",
+          "impact": "工具调用、披露、挂起、恢复与 ToolExecutionEnvelope 现有构造接线保持不变；同步预检语言按当前 RequestContext；直接测试 LocaleChannelContractTest 反射与源码扫描及 toolPreflightLanguageFollowsRequestContextAndDefaultsChinese 通过。"
+        },
+        {
+          "change": "其余 MessageSource 查询点按运行上下文语言决定并仅在查询边界转换 Locale：ResilientChatService.messageFor 与 ResumeService.resumeFailedMessage/providerGoneMessage 先从 RequestContextUtils.currentLocale() 取 language，用 ReplyLanguage.of(language).isEnglish() 判断，在 MessageSource.getMessage 边界按 RequestContext.EN.equals(language) 转 Locale.ENGLISH，否则 Locale.SIMPLIFIED_CHINESE；ResumeService 两个方法仍仅在英文分支查询 messages_en。",
+          "reason": "消息源查询语言与错误体统一到运行上下文，Locale 只在 MessageSource 查询边界转换。",
+          "impact": "fallback 文案、NoSuchMessageException WARN 回落、日志、错误码与调用时序保持不变；直接测试 ResilientUtilityBranchesTest、ResumeFailureMessageTest、ResumeProviderGoneTerminalTest 通过。"
+        },
+        {
+          "change": "控制器错误体语言显式传入运行上下文语言：AiController.localize 与 AiConfigController.localizedMessage 由 ErrorBodyFactory.requestLocale() 改传 RequestContextUtils.currentLocale()；AiConfigController 补 RequestContextUtils import。",
+          "reason": "删除最后一个生产 requestLocale() 调用，错误响应仍由控制器所在请求线程上下文决定。",
+          "impact": "错误体形状 {code,message}、messages_en 查表与 fallback 文案、AiConfigController 本地化码级文案保持不变；直接测试 AiControllerErrorBodyLocaleTest.englishLocaleTakesMessagesEn 通过（中文 2 个既有断言漂移见日志）、AiControllerPreStreamLocaleTest 19/19、AiConfigControllerTest 4/4、AiControllerToolKindEntryTest 12/12、FrontendResultTooLargeTest 14/14 通过。"
+        },
+        {
+          "change": "返修 R1：仅同步 WebI18nConfig.java 两处 Javadoc/注释（类 Javadoc 与 resolveLocale 内注释更新为 resolver 写入 LocaleContextHolder、RequestLocaleAdapter 是唯一 Holder 适配点并映射为 RequestContextUtils 的 ZH/EN 运行上下文）与 ResumeService.java MessageSource 字段 Javadoc 一行措辞；无功能逻辑变化。",
+          "reason": "删除旧 API 后同步失真注释，并满足原始生产源码旧 API 文本残留为 0 的契约；系 RULING-1 授权范围。",
+          "impact": "无运行代码、方法体、Accept-Language 解析、Locale 映射、fallback、State 机、协议或测试断言变化；LocaleChannelContractTest 7/7 与返修后 242 项 4F/17E 未新增。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/common/ErrorBodyFactory.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 28+/37-：message/envelope/problem 公开及内部重载 Locale 全部改 String language，无 Locale/String 双载；删除 requestLocale()、LocaleContext imports；isChinese(String)/lookup(key, language) 经 RequestContext.normalizeLanguage 归一，EN 映射 Locale.ENGLISH、其余映射 Locale.SIMPLIFIED_CHINESE；文案 fallback、args 拷贝与 JSON/problem 形态保持；IDEA Reformat 记录 ok。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/common/GlobalExceptionHandler.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 7+/7-：statusMessage 改 String language；handleWebFamily 保留第 2 步 openLocaleContext() 作用域并使用 RequestContextUtils.currentLocale()；respondInLocale 显式 currentLocale() 传 ErrorBodyFactory.problem/envelope；异常族映射、状态码/响应头、406/SSE 无体与 problem+json 规则未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/common/WebI18nConfig.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 5+/4-：仅两处 Javadoc/注释更新（类 Javadoc 与 resolveLocale 内注释），改为 resolver 写入 LocaleContextHolder、RequestLocaleAdapter 为唯一 Holder 适配点映射至 RequestContextUtils 的 ZH/EN 运行上下文；resolveLocale 方法体、Accept-Language 解析、Locale 映射、byLanguage 与 q=0 回退逻辑未改，无运行逻辑变化；IDEA Reformat 记录 ok。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ReplyLanguage.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 20+/25-：删除 ZH_CN/EN_US/current()/of(Locale) 与相关 Locale/ErrorBodyFactory 依赖；常量改为 ZH/EN/DEFAULT=ZH；构造器 normalizeLanguage 归一，仅保留 of(String)；isEnglish 判 EN；directive 标签与优先级/最终回退文案改为 ZH/EN 与最终回退 ZH，无 zh-CN/en-US 残留，其余语言指令语义保持。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 9+/18-：dispatchResume/runDispatchWorker 删除手工捕获 Locale、参数与 LocaleContextHolder set/reset；保留第 2 步 RunContextScope.open 与现有 TTL 传播；提交/收尾逻辑、异常处理、状态码与响应未改；与主仓库既有 D3 区域隔离未破坏。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolPreflightService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 2+/1-：新增 RequestContextUtils import，isEnglish() 由 ReplyLanguage.current() 改为 ReplyLanguage.of(RequestContextUtils.currentLocale())；预检逻辑、调用时序与其它 D3 区域未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 0+/28-：仅删除 TOOL_CONTEXT_REPLY_LOCALE 常量、replyLocaleOf(Prompt)、executeToolCalls 中 Locale 读取与 LocaleContextHolder set/restore 及不再需要的 LocaleContext imports；executeToolCalls 直接委托 executeToolCallsInLocale 并保留 RunParkedException 处理与 java.util.Locale 用于 Locale.ROOT；工具调用/披露/挂起与 D3 逻辑未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 8+/7-：三处 ReplyLanguage.current() 改 ReplyLanguage.of(RequestContextUtils.currentLocale())，messageFor 在 MessageSource 边界按 RequestContext.EN.equals(language) 转 Locale；toolContext 不再写 replyLocale 键并保留 runId/sessionId/createdTaskId/turnText/ToolExecutionEnvelope；增加 RequestContext import；恢复/终态/重试路径与主仓 D3 区域保持。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 23+/72-：删除 resume(String, Locale) 及内部 Locale 参数链、ResumeState.replyLocale、driveResumedTask 手工 Holder set/reset 与 resetResumedLocaleQuietly、rebuildSystemMessage 临时 Holder；resume(String)/resumeWithReason 统一委托 3 参 resumeWithReason；resumeFailedMessage/providerGoneMessage 按 currentLocale 判断并在查询边界转换 Locale，缺 MessageSource 回落常量与 WARN 保持；MessageSource 字段 Javadoc 按 R1 更新一行措辞，运行逻辑无额外变化；状态机/租约/恢复协议/日志/终帧未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiController.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 5+/10-：submitChat 删除手工捕获 Locale 与向 runChatTurn 传参及 LocaleContextHolder set/reset，直接提交 runChatTurn(service, effective, out, runId)；preparingMessage/localize 改用 ReplyLanguage.of(RequestContextUtils.currentLocale()) 与 RequestContextUtils.currentLocale()；resume(runId) 单参调用；控制器错误体形状、状态码与主仓 D3 区域未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiConfigController.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 2+/1-：新增 RequestContextUtils import，localizedMessage 由 ErrorBodyFactory.requestLocale() 改传 RequestContextUtils.currentLocale()；本地化码级文案与错误体形状未改。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增或升级依赖、公共库、mapper 或资源束；沿用既有 RequestContext/RequestContextUtils、ReplyLanguage、MessageSource、Spring Web 与 JDK；无自写语言解析、区域 tag 映射或第二语言来源，Locale 仅在 MessageSource 查询边界转换。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "ErrorBodyFactory/GlobalExceptionHandler 改为显式 String language 单一 API，无 Locale/String 双载；ReplyLanguage 仅保留 of(String) 与 ZH/EN 常量，删除 current()/of(Locale)；删除 ResumeService.resume(String, Locale)、ResumeState.replyLocale、toolContext replyLocale 与 SpToolCallingManager 手工 Holder 通道，无兼容委托或死代码；新增测试仅测试范围；冻结补丁 27 文件 123 hunk 精确应用且 git diff --cached --check EXIT 0；提交前干净快照实际编译 393 源文件 BUILD SUCCESS，审批日志 Checkstyle 0 violations、生产文件 IDEA Reformat 记录 ok、测试未格式化。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "未新增或删除日志/异常出口，ResilientChatService/ResumeService 的 NoSuchMessageException WARN 回落与 fallback 文案保持，错误码与异常捕获行为不变；未吞异常、未新增限流或静默降级；旧 API 移除使原始生产源码旧 API 文本残留 0。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "未改前端组件、交互、卡片或用户可见文案文本语义；错误体状态码、错误码、响应头、JSON 形态及中英文文案规则保持，仅回答语言标签在模型提示中由 zh-CN/en-US 归一为 ZH/EN；本步不进入第 4 步 Reactor 工具线程或前端改造。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "未改 Redis 键/TTL/Lua/Cluster/数据库/租约/fence/幂等/恢复协议或 HTTP/JSON/SSE 协议；删除手工 LocaleContextHolder set/reset 与跨线程 Locale 参数，worker 语言依赖既有 RequestContext + RequestContextTaskDecorator TTL 传播，线程池与关闭语义未改；无新增共享状态或并发分支。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8/Unicode/字素/截断、SSE 帧结构或 JSON 字段解析；语言参数仅为 ZH/EN 归一后的 ASCII 标签，模型提示仅改区域标签与回退文案，不新增解析器或序列化配置。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 复核冻结 DIFF.patch（27 文件 123 hunk，sha256 be823ca9...）精确应用：git apply --cached --check/apply EXIT 0，暂存 27 文件 632+/411-（与冻结 stat 2 行差异仅为 LanguageDirectiveWiringTest 空白行 diff 统计，暂存内容与批准快照逐字节一致），无 foreign hunk 或第 1/2/4 步文件，主仓 D3 整改保留；v4 covered 11 生产文件、16 测试与 ledger 排除，新指纹 sha256:9370b43c... 未复用；既有批准日志 r1-01 编译 393 源 BUILD SUCCESS、r1-02 Checkstyle 0、r1-03 PMD 既有 43 非全绿且本步未新增、r1-04 242 项 4F/17E 非全绿且失败 ID 未新增、r1-05 旧 API 残留 0 且可执行 Holder 仅 RequestLocaleAdapter.java:23；提交前干净暂存快照 compile BUILD SUCCESS/EXIT 0（commit-logs/04b）；独立 DeepSeek 与 K3.1 Pro APPROVED（Critical/Important/Minor=0）；check-d6-sync 与真实 pre-commit 由本提交门禁实际执行于 commit-logs；提交后干净 git archive HEAD 回归另见 step3-string-api/REGRESSION.md；全量测试、前端/E2E、真实 MVC/SSE/Reactor/服务/模型/Redis/DB、压测、IDEA Inspect、package/clean/CI 均 NOT_RUN。"
+        }
+      }
     }
   ]
 }

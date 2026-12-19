@@ -13,8 +13,13 @@ import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SecurityEvents;
 import com.example.configmgr.ai.run.SseChatEmitter;
 import com.example.configmgr.ai.session.SessionGate;
+import com.example.configmgr.ai.tenant.RequestContext;
+import com.example.configmgr.ai.tenant.RequestContextTaskDecorator;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
+import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.common.ErrorBodyFactory;
 import com.example.configmgr.common.ErrorCodes;
+import com.example.configmgr.common.RequestLocaleAdapter;
 import com.example.configmgr.common.WebI18nConfig;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
@@ -64,9 +69,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * 与 A3-Y7 点名的 {@code MESSAGE_TOO_LONG}/503 验收面不符。
  *
  * <h2>语言来源（不另造第二源）</h2>
- * 这里挂的是**生产同一个解析器**（{@link WebI18nConfig#localeResolver()}）→ DispatcherServlet 写入
- * {@link LocaleContextHolder} → {@code ErrorBodyFactory.requestLocale()}。因此断言同时覆盖
- * M-3 的语言级回退（`en` / `en-GB` → en-US）与"缺失/非法 → zh-CN"。
+ * 这里挂的是**生产同一个解析器**（{@link WebI18nConfig#localeResolver()}）与
+ * {@link RequestLocaleAdapter}：`Accept-Language` → resolver → {@code LocaleContextHolder} →
+ * 项目运行上下文（{@link RequestContextUtils#currentLocale()}）；工作线程由 TTL 装饰器传播。
+ * 因此断言同时覆盖 M-3 的语言级回退（`en` / `en-GB` → EN）与"缺失/非法 → ZH"。
  *
  * <p><b>证红方式</b>：把任一 helper 的 message 改回写死中文 ⇒ 对应用例红；把解析器的语言级回退去掉
  * ⇒ {@code *LanguageOnlyHeader*} / {@code *EnGbHeader*} 红。
@@ -95,6 +101,7 @@ class AiControllerPreStreamLocaleTest {
 
 	private final MockMvc mockMvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(this.controller)
 		.setLocaleResolver(new WebI18nConfig().localeResolver())
+		.addInterceptors(new RequestLocaleAdapter())
 		.build();
 
 	@AfterEach
@@ -264,6 +271,7 @@ class AiControllerPreStreamLocaleTest {
 		AiController saturated = controller(rejecting);
 		MockMvc mvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(saturated)
 			.setLocaleResolver(new WebI18nConfig().localeResolver())
+			.addInterceptors(new RequestLocaleAdapter())
 			.build();
 		allowChat(saturated);
 
@@ -282,6 +290,7 @@ class AiControllerPreStreamLocaleTest {
 		AiController saturated = controller(rejecting);
 		MockMvc mvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(saturated)
 			.setLocaleResolver(new WebI18nConfig().localeResolver())
+			.addInterceptors(new RequestLocaleAdapter())
 			.build();
 		allowChat(saturated);
 
@@ -320,41 +329,73 @@ class AiControllerPreStreamLocaleTest {
 		allowChat();
 		AtomicReference<String> workerLanguage = new AtomicReference<>();
 		org.mockito.Mockito.doAnswer(invocation -> {
-			workerLanguage.set(ErrorBodyFactory.requestLocale().getLanguage());
+			workerLanguage.set(RequestContextUtils.currentLocale());
 			return null;
 		}).when(this.chatService).chat(anyString(), any(AiChatRequest.class), any(SseChatEmitter.class));
 
-		// 语言级范围 `en`（M-3）：resolver → LocaleContextHolder（HTTP 线程）→ 控制器搬运 → 工作线程。
+		// 语言级范围 `en`（M-3）：resolver → LocaleContextHolder → RequestLocaleAdapter →
+		// HTTP 线程 RequestContext → TTL 装饰器 → 工作线程。
 		this.mockMvc.perform(chatRequest().header("Accept-Language", "en"))
 			.andExpect(status().isOk());
 
 		verify(this.chatService, timeout(2000)).chat(anyString(), any(AiChatRequest.class),
 				any(SseChatEmitter.class));
-		assertThat(workerLanguage.get()).as("工作线程必须看到 en（语言段即由它决定）").isEqualTo("en");
+		assertThat(workerLanguage.get()).as("工作线程必须看到 EN（语言段即由它决定）").isEqualTo(RequestContext.EN);
 	}
 
 	@Test
 	void workerThreadLocaleIsResetAfterTheTurn() throws Exception {
 		allowChat();
-		LocaleContextHolder.setLocale(Locale.US);
-		try {
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(null, RequestContext.EN)) {
 			this.controller.chat(new AiChatRequest(SESSION, "hello", null, null, null, null, null, null, null));
 			verify(this.chatService, timeout(2000)).chat(anyString(), any(AiChatRequest.class),
 					any(SseChatEmitter.class));
 		}
-		finally {
-			LocaleContextHolder.resetLocaleContext();
-		}
 
-		// 复用池线程（core=max=1）：若 finally 没有 resetLocaleContext，这里读到的会是 en
+		// 复用池线程（core=max=1）：后续任务不得读到上一轮残留的 EN
 		AtomicReference<String> language = new AtomicReference<>();
 		CountDownLatch done = new CountDownLatch(1);
 		this.executor.execute(() -> {
-			language.set(ErrorBodyFactory.requestLocale().getLanguage());
+			language.set(RequestContextUtils.currentLocale());
 			done.countDown();
 		});
 		assertThat(done.await(2, TimeUnit.SECONDS)).as("探针任务必须跑完").isTrue();
-		assertThat(language.get()).as("轮次结束必须清掉工作线程上的 locale（池会复用线程）").isEqualTo("zh");
+		assertThat(language.get()).as("轮次结束必须恢复池线程上下文（默认 ZH）").isEqualTo(RequestContext.ZH);
+	}
+
+	@Test
+	void workerContextDoesNotLeakAfterExceptionalTask() throws Exception {
+		AtomicReference<String> seen = new AtomicReference<>();
+		CountDownLatch done = new CountDownLatch(1);
+		try (RequestContextUtils.SafeCloseable ignored =
+				RequestContextUtils.useContext(new TenantUser(9L, 909L), RequestContext.EN)) {
+			this.executor.execute(() -> {
+				try {
+					seen.set(RequestContextUtils.currentLocale());
+					throw new IllegalStateException("boom");
+				}
+				catch (IllegalStateException expected) {
+					// 任务异常结束，TTL 装饰器仍须恢复池线程原状
+				}
+				finally {
+					done.countDown();
+				}
+			});
+		}
+		assertThat(done.await(2, TimeUnit.SECONDS)).as("异常任务必须跑完").isTrue();
+		assertThat(seen.get()).isEqualTo(RequestContext.EN);
+
+		AtomicReference<String> afterLanguage = new AtomicReference<>();
+		AtomicReference<TenantUser> afterIdentity = new AtomicReference<>();
+		CountDownLatch probed = new CountDownLatch(1);
+		this.executor.execute(() -> {
+			afterLanguage.set(RequestContextUtils.currentLocale());
+			afterIdentity.set(RequestContextUtils.currentOrNull());
+			probed.countDown();
+		});
+		assertThat(probed.await(2, TimeUnit.SECONDS)).isTrue();
+		assertThat(afterLanguage.get()).isEqualTo(RequestContext.ZH);
+		assertThat(afterIdentity.get()).isNull();
 	}
 
 	// ── 装配 ────────────────────────────────────────────────────────────────
@@ -364,6 +405,7 @@ class AiControllerPreStreamLocaleTest {
 		pool.setCorePoolSize(1);
 		pool.setMaxPoolSize(1);
 		pool.setQueueCapacity(64);
+		pool.setTaskDecorator(new RequestContextTaskDecorator());
 		pool.initialize();
 		return pool;
 	}

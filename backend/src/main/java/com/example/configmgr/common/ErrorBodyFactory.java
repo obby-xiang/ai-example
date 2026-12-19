@@ -1,13 +1,11 @@
 package com.example.configmgr.common;
 
+import com.example.configmgr.ai.tenant.RequestContext;
 import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
-import org.apache.commons.lang3.Strings;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.MessageSource;
-import org.springframework.context.i18n.LocaleContext;
-import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.lang.NonNull;
@@ -19,12 +17,13 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * 错误响应体的唯一出口：把 {@code code} + 参数 + locale 变成"给前端/脚本看的 message"。
+ * 错误响应体的唯一出口：把 {@code code} + 参数 + 显式语言（{@code ZH}/{@code EN}）变成"给前端/脚本看的 message"。
  *
  * <p>
- * 中文 locale 保留调用方含中文的安全动态业务文案（任务号、定义编码、字段编码等标识）；
+ * 中文语言保留调用方含中文的安全动态业务文案（任务号、定义编码、字段编码等标识）；
  * 英文技术异常消息不直出，改取 {@code messages_zh.properties} 的 {@code error.<CODE>}，缺键回退通用安全中文。
- * 非中文 locale 优先取 {@code messages_en.properties} 的 {@code error.<CODE>}，缺键才回落调用方文案。
+ * 英文优先取 {@code messages_en.properties} 的 {@code error.<CODE>}，缺键才回落调用方文案。
+ * 语言只接受显式字符串参数，不读取 Holder 或 JVM 默认语言。
  * 底层异常消息只能由调用方按类型和安全白名单显式传入，工厂不做任意异常原文透出。
  *
  * <p>
@@ -50,17 +49,18 @@ public class ErrorBodyFactory {
     /**
      * 业务信封形态（默认形态，字段形状不变）。
      */
-    public ApiResponse<Object> envelope(String code, String fallbackMessage, Map<String, Object> args, Locale locale) {
-        return envelope(code, fallbackMessage, args, locale, true);
+    public ApiResponse<Object> envelope(String code, String fallbackMessage, Map<String, Object> args,
+                                        String language) {
+        return envelope(code, fallbackMessage, args, language, true);
     }
 
     /**
      * 同上；{@code localizeByCode=false} 时保留调用方已本地化的独立文案。
      */
-    public ApiResponse<Object> envelope(String code, String fallbackMessage, Map<String, Object> args, Locale locale,
-                                        boolean localizeByCode) {
+    public ApiResponse<Object> envelope(String code, String fallbackMessage, Map<String, Object> args,
+                                        String language, boolean localizeByCode) {
         ApiResponse<Object> body = ApiResponse.error(code,
-                message(code, fallbackMessage, locale, localizeByCode));
+                message(code, fallbackMessage, language, localizeByCode));
         if (MapUtils.isNotEmpty(args)) {
             body.setArgs(new LinkedHashMap<>(args));
         }
@@ -82,32 +82,32 @@ public class ErrorBodyFactory {
      *
      * <p>结构化参数由 {@link #envelope}/{@link #problem} 原样回填，不参与文案本地化。
      */
-    public String message(String code, String fallbackMessage, Locale locale) {
-        return message(code, fallbackMessage, locale, true);
+    public String message(String code, String fallbackMessage, String language) {
+        return message(code, fallbackMessage, language, true);
     }
 
     /**
      * 同上；{@code localizeByCode=false} 用于按 HTTP 状态等独立语义选择的本地化文案。
      */
-    public String message(String code, String fallbackMessage, Locale locale, boolean localizeByCode) {
+    public String message(String code, String fallbackMessage, String language, boolean localizeByCode) {
         if (!localizeByCode) {
             return StringUtils.defaultString(fallbackMessage);
         }
-        if (isChinese(locale) && containsHan(fallbackMessage)) {
+        if (isChinese(language) && containsHan(fallbackMessage)) {
             return fallbackMessage;
         }
-        String localized = lookup(KEY_PREFIX + code, locale);
+        String localized = lookup(KEY_PREFIX + code, language);
         if (localized != null) {
             return localized;
         }
-        if (isChinese(locale)) {
+        if (isChinese(language)) {
             return SAFE_ZH_MESSAGE;
         }
         return StringUtils.defaultString(fallbackMessage);
     }
 
-    static boolean isChinese(Locale locale) {
-        return locale == null || Strings.CI.equals("zh", locale.getLanguage());
+    static boolean isChinese(String language) {
+        return ObjectUtils.notEqual(RequestContext.EN, RequestContext.normalizeLanguage(language));
     }
 
     private static boolean containsHan(String text) {
@@ -122,17 +122,18 @@ public class ErrorBodyFactory {
      * 响应体仍是信封（开了会把 404/405 整体换形，直接打红 E2E 的形态断言）。
      */
     public ProblemDetail problem(String code, HttpStatus status, String fallbackMessage,
-                                 Map<String, Object> args, String instance, Locale locale) {
-        return problem(code, status, fallbackMessage, args, instance, locale, true);
+                                 Map<String, Object> args, String instance, String language) {
+        return problem(code, status, fallbackMessage, args, instance, language, true);
     }
 
     /**
      * 同上；{@code localizeByCode=false} 时保留调用方已本地化的独立文案。
      */
     public ProblemDetail problem(String code, HttpStatus status, String fallbackMessage,
-                                 Map<String, Object> args, String instance, Locale locale, boolean localizeByCode) {
+                                 Map<String, Object> args, String instance, String language,
+                                 boolean localizeByCode) {
         ProblemDetail detail = ProblemDetail.forStatusAndDetail(status,
-                message(code, fallbackMessage, locale, localizeByCode));
+                message(code, fallbackMessage, language, localizeByCode));
         detail.setType(URI.create("urn:cfg:error:" + code));
         // 码级文案没有 .title 键：标题固定用稳定码，不再做必然落空的查找。
         detail.setTitle(code);
@@ -146,23 +147,13 @@ public class ErrorBodyFactory {
         return detail;
     }
 
-    private String lookup(String key, Locale locale) {
+    private String lookup(String key, String language) {
         var source = messageSource.getIfAvailable();
         if (source == null || key == null) {
             return null;
         }
-        return source.getMessage(key, null, null, locale);
-    }
-
-    /**
-     * 当前请求 locale（无上下文时硬编码 zh-CN，不回落 JVM 默认 —— CI 是 en-US 机）。
-     *
-     * <p>与 {@code GlobalExceptionHandler} 的拒绝出口同一取值口径：单一源放在这里，
-     * 直接构造 controller 的调用（无 locale 上下文）也得到中文安全动态文案。
-     */
-    public static Locale requestLocale() {
-        LocaleContext context = LocaleContextHolder.getLocaleContext();
-        Locale locale = context == null ? null : context.getLocale();
-        return ObjectUtils.getIfNull(locale, Locale.SIMPLIFIED_CHINESE);
+        Locale queryLocale = RequestContext.EN.equals(RequestContext.normalizeLanguage(language))
+                ? Locale.ENGLISH : Locale.SIMPLIFIED_CHINESE;
+        return source.getMessage(key, null, null, queryLocale);
     }
 }

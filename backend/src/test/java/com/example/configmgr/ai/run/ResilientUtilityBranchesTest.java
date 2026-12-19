@@ -7,18 +7,18 @@ import com.example.configmgr.ai.config.ProviderRuntime;
 import com.example.configmgr.ai.history.TranscriptEntry;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.session.AiSessionService;
+import com.example.configmgr.ai.tenant.RequestContext;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ContextBuilder;
 import com.example.configmgr.ai.tool.ToolRegistry;
 import com.example.configmgr.common.ErrorCodes;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.context.MessageSource;
-import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.List;
@@ -69,11 +69,6 @@ class ResilientUtilityBranchesTest {
 			mock(ChatMemory.class), this.codec, this.store, mock(RunRegistry.class), mock(ToolRegistry.class),
 			mock(ContextBuilder.class), mock(AiSessionService.class), this.properties,
 			mock(CancellationRegistry.class), mock(ToolActivityBeacon.class), mock(ScheduledExecutorService.class));
-
-	@AfterEach
-	void resetLocale() {
-		LocaleContextHolder.resetLocaleContext();
-	}
 
 	// ── C23：纠正段交接 ────────────────────────────────────────────────────────
 
@@ -190,17 +185,20 @@ class ResilientUtilityBranchesTest {
 		when(this.messageSource.getMessage(any(String.class),
 				org.mockito.ArgumentMatchers.<Object[]>isNull(), any(Locale.class))).thenReturn("copy");
 
-		LocaleContextHolder.setLocale(Locale.SIMPLIFIED_CHINESE);
-		assertThat(this.invokeMessageFor(ErrorCodes.AI_RUN_FAILED)).isEqualTo("回退文案");
+		assertThat(this.invokeMessageFor(ErrorCodes.AI_RUN_FAILED))
+			.as("无运行上下文时固定回落 ZH 白名单").isEqualTo("回退文案");
 		verifyNoInteractions(this.messageSource);
 
 		String derived = ErrorCodes.TOOL_BUDGET_EXHAUSTED + "_AFTER_TOOL_SIDE_EFFECT";
-		assertThat(this.invokeMessageFor(derived)).as("派生码不再吃中文白名单").isEqualTo("copy");
-		verify(this.messageSource).getMessage("error." + derived, null, Locale.SIMPLIFIED_CHINESE);
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(null, RequestContext.ZH)) {
+			assertThat(this.invokeMessageFor(derived)).as("派生码不再吃中文白名单").isEqualTo("copy");
+			verify(this.messageSource).getMessage("error." + derived, null, Locale.SIMPLIFIED_CHINESE);
+		}
 
-		LocaleContextHolder.setLocale(Locale.ENGLISH);
-		assertThat(this.invokeMessageFor(ErrorCodes.AI_RUN_FAILED)).isEqualTo("copy");
-		verify(this.messageSource).getMessage("error." + ErrorCodes.AI_RUN_FAILED, null, Locale.ENGLISH);
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(null, RequestContext.EN)) {
+			assertThat(this.invokeMessageFor(ErrorCodes.AI_RUN_FAILED)).isEqualTo("copy");
+			verify(this.messageSource).getMessage("error." + ErrorCodes.AI_RUN_FAILED, null, Locale.ENGLISH);
+		}
 
 		assertThatThrownBy(() -> this.invokeMessageFor(null)).isInstanceOf(NullPointerException.class);
 	}

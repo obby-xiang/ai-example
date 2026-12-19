@@ -36,7 +36,6 @@ import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.ai.tool.FrontendToolGuard;
 import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.common.AiStateUnavailableException;
-import com.example.configmgr.common.ErrorBodyFactory;
 import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.export.filter.ExportFilterDraftStore;
 import com.example.configmgr.export.filter.ExportJobInput;
@@ -50,13 +49,11 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.DependsOn;
-import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
-import java.util.Locale;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -3447,7 +3444,6 @@ public class ConfirmGate {
      */
     private ResumeTrigger dispatchResume(String runId, RetryCycle cycle, RunSnapshot snapshot,
                                          LeaseService.Lease lease, boolean fresh) {
-        Locale replyLocale = ErrorBodyFactory.requestLocale();
         AtomicBoolean dispatchInFlight = new AtomicBoolean(fresh && lease != null);
         if (fresh && lease != null) {
             try {
@@ -3465,7 +3461,7 @@ public class ConfirmGate {
         }
         try {
             this.resumeTriggerExecutor.execute(() -> runDispatchWorker(runId, cycle, snapshot, lease, fresh,
-                    replyLocale, dispatchInFlight));
+                    dispatchInFlight));
         } catch (RejectedExecutionException ex) {
             clearAwaitingOutcome(cycle);
             return handleDispatchRejection(runId, cycle, lease, fresh, dispatchInFlight, ex);
@@ -3498,23 +3494,18 @@ public class ConfirmGate {
     }
 
     private void runDispatchWorker(String runId, RetryCycle cycle, RunSnapshot snapshot, LeaseService.Lease lease,
-                                   boolean fresh, Locale replyLocale, AtomicBoolean dispatchInFlight) {
+                                   boolean fresh, AtomicBoolean dispatchInFlight) {
         try (RunContextScope.Scope ignored = RunContextScope.open(
                 snapshot == null ? 0L : snapshot.getTenantId(),
                 snapshot == null ? 0L : snapshot.getUserId())) {
-            LocaleContextHolder.setLocale(replyLocale);
-            try {
-                if (!isCycleOwner(cycle, RetryOwner.DISPATCH)) {
-                    if (log.isDebugEnabled()) {
-                        log.debug("stale resume dispatch callback skipped runId={}", runId);
-                    }
-                    releaseLeaseQuietly(lease, runId, fresh);
-                    return;
+            if (!isCycleOwner(cycle, RetryOwner.DISPATCH)) {
+                if (log.isDebugEnabled()) {
+                    log.debug("stale resume dispatch callback skipped runId={}", runId);
                 }
-                runResume(runId, cycle, lease, fresh);
-            } finally {
-                LocaleContextHolder.resetLocaleContext();
+                releaseLeaseQuietly(lease, runId, fresh);
+                return;
             }
+            runResume(runId, cycle, lease, fresh);
         } catch (RuntimeException ex) {
             releaseLeaseQuietly(lease, runId, fresh);
             throw ex;
@@ -3735,7 +3726,7 @@ public class ConfirmGate {
      * 预算耗尽时用户面的中性短句（双语各一份；不声称成功/失败/取消，也不新增错误码）。
      */
     private static String resumeUnresolvedMessage() {
-        return ReplyLanguage.current().isEnglish()
+        return ReplyLanguage.of(RequestContextUtils.currentLocale()).isEnglish()
                 ? "Your decision was recorded, but this turn could not be resumed just now. The outcome is not "
                 + "confirmed yet and the turn can still be recovered."
                 : "决定已记录，但这一轮此刻未能继续执行；结果尚未确认，本轮仍可恢复。";

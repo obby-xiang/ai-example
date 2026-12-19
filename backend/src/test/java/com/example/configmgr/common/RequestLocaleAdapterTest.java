@@ -404,16 +404,16 @@ class RequestLocaleAdapterTest {
 
         @Override
         public ApiResponse<Object> envelope(String code, String fallbackMessage, Map<String, Object> args,
-                                            Locale locale, boolean localizeByCode) {
+                                            String language, boolean localizeByCode) {
             this.languageDuringEnvelope.set(RequestContextUtils.currentLocale());
-            return super.envelope(code, fallbackMessage, args, locale, localizeByCode);
+            return super.envelope(code, fallbackMessage, args, language, localizeByCode);
         }
 
         @Override
         public ProblemDetail problem(String code, HttpStatus status, String fallbackMessage,
-                                     Map<String, Object> args, String instance, Locale locale, boolean localizeByCode) {
+                                     Map<String, Object> args, String instance, String language, boolean localizeByCode) {
             this.languageDuringEnvelope.set(RequestContextUtils.currentLocale());
-            return super.problem(code, status, fallbackMessage, args, instance, locale, localizeByCode);
+            return super.problem(code, status, fallbackMessage, args, instance, language, localizeByCode);
         }
     }
 

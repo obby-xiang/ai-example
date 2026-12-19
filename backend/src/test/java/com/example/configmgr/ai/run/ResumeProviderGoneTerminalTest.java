@@ -6,7 +6,9 @@ import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.example.configmgr.ai.gate.SpToolCallingManager;
 import com.example.configmgr.ai.gate.SpToolCallingManagerTestFactory;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
+import com.example.configmgr.ai.tenant.RequestContext;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
+import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
 import com.example.configmgr.common.ErrorCodes;
@@ -15,11 +17,13 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.context.MessageSource;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 
@@ -149,6 +153,25 @@ class ResumeProviderGoneTerminalTest {
 		assertThat(last.get("type")).as("终帧类型").isEqualTo("error");
 		assertThat(last.get("code")).as("机器可读终态码").isEqualTo(ErrorCodes.AI_PROVIDER_GONE);
 		verify(this.chatService, never()).driveResumed(anyString(), anyString(), any(), any(), any());
+	}
+
+	@Test
+	void providerGoneMessageUsesRequestContextLanguageAndWhitelistFallbacks() {
+		assertThat(this.service.providerGoneMessage()).isEqualTo(ResumeService.PROVIDER_GONE_MESSAGE);
+		try (RequestContextUtils.SafeCloseable ignored =
+				RequestContextUtils.useContext(new TenantUser(1L, 101L), RequestContext.EN)) {
+			assertThat(this.service.providerGoneMessage()).isEqualTo(ResumeService.PROVIDER_GONE_MESSAGE_EN);
+		}
+
+		MessageSource source = mock(MessageSource.class);
+		when(source.getMessage("error." + ErrorCodes.AI_PROVIDER_GONE, null, Locale.ENGLISH))
+			.thenReturn("Provider is gone");
+		ReflectionTestUtils.setField(this.service, "messageSource", source);
+		try (RequestContextUtils.SafeCloseable ignored =
+				RequestContextUtils.useContext(new TenantUser(1L, 101L), RequestContext.EN)) {
+			assertThat(this.service.providerGoneMessage()).isEqualTo("Provider is gone");
+		}
+		verify(source).getMessage("error." + ErrorCodes.AI_PROVIDER_GONE, null, Locale.ENGLISH);
 	}
 
 	@Test

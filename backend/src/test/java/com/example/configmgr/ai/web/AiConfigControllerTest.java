@@ -9,6 +9,8 @@ import com.example.configmgr.ai.config.AiModelCatalog;
 import com.example.configmgr.ai.config.db.AiProvider;
 import com.example.configmgr.ai.config.db.AiProviderModel;
 import com.example.configmgr.common.ErrorBodyFactory;
+import com.example.configmgr.common.RequestLocaleAdapter;
+import com.example.configmgr.common.WebI18nConfig;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
@@ -66,7 +68,10 @@ class AiConfigControllerTest {
 	private final AiConfigController controller = new AiConfigController(this.configService, this.writer, this.probe,
 			this.catalog);
 
-	private final MockMvc mockMvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(this.controller).build();
+	private final MockMvc mockMvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(this.controller)
+		.setLocaleResolver(new WebI18nConfig().localeResolver())
+		.addInterceptors(new RequestLocaleAdapter())
+		.build();
 
 	{
 		java.lang.reflect.Field factoryField = org.springframework.util.ReflectionUtils.findField(AiConfigController.class,

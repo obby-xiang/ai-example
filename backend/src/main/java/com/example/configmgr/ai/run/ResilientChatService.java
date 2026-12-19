@@ -17,6 +17,7 @@ import com.example.configmgr.ai.history.SyntheticMessages;
 import com.example.configmgr.ai.history.TranscriptEntries;
 import com.example.configmgr.ai.history.TranscriptEntry;
 import com.example.configmgr.ai.gate.ToolExecutionEnvelope;
+import com.example.configmgr.ai.tenant.RequestContext;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.TenantKeyScope;
 import com.example.configmgr.ai.tenant.TenantUser;
@@ -1238,8 +1239,6 @@ public class ResilientChatService {
         context.put("runId", runId);
         context.put("sessionId", sessionId);
         context.put(PendingToolCall.CREATED_TASK_ID, new AtomicReference<Long>());
-        // 回答语言显式传播到工具线程（工具线程不继承请求上下文；与 ConfirmGate#dispatchResume 同口径）
-        context.put(SpToolCallingManager.TOOL_CONTEXT_REPLY_LOCALE, ReplyLanguage.current().tag());
         // 本轮正文与 park 的跨线程通道：执行点补全流式工具跳正文，并标记人工等待正常收流。
         if (turnTextBody != null) {
             context.put(SpToolCallingManager.TOOL_CONTEXT_TURN_TEXT, turnTextBody);
@@ -6252,8 +6251,9 @@ public class ResilientChatService {
      * 连同 system 一起淘汰），要在续跑时重建；若重建逻辑与首轮各写一份，就会出现"首轮一套人设、
      * 续跑另一套"的静默分叉。分段顺序为 SYSTEM → 能力规则 → KB → 语言 → 工作区。
      *
-     * <p>locale 由调用线程的 {@link ReplyLanguage#current()} 决定；续跑侧在调用前已把请求 locale
-     * 放到线程上（与 {@code driveResumed} 同一口径）。
+     * <p>语言由调用线程的 {@link RequestContextUtils#currentLocale()} 决定（经
+     * {@link ReplyLanguage#of(String)} 归一为 {@code ZH}/{@code EN}）；续跑侧直接在当前运行上下文
+     * 语言下执行（与 {@code driveResumed} 同一口径）。
      */
     public String systemPromptText(AiContext context) {
         String kbSection = this.kbPromptSection != null ? this.kbPromptSection.render() : "";
@@ -6262,7 +6262,7 @@ public class ResilientChatService {
         // 与既有分段（SYSTEM → KB → 语言 → 工作区）一致；它不是"消息末尾"（后面还有 <workspace_state>）。
         // 相同 UI locale 下这段文本稳定，prompt 缓存前缀不受影响；它同时进轮次快照的系统消息，
         // 续跑/回灌因此沿用同一语言规则。
-        String languageSection = ReplyLanguage.current().directive();
+        String languageSection = ReplyLanguage.of(RequestContextUtils.currentLocale()).directive();
         AiContext effective = ObjectUtils.getIfNull(context, AiContext::empty);
         String capabilityRules = capabilityRulesText(effective);
         return SYSTEM_PROMPT + (capabilityRules.isEmpty() ? "" : "\n\n" + capabilityRules) + "\n\n"
@@ -6515,7 +6515,8 @@ public class ResilientChatService {
         if (this.messageSource == null) {
             return zhFallback;
         }
-        boolean english = ReplyLanguage.current().isEnglish();
+        String language = RequestContextUtils.currentLocale();
+        boolean english = ReplyLanguage.of(language).isEnglish();
         boolean derived = ObjectUtils.notEqual(baseCode(code), code);
         if (!english && !derived) {
             // 中文 + 基础码：白名单短句（既有文案逐字不变）
@@ -6523,7 +6524,7 @@ public class ResilientChatService {
         }
         try {
             return this.messageSource.getMessage("error." + code, null,
-                    english ? java.util.Locale.ENGLISH : java.util.Locale.SIMPLIFIED_CHINESE);
+                    RequestContext.EN.equals(language) ? java.util.Locale.ENGLISH : java.util.Locale.SIMPLIFIED_CHINESE);
         } catch (org.springframework.context.NoSuchMessageException ex) {
             log.warn("Missing localized error message code={}; using fallback", code, ex);
             return zhFallback;
