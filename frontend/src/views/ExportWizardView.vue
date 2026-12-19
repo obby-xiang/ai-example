@@ -177,9 +177,9 @@ import {definitionCodesProblem, normalizeDefinitionCodes} from '@/utils/definiti
 import {watchJob} from '@/utils/job-watch'
 import {userFacingErrorText} from '@/utils/ui-error'
 import {logCaughtError} from '@/utils/log-caught-error'
-import {confirmIrreversible} from '@/utils/confirm-irreversible'
+import {shouldConfirmIrreversible} from '@/utils/confirm-irreversible'
 import {uiAbandonGuard, isUiAbandoned, uiAbandonedReply} from '@/utils/ui-lifetime'
-import {clearWizardDraft, loadWizardDraft, saveWizardDraft} from '@/utils/wizard-drafts'
+import {clearWizardDraft, loadWizardDraft, isWizardDraftSaved} from '@/utils/wizard-drafts'
 
 const {t, locale} = useI18n()
 
@@ -515,7 +515,7 @@ interface SelectionDraftValue {
  * 刷新发生在任何一个窗口里，恢复的都是用户最后看到的选择。
  */
 function saveSelectionDraft(forTask: string, pending: readonly string[]): void {
-  const saved = saveWizardDraft<SelectionDraftValue>('export-selection', forTask, {
+  const saved = isWizardDraftSaved<SelectionDraftValue>('export-selection', forTask, {
     confirmed: [...confirmedSelection.value],
     pending: [...pending]
   })
@@ -1100,7 +1100,7 @@ function onFilterDraftChanged(draft: {
     return
   }
   // 写失败（隐私模式/配额）只提示一次“刷新可能无法恢复”，不宣称草稿已保存。
-  reportDraftMirrorWrite(saveWizardDraft('export-filter', forTask, draft.values, {
+  reportDraftMirrorWrite(isWizardDraftSaved('export-filter', forTask, draft.values, {
     revision: draft.revision,
     fingerprint: draft.fingerprint
   }))
@@ -1890,7 +1890,7 @@ async function cancelJob(): Promise<void> {
   if (jobId === undefined) {
     return
   }
-  const confirmed = await confirmIrreversible({
+  const confirmed = await shouldConfirmIrreversible({
     title: t('views.export.dialog.cancelTitle'),
     message: t('views.export.dialog.cancelMessage'),
     ack: t('views.export.dialog.cancelAck'),

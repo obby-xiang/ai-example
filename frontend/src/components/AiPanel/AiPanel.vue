@@ -689,13 +689,13 @@
                                 <button
                                     type="button"
                                     class="flex-none whitespace-nowrap min-w-[56px] rounded-[8px] px-[13px] py-[5px] text-[12.6px] border border-solid border-[#e3e6ea] transition-all duration-[150ms] bg-white text-[#57606a] hover:border-[#8b949e] hover:text-[#1f2328] disabled:opacity-50 disabled:cursor-default"
-                                    :disabled="ai.businessWriteBlocked || isGateSubmitting(part.toolCallId) || isSessionExpiredReadOnly"
+                                    :disabled="ai.isBusinessWriteBlocked || isGateSubmitting(part.toolCallId) || isSessionExpiredReadOnly"
                                     @click="decide(false, part.toolCallId)"
                                 >{{ t('ai.panel.reject') }}</button>
                                 <button
                                     type="button"
                                     class="flex-none whitespace-nowrap min-w-[72px] rounded-[8px] px-[13px] py-[5px] text-[12.6px] border border-solid border-transparent transition-all duration-[150ms] bg-[#2563eb] text-white font-semibold hover:brightness-[1.08] disabled:opacity-50 disabled:cursor-default disabled:bg-[#8b949e] disabled:font-normal"
-                                    :disabled="ai.businessWriteBlocked || isGateSubmitting(part.toolCallId) || isSessionExpiredReadOnly"
+                                    :disabled="ai.isBusinessWriteBlocked || isGateSubmitting(part.toolCallId) || isSessionExpiredReadOnly"
                                     @click="decide(true, part.toolCallId)"
                                 >
                                   <span
@@ -721,7 +721,7 @@
                                       :revision="exportFilterPending(part)!.revision"
                                       :fingerprint="exportFilterPending(part)!.fingerprint"
                                       :server-error="part.reason"
-                                      :business-write-blocked="ai.businessWriteBlocked || isGateSubmitting(part.toolCallId)"
+                                      :business-write-blocked="ai.isBusinessWriteBlocked || isGateSubmitting(part.toolCallId)"
                                       :launch-handler="(input) => decide(true, part.toolCallId, input)"
                                       @update:model-value="part.exportFilterDraft = $event"
                                       @cancel="decide(false, part.toolCallId)"
@@ -742,7 +742,7 @@
                                       :submitting="liveForm.status === 'submitting'"
                                       :readonly="isSessionExpiredReadOnly"
                                       :disabled="ai.restoringRecovery"
-                                      :business-write-blocked="ai.businessWriteBlocked"
+                                      :business-write-blocked="ai.isBusinessWriteBlocked"
                                       :error="liveForm.error"
                                       :field-errors="liveForm.fieldErrors"
                                       :initial-values="liveForm.values"
@@ -783,7 +783,7 @@
                                           type="button"
                                           class="flex-none whitespace-nowrap rounded-[8px] border border-solid border-[#e3e6ea] bg-white px-[11px] py-[4px] text-[12.2px] text-[#57606a] transition-colors duration-[150ms] hover:border-[#8b949e] hover:text-[#1f2328]"
                                           data-testid="gf-queue-cancel"
-                                          :disabled="ai.businessWriteBlocked || isSessionExpiredReadOnly"
+                                          :disabled="ai.isBusinessWriteBlocked || isSessionExpiredReadOnly"
                                           @click="onQueuedFormCancel(part.toolCallId)"
                                       >{{ t('ai.panel.gfQueue.cancel') }}
                                       </button>
@@ -802,7 +802,7 @@
                                       :reason="uploadHandoffReason(part)"
                                       :file-name="uploadHandoffFileName(part)"
                                       :interactive="part.requiresAction"
-                                      :disabled="ai.businessWriteBlocked || isSessionExpiredReadOnly"
+                                      :disabled="ai.isBusinessWriteBlocked || isSessionExpiredReadOnly"
                                       @choose="onUploadHandoffChoose"
                                       @cancel="onUploadHandoffCancel(part.toolCallId)"
                                   />
@@ -943,7 +943,7 @@
                       data-testid="continue-round"
                       :aria-label="t('ai.panel.resumeChat')"
                       class="group/tip relative inline-flex items-center justify-center h-7 rounded-[8px] border-0 bg-transparent px-[6px] text-xs text-[#2563eb] transition hover:bg-[#eff4ff]"
-                      :disabled="ai.businessWriteBlocked"
+                      :disabled="ai.isBusinessWriteBlocked"
                       @click="continueTurn(m)"
                   >
                     {{ t('ai.panel.continue') }}
@@ -1646,7 +1646,7 @@ function returnToActiveRun(): void {
 
 /** 继续：以用户身份正常发送「继续」，与手动输入一样立即显示并进入对话历史。 */
 function continueTurn(_message: ChatMessage): void {
-  if (ai.businessWriteBlocked) {
+  if (ai.isBusinessWriteBlocked) {
     return
   }
   clearStreamMdCache()
@@ -1910,7 +1910,7 @@ function isErrorCardActionVisible(message: ChatMessage): boolean {
 }
 
 function isErrorCardActionDisabled(message: ChatMessage): boolean {
-  return message.errorCard?.variant === 'quota' ? ai.businessWriteBlocked : ai.restoringRecovery
+  return message.errorCard?.variant === 'quota' ? ai.isBusinessWriteBlocked : ai.restoringRecovery
 }
 
 /** 错误卡动作（= 三变体各自引导语的落点，全部复用本组件既有动作，不新增 store 出口）：
@@ -2108,16 +2108,16 @@ function isMsgCopied(id: string): boolean {
  *     （AI_KEY_MISSING / NO_MODEL_CONFIGURED 等）。</li>
  * </ul>
  */
-const shouldBlockSendByHealth = computed(() => ai.health !== null && typeof ai.available === 'boolean' && !ai.available)
+const shouldBlockSendByHealth = computed(() => ai.health !== null && typeof ai.isAvailable === 'boolean' && !ai.isAvailable)
 /**
  * 身份未就绪时**发送禁用**（不是静默失败）。
  * - 目录不可用（端点缺失/失败/空目录）⇒ 明确不可用态，面板给横幅 + 重试；
- * - 发号未完成（`sessionReady` 为 false）⇒ 同样关发送闸，避免"点了没反应"。
+ * - 发号未完成（`isSessionReady` 为 false）⇒ 同样关发送闸，避免"点了没反应"。
  */
-const isIdentityBlocked = computed(() => ai.directoryStatus !== 'ready' || !ai.sessionReady)
+const isIdentityBlocked = computed(() => ai.directoryStatus !== 'ready' || !ai.isSessionReady)
 /**
  * 身份横幅：目录不可用 **或** 发号**确实失败**（`sessionIssueFailed`）。
- * "正在发号"不是失败 —— 只用 `sessionReady=false` 判会导致每次切身份/首启都闪一次红条。
+ * "正在发号"不是失败 —— 只用 `isSessionReady=false` 判会导致每次切身份/首启都闪一次红条。
  */
 const isIdentityRetryVisible = computed(
     () => ai.directoryStatus === 'unavailable' || ai.sessionIssueFailed
@@ -2146,7 +2146,7 @@ const visibleEmptyStateChips = [
  * 其余先 `ElMessageBox.confirm`，取消/关闭保持原文。快捷消息与「编辑」共用这一处，
  * 标题/正文由入口传入（编辑沿用既有文案，快捷消息用中性文案）。
  */
-async function confirmComposerOverwrite(nextText: string, title: string, message: string): Promise<boolean> {
+async function shouldConfirmComposerOverwrite(nextText: string, title: string, message: string): Promise<boolean> {
   if (nextText === inputText.value) {
     return false
   }
@@ -2168,7 +2168,7 @@ async function confirmComposerOverwrite(nextText: string, title: string, message
     if (error === 'cancel' || error === 'close') {
       return false
     }
-    logCaughtError(error, 'components/AiPanel/AiPanel.vue:confirmComposerOverwrite')
+    logCaughtError(error, 'components/AiPanel/AiPanel.vue:shouldConfirmComposerOverwrite')
     return false
   }
 }
@@ -2177,7 +2177,7 @@ async function fillPreset(text: string): Promise<void> {
   if (!isChipsAvailable.value) {
     return
   }
-  if (!(await confirmComposerOverwrite(text, t('ai.panel.overwriteTitle'), t('ai.panel.presetOverwriteConfirm')))) {
+  if (!(await shouldConfirmComposerOverwrite(text, t('ai.panel.overwriteTitle'), t('ai.panel.presetOverwriteConfirm')))) {
     return
   }
   inputText.value = text
@@ -2879,7 +2879,7 @@ async function onMdBodyClick(event: MouseEvent): Promise<void> {
   if (copyBtn) {
     const pre = copyBtn.parentElement?.parentElement?.querySelector('pre')
     const text = pre?.textContent ?? ''
-    const ok = await copyToClipboard(text)
+    const ok = await isCopiedToClipboard(text)
     flashCopied(copyBtn, ok)
     return
   }
@@ -2887,7 +2887,7 @@ async function onMdBodyClick(event: MouseEvent): Promise<void> {
   const srcCopy = target.closest('.mmdc .mmdc-copy')
   if (srcCopy) {
     const code = srcCopy.closest('.mmdc')?.querySelector('.mmdc-src')
-    flashCopied(srcCopy, await copyToClipboard(code?.textContent ?? ''))
+    flashCopied(srcCopy, await isCopiedToClipboard(code?.textContent ?? ''))
     return
   }
   const tab = target.closest('.mmdc .mmdc-tab')
@@ -3335,7 +3335,7 @@ function closeMmdViewer(): void {
 
 /** 查看器「复制源码」：绿勾反馈与卡内复制钮同一机制（`is-copied` + COPY_STATE_CLASS），状态走响应式。 */
 async function copyMmdViewerSource(): Promise<void> {
-  mmdViewerCopied.value = await copyToClipboard(mmdViewerSource.value)
+  mmdViewerCopied.value = await isCopiedToClipboard(mmdViewerSource.value)
   if (mmdViewerCopyTimer !== null) {
     clearTimeout(mmdViewerCopyTimer)
   }
@@ -3901,7 +3901,7 @@ function partMemo(part: MessagePart, block: Block): unknown[] {
       cardTypeOf(part),
       ai.gateSubmissionOf(part.toolCallId),
       ai.sessionId,
-      ai.businessWriteBlocked,
+      ai.isBusinessWriteBlocked,
       // 过期/销毁由异步 status 探测置位：本行已渲染时只有并入 memo，控件才会随横幅一起失效/恢复。
       isSessionExpiredReadOnly.value
   )
@@ -3966,7 +3966,7 @@ function messageBaseDeps(message: ChatMessage, index: number): unknown[] {
     msgGapClass(index),
     locale.value,
     ai.restoringRecovery,
-    ai.businessWriteBlocked,
+    ai.isBusinessWriteBlocked,
     canShowMetaRow(message),
     canShowTimestamp(message),
     activityStateOf(message),
@@ -4088,14 +4088,14 @@ const uiOperatingText = computed(() => (ai.uiAnnouncement === null
     : t('ai.panel.uiOperating', {text: ai.uiAnnouncement})))
 
 function onUploadHandoffChoose(): void {
-  if (ai.businessWriteBlocked) {
+  if (ai.isBusinessWriteBlocked) {
     return
   }
   void ai.chooseUploadFile()
 }
 
 function onUploadHandoffCancel(toolCallId: string): void {
-  if (ai.businessWriteBlocked) {
+  if (ai.isBusinessWriteBlocked) {
     return
   }
   void ai.cancelUploadHandoff(toolCallId)
@@ -4739,7 +4739,7 @@ async function loadEarlierHistory(): Promise<void> {
  */
 async function editMessage(m: ChatMessage): Promise<void> {
   const next = deriveCopyText(m)
-  if (!(await confirmComposerOverwrite(next, t('ai.panel.editMessage'), t('ai.panel.overwriteConfirm')))) {
+  if (!(await shouldConfirmComposerOverwrite(next, t('ai.panel.editMessage'), t('ai.panel.overwriteConfirm')))) {
     return
   }
   inputText.value = next
@@ -4842,7 +4842,7 @@ watch(
  * 发送前的会话权威检查：过期/已销毁时**不发送、不清输入**，弹统一确认。
  * 确认只新建会话（Task 1 会保留草稿），不自动重发；网络/服务异常归为 UNKNOWN，照常发送。
  */
-async function confirmSessionAliveBeforeSend(): Promise<boolean> {
+async function shouldConfirmSessionAliveBeforeSend(): Promise<boolean> {
   const state = await ai.checkSessionStatus()
   if (state !== 'EXPIRED' && state !== 'PURGED') {
     return true
@@ -4884,7 +4884,7 @@ async function send(): Promise<void> {
     return
   }
   // 过期保护：在清空输入、创建乐观气泡之前确认会话仍存在；不过期才继续。
-  if (!(await confirmSessionAliveBeforeSend())) {
+  if (!(await shouldConfirmSessionAliveBeforeSend())) {
     return
   }
   // 发送即统一 pinBottom 强制钉底（上滑暂停不挡住主动发送）。
@@ -4940,7 +4940,7 @@ function stop(): void {
  * 不可用（非安全上下文）或权限拒绝 ⇒ `false`，由调用方分别处理：
  * 消息复制显示 `copyFailed` 提示；代码块 / mermaid 注入式复制钮仅不显示成功绿勾。
  */
-async function copyToClipboard(text: string): Promise<boolean> {
+async function isCopiedToClipboard(text: string): Promise<boolean> {
   const clipboard = navigator.clipboard
   if (!clipboard?.writeText) {
     return false
@@ -4981,7 +4981,7 @@ async function copyText(id: string, text: string): Promise<void> {
     setCopyFeedback(id, false, true)
     return
   }
-  const ok = await copyToClipboard(text)
+  const ok = await isCopiedToClipboard(text)
   setCopyFeedback(id, ok)
 }
 
@@ -5077,7 +5077,7 @@ function keepCurrentCardExpanded(toolCallId: string): void {
 }
 
 async function decide(approved: boolean, toolCallId: string, input?: ExportJobInput): Promise<void> {
-  if (ai.businessWriteBlocked) {
+  if (ai.isBusinessWriteBlocked) {
     return
   }
   keepCurrentCardExpanded(toolCallId)
@@ -5087,7 +5087,7 @@ async function decide(approved: boolean, toolCallId: string, input?: ExportJobIn
 
 /** GF-B：表单提交（值已由 FormRenderer 按 schema 做过客户端复核）。 */
 function onFormSubmit(values: Record<string, unknown>): void {
-  if (ai.businessWriteBlocked) {
+  if (ai.isBusinessWriteBlocked) {
     return
   }
   const toolCallId = liveForm.value?.toolCallId
@@ -5099,7 +5099,7 @@ function onFormSubmit(values: Record<string, unknown>): void {
 
 /** GF-B：表单显式取消 → store 带 cancelled:true 回灌收敛。 */
 function onFormCancel(): void {
-  if (ai.businessWriteBlocked) {
+  if (ai.isBusinessWriteBlocked) {
     return
   }
   const toolCallId = liveForm.value?.toolCallId
@@ -5132,7 +5132,7 @@ function formQueueTotal(): number {
  * 乐观终态并记决策时刻；未知结局保持排队/PENDING、只落原因，未收敛前不会重复回灌。
  */
 function onQueuedFormCancel(toolCallId: string): void {
-  if (ai.businessWriteBlocked) {
+  if (ai.isBusinessWriteBlocked) {
     return
   }
   keepCurrentCardExpanded(toolCallId)

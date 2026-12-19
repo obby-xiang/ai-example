@@ -10,7 +10,7 @@ import { defineComponent, h } from 'vue'
 import ExportWizardView from '@/views/ExportWizardView.vue'
 import { getPageHandler, useWorkspaceStore } from '@/stores/workspace'
 import { resetAiIdentityCache, writeAiIdentity } from '@/utils/ai-identity'
-import { loadWizardDraft, saveWizardDraft } from '@/utils/wizard-drafts'
+import { loadWizardDraft, isWizardDraftSaved } from '@/utils/wizard-drafts'
 
 const routeHolder = vi.hoisted(() => ({ route: null as unknown as { query: { taskId: string } } }))
 const api = vi.hoisted(() => ({
@@ -276,7 +276,7 @@ describe('#4 选择 pending 镜像（500ms 防抖 / 在途请求期刷新）', (
 
   it('刷新时服务端选择已变化：以服务端为准并丢弃镜像', async () => {
     installDraftIdentity()
-    saveWizardDraft('export-selection', '7', {
+    isWizardDraftSaved('export-selection', '7', {
       confirmed: ['DEF_A'],
       pending: ['DEF_A', 'DEF_B']
     })

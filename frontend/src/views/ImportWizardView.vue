@@ -296,7 +296,7 @@ import type {SheetAdapter} from '@/utils/sheet-tools'
 import {watchJob} from '@/utils/job-watch'
 import {userFacingErrorText} from '@/utils/ui-error'
 import {logCaughtError} from '@/utils/log-caught-error'
-import {confirmIrreversible, confirmPublishByMode} from '@/utils/confirm-irreversible'
+import {shouldConfirmIrreversible, shouldConfirmPublishByMode} from '@/utils/confirm-irreversible'
 import {resolvePublishMode} from '@/utils/publish-mode'
 import {UPLOAD_ACCEPT, checkUploadFile} from '@/constants/upload'
 import type {PublishConflictAsync} from '@/types/api'
@@ -757,7 +757,7 @@ async function loadTask(): Promise<void> {
     // 只有仍是同一代次、同一目标任务时才收口；迟到的失败不得改写已切换后的现场。
     if (generation === taskGeneration && forTask === taskId.value) {
       ElMessage.error(userFacingErrorText(error, t('views.import.msg.taskLoadFailed')))
-      await resetToPureImport(null)
+      await isPureImportReset(null)
     }
     return
   }
@@ -2046,7 +2046,7 @@ async function startPublish(): Promise<PublishStartOutcome> {
     }
     syncResolvedPublishMode(resolution.mode)
     // REPLACE 会删除范围内旧行 ⇒ 复用复选框确认；MERGE 增量更新，免确认。
-    const confirmed = await confirmPublishByMode(resolution.mode)
+    const confirmed = await shouldConfirmPublishByMode(resolution.mode)
     if (generation !== taskGeneration || forTask !== taskId.value) {
       return {kind: 'switched', from: id, to: taskId.value}
     }
@@ -2260,7 +2260,7 @@ async function cancelJob(job: Job | null): Promise<void> {
   if (!job?.id) {
     return
   }
-  const confirmed = await confirmIrreversible({
+  const confirmed = await shouldConfirmIrreversible({
     title: t('views.import.dialog.cancelTitle'),
     message: t('views.import.dialog.cancelMessage'),
     ack: t('views.import.dialog.cancelAck'),
@@ -2407,7 +2407,7 @@ onBeforeRouteLeave(async () => {
  *
  * @returns false = 用户在脏区结算时选择留在原任务（调用方必须还原地址栏）
  */
-async function resetToPureImport(from: string | null): Promise<boolean> {
+async function isPureImportReset(from: string | null): Promise<boolean> {
   const generation = taskGeneration
   if (from !== null && !(await canSettleDirtyBeforeSwitch(from))) {
     return false
@@ -2565,7 +2565,7 @@ watch(
           workspace.enterPage({pageId: 'import', page: 'import', taskType: null, step: null, taskId: null})
           return
         }
-        const reset = await resetToPureImport(from)
+        const reset = await isPureImportReset(from)
         if (!reset && toTaskIdText(route.query.taskId) === null) {
           // 用户选择留在原任务：地址栏已清空，必须还原 —— 否则刷新/复制链接会丢掉任务
           await router.replace({name: 'import-wizard', query: {taskId: String(from)}})

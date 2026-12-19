@@ -173,7 +173,7 @@ import { isTaskCenterRefreshEvent, useTaskStore } from '@/stores/task'
 import { onWorkspaceEvent, useWorkspaceStore } from '@/stores/workspace'
 import { formatDateTime } from '@/utils/format'
 import { taskStepText } from '@/utils/card-content'
-import { confirmIrreversible } from '@/utils/confirm-irreversible'
+import { shouldConfirmIrreversible } from '@/utils/confirm-irreversible'
 import type { TaskStatus, TaskSummary, TaskType } from '@/types/task'
 import { formatJobProgress } from '@/types/job'
 import type { Job } from '@/types/job'
@@ -355,7 +355,7 @@ async function cancelTask(row: TaskSummary): Promise<void> {
   if (jobId === undefined) {
     return
   }
-  const confirmed = await confirmIrreversible({
+  const confirmed = await shouldConfirmIrreversible({
     title: t('views.tasks.dialog.cancelTitle'),
     message: t('views.tasks.dialog.cancelMessage', { title: row.task.title, jobId }),
     ack: t('views.tasks.dialog.cancelAck'),
@@ -385,7 +385,7 @@ async function removeTask(row: TaskSummary): Promise<void> {
   if (row.task.id === undefined) {
     return
   }
-  const confirmed = await confirmIrreversible({
+  const confirmed = await shouldConfirmIrreversible({
     title: t('views.tasks.dialog.deleteTitle'),
     message: t('views.tasks.dialog.deleteMessage', { title: row.task.title }),
     ack: t('views.tasks.dialog.deleteAck'),
@@ -396,7 +396,7 @@ async function removeTask(row: TaskSummary): Promise<void> {
   if (!confirmed) {
     return
   }
-  const ok = await taskStore.removeTask(row.task.id)
+  const ok = await taskStore.isTaskRemoved(row.task.id)
   if (ok) {
     ElMessage.success(t('views.tasks.msg.deleted'))
   } else {

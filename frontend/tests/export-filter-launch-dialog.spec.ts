@@ -11,7 +11,7 @@ import ExportFilterFields from '@/components/export/ExportFilterFields.vue'
 import { ElMessage, ElOption, ElSelect } from 'element-plus'
 import { ApiError } from '@/api/http'
 import { resetAiIdentityCache, writeAiIdentity } from '@/utils/ai-identity'
-import { saveWizardDraft, wizardDraftKey } from '@/utils/wizard-drafts'
+import { isWizardDraftSaved, wizardDraftKey } from '@/utils/wizard-drafts'
 import { useWorkspaceStore } from '@/stores/workspace'
 
 const api = vi.hoisted(() => ({
@@ -1288,7 +1288,7 @@ describe('ExportWizardView fixed filter launch', () => {
     installDraftIdentity()
     const key = wizardDraftKey('export-filter', '7')
     expect(key).not.toBeNull()
-    saveWizardDraft('export-filter', '7', [{ defCode: 'CURRENCY', conditions: { code: 'USD' } }], {
+    isWizardDraftSaved('export-filter', '7', [{ defCode: 'CURRENCY', conditions: { code: 'USD' } }], {
       revision: '3',
       fingerprint: 'fp-old'
     })

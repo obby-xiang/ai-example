@@ -669,7 +669,7 @@ describe('P10 store 值域（S-1…S-5 / N-S7…N-S9）', () => {
     store.historyWindowEntries = [{type: 'ASSISTANT', runId: 'r2', outcome: 'DONE'}] as never
     store.activeStreamRunId = 'r2'
 
-    expect(store.settleInterruptedRecovery('interrupted')).toBe(true)
+    expect(store.isInterruptedRecoverySettled('interrupted')).toBe(true)
     expect(store.messages.map((message) => message.id)).toEqual(['m1', 'm2'])
     expect(store.messages[0]?.interrupted).toBe(true)
     expect(store.messages[1]?.interrupted).toBeUndefined()

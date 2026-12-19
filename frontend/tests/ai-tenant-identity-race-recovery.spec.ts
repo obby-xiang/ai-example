@@ -135,7 +135,7 @@ describe('Task 4 返修 round 2：身份切换竞态 / 发号失败重试', () =
     expect(store.directoryStatus).toBe('ready')
     expect(store.identity).toEqual({ tenantId: 7, userId: 71 })
     expect(store.sessionId).toBe('')
-    expect(store.sessionReady).toBe(false)
+    expect(store.isSessionReady).toBe(false)
     // 失败态显式置位（横幅只认它；发号窗口不会因 sessionReady=false 闪红）。
     expect(store.sessionIssueFailed).toBe(true)
 
@@ -148,7 +148,7 @@ describe('Task 4 返修 round 2：身份切换竞态 / 发号失败重试', () =
     // 重试：目录已就绪 ⇒ **不再重载目录**，直接重新发号。
     const recovered = await store.retryIdentitySession()
     expect(recovered).toBe('5001')
-    expect(store.sessionReady).toBe(true)
+    expect(store.isSessionReady).toBe(true)
     expect(store.sessionId).toBe('5001')
     expect(api.tenantUsers).toHaveBeenCalledTimes(1)
     expect(api.createSession).toHaveBeenCalledTimes(3)

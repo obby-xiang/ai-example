@@ -996,7 +996,7 @@ export async function waitForTaskBound(
  * 不得再用来把导航改判成失败（历史 P0：页面能力 handler 缺失时 8s 后伪报 UI_PAGE_NOT_READY）。
  * 身份不匹配才是真实失败面，仍由上界兜住。
  */
-async function waitForTaskIdentityBound(
+async function isTaskIdentityBoundWithinTimeout(
     taskId: number | string,
     timeoutMs = PAGE_READY_TIMEOUT_MS
 ): Promise<boolean> {
@@ -1086,7 +1086,7 @@ async function runRestoreTask(args: Record<string, unknown>, lifetime: UiEventLi
         })
     }
     // 路由已提交：成功判据只保留任务身份；页面 handler / 详情加载不得把导航改判成失败。
-    if (!(await waitForTaskIdentityBound(taskId))) {
+    if (!(await isTaskIdentityBoundWithinTimeout(taskId))) {
         return makeExecution({
             outcome: 'failed',
             availability: 'degraded',
@@ -1168,7 +1168,7 @@ async function runNavigateTo(args: Record<string, unknown>, lifetime: UiEventLif
     }
     // 路由已成功 ⇒ 导航这一事实已成立。页面 handler 未注册、详情仍在加载都不得改判失败；
     // 只有任务身份没有落到目标值才是真实失败面。
-    if (intent.taskId !== null && !(await waitForTaskIdentityBound(intent.taskId))) {
+    if (intent.taskId !== null && !(await isTaskIdentityBoundWithinTimeout(intent.taskId))) {
         return makeExecution({
             outcome: 'failed',
             availability: 'degraded',
@@ -1357,7 +1357,7 @@ async function waitForUiEventNavigation(event: UiEvent): Promise<UiEventNavigati
                 ? wizardPageOf(event.taskType)
                 : null
             const label = target?.label ?? null
-            return await waitForTaskIdentityBound(event.taskId)
+            return await isTaskIdentityBoundWithinTimeout(event.taskId)
                 ? {kind: 'ready'}
                 : {kind: 'identity-mismatch', taskId: event.taskId, label}
         }

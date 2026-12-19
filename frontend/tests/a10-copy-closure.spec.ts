@@ -36,7 +36,7 @@ vi.mock('element-plus', async (importOriginal) => {
 })
 
 import { ApiError, get, normalizeError } from '@/api/http'
-import { confirmIrreversible, confirmPublishByMode } from '@/utils/confirm-irreversible'
+import { shouldConfirmIrreversible, shouldConfirmPublishByMode } from '@/utils/confirm-irreversible'
 import DefinitionsView from '@/views/DefinitionsView.vue'
 import JobProgress from '@/components/JobProgress.vue'
 import TaskWizard from '@/components/TaskWizard.vue'
@@ -311,7 +311,7 @@ describe('R-06 HTTP 兜底走 api.error.*，技术细节只进 console', () => {
 
 describe('R-07 不可撤销确认框的按钮文案由调用方按当前 locale 传入', () => {
   it('confirmButtonText / cancelButtonText 原样透传给 Element Plus', async () => {
-    await confirmIrreversible({ title: 'Cancel job', message: 'm', ack: 'ack', confirmText: 'Confirm', cancelText: 'Keep' })
+    await shouldConfirmIrreversible({ title: 'Cancel job', message: 'm', ack: 'ack', confirmText: 'Confirm', cancelText: 'Keep' })
     const options = confirmMock.mock.calls.at(-1)?.[2] as Record<string, unknown>
     expect(options.confirmButtonText).toBe('Confirm')
     expect(options.cancelButtonText).toBe('Keep')
@@ -319,11 +319,11 @@ describe('R-07 不可撤销确认框的按钮文案由调用方按当前 locale 
 
   it('发布确认函数保留：REPLACE 才弹确认，MERGE 直接放行', async () => {
     confirmMock.mockClear()
-    expect(await confirmPublishByMode('MERGE')).toBe(true)
+    expect(await shouldConfirmPublishByMode('MERGE')).toBe(true)
     expect(confirmMock).not.toHaveBeenCalled()
 
     confirmMock.mockResolvedValue(undefined)
-    expect(await confirmPublishByMode('REPLACE')).toBe(true)
+    expect(await shouldConfirmPublishByMode('REPLACE')).toBe(true)
     expect(confirmMock).toHaveBeenCalledTimes(1)
   })
 })

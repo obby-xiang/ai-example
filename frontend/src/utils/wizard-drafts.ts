@@ -65,7 +65,7 @@ export function wizardDraftKey(kind: WizardDraftKind, taskId: string): string | 
 }
 
 /** 写一笔草稿；返回是否真的写进 storage。 */
-export function saveWizardDraft<T>(
+export function isWizardDraftSaved<T>(
     kind: WizardDraftKind,
     taskId: string,
     value: T,

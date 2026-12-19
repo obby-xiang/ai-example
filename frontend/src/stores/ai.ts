@@ -4790,7 +4790,7 @@ export const useAiStore = defineStore('ai', {
         directoryError: null as string | null,
         /**
          * 发号失败：只在**确实失败**时置位，横幅据此显示；发号中只是
-         * `sessionReady=false`，不再闪红条。成功后立即清除。
+         * `isSessionReady=false`，不再闪红条。成功后立即清除。
          */
         sessionIssueFailed: false,
         /**
@@ -5074,7 +5074,7 @@ export const useAiStore = defineStore('ai', {
          * 会话就绪（后端已发号）。`false` 时**任何** AI 请求都不得发出 ——
          * 这是"不发空 id"的引导门只读标志（真正的闸在 `ensureSession()`）。
          */
-        sessionReady(state): boolean {
+        isSessionReady(state): boolean {
             return state.sessionId !== ''
         },
         /** 当前待处理（待确认 / 待前端执行）的工具调用。 */
@@ -5118,7 +5118,7 @@ export const useAiStore = defineStore('ai', {
             return result
         },
         /** AI 侧是否可用（无 key / 无 Redis 时降级提示）。 */
-        available(state): boolean {
+        isAvailable(state): boolean {
             return state.health?.available ?? false
         },
         /**
@@ -5150,14 +5150,14 @@ export const useAiStore = defineStore('ai', {
             return state.notice
         },
         /** 恢复在途或持久恢复失败时禁写；已确认终态的 transcript 降级自动补写与对账，不锁新轮。 */
-        businessWriteBlocked(state): boolean {
+        isBusinessWriteBlocked(state): boolean {
             return state.restoringRecovery || state.manualRecovery !== null
                 && state.manualRecovery.reason !== 'transcript-degraded'
                 && state.manualRecovery.reason !== 'archive-window'
         },
         /** 输入区是否可用（执行中/恢复在途禁发；transcript 降级不锁新轮）。 */
         canSend(state): boolean {
-            return !state.loading && !this.businessWriteBlocked
+            return !state.loading && !this.isBusinessWriteBlocked
         },
         /**
          * 本轮的**视图阶段**（四态，单一判据）。
@@ -5760,7 +5760,7 @@ export const useAiStore = defineStore('ai', {
                 } else if (this.currentError === null) {
                     this.sealRecovery('current', error, true)
                 }
-                this.scheduleHistoryRecovery()
+                this.isHistoryRecoveryScheduled()
             } finally {
                 endRecoveryOperation(this, operation)
                 const remaining = (historyRequestsInFlight.get(sid) ?? 1) - 1
@@ -5931,7 +5931,7 @@ export const useAiStore = defineStore('ai', {
                 this.sealRecovery('history', error, true)
                 // current 权威终态优先收口，但 history 自身的有界重读与最终手动出口仍须保留。
                 await this.restoreSnapshotGuarded(preloaded)
-                this.scheduleHistoryRecovery()
+                this.isHistoryRecoveryScheduled()
                 return
             }
 
@@ -7651,7 +7651,7 @@ export const useAiStore = defineStore('ai', {
         },
 
         /** 当前没有覆盖缺失区间且未降级的完整证据；永久 archive 一律保留。 */
-        reconcileArchiveRecovery(): boolean {
+        isArchiveRecoveryReconciled(): boolean {
             this.publishManualRecovery({scope: 'history', reason: 'archive-window', error: null})
             return false
         },
@@ -7688,7 +7688,7 @@ export const useAiStore = defineStore('ai', {
             }
             if (this.manualRecovery?.reason === 'archive-window' || this.recoveryGap?.reason === 'archive-window'
                 || this.messages.some((item) => item.recoveryGapReason === 'archive-window')) {
-                this.reconcileArchiveRecovery()
+                this.isArchiveRecoveryReconciled()
                 return
             }
             const pending = pendingAtStart ?? findLast(
@@ -7707,26 +7707,26 @@ export const useAiStore = defineStore('ai', {
                 }
                 if (resolved.kind === 'pending') {
                     if (typeof pending.transcriptDegraded === 'boolean' && pending.transcriptDegraded) {
-                        this.reconcileTranscriptDegradedTerminal(pending, true, unconfirmedHistoryFloor(sessionId, followup.runId))
+                        this.isTranscriptDegradedTerminalReconciled(pending, true, unconfirmedHistoryFloor(sessionId, followup.runId))
                     } else {
-                        this.keepUnconfirmedRecovery(true)
+                        this.isUnconfirmedRecoveryKept(true)
                     }
                     return
                 }
                 const floor = unconfirmedHistoryFloor(sessionId, resolved.followup.runId)
                 if (typeof resolved.message.transcriptDegraded === 'boolean' && resolved.message.transcriptDegraded) {
-                    this.reconcileTranscriptDegradedTerminal(resolved.message, true, floor)
+                    this.isTranscriptDegradedTerminalReconciled(resolved.message, true, floor)
                 } else {
-                    this.reconcileUnconfirmedTerminal(resolved.message, true, floor)
+                    this.isUnconfirmedTerminalReconciled(resolved.message, true, floor)
                 }
                 return
             }
             if (previous?.reason === 'transcript-degraded') {
-                this.keepTranscriptDegradedRecovery(true)
+                this.isTranscriptDegradedRecoveryKept(true)
                 return
             }
             if (previous?.reason === 'unconfirmed') {
-                this.keepUnconfirmedRecovery(true)
+                this.isUnconfirmedRecoveryKept(true)
                 return
             }
             const error = this.historyError ?? this.currentError
@@ -7738,7 +7738,7 @@ export const useAiStore = defineStore('ai', {
                 return
             }
             if (previous?.reason === 'interrupted' || previous?.reason === 'first-frame') {
-                this.settleInterruptedRecovery(previous.reason)
+                this.isInterruptedRecoverySettled(previous.reason)
                 return
             }
             this.clearManualRecovery()
@@ -7751,7 +7751,7 @@ export const useAiStore = defineStore('ai', {
             return (historyDoneRequestGenerations.get(historyRunKey(sessionId, runId)) ?? 0) > afterGeneration
         },
 
-        reconcileUnconfirmedTerminal(message: ChatMessage, publish: boolean, afterGeneration: number): boolean {
+        isUnconfirmedTerminalReconciled(message: ChatMessage, publish: boolean, afterGeneration: number): boolean {
             const runId = message.runId
             const current = this.messages.find((item) => item.id === message.id)
                 ?? findLast(this.messages, (item) => item.runId === runId)
@@ -7792,24 +7792,24 @@ export const useAiStore = defineStore('ai', {
             this.publishManualRecovery({scope: 'history', reason: 'transcript-degraded', error: null})
         },
 
-        keepTranscriptDegradedRecovery(publish: boolean): boolean {
+        isTranscriptDegradedRecoveryKept(publish: boolean): boolean {
             if (publish) {
                 this.publishTranscriptDegradedRecovery()
             }
             return false
         },
 
-        reconcilePendingTranscriptDegradedTerminal(followup: TerminalHistoryFollowup, publish: boolean): boolean {
+        isPendingTranscriptDegradedTerminalReconciled(followup: TerminalHistoryFollowup, publish: boolean): boolean {
             const message = this.messages.find((item) => item.id === followup.messageId)
                 ?? findLast(this.messages, (item) => item.runId === followup.runId)
             if (!message) {
-                return this.keepTranscriptDegradedRecovery(publish)
+                return this.isTranscriptDegradedRecoveryKept(publish)
             }
             const floor = unconfirmedHistoryFloor(followup.sessionId, followup.runId)
-            return this.reconcileTranscriptDegradedTerminal(message, publish, floor)
+            return this.isTranscriptDegradedTerminalReconciled(message, publish, floor)
         },
 
-        reconcileTranscriptDegradedTerminal(message: ChatMessage, publish: boolean, afterGeneration: number): boolean {
+        isTranscriptDegradedTerminalReconciled(message: ChatMessage, publish: boolean, afterGeneration: number): boolean {
             const runId = message.runId
             const current = this.messages.find((item) => item.id === message.id)
                 ?? findLast(this.messages, (item) => item.runId === runId)
@@ -7817,7 +7817,7 @@ export const useAiStore = defineStore('ai', {
             if (!this.hasRunDone(this.sessionId, runId, afterGeneration)) {
                 current.transcriptDegraded = true
                 current.unconfirmed = false
-                return this.keepTranscriptDegradedRecovery(publish)
+                return this.isTranscriptDegradedRecoveryKept(publish)
             }
             for (const item of this.messages) {
                 if (item.runId !== runId) {
@@ -7932,7 +7932,7 @@ export const useAiStore = defineStore('ai', {
             return {kind: 'ready', followup: resolved, message}
         },
 
-        keepUnconfirmedRecovery(publish: boolean): boolean {
+        isUnconfirmedRecoveryKept(publish: boolean): boolean {
             this.lastRoundOutcome = 'unconfirmed'
             if (publish) {
                 this.publishManualRecovery({
@@ -7990,19 +7990,19 @@ export const useAiStore = defineStore('ai', {
                 if (resolved.kind === 'pending') {
                     const pending = this.messages.find((item) => item.id === followup.messageId)
                     if (typeof pending?.transcriptDegraded === 'boolean' && pending?.transcriptDegraded) {
-                        this.keepTranscriptDegradedRecovery(true)
+                        this.isTranscriptDegradedRecoveryKept(true)
                     } else {
-                        this.keepUnconfirmedRecovery(true)
+                        this.isUnconfirmedRecoveryKept(true)
                     }
                     continue
                 }
-                if (this.scheduleHistoryRecovery(sessionId, resolved.followup)) {
+                if (this.isHistoryRecoveryScheduled(sessionId, resolved.followup)) {
                     break
                 }
             }
         },
 
-        scheduleHistoryRecovery(requestedSessionId?: string, followup?: TerminalHistoryFollowup): boolean {
+        isHistoryRecoveryScheduled(requestedSessionId?: string, followup?: TerminalHistoryFollowup): boolean {
             const sessionId = requestedSessionId ?? this.sessionId
             const targetRunId = followup === undefined ? this.activeRunId ?? '' : followup.runId
             const targetMessageId = followup?.messageId ?? activeRoundHostId ?? ''
@@ -8042,14 +8042,14 @@ export const useAiStore = defineStore('ai', {
                     }
                     if (resolved.kind === 'pending') {
                         if (this.manualRecovery?.reason === 'transcript-degraded') {
-                            return this.reconcilePendingTranscriptDegradedTerminal(chain, false)
+                            return this.isPendingTranscriptDegradedTerminalReconciled(chain, false)
                         }
-                        return this.keepUnconfirmedRecovery(false)
+                        return this.isUnconfirmedRecoveryKept(false)
                     }
                     const floor = unconfirmedHistoryFloor(sessionId, resolved.followup.runId)
                     return typeof resolved.message.transcriptDegraded === 'boolean' && resolved.message.transcriptDegraded
-                        ? this.reconcileTranscriptDegradedTerminal(resolved.message, false, floor)
-                        : this.reconcileUnconfirmedTerminal(resolved.message, false, floor)
+                        ? this.isTranscriptDegradedTerminalReconciled(resolved.message, false, floor)
+                        : this.isUnconfirmedTerminalReconciled(resolved.message, false, floor)
                 }
                 return this.historyError === null && this.currentError === null
             }, () => {
@@ -8063,17 +8063,17 @@ export const useAiStore = defineStore('ai', {
                     }
                     if (resolved.kind === 'pending') {
                         if (this.manualRecovery?.reason === 'transcript-degraded') {
-                            this.reconcilePendingTranscriptDegradedTerminal(chain, true)
+                            this.isPendingTranscriptDegradedTerminalReconciled(chain, true)
                         } else {
-                            this.keepUnconfirmedRecovery(true)
+                            this.isUnconfirmedRecoveryKept(true)
                         }
                         return
                     }
                     const floor = unconfirmedHistoryFloor(sessionId, resolved.followup.runId)
                     if (typeof resolved.message.transcriptDegraded === 'boolean' && resolved.message.transcriptDegraded) {
-                        this.reconcileTranscriptDegradedTerminal(resolved.message, true, floor)
+                        this.isTranscriptDegradedTerminalReconciled(resolved.message, true, floor)
                     } else {
-                        this.reconcileUnconfirmedTerminal(resolved.message, true, floor)
+                        this.isUnconfirmedTerminalReconciled(resolved.message, true, floor)
                     }
                     return
                 }
@@ -8132,7 +8132,7 @@ export const useAiStore = defineStore('ai', {
                 && (!isTranscriptDegraded(entry) || entry.outcome === 'DONE'))
         },
 
-        settleInterruptedRecovery(reason: 'interrupted' | 'first-frame'): boolean {
+        isInterruptedRecoverySettled(reason: 'interrupted' | 'first-frame'): boolean {
             const host = findLast(this.messages, (item) => typeof item.interrupted === 'boolean' && item.interrupted)
             const runId = host?.runId ?? this.activeRunId
             const attached = !isNil(runId)
@@ -8172,7 +8172,7 @@ export const useAiStore = defineStore('ai', {
                     return
                 }
                 if (previous?.reason === 'interrupted' || previous?.reason === 'first-frame') {
-                    this.settleInterruptedRecovery(previous.reason)
+                    this.isInterruptedRecoverySettled(previous.reason)
                 } else if (this.manualRecovery?.reason === 'archive-window') {
                     this.publishManualRecovery({scope: 'history', reason: 'archive-window', error: null})
                 } else if (this.currentError !== null) {
@@ -8190,7 +8190,7 @@ export const useAiStore = defineStore('ai', {
         restoreManualRecovery(): void {
             if (this.recoveryGap?.reason === 'archive-window'
                 || this.messages.some((item) => item.recoveryGapReason === 'archive-window')) {
-                this.reconcileArchiveRecovery()
+                this.isArchiveRecoveryReconciled()
                 return
             }
             const transcriptDegraded = findLast(this.messages, (item) => typeof item.transcriptDegraded === 'boolean' && item.transcriptDegraded)
@@ -8205,7 +8205,7 @@ export const useAiStore = defineStore('ai', {
             }
             const interrupted = findLast(this.messages, (item) => typeof item.interrupted === 'boolean' && item.interrupted)
             if (interrupted) {
-                this.settleInterruptedRecovery(interrupted.interruptedReason ?? 'interrupted')
+                this.isInterruptedRecoverySettled(interrupted.interruptedReason ?? 'interrupted')
             }
         },
 
@@ -8991,7 +8991,7 @@ export const useAiStore = defineStore('ai', {
             if (this.stopping) {
                 await waitForStopSettlement()
             }
-            if (this.loading || this.businessWriteBlocked) {
+            if (this.loading || this.isBusinessWriteBlocked) {
                 // 在途轮或恢复对账期间输入框可输入，但回车/发送**不响应且零提示**：
                 // 不弹 notice、不写占位气泡、不清草稿。恢复完成后才按权威状态重新开放发送。
                 return {outcome: 'not-sent', userMessageId: null}
@@ -8999,7 +8999,7 @@ export const useAiStore = defineStore('ai', {
             // Task 4 引导门：会话必须由后端发号；拿不到号（身份未就绪/发号失败）就**不发请求**，
             // 也绝不把空 id 交给后端（前端已在入口处拒绝，服务端 identity/session 校验才有意义）。
             const sessionId = await this.ensureSession()
-            if (sessionId === '' || this.loading || this.businessWriteBlocked) {
+            if (sessionId === '' || this.loading || this.isBusinessWriteBlocked) {
                 return {outcome: 'not-sent', userMessageId: null}
             }
             const workspace = useWorkspaceStore()
@@ -10243,7 +10243,7 @@ export const useAiStore = defineStore('ai', {
          * （既有调用方的兼容路径）。
          */
         async confirm(approved: boolean, reason?: string, toolCallId?: string, input?: ExportJobInput): Promise<void> {
-            if (this.businessWriteBlocked) {
+            if (this.isBusinessWriteBlocked) {
                 return
             }
             if (this.sessionExpiryState === 'expired' || this.sessionExpiryState === 'purged') {
@@ -11074,7 +11074,7 @@ export const useAiStore = defineStore('ai', {
          * `succeeded` 回灌「已交给导入向导」，就是谎报上传成功。
          */
         async chooseUploadFile(): Promise<void> {
-            if (this.businessWriteBlocked) {
+            if (this.isBusinessWriteBlocked) {
                 return
             }
             const handoff = this.activeUploadHandoff
@@ -11190,7 +11190,7 @@ export const useAiStore = defineStore('ai', {
          *   不带身份会"点了这张、断的是那张"（PK-12）；身份不匹配 ⇒ 空操作，绝不误杀另一张。
          */
         async cancelUploadHandoff(toolCallId?: string): Promise<void> {
-            if (this.businessWriteBlocked) {
+            if (this.isBusinessWriteBlocked) {
                 return
             }
             const handoff = this.activeUploadHandoff
@@ -11466,7 +11466,7 @@ export const useAiStore = defineStore('ai', {
 
         /** GF-B：提交表单值 —— result 为字段 key→值的 JSON 字符串；客户端复核不过就地提示不发出。 */
         async submitGenerativeForm(values: Record<string, unknown>): Promise<void> {
-            if (this.businessWriteBlocked) {
+            if (this.isBusinessWriteBlocked) {
                 return
             }
             if (this.sessionExpiryState === 'expired' || this.sessionExpiryState === 'purged') {
@@ -11698,7 +11698,7 @@ export const useAiStore = defineStore('ai', {
          * 取消是用户已经做完的决定，故本地结算后立即按到达序补下一张，不干等结局帧。
          */
         async cancelGenerativeForm(toolCallId?: string): Promise<void> {
-            if (this.businessWriteBlocked) {
+            if (this.isBusinessWriteBlocked) {
                 return
             }
             if (this.sessionExpiryState === 'expired' || this.sessionExpiryState === 'purged') {
@@ -11777,7 +11777,7 @@ export const useAiStore = defineStore('ai', {
          * 已受理/确定失败才出队清草稿、落终态；失败原因落段（卡面可见），不吞。
          */
         async cancelQueuedForm(toolCallId: string): Promise<void> {
-            if (this.businessWriteBlocked) {
+            if (this.isBusinessWriteBlocked) {
                 return
             }
             if (this.sessionExpiryState === 'expired' || this.sessionExpiryState === 'purged') {

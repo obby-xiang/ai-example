@@ -74,7 +74,7 @@ describe('Task 4 返修：身份守卫单点', () => {
     expect(store.directoryStatus).toBe('unavailable')
     expect(store.identity).toBeNull()
     expect(store.sessionId).toBe('')
-    expect(store.sessionReady).toBe(false)
+    expect(store.isSessionReady).toBe(false)
 
     const result = await store.send('你好')
     expect(result.outcome).toBe('not-sent')

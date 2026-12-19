@@ -373,7 +373,7 @@ export const useTaskStore = defineStore('task', {
       }
     },
 
-    async removeTask(taskId: number | string): Promise<boolean> {
+    async isTaskRemoved(taskId: number | string): Promise<boolean> {
       const existing = taskDeleteFlights.get(String(taskId))
       if (existing) {
         return await existing

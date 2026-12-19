@@ -32,7 +32,7 @@ const api = vi.hoisted(() => ({
   buildTemplate: vi.fn(),
   openTaskEvents: vi.fn(),
   getJob: vi.fn(),
-  confirmPublishByMode: vi.fn()
+  shouldConfirmPublishByMode: vi.fn()
 }))
 
 /**
@@ -74,7 +74,7 @@ vi.mock('element-plus', () => ({ ElMessage: msg, ElMessageBox: box }))
 // 发布确认窗口（fix3）：把"用户确认"改成可控 Promise，才能确定性地把任务切换插进窗口里
 vi.mock('@/utils/confirm-irreversible', async (importOriginal) => ({
   ...(await importOriginal<object>()) as object,
-  confirmPublishByMode: api.confirmPublishByMode
+  shouldConfirmPublishByMode: api.shouldConfirmPublishByMode
 }))
 
 vi.mock('@/api/tasks', () => ({ tasksApi: api }))
@@ -297,7 +297,7 @@ beforeEach(() => {
   api.getIssues.mockResolvedValue({ content: [] })
   // 作业跟踪（直接轮询作业快照）：默认返回一个不终态的作业
   api.getJob.mockResolvedValue({ id: 31, jobType: 'PRECHECK', status: 'RUNNING', progress: 0, total: 0 })
-  api.confirmPublishByMode.mockResolvedValue(true)
+  api.shouldConfirmPublishByMode.mockResolvedValue(true)
   api.listDefinitions.mockResolvedValue([CURRENCY_DEF])
   api.buildTemplate.mockResolvedValue('{"template":"empty"}')
 })
@@ -638,7 +638,7 @@ describe('Fix2 N2：建作业在途换任务 ⇒ A 的作业不得挂到 B 的�
 describe('Fix3 ③：发布确认窗口在途换任务 ⇒ A 的确认不得在 B 上建发布作业', () => {
   it('确认框悬挂时切到任务 2 ⇒ 零 createJob，回执如实说明"确认期间任务已切换"', async () => {
     const confirm = deferred<boolean>()
-    api.confirmPublishByMode.mockImplementation(() => confirm.promise)
+    api.shouldConfirmPublishByMode.mockImplementation(() => confirm.promise)
     await mountWizard()
 
     const running = setupState().startPublish() as Promise<{ kind: string; from?: string; to?: string | null }>

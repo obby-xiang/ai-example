@@ -20,7 +20,7 @@ vi.mock('element-plus', async (importOriginal) => {
   return { ...actual, ElMessageBox: { confirm: confirmMock } }
 })
 
-import { confirmIrreversible } from '@/utils/confirm-irreversible'
+import { shouldConfirmIrreversible } from '@/utils/confirm-irreversible'
 
 interface CapturedCall {
   message: VNode
@@ -42,7 +42,7 @@ beforeEach(() => {
 describe('confirmIrreversible：复选框确认对话框', () => {
   it('未勾选点「确定」不放行；「取消」任何时候都放行', async () => {
     const done = vi.fn()
-    const promise = confirmIrreversible({
+    const promise = shouldConfirmIrreversible({
       title: '取消作业',
       message: '作业将立即终止，已处理的部分不会回滚。',
       ack: '确认取消作业，执行后无法恢复',
@@ -62,7 +62,7 @@ describe('confirmIrreversible：复选框确认对话框', () => {
   })
 
   it('对话框正文：原生复选框 + 动作化文案；勾选后同一份 beforeClose 放行', async () => {
-    void confirmIrreversible({
+    void shouldConfirmIrreversible({
       title: '取消作业',
       message: '作业将立即终止，已处理的部分不会回滚。',
       ack: '确认取消作业，执行后无法恢复',
@@ -96,7 +96,7 @@ describe('confirmIrreversible：复选框确认对话框', () => {
 
   it('用户取消/关闭对话框 ⇒ 返回 false（调用方据此不发请求）', async () => {
     confirmMock.mockRejectedValueOnce('cancel')
-    const ok = await confirmIrreversible({ title: '取消作业', message: 'm', ack: '确认取消作业，执行后无法恢复', confirmText: '确认', cancelText: '取消' })
+    const ok = await shouldConfirmIrreversible({ title: '取消作业', message: 'm', ack: '确认取消作业，执行后无法恢复', confirmText: '确认', cancelText: '取消' })
     expect(ok).toBe(false)
   })
 })

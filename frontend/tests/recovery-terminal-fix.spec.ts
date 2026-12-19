@@ -448,13 +448,13 @@ describe('最终复核：未知读取、终态重读与缺口来源', () => {
     expect(mirror().inFlight).toBe(false)
     expect(store.manualRecovery).toBeNull()
     expect(store.restoringRecovery).toBe(true)
-    expect(store.businessWriteBlocked).toBe(true)
+    expect(store.isBusinessWriteBlocked).toBe(true)
 
     await vi.advanceTimersByTimeAsync(AUTO_RECOVERY_DELAY_MS * AUTO_RECOVERY_MAX_ATTEMPTS)
     expect(api.history).toHaveBeenCalledTimes(1 + AUTO_RECOVERY_MAX_ATTEMPTS)
     expect(store.manualRecovery).toMatchObject({ scope: 'history', reason: 'load' })
     expect(store.restoringRecovery).toBe(false)
-    expect(store.businessWriteBlocked).toBe(true)
+    expect(store.isBusinessWriteBlocked).toBe(true)
     expect(store.historyError).toMatchObject({ scope: 'history', status: 503 })
     expect(store.recoveryGap).toMatchObject({ reason: 'history-unavailable' })
     expect(host).toMatchObject({ done: true, streaming: false })
@@ -566,7 +566,7 @@ describe('限定复核：来源并集与恢复门禁', () => {
 
     await store.loadHistory()
     expect(store.restoringRecovery).toBe(true)
-    expect(store.businessWriteBlocked).toBe(true)
+    expect(store.isBusinessWriteBlocked).toBe(true)
 
     await vi.advanceTimersByTimeAsync(AUTO_RECOVERY_DELAY_MS)
 
@@ -575,7 +575,7 @@ describe('限定复核：来源并集与恢复门禁', () => {
     expect(store.historyError).toBeNull()
     expect(store.manualRecovery).toBeNull()
     expect(store.restoringRecovery).toBe(false)
-    expect(store.businessWriteBlocked).toBe(false)
+    expect(store.isBusinessWriteBlocked).toBe(false)
     expect(host).toMatchObject({ done: true, streaming: false })
     expect(mirror().inFlight).toBe(false)
   })

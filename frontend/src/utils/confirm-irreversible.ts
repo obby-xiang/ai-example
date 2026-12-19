@@ -26,7 +26,7 @@ export interface IrreversibleConfirmOptions {
 }
 
 /** 返回 true = 用户勾选并确认；false = 取消 / 关闭。 */
-export async function confirmIrreversible(options: IrreversibleConfirmOptions): Promise<boolean> {
+export async function shouldConfirmIrreversible(options: IrreversibleConfirmOptions): Promise<boolean> {
   const acked = ref(false)
   try {
     return await ElMessageBox.confirm(
@@ -80,18 +80,18 @@ export async function confirmIrreversible(options: IrreversibleConfirmOptions): 
  * 发布是不可撤销动作，但**只有 REPLACE 会删除范围内旧行**。
  *
  * <p>
- * 复用页面侧同一套复选框确认（{@link confirmIrreversible}），三个入口共用本函数，避免
+ * 复用页面侧同一套复选框确认（{@link shouldConfirmIrreversible}），三个入口共用本函数，避免
  * "按钮加了确认、AI handler / run_job 仍是免确认"的口径漂移。MERGE 只按业务键增量更新，
  * 维持免确认（返回 true，不弹框）。
  *
  * <p>
  * 文案必须点名"范围内旧行会被删除"——只说"确认发布"等于没告诉用户代价。
  */
-export async function confirmPublishByMode(mode: ImportMode | null): Promise<boolean> {
+export async function shouldConfirmPublishByMode(mode: ImportMode | null): Promise<boolean> {
   if (mode !== 'REPLACE') {
     return true
   }
-  return confirmIrreversible({
+  return shouldConfirmIrreversible({
     title: translate('views.import.dialog.publishReplaceTitle'),
     message: translate('views.import.dialog.publishReplaceMessage'),
     ack: translate('views.import.dialog.publishReplaceAck'),

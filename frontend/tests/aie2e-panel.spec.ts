@@ -295,7 +295,7 @@ describe('Q-01（P1）：空态快捷 chips 点即发（与手输同一入口）
     // 误读成"chips 不可用"。先确认闸门的这一半真开了，再看 chips 的形态。
     await flushPromises()
     await wrapper.vm.$nextTick()
-    expect(store.available).toBe(true)
+    expect(store.isAvailable).toBe(true)
 
     const chip = wrapper.find('[data-testid="suggestion-chip"]')
     expect(chip.exists()).toBe(true)
@@ -326,7 +326,7 @@ describe('Q-05（P1）：流式中 chips 不得发送（不产生 409）', () =>
     // 断言会假绿。
     await flushPromises()
     await wrapper.vm.$nextTick()
-    expect(store.available).toBe(true)
+    expect(store.isAvailable).toBe(true)
 
     store.loading = true // 流式中
     await wrapper.vm.$nextTick()

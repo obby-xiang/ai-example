@@ -104,7 +104,7 @@ describe('M-15 健康探针失败不再锁死输入', { timeout: 20_000 }, () =>
     api.health.mockRejectedValue(new ApiError('probe down', 502, 'NETWORK_ERROR', null))
     const wrapper = await mountPanel()
     const store = useAiStore()
-    expect(store.available).toBe(false)
+    expect(store.isAvailable).toBe(false)
     expect(store.healthError).not.toBeNull()
 
     await wrapper.find('[data-testid="composer-input"]').setValue('探针失败也要能发')
@@ -133,7 +133,7 @@ describe('M-15 健康探针失败不再锁死输入', { timeout: 20_000 }, () =>
   it('M-15 反向：真实轮次与挂起仍然限制发送（健康探针成功也不放宽）', async () => {
     const wrapper = await mountPanel()
     const store = useAiStore()
-    expect(store.available).toBe(true)
+    expect(store.isAvailable).toBe(true)
     await wrapper.find('[data-testid="composer-input"]').setValue('有内容')
 
     store.suspended = true

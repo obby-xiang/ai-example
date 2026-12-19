@@ -112,7 +112,7 @@ describe('C7-01 全局停用：不可用时发不出去，且原因如实上屏'
     await flushPromises()
 
     const store = useAiStore()
-    expect(store.available).toBe(false)
+    expect(store.isAvailable).toBe(false)
     const degraded = wrapper.find('[data-testid="alert-degraded"]')
     expect(degraded.exists()).toBe(true)
     expect(degraded.text()).toContain('AI 能力暂不可用')
