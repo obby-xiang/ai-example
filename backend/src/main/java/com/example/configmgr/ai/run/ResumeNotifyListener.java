@@ -133,7 +133,7 @@ public class ResumeNotifyListener {
         long dueAtMs = triggerResumePending ? now : now + verificationDelay().toMillis();
         RecoveryOfferResult offered = offerVerification(key, dueAtMs, 0, 0, triggerResumePending,
                 !triggerResumePending);
-        if (!offered.accepted()) {
+        if (!offered.isAccepted()) {
             log.warn("resume notify registration pending: verification offer rejected runId={} owner={} epoch={} triggerResumePending={} status={}",
                     key.runId(), key.owner(), key.epoch(), triggerResumePending, offered.status());
             return false;
@@ -285,7 +285,7 @@ public class ResumeNotifyListener {
             return;
         }
         RecoveryOfferResult offered = offerVerification(key, System.currentTimeMillis(), 0, 0, true, false);
-        if (!offered.accepted()) {
+        if (!offered.isAccepted()) {
             boolean replayPending = false;
             synchronized (this.lock) {
                 if (!this.closed && this.registrations.get(key) == current) {
@@ -335,7 +335,7 @@ public class ResumeNotifyListener {
         RecoveryOfferResult result = onlyIfAbsent
                 ? this.recoveryWorkQueue.offerIfAbsent(identity, key.runId(), chain)
                 : this.recoveryWorkQueue.offer(identity, key.runId(), chain);
-        if (!result.accepted()) {
+        if (!result.isAccepted()) {
             log.warn("resume notify verification offer rejected runId={} owner={} epoch={} status={} detail={}",
                     key.runId(), key.owner(), key.epoch(), result.status(), result.detail());
         }

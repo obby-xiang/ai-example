@@ -1024,8 +1024,8 @@ public class StartupResumeRunner {
         item.put("runId", runId);
         item.put("statusBeforeSweep", status);
         item.put("zombieTakeover", takeover);
-        item.put("outcome", offer != null && offer.accepted() ? "QUEUED" : "OFFER_REJECTED");
-        item.put("body", Map.of("queued", offer != null && offer.accepted(),
+        item.put("outcome", offer != null && offer.isAccepted() ? "QUEUED" : "OFFER_REJECTED");
+        item.put("body", Map.of("queued", offer != null && offer.isAccepted(),
                 "status", offer == null ? "UNAVAILABLE" : offer.status().name()));
         return item;
     }
@@ -1064,8 +1064,8 @@ public class StartupResumeRunner {
         item.put("tenantId", tenantId);
         item.put("userId", userId);
         item.put("zombieTakeover", zombie);
-        item.put("outcome", offer != null && offer.accepted() ? "QUEUED" : "OFFER_REJECTED");
-        item.put("body", Map.of("queued", offer != null && offer.accepted(),
+        item.put("outcome", offer != null && offer.isAccepted() ? "QUEUED" : "OFFER_REJECTED");
+        item.put("body", Map.of("queued", offer != null && offer.isAccepted(),
                 "status", offer == null ? "UNAVAILABLE" : offer.status().name()));
         return item;
     }
@@ -1082,7 +1082,7 @@ public class StartupResumeRunner {
         long dueAt = System.currentTimeMillis() + 1_000L;
         RecoveryChain chain = RecoveryChain.startupFollowUp(dueAt, 1, forceTakeover);
         RecoveryOfferResult result = this.recoveryWorkQueue.offer(new TenantUser(tenantId, userId), runId, chain);
-        if (!result.accepted()) {
+        if (!result.isAccepted()) {
             log.warn("startup resume lease-held follow-up offer rejected runId={} status={} detail={}", runId,
                     result.status(), result.detail());
         }
@@ -1098,7 +1098,7 @@ public class StartupResumeRunner {
         RecoveryOfferResult result = onlyIfAbsent
                 ? this.recoveryWorkQueue.offerIfAbsent(identity, runId, chain)
                 : this.recoveryWorkQueue.offer(identity, runId, chain);
-        if (!result.accepted()) {
+        if (!result.isAccepted()) {
             log.warn("startup recovery work offer rejected runId={} chainKey={} status={} detail={}", runId,
                     chain.chainKey(), result.status(), result.detail());
         }

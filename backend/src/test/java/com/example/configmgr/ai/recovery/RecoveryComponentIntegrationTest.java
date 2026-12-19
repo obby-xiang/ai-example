@@ -386,7 +386,7 @@ class RecoveryComponentIntegrationTest {
 
             long now = System.currentTimeMillis();
             assertThat(this.queue.offer(identity, runId,
-                    RecoveryChain.parkExpiry(callId, "navigate_to", 120, now - 100, 0, 0)).accepted()).isTrue();
+                    RecoveryChain.parkExpiry(callId, "navigate_to", 120, now - 100, 0, 0)).isAccepted()).isTrue();
             this.queue.scanOnce();
 
             assertThat(injected.get()).isTrue();
@@ -575,7 +575,7 @@ class RecoveryComponentIntegrationTest {
             RecoveryChain chain = RecoveryChain.confirmRetry(now - 100, 0,
                     new RecoveryChain.ConfirmRetryState("cycle-" + i, 1000L + i, "NONE", 0, 0,
                             null, null, false, false));
-            assertThat(this.queue.offer(identity, runId, chain).accepted()).isTrue();
+            assertThat(this.queue.offer(identity, runId, chain).isAccepted()).isTrue();
         }
         for (int scan = 0; scan < 6; scan++) {
             this.queue.scanOnce();
@@ -739,7 +739,7 @@ class RecoveryComponentIntegrationTest {
         verifyStore.failVerify = true;
         long now = System.currentTimeMillis();
         assertThat(customQueue.offer(identity, runId,
-                RecoveryChain.parkExpiry(callId, "navigate_to", 120, now - 100, 0, 0)).accepted()).isTrue();
+                RecoveryChain.parkExpiry(callId, "navigate_to", 120, now - 100, 0, 0)).isAccepted()).isTrue();
 
         customQueue.scanOnce();
 
@@ -848,7 +848,7 @@ class RecoveryComponentIntegrationTest {
         verifyStore.failOnCall = 2;
         long now = System.currentTimeMillis();
         assertThat(customQueue.offer(identity, runId,
-                RecoveryChain.parkExpiry(callId, "navigate_to", 120, now - 100, 0, 0)).accepted()).isTrue();
+                RecoveryChain.parkExpiry(callId, "navigate_to", 120, now - 100, 0, 0)).isAccepted()).isTrue();
 
         customQueue.scanOnce();
 
@@ -973,7 +973,7 @@ class RecoveryComponentIntegrationTest {
         TenantUser identity = new TenantUser(TENANT, USER);
         long now = System.currentTimeMillis();
         assertThat(this.queue.offer(identity, runId,
-                RecoveryChain.parkExpiry(callId, "navigate_to", 1, now - 100, 0, 0)).accepted()).isTrue();
+                RecoveryChain.parkExpiry(callId, "navigate_to", 1, now - 100, 0, 0)).isAccepted()).isTrue();
 
         assertThat(runStore.pendingsLenient(runId)).hasSize(1);
         assertThat(runStore.pending(runId, callId).getStatus()).isEqualTo(PendingToolCall.PENDING);
@@ -1029,7 +1029,7 @@ class RecoveryComponentIntegrationTest {
         String chainKey = "park:" + callId;
         long now = System.currentTimeMillis();
         assertThat(this.queue.offer(identity, runId,
-                RecoveryChain.parkExpiry(callId, "navigate_to", 120, now - 100, 0, 0)).accepted()).isTrue();
+                RecoveryChain.parkExpiry(callId, "navigate_to", 120, now - 100, 0, 0)).isAccepted()).isTrue();
 
         this.queue.scanOnce();
 

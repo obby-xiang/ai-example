@@ -1,5 +1,7 @@
 package com.example.configmgr.ai.recovery;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+
 import java.util.List;
 
 /**
@@ -19,7 +21,8 @@ public record RunClaimResult(Status status, ClaimToken token, List<RecoveryChain
         return new RunClaimResult(Status.ERROR, null, List.of(), 0L);
     }
 
-    public boolean claimed() {
+    @JsonIgnore
+    public boolean isClaimed() {
         return this.status == Status.CLAIMED && this.token != null;
     }
 

@@ -265,7 +265,7 @@ class RecoveryWorkQueueRedisIntegrationTest {
             TenantUser existingIdentity = new TenantUser(TENANT, 0);
             RecoveryOfferResult updatedExisting = queue.offer(existingIdentity, existingRun,
                     park("call-fill-0", now - 100, 0));
-            assertThat(updatedExisting.accepted()).isTrue();
+            assertThat(updatedExisting.isAccepted()).isTrue();
             assertThat(this.redis.opsForZSet().zCard(RecoveryWorkStore.READY_KEY)).isEqualTo(1024L);
 
             this.redis.opsForZSet().remove(RecoveryWorkStore.READY_KEY,
@@ -283,7 +283,7 @@ class RecoveryWorkQueueRedisIntegrationTest {
                     RunKeyScope.indexMember(new TenantUser(TENANT, 6001), "filler-slot"));
             RecoveryOfferResult reReserved = queue.offer(existingIdentity, existingRun,
                     park("call-fill-0-3", now - 100, 2));
-            assertThat(reReserved.accepted()).isTrue();
+            assertThat(reReserved.isAccepted()).isTrue();
             assertThat(this.redis.opsForZSet().score(RecoveryWorkStore.READY_KEY,
                     RunKeyScope.indexMember(existingIdentity, existingRun))).isNotNull();
             assertThat(this.redis.opsForZSet().zCard(RecoveryWorkStore.READY_KEY)).isEqualTo(1024L);
@@ -304,10 +304,10 @@ class RecoveryWorkQueueRedisIntegrationTest {
         RecoveryOfferResult n1 = queue.offer(identity, runId, RecoveryChain.notifyVerify(identity.tenantId(),
                 identity.userId(), runId, "inst-x", 7L, now - 500, 1, 0, false));
         RecoveryOfferResult p2 = queue.offer(identity, runId, park("call-2", now + 60_000, 1));
-        assertThat(List.of(c, p1, n1, p2)).allMatch(RecoveryOfferResult::accepted);
+        assertThat(List.of(c, p1, n1, p2)).allMatch(RecoveryOfferResult::isAccepted);
 
         RunClaimResult claimedA = queue.claimRun(identity, runId, "owner-a");
-        assertThat(claimedA.claimed()).isTrue();
+        assertThat(claimedA.isClaimed()).isTrue();
         assertThat(claimedA.chains()).hasSize(3);
         ClaimToken tokenA = claimedA.token();
         assertThat(tokenA.epoch()).isEqualTo(1L);
@@ -320,7 +320,7 @@ class RecoveryWorkQueueRedisIntegrationTest {
         this.redis.opsForZSet().add(RecoveryWorkStore.READY_KEY, RunKeyScope.indexMember(identity, runId),
                 System.currentTimeMillis() - 1);
         RunClaimResult claimedB = queue.claimRun(identity, runId, "owner-b");
-        assertThat(claimedB.claimed()).isTrue();
+        assertThat(claimedB.isClaimed()).isTrue();
         ClaimToken tokenB = claimedB.token();
         assertThat(tokenB.epoch()).isEqualTo(2L);
 
@@ -373,8 +373,8 @@ class RecoveryWorkQueueRedisIntegrationTest {
         long now = System.currentTimeMillis();
         RedisRecoveryWorkQueue queue = queue(identity, Runnable::run, null, null,
                 new RunStore(this.redis, this.properties));
-        assertThat(queue.offer(identity, runId, confirm(now - 100, 0, 42L, "NONE", 0, 0)).accepted()).isTrue();
-        assertThat(queue.offer(identity, runId, park("call-other", now + 5_000, 0)).accepted()).isTrue();
+        assertThat(queue.offer(identity, runId, confirm(now - 100, 0, 42L, "NONE", 0, 0)).isAccepted()).isTrue();
+        assertThat(queue.offer(identity, runId, park("call-other", now + 5_000, 0)).isAccepted()).isTrue();
         assertThat(queue.isCurrentChainCancelled(identity, runId, RecoveryChain.CONFIRM_CHAIN_KEY)).isTrue();
         assertThat(this.redis.opsForHash().hasKey(this.store.payloadKey(identity.tenantId(), identity.userId(),
                 runId), "confirm")).isFalse();
@@ -392,12 +392,12 @@ class RecoveryWorkQueueRedisIntegrationTest {
         long now = System.currentTimeMillis();
         RedisRecoveryWorkQueue queue = queue(identity, Runnable::run, null, null,
                 new RunStore(this.redis, this.properties));
-        assertThat(queue.offer(identity, runId, confirm(now - 100, 1, 11L, "NONE", 0, 0)).accepted()).isTrue();
+        assertThat(queue.offer(identity, runId, confirm(now - 100, 1, 11L, "NONE", 0, 0)).isAccepted()).isTrue();
         RunClaimResult claimed = queue.claimRun(identity, runId, "owner-a");
-        assertThat(claimed.claimed()).isTrue();
+        assertThat(claimed.isClaimed()).isTrue();
         ClaimToken oldToken = claimed.token();
 
-        assertThat(queue.offer(identity, runId, confirm(now, 0, 22L, "NONE", 0, 0)).accepted()).isTrue();
+        assertThat(queue.offer(identity, runId, confirm(now, 0, 22L, "NONE", 0, 0)).isAccepted()).isTrue();
         assertThat(queue.retry(oldToken, confirm(now + 1_000, 2, 11L, "DISPATCH", 1, 0)).applied()).isFalse();
         assertThat(queue.complete(oldToken, RecoveryChain.CONFIRM_CHAIN_KEY, 11L, 2L).applied()).isFalse();
         RecoveryChain current = decode(this.redis.opsForHash().get(
@@ -407,7 +407,7 @@ class RecoveryWorkQueueRedisIntegrationTest {
 
         // cancel wrong business generation keeps chain; matching generation removes target only
         RecoveryChain other = park("call-cancel", now + 5_000, 0);
-        assertThat(queue.offer(identity, runId, other).accepted()).isTrue();
+        assertThat(queue.offer(identity, runId, other).isAccepted()).isTrue();
         assertThat(queue.isChainCancelled(identity, runId, "park:call-cancel", 2L)).isFalse();
         assertThat(this.redis.opsForHash().hasKey(this.store.payloadKey(identity.tenantId(), identity.userId(),
                 runId), "park:call-cancel")).isTrue();
@@ -425,7 +425,7 @@ class RecoveryWorkQueueRedisIntegrationTest {
         this.redis.opsForZSet().add(RecoveryWorkStore.READY_KEY, RunKeyScope.indexMember(identity, runId),
                 System.currentTimeMillis() - 1);
         RunClaimResult newClaim = queue.claimRun(identity, runId, "owner-b");
-        assertThat(newClaim.claimed()).isTrue();
+        assertThat(newClaim.isClaimed()).isTrue();
         assertThat(queue.complete(newClaim.token(), RecoveryChain.CONFIRM_CHAIN_KEY, 22L, 2L).applied()).isTrue();
         assertThat(this.redis.opsForZSet().score(RecoveryWorkStore.READY_KEY,
                 RunKeyScope.indexMember(identity, runId))).isNull();
@@ -439,25 +439,25 @@ class RecoveryWorkQueueRedisIntegrationTest {
         RedisRecoveryWorkQueue queue = queue(identity, Runnable::run, null, null,
                 new RunStore(this.redis, this.properties));
         for (int i = 0; i < RecoveryWorkStore.MAX_CHAINS_PER_RUN; i++) {
-            assertThat(queue.offer(identity, runId, park("call-" + i, now - 100, 0)).accepted()).isTrue();
+            assertThat(queue.offer(identity, runId, park("call-" + i, now - 100, 0)).isAccepted()).isTrue();
         }
         RecoveryOfferResult seventeenth = queue.offer(identity, runId, park("call-16", now - 100, 0));
         assertThat(seventeenth.status()).isEqualTo(RecoveryOfferResult.Status.REJECTED_CHAINS);
 
         RunClaimResult claimed = queue.claimRun(identity, runId, "owner-a");
-        assertThat(claimed.claimed()).isTrue();
+        assertThat(claimed.isClaimed()).isTrue();
         assertThat(claimed.chains()).hasSize(RecoveryWorkStore.MAX_BATCH_CHAINS);
         assertThat(queue.isClaimReleased(claimed.token())).isTrue();
         RunClaimResult second = queue.claimRun(identity, runId, "owner-b");
-        assertThat(second.claimed()).isTrue();
+        assertThat(second.isClaimed()).isTrue();
         assertThat(second.chains()).hasSize(4);
         queue.isClaimReleased(second.token());
         RunClaimResult third = queue.claimRun(identity, runId, "owner-c");
-        assertThat(third.claimed()).isTrue();
+        assertThat(third.isClaimed()).isTrue();
         assertThat(third.chains()).hasSize(4);
         queue.isClaimReleased(third.token());
         RunClaimResult fourth = queue.claimRun(identity, runId, "owner-d");
-        assertThat(fourth.claimed()).isTrue();
+        assertThat(fourth.isClaimed()).isTrue();
         assertThat(fourth.chains()).hasSize(4);
         queue.isClaimReleased(fourth.token());
 
@@ -490,7 +490,7 @@ class RecoveryWorkQueueRedisIntegrationTest {
         String orphanRun = runId("orphan");
         long now = System.currentTimeMillis();
         long futureDue = now + 10_000;
-        assertThat(queue.offer(orphanIdentity, orphanRun, park("call-orphan", futureDue, 7)).accepted())
+        assertThat(queue.offer(orphanIdentity, orphanRun, park("call-orphan", futureDue, 7)).isAccepted())
                 .isTrue();
         this.redis.opsForZSet().remove(RecoveryWorkStore.READY_KEY,
                 RunKeyScope.indexMember(orphanIdentity, orphanRun));
@@ -519,7 +519,7 @@ class RecoveryWorkQueueRedisIntegrationTest {
         queue.start();
         String wrongRun = runId("wrong-score");
         long due = now + 30_000;
-        assertThat(queue.offer(identity, wrongRun, park("call-wrong", due, 3)).accepted()).isTrue();
+        assertThat(queue.offer(identity, wrongRun, park("call-wrong", due, 3)).isAccepted()).isTrue();
         String member = RunKeyScope.indexMember(identity, wrongRun);
         this.redis.opsForZSet().add(RecoveryWorkStore.READY_KEY, member, now - 5_000);
         queue.reconcileOnce();
@@ -536,7 +536,7 @@ class RecoveryWorkQueueRedisIntegrationTest {
 
         String cappedRun = runId("capped-orphan");
         long cappedDue = now + 20_000;
-        assertThat(queue.offer(identity, cappedRun, park("call-capped", cappedDue, 1)).accepted()).isTrue();
+        assertThat(queue.offer(identity, cappedRun, park("call-capped", cappedDue, 1)).isAccepted()).isTrue();
         String cappedMember = RunKeyScope.indexMember(identity, cappedRun);
         this.redis.opsForZSet().remove(RecoveryWorkStore.READY_KEY, cappedMember);
         faulty.forceFull = true;
@@ -560,8 +560,8 @@ class RecoveryWorkQueueRedisIntegrationTest {
 
         String sharedRun = runId("rollback-shared");
         RecoveryWorkStore.ReadyReserveResult reservedA = this.store.reserveReady(identity, sharedRun, now + 5_000);
-        assertThat(reservedA.reservedNewMember()).isTrue();
-        assertThat(queue.offer(identity, sharedRun, park("call-b", now - 100, 0)).accepted()).isTrue();
+        assertThat(reservedA.isReservedNewMember()).isTrue();
+        assertThat(queue.offer(identity, sharedRun, park("call-b", now - 100, 0)).isAccepted()).isTrue();
         Double scoreB = this.redis.opsForZSet().score(RecoveryWorkStore.READY_KEY,
                 RunKeyScope.indexMember(identity, sharedRun));
         assertThat(scoreB).isNotNull();
@@ -574,7 +574,7 @@ class RecoveryWorkQueueRedisIntegrationTest {
                 RunKeyScope.indexMember(identity, sharedRun))).isNotNull();
 
         String lonelyRun = runId("rollback-lonely");
-        assertThat(this.store.reserveReady(identity, lonelyRun, now + 100).reservedNewMember()).isTrue();
+        assertThat(this.store.reserveReady(identity, lonelyRun, now + 100).isReservedNewMember()).isTrue();
         assertThat(this.store.isWorkIndexAdded(identity, lonelyRun)).isTrue();
         queue.rollbackReserve(identity, lonelyRun, now + 100, true);
         assertThat(this.redis.opsForZSet().score(RecoveryWorkStore.READY_KEY,
@@ -583,14 +583,14 @@ class RecoveryWorkQueueRedisIntegrationTest {
                 RunKeyScope.indexMember(identity, lonelyRun))).isNull();
 
         String movedRun = runId("rollback-score-moved");
-        assertThat(this.store.reserveReady(identity, movedRun, now + 100).reservedNewMember()).isTrue();
+        assertThat(this.store.reserveReady(identity, movedRun, now + 100).isReservedNewMember()).isTrue();
         assertThat(this.store.isReadyUpdated(identity, movedRun, now + 200)).isTrue();
         queue.rollbackReserve(identity, movedRun, now + 100, true);
         assertThat(this.redis.opsForZSet().score(RecoveryWorkStore.READY_KEY,
                 RunKeyScope.indexMember(identity, movedRun))).isEqualTo((double) (now + 200));
 
         String existingRun = runId("rollback-not-new");
-        assertThat(this.store.reserveReady(identity, existingRun, now + 300).reservedNewMember()).isTrue();
+        assertThat(this.store.reserveReady(identity, existingRun, now + 300).isReservedNewMember()).isTrue();
         queue.rollbackReserve(identity, existingRun, now + 300, false);
         assertThat(this.redis.opsForZSet().score(RecoveryWorkStore.READY_KEY,
                 RunKeyScope.indexMember(identity, existingRun))).isEqualTo((double) (now + 300));
@@ -606,7 +606,7 @@ class RecoveryWorkQueueRedisIntegrationTest {
         queue.start();
         String uncertainRun = runId("uncertain");
         faulty.failRead = true;
-        assertThat(faulty.reserveReady(identity, uncertainRun, now + 400).reservedNewMember()).isTrue();
+        assertThat(faulty.reserveReady(identity, uncertainRun, now + 400).isReservedNewMember()).isTrue();
         queue.rollbackReserve(identity, uncertainRun, now + 400, true);
         assertThat(this.redis.opsForZSet().score(RecoveryWorkStore.READY_KEY,
                 RunKeyScope.indexMember(identity, uncertainRun))).isEqualTo((double) (now + 400));
@@ -616,7 +616,7 @@ class RecoveryWorkQueueRedisIntegrationTest {
         faulty.failRead = false;
 
         String ghostRun = runId("ghost-fail-read");
-        assertThat(this.store.reserveReady(identity, ghostRun, now - 100).reservedNewMember()).isTrue();
+        assertThat(this.store.reserveReady(identity, ghostRun, now - 100).isReservedNewMember()).isTrue();
         faulty.failRead = true;
         queue.reconcileOnce();
         assertThat(this.redis.opsForZSet().score(RecoveryWorkStore.READY_KEY,
@@ -627,10 +627,10 @@ class RecoveryWorkQueueRedisIntegrationTest {
                 RunKeyScope.indexMember(identity, ghostRun))).isNull();
 
         String concurrentRun = runId("cleanup-concurrent");
-        assertThat(faulty.reserveReady(identity, concurrentRun, now + 50).reservedNewMember()).isTrue();
+        assertThat(faulty.reserveReady(identity, concurrentRun, now + 50).isReservedNewMember()).isTrue();
         assertThat(faulty.isWorkIndexAdded(identity, concurrentRun)).isTrue();
         faulty.afterCasRemoveReady = () -> assertThat(queue.offer(identity, concurrentRun,
-                park("call-concurrent", now + 5_000, 0)).accepted()).isTrue();
+                park("call-concurrent", now + 5_000, 0)).isAccepted()).isTrue();
         queue.cleanupAfterLastRemoved(identity, concurrentRun);
         faulty.afterCasRemoveReady = null;
         String concurrentMember = RunKeyScope.indexMember(identity, concurrentRun);
@@ -650,9 +650,9 @@ class RecoveryWorkQueueRedisIntegrationTest {
                 new RunStore(this.redis, this.properties));
         String runId = runId("rollback-interleave");
         long reservedScore = now + 5_000;
-        assertThat(faulty.reserveReady(identity, runId, reservedScore).reservedNewMember()).isTrue();
+        assertThat(faulty.reserveReady(identity, runId, reservedScore).isReservedNewMember()).isTrue();
         faulty.afterReadWorkAbsent = () -> assertThat(queue.offer(identity, runId,
-                park("call-interleave", reservedScore, 0)).accepted()).isTrue();
+                park("call-interleave", reservedScore, 0)).isAccepted()).isTrue();
 
         queue.rollbackReserve(identity, runId, reservedScore, true);
         faulty.afterReadWorkAbsent = null;
@@ -671,9 +671,9 @@ class RecoveryWorkQueueRedisIntegrationTest {
         long now = System.currentTimeMillis();
         RedisRecoveryWorkQueue queue = queue(identity, Runnable::run, null, null,
                 new RunStore(this.redis, this.properties));
-        assertThat(queue.offer(identity, runId, park("call-verify", now - 100, 0)).accepted()).isTrue();
+        assertThat(queue.offer(identity, runId, park("call-verify", now - 100, 0)).isAccepted()).isTrue();
         RunClaimResult claimed = queue.claimRun(identity, runId, "owner-a");
-        assertThat(claimed.claimed()).isTrue();
+        assertThat(claimed.isClaimed()).isTrue();
         ClaimToken token = claimed.token();
         RecoveryChain chain = claimed.chains().getFirst();
         assertThat(queue.isClaimVerified(token, chain.chainKey(), chain.businessGeneration(), chain.payloadRevision()))
@@ -714,7 +714,7 @@ class RecoveryWorkQueueRedisIntegrationTest {
             calls.incrementAndGet();
             throw new IllegalStateException("deterministic park handler failure");
         });
-        assertThat(queue.offer(identity, runId, park("call-park-error", now - 100, 0)).accepted()).isTrue();
+        assertThat(queue.offer(identity, runId, park("call-park-error", now - 100, 0)).isAccepted()).isTrue();
         String payloadKey = this.store.payloadKey(identity.tenantId(), identity.userId(), runId);
         String claimKey = this.store.claimKey(identity.tenantId(), identity.userId(), runId);
         try (TestLogCapture logs = TestLogCapture.attachTo(RedisRecoveryWorkQueue.class)) {
@@ -766,11 +766,11 @@ class RecoveryWorkQueueRedisIntegrationTest {
             throw new IllegalStateException("notify handler failure");
         });
         String startupRun = runId("handler-startup-error");
-        assertThat(queue.offer(identity, startupRun, RecoveryChain.startupFollowUp(now - 100, 0, false)).accepted())
+        assertThat(queue.offer(identity, startupRun, RecoveryChain.startupFollowUp(now - 100, 0, false)).isAccepted())
                 .isTrue();
         String notifyRun = runId("handler-notify-error");
         assertThat(queue.offer(identity, notifyRun, RecoveryChain.notifyVerify(identity.tenantId(), identity.userId(),
-                notifyRun, "inst-a", 7L, now - 100, 0, 0, false)).accepted()).isTrue();
+                notifyRun, "inst-a", 7L, now - 100, 0, 0, false)).isAccepted()).isTrue();
         try (TestLogCapture logs = TestLogCapture.attachTo(RedisRecoveryWorkQueue.class)) {
             for (int i = 0; i < 7; i++) {
                 forceDue(identity, startupRun, RecoveryChain.STARTUP_CHAIN_KEY);
@@ -808,7 +808,7 @@ class RecoveryWorkQueueRedisIntegrationTest {
             calls.incrementAndGet();
             throw new InterruptedException("interrupted handler");
         });
-        assertThat(queue.offer(identity, runId, park("call-interrupt", now - 100, 0)).accepted()).isTrue();
+        assertThat(queue.offer(identity, runId, park("call-interrupt", now - 100, 0)).isAccepted()).isTrue();
         try {
             queue.scanOnce();
         } finally {
@@ -828,7 +828,7 @@ class RecoveryWorkQueueRedisIntegrationTest {
         this.redis.opsForZSet().add(RecoveryWorkStore.READY_KEY, RunKeyScope.indexMember(identity, runId),
                 System.currentTimeMillis() - 1);
         RunClaimResult takeover = queue.claimRun(identity, runId, "owner-takeover");
-        assertThat(takeover.claimed()).isTrue();
+        assertThat(takeover.isClaimed()).isTrue();
         assertThat(takeover.token().epoch()).isGreaterThan(1L);
     }
 
@@ -845,12 +845,12 @@ class RecoveryWorkQueueRedisIntegrationTest {
         for (int i = 0; i < 40; i++) {
             String runId = runId("page-" + i);
             runs.add(runId);
-            assertThat(queue.offer(identity, runId, park("call-" + i, now - 10_000 - i, 0)).accepted()).isTrue();
+            assertThat(queue.offer(identity, runId, park("call-" + i, now - 10_000 - i, 0)).isAccepted()).isTrue();
         }
         for (int i = 0; i < 32; i++) {
             RunClaimResult blocker = this.queue(identity, Runnable::run, null, null,
                     new RunStore(this.redis, this.properties)).claimRun(identity, runs.get(i), "blocker-" + i);
-            assertThat(blocker.claimed()).isTrue();
+            assertThat(blocker.isClaimed()).isTrue();
         }
         boolean processed = false;
         for (int tick = 0; tick < 12 && !processed; tick++) {
@@ -892,7 +892,7 @@ class RecoveryWorkQueueRedisIntegrationTest {
         TenantUser identity = nextIdentity();
         String runId = runId("election");
         long now = System.currentTimeMillis();
-        assertThat(queueA.offer(identity, runId, park("call-election", now - 100, 0)).accepted()).isTrue();
+        assertThat(queueA.offer(identity, runId, park("call-election", now - 100, 0)).isAccepted()).isTrue();
         queueB.scanTick();
         assertThat(handled.get()).isZero();
         assertThat(this.redis.hasKey(this.store.payloadKey(identity.tenantId(), identity.userId(), runId))).isTrue();
@@ -938,7 +938,7 @@ class RecoveryWorkQueueRedisIntegrationTest {
             queue.registerHandler(RecoveryChainType.PARK_EXPIRY, context -> context.complete());
             queue.start();
             long now = System.currentTimeMillis();
-            assertThat(queue.offer(identity, runId, park("call-sat", now - 100, 0)).accepted()).isTrue();
+            assertThat(queue.offer(identity, runId, park("call-sat", now - 100, 0)).isAccepted()).isTrue();
             try (TestLogCapture logs = TestLogCapture.attachTo(RedisRecoveryWorkQueue.class)) {
                 queue.scanOnce();
                 assertThat(logs.messages(Level.WARN)).anySatisfy(message -> assertThat(message)
@@ -990,7 +990,7 @@ class RecoveryWorkQueueRedisIntegrationTest {
         });
         queue.start();
         long now = System.currentTimeMillis();
-        assertThat(queue.offer(identity, runId, park("call-stop", now - 100, 0)).accepted()).isTrue();
+        assertThat(queue.offer(identity, runId, park("call-stop", now - 100, 0)).isAccepted()).isTrue();
         String payloadKey = this.store.payloadKey(identity.tenantId(), identity.userId(), runId);
         String claimKey = this.store.claimKey(identity.tenantId(), identity.userId(), runId);
         queue.scanOnce();
@@ -1019,7 +1019,7 @@ class RecoveryWorkQueueRedisIntegrationTest {
                 new RunStore(this.redis, this.properties));
         takeover.registerHandler(RecoveryChainType.PARK_EXPIRY, context -> context.complete());
         RunClaimResult claimed = takeover.claimRun(identity, runId, "owner-takeover");
-        assertThat(claimed.claimed()).isTrue();
+        assertThat(claimed.isClaimed()).isTrue();
         assertThat(claimed.token().epoch()).isGreaterThan(1L);
         RecoveryChain claimedChain = claimed.chains().getFirst();
         assertThat(takeover.retry(claimed.token(),
@@ -1039,7 +1039,7 @@ class RecoveryWorkQueueRedisIntegrationTest {
                 new RunStore(this.redis, this.properties));
         queue.start();
         String runId = runId("ttl-write");
-        assertThat(queue.offer(identity, runId, park("call-ttl", now - 100, 0)).accepted()).isTrue();
+        assertThat(queue.offer(identity, runId, park("call-ttl", now - 100, 0)).isAccepted()).isTrue();
         assertThat(this.redis.getExpire(RecoveryWorkStore.READY_KEY, TimeUnit.SECONDS)).isBetween(880L, 900L);
         assertThat(this.redis.getExpire(RecoveryWorkStore.WORK_INDEX_KEY, TimeUnit.SECONDS))
                 .isBetween(880L, 900L);
@@ -1061,14 +1061,14 @@ class RecoveryWorkQueueRedisIntegrationTest {
         this.redis.expire(RecoveryWorkStore.READY_KEY, 20, TimeUnit.SECONDS);
         this.redis.expire(RecoveryWorkStore.WORK_INDEX_KEY, 20, TimeUnit.SECONDS);
         String runId2 = runId("ttl-write-offer");
-        assertThat(queue.offer(identity, runId2, park("call-ttl-2", now + 5_000, 0)).accepted()).isTrue();
+        assertThat(queue.offer(identity, runId2, park("call-ttl-2", now + 5_000, 0)).isAccepted()).isTrue();
         assertThat(this.redis.getExpire(RecoveryWorkStore.READY_KEY, TimeUnit.SECONDS)).isGreaterThan(600L);
         assertThat(this.redis.getExpire(RecoveryWorkStore.WORK_INDEX_KEY, TimeUnit.SECONDS)).isGreaterThan(600L);
 
         this.redis.expire(RecoveryWorkStore.READY_KEY, 20, TimeUnit.SECONDS);
         this.redis.expire(RecoveryWorkStore.WORK_INDEX_KEY, 20, TimeUnit.SECONDS);
         RunClaimResult claimed = queue.claimRun(identity, runId, "owner-ttl");
-        assertThat(claimed.claimed()).isTrue();
+        assertThat(claimed.isClaimed()).isTrue();
         assertThat(this.redis.getExpire(RecoveryWorkStore.READY_KEY, TimeUnit.SECONDS))
                 .as("claim 写活动续期 ready").isGreaterThan(600L);
         assertThat(this.redis.getExpire(RecoveryWorkStore.WORK_INDEX_KEY, TimeUnit.SECONDS))
@@ -1085,7 +1085,7 @@ class RecoveryWorkQueueRedisIntegrationTest {
         assertThat(this.redis.getExpire(RecoveryWorkStore.WORK_INDEX_KEY, TimeUnit.SECONDS))
                 .as("retry 写活动续期 work-index").isGreaterThan(600L);
 
-        assertThat(queue.offer(identity, runId, park("call-ttl-extra", now + 5_000, 0)).accepted()).isTrue();
+        assertThat(queue.offer(identity, runId, park("call-ttl-extra", now + 5_000, 0)).isAccepted()).isTrue();
         this.redis.expire(RecoveryWorkStore.READY_KEY, 20, TimeUnit.SECONDS);
         this.redis.expire(RecoveryWorkStore.WORK_INDEX_KEY, 20, TimeUnit.SECONDS);
         assertThat(queue.complete(token, chain.chainKey(), chain.businessGeneration(), chain.payloadRevision())
@@ -1105,7 +1105,7 @@ class RecoveryWorkQueueRedisIntegrationTest {
         queue.start();
         String runId = runId("ttl-rebuild");
         long due = now + 20_000;
-        assertThat(queue.offer(identity, runId, park("call-rebuild", due, 7)).accepted()).isTrue();
+        assertThat(queue.offer(identity, runId, park("call-rebuild", due, 7)).isAccepted()).isTrue();
         String payloadKey = this.store.payloadKey(identity.tenantId(), identity.userId(), runId);
         String member = RunKeyScope.indexMember(identity, runId);
 
@@ -1150,7 +1150,7 @@ class RecoveryWorkQueueRedisIntegrationTest {
         for (int i = 0; i < 3; i++) {
             String runId = runId("cap-rebuild-" + i);
             runs.add(runId);
-            assertThat(queue.offer(identity, runId, park("call-cap-" + i, now + 10_000 + i, 5)).accepted())
+            assertThat(queue.offer(identity, runId, park("call-cap-" + i, now + 10_000 + i, 5)).isAccepted())
                     .isTrue();
         }
         this.redis.delete(RecoveryWorkStore.READY_KEY);
@@ -1206,7 +1206,7 @@ class RecoveryWorkQueueRedisIntegrationTest {
         RedisRecoveryWorkQueue queueB = queueWithStore(storeB, Runnable::run, () -> noopScheduler(), leasesB,
                 new RunStore(this.redis, this.properties, leasesB));
         String runId = runId("owner-reconcile");
-        assertThat(queueA.offer(identity, runId, park("call-owner", now + 10_000, 0)).accepted()).isTrue();
+        assertThat(queueA.offer(identity, runId, park("call-owner", now + 10_000, 0)).isAccepted()).isTrue();
 
         queueA.onApplicationReady();
         queueB.onApplicationReady();
@@ -1260,7 +1260,7 @@ class RecoveryWorkQueueRedisIntegrationTest {
         });
         String runId = runId("corrupt-payload");
         String chainKey = "park:call-corrupt";
-        assertThat(queue.offer(identity, runId, park("call-corrupt", now - 100, 0)).accepted()).isTrue();
+        assertThat(queue.offer(identity, runId, park("call-corrupt", now - 100, 0)).isAccepted()).isTrue();
         String payloadKey = this.store.payloadKey(identity.tenantId(), identity.userId(), runId);
         this.redis.opsForHash().put(payloadKey, chainKey, "{not-valid-json");
 
@@ -1334,7 +1334,7 @@ class RecoveryWorkQueueRedisIntegrationTest {
             }
             WorkReadResult result = super.readWork(identity, runId);
             Runnable hook = this.afterReadWorkAbsent;
-            if (hook != null && !result.exists() && !result.failed()) {
+            if (hook != null && !result.hasExistingWork() && !result.isFailed()) {
                 this.afterReadWorkAbsent = null;
                 hook.run();
             }

@@ -1,5 +1,7 @@
 package com.example.configmgr.ai.recovery;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+
 /**
  * 共享 recovery work offer 的结果；拒绝不得当作已受理。
  */
@@ -28,7 +30,8 @@ public record RecoveryOfferResult(Status status, String detail) {
         return new RecoveryOfferResult(status, detail);
     }
 
-    public boolean accepted() {
+    @JsonIgnore
+    public boolean isAccepted() {
         return this.status == Status.OFFERED || this.status == Status.ALREADY_PRESENT;
     }
 

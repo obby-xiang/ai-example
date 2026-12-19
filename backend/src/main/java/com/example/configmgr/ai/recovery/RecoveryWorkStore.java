@@ -3,6 +3,7 @@ package com.example.configmgr.ai.recovery;
 import com.example.configmgr.ai.tenant.RunKeyScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.common.AiStateUnavailableException;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -728,7 +729,7 @@ public class RecoveryWorkStore {
                     String.valueOf(businessGeneration), String.valueOf(WORK_TTL_MS),
                     String.valueOf(expectedRevision));
             TransitionStoreResult parsed = parseTransition(result, "REMOVE");
-            if (!parsed.applied() || parsed.lastRemoved()) {
+            if (!parsed.isApplied() || parsed.lastRemoved()) {
                 return parsed;
             }
             return new TransitionStoreResult(TransitionStatus.REMOVED_REMAINING, false, parsed.minDueMs(),
@@ -933,11 +934,13 @@ public class RecoveryWorkStore {
             return new ReadyReserveResult(ReadyReserveStatus.ERROR);
         }
 
-        public boolean accepted() {
+        @JsonIgnore
+        public boolean isAccepted() {
             return this.status == ReadyReserveStatus.EXISTING || this.status == ReadyReserveStatus.RESERVED_NEW;
         }
 
-        public boolean reservedNewMember() {
+        @JsonIgnore
+        public boolean isReservedNewMember() {
             return this.status == ReadyReserveStatus.RESERVED_NEW;
         }
     }
@@ -980,7 +983,8 @@ public class RecoveryWorkStore {
             return new TransitionStoreResult(TransitionStatus.REJECTED, false, 0L, 0L, 0, reason);
         }
 
-        public boolean applied() {
+        @JsonIgnore
+        public boolean isApplied() {
             return this.status != TransitionStatus.REJECTED;
         }
     }
@@ -1014,11 +1018,13 @@ public class RecoveryWorkStore {
             return new WorkReadResult(WorkReadStatus.ERROR, 0L, 0L, 0);
         }
 
-        public boolean exists() {
+        @JsonIgnore
+        public boolean hasExistingWork() {
             return this.status == WorkReadStatus.EXISTS;
         }
 
-        public boolean failed() {
+        @JsonIgnore
+        public boolean isFailed() {
             return this.status == WorkReadStatus.ERROR;
         }
     }

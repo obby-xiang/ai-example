@@ -1584,7 +1584,7 @@ public class ConfirmGate {
         RecoveryChain chain = RecoveryChain.parkExpiry(toolCallId, toolName, timeoutSeconds,
                 Math.max(1L, deadlineMs), 0, 0);
         RecoveryOfferResult result = this.recoveryWorkQueue.offerIfAbsent(identity, runId, chain);
-        if (!result.accepted()) {
+        if (!result.isAccepted()) {
             log.warn("frontend receipt expiry after park offer rejected runId={} toolCallId={} status={} detail={}",
                     runId, toolCallId, result.status(), result.detail());
         }
@@ -3159,7 +3159,7 @@ public class ConfirmGate {
         }
         String owner = this.store.instanceId() + ":confirm-trigger:" + this.claimOwnerSeq.incrementAndGet();
         RunClaimResult claim = this.recoveryWorkQueue.claimRun(identity, runId, owner);
-        if (!claim.claimed()) {
+        if (!claim.isClaimed()) {
             return ExternalCycleStart.rejected(ResumeTrigger.skipped("QUEUED", claim.status().name()));
         }
         RecoveryChain confirmChain = null;
@@ -3190,7 +3190,7 @@ public class ConfirmGate {
     private ResumeTrigger offerConfirmChainAndValidate(String runId, TenantUser identity, RetryCycle cycle) {
         RecoveryOfferResult offer = this.recoveryWorkQueue.offer(identity, runId,
                 confirmChainOf(cycle, System.currentTimeMillis()));
-        if (!offer.accepted()) {
+        if (!offer.isAccepted()) {
             log.warn("confirm external trigger work offer rejected runId={} status={} detail={}", runId,
                     offer.status(), offer.detail());
             return ResumeTrigger.skipped("RECOVERY_QUEUE_REJECTED", offer.status().name());

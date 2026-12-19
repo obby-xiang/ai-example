@@ -542,6 +542,81 @@
           "reason": "逐 hunk 复核最终暂存 27 文件 + ledger：git apply --cached --check 与 apply --cached EXIT 0，git diff --cached --binary 与 DIFF.patch 逐字节一致（SHA-256 dfa6c6b4...），27 文件 = 9 生产 + 18 测试（186+/307-，74 hunks），git diff --cached --check EXIT 0，两个 C1 共享测试文件及 C1 适配引用为 0，暂缓项未动；v4 covered 仅 9 生产文件、18 测试排除、ledger 自身排除、specChanges=[]，指纹 sha256:60a7b384... 与最终暂存一致；主仓 233 项 dirty/未跟踪快照暂存前后均 233/233 OK；既有日志证明 20 类 211 项 baseline/final 均 211/11F/13E/0S、exit 1 非全绿，24 条失败 ID 两份 SHA-256 2a4faea6... 且 diff 0 字节，迁移相关类通过、discovery race 日志/dump 保留；compile exit 0、Checkstyle 0 violations、PMD 43 非全绿、9 生产文件 IDEA Reformat ok；独立 DeepSeek agent-1738 与 K3.1 Pro agent-1969 均 APPROVED（Critical/Important=0，Minor=1 移交 C3B）；提交门禁未重跑测试/编译/构建，全量后端、前端、E2E、真实服务/模型/Redis/Cluster、IDEA Inspect、check-docs、package/clean/CI 均 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:71021ed96c94e89f9c6a8fd9e06ac49833a027afd0832ad308dfed470c058016",
+      "status": "reviewed",
+      "reason": "D1 七个 record 显式布尔方法整改提交门禁：当前日期 2026-12-19 同日追加记录（当前 ledger 既有 6 条 2026-12-19 记录为父逻辑历史严格前缀，本条追加为同日第 7 条；archiveIndex 保持 32 条、最后为 2026-12-18 count=22，历史归档字节未改，同日无需新增归档）。对已 APPROVED 的 10 文件 DIFF.patch（7 生产 + 3 测试，212+/103-，其中既有 tracked 9 文件 116+/103-、新增 RecoveryResultJsonProjectionTest.java 96 行；DIFF.patch sha256 31a34bd99b913d5e2c156aaea2f76d6704896b94f0b65dba803ccde9511c345f、DIFF.stat sha256 95034d94936b697def7851b77b586fa2c7e968cd3da0b41c9c2c5ab8c03ef166；工作树 10 白名单文件哈希与 logs/10-whitelist-hashes.txt 10/10 一致）在主仓 index 先 git apply --cached --check EXIT 0 再 git apply --cached EXIT 0 精确暂存，未使用 git add -A/.；暂存后 10 文件（9 M + 1 A）的 git diff --cached --binary 与 DIFF.patch 按文件 section 逐字节一致（仅 section 排列顺序不同：暂存 diff 将新测试置于 WorkQueue 之前，按路径规范化后 SHA-256 同为 469a487fb630c259c3cbee988e5ca7d4addcc29656bbd6b518fd742dfd90128f），git diff --cached --check EXIT 0；主仓 HEAD bba6a2818d1acc63045fdd93a822f5a329c6dff0=origin/main 未变；未夹带 D2/D3/D4、C1/C2/C3/C3B、主仓其他 dirty、dist 或未跟踪项。v4 covered 仅 7 个生产文件，3 个测试文件按 v4 测试路径排除，ledger 自身排除，specChanges=[]，最终指纹 sha256:71021ed96c94e89f9c6a8fd9e06ac49833a027afd0832ad308dfed470c058016。7 项改名：B1-067 RecoveryOfferResult.accepted->isAccepted（OFFERED||ALREADY_PRESENT 不变）；B1-086 ReadyReserveResult.accepted->isAccepted（EXISTING||RESERVED_NEW）；B1-087 reservedNewMember->isReservedNewMember（RESERVED_NEW）；B1-088 TransitionStoreResult.applied->isApplied（status!=REJECTED）；B1-089 WorkReadResult.exists->hasExistingWork（EXISTS）；B1-090 failed->isFailed（ERROR）；B1-099 RunClaimResult.claimed->isClaimed（CLAIMED&&token!=null）；7 个改名 helper 均加方法级 @JsonIgnore，方法体逐字未变；生产普通调用 37 处、测试普通调用 59 处 + RecoveryOfferResult::isAccepted 方法引用 1 处全部迁移，旧目标声明/引用 0 残留；自动 record 组件访问器及 TransitionOutcome.applied()、SettlementObservationStore.ClaimHandle.claimed()、GenerativeFormGuard.Verdict.accepted()、ResponseEntity.accepted()、CancellationRegistry.RedisRead.failed()、CreateTaskReferenceResolver.ResolutionAudit.applied()、Files.exists() 等非目标同名方法未改；未新增生产 API/依赖/兼容桥/mapper 或序列化配置，无当前生产行为变化。投影测试 RecoveryResultJsonProjectionTest 5 个测试 96 行仅使用既有 AiJsonUtils.OBJECT_MAPPER，以 fieldNames+containsExactly 严格校验 5 个 record 外层键集合及组件值，并显式断言无 accepted/reservedNewMember/applied/exists/failed/existingWork/claimed 属性。验证证据（施工与独立审查既有日志，提交门禁未重跑测试/编译/构建）：受影响 3 类 baseline 与 final 均 Tests run: 48, Failures: 0, Errors: 0, Skipped: 0、exit 0 BUILD SUCCESS（RecoveryComponentIntegrationTest 20、RecoveryResultJsonProjectionTest 5、RecoveryWorkQueueRedisIntegrationTest 23），失败 ID 文件均 0 字节、diff 0 字节；compile exit 0 实际编译 391 source files BUILD SUCCESS；Checkstyle exit 0、You have 0 Checkstyle violations；PMD 7.29.0 pmd:pmd exit 0、pmd:check exit 1 非全绿、43 条全部 ReturnEmptyCollectionRatherThanNull（11 文件，D1 7 生产文件 0 条）；7 个生产文件 IDEA Reformat 返回 ok，测试未格式化；独立 DeepSeek 静态审查 APPROVED、独立 K3.1 Pro 终审 agent-1973 APPROVED（Critical/Important=0、Minor=2 非阻断：嵌套 ClaimToken/chains 投影覆盖有限、仅序列化方向；均不影响放行）；主仓暂存前捕获 75 个修改文件 + 151 个未跟踪文件共 226 项 dirty 快照（含 10 项并发非 D1 后端 dirty），暂存后校验 226/226 OK，未触碰其他批次 dirty；全量后端测试、前端测试、E2E、真实服务/模型/Redis/Cluster、IDEA Inspect、package/clean/CI、提交门禁重跑测试/编译/构建均 NOT_RUN。",
+      "reviewedAt": "2026-12-19T11:52:52+08:00",
+      "reviewer": "agent-370 / DeepSeek/deepseek-flash（提交门禁执行者；独立 DeepSeek 静态审查 APPROVED，独立 K3.1 Pro 终审 agent-1973 APPROVED，Critical/Important=0、Minor=2 非阻断）",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java",
+          "status": "checked",
+          "reason": "3 处调用点等价改名：result.isAccepted()（RecoveryOfferResult）、claim.isClaimed()（RunClaimResult）、offer.isAccepted()（RecoveryOfferResult）；仅方法名替换，不改变条件、日志、控制流或返回值，未新增生产 API。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/recovery/RecoveryOfferResult.java",
+          "status": "checked",
+          "reason": "import com.fasterxml.jackson.annotation.JsonIgnore；accepted() 改名为 isAccepted() 并加方法级 @JsonIgnore，方法体 status==OFFERED||status==ALREADY_PRESENT 逐字未变；record 组件 status()/detail() 未改，无新增 mapper 或生产行为变化。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/recovery/RecoveryWorkStore.java",
+          "status": "checked",
+          "reason": "import JsonIgnore；parsed.applied() 改 parsed.isApplied()；嵌套 ReadyReserveResult 的 accepted/reservedNewMember 改为 isAccepted/isReservedNewMember 并各加 @JsonIgnore；TransitionStoreResult.applied 改 isApplied 并加 @JsonIgnore；WorkReadResult.exists/failed 改 hasExistingWork/isFailed 并各加 @JsonIgnore；7 处目标方法仅在 5 个 record 中，全部方法体表达式逐字未变、record 组件访问器未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/recovery/RedisRecoveryWorkQueue.java",
+          "status": "checked",
+          "reason": "生产调用点补齐重命名：reserve.isAccepted()、reserve.isReservedNewMember()、work.isFailed()/hasExistingWork()/recheck 同改、reserved.isAccepted()、result.isApplied()/discarded.isApplied()、claim.isClaimed()；全部为等价布尔调用替换，未改 Redis 脚本/键/TTL/状态机/日志/异常/控制流，rollbackReserve 形参 reservedNewMember 保持局部名不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/recovery/RunClaimResult.java",
+          "status": "checked",
+          "reason": "import JsonIgnore；claimed() 改名为 isClaimed() 并加方法级 @JsonIgnore，方法体 status==CLAIMED&&token!=null 逐字未变；record 组件 status()/token()/chains()/nextDueMs() 未改，无新增 mapper 或生产行为变化。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeNotifyListener.java",
+          "status": "checked",
+          "reason": "3 处 offered/result 的 accepted() 调用改为 isAccepted()（RecoveryOfferResult）；仅方法名替换，不改变重试/注册流程、日志参数或返回值。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/StartupResumeRunner.java",
+          "status": "checked",
+          "reason": "6 处 offer/result 的 accepted() 调用改为 isAccepted()（RecoveryOfferResult），包含 outcome/body.queued 表达式及告警分支；布尔求值语义、JSON 键名/key 值语义和日志均不变。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "未新增或升级任何依赖、公共工具库或 mapper；唯一新增 import 为既有项目使用的 com.fasterxml.jackson.annotation.JsonIgnore（同域 RecoveryChain 已有先例）；投影测试复用既有 AiJsonUtils.OBJECT_MAPPER，未新增 ObjectMapper/JsonMapper/copy/configure 或配置 Bean。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "逐 hunk 复核 7 个生产文件：7 个无生产行为变化的 record 显式布尔 helper 按 PLAN D1 改名为 isAccepted/isReservedNewMember/isApplied/hasExistingWork/isFailed/isClaimed，全部以 is/has 开头；方法级 @JsonIgnore 精确 7 个、未加在组件/自动访问器；方法体逐字未变，未新增生产 API、旧名委托或兼容桥；自动访问器 status()/detail()/token()/chains()/nextDueMs()/lastRemoved()/minDueMs()/claimUntilMs()/remaining()/reason() 未改；7 生产文件 IDEA Reformat 返回 ok，测试不格式化；compile 391 源文件 exit 0、Checkstyle 0 violations、PMD 43 条非全绿且不含 D1 文件。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "本批只替换 7 个布尔 helper 名称并添加方法级 @JsonIgnore，未修改任何日志调用、参数、级别、catch/Throwable、异常类型或错误出口；ConfirmGate/ResumeNotifyListener/StartupResumeRunner/RedisRecoveryWorkQueue 的既有 WARN/DEBUG 与条件分支写法保持原样，调用点表达式求值结果等价。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改任何前端、用户可见文案、i18n、卡片渲染或交互；StartupResumeRunner 的 outcome/queued/status 输出字段及值语义不变，5 个 recovery 结果 record 的 JSON 键集合由投影测试确认仍仅为原组件，无新增对外属性，非目标同名方法未动。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改 Redis 键/TTL/Lua、并发认领/代次/fence、状态机、重试/暂停/恢复语义；改名仅作用于内存 record helper，RedisRecoveryWorkQueue 的调用点、条件顺序与副作用不变，RecoveryOfferResult::isAccepted 方法引用等价迁移。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批不涉及 UTF-8/Unicode、代理对、字素簇、字符串截断、SSE 帧解析或 JSON 字段解析逻辑；新增投影测试只读取 JSON 字段名与标量/数组值，不改变序列化器或 Jackson 配置。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 复核最终暂存 10 文件 + ledger：git apply --cached --check 与 apply --cached EXIT 0，暂存 diff 按文件 section 与 DIFF.patch 逐字节一致（规范化 SHA-256 469a487f...），10 文件 = 7 生产 + 3 测试（212+/103-，新测试 96 行），git diff --cached --check EXIT 0；v4 covered 仅 7 生产、3 测试排除、ledger 自身排除、specChanges=[]，指纹 sha256:71021ed9... 与最终暂存一致；主仓 226 项 dirty/未跟踪快照（含 10 项并发非 D1 后端 dirty）暂存前后均 226/226 OK；既有日志证明 3 类 48 项 baseline/final 均 48/48、0F0E、exit 0，失败 ID/diff 均 0 字节，投影严格键集与组件值断言无新增属性；compile 391 源文件 exit 0、Checkstyle 0 violations、PMD 43 非全绿且不含 D1 生产文件、7 生产文件 IDEA Reformat ok；独立 DeepSeek 与 K3.1 Pro agent-1973 均 APPROVED（Critical/Important=0、Minor=2 非阻断）；提交门禁未重跑测试/编译/构建，全量后端/前端/E2E/真实服务/模型/IDEA Inspect/package/clean/CI 均 NOT_RUN。"
+        }
+      }
     }
   ]
 }
