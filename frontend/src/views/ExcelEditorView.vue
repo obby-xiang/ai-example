@@ -115,6 +115,8 @@ import type {Task} from '@/types/task'
 interface GridApi {
   loadFromXlsx(blob: Blob, fields: readonly ConfigField[]): Promise<{missingHeaders: string[]}>
 
+  rebindActiveSheetEvents(): void
+
   toXlsxBlob(): Promise<Blob>
 
   validateLocal(): ExcelRowIssue[]
@@ -349,6 +351,7 @@ async function loadActive(generation: number, code: string): Promise<void> {
     if (!isCurrentLoad()) {
       return
     }
+    grid.rebindActiveSheetEvents()
     if (!isEmpty(missingHeaders)) {
       ElMessage.warning(t('views.import.msg.missingHeaders', {code, headers: join(missingHeaders, ', ')}))
     }

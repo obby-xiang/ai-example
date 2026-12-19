@@ -711,6 +711,62 @@
           "reason": "逐 hunk 核对冻结 FIX-ROUND-4-DIFF.patch 的 12 个许可文件 92 个 hunk，git apply --cached --check 与 git apply --cached 均 EXIT 0，冻结 patch 与暂存 diff 的 git patch-id 均为 2777f87f...（无 foreign hunk），暂存 12 个 blob 与施工 worktree 12/12 匹配，git diff --cached --check EXIT 0，9 个 non-test 文件进入 v4 covered、3 个直接测试文件排除；独立 DEEPSEEK-REVIEW-ROUND-4 与 K31-REVIEW-ROUND-4 APPROVED；前序四轮 RED/GREEN 日志与 ROUND4 typecheck/ESLint/build 日志在 task-c；提交后 git archive HEAD 干净副本回归将在记录形成后执行并写入 COMMIT.md、REGRESSION.md、commit-logs 与 regression-logs，此处不写成已通过；全量测试、真实浏览器 E2E、真实后端/身份头联调为 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:0f34150d6755d6448f73e384c4b0319b1202deb49c41533bf9884b9e145ade9a",
+      "status": "reviewed",
+      "reason": "Task E E1/E2 最小修复提交门禁（执行者 agent-301 / DeepSeek/deepseek-flash）：先按唯一身份自证并确认主仓 main HEAD 6967198ae86ff4739c348cd554e5e77f4e178cd9、index 暂存 0 行后，使用 git apply --cached --check 与 git apply --cached 精确应用冻结 FIX-DIFF.patch（均 EXIT 0），只改主仓 index、未改主仓工作区既有 253 行无关脏改动；暂存 5 文件（113 insertions / 11 deletions），git diff --cached --check EXIT 0，冻结 patch 与暂存 diff 的 git patch-id --stable 均为 5a4e2b830f85945267083b63e89f31f27211a047（无 foreign hunk），5 个暂存 blob 与施工 worktree import-e-fix 的 git hash-object 5/5 匹配；暂存文件仅为 frontend/src/components/SpreadGrid.vue、frontend/src/views/ExcelEditorView.vue 及 3 个直接测试文件，无 AI/后端/密钥/依赖文件。v4 covered 为 2 个非测试前端生产文件，3 个 frontend/tests 测试文件按 v4 排除，ledger 自身排除；当前 ledger 日期 2026-12-20（archiveIndex 33 条最新 2026-12-19 count 27，当前已有 4 条同日期记录），本批仅向当前 reviews 末尾追加第 5 条新指纹记录，既有 reviews/archiveIndex/归档字节未改，当前日期不变故无需新增日期归档，新指纹未在父逻辑历史出现。功能逻辑变化清单：SpreadGrid 新增公开 rebindActiveSheetEvents() 仅对当前 active sheet 复用既有 bindSheetEvents，空 workbook/spreadNs/sheet 提前返回；ExcelEditorView.loadActive 在 await grid.loadFromXlsx 成功且 isCurrentLoad() 通过后显式调用一次，使 fromJSON 重建后的业务编辑表恢复 CellChanged 等编辑事件并正常置脏保存；未修改 loadFromJson/loadFromXlsx 默认实现与事件语义，AI 对话/导出页无调用点，默认行为不变，UPLOAD 读写/校验/切页/失败保护不变。E2 仅为 task4-import-file-fidelity 直接测试适配 approveAndPublish 的 REPLACE 确认悬挂切任务防 approve/createJob 场景，无生产代码变化，未恢复旧 startPublish 或兼容层，其余 19 项断言未放宽。独立审查：FIX-DEEPSEEK-REVIEW（agent-1738 / DeepSeek/deepseek-flash）APPROVED；FIX-K31-REVIEW（K3.1 Pro）APPROVED，均 Critical/Important/Minor 0，功能逻辑变化清单 APPROVED。真实证据：task-e/fix-logs 中 RED 基线 task4 1 failed/19 passed、sheet-grid-rebuild 1 failed/5 passed、excel-editor 1 failed/29 passed；GREEN sheet-grid-rebuild 6/6、excel-editor 30/30、task4 20/20；vue-tsc --noEmit EXIT 0、2 个生产文件定向 ESLint 空日志 EXIT 0、npm run build EXIT 0（✓ built in 27.94s）。前端按规范禁止 IDEA Reformat Code，本批未对任何前端文件执行 IDEA 格式化，保持既有格式与 ESLint/Vue SFC 风格；无后端代码变更故不涉及后端 Maven 编译。提交后干净 git archive HEAD 副本的 3 文件测试/typecheck/ESLint/build 定向回归在该记录形成时尚未执行，不写成已通过，将在提交后执行并写入 task-e/FIX-COMMIT.md 与 FIX-REGRESSION.md；全量测试、真实浏览器复测、服务启动/重启、后端与 AI 验证为 NOT_RUN。",
+      "reviewedAt": "2026-12-20T05:24:18+08:00",
+      "reviewer": "agent-301 / DeepSeek/deepseek-flash（提交门禁执行者；独立 DeepSeek 复审 agent-1738 FIX-DEEPSEEK-REVIEW APPROVED；独立 K3.1 Pro 终审 FIX-K31-REVIEW APPROVED，Critical/Important/Minor 0）",
+      "specChanges": [
+        {
+          "change": "SpreadGrid 新增公开 rebindActiveSheetEvents() 仅对当前 active sheet 复用既有 bindSheetEvents 绑定；ExcelEditorView.loadActive 在 UPLOAD xlsx 载入成功且 isCurrentLoad() 通过后显式调用一次，恢复 fromJSON 重建工作表的 CellChanged/RangeChanged/RowChanged/SelectionChanged 监听，使独立 Excel 编辑页用户编辑触发 data-changed 并置脏、启用保存。",
+          "reason": "修复 Task E 真实浏览器 E1：fromJSON 重建 worksheet 后新 sheet 未绑定事件，编辑不置脏、保存按钮禁用、切页或回读丢失编辑。",
+          "impact": "仅业务独立 Excel 编辑页显式调用；loadFromJson/loadFromXlsx 默认流程、事件 handler 语义、AI 对话/导出页默认行为、UPLOAD 写回、校验与失败保护均保持不变；E2 仅为测试适配，无生产规格变化。"
+        }
+      ],
+      "files": [
+        {
+          "path": "frontend/src/components/SpreadGrid.vue",
+          "status": "checked",
+          "reason": "2 个 hunk：在 bindSheetEvents 后新增公开 rebindActiveSheetEvents()，对 workbook/spreadNs/sheet 缺失提前返回并仅调用既有 bindSheetEvents(spreadNs, sheet)；defineExpose 注册该方法。未改 loadFromJson/loadFromXlsx/事件 handler/AI 适配器/读取写入逻辑；未被调用时默认行为不变，sheet-grid-rebuild 直接测试覆盖默认不重绑、旧表不重复绑定与新表 CellChanged 单次 data-changed(user)。"
+        },
+        {
+          "path": "frontend/src/views/ExcelEditorView.vue",
+          "status": "checked",
+          "reason": "2 个 hunk：GridApi 增加 rebindActiveSheetEvents(): void 契约；loadActive 在 await grid.loadFromXlsx 成功且 isCurrentLoad() 通过后调用一次 grid.rebindActiveSheetEvents()。失败或代次/任务/活动项已变的迟到载入提前返回不调用；UPLOAD 专用下载/保存、validateLocal→toXlsxBlob→saveUploadFile 顺序、dirty/切页/离页/失败保护、测试身份 opt-in 与只读门禁不变，excel-editor 直接测试覆盖成功调用一次、失败不调用、编辑置脏并可保存且仅 PUT UPLOAD。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "本批未新增或升级任何依赖；SpreadGrid 复用既有 SpreadJS 类型、bindSheetEvents 与事件常量，ExcelEditorView 复用既有 GridApi 与 tasksApi；无新公共工具、无 lodash/字符串/截断同义手写逻辑，未引入第二套状态或事件机制。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批无 Java 文件、无后端改动；新增前端方法 rebindActiveSheetEvents 为动作型公开绑定入口而非布尔 getter，不涉及 Java 50 行/复杂度 20、Lombok、Optional、BooleanUtils、Long 字符串转换或 JSON 字段契约。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "SpreadGrid 新增方法不含 catch 与日志，空状态直接返回不吞错；ExcelEditorView 调用位于既有 loadActive 的 try 块，异常继续落入既有 catch 并通过 logCaughtError 记录、userFacingErrorText 输出安全文案并展示加载错误，未新增静默失败、吞错、伪造成功或敏感信息日志。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批未修改任何用户可见文案、i18n 键、卡片、按钮标签或渲染结构；E1 仅恢复独立 Excel 编辑页已有网格编辑事件与保存可用性，E2 仅改直接测试标题与 mock 断言，不改变生产交互文案或 ToC 流程。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "本批不涉及 API/SSE/Redis/数据库协议或后端并发；前端仍复用现有 taskGeneration/loadToken/isCurrentLoad 代次守卫，仅在成功且当前载入后同步调用一次 rebind；未新增锁、轮询、取消或跨实例状态。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批不涉及 UTF-8 转码、SSE/流帧解析、代理对或字素簇截断、分页与 Excel 工作表名生成；xlsx 载入、blob 流转与单元格字符串读取路径均未改动。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 核对冻结 FIX-DIFF.patch 与主仓暂存区 5 文件：git apply --cached --check 与 git apply --cached EXIT 0，暂存 diff 与冻结 patch 的 git patch-id 均为 5a4e2b83...、无 foreign hunk，git diff --cached --check EXIT 0，5 个暂存 blob 与施工 worktree 5/5 一致，3 个测试文件按 v4 排除且无 AI/后端文件；独立 FIX-DEEPSEEK-REVIEW 与 FIX-K31-REVIEW APPROVED；task-e/fix-logs 实跑 RED/GREEN（sheet-grid-rebuild 6/6、excel-editor 30/30、task4 20/20）、vue-tsc EXIT 0、定向 ESLint EXIT 0、npm run build EXIT 0（built in 27.94s）；当前记录提交后干净 git archive HEAD 定向回归尚未执行、不写成通过，全量测试/真实浏览器/服务重启/后端与 AI 为 NOT_RUN。"
+        }
+      }
     }
   ]
 }

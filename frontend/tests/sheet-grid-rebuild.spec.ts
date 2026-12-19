@@ -42,6 +42,7 @@ function field(
 interface SheetRecord {
   disposed: boolean
   rows: unknown[][]
+  handlers: Record<string, Array<() => void>>
 }
 
 const engine = vi.hoisted(() => ({
@@ -94,7 +95,11 @@ function makeSheet(record: SheetRecord): Record<string, unknown> {
   return {
     name: () => 'Sheet1',
     options: { isProtected: false },
-    bind: () => {},
+    bind: (event: string, handler: () => void) => {
+      const list = record.handlers[event] ?? []
+      list.push(handler)
+      record.handlers[event] = list
+    },
     suspendPaint: () => {},
     resumePaint: () => {},
     setRowCount: () => {},
@@ -150,7 +155,7 @@ function makeSheet(record: SheetRecord): Record<string, unknown> {
 }
 
 function resetActive(rows: unknown[][]): void {
-  activeRecord = { disposed: false, rows }
+  activeRecord = { disposed: false, rows, handlers: {} }
   active = makeSheet(activeRecord)
 }
 
@@ -214,6 +219,7 @@ type GridVm = {
   loadFromXlsx: (blob: Blob, fields: readonly unknown[]) => Promise<{ missingHeaders: string[] }>
   getSheetAdapter: () => Adapter
   whenLoaded?: () => Promise<void>
+  rebindActiveSheetEvents?: () => void
 }
 
 let wrapper: ReturnType<typeof mount> | null = null
@@ -337,5 +343,30 @@ describe('L-115 载入窗口：whenLoaded() 必须在真数据落定后才放行
     engine.nextRows = [['code', 'name', 'status'], ['CNY', '人民币', '启用']]
     await grid.loadFromJson('{}', fields)
     await expect((grid.whenLoaded as () => Promise<void>)()).resolves.toBeUndefined()
+  })
+})
+
+describe('E1 工作表重建后的编辑事件：公开 rebindActiveSheetEvents 只重绑当前活动表', () => {
+  it('默认 loadFromJson 不重绑；调用 rebind 后只给新表绑定，CellChanged 只发一次 data-changed(user)，旧表不重复绑定', async () => {
+    const initialRecord = activeRecord
+    const initialCellChangedCount = initialRecord.handlers.CellChanged?.length ?? 0
+    expect(initialCellChangedCount).toBe(1)
+
+    engine.nextRows = [['code', 'name', 'status'], ['CNY', '人民币', '启用']]
+    await grid.loadFromJson('{}', fields)
+    expect(activeRecord).not.toBe(initialRecord)
+    // 共享默认行为不变：AI/导出侧未显式调用 rebind 时，新表不会被自动绑定
+    expect(activeRecord.handlers.CellChanged ?? []).toHaveLength(0)
+    expect(initialRecord.handlers.CellChanged?.length ?? 0).toBe(initialCellChangedCount)
+
+    expect(typeof grid.rebindActiveSheetEvents).toBe('function')
+    grid.rebindActiveSheetEvents?.()
+
+    expect(activeRecord.handlers.CellChanged).toHaveLength(1)
+    expect(initialRecord.handlers.CellChanged?.length ?? 0).toBe(initialCellChangedCount)
+
+    activeRecord.handlers.CellChanged?.[0]?.()
+    await flushPromises()
+    expect(wrapper?.emitted('data-changed')).toEqual([['user']])
   })
 })

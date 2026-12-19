@@ -37,6 +37,7 @@ vi.mock('@/api/http', async (importOriginal) => ({
 const gridState = vi.hoisted(() => ({
   sequence: [] as string[],
   loadCalls: [] as string[],
+  rebindCalls: [] as string[],
   loaded: {} as Record<string, string>,
   contentVersion: 0,
   loadGates: {} as Record<string, Promise<void>>,
@@ -75,6 +76,10 @@ vi.mock('@/components/SpreadGrid.vue', async () => {
             gridState.loaded[props.defCode] = await blob.text()
             gridState.contentVersion += 1
             return {missingHeaders: []}
+          },
+          rebindActiveSheetEvents: () => {
+            gridState.rebindCalls.push(props.defCode)
+            gridState.sequence.push(`rebindActiveSheetEvents:${props.defCode}`)
           },
           toXlsxBlob: async () => {
             gridState.sequence.push('toXlsxBlob')
@@ -239,6 +244,7 @@ beforeEach(() => {
   routerMock.guards.length = 0
   gridState.sequence = []
   gridState.loadCalls = []
+  gridState.rebindCalls = []
   gridState.loaded = {}
   gridState.contentVersion = 0
   gridState.loadGates = {}
@@ -347,6 +353,37 @@ describe('ExcelEditorView · 加载链与左侧已选配置项页签', () => {
     expect(activeGridCode(wrapper)).toBe('COUNTRY')
     expect(wrapper.find('[role="tab"][data-def-code="COUNTRY"]').attributes('aria-selected')).toBe('true')
     expect(http.getBlob.mock.calls[0]?.[0]).toBe('/tasks/7/files/COUNTRY/upload')
+  })
+
+  it('loadFromXlsx 成功且仍为当前载入后调用一次 rebind，随后用户编辑置脏并允许保存（仍只走 UPLOAD）', async () => {
+    const wrapper = await mountEditor()
+
+    expect(gridState.rebindCalls).toEqual(['CURRENCY'])
+    expect(gridState.sequence.indexOf('rebindActiveSheetEvents:CURRENCY')).toBeGreaterThan(
+      gridState.sequence.indexOf('loadFromXlsx:CURRENCY')
+    )
+    expect(gridState.loaded.CURRENCY).toBe('CURRENCY-bytes')
+
+    gridState.loaded.CURRENCY = 'EDITED-CURRENCY'
+    gridState.emitChange?.()
+    await flushPromises()
+
+    const saveButton = wrapper.findAll('button').find((button) => button.text().includes('保存草稿'))!
+    expect(saveButton.attributes('disabled')).toBeUndefined()
+    await saveButton.trigger('click')
+    await flushPromises()
+
+    expect(control.saved).toHaveLength(1)
+    expect(control.saved[0]?.code).toBe('CURRENCY')
+    expect(savedText(0)).toBe('EDITED-CURRENCY')
+    expect(http.put.mock.calls.every((call) => uploadCodeFromUrl(String(call[0])) === 'CURRENCY')).toBe(true)
+  })
+
+  it('loadFromXlsx 失败时不调用 rebind', async () => {
+    gridState.loadError = new Error('bad xlsx')
+    await mountEditor()
+
+    expect(gridState.rebindCalls).toEqual([])
   })
 })
 

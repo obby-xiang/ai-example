@@ -279,6 +279,15 @@ function bindSheetEvents(gs: SpreadSheets, sheet: SpreadWorksheet): void {
   })
 }
 
+/** 公开重绑入口：仅给当前活动工作表绑定既有事件，供业务编辑页在 fromJSON 重建工作表后显式调用。 */
+function rebindActiveSheetEvents(): void {
+  const sheet = workbook.value?.getActiveSheet()
+  if (!spreadNs || !sheet) {
+    return
+  }
+  bindSheetEvents(spreadNs, sheet)
+}
+
 function flushPendingLoad(): void {
   if (!pendingLoad) {
     return
@@ -821,6 +830,7 @@ defineExpose({
   loadData,
   loadFromJson,
   loadFromXlsx,
+  rebindActiveSheetEvents,
   loadFromRows,
   collectRows,
   toWorkbookJson,

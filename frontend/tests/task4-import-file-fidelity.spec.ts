@@ -35,6 +35,13 @@ const api = vi.hoisted(() => ({
   shouldConfirmPublishByMode: vi.fn()
 }))
 
+const review = vi.hoisted(() => ({
+  listReviewers: vi.fn(),
+  assignReviewer: vi.fn(),
+  rejectReview: vi.fn(),
+  approveReview: vi.fn()
+}))
+
 /**
  * 换任务在这页是**路由 query 变化**（同一条路由记录不重建组件）⇒ 假路由必须是 reactive，
  * 否则 watch(() => route.query.taskId) 永远不触发、A→B 场景空转。
@@ -79,6 +86,7 @@ vi.mock('@/utils/confirm-irreversible', async (importOriginal) => ({
 
 vi.mock('@/api/tasks', () => ({ tasksApi: api }))
 vi.mock('@/api/jobs', () => ({ jobsApi: api }))
+vi.mock('@/api/review', () => ({ reviewApi: review }))
 // 作业跟踪改为直接轮询后不再有 SSE 构造面；"登记 watcher 抛错"由 spy 桩模拟。
 vi.mock('@/utils/job-watch', { spy: true })
 vi.mock('@/api/definitions', () => ({ definitionsApi: { listDefinitions: api.listDefinitions } }))
@@ -500,28 +508,41 @@ describe('Fix2 N2：建作业在途换任务 ⇒ A 的作业不得挂到 B 的�
 // Task 4 fix3：复核 ① 回执真实性 / ③ 发布确认窗口的代次
 // ══════════════════════════════════════════════════════════════════════════════
 
-describe('Fix3 ③：发布确认窗口在途换任务 ⇒ A 的确认不得在 B 上建发布作业', () => {
-  it('确认框悬挂时切到任务 2 ⇒ 零 createJob，回执如实说明"确认期间任务已切换"', async () => {
+describe('Fix3 ③：REPLACE 确认窗口在途换任务 ⇒ A 的确认不得 approve/创建 PUBLISH', () => {
+  it('REPLACE 确认悬挂时切任务，旧确认不得 approve/创建 PUBLISH', async () => {
     const confirm = deferred<boolean>()
     api.shouldConfirmPublishByMode.mockImplementation(() => confirm.promise)
+    api.getTask.mockImplementation((id: number) => Promise.resolve({
+      ...task(id, id === 1 ? ['CURRENCY'] : ['COUNTRY']),
+      currentStep: 'REVIEW',
+      reviewStatus: 'PENDING_REVIEW',
+      reviewerId: '101',
+      reviewerName: '复核人01',
+      submitterId: '102',
+      settingsJson: '{"importMode":"REPLACE"}'
+    }))
+    review.approveReview.mockResolvedValue({ id: 999, taskId: 2, jobType: 'PUBLISH', status: 'RUNNING', progress: 0, total: 0 })
     await mountWizard()
 
-    const running = setupState().startPublish() as Promise<{ kind: string; from?: string; to?: string | null }>
+    const running = setupState().approveAndPublish() as Promise<void>
     await flushPromises()
+
+    // 前置状态必须真实进入 REPLACE 确认，排除提前返回导致的零调用假阳性
+    expect(api.shouldConfirmPublishByMode).toHaveBeenCalledWith('REPLACE')
+    expect(api.shouldConfirmPublishByMode).toHaveBeenCalledTimes(1)
+    expect(review.approveReview).not.toHaveBeenCalled()
+    expect(api.createJob).not.toHaveBeenCalled()
 
     routeHolder.route.query.taskId = '2'
     await flushPromises()
 
-    // 用户对**任务 1**点了"确认"：这不能变成任务 2 的发布作业（REPLACE 会删 B 的行）
+    // 用户对**任务 1**点了"确认"：这不能变成任务 2 的 approve/PUBLISH 作业（REPLACE 会删 B 的行）
     confirm.resolve(true)
-    const execution = await running
+    await running
     await flushPromises()
 
-    // 修复前（RED）：确认之后 startJob 捕获的是**当前**任务 ⇒ createJob(2, 'PUBLISH')
+    expect(review.approveReview).not.toHaveBeenCalled()
     expect(api.createJob).not.toHaveBeenCalled()
-    expect(execution.kind).toBe('switched')
-    expect(execution.from).toBe('1')
-    expect(execution.to).toBe('2')
   })
 })
 
