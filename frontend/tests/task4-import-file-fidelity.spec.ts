@@ -145,12 +145,20 @@ vi.mock('@/components/TaskWizard.vue', async () => {
 })
 vi.mock('@/components/wizard/DefSelector.vue', async () => {
   const { defineComponent } = await import('vue')
-  return { default: defineComponent({ name: 'DefSelector', setup: () => () => null }) }
+  return {
+    default: defineComponent({
+      name: 'DefSelector',
+      props: { modelValue: { type: Array, default: () => [] } },
+      emits: ['update:modelValue', 'edit'],
+      setup: () => () => null
+    })
+  }
 })
 
 import ImportWizardView from '@/views/ImportWizardView.vue'
 import { watchJob } from '@/utils/job-watch'
 import { useTaskStore } from '@/stores/task'
+import { useWorkspaceStore } from '@/stores/workspace'
 
 const CURRENCY_FIELD = {
   id: 1,
@@ -214,15 +222,6 @@ afterEach(() => {
   }
 })
 
-/** saveFile 的载荷是 ArrayBuffer（整本工作簿字节）—— 断言看的是"里面是什么内容"。 */
-function writtenText(call: unknown[]): string {
-  const payload = call[2]
-  if (payload instanceof ArrayBuffer) {
-    return new TextDecoder().decode(payload)
-  }
-  return String(payload)
-}
-
 /**
  * 直接取页面 `<script setup>` 的绑定（AI 页面 handler 已移除；这里驱动与用户点按钮
  * 完全相同的 `goStep` / `startJob` / `uploadOne` 手动实现）。
@@ -244,34 +243,11 @@ async function nextStep(): Promise<{ ok: boolean; result: string }> {
   return { ok: outcome.ok, result: String(outcome.reason ?? '') }
 }
 
-/**
- * 批次 1C：模拟用户手改编辑区 —— 与真 `SpreadGrid` 的 `data-changed` 同一条事件，
- * 同时改掉"表格里的字节"（`toXlsxBlob()` 读的就是它）。
- */
-async function userEdit(defCode: string, bytes: string): Promise<void> {
-  grids.loaded[defCode] = bytes
-  grids.emits[defCode]?.('data-changed')
-  await flushPromises()
-}
-
-/** 批次 1C：两个配置项、都有 UPLOAD 文件（挂载后两张编辑区都按服务端文件载入）。 */
+/** 两个配置项都已选中。 */
 async function mountTwoDefs(): Promise<void> {
   api.listDefinitions.mockResolvedValue([CURRENCY_DEF, COUNTRY_DEF])
   api.getTask.mockImplementation((id: number) => Promise.resolve(task(id, ['CURRENCY', 'COUNTRY'])))
-  api.getFiles.mockResolvedValue([uploadFile(1, 'CURRENCY'), uploadFile(1, 'COUNTRY')])
   await mountWizard()
-}
-
-/** 该配置项的编辑区是否仍挂载（取消勾选 ⇒ 标签页卸载 ⇒ 假表格消失）。 */
-function gridMounted(defCode: string): boolean {
-  return mounted.at(-1)?.find(`.grid-stub[data-code="${defCode}"]`).exists() === true
-}
-
-/** 取最近一次注册的离页守卫（返回值 = 放行 / 中止导航）。 */
-async function runLeaveGuard(): Promise<unknown> {
-  const guard = routerMock.guards.at(-1)
-  expect(guard, '组件挂载时应注册 onBeforeRouteLeave 守卫').toBeDefined()
-  return await guard!()
 }
 
 beforeEach(() => {
@@ -302,101 +278,37 @@ beforeEach(() => {
   api.buildTemplate.mockResolvedValue('{"template":"empty"}')
 })
 
-describe('Task 4①：A→B 换任务不得把 A 的编辑区字节 PUT 到 B', () => {
-  it('换到没有该文件的 B 后，编辑区不再是 A 的内容，写回也只可能是 B 自己的内容', async () => {
+describe('Task B：导入向导移除内嵌编辑区后不再读写文件', () => {
+  it('挂载后第 1 步不渲染内嵌表格、不下载/写回文件；下一步只提交选择集', async () => {
     await mountWizard()
-    // 前提：A 的编辑区确实载入了 A 的文件字节
-    expect(grids.loaded.CURRENCY).toBe('CURRENCY:A-BYTES')
 
-    // 换任务：B 没有 CURRENCY 的 UPLOAD 文件
-    routeHolder.route.query.taskId = '2'
-    api.getFiles.mockResolvedValue([])
-    api.downloadFile.mockRejectedValue(new Error('任务 2 没有 CURRENCY 的文件'))
-    await flushPromises()
-
-    // 页面态隔离：B 的编辑区是 B 的空模板，不是 A 的数据
-    expect(grids.loaded.CURRENCY).toBe('{"template":"empty"}')
-
-    await nextStep()
-    await flushPromises()
-
-    // 修复前（RED）：uploadedFiles/editorLoaded 未按任务代次复位 ⇒ 直接 PUT A 的字节到任务 2
-    const writesToB = api.saveFile.mock.calls
-      .filter((call) => call[0] === '2')
-      .map((call) => writtenText(call))
-    expect(writesToB).toEqual(['{"template":"empty"}'])
-    expect(writesToB.some((text) => text === 'CURRENCY:A-BYTES')).toBe(false)
-  })
-
-  it('B 的文件还在下载途中就推进 ⇒ 本次不写回（A 的字节不得趁在途写进 B）', async () => {
-    await mountWizard()
-    expect(grids.loaded.CURRENCY).toBe('CURRENCY:A-BYTES')
-
-    // B 也有同名配置的文件，但下载悬停在途（真机上就是"刚切任务就点下一步"）
-    const pending: { release: ((blob: Blob) => void) | null } = { release: null }
-    routeHolder.route.query.taskId = '2'
-    api.downloadFile.mockImplementation(() => new Promise<Blob>((resolve) => {
-      pending.release = resolve
-    }))
-    await flushPromises()
-
-    const outcome = await nextStep()
-    await flushPromises()
-
-    // 修复前（RED）：stale editorLoaded ⇒ 拿 A 的字节 PUT 到任务 2
+    const wrapper = mounted.at(-1)!
+    expect(wrapper.find('.grid-stub').exists()).toBe(false)
+    expect(api.getFiles).not.toHaveBeenCalled()
+    expect(api.downloadFile).not.toHaveBeenCalled()
     expect(api.saveFile).not.toHaveBeenCalled()
-    expect(outcome.ok).toBe(false)
-    expect(outcome.result).toContain('未载入')
-
-    pending.release?.(new Blob(['CURRENCY:B-BYTES']))
-    await flushPromises()
-  })
-})
-
-describe('Task 4②：GET /files 失败 ⇒ 不得写回（空模板覆盖服务端真文件）', () => {
-  it('文件清单读不到时：不构造模板、不 PUT，且如实回灌未推进', async () => {
-    api.getFiles.mockRejectedValue(new Error('GET /files 503'))
-    await mountWizard()
-    // 清单未知 ⇒ 连模板都不许构造（构造出来就会在第 1 步被当成内容写回）
-    expect(grids.loaded.CURRENCY).toBeUndefined()
 
     const outcome = await nextStep()
     await flushPromises()
 
-    // 修复前（RED）：模板空工作簿被 PUT 覆盖服务端文件
-    expect(api.saveFile).not.toHaveBeenCalled()
-    expect(outcome.ok).toBe(false)
-    expect(outcome.result).toContain('文件清单')
-  })
-})
-
-describe('Task 4③：编辑区未载入 ⇒ 不得 PUT 空工作簿', () => {
-  it('UPLOAD 文件下载失败（表格从未载入）时，写回不发出', async () => {
-    api.downloadFile.mockRejectedValue(new Error('GET /files/CURRENCY 500'))
-    await mountWizard()
-    expect(grids.loaded.CURRENCY).toBeUndefined()
-
-    const outcome = await nextStep()
-    await flushPromises()
-
-    // 修复前（RED）：未载入的表格被当成空表 PUT 上去
-    expect(api.saveFile).not.toHaveBeenCalled()
-    expect(outcome.ok).toBe(false)
-  })
-
-  it('载入成功时照常写回（防过度拦截的对照）', async () => {
-    await mountWizard()
-    expect(grids.loaded.CURRENCY).toBe('CURRENCY:A-BYTES')
-
-    const outcome = await nextStep()
-    await flushPromises()
-
-    const call = api.saveFile.mock.calls[0] ?? []
-    expect(api.saveFile).toHaveBeenCalledTimes(1)
-    expect(call[0]).toBe('1')
-    expect(call[1]).toBe('CURRENCY')
-    expect(writtenText(call)).toBe('CURRENCY:A-BYTES')
     expect(outcome.ok).toBe(true)
+    expect(api.selectDefs).toHaveBeenCalledWith('1', ['CURRENCY'], expect.objectContaining({ useTestIdentity: true }))
+    expect(api.goToStep).toHaveBeenCalledWith('1', 'PRECHECK', expect.objectContaining({ useTestIdentity: true }))
+    expect(api.saveFile).not.toHaveBeenCalled()
+    expect(api.downloadFile).not.toHaveBeenCalled()
+  })
+
+  it('A→B 换任务：向导只重置并加载 B 的详情，不把任何编辑字节写到 B', async () => {
+    await mountWizard()
+    routeHolder.route.query.taskId = '2'
+    await flushPromises()
+    await flushPromises()
+
+    expect(api.getTask).toHaveBeenCalledWith('2', expect.objectContaining({ useTestIdentity: true }))
+    expect(api.saveFile).not.toHaveBeenCalled()
+    expect(api.downloadFile).not.toHaveBeenCalled()
+    expect(box.confirm).not.toHaveBeenCalled()
+    expect(mounted.at(-1)!.find('.grid-stub').exists()).toBe(false)
   })
 })
 
@@ -405,95 +317,51 @@ describe('Task 4③：编辑区未载入 ⇒ 不得 PUT 空工作簿', () => {
 // ══════════════════════════════════════════════════════════════════════════════
 
 /** 手动放行的挂起 Promise（确定性"晚到"时序：回调在指定时刻才落定）。 */
-function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
+function deferred<T>(): {
+  promise: Promise<T>
+  resolve: (value: T) => void
+  reject: (reason?: unknown) => void
+} {
   let resolve!: (value: T) => void
-  const promise = new Promise<T>((r) => {
+  let reject!: (reason?: unknown) => void
+  const promise = new Promise<T>((r, j) => {
     resolve = r
+    reject = j
   })
-  return { promise, resolve }
+  return { promise, resolve, reject }
 }
 
-describe('Fix1 C1：B 有同名上传文件、文件清单晚于编辑区触发到达时，编辑区必须是 B 的文件内容', () => {
-  it('清单晚到 ⇒ 不构造模板；清单落定后按文件载入，写回的是 B 的文件字节', async () => {
-    await mountWizard()
-    expect(grids.loaded.CURRENCY).toBe('CURRENCY:A-BYTES')
-
-    // 换到 B：B 也有 CURRENCY 的 UPLOAD 文件，但 GET /files 悬停在途（真实时序：网络慢于 nextTick）
-    const files = deferred<unknown[]>()
-    routeHolder.route.query.taskId = '2'
-    api.getFiles.mockImplementation((id: number) => (id === 2 ? files.promise : Promise.resolve([])))
-    api.downloadFile.mockImplementation((id: number, defCode: string) =>
-      Promise.resolve(new Blob([`${defCode}:${id === 2 ? 'B-BYTES' : 'A-BYTES'}`])))
-    await flushPromises()
-
-    // 清单未到 ⇒ 编辑区被清空且不得出现"模板"（模板会被当成 B 的内容写回）
-    expect(grids.loaded.CURRENCY).toBe('')
-    expect(grids.loads.some((entry) => entry.startsWith('json:CURRENCY'))).toBe(false)
-
-    files.resolve([uploadFile(2, 'CURRENCY')])
-    await flushPromises()
-
-    // 清单落定后按文件载入：内容是 B 的字节
-    expect(grids.loaded.CURRENCY).toBe('CURRENCY:B-BYTES')
-
-    await nextStep()
-    await flushPromises()
-
-    const writesToB = api.saveFile.mock.calls
-      .filter((call) => call[0] === '2')
-      .map((call) => writtenText(call))
-    expect(writesToB).toEqual(['CURRENCY:B-BYTES'])
-  })
-})
-
-describe('Fix1 I1：GET /files 首次失败、补读成功 ⇒ 先按文件重载，再写回文件内容', () => {
-  it('补读成功后不得把"清单未知期间"的状态写回（此处连模板都没构造过）', async () => {
-    let attempts = 0
-    api.getFiles.mockImplementation(() => {
-      attempts += 1
-      return attempts === 1
-        ? Promise.reject(new Error('GET /files 503'))
-        : Promise.resolve([uploadFile(1, 'CURRENCY')])
+describe('Task B：上传与保存草稿只走各自的服务端接口', () => {
+  it('上传文件直接调用 uploadFile（携带草案选择集），不再弹脏编辑确认也不重载内嵌编辑区', async () => {
+    api.getTask.mockResolvedValue(task(1, ['CURRENCY', 'COUNTRY']))
+    api.uploadFile.mockResolvedValue({
+      matchedFiles: [{ defCode: 'COUNTRY', fileName: 'COUNTRY.xlsx' }],
+      unmatchedFiles: []
     })
     await mountWizard()
-    // 首次失败后页面会再补读一次（清单是载入的前置条件）⇒ 落定时按文件载入，绝不构造模板
-    expect(attempts).toBeGreaterThanOrEqual(2)
-    expect(grids.loads.every((entry) => !entry.startsWith('json:'))).toBe(true)
-    expect(grids.loaded.CURRENCY).toBe('CURRENCY:A-BYTES')
 
-    await nextStep()
+    const file = new File(['x'], 'COUNTRY.xlsx')
+    const result = await setupState().uploadOne(file)
     await flushPromises()
 
-    const call = api.saveFile.mock.calls[0] ?? []
-    expect(api.saveFile).toHaveBeenCalledTimes(1)
-    expect(call[0]).toBe('1')
-    expect(call[1]).toBe('CURRENCY')
-    // 写回的是服务端文件字节（来自补读成功后的重载），不是模板/空工作簿
-    expect(writtenText(call)).toBe('CURRENCY:A-BYTES')
+    expect(api.uploadFile).toHaveBeenCalledWith('1', file, ['CURRENCY', 'COUNTRY'], expect.objectContaining({ useTestIdentity: true }))
+    expect(box.confirm).not.toHaveBeenCalled()
+    expect(api.downloadFile).not.toHaveBeenCalled()
+    expect(api.saveFile).not.toHaveBeenCalled()
+    expect(String(result)).toContain('已上传并匹配 1 个文件')
   })
-})
 
-describe('Fix1 I3：旧代次的下载结果不得画进新任务的编辑区', () => {
-  it('A 的下载在换任务之后才返回 ⇒ 不落格、不标记（B 的编辑区保持 B 的内容）', async () => {
-    // A 的文件下载悬停在途（挂载完成时编辑区尚未载入）
-    const aDownload = deferred<Blob>()
-    api.downloadFile.mockImplementation((id: number, defCode: string) =>
-      id === 1 ? aDownload.promise : Promise.resolve(new Blob([`${defCode}:B-BYTES`])))
+  it('保存草稿只提交选择集，不读写任何 UPLOAD/EXPORT 文件', async () => {
+    api.getTask.mockResolvedValue(task(1, ['CURRENCY', 'COUNTRY']))
     await mountWizard()
-    expect(grids.loaded.CURRENCY).toBeUndefined()
 
-    // 换到没有该文件的 B：B 走模板分支
-    routeHolder.route.query.taskId = '2'
-    api.getFiles.mockResolvedValue([])
-    await flushPromises()
-    expect(grids.loaded.CURRENCY).toBe('{"template":"empty"}')
-
-    // A 的字节迟到：不得画进 B 的面板
-    aDownload.resolve(new Blob(['CURRENCY:A-BYTES']))
+    await setupState().saveSelectionDraft()
     await flushPromises()
 
-    expect(grids.loads.some((entry) => entry.includes('A-BYTES'))).toBe(false)
-    expect(grids.loaded.CURRENCY).toBe('{"template":"empty"}')
+    expect(api.selectDefs).toHaveBeenCalledWith('1', ['CURRENCY', 'COUNTRY'], expect.objectContaining({ useTestIdentity: true }))
+    expect(api.downloadFile).not.toHaveBeenCalled()
+    expect(api.saveFile).not.toHaveBeenCalled()
+    expect(box.confirm).not.toHaveBeenCalled()
   })
 })
 
@@ -515,11 +383,10 @@ describe('Fix1 I5：旧任务的作业列表晚到 ⇒ 不得挂到新任务的�
   })
 })
 
-describe('Fix1 I4：新建任务走同一条"换任务"链路，且合法的新任务导入仍可写回', () => {
-  it('无任务页点「创建并进入」⇒ 复位并换代次、按新任务拉清单、模板可写回新任务', async () => {
+describe('Fix1 I4：新建任务走同一条"换任务"链路', () => {
+  it('无任务页点「创建并进入」⇒ 复位并换代次、拉新任务详情；下一步只提交选择集、不写文件', async () => {
     routeHolder.route.query.taskId = ''
     api.getTask.mockImplementation((id: number) => Promise.resolve(task(id, ['CURRENCY'])))
-    api.getFiles.mockResolvedValue([])
     const store = useTaskStore()
     const createTask = vi.spyOn(store, 'createTask').mockResolvedValue(task(9, ['CURRENCY']) as never)
 
@@ -534,18 +401,15 @@ describe('Fix1 I4：新建任务走同一条"换任务"链路，且合法的新�
     await flushPromises()
 
     expect(createTask).toHaveBeenCalledTimes(1)
-    // 新任务同样先拉清单再载入编辑区（同一套绑定/代次流程）
-    expect(api.getFiles.mock.calls.map((call) => call[0])).toEqual([9])
-    expect(grids.loaded.CURRENCY).toBe('{"template":"empty"}')
+    expect(api.getTask).toHaveBeenCalledWith('9', expect.objectContaining({ useTestIdentity: true }))
+    expect(api.getFiles).not.toHaveBeenCalled()
+    expect(api.downloadFile).not.toHaveBeenCalled()
 
     await nextStep()
     await flushPromises()
 
-    const call = api.saveFile.mock.calls[0] ?? []
-    expect(call[0]).toBe(9)
-    expect(call[1]).toBe('CURRENCY')
-    // 合法路径：新任务确实没有文件 ⇒ 空模板照常写回（不得因修闸而卡死新建任务）
-    expect(writtenText(call)).toBe('{"template":"empty"}')
+    expect(api.selectDefs).toHaveBeenCalledWith('9', ['CURRENCY'], expect.objectContaining({ useTestIdentity: true }))
+    expect(api.saveFile).not.toHaveBeenCalled()
   })
 })
 
@@ -554,27 +418,28 @@ describe('Fix1 I4：新建任务走同一条"换任务"链路，且合法的新�
 // ══════════════════════════════════════════════════════════════════════════════
 
 describe('Fix2 N1：操作在途换任务 ⇒ 新任务页面不得残留 loading（按钮永久转圈）', () => {
-  it('写回在途（selectDefs 悬挂）时换任务 ⇒ 保存草稿按钮的 loading 必须归零', async () => {
+  it('保存草稿在途（selectDefs 悬挂）时换任务 ⇒ busy 必须归零', async () => {
     const hang = deferred<object>()
     api.selectDefs.mockImplementation(() => hang.promise)
     await mountWizard()
+    const state = (mounted.at(-1)!.vm as unknown as {
+      $: { setupState: { busy: unknown; saveSelectionDraft: () => Promise<void> } }
+    }).$.setupState
+    expect(state.busy).toBeNull()
 
-    const flushButton = () => mounted[0]?.findAll('el-button')
-      .find((button) => button.text().includes('保存草稿'))
-    expect(flushButton()?.attributes('loading')).toBe('false')
-
-    void setupState().goStep(1)
+    const running = state.saveSelectionDraft()
     await flushPromises()
-    // 前提：写回在途 ⇒ 按钮在转圈
-    expect(flushButton()?.attributes('loading')).toBe('true')
+    // 前提：提交在途 ⇒ 页面处于 flush busy
+    expect(state.busy).toBe('flush')
 
     routeHolder.route.query.taskId = '2'
     await flushPromises()
 
     // 修复前（RED）：只在同代次才复位的 finally 被跳过 ⇒ busy 永远停在 'flush'
-    expect(flushButton()?.attributes('loading')).toBe('false')
+    expect(state.busy).toBeNull()
 
     hang.resolve({})
+    await running
     await flushPromises()
   })
 })
@@ -701,193 +566,202 @@ describe('作业未创建时回执必须是失败', () => {
 })
 
 // ══════════════════════════════════════════════════════════════════════════════
-// 批次 1C（2026-10-26 审查 P1-1，复核返修）：第 1 步未保存编辑的保全与离页保护
+// Task B：第 1 步内嵌编辑区与脏区保护已迁出导入向导
 //
-// 根因：编辑区的字节与「服务端文件」是两回事，而下面五条路径都会用服务端字节（或空模板）
-// 覆盖表格 —— 用户刚改的行就此消失：
-//   ① 勾选配置项（`watch(selectedDefs)` 曾 `loadEditors(true)` 整页强制重载）；
-//   ② 上传文件成功（`uploadOne` 也曾 `loadEditors(true)` 整页强制重载）；
-//   ③ 取消勾选（编辑区随标签页卸载，表格销毁后连写回都取不到字节）；
-//   ④ 换任务（`resetTaskScopedState` 直接清屏）；
-//   ⑤ 离开页面（守卫之前零保护）。
-// 口径：重载/复位/卸载前先判脏 —— 能写回就写回；写不回（或上传会替换文件）才让用户明确确认，
-// 用户取消时必须**保持原状**（勾选/导航/任务都不动，脏标记保留），绝不静默丢弃。
-// 离页用 `onBeforeRouteLeave`（vue-router 既有机制，无新依赖）：先结算，失败再确认，取消即中止导航。
+// 独立 Excel 编辑页负责 UPLOAD 专用读写、切页/离页 flush 与 beforeunload 提示；
+// 导入向导只保留选择集提交、上传与任务切换保护，不再挂载内嵌表格或注册脏区守卫。
 // ══════════════════════════════════════════════════════════════════════════════
 
-describe('1C：勾选配置项 / 上传 / 换任务 / 离开页面都不得静默丢弃第 1 步未保存的编辑', () => {
-  it('1C-① 勾选另一个配置项 ⇒ 已勾选配置项的未保存编辑不被整页强制重载丢弃', async () => {
+describe('Task B：内嵌编辑的脏区保护已迁出导入向导', () => {
+  it('第 1 步不渲染内嵌表格、不下载文件，也不再注册旧 onBeforeRouteLeave 脏区守卫', async () => {
     await mountTwoDefs()
-    expect(grids.loaded.CURRENCY).toBe('CURRENCY:A-BYTES')
-    expect(grids.loaded.COUNTRY).toBe('COUNTRY:A-BYTES')
+    const wrapper = mounted.at(-1)!
 
-    await userEdit('CURRENCY', 'CURRENCY:USER-EDIT')
-    const currencyLoadsBefore = grids.loads.filter((entry) => entry.includes('CURRENCY')).length
-
-    // 用户勾选另一个配置项（与 `DefSelector` 的 v-model 同一条链）
-    setSelectedDefs(['CURRENCY', 'COUNTRY', 'REGION'])
-    await flushPromises()
-
-    // 新增的配置项照常载入（这里 REGION 没有定义 ⇒ 不产生编辑区）
-    expect(grids.loaded.COUNTRY).toBe('COUNTRY:A-BYTES')
-    // 修复前（RED）：整页 `loadEditors(true)` ⇒ CURRENCY 被服务端旧文件覆盖回 A-BYTES
-    expect(grids.loads.filter((entry) => entry.includes('CURRENCY')).length).toBe(currencyLoadsBefore)
-    expect(grids.loaded.CURRENCY).toBe('CURRENCY:USER-EDIT')
+    expect(wrapper.find('.grid-stub').exists()).toBe(false)
+    expect(routerMock.guards).toHaveLength(0)
+    expect(api.downloadFile).not.toHaveBeenCalled()
+    expect(api.saveFile).not.toHaveBeenCalled()
   })
 
-  it('1C-② 上传文件前明确确认；上传后只刷新被替换的配置项，其它配置项的未保存编辑保留', async () => {
+  it('换任务不写回也不弹确认：向导只切换任务，编辑由独立编辑页按 UPLOAD 结算', async () => {
     await mountTwoDefs()
-    await userEdit('CURRENCY', 'CURRENCY:USER-EDIT')
-    api.uploadFile.mockResolvedValue({
-      matchedFiles: [{ defCode: 'COUNTRY', fileName: 'COUNTRY.xlsx' }],
-      unmatchedFiles: []
-    })
-    const loadsBefore = grids.loads.length
+
+    routeHolder.route.query.taskId = '2'
+    await flushPromises()
+    await flushPromises()
+
+    expect(api.getTask).toHaveBeenCalledWith('2', expect.objectContaining({ useTestIdentity: true }))
+    expect(api.saveFile).not.toHaveBeenCalled()
+    expect(box.confirm).not.toHaveBeenCalled()
+  })
+
+  it('取消勾选不触发写回/确认：向导只同步选择集与工作区', async () => {
+    await mountTwoDefs()
+
+    setSelectedDefs(['COUNTRY'])
+    await flushPromises()
+
+    expect(api.saveFile).not.toHaveBeenCalled()
+    expect(box.confirm).not.toHaveBeenCalled()
+    expect(useWorkspaceStore().selectedDefs).toEqual(['COUNTRY'])
+  })
+
+  it('上传不弹脏编辑确认，直接携带草案选择集调用 uploadFile', async () => {
+    await mountTwoDefs()
+    api.uploadFile.mockResolvedValue({ matchedFiles: [], unmatchedFiles: [] })
 
     await setupState().uploadOne(new File(['x'], 'COUNTRY.xlsx'))
     await flushPromises()
 
-    // 上传会用新文件盖掉匹配项的编辑区 ⇒ 有脏区时必须先确认（不能事后才说）
-    expect(box.confirm).toHaveBeenCalledTimes(1)
-    // 修复前（RED）：`loadEditors(true)` 重载**所有**配置项 ⇒ CURRENCY 的编辑被覆盖回 A-BYTES
-    expect(grids.loaded.CURRENCY).toBe('CURRENCY:USER-EDIT')
-    const reloaded = grids.loads.slice(loadsBefore)
-    expect(reloaded.length).toBeGreaterThan(0)
-    expect(reloaded.every((entry) => entry.includes('COUNTRY'))).toBe(true)
-  })
-
-  it('1C-②b 上传确认被取消 ⇒ 不上传任何文件（脏编辑原样保留）', async () => {
-    await mountTwoDefs()
-    await userEdit('CURRENCY', 'CURRENCY:USER-EDIT')
-    box.confirm.mockRejectedValue(new Error('cancel'))
-    api.uploadFile.mockResolvedValue({ matchedFiles: [], unmatchedFiles: [] })
-
-    const result = await setupState().uploadOne(new File(['x'], 'COUNTRY.xlsx'))
-    await flushPromises()
-
-    expect(api.uploadFile).not.toHaveBeenCalled()
-    expect(String(result)).toContain('未上传')
-    expect(grids.loaded.CURRENCY).toBe('CURRENCY:USER-EDIT')
-  })
-
-  it('1C-③ 换任务前把未保存的编辑写回原任务（不以清屏丢弃）', async () => {
-    await mountTwoDefs()
-    await userEdit('COUNTRY', 'COUNTRY:USER-EDIT')
-    api.saveFile.mockClear()
-    api.getFiles.mockResolvedValue([])
-
-    routeHolder.route.query.taskId = '2'
-    await flushPromises()
-
-    const writes = api.saveFile.mock.calls.map((call) => [call[0], call[1], writtenText(call)])
-    // 修复前（RED）：resetTaskScopedState 直接清屏 ⇒ 零写回，编辑凭空消失
-    expect(writes).toEqual([['1', 'COUNTRY', 'COUNTRY:USER-EDIT']])
-    // 切换照常完成：B 的编辑区按模板载入（不是 A 的残留）
-    expect(grids.loaded.COUNTRY).toBe('{"template":"empty"}')
-  })
-
-  it('1C-④ 换任务写回失败 ⇒ 明确确认；用户取消 ⇒ 留在原任务且编辑不丢', async () => {
-    await mountTwoDefs()
-    await userEdit('CURRENCY', 'CURRENCY:USER-EDIT')
-    api.saveFile.mockRejectedValue(new Error('PUT /files 500'))
-    box.confirm.mockRejectedValue(new Error('cancel'))
-    api.getFiles.mockClear()
-
-    routeHolder.route.query.taskId = '2'
-    await flushPromises()
-
-    expect(box.confirm).toHaveBeenCalledTimes(1)
-    // 未切换：没有为任务 2 拉清单/任务详情，编辑区内容原样保留
-    expect(api.getFiles).not.toHaveBeenCalled()
-    expect(grids.loaded.CURRENCY).toBe('CURRENCY:USER-EDIT')
-  })
-
-  it('1C-⑤ 取消勾选含未保存编辑的配置项 ⇒ 先写回；写回失败且用户取消 ⇒ 恢复勾选、编辑不丢', async () => {
-    await mountTwoDefs()
-    await userEdit('CURRENCY', 'CURRENCY:USER-EDIT')
-    // 写回失败 + 用户在确认框里选"不丢弃"
-    api.saveFile.mockRejectedValue(new Error('PUT /files 500'))
-    box.confirm.mockRejectedValue(new Error('cancel'))
-
-    // 用户取消勾选 CURRENCY（与手动勾选走同一条 watch 保护）
-    setSelectedDefs(['COUNTRY'])
-    await flushPromises()
-
-    // ① 先尝试把编辑写回原任务（修复前 RED：当前实现直接 warning + 删脏标记，零写回）
-    expect(api.saveFile).toHaveBeenCalledTimes(1)
-    expect(api.saveFile.mock.calls[0]?.[0]).toBe('1')
-    expect(api.saveFile.mock.calls[0]?.[1]).toBe('CURRENCY')
-    expect(writtenText(api.saveFile.mock.calls[0] ?? [])).toBe('CURRENCY:USER-EDIT')
-    // ② 写回失败 ⇒ 明确确认（不是静默丢弃）
-    expect(box.confirm).toHaveBeenCalledTimes(1)
-    expect(String(box.confirm.mock.calls[0]?.[0] ?? '')).toContain('CURRENCY')
-    // ③ 用户取消 ⇒ 勾选恢复：编辑区仍挂载、内容仍是用户改的（未被重载回服务端旧字节）
-    expect(gridMounted('CURRENCY')).toBe(true)
-    expect(grids.loaded.CURRENCY).toBe('CURRENCY:USER-EDIT')
-  })
-
-  it('1C-⑤b 取消勾选写回成功 ⇒ 勾选照常生效、不弹确认、脏标记清除（不会重复写回）', async () => {
-    await mountTwoDefs()
-    await userEdit('CURRENCY', 'CURRENCY:USER-EDIT')
-    api.saveFile.mockResolvedValue({})
-
-    setSelectedDefs(['COUNTRY'])
-    await flushPromises()
-
-    expect(api.saveFile).toHaveBeenCalledTimes(1)
     expect(box.confirm).not.toHaveBeenCalled()
-    // 勾选生效：CURRENCY 的标签页卸载，COUNTRY 保留
-    expect(gridMounted('CURRENCY')).toBe(false)
-    expect(gridMounted('COUNTRY')).toBe(true)
-  })
-
-  it('1C-⑥ 离页守卫：有脏区先写回，写回成功放行导航', async () => {
-    await mountTwoDefs()
-    await userEdit('CURRENCY', 'CURRENCY:USER-EDIT')
-    api.saveFile.mockClear()
-
-    const allowed = await runLeaveGuard()
-    await flushPromises()
-
-    // 修复前（RED）：只有 onBeforeUnmount 的事后 toast，导航照走、零写回
-    expect(api.saveFile).toHaveBeenCalledTimes(1)
-    expect(writtenText(api.saveFile.mock.calls[0] ?? [])).toBe('CURRENCY:USER-EDIT')
-    expect(allowed).toBe(true)
-    expect(box.confirm).not.toHaveBeenCalled()
-  })
-
-  it('1C-⑥b 离页守卫：写回失败 ⇒ 明确确认；用户取消 ⇒ 中止导航（编辑不丢）', async () => {
-    await mountTwoDefs()
-    await userEdit('CURRENCY', 'CURRENCY:USER-EDIT')
-    api.saveFile.mockRejectedValue(new Error('PUT /files 500'))
-    box.confirm.mockRejectedValue(new Error('cancel'))
-
-    const allowed = await runLeaveGuard()
-    await flushPromises()
-
-    expect(box.confirm).toHaveBeenCalledTimes(1)
-    expect(String(box.confirm.mock.calls[0]?.[0] ?? '')).toContain('CURRENCY')
-    expect(allowed).toBe(false)
-    expect(gridMounted('CURRENCY')).toBe(true)
-    expect(grids.loaded.CURRENCY).toBe('CURRENCY:USER-EDIT')
-  })
-
-  it('1C-⑥c 离页守卫：写回失败但用户确认放弃 ⇒ 放行（只弹一次确认）', async () => {
-    await mountTwoDefs()
-    await userEdit('CURRENCY', 'CURRENCY:USER-EDIT')
-    api.saveFile.mockRejectedValue(new Error('PUT /files 500'))
-    box.confirm.mockResolvedValue('confirm')
-
-    expect(await runLeaveGuard()).toBe(true)
-    expect(box.confirm).toHaveBeenCalledTimes(1)
-  })
-
-  it('1C-⑥d 对照：没有未保存编辑时离页守卫直接放行（零写回、零弹框）', async () => {
-    await mountTwoDefs()
-    api.saveFile.mockClear()
-
-    expect(await runLeaveGuard()).toBe(true)
+    expect(api.uploadFile).toHaveBeenCalledTimes(1)
+    expect(api.uploadFile.mock.calls[0]?.[2]).toEqual(['CURRENCY', 'COUNTRY'])
     expect(api.saveFile).not.toHaveBeenCalled()
-    expect(box.confirm).not.toHaveBeenCalled()
+  })
+})
+
+describe('Task B · A→B→B 新操作→A 迟到结局不污染新任务', () => {
+  function wizardState(): {
+    busy: unknown
+    saveSelectionDraft: () => Promise<void>
+  } {
+    return (mounted.at(-1)!.vm as unknown as {
+      $: { setupState: { busy: unknown; saveSelectionDraft: () => Promise<void> } }
+    }).$.setupState
+  }
+
+  function mockTasks(): void {
+    api.getTask.mockImplementation((id: number) =>
+        Promise.resolve(id === 1 ? task(1, ['CURRENCY', 'COUNTRY']) : task(2, ['COUNTRY'])))
+  }
+
+  async function switchToTask2(): Promise<void> {
+    routeHolder.route.query.taskId = '2'
+    await flushPromises()
+    await flushPromises()
+  }
+
+  it('A 保存草稿迟到成功：不弹提示、不同步工作区、不清 B 的 busy', async () => {
+    const saveA = deferred<object>()
+    const saveB = deferred<object>()
+    mockTasks()
+    api.selectDefs.mockImplementation((id: number) => String(id) === '1' ? saveA.promise : saveB.promise)
+    await mountWizard()
+    const state = wizardState()
+    const workspace = useWorkspaceStore()
+
+    const runningA = state.saveSelectionDraft()
+    await flushPromises()
+    expect(state.busy).toBe('flush')
+    await switchToTask2()
+    expect(state.busy).toBeNull()
+    workspace.selectedDefs = []
+
+    const runningB = state.saveSelectionDraft()
+    await flushPromises()
+    expect(state.busy).toBe('flush')
+
+    saveA.resolve({})
+    await runningA
+    await flushPromises()
+    expect(msg.success).not.toHaveBeenCalled()
+    expect(workspace.selectedDefs).toEqual([])
+    expect(state.busy).toBe('flush')
+
+    saveB.resolve({})
+    await runningB
+    await flushPromises()
+    expect(msg.success).toHaveBeenCalledTimes(1)
+    expect(state.busy).toBeNull()
+  })
+
+  it('A 保存草稿迟到失败：不弹旧错误、不清 B 的 busy', async () => {
+    const saveA = deferred<object>()
+    const saveB = deferred<object>()
+    mockTasks()
+    api.selectDefs.mockImplementation((id: number) => String(id) === '1' ? saveA.promise : saveB.promise)
+    await mountWizard()
+    const state = wizardState()
+
+    const runningA = state.saveSelectionDraft()
+    await flushPromises()
+    await switchToTask2()
+    expect(state.busy).toBeNull()
+    const runningB = state.saveSelectionDraft()
+    await flushPromises()
+    expect(state.busy).toBe('flush')
+
+    saveA.reject(new Error('task A select failed'))
+    await runningA
+    await flushPromises()
+    expect(msg.error).not.toHaveBeenCalled()
+    expect(state.busy).toBe('flush')
+
+    saveB.resolve({})
+    await runningB
+    await flushPromises()
+    expect(msg.success).toHaveBeenCalledTimes(1)
+    expect(state.busy).toBeNull()
+  })
+
+  it('A 上传迟到成功：不弹提示、不清 B 的 busy', async () => {
+    const uploadA = deferred<object>()
+    const uploadB = deferred<object>()
+    mockTasks()
+    api.uploadFile.mockImplementation((id: number) => String(id) === '1' ? uploadA.promise : uploadB.promise)
+    await mountWizard()
+    const state = wizardState()
+
+    const runningA = setupState().uploadOne(new File(['a'], 'CURRENCY.xlsx'))
+    await flushPromises()
+    expect(state.busy).toBe('upload')
+    await switchToTask2()
+    expect(state.busy).toBeNull()
+
+    const runningB = setupState().uploadOne(new File(['b'], 'COUNTRY.xlsx'))
+    await flushPromises()
+    expect(state.busy).toBe('upload')
+
+    uploadA.resolve({matchedFiles: [], unmatchedFiles: []})
+    await runningA
+    await flushPromises()
+    expect(msg.success).not.toHaveBeenCalled()
+    expect(msg.error).not.toHaveBeenCalled()
+    expect(state.busy).toBe('upload')
+
+    uploadB.resolve({matchedFiles: [{defCode: 'COUNTRY', fileName: 'COUNTRY.xlsx'}], unmatchedFiles: []})
+    await runningB
+    await flushPromises()
+    expect(msg.success).toHaveBeenCalledTimes(1)
+    expect(state.busy).toBeNull()
+  })
+
+  it('A 上传迟到失败：不弹旧错误、不清 B 的 busy', async () => {
+    const uploadA = deferred<object>()
+    const uploadB = deferred<object>()
+    mockTasks()
+    api.uploadFile.mockImplementation((id: number) => String(id) === '1' ? uploadA.promise : uploadB.promise)
+    await mountWizard()
+    const state = wizardState()
+
+    const runningA = setupState().uploadOne(new File(['a'], 'CURRENCY.xlsx'))
+    await flushPromises()
+    await switchToTask2()
+    expect(state.busy).toBeNull()
+    const runningB = setupState().uploadOne(new File(['b'], 'COUNTRY.xlsx'))
+    await flushPromises()
+    expect(state.busy).toBe('upload')
+
+    uploadA.reject(new Error('task A upload failed'))
+    await runningA
+    await flushPromises()
+    expect(msg.error).not.toHaveBeenCalled()
+    expect(state.busy).toBe('upload')
+
+    uploadB.resolve({matchedFiles: [], unmatchedFiles: []})
+    await runningB
+    await flushPromises()
+    expect(msg.success).toHaveBeenCalledTimes(1)
+    expect(state.busy).toBeNull()
   })
 })

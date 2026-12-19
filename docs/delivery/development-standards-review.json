@@ -499,6 +499,107 @@
           "reason": "逐 hunk 核对冻结 task-a/DIFF.patch 的 32 个白名单文件 68 个 hunk，git apply --cached --check 与 git apply --cached 均 EXIT 0，冻结 patch 与暂存 diff 的 git patch-id 均为 bc812d67...（无 foreign hunk），git diff --cached --check EXIT 0，32 个暂存 blob 按行尾规范化与白名单 SHA-256 32/32 一致；独立 DEEPSEEK-REVIEW-2 与 K31-REVIEW-2 APPROVED；直接测试 49/49、Checkstyle 0、PMD 0、97 项受影响回归仅 4 项既有失败证据在 task-a/logs；提交后干净 git archive HEAD 副本回归写入 task-a/COMMIT.md 与 REGRESSION.md；真实 PostgreSQL、完整服务、真实 PUBLISH 执行、E2E 与全仓回归未执行且未写成通过。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:eb45f33e8183ebb6ff9b0e371e9c61c314a651fd7e2d5e6bed70cc64b65e66c3",
+      "status": "reviewed",
+      "reason": "V4 批次 Task B 重放及 UPLOAD 身份透传提交门禁（执行者 agent-1738 / DeepSeek/deepseek-flash）：以 git apply --cached 精确应用冻结产物 task-b/REBASE-DIFF.patch（sha256 45b52a04cb80e6753be7aa24c63e97f2d184c5d4f611dbc3c30e3ed3327e5c56；217140 字节；12 个 diff --git 文件条目 / 65 个 hunk；路径集合与 REBASE-whitelist.txt 的 12 个白名单路径 12/12 完全一致；git apply --cached --check 与 git apply --cached 均 EXIT 0）；冻结 patch 与暂存 diff 的 git patch-id --stable 均为 554c89668f154c8c9cd075060f20d8f200a067c8（无 foreign hunk），git diff --cached --check EXIT 0；REBASE-DIFF.stat 为 12 files changed, 2826 insertions(+), 1589 deletions(-)，暂存 diff 与其一致；7 个非测试生产/资源文件为 v4 covered，5 个直接测试文件按 v4 排除，ledger 自身排除。当日 ledger 原含 2026-12-20 的 Task D 与 Task A 两条记录，本批在 reviews 末尾追加第 3 条新指纹记录；既有 reviews 两条与 33 条 archiveIndex（最新 2026-12-19 count 27）未改，历史归档字节未改，当前日期仍为 2026-12-20 故无需新增日期归档；新指纹未出现在父逻辑历史或归档。实现依据 task-b/REBASE-IMPLEMENTATION.md 功能逻辑变化清单：基于 9e3c99cb 重放已批准 Task B——独立 Excel 编辑页（/excel-editor）与路由、DefSelector 可选操作列与 edit 事件、ImportWizard 拆除内嵌 SpreadSheet 编辑区及脏区守卫并新增选择集草稿保存/预留页签打开编辑页/代次与 owner 异步隔离/只提交选择集的步骤推进、i18n 中英文键补齐；三个重叠文件逐项合入并保留 Task A/D 基线：tasks.ts 保留既有 AxiosRequestConfig 透传并新增 downloadUploadFile/saveUploadFile 两个 UPLOAD 专用方法且两者均接受并透传 config（saveUploadFile 合并 Content-Type 与调用方 headers），ImportWizardView 保留全部剩余业务调用的 withTestIdentity()/requestConfig opt-in，import-publish-confirm 保留 Task D 7 处身份断言并替换 Task B 第 1 步用例；ExcelEditorView 四处业务调用（getTask/listDefinitions/downloadUploadFile/saveUploadFile）全部传 withTestIdentity()，excel-editor.spec.ts 新增 23 行参数断言覆盖四条 HTTP 调用配置与 Content-Type；def-selector-edit.spec.ts 5 处、task4-import-file-fidelity.spec.ts 8 处调用断言追加 useTestIdentity 参数匹配，均未放宽产品断言。独立审查证据：REBASE-DEEPSEEK-REVIEW-2（agent-1734 / DeepSeek/deepseek-flash）APPROVED（SPEC_PASS/QUALITY_PASS PASS，Critical/Important/Minor 0）；REBASE-K31-REVIEW（agent-2008 / kimi-code/k3.1-pro）APPROVED（SPEC PASS/QUALITY PASS，Critical/Important/Minor 0）。施工证据在 task-b/rebase-logs：06-identity-optin-red.log 旧实现 1 failed/27 passed 先红；07-identity-optin-green.log 28/28 passed；08-direct-tests-after-identity-fix.log 五个直接测试文件 79 passed/2 failed（总 81，2 项失败仅为既有 import-publish-confirm R-09 两项）；09-typecheck-after-identity-fix.log 无类型错误 exit 0；10-build-after-identity-fix.log 生产构建 ✓ built in 26.98s exit 0；历史基线适配日志 01/02 与身份修复前日志 03/04/05 保留为时序证据。提交后干净 git archive HEAD 副本将重跑 5 个直接测试文件 81 项（允许 2 项 R-09 既有失败）、typecheck 与 build，并写入 task-b/COMMIT.md、REGRESSION.md、rebase-commit-logs 与 rebase-regression-logs；该项在记录形成时尚未执行，不写成已通过。真实浏览器 E2E、真实 /api/tasks 身份头联调、真实后端联调与全仓回归为 NOT_RUN。",
+      "reviewedAt": "2026-12-20T01:53:55+08:00",
+      "reviewer": "agent-1738 / DeepSeek/deepseek-flash（提交门禁执行者；独立 DeepSeek 复审 agent-1734 REBASE-DEEPSEEK-REVIEW-2 APPROVED；独立 K3.1 Pro 终审 agent-2008 REBASE-K31-REVIEW APPROVED，SPEC_PASS=PASS，QUALITY_PASS=PASS，Critical/Important/Minor 0）",
+      "specChanges": [
+        {
+          "change": "frontend/src/api/tasks.ts 更新 uploadFile JSDoc 选择集提交点说明；新增 downloadUploadFile(id, defCode, config: AxiosRequestConfig = {}) 透传 config 到 getBlob，新增 saveUploadFile(id, defCode, data, config: AxiosRequestConfig = {}) 合并 ...config 与 Content-Type: application/octet-stream headers 后透传 put，并在 tasksApi 导出两个新方法；保留 Task D 既有全部 AxiosRequestConfig 参数与透传。",
+          "reason": "Task B 独立 Excel 编辑页需要只读写 UPLOAD 专用接口而不回退 EXPORT 或创建模板；Task D/V4 要求业务 API 统一支持测试身份 opt-in，新增 UPLOAD 方法与既有 API 保持同一 config 契约。",
+          "impact": "既有 downloadFile/saveFile 与其他任务 API 的参数、headers 合并和默认无标记行为保持不变；新增方法仅在未传 config 时保持无 useTestIdentity 标记，未扩大任何路由或依赖。"
+        },
+        {
+          "change": "frontend/src/router/index.ts 新增 ROUTE_NAMES.excelEditor='excel-editor' 与 /excel-editor 懒加载 ExcelEditorView.vue 路由（meta 复用 route.importWizard titleKey、pageId=excel-editor）；新增 frontend/src/views/ExcelEditorView.vue 独立编辑页，加载任务与已选配置项、404 缺 UPLOAD 提示、非 404 重试、保存单飞闸、validateLocal→toXlsxBlob→saveUploadFile 顺序、contentVersion/gridEditSequence 版本与加载只读保护、任务代次/目标隔离、页签路由同步、离页 beforeunload 保护，并让 getTask/listDefinitions/downloadUploadFile/saveUploadFile 四处业务调用显式传 withTestIdentity()。",
+          "reason": "Task B 批准方案要求将 Excel 在线编辑从导入向导的嵌入式表格迁移到独立页签页面，只通过 UPLOAD 专用接口读写；Task D/V4 要求新页面业务调用显式 opt-in 测试身份，避免 /api/tasks/** 使用错误身份或缺少身份头被拒绝。",
+          "impact": "既有导入向导路由与其它页面路由名称/组件不变；新页面仅由 /excel-editor?taskId=&defCode= 打开；未改旧 downloadFile/saveFile API 或其他业务页面；加载失败、缺 UPLOAD、保存版本变化时保留 dirty 并禁止伪保存的语义与原批准 B 一致。"
+        },
+        {
+          "change": "frontend/src/components/wizard/DefSelector.vue 新增可选 prop showEditAction（默认 false）、edit emit 与 openEdit 守卫；启用时渲染操作列，每行 .def-edit-action 按钮仅已选且未 disabled 时可用，点击 emit(row.code)；未启用时不渲染该列。",
+          "reason": "Task B 要求配置项选择表格每行提供操作列且仅选中项可打开独立 Excel 编辑页；默认关闭以保持导出向导、AI 只读选择卡等其他使用方零变化。",
+          "impact": "既有选择、v-model、只读、字段与默认列渲染不变；仅导入向导显式传入 showEditAction=true 并监听 edit 事件。"
+        },
+        {
+          "change": "frontend/src/views/ImportWizardView.vue 移除第 1 步内嵌 SpreadGrid/el-tabs、编辑区加载与 flushEditors/flushDirtyDefs、离页与勾选脏区结算守卫；新增 saveSelectionDraft 与 openExcelEditor（同步预留页签、失败仅当前 generation/taskId 提示），persistSelection 增加 generation 守卫，uploadOne 增加 owner/isCurrentUpload 隔离，goStep 离开第 1 步仅提交选择集并如实返回失败，resetTaskScopedState/canBindTask/路由 watch 按新架构收敛；保留 Task D 剩余业务调用的 withTestIdentity()/requestConfig opt-in。",
+          "reason": "Task B 将在线 Excel 编辑及写回迁出导入向导，向导仅保留选择集提交、上传与任务切换保护；需避免旧内嵌编辑在换任务/离页时写错任务或弹旧确认，并延续 Task D 的显式测试身份调用契约。",
+          "impact": "旧内嵌编辑入口与旧 flush/脏区守卫按批准方案删除；选择集提交点变为下一步/保存草稿/打开编辑页前，上传仍只携带草案编码不改 task_items；第 2/3/4 步、作业恢复/发布确认与既有 busy 归零保护保留；旧内嵌编辑专属 getFiles/downloadFile/saveFile 调用随功能移除，不再属于业务调用遗漏。"
+        },
+        {
+          "change": "frontend/src/locales/zh-CN.json 与 en-US.json 新增 views.import.edit/editAria/popupBlocked 及 views.excelEditor.* 页面、错误、保存与未保存提示键；新增 frontend/src/tests 中 Task B 直接测试（def-selector-edit、excel-editor、readiness/task4/publish-confirm 重写）并补充测试身份参数断言。",
+          "reason": "Task B 新增独立编辑页与操作列可见文案需统一 i18n 中英文资源，弹窗拦截和错误提示不得写死文本；直接测试覆盖加载链、保存单飞、版本/加载只读、路由同步、跨任务异步隔离及四条测试身份 opt-in 断言。",
+          "impact": "既有 wiki/AI 文案键与页面文案保持不变；中英文键集与占位符保持同步；测试仅收紧参数匹配或新增回归用例，未放宽产品断言；测试文件按 v4 排除不计入指纹。"
+        }
+      ],
+      "files": [
+        {
+          "path": "frontend/src/api/tasks.ts",
+          "status": "checked",
+          "reason": "3 个 hunk：uploadFile JSDoc 更新选择集提交点；新增 downloadUploadFile 透传 config 至 getBlob 与 saveUploadFile 合并 ...config/Content-Type headers 后透传 put 并在 tasksApi 导出；保留 Task D 既有全部 AxiosRequestConfig 参数与透传语义。"
+        },
+        {
+          "path": "frontend/src/components/wizard/DefSelector.vue",
+          "status": "checked",
+          "reason": "4 个 hunk：新增 showEditAction 可选 prop（默认 false）、edit emit 与 openEdit 校验，模板在启用时渲染操作列与仅已选可用编辑按钮，关闭时不渲染该列；既有选择/只读/字段逻辑不变。"
+        },
+        {
+          "path": "frontend/src/locales/en-US.json",
+          "status": "checked",
+          "reason": "3 个 hunk：views.import 新增 edit/editAria/popupBlocked，新增 views.excelEditor 标题、任务/配置项标签、未保存/缺上传/重试/字段不可用/各类错误及保存提示英文键；与中文资源键集/占位符对齐，未改既有 AI 文案。"
+        },
+        {
+          "path": "frontend/src/locales/zh-CN.json",
+          "status": "checked",
+          "reason": "3 个 hunk：views.import 新增 edit/editAria/popupBlocked，新增 views.excelEditor 对应中文文案键并与英文资源键集/占位符对齐；既有文案键未改。"
+        },
+        {
+          "path": "frontend/src/router/index.ts",
+          "status": "checked",
+          "reason": "2 个 hunk：ROUTE_NAMES 新增 excelEditor 名称，routes 新增 /excel-editor 懒加载 ExcelEditorView 路由并复用 route.importWizard titleKey、pageId=excel-editor；既有路由与顺序不变。"
+        },
+        {
+          "path": "frontend/src/views/ExcelEditorView.vue",
+          "status": "checked",
+          "reason": "新增 1 个 hunk 共 765 行：独立编辑页完整实现任务/定义/已选配置/UPLOAD 加载链、404 缺 UPLOAD 与可重试错误区分、切页/显式保存/离页统一单飞保存与版本/编辑序号校验、加载只读与任务代次隔离、页签路由同步、beforeunload 提示；四处业务调用显式传 withTestIdentity，保存保持 application/octet-stream。"
+        },
+        {
+          "path": "frontend/src/views/ImportWizardView.vue",
+          "status": "checked",
+          "reason": "31 个 hunk：移除内嵌 SpreadGrid/编辑区加载/flush/离页及脏区守卫，新增 saveSelectionDraft/openExcelEditor 与 generation/owner 异步隔离，goStep 仅提交选择集，收敛任务绑定与路由 watch；保留全部剩余业务调用 withTestIdentity/requestConfig 测试身份 opt-in。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "仅复用既有 vue/vue-router/pinia/lodash/element-plus 与项目工具 withTestIdentity、toTaskIdText、logCaughtError、SheetAdapter；未新增或升级依赖；ExcelEditor 使用 lodash head/isEmpty/join/size/trim，复用既有 SpreadGrid 与 API 封装；未手写替代公共工具或引入新库。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批 7 个纳管生产/资源文件均为前端 TypeScript/Vue/JSON（tasks.ts、DefSelector.vue、双语文案、router/index.ts、ExcelEditorView.vue、ImportWizardView.vue），无 Java 生产代码修改，不涉及 Java 判空/Optional/BooleanUtils/record/Lombok/50 行与圈复杂度规则。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "ExcelEditorView 所有 catch 分支通过 logCaughtError 记录保留异常上下文或经 userFacingErrorText 输出安全提示，未新增空 catch、吞错或字符串拼接日志；404 缺 UPLOAD 与其它错误分支区分并保留可观测错误状态；ImportWizard 既有上传/请求 catch 的 logCaughtError 与代次提示隔离保持，未打印敏感信息或完整响应体。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "新增文案全部通过 t() 与中英文 locale 参数化插值，缺 UPLOAD、重试加载、保存中/保存期间编辑变化与旧任务失败均给出可行动提示且不弹旧任务错误；编辑页页签禁用、预留空白页签防拦截、只读/加载/保存状态提示符合 ToC 简洁交互要求；无重复确认或技术堆栈话术。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "API 路径保持既有 /tasks 与新增 /tasks/{id}/files/{defCode}/upload 契约，withTestIdentity 仅在业务调用点显式 opt-in；ExcelEditor 以 generation/routeToken/loadToken/switchingToken/savingToken 隔离并发保存、切换、加载与任务路由切换，saving 单飞闸避免并发 PUT，contentVersion/gridEditSequence 防止旧保存清 dirty；无 Redis/TTL/数据库/SSE 改动，未改变 AI 对话路径。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批不涉及 UTF-8 转码、代理对/字素簇截断、分页或 Excel 工作表名截断，也未修改 SSE/流解析或 JSON 帧协议；新增行内编辑/错误文案使用现有 locale 字符串参数插值，defCode 使用 encodeURIComponent 沿用既有 API 封装，无新增 substring/truncate 手写逻辑。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 核对冻结 task-b/REBASE-DIFF.patch 的 12 个白名单文件 65 个 hunk，git apply --cached --check 与 git apply --cached 均 EXIT 0，冻结 patch 与暂存 diff 的 git patch-id 均为 554c8966...（无 foreign hunk），git diff --cached --check EXIT 0，REBASE-DIFF.stat 12 files changed/2826 insertions/1589 deletions 与暂存一致；独立 REBASE-DEEPSEEK-REVIEW-2 与 REBASE-K31-REVIEW APPROVED；rebase-logs/06 旧实现 1 failed/27 passed 先红、07 28/28、08 直接测试 79 passed/2 failed（总 81，仅既有 R-09 两项）、09 typecheck exit 0、10 build exit 0；提交后干净 git archive HEAD 回归待执行并写入 task-b/COMMIT.md 与 REGRESSION.md，未写成已通过；全量测试、真实浏览器 E2E 与真实后端/身份头联调为 NOT_RUN。"
+        }
+      }
     }
   ]
 }

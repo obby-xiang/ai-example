@@ -1351,6 +1351,8 @@
       "refresh": "刷新",
       "rowKey": "业务键",
       "actions": "操作",
+      "edit": "编辑",
+      "editAria": "编辑 {name}（{code}）",
       "noTaskDesc": "导入向导需要挂在一条导入任务上（文件与暂存行按任务存储）。可直接创建任务进入，或从任务中心点任务标题进入。",
       "createAndEnter": "创建导入任务并进入",
       "downloadTemplate": "下载模板（{format}）",
@@ -1442,7 +1444,8 @@
         "importModeSet": "导入模式已设为{mode}",
         "importModeFailed": "导入模式未能更改，仍沿用原模式。请重试。",
         "taskCreateFailed": "任务未能创建，已填写的内容保留。请检查后重试。",
-        "taskCreated": "已创建导入任务 #{id}"
+        "taskCreated": "已创建导入任务 #{id}",
+        "popupBlocked": "浏览器已拦截新页签，请允许弹窗后重试"
       },
       "kinds": {
         "check": "预检查",
@@ -1469,6 +1472,32 @@
         "publishReplaceAck": "确认整体替换发布，范围内旧数据将被删除且无法恢复",
         "publishReplaceConfirm": "发布",
         "publishReplaceKeep": "取消"
+      }
+    },
+    "excelEditor": {
+      "title": "Excel 在线编辑",
+      "taskHeading": "任务 #{id} · {title}",
+      "defLabel": "{name}（{code}）",
+      "unsaved": "未保存",
+      "missingUpload": "该配置项尚未上传 UPLOAD 文件，请先回到导入向导上传文件后再编辑。",
+      "retryLoad": "重试加载",
+      "selectDef": "请选择左侧已选配置项",
+      "noSelectedDefs": "当前任务尚未选择配置项",
+      "selectedTabsAria": "已选配置项",
+      "fieldsUnavailable": "配置项 {code} 的字段定义不可用（定义不存在或没有字段），本次未载入/未写回",
+      "gridNotReady": "表格未就绪，请重试",
+      "missingTaskId": "缺少或非法的 taskId，无法打开 Excel 编辑页",
+      "missingDefCode": "缺少 defCode，无法打开 Excel 编辑页",
+      "defNotSelected": "配置项 {code} 不在任务已选配置项中",
+      "notImportTask": "仅导入任务支持 Excel 在线编辑",
+      "loadFailed": "Excel 编辑页加载失败，请稍后重试",
+      "uploadReadFailed": "UPLOAD 文件读取失败，请稍后重试",
+      "noTaskBound": "缺少任务绑定，无法保存当前编辑",
+      "uploadNotReady": "「{code}」的 UPLOAD 文件未就绪，无法保存",
+      "gridNotReadyToSave": "「{code}」的编辑表格未就绪，无法保存",
+      "msg": {
+        "saveInProgress": "正在保存当前编辑，请稍候",
+        "editsChangedDuringSave": "保存期间编辑已更新，仍有未保存修改，请再次保存"
       }
     },
     "tasks": {

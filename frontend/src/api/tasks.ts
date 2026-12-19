@@ -52,7 +52,8 @@ export function getFiles(id: number | string, config: AxiosRequestConfig = {}): 
  * 上传文件（.xlsx 或 .zip 批量）。
  *
  * <p>`defCodes` = 页面此刻的草案选择集，随同一个 multipart 请求携带：后端按这批编码做文件名
- * 匹配，因此上传不需要先 `POST /select-defs`（选择集的提交点是"下一步"，不是上传）。
+ * 匹配，因此上传不需要先 `POST /select-defs`（选择集的提交点是"下一步"、「保存草稿」以及
+ * 打开独立 Excel 编辑页前，不是上传）。
  * 该参数是必填契约，缺失/空集合会被后端按 400 拒绝；调用方必须先确保已勾选配置项。
  */
 export function uploadFile(id: number | string, file: File, defCodes: readonly string[], config: AxiosRequestConfig = {}): Promise<{
@@ -78,6 +79,30 @@ export function downloadFile(id: number | string, defCode: string, config: Axios
 /** 直接写回文件字节（在线编辑保存）。 */
 export function saveFile(id: number | string, defCode: string, data: ArrayBuffer, config: AxiosRequestConfig = {}): Promise<void> {
   return put<void>(`/tasks/${id}/files/${encodeURIComponent(defCode)}`, data, {
+    ...config,
+    headers: { 'Content-Type': 'application/octet-stream', ...(config.headers ?? {}) }
+  })
+}
+
+/**
+ * 下载指定配置的 UPLOAD 文件（仅 UPLOAD，禁止回退 EXPORT）。
+ *
+ * <p>后端 Task A 契约：`GET /api/tasks/{taskId}/files/{defCode}/upload` 只读 UPLOAD，
+ * 不存在 UPLOAD 记录时按缺失处理；前端独立 Excel 编辑页只走本接口。
+ */
+export function downloadUploadFile(id: number | string, defCode: string, config: AxiosRequestConfig = {}): Promise<Blob> {
+  return getBlob(`/tasks/${id}/files/${encodeURIComponent(defCode)}/upload`, config)
+}
+
+/**
+ * 写回指定配置的 UPLOAD 文件（仅写 UPLOAD，不创建/写入 EXPORT）。
+ *
+ * <p>后端 Task A 契约：`PUT /api/tasks/{taskId}/files/{defCode}/upload`；UPLOAD 记录不存在时
+ * 后端按缺失处理并拒绝，不得新建 EXPORT 或把 UPLOAD 内容写入 EXPORT。若后端接口尚未合入，
+ * 本函数仍按该契约封装，页面通过缺 UPLOAD 提示与禁用保存避免伪保存。
+ */
+export function saveUploadFile(id: number | string, defCode: string, data: ArrayBuffer, config: AxiosRequestConfig = {}): Promise<void> {
+  return put<void>(`/tasks/${id}/files/${encodeURIComponent(defCode)}/upload`, data, {
     ...config,
     headers: { 'Content-Type': 'application/octet-stream', ...(config.headers ?? {}) }
   })
@@ -113,6 +138,8 @@ export const tasksApi = {
   uploadFile,
   downloadFile,
   saveFile,
+  downloadUploadFile,
+  saveUploadFile,
   downloadAllFiles,
   downloadSelected,
   downloadTemplates

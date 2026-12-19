@@ -417,43 +417,42 @@ describe('R3-02 人工 goStep：同一步 / 回退 / 写回失败', () => {
     expect(api.goToStep).toHaveBeenCalledWith('3', 'UPLOAD', expect.objectContaining({ useTestIdentity: true }))
   })
 
-  it('第 1 步写回失败 ⇒ 不推进、不 PUT /step，并给出真实原因', async () => {
-    api.saveFile.mockRejectedValueOnce(new Error('磁盘写入失败'))
+  it('第 1 步选择集提交失败 ⇒ 不推进、不 PUT /step，并给出真实原因', async () => {
+    api.selectDefs.mockRejectedValueOnce(new Error('磁盘写入失败'))
     const view = await mountView(importTask({ currentStep: 'UPLOAD' }))
 
     const outcome = await goStep(view, 1)
 
     expect(outcome.ok).toBe(false)
-    expect(outcome.reason).toContain('存在未写回的编辑内容')
-    expect(api.saveFile).toHaveBeenCalledTimes(1)
+    expect(outcome.reason).toContain('配置项选择未能保存')
+    expect(api.selectDefs).toHaveBeenCalledWith('3', ['CURRENCY'], expect.objectContaining({ useTestIdentity: true }))
+    expect(api.saveFile).not.toHaveBeenCalled()
     expect(api.goToStep).not.toHaveBeenCalled()
   })
 
-  it('本地校验用户提示走 excel.issue locale，模型 reason 保留中文', async () => {
-    gridState.invalidDef = 'CURRENCY'
+  it('第 1 步选择集提交成功 ⇒ 推进并 PUT /step，不调用旧文件写回', async () => {
     const view = await mountView(importTask({ currentStep: 'UPLOAD' }))
 
     const outcome = await goStep(view, 1)
 
-    expect(outcome.ok).toBe(false)
-    expect(outcome.reason).toContain('必填字段 [编码] 不能为空')
-    const warnings = vi.mocked(ElMessage.warning).mock.calls.map((call) => String(call[0]))
-    expect(warnings.some((text) => text.includes('「编码」为必填项'))).toBe(true)
-    expect(warnings.some((text) => text.includes('本地校验注入失败'))).toBe(false)
+    expect(outcome.ok).toBe(true)
+    expect(api.selectDefs).toHaveBeenCalledWith('3', ['CURRENCY'], expect.objectContaining({ useTestIdentity: true }))
+    expect(api.saveFile).not.toHaveBeenCalled()
+    expect(api.downloadFile).not.toHaveBeenCalled()
+    expect(api.goToStep).toHaveBeenCalledWith('3', 'PRECHECK', expect.objectContaining({ useTestIdentity: true }))
   })
 
-  it('脏区结算的本地校验明细同样走 excel.issue locale', async () => {
-    gridState.invalidDef = 'CURRENCY'
+  it('内嵌编辑区已移除：页面不暴露旧 flushEditors/flushDirtyDefs，也不读写文件', async () => {
     const view = await mountView(importTask({ currentStep: 'UPLOAD' }))
     const state = (view.vm as unknown as {
-      $: { setupState: { flushDirtyDefs: (task: string, codes: string[], generation: number) => Promise<{ ok: boolean; reason?: string }> } }
+      $: { setupState: Record<string, unknown> }
     }).$.setupState
 
-    const outcome = await state.flushDirtyDefs('3', ['CURRENCY'], 0)
-
-    expect(outcome.ok).toBe(false)
-    expect(outcome.reason).toContain('「编码」为必填项')
-    expect(outcome.reason).not.toContain('必填字段 [编码]')
+    expect(state.flushEditors).toBeUndefined()
+    expect(state.flushDirtyDefs).toBeUndefined()
+    expect(view.find('.spread-stub').exists()).toBe(false)
+    expect(api.downloadFile).not.toHaveBeenCalled()
+    expect(api.saveFile).not.toHaveBeenCalled()
   })
 })
 

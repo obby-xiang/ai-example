@@ -82,6 +82,20 @@
         </template>
       </el-table-column>
       <el-table-column v-if="hasDescription" prop="description" :label="t('wizard.defs.description')" min-width="160" show-overflow-tooltip/>
+      <el-table-column v-if="props.showEditAction" :label="t('views.import.actions')" width="90">
+        <template #default="{ row }">
+          <el-button
+              link
+              type="primary"
+              size="small"
+              class="def-edit-action"
+              :data-def-code="row.code"
+              :disabled="props.disabled || !isSelected(row)"
+              :aria-label="t('views.import.editAria', {name: row.name, code: row.code})"
+              @click="openEdit(row)"
+          >{{ t('views.import.edit') }}</el-button>
+        </template>
+      </el-table-column>
       <template #empty>
         <el-empty :description="t('wizard.defs.empty')" :image-size="60"/>
       </template>
@@ -129,6 +143,8 @@ const props = withDefaults(
        * 层级按钮组与搜索框（人工导入/导出默认展示；AI 选择卡只保留表格，DOM 不渲染工具条）。
        */
       showFilters?: boolean
+      /** 操作列（行内编辑入口；仅导入向导启用，其他使用方默认不渲染该列）。 */
+      showEditAction?: boolean
     }>(),
     {
       loading: false,
@@ -137,11 +153,15 @@ const props = withDefaults(
       aiRefPrefix: '',
       showMeta: true,
       showIndex: false,
-      showFilters: true
+      showFilters: true,
+      showEditAction: false
     }
 )
 
-const emit = defineEmits<{ (event: 'update:modelValue', value: string[]): void }>()
+const emit = defineEmits<{
+  (event: 'update:modelValue', value: string[]): void
+  (event: 'edit', code: string): void
+}>()
 
 const LEVEL_FILTERS = computed<ReadonlyArray<{ value: '' | ConfigLevel; label: string }>>(() => [
   {value: '', label: t('views.definitions.allLevels')},
@@ -251,6 +271,14 @@ function toggleAllVisible(): void {
   pendingSelection.value = next
   emit('update:modelValue', next)
   clearPendingAfterRender()
+}
+
+/** 行内编辑：仅在已选中且非禁用时发出，由宿主页面按任务/配置打开独立编辑页。 */
+function openEdit(row: SelectorDefRow): void {
+  if (props.disabled || !isSelected(row)) {
+    return
+  }
+  emit('edit', row.code)
 }
 
 /** 依赖：REFERENCE 字段引用的配置编码（去重、排除自身） */

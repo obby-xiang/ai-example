@@ -13,6 +13,7 @@ export const ROUTE_NAMES = {
   taskCenter: 'task-center',
   exportWizard: 'export-wizard',
   importWizard: 'import-wizard',
+  excelEditor: 'excel-editor',
   definitions: 'definitions',
   dataBrowser: 'data-browser',
   aiSettings: 'ai-settings'
@@ -39,6 +40,12 @@ const routes: RouteRecordRaw[] = [
     name: ROUTE_NAMES.importWizard,
     component: () => import('@/views/ImportWizardView.vue'),
     meta: { titleKey: 'route.importWizard', pageId: 'import' }
+  },
+  {
+    path: '/excel-editor',
+    name: ROUTE_NAMES.excelEditor,
+    component: () => import('@/views/ExcelEditorView.vue'),
+    meta: { titleKey: 'route.importWizard', pageId: 'excel-editor' }
   },
   {
     path: '/definitions',

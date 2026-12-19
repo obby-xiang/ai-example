@@ -1351,6 +1351,8 @@
       "refresh": "Refresh",
       "rowKey": "Business key",
       "actions": "Actions",
+      "edit": "Edit",
+      "editAria": "Edit {name} ({code})",
       "noTaskDesc": "The import wizard must be attached to an import task (files and staging rows are stored per task). Create a task to enter, or open a task title from the task center.",
       "createAndEnter": "Create an import task and enter",
       "downloadTemplate": "Download template ({format})",
@@ -1442,7 +1444,8 @@
         "importModeSet": "Import mode set to {mode}",
         "importModeFailed": "The import mode was not changed. The previous mode remains active; please retry.",
         "taskCreateFailed": "The task was not created. Your entries are preserved; review them and retry.",
-        "taskCreated": "Import task #{id} created"
+        "taskCreated": "Import task #{id} created",
+        "popupBlocked": "The browser blocked the new tab. Allow pop-ups and try again."
       },
       "kinds": {
         "check": "Pre-check",
@@ -1469,6 +1472,32 @@
         "publishReplaceAck": "I understand publishing will delete old data in scope and cannot be undone",
         "publishReplaceConfirm": "Publish",
         "publishReplaceKeep": "Cancel"
+      }
+    },
+    "excelEditor": {
+      "title": "Excel online editor",
+      "taskHeading": "Task #{id} · {title}",
+      "defLabel": "{name} ({code})",
+      "unsaved": "Unsaved",
+      "missingUpload": "No UPLOAD file has been uploaded for this definition. Upload one in the import wizard before editing.",
+      "retryLoad": "Retry loading",
+      "selectDef": "Select a definition on the left",
+      "noSelectedDefs": "No definitions are selected for this task",
+      "selectedTabsAria": "Selected definitions",
+      "fieldsUnavailable": "Fields for definition {code} are unavailable (definition missing or has no fields); it was not loaded or written back",
+      "gridNotReady": "The grid is not ready; please retry",
+      "missingTaskId": "Missing or invalid taskId; the Excel editor cannot be opened",
+      "missingDefCode": "Missing defCode; the Excel editor cannot be opened",
+      "defNotSelected": "Definition {code} is not among the task's selected definitions",
+      "notImportTask": "Only import tasks support the Excel online editor",
+      "loadFailed": "The Excel editor could not be loaded; please retry later",
+      "uploadReadFailed": "The UPLOAD file could not be read; please retry later",
+      "noTaskBound": "No task is bound; the current edits cannot be saved",
+      "uploadNotReady": "The UPLOAD file for \"{code}\" is not ready; it cannot be saved",
+      "gridNotReadyToSave": "The editor grid for \"{code}\" is not ready; it cannot be saved",
+      "msg": {
+        "saveInProgress": "The current edits are being saved; please wait",
+        "editsChangedDuringSave": "Edits changed while saving; unsaved changes remain. Please save again."
       }
     },
     "tasks": {
