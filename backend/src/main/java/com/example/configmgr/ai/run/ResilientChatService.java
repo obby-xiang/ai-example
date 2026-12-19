@@ -3550,15 +3550,7 @@ public class ResilientChatService {
         if (isCancelTerminalArchived(runId, out)) {
             return;
         }
-        // ===== 终态保护（I-1）：取消收尾绝不改写 DONE/FAILED =====
-        // RunStore#save 的取消态 CAS 只拦"DONE 覆盖取消"（单向）；反方向（取消覆盖 DONE/FAILED）只能
-        // 靠这里判终态。延迟交棒（LEASE_HELD_ELSEWHERE 会按租约 TTL
-        // 反复重排）期间另一实例可以合法接管并把这一轮跑成 DONE 并释放租约 —— 下一次交棒能全新
-        // 抢到租约并通过 verifyHeld，若这里不判终态就会把 DONE 改写成 CANCELLED 并补第二个 done。
-        if (snapshot != null && RunSnapshot.isTerminal(snapshot.getStatus())
-                && !RunSnapshot.CANCELLED.equals(snapshot.getStatus())) {
-            log.warn("cancel finalize refused terminal rewrite runId={} status={} (DONE/FAILED is not cancelled: no rewrite, no frame)", runId,
-                    snapshot.getStatus());
+        if (isCancelTerminalRefused(runId, snapshot)) {
             return;
         }
         // **先**把未决条目收敛成 CANCELLED，再写记忆 —— 否则记忆里的段级状态可能是
@@ -3587,35 +3579,58 @@ public class ResilientChatService {
         // 未装配交棒器（轻装配/直接 new 的单测）：保持原口径继续走 —— 出帧仍会被写门丢弃，
         // 结算/轮末照发，行为不变。
         try {
-            emitCancelOutcomes(runId, out, cancelledPendings);
-            // park 结算：取消是这些卡的终局 —— 批循环早在 park 处穿出，这条
-            // tool_call_end 再没有别的发点。放在补发裁决帧之后、终帧之前，与决策路径同序
-            // （落库 → 帧 → 结算行 → 续跑/终帧）；只 park-on 的 CANCELLED CONFIRM/FRONTEND 会被结算，
-            // 判定与幂等都在闸门侧（见 ConfirmGate#settleCancelledToolCalls），本类只决定时机。
-            settleCancelledFromPark(runId, cancelledPendings);
-            log.info("AI turn cancelled runId={} sessionId={} attempts={} upstreamEvents={} lastFrames=[{}]", runId, sessionId,
-                    attempts, watchdog == null ? 0 : watchdog.upstreamEvents(), accumulator == null ? "" : accumulator.tailSummary());
-            Map<String, Object> extra = new LinkedHashMap<>();
-            extra.put("cancelled", true);
-            extra.put("userStopped", userStopped);
-            extra.put("attempts", attempts);
-            extra.put("upstreamEvents", watchdog == null ? 0 : watchdog.upstreamEvents());
-            extra.put("partialChars", partialChars);
-            putParamsLocked(extra, turn);
-            // T5：取消也收尾正文段（半截正文不写进历史，但"这一段到此为止"必须显式告知前端）
-            out.isTextEnded(partialChars);
-            // 取消轮同样如实报占用（半轮的真值仍是真值，est 标注照旧）
-            Map<String, Object> context = contextTelemetry(sessionId, turn, accumulator);
-            out.done(accumulator == null ? Map.of() : accumulator.usage(turn.promptEstimate()),
-                    doneModel(accumulator, turn), extra, context);
-            AiTrace.event("turn_cancelled", "attempts", attempts, "partialChars", partialChars, "upstreamEvents",
-                    watchdog == null ? 0 : watchdog.upstreamEvents());
-            emitTurnEnd(runId, sessionId, "cancelled", StreamViolationException.CANCELLED, attempts, accumulator, turn,
-                    watchdog);
+            emitCancelTerminalFrames(runId, sessionId, accumulator, attempts, watchdog, out, turn, userStopped,
+                    partialChars, cancelledPendings);
         } finally {
             // F：统一终态出口的进程内清理（终帧之后；幂等，失败只 WARN）。落库过的取消态直接交出。
             clearTerminalRunState(runId, terminalSnapshot);
         }
+    }
+
+    private boolean isCancelTerminalRefused(String runId, RunSnapshot snapshot) {
+        // ===== 终态保护（I-1）：取消收尾绝不改写 DONE/FAILED =====
+        // RunStore#save 的取消态 CAS 只拦"DONE 覆盖取消"（单向）；反方向（取消覆盖 DONE/FAILED）只能
+        // 靠这里判终态。延迟交棒（LEASE_HELD_ELSEWHERE 会按租约 TTL
+        // 反复重排）期间另一实例可以合法接管并把这一轮跑成 DONE 并释放租约 —— 下一次交棒能全新
+        // 抢到租约并通过 verifyHeld，若这里不判终态就会把 DONE 改写成 CANCELLED 并补第二个 done。
+        if (snapshot != null && RunSnapshot.isTerminal(snapshot.getStatus())
+                && !RunSnapshot.CANCELLED.equals(snapshot.getStatus())) {
+            log.warn("cancel finalize refused terminal rewrite runId={} status={} (DONE/FAILED is not cancelled: no rewrite, no frame)", runId,
+                    snapshot.getStatus());
+            return true;
+        }
+        return false;
+    }
+
+    private void emitCancelTerminalFrames(String runId, String sessionId, Accumulator accumulator, int attempts,
+                                          StreamWatchdog watchdog, SseChatEmitter out, TurnContext turn,
+                                          boolean userStopped, int partialChars,
+                                          List<PendingToolCall> cancelledPendings) {
+        emitCancelOutcomes(runId, out, cancelledPendings);
+        // park 结算：取消是这些卡的终局 —— 批循环早在 park 处穿出，这条
+        // tool_call_end 再没有别的发点。放在补发裁决帧之后、终帧之前，与决策路径同序
+        // （落库 → 帧 → 结算行 → 续跑/终帧）；只 park-on 的 CANCELLED CONFIRM/FRONTEND 会被结算，
+        // 判定与幂等都在闸门侧（见 ConfirmGate#settleCancelledToolCalls），本类只决定时机。
+        settleCancelledFromPark(runId, cancelledPendings);
+        log.info("AI turn cancelled runId={} sessionId={} attempts={} upstreamEvents={} lastFrames=[{}]", runId, sessionId,
+                attempts, watchdog == null ? 0 : watchdog.upstreamEvents(), accumulator == null ? "" : accumulator.tailSummary());
+        Map<String, Object> extra = new LinkedHashMap<>();
+        extra.put("cancelled", true);
+        extra.put("userStopped", userStopped);
+        extra.put("attempts", attempts);
+        extra.put("upstreamEvents", watchdog == null ? 0 : watchdog.upstreamEvents());
+        extra.put("partialChars", partialChars);
+        putParamsLocked(extra, turn);
+        // T5：取消也收尾正文段（半截正文不写进历史，但"这一段到此为止"必须显式告知前端）
+        out.isTextEnded(partialChars);
+        // 取消轮同样如实报占用（半轮的真值仍是真值，est 标注照旧）
+        Map<String, Object> context = contextTelemetry(sessionId, turn, accumulator);
+        out.done(accumulator == null ? Map.of() : accumulator.usage(turn.promptEstimate()),
+                doneModel(accumulator, turn), extra, context);
+        AiTrace.event("turn_cancelled", "attempts", attempts, "partialChars", partialChars, "upstreamEvents",
+                watchdog == null ? 0 : watchdog.upstreamEvents());
+        emitTurnEnd(runId, sessionId, "cancelled", StreamViolationException.CANCELLED, attempts, accumulator, turn,
+                watchdog);
     }
 
     /**
