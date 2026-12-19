@@ -673,7 +673,9 @@ class CreateEntryHitlProtectionTest {
 
         RunSnapshot snapshot = this.store.get(RUN_ID);
         assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
-        assertThat(this.store.pending(RUN_ID, CALL_ID).getStatus()).isEqualTo(PendingToolCall.PENDING);
+        PendingToolCall pending = this.store.pending(RUN_ID, CALL_ID);
+        assertThat(pending.getStatus()).isEqualTo(PendingToolCall.PENDING);
+        assertThat(pending.getConditionPrefillAudit()).isEmpty();
         assertThat(this.store.archivedTypes(RUN_ID)).contains("confirm_request");
         verifyNoInteractions(this.taskService);
         org.mockito.Mockito.verify(this.api).chatCompletionStream(any(ChatCompletionRequest.class), any());

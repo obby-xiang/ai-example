@@ -3419,7 +3419,7 @@ public class SseChatEmitter {
         // 刷新恢复走全量帧重放时，已决确认工具的 suspended/confirm_request 帧会被"已决"闸跳过，
         // 只有结局帧能把卡头业务标题与条件/影响面重建回来。无预检的工具不产该键 —— 帧形状不变。
         Map<String, Object> preflight = TranscriptEntries.displayPreflight(pending.getPreflight());
-        if (preflight != null) {
+        if (MapUtils.isNotEmpty(preflight)) {
             frame.put("preflight", preflight);
         }
         markModelView(frame, pending.getName(), result);

@@ -169,7 +169,8 @@ public class PendingToolCall {
     private String arguments;
 
     @JsonProperty("conditionPrefillAudit")
-    private Map<String, Object> conditionPrefillAudit;
+    @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    private Map<String, Object> conditionPrefillAudit = Map.of();
 
     @JsonProperty("draftRunId")
     private String draftRunId;

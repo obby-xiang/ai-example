@@ -82,6 +82,18 @@ class PendingToolCallTest {
     }
 
     @Test
+    void conditionPrefillAuditDefaultsEmptyAndOmitsEmptyOnSerialization() throws Exception {
+        PendingToolCall call = new PendingToolCall();
+        assertThat(call.getConditionPrefillAudit()).isEmpty();
+        String emptyJson = this.mapper.writeValueAsString(call);
+        assertThat(this.mapper.readTree(emptyJson).has("conditionPrefillAudit")).isFalse();
+
+        call.setConditionPrefillAudit(java.util.Map.of("originalConditions", "{}"));
+        String populatedJson = this.mapper.writeValueAsString(call);
+        assertThat(this.mapper.readTree(populatedJson).has("conditionPrefillAudit")).isTrue();
+    }
+
+    @Test
     void preflightNullAndEmptyKeepPresenceAndDefensiveCopy() {
         PendingToolCall call = new PendingToolCall();
 

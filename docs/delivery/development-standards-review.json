@@ -1072,6 +1072,172 @@
           "reason": "逐 hunk 复核最终暂存 3 文件+ledger：git apply --cached --check/apply EXIT 0，暂存 3 文件 diff 与 DIFF.patch 逐字节一致（3 files changed, 446 insertions(+), 47 deletions(-)），git diff --cached --check EXIT 0，v4 covered 仅 RedisFrameStore.java 1 个生产文件而 2 测试排除，specChanges 逐项 RF-01–RF-08，最终指纹 sha256:f2291daed0a555364b9a0a07fa8463b83730e432db78f4df665f890262749442 与暂存一致；隔离测试：修复前新增2测试先红2失败（frames 含 null 且 degraded=false），修复后13新增全过，15类 final 172项32F/8E 非全绿且40个失败ID与baseline逐项一致（diff为空）；编译 BUILD SUCCESS、Checkstyle 0 violations、PMD总35非全绿且 RedisFrameStore.java ReturnEmptyCollectionRatherThanNull 8→0 本文件0，IDEA Reformat ok 测试未格式化；独立 DEEPSEEK-REVIEW-2 与 K31-REVIEW-2 APPROVED（Critical/Important=0，Minor=4非阻断，已登记）；提交门禁未重跑测试/编译/构建，前端/E2E/后端全量/真实服务/模型/Redis集成/压测/NOT_RUN 边界如实保留。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:9d1a5239c0614e1787c8d22125cf98cb810b32b2be38760d08f11bd75a71a027",
+      "status": "reviewed",
+      "reason": "D3 其余 15 个 ReturnEmpty 整改（8 类 15 项，D3O-01–D3O-15）提交门禁：当前日期 2026-12-19 同日追加记录（当前 ledger 既有 12 条 2026-12-19 记录为父逻辑历史严格前缀，本条追加为同日第 13 条；archiveIndex 保持 32 条、最后为 2026-12-18 count=22，历史归档字节未改，同日无需新增归档）。HEAD=e8cf955efbd7379c395a82bf92eb809a9394c78a（origin/main，并行 SseChatEmitter 提交）；先只读核对已批准 DIFF.patch（sha256 557acb8d6eb5ed6e4e2e762c7b5a8efd578a7e0899ea874bf8c8abe914830fd3、DIFF.stat sha256 415123bb6b90921a6c13c25eda77904e448f9d226bf0ba216929727ffe6ca7b7，17 文件 40 hunk 201 insertions(+)/68 deletions(-)）：将 DIFF.patch 应用到 HEAD 的干净归档树后与当前 worktree 17/17 白名单文件逐字节一致，说明 e8cf955e 已提交的 SSE 内容未被重复，本批剩余 hunk 完整且无歧义，无 foreign hunk；在 HEAD index 先 git apply --cached --check EXIT 0 再 git apply --cached EXIT 0 精确暂存，未使用 git add -A/. 或整目录暂存；暂存恰为 17 文件（10 生产 + 7 测试），git diff --cached --stat 17 files/201+/68-，git diff --cached --check EXIT 0，未夹带 RedisFrameStore/FakeFrameRedis/RedisFrameStoreTest 等主仓 dirty、其他 D3、国际化、frontend dirty、dist 或未跟踪项。v4 covered 仅 10 个生产文件，7 个测试路径按 v4 排除，ledger 自身排除，最终指纹 sha256:9d1a5239c0614e1787c8d22125cf98cb810b32b2be38760d08f11bd75a71a027 与最终暂存一致；specChanges 共 15 项逐条对应 15 个功能逻辑变化点：7 个合法无数据/缺省点返回空容器（Map.of/MapUtils.emptyIfNull/HttpHeaders.EMPTY），8 个失败/非法/不完整点改为底层异常传播+调用方拒绝、独立私有异常子类或私有 sealed 非容器结果载体（ConditionValueResult/ExistencePipelineResult），未统一异常、未洗成空成功，保持顺序、可变性、序列化形状与调用方失败出口。提交前真实编译：先在主仓 backend 运行 mvn -o -B -s maven-settings.xml -DskipTests compile EXIT 0（Nothing to compile/BUILD SUCCESS），再对 HEAD+DIFF.patch 干净暂存源快照实际 javac 编译 Compiling 391 source files、BUILD SUCCESS、EXIT 0。测试与静态证据沿用已批准审查日志（提交门禁未重跑测试）：受影响选择器清单 37 条，实际执行 35 个测试类（K31 M-2：GenerativeFormGateTest/GenerativeFormSchemaRejectSilenceTest 两条包名写错，实际类在 ai.gate 包，本批已如实记录并将在提交后干净 HEAD 副本以正确类选择器补跑）；既有 round1 日志 Tests run: 588, Failures: 25, Errors: 12, Skipped: 0 exit 1 非全绿，37 条失败 ID 与 baseline/final 逐字节一致（SHA-256 bab637eadfdc9605c78e79a71fc4ce90d32b6de97e83042c661dec020fed258a，diff 0 字节），无新增失败；日志实际编译 391 main + 900 test，Checkstyle exit 0、0 violations；PMD pmd:pmd exit 0 共 28 条 ReturnEmptyCollectionRatherThanNull（本批目标 8 类 15 点清零为 0；剩余 RedisFrameStore 8、RunStore 10、SseChatEmitter 10 属其他批次），pmd:check exit 1 非全绿不宣称全绿；IDEA Reformat 10 个生产文件 ok 无差异、测试未格式化；独立 DeepSeek 复审 DEEPSEEK-REVIEW-2 APPROVED 与独立 K3.1 Pro 终审 K31-REVIEW-2 APPROVED（原 Important I-1 ADDRESSED，Critical=0、Important=0、Minor=3 非阻断：恒真 headers null 判断、测试选择器包名、emptyIfNull 非 null 空 Map 引用细节）；check-d6-sync 与真实 pre-commit 由本提交门禁实际执行并记录 commit-logs。NOT_RUN：提交门禁未重跑测试/构建、全量后端测试、前端测试/构建、E2E、真实服务/模型/Redis/Cluster/多实例、持久化/压测、IDEA Inspect、package/clean/CI；提交后回归在干净 git archive HEAD 副本另行记录 REGRESSION.md。",
+      "reviewedAt": "2026-12-19T13:08:30+08:00",
+      "reviewer": "agent-1734 / DeepSeek/deepseek-flash（提交门禁执行者；独立 DeepSeek 复审 DEEPSEEK-REVIEW-2 APPROVED；独立 K3.1 Pro 终审 agent-1988 K31-REVIEW-2 APPROVED，Critical/Important=0、Minor=3 非阻断）",
+      "specChanges": [
+        {
+          "change": "D3O-01 GenerativeFormGuard.catalogCodes：catalog.list() 抛 RuntimeException 时不再 catch 后 WARN 并 return null，改为让底层 RuntimeException 向上传播；inspectCatalogOptions 在调用点 catch RuntimeException，保留原 WARN 日志与 Verdict.reject(AI_CONTEXT_UNAVAILABLE, ...) 拒绝。",
+          "reason": "目录读取失败属于失败语义，不得以容器 null 标记失败或洗成空集合；合法空 catalog/definitions 仍返回 Set.of()。",
+          "impact": "对外 fail-closed 文案与拒绝结果不变；失败由明确底层异常传播并可观测，正常目录结果仍为 LinkedHashSet 保序；GenerativeFormGuardSlotsTest.catalogReadFailureIsFailClosed 通过。"
+        },
+        {
+          "change": "D3O-02 SpToolCallingManager.conditionPrefillAudit：两个审计列表均空时由 return null 改为返回 Map.of()；PendingToolCall.conditionPrefillAudit 字段加 @JsonInclude(NON_EMPTY) 并初始化为 Map.of()。",
+          "reason": "无审计数据合法缺省应返回空 Map 而非容器 null，同时保持既有 JSON 省略空字段形状。",
+          "impact": "唯一调用方直接 set 非空/空审计；非空仍为原 LinkedHashMap 及嵌套可变列表/顺序；Redis JSON 保持省略空字段，非空序列化与 asMap() 不暴露该字段行为不变；CreateEntryHitlProtectionTest 与 PendingToolCallTest 新增断言通过。"
+        },
+        {
+          "change": "D3O-03 SpToolCallingManager.ledgerOf：store.idemFor 返回 null/空表时由 null 改为返回空 Map（第一轮返修为 MapUtils.emptyIfNull(indexed)，非空保持原引用）；四个调用方 executeOnce、settleLostClaim、reconcileTimeoutLedger、appendSettledTranscript 由 null 判断改为 MapUtils.isNotEmpty/isEmpty。",
+          "reason": "无台账属于合法无数据，不应继续容器 null；复用既有 MapUtils 空值归一与正向判空，保持读取异常外抛。",
+          "impact": "空台账不会重放为成功；store.idemFor 读取异常仍外抛；非空 Map 引用、迭代顺序、可变性及调用方行为不变；相关 SpToolCallingManager/ToolIdempotency 既有测试结果一致。"
+        },
+        {
+          "change": "D3O-04 SpToolCallingManager.toolContextOf：非 ToolCallingChatOptions 仍返回 Map.of()，getToolContext()==null 由 null 改为 MapUtils.emptyIfNull(toolContext)；非 null Map 保持原引用；replyLocaleOf/turnTextOf 等调用方移除已不可达的 null 分支。",
+          "reason": "无上下文或缺省 context 不应导致容器 null 与 replyLocaleOf NPE；空 Map 可直接支持只读键查找。",
+          "impact": "无 options/context 路径不再 NPE，replyLocaleOf 返回 null；非空 Map 原引用与键值语义不变，ToolExecutionEnvelope.fromToolContext(empty) 仍返回 null；SpToolCallingManagerJobExecutionScopeTest 新增用例通过。"
+        },
+        {
+          "change": "D3O-05 ToolExecutionEnvelope.asMap(Object)：字段缺失或非 Map 时由 return null 改为直接返回 Map.of()；copyOf 仍将空 Map 归一为不可变 Map.of()，非空 Map 复制为不可变 LinkedHashMap。",
+          "reason": "缺失/非 Map 字段属于合法缺省，不应以容器 null 返回，且需保持不可变空 Map 与序列化省略。",
+          "impact": "fromMap 对 context/requestExtraBody 两个字段的 @JsonInclude(NON_EMPTY) 省略与非空顺序不变；非 Map 仍按空处理，外层坏信封返回 null 校验不变；ToolExecutionEnvelopeIdentityTest 新增不可变空 Map 断言通过。"
+        },
+        {
+          "change": "D3O-06 ToolPreflightService.conditionValues 点位 1（数组含非法/空白项）：由 return null 改为返回私有非容器结果 ConditionValueResult.Invalid；合法数组仍返回 Values(ArrayList 保序)，空数组/空白单值仍合法空 Values。",
+          "reason": "非法数组项属于失败输入，不得与合法空数据共用容器 null；使用 sealed 非容器载体明确失败。",
+          "impact": "summarizeConditionValue 与 appliedConditionClause 对 Invalid 仍整段回退原暂未确定或确认卡提示文案，不把非法值变成无筛选；合法值与顺序/可变性不变。"
+        },
+        {
+          "change": "D3O-07 ToolPreflightService.conditionValues 点位 2（非数组非标量）：由 return null 改为返回 ConditionValueResult.Invalid；合法标量仍返回单值 Values 列表。",
+          "reason": "非数组非标量属于非法条件值，不得返回容器 null；与 D3O-06 使用同一非容器失败载体但保留各自非法分支。",
+          "impact": "调用方对 Invalid 与空集合的回退分支保持，未改上层 fail-closed 文案；合法标量/数组结果与顺序、可变性不变；ToolPreflightServiceAppliedSummaryTest 及既有 ToolPreflightServiceTest 结果一致。"
+        },
+        {
+          "change": "D3O-08 TranscriptEntries.displayPreflight 点位 1（空/无 target）：由 return null 改为返回 Map.of()；非空仍按 PREFLIGHT_DISPLAY_KEYS 白名单顺序返回 LinkedHashMap 且值引用原对象。",
+          "reason": "无展示内容属于合法无数据，应返回空 Map；调用方仅在非空时写 preflight 键。",
+          "impact": "putUserTextAndPreflight、carryPreflightState、SseChatEmitter 调用方改用 MapUtils.isNotEmpty 判断，历史/SSE 仍省略无展示内容的 preflight 键；非空顺序/值引用不变。"
+        },
+        {
+          "change": "D3O-09 TranscriptEntries.displayPreflight 点位 2（白名单遍历结束无展示键）：由 return null 改为直接返回当前 out 空 Map（不再返回容器 null）；非空白名单收集结果仍返回 out。",
+          "reason": "遍历无白名单展示键属于合法空结果，不应返回容器 null，同时不引入新的空成功语义。",
+          "impact": "调用方仍按 MapUtils.isNotEmpty 省略 preflight 键；无展示内容外部 JSON/SSE 形状不变；TranscriptEntriesTest 新增空 Map 与省略 preflight 断言通过。"
+        },
+        {
+          "change": "D3O-10 ResilientChatService.completeTimeline 点位 1（forceEmitter=true 且 emitter out==null）：由 return null 改为抛出 TranscriptEmitterUnavailableException（私有 TimelineCompletionException 子类）。",
+          "reason": "emitter 不可用属于失败/不完整，不得返回容器 null 冒充空 timeline；使用专用异常子类与其它失败原因区分。",
+          "impact": "recoverTerminalTranscript 统一 catch 记录 recovery_exception 并返回 TerminalTranscriptRecovery(true,false)；isTranscriptRecorded 在 terminalAttempt=true 转原 NonRetryableTranscriptException(AI_TRANSCRIPT_INCOMPLETE)，false 记录 WARN 返回 false；正常 timeline 顺序不变。"
+        },
+        {
+          "change": "D3O-11 ResilientChatService.completeTimeline 点位 2（populateAssistantSegments 后 entries 仍为空）：由 return null 改为抛出 TimelineEntriesUnresolvedException（私有 TimelineCompletionException 子类）。",
+          "reason": "条目未解决属于失败/不完整，不得以容器 null 返回或洗成空成功；独立异常子类保留原因区分。",
+          "impact": "调用方既有恢复记录、终态 AI_TRANSCRIPT_INCOMPLETE 和非终态 false 出口保持；非空 entries 列表顺序与内容不变；既有 WARN entry_unresolved 日志保留。"
+        },
+        {
+          "change": "D3O-12 ResilientChatService.completeTimeline 点位 3（isToolSegmentsLinked 为 false）：由 return null 改为抛出 TimelineToolSegmentsUnlinkedException（私有 TimelineCompletionException 子类）。",
+          "reason": "工具段未链接属于失败/不完整，不得返回容器 null；与 emitter 不可用、条目未解决使用不同专用异常子类而非统一异常。",
+          "impact": "失败仍走既有 recoverTerminalTranscript/ isTranscriptRecorded 恢复与终态错误码出口，不冒充空 timeline；forceEmitter=false 且 out==null 仍返回原 entries；TerminalTranscriptRecoveryTest 相关用例断言异常与消息后结果一致。"
+        },
+        {
+          "change": "D3O-13 UpstreamErrorClassifier.headers：非 WebClient/RestClient HTTP 异常由 return null 改为返回 HttpHeaders.EMPTY；HTTP 异常仍返回原 headers 引用，不修改不复制。",
+          "reason": "非 HTTP 异常无响应头属于合法无数据，应返回空容器而非容器 null。",
+          "impact": "headerFirst 经 getFirst 对空头返回 null，cause 遍历、Retry-After 解析及 HTTP 状态分类不变；HTTP 异常原 headers 引用与内容不变；UpstreamErrorClassifierTest 新增非 HTTP 空头断言通过。"
+        },
+        {
+          "change": "D3O-14 AiSessionPurgeService.pipelineHasKeys 点位 1（pipeline 结果为 null 或过短）：由 return null 改为返回私有非容器结果 ExistencePipelineResult.Unavailable()；短结果新增 WARN(keyCount/resultCount)，调用方按 Unavailable 走原 readExistenceIndividually 逐键回退。",
+          "reason": "管道结果不完整属于失败/不完整，不得返回容器 null 或伪装全 false/空 List 成功；非容器载体明确失败并保持逐键回退。",
+          "impact": "enumerateExistence 对 Unavailable 保持逐键读取回退，不洗空成功；Complete 结果仍按固定 11 键顺序携带可变 ArrayList；异常不统一成新统一异常；AiSessionPurge 相关测试通过。"
+        },
+        {
+          "change": "D3O-15 AiSessionPurgeService.pipelineHasKeys 点位 2（executePipelined 抛 RuntimeException）：由 catch 记录 WARN 后 return null 改为保留原 WARN+Throwable 并返回 ExistencePipelineResult.Unavailable()。",
+          "reason": "管道执行异常属于失败，不得返回容器 null 表示无键；保留失败原因并可观测，同时沿用既有逐键回退。",
+          "impact": "调用方 enumerateExistence 对 Unavailable 执行原 readExistenceIndividually 回退，管道异常不被吞或包装成成功；WARN 上下文与 Throwable 保持；正常 Complete 路径与 11 键顺序不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/GenerativeFormGuard.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 D3O-01：catalogCodes 不再捕获 RuntimeException 返回 null，改由底层异常传播；唯一调用方 inspectCatalogOptions 捕获并保持原 WARN 与 AI_CONTEXT_UNAVAILABLE 拒绝；合法空仍 Set.of()、正常仍 LinkedHashSet 保序，无其他逻辑改动。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 D3O-02/03/04：conditionPrefillAudit 空状态返回 Map.of() 且保留非空 LinkedHashMap 顺序；ledgerOf 用 MapUtils.emptyIfNull 返回空 Map 并同步 4 个调用方 MapUtils 正向判空；toolContextOf 用 MapUtils.emptyIfNull 归一 null context 并保留非空原引用，移除不可达 null 分支；MapUtils import 已在 :68，无旧手写三元残留、无其他逻辑变更。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolExecutionEnvelope.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 D3O-05：asMap 对缺失或非 Map 字段直接返回 Map.of()，copyOf 仍统一空 Map 为不可变 Map.of()、非空复制为不可变 LinkedHashMap；NON_EMPTY 序列化与坏信封校验未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolPreflightService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 D3O-06/07：conditionValues 两个非法返回点改为私有 sealed ConditionValueResult.Values/Invalid 非容器载体；两个调用方用模式匹配对 Invalid/空集合保持整段暂未确定或确认卡提示回退，合法数组 ArrayList 顺序/可变性与单值/空 List 行为不变，未统一异常。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/history/TranscriptEntries.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 D3O-08/09：displayPreflight 空/无 target 返回 Map.of()，遍历结束返回当前 out 不再 null；非空仍按 PREFLIGHT_DISPLAY_KEYS 顺序使用 LinkedHashMap 且值引用保持；三处生产调用方改用 MapUtils.isNotEmpty 才写 preflight 键。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/PendingToolCall.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 D3O-02 配套 JSON 契约：conditionPrefillAudit 字段初始化 Map.of() 并加 @JsonInclude(NON_EMPTY)，空字段仍省略，非空序列化及 asMap() 不暴露该字段的形状不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 D3O-10/11/12：completeTimeline 三个容器 null 返回点分别改为私有 TimelineEmitterUnavailableException/TimelineEntriesUnresolvedException/TimelineToolSegmentsUnlinkedException（共同基类 TimelineCompletionException），恢复路径与终态 AI_TRANSCRIPT_INCOMPLETE/非终态 false 出口、正常 entries/list 顺序保持；该文件并行 foreign hunk 未进入本批暂存。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 D3O-08 调用方：仅 displayPreflight 调用处将 preflight!=null 改为 MapUtils.isNotEmpty(preflight) 才写键，保持无展示内容不写 preflight；SSE 帧/序列化形状不变；本批外 SSE 提交 hunk 未重复纳入。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/UpstreamErrorClassifier.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 D3O-13：headers 非 HTTP 异常返回 HttpHeaders.EMPTY，HTTP 异常仍返回原引用；headerFirst/cause/Retry-After/状态分类未变，无复制或修改头部。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/AiSessionPurgeService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 D3O-14/15：pipelineHasKeys 两个失败点改为私有 sealed ExistencePipelineResult.Complete/Unavailable；短结果新增 WARN(keyCount/resultCount)、异常保留原 WARN+Throwable，enumerateExistence 对 Unavailable 保持逐键回退，Complete 仍为固定 11 键顺序可变 ArrayList。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增或升级依赖、公共工具库或 mapper；复用既有 MapUtils.emptyIfNull/isNotEmpty/isEmpty、CollectionUtils、HttpHeaders.EMPTY、JDK Map.of/List.of/sealed 内部载体，Result View/AiJsonUtils 等既有序列化配置未改；无新依赖或兼容层。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "逐 hunk 复核 10 个生产文件：私有 sealed 载体与私有异常子类均为内部实现，公开签名/返回类型保持不变；两处 Map 归一已按 K3 I-1 返修为 MapUtils.emptyIfNull，原手写三元残留 0；IDEA Reformat 10 个生产文件返回 ok 无差异，测试未格式化；提交前实际编译 391 源文件 BUILD SUCCESS。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "失败/不完整不再返回容器 null：GenerativeFormGuard 底层 RuntimeException 传播并由唯一调用方保留原 WARN/AI_CONTEXT_UNAVAILABLE 拒绝；ResilientChatService 三个独立 TimelineCompletionException 子类保持原 recovery_exception/entry_unresolved 日志与终态错误码；AiSessionPurgeService 保留原 WARN+Throwable 和 Short 结果 WARN，均未吞异常、未统一异常、未洗成空成功。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "未改前端、用户可见文案、i18n、卡片交互或 REST/SSE 帧字段；空容器调用方通过 MapUtils.isNotEmpty/isEmpty 与 @JsonInclude(NON_EMPTY) 保持 preflight/conditionPrefillAudit 省略形状；工具预检非法值仍回退原暂未确定/确认卡提示文案，外部交互行为不变。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "未改 Redis 键/TTL/Lua/Cluster/数据库/并发 fence 或状态机；AiSessionPurgeService pipeline 失败仍逐键回退且保留 strict 语义差异，ResilientChatService 恢复/终态路径与重试状态不变，SpToolCallingManager 台账非空引用顺序不变，空 Map 不参与键写入；无序列化/JSON 配置变化。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "未改 UTF-8/Unicode 字素/截断、SSE 帧结构或 JSON 字段解析；仅调整集合/Map 空值返回与异常/结果载体，日志摘要仍为原有标量计数，不输出敏感正文；ToolExecutionEnvelope/AiJsonUtils 序列化形状保持。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 复核最终暂存 17 文件+ledger：HEAD=e8cf955e 下 HEAD+DIFF.patch 与工作树 17/17 白名单文件逐字节一致，未重复 SSE hunk、无 foreign hunk；git apply --cached --check/apply EXIT 0，暂存 17 files 201+/68-，git diff --cached --check EXIT 0；v4 covered 仅 10 生产（7 测试与 ledger 排除），specChanges 15 项逐条对应 D3O-01–D3O-15，最终指纹 sha256:9d1a5239... 与暂存一致；提交前主仓 compile EXIT 0 且干净暂存快照 Compiling 391 source files BUILD SUCCESS；既有日志：37 条选择器实际 35 类（两条包名笔误按 K31 M-2 如实记录），baseline 582/25F/12E、round1 588/25F/12E 非全绿，37 条失败 ID 逐字节一致（SHA-256 bab637ea...，diff 0）；测试日志实际编译 391 main+900 test、Checkstyle exit 0/0 violations、PMD 28 条非全绿且本批目标 8 类 15 点 0 条（剩余 RedisFrameStore 8/RunStore 10/SseChatEmitter 10 属其他批次）、Reformat 10 文件 ok；独立 DeepSeek 与 K3.1 Pro 终审 APPROVED（Critical/Important=0、Minor=3 非阻断）；check-d6-sync 与真实 pre-commit 由本提交门禁执行并记录 commit-logs；全量测试/前端/E2E/真实服务/模型/Redis/Cluster/压测/IDEA Inspect/package/clean/CI 均 NOT_RUN，提交后干净 HEAD 副本回归另见 REGRESSION.md。"
+        }
+      }
     }
   ]
 }

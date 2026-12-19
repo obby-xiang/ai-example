@@ -319,6 +319,14 @@ class UpstreamErrorClassifierTest {
 		assertThat(UpstreamErrorClassifier.finishOf("  ")).isNull();
 	}
 
+	@Test
+	void nonHttpExceptionExposesEmptyHeaders() throws Exception {
+		java.lang.reflect.Method headers = UpstreamErrorClassifier.class.getDeclaredMethod("headers", Throwable.class);
+		headers.setAccessible(true);
+
+		assertThat(headers.invoke(null, new IllegalStateException("no HTTP response"))).isSameAs(HttpHeaders.EMPTY);
+	}
+
 	// ── 辅助 ────────────────────────────────────────────────────────────────
 
 	private static WebClientResponseException http(int status, String... retryAfter) {

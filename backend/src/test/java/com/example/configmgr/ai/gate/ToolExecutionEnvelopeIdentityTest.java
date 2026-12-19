@@ -106,4 +106,23 @@ class ToolExecutionEnvelopeIdentityTest {
 				Map.of(ToolExecutionEnvelope.TOOL_CONTEXT_KEY, carried))).isNull();
 	}
 
+	@Test
+	void missingOrNonMapOptionalFieldsBecomeEmptyImmutableMaps() {
+		Map<String, Object> carried = new LinkedHashMap<>();
+		carried.put("runId", "run-envelope-empty-maps");
+		carried.put("createdBy", "instance-a");
+		carried.put("requestExtraBodyPresent", true);
+		carried.put("context", "not-a-map");
+		carried.put("requestExtraBody", java.util.List.of("not-a-map"));
+
+		ToolExecutionEnvelope envelope = ToolExecutionEnvelope.fromToolContext(
+				Map.of(ToolExecutionEnvelope.TOOL_CONTEXT_KEY, carried));
+
+		assertThat(envelope).isNotNull();
+		assertThat(envelope.context()).isEmpty();
+		assertThat(envelope.requestExtraBody()).isEmpty();
+		org.assertj.core.api.Assertions.assertThatThrownBy(() -> envelope.context().put("x", "y"))
+				.isInstanceOf(UnsupportedOperationException.class);
+	}
+
 }

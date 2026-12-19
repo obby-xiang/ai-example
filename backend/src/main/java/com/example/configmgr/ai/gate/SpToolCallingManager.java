@@ -858,8 +858,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             turnText.flushPendingSegment();
         }
         Map<String, Object> toolContext = toolContextOf(prompt);
-        boolean suppressReasoning = toolContext != null
-                && toolContext.get(TOOL_CONTEXT_SUPPRESS_REASONING) instanceof Boolean suppressed
+        boolean suppressReasoning = toolContext.get(TOOL_CONTEXT_SUPPRESS_REASONING) instanceof Boolean suppressed
                 && BooleanUtils.isTrue(suppressed);
         String turnReasoning = turnText == null ? "" : turnText.reasoningText();
         if (suppressReasoning) {
@@ -980,7 +979,7 @@ public class SpToolCallingManager implements ToolCallingManager {
     private static Map<String, Object> conditionPrefillAudit(String runId, PendingToolCall pending,
                                                              CreateTaskReferenceResolver.Resolution resolution) {
         if (resolution.discardedConditions().isEmpty() && resolution.resolutionAudits().isEmpty()) {
-            return null;
+            return Map.of();
         }
         Map<String, Object> audit = new LinkedHashMap<>();
         audit.put("originalConditions", resolution.originalConditions());
@@ -3062,7 +3061,7 @@ public class SpToolCallingManager implements ToolCallingManager {
 
         // ① 对账/重放：命中台账 ⇒ 原结果复用（三面同源），任何副作用都不发生
         Map<String, Object> ledger = ledgerOf(runId, pending.getToolCallId());
-        if (ledger != null) {
+        if (MapUtils.isNotEmpty(ledger)) {
             return replayLedger(runId, pending, ledger);
         }
         // start_export 已退出模型工具注册：只有精确的宿主筛选确认卡（host 条目 + APPROVED）
@@ -3317,7 +3316,7 @@ public class SpToolCallingManager implements ToolCallingManager {
 
     private String settleLostClaim(String runId, PendingToolCall pending, RunStore.ClaimResult claim) {
         Map<String, Object> ledger = ledgerOf(runId, pending.getToolCallId());
-        if (ledger != null) {
+        if (MapUtils.isNotEmpty(ledger)) {
             return replayLedger(runId, pending, ledger);
         }
         if (claim.outcome() == RunStore.ClaimOutcome.STALE_FENCE) {
@@ -3522,7 +3521,7 @@ public class SpToolCallingManager implements ToolCallingManager {
                     runId, pending.getToolCallId(), ledgerError);
             return hostStartUnknown(pending);
         }
-        if (ledger == null) {
+        if (MapUtils.isEmpty(ledger)) {
             return null;
         }
         ToolOutcome recorded = ToolOutcome.fromWire(ObjectUtils.toString(ledger.get("outcome"), (String) null));
@@ -4030,7 +4029,7 @@ public class SpToolCallingManager implements ToolCallingManager {
      */
     private Map<String, Object> ledgerOf(String runId, String toolCallId) {
         Map<String, Object> indexed = this.store.idemFor(runId, toolCallId);
-        return MapUtils.isEmpty(indexed) ? null : indexed;
+        return MapUtils.emptyIfNull(indexed);
     }
 
     /**
@@ -4642,7 +4641,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         // 每张卡只解析一次状态（台账只查一遍）：assistant 的 toolCallStates 与 tool 条目的 status 同源，
         // 不会出现 assistant=EXECUTED 而 tool=APPROVED。
         Map<String, String> statuses = TranscriptEntries.settledStatuses(settledBatch,
-                toolCallId -> ledgerOf(runId, toolCallId) != null);
+                toolCallId -> MapUtils.isNotEmpty(ledgerOf(runId, toolCallId)));
         List<TranscriptEntry> entries = new ArrayList<>(settledBatch.size() + 1);
         long turnStartedAtMs = snapshot.transcriptToolTurnStartedAtMs();
         entries.add(assistantTranscript(runId, snapshot, turnStartedAtMs, atMs, assistant, toolCallViews(settledBatch),
@@ -4861,20 +4860,17 @@ public class SpToolCallingManager implements ToolCallingManager {
 
     private Map<String, Object> toolContextOf(Prompt prompt) {
         if (prompt.getOptions() instanceof ToolCallingChatOptions options) {
-            return options.getToolContext();
+            Map<String, Object> toolContext = options.getToolContext();
+            return MapUtils.emptyIfNull(toolContext);
         }
-        return null;
+        return Map.of();
     }
 
     /**
      * 本轮当前 attempt 的正文捕获器（无捕获链 ⇒ null）。
      */
     private TurnTextCapture turnTextOf(Prompt prompt) {
-        Map<String, Object> context = toolContextOf(prompt);
-        if (context == null) {
-            return null;
-        }
-        Object raw = context.get(TOOL_CONTEXT_TURN_TEXT);
+        Object raw = toolContextOf(prompt).get(TOOL_CONTEXT_TURN_TEXT);
         return raw instanceof TurnTextCapture capture ? capture : null;
     }
 

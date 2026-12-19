@@ -101,8 +101,11 @@ public class GenerativeFormGuard implements FrontendToolGuard {
      * 选项必须与当次完整目录精确一致：缺项、多项都拒绝，绝不静默补齐。
      */
     private Verdict inspectCatalogOptions(JsonNode arguments) {
-        Set<String> expected = catalogCodes();
-        if (expected == null) {
+        Set<String> expected;
+        try {
+            expected = catalogCodes();
+        } catch (RuntimeException ex) {
+            log.warn("could not read definition catalog for generative_form options; rejecting (fail-closed)", ex);
             return Verdict.reject(ErrorCodes.AI_CONTEXT_UNAVAILABLE,
                     "配置目录暂不可用，选择表单未下发（零副作用）",
                     List.of("无法读取当次完整配置目录，不能确认选项是否完整", "请稍后重试，不要据此生成新的选择动作"));
@@ -123,13 +126,7 @@ public class GenerativeFormGuard implements FrontendToolGuard {
         if (this.catalog == null) {
             return Set.of();
         }
-        List<SlotDefinition> definitions;
-        try {
-            definitions = this.catalog.list();
-        } catch (RuntimeException ex) {
-            log.warn("could not read definition catalog for generative_form options; rejecting (fail-closed)", ex);
-            return null;
-        }
+        List<SlotDefinition> definitions = this.catalog.list();
         if (definitions == null) {
             return Set.of();
         }

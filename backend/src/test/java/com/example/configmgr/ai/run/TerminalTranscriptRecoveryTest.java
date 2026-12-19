@@ -1323,9 +1323,10 @@ class TerminalTranscriptRecoveryTest {
                 ? withToolCalls(entry, List.of(new TranscriptEntry.ToolCallView(
                 "different-tool", "function", AiToolNames.CREATE_TASK, "{}"))) : entry);
 
-        List<TranscriptEntry> completed = completeTerminalTimeline(fixture.snapshot(), fresh);
-
-        assertThat(completed).isNull();
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () -> completeTerminalTimeline(fixture.snapshot(), fresh))
+                .isInstanceOf(RuntimeException.class)
+                .hasMessageContaining("Terminal transcript entries unresolved");
     }
 
     @Test
@@ -1334,9 +1335,10 @@ class TerminalTranscriptRecoveryTest {
         this.persisted.replaceAll(entry -> entry.entryId().equals(fixture.persistedAssistant().entryId())
                 ? entry.withContent(entry.text(), "不一致的持久化推理") : entry);
 
-        List<TranscriptEntry> completed = completeTerminalTimeline(fixture.snapshot(), fixture.freshEntries());
-
-        assertThat(completed).isNull();
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () -> completeTerminalTimeline(fixture.snapshot(), fixture.freshEntries()))
+                .isInstanceOf(RuntimeException.class)
+                .hasMessageContaining("Terminal transcript entries unresolved");
     }
 
     @Test
@@ -1344,9 +1346,10 @@ class TerminalTranscriptRecoveryTest {
         PersistedTimelineFixture fixture = persistedTimelineFixture();
         this.persisted.clear();
 
-        List<TranscriptEntry> completed = completeTerminalTimeline(fixture.snapshot(), fixture.freshEntries());
-
-        assertThat(completed).isNull();
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () -> completeTerminalTimeline(fixture.snapshot(), fixture.freshEntries()))
+                .isInstanceOf(RuntimeException.class)
+                .hasMessageContaining("Terminal transcript entries unresolved");
     }
 
     @Test

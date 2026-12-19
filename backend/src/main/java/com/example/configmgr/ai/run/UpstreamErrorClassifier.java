@@ -261,7 +261,7 @@ public final class UpstreamErrorClassifier {
         if (error instanceof RestClientResponseException rest) {
             return rest.getResponseHeaders();
         }
-        return null;
+        return HttpHeaders.EMPTY;
     }
 
     private static String responseBody(Throwable error) {

@@ -372,6 +372,24 @@ class TranscriptEntriesTest {
 				.doesNotContainKeys("checks", "reportHash");
 	}
 
+	@Test
+	void displayPreflightReturnsEmptyMapWithoutDisplayableTarget() {
+		assertThat(TranscriptEntries.displayPreflight(null)).isEmpty();
+		assertThat(TranscriptEntries.displayPreflight(Map.of())).isEmpty();
+		assertThat(TranscriptEntries.displayPreflight(Map.of("impact", "将创建 EXPORT 任务"))).isEmpty();
+		assertThat(TranscriptEntries.displayPreflight(Map.of("target", " "))).isEmpty();
+	}
+
+	@Test
+	void toolCallStateOmitsPreflightKeyWithoutDisplayableTarget() {
+		PendingToolCall pending = new PendingToolCall();
+		pending.setPreflight(Map.of("impact", "将创建 EXPORT 任务"));
+
+		Map<String, Object> state = TranscriptEntries.toolCallState(pending, PendingToolCall.PENDING);
+
+		assertThat(state).doesNotContainKey("preflight");
+	}
+
 	// ── submittedValues 契约（F-B）：成功终态 + 整段原文是完整 JSON 对象文档才写 ──
 
 	@Test

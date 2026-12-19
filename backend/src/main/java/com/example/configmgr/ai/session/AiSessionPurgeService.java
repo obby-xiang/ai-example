@@ -661,8 +661,11 @@ public class AiSessionPurgeService {
 
     private ExistenceEnumeration enumerateExistence(String sessionId) {
         List<String> keys = existenceKeys(sessionId);
-        List<Boolean> existence = pipelineHasKeys(keys);
-        return existence == null ? readExistenceIndividually(sessionId) : readExistencePipeline(existence);
+        ExistencePipelineResult existence = pipelineHasKeys(keys);
+        if (existence instanceof ExistencePipelineResult.Complete complete) {
+            return readExistencePipeline(complete.values());
+        }
+        return readExistenceIndividually(sessionId);
     }
 
     private List<String> existenceKeys(String sessionId) {
@@ -766,7 +769,16 @@ public class AiSessionPurgeService {
         return List.of();
     }
 
-    private List<Boolean> pipelineHasKeys(List<String> keys) {
+    private sealed interface ExistencePipelineResult
+            permits ExistencePipelineResult.Complete, ExistencePipelineResult.Unavailable {
+        record Complete(List<Boolean> values) implements ExistencePipelineResult {
+        }
+
+        record Unavailable() implements ExistencePipelineResult {
+        }
+    }
+
+    private ExistencePipelineResult pipelineHasKeys(List<String> keys) {
         try {
             List<Object> results = this.redis.executePipelined((RedisCallback<Object>) connection -> {
                 for (String key : keys) {
@@ -775,17 +787,19 @@ public class AiSessionPurgeService {
                 return null;
             });
             if (results == null || results.size() < keys.size()) {
-                return null;
+                log.warn("Session purge existence pipeline returned incomplete results; using ordered reads keyCount={} resultCount={}",
+                        keys.size(), CollectionUtils.size(results));
+                return new ExistencePipelineResult.Unavailable();
             }
             List<Boolean> out = new ArrayList<>(keys.size());
             for (int index = 0; index < keys.size(); index++) {
                 out.add(results.get(index) instanceof Boolean value && BooleanUtils.isTrue(value));
             }
-            return out;
+            return new ExistencePipelineResult.Complete(out);
         } catch (RuntimeException ex) {
             log.warn("Session purge existence pipeline failed; using ordered reads keyCount={}", keys.size(),
                     safeLogThrowable(ex));
-            return null;
+            return new ExistencePipelineResult.Unavailable();
         }
     }
 

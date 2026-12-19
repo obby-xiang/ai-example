@@ -49,4 +49,27 @@ class SpToolCallingManagerJobExecutionScopeTest {
         verify(copy).setToolContext(context.capture());
         assertThat(context.getValue().get(PendingToolCall.CREATED_JOB_ID)).isInstanceOf(AtomicReference.class);
     }
+
+    @Test
+    void missingToolContextResolvesToEmptyMap() {
+        ToolCallingChatOptions options = mock(ToolCallingChatOptions.class);
+        when(options.getToolContext()).thenReturn(null);
+        Prompt nullContextPrompt = new Prompt(List.of(), options);
+        org.springframework.ai.chat.prompt.ChatOptions nonToolOptions =
+                mock(org.springframework.ai.chat.prompt.ChatOptions.class);
+        Prompt nonToolPrompt = new Prompt(List.of(), nonToolOptions);
+        SpToolCallingManager manager = SpToolCallingManagerTestFactory.create(mock(RunStore.class),
+                mock(RunRegistry.class), mock(ConfirmGate.class), mock(ToolRegistry.class),
+                mock(MessageJsonCodec.class), mock(ToolActivityBeacon.class), mock(CancellationRegistry.class),
+                mock(ToolResultLimiter.class), List.of());
+
+        Map<String, Object> nullToolContext = ReflectionTestUtils.invokeMethod(
+                manager, "toolContextOf", nullContextPrompt);
+        Map<String, Object> nonToolContext = ReflectionTestUtils.invokeMethod(
+                manager, "toolContextOf", nonToolPrompt);
+        assertThat(nullToolContext).isEqualTo(Map.of());
+        assertThat(nonToolContext).isEqualTo(Map.of());
+        Object replyLocale = ReflectionTestUtils.invokeMethod(manager, "replyLocaleOf", nullContextPrompt);
+        assertThat(replyLocale).isNull();
+    }
 }

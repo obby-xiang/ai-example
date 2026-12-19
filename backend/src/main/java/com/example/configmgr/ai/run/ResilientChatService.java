@@ -2358,6 +2358,30 @@ public class ResilientChatService {
         return false;
     }
 
+    private abstract static class TimelineCompletionException extends RuntimeException {
+        private TimelineCompletionException(String message) {
+            super(message);
+        }
+    }
+
+    private static final class TimelineEmitterUnavailableException extends TimelineCompletionException {
+        private TimelineEmitterUnavailableException(String runId) {
+            super("Terminal transcript emitter unavailable runId=" + runId);
+        }
+    }
+
+    private static final class TimelineEntriesUnresolvedException extends TimelineCompletionException {
+        private TimelineEntriesUnresolvedException(String runId) {
+            super("Terminal transcript entries unresolved runId=" + runId);
+        }
+    }
+
+    private static final class TimelineToolSegmentsUnlinkedException extends TimelineCompletionException {
+        private TimelineToolSegmentsUnlinkedException(String runId) {
+            super("Terminal transcript tool segments unlinked runId=" + runId);
+        }
+    }
+
     private static final class NonRetryableTranscriptException extends RuntimeException {
         private final String errorCode;
 
@@ -4045,8 +4069,9 @@ public class ResilientChatService {
             if (forceEmitter) {
                 logTerminalRecoveryFailure(runId, "entry_unresolved",
                         entries.isEmpty() ? null : entries.getFirst().entryId(), entries.size());
+                throw new TimelineEmitterUnavailableException(runId);
             }
-            return forceEmitter ? null : entries;
+            return entries;
         }
         if (terminalAttempt || forceEmitter) {
             entries = withRecoveredFinalAssistant(snapshot, entries, out);
@@ -4059,7 +4084,7 @@ public class ResilientChatService {
         Optional<AssistantToolSegments> toolSegments = populateAssistantSegments(out, entries, correctionActive,
                 correctionEvidence, forceEmitter, new PersistedEntryLookup(snapshot));
         if (toolSegments.isEmpty()) {
-            return null;
+            throw new TimelineEntriesUnresolvedException(runId);
         }
         if (!isToolSegmentsLinked(entries, toolSegments.get().segments())) {
             if (forceEmitter) {
@@ -4067,7 +4092,7 @@ public class ResilientChatService {
                         .map(TranscriptEntry::entryId).findFirst().orElse(null);
                 logTerminalRecoveryFailure(runId, "entry_unresolved", entryId, 1);
             }
-            return null;
+            throw new TimelineToolSegmentsUnlinkedException(runId);
         }
         return entries;
     }
@@ -4515,9 +4540,6 @@ public class ResilientChatService {
         String runId = snapshot.getRunId();
         List<TranscriptEntry> entries = buildTerminalEntries(runId, snapshot, history, true);
         entries = completeTimeline(runId, snapshot, entries, false, true);
-        if (entries == null) {
-            return new TerminalTranscriptRecovery(true, false);
-        }
         EntryReconciliation reconciliation = reconcileTerminalEntries(snapshot.getSessionId(), snapshot, entries);
         if (reconciliation == null) {
             return terminalRecoveryFailure(snapshot, "reconcile_failed", null, entries.size());
@@ -4920,10 +4942,13 @@ public class ResilientChatService {
             flushReasoningTail(snapshot);
             List<TranscriptEntry> entries = buildTerminalEntries(runId, snapshot, history, includeLastAssistant);
             entries = completeTimeline(runId, snapshot, entries, terminalAttempt);
-            if (entries == null) {
-                return isNonRetryableTranscriptFailure(terminalAttempt, ErrorCodes.AI_TRANSCRIPT_INCOMPLETE);
-            }
             return isTerminalEntriesAppended(runId, sessionId, snapshot, entries, outcomeOverride, unconfirmed, terminalAttempt);
+        } catch (TimelineCompletionException ex) {
+            if (terminalAttempt) {
+                return isNonRetryableTranscriptFailure(true, ErrorCodes.AI_TRANSCRIPT_INCOMPLETE);
+            }
+            log.warn("transcript terminal write failed runId={}", runId, ex);
+            return false;
         } catch (RuntimeException ex) {
             if (terminalAttempt) {
                 throw ex;

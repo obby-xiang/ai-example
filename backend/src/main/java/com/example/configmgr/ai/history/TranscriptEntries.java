@@ -401,7 +401,7 @@ public final class TranscriptEntries {
             state.put("userTextArgs", userTextArgs);
         }
         Map<String, Object> preflight = displayPreflight(pending.getPreflight());
-        if (preflight != null) {
+        if (MapUtils.isNotEmpty(preflight)) {
             state.put("preflight", preflight);
         }
     }
@@ -488,8 +488,8 @@ public final class TranscriptEntries {
     /**
      * 预检报告 → 展示摘要（白名单 {@link #PREFLIGHT_DISPLAY_KEYS}）。
      *
-     * <p>没有 target（渲染不出业务标题）或白名单全空 ⇒ {@code null}：不写空键，旧载荷语义不变
-     * （前端"没有就不显示预检区"，卡头回落工具名）。
+     * <p>没有 target（渲染不出业务标题）或白名单全空 ⇒ 空 Map：调用方只在非空时写入预检键，
+     * 不写空键，旧载荷语义不变（前端"没有就不显示预检区"，卡头回落工具名）。
      *
      * <p>同一份摘要有两个出口：展示历史（{@code toolCallStates.preflight}）与
      * {@code tool_result} 帧（刷新恢复的全量帧重放会跳过已决工具的 {@code suspended}/
@@ -498,7 +498,7 @@ public final class TranscriptEntries {
      */
     public static Map<String, Object> displayPreflight(Map<String, Object> preflight) {
         if (MapUtils.isEmpty(preflight) || !hasDisplayValue(preflight.get("target"))) {
-            return null;
+            return Map.of();
         }
         Map<String, Object> out = new LinkedHashMap<>();
         for (String key : PREFLIGHT_DISPLAY_KEYS) {
@@ -507,7 +507,7 @@ public final class TranscriptEntries {
                 out.put(key, value);
             }
         }
-        return MapUtils.isEmpty(out) ? null : out;
+        return out;
     }
 
     /**
@@ -565,7 +565,7 @@ public final class TranscriptEntries {
         Map<String, Object> current = asMap(newerState.get("preflight"));
         if (current == MISSING_MAP) {
             Map<String, Object> carried = displayPreflight(older);
-            if (carried != null) {
+            if (MapUtils.isNotEmpty(carried)) {
                 newerState.put("preflight", carried);
             }
             return newerState;

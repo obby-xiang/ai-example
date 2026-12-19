@@ -983,10 +983,11 @@ public class ToolPreflightService {
 
     private String summarizeConditionValue(String label, String operator, String operatorLabel,
                                            JsonNode valueNode, boolean english) {
-        List<String> values = conditionValues(valueNode);
-        if (CollectionUtils.isEmpty(values)) {
+        if (!(conditionValues(valueNode) instanceof ConditionValueResult.Values parsed)
+                || CollectionUtils.isEmpty(parsed.values())) {
             return null;
         }
+        List<String> values = parsed.values();
         String joined = StringUtils.join(values, english ? ", " : "、");
         if ("EQ".equals(operator) || "IN".equals(operator)) {
             return label + (english ? ": " : "：") + joined;
@@ -1040,23 +1041,35 @@ public class ToolPreflightService {
         return null;
     }
 
-    private static List<String> conditionValues(JsonNode valueNode) {
+    private sealed interface ConditionValueResult
+            permits ConditionValueResult.Values, ConditionValueResult.Invalid {
+        record Values(List<String> values) implements ConditionValueResult {
+        }
+
+        record Invalid() implements ConditionValueResult {
+        }
+    }
+
+    private static ConditionValueResult conditionValues(JsonNode valueNode) {
         if (valueNode == null || valueNode.isNull()) {
-            return List.of();
+            return new ConditionValueResult.Values(List.of());
         }
         if (valueNode.isArray()) {
             List<String> values = new ArrayList<>(valueNode.size());
             for (JsonNode item : valueNode) {
                 String value = scalarText(item);
                 if (StringUtils.isEmpty(value)) {
-                    return null;
+                    return new ConditionValueResult.Invalid();
                 }
                 values.add(value);
             }
-            return values;
+            return new ConditionValueResult.Values(values);
         }
         String value = scalarText(valueNode);
-        return value == null ? null : value.isEmpty() ? List.of() : List.of(value);
+        if (value == null) {
+            return new ConditionValueResult.Invalid();
+        }
+        return new ConditionValueResult.Values(value.isEmpty() ? List.of() : List.of(value));
     }
 
     private static String scalarText(JsonNode node) {
@@ -1459,10 +1472,12 @@ public class ToolPreflightService {
         if (StringUtils.isBlank(condition.getKey())) {
             return null;
         }
-        List<String> values = conditionValues(AiJsonUtils.OBJECT_MAPPER.valueToTree(condition.getValue()));
-        if (CollectionUtils.isEmpty(values)) {
+        if (!(conditionValues(AiJsonUtils.OBJECT_MAPPER.valueToTree(condition.getValue()))
+                instanceof ConditionValueResult.Values parsed)
+                || CollectionUtils.isEmpty(parsed.values())) {
             return null;
         }
+        List<String> values = parsed.values();
         ObjectNode entry = AiJsonUtils.OBJECT_MAPPER.createObjectNode();
         entry.put("fieldCode", condition.getKey());
         entry.put("operator", values.size() > 1 ? "IN" : "EQ");
