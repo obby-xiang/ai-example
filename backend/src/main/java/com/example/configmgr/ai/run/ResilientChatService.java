@@ -1355,7 +1355,8 @@ public class ResilientChatService {
         Flux<ChatResponse> stream = state.attemptStream.apply(state.attempt, state.retryHistory);
         round.subscription = stream
                 .subscribe(response -> {
-                    try (RunContextScope.Scope ignored = RunContextScope.open(state.upstreamIdentity)) {
+                    try (RunContextScope.Scope ignored = RunContextScope.open(
+                            state.upstreamContext.identity(), state.upstreamContext.language())) {
                         round.watchdog.onUpstreamEvent();
                         consume(response, state.out, round.accumulator, state.turnTextBody);
                     }
@@ -1557,7 +1558,7 @@ public class ResilientChatService {
         private final SpToolCallingManager.TurnTextCapture turnTextBody;
         private final AttemptStreamFactory attemptStream;
         private final AiProperties.Resilience config = ResilientChatService.this.properties.getResilience();
-        private final TenantUser upstreamIdentity = RequestContextUtils.currentOrNull();
+        private final RequestContext upstreamContext = RequestContextUtils.snapshot();
         private final int maxAttempts = Math.max(1, this.config.getMaxAttempts());
         private Long retryAfterMs;
         private Optional<RetryHistory> retryHistory = Optional.empty();
@@ -6059,7 +6060,7 @@ public class ResilientChatService {
         if (StringUtils.isEmpty(reasoning)) {
             return;
         }
-        try (RunContextScope.Scope ignored = RunContextScope.open(state.upstreamIdentity)) {
+        try (RunContextScope.Scope ignored = RunContextScope.open(state.upstreamContext.identity())) {
             RunSnapshot snapshot = this.store.get(state.runId);
             if (snapshot == null || !RunSnapshot.SUSPENDED.equals(snapshot.getStatus())) {
                 return;

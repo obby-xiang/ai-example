@@ -2380,6 +2380,67 @@
           "reason": "逐 hunk 核对并精确暂存：冻结 DIFF.patch sha256 5d49bdf7...（1 生产 3 hunk 9+/2-）与 TEST-DIFF.patch sha256 e1456dd6...（2 测试 7 hunk 144+/12-）经 git apply --cached --check/apply EXIT 0，暂存恰 3 文件，git diff --cached --check EXIT 0，staged 生产/测试 diff 与冻结补丁 cmp 逐字节一致，无 foreign hunk；v4 covered 仅 SpToolCallingManager.java，2 测试与 ledger 排除；新指纹 sha256:002343e5... 未在 ledger/历史归档出现，未复用。独立审查：DEEPSEEK-REVIEW（agent-1731）APPROVED（SPEC/QUALITY PASS、0/0/0），K31-REVIEW（agent-2002）APPROVED（SPEC/QUALITY PASS、0/0/1 非阻断文档计数勘误）。证据：先红 01/01b/01c（最终 01c 19 tests/4F/1E）；绿 02 26 tests/0F/0E/0S BUILD SUCCESS（真实编译 393 生产源+911 测试源）；04-compile BUILD SUCCESS、05-checkstyle 0、06-pmd BUILD SUCCESS、IDEA Reformat ok；03 相邻 88 tests/36F/20E 为 batch-a 既有断言失败与子集 setUp 缺身份顺序依赖，未基线隔离复跑且不宣称全量零回归。真实 pre-commit 本次提交执行；提交后干净 git archive HEAD 副本回归另写 batch-c1/COMMIT.md、REGRESSION.md 与 commit-logs/regression-logs；全量套件/前端/服务/真实模型/Redis Cluster/DB/压测/IDEA Inspect/package/clean/CI 均 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:8208a5e6b3610cd4698fbac7b6e87848d037bf40f355d16bb0c46675aeb643bd",
+      "status": "reviewed",
+      "reason": "V4 批次C2 Flux 完整上下文快照提交门禁（执行者 agent-1734 / DeepSeek/deepseek-flash）：2026-12-19 同日追加第 26 条记录（现有 25 条 2026-12-19 记录为父逻辑历史严格前缀；archiveIndex 保持 32 条、最后为 2026-12-18 count=22，历史归档字节未改，同日无需新增归档，归档索引与目录一致性由 v4 门禁校验）。实际提交仓库 main HEAD=origin/main=630a0a97d36599b06dac7c314abb064a7a8d985d；C2 施工 worktree 基线 f51b61cec7d0f03b2eaeff818fef816031757306（ResilientChatService.java 在 f51b61ce..630a0a97 无变化，补丁 clean 应用）。严格使用 git apply --cached 精确应用冻结产物 DIFF.patch（sha256 4b3686abba9ee54cc3179beaf09458435bb242ff9bbb2480808b5bc4788a2c0f；1 生产文件 3 hunk、4 insertions/3 deletions）并单独暂存新增测试：新增测试源自主仓 C2 worktree 未跟踪文件 ResilientChatServiceFluxContextSnapshotTest.java（309 行，sha256 f7ea243982c01f60ee89be0ddb40bbc4dba378e5bd820f9ebec390105ed4c69e），经 git hash-object -w 得到 blob dba49446265fe904e841331c550cc60fbd8f402e 后 git update-index --add --cacheinfo 100644 单独加入 index，暂存 blob 与源文件 cmp 逐字节一致；DIFF.stat sha256 d1ab3771a6572ec9ae2a67e1617bbad0a0e6a5a626f86fd842b4fa3cc697dff4，00-whitelist.txt sha256 3ad5ea65b2658df4675bede64048a3fa527916f0f759cbbe5c9a318ba141068a。git apply --cached --check 与 git apply --cached 均 EXIT 0；暂存恰为 2 文件（1 生产 + 1 测试），git diff --cached --check EXIT 0；暂存生产 diff 与 DIFF.patch cmp 逐字节一致，暂存测试 diff 为单新增文件 309 insertions/0 deletions，无 foreign hunk；未修改实现、测试或方案，未夹带主仓工作树既有脏文件，未派生子 agent。v4 covered 为 1 个生产文件（backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java），1 个 backend/src/test 测试按 v4 排除、ledger 自身排除；新指纹 sha256:8208a5e6b3610cd4698fbac7b6e87848d037bf40f355d16bb0c46675aeb643bd 由最终暂存计算，当前 ledger 与全部历史归档不含该指纹，未复用。specChanges 逐项列明 AttemptLoopState 以 RequestContextUtils.snapshot() 保存 driver 线程完整身份+语言快照、subscribeAndAwait 回调以快照身份+语言建立 RunContextScope 并在正常/异常/取消出口恢复上游线程原有完整上下文、restoreParkedReasoning 仅机械替换为 upstreamContext.identity() 保持非 Flux 路径原语义三项功能逻辑变化。独立审查证据：DEEPSEEK-REVIEW.md（agent-1731）总体/SPEC/QUALITY 全部 APPROVED（Critical/Important/Minor=0）；K31-REVIEW.md（agent-2004）APPROVED（SPEC_PASS=PASS、QUALITY_PASS=PASS、Critical/Important/Minor=0）。测试与门禁证据：先红 logs/01-red-before-implementation.log 3 tests/3 failures/0 errors/0 skipped（三例均期望提交侧 EN 实际继承上游 ZH；01-red-setup-fixture.log 为夹具初稿缺身份 3 errors 已披露修正）；绿 logs/02-green-new-test.log 3/0/0/0 BUILD SUCCESS（真实编译 393 生产源+912 测试源）；logs/04-green-direct.log 7 类 81 tests/0F/0E/0S BUILD SUCCESS（含新测试 3 项）；logs/03-green-direct.log 14 类 113 tests/7F/18E 的 23 个唯一失败 ID 经与 batch-a 基线对照同名同原因无新增且隔离日志 04-isolated-memory-write/park 复现，不宣称扩大集全绿；logs/05-compile.log BUILD SUCCESS、logs/06-checkstyle.log 0 violations、logs/07-pmd.log BUILD SUCCESS 0 违规；生产文件 IDEA Reformat 返回 ok，测试未格式化按 v4 排除；git diff --check 通过。真实 pre-commit 在本次提交执行；提交后干净 git archive HEAD 副本的 7 类 81 项直接测试、编译/Checkstyle/PMD 回归结果另写 batch-c2/COMMIT.md、REGRESSION.md 与 commit-logs/regression-logs，以上未执行前不写成已通过；全量套件/前端/服务/真实模型/Redis Cluster/DB/压测/IDEA Inspect/package/clean/CI 均 NOT_RUN。",
+      "reviewedAt": "2026-12-19T21:07:46+08:00",
+      "reviewer": "agent-1734 / DeepSeek/deepseek-flash（提交门禁执行者；独立 DeepSeek 复审 agent-1731 DEEPSEEK-REVIEW APPROVED；独立 K3.1 Pro 终审 agent-2004 K31-REVIEW APPROVED，Critical/Important/Minor=0）",
+      "specChanges": [
+        {
+          "change": "ResilientChatService.AttemptLoopState 将 private final TenantUser upstreamIdentity = RequestContextUtils.currentOrNull() 改为 private final RequestContext upstreamContext = RequestContextUtils.snapshot()，在 driver 线程构造状态时同时捕获完整身份与当前有效语言（无上下文语言归一 ZH）；restoreParkedReasoning 处仅机械替换为 RunContextScope.open(state.upstreamContext.identity())。",
+          "reason": "PLAN-V2 §5/§6/§7 与 C2 批准方案要求 Flux 上游回调运行在 Reactor/上游线程时必须保存 driver 线程提交侧完整 RequestContext，不能只回放身份或依赖上游线程语言；非 Flux 的 restoreParkedReasoning 路径保持原有仅按身份建 scope 的语义。",
+          "impact": "影响 Flux 回调可见的提交侧身份与语言来源及 restoreParkedReasoning 字段引用；restoreParkedReasoning 单参 open 的身份/语言继承语义、park 快照读取、reasoning 回填、store.save 守卫与异常 WARN 路径不变，无新增持久化字段或协议字段。"
+        },
+        {
+          "change": "ResilientChatService.subscribeAndAwait 的 stream.subscribe 回调由 RunContextScope.open(state.upstreamIdentity) 改为 RunContextScope.open(state.upstreamContext.identity(), state.upstreamContext.language())，包裹原 round.watchdog.onUpstreamEvent() 与 consume(...)；正常完成、上游异常与取消（StreamViolationException.CANCELLED）出口均经同一 try-with-resources 关闭并恢复上游线程进入前原有完整身份+语言上下文。",
+          "reason": "PLAN-V2 §5/§7 与 C2 批准方案要求同一 run 的流式回调使用提交侧完整快照，上游池线程预置相反身份/语言不得覆盖，且退出不得把提交侧上下文泄漏给后续任务。",
+          "impact": "影响 Flux onNext 回调及其退出恢复时的活动 RequestContext；文本/推理分片内容与顺序、watchdog 计数、累加器、出帧、重试/失败/取消状态机、终帧、attemptStream 工厂与线程池配置均不变，驱动线程提交上下文保持不变。"
+        },
+        {
+          "change": "RestoreParkedReasoning（restoreParkedReasoning 方法）中旧 upstreamIdentity 引用随字段重命名为 upstreamContext，但继续调用单参 RunContextScope.open(state.upstreamContext.identity())，不改为提交侧语言作用域；快照读取、reasoning 回填、保存守卫和异常处理保持原样。",
+          "reason": "C2 功能逻辑变化清单明确仅 Flux 回调使用完整快照，非 Flux 的 park reasoning 恢复路径保持机械语义一致，避免夹带规格外语言行为变化。",
+          "impact": "影响仅限字段访问名替换；该路径的语言继承当前线程、空身份走既有 denied()、快照读取与 store.save 守卫语义保持不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核（staged 3 hunk，4+/3-，与冻结 DIFF.patch 逐字节一致）：@1355 subscribeAndAwait 回调改为 RunContextScope.open(state.upstreamContext.identity(), state.upstreamContext.language()) 包裹原 watchdog 与 consume；@1558 AttemptLoopState 字段改为 private final RequestContext upstreamContext = RequestContextUtils.snapshot()；@6059 restoreParkedReasoning 仅机械替换为 upstreamContext.identity() 单参 open。未改消费/出帧/重试/状态机/线程池/attemptStream 工厂/park 守卫/异常 WARN，未新增持久化字段或依赖；未改其他生产文件；生产文件 IDEA Reformat 返回 ok，真实编译 BUILD SUCCESS，Checkstyle 0 violations，PMD BUILD SUCCESS 0 违规，证据见 batch-c2/IMPLEMENTATION.md 与 logs/01-07。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "生产 diff 复用既有不可变 RequestContext record、RequestContextUtils.snapshot() 完整上下文捕获、两参/单参 RunContextScope.open 与 RequestContextUtils.SafeCloseable 恢复机制；未新增或升级依赖、库、ObjectMapper、线程池、存储或工具类，未新增手写上下文 Map/ThreadLocal 替代公共能力。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "仅 3 处最小 hunk：字段由 TenantUser upstreamIdentity 改为 RequestContext upstreamContext，回调作用域改传 identity() 与 language()，restoreParkedReasoning 机械替换引用；未新增方法/类、废弃 API、Boolean 三态误用、空 catch 或超长/高复杂度逻辑；生产文件已执行 IDEA Reformat 返回 ok，编译 BUILD SUCCESS、Checkstyle 0 violations、PMD 0 违规。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "未新增 catch、日志或异常出口，未改变既有异常分类、WARN 记录与可观测性；上游异常/取消仍沿既有 Reactor 错误路径传播，try-with-resources 保证异常出口也恢复上游线程旧上下文，不吞异常、不静默降级、不打印敏感信息。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批仅调整 ResilientChatService 内部 Flux 回调与 AttemptLoopState 的 RequestContext 作用域参数，未修改任何用户可见文案、前端组件、页面结构、确认卡、SSE 帧内容、i18n 资源键或 ToC 交互流程；静默恢复与错误可观测语义保持。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "在 driver 线程捕获不可变 RequestContext 快照，在 Reactor/上游线程的 onNext 回调建立作用域并在正常/异常/取消三出口恢复上游线程旧上下文，避免跨线程身份/语言污染与泄漏；未改 Redis 键/TTL/Lua/Cluster、租约/fence、重试预算、线程池容量或持久化字段，快照仍为 driver 提交侧唯一来源且不引入跨请求本地事实源。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批未修改 UTF-8 增量解码、代理对/字素簇截断、SSE 帧解析/序列化或 JSON 文本切分；仅包裹既有 consume(response, state.out, round.accumulator, state.turnTextBody) 的上下文作用域，流式分片内容与顺序不变，无字符串截断或二次转码。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 核对并精确暂存：冻结 DIFF.patch sha256 4b3686ab...（1 生产 3 hunk 4+/3-，sha256 与 DIFF.stat 一致）经 git apply --cached --check/apply EXIT 0；新增测试源 sha256 f7ea2439...（309 行）经 git hash-object -w + update-index 单独暂存为 blob dba49446...，暂存 blob 与源文件 cmp 逐字节一致；暂存恰 2 文件（1 生产 + 1 测试），git diff --cached --check EXIT 0，暂存生产 diff 与冻结补丁逐字节一致，无 foreign hunk；v4 covered 仅 ResilientChatService.java，测试与 ledger 排除；新指纹 sha256:8208a5e6... 未在 ledger/历史归档出现，未复用。独立审查：DEEPSEEK-REVIEW（agent-1731）APPROVED（SPEC/QUALITY PASS、0/0/0），K31-REVIEW（agent-2004）APPROVED（SPEC/QUALITY PASS、0/0/0）。证据：先红 01 3/3F/0E、01 夹具初稿 3 errors 已披露修正；绿 02 3/0/0/0 BUILD SUCCESS（真实编译 393 生产源+912 测试源）；04 直接 7 类 81 tests/0F/0E/0S；03 扩大 14 类 113 tests/7F/18E 的 23 个唯一失败 ID 与 batch-a 基线一致且隔离日志复现，不宣称扩大集全绿；05-compile BUILD SUCCESS、06-checkstyle 0、07-pmd BUILD SUCCESS 0 违规、IDEA Reformat ok。真实 pre-commit 本次提交执行；提交后干净 git archive HEAD 副本的 7 类 81 项直接测试、编译/Checkstyle/PMD 回归另写 COMMIT.md/REGRESSION.md 与 regression-logs；全量套件/前端/服务/真实模型/Redis Cluster/DB/压测/IDEA Inspect/package/clean/CI 均 NOT_RUN。"
+        }
+      }
     }
   ]
 }
