@@ -1540,6 +1540,82 @@
           "reason": "逐 hunk 复核最终暂存 3 文件+ledger：git apply --cached --check/apply EXIT 0，暂存 3 文件 diff 与 DIFF.patch 逐字节一致（3 files changed, 453 insertions(+), 49 deletions(-)），git diff --cached --check EXIT 0，v4 covered 仅 RedisFrameStore.java 1 个生产文件（blob f6de08a5）而 2 测试排除，specChanges 逐项 RF-01–RF-08，最终指纹 sha256:31a4d8c9... 由最终暂存计算且不等于父历史旧指纹 sha256:f2291...；既有批准证据：修复前新增 2 个 JSON null 测试先红 2 失败，修复后 13 个新增测试全过，15 类 final 172 项 32F/8E 非全绿且 40 个失败 ID 与 baseline 逐项一致（diff 为空）；编译 BUILD SUCCESS、Checkstyle 0 violations、PMD logs/20-21 BUILD SUCCESS 且 pmd-compliance.xml 0 violation，IDEA Reformat ok 测试未格式化；独立 DEEPSEEK-REVIEW-3 与 K31-REVIEW-3 APPROVED（Critical/Important=0，Minor=3 非阻断）；提交门禁实际执行 check-d6-sync 与真实 pre-commit；提交后回归在干净 git archive HEAD 副本另行记录 REGRESSION.md，前端/E2E/后端全量/真实服务/模型/Redis集成/压测等 NOT_RUN 边界如实保留。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:8f4a9cf2e218c1307cca3799cd8a6353c1eecd964d3166488816f51319dd6c24",
+      "status": "reviewed",
+      "reason": "国际化第 2 步 HTTP 语言适配器提交门禁：2026-12-19 同日追加第 16 条记录（现有 15 条 2026-12-19 记录为父逻辑历史严格前缀；archiveIndex 保持 32 条、最后为 2026-12-18 count=22，历史归档字节未改，同日无需新增归档，归档索引与目录一致性由 v4 门禁校验）。实际提交仓库 main HEAD=origin/main=87fe4de4140b7c2357a4d1c57145764d98cfaf84；仅使用冻结批准产物 step2-http-adapter/DIFF.patch（sha256 92689b45b60015645eccec4ef46756fb168d7295ee83601a74131a34cbef2b1f）与 DIFF.stat（sha256 6587c79df3d749758fc4c744991db8a08b43b40d0cd3b70f251c1fb41ebb81aa；4 files changed, 548 insertions(+), 30 deletions(-)），未读取 locale-context worktree 当前第 3 步增量，未手改实现/测试/方案。git apply --cached --check EXIT 0、git apply --cached EXIT 0；暂存恰为 4 个白名单文件（3 生产：GlobalExceptionHandler.java、新增 RequestLocaleAdapter.java、WebConfig.java；1 测试：新增 RequestLocaleAdapterTest.java），共 8 hunk，git diff --cached --check EXIT 0；未混入第 1 步 57 文件、第 3 步或 foreign hunk。暂存 diff 与冻结 DIFF.patch 仅 WebConfig hunk 元数据两行差异（index 旧/新 blob 与 hunk 行号随 HEAD 从 fed28f8 前进到 87fe4de4 偏移，change/context 正文完全一致；commit-logs/02-patch-metadata.diff 仅 2 行）。v4 covered 仅 3 个生产文件（GlobalExceptionHandler.java blob 45550ff9、RequestLocaleAdapter.java blob bd38a999、WebConfig.java blob f745b4fa），RequestLocaleAdapterTest.java 按 backend/src/test 排除；ledger 自身排除；新指纹 sha256:8f4a9cf2e218c1307cca3799cd8a6353c1eecd964d3166488816f51319dd6c24 由当前最终暂存计算，当前 ledger 与父历史 grep 无该指纹，未复用旧指纹。功能逻辑变化清单 4 项（specChanges 逐项对应）：普通 MVC /api/** 请求将 LocaleContextHolder 经 RequestContext.normalizeLanguage 映射写入 RequestContextUtils 并保留身份、关闭恢复完整旧上下文；SSE/async dispatch 每次 preHandle 新建句柄、初始线程 afterConcurrentHandlingStarted 先 remove 再 close、后续 dispatch 不复用旧句柄且无跨线程 close；WebConfig.addInterceptors 只注册 new RequestLocaleAdapter().addPathPatterns(\"/api/**\")；GlobalExceptionHandler.handleWebFamily 与统一 respond 用 openLocaleContext 包裹（respondInLocale 等价提取，handleWebFamily 调 respondInLocale 避免重复打开），404/405/415 等复用语言映射且状态码/错误码/405 Allow/415 Accept/406 无体/SSE 无体/problem+json/ErrorBodyFactory 签名与 TenantIdentityFilter 固定英文拒绝均不变。真实证据（既有批准日志，提交门禁未重跑测试/编译/PMD）：基线 11 类 92 项 2F/0E（logs/01-baseline-tests.log，失败 ID MessageSourceI18nSpringTest.chineseRequestKeepsCallerText、MessageSourceI18nSpringTest.unsupportedLocaleStillFallsBackToChineseDefault）；红灯 logs/02 编译失败与 logs/03 404/405/415 三项失败；绿灯 logs/04 RequestLocaleAdapterTest 12/12 且实际编译 393 main+902 test；最终 12 类 104 项 2F/0E（logs/05-final-direct-tests.log，RequestLocaleAdapterTest 12/12，失败 ID 与基线逐项一致、diff 为空）；编译 logs/06 BUILD SUCCESS（no-op，实际编译见 logs/04）；Checkstyle logs/07 0 violations；PMD 既有批准日志 logs/08-09（fed28f 基线 43 violations、pmd:check exit 1 非全绿，3 个生产文件 0 命中）；3 个生产文件 IDEA Reformat 记录 ok、测试未格式化；独立 DeepSeek 复审 DEEPSEEK-REVIEW.md APPROVED（agent-1734）与独立 K3.1 Pro 终审 K31-REVIEW.md APPROVED（agent-1991，Critical/Important=0、Minor=1 非阻断）；提交门禁实际执行 git apply --cached、check-d6-sync 与真实 pre-commit（commit-logs/）。提交后干净 git archive HEAD 副本回归另行写入 step2-http-adapter/REGRESSION.md。NOT_RUN（截至本条记录）：提交门禁未重跑测试/编译/PMD、提交后回归、前端/E2E、后端全量测试、真实 MVC/SSE/Reactor 生命周期、真实服务/模型/Redis/Cluster/DB、压测、IDEA Inspect、package/clean/CI。",
+      "reviewedAt": "2026-12-19T13:35:30+08:00",
+      "reviewer": "agent-1738 / DeepSeek/deepseek-flash（提交门禁执行者；独立 DeepSeek 复审 DEEPSEEK-REVIEW APPROVED；独立 K3.1 Pro 终审 agent-1991 K31-REVIEW APPROVED，Critical/Important=0、Minor=1 非阻断）",
+      "specChanges": [
+        {
+          "change": "新增 MVC RequestLocaleAdapter：preHandle 每次 dispatch 从 LocaleContextHolder.getLocale().toLanguageTag() 经 RequestContext.normalizeLanguage 映射为 ZH/EN，调用 RequestContextUtils.useContext(RequestContextUtils.currentOrNull(), language) 写入项目上下文并保存 SafeCloseable 到私有 request attribute；afterCompletion 先 remove 再 close，恢复进入前完整旧上下文（含原始缺失或显式无身份）。",
+          "reason": "按 FINAL-PLAN-V2 §4 将 MVC 已解析的 HTTP 语言写入项目运行上下文，作为唯一新增 HTTP 适配器，不新增 Accept-Language 解析、Cookie、参数或第二语言来源。",
+          "impact": "普通 /api/** 请求处理期间 RequestContextUtils.currentLocale() 反映 en*→EN、zh*/不支持→ZH，身份保持；处理结束后完整恢复旧上下文，无残留。既有 ErrorBodyFactory.requestLocale()/LocaleContextHolder 产文路径、响应状态码与文案规则本步不改。"
+        },
+        {
+          "change": "RequestLocaleAdapter 生命周期覆盖 SSE/async：afterConcurrentHandlingStarted 在初始请求线程关闭并移除本次句柄；后续 async dispatch 的 preHandle 创建新 SafeCloseable 句柄，不复用已关闭句柄；另一线程 dispatch 在自己的线程创建并关闭；afterCompletion 无句柄空操作。",
+          "reason": "避免异步 dispatch 跨线程复用/关闭句柄或残留上下文，保持 SafeCloseable 只能在创建线程关闭的契约。",
+          "impact": "初始 dispatch 结束即恢复其旧上下文并移除 attribute；后续 dispatch 使用独立新句柄并在其线程恢复；无跨线程关闭异常，原 SSE/控制器线程模型与帧逻辑不变。"
+        },
+        {
+          "change": "WebConfig.addInterceptors 注册 new RequestLocaleAdapter().addPathPatterns(\"/api/**\")。",
+          "reason": "将唯一 HTTP 语言适配器接入需要项目语言上下文的 MVC API 路径，不新增 Bean、构造器注入、Filter 或第二拦截器。",
+          "impact": "仅 /api/** 进入适配器；既有 CORS/SecurityHeaders/TenantIdentityFilter 注册与顺序、CORS 暴露头及其他路径行为不变。"
+        },
+        {
+          "change": "GlobalExceptionHandler.handleWebFamily 将原完整异常族逻辑包入 try (SafeCloseable ignored = RequestLocaleAdapter.openLocaleContext())，原 respond 调用改为已包裹的 respondInLocale；统一 respond(..., localizeByCode) 新开 openLocaleContext() 后委托等价提取的 respondInLocale。",
+          "reason": "使 404/405/415 等控制器前异常和其他统一错误出口复用同一 HTTP 语言映射与作用域恢复，避免重复打开作用域。",
+          "impact": "处理期间 RequestContextUtils.currentLocale() 与 HTTP 语言一致，结束恢复旧上下文；异常族映射、状态码、错误码、中文/英文文案规则、405 Allow/415 Accept 响应头、406 无体、SSE 无体、problem+json 形态、ErrorBodyFactory 签名和 TenantIdentityFilter 固定英文拒绝均不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/common/GlobalExceptionHandler.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核冻结补丁并精确暂存：3 hunk（import RequestContextUtils；handleWebFamily 主体包入 openLocaleContext 并改调 respondInLocale；统一 respond 包裹 openLocaleContext 后委托等价提取的 respondInLocale），未改异常族映射、状态码/错误码、文案规则、响应头、406/SSE 无体、problem+json 或 ErrorBodyFactory 签名；代码与冻结新增/修改 hunk 正文一致，IDEA Reformat 记录 ok。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/common/RequestLocaleAdapter.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核新增文件 56 行（1 hunk）：openLocaleContext 仅调用 RequestContext.normalizeLanguage(LocaleContextHolder.getLocale().toLanguageTag()) 后 useContext(currentOrNull, language)；preHandle 每次 dispatch 新建句柄存入私有 attribute；afterConcurrentHandlingStarted/afterCompletion 经 closeAndRemove 先 remove 再 close，无句柄空操作；未新增第二语言来源、解析器或线程；IDEA Reformat 记录 ok。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/config/WebConfig.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：仅新增 RequestLocaleAdapter/InterceptorRegistry import 与 addInterceptors 注册 new RequestLocaleAdapter().addPathPatterns(\"/api/**\")；未新增 Bean、Filter、拦截器或改动既有 CORS/SecurityHeaders/TenantIdentityFilter 注册顺序；当前 HEAD 的 WebConfig 与冻结基线差异仅导致 index/hunk 行号元数据偏移，change/context 正文一致；IDEA Reformat 记录 ok。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增或升级依赖、公共库或 mapper；仅复用既有 Spring AsyncHandlerInterceptor/LocaleContextHolder、项目 RequestContext.normalizeLanguage、RequestContextUtils 与 JDK try-with-resources，无自写语言解析器、q 值解析或第二语言来源。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "新增 RequestLocaleAdapter 名称/方法符合项目规范，openLocaleContext 为包内可见且被生产 GlobalExceptionHandler 消费，非无消费 API；未新增废弃 API；冻结 4 文件 8 hunk 与白名单一致，生产文件 IDEA Reformat 记录 ok、测试未格式化；审批日志 Checkstyle 0 violations。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "未新增 catch、日志或异常出口，未吞异常或改变既有 WARN/DEBUG 内容；afterCompletion/afterConcurrentHandlingStarted 无句柄空操作是生命周期明确空操作；GlobalExceptionHandler 保留 try-with-resources 关闭与原有异常族处理，所有错误响应仍走现有统一出口。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "未改前端组件、交互、卡片、错误文案文本或 i18n 资源键；仅将 HTTP 已解析语言映射到项目上下文，404/405/415 继续使用既有文案与状态码/响应头规则，无新增用户可见字段或交互变化。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "未改 Redis/Lua/TTL/数据库/队列/重试/状态机/持久化或前端协议；适配器只管理当前线程 RequestContext 作用域句柄，每次 dispatch 新句柄、初始线程关闭、另一线程自行创建与关闭，无静态共享状态或跨线程 close，不新增线程/池。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8/Unicode/字素/截断/SSE 帧结构或 JSON 字段解析；语言映射复用第 1 步 RequestContext.normalizeLanguage 字符串归一，不新增文本解析或序列化配置。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 核对冻结 DIFF.patch（4 文件 8 hunk，sha256 92689b45...）精确应用：git apply --cached --check/apply EXIT 0，暂存恰为 4 文件（548+/30-），staged diff 与冻结仅 WebConfig 两行 index/hunk 行号元数据因 HEAD 前进偏移、正文一致（commit-logs/02-patch-metadata.diff 20 行）；v4 covered 3 生产文件、1 测试排除，新指纹 sha256:8f4a9cf2... 未被父历史复用；既有批准日志：基线 92 项 2F、红灯 2 项/3 项失败、RequestLocaleAdapterTest 12/12、最终 12 类 104 项 2F/0E 且 2 个失败 ID 与基线一致、编译 BUILD SUCCESS/实际 393+902 源、Checkstyle 0、3 生产文件 PMD 0 命中（历史全仓 43 非全绿）；独立 DeepSeek 与 K3.1 Pro APPROVED（Critical/Important=0、Minor=1 非阻断）；提交门禁实际执行 check-d6-sync 与真实 pre-commit；提交后干净 HEAD 回归另见 REGRESSION.md。"
+        }
+      }
     }
   ]
 }

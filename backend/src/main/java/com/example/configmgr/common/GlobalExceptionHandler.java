@@ -1,6 +1,7 @@
 package com.example.configmgr.common;
 
 import com.example.configmgr.ai.form.FormOptionSourceUnavailableException;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.ConstraintViolationException;
@@ -245,37 +246,39 @@ public class GlobalExceptionHandler {
             ResponseStatusException.class
     })
     public ResponseEntity<?> handleWebFamily(Exception e, HttpServletRequest request, HttpServletResponse response) {
-        if (isStreamingResponse(response)) {
-            log.warn("Web exception on SSE response, JSON body skipped uri={}",
-                    request == null ? null : request.getRequestURI(), e);
-            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).build();
+        try (RequestContextUtils.SafeCloseable ignored = RequestLocaleAdapter.openLocaleContext()) {
+            if (isStreamingResponse(response)) {
+                log.warn("Web exception on SSE response, JSON body skipped uri={}",
+                        request == null ? null : request.getRequestURI(), e);
+                return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).build();
+            }
+            WebFamily family = familyOf(e);
+            if (family == null) {
+                return handleGeneral(e, request, response);
+            }
+            HttpStatus status = family.status();
+            String code = family.code();
+            String message = family.zhMessage();
+            boolean localizeByCode = true;
+            if (e instanceof ResponseStatusException statusException) {
+                HttpStatus resolved = HttpStatus.resolve(statusException.getStatusCode().value());
+                status = ObjectUtils.getIfNull(resolved, HttpStatus.INTERNAL_SERVER_ERROR);
+                code = codeOfStatus(status);
+                message = statusMessage(status, ErrorBodyFactory.requestLocale());
+                localizeByCode = false;
+            }
+            HttpHeaders headers = headersOf(e);
+            if (log.isDebugEnabled()) {
+                log.debug("Web exception mapped uri={} type={} status={} code={}",
+                        request == null ? null : request.getRequestURI(), e.getClass().getSimpleName(),
+                        status.value(), code, e);
+            }
+            if (status == HttpStatus.NOT_ACCEPTABLE) {
+                // 不能再写 JSON 体（客户端不接受），否则二次协商失败
+                return ResponseEntity.status(status).headers(headers).build();
+            }
+            return respondInLocale(status, code, message, null, request, headers, localizeByCode);
         }
-        WebFamily family = familyOf(e);
-        if (family == null) {
-            return handleGeneral(e, request, response);
-        }
-        HttpStatus status = family.status();
-        String code = family.code();
-        String message = family.zhMessage();
-        boolean localizeByCode = true;
-        if (e instanceof ResponseStatusException statusException) {
-            HttpStatus resolved = HttpStatus.resolve(statusException.getStatusCode().value());
-            status = ObjectUtils.getIfNull(resolved, HttpStatus.INTERNAL_SERVER_ERROR);
-            code = codeOfStatus(status);
-            message = statusMessage(status, ErrorBodyFactory.requestLocale());
-            localizeByCode = false;
-        }
-        HttpHeaders headers = headersOf(e);
-        if (log.isDebugEnabled()) {
-            log.debug("Web exception mapped uri={} type={} status={} code={}",
-                    request == null ? null : request.getRequestURI(), e.getClass().getSimpleName(),
-                    status.value(), code, e);
-        }
-        if (status == HttpStatus.NOT_ACCEPTABLE) {
-            // 不能再写 JSON 体（客户端不接受），否则二次协商失败
-            return ResponseEntity.status(status).headers(headers).build();
-        }
-        return respond(status, code, message, null, request, headers, localizeByCode);
     }
 
     /**
@@ -403,6 +406,14 @@ public class GlobalExceptionHandler {
      */
     private ResponseEntity<?> respond(HttpStatus status, String code, String message,
                                       Map<String, Object> args, HttpServletRequest request, HttpHeaders headers, boolean localizeByCode) {
+        try (RequestContextUtils.SafeCloseable ignored = RequestLocaleAdapter.openLocaleContext()) {
+            return respondInLocale(status, code, message, args, request, headers, localizeByCode);
+        }
+    }
+
+    private ResponseEntity<?> respondInLocale(HttpStatus status, String code, String message,
+                                              Map<String, Object> args, HttpServletRequest request, HttpHeaders headers,
+                                              boolean localizeByCode) {
         Locale locale = ErrorBodyFactory.requestLocale();
         if (isProblemJsonWanted(request)) {
             ProblemDetail problem = bodyFactory.problem(code, status, message, args,

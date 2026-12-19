@@ -2,6 +2,7 @@ package com.example.configmgr.config;
 
 import com.example.configmgr.ai.tenant.TenantIdentityFilter;
 import com.example.configmgr.ai.web.AiController;
+import com.example.configmgr.common.RequestLocaleAdapter;
 import com.google.common.net.InternetDomainName;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.ArrayUtils;
@@ -15,6 +16,7 @@ import org.springframework.core.Ordered;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 import org.springframework.web.filter.CorsFilter;
+import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
 import java.util.ArrayList;
@@ -162,5 +164,13 @@ public class WebConfig implements WebMvcConfigurer {
         registration.setOrder(Ordered.HIGHEST_PRECEDENCE + 20);
         registration.setName("tenantIdentityFilter");
         return registration;
+    }
+
+    /**
+     * 注册 HTTP 语言适配器，覆盖需要项目语言上下文的 MVC API 路径。
+     */
+    @Override
+    public void addInterceptors(InterceptorRegistry registry) {
+        registry.addInterceptor(new RequestLocaleAdapter()).addPathPatterns("/api/**");
     }
 }
