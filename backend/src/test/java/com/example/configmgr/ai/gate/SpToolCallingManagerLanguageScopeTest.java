@@ -15,8 +15,11 @@ import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolMeta;
+import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.ai.tool.ToolRegistry;
+import com.example.configmgr.ai.tool.ToolResultEnvelope;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
+import com.example.configmgr.common.ErrorCodes;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -50,7 +53,9 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.same;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -248,22 +253,101 @@ class SpToolCallingManagerLanguageScopeTest {
     }
 
     @Test
-    void noEnvelopePathInheritsCurrentLanguageWithoutSecondSource() throws Exception {
+    void noEnvelopePathUsesSnapshotRecordLanguageInsteadOfCurrentThreadLanguage() throws Exception {
         RunSnapshot snapshot = seedSnapshot(RESIDUAL_IDENTITY);
         preloadTimeoutWorker();
         this.manager = manager(null);
 
         try (RequestContextUtils.SafeCloseable outer =
-                RequestContextUtils.useContext(RESIDUAL_IDENTITY, RequestContext.EN)) {
+                RequestContextUtils.useContext(RESIDUAL_IDENTITY, RequestContext.ZH)) {
             this.manager.executeToolCalls(prompt(null, READ_TOOL, "{}"),
                     response(call("c-no-env", READ_TOOL, "{}")));
             assertThat(this.bodyIdentity.get()).isEqualTo(RESIDUAL_IDENTITY);
-            assertThat(this.bodyLanguage.get()).as("无信封只继承当前有效语言 EN").isEqualTo(RequestContext.EN);
             assertThat(RequestContextUtils.currentOrNull()).isEqualTo(RESIDUAL_IDENTITY);
-            assertThat(RequestContextUtils.currentLocale()).isEqualTo(RequestContext.EN);
+            assertThat(RequestContextUtils.currentLocale()).isEqualTo(RequestContext.ZH);
         }
+        assertThat(this.bodyLanguage.get())
+                .as("无信封时仍使用快照记录语言 EN，不回落当前线程 ZH")
+                .isEqualTo(RequestContext.EN);
         assertThat(probeTimeoutWorker()).isEqualTo(
                 new Observation(PRELOADED_TIMEOUT_IDENTITY, RequestContext.ZH));
+    }
+
+    @Test
+    void snapshotRecordLanguageWinsOverConflictingEnvelopeLanguage() {
+        RunSnapshot snapshot = seedSnapshot(RECORD_IDENTITY);
+        ToolExecutionEnvelope conflicting = envelopeWithLanguage(snapshot, RequestContext.ZH);
+        this.manager = manager(null);
+
+        try (RequestContextUtils.SafeCloseable outer =
+                RequestContextUtils.useContext(RECORD_IDENTITY, RequestContext.ZH)) {
+            this.manager.executeToolCalls(prompt(conflicting, READ_TOOL, "{}"),
+                    response(call("c-conflict", READ_TOOL, "{}")));
+            assertThat(RequestContextUtils.currentOrNull()).isEqualTo(RECORD_IDENTITY);
+            assertThat(RequestContextUtils.currentLocale()).isEqualTo(RequestContext.ZH);
+        }
+        assertThat(this.bodyIdentity.get()).isEqualTo(RECORD_IDENTITY);
+        assertThat(this.bodyLanguage.get())
+                .as("快照 EN 与信封 ZH 冲突时快照记录语言胜出")
+                .isEqualTo(RequestContext.EN);
+    }
+
+    @Test
+    void noRecordUsesMatchingEnvelopeLanguageThenCurrentLanguage() {
+        this.manager = manager(null);
+        ToolExecutionEnvelope envelope = new ToolExecutionEnvelope(RUN_ID, SESSION_ID,
+                RECORD_IDENTITY.tenantId(), RECORD_IDENTITY.userId(), null, null, null, null, 0, 0, 0L, 0,
+                1000L, "instance-test", 0L, Map.of(), true, RequestContext.EN);
+
+        try (RequestContextUtils.SafeCloseable outer =
+                RequestContextUtils.useContext(RESIDUAL_IDENTITY, RequestContext.ZH)) {
+            assertThat((String) ReflectionTestUtils.invokeMethod(SpToolCallingManager.class, "toolExecutionLanguage",
+                    null, envelope, RUN_ID)).as("无记录时匹配信封按信封语言 EN").isEqualTo(RequestContext.EN);
+            assertThat((String) ReflectionTestUtils.invokeMethod(SpToolCallingManager.class, "toolExecutionLanguage",
+                    null, envelope, "other-run")).as("信封 runId 不匹配时回落当前有效语言 ZH")
+                    .isEqualTo(RequestContext.ZH);
+            assertThat((String) ReflectionTestUtils.invokeMethod(SpToolCallingManager.class, "toolExecutionLanguage",
+                    null, null, RUN_ID)).as("无记录且无信封时回落当前有效语言 ZH").isEqualTo(RequestContext.ZH);
+        }
+        try (RequestContextUtils.SafeCloseable outer =
+                RequestContextUtils.useContext(RESIDUAL_IDENTITY, RequestContext.EN)) {
+            assertThat((String) ReflectionTestUtils.invokeMethod(SpToolCallingManager.class, "toolExecutionLanguage",
+                    null, null, RUN_ID)).as("无记录无信封时当前有效语言 EN").isEqualTo(RequestContext.EN);
+        }
+    }
+
+    @Test
+    void skippedUpstreamFailedMessageUsesRecordLanguageForPendingFrameAndModelBackfill() {
+        this.manager = manager(null);
+        PendingToolCall upstreamEn = upstream("Model endpoint", ErrorCodes.AI_PROVIDER_GONE);
+        PendingToolCall pendingEn = pending("c-skip-en");
+        ToolResponseMessage.ToolResponse responseEn;
+        try (RequestContextUtils.SafeCloseable ignored =
+                     RequestContextUtils.useContext(RECORD_IDENTITY, RequestContext.EN)) {
+            responseEn = this.manager.skipAsUpstreamFailed(RUN_ID, pendingEn, upstreamEn);
+        }
+        String expectedEn = "Not executed: upstream Model endpoint failed (" + ErrorCodes.AI_PROVIDER_GONE
+                + "), this call was skipped";
+        assertThat(pendingEn.getStatus()).isEqualTo(PendingToolCall.SKIPPED);
+        assertThat(pendingEn.getOutcome()).isEqualTo(ToolOutcome.SKIPPED.wire());
+        assertThat(pendingEn.getCode()).isEqualTo(ToolOutcome.CODE_UPSTREAM_FAILED);
+        assertThat(pendingEn.isExecuted()).isFalse();
+        assertThat(pendingEn.getResultText()).isEqualTo(expectedEn);
+        assertThat(ToolResultEnvelope.fromJson(responseEn.responseData()).message()).isEqualTo(expectedEn);
+        verify(this.emitter).toolResult(same(pendingEn), eq(false), eq(expectedEn));
+
+        PendingToolCall upstreamZh = upstream("模型端点", ErrorCodes.AI_PROVIDER_GONE);
+        PendingToolCall pendingZh = pending("c-skip-zh");
+        ToolResponseMessage.ToolResponse responseZh;
+        try (RequestContextUtils.SafeCloseable ignored =
+                     RequestContextUtils.useContext(RECORD_IDENTITY, RequestContext.ZH)) {
+            responseZh = this.manager.skipAsUpstreamFailed(RUN_ID, pendingZh, upstreamZh);
+        }
+        String expectedZh = "未执行：上游 模型端点 失败（" + ErrorCodes.AI_PROVIDER_GONE + "），本调用已跳过";
+        assertThat(pendingZh.getStatus()).isEqualTo(PendingToolCall.SKIPPED);
+        assertThat(pendingZh.getResultText()).isEqualTo(expectedZh);
+        assertThat(ToolResultEnvelope.fromJson(responseZh.responseData()).message()).isEqualTo(expectedZh);
+        verify(this.emitter).toolResult(same(pendingZh), eq(false), eq(expectedZh));
     }
 
     @Test
@@ -343,6 +427,33 @@ class SpToolCallingManagerLanguageScopeTest {
                 new TenantUser(snapshot.getTenantId(), snapshot.getUserId()), language)) {
             return ToolExecutionEnvelope.fromSnapshot(snapshot, 0L);
         }
+    }
+
+    private static ToolExecutionEnvelope envelopeWithLanguage(RunSnapshot snapshot, String language) {
+        return new ToolExecutionEnvelope(snapshot.getRunId(), snapshot.getSessionId(), snapshot.getTenantId(),
+                snapshot.getUserId(), snapshot.getProviderId(), snapshot.getModelId(), snapshot.getContext(),
+                snapshot.frozenParams(), snapshot.getRound(), snapshot.getToolSteps(), snapshot.getBudgetArmedAtMs(),
+                snapshot.getBudgetSkippedBatches(), snapshot.getCreatedAtMs(), snapshot.getCreatedBy(), 0L,
+                snapshot.getRequestExtraBody(), true, language);
+    }
+
+    private static PendingToolCall pending(String toolCallId) {
+        PendingToolCall pending = new PendingToolCall();
+        pending.setToolCallId(toolCallId);
+        pending.setName(FRONTEND_TOOL);
+        pending.setType("function");
+        pending.setArguments("{}");
+        pending.setKind(PendingToolCall.KIND_FRONTEND);
+        pending.setStatus(PendingToolCall.PENDING);
+        return pending;
+    }
+
+    private static PendingToolCall upstream(String name, String code) {
+        PendingToolCall upstream = new PendingToolCall();
+        upstream.setName(name);
+        upstream.setOutcome(ToolOutcome.FAILED.wire());
+        upstream.setCode(code);
+        return upstream;
     }
 
     private void preloadTimeoutWorker() throws Exception {

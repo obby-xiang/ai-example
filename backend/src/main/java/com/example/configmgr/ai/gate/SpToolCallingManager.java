@@ -31,6 +31,7 @@ import com.example.configmgr.ai.observe.SettlementObservationStore;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.CorrectionPrefixes;
 import com.example.configmgr.ai.run.PendingToolCall;
+import com.example.configmgr.ai.run.ReplyLanguage;
 import com.example.configmgr.ai.run.RunParkedException;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
@@ -865,14 +866,17 @@ public class SpToolCallingManager implements ToolCallingManager {
         // 两者都拿不到身份 ⇒ 空作用域，不伪造默认租户；下游按 fail-closed 处理。
         long tenantId = snapshot != null ? snapshot.getTenantId() : envelope == null ? 0L : envelope.tenantId();
         long userId = snapshot != null ? snapshot.getUserId() : envelope == null ? 0L : envelope.userId();
-        String language = toolExecutionLanguage(envelope, runId);
+        String language = toolExecutionLanguage(snapshot, envelope, runId);
         try (RunContextScope.Scope ignored =
                 RunContextScope.open(new TenantUser(tenantId, userId), language)) {
             return executeToolCallsResolved(prompt, chatResponse, runId, snapshot, assistant);
         }
     }
 
-    private static String toolExecutionLanguage(ToolExecutionEnvelope envelope, String runId) {
+    private static String toolExecutionLanguage(RunSnapshot snapshot, ToolExecutionEnvelope envelope, String runId) {
+        if (snapshot != null) {
+            return snapshot.getLanguage();
+        }
         return envelope != null && envelope.isForRun(runId)
                 ? envelope.language() : RequestContextUtils.currentLocale();
     }
@@ -2507,6 +2511,9 @@ public class SpToolCallingManager implements ToolCallingManager {
      */
     private static String skippedMessage(String upstreamName, String upstreamCode) {
         String code = StringUtils.defaultIfBlank(upstreamCode, ToolOutcome.CODE_TOOL_EXECUTION_FAILED);
+        if (ReplyLanguage.of(RequestContextUtils.currentLocale()).isEnglish()) {
+            return "Not executed: upstream " + upstreamName + " failed (" + code + "), this call was skipped";
+        }
         return "未执行：上游 " + upstreamName + " 失败（" + code + "），本调用已跳过";
     }
 

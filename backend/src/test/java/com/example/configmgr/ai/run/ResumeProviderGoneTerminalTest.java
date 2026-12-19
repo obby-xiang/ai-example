@@ -200,11 +200,11 @@ class ResumeProviderGoneTerminalTest {
 		ResumeService.ResumeResult result = this.service.resume(RUN_ID);
 
 		assertThat(result.outcome()).isEqualTo(ResumeService.Outcome.PROVIDER_GONE);
+		String expectedZhSkipped = "未执行：上游 模型端点 失败（" + ErrorCodes.AI_PROVIDER_GONE + "），本调用已跳过";
 		assertThat(this.store.pending(RUN_ID, "c-pending").getStatus()).isEqualTo(PendingToolCall.SKIPPED);
 		assertThat(this.store.pending(RUN_ID, "c-approved").getStatus()).isEqualTo(PendingToolCall.SKIPPED);
-		assertThat(this.store.pending(RUN_ID, "c-pending").getResultText()).contains(ErrorCodes.AI_PROVIDER_GONE)
-			.contains("模型端点");
-		assertThat(this.store.pending(RUN_ID, "c-approved").getResultText()).contains(ErrorCodes.AI_PROVIDER_GONE);
+		assertThat(this.store.pending(RUN_ID, "c-pending").getResultText()).isEqualTo(expectedZhSkipped);
+		assertThat(this.store.pending(RUN_ID, "c-approved").getResultText()).isEqualTo(expectedZhSkipped);
 		assertThat(this.store.pending(RUN_ID, "c-settled").getResultText()).isEqualTo("已有真实回执");
 		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.FAILED);
 		assertThat(lastArchivedFrame().get("code")).isEqualTo(ErrorCodes.AI_PROVIDER_GONE);
@@ -219,9 +219,16 @@ class ResumeProviderGoneTerminalTest {
 		assertThat(history).anySatisfy(message -> assertThat(message.getText()).isEqualTo("先处理工具，再回答"));
 		assertThat(history).filteredOn(org.springframework.ai.chat.messages.ToolResponseMessage.class::isInstance)
 			.singleElement()
-			.satisfies(message -> assertThat(((org.springframework.ai.chat.messages.ToolResponseMessage) message)
-					.getResponses()).hasSize(3)
-					.allSatisfy(response -> assertThat(response.responseData()).isNotBlank()));
+			.satisfies(message -> {
+				List<org.springframework.ai.chat.messages.ToolResponseMessage.ToolResponse> responses =
+						((org.springframework.ai.chat.messages.ToolResponseMessage) message).getResponses();
+				assertThat(responses).hasSize(3)
+					.allSatisfy(response -> assertThat(response.responseData()).isNotBlank());
+				assertThat(responses).filteredOn(response -> "c-pending".equals(response.id()))
+					.singleElement()
+					.satisfies(response -> assertThat(com.example.configmgr.ai.tool.ToolResultEnvelope
+							.fromJson(response.responseData()).message()).isEqualTo(expectedZhSkipped));
+			});
 	}
 
 	@Test
@@ -253,9 +260,23 @@ class ResumeProviderGoneTerminalTest {
 		RunSnapshot failed = this.store.get(RUN_ID);
 		assertThat(failed.getError()).isEqualTo("PROVIDER_GONE：" + failureMessage);
 		assertThat(lastArchivedFrame().get("message")).isEqualTo(failureMessage);
+		String expectedEnSkipped = "Not executed: upstream Model endpoint failed (" + ErrorCodes.AI_PROVIDER_GONE
+				+ "), this call was skipped";
 		assertThat(this.store.pending(RUN_ID, "c-pending").getResultText())
-			.as("EN 记录下的 skipped 上游显示名必须是 Model endpoint")
-			.contains("Model endpoint").doesNotContain("模型端点");
+			.as("EN 记录下的 skipped 文案、上游显示名与错误码均为英文直译")
+			.isEqualTo(expectedEnSkipped)
+			.doesNotContain("模型端点")
+			.doesNotContain("未执行");
+		List<org.springframework.ai.chat.messages.Message> history = this.codec.deserializeAll(
+				this.store.get(RUN_ID).getMessageJson());
+		assertThat(history).filteredOn(org.springframework.ai.chat.messages.ToolResponseMessage.class::isInstance)
+			.singleElement()
+			.satisfies(message -> assertThat(
+					((org.springframework.ai.chat.messages.ToolResponseMessage) message).getResponses())
+					.filteredOn(response -> "c-pending".equals(response.id()))
+					.singleElement()
+					.satisfies(response -> assertThat(com.example.configmgr.ai.tool.ToolResultEnvelope
+							.fromJson(response.responseData()).message()).isEqualTo(expectedEnSkipped)));
 		verify(this.chatService).failureHistory(any(RunSnapshot.class), any(), any(),
 				org.mockito.ArgumentMatchers.eq(ErrorCodes.AI_PROVIDER_GONE),
 				org.mockito.ArgumentMatchers.eq(failureMessage));

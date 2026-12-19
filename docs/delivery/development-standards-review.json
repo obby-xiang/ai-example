@@ -2324,6 +2324,62 @@
           "reason": "逐 hunk 核对并精确暂存：冻结 DIFF.patch sha256 088ef6ca...（1 生产 9 hunk 49+/3-，sha256 与 DIFF.stat 一致）与 TEST-DIFF.patch sha256 bf7c5598...（1 新增测试 489+/0-）经 git apply --cached --check/apply EXIT 0，暂存恰 2 文件，git diff --cached --check EXIT 0，staged 生产/测试 diff 与冻结补丁 cmp 逐字节一致，无 foreign hunk；v4 covered 仅 SseChatEmitter.java，测试与 ledger 排除；新指纹 sha256:8510a00c... 未在 ledger/历史归档出现，未复用。独立审查：DEEPSEEK-REVIEW（agent-1738）总体/SPEC/QUALITY 全部 APPROVED（0 Critical/0 Important/3 非阻塞 Minor），K31-REVIEW（agent-2003）APPROVED（0 Critical/0 Important/3 非阻塞 Minor）。证据：先红 01 10/3F/5E、01b 夹具修正后 10/4F/4E/2P；绿 02 10/0/0/0 BUILD SUCCESS（真实编译 393 生产源+912 测试源）；03 直接 26 类 202 tests/6F/1E/0S（新测试 10/10），7 个既有基线失败 ID 与 batch-a 基线同名同断言无新增；04-compile BUILD SUCCESS、05-checkstyle 0、06-pmd BUILD SUCCESS、IDEA Reformat ok。真实 pre-commit 本次提交执行；提交后干净 git archive HEAD 副本的 10 项测试、202 项直接测试、编译/Checkstyle/PMD 回归另写 COMMIT.md/REGRESSION.md 与 regression-logs；全量套件/前端/服务/真实模型/Redis Cluster/DB/压测/IDEA Inspect/package/clean/CI 均 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:002343e566deaeca0315491d768c501b7fb77beeec54588e01bf0f32a502f4a5",
+      "status": "reviewed",
+      "reason": "V4 批次C1 工具语言与 skipped tool result 提交门禁（执行者 agent-1738 / DeepSeek/deepseek-flash）：2026-12-19 同日追加第 25 条记录（现有 24 条 2026-12-19 记录为父逻辑历史严格前缀；archiveIndex 保持 32 条、最后为 2026-12-18 count=22，历史归档字节未改，同日无需新增归档，归档索引与目录一致性由 v4 门禁校验）。实际提交仓库 main HEAD=origin/main=039e021fd160a8631a7f86976593bc97916761ea；严格使用 git apply --cached 分别精确应用冻结产物 DIFF.patch（sha256 5d49bdf7553d1856eadd7c1a3a1b83d972d7e5bdf0525c4800ad92ffe881d0a5；1 生产文件 3 hunk、9 insertions/2 deletions）与 TEST-DIFF.patch（sha256 e1456dd61b313d70bb16ef0d2466a0bfd98b8d7ba43259f42782d111be03ebee；2 测试文件 7 hunk、144 insertions/12 deletions）；DIFF.stat sha256 3c3c33afa4af405eedb63408250c3ad1e0e1ed6918c03c7056979007fc898457，TEST-DIFF.stat sha256 774cd3760ee1ea95ed7e5eb9d69ab5d68bff7bb44f00169f8a36d2e98bbc0da3，00-whitelist.txt sha256 83f7aa2732ce6eec5e545914400ebdc121e98cacc524e277e089b8dde073682b。git apply --cached --check 与 git apply --cached 均 EXIT 0；暂存恰为 3 文件（1 生产 + 2 测试），git diff --cached --check EXIT 0；暂存生产 diff 与 DIFF.patch、暂存测试 diff 与 TEST-DIFF.patch 均逐字节一致，无 foreign hunk；未修改实现、测试或方案，未夹带主仓工作树既有脏文件，未派生子 agent。v4 covered 为 1 个生产文件（backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java），2 个 backend/src/test 测试按 v4 排除、ledger 自身排除；新指纹 sha256:002343e566deaeca0315491d768c501b7fb77beeec54588e01bf0f32a502f4a5 由最终暂存计算，当前 ledger 与全部历史归档不含该指纹，未复用。specChanges 逐项列明 toolExecutionLanguage 采用已读/恢复快照优先于匹配执行信封与当前有效语言/ZH 的优先级，以及 skippedMessage 按当前记录作用域生成中英文安全直译（上游名和错误码原样保留，pending/tool_result 帧调用/模型回填共用同一文案，跳过状态机不变）两项功能逻辑变化。独立审查证据：DEEPSEEK-REVIEW（agent-1731 / DeepSeek/deepseek-flash）APPROVED（SPEC_PASS=PASS、QUALITY_PASS=PASS、Critical/Important/Minor=0）；K31-REVIEW（agent-2002 / kimi-code/k3.1-pro）APPROVED（SPEC PASS、QUALITY PASS、Critical 0/Important 0/Minor 1 为非阻断审查文档计数口径勘误，已更正相邻基线计数为 49 实例 vs 当前 56 实例且无新增断言型失败 ID，不影响生产/测试）。功能逻辑变化清单见 batch-c1/IMPLEMENTATION.md；测试与门禁证据：先红 logs/01、01b、01c（最终 01c 为 19 tests/4 failures/1 error）；直接绿 logs/02-green-direct 26 tests/0F/0E/0S BUILD SUCCESS（真实编译 393 生产源 + 911 测试源）；logs/04-compile BUILD SUCCESS、05-checkstyle 0 violations、06-pmd BUILD SUCCESS；生产文件 IDEA Reformat 返回 ok；git diff --check 通过。附加相邻运行 logs/03-adjacent 88 tests/36F/20E 为 batch-a 既有断言失败与子集 setUp 缺身份顺序依赖，未发现 C1 diff 引入的新断言型失败 ID，未做基线隔离复跑且不宣称全量零回归。真实 pre-commit 在本次提交执行；提交后干净 git archive HEAD 副本的 SpToolCallingManagerLanguageScopeTest、OfficialReactorToolLanguageLoopTest、ResumeProviderGoneTerminalTest 共 26 项直接测试与编译/Checkstyle/PMD 回归另写 batch-c1/COMMIT.md、REGRESSION.md 与 commit-logs/regression-logs，以上未执行前不写成已通过；全量套件/前端/服务/真实模型/Redis Cluster/DB/压测/IDEA Inspect/package/clean/CI 均 NOT_RUN。",
+      "reviewedAt": "2026-12-19T21:05:00+08:00",
+      "reviewer": "agent-1738 / DeepSeek/deepseek-flash（提交门禁执行者；独立 DeepSeek 复审 agent-1731 DEEPSEEK-REVIEW APPROVED；独立 K3.1 Pro 终审 agent-2002 K31-REVIEW APPROVED，Critical/Important 0，Minor 1 为非阻断文档计数勘误）",
+      "specChanges": [
+        {
+          "change": "SpToolCallingManager.toolExecutionLanguage 改为接收已读/恢复的 RunSnapshot，并固定优先级为：snapshot 非空时使用 snapshot.getLanguage()；无快照且执行信封匹配 runId 时使用 envelope.language()；无快照且无匹配信封时使用 RequestContextUtils.currentLocale()（原始上下文缺失回落 ZH）。",
+          "reason": "PLAN-V2 §3/§5 与 BATCH-C1-BRIEF 要求工具语言优先级为快照记录语言 → 匹配执行信封语言 → 确无记录时当前有效语言/ZH；快照与信封冲突时快照胜出，无信封 EN 快照不得退回 Reactor/线程语言。",
+          "impact": "影响工具执行点同步预检、工具主体、超时 Callable、park 与异常路径的 RunContextScope 语言选择及外层上下文恢复；快照读取/恢复顺序、身份解析、信封严格 ZH/EN 契约、executeToolCallsResolved 主体与无记录无信封行为保持不变。"
+        },
+        {
+          "change": "SpToolCallingManager.skippedMessage 按当前记录作用域语言（ReplyLanguage.of(RequestContextUtils.currentLocale()).isEnglish()）选择中英文：英文固定安全直译为 Not executed: upstream <name> failed (<code>), this call was skipped，中文保持既有 未执行：上游 <name> 失败（<code>），本调用已跳过；上游名与错误码原样保留，同一 message 继续用于 pending resultText、tool_result 帧调用与模型回填。",
+          "reason": "PLAN-V2 §5 与 BATCH-C1-BRIEF 要求 provider-gone/upstream-failed skipped tool result 文案按记录作用域生成中英文，三通道共用同一文案且中文语义不变。",
+          "impact": "影响 EN 记录下 skipped 工具结果的待决条目 resultText、tool_result 帧调用参数与模型 ToolResultEnvelope 回填文案；SKIPPED/UPSTREAM_FAILED 状态、outcome/code/reason、executed=false、resolvedAtMs、不补 tool_start、不占认领/台账、不执行副作用、已终态条目原结果回填及中文逐字文案均不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核（staged 3 hunk，9+/2-，与冻结 DIFF.patch 逐字节一致）：新增 ReplyLanguage import；executeToolCallsInLocale 调用 toolExecutionLanguage(snapshot, envelope, runId)，方法按 snapshot → 匹配 envelope → currentLocale 优先级选择并传入既有 RunContextScope；skippedMessage 按记录作用域语言选择中英文安全模板，保留既有中文分支、上游名/错误码及 defaultIfBlank 回退，skipAsUpstreamFailed 的 pending/toolResult/modelData 单 message 流向与状态机未改。未改其他生产文件、依赖、存储、协议、线程池或数据库；生产文件 IDEA Reformat 返回 ok，编译/Checkstyle 0/PMD 通过，直接测试与先红证据见 batch-c1/IMPLEMENTATION.md 与 logs/。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "生产 diff 复用既有 RunSnapshot 严格语言契约、ToolExecutionEnvelope.isForRun/language、RequestContextUtils.currentLocale、ReplyLanguage、StringUtils.defaultIfBlank 与既有 ToolResultEnvelope/ToolResponseMessage 结构；未新增或升级依赖、类、存储、线程池或第二套语言归一逻辑，未手写同义集合/字符串工具替代。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "toolExecutionLanguage 与 skippedMessage 均为短小私有静态方法，条件分支显式使用大括号，未引入复杂度或超长方法；未新增废弃 API、Boolean 三态误用、空 catch、包装类型比较、通配/静态 import 或其他风格违规；生产文件已执行 IDEA Reformat，编译 BUILD SUCCESS、Checkstyle 0 违规、PMD BUILD SUCCESS。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "本批未新增 catch、日志或异常出口，未改变既有异常分类与可观测性；skippedMessage 仅使用固定安全模板加既有上游名/错误码，不包含异常原文、堆栈、敏感信息或原始响应体，未引入吞异常或静默降级。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "skipped 工具结果对模型与用户可见文案按记录语言提供中英文安全直译，中文语义逐字保持，错误码与上游名保持不翻译；未改前端组件、卡片渲染、静默恢复交互、i18n 资源键或新增技术话术/成功包装。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "仅调整工具执行点语言优先级与 skipped 文案选择；未改 Redis 键/TTL/Lua/Cluster 行为、租约/fence、认领/台账、跳过状态机、帧结构或线程池，RunContextScope 仍由 try-with-resources 恢复外层完整上下文，快照仍是跨请求权威记录语言来源。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批未修改 UTF-8 增量解码、代理对/字素簇截断、分页/Excel 边界或 SSE/JSON 帧解析逻辑；仅对既有 ASCII 记录语言标签选择固定中英文模板并保留上游名/错误码，无截断、二次转码或自然语言意图匹配。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 核对并精确暂存：冻结 DIFF.patch sha256 5d49bdf7...（1 生产 3 hunk 9+/2-）与 TEST-DIFF.patch sha256 e1456dd6...（2 测试 7 hunk 144+/12-）经 git apply --cached --check/apply EXIT 0，暂存恰 3 文件，git diff --cached --check EXIT 0，staged 生产/测试 diff 与冻结补丁 cmp 逐字节一致，无 foreign hunk；v4 covered 仅 SpToolCallingManager.java，2 测试与 ledger 排除；新指纹 sha256:002343e5... 未在 ledger/历史归档出现，未复用。独立审查：DEEPSEEK-REVIEW（agent-1731）APPROVED（SPEC/QUALITY PASS、0/0/0），K31-REVIEW（agent-2002）APPROVED（SPEC/QUALITY PASS、0/0/1 非阻断文档计数勘误）。证据：先红 01/01b/01c（最终 01c 19 tests/4F/1E）；绿 02 26 tests/0F/0E/0S BUILD SUCCESS（真实编译 393 生产源+911 测试源）；04-compile BUILD SUCCESS、05-checkstyle 0、06-pmd BUILD SUCCESS、IDEA Reformat ok；03 相邻 88 tests/36F/20E 为 batch-a 既有断言失败与子集 setUp 缺身份顺序依赖，未基线隔离复跑且不宣称全量零回归。真实 pre-commit 本次提交执行；提交后干净 git archive HEAD 副本回归另写 batch-c1/COMMIT.md、REGRESSION.md 与 commit-logs/regression-logs；全量套件/前端/服务/真实模型/Redis Cluster/DB/压测/IDEA Inspect/package/clean/CI 均 NOT_RUN。"
+        }
+      }
     }
   ]
 }
