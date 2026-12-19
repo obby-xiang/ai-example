@@ -12,7 +12,8 @@ import type { ChatMessage } from '@/types/ai'
 import { useAiStore } from '@/stores/ai'
 import { installIdentityFixture } from './ai-identity-fixture'
 import { useWorkspaceStore } from '@/stores/workspace'
-import { registerAiRegion, resetAiRegions, unregisterAiRegion } from '@/utils/ai-regions'
+import { registerAiRegion, unregisterAiRegion } from '@/utils/ai-regions'
+import { resetAiRegionsForTest } from './ai-fixtures'
 import { ApiError } from '@/api/http'
 import { acceptLanguage, applyLocale, i18n } from '@/locales'
 
@@ -443,7 +444,7 @@ describe('L-85（P1）：区域消失后交接卡不可点、点下去不谎报'
   }
 
   it('离开导入向导（区域注销）⇒ 卡面转 missing：主按钮 disabled + 指路；区域仍在 ⇒ 可点', async () => {
-    resetAiRegions()
+    resetAiRegionsForTest()
     registerUploadRegion()
     const store = useAiStore()
     store.messages = [message('u-up', 'user', '把这个配置导进去'), handoffMessage()]
@@ -473,6 +474,6 @@ describe('L-85（P1）：区域消失后交接卡不可点、点下去不谎报'
     expect(wrapper.get('[data-testid="upload-handoff-hint"]').text()).toContain('请先打开导入向导')
     expect(wrapper.get('[data-testid="upload-handoff-cancel"]').attributes('disabled')).toBeUndefined()
     wrapper.unmount()
-    resetAiRegions()
+    resetAiRegionsForTest()
   }, 20_000)
 })

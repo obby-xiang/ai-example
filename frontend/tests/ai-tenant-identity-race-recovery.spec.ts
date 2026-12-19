@@ -12,8 +12,8 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
-import { OWNERSHIP_CHANNEL_NAME, heldSessionLockName, useAiStore } from '@/stores/ai'
-import { identityHeaders, resetAiIdentityCache, sessionLockName, writeAiIdentity } from '@/utils/ai-identity'
+import { OWNERSHIP_CHANNEL_NAME, useAiStore } from '@/stores/ai'
+import { identityHeaders, sessionLockName, writeAiIdentity } from '@/utils/ai-identity'
 import { translate } from '@/composables/useCopy'
 import { channels, FakeBroadcastChannel, FakeLockManager } from './tab-ownership-fixtures'
 
@@ -47,7 +47,7 @@ beforeEach(() => {
   sessionStorage.clear()
   localStorage.clear()
   channels.clear()
-  resetAiIdentityCache()
+  writeAiIdentity(null)
   setActivePinia(createPinia())
   for (const fn of Object.values(api)) {
     fn.mockReset()
@@ -67,7 +67,7 @@ afterEach(() => {
   vi.useRealTimers()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
-  resetAiIdentityCache()
+  writeAiIdentity(null)
   Object.defineProperty(navigator, 'locks', { value: undefined, configurable: true })
 })
 
@@ -182,7 +182,7 @@ describe('Task 4 返修 round 2：身份切换竞态 / 发号失败重试', () =
     expect(store.tabOwnership).toBe('owner')
     // 指针恢复分支在 unknown 时补判所有权 ⇒ BroadcastChannel 已打开（channel/lifecycle 绑定）。
     expect([...channels].some((channel) => channel.name === OWNERSHIP_CHANNEL_NAME)).toBe(true)
-    expect(heldSessionLockName()).toBe(sessionLockName('1001'))
+    expect(locks.isHeld(sessionLockName('1001'))).toBe(true)
   })
 
   it('目录失败详情使用本地化兜底（非 ApiError 的原文不上屏）', async () => {

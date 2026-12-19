@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { ApiError } from '@/api/http'
 import { useAiStore } from '@/stores/ai'
-import { resetAiIdentityCache, sessionIdStorageKey, writeAiIdentity } from '@/utils/ai-identity'
+import { sessionIdStorageKey, writeAiIdentity } from '@/utils/ai-identity'
 
 const api = vi.hoisted(() => ({
   history: vi.fn(),
@@ -41,7 +41,6 @@ describe('响应路径收敛', () => {
     api.deleteHistory.mockResolvedValue({})
     api.getContext.mockRejectedValue(new ApiError('no context', 404, 'NOT_FOUND', null))
     const identity = { tenantId: 7, userId: 71 }
-    resetAiIdentityCache()
     writeAiIdentity(identity)
     sessionStorage.setItem(sessionIdStorageKey(identity), 'sess-busy')
   })

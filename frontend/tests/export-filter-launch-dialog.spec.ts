@@ -10,7 +10,7 @@ import TaxUnitMultiSelect from '@/components/export/TaxUnitMultiSelect.vue'
 import ExportFilterFields from '@/components/export/ExportFilterFields.vue'
 import { ElMessage, ElOption, ElSelect } from 'element-plus'
 import { ApiError } from '@/api/http'
-import { resetAiIdentityCache, writeAiIdentity } from '@/utils/ai-identity'
+import { writeAiIdentity } from '@/utils/ai-identity'
 import { isWizardDraftSaved, wizardDraftKey } from '@/utils/wizard-drafts'
 import { useWorkspaceStore } from '@/stores/workspace'
 
@@ -1209,7 +1209,6 @@ describe('ExportWizardView fixed filter launch', () => {
 
   function installDraftIdentity() {
     sessionStorage.clear()
-    resetAiIdentityCache()
     writeAiIdentity({ tenantId: 7, userId: 71 })
   }
 

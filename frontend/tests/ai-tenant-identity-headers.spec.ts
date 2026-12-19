@@ -13,7 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AxiosRequestConfig, AxiosResponse, InternalAxiosRequestConfig } from 'axios'
 import { http } from '@/api/http'
 import { aiApi } from '@/api/ai'
-import { resetAiIdentityCache, writeAiIdentity } from '@/utils/ai-identity'
+import { writeAiIdentity } from '@/utils/ai-identity'
 
 /** 超出 JS 安全整数的真实量级（时间戳 ms × 10^6）；JSON number 在该量级已丢精度。 */
 const LONG_SESSION_ID = '1731234567890123456'
@@ -31,7 +31,7 @@ function respond(
 
 beforeEach(() => {
   sessionStorage.clear()
-  resetAiIdentityCache()
+  writeAiIdentity(null)
   captured = []
   http.defaults.adapter = async (config: AxiosRequestConfig): Promise<AxiosResponse> => {
     const internal = config as InternalAxiosRequestConfig
@@ -51,7 +51,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  resetAiIdentityCache()
+  writeAiIdentity(null)
   vi.restoreAllMocks()
 })
 

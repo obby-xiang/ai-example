@@ -6,14 +6,38 @@
  */
 import { createPinia, setActivePinia } from 'pinia'
 import { useWorkspaceStore } from '@/stores/workspace'
-import { registerAiRegion, resetAiRegions, noteAiPage, type AiRegionOptions } from '@/utils/ai-regions'
-import { resetUiRuntime } from '@/utils/ai-dom-tools'
+import {
+  listAiRegions,
+  registerAiRegion,
+  noteAiPage,
+  unregisterAiRegion,
+  type AiRegionOptions
+} from '@/utils/ai-regions'
+import { beginUiTurn, clearUiAnnouncement, clearUiHighlights } from '@/utils/ai-dom-tools'
+
+let uiRuntimeResetSeq = 0
+
+/** 逐个注销已注册区域并清空当前页声明。 */
+export function resetAiRegionsForTest(): void {
+  for (const region of [...listAiRegions()]) {
+    unregisterAiRegion(region.id)
+  }
+  noteAiPage(null)
+}
+
+/** 通过生产轮次/播报/高亮入口复位 UI 运行时状态。 */
+export function resetUiRuntimeForTest(): void {
+  clearUiHighlights()
+  clearUiAnnouncement()
+  beginUiTurn(`test-reset-${uiRuntimeResetSeq}`)
+  uiRuntimeResetSeq += 1
+}
 
 /** 每个用例前的公共复位：独立 pinia + 清空区域表 / 运行时状态。 */
 export function resetAiTestState(): void {
   setActivePinia(createPinia())
-  resetAiRegions()
-  resetUiRuntime()
+  resetAiRegionsForTest()
+  resetUiRuntimeForTest()
   document.body.innerHTML = ''
 }
 

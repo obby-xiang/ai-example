@@ -8,7 +8,7 @@
  * `waiting` 掉成 `missing`）。那是对快照/镜像都能重建的部分之外的**夹具**问题，不该用放宽断言掩盖。
  *
  * <p>所以这里改用 `tests/ai-upload-handoff.spec.ts` 已验证稳定的形态：**不 reset 模块**，
- * 用「新 pinia + `resetAiRegions()`」表达"刷新后的内存态"。刷新语义仍然成立：store 的轮次状态
+ * 用「新 pinia + 夹具按生产注销/换页入口复位区域」表达"刷新后的内存态"。刷新语义仍然成立：store 的轮次状态
  * 全部来自 `/history` + `/runs/current` 快照 + 镜像，pinia 一换就全丢。
  */
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
@@ -16,8 +16,8 @@ import { createPinia, setActivePinia } from 'pinia'
 import { useAiStore } from '@/stores/ai'
 import { installIdentityFixture } from './ai-identity-fixture'
 import { mirrorStorageKey } from '@/utils/ai-identity'
-import { registerAiRegion, resetAiRegions } from '@/utils/ai-regions'
-import { resetUiRuntime } from '@/utils/ai-dom-tools'
+import { registerAiRegion } from '@/utils/ai-regions'
+import { resetAiRegionsForTest, resetUiRuntimeForTest } from './ai-fixtures'
 import type { ChatMessage } from '@/types/ai'
 
 const api = vi.hoisted(() => ({
@@ -133,8 +133,8 @@ beforeEach(() => {
   sessionStorage.clear()
   document.body.innerHTML = ''
   delete (window as unknown as { showOpenFilePicker?: unknown }).showOpenFilePicker
-  resetAiRegions()
-  resetUiRuntime()
+  resetAiRegionsForTest()
+  resetUiRuntimeForTest()
   setActivePinia(createPinia())
   installIdentityFixture()
   for (const fn of Object.values(api)) {

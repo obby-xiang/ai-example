@@ -17,7 +17,7 @@ import type { AxiosRequestConfig, AxiosResponse, InternalAxiosRequestConfig } fr
 import { http } from '@/api/http'
 import { aiApi } from '@/api/ai'
 import { useAiStore } from '@/stores/ai'
-import { resetAiIdentityCache } from '@/utils/ai-identity'
+import { writeAiIdentity } from '@/utils/ai-identity'
 
 /** 19 位真实量级（时间戳 ms × 10^6）；`Number(...)` 会把它变成 1731234567890123520。 */
 const AUTHORITATIVE = '1731234567890123456'
@@ -32,7 +32,7 @@ function respond(config: InternalAxiosRequestConfig, data: unknown): AxiosRespon
 beforeEach(() => {
   sessionStorage.clear()
   setActivePinia(createPinia())
-  resetAiIdentityCache()
+  writeAiIdentity(null)
   captured = []
   sessionBody = { success: true, data: { sessionId: AUTHORITATIVE } }
   http.defaults.adapter = async (config: AxiosRequestConfig): Promise<AxiosResponse> => {
@@ -50,7 +50,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  resetAiIdentityCache()
+  writeAiIdentity(null)
 })
 
 describe('POST /api/ai/session · 单字段字符串会话号', () => {

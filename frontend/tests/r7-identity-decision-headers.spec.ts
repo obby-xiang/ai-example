@@ -14,7 +14,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import type { AxiosRequestConfig, AxiosResponse, InternalAxiosRequestConfig } from 'axios'
 import { http } from '@/api/http'
 import { useAiStore } from '@/stores/ai'
-import { resetAiIdentityCache, sessionIdStorageKey, writeAiIdentity } from '@/utils/ai-identity'
+import { sessionIdStorageKey, writeAiIdentity } from '@/utils/ai-identity'
 import type { ChatMessage } from '@/types/ai'
 
 const OLD = { tenantId: 7, userId: 71 }
@@ -60,7 +60,6 @@ function gateMessage(toolCallId: string, runId: string): ChatMessage {
 beforeEach(() => {
   sessionStorage.clear()
   setActivePinia(createPinia())
-  resetAiIdentityCache()
   captured = []
   confirmStatus = 200
   writeAiIdentity(OLD)
@@ -93,7 +92,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  resetAiIdentityCache()
+  writeAiIdentity(null)
 })
 
 describe('R7 · 决策请求携带点击时的身份头', () => {

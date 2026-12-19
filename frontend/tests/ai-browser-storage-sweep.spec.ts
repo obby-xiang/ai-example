@@ -12,7 +12,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { sweepExpiredBrowserArtifacts, useAiStore } from '@/stores/ai'
-import { resetAiIdentityCache, writeAiIdentity } from '@/utils/ai-identity'
+import { writeAiIdentity } from '@/utils/ai-identity'
 
 const api = vi.hoisted(() => ({
   tenantUsers: vi.fn(),
@@ -52,7 +52,6 @@ function journalKey(sessionId: string, runId: string, toolCallId: string): strin
 beforeEach(() => {
   sessionStorage.clear()
   localStorage.clear()
-  resetAiIdentityCache()
   writeAiIdentity(IDENTITY)
   setActivePinia(createPinia())
 })

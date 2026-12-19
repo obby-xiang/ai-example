@@ -13,7 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { useAiStore } from '@/stores/ai'
-import { resetAiIdentityCache, sessionIdStorageKey } from '@/utils/ai-identity'
+import { sessionIdStorageKey, writeAiIdentity } from '@/utils/ai-identity'
 import { installIdentityFixture } from './ai-identity-fixture'
 import { channels, FakeBroadcastChannel, FakeLockManager } from './tab-ownership-fixtures'
 
@@ -78,7 +78,7 @@ beforeEach(() => {
   sessionStorage.clear()
   localStorage.clear()
   channels.clear()
-  resetAiIdentityCache()
+  writeAiIdentity(null)
   setActivePinia(createPinia())
   for (const fn of Object.values(api)) {
     fn.mockReset()
@@ -100,7 +100,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  resetAiIdentityCache()
+  writeAiIdentity(null)
   vi.unstubAllGlobals()
   Object.defineProperty(navigator, 'locks', { value: undefined, configurable: true })
 })

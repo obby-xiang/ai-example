@@ -7,7 +7,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import { mirrorStorageKey, resetAiIdentityCache } from '@/utils/ai-identity'
+import { mirrorStorageKey } from '@/utils/ai-identity'
 import { installIdentityFixture } from './ai-identity-fixture'
 import type { ChatMessage } from '@/types/ai'
 
@@ -75,7 +75,6 @@ beforeAll(async () => {
 beforeEach(() => {
   sessionStorage.clear()
   localStorage.clear()
-  resetAiIdentityCache()
   setActivePinia(createPinia())
   for (const fn of Object.values(api)) {
     fn.mockReset()

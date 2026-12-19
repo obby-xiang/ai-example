@@ -1602,14 +1602,6 @@ function persistTakenOverSession(sessionId: string, previous: string, identity: 
     }
 }
 
-/**
- * 只读探针（诊断/测试）：本页签当前记账的会话锁名（null = 账本为空）。
- * 用于断言"当前会话身份"与 `heldLock` 不发生分叉（例如竞态放弃分支不得留下别人的锁）。
- */
-export function heldSessionLockName(): string | null {
-    return heldLock?.name ?? null
-}
-
 let ownershipChannel: OwnershipChannel | null = null
 let ownershipLifecycleBound = false
 /** 本页签曾在 pagehide 里"离开"过（bfcache 冻结 / 卸载）——`pageshow` 只在此时重认领。 */

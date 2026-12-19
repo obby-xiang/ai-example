@@ -18,7 +18,6 @@ import {
   highlightLanguages,
   markdownCodeRanges,
   renderMarkdown,
-  resetDegradeNotices,
   resetStreamDebounce
 } from '@/utils/markdown'
 
@@ -49,7 +48,6 @@ beforeEach(() => {
   mmd.resolveRender = null
   mmd.mode = 'immediate'
   resetStreamDebounce()
-  resetDegradeNotices()
 })
 
 describe('批次 7C：围栏稳定身份不可被模型覆盖', () => {

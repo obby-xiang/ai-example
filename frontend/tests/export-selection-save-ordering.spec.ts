@@ -9,7 +9,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { defineComponent, h } from 'vue'
 import ExportWizardView from '@/views/ExportWizardView.vue'
 import { getPageHandler, useWorkspaceStore } from '@/stores/workspace'
-import { resetAiIdentityCache, writeAiIdentity } from '@/utils/ai-identity'
+import { writeAiIdentity } from '@/utils/ai-identity'
 import { loadWizardDraft, isWizardDraftSaved } from '@/utils/wizard-drafts'
 
 const routeHolder = vi.hoisted(() => ({ route: null as unknown as { query: { taskId: string } } }))
@@ -231,7 +231,6 @@ function wrapperFor(): VueWrapper {
 
 function installDraftIdentity(): void {
   sessionStorage.clear()
-  resetAiIdentityCache()
   writeAiIdentity({tenantId: 7, userId: 71})
 }
 

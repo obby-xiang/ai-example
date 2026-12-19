@@ -18,8 +18,8 @@ import { useAiStore } from '@/stores/ai'
 import {
   identityHeaders,
   mirrorStorageKey,
-  resetAiIdentityCache,
-  sessionLockName
+  sessionLockName,
+  writeAiIdentity
 } from '@/utils/ai-identity'
 
 const api = vi.hoisted(() => ({
@@ -65,7 +65,7 @@ function messageOf(text: string): ChatMessage {
 beforeEach(() => {
   sessionStorage.clear()
   localStorage.clear()
-  resetAiIdentityCache()
+  writeAiIdentity(null)
   setActivePinia(createPinia())
   for (const fn of Object.values(api)) {
     fn.mockReset()

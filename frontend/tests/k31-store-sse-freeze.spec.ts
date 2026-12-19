@@ -3,7 +3,7 @@ import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { useAiStore } from '@/stores/ai'
 import type { AiRunCurrent, AiRunCurrentEntry, ChatMessage, ToolPart } from '@/types/ai'
-import { resetAiIdentityCache } from '@/utils/ai-identity'
+import { writeAiIdentity } from '@/utils/ai-identity'
 import { installIdentityFixture } from './ai-identity-fixture'
 import { FakeBroadcastChannel, FakeLockManager } from './tab-ownership-fixtures'
 
@@ -109,7 +109,7 @@ class GatedLockManager {
 beforeEach(() => {
   sessionStorage.clear()
   localStorage.clear()
-  resetAiIdentityCache()
+  writeAiIdentity(null)
   setActivePinia(createPinia())
   for (const fn of Object.values(api)) {
     fn.mockReset()
@@ -130,7 +130,7 @@ beforeEach(() => {
 
 afterEach(() => {
   useAiStore().adoptFreshSession()
-  resetAiIdentityCache()
+  writeAiIdentity(null)
   vi.unstubAllGlobals()
   Object.defineProperty(navigator, 'locks', { value: undefined, configurable: true })
 })

@@ -22,7 +22,7 @@
  *
  * <h2>负控制不能被它抹掉</h2>
  * "无身份不得发请求"的用例（目录不可用 / 尚未选身份）**不要**调用本夹具 —— 它们必须留在
- * 裸现场，用 `sessionStorage.clear()` + `resetAiIdentityCache()` 显式表达"没有身份"。
+ * 裸现场，用 `sessionStorage.clear()` + `writeAiIdentity(null)` 显式表达"没有身份"。
  */
 import { vi } from 'vitest'
 import { aiApi } from '@/api/ai'
@@ -33,7 +33,6 @@ import {
   mirrorStorageKey,
   normalizeSessionId,
   readAiIdentity,
-  resetAiIdentityCache,
   sessionIdStorageKey,
   sessionLockName,
   writeAiIdentity
@@ -188,7 +187,6 @@ export function installIdentityFixture(options: IdentityFixtureOptions = {}): In
   queuedSessionId = null
   fixtureIdentity = identity
 
-  resetAiIdentityCache()
   writeAiIdentity(identity)
   if (allocated !== '') {
     sessionStorage.setItem(sessionIdStorageKey(identity), allocated)

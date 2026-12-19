@@ -9,7 +9,6 @@ import {
   formDraftPrefix,
   formDraftStorageKey,
   mirrorStorageKey,
-  resetAiIdentityCache,
   sessionIdStorageKey,
   sessionLockName,
   writeAiIdentity
@@ -17,7 +16,7 @@ import {
 
 beforeEach(() => {
   sessionStorage.clear()
-  resetAiIdentityCache()
+  writeAiIdentity(null)
 })
 
 describe('LEG-10 身份键形', () => {

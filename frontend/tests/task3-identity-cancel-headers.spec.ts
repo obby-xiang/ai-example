@@ -13,7 +13,6 @@ import { http } from '@/api/http'
 import { useAiStore } from '@/stores/ai'
 import {
   mirrorStorageKey,
-  resetAiIdentityCache,
   sessionIdStorageKey,
   writeAiIdentity
 } from '@/utils/ai-identity'
@@ -35,7 +34,6 @@ function headerOf(config: InternalAxiosRequestConfig, name: string): string | nu
 beforeEach(() => {
   sessionStorage.clear()
   setActivePinia(createPinia())
-  resetAiIdentityCache()
   captured = []
   writeAiIdentity(OLD)
   sessionStorage.setItem(sessionIdStorageKey(OLD), '7001')
@@ -54,7 +52,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  resetAiIdentityCache()
+  writeAiIdentity(null)
 })
 
 describe('Task 3 返修 · 切换身份的 cancel 身份头', () => {

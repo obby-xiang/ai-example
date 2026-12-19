@@ -11,7 +11,6 @@ import { ErrorCode } from '@/types/api'
 import { loadFormDraft, saveFormDraft } from '@/utils/form-draft'
 import {
   formDraftStorageKey,
-  resetAiIdentityCache,
   sessionLockName,
   writeAiIdentity
 } from '@/utils/ai-identity'
@@ -42,7 +41,7 @@ const DIRECTORY = [{ tenantId: 7, users: [{ userId: 71, displayName: '甲' }] }]
 beforeEach(() => {
   sessionStorage.clear()
   localStorage.clear()
-  resetAiIdentityCache()
+  writeAiIdentity(null)
   setActivePinia(createPinia())
   for (const fn of Object.values(api)) {
     fn.mockReset()
@@ -62,7 +61,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers()
   vi.restoreAllMocks()
-  resetAiIdentityCache()
+  writeAiIdentity(null)
 })
 
 describe('Task 4 返修：身份守卫单点', () => {

@@ -392,6 +392,71 @@
           "reason": "逐 hunk 复核最终暂存 40 文件 + ledger：git apply --check --cached 与 apply --cached EXIT 0；40 文件 = 7 生产 + 33 测试（149+/188-，111 hunks），暂存 hunk 内容与 DIFF.patch 逐项一致，两个并发交集测试文件不含 C3 hunk，V2/V6 与 C2/C3/C4 改动未夹带；git diff --cached --check EXIT 0；主仓既有 249 项 dirty/未跟踪快照前后 249/249 OK；37 类 385 tests baseline/final 均 385/47F/21E/0S、exit 1 非全绿，64 失败 ID 两份 SHA-256 8477fb3f...、diff 0 字节；V5 37/37 且 2.141s→9.785s；test-compile 391+899 exit 0、compile exit 0、Checkstyle 0 violations、PMD 43 非全绿；独立 DeepSeek agent-1734 与 K3.1 Pro agent-1970 均 APPROVED（Critical/Important=0，3 Minor 非阻断）；全量/前端/perf 执行/真实服务/Redis/模型/E2E/package/clean/CI/提交后回归 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:88d72b4c0139c2a7962d5ae7a0d4ce0067899a65ca2a04dc6f0d04b8dc3ba4bc",
+      "status": "reviewed",
+      "reason": "C2 前端 5 组调试导出删除提交门禁：当前日期 2026-12-19 同日追加记录（当前 ledger 既有 4 条 2026-12-19 记录为父逻辑历史严格前缀，本条追加为同日第 5 条；archiveIndex 保持 32 条、最后为 2026-12-18 count=22，历史归档字节未改，同日无需新增归档）。对已 APPROVED 的 DIFF.patch（30 文件 = 5 个 frontend 生产文件 + 25 个 frontend 测试/夹具文件，78+/107-；DIFF.patch sha256 eac8121e5cc3a51ba8b395a93450a73a341dee4f436dd2ff9bf9d0f1dd5e8ecc、DIFF.stat sha256 7345d00f0ffcbe28b04ee039264da267806ff6fb9b947b1c50db6bbcdbf7943e）在主仓 index 先 git apply --cached --check EXIT 0 再 git apply --cached EXIT 0 精确暂存，未使用 git add -A/.；暂存后 30 个 M 文件的 git diff --cached --binary 与 DIFF.patch 逐字节相同（SHA-256 同为 eac8121e...），git diff --cached --check EXIT 0；主仓 HEAD 3c36b790ca6de143c420e6fb534ad24f471511cc=origin/main 未变；暂存 30 文件 + 强制 ledger，v4 covered 仅 5 个 frontend 生产文件，25 个测试/夹具文件按 v4 测试路径排除，ledger 自身排除，specChanges=[]，最终指纹 sha256:88d72b4c0139c2a7962d5ae7a0d4ce0067899a65ca2a04dc6f0d04b8dc3ba4bc。5 组纯删除内容：frontend/src/utils/ai-identity.ts 删除无生产消费者的 resetAiIdentityCache 及 JSDoc，保留 writeAiIdentity(identity|null) 与 currentAiIdentity；frontend/src/utils/markdown.ts 删除 resetDegradeNotices 及 JSDoc，保留 degradeNotified/DEGRADE_NOTICE_MAX/claimDegradeNotice/renderMarkdown，暂缓项 resetStreamDebounce 与 MarkdownRenderStats/getMarkdownRenderStats/resetMarkdownRenderStats 未动；frontend/src/utils/ai-regions.ts 删除 resetAiRegions 及 JSDoc，保留 registerAiRegion/unregisterAiRegion/noteAiPage/listAiRegions；frontend/src/utils/ai-dom-tools.ts 删除 resetUiRuntime 及注释，保留 beginUiTurn/clearUiHighlights/clearUiAnnouncement；frontend/src/stores/ai.ts 删除只读探针 heldSessionLockName 及 JSDoc，保留 heldLock/navigator.locks 获取释放与 BroadcastChannel 广播，暂缓项 __batch7aDebug 与 C4 waitForPageReady 未动。25 个测试/夹具文件仅做等价入口迁移：ai-fixtures.ts 新增测试专用 resetAiRegionsForTest（listAiRegions 快照逐个 unregisterAiRegion 后 noteAiPage(null)）与 resetUiRuntimeForTest（clearUiHighlights+clearUiAnnouncement+递增序号 beginUiTurn），ai-identity-fixture.ts 移除 reset import 与调用，23 个 spec 清理/预置身份改用既有 writeAiIdentity(null)/writeAiIdentity(identity)，markdown-batch7c 仅移除 resetDegradeNotices import 与 beforeEach 调用并保留 resetStreamDebounce，heldSessionLockName 锁断言迁移到既有 FakeLockManager.isHeld(sessionLockName(...))；未新增生产 API、依赖、兼容委托，未改任何生产方法体/状态机/API/SSE/JSON/TTL/用户文案/前端交互，无当前生产行为变化。验证证据（施工与独立审查既有日志，提交门禁未重跑测试/typecheck/lint/build）：受影响集 128 个 spec 基线 75 failed/53 passed（128）、Tests 335 failed/1016 passed（1351）、exit 1；最终 run1 75 failed/53 passed（128）、337 failed/1014 passed（1351）、exit 1；最终 run2 76 failed/52 passed（128）、337 failed/1014 passed（1351）、exit 1；整体并非全绿，既有大量基线失败如实保留。修改过的 23 个 spec 中仅 14 个文件 36 条为基线既有失败，baseline/run1/run2 三份 rebuilt 失败清单逐行逐字节一致（SHA-256 均 960966e961ef1240f7060bb4b548d6f318c70423f1c0cafdae8bf510e8f3c135，两两 diff 0 字节），其余 9 个修改 spec 0 失败，本批修改 spec 无新增失败；全量 335→337 波动仅来自未修改文件 ai-panel-parts-render、ai-panel-send-guard-20261029、ai-panel-session-expiry、ai-form-unsubmitted-draft；旧证据空文件 02-baseline-changed-spec-failids.txt 与 02-final-changed-spec-failids.txt 保留为错误文件不采用，已由原始 Vitest 日志独立提取重建并带 source map（36/36 行定位通过）核对。typecheck exit 0（空日志）、lint exit 0（空日志）、build exit 0（✓ built in 44.20s）；施工在独立 worktree .worktrees/c2-frontend-delete 完成，主仓在暂存前已捕获 61 个修改文件 + 150 个未跟踪文件共 211 项 dirty 快照并校验 211/211 OK，暂存/提交未夹带主仓既有 C1/C3/C3B/C4、dirty 工作树、dist 或未跟踪项；独立 DeepSeek 静态审查 agent-1734 第二轮 APPROVED（Critical/Important/Minor=0），独立 K3.1 Pro 终审 agent-1971 第二轮 APPROVED（SPEC_PASS=PASS、QUALITY_PASS=PASS，Critical/Important/Minor=0）；全量前端 246 spec、提交门禁重跑测试、真实服务/浏览器/E2E、IDEA Reformat/Inspect、package/clean/CI、提交后回归均 NOT_RUN。",
+      "reviewedAt": "2026-12-19T11:16:33+08:00",
+      "reviewer": "agent-370 / DeepSeek/deepseek-flash（提交门禁执行者；独立 DeepSeek 静态审查 agent-1734 APPROVED，独立 K3.1 Pro 终审 agent-1971 APPROVED，Critical/Important/Minor=0）",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "frontend/src/stores/ai.ts",
+          "status": "checked",
+          "reason": "hunk 仅删除 heldSessionLockName 只读探针 export 及 JSDoc（返回 heldLock?.name ?? null）；frontend/src 无任何生产消费者，heldLock 的 navigator.locks 获取/释放、ownershipChannel/BroadcastChannel 实时路径与状态机完全不变，暂缓 __batch7aDebug 与 C4 waitForPageReady 未动，无新增生产 API 或行为变化。"
+        },
+        {
+          "path": "frontend/src/utils/ai-dom-tools.ts",
+          "status": "checked",
+          "reason": "hunk 仅删除 resetUiRuntime 测试/页面卸载复位 export 及注释；frontend/src 无生产调用，beginUiTurn/clearUiHighlights/clearUiAnnouncement 与高亮、aborted、announcement、domVersion 生产语义保持不变；测试夹具 resetUiRuntimeForTest 通过既有生产导出组合。"
+        },
+        {
+          "path": "frontend/src/utils/ai-identity.ts",
+          "status": "checked",
+          "reason": "hunk 仅删除 resetAiIdentityCache 测试导出及注释；无生产调用，writeAiIdentity(identity|null)、currentAiIdentity、identityCache 与 sessionStorage 身份读写、identityHeaders 均未改；25 个测试仅在夹具/用例入口改用既有 writeAiIdentity(null) 或移除紧邻 writeAiIdentity 前的无效 reset。"
+        },
+        {
+          "path": "frontend/src/utils/ai-regions.ts",
+          "status": "checked",
+          "reason": "hunk 仅删除 resetAiRegions 测试/页面卸载清空 export 及注释；无生产调用，registerAiRegion/unregisterAiRegion/noteAiPage/listAiRegions、regions/refIndex/currentPage/epochCounter 的正常生产行为未改；测试夹具 resetAiRegionsForTest 仅使用既有 listAiRegions 与 unregisterAiRegion、noteAiPage(null) 等价复位。"
+        },
+        {
+          "path": "frontend/src/utils/markdown.ts",
+          "status": "checked",
+          "reason": "hunk 仅删除 resetDegradeNotices 测试导出及注释；无生产调用，degradeNotified Set、DEGRADE_NOTICE_MAX=256、claimDegradeNotice/renderMarkdown/messageKeyOf 与降级提示记账逻辑未改，暂缓的 resetStreamDebounce 及 MarkdownRenderStats/getMarkdownRenderStats/resetMarkdownRenderStats 均未触碰。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "5 个生产文件仅删除无生产消费者的诊断/测试导出及注释，未新增或升级任何依赖、import 或公共工具库；25 个测试/夹具文件仅复用既有 writeAiIdentity、listAiRegions、unregisterAiRegion、noteAiPage、beginUiTurn、clearUiHighlights、clearUiAnnouncement 与 FakeLockManager.isHeld，未新增依赖或 lodash/Tailwind/工具方法用法。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "逐 hunk 复核 5 个前端生产文件：均为删除单一测试 export 与 JSDoc 的纯删减，无新增或更改生产 API、参数、返回类型或空值路径；测试夹具 resetAiRegionsForTest/resetUiRuntimeForTest 只存在于 frontend/tests 并使用既有生产导出，不构成生产 API；25 个测试文件按 v4 排除，未运行或要求 IDEA Reformat；未改变现有前端 TS/JS 风格与导入结构。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "删除的 5 个导出均不包含日志、catch、异常类型、错误码或前端错误处理；heldSessionLockName 只是读取 heldLock?.name 的只读探针且无生产调用，删除后锁获取/广播的错误与状态路径完全未变；markdown.ts 的降级提示逻辑与 Set 清空 export 分离，未改任何异常或日志行为。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "5 个删除符号在 frontend/src 中均无生产调用/导入/模板/动态消费，未改变任何用户可见文案、i18n、卡片渲染、ToC 交互或前端状态机；测试入口迁移保持身份头、锁、区域解析、降级提示与 UI 运行时断言期望不变，未删减业务断言。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改 API/SSE/JSON 字段、Redis 键/TTL/Lua、数据库、锁或并发状态机；heldSessionLockName 仅删除只读探针，生产锁仍由 navigator.locks.request 获取释放、heldLock 与 BroadcastChannel 广播维护；测试锁断言由既有 FakeLockManager.isHeld(sessionLockName(...)) 观测，未改变并发所有权断言。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "删除的 5 个导出均未涉及 UTF-8/Unicode、代理对、字素簇、字符串截断、SSE 帧解析、JSON 解析或分页游标；markdown.ts 仅删除 degradeNotified.clear 的测试 export，renderMarkdown/消息键解析保持不变，未改解析或渲染路径。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 复核最终暂存 30 文件 + ledger：git apply --cached --check 与 apply --cached EXIT 0，git diff --cached --binary 与 DIFF.patch 逐字节一致（SHA-256 eac8121e...），30 文件 = 5 生产 + 25 测试/夹具（78+/107-），git diff --cached --check EXIT 0，禁止的 resetStreamDebounce/MarkdownRenderStats/__batch7aDebug/waitForPageReady 均不在暂存 diff；v4 covered 仅 5 生产文件、25 测试排除、ledger 自身排除、specChanges=[]，指纹 sha256:88d72b4c... 与最终暂存一致；主仓 211 项 dirty/未跟踪快照暂存前后校验均 211/211 OK；既有日志证明 128 受影响 spec 基线/run1/run2 整体非全绿且 23 个修改 spec 中 14 文件 36 条基线既有失败三阶段逐字节一致、无新增失败、其余 9 个修改 spec 0 失败；typecheck/lint/build exit 0；独立 DeepSeek agent-1734 与 K3.1 Pro agent-1971 均 APPROVED（Critical/Important/Minor=0）；提交门禁未重跑测试/typecheck/lint/build，全量 246 spec、真实服务/浏览器/E2E、IDEA Reformat/Inspect、package/clean/CI 均 NOT_RUN。"
+        }
+      }
     }
   ]
 }

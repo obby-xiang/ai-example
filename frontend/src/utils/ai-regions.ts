@@ -304,11 +304,3 @@ function walkShadowHosts(scope: ParentNode, selector: string, out: HTMLElement[]
         node = node.nextElementSibling
     }
 }
-
-/** 测试/页面卸载时清空（不进生产路径的语义：区域必须逐个注销）。 */
-export function resetAiRegions(): void {
-    regions.clear()
-    refIndex.clear()
-    currentPage = null
-    epochCounter += 1
-}

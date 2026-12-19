@@ -108,15 +108,6 @@ export function clearUiAnnouncement(): void {
     announcement = null
 }
 
-/** 测试/页面卸载复位（不进生产语义：真实路径靠区域逐个注销）。 */
-export function resetUiRuntime(): void {
-    clearUiHighlights()
-    turnToken = 'default'
-    aborted = false
-    announcement = null
-    domVersion += 1
-}
-
 // ── 小工具 ────────────────────────────────────────────────────────────────────
 
 function ok(result: string, availability: 'available' | 'degraded' = 'available', code?: string): UiToolOutcome {

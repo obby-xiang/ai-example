@@ -130,11 +130,6 @@ export function writeAiIdentity(identity: AiIdentity | null): void {
   }
 }
 
-/** 测试用：丢弃内存缓存，下次访问重新从 storage 读（避免用例间串身份）。 */
-export function resetAiIdentityCache(): void {
-  identityCache = undefined
-}
-
 /** 统一身份请求头；无身份时返回空对象（调用方据此不发"空身份"请求）。 */
 export function identityHeaders(identity: AiIdentity | null = currentAiIdentity()): Record<string, string> {
   if (!identity) {

@@ -762,11 +762,6 @@ function backfillFenceKeys(html: string, keys: string[], nonce: string): string 
 const degradeNotified = new Set<string>()
 const DEGRADE_NOTICE_MAX = 256
 
-/** 清空降级提示记账（测试/会话切换用）。 */
-export function resetDegradeNotices(): void {
-  degradeNotified.clear()
-}
-
 /** 消息键（`blockKey` 形如 `messageId:seg`；无冒号时整串就是消息键）。 */
 function messageKeyOf(blockKey: string): string {
   const at = blockKey.lastIndexOf(':')

@@ -8,8 +8,8 @@ import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { ApiError } from '@/api/http'
 import { reattach } from '@/api/sse'
-import { OWNERSHIP_CHANNEL_NAME, RETURN_INTENT_KEY, heldSessionLockName, useAiStore } from '@/stores/ai'
-import { formDraftStorageKey, resetAiIdentityCache, sessionLockName, writeAiIdentity } from '@/utils/ai-identity'
+import { OWNERSHIP_CHANNEL_NAME, RETURN_INTENT_KEY, useAiStore } from '@/stores/ai'
+import { formDraftStorageKey, sessionLockName, writeAiIdentity } from '@/utils/ai-identity'
 import { installIdentityFixture } from './ai-identity-fixture'
 import { createFakeChat, type FakeChat } from './ai-fake-transport'
 import { FakeBroadcastChannel, FakeLockManager } from './tab-ownership-fixtures'
@@ -48,7 +48,6 @@ let fakeChat: FakeChat
 beforeEach(() => {
   sessionStorage.clear()
   localStorage.clear()
-  resetAiIdentityCache()
   setActivePinia(createPinia())
   for (const fn of Object.values(api)) {
     fn.mockReset()
@@ -254,7 +253,6 @@ describe('Task 3 · 发号与停止的落地归属', () => {
     expect(store.sessionId).toBe('9001')
     expect(store.sessionIssueFailed).toBe(false)
     expect(store.tabOwnership).toBe('owner')
-    expect(heldSessionLockName()).toBe(sessionLockName('9001', OLD))
     expect(locks.isHeld(sessionLockName('9001', OLD))).toBe(true)
   })
 

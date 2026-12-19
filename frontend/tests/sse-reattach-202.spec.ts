@@ -10,7 +10,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { reattach } from '@/api/sse'
-import { resetAiIdentityCache, writeAiIdentity } from '@/utils/ai-identity'
+import { writeAiIdentity } from '@/utils/ai-identity'
 
 const PREPARING = {
   preparing: true,
@@ -32,13 +32,12 @@ function jsonResponse(status: number, body: unknown): Response {
 
 beforeEach(() => {
   sessionStorage.clear()
-  resetAiIdentityCache()
   writeAiIdentity({ tenantId: 7, userId: 71 })
 })
 
 afterEach(() => {
   vi.unstubAllGlobals()
-  resetAiIdentityCache()
+  writeAiIdentity(null)
 })
 
 describe('Task 4 返修 C3：reattach 的 202 准备中契约', () => {

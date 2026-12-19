@@ -13,7 +13,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import type { ChatMessage } from '@/types/ai'
 import { useAiStore } from '@/stores/ai'
 import { saveFormDraft } from '@/utils/form-draft'
-import { identityHeaders, resetAiIdentityCache, sessionLockName, writeAiIdentity } from '@/utils/ai-identity'
+import { identityHeaders, sessionLockName, writeAiIdentity } from '@/utils/ai-identity'
 import { channels, FakeBroadcastChannel, FakeLockManager, wait } from './tab-ownership-fixtures'
 
 const api = vi.hoisted(() => ({
@@ -61,7 +61,7 @@ beforeEach(() => {
   sessionStorage.clear()
   localStorage.clear()
   channels.clear()
-  resetAiIdentityCache()
+  writeAiIdentity(null)
   setActivePinia(createPinia())
   for (const fn of Object.values(api)) {
     fn.mockReset()
@@ -83,7 +83,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  resetAiIdentityCache()
+  writeAiIdentity(null)
   vi.unstubAllGlobals()
   Object.defineProperty(navigator, 'locks', { value: undefined, configurable: true })
 })
