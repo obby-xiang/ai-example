@@ -441,6 +441,7 @@ class AiTaskCreationIntegrationTest {
             snapshot.setRunId(runId);
             snapshot.setSessionId(sessionId);
             snapshot.setStatus(RunSnapshot.RUNNING);
+            snapshot.setLanguage("ZH");
             runStore.save(snapshot);
             redisKeys.add(runStore.runKey(runId));
             redisKeys.add(runStore.sessionCurrentKey(sessionId));

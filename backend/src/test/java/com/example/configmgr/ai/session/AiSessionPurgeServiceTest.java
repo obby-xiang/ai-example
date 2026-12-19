@@ -967,6 +967,7 @@ class AiSessionPurgeServiceTest {
 		snapshot.setStatus(RunSnapshot.DONE);
 		snapshot.setTenantId(identity.tenantId());
 		snapshot.setUserId(identity.userId());
+		snapshot.setLanguage("ZH");
 		this.fixture.fake.strings.put(this.fixture.store.runKey(runId),
 				this.fixture.mapper.writeValueAsString(snapshot));
 		this.fixture.fake.strings.put(this.fixture.store.beatKey(runId), "1");
@@ -1049,6 +1050,7 @@ class AiSessionPurgeServiceTest {
 		TenantUser identity = RequestContextUtils.require();
 		snapshot.setTenantId(identity.tenantId());
 		snapshot.setUserId(identity.userId());
+		snapshot.setLanguage("ZH");
 		this.fixture.fake.strings.put(this.fixture.store.runKey(runId),
 				this.fixture.mapper.writeValueAsString(snapshot));
 	}

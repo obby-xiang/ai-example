@@ -2010,6 +2010,97 @@
           "reason": "逐 hunk 复核并冻结补丁精确暂存：ACCEPTANCE-DIFF.patch sha256 83740914012f2dd03719eaf96b168fa06f41c0a31a17cd47201f114b23f7e455、stat 9 files 3086+/67-、whitelist 9 项；git apply --cached --check/apply EXIT 0，暂存恰 9 白名单文件（2 生产 17 hunk + 7 测试 15 hunk），git diff --cached --check EXIT 0，按路径归一后 9/9 与冻结补丁正文一致，无 RequestContext/q 值或 foreign hunk；v4 covered 2 生产文件、7 测试与 ledger 排除，新指纹 sha256:723efd82... 未复用；独立 DeepSeek STARTUP-ZH-FIX-DEEPSEEK-REVIEW-3 与 K3.1 Pro STARTUP-ZH-FIX-K31-REVIEW-2 均 APPROVED（0/0/0）；既有证据：旧实现红灯 v4-01 27 tests/11F/4E，v4-16-02 6 类 39 tests 0F/0E/0S，v4-16-03 与 v4-16-11 RecoveryComponentIntegrationTest 20/20，v4-16-09 目标双 runner 方法 1/1（surefire XML 精确匹配方法），v4-16-07/08 50 类 410 tests 19F/24E/0S 且 43 行失败/错误 ID 与基线逐条一致，v4-16-10 真实编译 393 源 BUILD SUCCESS，v4-16-05 Checkstyle 0、v4-16-06 PMD 7.29.0 BUILD SUCCESS 且 PMD 0，v4-16-12/13 工作区 9 文件与 reverse check EXIT 0；提交前干净暂存快照 compile 393 源 BUILD SUCCESS EXIT 0（startup-zh-commit-logs/05-precommit-compile.log）；真实 pre-commit 与提交后干净 git archive HEAD 回归由 startup-zh-commit-logs/ 与 startup-zh-regression-logs/ 记录；全量后端、前端/E2E、真实容器/服务/模型/Redis Cluster/DB、压测、IDEA Inspect、package/clean/CI 均 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:09a4684c92785912b86c57a05d777612b64010b80464de57f0bccf3686512e91",
+      "status": "reviewed",
+      "reason": "V4 批次A RunSnapshot 严格语言契约与创建工厂提交门禁：2026-12-19 同日追加第 21 条记录（现有 20 条 2026-12-19 记录为父逻辑历史严格前缀；archiveIndex 保持 32 条、最后为 2026-12-18 count=22，历史归档字节未改，同日无需新增归档，归档索引与目录一致性由 v4 门禁校验）。实际提交仓库 main HEAD=origin/main=6d0cd306feb3985ac4b4810d962ab0abb7bf5cd8；严格使用 git apply --cached 精确应用冻结产物 DIFF.patch（sha256 0df24b638cb306e734b0c79960be37b71318ea197eaad4fbce1797024a2ecd3c；3 生产文件 56 insertions/13 deletions/15 hunk）与冻结复审工作树生成的 27 测试文件补丁 commit-logs/batch-a-tests.patch（sha256 9f86807cca49f3ae847fe7ec667b5e3421bb6c644cd617617ef65623d68711c5；69 hunk）；DIFF.stat sha256 c57b84ce9ab4e1c1c59e850a089e0804a118f43748808911a0b67379d2f26dde，00-whitelist.txt sha256 373d30748e7c7302f7c33d506f78abca29ca7ebdb9ec56dae9ec5cba05c82c8e。git apply --cached --check/apply 均 EXIT 0；暂存恰为 30 文件（3 生产 15 hunk + 27 测试 69 hunk），git diff --cached --check EXIT 0；暂存生产 diff 与 DIFF.patch、暂存测试 diff 与 batch-a-tests.patch 均逐字节一致，无 foreign hunk；未修改实现、测试或方案，未派生子 agent。v4 covered 为 3 个生产文件，27 个 backend/src/test 测试按 v4 排除、ledger 自身排除；新指纹 sha256:09a4684c92785912b86c57a05d777612b64010b80464de57f0bccf3686512e91 由最终暂存计算，当前 ledger 与全部历史归档不含该指纹，未复用。specChanges 逐项列明 RunSnapshot 新增 language JSON 字段、首轮工厂捕获 currentLocale、readSnapshot 原始 JSON 严格校验、ToolExecutionEnvelope 构造器/fromSnapshot/fromMap 严格 ZH/EN、toSnapshot 写回记录语言等 7 项功能变化；Javadoc 同步属非功能说明。真实证据：实施阶段旧实现红灯 01-core 28 tests/13 failures/0 errors、01-fenced 9/1F、01-startup 12/1F；返修 Round 1 红 r1-red-three-tests 18 tests/9F/0E，绿 r1-green-three-tests 18/0/0；最终直接测试 r1-direct-all 12 类 58 tests/0F/0E/0S BUILD SUCCESS，r1-fenced 9/0/0，r1-prune 12/0/0，r1-related-contract 9 类 40/0/0；生产编译 03-compile 393 源 BUILD SUCCESS（r1-compile 仅 Javadoc 变更显示 Nothing to compile）、Checkstyle r1-checkstyle 0 violations、PMD r1-pmd BUILD SUCCESS 0 违规；IDEA Reformat ToolExecutionEnvelope 返回 ok 且前后工作树/主仓哈希未变；git diff --check 通过。归因更正：06 原始 3151 tests/288F/202E=490 失败错误；29 仅为显式异常条目（27 Failed to read run snapshot + 2 Execution envelope language），另有 25 个断言型已修复未计入（AiSessionPurgeServiceTest 20、RunStoreTouchTest 1、RunStoreSessionCurrentTest 2、RunStoreRunIndexPruneTest 2），9 个断言型（OfficialReactorToolLanguageLoopTest 3、SpToolCallingManagerLanguageScopeTest 3、ResumeLanguageCombinationTest 3）已在 Round 1 修复；批次A相关失败至少 63=29+25+9；剩余约 427 无 clean-HEAD 3151 基线且未重跑完整 3151 集，明确为未证明与本批无关/证据不足，不写成与本批无关，也不宣称 3151 全量通过，全量测试 NOT_RUN。独立审查：DEEPSEEK-REVIEW 首轮 CHANGES_REQUIRED 后 FIX-ROUND-1 关闭 I-01/I-02/M-01/M-02；DEEPSEEK-REVIEW-2 APPROVED（0/0/0）；K31-REVIEW 由独立 agent-1999 APPROVED（SPEC_PASS=PASS、QUALITY_PASS=PASS、Critical/Important/Minor=0，覆盖严格契约、两创建工厂、9 项返修与 63/427 边界）。真实 pre-commit 在本次提交执行；提交后干净 git archive HEAD 副本的 12 类 58 项、Fenced 9、Prune 12、相关契约 40、真实编译/Checkstyle/PMD 将记录在 commit-logs/ 与 regression-logs/ 的 COMMIT.md/REGRESSION.md；以上未执行前不写成已通过。",
+      "reviewedAt": "2026-12-19T19:16:15+08:00",
+      "reviewer": "agent-1738 / DeepSeek/deepseek-flash（提交门禁执行者；独立 DeepSeek 审查 agent-1734 DEEPSEEK-REVIEW-2 APPROVED；独立 K3.1 Pro 终审 agent-1999 K31-REVIEW APPROVED，Critical/Important/Minor=0）",
+      "specChanges": [
+        {
+          "change": "RunSnapshot 新增 @JsonProperty(\"language\") private String language 无默认值字段，不加入 @ToString.Include，asMap() 不新增 language 键；外层快照 JSON 在字段非空时输出语言，写时由两个创建/恢复工厂保证 canonical，读取边界强制校验。",
+          "reason": "PLAN-V2 §3 要求以 RunSnapshot 记录的 language 作为每 run 跨进程/恢复唯一权威语言，不引入 SYSTEM/Transcript 推断或会话级语言。",
+          "impact": "RunSnapshot JSON 契约新增必填 language；旧记录缺失或非法值读取失败关闭；其他字段、messageJson 内部协议 JSON、toString 白名单、asMap 既有键、FrozenParams 与 presence 语义不变；Lombok setLanguage 自身不校验，直接 new+save 的非法值在后续读取被拒绝。"
+        },
+        {
+          "change": "RunStore.newInitialSnapshot 在既有 createWithReasoningEffort 请求上下文内调用 snapshot.setLanguage(RequestContextUtils.currentLocale())，首轮创建只捕获一次；EN/ZH 首轮 JSON 分别写入 EN/ZH。",
+          "reason": "首轮创建时从请求语言固定唯一权威记录，后续续跑/恢复/跨实例接管只读记录，不受后续线程或 HTTP 头覆盖。",
+          "impact": "影响首轮创建快照 JSON；既有身份 require、首写 isPersisted 检查、messageJson/context/冻结参数/请求扩展/creator/createdAt 写入、索引登记与失败拒绝语义不变；save/saveSuspended/markTurnBudget/状态写经 get 全量写回保留已有 language；raw context patch 只改 context/contextPresent。"
+        },
+        {
+          "change": "RunStore.readSnapshot 将原 validateSnapshotRunEpoch 拆为 validateSnapshotRecord 一次解析原始 JSON 并同时校验 runEpoch 与 language；language 必须存在、为 textual 且精确等于 ZH 或 EN，缺失、显式 null、空串/空白、非字符串、大小写变体、区域标签、前后空白与未知值全部按损坏记录拒绝。",
+          "reason": "BATCH-A-BRIEF/PLAN-V2 §3 要求严格记录契约失败关闭，不默认补齐 ZH、不 trim/case-fold、不从 SYSTEM 回填。",
+          "impact": "影响所有 RunSnapshot 读口（get 各重载与索引读）；非法记录包装为既有 IllegalStateException 数据损坏分类，不转为 AiStateUnavailableException；Redis 读失败分类、键不存在返回 null、记录身份复核、runEpoch 校验口径、全量写回与 raw context patch 实现不变。"
+        },
+        {
+          "change": "ToolExecutionEnvelope record 紧凑构造器由 RequestContext.normalizeLanguage 归一改为仅接受精确 ZH/EN，否则抛出 IllegalArgumentException(\"Execution envelope language must be exactly ZH or EN\")；新增私有 isCanonicalLanguage 使用 Objects.equals 与 RequestContext 常量。",
+          "reason": "PLAN-V2 §3 要求执行信封严格语言契约，非法/空白/区域/大小写/未知值不得静默归一。",
+          "impact": "影响所有 ToolExecutionEnvelope 构造路径与调用方测试夹具；context/requestExtraBody 防御复制、其他 record 组件与 toString 不变。"
+        },
+        {
+          "change": "ToolExecutionEnvelope.fromSnapshot 改为传入 snapshot.getLanguage()，删除 RequestContextUtils.currentLocale() 与不再使用的 import；快照缺失/非法语言经构造器抛 IllegalArgumentException；Javadoc 更新为只拷贝快照记录语言、不读取当前线程。",
+          "reason": "执行信封只继承快照权威记录语言，当前线程语言不得覆盖记录语言。",
+          "impact": "影响所有 fromSnapshot 生产与测试路径；snapshot null 或 runId 空白仍返回 null；身份、上下文、冻结参数、请求扩展、round/toolSteps/预算与 seqFloor 归一语义不变；依赖旧线程语言覆盖 ZH 快照的测试夹具已按新语义更新。"
+        },
+        {
+          "change": "ToolExecutionEnvelope.fromMap 对 requestExtraBodyPresent 既有校验之外，要求 language 为 String 且精确等于 ZH/EN，缺失、显式 null、非字符串、空串/空白、大小写变体、区域标签、前后空白与未知值均返回 null，不再先归一；fromToolContext Javadoc 同步精确拒绝条件。",
+          "reason": "Map 形态坏信封失败关闭，不做缺字段旧兼容或语言归一。",
+          "impact": "影响 Map 信封读取及 ToolContext 调用方；runId/createdBy 空白返回 null、requestExtraBodyPresent 必须为 Boolean、其他字段缺省容错与 fromToolContext 对对象信封直接透传不变；构建器/构造器严格校验保持。"
+        },
+        {
+          "change": "ToolExecutionEnvelope.toSnapshot 增加 snapshot.setLanguage(this.language)，恢复创建保留信封记录语言；更新 toSnapshot Javadoc 为记录语言原值写入快照、恢复创建保留记录语言；恢复仍不带 messageJson/inFlightToolCalls/审批认领台账状态，仍写 RUNNING。",
+          "reason": "PLAN-V2 §3 要求恢复创建不丢语言，EN 记录不被当前线程 ZH 覆盖。",
+          "impact": "恢复创建的 RunSnapshot 带 canonical language；requestExtraBodyPresent 必需校验、createdAtMs fallback、updatedAtMs=now、冻结参数与请求扩展拷贝语义、条件创建不覆盖已有快照语义不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolExecutionEnvelope.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核（staged 5 hunk，16+/9-，与冻结 DIFF.patch 逐字节一致）：hunk1 删除不再使用的 RequestContextUtils import；hunk2 紧凑构造器改为 isCanonicalLanguage 严格校验，非法值抛 IllegalArgumentException，context/requestExtraBody 防御复制不变；hunk3 fromSnapshot 语言参数由 currentLocale() 改为 snapshot.getLanguage() 并更新 Javadoc；hunk4 fromMap 语言条件改为 String 且 isCanonicalLanguage，否则返回 null；hunk5 toSnapshot 增加 setLanguage 并更新 Javadoc，新增私有 isCanonicalLanguage 使用 Objects.equals(RequestContext.ZH/EN, language)。fromToolContext Javadoc 已同步 requestExtraBodyPresent 与 language 的精确拒绝条件（M-01 关闭）；无 normalizeLanguage/currentLocale 调用；生产逻辑仅本轮 Javadoc 增补，IDEA Reformat 返回 ok 且前后工作树/主仓哈希未变；03-compile 393 源与 r1-compile BUILD SUCCESS，Checkstyle 0，PMD 0。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunSnapshot.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核（staged 1 hunk，9+/0-，与冻结 DIFF.patch 逐字节一致）：userId 后新增 @JsonProperty(\"language\") private String language 及多行 Javadoc，明确只允许 ZH/EN、创建时固定、续跑只读、不得按当前线程重判；未加入 @ToString.Include，asMap() 未新增 language 键；其他字段、messageJson 协议字段、presence、FrozenParams 与 asMap 既有证据键不变；M-02 写时边界已在 IMPLEMENTATION §2 说明（Lombok setter 不校验，合法性由两个创建工厂、readSnapshot 与信封构造器/fromMap 保证）；IDEA Reformat 已覆盖生产白名单 3 文件返回 ok 无额外差异，编译/Checkstyle/PMD 通过。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核（staged 5 hunk，31+/4-，与冻结 DIFF.patch 逐字节一致）：hunk1 新增 RequestContext import 用于严格语言常量比较；hunk2 newInitialSnapshot 在既有 createWithReasoningEffort 请求上下文内 setLanguage(RequestContextUtils.currentLocale()) 一次，身份/消息/上下文/冻结参数/请求扩展/creator/createdAt 写入不变；hunk3 readSnapshot 调用 validateSnapshotRecord 替代 validateSnapshotRunEpoch；hunk4 抽出 validateSnapshotRecord 单次 readTree 校验对象/runEpoch/language 并保留原 runEpoch 校验实现为接收 JsonNode 的 validateSnapshotRunEpoch；hunk5 新增 validateSnapshotLanguage 要求 language 非空 textual 且 ObjectUtils.notEqual(ZH/EN) 均不成立（精确 ZH/EN），不使用 trim/case-fold/默认 ZH/SYSTEM 推断。全量写回、isContextUpdatedIfSuspended raw patch 与 Redis 键/TTL/Lua 未改；IDEA Reformat 已覆盖，03-compile 393 源 BUILD SUCCESS，Checkstyle 0，PMD 0。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "生产 diff 复用既有 RequestContext.ZH/EN 常量、java.util.Objects.equals（信封 isCanonicalLanguage）、Apache Commons ObjectUtils.notEqual（RunStore 语言比较）、Lombok 既有字段生成与 Jackson @JsonProperty；未新增或升级依赖、库、ObjectMapper、工具类、解析器、线程池或存储，未手写集合/字符串替代公共能力。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "RunSnapshot 显式 @JsonProperty(\"language\")，无隐式字段推导，无 @Data/@Value/equals-hashCode；语言比较按项目规则使用 Objects.equals 与 ObjectUtils.notEqual，未使用废弃 StringUtils/Boolean.TRUE.equals；validateSnapshotRecord/validateSnapshotRunEpoch/validateSnapshotLanguage 与信封紧凑构造器均保持小方法和低复杂度，if 块显式花括号，Javadoc 多行块注释且更新过期“不写快照/按线程语言”说明；UTF-8 空格缩进，IDEA Reformat 覆盖 3 生产文件返回 ok 且无额外差异；Checkstyle 0 violations，PMD 0 违规，r1 编译与直接测试通过。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "未新增日志或吞异常；非法 language/非法 runEpoch/损坏 JSON 均在既有 readSnapshot catch 包装为带 runId 上下文的 IllegalStateException（非 AiStateUnavailableException），Redis 读失败分类保持 AiStateUnavailableException；信封构造器对非法语言抛英文 IllegalArgumentException(\"Execution envelope language must be exactly ZH or EN\")，fromMap 坏输入返回 null 不抛异常保持调用方失败关闭；未打印敏感信息、原始 Prompt 或完整实体。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批仅修改 RunSnapshot/执行信封与 RunStore 语言持久化契约及测试，未修改前端源码、页面文案、确认卡、SSE 展示、i18n 模板或任何 ToC 交互；language 为内部权威记录字段，不改用户可见文案与卡片渲染。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "RunSnapshot JSON 契约新增必需 language 并在原始 JSON 读边界严格校验精确 ZH/EN，非法记录 fail-closed 为损坏数据；创建工厂在首轮请求上下文捕获唯一权威语言，恢复创建保留记录语言，全量写回与 raw context patch 保留语言及其他字段；未改 Redis 键结构/TTL/Lua/Cluster/数据库/RecoveryChain/线程池/租约/fence/取消守卫，未新增兼容迁移或第二语言来源；多实例/跨实例读取统一经 readSnapshot 校验。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批未修改 UTF-8 解码、Unicode/grapheme 截断、SSE 帧解析或 JSON 文本切分逻辑；language 校验只对已解析 JSON textual 节点做精确 ASCII token（ZH/EN）比较，不做字符串截断、编码转换或自然语言解析。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 核对并精确暂存：冻结 DIFF.patch（3 生产 15 hunk，56+/13-，sha256 0df24b63...）与 commit-logs/batch-a-tests.patch（27 测试 69 hunk，sha256 9f86807c...）经 git apply --cached --check/apply EXIT 0，暂存恰 30 文件，git diff --cached --check EXIT 0，staged 生产/测试 patch 与对应冻结补丁逐字节一致，无 foreign hunk；v4 covered 3 生产文件，27 测试与 ledger 排除；新指纹 sha256:09a4684c... 未在 ledger/历史归档出现，未复用。独立审查证据：DEEPSEEK-REVIEW 首轮 CHANGES_REQUIRED 后 Round1 FIX-ROUND-1 闭环，DEEPSEEK-REVIEW-2 APPROVED，K31-REVIEW（agent-1999）APPROVED SPEC_PASS=PASS/QUALITY_PASS=PASS/0/0/0。测试与门禁证据：旧实现 01-core 28/13F、01-fenced 9/1F、01-startup 12/1F；r1-red-three-tests 18/9F/0E 与 r1-green-three-tests 18/0/0；r1-direct-all 58/0/0、r1-fenced 9/0/0、r1-prune 12/0/0、r1-related-contract 40/0/0；03-compile 393 源 BUILD SUCCESS（r1-compile 因 Javadoc-only 显示 Nothing to compile），r1-checkstyle 0，r1-pmd 0 违规。归因更正：06 3151 tests 288F+202E=490 失败错误，29 仅显式异常条目、另 25 断言型已修复、9 断言型 Round1 已修复，批次A相关至少 63=29+25+9；剩余约 427 无 clean-HEAD 3151 基线且未重跑全量，明确为未证明与本批无关/证据不足，不写为与本批无关、不宣称 3151 通过，全量 NOT_RUN。真实 pre-commit 在本次提交执行；提交后干净 git archive HEAD 副本回归另写 COMMIT.md/REGRESSION.md 与 regression-logs/；真实服务/Redis/滚动/前端/E2E/压测/IDEA Inspect/package/clean/CI 未执行，NOT_RUN。"
+        }
+      }
     }
   ]
 }

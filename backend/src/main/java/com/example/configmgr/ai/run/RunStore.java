@@ -8,6 +8,7 @@ import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.ai.tool.ToolResultEnvelope;
 import com.example.configmgr.ai.session.RedisClusterScanSupport;
+import com.example.configmgr.ai.tenant.RequestContext;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.RunContextScope;
 import com.example.configmgr.ai.tenant.RunKeyScope;
@@ -1489,6 +1490,7 @@ public class RunStore {
         snapshot.setTurnStartedAtMs(turnStartedAtMs);
         snapshot.setTenantId(identity.tenantId());
         snapshot.setUserId(identity.userId());
+        snapshot.setLanguage(RequestContextUtils.currentLocale());
         snapshot.setStatus(RunSnapshot.RUNNING);
         snapshot.setContext(CorrectionPrefixes.withoutRunInternalState(context).toMap());
         snapshot.setMessageJson(codec.serializeAll(history));
@@ -3195,7 +3197,7 @@ public class RunStore {
         RunSnapshot snapshot;
         try {
             snapshot = SNAPSHOT_READER.readValue(raw);
-            validateSnapshotRunEpoch(raw, runId);
+            validateSnapshotRecord(raw, runId);
         } catch (Exception ex) {
             // 值损坏 = 数据问题，不是依赖不可用：保持 IllegalStateException（不得转成 503）
             throw new IllegalStateException("Failed to read run snapshot " + runId, ex);
@@ -3210,9 +3212,10 @@ public class RunStore {
     }
 
     /**
-     * 快照顶层 {@code runEpoch} 必须是存在且合法的非负整数（显式 0 合法）；缺失/非法失败关闭。
+     * 快照顶层必需字段校验：{@code runEpoch} 必须是存在且合法的非负整数（显式 0 合法），
+     * {@code language} 必须存在且精确等于 {@code ZH}/{@code EN} 的 JSON 文本；缺失/非法失败关闭。
      */
-    private static void validateSnapshotRunEpoch(String raw, String runId) {
+    private static void validateSnapshotRecord(String raw, String runId) {
         JsonNode root;
         try {
             root = AiJsonUtils.OBJECT_MAPPER.readTree(raw);
@@ -3222,7 +3225,14 @@ public class RunStore {
         if (root == null || !root.isObject()) {
             throw new IllegalArgumentException("Run snapshot must be a JSON object runId=" + runId);
         }
-        JsonNode epoch = root.get("runEpoch");
+        validateSnapshotRunEpoch(root.get("runEpoch"), runId);
+        validateSnapshotLanguage(root.get("language"), runId);
+    }
+
+    /**
+     * 快照顶层 {@code runEpoch} 必须是存在且合法的非负整数（显式 0 合法）；缺失/非法失败关闭。
+     */
+    private static void validateSnapshotRunEpoch(JsonNode epoch, String runId) {
         if (epoch == null) {
             throw new IllegalArgumentException("Run snapshot is missing runEpoch runId=" + runId);
         }
@@ -3245,6 +3255,23 @@ public class RunStore {
         }
         if (value < 0L) {
             throw new IllegalArgumentException("Run snapshot runEpoch must be non-negative runId=" + runId);
+        }
+    }
+
+    /**
+     * 快照顶层 {@code language} 必须是存在且精确等于 {@code ZH}/{@code EN} 的 JSON 文本；缺失、显式 null、
+     * 空白、非字符串、区域标签、大小写变体与未知值一律按损坏记录拒绝，不做归一或默认补齐。
+     */
+    private static void validateSnapshotLanguage(JsonNode language, String runId) {
+        if (language == null) {
+            throw new IllegalArgumentException("Run snapshot is missing language runId=" + runId);
+        }
+        if (!language.isTextual()) {
+            throw new IllegalArgumentException("Run snapshot language must be a string runId=" + runId);
+        }
+        String value = language.textValue();
+        if (ObjectUtils.notEqual(RequestContext.ZH, value) && ObjectUtils.notEqual(RequestContext.EN, value)) {
+            throw new IllegalArgumentException("Run snapshot language must be ZH or EN runId=" + runId);
         }
     }
 

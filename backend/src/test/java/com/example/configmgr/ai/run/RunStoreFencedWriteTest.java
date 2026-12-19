@@ -3,6 +3,7 @@ package com.example.configmgr.ai.run;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.ai.config.AiProperties;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -241,6 +242,8 @@ class RunStoreFencedWriteTest {
 		assertThat(stored.getMessageJson()).containsExactly("m1", "m2");
 		assertThat(stored.getRound()).isEqualTo(4);
 		assertThat(stored.getFinalText()).isEqualTo("keep-text");
+		assertThat(readTree(stored).path("language").asText())
+			.as("raw context patch 不改记录语言").isEqualTo("ZH");
 		assertThat(stored.getRunEpoch()).as("runEpoch 保持读取值").isEqualTo(3L);
 		assertThat(stored.getUpdatedAtMs()).as("updatedAtMs 保持读取值（只替换 context）").isEqualTo(1_000L);
 		assertThat(this.fake.expiry(RUN_KEY)).as("TTL 刷新").isEqualTo(Duration.ofHours(26));
@@ -387,6 +390,7 @@ class RunStoreFencedWriteTest {
 		snapshot.setSessionId("s-1");
 		snapshot.setStatus(RunSnapshot.RUNNING);
 		snapshot.setCreatedBy("inst-seed");
+		snapshot.setLanguage("ZH");
 		this.storeA.save(snapshot);
 	}
 
@@ -407,7 +411,10 @@ class RunStoreFencedWriteTest {
 		snapshot.setContext(context);
 		snapshot.setMessageJson(messageJson);
 		try {
-			this.fake.strings.put(RUN_KEY, this.mapper.writeValueAsString(snapshot));
+			com.fasterxml.jackson.databind.node.ObjectNode node = (com.fasterxml.jackson.databind.node.ObjectNode)
+					this.mapper.readTree(this.mapper.writeValueAsString(snapshot));
+			node.put("language", "ZH");
+			this.fake.strings.put(RUN_KEY, this.mapper.writeValueAsString(node));
 		} catch (Exception ex) {
 			throw new IllegalStateException("seed snapshot failed", ex);
 		}
@@ -419,6 +426,15 @@ class RunStoreFencedWriteTest {
 		}
 		catch (Exception ex) {
 			throw new IllegalStateException("读取快照失败", ex);
+		}
+	}
+
+	private com.fasterxml.jackson.databind.JsonNode readTree(RunSnapshot snapshot) {
+		try {
+			return this.mapper.readTree(this.mapper.writeValueAsString(snapshot));
+		}
+		catch (Exception ex) {
+			throw new IllegalStateException("序列化快照失败", ex);
 		}
 	}
 

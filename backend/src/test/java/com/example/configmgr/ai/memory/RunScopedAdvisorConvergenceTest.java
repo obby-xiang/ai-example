@@ -128,6 +128,7 @@ class RunScopedAdvisorConvergenceTest {
 		snapshot.setUserId(USER);
 		snapshot.setCreatedAtMs(2_000L);
 		snapshot.setCreatedBy("test-instance");
+		snapshot.setLanguage("ZH");
 		ToolExecutionEnvelope envelope = ToolExecutionEnvelope.fromSnapshot(snapshot, 0L);
 
 		ChatClient client = ChatClient.builder(new EchoModel())

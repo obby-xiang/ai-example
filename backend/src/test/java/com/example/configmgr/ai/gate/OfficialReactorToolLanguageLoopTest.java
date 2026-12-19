@@ -246,6 +246,7 @@ class OfficialReactorToolLanguageLoopTest {
     void parkExitRestoresReactorAndTimeoutContext() throws Exception {
         String envelopeLanguage = RequestContext.EN;
         String preloadLanguage = RequestContext.ZH;
+        useSnapshotLanguage(envelopeLanguage);
         this.reactorPreload.set(new RequestContext(PRELOADED_REACTOR_IDENTITY, preloadLanguage));
         preloadTimeoutWorker(PRELOADED_TIMEOUT_IDENTITY, preloadLanguage);
         when(this.gate.awaitFrontendResult(eq(RUN_ID), any(PendingToolCall.class)))
@@ -276,6 +277,7 @@ class OfficialReactorToolLanguageLoopTest {
 
     private void assertChatClientLoopCreatesEnvelopeClosure(String envelopeLanguage,
                                                             String preloadLanguage) throws Exception {
+        useSnapshotLanguage(envelopeLanguage);
         this.reactorPreload.set(new RequestContext(PRELOADED_REACTOR_IDENTITY, preloadLanguage));
         preloadTimeoutWorker(PRELOADED_TIMEOUT_IDENTITY, preloadLanguage);
         OpenAiApi api = stubApi(Flux.just(toolCallChunk("call-confirm-1", CONFIRM_TOOL, "{\"taskId\":7}")),
@@ -311,6 +313,7 @@ class OfficialReactorToolLanguageLoopTest {
 
     private void assertResumePromptLoopCreatesEnvelopeClosure(String envelopeLanguage,
                                                               String preloadLanguage) throws Exception {
+        useSnapshotLanguage(envelopeLanguage);
         this.reactorPreload.set(new RequestContext(PRELOADED_REACTOR_IDENTITY, preloadLanguage));
         preloadTimeoutWorker(PRELOADED_TIMEOUT_IDENTITY, preloadLanguage);
         OpenAiApi api = stubApi(Flux.just(toolCallChunk("call-confirm-1", CONFIRM_TOOL, "{\"taskId\":7}")),
@@ -361,6 +364,7 @@ class OfficialReactorToolLanguageLoopTest {
 
     private void runExitScenario(String envelopeLanguage, String preloadLanguage,
                                  Consumer<String> bodyBehavior) throws Exception {
+        useSnapshotLanguage(envelopeLanguage);
         this.reactorPreload.set(new RequestContext(PRELOADED_REACTOR_IDENTITY, preloadLanguage));
         preloadTimeoutWorker(PRELOADED_TIMEOUT_IDENTITY, preloadLanguage);
         this.tools.bodyBehavior.set(bodyBehavior);
@@ -487,6 +491,14 @@ class OfficialReactorToolLanguageLoopTest {
             seeded.setContext(TASK_CONTEXT.toMap());
             this.store.save(seeded);
             this.snapshot = seeded;
+        }
+    }
+
+    private void useSnapshotLanguage(String language) {
+        this.snapshot.setLanguage(language);
+        try (RequestContextUtils.SafeCloseable ignored =
+                     RequestContextUtils.useContext(RECORD_IDENTITY, language)) {
+            this.store.save(this.snapshot);
         }
     }
 

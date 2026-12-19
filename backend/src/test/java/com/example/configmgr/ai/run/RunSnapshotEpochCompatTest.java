@@ -92,6 +92,7 @@ class RunSnapshotEpochCompatTest {
 		snapshot.setTenantId(TENANT_ID);
 		snapshot.setUserId(USER_ID);
 		snapshot.setStatus(RunSnapshot.SUSPENDED);
+		snapshot.setLanguage("ZH");
 		ObjectNode node = (ObjectNode) this.mapper.readTree(this.mapper.writeValueAsString(snapshot));
 		node.put("runEpoch", "0");
 		return node;

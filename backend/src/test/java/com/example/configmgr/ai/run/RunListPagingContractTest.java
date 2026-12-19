@@ -155,6 +155,7 @@ class RunListPagingContractTest {
 		snapshot.setStatus(RunSnapshot.RUNNING);
 		snapshot.setMessageJson(List.of());
 		snapshot.setUpdatedAtMs(updatedAtMs);
+		snapshot.setLanguage("ZH");
 		this.fake.strings.put(RunStore.runScopedKey(RunStore.RUN_PREFIX, TENANT, USER, runId),
 				AiJsonUtils.OBJECT_MAPPER.writeValueAsString(snapshot));
 		seedListMember(runId, updatedAtMs);

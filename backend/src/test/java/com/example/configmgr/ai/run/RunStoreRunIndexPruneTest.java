@@ -253,6 +253,7 @@ class RunStoreRunIndexPruneTest {
 		snapshot.setStatus(status);
 		snapshot.setTenantId(tenantId);
 		snapshot.setUserId(userId);
+		snapshot.setLanguage("ZH");
 		this.fake.strings.put(RunStore.runScopedKey(RunStore.RUN_PREFIX, tenantId, userId, runId),
 				this.mapper.writeValueAsString(snapshot));
 	}

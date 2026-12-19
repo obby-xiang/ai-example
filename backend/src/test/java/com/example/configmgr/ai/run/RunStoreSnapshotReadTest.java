@@ -1,9 +1,14 @@
 package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.common.AiStateUnavailableException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -38,6 +43,20 @@ class RunStoreSnapshotReadTest {
 	private final AiProperties properties = new AiProperties();
 
 	private final FakeLeaseRedis fake = new FakeLeaseRedis();
+
+	private RequestContextUtils.SafeCloseable identity;
+
+	@BeforeEach
+	void bindIdentity() {
+		this.identity = RequestContextUtils.useContext(1L, 101L);
+	}
+
+	@AfterEach
+	void releaseIdentity() {
+		if (this.identity != null) {
+			this.identity.close();
+		}
+	}
 
 	/** ① 连接失败（真实 Lettuce 异常类型）⇒ typed 503，且原因保留。 */
 	@Test
@@ -84,6 +103,67 @@ class RunStoreSnapshotReadTest {
 		RunStore store = new RunStore(this.fake.redis, this.properties);
 
 		assertThat(store.get(RUN_ID)).isNull();
+	}
+
+	@Test
+	void missingOrInvalidLanguageFailsClosedAtSnapshotReadBoundary() throws Exception {
+		RunStore store = new RunStore(this.fake.redis, this.properties);
+		String key = store.runKey(RUN_ID);
+
+		ObjectNode validZh = baseSnapshot();
+		validZh.put("language", "ZH");
+		this.fake.strings.put(key, this.mapper.writeValueAsString(validZh));
+		JsonNode zhBack = this.mapper.readTree(this.mapper.writeValueAsString(store.get(RUN_ID)));
+		assertThat(zhBack.path("language").asText()).isEqualTo("ZH");
+
+		ObjectNode validEn = baseSnapshot();
+		validEn.put("language", "EN");
+		this.fake.strings.put(key, this.mapper.writeValueAsString(validEn));
+		JsonNode enBack = this.mapper.readTree(this.mapper.writeValueAsString(store.get(RUN_ID)));
+		assertThat(enBack.path("language").asText()).isEqualTo("EN");
+
+		ObjectNode missing = baseSnapshot();
+		assertRejectedLanguage(store, key, missing, "missing language (SYSTEM text must not infer it)");
+
+		for (JsonNode invalid : new JsonNode[] {
+				this.mapper.nullNode(),
+				this.mapper.getNodeFactory().textNode(""),
+				this.mapper.getNodeFactory().textNode("   "),
+				this.mapper.getNodeFactory().textNode("zh"),
+				this.mapper.getNodeFactory().textNode("en"),
+				this.mapper.getNodeFactory().textNode("Zh"),
+				this.mapper.getNodeFactory().textNode("eN"),
+				this.mapper.getNodeFactory().textNode("zh-CN"),
+				this.mapper.getNodeFactory().textNode("en-US"),
+				this.mapper.getNodeFactory().textNode(" ZH"),
+				this.mapper.getNodeFactory().textNode("EN "),
+				this.mapper.getNodeFactory().textNode("FR"),
+				this.mapper.getNodeFactory().numberNode(1),
+				this.mapper.getNodeFactory().booleanNode(true),
+				this.mapper.getNodeFactory().objectNode(),
+				this.mapper.getNodeFactory().arrayNode()}) {
+			ObjectNode node = baseSnapshot();
+			node.set("language", invalid);
+			assertRejectedLanguage(store, key, node, "invalid language " + invalid);
+		}
+	}
+
+	private ObjectNode baseSnapshot() throws Exception {
+		ObjectNode node = (ObjectNode) this.mapper.readTree(
+				"{\"runId\":\"" + RUN_ID + "\",\"status\":\"SUSPENDED\",\"runEpoch\":\"0\","
+						+ "\"tenantId\":\"1\",\"userId\":\"101\","
+						+ "\"messageJson\":[\"{\\\"role\\\":\\\"system\\\",\\\"content\\\":\\\"当前 UI locale：EN\\\"}\"]}");
+		return node;
+	}
+
+	private void assertRejectedLanguage(RunStore store, String key, ObjectNode node, String label)
+			throws Exception {
+		this.fake.strings.put(key, this.mapper.writeValueAsString(node));
+		assertThatThrownBy(() -> store.get(RUN_ID))
+				.as(label)
+				.isInstanceOf(IllegalStateException.class)
+				.isNotInstanceOf(AiStateUnavailableException.class)
+				.hasMessageContaining(RUN_ID);
 	}
 
 }

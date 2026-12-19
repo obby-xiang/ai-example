@@ -118,6 +118,15 @@ public class RunSnapshot {
     private long userId;
 
     /**
+     * 本轮的唯一权威语言（只允许 {@code ZH}/{@code EN}）。
+     *
+     * <p><b>创建时固定、续跑只读</b>：首轮创建时从 {@code RequestContextUtils.currentLocale()} 捕获一次，
+     * 续跑/恢复/跨实例接管只从这条记录读取，不得按当前线程上下文重新判定。
+     */
+    @JsonProperty("language")
+    private String language;
+
+    /**
      * 轮次状态，取值见本类常量。
      */
     @JsonProperty("status")

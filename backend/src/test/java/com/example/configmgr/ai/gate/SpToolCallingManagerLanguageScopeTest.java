@@ -332,6 +332,7 @@ class SpToolCallingManagerLanguageScopeTest {
             snapshot.setUserId(owner.userId());
             snapshot.setModelId("test-model");
             snapshot.setCreatedBy("test-instance");
+            snapshot.setLanguage(RequestContext.EN);
             this.store.save(snapshot);
             return snapshot;
         }

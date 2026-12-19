@@ -1,133 +1,161 @@
 package com.example.configmgr.ai.gate;
 
+import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.tenant.RequestContext;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
-import com.example.configmgr.ai.tenant.TenantUser;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.Test;
 
-import java.lang.reflect.Field;
-import java.lang.reflect.Method;
-import java.util.LinkedHashMap;
-import java.util.Map;
-import java.util.Objects;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * 国际化第 4 步：执行信封携带必需的语言快照（ZH/EN），Map 投影同一字段且拒绝缺省。
+ * 执行信封携带严格 ZH/EN 语言契约：fromSnapshot 只拷贝快照语言，toSnapshot 原样写回，
+ * 构造器与 Map 读取只接受精确 ZH/EN，不按当前线程或别名归一。
  */
 class ToolExecutionEnvelopeLanguageTest {
 
     @Test
-    void fromSnapshotCapturesCurrentLanguageNormalizedToZhEn() {
-        RunSnapshot snapshot = snapshot();
-        ToolExecutionEnvelope en;
+    void fromSnapshotCopiesSnapshotLanguageInsteadOfCurrentThread() throws Exception {
+        RunSnapshot english = snapshot(RequestContext.EN);
+        ToolExecutionEnvelope underZh;
         try (RequestContextUtils.SafeCloseable ignored =
-                RequestContextUtils.useContext(null, "en-US")) {
-            en = ToolExecutionEnvelope.fromSnapshot(snapshot, 0L);
+                RequestContextUtils.useContext(null, RequestContext.ZH)) {
+            underZh = ToolExecutionEnvelope.fromSnapshot(english, 0L);
         }
-        ToolExecutionEnvelope zh;
+        RunSnapshot chinese = snapshot(RequestContext.ZH);
+        ToolExecutionEnvelope underEn;
         try (RequestContextUtils.SafeCloseable ignored =
-                RequestContextUtils.useContext(null, "zh-CN")) {
-            zh = ToolExecutionEnvelope.fromSnapshot(snapshot, 0L);
-        }
-        ToolExecutionEnvelope unsupported;
-        try (RequestContextUtils.SafeCloseable ignored =
-                RequestContextUtils.useContext(null, "de-DE")) {
-            unsupported = ToolExecutionEnvelope.fromSnapshot(snapshot, 0L);
+                RequestContextUtils.useContext(null, RequestContext.EN)) {
+            underEn = ToolExecutionEnvelope.fromSnapshot(chinese, 0L);
         }
 
-        assertThat(en).isNotNull();
-        assertThat(en.language()).isEqualTo(RequestContext.EN);
-        assertThat(zh).isNotNull();
-        assertThat(zh.language()).isEqualTo(RequestContext.ZH);
-        assertThat(unsupported).isNotNull();
-        assertThat(unsupported.language()).isEqualTo(RequestContext.ZH);
-        assertThat(snapshot.getRunId()).isEqualTo("run-envelope-language");
-        assertThat(zh).isNotEqualTo(en);
+        assertThat(underZh).isNotNull();
+        assertThat(underZh.language()).as("快照 EN 在 ZH 线程上仍拷贝 EN").isEqualTo(RequestContext.EN);
+        assertThat(underEn).isNotNull();
+        assertThat(underEn.language()).as("快照 ZH 在 EN 线程上仍拷贝 ZH").isEqualTo(RequestContext.ZH);
+        assertThat(jsonOf(underZh).path("language").asText()).isEqualTo(RequestContext.EN);
     }
 
     @Test
-    void objectAndMapProjectionShareRequiredLanguageField() {
-        RunSnapshot snapshot = snapshot();
-        ToolExecutionEnvelope source;
+    void fromSnapshotRejectsSnapshotWithoutCanonicalLanguage() throws Exception {
+        RunSnapshot missing = snapshotWithoutLanguage();
         try (RequestContextUtils.SafeCloseable ignored =
                 RequestContextUtils.useContext(null, RequestContext.EN)) {
+            assertThatThrownBy(() -> ToolExecutionEnvelope.fromSnapshot(missing, 0L))
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
+        RunSnapshot regionTag = snapshot("zh-CN");
+        assertThatThrownBy(() -> ToolExecutionEnvelope.fromSnapshot(regionTag, 0L))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void objectAndMapProjectionShareRequiredLanguageField() throws Exception {
+        RunSnapshot snapshot = snapshot(RequestContext.EN);
+        ToolExecutionEnvelope source;
+        try (RequestContextUtils.SafeCloseable ignored =
+                RequestContextUtils.useContext(null, RequestContext.ZH)) {
             source = ToolExecutionEnvelope.fromSnapshot(snapshot, 3L);
         }
         assertThat(source.language()).isEqualTo(RequestContext.EN);
-        assertThat(com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER.valueToTree(source)
-                .path("language").asText()).isEqualTo(RequestContext.EN);
+        JsonNode sourceJson = jsonOf(source);
+        assertThat(sourceJson.path("language").asText()).isEqualTo(RequestContext.EN);
         assertThat(ToolExecutionEnvelope.fromToolContext(
                 Map.of(ToolExecutionEnvelope.TOOL_CONTEXT_KEY, source))).isSameAs(source);
 
-        ToolExecutionEnvelope fromMap = ToolExecutionEnvelope.fromToolContext(
-                Map.of(ToolExecutionEnvelope.TOOL_CONTEXT_KEY, carried("en-GB")));
-        assertThat(fromMap).isNotNull();
-        assertThat(fromMap.language()).isEqualTo(RequestContext.EN);
-        assertThat(fromMap.tenantId()).isEqualTo(9001L);
-        assertThat(fromMap.toSnapshot().getTenantId()).isEqualTo(9001L);
+        ToolExecutionEnvelope fromMapEn = ToolExecutionEnvelope.fromToolContext(
+                Map.of(ToolExecutionEnvelope.TOOL_CONTEXT_KEY, carried(RequestContext.EN)));
+        assertThat(fromMapEn).isNotNull();
+        assertThat(fromMapEn.language()).isEqualTo(RequestContext.EN);
+        assertThat(fromMapEn.tenantId()).isEqualTo(9001L);
+        assertThat(jsonOf(fromMapEn.toSnapshot()).path("language").asText()).isEqualTo(RequestContext.EN);
 
-        ToolExecutionEnvelope normalizedZh = ToolExecutionEnvelope.fromToolContext(
-                Map.of(ToolExecutionEnvelope.TOOL_CONTEXT_KEY, carried("de-DE")));
-        assertThat(normalizedZh).isNotNull();
-        assertThat(normalizedZh.language()).isEqualTo(RequestContext.ZH);
+        ToolExecutionEnvelope fromMapZh = ToolExecutionEnvelope.fromToolContext(
+                Map.of(ToolExecutionEnvelope.TOOL_CONTEXT_KEY, carried(RequestContext.ZH)));
+        assertThat(fromMapZh).isNotNull();
+        assertThat(fromMapZh.language()).isEqualTo(RequestContext.ZH);
     }
 
     @Test
-    void mapWithMissingNonStringBlankOrNullLanguageIsRejected() {
+    void mapWithMissingNonStringBlankOrNonCanonicalLanguageIsRejected() {
         Map<String, Object> missing = baseCarried();
-        assertThat(ToolExecutionEnvelope.fromToolContext(
-                Map.of(ToolExecutionEnvelope.TOOL_CONTEXT_KEY, missing))).isNull();
+        assertThat(fromMap(missing)).isNull();
 
-        Map<String, Object> nonString = baseCarried();
-        nonString.put("language", 123);
-        assertThat(ToolExecutionEnvelope.fromToolContext(
-                Map.of(ToolExecutionEnvelope.TOOL_CONTEXT_KEY, nonString))).isNull();
-
-        Map<String, Object> blank = baseCarried();
-        blank.put("language", "   ");
-        assertThat(ToolExecutionEnvelope.fromToolContext(
-                Map.of(ToolExecutionEnvelope.TOOL_CONTEXT_KEY, blank))).isNull();
-
-        Map<String, Object> empty = baseCarried();
-        empty.put("language", "");
-        assertThat(ToolExecutionEnvelope.fromToolContext(
-                Map.of(ToolExecutionEnvelope.TOOL_CONTEXT_KEY, empty))).isNull();
+        List<Object> invalidValues = List.of("", "   ", "zh", "en", "Zh", "eN", "zh-CN", "en-US", " ZH", "EN ",
+                "FR", 123, true, Map.of(), List.of());
+        for (Object invalid : invalidValues) {
+            Map<String, Object> carried = baseCarried();
+            carried.put("language", invalid);
+            assertThat(fromMap(carried)).as("非法语言 %s 必须判为坏信封", invalid).isNull();
+        }
 
         Map<String, Object> nullValue = baseCarried();
         nullValue.put("language", null);
-        assertThat(ToolExecutionEnvelope.fromToolContext(
-                Map.of(ToolExecutionEnvelope.TOOL_CONTEXT_KEY, nullValue))).isNull();
+        assertThat(fromMap(nullValue)).isNull();
     }
 
     @Test
-    void toSnapshotDoesNotPersistLanguageOnRunSnapshot() {
-        RunSnapshot snapshot = snapshot();
-        ToolExecutionEnvelope envelope;
-        try (RequestContextUtils.SafeCloseable ignored =
-                RequestContextUtils.useContext(null, RequestContext.EN)) {
-            envelope = ToolExecutionEnvelope.fromSnapshot(snapshot, 7L);
-        }
-        RunSnapshot restored = envelope.toSnapshot();
+    void constructorAcceptsOnlyExactCanonicalZhOrEn() {
+        assertThatCode(() -> envelope(RequestContext.ZH)).doesNotThrowAnyException();
+        assertThatCode(() -> envelope(RequestContext.EN)).doesNotThrowAnyException();
 
-        assertThat(restored.getRunId()).isEqualTo(snapshot.getRunId());
-        assertThat(restored.getSessionId()).isEqualTo(snapshot.getSessionId());
-        assertThat(restored.getTenantId()).isEqualTo(9001L);
-        assertThat(restored.getUserId()).isEqualTo(-1L);
-        assertThat(Arrays.stream(RunSnapshot.class.getDeclaredFields())
-                .map(Field::getName)
-                .filter(name -> name.toLowerCase().contains("language") || name.toLowerCase().contains("locale")))
-                .isEmpty();
-        assertThat(Arrays.stream(RunSnapshot.class.getMethods())
-                .map(Method::getName)
-                .filter(name -> name.toLowerCase().contains("language") || name.toLowerCase().contains("locale")))
-                .isEmpty();
+        List<String> invalidLanguages = Arrays.asList(null, "", "   ", "zh", "en", "Zh", "eN", "zh-CN", "en-US",
+                " ZH", "EN ", "FR", "ZH;q=0.5");
+        for (String invalid : invalidLanguages) {
+            assertThatThrownBy(() -> envelope(invalid))
+                    .as("非法语言 %s 必须抛 IllegalArgumentException", invalid)
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
     }
 
-    private static RunSnapshot snapshot() {
+    @Test
+    void toSnapshotPersistsRecordLanguage() throws Exception {
+        ToolExecutionEnvelope envelope = envelope(RequestContext.EN);
+        RunSnapshot restored;
+        try (RequestContextUtils.SafeCloseable ignored =
+                RequestContextUtils.useContext(null, RequestContext.ZH)) {
+            restored = envelope.toSnapshot();
+        }
+
+        assertThat(restored.getRunId()).isEqualTo("run-envelope-language");
+        assertThat(restored.getSessionId()).isEqualTo("s-envelope-language");
+        assertThat(restored.getTenantId()).isEqualTo(9001L);
+        assertThat(restored.getUserId()).isEqualTo(-1L);
+        JsonNode restoredJson = jsonOf(restored);
+        assertThat(restoredJson.path("language").asText())
+                .as("恢复创建保留记录语言且不被当前线程 ZH 覆盖")
+                .isEqualTo(RequestContext.EN);
+        assertThat(restoredJson.path("status").asText()).isEqualTo(RunSnapshot.RUNNING);
+    }
+
+    private static ToolExecutionEnvelope fromMap(Map<String, Object> carried) {
+        return ToolExecutionEnvelope.fromToolContext(
+                Map.of(ToolExecutionEnvelope.TOOL_CONTEXT_KEY, carried));
+    }
+
+    private static ToolExecutionEnvelope envelope(String language) {
+        return new ToolExecutionEnvelope("run-envelope-language", "s-envelope-language", 9001L, -1L, null, null,
+                null, null, 0, 0, 0L, 0, 1234L, "instance-a", 0L, Map.of(), true, language);
+    }
+
+    private static RunSnapshot snapshot(String language) throws Exception {
+        return withLanguage(baseSnapshot(), language);
+    }
+
+    private static RunSnapshot snapshotWithoutLanguage() {
+        return baseSnapshot();
+    }
+
+    private static RunSnapshot baseSnapshot() {
         RunSnapshot snapshot = new RunSnapshot();
         snapshot.setRunId("run-envelope-language");
         snapshot.setSessionId("s-envelope-language");
@@ -137,6 +165,18 @@ class ToolExecutionEnvelopeLanguageTest {
         snapshot.setCreatedAtMs(1234L);
         snapshot.freezeRequestExtraBody(Map.of());
         return snapshot;
+    }
+
+    private static JsonNode jsonOf(Object value) throws Exception {
+        return AiJsonUtils.OBJECT_MAPPER.readTree(AiJsonUtils.OBJECT_MAPPER.writeValueAsString(value));
+    }
+
+    private static RunSnapshot withLanguage(RunSnapshot snapshot, String language) throws Exception {
+        ObjectNode node = (ObjectNode) AiJsonUtils.OBJECT_MAPPER.readTree(
+                AiJsonUtils.OBJECT_MAPPER.writeValueAsString(snapshot));
+        node.put("language", language);
+        return AiJsonUtils.OBJECT_MAPPER.readValue(AiJsonUtils.OBJECT_MAPPER.writeValueAsString(node),
+                RunSnapshot.class);
     }
 
     private static Map<String, Object> carried(String language) {

@@ -616,8 +616,8 @@ class StartupResumeLanguageDefaultTest {
         RunSnapshot stored = store.get(RUN_ID, TENANT_ID, USER_ID);
         assertThat(stored).isNotNull();
         assertThat(AiJsonUtils.OBJECT_MAPPER.writeValueAsString(stored))
-                .as("RunSnapshot 不持久化/恢复 HTTP 语言字段")
-                .doesNotContain("\"language\"")
+                .as("RunSnapshot 持久化的唯一权威语言是记录语言 ZH")
+                .contains("\"language\":\"ZH\"")
                 .doesNotContain("\"locale\"");
         assertThat(RecoveryChain.startupFollowUp(1_000L, 0, false).toJson())
                 .as("RecoveryChain 不持久化语言字段")

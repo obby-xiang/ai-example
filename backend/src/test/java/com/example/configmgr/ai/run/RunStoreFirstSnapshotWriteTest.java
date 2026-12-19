@@ -1,5 +1,6 @@
 package com.example.configmgr.ai.run;
 
+import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.AiProviderRegistry;
 import com.example.configmgr.ai.config.ProviderRuntime;
@@ -7,12 +8,17 @@ import com.example.configmgr.ai.conformance.FrameWire;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.session.AiSessionService;
+import com.example.configmgr.ai.tenant.RequestContext;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
+import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ContextBuilder;
 import com.example.configmgr.ai.tool.ToolRegistry;
 import com.example.configmgr.ai.web.AiChatRequest;
 import com.example.configmgr.common.AiStateUnavailableException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -103,7 +109,7 @@ class RunStoreFirstSnapshotWriteTest {
 	}
 
 	@Test
-	void createThrowsWhenTheFirstSnapshotWriteIsRefused() {
+	void createThrowsWhenTheFirstSnapshotWriteIsRefused() throws Exception {
 		// 同一 runId 已有一条取消态（幂等重放/迟到创建）：取消优先守卫会拒写 RUNNING 首笔快照
 		// 记录的归属必须与写者身份一致（生产快照恒带身份；0/0 记录严禁写进某个身份命名空间）
 		RunSnapshot cancelled = new RunSnapshot();
@@ -114,7 +120,7 @@ class RunStoreFirstSnapshotWriteTest {
 		cancelled.setStatus(RunSnapshot.CANCELLED);
 		cancelled.setCancelled(true);
 		cancelled.setMessageJson(this.codec.serializeAll(List.of()));
-		this.store.save(cancelled);
+		this.store.save(withLanguage(cancelled, RequestContext.ZH));
 
 		assertThatThrownBy(() -> this.store.create(RUN_ID, SESSION_ID, AiContext.empty(),
 				List.of(new UserMessage("问题")), this.codec, 7L, "test-model",
@@ -127,7 +133,7 @@ class RunStoreFirstSnapshotWriteTest {
 	}
 
 	@Test
-	void createDoesNotRegisterTheRunIndexWhenTheFirstWriteIsRefused() {
+	void createDoesNotRegisterTheRunIndexWhenTheFirstWriteIsRefused() throws Exception {
 		// 记录的归属必须与写者身份一致（生产快照恒带身份；0/0 记录严禁写进某个身份命名空间）
 		RunSnapshot cancelled = new RunSnapshot();
 		cancelled.setRunId(RUN_ID);
@@ -137,7 +143,7 @@ class RunStoreFirstSnapshotWriteTest {
 		cancelled.setStatus(RunSnapshot.CANCELLED);
 		cancelled.setCancelled(true);
 		cancelled.setMessageJson(this.codec.serializeAll(List.of()));
-		this.store.save(cancelled);
+		this.store.save(withLanguage(cancelled, RequestContext.ZH));
 		this.fake.setsByKey.clear();
 		// 身份列表索引现在是 ZSET（ai:runs:<t>:<u>）：种子 save 会登记它，先清空，才测得到"失败创建不得补登记"。
 		this.fake.zsetsByKey.clear();
@@ -149,6 +155,67 @@ class RunStoreFirstSnapshotWriteTest {
 
 		assertThat(this.store.runListPage(1L, 101L, 0, 64).runIds())
 			.as("没有持久面的轮不得登记进 ai:runs 索引").doesNotContain(RUN_ID);
+	}
+
+	@Test
+	void createCapturesRequestLanguageOnceAndPersistedWritesKeepIt() throws Exception {
+		TenantUser owner = new TenantUser(1L, 101L);
+		String enRunId = "run-first-language-en";
+		String zhRunId = "run-first-language-zh";
+		try (RequestContextUtils.SafeCloseable ignored =
+				RequestContextUtils.useContext(owner, RequestContext.EN)) {
+			this.store.create(enRunId, SESSION_ID, AiContext.empty(), List.of(new UserMessage("hello")),
+					this.codec, 7L, "test-model", new RunSnapshot.FrozenParams(null, null, 4096, false),
+					"client-en", "hello", 1000L);
+		}
+		try (RequestContextUtils.SafeCloseable ignored =
+				RequestContextUtils.useContext(owner, RequestContext.ZH)) {
+			this.store.create(zhRunId, SESSION_ID, AiContext.empty(), List.of(new UserMessage("你好")),
+					this.codec, 7L, "test-model", new RunSnapshot.FrozenParams(null, null, 4096, false),
+					"client-zh", "你好", 1000L);
+		}
+
+		String enKey = RunStore.runScopedKey(RunStore.RUN_PREFIX, owner.tenantId(), owner.userId(), enRunId);
+		String zhKey = RunStore.runScopedKey(RunStore.RUN_PREFIX, owner.tenantId(), owner.userId(), zhRunId);
+		assertThat(this.mapper.readTree(this.fake.strings.get(enKey)).path("language").asText())
+				.as("EN 首轮创建 JSON 记录 EN")
+				.isEqualTo(RequestContext.EN);
+		assertThat(this.mapper.readTree(this.fake.strings.get(zhKey)).path("language").asText())
+				.as("ZH 首轮创建 JSON 记录 ZH")
+				.isEqualTo(RequestContext.ZH);
+
+		try (RequestContextUtils.SafeCloseable ignored =
+				RequestContextUtils.useContext(owner, RequestContext.ZH)) {
+			RunSnapshot persisted = this.store.get(enRunId);
+			assertThat(jsonOf(persisted).path("language").asText()).isEqualTo(RequestContext.EN);
+			persisted.setFinalText("still-en");
+			persisted.setRound(3);
+			this.store.save(persisted);
+		}
+		JsonNode afterWriteBack = this.mapper.readTree(this.fake.strings.get(enKey));
+		assertThat(afterWriteBack.path("language").asText()).as("全量写回保留 EN").isEqualTo(RequestContext.EN);
+		assertThat(afterWriteBack.path("finalText").asText()).isEqualTo("still-en");
+		assertThat(afterWriteBack.path("round").asInt()).isEqualTo(3);
+
+		try (RequestContextUtils.SafeCloseable ignored =
+				RequestContextUtils.useContext(owner, RequestContext.EN)) {
+			RunSnapshot persistedZh = this.store.get(zhRunId);
+			assertThat(jsonOf(persistedZh).path("language").asText())
+					.as("切到 EN 请求头读取旧 ZH run 仍保持 ZH")
+					.isEqualTo(RequestContext.ZH);
+		}
+	}
+
+	private static JsonNode jsonOf(Object value) throws Exception {
+		return AiJsonUtils.OBJECT_MAPPER.readTree(AiJsonUtils.OBJECT_MAPPER.writeValueAsString(value));
+	}
+
+	private static RunSnapshot withLanguage(RunSnapshot snapshot, String language) throws Exception {
+		ObjectNode node = (ObjectNode) AiJsonUtils.OBJECT_MAPPER.readTree(
+				AiJsonUtils.OBJECT_MAPPER.writeValueAsString(snapshot));
+		node.put("language", language);
+		return AiJsonUtils.OBJECT_MAPPER.readValue(AiJsonUtils.OBJECT_MAPPER.writeValueAsString(node),
+				RunSnapshot.class);
 	}
 
 	// ── 相邻对照：首轮在"快照建不起来"时不得继续发成功终帧 ──────────────────

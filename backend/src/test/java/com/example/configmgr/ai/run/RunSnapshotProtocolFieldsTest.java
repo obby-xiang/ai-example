@@ -1,8 +1,11 @@
 package com.example.configmgr.ai.run;
 
+import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
+import com.example.configmgr.ai.tenant.RequestContext;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
+import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -41,7 +44,7 @@ class RunSnapshotProtocolFieldsTest {
     }
 
     @Test
-    void modelRecoveryFieldsKeepProtocolValuesAndUiKeepsLongStrings() {
+    void modelRecoveryFieldsKeepProtocolValuesAndUiKeepsLongStrings() throws Exception {
         String messageJson = new MessageJsonCodec().serialize(new UserMessage("hello"));
         Map<String, Object> assistantMetadata = new LinkedHashMap<>();
         assistantMetadata.put("reasoningContent", "  思考  ");
@@ -60,32 +63,35 @@ class RunSnapshotProtocolFieldsTest {
         pending.setArguments("  {\"taskId\":\"1\"}  ");
         pending.setResultText("  result  ");
 
-        RunSnapshot snapshot = new RunSnapshot();
-        snapshot.setRunId(RUN_ID);
-        snapshot.setSessionId("session-protocol");
-        snapshot.setTenantId(1L);
-        snapshot.setUserId(101L);
-        snapshot.setStatus(RunSnapshot.RUNNING);
-        snapshot.setProviderId(9007199254740993L);
-        snapshot.setModelId("protocol-model");
-        snapshot.setMessageJson(List.of(messageJson));
-        snapshot.setAssistantContent("  keep\n");
-        snapshot.setAssistantMetadata(assistantMetadata);
-        snapshot.freezeRequestExtraBody(requestExtraBody);
-        snapshot.setInFlightToolCalls(List.of(pending));
-        snapshot.setTemperature(0.2d);
-        snapshot.setTopP(0.9d);
-        snapshot.setMaxTokens(8192);
+        RunSnapshot raw = new RunSnapshot();
+        raw.setRunId(RUN_ID);
+        raw.setSessionId("session-protocol");
+        raw.setTenantId(1L);
+        raw.setUserId(101L);
+        raw.setStatus(RunSnapshot.RUNNING);
+        raw.setProviderId(9007199254740993L);
+        raw.setModelId("protocol-model");
+        raw.setMessageJson(List.of(messageJson));
+        raw.setAssistantContent("  keep\n");
+        raw.setAssistantMetadata(assistantMetadata);
+        raw.freezeRequestExtraBody(requestExtraBody);
+        raw.setInFlightToolCalls(List.of(pending));
+        raw.setTemperature(0.2d);
+        raw.setTopP(0.9d);
+        raw.setMaxTokens(8192);
         Map<String, Object> extra = new LinkedHashMap<>();
         extra.put("dataVersion", 14);
         extra.put("selectedDefs", List.of("MERP_HTAX_SS_140"));
-        snapshot.setContext(com.example.configmgr.ai.tool.AiContext
+        raw.setContext(com.example.configmgr.ai.tool.AiContext
                 .of("export", "EXPORT", "EXPORT", 42L, extra).toMap());
+        RunSnapshot snapshot = withLanguage(raw, RequestContext.EN);
 
         this.store.save(snapshot);
         RunSnapshot restored = this.store.get(RUN_ID);
 
         assertThat(restored).isNotNull();
+        assertThat(jsonOf(restored).path("language").asText())
+                .isEqualTo(RequestContext.EN);
         assertThat(restored.getMessageJson()).containsExactly(messageJson);
         assertThat(restored.getAssistantContent()).isEqualTo("  keep\n");
         assertThat(restored.getAssistantMetadata())
@@ -122,5 +128,61 @@ class RunSnapshotProtocolFieldsTest {
         assertThat(ui.get("tenantId")).isEqualTo("1");
         assertThat(ui.get("userId")).isEqualTo("101");
         assertThat(ui.get("providerId")).isEqualTo("9007199254740993");
+        assertThat(ui).doesNotContainKey("language");
+    }
+
+    @Test
+    void fullWriteBackAndRawContextPatchKeepRecordLanguage() throws Exception {
+        RunSnapshot raw = new RunSnapshot();
+        raw.setRunId(RUN_ID);
+        raw.setSessionId("session-patch");
+        raw.setTenantId(1L);
+        raw.setUserId(101L);
+        raw.setStatus(RunSnapshot.SUSPENDED);
+        raw.setProviderId(9007199254740993L);
+        raw.setModelId("protocol-model");
+        raw.setMessageJson(List.of(new MessageJsonCodec().serialize(new UserMessage("hello"))));
+        raw.freezeRequestExtraBody(Map.of("label", "keep"));
+        raw.setRound(4);
+        RunSnapshot snapshot = withLanguage(raw, RequestContext.EN);
+
+        this.store.save(snapshot);
+        RunSnapshot loaded = this.store.get(RUN_ID);
+        assertThat(loaded).isNotNull();
+        assertThat(jsonOf(loaded).path("language").asText())
+                .isEqualTo(RequestContext.EN);
+
+        loaded.setFinalText("kept");
+        loaded.setRound(5);
+        this.store.save(loaded);
+        RunSnapshot afterWriteBack = this.store.get(RUN_ID);
+        JsonNode writeBackJson = jsonOf(afterWriteBack);
+        assertThat(writeBackJson.path("language").asText()).isEqualTo(RequestContext.EN);
+        assertThat(afterWriteBack.getFinalText()).isEqualTo("kept");
+        assertThat(afterWriteBack.getRound()).isEqualTo(5);
+        assertThat(afterWriteBack.getProviderId()).isEqualTo(9007199254740993L);
+        assertThat(afterWriteBack.getRequestExtraBody()).containsEntry("label", "keep");
+
+        boolean patched = this.store.isContextUpdatedIfSuspended(afterWriteBack,
+                Map.of("page", "export", "step", "EXPORT"));
+        assertThat(patched).isTrue();
+        RunSnapshot afterPatch = this.store.get(RUN_ID);
+        JsonNode patchJson = jsonOf(afterPatch);
+        assertThat(patchJson.path("language").asText()).as("raw context patch 不改 language").isEqualTo(RequestContext.EN);
+        assertThat(patchJson.path("runEpoch").asText()).isEqualTo("0");
+        assertThat(afterPatch.getFinalText()).isEqualTo("kept");
+        assertThat(afterPatch.getRound()).isEqualTo(5);
+        assertThat(afterPatch.getProviderId()).isEqualTo(9007199254740993L);
+        assertThat(afterPatch.getRequestExtraBody()).containsEntry("label", "keep");
+        assertThat(afterPatch.getContext()).containsEntry("page", "export").containsEntry("step", "EXPORT");
+    }
+
+    private static JsonNode jsonOf(Object value) throws Exception {
+        return AiJsonUtils.OBJECT_MAPPER.readTree(AiJsonUtils.OBJECT_MAPPER.writeValueAsString(value));
+    }
+
+    private static RunSnapshot withLanguage(RunSnapshot snapshot, String language) {
+        snapshot.setLanguage(language);
+        return snapshot;
     }
 }

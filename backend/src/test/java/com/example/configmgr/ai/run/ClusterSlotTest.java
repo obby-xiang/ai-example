@@ -133,6 +133,7 @@ class ClusterSlotTest {
 		snapshot.setRunId(RUN_ID);
 		snapshot.setSessionId("session-cluster");
 		snapshot.setStatus(RunSnapshot.RUNNING);
+		snapshot.setLanguage("ZH");
 		this.store.save(snapshot);
 
 		assertThat(this.fake.string(this.store.runKey(RUN_ID))).as("fence 写进得去（fence ≤ epoch）").isNotNull();
@@ -246,6 +247,7 @@ class ClusterSlotTest {
 		snapshot.setRunId(RUN_ID);
 		snapshot.setSessionId("session-cluster");
 		snapshot.setStatus(RunSnapshot.RUNNING);
+		snapshot.setLanguage("ZH");
 		this.store.save(snapshot);
 		this.store.saveSuspended(RUN_ID, "assistant", List.of(pendingItem("call-1")), List.of(),
 				mock(MessageJsonCodec.class));

@@ -1,6 +1,10 @@
 package com.example.configmgr.ai.gate;
 
+import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.ai.run.RunSnapshot;
+import com.example.configmgr.ai.tenant.RequestContext;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.Test;
 
 import java.util.LinkedHashMap;
@@ -17,7 +21,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class ToolExecutionEnvelopeIdentityTest {
 
 	@Test
-	void isRestorableByTreatsNullInstanceIdAsNotRestorableAndSameInstanceAsRestorable() {
+	void isRestorableByTreatsNullInstanceIdAsNotRestorableAndSameInstanceAsRestorable() throws Exception {
 		RunSnapshot snapshot = new RunSnapshot();
 		snapshot.setRunId("run-envelope-restore");
 		snapshot.setSessionId("s-envelope-restore");
@@ -25,7 +29,7 @@ class ToolExecutionEnvelopeIdentityTest {
 		snapshot.setUserId(101L);
 		snapshot.setCreatedBy("instance-a");
 		snapshot.setCreatedAtMs(1L);
-		ToolExecutionEnvelope envelope = ToolExecutionEnvelope.fromSnapshot(snapshot, 1L);
+		ToolExecutionEnvelope envelope = ToolExecutionEnvelope.fromSnapshot(withLanguage(snapshot), 1L);
 
 		assertThat(envelope.isRestorableBy("run-envelope-restore", "instance-a")).isTrue();
 		assertThat(envelope.isRestorableBy("run-envelope-restore", null)).as("instanceId null ⇒ 不可恢复").isFalse();
@@ -34,7 +38,7 @@ class ToolExecutionEnvelopeIdentityTest {
 	}
 
 	@Test
-	void isForRunMatchesOnlyRunIdAcrossInstances() {
+	void isForRunMatchesOnlyRunIdAcrossInstances() throws Exception {
 		RunSnapshot snapshot = new RunSnapshot();
 		snapshot.setRunId("run-envelope-for-run");
 		snapshot.setSessionId("s-envelope-for-run");
@@ -42,7 +46,7 @@ class ToolExecutionEnvelopeIdentityTest {
 		snapshot.setUserId(101L);
 		snapshot.setCreatedBy("instance-a");
 		snapshot.setCreatedAtMs(1L);
-		ToolExecutionEnvelope envelope = ToolExecutionEnvelope.fromSnapshot(snapshot, 1L);
+		ToolExecutionEnvelope envelope = ToolExecutionEnvelope.fromSnapshot(withLanguage(snapshot), 1L);
 
 		assertThat(envelope.isForRun("run-envelope-for-run")).isTrue();
 		assertThat(envelope.isForRun("other-run")).isFalse();
@@ -53,7 +57,7 @@ class ToolExecutionEnvelopeIdentityTest {
 	}
 
 	@Test
-	void snapshotAndMapRoundTripPreserveTenantIdentity() {
+	void snapshotAndMapRoundTripPreserveTenantIdentity() throws Exception {
 		RunSnapshot snapshot = new RunSnapshot();
 		snapshot.setRunId("run-envelope-identity");
 		snapshot.setSessionId("s-envelope");
@@ -63,11 +67,14 @@ class ToolExecutionEnvelopeIdentityTest {
 		snapshot.setCreatedAtMs(1234L);
 		snapshot.freezeRequestExtraBody(Map.of());
 
-		ToolExecutionEnvelope envelope = ToolExecutionEnvelope.fromSnapshot(snapshot, 7L);
+		ToolExecutionEnvelope envelope = ToolExecutionEnvelope.fromSnapshot(withLanguage(snapshot), 7L);
 
 		assertThat(envelope).isNotNull();
 		assertThat(envelope.tenantId()).isEqualTo(9001L);
 		assertThat(envelope.userId()).isEqualTo(-1L);
+		assertThat(jsonOf(envelope.toSnapshot()).path("language").asText())
+				.as("恢复出的快照必须带记录语言")
+				.isEqualTo(RequestContext.ZH);
 		assertThat(envelope.toSnapshot().getTenantId()).as("恢复出的快照必须带同一份租户").isEqualTo(9001L);
 		assertThat(envelope.toSnapshot().getUserId()).as("负 userId -1 原样带回，不当成缺失").isEqualTo(-1L);
 
@@ -87,6 +94,8 @@ class ToolExecutionEnvelopeIdentityTest {
 		assertThat(fromMap).isNotNull();
 		assertThat(fromMap.tenantId()).isEqualTo(9001L);
 		assertThat(fromMap.userId()).isEqualTo(-1L);
+		assertThat(jsonOf(fromMap.toSnapshot()).path("language").asText())
+				.isEqualTo(RequestContext.ZH);
 		assertThat(fromMap.toSnapshot().getTenantId()).isEqualTo(9001L);
 		assertThat(fromMap.toSnapshot().getUserId()).isEqualTo(-1L);
 	}
@@ -125,6 +134,18 @@ class ToolExecutionEnvelopeIdentityTest {
 		assertThat(envelope.requestExtraBody()).isEmpty();
 		org.assertj.core.api.Assertions.assertThatThrownBy(() -> envelope.context().put("x", "y"))
 				.isInstanceOf(UnsupportedOperationException.class);
+	}
+
+	private static JsonNode jsonOf(Object value) throws Exception {
+		return AiJsonUtils.OBJECT_MAPPER.readTree(AiJsonUtils.OBJECT_MAPPER.writeValueAsString(value));
+	}
+
+	private static RunSnapshot withLanguage(RunSnapshot snapshot) throws Exception {
+		ObjectNode node = (ObjectNode) AiJsonUtils.OBJECT_MAPPER.readTree(
+				AiJsonUtils.OBJECT_MAPPER.writeValueAsString(snapshot));
+		node.put("language", RequestContext.ZH);
+		return AiJsonUtils.OBJECT_MAPPER.readValue(AiJsonUtils.OBJECT_MAPPER.writeValueAsString(node),
+				RunSnapshot.class);
 	}
 
 }

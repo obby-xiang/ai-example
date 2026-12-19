@@ -2,7 +2,6 @@ package com.example.configmgr.ai.gate;
 
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.tenant.RequestContext;
-import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -73,13 +72,15 @@ public record ToolExecutionEnvelope(@JsonProperty("runId") String runId,
     public ToolExecutionEnvelope {
         context = copyOf(context);
         requestExtraBody = copyOf(requestExtraBody);
-        language = RequestContext.normalizeLanguage(language);
+        if (!isCanonicalLanguage(language)) {
+            throw new IllegalArgumentException("Execution envelope language must be exactly ZH or EN");
+        }
     }
 
     /**
      * 从轮次快照冻结一份执行信封（<b>生产构造口</b>；调用点 = 请求边界）。
      *
-     * <p>同时从当前运行上下文捕获本轮语言（{@link RequestContextUtils#currentLocale()}，缺失自然回落 {@code ZH}）。
+     * <p>语言只拷贝快照记录语言，不读取当前线程上下文。
      *
      * @param snapshot 本轮快照（{@code null} 或 runId 为空 ⇒ 返回 {@code null}，不造无主信封）
      * @param seqFloor 本写出器已处置到的最大业务 seq（{@code null} = 未知，归一为 0）
@@ -93,8 +94,7 @@ public record ToolExecutionEnvelope(@JsonProperty("runId") String runId,
                 copyOf(snapshot.getContext()), snapshot.frozenParams(), snapshot.getRound(),
                 snapshot.getToolSteps(), snapshot.getBudgetArmedAtMs(), snapshot.getBudgetSkippedBatches(),
                 snapshot.getCreatedAtMs(), snapshot.getCreatedBy(), Math.max(0L, ObjectUtils.getIfNull(seqFloor, 0L)),
-                snapshot.getRequestExtraBody(), snapshot.isRequestExtraBodyPresent(),
-                RequestContextUtils.currentLocale());
+                snapshot.getRequestExtraBody(), snapshot.isRequestExtraBodyPresent(), snapshot.getLanguage());
     }
 
     /**
@@ -105,7 +105,9 @@ public record ToolExecutionEnvelope(@JsonProperty("runId") String runId,
      * <b>绝不抛异常</b> —— 一个坏信封不能把整轮工具执行打断。
      *
      * <p>{@code requestExtraBodyPresent} 与 {@code language} 是当前协议的<b>必需字段</b>：
-     * Map 形态缺该键（或类型不符/空白）即判为坏信封，不做缺字段旧兼容。
+     * Map 形态 {@code requestExtraBodyPresent} 缺失或类型不符，或 {@code language} 缺失、非字符串、
+     * 空串/空白、大小写变体、区域标签、前后空白或未知值（必须精确为 {@code ZH}/{@code EN}）即判为坏信封，
+     * 不做缺字段旧兼容或语言归一。
      */
     public static ToolExecutionEnvelope fromToolContext(Map<String, Object> toolContext) {
         if (toolContext == null) {
@@ -133,7 +135,7 @@ public record ToolExecutionEnvelope(@JsonProperty("runId") String runId,
             return null;
         }
         Object rawLanguage = map.get("language");
-        if (!(rawLanguage instanceof String language) || StringUtils.isBlank(language)) {
+        if (!(rawLanguage instanceof String language) || !isCanonicalLanguage(language)) {
             return null;
         }
         String sessionId = ObjectUtils.toString(map.get("sessionId"), (String) null);
@@ -162,8 +164,8 @@ public record ToolExecutionEnvelope(@JsonProperty("runId") String runId,
      * 直接拒绝，绝不恢复成一份"未冻结扩展 ⇒ 续跑继承当前配置"的快照。
      *
      * <p>{@code createdAtMs}（以及 identity）原值带回 —— 恢复不是"新建一轮"，不能拿当前钟冒充；
-     * {@code updatedAtMs} 才是本次落库时刻。执行期语言快照（{@code language}）不写入快照，
-     * 不进入 Redis/恢复链。
+     * {@code updatedAtMs} 才是本次落库时刻。记录语言（{@code language}）原值写入快照，
+     * 恢复创建保留记录语言。
      *
      * <p>刻意<b>不</b>带：{@code messageJson}（挂起时会由 {@code RunStore#saveSuspended} 用模型真正
      * 看到的完整历史覆盖）、{@code inFlightToolCalls}、任何条目的审批/认领/台账状态 —— 于是"恢复"
@@ -179,6 +181,7 @@ public record ToolExecutionEnvelope(@JsonProperty("runId") String runId,
         snapshot.setSessionId(this.sessionId);
         snapshot.setTenantId(this.tenantId);
         snapshot.setUserId(this.userId);
+        snapshot.setLanguage(this.language);
         snapshot.setProviderId(this.providerId);
         snapshot.setModelId(this.modelId);
         snapshot.setContext(copyOf(this.context));
@@ -237,6 +240,10 @@ public record ToolExecutionEnvelope(@JsonProperty("runId") String runId,
             return false;
         }
         return Objects.equals(this.createdBy, instanceId);
+    }
+
+    private static boolean isCanonicalLanguage(String language) {
+        return Objects.equals(RequestContext.ZH, language) || Objects.equals(RequestContext.EN, language);
     }
 
     private static RunSnapshot.FrozenParams frozenOf(Object raw) {

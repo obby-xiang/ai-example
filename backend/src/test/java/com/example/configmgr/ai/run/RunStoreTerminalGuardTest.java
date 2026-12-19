@@ -189,6 +189,7 @@ class RunStoreTerminalGuardTest {
 		snapshot.setCancelled(cancelled);
 		snapshot.setError(error);
 		snapshot.setMessageJson(List.of());
+		snapshot.setLanguage("ZH");
 		return snapshot;
 	}
 }

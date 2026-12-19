@@ -1,8 +1,12 @@
 package com.example.configmgr.ai.run;
 
+import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.tenant.RequestContext;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -40,31 +44,49 @@ class RunStoreCreateIfAbsentTest {
 	private final RunStore store = new RunStore(this.fake.redis, this.properties);
 
 	@Test
-	void conditionalCreateNeverOverwritesAnExistingSnapshot() {
+	void conditionalCreateNeverOverwritesAnExistingSnapshot() throws Exception {
 		// 活快照：round=5 / 步数=9 / 有完整历史（信封里没有、且更旧的那一份）
-		this.store.save(snapshot(RUN_ID, 5, 9, List.of("live-history")));
+		this.store.save(snapshot(RUN_ID, 5, 9, List.of("live-history"), RequestContext.ZH));
 		assertThat(this.store.get(RUN_ID, RECORD_IDENTITY.tenantId(), RECORD_IDENTITY.userId())).isNotNull();
 
-		assertThat(this.store.isCreatedIfAbsent(snapshot(RUN_ID, 2, 3, List.of())))
+		assertThat(this.store.isCreatedIfAbsent(snapshot(RUN_ID, 2, 3, List.of(), RequestContext.EN)))
 			.as("已存在 ⇒ 不创建（绝不覆盖活快照）")
 			.isFalse();
 		RunSnapshot after = this.store.get(RUN_ID, RECORD_IDENTITY.tenantId(), RECORD_IDENTITY.userId());
 		assertThat(after).isNotNull();
+		assertThat(jsonOf(after).path("language").asText())
+			.as("已有 ZH 记录不得被候选 EN 覆盖")
+			.isEqualTo(RequestContext.ZH);
 		assertThat(after.getRound()).as("轮次不得回拨").isEqualTo(5);
 		assertThat(after.getToolSteps()).as("步数不得回拨").isEqualTo(9);
 		assertThat(after.getMessageJson()).as("完整历史不得被清空").containsExactly("live-history");
-		assertThat(this.store.get(RUN_ID)).as("身份键语义不变：无身份读口只看 legacy 键").isNull();
+		try (RequestContextUtils.SafeCloseable otherIdentity =
+				RequestContextUtils.useContext(1L, 101L)) {
+			assertThat(this.store.get(RUN_ID)).as("身份键语义不变：其他身份的当前上下文读不到 9001/7 的记录").isNull();
+		}
 
-		RunSnapshot fresh = snapshot(NEW_RUN_ID, 1, 0, List.of("first"));
+		RunSnapshot fresh = snapshot(NEW_RUN_ID, 1, 0, List.of("first"), RequestContext.EN);
 		assertThat(this.store.isCreatedIfAbsent(fresh)).as("不存在 ⇒ 创建并落库").isTrue();
 		RunSnapshot created = this.store.get(NEW_RUN_ID, RECORD_IDENTITY.tenantId(), RECORD_IDENTITY.userId());
 		assertThat(created).isNotNull();
+		assertThat(jsonOf(created).path("language").asText())
+			.as("条件创建保留 EN 记录语言")
+			.isEqualTo(RequestContext.EN);
 		assertThat(created.getRound()).isEqualTo(1);
 		assertThat(created.getMessageJson()).containsExactly("first");
-		assertThat(this.store.isCreatedIfAbsent(fresh)).as("第二次条件创建不再写").isFalse();
+		assertThat(this.store.isCreatedIfAbsent(snapshot(NEW_RUN_ID, 9, 9, List.of("overwrite"), RequestContext.ZH)))
+			.as("第二次条件创建不再写")
+			.isFalse();
+		RunSnapshot afterSecond = this.store.get(NEW_RUN_ID, RECORD_IDENTITY.tenantId(), RECORD_IDENTITY.userId());
+		assertThat(jsonOf(afterSecond).path("language").asText())
+			.as("第二次条件创建不得把 EN 改成 ZH")
+			.isEqualTo(RequestContext.EN);
+		assertThat(afterSecond.getRound()).isEqualTo(1);
+		assertThat(afterSecond.getMessageJson()).containsExactly("first");
 	}
 
-	private RunSnapshot snapshot(String runId, int round, int toolSteps, List<String> messageJson) {
+	private RunSnapshot snapshot(String runId, int round, int toolSteps, List<String> messageJson,
+			String language) throws Exception {
 		RunSnapshot snapshot = new RunSnapshot();
 		snapshot.setRunId(runId);
 		snapshot.setSessionId(SESSION_ID);
@@ -74,7 +96,15 @@ class RunStoreCreateIfAbsentTest {
 		snapshot.setRound(round);
 		snapshot.setToolSteps(toolSteps);
 		snapshot.setMessageJson(new ArrayList<>(messageJson));
-		return snapshot;
+		ObjectNode node = (ObjectNode) AiJsonUtils.OBJECT_MAPPER.readTree(
+				AiJsonUtils.OBJECT_MAPPER.writeValueAsString(snapshot));
+		node.put("language", language);
+		return AiJsonUtils.OBJECT_MAPPER.readValue(AiJsonUtils.OBJECT_MAPPER.writeValueAsString(node),
+				RunSnapshot.class);
+	}
+
+	private static com.fasterxml.jackson.databind.JsonNode jsonOf(RunSnapshot snapshot) throws Exception {
+		return AiJsonUtils.OBJECT_MAPPER.readTree(AiJsonUtils.OBJECT_MAPPER.writeValueAsString(snapshot));
 	}
 
 }

@@ -2,9 +2,11 @@ package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.AiJsonUtils;
+import com.example.configmgr.ai.tenant.RequestContext;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tool.ToolResultEnvelope;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -70,7 +72,7 @@ class AiPersistenceJsonTest {
         String key = RunStore.runScopedKey(RunStore.RUN_PREFIX, TENANT_ID, USER_ID, RUN_ID);
         RunStore store = new RunStore(this.redis, new AiProperties());
         when(this.valueOps.get(key)).thenReturn(
-                "{\"runId\":\"" + RUN_ID + "\",\"status\":\"SUSPENDED\",\"runEpoch\":\"0\","
+                "{\"runId\":\"" + RUN_ID + "\",\"status\":\"SUSPENDED\",\"runEpoch\":\"0\",\"language\":\"ZH\","
                         + "\"tenantId\":1,\"userId\":101,\"roundd\":2}");
 
         RunSnapshot back = store.get(RUN_ID, TENANT_ID, USER_ID);
@@ -81,15 +83,20 @@ class AiPersistenceJsonTest {
         assertThat(back.getRunEpoch()).isZero();
         assertThat(back.getTenantId()).isEqualTo(TENANT_ID);
         assertThat(back.getUserId()).isEqualTo(USER_ID);
+        assertThat(this.mapper.readTree(this.mapper.writeValueAsString(back)).path("language").asText())
+                .isEqualTo(RequestContext.ZH);
 
-        RunSnapshot snapshot = new RunSnapshot();
-        snapshot.setRunId(RUN_ID);
-        snapshot.setSessionId(SESSION_ID);
-        snapshot.setTenantId(TENANT_ID);
-        snapshot.setUserId(USER_ID);
-        snapshot.setStatus(RunSnapshot.SUSPENDED);
-        snapshot.freezeParams(new RunSnapshot.FrozenParams(0.3, 0.9, 2048, true));
-        snapshot.setMessageJson(List.of("{\"role\":\"user\",\"content\":\"hi\"}"));
+        RunSnapshot raw = new RunSnapshot();
+        raw.setRunId(RUN_ID);
+        raw.setSessionId(SESSION_ID);
+        raw.setTenantId(TENANT_ID);
+        raw.setUserId(USER_ID);
+        raw.setStatus(RunSnapshot.SUSPENDED);
+        raw.freezeParams(new RunSnapshot.FrozenParams(0.3, 0.9, 2048, true));
+        raw.setMessageJson(List.of("{\"role\":\"user\",\"content\":\"hi\"}"));
+        ObjectNode node = (ObjectNode) this.mapper.readTree(this.mapper.writeValueAsString(raw));
+        node.put("language", RequestContext.EN);
+        RunSnapshot snapshot = this.mapper.readValue(this.mapper.writeValueAsString(node), RunSnapshot.class);
         when(this.valueOps.get(key)).thenReturn(this.mapper.writeValueAsString(snapshot));
 
         RunSnapshot roundTripped = store.get(RUN_ID, TENANT_ID, USER_ID);
@@ -98,6 +105,8 @@ class AiPersistenceJsonTest {
         assertThat(roundTripped.getRunId()).isEqualTo(RUN_ID);
         assertThat(roundTripped.getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
         assertThat(roundTripped.frozenParams().maxTokens()).isEqualTo(2048);
+        assertThat(this.mapper.readTree(this.mapper.writeValueAsString(roundTripped)).path("language").asText())
+                .isEqualTo(RequestContext.EN);
         assertThat(roundTripped.getMessageJson()).containsExactly("{\"role\":\"user\",\"content\":\"hi\"}");
     }
 

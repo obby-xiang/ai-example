@@ -165,6 +165,7 @@ class RunStoreTerminalCancellationTest {
 		snapshot.setStatus(status);
 		snapshot.setCancelled(cancelled);
 		snapshot.setMessageJson(List.of());
+		snapshot.setLanguage("ZH");
 		return snapshot;
 	}
 }

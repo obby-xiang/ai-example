@@ -2,7 +2,10 @@ package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.core.StringRedisTemplate;
 
@@ -34,6 +37,20 @@ class RunStoreSaveSuspendedTest {
 
 	private final RunStore store = new RunStore(this.redis, new AiProperties());
 
+	private RequestContextUtils.SafeCloseable identity;
+
+	@BeforeEach
+	void bindIdentity() {
+		this.identity = RequestContextUtils.useContext(1L, 101L);
+	}
+
+	@AfterEach
+	void releaseIdentity() {
+		if (this.identity != null) {
+			this.identity.close();
+		}
+	}
+
 	@Test
 	void settledEntriesKeepTheirRequestedAtMs() throws Exception {
 		RunSnapshot snapshot = new RunSnapshot();
@@ -41,7 +58,10 @@ class RunStoreSaveSuspendedTest {
 		snapshot.setSessionId("s-1");
 		snapshot.setStatus(RunSnapshot.RUNNING);
 		snapshot.setCreatedAtMs(1L);
-		when(this.redis.opsForValue().get(RunStore.runScopedKey(RunStore.RUN_PREFIX, RUN_ID))).thenReturn(this.mapper.writeValueAsString(snapshot));
+		when(this.redis.opsForValue().get(RunStore.runScopedKey(RunStore.RUN_PREFIX, RUN_ID)))
+				.thenReturn("{\"runId\":\"" + RUN_ID + "\",\"status\":\"RUNNING\",\"runEpoch\":\"0\","
+						+ "\"language\":\"ZH\",\"tenantId\":\"1\",\"userId\":\"101\","
+						+ "\"sessionId\":\"s-1\",\"createdAtMs\":\"1\"}");
 
 		PendingToolCall settled = pending("c-settled", PendingToolCall.PRECHECK_FAILED);
 		settled.setRequestedAtMs(100L);

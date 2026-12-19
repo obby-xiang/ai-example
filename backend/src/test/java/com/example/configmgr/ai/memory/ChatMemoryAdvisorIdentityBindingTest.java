@@ -105,6 +105,7 @@ class ChatMemoryAdvisorIdentityBindingTest {
 		// 当前轮的 run 归属需要非零起点（MemoryTurn.of 对 createdAt<=0 返回 null，写侧会按"无主"拒绝）。
 		snapshot.setCreatedAtMs(TURN_STARTED_AT_MS);
 		snapshot.setUpdatedAtMs(TURN_STARTED_AT_MS);
+		snapshot.setLanguage("ZH");
 		ToolExecutionEnvelope envelope = ToolExecutionEnvelope.fromSnapshot(snapshot, 0L);
 
 		ChatClient client = ChatClient.builder(this.model)

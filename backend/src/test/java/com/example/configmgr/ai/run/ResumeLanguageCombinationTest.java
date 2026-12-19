@@ -157,6 +157,8 @@ class ResumeLanguageCombinationTest {
 
     private final AtomicReference<ChatCompletionRequest> firstApiRequest = new AtomicReference<>();
 
+    private RunSnapshot seededSnapshot;
+
     private final List<ChatCompletionRequest> apiRequests = Collections.synchronizedList(new ArrayList<>());
 
     private final CountDownLatch driveDone = new CountDownLatch(1);
@@ -268,6 +270,11 @@ class ResumeLanguageCombinationTest {
 
     private void runCombination(String requestLanguage, String expectedLanguage, boolean manualScan,
                                 boolean withSharedQueue) throws Exception {
+        this.seededSnapshot.setLanguage(expectedLanguage);
+        try (RequestContextUtils.SafeCloseable seedScope =
+                     RequestContextUtils.useContext(TEST_IDENTITY, expectedLanguage)) {
+            this.store.save(this.seededSnapshot);
+        }
         OpenAiApi api = mock(OpenAiApi.class);
         Deque<Flux<ChatCompletionChunk>> responses = new ArrayDeque<>(List.of(
                 Flux.just(toolCallChunk("call-confirm-1", CONFIRM_TOOL, "{\"taskId\":7}")),
@@ -440,6 +447,7 @@ class ResumeLanguageCombinationTest {
             snapshot.setContext(TASK_CONTEXT.toMap());
             snapshot.setMessageJson(this.codec.serializeAll(List.of(new UserMessage("继续这一轮"))));
             this.store.save(snapshot);
+            this.seededSnapshot = snapshot;
         }
     }
 

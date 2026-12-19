@@ -328,6 +328,7 @@ class LeaseEpochPerRunTest {
 		snapshot.setTenantId(1L);
 		snapshot.setUserId(101L);
 		snapshot.setStatus(status);
+		snapshot.setLanguage("ZH");
 		return snapshot;
 	}
 

@@ -58,6 +58,7 @@ class RunStoreTouchTest {
 		snapshot.setRunId(RUN_ID);
 		snapshot.setSessionId(SESSION_ID);
 		snapshot.setStatus(RunSnapshot.RUNNING);
+		snapshot.setLanguage("ZH");
 		this.store.save(snapshot);
 	}
 
@@ -214,6 +215,7 @@ class RunStoreTouchTest {
 		control.setRunId(controlRunId);
 		control.setSessionId("s-touch-control");
 		control.setStatus(RunSnapshot.SUSPENDED);
+		control.setLanguage("ZH");
 		this.store.save(control);
 
 		// 压缩时钟：挂起 30 分钟，期间<b>没有</b>任何心跳线程

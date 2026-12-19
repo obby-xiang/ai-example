@@ -5,6 +5,7 @@ import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolOutcome;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -259,6 +260,7 @@ public class InMemoryRunStore extends RunStore {
 			snapshot.setUserId(identity.userId());
 		}
 		snapshot.setStatus(RunSnapshot.RUNNING);
+		snapshot.setLanguage(RequestContextUtils.currentLocale());
 		snapshot.setContext(com.example.configmgr.ai.run.CorrectionPrefixes.withoutRunInternalState(context).toMap());
 		// 模型配置专项批①：与真实实现同口径固化模型身份（additive 字段）
 		snapshot.setProviderId(providerId);
@@ -1320,6 +1322,7 @@ public class InMemoryRunStore extends RunStore {
 		snapshot.setRunId(runId);
 		snapshot.setSessionId(sessionId);
 		snapshot.setStatus(RunSnapshot.RUNNING);
+		snapshot.setLanguage(RequestContextUtils.currentLocale());
 		save(snapshot);
 		return snapshot;
 	}
