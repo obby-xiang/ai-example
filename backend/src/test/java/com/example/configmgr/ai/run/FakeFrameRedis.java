@@ -110,6 +110,9 @@ final class FakeFrameRedis {
 	 */
 	volatile int failAppendReplyTimes;
 
+	/** 非空时原子落档脚本直接返回该回包（D3 空值语义定向故障注入）。 */
+	volatile List<Object> appendScriptReplyOverride;
+
 	/** 幂等标记（run 幂等键 + token 字段 → seq 文本）：镜像脚本的 {@code HGET/HSET ackKey token}。 */
 	final Map<String, String> acks = new ConcurrentHashMap<>();
 
@@ -635,6 +638,9 @@ final class FakeFrameRedis {
 		String snapshotKey = String.valueOf(keys.get(6));
 		this.atomicAppendCalls++;
 		this.lastAppendScriptKeys = List.of(seqKey, streamKey, String.valueOf(keys.get(2)), ackKey);
+		if (this.appendScriptReplyOverride != null) {
+			return this.appendScriptReplyOverride;
+		}
 		long ttlSeconds = Long.parseLong(String.valueOf(args.get(0)));
 		long fallbackLast = Long.parseLong(String.valueOf(args.get(1)));
 		int probe = Integer.parseInt(String.valueOf(args.get(2)));

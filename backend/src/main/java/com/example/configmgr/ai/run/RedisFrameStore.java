@@ -8,6 +8,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.example.configmgr.ai.config.AiJsonUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.lang3.ArrayUtils;
 import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -887,10 +888,11 @@ public class RedisFrameStore implements FrameStore {
             }
             return AppendResult.skipped();
         }
-        byte[] payload = producePayload(runId, type, frame, payloadFactory);
-        if (payload == null) {
+        PayloadBuild delivered = producePayload(runId, type, frame, payloadFactory);
+        if (!(delivered instanceof PayloadBuild.Ready ready)) {
             return AppendResult.skipped();
         }
+        byte[] payload = ready.bytes();
         RunState state = state(runId);
         int window = windowForPayload(state.observedPayloadBytes.accumulateAndGet(payload.length, Math::max));
         noteByteGovernance(runId, state, window);
@@ -929,11 +931,12 @@ public class RedisFrameStore implements FrameStore {
         //    这里的截断判定对任何最终号都成立（最终号只会更窄）。
         long placeholder = newSeqPlaceholder();
         frame.put(FIELD_SEQ, placeholder);
-        byte[] placeholderPayload = producePayload(runId, type, frame, payloadFactory);
-        if (placeholderPayload == null) {
+        PayloadBuild delivered = producePayload(runId, type, frame, payloadFactory);
+        if (!(delivered instanceof PayloadBuild.Ready ready)) {
             frame.remove(FIELD_SEQ);
             return AppendResult.skipped();
         }
+        byte[] placeholderPayload = ready.bytes();
         SeqSplit split = SeqSplit.of(placeholderPayload, placeholder);
         if (split == null) {
             // 占位在负载里定位不到/不唯一（随机 18 位数字，正常不可能命中）：**明确失败**。
@@ -999,7 +1002,10 @@ public class RedisFrameStore implements FrameStore {
             case "TERMINAL_AFTER" -> FrameStore.AppendOutcome.TERMINAL_AFTER;
             default -> idempotent ? FrameStore.AppendOutcome.IDEMPOTENT : FrameStore.AppendOutcome.APPENDED;
         };
-        byte[] archivedPayload = result.size() > 4 ? scriptPayload(result.get(4)) : null;
+        ScriptBody archivedPayload = result.size() > 4 ? scriptPayload(result.get(4)) : new ScriptBody.Missing();
+        if (seq > 0L && !(archivedPayload instanceof ScriptBody.Present)) {
+            throw new IncompleteArchiveReplyException(runId, replyOutcome, result.size());
+        }
         if (degraded) {
             state.repairDegraded.set(true);
             RedisDegradation.record(RedisDegradation.A4_FRAME_TAIL_READ);
@@ -1022,9 +1028,29 @@ public class RedisFrameStore implements FrameStore {
         return String.valueOf(value);
     }
 
-    private static byte[] scriptPayload(Object value) {
+    private static ScriptBody scriptPayload(Object value) {
         String text = scriptText(value);
-        return text.isEmpty() ? null : text.getBytes(StandardCharsets.UTF_8);
+        return StringUtils.isEmpty(text) ? new ScriptBody.Missing()
+                : new ScriptBody.Present(text.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private sealed interface ScriptBody permits ScriptBody.Present, ScriptBody.Missing {
+
+        record Present(byte[] bytes) implements ScriptBody {
+        }
+
+        record Missing() implements ScriptBody {
+        }
+    }
+
+    private static final class IncompleteArchiveReplyException extends RuntimeException {
+
+        private static final long serialVersionUID = 1L;
+
+        IncompleteArchiveReplyException(String runId, String outcome, int replySize) {
+            super("Atomic archive reply missing archived payload runId=" + runId + " outcome=" + outcome
+                    + " size=" + replySize);
+        }
     }
 
     private AppendResult appendWithRetries(String runId, Map<String, Object> frame, String type, SeqSplit split,
@@ -1051,11 +1077,11 @@ public class RedisFrameStore implements FrameStore {
             if (allocation.outcome() == FrameStore.AppendOutcome.TERMINAL_CONFLICT
                     || allocation.outcome() == FrameStore.AppendOutcome.TERMINAL_AFTER) {
                 restoreRejectedSeq(frame, exactSeq);
-                return new AppendResult(allocation.seq(), allocation.archivedPayload(), allocation.outcome());
+                return new AppendResult(allocation.seq(),
+                        ((ScriptBody.Present) allocation.archivedPayload()).bytes(), allocation.outcome());
             }
             if (allocation.seq() > 0L) {
-                byte[] body = allocation.archivedPayload() == null ? split.render(allocation.seq())
-                        : allocation.archivedPayload();
+                byte[] body = ((ScriptBody.Present) allocation.archivedPayload()).bytes();
                 frame.put(FIELD_SEQ, allocation.seq());
                 return new AppendResult(allocation.seq(), body, allocation.outcome());
             }
@@ -1093,28 +1119,38 @@ public class RedisFrameStore implements FrameStore {
      * 一次原子落档的回包；已归档原文用于同终帧幂等回执。
      */
     private record AppendAllocation(long seq, boolean degraded, FrameStore.AppendOutcome outcome,
-                                    byte[] archivedPayload) {
+                                    ScriptBody archivedPayload) {
     }
 
     /**
      * 产出本条落档用的负载：带工厂时由工厂就地截断/序列化（帧体已含号占位或最终号），
-     * 否则由本类序列化帧体。失败只 WARN（该帧不落档，不抛给出帧线程）。
+     * 否则由本类序列化帧体。失败返回显式失败载体并 WARN（该帧不落档，不抛给出帧线程）。
      */
-    private byte[] producePayload(String runId, String type, Map<String, Object> frame,
-                                  PayloadFactory payloadFactory) {
+    private PayloadBuild producePayload(String runId, String type, Map<String, Object> frame,
+                                        PayloadFactory payloadFactory) {
         if (payloadFactory != null) {
             byte[] payload = payloadFactory.payload(frame);
             if (payload == null) {
                 log.warn("event log payload build failed runId={} type={} (frame not archived; invisible cross-instance)", runId, type);
+                return new PayloadBuild.Failed("payload_factory_returned_null");
             }
-            return payload;
+            return new PayloadBuild.Ready(payload);
         }
         try {
-            return AiJsonUtils.OBJECT_MAPPER.writeValueAsBytes(frame);
+            return new PayloadBuild.Ready(AiJsonUtils.OBJECT_MAPPER.writeValueAsBytes(frame));
         } catch (Exception ex) {
             log.warn("event log serialization failed runId={} type={} (frame not archived; invisible cross-instance)",
                     runId, type, ex);
-            return null;
+            return new PayloadBuild.Failed("serialization_failed");
+        }
+    }
+
+    private sealed interface PayloadBuild permits PayloadBuild.Ready, PayloadBuild.Failed {
+
+        record Ready(byte[] bytes) implements PayloadBuild {
+        }
+
+        record Failed(String reason) implements PayloadBuild {
         }
     }
 
@@ -1237,7 +1273,16 @@ public class RedisFrameStore implements FrameStore {
                 return entry.getValue();
             }
         }
-        return null;
+        throw new MissingRawFrameFieldException();
+    }
+
+    private static final class MissingRawFrameFieldException extends RuntimeException {
+
+        private static final long serialVersionUID = 1L;
+
+        MissingRawFrameFieldException() {
+            super("Stream record missing required frame field");
+        }
     }
 
     /**
@@ -1354,7 +1399,8 @@ public class RedisFrameStore implements FrameStore {
                         runId);
                 return new FrameStore.ReadResult(List.of(), true, truncated, gapFrom, gapTo);
             }
-            return new FrameStore.ReadResult(readRange(runId, afterSeq, window, true), true, truncated, gapFrom, gapTo);
+            RangeRead range = readRange(runId, afterSeq, window, true);
+            return new FrameStore.ReadResult(range.frames(), true, truncated, gapFrom, gapTo);
         }
         if (tail.seq() <= afterSeq) {
             return new FrameStore.ReadResult(List.of(), false, false, 0L, 0L);
@@ -1362,19 +1408,22 @@ public class RedisFrameStore implements FrameStore {
         // <b>只读一次、不做 seq 减法</b>（Task 2 / I-2）：
         // 全量回放 ⇒ 直接读"最新窗口"（M′：含终帧；一次 XREVRANGE COUNT 窗口，不先 materialize 一份升序窗口）；
         // 差量读   ⇒ 读"最近的窗口"（升序），剩下的下一拍继续（游标只推进到已交付处）。
+        boolean degraded = false;
         List<Map<String, Object>> frames;
         if (afterSeq > 0L) {
-            frames = readRange(runId, afterSeq, window, false);
+            RangeRead range = readRange(runId, afterSeq, window, false);
+            frames = range.frames();
+            degraded = range.degraded();
         } else {
             // 全量回放：给最新窗口（M′），并按 <b>XLEN</b> 判断"更早的条目是否没返回"——
             // {@code MAXLEN ~} 是近似裁剪，流里可以比窗口多留 ~99 条：那 1..N 条既不在返回里、
             // 也没被物理裁掉（低水位不会记），只看水位就会把"最老几条静默缺"说成"完整"。
             NewestWindow newest = readNewestWindow(runId, window);
             frames = newest.frames();
-            // 与 XLEN 比的是<b>读到的记录条数</b>（含坏损条目）：坏帧不得被算成"缺口"。
-            long[] windowGap = newest.recordCount() == 0 ? null
-                    : windowGapBelowHead(runId, newest.headId(), newest.recordCount());
-            if (windowGap != null) {
+            WindowGapProbe gapProbe = windowGapProbe(runId, newest);
+            degraded = newest.degraded() || gapProbe.degraded();
+            long[] windowGap = gapProbe.range();
+            if (ArrayUtils.isNotEmpty(windowGap)) {
                 // 缺口取两个信号的<b>并集</b>：窗口外那段（windowGap）与更低的水位段
                 // （"从 afterSeq+1 起就不可恢复"）。只报 windowGap 会把 archive-from 低估成
                 // "窗口外首条"，前端据此少报一段本来也不可恢复的历史。
@@ -1391,7 +1440,24 @@ public class RedisFrameStore implements FrameStore {
                         gapFrom, gapTo, window);
             }
         }
-        return new FrameStore.ReadResult(frames, false, truncated, gapFrom, gapTo);
+        return new FrameStore.ReadResult(frames, degraded, truncated, gapFrom, gapTo);
+    }
+
+    private WindowGapProbe windowGapProbe(String runId, NewestWindow newest) {
+        // 与 XLEN 比的是<b>读到的记录条数</b>（含坏损条目）：坏帧不得被算成"缺口"。
+        if (newest.recordCount() == 0) {
+            return new WindowGapProbe(new long[0], false);
+        }
+        try {
+            return new WindowGapProbe(windowGapBelowHead(runId, newest.headId(), newest.recordCount()), false);
+        } catch (GapLengthUnavailableException | GapHeadCorruptException | GapProbeFailedException ex) {
+            log.warn("event log full replay gap probe degraded runId={} reason={} (no truncation reported)",
+                    runId, ex.getMessage(), ex);
+            return new WindowGapProbe(new long[0], true);
+        }
+    }
+
+    private record WindowGapProbe(long[] range, boolean degraded) {
     }
 
     /**
@@ -1417,12 +1483,15 @@ public class RedisFrameStore implements FrameStore {
                 }
                 for (ByteRecord record : records) {
                     byte[] raw = frameFieldOf(record);
-                    if (raw != null) {
-                        out.add(new FrameStore.RawFrame(seqFieldOf(record), org.apache.commons.codec.binary.StringUtils.newStringUtf8(raw)));
-                    }
+                    out.add(new FrameStore.RawFrame(seqFieldOf(record), org.apache.commons.codec.binary.StringUtils.newStringUtf8(raw)));
                 }
                 return null;
             });
+        } catch (MissingRawFrameFieldException ex) {
+            RedisDegradation.record(RedisDegradation.A3_FRAME_RANGE_READ, ex);
+            log.warn("event log raw record missing frame field runId={} afterSeq={} (incomplete raw read, treating as failed)",
+                    runId, afterSeq, ex);
+            return List.of();
         } catch (Exception ex) {
             RedisDegradation.record(RedisDegradation.A3_FRAME_RANGE_READ, ex);
             log.warn("event log raw read failed runId={} afterSeq={} (treating as no delta, no retry)", runId, afterSeq, ex);
@@ -1460,11 +1529,16 @@ public class RedisFrameStore implements FrameStore {
                     }
                     byte[] raw = frameFieldOf(record);
                     out.add(new FrameStore.RawEntryFrame(record.getId().getValue(), seqFieldOf(record),
-                            raw == null ? null : org.apache.commons.codec.binary.StringUtils.newStringUtf8(raw)));
+                            org.apache.commons.codec.binary.StringUtils.newStringUtf8(raw)));
                 }
                 return null;
             });
             return new FrameStore.RawEntryPage(out, false);
+        } catch (MissingRawFrameFieldException ex) {
+            RedisDegradation.record(RedisDegradation.A3_FRAME_RANGE_READ, ex);
+            log.warn("event log physical raw record missing frame field runId={} afterEntryId={} (incomplete page marked degraded)",
+                    runId, afterEntryId, ex);
+            return new FrameStore.RawEntryPage(List.of(), true);
         } catch (Exception ex) {
             RedisDegradation.record(RedisDegradation.A3_FRAME_RANGE_READ, ex);
             log.warn("event log physical raw read failed runId={} afterEntryId={}", runId, afterEntryId, ex);
@@ -1530,8 +1604,12 @@ public class RedisFrameStore implements FrameStore {
      *
      * @param degraded 读失败时返回给调用方的 degraded 位（末号未知路径为 true）
      */
-    private List<Map<String, Object>> readRange(String runId, long afterSeq, int window, boolean degraded) {
+    private record RangeRead(List<Map<String, Object>> frames, boolean degraded) {
+    }
+
+    private RangeRead readRange(String runId, long afterSeq, int window, boolean degraded) {
         List<Map<String, Object>> out = new ArrayList<>();
+        boolean[] readDegraded = {degraded};
         Range<String> range = afterSeq <= 0L
                 ? Range.unbounded()
                 : Range.from(Range.Bound.inclusive((afterSeq + 1) + "-0")).to(Range.Bound.unbounded());
@@ -1544,9 +1622,16 @@ public class RedisFrameStore implements FrameStore {
                     return null;
                 }
                 for (ByteRecord record : records) {
-                    Map<String, Object> frame = frameOf(record);
-                    if (frame != null) {
-                        out.add(frame);
+                    try {
+                        out.add(frameOf(record));
+                    } catch (MissingFrameFieldException ex) {
+                        readDegraded[0] = true;
+                        log.warn("event log single entry missing frame field runId={} entryId={} (skipped; read marked degraded)",
+                                runId, entryIdOf(record), ex);
+                    } catch (CorruptFramePayloadException ex) {
+                        readDegraded[0] = true;
+                        log.warn("event log single entry corrupt runId={} entryId={} (skipped; read marked degraded)",
+                                runId, entryIdOf(record), ex);
                     }
                 }
                 return null;
@@ -1556,9 +1641,9 @@ public class RedisFrameStore implements FrameStore {
             // 但必须 WARN + 计数 —— 静默折成空会把"日志读不出来"伪装成"没有新帧"。
             RedisDegradation.record(RedisDegradation.A3_FRAME_RANGE_READ, ex);
             log.warn("event log read failed runId={} afterSeq={} (treating as no delta, no retry)", runId, afterSeq, ex);
-            return out;
+            return new RangeRead(out, true);
         }
-        return out;
+        return new RangeRead(out, readDegraded[0]);
     }
 
     /**
@@ -1568,7 +1653,7 @@ public class RedisFrameStore implements FrameStore {
      * 于是"可解析帧数 &lt; 条目数"。拿可解析帧数去比 {@code XLEN} 会把"一条坏帧"误报成"归档被裁、
      * 有缺口"（假截断）。与 XLEN 比的必须是<b>读到的记录</b>。
      */
-    private record NewestWindow(List<Map<String, Object>> frames, String headId, int recordCount) {
+    private record NewestWindow(List<Map<String, Object>> frames, String headId, int recordCount, boolean degraded) {
     }
 
     /**
@@ -1578,6 +1663,7 @@ public class RedisFrameStore implements FrameStore {
         List<Map<String, Object>> out = new ArrayList<>();
         String headId = null;
         int[] recordCount = new int[1];
+        boolean[] degraded = {false};
         try {
             byte[] key = bytes(streamKey(runId));
             String[] holder = new String[1];
@@ -1590,12 +1676,20 @@ public class RedisFrameStore implements FrameStore {
                 for (int i = records.size() - 1; i >= 0; i--) {
                     ByteRecord record = records.get(i);
                     recordCount[0]++;
-                    Map<String, Object> frame = frameOf(record);
-                    if (frame != null) {
+                    try {
+                        Map<String, Object> frame = frameOf(record);
                         if (holder[0] == null) {
                             holder[0] = record.getId() == null ? null : record.getId().getValue();
                         }
                         out.add(frame);
+                    } catch (MissingFrameFieldException ex) {
+                        degraded[0] = true;
+                        log.warn("event log single entry missing frame field runId={} entryId={} (skipped; read marked degraded)",
+                                runId, entryIdOf(record), ex);
+                    } catch (CorruptFramePayloadException ex) {
+                        degraded[0] = true;
+                        log.warn("event log single entry corrupt runId={} entryId={} (skipped; read marked degraded)",
+                                runId, entryIdOf(record), ex);
                     }
                 }
                 return null;
@@ -1604,24 +1698,32 @@ public class RedisFrameStore implements FrameStore {
         } catch (Exception ex) {
             RedisDegradation.record(RedisDegradation.A3_FRAME_RANGE_READ, ex);
             log.warn("event log newest window read failed runId={} (treating as no delta, no retry)", runId, ex);
+            return new NewestWindow(out, headId, recordCount[0], true);
         }
-        return new NewestWindow(out, headId, recordCount[0]);
+        return new NewestWindow(out, headId, recordCount[0], degraded[0]);
     }
 
     /**
      * 全量回放"还有条目没返回"的判定（<b>用 XLEN，不用 seq 猜</b>）：{@code XLEN > 返回条数}
      * ⇒ 最老的那些条目既不在返回里、也没被物理裁掉，必须如实报截断。
      *
-     * <p>返回 {@code long[]{from, to}}（缺口含端点）：{@code from} = 最早未返回条目（流首条）的 seq，
+     * <p>有缺口时返回新建的 {@code long[]{from, to}}（缺口含端点）：{@code from} = 最早未返回条目（流首条）的 seq，
      * {@code to} = 窗口头<b>之前那一条</b>的 seq（{@code XREVRANGE <headId> - COUNT 2} 的末位，O(1)）。
-     * 读不出（抖动/无 ID）返回 {@code null}：不臆测、不报截断。
+     * 明确无缺口（{@code XLEN <= 返回条数}）返回新建空数组 {@code long[0]}；XLEN 不可读抛
+     * {@link GapLengthUnavailableException}，首条 seq 缺失/损坏抛 {@link GapHeadCorruptException}，
+     * 其它探测异常包装为 {@link GapProbeFailedException}（保留 cause）。调用方
+     * {@link #windowGapProbe(String, NewestWindow)} 捕获后记录 WARN 并标记 {@code degraded=true}，
+     * 不臆测、不报截断。
      */
     private long[] windowGapBelowHead(String runId, String headId, int returnedCount) {
         try {
             byte[] key = bytes(streamKey(runId));
             Long length = this.redis.execute((RedisCallback<Long>) connection -> connection.xLen(key));
-            if (length == null || length <= returnedCount) {
-                return null;
+            if (length == null) {
+                throw new GapLengthUnavailableException(runId);
+            }
+            if (length <= returnedCount) {
+                return new long[0];
             }
             Long oldest = this.redis.execute((RedisCallback<Long>) connection -> {
                 List<ByteRecord> records = connection.xRange(key, Range.unbounded(),
@@ -1629,7 +1731,7 @@ public class RedisFrameStore implements FrameStore {
                 return CollectionUtils.isEmpty(records) ? null : seqFieldOf(records.getFirst());
             });
             if (oldest == null || oldest <= 0L) {
-                return null;
+                throw new GapHeadCorruptException(runId, headId);
             }
             Long beforeHead = null;
             if (headId != null) {
@@ -1645,9 +1747,37 @@ public class RedisFrameStore implements FrameStore {
             }
             long to = beforeHead != null && beforeHead > 0L ? beforeHead : oldest;
             return new long[]{oldest, Math.max(oldest, to)};
+        } catch (GapLengthUnavailableException | GapHeadCorruptException ex) {
+            throw ex;
         } catch (Exception ex) {
-            log.warn("event log full replay gap probe failed runId={} (no truncation reported)", runId, ex);
-            return null;
+            throw new GapProbeFailedException(runId, ex);
+        }
+    }
+
+    private static final class GapLengthUnavailableException extends RuntimeException {
+
+        private static final long serialVersionUID = 1L;
+
+        GapLengthUnavailableException(String runId) {
+            super("event log full replay gap length unavailable runId=" + runId);
+        }
+    }
+
+    private static final class GapHeadCorruptException extends RuntimeException {
+
+        private static final long serialVersionUID = 1L;
+
+        GapHeadCorruptException(String runId, String headId) {
+            super("event log full replay gap head seq corrupt runId=" + runId + " headId=" + headId);
+        }
+    }
+
+    private static final class GapProbeFailedException extends RuntimeException {
+
+        private static final long serialVersionUID = 1L;
+
+        GapProbeFailedException(String runId, Throwable cause) {
+            super("event log full replay gap probe failed runId=" + runId, cause);
         }
     }
 
@@ -1738,18 +1868,44 @@ public class RedisFrameStore implements FrameStore {
             }
         }
         if (raw == null) {
-            return null;
+            throw new MissingFrameFieldException(entryIdOf(record));
         }
         try {
             Map<String, Object> frame = AiJsonUtils.OBJECT_MAPPER.readValue(raw, new TypeReference<Map<String, Object>>() {
             });
+            if (frame == null) {
+                throw new MissingFrameFieldException(entryIdOf(record));
+            }
             if (seq != null) {
                 frame.putIfAbsent("seq", Long.parseLong(org.apache.commons.codec.binary.StringUtils.newStringUtf8(seq)));
             }
             return frame;
+        } catch (MissingFrameFieldException ex) {
+            throw ex;
         } catch (Exception ex) {
-            log.warn("event log single entry corrupt (skipped)", ex);
-            return null;
+            throw new CorruptFramePayloadException(entryIdOf(record), ex);
+        }
+    }
+
+    private static String entryIdOf(MapRecord<byte[], byte[], byte[]> record) {
+        return record == null || record.getId() == null ? "-" : record.getId().getValue();
+    }
+
+    private static final class MissingFrameFieldException extends RuntimeException {
+
+        private static final long serialVersionUID = 1L;
+
+        MissingFrameFieldException(String entryId) {
+            super("Stream record missing required frame field entryId=" + entryId);
+        }
+    }
+
+    private static final class CorruptFramePayloadException extends RuntimeException {
+
+        private static final long serialVersionUID = 1L;
+
+        CorruptFramePayloadException(String entryId, Throwable cause) {
+            super("Stream record frame payload corrupt entryId=" + entryId, cause);
         }
     }
 

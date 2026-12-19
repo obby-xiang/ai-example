@@ -561,7 +561,249 @@ class RedisFrameStoreTest {
 		assertThat(redis.counters).as("心跳不取业务号").doesNotContainKey(store.seqKey(RUN_ID));
 	}
 
+	// ── D3 ReturnEmpty：RedisFrameStore 8 个空值返回点 ────────────────────────
+
+	@Test
+	void emptyArchivedPayloadInScriptReplyFailsClosedWithoutReconstructingSuccess(CapturedOutput output) {
+		FakeFrameRedis redis = new FakeFrameRedis();
+		RedisFrameStore store = store(redis);
+		redis.appendScriptReplyOverride = List.of(1L, 0L, 0L, "APPENDED", "");
+
+		FrameStore.AppendResult result = store.appendAndAllocateSeq(RUN_ID, frame("delta", 0L), payloadFactory(), 0L);
+
+		assertThat(result.outcome()).isEqualTo(FrameStore.AppendOutcome.SKIPPED);
+		assertThat(result.seq()).isZero();
+		assertThat(redis.stream(store.streamKey(RUN_ID))).isEmpty();
+		assertThat(output.getAll()).contains("Atomic archive reply missing archived payload");
+	}
+
+	@Test
+	void failureOutcomeWithEmptyPayloadKeepsOriginalFailureFlow(CapturedOutput output) {
+		FakeFrameRedis redis = new FakeFrameRedis();
+		RedisFrameStore store = store(redis);
+		redis.appendScriptReplyOverride = List.of(-1L, 0L, 0L, "STALE_FENCE", "");
+
+		FrameStore.AppendResult result = store.appendAndGetSeq(RUN_ID, frame("delta", 1L), payloadFactory(), 0L);
+
+		assertThat(result.outcome()).isEqualTo(FrameStore.AppendOutcome.SKIPPED);
+		assertThat(result.seq()).isZero();
+		assertThat(redis.stream(store.streamKey(RUN_ID))).isEmpty();
+		assertThat(output.getAll()).doesNotContain("Atomic archive reply missing archived payload");
+	}
+
+	@Test
+	void payloadFactoryReturningNullSkipsFrameWithExplicitFailure(CapturedOutput output) {
+		FakeFrameRedis redis = new FakeFrameRedis();
+		RedisFrameStore store = store(redis);
+		Map<String, Object> frame = frame("delta", 0L);
+
+		FrameStore.AppendResult result = store.appendAndAllocateSeq(RUN_ID, frame, ignored -> null, 0L);
+
+		assertThat(result.outcome()).isEqualTo(FrameStore.AppendOutcome.SKIPPED);
+		assertThat(result.seq()).isZero();
+		assertThat(frame).doesNotContainKey("seq");
+		assertThat(redis.stream(store.streamKey(RUN_ID))).isEmpty();
+		assertThat(output.getAll()).contains("event log payload build failed");
+	}
+
+	@Test
+	void serializationFailureSkipsFrameWithDistinctFailureLog(CapturedOutput output) {
+		FakeFrameRedis redis = new FakeFrameRedis();
+		RedisFrameStore store = store(redis);
+		Map<String, Object> cyclic = new LinkedHashMap<>();
+		cyclic.put("type", "delta");
+		cyclic.put("seq", 1L);
+		cyclic.put("atMs", 1_700_000_000_000L);
+		cyclic.put("self", cyclic);
+
+		store.append(RUN_ID, cyclic);
+
+		assertThat(redis.stream(store.streamKey(RUN_ID))).isEmpty();
+		assertThat(output.getAll()).contains("event log serialization failed");
+	}
+
+	@Test
+	void rawReadsTreatMissingFrameFieldAsIncompleteReadFailure(CapturedOutput output) {
+		FakeFrameRedis redis = new FakeFrameRedis();
+		RedisFrameStore store = store(redis);
+		seedRawRecord(redis, store.streamKey(RUN_ID), "1-0", utf8(RedisFrameStore.FIELD_SEQ), utf8("1"));
+		long failuresBefore = RedisDegradation.count(RedisDegradation.A3_FRAME_RANGE_READ);
+
+		assertThat(store.readRawFrom(RUN_ID, 0L, 10)).isEmpty();
+		FrameStore.RawEntryPage page = store.readRawAfterEntry(RUN_ID, "", 10);
+
+		assertThat(page.frames()).isEmpty();
+		assertThat(page.degraded()).as("缺 frame 字段的物理页必须显式 degraded").isTrue();
+		assertThat(RedisDegradation.count(RedisDegradation.A3_FRAME_RANGE_READ))
+			.isGreaterThanOrEqualTo(failuresBefore + 2);
+		assertThat(output.getAll()).contains("raw record missing frame field")
+			.contains("physical raw record missing frame field");
+	}
+
+	@Test
+	void noWindowGapReturnsEmptyArray() {
+		FakeFrameRedis redis = new FakeFrameRedis();
+		RedisFrameStore store = store(redis);
+		nextAndAppend(store, "delta");
+		nextAndAppend(store, "delta");
+
+		long[] gap = org.springframework.test.util.ReflectionTestUtils.invokeMethod(store,
+				"windowGapBelowHead", new Object[]{RUN_ID, null, 2});
+
+		assertThat(gap).isEmpty();
+	}
+
+	@Test
+	void unavailableWindowLengthMarksFullReplayDegraded(CapturedOutput output) {
+		FakeFrameRedis redis = new FakeFrameRedis();
+		RedisFrameStore store = store(redis);
+		nextAndAppend(store, "delta");
+		nextAndAppend(store, "delta");
+		org.mockito.Mockito.when(redis.connection.xLen(org.mockito.ArgumentMatchers.any(byte[].class)))
+				.thenReturn((Long) null);
+
+		FrameStore.ReadResult full = store.readFromWithStatus(RUN_ID, 0L, 0);
+
+		assertThat(full.frames()).hasSize(2);
+		assertThat(full.degraded()).as("XLEN 不可读不能洗成无缺口成功").isTrue();
+		assertThat(full.truncated()).isFalse();
+		assertThat(output.getAll()).contains("gap length unavailable");
+	}
+
+	@Test
+	void corruptGapHeadSeqMarksFullReplayDegradedWithoutFakeTruncation(CapturedOutput output) {
+		FakeFrameRedis redis = new FakeFrameRedis();
+		RedisFrameStore store = store(redis, 1);
+		seedRawRecord(redis, store.streamKey(RUN_ID), "1-0",
+				utf8(RedisFrameStore.FIELD_FRAME), utf8("{\"type\":\"delta\"}"));
+		seedRawRecord(redis, store.streamKey(RUN_ID), "2-0",
+				utf8(RedisFrameStore.FIELD_SEQ), utf8("2"),
+				utf8(RedisFrameStore.FIELD_FRAME), utf8("{\"type\":\"delta\"}"));
+
+		FrameStore.ReadResult full = store.readFromWithStatus(RUN_ID, 0L, 0);
+
+		assertThat(seqs(full.frames())).containsExactly(2L);
+		assertThat(full.degraded()).as("首条 seq 损坏不能洗成无缺口成功").isTrue();
+		assertThat(full.truncated()).as("损坏不得臆测截断").isFalse();
+		assertThat(output.getAll()).contains("gap head seq corrupt");
+	}
+
+	@Test
+	void gapProbeReadFailureMarksFullReplayDegraded(CapturedOutput output) {
+		FakeFrameRedis redis = new FakeFrameRedis();
+		RedisFrameStore store = store(redis);
+		nextAndAppend(store, "delta");
+		nextAndAppend(store, "delta");
+		org.mockito.Mockito.when(redis.connection.xLen(org.mockito.ArgumentMatchers.any(byte[].class)))
+				.thenThrow(new IllegalStateException("xlen unavailable"));
+
+		FrameStore.ReadResult full = store.readFromWithStatus(RUN_ID, 0L, 0);
+
+		assertThat(full.frames()).hasSize(2);
+		assertThat(full.degraded()).isTrue();
+		assertThat(full.truncated()).isFalse();
+		assertThat(output.getAll()).contains("gap probe failed");
+	}
+
+	@Test
+	void missingFrameFieldEntryIsSkippedAndMarksReadDegraded(CapturedOutput output) {
+		FakeFrameRedis redis = new FakeFrameRedis();
+		RedisFrameStore store = store(redis);
+		seedRawRecord(redis, store.streamKey(RUN_ID), "1-0",
+				utf8(RedisFrameStore.FIELD_SEQ), utf8("1"));
+		seedRawRecord(redis, store.streamKey(RUN_ID), "2-0",
+				utf8(RedisFrameStore.FIELD_SEQ), utf8("2"),
+				utf8(RedisFrameStore.FIELD_FRAME), utf8("{\"type\":\"delta\"}"));
+
+		FrameStore.ReadResult full = store.readFromWithStatus(RUN_ID, 0L, 0);
+
+		assertThat(seqs(full.frames())).containsExactly(2L);
+		assertThat(full.degraded()).as("缺 frame 字段记录不能静默当完整读").isTrue();
+		assertThat(full.truncated()).isFalse();
+		assertThat(output.getAll()).contains("single entry missing frame field");
+	}
+
+	@Test
+	void corruptFramePayloadEntryIsSkippedAndMarksReadDegraded(CapturedOutput output) {
+		FakeFrameRedis redis = new FakeFrameRedis();
+		RedisFrameStore store = store(redis);
+		seedRawRecord(redis, store.streamKey(RUN_ID), "1-0",
+				utf8(RedisFrameStore.FIELD_SEQ), utf8("1"),
+				utf8(RedisFrameStore.FIELD_FRAME), utf8("{\"type\":\"delta\"}"));
+		seedRawRecord(redis, store.streamKey(RUN_ID), "2-0",
+				utf8(RedisFrameStore.FIELD_SEQ), utf8("2"),
+				utf8(RedisFrameStore.FIELD_FRAME), utf8("{not-json"));
+		seedRawRecord(redis, store.streamKey(RUN_ID), "3-0",
+				utf8(RedisFrameStore.FIELD_SEQ), utf8("3"),
+				utf8(RedisFrameStore.FIELD_FRAME), utf8("{\"type\":\"delta\"}"));
+
+		FrameStore.ReadResult full = store.readFromWithStatus(RUN_ID, 0L, 0);
+
+		assertThat(seqs(full.frames())).containsExactly(1L, 3L);
+		assertThat(full.degraded()).as("损坏帧不能静默当完整读").isTrue();
+		assertThat(full.truncated()).isFalse();
+		assertThat(output.getAll()).contains("single entry corrupt");
+	}
+
+	@Test
+	void jsonNullFrameWithoutSeqIsSkippedAsMissingFieldInFullReplay(CapturedOutput output) {
+		FakeFrameRedis redis = new FakeFrameRedis();
+		RedisFrameStore store = store(redis);
+		seedRawRecord(redis, store.streamKey(RUN_ID), "1-0",
+				utf8(RedisFrameStore.FIELD_SEQ), utf8("1"),
+				utf8(RedisFrameStore.FIELD_FRAME), utf8("{\"type\":\"delta\"}"));
+		seedRawRecord(redis, store.streamKey(RUN_ID), "2-0",
+				utf8(RedisFrameStore.FIELD_FRAME), utf8("null"));
+		seedRawRecord(redis, store.streamKey(RUN_ID), "3-0",
+				utf8(RedisFrameStore.FIELD_SEQ), utf8("3"),
+				utf8(RedisFrameStore.FIELD_FRAME), utf8("{\"type\":\"delta\"}"));
+
+		FrameStore.ReadResult full = store.readFromWithStatus(RUN_ID, 0L, 0);
+
+		assertThat(full.frames()).doesNotContainNull().hasSize(2);
+		assertThat(seqs(full.frames())).containsExactly(1L, 3L);
+		assertThat(full.degraded()).as("JSON null frame 不能形成非降级 null 元素成功读").isTrue();
+		assertThat(full.truncated()).isFalse();
+		assertThat(full.frames()).allSatisfy(frame -> assertThat(frame.get("type")).isEqualTo("delta"));
+		assertThat(output.getAll()).contains("single entry missing frame field");
+	}
+
+	@Test
+	void jsonNullFrameWithoutSeqIsSkippedAsMissingFieldInDeltaRead(CapturedOutput output) {
+		FakeFrameRedis redis = new FakeFrameRedis();
+		RedisFrameStore store = store(redis);
+		seedRawRecord(redis, store.streamKey(RUN_ID), "1-0",
+				utf8(RedisFrameStore.FIELD_SEQ), utf8("1"),
+				utf8(RedisFrameStore.FIELD_FRAME), utf8("{\"type\":\"delta\"}"));
+		seedRawRecord(redis, store.streamKey(RUN_ID), "2-0",
+				utf8(RedisFrameStore.FIELD_FRAME), utf8("null"));
+		seedRawRecord(redis, store.streamKey(RUN_ID), "3-0",
+				utf8(RedisFrameStore.FIELD_SEQ), utf8("3"),
+				utf8(RedisFrameStore.FIELD_FRAME), utf8("{\"type\":\"delta\"}"));
+
+		FrameStore.ReadResult delta = store.readFromWithStatus(RUN_ID, 1L, 0);
+
+		assertThat(delta.frames()).doesNotContainNull().hasSize(1);
+		assertThat(seqs(delta.frames())).containsExactly(3L);
+		assertThat(delta.degraded()).as("差量读遇到 JSON null frame 必须显式降级").isTrue();
+		assertThat(delta.truncated()).isFalse();
+		assertThat(delta.frames()).allSatisfy(frame -> assertThat(frame.get("type")).isEqualTo("delta"));
+		assertThat(output.getAll()).contains("single entry missing frame field");
+	}
+
 	// ── 辅助 ────────────────────────────────────────────────────────────────
+
+	private static void seedRawRecord(FakeFrameRedis redis, String streamKey, String entryId, byte[]... fields) {
+		byte[][] args = new byte[fields.length + 2][];
+		args[0] = utf8(streamKey);
+		args[1] = utf8(entryId);
+		System.arraycopy(fields, 0, args, 2, fields.length);
+		redis.connection.execute("XADD", args);
+	}
+
+	private static byte[] utf8(String value) {
+		return value.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+	}
 
 	private RedisFrameStore store(FakeFrameRedis redis) {
 		return store(redis, 6000);

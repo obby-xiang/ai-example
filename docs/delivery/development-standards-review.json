@@ -1454,6 +1454,92 @@
           "reason": "逐文件逐 hunk 复核最终暂存 57 路径（186 hunk，与冻结 DIFF.patch 的 change/context 正文及 hunk 函数上下文 0 差异，仅索引 blob/行号元数据随 HEAD 前进变化），git apply --cached --check/apply EXIT 0、git diff --cached --check EXIT 0；v4 covered 28 项（rename 展开 A/D）、31 测试与 ledger 排除，specChanges 7 项覆盖功能逻辑变化清单，最终指纹 sha256:52d1eaac... 与最终暂存一致，未复用父历史指纹；提交前干净快照 Compiling 392 source files BUILD SUCCESS；既有批准日志：先红 8 项 1 失败（:54 expected ZH but was EN）→GREEN 8/0/0、14 类 44 项 0F0E/0 skip exit0、两个 AiTaskCreation 定向各 1/0/0、ResumeNotifyListenerTest 11/0/0、Checkstyle exit0 0 violations、PMD 既有 43 条非全绿且核心上下文文件 0 条不新增违规、生产 Reformat ok 测试未格式化；独立 DeepSeek 与 K3.1 Pro APPROVED（Critical/Important=0、Minor=1 非阻断）；check-d6-sync 与真实 pre-commit 由本提交门禁执行于 commit-logs；全量测试/前端/E2E/真实 MVC/SSE/Reactor/Redis/模型/压测/IDEA Inspect/package/clean/CI 均 NOT_RUN，提交后干净 HEAD 回归另见 REGRESSION.md。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:31a4d8c9dbfa848e1e9cc3256a8509fab3628128f92dbc36828f2e5f23030084",
+      "status": "reviewed",
+      "reason": "D3 RedisFrameStore 集合返回与合规小项最终提交门禁：2026-12-19 同日追加第 15 条记录（当前 ledger 既有 14 条 2026-12-19 记录为父逻辑历史严格前缀；archiveIndex 保持 32 条、最后为 2026-12-18 count=22，历史归档字节未改，同日无需新增归档，归档索引与目录一致性由 v4 门禁校验）。仓库 main HEAD=origin/main=8abb274a00f2b08404322f37b30f4e45ba1cd226；严格只用 git apply --cached --check 与 git apply --cached 精确应用当前 DIFF.patch（sha256 f6ebbaf04482463a1186757ed3eee2fab0c843edcc80dd122edf5c7b577044a1；DIFF.stat sha256 b85c339106d1aef352dd4b883ae31fd1260faa4458b9ac63acf33fdc04ace571），未手改代码、未三方合并；暂存恰为 3 个白名单文件（1 生产 RedisFrameStore.java + 2 测试 FakeFrameRedis.java、RedisFrameStoreTest.java），3 files changed, 453 insertions(+), 49 deletions(-)，git diff --cached 与 DIFF.patch 逐字节一致（cmp IDENTICAL，38634 bytes），git diff --cached --check EXIT 0；主仓其他 backend/frontend/未跟踪 dirty 均未进入暂存或提交。v4 covered 仅 RedisFrameStore.java 1 个生产文件（index blob f6de08a5042dd6eeca32aaf527094c58be94bea1，sha256 b0242125aebaf1bf1f386d896f590455db917afaf34bb659f17abf63ff7395f6；23 hunk），FakeFrameRedis.java 与 RedisFrameStoreTest.java 按 backend/src/test 排除（2+1 hunk），ledger 自身排除；新指纹 sha256:31a4d8c9dbfa848e1e9cc3256a8509fab3628128f92dbc36828f2e5f23030084 来自当前最终暂存 RedisFrameStore blob，当前 ledger 与父历史 grep 不含该指纹，且与父历史旧 round1 指纹 sha256:f2291daed0a555364b9a0a07fa8463b83730e432db78f4df665f890262749442 不同，未复用。功能逻辑变化清单：RF-01–RF-08 共 8 项功能逻辑变化（specChanges 逐项列明），第二轮两处合规小项无功能逻辑变化（scriptPayload 的 text.isEmpty() 改 StringUtils.isEmpty 等价；windowGapBelowHead Javadoc 同步当前空 long[0]/三类独立异常/degraded 契约）。真实证据：IMPLEMENTATION.md、DEEPSEEK-REVIEW-3 APPROVED、K31-REVIEW-3 APPROVED（Critical/Important=0、Minor=3 非阻断）；既有批准日志 logs/10 先红 2 失败、logs/11 新增 13 测试全过且实际编译 391 主源/900 测试源、logs/12 15 类 172 项 32F/8E 非全绿且 40 个失败 ID 与 baseline 逐字节一致（diff 为空）、logs/17 compliance 172 项 32F/8E、logs/18 compile BUILD SUCCESS（no-op，实际 javac 见 logs/17）、logs/19 Checkstyle 0 violations、logs/20-21 PMD pmd:pmd 与 pmd:check BUILD SUCCESS（pmd-compliance.xml 无 violation；历史 round0/1 43→35 与 RedisFrameStore ReturnEmpty 8→0 记录保留 logs/00/07/15/16）；RedisFrameStore.java 已执行 IDEA Reformat 返回 ok 且无格式化噪声，测试未格式化；提交门禁实际执行 git apply --cached --check/apply、暂存 diff 核对、指纹计算与 check-d6-sync/pre-commit（日志 commit-final-logs/）。提交门禁未重跑测试/编译/构建，提交后干净 git archive HEAD 回归另写入 REGRESSION.md。NOT_RUN（截至本条记录）：提交后回归、前端/E2E、后端全量测试、真实服务/模型/Redis/Cluster/多实例集成、性能压测、IDEA Inspect、package/clean/CI。",
+      "reviewedAt": "2026-12-19T13:25:30+08:00",
+      "reviewer": "agent-1738 / DeepSeek/deepseek-flash（提交门禁执行者；独立 DeepSeek 复审 DEEPSEEK-REVIEW-3 APPROVED；独立 K3.1 Pro 终审 agent-1990 K31-REVIEW-3 APPROVED，Critical/Important=0、Minor=3 非阻断）",
+      "specChanges": [
+        {
+          "change": "RF-01 scriptPayload(Object)：由 text.isEmpty() ? null : text.getBytes(UTF_8) 改为返回非容器密封结果 ScriptBody（Present(byte[]) / Missing）；allocateAndAppend 在 seq>0 且无 Present 时抛 IncompleteArchiveReplyException(runId, replyOutcome, replySize)；appendWithRetries 删除 archivedPayload==null 时 split.render(seq) 的静默重建，回包不完整进入既有同 token 一次重试后 SKIPPED+A7 计数告警；AppendAllocation.archivedPayload 改为 ScriptBody。",
+          "reason": "Lua 第 5 个回包缺失或空属不完整而非无数据，旧容器 null 与 split.render 会把不完整回包洗成成功字节；seq<=0 的 STALE_FENCE/ARCHIVE_UNAVAILABLE 等失败结局必须继续走原失败重试流。",
+          "impact": "正常 APPENDED/IDEMPOTENT/TERMINAL_IDEMPOTENT/TERMINAL_CONFLICT/TERMINAL_AFTER 的 seq、outcome、byte[] 引用与字节顺序不变；seq>0 缺 archived body 由静默重建成功改为一次重试后 skipped/WARN/A7；seq<=0 失败结局重试次数、降级计数与 WARN 保持。"
+        },
+        {
+          "change": "RF-02 producePayload(...)：工厂返回 null 或 Jackson 序列化异常不再 return null，改为 PayloadBuild.Ready(byte[]) / Failed(reason)（payload_factory_returned_null 与 serialization_failed 分开）；appendAndGetSeq 与 appendAndAllocateSeq 对 Failed 返回 AppendResult.skipped()，保留原 WARN 与 frame.remove(FIELD_SEQ)。",
+          "reason": "PayloadFactory 契约明确 byte[0] 为合法空负载、null 为无法生成；失败不得返回容器 null 或与合法空负载混淆，也不得向出帧线程抛异常。",
+          "impact": "正常工厂返回数组仍原引用透传、Jackson 序列化仍生成新数组；构建失败仍不落档、不交付、清理占位 seq、返回 skipped 且保留原 payload build failed/serialization failed 日志；AppendResult 公共契约不变。"
+        },
+        {
+          "change": "RF-03 frameFieldOf(MapRecord)：缺 frame 字段由 return null 改为抛 MissingRawFrameFieldException；readRawFrom 专属 catch 记录 A3_FRAME_RANGE_READ+WARN 并返回空列表，readRawAfterEntry 专属 catch 记录 A3+WARN 返回 RawEntryPage(List.of(), degraded=true)；成功路径直接 newStringUtf8(raw) 并移除 raw==null 分支。",
+          "reason": "缺必需 frame 字段属不完整记录，不得静默跳过并返回部分成功、不得传播 RawEntryFrame.json=null，也不能与 RF-08 JSON 损坏共用异常类型。",
+          "impact": "frame 字段 byte[] 仍为 entry.getValue() 原引用（未拷贝），UTF-8 解码、页序与正常 raw 读取不变；缺字段时 readRawFrom 从部分列表改为空列表+A3/WARN，物理分页显式 degraded=true。"
+        },
+        {
+          "change": "RF-04 windowGapBelowHead(...) 无数据/未知分支：由 length==null||length<=returnedCount 统一 return null 拆分为 length<=returnedCount 返回新建 long[0]、length==null 抛 GapLengthUnavailableException；streamFramesAbove 改用 ArrayUtils.isNotEmpty(windowGap)，新增 windowGapProbe/WindowGapProbe 在捕获 gap 异常时记录 WARN 并返回 degraded=true；readNewestWindow 新增 degraded 字段并传播到 ReadResult。",
+          "reason": "明确无缺口是无数据，应返回空数组；XLEN 不可读是失败，旧 null 会洗成确定无缺口成功；拆分同时避免 streamFramesAbove 超过 50 行与认知复杂度阈值。",
+          "impact": "无缺口保持 truncated=false、trimmedFromSeq/trimmedToSeq=0 且公共 readFrom 结果不变；length==null 及 gap 探测异常时 ReadResult.degraded=true、仍不臆测 truncated；正常非空缺口仍返回新建 long[]{oldest, Math.max(oldest,to)} 的 [from,to] 含端点顺序不变。"
+        },
+        {
+          "change": "RF-05 windowGapBelowHead(...) 首条 seq 缺失/非正数分支：由 return null 改为抛 GapHeadCorruptException(runId, headId)；windowGapProbe 捕获后 WARN（含 runId/reason/异常）并返回 degraded=true、空 range。",
+          "reason": "最旧条目的 seq 缺失/非正数属损坏或不完整，不能返回 null 当作无缺口成功，也不得为损坏帧臆测截断区间。",
+          "impact": "无低水位/真实裁剪时 truncated 仍为 false、trimmedFromSeq/trimmedToSeq 不伪造，但 ReadResult.degraded=true 且可观测 WARN；非空正常缺口计算、long[] 新建与顺序不变。"
+        },
+        {
+          "change": "RF-06 windowGapBelowHead(...) 异常 catch：由 log.warn 后 return null 改为包装抛 GapProbeFailedException(runId, ex) 保留原始 cause；windowGapProbe 统一记录 WARN 并返回 degraded=true。",
+          "reason": "XLEN/XRANGE 探测异常属基础设施失败，不得以 null 静默当成无缺口成功；需保留 cause 以便追踪，并与 RF-05/RF-04 的异常类型区分。",
+          "impact": "探测失败时仍不报截断但 ReadResult.degraded=true，WARN 保留异常堆栈与 runId；正常探测成功路径与非空 long[] 返回顺序不变。"
+        },
+        {
+          "change": "RF-07 frameOf(MapRecord)：缺 frame 字段或 Jackson 反序列化结果为 Java null（frame 字段为 JSON 字面量 null，无论是否带 seq 字段）均抛 MissingFrameFieldException(entryId)；catch MissingFrameFieldException 原样重抛不被通用 catch 包装；readRange/readNewestWindow 逐条 catch 后记录独立 WARN、跳过该条并把 RangeRead/NewestWindow/ReadResult degraded=true，recordCount 仍在解析前自增。",
+          "reason": "缺字段与 JSON 字面量 null 均属不完整帧对象；旧路径返回容器 null 会让 frames 含 null 元素且 degraded=false，下游 SseChatEmitter.isReplayPageStaged 直接 frame.get(\"type\") 可 NPE。",
+          "impact": "frames 列表不再包含 null 元素，全量与差量读均跳过坏条并保持其它有效帧顺序、headId 和 recordCount 口径，不伪造 truncated；缺字段/JSON null 从静默缺失变为显式 WARN+degraded=true；正常 JSON 对象仍返回原 Jackson 可变 Map、字段顺序与 seq putIfAbsent 不变。"
+        },
+        {
+          "change": "RF-08 frameOf(MapRecord)：JSON/seq 解析异常由 log.warn+return null 改为抛 CorruptFramePayloadException(entryId, cause)；readRange 与 readNewestWindow 逐条 catch 后记录独立 corrupt WARN、跳过坏条并置 degraded=true（与 RF-07 MissingFrameFieldException 类型/日志分开）；readRange 读异常 catch 返回 RangeRead(out, true) 传播降级。",
+          "reason": "损坏 JSON/seq 属损坏帧，不得返回容器 null 或静默洗成完整成功读；保留 cause 与 entryId 上下文，不与其他不完整/失败异常统一类型。",
+          "impact": "损坏条目被跳过但 recordCount 仍计入避免假截断，其它有效帧顺序与正常 Map 可变性/字段顺序不变；ReadResult.degraded=true 可观测，正常 readFrom 不抛异常；readRange 读取异常时 ReadResult 也显式 degraded=true，fail-closed 更严格。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RedisFrameStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核本文件全部 23 hunk（DIFF.patch 共 26 hunk，另 FakeFrameRedis 2 + RedisFrameStoreTest 1；3 文件 diff 与 DIFF.patch 逐字节一致）：新增既有 commons-lang3 ArrayUtils import；RF-02 producePayload/PayloadBuild 与 appendAndGetSeq/appendAndAllocateSeq Ready/Failed 分支；RF-01 scriptPayload/ScriptBody、IncompleteArchiveReplyException 与 appendWithRetries 去除 split.render 回退；RF-03 frameFieldOf/MissingRawFrameFieldException 与 readRawFrom/readRawAfterEntry 专属 catch、移除 raw null；RF-04/05/06 windowGapBelowHead 空 long[0]/GapLengthUnavailableException/GapHeadCorruptException/GapProbeFailedException、windowGapProbe/WindowGapProbe 与 readRange RangeRead/readNewestWindow degraded 字段传播；RF-07/08 frameOf 强制非 null（JSON 字面量 null 抛 MissingFrameFieldException 且原样重抛）、CorruptFramePayloadException(entryId,cause)、readRange/readNewestWindow 逐条 WARN 跳过降级；第二轮合规小项仅 scriptPayload 的 StringUtils.isEmpty(text) 等价判空与 windowGapBelowHead Javadoc 同步，无运行逻辑变化；Lua 脚本、Redis 键、TTL、正常写入/读取顺序、byte[] 引用/新数组、long[] 新建与 [from,to] 契约未改；仅此 1 生产文件纳入 v4，2 测试文件按 backend/src/test 路径排除；生产文件已执行 IDEA Reformat 返回 ok 且 diff 无格式化噪声。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增或升级依赖、公共库、ObjectMapper 或兼容层；仅复用既有 commons-lang3 ArrayUtils/StringUtils/ObjectUtils、Spring Cache/Redis 既有类型与 JDK 密封接口/record，StringUtils.isEmpty 与既有 ArrayUtils import 均属于既有依赖。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "逐 hunk 复核 RedisFrameStore.java：新增私有 sealed interface ScriptBody/PayloadBuild、私有 record WindowGapProbe/RangeRead 与私有异常类命名符合项目规范，无新增公共 API 或废弃 API；readRange/readNewestWindow/windowGapProbe 拆分保持方法长度与复杂度合规；编译 evidence logs/11 实际 Compiling 391 source files 且 BUILD SUCCESS，Checkstyle logs/19 为 0 violations，IDEA Reformat 返回 ok，PMD logs/20-21 BUILD SUCCESS 且本类 0 条。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "失败/不完整/损坏改用不同明确异常：IncompleteArchiveReplyException、MissingRawFrameFieldException、GapLengthUnavailableException、GapHeadCorruptException、GapProbeFailedException(保留 cause)、MissingFrameFieldException、CorruptFramePayloadException(含 entryId/cause)，未统一异常、未吞异常或洗空成功；调用方逐条 WARN 均带 runId/entryId/异常上下文并保留 Throwable，未新增日志采样或静默降级。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改前端组件、用户可见文案/i18n、卡片交互或对外 REST/SSE 协议；变更仅在 RedisFrameStore 内部读返回载体与降级标志，公共 FrameStore 方法签名/返回类型保持。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "Lua 脚本 APPEND/XTRIM/SEQ_NEXT 文本、Redis 键族、TTL、fence/幂等 token、Stream 顺序与窗口口径均未改动；byte[] 工厂引用/新数组及 long[] 新建数组/[from,to] 顺序保持；degraded=true 只在失败/不完整/损坏时传播，recordCount 仍在解析前计数避免假截断；未引入新并发或拓扑分支。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "未改 UTF-8 字段名/原文解码（StringUtils.newStringUtf8）或 SSE 帧结构；frameOf 仍用既有 AiJsonUtils.OBJECT_MAPPER 解析 Map，新增仅对反序列化结果 null 抛 MissingFrameFieldException 及解析异常抛 CorruptFramePayloadException，不改变正常 UTF-8/JSON 字段与顺序。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 复核最终暂存 3 文件+ledger：git apply --cached --check/apply EXIT 0，暂存 3 文件 diff 与 DIFF.patch 逐字节一致（3 files changed, 453 insertions(+), 49 deletions(-)），git diff --cached --check EXIT 0，v4 covered 仅 RedisFrameStore.java 1 个生产文件（blob f6de08a5）而 2 测试排除，specChanges 逐项 RF-01–RF-08，最终指纹 sha256:31a4d8c9... 由最终暂存计算且不等于父历史旧指纹 sha256:f2291...；既有批准证据：修复前新增 2 个 JSON null 测试先红 2 失败，修复后 13 个新增测试全过，15 类 final 172 项 32F/8E 非全绿且 40 个失败 ID 与 baseline 逐项一致（diff 为空）；编译 BUILD SUCCESS、Checkstyle 0 violations、PMD logs/20-21 BUILD SUCCESS 且 pmd-compliance.xml 0 violation，IDEA Reformat ok 测试未格式化；独立 DEEPSEEK-REVIEW-3 与 K31-REVIEW-3 APPROVED（Critical/Important=0，Minor=3 非阻断）；提交门禁实际执行 check-d6-sync 与真实 pre-commit；提交后回归在干净 git archive HEAD 副本另行记录 REGRESSION.md，前端/E2E/后端全量/真实服务/模型/Redis集成/压测等 NOT_RUN 边界如实保留。"
+        }
+      }
     }
   ]
 }
