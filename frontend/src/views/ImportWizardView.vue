@@ -9,7 +9,8 @@
       :task-status="task?.status ?? null"
       :prev-disabled="stepIndex === 0"
       :show-prev="!isReadOnly"
-      :show-next="!isReadOnly && stepIndex < 3"
+      :show-next="!isReadOnly && stepIndex < 2"
+      :next-disabled="stepIndex === 1 && !canEnterReviewStage"
       :next-loading="busy === 'persist'"
       @prev="goPrev"
       @next="nextStep"
@@ -30,7 +31,7 @@
       </el-button>
     </el-alert>
 
-    <!-- ============ 第 1 步：上传配置 ============ -->
+    <!-- ============ 第 1 步：准备配置 ============ -->
     <div v-show="stepIndex === 0">
       <el-alert
           v-if="!taskId"
@@ -46,11 +47,21 @@
         </el-button>
       </el-alert>
 
+      <el-alert
+          v-if="task?.reviewStatus === 'REJECTED'"
+          type="warning"
+          :closable="false"
+          show-icon
+          class="mb-3"
+          data-testid="review-rejected-alert"
+          :title="task.rejectReason ? t('views.import.review.rejectedReason', {reason: task.rejectReason}) : t('views.import.review.rejected')"
+      />
+
       <DefSelector
           v-model="selectedDefs"
           :defs="defs"
           :loading="defsLoading"
-          :disabled="isReadOnly"
+          :disabled="isInputReadOnly"
           :show-edit-action="true"
           @edit="openExcelEditor"
       />
@@ -58,7 +69,7 @@
       <div
           class="flex items-center gap-3 my-3"
       >
-        <el-button v-if="!isReadOnly" size="small" :disabled="isEmpty(selectedDefs)" :loading="busy === 'templates'"
+        <el-button v-if="!isReadOnly" size="small" :disabled="isInputReadOnly || isEmpty(selectedDefs)" :loading="busy === 'templates'"
                    @click="downloadTemplates">
           {{ t('views.import.downloadTemplate', {format: size(selectedDefs) > 1 ? 'zip' : 'xlsx'}) }}
         </el-button>
@@ -67,14 +78,14 @@
             :auto-upload="false"
             :show-file-list="false"
             :accept="UPLOAD_ACCEPT"
-            :disabled="isEmpty(selectedDefs) || busy === 'upload'"
+            :disabled="isInputReadOnly || isEmpty(selectedDefs) || busy === 'upload'"
             :on-change="handleUpload"
         >
-          <el-button size="small" type="primary" :loading="busy === 'upload'" :disabled="isEmpty(selectedDefs)">
+          <el-button size="small" type="primary" :loading="busy === 'upload'" :disabled="isInputReadOnly || isEmpty(selectedDefs)">
             {{ t('views.import.upload') }}
           </el-button>
         </el-upload>
-        <el-button v-if="!isReadOnly" size="small" :disabled="isEmpty(selectedDefs)" :loading="busy === 'flush'"
+        <el-button v-if="!isReadOnly" size="small" :disabled="isInputReadOnly || isEmpty(selectedDefs)" :loading="busy === 'flush'"
                    @click="saveSelectionDraft">
           {{ t('views.import.saveDraft') }}
         </el-button>
@@ -88,7 +99,7 @@
     <div v-show="stepIndex === 1">
       <div class="flex items-center gap-3 mb-3">
         <el-button v-if="!isReadOnly" type="primary" :loading="busy === 'check'"
-                   :disabled="!isJobsKnown || isJobRunning(checkJob)"
+                   :disabled="isInputReadOnly || !isJobsKnown || isJobRunning(checkJob) || isJobRunning(importJob)"
                    @click="startCheck">
           {{ t('views.import.startPrecheck') }}
         </el-button>
@@ -99,7 +110,7 @@
           :job="checkJob"
           :issues="checkIssues"
           :error-message="errorMessageOf(checkJob, checkIssues)"
-          :read-only="isReadOnly"
+          :read-only="isInputReadOnly"
           @cancel="cancelJob(checkJob)"
       />
       <el-alert
@@ -118,26 +129,102 @@
           class="mt-3"
           :title="t('views.import.precheckFailed')"
       />
+
+      <div class="mt-4" data-testid="import-import-panel">
+        <div class="flex items-center gap-3 mb-3">
+          <el-button v-if="!isReadOnly" type="primary" :loading="busy === 'import'"
+                     :disabled="!canStartImport"
+                     @click="startImport">
+            {{ t('views.import.startImport') }}
+          </el-button>
+          <span class="text-xs text-[#909399]">{{ t('views.import.importHint') }}</span>
+        </div>
+        <JobProgress
+            v-if="isJobsKnown || importJob"
+            :job="importJob"
+            :issues="importIssues"
+            :error-message="errorMessageOf(importJob, importIssues)"
+            :read-only="isInputReadOnly"
+            @cancel="cancelJob(importJob)"
+        />
+        <el-alert
+            v-if="importJob && importJob.status === 'COMPLETED' && importJob.errorCount === 0"
+            type="success"
+            :closable="false"
+            show-icon
+            class="mt-3"
+            :title="t('views.import.importPassed')"
+        />
+        <el-alert
+            v-else-if="importJob && importJob.status === 'FAILED'"
+            type="warning"
+            :closable="false"
+            show-icon
+            class="mt-3"
+            :title="t('views.import.importFailed')"
+        />
+      </div>
     </div>
 
-    <!-- ============ 第 3 步：导入配置 ============ -->
-    <div v-show="stepIndex === 2">
-      <div class="flex items-center gap-3 mb-3">
-        <el-button v-if="!isReadOnly" type="primary" :loading="busy === 'import'"
-                   :disabled="!isJobsKnown || isJobRunning(importJob)"
-                   @click="startImport">
-          {{ t('views.import.startImport') }}
-        </el-button>
-        <span class="text-xs text-[#909399]">{{ t('views.import.importHint') }}</span>
-      </div>
-      <JobProgress
-          v-if="isJobsKnown || importJob"
-          :job="importJob"
-          :issues="importIssues"
-          :error-message="errorMessageOf(importJob, importIssues)"
-          :read-only="isReadOnly"
-          @cancel="cancelJob(importJob)"
-      />
+    <!-- ============ 第 3 步：复核确认 ============ -->
+    <div v-show="stepIndex === 2" data-testid="import-review-step">
+      <template v-if="task?.reviewStatus === 'PENDING_REVIEW' || task?.reviewStatus === 'APPROVED'">
+        <el-alert
+            :type="task?.reviewStatus === 'APPROVED' ? 'success' : 'info'"
+            :closable="false"
+            show-icon
+            class="mb-3"
+            data-testid="review-status-alert"
+            :title="task?.reviewStatus === 'APPROVED'
+              ? t('views.import.review.approved')
+              : t('views.import.review.pendingTitle', {reviewer: reviewerDisplay})"
+        />
+        <div v-if="task?.reviewStatus === 'PENDING_REVIEW'" data-testid="review-decision-panel">
+          <p class="mb-3 text-[13px] text-[#606266]">
+            {{ isDesignatedReviewer ? t('views.import.review.canDecide') : t('views.import.review.readOnly') }}
+          </p>
+          <el-input
+              v-if="isDesignatedReviewer"
+              v-model="rejectReason"
+              type="textarea"
+              :rows="2"
+              :placeholder="t('views.import.review.rejectPlaceholder')"
+              :disabled="reviewBusy !== null"
+              class="mb-3"
+          />
+          <div class="flex items-center gap-3">
+            <el-button
+                type="danger"
+                :loading="reviewBusy === 'reject'"
+                :disabled="!canDecideReview"
+                data-testid="review-reject-button"
+                @click="rejectReviewAction"
+            >{{ t('views.import.review.reject') }}</el-button>
+            <el-button
+                type="primary"
+                :loading="reviewBusy === 'approve' || publishPending"
+                :disabled="!canDecideReview"
+                data-testid="review-approve-button"
+                @click="approveAndPublish"
+            >{{ t('views.import.review.approvePublish') }}</el-button>
+          </div>
+        </div>
+        <p v-else class="text-[13px] text-[#606266]">{{ t('views.import.review.readOnly') }}</p>
+      </template>
+      <template v-else>
+        <div class="flex items-center gap-3 mb-3">
+          <el-button
+              type="primary"
+              :disabled="!canSubmitReview"
+              :loading="reviewBusy === 'assign'"
+              data-testid="submit-review-button"
+              @click="openReviewDialog"
+          >{{ t('views.import.review.submit') }}</el-button>
+          <span class="text-xs text-[#909399]">
+            {{ canSubmitReview ? t('views.import.review.dialogHint') : t('views.import.review.notReady') }}
+          </span>
+        </div>
+      </template>
     </div>
 
     <!-- ============ 第 4 步：发布配置 ============ -->
@@ -147,7 +234,7 @@
           <div class="flex justify-between items-center">
             <span>{{ t('views.import.stagingTitle') }}</span>
             <div class="flex items-center gap-2">
-              <el-radio-group v-model="importMode" size="small" :disabled="isReadOnly" @change="onImportModeChange">
+              <el-radio-group v-model="importMode" size="small" :disabled="isReadOnly || isReviewLocked" @change="onImportModeChange">
                 <el-radio-button
                     value="MERGE"
                     role="radio"
@@ -208,11 +295,6 @@
       </el-card>
 
       <div class="flex items-center gap-3 mb-3">
-        <el-button v-if="!isReadOnly" type="primary" :loading="busy === 'publish'"
-                   :disabled="!isJobsKnown || isJobRunning(publishJob)"
-                   @click="onStartPublishClick">
-          {{ t('views.import.publish') }}
-        </el-button>
         <span class="text-xs text-[#909399]">
           {{ importMode === 'REPLACE' ? t('views.import.publishReplace') : t('views.import.publishMerge') }}
         </span>
@@ -238,37 +320,95 @@
           @cancel="cancelJob(publishJob)"
       />
     </div>
+
+    <el-dialog
+        v-model="reviewDialogVisible"
+        :title="t('views.import.review.dialogTitle')"
+        width="480px"
+        :close-on-click-modal="false"
+        :teleported="false"
+        @closed="onReviewDialogClosed"
+    >
+      <div data-testid="review-dialog">
+        <p class="mb-3 text-[13px] text-[#606266]">{{ t('views.import.review.dialogHint') }}</p>
+        <el-form label-position="top" @submit.prevent>
+          <el-form-item :label="t('views.import.review.reviewerLabel')" required :error="reviewerError || undefined">
+            <el-radio-group
+                v-model="selectedReviewerId"
+                role="radiogroup"
+                :aria-label="t('views.import.review.reviewerLabel')"
+                :disabled="reviewersLoading || reviewBusy === 'assign'"
+                @change="reviewerError = ''"
+            >
+              <el-radio
+                  v-for="reviewer in availableReviewers"
+                  :key="reviewer.id"
+                  :value="reviewer.id"
+                  class="block my-1"
+              >{{ t('views.import.review.reviewerOption', {name: reviewer.name, id: reviewer.id}) }}</el-radio>
+            </el-radio-group>
+          </el-form-item>
+        </el-form>
+        <el-alert
+            v-if="reviewersLoadError"
+            type="error"
+            :closable="false"
+            show-icon
+            :title="reviewersLoadError"
+        />
+        <el-alert
+            v-else-if="!reviewersLoading && availableReviewers.length === 0"
+            type="warning"
+            :closable="false"
+            show-icon
+            :title="t('views.import.review.noCandidates')"
+        />
+      </div>
+      <template #footer>
+        <el-button :disabled="reviewBusy === 'assign'" @click="closeReviewDialog">{{ t('views.tasks.cancel') }}</el-button>
+        <el-button
+            type="primary"
+            :loading="reviewBusy === 'assign'"
+            :disabled="reviewersLoading"
+            data-testid="review-dialog-submit"
+            @click="submitReview"
+        >{{ t('views.import.review.confirmSubmit') }}</el-button>
+      </template>
+    </el-dialog>
   </TaskWizard>
 </template>
 
 <script setup lang="ts">
 import {useI18n} from 'vue-i18n'
 /**
- * 导入配置向导（四步：上传配置 → 检查配置 → 导入配置 → 发布配置）。
+ * 导入配置向导（四步：准备配置 → 检查配置 → 复核确认 → 发布配置）。
  *
  * 与蓝本的关键差别：
  * 1. **文件即接口**：后端预检查/导入/发布读取的是任务下已落盘的 UPLOAD 文件
  *    （ImportJobRunner/PrecheckJobRunner 经 ExcelReader 读盘），不是请求体里的行数组；
  *    Excel 在线编辑已移至独立编辑页（`/excel-editor`），由编辑页通过 UPLOAD 专用接口读写；
- * 2. 发布冲突按 **Q4 异步形态**处理：`POST .../jobs` 恒 201，冲突表现为作业 FAILED +
+ * 2. 准备保存成功后自动启动预检，预检成功后自动启动导入；导入完成后进入复核确认，
+ *    仅指定复核人可驳回或通过并发布（approve 接口创建 PUBLISH 作业）；
+ * 3. 发布冲突按 **Q4 异步形态**处理：`POST .../jobs` 恒 201，冲突表现为作业 FAILED +
  *    `GET /jobs/{id}/issues` 文案 —— 前端只盯作业终态，绝不按同步错误判错；
- * 3. 作业进度按任务快照直接轮询（GET /jobs/{id}）；不建立任务事件通道。
+ * 4. 作业进度按任务快照直接轮询（GET /jobs/{id}，3s）；不建立任务事件通道。
  */
 import {computed, h, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue'
 import {useRoute, useRouter} from 'vue-router'
 import {ElMessage, ElMessageBox, type UploadFile} from 'element-plus'
-import {find, head, isEmpty, isNil, isObjectLike, join, size, take} from 'lodash'
+import {find, head, isEmpty, isNil, isObjectLike, join, size, take, trim} from 'lodash'
 import DefSelector from '@/components/wizard/DefSelector.vue'
 import JobProgress from '@/components/JobProgress.vue'
 import TaskWizard from '@/components/TaskWizard.vue'
 import {definitionsApi} from '@/api/definitions'
 import {jobsApi} from '@/api/jobs'
+import {reviewApi} from '@/api/review'
 import {tasksApi} from '@/api/tasks'
 import {useTaskStore} from '@/stores/task'
 import {useWorkspaceStore} from '@/stores/workspace'
 import {downloadBlob, xlsxFileName} from '@/utils/excel'
 import {toTaskIdText} from '@/utils/task-id'
-import {withTestIdentity} from '@/utils/test-identity'
+import {onTestIdentityChange, readTestIdentity, withTestIdentity} from '@/utils/test-identity'
 import {watchJob} from '@/utils/job-watch'
 import {userFacingErrorText} from '@/utils/ui-error'
 import {logCaughtError} from '@/utils/log-caught-error'
@@ -279,6 +419,7 @@ import type {PublishConflictAsync} from '@/types/api'
 import {parseRowData, type ConfigStagingRow} from '@/types/data'
 import type {ConfigDefinition, ConfigField} from '@/types/definition'
 import type {Job, ValidationIssue} from '@/types/job'
+import type {Reviewer} from '@/types/review'
 import {readImportMode, TaskSteps, type ImportMode, type Task} from '@/types/task'
 import type {WorkspaceActionSource} from '@/types/tools'
 
@@ -290,14 +431,14 @@ interface StagingGroup {
   rows: ConfigStagingRow[]
 }
 
-type BusyKind = 'persist' | 'templates' | 'upload' | 'flush' | 'check' | 'import' | 'publish' | null
+type BusyKind = 'persist' | 'templates' | 'upload' | 'flush' | 'check' | 'import' | null
 
 const STEP_KEYS = TaskSteps.IMPORT
 /** 步骤文案（label 由 locale 派生，渲染期读 ⇒ 切语言即重算） */
 const WIZARD_STEPS = computed(() => [
   {key: head(STEP_KEYS)!, label: t('views.import.steps.upload')},
   {key: STEP_KEYS[1], label: t('views.import.steps.check')},
-  {key: STEP_KEYS[2], label: t('views.import.steps.import')},
+  {key: STEP_KEYS[2], label: t('views.import.steps.review')},
   {key: STEP_KEYS[3], label: t('views.import.steps.publish')}
 ])
 
@@ -307,12 +448,13 @@ const workspace = useWorkspaceStore()
 const taskStore = useTaskStore()
 
 const taskId = ref<string | null>(readTaskId())
+const currentIdentity = ref(readTestIdentity())
 const task = ref<Task | null>(null)
 const defs = ref<ConfigDefinition[]>([])
 const defsLoading = ref(false)
 const creatingTask = ref(false)
 const busy = ref<BusyKind>(null)
-const jobStartOwners = new Map<'check' | 'import' | 'publish', object>()
+const jobStartOwners = new Map<'check' | 'import', object>()
 
 const stepIndex = ref(0)
 const selectedDefs = ref<string[]>([])
@@ -337,15 +479,33 @@ const isJobsKnown = computed(() => jobsListState.value === 'known')
 const retryingJobs = ref(false)
 /** 清单请求序号：迟到的旧响应不得覆盖新一次请求的 known/unknown 结局。 */
 let jobsListRequestSeq = 0
+/** 同一任务内任务快照请求的单调 fence：复核写成功或任务复位时递增，使更早快照失效。 */
+let taskSnapshotSeq = 0
+/** 复核候选人请求序号：只允许最新请求写回候选人、错误与 loading。 */
+let reviewersRequestSeq = 0
 
 const staging = ref<StagingGroup[]>([])
 const stagingLoading = ref(false)
 const stagingOpen = ref<string[]>([])
 const importMode = ref<ImportMode>('MERGE')
-/** 发布确认/读取模式期间的 pending 闸（防双击弹两个确认框）。 */
+/** 通过并发布的确认/请求期间 pending 闸（防双击弹两个确认框）。 */
 const publishPending = ref(false)
+const reviewBusy = ref<'assign' | 'reject' | 'approve' | null>(null)
+const reviewDialogVisible = ref(false)
+const reviewersLoading = ref(false)
+const reviewersLoadError = ref<string | null>(null)
+const reviewers = ref<Reviewer[]>([])
+const selectedReviewerId = ref('')
+const reviewerError = ref('')
+const rejectReason = ref('')
+/** 自动导入触发过的预检作业 id（同一轮只自动启动一次 IMPORT）。 */
+let autoImportTriggeredFor: string | null = null
+/** 驳回后新轮次创建的作业 id，供前端拒绝复用旧轮次作业。 */
+const freshRoundJobIds = new Set<string>()
 /** 打开独立编辑页的 pending 闸（同步预留页签并提交选择集期间防重复点击）。 */
 let editorOpenPending = false
+/** 同页测试身份变更订阅的释放柄。 */
+let disposeIdentityChange: (() => void) | null = null
 /** 保存草稿/上传操作的 owner：旧任务或旧操作的迟到结局不得清除新操作 busy。 */
 let flushOwner: object | null = null
 let uploadOwner: object | null = null
@@ -378,18 +538,35 @@ const taskSubtitle = computed(() => {
  * 与当前浏览到哪一步无关。失败步红 + 「（失败）」文字；取消步中性灰（`el-step`
  * 无 cancelled 档，用 'wait' 表达）—— 第 1 步是纯页面步骤、无作业，恒为 ''。
  */
-const stepStatuses = computed<('' | 'error' | 'wait')[]>(() => [
+const stepStatuses = computed<('' | 'error' | 'wait' | 'success')[]>(() => [
   '',
-  checkJob.value?.status === 'FAILED' ? 'error' : checkJob.value?.status === 'CANCELLED' ? 'wait' : '',
-  importJob.value?.status === 'FAILED' ? 'error' : importJob.value?.status === 'CANCELLED' ? 'wait' : '',
-  publishJob.value?.status === 'FAILED' ? 'error' : publishJob.value?.status === 'CANCELLED' ? 'wait' : ''
+  checkJob.value?.status === 'FAILED' || importJob.value?.status === 'FAILED'
+      ? 'error'
+      : checkJob.value?.status === 'CANCELLED' || importJob.value?.status === 'CANCELLED'
+          ? 'wait'
+          : checkJob.value?.status === 'COMPLETED' && (checkJob.value.errorCount ?? 0) === 0
+              && importJob.value?.status === 'COMPLETED' && (importJob.value.errorCount ?? 0) === 0
+              ? 'success'
+              : '',
+  task.value?.reviewStatus === 'REJECTED'
+      ? 'error'
+      : task.value?.reviewStatus === 'APPROVED'
+          ? 'success'
+          : '',
+  publishJob.value?.status === 'FAILED'
+      ? 'error'
+      : publishJob.value?.status === 'CANCELLED'
+          ? 'wait'
+          : publishJob.value?.status === 'COMPLETED'
+              ? 'success'
+              : ''
 ])
 
 /**
  * 只读态判定：终案「COMPLETED / CANCELLED 即结束」**不能照字面实现** ——
  * 后端 `JobTerminalWriter` 对**任何**作业终态都调 `TaskService.applyJobOutcome`，`PrecheckJobRunner`
  * 预检查 0 错误即把作业置 COMPLETED ⇒ 任务当场变 COMPLETED。照字面实现会在预检查通过瞬间进入只读、
- * 页脚「下一步 / 启动导入 / 确认发布」全消失，**导入主流程死锁**。
+ * 页脚「下一步 / 启动导入 / 提交复核」全消失，**导入主流程死锁**。
  *
  * 因此"已结束"取「该类型的**最终作业**已成功」为收口判据：导入流程走完 = 最新 PUBLISH 作业 COMPLETED。
  * `publishJob` 为 null（作业未恢复 / 绑定的是导出任务）时 `=== 'COMPLETED'` 天然为 false ⇒ 仍视为进行中。
@@ -402,6 +579,143 @@ const isReadOnly = computed(
             task.value?.status === 'COMPLETED' &&
             publishJob.value?.status === 'COMPLETED')
 )
+
+const checkPassed = computed(
+    () => checkJob.value?.status === 'COMPLETED' && (checkJob.value.errorCount ?? 0) === 0
+)
+
+const importPassed = computed(
+    () => importJob.value?.status === 'COMPLETED' && (importJob.value.errorCount ?? 0) === 0
+)
+
+const isReviewLocked = computed(
+    () => task.value?.reviewStatus === 'PENDING_REVIEW' || task.value?.reviewStatus === 'APPROVED'
+)
+
+/** 复核锁定态允许返回查看，但准备配置/检查配置的全部写入口必须只读。 */
+const isInputReadOnly = computed(() => isReadOnly.value || isReviewLocked.value)
+
+const currentTestUserId = computed(() => currentIdentity.value.userId)
+
+function jobCreatedMs(job: Job): number | null {
+  if (!job.createdAt) {
+    return null
+  }
+  const ms = Date.parse(job.createdAt)
+  return Number.isNaN(ms) ? null : ms
+}
+
+/** 与后端 ReviewService.isBefore 同口径：先比较 createdAt，相等或缺失时再比较 job id。 */
+function isJobBefore(earlier: Job | null, later: Job | null): boolean {
+  if (!earlier || !later || earlier.id === undefined || later.id === undefined) {
+    return false
+  }
+  const earlierMs = jobCreatedMs(earlier)
+  const laterMs = jobCreatedMs(later)
+  if (earlierMs !== null && laterMs !== null && earlierMs !== laterMs) {
+    return earlierMs < laterMs
+  }
+  const earlierId = toTaskIdText(earlier.id)
+  const laterId = toTaskIdText(later.id)
+  if (earlierId === null || laterId === null) {
+    return false
+  }
+  try {
+    return BigInt(earlierId) < BigInt(laterId)
+  } catch (error) {
+    logCaughtError(error, 'views/ImportWizardView.vue:job-order')
+    return false
+  }
+}
+
+/** 当前作业是否属于驳回后的新轮次（旧轮次不得用于提交复核）。 */
+function isJobFromCurrentRound(job: Job | null, kind: 'check' | 'import'): boolean {
+  if (!job || job.id === undefined) {
+    return false
+  }
+  const currentTask = task.value
+  if (!currentTask || currentTask.reviewStatus !== 'REJECTED') {
+    return true
+  }
+  if (kind === 'import' && currentTask.rejectedImportJobId != null
+      && String(job.id) === String(currentTask.rejectedImportJobId)) {
+    return false
+  }
+  if (freshRoundJobIds.has(`${kind}:${String(job.id)}`)) {
+    return true
+  }
+  if (currentTask.rejectedAt) {
+    const rejectedMs = Date.parse(currentTask.rejectedAt)
+    const createdMs = jobCreatedMs(job)
+    if (!Number.isNaN(rejectedMs) && createdMs !== null) {
+      return createdMs > rejectedMs
+    }
+  }
+  return false
+}
+
+const isReviewRoundReady = computed(() => {
+  const currentTask = task.value
+  if (!currentTask || currentTask.reviewStatus === 'PENDING_REVIEW' || currentTask.reviewStatus === 'APPROVED') {
+    return false
+  }
+  return checkPassed.value
+      && importPassed.value
+      && isJobFromCurrentRound(checkJob.value, 'check')
+      && isJobFromCurrentRound(importJob.value, 'import')
+      && isJobBefore(checkJob.value, importJob.value)
+})
+
+const canEnterReviewStage = computed(() => {
+  if (!task.value || isReadOnly.value) {
+    return false
+  }
+  if (isReviewLocked.value) {
+    return true
+  }
+  return isReviewRoundReady.value
+})
+
+const canSubmitReview = computed(
+    () => isReviewRoundReady.value && !isReadOnly.value && reviewBusy.value === null
+)
+
+const canStartImport = computed(
+    () => !isInputReadOnly.value
+        && isJobsKnown.value
+        && checkPassed.value
+        && isJobFromCurrentRound(checkJob.value, 'check')
+        && !isJobRunning(checkJob.value)
+        && !isJobRunning(importJob.value)
+        && !isReviewRoundReady.value
+        && busy.value !== 'import'
+)
+
+const isDesignatedReviewer = computed(() => {
+  const currentTask = task.value
+  return currentTask?.reviewStatus === 'PENDING_REVIEW'
+      && currentTask.reviewerId != null
+      && String(currentTask.reviewerId) === currentTestUserId.value
+})
+
+const canDecideReview = computed(
+    () => isDesignatedReviewer.value && !isReadOnly.value && reviewBusy.value === null
+)
+
+const availableReviewers = computed(
+    () => reviewers.value.filter((reviewer) => String(reviewer.id) !== currentTestUserId.value)
+)
+
+const reviewerDisplay = computed(() => {
+  const currentTask = task.value
+  if (!currentTask) {
+    return ''
+  }
+  if (currentTask.reviewerName) {
+    return currentTask.reviewerName
+  }
+  return currentTask.reviewerId != null ? String(currentTask.reviewerId) : ''
+})
 
 function readTaskId(): string | null {
   return toTaskIdText(route.query.taskId)
@@ -558,6 +872,8 @@ async function loadTask(): Promise<void> {
  */
 function resetTaskScopedState(): void {
   taskGeneration += 1
+  taskSnapshotSeq += 1
+  reviewersRequestSeq += 1
   // 选择集与步骤也是任务作用域：换任务/回纯 import 时不得把 A 的勾选与步骤留给下一页
   selectedDefs.value = []
   stepIndex.value = 0
@@ -586,6 +902,16 @@ function resetTaskScopedState(): void {
   jobStartOwners.clear()
   flushOwner = null
   uploadOwner = null
+  autoImportTriggeredFor = null
+  freshRoundJobIds.clear()
+  reviewBusy.value = null
+  reviewDialogVisible.value = false
+  reviewers.value = []
+  reviewersLoading.value = false
+  reviewersLoadError.value = null
+  selectedReviewerId.value = ''
+  reviewerError.value = ''
+  rejectReason.value = ''
   busy.value = null
   stagingLoading.value = false
   publishPending.value = false
@@ -618,8 +944,18 @@ async function resumeJobs(): Promise<JobsResumeOutcome> {
   if (!isCurrentJobsRequest(generation, requestSeq, forTask)) {
     return 'stale'
   }
-  const latest = (type: 'PRECHECK' | 'IMPORT' | 'PUBLISH'): Job | undefined =>
-      find(jobs, (job) => job.jobType === type)
+  const latest = (type: 'PRECHECK' | 'IMPORT' | 'PUBLISH'): Job | undefined => {
+    let selected: Job | undefined
+    for (const job of jobs) {
+      if (job.jobType !== type) {
+        continue
+      }
+      if (!selected || isJobBefore(selected, job)) {
+        selected = job
+      }
+    }
+    return selected
+  }
   try {
     const check = latest('PRECHECK')
     if (check) {
@@ -650,6 +986,9 @@ async function resumeJobs(): Promise<JobsResumeOutcome> {
   }
   jobsListState.value = 'known'
   jobsLoadError.value = null
+  if (generation === taskGeneration && !isInputReadOnly.value) {
+    await maybeAutoStartImport(generation, forTask, checkJob.value)
+  }
   return 'known'
 }
 
@@ -709,6 +1048,10 @@ async function persistSelection(
     forTask: string | null = taskId.value,
     generation: number = taskGeneration
 ): Promise<void> {
+  if (isInputReadOnly.value) {
+    ElMessage.warning(t('views.import.review.inputLocked'))
+    return
+  }
   if (forTask === null || isEmpty(selectedDefs.value)) {
     return
   }
@@ -726,6 +1069,10 @@ async function persistSelection(
  * <p>不提交选择集 —— 下载模板不改变服务端任务；选择集由"下一步"、「保存草稿」或打开独立编辑页前提交。
  */
 async function downloadTemplates(): Promise<void> {
+  if (isInputReadOnly.value) {
+    ElMessage.warning(t('views.import.review.inputLocked'))
+    return
+  }
   if (taskId.value === null) {
     ElMessage.warning(t('views.import.msg.noTaskBound'))
     return
@@ -751,6 +1098,10 @@ async function downloadTemplates(): Promise<void> {
 
 /** 选择集草稿保存（按钮）：只提交当前选择集；内嵌 grid 已移除，文件写回在独立编辑页完成。 */
 async function saveSelectionDraft(): Promise<void> {
+  if (isInputReadOnly.value) {
+    ElMessage.warning(t('views.import.review.inputLocked'))
+    return
+  }
   const forTask = taskId.value
   if (forTask === null) {
     ElMessage.warning(t('views.import.msg.noTaskBound'))
@@ -792,6 +1143,10 @@ async function saveSelectionDraft(): Promise<void> {
  * 提交失败或任务已切换时关闭预留页并保留当前页；打开期间阻止重复点击。
  */
 async function openExcelEditor(defCode: string): Promise<void> {
+  if (isInputReadOnly.value) {
+    ElMessage.warning(t('views.import.review.inputLocked'))
+    return
+  }
   if (editorOpenPending) {
     return
   }
@@ -847,6 +1202,11 @@ async function showUnmatchedFiles(files: string[] | undefined): Promise<void> {
  * 独立 Excel 编辑页，上传后不需要在本页重载 grid。
  */
 async function uploadOne(file: File): Promise<string> {
+  if (isInputReadOnly.value) {
+    const message = t('views.import.review.inputLocked')
+    ElMessage.warning(message)
+    return `未上传：${message}`
+  }
   // F9：扩展名 / 大小前置拦截。所有手点入口都汇到本函数，因此**只这一处**就覆盖全部入口：
   // - 扩展名：`.xlsx` / `.zip`（常量与选择器 accept 同源，见 constants/upload）；
   // - 大小：后端 `spring.servlet.multipart.max-file-size: 5MB` 的前置镜像 —— 只是提前给
@@ -951,8 +1311,27 @@ async function goStep(next: number, guard?: () => boolean): Promise<StepAdvanceO
     return {ok: false, reason: `目标步骤 ${next} 不在导入向导范围内`}
   }
   const generation = taskGeneration
+  const from = stepIndex.value
   const writtenDefs: string[] = []
-  if (next > stepIndex.value && stepIndex.value === 0) {
+  if (next > from) {
+    if (from === 0 && next !== 1) {
+      ElMessage.warning(t('views.import.review.needImport'))
+      return {ok: false, reason: '请先完成预检和导入后再进入复核确认', savedDefs: []}
+    }
+    if (from === 1 && next > 2) {
+      ElMessage.warning(t('views.import.review.approveRequired'))
+      return {ok: false, reason: '仅指定复核人通过复核后才能进入发布配置', savedDefs: []}
+    }
+    if (from === 1 && next === 2 && !canEnterReviewStage.value) {
+      ElMessage.warning(t('views.import.review.needImport'))
+      return {ok: false, reason: '请先完成预检和导入后再进入复核确认', savedDefs: []}
+    }
+    if (from === 2) {
+      ElMessage.warning(t('views.import.review.approveRequired'))
+      return {ok: false, reason: '仅指定复核人通过复核后才能进入发布配置', savedDefs: []}
+    }
+  }
+  if (next > from && from === 0 && !isInputReadOnly.value) {
     const forTask = taskId.value
     if (forTask === null || isEmpty(selectedDefs.value)) {
       ElMessage.warning(t('views.import.msg.pickAtLeastOne'))
@@ -999,6 +1378,9 @@ async function goStep(next: number, guard?: () => boolean): Promise<StepAdvanceO
   if (generation === taskGeneration) {
     await ensureStepLoaded(next)
   }
+  if (generation === taskGeneration && from === 0 && next === 1 && !isInputReadOnly.value) {
+    await startCheck()
+  }
   return {ok: true, syncWarning, savedDefs: writtenDefs}
 }
 
@@ -1031,7 +1413,7 @@ async function syncStepToBackend(
     return {ok: true}
   }
   const step = STEP_KEYS[stepIndex.value]
-  if (!step) {
+  if (!step || step === 'REVIEW' || step === 'PUBLISH' || isReviewLocked.value) {
     return {ok: true}
   }
   try {
@@ -1056,7 +1438,7 @@ function goPrev(): void {
 }
 
 async function nextStep(): Promise<void> {
-  if (stepIndex.value === 0 && isEmpty(selectedDefs.value)) {
+  if (stepIndex.value === 0 && isEmpty(selectedDefs.value) && !isInputReadOnly.value) {
     ElMessage.warning(t('views.import.msg.pickAtLeastOne'))
     return
   }
@@ -1101,8 +1483,8 @@ interface JobStartOutcome {
  * 挂接期间换任务）都**不得**退化成 `job: null` / `detached: false` —— 那会让回执说"未启动"
  * 而作业其实已经在后端跑（同一类"说没发生、其实发生了"的失真）。
  */
-async function startJob(kind: 'check' | 'import' | 'publish'): Promise<JobStartOutcome> {
-  const modelKind = kind === 'check' ? '预检查' : kind === 'import' ? '导入' : '发布'
+async function startJob(kind: 'check' | 'import'): Promise<JobStartOutcome> {
+  const modelKind = kind === 'check' ? '预检查' : '导入'
   if (!isJobsKnown.value) {
     // 权威作业状态尚不确定（读取中/读取失败）：不清空旧面板、不按“没有作业”放行新建。
     if (jobsListState.value === 'loading') {
@@ -1141,7 +1523,7 @@ async function startJob(kind: 'check' | 'import' | 'publish'): Promise<JobStartO
     }
     const generation = taskGeneration
     const forTask = taskId.value
-    const jobType = kind === 'check' ? 'PRECHECK' : kind === 'import' ? 'IMPORT' : 'PUBLISH'
+    const jobType = kind === 'check' ? 'PRECHECK' : 'IMPORT'
     let created: Job | null = null
     let attachError: string | undefined
     let displayError: string | undefined
@@ -1150,6 +1532,9 @@ async function startJob(kind: 'check' | 'import' | 'publish'): Promise<JobStartO
       created = job
       if (generation !== taskGeneration) {
         return {job, detached: true, taskId: forTask}
+      }
+      if (task.value?.reviewStatus === 'REJECTED' && job?.id !== undefined) {
+        freshRoundJobIds.add(`${kind}:${String(job.id)}`)
       }
       ElMessage.success(t('views.import.msg.jobStarted', {kind: t(`views.import.kinds.${kind}`), id: job.id ?? ''}))
       try {
@@ -1206,6 +1591,10 @@ async function startJob(kind: 'check' | 'import' | 'publish'): Promise<JobStartO
 }
 
 async function startCheck(): Promise<void> {
+  if (isInputReadOnly.value) {
+    ElMessage.warning(t('views.import.review.inputLocked'))
+    return
+  }
   const outcome = await startJob('check')
   if (!outcome.job && outcome.displayError && !outcome.errorNotified && outcome.taskId === taskId.value) {
     ElMessage.warning(outcome.displayError)
@@ -1213,20 +1602,22 @@ async function startCheck(): Promise<void> {
 }
 
 async function startImport(): Promise<void> {
+  if (isInputReadOnly.value) {
+    ElMessage.warning(t('views.import.review.inputLocked'))
+    return
+  }
+  if (!isJobFromCurrentRound(checkJob.value, 'check')) {
+    const message = task.value?.reviewStatus === 'REJECTED'
+        ? t('views.import.review.rejected')
+        : t('views.import.review.needImport')
+    ElMessage.warning(message)
+    return
+  }
   const outcome = await startJob('import')
   if (!outcome.job && outcome.displayError && !outcome.errorNotified && outcome.taskId === taskId.value) {
     ElMessage.warning(outcome.displayError)
   }
 }
-
-/** 发布启动结局（按钮 / handler / 旧 run_job 三入口共用同一套确认语义）。 */
-type PublishStartOutcome =
-    | { kind: 'started'; job: Job; warning?: string }
-    | { kind: 'cancelled' }
-    /** 确认窗口期间任务被切换：A 的确认不得落到 B（**没有**建任何作业） */
-    | { kind: 'switched'; from: string; to: string | null }
-    | { kind: 'failed'; reason: string; displayReason: string; notified?: boolean }
-    | { kind: 'readonly' }
 
 function syncResolvedPublishMode(mode: ImportMode): void {
   if (importMode.value !== mode) {
@@ -1237,101 +1628,289 @@ function syncResolvedPublishMode(mode: ImportMode): void {
   }
 }
 
-function publishStartWarning(
-    started: Awaited<ReturnType<typeof startJob>> & { job: Job },
-    id: string
-): string | undefined {
-  if (!started.detached && started.attachError === undefined) {
-    return undefined
+/** 清理当前轮次的作业面板与跟踪器（驳回后旧轮次作废）。 */
+function clearRoundJobs(): void {
+  for (const dispose of [...jobWatchDisposes.values()]) {
+    dispose()
   }
-  return `发布作业 #${started.job.id} 已建在任务 #${started.taskId ?? id}`
-      + (started.detached ? '（页面已切换到别的任务，本页未跟踪）' : '（本页未能跟踪该作业）')
-      + '；作业仍在后端继续，请勿重复发起'
+  jobWatchDisposes.clear()
+  checkJob.value = null
+  importJob.value = null
+  publishJob.value = null
+  checkIssues.value = []
+  importIssues.value = []
+  publishIssues.value = []
+  publishConflict.value = null
+  staging.value = []
+  stagingOpen.value = []
+  autoImportTriggeredFor = null
+  freshRoundJobIds.clear()
 }
 
-async function startPublish(): Promise<PublishStartOutcome> {
-  // 只读态不得 createJob
-  if (isReadOnly.value) {
-    return {kind: 'readonly'}
-  }
-  // Minor 1：getTask + 确认框都在 startJob 之前，必须在这之前挡住第二次点击
-  // （否则快速双击会弹两个对话框，后端只受理一个，另一次变成多余 409/报错）。
-  if (publishPending.value) {
-    return {
-      kind: 'failed',
-      reason: '发布请求正在处理中，请勿重复点击',
-      displayReason: t('views.import.msg.publishPending')
-    }
-  }
-  // **确认窗口的代次纪律**：模式读取（网络）与用户确认（人）是两个长 await。
-  // 用户确认的是**发起时那个任务**；期间换了任务就必须中止 —— 否则会拿 A 的确认在 B 上建发布作业
-  // （REPLACE 会删范围内旧行），而用户从未对 B 确认过。
+function invalidateReviewerRequests(): void {
+  reviewersRequestSeq += 1
+  reviewersLoading.value = false
+}
+
+async function loadReviewersForDialog(): Promise<void> {
   const generation = taskGeneration
   const forTask = taskId.value
-  publishPending.value = true
-  busy.value = 'publish'
+  const requestSeq = reviewersRequestSeq += 1
+  reviewersLoading.value = true
+  reviewersLoadError.value = null
   try {
-    const id = forTask
-    if (id === null) {
-      const displayReason = t('views.import.msg.noTaskBound')
-      ElMessage.warning(displayReason)
-      return {
-        kind: 'failed',
-        reason: '尚未绑定任务，本次未启动发布作业',
-        displayReason,
-        notified: true
-      }
+    const list = await reviewApi.listReviewers(withTestIdentity())
+    if (generation !== taskGeneration || forTask !== taskId.value || requestSeq !== reviewersRequestSeq) {
+      return
     }
-    // C-1：模式判定只认任务服务端权威值。读取失败 / settings 不可解析 ⇒ fail-closed（不建作业）。
-    const resolution = await resolvePublishMode(id, withTestIdentity())
-    if (generation !== taskGeneration) {
-      return {kind: 'switched', from: id, to: taskId.value}
-    }
-    if (!resolution.ok) {
-      const reason = `${resolution.reason}，本次未启动发布作业`
-      ElMessage.error(resolution.displayReason)
-      return {
-        kind: 'failed',
-        reason,
-        displayReason: resolution.displayReason,
-        notified: true
-      }
-    }
-    syncResolvedPublishMode(resolution.mode)
-    // REPLACE 会删除范围内旧行 ⇒ 复用复选框确认；MERGE 增量更新，免确认。
-    const confirmed = await shouldConfirmPublishByMode(resolution.mode)
+    reviewers.value = Array.isArray(list) ? list : []
+  } catch (error) {
     if (generation !== taskGeneration || forTask !== taskId.value) {
-      return {kind: 'switched', from: id, to: taskId.value}
+      logCaughtError(error, 'views/ImportWizardView.vue:reviewers:stale')
+      return
     }
-    if (!confirmed) {
-      return {kind: 'cancelled'}
+    if (requestSeq !== reviewersRequestSeq) {
+      logCaughtError(error, 'views/ImportWizardView.vue:reviewers:superseded')
+      return
     }
-    publishConflict.value = null
-    const started = await startJob('publish')
-    if (!started.job) {
-      return {
-        kind: 'failed',
-        reason: started.error ?? '发布作业未能启动，请重试',
-        displayReason: started.displayError ?? t('views.import.msg.jobStartFailed'),
-        notified: typeof started.errorNotified === 'boolean' && started.errorNotified
-      }
-    }
-    const note = publishStartWarning({...started, job: started.job}, id)
-    return {kind: 'started', job: started.job, warning: note}
+    const message = userFacingErrorText(error, t('views.import.review.loadReviewersFailed'))
+    reviewersLoadError.value = message
+    reviewers.value = []
+    ElMessage.error(message)
   } finally {
-    publishPending.value = false
-    // startJob 自己会清 busy；只有我们这层仍持有 'publish'（取消/读取失败）时才复位。
-    if (busy.value === 'publish') {
-      busy.value = null
+    if (generation === taskGeneration && forTask === taskId.value && requestSeq === reviewersRequestSeq) {
+      reviewersLoading.value = false
     }
   }
 }
 
-async function onStartPublishClick(): Promise<void> {
-  const outcome = await startPublish()
-  if (outcome.kind === 'failed' && (typeof outcome.notified !== 'boolean' || !outcome.notified)) {
-    ElMessage.warning(outcome.displayReason)
+function openReviewDialog(): void {
+  if (!canSubmitReview.value) {
+    ElMessage.warning(t('views.import.review.notReady'))
+    return
   }
+  selectedReviewerId.value = ''
+  reviewerError.value = ''
+  reviewersLoadError.value = null
+  reviewers.value = []
+  reviewDialogVisible.value = true
+  void loadReviewersForDialog()
+}
+
+function closeReviewDialog(): void {
+  if (reviewBusy.value === 'assign') {
+    return
+  }
+  reviewDialogVisible.value = false
+  invalidateReviewerRequests()
+}
+
+function onReviewDialogClosed(): void {
+  if (!reviewDialogVisible.value) {
+    invalidateReviewerRequests()
+  }
+  selectedReviewerId.value = ''
+  reviewerError.value = ''
+  reviewersLoadError.value = null
+}
+
+async function submitReview(): Promise<void> {
+  if (reviewBusy.value !== null) {
+    return
+  }
+  const forTask = taskId.value
+  const generation = taskGeneration
+  if (forTask === null) {
+    ElMessage.warning(t('views.import.msg.noTaskBound'))
+    return
+  }
+  if (!isReviewRoundReady.value) {
+    ElMessage.warning(t('views.import.review.notReady'))
+    return
+  }
+  const reviewerId = trim(selectedReviewerId.value)
+  if (reviewerId === '') {
+    reviewerError.value = t('views.import.review.reviewerRequired')
+    ElMessage.warning(reviewerError.value)
+    return
+  }
+  if (reviewerId === currentTestUserId.value) {
+    reviewerError.value = t('views.import.review.selfNotAllowed')
+    ElMessage.warning(reviewerError.value)
+    return
+  }
+  reviewBusy.value = 'assign'
+  try {
+    const updated = await reviewApi.assignReviewer(forTask, reviewerId, withTestIdentity())
+    if (generation !== taskGeneration || taskId.value !== forTask) {
+      return
+    }
+    invalidateTaskSnapshots()
+    task.value = updated
+    const restored = STEP_KEYS.indexOf(updated.currentStep as (typeof STEP_KEYS)[number])
+    stepIndex.value = restored >= 0 ? restored : 2
+    workspace.setStep(STEP_KEYS[stepIndex.value] ?? null)
+    reviewDialogVisible.value = false
+    invalidateReviewerRequests()
+    selectedReviewerId.value = ''
+    reviewerError.value = ''
+    ElMessage.success(t('views.import.review.assigned'))
+  } catch (error) {
+    if (generation !== taskGeneration || taskId.value !== forTask) {
+      logCaughtError(error, 'views/ImportWizardView.vue:assign:stale')
+      return
+    }
+    const message = userFacingErrorText(error, t('views.import.review.assignFailed'))
+    reviewerError.value = message
+    ElMessage.error(message)
+  } finally {
+    if (generation === taskGeneration) {
+      reviewBusy.value = null
+    }
+  }
+}
+
+function onReviewRejected(updated: Task): void {
+  clearRoundJobs()
+  reviewDialogVisible.value = false
+  selectedReviewerId.value = ''
+  reviewerError.value = ''
+  rejectReason.value = ''
+  applyImportTaskState(updated)
+}
+
+async function rejectReviewAction(): Promise<void> {
+  if (reviewBusy.value !== null) {
+    return
+  }
+  if (!isDesignatedReviewer.value) {
+    ElMessage.warning(t('views.import.review.onlyReviewer'))
+    return
+  }
+  if (isReadOnly.value) {
+    return
+  }
+  const forTask = taskId.value
+  const generation = taskGeneration
+  if (forTask === null) {
+    return
+  }
+  reviewBusy.value = 'reject'
+  try {
+    const reason = trim(rejectReason.value)
+    const updated = await reviewApi.rejectReview(forTask, reason === '' ? undefined : reason, withTestIdentity())
+    if (generation !== taskGeneration || taskId.value !== forTask) {
+      return
+    }
+    invalidateTaskSnapshots()
+    onReviewRejected(updated)
+    ElMessage.info(t('views.import.review.rejected'))
+  } catch (error) {
+    if (generation !== taskGeneration || taskId.value !== forTask) {
+      logCaughtError(error, 'views/ImportWizardView.vue:reject:stale')
+      return
+    }
+    ElMessage.error(userFacingErrorText(error, t('views.import.review.rejectFailed')))
+  } finally {
+    if (generation === taskGeneration) {
+      reviewBusy.value = null
+    }
+  }
+}
+
+async function approveAndPublish(): Promise<void> {
+  if (reviewBusy.value !== null || publishPending.value) {
+    return
+  }
+  if (!isDesignatedReviewer.value) {
+    ElMessage.warning(t('views.import.review.onlyReviewer'))
+    return
+  }
+  if (isReadOnly.value) {
+    return
+  }
+  const generation = taskGeneration
+  const forTask = taskId.value
+  if (forTask === null) {
+    return
+  }
+  publishPending.value = true
+  reviewBusy.value = 'approve'
+  try {
+    // 模式判定只认任务服务端权威值；读取失败 / settings 不可解析 ⇒ fail-closed。
+    const resolution = await resolvePublishMode(forTask, withTestIdentity())
+    if (generation !== taskGeneration || taskId.value !== forTask) {
+      return
+    }
+    if (!resolution.ok) {
+      ElMessage.error(resolution.displayReason)
+      return
+    }
+    syncResolvedPublishMode(resolution.mode)
+    // REPLACE 会删除范围内旧行 ⇒ 保留复选框确认；MERGE 增量更新，免确认。
+    const confirmed = await shouldConfirmPublishByMode(resolution.mode)
+    if (generation !== taskGeneration || taskId.value !== forTask) {
+      return
+    }
+    if (!confirmed) {
+      return
+    }
+    const job = await reviewApi.approveReview(forTask, withTestIdentity())
+    if (generation !== taskGeneration || taskId.value !== forTask) {
+      return
+    }
+    invalidateTaskSnapshots()
+    publishConflict.value = null
+    if (task.value) {
+      task.value = {...task.value, reviewStatus: 'APPROVED', currentStep: 'PUBLISH'}
+    }
+    stepIndex.value = 3
+    workspace.setStep(STEP_KEYS[3] ?? null)
+    await attachJob('publish', job, generation)
+    await loadStaging()
+    ElMessage.success(t('views.import.review.approved'))
+  } catch (error) {
+    if (generation !== taskGeneration || taskId.value !== forTask) {
+      logCaughtError(error, 'views/ImportWizardView.vue:approve:stale')
+      return
+    }
+    ElMessage.error(userFacingErrorText(error, t('views.import.review.approveFailed')))
+  } finally {
+    if (generation === taskGeneration) {
+      publishPending.value = false
+      reviewBusy.value = null
+    }
+  }
+}
+
+async function maybeAutoStartImport(
+    generation: number,
+    forTask: string,
+    precheckJob: Job | null
+): Promise<void> {
+  if (generation !== taskGeneration || taskId.value !== forTask) {
+    return
+  }
+  if (!precheckJob || precheckJob.status !== 'COMPLETED' || (precheckJob.errorCount ?? 0) !== 0) {
+    return
+  }
+  if (isInputReadOnly.value || !isJobFromCurrentRound(precheckJob, 'check')) {
+    return
+  }
+  if (isJobRunning(importJob.value)) {
+    return
+  }
+  // 只有 IMPORT 缺失或早于当前 PRECHECK（旧轮次）才自动新建；
+  // 同一 PRECHECK 轮次内的 FAILED/CANCELLED 留给用户手动重试，避免刷新反复建作业。
+  if (importJob.value && !isJobBefore(importJob.value, precheckJob)) {
+    return
+  }
+  const key = precheckJob.id !== undefined ? String(precheckJob.id) : 'auto'
+  if (autoImportTriggeredFor === key) {
+    return
+  }
+  autoImportTriggeredFor = key
+  await startImport()
 }
 
 function beginWatchJob(
@@ -1401,6 +1980,12 @@ function beginWatchJob(
         await loadStaging()
       }
       await refreshTaskSnapshot(generation, forTask)
+      if (generation === taskGeneration && taskId.value === forTask
+          && kind === 'check' && job.status === 'COMPLETED' && (job.errorCount ?? 0) === 0) {
+        await maybeAutoStartImport(generation, forTask, job)
+      } else if (generation === taskGeneration && taskId.value === forTask && kind === 'import') {
+        await maybeAutoStartImport(generation, forTask, checkJob.value)
+      }
     }
   })
   jobWatchDisposes.set(kind, dispose)
@@ -1421,6 +2006,10 @@ function beginWatchJob(
  */
 type TaskSnapshotOutcome = 'synced' | 'unchanged' | 'unconfirmed'
 
+function invalidateTaskSnapshots(): void {
+  taskSnapshotSeq += 1
+}
+
 async function refreshTaskSnapshot(
     generation: number = taskGeneration,
     forTask: string | null = taskId.value
@@ -1428,10 +2017,14 @@ async function refreshTaskSnapshot(
   if (forTask === null) {
     return 'unconfirmed'
   }
+  const requestSeq = taskSnapshotSeq += 1
   try {
     const snapshot = await tasksApi.getTask(forTask, withTestIdentity())
-    if (generation !== taskGeneration) {
+    if (generation !== taskGeneration || forTask !== taskId.value) {
       return 'unconfirmed'
+    }
+    if (requestSeq !== taskSnapshotSeq) {
+      return 'unchanged'
     }
     task.value = snapshot
     workspace.setTaskId(forTask, 'IMPORT')
@@ -1572,6 +2165,11 @@ async function loadStaging(): Promise<void> {
 }
 
 async function onImportModeChange(): Promise<void> {
+  if (isInputReadOnly.value) {
+    importMode.value = readImportMode(task.value ?? {settingsJson: null}) ?? 'MERGE'
+    ElMessage.warning(t('views.import.review.inputLocked'))
+    return
+  }
   if (taskId.value === null) {
     return
   }
@@ -1609,10 +2207,19 @@ onMounted(async () => {
   // 先声明纯页面身份：任务未读取成功前不得把 URL/上一页的任务当成当前任务。
   // 任务读取成功由 applyImportTaskState 再声明完整导入上下文（taskType+step+taskId）。
   workspace.enterPage({pageId: 'import', page: 'import', taskType: null, step: null, taskId: null})
+  disposeIdentityChange = onTestIdentityChange((identity) => {
+    currentIdentity.value = identity
+    if (selectedReviewerId.value !== '' && selectedReviewerId.value === identity.userId) {
+      selectedReviewerId.value = ''
+      reviewerError.value = ''
+    }
+  })
   await Promise.all([canLoadDefinitions(), loadTask()])
 })
 
 onBeforeUnmount(() => {
+  disposeIdentityChange?.()
+  disposeIdentityChange = null
   // 卸载/结束：释放全部在途订阅（原 registry.disposeAll 语义；dispose 会经 onDisposed 摘柄，
   // 先拷贝再迭代避免遍历中改表）
   for (const dispose of [...jobWatchDisposes.values()]) {
@@ -1680,6 +2287,13 @@ async function createAndBindTask(): Promise<void> {
 // 勾选变化：只收敛进工作区；Excel 编辑已移至独立编辑页，本页不再挂载/结算内嵌编辑区。
 watch(selectedDefs, () => {
   syncSelectedDefsToWorkspace()
+})
+
+// 弹窗关闭（取消按钮、右上角关闭、遮罩/成功后关闭统一走 v-model）即让在途候选人请求失效。
+watch(reviewDialogVisible, (visible) => {
+  if (!visible) {
+    invalidateReviewerRequests()
+  }
 })
 
 /**

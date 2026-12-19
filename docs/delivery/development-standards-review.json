@@ -600,6 +600,117 @@
           "reason": "逐 hunk 核对冻结 task-b/REBASE-DIFF.patch 的 12 个白名单文件 65 个 hunk，git apply --cached --check 与 git apply --cached 均 EXIT 0，冻结 patch 与暂存 diff 的 git patch-id 均为 554c8966...（无 foreign hunk），git diff --cached --check EXIT 0，REBASE-DIFF.stat 12 files changed/2826 insertions/1589 deletions 与暂存一致；独立 REBASE-DEEPSEEK-REVIEW-2 与 REBASE-K31-REVIEW APPROVED；rebase-logs/06 旧实现 1 failed/27 passed 先红、07 28/28、08 直接测试 79 passed/2 failed（总 81，仅既有 R-09 两项）、09 typecheck exit 0、10 build exit 0；提交后干净 git archive HEAD 回归待执行并写入 task-b/COMMIT.md 与 REGRESSION.md，未写成已通过；全量测试、真实浏览器 E2E 与真实后端/身份头联调为 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:1dd3864b819dd52b15b2d886276e0f2ffe5b08223db0fe4bb52b2406217c0fb2",
+      "status": "reviewed",
+      "reason": "Task C 四步向导与复核交互提交门禁（执行者 agent-1738 / DeepSeek/deepseek-flash）：以 git apply --cached 精确应用冻结产物 FIX-ROUND-4-DIFF.patch（sha256 2a5fd248ae3b449a0de859edf421262c7fc57b5de5f100f4dadc15ccccc63274；141046 字节；12 个 diff --git 文件条目 / 92 个 hunk；路径集合与许可 12 文件 12/12 一致；git apply --cached --check 与 git apply --cached 均 EXIT 0）；冻结 patch 与当前暂存 diff 的 git patch-id --stable 均为 2777f87fdd7bf791861c8f42e1c600dd4ad2dab8（无 foreign hunk），git diff --cached --check EXIT 0；暂存 stat 12 files changed, 2272 insertions(+), 205 deletions(-) 与冻结 10 个跟踪文件修改 + 2 个新增文件一致；12 个暂存 blob 与施工 worktree 的 Git hash-object 12/12 匹配；主仓工作区既有无关 AI/业务脏改动未暂存、未作为施工来源、未清理。9 个非测试生产/非测试文档文件进入 v4 covered，3 个直接测试文件按 v4 排除，ledger 自身排除；当日 ledger 原含 2026-12-20 三条记录，本批在 reviews 末尾追加第 4 条新指纹记录，既有 reviews 与 archiveIndex（33 条，最新 2026-12-19 count 27）未改，历史归档字节未改，当前日期仍为 2026-12-20 故无需新增日期归档；新指纹未出现在父逻辑历史或归档。实现依据 task-c/IMPLEMENTATION.md 功能逻辑变化清单：前端导入向导改为准备配置/检查配置/复核确认/发布配置四步，任务中心新增待我复核后端过滤，新增复核类型/API、任务与作业轮次排序/自动预检导入/驳回刷新恢复、指定复核人分配/驳回/通过并发布（approve 唯一 PUBLISH 入口、保留 REPLACE 复选框确认）、锁定只读与同页身份变更通知、候选人 last-wins 与任务快照 fence/旧代次异常日志；中英文 locale 补齐同键同占位符。独立审查证据：DEEPSEEK-REVIEW-ROUND-4（agent-301 / DeepSeek/deepseek-flash）APPROVED；K31-REVIEW-ROUND-4（agent-2011 / kimi-code/k3.1-pro）APPROVED，Critical/Important/Minor 0。证据日志在 task-c：GREEN-ROUND4-import-review-flow 21/21、TYPECHECK-ROUND4 exit 0、ESLINT-ROUND4 空日志、BUILD-ROUND4 ✓ built；前序直接测试 GREEN-ROUND3-test-identity 18/18、GREEN-ROUND3-import-publish-confirm 19/19 与 i18n-bootstrap 11 passed/1 failed（仅 HEAD 既有 #11 AI 文案保留键快照失败）保留为证据。提交后干净 git archive HEAD 副本将重跑直接测试、typecheck、定向 ESLint 与 build 并写入 task-c/COMMIT.md、REGRESSION.md、commit-logs 与 regression-logs，该项在记录形成时尚未执行，不写成已通过；真实浏览器 E2E、真实后端/身份头联调与全仓回归为 NOT_RUN。前端按规范不执行 IDEA Reformat Code，保持项目既有格式与本批前端格式化豁免；测试代码不纳入开发规范门禁。",
+      "reviewedAt": "2026-12-20T03:00:45+08:00",
+      "reviewer": "agent-1738 / DeepSeek/deepseek-flash（提交门禁执行者；独立 DeepSeek 复审 agent-301 DEEPSEEK-REVIEW-ROUND-4 APPROVED；独立 K3.1 Pro 终审 agent-2011 K31-REVIEW-ROUND-4 APPROVED，Critical/Important/Minor 0）",
+      "specChanges": [
+        {
+          "change": "导入任务公开步骤契约由 UPLOAD/PRECHECK/PUBLISH 改为 UPLOAD/PRECHECK/REVIEW/PUBLISH；Task 新增 reviewerId/reviewerName/reviewStatus/reviewedAt/rejectReason/rejectedAt/rejectedImportJobId/submitterId/reviewPrecheckJobId/reviewImportJobId，TaskListQuery 新增 review 过滤值，新增 ReviewStatus/Reviewer/ReviewFilter 类型并从 api/review.ts 导出 Reviewer。",
+          "reason": "Task C 要求复核确认成为独立步骤并支撑后端复核人分配、驳回、通过与任务中心待我复核过滤的前后端契约一致。",
+          "impact": "既有 UPLOAD/PRECHECK/PUBLISH 步骤在导入任务上按四步顺序重新排列，新增字段均为可选读取；既有任务字段、导出任务步骤和 reviewApi 四个复核接口行为保持不变。"
+        },
+        {
+          "change": "ImportWizardView 交互与状态机改为四步：准备配置保存后自动 PRECHECK 与自动 IMPORT（要求最新 PRECHECK 早于最新 IMPORT，按 createdAt 后 job id 排序）；驳回后回到 UPLOAD 且必须产生 rejectedAt 之后的新 PRECHECK 与新 IMPORT；复核列表从后端加载候选人并过滤当前测试身份、必填单选并禁止自选；仅指定复核人可驳回或通过并发布，approveReview 成为创建 PUBLISH 作业唯一入口且 REPLACE 保留复选框确认；复核锁定态准备/检查写入口全部禁用并 fail-closed；新增 taskSnapshotSeq 快照 fence、reviewersRequestSeq 候选人 last-wins、旧代次与失效请求日志和同页身份变更实时刷新。",
+          "reason": "将 Task C 批准的四步向导与复核交互落到前端，修复重复预检与失败重试死路、锁定态可编辑、身份切换权限不刷新及异步旧响应覆盖新复核状态的问题。",
+          "impact": "旧直接确认发布按钮与 createJob PUBLISH 路径按新规格移除；既有检查/导入/发布进度、问题清单、暂存核查、取消作业与错误提示保留，新增复核写入均携带 withTestIdentity。"
+        },
+        {
+          "change": "TaskCenterView 与 task store 新增待我复核筛选：filterReview 状态输出 review=PENDING_MINE 查询参数，任务中心按钮在 PENDING_MINE 与 null 间切换并纳入筛选草稿、重置与提交，REVIEW 步骤文案在视图内局部映射。",
+          "reason": "待我复核需由后端按当前测试身份跨分页过滤，避免只过滤当前页。",
+          "impact": "既有关键字/类型/状态筛选、分页、刷新和任务入口不变；共享 card-content.ts 未修改。"
+        },
+        {
+          "change": "test-identity.ts 新增 TEST_IDENTITY_CHANGE_EVENT 与 onTestIdentityChange，writeTestIdentity 成功写入后派发同页事件，订阅同时响应原生 storage 事件并解析 newValue，解析异常通过 logCaughtError 记录后返回 null。",
+          "reason": "复核操作权限与候选人过滤需在同页身份切换后立即重算，且所有异常必须可观测。",
+          "impact": "未 opt-in 请求行为、默认身份、失败写入不覆盖已有身份与 AI 页签身份边界均保持不变。"
+        },
+        {
+          "change": "zh-CN.json 与 en-US.json 新增并同步四步步骤文案、importPassed/importFailed、views.import.review.*（含 inputLocked）与 views.tasks.pendingReview，更新 precheckPassed/precheckFailed 语义。",
+          "reason": "四步复核交互与任务中心筛选需要中英文同键同占位符文案，避免英文界面回落中文。",
+          "impact": "既有 AI 文案键未修改；i18n-bootstrap 的 B1/B3/B4 通过，HEAD 既有 #11 AI 保留键快照失败保持为基线问题。"
+        }
+      ],
+      "files": [
+        {
+          "path": "frontend/src/api/review.ts",
+          "status": "checked",
+          "reason": "1 个 hunk：新增从 types/review 导入 Reviewer 并 re-export type Reviewer；保留既有 listReviewers/assignReviewer/rejectReview/approveReview 与 withTestIdentity 调用配置不变。"
+        },
+        {
+          "path": "frontend/src/locales/en-US.json",
+          "status": "checked",
+          "reason": "4 个 hunk：更新 views.import.precheckPassed/precheckFailed 并新增 importPassed/importFailed；steps 增加 review 且对齐准备/检查步骤；新增 views.import.review 全部英文键（含 reviewerOption/pendingTitle/rejectedReason/inputLocked 占位符）；新增 views.tasks.pendingReview，未改 AI 文案。"
+        },
+        {
+          "path": "frontend/src/locales/zh-CN.json",
+          "status": "checked",
+          "reason": "4 个 hunk：更新 views.import.precheckPassed/precheckFailed 并新增 importPassed/importFailed；steps 增加 review 并调整准备/检查文案；新增 views.import.review 28 个中文键；新增 views.tasks.pendingReview，键集与占位符与英文一致。"
+        },
+        {
+          "path": "frontend/src/stores/task.ts",
+          "status": "checked",
+          "reason": "6 个 hunk：引入 ReviewFilter，state 新增 filterReview null；queryParams 返回类型与实现增加 review 参数；applyFilters 入参与写回支持 review，页面重置为 0 并复用 load，既有筛选逻辑不变。"
+        },
+        {
+          "path": "frontend/src/types/review.ts",
+          "status": "checked",
+          "reason": "1 个新文件 hunk 共 12 行：定义 ReviewStatus 三态、Reviewer id/name 与 ReviewFilter PENDING_MINE，纯类型契约无运行副作用。"
+        },
+        {
+          "path": "frontend/src/types/task.ts",
+          "status": "checked",
+          "reason": "4 个 hunk：引入 ReviewFilter/ReviewStatus；TaskSteps.IMPORT 改为 UPLOAD/PRECHECK/REVIEW/PUBLISH；Task 增加 10 个可选复核字段；TaskListQuery 增加 review 过滤字段。"
+        },
+        {
+          "path": "frontend/src/utils/test-identity.ts",
+          "status": "checked",
+          "reason": "3 个 hunk：新增 TEST_IDENTITY_CHANGE_EVENT；新增 parseStoredIdentityText/notifyTestIdentityChange/onTestIdentityChange，异常使用 logCaughtError 记录并返回 null，订阅响应同页事件与 storage 且支持 newValue；writeTestIdentity 成功后派发事件，失败不派发。"
+        },
+        {
+          "path": "frontend/src/views/ImportWizardView.vue",
+          "status": "checked",
+          "reason": "42 个 hunk：四步步骤与模板新增复核确认/候选弹窗/发布步骤；任务中心无关的向导逻辑保留；新增 isInputReadOnly 锁定只读与写入口 fail-closed、isJobBefore/isJobFromCurrentRound 轮次排序与自动导入恢复、canStartImport/startImport 新轮次守卫、reviewApi 分配/驳回/通过并发布流程、REPLACE 确认保留且移除直接 PUBLISH 创建、taskSnapshotSeq 快照 fence 与 reviewersRequestSeq last-wins、旧代次/失效请求 logCaughtError、同页身份订阅与退出释放。"
+        },
+        {
+          "path": "frontend/src/views/TaskCenterView.vue",
+          "status": "checked",
+          "reason": "8 个 hunk：模板新增待我复核切换按钮；引入 ReviewFilter，新增 filterReview 草稿并纳入 canCommitFilterDraft/applyFilters/resetFilters/togglePendingReview；currentStepText 对 REVIEW 使用 views.import.steps.review 局部映射，既有列表操作与筛选行为不变。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "仅复用项目既有 Vue 3、Pinia、Vue Router、Element Plus、lodash（trim/isEmpty/find/join/size/take/head）与既有 API 封装、toTaskIdText、logCaughtError、withTestIdentity；未新增或升级任何依赖；前端数据处理与字符串去空白使用既有 lodash，未手写同义公共工具或引入第二套库。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "本批无 Java 文件；前端新增布尔计算/函数遵循 is/has/can/should 前缀（isInputReadOnly、isJobBefore、isJobFromCurrentRound、canStartImport、canSubmitReview、isDesignatedReviewer、canDecideReview），无新增 Java 50 行/复杂度、Lombok、Optional 或 BooleanUtils 适用对象，JSON 契约仅在 TS 类型与双语文案中声明。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "新增 catch 均通过 logCaughtError 保留异常与操作上下文 key 或复用 userFacingErrorText 输出安全业务文案：候选人旧任务 stale、同任务 superseded、分配/驳回/通过旧代次 stale 均记录后返回；当前代次不重复记录；未引入空 catch、吞错、实体序列化日志或敏感信息输出，旧请求失败不污染新任务 UI 与错误位。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "新增步骤、复核状态、驳回原因、候选人必填校验、锁定只读提示与筛选按钮均经 t() 使用中英文同键同占位符文案；复核弹窗使用 el-dialog/el-form 必填与 el-radio-group 的 role=radiogroup/aria-label，错误与加载态明确可行动；未增加技术话术、重复确认或隐藏真实失败。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "前端状态机以 taskGeneration/taskId/taskSnapshotSeq 为单调 fence，会话写成功前失效旧快照，reviewersRequestSeq 实现候选人 last-wins 并在关闭/复位/分配后失效；轮次排序与后端 createdAt→job id 一致且 BigInt 异常 fail-closed 返回 false；approveReview 为唯一 PUBLISH 创建入口，无 SSE/Redis/数据库协议改动，withTestIdentity 仅业务调用点显式 opt-in。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批不涉及 UTF-8 转码、SSE/流解析、代理对/字素簇截断、分页或 Excel 工作表名；新增文案与复核人名称按 UTF-8 JSON 字符串原样存储与插值，前端未新增 substring/truncate 或二次转码逻辑。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 核对冻结 FIX-ROUND-4-DIFF.patch 的 12 个许可文件 92 个 hunk，git apply --cached --check 与 git apply --cached 均 EXIT 0，冻结 patch 与暂存 diff 的 git patch-id 均为 2777f87f...（无 foreign hunk），暂存 12 个 blob 与施工 worktree 12/12 匹配，git diff --cached --check EXIT 0，9 个 non-test 文件进入 v4 covered、3 个直接测试文件排除；独立 DEEPSEEK-REVIEW-ROUND-4 与 K31-REVIEW-ROUND-4 APPROVED；前序四轮 RED/GREEN 日志与 ROUND4 typecheck/ESLint/build 日志在 task-c；提交后 git archive HEAD 干净副本回归将在记录形成后执行并写入 COMMIT.md、REGRESSION.md、commit-logs 与 regression-logs，此处不写成已通过；全量测试、真实浏览器 E2E、真实后端/身份头联调为 NOT_RUN。"
+        }
+      }
     }
   ]
 }

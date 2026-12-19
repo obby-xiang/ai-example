@@ -1,6 +1,7 @@
 import {logCaughtError} from '@/utils/log-caught-error'
 import type {ExportJobInput} from './export-filter'
 import type {JobType} from './job'
+import type {ReviewFilter, ReviewStatus} from './review'
 /**
  * 任务与任务条目契约。
  *
@@ -40,11 +41,11 @@ export type ImportMode = 'MERGE' | 'REPLACE'
 /**
  * 任务步骤 key（与后端 @ToolScope 的 task:<type>/<step> 标签一致）。
  * EXPORT: SELECT_DEFS → EXPORT（完成态 DONE）
- * IMPORT: UPLOAD → PRECHECK → IMPORT → PUBLISH（完成态 DONE）
+ * IMPORT: UPLOAD → PRECHECK → REVIEW → PUBLISH（完成态 DONE）
  */
 export const TaskSteps = {
     EXPORT: ['SELECT_DEFS', 'EXPORT'],
-    IMPORT: ['UPLOAD', 'PRECHECK', 'IMPORT', 'PUBLISH'],
+    IMPORT: ['UPLOAD', 'PRECHECK', 'REVIEW', 'PUBLISH'],
     DONE: 'DONE'
 } as const
 
@@ -72,6 +73,17 @@ export interface Task {
     status: TaskStatus
     /** 任务级设置的 JSON 字符串（含 importMode） */
     settingsJson?: string | null
+    /** 复核相关字段（后端 @JsonInclude(NON_NULL)，未分配时省略） */
+    reviewerId?: number | string | null
+    reviewerName?: string | null
+    reviewStatus?: ReviewStatus | null
+    reviewedAt?: string | null
+    rejectReason?: string | null
+    rejectedAt?: string | null
+    rejectedImportJobId?: number | string | null
+    submitterId?: number | string | null
+    reviewPrecheckJobId?: number | string | null
+    reviewImportJobId?: number | string | null
     /** 乐观锁版本（@Version Long，十进制字符串） */
     version?: string
     items: TaskItem[]
@@ -108,6 +120,8 @@ export interface TaskListQuery {
     type?: TaskType
     status?: TaskStatus
     keyword?: string
+    /** 后端跨分页过滤：PENDING_MINE = 待当前测试身份复核 */
+    review?: ReviewFilter
     page?: number
     size?: number
 }

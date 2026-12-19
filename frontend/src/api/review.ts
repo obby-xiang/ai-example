@@ -4,13 +4,10 @@ import type { AxiosRequestConfig } from 'axios'
 import { get, post } from './http'
 import { withTestIdentity } from '@/utils/test-identity'
 import type { Job } from '@/types/job'
+import type { Reviewer } from '@/types/review'
 import type { Task } from '@/types/task'
 
-/** 复核候选人配置项（GET /api/reviewers）。 */
-export interface Reviewer {
-  id: string
-  name: string
-}
+export type { Reviewer } from '@/types/review'
 
 function reviewConfig(config: AxiosRequestConfig = {}): AxiosRequestConfig {
   return withTestIdentity(config)

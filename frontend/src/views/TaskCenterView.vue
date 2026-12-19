@@ -29,6 +29,12 @@
       </el-select>
       <el-button type="primary" @click="applyFilters">{{ t('views.tasks.search') }}</el-button>
       <el-button @click="resetFilters">{{ t('views.tasks.reset') }}</el-button>
+      <el-button
+        :type="filterReview === 'PENDING_MINE' ? 'primary' : undefined"
+        :aria-pressed="filterReview === 'PENDING_MINE' ? 'true' : 'false'"
+        data-testid="task-review-filter"
+        @click="togglePendingReview"
+      >{{ t('views.tasks.pendingReview') }}</el-button>
     </div>
 
     <el-alert
@@ -175,6 +181,7 @@ import { formatDateTime } from '@/utils/format'
 import { withTestIdentity } from '@/utils/test-identity'
 import { taskStepText } from '@/utils/card-content'
 import { shouldConfirmIrreversible } from '@/utils/confirm-irreversible'
+import type { ReviewFilter } from '@/types/review'
 import type { TaskStatus, TaskSummary, TaskType } from '@/types/task'
 import { formatJobProgress } from '@/types/job'
 import type { Job } from '@/types/job'
@@ -188,6 +195,7 @@ const router = useRouter()
 const filterKeyword = ref(taskStore.filterKeyword)
 const filterType = ref<TaskType | null>(taskStore.filterType)
 const filterStatus = ref<TaskStatus | null>(taskStore.filterStatus)
+const filterReview = ref<ReviewFilter | null>(taskStore.filterReview)
 
 const createDialogVisible = ref(false)
 const creating = ref(false)
@@ -236,7 +244,8 @@ function canCommitFilterDraft(): boolean {
   if (
     keyword === taskStore.filterKeyword &&
     filterType.value === taskStore.filterType &&
-    filterStatus.value === taskStore.filterStatus
+    filterStatus.value === taskStore.filterStatus &&
+    filterReview.value === taskStore.filterReview
   ) {
     return false
   }
@@ -244,6 +253,7 @@ function canCommitFilterDraft(): boolean {
     filterKeyword: keyword,
     filterType: filterType.value,
     filterStatus: filterStatus.value,
+    filterReview: filterReview.value,
     page: 0
   })
   return true
@@ -255,7 +265,8 @@ function applyFilters(): void {
   taskStore.applyFilters({
     keyword,
     type: filterType.value,
-    status: filterStatus.value
+    status: filterStatus.value,
+    review: filterReview.value
   }, withTestIdentity())
 }
 
@@ -263,6 +274,13 @@ function resetFilters(): void {
   filterKeyword.value = ''
   filterType.value = null
   filterStatus.value = null
+  filterReview.value = null
+  applyFilters()
+}
+
+/** “待我复核”过滤：由后端按当前测试身份跨分页筛选（review=PENDING_MINE）。 */
+function togglePendingReview(): void {
+  filterReview.value = filterReview.value === 'PENDING_MINE' ? null : 'PENDING_MINE'
   applyFilters()
 }
 
@@ -283,7 +301,13 @@ function refresh(): void {
 }
 
 function currentStepText(step: string | null | undefined): string {
-  return step ? taskStepText(step) : '—'
+  if (!step) {
+    return '—'
+  }
+  if (step === 'REVIEW') {
+    return t('views.import.steps.review')
+  }
+  return taskStepText(step)
 }
 
 function statusType(status: TaskStatus): 'success' | 'danger' | 'info' | 'warning' {

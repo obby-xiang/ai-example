@@ -1,9 +1,9 @@
 /**
- * R-09（人工发布确认）。
+ * R-09（人工发布确认）· Task C 适配：发布唯一入口为指定复核人「通过并发布」→ `approveReview`。
  *
  * 锁两件事：
- * 1. **REPLACE 发布必须走复选框确认**（页面「确认发布」按钮）：
- *    未勾选点「确定」不关框、零 `createJob`；勾选后才真正发作业；
+ * 1. **REPLACE 发布必须走复选框确认**（页面「通过并发布」按钮）：
+ *    未勾选点「确定」不关框、零 `approveReview`；勾选后才真正发起 approve；
  * 2. **MERGE 发布维持免确认**（不弹对话框，行为与现状一致）。
  *
  * 对话框用桩（真组件在 jsdom 里走 teleport + 过渡），`beforeClose` 与复选框 VNode
@@ -46,7 +46,11 @@ const api = vi.hoisted(() => ({
   createJob: vi.fn(),
   cancelJob: vi.fn(),
   openTaskEvents: vi.fn(),
-  getJob: vi.fn()
+  getJob: vi.fn(),
+  listReviewers: vi.fn(),
+  assignReviewer: vi.fn(),
+  rejectReview: vi.fn(),
+  approveReview: vi.fn()
 }))
 
 vi.mock('vue-router', async (importOriginal) => {
@@ -61,6 +65,14 @@ vi.mock('vue-router', async (importOriginal) => {
 vi.mock('@/api/tasks', () => ({ tasksApi: api }))
 vi.mock('@/api/jobs', () => ({ jobsApi: api }))
 vi.mock('@/api/definitions', () => ({ definitionsApi: { listDefinitions: api.listDefinitions } }))
+vi.mock('@/api/review', () => ({
+  reviewApi: {
+    listReviewers: api.listReviewers,
+    assignReviewer: api.assignReviewer,
+    rejectReview: api.rejectReview,
+    approveReview: api.approveReview
+  }
+}))
 vi.mock('@/api/data', () => ({ dataApi: {} }))
 vi.mock('@/utils/excel', async (importOriginal) => ({
   ...(await importOriginal<object>()) as object,
@@ -143,6 +155,17 @@ function importTask(overrides: Record<string, unknown> = {}): Record<string, unk
   }
 }
 
+function reviewTask(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return importTask({
+    currentStep: 'REVIEW',
+    reviewStatus: 'PENDING_REVIEW',
+    reviewerId: 101,
+    reviewerName: '复核人01',
+    submitterId: 102,
+    ...overrides
+  })
+}
+
 const PUBLISH_JOB = {
   id: 99,
   taskId: 3,
@@ -167,9 +190,9 @@ async function mountView(task: Record<string, unknown> = importTask()): Promise<
   return wrapper
 }
 
-function publishButton(view: VueWrapper): ReturnType<VueWrapper['find']> {
-  const button = view.findAll('button').find((item) => item.text().includes('确认发布'))
-  expect(button, '页面上应存在「确认发布」按钮').toBeDefined()
+function approveButton(view: VueWrapper): ReturnType<VueWrapper['find']> {
+  const button = view.findAll('button').find((item) => item.text().includes('通过并发布'))
+  expect(button, '页面上应存在「通过并发布」按钮').toBeDefined()
   return button!
 }
 
@@ -191,6 +214,7 @@ function lastDialog(): CapturedDialog {
 
 beforeEach(() => {
   document.body.innerHTML = ''
+  localStorage.clear()
   confirmMock.mockReset()
   gridState.invalidDef = ''
   for (const fn of Object.values(api)) {
@@ -212,6 +236,8 @@ beforeEach(() => {
   api.saveFile.mockResolvedValue(undefined)
   api.createJob.mockResolvedValue(PUBLISH_JOB)
   api.getJob.mockResolvedValue(PUBLISH_JOB)
+  api.listReviewers.mockResolvedValue([])
+  api.approveReview.mockResolvedValue(PUBLISH_JOB)
 })
 
 afterEach(() => {
@@ -221,14 +247,14 @@ afterEach(() => {
 })
 
 describe('R-09 REPLACE 发布：页面按钮复用复选框确认', () => {
-  it('未勾选点「确定」⇒ 对话框不放行且零 createJob；勾选后才发发布作业', async () => {
+  it('未勾选点「确定」⇒ 对话框不放行且零 approve；勾选后才发通过并发布', async () => {
     let resolveDialog: (() => void) | null = null
     confirmMock.mockImplementation(() => new Promise<void>((resolve) => {
       resolveDialog = resolve
     }))
 
-    const view = await mountView(importTask({ settingsJson: '{"importMode":"REPLACE"}' }))
-    await publishButton(view).trigger('click')
+    const view = await mountView(reviewTask({ settingsJson: '{"importMode":"REPLACE"}' }))
+    await approveButton(view).trigger('click')
     await flushPromises()
 
     expect(confirmMock).toHaveBeenCalledTimes(1)
@@ -239,7 +265,7 @@ describe('R-09 REPLACE 发布：页面按钮复用复选框确认', () => {
     dialog.options.beforeClose!('confirm', {}, done)
     expect(done).not.toHaveBeenCalled()
     await flushPromises()
-    expect(api.createJob).not.toHaveBeenCalled()
+    expect(api.approveReview).not.toHaveBeenCalled()
 
     // 勾选后才放行；文案必须明确“范围内旧数据会被删除”
     const dialogWrapper = mount({ render: () => dialog.message })
@@ -255,17 +281,19 @@ describe('R-09 REPLACE 发布：页面按钮复用复选框确认', () => {
     expect(done).toHaveBeenCalledTimes(1)
     await flushPromises()
 
-    expect(api.createJob).toHaveBeenCalledWith('3', 'PUBLISH', expect.objectContaining({ useTestIdentity: true }))
+    expect(api.approveReview).toHaveBeenCalledWith('3', expect.objectContaining({ useTestIdentity: true }))
+    expect(api.createJob).not.toHaveBeenCalled()
     dialogWrapper.unmount()
   })
 
-  it('用户取消确认 ⇒ 零 createJob（按钮路径）', async () => {
+  it('用户取消确认 ⇒ 零 approve（按钮路径）', async () => {
     confirmMock.mockRejectedValueOnce('cancel')
-    const view = await mountView(importTask({ settingsJson: '{"importMode":"REPLACE"}' }))
-    await publishButton(view).trigger('click')
+    const view = await mountView(reviewTask({ settingsJson: '{"importMode":"REPLACE"}' }))
+    await approveButton(view).trigger('click')
     await flushPromises()
 
     expect(confirmMock).toHaveBeenCalledTimes(1)
+    expect(api.approveReview).not.toHaveBeenCalled()
     expect(api.createJob).not.toHaveBeenCalled()
   })
 })
@@ -273,62 +301,69 @@ describe('R-09 REPLACE 发布：页面按钮复用复选框确认', () => {
 describe('R-09 发布模式以服务端权威值为准（fail-closed）', () => {
   it('本页显示 MERGE、服务端为 REPLACE ⇒ 发布前重新读取，仍弹确认', async () => {
     confirmMock.mockRejectedValueOnce('cancel')
-    const view = await mountView(importTask({ settingsJson: '{"importMode":"MERGE"}' }))
-    api.getTask.mockResolvedValueOnce(importTask({ settingsJson: '{"importMode":"REPLACE"}' }))
+    const view = await mountView(reviewTask({ settingsJson: '{"importMode":"MERGE"}' }))
+    api.getTask.mockResolvedValueOnce(reviewTask({ settingsJson: '{"importMode":"REPLACE"}' }))
 
-    await publishButton(view).trigger('click')
+    await approveButton(view).trigger('click')
     await flushPromises()
 
     expect(api.getTask).toHaveBeenCalled()
     expect(confirmMock).toHaveBeenCalledTimes(1)
+    expect(api.approveReview).not.toHaveBeenCalled()
     expect(api.createJob).not.toHaveBeenCalled()
   })
 
   it('本页显示 REPLACE、服务端为 MERGE ⇒ 发布前重新读取后免确认', async () => {
-    const view = await mountView(importTask({ settingsJson: '{"importMode":"REPLACE"}' }))
-    api.getTask.mockResolvedValueOnce(importTask({ settingsJson: '{"importMode":"MERGE"}' }))
+    const view = await mountView(reviewTask({ settingsJson: '{"importMode":"REPLACE"}' }))
+    api.getTask.mockResolvedValueOnce(reviewTask({ settingsJson: '{"importMode":"MERGE"}' }))
 
-    await publishButton(view).trigger('click')
+    await approveButton(view).trigger('click')
     await flushPromises()
 
     expect(confirmMock).not.toHaveBeenCalled()
-    expect(api.createJob).toHaveBeenCalledWith('3', 'PUBLISH', expect.objectContaining({ useTestIdentity: true }))
+    expect(api.approveReview).toHaveBeenCalledWith('3', expect.objectContaining({ useTestIdentity: true }))
+    expect(api.createJob).not.toHaveBeenCalled()
   })
 
-  it('发布前读取服务端模式失败 ⇒ 明确失败、不弹确认、零 createJob', async () => {
-    const view = await mountView(importTask({ settingsJson: '{"importMode":"MERGE"}' }))
+  it('发布前读取服务端模式失败 ⇒ 明确失败、不弹确认、零 approve', async () => {
+    const view = await mountView(reviewTask({ settingsJson: '{"importMode":"MERGE"}' }))
     api.getTask.mockRejectedValueOnce(new Error('network down'))
 
-    await publishButton(view).trigger('click')
+    await approveButton(view).trigger('click')
     await flushPromises()
 
     expect(confirmMock).not.toHaveBeenCalled()
+    expect(api.approveReview).not.toHaveBeenCalled()
     expect(api.createJob).not.toHaveBeenCalled()
     const messages = vi.mocked(ElMessage.error).mock.calls.map((call) => String(call[0] ?? ''))
-    expect(messages.some((text) => text.includes('无法读取') && text.includes('未启动'))).toBe(true)
+    expect(messages.some((text) => text.includes('读取失败') && text.includes('未启动'))).toBe(true)
   })
 
   it('模式切换写失败 ⇒ 本地单选回滚到服务端值（不能停在失败的 MERGE）', async () => {
     const view = await mountView(importTask({ settingsJson: '{"importMode":"REPLACE"}' }))
     api.setImportMode.mockRejectedValueOnce(new Error('500'))
+    const mergeInput = view.find('input[type="radio"][value="MERGE"]')
+    expect(mergeInput.exists(), '页面上应存在 MERGE 单选').toBe(true)
 
-    await view.find('[data-ai-ref="import.mode.merge"]').trigger('click')
+    await mergeInput.setValue(true)
     await flushPromises()
 
-    expect(api.setImportMode).toHaveBeenCalledWith(3, 'MERGE', expect.objectContaining({ useTestIdentity: true }))
-    expect(view.find('[data-ai-ref="import.mode.replace"]').attributes('aria-checked')).toBe('true')
-    expect(view.find('[data-ai-ref="import.mode.merge"]').attributes('aria-checked')).toBe('false')
+    expect(api.setImportMode).toHaveBeenCalledWith('3', 'MERGE', expect.objectContaining({ useTestIdentity: true }))
+    const replaceInput = view.find('input[type="radio"][value="REPLACE"]')
+    const mergeAfter = view.find('input[type="radio"][value="MERGE"]')
+    expect(replaceInput.element.closest('label')?.getAttribute('aria-checked')).toBe('true')
+    expect(mergeAfter.element.closest('label')?.getAttribute('aria-checked')).toBe('false')
   })
 
   it('权威模式解析成功后同步 workspace.importMode，且不记一条假“界面动作”', async () => {
     confirmMock.mockRejectedValueOnce('cancel')
-    const view = await mountView(importTask({ settingsJson: '{"importMode":"MERGE"}' }))
+    const view = await mountView(reviewTask({ settingsJson: '{"importMode":"MERGE"}' }))
     const workspace = useWorkspaceStore()
     workspace.importMode = 'MERGE'
     const before = workspace.recentActions.length
 
-    api.getTask.mockResolvedValueOnce(importTask({ settingsJson: '{"importMode":"REPLACE"}' }))
-    await publishButton(view).trigger('click')
+    api.getTask.mockResolvedValueOnce(reviewTask({ settingsJson: '{"importMode":"REPLACE"}' }))
+    await approveButton(view).trigger('click')
     await flushPromises()
 
     expect(workspace.importMode).toBe('REPLACE')
@@ -338,13 +373,14 @@ describe('R-09 发布模式以服务端权威值为准（fail-closed）', () => 
 })
 
 describe('R-09 MERGE 发布：维持免确认', () => {
-  it('页面按钮不弹确认框，直接 createJob', async () => {
-    const view = await mountView(importTask({ settingsJson: '{"importMode":"MERGE"}' }))
-    await publishButton(view).trigger('click')
+  it('页面按钮不弹确认框，直接调用 approveReview', async () => {
+    const view = await mountView(reviewTask({ settingsJson: '{"importMode":"MERGE"}' }))
+    await approveButton(view).trigger('click')
     await flushPromises()
 
     expect(confirmMock).not.toHaveBeenCalled()
-    expect(api.createJob).toHaveBeenCalledWith('3', 'PUBLISH', expect.objectContaining({ useTestIdentity: true }))
+    expect(api.approveReview).toHaveBeenCalledWith('3', expect.objectContaining({ useTestIdentity: true }))
+    expect(api.createJob).not.toHaveBeenCalled()
   })
 })
 
@@ -354,18 +390,18 @@ describe('R-09 发布防双击：确认前进入 pending，finally 复位', () =
     confirmMock.mockImplementationOnce(() => new Promise<void>((_resolve, reject) => {
       rejectFirst = reject
     }))
-    const view = await mountView(importTask({ settingsJson: '{"importMode":"REPLACE"}' }))
-    const button = publishButton(view)
+    const view = await mountView(reviewTask({ settingsJson: '{"importMode":"REPLACE"}' }))
+    const button = approveButton(view)
 
     await button.trigger('click')
     await flushPromises()
     expect(confirmMock).toHaveBeenCalledTimes(1)
 
-    // 确认窗口仍挂着：第二次点击不得再弹一个对话框，也不得建作业
+    // 确认窗口仍挂着：第二次点击不得再弹一个对话框，也不得发起 approve
     await button.trigger('click')
     await flushPromises()
     expect(confirmMock).toHaveBeenCalledTimes(1)
-    expect(api.createJob).not.toHaveBeenCalled()
+    expect(api.approveReview).not.toHaveBeenCalled()
 
     rejectFirst('cancel')
     await flushPromises()
@@ -375,29 +411,29 @@ describe('R-09 发布防双击：确认前进入 pending，finally 复位', () =
     await button.trigger('click')
     await flushPromises()
     expect(confirmMock).toHaveBeenCalledTimes(2)
-    expect(api.createJob).not.toHaveBeenCalled()
+    expect(api.approveReview).not.toHaveBeenCalled()
   })
 })
 
 describe('建作业成功后按权威任务详情同步步骤', () => {
-  it('点「启动导入」⇒ createJob 后按任务 currentStep 前进', async () => {
+  it('点「启动预检查」⇒ createJob 后按任务 currentStep 前进', async () => {
     const view = await mountView(importTask({ currentStep: 'UPLOAD' }))
     expect(useWorkspaceStore().step).toBe('UPLOAD')
     api.createJob.mockResolvedValue({
       ...PUBLISH_JOB,
       id: 99,
-      jobType: 'IMPORT',
+      jobType: 'PRECHECK',
       status: 'RUNNING'
     })
-    api.getTask.mockResolvedValue(importTask({ currentStep: 'IMPORT' }))
+    api.getTask.mockResolvedValue(importTask({ currentStep: 'PRECHECK' }))
 
-    const startButton = view.findAll('button').find((button) => button.text().includes('启动导入'))
-    expect(startButton, '页面上应存在「启动导入」按钮').toBeDefined()
+    const startButton = view.findAll('button').find((button) => button.text().includes('启动预检查'))
+    expect(startButton, '页面上应存在「启动预检查」按钮').toBeDefined()
     await startButton!.trigger('click')
     await flushPromises()
 
-    expect(api.createJob).toHaveBeenCalledWith('3', 'IMPORT', expect.objectContaining({ useTestIdentity: true }))
-    expect(useWorkspaceStore().step).toBe('IMPORT')
+    expect(api.createJob).toHaveBeenCalledWith('3', 'PRECHECK', expect.objectContaining({ useTestIdentity: true }))
+    expect(useWorkspaceStore().step).toBe('PRECHECK')
   })
 })
 
@@ -462,13 +498,15 @@ describe('R-09 发布取消不得清掉既有冲突提示', () => {
     api.getIssues.mockResolvedValue({
       content: [{ severity: 'ERROR', defCode: 'CURRENCY', rowKey: 'A', message: '冲突注入' }]
     })
-    const view = await mountView(importTask({ settingsJson: '{"importMode":"REPLACE"}' }))
+    const view = await mountView(reviewTask({ settingsJson: '{"importMode":"REPLACE"}' }))
     expect(view.text()).toContain('发布冲突')
+    expect(view.text()).toContain('冲突注入')
 
     confirmMock.mockRejectedValueOnce('cancel')
-    await publishButton(view).trigger('click')
+    await approveButton(view).trigger('click')
     await flushPromises()
 
+    expect(api.approveReview).not.toHaveBeenCalled()
     expect(api.createJob).not.toHaveBeenCalled()
     expect(view.text()).toContain('发布冲突')
     expect(view.text()).toContain('冲突注入')
@@ -512,18 +550,18 @@ describe('作业清单读取失败：保持未知、唯一重试、阻止重复�
 })
 
 describe('作业清单三态：读取中也不得创建作业', () => {
-  it('首次 listJobs 在途 ⇒ 三个启动按钮全部禁用', async () => {
+  it('首次 listJobs 在途 ⇒ 启动预检查/启动导入按钮全部禁用', async () => {
     let resolveJobs!: (value: unknown[]) => void
     api.listJobs.mockReturnValue(new Promise((resolve) => {
       resolveJobs = resolve
     }))
     const view = await mountView()
 
-    const labels = ['启动预检查', '启动导入', '确认发布']
+    const labels = ['启动预检查', '启动导入']
     const startButtons = view.findAll('button').filter((button) =>
         labels.some((label) => button.text().includes(label))
     )
-    expect(startButtons).toHaveLength(3)
+    expect(startButtons).toHaveLength(2)
     expect(startButtons.every((button) => button.attributes('disabled') !== undefined)).toBe(true)
     expect(view.find('[data-testid="import-jobs-unknown"]').exists()).toBe(false)
 

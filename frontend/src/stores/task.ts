@@ -32,6 +32,7 @@ import { jobsApi } from '@/api/jobs'
 import { tasksApi } from '@/api/tasks'
 import { ROUTE_NAMES } from '@/router'
 import { ErrorCode, type PageResult } from '@/types/api'
+import type { ReviewFilter } from '@/types/review'
 import { TaskSteps, type Task, type TaskStatus, type TaskSummary, type TaskType } from '@/types/task'
 import { translate } from '@/composables/useCopy'
 import { userFacingErrorText } from '@/utils/ui-error'
@@ -168,6 +169,7 @@ export const useTaskStore = defineStore('task', {
     filterType: null as TaskType | null,
     filterStatus: null as TaskStatus | null,
     filterKeyword: '',
+    filterReview: null as ReviewFilter | null,
     loading: false,
     /** 列表加载失败（TaskCenterView 顶部横幅）。 */
     loadError: null as string | null,
@@ -194,8 +196,8 @@ export const useTaskStore = defineStore('task', {
       return hasInFlightJob(state.items)
     },
     /** 任务中心的筛选参数（拉取时用）。 */
-    queryParams(state): { type?: TaskType; status?: TaskStatus; keyword?: string; page: number; size: number } {
-      const params: { type?: TaskType; status?: TaskStatus; keyword?: string; page: number; size: number } = {
+    queryParams(state): { type?: TaskType; status?: TaskStatus; keyword?: string; review?: ReviewFilter; page: number; size: number } {
+      const params: { type?: TaskType; status?: TaskStatus; keyword?: string; review?: ReviewFilter; page: number; size: number } = {
         page: state.page,
         size: state.size
       }
@@ -208,6 +210,9 @@ export const useTaskStore = defineStore('task', {
       const keyword = trim(state.filterKeyword)
       if (keyword) {
         params.keyword = keyword
+      }
+      if (state.filterReview) {
+        params.review = state.filterReview
       }
       return params
     }
@@ -358,7 +363,7 @@ export const useTaskStore = defineStore('task', {
     },
 
     applyFilters(
-        patch: { type?: TaskType | null; status?: TaskStatus | null; keyword?: string },
+        patch: { type?: TaskType | null; status?: TaskStatus | null; keyword?: string; review?: ReviewFilter | null },
         config?: AxiosRequestConfig
     ): void {
       if (patch.type !== undefined) {
@@ -369,6 +374,9 @@ export const useTaskStore = defineStore('task', {
       }
       if (patch.keyword !== undefined) {
         this.filterKeyword = patch.keyword
+      }
+      if (patch.review !== undefined) {
+        this.filterReview = patch.review
       }
       this.page = 0
       void this.load(config)

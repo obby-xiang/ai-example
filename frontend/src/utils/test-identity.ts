@@ -24,6 +24,7 @@ export type TestIdentityWriteResult =
   | { ok: false; message: string }
 
 export const TEST_IDENTITY_STORAGE_KEY = 'test-identity'
+export const TEST_IDENTITY_CHANGE_EVENT = 'test-identity-change'
 export const TEST_TENANT_HEADER = 'X-Tenant-Id'
 export const TEST_USER_HEADER = 'X-User-Id'
 export const DEFAULT_TEST_IDENTITY: TestIdentity = { tenantId: '1', userId: '101' }
@@ -74,6 +75,60 @@ export function readTestIdentity(): TestIdentity {
   return readStoredTestIdentity() ?? { ...DEFAULT_TEST_IDENTITY }
 }
 
+function notifyTestIdentityChange(identity: TestIdentity): void {
+  if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') {
+    return
+  }
+  try {
+    window.dispatchEvent(new CustomEvent<TestIdentity>(TEST_IDENTITY_CHANGE_EVENT, { detail: identity }))
+  } catch (error) {
+    logCaughtError(error, 'utils/test-identity.ts:notify')
+  }
+}
+
+function parseStoredIdentityText(raw: string | null): TestIdentity | null {
+  if (raw === null) {
+    return null
+  }
+  try {
+    return toStoredIdentity(JSON.parse(raw))
+  } catch (error) {
+    logCaughtError(error, 'utils/test-identity.ts:parse-storage')
+    return null
+  }
+}
+
+/**
+ * 订阅同页测试身份变更（本页 writeTestIdentity 成功后触发）及原生 `storage` 事件
+ * （其他页签修改/清除 test-identity）。返回取消订阅函数；不读取、不写入 AI 页签身份。
+ */
+export function onTestIdentityChange(listener: (identity: TestIdentity) => void): () => void {
+  if (typeof window === 'undefined') {
+    return () => {}
+  }
+  const onLocalChange = (event: Event): void => {
+    const detail = 'detail' in event ? toStoredIdentity((event as CustomEvent<unknown>).detail) : null
+    listener(detail ?? readTestIdentity())
+  }
+  const onStorage = (event: Event): void => {
+    const storageEvent = event as StorageEvent
+    const key = 'key' in storageEvent ? storageEvent.key : null
+    if (key !== null && key !== TEST_IDENTITY_STORAGE_KEY) {
+      return
+    }
+    const fromEvent = key === TEST_IDENTITY_STORAGE_KEY
+      ? parseStoredIdentityText(storageEvent.newValue)
+      : null
+    listener(fromEvent ?? readTestIdentity())
+  }
+  window.addEventListener(TEST_IDENTITY_CHANGE_EVENT, onLocalChange)
+  window.addEventListener('storage', onStorage)
+  return () => {
+    window.removeEventListener(TEST_IDENTITY_CHANGE_EVENT, onLocalChange)
+    window.removeEventListener('storage', onStorage)
+  }
+}
+
 /**
  * 写测试身份：输入去首尾空白并校验为正整数 ID；空白/非法输入或 localStorage 写失败时
  * 返回失败结果且不改动已持久化的身份。
@@ -96,6 +151,7 @@ export function writeTestIdentity(input: TestIdentity): TestIdentityWriteResult 
     logCaughtError(error, 'utils/test-identity.ts:write')
     return { ok: false, message: '测试身份保存失败，请检查浏览器存储权限' }
   }
+  notifyTestIdentityChange(identity)
   return { ok: true, identity }
 }
 

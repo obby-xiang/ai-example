@@ -24,7 +24,9 @@ import { reviewApi } from '@/api/review'
 import { writeAiIdentity } from '@/utils/ai-identity'
 import {
   DEFAULT_TEST_IDENTITY,
+  TEST_IDENTITY_CHANGE_EVENT,
   TEST_IDENTITY_STORAGE_KEY,
+  onTestIdentityChange,
   readStoredTestIdentity,
   readTestIdentity,
   testIdentityHeaders,
@@ -351,6 +353,59 @@ describe('Task D：顶部测试身份切换', () => {
     await http.get('/tasks', withTestIdentity())
     expect(headerOf(byUrl('/tasks'), 'X-Tenant-Id')).toBe('5')
     expect(headerOf(byUrl('/tasks'), 'X-User-Id')).toBe('505')
+  })
+})
+
+describe('Task C 返修：测试身份同页变更通知', () => {
+  it('writeTestIdentity 成功写入后发出同页变更通知（含新身份）；失败不通知', () => {
+    const seen: Array<{ tenantId: string; userId: string }> = []
+    const dispose = onTestIdentityChange((identity) => seen.push(identity))
+    const ok = writeTestIdentity({ tenantId: '2', userId: '202' })
+    expect(ok.ok).toBe(true)
+    expect(seen).toEqual([{ tenantId: '2', userId: '202' }])
+
+    writeTestIdentity({ tenantId: '   ', userId: '303' })
+    expect(seen).toHaveLength(1)
+
+    dispose()
+    writeTestIdentity({ tenantId: '3', userId: '303' })
+    expect(seen).toHaveLength(1)
+  })
+
+  it('onTestIdentityChange 同时响应原生 storage 事件与自建同页事件', () => {
+    const seen: Array<{ tenantId: string; userId: string }> = []
+    const dispose = onTestIdentityChange((identity) => seen.push(identity))
+
+    localStorage.setItem(TEST_IDENTITY_STORAGE_KEY, JSON.stringify({ tenantId: '4', userId: '404' }))
+    window.dispatchEvent(new StorageEvent('storage', { key: TEST_IDENTITY_STORAGE_KEY }))
+    expect(seen.at(-1)).toEqual({ tenantId: '4', userId: '404' })
+
+    const countBeforeOtherKey = seen.length
+    window.dispatchEvent(new StorageEvent('storage', { key: 'other-key' }))
+    expect(seen).toHaveLength(countBeforeOtherKey)
+
+    window.dispatchEvent(new CustomEvent(TEST_IDENTITY_CHANGE_EVENT, {
+      detail: { tenantId: '6', userId: '606' }
+    }))
+    expect(seen.at(-1)).toEqual({ tenantId: '6', userId: '606' })
+    dispose()
+  })
+
+  it('原生 storage 事件的畸形 newValue 被记录并回退到当前已存身份', () => {
+    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const seen: Array<{ tenantId: string; userId: string }> = []
+    const dispose = onTestIdentityChange((identity) => seen.push(identity))
+    localStorage.setItem(TEST_IDENTITY_STORAGE_KEY, JSON.stringify({ tenantId: '7', userId: '707' }))
+
+    window.dispatchEvent(new StorageEvent('storage', {
+      key: TEST_IDENTITY_STORAGE_KEY,
+      newValue: '{bad json'
+    }))
+
+    expect(seen.at(-1)).toEqual({ tenantId: '7', userId: '707' })
+    expect(consoleSpy).toHaveBeenCalled()
+    dispose()
+    consoleSpy.mockRestore()
   })
 })
 
