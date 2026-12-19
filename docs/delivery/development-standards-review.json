@@ -789,6 +789,102 @@
           "reason": "逐 hunk 审查最终暂存 6 文件 + ledger：DIFF.patch 6 文件 9 hunks 89+/24-（5 生产 + 1 测试，SHA-256 5b63a068...；DIFF.stat SHA-256 a2e97026...）；git apply --cached --check 与 git apply --cached EXIT 0，暂存代码/测试 diff 与 DIFF.patch 逐字节一致，git diff --cached --check EXIT 0；v4 covered 5 生产、1 测试排除、ledger 自身排除，最终指纹 sha256:c33ab09f96b6b573f7be574153f24db2bd304e76276b35f54eadd1e0a5614f0d；主仓 HEAD=origin/main=fed28f8faae77454d99a3e7921aaeea0e1960fd3，隔离快照 57 个修改文件哈希与 150 个未跟踪文件清单暂存前后一致；既有日志证明 Q-05 聚焦 12 项全通过 exit 0，前端原 9 文件 69 项 7 failed/62 passed/5 errors 非全绿且 7 条完整失败 ID 与 baseline 逐字节一致（SHA-256 e2e42956...），后端 33 类 353 项 13F/20E 非全绿且 33 条完整失败 ID 与 baseline 逐字节一致（SHA-256 dd6a6a4c...），WebConfig 11 项 0F0E exit 0，compile exit 0 实际编译 391 main 源文件，Checkstyle exit 0 0 violations，yarn typecheck/lint/build 均 exit 0；IDEA Reformat NOT_RUN（未冒充）；独立 DeepSeek 复审 DEEPSEEK-REVIEW-3 APPROVED 与独立 K3.1 Pro 终审 K31-REVIEW-2 APPROVED（Critical/Important=0、Minor=1 非阻断：Q20 额外属性 undefined/非枚举子边界无单独直接测试）；全量后端/前端测试、E2E、真实服务/模型/Redis/Cluster、PMD、IDEA Inspect/Reformat、package/clean/CI、提交门禁重跑测试/编译/构建、后端清单 FQCN 笔误导致的 RedisChatMemoryStagingKeysScanTest 未执行均 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:a9fdc2cacb7c5f060b51b0a0ffb70e88f1ef71c126130d9c22fed969d7bb2082",
+      "status": "reviewed",
+      "reason": "D3 RunStore 10 个 ReturnEmpty 整改提交门禁：当前日期 2026-12-19 同日追加记录（当前 ledger 既有 9 条 2026-12-19 记录为父逻辑历史严格前缀，本条追加为同日第 10 条；archiveIndex 保持 32 条、最后为 2026-12-18 count=22，历史归档字节未改，同日无需新增归档）。提交仅 1 个 D3 生产文件 DIFF.patch（RunStore.java，134+/76-；DIFF.patch sha256 72e4c583b214c31fa1c459b380886570a132c00b2888223101b7730201bff102、DIFF.stat sha256 2e87f1ad819d03144204b222574c6c254964ea09083aff20713b32f071f77101；当前工作树 git diff 与 DIFF.patch 逐字节一致，RunStore before sha256 7fd087b7e93e0953c7da91f4bc6c2902788f6b73a6e54e61b2f63d7bc5534236、after sha256 97fd30bd782b9760f65d884e0d6bffd95f65ad84d948ce0f6c6188566f039a9d，为第一轮返修将私有布尔 helper collectActiveCandidateIds 改为 hasActiveCandidateIds 后版本，补丁 index 旧 blob 39ae0b0d 与 HEAD 19201a27 对应 blob 一致）在 HEAD=origin/main=19201a27d9a165543ee99df03cb24e11d9871634 的主仓 index 先 git apply --cached --check EXIT 0 再 git apply --cached EXIT 0 精确暂存，未使用 git add -A/.；暂存后恰 1 个 M 文件，git diff --cached --binary 与 DIFF.patch 逐字节一致（sha256 72e4c583...），git diff --cached --check EXIT 0；未夹带其他 D3/国际化/主仓 dirty/dist/未跟踪项。v4 covered 仅 1 个生产文件、0 个测试文件，ledger 自身排除，specChanges 共 10 项逐条对应 RS-01–RS-10（RS-02 无数据返回空 Set，其余 9 处失败/不完整改明确异常：基础设施不可用/读取异常用 AiStateUnavailableException 并保留 cause，回包不完整/协议类型不符/记录字段缺失用 IllegalStateException，未统一为同一种异常、未洗成空成功），最终指纹 sha256:a9fdc2cacb7c5f060b51b0a0ffb70e88f1ef71c126130d9c22fed969d7bb2082。调用方回退保持不变：activeRunIds/clearSessionCurrent 捕获后记录 WARN 分别回退 sessionRunIds/fallbackActiveRun，readSnapshotLites 仅将缺失项标 UNKNOWN，readPendings 捕获后回退 readPendingsSeparately 并保留 strict/lenient 差异；无 Redis key/Lua/TTL/序列化/Jackson 变更。验证证据（施工与第一轮返修既有日志，提交门禁未重跑测试/编译/构建）：受影响直接测试 33 类（全部 RunStore*Test + SeqPersistenceTest）baseline 与 final 均 exit 1、Tests run: 188, Failures: 14, Errors: 3, Skipped: 0（非全绿），17 个唯一失败/错误方法 ID 逐字节一致（规范化列表 SHA-256 faf6a18715d6c8a22d58963cf0de682d3cfd1fb53e08accefbef0b1eb7402755，diff 0 字节），未新增/减少失败；compile exit 0 BUILD SUCCESS（Compiling 391 source files）；Checkstyle exit 0、You have 0 Checkstyle violations；PMD 7.29.0 pmd:pmd exit 0，RunStore 的 ReturnEmptyCollectionRatherThanNull 由 10 降至 0，隔离干净 HEAD 树 round1 剩余 33 条（pmd:check exit 1 非全绿，前序并行树 28/23 中间态日志保留），其他既有违规不宣称修复；RunStore IDEA Reformat 返回 ok 无格式化差异，测试未格式化；独立 DeepSeek 复审 APPROVED（Critical/Important=0、Minor=3 非阻断：pipeline 回包后处理异常边界与更早实现非逐字等价、frameFieldOf Javadoc“值为空”措辞、6 个异常分支缺直接故障注入，均已如实登记）；K3.1 Pro 终审原 Important I-01（新增布尔 helper 命名 collectActiveCandidateIds）已返修为 hasActiveCandidateIds 并由 DeepSeek 复审确认 ADDRESSED，旧名残留 0；主仓暂存前捕获 77 个修改文件 + 150 个未跟踪文件共 227 项 dirty 快照，暂存后校验 227/227 OK，未触碰其他批次 dirty；后端全量测试、前端测试/构建、E2E、真实服务/模型/Redis/Cluster/DB 集成、压测、IDEA Inspect、package/clean/CI、提交门禁重跑测试/编译/构建均 NOT_RUN。",
+      "reviewedAt": "2026-12-19T12:53:12+08:00",
+      "reviewer": "agent-370 / DeepSeek/deepseek-flash（提交门禁执行者；独立 DeepSeek 复审 APPROVED，Critical/Important=0、Minor=3 非阻断；K3.1 Pro 终审原 Important I-01 已返修）",
+      "specChanges": [
+        {
+          "change": "RunStore.activeRunOrder（RS-01）：opsForZSet()==null 时不再 return null，改为抛出 AiStateUnavailableException（消息含 sessionId）。",
+          "reason": "ZSet 设施不支持属于失败语义而非无数据；按 D3 真值表失败不得继续返回容器 null 或洗成空成功，且需与空索引无数据区分。",
+          "impact": "调用方 activeRunIds（hasActiveCandidateIds）与 clearSessionCurrent 捕获后记录 WARN 并分别回退 sessionRunIds/fallbackActiveRun，公共非抛与降级行为不变；非空/正常路径不变。"
+        },
+        {
+          "change": "RunStore.activeRunOrder（RS-02）：空或缺失活跃索引由 return null 改为返回不可变空 Set（Set.of()），非空仍返回原 reverseRangeWithScores 集合引用与顺序。",
+          "reason": "无数据且无失败应返回对应空集合，并与失败语义分离；调用方仍以 CollectionUtils.isNotEmpty 判断快路径，空索引时继续回退完整候选读取（键被淘汰不等于无活跃轮）。",
+          "impact": "activeRunIds/clearSessionCurrent 对空索引仍回退 sessionRunIds/fallbackActiveRun，与旧 null 分支行为一致；空 Set 无元素可遍历，无序列化变化。"
+        },
+        {
+          "change": "RunStore.activeRunOrder（RS-03）：读取异常 catch 不再 WARN 后 return null，改为抛出 AiStateUnavailableException(\"...\", ex) 保留 cause；WARN 移至调用方捕获处。",
+          "reason": "Redis/ZSet 读取失败属于基础设施失败，不得以 null 哨兵吞掉；保留 cause 便于追踪，异常类型不与其他不完整/协议错误统一。",
+          "impact": "调用方捕获 AiStateUnavailableException 后记录原 WARN 文案并走原回退，正常路径与返回顺序不变。"
+        },
+        {
+          "change": "RunStore.readRunLites（RS-04）：移除 read.lites()==null 时 return null 及 readStateLites 的 RunLitesRead(null,null)，批量状态读取失败/不完整异常经 readRunLiteStatuses 回退。",
+          "reason": "批量状态面不可用是失败而非空数据，不得返回容器 null；调用方逐条 readRunLite 降级（读不出来按 UNKNOWN 保守活跃）的契约需保留。",
+          "impact": "activeRunIds 捕获 IllegalStateException 后记录 WARN 并置 Map.of() 走逐条降级，与旧 null 分支一致；空 runIds 仍 Map.of()，非空 Map 保持 LinkedHashMap 顺序。"
+        },
+        {
+          "change": "RunStore.pipelineGet（RS-05）：移除 raw==null 或短回包时 return null；raw==null 抛 AiStateUnavailableException，raw.size()<keys.size() 抛 IllegalStateException（含 expected/actual）；keys.isEmpty() 仍返回 List.of()。",
+          "reason": "管道未执行/回包不完整属于失败/不完整，不得返回容器 null 或洗成空数据；两种语义使用不同明确异常而非统一异常。",
+          "impact": "readStateLites 路径异常传播至 activeRunIds 逐条回退；readSnapshotLites 捕获 IllegalStateException 并将 missing 标记 UNKNOWN（保留已解析状态）；正常回包保持原 List 引用与 keys 同序。"
+        },
+        {
+          "change": "RunStore.pipelineGet（RS-06）：executePipelined 的 RuntimeException 不再 WARN 后 return null，改为抛出 AiStateUnavailableException(\"...\", ex) 保留 cause，日志由调用方按场景记录。",
+          "reason": "pipeline 执行异常属于基础设施失败，不得吞为 null；保留 cause 与可观测 WARN，不洗成空数据。",
+          "impact": "activeRunIds 与 readSnapshotLites 的既有回退/UNKNOWN 降级不变，WARN 仍带上下文与异常堆栈；正常路径不变。"
+        },
+        {
+          "change": "RunStore.readPendingHashes（RS-07）：移除 results==null 或 results.size()<3 时 return null；无结果抛 AiStateUnavailableException，短回包抛 IllegalStateException；正常返回 3 项 LinkedHashMap 列表。",
+          "reason": "pipeline 未执行/短回包属于失败/不完整而非无待决条目，不得以 null 或空列表洗成无数据。",
+          "impact": "readPendings 捕获 IllegalStateException 后记录 WARN 并回退 readPendingsSeparately(runId, lenient)，严格/非严格读口差异不变；顺序 [pendingKey,reqKey,decidedKey] 与键值字符串化保持。"
+        },
+        {
+          "change": "RunStore.readPendingHashes（RS-08）：第 0/1/2 项回包不是 Map 时不再 return null，改为抛出 IllegalStateException（仅含 runId/index/类型名）。",
+          "reason": "回包类型不符属于协议失败，不得洗成空 map/空列表，也不得打印回包内容；与基础设施异常使用不同明确异常。",
+          "impact": "readPendings 捕获后记录 WARN 并回退 separate 读；正常 Map 归一化与 LinkedHashMap 顺序不变。"
+        },
+        {
+          "change": "RunStore.readPendingHashes（RS-09）：executePipelined 的 RuntimeException 不再 WARN 后 return null，改为抛出 AiStateUnavailableException(\"...\", ex) 保留 cause。",
+          "reason": "pipeline 异常属于失败而非无待决条目，不得返回容器 null；保留 cause 以便追踪。",
+          "impact": "readPendings 捕获并记录原 WARN 文案后回退 separate 读；strict 读失败仍抛 AiStateUnavailableException，lenient 降级空表并计数的差异不变。"
+        },
+        {
+          "change": "RunStore.frameFieldOf（RS-10）：frame 字段缺失或值为 null 时不再 return null，改为抛出 IllegalStateException（含 recordId）；businessFrameAtMs 移除不可达 null 入参分支；streamActivityTailAtMs 逐条捕获并记录 WARN 跳过损坏记录。",
+          "reason": "Stream 记录缺少必需 frame 字段属于不完整/损坏，不得返回容器 null 或当作合法业务帧；用明确异常与基础设施异常区分，不统一异常。",
+          "impact": "正常 stream 帧仍返回原 byte[] 引用并参与 Math.max；损坏记录记录 WARN（runId/recordId）后跳过，其余记录继续，lastActivityAtMs 数值语义保持且可观测。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 RS-01–RS-10 十个 ReturnEmptyCollectionRatherThanNull 返回点：activeRunOrder 空索引返回 Set.of()（RS-02）、设施不支持/读取异常抛 AiStateUnavailableException（RS-01/RS-03）；readRunLites 移除 null 返回并由 readRunLiteStatuses 回退逐条读（RS-04）；pipelineGet 未执行抛 AiStateUnavailableException、短回包抛 IllegalStateException（RS-05/RS-06）；readPendingHashes 无结果抛 AiStateUnavailableException、短回包/非 Map 抛 IllegalStateException（RS-07/RS-08/RS-09）；frameFieldOf 缺失/空 frame 抛 IllegalStateException 且调用方逐条 WARN 跳过（RS-10）；新增私有布尔 helper 命名 hasActiveCandidateIds 符合规范且旧名 collectActiveCandidateIds 残留 0；调用方捕获/回退与 strict/lenient 差异保留，无新 API、Redis/序列化变更。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "未新增或升级任何依赖、公共工具库或 mapper；沿用既有 AiStateUnavailableException、IllegalStateException 与 CollectionUtils，无 ObjectMapper/序列化配置新增。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "逐 hunk 复核 RunStore 10 处替换：无新增公共 API；私有布尔 helper 按项目强制命名改为 hasActiveCandidateIds（K3.1 I-01 已返修，旧名 0 残留）；compile exit 0（Compiling 391 source files）、Checkstyle 0 violations、RunStore IDEA Reformat 返回 ok 无差异、PMD RunStore ReturnEmptyCollectionRatherThanNull 10→0。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "失败/不完整改为明确异常：AiStateUnavailableException 保留 cause（RS-01/RS-03/RS-05/RS-06/RS-07/RS-09），IllegalStateException 用于短回包/非 Map/缺失 frame（RS-05/RS-07/RS-08/RS-10），未统一为同一种异常、未吞异常或洗成空成功；调用方保留 WARN 上下文（sessionId/runId/recordId）与异常堆栈，未新增日志采样或静默降级。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "未改 Redis 键/TTL/Lua/Cluster 拓扑或并发 fence；仅将 pipeline/active ZSet/stream 读取失败由 null 改为明确异常；activeRunIds/clearSessionCurrent 回退、readSnapshotLites 标记 UNKNOWN、readPendings strict/lenient 差异与 fallback 顺序均保持，非空集合顺序与引用不变。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改前端、用户可见文案、i18n、卡片交互或对外 REST/SSE 协议；变更仅限 RunStore 内部集合返回与失败异常语义，公共方法签名与返回类型不变。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8/Unicode 字素/SSE 帧结构/JSON 字段解析规则；frameFieldOf 仅沿用既有 UTF-8 字段名查找并将缺失/空 frame 字段改为明确异常，未改变合法帧内容解析。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 复核最终暂存 1 文件 + ledger：git apply --cached --check 与 git apply --cached EXIT 0，暂存 diff 与 DIFF.patch 逐字节一致（sha256 72e4c583...，1 file 134+/76-），git diff --cached --check EXIT 0；v4 covered 仅 RunStore 1 个生产文件、0 测试，ledger 自身排除，specChanges 10 项对应 RS-01–RS-10，指纹 sha256:a9fdc2ca... 与最终暂存一致；隔离 227 项 dirty/未跟踪快照暂存前后 227/227 OK；既有日志：33 类 baseline/final 均 188 项 14F/3E/0S 非全绿，17 个失败/错误 ID 逐字节一致（SHA-256 faf6a187...，diff 0）；compile exit 0、Checkstyle 0 violations、PMD RunStore 10→0 且 round1 隔离树 pmd:check 33 条非全绿、RunStore Reformat ok；独立 DeepSeek 复审 APPROVED（Critical/Important=0、Minor=3 非阻断），K3.1 Pro 原 Important I-01 已返修；提交门禁未重跑测试/编译/构建，全量后端/前端/E2E/真实服务/模型/Redis/Cluster/DB、压测、IDEA Inspect、package/clean/CI 均 NOT_RUN。"
+        }
+      }
     }
   ]
 }

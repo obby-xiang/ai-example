@@ -2458,21 +2458,24 @@ public class RunStore {
     /**
      * 活跃索引的倒序候选（纯 runId，不反序列化快照）。
      *
-     * @return {@code null} = 索引不可用或为空（设施不支持 / 键被淘汰 ⇒ 调用方回退完整候选读取）
+     * <p>索引为空（键不存在 / 无成员）返回空 {@code Set}（不可变、无序、无元素可遍历），调用方仍按
+     * 既有契约回退完整候选读取（键被淘汰时索引为空不等于没有活跃轮）；索引不可用（ZSet 设施不支持）
+     * 或读取失败抛出 {@link AiStateUnavailableException}，由调用方记录 WARN 后回退。
      */
     private Set<ZSetOperations.TypedTuple<String>> activeRunOrder(String sessionId) {
         try {
             ZSetOperations<String, String> active = this.redis.opsForZSet();
             if (active == null) {
-                return null;
+                throw new AiStateUnavailableException(
+                        "Active run index is unavailable because ZSet operations are unsupported sessionId=" + sessionId);
             }
             Set<ZSetOperations.TypedTuple<String>> ordered = active.reverseRangeWithScores(sessionActiveKey(sessionId),
                     0, -1);
-            return CollectionUtils.isEmpty(ordered) ? null : ordered;
+            return CollectionUtils.isEmpty(ordered) ? Set.of() : ordered;
+        } catch (AiStateUnavailableException ex) {
+            throw ex;
         } catch (Exception ex) {
-            log.warn(
-                    "active run index read failed sessionId={} (falling back to the session run index)", sessionId, ex);
-            return null;
+            throw new AiStateUnavailableException("Failed to read active run index sessionId=" + sessionId, ex);
         }
     }
 
@@ -2498,34 +2501,12 @@ public class RunStore {
             return Set.of();
         }
         Set<String> candidates = new java.util.LinkedHashSet<>();
-        Set<ZSetOperations.TypedTuple<String>> ordered = activeRunOrder(sessionId);
-        boolean fromActiveIndex = ordered != null;
-        if (ordered != null) {
-            for (ZSetOperations.TypedTuple<String> tuple : ordered) {
-                if (tuple.getValue() != null) {
-                    candidates.add(tuple.getValue());
-                }
-            }
-        } else {
-            // 活跃轮候选只是裁剪 pin 的加速面：这里读失败不影响正确性，保持"空候选"的保守降级
-            // （会话销毁面用同一方法时是 fail-closed，见 sessionRunIds）。
-            try {
-                candidates.addAll(sessionRunIds(sessionId));
-            } catch (RuntimeException ex) {
-                log.warn(
-                        "session->run index read failed sessionId={} (treating active candidates as empty)", sessionId,
-                        ex);
-            }
-        }
+        boolean fromActiveIndex = hasActiveCandidateIds(sessionId, candidates);
         if (candidates.isEmpty()) {
             return Set.of();
         }
         List<String> ids = new ArrayList<>(candidates);
-        Map<String, RunLite> statuses = readRunLites(ids);
-        if (statuses == null) {
-            // 批量面不可用 ⇒ 全部走逐条降级（readRunLite），判据一致（读不出来按活跃）。
-            statuses = Map.of();
-        }
+        Map<String, RunLite> statuses = readRunLiteStatuses(sessionId, ids);
         Set<String> active = new java.util.LinkedHashSet<>();
         List<String> stale = new ArrayList<>();
         for (String runId : ids) {
@@ -2544,6 +2525,49 @@ public class RunStore {
             forgetActiveRuns(sessionId, stale);
         }
         return active;
+    }
+
+    /**
+     * 收集活跃轮候选 runId：优先读活跃索引，索引为空或不可用时回退会话→runs 索引。
+     *
+     * @return 候选是否来自可用且非空的活跃索引（据此决定是否清理索引中的 stale 成员）
+     */
+    private boolean hasActiveCandidateIds(String sessionId, Set<String> candidates) {
+        Set<ZSetOperations.TypedTuple<String>> ordered;
+        try {
+            ordered = activeRunOrder(sessionId);
+        } catch (AiStateUnavailableException ex) {
+            log.warn(
+                    "active run index read failed sessionId={} (falling back to the session run index)", sessionId, ex);
+            ordered = Set.of();
+        }
+        if (CollectionUtils.isNotEmpty(ordered)) {
+            for (ZSetOperations.TypedTuple<String> tuple : ordered) {
+                if (tuple.getValue() != null) {
+                    candidates.add(tuple.getValue());
+                }
+            }
+            return true;
+        }
+        // 活跃轮候选只是裁剪 pin 的加速面：这里读失败不影响正确性，保持"空候选"的保守降级
+        // （会话销毁面用同一方法时是 fail-closed，见 sessionRunIds）。
+        try {
+            candidates.addAll(sessionRunIds(sessionId));
+        } catch (RuntimeException ex) {
+            log.warn(
+                    "session->run index read failed sessionId={} (treating active candidates as empty)", sessionId, ex);
+        }
+        return false;
+    }
+
+    private Map<String, RunLite> readRunLiteStatuses(String sessionId, List<String> ids) {
+        try {
+            return readRunLites(ids);
+        } catch (IllegalStateException ex) {
+            // 批量面不可用或回包不完整 ⇒ 全部走逐条降级（readRunLite），判据一致（读不出来按活跃）。
+            log.warn("batch run-lite read failed sessionId={} (falling back to per-run reads)", sessionId, ex);
+            return Map.of();
+        }
     }
 
     /**
@@ -2632,16 +2656,15 @@ public class RunStore {
     /**
      * <b>批量</b>读轻量状态：两段 Cluster 安全 pipeline（状态键 → 缺失者的快照原文）。
      *
-     * @return {@code null} = 批量面不可用（替身/包装层未建模 pipeline），调用方回退逐条读
+     * <p>状态键批量面不可用或回包不完整时抛出明确异常（{@link AiStateUnavailableException} /
+     * {@link IllegalStateException}），由调用方回退逐条读；快照批量面失败或回包不完整由
+     * {@link #readSnapshotLites} 将缺失者标为 {@link RunLite#UNKNOWN}。
      */
     private Map<String, RunLite> readRunLites(List<String> runIds) {
         if (CollectionUtils.isEmpty(runIds)) {
             return Map.of();
         }
         RunLitesRead read = readStateLites(runIds);
-        if (read.lites() == null) {
-            return null;
-        }
         if (read.missing().isEmpty()) {
             return read.lites();
         }
@@ -2654,9 +2677,6 @@ public class RunStore {
             stateKeys.add(runStateKey(runId));
         }
         List<Object> states = pipelineGet(stateKeys);
-        if (states == null) {
-            return new RunLitesRead(null, null);
-        }
         Map<String, RunLite> out = new java.util.LinkedHashMap<>();
         List<Integer> missing = new ArrayList<>();
         for (int index = 0; index < runIds.size(); index++) {
@@ -2676,8 +2696,11 @@ public class RunStore {
         for (int index : missing) {
             snapshotKeys.add(runKey(runIds.get(index)));
         }
-        List<Object> snapshots = pipelineGet(snapshotKeys);
-        if (snapshots == null) {
+        List<Object> snapshots;
+        try {
+            snapshots = pipelineGet(snapshotKeys);
+        } catch (IllegalStateException ex) {
+            log.warn("batch run snapshot lite read failed (marking {} missing runs unknown)", missing.size(), ex);
             for (int index : missing) {
                 out.put(runIds.get(index), RunLite.UNKNOWN);
             }
@@ -2725,25 +2748,34 @@ public class RunStore {
      * 一次 pipeline GET（字符串值）。不同键可以在不同槽：管道按槽分派、命令本身单键，
      * 因此 Cluster 安全（不引入 {@code CROSSSLOT}）。
      *
-     * @return 与 {@code keys} 同序的结果；{@code null} = 管道未被执行（替身/包装层）
+     * @return 与 {@code keys} 同序的结果；管道未被执行或执行异常抛 {@link AiStateUnavailableException}，
+     * 回包长度不足抛 {@link IllegalStateException}（不完整，不当作空数据）
      */
     private List<Object> pipelineGet(List<String> keys) {
         if (keys.isEmpty()) {
             return List.of();
         }
+        List<Object> raw;
         try {
-            List<Object> raw = this.redis.executePipelined((RedisCallback<Object>) connection -> {
+            raw = this.redis.executePipelined((RedisCallback<Object>) connection -> {
                 for (String key : keys) {
                     connection.get(key.getBytes(StandardCharsets.UTF_8));
                 }
                 return null;
             });
-            return raw == null || raw.size() < keys.size() ? null : raw;
         } catch (RuntimeException ex) {
-            log.warn(
-                    "batch run status read failed (falling back to per-run reads)", ex);
-            return null;
+            throw new AiStateUnavailableException(
+                    "Batch run status pipeline read failed for " + keys.size() + " keys", ex);
         }
+        if (raw == null) {
+            throw new AiStateUnavailableException(
+                    "Batch run status pipeline returned no result for " + keys.size() + " keys");
+        }
+        if (raw.size() < keys.size()) {
+            throw new IllegalStateException("Batch run status pipeline returned incomplete result: expected="
+                    + keys.size() + " actual=" + raw.size());
+        }
+        return raw;
     }
 
     private static RunLite liteOf(String status) {
@@ -2930,8 +2962,15 @@ public class RunStore {
             if (ObjectUtils.notEqual(runId, value)) {
                 return;
             }
-            Set<ZSetOperations.TypedTuple<String>> ordered = activeRunOrder(sessionId);
-            if (ordered != null) {
+            Set<ZSetOperations.TypedTuple<String>> ordered;
+            try {
+                ordered = activeRunOrder(sessionId);
+            } catch (AiStateUnavailableException ex) {
+                log.warn(
+                        "active run index read failed sessionId={} (falling back to the session run index)", sessionId, ex);
+                ordered = Set.of();
+            }
+            if (CollectionUtils.isNotEmpty(ordered)) {
                 RunSnapshot fallback = newestActive(sessionId, ordered, runId);
                 if (fallback == null) {
                     isSessionCurrentDeletedIfOwned(key, runId);
@@ -4309,11 +4348,15 @@ public class RunStore {
     }
 
     private List<PendingToolCall> readPendings(String runId, boolean lenient) {
-        List<Map<Object, Object>> batch = readPendingHashes(runId);
-        if (batch != null) {
-            return decodePendings(batch.getFirst(), batch.get(1), batch.get(2));
+        List<Map<Object, Object>> batch;
+        try {
+            batch = readPendingHashes(runId);
+        } catch (IllegalStateException ex) {
+            log.warn(
+                    "pipelined pending/marker read failed runId={} (using separate reads)", runId, ex);
+            return readPendingsSeparately(runId, lenient);
         }
-        return readPendingsSeparately(runId, lenient);
+        return decodePendings(batch.getFirst(), batch.get(1), batch.get(2));
     }
 
     private List<PendingToolCall> readPendingsSeparately(String runId, boolean lenient) {
@@ -4335,33 +4378,41 @@ public class RunStore {
 
     private List<Map<Object, Object>> readPendingHashes(String runId) {
         List<String> keys = List.of(pendingKey(runId), reqKey(runId), decidedKey(runId));
+        List<Object> results;
         try {
-            List<Object> results = this.redis.executePipelined((RedisCallback<Object>) connection -> {
+            results = this.redis.executePipelined((RedisCallback<Object>) connection -> {
                 for (String key : keys) {
                     connection.hGetAll(key.getBytes(StandardCharsets.UTF_8));
                 }
                 return null;
             });
-            if (results == null || results.size() < keys.size()) {
-                return null;
-            }
-            List<Map<Object, Object>> out = new ArrayList<>(keys.size());
-            for (int index = 0; index < keys.size(); index++) {
-                if (!(results.get(index) instanceof Map<?, ?> entries)) {
-                    return null;
-                }
-                Map<Object, Object> normalized = new LinkedHashMap<>();
-                for (Map.Entry<?, ?> entry : entries.entrySet()) {
-                    normalized.put(asString(entry.getKey()), asString(entry.getValue()));
-                }
-                out.add(normalized);
-            }
-            return out;
         } catch (RuntimeException ex) {
-            log.warn(
-                    "pipelined pending/marker read failed runId={} (using separate reads)", runId, ex);
-            return null;
+            throw new AiStateUnavailableException(
+                    "Pipelined pending/marker read failed runId=" + runId, ex);
         }
+        if (results == null) {
+            throw new AiStateUnavailableException(
+                    "Pipelined pending/marker read returned no result runId=" + runId);
+        }
+        if (results.size() < keys.size()) {
+            throw new IllegalStateException("Pipelined pending/marker read returned incomplete result runId="
+                    + runId + " expected=" + keys.size() + " actual=" + results.size());
+        }
+        List<Map<Object, Object>> out = new ArrayList<>(keys.size());
+        for (int index = 0; index < keys.size(); index++) {
+            if (!(results.get(index) instanceof Map<?, ?> entries)) {
+                Object entry = results.get(index);
+                throw new IllegalStateException("Pipelined pending/marker read returned non-map entry runId="
+                        + runId + " index=" + index + " type="
+                        + (entry == null ? "null" : entry.getClass().getSimpleName()));
+            }
+            Map<Object, Object> normalized = new LinkedHashMap<>();
+            for (Map.Entry<?, ?> entry : entries.entrySet()) {
+                normalized.put(asString(entry.getKey()), asString(entry.getValue()));
+            }
+            out.add(normalized);
+        }
+        return out;
     }
 
     private List<PendingToolCall> decodePendings(Map<Object, Object> all, Map<Object, Object> markers,
@@ -6263,7 +6314,12 @@ public class RunStore {
                 }
                 long result = 0L;
                 for (ByteRecord record : records) {
-                    result = Math.max(result, businessFrameAtMs(frameFieldOf(record)));
+                    try {
+                        result = Math.max(result, businessFrameAtMs(frameFieldOf(record)));
+                    } catch (IllegalStateException ex) {
+                        log.warn("event log tail record is incomplete runId={} recordId={}; skipping record",
+                                runId, record.getId() == null ? "unknown" : String.valueOf(record.getId().getValue()), ex);
+                    }
                 }
                 return result;
             });
@@ -6280,9 +6336,6 @@ public class RunStore {
      * 一帧的 {@code atMs}；心跳帧返回 0（业务活动锚点必须排除心跳）。
      */
     private long businessFrameAtMs(byte[] raw) {
-        if (raw == null) {
-            return 0L;
-        }
         try {
             JsonNode node = AiJsonUtils.OBJECT_MAPPER.readTree(raw);
             if (HEARTBEAT_TYPE.equals(node.path("type").asText())) {
@@ -6297,15 +6350,20 @@ public class RunStore {
     }
 
     /**
-     * Stream 记录里的 {@code frame} 字段原文（字段缺失返回 null）。
+     * Stream 记录里的 {@code frame} 字段原文；字段缺失或值为空表示记录不完整，抛出 {@link IllegalStateException}。
      */
     private static byte[] frameFieldOf(ByteRecord record) {
+        String recordId = record.getId() == null ? "unknown" : String.valueOf(record.getId().getValue());
         for (Map.Entry<byte[], byte[]> entry : record.getValue().entrySet()) {
             if ("frame".equals(org.apache.commons.codec.binary.StringUtils.newStringUtf8(entry.getKey()))) {
-                return entry.getValue();
+                byte[] frame = entry.getValue();
+                if (frame == null) {
+                    throw new IllegalStateException("Event stream record has a null frame field recordId=" + recordId);
+                }
+                return frame;
             }
         }
-        return null;
+        throw new IllegalStateException("Event stream record is missing the frame field recordId=" + recordId);
     }
 
     /**
