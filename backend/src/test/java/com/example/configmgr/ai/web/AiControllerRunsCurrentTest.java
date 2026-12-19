@@ -10,16 +10,25 @@ import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.session.SessionGate;
+import com.example.configmgr.ai.tenant.RequestContext;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
+import com.example.configmgr.ai.tenant.TenantUser;
+import com.example.configmgr.common.ErrorBodyFactory;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.memory.ChatMemoryRepository;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.support.DefaultListableBeanFactory;
+import org.springframework.context.MessageSource;
+import org.springframework.context.support.ResourceBundleMessageSource;
 import org.springframework.core.env.Environment;
+import org.springframework.http.MediaType;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 
@@ -45,7 +54,9 @@ class AiControllerRunsCurrentTest {
 	private final com.example.configmgr.ai.run.FrameStore frameStore =
 			mock(com.example.configmgr.ai.run.FrameStore.class);
 
-	private final MockMvc mockMvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller()).build();
+	private final AiController controller = controller();
+
+	private final MockMvc mockMvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(this.controller).build();
 
 	@Test
 	void missingSessionIdIsBadRequest() throws Exception {
@@ -243,10 +254,16 @@ class AiControllerRunsCurrentTest {
 	}
 
 	private void seedIndex(String sessionId, String runId, String status, List<PendingToolCall> pendings) {
+		seedIndex(sessionId, runId, status, pendings, null);
+	}
+
+	private void seedIndex(String sessionId, String runId, String status, List<PendingToolCall> pendings,
+			String language) {
 		RunSnapshot snapshot = new RunSnapshot();
 		snapshot.setRunId(runId);
 		snapshot.setSessionId(sessionId);
 		snapshot.setStatus(status);
+		snapshot.setLanguage(language);
 		when(this.runStore.sessionCurrentRunId(sessionId)).thenReturn(runId);
 		when(this.runStore.get(runId)).thenReturn(snapshot);
 		when(this.runStore.pendings(runId)).thenReturn(pendings);
@@ -325,7 +342,35 @@ class AiControllerRunsCurrentTest {
 		mvc.perform(get("/api/ai/runs/current").param("sessionId", "1001"))
 			.andExpect(status().isServiceUnavailable())
 			.andExpect(jsonPath("$.code").value("AI_REDIS_UNAVAILABLE"))
+			.andExpect(jsonPath("$.message").value("AI 服务暂不可用，请稍后重试。"))
 			.andExpect(jsonPath("$.degraded").value(true));
+	}
+
+	@Test
+	void archiveTailFailureUsesEnglishRecordLanguageAgainstChineseRequest() throws Exception {
+		assertArchiveTailFailureMessage(RequestContext.EN, RequestContext.ZH,
+				"The AI service is temporarily unavailable. Please try again later.");
+	}
+
+	@Test
+	void archiveTailFailureUsesChineseRecordLanguageAgainstEnglishRequest() throws Exception {
+		assertArchiveTailFailureMessage(RequestContext.ZH, RequestContext.EN, "AI 服务暂不可用，请稍后重试。");
+	}
+
+	private void assertArchiveTailFailureMessage(String recordLanguage, String requestLanguage, String expectedMessage)
+			throws Exception {
+		org.springframework.test.util.ReflectionTestUtils.setField(this.controller, "errorBodyFactory", errorBodyFactory());
+		seedIndex("1001", "r-1", RunSnapshot.SUSPENDED, List.of(), recordLanguage);
+		when(this.frameStore.lastSeqIfKnown("r-1")).thenReturn(java.util.OptionalLong.empty());
+
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(
+				new TenantUser(1L, 101L), requestLanguage)) {
+			this.mockMvc.perform(get("/api/ai/runs/current").param("sessionId", "1001"))
+				.andExpect(status().isServiceUnavailable())
+				.andExpect(jsonPath("$.code").value("AI_REDIS_UNAVAILABLE"))
+				.andExpect(jsonPath("$.message").value(expectedMessage))
+				.andExpect(jsonPath("$.degraded").value(true));
+		}
 	}
 
 	private static PendingToolCall pending(String toolCallId, String status, String kind) {
@@ -347,6 +392,16 @@ class AiControllerRunsCurrentTest {
 				mock(com.example.configmgr.job.service.JobWatchdog.class));
 		org.springframework.test.util.ReflectionTestUtils.setField(built, "frameStore", this.frameStore);
 		return built;
+	}
+
+	private static ErrorBodyFactory errorBodyFactory() {
+		ResourceBundleMessageSource source = new ResourceBundleMessageSource();
+		source.setBasename("messages");
+		source.setDefaultEncoding(StandardCharsets.UTF_8.name());
+		source.setFallbackToSystemLocale(false);
+		DefaultListableBeanFactory beans = new DefaultListableBeanFactory();
+		beans.registerSingleton(MessageSource.class.getName(), source);
+		return new ErrorBodyFactory(beans.getBeanProvider(MessageSource.class));
 	}
 
 	@SuppressWarnings("unchecked")

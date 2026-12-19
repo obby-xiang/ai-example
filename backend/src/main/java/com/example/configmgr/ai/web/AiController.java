@@ -1409,8 +1409,8 @@ public class AiController {
             return early;
         }
         if (this.frameStore.lastSeqIfKnown(runId).isEmpty()) {
-            Map<String, Object> body = new LinkedHashMap<>(errorBody(ErrorCodes.AI_REDIS_UNAVAILABLE,
-                    "AI 服务暂不可用，请稍后重试。"));
+            Map<String, Object> body = new LinkedHashMap<>(errorBodyForSnapshot(ErrorCodes.AI_REDIS_UNAVAILABLE,
+                    "AI 服务暂不可用，请稍后重试。", snapshot));
             body.put("degraded", true);
             return json(HttpStatus.SERVICE_UNAVAILABLE, body);
         }
@@ -1576,8 +1576,8 @@ public class AiController {
         FrameStore frames = this.frameStore;
         OptionalLong last = frames.lastSeqIfKnown(runId);
         if (last.isEmpty()) {
-            Map<String, Object> body = new LinkedHashMap<>(errorBody(ErrorCodes.AI_REDIS_UNAVAILABLE,
-                    "AI 服务暂不可用，请稍后重试。"));
+            Map<String, Object> body = new LinkedHashMap<>(errorBodyForSnapshot(ErrorCodes.AI_REDIS_UNAVAILABLE,
+                    "AI 服务暂不可用，请稍后重试。", snapshot));
             body.put("degraded", true);
             return json(HttpStatus.SERVICE_UNAVAILABLE, body);
         }
@@ -2356,7 +2356,7 @@ public class AiController {
         body.put("unresolvedExternal", projection.unresolvedExternal());
         body.put("awaitingExternal",
                 RunSnapshot.SUSPENDED.equals(snapshot.getStatus()) && CollectionUtils.isNotEmpty(projection.unresolvedExternal()));
-        return currentRunArchiveResponse(runId, body);
+        return currentRunArchiveResponse(runId, body, snapshot);
     }
 
     private PendingEntriesProjection pendingEntriesProjection(String runId, RunSnapshot snapshot) {
@@ -2415,11 +2415,11 @@ public class AiController {
         return entry;
     }
 
-    private ResponseEntity<?> currentRunArchiveResponse(String runId, Map<String, Object> body) {
+    private ResponseEntity<?> currentRunArchiveResponse(String runId, Map<String, Object> body, RunSnapshot snapshot) {
         Long maxSeq = archiveMaxSeq(runId);
         if (maxSeq == null) {
-            Map<String, Object> error = new LinkedHashMap<>(errorBody(ErrorCodes.AI_REDIS_UNAVAILABLE,
-                    "AI 服务暂不可用，请稍后重试。"));
+            Map<String, Object> error = new LinkedHashMap<>(errorBodyForSnapshot(ErrorCodes.AI_REDIS_UNAVAILABLE,
+                    "AI 服务暂不可用，请稍后重试。", snapshot));
             error.put("degraded", true);
             return json(HttpStatus.SERVICE_UNAVAILABLE, error);
         }
@@ -2518,9 +2518,21 @@ public class AiController {
         return Map.of("code", code, "message", localize(code, fallbackMessage));
     }
 
+    /**
+     * 已读记录后的错误体：快照存在时按记录语言生成，缺失才回落当前有效语言/ZH。
+     */
+    private Map<String, Object> errorBodyForSnapshot(String code, String fallbackMessage, RunSnapshot snapshot) {
+        String language = snapshot == null ? RequestContextUtils.currentLocale() : snapshot.getLanguage();
+        return Map.of("code", code, "message", localize(code, fallbackMessage, language));
+    }
+
     private String localize(String code, String fallbackMessage) {
+        return localize(code, fallbackMessage, RequestContextUtils.currentLocale());
+    }
+
+    private String localize(String code, String fallbackMessage, String language) {
         return this.errorBodyFactory == null ? fallbackMessage
-                : this.errorBodyFactory.message(code, fallbackMessage, RequestContextUtils.currentLocale());
+                : this.errorBodyFactory.message(code, fallbackMessage, language);
     }
 
     /**

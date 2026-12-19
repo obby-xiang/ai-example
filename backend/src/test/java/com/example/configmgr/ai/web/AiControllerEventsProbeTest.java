@@ -12,7 +12,9 @@ import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SseChatEmitter;
 import com.example.configmgr.ai.session.SessionGate;
+import com.example.configmgr.ai.tenant.RequestContext;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
+import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.common.AiStateUnavailableException;
 import com.example.configmgr.common.ErrorBodyFactory;
 import com.example.configmgr.common.ErrorCodes;
@@ -25,6 +27,9 @@ import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.memory.ChatMemoryRepository;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.support.DefaultListableBeanFactory;
+import org.springframework.context.MessageSource;
+import org.springframework.context.support.ResourceBundleMessageSource;
 import org.springframework.core.env.Environment;
 import org.springframework.http.MediaType;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
@@ -32,6 +37,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.OptionalLong;
@@ -95,21 +101,23 @@ class AiControllerEventsProbeTest {
 
 	private final SseChatEmitter emitter = mock(SseChatEmitter.class);
 
+	private AiController controller;
+
 	private MockMvc mvc;
 
 	private RequestContextUtils.SafeCloseable identityScope;
 
 	@BeforeEach
 	void setUp() {
-		AiController controller = new AiController(mock(AiAvailability.class), provider(), provider(), provider(),
+		this.controller = new AiController(mock(AiAvailability.class), provider(), provider(), provider(),
 				mock(ChatMemory.class), mock(SessionGate.class),
 				mock(ConfirmGate.class), this.store, this.registry, this.cancellations,
 				mock(RedisAvailability.class), mock(ThreadPoolTaskExecutor.class), new AiProperties(),
 				mock(Environment.class), mock(JobWatchdog.class));
-		ReflectionTestUtils.setField(controller, "frameStore", this.frameStore);
+		ReflectionTestUtils.setField(this.controller, "frameStore", this.frameStore);
 		when(this.registry.of(anyString())).thenReturn(this.emitter);
 		when(this.cancellations.cancelState(anyString())).thenReturn(CancellationRegistry.CancelState.NOT_CANCELLED);
-		this.mvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller)
+		this.mvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(this.controller)
 			.setControllerAdvice(new GlobalExceptionHandler(new ErrorBodyFactory(provider())))
 			.build();
 		this.identityScope = RequestContextUtils.useContext(TENANT_ID, USER_ID);
@@ -184,7 +192,70 @@ class AiControllerEventsProbeTest {
 			.accept(MediaType.APPLICATION_JSON))
 			.andExpect(status().isServiceUnavailable())
 			.andExpect(jsonPath("$.code").value(ErrorCodes.AI_REDIS_UNAVAILABLE))
+			.andExpect(jsonPath("$.message").value("AI 服务暂不可用，请稍后重试。"))
 			.andExpect(jsonPath("$.degraded").value(true));
+
+		assertNoSubscriptionSideEffects();
+	}
+
+	@Test
+	void probeArchiveTailFailureUsesEnglishRecordLanguageAgainstChineseRequest() throws Exception {
+		ReflectionTestUtils.setField(this.controller, "errorBodyFactory", errorBodyFactory());
+		when(this.store.get(RUN_ID)).thenReturn(snapshot(RunSnapshot.RUNNING, RequestContext.EN));
+		when(this.frameStore.lastSeqIfKnown(RUN_ID)).thenReturn(OptionalLong.empty());
+
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(
+				new TenantUser(TENANT_ID, USER_ID), RequestContext.ZH)) {
+			this.mvc.perform(get("/api/ai/events/{runId}", RUN_ID).param("probe", "1")
+				.accept(MediaType.APPLICATION_JSON))
+				.andExpect(status().isServiceUnavailable())
+				.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+				.andExpect(jsonPath("$.code").value(ErrorCodes.AI_REDIS_UNAVAILABLE))
+				.andExpect(jsonPath("$.message").value(
+					"The AI service is temporarily unavailable. Please try again later."))
+				.andExpect(jsonPath("$.degraded").value(true));
+		}
+
+		assertNoSubscriptionSideEffects();
+	}
+
+	@Test
+	void probeArchiveTailFailureUsesChineseRecordLanguageAgainstEnglishRequest() throws Exception {
+		ReflectionTestUtils.setField(this.controller, "errorBodyFactory", errorBodyFactory());
+		when(this.store.get(RUN_ID)).thenReturn(snapshot(RunSnapshot.RUNNING, RequestContext.ZH));
+		when(this.frameStore.lastSeqIfKnown(RUN_ID)).thenReturn(OptionalLong.empty());
+
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(
+				new TenantUser(TENANT_ID, USER_ID), RequestContext.EN)) {
+			this.mvc.perform(get("/api/ai/events/{runId}", RUN_ID).param("probe", "1")
+				.accept(MediaType.APPLICATION_JSON))
+				.andExpect(status().isServiceUnavailable())
+				.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+				.andExpect(jsonPath("$.code").value(ErrorCodes.AI_REDIS_UNAVAILABLE))
+				.andExpect(jsonPath("$.message").value("AI 服务暂不可用，请稍后重试。"))
+				.andExpect(jsonPath("$.degraded").value(true));
+		}
+
+		assertNoSubscriptionSideEffects();
+	}
+
+	@Test
+	void probeArchiveTailFailureWithoutSnapshotUsesCurrentRequestLanguage() throws Exception {
+		ReflectionTestUtils.setField(this.controller, "errorBodyFactory", errorBodyFactory());
+		when(this.store.get(RUN_ID)).thenReturn(null);
+		when(this.frameStore.lastSeqIfKnown(RUN_ID)).thenReturn(OptionalLong.empty());
+
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(
+				new TenantUser(TENANT_ID, USER_ID), RequestContext.EN)) {
+			this.mvc.perform(get("/api/ai/events/{runId}", RUN_ID).param("probe", "1")
+				.accept(MediaType.APPLICATION_JSON))
+				.andExpect(status().isServiceUnavailable())
+				.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+				.andExpect(jsonPath("$.code").value(ErrorCodes.AI_REDIS_UNAVAILABLE))
+				.andExpect(jsonPath("$.message").value(
+					"The AI service is temporarily unavailable. Please try again later."))
+				.andExpect(jsonPath("$.degraded").value(true));
+		}
 
 		assertNoSubscriptionSideEffects();
 	}
@@ -252,13 +323,28 @@ class AiControllerEventsProbeTest {
 	}
 
 	private static RunSnapshot snapshot(String status) {
+		return snapshot(status, null);
+	}
+
+	private static RunSnapshot snapshot(String status, String language) {
 		RunSnapshot snapshot = new RunSnapshot();
 		snapshot.setRunId(RUN_ID);
 		snapshot.setSessionId(SESSION_ID);
 		snapshot.setTenantId(TENANT_ID);
 		snapshot.setUserId(USER_ID);
 		snapshot.setStatus(status);
+		snapshot.setLanguage(language);
 		return snapshot;
+	}
+
+	private static ErrorBodyFactory errorBodyFactory() {
+		ResourceBundleMessageSource source = new ResourceBundleMessageSource();
+		source.setBasename("messages");
+		source.setDefaultEncoding(StandardCharsets.UTF_8.name());
+		source.setFallbackToSystemLocale(false);
+		DefaultListableBeanFactory beans = new DefaultListableBeanFactory();
+		beans.registerSingleton(MessageSource.class.getName(), source);
+		return new ErrorBodyFactory(beans.getBeanProvider(MessageSource.class));
 	}
 
 	private static Map<String, Object> startFrame(long atMs) {
