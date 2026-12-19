@@ -68,12 +68,12 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * 国际化最终验收 §10 缺口 D 与 V4 系统恢复默认 ZH：
+ * 国际化最终验收 §10 缺口 D 与批次 B1 记录语言：
  * - 手工 HTTP {@code scan(true)} 为 REQUEST_INLINE：即使配置共享队列也在请求线程直接执行真实
- *   ResumeService 路径，保留请求语言并返回真实结局，不伪装 QUEUED；首次 LEASE_HELD 后仍可安排
- *   STARTUP_FOLLOW_UP 系统后续。
- * - 自动启动私有扫描与运行期 {@code sweep()} 为 SYSTEM_QUEUE：即使池线程预置 EN，直接恢复与
- *   park 到期补偿仍固定 ZH。
+ *   ResumeService 路径，保留请求语言并返回真实结局，不伪装 QUEUED；同一 run 的权威语言由
+ *   ResumeService 记录语言决定，新请求头不覆盖旧 run。
+ * - 自动启动私有扫描与运行期 {@code sweep()} 不再强设 ZH 外层作用域；扫描与恢复准备由记录语言
+ *   决定，池线程预置语言不覆盖。
  */
 class StartupResumeLanguageDefaultTest {
 
@@ -217,7 +217,7 @@ class StartupResumeLanguageDefaultTest {
     }
 
     @Test
-    void autoStartupPrivateScanDirectResumeDefaultsToZhOnPreloadedEnglishThread() throws Exception {
+    void autoStartupPrivateScanNoLongerForcesZhOnPreloadedEnglishThread() throws Exception {
         ResumeService service = mock(ResumeService.class);
         RunStore store = mock(RunStore.class);
         when(store.instanceId()).thenReturn("inst-a");
@@ -238,7 +238,8 @@ class StartupResumeLanguageDefaultTest {
 
         assertThat((List<?>) lastScan.get("resumed")).as("自动启动私有扫描应走系统队列/直接恢复路径").hasSize(1);
         assertThat(entries).singleElement().satisfies(entry -> {
-            assertThat(entry.language()).as("自动启动私有链即使池线程预置 EN 也固定 ZH").isEqualTo(RequestContext.ZH);
+            assertThat(entry.language()).as("自动启动扫描不再强设外层 ZH，入口继承池线程 EN；权威语言由记录决定")
+                    .isEqualTo(RequestContext.EN);
             assertThat(entry.identity()).isEqualTo(RECORD_IDENTITY);
         });
     }
@@ -270,7 +271,7 @@ class StartupResumeLanguageDefaultTest {
     }
 
     @Test
-    void runtimeSweepDirectResumeDefaultsToZhOnPreloadedEnglishThread() throws Exception {
+    void runtimeSweepNoLongerForcesZhOnPreloadedEnglishThread() throws Exception {
         ResumeService service = mock(ResumeService.class);
         RunStore store = mock(RunStore.class);
         when(store.instanceId()).thenReturn("inst-a");
@@ -288,7 +289,8 @@ class StartupResumeLanguageDefaultTest {
 
         assertThat((List<?>) report.get("resumed")).hasSize(1);
         assertThat(entries).singleElement().satisfies(entry -> {
-            assertThat(entry.language()).as("运行期 sweep 直接恢复固定 ZH，不继承池线程 EN").isEqualTo(RequestContext.ZH);
+            assertThat(entry.language()).as("运行期 sweep 不再强设外层 ZH，入口继承池线程 EN；权威语言由记录决定")
+                    .isEqualTo(RequestContext.EN);
             assertThat(entry.identity()).isEqualTo(RECORD_IDENTITY);
         });
     }
@@ -315,7 +317,7 @@ class StartupResumeLanguageDefaultTest {
     }
 
     @Test
-    void autoStartupParkExpiryCompensationInheritsZhOnPreloadedEnglishThread() throws Exception {
+    void autoStartupParkExpiryCompensationNoLongerForcesZhOnPreloadedEnglishThread() throws Exception {
         ParkCompensationHarness harness = new ParkCompensationHarness();
         harness.runnerMockStore(candidate(RUN_ID, RunSnapshot.SUSPENDED, System.currentTimeMillis()),
                 List.of(recoveryCandidate()));
@@ -323,16 +325,16 @@ class StartupResumeLanguageDefaultTest {
             ReflectionTestUtils.invokeMethod(harness.runner, "startupScan");
             return null;
         });
-        harness.assertCompensationInZh();
+        harness.assertCompensationInEn();
     }
 
     @Test
-    void runtimeSweepParkExpiryCompensationInheritsZhOnPreloadedEnglishThread() throws Exception {
+    void runtimeSweepParkExpiryCompensationNoLongerForcesZhOnPreloadedEnglishThread() throws Exception {
         ParkCompensationHarness harness = new ParkCompensationHarness();
         harness.runnerMockStore(candidate(RUN_ID, RunSnapshot.SUSPENDED, System.currentTimeMillis()), List.of());
         Map<String, Object> report = runOnPreloadedEnglishThread(harness.runner::sweep);
         assertThat((List<?>) report.get("expired")).as("运行期 sweep 直接 park 到期补偿已执行").hasSize(1);
-        harness.assertCompensationInZh();
+        harness.assertCompensationInEn();
     }
 
     @Test
@@ -422,7 +424,8 @@ class StartupResumeLanguageDefaultTest {
         assertThat(List.of(itemA.get("userId"), itemB.get("userId"))).containsOnly(USER_ID);
         List<ResumeEntry> initialEntries = new ArrayList<>(entries);
         assertThat(initialEntries).hasSize(2).allSatisfy(entry -> {
-            assertThat(entry.language()).as("REQUEST_INLINE 保留请求 EN").isEqualTo(RequestContext.EN);
+            assertThat(entry.language()).as("REQUEST_INLINE 入口调用仍处于请求线程 EN 上下文")
+                    .isEqualTo(RequestContext.EN);
             assertThat(entry.identity()).isEqualTo(RECORD_IDENTITY);
         });
         assertThat(offerIfAbsentCalls.get()).as("首次手工恢复不进入系统 offerIfAbsent").isZero();
@@ -444,7 +447,8 @@ class StartupResumeLanguageDefaultTest {
             assertThat(RequestContextUtils.currentOrNull()).isEqualTo(RECORD_IDENTITY);
         }
         assertThat(driveCount.get()).as("两个实例并发 REQUEST_INLINE 只允许一次真实 driveResumed").isEqualTo(1);
-        assertThat(driveLanguage.get()).isEqualTo(RequestContext.EN);
+        assertThat(driveLanguage.get()).as("驱动实际消费必须使用快照记录语言 ZH，而不是请求线程 EN")
+                .isEqualTo(RequestContext.ZH);
         assertThat(storeA.get(RUN_ID, TENANT_ID, USER_ID).getStatus()).isEqualTo(RunSnapshot.DONE);
 
         Map<String, Object> terminalReport;
@@ -677,6 +681,69 @@ class StartupResumeLanguageDefaultTest {
         assertThat(storeA.instanceId()).isNotEqualTo(storeB.instanceId());
     }
 
+    @Test
+    void autoStartupScanResumesEnglishRecordInEnglishOnPreloadedChineseThread() throws Exception {
+        FakeLeaseRedis fake = new FakeLeaseRedis();
+        RunStore store = new RunStore(fake.redis, this.properties);
+        seedSuspendedRun(fake, store, RUN_ID, SESSION_ID, RequestContext.EN);
+
+        AtomicInteger driveCount = new AtomicInteger();
+        AtomicReference<String> driveLanguage = new AtomicReference<>();
+        ResilientChatService chat = driveRecordingChatMock(store, driveCount, driveLanguage);
+        RunRegistry registry = mock(RunRegistry.class);
+        when(registry.of(RUN_ID)).thenReturn(mock(SseChatEmitter.class));
+        ThreadPoolTaskExecutor executor = mock(ThreadPoolTaskExecutor.class);
+        doAnswer(invocation -> {
+            invocation.getArgument(0, Runnable.class).run();
+            return null;
+        }).when(executor).execute(any(Runnable.class));
+        CancellationRegistry cancellations = mock(CancellationRegistry.class);
+        when(cancellations.cancelState(anyString())).thenReturn(CancellationRegistry.CancelState.NOT_CANCELLED);
+        ResumeService service = new ResumeService(store, registry, this.codec, chat, mock(SpToolCallingManager.class),
+                executor, this.properties, cancellations, new ToolResultLimiter(this.properties));
+        StartupResumeRunner runner = new StartupResumeRunner(service, store, this.properties, alwaysAvailable());
+
+        runOnPreloadedThread(RequestContext.ZH, () -> {
+            ReflectionTestUtils.invokeMethod(runner, "startupScan");
+            return null;
+        });
+
+        assertThat(driveCount.get()).as("自动启动扫描必须驱动一次").isEqualTo(1);
+        assertThat(driveLanguage.get()).as("EN 记录在预置 ZH 线程上恢复必须使用记录语言 EN")
+                .isEqualTo(RequestContext.EN);
+        assertThat(store.get(RUN_ID, TENANT_ID, USER_ID).getStatus()).isEqualTo(RunSnapshot.DONE);
+    }
+
+    @Test
+    void runtimeSweepResumesChineseRecordInChineseOnPreloadedEnglishThread() throws Exception {
+        FakeLeaseRedis fake = new FakeLeaseRedis();
+        RunStore store = new RunStore(fake.redis, this.properties);
+        seedSuspendedRun(fake, store, RUN_ID, SESSION_ID, RequestContext.ZH);
+
+        AtomicInteger driveCount = new AtomicInteger();
+        AtomicReference<String> driveLanguage = new AtomicReference<>();
+        ResilientChatService chat = driveRecordingChatMock(store, driveCount, driveLanguage);
+        RunRegistry registry = mock(RunRegistry.class);
+        when(registry.of(RUN_ID)).thenReturn(mock(SseChatEmitter.class));
+        ThreadPoolTaskExecutor executor = mock(ThreadPoolTaskExecutor.class);
+        doAnswer(invocation -> {
+            invocation.getArgument(0, Runnable.class).run();
+            return null;
+        }).when(executor).execute(any(Runnable.class));
+        CancellationRegistry cancellations = mock(CancellationRegistry.class);
+        when(cancellations.cancelState(anyString())).thenReturn(CancellationRegistry.CancelState.NOT_CANCELLED);
+        ResumeService service = new ResumeService(store, registry, this.codec, chat, mock(SpToolCallingManager.class),
+                executor, this.properties, cancellations, new ToolResultLimiter(this.properties));
+        StartupResumeRunner runner = new StartupResumeRunner(service, store, this.properties, alwaysAvailable());
+
+        runOnPreloadedEnglishThread(runner::sweep);
+
+        assertThat(driveCount.get()).as("运行期 sweep 必须驱动一次").isEqualTo(1);
+        assertThat(driveLanguage.get()).as("ZH 记录在预置 EN 线程上恢复必须使用记录语言 ZH")
+                .isEqualTo(RequestContext.ZH);
+        assertThat(store.get(RUN_ID, TENANT_ID, USER_ID).getStatus()).isEqualTo(RunSnapshot.DONE);
+    }
+
     private void assertSingleResumedRealOutcome(Map<String, Object> report) {
         assertThat((List<?>) report.get("resumed")).singleElement().satisfies(item -> {
             Map<String, Object> entry = asMap(item);
@@ -693,8 +760,13 @@ class StartupResumeLanguageDefaultTest {
 
     private long seedSuspendedRun(FakeLeaseRedis fake, RunStore store, String runId, String sessionId)
             throws Exception {
+        return seedSuspendedRun(fake, store, runId, sessionId, RequestContext.ZH);
+    }
+
+    private long seedSuspendedRun(FakeLeaseRedis fake, RunStore store, String runId, String sessionId,
+                                  String language) throws Exception {
         try (RequestContextUtils.SafeCloseable ignored =
-                     RequestContextUtils.useContext(RECORD_IDENTITY, RequestContext.ZH)) {
+                     RequestContextUtils.useContext(RECORD_IDENTITY, language)) {
             store.create(runId, sessionId, AiContext.empty(),
                     List.of(), this.codec, null, "test-model",
                     new RunSnapshot.FrozenParams(null, null, 4096, false), null, "恢复扫描",
@@ -703,7 +775,7 @@ class StartupResumeLanguageDefaultTest {
             assertThat(snapshot).isNotNull();
             snapshot.setStatus(RunSnapshot.SUSPENDED);
             snapshot.setMessageJson(this.codec.serializeAll(List.of(
-                    new SystemMessage("当前 UI locale：EN"), new UserMessage("continue"))));
+                    new SystemMessage("当前 UI locale：" + language), new UserMessage("continue"))));
             store.save(snapshot);
             snapshot.setUpdatedAtMs(AGED_AT_MS);
             fake.strings.put(store.runKey(runId), AiJsonUtils.OBJECT_MAPPER.writeValueAsString(snapshot));
@@ -744,6 +816,10 @@ class StartupResumeLanguageDefaultTest {
     }
 
     private static <T> T runOnPreloadedEnglishThread(CheckedSupplier<T> action) throws Exception {
+        return runOnPreloadedThread(RequestContext.EN, action);
+    }
+
+    private static <T> T runOnPreloadedThread(String language, CheckedSupplier<T> action) throws Exception {
         AtomicReference<T> result = new AtomicReference<>();
         AtomicReference<Throwable> failure = new AtomicReference<>();
         CountDownLatch done = new CountDownLatch(1);
@@ -751,10 +827,10 @@ class StartupResumeLanguageDefaultTest {
             rawHolder().remove();
             LocaleContextHolder.resetLocaleContext();
             try (RequestContextUtils.SafeCloseable preloaded =
-                         RequestContextUtils.useContext((TenantUser) null, RequestContext.EN)) {
+                         RequestContextUtils.useContext((TenantUser) null, language)) {
                 result.set(action.get());
-                assertThat(RequestContextUtils.currentLocale()).as("系统入口作用域结束后恢复池线程预置 EN")
-                        .isEqualTo(RequestContext.EN);
+                assertThat(RequestContextUtils.currentLocale()).as("系统入口作用域结束后恢复池线程预置语言")
+                        .isEqualTo(language);
             }
             catch (Throwable ex) {
                 failure.set(ex);
@@ -762,7 +838,7 @@ class StartupResumeLanguageDefaultTest {
             finally {
                 done.countDown();
             }
-        }, "startup-resume-pool-preloaded-english");
+        }, "startup-resume-pool-preloaded-" + language.toLowerCase(java.util.Locale.ROOT));
         thread.start();
         assertThat(done.await(10, TimeUnit.SECONDS)).isTrue();
         thread.join(2_000L);
@@ -815,6 +891,7 @@ class StartupResumeLanguageDefaultTest {
                 snapshot.setTenantId(TENANT_ID);
                 snapshot.setUserId(USER_ID);
                 snapshot.setStatus(RunSnapshot.SUSPENDED);
+                snapshot.setLanguage(RequestContext.EN);
                 snapshot.setContext(AiContext.empty().toMap());
                 this.gateStore.save(snapshot);
                 PendingToolCall pending = new PendingToolCall();
@@ -869,11 +946,11 @@ class StartupResumeLanguageDefaultTest {
                     .thenReturn(List.of(candidate));
         }
 
-        private void assertCompensationInZh() {
+        private void assertCompensationInEn() {
             assertThat(this.resumeCalls.get()).as("park 到期补偿只触发一次真实续跑请求").isEqualTo(1);
-            assertThat(this.triggerSubmissionLanguage.get()).as("park 补偿触发的执行器提交继承系统 ZH")
-                    .isEqualTo(RequestContext.ZH);
-            assertThat(this.resumeLanguage.get()).as("park 补偿触发的准备/驱动继承系统 ZH").isEqualTo(RequestContext.ZH);
+            assertThat(this.triggerSubmissionLanguage.get()).as("park 补偿不再被扫描外层强设 ZH，保留池线程 EN")
+                    .isEqualTo(RequestContext.EN);
+            assertThat(this.resumeLanguage.get()).as("park 补偿触发的准备/驱动保留池线程 EN").isEqualTo(RequestContext.EN);
             assertThat(this.resumeIdentity.get()).isEqualTo(RECORD_IDENTITY);
         }
     }

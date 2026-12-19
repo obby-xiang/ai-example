@@ -1,13 +1,17 @@
 package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.gate.SpToolCallingManager;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
+import com.example.configmgr.ai.tenant.RequestContext;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.ai.tool.AiContext;
+import com.example.configmgr.ai.tool.ToolResultLimiter;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 
 import java.time.Duration;
 import java.util.ArrayList;
@@ -18,11 +22,13 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -57,7 +63,7 @@ class CancelledRunFinalizerIdentityTest {
 
 	@Test
 	void handOffAndItsRetryRunCancelFinalizeUnderTheRecordIdentity() throws Exception {
-		seedSuspendedRun();
+		seedSuspendedRun(RequestContext.ZH);
 		ResumeService resumeService = mock(ResumeService.class);
 		List<TenantUser> observed = new CopyOnWriteArrayList<>();
 		// 第一次让收尾"这拍没落定"（触发有界重试），第二次成功 —— 两条路径都必须看到记录身份。
@@ -107,6 +113,56 @@ class CancelledRunFinalizerIdentityTest {
 		assertThat(RequestContextUtils.currentOrNull()).as("重试结束不得在执行线程残留身份").isNull();
 	}
 
+	@Test
+	void firstAttemptAndSchedulerRetryCancelFinalizeUseRecordLanguageAndRestoreThreadLanguage() throws Exception {
+		seedSuspendedRun(RequestContext.EN);
+		ResilientChatService chat = mock(ResilientChatService.class);
+		AtomicInteger archivedCalls = new AtomicInteger();
+		when(chat.isTerminalCancelArchived(RUN_ID)).thenAnswer(invocation -> archivedCalls.getAndIncrement() >= 3);
+		List<String> consumedLanguages = new CopyOnWriteArrayList<>();
+		doAnswer(invocation -> {
+			consumedLanguages.add(RequestContextUtils.currentLocale());
+			return null;
+		}).when(chat).cancelParked(RUN_ID);
+		CancellationRegistry cancellations = mock(CancellationRegistry.class);
+		when(cancellations.cancelState(RUN_ID)).thenReturn(CancellationRegistry.CancelState.CANCELLED);
+		ResumeService realService = new ResumeService(this.store, mock(RunRegistry.class), this.codec, chat,
+				mock(SpToolCallingManager.class), mock(ThreadPoolTaskExecutor.class), this.properties, cancellations,
+				new ToolResultLimiter(this.properties));
+		@SuppressWarnings("unchecked")
+		ObjectProvider<ResumeService> provider = mock(ObjectProvider.class);
+		when(provider.getIfAvailable()).thenReturn(realService);
+		List<Runnable> scheduled = new ArrayList<>();
+		ScheduledExecutorService retryExecutor = mock(ScheduledExecutorService.class);
+		when(retryExecutor.schedule(any(Runnable.class), anyLong(), any(TimeUnit.class))).thenAnswer(invocation -> {
+			scheduled.add(invocation.getArgument(0));
+			return mock(ScheduledFuture.class);
+		});
+		CancelledRunFinalizer finalizer = new CancelledRunFinalizer(provider, Runnable::run, this.properties,
+				retryExecutor);
+
+		boolean handed;
+		try (RequestContextUtils.SafeCloseable ignored =
+				RequestContextUtils.useContext(RECORD_IDENTITY, RequestContext.EN)) {
+			handed = finalizer.isHandedOff(RUN_ID, CancelledRunFinalizer.CAUSE_PARK_EXIT);
+			assertThat(RequestContextUtils.currentLocale()).as("首次线程结束恢复旧上下文 EN").isEqualTo(RequestContext.EN);
+		}
+		assertThat(handed).isTrue();
+		assertThat(scheduled).as("首次未落定 ⇒ 排一次有界重试").hasSize(1);
+		assertThat(consumedLanguages).as("首次消费必须使用记录语言 EN").containsExactly(RequestContext.EN);
+
+		try (RequestContextUtils.SafeCloseable ignored =
+				RequestContextUtils.useContext(RECORD_IDENTITY, RequestContext.ZH)) {
+			scheduled.getFirst().run();
+			assertThat(RequestContextUtils.currentLocale()).as("scheduler 线程结束恢复旧上下文 ZH")
+					.isEqualTo(RequestContext.ZH);
+		}
+
+		assertThat(consumedLanguages).as("首次与 scheduler 重试在相反线程语言下都必须使用记录语言 EN")
+				.hasSize(2).containsOnly(RequestContext.EN);
+		assertThat(RequestContextUtils.currentOrNull()).as("重试结束不得残留身份").isNull();
+	}
+
 	private boolean awaitAttempt(List<TenantUser> observed) throws InterruptedException {
 		return awaitSize(observed, 1);
 	}
@@ -122,13 +178,13 @@ class CancelledRunFinalizerIdentityTest {
 		return false;
 	}
 
-	private void seedSuspendedRun() {
-		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(RECORD_IDENTITY.tenantId(),
-				RECORD_IDENTITY.userId())) {
+	private void seedSuspendedRun(String language) {
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(RECORD_IDENTITY, language)) {
 			this.store.create(RUN_ID, SESSION_ID, AiContext.empty(), List.of(), this.codec, 1L, "test-model",
 					new RunSnapshot.FrozenParams(null, null, 4096, false), "client-finalize", "请求文本", 1_000L);
 			RunSnapshot snapshot = this.store.get(RUN_ID);
 			snapshot.setStatus(RunSnapshot.SUSPENDED);
+			snapshot.setLanguage(language);
 			this.store.save(snapshot);
 		}
 	}

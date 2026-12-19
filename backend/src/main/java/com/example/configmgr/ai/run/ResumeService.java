@@ -64,6 +64,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
 /**
@@ -158,6 +159,15 @@ public class ResumeService {
      */
     public static final String PROVIDER_GONE_MESSAGE_EN = "The model endpoint this turn used has been removed or disabled, "
             + "so it cannot be resumed with the same model. Please send a new message.";
+
+    /**
+     * {@code SESSION_BUSY} 的用户面短句（按记录语言选中文/en）。
+     */
+    private static final String SESSION_BUSY_MESSAGE_ZH = "该会话当前有另一轮在跑（park 期间用户又发起了一轮）；"
+            + "本轮决策已落库，稍后自动重试续跑。";
+
+    private static final String SESSION_BUSY_MESSAGE_EN = "Another turn is running in this session (a new turn was started while "
+            + "this one was waiting); this turn's decision has been saved and will be retried automatically.";
 
     /**
      * 接管改判"<b>重挂租约</b>"的 body 键（{@code true} = 本次没有新起驱动）。
@@ -1342,7 +1352,9 @@ public class ResumeService {
             state.body.put("reason", "ALREADY_DONE");
             return new ResumeResult(Outcome.ALREADY_DONE, state.body);
         }
-        state.identityScope = RunContextScope.open(state.snapshot.getTenantId(), state.snapshot.getUserId());
+        state.identityScope = RunContextScope.open(
+                new TenantUser(state.snapshot.getTenantId(), state.snapshot.getUserId()),
+                state.snapshot.getLanguage());
         AiTrace.bind(state.runId, state.sessionId);
         AiTrace.markResumeReason(state.resumeReason);
         try {
@@ -1581,8 +1593,8 @@ public class ResumeService {
             state.body.put("resumed", false);
             state.body.put("reason", "SESSION_BUSY");
             state.body.put("heldBy", busy.runId());
-            state.body.put("message", "该会话当前有另一轮在跑（park 期间用户又发起了一轮）；"
-                    + "本轮决策已落库，稍后自动重试续跑。");
+            state.body.put("message", ReplyLanguage.of(RequestContextUtils.currentLocale()).isEnglish()
+                    ? SESSION_BUSY_MESSAGE_EN : SESSION_BUSY_MESSAGE_ZH);
             log.info("resume deferred: session gate held by another run runId={} heldBy={} (decision stored; dispatcher retries bounded)",
                     state.runId, busy.runId());
             return new ResumeResult(Outcome.SESSION_BUSY, state.body);
@@ -2024,8 +2036,8 @@ public class ResumeService {
             this.chatService.driveResumed(state.runId, state.sessionId, handoffContext, resumeHistory, out);
         } catch (Exception ex) {
             log.error("resume uncaught exception runId={}", state.runId, ex);
-            markDriveFailure(state.snapshot, ex, () -> emitFailureErrorUnlessArchived(out, ErrorCodes.AI_RESUME_FAILED,
-                    resumeFailedMessage()));
+            markDriveFailure(state.snapshot, ex, message ->
+                    emitFailureErrorUnlessArchived(out, ErrorCodes.AI_RESUME_FAILED, message));
         } finally {
             removeResumedMutexQuietly(state);
             closeResumedRegistryQuietly(state);
@@ -2405,10 +2417,10 @@ public class ResumeService {
      *
      * @param emitError 失败终帧的发送动作（在监视器内执行；调用方按旧口径决定是否发）
      */
-    private void markDriveFailure(RunSnapshot snapshot, Exception ex, Runnable emitError) {
+    private void markDriveFailure(RunSnapshot snapshot, Exception ex, Consumer<String> emitError) {
         if (snapshot == null || snapshot.getRunId() == null) {
             if (emitError != null) {
-                emitError.run();
+                emitError.accept(failureMessageFor(ex));
             }
             return;
         }
@@ -2423,7 +2435,10 @@ public class ResumeService {
         }
     }
 
-    private void markDriveFailureLocked(RunSnapshot snapshot, Exception ex, Runnable emitError) {
+    private void markDriveFailureLocked(RunSnapshot snapshot, Exception ex, Consumer<String> emitError) {
+        boolean providerGone = ex instanceof ProviderGoneException;
+        String failureCode = providerGone ? ErrorCodes.AI_PROVIDER_GONE : ErrorCodes.AI_RESUME_FAILED;
+        String failureMessage = failureMessageFor(ex);
         try {
             RunSnapshot latest = this.store.get(snapshot.getRunId());
             RunSnapshot target = ObjectUtils.getIfNull(latest, snapshot);
@@ -2431,21 +2446,17 @@ public class ResumeService {
                 // 取消是终态里唯一"终帧归别人发"的一种；DONE/FAILED 维持旧口径（写终态失败照发 error）。
                 boolean cancelled = RunSnapshot.CANCELLED.equals(target.getStatus()) || target.isCancelled();
                 if (!cancelled && emitError != null) {
-                    emitError.run();
+                    emitError.accept(failureMessage);
                 }
                 return;
             }
-            boolean providerGone = ex instanceof ProviderGoneException;
-            String failureCode = providerGone ? ErrorCodes.AI_PROVIDER_GONE : ErrorCodes.AI_RESUME_FAILED;
-            String failureMessage = providerGone ? PROVIDER_GONE_MESSAGE : resumeFailedMessage();
             List<Message> failureHistory = this.chatService == null ? null
                     : this.chatService.failureHistory(target, target.getAssistantContent(), "", failureCode, failureMessage);
             if (failureHistory != null) {
                 target.setMessageJson(this.codec.serializeAll(failureHistory));
             }
             target.setStatus(RunSnapshot.FAILED);
-            target.setError(providerGone ? "PROVIDER_GONE：该轮使用的模型端点此刻不可用，无法按原模型续跑"
-                    : com.example.configmgr.common.ErrorCodes.AI_RESUME_FAILED + "：续跑执行失败");
+            target.setError((providerGone ? "PROVIDER_GONE" : failureCode) + "：" + failureMessage);
             target.setInFlightToolCalls(new ArrayList<>());
             if (!this.store.isTerminalSavedUnlessCancelled(target)) {
                 log.info("resume failure terminal state refused by cancel-priority guard runId={} (no error frame; cancel finalize owns terminal state/frame)",
@@ -2459,15 +2470,19 @@ public class ResumeService {
                 this.chatService.clearTerminalRunState(target.getRunId(), target);
             }
             if (emitError != null) {
-                emitError.run();
+                emitError.accept(failureMessage);
             }
         } catch (RuntimeException writeEx) {
             log.warn("resume failure terminal write failed runId={} (error frame still emitted; recovery relies on snapshot/lease)",
                     snapshot.getRunId(), writeEx);
             if (emitError != null) {
-                emitError.run();
+                emitError.accept(failureMessage);
             }
         }
+    }
+
+    private String failureMessageFor(Exception ex) {
+        return ex instanceof ProviderGoneException ? providerGoneMessage() : resumeFailedMessage();
     }
 
     /**
@@ -2690,8 +2705,10 @@ public class ResumeService {
             if (admission.denied() != null) {
                 return admission.denied();
             }
-            // 取消收尾由独立执行体（触发池/定时重试线程）接管：身份只从本轮记录恢复。
-            identityScope = RunContextScope.open(admission.snapshot().getTenantId(), admission.snapshot().getUserId());
+            // 取消收尾由独立执行体（触发池/定时重试线程）接管：身份与语言只从本轮记录恢复。
+            identityScope = RunContextScope.open(
+                    new TenantUser(admission.snapshot().getTenantId(), admission.snapshot().getUserId()),
+                    admission.snapshot().getLanguage());
             this.chatService.cancelParked(runId);
             Boolean after = this.chatService.isTerminalCancelArchived(runId);
             if (BooleanUtils.isTrue(after)) {
@@ -2746,14 +2763,19 @@ public class ResumeService {
     }
 
     /**
-     * 在<b>交棒线程</b>上按本轮记录身份建立作用域（记录身份 id 为任意 long 值均有效）。
+     * 在执行线程上按本轮记录身份与语言建立作用域（记录身份 id 为任意 long 值均有效）。
      *
-     * <p>执行器的 TTL 装饰只是第一层；恢复型任务的身份第一来源永远是记录本身。
+     * <p>执行器的 TTL 装饰只是第一层；恢复型任务的身份与语言第一来源永远是记录本身。
      */
     private static void withRunIdentity(RunSnapshot snapshot, Runnable action) {
-        long tenantId = snapshot == null ? 0L : snapshot.getTenantId();
-        long userId = snapshot == null ? 0L : snapshot.getUserId();
-        try (RunContextScope.Scope ignored = RunContextScope.open(tenantId, userId)) {
+        if (snapshot == null) {
+            try (RunContextScope.Scope ignored = RunContextScope.open(0L, 0L)) {
+                action.run();
+            }
+            return;
+        }
+        try (RunContextScope.Scope ignored = RunContextScope.open(
+                new TenantUser(snapshot.getTenantId(), snapshot.getUserId()), snapshot.getLanguage())) {
             action.run();
         }
     }
@@ -2965,8 +2987,9 @@ public class ResumeService {
         body.put("reason", "PROVIDER_GONE");
         body.put("providerId", snapshot.getProviderId());
         body.put("modelId", snapshot.getModelId());
-        body.put("message", PROVIDER_GONE_MESSAGE);
-        convergeProviderGone(runId, snapshot);
+        String failureMessage = providerGoneMessage();
+        body.put("message", failureMessage);
+        convergeProviderGone(runId, snapshot, failureMessage);
         return new ResumeResult(Outcome.PROVIDER_GONE, body);
     }
 
@@ -2986,7 +3009,7 @@ public class ResumeService {
      * （见 {@code LeaseService.LeaseAuthority#isReadOnly()}），这里先显式跳过，避免"连接被收了但既无
      * 终帧也无终态"的半死形态。
      */
-    private void convergeProviderGone(String runId, RunSnapshot snapshot) {
+    private void convergeProviderGone(String runId, RunSnapshot snapshot, String failureMessage) {
         if (runId == null) {
             return;
         }
@@ -2994,15 +3017,15 @@ public class ResumeService {
         // 必须是一个原子段，否则取消可以落在判定与写终态之间，一轮出现两条终帧。
         Object monitor = this.chatService == null ? null : this.chatService.finalizeMonitor(runId);
         if (monitor == null) {
-            convergeProviderGoneLocked(runId, snapshot);
+            convergeProviderGoneLocked(runId, snapshot, failureMessage);
             return;
         }
         synchronized (monitor) {
-            convergeProviderGoneLocked(runId, snapshot);
+            convergeProviderGoneLocked(runId, snapshot, failureMessage);
         }
     }
 
-    private void convergeProviderGoneLocked(String runId, RunSnapshot snapshot) {
+    private void convergeProviderGoneLocked(String runId, RunSnapshot snapshot, String failureMessage) {
         try {
             LeaseService.LeaseAuthority authority = this.store.runLeaseAuthority(runId);
             if (authority != null && authority.isReadOnly()) {
@@ -3015,13 +3038,12 @@ public class ResumeService {
                 return;
             }
             settleProviderGoneTools(runId);
-            String failureMessage = providerGoneMessage();
             List<Message> failureHistory = providerGoneFailureHistory(target, failureMessage);
             if (failureHistory != null) {
                 target.setMessageJson(this.codec.serializeAll(failureHistory));
             }
             target.setStatus(RunSnapshot.FAILED);
-            target.setError("PROVIDER_GONE：" + PROVIDER_GONE_MESSAGE);
+            target.setError("PROVIDER_GONE：" + failureMessage);
             target.setInFlightToolCalls(new ArrayList<>());
             target.setAssistantContent(null);
             // 取消优先：取消已先到 ⇒ 不写 FAILED、不发 error（取消侧发 done{cancelled:true}）。
@@ -3040,7 +3062,7 @@ public class ResumeService {
                 return;
             }
             // 终帧幂等（与 fail/emptyReply/环外异常同一判据）—— 归档里已有终帧时不再补一条。
-            emitFailureErrorUnlessArchived(out, ErrorCodes.AI_PROVIDER_GONE, providerGoneMessage());
+            emitFailureErrorUnlessArchived(out, ErrorCodes.AI_PROVIDER_GONE, failureMessage);
             this.registry.close(runId);
             log.info("resume hard negative converged runId={} status=FAILED code={} (reattach replays the terminal frame then closes)", runId,
                     ErrorCodes.AI_PROVIDER_GONE);
@@ -3051,7 +3073,8 @@ public class ResumeService {
 
     private void settleProviderGoneTools(String runId) {
         PendingToolCall upstream = new PendingToolCall();
-        upstream.setName("模型端点");
+        upstream.setName(ReplyLanguage.of(RequestContextUtils.currentLocale()).isEnglish()
+                ? "Model endpoint" : "模型端点");
         upstream.setOutcome(com.example.configmgr.ai.tool.ToolOutcome.FAILED.wire());
         upstream.setCode(ErrorCodes.AI_PROVIDER_GONE);
         for (PendingToolCall pending : this.store.pendingsLenient(runId)) {

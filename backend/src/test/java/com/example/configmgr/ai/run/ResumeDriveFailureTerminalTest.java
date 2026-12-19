@@ -114,12 +114,43 @@ class ResumeDriveFailureTerminalTest {
 		RunSnapshot snapshot = this.store.get(RUN_ID);
 		assertThat(snapshot.getStatus()).as("身份失效必须落 FAILED 终态，不能停在 RUNNING")
 			.isEqualTo(RunSnapshot.FAILED);
-		assertThat(snapshot.getError()).as("机器可读的错误码前缀")
-			.isEqualTo("PROVIDER_GONE：该轮使用的模型端点此刻不可用，无法按原模型续跑")
+		assertThat(snapshot.getError()).as("机器可读的错误码前缀 + 本次选定记录语言文案")
+			.isEqualTo("PROVIDER_GONE：" + ResumeService.PROVIDER_GONE_MESSAGE)
 			.doesNotContain("ProviderGoneException");
 		assertThat(snapshot.getInFlightToolCalls()).as("不再有挂起中的工具").isEmpty();
-		verify(this.emitter).error(eq(com.example.configmgr.common.ErrorCodes.AI_RESUME_FAILED), anyString());
+		verify(this.emitter).error(eq(com.example.configmgr.common.ErrorCodes.AI_RESUME_FAILED),
+				eq(ResumeService.PROVIDER_GONE_MESSAGE));
+		verify(this.chatService).failureHistory(any(RunSnapshot.class), any(), any(),
+				eq(com.example.configmgr.common.ErrorCodes.AI_PROVIDER_GONE),
+				eq(ResumeService.PROVIDER_GONE_MESSAGE));
 		verify(this.sessionGate).isReleased(eq(SESSION_ID), eq(RUN_ID), anyString());
+	}
+
+	@Test
+	void providerGoneAtDriveTimeUsesEnglishRecordLanguageForHistoryErrorAndEmitter() {
+		seedSuspendedRun(com.example.configmgr.ai.tenant.RequestContext.EN);
+		org.mockito.Mockito.doThrow(new ProviderGoneException(RUN_ID, 7L, "model-x"))
+			.when(this.chatService)
+			.driveResumed(eq(RUN_ID), eq(SESSION_ID), any(AiContext.class),
+					org.mockito.ArgumentMatchers.<List<Message>>any(), eq(this.emitter));
+
+		ResumeService.ResumeResult result;
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(
+				new com.example.configmgr.ai.tenant.TenantUser(1L, 101L),
+				com.example.configmgr.ai.tenant.RequestContext.ZH)) {
+			result = this.service.resume(RUN_ID);
+		}
+
+		assertThat(result.outcome()).isEqualTo(ResumeService.Outcome.ACCEPTED);
+		RunSnapshot snapshot = this.store.get(RUN_ID);
+		assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.FAILED);
+		assertThat(snapshot.getError()).as("EN 记录在 ZH 线程下仍使用英文 provider-gone 文案")
+			.isEqualTo("PROVIDER_GONE：" + ResumeService.PROVIDER_GONE_MESSAGE_EN);
+		verify(this.emitter).error(eq(com.example.configmgr.common.ErrorCodes.AI_RESUME_FAILED),
+				eq(ResumeService.PROVIDER_GONE_MESSAGE_EN));
+		verify(this.chatService).failureHistory(any(RunSnapshot.class), any(), any(),
+				eq(com.example.configmgr.common.ErrorCodes.AI_PROVIDER_GONE),
+				eq(ResumeService.PROVIDER_GONE_MESSAGE_EN));
 	}
 
 	@Test
@@ -134,20 +165,51 @@ class ResumeDriveFailureTerminalTest {
 		RunSnapshot snapshot = this.store.get(RUN_ID);
 		assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.FAILED);
 		assertThat(snapshot.getError())
-			.isEqualTo(com.example.configmgr.common.ErrorCodes.AI_RESUME_FAILED + "：续跑执行失败")
+			.isEqualTo(com.example.configmgr.common.ErrorCodes.AI_RESUME_FAILED + "："
+					+ ResumeService.AI_RESUME_FAILED_MESSAGE)
 			.doesNotContain("IllegalStateException");
+		verify(this.emitter).error(eq(com.example.configmgr.common.ErrorCodes.AI_RESUME_FAILED),
+				eq(ResumeService.AI_RESUME_FAILED_MESSAGE));
 		verify(this.sessionGate).isReleased(eq(SESSION_ID), eq(RUN_ID), anyString());
+	}
+
+	@Test
+	void genericDriveFailureUsesEnglishRecordLanguageForErrorAndEmitter() {
+		seedSuspendedRun(com.example.configmgr.ai.tenant.RequestContext.EN);
+		org.mockito.Mockito.doThrow(new IllegalStateException("boom"))
+			.when(this.chatService)
+			.driveResumed(eq(RUN_ID), eq(SESSION_ID), any(AiContext.class),
+					org.mockito.ArgumentMatchers.<List<Message>>any(), eq(this.emitter));
+
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(
+				new com.example.configmgr.ai.tenant.TenantUser(1L, 101L),
+				com.example.configmgr.ai.tenant.RequestContext.ZH)) {
+			this.service.resume(RUN_ID);
+		}
+
+		RunSnapshot snapshot = this.store.get(RUN_ID);
+		assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.FAILED);
+		assertThat(snapshot.getError()).as("EN 记录在 ZH 线程下仍使用英文 resume-failed 文案")
+			.isEqualTo(com.example.configmgr.common.ErrorCodes.AI_RESUME_FAILED + "："
+					+ ResumeService.AI_RESUME_FAILED_MESSAGE_EN);
+		verify(this.emitter).error(eq(com.example.configmgr.common.ErrorCodes.AI_RESUME_FAILED),
+				eq(ResumeService.AI_RESUME_FAILED_MESSAGE_EN));
 	}
 
 	// ── 辅助 ────────────────────────────────────────────────────────────────
 
 	private void seedSuspendedRun() {
+		seedSuspendedRun(com.example.configmgr.ai.tenant.RequestContext.ZH);
+	}
+
+	private void seedSuspendedRun(String language) {
 		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
 		snapshot.setStatus(RunSnapshot.SUSPENDED);
 		snapshot.setProviderId(7L);
 		snapshot.setModelId("model-x");
 		snapshot.setTenantId(1L);
 		snapshot.setUserId(101L);
+		snapshot.setLanguage(language);
 		snapshot.setContext(AiContext.empty().toMap());
 		snapshot.setMessageJson(this.codec.serializeAll(List.of(new UserMessage("问题"))));
 		this.store.save(snapshot);

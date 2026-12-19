@@ -32,6 +32,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -145,13 +146,16 @@ class ResumeProviderGoneTerminalTest {
 		RunSnapshot snapshot = this.store.get(RUN_ID);
 		assertThat(snapshot.getStatus()).as("确定不可用必须落 FAILED，不能停在 SUSPENDED 等超时")
 			.isEqualTo(RunSnapshot.FAILED);
-		assertThat(snapshot.getError()).as("快照里的机器可读前缀").startsWith("PROVIDER_GONE");
+		assertThat(snapshot.getError()).as("快照里的机器可读前缀 + 同一文案")
+			.isEqualTo("PROVIDER_GONE：" + ResumeService.PROVIDER_GONE_MESSAGE);
 		assertThat(snapshot.getInFlightToolCalls()).as("不再有挂起中的工具").isEmpty();
 
 		Map<String, Object> last = lastArchivedFrame();
 		assertThat(last).as("必须写终帧：否则重挂只会等一条不会再有帧的连接").isNotNull();
 		assertThat(last.get("type")).as("终帧类型").isEqualTo("error");
 		assertThat(last.get("code")).as("机器可读终态码").isEqualTo(ErrorCodes.AI_PROVIDER_GONE);
+		assertThat(last.get("message")).as("终帧文案与 body/history/error 同一结果")
+			.isEqualTo(ResumeService.PROVIDER_GONE_MESSAGE);
 		verify(this.chatService, never()).driveResumed(anyString(), anyString(), any(), any(), any());
 	}
 
@@ -198,7 +202,8 @@ class ResumeProviderGoneTerminalTest {
 		assertThat(result.outcome()).isEqualTo(ResumeService.Outcome.PROVIDER_GONE);
 		assertThat(this.store.pending(RUN_ID, "c-pending").getStatus()).isEqualTo(PendingToolCall.SKIPPED);
 		assertThat(this.store.pending(RUN_ID, "c-approved").getStatus()).isEqualTo(PendingToolCall.SKIPPED);
-		assertThat(this.store.pending(RUN_ID, "c-pending").getResultText()).contains(ErrorCodes.AI_PROVIDER_GONE);
+		assertThat(this.store.pending(RUN_ID, "c-pending").getResultText()).contains(ErrorCodes.AI_PROVIDER_GONE)
+			.contains("模型端点");
 		assertThat(this.store.pending(RUN_ID, "c-approved").getResultText()).contains(ErrorCodes.AI_PROVIDER_GONE);
 		assertThat(this.store.pending(RUN_ID, "c-settled").getResultText()).isEqualTo("已有真实回执");
 		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.FAILED);
@@ -217,6 +222,44 @@ class ResumeProviderGoneTerminalTest {
 			.satisfies(message -> assertThat(((org.springframework.ai.chat.messages.ToolResponseMessage) message)
 					.getResponses()).hasSize(3)
 					.allSatisfy(response -> assertThat(response.responseData()).isNotBlank()));
+	}
+
+	@Test
+	void providerGoneUsesRecordLanguageForBodyHistoryErrorFrameAndSkippedUpstreamNameOnChineseThread() {
+		seedSuspendedSnapshot(RequestContext.EN);
+		PendingToolCall pending = tool("c-pending", PendingToolCall.PENDING);
+		RunSnapshot snapshot = this.store.get(RUN_ID);
+		snapshot.setInFlightToolCalls(new java.util.ArrayList<>(List.of(pending)));
+		this.store.save(snapshot);
+		this.store.putPending(RUN_ID, pending);
+		MessageSource source = mock(MessageSource.class);
+		String failureMessage = "Model endpoint is gone";
+		when(source.getMessage("error." + ErrorCodes.AI_PROVIDER_GONE, null, Locale.ENGLISH))
+			.thenReturn(failureMessage);
+		ReflectionTestUtils.setField(this.service, "messageSource", source);
+		when(this.chatService.failureHistory(any(RunSnapshot.class), any(), any(), anyString(), anyString()))
+			.thenAnswer(invocation -> this.codec.deserializeAll(
+					invocation.getArgument(0, RunSnapshot.class).getMessageJson()));
+
+		ResumeService.ResumeResult result;
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(
+				new TenantUser(1L, 101L), RequestContext.ZH)) {
+			result = this.service.resume(RUN_ID);
+			assertThat(RequestContextUtils.currentLocale()).as("恢复调用线程原语言 ZH").isEqualTo(RequestContext.ZH);
+		}
+
+		assertThat(result.outcome()).isEqualTo(ResumeService.Outcome.PROVIDER_GONE);
+		assertThat(result.body()).containsEntry("message", failureMessage);
+		RunSnapshot failed = this.store.get(RUN_ID);
+		assertThat(failed.getError()).isEqualTo("PROVIDER_GONE：" + failureMessage);
+		assertThat(lastArchivedFrame().get("message")).isEqualTo(failureMessage);
+		assertThat(this.store.pending(RUN_ID, "c-pending").getResultText())
+			.as("EN 记录下的 skipped 上游显示名必须是 Model endpoint")
+			.contains("Model endpoint").doesNotContain("模型端点");
+		verify(this.chatService).failureHistory(any(RunSnapshot.class), any(), any(),
+				org.mockito.ArgumentMatchers.eq(ErrorCodes.AI_PROVIDER_GONE),
+				org.mockito.ArgumentMatchers.eq(failureMessage));
+		verify(source, times(1)).getMessage("error." + ErrorCodes.AI_PROVIDER_GONE, null, Locale.ENGLISH);
 	}
 
 	@Test
@@ -346,12 +389,17 @@ class ResumeProviderGoneTerminalTest {
 	// ── 辅助 ────────────────────────────────────────────────────────────────
 
 	private void seedSuspendedSnapshot() {
+		seedSuspendedSnapshot(RequestContext.ZH);
+	}
+
+	private void seedSuspendedSnapshot(String language) {
 		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
 		snapshot.setStatus(RunSnapshot.SUSPENDED);
 		snapshot.setProviderId(PROVIDER_ID);
 		snapshot.setModelId(MODEL_ID);
 		snapshot.setTenantId(1L);
 		snapshot.setUserId(101L);
+		snapshot.setLanguage(language);
 		snapshot.setContext(AiContext.empty().toMap());
 		snapshot.setMessageJson(this.codec.serializeAll(List.of(new UserMessage("你好"))));
 		this.store.save(snapshot);

@@ -8,7 +8,9 @@ import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ContextBuilder;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
+import com.example.configmgr.ai.tenant.RequestContext;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
+import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.common.AiStateUnavailableException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
@@ -113,6 +115,58 @@ class ResumeSystemRestoreTest {
 			invocation.getArgument(0, Runnable.class).run();
 			return null;
 		}).when(this.executor).execute(any(Runnable.class));
+	}
+
+	@Test
+	void switchingLanguageForNewRunKeepsOldRunRecordLanguage() {
+		String enRun = "run-system-restore-en";
+		String zhRun = "run-system-restore-zh";
+		seedSuspendedWithoutSystem(enRun, "s-system-restore-en", List.of(new UserMessage("继续 EN")), RequestContext.EN);
+		seedSuspendedWithoutSystem(zhRun, "s-system-restore-zh", List.of(new UserMessage("继续 ZH")), RequestContext.ZH);
+		when(this.registry.of(enRun)).thenReturn(this.emitter);
+		when(this.registry.of(zhRun)).thenReturn(this.emitter);
+		java.util.Map<String, String> drivenLanguages = new java.util.concurrent.ConcurrentHashMap<>();
+		doAnswer(invocation -> {
+			drivenLanguages.put(invocation.getArgument(0), RequestContextUtils.currentLocale());
+			return null;
+		}).when(this.chatService).driveResumed(anyString(), anyString(), any(AiContext.class), any(List.class),
+				any(SseChatEmitter.class));
+
+		try (RequestContextUtils.SafeCloseable ignored =
+				RequestContextUtils.useContext(new TenantUser(1L, 101L), RequestContext.ZH)) {
+			assertThat(this.service.resume(enRun).outcome()).isEqualTo(ResumeService.Outcome.ACCEPTED);
+		}
+		try (RequestContextUtils.SafeCloseable ignored =
+				RequestContextUtils.useContext(new TenantUser(1L, 101L), RequestContext.EN)) {
+			assertThat(this.service.resume(zhRun).outcome()).isEqualTo(ResumeService.Outcome.ACCEPTED);
+		}
+
+		assertThat(drivenLanguages).containsEntry(enRun, RequestContext.EN).containsEntry(zhRun, RequestContext.ZH);
+		assertThat(this.store.get(enRun).getLanguage()).isEqualTo(RequestContext.EN);
+		assertThat(this.store.get(zhRun).getLanguage()).isEqualTo(RequestContext.ZH);
+	}
+
+	@Test
+	void rebuiltSystemUsesRecordLanguageWhenThreadLanguageDiffers() {
+		seedSuspendedWithoutSystem(List.of(new UserMessage("继续")), RequestContext.EN);
+		java.util.concurrent.atomic.AtomicReference<String> rebuildLanguage = new java.util.concurrent.atomic.AtomicReference<>();
+		when(this.chatService.systemPromptText(any(AiContext.class))).thenAnswer(invocation -> {
+			rebuildLanguage.set(RequestContextUtils.currentLocale());
+			return "SYSTEM-RECORD-EN";
+		});
+		List<Message> driven = captureDrive();
+
+		ResumeService.ResumeResult result;
+		try (RequestContextUtils.SafeCloseable ignored =
+				RequestContextUtils.useContext(new TenantUser(1L, 101L), RequestContext.ZH)) {
+			result = this.service.resume(RUN_ID);
+			assertThat(RequestContextUtils.currentLocale()).as("续跑结束恢复调用线程原语言 ZH").isEqualTo(RequestContext.ZH);
+		}
+
+		assertThat(result.outcome()).isEqualTo(ResumeService.Outcome.ACCEPTED);
+		assertThat(rebuildLanguage.get()).as("SYSTEM 重建必须使用快照记录语言 EN").isEqualTo(RequestContext.EN);
+		assertThat(driven).isNotEmpty();
+		assertThat(driven.getFirst().getText()).isEqualTo("SYSTEM-RECORD-EN");
 	}
 
 	@Test
@@ -247,7 +301,16 @@ class ResumeSystemRestoreTest {
 	}
 
 	private RunSnapshot seedSuspendedWithoutSystem(List<Message> history) {
-		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
+		return seedSuspendedWithoutSystem(history, RequestContext.ZH);
+	}
+
+	private RunSnapshot seedSuspendedWithoutSystem(List<Message> history, String language) {
+		return seedSuspendedWithoutSystem(RUN_ID, SESSION_ID, history, language);
+	}
+
+	private RunSnapshot seedSuspendedWithoutSystem(String runId, String sessionId, List<Message> history,
+			String language) {
+		RunSnapshot snapshot = this.store.seedRun(runId, sessionId);
 		snapshot.setContext(AiContext.empty().toMap());
 		snapshot.setProviderId(7L);
 		snapshot.setModelId("test-model");
@@ -255,6 +318,7 @@ class ResumeSystemRestoreTest {
 		snapshot.setTenantId(1L);
 		snapshot.setUserId(101L);
 		snapshot.setStatus(RunSnapshot.SUSPENDED);
+		snapshot.setLanguage(language);
 		snapshot.setMessageJson(this.codec.serializeAll(history));
 		this.store.save(snapshot);
 		return snapshot;

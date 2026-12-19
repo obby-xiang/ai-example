@@ -12,6 +12,8 @@ import com.example.configmgr.ai.run.ResumeService;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
+import com.example.configmgr.ai.tenant.RequestContext;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
 import com.example.configmgr.common.ErrorCodes;
@@ -63,7 +65,7 @@ class ResumeProviderGoneDispatchTest {
 
 	private static final String MODEL_ID = "deepseek-flash";
 
-	private final InMemoryRunStore store = new InMemoryRunStore();
+	private final InMemoryRunStore store = new InMemoryRunStore(true);
 
 	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
@@ -79,9 +81,12 @@ class ResumeProviderGoneDispatchTest {
 
 	private ConfirmGate gate;
 
+	private RequestContextUtils.SafeCloseable identity;
+
 	@BeforeEach
 	@SuppressWarnings("unchecked")
 	void setUp() {
+		this.identity = RequestContextUtils.useContext(1L, 101L);
 		this.properties.getPark().setEnabled(true);
 		when(this.cancellations.cancelState(anyString())).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.cancellations.onCancel(anyString(), any())).thenAnswer(invocation -> (AutoCloseable) () -> {
@@ -113,6 +118,13 @@ class ResumeProviderGoneDispatchTest {
 					return () -> {
 					};
 				}));
+	}
+
+	@org.junit.jupiter.api.AfterEach
+	void releaseIdentity() {
+		if (this.identity != null) {
+			this.identity.close();
+		}
 	}
 
 	@Test
@@ -193,12 +205,14 @@ class ResumeProviderGoneDispatchTest {
 	private void assertTerminalConvergence() {
 		RunSnapshot snapshot = this.store.get(RUN_ID);
 		assertThat(snapshot.getStatus()).as("确定不可用 ⇒ FAILED 终态").isEqualTo(RunSnapshot.FAILED);
-		assertThat(snapshot.getError()).as("机器可读前缀").startsWith("PROVIDER_GONE");
+		assertThat(snapshot.getError()).as("机器可读前缀 + 同一文案")
+			.isEqualTo("PROVIDER_GONE：" + ResumeService.PROVIDER_GONE_MESSAGE);
 		List<Map<String, Object>> frames = this.store.events(RUN_ID);
 		Map<String, Object> last = frames.isEmpty() ? null : frames.get(frames.size() - 1);
 		assertThat(last).as("必须落一帧终帧（重挂回放它之后连接才收流）").isNotNull();
 		assertThat(last.get("type")).isEqualTo("error");
 		assertThat(last.get("code")).isEqualTo(ErrorCodes.AI_PROVIDER_GONE);
+		assertThat(last.get("message")).isEqualTo(ResumeService.PROVIDER_GONE_MESSAGE);
 	}
 
 	private void seedSuspendedRun() {
@@ -206,6 +220,9 @@ class ResumeProviderGoneDispatchTest {
 		snapshot.setStatus(RunSnapshot.SUSPENDED);
 		snapshot.setProviderId(PROVIDER_ID);
 		snapshot.setModelId(MODEL_ID);
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
+		snapshot.setLanguage(RequestContext.ZH);
 		snapshot.setContext(AiContext.empty().toMap());
 		snapshot.setMessageJson(this.codec.serializeAll(List.of(new UserMessage("你好"))));
 		this.store.save(snapshot);

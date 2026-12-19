@@ -5,6 +5,7 @@ import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.example.configmgr.ai.gate.SpToolCallingManager;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.session.SessionGate;
+import com.example.configmgr.ai.tenant.RequestContext;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -114,10 +115,36 @@ class ResumeSessionGateTest {
 
 		assertThat(result.outcome()).isEqualTo(ResumeService.Outcome.SESSION_BUSY);
 		assertThat(result.body()).containsEntry("heldBy", OTHER_RUN);
+		assertThat(result.body().get("message")).as("ZH 记录使用既有中文 SESSION_BUSY 安全文案")
+			.isEqualTo("该会话当前有另一轮在跑（park 期间用户又发起了一轮）；本轮决策已落库，稍后自动重试续跑。");
 		assertThat(snapshot.getStatus()).as("SESSION_BUSY ⇒ 不得把快照改成 RUNNING").isEqualTo(RunSnapshot.SUSPENDED);
 		assertThat(snapshot.getUpdatedAtMs()).as("不得因拒绝而写快照").isEqualTo(777L);
 		verify(this.executor, never()).execute(any(Runnable.class));
 		assertThat(this.gate.currentRunId(SESSION_ID)).isEqualTo(OTHER_RUN);
+	}
+
+	@Test
+	void busySessionMessageUsesEnglishRecordLanguageOnChineseThread() {
+		RunSnapshot snapshot = seedSuspended(777L, RequestContext.EN);
+		assertThat(this.gate.acquire(SESSION_ID, OTHER_RUN)).isNull();
+
+		ResumeService.ResumeResult result;
+		try (com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable ignored =
+				com.example.configmgr.ai.tenant.RequestContextUtils.useContext(
+						new com.example.configmgr.ai.tenant.TenantUser(1L, 101L), RequestContext.ZH)) {
+			result = this.service.resume(RUN_ID);
+		}
+
+		assertThat(result.outcome()).isEqualTo(ResumeService.Outcome.SESSION_BUSY);
+		assertThat(result.body()).containsEntry("reason", "SESSION_BUSY")
+			.containsEntry("heldBy", OTHER_RUN)
+			.containsEntry("message", "Another turn is running in this session (a new turn was started while "
+				+ "this one was waiting); this turn's decision has been saved and will be retried automatically.");
+		assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
+		assertThat(snapshot.getUpdatedAtMs()).isEqualTo(777L);
+		verify(this.executor, never()).execute(any(Runnable.class));
+		assertThat(com.example.configmgr.ai.tenant.RequestContextUtils.currentLocale())
+			.as("续跑结束恢复调用线程原语言 ZH").isEqualTo(RequestContext.ZH);
 	}
 
 	@Test
@@ -194,10 +221,15 @@ class ResumeSessionGateTest {
 	}
 
 	private RunSnapshot seedSuspended(long updatedAtMs) {
+		return seedSuspended(updatedAtMs, RequestContext.ZH);
+	}
+
+	private RunSnapshot seedSuspended(long updatedAtMs, String language) {
 		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
 		snapshot.setTenantId(1L);
 		snapshot.setUserId(101L);
 		snapshot.setModelId("test-model");
+		snapshot.setLanguage(language);
 		snapshot.setContext(AiContext.empty().toMap());
 		snapshot.setStatus(RunSnapshot.SUSPENDED);
 		snapshot.setMessageJson(this.codec.serializeAll(List.of(new UserMessage("继续"))));

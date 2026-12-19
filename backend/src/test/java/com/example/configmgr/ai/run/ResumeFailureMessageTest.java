@@ -119,12 +119,12 @@ class ResumeFailureMessageTest {
 	}
 
 	/**
-	 * I-5 / 4B：续跑Worker语言由项目运行上下文决定；en 白名单短句来自
-	 * {@code messages_en}，原始异常仍只进日志。
+	 * 续跑Worker语言由快照记录语言决定（EN 记录在 ZH 请求线程下仍用 EN）；en 白名单短句来自
+	 * {@code messages_en}，原始异常仍只进日志；history/target.error/终帧使用同一语言。
 	 */
 	@Test
-	void englishRequestLocaleReachesResumeWorkerAndUsesEnglishWhitelist() {
-		seedSuspendedRun();
+	void englishRecordLanguageReachesResumeWorkerAndUsesEnglishWhitelistOnChineseRequestThread() {
+		seedSuspendedRun(RequestContext.EN);
 		MessageSource source = mock(MessageSource.class);
 		String enMessage = "The previous response could not be resumed. Please try again.";
 		when(source.getMessage("error." + ErrorCodes.AI_RESUME_FAILED, null, Locale.ENGLISH))
@@ -144,13 +144,18 @@ class ResumeFailureMessageTest {
 			.driveResumed(eq(RUN_ID), eq(SESSION_ID), any(AiContext.class), anyList(), eq(this.emitter));
 
 		ResumeService.ResumeResult result;
-		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TEST_IDENTITY, RequestContext.EN)) {
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TEST_IDENTITY, RequestContext.ZH)) {
 			result = this.service.resume(RUN_ID);
 		}
 
 		assertThat(result.outcome()).isEqualTo(ResumeService.Outcome.ACCEPTED);
-		assertThat(workerLanguage.get()).as("续跑工作线程必须看到请求语言 EN").isEqualTo(RequestContext.EN);
+		assertThat(workerLanguage.get()).as("续跑工作线程必须看到快照记录语言 EN").isEqualTo(RequestContext.EN);
 		verify(this.emitter).error(ErrorCodes.AI_RESUME_FAILED, enMessage);
+		RunSnapshot failed = this.store.get(RUN_ID);
+		assertThat(failed.getError()).as("target.error 与 history/终帧使用同一语言文案")
+			.isEqualTo(ErrorCodes.AI_RESUME_FAILED + "：" + enMessage);
+		verify(this.chatService).failureHistory(any(RunSnapshot.class), any(), any(),
+			eq(ErrorCodes.AI_RESUME_FAILED), eq(enMessage));
 		assertThat(enMessage).isNotEqualTo(ResumeService.AI_RESUME_FAILED_MESSAGE_EN);
 		assertThat(RequestContextUtils.currentLocale()).as("语言上下文关闭后恢复外层 ZH").isEqualTo(RequestContext.ZH);
 	}
@@ -164,11 +169,16 @@ class ResumeFailureMessageTest {
 	}
 
 	private void seedSuspendedRun() {
+		seedSuspendedRun(RequestContext.ZH);
+	}
+
+	private void seedSuspendedRun(String language) {
 		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
 		snapshot.setTenantId(1L);
 		snapshot.setUserId(101L);
 		snapshot.setModelId("deepseek-flash");
 		snapshot.setStatus(RunSnapshot.SUSPENDED);
+		snapshot.setLanguage(language);
 		snapshot.setContext(AiContext.empty().toMap());
 		snapshot.setMessageJson(this.codec.serializeAll(List.of(new UserMessage("继续"))));
 		this.store.save(snapshot);

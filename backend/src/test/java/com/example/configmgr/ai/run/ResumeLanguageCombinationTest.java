@@ -240,28 +240,28 @@ class ResumeLanguageCombinationTest {
     }
 
     @Test
-    void englishResumePreparationAndDriveShareEnglishSystemEnvelopePreflightAndWorkerLanguage() throws Exception {
-        runCombination(RequestContext.EN, RequestContext.EN);
+    void englishRecordLanguageDrivesSystemEnvelopePreflightAndWorkerOnChineseRequestThread() throws Exception {
+        runCombination(RequestContext.ZH, RequestContext.EN);
     }
 
     @Test
-    void chineseResumePreparationAndDriveShareChineseSystemEnvelopePreflightAndWorkerLanguage() throws Exception {
-        runCombination(RequestContext.ZH, RequestContext.ZH);
+    void chineseRecordLanguageDrivesSystemEnvelopePreflightAndWorkerOnEnglishRequestThread() throws Exception {
+        runCombination(RequestContext.EN, RequestContext.ZH);
     }
 
     @Test
-    void resumeEntryWithoutLanguageDefaultsToChineseAcrossSystemEnvelopePreflightAndWorker() throws Exception {
+    void resumeEntryWithoutLanguageUsesChineseRecordLanguageAcrossSystemEnvelopePreflightAndWorker() throws Exception {
         runCombination(null, RequestContext.ZH);
     }
 
     @Test
-    void manualHttpScanWithoutQueueRunsInlineInEnglishAndReturnsRealOutcome() throws Exception {
-        runCombination(RequestContext.EN, RequestContext.EN, true, false);
+    void manualHttpScanWithoutQueueUsesEnglishRecordLanguageEvenOnChineseRequestThread() throws Exception {
+        runCombination(RequestContext.ZH, RequestContext.EN, true, false);
     }
 
     @Test
-    void manualHttpScanWithSharedQueueRunsInlineInEnglishSkipsOfferAndReturnsRealOutcome() throws Exception {
-        runCombination(RequestContext.EN, RequestContext.EN, true, true);
+    void manualHttpScanWithSharedQueueUsesEnglishRecordLanguageEvenOnChineseRequestThread() throws Exception {
+        runCombination(RequestContext.ZH, RequestContext.EN, true, true);
     }
 
     private void runCombination(String requestLanguage, String expectedLanguage) throws Exception {
@@ -363,6 +363,8 @@ class ResumeLanguageCombinationTest {
                 assertThat(item.get("body")).isInstanceOf(Map.class);
                 assertThat(asMap(item.get("body"))).containsEntry("resumed", true);
                 assertThat(String.valueOf(item.get("outcome"))).isNotEqualTo("QUEUED");
+                assertThat(RequestContextUtils.currentLocale()).as("续跑准备后恢复请求线程原语言")
+                        .isEqualTo(requestLanguage == null ? RequestContext.ZH : requestLanguage);
             }
             if (sharedQueue != null) {
                 verify(sharedQueue, never()).offer(any(), anyString(), any());
@@ -376,6 +378,8 @@ class ResumeLanguageCombinationTest {
                 out.start(SESSION_ID);
                 ResumeService.ResumeResult result = this.resumeService.resume(RUN_ID);
                 assertThat(result.outcome()).isEqualTo(ResumeService.Outcome.ACCEPTED);
+                assertThat(RequestContextUtils.currentLocale()).as("续跑准备后恢复请求线程原语言")
+                        .isEqualTo(requestLanguage == null ? RequestContext.ZH : requestLanguage);
             }
         }
         assertThat(this.driveDone.await(15, TimeUnit.SECONDS)).as("续跑驱动必须在挂起线程池完成").isTrue();
@@ -387,23 +391,23 @@ class ResumeLanguageCombinationTest {
                 .findFirst()
                 .orElseThrow(() -> new AssertionError("续跑上游请求缺少 SYSTEM 消息"));
         assertThat(systemMessage.content())
-                .as("续跑重建 SYSTEM 的 UI locale 必须与续跑入口语言一致")
+                .as("续跑重建 SYSTEM 的 UI locale 必须使用快照记录语言")
                 .contains("当前 UI locale：" + expectedLanguage)
                 .doesNotContain("zh-CN")
                 .doesNotContain("en-US");
 
-        assertThat(this.preflightLanguage.get()).as("同步预检必须看到同一语言").isEqualTo(expectedLanguage);
+        assertThat(this.preflightLanguage.get()).as("同步预检必须看到快照记录语言").isEqualTo(expectedLanguage);
         assertThat(this.preflightIdentity.get()).isEqualTo(TEST_IDENTITY);
         assertThat(this.preflightThread.get()).startsWith("boundedElastic-");
 
-        assertThat(this.bodyLanguage.get()).as("工具主体必须看到同一语言").isEqualTo(expectedLanguage);
+        assertThat(this.bodyLanguage.get()).as("工具主体必须看到快照记录语言").isEqualTo(expectedLanguage);
         assertThat(this.bodyIdentity.get()).isEqualTo(TEST_IDENTITY);
-        assertThat(this.bodyEnvelopeLanguage.get()).as("ToolContext 中执行信封 language 必须一致")
+        assertThat(this.bodyEnvelopeLanguage.get()).as("ToolContext 中执行信封 language 必须与记录语言一致")
                 .isEqualTo(expectedLanguage);
 
-        assertThat(this.driveWorkerLanguage.get()).as("驱动 worker 必须看到续跑入口语言").isEqualTo(expectedLanguage);
+        assertThat(this.driveWorkerLanguage.get()).as("驱动 worker 必须看到快照记录语言").isEqualTo(expectedLanguage);
         assertThat(this.driveWorkerThread.get()).startsWith("ai-suspend-resume-combo-");
-        assertThat(this.driveWorkerAfterLanguage.get()).as("驱动完成收尾时仍在本次装饰作用域内，语言保持一致")
+        assertThat(this.driveWorkerAfterLanguage.get()).as("驱动完成收尾时仍在本次记录语言作用域内，语言保持一致")
                 .isEqualTo(expectedLanguage);
     }
 

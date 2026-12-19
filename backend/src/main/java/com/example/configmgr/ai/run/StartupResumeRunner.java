@@ -9,7 +9,6 @@ import com.example.configmgr.ai.recovery.RecoveryChainType;
 import com.example.configmgr.ai.recovery.RecoveryOfferResult;
 import com.example.configmgr.ai.recovery.RecoveryWorkContext;
 import com.example.configmgr.ai.recovery.RecoveryWorkQueue;
-import com.example.configmgr.ai.tenant.RequestContext;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.RunContextScope;
 import com.example.configmgr.ai.tenant.RunKeyScope;
@@ -394,9 +393,10 @@ public class StartupResumeRunner {
      * 扫描并续跑（同一实例只自动跑一次；运维端点可强制重扫）。
      *
      * <p>手工 HTTP 扫描使用 {@link QueuePolicy#REQUEST_INLINE}：即使配置了共享恢复队列，首次实际恢复也
-     * 在当前请求线程直接执行既有 {@link ResumeService} 路径，响应为真实续跑结局（不再伪装 QUEUED 或
-     * 异步入队）；请求语言继续由请求上下文传播。首次遇 {@code LEASE_HELD_ELSEWHERE} 后仍可安排
-     * {@code STARTUP_FOLLOW_UP} 系统后续，由共享队列后台固定默认 ZH 执行。
+     * 在当前请求线程同步执行既有 {@link ResumeService} 路径并返回真实续跑结局（不再伪装 QUEUED 或
+     * 异步入队）；同一 run 的恢复与驱动语言以 {@link RunSnapshot} 记录语言为准，新请求头语言不覆盖
+     * 既有记录语言，请求上下文仅在入口期间保留并在结束后恢复。首次遇 {@code LEASE_HELD_ELSEWHERE} 后
+     * 仍可安排 {@code STARTUP_FOLLOW_UP} 系统后续，后续同样按该 run 的记录语言执行。
      */
     public Map<String, Object> scan(boolean force) {
         return scan(force, SCAN_LEASE_WAIT_MS, QueuePolicy.REQUEST_INLINE);
@@ -444,20 +444,18 @@ public class StartupResumeRunner {
      * 总等待 = 每拍有界等待 × 次数 + 间隔抖动，仍在"启动时效"范围内。
      */
     private void startupScan() {
-        runStartupScanAttempt(1, RequestContextUtils.currentOrNull());
+        runStartupScanAttempt(1);
     }
 
-    private void runStartupScanAttempt(int attempt, TenantUser caller) {
+    private void runStartupScanAttempt(int attempt) {
         try {
-            try (RunContextScope.Scope ignored = RunContextScope.open(caller, RequestContext.DEFAULT_LANGUAGE)) {
-                startupScanAttempt(attempt, caller);
-            }
+            startupScanAttempt(attempt);
         } catch (Throwable ex) {
             log.error("startup auto-resume deferred retry uncaught exception attempt={}", attempt, ex);
         }
     }
 
-    private void startupScanAttempt(int attempt, TenantUser caller) {
+    private void startupScanAttempt(int attempt) {
         Map<String, Object> report = scan(false, 0L, QueuePolicy.SYSTEM_QUEUE);
         if (!(report.get("deferred") instanceof Boolean deferred && BooleanUtils.isTrue(deferred))) {
             return;
@@ -475,7 +473,7 @@ public class StartupResumeRunner {
         }
         long delayMs = STARTUP_SCAN_RETRY_MS + ThreadLocalRandom.current().nextLong(STARTUP_SCAN_RETRY_MS);
         try {
-            scheduler.schedule(() -> runStartupScanAttempt(attempt + 1, caller), delayMs, TimeUnit.MILLISECONDS);
+            scheduler.schedule(() -> runStartupScanAttempt(attempt + 1), delayMs, TimeUnit.MILLISECONDS);
         } catch (RuntimeException ex) {
             log.warn("startup auto-resume deferred retry schedule failed attempt={}", attempt, ex);
         }
@@ -657,36 +655,33 @@ public class StartupResumeRunner {
     }
 
     public Map<String, Object> sweep() {
-        try (RunContextScope.Scope ignored = RunContextScope.open(RequestContextUtils.currentOrNull(),
-                RequestContext.DEFAULT_LANGUAGE)) {
-            if (this.recoveryWorkQueue != null) {
-                this.recoveryWorkQueue.reconcileOnce();
-            }
-            if (!this.availability.isAvailable()) {
-                Map<String, Object> skippedReport = unavailableSweep();
-                this.lastSweep = skippedReport;
-                log.info("runtime dead-run sweep skipped: AI unavailable ({})", this.availability.code());
-                return skippedReport;
-            }
-            // 运行期拍不等待单飞：周期扫描本来就是"下一拍再来"，等只会占用调度线程。
-            ScanFlight flight = tryStartScan("runtime-sweep", 0L);
-            if (flight == null) {
-                Map<String, Object> deferred = deferredSweepReport();
-                log.info("runtime dead-run sweep deferred: single-flight seat busy (next tick as usual)");
-                return deferred;
-            }
-            if (isUnavailableFlight(flight)) {
-                try {
-                    return deferredSweepReport(ErrorCodes.AI_REDIS_UNAVAILABLE);
-                } finally {
-                    flight.close();
-                }
-            }
+        if (this.recoveryWorkQueue != null) {
+            this.recoveryWorkQueue.reconcileOnce();
+        }
+        if (!this.availability.isAvailable()) {
+            Map<String, Object> skippedReport = unavailableSweep();
+            this.lastSweep = skippedReport;
+            log.info("runtime dead-run sweep skipped: AI unavailable ({})", this.availability.code());
+            return skippedReport;
+        }
+        // 运行期拍不等待单飞：周期扫描本来就是"下一拍再来"，等只会占用调度线程。
+        ScanFlight flight = tryStartScan("runtime-sweep", 0L);
+        if (flight == null) {
+            Map<String, Object> deferred = deferredSweepReport();
+            log.info("runtime dead-run sweep deferred: single-flight seat busy (next tick as usual)");
+            return deferred;
+        }
+        if (isUnavailableFlight(flight)) {
             try {
-                return sweepCandidates(flight);
+                return deferredSweepReport(ErrorCodes.AI_REDIS_UNAVAILABLE);
             } finally {
                 flight.close();
             }
+        }
+        try {
+            return sweepCandidates(flight);
+        } finally {
+            flight.close();
         }
     }
 

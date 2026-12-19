@@ -2101,6 +2101,97 @@
           "reason": "逐 hunk 核对并精确暂存：冻结 DIFF.patch（3 生产 15 hunk，56+/13-，sha256 0df24b63...）与 commit-logs/batch-a-tests.patch（27 测试 69 hunk，sha256 9f86807c...）经 git apply --cached --check/apply EXIT 0，暂存恰 30 文件，git diff --cached --check EXIT 0，staged 生产/测试 patch 与对应冻结补丁逐字节一致，无 foreign hunk；v4 covered 3 生产文件，27 测试与 ledger 排除；新指纹 sha256:09a4684c... 未在 ledger/历史归档出现，未复用。独立审查证据：DEEPSEEK-REVIEW 首轮 CHANGES_REQUIRED 后 Round1 FIX-ROUND-1 闭环，DEEPSEEK-REVIEW-2 APPROVED，K31-REVIEW（agent-1999）APPROVED SPEC_PASS=PASS/QUALITY_PASS=PASS/0/0/0。测试与门禁证据：旧实现 01-core 28/13F、01-fenced 9/1F、01-startup 12/1F；r1-red-three-tests 18/9F/0E 与 r1-green-three-tests 18/0/0；r1-direct-all 58/0/0、r1-fenced 9/0/0、r1-prune 12/0/0、r1-related-contract 40/0/0；03-compile 393 源 BUILD SUCCESS（r1-compile 因 Javadoc-only 显示 Nothing to compile），r1-checkstyle 0，r1-pmd 0 违规。归因更正：06 3151 tests 288F+202E=490 失败错误，29 仅显式异常条目、另 25 断言型已修复、9 断言型 Round1 已修复，批次A相关至少 63=29+25+9；剩余约 427 无 clean-HEAD 3151 基线且未重跑全量，明确为未证明与本批无关/证据不足，不写为与本批无关、不宣称 3151 通过，全量 NOT_RUN。真实 pre-commit 在本次提交执行；提交后干净 git archive HEAD 副本回归另写 COMMIT.md/REGRESSION.md 与 regression-logs/；真实服务/Redis/滚动/前端/E2E/压测/IDEA Inspect/package/clean/CI 未执行，NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:c6545e64ab1c9d20458aff48fc200a7b7a0bbd855dd6dae251ce0ff5dda9784b",
+      "status": "reviewed",
+      "reason": "V4 批次B1 ResumeService 与扫描主链提交门禁（执行者 agent-1734 / DeepSeek/deepseek-flash）：2026-12-19 同日追加第 22 条记录（现有 21 条 2026-12-19 记录为父逻辑历史严格前缀；archiveIndex 保持 32 条、最后为 2026-12-18 count=22，历史归档字节未改，同日无需新增归档，归档索引与目录一致性由 v4 门禁校验）。实际提交仓库 main HEAD=origin/main=b30887403743ab0149396f8b7359214b28b85b07；严格使用 git apply --cached 分别精确应用冻结产物 DIFF.patch（sha256 7fcad93c07bc1d1b20870027c790444f63920fc2e816cf63ff1f3f55d2a6d28d；2 生产文件 22 hunk、88 insertions/70 deletions）与 TEST-DIFF.patch（sha256 24455ff53f6c1d9159e2262031accdb1864bd66033b6df892203cc23b4397932；9 测试文件 49 hunk、429 insertions/59 deletions）；DIFF.stat sha256 459403832ddcf1ebd2475ba682d981eea2e6dcbb00e0e41fe10d6bcedb5fb474，TEST-DIFF.stat sha256 335f5960e147c6fd9cbcee6bbb3dd0c7f299ca0e58eb38ae49cb815705af60e1，00-whitelist.txt sha256 408e87d59cd1224dedabc3ef92f8b03d0b66adaca7db8413de0beb39535b4a3f。git apply --cached --check 与 git apply --cached 均 EXIT 0；暂存恰为 11 文件（2 生产 + 9 测试），git diff --cached --check EXIT 0；暂存生产 diff 与 DIFF.patch、暂存测试 diff 与 TEST-DIFF.patch 均逐字节一致，无 foreign hunk；未修改实现、测试或方案，未夹带主仓工作树既有脏文件，未派生子 agent。v4 covered 为 2 个生产文件（backend/src/main/java/com/example/configmgr/ai/run/ResumeService.java、backend/src/main/java/com/example/configmgr/ai/run/StartupResumeRunner.java），9 个 backend/src/test 测试按 v4 排除、ledger 自身排除；新指纹 sha256:c6545e64ab1c9d20458aff48fc200a7b7a0bbd855dd6dae251ce0ff5dda9784b 由最终暂存计算，当前 ledger 与全部历史归档不含该指纹，未复用。specChanges 逐项列明 ResumeService.loadResume/cancelConfirmed/withRunIdentity 记录语言作用域、provider-gone 单次文案全输出复用、skipped 上游显示名、驱动失败 history/target.error/终帧同源文案、SESSION_BUSY 文案、手工 REQUEST_INLINE 同步真实结局与扫描不再强设外层 ZH/记录语言权威等 8 项功能逻辑变化。独立审查证据：DEEPSEEK-REVIEW.md 首轮 CHANGES_REQUIRED 后 FIX-ROUND-1 关闭 Important 1 / Minor 1，DEEPSEEK-REVIEW-2（agent-1731）APPROVED（Critical/Important/Minor=0）；K31-REVIEW（agent-2000）APPROVED（SPEC_PASS=PASS、QUALITY_PASS=PASS、Critical/Important/Minor=0）。测试与门禁证据：此前先红 01-red-before-implementation 56 tests/20 failures/4 errors；02c-green-direct 9 类 56/0/0；Round 1 r1-resume-failure-message 3/3、r1-green-direct 9 类 56 tests 0F/0E/0S BUILD SUCCESS、r1-compile BUILD SUCCESS（真实编译 393 生产源与 910 测试源见 r1-resume-failure-message/r1-green-direct 日志）、r1-checkstyle 0 violations、r1-pmd BUILD SUCCESS 0 违规；两生产文件 IDEA Reformat 返回 ok；git diff --check 通过。相邻套件既有失败按 IMPLEMENTATION.md/K31-REVIEW.md 记录为未做基线复跑、不宣称零新增，全量测试与前端/服务/真实模型/Redis Cluster/DB/压测/IDEA Inspect/package/clean/CI 均 NOT_RUN。真实 pre-commit 在本次提交执行；提交后干净 git archive HEAD 副本的 9 类 56 项直接测试与编译/Checkstyle/PMD 回归结果另写 batch-b1/COMMIT.md、REGRESSION.md 与 commit-logs/regression-logs，以上未执行前不写成已通过。",
+      "reviewedAt": "2026-12-19T20:21:12+08:00",
+      "reviewer": "agent-1734 / DeepSeek/deepseek-flash（提交门禁执行者；独立 DeepSeek 复审 agent-1731 DEEPSEEK-REVIEW-2 APPROVED；独立 K3.1 Pro 终审 agent-2000 K31-REVIEW APPROVED，Critical/Important/Minor=0）",
+      "specChanges": [
+        {
+          "change": "ResumeService.loadResume 在 store.get 读取快照后把原 RunContextScope.open(tenantId,userId) 改为 RunContextScope.open(new TenantUser(tenantId,userId), snapshot.getLanguage())，记录语言作用域覆盖准入判定、SYSTEM 重建、执行信封、工具重建、续跑 worker 及失败文案，finishResume 关闭后恢复调用线程原完整上下文。",
+          "reason": "PLAN-V2 §4 与 B1 批准方案要求同一 run 的恢复准备和驱动只以 RunSnapshot 记录语言为准，不被请求头或定时/池线程语言覆盖。",
+          "impact": "影响所有 ResumeService 续跑入口的准备与驱动语言及线程上下文恢复；租约/互斥键、准入顺序、执行器交棒、fence、快照状态机与既有记录语言缺失归一 ZH 的边界不变。"
+        },
+        {
+          "change": "ResumeService.cancelConfirmed 在 prepareCancelAdmission 读取快照后，将 identityScope 从 open(tenantId,userId) 改为 open(new TenantUser(...), admission.snapshot().getLanguage())；CancelledRunFinalizer 每次重试重新调用 cancelConfirmed 并重新读取记录语言。",
+          "reason": "取消收尾属于记录型异步入口，首次收尾与 scheduler 重试的终帧/文案语言不得取决于触发线程或定时线程语言。",
+          "impact": "首次取消与每次重试均消费记录语言并在返回后恢复旧上下文；CancelledRunFinalizer 未改，取消准入、门/租约释放、fence、结局枚举与重试语义不变。"
+        },
+        {
+          "change": "ResumeService.withRunIdentity 在 snapshot 非 null 时改为按快照 tenantId/userId 与 snapshot.getLanguage() 建立 RunContextScope；snapshot 为 null 时保留 open(0L,0L) 的既有继承分支。",
+          "reason": "执行器 TTL 装饰只是外层，交棒驱动线程必须从记录本身重新获取身份与语言，覆盖无装饰器及异常路径。",
+          "impact": "影响完整恢复交棒 worker 的语言作用域；交棒与清理顺序、异常处理、取消/释放逻辑不变，null 快照不伪造记录语言。"
+        },
+        {
+          "change": "ResumeService.providerGone 只计算一次 failureMessage=providerGoneMessage()，同一字符串用于响应 body.message、convergeProviderGone、failureHistory、target.error=PROVIDER_GONE：+failureMessage 与 SSE error 终帧；删除 target.error 和 SSE 处再次计算或固定中文 PROVIDER_GONE_MESSAGE 的旁路。",
+          "reason": "PLAN-V2 §5 要求同一失败出口的对外文案同源同语言，EN 记录在 ZH 线程下 body/history/error/SSE 均为 EN 且 MessageSource 只解析一次。",
+          "impact": "影响 PROVIDER_GONE 响应 body 与收敛输出语言；Outcome.PROVIDER_GONE、HTTP 409 语义、reason/providerId/modelId、只读租约跳过、终态不覆盖、取消优先、终帧幂等与收流顺序不变。"
+        },
+        {
+          "change": "ResumeService.settleProviderGoneTools 的上游显示名按当前记录作用域语言选择 Model endpoint 或 模型端点，不再固定写入中文 模型端点。",
+          "reason": "skipped 工具结果属于模型/用户可见输出，必须随记录语言渲染。",
+          "impact": "影响 provider-gone 未决工具结算的 resultText 上游显示名；仍只结算未决项、ToolOutcome.FAILED 与 AI_PROVIDER_GONE 码、失败只记 WARN 不中断收敛、不抹除已有终态。"
+        },
+        {
+          "change": "ResumeService.markDriveFailure 与 markDriveFailureLocked 的 emitError 由 Runnable 改为 Consumer<String>，新增 failureMessageFor(ex) 区分 ProviderGoneException 到 providerGoneMessage() 与其它异常到 resumeFailedMessage()；同一 failureMessage 传入 failureHistory、target.error、正常终态 error、已有非取消终态 error 与写入异常分支的 SSE error；driveResumedTask 预构造动作改为消费本次消息。",
+          "reason": "PLAN-V2 §5 要求驱动失败 history/target.error/终帧复用同一选定文案，避免 ProviderGoneException 与通用失败分支固定中文或重复读取语言的分叉。",
+          "impact": "影响驱动期失败终态与错误帧文案；SSE 帧 code 仍为 AI_RESUME_FAILED，history 业务码按异常类型区分，取消优先、终态吸收、per-run 监视器内读-判-写-发顺序、写失败仍发 error 与清理逻辑不变。"
+        },
+        {
+          "change": "ResumeService.sessionGateResumeResult 的 SESSION_BUSY message 由固定中文改为按已加载记录作用域语言选择既存中文安全短句或新增英文安全短句，reason/heldBy 与 Outcome 语义保持不变。",
+          "reason": "对外安全短句需与快照记录语言一致，避免 EN 记录在 ZH 线程返回中文提示。",
+          "impact": "影响 SESSION_BUSY 响应 body.message 语言；reason=SESSION_BUSY、heldBy、Outcome/HTTP 409/有界重试语义、快照不写、会话门持有者与 executor 零调用不变。"
+        },
+        {
+          "change": "StartupResumeRunner 删除 startupScan 的 runStartupScanAttempt 与 sweep 的固定 RequestContext.DEFAULT_LANGUAGE 外层作用域及仅为该作用域传递的 caller 参数；手工 scan(boolean) 保持 QueuePolicy.REQUEST_INLINE，在当前请求线程同步执行 ResumeService 并返回真实续跑结局，同一 run 以 RunSnapshot 记录语言为准、新请求头不覆盖、请求上下文入口后恢复，LEASE_HELD_ELSEWHERE 后的 STARTUP_FOLLOW_UP 系统 follow-up 同样按记录语言执行；scan(boolean) Javadoc 同步改为记录语言语义。",
+          "reason": "PLAN-V2 §4 与 §7 要求多 run 自动启动/运行期扫描不再强设 ZH，手工同步扫描保留真实结局但记录语言是唯一权威，并更新旧请求语言传播/固定 ZH 过期注释。",
+          "impact": "影响自动启动、运行期 sweep、有界启动重试与手工扫描入口的外层上下文，实际续跑语言由 ResumeService 记录语言决定；扫描发现/游标/单飞/候选上限/预算/租约 fence/报告结构、REQUEST_INLINE 同步真实结局、队列分工与 RedisRecoveryWorkQueue（B2 范围）未改。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核（staged 17 hunk，56+/33-，与冻结 DIFF.patch 逐字节一致）：loadResume/cancelConfirmed/withRunIdentity 改为按快照记录语言建立作用域并在退出恢复；SESSION_BUSY 文案按记录语言选择；providerGone 只计算一次 failureMessage 并贯穿 body/converge/failureHistory/snapshot.error/SSE error；settleProviderGoneTools 上游显示名按记录语言；driveResumedTask/markDriveFailure/markDriveFailureLocked 改 Consumer<String> 并用 failureMessageFor 为 failureHistory/target.error/终帧提供同一文案（通用 resumeFailedMessage 分支已由 ResumeFailureMessageTest 直接 verify failureHistory）。未改租约/取消/终态/重试/Redis 键/数据库/线程池；生产仅 2 文件经 IDEA Reformat 与编译/Checkstyle/PMD 门禁，日志 r1 与旧证据在 batch-b1。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/StartupResumeRunner.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核（staged 5 hunk，32+/37-，与冻结 DIFF.patch 逐字节一致）：删除 startupScan/runStartupScanAttempt/startupScanAttempt 与 sweep 的固定 DEFAULT_LANGUAGE 外层作用域及 caller 参数，保留 resumeWithRunIdentity/cancelWithRunIdentity/expireParkedWithRunIdentity 身份作用域；scan(boolean) REQUEST_INLINE 同步真实结局、记录语言权威、新请求头不覆盖、入口后恢复上下文，LEASE_HELD_ELSEWHERE 后 STARTUP_FOLLOW_UP 同样按记录语言；Round 1 Javadoc 同步 hunk 在 DIFF.patch 内且无生产逻辑增量；扫描发现/单飞/预算/租约 fence/报告结构与 B2 队列未改。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "生产 diff 复用既有 RunContextScope、TenantUser、ReplyLanguage、RequestContextUtils、Consumer 与既有 MessageSource/错误常量；未新增或升级依赖、库、ObjectMapper、线程池、Redis 键或存储，未手写集合/字符串替代公共能力；测试夹具仅复用现有 Mockito/JUnit 与 InMemoryRunStore。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "ResumeService 与 StartupResumeRunner 的上下文作用域均使用既有 try-with-resources 与小方法拆分，方法长度/复杂度未引入超限写法；emitError 使用标准 Consumer<String>，failureMessageFor 单一职责；无 @Data/@Value/废弃 API/包装 Boolean 比较/空 catch；Javadoc 为多行块且 scan(boolean) 过期语义已同步；UTF-8 空格缩进，生产 2 文件 IDEA Reformat 返回 ok；r1 编译/Checkstyle 0/PMD 0 通过。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "未新增吞异常或静默降级：provider-gone/驱动失败的文案同源计算，raw 异常不进用户面白名单短句；markDriveFailureLocked 写入失败仍按原 WARN 记录 Throwable 并向调用方/SSE 发同一 error，取消优先与终态吸收保持；MessageSource 缺失有既有 WARN 回退；未打印敏感信息、上游 body 或完整 Prompt，未改日志级别与脱敏边界。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "本批对外用户可见文案（provider-gone body/error/SSE、skipped 上游显示名、驱动失败 history/target.error/终帧、SESSION_BUSY message）改为随记录语言选择，保证 EN 记录在相反语言请求线程下仍给英文安全文案；未改前端组件、页面结构、确认卡渲染、静默恢复交互或 i18n 资源键集合，也无新增技术话术或成功伪装。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "仅调整记录型异步入口的作用域语言、扫描外层作用域与失败输出文案；租约/fence/取消优先/终态吸收/重试预算/会话门/SSE 终帧幂等/调度与 Redis 键结构、TTL、Lua、RecoveryChain 均未改；作用域关闭恢复调用线程完整上下文，跨实例/多线程下每次从快照重新读取记录语言，不引入进程内唯一事实源或拓扑分支。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批未修改 UTF-8 解码、代理对/字素簇截断、SSE 帧结构/解析或 JSON 文本切分；只更新既有 MessageSource 中英文文案常量、上游显示名与公开 Javadoc/作用域语言选择，无字符串截断、二次转码或自然语言意图匹配。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 核对并精确暂存：冻结 DIFF.patch（2 生产 22 hunk，88+/70-，sha256 7fcad93c...）与 TEST-DIFF.patch（9 测试 49 hunk，429+/59-，sha256 24455ff5...）经 git apply --cached --check/apply EXIT 0，暂存恰 11 文件，git diff --cached --check EXIT 0，staged 生产/测试 patch 与冻结补丁逐字节一致，无 foreign hunk；v4 covered 仅 2 生产文件，9 测试与 ledger 排除；新指纹 sha256:c6545e64... 未在 ledger/历史归档出现，未复用。独立审查：DEEPSEEK-REVIEW 首轮 CHANGES_REQUIRED 后 FIX-ROUND-1 闭环，DEEPSEEK-REVIEW-2 APPROVED（0/0/0），K31-REVIEW（agent-2000）APPROVED（SPEC_PASS=PASS/QUALITY_PASS=PASS/0/0/0）。证据：旧红 01 56/20F/4E、02c 56/0/0、Round1 r1-resume-failure-message 3/3 与 r1-green-direct 9 类 56/0/0/0、r1-compile 真实 393 源+910 测试源、r1-checkstyle 0、r1-pmd 0 违规、IDEA Reformat ok；相邻失败未基线复跑边界按 IMPLEMENTATION/K31-REVIEW 保留。真实 pre-commit 在本次提交执行；提交后干净 git archive HEAD 回归另写 COMMIT.md/REGRESSION.md 与 regression-logs；全量套件/前端/服务/真实模型/Redis Cluster/DB/压测/IDEA Inspect/package/clean/CI 均 NOT_RUN。"
+        }
+      }
     }
   ]
 }
