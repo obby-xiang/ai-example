@@ -1924,6 +1924,92 @@
           "reason": "逐 hunk 复核冻结 Q-FIX-DIFF.patch（2 文件 4 hunk，sha256 ddc8e569...）精确应用：git apply --cached --check/apply EXIT 0，暂存恰 2 文件 12+/2-，去除 git 头/index 后与冻结补丁逐字节一致，git diff --cached --check EXIT 0，无 foreign hunk；v4 covered 1 生产文件、1 测试排除、ledger 排除，新指纹 sha256:2439451d... 未复用；既有证据：TDD 红灯 q-fix-logs/01 8 项 1F（assertSoftly NaN/Infinity/1.1 三项 expected ZH but was EN，编译 393 main+905 test）、绿灯 q-fix-logs/02 8/8，第 1 步 14 类 q-fix-logs/03 当前 HEAD 49 项 0F/0E/0S（原 44 项+第 4 步新增 5 项），编译/Checkstyle 0/PMD 0（q-fix-logs/04-07）；独立 DeepSeek Q-FIX-DEEPSEEK-REVIEW 与 K3.1 Pro agent-1995 Q-FIX-K31-REVIEW APPROVED（Critical/Important/Minor=0）；提交前干净暂存快照 compile BUILD SUCCESS/EXIT 0（q-fix-commit-logs/04b）；check-d6-sync 与真实 pre-commit 由本提交门禁执行于 q-fix-commit-logs；提交后干净 git archive HEAD 回归另见 final-review/Q-FIX-REGRESSION.md；第 4 步 50 类完整回归、全量后端、前端/E2E、真实容器 MVC/SSE/Reactor、真实服务/模型/Redis/DB、压测、IDEA Inspect、package/clean/CI 均 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:723efd827320129c2f06210cf94a9190288718fec0aed52aeb51f912a95917ce",
+      "status": "reviewed",
+      "reason": "V4 系统恢复默认 ZH 与国际化最终验收提交门禁：2026-12-19 同日追加第 20 条记录（现有 19 条 2026-12-19 记录为父逻辑历史严格前缀；archiveIndex 保持 32 条、最后为 2026-12-18 count=22，历史归档字节未改，同日无需新增归档，归档索引与目录一致性由 v4 门禁校验）。实际提交仓库 main HEAD=origin/main=86d46091472e37e66dc314adcf3295017b957241；严格只使用 git apply --cached 精确应用冻结产物 ACCEPTANCE-DIFF.patch（sha256 83740914012f2dd03719eaf96b168fa06f41c0a31a17cd47201f114b23f7e455）与 ACCEPTANCE-DIFF.stat（sha256 9edc959fb8b839e3533d96245bdbc9264150c7a9bb357234a5f1d166b81601ae；9 files changed, 3086 insertions(+), 67 deletions(-)，32 hunk）与 ACCEPTANCE-whitelist.txt（sha256 ebd0075710ecc128a29d12b2552bbdf2113c010c39ee4875a55a8ff4ba9baced，9 项），未修改实现、测试或方案，未派生子 agent。git apply --cached --check EXIT 0、git apply --cached EXIT 0；暂存恰为 9 个白名单文件（2 生产 StartupResumeRunner.java 与 RedisRecoveryWorkQueue.java + 7 测试），其中生产 17 hunk、测试 15 hunk，git diff --cached --check EXIT 0；去除 git index 行并按路径归一后，9 个文件正文与冻结补丁逐字节一致（files=9 fail=0），无 RequestContext/q 值修正或其他 foreign hunk。v4 covered 为 2 个生产文件（7 个 backend/src/test 测试按 v4 排除，ledger 自身排除），新指纹 sha256:723efd827320129c2f06210cf94a9190288718fec0aed52aeb51f912a95917ce 由最终暂存计算，当前 ledger 与历史归档不含该指纹，未复用；specChanges 逐项列明手工 REQUEST_INLINE 同步执行、响应从 QUEUED 改为真实 outcome/body、LEASE_HELD 后台 ZH follow-up、自动启动/重试/sweep 默认 ZH、runClaimedChain 全后台链默认 ZH 且 HTTP inline 保留请求语言、QueuePolicy 分工与不持久化语言/不改通用契约。真实证据：实施阶段 v4-01 旧实现红灯 27 tests/11F/4E；v4-16-02 6 类 39 tests 0F/0E/0S BUILD SUCCESS；v4-16-03 与 v4-16-11 RecoveryComponentIntegrationTest 20 tests 0F/0E/0S；v4-16-09 双真实 runner 并发 REQUEST_INLINE 单方法 1 test 0F/0E/0S；v4-16-07/08 50 类 410 tests 19F/24E/0S 且 43 行失败/错误 ID 与基线逐条一致；v4-16-10 真实编译 393 源 BUILD SUCCESS；v4-16-05 Checkstyle 0 violations；v4-16-06 PMD 7.29.0 BUILD SUCCESS 且 PMD 0；v4-16-12/13 工作区 9 文件与 reverse check EXIT 0；独立 DeepSeek 复审 STARTUP-ZH-FIX-DEEPSEEK-REVIEW-3 APPROVED 与独立 K3.1 Pro 终审 STARTUP-ZH-FIX-K31-REVIEW-2 APPROVED（Critical/Important/Minor=0）；提交前对干净暂存快照执行 mvn -o -B -s maven-settings.xml -DskipTests compile 实际 Compiling 393 source files BUILD SUCCESS EXIT 0（startup-zh-commit-logs/05-precommit-compile.log）；冻结补丁与暂存逐 hunk 核对、真实 pre-commit、推送与提交后干净 git archive HEAD 回归均在 startup-zh-commit-logs/ 与最终复审报告留证；提交后回归另行写入 STARTUP-ZH-FIX-REGRESSION.md。NOT_RUN（截至本条记录）：提交后回归、全量后端测试、前端测试/构建、E2E、真实 Spring Boot/Tomcat、真实模型/网络、真实跨进程实例、真实 Redis Cluster、数据库、压测、IDEA Inspect、package/clean/CI。",
+      "reviewedAt": "2026-12-19T17:17:00+08:00",
+      "reviewer": "agent-1738 / DeepSeek/deepseek-flash（提交门禁执行者；独立 DeepSeek 复审 STARTUP-ZH-FIX-DEEPSEEK-REVIEW-3 APPROVED；独立 K3.1 Pro 终审 STARTUP-ZH-FIX-K31-REVIEW-2 APPROVED，Critical/Important/Minor=0）",
+      "specChanges": [
+        {
+          "change": "手工 HTTP scan(true) 配置共享队列时，首次实际恢复由异步入队 STARTUP_FOLLOW_UP 并返回 QUEUED，改为 public scan 固定传 QueuePolicy.REQUEST_INLINE，在当前请求线程直接执行既有 ResumeService.resume；首次不 offer，恢复准备耗时计入请求边界。",
+          "reason": "按已批准 V4 方案，在不向 RecoveryChain/Redis/RunSnapshot 持久化语言的约束下，让手工英文请求的恢复准备、SYSTEM、信封/preflight 与驱动 worker 继承请求 EN。",
+          "impact": "有共享队列时手工 HTTP 首次恢复变为同步真实执行；无共享队列原直接路径保持；ResumeService 的 run lease/fence、进程内互斥、会话门、取消优先与终态幂等不变；force 仍只控制强制重扫，不用于推断语言。"
+        },
+        {
+          "change": "手工 scan(true) 响应 item 的 outcome/body 由 QUEUED 与 queued/status 改为本次直接 ResumeService.resume 的真实结局（如 ACCEPTED、LEASE_HELD_ELSEWHERE 及其对应 body），不新增 outcome 类型。",
+          "reason": "真实反映同步执行结果，避免入队假成功；这是响应契约的可观察变化。",
+          "impact": "有共享队列的手工扫描响应不再返回 QUEUED；无队列直接路径响应结构保持；调用方按既有 ResumeService 真实结局解析；成功/失败、lease 与终态幂等语义不改。"
+        },
+        {
+          "change": "手工首次遇 LEASE_HELD_ELSEWHERE 后，当次响应返回真实 LEASE_HELD_ELSEWHERE 及 reason；仍由 scheduleLeaseHeldFollowUp offer 一次 STARTUP_FOLLOW_UP（attempt=1、due=now+1s、forceTakeover 原值），后台按既有有界链默认 ZH 执行且不重复驱动。",
+          "reason": "保留手工首轮真实结局，同时后续系统竞争/重试仍走共享队列协调与有界 follow-up。",
+          "impact": "首次响应真实而非 QUEUED；系统 follow-up 仍进入 STARTUP_FOLLOW_UP，后台语言固定 ZH，不引入第二次真实驱动；原有 follow-up 次数/退避边界保持。"
+        },
+        {
+          "change": "系统自动启动与重试作用域从仅打开 caller 身份（或 caller 为空时不打开）改为 runStartupScanAttempt 使用 RunContextScope.open(caller, RequestContext.DEFAULT_LANGUAGE)，固定默认 ZH。",
+          "reason": "系统自动启动/重试没有原 HTTP 语言，不得继承池线程残留 EN；同时保留调用者身份或显式缺失。",
+          "impact": "预置 EN 线程上的自动启动直接恢复入口固定为 ZH；caller 身份保持；身份过滤、扫描单飞、预算、报告字段与判死语义不变。"
+        },
+        {
+          "change": "运行期 sweep 整体包在 RunContextScope.open(RequestContextUtils.currentOrNull(), RequestContext.DEFAULT_LANGUAGE)，直接恢复与 park 到期补偿固定 ZH。",
+          "reason": "运行期系统扫描/接管没有请求语言，必须使用系统默认 ZH，避免继承池线程语言。",
+          "impact": "预置 EN 池线程上的 sweep 直接恢复与 park 到期补偿触发执行器/准备/驱动均为 ZH；身份与原有 sweep 预算、单飞、报告字段保持。"
+        },
+        {
+          "change": "共享恢复队列后台仅在 runClaimedChain 的 runHandler 外层统一建立 RunContextScope.open(token.identity(), RequestContext.DEFAULT_LANGUAGE)，覆盖 STARTUP_FOLLOW_UP、PARK_EXPIRY、CONFIRM_RETRY、NOTIFY_VERIFY；isChainHandledInline 不新增作用域，HTTP external inline 保留请求 EN/ZH。",
+          "reason": "在唯一真实后台队列边界统一系统默认 ZH，同时不污染 HTTP external extras 内联请求语言。",
+          "impact": "后台队列链默认 ZH；HTTP external inline PARK_EXPIRY 保持请求语言并在结束后恢复完整上下文；handler 注册、认领/fence、重试、ack、调度、队列结构与持久化不改。"
+        },
+        {
+          "change": "执行分工与语言持久化边界：public scan(boolean) 固定 REQUEST_INLINE，自动启动私有 scan 与运行期 sweep 固定 SYSTEM_QUEUE，仅 SYSTEM_QUEUE 且有共享队列时 offer；不向 RecoveryChain、Redis、RunSnapshot 写入 language/locale 字段，不改 ConfirmGate、ResumeService、RunContextScope、RecoveryChain 通用契约及线程池。",
+          "reason": "显式表达手工 inline 与系统队列边界，避免方言义与持久化兼容负担，严格限制在已批准 V4 生产两文件范围。",
+          "impact": "手工有队列首次不 offer；系统面仍 offer 并由后台 ZH 执行；身份隔离、租约/fence、会话门、终态幂等、Redis 结构/TTL 与队列语义保持；无新增依赖、解析器或第二语言来源。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/recovery/RedisRecoveryWorkQueue.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核（2 hunk，与冻结 ACCEPTANCE-DIFF.patch 一致）：hunk 1 仅新增 import RequestContext 与 RunContextScope，均为项目既有类；hunk 2 仅在 runClaimedChain 的 runHandler 外层用 try-with-resources 建立 RunContextScope.open(token.identity(), RequestContext.DEFAULT_LANGUAGE)，不修改 handler 注册、isChainHandledInline 内联路径、认领/fence、重试、ack、调度或持久化，isChainHandledInline 仍直接调用 runHandler 保留 HTTP external inline 请求语言。生产两文件实施阶段 IDEA Reformat Code 返回 ok 且无额外差异；提交前干净暂存快照实际编译 393 源 BUILD SUCCESS，Checkstyle 0 violations，PMD 0 violations。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/StartupResumeRunner.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核（15 hunk，与冻结 ACCEPTANCE-DIFF.patch 一致）：新增 RequestContext import 与私有 QueuePolicy 枚举（REQUEST_INLINE/SYSTEM_QUEUE，仅执行分工）；public scan(boolean) 固定传 REQUEST_INLINE 并更新 Javadoc，私有自动启动 scan(false,0,SYSTEM_QUEUE) 与 sweep 固定 SYSTEM_QUEUE；policy 沿 scan→scanCandidates→runPipeline→processPipelineCandidate→processStartupResume→resumeStartupCandidate 显式传递；runStartupScanAttempt 改为 RunContextScope.open(caller, DEFAULT_LANGUAGE) 固定 ZH；sweep 整体包在 RunContextScope.open(currentOrNull, DEFAULT_LANGUAGE) 固定 ZH；resumeStartupCandidate 仅 SYSTEM_QUEUE 且有共享队列时 offerStartupCandidate，REQUEST_INLINE 直接 resumeWithRunIdentity 并保留真实 outcome/body，LEASE_HELD_ELSEWHERE 仍调用既有 scheduleLeaseHeldFollowUp；未以 force 推断语言，未新增语言字段、依赖或线程池，原有预算/游标/单飞逻辑保持。实施阶段 IDEA Reformat Code 返回 ok 且无额外差异；提交前干净暂存快照实际编译 393 源 BUILD SUCCESS，Checkstyle 0 violations，PMD 0 violations。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "生产 diff 仅新增项目既有的 RequestContext 与 RunContextScope import，复用既有 QueuePolicy 内部分工、ResumeService.resume、RecoveryChain.startupFollowUp 与 RunContextScope 作用域；未新增或升级依赖、公共库、解析器、ObjectMapper 或线程池，无自写字符串/集合工具。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "修改遵循既有 Java 风格：私有枚举表达 QueuePolicy，policy 显式参数传递，try-with-resources 管理 RunContextScope.Scope，Javadoc 多行块注释更新，无废弃 API、无兼容分支或新公开 API；两生产文件实施阶段已执行 IDEA Reformat Code 返回 ok 且无额外差异，测试未格式化；干净暂存快照真实编译 393 源 BUILD SUCCESS，Checkstyle 0 violations，PMD 0 violations。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "未新增、删除或改写日志与异常类型；RunContextScope 使用 try-with-resources 确保路径正常关闭恢复上下文，异常按原路径传播；既有 scheduleLeaseHeldFollowUp 的 offer 拒绝 WARN 与队列 handleHandlerFailure 语义保持，未吞异常、未用默认值掩盖未知结局，也未输出敏感信息或完整 Prompt。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "手工 HTTP 扫描对外响应 item 的 outcome/body 由 QUEUED 改为真实 ResumeService 结局（ACCEPTED/LEASE_HELD_ELSEWHERE 等），恢复语言默认 ZH 影响系统恢复行为；未改前端源码、页面文案、确认卡或交互协议，未新增技术话术、限流器、配额器或用户可见重复确认。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "未改 Redis 键/TTL/Lua/Cluster/数据库/快照/RecoveryChain 持久化结构，未改线程池容量或调度；仅在同一共享队列后台边界 runClaimedChain 增加 ZH 作用域，QueuePolicy 区分手工 inline 与系统队列；租约/fence、会话门、终态幂等、预算/单飞与 handler 注册保持。双真实 runner 共享队列并发 scan(true) 验收断言真实 ACCEPTED/LEASE_HELD_ELSEWHERE、仅一次驱动、终态 ALREADY_DONE 不复活、后台 follow-up ZH 且无第二驱动，日志 1/1 与 39 项组合全绿。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8/Unicode/字素/截断逻辑、SSE 帧结构、JSON/Redis 序列化字段或任何文本解析器；语言值继续使用既有 RequestContext 常量与作用域，未新增语言字段或编码转换。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 复核并冻结补丁精确暂存：ACCEPTANCE-DIFF.patch sha256 83740914012f2dd03719eaf96b168fa06f41c0a31a17cd47201f114b23f7e455、stat 9 files 3086+/67-、whitelist 9 项；git apply --cached --check/apply EXIT 0，暂存恰 9 白名单文件（2 生产 17 hunk + 7 测试 15 hunk），git diff --cached --check EXIT 0，按路径归一后 9/9 与冻结补丁正文一致，无 RequestContext/q 值或 foreign hunk；v4 covered 2 生产文件、7 测试与 ledger 排除，新指纹 sha256:723efd82... 未复用；独立 DeepSeek STARTUP-ZH-FIX-DEEPSEEK-REVIEW-3 与 K3.1 Pro STARTUP-ZH-FIX-K31-REVIEW-2 均 APPROVED（0/0/0）；既有证据：旧实现红灯 v4-01 27 tests/11F/4E，v4-16-02 6 类 39 tests 0F/0E/0S，v4-16-03 与 v4-16-11 RecoveryComponentIntegrationTest 20/20，v4-16-09 目标双 runner 方法 1/1（surefire XML 精确匹配方法），v4-16-07/08 50 类 410 tests 19F/24E/0S 且 43 行失败/错误 ID 与基线逐条一致，v4-16-10 真实编译 393 源 BUILD SUCCESS，v4-16-05 Checkstyle 0、v4-16-06 PMD 7.29.0 BUILD SUCCESS 且 PMD 0，v4-16-12/13 工作区 9 文件与 reverse check EXIT 0；提交前干净暂存快照 compile 393 源 BUILD SUCCESS EXIT 0（startup-zh-commit-logs/05-precommit-compile.log）；真实 pre-commit 与提交后干净 git archive HEAD 回归由 startup-zh-commit-logs/ 与 startup-zh-regression-logs/ 记录；全量后端、前端/E2E、真实容器/服务/模型/Redis Cluster/DB、压测、IDEA Inspect、package/clean/CI 均 NOT_RUN。"
+        }
+      }
     }
   ]
 }

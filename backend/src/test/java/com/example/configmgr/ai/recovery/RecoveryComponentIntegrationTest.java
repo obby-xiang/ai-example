@@ -205,7 +205,7 @@ class RecoveryComponentIntegrationTest {
     }
 
     @Test
-    void startupDiscoveryOffersSharedWorkInsteadOfDirectResumeAndScannerCompletesIt() {
+    void manualScanRunsInlineWithSharedQueueAndReturnsRealOutcomeWithoutOfferingWork() {
         ResumeService service = mock(ResumeService.class);
         com.example.configmgr.ai.run.RunStore mockStore = mock(com.example.configmgr.ai.run.RunStore.class);
         when(mockStore.instanceId()).thenReturn("inst-startup");
@@ -213,7 +213,7 @@ class RecoveryComponentIntegrationTest {
         when(mockStore.recoveryDueRecordsAfter(org.mockito.ArgumentMatchers.anyLong(),
                 org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.any(),
                 org.mockito.ArgumentMatchers.anyInt())).thenReturn(List.of());
-        String runId = "startup-offer-" + UUID.randomUUID();
+        String runId = "startup-inline-" + UUID.randomUUID();
         when(service.listRunsForRecoveryAfter(org.mockito.ArgumentMatchers.anyInt(),
                 org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.isNull()))
                 .thenReturn(List.of(Map.of("runId", runId, "tenantId", TENANT, "userId", USER,
@@ -221,7 +221,7 @@ class RecoveryComponentIntegrationTest {
                         "activeAtMs", System.currentTimeMillis(), "cancelled", false,
                         "zombieRunning", false, "unresolvedExternal", List.of())));
         when(service.resume(runId, false)).thenReturn(new ResumeService.ResumeResult(
-                ResumeService.Outcome.ACCEPTED, Map.of("runId", runId)));
+                ResumeService.Outcome.ACCEPTED, Map.of("runId", runId, "resumed", true)));
         com.example.configmgr.ai.config.AiAvailability availability =
                 mock(com.example.configmgr.ai.config.AiAvailability.class);
         when(availability.isAvailable()).thenReturn(true);
@@ -232,15 +232,18 @@ class RecoveryComponentIntegrationTest {
                 new com.example.configmgr.ai.run.StartupResumeRunner(service, mockStore, props, availability);
         runner.setRecoveryWorkQueue(newQueue());
 
-        Map<String, Object> report = runner.scan(true);
-        assertThat((List<Map<String, Object>>) report.get("resumed")).singleElement()
-                .satisfies(item -> assertThat(item).containsEntry("outcome", "QUEUED"));
-        org.mockito.Mockito.verify(service, org.mockito.Mockito.never())
-                .resume(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyBoolean());
-        assertThat(this.redis.opsForHash().get(this.store.payloadKey(TENANT, USER, runId), "startup")).isNotNull();
-        this.queue.scanOnce();
+        try (RequestContextUtils.SafeCloseable requestScope =
+                     RequestContextUtils.useContext(TENANT, USER)) {
+            Map<String, Object> report = runner.scan(true);
+            assertThat((List<Map<String, Object>>) report.get("resumed")).singleElement()
+                    .satisfies(item -> {
+                        assertThat(item).containsEntry("outcome", "ACCEPTED");
+                        assertThat(item).doesNotContainEntry("outcome", "QUEUED");
+                    });
+        }
         org.mockito.Mockito.verify(service).resume(runId, false);
-        assertThat(this.redis.opsForHash().get(this.store.payloadKey(TENANT, USER, runId), "startup")).isNull();
+        assertThat(this.redis.opsForHash().get(this.store.payloadKey(TENANT, USER, runId), "startup"))
+                .as("REQUEST_INLINE 手工首次恢复不得 offer STARTUP_FOLLOW_UP").isNull();
     }
 
     @Test

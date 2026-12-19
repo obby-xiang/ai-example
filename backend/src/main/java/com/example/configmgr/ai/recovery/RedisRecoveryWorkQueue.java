@@ -6,6 +6,8 @@ import com.example.configmgr.ai.run.LeaseKeys;
 import com.example.configmgr.ai.run.LeaseService;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.session.RedisClusterScanSupport;
+import com.example.configmgr.ai.tenant.RequestContext;
+import com.example.configmgr.ai.tenant.RunContextScope;
 import com.example.configmgr.ai.tenant.RunKeyScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import jakarta.annotation.PreDestroy;
@@ -818,7 +820,9 @@ public class RedisRecoveryWorkQueue implements RecoveryWorkQueue {
                     chain.chainKey(), chain.type());
             return HandlerOutcome.failed(new IllegalStateException("no handler registered for " + chain.type()));
         }
-        return runHandler(token, chain, handler);
+        try (RunContextScope.Scope ignored = RunContextScope.open(token.identity(), RequestContext.DEFAULT_LANGUAGE)) {
+            return runHandler(token, chain, handler);
+        }
     }
 
     private HandlerOutcome runHandler(ClaimToken token, RecoveryChain chain, RecoveryWorkHandler handler) {

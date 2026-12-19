@@ -63,10 +63,9 @@ class StartupResumeFollowUpTest {
         assertThat(report.get("deferred")).isNotEqualTo(Boolean.TRUE);
         assertThat((List<?>) report.get("resumed")).hasSize(1);
         assertThat(scheduler.scheduled).hasSize(1);
-        assertThat(scheduler.delays.get(0)).isEqualTo(Duration.ZERO);
+        assertThat(scheduler.delays.get(0)).as("首次手工恢复 inline 遇 LEASE_HELD 后安排 1s 系统 follow-up")
+                .isEqualTo(Duration.ofSeconds(1));
         assertThat(elapsedMs).as("扫描不得在单线程执行器内 sleep 等待").isLessThan(2_000L);
-        scheduler.runNext();
-        assertThat(scheduler.delays.get(scheduler.delays.size() - 1)).isEqualTo(Duration.ofSeconds(1));
         AtomicReference<TenantUser> observedIdentity = new AtomicReference<>();
         when(service.resume(eq(RUN_ID), anyBoolean())).thenAnswer(invocation -> {
             observedIdentity.set(RequestContextUtils.currentOrNull());
@@ -74,6 +73,7 @@ class StartupResumeFollowUpTest {
         });
         scheduler.runNext();
         assertThat(observedIdentity.get()).isEqualTo(new TenantUser(TENANT, USER));
+        assertThat(scheduler.scheduled).isEmpty();
     }
 
     @Test
@@ -103,7 +103,6 @@ class StartupResumeFollowUpTest {
         attachQueue(runner, scheduler);
 
         runner.scan(true);
-        scheduler.runNext();
 
         long[] expectedSeconds = {1L, 2L, 4L, 8L, 16L, 32L};
         for (long expected : expectedSeconds) {
@@ -112,7 +111,7 @@ class StartupResumeFollowUpTest {
             scheduler.runNext();
         }
         assertThat(scheduler.scheduled).isEmpty();
-        assertThat(scheduler.delays).containsExactly(Duration.ZERO, Duration.ofSeconds(1), Duration.ofSeconds(2),
+        assertThat(scheduler.delays).containsExactly(Duration.ofSeconds(1), Duration.ofSeconds(2),
                 Duration.ofSeconds(4), Duration.ofSeconds(8), Duration.ofSeconds(16), Duration.ofSeconds(32));
         assertThat(resumes.get()).isEqualTo(7);
     }
@@ -147,14 +146,13 @@ class StartupResumeFollowUpTest {
 
         assertThat((List<Map<String, Object>>) report.get("resumed")).singleElement()
                 .satisfies(item -> assertThat(item).containsEntry("zombieTakeover", true));
-        scheduler.runNext();
         long[] expectedSeconds = {1L, 2L, 4L, 8L, 16L, 32L};
         for (long expected : expectedSeconds) {
             assertThat(scheduler.delays.get(scheduler.delays.size() - 1)).isEqualTo(Duration.ofSeconds(expected));
             scheduler.runNext();
         }
         assertThat(scheduler.scheduled).as("zombie 63 秒链有界").isEmpty();
-        assertThat(scheduler.delays).containsExactly(Duration.ZERO, Duration.ofSeconds(1), Duration.ofSeconds(2),
+        assertThat(scheduler.delays).containsExactly(Duration.ofSeconds(1), Duration.ofSeconds(2),
                 Duration.ofSeconds(4), Duration.ofSeconds(8), Duration.ofSeconds(16), Duration.ofSeconds(32));
         assertThat(forceFlags).as("初始扫描与六拍后续都保持 forceTakeover=true").hasSize(7).containsOnly(true);
     }
@@ -192,11 +190,10 @@ class StartupResumeFollowUpTest {
         scheduler.runNext();
         scheduler.runNext();
         scheduler.runNext();
-        scheduler.runNext();
 
         assertThat(calls.get()).as("初始 + 3 拍后 TTL 到期接管成功即停止").isEqualTo(4);
         assertThat(forceFlags).hasSize(4).containsOnly(true);
-        assertThat(scheduler.delays).containsExactly(Duration.ZERO, Duration.ofSeconds(1), Duration.ofSeconds(2),
+        assertThat(scheduler.delays).containsExactly(Duration.ofSeconds(1), Duration.ofSeconds(2),
                 Duration.ofSeconds(4));
         assertThat(scheduler.scheduled).as("接管成功后链停止，不再排后续").isEmpty();
     }

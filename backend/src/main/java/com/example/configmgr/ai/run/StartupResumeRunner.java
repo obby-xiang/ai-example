@@ -9,6 +9,7 @@ import com.example.configmgr.ai.recovery.RecoveryChainType;
 import com.example.configmgr.ai.recovery.RecoveryOfferResult;
 import com.example.configmgr.ai.recovery.RecoveryWorkContext;
 import com.example.configmgr.ai.recovery.RecoveryWorkQueue;
+import com.example.configmgr.ai.tenant.RequestContext;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.RunContextScope;
 import com.example.configmgr.ai.tenant.RunKeyScope;
@@ -340,7 +341,7 @@ public class StartupResumeRunner {
         }
     }
 
-    private Map<String, Object> scanCandidates(ScanFlight flight) {
+    private Map<String, Object> scanCandidates(ScanFlight flight, QueuePolicy policy) {
         PipelineBudget budget = newPipelineBudget();
         PipelineResult result = newPipelineResult();
         Set<String> expired = convergeStartupExpiries(budget, result);
@@ -369,7 +370,7 @@ public class StartupResumeRunner {
             this.lastScan = failed;
             return failed;
         }
-        runPipeline(candidates, Mode.STARTUP, expired, budget, result);
+        runPipeline(candidates, Mode.STARTUP, expired, budget, result, policy);
         rememberCursor(cursorScope, cursorOfLast(candidates));
         Map<String, Object> report = new LinkedHashMap<>();
         report.put("scanned", true);
@@ -391,12 +392,17 @@ public class StartupResumeRunner {
 
     /**
      * 扫描并续跑（同一实例只自动跑一次；运维端点可强制重扫）。
+     *
+     * <p>手工 HTTP 扫描使用 {@link QueuePolicy#REQUEST_INLINE}：即使配置了共享恢复队列，首次实际恢复也
+     * 在当前请求线程直接执行既有 {@link ResumeService} 路径，响应为真实续跑结局（不再伪装 QUEUED 或
+     * 异步入队）；请求语言继续由请求上下文传播。首次遇 {@code LEASE_HELD_ELSEWHERE} 后仍可安排
+     * {@code STARTUP_FOLLOW_UP} 系统后续，由共享队列后台固定默认 ZH 执行。
      */
     public Map<String, Object> scan(boolean force) {
-        return scan(force, SCAN_LEASE_WAIT_MS);
+        return scan(force, SCAN_LEASE_WAIT_MS, QueuePolicy.REQUEST_INLINE);
     }
 
-    private Map<String, Object> scan(boolean force, long waitMs) {
+    private Map<String, Object> scan(boolean force, long waitMs, QueuePolicy policy) {
         if (!force && !this.scanned.compareAndSet(false, true)) {
             return this.lastScan;
         }
@@ -424,7 +430,7 @@ public class StartupResumeRunner {
             }
         }
         try {
-            return scanCandidates(flight);
+            return scanCandidates(flight, policy);
         } finally {
             flight.close();
         }
@@ -443,12 +449,8 @@ public class StartupResumeRunner {
 
     private void runStartupScanAttempt(int attempt, TenantUser caller) {
         try {
-            if (caller == null) {
-                startupScanAttempt(attempt, null);
-            } else {
-                try (RunContextScope.Scope ignored = RunContextScope.open(caller.tenantId(), caller.userId())) {
-                    startupScanAttempt(attempt, caller);
-                }
+            try (RunContextScope.Scope ignored = RunContextScope.open(caller, RequestContext.DEFAULT_LANGUAGE)) {
+                startupScanAttempt(attempt, caller);
             }
         } catch (Throwable ex) {
             log.error("startup auto-resume deferred retry uncaught exception attempt={}", attempt, ex);
@@ -456,7 +458,7 @@ public class StartupResumeRunner {
     }
 
     private void startupScanAttempt(int attempt, TenantUser caller) {
-        Map<String, Object> report = scan(false, 0L);
+        Map<String, Object> report = scan(false, 0L, QueuePolicy.SYSTEM_QUEUE);
         if (!(report.get("deferred") instanceof Boolean deferred && BooleanUtils.isTrue(deferred))) {
             return;
         }
@@ -634,7 +636,7 @@ public class StartupResumeRunner {
             return failed;
         }
         long zombieAgeMs = this.properties.getResume().getZombieAge().toMillis();
-        PipelineResult result = runPipeline(candidates, Mode.RUNTIME);
+        PipelineResult result = runPipeline(candidates, Mode.RUNTIME, QueuePolicy.SYSTEM_QUEUE);
         rememberCursor(cursorScope, cursorOfLast(candidates));
         Map<String, Object> report = new LinkedHashMap<>();
         report.put("swept", true);
@@ -655,33 +657,36 @@ public class StartupResumeRunner {
     }
 
     public Map<String, Object> sweep() {
-        if (this.recoveryWorkQueue != null) {
-            this.recoveryWorkQueue.reconcileOnce();
-        }
-        if (!this.availability.isAvailable()) {
-            Map<String, Object> skippedReport = unavailableSweep();
-            this.lastSweep = skippedReport;
-            log.info("runtime dead-run sweep skipped: AI unavailable ({})", this.availability.code());
-            return skippedReport;
-        }
-        // 运行期拍不等待单飞：周期扫描本来就是"下一拍再来"，等只会占用调度线程。
-        ScanFlight flight = tryStartScan("runtime-sweep", 0L);
-        if (flight == null) {
-            Map<String, Object> deferred = deferredSweepReport();
-            log.info("runtime dead-run sweep deferred: single-flight seat busy (next tick as usual)");
-            return deferred;
-        }
-        if (isUnavailableFlight(flight)) {
+        try (RunContextScope.Scope ignored = RunContextScope.open(RequestContextUtils.currentOrNull(),
+                RequestContext.DEFAULT_LANGUAGE)) {
+            if (this.recoveryWorkQueue != null) {
+                this.recoveryWorkQueue.reconcileOnce();
+            }
+            if (!this.availability.isAvailable()) {
+                Map<String, Object> skippedReport = unavailableSweep();
+                this.lastSweep = skippedReport;
+                log.info("runtime dead-run sweep skipped: AI unavailable ({})", this.availability.code());
+                return skippedReport;
+            }
+            // 运行期拍不等待单飞：周期扫描本来就是"下一拍再来"，等只会占用调度线程。
+            ScanFlight flight = tryStartScan("runtime-sweep", 0L);
+            if (flight == null) {
+                Map<String, Object> deferred = deferredSweepReport();
+                log.info("runtime dead-run sweep deferred: single-flight seat busy (next tick as usual)");
+                return deferred;
+            }
+            if (isUnavailableFlight(flight)) {
+                try {
+                    return deferredSweepReport(ErrorCodes.AI_REDIS_UNAVAILABLE);
+                } finally {
+                    flight.close();
+                }
+            }
             try {
-                return deferredSweepReport(ErrorCodes.AI_REDIS_UNAVAILABLE);
+                return sweepCandidates(flight);
             } finally {
                 flight.close();
             }
-        }
-        try {
-            return sweepCandidates(flight);
-        } finally {
-            flight.close();
         }
     }
 
@@ -764,6 +769,17 @@ public class StartupResumeRunner {
     }
 
     /**
+     * 扫描执行分工：只表达请求内联与系统队列，不携带语言或持久化状态。
+     */
+    private enum QueuePolicy {
+
+        REQUEST_INLINE,
+
+        SYSTEM_QUEUE
+
+    }
+
+    /**
      * 公共管线产出；报告面由两个触发入口各自组装（契约字段不变）。
      */
     private record PipelineResult(List<Map<String, Object>> resumed, List<Map<String, Object>> skipped,
@@ -794,21 +810,22 @@ public class StartupResumeRunner {
         return new PipelineResult(new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>());
     }
 
-    private PipelineResult runPipeline(List<Map<String, Object>> candidates, Mode mode) {
-        return runPipeline(candidates, mode, Set.of(), newPipelineBudget(), newPipelineResult());
+    private PipelineResult runPipeline(List<Map<String, Object>> candidates, Mode mode, QueuePolicy policy) {
+        return runPipeline(candidates, mode, Set.of(), newPipelineBudget(), newPipelineResult(), policy);
     }
 
     private PipelineResult runPipeline(List<Map<String, Object>> candidates, Mode mode, Set<String> expired,
-                                       PipelineBudget budget, PipelineResult result) {
+                                       PipelineBudget budget, PipelineResult result, QueuePolicy policy) {
         TenantUser caller = RequestContextUtils.currentOrNull();
         for (Map<String, Object> run : candidates) {
-            processPipelineCandidate(run, mode, caller, budget, result, expired);
+            processPipelineCandidate(run, mode, caller, budget, result, expired, policy);
         }
         return result;
     }
 
     private void processPipelineCandidate(Map<String, Object> run, Mode mode, TenantUser caller,
-                                          PipelineBudget budget, PipelineResult result, Set<String> expired) {
+                                          PipelineBudget budget, PipelineResult result, Set<String> expired,
+                                          QueuePolicy policy) {
         String runId = String.valueOf(run.get("runId"));
         String status = ObjectUtils.toString(run.get("status"), (String) null);
         long tenantId = identityField(run, "tenantId");
@@ -838,7 +855,7 @@ public class StartupResumeRunner {
         if (mode == Mode.RUNTIME) {
             processRuntimeResume(run, runId, status, tenantId, userId, budget, result);
         } else {
-            processStartupResume(run, runId, status, tenantId, userId, budget, result);
+            processStartupResume(run, runId, status, tenantId, userId, budget, result, policy);
         }
     }
 
@@ -928,7 +945,8 @@ public class StartupResumeRunner {
     }
 
     private void processStartupResume(Map<String, Object> run, String runId, String status, long tenantId,
-                                      long userId, PipelineBudget budget, PipelineResult result) {
+                                      long userId, PipelineBudget budget, PipelineResult result,
+                                      QueuePolicy policy) {
         if (productive(result.resumed(), result.finalized(), result.expired()) >= budget.limit()) {
             result.skipped().add(startupBudgetSkipItem(runId, tenantId, userId, "MAX_ON_STARTUP_REACHED"));
             return;
@@ -939,7 +957,7 @@ public class StartupResumeRunner {
         }
         budget.attempts++;
         result.resumed().add(resumeStartupCandidate(runId, tenantId, userId,
-                run.get("zombieRunning") instanceof Boolean zombie && BooleanUtils.isTrue(zombie)));
+                run.get("zombieRunning") instanceof Boolean zombie && BooleanUtils.isTrue(zombie), policy));
     }
 
     private static Map<String, Object> startupBudgetSkipItem(String runId, long tenantId, long userId,
@@ -1030,8 +1048,9 @@ public class StartupResumeRunner {
         return item;
     }
 
-    private Map<String, Object> resumeStartupCandidate(String runId, long tenantId, long userId, boolean zombie) {
-        if (this.recoveryWorkQueue != null) {
+    private Map<String, Object> resumeStartupCandidate(String runId, long tenantId, long userId, boolean zombie,
+                                                       QueuePolicy policy) {
+        if (policy == QueuePolicy.SYSTEM_QUEUE && this.recoveryWorkQueue != null) {
             return offerStartupCandidate(runId, tenantId, userId, zombie);
         }
         AiTrace.bind(runId, null);
