@@ -231,7 +231,7 @@ describe('views/TaskCenterView.vue · 全静止 + 手动刷新（M1+F2）', () =
     api.listTasks.mockResolvedValue(pageOf([makeSummary(1, 'RUNNING')]))
     const wrapper = mount(TaskCenterView, { global: { stubs } })
     await flushPromises()
-    expect(api.listTasks).toHaveBeenLastCalledWith({ page: 0, size: 10 })
+    expect(api.listTasks).toHaveBeenLastCalledWith({ page: 0, size: 10 }, expect.objectContaining({ useTestIdentity: true }))
 
     // 只改控件（状态=已完成）、不点查询 ⇒ 草稿生效前不发任何请求
     const statusSelect = wrapper.findAll('select')[1]
@@ -242,17 +242,17 @@ describe('views/TaskCenterView.vue · 全静止 + 手动刷新（M1+F2）', () =
     // 翻页：带控件当前筛选（不是 store 里的旧筛选）
     await wrapper.find('.pager-next').trigger('click')
     await flushPromises()
-    expect(api.listTasks).toHaveBeenLastCalledWith({ page: 1, size: 10, status: 'COMPLETED' })
+    expect(api.listTasks).toHaveBeenLastCalledWith({ page: 1, size: 10, status: 'COMPLETED' }, expect.objectContaining({ useTestIdentity: true }))
 
     // 刷新：与翻页同一份筛选（页保持不动，筛选不被旧值顶回）
     await wrapper.find('button[title="刷新"]').trigger('click')
     await flushPromises()
-    expect(api.listTasks).toHaveBeenLastCalledWith({ page: 1, size: 10, status: 'COMPLETED' })
+    expect(api.listTasks).toHaveBeenLastCalledWith({ page: 1, size: 10, status: 'COMPLETED' }, expect.objectContaining({ useTestIdentity: true }))
 
     // 查询：同一份筛选 + 回到第一页（三个入口同源）
     await wrapper.findAll('button').find((b) => b.text() === '查询')!.trigger('click')
     await flushPromises()
-    expect(api.listTasks).toHaveBeenLastCalledWith({ page: 0, size: 10, status: 'COMPLETED' })
+    expect(api.listTasks).toHaveBeenLastCalledWith({ page: 0, size: 10, status: 'COMPLETED' }, expect.objectContaining({ useTestIdentity: true }))
     expect(api.listTasks).toHaveBeenCalledTimes(4)
 
     wrapper.unmount()
@@ -341,7 +341,7 @@ describe('views/TaskCenterView.vue · 全静止 + 手动刷新（M1+F2）', () =
     await deleteButton!.trigger('click')
     await flushPromises()
 
-    expect(api.deleteTask).toHaveBeenCalledWith(1)
+    expect(api.deleteTask).toHaveBeenCalledWith(1, expect.objectContaining({ useTestIdentity: true }))
     expect(ElMessage.error).toHaveBeenCalledWith(message)
     expect(useTaskStore().actionError).toBe(message)
     // 409 是写操作错误，不得复用列表加载错误字段（否则顶部出现“任务列表加载失败”横幅）

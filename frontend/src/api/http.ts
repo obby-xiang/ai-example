@@ -15,6 +15,11 @@ import { translate } from '@/composables/useCopy'
 import { HTTP_TIMEOUT_MS } from '@/utils/time-constants'
 import { identityHeaders, isAiConversationPath } from '@/utils/ai-identity'
 import { logCaughtError } from '@/utils/log-caught-error'
+import {
+  TEST_TENANT_HEADER,
+  TEST_USER_HEADER,
+  testIdentityHeaders
+} from '@/utils/test-identity'
 import { sanitizeUrl } from '@/utils/url-sanitize'
 
 export { sanitizeUrl } from '@/utils/url-sanitize'
@@ -148,10 +153,18 @@ export const http: AxiosInstance = axios.create({
  * <p>Task 4：AI **对话域**与任务业务请求统一带 `X-Tenant-Id` / `X-User-Id`（来源 = 页签身份）。
  * 判定与排除口径见 {@link isAiConversationPath}：模型配置 / provider / KB / 审计 / 健康探针 /
  * 租户目录本身不纳入；无身份（尚未选身份）时不加头，由后端按缺少身份拒绝（fail-closed）。
+ *
+ * <p>Task D（V4 裁决）：测试身份改为业务调用点显式 opt-in。仅当请求配置带 `useTestIdentity: true`
+ * （由 `withTestIdentity(config)` 标记）时才补 `X-Tenant-Id` / `X-User-Id`；显式同名头优先
+ * （大小写不敏感）；未标记请求（含 AI store 的 `/tasks` 调用与 `/api/ai/**`）完全走原逻辑。
  */
 http.interceptors.request.use((config) => {
   config.headers.set('Accept-Language', acceptLanguage())
   const url = typeof config.url === 'string' ? config.url : ''
+  const useTestIdentity = (config as AxiosRequestConfig & { useTestIdentity?: boolean }).useTestIdentity === true
+  const explicitTestHeaders = useTestIdentity
+    ? new Set([TEST_TENANT_HEADER, TEST_USER_HEADER].filter((name) => config.headers.has(name)))
+    : null
   if (url && isAiConversationPath(url)) {
     /**
      * 只补**缺省**：调用方显式给的 `X-Tenant-Id` / `X-User-Id` 优先。
@@ -162,6 +175,13 @@ http.interceptors.request.use((config) => {
      */
     for (const [name, value] of Object.entries(identityHeaders())) {
       if (!config.headers.has(name)) {
+        config.headers.set(name, value)
+      }
+    }
+  }
+  if (useTestIdentity) {
+    for (const [name, value] of Object.entries(testIdentityHeaders())) {
+      if (!explicitTestHeaders?.has(name)) {
         config.headers.set(name, value)
       }
     }
@@ -216,8 +236,8 @@ export async function getBlob(url: string, config?: AxiosRequestConfig): Promise
 }
 
 /** 上传类请求：multipart/form-data（边界由 axios 依据 FormData 自动生成）。 */
-export async function upload<T>(url: string, form: FormData): Promise<T> {
-  const resp = await http.post(url, form)
+export async function upload<T>(url: string, form: FormData, config?: AxiosRequestConfig): Promise<T> {
+  const resp = await http.post(url, form, config)
   return resp.data as T
 }
 

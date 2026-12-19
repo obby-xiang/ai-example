@@ -19,6 +19,32 @@
           </el-menu>
         </div>
         <div class="flex items-center gap-3 whitespace-nowrap max-[1079px]:shrink-0">
+          <span class="text-xs text-gray-500">测试身份</span>
+          <el-input
+            v-model="tenantIdInput"
+            data-test="test-tenant-id"
+            size="small"
+            class="w-20"
+            placeholder="tenantId"
+            aria-label="tenantId"
+          />
+          <el-input
+            v-model="userIdInput"
+            data-test="test-user-id"
+            size="small"
+            class="w-20"
+            placeholder="userId"
+            aria-label="userId"
+          />
+          <el-button size="small" data-test="test-identity-switch" @click="handleTestIdentitySwitch">
+            切换
+          </el-button>
+          <span
+            v-if="testIdentityError"
+            role="alert"
+            data-test="test-identity-error"
+            class="text-xs text-red-500"
+          >{{ testIdentityError }}</span>
           <el-button link data-test="locale-toggle" @click="localeStore.toggle()">
             {{ localeStore.isEnglish ? t('nav.langZh') : t('nav.langEn') }}
           </el-button>
@@ -89,12 +115,29 @@ import { EXPANDED_KEY, useAiStore } from '@/stores/ai'
 import { useLocaleStore } from '@/stores/locale'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { logCaughtError } from '@/utils/log-caught-error'
+import { readTestIdentity, writeTestIdentity } from '@/utils/test-identity'
 
 const { t } = useI18n()
 const ai = useAiStore()
 const workspace = useWorkspaceStore()
 const localeStore = useLocaleStore()
 const route = useRoute()
+
+const initialTestIdentity = readTestIdentity()
+const tenantIdInput = ref(initialTestIdentity.tenantId)
+const userIdInput = ref(initialTestIdentity.userId)
+const testIdentityError = ref('')
+
+function handleTestIdentitySwitch() {
+  const result = writeTestIdentity({ tenantId: tenantIdInput.value, userId: userIdInput.value })
+  if (!result.ok) {
+    testIdentityError.value = result.message
+    return
+  }
+  tenantIdInput.value = result.identity.tenantId
+  userIdInput.value = result.identity.userId
+  testIdentityError.value = ''
+}
 
 /** 标题由路由 afterEach 写入；语言切换不改变路由，需按当前路由重算一次。 */
 watch(

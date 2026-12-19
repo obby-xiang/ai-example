@@ -207,7 +207,7 @@ describe('下载模板只读当前草案：不得先提交选择集', () => {
     await flushPromises()
 
     expect(api.downloadTemplates).toHaveBeenCalledTimes(1)
-    expect(api.downloadTemplates).toHaveBeenCalledWith('7', ['CURRENCY', 'COUNTRY'])
+    expect(api.downloadTemplates).toHaveBeenCalledWith('7', ['CURRENCY', 'COUNTRY'], expect.objectContaining({ useTestIdentity: true }))
     // 修复前（RED）：downloadTemplates 先 persistSelection ⇒ POST /select-defs （选择集被草案动作落库）
     expect(api.selectDefs).not.toHaveBeenCalled()
     expect(excel.downloadBlob).toHaveBeenCalledTimes(1)
@@ -250,7 +250,7 @@ describe('下一步仍是选择集的唯一提交点', () => {
     await mounted.at(-1)!.find('button.test-next').trigger('click')
     await flushPromises()
 
-    expect(api.selectDefs).toHaveBeenCalledWith('7', ['CURRENCY', 'COUNTRY'])
-    expect(api.goToStep).toHaveBeenCalledWith('7', 'PRECHECK')
+    expect(api.selectDefs).toHaveBeenCalledWith('7', ['CURRENCY', 'COUNTRY'], expect.objectContaining({ useTestIdentity: true }))
+    expect(api.goToStep).toHaveBeenCalledWith('7', 'PRECHECK', expect.objectContaining({ useTestIdentity: true }))
   })
 })

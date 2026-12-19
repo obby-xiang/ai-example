@@ -168,6 +168,7 @@ import {dataApi} from '@/api/data'
 import {definitionsApi} from '@/api/definitions'
 import {useWorkspaceStore} from '@/stores/workspace'
 import {userFacingErrorText} from '@/utils/ui-error'
+import {withTestIdentity} from '@/utils/test-identity'
 import {
   buildConditionOutcome,
   conditionSummaryText,
@@ -253,7 +254,7 @@ function onModelChange(value: ConditionDraftModel): void {
 
 async function fetchDefinitions(): Promise<ConfigDefinition[] | null> {
   try {
-    return await definitionsApi.listDefinitions()
+    return await definitionsApi.listDefinitions({}, withTestIdentity())
   } catch (error) {
     ElMessage.error(userFacingErrorText(error, t('views.data.msg.defsLoadFailed')))
     return null
@@ -323,7 +324,7 @@ async function loadData(): Promise<void> {
     if (outcome.status === 'ok') {
       params.conditions = stringifyCondition(outcome.condition)
     }
-    const result = await dataApi.listData(forDef, params)
+    const result = await dataApi.listData(forDef, params, withTestIdentity())
     if (seq !== loadSeq) {
       return
     }

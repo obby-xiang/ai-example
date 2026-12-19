@@ -255,7 +255,7 @@ describe('R-09 REPLACE 发布：页面按钮复用复选框确认', () => {
     expect(done).toHaveBeenCalledTimes(1)
     await flushPromises()
 
-    expect(api.createJob).toHaveBeenCalledWith('3', 'PUBLISH')
+    expect(api.createJob).toHaveBeenCalledWith('3', 'PUBLISH', expect.objectContaining({ useTestIdentity: true }))
     dialogWrapper.unmount()
   })
 
@@ -292,7 +292,7 @@ describe('R-09 发布模式以服务端权威值为准（fail-closed）', () => 
     await flushPromises()
 
     expect(confirmMock).not.toHaveBeenCalled()
-    expect(api.createJob).toHaveBeenCalledWith('3', 'PUBLISH')
+    expect(api.createJob).toHaveBeenCalledWith('3', 'PUBLISH', expect.objectContaining({ useTestIdentity: true }))
   })
 
   it('发布前读取服务端模式失败 ⇒ 明确失败、不弹确认、零 createJob', async () => {
@@ -315,7 +315,7 @@ describe('R-09 发布模式以服务端权威值为准（fail-closed）', () => 
     await view.find('[data-ai-ref="import.mode.merge"]').trigger('click')
     await flushPromises()
 
-    expect(api.setImportMode).toHaveBeenCalledWith(3, 'MERGE')
+    expect(api.setImportMode).toHaveBeenCalledWith(3, 'MERGE', expect.objectContaining({ useTestIdentity: true }))
     expect(view.find('[data-ai-ref="import.mode.replace"]').attributes('aria-checked')).toBe('true')
     expect(view.find('[data-ai-ref="import.mode.merge"]').attributes('aria-checked')).toBe('false')
   })
@@ -344,7 +344,7 @@ describe('R-09 MERGE 发布：维持免确认', () => {
     await flushPromises()
 
     expect(confirmMock).not.toHaveBeenCalled()
-    expect(api.createJob).toHaveBeenCalledWith('3', 'PUBLISH')
+    expect(api.createJob).toHaveBeenCalledWith('3', 'PUBLISH', expect.objectContaining({ useTestIdentity: true }))
   })
 })
 
@@ -396,7 +396,7 @@ describe('建作业成功后按权威任务详情同步步骤', () => {
     await startButton!.trigger('click')
     await flushPromises()
 
-    expect(api.createJob).toHaveBeenCalledWith('3', 'IMPORT')
+    expect(api.createJob).toHaveBeenCalledWith('3', 'IMPORT', expect.objectContaining({ useTestIdentity: true }))
     expect(useWorkspaceStore().step).toBe('IMPORT')
   })
 })
@@ -414,7 +414,7 @@ describe('R3-02 人工 goStep：同一步 / 回退 / 写回失败', () => {
 
     expect(outcome.ok).toBe(true)
     expect(api.saveFile).not.toHaveBeenCalled()
-    expect(api.goToStep).toHaveBeenCalledWith('3', 'UPLOAD')
+    expect(api.goToStep).toHaveBeenCalledWith('3', 'UPLOAD', expect.objectContaining({ useTestIdentity: true }))
   })
 
   it('第 1 步写回失败 ⇒ 不推进、不 PUT /step，并给出真实原因', async () => {
@@ -508,7 +508,7 @@ describe('作业清单读取失败：保持未知、唯一重试、阻止重复�
     await flushPromises()
 
     expect(view.find('[data-testid="import-jobs-unknown"]').exists()).toBe(false)
-    expect(api.getIssues).toHaveBeenCalledWith(11, 0, 200)
+    expect(api.getIssues).toHaveBeenCalledWith(11, 0, 200, expect.objectContaining({ useTestIdentity: true }))
   })
 })
 

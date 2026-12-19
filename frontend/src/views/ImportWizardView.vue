@@ -292,6 +292,7 @@ import {useTaskStore} from '@/stores/task'
 import {useWorkspaceStore} from '@/stores/workspace'
 import {buildTemplateWorkbookJson, downloadBlob, excelIssueText, xlsxFileName, type ExcelRowIssue} from '@/utils/excel'
 import {toTaskIdText} from '@/utils/task-id'
+import {withTestIdentity} from '@/utils/test-identity'
 import type {SheetAdapter} from '@/utils/sheet-tools'
 import {watchJob} from '@/utils/job-watch'
 import {userFacingErrorText} from '@/utils/ui-error'
@@ -618,7 +619,7 @@ async function canLoadDefinitions(): Promise<boolean> {
   }
   const run = (async (): Promise<boolean> => {
     try {
-      defs.value = await definitionsApi.listDefinitions()
+      defs.value = await definitionsApi.listDefinitions({}, withTestIdentity())
       defsLoaded.value = true
       // 定义晚到：因"没定义"没能载入的编辑区自动补载（不必等用户重开标签 / 刷新整页）
       void recoverEditorsAfterDefinitions()
@@ -752,7 +753,7 @@ async function loadTask(): Promise<void> {
   }
   let loaded: Task
   try {
-    loaded = await tasksApi.getTask(forTask)
+    loaded = await tasksApi.getTask(forTask, withTestIdentity())
   } catch (error) {
     // 只有仍是同一代次、同一目标任务时才收口；迟到的失败不得改写已切换后的现场。
     if (generation === taskGeneration && forTask === taskId.value) {
@@ -799,7 +800,7 @@ async function canLoadUploadedFiles(): Promise<boolean> {
   }
   const generation = taskGeneration
   try {
-    const files = await tasksApi.getFiles(taskId.value)
+    const files = await tasksApi.getFiles(taskId.value, withTestIdentity())
     // 换任务期间回来的清单属于旧任务：不得挂到新任务的标签上
     if (generation !== taskGeneration) {
       return false
@@ -927,7 +928,7 @@ async function resumeJobs(): Promise<JobsResumeOutcome> {
   jobsListState.value = 'loading'
   let jobs: Job[]
   try {
-    jobs = await jobsApi.listJobs(forTask)
+    jobs = await jobsApi.listJobs(forTask, withTestIdentity())
   } catch (error) {
     logCaughtError(error, 'import-wizard:request')
     if (isCurrentJobsRequest(generation, requestSeq, forTask)) {
@@ -1032,7 +1033,7 @@ async function persistSelection(forTask: string | null = taskId.value): Promise<
   if (forTask === null || isEmpty(selectedDefs.value)) {
     return
   }
-  await tasksApi.selectDefs(forTask, [...selectedDefs.value])
+  await tasksApi.selectDefs(forTask, [...selectedDefs.value], withTestIdentity())
   // 与 watch / AI handler 共用同一收敛点（勾选早已同步时此处短路）
   syncSelectedDefsToWorkspace()
 }
@@ -1053,7 +1054,7 @@ async function downloadTemplates(): Promise<void> {
   }
   busy.value = 'templates'
   try {
-    const blob = await tasksApi.downloadTemplates(taskId.value, [...selectedDefs.value])
+    const blob = await tasksApi.downloadTemplates(taskId.value, [...selectedDefs.value], withTestIdentity())
     const name = size(selectedDefs.value) === 1
         ? xlsxFileName(head(selectedDefs.value) ?? '', defName(head(selectedDefs.value) ?? ''))
         : `templates-${taskId.value}.zip`
@@ -1170,7 +1171,7 @@ async function uploadOne(file: File): Promise<string> {
   const draftDefCodes = [...selectedDefs.value]
   busy.value = 'upload'
   try {
-    const result = await tasksApi.uploadFile(forTask, file, draftDefCodes)
+    const result = await tasksApi.uploadFile(forTask, file, draftDefCodes, withTestIdentity())
     // 上传在途时换了任务：结果属于旧任务，不得把文件名/标签挂到新任务上
     if (generation !== taskGeneration) {
       return '上传已提交给原任务，但页面已切换到别的任务，本次结果未应用到当前页面'
@@ -1295,7 +1296,7 @@ async function loadEditorsNow(force: boolean, only?: readonly string[]): Promise
     }
     try {
       if (uploadedFiles[def.code]) {
-        const blob = await tasksApi.downloadFile(forTask, def.code)
+        const blob = await tasksApi.downloadFile(forTask, def.code, withTestIdentity())
         // 下载在途时换了任务：A 的字节不得画进 B 的面板
         if (generation !== taskGeneration) {
           return
@@ -1460,7 +1461,7 @@ async function flushEditors(): Promise<FlushOutcome> {
         failureReason = '任务已切换，本次写回中止（未把上一个任务的内容写到新任务上）'
         break
       }
-      await tasksApi.saveFile(forTask, def.code, await blob.arrayBuffer())
+      await tasksApi.saveFile(forTask, def.code, await blob.arrayBuffer(), withTestIdentity())
       savedDefs.add(def.code)
       // 写回成功 = 该配置项与服务端文件重新一致（脏标记清零；否则换任务/离页还会再提醒一次）
       dirtyDefs.delete(def.code)
@@ -1555,7 +1556,7 @@ async function flushDirtyDefs(
         if (generation !== taskGeneration || forTask !== taskId.value) {
           return {ok: false, reason: t('views.import.msg.writeBackAbortedOnSwitch')}
         }
-        await tasksApi.saveFile(forTask, code, await blob.arrayBuffer())
+        await tasksApi.saveFile(forTask, code, await blob.arrayBuffer(), withTestIdentity())
         savedDefs.add(code)
         dirtyDefs.delete(code)
       } catch (error) {
@@ -1782,7 +1783,7 @@ async function syncStepToBackend(
     return {ok: true}
   }
   try {
-    const updated = await tasksApi.goToStep(forTask, step)
+    const updated = await tasksApi.goToStep(forTask, step, withTestIdentity())
     if (generation === taskGeneration) {
       task.value = updated
     }
@@ -1893,7 +1894,7 @@ async function startJob(kind: 'check' | 'import' | 'publish'): Promise<JobStartO
     let attachError: string | undefined
     let displayError: string | undefined
     try {
-      const job = await jobsApi.createJob(forTask, jobType)
+      const job = await jobsApi.createJob(forTask, jobType, withTestIdentity())
       created = job
       if (generation !== taskGeneration) {
         return {job, detached: true, taskId: forTask}
@@ -2030,7 +2031,7 @@ async function startPublish(): Promise<PublishStartOutcome> {
       }
     }
     // C-1：模式判定只认任务服务端权威值。读取失败 / settings 不可解析 ⇒ fail-closed（不建作业）。
-    const resolution = await resolvePublishMode(id)
+    const resolution = await resolvePublishMode(id, withTestIdentity())
     if (generation !== taskGeneration) {
       return {kind: 'switched', from: id, to: taskId.value}
     }
@@ -2100,6 +2101,7 @@ function beginWatchJob(
   const dispose = watchJob({
     taskId: forTask,
     jobId,
+    requestConfig: withTestIdentity(),
     // F10：跟踪器自制 dispose（终态）不经登记入口 —— 结束时同步摘柄；对已摘 kind 是幂等空操作，
     // 外部回收路径不会双 dispose。
     onDisposed: () => {
@@ -2175,7 +2177,7 @@ async function refreshTaskSnapshot(
     return 'unconfirmed'
   }
   try {
-    const snapshot = await tasksApi.getTask(forTask)
+    const snapshot = await tasksApi.getTask(forTask, withTestIdentity())
     if (generation !== taskGeneration) {
       return 'unconfirmed'
     }
@@ -2219,7 +2221,7 @@ async function refreshIssues(
     generation: number = taskGeneration
 ): Promise<void> {
   try {
-    const page = await jobsApi.getIssues(jobId, 0, 200)
+    const page = await jobsApi.getIssues(jobId, 0, 200, withTestIdentity())
     // 旧任务的作业问题晚到：不得写进新任务的问题清单
     if (generation !== taskGeneration) {
       return
@@ -2271,7 +2273,7 @@ async function cancelJob(job: Job | null): Promise<void> {
     return
   }
   try {
-    await jobsApi.cancelJob(job.id)
+    await jobsApi.cancelJob(job.id, withTestIdentity())
     ElMessage.info(t('views.import.msg.cancelRequested'))
   } catch (error) {
     ElMessage.warning(userFacingErrorText(error, t('views.import.msg.cancelFailed')))
@@ -2289,7 +2291,7 @@ async function loadStaging(): Promise<void> {
   }
   stagingLoading.value = true
   try {
-    const rows = await jobsApi.getDiff(jobId)
+    const rows = await jobsApi.getDiff(jobId, withTestIdentity())
     // 旧任务的暂存行晚到：不得渲染到新任务
     if (generation !== taskGeneration) {
       return
@@ -2329,7 +2331,7 @@ async function onImportModeChange(): Promise<void> {
   // C-1：PUT 失败时服务端保持原值；本地 v-model 必须回滚，不能停在“未生效的模式”上。
   const previous = readImportMode(task.value ?? {settingsJson: null}) ?? 'MERGE'
   try {
-    const updated = await tasksApi.setImportMode(forTask, requested)
+    const updated = await tasksApi.setImportMode(forTask, requested, withTestIdentity())
     if (generation !== taskGeneration || taskId.value !== forTask) {
       return
     }
@@ -2462,7 +2464,7 @@ async function createAndBindTask(): Promise<void> {
       type: t('views.tasks.importType'),
       // 自动名的时间戳跟随当前 locale（写死 zh-CN 会让 en 界面出中文格式）
       time: new Date().toLocaleString(locale.value)
-    }))
+    }), withTestIdentity())
     if (!created || created.id === undefined) {
       ElMessage.error(taskStore.actionError ?? t('views.import.msg.taskCreateFailed'))
       return

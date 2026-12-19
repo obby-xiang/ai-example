@@ -12,6 +12,7 @@
  * 创建作业，也不得默认成 REPLACE/MERGE 继续。后端对 `settingsJson` 为空/缺失的语义
  * 明确是 MERGE（`PublishJobRunner#resolveImportMode`），故空值仍解析为 MERGE。
  */
+import type { AxiosRequestConfig } from 'axios'
 import { tasksApi } from '@/api/tasks'
 import type { ImportMode } from '@/types/task'
 import { translate } from '@/composables/useCopy'
@@ -62,10 +63,13 @@ export function parsePublishMode(settingsJson: string | null | undefined): Publi
 }
 
 /** 读取任务详情并从服务端权威值解析发布模式；读取失败同样 fail-closed。 */
-export async function resolvePublishMode(taskId: number | string): Promise<PublishModeResolution> {
+export async function resolvePublishMode(
+    taskId: number | string,
+    config: AxiosRequestConfig = {}
+): Promise<PublishModeResolution> {
   let task: Awaited<ReturnType<typeof tasksApi.getTask>>
   try {
-    task = await tasksApi.getTask(taskId)
+    task = await tasksApi.getTask(taskId, config)
   } catch (error) {
     logCaughtError(error, 'utils/publish-mode.ts:resolve')
     return {

@@ -172,6 +172,7 @@ import { Plus, Refresh } from '@element-plus/icons-vue'
 import { isTaskCenterRefreshEvent, useTaskStore } from '@/stores/task'
 import { onWorkspaceEvent, useWorkspaceStore } from '@/stores/workspace'
 import { formatDateTime } from '@/utils/format'
+import { withTestIdentity } from '@/utils/test-identity'
 import { taskStepText } from '@/utils/card-content'
 import { shouldConfirmIrreversible } from '@/utils/confirm-irreversible'
 import type { TaskStatus, TaskSummary, TaskType } from '@/types/task'
@@ -255,7 +256,7 @@ function applyFilters(): void {
     keyword,
     type: filterType.value,
     status: filterStatus.value
-  })
+  }, withTestIdentity())
 }
 
 function resetFilters(): void {
@@ -267,18 +268,18 @@ function resetFilters(): void {
 
 function onPageChange(page: number): void {
   canCommitFilterDraft()
-  taskStore.setPage(page - 1)
+  taskStore.setPage(page - 1, withTestIdentity())
 }
 
 function onSizeChange(size: number): void {
   canCommitFilterDraft()
-  taskStore.setSize(size)
+  taskStore.setSize(size, withTestIdentity())
 }
 
 /** 手动刷新：与查询/翻页同一份筛选（草稿有改动时按新筛选从第一页拉）。 */
 function refresh(): void {
   canCommitFilterDraft()
-  void taskStore.refreshNow()
+  void taskStore.refreshNow(withTestIdentity())
 }
 
 function currentStepText(step: string | null | undefined): string {
@@ -342,7 +343,7 @@ function canCancel(row: TaskSummary): boolean {
 }
 
 async function restoreWizard(row: TaskSummary): Promise<void> {
-  const target = await taskStore.restoreWizard(row.task.id ?? 0, row.task.type)
+  const target = await taskStore.restoreWizard(row.task.id ?? 0, row.task.type, withTestIdentity())
   if (target === null) {
     ElMessage.warning(t('views.tasks.msg.restoreUnavailable'))
     return
@@ -367,7 +368,7 @@ async function cancelTask(row: TaskSummary): Promise<void> {
   }
   cancellingId.value = row.task.id === undefined ? null : String(row.task.id)
   try {
-    const outcome = await taskStore.cancelJob(jobId)
+    const outcome = await taskStore.cancelJob(jobId, withTestIdentity())
     if (outcome.handled) {
       ElMessage.success(outcome.message)
       // 写操作成功后本地刷新一次（F2 手动刷新通道；任务中心无周期表，不刷就看不到取消落地）
@@ -396,7 +397,7 @@ async function removeTask(row: TaskSummary): Promise<void> {
   if (!confirmed) {
     return
   }
-  const ok = await taskStore.isTaskRemoved(row.task.id)
+  const ok = await taskStore.isTaskRemoved(row.task.id, withTestIdentity())
   if (ok) {
     ElMessage.success(t('views.tasks.msg.deleted'))
   } else {
@@ -422,7 +423,7 @@ async function createTask(): Promise<void> {
   const title = trim(createForm.title) || defaultTaskTitle(createForm.type)
   creating.value = true
   try {
-    const task = await taskStore.createTask(createForm.type, title)
+    const task = await taskStore.createTask(createForm.type, title, withTestIdentity())
     if (!task || task.id === undefined) {
       ElMessage.error(taskStore.actionError ?? t('views.tasks.msg.createFailed'))
       return
@@ -430,7 +431,7 @@ async function createTask(): Promise<void> {
     createDialogVisible.value = false
     createForm.title = ''
     ElMessage.success(t('views.tasks.msg.created', { title: task.title }))
-    const target = await taskStore.restoreWizard(task.id, task.type)
+    const target = await taskStore.restoreWizard(task.id, task.type, withTestIdentity())
     if (target === null) {
       // 任务已真实创建（成功提示已给出）；这里只说明向导未打开，不得伪报创建失败或重复创建。
       ElMessage.warning(t('views.tasks.msg.restoreUnavailable'))
@@ -445,9 +446,9 @@ async function createTask(): Promise<void> {
 onMounted(() => {
   workspace.enterPage({ pageId: 'tasks', page: 'tasks', taskType: null, step: null, taskId: null })
   // 手动刷新批（M1）：只拉一次列表 —— 不起周期表、不开任务级事件订阅
-  void taskStore.load()
+  void taskStore.load(withTestIdentity())
   // AR-08：进入观察窗 + 订阅作业事件（事件后刷新；无定时器，页面静止仍零请求）
-  taskStore.watchCenter()
+  taskStore.watchCenter(withTestIdentity())
   disposeJobEvents = onWorkspaceEvent('ui_event_result', (payload) => {
     const result = payload as { event?: unknown; handled?: unknown } | null
     // 被拒 / 失败的动作没有改变列表事实（失败不记"已同步"）⇒ 不构成"事件后"

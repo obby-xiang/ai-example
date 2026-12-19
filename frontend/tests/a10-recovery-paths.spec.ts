@@ -223,7 +223,7 @@ describe('Y-58 数据浏览页刷新同时重拉定义', () => {
     await flushPromises()
 
     expect(api.listDefinitions).toHaveBeenCalledTimes(2)
-    expect(api.listData).toHaveBeenCalledWith('DEMO', expect.anything())
+    expect(api.listData).toHaveBeenCalledWith('DEMO', expect.anything(), expect.objectContaining({ useTestIdentity: true }))
     wrapper.unmount()
   })
 })

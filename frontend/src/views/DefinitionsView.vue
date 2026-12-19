@@ -272,6 +272,7 @@ import {ROUTE_NAMES} from '@/router'
 import {definitionsApi} from '@/api/definitions'
 import {useWorkspaceStore} from '@/stores/workspace'
 import {userFacingErrorText} from '@/utils/ui-error'
+import {withTestIdentity} from '@/utils/test-identity'
 import {downloadBlob} from '@/utils/excel'
 import {
   parseFieldOptions,
@@ -383,7 +384,7 @@ async function loadDefs(): Promise<void> {
   }
   loading.value = true
   try {
-    const list = await definitionsApi.listDefinitions(params)
+    const list = await definitionsApi.listDefinitions(params, withTestIdentity())
     if (seq !== loadSeq) {
       return // 旧筛选的结果：最新一次请求才是列表的归属
     }
@@ -412,7 +413,7 @@ function openData(def: ConfigDefinition): void {
 async function downloadTemplate(def: ConfigDefinition): Promise<void> {
   templateLoading.value = def.code
   try {
-    const blob = await definitionsApi.downloadTemplate(def.code)
+    const blob = await definitionsApi.downloadTemplate(def.code, withTestIdentity())
     downloadBlob(blob, `${def.code}_${def.name}.xlsx`)
     ElMessage.success(t('views.definitions.msg.templateDownloaded', {code: def.code}))
   } catch (error) {
@@ -532,10 +533,10 @@ async function save(): Promise<void> {
   saving.value = true
   try {
     if (editingCode.value) {
-      await definitionsApi.updateDefinition(editingCode.value, payload)
+      await definitionsApi.updateDefinition(editingCode.value, payload, withTestIdentity())
       ElMessage.success(t('views.definitions.msg.savedUpdated'))
     } else {
-      await definitionsApi.createDefinition(payload)
+      await definitionsApi.createDefinition(payload, withTestIdentity())
       ElMessage.success(t('views.definitions.msg.savedCreated'))
     }
     editorVisible.value = false

@@ -11,11 +11,13 @@
  * - dispose 幂等：停表、abort 在途请求、`onDisposed` 一次。
  */
 
+import type { AxiosRequestConfig } from 'axios'
 import { jobsApi } from '@/api/jobs'
 import { isJobFinal, type Job } from '@/types/job'
 import { createPollingController } from '@/utils/polling'
 import { logCaughtError } from '@/utils/log-caught-error'
 import { toTaskIdText } from '@/utils/task-id'
+import { withTestIdentity } from '@/utils/test-identity'
 
 /** 任务快照轮询间隔（3s）。 */
 export const JOB_FALLBACK_POLL_MS = 3000
@@ -33,6 +35,8 @@ export interface JobWatchOptions {
   onError?: (error: unknown) => void
   /** 跟踪结束回调（终态自收/外部 dispose 谁先触发都只调一次；供注册表同步注销，F10） */
   onDisposed?: () => void
+  /** 业务调用点显式测试身份 opt-in 配置（未提供时保持原请求配置）。 */
+  requestConfig?: AxiosRequestConfig
 }
 
 /**
@@ -76,7 +80,10 @@ export function watchJob(options: JobWatchOptions): () => void {
     }
     inflight = (async () => {
       try {
-        const job = await jobsApi.getJob(watchJobId, { signal: snapshotAbort.signal })
+        const requestConfig = options.requestConfig === undefined
+          ? { signal: snapshotAbort.signal }
+          : withTestIdentity({ ...options.requestConfig, signal: snapshotAbort.signal })
+        const job = await jobsApi.getJob(watchJobId, requestConfig)
         // 在途期间可能已被回收（同 kind 重跑/卸载/终态自制）：此时快照作废 ——
         // 写回会把**上一个作业**的状态盖到新作业的展示位上，甚至按旧终态弹提示。
         if (disposed) {

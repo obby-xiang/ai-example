@@ -24,6 +24,7 @@
  * - 发布冲突**恒定 201**：冲突表现为作业 FAILED + issues 文案，必须等终态再查 issues。
  */
 
+import type { AxiosRequestConfig } from 'axios'
 import { defineStore } from 'pinia'
 import { find, isSafeInteger, isString, trim } from 'lodash'
 import { ApiError } from '@/api/http'
@@ -71,6 +72,10 @@ export function mapTaskStatusToStep(status: TaskStatus | null): StepStateView {
  * （多次阻挡合并为 1 次）。模块级与调用方无关，任何页面经 refreshNow 进来的阻挡都合并。
  */
 let refreshPending = false
+/** 被在途 load 挡住的 refreshNow 所携带的业务 opt-in 配置（未传则保持原逻辑）。 */
+let pendingRefreshConfig: AxiosRequestConfig | undefined
+/** 任务中心观察窗的请求 opt-in 配置（仅 TaskCenterView 显式传入测试身份标记）。 */
+let watchedRequestConfig: AxiosRequestConfig | undefined
 
 /**
  * 列表拉取的**最新序号**（last-wins 的唯一判据）。
@@ -216,14 +221,16 @@ export const useTaskStore = defineStore('task', {
      * 才允许写回。快速翻页 / 连改筛选会产生多条在途请求 —— 旧响应晚到不得覆盖新页，
      * 也不能再因为 `loading` 把新请求挡在门外（那会让页面停在新页码却显示旧数据）。
      */
-    async load(): Promise<void> {
+    async load(config?: AxiosRequestConfig): Promise<void> {
       const seq = ++loadSeq
       const params = this.queryParams
       inFlightLoads += 1
       this.loading = true
       this.loadError = null
       try {
-        const result: PageResult<TaskSummary> = await tasksApi.listTasks(params)
+        const result: PageResult<TaskSummary> = config === undefined
+          ? await tasksApi.listTasks(params)
+          : await tasksApi.listTasks(params, config)
         if (seq !== loadSeq) {
           return // 旧参数的结果：更新的那次请求才是列表的归属，丢弃
         }
@@ -258,7 +265,9 @@ export const useTaskStore = defineStore('task', {
         return
       }
       refreshPending = false
-      void this.load()
+      const config = pendingRefreshConfig
+      pendingRefreshConfig = undefined
+      void this.load(config)
     },
 
     /**
@@ -266,19 +275,23 @@ export const useTaskStore = defineStore('task', {
      * 右上角刷新按钮、用户写操作成功后的本地刷新、ui_event 即时刷新都走这里。
      * 撞上在途请求的刷新**不丢弃**——记 refreshPending，由最后收尾的那次补发恰好 1 次。
      */
-    async refreshNow(): Promise<void> {
+    async refreshNow(config?: AxiosRequestConfig): Promise<void> {
       if (inFlightLoads > 0) {
         refreshPending = true
+        if (config !== undefined) {
+          pendingRefreshConfig = config
+        }
         return
       }
-      await this.load()
+      await this.load(config)
     },
 
     /**
      * AR-08：开始"正在看任务中心"的观察窗（视图 `onMounted`）。
      * 观察窗之外的事件一律不刷新 —— 自动刷新的前提是**有人要看这份数据**。
      */
-    watchCenter(): void {
+    watchCenter(config?: AxiosRequestConfig): void {
+      watchedRequestConfig = config
       this.watchingCenter = true
     },
 
@@ -286,6 +299,7 @@ export const useTaskStore = defineStore('task', {
     unwatchCenter(): void {
       this.watchingCenter = false
       this.autoRefreshPending = false
+      watchedRequestConfig = undefined
     },
 
     /**
@@ -315,7 +329,7 @@ export const useTaskStore = defineStore('task', {
         return
       }
       this.autoRefreshPending = false
-      void this.refreshNow()
+      void this.refreshNow(watchedRequestConfig)
     },
 
     /**
@@ -329,21 +343,24 @@ export const useTaskStore = defineStore('task', {
         return
       }
       this.autoRefreshPending = false
-      void this.refreshNow()
+      void this.refreshNow(watchedRequestConfig)
     },
 
-    setPage(page: number): void {
+    setPage(page: number, config?: AxiosRequestConfig): void {
       this.page = page
-      void this.load()
+      void this.load(config)
     },
 
-    setSize(size: number): void {
+    setSize(size: number, config?: AxiosRequestConfig): void {
       this.size = size
       this.page = 0
-      void this.load()
+      void this.load(config)
     },
 
-    applyFilters(patch: { type?: TaskType | null; status?: TaskStatus | null; keyword?: string }): void {
+    applyFilters(
+        patch: { type?: TaskType | null; status?: TaskStatus | null; keyword?: string },
+        config?: AxiosRequestConfig
+    ): void {
       if (patch.type !== undefined) {
         this.filterType = patch.type
       }
@@ -354,18 +371,20 @@ export const useTaskStore = defineStore('task', {
         this.filterKeyword = patch.keyword
       }
       this.page = 0
-      void this.load()
+      void this.load(config)
     },
 
-    async createTask(type: TaskType, title?: string): Promise<Task | null> {
+    async createTask(type: TaskType, title?: string, config?: AxiosRequestConfig): Promise<Task | null> {
       this.actionError = null
       try {
-        const task = await tasksApi.createTask(type, title)
+        const task = config === undefined
+          ? await tasksApi.createTask(type, title)
+          : await tasksApi.createTask(type, title, config)
         if (task?.id !== undefined && (task.type === 'EXPORT' || task.type === 'IMPORT')) {
           // 创建响应就是权威事实：钉进类型缓存，后续 restore_task / 导航不必再拉一次
           this.knownTaskTypes[String(task.id)] = task.type
         }
-        void this.refreshNow()
+        void this.refreshNow(config)
         return task
       } catch (error) {
         this.actionError = userFacingErrorText(error, translate('views.tasks.msg.createFailed'))
@@ -373,7 +392,7 @@ export const useTaskStore = defineStore('task', {
       }
     },
 
-    async isTaskRemoved(taskId: number | string): Promise<boolean> {
+    async isTaskRemoved(taskId: number | string, config?: AxiosRequestConfig): Promise<boolean> {
       const existing = taskDeleteFlights.get(String(taskId))
       if (existing) {
         return await existing
@@ -381,8 +400,12 @@ export const useTaskStore = defineStore('task', {
       this.actionError = null
       const run = (async (): Promise<boolean> => {
         try {
-          await tasksApi.deleteTask(taskId)
-          void this.refreshNow()
+          if (config === undefined) {
+            await tasksApi.deleteTask(taskId)
+          } else {
+            await tasksApi.deleteTask(taskId, config)
+          }
+          void this.refreshNow(config)
           return true
         } catch (error) {
           this.actionError = userFacingErrorText(error, translate('views.tasks.msg.deleteFailed'))
@@ -400,9 +423,13 @@ export const useTaskStore = defineStore('task', {
     },
 
     /** 取消作业：终态 409 按码给提示（不当普通错误）。 */
-    async cancelJob(jobId: number | string): Promise<{ handled: boolean; message: string }> {
+    async cancelJob(jobId: number | string, config?: AxiosRequestConfig): Promise<{ handled: boolean; message: string }> {
       try {
-        await jobsApi.cancelJob(jobId)
+        if (config === undefined) {
+          await jobsApi.cancelJob(jobId)
+        } else {
+          await jobsApi.cancelJob(jobId, config)
+        }
         return { handled: true, message: translate('views.tasks.msg.cancelRequested', { jobId }) }
       } catch (error) {
         if (error instanceof ApiError && error.code === ErrorCode.JOB_ALREADY_FINAL) {
@@ -419,8 +446,12 @@ export const useTaskStore = defineStore('task', {
      * **不得**回落 EXPORT —— 那会把导入任务送进导出向导；调用方必须提示且不导航。
      * 已知 IMPORT/EXPORT 的既有路由不变。
      */
-    async restoreWizard(taskId: number | string, taskType?: TaskType): Promise<RouteLocationRaw | null> {
-      const type = taskType ?? (await this.ensureTaskType(taskId))
+    async restoreWizard(
+        taskId: number | string,
+        taskType?: TaskType,
+        config?: AxiosRequestConfig
+    ): Promise<RouteLocationRaw | null> {
+      const type = taskType ?? (await this.ensureTaskType(taskId, config))
       if (type === null) {
         return null
       }
@@ -472,7 +503,7 @@ export const useTaskStore = defineStore('task', {
      * 任务确定不存在（404 等确定性 4xx）立即收口，重试只会把"没有这条"拖成三次无谓请求。
      * 每次重试前重查缓存：退避期间别的调用点（列表加载 / 事件分发）可能已经把类型钉住。
      */
-    async ensureTaskType(taskId: number | string): Promise<TaskType | null> {
+    async ensureTaskType(taskId: number | string, config?: AxiosRequestConfig): Promise<TaskType | null> {
       const known = this.knownWizardType(taskId)
       if (known) {
         this.knownTaskTypes[String(taskId)] = known
@@ -492,7 +523,9 @@ export const useTaskStore = defineStore('task', {
           }
         }
         try {
-          const task = await tasksApi.getTask(taskId)
+          const task = config === undefined
+            ? await tasksApi.getTask(taskId)
+            : await tasksApi.getTask(taskId, config)
           if (!task || (task.type !== 'EXPORT' && task.type !== 'IMPORT')) {
             return null
           }
