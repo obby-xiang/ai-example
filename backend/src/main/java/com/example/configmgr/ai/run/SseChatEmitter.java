@@ -10,6 +10,7 @@ import com.example.configmgr.ai.observe.AiTrace;
 import com.example.configmgr.common.LogRateLimits;
 import com.example.configmgr.ai.resultview.ResultView;
 import com.example.configmgr.ai.tool.ToolOutcome;
+import com.example.configmgr.ai.tenant.RequestContext;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.RunContextScope;
 import com.example.configmgr.ai.tenant.TenantUser;
@@ -341,6 +342,13 @@ public class SseChatEmitter {
      */
     static final int UNARCHIVED_TERMINAL_GRACE_RETRIES = 3;
 
+    /**
+     * {@code AI_REDIS_UNAVAILABLE} 合成错误帧的用户面安全文案（按已缓存记录语言选择）。
+     */
+    private static final String AI_UNAVAILABLE_MESSAGE_ZH = "AI 服务暂不可用，请稍后重试。";
+
+    private static final String AI_UNAVAILABLE_MESSAGE_EN = "AI is temporarily unavailable. Please try again later.";
+
     private final String runId;
 
     private final RunStore store;
@@ -382,9 +390,24 @@ public class SseChatEmitter {
     private volatile TenantUser deliveryIdentity;
 
     /**
+     * 本轮记录的权威界面语言（与 {@link #deliveryIdentity} 同一次记录读取落定；{@code null} = 尚未确认）。
+     *
+     * <p>快照存在时取 {@code snapshot.getLanguage()}；首轮快照尚未创建时取构造线程的
+     * {@link #requestLanguageHint}。记录读取异常时不落定，合成错误帧按
+     * {@link RequestContext#DEFAULT_LANGUAGE} 安全回退。发布顺序固定为先语言、后身份：读取方看到
+     * 非空身份时语言已随 volatile 写可见，之后不再被新请求头改变。
+     */
+    private volatile String deliveryLanguage;
+
+    /**
      * 构造线程的显式请求身份（只用于"按身份拼键去读记录"，不作权威身份；null = 无法拼键）。
      */
     private final TenantUser requestIdentityHint;
+
+    /**
+     * 构造线程的显式请求语言（只用于首轮快照尚未创建时的记录语言兜底；已确认记录后不得覆盖）。
+     */
+    private final String requestLanguageHint;
 
     /**
      * 首次解析的落定锁：并发调用方必须共享<b>同一次</b>已完成的解析结果。
@@ -835,6 +858,7 @@ public class SseChatEmitter {
         // 构造线程（请求/重挂）的身份只作"取键提示"：本轮身份唯一权威来源是记录本身，
         // 解析见 {@link #deliveryIdentity()}（记录身份优先，请求身份不得覆盖记录）。
         this.requestIdentityHint = RequestContextUtils.currentOrNull();
+        this.requestLanguageHint = RequestContextUtils.currentLocale();
         this.assistantMessageId = "assistant-" + runId;
     }
 
@@ -2022,7 +2046,7 @@ public class SseChatEmitter {
             Map<String, Object> error = frame("error");
             error.put("runId", this.runId);
             error.put("code", ErrorCodes.AI_REDIS_UNAVAILABLE);
-            error.put("message", "AI 服务暂不可用，请稍后重试。");
+            error.put("message", aiUnavailableMessage());
             error.put("retryable", true);
             error.put("degraded", true);
             if (plan.truncated()) {
@@ -5579,7 +5603,7 @@ public class SseChatEmitter {
         if (extra != null) {
             markers.putAll(extra);
         }
-        int delivered = unresolvedEnding(ErrorCodes.AI_REDIS_UNAVAILABLE, "AI 服务暂不可用，请稍后重试。", markers,
+        int delivered = unresolvedEnding(ErrorCodes.AI_REDIS_UNAVAILABLE, aiUnavailableMessage(), markers,
                 true);
         // <b>收口</b>：合成终帧已表达"这一轮在这个连接上的终点"。
         // 置 terminating ⇒ 之后的心跳/业务帧不再扇出（否则前端会在已终结的流上收到迟到内容，
@@ -5729,7 +5753,7 @@ public class SseChatEmitter {
                 Map<String, Object> frame = frame("error");
                 frame.put("runId", this.runId);
                 frame.put("code", ErrorCodes.AI_REDIS_UNAVAILABLE);
-                frame.put("message", "AI 服务暂不可用，请稍后重试。");
+                frame.put("message", aiUnavailableMessage());
                 frame.put("degraded", true);
                 frame.put("retryable", true);
                 if (extra != null) {
@@ -6393,11 +6417,13 @@ public class SseChatEmitter {
             RunSnapshot snapshot = this.store.get(this.runId, hint.tenantId(), hint.userId());
             if (snapshot != null) {
                 TenantUser resolved = new TenantUser(snapshot.getTenantId(), snapshot.getUserId());
+                this.deliveryLanguage = ReplyLanguage.of(snapshot.getLanguage()).tag();
                 this.deliveryIdentity = resolved;
                 clearIdentityBackoff();
                 return resolved;
             }
             // 记录还没建：首轮的帧写在"即将创建这一轮"的显式请求身份下（不是覆盖记录）。
+            this.deliveryLanguage = this.requestLanguageHint;
             this.deliveryIdentity = hint;
             clearIdentityBackoff();
             return hint;
@@ -6431,6 +6457,26 @@ public class SseChatEmitter {
      */
     private TenantUser hintIdentity() {
         return this.requestIdentityHint;
+    }
+
+    /**
+     * 当前已缓存的本轮记录语言（供合成 SSE 错误帧选择文案）。
+     *
+     * <p>先经 {@link #deliveryIdentity()} 触发同一 {@link #identityLock} 下的首次记录解析：身份与语言
+     * 在同一次记录读取中一致发布，缓存命中不新增 Redis 读；记录读取异常不缓存语言，尚无已确认语言时
+     * 安全回退 {@link RequestContext#DEFAULT_LANGUAGE}。
+     */
+    private String deliveryLanguage() {
+        deliveryIdentity();
+        return ObjectUtils.defaultIfNull(this.deliveryLanguage, RequestContext.DEFAULT_LANGUAGE);
+    }
+
+    /**
+     * {@code AI_REDIS_UNAVAILABLE} 合成错误帧的统一文案入口（按已缓存记录语言选择中英文安全文案）。
+     */
+    private String aiUnavailableMessage() {
+        return ReplyLanguage.of(deliveryLanguage()).isEnglish()
+                ? AI_UNAVAILABLE_MESSAGE_EN : AI_UNAVAILABLE_MESSAGE_ZH;
     }
 
     /**

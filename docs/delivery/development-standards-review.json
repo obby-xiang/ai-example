@@ -2263,6 +2263,67 @@
           "reason": "逐 hunk 核对并精确暂存：冻结 DIFF.patch sha256 1187cd28...（2 生产 7 hunk 52+/7-）与 TEST-DIFF.patch sha256 0b783bec...（3 测试 20 hunk 809+/118-）经 git apply --cached --check/apply EXIT 0，暂存恰 5 文件，git diff --cached --check EXIT 0；暂存生产 diff 与冻结 DIFF.patch 逐字节一致，暂存测试文件 blob、stat 与 TEST-DIFF 一致且仅文件段排序差异，无 foreign hunk；v4 covered 仅 2 生产文件，3 测试与 ledger 排除；新指纹 sha256:3609e52d... 未在 ledger/历史归档出现，未复用。独立审查：DEEPSEEK-REVIEW/ DEEPSEEK-REVIEW-2（agent-1738）APPROVED，K31-REVIEW-2（agent-2001）APPROVED（仅 1 非阻塞命名 Minor）。证据：红 02 16 tests/13F；绿 04 16/0/0/0、05 集成 20/0/0/0（真实 Redis 0 skipped）、08 与 r1-final-direct 21 类 170/0/0/0、r1-confirm-gate-deadlock-resume 13/13、r1-compile BUILD SUCCESS、r1-checkstyle 0、r1-pmd BUILD SUCCESS、IDEA Reformat ok；扩大子集 06 既有失败与未隔离复跑边界如实保留。真实 pre-commit 本次提交执行；提交后干净 git archive HEAD 回归另写 COMMIT.md/REGRESSION.md 与 regression-logs；全量套件/前端/服务/真实模型/Redis Cluster/DB/压测/IDEA Inspect/package/clean/CI 均 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:8510a00c53cbec94ea100e4c0a41e18ae6bb591f6f63273eb4f641e51348fa10",
+      "status": "reviewed",
+      "reason": "V4 批次C3 SseChatEmitter 缓存记录语言与合成错误帧提交门禁（执行者 agent-1734 / DeepSeek/deepseek-flash）：2026-12-19 同日追加第 24 条记录（现有 23 条 2026-12-19 记录为父逻辑历史严格前缀；archiveIndex 保持 32 条、最后为 2026-12-18 count=22，历史归档字节未改，同日无需新增归档，归档索引与目录一致性由 v4 门禁校验）。实际提交仓库 main HEAD=origin/main=f51b61cec7d0f03b2eaeff818fef816031757306；严格使用 git apply --cached 分别精确应用冻结产物 DIFF.patch（sha256 088ef6cac5f85cebc6b29c3bf81f56ae84db218d9f4ced202561634a21e62e7a；1 生产文件 9 hunk、49 insertions/3 deletions）与 TEST-DIFF.patch（sha256 bf7c55989d159f5b88d0058a2bd38d95bb2d45230b928fbdba9b820469147b95；1 新增测试文件 1 hunk、489 insertions/0 deletions）；DIFF.stat sha256 104b4c8a57690247c906ebf1315b426c90cb53316f00c650e9269e4997f7ca20，TEST-DIFF.stat sha256 b6e006404b5f1c1916e6eea3cb1e66868ed605447cd007e48dea9dbee1c444ab，00-whitelist.txt sha256 1676cbb065d43285c4fa77916a83f3dbf5c0b7c3cf2cf21903f2498851e83ea6。git apply --cached --check 与 git apply --cached 均 EXIT 0；暂存恰为 2 文件（1 生产 + 1 测试），git diff --cached --check EXIT 0；暂存生产 diff 与 DIFF.patch 逐字节一致、暂存测试 diff 与 TEST-DIFF.patch 逐字节一致（cmp EXIT 0），无 foreign hunk；未修改实现、测试或方案，未夹带主仓工作树既有脏文件，未派生子 agent。v4 covered 为 1 个生产文件（backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java），1 个 backend/src/test 测试按 v4 排除、ledger 自身排除；新指纹 sha256:8510a00c53cbec94ea100e4c0a41e18ae6bb591f6f63273eb4f641e51348fa10 由最终暂存计算，当前 ledger 与全部历史归档不含该指纹，未复用。specChanges 逐项列明三处合成 AI_REDIS_UNAVAILABLE 错误帧统一经 aiUnavailableMessage() 按已缓存记录语言选择 ZH/EN 文案、构造保存 requestLanguageHint 并在 identityLock 内一致发布 deliveryLanguage 与 deliveryIdentity 及缓存命中不新增 Redis 读、重挂/drain 续读/定时终帧宽限三路径共用缓存记录语言且不依赖请求头或池/调度线程语言三项功能逻辑变化。独立审查证据：DEEPSEEK-REVIEW.md（agent-1738）总体/SPEC/QUALITY 全部 APPROVED（Critical/Important=0，Minor=3 非阻塞）；K31-REVIEW.md（agent-2003）APPROVED（SPEC APPROVED、QUALITY APPROVED、Critical/Important=0、Minor=3 非阻塞）。测试与门禁证据：先红 logs/01-red-before-implementation.log 10 tests/3F/5E，夹具修正后 01b-red-after-fixture-fix.log 10/4F/4E/2P；绿 logs/02-green-language-test.log 10/0/0/0 BUILD SUCCESS（真实编译 393 生产源+912 测试源）；logs/03-ssechat-direct-tests.log 26 类 202 tests/6F/1E/0S（新测试 10/10），其中 7 个既有基线失败 ID 与 batch-a 基线同名同断言、为当前基线子集无新增；logs/04-compile.log BUILD SUCCESS、logs/05-checkstyle.log 0 violations、logs/06-pmd.log BUILD SUCCESS；生产文件 IDEA Reformat 返回 ok，测试未格式化按 v4 排除；git diff --check 通过。真实 pre-commit 在本次提交执行；提交后干净 git archive HEAD 副本的 SseChatEmitterRecordLanguageTest 10 项、相关 202 项直接测试、编译/Checkstyle/PMD 回归结果另写 batch-c3/COMMIT.md、REGRESSION.md 与 commit-logs/regression-logs，以上未执行前不写成已通过；全量套件/前端/服务/真实模型/Redis Cluster/DB/压测/IDEA Inspect/package/clean/CI 均 NOT_RUN。",
+      "reviewedAt": "2026-12-19T20:59:20+08:00",
+      "reviewer": "agent-1734 / DeepSeek/deepseek-flash（提交门禁执行者；独立 DeepSeek 复审 agent-1738 DEEPSEEK-REVIEW APPROVED；独立 K3.1 Pro 终审 agent-2003 K31-REVIEW APPROVED，Critical/Important=0，Minor=3 非阻塞）",
+      "specChanges": [
+        {
+          "change": "SseChatEmitter 三处合成 AI_REDIS_UNAVAILABLE 错误帧（finishDegradedReplay、closeSubscribersAfterUnarchivedTerminal、closeCurrentSubscriptionsWithUnarchivedTerminal）统一改调用私有 aiUnavailableMessage()，按已缓存记录语言选择既有中文原文“AI 服务暂不可用，请稍后重试。”或新增英文“AI is temporarily unavailable. Please try again later.”，不再读取当前线程 RequestContextUtils.currentLocale()；错误码 AI_REDIS_UNAVAILABLE、degraded/retryable/unarchivedTerminal/terminalUnconfirmed/replayReattach 标记、帧结构、收口与终态逻辑、旧归档帧均保持不变。",
+          "reason": "PLAN-V2 与 C3 批准方案要求同一降级/未归档终态出口的合成错误帧文案以快照记录语言为准，避免 EN 记录在 ZH 投递线程或重挂线程下输出中文错误提示。",
+          "impact": "影响 finishDegradedReplay、closeSubscribersAfterUnarchivedTerminal、closeCurrentSubscriptionsWithUnarchivedTerminal 三处降级/未归档终态错误帧的用户可见 message 语言；错误码、事件结构、retryable/degraded 等标记、收口顺序、终态判定、已归档旧帧重放内容与既有回退默认均不变。"
+        },
+        {
+          "change": "SseChatEmitter 构造时保存 requestLanguageHint=RequestContextUtils.currentLocale()（仅首轮快照尚未创建时使用）；新增 volatile deliveryLanguage 与 deliveryIdentity 并在既有 identityLock 内一致发布：快照存在时取 ReplyLanguage.of(snapshot.getLanguage()).tag()，快照不存在时使用 requestLanguageHint，快照读取异常时不缓存语言、不把请求语言冒充记录语言；deliveryLanguage() 第一行先调用既有 deliveryIdentity() 触发统一解析，无已确认语言时回退 RequestContext.DEFAULT_LANGUAGE（ZH）；缓存命中不新增 Redis 读。",
+          "reason": "PLAN-V2 与 C3 批准方案要求投递语言派生自快照记录语言且与投递身份一致发布/缓存，避免重复读取快照与线程语言覆盖，读取失败保持 fail-closed 不伪造记录结论。",
+          "impact": "影响同一 emitter 内首次解析与后续缓存命中的语言来源及发布可见性；快照读取失败不缓存语言且不冒充已确认记录语言，缓存命中不增加 Redis 读取，既有 deliveryIdentity 解析/加锁与投递身份语义保持。"
+        },
+        {
+          "change": "重挂、drain 续读、定时终帧宽限三条路径统一通过同一缓存记录语言生成用户可见错误帧文案，不依赖请求头、投递池线程或调度线程的当前语言；submitDrain 与 isSnapshotStillTerminal 的作用域建立与恢复语义保持不变。",
+          "reason": "PLAN-V2 与 C3 批准方案要求跨请求重挂与后台 drain/宽限终帧对同一 run 始终使用缓存记录语言，消除线程语言差异导致的文案分叉。",
+          "impact": "影响订阅重挂、drain 续读与定时终帧宽限路径的错误帧文案语言；作用域建立/恢复、drain 提交与终态检查、帧顺序、订阅清理与既有收口时序均不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核（staged 9 hunk，49+/3-，与冻结 DIFF.patch 逐字节一致）：新增 RequestContextUtils import；构造保存 requestLanguageHint 与新增 volatile deliveryLanguage/deliveryIdentity 并在 identityLock 内一致发布，快照存在取 ReplyLanguage.of(snapshot.getLanguage()).tag()、不存在用请求语言提示、读取异常不缓存语言，deliveryLanguage() 先经 deliveryIdentity() 并在无已确认语言时回退 RequestContext.DEFAULT_LANGUAGE；新增私有 aiUnavailableMessage() 按记录语言选择 ZH/EN 文案，替换 finishDegradedReplay、closeSubscribersAfterUnarchivedTerminal、closeCurrentSubscriptionsWithUnarchivedTerminal 三处合成错误帧消息读取；未改错误码 AI_REDIS_UNAVAILABLE、degraded/retryable/unarchivedTerminal/terminalUnconfirmed/replayReattach 标记、帧结构、归档/收口/终态逻辑、submitDrain/isSnapshotStillTerminal 作用域语义、Redis 键/TTL/线程池/订阅顺序；IDEA Reformat 返回 ok，编译 BUILD SUCCESS，Checkstyle 0 violations，PMD BUILD SUCCESS 0 违规，证据见 batch-c3/IMPLEMENTATION.md 与 logs/01-06。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "生产 diff 复用既有 RequestContextUtils.currentLocale、ReplyLanguage.of(...).tag()、RequestContext.DEFAULT_LANGUAGE 与既有 volatile/identityLock 发布模式；未新增或升级依赖、库、ObjectMapper、线程池、存储或工具类，未手写字符串比较/截断替代公共能力。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "SseChatEmitter 新增私有 aiUnavailableMessage() 与 deliveryLanguage() 小方法保持单一职责，使用既有 volatile 字段与 identityLock 同步块、显式花括号和既有 Javadoc 风格；未使用废弃 API、隐式 Lombok equals/hashCode、包装 Boolean 比较或空 catch；生产文件已完成 IDEA Reformat 返回 ok，真实编译 BUILD SUCCESS、Checkstyle 0 violations、PMD 0 违规。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "未新增日志、吞异常或静默降级：快照读取异常路径不缓存语言、不把请求语言冒充记录结论，仍沿既有异常处理向外传播；仅输出固定安全短句 AI_REDIS_UNAVAILABLE 文案，不打印 Prompt、敏感信息或原始异常，日志级别与脱敏边界未改。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "降级/未归档终态错误帧的用户可见文案改为按已缓存记录语言选择中英文安全短句，使 EN 记录在 ZH 投递/重挂线程下仍显示英文中性提示，保持静默恢复与真实可观测语义；未修改前端组件、页面结构、确认卡渲染、i18n 键集合，无新增技术话术或成功包装。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "deliveryLanguage 与 deliveryIdentity 作为 volatile 在既有 identityLock 内一致发布，缓存命中不新增 Redis 快照读取；重挂/drain 续读/定时终帧宽限三路径统一消费缓存记录语言，消除请求头与池/调度线程语言差异；未改 Redis 键结构、TTL、Lua、Cluster 行为、订阅关系、帧顺序、submitDrain/isSnapshotStillTerminal 作用域恢复、租约或终态逻辑，快照仍为跨请求权威来源，本地缓存仅限本 emitter 投递期。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批未修改 UTF-8 增量解码、代理对/字素簇截断、SSE 帧解析/序列化或 JSON 文本切分逻辑；仅对已解析的 ReplyLanguage 标签（ZH/EN ASCII）选择既有中英文错误消息常量，SSE 帧结构与字段不变，无字符串截断、二次转码或自然语言匹配。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 核对并精确暂存：冻结 DIFF.patch sha256 088ef6ca...（1 生产 9 hunk 49+/3-，sha256 与 DIFF.stat 一致）与 TEST-DIFF.patch sha256 bf7c5598...（1 新增测试 489+/0-）经 git apply --cached --check/apply EXIT 0，暂存恰 2 文件，git diff --cached --check EXIT 0，staged 生产/测试 diff 与冻结补丁 cmp 逐字节一致，无 foreign hunk；v4 covered 仅 SseChatEmitter.java，测试与 ledger 排除；新指纹 sha256:8510a00c... 未在 ledger/历史归档出现，未复用。独立审查：DEEPSEEK-REVIEW（agent-1738）总体/SPEC/QUALITY 全部 APPROVED（0 Critical/0 Important/3 非阻塞 Minor），K31-REVIEW（agent-2003）APPROVED（0 Critical/0 Important/3 非阻塞 Minor）。证据：先红 01 10/3F/5E、01b 夹具修正后 10/4F/4E/2P；绿 02 10/0/0/0 BUILD SUCCESS（真实编译 393 生产源+912 测试源）；03 直接 26 类 202 tests/6F/1E/0S（新测试 10/10），7 个既有基线失败 ID 与 batch-a 基线同名同断言无新增；04-compile BUILD SUCCESS、05-checkstyle 0、06-pmd BUILD SUCCESS、IDEA Reformat ok。真实 pre-commit 本次提交执行；提交后干净 git archive HEAD 副本的 10 项测试、202 项直接测试、编译/Checkstyle/PMD 回归另写 COMMIT.md/REGRESSION.md 与 regression-logs；全量套件/前端/服务/真实模型/Redis Cluster/DB/压测/IDEA Inspect/package/clean/CI 均 NOT_RUN。"
+        }
+      }
     }
   ]
 }
