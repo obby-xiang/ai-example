@@ -41,7 +41,7 @@ import com.example.configmgr.ai.run.ToolActivityBeacon;
 import com.example.configmgr.ai.resultview.ResultView;
 import com.example.configmgr.ai.resultview.ToolResultViewProvider;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
-import com.example.configmgr.ai.tenant.RunIdentityScope;
+import com.example.configmgr.ai.tenant.RunContextScope;
 import com.example.configmgr.ai.tenant.TenantKeyScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.ai.tool.AiContext;
@@ -263,7 +263,7 @@ public class SpToolCallingManager implements ToolCallingManager {
      */
     private static final long TOOL_TIMEOUT_SHUTDOWN_MILLIS = 2_000L;
 
-    private static final RunIdentityScope.Scope NO_RECORD_SCOPE = () -> {
+    private static final RunContextScope.Scope NO_RECORD_SCOPE = () -> {
     };
 
     private static int toolTimeoutThreads(AiProperties properties) {
@@ -549,7 +549,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             // 否则无身份的官方线程拼键直接失败、拿不到快照 ⇒ 回落冻结集合（navigate_to 之后新披露的工具在
             // 下一跳永不出现）；残留身份则会读到别人的同名 runId 快照，把披露面换成别人的上下文。
             RunSnapshot snapshot;
-            try (RunIdentityScope.Scope ignored = recordIdentityScope(
+            try (RunContextScope.Scope ignored = recordIdentityScope(
                     ToolExecutionEnvelope.fromToolContext(chatOptions.getToolContext()), runId)) {
                 snapshot = this.store.get(runId);
             }
@@ -878,7 +878,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         // 快照存在时也必须在记录身份下读 —— 池化线程上残留的他人身份会让首次读命中<b>别人的</b>
         // 同名轮次（串轮）。
         RunSnapshot snapshot;
-        try (RunIdentityScope.Scope ignored = recordIdentityScope(envelope, runId)) {
+        try (RunContextScope.Scope ignored = recordIdentityScope(envelope, runId)) {
             snapshot = runId == null ? null : this.store.get(runId);
             if (runId == null || snapshot == null) {
                 // ① 先凭本轮权威执行信封恢复（只认本实例创建的信封；不伪造审批/台账/认领，不重置序号）。
@@ -892,7 +892,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         // 两者都拿不到身份 ⇒ 空作用域，不伪造默认租户；下游按 fail-closed 处理。
         long tenantId = snapshot != null ? snapshot.getTenantId() : envelope == null ? 0L : envelope.tenantId();
         long userId = snapshot != null ? snapshot.getUserId() : envelope == null ? 0L : envelope.userId();
-        try (RunIdentityScope.Scope ignored = RunIdentityScope.open(tenantId, userId)) {
+        try (RunContextScope.Scope ignored = RunContextScope.open(tenantId, userId)) {
             return executeToolCallsResolved(prompt, chatResponse, runId, snapshot, assistant);
         }
     }
@@ -3852,7 +3852,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         try {
             // MDC 锚点随任务进池，工具和专注解析共用同一条可追踪调用链。
             return this.toolTimeoutExecutor.submit(AiTrace.wrapCallable(() -> {
-                try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
+                try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
                     return call.call();
                 }
             }));
@@ -4718,7 +4718,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         String reasoning = TranscriptEntries.visibleReasoning(assistant, calls, states);
         TranscriptEntry entry = TranscriptEntries.assistant(runId, turnStartedAtMs, atMs, assistant.getText(), calls,
                 states).withContent(assistant.getText(), reasoning);
-        try (RunIdentityScope.Scope ignored = RunIdentityScope.open(snapshot.getTenantId(), snapshot.getUserId())) {
+        try (RunContextScope.Scope ignored = RunContextScope.open(snapshot.getTenantId(), snapshot.getUserId())) {
             SseChatEmitter out = this.registry.find(runId);
             String visibleReasoning = entry.reasoning();
             return out == null ? entry : entry.withSegments(out.transcriptSegments(entry.entryId(), calls, entry.text(),
@@ -5017,14 +5017,14 @@ public class SpToolCallingManager implements ToolCallingManager {
                     runId);
             return null;
         }
-        if (!RunIdentityScope.isUsable(envelope.tenantId(), envelope.userId())) {
+        if (!RunContextScope.isUsable(envelope.tenantId(), envelope.userId())) {
             log.warn("execution envelope has no usable record identity (tenantId={} userId={}): not recovering, failing closed runId={}",
                     envelope.tenantId(), envelope.userId(), runId);
             return null;
         }
         RunSnapshot restored = envelope.toSnapshot();
         // 记录身份作用域：只按信封里的本轮身份读/写，不沿用调用线程身份。
-        try (RunIdentityScope.Scope ignored = RunIdentityScope.open(restored.getTenantId(), restored.getUserId())) {
+        try (RunContextScope.Scope ignored = RunContextScope.open(restored.getTenantId(), restored.getUserId())) {
             restored = recoverSnapshotRecord(restored);
             if (restored == null) {
                 return null;
@@ -5093,7 +5093,7 @@ public class SpToolCallingManager implements ToolCallingManager {
     private RunSnapshot readRecordSnapshot(RunSnapshot record) {
         long tenantId = record.getTenantId();
         long userId = record.getUserId();
-        if (!RunIdentityScope.isUsable(tenantId, userId)) {
+        if (!RunContextScope.isUsable(tenantId, userId)) {
             log.warn("record snapshot read rejected: unusable record identity (tenantId={} userId={}) runId={}",
                     tenantId, userId, record.getRunId());
             return null;
@@ -5111,11 +5111,11 @@ public class SpToolCallingManager implements ToolCallingManager {
      * 信封缺失或 runId 不匹配 ⇒ 不建立作用域（{@link #NO_RECORD_SCOPE}）：沿用调用线程身份 ——
      * 正常请求路径就发生在带身份的请求线程上，行为不变。
      */
-    private RunIdentityScope.Scope recordIdentityScope(ToolExecutionEnvelope envelope, String runId) {
+    private RunContextScope.Scope recordIdentityScope(ToolExecutionEnvelope envelope, String runId) {
         if (envelope == null || !envelope.isForRun(runId)) {
             return NO_RECORD_SCOPE;
         }
-        return RunIdentityScope.open(envelope.tenantId(), envelope.userId());
+        return RunContextScope.open(envelope.tenantId(), envelope.userId());
     }
 
     /**

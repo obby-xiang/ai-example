@@ -3,7 +3,7 @@ package com.example.configmgr.ai.session;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.memory.RedisChatMemoryRepository;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
-import com.example.configmgr.ai.tenant.RunIdentityScope;
+import com.example.configmgr.ai.tenant.RunContextScope;
 import com.example.configmgr.common.AiStateUnavailableException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -156,7 +156,7 @@ class RedisChatMemoryStagingKeysScanTest {
 			.isNotInstanceOf(AiStateUnavailableException.class);
 		assertThat(this.fake.nativeSetScanCalls.get()).isZero();
 
-		try (RunIdentityScope.Scope ignored = RunIdentityScope.denied()) {
+		try (RunContextScope.Scope ignored = RunContextScope.denied()) {
 			assertThatThrownBy(() -> this.repository.stagingKeys(CONVERSATION))
 				.isInstanceOf(IllegalStateException.class)
 				.isNotInstanceOf(AiStateUnavailableException.class);

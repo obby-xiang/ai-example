@@ -7,7 +7,7 @@ import com.example.configmgr.ai.memory.RedisChatMemoryRepository;
 import com.example.configmgr.ai.memory.SessionKeyCodec;
 import com.example.configmgr.ai.session.AiSessionService;
 import com.example.configmgr.ai.session.SessionPurgeGuard;
-import com.example.configmgr.ai.tenant.RunIdentityScope;
+import com.example.configmgr.ai.tenant.RunContextScope;
 import com.example.configmgr.ai.tenant.TenantKeyScope;
 import com.example.configmgr.export.filter.ExportFilterDraftStore;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -446,7 +446,7 @@ public class SessionActivityRenewal {
                                  String gateKey, String cursorKey) {
         Map<String, String> fixed = readFields(cursorKey, FIXED_FIELDS);
         RenewalPlan plan = new RenewalPlan();
-        try (RunIdentityScope.Scope ignored = RunIdentityScope.open(tenantId, userId)) {
+        try (RunContextScope.Scope ignored = RunContextScope.open(tenantId, userId)) {
             plan.keys.addAll(contentKeys(tenantId, userId, sessionId, dataKey, gateKey));
             planRuns(tenantId, userId, sessionId, runId, cursorKey, fixed, plan);
             planStaging(tenantId, userId, sessionId, fixed, plan);

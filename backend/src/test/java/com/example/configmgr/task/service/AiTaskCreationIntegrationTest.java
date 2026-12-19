@@ -5,6 +5,7 @@ import com.example.configmgr.ai.run.AiTaskCreationStore;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
+import com.example.configmgr.ai.tenant.RunContextScope;
 import com.example.configmgr.common.ConflictException;
 import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.data.repo.ConfigStagingRowRepository;
@@ -539,22 +540,8 @@ class AiTaskCreationIntegrationTest {
     }
 
     private static void runWithoutIdentity(Runnable action) {
-        try {
-            java.lang.reflect.Method clear = RequestContextUtils.class.getDeclaredMethod("clearContext");
-            clear.setAccessible(true);
-            try (AutoCloseable ignored = (AutoCloseable) clear.invoke(null)) {
-                action.run();
-            }
-        } catch (java.lang.reflect.InvocationTargetException ex) {
-            if (ex.getCause() instanceof RuntimeException runtime) {
-                throw runtime;
-            }
-            throw new IllegalStateException(ex.getCause());
-        } catch (Exception ex) {
-            if (ex instanceof RuntimeException runtime) {
-                throw runtime;
-            }
-            throw new IllegalStateException(ex);
+        try (RunContextScope.Scope ignored = RunContextScope.denied()) {
+            action.run();
         }
     }
 

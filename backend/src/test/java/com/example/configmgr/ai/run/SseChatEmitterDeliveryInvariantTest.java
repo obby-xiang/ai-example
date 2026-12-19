@@ -4,7 +4,7 @@ import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.conformance.FrameWire;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
-import com.example.configmgr.ai.tenant.RunIdentityScope;
+import com.example.configmgr.ai.tenant.RunContextScope;
 import com.example.configmgr.ai.observe.RedisDegradation;
 import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.common.sse.SseWriteBudget;

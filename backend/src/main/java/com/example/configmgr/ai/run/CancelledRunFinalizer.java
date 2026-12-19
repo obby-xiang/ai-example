@@ -3,7 +3,7 @@ package com.example.configmgr.ai.run;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.tenant.LocalRunKey;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
-import com.example.configmgr.ai.tenant.RunIdentityScope;
+import com.example.configmgr.ai.tenant.RunContextScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.google.common.util.concurrent.MoreExecutors;
 import jakarta.annotation.PreDestroy;
@@ -350,7 +350,7 @@ public class CancelledRunFinalizer {
         ResumeService.CancelFinalize outcome;
         try {
             // 身份 = 交棒时刻从显式作用域抓到的 tenant/user（随任务携带），不在执行线程上读快照猜归属。
-            try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
+            try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
                 outcome = service.cancelConfirmed(runId);
             }
         } catch (RuntimeException ex) {

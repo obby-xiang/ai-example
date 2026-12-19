@@ -1,7 +1,7 @@
 package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.tenant.RequestContextUtils;
-import com.example.configmgr.ai.tenant.RunIdentityScope;
+import com.example.configmgr.ai.tenant.RunContextScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
@@ -320,7 +320,7 @@ public class FrameWakeListener {
     private boolean isInitialInstalled(String key, Bucket bucket, WakeTarget target, String runId, TenantUser identity,
                                        long generation) {
         FrameWakeBus.Subscription subscription;
-        try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
+        try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
             subscription = this.bus.subscribeHandle(runId, generation,
                     upper -> onSubscriptionWake(key, runId, identity, generation, upper));
         } catch (Exception ex) {
@@ -388,7 +388,7 @@ public class FrameWakeListener {
     private boolean isReplacementHandleInstalled(String key, Bucket bucket, String runId, TenantUser identity,
                                                  long generation, WakeTarget confirmedTarget) {
         FrameWakeBus.Subscription subscription;
-        try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
+        try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
             subscription = this.bus.subscribeHandle(runId, generation,
                     upper -> onSubscriptionWake(key, runId, identity, generation, upper));
         } catch (Exception ex) {
@@ -581,7 +581,7 @@ public class FrameWakeListener {
      * 订阅侧的频道口径完全一致（断连/投递池线程没有请求身份）。
      */
     private void closeSubscription(FrameWakeBus.Subscription subscription, String runId, TenantUser identity) {
-        try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
+        try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
             subscription.close();
         } catch (Exception ex) {
             log.warn("frame wake unsubscribe failed runId={} identity={}", runId, identity, ex);

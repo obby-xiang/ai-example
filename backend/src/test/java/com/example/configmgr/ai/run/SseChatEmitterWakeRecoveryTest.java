@@ -4,7 +4,7 @@ import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.conformance.FrameWire;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
-import com.example.configmgr.ai.tenant.RunIdentityScope;
+import com.example.configmgr.ai.tenant.RunContextScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.common.sse.SseWriteBudget;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -226,7 +226,7 @@ class SseChatEmitterWakeRecoveryTest {
 			return thread;
 		});
 		Executor backgroundWithoutIdentity = task -> worker.execute(() -> {
-			try (RunIdentityScope.Scope ignored = RunIdentityScope.denied()) {
+			try (RunContextScope.Scope ignored = RunContextScope.denied()) {
 				task.run();
 			}
 		});

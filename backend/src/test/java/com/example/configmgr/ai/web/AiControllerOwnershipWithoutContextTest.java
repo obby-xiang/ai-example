@@ -12,7 +12,7 @@ import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.StartupResumeRunner;
 import com.example.configmgr.ai.session.SessionGate;
-import com.example.configmgr.ai.tenant.RunIdentityScope;
+import com.example.configmgr.ai.tenant.RunContextScope;
 import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.job.service.JobWatchdog;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -49,7 +49,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  *
  * <h2>本组口径</h2>
  * 没有上下文 = 无法证明归属 ⇒ 一律按<b>不存在</b>回答：明细 {@code exists=false}、取消 404 且
- * <b>零副作用</b>（不写取消旗标）。身份只能来自显式作用域（HTTP 头 / {@code RunIdentityScope}），
+ * <b>零副作用</b>（不写取消旗标）。身份只能来自显式作用域（HTTP 头 / {@code RunContextScope}），
  * 不从"没上下文"推导出"是我的"。
  */
 class AiControllerOwnershipWithoutContextTest {
@@ -84,7 +84,7 @@ class AiControllerOwnershipWithoutContextTest {
 	void runDetailDoesNotAdoptALegacySnapshotWithoutIdentityContext() throws Exception {
 		when(this.store.get(RUN_ID)).thenReturn(legacySnapshot());
 
-		try (RunIdentityScope.Scope ignored = RunIdentityScope.denied()) {
+		try (RunContextScope.Scope ignored = RunContextScope.denied()) {
 			this.mvc.perform(get("/api/ai/runs/{runId}", RUN_ID))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.data.exists").value(false));
@@ -97,7 +97,7 @@ class AiControllerOwnershipWithoutContextTest {
 	void cancelDoesNotAdoptALegacySnapshotWithoutIdentityContext() throws Exception {
 		when(this.store.get(RUN_ID)).thenReturn(legacySnapshot());
 
-		try (RunIdentityScope.Scope ignored = RunIdentityScope.denied()) {
+		try (RunContextScope.Scope ignored = RunContextScope.denied()) {
 			this.mvc.perform(post("/api/ai/cancel/{runId}", RUN_ID))
 				.andExpect(status().isNotFound())
 				.andExpect(jsonPath("$.code").value(ErrorCodes.UNKNOWN_RUN))

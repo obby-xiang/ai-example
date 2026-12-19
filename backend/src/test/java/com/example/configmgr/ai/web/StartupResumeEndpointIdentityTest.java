@@ -12,7 +12,7 @@ import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.StartupResumeRunner;
 import com.example.configmgr.ai.session.SessionGate;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
-import com.example.configmgr.ai.tenant.RunIdentityScope;
+import com.example.configmgr.ai.tenant.RunContextScope;
 import com.example.configmgr.job.service.JobWatchdog;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -126,7 +126,7 @@ class StartupResumeEndpointIdentityTest {
 	@Test
 	void reportOnlyContainsTheCallingIdentitiesRuns() throws Exception {
 		// 系统面（无身份线程）：应用启动扫描能看到所有身份的轮次 —— 这一拍不在本组改动范围内
-		try (RunIdentityScope.Scope ignored = RunIdentityScope.denied()) {
+		try (RunContextScope.Scope ignored = RunContextScope.denied()) {
 			Map<String, Object> systemReport = this.runner.scan(true);
 			org.assertj.core.api.Assertions.assertThat((List<?>) systemReport.get("resumed"))
 				.as("系统面扫描仍按每轮记录身份推进")

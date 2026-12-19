@@ -2,7 +2,7 @@ package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
-import com.example.configmgr.ai.tenant.RunIdentityScope;
+import com.example.configmgr.ai.tenant.RunContextScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -37,8 +37,8 @@ class ResumeNotifyListenerTest {
     private final ResumeNotifyListener listener = new ResumeNotifyListener(this.bus, this.truth, this.trigger);
 
     @AfterEach
-    void clearContext() {
-        try (RunIdentityScope.Scope ignored = RunIdentityScope.denied()) {
+    void clearTestContext() {
+        try (RunContextScope.Scope ignored = RunContextScope.denied()) {
             // test cleanup
         }
     }

@@ -3,7 +3,7 @@ package com.example.configmgr.ai.run;
 import com.example.configmgr.ai.config.AiAvailability;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
-import com.example.configmgr.ai.tenant.RunIdentityScope;
+import com.example.configmgr.ai.tenant.RunContextScope;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -64,7 +64,7 @@ class StartupResumeLegacyNoIdentityTest {
 
 	@Test
 	void systemScanAndSweepDriveZeroNegativeAndPositiveIdentities() {
-		try (RunIdentityScope.Scope ignored = RunIdentityScope.denied()) {
+		try (RunContextScope.Scope ignored = RunContextScope.denied()) {
 			Map<String, Object> scan = this.runner.scan(true);
 			Map<String, Object> sweep = this.runner.sweep();
 

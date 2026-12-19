@@ -3,7 +3,7 @@ package com.example.configmgr.ai.run;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.common.LogRateLimits;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
-import com.example.configmgr.ai.tenant.RunIdentityScope;
+import com.example.configmgr.ai.tenant.RunContextScope;
 import com.example.configmgr.ai.tenant.RunKeyScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.fasterxml.jackson.annotation.JsonIgnore;
@@ -1467,7 +1467,7 @@ public class LeaseService {
 
     private void renewTick(Lease lease, BooleanSupplier alive, TenantUser identity, Duration renewTtl) {
         // 判据 + 续租整拍都在<b>记录身份</b>里执行：续租线程没有请求身份，而判据读的是身份定键的数据。
-        try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
+        try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
             renewTickInScope(lease, alive, renewTtl);
         }
     }

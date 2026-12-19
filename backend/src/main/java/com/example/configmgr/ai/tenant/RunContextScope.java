@@ -1,7 +1,7 @@
 package com.example.configmgr.ai.tenant;
 
 /**
- * 按<b>记录身份</b>建立可关闭的作用域（恢复型异步入口的唯一入口点）。
+ * 按<b>记录身份与语言</b>建立可关闭的运行上下文作用域（恢复型异步入口的唯一入口点）。
  *
  * <h2>为什么需要它而不是直接调 {@link RequestContextUtils#useContext(long, long)}</h2>
  * 恢复型入口（启动/运行期扫描、续跑、取消收尾、确认门重试、看门狗、SSE 投递、官方工具线程）
@@ -13,20 +13,21 @@ package com.example.configmgr.ai.tenant;
  *     只有身份对象本身为 {@code null} 时才清空线程身份。</li>
  * </ul>
  *
- * <p>作用域只能在建立它的线程关闭（同 {@link RequestContextUtils.SafeCloseable}）；
- * 跨线程的任务必须在执行线程里用同一份 {@code tenantId/userId} 重新 {@link #open(long, long)}，
- * 不能把句柄传过去关闭。
+ * <p>作用域建立/恢复的是完整运行上下文（身份 + 语言）：现有 {@link #open(long, long)}/
+ * {@link #open(TenantUser)} 的语言取当前有效值或默认 {@code ZH}；{@link #denied()} 只清身份、不清语言。
+ * 作用域只能在建立它的线程关闭（同 {@link RequestContextUtils.SafeCloseable}）；跨线程的任务必须在执行线程里
+ * 用同一份快照重新打开，不能把句柄传过去关闭。
  *
  * <h2>嵌套还原</h2>
- * 作用域可嵌套（外层 = 请求/交棒身份，内层 = 记录身份）：关闭内层必须回到外层身份，
- * 关闭外层才回到进入前的状态（无旧值则清空）。句柄关闭幂等。
+ * 作用域可嵌套（外层 = 请求/交棒上下文，内层 = 记录上下文）：关闭内层必须回到外层完整上下文，
+ * 关闭外层才回到进入前的状态（无旧上下文则清空）。句柄关闭幂等。
  */
-public final class RunIdentityScope {
+public final class RunContextScope {
 
     private static final Scope NONE = () -> {
     };
 
-    private RunIdentityScope() {
+    private RunContextScope() {
     }
 
     /**
@@ -41,7 +42,7 @@ public final class RunIdentityScope {
     }
 
     /**
-     * 按记录里的身份建立作用域。
+     * 按记录里的身份建立作用域（语言取当前有效值或 {@code ZH}）。
      *
      * <p>primitive long 天然非 null，任意 long 值（含 0、负数）均为有效身份。
      *
@@ -54,7 +55,7 @@ public final class RunIdentityScope {
     }
 
     /**
-     * 按已解析的身份建立作用域；{@code null} = 该记录没有身份（清空线程身份）。
+     * 按已解析的身份建立作用域（语言取当前有效值或 {@code ZH}）；{@code null} = 该记录没有身份（清空线程身份，保留语言）。
      */
     public static Scope open(TenantUser identity) {
         if (identity == null) {
@@ -64,15 +65,17 @@ public final class RunIdentityScope {
     }
 
     /**
-     * <b>显式无身份</b>作用域：清空线程绑定，关闭时还原。
+     * <b>显式无身份</b>作用域：只清身份，<b>不清语言</b>；关闭时恢复进入前的完整旧上下文。
      *
-     * <p>当前线程本来就没有身份时返回无副作用的句柄（常见路径，不额外分配线程状态）。
+     * <p>当前线程本来就没有身份（含原始上下文缺失）时返回无副作用的句柄（常见路径，不额外分配线程状态），
+     * 语言与原始缺失形态保持不变。
      */
     public static Scope denied() {
         if (RequestContextUtils.currentOrNull() == null) {
             return NONE;
         }
-        RequestContextUtils.SafeCloseable scope = RequestContextUtils.clearContext();
+        RequestContextUtils.SafeCloseable scope =
+                RequestContextUtils.useContext((TenantUser) null, RequestContextUtils.currentLocale());
         return scope::close;
     }
 

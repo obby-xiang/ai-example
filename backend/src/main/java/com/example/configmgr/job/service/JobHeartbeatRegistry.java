@@ -1,6 +1,6 @@
 package com.example.configmgr.job.service;
 
-import com.example.configmgr.ai.tenant.RunIdentityScope;
+import com.example.configmgr.ai.tenant.RunContextScope;
 import com.example.configmgr.config.AppProperties;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.repo.JobRepository;
@@ -587,7 +587,7 @@ public class JobHeartbeatRegistry {
     private void tickSafely() {
         // ticker 是进程级的，没有"单作业记录身份"：工人线程由首个提交者创建、可能继承其 InheritableThreadLocal，
         // 因此每一拍都显式 denied，清掉继承/上一拍残留的身份。
-        try (RunIdentityScope.Scope ignored = RunIdentityScope.denied()) {
+        try (RunContextScope.Scope ignored = RunContextScope.denied()) {
             tickOnce();
         } catch (Throwable t) {
             // 单个周期失败不终止 ticker（下个周期重试）；共享键失联由 TTL 兜底

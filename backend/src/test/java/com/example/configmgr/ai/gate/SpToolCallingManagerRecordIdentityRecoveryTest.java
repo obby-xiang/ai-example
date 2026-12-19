@@ -15,7 +15,7 @@ import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
-import com.example.configmgr.ai.tenant.RunIdentityScope;
+import com.example.configmgr.ai.tenant.RunContextScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolMeta;
@@ -117,7 +117,7 @@ class SpToolCallingManagerRecordIdentityRecoveryTest {
 	private final MessageJsonCodec codec = new MessageJsonCodec();
 
 	/** 隔离同 JVM 其它测试遗留的身份上下文：本类用例的前提是请求线程无身份。 */
-	private final RunIdentityScope.Scope baselineNoIdentity = RunIdentityScope.denied();
+	private final RunContextScope.Scope baselineNoIdentity = RunContextScope.denied();
 
 	private SpToolCallingManager manager;
 
@@ -430,25 +430,25 @@ class SpToolCallingManagerRecordIdentityRecoveryTest {
 	}
 
 	private void saveAs(TenantUser identity, RunSnapshot snapshot) {
-		try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
+		try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
 			this.store.save(snapshot);
 		}
 	}
 
 	private RunSnapshot snapshotAs(TenantUser identity) {
-		try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
+		try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
 			return this.store.get(RUN_ID);
 		}
 	}
 
 	private PendingToolCall pendingAs(TenantUser identity, String callId) {
-		try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
+		try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
 			return this.store.pending(RUN_ID, callId);
 		}
 	}
 
 	private List<Map<String, Object>> framesAs(TenantUser identity) {
-		try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
+		try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
 			return FrameWire.normalize(this.frames.readFrom(RUN_ID, 0L, 1000));
 		}
 	}

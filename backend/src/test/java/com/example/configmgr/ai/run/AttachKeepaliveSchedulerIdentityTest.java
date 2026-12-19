@@ -2,7 +2,7 @@ package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
-import com.example.configmgr.ai.tenant.RunIdentityScope;
+import com.example.configmgr.ai.tenant.RunContextScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import org.junit.jupiter.api.Test;
 
@@ -26,7 +26,7 @@ import static org.assertj.core.api.Assertions.fail;
  * 带身份的 Redis 读写就是跨身份访问）。
  *
  * <p>同族的进程级 ticker 已经按这条纪律处理过（{@code JobHeartbeatRegistry#ensureTicker} 与
- * {@code tickSafely} 都用 {@link RunIdentityScope#denied()} 显式清空），本用例把 attach 保活调度器
+ * {@code tickSafely} 都用 {@link RunContextScope#denied()} 显式清空），本用例把 attach 保活调度器
  * 对齐到同一口径：<b>线程工厂里显式 denied，线程体不承载任何调用者身份</b>。
  *
  * <p>判据是行为式的：在带身份的线程上创建 + 首次提交，任务体读到的身份必须是 {@code null}
@@ -59,7 +59,7 @@ class AttachKeepaliveSchedulerIdentityTest {
 			}
 			assertThat(await(firstDone, "首个任务应在共享保活线程上执行")).as("首个任务未按期执行").isTrue();
 			assertThat(observedOnFreshThread.get())
-				.as("共享保活线程不得继承首个调用者的租户/用户身份（线程工厂须显式 RunIdentityScope.denied()）")
+				.as("共享保活线程不得继承首个调用者的租户/用户身份（线程工厂须显式 RunContextScope.denied()）")
 				.isNull();
 
 			// 复用同一线程：换成另一个身份提交，线程体仍然没有身份（既不是首个调用者，也不是本次调用者）。

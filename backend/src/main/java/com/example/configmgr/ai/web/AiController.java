@@ -46,7 +46,7 @@ import com.example.configmgr.ai.run.SseChatEmitter;
 import com.example.configmgr.ai.run.StartupResumeRunner;
 import com.example.configmgr.ai.session.SessionGate;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
-import com.example.configmgr.ai.tenant.RunIdentityScope;
+import com.example.configmgr.ai.tenant.RunContextScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.AiToolNames;
@@ -2120,7 +2120,7 @@ public class AiController {
      * <h2>无上下文 = fail-closed</h2>
      * 没有身份上下文时<b>不能</b>放行：无法证明这一轮属于谁，放行等于让无身份记录进入新的
      * 读/写路径 —— 归属复核就此形同虚设。归属只能由<b>显式作用域</b>（HTTP 头 /
-     * {@link RunIdentityScope}）证明，因此这里返回 {@code false}，调用方按"不存在"处理。
+     * {@link RunContextScope}）证明，因此这里返回 {@code false}，调用方按"不存在"处理。
      */
     private boolean isOwnedByCurrentIdentity(RunSnapshot snapshot) {
         if (snapshot == null) {

@@ -9,7 +9,7 @@ import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
-import com.example.configmgr.ai.tenant.RunIdentityScope;
+import com.example.configmgr.ai.tenant.RunContextScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolCategory;
@@ -81,7 +81,7 @@ class SpToolCallingManagerDisclosureIdentityTest {
 	private final MessageJsonCodec codec = new MessageJsonCodec();
 
 	/** 隔离同 JVM 其它测试遗留的身份上下文：本类用例的前提是上游线程无身份。 */
-	private final RunIdentityScope.Scope baselineNoIdentity = RunIdentityScope.denied();
+	private final RunContextScope.Scope baselineNoIdentity = RunContextScope.denied();
 
 	private AnnotationConfigApplicationContext toolContext;
 
@@ -136,7 +136,7 @@ class SpToolCallingManagerDisclosureIdentityTest {
 	void oldInstanceEnvelopeRecomputesNextHopDisclosureFromTheRecordIdentitySnapshot() {
 		RunSnapshot record = seedRun(RECORD_IDENTITY, AiContext.of("export", "EXPORT", "EXPORT", 7L, null));
 		record.setCreatedBy(OLD_INSTANCE_ID);
-		try (RunIdentityScope.Scope ignored = RunIdentityScope.open(RECORD_IDENTITY)) {
+		try (RunContextScope.Scope ignored = RunContextScope.open(RECORD_IDENTITY)) {
 			this.store.save(record);
 		}
 		ToolExecutionEnvelope envelope = ToolExecutionEnvelope.fromSnapshot(record, 0L);

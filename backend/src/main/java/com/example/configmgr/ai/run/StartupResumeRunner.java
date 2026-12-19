@@ -10,7 +10,7 @@ import com.example.configmgr.ai.recovery.RecoveryOfferResult;
 import com.example.configmgr.ai.recovery.RecoveryWorkContext;
 import com.example.configmgr.ai.recovery.RecoveryWorkQueue;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
-import com.example.configmgr.ai.tenant.RunIdentityScope;
+import com.example.configmgr.ai.tenant.RunContextScope;
 import com.example.configmgr.ai.tenant.RunKeyScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.common.ErrorCodes;
@@ -446,7 +446,7 @@ public class StartupResumeRunner {
             if (caller == null) {
                 startupScanAttempt(attempt, null);
             } else {
-                try (RunIdentityScope.Scope ignored = RunIdentityScope.open(caller.tenantId(), caller.userId())) {
+                try (RunContextScope.Scope ignored = RunContextScope.open(caller.tenantId(), caller.userId())) {
                     startupScanAttempt(attempt, caller);
                 }
             }
@@ -744,7 +744,7 @@ public class StartupResumeRunner {
     }
 
     private int convergeStartupExpiry(RunKeyScope.IndexRef ref) {
-        try (RunIdentityScope.Scope ignored = RunIdentityScope.open(ref.tenantId(), ref.userId())) {
+        try (RunContextScope.Scope ignored = RunContextScope.open(ref.tenantId(), ref.userId())) {
             return this.confirmGate.convergeExpiredParkedFrontend(ref.runId());
         } catch (RuntimeException ex) {
             log.warn("startup park expiry convergence failed for one run runId={} (startup recovery continues)", ref.runId(), ex);
@@ -1631,7 +1631,7 @@ public class StartupResumeRunner {
      */
     private ResumeService.ResumeResult resumeWithRunIdentity(String runId, boolean takeover, long tenantId,
                                                              long userId) {
-        try (RunIdentityScope.Scope ignored = RunIdentityScope.open(tenantId, userId)) {
+        try (RunContextScope.Scope ignored = RunContextScope.open(tenantId, userId)) {
             return this.resumeService.resume(runId, takeover);
         }
     }
@@ -1643,7 +1643,7 @@ public class StartupResumeRunner {
      * 快照键（身份拼出）读取 —— 不在记录身份作用域里调用，只会读到 {@code null}。
      */
     private ResumeService.CancelFinalize cancelWithRunIdentity(String runId, long tenantId, long userId) {
-        try (RunIdentityScope.Scope ignored = RunIdentityScope.open(tenantId, userId)) {
+        try (RunContextScope.Scope ignored = RunContextScope.open(tenantId, userId)) {
             return this.resumeService.cancelConfirmed(runId);
         }
     }
@@ -1656,7 +1656,7 @@ public class StartupResumeRunner {
      * @return 本拍收敛的条目数（0 = 没有到期条目/读不可知）
      */
     private int expireParkedWithRunIdentity(String runId, long tenantId, long userId) {
-        try (RunIdentityScope.Scope ignored = RunIdentityScope.open(tenantId, userId)) {
+        try (RunContextScope.Scope ignored = RunContextScope.open(tenantId, userId)) {
             return this.confirmGate == null ? 0 : this.confirmGate.convergeExpiredParkedFrontend(runId);
         } catch (RuntimeException ex) {
             log.warn("runtime scan park expiry convergence failed runId={} (no state change; retry next tick)", runId, ex);

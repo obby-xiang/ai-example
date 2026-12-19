@@ -2,6 +2,7 @@ package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
+import com.example.configmgr.ai.tenant.RunContextScope;
 import com.example.configmgr.common.AiStateUnavailableException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -261,17 +262,8 @@ class AiTaskCreationStoreTest {
         assertThatThrownBy(() -> AiTaskCreationStore.keySlotKey("bad{key"))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> {
-            try {
-                java.lang.reflect.Method clear = RequestContextUtils.class.getDeclaredMethod("clearContext");
-                clear.setAccessible(true);
-                try (AutoCloseable ignored = (AutoCloseable) clear.invoke(null)) {
-                    AiTaskCreationStore.keySlotKey("idem-key");
-                }
-            } catch (Exception ex) {
-                if (ex instanceof RuntimeException runtime) {
-                    throw runtime;
-                }
-                throw new IllegalStateException(ex);
+            try (RunContextScope.Scope ignored = RunContextScope.denied()) {
+                AiTaskCreationStore.keySlotKey("idem-key");
             }
         }).isInstanceOf(RuntimeException.class);
     }

@@ -9,7 +9,7 @@ import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.ai.tool.ToolResultEnvelope;
 import com.example.configmgr.ai.session.RedisClusterScanSupport;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
-import com.example.configmgr.ai.tenant.RunIdentityScope;
+import com.example.configmgr.ai.tenant.RunContextScope;
 import com.example.configmgr.ai.tenant.RunKeyScope;
 import com.example.configmgr.ai.tenant.TenantKeyScope;
 import com.example.configmgr.ai.tenant.TenantUser;
@@ -1585,7 +1585,7 @@ public class RunStore {
      * @return {@code true} = 本次创建并落库；{@code false} = 已有快照（不覆盖）或无写权限
      */
     public boolean isCreatedIfAbsent(RunSnapshot snapshot) {
-        try (RunIdentityScope.Scope ignored = openSnapshotWriteScope(snapshot)) {
+        try (RunContextScope.Scope ignored = openSnapshotWriteScope(snapshot)) {
             return isCreatedIfAbsentInScope(snapshot);
         }
     }
@@ -1703,7 +1703,7 @@ public class RunStore {
         }
         long expectedEpoch = snapshot.getRunEpoch();
         long expectedUpdatedAtMs = snapshot.getUpdatedAtMs();
-        try (RunIdentityScope.Scope ignored = openSnapshotWriteScope(snapshot)) {
+        try (RunContextScope.Scope ignored = openSnapshotWriteScope(snapshot)) {
             String runId = snapshot.getRunId();
             String raw = readRunSnapshotRaw(runId);
             if (raw == null) {
@@ -1805,7 +1805,7 @@ public class RunStore {
      * <li>当前上下文是另一个身份 ⇒ <b>拒绝</b>（见上）。</li>
      * </ul>
      */
-    private RunIdentityScope.Scope openSnapshotWriteScope(RunSnapshot snapshot) {
+    private RunContextScope.Scope openSnapshotWriteScope(RunSnapshot snapshot) {
         TenantUser owner = recordIdentityOf(snapshot);
         TenantUser current = RequestContextUtils.currentOrNull();
         if (owner == null) {
@@ -1816,11 +1816,11 @@ public class RunStore {
             throw new IllegalStateException("Refusing to write a run snapshot owned by another identity runId=" + snapshot.getRunId() + " (recordOwner="
                     + owner + ", currentIdentity=" + current + "): run keys include identity in their hash tag; writing with the wrong identity could overwrite another owner's run");
         }
-        return RunIdentityScope.open(owner);
+        return RunContextScope.open(owner);
     }
 
     private boolean isPersisted(RunSnapshot snapshot) {
-        try (RunIdentityScope.Scope ignored = openSnapshotWriteScope(snapshot)) {
+        try (RunContextScope.Scope ignored = openSnapshotWriteScope(snapshot)) {
             return isPersistedInScope(snapshot);
         }
     }
@@ -3575,7 +3575,7 @@ public class RunStore {
             throw new IllegalStateException("Refusing identity " + identity + " to delete a run it does not own runId=" + runId
                     + " (recordOwner=" + recordIdentityOf(snapshot) + "): keys are derived from identity; deletion with the wrong identity is a silent no-op or deletes the wrong data");
         }
-        try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
+        try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
             deleteRunKeys(runId, snapshot, identity);
         }
     }

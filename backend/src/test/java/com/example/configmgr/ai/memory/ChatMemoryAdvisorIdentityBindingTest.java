@@ -11,7 +11,7 @@ import com.example.configmgr.ai.config.AiModelConfig;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.gate.ToolExecutionEnvelope;
 import com.example.configmgr.ai.run.RunSnapshot;
-import com.example.configmgr.ai.tenant.RunIdentityScope;
+import com.example.configmgr.ai.tenant.RunContextScope;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.client.ChatClient;
@@ -42,7 +42,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * </ul>
  *
  * <h2>本用例的口径</h2>
- * 发起线程与模型发元素的线程<b>都</b>没有身份（{@link RunIdentityScope#denied()} + 裸线程池），
+ * 发起线程与模型发元素的线程<b>都</b>没有身份（{@link RunContextScope#denied()} + 裸线程池），
  * 身份只存在于本轮请求携带的记录事实（{@link ToolExecutionEnvelope}）里：修好后读（身份键里的旧历史
  * 必须进模型上下文）与写（身份键、身份索引成员）都按它闭合，legacy 键/裸索引成员一个都不出现；
  * 按身份删除（会话销毁的记忆面）之后也不得留下 legacy 正文。
@@ -91,7 +91,7 @@ class ChatMemoryAdvisorIdentityBindingTest {
 		// 身份键上先有一份旧历史：读路径必须命中它（而不是 legacy 键，也不是空窗）。
 		// 旧历史必须经按轮写入口盖章：直插裸消息属于"无归属"，合并按契约跳过、绝不收养。
 		String identityKey = "chat:mem:" + TENANT + ":" + USER + ":{" + SESSION + "}";
-		try (RunIdentityScope.Scope ignored = RunIdentityScope.open(TENANT, USER)) {
+		try (RunContextScope.Scope ignored = RunContextScope.open(TENANT, USER)) {
 			this.repository.isRunUpserted(SESSION, new MemoryTurn(OLD_RUN_ID, TURN_STARTED_AT_MS - 60_000L),
 					List.of(new UserMessage(OLD_IDENTITY_TEXT)), WINDOW, true);
 		}
@@ -112,7 +112,7 @@ class ChatMemoryAdvisorIdentityBindingTest {
 			.defaultAdvisors(new AiModelConfig().messageChatMemoryAdvisor(this.memory))
 			.build();
 
-		try (RunIdentityScope.Scope ignored = RunIdentityScope.denied()) {
+		try (RunContextScope.Scope ignored = RunContextScope.denied()) {
 			List<ChatResponse> responses = client.prompt()
 				.user(USER_TEXT)
 				.advisors(advisors -> advisors.param(ChatMemory.CONVERSATION_ID, SESSION))
@@ -145,7 +145,7 @@ class ChatMemoryAdvisorIdentityBindingTest {
 			.allSatisfy(texts -> assertThat(texts).contains(OLD_IDENTITY_TEXT, USER_TEXT));
 
 		// 会话销毁的记忆面：按身份删除（请求线程身份）后不得残留 legacy 正文。
-		try (RunIdentityScope.Scope ignored = RunIdentityScope.open(TENANT, USER)) {
+		try (RunContextScope.Scope ignored = RunContextScope.open(TENANT, USER)) {
 			this.repository.deleteByConversationId(SESSION);
 		}
 		assertThat(this.fake.lists).as("销毁后身份键必须删净").doesNotContainKey(identityKey);

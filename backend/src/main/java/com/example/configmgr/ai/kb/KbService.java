@@ -1,7 +1,7 @@
 package com.example.configmgr.ai.kb;
 
 import com.example.configmgr.ai.config.AiProperties;
-import com.example.configmgr.ai.tenant.RunIdentityScope;
+import com.example.configmgr.ai.tenant.RunContextScope;
 import com.example.configmgr.common.GraphemeText;
 import com.google.common.util.concurrent.MoreExecutors;
 import jakarta.annotation.PostConstruct;
@@ -394,7 +394,7 @@ public class KbService {
 
     private static Runnable withClearedIdentity(Runnable task) {
         return () -> {
-            try (RunIdentityScope.Scope ignored = RunIdentityScope.denied()) {
+            try (RunContextScope.Scope ignored = RunContextScope.denied()) {
                 task.run();
             }
         };

@@ -6,7 +6,7 @@ import com.example.configmgr.ai.recovery.RecoveryChainType;
 import com.example.configmgr.ai.recovery.RecoveryOfferResult;
 import com.example.configmgr.ai.recovery.RecoveryWorkContext;
 import com.example.configmgr.ai.recovery.RecoveryWorkQueue;
-import com.example.configmgr.ai.tenant.RunIdentityScope;
+import com.example.configmgr.ai.tenant.RunContextScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
@@ -301,7 +301,7 @@ public class ResumeNotifyListener {
     }
 
     private void dispatchNotificationDirect(RegistrationKey key) {
-        try (RunIdentityScope.Scope ignored = RunIdentityScope.open(new TenantUser(key.tenantId(), key.userId()))) {
+        try (RunContextScope.Scope ignored = RunContextScope.open(new TenantUser(key.tenantId(), key.userId()))) {
             dispatchTrigger(key, new TenantUser(key.tenantId(), key.userId()));
         } catch (RuntimeException ex) {
             log.warn("resume notify dispatch failed runId={} owner={} epoch={}", key.runId(), key.owner(), key.epoch(), ex);
@@ -352,7 +352,7 @@ public class ResumeNotifyListener {
         RegistrationKey key = new RegistrationKey(state.tenantId(), state.userId(), state.runId(), state.owner(),
                 state.epoch());
         TenantUser identity = new TenantUser(state.tenantId(), state.userId());
-        try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
+        try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
             ensureRegistration(key);
             ResumeNotifyTruth.LeaseState leaseState = verifyLeaseSafely(key, identity);
             if (leaseState == ResumeNotifyTruth.LeaseState.LOST) {

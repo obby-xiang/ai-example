@@ -33,7 +33,7 @@ import com.example.configmgr.ai.observe.RedisDegradation;
 import com.example.configmgr.ai.session.AiSessionService;
 import com.example.configmgr.ai.slot.TaskSlotResolver;
 import com.example.configmgr.ai.tenant.LocalRunKey;
-import com.example.configmgr.ai.tenant.RunIdentityScope;
+import com.example.configmgr.ai.tenant.RunContextScope;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ContextBuilder;
 import com.example.configmgr.ai.tool.ToolOutcome;
@@ -792,7 +792,7 @@ public class ResilientChatService {
             // 续跑读取快照的<b>冻结生效参数</b>；缺失即失败（不允许采用当前默认模型/参数）。
             RunSnapshot snapshot = resumeSnapshot(runId);
             // 恢复型入口：身份只从本轮记录恢复（交棒线程即使带着上一位调用者的 TTL 身份也以快照为准）。
-            try (RunIdentityScope.Scope ignored = RunIdentityScope.open(
+            try (RunContextScope.Scope ignored = RunContextScope.open(
                     snapshot.getTenantId(), snapshot.getUserId())) {
                 driveResumedScoped(runId, sessionId, context, history, out, snapshot, turnStartedAtMs);
             }
@@ -1356,7 +1356,7 @@ public class ResilientChatService {
         Flux<ChatResponse> stream = state.attemptStream.apply(state.attempt, state.retryHistory);
         round.subscription = stream
                 .subscribe(response -> {
-                    try (RunIdentityScope.Scope ignored = RunIdentityScope.open(state.upstreamIdentity)) {
+                    try (RunContextScope.Scope ignored = RunContextScope.open(state.upstreamIdentity)) {
                         round.watchdog.onUpstreamEvent();
                         consume(response, state.out, round.accumulator, state.turnTextBody);
                     }
@@ -3514,7 +3514,7 @@ public class ResilientChatService {
     }
 
     private SseChatEmitter findCancelEmitter(RunSnapshot snapshot) {
-        try (RunIdentityScope.Scope ignored = RunIdentityScope.open(snapshot.getTenantId(), snapshot.getUserId())) {
+        try (RunContextScope.Scope ignored = RunContextScope.open(snapshot.getTenantId(), snapshot.getUserId())) {
             return this.registry.find(snapshot.getRunId());
         } catch (RuntimeException ex) {
             log.warn("cancel transcript emitter lookup failed runId={} (segments cannot be recovered)",
@@ -3831,7 +3831,7 @@ public class ResilientChatService {
      */
     private void flushReasoningTail(RunSnapshot snapshot) {
         SseChatEmitter out;
-        try (RunIdentityScope.Scope ignored = RunIdentityScope.open(snapshot.getTenantId(), snapshot.getUserId())) {
+        try (RunContextScope.Scope ignored = RunContextScope.open(snapshot.getTenantId(), snapshot.getUserId())) {
             out = this.registry.find(snapshot.getRunId());
         } catch (RuntimeException ex) {
             log.warn(
@@ -4054,14 +4054,14 @@ public class ResilientChatService {
     private List<TranscriptEntry> completeTimeline(String runId, RunSnapshot snapshot, List<TranscriptEntry> entries,
                                                    boolean terminalAttempt, boolean forceEmitter) {
         SseChatEmitter out;
-        try (RunIdentityScope.Scope ignored = RunIdentityScope.open(snapshot.getTenantId(), snapshot.getUserId())) {
+        try (RunContextScope.Scope ignored = RunContextScope.open(snapshot.getTenantId(), snapshot.getUserId())) {
             out = this.registry.find(runId);
         }
         Set<String> optionalCallIds = transcriptSegmentOptionalCallIds(entries);
         boolean requiresTimeline = forceEmitter || entries.stream()
                 .anyMatch(entry -> isTranscriptTimelineRequired(entry, optionalCallIds));
         if (requiresTimeline && out == null) {
-            try (RunIdentityScope.Scope ignored = RunIdentityScope.open(snapshot.getTenantId(), snapshot.getUserId())) {
+            try (RunContextScope.Scope ignored = RunContextScope.open(snapshot.getTenantId(), snapshot.getUserId())) {
                 out = this.registry.of(runId);
             }
         }
@@ -4529,7 +4529,7 @@ public class ResilientChatService {
     }
 
     private SseChatEmitter terminalRecoveryEmitter(RunSnapshot snapshot) {
-        try (RunIdentityScope.Scope ignored = RunIdentityScope.open(snapshot.getTenantId(), snapshot.getUserId())) {
+        try (RunContextScope.Scope ignored = RunContextScope.open(snapshot.getTenantId(), snapshot.getUserId())) {
             SseChatEmitter out = this.registry.find(snapshot.getRunId());
             return out == null ? this.registry.of(snapshot.getRunId()) : out;
         }
@@ -6060,7 +6060,7 @@ public class ResilientChatService {
         if (StringUtils.isEmpty(reasoning)) {
             return;
         }
-        try (RunIdentityScope.Scope ignored = RunIdentityScope.open(state.upstreamIdentity)) {
+        try (RunContextScope.Scope ignored = RunContextScope.open(state.upstreamIdentity)) {
             RunSnapshot snapshot = this.store.get(state.runId);
             if (snapshot == null || !RunSnapshot.SUSPENDED.equals(snapshot.getStatus())) {
                 return;

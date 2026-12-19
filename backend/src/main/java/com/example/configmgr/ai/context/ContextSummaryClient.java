@@ -6,7 +6,7 @@ import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.ProviderRuntime;
 import com.example.configmgr.ai.observe.AiTrace;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
-import com.example.configmgr.ai.tenant.RunIdentityScope;
+import com.example.configmgr.ai.tenant.RunContextScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import org.apache.commons.lang3.StringUtils;
 import lombok.extern.slf4j.Slf4j;
@@ -182,7 +182,7 @@ public final class ContextSummaryClient implements RollingSummarizer.Summarizer 
         TenantUser identity = RequestContextUtils.currentOrNull();
         try {
             future = this.executor.submit(AiTrace.wrapCallable(() -> {
-                try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
+                try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
                     return requireClosedSummary(this.call.call(systemPrompt, userPrompt, runtime));
                 }
             }));

@@ -9,7 +9,7 @@ import org.springframework.stereotype.Component;
 /**
  * {@link ResumeNotifyTruth} 的 Redis 真值实现：复用既有 {@link RunStore} 与 {@link LeaseService}。
  *
- * <p>回调必须已按身份打开 {@code RunIdentityScope}；任一真值读取失败均按不可派发处理。
+ * <p>回调必须已按身份打开 {@code RunContextScope}；任一真值读取失败均按不可派发处理。
  */
 @Slf4j
 @Component

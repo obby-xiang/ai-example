@@ -2,7 +2,7 @@ package com.example.configmgr.ai.run;
 
 import com.example.configmgr.common.LogRateLimits;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
-import com.example.configmgr.ai.tenant.RunIdentityScope;
+import com.example.configmgr.ai.tenant.RunContextScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
@@ -232,7 +232,7 @@ public final class TurnKeepalive implements AutoCloseable {
             expectedGeneration = this.generation;
             current = this.stage.get();
         }
-        try (RunIdentityScope.Scope ignored = RunIdentityScope.open(this.identity)) {
+        try (RunContextScope.Scope ignored = RunContextScope.open(this.identity)) {
             emit(current.phase(), Math.max(0L, System.currentTimeMillis() - current.startedAtMs()), expectedGeneration);
         }
     }

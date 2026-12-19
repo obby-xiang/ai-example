@@ -5,7 +5,7 @@ import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.gate.SpToolCallingManager;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
-import com.example.configmgr.ai.tenant.RunIdentityScope;
+import com.example.configmgr.ai.tenant.RunContextScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
@@ -95,7 +95,7 @@ class StartupResumeTwoIdentitiesSameRunIdTest {
 		StartupResumeRunner runner = new StartupResumeRunner(service, this.store, this.properties, availability);
 
 		Map<String, Object> report;
-		try (RunIdentityScope.Scope ignored = RunIdentityScope.denied()) {
+		try (RunContextScope.Scope ignored = RunContextScope.denied()) {
 			report = runner.scan(true);
 		}
 
@@ -125,7 +125,7 @@ class StartupResumeTwoIdentitiesSameRunIdTest {
 
 	/** 两条同名 runId 的记录：走真实 {@code ai:runs} 复合成员，系统扫描据此发现。 */
 	private void seedSuspendedRun(TenantUser identity, String sessionId) {
-		try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
+		try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
 			RunSnapshot snapshot = this.store.create(RUN_ID, sessionId, AiContext.empty(),
 					List.of(new UserMessage("继续这一轮")), this.codec, null, "test-model",
 					new RunSnapshot.FrozenParams(null, null, 4096, false), null, "继续这一轮",

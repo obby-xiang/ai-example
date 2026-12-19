@@ -7,7 +7,7 @@ import com.example.configmgr.ai.gate.SpToolCallingManager;
 import com.example.configmgr.ai.gate.ToolExecutionEnvelope;
 import com.example.configmgr.ai.observe.AiTrace;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
-import com.example.configmgr.ai.tenant.RunIdentityScope;
+import com.example.configmgr.ai.tenant.RunContextScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import org.apache.commons.collections4.MapUtils;
 import lombok.extern.slf4j.Slf4j;
@@ -261,7 +261,7 @@ public final class IdentityBoundChatMemoryAdvisor implements BaseChatMemoryAdvis
                         conversationId);
                 return;
             }
-            try (RunIdentityScope.Scope ignored = RunIdentityScope.open(this.identity)) {
+            try (RunContextScope.Scope ignored = RunContextScope.open(this.identity)) {
                 scoped.add(conversationId, this.turn, messages);
             }
         }
@@ -271,7 +271,7 @@ public final class IdentityBoundChatMemoryAdvisor implements BaseChatMemoryAdvis
             if (isDenied("read", conversationId)) {
                 return List.of();
             }
-            try (RunIdentityScope.Scope ignored = RunIdentityScope.open(this.identity)) {
+            try (RunContextScope.Scope ignored = RunContextScope.open(this.identity)) {
                 return this.delegate.get(conversationId);
             }
         }
@@ -281,7 +281,7 @@ public final class IdentityBoundChatMemoryAdvisor implements BaseChatMemoryAdvis
             if (isDenied("clear", conversationId)) {
                 return;
             }
-            try (RunIdentityScope.Scope ignored = RunIdentityScope.open(this.identity)) {
+            try (RunContextScope.Scope ignored = RunContextScope.open(this.identity)) {
                 this.delegate.clear(conversationId);
             }
         }

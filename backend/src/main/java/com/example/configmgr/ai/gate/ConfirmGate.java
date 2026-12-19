@@ -29,7 +29,7 @@ import com.example.configmgr.ai.run.SseChatEmitter;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
 import com.example.configmgr.ai.tenant.LocalRunKey;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
-import com.example.configmgr.ai.tenant.RunIdentityScope;
+import com.example.configmgr.ai.tenant.RunContextScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.AiToolNames;
@@ -1598,7 +1598,7 @@ public class ConfirmGate {
             return;
         }
         TenantUser identity = context.identity();
-        try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
+        try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
             if (!context.isClaimVerified()) {
                 log.info("park expiry work skipped before side effect: claim/chain/generation/revision stale runId={} toolCallId={}",
                         context.runId(), state.toolCallId());
@@ -1736,7 +1736,7 @@ public class ConfirmGate {
     }
 
     private boolean isParkedFrontendResumeDispatched(String runId, String toolCallId, TenantUser identity) {
-        try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
+        try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
             RunSnapshot snapshot = this.store.get(runId);
             if (snapshot == null || RunSnapshot.isTerminal(snapshot.getStatus())) {
                 log.info("frontend expiry resume dispatch skipped: run missing/terminal runId={} toolCallId={} status={}",
@@ -1796,7 +1796,7 @@ public class ConfirmGate {
      * {@code ai:decided} {@code HSETNX}），抢到才落库 + 发结局帧；败方什么都不写。
      * 到期是系统裁决：胜者随后派发一次续跑（与决策/回灌同一条有界派发），绝不驱动模型本身。
      *
-     * <p>调用方负责该轮<b>记录身份</b>的作用域（扫描线程用 {@code RunIdentityScope}；
+     * <p>调用方负责该轮<b>记录身份</b>的作用域（扫描线程用 {@code RunContextScope}；
      * HTTP 重挂线程本来就有身份）。读失败/写失败只留日志、不改变任何状态。
      *
      * @return 本拍由本实例收敛的条目数（0 = 没有到期条目，或都已被别的写者取得）
@@ -2947,7 +2947,7 @@ public class ConfirmGate {
             return;
         }
         RetryCycle cycle = rebuildCycle(context, chain, state);
-        try (RunIdentityScope.Scope ignored = RunIdentityScope.open(context.identity())) {
+        try (RunContextScope.Scope ignored = RunContextScope.open(context.identity())) {
             evaluateConfirmWork(cycle, context);
         } finally {
             clearWorkContext(cycle, context);
@@ -3217,7 +3217,7 @@ public class ConfirmGate {
 
     private ResumeTrigger validateExternalTriggerSnapshot(String runId, TenantUser identity) {
         RunSnapshot snapshot;
-        try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
+        try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
             snapshot = this.store.get(runId);
         } catch (RuntimeException ex) {
             log.warn("confirm external trigger snapshot check failed (fail closed) runId={}", runId, ex);
@@ -3499,7 +3499,7 @@ public class ConfirmGate {
 
     private void runDispatchWorker(String runId, RetryCycle cycle, RunSnapshot snapshot, LeaseService.Lease lease,
                                    boolean fresh, Locale replyLocale, AtomicBoolean dispatchInFlight) {
-        try (RunIdentityScope.Scope ignored = RunIdentityScope.open(
+        try (RunContextScope.Scope ignored = RunContextScope.open(
                 snapshot == null ? 0L : snapshot.getTenantId(),
                 snapshot == null ? 0L : snapshot.getUserId())) {
             LocaleContextHolder.setLocale(replyLocale);

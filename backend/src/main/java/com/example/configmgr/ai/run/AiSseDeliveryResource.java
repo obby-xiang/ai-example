@@ -1,7 +1,7 @@
 package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiProperties;
-import com.example.configmgr.ai.tenant.RunIdentityScope;
+import com.example.configmgr.ai.tenant.RunContextScope;
 import com.example.configmgr.common.sse.SseWriteBudget;
 import com.google.common.util.concurrent.MoreExecutors;
 import lombok.extern.slf4j.Slf4j;
@@ -31,7 +31,7 @@ import java.util.concurrent.TimeUnit;
  * {@code deliveryPoolSize × 64}，{@code AbortPolicy}（饱和即拒绝，由写出器摘除触发本次提交的订阅者），
  * 空闲 60s 回收；</li>
  * <li><b>attach 保活调度器</b>：单守护线程，空闲 60s 回收，{@code removeOnCancelPolicy}；
- * 线程体显式 {@link RunIdentityScope#denied()} —— 共享调度线程不得继承首个触发者的租户/用户身份；</li>
+ * 线程体显式 {@link RunContextScope#denied()} —— 共享调度线程不得继承首个触发者的租户/用户身份；</li>
  * <li><b>线程</b>：两者都用 Spring {@link CustomizableThreadFactory} 生成守护线程，命名分别为
  * {@code ai-sse-delivery-N} 与 {@code ai-sse-attach-keepalive-N}。</li>
  * </ul>
@@ -89,7 +89,7 @@ public class AiSseDeliveryResource implements DisposableBean, AutoCloseable {
 
         CustomizableThreadFactory attachFactory = daemonFactory("ai-sse-attach-keepalive-");
         ThreadFactory deniedFactory = runnable -> attachFactory.newThread(() -> {
-            try (RunIdentityScope.Scope ignored = RunIdentityScope.denied()) {
+            try (RunContextScope.Scope ignored = RunContextScope.denied()) {
                 runnable.run();
             }
         });

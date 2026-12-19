@@ -13,7 +13,7 @@ import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
-import com.example.configmgr.ai.tenant.RunIdentityScope;
+import com.example.configmgr.ai.tenant.RunContextScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolMeta;
@@ -239,7 +239,7 @@ class ParkedFrontendExpiryIdentityTest {
 			assertThat(foreign.getStatus()).as("残留身份 B 的同名条目不得被 A 的到期裁决打到")
 				.isEqualTo(PendingToolCall.PENDING);
 			assertThat(foreign.getOutcome()).isNull();
-			try (RunIdentityScope.Scope ignored = RunIdentityScope.open(RESIDUAL_IDENTITY)) {
+			try (RunContextScope.Scope ignored = RunContextScope.open(RESIDUAL_IDENTITY)) {
 				RunSnapshot foreignSnapshot = this.store.get(RESIDUAL_RUN_ID);
 				assertThat(foreignSnapshot.getSessionId()).isEqualTo(RESIDUAL_SESSION_B);
 				assertThat(foreignSnapshot.getStatus()).as("B 的快照不得被改写").isEqualTo(RunSnapshot.RUNNING);
@@ -292,14 +292,14 @@ class ParkedFrontendExpiryIdentityTest {
 
 	/** 按给定身份读待决条目（跨身份核对"有没有打到别人的键"）。 */
 	private PendingToolCall pendingAs(TenantUser identity, String runId, String callId) {
-		try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
+		try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
 			return this.store.pendingLenient(runId, callId);
 		}
 	}
 
 	/** B 侧诱饵：同 runId / 同 toolCallId 的已过期待决条目（残留身份若被沿用就会收敛到它）。 */
 	private long seedForeignParkedRun() {
-		try (RunIdentityScope.Scope ignored = RunIdentityScope.open(RESIDUAL_IDENTITY)) {
+		try (RunContextScope.Scope ignored = RunContextScope.open(RESIDUAL_IDENTITY)) {
 			RunSnapshot snapshot = this.store.create(RESIDUAL_RUN_ID, RESIDUAL_SESSION_B, AiContext.empty(),
 					List.of(new UserMessage("B 的轮")), this.codec, 1L, "test-model", new RunSnapshot.FrozenParams(null, null, 4096, false), "client-test", "请求文本", 1000L);
 			PendingToolCall bait = new PendingToolCall();

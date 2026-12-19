@@ -118,7 +118,7 @@ class TenantIdValidityTest {
 		assertThatThrownBy(() -> TenantKeyScope.segmentOf((TenantUser) null))
 			.isInstanceOf(IllegalArgumentException.class);
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
-			try (RunIdentityScope.Scope none = RunIdentityScope.open((TenantUser) null)) {
+			try (RunContextScope.Scope none = RunContextScope.open((TenantUser) null)) {
 				assertThat(RequestContextUtils.currentOrNull()).isNull();
 			}
 			assertThat(RequestContextUtils.currentOrNull()).isEqualTo(new TenantUser(1L, 101L));

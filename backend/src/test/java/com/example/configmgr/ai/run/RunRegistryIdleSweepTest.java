@@ -1,7 +1,7 @@
 package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
-import com.example.configmgr.ai.tenant.RunIdentityScope;
+import com.example.configmgr.ai.tenant.RunContextScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
@@ -97,7 +97,7 @@ class RunRegistryIdleSweepTest {
 	}
 
 	private static <T> T as(TenantUser identity, Supplier<T> body) {
-		try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
+		try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
 			return body.get();
 		}
 	}

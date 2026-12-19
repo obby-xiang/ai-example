@@ -171,8 +171,8 @@ class RunStoreTenantIsolationTest {
 		assertThat(candidates).as("两个身份的同名轮次都要能被恢复面看见").hasSize(2);
 		for (var candidate : candidates) {
 			var record = candidate.ref();
-			try (com.example.configmgr.ai.tenant.RunIdentityScope.Scope ignored =
-					com.example.configmgr.ai.tenant.RunIdentityScope.open(record.tenantId(), record.userId())) {
+			try (com.example.configmgr.ai.tenant.RunContextScope.Scope ignored =
+					com.example.configmgr.ai.tenant.RunContextScope.open(record.tenantId(), record.userId())) {
 				RunSnapshot snapshot = this.store.get(record.runId());
 				assertThat(snapshot).isNotNull();
 				assertThat(snapshot.getTenantId()).as("按记录身份读到的必须是该记录自己的快照")

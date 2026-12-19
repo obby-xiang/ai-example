@@ -25,7 +25,7 @@ import com.example.configmgr.ai.session.SessionGate;
 import com.example.configmgr.ai.session.SessionPurgeGuard;
 import com.example.configmgr.ai.tenant.LocalRunKey;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
-import com.example.configmgr.ai.tenant.RunIdentityScope;
+import com.example.configmgr.ai.tenant.RunContextScope;
 import com.example.configmgr.ai.tenant.RunKeyScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.ai.tool.AiContext;
@@ -478,7 +478,7 @@ public class ResumeService {
      * <p>返回值携带 store 侧生成的 {@code offset/limit/nextOffset/complete}：调用方必须原样使用
      * {@code nextOffset} 续页（不能按 {@code items.size()} 推算——死成员对账失败时死成员会留在索引里
      * 但不产生列表项，条目数会小于推进量）。恢复扫描另走到期索引的有界页。
-     * 成员自带记录身份，每条投影都在对应 {@link RunIdentityScope} 内构造，不扫描租户或其它身份的数据。
+     * 成员自带记录身份，每条投影都在对应 {@link RunContextScope} 内构造，不扫描租户或其它身份的数据。
      *
      * @param offset 从 0 开始的页偏移
      * @param limit  单页条数（非正取默认值，超过硬上限按上限截断）
@@ -563,7 +563,7 @@ public class ResumeService {
         if (!seen.add(tenantId + "/" + userId + "/" + runId)) {
             return;
         }
-        try (RunIdentityScope.Scope ignored = RunIdentityScope.open(tenantId, userId)) {
+        try (RunContextScope.Scope ignored = RunContextScope.open(tenantId, userId)) {
             Optional<RunListItem> item = recovery ? recoveryRun(runId, tenantId, userId, expectedDueAtMs)
                     : listRun(runId, tenantId, userId);
             if (item.isPresent()) {
@@ -988,10 +988,10 @@ public class ResumeService {
         // 调用方（启动扫描 = 索引成员身份 / 确认门 = 交棒时的记录身份 / HTTP = 请求身份）负责给出。
         TenantUser identity = RequestContextUtils.currentOrNull();
         // 进程内互斥的本地键（身份 + runId）：同 runId 不同身份是两轮，不得互相判成 IN_PROGRESS。
-        // 键在<b>入口</b>定一次并一路沿用 —— 中途的 RunIdentityScope 会按记录身份覆盖线程身份，
+        // 键在<b>入口</b>定一次并一路沿用 —— 中途的 RunContextScope 会按记录身份覆盖线程身份，
         // 若在 finally 里现取，摘除键会与登记键不同（互斥位永久占住）。
         String resumeKey = LocalRunKey.of(identity, runId);
-        try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
+        try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
             // ===== 接管前初检 =====
             // 抢租会把 fence 推到新 epoch（旧驱动从此只读），所以"驱动还活着"的判定必须在<b>还没夺权</b>时做。
             // 否则"先抢租 → 复核发现驱动还活 → 拒绝并把租约还掉"的净结果是
@@ -1361,7 +1361,7 @@ public class ResumeService {
             state.body.put("reason", "ALREADY_DONE");
             return new ResumeResult(Outcome.ALREADY_DONE, state.body);
         }
-        state.identityScope = RunIdentityScope.open(state.snapshot.getTenantId(), state.snapshot.getUserId());
+        state.identityScope = RunContextScope.open(state.snapshot.getTenantId(), state.snapshot.getUserId());
         AiTrace.bind(state.runId, state.sessionId);
         AiTrace.markResumeReason(state.resumeReason);
         try {
@@ -2157,7 +2157,7 @@ public class ResumeService {
         private final java.util.concurrent.atomic.AtomicBoolean gateHeld = new java.util.concurrent.atomic.AtomicBoolean();
         private final String gateToken = UUID.randomUUID().toString();
         private String gateSessionId;
-        private RunIdentityScope.Scope identityScope;
+        private RunContextScope.Scope identityScope;
         private RunSnapshot snapshot;
         private String sessionId;
         private List<PendingToolCall> pendings;
@@ -2725,7 +2725,7 @@ public class ResumeService {
             return CancelFinalize.IN_PROGRESS;
         }
         boolean gateHeld = false;
-        RunIdentityScope.Scope identityScope = null;
+        RunContextScope.Scope identityScope = null;
         String gateSessionId = null;
         // 一次性 token：与续跑同纪律（首轮那条迟到 finally 的 token=runId 不会误删本持有者）。
         String gateToken = UUID.randomUUID().toString();
@@ -2742,7 +2742,7 @@ public class ResumeService {
                 return admission.denied();
             }
             // 取消收尾由独立执行体（触发池/定时重试线程）接管：身份只从本轮记录恢复。
-            identityScope = RunIdentityScope.open(admission.snapshot().getTenantId(), admission.snapshot().getUserId());
+            identityScope = RunContextScope.open(admission.snapshot().getTenantId(), admission.snapshot().getUserId());
             this.chatService.cancelParked(runId);
             Boolean after = this.chatService.isTerminalCancelArchived(runId);
             if (BooleanUtils.isTrue(after)) {
@@ -2765,7 +2765,7 @@ public class ResumeService {
     }
 
     private void finishCancelConfirmed(String runId, String resumeKey, String gateToken, boolean gateHeld,
-                                       String gateSessionId, RunIdentityScope.Scope identityScope, LeaseService leases, LeaseService.Lease lease,
+                                       String gateSessionId, RunContextScope.Scope identityScope, LeaseService leases, LeaseService.Lease lease,
                                        boolean fresh) {
         releaseCancelResources(runId, gateToken, gateHeld, gateSessionId, leases, lease, fresh);
         try {
@@ -2804,7 +2804,7 @@ public class ResumeService {
     private static void withRunIdentity(RunSnapshot snapshot, Runnable action) {
         long tenantId = snapshot == null ? 0L : snapshot.getTenantId();
         long userId = snapshot == null ? 0L : snapshot.getUserId();
-        try (RunIdentityScope.Scope ignored = RunIdentityScope.open(tenantId, userId)) {
+        try (RunContextScope.Scope ignored = RunContextScope.open(tenantId, userId)) {
             action.run();
         }
     }

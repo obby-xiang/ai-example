@@ -3,7 +3,7 @@ package com.example.configmgr.ai.run;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.conformance.FrameWire;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
-import com.example.configmgr.ai.tenant.RunIdentityScope;
+import com.example.configmgr.ai.tenant.RunContextScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.common.sse.SseWriteBudget;
@@ -243,7 +243,7 @@ class SseChatEmitterIdentityTest {
 
 		// 容器回调线程：没有请求身份；关掉一个订阅者，另一个还在 ⇒ 走 ensureWakeSubscribed
 		bus.subscribeSucceeds = true;
-		try (RunIdentityScope.Scope ignored = RunIdentityScope.denied()) {
+		try (RunContextScope.Scope ignored = RunContextScope.denied()) {
 			assertThat(RequestContextUtils.currentOrNull()).isNull();
 			completions.get(1).run();
 		}
@@ -274,7 +274,7 @@ class SseChatEmitterIdentityTest {
 		}
 
 		// 漏开作用域的调用方：没有请求身份
-		try (RunIdentityScope.Scope ignored = RunIdentityScope.denied()) {
+		try (RunContextScope.Scope ignored = RunContextScope.denied()) {
 			assertThat(RequestContextUtils.currentOrNull()).isNull();
 			out.delta("无身份调用方");
 		}
@@ -294,7 +294,7 @@ class SseChatEmitterIdentityTest {
 
 	/** 按给定身份读事件日志（{@code null} = 显式无身份 ⇒ legacy 键）。 */
 	private List<Map<String, Object>> readFrames(TenantUser identity) {
-		try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
+		try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
 			return this.frames.readFrom(RUN_ID, 0L, 0);
 		}
 	}
@@ -382,13 +382,13 @@ class SseChatEmitterIdentityTest {
 			String legacyKey = RunStore.SEQ_PREFIX + "{run:" + RUN_ID + "}";
 			return Long.parseLong(this.fake.strings.getOrDefault(legacyKey, "0"));
 		}
-		try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
+		try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
 			return this.store.lastIssuedSeq(RUN_ID);
 		}
 	}
 
 	private long activityAt(TenantUser identity) {
-		try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
+		try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
 			return this.store.lastActivityAtMs(RUN_ID);
 		}
 	}

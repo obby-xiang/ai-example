@@ -4,7 +4,7 @@ import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.observe.AiTrace;
 import com.example.configmgr.common.LogRateLimits;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
-import com.example.configmgr.ai.tenant.RunIdentityScope;
+import com.example.configmgr.ai.tenant.RunContextScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import lombok.extern.slf4j.Slf4j;
 import org.slf4j.event.Level;
@@ -217,7 +217,7 @@ public class StreamWatchdog implements AutoCloseable {
 
     private void tick() {
         // 调度线程没有请求身份：每拍按建立时的本轮身份重建作用域（不依赖调度器传播）
-        try (RunIdentityScope.Scope ignored = RunIdentityScope.open(this.identity)) {
+        try (RunContextScope.Scope ignored = RunContextScope.open(this.identity)) {
             tickOnce();
         } catch (Exception ex) {
             if (LogRateLimits.shouldLog(log, Level.WARN, "watchdog-identity-scope")) {
@@ -307,7 +307,7 @@ public class StreamWatchdog implements AutoCloseable {
      */
     private void cancelTick() {
         // 与判定节拍同一份身份：调度线程没有请求身份，按建立时的本轮身份重建作用域
-        try (RunIdentityScope.Scope ignored = RunIdentityScope.open(this.identity)) {
+        try (RunContextScope.Scope ignored = RunContextScope.open(this.identity)) {
             if (this.fired.get()) {
                 return;
             }

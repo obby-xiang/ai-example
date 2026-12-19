@@ -11,7 +11,7 @@ import com.example.configmgr.common.LogRateLimits;
 import com.example.configmgr.ai.resultview.ResultView;
 import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
-import com.example.configmgr.ai.tenant.RunIdentityScope;
+import com.example.configmgr.ai.tenant.RunContextScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
 import com.example.configmgr.ai.tool.ToolResultEnvelope;
@@ -1100,7 +1100,7 @@ public class SseChatEmitter {
                         enterFastReconcile(System.currentTimeMillis());
                         return;
                     }
-                    try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
+                    try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
                         checkWakeLiveness(from);
                     }
                 } finally {
@@ -1147,7 +1147,7 @@ public class SseChatEmitter {
             return;
         }
         RunSnapshot snapshot;
-        try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
+        try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
             snapshot = this.store.get(this.runId, identity.tenantId(), identity.userId());
         } catch (RuntimeException ex) {
             if (LogRateLimits.shouldLog(log, org.slf4j.event.Level.WARN, "sse-wake-liveness-snapshot")) {
@@ -1179,7 +1179,7 @@ public class SseChatEmitter {
         this.lastForceResubscribeAtMs.set(now);
         enterFastReconcile(now);
         boolean installed;
-        try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
+        try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
             installed = this.wakeListener != null
                     && this.wakeListener.isResubscribed(this.runId, this.wakeTarget);
         } catch (Exception ex) {
@@ -1254,7 +1254,7 @@ public class SseChatEmitter {
                     this.runId);
             return;
         }
-        try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
+        try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
             reconcileArchiveScoped();
         }
     }
@@ -1505,7 +1505,7 @@ public class SseChatEmitter {
             return;
         }
         boolean registered;
-        try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
+        try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
             registered = listener.isRegistered(this.runId, this.wakeTarget);
         } catch (Exception ex) {
             warnOnce(this.wakeSubscriptionWarned, "frame wake subscribe failed runId={}",
@@ -1740,7 +1740,7 @@ public class SseChatEmitter {
             return false;
         }
         try {
-            try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
+            try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
                 // 真实 COUNT=1（XRANGE + COUNT），不做整窗读后裁剪。
                 tail = this.frames.readRawFrom(this.runId, lastSeq - 1L, 1);
             }
@@ -1833,7 +1833,7 @@ public class SseChatEmitter {
         TenantUser identity = deliveryIdentity();
         if (this.frames != null && identity != null) {
             try {
-                try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
+                try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
                     OptionalLong last = this.frames.lastSeqIfKnown(this.runId);
                     if (last != null && last.isPresent()) {
                         floor = Math.max(0L, last.getAsLong());
@@ -2059,7 +2059,7 @@ public class SseChatEmitter {
         if (identity == null) {
             return new ReplayStart(List.of(), null, true, new FrameStore.ReadResult(List.of(), true, false, 0L, 0L));
         }
-        try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
+        try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
             return readReplayStartScoped(sub, lastSeq);
         }
     }
@@ -2653,7 +2653,7 @@ public class SseChatEmitter {
         if (identity == null) {
             return ArchiveScan.UNKNOWN;
         }
-        try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
+        try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
             return scanArchiveScoped(afterSeq, maxFrames, match);
         }
     }
@@ -5252,7 +5252,7 @@ public class SseChatEmitter {
             }
             TenantUser identity = deliveryIdentity();
             if (identity != null) {
-                try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
+                try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
                     if (heartbeat) {
                         this.store.touchActivity(this.runId);
                     }
@@ -5289,7 +5289,7 @@ public class SseChatEmitter {
      * 取号/事件日志/活动锚点（以及锁外发布前的累计）全都按<b>调用线程身份</b>拼键。调用方不一定开过
      * 作用域（定时线程、池化线程、未来新增入口都没有请求身份），漏开就会把帧写进错误键形。
      * 这里统一兜底：与投递路径同源、同一份已解析身份，嵌套时由作用域关闭还原调用方原身份
-     * （{@link RunIdentityScope}）。
+     * （{@link RunContextScope}）。
      *
      * <p><b>身份不可确认 ⇒ 这一拍明确失败</b>：本帧不落档、不投递（跳过），不写任何身份键；
      * 终帧改走"终帧未归档"恢复链。
@@ -5327,7 +5327,7 @@ public class SseChatEmitter {
                 }
                 return false;
             }
-            try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
+            try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
                 return isFrameArchivedInternal(frame);
             }
         } finally {
@@ -5700,7 +5700,7 @@ public class SseChatEmitter {
             if (identity == null) {
                 return false;
             }
-            try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
+            try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
                 RunSnapshot snapshot = this.store.get(this.runId, identity.tenantId(), identity.userId());
                 return snapshot != null && RunSnapshot.isTerminal(snapshot.getStatus());
             }
@@ -6001,7 +6001,7 @@ public class SseChatEmitter {
                     this.runId, seq);
             return;
         }
-        try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
+        try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
             bus.publish(this.runId, seq, terminal);
         } catch (Exception ex) {
             log.warn("frame wake publish failed runId={} seq={}", this.runId, seq, ex);
@@ -6042,7 +6042,7 @@ public class SseChatEmitter {
                     this.runId);
             return;
         }
-        try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
+        try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
             onWakeScoped(upperBoundSeq);
         }
     }
@@ -6270,7 +6270,7 @@ public class SseChatEmitter {
                 if (identity == null) {
                     return;
                 }
-                try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
+                try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
                     onWakeScoped(upperBoundSeq, cursor);
                 }
             }));
@@ -6486,7 +6486,7 @@ public class SseChatEmitter {
                     evict(sub, "identity unconfirmed before delivery");
                     return;
                 }
-                try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
+                try (RunContextScope.Scope ignored = RunContextScope.open(identity)) {
                     drain(sub);
                 }
             }));
@@ -6625,7 +6625,7 @@ public class SseChatEmitter {
         try {
             this.writeBudget.writeAsync(() -> {
                 started.set(true);
-                try (RunIdentityScope.Scope ignored = RunIdentityScope.open(writeIdentity)) {
+                try (RunContextScope.Scope ignored = RunContextScope.open(writeIdentity)) {
                     sub.emitter.send(frame.payload);
                 } finally {
                     sub.writeInFlight.set(false);

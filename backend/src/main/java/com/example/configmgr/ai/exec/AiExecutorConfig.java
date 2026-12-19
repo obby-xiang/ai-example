@@ -134,7 +134,7 @@ public class AiExecutorConfig {
      * <p>
      * <b>身份传播</b>：与两个 {@code ThreadPoolTaskExecutor} 同一纪律 —— 提交时刻抓 TTL 快照
      * （含租户/用户身份），每次节拍执行时回放。看门狗与保活自身还会按<b>建立时的本轮身份</b>
-     * 再开一次作用域（{@code RunIdentityScope}），两层都成立时才落到同一个身份上。
+     * 再开一次作用域（{@code RunContextScope}），两层都成立时才落到同一个身份上。
      *
      * <p><b>关闭</b>：本 Bean 禁用推断销毁（{@code destroyMethod = ""}），由
      * {@link #aiScheduledExecutorShutdownLifecycle} 在共享 2 秒预算内统一有界关闭并记录未终止 WARN。
@@ -167,7 +167,7 @@ public class AiExecutorConfig {
      * 语义仍是"Redis 为准"，{@code UNKNOWN} 照旧只表示"这一拍没有权威答案"。
      *
      * <p><b>身份</b>：轮询任务在 {@code StreamWatchdog} 里按<b>建立时的本轮身份</b>开
-     * {@code RunIdentityScope}（与看门狗节拍同一份身份），调度器本身仍做 TTL 提交时刻捕获。
+     * {@code RunContextScope}（与看门狗节拍同一份身份），调度器本身仍做 TTL 提交时刻捕获。
      *
      * <p><b>关闭</b>：由 {@link #aiScheduledExecutorShutdownLifecycle} 在共享 2 秒预算内有界关闭并记录
      * 未终止 WARN；本 Bean 禁用推断销毁（{@code destroyMethod = ""}），避免重复关闭。

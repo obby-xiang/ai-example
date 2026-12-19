@@ -31,7 +31,7 @@ import static org.mockito.Mockito.when;
  *
  * <h2>被钉住的缺陷</h2>
  * {@link CancelledRunFinalizer} 的执行体跑在 {@code aiResumeTrigger} / 自己的重试调度线程上，那里
- * <b>没有</b>请求身份。旧实现先 {@code store.get(runId)} 再 {@code RunIdentityScope.open(快照身份)}：
+ * <b>没有</b>请求身份。旧实现先 {@code store.get(runId)} 再 {@code RunContextScope.open(快照身份)}：
  * 快照键由身份拼出 ⇒ 无身份线程恒读到 {@code null} ⇒ 空作用域 ⇒ 取消收尾执行体永远看不到这一轮，
  * 重试<b>一次都不可用</b>（首拍靠 TTL 传播 + 记录作用域通常能成，所以故障只在重试面暴露）。
  *
