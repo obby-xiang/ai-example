@@ -225,6 +225,20 @@ describe('ImportPrepareCard：配置、模板与文件约束', () => {
 })
 
 describe('ImportPrepareCard：上传、对账与提交', () => {
+  it('上传调用显式携带测试身份配置（uploadFile 收到 config.useTestIdentity=true）', async () => {
+    const wrapper = mountCard()
+    await flushPromises()
+    const file = new File(['x'], 'COUNTRY.xlsx')
+
+    await pickFiles(wrapper, [file])
+    await flushPromises()
+
+    expect(api.uploadFile).toHaveBeenCalledTimes(1)
+    const config = api.uploadFile.mock.calls[0]?.[3] as {useTestIdentity?: boolean} | undefined
+    expect(config?.useTestIdentity).toBe(true)
+    wrapper.unmount()
+  })
+
   it('上传后 getFiles 对账补齐缺失 ⇒ 提交启用，唯一出口是宿主 submitHandler（无 confirmed 回退事件）', async () => {
     const submitHandler = vi.fn(async () => undefined)
     const wrapper = mountCard({ submitHandler })
@@ -234,7 +248,7 @@ describe('ImportPrepareCard：上传、对账与提交', () => {
     const file = new File(['x'], 'COUNTRY.xlsx')
     await pickFiles(wrapper, [file])
 
-    expect(api.uploadFile).toHaveBeenCalledWith('7', file, ['COUNTRY'])
+    expect(api.uploadFile).toHaveBeenCalledWith('7', file, ['COUNTRY'], {useTestIdentity: true})
     expect(api.getFiles).toHaveBeenCalled()
     expect(wrapper.find('[data-testid="import-prepare-missing"]').exists()).toBe(false)
     const submit = wrapper.get('[data-testid="import-prepare-submit"]')
@@ -364,7 +378,7 @@ describe('ImportPrepareCard：上传、对账与提交', () => {
     await pickFiles(wrapper, [zip])
 
     expect(api.uploadFile).toHaveBeenCalledTimes(1)
-    expect(api.uploadFile).toHaveBeenCalledWith('7', zip, ['CURRENCY', 'COUNTRY'])
+    expect(api.uploadFile).toHaveBeenCalledWith('7', zip, ['CURRENCY', 'COUNTRY'], {useTestIdentity: true})
     expect(api.getFiles.mock.calls.length).toBeGreaterThanOrEqual(2)
     expect(wrapper.find('[data-testid="import-prepare-missing"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="import-prepare-submit"]').attributes('disabled')).toBeUndefined()

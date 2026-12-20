@@ -685,6 +685,57 @@
           "reason": "当前暂存区 62 文件=31 纳管生产文件+31 测试文件（测试按 v4 排除）；逐文件逐 hunk 已审查并留本记录。IDEA Reformat Code 通过 IDE MCP 对 29 个后端生产 Java 执行返回 ok，reformat 前后完整 diff 逐字节一致；实际命令 mvn -o -s maven-settings.xml test-compile checkstyle:check pmd:check BUILD SUCCESS、0 Checkstyle violations、PMD 通过；32 个直接/相邻测试类逐类标准 Maven 执行并保存日志（多数全绿；AiToolsInvocationTest 3、HtaxSeedCatalogTest 1、SpToolCallingManagerPendingArgumentsTest 8F/2E、ToolPreflightServiceTest 5F/1E 为基线既有失败且如实记录）；独立 DeepSeek APPROVED、K31-FINAL-2 APPROVED；干净归档回归、全量后端套件、真实模型/浏览器、多实例滚动验收的未执行边界见 DELIVERY.md（NOT_RUN 部分未写成通过）。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:5f42f46efb5c81ddea2ae9c77182bbc4be0138bb1f013b98f3e62e357ec1df31",
+      "status": "reviewed",
+      "reason": "逐 hunk 审查真实模型实测 D1 最小修复：仅 1 个前端生产组件变更（ImportPrepareCard.vue 引入 withTestIdentity 并在唯一 tasksApi.uploadFile 调用处传 withTestIdentity()，使两段上传共享 config.useTestIdentity=true，与 ImportWizardView/ExcelEditorView 既有正确写法一致）；未改 api/http.ts 全局身份规则、api/tasks.ts 两段协议、后端或 EXPORT 路径。配套 2 个直接测试仅新增/同步断言（准备卡 uploadFile 第四参 useTestIdentity=true；两段 httpUpload/httpPost 收到同一 config），前端未使用 IDEA 格式化并完成逐 hunk 复核；实际命令 npx vue-tsc --noEmit、npx eslint ImportPrepareCard.vue、npm run build 均 EXIT_CODE=0；逐文件 vitest（import-prepare-card 25、api-tasks-upload-defcodes 7、ai-import-flow 4）与干净归档回归日志保留命令/用例名/EXIT_CODE，真实模型/浏览器复测 NOT_RUN 不写成通过。",
+      "reviewedAt": "2026-12-21T06:15:00+08:00",
+      "reviewer": "agent-336 / DeepSeek/deepseek-flash（提交与回归执行者；独立 DeepSeek 审查 DEEPSEEK-REVIEW APPROVED；独立 K3.1 Pro 终审 K31-REVIEW APPROVED，0 问题）",
+      "specChanges": [
+        {
+          "change": "ImportPrepareCard.vue 上传调用由 tasksApi.uploadFile(taskId,file,codes) 改为显式传入 withTestIdentity() 第四参 config（useTestIdentity=true）；两段请求（POST /files 与 JSON POST /tasks/{id}/files/upload）共享该身份配置，不改 http 全局身份规则与后端。",
+          "reason": "REAL-MODEL-E2E.md 真实浏览器 D1：/files 不在 AI 身份自动补头路径，准备卡第一段上传 400 TENANT_IDENTITY_REQUIRED；按既有页面正确接线做最小根因修复。",
+          "impact": "仅 AI 导入准备卡上传请求增加测试身份头；准备卡对账/展示/提交与 EXPORT 路径、api/tasks.ts 两段协议及后端行为不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "frontend/src/components/AiPanel/ImportPrepareCard.vue",
+          "status": "checked",
+          "reason": "仅两处 hunk：import {withTestIdentity} from '@/utils/test-identity'；uploadBatch 内 tasksApi.uploadFile(taskId, file, codes, withTestIdentity()) 并注明 /files 不在 AI 身份自动补头路径。未改文件其它上传对账、isTaskActive、submitHandler 唯一出口或模板逻辑；与 ImportWizardView.vue:1792、ExcelEditorView.vue:792/982 既有调用一致。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增或升级依赖；复用项目既有 utils/test-identity.ts 的 withTestIdentity()（仅返回 {...config,useTestIdentity:true}），未手写身份头或新建平行身份工具，未改 api/http.ts 拦截器。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批仅修改前端 Vue 组件与两个前端测试文件，不改任何 Java 类、集合返回、Lombok、Boolean 三态或方法规模。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "本批未新增/修改日志、catch 或对外错误文案；上传失败仍由既有 userFacingErrorText/logCaughtError 处理，英文技术异常与 i18n 文案规则未变。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未修改卡片布局、交互、i18n 文案或成功/失败呈现；仅给上传请求配置附加既有测试身份 opt-in 标记。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "API 请求：两段上传沿用既有 uploadFile 两段协议（先 POST /files 取 fileId 再 JSON kind/fileIds/defCodes），withTestIdentity 标记随同一 config 传入两段由 http 拦截器补 X-Tenant-Id/X-User-Id；未改后端、Redis、SSE、确认门或状态机。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批仅上传请求配置参数变化，不涉及字节流解码、UTF-8/代理对/字素截断、JSON/SSE 帧解析或分页游标。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 审查本批 3 文件（1 生产+2 测试）；组件新用例 RED（预计 calls[0][3] undefined）→ GREEN，两段配置共享回归用例与全链回归通过；实际命令 vue-tsc、定向 ESLint（ImportPrepareCard.vue）、npm run build 均 EXIT_CODE=0；逐文件 vitest 与干净归档回归日志保留命令/用例名/EXIT_CODE；真实模型/浏览器复测与全量前端套件 NOT_RUN，未写成通过。"
+        }
+      }
     }
   ]
 }

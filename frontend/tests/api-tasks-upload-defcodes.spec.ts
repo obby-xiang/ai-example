@@ -19,6 +19,7 @@ vi.mock('@/api/http', async (importOriginal) => ({
 }))
 
 import { downloadTemplates, uploadFile } from '@/api/tasks'
+import { withTestIdentity } from '@/utils/test-identity'
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -50,6 +51,20 @@ describe('tasksApi.uploadFile · 两段上传（先取 fileId，再 JSON 上传�
     expect(postUrl).toBe('/tasks/5/files/upload')
     expect(postBody).toEqual({ kind: 'EXCEL', fileIds: ['file-uuid-0001'], defCodes: ['COUNTRY'] })
     expect(result.matchedFiles).toEqual([{ defCode: 'COUNTRY', fileName: 'COUNTRY.xlsx' }])
+  })
+
+  it('两段上传共享调用方传入的测试身份配置（POST /files 与 JSON 配置上传同一 config）', async () => {
+    const file = new File(['x'], 'COUNTRY.xlsx')
+    const config = withTestIdentity()
+
+    await uploadFile(5, file, ['COUNTRY'], config)
+
+    expect(httpUpload).toHaveBeenCalledTimes(1)
+    expect(httpUpload.mock.calls[0]?.[2]).toBe(config)
+    expect((httpUpload.mock.calls[0]?.[2] as {useTestIdentity?: boolean}).useTestIdentity).toBe(true)
+    expect(httpPost).toHaveBeenCalledTimes(1)
+    expect(httpPost.mock.calls[0]?.[2]).toBe(config)
+    expect((httpPost.mock.calls[0]?.[2] as {useTestIdentity?: boolean}).useTestIdentity).toBe(true)
   })
 
   it('多配置 xlsx：kind=EXCEL，defCodes 按原顺序传给配置上传', async () => {

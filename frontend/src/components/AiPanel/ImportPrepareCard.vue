@@ -170,6 +170,7 @@ import {useAiStore} from '@/stores/ai'
 import {useWorkspaceStore} from '@/stores/workspace'
 import {downloadBlob, xlsxFileName} from '@/utils/excel'
 import {logCaughtError} from '@/utils/log-caught-error'
+import {withTestIdentity} from '@/utils/test-identity'
 import {userFacingErrorText} from '@/utils/ui-error'
 import type {Task, TaskFile} from '@/types/task'
 
@@ -543,7 +544,8 @@ async function uploadBatch(picked: File[]): Promise<void> {
         return
       }
       try {
-        const result = await tasksApi.uploadFile(taskId, file, codes)
+        // POST /files 不在 AI 身份自动补头路径；显式传测试身份 opt-in，与两段配置上传共享同一 config。
+        const result = await tasksApi.uploadFile(taskId, file, codes, withTestIdentity())
         if (!isCurrent(owner)) {
           return
         }
