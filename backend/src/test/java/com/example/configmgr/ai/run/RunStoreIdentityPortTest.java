@@ -137,6 +137,9 @@ class RunStoreIdentityPortTest {
 		legacy.setRunId(RUN_ID);
 		legacy.setSessionId(SESSION_ID);
 		legacy.setStatus(RunSnapshot.RUNNING);
+		legacy.setTenantId(0L);
+		legacy.setUserId(0L);
+		legacy.setLanguage("ZH");
 
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_A, USER_A)) {
 			assertThatThrownBy(() -> this.store.save(legacy))
@@ -146,6 +149,24 @@ class RunStoreIdentityPortTest {
 		}
 
 		assertThat(this.fake.strings.keySet()).as("拒绝不得留下任何键").noneMatch(key -> key.contains(RUN_ID));
+	}
+
+	@Test
+	void savingSnapshotWithoutRecordIdentityFailsClosedWithoutWritingAnyKey() {
+		RunSnapshot missingIdentity = new RunSnapshot();
+		missingIdentity.setRunId(RUN_ID);
+		missingIdentity.setSessionId(SESSION_ID);
+		missingIdentity.setStatus(RunSnapshot.RUNNING);
+		missingIdentity.setLanguage("ZH");
+
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_A, USER_A)) {
+			assertThatThrownBy(() -> this.store.save(missingIdentity))
+				.as("缺记录身份写快照必须失败关闭，不得自动拆箱或默认成 0/0")
+				.isInstanceOf(IllegalStateException.class)
+				.hasMessageContaining("without a snapshot record");
+		}
+		assertThat(this.fake.strings.keySet()).as("拒绝不得留下任何键")
+			.noneMatch(key -> key.contains(RUN_ID));
 	}
 
 	@Test

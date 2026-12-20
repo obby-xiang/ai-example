@@ -65,7 +65,7 @@ class StartupResumeRuntimeRecoveryTest {
                         && (dueAtMs != afterDueAtMs || ref.member().compareTo(afterMember) <= 0)) {
                     continue;
                 }
-                page.add(new RunStore.RecoveryCandidate(ref, dueAtMs));
+                page.add(new RunStore.RecoveryCandidate(ref, dueAtMs, ref.member()));
             }
             page.sort(Comparator.comparingLong(RunStore.RecoveryCandidate::dueAtMs)
                     .thenComparing(candidate -> candidate.ref().member()));

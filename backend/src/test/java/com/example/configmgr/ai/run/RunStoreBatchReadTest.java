@@ -159,9 +159,10 @@ class RunStoreBatchReadTest {
                 store.recoveryDueRecordsAfter(3000L, 1000L, "1/101/run-a", 10);
 
         assertThat(result).containsExactly(
-                new RunStore.RecoveryCandidate(new RunKeyScope.IndexRef(1L, 101L, "run-b"), 1000L),
-                new RunStore.RecoveryCandidate(new RunKeyScope.IndexRef(1L, 101L, "run-c"), 1000L),
-                new RunStore.RecoveryCandidate(new RunKeyScope.IndexRef(1L, 101L, "run-late"), 2000L));
+                new RunStore.RecoveryCandidate(new RunKeyScope.IndexRef(1L, 101L, "run-b"), 1000L, "1/101/run-b"),
+                new RunStore.RecoveryCandidate(new RunKeyScope.IndexRef(1L, 101L, "run-c"), 1000L, "1/101/run-c"),
+                new RunStore.RecoveryCandidate(new RunKeyScope.IndexRef(1L, 101L, "run-late"), 2000L,
+                        "1/101/run-late"));
         assertThat(zset.queries).containsExactly(
                 new Query(RunStore.RECOVERY_DUE_INDEX, 1000d, 1000d, 0L, 256L),
                 new Query(RunStore.RECOVERY_DUE_INDEX, Math.nextUp(1000d), 3000d, 0L, 8L));
@@ -180,8 +181,8 @@ class RunStoreBatchReadTest {
             List<RunStore.RecoveryCandidate> firstPage = store.recoveryDueRecordsAfter(1000L, 0L, null, 5);
 
             assertThat(firstPage).containsExactly(
-                    new RunStore.RecoveryCandidate(new RunKeyScope.IndexRef(7L, 88L, "run-x"), 500L),
-                    new RunStore.RecoveryCandidate(new RunKeyScope.IndexRef(7L, 88L, "run-y"), 500L));
+                    new RunStore.RecoveryCandidate(new RunKeyScope.IndexRef(7L, 88L, "run-x"), 500L, "run-x"),
+                    new RunStore.RecoveryCandidate(new RunKeyScope.IndexRef(7L, 88L, "run-y"), 500L, "run-y"));
             assertThat(zset.queries).containsExactly(
                     new Query(identityKey, Double.NEGATIVE_INFINITY, 1000d, 0L, 5L));
 
@@ -190,8 +191,8 @@ class RunStoreBatchReadTest {
                     store.recoveryDueRecordsAfter(1000L, 500L, "run-a", 5);
 
             assertThat(cursorPage).containsExactly(
-                    new RunStore.RecoveryCandidate(new RunKeyScope.IndexRef(7L, 88L, "run-x"), 500L),
-                    new RunStore.RecoveryCandidate(new RunKeyScope.IndexRef(7L, 88L, "run-y"), 500L));
+                    new RunStore.RecoveryCandidate(new RunKeyScope.IndexRef(7L, 88L, "run-x"), 500L, "run-x"),
+                    new RunStore.RecoveryCandidate(new RunKeyScope.IndexRef(7L, 88L, "run-y"), 500L, "run-y"));
             assertThat(zset.queries).containsExactly(
                     new Query(identityKey, 500d, 500d, 0L, 256L),
                     new Query(identityKey, Math.nextUp(500d), 1000d, 0L, 3L));
@@ -216,11 +217,34 @@ class RunStoreBatchReadTest {
                 store.recoveryDueRecordsAfter(3000L, 1000L, "9/0/zzz", 2);
 
         assertThat(result).containsExactly(
-                new RunStore.RecoveryCandidate(new RunKeyScope.IndexRef(9999999L, 1L, "run-new-0"), 1000L),
-                new RunStore.RecoveryCandidate(new RunKeyScope.IndexRef(9999999L, 1L, "run-new-1"), 1000L));
+                new RunStore.RecoveryCandidate(new RunKeyScope.IndexRef(9999999L, 1L, "run-new-0"), 1000L,
+                        "9999999/1/run-new-0"),
+                new RunStore.RecoveryCandidate(new RunKeyScope.IndexRef(9999999L, 1L, "run-new-1"), 1000L,
+                        "9999999/1/run-new-1"));
         assertThat(zset.queries).containsExactly(
                 new Query(RunStore.RECOVERY_DUE_INDEX, 1000d, 1000d, 0L, 256L),
                 new Query(RunStore.RECOVERY_DUE_INDEX, 1000d, 1000d, 256L, 256L));
+    }
+
+    @Test
+    void recoveryCandidatesPreserveNonCanonicalRawMemberVerbatim() {
+        ZSetFixture zset = new ZSetFixture();
+        zset.add(RunStore.RECOVERY_DUE_INDEX, "01/1/run-weird-a", 1000d);
+        zset.add(RunStore.RECOVERY_DUE_INDEX, "01/1/run-weird-b", 1000d);
+        RunStore store = storeWithZSet(zset);
+
+        List<RunStore.RecoveryCandidate> due = store.recoveryDueRecords(3000L, 10);
+        assertThat(due).containsExactly(
+                new RunStore.RecoveryCandidate(new RunKeyScope.IndexRef(1L, 1L, "run-weird-a"), 1000L,
+                        "01/1/run-weird-a"),
+                new RunStore.RecoveryCandidate(new RunKeyScope.IndexRef(1L, 1L, "run-weird-b"), 1000L,
+                        "01/1/run-weird-b"));
+
+        List<RunStore.RecoveryCandidate> next = store.recoveryDueRecordsAfter(3000L, 1000L,
+                "01/1/run-weird-a", 10);
+        assertThat(next).containsExactly(
+                new RunStore.RecoveryCandidate(new RunKeyScope.IndexRef(1L, 1L, "run-weird-b"), 1000L,
+                        "01/1/run-weird-b"));
     }
 
     private static RunStore storeWithZSet(ZSetFixture zset) {

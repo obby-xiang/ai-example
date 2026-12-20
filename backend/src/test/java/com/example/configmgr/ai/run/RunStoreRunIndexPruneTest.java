@@ -101,6 +101,29 @@ class RunStoreRunIndexPruneTest {
 		assertThat(this.store.pruneRunIndex()).as("空索引 ⇒ 无事可做").isZero();
 	}
 
+	// ── 批内坏记录隔离：一条损坏不拖垮同批其他成员 ─────────────────────────────
+
+	@Test
+	void corruptedSnapshotInBatchIsIsolatedAndOtherMembersAreStillPruned(CapturedOutput output) throws Exception {
+		String corrupt = "run-corrupt";
+		seedDue(TENANT_A, USER_A, corrupt, 500L);
+		seedDue(TENANT_A, USER_A, STALE, 500L);
+		seedDue(TENANT_A, USER_A, "run-done", 500L);
+		seedRunList(TENANT_A, USER_A, corrupt);
+		seedRunList(TENANT_A, USER_A, STALE);
+		seedRunList(TENANT_A, USER_A, "run-done");
+		this.fake.strings.put(RunStore.runScopedKey(RunStore.RUN_PREFIX, TENANT_A, USER_A, corrupt),
+				"{not-valid-json");
+		seedSnapshot(TENANT_A, USER_A, "run-done", RunSnapshot.DONE);
+
+		int removed = this.store.pruneRunIndex();
+
+		assertThat(removed).as("批内损坏快照只跳过自身，其余死/终态成员仍被清理").isEqualTo(2);
+		assertThat(dueMembers()).as("损坏成员保留待后续重试；死成员与终态成员被摘除")
+			.containsExactly(member(TENANT_A, USER_A, corrupt));
+		assertThat(output.getAll()).as("损坏成员必须留下可观测 WARN").contains("run-corrupt");
+	}
+
 	// ── 身份：成员自带身份决定判活键（不是调用线程） ─────────────────────────
 
 	/**

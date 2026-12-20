@@ -10,18 +10,30 @@ import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.ai.tool.AiContext;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
+import org.springframework.data.redis.core.DefaultTypedTuple;
+import org.springframework.data.redis.core.ZSetOperations;
 
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyDouble;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -101,6 +113,131 @@ class StartupResumeRealStoreDiscoveryTest {
 		assertThat(resumeIdentity.get()).as("续跑入口必须以该轮记录身份执行")
 			.isEqualTo(new TenantUser(TENANT_ID, USER_ID));
 		assertThat(RequestContextUtils.currentOrNull()).as("扫描结束不得在扫描线程残留身份").isNull();
+	}
+
+	@Test
+	void nonCanonicalSameScoreMembersPageByRawMemberAndInvalidSnapshotDoesNotBlockNext() throws Exception {
+		sortZsetRangeByScore();
+		this.fake.zsetsByKey.computeIfAbsent(RunStore.RECOVERY_DUE_INDEX, key -> new ConcurrentHashMap<>())
+			.put("01/1/A", 500d);
+		this.fake.zsetsByKey.computeIfAbsent(RunStore.RECOVERY_DUE_INDEX, key -> new ConcurrentHashMap<>())
+			.put("01/1/B", 500d);
+		seedSnapshotJson(1L, 1L, "A", "s-a", false);
+		seedSnapshotJson(1L, 1L, "B", "s-b", true);
+		this.properties.getResume().setMaxOnStartup(1);
+		this.properties.getResume().setScanMaxAttempts(1);
+		ResumeService service = spy(realResumeService());
+		List<String> resumedRunIds = new ArrayList<>();
+		AtomicReference<TenantUser> resumedIdentity = new AtomicReference<>();
+		doAnswer(invocation -> {
+			resumedRunIds.add(invocation.getArgument(0));
+			resumedIdentity.set(RequestContextUtils.currentOrNull());
+			return new ResumeService.ResumeResult(ResumeService.Outcome.ACCEPTED, Map.of());
+		}).when(service).resume(anyString(), anyBoolean());
+		StartupResumeRunner runner = new StartupResumeRunner(service, this.store, this.properties,
+				alwaysAvailable());
+
+		Map<String, Object> first = runner.scan(true);
+		assertThat(first.get("candidates")).as("缺身份快照仍作为带原始 member 的跳过项出现在本页").isEqualTo(1);
+		assertThat(items(first, "skipped")).anySatisfy(item -> {
+			assertThat(item).containsEntry("runId", "A");
+			assertThat(item).containsEntry("reason", "DISCOVERY_ERROR");
+			assertThat(item).containsEntry("recoveryMember", "01/1/A");
+		});
+		assertThat(resumedRunIds).isEmpty();
+
+		Map<String, Object> second = runner.scan(true);
+		assertThat(second.get("candidates")).isEqualTo(1);
+		assertThat(resumedRunIds).containsExactly("B");
+		assertThat(resumedIdentity.get()).isEqualTo(new TenantUser(1L, 1L));
+
+		verify(service).listRunsForRecoveryAfter(anyInt(), eq(500L), eq("01/1/A"));
+		verify(service, never()).resume(eq("A"), anyBoolean());
+		assertThat(this.store.get("A", 0L, 0L)).as("缺身份快照不得落到 0/0").isNull();
+	}
+
+	@Test
+	void requestIdentityKeepsRawRunIdMemberCursorAcrossInvalidSnapshot() throws Exception {
+		sortZsetRangeByScore();
+		String identityDueKey = RunStore.RECOVERY_DUE_IDENTITY_PREFIX + "7:88";
+		this.fake.zsetsByKey.computeIfAbsent(identityDueKey, key -> new ConcurrentHashMap<>())
+			.put("run-req-A", 500d);
+		this.fake.zsetsByKey.computeIfAbsent(identityDueKey, key -> new ConcurrentHashMap<>())
+			.put("run-req-B", 500d);
+		seedSnapshotJson(7L, 88L, "run-req-A", "s-req-a", false);
+		seedSnapshotJson(7L, 88L, "run-req-B", "s-req-b", true);
+		this.properties.getResume().setMaxOnStartup(1);
+		this.properties.getResume().setScanMaxAttempts(1);
+		ResumeService service = spy(realResumeService());
+		List<String> resumedRunIds = new ArrayList<>();
+		AtomicReference<TenantUser> resumedIdentity = new AtomicReference<>();
+		doAnswer(invocation -> {
+			resumedRunIds.add(invocation.getArgument(0));
+			resumedIdentity.set(RequestContextUtils.currentOrNull());
+			return new ResumeService.ResumeResult(ResumeService.Outcome.ACCEPTED, Map.of());
+		}).when(service).resume(anyString(), anyBoolean());
+		StartupResumeRunner runner = new StartupResumeRunner(service, this.store, this.properties,
+				alwaysAvailable());
+
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(7L, 88L)) {
+			Map<String, Object> first = runner.scan(true);
+			assertThat(first.get("candidates")).isEqualTo(1);
+			assertThat(resumedRunIds).isEmpty();
+
+			Map<String, Object> second = runner.scan(true);
+			assertThat(second.get("candidates")).isEqualTo(1);
+			assertThat(resumedRunIds).containsExactly("run-req-B");
+			assertThat(resumedIdentity.get()).isEqualTo(new TenantUser(7L, 88L));
+		}
+
+		verify(service).listRunsForRecoveryAfter(anyInt(), eq(500L), eq("run-req-A"));
+		verify(service, never()).resume(eq("run-req-A"), anyBoolean());
+	}
+
+	@SuppressWarnings("unchecked")
+	private static List<Map<String, Object>> items(Map<String, Object> report, String key) {
+		return (List<Map<String, Object>>) report.getOrDefault(key, List.of());
+	}
+
+	private void seedSnapshotJson(long tenantId, long userId, String runId, String sessionId, boolean withIdentity)
+			throws Exception {
+		RunSnapshot snapshot = new RunSnapshot();
+		snapshot.setRunId(runId);
+		snapshot.setSessionId(sessionId);
+		snapshot.setStatus(RunSnapshot.SUSPENDED);
+		snapshot.setLanguage("ZH");
+		snapshot.setUpdatedAtMs(System.currentTimeMillis() - 600_000L);
+		if (withIdentity) {
+			snapshot.setTenantId(tenantId);
+			snapshot.setUserId(userId);
+		}
+		this.fake.strings.put(RunStore.runScopedKey(RunStore.RUN_PREFIX, tenantId, userId, runId),
+				this.mapper.writeValueAsString(snapshot));
+	}
+
+	/** FakeLeaseRedis 的同分查询未排序；测试按真实 Redis ZSET 的 score/member 字典序返回。 */
+	private void sortZsetRangeByScore() {
+		ZSetOperations<String, String> zset = this.fake.redis.opsForZSet();
+		doAnswer(invocation -> {
+			String key = invocation.getArgument(0);
+			double min = invocation.getArgument(1);
+			double max = invocation.getArgument(2);
+			long limit = invocation.getArgument(4);
+			Map<String, Double> members = this.fake.zsetsByKey.get(key);
+			if (members == null || limit <= 0) {
+				return Set.of();
+			}
+			List<Map.Entry<String, Double>> sorted = new ArrayList<>(members.entrySet());
+			sorted.sort(Comparator.<Map.Entry<String, Double>>comparingDouble(Map.Entry::getValue)
+				.thenComparing(Map.Entry::getKey));
+			Set<ZSetOperations.TypedTuple<String>> out = new LinkedHashSet<>();
+			for (Map.Entry<String, Double> entry : sorted) {
+				if (entry.getValue() >= min && entry.getValue() <= max && out.size() < limit) {
+					out.add(new DefaultTypedTuple<>(entry.getKey(), entry.getValue()));
+				}
+			}
+			return out;
+		}).when(zset).rangeByScoreWithScores(anyString(), anyDouble(), anyDouble(), anyLong(), anyLong());
 	}
 
 	/**

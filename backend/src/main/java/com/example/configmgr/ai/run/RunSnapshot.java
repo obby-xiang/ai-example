@@ -97,7 +97,7 @@ public class RunSnapshot {
     private String clientRequestId;
 
     /**
-     * 本轮归属的租户（首轮创建时从 {@code RequestContextUtils} 固定）。
+     * 本轮归属的租户（首轮创建时从 {@code RequestContextUtils} 固定；{@code null} 表示记录缺失身份）。
      *
      * <p><b>只读不重算</b>：续跑/恢复/跨实例接管都发生在原请求结束之后，身份只能从这条记录读回，
      * 不得按当前线程上下文"重新判定归属"（那会让接管方以自己的身份改写别人的轮次）。
@@ -105,17 +105,17 @@ public class RunSnapshot {
     @JsonProperty("tenantId")
     @JsonFormat(shape = JsonFormat.Shape.STRING)
     @ToString.Include
-    private long tenantId;
+    private Long tenantId;
 
     /**
-     * 本轮归属的用户（任意 long 值均有效，含 0 与负数）。
+     * 本轮归属的用户（任意 long 值均有效，含 0 与负数；{@code null} 表示记录缺失身份）。
      *
      * <p>与 {@link #tenantId} 同源同寿：创建时一起固定，续跑只读。
      */
     @JsonProperty("userId")
     @JsonFormat(shape = JsonFormat.Shape.STRING)
     @ToString.Include
-    private long userId;
+    private Long userId;
 
     /**
      * 本轮的唯一权威语言（只允许 {@code ZH}/{@code EN}）。
@@ -529,8 +529,8 @@ public class RunSnapshot {
         out.put("runId", this.runId);
         out.put("sessionId", this.sessionId);
         // 身份归属
-        out.put("tenantId", Long.toString(this.tenantId));
-        out.put("userId", Long.toString(this.userId));
+        out.put("tenantId", this.tenantId == null ? null : Long.toString(this.tenantId));
+        out.put("userId", this.userId == null ? null : Long.toString(this.userId));
         out.put("status", this.status);
         out.put("round", this.round);
         out.put("attempts", this.attempts);

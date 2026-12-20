@@ -698,7 +698,11 @@ public class InMemoryRunStore extends RunStore {
 	@Override
 	public RunSnapshot get(String runId, long tenantId, long userId) {
 		RunSnapshot snapshot = this.runs.get(runId);
-		if (snapshot == null || snapshot.getTenantId() != tenantId || snapshot.getUserId() != userId) {
+		if (snapshot == null
+				|| !com.example.configmgr.ai.tenant.RunContextScope.isUsable(snapshot.getTenantId(),
+						snapshot.getUserId())
+				|| !java.util.Objects.equals(snapshot.getTenantId(), tenantId)
+				|| !java.util.Objects.equals(snapshot.getUserId(), userId)) {
 			return null;
 		}
 		return snapshot;
@@ -742,7 +746,11 @@ public class InMemoryRunStore extends RunStore {
 	@Override
 	public void deleteRun(String runId, long tenantId, long userId) {
 		RunSnapshot snapshot = this.runs.get(runId);
-		if (snapshot != null && (snapshot.getTenantId() != tenantId || snapshot.getUserId() != userId)) {
+		if (snapshot != null
+				&& (!com.example.configmgr.ai.tenant.RunContextScope.isUsable(snapshot.getTenantId(),
+						snapshot.getUserId())
+						|| !java.util.Objects.equals(snapshot.getTenantId(), tenantId)
+						|| !java.util.Objects.equals(snapshot.getUserId(), userId))) {
 			throw new IllegalStateException("拒绝以身份 " + tenantId + "/" + userId + " 删除不属于它的轮次 runId="
 					+ runId + "（记录归属=" + snapshot.getTenantId() + "/" + snapshot.getUserId() + "）");
 		}
@@ -812,9 +820,9 @@ public class InMemoryRunStore extends RunStore {
 		long zombieAgeMs = new AiProperties().getResume().getZombieAge().toMillis();
 		List<RecoveryCandidate> due = new ArrayList<>();
 		for (RunSnapshot snapshot : this.runs.values()) {
-			long tenantId = snapshot.getTenantId();
-			long userId = snapshot.getUserId();
-			if (!com.example.configmgr.ai.tenant.TenantKeyScope.hasIdentity(tenantId, userId)) {
+			Long tenantId = snapshot.getTenantId();
+			Long userId = snapshot.getUserId();
+			if (!com.example.configmgr.ai.tenant.RunContextScope.isUsable(tenantId, userId)) {
 				continue;
 			}
 			if (current != null && (current.tenantId() != tenantId || current.userId() != userId)) {
@@ -827,8 +835,8 @@ public class InMemoryRunStore extends RunStore {
 			if (dueAtMs > nowMs) {
 				continue;
 			}
-			String member = com.example.configmgr.ai.tenant.RunKeyScope.indexMember(tenantId, userId,
-					snapshot.getRunId());
+			String member = current == null ? com.example.configmgr.ai.tenant.RunKeyScope.indexMember(tenantId,
+					userId, snapshot.getRunId()) : snapshot.getRunId();
 			// 游标模式只续接“同 dueAt 且 member 更大”的下一条；不得顺带返回更高 score，
 			// 否则每页都会把后续 score 的候选提前带出（分页重复/跳页）。
 			if (afterMember != null && (dueAtMs != afterDueAtMs || member.compareTo(afterMember) <= 0)) {
@@ -836,11 +844,10 @@ public class InMemoryRunStore extends RunStore {
 			}
 			due.add(new RecoveryCandidate(
 					new com.example.configmgr.ai.tenant.RunKeyScope.IndexRef(tenantId, userId, snapshot.getRunId()),
-					dueAtMs));
+					dueAtMs, member));
 		}
 		due.sort(java.util.Comparator.comparingLong(RecoveryCandidate::dueAtMs)
-			.thenComparing(candidate -> com.example.configmgr.ai.tenant.RunKeyScope.indexMember(
-					candidate.ref().tenantId(), candidate.ref().userId(), candidate.ref().runId())));
+			.thenComparing(RecoveryCandidate::recoveryMember));
 		return due.size() > limit ? new ArrayList<>(due.subList(0, limit)) : due;
 	}
 

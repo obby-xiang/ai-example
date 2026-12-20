@@ -28,7 +28,6 @@ import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SseChatEmitter;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
 import com.example.configmgr.ai.tenant.LocalRunKey;
-import com.example.configmgr.ai.tenant.RequestContext;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.RunContextScope;
 import com.example.configmgr.ai.tenant.TenantUser;
@@ -3522,9 +3521,8 @@ public class ConfirmGate {
 
     private void runDispatchWorker(String runId, RetryCycle cycle, RunSnapshot snapshot, LeaseService.Lease lease,
                                    boolean fresh, AtomicBoolean dispatchInFlight) {
-        TenantUser identity = snapshot == null ? new TenantUser(0L, 0L)
-                : new TenantUser(snapshot.getTenantId(), snapshot.getUserId());
-        String language = snapshot == null ? RequestContext.DEFAULT_LANGUAGE : snapshot.getLanguage();
+        TenantUser identity = new TenantUser(snapshot.getTenantId(), snapshot.getUserId());
+        String language = snapshot.getLanguage();
         try (RunContextScope.Scope ignored = RunContextScope.open(identity, language)) {
             if (!isCycleOwner(cycle, RetryOwner.DISPATCH)) {
                 if (log.isDebugEnabled()) {

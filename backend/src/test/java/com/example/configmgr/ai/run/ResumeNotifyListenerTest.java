@@ -1,9 +1,13 @@
 package com.example.configmgr.ai.run;
 
+import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.recovery.RecoveryChain;
+import com.example.configmgr.ai.recovery.TestRecoveryWorkQueue;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.RunContextScope;
 import com.example.configmgr.ai.tenant.TenantUser;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -24,6 +28,7 @@ import java.util.function.Consumer;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class ResumeNotifyListenerTest {
 
@@ -219,6 +224,44 @@ class ResumeNotifyListenerTest {
         assertThat(scheduled.activeRegistrations()).as("TTL 到期不再 HELD 即清理").isZero();
         assertThat(this.bus.activeSubscriptions(IDENTITY, RUN_ID)).isZero();
         assertThat(scheduler.scheduled).as("清理后不再排复核").isEmpty();
+        scheduled.shutdown();
+    }
+
+    @Test
+    void notifyChainWithoutIdentityIsRejectedBeforeListenerRegistration() throws Exception {
+        String json = RecoveryChain.notifyVerify(1L, 101L, RUN_ID, OWNER, 7L,
+                System.currentTimeMillis() + 30_000L, 0, 0, false).toJson();
+        ObjectNode node = (ObjectNode) AiJsonUtils.OBJECT_MAPPER.readTree(json);
+        ((ObjectNode) node.get("notifyState")).remove("tenantId");
+        ((ObjectNode) node.get("notifyState")).remove("userId");
+
+        assertThatThrownBy(() -> RecoveryChain.fromJson(node.toString()))
+            .as("缺身份 notifyState 必须在解码阶段失败，不进入订阅/续跑路径")
+            .isInstanceOf(Exception.class);
+        assertThat(this.listener.activeRegistrations()).isZero();
+        assertThat(this.bus.subscribeCalls).hasValue(0);
+        assertThat(this.trigger.calls).isEmpty();
+    }
+
+    @Test
+    void explicitZeroAndNegativeNotifyStateIsHandledAndPreserved() {
+        TenantUser identity = new TenantUser(0L, -7L);
+        ManualScheduler scheduler = new ManualScheduler();
+        ResumeNotifyListener scheduled = new ResumeNotifyListener(this.bus, this.truth, this.trigger);
+        TestRecoveryWorkQueue queue = queueFor(scheduler);
+        scheduled.setRecoveryWorkQueueForTest(queue);
+        long dueAtMs = System.currentTimeMillis();
+        RecoveryChain chain = RecoveryChain.notifyVerify(0L, -7L, RUN_ID, OWNER, 9L, dueAtMs, 0, 0, false);
+
+        assertThat(queue.offer(identity, RUN_ID, chain).isAccepted()).isTrue();
+        scheduler.runNext();
+
+        assertThat(this.bus.activeSubscriptions(identity, RUN_ID)).isEqualTo(1);
+        assertThat(this.truth.calls).containsExactly("lease:0:" + RUN_ID + ":" + OWNER + ":9");
+        assertThat(this.truth.scopeSeen).isNotEmpty().allMatch(identity::equals);
+        assertThat(this.trigger.calls).isEmpty();
+        assertThat(scheduler.scheduled).as("HELD 后保留下一拍有界复核").hasSize(1);
+        assertThat(RequestContextUtils.currentOrNull()).as("作用域关闭后不得残留身份").isNull();
         scheduled.shutdown();
     }
 

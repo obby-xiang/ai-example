@@ -24,6 +24,9 @@ import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
+import org.springframework.ai.tool.ToolCallback;
+import org.springframework.ai.tool.annotation.Tool;
+import org.springframework.ai.tool.method.MethodToolCallbackProvider;
 
 import java.util.List;
 import java.util.Map;
@@ -116,6 +119,52 @@ class SpToolCallingManagerIdentityTest {
 			.isEqualTo(new TenantUser(9001L, 7L));
 		assertThat(this.executedOnThread.get()).as("工具桩体应跑在独立超时执行器线程上")
 			.startsWith("ai-tool-timeout-");
+	}
+
+	@Test
+	void toolWithoutSnapshotOrEnvelopeRunsWithDeniedIdentityInsteadOfZeroIdentity() {
+		AtomicReference<TenantUser> probeIdentity = new AtomicReference<>();
+		ReadProbeTool tool = new ReadProbeTool(probeIdentity);
+		when(this.toolRegistry.channelOf("read_probe")).thenReturn(ToolMeta.Channel.BACKEND);
+		when(this.toolRegistry.riskOf("read_probe")).thenReturn(ToolMeta.RiskLevel.READ);
+		when(this.toolRegistry.categoryOf("read_probe")).thenReturn(ToolMeta.Category.J);
+		when(this.toolRegistry.isContextMatched(anyString(), any(AiContext.class))).thenReturn(true);
+		List<ToolCallback> callbacks = List.of(MethodToolCallbackProvider.builder()
+			.toolObjects(tool)
+			.build()
+			.getToolCallbacks());
+		ToolCallingChatOptions options = ToolCallingChatOptions.builder()
+			.toolCallbacks(callbacks)
+			.toolContext(Map.of("runId", RUN_ID))
+			.build();
+		Prompt prompt = new Prompt(List.of(new UserMessage("探测")), options);
+
+		try (RequestContextUtils.SafeCloseable outer = RequestContextUtils.useContext(9002L, 8L)) {
+			this.manager.executeToolCalls(prompt, response(call("c-probe", "read_probe", "{}")));
+			assertThat(RequestContextUtils.currentOrNull()).as("作用域关闭后恢复调用者身份")
+				.isEqualTo(new TenantUser(9002L, 8L));
+		}
+
+		assertThat(probeIdentity.get())
+			.as("无快照/信封时必须以显式无身份执行，不得伪造 0/0，也不得沿用线程残留身份")
+			.isNull();
+	}
+
+	/** 无快照/信封时仍允许执行的 READ+BACKEND 工具桩。 */
+	public static final class ReadProbeTool {
+
+		private final AtomicReference<TenantUser> observed;
+
+		public ReadProbeTool(AtomicReference<TenantUser> observed) {
+			this.observed = observed;
+		}
+
+		@Tool(name = "read_probe", description = "record execution identity")
+		public String probe() {
+			this.observed.set(RequestContextUtils.currentOrNull());
+			return "ok";
+		}
+
 	}
 
 	private static Prompt prompt() {

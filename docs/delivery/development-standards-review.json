@@ -833,6 +833,102 @@
           "reason": "逐 hunk 检查暂存 4 文件 40 hunk：git apply --cached --check 与 git apply --cached EXIT 0，暂存 diff sha256 与冻结 EXCEL-MISSING-UPLOAD-DIFF.patch 一致 e0a09209...，4 个暂存 blob 与施工 worktree 4/4 匹配，git diff --cached --check EXIT 0，无 foreign hunk 及后端/AI 文件；DeepSeek 审查 APPROVED、K3.1 Pro EXCEL-MISSING-UPLOAD-K31-CODE-REVIEW-2 APPROVED 0/0/0；日志实跑 RED 25 failed/29 passed、Round1 RED 4 failed/56 passed、Round2 RED 3 failed/60 passed，最终 excel-editor 63/63、关联三文件 9/9、2/2、9/9、vue-tsc EXIT 0、定向 ESLint EXIT 0、build EXIT 0（36.61s）；记录形成时提交后干净 git archive HEAD 回归尚未执行、不写成通过，全量测试/真实浏览器/服务重启/后端与 AI 为 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:904bf7ea4e61961edd1a1da94afaeca7a38a40cec1a506eea576977a370dd595",
+      "status": "reviewed",
+      "reason": "后端身份批次提交门禁（执行者 agent-1738 / DeepSeek/deepseek-flash）：先按唯一命令自证身份并核对主仓 main HEAD 01b6e41b16771f45fc481e11b9a14efa11bb8ade、index 暂存 0 行、主仓工作区既有 255 行无关脏改动未触碰后，确认施工 worktree 的干净 diff 与冻结 IMPLEMENTATION-DIFF.patch 逐字节一致（sha256 7d76bba708838cc5ad7d833494af01144399109e4ef9f20e28521a0c39262e71，29 文件含 RecoveryChainIdentityTest 与 ResumeServiceDiscoveryErrorClassificationTest 2 个新增测试），使用 git apply --cached --check 与 git apply --cached 精确应用冻结补丁（均 EXIT 0），只改主仓 index、不改主仓工作区，不用 git add -A；暂存 29 文件（136 hunk，1423 insertions / 144 deletions；其中 9 个生产文件 66 hunk），29 个暂存 blob 与施工 worktree git hash-object 29/29 匹配，git diff --cached --check EXIT 0，暂存 diff 与冻结 patch 的 git patch-id --stable 均为 3851009f3b640707560246331875ba1f75d9c1eb，无 foreign hunk、无前端或 Excel 文件。v4 covered 仅 9 个非测试生产文件（ConfirmGate 2 hunk、SpToolCallingManager 5 hunk、ToolExecutionEnvelope 7 hunk、RecoveryChain 2 hunk、ResumeService 12 hunk、RunSnapshot 5 hunk、RunStore 21 hunk、StartupResumeRunner 9 hunk、RunContextScope 3 hunk），20 个测试文件按 v4 排除，ledger 自身排除；当前 ledger 日期 2026-12-20（archiveIndex 33 条最新 2026-12-19 count 27，当前已有 6 条同日期记录），本批仅向当前 reviews 末尾追加第 7 条新指纹记录，既有 reviews/archiveIndex/归档字节未改，当前日期不变无需新增日期归档，新指纹未在父逻辑历史出现。功能逻辑变化清单：只有 null 表示无身份，显式 0/负数/任意 long 有效；ToolExecutionEnvelope/RunContextScope/Snapshot 身份改 Long 且 null 拒绝或失败关闭，SpToolCallingManager 无快照/可信信封改 denied 清除残留身份，ConfirmGate/ResumeService 删除 null→0/0 与默认语言分支；RunStore.readSnapshot 对合法 JSON null 按损坏值抛 IllegalStateException、缺身份对象 WARN 返回 null，写侧缺身份拒绝且不拆箱，删除 repair 0:0 回退与无生产调用两参 renewSessionRunsIndex，prune 逐成员异常隔离；RecoveryCandidate 保存 Redis tuple 原始 recoveryMember 与 score，ResumeService 逐条隔离并产出带原始 member/dueAtMs 的 SNAPSHOT_MISSING/SNAPSHOT_INVALID/READ_FAILED 跳过项（先识别 AiStateUnavailableException/非 IllegalStateException 为 READ_FAILED），StartupResumeRunner identityField 精确解析、IDENTITY_INVALID/DISCOVERY_ERROR 逐条跳过无副作用、cursorOfLast 只读原始 recoveryMember 且缺失记 ERROR 不重建，ownedItems 对精确 0:0 调用者排除所有带 discoveryError 的报告项并保留正常 0/0 与其他身份路径；RecoveryChain.NotifyVerifyState 改 Long 并拒绝 null 使缺字段进入既有 invalid-chain 丢弃路径。独立审查：DEEPSEEK-REVIEW-3（agent-296 / DeepSeek/deepseek-flash）APPROVED，K31-CODE-REVIEW-2（agent-2016 / K3.1 Pro）APPROVED，Critical/Important/Minor 0，功能逻辑变化清单批准。真实证据：identity-default-audit/logs 保存各轮 RED、interim、GREEN、regression、baseline 及 JSON null/NPE、异常分类、0:0 discoveryError 切片等专项日志；back worktree 实际 Maven 编译/测试编译 BUILD SUCCESS、Checkstyle 0 violations、PMD BUILD SUCCESS，并逐类运行直接测试类；4 个既有失败在干净 HEAD archive 副本逐类复现并有 baseline 日志，SpToolCallingManagerIdentityTest 旧线程名失败在改动前后日志同现，均未写全绿。IDEA Reformat Code 实际范围：本轮提交门禁不修改已通过独立审查的冻结代码，9 个生产文件未重新执行 IDEA Reformat Code（NOT_RUN），未执行 IDEA Inspect Code；9 个生产文件保持冻结 diff 既有格式，真实 javac 编译、Checkstyle 与 PMD 已覆盖。提交后干净 git archive HEAD 临时副本的 compile/test-compile/checkstyle/pmd 与直接测试类回归在该记录形成时尚未执行、不写成通过，将在提交后执行并写入 identity-default-audit/COMMIT.md、REGRESSION.md、commit-logs 与 regression-logs；全量后端测试、真实模型/浏览器 E2E、服务启动或重启、Redis Cluster/受控滚动为 NOT_RUN。",
+      "reviewedAt": "2026-12-20T19:22:00+08:00",
+      "reviewer": "agent-1738 / DeepSeek/deepseek-flash（提交门禁执行者；独立 DeepSeek 审查 agent-296 DEEPSEEK-REVIEW-3 APPROVED；独立 K3.1 Pro 终审 agent-2016 K31-CODE-REVIEW-2 APPROVED，Critical/Important/Minor 0）",
+      "specChanges": [
+        {
+          "change": "身份缺失语义统一为仅 null 表示缺失，显式 0、负数及其他 long 值有效：ToolExecutionEnvelope、RunSnapshot、RecoveryChain.NotifyVerifyState 身份字段改为 Long，构造器/精确整数解析拒绝 null、缺字段、非整数、溢出与非法字符串；RunContextScope.isUsable(Long,Long) 只判非 null；SpToolCallingManager 无快照且无匹配可信信封时使用 denied 作用域清除残留身份；ConfirmGate.runDispatchWorker 与 ResumeService.withRunIdentity 删除 null 到 0/0 及默认语言分支。",
+          "reason": "同步执行与持久化边界不得把无身份默认成 0/0 或截断数值，只有 null 表示缺失才能隔离无身份与显式 0/负数。",
+          "impact": "正常记录身份（含显式 0、负数、正数）的协议 JSON、快照读写、工具执行、续跑与派发路径保持原有语义；无快照且无可信身份的工具执行改用显式无身份作用域；缺身份信封、快照、写入和 notify 链失败关闭。"
+        },
+        {
+          "change": "持久化与后台恢复逐条隔离并保留原始 member：RunStore.readSnapshot 对合法 JSON null 抛 IllegalStateException、缺身份 JSON 对象记 WARN 返回 null；recordIdentityOf/openSnapshotWriteScope 对缺身份失败关闭且不拆箱；deleteRunKeys 直接使用删除身份并删除 0:0 repair 回退与两参 renewSessionRunsIndex；RecoveryCandidate 增加原始 recoveryMember（直接取 tuple.getValue()）并保存原始 score；pruneRecoveryMembers 逐成员异常隔离记 WARN 继续；ResumeService.appendDiscovered 逐候选隔离并生成携带原始 recoveryMember/dueAtMs 的 SNAPSHOT_MISSING/SNAPSHOT_INVALID/READ_FAILED 跳过项，先识别 AiStateUnavailableException 与非 IllegalStateException 为 READ_FAILED；StartupResumeRunner identityField 精确解析 Long、IDENTITY_INVALID/DISCOVERY_ERROR 逐条跳过且无副作用、cursorOfLast 只读原始 recoveryMember 缺失记 ERROR 不重建、ownedItems 对精确 0:0 调用者排除带 discoveryError 报告项并保留正常 0/0 与其他身份路径。",
+          "reason": "一条损坏快照、缺身份记录或读取异常不得默认成 0/0 或中止整批；游标必须逐字使用 Redis 原始 member 才能越过非规范同分成员并防止错误归属冒充 0:0 报告项。",
+          "impact": "正常到期候选、显式 0/负数身份、正常 0/0 报告项、其他身份切片、恢复扫描分类与游标推进行为保持；异常分类和跳过项增加 discoveryError 可观测字段；缺身份快照读取为 null 并 WARN，JSON 字面量 null 仍按损坏值抛 IllegalStateException。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java",
+          "status": "checked",
+          "reason": "2 个 hunk：删除 runDispatchWorker 中 snapshot 为 null 时 new TenantUser(0L,0L) 与 RequestContext.DEFAULT_LANGUAGE 默认分支，直接使用上游已保证非空的快照身份与语言；同时移除不再使用的 RequestContext import。正常派发身份、语言作用域、租约释放与重试路径不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "5 个 hunk：无快照且无匹配可用信封时由 open(0L,0L) 改为 RunContextScope.denied() 并抽取 executionRecordScope 保持方法不超过 50 行；含缺失身份的快照记 WARN 后按无快照失败关闭；readRecordSnapshot 先用 Long 原值经 isUsable 判空再拆箱读取；相关注释同步为 null 缺失语义。正常快照/信封身份作用域、READ+BACKEND 无快照执行结构保持不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolExecutionEnvelope.java",
+          "status": "checked",
+          "reason": "7 个 hunk：tenantId/userId 由 primitive long 改为 Long 并在紧凑构造器拒绝 null；fromSnapshot 在快照缺身份时记 WARN 返回 null 不造无主信封；fromMap 身份字段改用 JsonValues.longValueExact 精确解析，缺失/null/非整数/溢出/非法字符串返回 null，显式 0 与负数保留，非身份字段 longOrZero/longOrNull 规则、语言校验与 toSnapshot 行为不变；Javadoc 同步。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/recovery/RecoveryChain.java",
+          "status": "checked",
+          "reason": "2 个 hunk：NotifyVerifyState 的 tenantId/userId 由 long 改为 Long 并增加紧凑构造器拒绝 null，使 Jackson 缺字段或显式 null 反序列化抛错并进入 RecoveryWorkStore.decodeClaimedChain 既有 catch invalid-chain 丢弃路径；显式 0/负数通过 notifyVerify 装箱保持有效，链类型与校验逻辑未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeService.java",
+          "status": "checked",
+          "reason": "12 个 hunk：withRunIdentity 删除 snapshot==null 时 open(0L,0L) 分支；listRunsForRecoveryAfter/discoverRecoveryRuns 将候选原始 recoveryMember 与 dueAtMs 传入 appendDiscovered；recoveryRun 正常项写入原始 recoveryMember；appendDiscovered 增加每候选 RuntimeException 边界并产出带 runId/tenantId/userId/dueAtMs/原始 recoveryMember/discoveryError 的跳过项，discoveryFailureCode 先识别 AiStateUnavailableException 与非 IllegalStateException 为 READ_FAILED 再将其余 IllegalStateException 归为 SNAPSHOT_INVALID，缺失快照为 SNAPSHOT_MISSING；普通列表模式不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunSnapshot.java",
+          "status": "checked",
+          "reason": "5 个 hunk：tenantId/userId 字段由 long 改为 Long 并保留 JsonProperty/JsonFormat(STRING)/ToString.Include；asMap 对 null 输出 null 避免 Long.toString(null) NPE；字段 Javadoc 标明 null 表示缺失身份，显式 0/负数在 JSON 与 asMap 中保持原值。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java",
+          "status": "checked",
+          "reason": "21 个 hunk：readSnapshot 对合法 JSON 字面量 null 在访问身份前按损坏值抛 IllegalStateException，对缺身份 JSON 对象记 WARN 返回 null，再做其余校验/归属复核/拆箱；recordIdentityOf 缺身份返回 null，openSnapshotWriteScope 用空值安全错误消息失败关闭；deleteRunKeys 与索引清理直接使用非空删除身份并删除 repair 0:0 与身份为 null 分支，删除无生产调用两参 renewSessionRunsIndex；isActiveRunTouched 对缺身份快照记 WARN 返回 false；RecoveryCandidate 增加 recoveryMember 且三个候选构造入口直接保存 tuple.getValue() 原始字符串与原始 score；pruneRecoveryMembers 拆出 pruneRecoveryMember 逐成员 catch RuntimeException 记 WARN 并继续。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/StartupResumeRunner.java",
+          "status": "checked",
+          "reason": "9 个 hunk：identityField 改返回 Long 并用 JsonValues.longValueExact 精确解析；processPipelineCandidate 对缺失/非法身份追加 IDENTITY_INVALID skipped 后返回，对 discoveryError 候选追加 DISCOVERY_ERROR skipped 且不进入租约/订阅/offer/expired/resume 副作用，显式 0/负数继续；cursorOfLast 只读取候选项携带的 raw recoveryMember，缺失/空白记 ERROR 并返回 null 不重建；ownedItems 经 identityField 判等并新增 isZeroCallerDiscoveryError 仅对精确 0:0 调用者排除带 discoveryError 的报告项，正常 0/0 与其他身份路径保留；asLong 仅继续用于 dueAtMs/updatedAtMs/activeAtMs 等非身份字段。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tenant/RunContextScope.java",
+          "status": "checked",
+          "reason": "3 个 hunk：isUsable(long,long) 恒 true 改为 isUsable(Long,Long) 仅判两个值非 null；类注释同步为任意 long 含 0/负数有效且只有 null 表示缺失；open/denied/嵌套还原与语言行为保持不变。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "本批未新增或升级任何依赖；身份精确整数解析复用项目现有 JsonValues.longValueExact，判空与文本处理复用 RunContextScope.isUsable、StringUtils/ObjectUtils，数组/集合/Map 未新增手写通用工具；日志文案固定、参数化符合现有 SLF4J 用法，未引入第二套 mapper 或公共工具库。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "9 个生产文件使用 Long 可空字段与显式 null 判空，避免自动拆箱 NPE；执行/清理/发现方法在改动后均不超过 50 行（SpToolCallingManager 抽取 executionRecordScope、RunStore 拆出 pruneRecoveryMember），RunStore 清理与候选代码圈复杂度通过 PMD；新增布尔辅助 isZeroCallerDiscoveryError 以 is 前缀命名，保留既有 Lombok 与 record 用法，未新增 Jackson mapper 或禁止的 null 注解；Checkstyle 0 violations、PMD BUILD SUCCESS、真实 javac 编译通过。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "新增异常边界均为 catch RuntimeException 后记录 WARN 并保留 Throwable 与 candidate/member/runId/dueAtMs 上下文（ResumeService.appendDiscovered、RunStore.pruneRecoveryMember、RunStore.isActiveRunTouched），cursorOfLast 缺原始 member 记录 ERROR 并保留 runId/dueAtMs，ToolExecutionEnvelope/RunStore 缺身份记录 WARN；无空 catch、无吞错伪造成功、无原始 Prompt/响应体或敏感信息打印，日志参数化且未新增限流或异步掩盖。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批只修改后端身份识别、快照读写、工具信封、恢复候选与恢复队列链路，不修改前端页面、i18n 资源键、用户可见文案、卡片、按钮或 ToC 交互流程；未新增技术话术或重复确认。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "只修改现有 Redis 快照/恢复索引读取与写侧身份边界：候选原始 member 与 score 直接来自 ZSET tuple，缺身份快照读取返回 null 且写侧失败关闭，prune 逐成员隔离，恢复发现逐候选跳过并保留原始游标；未新增键、TTL、Lua 脚本、DB 访问、线程池、锁或跨槽操作，Redis Cluster 同槽键形与现有生命周期/TTL 规则保持不变，恢复报告切片仅按既有身份边界加 0:0 discoveryError 排除。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批未修改 UTF-8 解码、SSE/JSON 帧解析、代理对或字素簇截断、分页与 Excel 工作表名逻辑；恢复游标直接按原始 Redis member 字符串比较与透传，不做截断、转码或自然语言意图匹配。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 核对冻结 IMPLEMENTATION-DIFF.patch 与主仓暂存区 29 文件 136 hunk：git apply --cached --check 与 git apply --cached EXIT 0，29 个暂存 blob 与施工 worktree 29/29 hash-object 匹配，git diff --cached --check EXIT 0，暂存 diff 与冻结 patch 的 git patch-id --stable 均为 3851009f... 无 foreign hunk、无前端/Excel 文件；v4 covered 仅 9 个生产文件，20 个测试文件排除，新指纹未在父逻辑历史出现且当前日期 2026-12-20 无需新归档；独立 DEEPSEEK-REVIEW-3 APPROVED 与 K31-CODE-REVIEW-2 APPROVED 0/0/0；identity-default-audit/logs 保存各轮 RED/GREEN/regression/baseline 日志，back worktree 真实 Maven compile/test-compile BUILD SUCCESS、Checkstyle 0 violations、PMD BUILD SUCCESS 并逐类直接测试，4 项既有失败有 HEAD 干净 archive 基线日志；IDEA Reformat Code 在 9 个生产文件上 NOT_RUN（不修改冻结已审代码），未做 IDEA Inspect Code；提交后 git archive HEAD 干净副本回归在本记录形成时尚未执行、不写成通过，全量测试、真实模型/浏览器 E2E、服务启动/重启、Redis Cluster 与受控滚动为 NOT_RUN。"
+        }
+      }
     }
   ]
 }

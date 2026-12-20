@@ -2,6 +2,8 @@ package com.example.configmgr.ai.gate;
 
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.tenant.RequestContext;
+import com.example.configmgr.ai.tenant.RunContextScope;
+import com.example.configmgr.common.jackson.JsonValues;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -47,8 +49,8 @@ import java.util.Objects;
 @Slf4j
 public record ToolExecutionEnvelope(@JsonProperty("runId") String runId,
                                     @JsonProperty("sessionId") String sessionId,
-                                    @JsonProperty("tenantId") @JsonFormat(shape = JsonFormat.Shape.STRING) long tenantId,
-                                    @JsonProperty("userId") @JsonFormat(shape = JsonFormat.Shape.STRING) long userId,
+                                    @JsonProperty("tenantId") @JsonFormat(shape = JsonFormat.Shape.STRING) Long tenantId,
+                                    @JsonProperty("userId") @JsonFormat(shape = JsonFormat.Shape.STRING) Long userId,
                                     @JsonProperty("providerId") @JsonFormat(shape = JsonFormat.Shape.STRING) Long providerId,
                                     @JsonProperty("modelId") String modelId,
                                     @JsonProperty("context") @JsonInclude(JsonInclude.Include.NON_EMPTY) Map<String, Object> context,
@@ -72,6 +74,9 @@ public record ToolExecutionEnvelope(@JsonProperty("runId") String runId,
     public ToolExecutionEnvelope {
         context = copyOf(context);
         requestExtraBody = copyOf(requestExtraBody);
+        if (tenantId == null || userId == null) {
+            throw new IllegalArgumentException("Execution envelope requires non-null tenantId and userId");
+        }
         if (!isCanonicalLanguage(language)) {
             throw new IllegalArgumentException("Execution envelope language must be exactly ZH or EN");
         }
@@ -82,11 +87,16 @@ public record ToolExecutionEnvelope(@JsonProperty("runId") String runId,
      *
      * <p>语言只拷贝快照记录语言，不读取当前线程上下文。
      *
-     * @param snapshot 本轮快照（{@code null} 或 runId 为空 ⇒ 返回 {@code null}，不造无主信封）
+     * @param snapshot 本轮快照（{@code null}、runId 为空或记录身份缺失 ⇒ 返回 {@code null}，不造无主信封）
      * @param seqFloor 本写出器已处置到的最大业务 seq（{@code null} = 未知，归一为 0）
      */
     public static ToolExecutionEnvelope fromSnapshot(RunSnapshot snapshot, Long seqFloor) {
         if (snapshot == null || StringUtils.isBlank(snapshot.getRunId())) {
+            return null;
+        }
+        if (!RunContextScope.isUsable(snapshot.getTenantId(), snapshot.getUserId())) {
+            log.warn("Refusing to build execution envelope from snapshot without record identity runId={}",
+                    snapshot.getRunId());
             return null;
         }
         return new ToolExecutionEnvelope(snapshot.getRunId(), snapshot.getSessionId(), snapshot.getTenantId(),
@@ -101,8 +111,8 @@ public record ToolExecutionEnvelope(@JsonProperty("runId") String runId,
      * 从 {@code toolContext} 读取信封（<b>执行点读取口</b>）。
      *
      * <p>承载形态兼容两种：本类实例（生产写入方的形态）或同名键的 Map（跨进程/序列化转手的形态）。
-     * 任何缺字段/类型不可解析 ⇒ 返回 {@code null}（调用方按"不可恢复"失败关闭），
-     * <b>绝不抛异常</b> —— 一个坏信封不能把整轮工具执行打断。
+     * 任何缺字段/类型不可解析（含身份字段缺失、非整数、溢出或非法字符串）⇒ 返回 {@code null}
+     * （调用方按"不可恢复"失败关闭），<b>绝不抛异常</b> —— 一个坏信封不能把整轮工具执行打断。
      *
      * <p>{@code requestExtraBodyPresent} 与 {@code language} 是当前协议的<b>必需字段</b>：
      * Map 形态 {@code requestExtraBodyPresent} 缺失或类型不符，或 {@code language} 缺失、非字符串、
@@ -139,8 +149,12 @@ public record ToolExecutionEnvelope(@JsonProperty("runId") String runId,
             return null;
         }
         String sessionId = ObjectUtils.toString(map.get("sessionId"), (String) null);
-        long tenantId = longOrZero(map.get("tenantId"));
-        long userId = longOrZero(map.get("userId"));
+        Long tenantId = JsonValues.longValueExact(map.get("tenantId"));
+        Long userId = JsonValues.longValueExact(map.get("userId"));
+        if (tenantId == null || userId == null) {
+            log.warn("Rejecting execution envelope with missing or non-integer record identity runId={}", runId);
+            return null;
+        }
         Long providerId = longOrNull(map.get("providerId"));
         String modelId = ObjectUtils.toString(map.get("modelId"), (String) null);
         Map<String, Object> context = copyOf(asMap(map.get("context")));

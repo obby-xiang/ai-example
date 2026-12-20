@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.recovery;
 
 import ch.qos.logback.classic.Level;
+import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.run.FakeRenewScheduler;
 import com.example.configmgr.ai.run.LeaseService;
@@ -9,6 +10,7 @@ import com.example.configmgr.ai.tenant.RunKeyScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.common.AiStateUnavailableException;
 import com.example.configmgr.common.TestLogCapture;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -1284,6 +1286,70 @@ class RecoveryWorkQueueRedisIntegrationTest {
         queue.scanOnce();
         assertThat(handled.get()).isZero();
         assertThat(this.redis.hasKey(payloadKey)).isFalse();
+    }
+
+    @Test
+    void notifyChainMissingIdentityIsDiscardedWhileValidChainsContinue() throws Exception {
+        TenantUser identity = nextIdentity();
+        long now = System.currentTimeMillis();
+        RedisRecoveryWorkQueue queue = queue(identity, Runnable::run, null, null,
+                new RunStore(this.redis, this.properties));
+        AtomicInteger parkHandled = new AtomicInteger();
+        AtomicInteger notifyHandled = new AtomicInteger();
+        queue.registerHandler(RecoveryChainType.PARK_EXPIRY, context -> {
+            parkHandled.incrementAndGet();
+            context.complete();
+        });
+        queue.registerHandler(RecoveryChainType.NOTIFY_VERIFY, context -> {
+            notifyHandled.incrementAndGet();
+            context.complete();
+        });
+        String runId = runId("missing-notify-identity");
+        assertThat(queue.offer(identity, runId, park("call-valid", now - 100, 0)).isAccepted()).isTrue();
+        String notifyKey = RecoveryChain.notifyChainKey("inst-x", 7L);
+        RecoveryChain validNotify = RecoveryChain.notifyVerify(identity.tenantId(), identity.userId(), runId,
+                "inst-x", 7L, now - 100, 0, 0, false);
+        ObjectNode malformed = (ObjectNode) AiJsonUtils.OBJECT_MAPPER.readTree(validNotify.toJson());
+        ((ObjectNode) malformed.get("notifyState")).remove("tenantId");
+        ((ObjectNode) malformed.get("notifyState")).remove("userId");
+        String payloadKey = this.store.payloadKey(identity.tenantId(), identity.userId(), runId);
+        this.redis.opsForHash().put(payloadKey, notifyKey, malformed.toString());
+        this.redis.opsForZSet().add(this.store.dueKey(identity.tenantId(), identity.userId(), runId), notifyKey,
+                (double) (now - 100));
+
+        try (TestLogCapture logs = TestLogCapture.attachTo(RedisRecoveryWorkQueue.class)) {
+            queue.scanOnce();
+
+            assertThat(parkHandled.get()).as("同批有效链必须继续处理").isEqualTo(1);
+            assertThat(notifyHandled.get()).as("缺身份 notifyState 不得进入 handler").isZero();
+            assertThat(logs.messages(Level.ERROR)).anySatisfy(message -> assertThat(message)
+                    .contains("discarded undecodable chain").contains(notifyKey));
+        }
+        assertThat(this.redis.opsForHash().hasKey(payloadKey, notifyKey))
+                .as("缺身份 notify 链必须被丢弃而不残留").isFalse();
+    }
+
+    @Test
+    void explicitZeroAndNegativeNotifyIdentityIsHandledNormally() {
+        TenantUser identity = new TenantUser(0L, -7L);
+        long now = System.currentTimeMillis();
+        RedisRecoveryWorkQueue queue = queue(identity, Runnable::run, null, null,
+                new RunStore(this.redis, this.properties));
+        AtomicReference<RecoveryChain.NotifyVerifyState> seen = new AtomicReference<>();
+        queue.registerHandler(RecoveryChainType.NOTIFY_VERIFY, context -> {
+            seen.set(context.chain().notifyState());
+            context.complete();
+        });
+        String runId = runId("zero-negative-notify");
+        assertThat(queue.offer(identity, runId, RecoveryChain.notifyVerify(0L, -7L, runId, "inst-z", 5L,
+                now - 100, 0, 0, false)).isAccepted()).isTrue();
+
+        queue.scanOnce();
+
+        assertThat(seen.get()).as("显式 0/负数身份 notify 链必须正常处理").isNotNull();
+        assertThat(seen.get().tenantId()).isEqualTo(0L);
+        assertThat(seen.get().userId()).isEqualTo(-7L);
+        assertThat(seen.get().runId()).isEqualTo(runId);
     }
 
     private RedisRecoveryWorkQueue queueWithStore(RecoveryWorkStore customStore, Executor executor,

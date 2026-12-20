@@ -812,7 +812,8 @@ class StartupResumeLanguageDefaultTest {
 
     private static RunStore.RecoveryCandidate recoveryCandidate() {
         return new RunStore.RecoveryCandidate(
-                new RunKeyScope.IndexRef(TENANT_ID, USER_ID, RUN_ID), System.currentTimeMillis());
+                new RunKeyScope.IndexRef(TENANT_ID, USER_ID, RUN_ID), System.currentTimeMillis(),
+                RunKeyScope.indexMember(TENANT_ID, USER_ID, RUN_ID));
     }
 
     private static <T> T runOnPreloadedEnglishThread(CheckedSupplier<T> action) throws Exception {

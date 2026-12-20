@@ -1,8 +1,11 @@
 package com.example.configmgr.ai.run;
 
+import ch.qos.logback.classic.Level;
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.tenant.RequestContext;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.common.AiStateUnavailableException;
+import com.example.configmgr.common.TestLogCapture;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -97,6 +100,18 @@ class RunStoreSnapshotReadTest {
 			.hasMessageContaining(RUN_ID);
 	}
 
+	@Test
+	void jsonLiteralNullSnapshotIsCorruptedStateNotNpe() {
+		RunStore store = new RunStore(this.fake.redis, this.properties);
+		this.fake.strings.put(store.runKey(RUN_ID), "null");
+
+		assertThatThrownBy(() -> store.get(RUN_ID))
+			.as("合法 JSON null 是损坏快照值，必须保持 IllegalStateException 契约，不得 NPE")
+			.isInstanceOf(IllegalStateException.class)
+			.isNotInstanceOf(AiStateUnavailableException.class)
+			.hasMessageContaining(RUN_ID);
+	}
+
 	/** ④ 键不存在仍是 null（分类修复不得把"没有"变成"不可用"）。 */
 	@Test
 	void missingSnapshotIsStillNull() {
@@ -146,6 +161,70 @@ class RunStoreSnapshotReadTest {
 			node.set("language", invalid);
 			assertRejectedLanguage(store, key, node, "invalid language " + invalid);
 		}
+	}
+
+	@Test
+	void missingTenantOrUserIdentityInStoredSnapshotReturnsNullAndWarns() throws Exception {
+		RunStore store = new RunStore(this.fake.redis, this.properties);
+		String key = RunStore.runScopedKey(RunStore.RUN_PREFIX, 0L, 0L, RUN_ID);
+		ObjectNode missingBoth = baseSnapshot();
+		missingBoth.remove("tenantId");
+		missingBoth.remove("userId");
+		missingBoth.put("language", RequestContext.ZH);
+
+		try (TestLogCapture logs = TestLogCapture.attachTo(RunStore.class)) {
+			this.fake.strings.put(key, this.mapper.writeValueAsString(missingBoth));
+			assertThat(store.get(RUN_ID, 0L, 0L)).as("缺 tenantId/userId 的快照不得被当成 0/0 读出")
+				.isNull();
+			assertThat(logs.messages(Level.WARN)).anySatisfy(message -> assertThat(message)
+				.contains("no record identity").contains(RUN_ID));
+
+			ObjectNode missingTenant = baseSnapshot();
+			missingTenant.remove("tenantId");
+			missingTenant.put("language", RequestContext.ZH);
+			this.fake.strings.put(key, this.mapper.writeValueAsString(missingTenant));
+			assertThat(store.get(RUN_ID, 0L, 0L)).as("缺 tenantId 的快照不合格").isNull();
+
+			ObjectNode missingUser = baseSnapshot();
+			missingUser.remove("userId");
+			missingUser.put("language", RequestContext.ZH);
+			this.fake.strings.put(key, this.mapper.writeValueAsString(missingUser));
+			assertThat(store.get(RUN_ID, 0L, 0L)).as("缺 userId 的快照不合格").isNull();
+
+			ObjectNode explicitNull = baseSnapshot();
+			explicitNull.putNull("tenantId");
+			explicitNull.put("language", RequestContext.ZH);
+			this.fake.strings.put(key, this.mapper.writeValueAsString(explicitNull));
+			assertThat(store.get(RUN_ID, 0L, 0L)).as("显式 null tenantId 的快照不合格").isNull();
+		}
+	}
+
+	@Test
+	void explicitZeroAndNegativeIdentitySnapshotsStillReadNormally() throws Exception {
+		RunStore store = new RunStore(this.fake.redis, this.properties);
+		ObjectNode zero = baseSnapshot();
+		zero.put("tenantId", "0");
+		zero.put("userId", "0");
+		zero.put("language", RequestContext.ZH);
+		this.fake.strings.put(RunStore.runScopedKey(RunStore.RUN_PREFIX, 0L, 0L, RUN_ID),
+				this.mapper.writeValueAsString(zero));
+
+		RunSnapshot zeroRead = store.get(RUN_ID, 0L, 0L);
+		assertThat(zeroRead).as("显式 0/0 是有效身份").isNotNull();
+		assertThat(zeroRead.getTenantId()).isEqualTo(0L);
+		assertThat(zeroRead.getUserId()).isEqualTo(0L);
+
+		ObjectNode negative = baseSnapshot();
+		negative.put("tenantId", "-5");
+		negative.put("userId", "-7");
+		negative.put("language", RequestContext.ZH);
+		this.fake.strings.put(RunStore.runScopedKey(RunStore.RUN_PREFIX, -5L, -7L, RUN_ID),
+				this.mapper.writeValueAsString(negative));
+
+		RunSnapshot negativeRead = store.get(RUN_ID, -5L, -7L);
+		assertThat(negativeRead).as("负数身份同样有效").isNotNull();
+		assertThat(negativeRead.getTenantId()).isEqualTo(-5L);
+		assertThat(negativeRead.getUserId()).isEqualTo(-7L);
 	}
 
 	private ObjectNode baseSnapshot() throws Exception {

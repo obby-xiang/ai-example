@@ -175,13 +175,20 @@ public record RecoveryChain(
     }
 
     public record NotifyVerifyState(
-            @JsonProperty("tenantId") long tenantId,
-            @JsonProperty("userId") long userId,
+            @JsonProperty("tenantId") Long tenantId,
+            @JsonProperty("userId") Long userId,
             @JsonProperty("runId") String runId,
             @JsonProperty("owner") String owner,
             @JsonProperty("epoch") long epoch,
             @JsonProperty("failureCount") int failureCount,
             @JsonProperty("triggerResume") boolean triggerResume) {
+
+        public NotifyVerifyState {
+            if (tenantId == null || userId == null) {
+                throw new IllegalArgumentException("notify verify state requires non-null tenantId and userId");
+            }
+        }
+
     }
 
 }

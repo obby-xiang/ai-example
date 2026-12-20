@@ -7,7 +7,10 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.Test;
 
+import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -118,13 +121,10 @@ class ToolExecutionEnvelopeIdentityTest {
 
 	@Test
 	void missingOrNonMapOptionalFieldsBecomeEmptyImmutableMaps() {
-		Map<String, Object> carried = new LinkedHashMap<>();
+		Map<String, Object> carried = validMap();
 		carried.put("runId", "run-envelope-empty-maps");
-		carried.put("createdBy", "instance-a");
-		carried.put("requestExtraBodyPresent", true);
-		carried.put("language", "ZH");
 		carried.put("context", "not-a-map");
-		carried.put("requestExtraBody", java.util.List.of("not-a-map"));
+		carried.put("requestExtraBody", List.of("not-a-map"));
 
 		ToolExecutionEnvelope envelope = ToolExecutionEnvelope.fromToolContext(
 				Map.of(ToolExecutionEnvelope.TOOL_CONTEXT_KEY, carried));
@@ -134,6 +134,119 @@ class ToolExecutionEnvelopeIdentityTest {
 		assertThat(envelope.requestExtraBody()).isEmpty();
 		org.assertj.core.api.Assertions.assertThatThrownBy(() -> envelope.context().put("x", "y"))
 				.isInstanceOf(UnsupportedOperationException.class);
+	}
+
+	@Test
+	void mapWithoutTenantOrUserIdentityIsRejectedInsteadOfDefaultingToZero() {
+		Map<String, Object> missingBoth = validMap();
+		missingBoth.remove("tenantId");
+		missingBoth.remove("userId");
+		assertThat(ToolExecutionEnvelope.fromToolContext(Map.of(ToolExecutionEnvelope.TOOL_CONTEXT_KEY, missingBoth)))
+				.as("缺 tenantId 与 userId 的 Map 信封不得默认成 0/0").isNull();
+
+		Map<String, Object> missingTenant = validMap();
+		missingTenant.remove("tenantId");
+		assertThat(ToolExecutionEnvelope.fromToolContext(Map.of(ToolExecutionEnvelope.TOOL_CONTEXT_KEY, missingTenant)))
+				.as("缺 tenantId 的 Map 信封不合格").isNull();
+
+		Map<String, Object> missingUser = validMap();
+		missingUser.remove("userId");
+		assertThat(ToolExecutionEnvelope.fromToolContext(Map.of(ToolExecutionEnvelope.TOOL_CONTEXT_KEY, missingUser)))
+				.as("缺 userId 的 Map 信封不合格").isNull();
+
+		Map<String, Object> nullTenant = validMap();
+		nullTenant.put("tenantId", null);
+		assertThat(ToolExecutionEnvelope.fromToolContext(Map.of(ToolExecutionEnvelope.TOOL_CONTEXT_KEY, nullTenant)))
+				.as("显式 null tenantId 不合格").isNull();
+
+		Map<String, Object> nullUser = validMap();
+		nullUser.put("userId", null);
+		assertThat(ToolExecutionEnvelope.fromToolContext(Map.of(ToolExecutionEnvelope.TOOL_CONTEXT_KEY, nullUser)))
+				.as("显式 null userId 不合格").isNull();
+	}
+
+	@Test
+	void mapWithNonIntegerOrOverflowIdentityIsRejectedInsteadOfTruncating() {
+		List<Object> invalidValues = List.of("1.5", 1.5d, 1.5f, true, "", "  ", "abc",
+				"9223372036854775808", new BigInteger("9223372036854775808"), new BigDecimal("1.5"),
+				Double.NaN, Double.POSITIVE_INFINITY);
+		for (Object invalid : invalidValues) {
+			Map<String, Object> badTenant = validMap();
+			badTenant.put("tenantId", invalid);
+			assertThat(ToolExecutionEnvelope.fromToolContext(Map.of(ToolExecutionEnvelope.TOOL_CONTEXT_KEY, badTenant)))
+					.as("非法 tenantId %s 必须判为坏信封", invalid).isNull();
+
+			Map<String, Object> badUser = validMap();
+			badUser.put("userId", invalid);
+			assertThat(ToolExecutionEnvelope.fromToolContext(Map.of(ToolExecutionEnvelope.TOOL_CONTEXT_KEY, badUser)))
+					.as("非法 userId %s 必须判为坏信封", invalid).isNull();
+		}
+	}
+
+	@Test
+	void mapPreservesExplicitZeroAndNegativeIdentity() {
+		Map<String, Object> numeric = validMap();
+		numeric.put("tenantId", 0);
+		numeric.put("userId", -7);
+		ToolExecutionEnvelope fromNumbers = ToolExecutionEnvelope.fromToolContext(
+				Map.of(ToolExecutionEnvelope.TOOL_CONTEXT_KEY, numeric));
+		assertThat(fromNumbers).isNotNull();
+		assertThat(fromNumbers.tenantId()).isEqualTo(0L);
+		assertThat(fromNumbers.userId()).isEqualTo(-7L);
+
+		Map<String, Object> textual = validMap();
+		textual.put("tenantId", "0");
+		textual.put("userId", "-7");
+		ToolExecutionEnvelope fromStrings = ToolExecutionEnvelope.fromToolContext(
+				Map.of(ToolExecutionEnvelope.TOOL_CONTEXT_KEY, textual));
+		assertThat(fromStrings).isNotNull();
+		assertThat(fromStrings.tenantId()).isEqualTo(0L);
+		assertThat(fromStrings.userId()).isEqualTo(-7L);
+	}
+
+	@Test
+	void snapshotWithoutIdentityDoesNotProduceAnOwnerlessEnvelope() throws Exception {
+		RunSnapshot missingIdentity = AiJsonUtils.OBJECT_MAPPER.readValue(
+				"{\"runId\":\"run-envelope-no-identity\",\"sessionId\":\"s-envelope\",\"status\":\"RUNNING\","
+						+ "\"language\":\"ZH\"}",
+				RunSnapshot.class);
+
+		assertThat(ToolExecutionEnvelope.fromSnapshot(missingIdentity, 0L))
+				.as("快照缺身份不得构造无主执行信封").isNull();
+	}
+
+	@Test
+	void constructorRejectsNullIdentityButAcceptsExplicitZeroAndNegativeValues() {
+		org.assertj.core.api.Assertions.assertThatThrownBy(() -> new ToolExecutionEnvelope(
+				"run-envelope-null", "s", null, -1L, null, "m", Map.of(), null, 0, 0, 0L, 0, 0L, "c", 0L,
+				Map.of(), true, RequestContext.ZH))
+			.as("构造器拒绝 null tenantId").isInstanceOf(IllegalArgumentException.class);
+		org.assertj.core.api.Assertions.assertThatThrownBy(() -> new ToolExecutionEnvelope(
+				"run-envelope-null", "s", 0L, null, null, "m", Map.of(), null, 0, 0, 0L, 0, 0L, "c", 0L,
+				Map.of(), true, RequestContext.ZH))
+			.as("构造器拒绝 null userId").isInstanceOf(IllegalArgumentException.class);
+
+		org.assertj.core.api.Assertions.assertThatCode(() -> new ToolExecutionEnvelope(
+				"run-envelope-zero", "s", 0L, -7L, null, "m", Map.of(), null, 0, 0, 0L, 0, 0L, "c", 0L,
+				Map.of(), true, RequestContext.ZH)).doesNotThrowAnyException();
+		ToolExecutionEnvelope envelope = new ToolExecutionEnvelope(
+				"run-envelope-zero", "s", 0L, -7L, null, "m", Map.of(), null, 0, 0, 0L, 0, 0L, "c", 0L,
+				Map.of(), true, RequestContext.ZH);
+		assertThat(envelope.tenantId()).isEqualTo(0L);
+		assertThat(envelope.userId()).isEqualTo(-7L);
+	}
+
+	private static Map<String, Object> validMap() {
+		Map<String, Object> carried = new LinkedHashMap<>();
+		carried.put("runId", "run-envelope-map-identity");
+		carried.put("sessionId", "s-envelope");
+		carried.put("tenantId", 9001L);
+		carried.put("userId", -1L);
+		carried.put("createdBy", "instance-a");
+		carried.put("createdAtMs", 1234L);
+		carried.put("requestExtraBodyPresent", true);
+		carried.put("language", "ZH");
+		return carried;
 	}
 
 	private static JsonNode jsonOf(Object value) throws Exception {

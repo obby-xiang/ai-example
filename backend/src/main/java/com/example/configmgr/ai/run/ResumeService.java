@@ -497,7 +497,7 @@ public class ResumeService {
         List<Map<String, Object>> items = new ArrayList<>();
         Set<String> seen = new LinkedHashSet<>();
         for (RunStore.RunListEntry entry : page.entries()) {
-            appendDiscovered(items, seen, entry.runId(), current.tenantId(), current.userId(), false, 0L);
+            appendDiscovered(items, seen, entry.runId(), current.tenantId(), current.userId(), false, 0L, null);
         }
         return new RunPage(items, page.offset(), page.limit(), page.nextOffset(), page.complete());
     }
@@ -547,7 +547,8 @@ public class ResumeService {
         for (RunStore.RecoveryCandidate candidate : this.store.recoveryDueRecordsAfter(System.currentTimeMillis(),
                 afterDueAtMs, afterMember, limit)) {
             RunKeyScope.IndexRef ref = candidate.ref();
-            appendDiscovered(out, seen, ref.runId(), ref.tenantId(), ref.userId(), true, candidate.dueAtMs());
+            appendDiscovered(out, seen, ref.runId(), ref.tenantId(), ref.userId(), true, candidate.dueAtMs(),
+                    candidate.recoveryMember());
         }
         return out;
     }
@@ -558,28 +559,63 @@ public class ResumeService {
         for (RunStore.RecoveryCandidate candidate : this.store.recoveryDueRecords(System.currentTimeMillis(),
                 recoveryLimit)) {
             RunKeyScope.IndexRef ref = candidate.ref();
-            appendDiscovered(out, seen, ref.runId(), ref.tenantId(), ref.userId(), true, candidate.dueAtMs());
+            appendDiscovered(out, seen, ref.runId(), ref.tenantId(), ref.userId(), true, candidate.dueAtMs(),
+                    candidate.recoveryMember());
         }
         return out;
     }
 
     /**
      * 单条发现在<b>该条记录身份</b>的作用域内构造；同一复合键只出现一次。
+     *
+     * <p>恢复发现的每条候选逐条隔离：非法快照或读取异常只生成一条带原始 {@code recoveryMember} 与
+     * {@code dueAtMs} 的 skipped 项，不中止本页其余候选，也不重建/默认身份。
      */
     private void appendDiscovered(List<Map<String, Object>> out, Set<String> seen, String runId, long tenantId,
-                                  long userId, boolean recovery, long expectedDueAtMs) {
+                                  long userId, boolean recovery, long expectedDueAtMs, String recoveryMember) {
         if (!seen.add(tenantId + "/" + userId + "/" + runId)) {
             return;
         }
         try (RunContextScope.Scope ignored = RunContextScope.open(tenantId, userId)) {
-            Optional<RunListItem> item = recovery ? recoveryRun(runId, tenantId, userId, expectedDueAtMs)
+            Optional<RunListItem> item = recovery
+                    ? recoveryRun(runId, tenantId, userId, expectedDueAtMs, recoveryMember)
                     : listRun(runId, tenantId, userId);
             if (item.isPresent()) {
                 out.add(item.get().fields());
             } else if (recovery) {
                 this.store.isRecoveryCandidateRemoved(runId, tenantId, userId, expectedDueAtMs);
+                out.add(recoverySkippedItem(runId, tenantId, userId, expectedDueAtMs, recoveryMember,
+                        "SNAPSHOT_MISSING"));
             }
+        } catch (RuntimeException ex) {
+            if (!recovery) {
+                throw ex;
+            }
+            log.warn("recovery discovery skipped one candidate runId={} tenantId={} userId={} dueAtMs={} recoveryMember={}",
+                    runId, tenantId, userId, expectedDueAtMs, recoveryMember, ex);
+            out.add(recoverySkippedItem(runId, tenantId, userId, expectedDueAtMs, recoveryMember,
+                    discoveryFailureCode(ex)));
         }
+    }
+
+    private static String discoveryFailureCode(RuntimeException ex) {
+        if (ex instanceof AiStateUnavailableException || !(ex instanceof IllegalStateException)) {
+            return "READ_FAILED";
+        }
+        return "SNAPSHOT_INVALID";
+    }
+
+    private static Map<String, Object> recoverySkippedItem(String runId, long tenantId, long userId,
+                                                           long dueAtMs, String recoveryMember,
+                                                           String discoveryError) {
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("runId", runId);
+        item.put("tenantId", tenantId);
+        item.put("userId", userId);
+        item.put("dueAtMs", dueAtMs);
+        item.put("recoveryMember", recoveryMember);
+        item.put("discoveryError", discoveryError);
+        return item;
     }
 
     /**
@@ -668,7 +704,8 @@ public class ResumeService {
      * {@code pendingUnresolved}/{@code unresolvedExternal}（未决外部项）、
      * {@code activeAtMs}（业务活动锚点）与 {@code zombieRunning}（超龄 RUNNING）都在。
      */
-    private Optional<RunListItem> recoveryRun(String runId, long tenantId, long userId, long expectedDueAtMs) {
+    private Optional<RunListItem> recoveryRun(String runId, long tenantId, long userId, long expectedDueAtMs,
+                                              String recoveryMember) {
         RunSnapshot snapshot = this.store.get(runId, tenantId, userId);
         if (snapshot == null) {
             return Optional.empty();
@@ -699,6 +736,7 @@ public class ResumeService {
         item.put("status", snapshot.getStatus());
         item.put("updatedAtMs", snapshot.getUpdatedAtMs());
         item.put("dueAtMs", expectedDueAtMs);
+        item.put("recoveryMember", recoveryMember);
         item.put("activeAtMs", activeAtMs);
         item.put("cancelled", cancelState == CancellationRegistry.CancelState.CANCELLED);
         item.put("zombieRunning", isZombieRunning(snapshot, activeAtMs));
@@ -2768,12 +2806,6 @@ public class ResumeService {
      * <p>执行器的 TTL 装饰只是第一层；恢复型任务的身份与语言第一来源永远是记录本身。
      */
     private static void withRunIdentity(RunSnapshot snapshot, Runnable action) {
-        if (snapshot == null) {
-            try (RunContextScope.Scope ignored = RunContextScope.open(0L, 0L)) {
-                action.run();
-            }
-            return;
-        }
         try (RunContextScope.Scope ignored = RunContextScope.open(
                 new TenantUser(snapshot.getTenantId(), snapshot.getUserId()), snapshot.getLanguage())) {
             action.run();

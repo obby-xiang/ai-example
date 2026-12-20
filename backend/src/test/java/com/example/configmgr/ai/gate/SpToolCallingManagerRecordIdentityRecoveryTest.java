@@ -399,6 +399,67 @@ class SpToolCallingManagerRecordIdentityRecoveryTest {
 			.contains("未执行");
 	}
 
+	// ── ⑨ 非法 Map 信封（缺身份）不得恢复成 0/0 快照 ─────────────────────────
+
+	@Test
+	void malformedMapEnvelopeWithoutIdentityDoesNotRecoverOrWriteZeroIdentitySnapshot() {
+		Map<String, Object> carried = new LinkedHashMap<>();
+		carried.put("runId", RUN_ID);
+		carried.put("sessionId", SESSION_ID);
+		carried.put("createdBy", this.store.instanceId());
+		carried.put("createdAtMs", 1000L);
+		carried.put("requestExtraBodyPresent", true);
+		carried.put("language", "ZH");
+		Map<String, Object> toolContext = new LinkedHashMap<>();
+		toolContext.put("runId", RUN_ID);
+		toolContext.put("sessionId", SESSION_ID);
+		toolContext.put(ToolExecutionEnvelope.TOOL_CONTEXT_KEY, carried);
+		Prompt prompt = new Prompt(List.of(new UserMessage(USER_TEXT)),
+				ToolCallingChatOptions.builder().toolContext(toolContext).build());
+
+		try (RequestContextUtils.SafeCloseable outer = RequestContextUtils.useContext(
+				RECORD_IDENTITY.tenantId(), RECORD_IDENTITY.userId())) {
+			ToolExecutionResult result = this.manager.executeToolCalls(prompt, navigateToResponse());
+			assertThat(RequestContextUtils.currentOrNull()).as("调用者身份不得被污染")
+				.isEqualTo(RECORD_IDENTITY);
+			assertThat(toolResponses(result)).hasSize(1);
+			assertThat(toolResponses(result).getFirst().responseData())
+				.contains(ToolOutcome.CODE_TOOL_KIND_MISMATCH)
+				.contains("未执行");
+		}
+
+		assertThat(this.store.get(RUN_ID, 0L, 0L))
+			.as("非法 Map 信封不得在 0/0 键上重建快照").isNull();
+		assertThat(this.store.get(RUN_ID, RECORD_IDENTITY.tenantId(), RECORD_IDENTITY.userId()))
+			.as("非法 Map 信封不得在调用者身份上落库").isNull();
+		assertThat(pendingAs(new TenantUser(0L, 0L), CALL_ID)).isNull();
+		assertThat(framesAs(new TenantUser(0L, 0L))).isEmpty();
+	}
+
+	// ── ⑩ 显式 0/负数身份仍是有效身份：信封恢复必须照常工作 ───────────────────
+
+	@Test
+	void explicitZeroAndNegativeEnvelopeIdentityRecoversMissingSnapshotNormally() {
+		TenantUser zeroNegative = new TenantUser(0L, -7L);
+		RunSnapshot seeded = seedRun(zeroNegative);
+		saveAs(zeroNegative, seeded);
+		ToolExecutionEnvelope envelope = ToolExecutionEnvelope.fromSnapshot(seeded, 0L);
+		assertThat(envelope).isNotNull();
+		this.store.deleteRun(RUN_ID, zeroNegative.tenantId(), zeroNegative.userId());
+		assertThatRequestThreadHasNoIdentity();
+
+		Throwable signal = catchThrowable(() -> this.manager.executeToolCalls(prompt(envelope), navigateToResponse()));
+
+		RunSnapshot restored = snapshotAs(zeroNegative);
+		assertThat(restored).as("显式 0/负数身份必须按记录身份恢复").isNotNull();
+		assertThat(restored.getTenantId()).isEqualTo(0L);
+		assertThat(restored.getUserId()).isEqualTo(-7L);
+		assertThat(restored.getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
+		assertThat(pendingAs(zeroNegative, CALL_ID)).isNotNull();
+		assertThat(pendingAs(zeroNegative, CALL_ID).getStatus()).isEqualTo(PendingToolCall.PENDING);
+		assertThat(signal).isInstanceOf(RunParkedException.class);
+	}
+
 	// ── 辅助 ────────────────────────────────────────────────────────────────
 
 	private RunSnapshot oldInstanceRun(TenantUser identity, int round, int toolSteps) {

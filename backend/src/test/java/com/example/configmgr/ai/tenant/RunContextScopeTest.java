@@ -72,6 +72,16 @@ class RunContextScopeTest {
 	}
 
 	@Test
+	void isUsableRejectsOnlyNullIdentityAndAcceptsZeroAndNegativeValues() {
+		assertThat(RunContextScope.isUsable(null, null)).as("双 null = 无身份").isFalse();
+		assertThat(RunContextScope.isUsable(null, 7L)).as("缺 tenantId = 无身份").isFalse();
+		assertThat(RunContextScope.isUsable(9L, null)).as("缺 userId = 无身份").isFalse();
+		assertThat(RunContextScope.isUsable(0L, 0L)).as("显式 0/0 是有效身份").isTrue();
+		assertThat(RunContextScope.isUsable(-5L, -7L)).as("负数身份有效").isTrue();
+		assertThat(RunContextScope.isUsable(Long.MIN_VALUE, Long.MAX_VALUE)).as("任意 long 值有效").isTrue();
+	}
+
+	@Test
 	void openWithExplicitLanguageBindsIdentityAndRestoresOuterCompleteContext() {
 		try (RequestContextUtils.SafeCloseable outer =
 				RequestContextUtils.useContext(new TenantUser(1L, 101L), RequestContext.ZH)) {

@@ -9,8 +9,8 @@ package com.example.configmgr.ai.tenant;
  * <ul>
  * <li>定时线程上没有请求身份 —— 直接 {@code useContext} 会因"没有值"而无从恢复；</li>
  * <li>池化线程上可能残留上一位调用者的身份 —— 不覆盖就会串身份；</li>
- * <li>记录里的 {@code tenantId/userId} 为 primitive long，任意 long 值（含 0、负数）均为有效身份；
- *     只有身份对象本身为 {@code null} 时才清空线程身份。</li>
+ * <li>记录里的 {@code tenantId/userId} 任意 long 值（含 0、负数）均为有效身份；
+ *     只有身份字段或身份对象本身为 {@code null} 时才表示缺失并清空线程身份。</li>
  * </ul>
  *
  * <p>作用域建立/恢复的是完整运行上下文（身份 + 语言）：{@link #open(TenantUser, String)} 显式使用记录身份与语言
@@ -92,12 +92,10 @@ public final class RunContextScope {
     }
 
     /**
-     * 记录身份是否可用于建立作用域。
-     *
-     * <p>primitive long 天然非 null，任意 long 值（含 0、负数）均为有效身份。
+     * 记录身份是否可用于建立作用域：只有 {@code null} 表示缺失，任意 long 值（含 0、负数）均有效。
      */
-    public static boolean isUsable(long tenantId, long userId) {
-        return true;
+    public static boolean isUsable(Long tenantId, Long userId) {
+        return tenantId != null && userId != null;
     }
 
 }

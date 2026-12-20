@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.UserMessage;
 
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -61,6 +62,36 @@ class RunSnapshotTenantIdentityTest {
 			assertThat(persisted.getTenantId()).as("真实 RunStore 的 JSON 持久化必须带上租户").isEqualTo(2L);
 			assertThat(persisted.getUserId()).isEqualTo(202L);
 		}
+	}
+
+	@Test
+	void snapshotWithoutIdentityKeepsIdentityAbsentAndAsMapDoesNotThrow() throws Exception {
+		RunSnapshot snapshot = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER.readValue(
+				"{\"runId\":\"run-no-identity\",\"sessionId\":\"s-no-identity\",\"status\":\"RUNNING\","
+						+ "\"runEpoch\":\"0\",\"language\":\"ZH\"}",
+				RunSnapshot.class);
+
+		Map<String, Object> map = snapshot.asMap();
+
+		assertThat(snapshot.getTenantId()).as("缺字段反序列化为 null，而不是 0").isNull();
+		assertThat(snapshot.getUserId()).as("缺字段反序列化为 null，而不是 0").isNull();
+		assertThat(map.get("tenantId")).as("asMap 对 null 身份不得 NPE，也不得写成 0").isNull();
+		assertThat(map.get("userId")).as("asMap 对 null 身份不得 NPE，也不得写成 0").isNull();
+	}
+
+	@Test
+	void explicitZeroAndNegativeIdentityRemainValidInSerializationAndAsMap() throws Exception {
+		RunSnapshot zero = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER.readValue(
+				"{\"runId\":\"run-zero-identity\",\"sessionId\":\"s-zero\",\"status\":\"RUNNING\","
+						+ "\"runEpoch\":\"0\",\"language\":\"ZH\",\"tenantId\":\"0\",\"userId\":\"0\"}",
+				RunSnapshot.class);
+		RunSnapshot negative = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER.readValue(
+				"{\"runId\":\"run-negative-identity\",\"sessionId\":\"s-neg\",\"status\":\"RUNNING\","
+						+ "\"runEpoch\":\"0\",\"language\":\"ZH\",\"tenantId\":\"-5\",\"userId\":\"-7\"}",
+				RunSnapshot.class);
+
+		assertThat(zero.asMap()).containsEntry("tenantId", "0").containsEntry("userId", "0");
+		assertThat(negative.asMap()).containsEntry("tenantId", "-5").containsEntry("userId", "-7");
 	}
 
 }

@@ -862,15 +862,29 @@ public class SpToolCallingManager implements ToolCallingManager {
                 }
             }
         }
+        if (snapshot != null && !RunContextScope.isUsable(snapshot.getTenantId(), snapshot.getUserId())) {
+            log.warn("tool execution snapshot has no record identity runId={} (ignoring snapshot; failing closed)",
+                    runId);
+            snapshot = null;
+        }
         // 官方工具线程（Reactor 上游线程）没有请求身份：按记录（快照 → 信封）恢复。
-        // 两者都拿不到身份 ⇒ 空作用域，不伪造默认租户；下游按 fail-closed 处理。
-        long tenantId = snapshot != null ? snapshot.getTenantId() : envelope == null ? 0L : envelope.tenantId();
-        long userId = snapshot != null ? snapshot.getUserId() : envelope == null ? 0L : envelope.userId();
-        String language = toolExecutionLanguage(snapshot, envelope, runId);
-        try (RunContextScope.Scope ignored =
-                RunContextScope.open(new TenantUser(tenantId, userId), language)) {
+        // 两者都拿不到身份 ⇒ 显式无身份作用域（清除当前/池线程残留身份），不伪造 0/0。
+        try (RunContextScope.Scope ignored = executionRecordScope(snapshot, envelope, runId)) {
             return executeToolCallsResolved(prompt, chatResponse, runId, snapshot, assistant);
         }
+    }
+
+    private static RunContextScope.Scope executionRecordScope(RunSnapshot snapshot, ToolExecutionEnvelope envelope,
+                                                              String runId) {
+        String language = toolExecutionLanguage(snapshot, envelope, runId);
+        if (snapshot != null) {
+            return RunContextScope.open(new TenantUser(snapshot.getTenantId(), snapshot.getUserId()), language);
+        }
+        if (envelope != null && envelope.isForRun(runId)
+                && RunContextScope.isUsable(envelope.tenantId(), envelope.userId())) {
+            return RunContextScope.open(new TenantUser(envelope.tenantId(), envelope.userId()), language);
+        }
+        return RunContextScope.denied();
     }
 
     private static String toolExecutionLanguage(RunSnapshot snapshot, ToolExecutionEnvelope envelope, String runId) {
@@ -5076,11 +5090,11 @@ public class SpToolCallingManager implements ToolCallingManager {
      * 写后复核也读不回来（把恢复判成"未落库"）。
      *
      * <p>记录身份不可用 ⇒ 直接按"读不到"失败关闭（{@code null}），不尝试任何无身份读取；
-     * 当前规则下 primitive long 任意值（含 0、负数）均有效，该判断仅作防御性兜底。
+     * 只有 {@code null} 表示缺失，显式 0、负数均是有效身份。
      */
     private RunSnapshot readRecordSnapshot(RunSnapshot record) {
-        long tenantId = record.getTenantId();
-        long userId = record.getUserId();
+        Long tenantId = record.getTenantId();
+        Long userId = record.getUserId();
         if (!RunContextScope.isUsable(tenantId, userId)) {
             log.warn("record snapshot read rejected: unusable record identity (tenantId={} userId={}) runId={}",
                     tenantId, userId, record.getRunId());

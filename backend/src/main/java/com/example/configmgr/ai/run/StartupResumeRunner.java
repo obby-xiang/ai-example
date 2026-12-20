@@ -14,6 +14,7 @@ import com.example.configmgr.ai.tenant.RunContextScope;
 import com.example.configmgr.ai.tenant.RunKeyScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.common.ErrorCodes;
+import com.example.configmgr.common.jackson.JsonValues;
 import com.google.common.util.concurrent.MoreExecutors;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
@@ -545,7 +546,9 @@ public class StartupResumeRunner {
         List<Map<String, Object>> owned = new ArrayList<>();
         for (Object item : list) {
             if (item instanceof Map<?, ?> map
-                    && isSameIdentity(identity, asLong(map.get("tenantId")), asLong(map.get("userId")))) {
+                    && isSameIdentity(identity, identityField(map, "tenantId"),
+                    identityField(map, "userId"))
+                    && !isZeroCallerDiscoveryError(identity, map)) {
                 owned.add((Map<String, Object>) map);
             }
         }
@@ -553,10 +556,19 @@ public class StartupResumeRunner {
     }
 
     /**
-     * 记录身份是否等于给定身份（任意 long 值均有效）。
+     * 发现错误报告项不得匹配 0:0 调用者（正常 0/0 候选与正常 0/0 报告项保留；其他身份路径不变）。
      */
-    private static boolean isSameIdentity(TenantUser identity, long tenantId, long userId) {
-        return identity != null && identity.tenantId() == tenantId && identity.userId() == userId;
+    private static boolean isZeroCallerDiscoveryError(TenantUser identity, Map<?, ?> item) {
+        return identity != null && identity.tenantId() == 0L && identity.userId() == 0L
+                && StringUtils.isNotBlank(ObjectUtils.toString(item.get("discoveryError"), (String) null));
+    }
+
+    /**
+     * 记录身份是否等于给定身份（任意 long 值均有效；缺失身份不匹配任何调用者，包括 0/0）。
+     */
+    private static boolean isSameIdentity(TenantUser identity, Long tenantId, Long userId) {
+        return identity != null && RunContextScope.isUsable(tenantId, userId)
+                && identity.tenantId() == tenantId && identity.userId() == userId;
     }
 
     /**
@@ -823,12 +835,22 @@ public class StartupResumeRunner {
                                           QueuePolicy policy) {
         String runId = String.valueOf(run.get("runId"));
         String status = ObjectUtils.toString(run.get("status"), (String) null);
-        long tenantId = identityField(run, "tenantId");
-        long userId = identityField(run, "userId");
-        if (caller != null && !isSameIdentity(caller, tenantId, userId)) {
+        Long tenantIdValue = identityField(run, "tenantId");
+        Long userIdValue = identityField(run, "userId");
+        if (!RunContextScope.isUsable(tenantIdValue, userIdValue)) {
+            result.skipped().add(identityInvalidSkipItem(runId, status, run));
+            return;
+        }
+        long tenantId = tenantIdValue;
+        long userId = userIdValue;
+        if (caller != null && !isSameIdentity(caller, tenantIdValue, userIdValue)) {
             if (log.isDebugEnabled()) {
                 log.debug("scan skipped run of another identity runId={} (identity mismatch)", runId);
             }
+            return;
+        }
+        if (StringUtils.isNotBlank(ObjectUtils.toString(run.get("discoveryError"), (String) null))) {
+            result.skipped().add(discoveryErrorSkipItem(runId, status, tenantId, userId, run));
             return;
         }
         if (mode == Mode.STARTUP && expired.contains(RunKeyScope.indexMember(tenantId, userId, runId))) {
@@ -1201,10 +1223,12 @@ public class StartupResumeRunner {
             return null;
         }
         Map<String, Object> last = candidates.getLast();
-        String runId = String.valueOf(last.get("runId"));
-        String member = RequestContextUtils.currentOrNull() == null
-                ? RunKeyScope.indexMember(identityField(last, "tenantId"), identityField(last, "userId"), runId)
-                : runId;
+        Object rawMember = last.get("recoveryMember");
+        if (!(rawMember instanceof String member) || StringUtils.isBlank(member)) {
+            log.error("startup resume page cursor missing raw recoveryMember runId={} dueAtMs={} (not rebuilding from identity; cursor not advanced)",
+                    last.get("runId"), last.get("dueAtMs"));
+            return null;
+        }
         return new RecoveryPageCursor(asLong(last.get("dueAtMs")), member);
     }
 
@@ -1856,11 +1880,35 @@ public class StartupResumeRunner {
 
     /**
      * 发现条目里的<b>记录身份</b>字段（{@code tenantId}/{@code userId}，由 {@code listRuns} 从
-     * {@code ai:recovery:due} 的复合成员交下来）。缺字段 ⇒ {@code 0}（{@code 0} 与负数均为普通有效 long
-     * 身份值；不猜、也不沿用扫描线程身份）。
+     * {@code ai:recovery:due} 的复合成员交下来）。缺失或非整数 ⇒ {@code null}（不默认成 0，也不沿用
+     * 扫描线程身份）；显式 0 与负数均为有效 long 身份值。
      */
-    private static long identityField(Map<String, Object> run, String key) {
-        return asLong(run.get(key));
+    private static Long identityField(Map<?, ?> run, String key) {
+        return JsonValues.longValueExact(run.get(key));
+    }
+
+    private static Map<String, Object> identityInvalidSkipItem(String runId, String status, Map<String, Object> run) {
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("runId", runId);
+        item.put("tenantId", run.get("tenantId"));
+        item.put("userId", run.get("userId"));
+        item.put("status", status);
+        item.put("reason", "IDENTITY_INVALID");
+        item.put("dueAtMs", run.get("dueAtMs"));
+        item.put("recoveryMember", run.get("recoveryMember"));
+        if (run.get("discoveryError") != null) {
+            item.put("discoveryError", run.get("discoveryError"));
+        }
+        return item;
+    }
+
+    private static Map<String, Object> discoveryErrorSkipItem(String runId, String status, long tenantId,
+                                                              long userId, Map<String, Object> run) {
+        Map<String, Object> item = scanDiscoverySkipItem(runId, status, tenantId, userId, run, "DISCOVERY_ERROR");
+        item.put("discoveryError", run.get("discoveryError"));
+        item.put("dueAtMs", run.get("dueAtMs"));
+        item.put("recoveryMember", run.get("recoveryMember"));
+        return item;
     }
 
     /**

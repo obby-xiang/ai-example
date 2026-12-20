@@ -1812,7 +1812,7 @@ public class RunStore {
         TenantUser current = RequestContextUtils.currentOrNull();
         if (owner == null) {
             throw new IllegalStateException("Refusing to write run snapshot without a snapshot record runId="
-                    + snapshot.getRunId() + " (currentIdentity=" + current + ")");
+                    + (snapshot == null ? null : snapshot.getRunId()) + " (currentIdentity=" + current + ")");
         }
         if (current != null && ObjectUtils.notEqual(owner, current)) {
             throw new IllegalStateException("Refusing to write a run snapshot owned by another identity runId=" + snapshot.getRunId() + " (recordOwner="
@@ -2907,20 +2907,8 @@ public class RunStore {
      * 续期路径推进。ConfirmGate 后台心跳不调用本方法，避免把进程存活冒充成用户活动。
      *
      * <p><b>单键 SISMEMBER + PEXPIRE Lua</b>（Cluster 安全；不引入 {@code CROSSSLOT}）：只有 runId
-     * 仍是成员才续期，不为无关 run 续期，也不重建已消失的索引。身份取<b>当前线程上下文</b>；
-     * 恢复型入口没有请求身份时用四参重载把<b>记录身份</b>显式带进来。失败按采样 WARN 留痕。
-     *
-     * @param sessionId 会话 id
-     * @param runId     该会话下的一轮（用于成员归属校验与日志）
-     */
-    public void renewSessionRunsIndex(String sessionId, String runId) {
-        TenantUser identity = RequestContextUtils.currentOrNull();
-        renewSessionRunsIndex(sessionId, runId, identity == null ? 0L : identity.tenantId(),
-                identity == null ? 0L : identity.userId());
-    }
-
-    /**
-     * 按<b>记录身份</b>续期会话→run 索引（恢复/续租线程等无请求上下文的路径用）。
+     * 仍是成员才续期，不为无关 run 续期，也不重建已消失的索引。恢复/续租线程等无请求上下文的路径
+     * 必须把<b>记录身份</b>显式带进来。失败按采样 WARN 留痕。
      *
      * @param tenantId 记录身份租户（primitive long 无 null；{@code 0} 与负数均按普通 long 身份值处理，不视为无效）
      * @param userId   记录身份用户（primitive long 无 null；{@code 0} 与负数均按普通 long 身份值处理，不视为无效）
@@ -3197,6 +3185,22 @@ public class RunStore {
         RunSnapshot snapshot;
         try {
             snapshot = SNAPSHOT_READER.readValue(raw);
+        } catch (Exception ex) {
+            // 值损坏 = 数据问题，不是依赖不可用：保持 IllegalStateException（不得转成 503）
+            throw new IllegalStateException("Failed to read run snapshot " + runId, ex);
+        }
+        if (snapshot == null) {
+            // 合法 JSON 字面量 null 不是对象快照，按损坏值失败关闭，不得在身份访问处 NPE
+            throw new IllegalStateException("Failed to read run snapshot " + runId,
+                    new IllegalArgumentException("Run snapshot must be a JSON object runId=" + runId));
+        }
+        // 身份完整性检查先于其余校验、归属复核与任何拆箱：缺失身份是记录缺失，不默认成 0/0，也不抛异常打断批量。
+        if (!RunContextScope.isUsable(snapshot.getTenantId(), snapshot.getUserId())) {
+            log.warn("run snapshot has no record identity runId={} (tenantId={} userId={}): treating as absent",
+                    runId, snapshot.getTenantId(), snapshot.getUserId());
+            return null;
+        }
+        try {
             validateSnapshotRecord(raw, runId);
         } catch (Exception ex) {
             // 值损坏 = 数据问题，不是依赖不可用：保持 IllegalStateException（不得转成 503）
@@ -3276,10 +3280,13 @@ public class RunStore {
     }
 
     /**
-     * 记录里的身份；仅 {@code snapshot == null} 返回 {@code null}（任意 long 值均有效）。
+     * 记录里的身份；{@code snapshot == null} 或记录身份缺失时返回 {@code null}（任意 long 值均有效）。
      */
     private static TenantUser recordIdentityOf(RunSnapshot snapshot) {
-        return snapshot == null ? null : new TenantUser(snapshot.getTenantId(), snapshot.getUserId());
+        if (snapshot == null || !RunContextScope.isUsable(snapshot.getTenantId(), snapshot.getUserId())) {
+            return null;
+        }
+        return new TenantUser(snapshot.getTenantId(), snapshot.getUserId());
     }
 
     /**
@@ -3636,11 +3643,8 @@ public class RunStore {
     private void deleteRunKeys(String runId, RunSnapshot snapshot, TenantUser identity) {
         // 先放掉本进程持有的租约：删键之后脚本再比对就会扑空，进程内视图会成为幽灵所有权
         releaseRunLease(runId);
-        // 节流自愈的进程内状态随删除清理（身份取删除身份；无身份时退回记录身份）。
-        long repairTenantId = identity != null ? identity.tenantId()
-                : (snapshot == null ? 0L : snapshot.getTenantId());
-        long repairUserId = identity != null ? identity.userId() : (snapshot == null ? 0L : snapshot.getUserId());
-        forgetRunIndexRepair(repairTenantId, repairUserId, runId);
+        // 节流自愈的进程内状态随删除清理：删除入口已保证 identity 非空。
+        forgetRunIndexRepair(identity.tenantId(), identity.userId(), runId);
         // 租约 / fence / req 位 / decided guard 同属"本轮的全部键"——
         // 留着它们会让下一轮同 id 的运行继承前任的 fence 与决策（且 fence 只增不减 ⇒ 新租约写不进去）。
         // 幂等索引随台账一起删（索引是台账的指针，台账没了它只会指向空气）。
@@ -3680,18 +3684,14 @@ public class RunStore {
 
     private boolean isRunIndexesCleanedPipelined(String runId, RunSnapshot snapshot, TenantUser identity) {
         List<IndexRemoval> zsetRemovals = new ArrayList<>(4);
-        if (identity != null) {
-            zsetRemovals.add(new IndexRemoval(RECOVERY_DUE_INDEX, RunKeyScope.indexMember(identity, runId)));
-            zsetRemovals.add(new IndexRemoval(identityRecoveryDueKey(identity.tenantId(), identity.userId()), runId));
-            zsetRemovals.add(new IndexRemoval(runListIndexKey(identity.tenantId(), identity.userId()), runId));
-        }
+        zsetRemovals.add(new IndexRemoval(RECOVERY_DUE_INDEX, RunKeyScope.indexMember(identity, runId)));
+        zsetRemovals.add(new IndexRemoval(identityRecoveryDueKey(identity.tenantId(), identity.userId()), runId));
+        zsetRemovals.add(new IndexRemoval(runListIndexKey(identity.tenantId(), identity.userId()), runId));
         String sessionId = snapshot == null ? null : snapshot.getSessionId();
         String sessionRunsKey = null;
         if (StringUtils.isNotBlank(sessionId)) {
             zsetRemovals.add(new IndexRemoval(sessionActiveKey(sessionId), runId));
-            long tenantId = identity == null ? snapshot.getTenantId() : identity.tenantId();
-            long userId = identity == null ? snapshot.getUserId() : identity.userId();
-            sessionRunsKey = sessionRunsKey(sessionId, tenantId, userId);
+            sessionRunsKey = sessionRunsKey(sessionId, identity.tenantId(), identity.userId());
         }
         if (zsetRemovals.isEmpty() && sessionRunsKey == null) {
             return true;
@@ -3718,22 +3718,19 @@ public class RunStore {
     }
 
     private void cleanupRunIndexesSeparately(String runId, RunSnapshot snapshot, TenantUser identity) {
-        if (identity != null) {
-            try {
-                this.redis.opsForZSet().remove(RECOVERY_DUE_INDEX, RunKeyScope.indexMember(identity, runId));
-                this.redis.opsForZSet().remove(identityRecoveryDueKey(identity.tenantId(), identity.userId()), runId);
-                this.redis.opsForZSet().remove(runListIndexKey(identity.tenantId(), identity.userId()), runId);
-            } catch (Exception ex) {
-                log.warn("run recovery/list index cleanup failed runId={} (stale member left to bounded reconcile)",
-                        runId, ex);
-            }
+        try {
+            this.redis.opsForZSet().remove(RECOVERY_DUE_INDEX, RunKeyScope.indexMember(identity, runId));
+            this.redis.opsForZSet().remove(identityRecoveryDueKey(identity.tenantId(), identity.userId()), runId);
+            this.redis.opsForZSet().remove(runListIndexKey(identity.tenantId(), identity.userId()), runId);
+        } catch (Exception ex) {
+            log.warn("run recovery/list index cleanup failed runId={} (stale member left to bounded reconcile)",
+                    runId, ex);
         }
         if (snapshot != null && StringUtils.isNotBlank(snapshot.getSessionId())) {
             forgetActiveRun(snapshot.getSessionId(), runId);
-            long tenantId = identity == null ? snapshot.getTenantId() : identity.tenantId();
-            long userId = identity == null ? snapshot.getUserId() : identity.userId();
             try {
-                this.redis.opsForSet().remove(sessionRunsKey(snapshot.getSessionId(), tenantId, userId), runId);
+                this.redis.opsForSet().remove(sessionRunsKey(snapshot.getSessionId(), identity.tenantId(),
+                        identity.userId()), runId);
             } catch (Exception ex) {
                 log.warn("session->run index member cleanup failed sessionId={} runId={} (stale member left to TTL/reconcile)",
                         snapshot.getSessionId(), runId, ex);
@@ -4054,7 +4051,7 @@ public class RunStore {
 
     }
 
-    public record RecoveryCandidate(RunKeyScope.IndexRef ref, long dueAtMs) {
+    public record RecoveryCandidate(RunKeyScope.IndexRef ref, long dueAtMs, String recoveryMember) {
     }
 
     /**
@@ -4078,7 +4075,7 @@ public class RunStore {
             RunKeyScope.IndexRef ref = current == null ? RunKeyScope.parseIndexMember(member)
                     : new RunKeyScope.IndexRef(current.tenantId(), current.userId(), member);
             if (ref != null && score != null) {
-                out.add(new RecoveryCandidate(ref, score.longValue()));
+                out.add(new RecoveryCandidate(ref, score.longValue(), member));
             }
         }
         return out;
@@ -4144,7 +4141,7 @@ public class RunStore {
         }
         RunKeyScope.IndexRef ref = current == null ? RunKeyScope.parseIndexMember(member)
                 : new RunKeyScope.IndexRef(current.tenantId(), current.userId(), member);
-        return ref == null ? null : new RecoveryCandidate(ref, score.longValue());
+        return ref == null ? null : new RecoveryCandidate(ref, score.longValue(), member);
     }
 
     private List<RecoveryCandidate> recoveryCandidates(Set<ZSetOperations.TypedTuple<String>> members,
@@ -4159,7 +4156,7 @@ public class RunStore {
             RunKeyScope.IndexRef ref = current == null ? RunKeyScope.parseIndexMember(member)
                     : new RunKeyScope.IndexRef(current.tenantId(), current.userId(), member);
             if (ref != null && score != null) {
-                out.add(new RecoveryCandidate(ref, score.longValue()));
+                out.add(new RecoveryCandidate(ref, score.longValue(), member));
                 if (out.size() == limit) {
                     break;
                 }
@@ -4210,15 +4207,18 @@ public class RunStore {
             if (member == null || score == null) {
                 continue;
             }
-            long expectedScore = score.longValue();
+            removed += pruneRecoveryMember(member, score.longValue());
+        }
+        return removed;
+    }
+
+    private int pruneRecoveryMember(String member, long expectedScore) {
+        try {
             RunKeyScope.IndexRef ref = RunKeyScope.parseIndexMember(member);
             if (ref == null) {
                 Long result = this.redis.execute(RECOVERY_REMOVE_SCRIPT, List.of(RECOVERY_DUE_INDEX),
                         String.valueOf(expectedScore), member);
-                if (result != null && result > 0L) {
-                    removed++;
-                }
-                continue;
+                return result != null && result > 0L ? 1 : 0;
             }
             RunSnapshot snapshot = get(ref.runId(), ref.tenantId(), ref.userId());
             if (snapshot == null || RunSnapshot.isTerminal(snapshot.getStatus())) {
@@ -4226,11 +4226,15 @@ public class RunStore {
                     if (snapshot == null) {
                         removeDeadRunListMember(ref.tenantId(), ref.userId(), ref.runId());
                     }
-                    removed++;
+                    return 1;
                 }
             }
+            return 0;
+        } catch (RuntimeException ex) {
+            log.warn("recovery due index member prune failed member={} score={} (skipping this member; continuing bounded reconcile)",
+                    member, expectedScore, ex);
+            return 0;
         }
-        return removed;
     }
 
     /**
@@ -6111,6 +6115,10 @@ public class RunStore {
      */
     public boolean isActiveRunTouched(RunSnapshot snapshot) {
         if (snapshot == null || snapshot.getRunId() == null) {
+            return false;
+        }
+        if (!RunContextScope.isUsable(snapshot.getTenantId(), snapshot.getUserId())) {
+            log.warn("read-side renew skipped: snapshot has no record identity runId={}", snapshot.getRunId());
             return false;
         }
         if (RunSnapshot.isTerminal(snapshot.getStatus())) {

@@ -6,27 +6,39 @@ import com.example.configmgr.ai.gate.SpToolCallingManager;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.RunContextScope;
+import com.example.configmgr.ai.tenant.RunKeyScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.data.redis.core.DefaultTypedTuple;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ZSetOperations;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyDouble;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -121,6 +133,73 @@ class StartupResumeTwoIdentitiesSameRunIdTest {
 			.as("A 的快照与会话未被 B 的续跑改写").isEqualTo(SESSION_A);
 		assertThat(this.store.get(RUN_ID, IDENTITY_B.tenantId(), IDENTITY_B.userId()).getSessionId())
 			.as("B 的快照与会话未被 A 的续跑改写").isEqualTo(SESSION_B);
+	}
+
+	@Test
+	void invalidSnapshotOfFirstIdentityStillAdvancesRawMemberCursorToSecondIdentity() throws Exception {
+		sortZsetRangeByScore();
+		when(this.cancellations.cancelState(anyString())).thenReturn(CancellationRegistry.CancelState.NOT_CANCELLED);
+		seedSuspendedRun(IDENTITY_A, SESSION_A);
+		seedSuspendedRun(IDENTITY_B, SESSION_B);
+		this.fake.strings.put(
+				RunStore.runScopedKey(RunStore.RUN_PREFIX, IDENTITY_A.tenantId(), IDENTITY_A.userId(), RUN_ID),
+				"{not-valid-json");
+		this.properties.getResume().setMaxOnStartup(1);
+		this.properties.getResume().setScanMaxAttempts(1);
+		ResumeService realService = new ResumeService(this.store, mock(RunRegistry.class), this.codec,
+				mock(ResilientChatService.class), mock(SpToolCallingManager.class), mock(ThreadPoolTaskExecutor.class),
+				this.properties, this.cancellations, new ToolResultLimiter(this.properties));
+		ResumeService service = spy(realService);
+		AtomicReference<TenantUser> resumedIdentity = new AtomicReference<>();
+		doAnswer(invocation -> {
+			resumedIdentity.set(RequestContextUtils.currentOrNull());
+			return new ResumeService.ResumeResult(ResumeService.Outcome.ACCEPTED, Map.of());
+		}).when(service).resume(anyString(), anyBoolean());
+		AiAvailability availability = mock(AiAvailability.class);
+		when(availability.isAvailable()).thenReturn(true);
+		StartupResumeRunner runner = new StartupResumeRunner(service, this.store, this.properties, availability);
+
+		Map<String, Object> first;
+		Map<String, Object> second;
+		try (RunContextScope.Scope ignored = RunContextScope.denied()) {
+			first = runner.scan(true);
+			second = runner.scan(true);
+		}
+
+		assertThat(first.get("candidates")).isEqualTo(1);
+		assertThat((List<?>) first.get("resumed")).isEmpty();
+		assertThat(second.get("candidates")).isEqualTo(1);
+		assertThat(resumedItems(second)).hasSize(1);
+		assertThat(resumedIdentity.get()).as("第二身份的合法记录仍按自身身份被处理")
+			.isEqualTo(IDENTITY_B);
+		String rawFirstMember = RunKeyScope.indexMember(IDENTITY_A, RUN_ID);
+		verify(service).listRunsForRecoveryAfter(anyInt(), eq(0L), eq(rawFirstMember));
+		verify(service).resume(eq(RUN_ID), anyBoolean());
+	}
+
+	/** FakeLeaseRedis 的同分查询未排序；测试按真实 Redis ZSET 的 score/member 字典序返回。 */
+	private void sortZsetRangeByScore() {
+		ZSetOperations<String, String> zset = this.fake.redis.opsForZSet();
+		doAnswer(invocation -> {
+			String key = invocation.getArgument(0);
+			double min = invocation.getArgument(1);
+			double max = invocation.getArgument(2);
+			long limit = invocation.getArgument(4);
+			Map<String, Double> members = this.fake.zsetsByKey.get(key);
+			if (members == null || limit <= 0) {
+				return Set.of();
+			}
+			List<Map.Entry<String, Double>> sorted = new ArrayList<>(members.entrySet());
+			sorted.sort(Comparator.<Map.Entry<String, Double>>comparingDouble(Map.Entry::getValue)
+				.thenComparing(Map.Entry::getKey));
+			Set<ZSetOperations.TypedTuple<String>> out = new LinkedHashSet<>();
+			for (Map.Entry<String, Double> entry : sorted) {
+				if (entry.getValue() >= min && entry.getValue() <= max && out.size() < limit) {
+					out.add(new DefaultTypedTuple<>(entry.getKey(), entry.getValue()));
+				}
+			}
+			return out;
+		}).when(zset).rangeByScoreWithScores(anyString(), anyDouble(), anyDouble(), anyLong(), anyLong());
 	}
 
 	/** 两条同名 runId 的记录：走真实 {@code ai:runs} 复合成员，系统扫描据此发现。 */
